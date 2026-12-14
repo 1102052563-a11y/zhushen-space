@@ -1,0 +1,35 @@
+[package]
+name = "lunhui"
+version = "0.15.0"
+description = "轮回乐园桌面客户端"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+flate2 = "1"
+tauri = { version = "2", features = [] }
+mime_guess = "2"
+percent-encoding = "2"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "gzip", "brotli"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["sync", "time", "macros", "rt"] }
+tempfile = "3"
+rusqlite = { version = "0.44", features = ["bundled"] }
+base64 = "0.23"
+getrandom = "0.4"
+sha2 = "0.11"
+minisign-verify = "0.3.2"
+semver = "1"
+zip = { version = "6.0.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows-core = "0.62"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_Security_Cryptography"] }
+
+[profile.release]
+strip = true

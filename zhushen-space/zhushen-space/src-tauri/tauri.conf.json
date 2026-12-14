@@ -1,0 +1,44 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "轮回乐园",
+  "identifier": "app.zhushen.lunhui",
+  "build": {
+    "beforeDevCommand": "npm run desktop:ui",
+    "beforeBuildCommand": "npm run desktop:assets",
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist-desktop"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "轮回乐园",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 800,
+        "minHeight": 540,
+        "center": true,
+        "backgroundColor": "#070a10",
+        "dragDropEnabled": false
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi"],
+    "publisher": "诸神空间",
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "wix": {
+        "language": "zh-CN",
+        "upgradeCode": "C63CCE70-1548-4597-AE78-6601FC822B5E"
+      }
+    },
+    "icon": ["icons/icon.ico"],
+    "resources": {
+      "../dist-desktop-resources/": "static/"
+    }
+  }
+}

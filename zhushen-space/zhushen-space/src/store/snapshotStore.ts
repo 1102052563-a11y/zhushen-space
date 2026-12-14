@@ -7,13 +7,14 @@
  * snaps 留**内存**（整份状态×N 太大、持久化会撑爆 localStorage；跨刷新的整档恢复由 autosnap 负责）；只持久化 keep 这个配置。
  */
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
-import { flushPersistWrites } from '../systems/compressedStorage';   // 合并写盘：直读 localStorage 前先强制落盘
+import { persist, activeStorageKeys } from '../platform/persist';
+import { gameStorage } from '../platform/gameStorage';
+import { decompressMaybe, flushPersistWrites } from '../systems/compressedStorage';
 
 export interface EvoSnapshot {
   turn: number;
   ts: number;
-  stores: Record<string, string>;   // localStorage key → 该 store 的 JSON 串（zustand persist 格式 {state,version}）
+  stores: Record<string, string>;   // 保留持久化格式，包含带 LZ 前缀的压缩值。
 }
 
 interface SnapState {
@@ -47,7 +48,7 @@ export const useSnapshots = create<SnapState>()(
 /** 从一份快照里取出某 store 的 state（zustand persist 把状态包成 {state,version}，这里拆出 state）。*/
 export function snapState(snap: EvoSnapshot | undefined, key: string): any {
   if (!snap) return undefined;
-  const raw = snap.stores[key];
+  const raw = decompressMaybe(snap.stores[key]);
   if (!raw) return undefined;
   try { const o = JSON.parse(raw); return o?.state ?? o; } catch { return undefined; }
 }
@@ -58,11 +59,9 @@ export function captureEvoSnapshot(turn: number): void {
   try {
     flushPersistWrites();   // 合并写盘下 localStorage 可能落后 ≤300ms：先落盘，基线才含正文解析刚写入的值（防漂哨对账要准）
     const stores: Record<string, string> = {};
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      if (!k) continue;
+    for (const k of activeStorageKeys()) {
       if (k.startsWith('drpg-') || k === 'zhushen-save-v1') {
-        const v = localStorage.getItem(k);
+        const v = gameStorage.getItem(k);
         if (v != null) stores[k] = v;
       }
     }

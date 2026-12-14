@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ════════════════════════════════════════════
    🗺 已探索地点树（借鉴 色色灵感状态栏V3.2 的地图库·MVP：足迹树+探索纪要，不做地图绘制）

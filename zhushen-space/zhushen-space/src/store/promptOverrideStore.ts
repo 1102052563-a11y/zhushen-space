@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import { expandPromptText, makePromptExpandCtx } from '../systems/promptExpand';   // 统一展开：表格模板(<if var/cell/cond>) → ST 宏({{user}}/{{getvar}}/${变量})
 import { hasTableTemplates } from '../systems/tableTemplate';                       // 快路径：含模板标记才进展开
 import type { PromptInject } from '../systems/customInject';                        // 🎯 自定义注入条目类型（应用逻辑在 systems/customInject·App 发送前调用）

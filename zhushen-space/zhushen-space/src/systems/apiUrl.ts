@@ -245,7 +245,7 @@ export function extractOnceContent(proto: ApiProtocol, j: any): string {
 }
 
 /** 拉模型列表的 fetch 参数（url+headers 按协议；多 Key 取第一个——⚠多行 Key 整串塞 Bearer 头会 401 甚至 fetch 直接抛）。
- *  用法：fetch(...modelsFetchArgs(api)) / fetchWithProxy(...modelsFetchArgs(api, ctrl.signal)) */
+ *  用法：fetchWithProxy(...modelsFetchArgs(api, ctrl.signal)) */
 export function modelsFetchArgs(api: ProtocolApi, signal?: AbortSignal): [string, RequestInit] {
   const proto = protocolOf(api);
   const key = keysOf(api)[0] ?? '';

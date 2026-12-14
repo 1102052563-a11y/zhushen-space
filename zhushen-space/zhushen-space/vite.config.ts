@@ -1,8 +1,10 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { join, resolve } from 'path'
 import { execSync } from 'child_process'
 import { createHash } from 'crypto'
+import { buildResourcePacks } from './scripts/resource-packs.mjs'
 
 // 内置 WIKI：每次 vite build（含 Cloudflare）自动用 mkdocs 重建静态站到 public/ 下。
 // 好处：你只改 <wiki>/docs/*.md，build 时自动重建 → 无需手动 mkdocs、无需提交几百个构建产物（产物已 gitignore）。
@@ -437,10 +439,10 @@ const API_TARGET = process.env.VITE_API_TARGET ?? 'https://api.baimeow.icu'
 //   （返回成功、0ms、文件全在——连新建的小目录都删不掉；单文件 unlinkSync/rmdirSync 正常）。
 //   Vite 的 emptyOutDir 内部同样走 rm 递归 → 同样被这个 bug 废掉，这才是 dist 累积 686 份旧构建的根因。
 function rmrfManual(p: string): number {
-  let st; try { st = statSync(p) } catch { return 0 }   // 不存在=完成
+  let st; try { st = lstatSync(p) } catch { return 0 }   // 清理构建产物时不跟随符号链接或目录联接
   let n = 0
   if (st.isDirectory()) {
-    for (const name of readdirSync(p)) n += rmrfManual(p + '/' + name)
+    for (const name of readdirSync(p)) n += rmrfManual(join(p, name))
     try { rmdirSync(p) } catch { /* 顽固残留不阻断构建 */ }
   } else {
     try { unlinkSync(p); n = 1 } catch { /* */ }
@@ -461,9 +463,51 @@ function cleanDist(): Plugin {
   }
 }
 
-export default defineConfig({
-  plugins: [cleanDist(), react(), buildWiki(), buildLunhuiCharacters(), copyBuiltinPresets(), buildPortraitManifest(), buildStickerManifest(), buildBgmManifest(), syncEnhanceBosses(), syncJoyGirls(), syncJoyWorldBooks(), syncCasinoDealers(), buildWorldDetailShards()],
+// public/ 的生成插件和原始 URL 不变。只在桌面构建成功产出独立包后，移除内嵌目录的冗余副本。
+const DESKTOP_DIST = 'dist-desktop'
+const DESKTOP_RESOURCES = 'dist-desktop-resources'
+function desktopOutput(): Plugin {
+  let root: string
+  let outDir: string
+  let resources: string
+  return {
+    name: 'desktop-output',
+    configResolved(config) {
+      root = config.root
+      outDir = join(config.root, DESKTOP_DIST)
+      resources = join(config.root, DESKTOP_RESOURCES)
+      if (config.command === 'build') {
+        if (resolve(config.root, config.build.outDir) !== outDir) throw new Error('桌面构建只允许输出到 dist-desktop/')
+        for (const dir of [outDir, resources]) {
+          rmrfManual(dir)
+          if (existsSync(dir)) throw new Error(`桌面输出目录清理失败，请关闭占用文件的程序：${dir}`)
+        }
+      }
+      // tauri dev 使用 Vite 直接服务 public/，但 tauri-build 仍需能解析资源目录。
+      mkdirSync(resources, { recursive: true })
+    },
+    writeBundle() {
+      const { packs } = buildResourcePacks({ root })
+      for (const { id } of packs) {
+        const copy = join(outDir, id)
+        rmrfManual(copy)
+        if (existsSync(copy)) throw new Error(`无法移除桌面资源副本 ${copy}`)
+      }
+      // WiX 需要一个非空的资源目录。安装包里只保留说明，空的背景音乐清单仍内置。
+      writeFileSync(join(resources, 'packs.txt'), '可选资源请在「系统设置」中安装。\n')
+      console.log(`[desktop] dist-packs/ 独立资源包 ${packs.length} 个`)
+    },
+  }
+}
+
+export default defineConfig(({ mode }) => ({
+  // 显式区分两端入口，避免网页的同步 import 让桌面 lazy() 失效。
+  resolve: mode === 'desktop' ? {
+    alias: { './platform/afterMenu': resolve('src/platform/afterMenu.desktop.tsx') },
+  } : undefined,
+  plugins: [mode === 'desktop' ? desktopOutput() : cleanDist(), react(), buildWiki(), buildLunhuiCharacters(), copyBuiltinPresets(), buildPortraitManifest(), buildStickerManifest(), buildBgmManifest(), syncEnhanceBosses(), syncJoyGirls(), syncJoyWorldBooks(), syncCasinoDealers(), buildWorldDetailShards()],
   build: {
+    outDir: mode === 'desktop' ? DESKTOP_DIST : 'dist',
     emptyOutDir: true,   // 防历史残留（实测不总生效，另有上方 cleanDist 插件兜底强删）
     rollupOptions: {
       output: {
@@ -484,6 +528,7 @@ export default defineConfig({
     },
   },
   server: {
+    watch: mode === 'desktop' ? { ignored: ['**/src-tauri/**', '**/dist-desktop*/**'] } : undefined,
     proxy: {
       // 访问 http://localhost:5173/dev-proxy/* 时自动转发到目标 API
       // 使用方式：在设置里把 API 地址改为 http://localhost:5173/dev-proxy
@@ -495,4 +540,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import type { ApiConfig } from './settingsStore';
 import { type NpcPresetEntry, extractNpcPresetFromJson } from './npcEvoStore';
 

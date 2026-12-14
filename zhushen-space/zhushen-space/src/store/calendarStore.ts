@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import { clampInt, type AlmanacItem, type AlmanacType } from '../systems/calendar';
 import { isHomeWorld } from '../systems/worldScope';
 

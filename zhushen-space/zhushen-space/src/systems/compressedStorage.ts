@@ -1,5 +1,6 @@
 import { compressToUTF16, decompressFromUTF16 } from 'lz-string';
 import { createJSONStorage, type StateStorage } from 'zustand/middleware';
+import { gameStorage } from '../platform/gameStorage';
 
 /* ── lz 压缩版 localStorage（给体积大的 zustand persist store 用）──────────────
    背景：localStorage 是**整个域共享 ~5-10MB 总配额**。`drpg-misc` 的「叙事长期事实」默认不限数量，
@@ -77,6 +78,10 @@ export function flushPersistWrites(): void {
   for (const key of [..._pending.keys()]) flushKey(key);
 }
 
+export function hasPendingPersistWrites(): boolean {
+  return _pending.size > 0;
+}
+
 /** 读档专用：先 flush（mergeKeepApi / KEEP_CURRENT 读到的才是最新值），随后**丢弃**一切新的
  *  persist 写，直到 reload（正常读档必 reload）或 maxMs 兜底自动恢复（读档中途抛错没走到
  *  reload 时，持久化不至于从此瘫痪）。 */
@@ -109,16 +114,16 @@ export const lzLocalStorage: StateStorage = {
     const p = _pending.get(name);
     if (p) return p.json;                   // 排程中未落盘：直接回明文（读写一致）
     let v: string | null = null;
-    try { v = localStorage.getItem(name); } catch { return null; }
+    try { v = gameStorage.getItem(name); } catch { return null; }
     return decompressMaybe(v);
   },
   setItem: (name, value) => {
     scheduleWrite(name, value, (json) => {
-      try { localStorage.setItem(name, compressWithMark(json)); }
+      try { gameStorage.setItem(name, compressWithMark(json)); }
       catch { /* 压缩后仍超配额：静默——总比 throw 中断整条状态更新链好（配额告警另有 UI） */ }
     });
   },
-  removeItem: (name) => { cancelWrite(name); try { localStorage.removeItem(name); } catch { /* */ } },
+  removeItem: (name) => { cancelWrite(name); try { gameStorage.removeItem(name); } catch { /* */ } },
 };
 
 /** 供 zustand persist 的 `storage` 用：createJSONStorage 包一层 JSON 序列化。 */
@@ -131,14 +136,14 @@ export const debouncedLocalStorage: StateStorage = {
   getItem: (name) => {
     const p = _pending.get(name);
     if (p) return p.json;
-    try { return localStorage.getItem(name); } catch { return null; }
+    try { return gameStorage.getItem(name); } catch { return null; }
   },
   setItem: (name, value) => {
     scheduleWrite(name, value, (json) => {
-      try { localStorage.setItem(name, json); } catch { /* 超配额：静默（与 zustand 默认存储行为一致） */ }
+      try { gameStorage.setItem(name, json); } catch { /* 超配额：静默（与 zustand 默认存储行为一致） */ }
     });
   },
-  removeItem: (name) => { cancelWrite(name); try { localStorage.removeItem(name); } catch { /* */ } },
+  removeItem: (name) => { cancelWrite(name); try { gameStorage.removeItem(name); } catch { /* */ } },
 };
 
 /** 供 zustand persist 的 `storage` 用（不压缩·仅合并写盘版）。 */
@@ -150,10 +155,10 @@ export const debouncedStorage = () => createJSONStorage(() => debouncedLocalStor
 export function migrateCompressLegacy(keys: string[]): void {
   for (const k of keys) {
     try {
-      const raw = localStorage.getItem(k);
+      const raw = gameStorage.getItem(k);
       if (raw && !isCompressed(raw) && raw.length > 2) {
         const packed = compressWithMark(raw);
-        if (packed.length < raw.length) localStorage.setItem(k, packed);   // 只在确实变小时替换
+        if (packed.length < raw.length) gameStorage.setItem(k, packed);   // 只在确实变小时替换
       }
     } catch { /* 配额/异常都别中断启动 */ }
   }

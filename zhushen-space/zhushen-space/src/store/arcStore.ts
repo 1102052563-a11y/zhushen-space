@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ════════════════════════════════════════════
    🧭 故事弧线（借鉴 story-oracle「故事弧线」思想·代码全自写）：多拍长线幕后引导的进度数据。

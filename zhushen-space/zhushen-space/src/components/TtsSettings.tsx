@@ -1,6 +1,7 @@
 import { useTts, type CloudProvider, type LocalProvider, type SovitsVoice } from '../store/ttsStore';
 import { useNpc } from '../store/npcStore';
 import { ttsVoices, speakLine, resolveNpcVoice, ttsSupported } from '../systems/tts';
+import { isDesktop } from '../platform';
 
 /* 语音朗读设置页：引擎与后端 / 语速 / 音色分配（旁白·主角·每 NPC）。
    分区卡片、留白充足，取代原来挤在小按钮弹窗里的形态。
@@ -60,6 +61,7 @@ export default function TtsSettings({ onClose }: { onClose: () => void }) {
   const voices = ttsVoices();
   const local = tts.engine === 'local';
   const cloud = tts.engine !== 'webspeech' && !local;   // 'edge' 是旧持久化值 → 仍当云（见 tts.ts getEngine）
+  const desktop = isDesktop();
   const npcs = Object.values(useNpc.getState().npcs)
     .filter((r) => r.name && r.name !== r.id && !r.isDead)
     .sort((a, b) => (b.onScene ? 1 : 0) - (a.onScene ? 1 : 0));
@@ -92,6 +94,7 @@ export default function TtsSettings({ onClose }: { onClose: () => void }) {
                 <div className="mt-4 pt-4 border-t border-edge/40 space-y-3">
                   <div>
                     <div className="text-[12px] text-dim mb-1.5">云后端</div>
+                    {desktop && <p className="text-[12px] text-amber-300/80 mb-2">云 TTS 会将朗读文本和所选服务的密钥发送给语音网关。需要直连本机服务时，请选择「自部署」。</p>}
                     <div className="flex gap-2 flex-wrap">
                       {PROVIDERS.map(([p, lbl]) => (
                         <button key={p} onClick={() => tts.set({ cloudProvider: p })}
@@ -128,7 +131,7 @@ export default function TtsSettings({ onClose }: { onClose: () => void }) {
               {local && (
                 <div className="mt-4 pt-4 border-t border-edge/40 space-y-3">
                   <div>
-                    <div className="text-[12px] text-dim mb-1.5">自部署后端 <span className="text-dim/50">（跑在你自己电脑上 · 浏览器直连，不经网关）</span></div>
+                    <div className="text-[12px] text-dim mb-1.5">自部署后端 <span className="text-dim/50">（跑在你自己电脑上 · {desktop ? '桌面端' : '浏览器'}直连，不经网关）</span></div>
                     <div className="flex gap-2 flex-wrap">
                       {LOCAL_PROVIDERS.map(([p, lbl]) => (
                         <button key={p} onClick={() => tts.set({ localProvider: p })}
@@ -170,9 +173,11 @@ export default function TtsSettings({ onClose }: { onClose: () => void }) {
 
                       <div className="text-[12px] text-dim/60 leading-relaxed space-y-1 pt-1">
                         <p>① 在 GPT-SoVITS 目录跑 <code className="text-slate-300">python api_v2.py -a 127.0.0.1 -p 9880</code>，保持它开着。</p>
-                        <p>② <b className="text-slate-400">不用给它改任何代码</b>：本引擎用 <code className="text-slate-300">&lt;audio&gt;</code> 直接播 <code className="text-slate-300">GET /tts</code>，不受 CORS 限制。</p>
-                        <p>③ 本站是 HTTPS，Chrome 142+ 首次连本地会弹「允许访问本地网络」→ 点<b className="text-slate-400">允许</b>。</p>
-                        <p>④ 没声音时按 F12 看 Console，本引擎会打出失败原因和完整请求 URL（直接贴浏览器地址栏就能验）。</p>
+                        {desktop ? <p>② 桌面端默认直连获取整段 WAV。开启流式后由播放器边下载边播放，播放异常时可关闭流式重试。</p> : <>
+                          <p>② <b className="text-slate-400">不用给它改任何代码</b>：本引擎用 <code className="text-slate-300">&lt;audio&gt;</code> 直接播 <code className="text-slate-300">GET /tts</code>，不受 CORS 限制。</p>
+                          <p>③ 本站是 HTTPS，Chrome 142+ 首次连本地会弹「允许访问本地网络」→ 点<b className="text-slate-400">允许</b>。</p>
+                          <p>④ 没声音时按 F12 看 Console，本引擎会打出失败原因和完整请求 URL（直接贴浏览器地址栏就能验）。</p>
+                        </>}
                       </div>
                     </div>
                   )}
@@ -183,7 +188,7 @@ export default function TtsSettings({ onClose }: { onClose: () => void }) {
                       <input value={tts.localOpenaiKey} onChange={(e) => tts.set({ localOpenaiKey: e.target.value })} type="password" placeholder="API Key（本地服务多半不用，留空）" className={inputCls} />
                       <input value={tts.localOpenaiModel} onChange={(e) => tts.set({ localOpenaiModel: e.target.value })} placeholder="model（如 tts-1 / kokoro）" className={inputCls} />
                       <input value={tts.localOpenaiVoiceList} onChange={(e) => tts.set({ localOpenaiVoiceList: e.target.value })} placeholder="音色名，逗号分隔（如 zf_xiaobei,zm_yunxi）" className={inputCls} />
-                      <p className="text-[12px] text-dim/60 leading-relaxed">任何在本机说 OpenAI <code className="text-slate-300">/v1/audio/speech</code> 的服务都能接（kokoro-fastapi / openedai-speech / GPT-SoVITS 的套壳…）。⚠ 这条是 POST，<b className="text-slate-400">绕不开 CORS</b> —— 服务端必须允许本站来源，否则只会看到「Failed to fetch」。要零配置就用上面的 GPT-SoVITS 原生。</p>
+                      <p className="text-[12px] text-dim/60 leading-relaxed">支持本机的 OpenAI 兼容 <code className="text-slate-300">/v1/audio/speech</code> 服务（kokoro-fastapi / openedai-speech / GPT-SoVITS 等）。{desktop ? '桌面端直连，无需开启 CORS。' : '网页端需要服务端通过 CORS 允许本站来源。'}</p>
                     </div>
                   )}
                 </div>

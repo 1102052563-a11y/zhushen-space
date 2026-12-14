@@ -70,11 +70,29 @@ export interface AgentRunResult {
   protocolUsed: 'native' | 'text';
 }
 
+/** 绑定到本次输入之前的历史。恢复检查点时用它验证对话和提示词规则。 */
+export interface AgentHistoryRef {
+  anchorId: number;
+  length: number;
+  lastId: number;
+  digest: string;
+  rules: string;
+}
+
+export interface AgentHistorySource {
+  readonly length: number;
+  /** 绝对楼层从 0 起。受单页字节预算影响，返回楼数可以少于 limit。 */
+  page(start: number, limit: number): Promise<{ role: string; content: string }[]>;
+}
+
 /** 运行输入快照（游戏侧只读数据，callApi 组装时传入） */
 export interface AgentRunInputs {
   userText: string;
-  /** 全量历史楼层（prompt 视图），index 即楼层号（0 起） */
+  /** 网页和旧检查点内嵌的 prompt 视图。使用分页历史时为空数组。 */
   history: { role: string; content: string }[];
+  historyRef?: AgentHistoryRef;
+  /** 只在本次运行中使用，检查点只保留 historyRef。 */
+  historySource?: AgentHistorySource;
   /** 本回合命中的世界书条目（含常驻） */
   wbHits: { name: string; content: string; constant?: boolean }[];
 }
@@ -101,6 +119,8 @@ export interface AgentNarrativeSettings {
   reviewerEnabled?: boolean;
   /** P2·最多评几轮（1~3；达到次数后 finish 直接放行），默认 1 */
   reviewerPasses?: number;
+  /** 同轮相邻的 agent_delegate 最多两个并行。缺省关闭，工具结果始终按请求顺序回填。 */
+  parallelDelegates?: boolean;
 }
 
 /** P2·配置档案（命名快照）：抓取当前 Agent 配置 + 独立 API + 路由，一键应用切换。
@@ -121,6 +141,7 @@ export const AGENT_DEFAULTS: AgentNarrativeSettings = {
   maxToolCalls: 40,
   toolToggles: { dice_roll: false },
   useTextApi: false,
+  parallelDelegates: false,
 };
 
 /** 模型一轮响应（transport 解析后） */

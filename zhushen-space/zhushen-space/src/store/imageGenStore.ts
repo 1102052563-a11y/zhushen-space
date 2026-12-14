@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
+import { isDesktop } from '../platform';
 
 /* ════════════════════════════════════════════
    生图设置（image generation）——多服务：NAI / OpenAI / Gemini / ComfyUI / 自定义
@@ -18,6 +19,7 @@ export const IMG_SERVICES: { value: ImgService; label: string }[] = [
 ];
 
 export interface NaiConfig {
+  desktopWebProxy?: boolean;
   apiUrl: string;            // https://image.novelai.net（自动补 /ai/generate-image）
   corsProxy: string;         // CORS 代理（NAI 官方端点无 CORS，浏览器必须经代理）。两种写法：①含 {url} 前缀式 如 https://yourproxy/?url={url} ②否则头式：请求发到该地址、把真实 NAI 地址放 X-Upstream 头（兼容 fanren 代理）
   apiToken: string;          // Persistent API Token
@@ -38,6 +40,7 @@ export interface NaiConfig {
 
 /* OpenAI 兼容图片（openai / gemini / custom 共用此结构）*/
 export interface OpenAIImgConfig {
+  desktopWebProxy?: boolean;
   baseUrl: string; apiKey: string; model: string;
   size: string; quality: string;     // size "1024x1024"，quality high/medium/low
   corsProxy?: string;                 // CORS 代理（绕过浏览器跨域；中转站转发成功但浏览器拦响应/白扣次数时用）。①含 {url} 前缀式 ②否则 代理/真实地址(去协议)。留空=直连
@@ -312,8 +315,19 @@ interface ImageGenState extends ImageGenSettings {
   resetStyles: () => void;
 }
 
-/* OpenAI/Gemini/自定义 图片接口默认 CORS 代理（Cloudflare Pages 同源 /proxy/<upstream>）。默认填好，玩家可改/清空，改后持久化、刷新不丢。*/
-export const DEFAULT_IMG_CORS_PROXY = 'https://zhushen-space.pages.dev/proxy';
+// 网页旧配置已自动填入 Pages 代理。桌面导入时默认直连，不把凭证转发给该代理。
+const WEB_IMG_PROXY = 'https://zhushen-space.pages.dev/proxy';
+export const DEFAULT_IMG_CORS_PROXY = isDesktop() ? '' : WEB_IMG_PROXY;
+function isWebProxy(value: string): boolean {
+  return value.trim().replace(/\/+$/, '') === WEB_IMG_PROXY;
+}
+export function imageProxyValue(cfg: NaiConfig | OpenAIImgConfig): string {
+  const value = cfg.corsProxy ?? '';
+  return isDesktop() && !cfg.desktopWebProxy && isWebProxy(value) ? '' : value;
+}
+export function imageProxyPatch(corsProxy: string) {
+  return { corsProxy, desktopWebProxy: isDesktop() && isWebProxy(corsProxy) };
+}
 const DEFAULT_OPENAI_IMG: OpenAIImgConfig = { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-image-1', size: '1024x1024', quality: 'high', corsProxy: DEFAULT_IMG_CORS_PROXY };
 
 export const useImageGen = create<ImageGenState>()(

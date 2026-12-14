@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import { useCharacters } from './characterStore';
 import { usePlayer } from './playerStore';
 import { useItems } from './itemStore';

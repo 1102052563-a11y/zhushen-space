@@ -1,5 +1,18 @@
 node_modules
 dist
+dist-desktop/
+dist-desktop-resources/
+dist-packs/
+.pack-stage-*/
+dist-windows/
+dist-offline/
+dist-installer/
+dist-installer-archive/
+.installer-stage-*/
+*.key.dpapi
+.desktop-stage-*/
+src-tauri/target/
+src-tauri/gen/
 .DS_Store
 *.local
 # 强化老板立绘：由 vite 插件从仓库根 图片/<老板>/阶段N/ 自动同步生成，源已入库，副本不入库

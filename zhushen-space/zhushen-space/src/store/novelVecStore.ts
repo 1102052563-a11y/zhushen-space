@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* 向量资料库（原著当世界书）设置 + 玩家自建索引登记表。
    - settings：查询那一下用的 embedding 接口与检索参数（内置预建向量 public/novel-vectors/* 也用它查询）。

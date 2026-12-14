@@ -1,4 +1,5 @@
 import type { Player } from '../types';
+import { gameStorage } from '../platform/gameStorage';
 
 const KEY = 'zhushen-save-v1';
 
@@ -13,7 +14,7 @@ const VERSION = 1;
 export function writeSave(player: Player, enhanceLevels: Record<string, number>) {
   const data: SaveData = { version: VERSION, player, enhanceLevels };
   try {
-    localStorage.setItem(KEY, JSON.stringify(data));
+    gameStorage.setItem(KEY, JSON.stringify(data));
   } catch {
     // localStorage 不可用时静默忽略（如隐私模式）
   }
@@ -21,7 +22,7 @@ export function writeSave(player: Player, enhanceLevels: Record<string, number>)
 
 export function loadSave(): SaveData | null {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = gameStorage.getItem(KEY);
     if (!raw) return null;
     const data = JSON.parse(raw) as SaveData;
     if (data.version !== VERSION) return null; // 版本不匹配时可在此做迁移
@@ -33,7 +34,7 @@ export function loadSave(): SaveData | null {
 
 export function clearSave() {
   try {
-    localStorage.removeItem(KEY);
+    gameStorage.removeItem(KEY);
   } catch {
     /* noop */
   }

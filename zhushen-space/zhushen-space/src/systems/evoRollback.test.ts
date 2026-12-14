@@ -1,11 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import { rollbackEvoDomains } from './saveManager';
+import { compressWithMark } from './compressedStorage';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
 
 const persisted = (state: any) => JSON.stringify({ state, version: 0 });
 
 describe('rollbackEvoDomains 回滚演化变量域（数据库引入②）', () => {
+  it('可以恢复压缩的演化快照', () => {
+    const raw = compressWithMark(persisted({ npcs: { C8: { name: '测试角色' } } }));
+    expect(rollbackEvoDomains({ turn: 8, stores: { 'drpg-npc': raw } })).toContain('drpg-npc');
+    expect(useNpc.getState().npcs.C8.name).toBe('测试角色');
+  });
   it('★把 npc / items 还原到快照、跳过非回滚域', () => {
     // 现状：被"演化"改坏
     useNpc.setState({ npcs: { C1: { id: 'C1', name: '改坏的名字', realm: '一阶', items: [] } } } as any);

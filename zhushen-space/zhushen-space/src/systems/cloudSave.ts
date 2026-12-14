@@ -3,7 +3,7 @@
 // 下载=取回整档，经 importSlot 落成一个**新的本地存档槽**（不覆盖现有本地档）。
 import { mpBase } from './mpConfig';
 import { saveDb } from './saveDb';
-import { importSlot } from './saveManager';
+import { externalSlot, importSlot } from './saveManager';
 
 const TOKEN_KEY = 'drpg-cloud-token';
 const USER_KEY = 'drpg-cloud-user';
@@ -129,7 +129,7 @@ export async function cloudListSaves(): Promise<CloudSaveMeta[]> {
 export async function cloudUpload(localSlotId: string): Promise<void> {
   const slot: any = await saveDb.get(localSlotId);
   if (!slot) throw new Error('本地存档不存在');
-  const blob = JSON.stringify(slot);
+  const blob = JSON.stringify(await externalSlot(slot));
   const meta = {
     id: slot.id, name: slot.name, updatedAt: slot.updatedAt || Date.now(),
     turn: slot.preview?.turn || 0, playerName: slot.preview?.playerName || '',

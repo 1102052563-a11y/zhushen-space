@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import type { PlayerAttrs } from './playerStore';
 
 /* 自定义能量条（MVP·仅主角·纯展示+剧情资源）：HP/EP 之外玩家自设的资源条，

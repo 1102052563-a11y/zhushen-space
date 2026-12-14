@@ -1,6 +1,11 @@
-import { useRef, useState, useEffect, type ChangeEvent } from 'react';
+import { lazy, Suspense, useRef, useState, useEffect, type ChangeEvent } from 'react';
 import { useSettings, endpointToConfig, type WorldBook, type WorldBookEntry, type TextGenPreset, type STPromptEntry, type RegexScript, type ApiEndpoint } from '../store/settingsStore';
 import { apiChatFallback, fetchWithProxy, gwProxyBase } from '../systems/apiChat';
+import { isDesktop } from '../platform';
+import { modelFetch } from '../platform/network';
+import ModelTaskPanel from './ModelTaskPanel';
+import { backgroundQueue } from '../systems/apiThrottle';
+import { reloadGame } from '../platform/storageLifecycle';
 import { chatUrlFor, modelsFetchArgs, endsWithVersionSegment, normalizeApiBase, OMITTABLE_PARAMS } from '../systems/apiUrl';
 import { READING_FONTS, readingFontStack } from '../systems/readingFonts';
 import { UI_THEMES } from '../systems/uiThemes';
@@ -51,8 +56,11 @@ import ChannelManager from './ChannelManager';
 import ImageGenManager from './ImageGenManager';
 import { useMisc } from '../store/miscStore';
 import { useNovelVec } from '../store/novelVecStore';
-import { buildMemPool, ensureVectors as factVecEnsure, vecStatus as factVecStatus, clearAllVectors as factVecClear, loadAll as factVecLoadAll } from '../systems/factVec';
+import { buildMemPool, inspectVectors, ensureVectors as factVecEnsure, vecStatus as factVecStatus, clearAllVectors as factVecClear, loadAll as factVecLoadAll } from '../systems/factVec';
 import { chronicleRecallCorpus } from '../systems/tablePrompt';   // 纪要召回语料（与 App 正文召回同一池口径）
+
+const DesktopUpdatePanel = lazy(() => import('./DesktopUpdatePanel'));
+const ResourcePacksPanel = lazy(() => import('./ResourcePacksPanel'));
 
 interface SettingsPanelProps {
   onClose: () => void;
@@ -60,7 +68,7 @@ interface SettingsPanelProps {
   initialPage?: string;         // P4·空态深链：面板经 navBus.openSettingsPage 请求直达的子页（如 'arena-manager'）
 }
 
-type Page = 'home' | 'world-detail' | 'textgen-detail' | 'regex-detail' | 'general' | 'variables' | 'table-manager' | 'item-manager' | 'player-manager' | 'npc-manager' | 'pet-manager' | 'entry-judge-manager' | 'faction-manager' | 'territory-manager' | 'team-manager' | 'cosmos-manager' | 'memory-manager' | 'misc-manager' | 'quest-manager' | 'map-manager' | 'channel-manager' | 'novelvec-manager' | 'codex-manager' | 'dice-manager' | 'combat-manager' | 'arena-manager' | 'enhance-manager' | 'skilltree-manager' | 'subprof-manager' | 'joy-manager' | 'casino-manager' | 'abyss-manager' | 'craft-manager' | 'narrative-memory' | 'vector-memory' | 'image-gen' | 'appearance' | 'prompt-center';
+type Page = 'resource-packs' | 'desktop-updates' | 'model-tasks' | 'home' | 'world-detail' | 'textgen-detail' | 'regex-detail' | 'general' | 'variables' | 'table-manager' | 'item-manager' | 'player-manager' | 'npc-manager' | 'pet-manager' | 'entry-judge-manager' | 'faction-manager' | 'territory-manager' | 'team-manager' | 'cosmos-manager' | 'memory-manager' | 'misc-manager' | 'quest-manager' | 'map-manager' | 'channel-manager' | 'novelvec-manager' | 'codex-manager' | 'dice-manager' | 'combat-manager' | 'arena-manager' | 'enhance-manager' | 'skilltree-manager' | 'subprof-manager' | 'joy-manager' | 'casino-manager' | 'abyss-manager' | 'craft-manager' | 'narrative-memory' | 'vector-memory' | 'image-gen' | 'appearance' | 'prompt-center';
 type Tab = 'worldbook' | 'api' | 'prompt' | 'preset' | 'agent-preset' | 'global-regex' | 'preset-regex';
 
 function DetailLayout({ title, onBack, tabs, activeTab, onTab, children }: {
@@ -109,19 +117,26 @@ export default function SettingsPanel({ onClose, onOpenSaveLoad, initialPage }: 
 
   if (page === 'prompt-center') { return <PromptCenterPanel onClose={() => setPage('home')} />; }
 
-  if (page === 'general') {
+  if (page === 'general' || ((page === 'model-tasks' || page === 'desktop-updates' || page === 'resource-packs') && isDesktop())) {
+    const titles = { general: '综合设置', 'model-tasks': 'AI 任务中心', 'desktop-updates': '版本与更新', 'resource-packs': '资源管理中心' };
     return (
       <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
         <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
           <button onClick={() => setPage('home')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
             ← 系统设置
           </button>
-          <span className="text-sm font-mono text-dim">综合设置</span>
-          <div className="w-20" />
+          <span className="text-sm font-mono text-dim">{titles[page]}</span>
+          {page === 'model-tasks' ? <button type="button" className="text-sm text-god" onClick={onClose}>返回游戏</button> : <div className="w-20" />}
         </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <div className="max-w-xl mx-auto">
-            <GeneralSettingsSection />
+        <div key={page} className="flex-1 overflow-y-auto p-6 max-lg:p-3">
+          <div className={page === 'resource-packs' ? 'max-w-3xl mx-auto' : 'max-w-xl mx-auto'}>
+            {page === 'resource-packs' ?
+              <Suspense fallback={<p className="text-sm text-dim">正在读取资源清单…</p>}><ResourcePacksPanel /></Suspense> :
+              page === 'general' ? <GeneralSettingsSection /> : page === 'desktop-updates' ?
+              <Suspense fallback={<p className="text-sm text-dim">正在读取更新设置…</p>}><DesktopUpdatePanel /></Suspense> : <>
+              <ModelTaskPanel />
+              <ApiThrottleSection />
+            </>}
           </div>
         </div>
       </div>
@@ -781,6 +796,9 @@ export default function SettingsPanel({ onClose, onOpenSaveLoad, initialPage }: 
       <div className="flex-1 overflow-y-auto p-8">
         <div className="max-w-md mx-auto space-y-3 pt-8">
           <SettingsMenuItem icon="⚙️" title="综合设置"  desc="历史楼层限制、全局显示与行为偏好"  onClick={() => setPage('general')} />
+          {isDesktop() && <SettingsMenuItem icon="📶" title="AI 任务中心" desc="暂停后台队列、管理请求优先级、查看运行日志" onClick={() => setPage('model-tasks')} />}
+          {isDesktop() && <SettingsMenuItem icon="⬇️" title="版本与更新" desc="查看 Windows 客户端版本，检查、下载与安装更新" onClick={() => setPage('desktop-updates')} />}
+          {isDesktop() && <SettingsMenuItem icon="📦" title="资源管理中心" desc="按需安装、更新、校验和修复百科、立绘与向量库" onClick={() => setPage('resource-packs')} />}
           <SettingsMenuItem icon="🌍" title="世界选择"  desc="配置 API、提示词与世界书"        onClick={() => { setPage('world-detail');  setTab('worldbook'); }} />
           <SettingsMenuItem icon="📖" title="正文生成"  desc="配置正文 API、世界书与生成预设"  onClick={() => { setPage('textgen-detail'); setTab('worldbook'); }} />
           <SettingsMenuItem icon="🎛️" title="预设中心"  desc="各功能主提示词一站编辑 · 恢复默认 / 导入 / 导出" onClick={() => setPage('prompt-center')} />
@@ -2099,6 +2117,14 @@ function AgentNarrativeSection() {
           </div>
           <div className="space-y-1.5 pt-1 border-t border-cyan-700/20">
             <label className="flex items-center gap-2 cursor-pointer">
+              <input type="checkbox" checked={cfg.parallelDelegates === true}
+                onChange={(e) => setCfg({ parallelDelegates: e.target.checked })} />
+              <span className="text-sm text-cyan-200">并行委派子 Agent</span>
+            </label>
+            <div className="text-xs text-dim">同一轮连续委派多个任务时，最多同时执行两个，结果按原顺序交给主 Agent。默认依次执行。若接口限制并发，请保持关闭。</div>
+          </div>
+          <div className="space-y-1.5 pt-1 border-t border-cyan-700/20">
+            <label className="flex items-center gap-2 cursor-pointer">
               <input type="checkbox" checked={!!cfg.reviewerEnabled} onChange={(e) => setCfg({ reviewerEnabled: e.target.checked })} />
               <span className="text-sm text-cyan-200">🧐 评稿子代理（P2·可选）</span>
             </label>
@@ -2800,6 +2826,7 @@ function ApiLibrarySection() {
   const [profMsg, setProfMsg] = useState('');
   const [gwUrl, setGwUrl] = useState(() => { try { return localStorage.getItem('drpg-gateway-url') || ''; } catch { return ''; } });
   const [gwTesting, setGwTesting] = useState(false);
+  const desktop = isDesktop();
   const [gwTest, setGwTest] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[13px] font-mono text-slate-200 outline-none focus:border-god';
@@ -2811,20 +2838,20 @@ function ApiLibrarySection() {
     setGwTesting(true); setGwTest(null);
     const timedFetch = async (u: string) => {
       const ac = new AbortController();
-      const t = setTimeout(() => ac.abort(), 5000);
-      try { return await fetch(u, { signal: ac.signal }); } finally { clearTimeout(t); }
+      const t = setTimeout(() => ac.abort(), desktop ? 60_000 : 5000);
+      try { return await modelFetch(u, { signal: ac.signal }); } finally { clearTimeout(t); }
     };
     try {
       const r = await timedFetch(base + '/health');
       const j = await r.json().catch(() => null);
-      if (r.ok && j?.ok) { setGwTest({ ok: true, msg: `✓ 已连通 ${j.service || '网关'} v${j.version || '?'} —— 代理转发已优先走它（家宽 IP）` }); return; }
+      if (r.ok && j?.ok) { setGwTest({ ok: true, msg: `✓ 已连通 ${j.service || '网关'} v${j.version || '?'}` + (desktop ? '' : ' —— 代理转发已优先走它（家宽 IP）') }); return; }
       // /health 不存在（老式 worker）→ 探通用代理路由：空 ?url= 会回 400 + 特征报错，仍证明网关活着
       const r2 = await timedFetch(base + '/api/gw/proxy');
       const j2 = await r2.json().catch(() => null);
-      if (String(j2?.error?.message || '').includes('代理')) { setGwTest({ ok: true, msg: '✓ 已连通（wrangler dev worker）—— 代理转发已优先走它' }); return; }
+      if (String(j2?.error?.message || '').includes('代理')) { setGwTest({ ok: true, msg: '✓ 已连通（wrangler dev worker）' + (desktop ? '' : '—— 代理转发已优先走它') }); return; }
       setGwTest({ ok: false, msg: `✗ 有响应但不像网关（HTTP ${r.status}）——地址填对了吗？` });
-    } catch {
-      setGwTest({ ok: false, msg: '✗ 连不上——先双击「启动本地网关.bat」（下方可下载），窗口开着别关，再点我' });
+    } catch (error) {
+      setGwTest({ ok: false, msg: desktop ? String(error) : '✗ 连不上——先双击「启动本地网关.bat」（下方可下载），窗口开着别关，再点我' });
     } finally { setGwTesting(false); }
   }
 
@@ -2886,7 +2913,7 @@ function ApiLibrarySection() {
     if (!ep.baseUrl || !ep.apiKey) { setErrById((p) => ({ ...p, [ep.id]: '请先填写地址和 Key' })); return; }
     setLoadingId(ep.id); setErrById((p) => ({ ...p, [ep.id]: '' }));
     try {
-      const res = await fetchWithProxy(...modelsFetchArgs(ep));
+      const res = await fetchWithProxy(...modelsFetchArgs(ep, desktop ? AbortSignal.timeout(60_000) : undefined));
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       const list = (json.data ?? json.models ?? []).map((m: any) => m.id ?? m.name ?? '').filter(Boolean).sort();
@@ -2900,28 +2927,28 @@ function ApiLibrarySection() {
 
   return (
     <div className="space-y-3">
-      <SectionTitle title="API 接口库" desc="统一填写并管理 LLM 接口（可多条）。各功能的 API 设置页可「⚡ 接口库快捷填入」，不必逐个手填。Key 仅存本地浏览器。" />
+      <SectionTitle title="API 接口库" desc={desktop ? '桌面版通过 Rust 直连所填地址。每次启动后首次访问新地址时需确认，连接失败不会自动切到云端代理。Key 保存在本机。' : '统一填写并管理 LLM 接口（可多条）。各功能的 API 设置页可「⚡ 接口库快捷填入」，不必逐个手填。Key 仅存本地浏览器。'} />
       <div className="rounded-lg border border-edge/60 bg-panel px-3 py-2 space-y-1.5">
-        <div className="text-[12px] font-mono text-dim/60">本地网关地址<span className="text-dim/40">（选填 · 让中转看到你家 IP＝SillyTavern 本地后端同款待遇，专治「酒馆能用、网页被拒/403/被盾」）</span></div>
+        <div className="text-[12px] font-mono text-dim/60">本地网关地址<span className="text-dim/40">{desktop ? '（选填，仅在下方为接口启用代理时使用。代理会收到请求内容和 Key。）' : '（选填 · 让中转看到你家 IP＝SillyTavern 本地后端同款待遇，专治「酒馆能用、网页被拒/403/被盾」）'}</span></div>
         <input value={gwUrl}
           onChange={(e) => { const v = e.target.value; setGwUrl(v); setGwTest(null); try { v.trim() ? localStorage.setItem('drpg-gateway-url', v.trim()) : localStorage.removeItem('drpg-gateway-url'); } catch { /* ignore */ } }}
-          placeholder="留空=云端网关；本机填 http://localhost:8787；手机填 http://电脑局域网IP:8787" className={inputCls} />
+          placeholder={desktop ? '例如 http://localhost:8787' : '留空=云端网关；本机填 http://localhost:8787；手机填 http://电脑局域网IP:8787'} className={inputCls} />
         <div className="flex items-center gap-2 flex-wrap">
           <button onClick={() => void testLocalGateway()} disabled={gwTesting || !gwUrl.trim()}
             className="text-[12px] font-mono px-2.5 py-1 rounded border border-god/40 text-god hover:bg-god/10 disabled:opacity-40 transition-colors">{gwTesting ? '◌ 测试中…' : '🔌 测试连通'}</button>
-          <button onClick={() => { downloadTextFile('local-gateway.mjs', localGatewaySrc); setTimeout(() => downloadTextFile('启动本地网关.bat', localGatewayBat), 250); }}
+          {!desktop && <button onClick={() => { downloadTextFile('local-gateway.mjs', localGatewaySrc); setTimeout(() => downloadTextFile('启动本地网关.bat', localGatewayBat), 250); }}
             title="下载网关脚本 + Windows 启动器（两个文件，请放进同一个文件夹；浏览器若询问「下载多个文件」请允许）"
-            className="text-[12px] font-mono px-2.5 py-1 rounded border border-edge text-dim hover:border-god/40 hover:text-god transition-colors">⬇ 下载启动器（脚本+.bat）</button>
+            className="text-[12px] font-mono px-2.5 py-1 rounded border border-edge text-dim hover:border-god/40 hover:text-god transition-colors">⬇ 下载启动器（脚本+.bat）</button>}
           {gwTest && <span className={`text-[12px] font-mono ${gwTest.ok ? 'text-god' : 'text-blood'}`}>{gwTest.msg}</span>}
         </div>
-        <div className="text-[11px] text-dim/40 font-mono leading-relaxed">
+        {!desktop && <div className="text-[11px] text-dim/40 font-mono leading-relaxed">
           网页出于浏览器安全<span className="text-slate-300">不能替你启动本地程序</span>，所以是「一次下载、之后双击」：
           ① 点上方下载，两个文件放<span className="text-slate-300">同一文件夹</span>（电脑需装过 <a href="https://nodejs.org/" target="_blank" rel="noopener noreferrer" className="text-god hover:underline">Node.js</a>，LTS 一路下一步）；
           ② 双击 <code className="text-god">启动本地网关.bat</code>，窗口保持开着；
           ③ 上方填 <code className="text-god">http://localhost:8787</code> → 点「测试连通」。
           之后所有代理转发<span className="text-god">优先走本机（你家宽带 IP）</span>；脚本没开会自动回退云端网关，游戏不受影响。
           手机玩：与电脑同一 WiFi，填电脑局域网 IP（个别浏览器在 https 站点会拦局域网 http 请求）。仓库用户也可直接跑 <code>tools/local-gateway/</code> 下的同名文件。
-        </div>
+        </div>}
       </div>
       <div className="border border-edge rounded-lg bg-panel divide-y divide-edge/50">
         {(library ?? []).length === 0 && (
@@ -3051,7 +3078,7 @@ function ApiLibrarySection() {
                   {!/\/api\/gw\/(aistudio|vertex)/.test(ep.baseUrl || '') && (
                     <button onClick={() => toggleProxy(ep)} title="http裸IP / 无CORS / 无HTTPS 的中转，套上网关后端转发即可用（仿 SillyTavern 后端）"
                       className="shrink-0 px-2.5 py-1 text-[12px] font-mono border border-edge text-dim hover:text-god hover:border-god/40 rounded transition-colors">
-                      {(ep.baseUrl || '').includes('/api/gw/proxy') ? '↩ 取消代理' : '🛡 经网关代理'}
+                      {(ep.baseUrl || '').includes('/api/gw/proxy') ? '↩ 取消代理' : desktop && !gwUrl.trim() ? '🛡 经云端代理' : '🛡 经网关代理'}
                     </button>
                   )}
                   {testById[ep.id] && (
@@ -3117,7 +3144,11 @@ function ApiThrottleSection() {
     <label className="flex items-center justify-between gap-2 text-sm text-dim">
       <span>{label}<span className="text-dim/40 ml-1 text-[12px]">{hint}</span></span>
       <input type="number" min={min} value={th?.[key] ?? fallback}
-        onChange={(e) => setTh({ [key]: Math.max(min, Number(e.target.value) || min) })}
+        onChange={e => {
+          const value = Math.max(min, Number(e.target.value) || min);
+          setTh({ [key]: value });
+          if (isDesktop() && key === 'maxConcurrent') backgroundQueue.setMaxConcurrent(value);
+        }}
         className="w-24 bg-void border border-edge rounded px-2 py-1 text-sm font-mono text-slate-200 outline-none focus:border-god text-right" />
     </label>
   );
@@ -3224,8 +3255,8 @@ function GeneralSettingsSection() {
             <div className="flex-1">
               <div className="text-sm font-semibold text-slate-200">历史楼层限制</div>
               <div className="text-sm text-dim mt-1 leading-relaxed">
-                聊天窗口仅显示最近 N 条消息，正文 API 也只读取这些楼层作为上下文。
-                <br />设为 <span className="text-god/80 font-mono">0</span> 表示不限制（显示并发送全部历史）。
+                聊天默认显示最近 N 楼，正文 API 也按此范围读取。临时回看、搜索和跳转不会扩大模型上下文。
+                <br />设为 <span className="text-god/80 font-mono">0</span> 可浏览全部历史，同时取消此处的发送限制。
               </div>
             </div>
             <div className="shrink-0 flex items-center gap-2">
@@ -3252,7 +3283,7 @@ function GeneralSettingsSection() {
           }`}>
             {historyLimit === 0
               ? '● 当前：不限制，显示并发送全部历史楼层'
-              : `● 当前：仅显示最近 ${historyLimit} 条消息，正文 API 上下文同步截断`}
+              : `● 默认显示最近 ${historyLimit} 条，正文 API 使用相同的楼层限制`}
           </div>
         </div>
 
@@ -3805,7 +3836,7 @@ function AppearanceSettingsSection() {
                         if (!Object.keys(map).length) { window.alert('没解析到有效条目（需 {中文:译文} 对象或 [[中文,译文]] 数组，空译文会跳过）。'); return; }
                         setUserGlossary(language, map);
                         window.alert(`已导入 ${Object.keys(map).length} 条译文，即将刷新生效。`);
-                        setTimeout(() => location.reload(), 300);
+                        setTimeout(reloadGame, 300);
                       } catch (err: any) { window.alert('导入失败：' + (err?.message || err)); }
                     };
                     rd.readAsText(f);
@@ -4041,16 +4072,36 @@ function VectorMemorySettings() {
   const kwEnabled = useSettings((s) => s.narrativeMemory.enabled);
   const [building, setBuilding] = useState(false);
   const [status, setStatus] = useState('');
-  const [indexed, setIndexed] = useState<number>(() => factVecStatus().indexed);
+  const [{ indexed, skipped }, setStats] = useState(factVecStatus);
+  const [checking, setChecking] = useState(false);
+  const [coverage, setCoverage] = useState<Awaited<ReturnType<typeof inspectVectors>>>();
+  const [checkError, setCheckError] = useState('');
+  const buildAbort = useRef<AbortController | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
 
-  // 刷新后内存缓存为空 → factVecStatus() 返回 -1 显示"未加载"，让人误以为向量库丢了。
-  // 实际数据一直在 IndexedDB(drpg-factvec)；进设置页就从库里加载一次，显示真实条数。
+  // 桌面端第一次打开会分页导入旧库。检查本档只查键和模型，不调用嵌入接口。
   useEffect(() => {
     let alive = true;
-    factVecLoadAll().then(() => { if (alive) setIndexed(factVecStatus().indexed); }).catch(() => {});
+    factVecLoadAll().then(() => { if (alive) setStats(factVecStatus()); })
+      .catch(() => { if (alive) setCheckError('向量库加载失败，可点「检查本档索引」重试。'); });
     return () => { alive = false; };
   }, []);
+
+  const currentPool = () => {
+    const M = useMisc.getState();
+    const cc = cfg.chronicleRecall !== false ? chronicleRecallCorpus() : { chronicleRows: [], bigSummaries: [] };
+    return buildMemPool({ ...M, chronicleRows: cc.chronicleRows, largeSummaries: [...(M.largeSummaries ?? []), ...cc.bigSummaries] }, cfg.maxItems ?? 1000, !!cfg.factsOnly);
+  };
+  const inspect = async () => {
+    if (building || checking) return;
+    setChecking(true); setCheckError(''); setCoverage(undefined);
+    try {
+      setCoverage(await inspectVectors(currentPool(), cfg));
+      setStats(factVecStatus());
+    } catch (error) {
+      setCheckError('检查失败，' + String(error));
+    } finally { setChecking(false); }
+  };
 
   const num = (label: string, key: 'topK' | 'recentFullTextCount' | 'maxItems', min: number, max: number, hint: string) => (
     <div className="space-y-1.5">
@@ -4063,43 +4114,46 @@ function VectorMemorySettings() {
   );
 
   const rebuild = async () => {
-    if (building) return;
+    if (building || checking) return;
     if (!cfg.apiBase || !cfg.apiKey) { setStatus('请先填写 embedding 接口地址与密钥'); return; }
+    const controller = new AbortController();
+    buildAbort.current = controller;
+    setCheckError(''); setCoverage(undefined);
     setBuilding(true); setStatus('正在构建向量索引…');
     try {
-      const M = useMisc.getState();
-      // 与正文召回同一池口径（含纪要语料·见 App.tsx 向量召回分支），重建才不会漏纪要向量
-      const cc = cfg.chronicleRecall !== false ? chronicleRecallCorpus() : { chronicleRows: [], bigSummaries: [] };
-      const pool = buildMemPool({ ...M, chronicleRows: cc.chronicleRows, largeSummaries: [...(M.largeSummaries ?? []), ...cc.bigSummaries] }, cfg.maxItems ?? 1000, !!cfg.factsOnly);   // factsOnly：只索引长期事实
-      const r = await factVecEnsure(pool, cfg, { onProgress: (d, t) => setStatus(`嵌入中… ${d}/${t}`) });
-      setIndexed(factVecStatus().indexed);
-      setStatus(`完成：本次嵌入 ${r.embedded} 条，索引共 ${factVecStatus().indexed} 条（记忆池 ${pool.length} 条）`);
+      const pool = currentPool();
+      const r = await factVecEnsure(pool, cfg, { signal: controller.signal, onProgress: (d, t) => setStatus(`已保存 ${d} / ${t} 条`) });
+      setCoverage(await inspectVectors(pool, cfg));
+      setStatus(`本次新增 ${r.embedded} 条，本档共有 ${r.total} 条不同的记忆。`);
     } catch (e: any) {
-      setStatus('失败：' + (e?.message ?? e));
+      setStatus(controller.signal.aborted ? '已停止补建。已保存的批次会保留。' : '补建失败，' + (e?.message ?? e));
     } finally {
+      buildAbort.current = null;
+      setStats(factVecStatus());
       setBuilding(false);
     }
   };
 
   // 清空向量库：全局缓存（含所有存档的向量），二次确认后执行
   const doClear = async () => {
-    if (building) return;
+    if (building || checking) return;
     if (!confirmClear) { setConfirmClear(true); setTimeout(() => setConfirmClear(false), 4000); return; }
     setConfirmClear(false);
+    setChecking(true);
     try {
       await factVecClear();
-      setIndexed(factVecStatus().indexed);
-      setStatus('已清空向量库（所有存档的向量都被删除）；当前档下次召回会自动增量重嵌，或点「重建向量索引」。');
+      setStats(factVecStatus()); setCoverage(undefined); setCheckError('');
+      setStatus('已清空所有存档共享的向量缓存。下次召回时会逐批补建。');
     } catch (e: any) {
       setStatus('清空失败：' + (e?.message ?? e));
-    }
+    } finally { setChecking(false); }
   };
 
   return (
     <div className="space-y-6">
       <div className="border-b border-edge pb-3">
         <h2 className="text-base font-bold text-slate-100">向量记忆（语义召回）</h2>
-        <p className="text-sm text-dim mt-0.5">与「叙事记忆（关键词）」并行的另一套召回引擎。把长期事实/总结/世界大事随时向量化，召回时只 embed 当前情境一次→cosine 取最相关，<span className="text-god/80">无 LLM 调用、耗时近乎恒定</span>，适合长局提速。</p>
+        <p className="text-sm text-dim mt-0.5">根据当前情境从长期事实、总结、世界大事和纪要中找出相关记忆。生成向量需要调用接口，相似度匹配在本机完成。</p>
       </div>
 
       <div className="border border-amber-700/40 bg-amber-900/10 rounded-lg p-3 text-sm text-amber-200/80 leading-relaxed">
@@ -4115,6 +4169,31 @@ function VectorMemorySettings() {
           </div>
           <Toggle checked={cfg.enabled} onChange={() => set({ enabled: !cfg.enabled })} />
         </div>
+
+        <section aria-label="本档索引" className="rounded-lg border border-edge bg-void/40 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <div>
+              <div className="text-sm font-semibold text-slate-200">本档索引</div>
+              <div className="mt-1 text-xs text-dim">{isDesktop() ? 'SQLite · Rust 检索' : 'IndexedDB · 浏览器检索'} · {indexed < 0 ? (checkError ? '未加载' : '正在读取') : `全部存档共 ${indexed} 条`}</div>
+            </div>
+            <button onClick={inspect} disabled={checking || building}
+              className="px-3 py-1.5 rounded text-sm border border-god/40 text-god hover:bg-god/10 disabled:opacity-50">
+              {checking ? '处理中…' : '检查本档索引'}
+            </button>
+          </div>
+          <div aria-live="polite" className="text-xs text-dim leading-relaxed">
+            {coverage && <div className="space-y-1 mb-2">
+              <div className="break-all">上次检查 · {coverage.model}</div>
+              {coverage.total ? <>
+                <div className="flex justify-between gap-2"><span className="text-emerald-300">已索引 {coverage.present} / {coverage.total} 条</span><span>待补建 {coverage.remaining} 条</span></div>
+                <div className="h-1.5 rounded-full overflow-hidden bg-panel2"><div className="h-full bg-emerald-400" style={{ width: (coverage.present / coverage.total * 100) + '%' }} /></div>
+              </> : <span>当前存档暂无可索引的记忆。</span>}
+            </div>}
+            {skipped > 0 && <div className="text-amber-300">读取时跳过了 {skipped} 条无效向量，后续可补建。</div>}
+            {checkError && <div className="text-amber-300">{checkError}</div>}
+            本地检查按记忆内容和模型统计，不请求接口。召回时还会核对向量维度。
+          </div>
+        </section>
 
         <div className="space-y-1.5">
           <div className="text-sm font-semibold text-slate-200">Embedding 接口地址</div>
@@ -4152,7 +4231,7 @@ function VectorMemorySettings() {
         <div className="flex items-start justify-between gap-4 border-t border-edge pt-4">
           <div className="flex-1">
             <div className="text-sm font-semibold text-slate-200">只召回长期事实</div>
-            <div className="text-sm text-dim mt-1">开启后向量池<span className="text-god/70">只放长期事实</span>，小结/大结/世界大事都不进池、也不索引（召回与 rerank 精排都只针对长期事实）。切换后建议点一次「重建索引」清掉不再用的向量。</div>
+            <div className="text-sm text-dim mt-1">开启后只索引和召回长期事实。小结、大结、世界大事和纪要仍会保留，关闭后可再次参与检索。</div>
           </div>
           <Toggle checked={!!cfg.factsOnly} onChange={() => set({ factsOnly: !cfg.factsOnly })} />
         </div>
@@ -4213,19 +4292,19 @@ function VectorMemorySettings() {
         <div className="border-t border-edge pt-4 space-y-2">
           <div className="flex items-center justify-between gap-3">
             <div className="text-sm text-dim">已索引向量：<span className="font-mono text-god/80">{indexed < 0 ? '未加载' : indexed}</span> 条</div>
-            <div className="flex items-center gap-2">
-              <button onClick={doClear} disabled={building}
+            <div className="flex items-center gap-2 flex-wrap">
+              <button onClick={doClear} disabled={building || checking}
                 className={`px-3 py-1.5 rounded text-sm font-mono border transition-colors ${confirmClear ? 'border-blood/60 text-blood bg-blood/10' : 'border-edge text-dim/70 hover:text-blood hover:border-blood/40'}`}>
                 {confirmClear ? '确认清空？(含所有存档)' : '清空向量库'}
               </button>
-              <button onClick={rebuild} disabled={building}
+              <button onClick={building ? () => buildAbort.current?.abort() : rebuild} disabled={checking}
                 className={`px-3 py-1.5 rounded text-sm font-mono border transition-colors ${building ? 'border-edge text-dim/50' : 'border-god/40 text-god hover:bg-god/10'}`}>
-                {building ? '构建中…' : '重建向量索引'}
+                {building ? '停止补建' : '重建向量索引'}
               </button>
             </div>
           </div>
           {status && <div className="text-sm font-mono text-dim/70">{status}</div>}
-          <div className="text-[13px] text-dim/55 leading-relaxed">首次启用或大量积压时点一次「重建索引」做全量嵌入；之后每回合召回会自动增量补缺（每次最多 48 条）。<span className="text-dim/45">向量库是全局缓存、跨存档共享：新开/读档都不会清掉它，老档的向量一直留着；「清空向量库」会删除所有存档的向量（慎用，需重建）。</span></div>
+          <div className="text-[13px] text-dim/55 leading-relaxed">「重建向量索引」将当前存档缺少的记忆分批发给嵌入接口，可能产生费用。每回合自动补建最多 48 条。清空会删除所有存档共享的记忆向量缓存，保留记忆原文。</div>
         </div>
       </div>
     </div>

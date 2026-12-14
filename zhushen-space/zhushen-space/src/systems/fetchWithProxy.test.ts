@@ -1,8 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { fetchWithProxy } from './apiChat';
+import { fetchWithProxy, markKeyBad, markKeyGood, orderedKeys } from './apiChat';
 
-/* node 测试环境没有 location → sameOriginProxyAvailable() 为 false，fetchViaProxy 自然走「网关 worker」回退分支，
-   正好覆盖「直连失败 → 服务端代理」这条主链与「按源记忆」逻辑。同源 /proxy 分支需浏览器环境，另在线上验。
+/* node 默认没有 location，单独模拟 Pages 环境覆盖同源 /proxy。
    注意：directFailedOrigins 是模块级、跨用例保留 → 每个用例用**不同 host**，互不污染。*/
 const GW_MARK = '/api/gw/proxy?url=';
 
@@ -67,5 +66,56 @@ describe('fetchWithProxy（直连失败自动走代理 + 按源记忆，仿 fanr
     await fetchWithProxy('/relative/models', {});
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/relative/models');
+  });
+
+  it('同源兜底页被丢弃时关闭流，关闭握手不会阻塞后备网关', async () => {
+    vi.stubGlobal('location', new URL('https://pages.test/'));
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    fetchMock.mockRejectedValueOnce(new TypeError('cors'))
+      .mockResolvedValueOnce(new Response(new ReadableStream({ cancel })))
+      .mockResolvedValueOnce(new Response('ok'));
+    const response = await fetchWithProxy('https://discard.test/v1');
+    expect(await response.text()).toBe('ok');
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[1][0]).toBe('/proxy/llm');
+    expect(fetchMock.mock.calls[2][0]).toContain(GW_MARK);
+  });
+
+  it('同源代理收到自定义中止原因时停止回退', async () => {
+    vi.stubGlobal('location', new URL('https://pages.test/'));
+    const ctrl = new AbortController();
+    fetchMock.mockRejectedValueOnce(new TypeError('cors')).mockImplementationOnce(() => {
+      ctrl.abort('pause');
+      throw ctrl.signal.reason;
+    });
+    await expect(fetchWithProxy('https://paused.test/v1', { signal: ctrl.signal })).rejects.toBe('pause');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('接口切换只保留最近 128 个成功游标和 512 个冷却 Key，仍按原顺序尝试所有 Key', () => {
+    const endpoint = (i: number) => ({ baseUrl: 'https://keys-' + i + '.test', apiKey: 'a,b,c' });
+    for (let i = 0; i < 1024; i++) {
+      markKeyGood(endpoint(i), 'b');
+      markKeyBad(endpoint(i), 'c', 429);
+    }
+    expect(orderedKeys(endpoint(896))).toEqual(['b', 'a', 'c']);
+    expect(orderedKeys(endpoint(895))).toEqual(['a', 'b', 'c']);
+    expect(orderedKeys({ ...endpoint(512), apiKey: 'c,b,a' })).toEqual(['b', 'a', 'c']);
+    expect(orderedKeys({ ...endpoint(511), apiKey: 'c,b,a' })).toEqual(['c', 'b', 'a']);
+  });
+
+  it('频繁切换站点后保留近期的代理路径，旧站点重新尝试直连', async () => {
+    const url = (i: number) => 'https://origin-' + i + '.test/v1';
+    const response = new Response(null, { status: 204 });
+    fetchMock.mockImplementation(async (u: string) => {
+      if (u.includes(GW_MARK)) return response;
+      throw new TypeError('cors');
+    });
+    for (let i = 0; i < 256; i++) await fetchWithProxy(url(i));
+    fetchMock.mockClear().mockResolvedValue(response);
+    await fetchWithProxy(url(128));
+    await fetchWithProxy(url(127));
+    expect(fetchMock.mock.calls[0][0]).toContain(GW_MARK);
+    expect(fetchMock.mock.calls[1][0]).toBe(url(127));
   });
 });

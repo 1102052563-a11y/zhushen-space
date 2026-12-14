@@ -382,6 +382,7 @@ export default function NovelVecManager() {
           {status.ready ? <span className="text-emerald-300/80">✓ 已就绪：{status.count} 段（{status.sources.map((s) => `${s.name} ${s.count}`).join(' + ') || '—'}），{status.dim} 维</span>
             : status.error ? <span className="text-blood/80">✗ {status.error}</span>
             : <span className="text-dim/50">未加载（点上方按钮加载，或开启后首次发消息时自动懒加载）</span>}
+          {status.ready && status.engine !== 'idle' && <span className="block mt-1">上次检索 · {status.engine === 'worker' ? '后台线程' : '主线程兼容模式'}</span>}
         </div>
         <div className="flex gap-2 pt-1">
           <input value={testQuery} onChange={(e) => setTestQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') doTest(); }} placeholder="测试检索：输入一句剧情/设定问题…" className={`${inputCls} flex-1`} />

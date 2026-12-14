@@ -5,7 +5,7 @@
    - subagents：可被 agent_delegate 委派的子代理定义（人设指令+技能可见性+预算+可选独立接口路由）
    - writerNotes：主代理（directRunnable 档案）的作者自定义工作流指令，按预设名挂载、选中该预设时追加进系统提示词 */
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 export interface AgentSkillFile { path: string; content: string }
 export interface AgentSkill {

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ════════════════════════════════════════════
    👗 衣柜（穿搭预设）——产品概念借鉴 ST 插件 Outfit-Manager（无许可证·代码全自写）。

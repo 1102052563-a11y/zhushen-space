@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import {
   startRun, stepEnterRoom, applyBoon, descend, settleRun, corruptToFall,
   buildAllyUnit, applySinFlavor, combatAct, activateForm, applyAltar, advanceZone, boonSig, applyJudge, applyJudgeFlavor, applyEnemyPanels,

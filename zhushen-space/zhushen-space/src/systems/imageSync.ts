@@ -12,6 +12,9 @@ import { allOutfitImgs, hydrateOutfitImgs, clearOutfitImgCache, outfitImageKey }
 import { allTrainImgs, hydrateTrainImgs, clearTrainImgCache, trainImageKey } from './trainImages';
 import { useTraining } from '../store/trainingStore';
 import { logWarn } from '../utils/log';
+import { isDesktop } from '../platform';
+import { editImages, registerImageFlush, suspendImageWrites } from '../platform/images';
+import { reportStorageFailure } from '../platform/sqlite';
 
 /* ════════════════════════════════════════════
    图片同步：把各 store 内存里的 avatar/image（dataURL）镜像到 IndexedDB；
@@ -52,6 +55,45 @@ export function snapshotImages(): Record<string, string> {
 
 let last = new Map<string, string>();
 let timer: ReturnType<typeof setTimeout> | null = null;
+let suspended = false;
+let hydrated = false;
+let pending = Promise.resolve();
+let synced = pending;
+
+/** 关闭窗口或读档前立即提交尚未执行的防抖任务。仅成功时推进差异基线。 */
+export async function flushImageSync(): Promise<void> {
+  if (!isDesktop() || !hydrated || suspended) return;
+  if (timer) clearTimeout(timer);
+  timer = null;
+  const task = pending.then(async () => {
+    if (suspended) return;
+    const cur = collect();
+    const put = [...cur].filter(([key, value]) => last.get(key) !== value);
+    const remove = [...last.keys()].filter(key => !cur.has(key));
+    await editImages(put, remove);
+    last = cur;
+  });
+  // 后续任务可以在失败后重试，只有成功的任务才能标记为已同步。
+  const queued = task.catch(() => {});
+  pending = queued;
+  await task;
+  synced = queued;
+}
+
+export function suspendImageSync(): void {
+  if (!isDesktop()) return;
+  suspended = true;
+  suspendImageWrites(true);
+  if (timer) clearTimeout(timer);
+  timer = null;
+}
+
+export function resumeImageSync(): void {
+  if (!suspended) return;
+  suspended = false;
+  suspendImageWrites(false);
+  scheduleSync();
+}
 
 function syncNow(): void {
   const cur = collect();
@@ -61,22 +103,35 @@ function syncNow(): void {
   last = cur;
 }
 function scheduleSync(): void {
+  if (suspended) return;
   if (timer) clearTimeout(timer);
-  timer = setTimeout(syncNow, 800);   // 防抖，避免流式/批量写时频繁落库
+  timer = setTimeout(() => {
+    if (isDesktop()) void flushImageSync().catch(e => logWarn('imageSync.flush', e));
+    else syncNow();
+  }, 800);
 }
 
 /** 启动时：从 IndexedDB 回填图片到各 store（partialize 后 localStorage 已无图）；
     并把 store 里现有的图（可能来自旧版 localStorage）迁移进 IndexedDB，避免被 partialize 抹掉后丢失。*/
 export async function hydrateImages(): Promise<void> {
+  if (isDesktop()) registerImageFlush(flushImageSync,
+    () => hydrated && !suspended && (timer !== null || synced !== pending));
   let all: Record<string, string> = {};
-  try { all = await imageDb.getAllImg(); } catch (e) { logWarn('imageSync.hydrate', e); }   // 读失败→图回填不了(全没图),不该静默
+  try { all = await imageDb.getAllImg(); } catch (e) {
+    if (isDesktop()) {
+      reportStorageFailure(e);
+      throw e;
+    }
+    logWarn('imageSync.hydrate', e);
+  }
   try { hydrateMapImgs(all); } catch (e) { logWarn('imageSync.hydrateMap', e); }   // 🧭 地点图回填进内存缓存（面板显示 + 存档快照都吃它）
   try { hydrateOutfitImgs(all); } catch (e) { logWarn('imageSync.hydrateOutfit', e); }   // 👗 穿搭参考图回填进内存缓存（存档快照吃它；面板/生图线仍按需 getImg）
   try { hydrateTrainImgs(all); } catch (e) { logWarn('imageSync.hydrateTrain', e); }   // 🔗 调教场景图回填进内存缓存（面板缩略图墙 + 存档快照都吃它）
   if (!all || Object.keys(all).length === 0) {
     // IndexedDB 为空：把 store 现有图（旧 localStorage 迁移过来的）全量写入 IndexedDB
     last = new Map();
-    syncNow();
+    if (isDesktop()) { hydrated = true; await flushImageSync(); }
+    else syncNow();
     return;
   }
 
@@ -100,8 +155,15 @@ export async function hydrateImages(): Promise<void> {
     if (k.startsWith('item:')) { const id = k.slice(5); if (items.items.some((it) => it.id === id)) try { items.updateItem(id, { image: v }); } catch { /* */ } }
   }
   // 回填后再全量推一次：把 store 里有、但 IndexedDB 还没有的图（旧 localStorage 残留）一并迁入
-  last = new Map();
-  syncNow();
+  if (isDesktop()) {
+    // 不回写刚从磁盘读出的相同图片，也不清除尚未绑定到角色的映射。
+    last = new Map([...collect()].filter(([key, value]) => all[key] === value));
+    hydrated = true;
+    await flushImageSync();
+  } else {
+    last = new Map();
+    syncNow();
+  }
 }
 
 /** 现存实体的图片 key 全集（**只要实体存在就算 live**，不管这次 store 有没有回填到 avatar 字段）。

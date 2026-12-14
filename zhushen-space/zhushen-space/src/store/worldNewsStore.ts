@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* 🌍 世界见闻（P2·借鉴 world-backstage 舆情层）：任务世界**自己的**新闻/论坛快照——
    当地媒体在报什么、市井在传什么（与「公共频道」的契约者广场是两个虚构层）。

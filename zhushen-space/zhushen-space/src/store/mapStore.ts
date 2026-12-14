@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import { sameWorld } from '../systems/worldScope';
 import { mapImageKey, mapImgDel } from '../systems/mapImages';
 import {

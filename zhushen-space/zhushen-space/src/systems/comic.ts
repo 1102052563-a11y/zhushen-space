@@ -4,7 +4,7 @@
 //             → 合并重编页码 → 并发错峰绘画。
 //   安全档位(off/soft/safe) + 送审措辞中性化/年龄剔除（只改请求副本·正文原文不动）+ 可恢复错误自动重试。
 //   成功页立即落库（F5 后漫画库可「补齐缺页」）；全部成功可写回目标楼层（CustomEvent 桥·App 监听）。
-import { loadAll } from './chatDb';
+import { loadForDisplay } from './chatDb';
 import { toProse } from './novelExport';
 import { lenientJsonParse } from './stateParser';
 import { apiChatFallback } from './apiChat';
@@ -44,7 +44,7 @@ export interface AdaptationPlan {
 /* ── 楼层清单（UI 选范围用）：只列有正文的 AI 楼层，楼号=消息在全量列表里的 1-based 位置 ── */
 export interface FloorInfo { no: number; preview: string }
 export async function listFloors(limit = 80): Promise<FloorInfo[]> {
-  const all = await loadAll();
+  const all = await loadForDisplay();
   return all
     .map((m, i) => ({ no: i + 1, role: m.role, preview: m.role === 'assistant' ? toProse(m.content).replace(/\s+/g, ' ').trim().slice(0, 36) : '' }))
     .filter((f) => f.role === 'assistant' && f.preview)
@@ -450,7 +450,7 @@ export async function generateComic(floorNos: number[]): Promise<string | null> 
   const signal = ctrl.signal;
   useComicJob.getState().start('读取楼层剧情…');
   try {
-    const all = await loadAll();
+    const all = await loadForDisplay();
     const picked = floorNos
       .map((no) => ({ no, msg: all[no - 1] }))
       .filter((x) => x.msg && x.msg.role === 'assistant' && (x.msg.content || '').trim());
@@ -562,7 +562,7 @@ export async function restoryboardBatch(batchId: string): Promise<void> {
   const signal = ctrl.signal;
   useComicJob.getState().start('重新分镜：读取原楼层剧情…');
   try {
-    const all = await loadAll();
+    const all = await loadForDisplay();
     const picked = (batch.sourceFloors || [])
       .map((no) => ({ no, msg: all[no - 1] }))
       .filter((x) => x.msg && x.msg.role === 'assistant' && (x.msg.content || '').trim());

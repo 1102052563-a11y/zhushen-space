@@ -1,4 +1,7 @@
 import { saveDb } from './saveDb';
+import { gameStorage } from '../platform/gameStorage';
+import { isDesktop } from '../platform';
+import { activeStorageKeys } from '../platform/persist';
 import { decompressMaybe, flushPersistWrites } from './compressedStorage';   // drpg-characters 现为 lz 压缩存，读原始 localStorage 需先解压；读前先 flush 合并写盘
 import { imageDbStats } from './imageDb';                 // 图片库(drpg-images)体积/孤儿统计——查"清完存档图仍占 GB"
 import { liveEntityImageKeys } from './imageSync';        // 现存实体的图片 key 全集（判孤儿基线·实体存在即 live）
@@ -41,17 +44,19 @@ function charsFromRaw(raw: string | undefined | null): Record<string, any> {
   try { return JSON.parse(raw || '{}')?.state?.characters || {}; } catch { return {}; }
 }
 
-/** 统计 localStorage 各 drpg-/zhushen- 键体积与全局总占用 */
+/** 桌面统计已迁移的键值，不重复计算 WebView 中保留的旧副本。 */
 function lsSizes(): { lines: string[]; totalBytes: number } {
   let total = 0;
+  const encoder = isDesktop() ? new TextEncoder() : null;
   const rows: { kb: number; line: string }[] = [];
   try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i); if (!k) continue;
-      const v = localStorage.getItem(k) || '';
-      total += v.length + k.length;
+    for (const k of activeStorageKeys()) {
+      const v = gameStorage.getItem(k);
+      if (v == null) continue;
+      const size = encoder ? encoder.encode(v).byteLength : v.length;
+      total += size + k.length;
       if (/^(drpg-|zhushen-)/.test(k)) {
-        const kb = v.length / 1024;
+        const kb = size / 1024;
         rows.push({ kb, line: `  ${kb.toFixed(1).padStart(8)} KB  ${k}` });
       }
     }
@@ -65,16 +70,20 @@ export async function buildDiagnosticBundle(): Promise<string> {
   L.push('# 主神空间 · 诊断包');
   L.push(`生成时间：${new Date().toLocaleString('zh-CN', { hour12: false })}`);
 
-  // ── localStorage 体积 ──
+  flushPersistWrites();
   const { lines, totalBytes } = lsSizes();
   const mb = totalBytes / 1024 / 1024;
-  L.push(`\n## localStorage 占用：${mb.toFixed(2)} MB / ~5 MB${mb > 4.3 ? '   ⚠ 已接近上限，持久化写入可能失败！' : ''}`);
+  if (isDesktop()) L.push(`\n## 桌面游戏状态与配置（UTF-8 约 ${mb.toFixed(2)} MiB）`);
+  else L.push(`\n## localStorage 占用：${mb.toFixed(2)} MB / ~5 MB${mb > 4.3 ? '   ⚠ 已接近上限，持久化写入可能失败！' : ''}`);
   L.push(lines.length ? lines.join('\n') : '  （无 drpg-/zhushen- 键）');
 
   // ── 存储持久化 / IndexedDB 配额 ── 直接回答「存档为什么会整批消失」（存档在 IndexedDB，与上面 5MB 的 localStorage 是两回事）──
   try {
     const nav: any = typeof navigator !== 'undefined' ? navigator : null;
-    if (nav?.storage) {
+    if (isDesktop()) {
+      const estimate = await nav?.storage?.estimate?.();
+      if (estimate?.usage != null) L.push(`\n## WebView 存储用量约 ${(estimate.usage / 1048576).toFixed(0)} MiB`);
+    } else if (nav?.storage) {
       const persisted = nav.storage.persisted ? await nav.storage.persisted() : false;
       let usage = '', quota = '';
       try {
@@ -115,7 +124,7 @@ export async function buildDiagnosticBundle(): Promise<string> {
   L.push('\n## 主角角色  （内存 = 界面现在看到的；本地 = 刷新/读档后会加载的）');
   try { flushPersistWrites(); } catch { /* 诊断别因 flush 崩 */ }   // 合并写盘：先落盘，否则排程中的写会被误报成「内存 ≠ 本地」
   const memChars = (() => { try { return useCharacters.getState().characters || {}; } catch { return {}; } })();
-  const lsChars = charsFromRaw(decompressMaybe(localStorage.getItem('drpg-characters')));
+  const lsChars = charsFromRaw(decompressMaybe(gameStorage.getItem('drpg-characters')));
   const ids = Array.from(new Set([...Object.keys(memChars), ...Object.keys(lsChars)])).sort();
   if (ids.length === 0) {
     L.push('  ⚠ characterStore 为空（内存和本地都没有任何角色）');

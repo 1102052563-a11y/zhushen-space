@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* 原著路线（canon route）进度 store。
    站点数据本体在 src/data/canonRoute.ts（生成物·由懒加载面板/注入方引用，这里不 import 以免拖进主 chunk）；

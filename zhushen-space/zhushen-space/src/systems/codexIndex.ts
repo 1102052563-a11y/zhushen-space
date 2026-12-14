@@ -8,8 +8,7 @@
    1. **零订阅**：一律 `useX.getState()`，绝不 hook；调用方（MessageRow）也不许因此新增 store 订阅。
    2. **惰性重建 + 引用比对**：getCodexIndex() 每次只做 ~10 次对象引用比较（zustand 不可变更新保证
       写入必换引用）；没变直接返回上次索引。真正的重建只在实体真的增删改时发生。
-   3. **首字快筛**：扫描按 heads(Set<首字>) 过一遍，未命中的字符 O(1) 跳过；命中才按长度降序探 Map。
-      故复杂度 ≈ O(正文长度)，与词典大小无关。
+   3. **前缀快筛**：按名称前两个 UTF-16 代码单元取候选长度，仅尝试实际存在的长度，最长优先。
    4. 索引 version 单调自增，进渲染缓存签名 → 实体变了旧楼层不会拿到过期 HTML。
 
    ⚠ 匹配铁则：**位置保持**。不做 normName 那种「删标点再比对」的归一（会让下标对不上原文，
@@ -27,6 +26,7 @@ import { lunhuiCharsCached, loadLunhuiCharacters, parseLunhuiChar, stripMd } fro
 import { useMisc } from '../store/miscStore';
 import { getWorldDetail } from './worldDetail';
 import { parseWorldDetailCodex, type WorldCodexLite } from './worldDetailCodex';
+import { registerIdleCache } from './idleCaches';
 
 export type CodexKind =
   | 'npc' | 'item' | 'skill' | 'talent' | 'title' | 'subprof'
@@ -409,6 +409,12 @@ let _idx: CodexIndex | null = null;
 let _deps: unknown[] = [];
 let _ver = 0;
 
+// 放开对旧 store 对象和前缀表的引用。保留已读取的资料来源，悬浮卡下次可同步重建。
+registerIdleCache(() => {
+  _idx = null;
+  _deps = [];
+});
+
 function deps(): unknown[] {
   const t: any = (() => { try { return useTerritory.getState(); } catch { return {}; } })();
   const grab = <T,>(fn: () => T): T | undefined => { try { return fn(); } catch { return undefined; } };
@@ -460,22 +466,47 @@ export interface CodexMatch { start: number; end: number; entry: CodexEntry }
 const ASCII_WORD = /[0-9A-Za-z_]/;
 const PURE_ASCII = /^[\x00-\x7F]+$/;
 
+// 词典按不可变索引整体更换。只给实际扫描的索引建表，旧索引可随存档一起回收。
+const prefixLengths = new WeakMap<CodexIndex, Map<number, number[]>>();
+
+function prefixOf(s: string, at: number) {
+  return (s.charCodeAt(at) << 16) | s.charCodeAt(at + 1);
+}
+
+function lengthsFor(idx: CodexIndex) {
+  const previous = prefixLengths.get(idx);
+  if (previous) return previous;
+  const table = new Map<number, number[]>();
+  for (const name of idx.byName.keys()) {
+    if (name.length < 2 || name.length > idx.maxLen) continue;
+    const key = prefixOf(name, 0);
+    const lengths = table.get(key);
+    if (!lengths) table.set(key, [name.length]);
+    else if (!lengths.includes(name.length)) lengths.push(name.length);
+  }
+  for (const lengths of table.values()) if (lengths.length > 1) lengths.sort((a, b) => b - a);
+  prefixLengths.set(idx, table);
+  return table;
+}
+
 /**
  * 在纯文本片段里找实体名（最长优先·不重叠）。
  * `seen` 跨调用共享 → 同一条消息里每个实体**只标首次**（正文里主角名出现二十次不会变成二十条下划线）。
  */
 export function scanEntities(text: string, idx: CodexIndex, seen: Set<string>): CodexMatch[] {
   const out: CodexMatch[] = [];
-  if (!text || !idx.maxLen) return out;
+  if (!text || text.length < 2 || !idx.maxLen) return out;
   const n = text.length;
   const low = text.toLowerCase();       // 长度与原文一一对应（CJK 不变形，ASCII 仅换大小写）
+  const lengths = lengthsFor(idx);
   let i = 0;
-  while (i < n) {
-    if (!idx.heads.has(low[i])) { i++; continue; }
-    const max = Math.min(idx.maxLen, n - i);
+  while (i + 1 < n) {
+    const candidates = lengths.get(prefixOf(low, i));
+    if (!candidates) { i++; continue; }
     let hit: CodexEntry | undefined; let len = 0;
-    for (let L = max; L >= 2; L--) {
-      const e = idx.byName.get(low.substr(i, L));
+    for (const L of candidates) {
+      if (L > n - i) continue;
+      const e = idx.byName.get(low.slice(i, i + L));
       if (e) { hit = e; len = L; break; }
     }
     if (!hit) { i++; continue; }

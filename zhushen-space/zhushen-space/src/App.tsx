@@ -1,4 +1,17 @@
-import { type StoryImage, userToHtml, toHtmlWithImagesCached } from './systems/narrativeHtml';
+import { type StoryImage, clearNarrativeHtmlCache } from './systems/narrativeHtml';
+import { markStreamPreview } from './systems/streamPreview';
+import { PromptHistoryCache, lastAssistantText, needsFrozenHistory } from './systems/promptHistory';
+import type { ChatNavigation } from './components/ChatTimeline';
+import ConversationTimeline from './components/ConversationTimeline';
+import ConversationStatus from './components/ConversationStatus';
+import { useConversation } from './systems/useConversation';
+import { canSendFromTail } from './systems/messageWindow';
+import { materializeStoryImages, replaceSavedImages } from './platform/storyImages';
+import { flushSync } from 'react-dom';
+import { beginModelTask } from './platform/modelTasks';
+import { watchIdleMemory } from './platform/idleMemory';
+import { TaskShortcut } from './components/TaskShortcut';
+import { narrativeCheckpoints, validateNarrative, isNarrativeDraft, narrativeDraft, type NarrativeClaim, type NarrativeMeta } from './systems/narrativeCheckpoint';
 import {
   buildPerspectiveRule,
   NARRATIVE_FIRST_RULE,
@@ -147,21 +160,22 @@ import {
   tierLevelTable,
 } from './promptRules';
 
-import { useState, useRef, useEffect, useMemo, useCallback, memo, lazy, Suspense, type PointerEvent as RPointerEvent } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback, lazy, Suspense, type PointerEvent as RPointerEvent } from 'react';
 import { useGame } from './store/gameStore';
 import { useSettings, resolveApiChain, resolveAgentPreset, inferViewScopes, type WorldbookConflict } from './store/settingsStore';
 import { runRegexReplace, compileFindRegex, regexScriptApplies, escapeRegexLiteral } from './systems/regexEngine';
 import { apiChatFallback, fetchWithProxy, abortAllApiCalls, narrativeLangDirective, orderedKeys, markKeyBad, markKeyGood, isKeyRotatableStatus } from './systems/apiChat';
-import { applyOmitParams, buildProtocolRequest, protocolOf, extractStreamDelta, extractOnceContent } from './systems/apiUrl';
+import { applyOmitParams, buildProtocolRequest, protocolOf, extractOnceContent } from './systems/apiUrl';
+import { apiLogFailure, apiLogHost } from './systems/apiLog';
+import { readNarrativeStream, updatePreview } from './systems/narrativeStream';
 import { parseAllStateUpdates, stripStateBlocks, parseAllItemCommands, applyItemCommands, parseAllCharCommands, applyCharacterCommands, parseAllNpcCommands, applyNpcCommands, parseAllFactionCommands, applyFactionCommands, applyTerritoryCommands, applyTeamCommands, isEquippable, lenientJsonParse, buildItemFeedback, recordEvo, purgeItemPhaseCurrency, editToTerritoryText, editToTeamText, detectUnregisteredCurrencyGains, deferredCreateSkipReason } from './systems/stateParser';
-import { isRealNpc, sanitizeEntryName, stripLeakedThinking, streamVisibleNarrative, splitThinkStream, extractLeakedThinking, setNpcPreferredOwners, applyStateUpdates, applyAllUpdates, stripKillBlocks, stripVitalsBlocks, stripWorldSourceBlocks, collapseRunaway } from './systems/stateApply';
+import { isRealNpc, sanitizeEntryName, stripLeakedThinking, splitThinkStream, extractLeakedThinking, setNpcPreferredOwners, applyStateUpdates, applyAllUpdates, stripKillBlocks, stripVitalsBlocks, stripWorldSourceBlocks, collapseRunaway } from './systems/stateApply';
 import { buildTableFillPrompt, buildPlotStateSnapshot, chronicleRecallCorpus } from './systems/tablePrompt';   // ACU 表格数据库：填表提示词 + 剧情状态快照（喂剧情指导）+ 纪要召回语料（喂向量记忆池）
 import { applyTableEdits } from './systems/tableEditParser';   // ACU 表格数据库：<tableEdit> → tableStore（手动补填阶段直接落库，不经 applyAllUpdates）
 import { useTurnReport, recordHasActivity, type TurnApplyRecord } from './store/turnReportStore';   // 手动补填也记进 📋 变量事务报告（与自动填表同一视图）
 import { expandPromptText, makePromptExpandCtx } from './systems/promptExpand';   // 统一展开：表格模板（<if var/cell/seed/cond>/计算标签）→ ST 宏
 import { passActiveWhen } from './systems/tableTemplate';   // 🎯 activeWhen 条件门（世界书条目/自定义注入·<if cond> 语法）
 import { applyCustomInjects } from './systems/customInject';   // 🎯 自定义注入：预设中心条目 → 最终 messages（发送前最后一步）
-import { renderPhaseExpand } from './systems/renderVars';   // 🧩 渲染期变量：楼层显示时就地替换 {{getvar}}/<if var>（默认关·仅显示层）
 import { ensureSqliteMirror, needsSqlite } from './systems/tableSqlite';   // ACU 表格数据库：读路径 6b sql.js 镜像（{[db]}/{[sql]}）
 import { projectStoresToTables } from './systems/tableMigrate';   // 1c 镜像投影：project-on-read（发送前重投影，回合间的面板手改/交易/自愈也进表，读路径永不陈旧）
 import { healWatchdog } from './systems/ledger/watchdog';   // Step 10 看门狗·自愈（回合末集中跑现成 dedup 修复）
@@ -186,8 +200,8 @@ import { getNpcApi, getPetApi, trimNarrative, npcChatCompletion, petChatCompleti
 import { eventsKnownTo, buildObservePrompt, observeContaminated } from './systems/npcObserve';
 import { reconcileNewNpcNames } from './systems/npcNameGuard';
 import { reconcileNewFactions } from './systems/factionNameGuard';
-import { speakText, stopTts, speakLine, resolveSpeakerVoice, useTtsSpeaking, ttsSupported } from './systems/tts';
-import TtsSettings from './components/TtsSettings';
+import { speakText, stopTts, useTtsSpeaking, ttsSupported } from './systems/tts';
+import { activateOnlineFonts, ApiPromptPanel, ItemListPanel, PlayerEquipPanel, PlayerSidebar, TtsSettings, WorldCardView, WorldSelector } from './platform/afterMenu';
 import { combatFinalVitals, applyCombatVitals, buildCombatResultFallback, runBattleSummaryPhase } from './systems/combatHelpers';
 import { pickEnemyAction } from './systems/enemyAI';
 import { recordCombatTelemetry } from './systems/combatTelemetry';
@@ -233,7 +247,7 @@ import WeatherFx from './components/WeatherFx';
 import CommandPalette from './components/CommandPalette';
 import BgmPlayer from './components/BgmPlayer';
 import { setAudioSettings, playSfx, setAmbient } from './systems/audio';
-import { readingFontStack, LXGW_WENKAI_CSS } from './systems/readingFonts';
+import { LXGW_WENKAI_CSS } from './systems/readingFonts';
 import { applyUiTheme } from './systems/uiThemes';
 const CombatSetup = lazy(() => import('./components/CombatSetup'));
 import { useTerritory, buildTerritorySystemPrompt, buildingCap } from './store/territoryStore';
@@ -287,11 +301,11 @@ import { generateImage, buildPortraitPrompt, buildEquipPrompt, equippedForPrompt
 import { genPortraitTags, genEquipTags, isTagService, genderToTag } from './systems/imageTags';
 import { outfitRosterLine, outfitRefImages, OUTFIT_REF_HINT } from './systems/outfit';
 import { hydrateImages, initImageSync } from './systems/imageSync';
-import { loadWb, saveWb } from './systems/wbDb';
+import { loadWb, personalLibrary, saveWb, scheduleWb } from './systems/wbDb';
 import { apiDebugLog } from './systems/apiDebugLog';
 import { processMacros, makeMacroCtx } from './systems/stMacros';
 import { buildRuntimeVars } from './systems/runtimeVars';
-import ApiPromptPanel, { type PromptPart } from './components/ApiPromptPanel';
+import type { PromptPart } from './components/ApiPromptPanel';
 const TerritoryPanel = lazy(() => import('./components/TerritoryPanel'));
 const CosmosPanel = lazy(() => import('./components/CosmosPanel'));
 const WorldCodexPanel = lazy(() => import('./components/WorldCodexPanel'));
@@ -301,8 +315,6 @@ const AdventureTeamPanel = lazy(() => import('./components/AdventureTeamPanel'))
 import ImageViewer from './components/ImageViewer';
 import CodexHover from './components/CodexHover';   // 正文关键词悬浮图鉴的悬浮卡宿主（全局一份·document 委托监听·零 store 订阅）
 import CustomCssStyle from './components/CustomCssStyle';   // 全局自定义 CSS 注入（酒馆美化包·自订阅零 App 订阅）
-import HtmlSandbox from './components/HtmlSandbox';   // 前端卡沙箱 iframe（```html 围栏·模块级 memo）
-import { extractHtmlFences } from './systems/htmlSanitize';
 const CodexDetail = lazy(() => import('./components/CodexDetail'));   // 完整档案页（只在点开时才拉这块）
 import { loadLunhuiCharacters, type LunhuiChar } from './systems/lunhuiChars';   // 轮回 wiki 人物库（小剧场取材 + 悬浮图鉴 wiki 层共用同一份缓存）
 import HoloViewer from './components/HoloViewer';
@@ -313,7 +325,6 @@ import type { ItemPresetEntry } from './store/itemStore';
 import { useComposer } from './store/composerStore';
 import { ComposerTextarea, ComposerSendButton, AgentModeToggle, EncounterButton } from './components/ChatComposer';   // 主输入框（拆出·打字不重渲 App）
 import { AgentTimeline } from './components/AgentTimeline';   // Agent 正文模式·运行时间线（自订阅·常驻小组件）
-import { runAgentNarrative } from './systems/agent/agentRuntime';   // Agent 正文模式·工具循环运行时（见 docs/AGENT_MODE_PLAN.md）
 import { AGENT_ERROR_TEXT } from './systems/agent/agentTypes';
 import { HUYU_PRESET_NAME, HUYU_CURE_SCRIPTS, HUYU_DISABLE_ENTRY_NAMES } from './systems/agent/agentPresetCure';   // V14.7 内置副本前端适配（cure·可单测）
 import { importEmbeddedAgentAssets } from './systems/agent/agentAssets';   // TT 预设内嵌 Agent 资产（skill/子代理/作者指令）导入
@@ -350,7 +361,8 @@ import { estimateFairValue, priceVerdict, formatFairRange, sumFairValues, VERDIC
 import { applyMiscCommands, serializeTasks, serializeSettledTasks, serializeEvents, extractTurnSummaries } from './systems/miscParser';
 import { reviewQuestAdvancement } from './systems/questAdvanceReview';
 import { buildNarrativeHistory, dropRecentFromRecall, NM_COMPILE_PROMPT, NM_INGEST_PROMPT } from './systems/narrativeMemory';
-import { buildMemPool, loadAll as factVecLoadAll, ensureVectors as factVecEnsure, embedOne as factVecEmbedOne, search as factVecSearch, rerank as factVecRerank } from './systems/factVec';
+import { buildMemPool, effectiveModel, loadAll as factVecLoadAll, ensureVectors as factVecEnsure, embedOne as factVecEmbedOne, search as factVecSearch, rerank as factVecRerank } from './systems/factVec';
+import { scanWorldBooks } from './systems/worldBookScan';
 import { useDbAdvance, clampWaitSec } from './store/dbAdvanceStore';   // 数据库推进管线（Stitches 规划层）
 import { findModule as dbFindModule, buildModuleMessages as dbBuildMsgs, extractTag as dbExtractTag, stripExcluded as dbStripExcluded, resolveFinalDirective as dbResolveDirective, type DbAdvanceCtx } from './systems/dbAdvancePreset';
 import { serializePlayerCard, serializeNpcCard, buildNpcCandidateTitles, buildPlayerSkillCandidates, buildPlayerItemCandidates, rankNpcsLocal, pickOffsceneRescue, serializeFactionsSection, namesMentionedIn, NM_STRUCT_SELECT_PROMPT, type RecallLimits } from './systems/structuredRecall';
@@ -369,13 +381,11 @@ const InterviewPanel = lazy(() => import('./components/InterviewPanel'));   // �
 const LivePanel = lazy(() => import('./components/LivePanel'));   // 📺 乐园直播间（借鉴Abstract外置手机 live·弹幕+礼物分档演出）
 const BioCyclePanel = lazy(() => import('./components/BioCyclePanel'));     // 🌸 生理周期管理（借鉴V3.2·可选成人向模块·⌘K 直达）
 const TrainingPanel = lazy(() => import('./components/TrainingPanel'));     // 🔗 调教系统（对剧情NPC私密养成·合并生理周期·隐私变化落 npc.extra）
-import DiceCard from './components/DiceCard';
 import PanelBoundary from './components/PanelBoundary';
 import { buildPlotGuardInjection, TRUTHS_MAINTAIN_RULE } from './systems/plotThreads';
 import { buildArcInjection, arcJudgeInjection, applyArcJudgment } from './systems/storyArc';   // 🧭 故事弧线（借鉴story-oracle）：每回合注入当前拍指令 + 过拍判定挂杂项阶段
 const DiceReviewModal = lazy(() => import('./components/DiceReviewModal'));   // 检定审核窗（自动检定后弹窗·重掷/编辑）
-import { runAutoDice, isDiceReviewOn, checkOddsPct, type DiceCardData, type AutoDiceOut } from './systems/autoDice';   // 自动检定：发送即判定 → 隐藏喂API + 骰子卡 + 审核窗
-import { parseCheckTags, stripCheckTags } from './systems/autoDiceDetect';   // 剧情选项·检定标记 🎲[属性·难度]（借鉴V3.2检定建议表）
+import { runAutoDice, isDiceReviewOn, type DiceCardData, type AutoDiceOut } from './systems/autoDice';   // 自动检定：发送即判定 → 隐藏喂API + 骰子卡 + 审核窗
 const EnhancePanel = lazy(() => import('./components/EnhancePanel'));
 const SkillUpgradePanel = lazy(() => import('./components/SkillUpgradePanel'));
 const CasinoPanel = lazy(() => import('./components/CasinoPanel'));
@@ -472,18 +482,25 @@ const AuditPanel = lazy(() => import('./components/AuditPanel'));
 const SaveLoadPanel = lazy(() => import('./components/SaveLoadPanel'));
 const BranchTreePanel = lazy(() => import('./components/BranchTreePanel'));
 import { PENDING_STARTED_KEY, clearProgress, autoSaveSlot, saveSlot, loadSlot, UNDO_ID, undoPointHasChat, requestPersistentStorage, saveBranchPoint } from './systems/saveManager';
-import { setResumeFlag, getResumeFlag, clearResumeFlag } from './systems/resumeFlag';
+import { setResumeFlag, getResumeFlag, clearResumeFlag, PENDING_REGEN_KEY, PENDING_REVAR_KEY, resumingGame, setGameActive } from './systems/resumeFlag';
 import { restoreB1IfWiped } from './systems/b1Mirror';
 import * as chatDb from './systems/chatDb';
-import PlayerSidebar from './components/PlayerSidebar';
-import StartScreen from './components/StartScreen';
-import CharacterCreation, { type CreationData, formatCreationTalent } from './components/CharacterCreation';
+import { reportStorageFailure } from './platform/sqlite';
+import { isDesktop } from './platform';
+import { flushDesktopWrites } from './platform/storageLifecycle';
+import { agentCheckpoints, anchorHash, isAgentDraft, validateResume, type AgentMeta, type ClaimedAgent } from './systems/agent/agentCheckpoint';
+import type { AgentMsg, AgentRunInputs } from './systems/agent/agentTypes';
+const AgentRecovery = lazy(() => import('./components/AgentRecovery').then(m => ({ default: m.AgentRecovery })));
+import LaunchMenu, { type RuntimeAction } from './components/LaunchMenu';
+const DesktopUpdateNotice = lazy(() => import('./components/DesktopUpdatePanel').then(m => ({ default: m.DesktopUpdateNotice })));
+import type { CreationData } from './components/CharacterCreation';
+import { formatCreationTalent } from './systems/creationTalent';
+const CharacterCreation = lazy(() => import('./components/CharacterCreation'));
 const SettingsPanel = lazy(() => import('./components/SettingsPanel'));
-import WorldSelector, { type WorldOption } from './components/WorldSelector';
+import type { WorldOption } from './components/WorldSelector';
 import { useCanonRoute } from './store/canonRouteStore';
 import { getCanonStation, enforceCanonLock, captureCanonSettlement, suxiaoEntryStats as canonSuxiaoEntryStats, upsertSuxiaoNpc } from './systems/canonRoute';
 const CanonRoutePanel = lazy(() => import('./components/CanonRoutePanel'));
-import WorldCardView from './components/WorldCardView';
 import { PROFESSION_QUEST_PROMPT } from './worldGenPrompt';   // 职业任务生成（世界卡按钮·读技能树/副职业树）
 const BackpackModal = lazy(() => import('./components/BackpackModal'));
 const EquipmentPanel = lazy(() => import('./components/EquipmentPanel'));
@@ -498,47 +515,14 @@ const PetCultivateModal = lazy(() => import('./components/PetCultivateModal'));
 const NpcDetail = lazy(() => import('./components/NpcDetail'));
 import OnScenePanel from './components/OnScenePanel';
 import StoryStrip from './components/StoryStrip';   // 楼层信息条：贴在最新正文末尾（时间·天气/任务/伏笔）；零 props+memo，App 重渲不碰它
-import BookmarkButton from './components/BookmarkButton';   // ⭐ 楼层收藏：自订阅 bookmarkStore，App 不订阅
-import PlayerEquipPanel from './components/PlayerEquipPanel';
-import ItemListPanel from './components/ItemListPanel';
+const MessageRow = lazy(() => import('./components/MessageRow'));
 import VersionToast from './components/VersionToast';
 import GlobalToasts from './components/GlobalToasts';   // P4·全局 toast（后台事件实时反馈：交易行成交/托管归还/来宾补发/派遣酬劳）
 import PanelLoading from './components/PanelLoading';   // 懒加载面板的 Suspense fallback（治「点了很久才出面板、期间零反馈」）
 import { OPEN_SETTINGS_EVENT } from './systems/navBus';   // P4·空态深链：面板一键直达设置子页
 import { APP_VERSION, VERSION_NOTES } from './version';
 
-const PENDING_REGEN_KEY = 'drpg-pending-regen';   // reload 后自动重发的输入（重新生成用）
-const PENDING_REVAR_KEY = 'drpg-pending-revar';   // reload 后「仅重算变量」用：JSON {input,narrative}——复用本回合原正文重跑演化，不重新生成正文
-interface ChatMessage {
-  id: number;
-  role: 'user' | 'assistant' | 'system';
-  content: string;
-  raw?: string;            // 正则前原文（仅与 content 不同才存）：发正文 API 时每楼从 raw 现算 prompt 视图（promptOnly「对AI隐藏」生效、markdownOnly 美化壳不进提示词）；缺省=旧楼层，退化为对 content 只补跑 promptOnly
-  think?: string;          // 本楼思维链原文（折叠块显示用·ST Reasoning 同构）：只进显示层，永不进提示词历史/演化/小说导出
-  inputImages?: string[];  // 玩家本楼随行动附带的图片（data:URL·已压缩）→ 随本回合以多模态喂给视觉正文接口，并在用户气泡里显示缩略图
-  smallSummary?: string;   // 该楼层小总结（叙事记忆三档注入用）
-  largeSummary?: string;   // 该楼层大总结
-  images?: StoryImage[];   // 正文配图（按 anchor 插入楼层正文）
-  choices?: string[];      // 剧情选项（正文后生成的 8 个主角行动选项，点击填入输入框）
-  dice?: DiceCardData[];   // 自动检定结果（挂在用户楼层，渲染气泡下方的骰子卡·可多张；`<检定结果>` 只喂API不入本字段）
-  fanficNote?: string;     // 同人搜索内容（本楼涉及的已知作品角色设定，折叠展示）
-  factNote?: string;       // 事实查证（本楼涉及的现实可查证元素核实结果，折叠展示）
-  theaterHtml?: string;    // 小剧场：番外彩蛋 HTML（<xiaojuchang> 块内的内容，直接渲染在正文末尾）
-}
-
-/* 正则配置指纹：用数组「引用身份」发号（zustand 每次更新都换新数组 → 引用变即号变），
-   供历史楼层 prompt 视图 memo 缓存做失效键——编辑任何正则脚本/切换预设都会自然换号，零深比较开销。 */
-const _regexCfgVer = new WeakMap<object, number>();
-let _regexCfgSeq = 0;
-function regexCfgSig(a?: object | null, b?: object | null): string {
-  const ver = (o?: object | null) => {
-    if (!o) return 0;
-    let v = _regexCfgVer.get(o);
-    if (v == null) { v = ++_regexCfgSeq; _regexCfgVer.set(o, v); }
-    return v;
-  };
-  return ver(a) + ':' + ver(b);
-}
+import type { ChatMessage } from './systems/chatMessage';
 
 /* 五阶前·「深渊」封印判定已抽到 systems/derivedStats.isAbyssLocked（AbyssPanel 标题也要判，共用一份）。 */
 
@@ -1711,87 +1695,18 @@ const PALETTE_ACTIONS: { icon: string; label: string }[] = [
   { icon: '🌸', label: '生理周期' },   // 可选成人向模块（借鉴V3.2·默认关）：⌘K 直达管理面板
 ];
 
-/* ── 面板 chunk 空闲预热（治「第一次点面板要等冷加载几秒」）────────────────────────
-   面板全部懒加载：每次部署后 chunk 文件名全换，玩家浏览器缓存全失效 → 每个面板第一次点开都要
-   现下载+解析（本机还有杀软对新文件的首读扫描），期间此前连 loading 都没有。
-   进入游戏 2.5s 后开始在后台**串行**预热全部面板 chunk（每 150ms 一个防主线程拥堵；import() 与
-   lazy() 同 chunk、Vite 自动去重，预热过的面板首点即热）。清单与上方 lazy 定义保持同步——
-   漏加只是那个面板不预热，无害。 */
-const PREFETCH_PANELS: (() => Promise<unknown>)[] = [
-  // 高频优先：角色/背包/存档/设置
-  () => import('./components/BackpackModal'),
-  () => import('./components/EquipmentPanel'),
-  () => import('./components/CharacterPanel'),
-  () => import('./components/NpcPanel'),
-  () => import('./components/NpcDetail'),
-  () => import('./components/SaveLoadPanel'),
-  () => import('./components/SettingsPanel'),
-  () => import('./components/MiscPanel'),
-  () => import('./components/MapPanel'),
-  () => import('./components/TitlePanel'),
-  () => import('./components/AchievementPanel'),
-  () => import('./components/SubProfessionPanel'),
-  () => import('./components/SkillTreePanel'),
-  () => import('./components/LoadoutPanel'),
-  () => import('./components/CraftPanel'),
-  () => import('./components/ChestPanel'),
-  () => import('./components/FactionPanel'),
-  () => import('./components/TerritoryPanel'),
-  () => import('./components/AdventureTeamPanel'),
-  () => import('./components/PartyPanel'),
-  () => import('./components/CosmosPanel'),
-  () => import('./components/WorldCodexPanel'),
-  () => import('./components/WorldDetailLibPanel'),
-  () => import('./components/WikiPanel'),
-  () => import('./components/WorldRecordPanel'),
-  () => import('./components/ChroniclePanel'),
-  () => import('./components/ChaosWorldPanel'),
-  () => import('./components/CombatSetup'),
-  () => import('./components/CombatPanel'),
-  () => import('./components/AbyssPanel'),
-  () => import('./components/EnhancePanel'),
-  () => import('./components/SkillUpgradePanel'),
-  () => import('./components/CasinoPanel'),
-  () => import('./components/JoyPanel'),
-  () => import('./components/ArenaPanel'),
-  () => import('./components/TurnInsightPanel'),
-  () => import('./components/AuditPanel'),
-  () => import('./components/ChannelPanel'),
-  () => import('./components/SystemShop'),
-  () => import('./components/DmPanel'),
-  () => import('./components/FriendsPanel'),
-  () => import('./components/MultiplayerPanel'),
-  () => import('./components/ChatRoomPanel'),
-  () => import('./components/TradePanel'),
-  () => import('./components/ProducePanel'),
-  () => import('./components/GuildPanel'),
-  () => import('./components/AssistPanel'),
-  () => import('./components/ArenaWorldPanel'),
-  () => import('./components/PlaytimePanel'),
-  () => import('./components/OutfitWorkshop'),
-  () => import('./components/MonumentPanel'),
-  () => import('./components/AccountVaultPanel'),
-  () => import('./components/SummaryPanel'),
-  () => import('./components/WorkshopPanel'),
-  () => import('./components/BranchTreePanel'),
-  () => import('./components/CanonRoutePanel'),
-  () => import('./components/CodexDetail'),
-  () => import('./components/InterviewPanel'),
-  () => import('./components/LivePanel'),
-  () => import('./components/BioCyclePanel'),
-  () => import('./components/TrainingPanel'),
-];
-let _panelsPrefetched = false;
-function prefetchPanelsOnIdle(): void {
-  if (_panelsPrefetched) return;
-  _panelsPrefetched = true;
-  let i = 0;
-  const step = () => {
-    if (i >= PREFETCH_PANELS.length) { console.log(`[Prefetch] ${PREFETCH_PANELS.length} 个面板 chunk 预热完成`); return; }
-    const load = PREFETCH_PANELS[i++];
-    load().catch(() => { /* 单个失败不阻断（断网/旧chunk）；点开时再走正常加载 */ }).finally(() => { setTimeout(step, 150); });
-  };
-  setTimeout(step, 2500);   // 让开启动关键路径（hydrate/首屏渲染/图片回填）
+// 只为即将打开的高频面板提前请求资源，避免入场后排队下载所有功能。
+const navPanels = new Map<string, () => Promise<unknown>>([
+  ['装备', () => import('./components/EquipmentPanel')],
+  ['储存空间', () => import('./components/BackpackModal')],
+  ['NPC', () => import('./components/NpcPanel')],
+  ['存档', () => import('./components/SaveLoadPanel')],
+  ['设置', () => import('./components/SettingsPanel')],
+]);
+function warmNavPanel(label: string) {
+  if (isDesktop() || document.hidden || (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
+  const load = navPanels.get(label);
+  if (load) void load().catch(() => { /* 点击时通过 React.lazy 重试 */ });
 }
 
 /* 右侧导航·每个图标的独特 hover 特效类（定义见 index.css 的 .fx-*）*/
@@ -1847,8 +1762,7 @@ function rollAndApplyGemDrops(rawNarrative: string): string {
   } catch (e) { console.warn('[GemDrop] 掉落处理失败', e); return ''; }
 }
 
-export default function App() {
-  const hasSave = useGame((s) => s.player.cleared.length > 0 || s.player.points > 0);
+export default function App({ initialAction }: { initialAction?: RuntimeAction }) {
 
   // 综合设置
   const historyLimit = useSettings((s) => s.historyLimit);
@@ -1859,7 +1773,6 @@ export default function App() {
   const textApi          = useSettings((s) => s.textApi);
   const sharedApi        = useSettings((s) => s.api);
   const textUseShared    = useSettings((s) => s.textUseSharedApi);
-  const textWorldBooks   = useSettings((s) => s.textWorldBooks);
   const textPresets      = useSettings((s) => s.textPresets);
   // activeTextPresetId/Name 现由 sendMessage/演化处直接走 useSettings.getState() 实时读取（免 stale 闭包），不再在此订阅
   const textStream           = useSettings((s) => s.textStream);
@@ -1939,7 +1852,8 @@ export default function App() {
   const [backpackOpen,     setBackpackOpen]     = useState(false);
   const [cmdkOpen,         setCmdkOpen]         = useState(false);   // 命令面板（⌘K / Ctrl+K / 顶栏🔍 快速跳转面板）
   const [revarOpen,        setRevarOpen]        = useState(false);   // 重算单项变量菜单（重 ROLL）
-  const [settingsDeepPage, setSettingsDeepPage] = useState<string | undefined>(undefined);   // P4·空态深链：navBus 请求直达的设置子页
+  const [settingsDeepPage, setSettingsDeepPage] = useState<string | undefined>(
+    initialAction === 'resource-packs' || initialAction === 'model-tasks' || initialAction === 'desktop-updates' ? initialAction : undefined);
   const [phaseFail,        setPhaseFail]        = useState<Record<string, boolean>>({});   // 各演化阶段「上次更新失败」持久标记（重算菜单据此标红；key: item/player/npc/faction/territory/team/cosmos/misc/image）
   const [phaseBusy,        setPhaseBusy]        = useState<Record<string, boolean>>({});   // 各演化阶段「正在重 ROLL」标记（菜单内点重 ROLL 时置位，完成/失败/兜底超时清除）
   const [floorCfg,         setFloorCfg]         = useState<{ fk: string; label: string; total: number } | null>(null);   // 「按楼层批量更新」配置弹窗
@@ -2063,7 +1977,7 @@ export default function App() {
   const [shopOpen, setShopOpen] = useState(false);
   const [summaryPanelOpen, setSummaryPanelOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
-  const [saveOpen,         setSaveOpen]         = useState(false);
+  const [saveOpen,         setSaveOpen]         = useState(initialAction === 'load');
   // ── 战斗系统：响应式驱动（NPC/敌方回合自动推进；玩家回合等战斗面板出手）──
   const combatActive   = useCombat((s) => s.battle.active);
   const combatStage    = useCombat((s) => s.battle.stage);
@@ -2238,21 +2152,25 @@ export default function App() {
   // reload 恢复（回退/重新生成/仅重算变量/读档 都靠 loadSlot→reload）时，同步读 resume 标志（localStorage+TTL，见 resumeFlag.ts）
   // → started 从首帧就是 true，不再先闪一下主菜单再切回游戏（用户报"重新生成/回退总会回到主界面再回来"）。
   // 标志仍由挂载 effect 正常读取并消费，这里只提前决定初始画面。
-  const [started, setStarted] = useState(() => {
-    try { return !!(getResumeFlag(PENDING_STARTED_KEY) || getResumeFlag(PENDING_REGEN_KEY) || getResumeFlag(PENDING_REVAR_KEY)); } catch { return false; }
-  });
+  const [started, setStarted] = useState(() => initialAction === 'return' || resumingGame());
+  useEffect(() => { setGameActive(started); }, [started]);
   // 线上游玩时长：进游戏(started)后开累计心跳（内部只在已登录 Discord + 页面可见时上报），退回封面即停
   useEffect(() => { if (!started) return; startPlaytimeHeartbeat(); return () => stopPlaytimeHeartbeat(); }, [started]);
   // 当前在玩人数：从 App 挂载起就每 60s 按 IP 上报一次（不等开始游戏、不需登录）→ 聊天室展示"当前在玩人数"含所有开着页面的人
   useEffect(() => { startPresenceHeartbeat(); return () => stopPresenceHeartbeat(); }, []);
-  const [creating, setCreating] = useState(false);   // 角色创建页
+  const [creating, setCreating] = useState(initialAction === 'start');
   const [b1Notice, setB1Notice] = useState('');       // 主角自检兜底：自动恢复后的提示横幅
   const [itemRecoverNotice, setItemRecoverNotice] = useState('');   // 物品守护看门狗：自动捞回静默丢失后的提示横幅
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(initialAction === 'settings' || !!settingsDeepPage);
   // 内置补种的触发点：封面上任何一条"往里走"的路都算（进游戏/开设置/建角色/开存档）。
   // 设置页会列出内置世界书与预设，所以它也必须算——只挂"进游戏"的话，从封面直接开设置会看到空列表。
   // 只看封面不动的人则一个字节都不拉。ensureBuiltins 幂等，重复触发无害。
-  useEffect(() => { if (started || settingsOpen || creating || saveOpen) void ensureBuiltins(); }, [started, settingsOpen, creating, saveOpen]);
+  useEffect(() => {
+    if (started || settingsOpen || creating || saveOpen) {
+      activateOnlineFonts();
+      void ensureBuiltins();
+    }
+  }, [started, settingsOpen, creating, saveOpen]);
   const [mobileDrawer, setMobileDrawer] = useState<'player' | 'menu' | null>(null); // 手机端：左角色栏 / 右导航 抽屉
   // 输入框内容已迁 composerStore（真相源）：⚠App 绝不订阅它的 value（每键重渲整树=打字卡顿根源），
   // 读写一律 useComposer.getState().value / setValue / update / fill / clear；草稿持久化也在 store 内。
@@ -2292,10 +2210,43 @@ export default function App() {
   const worldbookConflicts = useSettings((s) => s.worldbookConflicts);   // 内置世界书更新的「双改」冲突 → 有则弹窗裁决
   const [prevInput, setPrevInput] = useState('');
 
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  // 展示层稳定升序：只在 messages 变化时重排，避免无关重渲染（流式 flush/状态变化）都对全量历史重排一遍(长档卡顿)。
-  const sortedMessages = useMemo(() => [...messages].sort((a, b) => (a.id ?? 0) - (b.id ?? 0)), [messages]);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  const { messages, setMessages, page: chatPage, pageRef, hydrated: chatHydrated, ready: historyReady,
+    expanding, failure: chatFailure, clearFailure, open: openChat, ensureFull, withFull, release,
+    beginTail, endTail, turn: tailTurn, dirtyTail, sending: tailSending, edit: editPage, updateRecent } = useConversation(messagesRef);
+  const fullChat = historyReady && !chatPage;
+  const [initialChatFailure, setInitialChatFailure] = useState('');
+  const needFull = mpPanelOpen || revarOpen;
+  const playedTail = useRef(false);
+  function updateFloor(id: number, change: (rows: ChatMessage[]) => ChatMessage[]) {
+    // 较早回合的配图或选项可能在翻页后才完成，不能默默丢掉窗口外的更新。
+    if (pageRef.current && !messagesRef.current.some(row => row.id === id)) withFull(() => setMessages(change));
+    else updateRecent(change);
+  }
+  async function cleanupChatImages() {
+    if (!await ensureFull()) throw new Error('未能完整读取对话，配图未清理。');
+    const count = messagesRef.current.reduce((sum, m) => sum + (m.images?.length ?? 0), 0);
+    setMessages(prev => prev.map(m => m.images?.length ? { ...m, images: [] } : m));
+    return count;
+  }
+  useEffect(() => {
+    if (chatPage && needFull) void ensureFull();
+  }, [chatPage, needFull, ensureFull]);
   const [generating, setGenerating] = useState(false);
+  const [narrativePending, setNarrativePending] = useState<NarrativeMeta>();
+  const [canPauseNarrative, setCanPauseNarrative] = useState(false);
+  const pendingTurn = useRef<NarrativeMeta>();
+  const setPendingTurn = useCallback((meta?: NarrativeMeta) => {
+    pendingTurn.current = meta;
+    setNarrativePending(meta);
+  }, []);
+  const recoveryLock = useRef(false);
+  const [agentPending, setAgentPending] = useState<AgentMeta>();
+  const refreshAgentRecovery = useCallback(async () => {
+    if (!isDesktop()) return;
+    try { setAgentPending(await agentCheckpoints.peek()); }
+    catch (error) { reportStorageFailure(error); }
+  }, []);
   const [genError, setGenError] = useState('');
   // 细纲弹窗：正文前先生成本回合细纲 → 玩家编辑 → 确认后注入正文。open=true 期间 sendMessage 门控（防重复发起）。
   const [outlineModal, setOutlineModal] = useState<{ open: boolean; loading: boolean; text: string; dice?: DiceCardData[] }>({ open: false, loading: false, text: '' });
@@ -2312,11 +2263,19 @@ export default function App() {
   const planInputRef = useRef<string>('');
   const planHistRef = useRef<ChatMessage[]>([]);
   const planRunRef = useRef(0);   // 同 outlineRunRef：审核窗轮次令牌，挡住上一轮的迟到结果
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const chatScrollRef = useRef<HTMLDivElement>(null);      // 对话滚动容器
-  const stickBottomRef = useRef(true);                     // 是否吸附底部（用户上滑查看时置 false，流式生成不再强拉到底）
+  const chatNavigation = useRef<ChatNavigation>(null);
   const msgId = useRef(0);
-  const messagesRef = useRef<ChatMessage[]>([]);   // 始终镜像 messages，供 callApi 取到最新历史（避免 setState 后闭包仍是旧值）
+  const jumpAfterRead = useRef<number>();
+  useEffect(() => {
+    if (!chatPage && jumpAfterRead.current != null) {
+      chatNavigation.current?.jumpToMessage(jumpAfterRead.current);
+      jumpAfterRead.current = undefined;
+    }
+  }, [chatPage]);
+  const expandAt = useCallback((id?: number, action?: () => void) => {
+    if (pageRef.current) jumpAfterRead.current = id;
+    withFull(() => action?.());
+  }, [pageRef, withFull]);
   const storyRegenBusy = useRef<Set<string>>(new Set());  // 正文配图重生成防连点（key=msgId:idx）
   const progImgRef = useRef<{ offset: number; dispatched: number }>({ offset: 0, dispatched: 0 });  // 「边写边出」：流式期间已处理到的字符 offset + 已派发出图段数（每回合重置）
   const [storyImgBusyId, setStoryImgBusyId] = useState<number | null>(null);   // 手动「为本回合生图」：正在生图的楼层 id（防并发 + 按钮态）
@@ -2326,6 +2285,11 @@ export default function App() {
   const autoSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastAutoSaveTurn = useRef(-1);   // 本回合是否已自动存过：防同回合内(生图/选项等异步改 messages 反复触发定时器)重复自动存、刷出多份🛟备份
   const abortRef = useRef<AbortController | null>(null);   // 正文生成中止控制器（停止生成用）
+  useEffect(() => {
+    const pause = () => { if (isDesktop() && useAgentRun.getState().active) abortRef.current?.abort('agent-pause'); };
+    window.addEventListener('lunhui:pause-agent', pause);
+    return () => window.removeEventListener('lunhui:pause-agent', pause);
+  }, []);
   const stopAllRef = useRef(false);   // 「停止生成全部变量」：置位后各演化/生图循环 bail；新一轮生成开头复位
   /* 发送前一致性屏障（P0·借鉴世界背面）：上一回合演化管线「关键阶段+防漂收尾」的 promise；
      sendMessage 发送前 await 它（带超时），防止 prompt 读到半新不旧的 store、回退点抓到半演化状态。 */
@@ -2366,12 +2330,6 @@ export default function App() {
   useEffect(() => {
     if (composerFillSeq) setBackpackOpen(false);   // 若从「储存空间」弹窗触发，关掉它露出输入框
   }, [composerFillSeq]);
-
-  useEffect(() => {
-    messagesRef.current = messages;
-    // 仅当用户已在底部附近时才自动跟随（上滑查看时不强拉到最新，解决"流式生成时被强制拽到底"）
-    if (stickBottomRef.current) messagesEndRef.current?.scrollIntoView({ behavior: generating ? 'auto' : 'smooth' });
-  }, [messages, generating]);
 
   // 联机·来宾：收到房主广播的正文 → 渲染进主聊天（房主自己已本地添加，跳过以免重复）
   useEffect(() => {
@@ -2517,26 +2475,6 @@ export default function App() {
     return () => window.removeEventListener(OPEN_SETTINGS_EVENT, h);
   }, []);
 
-  // 面板 chunk 空闲预热：进入游戏后后台串行拉齐全部懒加载面板（见模块级 prefetchPanelsOnIdle 注释）
-  useEffect(() => { if (started) prefetchPanelsOnIdle(); }, [started]);
-
-  // 滚动监听：判断是否贴近底部（贴近=继续吸附跟随；上滑超过阈值=暂停跟随）
-  function onChatScroll() {
-    const el = chatScrollRef.current;
-    if (!el) return;
-    stickBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  }
-
-  // 进入/返回游戏界面（关设置、选完世界、读档进入等）时，跳到最新对话底部——修复"返回后回到顶层最早对话"
-  useEffect(() => {
-    if (started && !settingsOpen && worlds.length === 0) {
-      requestAnimationFrame(() => {
-        const el = chatScrollRef.current;
-        if (el) { el.scrollTop = el.scrollHeight; stickBottomRef.current = true; }
-      });
-    }
-     
-  }, [settingsOpen, started, worlds.length]);
 
   // 打开公共频道时：内容为空或距上次刷新过久则懒刷新一批（手动 🔄 强制刷新）
   useEffect(() => {
@@ -2549,9 +2487,9 @@ export default function App() {
      注：「回合洞察」快照已改为在 runPostNarrativePhases 里各演化阶段 settle 后即时抓（更准）；这里的 captureTurnSnapshot 仅作兜底（同回合覆盖，不会重复）。 */
   useEffect(() => {
     if (!started || generating) return;
-    if (!chatHydrated.current) return;
+    if (!fullChat && !playedTail.current) return;
     const last = messages[messages.length - 1];
-    if (!last || last.role !== 'assistant') return;
+    if (!last || last.role !== 'assistant' || last.agentDraft) return;
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     autoSaveTimer.current = setTimeout(() => {
       captureTurnSnapshot();   // 回合洞察快照(轻量·非存档)始终抓，与自动存档开关无关
@@ -2566,43 +2504,46 @@ export default function App() {
       }
     }, 20000);
     return () => { if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current); };
-  }, [messages, generating, started]);
+  }, [messages, generating, started, fullChat]);
 
-  const chatHydrated = useRef(false);
+  // 玩家关闭游戏界面后，空闲三秒再释放本次回合用过的完整数组。切回对话或有后台写入时取消。
+  useEffect(() => {
+    if (started || generating || !fullChat || needFull || branchPanelOpen || saveOpen || settingsOpen || creating || mpStatus === 'connected'
+      || agentPending || narrativePending || storyImgBusyId != null || editingMsgId != null || expanding
+      || outlineModal.open || planModal?.open || diceReviewModal || sendGateRef.current || recoveryLock.current) return;
+    return release(messages);
+  }, [started, generating, fullChat, needFull, branchPanelOpen, saveOpen, settingsOpen, creating, mpStatus, agentPending, narrativePending,
+    storyImgBusyId, editingMsgId, expanding, messages, release, outlineModal.open, planModal?.open, diceReviewModal]);
 
   // 挂载：从 IndexedDB 读回上次对话（跨刷新自动保留）；读档后自动进入游戏
   useEffect(() => {
+    let disposed = false;
+    let unsubscribe: (() => void) | undefined;
     (async () => {
-      // 世界书/正文世界书/文本预设改存 IndexedDB（localStorage 太小）：先回填用户自有，迁移旧 localStorage 残留，再补内置，最后开镜像
+      // 先回填用户自有资料（桌面本地文件、网页 IndexedDB），再补内置，最后开镜像。
       try {
         const wb = await loadWb();
+        if (disposed) return;
         if (wb) {
           useSettings.setState({ worldBooks: wb.worldBooks ?? [], textWorldBooks: wb.textWorldBooks ?? [], textPresets: wb.textPresets ?? [] });
         } else {
           const c = useSettings.getState();   // IndexedDB 为空：把老版本残留在 localStorage 的世界书迁移过来
           if (c.worldBooks?.length || c.textWorldBooks?.length || c.textPresets?.length) {
-            await saveWb({
-              worldBooks: c.worldBooks.filter((b: any) => !b.builtin),
-              textWorldBooks: c.textWorldBooks.filter((b: any) => !b.builtin),
-              textPresets: c.textPresets.filter((p: any) => !p.builtin),
-            });
+            await saveWb(personalLibrary(c));
           }
         }
-      } catch { /* */ }
+      } catch (error) { reportStorageFailure(error); }
+      if (disposed) return;
       markWbRestored();   // 玩家自有世界书已回填 → 放行内置补种（真正的拉取由 ensureBuiltins 在首次需要时触发）
       try { reconcilePlayerVitals(); } catch { /* */ }   // 载入/旧档：HP/EP 仍是 100/50 旧默认时，开局即按六维拉满（不等到第一回合）
       try { syncPlayerVitalsMax(); } catch { /* */ }   // 刷新/读档：只同步存储上限到真实上限+夹回超出值；当前 HP/EP 忠于正文末尾结算、原样保留（不强行拉满）
-      // 镜像：世界书/预设变化（剔除 builtin 内置项）→ 防抖写入 IndexedDB
-      { let wbT: ReturnType<typeof setTimeout> | null = null; let wbLast: any[] | null = null;
-        useSettings.subscribe((s) => {
+      // 防抖队列交由 wbDb 持有，关闭窗口和完整备份时能显式刷盘。
+      { let wbLast: any[] | null = null;
+        unsubscribe = useSettings.subscribe((s) => {
           const ref = [s.worldBooks, s.textWorldBooks, s.textPresets];
           if (wbLast && wbLast[0] === ref[0] && wbLast[1] === ref[1] && wbLast[2] === ref[2]) return;
-          wbLast = ref; if (wbT) clearTimeout(wbT);
-          wbT = setTimeout(() => saveWb({
-            worldBooks: s.worldBooks.filter((b: any) => !b.builtin),
-            textWorldBooks: s.textWorldBooks.filter((b: any) => !b.builtin),
-            textPresets: s.textPresets.filter((p: any) => !p.builtin),
-          }), 800);
+          wbLast = ref;
+          scheduleWb(personalLibrary(s));
         });
       }
       // 版本「已更新」提示：仅老玩家、且版本号变化时弹一次（纯提示，不动存档/预设/世界书）
@@ -2622,18 +2563,37 @@ export default function App() {
       // ★try/catch 必须：chatDb.loadAll() 若抛（IndexedDB 一时读失败）而不兜，整个挂载 IIFE 会中途 reject，
       //   **续玩标志(PENDING_REGEN/REVAR)的消费在下方 await 之后就跑不到、没被清掉** → 残留标志会被下次 reload
       //   （比如「回退上一回合」）误当成"待重发/待重算"触发 → 回退变成又发一遍上回合输入（用户报此 bug 的根因之一）。
-      let loaded: any[] = [];
-      try { loaded = await chatDb.loadAll(); } catch (e) { console.warn('[Chat] 加载对话失败（不阻断挂载）:', e); }
-      if (loaded.length) {
-        setMessages(loaded as any);
-        msgId.current = loaded.reduce((mx, x) => Math.max(mx, x.id ?? 0), 0);
+      if (disposed) return;
+      let loaded: ChatMessage[];
+      let userCount: number | undefined;
+      try {
+        const conversation = await openChat(!getResumeFlag(PENDING_REGEN_KEY) && !getResumeFlag(PENDING_REVAR_KEY));
+        if (disposed) return;
+        loaded = conversation.messages;
+        userCount = conversation.page?.userCount;
+      } catch (error) {
+        if (disposed) return;
+        // 读取失败时不把空对话当作新进度写回，也不执行残留的自动重发。
+        chatHydrated.current = false;
+        clearResumeFlag(PENDING_REGEN_KEY);
+        clearResumeFlag(PENDING_REVAR_KEY);
+        console.warn('[Chat] 加载对话失败', error);
+        if (isDesktop()) window.dispatchEvent(new CustomEvent('lunhui:chat-unavailable'));
+        else setInitialChatFailure('浏览器未能读取上次对话。请检查本站存储权限并重新载入，原有记录不会被空列表覆盖。');
+        return;
       }
+      msgId.current = loaded.reduce((mx, x) => Math.max(mx, x.id ?? 0), 0);
       // 回合数：以持久化「累计总回合数」(miscStore.turnCount，每次发送+1·跨任务世界/刷新/读档都不归零) 为准；
       // 与对话里的用户消息数取较大值，兼容无此字段的旧档。**进入世界会清空对话**，若仍按"对话用户消息数"会被重置成
       // 新世界的局部回合数——这正是"回合数进世界就归零"的根因；改用持久化累计值后不再归零。
-      turnCountRef.current = Math.max(useMisc.getState().turnCount ?? 0, (loaded as any[]).filter((m) => m.role === 'user').length);
+      turnCountRef.current = Math.max(useMisc.getState().turnCount ?? 0,
+        userCount ?? loaded.filter(m => m.role === 'user').length);
       try { useMisc.getState().setTurnCount(turnCountRef.current); } catch { /* 回填持久化累计回合数：旧档迁移 + 与存档预览口径一致 */ }
-      chatHydrated.current = true;
+      void refreshAgentRecovery();
+      if (isDesktop()) {
+        try { setPendingTurn((await narrativeCheckpoints.peek()) ?? undefined); }
+        catch (error) { reportStorageFailure(error); }
+      }
       try { useCharacters.getState().dedupeIds(); } catch { /* 修复历史存档的重复技能 id */ }
       try { useCharacters.getState().dedupeRecipes(); } catch { /* 修复历史存档的重复配方（去「配方：」前缀后合并） */ }
       try { useItems.getState().normalizeEquipSlots(); } catch { /* 规范化历史非规范装备槽（armor:armor→armor:upper 等），使装备面板与背包一致 */ }
@@ -2666,6 +2626,7 @@ export default function App() {
         { void ensureBuiltins().then(() => sendMessage(regen, false, { skipOutline: true })); }   // 重新生成：跳过细纲弹窗，直接重出正文
       }
     })();
+    return () => { disposed = true; unsubscribe?.(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载时处理一次续玩/重算/重发标志（reload 后的启动一次性序列）
   }, []);
 
@@ -2679,11 +2640,13 @@ export default function App() {
     } catch (e) { console.warn('[Item] 品级迁移失败:', e); }
   }, []);
 
-  // 对话变化时增量写入 IndexedDB（流式只写变化的 1 条；hydrate 完成前不写，避免覆盖）
+  // 对话变化时仅写增量，读取成功前不写。
   useEffect(() => {
-    if (!chatHydrated.current) return;
-    chatDb.putChanged(messages as any);
-  }, [messages]);
+    if (!fullChat) return;
+    void chatDb.putChanged(messages as any, saved => {
+      setMessages(current => replaceSavedImages(current, saved));
+    }).catch(reportStorageFailure);
+  }, [messages, fullChat, setMessages]);
 
   // 📖 漫画写回楼层：comic.ts 任务全页成功后经事件桥把页图追加进目标楼层正文（anchor 空=追加正文末尾；随消息进 chatDb）
   useEffect(() => {
@@ -2696,7 +2659,7 @@ export default function App() {
     };
     window.addEventListener('zs-comic-insert', onComicInsert);
     return () => window.removeEventListener('zs-comic-insert', onComicInsert);
-  }, []);
+  }, [setMessages]);
 
   // 对文本执行正则替换
   // placement=1 是我们的 AI输出，placement=2 是 ST 原始 AI输出（兼容已存储的旧数据），placement=0 是用户输入（opts.target='user' 时启用）
@@ -2710,11 +2673,11 @@ export default function App() {
   //   · quiet：静默日志（历史楼层每回合批量重算时防刷屏）
   //   · bakedPromptOnly：旧楼层无 raw、display 已烙进 content——只补跑 promptOnly 脚本，安全网/深渊清洗也跳过（都应用过了）
   function applyRegex(text: string, preset: (typeof textPresets)[0] | undefined, stage: 'display' | 'prompt' = 'display',
-    opts: { depth?: number; target?: 'ai' | 'user'; quiet?: boolean; bakedPromptOnly?: boolean } = {}): string {
+    opts: { depth?: number; target?: 'ai' | 'user'; quiet?: boolean; bakedPromptOnly?: boolean; scripts?: ReturnType<typeof inferViewScopes>; locked?: boolean } = {}): string {
     const target = opts.target ?? 'ai';
     // 合并全局+预设正则，并跑一遍「视图作用域」自动推断兜底：已激活/固化进 IndexedDB 的预设不再经 parseRegexArr，
     //   靠这里保证无论怎么存的都有 md/prompt 归类（幂等：已有显式设定跳过），用户无需手动逐条调开关。
-    const all = inferViewScopes([...globalRegexScripts, ...(preset?.regexScripts ?? [])]);
+    const all = opts.scripts ?? inferViewScopes([...globalRegexScripts, ...(preset?.regexScripts ?? [])]);
     // 统一过滤谓词（regexEngine.regexScriptApplies）：stage 视图 + placement(target) + Min/Max Depth + 旧楼层只补 promptOnly
     const scripts = all.filter((s) => regexScriptApplies(s, { stage, target, depth: opts.depth, bakedPromptOnly: opts.bakedPromptOnly }));
     if (!opts.quiet) console.log(`[正则|${stage}${target === 'user' ? '|用户输入' : ''}] 共 ${all.length} 条，过滤后执行 ${scripts.length} 条`, scripts.map((s) => ({ name: s.scriptName, find: s.findRegex, flags: s.flags, placement: s.placement, md: s.markdownOnly, prompt: s.promptOnly })));
@@ -2794,37 +2757,49 @@ export default function App() {
     }
     // 五阶前·「深渊」硬兜底：主角未达五阶时，把正文里漏网的「深渊」模糊化（机读护栏，与提示词 ABYSS_LOCK_RULE 双保险）。
     //   仅 AI 输出（玩家自己的输入不改写；旧楼层 content 已清洗过）。
-    if (target === 'ai' && !opts.bakedPromptOnly && isAbyssLocked(usePlayer.getState().profile)) result = scrubAbyss(result);
+    if (target === 'ai' && !opts.bakedPromptOnly && (opts.locked ?? isAbyssLocked(usePlayer.getState().profile))) result = scrubAbyss(result);
     return result;
   }
 
-  /* ── ST 正则·历史楼层 prompt 视图（发正文 API 用）────────────────────────────
-     每楼从 raw（正则前原文）现算 prompt 视图：promptOnly「对AI隐藏」生效、markdownOnly 美化壳不进提示词；
-     旧楼层无 raw（display 已烙进 content）→ 只补跑 promptOnly（alter-chat 已应用过，重跑可能双重替换）。
-     depth=距最新楼的距离（0=最新），供脚本 Min/Max Depth 过滤。
-     memo 缓存按 (楼id, 文本长度, 正则配置指纹[, depth]) —— 正则是确定性替换，长档每回合全量重算只付一次成本；
-     指纹用数组引用身份（zustand 更新即换新数组），编辑脚本/换预设自动失效。缓存超限粗暴清空防膨胀。 */
-  const regexHistCacheRef = useRef(new Map<string, string>());
-  function promptViewOfHistMsg(m: ChatMessage, depth: number, preset: (typeof textPresets)[0] | undefined): string {
-    const baked = m.role === 'assistant' && m.raw == null;   // 旧 AI 楼层：display 视图已烙进 content（用户楼层历史上从未处理过，content 即原文，不算 baked）
-    const src = (m.raw ?? m.content) || '';
-    if (!src || m.role === 'system') return src;
-    const merged = [...globalRegexScripts, ...(preset?.regexScripts ?? [])];
-    if (merged.length === 0 && baked) return src;
-    const depthMatters = merged.some((s) => !s.disabled && (typeof s.minDepth === 'number' || typeof s.maxDepth === 'number'));
-    const key = `${m.id}|${src.length}|${regexCfgSig(globalRegexScripts, preset?.regexScripts)}|${m.role}${baked ? '|b' : ''}${depthMatters ? '|d' + depth : ''}`;
-    const cache = regexHistCacheRef.current;
-    const hit = cache.get(key);
-    if (hit != null) return hit;
-    const out = applyRegex(src, preset, 'prompt', {
-      depth, quiet: true,
-      target: m.role === 'user' ? 'user' : 'ai',
-      bakedPromptOnly: baked,
-    });
-    if (cache.size > 2000) cache.clear();
-    cache.set(key, out);
-    return out;
+  const [promptHistoryCache] = useState(() => new PromptHistoryCache());
+  function historyView(preset: ReturnType<typeof resolveActivePreset>, rows: ChatMessage[]) {
+    const scripts = inferViewScopes([...globalRegexScripts, ...(preset?.regexScripts ?? [])]);
+    const locked = isAbyssLocked(usePlayer.getState().profile);
+    const dynamic = needsFrozenHistory(scripts);
+    const promptHistory = promptHistoryCache.open(rows, {
+      global: globalRegexScripts, preset: preset?.regexScripts, locked, dynamic,
+      depthSensitive: scripts.some(s => !s.disabled && (typeof s.minDepth === 'number' || typeof s.maxDepth === 'number')),
+    }, (source, role, depth, bakedPromptOnly) => applyRegex(source, preset, 'prompt', {
+      // 后续分页和首次建索引使用相同的提示词规则，避免回合内角色状态变化影响已索引楼层。
+      target: role === 'user' ? 'user' : 'ai', depth, bakedPromptOnly, quiet: true, scripts, locked,
+    }));
+    return { scripts, locked, dynamic, promptHistory };
   }
+
+  async function agentHistoryInput(
+    view: ReturnType<typeof historyView>, anchorId: number, before: ChatMessage[],
+    previous?: AgentRunInputs['historyRef'],
+  ) {
+    const lastId = before.at(-1)?.id;
+    if (lastId == null) throw new Error('未能找到 Agent 的历史边界，请重新载入进度。');
+    const bounds = { anchorId, lastId, length: (pageRef.current?.start ?? 0) + before.length };
+    await flushDesktopWrites();
+    const { openAgentHistory } = await import('./systems/agentHistory');
+    return openAgentHistory(bounds, await chatDb.liveChatVersion(), view.scripts, view.locked, view.promptHistory.page, previous);
+  }
+  useEffect(() => {
+    if (!started || !messages.length) {
+      promptHistoryCache.clear();
+      clearNarrativeHtmlCache();
+    }
+  }, [started, messages.length, promptHistoryCache]);
+  const idleMenu = !started && !creating && !settingsOpen && !saveOpen;
+  useEffect(() => {
+    if (!isDesktop() || !historyReady) return;
+    return watchIdleMemory(idleMenu,
+      () => !!(abortRef.current || sendGateRef.current || recoveryLock.current || useAgentRun.getState().active),
+      () => { promptHistoryCache.clear(); clearNarrativeHtmlCache(); });
+  }, [idleMenu, historyReady, promptHistoryCache]);
 
   // 从 entries[] 构建系统提示和示例消息
   function buildPresetMessages(preset: (typeof textPresets)[0] | undefined, ctx: string, userInput = '') {
@@ -3307,7 +3282,7 @@ export default function App() {
     const ss = useSettings.getState();
     const legacy = E.enhanceUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : E.enhanceApi;
     const chain = resolveApiChain('enhance', legacy);
-    console.log('[Enhance] 收尾尝试', { 物品: it.name, 到加: args.newLevel, 模型: chain[0]?.modelId || '(无)', 地址: chain[0]?.baseUrl || '(无)', 有Key: !!chain[0]?.apiKey, 复用正文: E.enhanceUseSharedApi, 接口数: chain.length });
+    console.log('[Enhance] 收尾尝试', { 物品: it.name, 到加: args.newLevel, 模型: chain[0]?.modelId || '(无)', 主机: apiLogHost(chain[0]?.baseUrl), 有Key: !!chain[0]?.apiKey, 复用正文: E.enhanceUseSharedApi, 接口数: chain.length });
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
       const why = !chain[0]?.baseUrl ? '接口地址(baseUrl)为空' : 'API Key 为空';
       console.warn(`[Enhance] 收尾跳过·未发请求：${why}（复用正文=${E.enhanceUseSharedApi}）→ 去 设置→变量管理→装备强化 把接口填全，或勾「复用正文生成 API」`);
@@ -3338,7 +3313,7 @@ export default function App() {
       const system = ENHANCE_FINALIZE_RULE + '\n' + ITEM_EXACT_REF_RULE + '\n' + getPrompt('EQUIP_CODEX', EQUIP_CODEX);
       const user = `# 待刷新的强化装备\n${card}\n\n请按【装备强化·收尾刷新铁则】，输出这件装备强化到 +${args.newLevel} 后的 <upstore> updateItem 指令`
         + `（${addAffix > 0 ? `档数 N=${addAffix}：**先**把已有每条词缀威力按 ${addAffix} 档上调变强，**再**新增 ${addAffix} 条各不相同的全新词缀（每条「【名】：触发+作用+持续」自带说明、**禁止只写词缀名**，**且贴合装备主用途、绝不只给伤害类**）；effect 是**非数值的特殊性质描述**(对持有者的定性影响/特质，数值归 combatStat、**不写数值/不出现词缀名/不复述词缀**)；保留 effect 里的【镶嵌加成】不动` : '本次未跨过 3 级整数倍，可不动词缀/效果（攻防/评分/外观/简介已由系统处理）'}）。只输出这一条 updateItem，只改 affix 和 effect。`;
-      console.log('[Enhance] 收尾·发起 API 调用 →', chain[0]?.modelId, chain[0]?.baseUrl);
+      console.log('[Enhance] 收尾·发起 API 调用 →', chain[0]?.modelId, apiLogHost(chain[0]?.baseUrl));
       const { content: reply } = await apiChatFallback(chain, [
         { role: 'system', content: system },
         { role: 'user', content: user },
@@ -5940,7 +5915,7 @@ ${AFFIX_EFFECT_RULE}`;
       const { content } = await apiChatFallback(chain, [
         { role: 'system', content: buildPovRenderRule(name, others, povWordOf(), profile) },
         { role: 'user', content: `【你本回合的行动大纲】\n${outline}` },
-      ], { timeoutMs: 120000 });
+      ], { foreground: true, timeoutMs: 120000 });
       return (content || '').trim();
     } catch (e) { console.warn('[分头] 渲染失败', name, e); return ''; }
   }
@@ -5955,7 +5930,7 @@ ${AFFIX_EFFECT_RULE}`;
       const { content } = await apiChatFallback(chain, [
         { role: 'system', content: buildPovBranchRule(roster) },
         { role: 'user', content: ctx ? `${ctx}\n\n据上面的队伍档案与剧情，为每位玩家规划本回合分头支线，只输出 JSON 对象。` : '只输出 JSON 对象。' },
-      ], { timeoutMs: 120000 });
+      ], { foreground: true, timeoutMs: 120000 });
       const out = povJson(content).outlines;
       const r: Record<string, string> = {};
       if (out && typeof out === 'object') for (const k of Object.keys(out)) r[k] = String(out[k] ?? '');
@@ -5977,7 +5952,7 @@ ${AFFIX_EFFECT_RULE}`;
         const { content } = await apiChatFallback(chain, [
           { role: 'system', content: buildPovAlignRule(x.name) },
           { role: 'user', content: `【需要你校对的正文（${x.name} 本人这一份）】\n${self}\n\n${othersBlock}\n\n直接输出校对后的【${x.name}】这一份完整正文（纯文本，不要 JSON、不要任何说明、不要输出别人的那份）。` },
-        ], { timeoutMs: 120000 });
+        ], { foreground: true, timeoutMs: 120000 });
         const fixed = (content || '').trim();
         out[x.id] = fixed.length > self.length * 0.4 ? fixed : self;   // 结果过短(疑似拒答/报错)→保底用初稿
       } catch (e) { console.warn('[分头] 对齐失败，用初稿', x.name, e); out[x.id] = self; }
@@ -6706,7 +6681,7 @@ ${AFFIX_EFFECT_RULE}`;
       const { small, large: largeRaw } = extractTurnSummaries(reply);
       const large = isLargeTurn ? largeRaw : undefined;
       if (small || large) {
-        setMessages((ms) => {
+        updateRecent((ms) => {
           for (let i = ms.length - 1; i >= 0; i--) {
             if (ms[i].role === 'assistant') {
               const next = [...ms];
@@ -7467,7 +7442,7 @@ ${AFFIX_EFFECT_RULE}`;
         const prompt = sp.nsfw && sp.nsfw !== 'sfw' ? `${sp.prompt}, nsfw` : sp.prompt;
         const url = await generateImage(ig.storyService, { prompt, size });
         const img: StoryImage = { anchor: sp.anchor, url, prompt: sp.prompt, nsfw: sp.nsfw, ts: Date.now() };
-        setMessages((prev) => prev.map((m) => m.id === msgId ? { ...m, images: [...(m.images ?? []), img] } : m));
+        updateFloor(msgId, (prev) => prev.map((m) => m.id === msgId ? { ...m, images: [...(m.images ?? []), img] } : m));
         ok++;
       } catch (e: any) { console.warn('[StoryImg] 生成失败:', e.message ?? e); }
     }
@@ -7575,13 +7550,13 @@ ${AFFIX_EFFECT_RULE}`;
     const ss = useSettings.getState();
     return ss.nmUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : ss.nmApi;
   }
-  async function nmChatCompletion(systemPrompt: string, userContent: string, modelId?: string): Promise<string> {
+  async function nmChatCompletion(systemPrompt: string, userContent: string, modelId?: string, foreground = false): Promise<string> {
     const chain = resolveApiChain('nm', getNmApi());
     const cfg = useSettings.getState().narrativeMemory;
     const { content } = await apiChatFallback(
       chain,
       [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }],
-      { timeoutMs: Math.max(30, cfg.requestTimeout || 90) * 1000, extra: modelId ? { model: modelId } : undefined, rawLang: true },   // 叙事记忆关键词/事实须中文以对齐中文正文与召回匹配
+      { foreground, timeoutMs: Math.max(30, cfg.requestTimeout || 90) * 1000, extra: modelId ? { model: modelId } : undefined, rawLang: true },   // 叙事记忆关键词/事实须中文以对齐中文正文与召回匹配
     );
     return content;
   }
@@ -7592,7 +7567,7 @@ ${AFFIX_EFFECT_RULE}`;
     const cfg = useSettings.getState().narrativeMemory;
     const sys = getPrompt('NM_COMPILE_PROMPT', NM_COMPILE_PROMPT).replaceAll('${context}', context).replaceAll('${candidates}', candidateTitles || '（无）');
     try {
-      const reply = await nmChatCompletion(sys, '请只输出 JSON 对象。', cfg.compileModelId || undefined);
+      const reply = await nmChatCompletion(sys, '请只输出 JSON 对象。', cfg.compileModelId || undefined, true);
       const j = parseEntryJson(reply);
       return Array.isArray(j?.keywords) ? j.keywords.map(String).filter(Boolean) : [];
     } catch (e) { console.warn('[NM] 发送前整理失败:', e); return []; }
@@ -7616,7 +7591,7 @@ ${AFFIX_EFFECT_RULE}`;
       .replaceAll('${max_skills}', String(maxSkills))
       .replaceAll('${max_items}', String(maxItems));
     try {
-      const reply = await nmChatCompletion(sys, '请只输出 JSON 对象。', cfg.compileModelId || undefined);
+      const reply = await nmChatCompletion(sys, '请只输出 JSON 对象。', cfg.compileModelId || undefined, true);
       const j = parseEntryJson(reply);
       const arr = (v: any) => Array.isArray(v) ? v.map(String).filter(Boolean) : [];
       return { npcs: arr(j?.npcs), skills: arr(j?.skills), items: arr(j?.items) };
@@ -9605,26 +9580,26 @@ ${lines}`;
       if (wantChoices) {
         const opts = parseChoices(content);
         if (opts.length && assistantMsgId != null) {
-          setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, choices: opts } : m)));
+          updateFloor(assistantMsgId, (prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, choices: opts } : m)));
         }
       }
       if (wantFanfic) {
         const parsed = parseFanficDetails(content);
         if (parsed) {
-          if (assistantMsgId != null) setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, fanficNote: parsed.note } : m)));
+          if (assistantMsgId != null) updateFloor(assistantMsgId, (prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, fanficNote: parsed.note } : m)));
           parsed.entries.forEach((e) => useFanfic.getState().upsert(e));
         }
       }
       if (wantFact) {
         const parsed = parseFactCheck(content);
         if (parsed) {
-          if (assistantMsgId != null) setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, factNote: parsed.note } : m)));
+          if (assistantMsgId != null) updateFloor(assistantMsgId, (prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, factNote: parsed.note } : m)));
           if (parsed.anchors.length) useFact.getState().add(parsed.anchors);
         }
       }
       if (wantTheater) {
         const html = parseTheater(content);
-        if (html && assistantMsgId != null) setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, theaterHtml: html } : m)));
+        if (html && assistantMsgId != null) updateFloor(assistantMsgId, (prev) => prev.map((m) => (m.id === assistantMsgId ? { ...m, theaterHtml: html } : m)));
       }
     } catch (e) {
       console.warn('[选项/同人/事实/小剧场] 生成失败', e);
@@ -11138,7 +11113,7 @@ ${lines}`;
       // 用空建议照常生成正文。修「开了剧情指导后正文一直转、生成不出来」（apiChatFallback 的
       // timeoutMs 是空闲超时·绝对上限达 4~6 分钟，会把正文挡死这么久）。
       const WALL_MS = 35000;
-      const call = apiChatFallback(chain, [{ role: 'system', content: sys }, { role: 'user', content: user }], { timeoutMs: 20000, rawLang: true })   // 剧情指导喂给中文正文，保持中文
+      const call = apiChatFallback(chain, [{ role: 'system', content: sys }, { role: 'user', content: user }], { foreground: true, timeoutMs: 20000, rawLang: true })   // 剧情指导喂给中文正文，保持中文
         .then(({ content }) => stripLeakedThinking(content || '').trim())
         .catch((e) => { console.warn('[剧情指导] 调用失败，本回合跳过：', e); return ''; });
       const g = await Promise.race([
@@ -11170,7 +11145,7 @@ ${lines}`;
     const callMod = (messages: { role: string; content: string }[]) => {
       const ctrl = new AbortController();
       const wallTimer = setTimeout(() => { console.warn(`[数据库推进] 超 ${WALL_MS / 1000}s，已中止本次子调用并跳过（可在 设置→数据库推进管线→等待上限 调大）`); ctrl.abort(); }, WALL_MS);
-      return apiChatFallback(chain, messages.map((m) => ({ role: m.role as 'system' | 'user' | 'assistant', content: m.content })), { timeoutMs: WALL_MS, rawLang: true, signal: ctrl.signal })   // 推进规划喂给中文正文，保持中文
+      return apiChatFallback(chain, messages.map((m) => ({ role: m.role as 'system' | 'user' | 'assistant', content: m.content })), { foreground: true, timeoutMs: WALL_MS, rawLang: true, signal: ctrl.signal })   // 推进规划喂给中文正文，保持中文
         .then(({ content }) => stripLeakedThinking(content || '').trim())
         .catch((e) => { if (!ctrl.signal.aborted) console.warn('[数据库推进] 子调用失败', e); return ''; })
         .finally(() => clearTimeout(wallTimer));
@@ -11223,7 +11198,7 @@ ${lines}`;
         advMsgs.push({ role: 'system', content: getPrompt('CAST_BRIEF_RULE', CAST_BRIEF_RULE) });
       }
       const advOut = await callMod(advMsgs);
-      if (!advOut) { console.warn(`[数据库推进] 推进子调用返回空 → 空回。若上面有"子调用失败/超 ${WALL_MS / 1000}s 已中止"日志＝接口原因(接口=${chain[0]?.baseUrl} 模型=${chain[0]?.modelId})；否则是 AI 没吐内容/被 contextExclude 剥空`); return ''; }
+      if (!advOut) { console.warn(`[数据库推进] 推进子调用返回空 → 空回。若上面有"子调用失败/超 ${WALL_MS / 1000}s 已中止"日志＝接口原因(主机=${apiLogHost(chain[0]?.baseUrl)} 模型=${chain[0]?.modelId})；否则是 AI 没吐内容/被 contextExclude 剥空`); return ''; }
       const clean = dbStripExcluded(advOut, st.preset.contextExcludeRules);
       const stage = dbExtractTag(clean, 'stage');
       const scene = dbExtractTag(clean, 'scene');
@@ -11279,7 +11254,8 @@ ${lines}`;
     return edited;
   }
 
-  async function callApi(userText: string, extraHistory: ChatMessage[] = [], opts: { narrateOnly?: boolean; task?: 'outline' | 'dbAdvance'; outline?: string; guidance?: string; dbAdvance?: string; images?: string[]; onDelta?: (t: string) => void } = {}) {
+  async function callApi(userText: string, extraHistory: ChatMessage[] = [], opts: { anchorId?: number; narrateOnly?: boolean; task?: 'outline' | 'dbAdvance'; outline?: string; guidance?: string; dbAdvance?: string; images?: string[]; onDelta?: (t: string) => void } = {}) {
+    if (pageRef.current && !tailTurn.current && !await ensureFull()) return '';
     const isOutline = opts.task === 'outline';   // 细纲生成：复用正文全上下文注入，但只发 OUTLINE_GEN_RULE（不带正文预设的写正文/排版指令·A2）→产出细纲文本、流式喂 onDelta、只 return 不落地
     const isDbAdvance = opts.task === 'dbAdvance';   // 数据库推进·预生成（审核窗）：复用 worldInfoText 跑推进管线、只 return 不落地
     const narrateOnly = !!opts.narrateOnly || isOutline || isDbAdvance;   // 细纲/推进预生成继承 narrateOnly 的全部副作用屏蔽（不计回合/不消费前置须知/不解析<state>/不显示气泡/不演化）
@@ -11338,13 +11314,14 @@ ${lines}`;
     }
 
     // 历史裁切：historyLimit > 0 时只取最近 N 条（即"显示楼层"范围）
-    const allHistory = extraHistory.length > 0 ? extraHistory : messagesRef.current;
+    const allHistory = opts.anchorId != null || extraHistory.length > 0 ? extraHistory : messagesRef.current;
     const visibleHistory = historyLimit > 0 ? allHistory.slice(-historyLimit) : allHistory;
-    // ST 正则·prompt 视图作用于历史楼层（照 ST「Alter Outgoing Prompt」补全另一半）：发给正文 API 的每一楼
-    //   从 raw 现算 prompt 视图——promptOnly「对AI隐藏」对历史生效、markdownOnly 美化壳(<div> HTML)不再进提示词历史；
-    //   用户楼层按「用户输入」placement 跑；depth=距最新楼距离(0=最新) 供 Min/Max Depth。有 memo 缓存，长档不重复算。
-    const allHistoryForApi = allHistory.map((m, i) => ({ role: m.role, content: promptViewOfHistMsg(m, allHistory.length - 1 - i, preset) }));
-    const visibleHistoryForApi = historyLimit > 0 ? allHistoryForApi.slice(-historyLimit) : allHistoryForApi;
+    // 先选择本次要发的楼层，再运行提示词正则。Agent 的全文搜索仍可见完整历史。
+    const view = historyView(preset, allHistory);
+    const { promptHistory } = view;
+    const pagedAgent = pageRef.current && tailTurn.current && opts.anchorId != null;
+    if (!narrateOnly && _ssNarr.agentNarrative?.enabled && !pagedAgent) promptHistory.full();
+    const visibleLimit = historyLimit > 0 ? historyLimit : allHistory.length;
 
     // 世界书关键词匹配：用当前输入 + 可见历史内容一起匹配
     const matchCtx = ([
@@ -11365,15 +11342,9 @@ ${lines}`;
       if (!_wbVars) _wbVars = buildRuntimeVars();
       return passActiveWhen(w, { seedContent: matchCtx, vars: _wbVars });
     };
-    const wbEntries = textWorldBooks
-      .filter((b) => b.enabled)
-      .flatMap((b) => b.entries.filter((e) =>
-        e.enabled && _wbWhenPass(e) && (
-          e.constant ||   // 蓝灯：常驻，无条件纳入
-          (e.selective && e.key.some((k) => k && matchCtx.includes(k.toLowerCase()))) ||
-          (!!homeBare && (e.comment || '').endsWith(homeBare + '乐园'))   // 所属乐园档案条目：常驻注入
-        )
-      ));
+    // 首次加载和读档续写会等待内置数据就绪，用刚刚读到的书单匹配。
+    const textWorldBooks = _ssNarr.textWorldBooks;
+    const wbEntries = scanWorldBooks(textWorldBooks, matchCtx, { homeBare, when: _wbWhenPass });
     // 分流：position===4 的条目 → ⚡深度注入（贴近对话末尾＝高优先级）；其余 → <世界书信息> 塞 system 顶（按 order 升序排）
     const wbNormal = wbEntries.filter((e) => e.position !== 4).slice().sort((a, b) => ((a.order ?? 100) - (b.order ?? 100)));
     const wbDepthInjections = wbEntries
@@ -11387,8 +11358,8 @@ ${lines}`;
     // 向量资料库（原著当世界书）：把当前查询 embed → 语义检索 topK 原著片段 → 追加进世界书注入
     let novelVecText = '';
     try {
-      const lastAsstForVec = [...visibleHistory].reverse().find((m) => m.role === 'assistant')?.content ?? '';
-      const hits = await retrieveNovel(`${userText}\n${lastAsstForVec}`);
+      const lastAsstForVec = lastAssistantText(visibleHistory);
+      const hits = await retrieveNovel(`${userText}\n${lastAsstForVec}`, ac.signal);
       if (hits.length) novelVecText = '【资料检索·语义召回（原著+世界书，参考设定/桥段，非剧情指令，请勿照抄复述）】\n' +
         hits.map((h) => `〔${h.source}·${h.chap || h.vol || ''}〕${h.text}`).join('\n\n');
     } catch (e) { console.warn('[NovelVec] 检索失败', e); }
@@ -11511,7 +11482,7 @@ ${lines}`;
     let memory: { role: 'system'; content: string }[] = [];
     let structPlayer: { role: 'system'; content: string }[] = [];   // <主角当前档案> 浅注入(贴近用户输入,更难被忽略)
     let structRest: { role: 'system'; content: string }[] = [];     // <在场与相关档案> NPC/势力/领地/冒险团(留原位)
-    let recent: { role: 'user' | 'assistant'; content: string }[];
+    let recent: { role: ChatMessage['role']; content: string }[];
     const vm = useSettings.getState().vectorMemory;
     if (vm.enabled && vm.apiBase && vm.apiKey) {
       // ── 向量召回引擎（与关键词叙事记忆并行；开则接管，零 LLM 调用，快）──
@@ -11528,20 +11499,22 @@ ${lines}`;
           largeSummaries: [...(M.largeSummaries ?? []), ...chronCorpus.bigSummaries],
         }, vm.maxItems ?? 1000, !!vm.factsOnly);   // factsOnly：只召回长期事实
         await factVecLoadAll();
-        const ev = await factVecEnsure(pool, vm, { max: 48 });   // 内联限量补缺；首次全量请用设置页"重建索引"
-        const lastAsst = [...allHistory].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+        const lastAsst = lastAssistantText(allHistory);
         const ctx = `${userText}\n${lastAsst}`;
-        const qvec = await factVecEmbedOne(ctx, vm);
+        // 先确定接口实际返回的维度。空池不用发查询，换模型后也不会混用旧向量。
+        ac.signal.throwIfAborted();
+        const qvec = pool.length ? await factVecEmbedOne(ctx, vm, ac.signal) : null;
+        const ev = await factVecEnsure(pool, vm, { max: 48, dim: qvec?.length, signal: ac.signal });
         const byKey = new Map(pool.map((p) => [p.key, p]));
         // rerank 精排（可选·默认关）：开则余弦先粗召回一批候选(rerankCandidates) → rerank 交叉编码精排 → 取 topK；关/失败则纯余弦取 topK。
         const rrOn = !!(vm.rerankEnabled && vm.rerankBase && vm.rerankKey);
         const candN = rrOn ? Math.max(vm.topK ?? 6, vm.rerankCandidates ?? 40) : (vm.topK ?? 6);
-        let hits = qvec ? factVecSearch(qvec, pool.map((p) => p.key), candN, vm.threshold ?? 0.3) : [];
+        let hits = qvec ? await factVecSearch(qvec, pool.map((p) => p.key), candN, vm.threshold ?? 0.3, effectiveModel(vm)) : [];
         let reranked = false;
         if (rrOn && hits.length > 1) {
           try {
             const cands = hits.map((h) => ({ key: h.key, body: byKey.get(h.key)?.body ?? '' })).filter((c) => c.body);
-            const rr = await factVecRerank(ctx, cands, vm);
+            const rr = await factVecRerank(ctx, cands, vm, ac.signal);
             if (rr.length) { hits = rr; reranked = true; }
           } catch (e) { console.warn('[VecMem] rerank 精排失败，回退余弦', e); }
         }
@@ -11555,17 +11528,21 @@ ${lines}`;
         }
         memory = lines.length ? [{ role: 'system' as const, content: `<相关记忆>\n${lines.join('\n\n')}\n</相关记忆>` }] : [];
         const recentN = historyLimit > 0 ? historyLimit : (vm.recentFullTextCount ?? 5);
-        recent = (recentN > 0 ? allHistoryForApi.slice(-recentN) : []).map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+        recent = promptHistory.tail(recentN);
         { const sr = await buildStructuredRecall(ctx, { noLlmSelect: true, userInput: userText }); structPlayer = sr.player; structRest = sr.rest; }   // 向量模式：NPC 走本地排序，不调 LLM
         const note = ev.remaining > 0 ? `（剩 ${ev.remaining} 条将随后续回合自动补全，无需手动；想立即全量可去设置→向量记忆点"重建索引"）` : '';
         setNmPhaseLog(`🧠 向量召回：池 ${pool.length} 条 · 命中 ${hits.length}${reranked ? ' · 已精排' : ''}${(structPlayer.length || structRest.length) ? ' + 结构化档案' : ''}${note}`);
         setTimeout(() => setNmPhaseLog(''), 8000);
       } catch (e) {
+        if (ac.signal.aborted) {
+          if (abortRef.current === ac) abortRef.current = null;
+          return;
+        }
         console.warn('[VecMem] 向量召回失败，回退最近楼层', e);
         const msg = e instanceof Error ? e.message : String(e);
         setNmPhaseLog(`⚠️ 向量记忆失败：${msg}（已回退最近楼层；请检查 设置→向量记忆 的接口/密钥/模型）`);
         setTimeout(() => setNmPhaseLog(''), 12000);
-        recent = visibleHistoryForApi.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+        recent = promptHistory.tail(visibleLimit);
       } finally {
         setNmRecalling(false);
       }
@@ -11580,7 +11557,7 @@ ${lines}`;
           ...M.smallSummaries.map((t) => ({ title: t.slice(0, 18), text: t, kind: 'small' as const })),
           ...M.worldEvents.map((e) => ({ title: `${e.time} ${e.location}`.trim(), text: `${e.time}@${e.location} ${e.desc}`, kind: 'event' as const })),
         ];
-        const lastAssistant = [...allHistory].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+        const lastAssistant = lastAssistantText(allHistory);
         const structContext = `${userText}\n${lastAssistant}`;   // 给结构化预测用的原始情境（不被关键词改写覆盖）
         let query = structContext;
         // 发送前整理：LLM 改写查询（仅在开启 LLM 模式且有素材时）
@@ -11594,7 +11571,7 @@ ${lines}`;
         const effCfg = historyLimit > 0
           ? { ...narrativeMem, recentFullTextCount: historyLimit }
           : narrativeMem;
-        const built = buildNarrativeHistory(allHistoryForApi.filter((m) => m.role !== 'system').map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content })), effCfg, facts, query);
+        const built = buildNarrativeHistory(promptHistory.tail(effCfg.recentFullTextCount ?? 5, true), effCfg, facts, query);
         memory = built.memory;
         recent = built.recent;
         // 结构化档案召回（主角必含 + 预测/在场 NPC）
@@ -11612,7 +11589,7 @@ ${lines}`;
         setNmRecalling(false);
       }
     } else {
-      recent = visibleHistoryForApi.map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }));
+      recent = promptHistory.tail(visibleLimit);
     }
 
     // 记忆去重：若 Stitches 推进管线本回合真产出了 {{recall}}（已注入 dbAdvanceBlock），就把 zhushen 自己的 <相关记忆> 里
@@ -11821,11 +11798,12 @@ ${lines}`;
     }
     setGenerating(true);
     setGenError('');
-    stopAllRef.current = false;   // 新一轮生成：解除上次「停止生成」
+    if (!ac.signal.aborted) stopAllRef.current = false;   // 准备期已取消时保留「停止全部」标志
 
     // 多模态：本回合玩家附带了图片 → 把它们挂到「最后一条 user 消息」上（OpenAI 视觉格式）。无图则原样。
     //   只改这份「发出去」的消息序列，不动 histForSend/调试日志（它们仍按字符串展示）。细纲草稿也可带图 → 让视觉信息进入规划。
-    const outMessages = attachImagesToLastUser([{ role: 'system', content: sysForSend }, ...histForSend], opts.images);
+    const prepared = [{ role: 'system', content: sysForSend }, ...histForSend].map(({ role, content }) => ({ role, content }));
+    const outMessages = attachImagesToLastUser(prepared, opts.images);
 
     try {
       if (ac.signal.aborted) throw new DOMException('已取消', 'AbortError');   // 准备期就被停掉 → 别再白发一轮请求（走 catch 的 AbortError 静默分支）
@@ -11833,109 +11811,75 @@ ${lines}`;
       // ── Agent 正文模式（独立旁路·docs/AGENT_MODE_PLAN.md）：模型带工具循环产稿（查档案/搜历史/打草稿→commit→finish），
       //    首轮上下文=本函数刚组装的同款快照（仅去掉末尾 assistant 预填——它与工具调用在多数端点互斥），
       //    终态后走与下方「非流式分支」完全相同的结算序列。API 完全独立：'agent' 路由 > agentApi；开关关闭时此块不存在任何调用。
-      const _agentCfg = useSettings.getState().agentNarrative;
-      if (!narrateOnly && _agentCfg?.enabled) {
-        const agentLegacy = _agentCfg.useTextApi ? (textUseShared ? sharedApi : textApi) : useSettings.getState().agentApi;
-        const agentChain = resolveApiChain('agent', agentLegacy);
-        if (!agentChain[0]?.baseUrl || !agentChain[0]?.apiKey) {
-          setGenError('Agent 正文模式需要独立 API：请在 设置→正文生成→🤖Agent 正文模式 里配置接口（或开启「复用正文 API」）');
-          return;
-        }
+      if (!narrateOnly && useSettings.getState().agentNarrative?.enabled) {
         const agentBase = outMessages.length && (outMessages[outMessages.length - 1] as { role?: string }).role === 'assistant'
           ? outMessages.slice(0, -1) : outMessages;
-        let agentMsgIdLocal = 0;
-        let agentCommitsSoFar = 0;   // 供 onPreview 判定：已有成稿楼层后草稿预览不再覆盖（修订轮防闪屏）
-        const agentResult = await runAgentNarrative({
-          baseMessages: agentBase as import('./systems/agent/agentTypes').AgentMsg[],
-          chain: agentChain,
-          signal: ac.signal,
-          settings: _agentCfg,
-          presetName: preset?.name ?? '',   // 本回合实际生效的预设名（专属或跟随）→ 预设专属 skill/子代理/作者指令的作用域锚点
-          inputs: {
-            userText,
-            history: allHistoryForApi,
-            wbHits: wbEntries.map((e) => ({ name: String(e.comment || e.key?.[0] || '条目'), content: e.content || '', constant: !!e.constant })),
-          },
-          // P2·评稿子代理：独立路由 'agentReview'，未配则回退 Agent 主接口（同模型自审也有效）
-          reviewChain: _agentCfg.reviewerEnabled ? resolveApiChain('agentReview', agentChain[0]) : undefined,
-          // Agent 预设的采样参数透传（preset 优先、接口配置兜底）——legacy 路径在 reqBody 同样尊重 preset，此处对齐
-          sampling: preset ? { temperature: preset.temperature, top_p: preset.top_p, max_tokens: preset.max_tokens, frequency_penalty: preset.frequency_penalty, presence_penalty: preset.presence_penalty, seed: preset.seed } : undefined,
-          // P2·末轮流式预览：模型正在写 output/main.md → 草稿渐进流入楼层（与 legacy 流式一致展示原文；commit 后由清洗稿接管）
-          onPreview: (draft) => {
-            if (agentCommitsSoFar > 0) return;
-            if (!agentMsgIdLocal) {
-              const nid = ++msgId.current;
-              agentMsgIdLocal = nid;
-              setMessages((prev) => [...prev, { id: nid, role: 'assistant', content: draft }]);
-            } else {
-              setMessages((prev) => prev.map((m) => m.id === agentMsgIdLocal ? { ...m, content: draft } : m));
-            }
-          },
-          // 每次 commit：建/改本回合楼层（display 轻清洗展示；正式结算等终态后统一做，避免半截 <state> 污染存档）
-          onCommit: (raw) => {
-            agentCommitsSoFar++;
-            const disp = stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(applyRegex(stripLeakedThinking(raw), preset, 'display', { depth: 0 }))));
-            if (!agentMsgIdLocal) {
-              const nid = ++msgId.current;
-              agentMsgIdLocal = nid;
-              setMessages((prev) => [...prev, { id: nid, role: 'assistant', content: disp || raw }]);
-            } else {
-              setMessages((prev) => prev.map((m) => m.id === agentMsgIdLocal ? { ...m, content: disp || raw } : m));
-            }
-          },
+        return await runAgentTurn(ac, narrLogId, preset, agentBase as AgentMsg[], {
+          userText,
+          ...(pagedAgent && opts.anchorId != null
+            ? await agentHistoryInput(view, opts.anchorId, allHistory)
+            : { history: promptHistory.full() }),
+          wbHits: wbEntries.map((e) => ({ name: String(e.comment || e.key?.[0] || '条目'), content: e.content || '', constant: !!e.constant })),
         });
-        // 0 次 commit 就终止（取消/失败）→ 撤掉流式预览建的草稿楼层（维持「没 commit 就什么都不留」语义）
-        const dropPreviewFloor = () => {
-          if (agentResult.commits === 0 && agentMsgIdLocal) {
-            const pid = agentMsgIdLocal;
-            setMessages((prev) => prev.filter((m) => m.id !== pid));
-            agentMsgIdLocal = 0;
-          }
-        };
-        if (agentResult.status === 'cancelled') {
-          dropPreviewFloor();
-          console.log('[Agent] 已手动停止（已提交的部分保留展示，未触发演化）');
-          apiDebugLog.finish(narrLogId, agentResult.narrative || '（已停止）', true);
-          return;
-        }
-        if (agentResult.status === 'failed') {
-          dropPreviewFloor();
-          apiDebugLog.finish(narrLogId, `${agentResult.errorCode ?? ''}: ${agentResult.errorMessage ?? ''}`, false);
-          throw new Error(`Agent：${AGENT_ERROR_TEXT[agentResult.errorCode ?? ''] ?? agentResult.errorMessage ?? '运行失败'}`);
-        }
-        // completed / partial：成稿按「非流式分支」同款序列结算（目标楼层=commit 建的那层）
-        const cleanedReply = stripLeakedThinking(agentResult.narrative);
-        lastRawNarrativeRef.current = cleanedReply;
-        if (/<世界结算>/.test(cleanedReply)) { playSfx('fanfare'); try { useMisc.getState().markWorldSettled(); } catch { /* 结算边界戳 */ } try { const _cs = captureCanonSettlement(cleanedReply); if (_cs) setCanonSettleNotice(_cs); } catch { /* 🛤 原著路线盖章 */ } }
-        deferredCreatesRef.current = applyAllUpdates(cleanedReply, undefined, { deferItemCreate: itemPhaseWillRunThisTurn() }).deferredCreates;
-        try { applyPlayerProfileCommands(cleanedReply, '', turnCountRef.current); } catch { /* character.B1.* 短指令即时生效 */ }
-        const settledReply = stripKillBlocks(cleanedReply);
-        const gemLootLine = rollAndApplyGemDrops(cleanedReply);
-        const narrativeForEvoRaw = stripStateBlocks(applyRegex(settledReply, preset, 'prompt', { depth: 0 }));
-        const processed = stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(applyRegex(settledReply, preset, 'display', { depth: 0 })))) + gemLootLine;
-        const rawForHist = stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(settledReply))) + gemLootLine;
-        if (!agentMsgIdLocal) agentMsgIdLocal = ++msgId.current;   // 兜底（completed/partial 必有 commit，正常已建楼）
-        const finalId = agentMsgIdLocal;
-        setMessages((prev) => {
-          const exists = prev.some((m) => m.id === finalId);
-          const patch = { content: processed, ...(rawForHist !== processed ? { raw: rawForHist } : {}) };
-          return exists ? prev.map((m) => m.id === finalId ? { ...m, ...patch } : m)
-            : [...prev, { id: finalId, role: 'assistant' as const, ...patch }];
-        });
-        setRawResponse(agentResult.narrative);
-        apiDebugLog.finish(narrLogId, agentResult.narrative, true);
-        if (agentResult.status === 'partial') { setGenError('⚠ Agent 运行未干净收尾，已保留成稿并照常结算'); setTimeout(() => setGenError(''), 6000); }
-        const narrativeForEvo = narrativeForEvoRaw.replace(/<击杀结算>[\s\S]*?<\/击杀结算>/gi, '').trimEnd();
-        lastNarrativeRef.current = narrativeForEvo;
-        runPostNarrativePhases(narrativeForEvo, finalId);
-        return processed;
       }
 
+      let checkpoint: NarrativeClaim | undefined;
+      if (isDesktop() && !narrateOnly && opts.anchorId != null) {
+        const input = messagesRef.current.at(-1);
+        if (input?.id !== opts.anchorId || input.role !== 'user' || useMp.getState().status === 'connected') {
+          throw new Error('玩家输入已改变，已停止本次正文请求。');
+        }
+        await flushDesktopWrites();
+        if (ac.signal.aborted) throw new DOMException('已取消', 'AbortError');
+        const snapshot = {
+          schema: 1 as const, presetName: (preset?.name ?? '').trim(), anchorId: input.id, floorId: ++msgId.current,
+          draftKey: crypto.randomUUID(), turnCount: turnCountRef.current, anchorHash: anchorHash(input),
+          messages: prepared, userText, stream: !!useStream, prefilledOpenThink,
+        };
+        checkpoint = { snapshot, meta: await narrativeCheckpoints.start(snapshot) };
+        setPendingTurn(checkpoint.meta);
+      }
+      return await requestNarrative({ ac, apiChain, preset, outMessages, useStream, prefilledOpenThink,
+        isOutline, narrateOnly, onDelta: opts.onDelta, narrLogId, checkpoint });
+    } catch (e: any) {
+      apiDebugLog.finish(narrLogId, String(e?.message ?? e ?? '失败'), false);
+      setGenError(ac.signal.aborted || e?.name === 'AbortError' ? '' : (e?.message ?? '请求失败'));
+    } finally {
+      setGenerating(false);
+      if (abortRef.current === ac) abortRef.current = null;
+    }
+  }
+
+  // 首次发送和中断重试共用网络、预览、状态结算及演化逻辑。检查点不保存路由和密钥。
+  async function requestNarrative({
+    ac, apiChain, preset, outMessages, useStream, prefilledOpenThink, isOutline, narrateOnly, onDelta, narrLogId, checkpoint,
+  }: {
+    ac: AbortController; apiChain: ReturnType<typeof resolveApiChain>; preset: ReturnType<typeof resolveActivePreset>;
+    outMessages: OutMsg[]; useStream: boolean; prefilledOpenThink: boolean; isOutline: boolean; narrateOnly: boolean;
+    onDelta?: (t: string) => void; narrLogId: number; checkpoint?: NarrativeClaim;
+  }) {
+    const task = isDesktop() ? beginModelTask('narrative', checkpoint ? () => ac.abort('narrative-pause') : undefined) : undefined;
+    let outcome: 'completed' | 'cancelled' | 'failed' | 'paused' = 'completed';
+    const checkCancelled = () => { if (ac.signal.aborted) throw new DOMException('已取消', 'AbortError'); };
+    const release = async () => {
+      if (!checkpoint) return;
+      validateNarrative(checkpoint, messagesRef.current, turnCountRef.current, preset?.name ?? '');
+      if (useMp.getState().status === 'connected') throw new Error('联机状态已变化，已暂停本回合。');
+      await chatDb.flushChatWrites();
+      checkCancelled();
+      // SQLite 先核准运行编号、修订号及末楼，再允许进入第一个有副作用的结算步骤。
+      setCanPauseNarrative(false);
+      await narrativeCheckpoints.finish(checkpoint.meta);
+      setPendingTurn();
+    };
+    if (checkpoint) setCanPauseNarrative(true);
+    try {
       // 接口路由：按优先级逐个尝试，失败/非 OK 自动 fallback 到下一条；首个成功者用于（流式）读取
       let res: Response | null = null;
       let usedApi = apiChain[0];
       let lastErr: unknown;
       for (let ci = 0; ci < apiChain.length; ci++) {
+        checkCancelled();
         const ep = apiChain[ci];
         if (!ep.baseUrl || !ep.apiKey) continue;
         const reqBody: Record<string, unknown> = {
@@ -11954,130 +11898,87 @@ ${lines}`;
         const epKeys = orderedKeys(ep);
         let gotRes: Response | null = null;
         for (let ki = 0; ki < epKeys.length; ki++) {
+          checkCancelled();
           try {
             // 按协议出请求：openai=Bearer+/chat/completions；anthropic/gemini=原生端点+头+body 变换（见 systems/apiUrl）
             const rq = buildProtocolRequest(ep, epKeys[ki], applyOmitParams(reqBody, ep.omitParams));
-            const r = await fetchWithProxy(rq.url, { method: 'POST', headers: rq.headers, body: JSON.stringify(rq.body), signal: ac.signal });
+            const r = await fetchWithProxy(rq.url, { method: 'POST', headers: rq.headers, body: JSON.stringify(rq.body), signal: ac.signal }, { kind: 'narrative', task });
+            checkCancelled();
             if (!r.ok) {
               const errText = await r.text();
+              checkCancelled();
               lastErr = new Error(`HTTP ${r.status}: ${errText.slice(0, 160)}`);
               if (isKeyRotatableStatus(r.status) && epKeys.length > 1) {
                 markKeyBad(ep, epKeys[ki], r.status);
                 if (ki < epKeys.length - 1) { console.warn(`[正文] Key ${ki + 1}/${epKeys.length} HTTP ${r.status}，轮换下一个 Key：${ep.modelId}`); continue; }
               }
-              console.warn(`[正文] 接口失败${ci < apiChain.length - 1 ? '，回退下一条' : ''}：${ep.modelId}`, lastErr);
+              console.warn(`[正文] 接口失败${ci < apiChain.length - 1 ? '，回退下一条' : ''}：${ep.modelId}`, apiLogFailure(lastErr));
               break;
             }
             gotRes = r; markKeyGood(ep, epKeys[ki]); break;
-          } catch (e) { lastErr = e; console.warn(`[正文] 接口异常${ci < apiChain.length - 1 ? '，回退下一条' : ''}：${ep.modelId}`, e); break; }
+          } catch (e) {
+            checkCancelled();
+            if (e instanceof Error && e.name === 'AbortError') throw e;
+            lastErr = e;
+            console.warn(`[正文] 接口异常${ci < apiChain.length - 1 ? '，回退下一条' : ''}：${ep.modelId}`, apiLogFailure(e));
+            break;
+          }
         }
         if (gotRes) { res = gotRes; usedApi = ep; break; }
       }
       if (!res) throw (lastErr ?? new Error('全部正文接口调用失败'));
-      void usedApi;
-
       if (useStream) {
         // ── 流式读取 SSE ──
-        const streamMsgId = ++msgId.current;
-        if (!narrateOnly) setMessages((prev) => [...prev, { id: streamMsgId, role: 'assistant', content: '' }]);
+        if (!res.body) throw new Error('模型未返回内容');
+        const streamMsgId = checkpoint?.meta.floorId ?? ++msgId.current;
+        if (!narrateOnly) setMessages((prev) => checkpoint
+          ? narrativeDraft(prev, checkpoint.meta, { id: streamMsgId, role: 'assistant', content: '', agentDraft: checkpoint.meta.draftKey })
+          : [...prev, { id: streamMsgId, role: 'assistant', content: '' }]);
 
-        const reader = res.body!.getReader();
-        const decoder = new TextDecoder();
-        let accumulated = '';
-        let buffer = '';
-        let aborted = false;
-        progImgRef.current = { offset: 0, dispatched: 0 };   // 「边写边出」：每回合开始重置已派发段落
-
-        // ── 流式 UI 节流合帧（搬 SillyTavern「只动一条消息」的本质）──
-        // 旧版每个 SSE 分片都 setMessages：模型快时每秒几十次整 App 重渲，且流式楼层每分片对**全文**重跑
-        // streamVisibleNarrative + HTML 管线（O(n²)）→ 正文越长出字越慢、主线程被渲染占死后连读流本身都被饿着。
-        // 现在：网络读取照旧逐分片累积（parse 循环里只做便宜的字符串拼接+复读预检），UI 刷新最多每 FLUSH_MS 一次；
-        // 窗口内最后一批分片由尾随 timer 兜底必刷。⚠ 退出流式循环时必须 cancelStreamFlush()——
-        // 否则挂起的节流帧会迟到，覆盖掉后面已结算/已清洗的正文。
-        const FLUSH_MS = 100;
-        let lastFlushAt = 0;
-        let flushTimer: ReturnType<typeof setTimeout> | null = null;
-        let flushDirty = false;
-        const flushStreamUi = () => {
-          flushDirty = false;
-          lastFlushAt = Date.now();
-          if (isOutline) { opts.onDelta?.(accumulated); return; }   // 细纲：流式喂进弹窗（自己剥 <剧情推演>，喂全量）
-          // 流式思维链：hidden=旧行为（闭合前整段占位隐藏）；fold/open=思考实时灌进楼层 think 字段、由
-          // MessageRow 渲染成 ST 同构折叠块（mes_reasoning_*）直播，正文照旧只显示 </think> 之后部分。
-          // 最终仍由 stripLeakedThinking / extractLeakedThinking 在结算时定稿。
-          const thinkMode = (() => { try { return useSettings.getState().thinkDisplay ?? 'fold'; } catch { return 'fold'; } })();
-          if (thinkMode === 'hidden') {
-            const vis = streamVisibleNarrative(accumulated, prefilledOpenThink);
-            setMessages((prev) =>
-              prev.map((m) => m.id === streamMsgId ? { ...m, content: vis === null ? '💭 思考中……' : vis } : m)
-            );
-            if (vis) maybeDispatchProgressiveImages(vis, streamMsgId);   // 「边写边出」只对已显现的正文配图，绝不给思考配图（细纲不配图）
-            return;
-          }
-          const sp = splitThinkStream(accumulated, prefilledOpenThink);
-          setMessages((prev) =>
-            prev.map((m) => m.id === streamMsgId ? { ...m, content: sp.visible ?? '', think: sp.think ?? undefined } : m)
-          );
-          if (sp.visible) maybeDispatchProgressiveImages(sp.visible, streamMsgId);
+        if (!narrateOnly) progImgRef.current = { offset: 0, dispatched: 0 };
+        // 仅刷新实际变化的预览，隐藏思考时不重复写入同一个占位符。
+        let lastContent: string | undefined;
+        let lastThink: string | undefined;
+        const preview = (text: string) => {
+          const { visible, think } = splitThinkStream(text, prefilledOpenThink);
+          const hidden = useSettings.getState().thinkDisplay === 'hidden';
+          const content = visible ?? (hidden ? '💭 思考中……' : '');
+          const shownThink = hidden ? undefined : think ?? undefined;
+          if (content === lastContent && shownThink === lastThink) return;
+          lastContent = content;
+          lastThink = shownThink;
+          setMessages(prev => checkpoint && !isNarrativeDraft(prev.at(-1), checkpoint.meta)
+            ? prev : markStreamPreview(prev, updatePreview(prev, streamMsgId, content, shownThink)));
+          // 可恢复回合只在最终结算后走 runStoryImagePhase，避免暂停后重试产生重复配图。
+          if (visible && !checkpoint) maybeDispatchProgressiveImages(visible, streamMsgId);
         };
-        const scheduleStreamFlush = () => {
-          flushDirty = true;
-          if (flushTimer) return;   // 已有待刷帧：本窗口内后续分片并进同一帧
-          const wait = Math.max(0, FLUSH_MS - (Date.now() - lastFlushAt));
-          flushTimer = setTimeout(() => { flushTimer = null; if (flushDirty) flushStreamUi(); }, wait);
-        };
-        const cancelStreamFlush = () => { if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; } flushDirty = false; };
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-
-            // SSE 按行处理
-            const lines = buffer.split('\n');
-            buffer = lines.pop() ?? '';   // 最后一行可能不完整，留到下次
-
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (!trimmed.startsWith('data:')) continue;
-              const data = trimmed.slice(5).trim();
-              if (data === '[DONE]') continue;
-              try {
-                const json = JSON.parse(data);
-                const delta = String(extractStreamDelta(protocolOf(usedApi), json) ?? '');   // 按 usedApi 协议抽增量（openai/anthropic/gemini）
-                if (delta) {
-                  accumulated += delta;
-                  // "失控复读"（极其极其…数万字）若原样渲染会直接卡死前端，故廉价预检末尾、命中才就地折叠 accumulated：
-                  // 折叠后它不再膨胀（解析/渲染都有界）；卡死的复读循环本就不会再吐 <state>，折叠不影响后续状态解析。
-                  if (accumulated.length > 64 && /(.{1,8}?)\1{7,}$/s.test(accumulated.slice(-128)))
-                    accumulated = collapseRunaway(accumulated);
-                  scheduleStreamFlush();   // UI 更新合帧：最多每 FLUSH_MS 刷一次（含细纲弹窗）
-                }
-              } catch { /* 忽略解析失败的行 */ }
-            }
-          }
-        } catch (streamErr: any) {
-          if (streamErr?.name === 'AbortError') aborted = true;   // 用户手动停止
-          else throw streamErr;
-        } finally {
-          cancelStreamFlush();   // 流式结束/中止/异常：取消挂起的节流帧，防止迟到帧覆盖下面的结算/部分正文
-        }
-
-        if (aborted) {
+        const { accumulated, aborted } = await readNarrativeStream(
+          res.body, protocolOf(usedApi), ac.signal, isOutline ? onDelta : narrateOnly ? undefined : preview,
+        );
+        if (aborted || ac.signal.aborted) {
           // 手动停止：只清洗已生成的部分用于显示，不解析 state、不触发任何演化（避免半截数据污染存档）
-          const partial = stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(applyRegex(accumulated, preset, 'display', { depth: 0 }))));
-          setMessages((prev) =>
-            prev.map((m) => m.id === streamMsgId ? { ...m, content: partial || accumulated || '（已停止生成）' } : m)
-          );
+          if (checkpoint && (ac.signal.reason === 'narrative-pause' || !ac.signal.aborted)) {
+            throw new DOMException('本回合已暂停', 'AbortError');
+          }
+          if (!narrateOnly) {
+            // 如果停止时还在思考，未闭合的草稿也只进折叠字段，避免混入下一轮正文历史。
+            const { visible, think } = splitThinkStream(accumulated, prefilledOpenThink);
+            const partial = visible && stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(applyRegex(visible, preset, 'display', { depth: 0 }))));
+            setMessages((prev) => checkpoint && !isNarrativeDraft(prev.at(-1), checkpoint.meta)
+              ? prev : updatePreview(prev, streamMsgId, partial || '（已停止生成）', think ?? undefined)
+              .map(row => checkpoint && isNarrativeDraft(row, checkpoint.meta) ? { ...row, agentDraft: undefined } : row));
+          }
           console.log('[正文] 已手动停止，保留部分正文（未触发演化）');
           apiDebugLog.finish(narrLogId, accumulated || '（已停止）', true);
-          return;   // finally 仍会执行 setGenerating(false)
+          outcome = 'cancelled';
+          return;
         }
         // 流结束后：先剥掉泄漏进正文的思维链块（中转把 <think> 拍平进 content / 末尾 </think> 预填充被回显），再解析/渲染
+        if (!accumulated) throw new Error('模型未返回内容');
         const cleaned = stripLeakedThinking(accumulated);
         const leakedThink = extractLeakedThinking(accumulated);   // 思维链原文定稿 → 楼层 think 字段（折叠块显示用；提示词/演化只认剥净的 cleaned）
         if (isOutline) { apiDebugLog.finish(narrLogId, accumulated, true); return stripOutlineThinking(cleaned); }   // 细纲：剥<剧情推演>思维链后回传（不落地/不解析<state>/不演化/不动 ref）
+        await release();
         lastRawNarrativeRef.current = cleaned;   // 存含指令原文，供「仅重算变量」复用
         if (/<世界结算>/.test(cleaned)) { playSfx('fanfare'); try { useMisc.getState().markWorldSettled(); } catch { /* 结算完成→推进结算边界戳，下个世界不再重复结算本世界任务 */ } try { const _cs = captureCanonSettlement(cleaned); if (_cs) setCanonSettleNotice(_cs); } catch { /* 🛤 原著路线：站点盖章+对比横幅 */ } }   // 世界结算 → 号角音效
         if (!narrateOnly) { deferredCreatesRef.current = applyAllUpdates(cleaned, undefined, { deferItemCreate: itemPhaseWillRunThisTurn() }).deferredCreates; try { applyPlayerProfileCommands(cleaned, '', turnCountRef.current); } catch { /* 主角位置/外观/身份：正文若直接输出 character.B1.* 也即时生效，不必等主角演化阶段 */ } }
@@ -12091,11 +11992,10 @@ ${lines}`;
         const rawForHist = stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(settledText))) + gemLootLine;
         if (!narrateOnly) setMessages((prev) =>
           // think 显式定稿（null 也写 undefined）：流式中途若灌过部分思考、定稿抽不到（未闭合等）必须清掉，防止同段字既在正文又在折叠块
-          prev.map((m) => m.id === streamMsgId ? { ...m, content: finalDisplayed, think: leakedThink ?? undefined, ...(rawForHist !== finalDisplayed ? { raw: rawForHist } : {}) } : m)
+          prev.map((m) => m.id === streamMsgId && (!checkpoint || isNarrativeDraft(m, checkpoint.meta)) ? { ...m, content: finalDisplayed, agentDraft: undefined, think: leakedThink ?? undefined, ...(rawForHist !== finalDisplayed ? { raw: rawForHist } : {}) } : m)
         );
         setRawResponse(accumulated);
         apiDebugLog.finish(narrLogId, accumulated, true);
-        if (!accumulated) throw new Error('模型未返回内容');
         // 演化阶段读的正文：去 state 块外，再去掉击杀结算块（保留 <状态结算> 供 HP/EP 结算用，避免演化AI看到点数又重复发 ap）
         const narrativeForEvo = narrativeForEvoRaw.replace(/<击杀结算>[\s\S]*?<\/击杀结算>/gi, '').trimEnd();
         lastNarrativeRef.current = narrativeForEvo;
@@ -12106,6 +12006,7 @@ ${lines}`;
       } else {
         // ── 非流式：等待完整响应 ──
         const rawText = await res.text();
+        checkCancelled();
         setRawResponse(rawText);
         apiDebugLog.finish(narrLogId, rawText, true);
         const data = JSON.parse(rawText);
@@ -12114,6 +12015,7 @@ ${lines}`;
         const cleanedReply = stripLeakedThinking(reply);   // 剥泄漏进正文的思维链块（同流式路径）
         const leakedThink = extractLeakedThinking(reply);  // 思维链原文 → 楼层 think 字段（折叠块显示用）
         if (isOutline) return stripOutlineThinking(cleanedReply);   // 细纲：剥<剧情推演>思维链后回传（不落地/不解析<state>/不演化/不动 ref）
+        await release();
         lastRawNarrativeRef.current = cleanedReply;   // 存含指令原文，供「仅重算变量」复用
         if (/<世界结算>/.test(cleanedReply)) { playSfx('fanfare'); try { useMisc.getState().markWorldSettled(); } catch { /* 结算完成→推进结算边界戳，下个世界不再重复结算本世界任务 */ } try { const _cs = captureCanonSettlement(cleanedReply); if (_cs) setCanonSettleNotice(_cs); } catch { /* 🛤 原著路线：站点盖章+对比横幅 */ } }   // 世界结算 → 号角音效
         if (!narrateOnly) { deferredCreatesRef.current = applyAllUpdates(cleanedReply, undefined, { deferItemCreate: itemPhaseWillRunThisTurn() }).deferredCreates; try { applyPlayerProfileCommands(cleanedReply, '', turnCountRef.current); } catch { /* 主角位置/外观/身份：正文直接输出 character.B1.* 即时生效 */ } }
@@ -12125,7 +12027,7 @@ ${lines}`;
         const processed = stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(applyRegex(settledReply, preset, 'display', { depth: 0 })))) + gemLootLine;
         // 正则前原文 → 楼层 raw（后续回合历史按 prompt 视图现算，见流式路径同款注释）
         const rawForHist = stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(settledReply))) + gemLootLine;
-        const newMsgId = ++msgId.current;
+        const newMsgId = checkpoint?.meta.floorId ?? ++msgId.current;
         if (!narrateOnly) setMessages((prev) => [...prev, { id: newMsgId, role: 'assistant', content: processed, ...(leakedThink ? { think: leakedThink } : {}), ...(rawForHist !== processed ? { raw: rawForHist } : {}) }]);
         // 演化阶段读的正文：去 state 块外，再去掉击杀结算块（保留 <状态结算> 供 HP/EP 结算用，避免演化AI看到点数又重复发 ap）
         const narrativeForEvo = narrativeForEvoRaw.replace(/<击杀结算>[\s\S]*?<\/击杀结算>/gi, '').trimEnd();
@@ -12133,13 +12035,247 @@ ${lines}`;
         if (!narrateOnly) runPostNarrativePhases(narrativeForEvo, newMsgId);
         return processed;
       }
-    } catch (e: any) {
-      apiDebugLog.finish(narrLogId, String(e?.message ?? e ?? '失败'), false);
-      if (e?.name === 'AbortError') { setGenError(''); console.log('[正文] 已手动停止生成'); }
-      else setGenError(e.message ?? '请求失败');
+    } catch (error) {
+      outcome = checkpoint && ac.signal.reason === 'narrative-pause' ? 'paused' : ac.signal.aborted ? 'cancelled' : 'failed';
+      throw error;
     } finally {
+      task?.finish(outcome);
+      setCanPauseNarrative(false);
+      if (checkpoint && pendingTurn.current?.id === checkpoint.meta.id) {
+        stopAutoAdvance();
+        if (ac.signal.aborted && ac.signal.reason !== 'narrative-pause') {
+          await narrativeCheckpoints.discard(checkpoint.meta);
+          setPendingTurn();
+          setMessages(prev => prev.filter(m => !isNarrativeDraft(m, checkpoint.meta)));
+        }
+      }
+    }
+  }
+
+  async function resumeNarrativeTurn() {
+    if (pageRef.current && !await ensureFull()) return;
+    const pending = pendingTurn.current;
+    if (!pending || recoveryLock.current || sendGateRef.current || generating || abortRef.current ||
+        !chatHydrated.current || useAgentRun.getState().active || agentPending) throw new Error('请等待当前任务结束后再试。');
+    if (useMp.getState().status === 'connected') throw new Error('请先退出联机，再恢复单机回合。');
+    recoveryLock.current = true;
+    try {
+      await ensureBuiltins();
+      const settings = useSettings.getState();
+      const preset = resolveActivePreset(settings);
+      const apiChain = resolveApiChain('text', settings.textUseSharedApi ? settings.api : settings.textApi);
+      if (!apiChain[0]?.baseUrl || !apiChain[0]?.apiKey) throw new Error('请先配置正文生成接口。');
+      if ((preset?.name ?? '').trim() !== pending.presetName) throw new Error('请先切回原来的正文预设。');
+      await flushDesktopWrites();
+      const checkpoint = await narrativeCheckpoints.claim(pending);
+      setPendingTurn(checkpoint.meta);
+      const input = validateNarrative(checkpoint, messagesRef.current, turnCountRef.current, preset?.name ?? '');
+      const [restored] = await materializeStoryImages([{ inputImages: input.inputImages }]);
+      const s = checkpoint.snapshot;
+      const outMessages = attachImagesToLastUser(s.messages, restored.inputImages);
+      const ac = new AbortController();
+      abortRef.current = ac;
+      stopAllRef.current = false;
+      msgId.current = Math.max(msgId.current, s.floorId);
+      lastUserInputRef.current = s.userText;
+      setLastUserMessage(s.userText);
+      setGenError('');
+      setGenerating(true);
+      setStarted(true);
+      const narrLogId = apiDebugLog.push('📖 正文 · 中断重试', s.messages);
+      try {
+        await requestNarrative({ ac, apiChain, preset, outMessages, useStream: s.stream,
+          prefilledOpenThink: s.prefilledOpenThink, isOutline: false, narrateOnly: false, narrLogId, checkpoint });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : '正文重试失败';
+        apiDebugLog.finish(narrLogId, message, false);
+        if (!ac.signal.aborted) setGenError(message);
+      } finally {
+        setGenerating(false);
+        if (abortRef.current === ac) abortRef.current = null;
+      }
+    } finally {
+      recoveryLock.current = false;
+    }
+  }
+
+  async function discardNarrativeTurn() {
+    if (pageRef.current && !await ensureFull()) return;
+    const pending = pendingTurn.current;
+    if (!pending || recoveryLock.current || generating) return;
+    recoveryLock.current = true;
+    try {
+      await chatDb.flushChatWrites();
+      await narrativeCheckpoints.discard(pending);
+      setMessages(rows => rows.filter(m => !isNarrativeDraft(m, pending)));
+      setPendingTurn();
+      setGenError('');
+    } finally {
+      recoveryLock.current = false;
+    }
+  }
+
+  // 续写只重入工具循环及结算，跳过发送、掷骰、回退点抓取和回合计数。
+  async function runAgentTurn(ac: AbortController, narrLogId: number, preset: ReturnType<typeof resolveActivePreset>,
+    baseMessages: AgentMsg[], inputs: AgentRunInputs, resume?: ClaimedAgent) {
+    const current = useSettings.getState();
+    const _agentCfg = resume?.snapshot.settings ?? current.agentNarrative;
+    const legacy = _agentCfg.useTextApi ? (current.textUseSharedApi ? current.api : current.textApi) : current.agentApi;
+    const agentChain = resolveApiChain('agent', legacy);
+    if (!agentChain[0]?.baseUrl || !agentChain[0]?.apiKey) {
+      throw new Error('Agent 正文模式需要可用的接口，请在「设置 → 正文生成 → Agent 正文模式」中配置。');
+    }
+    if (ac.signal.aborted) return;
+    const anchorId = msgId.current;
+    const finalId = resume?.snapshot.floorId ?? ++msgId.current;
+    const checkpoint = resume?.snapshot ?? (isDesktop() ? {
+      anchorId, floorId: finalId, draftKey: crypto.randomUUID(), turnCount: turnCountRef.current,
+      anchorHash: anchorHash(messagesRef.current.find(m => m.id === anchorId)),
+    } : undefined);
+    msgId.current = Math.max(msgId.current, finalId);
+    if (checkpoint && !resume) await flushDesktopWrites();
+    if (ac.signal.aborted) return;
+    let agentCommitsSoFar = 0;
+    const ownsPreview = (row: ChatMessage) => checkpoint
+      ? isAgentDraft(row, checkpoint) : row.id === finalId && row.role === 'assistant' && !row.agentDraft;
+    const putDraft = (content: string) => {
+      if (ac.signal.aborted) return;
+      setMessages(prev => {
+        const existing = prev.find(m => m.id === finalId);
+        if (existing) return ownsPreview(existing) ? markStreamPreview(prev, updatePreview(prev, finalId, content)) : prev;
+        return [...prev, { id: finalId, role: 'assistant', content, ...(checkpoint && { agentDraft: checkpoint.draftKey }) }];
+      });
+    };
+    const { runAgentNarrative } = await import('./systems/agent/agentRuntime');
+    const agentResult = await runAgentNarrative({
+      checkpoint, resume, baseMessages, inputs,
+      chain: agentChain,
+      signal: ac.signal,
+      settings: _agentCfg,
+      presetName: preset?.name ?? '',   // 本回合实际生效的预设名（专属或跟随）→ 预设专属 skill/子代理/作者指令的作用域锚点
+      // P2·评稿子代理：独立路由 'agentReview'，未配则回退 Agent 主接口（同模型自审也有效）
+      reviewChain: _agentCfg.reviewerEnabled ? resolveApiChain('agentReview', agentChain[0]) : undefined,
+      // Agent 预设的采样参数透传（preset 优先、接口配置兜底）——legacy 路径在 reqBody 同样尊重 preset，此处对齐
+      sampling: preset ? { temperature: preset.temperature, top_p: preset.top_p, max_tokens: preset.max_tokens, frequency_penalty: preset.frequency_penalty, presence_penalty: preset.presence_penalty, seed: preset.seed } : undefined,
+      onPreview: draft => { if (!agentCommitsSoFar) putDraft(draft); },
+      onCommit: (raw, seq) => {
+        agentCommitsSoFar = seq;
+        const disp = stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(applyRegex(stripLeakedThinking(raw), preset, 'display', { depth: 0 }))));
+        putDraft(disp || raw);
+      },
+    }).finally(refreshAgentRecovery);
+    const dropPreviewFloor = () => {
+      if (agentResult.commits === 0) setMessages(prev => prev.filter(m => !ownsPreview(m)));
+    };
+    if (agentResult.status === 'cancelled') {
+      dropPreviewFloor();
+      if (agentResult.commits && checkpoint && ac.signal.reason !== 'agent-pause') {
+        setMessages(prev => prev.map(m => ownsPreview(m) ? { ...m, agentDraft: undefined } : m));
+      }
+      console.log('[Agent] 已手动停止（已提交的部分保留展示，未触发演化）');
+      apiDebugLog.finish(narrLogId, agentResult.narrative || '（已停止）', true);
+      return;
+    }
+    if (agentResult.status === 'failed') {
+      dropPreviewFloor();
+      apiDebugLog.finish(narrLogId, `${agentResult.errorCode ?? ''}: ${agentResult.errorMessage ?? ''}`, false);
+      throw new Error(`Agent：${AGENT_ERROR_TEXT[agentResult.errorCode ?? ''] ?? agentResult.errorMessage ?? '运行失败'}`);
+    }
+    // completed / partial：成稿按「非流式分支」同款序列结算（目标楼层=commit 建的那层）
+    if (messagesRef.current.some(m => m.id === finalId && !ownsPreview(m))) {
+      throw new Error('预留楼层已有其他内容，已停止本次结算。');
+    }
+    const cleanedReply = stripLeakedThinking(agentResult.narrative);
+    lastRawNarrativeRef.current = cleanedReply;
+    if (/<世界结算>/.test(cleanedReply)) { playSfx('fanfare'); try { useMisc.getState().markWorldSettled(); } catch { /* 结算边界戳 */ } try { const _cs = captureCanonSettlement(cleanedReply); if (_cs) setCanonSettleNotice(_cs); } catch { /* 🛤 原著路线盖章 */ } }
+    deferredCreatesRef.current = applyAllUpdates(cleanedReply, undefined, { deferItemCreate: itemPhaseWillRunThisTurn() }).deferredCreates;
+    try { applyPlayerProfileCommands(cleanedReply, '', turnCountRef.current); } catch { /* character.B1.* 短指令即时生效 */ }
+    const settledReply = stripKillBlocks(cleanedReply);
+    const gemLootLine = rollAndApplyGemDrops(cleanedReply);
+    const narrativeForEvoRaw = stripStateBlocks(applyRegex(settledReply, preset, 'prompt', { depth: 0 }));
+    const processed = stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(applyRegex(settledReply, preset, 'display', { depth: 0 })))) + gemLootLine;
+    const rawForHist = stripWorldSourceBlocks(stripVitalsBlocks(stripStateBlocks(settledReply))) + gemLootLine;
+    setMessages((prev) => {
+      const exists = prev.some((m) => m.id === finalId);
+      const patch = { content: processed, agentDraft: undefined, ...(rawForHist !== processed ? { raw: rawForHist } : {}) };
+      return exists ? prev.map((m) => ownsPreview(m) ? { ...m, ...patch } : m)
+        : [...prev, { id: finalId, role: 'assistant' as const, ...patch }];
+    });
+    setRawResponse(agentResult.narrative);
+    apiDebugLog.finish(narrLogId, agentResult.narrative, true);
+    if (agentResult.status === 'partial') { setGenError('⚠ Agent 运行未干净收尾，已保留成稿并照常结算'); setTimeout(() => setGenError(''), 6000); }
+    const narrativeForEvo = narrativeForEvoRaw.replace(/<击杀结算>[\s\S]*?<\/击杀结算>/gi, '').trimEnd();
+    lastNarrativeRef.current = narrativeForEvo;
+    runPostNarrativePhases(narrativeForEvo, finalId);
+    return processed;
+  }
+
+  async function resumeAgentTurn() {
+    if (!agentPending || recoveryLock.current || sendGateRef.current || abortRef.current ||
+        generating || !chatHydrated.current || useAgentRun.getState().active) {
+      throw new Error('请等待当前任务结束后再试。');
+    }
+    recoveryLock.current = true;
+    try { await claimAgentTurn(agentPending); }
+    finally { recoveryLock.current = false; }
+  }
+
+  async function claimAgentTurn(pending: AgentMeta) {
+    await ensureBuiltins();
+    const st = useSettings.getState();
+    if (!st.agentNarrative?.enabled) throw new Error('请先在「设置 → 正文生成」启用 Agent 正文模式。');
+    const preset = (st.agentNarrative.presetName && resolveAgentPreset()) || resolveActivePreset(st);
+    if (pending.presetName !== (preset?.name ?? '').trim()) throw new Error('请先切回原来的 Agent 正文预设。');
+    const claim = await agentCheckpoints.claim(pending);
+    setAgentPending(claim.meta);
+    const s = claim.snapshot;
+    const reads = Object.values(st.phaseSched ?? {}).map(schedule => schedule?.read ?? 1);
+    const preceding = () => messagesRef.current.filter(m => m.id < s.anchorId);
+    if (pageRef.current && (!s.inputs?.historyRef || !canSendFromTail(preceding(), historyLimit, reads))) {
+      if (!await ensureFull()) return;
+    }
+    validateResume(claim, messagesRef.current, preset?.name ?? '');
+    if (s.inputs.historyRef) {
+      const before = preceding();
+      Object.assign(s.inputs, await agentHistoryInput(historyView(preset, before), s.anchorId, before, s.inputs.historyRef));
+    }
+    const paged = !!pageRef.current;
+    if (paged && !beginTail()) throw new Error('请等待当前对话操作完成。');
+    const ac = new AbortController();
+    abortRef.current = ac;
+    stopAllRef.current = false;
+    setGenError('');
+    setGenerating(true);
+    setStarted(true);
+    turnCountRef.current = s.turnCount;
+    lastUserInputRef.current = s.inputs.userText;
+    setLastUserMessage(s.inputs.userText);
+    const log = apiDebugLog.push('🤖 Agent · 恢复正文', [{ role: 'user', content: s.inputs.userText }]);
+    try {
+      await runAgentTurn(ac, log, preset, [], s.inputs, claim);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setGenError(message);
+      apiDebugLog.finish(log, message, false);
+    } finally {
+      if (paged) endTail();
       setGenerating(false);
-      abortRef.current = null;
+      if (abortRef.current === ac) abortRef.current = null;
+    }
+  }
+
+  async function discardAgentTurn() {
+    if (!agentPending || generating || recoveryLock.current || abortRef.current || sendGateRef.current ||
+        !chatHydrated.current || useAgentRun.getState().active) return;
+    recoveryLock.current = true;
+    try {
+      if (pageRef.current && !await ensureFull()) return;
+      await agentCheckpoints.discard(agentPending);
+      setMessages(prev => prev.filter(m => !isAgentDraft(m, agentPending)));
+      setAgentPending(undefined);
+      setGenError('');
+    } finally {
+      recoveryLock.current = false;
     }
   }
 
@@ -12151,7 +12287,7 @@ ${lines}`;
     if (!messagesRef.current || messagesRef.current.length === 0) return;
     // 回退点**不含图片**：图片同设备由 imageDb 现存回填；带图会让每回合写入几十 MB→内存/配额压力大(页面崩溃主因之一)。
     // 代价：回退不还原"本回合新生成的图片"——可接受，换稳定与省内存；状态/对话照常回退。
-    try { await saveSlot(UNDO_ID, '↩ 回退点', messagesRef.current, false); setCanUndo(true); }
+    try { await saveSlot(UNDO_ID, '↩ 回退点', messagesRef.current, false); setCanUndo(true); return true; }
     catch (e) { console.warn('[Undo] 记录回退点失败:', e); setGenError('记录回退点失败，"回退/重新生成"暂不可用（可能浏览器存储空间已满）'); setTimeout(() => setGenError(''), 6000); }
   }
   function stopGeneration() { abortRef.current?.abort(); }
@@ -12332,6 +12468,14 @@ ${lines}`;
   const openCodexDoc = useCallback((ek: string) => setCodexDocEk(ek), []);
   // 编辑楼层保存：草稿由 MessageRow 本地持有（键入不重渲 App），保存时随回调带出。useCallback 稳定引用供 memo 行复用。
   const saveMessageEdit = useCallback((id: number, text: string) => {
+    if (pageRef.current) {
+      void editPage(id, text).then(lastUser => {
+        if (lastUser === undefined) return;
+        if (lastUser) lastUserInputRef.current = text;
+        setEditingMsgId(current => current === id ? null : current);
+      });
+      return;
+    }
     setMessages((prev) => prev.map((m) => {
       if (m.id !== id) return m;
       const next = { ...m, content: text };
@@ -12343,7 +12487,7 @@ ${lines}`;
       && !msgs.some((m) => m.role === 'user' && m.id > id);
     if (isLastUser) lastUserInputRef.current = text;
     setEditingMsgId(null);
-  }, []);
+  }, [editPage, pageRef, setMessages]);
   // MessageRow（memo 行组件）的稳定回调组：引用恒定 → 打字/流式等无关重渲不击穿行级缓存。
   // 包的都是「只碰 ref/setState/getState」的函数（regenerateStoryImage 等为函数声明·提升可见），冻结安全；
   // manualImagesCb 例外：其并发闸读 storyImgBusyId 状态，须随之刷新引用（仅生图开始/结束各变一次）。
@@ -12354,27 +12498,33 @@ ${lines}`;
   }), []);
   const startEditCb = useCallback((id: number) => setEditingMsgId(id), []);
   const cancelEditCb = useCallback(() => setEditingMsgId(null), []);
-  const editImagePromptCb = useCallback((msgId: number, idx: number, prompt: string) => setStoryPromptEdit({ msgId, idx, prompt }), []);
-  const regenImageCb = useCallback((msgId: number, idx: number) => { void regenerateStoryImage(msgId, idx); }, []);
+  const editImagePromptCb = useCallback((msgId: number, idx: number, prompt: string) =>
+    expandAt(msgId, () => setStoryPromptEdit({ msgId, idx, prompt })), [expandAt]);
+  const regenImageCb = useCallback((msgId: number, idx: number) =>
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- regenerateStoryImage 仅读取 ref 和 store，保持行回调稳定
+    expandAt(msgId, () => { void regenerateStoryImage(msgId, idx); }), [expandAt]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const manualImagesCb = useCallback((id: number) => { void manualStoryImagesForMsg(id); }, [storyImgBusyId]);
+  const manualImagesCb = useCallback((id: number) => expandAt(id, () => { void manualStoryImagesForMsg(id); }), [storyImgBusyId, expandAt]);
   /* ══════════ 🌿 楼层分支树：把「被丢弃的那条时间线」存成可回收的支线 ══════════
      ⚠ 抓取时机是整个功能的命门：`回退`/`重新生成` 都是「loadSlot(UNDO_ID) → reload」，
         必须在 **loadSlot 之前** 抓——此刻 live store 里还完整保留着本回合的演化结果，
         存下来就是被丢弃那条线的**忠实终态**；晚一步就只剩"回合前状态 + 一段孤立文本"，
         恢复后会出现「正文说打赢了、数值还没打」的错位。
-     失败一律静默：分支是锦上添花，绝不能挡住玩家回退/重生成。 */
-  async function stashDiscardedBranch(origin: 'regen' | 'rollback'): Promise<void> {
+     回退和重生成维持原有容错。主动切换分支时，若开启了自动保留，保存失败要提示玩家。 */
+  async function stashDiscardedBranch(origin: 'regen' | 'rollback', switchingTo?: string): Promise<void> {
     try {
       if (useSettings.getState().branchCapture === false) return;
       const msgs = messagesRef.current ?? [];
       if (!msgs.length) return;
       // 分叉点 = 本回合用户楼层的**前一条**（= 与主干最后一条共有的楼层）。找不到用户楼层就不存。
-      const ui = msgs.map((m) => m.role).lastIndexOf('user');
-      if (ui < 0) return;
-      const parentMsgId = ui > 0 ? msgs[ui - 1].id : -1;
-      await saveBranchPoint(msgs, { origin, parentMsgId });
-    } catch (e) { console.warn('[Branch] 收下弃稿失败（不影响回退/重生成）:', e); }
+      const parentMsgId = await chatDb.branchParent(msgs);
+      if (parentMsgId == null) return;
+      const saved = await saveBranchPoint(msgs, { origin, parentMsgId }, undefined, switchingTo);
+      if (switchingTo && !saved) throw new Error('未能保存当前分支。请重试，或关闭自动保留后再切换。');
+    } catch (e) {
+      if (switchingTo) throw e;
+      console.warn('[Branch] 收下弃稿失败（不影响回退/重生成）:', e);
+    }
   }
 
   /* 🔖 在此分岔：玩家主动给当前进度埋一个可回收的点（不改变任何现状，只多存一份）。 */
@@ -12389,15 +12539,17 @@ ${lines}`;
   /* 恢复一条支线 = 直接读那个槽。复用整条读档链路（含 reload / 事件核心 reseed / 图片回填），
      这也是唯一能把 gameStore（模块级初始化）一并还原的路径。 */
   async function jumpToBranch(slotId: string) {
-    if (useMp.getState().status === 'connected') { setGenError('联机房间内不能切换支线（会刷新页面+断开房间）。请先关闭/离开房间。'); setTimeout(() => setGenError(''), 6000); return; }
+    if (useMp.getState().status === 'connected') throw new Error('请先离开联机房间，再切换支线。');
+    if (sendGateRef.current || generating || expanding || dirtyTail) throw new Error('请等当前回合写入完成后再切换支线。');
     // 切走之前先把**当前这条线**也存成支线，否则"跳过去"就等于把现在这条丢了
-    try { await stashDiscardedBranch('rollback'); } catch { /* 静默 */ }
+    await stashDiscardedBranch('rollback', slotId);
     const ok = await loadSlot(slotId);
-    if (!ok) { setGenError('这条支线读不出来（可能已被裁剪或损坏）'); setTimeout(() => setGenError(''), 5000); }
+    if (!ok) throw new Error('找不到这条支线，请刷新分支列表。');
   }
 
   /* 回退到上一回合：恢复所有演化/对话/图到发送本回合之前（整页 reload）*/
   async function rollbackTurn() {
+    if (!chatHydrated.current || sendGateRef.current || expanding || generating) return;
     if (useMp.getState().status === 'connected') { setGenError('联机房间内不能回退（会刷新页面+断开房间，队友会被还原到各自单机存档）。请先关闭/离开房间再回退。'); setTimeout(() => setGenError(''), 6000); return; }
     // ★纯回退=干净读回退点、绝不重发/重算。先清掉可能残留的「重新生成/重算变量」意图标志——
     //   否则若上次 regen/revar 的标志没被消费干净（mount 消费在一串 await 之后，中途抛错就没清），
@@ -12407,11 +12559,14 @@ ${lines}`;
     // 守卫：回退点为空(旧版遗留/开局所记)就不执行——否则会把聊天清成空白。同步关掉按钮。
     if (!(await undoPointHasChat())) { setCanUndo(false); setGenError('没有可回退的对话（回退点为空，避免清屏已取消）'); setTimeout(() => setGenError(''), 5000); return; }
     await stashDiscardedBranch('rollback');
-    const ok = await loadSlot(UNDO_ID);
+    let ok: boolean;
+    try { ok = await loadSlot(UNDO_ID); }
+    catch (error) { setGenError('回退未完成。' + String(error instanceof Error ? error.message : error)); return; }
     if (!ok) { setGenError('没有可回退的回合（本局还没产生过回退点）'); setTimeout(() => setGenError(''), 5000); }
   }
   /* 重新生成本次正文：先回退到本回合之前，reload 后自动重发同一条输入（演化不会叠加）*/
   async function regenerateTurn() {
+    if (pageRef.current && !await ensureFull()) return;
     if (useMp.getState().status === 'connected') { setGenError('联机房间内不能重新生成（会刷新页面+断开房间，队友会被还原到各自单机存档）。请先关闭/离开房间。'); setTimeout(() => setGenError(''), 6000); return; }
     // 输入优先用本会话内存值；刷新/读档后内存丢失，则回退到对话历史里最后一条用户消息
     // （读档恢复的对话仍含它）——这样读档后也能「重新生成」上一回合。
@@ -12427,6 +12582,7 @@ ${lines}`;
   /* 仅重算变量（保留正文）：回退到本回合之前 → reload → 复用本回合原正文重跑「指令解析+全部演化」，不重新生成正文。
      必须先回退，否则会在已应用过的状态上二次叠加（HP/物品翻倍等）。原文(含 <state>)存 lastRawNarrativeRef，刷新会丢→须本会话内点。*/
   async function regenerateVarsOnly() {
+    if (pageRef.current && !await ensureFull()) return;
     if (useMp.getState().status === 'connected') { setGenError('联机房间内不能重算变量（会刷新页面+断开房间，队友会被还原到各自单机存档）。请先关闭/离开房间。'); setTimeout(() => setGenError(''), 6000); return; }
     const raw = lastRawNarrativeRef.current;
     const input = lastUserInputRef.current;
@@ -12529,6 +12685,15 @@ ${lines}`;
   }
 
   async function sendMessage(textArg?: string, fromAuto = false, sendOpts: { skipOutline?: boolean; forceMpSend?: boolean } = {}) {
+    if (pendingTurn.current || recoveryLock.current) {
+      stopAutoAdvance();
+      setGenError('请先处理未完成的正文，再发送新的行动。');
+      return;
+    }
+    if (agentPending && !useAgentRun.getState().active) {
+      setGenError('请先恢复或放弃上次的 Agent 续写进度。');
+      return;
+    }
     const text = (textArg ?? useComposer.getState().value).trim();
     if (!fromAuto) stopAutoAdvance();   // 用户手动发送即中断循环自动推进
     // ── Agent 正文模式 · 运行中「中途指引」（P1）：Agent 循环进行时再发送 = 把这条输入注入它下一轮，不成为聊天楼层。
@@ -12542,6 +12707,27 @@ ${lines}`;
       return;
     }
     if (!text || generating || guidanceRunning || outlineModal.open || planModal?.open || !!diceReviewModal) return;   // 剧情指导前置阶段/细纲·检定·规划审核弹窗开着也算「忙」，防重复发起并发调用
+    if (!chatHydrated.current) return;
+    if (pageRef.current && editingMsgId != null) {
+      setGenError('请先保存或取消当前楼层的编辑。');
+      return;
+    }
+    if (pageRef.current) {
+      if (sendGateRef.current) return;
+      sendGateRef.current = true;
+      try {
+        if (useSettings.getState().agentNarrative?.enabled) await ensureBuiltins();
+        const settings = useSettings.getState();
+        const reads = Object.values(settings.phaseSched ?? {}).map(schedule => schedule?.read ?? 1);
+        const agentPreset = (settings.agentNarrative?.presetName && resolveAgentPreset()) || resolveActivePreset(settings);
+        const freeze = settings.agentNarrative?.enabled &&
+          needsFrozenHistory(inferViewScopes([...globalRegexScripts, ...(agentPreset?.regexScripts ?? [])]));
+        if (useMp.getState().status === 'connected' || freeze ||
+            !canSendFromTail(messagesRef.current, historyLimit, reads) || !beginTail()) {
+          if (!await ensureFull()) return;
+        }
+      } finally { sendGateRef.current = false; }
+    }
     // 图片附件：仅手动发送（textArg==null＝输入框那口）随本回合带图；⏩推进/自动推进等 textArg 非空的调用不吃附件条。
     //   发送即消费（清空附件条）；下面的取消路径会用 turnImages 还原。
     const turnImages = (textArg == null) ? attachedImages : [];
@@ -12580,8 +12766,16 @@ ${lines}`;
     //   等待窗口内 generating 还没置位 → 用 sendGateRef 挡双击/连按 Enter 的重复发送（输入框文本此时未消费，丢弃重复调用无损）。
     if (sendGateRef.current) return;
     sendGateRef.current = true;
-    try { await awaitPhaseBarrier(); } finally { sendGateRef.current = false; }
-    await captureUndoPoint();   // 发送前记录回退点（=上一回合结束状态）
+    try {
+    await awaitPhaseBarrier();
+    const captured = await captureUndoPoint();
+    if (tailTurn.current) {
+      if (!captured) {
+        if (textArg == null) setAttachedImages(turnImages);
+        return;
+      }
+      playedTail.current = true;
+    }
     // 房主：把队友本回合已提交的行动并进这一回合（无队友行动则与单人完全一致）
     const isMpHost = mp.status === 'connected' && mp.role === 'host';
     const inject = isMpHost ? checkHiddenConditions() : '';   // 隐藏条件达成 → 解锁注入（确定性检查全队物品）
@@ -12613,7 +12807,9 @@ ${lines}`;
     const histSnapshot = [...messagesRef.current];   // 发送前抓拍历史（仅含已结算的过往楼层，不含本回合）——供自动检定 AI 等待期后传给 callApi
     const userMsgId = ++msgId.current;
     const userMsg: ChatMessage = { id: userMsgId, role: 'user', content: userDisplayText, ...(userDisplayText !== effectiveText ? { raw: effectiveText } : {}), inputImages: turnImages.length ? turnImages : undefined };
-    setMessages((prev) => [...prev, userMsg]);
+    const anchorId = isDesktop() && !isMpHost ? userMsgId : undefined;
+    if (anchorId != null) flushSync(() => setMessages(prev => [...prev, userMsg]));
+    else setMessages((prev) => [...prev, userMsg]);
     if (textArg == null) useComposer.getState().clear();
     // 自动检定（骰子面板开「自动检定」时·仅单人）：hybrid＝关键词命中才 roll，judgeMode=ai 再 AI 精修。
     //   结果对读者隐藏——`<检定结果>` 块只随本回合喂给正文 API（不入楼层 content，不污染历史），另在该用户气泡下弹一张骰子卡。
@@ -12680,7 +12876,7 @@ ${lines}`;
         if (textArg == null) { useComposer.getState().setValue(text); setAttachedImages(turnImages); }
         return;
       }
-      await callApi(apiText, histSnapshot, { outline: edited, images: turnImages });   // 正文：注入玩家确认的细纲，其余上下文与正文一致
+      await callApi(apiText, histSnapshot, { anchorId, outline: edited, images: turnImages });   // 正文：注入玩家确认的细纲，其余上下文与正文一致
       return;   // 单机（联机不管），无需广播
     }
 
@@ -12695,17 +12891,24 @@ ${lines}`;
           if (textArg == null) { useComposer.getState().setValue(text); setAttachedImages(turnImages); }
           return;
         }
-        await callApi(apiText, histSnapshot, mode === 'guidance' ? { guidance: edited, images: turnImages } : { dbAdvance: edited, images: turnImages });   // 正文：注入玩家确认的规划（空=不注入），其余上下文与正文一致
+        await callApi(apiText, histSnapshot, { anchorId, images: turnImages, ...(mode === 'guidance' ? { guidance: edited } : { dbAdvance: edited }) });
         return;
       }
     }
 
-    const narrative = await callApi(apiText, extraHist, { images: turnImages });
+    const narrative = await callApi(apiText, anchorId == null ? extraHist : histSnapshot, { anchorId, images: turnImages });
 
     // 房主：把算好的正文广播给全房，并开启下一回合（清空本回合已用的队友行动）
     if (isMpHost && narrative) {
       mpClient.publishWorld({ narrative, turnUser: effectiveText, turnId: mp.turn?.turnId || 0, world: buildWorldSnapshot() });
       if (mp.seats.length > 0) mpClient.startTurn();
+    }
+    } finally {
+      // 预案和细纲重试已结束，不能再通过这两个引用保留整段历史。
+      outlineHistRef.current = [];
+      planHistRef.current = [];
+      if (tailTurn.current) endTail();
+      sendGateRef.current = false;
     }
   }
 
@@ -12806,7 +13009,20 @@ ${lines}`;
   }
 
   async function confirmCreation(d: CreationData) {
-    await clearProgress();   // 开始游戏=全新存档：先清空之前的玩家/NPC/物品/角色/杂项/对话
+    if (isDesktop() && (generating || recoveryLock.current || sendGateRef.current || useAgentRun.getState().active)) {
+      window.alert('请先暂停或结束当前回合，再开始新游戏。');
+      return;
+    }
+    if (!chatHydrated.current || (pageRef.current && !await ensureFull())) return;
+    try { await clearProgress(); }
+    catch (error) {
+      window.alert('未能安全保存或清理上一局进度，已停止开局。请检查本机存储后重试。' + String(error));
+      return;
+    }
+    setAgentPending(undefined);
+    promptHistoryCache.clear();
+    clearNarrativeHtmlCache();
+    setPendingTurn();
     msgId.current = 0;
     turnCountRef.current = 0;   // 新存档：回合数归零（不依赖刷新；下方 setStarted/setMessages 会触发重渲染刷新显示）
     try { useMisc.getState().setTurnCount(0); } catch { /* 累计回合数归零（clearProgress 也会清，双保险） */ }
@@ -13059,6 +13275,7 @@ ${lines}`;
   // 📜 离世总结：读本世界经历（叙事切片=【进入世界】章节 worldTag + 已结算任务 + 世界大事 + 长期事实 + 主角定格）→ AI → 存进世界记录。
   //   玩家自选触发（切世界时 confirm 询问·可拒绝；或世界记录面板手动补生成）。
   async function runWorldSummaryPhase(recordId: string): Promise<boolean> {
+    if (pageRef.current && !await ensureFull()) return false;
     const rec = useWorldRecord.getState().getById(recordId);
     if (!rec) return false;
     if (summaryBusyId) { alert('已有一个离世总结在生成中，请稍候'); return false; }
@@ -13315,6 +13532,7 @@ ${lines}`;
   }
 
   async function enterWorld(world: WorldOption, opts?: { profQuests?: string; profTasks?: { name: string; desc?: string; reward?: string }[] }) {
+    if (pageRef.current && !await ensureFull()) return;
     setWorlds([]);
     setCardIndex(0);
     // 世界纪元切换（P0·evoGuard）：切世界不 reload——上一回合还在途的演化会把旧世界结果写进新世界。
@@ -13522,11 +13740,33 @@ ${lines}`;
     try { closeCultivate(); } catch { /* */ }
   };
 
+  const chatStatus = <ConversationStatus loading={expanding || ((saveOpen || branchPanelOpen || needFull) && !historyReady)}
+    failure={chatFailure || ((started || creating || saveOpen || branchPanelOpen || needFull) ? initialChatFailure : '')}
+    onRetry={historyReady ? () => { void ensureFull(); } : undefined}
+    onBack={() => {
+      clearFailure();
+      if (initialChatFailure) { setCreating(false); setStarted(false); }
+      jumpAfterRead.current = undefined;
+      setSaveOpen(false); setBranchPanelOpen(false); setRevarOpen(false); setMpPanelOpen(false);
+    }} />;
+  const openTaskCenter = () => { setSettingsDeepPage('model-tasks'); setSettingsOpen(true); };
+  const recovery = !generating && !creating && !saveOpen && (agentPending || narrativePending) && (
+    <Suspense fallback={null}>
+      <AgentRecovery pending={(agentPending ?? narrativePending)!} failure={agentPending ? '' : genError}
+        onResume={agentPending ? resumeAgentTurn : resumeNarrativeTurn}
+        onDiscard={agentPending ? discardAgentTurn : discardNarrativeTurn}
+        onSettings={() => { setSettingsDeepPage('textgen-detail'); setSettingsOpen(true); }} />
+    </Suspense>
+  );
+
+  // 首次从桌面封面直接返回时，读完末页之前不挂载可发送消息的对话界面。
+  if (initialAction === 'return' && started && !historyReady && !initialChatFailure) return <PanelLoading />;
   if (settingsOpen) {
     // ⚠ 设置页是**整棵树的早退**（不是叠加层）→ 主返回里那份 CodexHover 此刻是卸载的。
     //   阅读设置里有「关键词悬浮图鉴」的示例词条，这里必须自带一份，否则那条虚线悬浮不出卡（说好能试却试不出）。
     return (
       <PanelBoundary label="设置面板" onReset={() => setSettingsOpen(false)}>
+        {chatStatus}
         <Suspense fallback={<PanelLoading />}><SettingsPanel initialPage={settingsDeepPage} onClose={() => { setSettingsOpen(false); setSettingsDeepPage(undefined); }} onOpenSaveLoad={() => { setSettingsOpen(false); setSettingsDeepPage(undefined); setSaveOpen(true); }} /></Suspense>
         <CodexHover />
         <CustomCssStyle />{/* 设置页早退分支也要挂：编辑自定义 CSS 时实时生效（同 CodexHover 教训） */}
@@ -13537,17 +13777,23 @@ ${lines}`;
   if (!started) {
     return (
       <Suspense fallback={<PanelLoading />}>
-        <StartScreen
-          hasSave={hasSave}
-          onStart={() => setCreating(true)}
-          onContinue={() => setSaveOpen(true)}
-          onSettings={() => setSettingsOpen(true)}
-        />
+        {chatStatus}
+        <LaunchMenu hideTools={creating || saveOpen} onReturn={messages.length ? () => setStarted(true) : undefined}
+          onChoose={action => {
+            if (action === 'start') setCreating(true);
+            else if (action === 'load') setSaveOpen(true);
+            else {
+              setSettingsDeepPage(action === 'settings' ? undefined : action);
+              setSettingsOpen(true);
+            }
+          }} />
+        {isDesktop() && !creating && !saveOpen && <Suspense fallback={null}><DesktopUpdateNotice /></Suspense>}
+        {recovery}
         {creating && (
           <CharacterCreation onConfirm={confirmCreation} onCancel={() => setCreating(false)} onGenItems={genCreationItems} onGenCompanions={genCreationCompanions} />
         )}
-        {saveOpen && (
-          <SaveLoadPanel messages={messages} onClose={() => setSaveOpen(false)} onCleanupLive={() => setMessages((prev) => prev.map((m) => (m.images?.length ? { ...m, images: [] } : m)))} />
+        {saveOpen && historyReady && (
+          <SaveLoadPanel messages={messages} onClose={() => setSaveOpen(false)} onCleanupLive={cleanupChatImages} />
         )}
         <BgmPlayer />{/* 封面也放背景音乐（首个用户手势后起播；无曲目/关音乐时自身不渲染）*/}
       </Suspense>
@@ -13556,6 +13802,7 @@ ${lines}`;
 
   return (
     <div className="h-[100dvh] flex flex-col bg-void text-slate-300 overflow-hidden" style={{ fontFamily: 'var(--app-font)' }}>
+      {chatStatus}
 
       {/* 主角自检兜底：自动从镜像恢复后的提示横幅（可关） */}
       {b1Notice && (
@@ -13602,6 +13849,7 @@ ${lines}`;
           >
             ← <span className="max-lg:hidden">主界面</span>
           </button>
+          {isDesktop() && <TaskShortcut compact onOpen={openTaskCenter} />}
         </div>
         <div className="text-center font-mono shrink-0 max-lg:min-w-0 max-lg:max-w-[46vw] relative z-10">
           <div className="hdr-time text-slate-100 text-lg max-lg:text-[13px] max-lg:leading-tight font-bold max-lg:truncate">🕒 {miscParadiseTime || '——'}</div>
@@ -13714,75 +13962,63 @@ ${lines}`;
                 onClose={() => { setWorlds([]); setCardIndex(0); }}
               />
             ) : (
-              <div ref={chatScrollRef} onScroll={onChatScroll} id="chat" className="h-full overflow-y-auto px-6 max-lg:px-3 py-4 space-y-4 max-w-4xl mx-auto w-full border-x border-edge">
-                {messages.length === 0 && !generating && (
-                  <div className="h-full flex items-center justify-center text-dim/30 text-sm font-mono select-none">
-                    在此输入行动，故事将在这里展开…
-                  </div>
-                )}
-                {(() => {
-                  // 按 id（=追加顺序·递增；读档时 msgId 已置 max+1）稳定升序展示，纠正偶发的楼层乱序——
-                  // 治「上一轮输入跑到上一楼正文下面」：用户气泡追加、流式占位追加、快速连发/并发等竞态偶尔让数组乱序时，展示层强制回到时间顺序（id 顺序恒为聊天真实先后）。
-                  // ⚠必须「先整体按 id 排序、再截最近 N 条」：旧写法 slice(-N) 先按**数组位置**截——若此刻数组恰好乱序(流式占位比用户气泡先落数组)，会截错集合(该显示的楼层被挤出窗口/漏显)，
-                  //   再对截出来的子集排序也补不回被截掉的那条。排序在截断之前，才能保证窗口恒为"最新的 N 条、且顺序正确"。
-                  const sortedAll = sortedMessages;   // 见上：已 useMemo 缓存排序，打字时不再全量重排
-                  const visibleMsgs = historyLimit > 0 ? sortedAll.slice(-historyLimit) : sortedAll;
-                  const hiddenCount = messages.length - visibleMsgs.length;
-                  return (
-                    <>
-                      {hiddenCount > 0 && (
-                        <div className="text-center text-xs font-mono text-dim/40 py-1 select-none">
-                          — 已隐藏 {hiddenCount} 条历史记录（共 {messages.length} 楼）—
-                        </div>
-                      )}
-                      {visibleMsgs.map((msg, _vi) => (
-                        <MessageRow
-                          key={msg.id}
-                          msg={msg}
-                          isLast={_vi === visibleMsgs.length - 1}
-                          isEditing={editingMsgId === msg.id}
-                          reading={reading}
-                          thinkDisplay={thinkDisplay}
-                          ttsDlgOpts={ttsDlgOpts}
-                          storyImgBusy={storyImgBusyId === msg.id}
-                          choicesOpen={openChoiceIds.has(msg.id)}
-                          onToggleChoices={toggleChoicesCb}
-                          onStartEdit={startEditCb}
-                          onSaveEdit={saveMessageEdit}
-                          onCancelEdit={cancelEditCb}
-                          onRegenImage={regenImageCb}
-                          onEditImagePrompt={editImagePromptCb}
-                          onManualImages={manualImagesCb}
-                        />
-                      ))}
-                    </>
-                  );
-                })()}
-                {/* 楼层信息条：贴在最新正文末尾（时间·天气 / 任务 / 伏笔）。零 props ⇒ memo 恒跳过，
-                    App 打字/流式重渲不会波及它；只跟 misc/tables/settings 自己的订阅走。⚠勿传 props。 */}
-                {messages.length > 0 && <StoryStrip />}
-                {generating && (
-                  <div className="flex items-center gap-2 text-dim text-xs font-mono">
-                    <span className="animate-spin inline-block">◌</span>
-                    <span>正在生成…</span>
-                  </div>
-                )}
-                {genError && (
-                  <div className="text-xs text-blood font-mono px-3 py-2 border border-blood/30 rounded-lg bg-blood/5">
-                    ⚠ {genError}
-                  </div>
-                )}
-                {waitingSubmit && (
-                  <div className="text-xs font-mono px-3 py-2 border border-god/30 rounded-lg bg-god/5 flex items-center gap-2 flex-wrap">
-                    <span className="text-god/90 flex-1 min-w-0">{waitingSubmit}</span>
-                    <button onClick={() => { const p = pendingHostSendRef.current; pendingHostSendRef.current = null; setWaitingSubmit(''); void sendMessage(p || undefined, false, { forceMpSend: true }); }}
-                      className="shrink-0 px-2 py-0.5 rounded border border-god/40 text-god/90 hover:bg-god/15 transition-colors">直接发送</button>
-                    <button onClick={() => { pendingHostSendRef.current = null; setWaitingSubmit(''); }}
-                      className="shrink-0 px-2 py-0.5 rounded border border-edge text-dim/70 hover:text-slate-200 transition-colors">取消</button>
-                  </div>
-                )}
-                <div ref={messagesEndRef} />
-              </div>
+              <Suspense fallback={<PanelLoading />}>
+                <ConversationTimeline page={chatPage} onExpand={expandAt}
+                  messages={messages}
+                  limit={historyLimit}
+                  editing={editingMsgId}
+                  navigation={chatNavigation}
+                  renderRow={(msg, last) => (
+                    <MessageRow
+                      key={msg.id}
+                      msg={msg}
+                      isLast={last}
+                      isEditing={editingMsgId === msg.id}
+                      reading={reading}
+                      thinkDisplay={thinkDisplay}
+                      ttsDlgOpts={ttsDlgOpts}
+                      storyImgBusy={storyImgBusyId === msg.id}
+                      choicesOpen={openChoiceIds.has(msg.id)}
+                      onToggleChoices={toggleChoicesCb}
+                      onStartEdit={tailSending || dirtyTail || (chatPage && editingMsgId != null) ? undefined : startEditCb}
+                      onSaveEdit={saveMessageEdit}
+                      onCancelEdit={cancelEditCb}
+                      onRegenImage={regenImageCb}
+                      onEditImagePrompt={editImagePromptCb}
+                      onManualImages={manualImagesCb}
+                    />
+                  )}
+                >
+                  {messages.length === 0 && !generating && (
+                    <div className="h-full flex items-center justify-center text-dim/30 text-sm font-mono select-none">
+                      在此输入行动，故事将在这里展开…
+                    </div>
+                  )}
+                  {/* 楼层信息条：贴在最新正文末尾（时间·天气 / 任务 / 伏笔）。零 props ⇒ memo 恒跳过，
+                      App 打字/流式重渲不会波及它；只跟 misc/tables/settings 自己的订阅走。⚠勿传 props。 */}
+                  {messages.length > 0 && <StoryStrip />}
+                  {generating && (
+                    <div className="flex items-center gap-2 text-dim text-xs font-mono">
+                      <span className="animate-spin inline-block">◌</span>
+                      <span>正在生成…</span>
+                    </div>
+                  )}
+                  {genError && (
+                    <div className="text-xs text-blood font-mono px-3 py-2 border border-blood/30 rounded-lg bg-blood/5">
+                      ⚠ {genError}
+                    </div>
+                  )}
+                  {waitingSubmit && (
+                    <div className="text-xs font-mono px-3 py-2 border border-god/30 rounded-lg bg-god/5 flex items-center gap-2 flex-wrap">
+                      <span className="text-god/90 flex-1 min-w-0">{waitingSubmit}</span>
+                      <button onClick={() => { const p = pendingHostSendRef.current; pendingHostSendRef.current = null; setWaitingSubmit(''); void sendMessage(p || undefined, false, { forceMpSend: true }); }}
+                        className="shrink-0 px-2 py-0.5 rounded border border-god/40 text-god/90 hover:bg-god/15 transition-colors">直接发送</button>
+                      <button onClick={() => { pendingHostSendRef.current = null; setWaitingSubmit(''); }}
+                        className="shrink-0 px-2 py-0.5 rounded border border-edge text-dim/70 hover:text-slate-200 transition-colors">取消</button>
+                    </div>
+                  )}
+                </ConversationTimeline>
+              </Suspense>
             )}
           </div>
 
@@ -14027,6 +14263,7 @@ ${lines}`;
                 text={polishTarget.text}
                 onClose={() => setPolishTarget(null)}
                 onApply={async (t) => {
+                  if (pageRef.current && !await ensureFull()) return;
                   const msgs = messagesRef.current || [];
                   const idx = msgs.findIndex((m) => m.id === polishTarget.id);
                   if (idx < 0) { setPolishTarget(null); return; }
@@ -14044,6 +14281,9 @@ ${lines}`;
               {generating ? (
                 <>
                   <span className="flex items-center gap-1.5 text-god/85"><span className="animate-spin inline-block text-god">◌</span>正在进行剧情生成</span>
+                  {canPauseNarrative && <button type="button" onClick={() => abortRef.current?.abort('narrative-pause')}
+                    title="保留本回合输入，稍后可确认重新请求正文"
+                    className="px-2.5 py-1 rounded border border-god/40 text-god hover:bg-god/10">暂停并保留</button>}
                   <button onClick={stopGeneration}
                     className="flex items-center gap-1 px-2.5 py-1 max-lg:px-3 max-lg:py-2 max-lg:text-[13px] rounded border border-blood/40 text-blood hover:bg-blood/10 transition-colors">■ 停止生成</button>
                 </>
@@ -14072,7 +14312,8 @@ ${lines}`;
                   <button onClick={() => setRevarOpen(true)}
                     className="flex items-center gap-1 px-2.5 py-1 max-lg:px-3 max-lg:py-2 max-lg:text-[13px] rounded border border-edge text-dim hover:border-sky-500/40 hover:text-sky-300 transition-colors"
                     title="重算单项变量：打开菜单，单独重 ROLL 物品/主角/NPC/势力… 某一项（或全部）">♻ 重算变量</button>
-                  <button onClick={() => {
+                  <button onClick={async () => {
+                      if (pageRef.current && !await ensureFull()) return;
                       const msgs = messagesRef.current || [];
                       const last = [...msgs].reverse().find((m) => m.role === 'assistant' && !String(m.content || '').startsWith('🎬'));
                       if (!last) { setGenError('没有可校正的正文楼层'); setTimeout(() => setGenError(''), 4000); return; }
@@ -14151,6 +14392,7 @@ ${lines}`;
 
           {/* Agent 正文模式·运行时间线（开着 agent 才显示；组件自订阅 agentRunStore，不重渲 App） */}
           <div className="shrink-0 px-3"><AgentTimeline /></div>
+          {recovery}
 
           {/* 输入框（手机：正文输入独占一行·按钮换到下一行，省得输入框被挤成三行） */}
           <div
@@ -14168,6 +14410,7 @@ ${lines}`;
               onChange={(e) => { if (e.target.files) void addImageFiles(e.target.files); e.target.value = ''; }}
             />
             <button
+              disabled={generating || !!narrativePending || !!agentPending}
               onClick={() => setMessages([])}
               title="清空对话"
               className="w-7 h-7 max-lg:w-9 max-lg:h-9 max-lg:order-2 flex items-center justify-center text-blood bg-blood/10 border border-blood/30 rounded text-sm hover:bg-blood/20 shrink-0"
@@ -14241,6 +14484,8 @@ ${lines}`;
                 {!collapsed && sec.items.map((item) => (
                   <button
                     key={item.label}
+                    onPointerDown={() => warmNavPanel(item.label)}
+                    onFocus={e => { if (e.currentTarget.matches(':focus-visible')) warmNavPanel(item.label); }}
                     onClick={() => { runNavAction(item.label); setMobileDrawer(null); }}
                     className="nav-btn w-full flex items-center gap-3 px-4 py-2.5 text-sm transition-colors text-left text-dim hover:text-slate-200 hover:bg-panel2"
                   >
@@ -14272,7 +14517,7 @@ ${lines}`;
 
       {/* ── 重算单项变量菜单（重 ROLL，样式同命令面板）：选一项 → 确认 → 仅重跑该演化 ── */}
       {ttsSettingsOpen && <TtsSettings onClose={() => setTtsSettingsOpen(false)} />}
-      {revarOpen && (
+      {revarOpen && fullChat && (
         <div className="fixed inset-0 z-[120] bg-black/70 backdrop-blur-sm flex items-start justify-center p-4 pt-[12vh] max-lg:pt-[8vh]"
           onClick={(e) => { if (e.target === e.currentTarget) setRevarOpen(false); }}>
           <div className="w-full max-w-lg rounded-2xl border border-god/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
@@ -14575,7 +14820,7 @@ ${lines}`;
           onAddFriend={addFriendFromChannel} />
       )}
       {dmPanelOpen && <DmPanel onClose={() => setDmPanelOpen(false)} focusThreadId={dmFocusThread} h={dmHandlers} />}
-      {mpPanelOpen && <MultiplayerPanel onClose={() => setMpPanelOpen(false)} />}
+      {mpPanelOpen && fullChat && <MultiplayerPanel onClose={() => setMpPanelOpen(false)} />}
       {chatRoomOpen && <ChatRoomPanel onClose={() => setChatRoomOpen(false)} />}
       {tradeOpen && <TradePanel onClose={() => setTradeOpen(false)} />}
       {assistOpen && <AssistPanel onClose={() => setAssistOpen(false)} />}
@@ -14667,7 +14912,7 @@ ${lines}`;
         <MiscPanel onClose={() => setMiscPanelOpen(false)} onGenerate={manualGenTask} />
       )}
       {advisorOpen && <AdvisorPanel onClose={() => setAdvisorOpen(false)} />}
-      {bookmarkOpen && <BookmarkPanel onClose={() => setBookmarkOpen(false)} />}
+      {bookmarkOpen && <BookmarkPanel onClose={() => setBookmarkOpen(false)} onJump={id => chatNavigation.current?.jumpToMessage(id) ?? false} />}
       {interviewOpen && <InterviewPanel onClose={() => setInterviewOpen(false)} />}
       {liveOpen && <LivePanel onClose={() => setLiveOpen(false)} />}
       {bioCycleOpen && <BioCyclePanel onClose={() => setBioCycleOpen(false)} />}
@@ -14683,8 +14928,9 @@ ${lines}`;
           onOpenNpc={openNpcDetail}
         />
       )}
-      {branchPanelOpen && (
+      {branchPanelOpen && historyReady && (
         <BranchTreePanel
+          page={chatPage}
           messages={messages}
           onClose={() => setBranchPanelOpen(false)}
           onJump={jumpToBranch}
@@ -14814,8 +15060,8 @@ ${lines}`;
       )}
 
       {/* ── 存档管理面板 ── */}
-      {saveOpen && (
-        <SaveLoadPanel messages={messages} onClose={() => setSaveOpen(false)} onCleanupLive={() => setMessages((prev) => prev.map((m) => (m.images?.length ? { ...m, images: [] } : m)))} />
+      {saveOpen && historyReady && (
+        <SaveLoadPanel messages={messages} onClose={() => setSaveOpen(false)} onCleanupLive={cleanupChatImages} />
       )}
 
       {/* ── 技能/天赋面板 ── */}
@@ -14917,261 +15163,3 @@ ${lines}`;
     </div>
   );
 }
-
-/* ══════════ 聊天楼层（模块级 memo 组件·2026-07-23 从 App 内联 JSX 拆出） ══════════
-   旧形态：每条消息的整套 JSX 内联在 App 的 map 里、无行级 memo → 每次 App 重渲（打字/流式 100ms flush/
-   任意 state 变化）都重新执行并 diff 所有可见行。memo 化后 props 不变的行整体跳过——流式期间每帧只有
-   流式那一条重渲（流式 setMessages 用 prev.map 只换那一条的对象引用，其余行引用稳定，正好满足 memo 前提）。
-   ⚠向 MessageRow 传的回调必须是 App 侧 useCallback 的稳定引用；对象 prop（reading/ttsDlgOpts）必须 useMemo。
-   编辑草稿是本组件局部 state：编辑键入只重渲本行，不再打扰 App。 */
-
-/** 剧情选项格子：picked ✓ 需要实时对照输入框内容 → 单独订阅 composerStore（打字时只重渲这个小块，不碰楼层其余部分）。 */
-const ChoiceOptions = memo(function ChoiceOptions({ opts }: { opts: string[] }) {
-  const value = useComposer((s) => s.value);
-  return (
-    <div className="px-3 pb-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
-      {opts.map((opt, i) => {
-        const letter = String.fromCharCode(65 + i);
-        const nsfw = i === opts.length - 1;   // 最后一个（H）= 限制级 18+
-        // 检定标记 🎲[属性·难度]（借鉴V3.2检定建议表）：显示骰子徽章+当前胜算；点选把**含标记**原文插输入框，
-        // 发送时 runAutoDice 认标记直用声明属性/难度。自动检定关（odds=null）→ 剥标记纯文本插入，不留死标签。
-        const tag = parseCheckTags(opt)[0] ?? null;
-        const odds = tag ? checkOddsPct(tag.attrKey, tag.difficulty) : null;
-        const disp = tag ? stripCheckTags(opt) : opt;               // 卡面正文永远干净（徽章单独渲染）
-        const ins = (tag && odds != null ? opt : disp).trim();      // 实际插入输入框的文本
-        const picked = !!value.trim() && value.includes(ins);   // 已叠加进输入框 → 显示 ✓
-        return (
-          <button key={i} title={tag && odds != null ? `带检定：发送时按 ${tag.attrLabel}·${tag.difficulty} 自动掷骰（当前胜算约 ${odds}%）` : '点选叠加进输入框，再点取消（可多选，编辑后发送）'}
-            onClick={() => useComposer.getState().update((prev) => {
-              const cur = prev ?? '';
-              const o = ins;
-              if (cur.includes(o)) {                                          // 再点已选项 → 取消：移除该项并规整逗号（保留手输文字）
-                return cur.replace(o, '').replace(/，\s*，/g, '，').replace(/^[，\s]+|[，\s]+$/g, '');
-              }
-              const base = cur.replace(/[，,\s]+$/, '');                       // 末尾已有分隔则复用，避免叠重
-              return base ? `${base}，${o}` : o;                              // 叠加而非覆盖；单行输入框用「，」分隔（换行会被 input 吞掉看不见）
-            })}
-            className={`text-left rounded-lg border px-3 py-2 text-sm leading-snug transition-colors ${nsfw ? 'border-rose-500/40 bg-rose-500/5 text-rose-200/90 hover:bg-rose-500/15' : 'border-edge bg-panel/40 text-slate-300 hover:border-god/40 hover:text-god'} ${picked ? 'ring-1 ring-god/50' : ''}`}>
-            <span className="font-mono text-[12px] text-dim/50 mr-1.5">{picked ? '✓' : letter}{nsfw ? '·18+' : ''}</span>{disp}
-            {tag && odds != null && (
-              <span className="ml-1.5 inline-flex items-center gap-0.5 align-middle text-[11px] font-mono px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-300/90 whitespace-nowrap">
-                🎲{tag.attrLabel}·{tag.difficulty} ~{odds}%
-              </span>
-            )}
-          </button>
-        );
-      })}
-    </div>
-  );
-});
-
-interface MessageRowProps {
-  msg: ChatMessage;
-  isLast: boolean;      // 末楼：挂 .last_mes 别名类（ST 美化 CSS 常用锚点）；只在追加新楼时翻转，最多重渲 2 行
-  isEditing: boolean;
-  reading: ReturnType<typeof useSettings.getState>['reading'];
-  thinkDisplay: 'hidden' | 'fold' | 'open';
-  ttsDlgOpts: { speakable: boolean; npcNames: string[] } | undefined;
-  storyImgBusy: boolean;
-  choicesOpen: boolean;
-  onToggleChoices: (id: number) => void;
-  onStartEdit: (id: number) => void;
-  onSaveEdit: (id: number, text: string) => void;
-  onCancelEdit: () => void;
-  onRegenImage: (msgId: number, idx: number) => void;
-  onEditImagePrompt: (msgId: number, idx: number, prompt: string) => void;
-  onManualImages: (id: number) => void;
-}
-
-const MessageRow = memo(function MessageRow({ msg, isLast, isEditing, reading, thinkDisplay, ttsDlgOpts, storyImgBusy, choicesOpen, onToggleChoices, onStartEdit, onSaveEdit, onCancelEdit, onRegenImage, onEditImagePrompt, onManualImages }: MessageRowProps) {
-  const [draft, setDraft] = useState('');                        // 编辑草稿（局部：键入不重渲 App）
-  const illustClickTimer = useRef<number | null>(null);          // 正文配图单击/双击消歧：单击延时开灯箱，双击则取消并重生成
-  // 进入编辑时以当前正文起草（只在 isEditing 翻转时取一次，编辑中流式改动不重置草稿）
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (isEditing) setDraft(msg.content); }, [isEditing]);
-  // 前端卡（默认关）：开着才把 ```html 围栏抽成沙箱 iframe（HtmlSandbox·memo——html 不变绝不重渲，流式期间 iframe 不重载）。
-  // 设置零订阅读取（切开关后回聊天视图必整树重渲，够新）；抽取按 content 记忆化（纯正则、便宜）。
-  const sandboxOn = (() => { try { return useSettings.getState().renderHtmlSandbox === true; } catch { return false; } })();
-  const fenceSplit = useMemo(
-    () => (sandboxOn && msg.role !== 'user' && msg.content.includes('```') ? extractHtmlFences(msg.content) : null),
-    [sandboxOn, msg.role, msg.content],
-  );
-  return (
-    // ST 兼容别名：.mes / .last_mes / is_user 属性（+内部 .mes_block/.mes_text）——纯挂名零样式，让酒馆美化包选择器直接命中
-    <div data-msg-id={msg.id} {...({ is_user: msg.role === 'user' ? 'true' : 'false' } as any)} className={`mes${isLast ? ' last_mes' : ''}${msg.role === 'user' ? ' flex justify-end' : ''}`}>
-      {msg.role === 'user' ? (
-        isEditing ? (
-          <div className="w-full max-w-sm space-y-2">
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              rows={Math.min(20, Math.max(3, draft.split('\n').length + 1))}
-              autoFocus
-              className="w-full bg-void border border-god/40 rounded-lg px-3 py-2 text-sm text-god/90 font-mono leading-relaxed outline-none focus:border-god/70 resize-y"
-            />
-            <div className="flex items-center justify-end gap-2 flex-wrap">
-              <span className="text-[11px] text-dim/40 font-mono mr-auto">仅改本楼文本（供后续正文参考）·想按新内容重写正文改完点「⟳ 重新生成」</span>
-              <button
-                onClick={() => onSaveEdit(msg.id, draft)}
-                className="px-3 py-1 rounded border border-god/40 text-god bg-god/10 hover:bg-god/20 text-[13px] font-mono transition-colors"
-              >✓ 保存</button>
-              <button
-                onClick={onCancelEdit}
-                className="px-3 py-1 rounded border border-edge text-dim hover:text-slate-300 text-[13px] font-mono transition-colors"
-              >取消</button>
-            </div>
-          </div>
-        ) : (
-          <div className="group flex items-start justify-end gap-1.5">
-            <button
-              onClick={() => onStartEdit(msg.id)}
-              title="编辑这条你发送的内容（只改本楼文本，不会重新发送/触发演化；想按新内容重写正文，改完点「⟳ 重新生成」）"
-              className="mt-1 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 max-lg:opacity-60 transition-opacity w-7 h-7 flex items-center justify-center rounded-md border border-edge bg-void/85 text-dim/60 hover:text-god hover:border-god/40"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-            </button>
-            <div className="flex flex-col items-end min-w-0 mes_block">
-              <div className="max-w-sm px-4 py-2 rounded-xl bg-god/10 border border-god/20 text-sm text-god/90 font-mono mes_text"
-                dangerouslySetInnerHTML={{ __html: userToHtml(msg.content) }} />
-              {msg.inputImages && msg.inputImages.length > 0 && (
-                <div className="mt-1.5 flex flex-wrap gap-1.5 justify-end max-w-sm">
-                  {msg.inputImages.map((src, i) => (
-                    <img
-                      key={i}
-                      src={src}
-                      onClick={() => useImageViewer.getState().open(src, '发送的图片')}
-                      className="max-w-[160px] max-h-40 rounded-lg border border-god/25 cursor-zoom-in"
-                    />
-                  ))}
-                </div>
-              )}
-              {msg.dice && msg.dice.map((d, i) => <DiceCard key={i} data={d} />)}
-            </div>
-          </div>
-        )
-      ) : isEditing ? (
-        <div className="space-y-2">
-          <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            rows={Math.min(28, Math.max(6, draft.split('\n').length + 1))}
-            autoFocus
-            className="w-full bg-void border border-god/40 rounded-lg px-3 py-2 text-[16px] text-slate-200 leading-relaxed outline-none focus:border-god/70 resize-y"
-          />
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => onSaveEdit(msg.id, draft)}
-              className="px-3 py-1 rounded border border-god/40 text-god bg-god/10 hover:bg-god/20 text-[13px] font-mono transition-colors"
-            >✓ 保存</button>
-            <button
-              onClick={onCancelEdit}
-              className="px-3 py-1 rounded border border-edge text-dim hover:text-slate-300 text-[13px] font-mono transition-colors"
-            >取消</button>
-            <span className="text-[11px] text-dim/40 font-mono">仅修改本楼显示文本，不会重新触发演化</span>
-          </div>
-        </div>
-      ) : (
-        <div className="group relative mes_block">
-          {/* 右上角操作组：⭐收藏 + ✎编辑。⭐ 自订阅 bookmarkStore（App 不订阅），收藏只重渲那颗按钮 */}
-          <div className="absolute top-0 right-0 z-10 flex items-center gap-1">
-            <BookmarkButton msgId={msg.id} content={msg.content} />
-            <button
-              onClick={() => onStartEdit(msg.id)}
-              title="编辑这段正文"
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity w-7 h-7 flex items-center justify-center rounded-md border border-edge bg-void/85 text-dim/60 hover:text-god hover:border-god/40"
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-            </button>
-          </div>
-          {/* 思维链折叠块：类名对齐 SillyTavern Reasoning（mes_reasoning_*），酒馆思维链美化 CSS 可直接命中。
-              内容走 React 文本渲染（自动转义·think 里的 <标签> 不会当 HTML）；think 永不进提示词历史/演化/导出。
-              流式思考中（正文未开始）自动展开直播，正文出现即收起；open 模式恒展开。 */}
-          {msg.think && thinkDisplay !== 'hidden' && (
-            <details className="mes_reasoning_details" open={thinkDisplay === 'open' || !msg.content}>
-              <summary className="mes_reasoning_summary">
-                <span className="mes_reasoning_header_title">💭 {msg.content ? '思考过程' : '思考中…'}</span>
-              </summary>
-              <div className="mes_reasoning">{msg.think}</div>
-            </details>
-          )}
-          <div
-            className="text-slate-300 narrative-content mes_text"
-            data-dlg={reading.dialogueHl === false ? '0' : '1'}
-            data-inner={reading.innerDim === false ? '0' : '1'}
-            style={{ fontSize: `${reading.fontSize}px`, letterSpacing: `${reading.letterSpacing}px`, fontFamily: readingFontStack(reading.fontFamily), '--narr-lh': String(reading.lineHeight), '--narr-para': `${reading.paraSpacing ?? 0.45}em` } as any}
-            onClick={(e) => {
-              const t = e.target as HTMLElement;
-              const play = t.closest('.dialogue-play') as HTMLElement | null;   // 行内对话小喇叭 → 用说话人音色朗读该句
-              if (play) { e.preventDefault(); const line = play.dataset.line || ''; const spk = play.dataset.speaker || ''; if (line) void speakLine(line, spk ? resolveSpeakerVoice(spk) : undefined); return; }
-              const regen = t.closest('.illust-regen') as HTMLElement | null;
-              if (regen) { e.preventDefault(); onRegenImage(msg.id, Number(regen.dataset.imgIdx)); return; }   // 点右上🔄重新生成（手机不用双击）
-              const editP = t.closest('.illust-edit-prompt') as HTMLElement | null;
-              if (editP) { e.preventDefault(); const i = Number(editP.dataset.imgIdx); const im = msg.images?.[i]; if (im) onEditImagePrompt(msg.id, i, im.prompt || ''); return; }   // 点✏️编辑提示词
-              const el = t.closest('.story-illust') as HTMLElement | null;
-              if (!el) return;
-              const idx = Number(el.dataset.imgIdx);
-              if (illustClickTimer.current) { clearTimeout(illustClickTimer.current); illustClickTimer.current = null; }
-              illustClickTimer.current = window.setTimeout(() => {   // 延时开灯箱：若紧跟双击会被取消
-                illustClickTimer.current = null;
-                const im = msg.images?.[idx];
-                if (im) useImageViewer.getState().open(im.url, im.nsfw || '正文配图');
-              }, 250);
-            }}
-            onDoubleClick={(e) => {
-              const el = (e.target as HTMLElement).closest('.story-illust') as HTMLElement | null;
-              if (!el) return;
-              if (illustClickTimer.current) { clearTimeout(illustClickTimer.current); illustClickTimer.current = null; }   // 取消单击开灯箱
-              onRegenImage(msg.id, Number(el.dataset.imgIdx));
-            }}
-            dangerouslySetInnerHTML={{ __html: toHtmlWithImagesCached(msg.id, renderPhaseExpand(msg.id, fenceSplit && fenceSplit.fences.length ? fenceSplit.text : msg.content), msg.images, ttsDlgOpts) }}
-          />
-          {/* 前端卡沙箱：抽出的 ```html 围栏按序渲染在正文之后（正文里留【🧩 前端卡 n】占位行对应） */}
-          {fenceSplit && fenceSplit.fences.map((f, fi) => <HtmlSandbox key={fi} html={f} />)}
-          {/* 手动正文生图：重新为本回合配图（不重 roll 正文，救"没出图/失败"的错）*/}
-          <div className="mt-1">
-            <button
-              onClick={() => onManualImages(msg.id)}
-              disabled={storyImgBusy}
-              title="重新为本回合正文生成配图（不会改写正文）"
-              className="text-[11px] font-mono text-dim/45 hover:text-god transition-colors disabled:opacity-50">
-              {storyImgBusy ? '◌ 生图中…' : (msg.images?.length ? '🖼 追加配图' : '🖼 为本回合生图')}
-            </button>
-          </div>
-          {msg.fanficNote && (
-            <details className="mt-2 rounded-lg border border-fuchsia-500/25 bg-fuchsia-500/5 px-3 py-2 text-[13px]">
-              <summary className="cursor-pointer text-fuchsia-300/80 font-mono select-none">🔍 同人搜索内容</summary>
-              <div className="mt-2 text-slate-300 whitespace-pre-wrap leading-relaxed">{msg.fanficNote}</div>
-            </details>
-          )}
-          {msg.factNote && (
-            <details className="mt-2 rounded-lg border border-sky-500/25 bg-sky-500/5 px-3 py-2 text-[13px]">
-              <summary className="cursor-pointer text-sky-300/80 font-mono select-none">🔎 事实查证</summary>
-              <div className="mt-2 text-slate-300 whitespace-pre-wrap leading-relaxed">{msg.factNote}</div>
-            </details>
-          )}
-          {/* 剧情选项：附在本楼正文末尾，点击展开查看（点选叠加进输入框）*/}
-          {msg.choices && msg.choices.length > 0 && (
-            <div className="mt-2 rounded-lg border border-fuchsia-500/25 bg-fuchsia-500/5">
-              <button
-                onClick={() => onToggleChoices(msg.id)}
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] font-mono text-fuchsia-300/80 hover:text-fuchsia-200 transition-colors">
-                <span>🎭 剧情选项</span>
-                <span className="px-1 rounded bg-void/60 text-dim/70">{msg.choices.length}</span>
-                <span className="flex-1 text-left text-dim/40 truncate">{choicesOpen ? '可多选 · 点选叠加，再点取消' : '点击展开 · 可多选叠加'}</span>
-                <span className={`transition-transform ${choicesOpen ? 'rotate-180' : ''}`}>▾</span>
-              </button>
-              {choicesOpen && <ChoiceOptions opts={msg.choices} />}
-            </div>
-          )}
-          {/* 小剧场：番外彩蛋 HTML（与主线无关·直接渲染世界书产出的折叠块）*/}
-          {msg.theaterHtml && (
-            <div className="mt-2 rounded-lg border border-amber-400/25 bg-amber-400/[0.04] px-3 py-2">
-              <div className="text-[12px] font-mono text-amber-300/80 mb-1.5 select-none">🎭 小剧场 · 番外彩蛋</div>
-              <div className="zs-theater text-[13px] leading-relaxed text-slate-200" dangerouslySetInnerHTML={{ __html: msg.theaterHtml }} />
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-});

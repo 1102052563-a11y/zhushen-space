@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
+import { isDesktop } from '../platform';
+import { openSettingsPage } from '../systems/navBus';
 import { useWorldEdit } from '../store/worldEditStore';
 import { useWorkshop } from '../store/workshopStore';
 import {
@@ -222,7 +224,9 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
               {indexLoading && <div className="py-16 text-center text-dim/50 text-sm font-mono">加载中…</div>}
               {!indexLoading && index.length === 0 && (
                 <div className="py-16 text-center text-dim/40 text-[13px] font-mono border border-dashed border-edge rounded-xl px-4">
-                  世界详情分片缺失（/worlddetail/manifest.json 不可达）——重新构建部署后可用
+                  {isDesktop() ? <button type="button" className="text-god underline underline-offset-4" onClick={() => { onClose(); openSettingsPage('resource-packs'); }}>
+                    世界详情暂不可用，前往安装或修复资源包 →
+                  </button> : '世界详情分片缺失（/worlddetail/manifest.json 不可达）——重新构建部署后可用'}
                 </div>
               )}
               {!indexLoading && index.length > 0 && (

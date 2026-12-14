@@ -1,5 +1,10 @@
 import type { ApiConfig } from '../store/settingsStore';
 import { useSettings } from '../store/settingsStore';
+import { hasSameOriginPages, isDesktop } from '../platform';
+import { modelFetch, type ModelSchedule } from '../platform/network';
+import { beginModelTask } from '../platform/modelTasks';
+import { readStreamLines } from './streamLines';
+import { apiLogFailure, apiLogHost } from './apiLog';
 import { applyOmitParams, buildProtocolRequest, protocolOf, keysOf, extractStreamDelta, extractStreamReasoning, extractOnceContent, type ApiProtocol } from './apiUrl';   // 地址归一化+参数排除+三协议构造/解析+多Key
 import { acquireApiSlot } from './apiThrottle';
 import { apiDebugLog, autoApiLabel, normApiUsage, type ApiUsage } from './apiDebugLog';
@@ -61,23 +66,21 @@ export function gwProxyBase(): string {
   if (t) return /\/api\/gw\/proxy$/.test(t) ? t : t + '/api/gw/proxy';
   return GW_DEPLOYED;
 }
-/* ── 仿 fanren：按 origin 记忆「直连失败过」的源 ──
-   某个源直连撞过 CORS/混合内容后记下，之后**直接走代理**，不再每回合先撞一遍（控制台不再刷红错、也省一次必失败的请求）。
-   会话级、命中即粘（与 fanren 的按 host 缓存一致：一旦判定不可直连，整会话不再尝试直连）。*/
-const directFailedOrigins = new Set<string>();
+// 只保留最近使用的接口提示，避免切换配置后整场会话一直持有旧地址和 Key。淘汰不修改用户设置。
+const ENDPOINT_LIMIT = 128;
+const COOLDOWN_LIMIT = 512;
+function remember<T>(cache: Map<string, T>, key: string, value: T, limit = ENDPOINT_LIMIT) {
+  cache.delete(key);
+  cache.set(key, value);
+  if (cache.size > limit) cache.delete(cache.keys().next().value!);
+}
+// 同一源 CORS/混合内容失败后，后续请求直接走代理，避免每回合重复失败。
+const directFailedOrigins = new Map<string, true>();
 function originOf(url: string): string {
   try { return new URL(url, typeof location !== 'undefined' ? location.href : undefined).origin; } catch { return ''; }
 }
 function isSameOrigin(url: string): boolean {
   try { return typeof location !== 'undefined' && new URL(url, location.href).origin === location.origin; } catch { return false; }
-}
-/* 同源 /proxy（Cloudflare Pages Function）是否可用：部署域名有；本地 vite dev 没有 Functions → 回退网关 worker。*/
-function sameOriginProxyAvailable(): boolean {
-  try {
-    if (typeof location === 'undefined') return false;
-    const h = location.hostname;
-    return !(h === 'localhost' || h === '127.0.0.1' || h === '0.0.0.0' || h === '::1' || h === '[::1]');
-  } catch { return false; }
 }
 function isAbortError(e: unknown): boolean {
   return !!e && typeof e === 'object' && (e as { name?: string }).name === 'AbortError';
@@ -94,26 +97,33 @@ async function fetchViaProxy(url: string, init?: RequestInit): Promise<Response>
     try {
       return await fetch(`${gwProxyBase()}?url=${encodeURIComponent(url)}`, init);   // gwProxyBase 此时=本地网关
     } catch (e) {
-      if (isAbortError(e)) throw e;                                     // 用户中止：原样抛，不降级
-      console.warn('[代理] 本地网关连不上（脚本未启动？），本次回退同源/云端代理。要用家宽 IP 转发请双击「启动本地网关.bat」', e);
+      if (isAbortError(e) || init?.signal?.aborted) throw e;
+      console.warn('[代理] 本地网关连不上（脚本未启动？），本次回退同源/云端代理。要用家宽 IP 转发请双击「启动本地网关.bat」', apiLogFailure(e));
     }
   }
-  if (sameOriginProxyAvailable()) {
+  if (hasSameOriginPages()) {
     try {
       const headers = new Headers(init?.headers as HeadersInit | undefined);
       headers.set('X-Upstream', url);                                   // 真实上游地址(含 http/https)放头里，由同源代理服务端转发
       const r = await fetch('/proxy/llm', { ...init, headers });
       // 我们的 proxy 函数对任何响应(含上游错误码)都带 ACAO 头；没有=该响应非本函数(如非 Pages 部署的 404) → 落网关
       if (r.headers.has('access-control-allow-origin')) return r;
-    } catch { /* 同源代理不可用 → 落网关 */ }
+      // 页面兜底可能持续返回数据。丢弃响应时主动关闭，不让握手阻塞下一次尝试。
+      void r.body?.cancel().catch(() => {});
+    } catch (e) {
+      if (isAbortError(e) || init?.signal?.aborted) throw e;
+    }
   }
+  if (init?.signal?.aborted) throw init.signal.reason ?? new DOMException('已取消', 'AbortError');
   return await fetch(`${GW_DEPLOYED}?url=${encodeURIComponent(url)}`, init);   // 云端兜底（走到这里时本地网关已失败/未配置，不能再用 gwProxyBase）
 }
 /** 先直连中转；若因 SSL / CORS / 混合内容失败，自动改走服务端代理转发。
  *  傻瓜化：用户只管粘地址；http/裸IP/无CORS 的公网中转会被自动救活。
  *  仿 fanren：按 origin 记忆——某源直连失败过，之后直接走代理，不再每回合先撞一遍 CORS。
  *  注:IP 锁定的中转(本地能用线上不能)需把「本地网关地址」设为你本地 worker，才会用你家 IP 转发。 */
-export async function fetchWithProxy(url: string, init?: RequestInit): Promise<Response> {
+export async function fetchWithProxy(url: string, init?: RequestInit, schedule?: ModelSchedule): Promise<Response> {
+  // 桌面端直连填写的地址，失败交给原有接口链处理，禁止静默改经公共代理。
+  if (isDesktop()) return modelFetch(url, init, schedule);
   // 不需要/不能代理：非绝对 http(s)、已是代理地址(网关 /api/gw/)、或本就同源(如手填 /proxy/<上游>) → 直接发
   const proxyable = /^https?:\/\//i.test(url) && !url.includes('/api/gw/') && !isSameOrigin(url);
   if (!proxyable) return await fetch(url, init);
@@ -123,8 +133,8 @@ export async function fetchWithProxy(url: string, init?: RequestInit): Promise<R
   try {
     return await fetch(url, init);
   } catch (e) {
-    if (isAbortError(e)) throw e;                                       // 用户中止：不当作 CORS 失败、不回退代理
-    if (origin) directFailedOrigins.add(origin);                       // 记住这个源直连不行，下回直接走代理
+    if (isAbortError(e) || init?.signal?.aborted) throw e;
+    if (origin) remember(directFailedOrigins, origin, true);
     return await fetchViaProxy(url, init);
   }
 }
@@ -154,11 +164,13 @@ export function orderedKeys(api: { baseUrl?: string; apiKey?: string }): string[
 }
 /** 记坏 Key：429（配额/限流）冷却 60s；401/403（无效 Key）冷却 5 分钟——先用别的 Key，坏 Key 稍后再试 */
 export function markKeyBad(api: { baseUrl?: string }, key: string, status: number): void {
-  _keyCooldown.set(ckey(api.baseUrl || '', key), Date.now() + (status === 429 ? 60_000 : 300_000));
+  const now = Date.now();
+  for (const [id, until] of _keyCooldown) if (until <= now) _keyCooldown.delete(id);
+  remember(_keyCooldown, ckey(api.baseUrl || '', key), now + (status === 429 ? 60_000 : 300_000), COOLDOWN_LIMIT);
 }
 /** 记好 Key：该接口下次从它开始 */
 export function markKeyGood(api: { baseUrl?: string }, key: string): void {
-  _keyCursor.set(api.baseUrl || '', key);
+  remember(_keyCursor, api.baseUrl || '', key);
   _keyCooldown.delete(ckey(api.baseUrl || '', key));
 }
 /** Key 维度可救的 HTTP 状态（换 Key 重试同一接口；其余错误换 Key 救不了，直接切下一条接口） */
@@ -170,11 +182,18 @@ export function isKeyRotatableStatus(status: number): boolean {
 // 立即被 abort，随后立刻重置控制器——故不牵连停止之后的新调用（NPC 私聊/骰子/赌坊等照常）。
 let _stopAll = new AbortController();
 export function abortAllApiCalls(): void { try { _stopAll.abort(); } catch { /* */ } _stopAll = new AbortController(); }
+// 在有桌面任务时共享一个退出监听。关闭期间中止排队、在途和重试，若保存失败留在窗口仍可开始新调用。
+let desktopCalls = 0;
 
 export async function apiChatFallback(
   chain: ApiConfig[],
   messages: { role: string; content: string }[],
-  opts?: { timeoutMs?: number; extra?: Record<string, unknown>; onDelta?: (accumulated: string) => void; label?: string; rawLang?: boolean; signal?: AbortSignal },
+  opts?: {
+    timeoutMs?: number; extra?: Record<string, unknown>; onDelta?: (accumulated: string) => void;
+    label?: string; rawLang?: boolean; signal?: AbortSignal;
+    /** 正文正在等待的前置调用。共享并发与发送间隔，暂停后台调度时仍可放行。 */
+    foreground?: boolean;
+  },
 ): Promise<{ content: string; api: ApiConfig }> {
   const usable = (chain ?? []).filter((a) => a && a.baseUrl && a.apiKey);
   if (usable.length === 0) throw new Error('无可用 API 接口（请在功能 API 设置选择接口库接口，或填写单独配置）');
@@ -205,14 +224,29 @@ export async function apiChatFallback(
   }
   // 全局节流：限制并发 + 最小间隔，缓解中转站 429（整条逻辑调用占一个名额，含 fallback 重试）
   const th = useSettings.getState().apiThrottle;
-  const release = await acquireApiSlot(th?.maxConcurrent ?? 3, th?.minGapMs ?? 0);
+  // 同一逻辑任务的等待、换 Key 和备用接口共享取消信号。重置全局控制器不能复活旧任务。
+  const desktop = isDesktop();
+  const stopSig = _stopAll.signal;
+  const call = new AbortController();
+  const cancel = () => call.abort();
+  stopSig.addEventListener('abort', cancel, { once: true });
+  opts?.signal?.addEventListener('abort', cancel, { once: true });
+  if (opts?.signal?.aborted) cancel();
+  const task = desktop ? beginModelTask('background', cancel, opts?.foreground ? '正文前置' : _label) : undefined;
+  if (desktop && ++desktopCalls === 1) window.addEventListener?.('lunhui:close', abortAllApiCalls);
+  const checkCancelled = () => {
+    if (call.signal.aborted) throw new DOMException('调用已取消', 'AbortError');
+  };
+  let release: (() => void) | undefined;
   try {
+    // 先限制昂贵请求体的构造数量。桌面端由 Rust 在实际发出每一次请求前错峰。
+    const ticket = task && !opts?.foreground ? { id: task.id, cancel } : undefined;
+    release = await acquireApiSlot(th?.maxConcurrent ?? 3, desktop ? 0 : th?.minGapMs ?? 0, call.signal, ticket);
     let lastErr: unknown;
     // 调用方传入的外部中止信号（如数据库推进的墙钟超时）：已中止→不再发起/回退任何请求，立刻收尾。
     //   ⚠不能只靠把 ctrl 挂到信号上——fallback 循环每条接口都新建 ctrl，外部中止后若不在这里拦，会接着试下一条接口白烧 token。
-    const extSig = opts?.signal;
     for (let i = 0; i < usable.length; i++) {
-      if (extSig?.aborted) { lastErr = lastErr ?? new DOMException('调用方已中止', 'AbortError'); break; }
+      checkCancelled();
       const api = usable[i];
       const body: Record<string, unknown> = { model: api.modelId, messages: procMessages, stream: true, ...(opts?.extra ?? {}) };
       // 接口自带 temperature/max_tokens；若 extra 已指定（如收尾的 max_tokens）则尊重 extra，不覆盖
@@ -223,24 +257,33 @@ export async function apiChatFallback(
       // 多 Key 内环：401/403/429 换下一个 Key 重试同一接口；其余错误换 Key 救不了 → break 切下一条接口
       const keys = orderedKeys(api);
       for (let ki = 0; ki < keys.length; ki++) {
-        if (extSig?.aborted) { lastErr = lastErr ?? new DOMException('调用方已中止', 'AbortError'); break; }
+        checkCancelled();
         const key = keys[ki];
         const ctrl = new AbortController();
-        // 全局「停止生成」：abortAllApiCalls() 触发时连带中止本次请求
-        const stopSig = _stopAll.signal;
-        if (stopSig.aborted) ctrl.abort();
-        const onStopAll = () => ctrl.abort();
-        stopSig.addEventListener('abort', onStopAll);
-        const onExtAbort = () => ctrl.abort();
-        extSig?.addEventListener('abort', onExtAbort);
+        const abortAttempt = () => ctrl.abort();
+        call.signal.addEventListener('abort', abortAttempt);
         // timeoutMs 当「空闲超时」用：只要流还在持续吐数据就不中止（推理模型/慢中转的流式总时长常超过它，
         // 按总时长掐断反而拿不到任何内容）；另设绝对上限防止真卡死无限挂起。
         const idleMs = opts?.timeoutMs ?? 0;
         let idleTimer: ReturnType<typeof setTimeout> | null = null;
         const bump = () => { if (!idleMs) return; if (idleTimer) clearTimeout(idleTimer); idleTimer = setTimeout(() => ctrl.abort(), idleMs); };
-        const hardTimer = idleMs ? setTimeout(() => ctrl.abort(), Math.max(idleMs * 4, 240000)) : null;
-        const cleanup = () => { if (idleTimer) clearTimeout(idleTimer); if (hardTimer) clearTimeout(hardTimer); stopSig.removeEventListener('abort', onStopAll); extSig?.removeEventListener('abort', onExtAbort); };
-        bump();   // 起始：覆盖连接 + 首字延迟
+        let hardTimer: ReturnType<typeof setTimeout> | null = null;
+        const startTimeout = () => {
+          if (!hardTimer && idleMs) hardTimer = setTimeout(abortAttempt, Math.max(idleMs * 4, 240000));
+          bump();
+        };
+        const schedule: ModelSchedule = {
+          kind: 'background', minGapMs: useSettings.getState().apiThrottle?.minGapMs ?? 0, task,
+          onStage(stage) {
+            if (stage === 'running') startTimeout();
+            else if (stage === 'queued') {
+              if (idleTimer) clearTimeout(idleTimer);
+              if (hardTimer) clearTimeout(hardTimer);
+              hardTimer = null;
+            }
+          },
+        };
+        startTimeout();
         try {
           // 按协议出最终请求（openai=Bearer+/chat/completions；anthropic/gemini=原生端点+头+body 变换）
           const mkReq = (b: Record<string, unknown>) => {
@@ -249,26 +292,28 @@ export async function apiChatFallback(
           };
           const sendBody = applyOmitParams(body, api.omitParams);
           let rq = mkReq(sendBody);
-          let res = await fetchWithProxy(rq.url, rq.init);
+          let res = await fetchWithProxy(rq.url, rq.init, schedule);
+          checkCancelled();
           if (!res.ok) {
             // 带响应体（中转站/模型的真实报错：model not found / content blocked / invalid api key 等），方便定位
             let errBody = await res.text().catch(() => '');
+            checkCancelled();
             // 软路径（仿 aliasGuard 对 response_format 的处理）：接口 400 且报错点名 reasoning_effort → 去参对同一接口重试一次
             if (res.status === 400 && sendBody.reasoning_effort !== undefined && /reasoning[_-]?effort/i.test(errBody)) {
               console.warn(`[API] 接口不认 reasoning_effort，去参对同一接口重试：${api.modelId}`);
               delete sendBody.reasoning_effort;
               rq = mkReq(sendBody);
-              res = await fetchWithProxy(rq.url, rq.init);
+              res = await fetchWithProxy(rq.url, rq.init, schedule);
               if (!res.ok) errBody = await res.text().catch(() => '');
+              checkCancelled();
             }
             if (!res.ok) {
               const httpErr = new Error(`HTTP ${res.status}${errBody ? ' · ' + errBody.replace(/\s+/g, ' ').slice(0, 200) : ''}`);
               if (isKeyRotatableStatus(res.status) && keys.length > 1) {
                 markKeyBad(api, key, res.status);
                 if (ki < keys.length - 1) {
-                  cleanup();
                   lastErr = httpErr;
-                  console.warn(`[API] Key ${ki + 1}/${keys.length} HTTP ${res.status}，轮换下一个 Key：${api.modelId} @ ${api.baseUrl}`);
+                  console.warn(`[API] Key ${ki + 1}/${keys.length} HTTP ${res.status}，轮换下一个 Key：${api.modelId} @ ${apiLogHost(api.baseUrl)}`);
                   continue;   // 换 Key 重试同一接口
                 }
               }
@@ -277,24 +322,36 @@ export async function apiChatFallback(
           }
           bump();   // 已收到响应头 = 有进展，给正文读取一个新的空闲窗口
           const uCol: UsageCollector = {};   // 上游 usage 采集（流式末块/一次性 JSON 带 usage 才有）
-          const content = await readChatContent(res, api, bump, opts?.onDelta, uCol);   // 每收到一块流数据就 bump() + 回调增量内容（供流式展示）
+          const content = await readChatContent(res, api, bump, opts?.onDelta, uCol, ctrl.signal);
+          checkCancelled();
           markKeyGood(api, key);   // 该接口下次从这个 Key 开始
-          cleanup();
-          apiDebugLog.finish(_logId, content, true, undefined, { model: api.modelId, host: hostOf(api.baseUrl), attempt: i + 1, usage: uCol.usage });
+          task?.finish('completed');
+          apiDebugLog.finish(_logId, content, true, undefined, { model: api.modelId, host: apiLogHost(api.baseUrl), attempt: i + 1, usage: uCol.usage });
           return { content, api };
         } catch (e) {
-          cleanup();
+          checkCancelled();
           lastErr = e;
           const more = i < usable.length - 1;
-          console.warn(`[API] 接口失败${more ? '，回退下一条' : ''}：${api.modelId} @ ${api.baseUrl}`, e);
+          console.warn(`[API] 接口失败${more ? '，回退下一条' : ''}：${api.modelId} @ ${apiLogHost(api.baseUrl)}`, apiLogFailure(e));
           break;   // 非 Key 类错误（网络/5xx/超时/解析）：换 Key 救不了，切下一条接口
+        } finally {
+          if (idleTimer) clearTimeout(idleTimer);
+          if (hardTimer) clearTimeout(hardTimer);
+          call.signal.removeEventListener('abort', abortAttempt);
         }
       }
     }
-    apiDebugLog.finish(_logId, String((lastErr as any)?.message ?? lastErr ?? '失败'), false, String((lastErr as any)?.message ?? lastErr ?? '失败'));
     throw lastErr ?? new Error('全部接口调用失败');
+  } catch (error) {
+    const failure = call.signal.aborted ? '已取消' : apiLogFailure(error);
+    task?.finish(call.signal.aborted ? 'cancelled' : 'failed');
+    apiDebugLog.finish(_logId, failure, false, failure);
+    throw error;
   } finally {
-    release();
+    release?.();
+    if (desktop && --desktopCalls === 0) window.removeEventListener?.('lunhui:close', abortAllApiCalls);
+    stopSig.removeEventListener('abort', cancel);
+    opts?.signal?.removeEventListener('abort', cancel);
   }
 }
 
@@ -302,74 +359,64 @@ export async function apiChatFallback(
    - 流式 SSE：getReader 逐块读，取每个 data: 行的 choices[0].delta.content 累积（与正文 callApi 一致）；
    - 一次性 JSON：取 choices[0].message.content；
    两种都兼容；空内容/204 给清晰报错。 */
-async function readChatContent(res: Response, api: ApiConfig, onProgress?: () => void, onDelta?: (acc: string) => void, uCol?: UsageCollector): Promise<string> {
+async function readChatContent(res: Response, api: ApiConfig, onProgress?: () => void, onDelta?: (acc: string) => void, uCol?: UsageCollector, signal?: AbortSignal): Promise<string> {
   const ctype = (res.headers.get('content-type') || '').toLowerCase();
-  const proto = protocolOf(api);   // 流式分片形状按协议解析（anthropic=content_block_delta / gemini=candidates.parts / openai=choices.delta）
-
-  // 明确是一次性 JSON（接口忽略了 stream）
-  if (ctype.includes('application/json')) {
+  if (!res.body || ctype.includes('application/json')) {
     return parseOnceOrSse(await res.text(), res.status, api, uCol);
   }
-  // 无 body（如 204）→ 退回 text() 走统一报错/兜底
-  if (!res.body) {
-    return parseOnceOrSse(await res.text().catch(() => ''), res.status, api, uCol);
-  }
-
-  // 流式 SSE：逐块读，累积 delta.content；同时累积 reasoning_content 作兜底（思考模型可能把答案放思维链里、content 为空）
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '', acc = '', accR = '', rawAll = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    onProgress?.();   // 有数据在流动 → 重置空闲超时（慢推理模型只要还在吐字就不掐断）
-    const chunk = decoder.decode(value, { stream: true });
-    rawAll += chunk;
-    buffer += chunk;
-    const lines = buffer.split('\n');
-    buffer = lines.pop() ?? '';        // 末行可能不完整，留到下次
-    for (const line of lines) { acc += sseLineDelta(line, proto); accR += sseLineReasoning(line, proto); scrapeUsage(line, uCol); }
-    if (acc) onDelta?.(acc);   // 增量回调：供调用方做流式展示（背景调用不传 onDelta 则无开销）
-  }
-  acc += sseLineDelta(buffer, proto); accR += sseLineReasoning(buffer, proto); scrapeUsage(buffer, uCol);   // flush 末尾残留
-  if (acc.trim()) return acc;
-  if (accR.trim()) { console.warn('[API] content 为空，回退使用 reasoning_content（思考模型把答案写进了思维链）', { model: api.modelId, reasoningLen: accR.length }); return accR; }
-  // 流式分支没解析出内容 → 可能其实回的是一次性 JSON（content-type 没写对）；用累计的原始体再兜一次
-  return parseOnceOrSse(rawAll, res.status, api, uCol);
+  const stream = collectStream(protocolOf(api), uCol);
+  let raw = '';
+  let visible = 0;
+  await readStreamLines(res.body, {
+    signal,
+    onLine: stream.consume,
+    onChunk(chunk) {
+      onProgress?.();
+      // 仅在尚未识别出内容时保留原始体，兼容没有正确设置 Content-Type 的一次性 JSON。
+      if (stream.recognized) raw = '';
+      else raw += chunk;
+      if (visible !== stream.content.length) {
+        visible = stream.content.length;
+        onDelta?.(stream.content);
+      }
+    },
+  });
+  if (stream.content.trim()) return stream.content;
+  if (stream.reasoning.trim()) return stream.reasoning;
+  return parseOnceOrSse(raw, res.status, api, uCol);
 }
 
-/* ── 消耗观测（借鉴 SoulLink 思想）────────────────────────────────── */
 type UsageCollector = { usage?: ApiUsage };
-/** 抠一行流式分片里的 usage（多数上游只在最后一块带；后见覆盖）。含轻量预筛：不含 "usage" 字样的行零开销跳过。 */
-function scrapeUsage(line: string, uCol?: UsageCollector): void {
-  if (!uCol) return;
-  const t = line.trim();
-  if (!t || !t.includes('"usage"')) return;
-  const d = t.startsWith('data:') ? t.replace(/^data:\s*/, '').trim() : t;
-  if (!d || (d[0] !== '{' && d[0] !== '[')) return;
-  try { const u = normApiUsage(JSON.parse(d)?.usage); if (u) uCol.usage = u; } catch { /* 残缺行跳过 */ }
-}
-/** 取 baseUrl 的 host（观测展示用；解析不出时裁剪兜底） */
-function hostOf(baseUrl: string): string {
-  try { return new URL(baseUrl).host; } catch { return (baseUrl || '').replace(/^https?:\/\//i, '').split('/')[0] || ''; }
-}
 
-/* 取一行流式分片的 content 增量（不是分片行 / [DONE] / 解析失败 → 返回 ''）
-   兼容两种格式：标准 SSE 的 `data: {...}`，以及「假流式」中转直接推的裸 JSON 分片行(NDJSON,无 data: 前缀) */
-function sseLineDelta(line: string, proto: ApiProtocol = 'openai'): string {
-  const t = line.trim();
-  if (!t || t === '[DONE]') return '';
-  const d = t.startsWith('data:') ? t.replace(/^data:\s*/, '').trim() : t;   // 有 data: 剥掉；没有(裸 JSON 行)直接用
-  if (!d || d === '[DONE]' || (d[0] !== '{' && d[0] !== '[')) return '';      // 非 JSON 行(SSE 注释/event: 心跳等)跳过
-  try { return String(extractStreamDelta(proto, JSON.parse(d)) ?? ''); } catch { return ''; }
-}
-/* 取一行流式分片的思维链增量（思考模型；content 为空时兜底用）——按协议抽（openai=reasoning_content / anthropic=thinking_delta / gemini=thought 部件） */
-function sseLineReasoning(line: string, proto: ApiProtocol = 'openai'): string {
-  const t = line.trim();
-  if (!t || t === '[DONE]') return '';
-  const d = t.startsWith('data:') ? t.replace(/^data:\s*/, '').trim() : t;
-  if (!d || d === '[DONE]' || (d[0] !== '{' && d[0] !== '[')) return '';
-  try { return String(extractStreamReasoning(proto, JSON.parse(d)) ?? ''); } catch { return ''; }
+/** 每行只解一次 JSON。拿到正文后无需再积累整份思维链。 */
+function collectStream(proto: ApiProtocol, collector?: UsageCollector) {
+  const stream = {
+    content: '',
+    reasoning: '',
+    recognized: false,
+    consume(line: string) {
+      const text = line.trim().replace(/^data:\s*/, '');
+      if (text[0] !== '{' && text[0] !== '[') return;
+      try {
+        const data = JSON.parse(text);
+        if (collector && data?.usage) {
+          const usage = normApiUsage(data.usage);
+          if (usage) collector.usage = usage;
+        }
+        const delta = String(extractStreamDelta(proto, data) ?? '');
+        stream.content += delta;
+        if (delta.trim()) {
+          stream.recognized = true;
+          stream.reasoning = '';
+        } else if (!stream.recognized || stream.reasoning) {
+          const thought = String(extractStreamReasoning(proto, data) ?? '');
+          stream.reasoning += thought;
+          if (thought.trim()) stream.recognized = true;
+        }
+      } catch { /* 忽略不完整的流式事件 */ }
+    },
+  };
+  return stream;
 }
 
 /* 从响应（一次性 JSON 或 SSE 文本）里抠出上游错误（429 限流 / 5xx 等）——很多中转把错误塞进 200 的 body，
@@ -415,13 +462,12 @@ function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: Usag
     console.warn('[API] 返回内容为空', { status, model: api.modelId, finish_reason: ch.finish_reason, messageKeys: Object.keys(ch.message ?? {}) });
     return content;
   }
-  if (uCol) for (const l of raw.split('\n')) scrapeUsage(l, uCol);   // SSE 文本兜底路径也抠一遍 usage
-  const acc = raw.split('\n').reduce((a, l) => a + sseLineDelta(l, proto), '');
-  if (acc.trim()) return acc;
-  const accR = raw.split('\n').reduce((a, l) => a + sseLineReasoning(l, proto), '');   // SSE 也兜底思维链
-  if (accR.trim()) { console.warn('[API] SSE content 空，回退使用 reasoning_content', { status, model: api.modelId, reasoningLen: accR.length }); return accR; }
+  const stream = collectStream(proto, uCol);
+  for (const line of raw.split(/\r\n?|\n/)) stream.consume(line);
+  if (stream.content.trim()) return stream.content;
+  if (stream.reasoning.trim()) return stream.reasoning;
   const up = extractUpstreamError(raw);   // SSE/文本里塞了 error 事件（如 200 里夹 429）→ 清晰报错而非「无法解析」
   if (up) throwUpstream(up, status);
-  console.warn('[API] 响应无法解析（非 JSON 非 SSE）', { status, model: api.modelId, snippet: raw.slice(0, 200) });
+  console.warn('[API] 响应无法解析（非 JSON 非 SSE）', { status, model: api.modelId, length: raw.length });
   throw new Error(`接口响应无法解析（HTTP ${status}，${raw.replace(/\s+/g, ' ').slice(0, 140)}）`);
 }

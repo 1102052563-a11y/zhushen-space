@@ -1,4 +1,5 @@
 import { useTrade, TRADE_MAX_LISTINGS, type TradeListing } from '../store/tradeStore';
+import { gameStorage } from '../platform/gameStorage';
 import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { materializeTradedNpc, npcToSnapshotRaw } from './assistApply';
@@ -36,8 +37,8 @@ function stripItemSnapshot(it: any) {
 
 // ── 托管存储 ──
 type EscrowEntry = { token: string; item: any; listingId: string | null; at: number };
-function loadEscrow(): Record<string, EscrowEntry> { try { return JSON.parse(localStorage.getItem(ESCROW_KEY) || '{}'); } catch { return {}; } }
-function saveEscrow(m: Record<string, EscrowEntry>) { try { localStorage.setItem(ESCROW_KEY, JSON.stringify(m)); } catch {} }
+function loadEscrow(): Record<string, EscrowEntry> { try { return JSON.parse(gameStorage.getItem(ESCROW_KEY) || '{}'); } catch { return {}; } }
+function saveEscrow(m: Record<string, EscrowEntry>) { try { gameStorage.setItem(ESCROW_KEY, JSON.stringify(m)); } catch {} }
 // 归还：随从/宠物快照 → 物化回己方花名册；普通物品 → 剥掉原背包 id 再入库
 // （部分上架时原堆叠仍在背包，带 id 归还会命中 addItem「同 id 原地更新」把剩余数量覆盖丢失；去 id 后按名回堆/装备新建）。
 function returnItem(item: any) {
@@ -89,8 +90,8 @@ export function walletKey(currency: string): '乐园币' | '灵魂钱币' | null
 
 // ── 货币托管（出价即托管：扣买家钱、存本地；成交付卖家、未成交退回）──
 type CoinEntry = { token: string; listingId: string; offerId: string | null; price: number; currency: string; at: number };
-function loadCoin(): Record<string, CoinEntry> { try { return JSON.parse(localStorage.getItem(COIN_KEY) || '{}'); } catch { return {}; } }
-function saveCoin(m: Record<string, CoinEntry>) { try { localStorage.setItem(COIN_KEY, JSON.stringify(m)); } catch { /* */ } }
+function loadCoin(): Record<string, CoinEntry> { try { return JSON.parse(gameStorage.getItem(COIN_KEY) || '{}'); } catch { return {}; } }
+function saveCoin(m: Record<string, CoinEntry>) { try { gameStorage.setItem(COIN_KEY, JSON.stringify(m)); } catch { /* */ } }
 function returnCoin(e: CoinEntry) { const k = walletKey(e.currency); if (k && e.price > 0) { try { useItems.getState().adjustCurrency(k, e.price); } catch { /* */ } } }
 
 /** 出价即扣款入托管（导出供单测）。返回 false=余额不足、未扣未托管。 */

@@ -14,15 +14,29 @@ import { isHomeWorld } from './playerVitals';
 import { wdApiBase } from './worldDetailShare';
 import { assembleInjection, BUDGET_SCALE } from './worldDetailInject';
 import { useSettings } from '../store/settingsStore';
+import { registerIdleCache } from './idleCaches';
 
 export type WorldDetail = { name: string; plot: string; cut?: string };
 type ShardRec = { p: string; c?: string };
+type Shard = Record<string, ShardRec>;
 type Manifest = { version: number; shards: number; worlds: Record<string, { s: number; l: string }> };
 
 let manifestP: Promise<Manifest | null> | null = null;
-const shardP = new Map<number, Promise<Record<string, ShardRec> | null>>();
+const shardP = new Map<number, Promise<Shard | null>>();
+const shards = new Map<number, Shard>();
+const MAX_SHARDS = 8;
+let shardGeneration = 0;
 const detailCache = new Map<string, WorldDetail | null>();   // 键=库内正名；存 null=分片里确认没有（防重复拉）
 const resolveCache = new Map<string, string | null>();       // 原始名（正文里可能漂移）→ 库内正名
+
+registerIdleCache(() => {
+  ++shardGeneration;
+  shards.clear();
+  // 预取和同步注入之间也可能进入后台。保留正在使用的剧情及别名，不影响阶段记忆与玩家修订。
+  const current = (useMisc.getState().worldName || '').trim();
+  const keep = resolveCache.get(current) || current;
+  for (const name of detailCache.keys()) if (name !== keep) detailCache.delete(name);
+});
 
 async function fetchJson<T>(url: string): Promise<T | null> {
   // 静态分片/清单（同源 public 资源）；20s abort 兜底防挂死（网络门禁规约）
@@ -44,9 +58,26 @@ function loadManifest(): Promise<Manifest | null> {
   }
   return manifestP;
 }
-function loadShard(i: number): Promise<Record<string, ShardRec> | null> {
-  let p = shardP.get(i);
-  if (!p) { p = fetchJson<Record<string, ShardRec>>(`/worlddetail/s${i}.json`); shardP.set(i, p); }
+function loadShard(i: number): Promise<Shard | null> {
+  const cached = shards.get(i);
+  if (cached) {
+    shards.delete(i);
+    shards.set(i, cached);
+    return Promise.resolve(cached);
+  }
+  const loading = shardP.get(i);
+  if (loading) return loading;
+  // 并发访问共享请求。只保留最近读取的分片，回收前启动的请求仍可交付结果。
+  const generation = shardGeneration;
+  const p = fetchJson<Shard>(`/worlddetail/s${i}.json`).then(shard => {
+    shardP.delete(i);
+    if (shard && generation === shardGeneration) {
+      if (shards.size >= MAX_SHARDS) shards.delete(shards.keys().next().value!);
+      shards.set(i, shard);
+    }
+    return shard;
+  });
+  shardP.set(i, p);
   return p;
 }
 
@@ -123,7 +154,7 @@ async function readBaseDetail(name: string): Promise<WorldDetail | null | undefi
   const meta = m?.worlds[name];
   if (!meta) return null;
   const shard = await loadShard(meta.s);
-  if (!shard) { shardP.delete(meta.s); return undefined; }   // 网络失败：撤掉失败 promise 供下次重试
+  if (!shard) return undefined;   // 网络失败：不缓存，供下次重试
   const rec = shard[name];
   return rec?.p ? { name, plot: rec.p, cut: rec.c } : null;
 }

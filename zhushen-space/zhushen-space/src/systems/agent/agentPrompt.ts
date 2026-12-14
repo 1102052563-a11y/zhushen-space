@@ -21,8 +21,8 @@ const TOOL_GUIDE: Record<string, string> = {
   skill_search: '- 读大文件前先用 skill_search 在 skill 里定位相关段落。',
   skill_read: '- 用 skill_read 读 SKILL.md（默认）或其 references/ 下的具体规则文件；受读取预算限制，按需分段读。',
   agent_list: '- 用 agent_list 查看可委派的子 Agent；它只列清单，不启动任何工作。',
-  agent_delegate: '- 用 agent_delegate 把自包含的小任务（禁词/人设审查、设定核对、片段润色建议）交给子 Agent——**同步执行**，工具返回时结果已经在里面；子 Agent 可能配置了更便宜的模型。',
-  agent_await: '- 本前端委派为同步执行，agent_await 只是兼容占位——不需要调用它。',
+  agent_delegate: '- 用 agent_delegate 委派独立的审查、核对或润色建议。子 Agent 读取委派时的工作区快照，无法改动你的文件。相互独立的委派可连续调用，可能会并行处理，结果按原顺序直接返回。有依赖时请收到上一项结果再委派。',
+  agent_await: '- agent_await 只是兼容占位，委派结果已随工具同步返回，无需调用。',
   quest_get: '- 涉及任务推进/结算时，用 quest_get 复查当前任务态势与路线图。',
   faction_get: '- 写势力戏前用 faction_get 查各势力对主角的态度与近况，保持立场一致。',
   db_query: '- 需要精确盘点（背包/纪要/伏笔账等）时，用 db_query 对中文状态表跑只读 SELECT（先不带参数列出表名）。',
@@ -37,7 +37,7 @@ const TOOL_GUIDE: Record<string, string> = {
 };
 
 /** text 协议附录：教模型用 <tool_call> 标签（无 function calling 端点的降级） */
-export const AGENT_TEXT_PROTOCOL_APPENDIX = `【工具调用格式（本会话专用）】本端点不支持函数调用，你必须用如下标签调用工具（JSON 用双引号，一次可连续多个标签，按顺序执行）：
+export const AGENT_TEXT_PROTOCOL_APPENDIX = `【工具调用格式（本会话专用）】本端点不支持函数调用，你必须用如下标签调用工具（JSON 用双引号，一次可连续多个标签，按顺序返回结果）：
 <tool_call>{"name": "workspace_write_file", "arguments": {"path": "output/main.md", "content": "…完整正文…"}}</tool_call>
 <tool_call>{"name": "workspace_commit", "arguments": {}}</tool_call>
 标签外的少量文字视为你的工作旁白（不会展示给玩家）。除标签外**不要**输出正文内容；工具结果会以 <tool_result> 块回给你。`;
@@ -69,7 +69,7 @@ export function buildAgentSystemPrompt(tools: AgentToolSpec[], protocol: AgentPr
   if (writerNotes && writerNotes.trim()) {
     lines.push('');
     lines.push('【预设作者的 Agent 工作流指引（随所选预设附带·在不违反上面契约与铁则的前提下遵循）】');
-    lines.push('（本前端适配说明：agent_delegate 为**同步**执行——调用返回时子 Agent 的结果已在工具结果里；agent_await 无需调用；不支持 agent_handoff。指引里若提到这些，按此适配理解。）');
+    lines.push('（本前端的 agent_delegate 同步返回任务结果，无需调用 agent_await，不支持 agent_handoff。指引中如有不同，以此为准。）');
     lines.push(writerNotes.trim());
   }
   return lines.join('\n');
@@ -89,21 +89,26 @@ export function buildSubAgentSystemPrompt(
   lines.push('- 你在为主 Agent 完成一个**自包含**的小任务；只做任务本身，不要展开无关工作。');
   lines.push('- 完成后**必须调用 task_return** 返回结构化结果（summary 必填、精炼）；这是你唯一的收尾方式，禁止用纯文本作为最终回答。');
   lines.push('- 工具结果是你的工作上下文；聊天楼层不归你管（你没有 commit/finish）。');
+  lines.push('- 只能查看委派时的工作区快照。写入和修改只允许在私有 scratch/ 下进行，笔记随任务结束丢弃。需要主 Agent 采纳的内容请写入 task_return。');
   lines.push('- 每一轮都很贵：需要的资料第一轮一次查齐（可连续多个工具调用），尽快返回。');
   for (const t of tools) { const g = TOOL_GUIDE[t.modelName]; if (g) lines.push(g); }
-  if (protocol === 'text') { lines.push(''); lines.push(AGENT_TEXT_PROTOCOL_APPENDIX.replace('workspace_commit', 'task_return')); }
+  if (protocol === 'text') {
+    lines.push('', '工具调用必须使用 <tool_call> 标签，参数使用双引号 JSON。完成任务时单独返回如下标签，填入实际结论。',
+      '<tool_call>{"name":"task_return","arguments":{"summary":"简要结论","status":"completed"}}</tool_call>');
+  }
   return lines.join('\n');
 }
 
 /** 委派任务书（子代理的 user 消息） */
-export function renderTaskBrief(task: { title?: unknown; objective?: unknown; context?: unknown; expectedOutput?: unknown }): string {
+export function renderTaskBrief(task: { title?: unknown; objective?: unknown; context?: unknown; expectedOutput?: unknown }, tools?: AgentToolSpec[]): string {
   const parts: string[] = ['# 委派任务', ''];
   if (task.title) parts.push(`标题：${String(task.title)}`);
   parts.push(`目标：${String(task.objective ?? '')}`);
   if (task.context) parts.push(`背景：${String(task.context)}`);
   if (task.expectedOutput) parts.push(`期望产出：${String(task.expectedOutput)}`);
   parts.push('');
-  parts.push('需要看主 Agent 的成稿就 workspace_read_file（如 output/main.md）；需要规则书用 skill_list / skill_read。完成后调用 task_return。');
+  if (!tools || tools.some(t => t.modelName === 'workspace_read_file')) parts.push('需要看主 Agent 的成稿时用 workspace_read_file（如 output/main.md）。');
+  parts.push('完成后调用 task_return。');
   return parts.join('\n');
 }
 

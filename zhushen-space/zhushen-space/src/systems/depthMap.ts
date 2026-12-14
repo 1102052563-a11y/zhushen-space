@@ -10,6 +10,7 @@
  * 失败/未配置 → 返回 null（调用方回退平面图，不崩）。
  */
 import { useImageGen } from '../store/imageGenStore';
+import { modelFetch } from '../platform/network';
 import { localDepth, type DepthProgress } from './depthLocal';
 export type { DepthProgress };
 
@@ -58,7 +59,9 @@ function hashImg(s: string): string {
 /* 任意图片 src → 纯 base64（去 data: 前缀；http 图先 fetch） */
 async function toBase64(src: string): Promise<string> {
   if (src.startsWith('data:')) return src.replace(/^data:[^,]*,/, '');
-  const blob = await (await fetch(src)).blob();
+  const res = await modelFetch(src); // 非 HTTP(S) 图片由平台层保留 WebView 加载。
+  if (!res.ok) { await res.body?.cancel(); throw new Error(`深度图源图下载失败 (${res.status})`); }
+  const blob = await res.blob();
   const dataUrl: string = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result)); fr.readAsDataURL(blob); });
   return dataUrl.replace(/^data:[^,]*,/, '');
 }
@@ -76,7 +79,11 @@ async function parseDepthResponse(res: Response): Promise<string | null> {
   const cand = j?.depth ?? j?.image ?? j?.output ?? j?.url ?? j?.data ?? (Array.isArray(j?.output) ? j.output[0] : null);
   if (!cand || typeof cand !== 'string') return null;
   if (cand.startsWith('data:')) return cand;
-  if (/^https?:\/\//.test(cand)) { try { return blobToDataUrl(await (await fetch(cand)).blob()); } catch { return null; } }
+  if (/^https?:\/\//i.test(cand)) {
+    const depth = await modelFetch(cand);
+    if (!depth.ok) { await depth.body?.cancel(); return null; }
+    return blobToDataUrl(await depth.blob());
+  }
   return 'data:image/png;base64,' + cand;   // 裸 base64
 }
 
@@ -86,12 +93,12 @@ async function gatewayDepth(imgSrc: string): Promise<string | null> {
   if (!depthUrl) return null;
   try {
     const image = await toBase64(imgSrc);
-    const res = await fetch(depthUrl, {
+    const res = await modelFetch(depthUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(depthKey ? { Authorization: `Bearer ${depthKey}` } : {}) },
       body: JSON.stringify({ image }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) { await res.body?.cancel(); return null; }
     return await parseDepthResponse(res);
   } catch { return null; }
 }

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ════════════════════════════════════════════
    NPC 私聊缓存（drpg-npc-chat）

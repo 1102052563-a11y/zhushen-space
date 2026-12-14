@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ════════════════════════════════════════════
    世界百科（drpg-world-codex）—— 按「世界名」缓存的原著情报

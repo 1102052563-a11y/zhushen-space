@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* 组队副本 BOSS 立绘（本机配置·非游戏进度）：按 encId（ice/poison/stun/bakal）存一张图。
    纯本地、各客户端各自设置；用户「导入」自己有版权/授权的图，不碰任何第三方素材。

@@ -16,7 +16,7 @@ const MAX_READ_LINES = 800;
 const MAX_LIST_ENTRIES = 100;
 const MAX_SEARCH_HITS = 20;
 
-interface ReadState {
+export interface ReadState {
   hash: string;
   fullRead: boolean;
   observed: string[];        // 已读过的文本片段（部分读 patch 的 old_string 必须出自这里）
@@ -43,13 +43,39 @@ export function normalizePath(p: unknown): string | null {
   if (!s || s.startsWith('/') || s.includes('..') || /^[a-zA-Z]:/.test(s)) return null;
   const root = s.split('/')[0];
   if (!(WORKSPACE_ROOTS as readonly string[]).includes(root)) return null;
-  if (s.endsWith('/')) return null;
+  if (!s.includes('/') || /[:\p{Cc}]/u.test(s) || s.split('/').some(part => !part || part === '.' || part.trim() !== part)) return null;
   return s;
 }
 
 export class AgentWorkspace {
   files = new Map<string, string>();
   private readStates = new Map<string, ReadState>();
+
+  /** 只保存仍然命中当前内容的读记录。整读过的文件无需再复制一份正文。 */
+  snapshotReads(): Record<string, ReadState> {
+    const result: Record<string, ReadState> = {};
+    for (const [path, state] of this.readStates) {
+      const body = this.files.get(path);
+      if (body !== undefined && textHash(body) === state.hash) {
+        result[path] = { ...state, observed: state.fullRead ? [] : [...state.observed] };
+      }
+    }
+    return result;
+  }
+
+  restore(files: Record<string, string>, reads: Record<string, ReadState>) {
+    this.files.clear();
+    this.readStates.clear();
+    for (const [path, body] of Object.entries(files)) {
+      if (normalizePath(path) !== path || typeof body !== 'string') throw new Error('Agent 工作区文件无效');
+      this.files.set(path, body);
+      const r = reads[path];
+      if (r?.hash === textHash(body) && Array.isArray(r.observed)) {
+        const observed = r.fullRead ? [body] : r.observed.filter(s => typeof s === 'string' && body.includes(s));
+        this.readStates.set(path, { ...r, observed });
+      }
+    }
+  }
 
   listFiles(pathPrefix?: unknown): AgentToolResult {
     const prefix = typeof pathPrefix === 'string' && pathPrefix.trim() ? pathPrefix.trim().replace(/\\/g, '/').replace(/\/$/, '') + '/' : '';

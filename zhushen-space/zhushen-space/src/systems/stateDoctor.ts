@@ -207,8 +207,8 @@ export function buildDoctorContext(scopes: DoctorScopes): string {
 
 /** 最近正文（对账依据）：读 chatDb 增量库（动态 import——单测/无 IDB 环境不因模块导入就摸 IndexedDB）。 */
 async function loadRecentNarrative(): Promise<string> {
-  const { loadAll } = await import('./chatDb');
-  const all = await loadAll();
+  const { loadForDisplay } = await import('./chatDb');
+  const all = await loadForDisplay();
   const tail = all.filter((m) => m.role === 'user' || (m.role === 'assistant' && !String(m.content || '').startsWith('🎬'))).slice(-8);
   const parts: string[] = [];
   let total = 0;

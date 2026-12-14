@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import { getAllImg, putImg, delImg } from '../systems/imageDb';
 import type { JoyGirl } from './joyStore';
 import type { BossDef } from '../systems/enhanceEngine';

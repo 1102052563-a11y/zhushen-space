@@ -1,5 +1,6 @@
+import { reloadGame } from '../platform/storageLifecycle';
 import React from 'react';
-import { setResumeFlag, clearResumeFlag } from '../systems/resumeFlag';
+import { setResumeFlag, clearResumeFlag, prepareChunkReload, PENDING_STARTED_KEY as PENDING_STARTED } from '../systems/resumeFlag';
 import { reportCrash } from '../systems/crashReport';
 
 /* 顶层错误边界：任何组件渲染时抛出的异常都被这里兜住，显示一个可恢复的提示，
@@ -9,7 +10,6 @@ import { reportCrash } from '../systems/crashReport';
    - 「重新加载并回到游戏」：重载后所有弹窗都关着（崩溃多发生在某个弹窗渲染脏数据），通常就不再复现，且直接回到游戏；
    - 若一回到游戏就又崩（<10s）→ 判定为常驻数据死循环，自动切「安全模式·回主界面」，可用「读取存档 → ⏱自动存档」恢复。 */
 
-const PENDING_STARTED = 'drpg-pending-started';   // 与 saveManager 一致：置位后 App 挂载即 setStarted(true)，重载回到游戏
 const RESUME_TS = 'zs-crash-resume-ts';
 const CHUNK_TS = 'zs-chunk-reload-ts';
 // 循环守卫时间戳（防无限刷新/崩溃循环）同样必须跨 location.reload() 存活；沿用 localStorage
@@ -25,14 +25,14 @@ export default class ErrorBoundary extends React.Component<{ children: React.Rea
 
   static getDerivedStateFromError(error: Error): Partial<State> {
     // 陈旧部署：打开的页面引用旧 chunk 哈希，新版上线后旧 chunk 404 →「Failed to fetch dynamically imported module」。
-    // 静默刷新一次拿最新版（20s 内只刷一次防循环；置 PENDING_STARTED 使刷新后直接回到游戏）。
+    // 静默刷新一次拿最新版（20s 内只刷一次防循环，保留当前是否已进入游戏）。
     const emsg = String((error as { message?: string })?.message || error || '');
     if (/dynamically imported module|module script failed/i.test(emsg)) {
       const last = tsGet(CHUNK_TS);
       if (Date.now() - last > 20000) {
         tsSet(CHUNK_TS);
-        setResumeFlag(PENDING_STARTED);
-        location.reload();
+        prepareChunkReload();
+        reloadGame();
         return { error: null };   // 即将刷新，不显示错误屏
       }
     }
@@ -50,11 +50,11 @@ export default class ErrorBoundary extends React.Component<{ children: React.Rea
 
   resumeReload = () => {
     setResumeFlag(PENDING_STARTED); tsSet(RESUME_TS);
-    location.reload();
+    reloadGame();
   };
   safeReload = () => {
     clearResumeFlag(PENDING_STARTED); tsDel(RESUME_TS);
-    location.reload();
+    reloadGame();
   };
   copyErr = () => {
     const t = String(this.state.error?.stack || this.state.error?.message || this.state.error || '');

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { modelsFetchArgs } from '../systems/apiUrl';
-import { persist } from 'zustand/middleware';
+import { requestModels } from '../systems/requestModels';
+import { persist } from '../platform/persist';
 import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
 import type { Deed } from './characterStore';
@@ -509,7 +509,7 @@ export const useTeam = create<TeamState>()(
         if (!api.baseUrl || !api.apiKey) { set({ teamModelsError: '请先填写 API 地址和 Key' }); return; }
         set({ teamModelsLoading: true, teamModelsError: '' });
         try {
-          const res = await fetch(...modelsFetchArgs(api));
+          const res = await requestModels(api);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const json = await res.json();
           const models = (json.data ?? json.models ?? []).map((m: any) => m.id ?? m.name ?? '').filter(Boolean).sort();

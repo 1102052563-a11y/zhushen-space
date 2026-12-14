@@ -64,8 +64,8 @@ function parseOutfitJson(content: string | undefined, emptyErr: string): { desc:
 /** 👗✨ 从正文提炼穿搭（借鉴V3.2「AI提炼穿着」）：读最近两条 AI 正文 → LLM 提炼该角色此刻实穿。
     正文来源走 chatDb（IndexedDB 持久化对话·刷新后也在），不依赖 App 内部 ref。 */
 export async function extractOutfitFromNarrative(charId: string): Promise<{ desc: string; tags: string }> {
-  const { loadAll } = await import('./chatDb');
-  const msgs = await loadAll();
+  const { loadForDisplay } = await import('./chatDb');
+  const msgs = await loadForDisplay();
   const narrative = msgs
     .filter((m: any) => m.role === 'assistant')
     .slice(-2)

@@ -5,12 +5,14 @@
    ⚠ 一条支线就是一个**普通存档槽**（前缀 branch_），故「恢复」= loadSlot = 整页 reload，
      和读档完全同一条链路——这也是唯一能把 gameStore（模块级初始化）一并还原的路径。
    ⚠ 整棵树只吃 saveDb.allMeta()（游标逐条剥掉 data）→ **画树零存档数据加载**，几十个大档也不卡。 */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { usePinchPanZoom } from '../systems/usePinchPanZoom';
 import {
-  buildBranchTree, NODE_R, digest,
-  type SlotLite, type MsgLite, type TreeNode, type BranchOrigin,
+  branchNode, buildBranchPage, DEFAULT_LIMIT, digest, NODE_R, splitTurns, turnPage,
+  type BranchCursor, type MsgLite, type TreeNode, type BranchOrigin, type TurnPage,
 } from '../systems/branchTree';
+import { readBranchWindow } from '../systems/branchWindow';
+import type { MessageWindow } from '../systems/messageWindow';
 import {
   listBranchPoints, listAutoSnaps, listSlots, setBranchPinned, deleteBranchPoint,
   clearBranchPoints, BRANCH_KEEP, type SlotMeta,
@@ -25,37 +27,95 @@ const ORIGIN: Record<BranchOrigin, { icon: string; label: string; cls: string }>
 
 const fmt = (t?: number) => (t ? new Date(t).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 
-export default function BranchTreePanel({ messages, onClose, onJump, onBookmark }: {
+type Loaded = { page: MessageWindow; cursor: BranchCursor; view?: TurnPage; error?: string };
+const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
+
+function useTurnPage(page: MessageWindow | undefined, messages: MsgLite[], cursor: BranchCursor) {
+  const [loaded, setLoaded] = useState<Loaded>();
+  const writing = !!page && page.rows !== messages;
+  // 只允许本地完整数组走 splitTurns。数据库已提交的新版本安装前不显示旧的分支位置。
+  const all = useMemo(() => page ? null : splitTurns(messages), [page, messages]);
+  useEffect(() => {
+    if (!page || writing) return;
+    let stale = false;
+    void readBranchWindow(page, cursor).then(view => {
+      if (!stale) setLoaded({ page, cursor, view });
+    }, e => {
+      if (!stale) setLoaded({ page, cursor, error: errorText(e) });
+    });
+    return () => { stale = true; };
+  }, [page, writing, cursor]);
+  const active = !writing && loaded && loaded.page === page && loaded.cursor === cursor ? loaded : undefined;
+  const view = useMemo(() => all ? turnPage(all, cursor) : active?.view, [all, cursor, active]);
+  return { view, writing, error: active?.error };
+}
+
+const navButton = 'shrink-0 rounded border border-edge px-2 py-1 text-dim hover:text-god disabled:opacity-40';
+
+export default function BranchTreePanel({ messages, page, onClose, onJump, onBookmark }: {
   messages: MsgLite[];
+  page?: MessageWindow;
   onClose: () => void;
   onJump: (slotId: string) => void | Promise<void>;
   onBookmark: () => void | Promise<void>;
 }) {
   const [branches, setBranches] = useState<SlotMeta[]>([]);
   const [jumpables, setJumpables] = useState<SlotMeta[]>([]);
-  const [sel, setSel] = useState<TreeNode | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [cursor, setCursor] = useState<BranchCursor>({});
+  const [selected, setSelected] = useState<string>();
+  const [working, setWorking] = useState(false);
+  const [failure, setFailure] = useState('');
+  const { view, writing, error } = useTurnPage(page, messages, cursor);
+  const busy = !view || working;
+  const canvas = useRef<SVGSVGElement>(null);
+  const jumpTarget = useRef<string>();
   const [confirmJump, setConfirmJump] = useState<TreeNode | null>(null);
   const capture = useSettings((s) => s.branchCapture);
   const setCapture = useSettings((s) => s.setBranchCapture);
   const pz = usePinchPanZoom({ min: 0.4, max: 2 });
 
   const refresh = useCallback(async () => {
-    setBusy(true);
+    setWorking(true);
+    setFailure('');
     try {
       const [b, snaps, slots] = await Promise.all([listBranchPoints(), listAutoSnaps(), listSlots()]);
       setBranches(b);
       setJumpables([...snaps, ...slots]);
-    } finally { setBusy(false); }
+    } catch (e) { setFailure(errorText(e)); }
+    finally { setWorking(false); }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
 
   const model = useMemo(
-    () => buildBranchTree({ messages, branches: branches as SlotLite[], jumpables: jumpables as SlotLite[] }),
-    [messages, branches, jumpables],
+    () => view && buildBranchPage(view, branches, jumpables),
+    [view, branches, jumpables],
   );
+  const end = view ? view.start + view.rows.length : 0;
+  const slot = branches.find(b => b.id === selected);
+  const sel = model?.nodes.find(n => n.key === selected) ?? (model && slot ? branchNode(slot) : null);
+  const navigate = (request: BranchCursor, key?: string) => {
+    jumpTarget.current = key;
+    setSelected(key);
+    setCursor(request);
+    setConfirmJump(null);
+  };
+  useLayoutEffect(() => {
+    const svg = canvas.current;
+    if (!svg || !view) return;
+    const nodes = Array.from(svg.querySelectorAll<SVGGElement>('[data-node]'));
+    const target = jumpTarget.current ? nodes.find(n => n.dataset.node === jumpTarget.current)
+      : cursor.end == null ? nodes[view.rows.length - 1] : nodes[0];
+    target?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  }, [cursor, view]);
 
-  const act = async (fn: () => Promise<void>) => { setBusy(true); try { await fn(); await refresh(); } finally { setBusy(false); } };
+  const act = async (fn: () => void | Promise<void>) => {
+    if (busy) return;
+    setWorking(true);
+    setFailure('');
+    try { await fn(); await refresh(); }
+    catch (e) { setFailure(errorText(e)); }
+    finally { setWorking(false); }
+  };
 
   return (
     <div className="fixed inset-0 z-[65] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
@@ -66,10 +126,10 @@ export default function BranchTreePanel({ messages, onClose, onJump, onBookmark 
           <div className="flex-1 min-w-0">
             <div className="text-sm font-bold text-slate-100">楼层分支树</div>
             <div className="text-[12px] font-mono text-dim/50">
-              丢掉的那条线，其实还在 · 主干 {model.shown}/{model.turnCount} 回合 · 支线 {branches.length}
+              {view && <>主干 {view.total ? view.start + 1 : 0}–{end} / {view.total} 节点 · </>}支线 {branches.length}
             </div>
           </div>
-          <button onClick={() => void onBookmark()} disabled={busy}
+          <button onClick={() => void act(async () => { await onBookmark(); navigate({}); })} disabled={busy}
             title="给当前进度埋一个可回收的分岔点（不改变任何现状，只多存一份）"
             className="px-2.5 py-1 rounded-lg border border-amber-400/40 bg-amber-400/10 text-amber-200 text-[12px] font-bold hover:bg-amber-400/20 transition-colors disabled:opacity-50">🔖 在此分岔</button>
           <button onClick={() => pz.zoomBy(-0.2)} className="w-7 h-7 rounded-lg border border-edge text-dim hover:text-slate-200">−</button>
@@ -78,6 +138,33 @@ export default function BranchTreePanel({ messages, onClose, onJump, onBookmark 
           <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg ml-1">✕</button>
         </header>
 
+        {view && (view.total > DEFAULT_LIMIT || branches.length > 0) && (
+          <nav aria-label="分支树定位" className="flex flex-wrap items-center gap-2 px-4 py-2 border-b border-edge text-xs font-mono">
+            {view.total > DEFAULT_LIMIT && <>
+              <button className={navButton} disabled={busy || !view.start} onClick={() => navigate({ end: view.total % DEFAULT_LIMIT || DEFAULT_LIMIT })}>最早</button>
+              <button className={navButton} disabled={busy || !view.start} onClick={() => navigate({ end: view.start })}>上一页</button>
+              <button className={navButton} disabled={busy || end >= view.total} onClick={() => navigate({ end: end + DEFAULT_LIMIT })}>下一页</button>
+              <button className={navButton} disabled={busy} onClick={() => navigate({})}>最新</button>
+            </>}
+            {branches.length > 0 && <select aria-label="定位支线" className="ml-auto min-w-0 max-w-full w-56 bg-void rounded border border-edge px-2 py-1 text-slate-300"
+              disabled={busy} value={slot?.id ?? ''} onChange={e => {
+                const target = branches.find(b => b.id === e.target.value);
+                if (target) navigate({ parentId: target.branch?.parentMsgId }, target.id);
+                else setSelected(undefined);
+              }}>
+              <option value="">定位支线（{branches.length}）</option>
+              {branches.map(b => <option key={b.id} value={b.id}>{b.branch?.pinned ? '📌 ' : ''}{b.name}</option>)}
+            </select>}
+          </nav>
+        )}
+        {(error || failure) && <div role="alert" className="flex items-center gap-3 px-4 py-2 text-xs text-amber-300">
+          <span>{error || failure}</span>
+          <button className={navButton} onClick={() => { setCursor({ ...cursor }); void refresh(); }}>重新读取</button>
+        </div>}
+
+        {!model ? <div role="status" className="flex-1 grid place-items-center text-sm text-dim">
+          {error ? '未能打开分支树' : writing ? '等待本回合写入完成…' : '正在读取分支树…'}
+        </div> :
         <div className="flex-1 min-h-0 flex max-lg:flex-col">
           {/* ── 画布 ── */}
           <div
@@ -86,12 +173,13 @@ export default function BranchTreePanel({ messages, onClose, onJump, onBookmark 
             className={`relative flex-1 min-w-0 overflow-auto onscene-scroll touch-none ${pz.grabbing ? 'cursor-grabbing' : 'cursor-grab'}`}
           >
             <svg
+              ref={canvas}
               width={model.width * pz.zoom}
               height={model.height * pz.zoom}
               viewBox={`0 0 ${model.width} ${model.height}`}
               style={{ display: 'block', minWidth: '100%' }}
               // 空白处点一下取消选中 → 侧栏回到图例（[data-node] 是节点，交给节点自己处理）
-              onClick={(e) => { if (!(e.target as Element)?.closest?.('[data-node]')) setSel(null); }}
+              onClick={(e) => { if (!(e.target as Element)?.closest?.('[data-node]')) setSelected(undefined); }}
             >
               {model.edges.map((e) => (
                 e.dashed
@@ -99,7 +187,7 @@ export default function BranchTreePanel({ messages, onClose, onJump, onBookmark 
                       fill="none" stroke="rgb(217 70 239 / 0.35)" strokeWidth={1.6} strokeDasharray="5 4" />
                   : <line key={e.key} x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} stroke="rgb(148 163 184 / 0.35)" strokeWidth={2} />
               ))}
-              {model.nodes.map((n) => <Node key={n.key} n={n} selected={sel?.key === n.key} onPick={setSel} />)}
+              {model.nodes.map((n) => <Node key={n.key} n={n} selected={sel?.key === n.key} onPick={node => setSelected(node.key)} />)}
             </svg>
             {model.turnCount === 0 && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
@@ -115,23 +203,23 @@ export default function BranchTreePanel({ messages, onClose, onJump, onBookmark 
               {sel ? (
                 <Detail
                   n={sel} busy={busy}
-                  onBack={() => setSel(null)}
+                  onBack={() => setSelected(undefined)}
                   onJump={() => setConfirmJump(sel)}
-                  onPin={() => act(async () => { await setBranchPinned(sel.key, !sel.pinned); setSel({ ...sel, pinned: !sel.pinned }); })}
-                  onDelete={() => act(async () => { await deleteBranchPoint(sel.key); setSel(null); })}
+                  onPin={() => act(() => setBranchPinned(sel.key, !sel.pinned))}
+                  onDelete={() => act(async () => { await deleteBranchPoint(sel.key); setSelected(undefined); })}
                 />
               ) : (
                 <Legend orphans={model.orphans.length}
-                  onClearAll={() => act(async () => { await clearBranchPoints(); setSel(null); })} />
+                  onClearAll={() => act(async () => { await clearBranchPoints(); setSelected(undefined); })} />
               )}
             </div>
             <CaptureToggle keep={BRANCH_KEEP} capture={capture !== false} onCapture={setCapture} />
           </aside>
-        </div>
+        </div>}
 
-        {confirmJump && (
-          <ConfirmJump n={confirmJump} onCancel={() => setConfirmJump(null)}
-            onOk={() => { const id = confirmJump.slotId!; setConfirmJump(null); void onJump(id); }} />
+        {confirmJump && !busy && (
+          <ConfirmJump n={confirmJump} capture={capture !== false} onCancel={() => setConfirmJump(null)}
+            onOk={() => { const id = confirmJump.slotId!; setConfirmJump(null); void act(() => onJump(id)); }} />
         )}
       </div>
     </div>
@@ -227,8 +315,7 @@ function Legend({ orphans, onClearAll }: { orphans: number; onClearAll: () => vo
 
       {orphans > 0 && (
         <div className="text-[11px] text-dim/50 border border-edge/60 rounded-lg px-2.5 py-2">
-          另有 <b className="text-slate-300">{orphans}</b> 条游离支线：分叉点已不在当前对话里
-          （多半来自读档前的另一条时间线，或分叉点太早被时间线截断），故没画上树。
+          另有 <b className="text-slate-300">{orphans}</b> 条支线未显示在本页。通过「定位支线」可跨页查看，找不到父回合的旧支线也能直接恢复。
         </div>
       )}
 
@@ -268,7 +355,7 @@ function CaptureToggle({ keep, capture, onCapture }: { keep: number; capture: bo
 
 /* ══ 跳转确认（会 reload，属破坏性操作） ══════════════════ */
 
-function ConfirmJump({ n, onOk, onCancel }: { n: TreeNode; onOk: () => void; onCancel: () => void }) {
+function ConfirmJump({ n, capture, onOk, onCancel }: { n: TreeNode; capture: boolean; onOk: () => void; onCancel: () => void }) {
   return (
     <div className="absolute inset-0 z-10 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
          onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
@@ -280,7 +367,9 @@ function ConfirmJump({ n, onOk, onCancel }: { n: TreeNode; onOk: () => void; onC
           会把<b className="text-slate-300">整局状态</b>（对话 / 角色 / NPC / 物品 / 世界）还原到
           <b className="text-slate-300">「{digest(n.title, 24)}」</b>，然后<b className="text-slate-300">刷新页面</b>——和读档是同一条路。
           <br /><br />
-          当前这条线会先自动存成一条支线，不会丢。
+          {capture
+            ? '当前对话已有玩家输入时，切换前会先保存当前支线。保存失败会停止切换。'
+            : '「自动收下弃稿」已关闭。切换前不会自动保存当前支线。'}
         </div>
         <div className="flex items-center justify-end gap-2">
           <button onClick={onCancel} className="px-3 py-1.5 rounded-lg border border-edge text-dim text-[13px] font-mono hover:text-slate-200">取消</button>

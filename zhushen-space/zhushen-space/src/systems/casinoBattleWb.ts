@@ -1,4 +1,5 @@
 import type { WorldBook } from '../store/settingsStore';
+import { scanWorldBooks } from './worldBookScan';
 import { passActiveWhen } from './tableTemplate';    // 🎯 activeWhen 条件门（与正文世界书同款）
 import { buildRuntimeVars } from './runtimeVars';
 
@@ -16,14 +17,7 @@ export function selectBattleWbEntries(books: WorldBook[], matchCtx: string) {
     if (!vars) vars = buildRuntimeVars();
     return passActiveWhen(w, { seedContent: ctx, vars });
   };
-  return (books ?? [])
-    .filter((b) => b.enabled)
-    .flatMap((b) => b.entries.filter((e) =>
-      e.enabled && whenPass(e) && (
-        e.constant ||                                                          // 蓝灯：常驻
-        (e.selective && e.key.some((k) => k && ctx.includes(k.toLowerCase())))  // 绿灯：关键词触发
-      )
-    ))
+  return scanWorldBooks(books ?? [], ctx, { when: whenPass })
     .sort((a, b) => a.order - b.order);
 }
 

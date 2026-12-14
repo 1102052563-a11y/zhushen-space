@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import { resolveApiChain, useSettings, type ApiConfig } from './settingsStore';
 import { apiChatFallback } from '../systems/apiChat';
 import { useEnhance } from './enhanceStore';

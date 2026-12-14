@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ══════════ 参谋（局外顾问）会话 · drpg-advisor ══════════
    借鉴 ST-SevenDaysCal「构画」的「间」：一个**不推进剧情**的场外对话窗——

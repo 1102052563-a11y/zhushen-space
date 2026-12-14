@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { modelsFetchArgs } from '../systems/apiUrl';
-import { persist } from 'zustand/middleware';
+import { requestModels } from '../systems/requestModels';
+import { persist } from '../platform/persist';
 import type { ApiConfig, WorldBook, WorldBookEntry } from './settingsStore';
 import { useSettings, parseWorldBook } from './settingsStore';
 import { CRAFT_MODES, craftMode, rollCraftQuality, craftCost, validateInputs, type CraftQuality } from '../systems/craftEngine';
@@ -311,7 +311,7 @@ export const useCraft = create<CraftState>()(
         if (!api.baseUrl || !api.apiKey) { set({ craftModelsError: '请先填写 API 地址和 Key' }); return; }
         set({ craftModelsLoading: true, craftModelsError: '' });
         try {
-          const res = await fetch(...modelsFetchArgs(api));
+          const res = await requestModels(api);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const json = await res.json();
           const models = (json.data ?? json.models ?? []).map((m: any) => m.id ?? m.name ?? '').filter(Boolean).sort();

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { useApiDebugLog, type ApiCallLog } from '../systems/apiDebugLog';
+import { useEffect, useState } from 'react';
+import { DEBUG_LOG_MIB, useApiDebugLog, type ApiCallLog } from '../systems/apiDebugLog';
 
 // 兼容旧引用：App 的 debugParts 状态仍用此类型（喂给正文日志的 parts）
 export interface PromptPart { label: string; role: string; content: string; }
@@ -16,14 +16,20 @@ export default function ApiPromptPanel({ onClose }: { onClose: () => void }) {
   const capturing = useApiDebugLog((s) => s.capturing);
   const setCapturing = useApiDebugLog((s) => s.setCapturing);
   const [selId, setSelId] = useState<number | null>(null);
-  const [copied, setCopied] = useState('');
+  const [copiedTag, setCopied] = useState<{ tag: string }>();
+  const copied = copiedTag?.tag ?? '';
+  useEffect(() => {
+    if (!copiedTag) return;
+    const timer = setTimeout(() => setCopied(undefined), 1200);
+    return () => clearTimeout(timer);
+  }, [copiedTag]);
   const [view, setView] = useState<'parts' | 'raw'>('parts');
   const [showStats, setShowStats] = useState(false);
 
   const cur = calls.find((c) => c.id === selId) ?? calls[0];
 
   function copy(text: string, tag: string) {
-    try { navigator.clipboard.writeText(text); setCopied(tag); setTimeout(() => setCopied(''), 1200); } catch { /* */ }
+    try { navigator.clipboard.writeText(text); setCopied({ tag }); } catch { /* */ }
   }
 
   return (
@@ -33,7 +39,7 @@ export default function ApiPromptPanel({ onClose }: { onClose: () => void }) {
         {/* 标题栏 */}
         <div className="shrink-0 flex items-center gap-3 mb-2">
           <h2 className="text-lg font-bold text-slate-100">API 调试台</h2>
-          <span className="text-[10px] font-mono text-god/60">{calls.length} 条调用</span>
+          <span className="text-[10px] font-mono text-god/60" title={`最多保留最近 60 条，按 ${DEBUG_LOG_MIB} MiB 文本预算淘汰旧记录。最新一条始终完整保留。`}>{calls.length} 条调用</span>
           <label className="text-[10px] font-mono text-dim flex items-center gap-1 cursor-pointer select-none">
             <input type="checkbox" checked={capturing} onChange={(e) => setCapturing(e.target.checked)} /> 捕获
           </label>

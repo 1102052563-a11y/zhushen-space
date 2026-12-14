@@ -1,6 +1,9 @@
 import { useNovelVec, type UserIndexMeta } from '../store/novelVecStore';
 import { fetchWithProxy } from './apiChat';   // 查询 embed 直连失败(CORS/SSL)自动回退服务端代理
 import { openDb, kvGet, kvPut, chunkGet, chunksBulk } from './novelVecDb';
+import { NovelVecEngine } from './novelVecEngine';
+import { registerIdleCache } from './idleCaches';
+import type { NovelCandidate, NovelMatrix } from './novelVecSearch';
 import { canonMaxVolume, cnVolToInt } from './canonRoute';   // 🛤 原著路线·剧透闸（≤本站卷才放行原著片段）
 
 /* 向量资料库运行时（多索引 + 多模型）：
@@ -14,12 +17,9 @@ const SRC_LABEL: Record<string, string> = { 'novel-vectors': '原著', 'worldboo
 /* 供 UI 列出内置源做单独开关（目录名 + 显示名）；实际是否加载仍看 public/ 是否部署 */
 export const BUILTIN_SOURCES: { name: string; label: string }[] = SOURCES.map((n) => ({ name: n, label: SRC_LABEL[n] ?? n }));
 
-interface LoadedIndex {
-  name: string;          // IDB/网络里的键前缀：内置=目录名，玩家=meta.id
+interface LoadedIndex extends NovelMatrix {
   label: string;         // 显示名
-  vectors: Int8Array;
   count: number;
-  dim: number;
   model: string;         // 建库模型（检索按模型分组）
   apiBase: string;       // 建库接口（''=用 settings.apiBase）
   origin: 'builtin' | 'user';
@@ -27,21 +27,40 @@ interface LoadedIndex {
 }
 export interface NovelHit { text: string; vol: string; chap: string; score: number; source: string }
 
-let _builtin: LoadedIndex[] = [];
-let _builtinReady = false;
-let _builtinLoading: Promise<void> | null = null;
+let _loading: Promise<boolean> | undefined;
 let _builtinError = '';
-const _userCache = new Map<string, LoadedIndex>();   // 玩家索引按 id 缓存（跨回合复用，不重复读 IDB）
-let _indexes: LoadedIndex[] = [];                    // 当前生效（内置 + 已启用玩家源）
-let _ready = false;
+const _missing = new Set<string>();  // 部署时没有的内置库不必每回合重试
+let _indexes: LoadedIndex[] = [];
+let _generation = 0;
+const _engine = new NovelVecEngine<LoadedIndex>(async idx => {
+  const db = await openDb();
+  const buf = await kvGet<ArrayBuffer>(db, `vectors:${idx.name}`);
+  return buf?.byteLength === idx.count * idx.dim ? new Int8Array(buf) : null;
+});
+
+function publish(indexes: LoadedIndex[]) {
+  _indexes = indexes;
+  _engine.retain(indexes);
+}
+
+// 查询会跨多次 await 持有矩阵（包括等待模型时）。等最后一次检索结束再释放共享 Worker。
+// 设置页单独发起的手动装载留到下一次空闲再回收，以免刚装载成功就报告空库。
+let activeSearches = 0;
+let trimPending = false;
+function trimNovelCache() {
+  trimPending = activeSearches > 0;
+  if (!trimPending && !_loading && _indexes.length) publish([]);
+}
+registerIdleCache(trimNovelCache);
 
 export function novelVecStatus() {
   return {
-    ready: _ready,
+    ready: _indexes.length > 0,
     count: _indexes.reduce((n, x) => n + x.count, 0),
     dim: _indexes[0]?.dim ?? 0,
     error: _builtinError,
-    loading: !!_builtinLoading,
+    loading: !!_loading,
+    engine: _engine.engine,
     sources: _indexes.map((x) => ({ name: x.label, count: x.count, origin: x.origin, model: x.model })),
   };
 }
@@ -68,12 +87,13 @@ async function loadBuiltinOne(db: IDBDatabase, base: string, name: string): Prom
   const mres = await grab('manifest.json');
   if (!mres) return null;
   let manifest: any; try { manifest = await mres.json(); } catch { return null; }
-  if (!manifest || typeof manifest.count !== 'number' || typeof manifest.dim !== 'number') return null;
+  if (!manifest || !Number.isSafeInteger(manifest.count) || !Number.isSafeInteger(manifest.dim) || manifest.count <= 0 || manifest.dim <= 0) return null;
 
   const cachedMeta: any = await kvGet(db, `manifest:${name}`);
   const cachedVec = await kvGet<ArrayBuffer>(db, `vectors:${name}`);
   let vectors: Int8Array;
-  if (cachedVec && cachedMeta?.builtAt === manifest.builtAt && cachedVec.byteLength === manifest.count * manifest.dim) {
+  if (cachedVec && cachedMeta?.builtAt === manifest.builtAt && cachedMeta?.count === manifest.count &&
+      cachedMeta?.dim === manifest.dim && cachedMeta?.model === manifest.model && cachedVec.byteLength === manifest.count * manifest.dim) {
     vectors = new Int8Array(cachedVec);
   } else {
     const nparts = Number((manifest as any).parts) || 0;
@@ -86,6 +106,7 @@ async function loadBuiltinOne(db: IDBDatabase, base: string, name: string): Prom
         const b = new Uint8Array(await r.arrayBuffer());
         merged.set(b, off); off += b.byteLength;
       }
+      if (off !== merged.byteLength) throw new Error(`${name} vectors 分卷大小不符`);
       vbuf = merged.buffer;
     } else {
       const vres = await grab('vectors.bin'); if (!vres) throw new Error(`${name}/vectors.bin 缺失`);
@@ -95,6 +116,7 @@ async function loadBuiltinOne(db: IDBDatabase, base: string, name: string): Prom
     vectors = new Int8Array(vbuf);
     const cres = await grab('chunks.json.gz'); if (!cres) throw new Error(`${name}/chunks.json.gz 缺失`);
     const arr: any[] = await gunzipJson(await cres.arrayBuffer());
+    if (!Array.isArray(arr) || arr.length !== manifest.count) throw new Error(`${name} 文本块数量不符`);
     await chunksBulk(db, arr.map((x, i) => ({ k: `${name}#${i}`, t: String(x.t ?? ''), v: String(x.v ?? ''), c: String(x.c ?? '') })));
     await kvPut(db, `vectors:${name}`, vbuf);
     await kvPut(db, `manifest:${name}`, manifest);
@@ -105,136 +127,153 @@ async function loadBuiltinOne(db: IDBDatabase, base: string, name: string): Prom
 /* ── 加载单个玩家自建源（纯 IDB，建库时已写入）── */
 async function loadUserOne(db: IDBDatabase, meta: UserIndexMeta): Promise<LoadedIndex | null> {
   const vec = await kvGet<ArrayBuffer>(db, `vectors:${meta.id}`);
+  if (!Number.isSafeInteger(meta.count) || !Number.isSafeInteger(meta.dim) || meta.dim <= 0 || meta.count <= 0) return null;
   if (!vec || vec.byteLength !== meta.count * meta.dim) return null;   // 血本没了/损坏 → 跳过
   return { name: meta.id, label: meta.name, vectors: new Int8Array(vec), count: meta.count, dim: meta.dim, model: meta.model, apiBase: meta.apiBase, origin: 'user', builtAt: meta.builtAt };
 }
 
-async function loadBuiltin(): Promise<void> {
-  if (_builtinReady) return;
-  if (_builtinLoading) return _builtinLoading;
-  _builtinLoading = (async () => {
-    const base = (import.meta as any).env?.BASE_URL || '/';
-    try {
-      const db = await openDb();
-      const loaded: LoadedIndex[] = [];
-      const errs: string[] = [];
-      for (const name of SOURCES) {
-        try { const idx = await loadBuiltinOne(db, base, name); if (idx) loaded.push(idx); }
-        catch (e: any) { errs.push(`${SRC_LABEL[name] ?? name}: ${e?.message ?? '失败'}`); }
-      }
-      _builtin = loaded;
-      _builtinError = errs.length ? `（部分内置源未加载：${errs.join('；')}）` : '';
-      _builtinReady = true;
-    } catch (e: any) { _builtinError = e?.message ?? '加载失败'; console.warn('[NovelVec] 内置索引加载失败', e); }
-    finally { _builtinLoading = null; }
-  })();
-  return _builtinLoading;
+function matches(idx: LoadedIndex, meta: UserIndexMeta) {
+  return idx.origin === 'user' && idx.name === meta.id && idx.builtAt === meta.builtAt &&
+    idx.dim === meta.dim && idx.count === meta.count && idx.model === meta.model &&
+    idx.apiBase === meta.apiBase && idx.label === meta.name;
 }
 
-/* 按登记表(仅启用)重建生效玩家源列表；缓存命中不重读 IDB */
-async function loadUsers(): Promise<LoadedIndex[]> {
-  const metas = useNovelVec.getState().userIndexes.filter((m) => m.enabled);
+// 按启用状态、版本与模型释放失效的索引。正在等待旧配置响应的检索也会丢弃结果。
+useNovelVec.subscribe((s, previous) => {
+  if (s.settings.enabled === previous.settings.enabled && s.settings.builtinDisabled === previous.settings.builtinDisabled &&
+      s.userIndexes === previous.userIndexes) return;
+  ++_generation;
+  const disabled = s.settings.builtinDisabled ?? [];
+  if (!s.settings.enabled && previous.settings.enabled) publish([]);
+  else publish(_indexes.filter(idx => idx.origin === 'builtin' ? !disabled.includes(idx.name)
+    : s.userIndexes.some(meta => meta.enabled && matches(idx, meta))));
+});
+
+/* 同时到达的正文与 Agent 请求共用一次加载。仅在源启用后读取矩阵，未变更的索引沿用原对象。 */
+async function reconcile(): Promise<boolean> {
+  const base = import.meta.env.BASE_URL || '/';
   const db = await openDb();
-  const out: LoadedIndex[] = [];
-  for (const m of metas) {
-    let idx = _userCache.get(m.id);
-    if (!idx || idx.builtAt !== m.builtAt || idx.count !== m.count) {
-      const loaded = await loadUserOne(db, m);
-      if (loaded) { _userCache.set(m.id, loaded); idx = loaded; } else { _userCache.delete(m.id); idx = undefined; }
+  for (;;) {
+    const generation = _generation;
+    const { settings, userIndexes } = useNovelVec.getState();
+    const disabled = settings.builtinDisabled ?? [];
+    const byName = new Map(_indexes.map(idx => [idx.name, idx]));
+    const loaded: LoadedIndex[] = [];
+    const errors: string[] = [];
+    for (const name of SOURCES) {
+      if (disabled.includes(name) || _missing.has(name)) continue;
+      try {
+        const idx = byName.get(name) ?? await loadBuiltinOne(db, base, name);
+        if (idx) loaded.push(idx);
+        else _missing.add(name);
+      } catch (e) { errors.push(`${SRC_LABEL[name] ?? name}：${e instanceof Error ? e.message : '加载失败'}`); }
     }
-    if (idx) { idx.label = m.name; idx.model = m.model; idx.apiBase = m.apiBase; out.push(idx); }
+    for (const meta of userIndexes) {
+      if (!meta.enabled || SOURCES.includes(meta.id) || loaded.some(idx => idx.name === meta.id)) continue;
+      const cached = byName.get(meta.id);
+      const idx = cached && matches(cached, meta) ? cached : await loadUserOne(db, meta);
+      if (idx) loaded.push(idx);
+    }
+    if (generation !== _generation) {
+      if (!useNovelVec.getState().settings.enabled) return false;
+      continue;
+    }
+    publish(loaded);
+    _builtinError = errors.length ? `（部分内置源未加载：${errors.join('；')}）` : '';
+    if (!loaded.length && !_builtinError && _missing.size === SOURCES.length) {
+      _builtinError = '还没有任何向量库：内置未部署 public/novel-vectors/，也没有自建索引（下方「建库」可自建）';
+    }
+    return loaded.length > 0;
   }
-  return out;
 }
 
-/* 加载/刷新全部索引（内置一次 + 玩家源每次按登记表对账）。有任一源就绪即返回 true。 */
-export async function loadNovelIndex(): Promise<boolean> {
-  await loadBuiltin();
-  const users = await loadUsers();
-  // 玩家在向量库面板单独关掉的内置源（如轮回乐园原著）→ 加载了也不参与检索注入
-  const disabled = useNovelVec.getState().settings.builtinDisabled ?? [];
-  const activeBuiltin = disabled.length ? _builtin.filter((x) => !disabled.includes(x.name)) : _builtin;
-  _indexes = [...activeBuiltin, ...users];
-  _ready = _indexes.length > 0;
-  // 内置真缺失(未部署)才提示；被用户单独关掉不算错(静默)
-  if (!_ready && !_builtinError && _builtin.length === 0) _builtinError = '还没有任何向量库：内置未部署 public/novel-vectors/，也没有自建索引（下方「建库」可自建）';
-  else if (_ready) _builtinError = _builtin.length ? _builtinError : '';   // 有自建源时清掉"内置缺失"噪音
-  return _ready;
+export function loadNovelIndex(): Promise<boolean> {
+  if (!_loading) {
+    _loading = reconcile().catch(e => {
+      _builtinError = e instanceof Error ? e.message : '加载失败';
+      return false;
+    }).finally(() => { _loading = undefined; });
+  }
+  return _loading;
 }
 
-/* 建库/删除/导入后调用：让指定 id（或全部）下次检索重新对账 */
 export function invalidateUserIndex(id?: string): void {
-  if (id) _userCache.delete(id); else _userCache.clear();
+  ++_generation;
+  publish(_indexes.filter(idx => idx.origin === 'builtin' || (id && idx.name !== id)));
 }
+
 export async function refreshNovelIndex(): Promise<ReturnType<typeof novelVecStatus>> {
   await loadNovelIndex();
   return novelVecStatus();
 }
 
 /* 用指定模型/接口把查询 embed 并归一化（settings.apiKey；apiBase 缺省用 settings.apiBase） */
-async function embedQueryWith(text: string, model: string, apiBase: string): Promise<Float32Array | null> {
+async function embedQueryWith(text: string, model: string, apiBase: string, signal?: AbortSignal): Promise<Float32Array | null> {
   const s = useNovelVec.getState().settings;
   const base = (apiBase || s.apiBase || '').replace(/\/+$/, '');
   const mdl = (model || s.model || '').trim() || 'Pro/BAAI/bge-m3';
   if (!s.apiKey || !base) throw new Error('未配置 embedding 接口（设置→向量资料库）');
   const res = await fetchWithProxy(`${base}/embeddings`, {
-    method: 'POST',
+    method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.apiKey}` },
     body: JSON.stringify({ model: mdl, input: text, encoding_format: 'float' }),
   });
   if (!res.ok) throw new Error(`embedding 接口 ${res.status}: ${(await res.text().catch(() => '')).slice(0, 160)}`);
   const j = await res.json();
   const v: number[] = j?.data?.[0]?.embedding;
-  if (!Array.isArray(v)) return null;
-  let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1;
+  if (!Array.isArray(v) || !v.length || !v.every(Number.isFinite)) return null;
+  let n = 0; for (const x of v) n += x * x; if (!Number.isFinite(n) || n === 0) return null;
+  n = Math.sqrt(n);
   const out = new Float32Array(v.length); for (let i = 0; i < v.length; i++) out[i] = v[i] / n;
   return out;
 }
 
-/* 在给定的一组同维索引里 cosine 检索 */
-function searchIn(q: Float32Array, group: LoadedIndex[], topK: number, threshold: number): { name: string; label: string; id: number; score: number }[] {
-  const inv = 1 / 127;
-  const hits: { name: string; label: string; id: number; score: number }[] = [];
-  for (const idx of group) {
-    if (idx.dim !== q.length) continue;   // 维度不符（模型对不上）→ 跳过
-    const { vectors, dim, count, name, label } = idx;
-    for (let i = 0; i < count; i++) {
-      let dot = 0; const off = i * dim;
-      for (let k = 0; k < dim; k++) dot += q[k] * vectors[off + k];
-      const cos = dot * inv;
-      if (cos >= threshold) hits.push({ name, label, id: i, score: cos });
-    }
+/* 在同模型、同接口的索引上共用一次 embedding，再按原顺序合并候选。 */
+export async function retrieveNovel(queryText: string, signal?: AbortSignal): Promise<NovelHit[]> {
+  activeSearches++;
+  try {
+    return await searchNovel(queryText, signal);
+  } finally {
+    activeSearches--;
+    if (trimPending && !activeSearches) trimNovelCache();
   }
-  hits.sort((a, b) => b.score - a.score);
-  return hits.slice(0, Math.max(1, topK) * 3);   // 每组多留些，跨组合并后再截断
 }
 
-/* 一站式：查询文本 → 命中片段（跨全部启用索引、按模型分组各 embed 一次、受 topK/maxChars 限量）*/
-export async function retrieveNovel(queryText: string): Promise<NovelHit[]> {
+async function searchNovel(queryText: string, signal?: AbortSignal): Promise<NovelHit[]> {
   const s = useNovelVec.getState().settings;
-  if (!s.enabled) return [];
-  if (!(await loadNovelIndex())) return [];
-  if (_indexes.length === 0) return [];
+  const generation = _generation;
+  const stopped = () => signal?.aborted || generation !== _generation || useNovelVec.getState().settings !== s;
+  if (!s.enabled || stopped() || !(await loadNovelIndex()) || stopped()) return [];
 
-  // 按 模型@接口 分组（同组同维，一次 embed 覆盖全组）
-  const groups = new Map<string, LoadedIndex[]>();
+  const groups = new Map<string, { model: string; apiBase: string; indexes: LoadedIndex[] }>();
+  const labels = new Map<string, string>();
   for (const idx of _indexes) {
-    const key = `${idx.model || s.model}\n${idx.apiBase || s.apiBase}`;
-    const arr = groups.get(key); if (arr) arr.push(idx); else groups.set(key, [idx]);
+    const model = (idx.model || s.model || '').trim() || 'Pro/BAAI/bge-m3';
+    const apiBase = (idx.apiBase || s.apiBase || '').trim().replace(/\/+$/, '');
+    const key = JSON.stringify([model, apiBase]);
+    const group = groups.get(key);
+    if (group) group.indexes.push(idx);
+    else groups.set(key, { model, apiBase, indexes: [idx] });
+    labels.set(idx.name, idx.label);
   }
   const q = (queryText || '').slice(0, 1500);
-  const merged: { name: string; label: string; id: number; score: number }[] = [];
-  for (const [key, idxs] of groups) {
-    const [model, apiBase] = key.split('\n');
-    let qv: Float32Array | null;
-    try { qv = await embedQueryWith(q, model, apiBase); }
-    catch (e) { console.warn(`[NovelVec] 组 ${model} 查询 embed 失败`, e); continue; }
-    if (!qv) continue;
-    merged.push(...searchIn(qv, idxs, s.topK ?? 5, s.threshold ?? 0.35));
-  }
-  if (merged.length === 0) return [];
-  merged.sort((a, b) => b.score - a.score);
+  const merged: NovelCandidate[] = [];
   const topK = Math.max(1, s.topK ?? 5);
+  for (const { model, apiBase, indexes } of groups.values()) {
+    if (stopped()) return [];
+    let qv: Float32Array | null;
+    try { qv = await embedQueryWith(q, model, apiBase, signal); }
+    catch (e) {
+      if (stopped()) return [];
+      console.warn(`[NovelVec] 组 ${model} 查询 embed 失败`, e);
+      continue;
+    }
+    if (stopped()) return [];
+    if (!qv) continue;
+    merged.push(...await _engine.search(qv, indexes, topK, s.threshold ?? 0.35, signal));
+  }
+  if (stopped() || !merged.length) return [];
+  merged.sort((a, b) => b.score - a.score);
 
   // 🛤 原著路线·剧透闸：身处某站世界时，原著小说源片段只放行 ≤ 本站卷（未来卷=剧透，直接拦）。
   //   无卷标片段（前言等）与其他源（世界书/wiki/自建）不受限；候选池本就 3×topK，滤后仍够填满。
@@ -244,6 +283,7 @@ export async function retrieveNovel(queryText: string): Promise<NovelHit[]> {
   const out: NovelHit[] = [];
   let chars = 0; const cap = s.maxChars ?? 2500;
   for (const h of merged) {
+    if (stopped()) return [];
     if (out.length >= topK) break;
     const row = await chunkGet(db, `${h.name}#${h.id}`);
     if (!row) continue;
@@ -253,7 +293,7 @@ export async function retrieveNovel(queryText: string): Promise<NovelHit[]> {
     }
     if (chars && chars + row.t.length > cap) break;
     chars += row.t.length;
-    out.push({ text: row.t, vol: row.v, chap: row.c, score: h.score, source: h.label });
+    out.push({ text: row.t, vol: row.v, chap: row.c, score: h.score, source: labels.get(h.name) ?? h.name });
   }
-  return out;
+  return stopped() ? [] : out;
 }

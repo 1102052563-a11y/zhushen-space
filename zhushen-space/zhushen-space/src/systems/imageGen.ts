@@ -1,4 +1,6 @@
-import { useImageGen, type ImgService, type NaiConfig, type OpenAIImgConfig, type ComfyConfig } from '../store/imageGenStore';
+import { useImageGen, imageProxyValue, type ImgService, type NaiConfig, type OpenAIImgConfig, type ComfyConfig } from '../store/imageGenStore';
+import { isDesktop } from '../platform';
+import { modelFetch } from '../platform/network';
 import { useImageBusy } from '../store/imageBusyStore';
 import { activeOutfit } from './outfit';
 import type { OutfitRecord } from '../store/outfitStore';
@@ -36,7 +38,8 @@ function u8ToDataUrl(u8: Uint8Array, mime?: string): string {
 function withTimeout(signal: AbortSignal | undefined, timeoutSec: number): { signal: AbortSignal; clear: () => void } {
   const ctrl = new AbortController();
   const onAbort = () => ctrl.abort();
-  if (signal) signal.addEventListener('abort', onAbort);
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener('abort', onAbort);
   const to = timeoutSec > 0 ? setTimeout(() => ctrl.abort(), timeoutSec * 1000) : null;
   return { signal: ctrl.signal, clear: () => { if (to) clearTimeout(to); if (signal) signal.removeEventListener('abort', onAbort); } };
 }
@@ -45,9 +48,10 @@ function withTimeout(signal: AbortSignal | undefined, timeoutSec: number): { sig
    fetch 抛 TypeError = 请求根本没送达（非 HTTP 错误码）：跨域(CORS) / 混合内容 / 地址不通 / 被拦截。*/
 async function safeFetch(url: string, init: RequestInit): Promise<Response> {
   try {
-    return await fetch(url, init);
+    return await modelFetch(url, init);
   } catch (e: any) {
     if (e?.name === 'AbortError') throw new Error('图片请求超时/被取消');
+    if (isDesktop()) throw e;
     const msg = String(e?.message ?? e);
     if (e instanceof TypeError || /failed to fetch|load failed|networkerror|fetch/i.test(msg)) {
       let hint = `无法连接图片接口（请求未送达，非接口报错）：\n`;
@@ -145,6 +149,22 @@ function proxifyImg(proxy: string | undefined, realUrl: string): string {
   if (p.includes('{url}')) return p.replace('{url}', encodeURIComponent(realUrl));
   return p.replace(/\/+$/, '') + '/' + realUrl.replace(/^https?:\/\//i, '');
 }
+
+async function downloadImage(url: string, signal: AbortSignal): Promise<string> {
+  // 图片地址可能指向第三方存储，只带取消信号，不沿用生图请求的凭证。
+  const res = await safeFetch(url, { method: 'GET', signal });
+  if (!res.ok) {
+    await res.body?.cancel();
+    throw new Error(`图片下载失败 (${res.status})`);
+  }
+  return u8ToDataUrl(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') || undefined);
+}
+
+function downloadGeneratedImage(cfg: OpenAIImgConfig, url: string, signal: AbortSignal): Promise<string> {
+  if (url.startsWith('data:image/')) return Promise.resolve(url);
+  if (isDesktop() && !/^https?:\/\//i.test(url)) throw new Error('图片下载地址必须为 HTTP(S)');
+  return downloadImage(proxifyImg(imageProxyValue(cfg), url), signal);
+}
 /* NAI 返回 ZIP。仿 fanren 的正规 ZIP 解析：先读「中央目录」(尺寸/压缩方式最可靠，即便本地头因数据描述符把大小写成0也不受影响)，
    再退化扫「本地文件头」；按文件名后缀挑图、按压缩方式还原(0=stored 直接用 / 8=deflate-raw 解压)。比启发式扫描稳得多。*/
 async function inflateEntry(bytes: Uint8Array, method: number): Promise<Uint8Array> {
@@ -237,7 +257,7 @@ async function genNai(cfg: NaiConfig, o: GenOpts): Promise<string> {
   if (cfg.queueEnabled) await naiGate(cfg.queueGapSec);
   const { signal, clear } = withTimeout(o.signal, cfg.timeoutSec);
   try {
-    const { url: fetchUrl, headers: proxyHeaders } = applyProxy(cfg.corsProxy, url);
+    const { url: fetchUrl, headers: proxyHeaders } = applyProxy(imageProxyValue(cfg), url);
     const res = await safeFetch(fetchUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...proxyHeaders },
@@ -249,6 +269,8 @@ async function genNai(cfg: NaiConfig, o: GenOpts): Promise<string> {
     try {
       buf = await res.arrayBuffer();
     } catch (e: any) {
+      if (signal.aborted) throw new Error('图片请求超时/被取消');
+      if (isDesktop()) throw e;
       throw new Error(`已连到接口、HTTP 200，但读取图片数据失败（多半是代理把 NAI 的 Content-Encoding/Content-Length 等响应头原样转发、与实际 body 对不上）。请改用"更干净版 Worker"（读完整 body 再发、只保留 ACAO+Content-Type）。原始错误：${e?.message ?? e}`);
     }
     return u8ToDataUrl(await extractImageFromZip(buf));
@@ -266,7 +288,7 @@ async function genOpenAI(cfg: OpenAIImgConfig, o: GenOpts): Promise<string> {
   const { signal, clear } = withTimeout(o.signal, 600);
   try {
     const realUrl = cfg.baseUrl.replace(/\/$/, '') + '/images/generations';
-    const res = await safeFetch(proxifyImg(cfg.corsProxy, realUrl), {
+    const res = await safeFetch(proxifyImg(imageProxyValue(cfg), realUrl), {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify(body), signal,
     });
@@ -274,10 +296,7 @@ async function genOpenAI(cfg: OpenAIImgConfig, o: GenOpts): Promise<string> {
     const data = await readImgJson(res, '图片生成失败');
     const item = data.data?.[0] ?? {};
     if (item.b64_json) return `data:image/png;base64,${item.b64_json}`;
-    if (item.url) {
-      const r2 = await fetch(proxifyImg(cfg.corsProxy, item.url));
-      return u8ToDataUrl(new Uint8Array(await r2.arrayBuffer()), r2.headers.get('content-type') || 'image/png');
-    }
+    if (item.url) return await downloadGeneratedImage(cfg, item.url, signal);
     throw new Error('图片接口未返回图像数据');
   } finally { clear(); }
 }
@@ -326,17 +345,13 @@ async function genChatImg(cfg: OpenAIImgConfig, o: GenOpts): Promise<string> {
   const { signal, clear } = withTimeout(o.signal, 600);
   try {
     const realUrl = chatCompletionsUrl(cfg.baseUrl);
-    const res = await safeFetch(proxifyImg(cfg.corsProxy, realUrl), {
+    const res = await safeFetch(proxifyImg(imageProxyValue(cfg), realUrl), {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify(body), signal,
     });
     if (!res.ok) throw new Error(await httpFailMsg(res, '多模态出图失败'));
     const data = await readImgJson(res, '多模态出图失败');
-    const image = extractChatImage(data);
-    if (image.startsWith('data:image/')) return image;
-    const r2 = await safeFetch(proxifyImg(cfg.corsProxy, image), { method: 'GET', signal });
-    if (!r2.ok) throw new Error(`多模态出图：接口返回了图片地址但下载失败 (${r2.status})`);
-    return u8ToDataUrl(new Uint8Array(await r2.arrayBuffer()), r2.headers.get('content-type') || undefined);
+    return await downloadGeneratedImage(cfg, extractChatImage(data), signal);
   } finally { clear(); }
 }
 
@@ -355,24 +370,24 @@ function injectWorkflow(cfg: ComfyConfig, o: GenOpts): any {
   }
   return wf;
 }
-async function genComfy(cfg: ComfyConfig, o: GenOpts): Promise<string> {
+async function genComfy(cfg: ComfyConfig, o: GenOpts & { signal: AbortSignal }): Promise<string> {
   const base = comfyBase(cfg.apiUrl);
   if (!base) throw new Error('请先在「生图API配置」填写 ComfyUI 地址');
   if (!cfg.workflowJson.trim()) throw new Error('请先填写 ComfyUI 工作流 JSON');
   let wf: any;
   try { wf = injectWorkflow(cfg, o); } catch { throw new Error('ComfyUI 工作流 JSON 解析失败，请检查格式'); }
   const clientId = 'zhushen_' + Math.random().toString(36).slice(2);
-  const sub = await safeFetch(`${base}/prompt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: wf, client_id: clientId }), signal: o.signal ?? null });
+  const sub = await safeFetch(`${base}/prompt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: wf, client_id: clientId }), signal: o.signal });
   if (!sub.ok) throw new Error(await httpFailMsg(sub, 'ComfyUI 提交失败'));
   const promptId = (await readImgJson(sub, 'ComfyUI 提交失败')).prompt_id;
   if (!promptId) throw new Error('ComfyUI 未返回 prompt_id');
   const interval = Math.min(10000, Math.max(250, cfg.pollIntervalMs || 1200));
   const deadline = cfg.timeoutSec > 0 ? Date.now() + cfg.timeoutSec * 1000 : Infinity;
   while (Date.now() < deadline) {
-    if (o.signal?.aborted) throw new Error('已取消');
+    if (o.signal.aborted) throw new Error('已取消');
     await new Promise((r) => setTimeout(r, interval));
-    const h = await fetch(`${base}/history/${encodeURIComponent(promptId)}`, { signal: o.signal ?? null });
-    if (!h.ok) continue;
+    const h = await safeFetch(`${base}/history/${encodeURIComponent(promptId)}`, { signal: o.signal });
+    if (!h.ok) { await h.body?.cancel(); continue; }
     const hist = await readImgJson(h, 'ComfyUI 查询失败');
     const entry = hist[promptId];
     const outputs = entry?.outputs ?? {};
@@ -383,8 +398,7 @@ async function genComfy(cfg: ComfyConfig, o: GenOpts): Promise<string> {
         v.searchParams.set('filename', img.filename);
         if (img.subfolder) v.searchParams.set('subfolder', img.subfolder);
         if (img.type) v.searchParams.set('type', img.type);
-        const r = await fetch(v.toString(), { signal: o.signal ?? null });
-        return u8ToDataUrl(new Uint8Array(await r.arrayBuffer()), r.headers.get('content-type') || 'image/png');
+        return downloadImage(v.toString(), o.signal);
       }
     }
     const st = entry?.status;
@@ -610,7 +624,11 @@ export async function generateImage(service: ImgService, o: GenOpts): Promise<st
       case 'gemini': return await genOpenAI(s.gemini, o);
       case 'custom': return await genOpenAI(s.custom, o);
       case 'chatimg': return await genChatImg(s.chatimg, o);
-      case 'comfy': return await genComfy(s.comfy, o);
+      case 'comfy': {
+        const { signal, clear } = withTimeout(o.signal, s.comfy.timeoutSec);
+        try { return await genComfy(s.comfy, { ...o, signal }); }
+        finally { clear(); }
+      }
       default: throw new Error('未知生图服务');
     }
   } finally {

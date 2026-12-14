@@ -29,4 +29,35 @@ describe('toHtmlWithImagesCached', () => {
     expect(y).toContain('BBB');
     expect(x).not.toContain('BBB');
   });
+
+  it('同一个楼层从占位图到加载完成再到重生成，不在缓存中保存旧图片', () => {
+    const text = '门前。门后。';
+    const picture = { anchor: '门前。', url: 'lunhui-img:v1:a', ts: 2, prompt: '不应渲染的提示词', nsfw: 'sfw' };
+    const pending = toHtmlWithImagesCached(20, text, [picture]);
+    expect(pending).not.toContain('lunhui-img:');
+    expect(pending).toContain('data:image/svg+xml,');
+    const png = 'data:image/png;base64,YWJj';
+    const loaded = toHtmlWithImagesCached(20, text, [{ ...picture, url: png }]);
+    expect(loaded).toContain(png);
+    expect(loaded.indexOf(png)).toBeLessThan(loaded.indexOf('门后。'));
+    const newPicture = { ...picture, url: 'https://example.org/new.webp', nsfw: '新版' };
+    const changed = toHtmlWithImagesCached(20, text, [newPicture]);
+    expect(changed).toContain(newPicture.url);
+    expect(changed).toContain('alt="新版"');
+    expect(changed).not.toContain(png);
+    expect(changed).not.toContain('不应渲染的提示词');
+    const moved = toHtmlWithImagesCached(20, text, [{ ...newPicture, anchor: '门后。' }]);
+    expect(moved.indexOf(newPicture.url)).toBeGreaterThan(moved.indexOf('门后。'));
+    expect(toHtmlWithImagesCached(20, text, [])).not.toContain('<img');
+  });
+
+  it('替换图片时只展开一层，地址与说明中的引号安全转义，原文占位符不串图', () => {
+    const image = { anchor: '', url: 'https://example.org/@@ZSIMG1@@?a=1&b="2"', nsfw: '描述" title="abc<>&', ts: 3, prompt: '' };
+    const html = toHtmlWithImages('保留 @@ZSIMG1@@', [image, { ...image, url: 'data:image/webp;base64,AA==' }]);
+    expect(html).toContain('src="https://example.org/@@ZSIMG1@@?a=1&amp;b=&quot;2&quot;"');
+    expect(html).toContain('alt="描述&quot; title=&quot;abc&lt;&gt;&amp;"');
+    expect(html).toContain('保留 @@ZSIMG1@@');
+    expect(html.match(/<img /g)).toHaveLength(2);
+    expect(html).toContain('data-img-idx="1"');
+  });
 });

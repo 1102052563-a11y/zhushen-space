@@ -84,6 +84,7 @@ export async function runMindflowBatch(opts: {
     const results = await Promise.all(targets.map(async (r): Promise<MindflowResult | null> => {
       try {
         const { content } = await apiChatFallback(opts.chain, buildMindflowMessages(r, opts.userText, opts.recentTail), {
+          foreground: true,
           timeoutMs: opts.timeoutMs ?? 25000,
           extra: { max_tokens: 1024 },     // 心流 3~6 句，收紧防话痨/思考模型拖时
           label: `心流·${r.name}`,

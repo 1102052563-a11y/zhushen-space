@@ -81,13 +81,33 @@ export function dropExternalCssUrls(css: string): string {
 }
 
 const _scopeCache = new Map<string, string>();
+const MAX_CSS_LENGTH = 120_000;
+const CSS_CACHE_BUDGET = 2 * 1024 * 1024;
+let cssBytes = 0;
+export function clearScopedCssCache() {
+  _scopeCache.clear();
+  cssBytes = 0;
+}
+export function scopedCssCacheUsage() {
+  return { entries: _scopeCache.size, textBytes: cssBytes };
+}
 export function scopeCssCached(css: string, scope: string): string {
+  if (!css || css.length > MAX_CSS_LENGTH || /data:/i.test(css)) return scopeCss(css, scope);
   const k = scope + '' + css;
   const hit = _scopeCache.get(k);
   if (hit !== undefined) { _scopeCache.delete(k); _scopeCache.set(k, hit); return hit; }
   const v = scopeCss(css, scope);
+  const bytes = (k.length + v.length) * 2;
+  if (bytes > CSS_CACHE_BUDGET) return v;
+  while (_scopeCache.size >= 120 || cssBytes + bytes > CSS_CACHE_BUDGET) {
+    const entry = _scopeCache.entries().next();
+    if (entry.done) break;
+    const [oldKey, oldCss] = entry.value;
+    _scopeCache.delete(oldKey);
+    cssBytes -= 2 * (oldKey.length + oldCss.length);
+  }
   _scopeCache.set(k, v);
-  if (_scopeCache.size > 120) { const first = _scopeCache.keys().next().value; if (first !== undefined) _scopeCache.delete(first); }
+  cssBytes += bytes;
   return v;
 }
 
@@ -98,7 +118,7 @@ export function scopeCssCached(css: string, scope: string): string {
    - 选择器打头的 html/body/:root：视为作用域容器本身（美化卡常写 body{背景}，在楼内语义=聊天正文区） */
 export function scopeCss(css: string, scope: string): string {
   if (!css) return '';
-  if (css.length > 120_000) return '';   // 防病态超长输入拖死渲染
+  if (css.length > MAX_CSS_LENGTH) return '';   // 防病态超长输入拖死渲染
   try { return scopeRules(stripCssComments(css), scope); } catch { return ''; }
 }
 

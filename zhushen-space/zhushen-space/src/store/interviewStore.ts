@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ════════════════════════════════════════════
    🎤 大采访（借鉴 色色灵感状态栏V3.2）：局外花絮栏目的成品存档。

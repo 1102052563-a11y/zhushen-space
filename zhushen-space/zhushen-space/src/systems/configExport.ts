@@ -15,6 +15,9 @@
  *   运行时/UI = 其余业务数据 + `*AvailableModels`/`*ModelsLoading`/`*ModelsError` 等瞬时态
  */
 import { APP_VERSION } from '../version';
+import { hasCredentials, isRecord, stripKeys } from './portableSecrets';
+import { saveWb } from './wbDb';
+import { flushPersistWrites } from './compressedStorage';
 import { useSettings } from '../store/settingsStore';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
@@ -186,6 +189,9 @@ function settingsExtract(s: any): any {
     nmApi: s.nmApi,
     nmUseSharedApi: s.nmUseSharedApi,
     api: s.api,
+    agentApi: s.agentApi,
+    agentNarrative: s.agentNarrative,
+    agentProfiles: s.agentProfiles,
     systemPrompt: s.systemPrompt,
     textApi: s.textApi,
     textUseSharedApi: s.textUseSharedApi,
@@ -214,7 +220,7 @@ function settingsExtract(s: any): any {
 // settings：世界书/正文预设要保留当前内置项(builtin)，用导入的用户项替换原用户项（避免挤掉内置、避免重复）
 function settingsApply(cur: any, cfg: any): any {
   const keepBuiltin = (arr: any[], imported: any[]) =>
-    [...(arr ?? []).filter((x: any) => x?.builtin), ...(imported ?? [])];
+    imported == null ? arr : [...(arr ?? []).filter((x: any) => x?.builtin), ...imported];
   return {
     ...cfg,
     worldBooks: keepBuiltin(cur.worldBooks, cfg.worldBooks),
@@ -290,21 +296,6 @@ function craftExtract(s: any): any {
   };
 }
 
-// 递归清空 API 密钥，用于"不含密钥"导出（可安全分享）
-// ⚠ 必须**逐个列全名**：TTS 的密钥字段叫 openaiKey/azureKey/… 不叫 apiKey，漏一个就随分享包泄出去。
-//   别图省事写成 /.*Key$/i —— 那会连 variableStore 的 `key`（变量名）一起清空，导入后变量全废。
-function stripKeys(obj: any): any {
-  if (Array.isArray(obj)) return obj.map(stripKeys);
-  if (obj && typeof obj === 'object') {
-    const out: any = {};
-    for (const [k, v] of Object.entries(obj)) {
-      out[k] = /^(apiKey|apiToken|openaiKey|azureKey|googleKey|localOpenaiKey)$/i.test(k) ? '' : stripKeys(v);
-    }
-    return out;
-  }
-  return obj;
-}
-
 /* ── 导出 ── */
 export function buildGlobalConfig(includeApiKeys: boolean): GlobalConfig {
   const stores: Record<string, any> = {};
@@ -337,6 +328,59 @@ export function downloadGlobalConfig(includeApiKeys: boolean): void {
 
 /* ── 导入 ── */
 export interface ImportResult { ok: boolean; message: string; applied?: string[]; skipped?: string[] }
+
+/** 仅迁移包使用。先验证整个配置，再由用户明确勾选后的提交步骤应用。 */
+export function preparePortableConfig(data: GlobalConfig): () => Promise<void> {
+  if (data.kind !== CONFIG_KIND || data.formatVersion !== CONFIG_FORMAT_VERSION ||
+    data.includeApiKeys !== false || !isRecord(data.stores)) throw new Error('迁移包配置格式不受支持');
+  const patches: Array<{ spec: StoreSpec; patch: any }> = [];
+  for (const spec of SPECS) {
+    const input = data.stores[spec.key];
+    if (input == null) continue;
+    if (!isRecord(input)) throw new Error(`迁移包中的「${spec.label}」格式不正确`);
+    const cur = spec.api.getState();
+    const current = spec.extract(cur);
+    const cfg: Record<string, any> = {};
+    // 限制为导出白名单内的配置字段，忽略伪造的运行态及同名方法。
+    for (const key of Object.keys(current)) {
+      if (!Object.hasOwn(input, key)) continue;
+      const old = current[key];
+      const value = input[key];
+      if (Array.isArray(old) ? !Array.isArray(value) : isRecord(old) && !isRecord(value)) {
+        throw new Error(`迁移包中的「${spec.label}」格式不正确`);
+      }
+      // TTS 和深度图的密钥/地址是并列字段。含密钥的本地连接整体保留。
+      if (hasCredentials(old) ||
+        (spec.key === 'drpg-tts' && hasCredentials(current)) ||
+        (spec.key === 'drpg-image-gen' && cur.depthKey && key.startsWith('depth')) ||
+        (key === 'apiRoutes' && hasCredentials(cur.apiLibrary))) continue;
+      cfg[key] = stripKeys(value);
+    }
+    if (spec.key === 'drpg-settings') {
+      for (const key of ['worldBooks', 'textWorldBooks', 'textPresets']) {
+        if (!cfg[key]) continue;
+        const byId = new Map(current[key].map((v: any) => [v.id, v]));
+        for (const item of cfg[key]) {
+          if (typeof item?.id !== 'string' || typeof item.name !== 'string' ||
+            (key !== 'textPresets' && !Array.isArray(item.entries))) throw new Error('世界书或预设格式不正确');
+          if (!item.builtin) byId.set(item.id, item);
+        }
+        cfg[key] = [...byId.values()];
+      }
+    }
+    if (Object.keys(cfg).length) patches.push({ spec, patch: spec.apply ? spec.apply(cur, cfg) : cfg });
+  }
+  if (!patches.length) throw new Error('未找到可导入的配置');
+  return async () => {
+    for (const { spec, patch } of patches) spec.api.setState(patch);
+    flushPersistWrites();
+    // 世界书不在 localStorage 中，用户可能导入后马上读档刷新，不能只依赖订阅器的延时写入。
+    if (patches.some(({ spec }) => spec.key === 'drpg-settings')) {
+      const { worldBooks, textWorldBooks, textPresets } = settingsExtract(useSettings.getState());
+      await saveWb({ worldBooks, textWorldBooks, textPresets });
+    }
+  };
+}
 
 export function importGlobalConfig(raw: string): ImportResult {
   let data: any;

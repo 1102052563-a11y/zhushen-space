@@ -10,6 +10,7 @@ import { useFaction } from '../store/factionStore';
 import { useCosmos } from '../store/cosmosStore';
 import { useTerritory } from '../store/territoryStore';
 import { useTeam } from '../store/adventureTeamStore';
+import { trimIdleCaches } from './idleCaches';
 
 /* 手搓一部只含指定字面名的索引，用来单独测扫描器（不掺 store 状态） */
 function mkIdx(names: string[]): CodexIndex {
@@ -28,6 +29,69 @@ function mkIdx(names: string[]): CodexIndex {
 }
 const hits = (text: string, names: string[]) =>
   scanEntities(text, mkIdx(names), new Set()).map((m) => text.slice(m.start, m.end));
+
+// 原扫描规则作对照，校验命中范围、词条、seen 以及已标记长词仍须跳过整个词。
+function referenceScan(text: string, idx: CodexIndex, seen: Set<string>) {
+  const out = [];
+  const low = text.toLowerCase();
+  let i = 0;
+  while (i < text.length) {
+    if (!idx.heads.has(low[i])) { i++; continue; }
+    let len = Math.min(idx.maxLen, text.length - i);
+    let hit;
+    for (; len >= 2; len--) {
+      hit = idx.byName.get(low.substr(i, len));
+      if (hit) break;
+    }
+    if (!hit || (/^[\x00-\x7F]+$/.test(low.substr(i, len)) &&
+        (/[0-9A-Za-z_]/.test(text[i - 1] ?? '') || /[0-9A-Za-z_]/.test(text[i + len] ?? '')))) { i++; continue; }
+    if (!seen.has(hit.key)) {
+      seen.add(hit.key);
+      out.push({ start: i, end: i + len, entry: hit });
+    }
+    i += len;
+  }
+  return out;
+}
+
+describe('双字符前缀筛选对照', () => {
+  const names = ['苏晓', '苏晓·白夜', '苏晓·白夜契约者', '长剑', '长廊', '长路', '烈焰', '烈焰之刃', '永夜', '白夜',
+    'Fire', 'Firewall', 'NOVA', 'Alpha', '猎人', '🐟鱼', '一阶', '王者（甲）'];
+  const lines = [
+    '长'.repeat(4096),
+    '苏晓转过长廊，拔出长剑。苏晓·白夜契约者，烈焰之刃！猎人穿过长街。🔉“Fire，FIREWALL_，xFire，NOVA！”🐟鱼。'.repeat(64),
+  ];
+  it.each(['重复首字', '中英混排'])('%s 保持最长匹配并减少查词次数', (label) => {
+    const idx = mkIdx([...names, ...Array.from({ length: 6000 - names.length }, (_, i) => '长夜' + String(i).padStart(14, '0'))]);
+    const text = lines[label === '重复首字' ? 0 : 1];
+    const before = new Set(['n:t2']);
+    const after = new Set(before);
+    const get = idx.byName.get.bind(idx.byName);
+    let lookups = 0;
+    idx.byName.get = word => { lookups++; return get(word); };
+    const expected = referenceScan(text, idx, before);
+    const oldLookups = lookups;
+    lookups = 0;
+    expect(scanEntities(text, idx, after)).toEqual(expected);
+    expect(after).toEqual(before);
+    console.info('%s，字面词典查询次数 %d → %d', label, oldLookups, lookups);
+    expect(lookups).toBeLessThan(oldLookups / 5);
+  });
+
+  it('不同词典、长度和同一实体别名不会互相影响', () => {
+    const a = mkIdx(names);
+    const b = mkIdx(names.filter(word => word !== '苏晓·白夜契约者'));
+    a.byName.set('白夜', a.byName.get('苏晓')!);
+    for (const idx of [a, b, a]) {
+      const seen = new Set<string>();
+      const expectedSeen = new Set<string>();
+      for (const text of ['白夜，苏晓，苏晓·白夜契约者', '苏晓·白夜契约者。', '苏晓·白夜', '🐟鱼（一阶）', '王者（甲）', 'FIREWALLx|Alpha|Fire!', '长']) {
+        expect(scanEntities(text, idx, seen)).toEqual(referenceScan(text, idx, expectedSeen));
+        expect(seen).toEqual(expectedSeen);
+      }
+    }
+  });
+});
 
 function clearStores() {
   useNpc.setState({ npcs: {} } as any);
@@ -124,6 +188,17 @@ describe('scanEntities · 扫描器', () => {
 
 describe('getCodexIndex · 按 store 现状编词典', () => {
   beforeEach(clearStores);
+
+  it('回收后悬浮卡可同步重建，原来持有的索引不被清空', () => {
+    useNpc.setState({ npcs: { C1: { id: 'C1', name: '苏晓' } } } as any);
+    const old = getCodexIndex();
+    const npc = old.byName.get('苏晓');
+    expect(npc?.key).toBe('n:C1');
+    trimIdleCaches();
+    expect(lookupCodex('n:C1')).toEqual(npc);
+    expect(getCodexIndex()).not.toBe(old);
+    expect(old.byName.get('苏晓')).toBe(npc);
+  });
 
   it('NPC 进词典，带阶位副标题与跳详情用的 npcId', () => {
     useNpc.setState({ npcs: { C1: { id: 'C1', name: '苏晓', realm: '绝强·Lv.95', title: '星界监守者', status: '在场' } } } as any);

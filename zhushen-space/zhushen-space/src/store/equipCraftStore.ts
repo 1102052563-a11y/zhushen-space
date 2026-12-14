@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import {
   BUILTIN_PROCESSES, sanitizeProcess, affixName, gradeNumOfEssence,
   type CraftProcessDef, type EssenceEntry,

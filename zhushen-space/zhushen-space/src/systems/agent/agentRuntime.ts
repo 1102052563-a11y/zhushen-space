@@ -7,11 +7,13 @@
    - 协议 auto：原生 FC 报错像「不支持 tools」→ 本 run 切文本协议重试当轮 */
 import { fetchWithProxy, orderedKeys, markKeyBad, markKeyGood, isKeyRotatableStatus } from '../apiChat';
 import { apiDebugLog } from '../apiDebugLog';
+import { readStreamLines } from '../streamLines';
 import { resolveApiChain } from '../../store/settingsStore';
 import type { ApiConfig } from '../../store/settingsStore';
 import { useAgentRun } from '../../store/agentRunStore';
 import { useAgentSkills, type SubAgentDef } from '../../store/agentSkillStore';
-import { AgentWorkspace, DIRECT_OUTPUT_PATH } from './agentWorkspace';
+import { AgentWorkspace, DIRECT_OUTPUT_PATH, normalizePath } from './agentWorkspace';
+import { agentCheckpoints, checkpointSettings, type AgentAnchor, type AgentSnapshot, type ClaimedAgent } from './agentCheckpoint';
 import { buildAgentTools, listCallableSubagents } from './agentTools';
 import {
   buildAgentSystemPrompt, buildDriftNudge, buildGuidanceMessage, budgetExhaustedMsg, perToolCapMsg,
@@ -37,6 +39,9 @@ export type AgentTransport = (
 ) => Promise<AgentModelTurn>;
 
 export interface RunAgentParams {
+  /** 桌面端由宿主预留同一个楼层。网页保留原有运行流程。 */
+  checkpoint?: AgentAnchor;
+  resume?: ClaimedAgent;
   baseMessages: AgentMsg[];
   chain: ApiConfig[];
   signal: AbortSignal;
@@ -79,12 +84,13 @@ const httpTransport: AgentTransport = async (body, api, signal, onProgress) => {
     if (!agKeys.length) agKeys.push(api.apiKey || '');
     let res: Response | null = null;
     for (let ki = 0; ki < agKeys.length; ki++) {
+      if (ctrl.signal.aborted) throw new DOMException('调用已取消', 'AbortError');
       const r = await fetchWithProxy(chatCompletionsUrl(api.baseUrl), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${agKeys[ki]}` },
         body: JSON.stringify(applyOmitParams(body, api.omitParams)),
         signal: ctrl.signal,
-      });
+      }, { kind: 'agent' });
       if (r.ok) { res = r; markKeyGood(api, agKeys[ki]); break; }
       const errBody = await r.text().catch(() => '');
       const httpErr = new Error(`HTTP ${r.status}${errBody ? ' · ' + errBody.replace(/\s+/g, ' ').slice(0, 300) : ''}`);
@@ -107,23 +113,16 @@ const httpTransport: AgentTransport = async (body, api, signal, onProgress) => {
       return finish(String(msg.content ?? ''), String(msg.reasoning_content ?? msg.reasoning ?? ''), rawCallsFromMessage(msg));
     }
     // SSE（或忽略 content-type 的流）：逐行累积
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
     let buffer = ''; let content = ''; let reasoning = '';
     const callAcc = new Map<number, RawToolCallOut>();
     let sawData = false;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bump();
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-      for (const line of lines) {
+    await readStreamLines(res.body!, {
+      signal: ctrl.signal,
+      onLine(line) {
         const trimmed = line.trim();
-        if (!trimmed.startsWith('data:')) continue;
+        if (!trimmed.startsWith('data:')) return;
         const data = trimmed.slice(5).trim();
-        if (!data || data === '[DONE]') continue;
+        if (!data) return;
         try {
           const json = JSON.parse(data);
           sawData = true;
@@ -135,9 +134,14 @@ const httpTransport: AgentTransport = async (body, api, signal, onProgress) => {
           if (delta.tool_calls) mergeToolCallDelta(callAcc, delta.tool_calls);
           else if (choice.message?.tool_calls) for (const c of rawCallsFromMessage(choice.message)) callAcc.set(callAcc.size, c);
         } catch { /* 忽略坏行 */ }
-      }
-      try { onProgress?.({ content, calls: [...callAcc.values()] }); } catch { /* 预览回调失败不影响读流 */ }
-    }
+      },
+      onChunk(chunk) {
+        bump();
+        if (!sawData) buffer += chunk;
+        else buffer = '';
+        try { onProgress?.({ content, calls: [...callAcc.values()] }); } catch { /* 预览回调失败不影响读流 */ }
+      },
+    });
     // 整包其实是一次性 JSON（没有 data: 行）
     if (!sawData && buffer.trim()) {
       try {
@@ -156,7 +160,7 @@ function softError(code: string, message: string): AgentToolResult {
 
 /* ── P3·子代理委派（同步）：把自包含小任务交给独立的子 Agent 循环——
    自己的系统提示词（作者人设+子代理铁则）+ 任务书，自己的接口链（agentSub-<id> 路由→回退主链），
-   共享父运行的虚拟工作区（可读 output/main.md、写 scratch/ 笔记），以 task_return 收尾。
+   读取父工作区快照，只在私有 scratch/ 记笔记，以 task_return 收尾。
    宽容小模型：未知工具软回喂；第 2 次直出纯文本降级把文本当 summary 收下（TT 是 fatal，我们保结果）。 */
 function formatSubReturn(def: { name: string }, ret: Record<string, unknown>, degraded: boolean): AgentToolResult {
   const li = (k: string, label: string) => Array.isArray(ret[k]) && (ret[k] as unknown[]).length
@@ -164,26 +168,35 @@ function formatSubReturn(def: { name: string }, ret: Record<string, unknown>, de
   let content = `### 子Agent「${def.name}」返回（${ret.status === 'failed' ? 'failed' : 'completed'}${ret.confidence ? `·置信 ${String(ret.confidence)}` : ''}${degraded ? '·降级收取' : ''}）\n${String(ret.summary ?? '').trim()}`
     + li('findings', '发现') + li('warnings', '警告') + li('suggestedNextActions', '建议下一步') + li('questionsForCaller', '反问');
   if (content.length > 4000) content = content.slice(0, 4000) + '\n…(截断)';
-  return { ok: true, content, structured: ret };
+  return ret.status === 'failed'
+    ? { ok: false, content, structured: ret, errorCode: 'agent.delegate_failed' }
+    : { ok: true, content, structured: ret };
 }
 
 async function runDelegatedSubagent(o: {
   def: SubAgentDef; task: Record<string, unknown>;
   ws: AgentWorkspace; inputs: AgentRunInputs; presetName: string;
   chain: ApiConfig[]; transport: AgentTransport; signal: AbortSignal; protocol: AgentProtocol;
+  settings: AgentNarrativeSettings; maxCalls: number; isCurrent: () => boolean;
+  onTools: (round: number, names: string[], failures: number) => void;
 }): Promise<AgentToolResult> {
+  const cancelled = () => o.signal.aborted || !o.isCurrent();
+  const cancelResult = () => softError('agent.delegate_cancelled', '运行已被取消');
   const childTools = buildAgentTools(
-    { ws: o.ws, inputs: o.inputs, presetName: o.presetName, skillFilter: { visible: o.def.skillsVisible, deny: o.def.skillsDeny }, skillBudget: { used: 0 }, forSubagent: true },
-    {},
+    { ws: o.ws, inputs: o.inputs, signal: o.signal, presetName: o.presetName, skillFilter: { visible: o.def.skillsVisible, deny: o.def.skillsDeny }, skillBudget: { used: 0 }, forSubagent: true },
+    o.settings.toolToggles ?? {},
   );
   const messages: AgentMsg[] = [
     { role: 'system', content: buildSubAgentSystemPrompt(o.def, childTools, o.protocol) },
-    { role: 'user', content: renderTaskBrief(o.task) },
+    { role: 'user', content: renderTaskBrief(o.task, childTools) },
   ];
   const maxRounds = Math.max(1, Math.min(12, o.def.maxRounds ?? 8));
+  // 父运行按委派计费。每次委派另有独立的工具预算，保留 task_return 作为收尾出口。
+  let used = 0;
+  const counts = new Map<string, number>();
   let drift = 0;
   for (let round = 1; round <= maxRounds; round++) {
-    if (o.signal.aborted) return softError('agent.delegate_cancelled', '运行已被取消');
+    if (cancelled()) return cancelResult();
     let turn: AgentModelTurn | null = null;
     let lastErr: unknown;
     for (const api of o.chain) {
@@ -195,12 +208,13 @@ async function runDelegatedSubagent(o: {
       const logId = apiDebugLog.push(`🧩子Agent·${o.def.name}·R${round}`, messages.map((m) => ({ role: m.role, content: typeof m.content === 'string' ? m.content : '[multimodal]' })));
       try {
         turn = await o.transport(body, api, o.signal);
+        if (cancelled()) { apiDebugLog.finish(logId, '已取消', false); return cancelResult(); }
         apiDebugLog.finish(logId, `${turn.content || ''}${turn.toolCallsRaw.length ? `\n[tool_calls] ${JSON.stringify(turn.toolCallsRaw)}` : ''}`, true);
         break;
       } catch (e) {
         lastErr = e;
         apiDebugLog.finish(logId, String((e as Error)?.message ?? e), false, String((e as Error)?.message ?? e));
-        if (o.signal.aborted) return softError('agent.delegate_cancelled', '运行已被取消');
+        if (cancelled()) return cancelResult();
       }
     }
     if (!turn) return softError('agent.delegate_failed', `子Agent「${o.def.name}」模型调用失败：${String((lastErr as Error)?.message ?? lastErr ?? '全部接口失败')}`);
@@ -225,17 +239,31 @@ async function runDelegatedSubagent(o: {
       continue;
     }
     const pairs: { call: AgentToolCall; result: AgentToolResult }[] = [];
+    const reportTools = () => {
+      if (pairs.length) o.onTools(round, pairs.map(pair => pair.call.modelName), pairs.filter(pair => !pair.result.ok).length);
+    };
     for (const call of calls) {
-      if (o.signal.aborted) return softError('agent.delegate_cancelled', '运行已被取消');
+      if (cancelled()) return cancelResult();
       let result: AgentToolResult;
+      const cap = o.settings.maxCallsPerTool?.[call.modelName];
+      const count = counts.get(call.modelName) ?? 0;
       if (call.unknown) result = softError('agent.tool_policy_denied', `子Agent 没有工具「${call.modelName}」——可用工具见系统提示`);
-      else {
+      else if (call.name !== 'task.return' && (used >= o.maxCalls || (cap != null && cap > 0 && count >= cap))) {
+        result = softError('agent.tool_budget_exhausted', `子 Agent 的 ${call.modelName} 调用预算已用尽。请用现有材料调用 task_return 收尾。`);
+      } else {
+        used++;
+        counts.set(call.modelName, count + 1);
         try { result = await childTools.find((t) => t.name === call.name)!.run(call.args); }
         catch (e) { result = softError('tool.execution_error', `工具执行异常：${String((e as Error)?.message ?? e)}`); }
+        if (cancelled()) return cancelResult();
       }
-      if (result.ok && result.effect === 'finish') return formatSubReturn(o.def, (result.structured ?? {}) as Record<string, unknown>, false);
+      if (result.ok && call.name === 'task.return' && result.effect === 'finish') {
+        reportTools();
+        return formatSubReturn(o.def, (result.structured ?? {}) as Record<string, unknown>, false);
+      }
       pairs.push({ call, result });
     }
+    reportTools();
     messages.push(encodeAssistantTurn(roundMode, roundMode === 'text' ? (turn.content || '') : narration, calls));
     messages.push(...encodeToolResults(roundMode, pairs));
   }
@@ -270,50 +298,78 @@ async function runReviewerOnce(chain: ApiConfig[], transport: AgentTransport, si
 
 /** 运行一次 Agent 正文生成。resolve 四种终态，不 reject（内部错误也归为 failed）。 */
 export async function runAgentNarrative(p: RunAgentParams): Promise<AgentRunResult> {
-  const { settings, inputs, signal } = p;
+  const saved = p.resume?.snapshot;
+  const settings = saved?.settings ?? p.settings;
+  const inputs = saved?.inputs ?? p.inputs;
+  const { signal } = p;
+  const sampling = saved ? saved.sampling : p.sampling;
   const transport = p.transport ?? httpTransport;
   const ws = new AgentWorkspace();
   // persist/ 跨回合记忆（P1）：把上次 run promote 的文件种进本次工作区（模型可读改；completed 后再 promote 回去）
   try {
     for (const [path, txt] of Object.entries(useAgentRun.getState().persistFiles ?? {})) {
-      if (path.startsWith('persist/') && typeof txt === 'string') ws.files.set(path, txt);
+      if (path.startsWith('persist/') && normalizePath(path) === path && typeof txt === 'string') ws.files.set(path, txt);
     }
   } catch { /* 种子失败不阻断运行 */ }
-  const presetName = (p.presetName ?? settings.presetName ?? '').trim();   // 实际生效预设名优先（跟随正文预设时也能命中预设专属资产）
-  const tools = buildAgentTools({ ws, inputs, presetName, skillBudget: { used: 0 } }, settings.toolToggles ?? {});
-  let protocol: AgentProtocol = settings.protocol === 'text' ? 'text' : 'native';
+  if (saved) ws.restore(saved.files, saved.reads);
+  const presetName = (saved?.presetName ?? p.presetName ?? settings.presetName ?? '').trim();
+  const skillBudget = { used: saved?.skillUsed ?? 0 };
+  const tools = buildAgentTools({ ws, inputs, signal, presetName, skillBudget }, settings.toolToggles ?? {});
+  let protocol: AgentProtocol = saved?.protocol ?? (settings.protocol === 'text' ? 'text' : 'native');
   // 预设作者的工作流指引（TT 内嵌主档案 instructions·P3）：仅选中该 Agent 预设时追加
   let writerNotes: string | undefined;
   try { writerNotes = presetName ? useAgentSkills.getState().writerNotes[presetName] : undefined; } catch { /* */ }
 
   // Agent 系统提示词：注入在「最后一条 user（本回合输入）」之前 = 最深处（协议切换时原地换内容）
   const trimN = settings.initialHistoryMsgs != null && settings.initialHistoryMsgs >= 0 ? Math.floor(settings.initialHistoryMsgs) : undefined;   // 初始历史被裁 → 提示词注明（让模型主动 chat_search 补课）
-  const sysMsg: AgentMsg = { role: 'system', content: buildAgentSystemPrompt(tools, protocol, writerNotes, trimN) };
-  const messages: AgentMsg[] = [...p.baseMessages];
+  const messages: AgentMsg[] = saved ? saved.messages.map(m => ({ ...m })) : [...p.baseMessages];
   let lastUser = -1;
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'user') { lastUser = i; break; }
-  messages.splice(lastUser >= 0 ? lastUser : messages.length, 0, sysMsg);
+  const systemIndex = saved?.systemIndex ?? (lastUser >= 0 ? lastUser : messages.length);
+  const sysMsg: AgentMsg = saved ? messages[systemIndex]
+    : { role: 'system', content: buildAgentSystemPrompt(tools, protocol, writerNotes, trimN) };
+  if (!saved) messages.splice(systemIndex, 0, sysMsg);
 
   const J = useAgentRun.getState();
-  try { J.startRun(); } catch { /* journal 失败不阻断运行 */ }
+  if (J.active) throw new Error('已有 Agent 正在运行，请先结束当前任务。');
+  const journalId = J.startRun();
+  const isCurrent = () => useAgentRun.getState().active?.id === journalId;
   let evId = 0;
   const emit = (round: number, type: string, label: string, tone: 'info' | 'active' | 'success' | 'warn' | 'error', detail?: string) => {
-    try { useAgentRun.getState().pushEvent({ id: ++evId, t: Date.now(), round, type, label, tone, detail }); } catch { /* */ }
+    if (isCurrent()) try { useAgentRun.getState().pushEvent({ id: ++evId, t: Date.now(), round, type, label, tone, detail }); } catch { /* */ }
   };
 
-  let rawCommitted = '';
-  let commits = 0;
-  let toolCallsUsed = 0;
-  let driftAttempts = 0;
-  let reviewsDone = 0;        // P2·评稿轮数（达到 reviewerPasses 后 finish 直接放行）
-  let delegationsUsed = 0;    // P3·子代理委派计数（run 级预算）
-  const perSubUsed: Record<string, number> = {};
+  let rawCommitted = saved?.rawCommitted ?? '';
+  let commits = saved?.commits ?? 0;
+  let toolCallsUsed = saved?.toolCalls ?? 0;
+  let driftAttempts = saved?.driftAttempts ?? 0;
+  let reviewsDone = saved?.reviewsDone ?? 0;
+  let delegationsUsed = saved?.delegationsUsed ?? 0;
+  const perSubUsed: Record<string, number> = Object.assign(Object.create(null), saved?.perSubUsed);
   const MAX_DELEGATIONS_PER_RUN = 4;
   let previewLen = 0;         // P2·流式预览：每轮内只增不减（防参数流抖动回退闪屏）
   let lastPreviewAt = 0;
-  const perToolUsed: Record<string, number> = {};   // P1·单工具计数（maxCallsPerTool）
+  const perToolUsed: Record<string, number> = Object.assign(Object.create(null), saved?.perToolUsed);
   const maxRounds = Math.max(1, Math.min(80, Math.floor(settings.maxRounds) || 16));
-  const maxCalls = Math.max(1, Math.floor(settings.maxToolCalls) || 40);
+  const maxCalls = Math.min(10000, Math.max(1, Math.floor(settings.maxToolCalls) || 40));
+  let meta = p.resume?.meta;
+  const anchor = saved ?? p.checkpoint;
+  const snapshot = (round: number, files: Record<string, string>): AgentSnapshot => ({
+    schema: 1, round, presetName, toolCalls: toolCallsUsed, commits,
+    anchorId: anchor!.anchorId, floorId: anchor!.floorId, turnCount: anchor!.turnCount,
+    anchorHash: anchor!.anchorHash, draftKey: anchor!.draftKey,
+    protocol, systemIndex, messages: [...messages],
+    // 不把读取器、内部缓存或临时图片引用带入检查点。旧档继续保留内嵌提示词历史。
+    inputs: {
+      userText: inputs.userText, wbHits: inputs.wbHits,
+      ...(inputs.historyRef ? { historyRef: inputs.historyRef, history: [] } : { history: inputs.history }),
+    },
+    settings: checkpointSettings(settings, maxRounds, maxCalls),
+    sampling: sampling && { temperature: sampling.temperature, top_p: sampling.top_p, max_tokens: sampling.max_tokens,
+      frequency_penalty: sampling.frequency_penalty, presence_penalty: sampling.presence_penalty, seed: sampling.seed },
+    files, reads: ws.snapshotReads(), rawCommitted, driftAttempts, reviewsDone, skillUsed: skillBudget.used,
+    delegationsUsed, perSubUsed: { ...perSubUsed }, perToolUsed: { ...perToolUsed },
+  });
 
   /* persist/ promote（P1·仅 completed）：把本次 run 工作区里的 persist/* 整体回写 store（带体量上限防爆 localStorage） */
   const PERSIST_FILE_CAP = 24000, PERSIST_TOTAL_CAP = 96000;
@@ -335,19 +391,55 @@ export async function runAgentNarrative(p: RunAgentParams): Promise<AgentRunResu
     } catch (e) { console.warn('[Agent] persist promote 失败', e); }
   };
 
-  const end = (status: AgentRunResult['status'], errorCode?: string, errorMessage?: string): AgentRunResult => {
-    try { useAgentRun.getState().endRun(status, errorCode); } catch { /* */ }
+  const end = async (status: AgentRunResult['status'], errorCode?: string, errorMessage?: string): Promise<AgentRunResult> => {
+    // 只有成功占用并消费当前版本的运行才能交给宿主结算。中断或写入失败保留上次完整轮次。
+    const paused = signal.aborted && signal.reason === 'agent-pause';
+    const preserve = paused || errorCode === 'agent.checkpoint' || (errorCode === 'agent.model_error' && commits === 0);
+    if (meta && !preserve && isCurrent()) {
+      try { await agentCheckpoints.finish(meta); }
+      catch (error) { status = 'failed'; errorCode = 'agent.checkpoint'; errorMessage = String(error); }
+    }
+    if (!isCurrent()) status = 'cancelled';
+    else {
+      if (signal.aborted) status = 'cancelled';
+      if (status === 'completed') {
+        promotePersist();
+        emit(roundNow, 'finish', '✅ 运行完成', 'success', `${commits} 次提交 · ${toolCallsUsed} 次工具调用`);
+      }
+      if (paused) emit(roundNow, 'pause', '已暂停，保留上次完整轮次', 'warn');
+      J.setWorkspace(Object.fromEntries(ws.files));
+      J.patchActive({ toolCalls: toolCallsUsed, commits });
+      J.endRun(status, errorCode);
+    }
     return { status, narrative: rawCommitted, errorCode, errorMessage, rounds: Math.min(roundNow, maxRounds), toolCalls: toolCallsUsed, commits, protocolUsed: protocol };
   };
   /** 致命错误：有 commit → partial（保留成稿·照抄 TauriTavern commit-ledger 判据）；无 → failed */
-  const fatal = (code: string, message: string): AgentRunResult => {
+  const fatal = (code: string, message: string): Promise<AgentRunResult> => {
     emit(roundNow, 'fatal', commits > 0 ? '已保留成稿（运行未干净结束）' : '运行失败', commits > 0 ? 'warn' : 'error', `${code}: ${message}`);
     return commits > 0 ? end('partial', code, message) : end('failed', code, message);
   };
 
-  let roundNow = 0;
+  let roundNow = saved?.round ?? 0;
   try {
-    for (let round = 1; round <= maxRounds; round++) {
+    const fromRound = roundNow + 1;
+    for (let round = fromRound; round <= maxRounds; round++) {
+      if (!isCurrent()) return end('cancelled');
+      const files = Object.fromEntries(ws.files);
+      J.setWorkspace(files);
+      if (anchor && (!meta || round !== fromRound)) {
+        try {
+          const state = snapshot(round - 1, files);
+          meta = meta ? await agentCheckpoints.save(meta, state) : await agentCheckpoints.start(state);
+        } catch (error) {
+          return end('failed', 'agent.checkpoint', '保存 Agent 检查点失败，已停止运行。' + String(error));
+        }
+      }
+      if (!isCurrent() || signal.aborted) return end('cancelled');
+      if (saved && round === fromRound) {
+        J.patchActive({ toolCalls: toolCallsUsed, commits });
+        emit(round, 'resume', `从第 ${round} 轮继续 · 已恢复 ${ws.files.size} 个文件`, 'info');
+        if (commits) p.onCommit?.(rawCommitted, commits);
+      }
       roundNow = round;
       if (signal.aborted) return end('cancelled');
 
@@ -370,7 +462,7 @@ export async function runAgentNarrative(p: RunAgentParams): Promise<AgentRunResu
       let streamNotified = false;
       const onProg = p.onPreview ? (st: { content: string; calls: RawToolCallOut[] }) => {
         const now = Date.now();
-        if (now - lastPreviewAt < 120) return;
+        if (signal.aborted || !isCurrent() || now - lastPreviewAt < 120) return;
         const draft = extractNarrativePreview(st.content, st.calls);
         if (!draft || draft.length <= previewLen) return;
         lastPreviewAt = now; previewLen = draft.length;
@@ -381,7 +473,7 @@ export async function runAgentNarrative(p: RunAgentParams): Promise<AgentRunResu
         if (!api?.baseUrl || !api?.apiKey) continue;
         for (let attempt = 0; attempt < 2; attempt++) {   // 第 2 次仅用于协议降级重试
           const body: Record<string, unknown> = { model: api.modelId, messages, stream: true };
-          const sp = p.sampling ?? {};
+          const sp = sampling ?? {};
           const _t = sp.temperature ?? ((api.temperature != null && isFinite(api.temperature) && api.temperature > 0) ? api.temperature : undefined);
           if (_t != null) body.temperature = _t;
           const _mt = sp.max_tokens ?? ((api.maxTokens != null && api.maxTokens > 0) ? api.maxTokens : undefined);
@@ -413,6 +505,7 @@ export async function runAgentNarrative(p: RunAgentParams): Promise<AgentRunResu
         }
         if (turn) break;
       }
+      if (!isCurrent()) return end('cancelled');
       if (!turn) return fatal('agent.model_error', String((lastErr as Error)?.message ?? lastErr ?? '全部接口调用失败'));
       if (signal.aborted) return end('cancelled');
 
@@ -446,50 +539,116 @@ export async function runAgentNarrative(p: RunAgentParams): Promise<AgentRunResu
         continue;
       }
 
-      /* ── 顺序执行工具调用 ── */
+      /* 非委派工具始终串行。连续委派先按模型顺序预留全部预算，再由最多两个子代理领取。 */
       const pairs: { call: AgentToolCall; result: AgentToolResult }[] = [];
-      let finished = false;
-      for (const call of calls) {
-        if (finished) return fatal('agent.tool_after_finish', `model requested additional tools after workspace_finish (${call.modelName})`);
-        if (call.unknown) return fatal('model.unknown_tool_call', `model requested unknown Agent tool \`${call.modelName}\``);
-        if (signal.aborted) return end('cancelled');
-        let result: AgentToolResult;
+      let plan: import('./agentCheckpoint').ToolPlan | undefined;
+      if (meta) {
+        try {
+          plan = await agentCheckpoints.plan(meta, round, calls.map(c => c.modelName));
+          if (plan.decisions.length !== calls.length) throw new Error('工具计划长度不一致');
+        } catch (error) {
+          return end('failed', 'agent.checkpoint', '本机 Agent 调度失败。' + String(error));
+        }
+      }
+      let decisionIndex = 0;
+      const reserveTool = (call: AgentToolCall): AgentToolResult | undefined => {
         const perToolCap = settings.maxCallsPerTool?.[call.modelName];
-        if (toolCallsUsed >= maxCalls) {
-          result = softError('agent.tool_budget_exhausted', budgetExhaustedMsg(maxCalls));
-        } else if (perToolCap != null && perToolCap > 0 && (perToolUsed[call.modelName] ?? 0) >= perToolCap) {
-          result = softError('agent.tool_budget_exhausted', perToolCapMsg(call.modelName, perToolCap));   // P1·单工具上限（软错误，不执行不计数）
-        } else {
-          toolCallsUsed++;
-          perToolUsed[call.modelName] = (perToolUsed[call.modelName] ?? 0) + 1;
-          if (call.name === 'agent.delegate') {
-            /* P3·委派由运行时接管（需要模型调用能力，工具层只挂 spec）：同步跑子代理循环、结果直接作为本工具结果 */
-            const dArgs = call.args ?? {};
-            const id = String((dArgs as Record<string, unknown>).agentId ?? '').trim();
-            const task = (dArgs as Record<string, unknown>).task;
-            const taskObj = task && typeof task === 'object' ? task as Record<string, unknown> : {};
-            const subs = listCallableSubagents(presetName);
-            const def = subs.find((d) => d.id === id) ?? subs.find((d) => d.name === id);
-            if (!def) result = softError('agent.delegate_target_not_found', `没有可委派的子 Agent「${id}」（用 agent_list 查看清单）`);
-            else if (!String(taskObj.objective ?? '').trim()) result = softError('tool.invalid_arguments', 'task.objective 必填：说清要完成什么');
-            else if (delegationsUsed >= MAX_DELEGATIONS_PER_RUN) result = softError('agent.delegation_budget_exhausted', `本次运行的委派预算（${MAX_DELEGATIONS_PER_RUN} 次）已用尽，请用已有结果完成正文`);
-            else if ((perSubUsed[def.id] ?? 0) >= Math.max(1, def.maxInvocationsPerRun ?? 2)) result = softError('agent.delegation_budget_exhausted', `对「${def.name}」的委派已达上限（${Math.max(1, def.maxInvocationsPerRun ?? 2)} 次/运行）`);
-            else {
-              delegationsUsed++;
-              perSubUsed[def.id] = (perSubUsed[def.id] ?? 0) + 1;
-              emit(round, 'delegate', `🧩 委派子Agent「${def.name}」…`, 'active', String(taskObj.objective ?? '').replace(/\s+/g, ' ').slice(0, 60));
-              const t0 = Date.now();
-              const subChain = resolveApiChain(`agentSub-${def.id}`, p.chain[0]);   // 子代理独立路由（未配则回退 Agent 主接口第一条）
-              result = await runDelegatedSubagent({ def, task: taskObj, ws, inputs, presetName, chain: subChain, transport, signal, protocol });
-              emit(round, result.ok ? 'delegate_done' : 'delegate_fail',
-                `${result.ok ? '🧩✓ 子Agent「' + def.name + '」返回' : '🧩⚠ 子Agent「' + def.name + '」失败'}（${Math.round((Date.now() - t0) / 1000)}s）`,
-                result.ok ? 'success' : 'warn', result.content.replace(/\s+/g, ' ').slice(0, 90));
-            }
+        const decision = plan?.decisions[decisionIndex++];
+        if (decision === 'total' || toolCallsUsed >= maxCalls) return softError('agent.tool_budget_exhausted', budgetExhaustedMsg(maxCalls));
+        if (decision === 'tool' || (perToolCap != null && perToolCap > 0 && (perToolUsed[call.modelName] ?? 0) >= perToolCap)) {
+          return softError('agent.tool_budget_exhausted', perToolCapMsg(call.modelName, perToolCap ?? 0));
+        }
+        toolCallsUsed++;
+        perToolUsed[call.modelName] = (perToolUsed[call.modelName] ?? 0) + 1;
+      };
+      const runDelegates = async (batch: AgentToolCall[]) => {
+        const results: AgentToolResult[] = [];
+        const jobs: Array<() => Promise<void>> = [];
+        const subs = listCallableSubagents(presetName);
+        for (const [index, call] of batch.entries()) {
+          const reserved = reserveTool(call);
+          if (reserved) { results[index] = reserved; continue; }
+          const id = typeof call.args.agentId === 'string' ? call.args.agentId.trim() : '';
+          const task = call.args.task as Record<string, unknown> | undefined;
+          const def = subs.find(d => d.id === id) ?? subs.find(d => d.name === id);
+          if (!def) {
+            results[index] = softError('agent.delegate_target_not_found', `没有可委派的子 Agent「${id}」（用 agent_list 查看清单）`);
+          } else if (typeof task?.objective !== 'string' || !task.objective.trim()) {
+            results[index] = softError('tool.invalid_arguments', 'task.objective 必填：说清要完成什么');
+          } else if (delegationsUsed >= MAX_DELEGATIONS_PER_RUN) {
+            results[index] = softError('agent.delegation_budget_exhausted', `本次运行的委派预算（${MAX_DELEGATIONS_PER_RUN} 次）已用尽，请用已有结果完成正文`);
+          } else if ((perSubUsed[def.id] ?? 0) >= Math.max(1, def.maxInvocationsPerRun ?? 2)) {
+            results[index] = softError('agent.delegation_budget_exhausted', `对「${def.name}」的委派已达上限（${Math.max(1, def.maxInvocationsPerRun ?? 2)} 次/运行）`);
           } else {
-            try { result = await tools.find((t) => t.name === call.name)!.run(call.args); }
-            catch (e) { result = softError('tool.execution_error', `工具执行异常：${String((e as Error)?.message ?? e)}`); }
+            const seq = ++delegationsUsed;
+            perSubUsed[def.id] = (perSubUsed[def.id] ?? 0) + 1;
+            const label = `子Agent「${def.name}」#${seq}`;
+            const objective = task.objective.replace(/\s+/g, ' ').slice(0, 60);
+            jobs.push(async () => {
+              emit(round, 'delegate', `🧩 委派${label}…`, 'active', objective);
+              const t0 = Date.now();
+              let result: AgentToolResult;
+              try {
+                const chain = resolveApiChain(`agentSub-${def.id}`, p.chain[0]);
+                result = await runDelegatedSubagent({
+                  def, task, ws, inputs, presetName, chain, transport, signal, protocol, settings, maxCalls, isCurrent,
+                  onTools: (r, names, failures) => emit(round, 'delegate_tools',
+                    `${label} · 第 ${r} 轮 · ${names.length} 次工具调用${failures ? `（${failures} 次失败）` : ''}`,
+                    failures ? 'warn' : 'info', names.join('、').slice(0, 90)),
+                });
+              } catch (e) {
+                result = softError('agent.delegate_failed', `${label} 运行失败：${String((e as Error)?.message ?? e)}`);
+              }
+              if (!isCurrent()) return;
+              if (signal.aborted) { emit(round, 'delegate_cancelled', `${label} 已取消`, 'warn'); return; }
+              results[index] = result;
+              emit(round, result.ok ? 'delegate_done' : 'delegate_fail',
+                `${result.ok ? '🧩✓' : '🧩⚠'} ${label}${result.ok ? '返回' : '失败'}（${Math.round((Date.now() - t0) / 1000)}s）`,
+                result.ok ? 'success' : 'warn', result.content.replace(/\s+/g, ' ').slice(0, 90));
+            });
           }
         }
+        if (jobs.length > 1) emit(round, 'delegate_batch', `🧩 ${jobs.length} 项独立委派 · 最多 2 项并行`, 'active');
+        let next = 0;
+        const worker = async () => {
+          while (next < jobs.length && !signal.aborted && isCurrent()) await jobs[next++]();
+        };
+        await Promise.all(Array.from({ length: Math.min(jobs.length, 2) }, worker));
+        return results;
+      };
+      const reportTool = (call: AgentToolCall, result: AgentToolResult) => {
+        const tone = result.ok ? 'success' : 'warn';
+        emit(round, result.ok ? 'tool_ok' : 'tool_err', `${result.ok ? '✓' : '⚠'} ${call.modelName}`, tone,
+          (result.ok ? result.content : `${result.errorCode ?? 'error'} · ${result.content}`).replace(/\s+/g, ' ').slice(0, 90));
+      };
+      let finished = false;
+      for (let index = 0; index < calls.length; index++) {
+        const call = calls[index];
+        if (signal.aborted || !isCurrent()) return end('cancelled');
+        if (finished) return fatal('agent.tool_after_finish', `model requested additional tools after workspace_finish (${call.modelName})`);
+        if (call.unknown) return fatal('model.unknown_tool_call', `model requested unknown Agent tool \`${call.modelName}\``);
+        if (call.name === 'agent.delegate') {
+          const start = index;
+          if (settings.parallelDelegates === true && (!plan || plan.parallelism === 2)) {
+            while (calls[index + 1]?.name === 'agent.delegate' && !calls[index + 1].unknown) index++;
+          }
+          const batch = calls.slice(start, index + 1);
+          const results = await runDelegates(batch);
+          if (signal.aborted || !isCurrent()) return end('cancelled');
+          for (const [i, delegated] of batch.entries()) {
+            reportTool(delegated, results[i]);
+            pairs.push({ call: delegated, result: results[i] });
+          }
+          if (signal.aborted || !isCurrent()) return end('cancelled');
+          try { useAgentRun.getState().patchActive({ toolCalls: toolCallsUsed, commits }); } catch { /* */ }
+          continue;
+        }
+        let result = reserveTool(call);
+        if (!result) {
+          try { result = await tools.find((t) => t.name === call.name)!.run(call.args); }
+          catch (e) { result = softError('tool.execution_error', `工具执行异常：${String((e as Error)?.message ?? e)}`); }
+        }
+        if (signal.aborted || !isCurrent()) return end('cancelled');
         /* commit / finish 副作用 */
         if (result.ok && result.effect === 'commit' && result.commit) {
           const { mode, text } = result.commit;
@@ -504,7 +663,7 @@ export async function runAgentNarrative(p: RunAgentParams): Promise<AgentRunResu
             /* P2·评稿子代理：finish 拦截 → 独立评稿人审成稿。PASS 放行；REVISE 把意见作软错误回喂逼修订；评稿失败 best-effort 放行 */
             emit(round, 'review', '🧐 评稿人审阅成稿中…', 'active');
             const fb = await runReviewerOnce(p.reviewChain!, transport, signal, rawCommitted, inputs.userText);
-            if (signal.aborted) return end('cancelled');
+            if (signal.aborted || !isCurrent()) return end('cancelled');
             if (fb == null) {
               emit(round, 'review_skip', '⚠ 评稿调用失败，跳过审阅直接收尾', 'warn');
               finished = true;
@@ -519,19 +678,12 @@ export async function runAgentNarrative(p: RunAgentParams): Promise<AgentRunResu
                 `评稿人意见（第 ${reviewsDone} 轮·请据此修订成稿）：\n${tips}\n\n请修改 output/main.md（workspace_apply_patch 精确改，或 workspace_read_file 后整写），然后再次 workspace_commit 发布修订版，最后 workspace_finish 收尾。`);
             }
           } else finished = true;
-        } else {
-          const tone = result.ok ? 'success' : 'warn';
-          emit(round, result.ok ? 'tool_ok' : 'tool_err', `${result.ok ? '✓' : '⚠'} ${call.modelName}`, tone,
-            (result.ok ? result.content : `${result.errorCode ?? 'error'} · ${result.content}`).replace(/\s+/g, ' ').slice(0, 90));
-        }
+        } else reportTool(call, result);
+        if (signal.aborted || !isCurrent()) return end('cancelled');
         try { useAgentRun.getState().patchActive({ toolCalls: toolCallsUsed, commits }); } catch { /* */ }
         pairs.push({ call, result });
       }
-      if (finished) {
-        promotePersist();   // P1·仅干净收尾才保存 persist/ 改动（对齐 TauriTavern commit=OnRunCompleted）
-        emit(round, 'finish', '✅ 运行完成', 'success', `${commits} 次提交 · ${toolCallsUsed} 次工具调用`);
-        return end('completed');
-      }
+      if (finished) return end('completed');
       messages.push(encodeAssistantTurn(roundMode, roundMode === 'text' ? (turn.content || '') : narration, calls));
       messages.push(...encodeToolResults(roundMode, pairs));
     }

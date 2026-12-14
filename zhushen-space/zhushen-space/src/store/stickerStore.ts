@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* 😊 表情包库 —— drpg-stickers（借鉴 Abstract外置手机「按名点播」思想·代码全自写）
    - 玩家自建素材库：名称→图片URL（外链或 data:URI）；本项目不内置任何表情包图片（无素材=不硬造）

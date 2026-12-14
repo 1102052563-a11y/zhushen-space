@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import { isDesktop } from '../platform';
+import { openSettingsPage } from '../systems/navBus';
 
 /* 肖像图库：从 public/portraits/manifest.json 读取内置肖像，点缩略图即把图片 URL 写入 avatar。
    - 肖像存的是 URL（同源 /portraits/xxx），不占存档体积，多个角色可共用同一张。
@@ -57,8 +59,10 @@ export function PortraitLibraryModal({ open, onClose, onPick }: {
 
         {!loading && err && (
           <div className="text-blood/80 text-[13px] py-10 text-center leading-relaxed">
-            {err}
-            <div className="text-dim/60 mt-1 text-[12px]">把图片放到 public/portraits/，并在 portraits/manifest.json 里登记</div>
+            {isDesktop() ? <button type="button" className="text-god underline underline-offset-4" onClick={() => { onClose(); openSettingsPage('resource-packs'); }}>
+              肖像图库暂不可用，前往安装或修复「人物立绘」 →
+            </button> : <>{err}
+              <div className="text-dim/60 mt-1 text-[12px]">把图片放到 public/portraits/，并在 portraits/manifest.json 里登记</div></>}
           </div>
         )}
 

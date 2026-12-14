@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import { modelsFetchArgs } from '../systems/apiUrl';
+import { requestModels } from '../systems/requestModels';
 import { persist } from 'zustand/middleware';
+import { gameStorage } from '../platform/gameStorage';
 import { lzStorage, lzLocalStorage } from '../systems/compressedStorage';   // 长期事实数千条→drpg-misc 裸JSON撑爆localStorage配额；压缩存
 import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
@@ -249,7 +250,7 @@ async function fetchModelList(api: ApiConfig): Promise<string[]> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   try {
-    const res = await fetch(...modelsFetchArgs(api, ctrl.signal));
+    const res = await requestModels(api, ctrl.signal);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     return (json.data ?? json.models ?? []).map((m: any) => m.id ?? m.name ?? '').filter(Boolean).sort();
@@ -810,6 +811,6 @@ export const useMisc = create<MiscState>()(
 // 一次性迁移：把旧的**未压缩** drpg-misc 就地压缩，立刻腾出 localStorage 配额——否则要等下一次 misc 变动才转压缩，
 //   期间用户若先去改 API 仍会报 quota。模块加载即跑（persist 已 hydrate 完；幂等：已压缩值前缀是 LZ、下面 startsWith('{') 会跳过）。
 try {
-  const rawMisc = localStorage.getItem('drpg-misc');
+  const rawMisc = gameStorage.getItem('drpg-misc');
   if (rawMisc && rawMisc.startsWith('{')) lzLocalStorage.setItem('drpg-misc', rawMisc);
 } catch { /* */ }

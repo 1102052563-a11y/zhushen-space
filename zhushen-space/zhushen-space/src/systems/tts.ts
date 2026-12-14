@@ -10,6 +10,9 @@ import { useTts, type CloudProvider, type SovitsVoice } from '../store/ttsStore'
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { gwProxyBase } from './apiChat';
+import { apiLogFailure, apiLogHost } from './apiLog';
+import { isDesktop } from '../platform';
+import { modelFetch } from '../platform/network';
 
 export interface TtsVoice { id: string; label: string; lang: string; gender?: 'male' | 'female' }
 export interface TtsSpeakOpts { rate?: number; voiceURI?: string }
@@ -284,9 +287,11 @@ export function unlockAudio(): void {
 
 // ── Web Audio 播放（云 / 本地 OpenAI 兼容共用：拿到整段音频字节 → 解码 → 播）──
 let _ctxSrc: AudioBufferSourceNode | null = null;
-async function playViaCtx(ctx: AudioContext, data: ArrayBuffer): Promise<void> {
+async function playViaCtx(ctx: AudioContext, data: ArrayBuffer, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return;
   const audioBuf = await ctx.decodeAudioData(data);
   if (ctx.state === 'suspended') { try { await ctx.resume(); } catch { /* */ } }
+  if (signal.aborted) return;
   await new Promise<void>((resolve) => {
     const src = ctx.createBufferSource();
     src.buffer = audioBuf;
@@ -313,30 +318,31 @@ const cloudTtsEngine: TtsEngine = {
     if (st.cloudProvider === 'openai') { body.baseUrl = st.openaiBaseUrl; body.apiKey = st.openaiKey; body.model = st.openaiModel || 'tts-1'; }
     else if (st.cloudProvider === 'azure') { body.apiKey = st.azureKey; body.region = st.azureRegion; }
     else if (st.cloudProvider === 'google') { body.apiKey = st.googleKey; }
+    const { signal } = _queue;
     try {
-      const res = await fetch(unifiedTtsEndpoint(), {
+      const res = await modelFetch(unifiedTtsEndpoint(), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(body), signal,
       });
-      if (!res.ok) { console.warn('[TTS] 云 TTS 失败', st.cloudProvider, res.status, await res.text().catch(() => '')); return; }
-      await playViaCtx(ctx, await res.arrayBuffer());
-    } catch (e) { console.warn('[TTS] 云 TTS 异常', e); }
+      if (!res.ok) { console.warn('[TTS] 云 TTS 失败', st.cloudProvider, res.status); await res.body?.cancel(); return; }
+      await playViaCtx(ctx, await res.arrayBuffer(), signal);
+    } catch (e) { if (!signal.aborted) console.warn('[TTS] 云 TTS 异常', apiLogFailure(e)); }
   },
   stop() { stopCtxSrc(); },
   voices() { return cloudVoices(useTts.getState().cloudProvider); },
 };
 
 // ═══ 本地自部署引擎（GPT-SoVITS api_v2 / 任意本地 OpenAI 兼容服务）═══════════════════════
-// ⚠ **必须浏览器直连**：本地服务跑在玩家自己机器上，网关(Cloudflare Worker)只能连到它自己的
+// ⚠ **必须客户端直连**：本地服务跑在玩家自己机器上，网关(Cloudflare Worker)只能连到它自己的
 //   localhost，永远够不着玩家的 127.0.0.1 → 这条路不能复用 cloud 的 /api/gw/tts/speech。
 //   同 imageGen 的 ComfyUI 直连（systems/imageGen.ts genComfy）。
-// ⚠ **CORS**：GPT-SoVITS 的 api_v2.py 不带 CORSMiddleware → fetch 读不到响应。故播放走
+// ⚠ **CORS**：GPT-SoVITS 的 api_v2.py 不带 CORSMiddleware。网页端及流式播放走
 //   `<audio src=GET_URL>`：媒体元素加载不受 CORS 约束，而 /tts 支持 GET 全参数、URL 能纯客户端
 //   拼出来 → **玩家零改 Python 即可用**。代价=拿不到 HTTP 错误详情，只有 onerror（见下方兜底提示）。
 // ⚠ **混合内容**：页面是 HTTPS，但 127.0.0.1/localhost 属"可信源"，不会被 mixed-content 拦。
 // ⚠ **Chrome 142+ LNA**：公网源(pages.dev)→回环 会弹一次「允许访问本地网络」，点允许即可；
 //   npm run dev(localhost) 与目标同属回环空间，不弹。
-// ⚠ 本地 OpenAI 兼容那条是 POST + JSON → 绕不开 CORS，服务端必须自己开（多数已默认开）。
+// 网页端的本地 OpenAI 兼容接口使用 POST + JSON，需要服务端开启 CORS。
 
 export interface SovitsCfg { url: string; textLang: string; streaming: boolean; extra: string }
 
@@ -369,21 +375,30 @@ function findSovitsVoice(id?: string): SovitsVoice | undefined {
 }
 function weightsKey(v?: SovitsVoice): string {
   if (!v || (!v.gptWeights && !v.sovitsWeights)) return '';   // 零样本克隆（多数玩家）：不切权重
-  return `${v.gptWeights || ''}|${v.sovitsWeights || ''}`;
+  return `${sovitsBase()}|${v.gptWeights || ''}|${v.sovitsWeights || ''}`;
 }
 let _loadedWeights = '';
 /** 切角色专训权重（可选）。GPT-SoVITS 是**全局**切换且慢 → 只在与当前不同才发。
  *  ⚠ 没 CORS 读不到响应 → no-cors 只管发出去（服务端照样执行）；await 只为保证排在 /tts 之前。 */
-async function ensureWeights(v: SovitsVoice | undefined): Promise<void> {
+async function ensureWeights(v: SovitsVoice | undefined, signal: AbortSignal): Promise<void> {
   const key = weightsKey(v);
   if (!key || key === _loadedWeights) return;
+  _loadedWeights = ''; // 中途取消或部分切换失败时，下次需要重新确认权重。
   const base = sovitsBase();
   const hit = async (path: string, w: string) => {
-    try { await fetch(`${base}/${path}?weights_path=${encodeURIComponent(w)}`, { mode: 'no-cors' }); } catch { /* */ }
+    if (signal.aborted) return;
+    try {
+      const res = await modelFetch(`${base}/${path}?weights_path=${encodeURIComponent(w)}`,
+        isDesktop() ? { signal } : { mode: 'no-cors', signal });
+      await res.body?.cancel();
+      if (isDesktop() && !res.ok) throw new Error(`切换权重失败 (${res.status})`);
+    } catch (e) {
+      if (isDesktop()) throw e;
+    }
   };
   if (v?.gptWeights) await hit('set_gpt_weights', v.gptWeights);
   if (v?.sovitsWeights) await hit('set_sovits_weights', v.sovitsWeights);
-  _loadedWeights = key;
+  if (!signal.aborted) _loadedWeights = key;
 }
 
 // ── <audio> 元素池：乒乓 2 个，一个在播、另一个预热下一句（本地合成一句 1–3 秒，不预热句句断档）──
@@ -449,7 +464,7 @@ function playUrl(url: string): Promise<void> {
       resolve();
     };
     // 一次失败会同时触发 onerror 和 play() 的 reject → 只让先到的那条报，另一条闭嘴（否则一个错刷两行、还互相打架）
-    const fail = (why: string, e?: unknown) => { if (!settled) console.warn(`[TTS] 本地 TTS ${why}`, url, e ?? ''); done(); };
+    const fail = (why: string, e?: unknown) => { if (!settled) console.warn(`[TTS] 本地 TTS ${why}`, apiLogHost(url), e ? apiLogFailure(e) : ''); done(); };
     _pendingDone = done;                                                     // stop() 要能把它 settle 掉，否则队列卡死
     el.onended = done;
     el.onerror = () => fail('取不到音频（服务没启动 / 参考音频路径不存在 / 参数不对 / 未授权本地网络）：');
@@ -465,16 +480,17 @@ function playUrl(url: string): Promise<void> {
   });
 }
 
-/** 本地 OpenAI 兼容端（POST /v1/audio/speech）：绕不开 CORS，服务端得自己开。 */
+/** 本地 OpenAI 兼容端（POST /v1/audio/speech），网页端需要服务端开 CORS。 */
 async function speakLocalOpenai(text: string, opts: TtsSpeakOpts): Promise<void> {
   const st = useTts.getState();
   const base = (st.localOpenaiUrl || '').trim().replace(/\/+$/, '');
   if (!base) { console.warn('[TTS] 未填本地 OpenAI 兼容端地址'); return; }
   const ctx = audioCtx();
   if (!ctx) return;
+  const { signal } = _queue;
   try {
-    const res = await fetch(`${base}/audio/speech`, {
-      method: 'POST',
+    const res = await modelFetch(`${base}/audio/speech`, {
+      method: 'POST', signal,
       headers: { 'Content-Type': 'application/json', ...(st.localOpenaiKey ? { Authorization: `Bearer ${st.localOpenaiKey}` } : {}) },
       body: JSON.stringify({
         model: st.localOpenaiModel || 'tts-1',
@@ -483,9 +499,25 @@ async function speakLocalOpenai(text: string, opts: TtsSpeakOpts): Promise<void>
         speed: Math.min(2, Math.max(0.5, opts.rate ?? 1)),
       }),
     });
-    if (!res.ok) { console.warn('[TTS] 本地 OpenAI 兼容端失败', res.status, await res.text().catch(() => '')); return; }
-    await playViaCtx(ctx, await res.arrayBuffer());
-  } catch (e) { console.warn('[TTS] 本地 OpenAI 兼容端异常（多半是服务没开 CORS，或没启动）', e); }
+    if (!res.ok) { console.warn('[TTS] 本地 OpenAI 兼容端失败', res.status); await res.body?.cancel(); return; }
+    await playViaCtx(ctx, await res.arrayBuffer(), signal);
+  } catch (e) { if (!signal.aborted) console.warn('[TTS] 本地 OpenAI 兼容端异常', apiLogFailure(e)); }
+}
+
+// 桌面端一次性 WAV 用原生请求。流式保留 <audio>，让 WebView 边收边播。
+const _warmWav = new Map<string, Promise<ArrayBuffer | null>>();
+async function loadSovitsWav(url: string, signal: AbortSignal): Promise<ArrayBuffer | null> {
+  try {
+    const res = await modelFetch(url, { signal });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error(`GPT-SoVITS 合成失败 (${res.status})`);
+    }
+    return await res.arrayBuffer();
+  } catch (e) {
+    if (!signal.aborted) console.warn('[TTS] GPT-SoVITS 异常', apiLogFailure(e));
+    return null;
+  }
 }
 
 const localTtsEngine: TtsEngine = {
@@ -494,8 +526,21 @@ const localTtsEngine: TtsEngine = {
     if (st.localProvider === 'openai') return speakLocalOpenai(text, opts);
     const v = findSovitsVoice(opts.voiceURI);
     if (!v || !v.refAudioPath) { console.warn('[TTS] GPT-SoVITS 还没配音色 → 到「🔊 语音」页加一个（要填参考音频路径）'); return; }
-    await ensureWeights(v);
-    await playUrl(buildSovitsUrl(sovitsCfg(), v, text, opts.rate));
+    const { signal } = _queue;
+    try {
+      await ensureWeights(v, signal);
+      if (signal.aborted) return;
+      const cfg = sovitsCfg();
+      const url = buildSovitsUrl(cfg, v, text, opts.rate);
+      if (!isDesktop() || cfg.streaming) return playUrl(url);
+      const pending = _warmWav.get(url) ?? loadSovitsWav(url, signal);
+      _warmWav.delete(url);
+      const data = await pending;
+      const ctx = audioCtx();
+      if (ctx && data) await playViaCtx(ctx, data, signal);
+    } catch (e) {
+      if (!signal.aborted) console.warn('[TTS] GPT-SoVITS 播放失败', apiLogFailure(e));
+    }
   },
   stop() {
     for (const el of elPool() || []) { try { el.pause(); } catch { /* */ } }
@@ -516,7 +561,12 @@ const localTtsEngine: TtsEngine = {
     const v = findSovitsVoice(opts.voiceURI);
     if (!v || !v.refAudioPath) return;
     if (weightsKey(v) && weightsKey(v) !== _loadedWeights) return;   // 需切权重 → 预热会拿上个角色的权重合成，放弃
-    const url = buildSovitsUrl(sovitsCfg(), v, text, opts.rate);
+    const cfg = sovitsCfg();
+    const url = buildSovitsUrl(cfg, v, text, opts.rate);
+    if (isDesktop() && !cfg.streaming) {
+      if (!_warmWav.has(url)) _warmWav.set(url, loadSovitsWav(url, _queue.signal));
+      return;
+    }
     if (_warm?.url === url) return;
     const el = idleEl();
     if (!el || el === _curEl) return;
@@ -536,7 +586,13 @@ function getEngine(): TtsEngine {
 
 // ── 队列管理器（引擎无关）──
 let _speaking = false;
-let _token = 0;                                  // 每次朗读/停止自增，作废上一段循环
+let _queue = new AbortController();
+function beginQueue(): AbortSignal {
+  _queue.abort();
+  _warmWav.clear();
+  _queue = new AbortController();
+  return _queue.signal;
+}
 const _subs = new Set<() => void>();
 function notify() { _subs.forEach((f) => f()); }
 
@@ -546,7 +602,7 @@ export function subscribeTts(cb: () => void): () => void { _subs.add(cb); return
 /** 朗读一段原始正文：清洗 → 切句 → 逐句经当前引擎播；再次调用会打断上一段。 */
 export async function speakText(raw: string): Promise<void> {
   unlockAudio();                                 // 必须在点击的同步前缀里解锁音频（治自动播放拦截）
-  const myToken = ++_token;                      // 作废任何在跑的循环
+  const signal = beginQueue();
   const engine = getEngine();
   engine.stop();
   const st = useTts.getState();
@@ -572,19 +628,20 @@ export async function speakText(raw: string): Promise<void> {
   _speaking = true; notify();
   try {
     for (let i = 0; i < units.length; i++) {
-      if (myToken !== _token) return;            // 被新朗读/停止取代
+      if (signal.aborted) return;                // 被新朗读/停止取代
       const next = units[i + 1];                 // 边播这句边预热下一句（本地大模型合成一句 1–3 秒，不预热句句断档）
       if (next) engine.prefetch?.(next.text, { rate: st.rate, voiceURI: next.voiceURI });
       await engine.speak(units[i].text, { rate: st.rate, voiceURI: units[i].voiceURI });
-      if (myToken !== _token) return;
+      if (signal.aborted) return;
     }
   } finally {
-    if (myToken === _token) { _speaking = false; notify(); }
+    if (!signal.aborted) { _speaking = false; notify(); }
   }
 }
 
 export function stopTts(): void {
-  _token++;                                      // 作废在跑的循环
+  _queue.abort();
+  _warmWav.clear();
   getEngine().stop();
   if (_speaking) { _speaking = false; notify(); }
 }
@@ -592,7 +649,7 @@ export function stopTts(): void {
 /** 朗读单独一句（供正文行内小喇叭点击用）：指定 voiceURI 则用它，否则用旁白音色。会打断当前朗读。 */
 export async function speakLine(raw: string, voiceURI?: string): Promise<void> {
   unlockAudio();                                 // 点击同步前缀里解锁音频（治自动播放拦截）
-  const myToken = ++_token;
+  const signal = beginQueue();
   const engine = getEngine();
   engine.stop();
   const chunks = chunkSentences(cleanForTts(raw));
@@ -602,13 +659,13 @@ export async function speakLine(raw: string, voiceURI?: string): Promise<void> {
   const voice = voiceURI ?? st.narratorVoice ?? '';
   try {
     for (let i = 0; i < chunks.length; i++) {
-      if (myToken !== _token) return;
+      if (signal.aborted) return;
       if (chunks[i + 1]) engine.prefetch?.(chunks[i + 1], { rate: st.rate, voiceURI: voice });
       await engine.speak(chunks[i], { rate: st.rate, voiceURI: voice });
-      if (myToken !== _token) return;
+      if (signal.aborted) return;
     }
   } finally {
-    if (myToken === _token) { _speaking = false; notify(); }
+    if (!signal.aborted) { _speaking = false; notify(); }
   }
 }
 

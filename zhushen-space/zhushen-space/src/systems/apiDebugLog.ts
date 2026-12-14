@@ -5,7 +5,7 @@ import { create } from 'zustand';
    发送的 messages（含 system/历史/各注入）+ 返回 content + 耗时 + 成败，
    以及消耗观测（借鉴 SoulLink 思想）：输入/输出字符量、上游真实 usage（有则记）、
    命中接口（模型/host/第几条 fallback 成功）。开发者面板按 label 分选项卡浏览 + 按 label 聚合消耗排行。
-   环形缓冲，只留最近 CAP 条。 */
+   按条数和文本量保留最近的完整调用。 */
 
 export interface ApiUsage { prompt?: number; completion?: number; total?: number }
 
@@ -42,6 +42,30 @@ interface ApiDebugState {
 
 let _seq = 1;
 const CAP = 60;
+export const DEBUG_LOG_MIB = 16;
+const TEXT_BUDGET = DEBUG_LOG_MIB * 1024 * 1024;
+
+// 以 UTF-16 估算文本体积，消息与结构化分段分别计费。每次淘汰完整的旧记录，最新一条始终可调试。
+const costs = new WeakMap<ApiCallLog, number>();
+function retained(calls: ApiCallLog[]) {
+  let total = 0;
+  for (let i = 0; i < calls.length; i++) {
+    if (i === CAP) return calls.slice(0, i);
+    const c = calls[i];
+    let bytes = costs.get(c);
+    if (bytes === undefined) {
+      let chars = c.charsIn + c.label.length + c.response.length + (c.error?.length ?? 0)
+        + (c.model?.length ?? 0) + (c.host?.length ?? 0);
+      for (const msg of c.messages) chars += msg.role.length;
+      for (const part of c.parts ?? []) chars += part.label.length + part.role.length + part.content.length;
+      bytes = 2 * chars;
+      costs.set(c, bytes);
+    }
+    total += bytes;
+    if (total > TEXT_BUDGET) return calls.slice(0, Math.max(1, i));
+  }
+  return calls;
+}
 
 export const useApiDebugLog = create<ApiDebugState>((set, get) => ({
   calls: [],
@@ -54,19 +78,19 @@ export const useApiDebugLog = create<ApiDebugState>((set, get) => ({
       id, label,
       // 深拷贝消息（避免后续被改），并对超长内容留全量（调试需要）
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
-      parts,
+      parts: parts?.map(({ label, role, content }) => ({ label, role, content })),
       response: '', pending: true, ok: false, ts: Date.now(),
       charsIn: messages.reduce((a, m) => a + (m.content?.length || 0), 0),
     };
-    set((s) => ({ calls: [call, ...s.calls].slice(0, CAP) }));
+    set((s) => ({ calls: retained([call, ...s.calls]) }));
     return id;
   },
   finish: (id, response, ok, error, meta) => {
-    if (id < 0) return;
+    if (id < 0 || !get().calls.some(c => c.id === id)) return;
     set((s) => ({
-      calls: s.calls.map((c) => c.id === id
+      calls: retained(s.calls.map((c) => c.id === id
         ? { ...c, response, ok, error, pending: false, ms: Date.now() - c.ts, ...(ok ? { charsOut: (response || '').length } : {}), ...(meta ?? {}) }
-        : c),
+        : c)),
     }));
   },
   clear: () => set({ calls: [] }),

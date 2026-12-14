@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ════════════════════════════════════════════
    🌸 生理周期（借鉴 色色灵感状态栏V3.2 的经期孕育系统·确定性前端引擎）

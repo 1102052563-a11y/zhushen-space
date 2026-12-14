@@ -1,3 +1,4 @@
+import { reloadGame } from '../platform/storageLifecycle';
 import React from 'react';
 import { reportCrash } from '../systems/crashReport';
 import { setResumeFlag } from '../systems/resumeFlag';
@@ -27,7 +28,7 @@ export default class PanelBoundary extends React.Component<Props, State> {
         if (Date.now() - last > 20000) {
           localStorage.setItem(CHUNK_TS, String(Date.now()));
           setResumeFlag(PENDING_STARTED);
-          location.reload();
+          reloadGame();
           return { error: null };
         }
       } catch { /* */ }
@@ -44,7 +45,7 @@ export default class PanelBoundary extends React.Component<Props, State> {
     try { this.props.onReset?.(); } catch { /* 关面板自身不允许再抛 */ }
     this.setState({ error: null, copied: false });
   };
-  hardReload = () => { setResumeFlag(PENDING_STARTED); location.reload(); };
+  hardReload = () => { setResumeFlag(PENDING_STARTED); reloadGame(); };
   copyErr = () => {
     const t = String(this.state.error?.stack || this.state.error?.message || this.state.error || '');
     const done = () => this.setState({ copied: true });

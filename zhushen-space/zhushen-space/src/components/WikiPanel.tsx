@@ -1,4 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { isDesktop } from '../platform';
+import { resourcePacks } from '../platform/resourcePacks';
+import { openSettingsPage } from '../systems/navBus';
 
 /* 原著WIKI：内置的两部原著世界观百科（均为 Material for MkDocs 静态站，由 vite 插件 build-wiki 构建到 public/ 下）。
    点开先选书 → 全屏模态 + iframe 加载对应站 —— 纯本地静态资源（含 jieba 搜索/侧栏/主题），离线可用，不发网络请求。
@@ -40,7 +43,18 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
   const [site, setSite] = useState<WikiSite | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const enter = (s: WikiSite) => { setLoading(true); setSite(s); };
+  const { catalog } = useSyncExternalStore(resourcePacks.subscribe, resourcePacks.snapshot, resourcePacks.snapshot);
+  useEffect(() => {
+    if (isDesktop() && !import.meta.env.DEV) void resourcePacks.refresh();
+  }, []);
+  const missing = (s: WikiSite) => {
+    const pack = catalog?.packs.find(p => p.id === s.url.split('/')[1]);
+    return pack && (!pack.installedVersion || pack.damaged);
+  };
+  const enter = (s: WikiSite) => {
+    if (missing(s)) { onClose(); openSettingsPage('resource-packs'); return; }
+    setLoading(true); setSite(s);
+  };
 
   return (
     <div className="fixed inset-0 z-[120] bg-void flex flex-col">
@@ -118,7 +132,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
             <div className="mx-auto w-full max-w-3xl">
               <div className="text-center mb-6 sm:mb-8">
                 <div className="text-slate-100 text-lg sm:text-xl font-semibold">选择要查阅的原著百科</div>
-                <div className="text-dim text-xs sm:text-sm mt-1.5">逐章考据 · 忠于原著 · 全部离线内置</div>
+                <div className="text-dim text-xs sm:text-sm mt-1.5">{isDesktop() ? '安装对应资源包后即可离线查阅' : '逐章考据 · 忠于原著 · 全部离线内置'}</div>
               </div>
               <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
                 {SITES.map((s) => (
@@ -145,7 +159,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
                       className="text-[11px] mt-3 opacity-70 group-hover:opacity-100 transition-opacity"
                       style={{ color: s.accent }}
                     >
-                      进入 →
+                      {missing(s) ? '前往安装或修复百科 →' : '进入 →'}
                     </div>
                   </button>
                 ))}

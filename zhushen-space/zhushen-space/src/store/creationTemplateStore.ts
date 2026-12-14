@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* 角色创建模板：把开局设定（难度/乐园/基本信息/六维/天赋/契约者ID）存为可复用模板。 */
 export interface CreationTemplateData {

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
-import { modelsFetchArgs } from '../systems/apiUrl';
-import { persist } from 'zustand/middleware';
+import { requestModels } from '../systems/requestModels';
+import { persist } from '../platform/persist';
 import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
 
@@ -280,7 +280,7 @@ export const useNpcEvo = create<NpcEvoState>()(
         }
         set({ npcModelsLoading: true, npcModelsError: '' });
         try {
-          const res = await fetch(...modelsFetchArgs(api));
+          const res = await requestModels(api);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const json = await res.json();
           const models = (json.data ?? json.models ?? [])

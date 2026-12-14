@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* 事实增强：已核实/需锁定的现实事实与时代锚点（逐回合累积，注入下回合正文，防穿帮/时代错位）*/
 const norm = (s: string) => (s || '').replace(/\s+/g, '').toLowerCase();

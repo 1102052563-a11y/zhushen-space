@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ── 🧩 片段库（drpg-snippets）───────────────────────────────────────────────
    可复用提示词片段：任意正文预设 / 世界书 / 玩家自定义提示词里写 {{include::片段名}}，

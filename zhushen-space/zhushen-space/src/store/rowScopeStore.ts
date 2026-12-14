@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ══════════ 表行·世界归属旁路索引 · drpg-row-scope ══════════
    给「AI 原生填写的表」（伏笔表等，非 13 张镜像表）补一个 row_id → 所属世界 的**旁路**索引。

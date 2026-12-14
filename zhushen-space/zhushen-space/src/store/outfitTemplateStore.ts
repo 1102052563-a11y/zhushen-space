@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ════════════════════════════════════════════
    👗📚 穿搭模板库（跨存档）——衣柜(outfitStore)是进度类随存档走；好看的穿搭想带去新档/别的档，

@@ -201,8 +201,8 @@ export function buildAdvisorContext(): string {
 /** 最近正文尾巴（参谋问答/弧线规划的衔接起点）。chatDb 动态 import：单测/无 IDB 环境不因模块导入就摸 IndexedDB。 */
 export async function buildAdvisorNarrativeTail(): Promise<string> {
   try {
-    const { loadAll } = await import('./chatDb');
-    const all = await loadAll();
+    const { loadForDisplay } = await import('./chatDb');
+    const all = await loadForDisplay();
     const tail = all.filter((m) => m.role === 'user' || (m.role === 'assistant' && !String(m.content || '').startsWith('🎬'))).slice(-4);
     const parts: string[] = [];
     let total = 0;

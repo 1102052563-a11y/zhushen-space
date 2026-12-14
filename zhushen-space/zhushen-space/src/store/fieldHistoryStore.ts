@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* 字段历史趋势（数据库引入·延伸）——每回合给一批"重点字段"(主角/NPC 六维、阶位、等级)采样一个值，
  * 只在**值变了**时追加一个点 → 形成"某字段过去 N 回合怎么变的"时间线。

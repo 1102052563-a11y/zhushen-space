@@ -294,7 +294,7 @@ export async function aiClassifyActions(inp: ClassifyInput): Promise<ClassifyOut
     const { content } = await apiChatFallback(
       chain,
       [{ role: 'system', content: AI_CLASSIFY_SYSTEM }, { role: 'user', content: user }],
-      { timeoutMs: 45000, extra: { temperature: 0.4 } },
+      { timeoutMs: 45000, extra: { temperature: 0.4 }, foreground: true },
     );
     const obj = extractJson(content);
     const arr = Array.isArray(obj?.behaviors) ? obj.behaviors : Array.isArray(obj) ? obj : [];

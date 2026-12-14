@@ -1,12 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import MigrationPanel from './MigrationPanel';
+import StorageStatus from './StorageStatus';
+import LocalLibrary from './LocalLibrary';
+import FullBackup from './FullBackup';
+import { isDesktop } from '../platform';
 import {
   listSlots, listAutoSnaps, saveSlot, loadSlot, renameSlot, deleteSlot, exportSlot, importSlot, newGame,
-  extractPlayerFromSlot, getStorageStatus, requestPersistentStorage, backupCurrentToFolder, AUTOSNAP_KEEP, type SlotMeta,
+  extractPlayerFromSlot, getStorageStatus, requestPersistentStorage, backupCurrentToFolder, chatForExport, AUTOSNAP_KEEP, type SlotMeta,
 } from '../systems/saveManager';
 import {
-  isFolderBackupSupported, getFolderHandle, pickFolder, forgetFolder,
+  isFolderBackupSupported, getBackupDirectoryName, openBackupDirectory, pickFolder, forgetFolder,
   folderAutoEnabled, setFolderAutoEnabled, checkPermission as fbCheckPermission,
-  listJsonFiles, readJsonFile,
+  listJsonFiles, readJsonFile, lastAutoBackupError,
 } from '../systems/folderBackup';
 import { buildDiagnosticBundle } from '../systems/diagnostics';
 import { estimateSaveImages, stripSaveImages, fmtBytes, type ImgFootprint } from '../systems/imageCleanup';
@@ -20,15 +25,19 @@ import {
 } from '../systems/cloudSave';
 
 interface Props {
-  messages: any[];     // 当前对话历史（保存时快照）
+  messages: any[];     // 当前界面的原始数组，桌面长档可能只含末页
   onClose: () => void;
-  onCleanupLive?: () => void;   // 清空当前对话的正文配图（由 App 用 setMessages 实现）
+  onCleanupLive?: () => Promise<number>;   // 由 App 按需读取整局，清空正文配图并返回数量
 }
 
 export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Props) {
+  const desktop = isDesktop();
   const [slots, setSlots] = useState<SlotMeta[]>([]);
+  const [storageRevision, setStorageRevision] = useState(0);
+  const [slotsLoading, setSlotsLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const [confirmLoad, setConfirmLoad] = useState<string | null>(null);
   const [confirmExtract, setConfirmExtract] = useState<string | null>(null);
@@ -49,7 +58,8 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
   const [confirmCloudDel, setConfirmCloudDel] = useState<string | null>(null);
   const [snapsOpen, setSnapsOpen] = useState(false);                   // 展开「自动备份」折叠区
   const [autoSnaps, setAutoSnaps] = useState<SlotMeta[]>([]);
-  const [listErr, setListErr] = useState('');                          // 读存档列表出错（IndexedDB 抽风）→ 与"真·暂无存档"区分开，别吓人
+  const [listErr, setListErr] = useState('');
+  const [snapsErr, setSnapsErr] = useState('');
   // 存储持久化状态：未授予=best-effort，存储紧张时整批存档可能被浏览器清掉（"手动档先没→只剩自动档→全没"的根因）。让它可见。
   const [persist, setPersist] = useState<{ supported: boolean; persisted: boolean; usageMB: number | null; quotaMB: number | null } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -68,42 +78,57 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     try {
       const r = await stripSaveImages(mode);
       try { setFootprint(await estimateSaveImages()); } catch { /* */ }
-      await refresh(); void getStorageStatus().then(setPersist);
-      flash(`✓ 已给 ${r.slots} 个存档瘦身，释放约 ${fmtBytes(r.freedBytes)}（关页重开后浏览器占用统计才会回落）`);
+      await refresh();
+      if (!desktop) void getStorageStatus().then(setPersist);
+      flash(desktop
+        ? `✓ 已精简 ${r.slots} 个存档，导出时可少带约 ${fmtBytes(r.freedBytes)} 图片。本机共享文件已保留。`
+        : `✓ 已给 ${r.slots} 个存档瘦身，释放约 ${fmtBytes(r.freedBytes)}（关页重开后浏览器占用统计才会回落）`);
     } catch (e: any) { flash('❌ 瘦身失败：' + (e?.message ?? e)); }
     finally { setCleanBusy(false); setConfirmClean(null); }
   }
-  function doStripLive() {
-    const n = messages.reduce((s: number, m: any) => s + (m.images?.length || 0), 0);
-    onCleanupLive?.();
-    flash(n ? `✓ 已清空当前对话的 ${n} 张正文配图（下次存档不再带这些图）` : '当前对话没有正文配图');
-    setConfirmClean(null);
+  async function doStripLive() {
+    if (!onCleanupLive) return;
+    setCleanBusy(true);
+    try {
+      const n = await onCleanupLive();
+      flash(n ? `✓ 已清空当前对话的 ${n} 张正文配图（下次存档不再带这些图）` : '当前对话没有正文配图');
+    } catch (e: any) { flash('❌ 清理失败：' + (e?.message ?? e)); }
+    finally { setCleanBusy(false); setConfirmClean(null); }
   }
   // 清理孤儿图片：删掉图片库里已删/合并 NPC、已消耗物品残留的头像图（长档"配图清完仍占几个 GB"的主因），保留现存角色的图
   async function doPruneOrphans() {
     setCleanBusy(true);
     try {
       const r = await pruneOrphanImages();
-      void getStorageStatus().then(setPersist);
+      if (!desktop) void getStorageStatus().then(setPersist);
       flash(r.removed > 0
-        ? `✓ 已清理 ${r.removed} 张孤儿图片，释放约 ${fmtBytes(r.freed)}（保留 ${r.kept} 张现存角色的图；IndexedDB 删除后浏览器占用统计要关页重开才回落）`
+        ? desktop
+          ? `✓ 已清理 ${r.removed} 条图片引用。历史存档可能仍需使用的本机图片文件已保留。`
+          : `✓ 已清理 ${r.removed} 张孤儿图片，释放约 ${fmtBytes(r.freed)}（保留 ${r.kept} 张现存角色的图；IndexedDB 删除后浏览器占用统计要关页重开才回落）`
         : `没有孤儿图片可清（图片库 ${r.kept} 张都属于现存角色/物品）`);
     } catch (e: any) { flash('❌ 清理失败：' + (e?.message ?? e)); }
     finally { setCleanBusy(false); setConfirmClean(null); }
   }
 
-  async function refresh() {
-    // ⚠ 必须 try/catch：listSlots→saveDb.allMeta 若 reject（IndexedDB 一时抽风/单条坏档撑爆游标），
-    //   原来会静默不更新 slots → 一直显示「暂无存档」，被误当成"存档全没了"。这里改成把错误摆出来、且不清空已有列表。
-    try { setSlots(await listSlots()); setListErr(''); }
-    catch (e: any) { const m = String(e?.message ?? e); setListErr(m); flash('❌ 读取存档列表失败：' + m + '（多为浏览器 IndexedDB 一时读取失败，数据未必丢，先刷新页面重试）'); }
-  }
+  const refresh = useCallback(async () => {
+    // 查询失败时保留上次成功的列表，避免误报为空。
+    setSlotsLoading(true);
+    try {
+      setSlots(await listSlots());
+      setListErr('');
+      if (desktop) setStorageRevision(n => n + 1);
+    } catch (e: any) { setListErr(String(e?.message ?? e) || '未知错误'); }
+    finally { setSlotsLoading(false); }
+  }, [desktop]);
   async function refreshSnaps() {
-    try { setAutoSnaps(await listAutoSnaps()); }
-    catch (e: any) { flash('❌ 读取自动备份失败：' + (e?.message ?? e)); }
+    try { setAutoSnaps(await listAutoSnaps()); setSnapsErr(''); }
+    catch (e: any) { setSnapsErr(String(e?.message ?? e) || '未知错误'); }
   }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载时拉一次存档列表（refresh 非稳定身份）
-  useEffect(() => { refresh(); void getStorageStatus().then(setPersist); }, []);
+  useEffect(() => {
+    void refresh();
+    if (!desktop) void getStorageStatus().then(setPersist);
+    return () => { if (flashTimer.current !== null) clearTimeout(flashTimer.current); };
+  }, [desktop, refresh]);
   // 申请持久化（用户手势触发，比启动时静默申请更易被浏览器授予）
   async function handleRequestPersist() {
     setBusy(true);
@@ -115,7 +140,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     } finally { setBusy(false); }
   }
 
-  // ── 📁 本地文件夹存档（电脑 Chrome/Edge）：写到真实磁盘文件，抗浏览器整源淘汰 ──
+  // ── 📁 桌面端固定备份目录，网页版让用户选择并授权 ──
   const [fbSupported] = useState(isFolderBackupSupported());
   const [fbOpen, setFbOpen] = useState(false);
   const [fbFolder, setFbFolder] = useState<string | null>(null);
@@ -123,12 +148,24 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
   const [fbPerm, setFbPerm] = useState<'granted' | 'prompt' | 'denied' | 'none'>('none');
   const [fbFiles, setFbFiles] = useState<string[] | null>(null);   // null=未列出
   const [fbBusy, setFbBusy] = useState(false);
+  const [fbError, setFbError] = useState('');
   async function fbRefresh() {
     if (!fbSupported) return;
-    const h = await getFolderHandle();
-    setFbFolder(h?.name ?? null);
-    setFbAuto(await folderAutoEnabled());
-    setFbPerm(h ? await fbCheckPermission(false) : 'none');
+    setFbError('');
+    try {
+      const folder = await getBackupDirectoryName();
+      setFbFolder(folder);
+      setFbPerm(folder ? await fbCheckPermission(false) : 'none');
+      setFbAuto(await folderAutoEnabled());
+    } catch (e: any) {
+      setFbError(String(e?.message ?? e));
+    }
+  }
+  async function fbOpenDirectory() {
+    setFbBusy(true);
+    try { await openBackupDirectory(); }
+    catch (e: any) { flash('❌ 打开目录失败，' + (e?.message ?? e)); }
+    finally { setFbBusy(false); }
   }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在展开文件夹备份区时刷新（fbRefresh 非稳定身份）
   useEffect(() => { if (fbOpen) void fbRefresh(); }, [fbOpen]);
@@ -149,7 +186,8 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
       if (v) { const p = await fbCheckPermission(true); if (p !== 'granted') { flash('❌ 未授予写入权限，无法开启自动备份'); setFbPerm(p); return; } }
       await setFolderAutoEnabled(v); await fbRefresh();
       flash(v ? '✓ 已开启文件夹自动备份' : '已关闭文件夹自动备份');
-    } finally { setFbBusy(false); }
+    } catch (e: any) { flash('❌ 保存自动备份设置失败，' + (e?.message ?? e)); }
+    finally { setFbBusy(false); }
   }
   async function fbGrant() {
     setFbBusy(true);
@@ -163,12 +201,20 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     finally { setFbBusy(false); }
   }
   async function fbListFiles() {
+    setFbBusy(true);
     try { setFbFiles(await listJsonFiles()); }
     catch (e: any) { flash('❌ 读取文件夹失败：' + (e?.message ?? e)); }
+    finally { setFbBusy(false); }
   }
   async function fbRestore(name: string) {
     setFbBusy(true);
-    try { const txt = await readJsonFile(name); await importSlot(txt); await refresh(); flash(`✓ 已从「${name}」导入到下方存档列表，点「读取」即可进入`); }
+    try {
+      const txt = await readJsonFile(name);
+      await importSlot(txt);
+      await refresh();
+      if (desktop) { setFbFiles(null); setFbOpen(false); }
+      flash(`✓ 已从「${name}」导入到下方存档列表，点「读取」即可进入`);
+    }
     catch (e: any) { flash('❌ 恢复失败：' + (e?.message ?? e)); }
     finally { setFbBusy(false); }
   }
@@ -177,18 +223,21 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     try { await forgetFolder(); await setFolderAutoEnabled(false); setFbFiles(null); await fbRefresh(); flash('已忘记文件夹（磁盘上的文件不会被删除）'); }
     finally { setFbBusy(false); }
   }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在展开自动备份区时刷新（refreshSnaps 非稳定身份·与上下两处同模式）
   useEffect(() => { if (snapsOpen) void refreshSnaps(); }, [snapsOpen]);
   // 展开云存档区且已登录 → 拉云端列表
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在展开云存档区时刷新（refreshCloud 非稳定身份）
   useEffect(() => { if (cloudOpen && cloudLoggedIn()) void refreshCloud(); }, [cloudOpen]);
 
-  function flash(t: string) { setMsg(t); setTimeout(() => setMsg(''), 4000); }
+  function flash(t: string) {
+    if (flashTimer.current !== null) clearTimeout(flashTimer.current);
+    setMsg(t);
+    if (!desktop || !t.startsWith('❌')) flashTimer.current = setTimeout(() => setMsg(''), 4000);
+  }
 
   // 把【全部世界】对话导出成小说形式的 TXT（过往世界归档 + 当前世界实时；自动分章，剥除游戏数据块/结算卡，仅留剧情）
   async function handleNovelExport() {
     try {
-      const { chapters, chars } = await exportFullNovelTxt(messages);
+      const { chapters, chars } = await exportFullNovelTxt(await chatForExport(messages));
       if (chapters === 0) { flash('暂无对话内容可导出'); return; }
       flash(`📖 已导出小说 TXT：${chapters} 章 · ${chars.toLocaleString()} 字`);
     } catch (e: any) { flash('❌ 导出失败：' + (e?.message ?? e)); }
@@ -265,15 +314,29 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     a.click(); URL.revokeObjectURL(url);
   }
 
-  async function handleNew() {
+  // 读档和新游戏成功后由系统重载。失败时恢复操作，保留错误供用户查看。
+  async function runSlotAction(label: string, action: () => Promise<void>, reload = false) {
+    if (busy) return;
     setBusy(true);
-    try { await saveSlot(null, `存档 ${new Date().toLocaleString('zh-CN', { hour12: false })}`, messages); await refresh(); flash('✓ 已新建存档'); }
-    finally { setBusy(false); }
+    try {
+      await action();
+      if (reload) return;
+    } catch (e: any) { flash(`❌ ${label}失败，${e?.message ?? e}`); }
+    setBusy(false);
   }
-  async function handleOverwrite(s: SlotMeta) {
-    setBusy(true);
-    try { await saveSlot(s.id, s.name, messages); await refresh(); flash(`✓ 已覆盖「${s.name}」`); }
-    finally { setBusy(false); }
+  function handleNew() {
+    return runSlotAction('新建存档', async () => {
+      await saveSlot(null, `存档 ${new Date().toLocaleString('zh-CN', { hour12: false })}`, messages);
+      await refresh();
+      flash('✓ 已新建存档');
+    });
+  }
+  function handleOverwrite(s: SlotMeta) {
+    return runSlotAction('覆盖存档', async () => {
+      await saveSlot(s.id, s.name, messages);
+      await refresh();
+      flash(`✓ 已覆盖「${s.name}」`);
+    });
   }
   async function handleExtract(id: string) {
     setConfirmExtract(null);
@@ -288,28 +351,41 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     } catch (e: any) { flash('❌ 提取失败：' + (e?.message ?? e)); }
     finally { setBusy(false); }
   }
-  async function handleLoad(id: string) {
-    setBusy(true);
-    flash('读取中…即将重载页面');
-    // loadSlot 内部会 location.reload()，对话历史经 IndexedDB(chatDb) 恢复、回到游戏靠 resumeFlag（localStorage）
-    const ok = await loadSlot(id);
-    if (!ok) { setBusy(false); setConfirmLoad(null); flash('❌ 存档不存在'); }
+  function handleLoad(id: string) {
+    setConfirmLoad(null);
+    return runSlotAction('读取存档', async () => {
+      flash(desktop ? '正在恢复进度…' : '读取中…即将重载页面');
+      if (!await loadSlot(id)) {
+        await refresh();
+        if (snapsOpen) await refreshSnaps();
+        throw new Error('该存档已不存在。');
+      }
+    }, true);
   }
-  async function handleDelete(id: string) {
-    await deleteSlot(id); await refresh(); if (snapsOpen) await refreshSnaps(); setConfirmDel(null); flash('已删除');
+  function handleDelete(id: string) {
+    setConfirmDel(null);
+    return runSlotAction('删除存档', async () => {
+      await deleteSlot(id);
+      await refresh();
+      if (snapsOpen) await refreshSnaps();
+      flash('已删除');
+    });
   }
-  async function handleRename(id: string) {
-    await renameSlot(id, renameVal); setRenaming(null); await refresh();
+  function handleRename(id: string) {
+    setRenaming(null);
+    return runSlotAction('存档改名', async () => {
+      await renameSlot(id, renameVal);
+      await refresh();
+    });
   }
   function handleImport(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]; if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async (ev) => {
-      try { await importSlot(ev.target?.result as string); await refresh(); flash('✓ 已导入存档'); }
-      catch (err: any) { flash('❌ 导入失败：' + (err?.message ?? '格式错误')); }
-    };
-    reader.readAsText(file, 'utf-8');
     e.target.value = '';
+    return runSlotAction('导入存档', async () => {
+      await importSlot(await file.text());
+      await refresh();
+      flash('✓ 已导入存档');
+    });
   }
 
   return (
@@ -318,16 +394,17 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
       <div className="w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
 
         <header className="shrink-0 flex flex-wrap items-center gap-3 max-lg:gap-2 px-5 max-lg:px-3 py-3 border-b border-edge bg-panel">
-          <span className="text-god/60 text-lg shrink-0">💾</span>
-          <div className="flex-1 min-w-0 max-lg:basis-full">
-            <div className="text-sm font-bold text-slate-100">存档管理</div>
-            <div className="text-[12px] font-mono text-dim/60">每个存档 = 当前全部进度 + 对话历史的快照</div>
+          <div className="w-full flex items-center gap-3">
+            <span className="text-god/60 text-lg shrink-0" aria-hidden="true">💾</span>
+            <h2 className="shrink-0 text-base font-bold text-slate-100">存档管理</h2>
+            <span className="hidden sm:inline text-[12px] font-mono text-dim">每个存档包含游戏进度和对话历史</span>
+            <button onClick={onClose} aria-label="关闭存档管理" className="ml-auto px-1 text-dim hover:text-blood text-lg transition-colors">✕</button>
           </div>
           <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleImport} />
           {confirmNew ? (
             <>
               <span className="text-[12px] font-mono text-blood">开新游戏会清空当前进度（设置/预设保留）</span>
-              <button onClick={() => newGame()} className="px-2.5 py-1 text-[13px] font-mono border border-blood/60 text-blood rounded hover:bg-blood/10">确认新游戏</button>
+              <button onClick={() => runSlotAction('开启新游戏', newGame, true)} disabled={busy} className="px-2.5 py-1 text-[13px] font-mono border border-blood/60 text-blood rounded hover:bg-blood/10">确认新游戏</button>
               <button onClick={() => setConfirmNew(false)} className="px-2.5 py-1 text-[13px] font-mono border border-edge text-dim rounded">取消</button>
             </>
           ) : (
@@ -343,14 +420,17 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
           <button onClick={() => fileRef.current?.click()} disabled={busy}
             className="px-2.5 py-1 text-[13px] font-mono border border-edge text-dim rounded hover:border-god/40 hover:text-god transition-colors disabled:opacity-40">导入</button>
           <button onClick={handleNew} disabled={busy}
-            className="px-3 py-1 text-[13px] font-mono border border-god/50 text-god rounded hover:bg-god/10 transition-colors disabled:opacity-40">+ 新建存档</button>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors ml-1">✕</button>
+            className="sm:ml-auto px-3 py-1 text-[13px] font-mono border border-god/50 text-god rounded hover:bg-god/10 transition-colors disabled:opacity-40">+ 新建存档</button>
         </header>
 
-        {msg && <div className={`shrink-0 px-5 py-1.5 text-sm font-mono ${msg.includes('❌') ? 'text-blood' : 'text-god'}`}>{msg}</div>}
+        {msg && <div role={msg.startsWith('❌') ? 'alert' : 'status'} className={`shrink-0 flex items-center gap-2 px-5 py-1.5 text-sm font-mono ${msg.startsWith('❌') ? 'text-blood' : 'text-god'}`}>
+          <span className="break-all select-text">{msg}</span>
+          {desktop && msg.startsWith('❌') && <button className="ml-auto text-dim" aria-label="关闭提示" onClick={() => setMsg('')}>✕</button>}
+        </div>}
 
         {/* ⚠ 存储持久化告警：未授予=浏览器随时可能整批清掉存档（手动档先没→只剩自动档→全没的根因）。让风险可见+可自救。 */}
-        {persist && persist.supported && !persist.persisted && (
+        <div className="flex-1 flex flex-col overflow-y-auto">
+        {!desktop && persist && persist.supported && !persist.persisted && (
           <div className="shrink-0 mx-4 mt-3 rounded-lg border border-blood/50 bg-blood/10 px-4 py-2.5 text-[12px] font-mono leading-relaxed">
             <div className="text-blood font-bold mb-1">⚠ 存档未受持久化保护——可能被浏览器清除</div>
             <div className="text-dim/80">
@@ -365,20 +445,20 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
             </div>
           </div>
         )}
-        {persist && persist.persisted && (
+        {!desktop && persist && persist.persisted && (
           <div className="shrink-0 px-5 max-lg:px-3 pt-2 text-[11px] font-mono text-god/55">🔒 持久化存储已开启（存档不会被浏览器随意清除）{persist.usageMB != null && ` · 已用 ${persist.usageMB}MB${persist.quotaMB != null ? ` / ${persist.quotaMB}MB` : ''}`}</div>
         )}
 
         {/* 🧹 清理图片 / 存档瘦身：正文配图(dataURL)整张存进存档→单档可达数百 MB。直接剥掉图片缩小存档。 */}
         <div className="shrink-0 mx-4 mt-3 rounded-lg border border-edge/60 bg-panel/40 text-[12px] font-mono">
           <button onClick={toggleClean} className="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-void/30">
-            <span className="text-god/90">🧹 清理图片 · 存档瘦身{footprint ? `（全部存档约 ${fmtBytes(footprint.storyBytes + footprint.avatarBytes)} 图片）` : ''}</span>
+            <span className="text-god/90">🧹 清理图片 · 存档瘦身{footprint ? `（${desktop ? '逐档导出' : '全部存档'}约 ${fmtBytes(footprint.storyBytes + footprint.avatarBytes)} 图片）` : ''}</span>
             <span className="text-dim/60">{cleanOpen ? '▲' : '▼'}</span>
           </button>
           {cleanOpen && (
             <div className="px-3 pb-3 pt-1 space-y-2 border-t border-edge/50">
               <div className="text-dim/75 leading-relaxed">
-                存档变大几乎都是<b className="text-god/80">正文配图</b>占的（每段正文出的图以 dataURL 整张塞进存档）。下面直接把存档里的图片剥掉缩小体积——
+                {desktop ? '本机相同图片共用一份文件。下方按逐档导出估算大小，剥离图片可缩小导出文件。' : '移除存档中的正文配图可以缩小存档体积。'}
                 <b className="text-blood/80">剥掉的图不可恢复</b>，但剧情文字 / 数值 / 角色档案都不受影响。
               </div>
               {footprint && (
@@ -395,11 +475,11 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
                 <button disabled={cleanBusy || !onCleanupLive} onClick={() => setConfirmClean('live')}
                   className="px-2.5 py-1 border border-dim/40 text-dim rounded hover:bg-void/40 disabled:opacity-40">清空当前对话配图</button>
                 <button disabled={cleanBusy} onClick={() => setConfirmClean('orphan')}
-                  className="px-2.5 py-1 border border-god/50 text-god rounded hover:bg-god/10 disabled:opacity-40">清理孤儿图片（回收持久化存储）</button>
+                  className="px-2.5 py-1 border border-god/50 text-god rounded hover:bg-god/10 disabled:opacity-40">{desktop ? '清理孤儿图片引用' : '清理孤儿图片（回收持久化存储）'}</button>
               </div>
               <div className="text-dim/60 leading-relaxed">
-                「<b className="text-god/70">清理孤儿图片</b>」清的是<b className="text-god/70">图片库</b>（独立 IndexedDB，与存档不同）里
-                <b className="text-god/70">已删/合并掉的 NPC、已消耗物品</b>残留的头像图——这是"配图都清了、持久化存储仍占几个 GB"的主因，只删孤儿、不动现存角色的图。
+                清理孤儿图片只处理已删除或合并的 NPC、已消耗物品残留的图片，保留现有角色的图片。
+                {desktop && '为保护历史存档，仅移除当前图片库的引用，保留磁盘上的共享文件。'}
               </div>
               {confirmClean && (
                 <div className="rounded border border-blood/40 bg-blood/10 px-2.5 py-2 flex flex-wrap items-center gap-2">
@@ -418,11 +498,11 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
           )}
         </div>
 
-        {/* 自动存档开关（省内存/防大档撑爆）：自动档不含图片，手动「新建存档」才带图 */}
+        {/* 自动存档包含消息内的配图，独立的头像等图片库仅随手动档打包。 */}
         <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1 px-5 max-lg:px-3 py-2 border-b border-edge/60 bg-panel/40 text-[12px] font-mono text-dim">
           <label className="flex items-center gap-1.5 cursor-pointer select-none">
             <input type="checkbox" checked={autoSaveEnabled !== false} onChange={(e) => setAutoSaveEnabled(e.target.checked)} className="accent-god" />
-            <span className={autoSaveEnabled !== false ? 'text-god' : 'text-dim'}>每回合自动存档</span>
+            <span className={autoSaveEnabled !== false ? 'text-god' : 'text-dim'}>{desktop ? '自动存档' : '每回合自动存档'}</span>
           </label>
           {autoSaveEnabled !== false && (
             <label className="flex items-center gap-1.5">
@@ -432,7 +512,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
               <span>回合存一次</span>
             </label>
           )}
-          <span className="text-dim/40 max-lg:basis-full">{autoSaveEnabled !== false ? '自动档不含图片(省内存)；跨设备/备份请用「新建存档」(带图)' : '已关闭——进度不再自动保存，请手动「新建/覆盖存档」'}</span>
+          <span className="text-dim/70 max-lg:basis-full">{autoSaveEnabled !== false ? '自动档保留对话配图和附件。换设备时，请在「跨设备迁移」勾选当前进度，带上头像等独立图片库。' : '自动存档已关闭，请手动新建或覆盖存档。'}</span>
         </div>
 
         {/* ☁️ 云存档（Discord 登录 + 手动上传/下载，含图） */}
@@ -502,20 +582,35 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
           )}
         </div>
 
-        {/* 📁 本地文件夹存档（电脑 Chrome/Edge）：存档写成文件落到真实磁盘，浏览器清存储也删不掉——最稳的防丢 */}
+        {/* 📁 本地文件夹存档 */}
         <div className="shrink-0 border-b border-edge/60 bg-panel/30">
-          <button onClick={() => setFbOpen((v) => !v)} className="w-full flex items-center gap-2 px-5 max-lg:px-3 py-2 text-[12px] font-mono text-dim hover:text-god transition-colors">
-            <span className="text-god/70">📁</span>
-            <span className="font-bold text-slate-200">本地文件夹</span>
-            {fbSupported
-              ? (fbFolder ? <span className="text-god/80 truncate max-w-[45%]">· {fbFolder}{fbAuto && fbPerm === 'granted' ? ' · 自动备份中' : ''}</span> : <span className="text-dim/50">· 防清除·推荐</span>)
-              : <span className="text-dim/40">· 此浏览器不支持</span>}
-            {fbBusy && <span className="animate-spin inline-block">◌</span>}
-            <span className={`ml-auto text-god/50 transition-transform ${fbOpen ? 'rotate-180' : ''}`}>▾</span>
-          </button>
+          <div className="flex items-center pr-5 max-lg:pr-3">
+            <button onClick={() => setFbOpen((v) => !v)} aria-expanded={fbOpen} className="flex-1 min-w-0 flex items-center gap-2 px-5 max-lg:px-3 py-2.5 text-[12px] font-mono text-dim hover:text-god transition-colors">
+              <span className="text-god/70">📁</span>
+              <span className="font-bold text-slate-200 shrink-0">{desktop ? '本地备份与恢复' : '本地文件夹'}</span>
+              {desktop
+                ? <span className="text-dim/60 truncate">· {fbAuto && autoSaveEnabled !== false ? '已启用自动备份' : '备份到应用专属文件夹'}</span>
+                : fbSupported
+                ? (fbFolder ? <span className="text-god/80 truncate max-w-[45%]">· {fbFolder}{fbAuto && fbPerm === 'granted' ? ' · 自动备份中' : ''}</span> : <span className="text-dim/50 truncate">· 防清除·推荐</span>)
+                : <span className="text-dim/40 truncate">· 此浏览器不支持</span>}
+              {fbBusy && <span className="animate-spin inline-block">◌</span>}
+              <span className={`ml-auto text-god/50 transition-transform ${fbOpen ? 'rotate-180' : ''}`}>▾</span>
+            </button>
+            <MigrationPanel messages={messages} refresh={refresh} />
+          </div>
           {fbOpen && (
             <div className="px-5 max-lg:px-3 pb-2.5 space-y-2 text-[12px] font-mono">
-              {!fbSupported ? (
+              {desktop && <StorageStatus key={storageRevision} />}
+              {desktop && <div className="flex flex-wrap gap-2"><LocalLibrary /><FullBackup /></div>}
+              {desktop && <h3 className="font-bold text-slate-200">独立文件备份</h3>}
+              {fbError && (
+                <div className="text-blood break-all" role="alert">{fbError}
+                  <button onClick={fbRefresh} disabled={fbBusy} className="ml-2 text-god underline">重试</button>
+                </div>
+              )}
+              {desktop && !fbFolder ? (
+                !fbError && <div className="text-dim/60">正在检查备份目录…</div>
+              ) : !fbSupported ? (
                 <div className="text-dim/60 leading-relaxed">当前浏览器不支持「选择文件夹」（手机浏览器、Firefox、Safari 都不支持）。请改用上方 <b className="text-god/80">☁️云存档</b>，或下方每个存档的「导出」存成文件备份。</div>
               ) : !fbFolder ? (
                 <div className="space-y-1.5">
@@ -525,20 +620,34 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
               ) : (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-dim">文件夹 <span className="text-god">{fbFolder}</span></span>
-                    <button onClick={fbPick} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-god disabled:opacity-50">更换</button>
-                    <button onClick={fbForget} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-blood disabled:opacity-50">忘记</button>
+                    <span className="text-dim break-all">文件夹 <span className="text-god select-text">{fbFolder}</span></span>
+                    {desktop ? (
+                      <button onClick={fbOpenDirectory} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-god disabled:opacity-50">打开文件夹</button>
+                    ) : (
+                      <>
+                        <button onClick={fbPick} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-god disabled:opacity-50">更换</button>
+                        <button onClick={fbForget} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-blood disabled:opacity-50">忘记</button>
+                      </>
+                    )}
                   </div>
-                  {fbPerm !== 'granted' && (
+                  {desktop && <div className="text-dim/70 leading-relaxed">
+                    备份将当前进度另存为 JSON 文件，每份最多 256 MiB。恢复时会在 SQLite 存档库中新增一个存档，当前进度保持不变。
+                  </div>}
+                  {!desktop && fbPerm !== 'granted' && (
                     <div className="flex items-center gap-2 flex-wrap rounded border border-amber-600/40 bg-amber-900/10 px-2 py-1">
                       <span className="text-amber-400">⚠ 写入权限已失效（刷新后浏览器要求重新授权一次）</span>
                       <button onClick={fbGrant} disabled={fbBusy} className="px-2 py-0.5 border border-amber-500/50 text-amber-300 rounded hover:bg-amber-900/20">授权写入</button>
                     </div>
                   )}
                   <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                    <input type="checkbox" checked={fbAuto} onChange={(e) => fbToggleAuto(e.target.checked)} className="accent-god" />
-                    <span className={fbAuto ? 'text-god' : 'text-dim'}>每回合自动备份到此文件夹（不含图·省空间）</span>
+                    <input type="checkbox" checked={fbAuto} disabled={fbBusy} onChange={(e) => fbToggleAuto(e.target.checked)} className="accent-god" />
+                    <span className={fbAuto ? 'text-god' : 'text-dim'}>{desktop
+                      ? `随自动存档备份（${autoSaveEnabled === false ? '自动存档已关闭，备份暂停' : `每 ${autoSaveEvery || 1} 回合`}，不打包图片库，仅保留一份）`
+                      : '每回合自动备份到此文件夹（不含图·省空间）'}</span>
                   </label>
+                  {desktop && fbAuto && lastAutoBackupError() && (
+                    <div role="alert" className="text-blood break-all">上次自动备份失败，{lastAutoBackupError()}</div>
+                  )}
                   <div className="flex items-center gap-2 flex-wrap">
                     <button onClick={fbBackupNow} disabled={fbBusy} className="px-2.5 py-1 border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-50">💾 立即备份（含图）</button>
                     <button onClick={fbListFiles} disabled={fbBusy} className="px-2.5 py-1 border border-edge text-dim rounded hover:text-god disabled:opacity-50">📂 从文件夹恢复</button>
@@ -549,7 +658,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
                           {fbFiles.map((name) => (
                             <div key={name} className="flex items-center gap-2 rounded border border-edge/60 bg-void/40 px-2 py-1">
                               <span className="flex-1 min-w-0 truncate text-slate-300">{name}</span>
-                              <button onClick={() => fbRestore(name)} disabled={fbBusy} className="px-2 py-0.5 border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-50 shrink-0">导入</button>
+                              <button onClick={() => fbRestore(name)} disabled={fbBusy} className="px-2 py-0.5 border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-50 shrink-0">{desktop ? '导入为新档' : '导入'}</button>
                             </div>
                           ))}
                         </div>
@@ -560,25 +669,32 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
-          {slots.length === 0 ? (
-            <div className="py-16 text-center text-dim/40 text-sm font-mono border border-dashed border-edge rounded-xl">
-              {listErr ? (
-                <div className="px-4 space-y-2">
-                  <div className="text-amber-400/80">⚠ 读取存档列表出错（不等于存档没了）</div>
-                  <div className="text-dim/50 leading-relaxed">多为浏览器 IndexedDB 一时读取失败。<b className="text-dim/70">先刷新页面重试</b>；若仍空，用下方「☁ 云存档 / 📁 本地文件夹 / 自动备份」恢复。当前对局本身没坏，可先点右上「+ 新建存档」另存一份。</div>
-                  <div className="text-dim/25 break-all text-[11px]">{listErr}</div>
-                </div>
-              ) : (
-                <>暂无存档<div className="mt-2 text-dim/30">点右上「+ 新建存档」保存当前进度</div></>
-              )}
+        <div className="shrink-0 p-4 space-y-2">
+          {listErr && (
+            <div role="alert" className="rounded-lg border border-amber-500/40 px-3 py-2 space-y-1 text-[12px] font-mono">
+              <div className="flex items-center gap-2 text-amber-300">
+                {desktop ? '无法读取 SQLite 存档列表' : '无法读取浏览器存档列表'}
+                <button onClick={refresh} disabled={slotsLoading || busy} className="ml-auto text-god underline disabled:opacity-40">重试</button>
+              </div>
+              <div className="text-dim leading-relaxed">
+                {slots.length > 0 && '下方仍显示上次读取的列表。'}
+                {desktop ? '请展开「本地备份与恢复」检查数据库状态，或先将当前进度备份到独立文件。'
+                  : '请重试或刷新页面。也可以从云存档、本地文件夹或自动备份恢复。'}
+              </div>
+              <div className="text-dim/80 break-all select-text">{listErr}</div>
             </div>
-          ) : slots.map((s) => (
+          )}
+          {slots.length === 0 && !listErr && (
+            <div className="py-16 text-center text-dim/40 text-sm font-mono border border-dashed border-edge rounded-xl">
+              {slotsLoading ? '正在读取存档…' : <>暂无存档<div className="mt-2 text-dim/30">点右上「+ 新建存档」保存当前进度</div></>}
+            </div>
+          )}
+          {slots.map((s) => (
             <div key={s.id} className="rounded-lg border border-edge bg-panel/60 px-3 py-2.5 space-y-1.5">
               <div className="flex items-center gap-2">
                 {renaming === s.id ? (
                   <input autoFocus value={renameVal} onChange={(e) => setRenameVal(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') handleRename(s.id); if (e.key === 'Escape') setRenaming(null); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null); }}
                     onBlur={() => handleRename(s.id)}
                     className="flex-1 bg-void border border-god/40 rounded px-2 py-0.5 text-sm font-mono text-slate-100 outline-none" />
                 ) : (
@@ -594,7 +710,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
               </div>
               {s.preview?.lastText && <div className="text-[13px] text-dim/60 leading-relaxed line-clamp-2">{s.preview.lastText}</div>}
 
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <fieldset disabled={busy || !!listErr} className="flex min-w-0 flex-wrap items-center gap-1.5 pt-1 disabled:opacity-50">
                 {confirmLoad === s.id ? (
                   <>
                     <span className="text-[12px] font-mono text-amber-400">读取将覆盖当前进度？</span>
@@ -618,13 +734,13 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
                     <Btn onClick={() => setConfirmLoad(s.id)} cls="border-god/40 text-god hover:bg-god/10">读取</Btn>
                     <Btn onClick={() => handleOverwrite(s)} cls="border-edge text-dim hover:border-god/40 hover:text-god">覆盖</Btn>
                     <Btn onClick={() => { setRenaming(s.id); setRenameVal(s.name); }} cls="border-edge text-dim hover:text-slate-200">改名</Btn>
-                    <Btn onClick={() => exportSlot(s.id)} cls="border-edge text-dim hover:text-slate-200">导出</Btn>
+                    <Btn onClick={() => runSlotAction('导出存档', () => exportSlot(s.id))} cls="border-edge text-dim hover:text-slate-200">导出</Btn>
                     <Btn onClick={() => handleCloudUpload(s)} cls="border-god/30 text-god/80 hover:bg-god/10" title="把这个存档（含图）上传到云端（需先在上方☁️登录）；同名存档会覆盖云端那份">☁️上传</Btn>
                     <Btn onClick={() => setConfirmExtract(s.id)} cls="border-god/30 text-god/80 hover:bg-god/10" title="把这个存档里【主角(B1)的 技能/天赋/副职业/称号】补进当前游戏（按名字去重、只增不减），并把技能树点位同步成此档的以保持一致；不读回整档、不动剧情/其它角色——救「技能丢了但旧档还在」">提主角</Btn>
                     <Btn onClick={() => setConfirmDel(s.id)} cls="border-edge text-dim hover:border-blood/40 hover:text-blood">删除</Btn>
                   </>
                 )}
-              </div>
+              </fieldset>
             </div>
           ))}
 
@@ -632,14 +748,19 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
           <div className="rounded-lg border border-edge/60 bg-panel/20">
             <button onClick={() => setSnapsOpen((v) => !v)} className="w-full flex items-center gap-2 px-3 py-2 text-[12px] font-mono text-dim hover:text-god transition-colors">
               <span className="text-god/60">🛟</span>
-              <span className="font-bold text-slate-300">自动备份{snapsOpen && autoSnaps.length ? ` (${autoSnaps.length})` : ''}</span>
-              <span className="text-dim/40 max-lg:hidden">每回合自动留一份·保最近 {AUTOSNAP_KEEP} 份·供回滚</span>
+              <span className="font-bold text-slate-300">{desktop ? '库内自动快照' : '自动备份'}{snapsOpen && autoSnaps.length ? ` (${autoSnaps.length})` : ''}</span>
+              <span className="text-dim/40 max-lg:hidden">{desktop ? '随自动存档生成' : '每回合自动留一份'}·保最近 {AUTOSNAP_KEEP} 份·供回滚</span>
               <span className={`ml-auto text-god/50 transition-transform ${snapsOpen ? 'rotate-180' : ''}`}>▾</span>
             </button>
             {snapsOpen && (
               <div className="px-3 pb-2 space-y-1.5">
-                {autoSnaps.length === 0 ? (
-                  <div className="text-[12px] font-mono text-dim/40 py-1">暂无自动备份</div>
+                {snapsErr ? (
+                  <div role="alert" className="text-[12px] font-mono text-amber-300 break-all">
+                    {desktop ? '读取库内快照失败' : '读取自动备份失败'}，{snapsErr}
+                    <button onClick={refreshSnaps} className="ml-2 text-god underline">重试</button>
+                  </div>
+                ) : autoSnaps.length === 0 ? (
+                  <div className="text-[12px] font-mono text-dim/40 py-1">{desktop ? '暂无库内快照' : '暂无自动备份'}</div>
                 ) : autoSnaps.map((s) => (
                   <div key={s.id} className="rounded border border-edge/60 bg-void/40 px-2.5 py-1.5 flex items-center gap-2 flex-wrap">
                     <div className="flex-1 min-w-0">
@@ -654,7 +775,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
                       </>
                     ) : confirmDel === s.id ? (
                       <>
-                        <button onClick={() => handleDelete(s.id)} className="px-2 py-0.5 text-[12px] font-mono border border-blood/60 text-blood rounded hover:bg-blood/10">删</button>
+                        <button onClick={() => handleDelete(s.id)} disabled={busy} className="px-2 py-0.5 text-[12px] font-mono border border-blood/60 text-blood rounded hover:bg-blood/10">删</button>
                         <button onClick={() => setConfirmDel(null)} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim rounded">取消</button>
                       </>
                     ) : (
@@ -668,6 +789,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
               </div>
             )}
           </div>
+        </div>
         </div>
       </div>
 

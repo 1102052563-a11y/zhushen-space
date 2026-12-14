@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import { useCharacters, type Skill, type Talent } from './characterStore';
 import { reportFacilityOutcome } from '../systems/facilityBridge';
 

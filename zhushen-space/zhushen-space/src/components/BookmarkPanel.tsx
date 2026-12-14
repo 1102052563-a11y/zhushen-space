@@ -4,22 +4,7 @@ import { useBookmarks, type Bookmark } from '../store/bookmarkStore';
 /* ══════════ ⭐ 坐标（收藏楼层）面板 ══════════
    借鉴 ST-SevenDaysCal「构画」的「坐标」。列表 = 收藏时的**正文快照**（不是指针），
    所以原楼被编辑/重生成/挤出显示窗口/切世界清空，这里照样读得到全文（见 bookmarkStore 注释）。
-   「跳回」是尽力而为：楼还在 DOM 里就滚过去并闪一下，不在就明说，不假装成功。
-   纯前端：不调 API、不注入 AI。 */
-
-/** 尽力跳回原楼：DOM 里找得到就滚过去 + 闪一下描边；找不到返回 false（调用方给提示）。 */
-function jumpToFloor(msgId: number): boolean {
-  const el = document.querySelector(`[data-msg-id="${msgId}"]`) as HTMLElement | null;
-  if (!el) return false;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  // 用内联 style 描边高亮：不依赖 tailwind class（动态类名会被 JIT 清掉）
-  const prev = el.style.outline;
-  el.style.outline = '2px solid rgba(212,175,55,0.65)';
-  el.style.outlineOffset = '6px';
-  el.style.borderRadius = '10px';
-  window.setTimeout(() => { el.style.outline = prev; el.style.outlineOffset = ''; }, 1800);
-  return true;
-}
+   「跳回」通过主列表按消息编号定位，支持尚未挂载和临时隐藏的楼层。 */
 
 function fmtTime(ts: number): string {
   try {
@@ -37,7 +22,7 @@ function preview(text: string): string {
     .trim();
 }
 
-export default function BookmarkPanel({ onClose }: { onClose: () => void }) {
+export default function BookmarkPanel({ onClose, onJump }: { onClose: () => void; onJump: (id: number) => boolean }) {
   const marks = useBookmarks((s) => s.marks);
   const update = useBookmarks((s) => s.update);
   const remove = useBookmarks((s) => s.remove);
@@ -77,8 +62,8 @@ export default function BookmarkPanel({ onClose }: { onClose: () => void }) {
   const say = (s: string) => { setToast(s); window.setTimeout(() => setToast(''), 2400); };
 
   const doJump = (m: Bookmark) => {
-    if (jumpToFloor(m.msgId)) { onClose(); return; }
-    say('这一楼已不在当前显示范围（或已被清空）——快照仍在，可在此阅读全文');
+    if (onJump(m.msgId)) { onClose(); return; }
+    say('当前对话中找不到这一楼，可在收藏中阅读全文。');
   };
 
   const doExport = () => {

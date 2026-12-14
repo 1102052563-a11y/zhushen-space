@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import { buildBuiltinTemplates, BUILTIN_TEMPLATES, type TheaterTemplate } from '../systems/theaterTemplates';
 
 /* ══════════ 🎭 小剧场·花样模板库 · drpg-theater ══════════

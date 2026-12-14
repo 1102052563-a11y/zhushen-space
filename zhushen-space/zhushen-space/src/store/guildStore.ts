@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import type {
   GuildRank, GuildPerk, GuildMember, WeeklyTasks, ChronicleEntry, GuildMe,
 } from '../systems/guildProtocol';

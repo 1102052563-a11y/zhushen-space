@@ -1,9 +1,21 @@
 import { saveDb } from './saveDb';
-import { setResumeFlag } from './resumeFlag';
+import { assertCompleteChat, readMessageWindow } from './messageWindow';
+import { isDesktop } from '../platform';
+import { isStoryImagePlaceholder, isStoryImageToken, materializeStoryImages } from '../platform/storyImages';
+import { gameStorage, commitGameRestore } from '../platform/gameStorage';
+import { sqlite, type Changes } from '../platform/sqlite';
+import { flushDesktopWrites } from '../platform/storageLifecycle';
+import { resumePersistWrites } from './compressedStorage';
+import {
+  commitChatRestore, commitNativeRestore, currentChatRows, liveChatVersion, replaceAll as replaceChat,
+  loadAll as loadChat, loadForDisplay, loadArchive, replaceArchive, clearArchive, type ArchivedMsg,
+} from './chatDb';
+import { isRecord, portableSlot } from './portableSecrets';
+import { PENDING_STARTED_KEY, setResumeFlag } from './resumeFlag';
 import { decompressMaybe, compressWithMark, isCompressed, flushPersistWrites, suspendPersistWrites } from './compressedStorage';   // drpg-misc 压缩存：mergeKeepApi 需解压再合并；flush/suspend=合并写盘下快照读最新值、读档防延迟写盖档
-import { replaceAll as replaceChat, loadAll as loadChat, loadArchive, replaceArchive, clearArchive, type ArchivedMsg } from './chatDb';
 import { bulkPutImg, clearImagesWhere } from './imageDb';
-import { snapshotImages, isSnapshotImageKey, clearSnapshotDomainImages } from './imageSync';
+import { snapshotImages, isSnapshotImageKey, clearSnapshotDomainImages, flushImageSync, suspendImageSync, resumeImageSync } from './imageSync';
+import { flushLibrary } from './wbDb';
 import { useGame } from '../store/gameStore';
 import { useSettings } from '../store/settingsStore';
 import { useItems } from '../store/itemStore';
@@ -30,7 +42,7 @@ import { useComic } from '../store/comicStore';
 import { useOutfits } from '../store/outfitStore';
 import { useTurnInsight } from '../store/turnInsightStore';
 import { useWorldNews } from '../store/worldNewsStore';
-import { useAgentRun } from '../store/agentRunStore';
+import { AGENT_RUN_KEY, agentProgress, useAgentRun } from '../store/agentRunStore';
 import { useAgentSkills } from '../store/agentSkillStore';
 import { useCharacters } from '../store/characterStore';
 import { useMemory } from '../store/memoryStore';
@@ -75,7 +87,7 @@ import { useDbAdvance } from '../store/dbAdvanceStore';   // 数据库推进桌�
 import { DBADV_KEY, mergeDbAdvanceRuntime } from './dbAdvanceRuntime';   // 读档/回退只回滚推进「运行态」(桌面态/stage/scene/recall)，预设+开关保当前
 import { logWarn } from '../utils/log';
 import { writeB1Mirror, clearB1Mirror } from './b1Mirror';
-import { isFolderBackupSupported, folderAutoEnabled, checkPermission as fbCheckPermission, writeFile as fbWriteFile, FOLDER_AUTOSAVE_FILE } from './folderBackup';
+import { isFolderBackupSupported, folderAutoEnabled, checkPermission as fbCheckPermission, writeFile as fbWriteFile, FOLDER_AUTOSAVE_FILE, noteAutoBackupError } from './folderBackup';
 
 /* ── 持久化 store 单一注册表 ──────────────────────────────────────────────
    一份清单同时驱动「存档快照」(snapshotStores/loadSlot 读写 key 的 localStorage JSON)
@@ -111,7 +123,7 @@ const STORES: { key: string; api: any; clear?: () => void }[] = [
   //   读档时由 restoreStores 的 DBADV 分支保留当前值（见 mergeDbAdvanceRuntime）。不给 clear：新游戏由
   //   clearProgress 末尾的显式 clearRuntime() 清运行态、留预设。
   { key: 'drpg-dbadvance',  api: useDbAdvance },
-  { key: 'drpg-agentrun',   api: useAgentRun, clear: () => useAgentRun.getState().clearAll() },   // Agent 正文模式 run journal：进度数据，随存档快照、新游戏清空
+  { key: AGENT_RUN_KEY,     api: useAgentRun, clear: () => useAgentRun.getState().clearAll() },   // Agent 日志与分支记忆是进度，预设和技能另存
   { key: 'drpg-agentskills', api: useAgentSkills },   // Agent 技能/子代理资产库（预设内嵌导入）：配置类，新游戏保留
 
   { key: 'drpg-characters', api: useCharacters, clear: () => useCharacters.setState({ characters: {} }) },
@@ -148,8 +160,8 @@ const STORES: { key: string; api: any; clear?: () => void }[] = [
   { key: 'drpg-npc-core',   api: { setState: () => {} }, clear: () => npcCoreReset() },   // Step 10 NPC 事件核心（溯源审计·IndexedDB·api 占位）
   // 全局交易行·本机托管（tradeClient 自管 localStorage）：挂牌托管物 / 出价托管币 —— 随存档快照 + 新游戏/读档缺失即清，
   //   杜绝"交易行的托管物/币跨存档泄漏进当前背包"。成交去重键 drpg-trade-applied 刻意**不**纳入（保持全局·防跨档重复交付）。
-  { key: 'drpg-trade-escrow',      api: { setState: () => {} }, clear: () => { try { localStorage.removeItem('drpg-trade-escrow'); } catch { /* */ } } },
-  { key: 'drpg-trade-coin-escrow', api: { setState: () => {} }, clear: () => { try { localStorage.removeItem('drpg-trade-coin-escrow'); } catch { /* */ } } },
+  { key: 'drpg-trade-escrow',      api: { setState: () => {} }, clear: () => { try { gameStorage.removeItem('drpg-trade-escrow'); } catch { /* */ } } },
+  { key: 'drpg-trade-coin-escrow', api: { setState: () => {} }, clear: () => { try { gameStorage.removeItem('drpg-trade-coin-escrow'); } catch { /* */ } } },
   { key: 'drpg-skilltree',  api: useSkillTree, clear: () => useSkillTree.setState({ progress: {} }) },
   { key: 'drpg-subproftree', api: useSubProfTree, clear: () => useSubProfTree.setState({ progress: {} }) },
   { key: 'drpg-casino',     api: useCasino, clear: () => useCasino.getState().clearCasino() },
@@ -177,7 +189,7 @@ export function rollbackEvoDomains(snap: { turn: number; stores: Record<string, 
   const restored: string[] = [];
   for (const { key, api } of STORES) {
     if (!ROLLBACK_KEYS.has(key)) continue;
-    const raw = snap.stores[key];
+    const raw = decompressMaybe(snap.stores[key]);
     if (!raw) continue;
     try {
       const o = JSON.parse(raw);
@@ -229,36 +241,55 @@ function snapshotStores(): Record<string, string> {
   flushPersistWrites();   // 合并写盘下 localStorage 可能落后 live state ≤300ms：先强制落盘，快照才不缺最后几笔演化
   const out: Record<string, string> = {};
   for (const { key } of STORES) {
-    const v = localStorage.getItem(key);
+    const v = gameStorage.getItem(key);
     if (v != null) out[key] = v;
   }
   return out;
 }
 
-function buildPreview(messages: any[]): SlotPreview {
-  const last = [...messages].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+function buildPreview(messages: any[], fromLive: boolean): SlotPreview {
+  let last = '';
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'assistant') { last = messages[i].content ?? ''; break; }
+  }
   return {
     // 回合数 = 本存档**累计总回合数**（持久化 miscStore.turnCount，跨任务世界不归零，与状态栏 turnCountRef 同源）；
     // 旧档无此值则回退"对话用户消息数"。不能只用对话里的用户消息数——进入世界会清空对话，会把回合数重置成新世界局部数。
-    turn: useMisc.getState().turnCount || messages.filter((m) => m.role === 'user').length,
+    // 分页时旧档缺少累计值，交给原生端在写入整局的同一事务中统计。
+    turn: useMisc.getState().turnCount || (fromLive ? 0 : messages.reduce((n, m) => n + Number(m.role === 'user'), 0)),
     playerName: usePlayer.getState().profile.name || '主角',
     location: useMisc.getState().worldName || '',
     lastText: String(last).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 90),
   };
 }
 
-/* 组装一个存档槽对象（不落库）——saveSlot 落 IndexedDB、folderBackup 序列化到磁盘文件都复用它。 */
-async function buildSlot(id: string | null, name: string, messages: any[], includeImages = true): Promise<SaveSlot> {
+// 保留对话配图的会话引用，避免读档、改名或复制回退点时往返传输全部图片。
+const localSlot = (id: string) => saveDb.get<SaveSlot>(id, { deferImages: true });
+
+async function previousCreatedAt(id: string) {
+  if (!isDesktop()) return (await saveDb.get<SaveSlot>(id))?.createdAt;
+  return (await saveDb.allMeta<SlotMeta>()).find(s => s.id === id)?.createdAt;
+}
+
+const embedsUndo = (id: string) => id !== UNDO_ID && !id.startsWith(AUTOSNAP_PREFIX);
+
+/* 分页时只提供预览与状态，版本匹配后由 SQLite 将完整正文和回退点写入槽中。 */
+async function buildSlot(id: string | null, name: string, messages: any[], includeImages = true, fromLive = false): Promise<SaveSlot> {
+  if (!fromLive) assertCompleteChat(messages);
+  // 未结算预览只对应本机当前检查点，不能混入分支、回退点或迁移包。
+  if (messages.some(m => m?.role === 'assistant' && m.agentDraft)) {
+    messages = messages.filter(m => m?.role !== 'assistant' || !m.agentDraft);
+  }
   const now = Date.now();
   const realId = id ?? `slot_${now}`;
-  const existing = id ? await saveDb.get<SaveSlot>(id) : null;
+  const createdAt = id ? await previousCreatedAt(id) : undefined;
   // 把「当前回退点」(=上一回合结束态)随档嵌入，让读档后能回退/重新生成属于**本档时间线**的上一回合，
   // 而不必删掉回退点（删掉=读档后回退/重生按钮置灰，正是本次要修的）。嵌入快照不含图片→体积小。
   // 例外：① UNDO_ID 槽自身不嵌（避免 undo-in-undo 套娃）；② 滚动备份(autosnap)按设计保持轻量、不嵌。
   let undo: SaveSlot['data']['undo'];
-  if (realId !== UNDO_ID && !realId.startsWith(AUTOSNAP_PREFIX)) {
+  if (!fromLive && embedsUndo(realId)) {
     try {
-      const up = await saveDb.get<SaveSlot>(UNDO_ID);
+      const up = await localSlot(UNDO_ID);
       // 仅当回退点**有真实对话**才嵌入：空回退点(开局/进入世界时 messagesRef 尚空所记)一旦被读档还原+回退，
       // 会把聊天清空成空白（"回退后清屏"的根因之一）→ 宁可不带，也不带一个会清屏的空回退点。
       if (up?.data && up.data.messages && up.data.messages.length > 0) undo = { stores: up.data.stores, messages: up.data.messages };
@@ -270,22 +301,108 @@ async function buildSlot(id: string | null, name: string, messages: any[], inclu
     id: realId,
     name: name.trim() || `存档 ${new Date(now).toLocaleString()}`,
     appVersion: APP_VERSION,
-    createdAt: existing?.createdAt ?? now,
+    createdAt: createdAt ?? now,
     updatedAt: now,
-    preview: buildPreview(messages),
+    preview: buildPreview(messages, fromLive),
     // 末端楼层 id：分支树用它把本槽挂到主干对应回合上（O(1)，不必载入 data.messages）
     ...(messages.length ? { tipMsgId: Number(messages[messages.length - 1]?.id) || 0 } : {}),
     // 图片(IndexedDB)取内存最新快照打包进存档；includeImages=false 时不打包——降级用，避免大图把整次保存撑爆 IndexedDB 配额而失败
-    data: { stores: snapshotStores(), messages, ...(includeImages ? { images: snapshotImages() } : {}), ...(narrativeArchive ? { narrativeArchive } : {}), ...(undo ? { undo } : {}) },
+    data: { stores: snapshotStores(), messages: fromLive ? [] : messages, ...(includeImages ? { images: snapshotImages() } : {}), ...(narrativeArchive ? { narrativeArchive } : {}), ...(undo ? { undo } : {}) },
   };
   return slot;
 }
 
-/* 新建或覆盖一个存档槽（落 IndexedDB）。 */
-export async function saveSlot(id: string | null, name: string, messages: any[], includeImages = true): Promise<string> {
-  const slot = await buildSlot(id, name, messages, includeImages);
-  await saveDb.put(slot);
+const SAVED_KEYS = new Set(STORES.map(({ key }) => key));
+// 迁移包另设可选配置区，纯配置不重复塞进每个档和回退点。
+const MIGRATION_KEYS = new Set(STORES.filter((s) => s.clear || s.key === DBADV_KEY).map((s) => s.key));
+
+// 读档和导入旧包都只认已归档的日志与 persist/，不接受运行中的快照、指引等临时状态。
+function savedAgentRun(raw: string | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    const saved = JSON.parse(decompressMaybe(raw) ?? 'null');
+    if (!isRecord(saved)) return null;
+    return JSON.stringify({ state: agentProgress(saved.state ?? saved), version: 0 });
+  } catch { return null; }
+}
+
+function portableProgress(source: SaveSlot, migration: boolean): SaveSlot {
+  const slot = portableSlot(source, migration ? MIGRATION_KEYS : SAVED_KEYS);
+  for (const stores of [slot.data.stores, slot.data.undo?.stores]) {
+    if (!stores || !(AGENT_RUN_KEY in stores)) continue;
+    const raw = savedAgentRun(stores[AGENT_RUN_KEY]);
+    if (raw === null) delete stores[AGENT_RUN_KEY];
+    else stores[AGENT_RUN_KEY] = raw;
+  }
+  return slot;
+}
+
+function checkPortableImages(data: SaveSlot['data']) {
+  const temporary = (url: unknown) => isStoryImageToken(url) || isStoryImagePlaceholder(url);
+  const invalid = (m: any) =>
+    (Array.isArray(m?.inputImages) && m.inputImages.some(temporary)) ||
+    (Array.isArray(m?.images) && m.images.some((im: any) => temporary(im?.url)));
+  if ([data.messages, data.undo?.messages, data.narrativeArchive].some(rows => Array.isArray(rows) && rows.some(invalid))
+    || (data.images && Object.values(data.images).some(temporary))) {
+    throw new Error('存档仍含本机临时图片引用。请从原设备重新导出完整存档。');
+  }
+}
+
+/** 脱敏产生独立副本。仅在跨越本机数据库边界时才展开正文配图和用户附件，包括回退点。 */
+export async function externalSlot(slot: SaveSlot, migration = false): Promise<SaveSlot> {
+  const clean = portableProgress(slot, migration);
+  const { data } = clean;
+  // 回退点通常与主线共享大量历史对话。合并还原后再分开，重复配图只需读取一次。
+  const live = data.messages ?? [];
+  const undo = data.undo?.messages ?? [];
+  const combined = undo.length ? live.concat(undo) : live;
+  const expanded = await materializeStoryImages(combined);
+  if (expanded !== combined) {
+    data.messages = undo.length ? expanded.slice(0, live.length) : expanded;
+    if (data.undo && undo.length) data.undo.messages = expanded.slice(live.length);
+  }
+  checkPortableImages(data);
+  return clean;
+}
+
+/** 导出才旁路读取完整消息，保持界面分页。读完再校验版本和总数，防止把跨版本对话导出。 */
+export async function chatForExport(messages: any[]): Promise<any[]> {
+  const expected = isDesktop() ? await liveChatVersion(messages) : undefined;
+  if (!expected) {
+    assertCompleteChat(messages);
+    return messages;
+  }
+  const all = await loadForDisplay();
+  const page = await readMessageWindow({ expected, limit: 1, countUsers: false });
+  if (page.total !== all.length) throw new Error('本机对话读取不完整，请重新导出。');
+  return all;
+}
+
+const currentBackupMessages = (messages: any[]) => messages.length ? chatForExport(messages) : loadChat();
+
+/** id 为空时快照当前进度，未进入游戏时从会话库取对话。全程不覆盖本地槽。 */
+export async function migrationSlot(id: string | null, messages: any[]): Promise<SaveSlot> {
+  const slot = id === null
+    ? await buildSlot(null, '迁移 · 当前进度', await currentBackupMessages(messages))
+    : await saveDb.get<SaveSlot>(id);
+  if (!slot) throw new Error('所选存档已不存在，请重新选择。');
+  return externalSlot(slot, true);
+}
+
+async function writeLocalSlot(id: string | null, name: string, messages: any[], includeImages: boolean, branch?: BranchMeta): Promise<string> {
+  const expected = isDesktop() ? await liveChatVersion(messages) : undefined;
+  const slot = await buildSlot(id, name, messages, includeImages, !!expected);
+  if (branch) slot.branch = branch;
+  if (expected) {
+    await sqlite({ op: 'slotPutLive', slot, expected, embedUndo: embedsUndo(slot.id) });
+  } else {
+    await saveDb.put(slot);
+  }
   return slot.id;
+}
+
+export function saveSlot(id: string | null, name: string, messages: any[], includeImages = true): Promise<string> {
+  return writeLocalSlot(id, name, messages, includeImages);
 }
 
 /* 「立即备份到本地文件夹」：把当前整局（含图）写成带时间戳的 .json 到用户选定的真实磁盘文件夹。
@@ -293,9 +410,9 @@ export async function saveSlot(id: string | null, name: string, messages: any[],
 export async function backupCurrentToFolder(messages: any[]): Promise<string> {
   const now = Date.now();
   const stamp = new Date(now).toLocaleString('sv-SE').replace(/[: ]/g, '-');   // 形如 2026-06-24-12-30-00
-  const slot = await buildSlot(`slot_${now}`, `📁 文件夹备份 ${new Date(now).toLocaleString('zh-CN', { hour12: false })}`, messages, true);
+  const slot = await buildSlot(`slot_${now}`, `📁 文件夹备份 ${new Date(now).toLocaleString('zh-CN', { hour12: false })}`, await currentBackupMessages(messages), true);
   const file = `主神空间-存档-${stamp}.json`;
-  await fbWriteFile(file, JSON.stringify(slot));
+  await fbWriteFile(file, JSON.stringify(await externalSlot(slot)));
   return file;
 }
 
@@ -326,10 +443,13 @@ export async function autoSaveSlot(messages: any[]): Promise<void> {
   // 不在用户手势内 → 只用已 granted 的权限；prompt/denied 一律跳过（面板里引导用户点一下重新授权）。
   try {
     if (isFolderBackupSupported() && (await folderAutoEnabled()) && (await fbCheckPermission(false)) === 'granted') {
-      const slot = await buildSlot(AUTOSAVE_ID, '⏱ 自动存档', messages, false);
-      await fbWriteFile(FOLDER_AUTOSAVE_FILE, JSON.stringify(slot));
+      const slot = await buildSlot(AUTOSAVE_ID, '⏱ 自动存档', await chatForExport(messages), false);
+      await fbWriteFile(FOLDER_AUTOSAVE_FILE, JSON.stringify(await externalSlot(slot)));
     }
-  } catch (e) { logWarn('autoSaveSlot.folder', e); }
+  } catch (e) {
+    if (isDesktop()) noteAutoBackupError(e);
+    logWarn('autoSaveSlot.folder', e);
+  }
   // 主角镜像兜底(随回合更新；仅 B1 非空时写)
   try { writeB1Mirror(); } catch { /* */ }
 }
@@ -341,17 +461,19 @@ export async function autoSaveSlot(messages: any[]): Promise<void> {
 export async function bumpAutoSave(): Promise<void> {
   try {
     if (useSettings.getState().autoSaveEnabled === false) return;
-    const msgs = await loadChat().catch(() => []);
+    const msgs = isDesktop() ? await currentChatRows() : await loadForDisplay();
     await saveSlot(AUTOSAVE_ID, '⏱ 自动存档', msgs, false);
   } catch (e) { logWarn('bumpAutoSave', e); }
 }
 
 export async function hasUndoPoint(): Promise<boolean> {
+  if (isDesktop()) return (await saveDb.keys()).includes(UNDO_ID);
   return !!(await saveDb.get<SaveSlot>(UNDO_ID));
 }
 /* 回退点是否**有真实对话**——回退/重生按钮该不该亮、回退动作该不该执行都看这个：
    空回退点(开局/进入世界时所记，或旧版遗留)一旦载入会把聊天清成空白，故空的一律当"无回退点"。*/
 export async function undoPointHasChat(): Promise<boolean> {
+  if (isDesktop()) return sqlite<boolean>({ op: 'slotHasChat', id: UNDO_ID });
   const s = await saveDb.get<SaveSlot>(UNDO_ID);
   return !!(s?.data?.messages && s.data.messages.length > 0);
 }
@@ -389,15 +511,13 @@ export const BRANCH_KEEP = 12;   // 未收藏的支线保留份数（每份≈�
 const ORIGIN_ICON: Record<BranchMeta['origin'], string> = { regen: '⟳', rollback: '↩', manual: '🔖' };
 
 /** 存一条支线。messages 传**当前实时对话**（含即将被丢弃的那一回合）。返回槽 id；失败返回 null（绝不阻断主流程）。*/
-export async function saveBranchPoint(messages: any[], meta: BranchMeta, name?: string): Promise<string | null> {
+export async function saveBranchPoint(messages: any[], meta: BranchMeta, name?: string, switchingTo?: string): Promise<string | null> {
   try {
     if (!messages?.length) return null;                     // 空对话没有可回收的东西
     const now = Date.now();
-    const id = `${BRANCH_PREFIX}${now}`;
-    const slot = await buildSlot(id, name || `${ORIGIN_ICON[meta.origin]} 支线 ${new Date(now).toLocaleString('zh-CN', { hour12: false })}`, messages, false);
-    slot.branch = meta;
-    await saveDb.put(slot);
-    await pruneBranchPoints();
+    const id = BRANCH_PREFIX + (BRANCH_PREFIX + now === switchingTo ? now + 1 : now);
+    await writeLocalSlot(id, name || `${ORIGIN_ICON[meta.origin]} 支线 ${new Date(now).toLocaleString('zh-CN', { hour12: false })}`, messages, false, meta);
+    await pruneBranchPoints(switchingTo);
     return id;
   } catch (e) { logWarn('saveBranchPoint', e); return null; }
 }
@@ -410,24 +530,31 @@ export async function listBranchPoints(): Promise<SlotMeta[]> {
 }
 
 /** 裁剪：只读主键+meta（游标剥 data），收藏的豁免。 */
-export async function pruneBranchPoints(): Promise<void> {
+export async function pruneBranchPoints(switchingTo?: string): Promise<void> {
   try {
     const metas = await listBranchPoints();
-    const killable = metas.filter((s) => !s.branch?.pinned);            // listBranchPoints 已按新→旧排序
-    for (const old of killable.slice(BRANCH_KEEP)) { try { await saveDb.del(old.id); } catch { /* 删旧支线失败忽略 */ } }
+    // 切换时会先保存当前分支。如果目标刚好是最旧的一条，必须为它保留一个位置。
+    const unpinned = metas.filter(s => !s.branch?.pinned);
+    const keep = BRANCH_KEEP - Number(unpinned.some(s => s.id === switchingTo));
+    for (const old of unpinned.filter(s => s.id !== switchingTo).slice(keep)) {
+      try { await saveDb.del(old.id); } catch { /* 删旧支线失败忽略 */ }
+    }
   } catch (e) { logWarn('pruneBranchPoints', e); }
 }
 
-/** 收藏/取消收藏。要改 branch 字段就得整槽读回再写——只在玩家点按时发生，不在热路径上。 */
+/** 桌面直接修改槽的预览和顶层字段，不向前端发送存档正文。 */
 export async function setBranchPinned(id: string, pinned: boolean): Promise<void> {
-  const slot = await saveDb.get<SaveSlot>(id);
+  if (isDesktop()) return sqlite({ op: 'slotEditMeta', id, pinned });
+  const slot = await localSlot(id);
   if (!slot?.branch) return;
   slot.branch = { ...slot.branch, pinned };
   await saveDb.put(slot);
 }
 
 export async function renameBranchPoint(id: string, name: string): Promise<void> {
-  const slot = await saveDb.get<SaveSlot>(id);
+  if (!name.trim()) return;
+  if (isDesktop()) return sqlite({ op: 'slotEditMeta', id, name: name.trim() });
+  const slot = await localSlot(id);
   if (!slot) return;
   slot.name = name.trim() || slot.name;
   await saveDb.put(slot);
@@ -445,7 +572,7 @@ export async function clearBranchPoints(): Promise<void> {
   } catch (e) { logWarn('clearBranchPoints', e); }
 }
 
-export const PENDING_STARTED_KEY = 'drpg-pending-started';
+export { PENDING_STARTED_KEY };
 
 /* 读档时保留「当前」的设备级配置，不被存档里的旧配置覆盖——这些属全局设置，不该绑定到具体存档：
    - API（键名含 "api"：api/textApi/各功能*Api/apiLibrary/apiRoutes/*UseSharedApi）；
@@ -456,7 +583,7 @@ function mergeKeepApi(key: string, savedJson: string): string {
   try {
     // 兼容压缩存的 store（如 drpg-misc·lzStorage）：存/取都可能是 LZ 压缩串，先解成明文 JSON 再合并，
     //   合并后按**存档值原本的格式**回写（压缩存回压缩）——否则解析失败会走 catch 原样返回、丢掉"保当前 API"的意义（miscApi 被读档回滚）。
-    const curPlain = decompressMaybe(localStorage.getItem(key));
+    const curPlain = decompressMaybe(gameStorage.getItem(key));
     const savedPlain = decompressMaybe(savedJson);
     if (!curPlain || savedPlain == null) return savedJson;
     const sv = JSON.parse(savedPlain), cv = JSON.parse(curPlain);
@@ -479,16 +606,58 @@ async function prevAutosnapSlot(curId: string): Promise<SaveSlot | null> {
       .sort();   // 键=autosnap_<13位时间戳>·等长→字符串序即时间序（升序：旧→新）
     const idx = keys.indexOf(curId);
     if (idx <= 0) return null;   // 没找到 或 已是最旧一份 → 无更早快照
-    return (await saveDb.get<SaveSlot>(keys[idx - 1])) ?? null;
-  } catch { return null; }
+    return (await localSlot(keys[idx - 1])) ?? null;
+  } catch (error) {
+    if (isDesktop()) throw error;
+    return null;
+  }
 }
 
-/* 读取存档：把快照写回 localStorage，对话历史写回 IndexedDB（chatDb），整页 reload。
-   reload 让 zustand persist 各 store 与 gameStore（模块初始化时读 localStorage）一并恢复；
-   对话历史由 App 挂载时从 chatDb 读回。这是混合持久化下最稳的方案。*/
+// 读手动存档时沿用它自己的回退点，滚动备份则使用上一份快照。绝不串用旧时间线。
+async function restoredUndo(slot: SaveSlot): Promise<SaveSlot | undefined> {
+  const undo = slot.data.undo;
+  if (undo?.messages?.length) {
+    return { ...slot, id: UNDO_ID, name: '↩ 回退点', data: { stores: undo.stores, messages: undo.messages } };
+  }
+  if (slot.id.startsWith(AUTOSNAP_PREFIX)) {
+    const prev = await prevAutosnapSlot(slot.id);
+    if (prev?.data?.messages?.length) return { ...prev, id: UNDO_ID, name: '↩ 回退点' };
+  }
+}
+
+interface SlotHead {
+  stores: Record<string, string>;
+  token: string;
+}
+interface UndoHead extends SlotHead {
+  hasChat: boolean;
+  legacy: boolean;
+}
+type RestoreSource = { slot: SaveSlot; head?: never } | { slot?: never; head: SlotHead; expected?: string };
+
+async function readRestoreSource(id: string): Promise<RestoreSource | undefined> {
+  if (isDesktop()) {
+    const expected = await liveChatVersion();
+    if (id !== UNDO_ID) {
+      const head = await sqlite<SlotHead | null>({ op: 'slotRestoreHead', id });
+      return head ? { head, expected } : undefined;
+    }
+    const head = await sqlite<UndoHead | undefined>({ op: 'slotUndoHead' });
+    if (!head?.hasChat) return;
+    // 旧回退点可能附带独立图片或过往世界正文，仍需按普通存档恢复所有域。
+    if (!head.legacy) return { head, expected };
+  }
+  const slot = await localSlot(id);
+  if (slot) return { slot };
+}
+
+/* 桌面端在同一笔 SQLite 事务中切换游戏状态、图片引用、当前对话、随档归档与回退点。
+   网页端保留原有储存位置。两端都在完成后重载，重新初始化各 store。 */
 export async function loadSlot(id: string): Promise<boolean> {
-  const slot = await saveDb.get<SaveSlot>(id);
-  if (!slot) return false;
+  const source = await readRestoreSource(id);
+  if (!source) return false;
+  const { slot, head } = source;
+  const stores = slot ? slot.data.stores : head.stores;
   // ★合并写盘挂起：先把排程中的写 flush（下方 mergeKeepApi / KEEP_CURRENT 读到的才是最新配置），
   //   随后到 reload 前**丢弃**一切新的 persist 写——否则后台演化阶段的 300ms 延迟写会落在
   //   restoreStores() 与 reload 之间，绕过下面苦心维持的「零 async 窗口」保证、把快照又盖回去。
@@ -506,21 +675,67 @@ export async function loadSlot(id: string): Promise<boolean> {
   // ⚠ drpg-agentskills（Agent 技能包/子代理/作者指令）同属**设备级配置资产**：它由「导入了哪些 Agent 预设」决定，
   //   与具体存档无关、跨档共享。曾漏加 → 读一个「资产入库之前存的档」会把快照里的空库写回，
   //   技能包与子代理**当场蒸发**（Discord 实报「我的 agent 呢 / skill 也会消失」，2026-08-02 修）。
-  const KEEP_CURRENT = new Set(['drpg-settings', 'drpg-agentskills']);
-  // ★store 快照写回 localStorage 见下方 restoreStores()——**故意放到所有 await 之后、reload 之前执行**。
-  const restoreStores = () => {
+  // 生图服务含独立的密钥与代理地址，读入无密钥的备份也要保留设备当前的连接配置。
+  const KEEP_CURRENT = new Set(['drpg-settings', 'drpg-agentskills', 'drpg-image-gen']);
+  const restoredStates = (): Changes => {
+    const changes: Changes = {};
     for (const { key } of STORES) {
       if (KEEP_CURRENT.has(key)) continue;   // 全局配置：保留当前，不被存档快照覆盖
-      const v = slot.data.stores[key];
-      if (key === DBADV_KEY) {               // 数据库推进：只回滚运行态(桌面态/stage/scene/recall)，预设+开关保当前
-        const merged = mergeDbAdvanceRuntime(v, localStorage.getItem(key));
-        if (merged != null) localStorage.setItem(key, merged);
+      const v = stores[key];
+      if (key === AGENT_RUN_KEY) {
+        // 旧档和旧回退点缺该键时显式清空，绝不沿用当前分支的记忆。
+        changes[key] = savedAgentRun(v);
         continue;
       }
-      if (typeof v === 'string') localStorage.setItem(key, mergeKeepApi(key, v));   // API 配置不随存档回滚
-      else if (CLEAR_ON_MISSING.has(key)) localStorage.removeItem(key);             // 仅较新功能缓存缺失才清（防泄漏）；核心存档一律保留当前，绝不抹
+      if (key === DBADV_KEY) {               // 数据库推进：只回滚运行态(桌面态/stage/scene/recall)，预设+开关保当前
+        const merged = mergeDbAdvanceRuntime(v, gameStorage.getItem(key));
+        if (merged != null) changes[key] = merged;
+        continue;
+      }
+      if (typeof v === 'string') changes[key] = mergeKeepApi(key, v);
+      else if (key === 'drpg-misc' && id !== UNDO_ID) {
+        // 早期存档可能连杂项快照都没有。只移除上一局的累计回合数，重载后按目标档玩家楼数回填。
+        // 其余字段继续遵循缺档保护，包含本机 API、预设及无法从旧档重建的资料。
+        const current = gameStorage.getItem(key);
+        const plain = decompressMaybe(current);
+        if (plain) {
+          let misc: unknown;
+          try { misc = JSON.parse(plain); }
+          catch (error) { logWarn('saveManager.legacyTurnCount', error); }
+          if (isRecord(misc) && isRecord(misc.state) && 'turnCount' in misc.state) {
+            delete misc.state.turnCount;
+            const json = JSON.stringify(misc);
+            changes[key] = isCompressed(current) ? compressWithMark(json) : json;
+          }
+        }
+      } else if (CLEAR_ON_MISSING.has(key)) changes[key] = null;
     }
+    return changes;
   };
+  if (isDesktop()) {
+    try {
+      await flushLibrary();
+      await flushImageSync();
+      suspendImageSync();
+      if (head) {
+        await commitGameRestore(restoredStates(), changes => commitNativeRestore(() => {
+          const fields = { changes, token: head.token, expected: source.expected };
+          return id === UNDO_ID ? sqlite({ op: 'restoreUndo', ...fields }) : sqlite({ op: 'restoreSlot', id, ...fields });
+        }));
+      } else {
+        const messages = slot.data.messages ?? [];
+        await commitGameRestore(restoredStates(), changes => commitChatRestore(messages, async () => {
+          const keepUndo = id === UNDO_ID;
+          const undo = keepUndo ? undefined : await restoredUndo(slot);
+          await sqlite({ op: 'restore', changes, messages, archive: slot.data.narrativeArchive, images: slot.data.images, undo, keepUndo });
+        }, true));
+      }
+    } catch (error) {
+      resumeImageSync();
+      resumePersistWrites();
+      throw error;
+    }
+  }
   // 图片：按域覆盖 IndexedDB（reload 后由 hydrateImages 回填到各 store/内存缓存）。
   // 仅当快照带了图片才清+写；不带图片的快照（如降级保存的回退点）保留现有图片，避免回退把图全清掉。
   // 只清**快照域**(player/npc/item/map/outfit)再回填，不再无差别 clearAllImg——joy-girl:/enhance-boss:/shop-*:
@@ -528,49 +743,31 @@ export async function loadSlot(id: string): Promise<boolean> {
   // outfit: 域兼容旧档：修复前的快照不带衣柜图 → 读这种档时该域**不清**（同设备衣柜图保留，不再像 clearAllImg 一样丢光）；
   //   新快照带了衣柜图则正常先清后回填。
   try {
-    if (slot.data.images) {
+    if (!isDesktop() && slot?.data.images) {
       const imgs = slot.data.images;
       const snapHasOutfit = Object.keys(imgs).some((k) => k.startsWith('outfit:'));
       await clearImagesWhere((k) => isSnapshotImageKey(k) && (snapHasOutfit || !k.startsWith('outfit:')));
       await bulkPutImg(imgs);
     }
   } catch (e) { logWarn('saveManager.loadSlot.images', e); }
-  await replaceChat(slot.data.messages ?? []);   // 覆盖当前对话为存档对话
-  // 过往世界正文归档：仅当该档**带了**归档才还原（手动档带）；自动档/回退点/旧档不带 → 保留当前全局归档不动
-  // （同一时间线本就正确，不会因读个不带归档的回退点而把过往世界从导出里抹掉）。
-  if (slot.data.narrativeArchive !== undefined) {
-    try { await replaceArchive(slot.data.narrativeArchive); } catch (e) { logWarn('saveManager.loadSlot.archive', e); }
+  if (!isDesktop() && slot) {
+    await replaceChat(slot.data.messages ?? []);
+    if (slot.data.narrativeArchive !== undefined) {
+      try { await replaceArchive(slot.data.narrativeArchive); } catch (e) { logWarn('saveManager.loadSlot.archive', e); }
+    }
+    if (id !== UNDO_ID) {
+      try {
+        const undo = await restoredUndo(slot);
+        if (undo) await saveDb.put(undo);
+        else await saveDb.del(UNDO_ID);
+      } catch (e) { logWarn('saveManager.loadSlot.undoRestore', e); }
+    }
+    // 网页需放在所有异步操作后写回，防止后台演化覆盖刚恢复的状态。
+    for (const [key, value] of Object.entries(restoredStates())) {
+      if (value === null) gameStorage.removeItem(key);
+      else gameStorage.setItem(key, value);
+    }
   }
-  // 回退点与时间线绑定：读「用户存档」时——
-  //  · 若该档随身带了**属于它自己时间线**的回退点(slot.data.undo，存档时嵌入=该档上一回合结束态)，
-  //    就把它还原成回退点 → 读档后可立刻「回退上一回合 / 重新生成」本档的上一回合（本次修复）。
-  //  · 旧档无嵌入回退点 → 删掉旧回退点；否则会留下读档前那条时间线的回退点，回退会乱跳到别的时间线。
-  // 注意：回退/重新生成自身也走 loadSlot(UNDO_ID)，那种情况 id===UNDO_ID，不动回退点（否则连续回退失效）。
-  if (id !== UNDO_ID) {
-    try {
-      if (slot.data.undo && slot.data.undo.messages && slot.data.undo.messages.length > 0) {
-        const u = slot.data.undo;   // 手动档/⏱自动存档：随身嵌了回退点 → 直接还原（仅有真实对话的·空的不还原防回退清屏）
-        await saveDb.put({ ...slot, id: UNDO_ID, name: '↩ 回退点', data: { stores: u.stores, messages: u.messages } });
-      } else if (id.startsWith(AUTOSNAP_PREFIX)) {
-        // 🛟自动备份(autosnap)按设计不嵌回退点(省体积)；读某份 autosnap 时，用**上一份 autosnap**(=上一回合结束态)当回退点，
-        //   → 读自动备份后也能「回退上一回合 / 重新生成」本回合（用户报"读档了就不能回退"的根因）。最旧一份无更早快照 → 删回退点。
-        const prev = await prevAutosnapSlot(id);
-        if (prev?.data?.messages && prev.data.messages.length > 0) {
-          await saveDb.put({ ...prev, id: UNDO_ID, name: '↩ 回退点' });
-        } else {
-          await saveDb.del(UNDO_ID);
-        }
-      } else {
-        await saveDb.del(UNDO_ID);   // 无嵌入回退点的其它档（旧档等）→ 删旧回退点，防回退乱跳到别的时间线
-      }
-    } catch (e) { logWarn('saveManager.loadSlot.undoRestore', e); }
-  }
-  // ★把 store 快照写回 localStorage 放到【所有 await 之后、reload 之前】的最后一刻——否则上面那几个 await
-  //   （图片/对话/归档/回退点 的 IndexedDB 操作）期间，仍存活的 store（或此刻还在后台跑、刚发放奖励的**异步演化阶段**，
-  //   如物品/结算阶段）会把【当前·未回退】的值 persist 覆盖掉刚写回的快照，reload 后就 hydrate 成没回退的旧值——
-  //   这正是「⟳重新生成 不回退乐园币/物品数量、每 roll 一次奖励重复入账」的根因（live store 盖 localStorage）。
-  //   放最后 = 写回与 reload 之间零 async 窗口，杜绝被盖。
-  restoreStores();
   flagCoresReseed();   // 阶段1：reload 后清空事件核心 IDB、从恢复后的 store 重播影子基线（避读档/回退后旧核心 vs 新 store 假漂移·race-free）
   setResumeFlag(PENDING_STARTED_KEY);   // localStorage+TTL：跨 reload 稳定存活（手机/PWA 下 sessionStorage 会丢→读档弹回主界面）
   location.reload();
@@ -585,8 +782,10 @@ export async function loadSlot(id: string): Promise<boolean> {
 export async function extractPlayerFromSlot(
   id: string,
 ): Promise<{ counts: { skills: number; traits: number; subProfessions: number; titles: number }; added: string[]; treeApplied: boolean } | null> {
-  const slot = await saveDb.get<SaveSlot>(id);
-  const raw = decompressMaybe(slot?.data?.stores?.['drpg-characters']);   // drpg-characters 现为 lz 压缩存
+  const stores = isDesktop()
+    ? (await sqlite<SlotHead | null>(id === UNDO_ID ? { op: 'slotUndoHead' } : { op: 'slotRestoreHead', id }))?.stores
+    : (await localSlot(id))?.data.stores;
+  const raw = decompressMaybe(stores?.['drpg-characters']);   // drpg-characters 现为 lz 压缩存
   if (!raw) return null;
   let savedB1: any = null;
   try { savedB1 = JSON.parse(raw)?.state?.characters?.B1; } catch { return null; }
@@ -620,7 +819,7 @@ export async function extractPlayerFromSlot(
   // 整体拷贝 progress.B1（不做字段级合并，零风险）；树定义并集（保留当前没有的，带回该档的）。
   let treeApplied = false;
   try {
-    const treeRaw = slot?.data?.stores?.['drpg-skilltree'];
+    const treeRaw = stores?.['drpg-skilltree'];
     const ts = treeRaw ? JSON.parse(treeRaw)?.state : null;
     const savedProg = ts?.progress?.B1;
     if (savedProg) {
@@ -645,7 +844,9 @@ export async function extractPlayerFromSlot(
 }
 
 export async function renameSlot(id: string, name: string) {
-  const slot = await saveDb.get<SaveSlot>(id);
+  if (!name.trim()) return;
+  if (isDesktop()) return sqlite({ op: 'slotEditMeta', id, name: name.trim(), updatedAt: Date.now() });
+  const slot = await localSlot(id);
   if (!slot) return;
   slot.name = name.trim() || slot.name;
   slot.updatedAt = Date.now();
@@ -704,7 +905,7 @@ export async function getStorageStatus(): Promise<{ supported: boolean; persiste
 export async function exportSlot(id: string) {
   const slot = await saveDb.get<SaveSlot>(id);
   if (!slot) return;
-  const blob = new Blob([JSON.stringify(slot, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify(await externalSlot(slot), null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -734,12 +935,16 @@ async function archivePreviousRun(): Promise<void> {
   const now = Date.now();
   const id = `${ARCHIVE_PREFIX}${now}`;
   const name = `🗄 上一局存档 ${new Date(now).toLocaleString('zh-CN', { hour12: false })}`;
-  const msgs = await loadChat().catch(() => []);
+  const msgs = isDesktop() ? await currentChatRows() : await loadForDisplay();
   try {
     await saveSlot(id, name, msgs, true);            // 含图：整局完整可恢复
   } catch (e) {
     logWarn('archivePreviousRun:withImages', e);     // 含图可能撞 IndexedDB 配额 → 退化成轻量(无图)档，至少保住六维/技能/NPC/对话
-    try { await saveSlot(id, `${name}（无图）`, msgs, false); } catch (e2) { logWarn('archivePreviousRun:noImages', e2); return; }
+    try { await saveSlot(id, `${name}（无图）`, msgs, false); } catch (e2) {
+      if (isDesktop()) throw e2;
+      logWarn('archivePreviousRun:noImages', e2);
+      return;
+    }
   }
   // 只保留最近 ARCHIVE_KEEP 份「上一局存档」，超出按时间删旧（键=slot_archive_<13位时间戳>，等长→字符串序即时间序）
   try {
@@ -756,7 +961,10 @@ async function archivePreviousRun(): Promise<void> {
  *  供「新游戏」与「开局角色创建」复用——后者清完再写入新角色。 */
 export async function clearProgress(): Promise<void> {
   // 防误清：真正清空前，先把当前这局整存成「上一局存档」(手动档,不随以后清空消失)——哪怕误开新游戏也能捞回整局。
-  try { await archivePreviousRun(); } catch (e) { logWarn('clearProgress:archive', e); }
+  try { await archivePreviousRun(); } catch (e) {
+    if (isDesktop()) throw e;
+    logWarn('clearProgress:archive', e);
+  }
   // 各「进度」store 清空 → 从单一注册表 STORES 派生（带 clear 的才清；config/预设 store 无 clear 故自动保留）。
   // 「保存」与「清空」共用同一份 STORES，加新 store 只改一处，杜绝两份清单漂移。
   for (const s of STORES) {
@@ -787,6 +995,7 @@ export async function clearProgress(): Promise<void> {
   // 合并写盘：上面各 store clear() 的「空状态」写还在 300ms 排程里——立即落盘，
   // 确保紧随其后的 reload（newGame）后不会 hydrate 回旧进度。
   flushPersistWrites();
+  if (isDesktop()) await flushDesktopWrites();
 }
 
 export async function newGame(): Promise<void> {
@@ -796,18 +1005,41 @@ export async function newGame(): Promise<void> {
   location.reload();
 }
 
+/** 单档 JSON、云存档和迁移包统一走白名单 + 新槽，绝不直接启用或覆盖当前存档。 */
+export async function importSlots(input: SaveSlot[], migration = false): Promise<string[]> {
+  const slots = input.map((source) => {
+    const slot = portableProgress(source, migration);
+    const { data, preview } = slot;
+    if ((data.messages != null && !Array.isArray(data.messages)) ||
+      (data.undo && !Array.isArray(data.undo.messages)) ||
+      (data.narrativeArchive != null && !Array.isArray(data.narrativeArchive)) ||
+      (data.images != null && !isRecord(data.images))) {
+      throw new Error('存档格式不正确或没有可识别的进度。');
+    }
+    if (data.images) {
+      data.images = Object.fromEntries(Object.entries(data.images)
+        .filter(([key, value]) => isSnapshotImageKey(key) && typeof value === 'string'));
+    }
+    data.messages ??= [];
+    checkPortableImages(data);
+    slot.id = `slot_${Date.now()}_${crypto.getRandomValues(new Uint32Array(2)).join('_')}`;
+    slot.updatedAt = Date.now();
+    if (!Number.isFinite(slot.createdAt)) slot.createdAt = slot.updatedAt;
+    if (typeof slot.name !== 'string') slot.name = '导入存档';
+    if (typeof slot.appVersion !== 'string') slot.appVersion = '';
+    slot.preview = {
+      turn: Number.isFinite(preview?.turn) ? preview.turn : 0,
+      playerName: typeof preview?.playerName === 'string' ? preview.playerName : '主角',
+      location: typeof preview?.location === 'string' ? preview.location : '',
+      lastText: typeof preview?.lastText === 'string' ? preview.lastText : '',
+    };
+    return slot;
+  });
+  await saveDb.addMany(slots);
+  return slots.map(({ id }) => id);
+}
+
 export async function importSlot(raw: string): Promise<string> {
-  const slot = JSON.parse(raw) as SaveSlot;
-  if (!slot?.data?.stores) throw new Error('存档格式不正确');
-  // 仅保留白名单 store，避免脏数据
-  const allowed = new Set(STORES.map((s) => s.key));
-  slot.data.stores = Object.fromEntries(
-    Object.entries(slot.data.stores).filter(([k]) => allowed.has(k)),
-  );
-  slot.id = `slot_${Date.now()}`;          // 导入生成新 id，避免覆盖现有
-  slot.updatedAt = Date.now();
-  if (!slot.createdAt) slot.createdAt = slot.updatedAt;
-  if (!Array.isArray(slot.data.messages)) slot.data.messages = [];
-  await saveDb.put(slot);
-  return slot.id;
+  const [id] = await importSlots([JSON.parse(raw)]);
+  return id;
 }

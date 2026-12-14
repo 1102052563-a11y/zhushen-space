@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 // TTS 朗读设置（全局偏好，非存档进度——独立持久化，不进 saveManager 快照，与界面外观设置同类）。
 // MVP 只用到 rate/voiceURI（🔊 手动朗读）；enabled/autoPlayLatest 供 V2「自动念最新回合」用。

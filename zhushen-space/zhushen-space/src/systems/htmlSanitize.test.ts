@@ -3,10 +3,28 @@
    消毒本体是 DOMPurify 库职责（浏览器端才真跑）。 */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { scopeCss, extractStyleBlocks, dropExternalCssUrls, renderScopedStyles, extractHtmlFences } from './htmlSanitize';
-import { toHtmlWithImages } from './narrativeHtml';
+import { scopeCssCached, scopedCssCacheUsage } from './htmlSanitize';
+import { clearNarrativeHtmlCache, toHtmlWithImages } from './narrativeHtml';
 import { useSettings } from '../store/settingsStore';
 
 const SCOPE = '.narrative-content';
+
+it('楼内 CSS 跳过超长和内嵌图片，按 2 MiB 淘汰并随正文清空', () => {
+  clearNarrativeHtmlCache();
+  for (const css of ['x'.repeat(120_001), '.img{background:url(data:image/png;base64,AAAA)}']) {
+    expect(scopeCssCached(css, SCOPE)).toBe(scopeCss(css, SCOPE));
+  }
+  expect(scopedCssCacheUsage()).toEqual({ entries: 0, textBytes: 0 });
+  for (let i = 0; i < 30; i++) {
+    const css = '/*' + 'x'.repeat(65_000) + '*/.card' + i + '{color:red}';
+    expect(scopeCssCached(css, SCOPE)).toBe(scopeCss(css, SCOPE));
+  }
+  const usage = scopedCssCacheUsage();
+  expect(usage.entries).toBe(16);
+  expect(usage.textBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
+  clearNarrativeHtmlCache();
+  expect(scopedCssCacheUsage()).toEqual({ entries: 0, textBytes: 0 });
+});
 
 describe('scopeCss 选择器作用域化', () => {
   it('普通选择器加前缀；多选择器逐个加', () => {

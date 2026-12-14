@@ -53,7 +53,7 @@ export interface BranchTreeModel {
   laneCount: number;
   turnCount: number;      // 主干总回合（未截断前）
   shown: number;          // 实际画出的主干回合数
-  orphans: SlotLite[];    // 挂不上主干的支线（分叉点已不在当前对话里，多半来自另一条时间线）
+  orphans: SlotLite[];    // 本页以外的支线及没有父回合的旧记录
 }
 
 // ── 布局常量（面板里 SVG 直接用这套坐标）──
@@ -118,9 +118,40 @@ export interface BuildInput {
 
 export function buildBranchTree({ messages, branches, jumpables = [], limit = DEFAULT_LIMIT }: BuildInput): BranchTreeModel {
   const allRows = splitTurns(messages);
-  const cut = Math.max(0, allRows.length - Math.max(1, limit));
-  const rows = allRows.slice(cut);
+  return buildBranchPage(turnPage(allRows, {}, Math.max(1, limit)), branches, jumpables);
+}
 
+export interface TurnPage {
+  start: number;
+  total: number;
+  rows: TurnRow[];
+  nextTipId: number | null;
+}
+
+export type BranchCursor = { end?: number; parentId?: number };
+
+// 与 SQLite 端同样从末端分组。第一页可能不足一页，向后翻时仍能对齐。
+export function turnPage(all: TurnRow[], { end, parentId }: BranchCursor, limit = DEFAULT_LIMIT): TurnPage {
+  const total = all.length;
+  const last = parentId == null ? Math.min(total, end ?? total)
+    : total - Math.floor(Math.max(0, total - Math.max(1, attachIndex(all, parentId) + 1)) / limit) * limit;
+  const start = Math.max(0, last - limit);
+  return { rows: all.slice(start, last), start, total, nextTipId: all[last]?.tipMsgId ?? null };
+}
+
+export function branchNode(b: SlotLite, lane = 1, x = 0, y = 0): TreeNode {
+  return {
+    key: b.id, kind: 'branch', lane, x, y,
+    turn: b.preview?.turn ?? 0,
+    title: b.name,
+    text: b.branch?.note || b.preview?.lastText || '',
+    tipMsgId: b.tipMsgId ?? -1,
+    slotId: b.id, slotName: b.name, at: b.updatedAt,
+    origin: b.branch?.origin, pinned: b.branch?.pinned,
+  };
+}
+
+export function buildBranchPage({ rows, total, nextTipId }: TurnPage, branches: SlotLite[], jumpables: SlotLite[] = []): BranchTreeModel {
   // 主干上每个 tip 楼层 → 最新的那个可跳转槽（同一回合有多份备份时取最近的）
   const jumpBy = new Map<number, SlotLite>();
   for (const s of jumpables) {
@@ -145,7 +176,7 @@ export function buildBranchTree({ messages, branches, jumpables = [], limit = DE
       text: r.text || r.userText,
       tipMsgId: r.tipMsgId,
       slotId: j?.id, slotName: j?.name, at: j?.updatedAt,
-      current: i === rows.length - 1,
+      current: nextTipId == null && i === rows.length - 1,
     });
     if (i > 0) edges.push({ key: `s${i}`, x1: X0, y1: rowY(i - 1), x2: X0, y2: rowY(i) });
   });
@@ -156,7 +187,8 @@ export function buildBranchTree({ messages, branches, jumpables = [], limit = DE
   for (const b of [...branches].sort((a, x) => a.updatedAt - x.updatedAt)) {
     const pid = b.branch?.parentMsgId;
     if (typeof pid !== 'number') { orphans.push(b); continue; }
-    const idx = attachIndex(rows, pid);
+    // 下一页首回合及以后的支线不能错挂到本页最后一个节点。
+    const idx = nextTipId != null && pid >= nextTipId ? -1 : attachIndex(rows, pid);
     // 分叉点落在被截断的早期，或压根不在这条对话里 → 归为「游离支线」，另列不上树
     if (idx < 0) { orphans.push(b); continue; }
     (byParent.get(idx) ?? byParent.set(idx, []).get(idx)!).push(b);
@@ -169,17 +201,7 @@ export function buildBranchTree({ messages, branches, jumpables = [], limit = DE
       laneCount = Math.max(laneCount, lane + 1);
       const x = X0 + lane * LANE_W;
       const y = rowY(idx) + ROW_H * 0.55;
-      nodes.push({
-        key: b.id,
-        kind: 'branch',
-        lane, x, y,
-        turn: b.preview?.turn ?? 0,
-        title: b.name,
-        text: b.branch?.note || b.preview?.lastText || '',
-        tipMsgId: b.tipMsgId ?? -1,
-        slotId: b.id, slotName: b.name, at: b.updatedAt,
-        origin: b.branch?.origin, pinned: b.branch?.pinned,
-      });
+      nodes.push(branchNode(b, lane, x, y));
       edges.push({ key: `b${b.id}`, x1: X0, y1: rowY(idx), x2: x, y2: y, dashed: true });
     });
   }
@@ -189,7 +211,7 @@ export function buildBranchTree({ messages, branches, jumpables = [], limit = DE
     width: X0 + laneCount * LANE_W + 60,
     height: Y0 + Math.max(1, rows.length) * ROW_H + 40,
     laneCount,
-    turnCount: allRows.length,
+    turnCount: total,
     shown: rows.length,
     orphans,
   };

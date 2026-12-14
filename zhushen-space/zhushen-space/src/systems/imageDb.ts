@@ -4,23 +4,11 @@
    快照域 player/npc:/item:/npcitem:/map:/outfit:（读档先清后回填、新游戏清空）
    + 全局配置域 joy-girl:/enhance-boss:/shop-*:（名册/店铺定义不随档回滚，读档/新游戏保留）
 ════════════════════════════════════════════ */
-const DB_NAME = 'drpg-images';
-const STORE = 'img';
-const VERSION = 1;
-
-let dbp: Promise<IDBDatabase> | null = null;
-function db(): Promise<IDBDatabase> {
-  if (dbp) return dbp;
-  dbp = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, VERSION);
-    req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE); };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  return dbp;
-}
+import { isDesktop } from '../platform';
+import { editImages, imageMeta, readImage, readImages, openImageDb as db, IMAGE_STORE as STORE } from '../platform/images';
 
 export async function putImg(key: string, dataUrl: string): Promise<void> {
+  if (isDesktop()) return editImages([[key, dataUrl]], []);
   const d = await db();
   return new Promise((resolve, reject) => {
     const tx = d.transaction(STORE, 'readwrite');
@@ -32,6 +20,7 @@ export async function putImg(key: string, dataUrl: string): Promise<void> {
 
 /** 读取单键 dataURL（衣柜穿搭参考图等按需加载用；不存在返回 undefined）*/
 export async function getImg(key: string): Promise<string | undefined> {
+  if (isDesktop()) return readImage(key);
   const d = await db();
   return new Promise((resolve) => {
     const req = d.transaction(STORE, 'readonly').objectStore(STORE).get(key);
@@ -41,6 +30,7 @@ export async function getImg(key: string): Promise<string | undefined> {
 }
 
 export async function delImg(key: string): Promise<void> {
+  if (isDesktop()) return editImages([], [key]);
   const d = await db();
   return new Promise((resolve) => {
     const tx = d.transaction(STORE, 'readwrite');
@@ -52,6 +42,7 @@ export async function delImg(key: string): Promise<void> {
 
 /** 读取全部 key→dataURL（启动时回填用）*/
 export async function getAllImg(): Promise<Record<string, string>> {
+  if (isDesktop()) return readImages();
   const d = await db();
   return new Promise((resolve) => {
     const out: Record<string, string> = {};
@@ -71,6 +62,7 @@ export async function getAllImg(): Promise<Record<string, string>> {
 
 /** 批量写入（导入存档用）*/
 export async function bulkPutImg(record: Record<string, string>): Promise<void> {
+  if (isDesktop()) return editImages(Object.entries(record).filter(([, value]) => typeof value === 'string'), []);
   const d = await db();
   return new Promise((resolve, reject) => {
     const tx = d.transaction(STORE, 'readwrite');
@@ -82,6 +74,7 @@ export async function bulkPutImg(record: Record<string, string>): Promise<void> 
 }
 
 export async function clearAllImg(): Promise<void> {
+  if (isDesktop()) return editImages([], [], true);
   const d = await db();
   return new Promise((resolve) => {
     const tx = d.transaction(STORE, 'readwrite');
@@ -94,6 +87,7 @@ export async function clearAllImg(): Promise<void> {
 /** 按谓词删除一批图（读档/新游戏的**按域清理**用：只清存档快照域，joy-girl:/enhance-boss:/shop-*:
     等全局配置域的图保留——此前无差别 clearAllImg 会把「名册/店铺还在」的立绘一并清光，见 imageSync.isSnapshotImageKey）。 */
 export async function clearImagesWhere(pred: (key: string) => boolean): Promise<void> {
+  if (isDesktop()) return editImages([], (await imageMeta()).map(([key]) => key).filter(pred));
   const d = await db();
   return new Promise((resolve) => {
     let tx: IDBTransaction; try { tx = d.transaction(STORE, 'readwrite'); } catch { return resolve(); }
@@ -115,6 +109,18 @@ export async function clearImagesWhere(pred: (key: string) => boolean): Promise<
 export async function imageDbStats(live?: Set<string>): Promise<{
   count: number; orphan: number; estBytes: number; estOrphanBytes: number; byPrefix: Record<string, number>;
 }> {
+  if (isDesktop()) {
+    const rows = await imageMeta();
+    const byPrefix: Record<string, number> = Object.create(null);
+    let orphan = 0, estBytes = 0, estOrphanBytes = 0;
+    for (const [key, size] of rows) {
+      const prefix = key.split(':')[0] || 'other';
+      byPrefix[prefix] = (byPrefix[prefix] ?? 0) + 1;
+      estBytes += size;
+      if (live && !live.has(key)) { orphan++; estOrphanBytes += size; }
+    }
+    return { count: rows.length, orphan, estBytes, estOrphanBytes, byPrefix };
+  }
   const d = await db();
   const keys: string[] = await new Promise((res) => {
     let tx: IDBTransaction; try { tx = d.transaction(STORE, 'readonly'); } catch { return res([]); }
@@ -148,6 +154,13 @@ export async function imageDbStats(live?: Set<string>): Promise<{
 /** 删除所有 key 不在 live 集里的图（孤儿：已删/合并的 NPC、已消耗的物品残留的头像/图）。
     单游标一次遍历、就地 delete，返回删除数与释放字节。**调用方须保证 live 已就绪**（见 imageSync.pruneOrphanImages 的防呆）。 */
 export async function pruneImagesExcept(live: Set<string>): Promise<{ removed: number; freed: number; kept: number }> {
+  if (isDesktop()) {
+    const rows = await imageMeta();
+    const remove = rows.map(([key]) => key).filter(key => !live.has(key));
+    await editImages([], remove);
+    // 历史存档可能仍引用同一文件，删映射不代表释放了文件空间。
+    return { removed: remove.length, freed: 0, kept: rows.length - remove.length };
+  }
   const d = await db();
   return new Promise((resolve) => {
     let removed = 0, freed = 0, kept = 0;

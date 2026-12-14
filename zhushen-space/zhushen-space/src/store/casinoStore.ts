@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import {
   DEFAULT_CASINO_CONFIG, CONFIG_VERSION,
   drawCard, dealerPlay, settleBlackjack, isBlackjack, handValue,

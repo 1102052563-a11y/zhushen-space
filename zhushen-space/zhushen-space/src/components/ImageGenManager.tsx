@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useImageGen, IMG_SERVICES, type ImgService, type OpenAIImgConfig, DEFAULT_IMG_CORS_PROXY } from '../store/imageGenStore';
+import { useImageGen, IMG_SERVICES, type ImgService, type OpenAIImgConfig, DEFAULT_IMG_CORS_PROXY, imageProxyPatch, imageProxyValue } from '../store/imageGenStore';
+import { isDesktop } from '../platform';
+import { modelFetch } from '../platform/network';
 import { useComic, useComicJob } from '../store/comicStore';
 import { listFloors, generateComic, cancelComic, retryMissingPages, redrawPage, restoryboardBatch, type FloorInfo } from '../systems/comic';
 import { listBatches, pagesOfBatch, deleteBatch, type ComicBatch, type ComicPage as ComicPageRec } from '../systems/comicDb';
@@ -42,10 +44,11 @@ function OpenAIImgFields({ cfg, set }: { cfg: OpenAIImgConfig; set: (p: Partial<
         <Field label="尺寸"><input value={cfg.size} onChange={(e) => set({ size: e.target.value })} placeholder="1024x1024" className={inputCls} /></Field>
         <Field label="质量"><input value={cfg.quality} onChange={(e) => set({ quality: e.target.value })} placeholder="high" className={inputCls} /></Field>
       </div>
-      <Field label="CORS 代理地址（已默认填好·绕过浏览器跨域；改后自动保存、刷新不丢）" hint="留空=直连官方端点；含 {url} 为前缀式，否则 代理/真实地址。公益站/中转站直连常被浏览器跨域拦截（白扣次数）——用默认代理即可。点「↺默认」恢复。本地/内网地址（localhost / 127.x / 192.168.x 等）自动直连、不走代理。">
+      <Field label={isDesktop() ? '代理地址（可选）' : 'CORS 代理地址（已默认填好·绕过浏览器跨域；改后自动保存、刷新不丢）'}
+        hint={isDesktop() ? '桌面端默认直连。填写后，代理会收到 API Key 和请求内容。支持 {url} 占位符或路径前缀。本地与内网地址始终直连。' : '留空=直连官方端点；含 {url} 为前缀式，否则 代理/真实地址。公益站/中转站直连常被浏览器跨域拦截（白扣次数）——用默认代理即可。点「↺默认」恢复。本地/内网地址（localhost / 127.x / 192.168.x 等）自动直连、不走代理。'}>
         <div className="flex gap-1">
-          <input value={cfg.corsProxy ?? ''} onChange={(e) => set({ corsProxy: e.target.value })} placeholder="留空=直连" className={inputCls + ' flex-1'} />
-          <button type="button" onClick={() => set({ corsProxy: DEFAULT_IMG_CORS_PROXY })} title="恢复默认代理" className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
+          <input value={imageProxyValue(cfg)} onChange={(e) => set(imageProxyPatch(e.target.value))} placeholder="留空=直连" className={inputCls + ' flex-1'} />
+          <button type="button" onClick={() => set(imageProxyPatch(DEFAULT_IMG_CORS_PROXY))} title={isDesktop() ? '恢复直连' : '恢复默认代理'} className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
         </div>
       </Field>
     </div>
@@ -61,9 +64,10 @@ function DepthTestButton() {
     setSt('测试中…');
     try {
       const tiny = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-      const res = await fetch(depthUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(depthKey ? { Authorization: `Bearer ${depthKey}` } : {}) }, body: JSON.stringify({ image: tiny }) });
+      const res = await modelFetch(depthUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(depthKey ? { Authorization: `Bearer ${depthKey}` } : {}) }, body: JSON.stringify({ image: tiny }) });
+      await res.body?.cancel();
       setSt(res.ok ? `✓ 连通（HTTP ${res.status}）` : `✗ HTTP ${res.status}`);
-    } catch (e: any) { setSt('✗ ' + (e?.message || '连接失败（跨域/地址错？）')); }
+    } catch (e: any) { setSt('✗ ' + (e?.message || '连接失败，请检查端点地址')); }
   }
   return <div className="flex items-center gap-2"><button type="button" onClick={test} className="px-3 py-1 text-[12px] font-mono border border-god/50 text-god rounded hover:bg-god/10 transition-colors">🔌 测试端点</button>{st && <span className="text-[12px] font-mono text-dim/70">{st}</span>}</div>;
 }
@@ -123,10 +127,11 @@ function ApiConfigPage() {
         {svc === 'nai' && (
           <div className="space-y-2">
             <Field label="API URL" hint="默认填 NovelAI 域名，程序自动补 /ai/generate-image"><input value={s.nai.apiUrl} onChange={(e) => s.setNai({ apiUrl: e.target.value })} className={inputCls} /></Field>
-            <Field label="CORS 代理地址（默认已填同源代理·开箱即用·无需配置；改后自动保存）" hint="默认 https://zhushen-space.pages.dev/proxy 是与本站同源的内置代理（头式 X-Upstream），玩家零配置直接用。也可换自己的：含 {url} 为前缀式；否则头式。留空=直连=Failed to fetch。">
+            <Field label={isDesktop() ? '代理地址（可选）' : 'CORS 代理地址（默认已填同源代理·开箱即用·无需配置；改后自动保存）'}
+              hint={isDesktop() ? '桌面端默认直连。填写后，代理会收到 API Token 和请求内容。支持 {url} 占位符或 X-Upstream 请求头。本地与内网地址始终直连。' : '默认 https://zhushen-space.pages.dev/proxy 是与本站同源的内置代理（头式 X-Upstream），玩家零配置直接用。也可换自己的：含 {url} 为前缀式；否则头式。留空=直连=Failed to fetch。'}>
               <div className="flex gap-1">
-                <input value={s.nai.corsProxy ?? ''} onChange={(e) => s.setNai({ corsProxy: e.target.value })} placeholder="留空=直连" className={inputCls + ' flex-1'} />
-                <button type="button" onClick={() => s.setNai({ corsProxy: DEFAULT_IMG_CORS_PROXY })} title="恢复默认同源代理" className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
+                <input value={imageProxyValue(s.nai)} onChange={(e) => s.setNai(imageProxyPatch(e.target.value))} placeholder="留空=直连" className={inputCls + ' flex-1'} />
+                <button type="button" onClick={() => s.setNai(imageProxyPatch(DEFAULT_IMG_CORS_PROXY))} title={isDesktop() ? '恢复直连' : '恢复默认同源代理'} className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
               </div>
             </Field>
             <Field label="Persistent API Token"><input type="password" value={s.nai.apiToken} onChange={(e) => s.setNai({ apiToken: e.target.value })} className={inputCls} /></Field>

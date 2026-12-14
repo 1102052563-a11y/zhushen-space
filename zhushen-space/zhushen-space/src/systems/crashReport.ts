@@ -3,6 +3,7 @@
 // 作者 GET 同一地址即可看最近记录——不再依赖玩家手动「复制报错发给作者」。
 // 纪律：本模块自身绝不允许抛错/阻塞游戏；上报失败静默吞掉。
 import { APP_VERSION } from '../version';
+import { hasSameOriginPages } from '../platform';
 
 const ENDPOINT = '/crash-report';
 const SIG_KEY = 'zs-crash-sig';            // localStorage：{ 签名: 上次上报 ts }，跨刷新去重
@@ -48,7 +49,7 @@ export function reportCrash(kind: string, error: unknown, extra?: { componentSta
       lang: navigator.language,
       ts: new Date().toISOString(),
     };
-    if (isLocalDev()) { console.warn('[crashReport] dev 环境不上报，仅打印：', payload); return; }
+    if (!hasSameOriginPages() || isLocalDev()) { console.warn('[crashReport] 仅在本地打印：', payload); return; }
     // keepalive：页面即将卸载也尽量把报文送出去；失败静默
     fetch(ENDPOINT, {
       method: 'POST',

@@ -15,6 +15,24 @@
 
 const TTL = 60_000;   // 标志有效期（ms）：只需覆盖 reload 重启这一小段；超时即失效，防陈旧标志误触发续玩
 
+export const PENDING_STARTED_KEY = 'drpg-pending-started';
+export const PENDING_REGEN_KEY = 'drpg-pending-regen';
+export const PENDING_REVAR_KEY = 'drpg-pending-revar';
+
+export function resumingGame() {
+  return !!(getResumeFlag(PENDING_STARTED_KEY) || getResumeFlag(PENDING_REGEN_KEY) || getResumeFlag(PENDING_REVAR_KEY));
+}
+
+// 只有已进入游戏时，动态模块过期触发的自动刷新才需要新建续玩标志。
+// 初始封面也会加载主模块，此时保留原有读档或重算标志即可。
+let gameActive = false;
+export function setGameActive(active: boolean) {
+  gameActive = active;
+}
+export function prepareChunkReload() {
+  if (gameActive) setResumeFlag(PENDING_STARTED_KEY);
+}
+
 interface Wrapped { __rf: 1; v: string; t: number }
 
 function isWrapped(o: unknown): o is Wrapped {

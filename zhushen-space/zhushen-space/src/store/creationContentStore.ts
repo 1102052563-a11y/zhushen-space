@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* 角色创建·自定义内容库（乐园 / 种族 / 天赋）。
  *

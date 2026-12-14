@@ -121,10 +121,18 @@ function WorldDetailInjectBar() {
 }
 
 function ConfigBackupBar() {
-  const [includeKeys, setIncludeKeys] = useState(true);
+  const [includeKeys, setIncludeKeys] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  function exportConfig() {
+    if (includeKeys) {
+      setIncludeKeys(false);
+      if (!window.confirm('导出的 JSON 文件会以明文保存 API 密钥。拿到文件的人可以使用这些密钥并产生费用。确定要包含密钥吗？')) return;
+    }
+    downloadGlobalConfig(includeKeys);
+  }
 
   function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -162,12 +170,12 @@ function ConfigBackupBar() {
         <label className="flex items-center gap-2 text-[13px] text-dim/80 cursor-pointer select-none w-fit">
           <input type="checkbox" checked={includeKeys} onChange={(e) => setIncludeKeys(e.target.checked)} className="accent-god" />
           导出时包含 API 密钥
-          <span className="text-dim/45">{includeKeys ? '（方便自用迁移，请勿公开分享此文件）' : '（适合分享，导入方需重填各接口 Key）'}</span>
+          <span className={includeKeys ? 'text-amber-400' : 'text-dim/45'}>{includeKeys ? '（密钥将以明文写入，请妥善保管文件）' : '（默认移除密钥，导入后需重新填写）'}</span>
         </label>
 
         <div className="flex flex-wrap items-center gap-3">
           <button
-            onClick={() => downloadGlobalConfig(includeKeys)}
+            onClick={exportConfig}
             className="px-4 py-2 rounded-lg border border-god/40 text-god text-sm font-mono hover:bg-god/10 transition-colors"
           >
             ⬇ 导出全局配置

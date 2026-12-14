@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 import type { ApiConfig } from './settingsStore';
 import type { StatusEffect } from './playerStore';
 import type { DiceAttrs } from '../systems/diceEngine';

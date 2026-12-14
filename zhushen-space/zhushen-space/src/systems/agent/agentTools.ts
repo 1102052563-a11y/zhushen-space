@@ -3,7 +3,9 @@
    - 游戏数据系（只读）：楼层搜读 / 世界书激活快照 / 向量资料库检索 / 主角卡 / NPC 卡 / 骰子
    错误一律软回喂（{error:{code,message}}），由运行时决定致命性（仅未知工具与 finish 后调用致命）。 */
 import { AgentWorkspace, MAIN_ARTIFACT_PATH, normalizePath } from './agentWorkspace';
-import type { AgentRunInputs, AgentToolResult, AgentToolSpec } from './agentTypes';
+import type { AgentHistorySource, AgentRunInputs, AgentToolResult, AgentToolSpec } from './agentTypes';
+import { agentSearchIndex } from './agentSearchIndex';
+import { WINDOW_SIZE } from '../messageWindow';
 import { retrieveNovel } from '../novelVec';
 import { serializePlayerCard, serializeNpcCard, serializeFactionsSection } from '../structuredRecall';
 import { buildQuestInjection } from '../promptInjections';
@@ -54,14 +56,115 @@ export function rollDiceFormula(formula: string, rng: () => number = Math.random
 export interface AgentToolCtx {
   ws: AgentWorkspace;
   inputs: AgentRunInputs;
+  signal?: AbortSignal;
   /** Agent 专属预设名（skill/子代理的作用域锚点；''=跟随正文预设 → 只见全局 skill） */
   presetName?: string;
   /** skill 可见性过滤（子代理用其定义里的 visible/deny；主代理不传=作用域内全部） */
   skillFilter?: { visible?: string[]; deny?: string[] };
   /** skill 读取预算（run 级累计·跨工具共享；由运行时创建） */
   skillBudget?: { used: number };
-  /** true=为子代理组装工具集：去掉 commit/finish/委派家族/dice，加 task_return */
+  /** 子代理只读委派时的文件快照，可在私有 scratch/ 做笔记，只有 task_return 能收尾。 */
   forSubagent?: boolean;
+}
+
+/** 搜读工具共享本回合的绝对楼层号。对话切换或读页失败时，不返回一半的结果。 */
+async function withHistory(ctx: AgentToolCtx, run: (source: AgentHistorySource) => Promise<AgentToolResult>): Promise<AgentToolResult> {
+  const { history, historyRef, historySource } = ctx.inputs;
+  const unavailable = () => err('chat.history_unavailable', '无法完整读取本回合的历史对话，请检查当前进度。');
+  try {
+    if (historyRef && (!historySource || historyRef.length !== historySource.length)) return unavailable();
+    const length = historySource?.length ?? history.length;
+    if (!Number.isSafeInteger(length) || length < 0) return unavailable();
+    return await run({
+      length,
+      async page(start, limit) {
+        if (ctx.signal?.aborted) throw new Error('已取消');
+        const rows = historySource
+          ? await historySource.page(start, limit)
+          : history.slice(start, start + limit);
+        if (ctx.signal?.aborted || !Array.isArray(rows) || !rows.length || rows.length > limit ||
+            rows.some(row => typeof row?.content !== 'string' || typeof row.role !== 'string')) {
+          throw new Error('对话分页数据无效');
+        }
+        return rows;
+      },
+    });
+  } catch {
+    return ctx.signal?.aborted ? err('chat.history_cancelled', '已取消读取历史对话。') : unavailable();
+  }
+}
+
+type ChatHit = { index: number; role: string; score: number; snippet: string; chars: number };
+
+async function searchHistory(
+  source: AgentHistorySource, query: string, role: unknown, limit: number, index: ReturnType<typeof agentSearchIndex>,
+): Promise<AgentToolResult> {
+  const terms = Array.from(new Set([query, ...query.split(/[\s,，、；;]+/).filter(t => t.length >= 2)])).map(t => t.toLowerCase());
+  const hits: ChatHit[] = [];
+  let start = 0;
+  while (start < source.length) {
+    let take = Math.min(WINDOW_SIZE, source.length - start);
+    if (index) {
+      const range = index.next(start, terms);
+      if (!range) {
+        // 即使位图排除了所有楼层，也要让数据库验证会话仍有效。
+        if (start === 0) await source.page(0, 1);
+        break;
+      }
+      start = range.start;
+      take = range.limit;
+    }
+    const page = await source.page(start, take);
+    for (const [offset, msg] of page.entries()) {
+      // 首次查询即使限定了角色，也必须为下次不同角色的查询建好索引。
+      const lower = msg.content.toLowerCase();
+      index?.remember(start + offset, lower);
+      if (role && msg.role !== role) continue;
+      let score = 0;
+      let first = -1;
+      for (const term of terms) {
+        for (let i = lower.indexOf(term); i >= 0; i = lower.indexOf(term, i + term.length)) {
+          score++;
+          if (first < 0) first = i;
+        }
+      }
+      // 楼层按时间顺序扫描，同分先出现的优先。只保留最多 30 个候选及片段。
+      if (!score || (hits.length === limit && score <= hits[limit - 1].score)) continue;
+      const from = Math.max(0, first - 40);
+      const snippet = msg.content.slice(from, from + 160).replace(/\s+/g, ' ');
+      let at = hits.length;
+      while (at && hits[at - 1].score < score) at--;
+      hits.splice(at, 0, { index: start + offset, role: msg.role, score, chars: msg.content.length, snippet });
+      if (hits.length > limit) hits.pop();
+    }
+    start += page.length;
+  }
+  return {
+    ok: true,
+    content: hits.length ? hits.map(h => `#${h.index} [${h.role}] (score ${h.score}, ${h.chars} chars) …${h.snippet}…`).join('\n') : `No messages matched "${query}".`,
+    structured: { query, hits },
+  };
+}
+
+async function readHistory(source: AgentHistorySource, list: Record<string, unknown>[]): Promise<AgentToolResult> {
+  let total = 0;
+  const parts: string[] = [];
+  for (const it of list) {
+    const index = Math.floor(Number(it?.index));
+    if (!Number.isSafeInteger(index) || index < 0 || index >= source.length) {
+      parts.push(`#${index}: (not found; valid range 0-${source.length - 1})`);
+      continue;
+    }
+    // 单楼按绝对位置直取，避免读取未请求的前缀或累计整页长文。
+    const [msg] = await source.page(index, 1);
+    const start = Math.max(0, Math.floor(Number(it?.start_char) || 0));
+    const maxC = Math.max(1, Math.min(MAX_MSG_CHARS, Number(it?.max_chars) || MAX_MSG_CHARS));
+    const slice = msg.content.slice(start, start + Math.min(maxC, MAX_CHAT_TOTAL - total));
+    total += slice.length;
+    parts.push(`#${index} [${msg.role}] chars ${start}-${start + slice.length} of ${msg.content.length}:\n${slice}`);
+    if (total >= MAX_CHAT_TOTAL) { parts.push('(total read budget reached)'); break; }
+  }
+  return { ok: true, content: parts.join('\n\n'), structured: { count: parts.length } };
 }
 
 const SKILL_READ_PER_CALL = 20000;   // 单次 skill_read 上限（对齐 TT 默认）
@@ -69,8 +172,13 @@ const SKILL_RUN_BUDGET = 60000;      // 整个 run 的 skill 读取总预算
 
 /** 组装全部工具（toggles: modelName→bool，缺省启用；dice_roll 缺省关由 AGENT_DEFAULTS 兜） */
 export function buildAgentTools(ctx: AgentToolCtx, toggles: Record<string, boolean>): AgentToolSpec[] {
-  const { ws, inputs } = ctx;
+  const { inputs } = ctx;
   const forSub = !!ctx.forSubagent;
+  // 字符串不可变，复制文件表即可。新工作区不继承主代理的已读记录，也不向外合并。
+  const ws = forSub ? new AgentWorkspace() : ctx.ws;
+  if (forSub) ws.files = new Map(ctx.ws.files);
+  const canEdit = (path: unknown) => !forSub || normalizePath(path)?.startsWith('scratch/');
+  const readOnly = () => err('agent.tool_policy_denied', '主工作区快照只读。仅可在私有 scratch/ 记笔记，请通过 task_return 返回结论。');
   const all: AgentToolSpec[] = [];
   const add = (t: AgentToolSpec) => { if (toggles[t.modelName] !== false) all.push(t); };
 
@@ -101,15 +209,15 @@ export function buildAgentTools(ctx: AgentToolCtx, toggles: Record<string, boole
   });
   add({
     name: 'workspace.write_file', modelName: 'workspace_write_file',
-    description: '写工作区文件（创建 / append 追加 / replace 整写；replace 已存在文件须先读过）。只回摘要不回全文。',
+    description: forSub ? '在私有 scratch/ 记笔记，替换已有笔记前须先读。笔记不会传回主代理。' : '写工作区文件（创建 / append 追加 / replace 整写；replace 已存在文件须先读过）。只回摘要不回全文。',
     parameters: OBJ({ path: { type: 'string' }, content: { type: 'string' }, mode: { type: 'string', enum: ['replace', 'append'], description: '默认 replace' } }, ['path', 'content']),
-    run: (a) => ws.writeFile(a),
+    run: (a) => canEdit(a.path) ? ws.writeFile(a) : readOnly(),
   });
   add({
     name: 'workspace.apply_patch', modelName: 'workspace_apply_patch',
-    description: '对已有文件做精确替换。old_string 必须与文件当前内容完全一致且唯一（否则给更多上下文或 replace_all=true）；失败后须整读文件再试。',
+    description: (forSub ? '仅限私有 scratch/。' : '') + '对已有文件做精确替换。old_string 必须与文件当前内容完全一致且唯一（否则给更多上下文或 replace_all=true）；失败后须整读文件再试。',
     parameters: OBJ({ path: { type: 'string' }, old_string: { type: 'string' }, new_string: { type: 'string' }, replace_all: { type: 'boolean' } }, ['path', 'old_string', 'new_string']),
-    run: (a) => ws.applyPatch(a),
+    run: (a) => canEdit(a.path) ? ws.applyPatch(a) : readOnly(),
   });
   if (!forSub) add({
     name: 'workspace.commit', modelName: 'workspace_commit',
@@ -165,23 +273,8 @@ export function buildAgentTools(ctx: AgentToolCtx, toggles: Record<string, boole
     run: (a) => {
       const q = String(a.query ?? '').trim();
       if (!q) return err('tool.invalid_arguments', 'query is required');
-      const limit = Math.max(1, Math.min(MAX_CHAT_HITS, Number(a.limit) || 10));
-      const terms = Array.from(new Set([q, ...q.split(/[\s,，、；;]+/).filter((t) => t.length >= 2)])).map((t) => t.toLowerCase());
-      const hits: { index: number; role: string; score: number; snippet: string; chars: number }[] = [];
-      inputs.history.forEach((msg, index) => {
-        if (a.role && msg.role !== a.role) return;
-        const lower = (msg.content || '').toLowerCase();
-        let score = 0; let first = -1;
-        for (const t of terms) { let i = lower.indexOf(t); while (i >= 0) { score++; if (first < 0) first = i; i = lower.indexOf(t, i + t.length); } }
-        if (score > 0) hits.push({ index, role: msg.role, score, chars: msg.content.length, snippet: msg.content.slice(Math.max(0, first - 40), Math.max(0, first - 40) + 160).replace(/\s+/g, ' ') });
-      });
-      hits.sort((x, y) => y.score - x.score);
-      const top = hits.slice(0, limit);
-      return {
-        ok: true,
-        content: top.length ? top.map((h) => `#${h.index} [${h.role}] (score ${h.score}, ${h.chars} chars) …${h.snippet}…`).join('\n') : `No messages matched "${q}".`,
-        structured: { query: q, hits: top },
-      };
+      const limit = Math.floor(Math.max(1, Math.min(MAX_CHAT_HITS, Number(a.limit) || 10)));
+      return withHistory(ctx, source => searchHistory(source, q, a.role, limit, agentSearchIndex(inputs.historySource)));
     },
   });
   add({
@@ -196,20 +289,7 @@ export function buildAgentTools(ctx: AgentToolCtx, toggles: Record<string, boole
     run: (a) => {
       const list = Array.isArray(a.messages) ? a.messages.slice(0, MAX_CHAT_READ_MSGS) : null;
       if (!list || !list.length) return err('tool.invalid_arguments', 'messages must be a non-empty array of {index}');
-      let total = 0; const parts: string[] = [];
-      for (const it of list as Array<Record<string, unknown>>) {
-        const index = Math.floor(Number(it?.index));
-        const msg = inputs.history[index];
-        if (!msg) { parts.push(`#${index}: (not found; valid range 0-${inputs.history.length - 1})`); continue; }
-        const start = Math.max(0, Math.floor(Number(it?.start_char) || 0));
-        const maxC = Math.max(1, Math.min(MAX_MSG_CHARS, Number(it?.max_chars) || MAX_MSG_CHARS));
-        let slice = msg.content.slice(start, start + maxC);
-        if (total + slice.length > MAX_CHAT_TOTAL) slice = slice.slice(0, Math.max(0, MAX_CHAT_TOTAL - total));
-        total += slice.length;
-        parts.push(`#${index} [${msg.role}] chars ${start}-${start + slice.length} of ${msg.content.length}:\n${slice}`);
-        if (total >= MAX_CHAT_TOTAL) { parts.push('(total read budget reached)'); break; }
-      }
-      return { ok: true, content: parts.join('\n\n'), structured: { count: parts.length } };
+      return withHistory(ctx, source => readHistory(source, list));
     },
   });
   add({
@@ -455,7 +535,7 @@ export function buildAgentTools(ctx: AgentToolCtx, toggles: Record<string, boole
     });
     add({
       name: 'agent.delegate', modelName: 'agent_delegate',
-      description: '把一个自包含的小任务（审查/核对/汇总/润色建议）同步委派给子 Agent；本工具返回时结果已在结果里，无需 await。',
+      description: '把独立的审查、核对或汇总任务委派给子 Agent。相邻委派可能并行，子 Agent 读取委派时的工作区快照。结果按调用顺序直接返回，无需 await。',
       parameters: OBJ({
         agentId: { type: 'string', description: 'agent_list 里的 id' },
         task: OBJ({

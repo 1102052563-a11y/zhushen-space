@@ -7,7 +7,8 @@
 import { useSettings } from '../store/settingsStore';
 import { translateNarrativeLabels, viDictReady } from '../i18n/translate';
 import { getCodexIndex, scanEntities, type CodexIndex } from './codexIndex';
-import { sanitizeHtmlBlock, extractStyleBlocks, renderScopedStyles } from './htmlSanitize';
+import { sanitizeHtmlBlock, extractStyleBlocks, renderScopedStyles, clearScopedCssCache } from './htmlSanitize';
+import { storyImageSrc } from '../platform/storyImages';
 
 export interface StoryImage { anchor: string; url: string; prompt: string; nsfw: string; ts: number }
 
@@ -316,8 +317,39 @@ export function userToHtml(text: string): string {
 // toHtmlWithImages 是纯函数（仅依赖 text/images/opts），但主聊天每次打字都会触发整个 App 重渲染，
 // 对每个可见楼层重跑一遍这套正则替换/建卡；长档 + 高历史楼层数下，这就是「打字要等几秒才出字」的主因。
 // 按楼层 id + 内容签名缓存产出：内容没变（打字等无关重渲染）→ 直接返回上次 HTML，彻底跳过重算。
-const _htmlCache = new Map<number, { sig: string; html: string }>();
+// LRU 只保存正文模板和锚点。每次渲染最后再填图，避免签名或缓存 HTML 长期持有 data URL。
+interface Template { html: string; imagePattern?: RegExp }
+interface CachedHtml { text: string; sig: string; template: Template; bytes: number }
+// 同时约束条数与字符串预算。按 UTF-16 每个代码单元两字节计，不含 DOM、解码位图和 JS 对象开销。
+const MAX_ENTRIES = 240;
+const MAX_ENTRY_BYTES = 512 * 1024;
+const MAX_CACHE_BYTES = 8 * 1024 * 1024;
+const htmlCache = new Map<number, CachedHtml>();
+let textBytes = 0;
+
+export function narrativeHtmlCacheUsage() {
+  return { entries: htmlCache.size, textBytes };
+}
+
+export function clearNarrativeHtmlCache() {
+  clearScopedCssCache();
+  htmlCache.clear();
+  textBytes = 0;
+}
+
+function dropTemplate(id: number) {
+  const entry = htmlCache.get(id);
+  if (entry) {
+    htmlCache.delete(id);
+    textBytes -= entry.bytes;
+  }
+}
+
 export function toHtmlWithImagesCached(id: number, text: string, images?: StoryImage[], opts?: { speakable?: boolean; npcNames?: string[] }): string {
+  if (text.length * 2 > MAX_ENTRY_BYTES) {
+    dropTemplate(id);
+    return toHtmlWithImages(text, images, opts);
+  }
   // 语言进签名：楼层里结算块标签的本地化随界面语言走（en/vi），语言或 vi 词库就绪态变化必须重建——
   // 否则切语言后命中旧缓存、标签停在旧语言；vi0→vi1 = 动态词库迟到后自动重建。
   const langTok = (() => { try { const l = useSettings.getState().language; return l === 'vi' ? (viDictReady() ? 'vi1' : 'vi0') : l; } catch { return 'zh-Hans'; } })();
@@ -326,16 +358,35 @@ export function toHtmlWithImagesCached(id: number, text: string, images?: StoryI
   const codexTok = (() => { try { const c = readingCodex(); return c.on ? 'x' + getCodexIndex(c.wiki).version : 'x0'; } catch { return 'x0'; } })();
   // 外链媒体开关进签名：翻转后消毒结果不同（外链 img/css url 是否剥掉），不进签名会命中旧缓存停在旧口径
   const extTok = (() => { try { return useSettings.getState().htmlExternalMedia !== false ? 'e1' : 'e0'; } catch { return 'e1'; } })();
-  const sig = `${langTok}${codexTok}${extTok}${text}${JSON.stringify(images ?? [])}${opts?.speakable ? '1' : '0'}${(opts?.npcNames ?? []).join(',')}`;
-  const hit = _htmlCache.get(id);
-  if (hit && hit.sig === sig) { _htmlCache.delete(id); _htmlCache.set(id, hit); return hit.html; }   // LRU：命中挪到末尾
-  const html = toHtmlWithImages(text, images, opts);
-  _htmlCache.delete(id); _htmlCache.set(id, { sig, html });
-  if (_htmlCache.size > 240) { const k = _htmlCache.keys().next().value; if (k !== undefined) _htmlCache.delete(k); }   // 只留最近 ~240 楼，防无界增长
-  return html;
+  // 正文单独比较，不把长文拼入新签名。说话人列表按数组区分，避免带逗号的人名撞键。
+  const sig = JSON.stringify([langTok, codexTok, extTok, images?.map(img => img.anchor) ?? [], opts?.speakable ? opts.npcNames ?? [] : null]);
+  const hit = htmlCache.get(id);
+  if (hit && hit.text === text && hit.sig === sig) {
+    htmlCache.delete(id);
+    htmlCache.set(id, hit);
+    return fillImages(hit.template, images);
+  }
+  dropTemplate(id);
+  const template = renderTemplate(text, images, opts);
+  // 部分旧正文自身包含内嵌图片，超大段落也只在挂载期间保留。
+  const bytes = 2 * (text.length + sig.length + template.html.length + (template.imagePattern?.source.length ?? 0));
+  if (bytes <= MAX_ENTRY_BYTES && !/data:image\//i.test(text) && !/data:image\//i.test(sig) && !/data:image\//i.test(template.html)) {
+    while (htmlCache.size >= MAX_ENTRIES || textBytes + bytes > MAX_CACHE_BYTES) {
+      const oldest = htmlCache.keys().next();
+      if (oldest.done) break;
+      dropTemplate(oldest.value);
+    }
+    htmlCache.set(id, { text, sig, template, bytes });
+    textBytes += bytes;
+  }
+  return fillImages(template, images);
 }
 
 export function toHtmlWithImages(text: string, images?: StoryImage[], opts?: { speakable?: boolean; npcNames?: string[] }): string {
+  return fillImages(renderTemplate(text, images, opts), images);
+}
+
+function renderTemplate(text: string, images?: StoryImage[], opts?: { speakable?: boolean; npcNames?: string[] }): Template {
   const ctx = makeProseCtx();   // 整条消息共用一份（seen 去重跨行/跨结算卡生效）
   // 检定结果块 → 占位符（能穿过 escape/wrap，最后替换成骰子卡）
   const diceCards: string[] = [];
@@ -359,12 +410,12 @@ export function toHtmlWithImages(text: string, images?: StoryImage[], opts?: { s
     return `\n${tok}\n`;
   });
   // 图片占位符
-  const tokens: string[] = [];
+  let prefix = '@@ZSIMG';
+  if (images?.length) while (text.includes(prefix)) prefix += '_';
   (images ?? []).forEach((img, i) => {
-    const token = `@@ZSIMG${i}@@`;
-    tokens.push(token);
+    const token = `${prefix}${i}@@`;
     const at = img.anchor && work.includes(img.anchor) ? work.indexOf(img.anchor) + img.anchor.length : -1;
-    if (at >= 0) work = work.slice(0, at) + `\n${token}\n` + work.slice(at);
+    if (at >= 0 && work.lastIndexOf('<', at - 1) <= work.lastIndexOf('>', at - 1)) work = work.slice(0, at) + `\n${token}\n` + work.slice(at);
     else work += `\n${token}\n`;
   });
   // 对话小喇叭占位符（speakable 时注入·复用占位符法穿过 escape）：每句「…」/“…”/『…』末尾插一个可点朗读的小喇叭
@@ -381,17 +432,24 @@ export function toHtmlWithImages(text: string, images?: StoryImage[], opts?: { s
     });
   }
   let html = toHtml(work, ctx);
-  (images ?? []).forEach((img, i) => {
-    const tag = `<span class="story-illust-wrap" style="position:relative;display:block;width:fit-content;max-width:100%;margin:10px auto">`
-      + `<img src="${img.url}" alt="${escapeHtml(img.nsfw || '')}" data-img-idx="${i}" title="单击看大图 · 双击或点右上🔄 重新生成 · ✏️ 编辑提示词" class="story-illust" style="display:block;max-width:100%;border-radius:10px;border:1px solid rgba(255,255,255,0.08);cursor:zoom-in" loading="lazy" />`
-      + `<button type="button" class="illust-regen" data-img-idx="${i}" title="重新生成这张配图" aria-label="重新生成配图" style="position:absolute;top:6px;right:6px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid rgba(255,255,255,0.18);background:rgba(0,0,0,0.55);color:#e2e8f0;font-size:16px;line-height:1;cursor:pointer">🔄</button>`
-      + `<button type="button" class="illust-edit-prompt" data-img-idx="${i}" title="编辑生图提示词后重新生成" aria-label="编辑生图提示词" style="position:absolute;top:6px;right:44px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid rgba(255,255,255,0.18);background:rgba(0,0,0,0.55);color:#e2e8f0;font-size:15px;line-height:1;cursor:pointer">✏️</button>`
-      + `</span>`;
-    html = html.split(tokens[i]).join(tag);
-  });
   diceCards.forEach((card, i) => { html = html.split(`@@ZSDICE${i}@@`).join(card); });
   killCards.forEach((card, i) => { html = html.split(`@@ZSKILL${i}@@`).join(card); });
   settleCards.forEach((card, i) => { html = html.split(`@@ZSSETTLE${i}@@`).join(card); });
   dlgIcons.forEach((h, i) => { html = html.split(`@@ZSDLG${i}@@`).join(h); });
-  return html;
+  return { html, imagePattern: images?.length ? new RegExp(prefix + '(\\d+)@@', 'g') : undefined };
+}
+
+// 单次回调替换，图片地址或说明中的占位符文本不会被当成下一张图片或卡片再次展开。
+function fillImages({ html, imagePattern }: Template, images?: StoryImage[]): string {
+  if (!imagePattern || !images?.length) return html;
+  return html.replace(imagePattern, (_match, index: string) => {
+    const i = Number(index);
+    const img = images[i];
+    if (!img) return '';
+    return `<span class="story-illust-wrap" style="position:relative;display:block;width:fit-content;max-width:100%;margin:10px auto">`
+      + `<img src="${attrEsc(storyImageSrc(img.url))}" alt="${attrEsc(img.nsfw || '')}" data-img-idx="${i}" title="单击看大图 · 双击或点右上🔄 重新生成 · ✏️ 编辑提示词" class="story-illust" style="display:block;max-width:100%;border-radius:10px;border:1px solid rgba(255,255,255,0.08);cursor:zoom-in" loading="lazy" />`
+      + `<button type="button" class="illust-regen" data-img-idx="${i}" title="重新生成这张配图" aria-label="重新生成配图" style="position:absolute;top:6px;right:6px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid rgba(255,255,255,0.18);background:rgba(0,0,0,0.55);color:#e2e8f0;font-size:16px;line-height:1;cursor:pointer">🔄</button>`
+      + `<button type="button" class="illust-edit-prompt" data-img-idx="${i}" title="编辑生图提示词后重新生成" aria-label="编辑生图提示词" style="position:absolute;top:6px;right:44px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:8px;border:1px solid rgba(255,255,255,0.18);background:rgba(0,0,0,0.55);color:#e2e8f0;font-size:15px;line-height:1;cursor:pointer">✏️</button>`
+      + `</span>`;
+  });
 }

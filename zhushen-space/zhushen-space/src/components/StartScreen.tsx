@@ -1,11 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import DiscordAnnounceBar from './DiscordAnnounceBar';
 
 interface StartScreenProps {
+  paused?: boolean;
   onStart: () => void;
   onContinue: () => void;
   onSettings: () => void;
-  hasSave: boolean;
 }
 
 /* 封面背景原始比例（1672 x 941）。封面盒子锁同比例并居中。
@@ -16,18 +16,31 @@ interface StartScreenProps {
 const COVER_W = 1672;
 const COVER_H = 941;
 
-export default function StartScreen({ onStart, onContinue, onSettings }: StartScreenProps) {
+export default function StartScreen({ onStart, onContinue, onSettings, paused }: StartScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [motion, setMotion] = useState(false);
+  useEffect(() => {
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setMotion(!document.hidden && !reduced.matches);
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    reduced.addEventListener('change', sync);
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      reduced.removeEventListener('change', sync);
+    };
+  }, []);
+  const animate = motion && !paused;
 
   // 蓝色火星 / 星尘：预渲染精灵 + drawImage + lighter 叠加（避免每帧创建渐变）
   useEffect(() => {
+    if (!animate) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const parent = canvas.parentElement;
     if (!parent) return;
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     // 一次性预渲染一个柔光圆点精灵
     const SS = 24;
@@ -44,15 +57,19 @@ export default function StartScreen({ onStart, onContinue, onSettings }: StartSc
       sctx.fillRect(0, 0, SS, SS);
     }
 
-    // 粒子画布按 CSS 像素渲染（不乘 DPR，柔光点无需高清，省一半填充）
+    // 只有柔光粒子使用低分辨率缓冲。背景、按钮和文字始终由浏览器原尺寸绘制。
     let w = 0;
     let h = 0;
     const resize = () => {
       const r = parent.getBoundingClientRect();
       w = Math.round(r.width);
       h = Math.round(r.height);
-      canvas.width = w;
-      canvas.height = h;
+      if (!w || !h) return;
+      const scale = Math.min(1, 720 / w, 405 / h);
+      const width = Math.round(w * scale), height = Math.round(h * scale);
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+      ctx.setTransform(width / w, 0, 0, height / h, 0, 0);
     };
     resize();
     const ro = new ResizeObserver(resize);
@@ -72,13 +89,18 @@ export default function StartScreen({ onStart, onContinue, onSettings }: StartSc
     const parts: P[] = Array.from({ length: 36 }, () => spawn(false));
 
     let raf = 0;
-    const draw = () => {
+    let previous = 0;
+    const draw = (now: number) => {
+      raf = requestAnimationFrame(draw);
+      if (!w || !h || now - previous < 32) return;
+      const step = previous ? Math.min(4, (now - previous) * .06) : 1;
+      previous = now;
       ctx.clearRect(0, 0, w, h);
       ctx.globalCompositeOperation = 'lighter';
       for (const p of parts) {
-        p.y -= p.vy;
-        p.x += p.vx;
-        p.tw += p.tws;
+        p.y -= p.vy * step;
+        p.x += p.vx * step;
+        p.tw += p.tws * step;
         if (p.y < -0.05) Object.assign(p, spawn(true));
         const size = p.r * 7;
         ctx.globalAlpha = Math.max(0, p.a * (0.45 + 0.55 * Math.sin(p.tw)));
@@ -86,18 +108,19 @@ export default function StartScreen({ onStart, onContinue, onSettings }: StartSc
       }
       ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
-      raf = requestAnimationFrame(draw);
     };
-    if (!reduce) raf = requestAnimationFrame(draw);
+    raf = requestAnimationFrame(draw);
 
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      canvas.width = canvas.height = 0;
+      sprite.width = sprite.height = 0;
     };
-  }, []);
+  }, [animate]);
 
   return (
-    <div className="h-screen w-screen bg-black grid place-items-center max-lg:flex max-lg:flex-col overflow-hidden select-none">
+    <div data-cover-paused={!animate || undefined} className="h-screen w-screen bg-black grid place-items-center max-lg:flex max-lg:flex-col overflow-hidden select-none">
       <style>{CSS_ANIM}</style>
 
       {/* 📢 常驻公告栏（固定顶部 · 官方 Discord 频道 · 中英双语）*/}
@@ -172,7 +195,7 @@ export default function StartScreen({ onStart, onContinue, onSettings }: StartSc
         />
 
         {/* 蓝色火星 / 星尘粒子 */}
-        <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
+        {animate && <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />}
 
         {/* 暗角 */}
         <div
@@ -247,4 +270,5 @@ const CSS_ANIM = `
 @keyframes zsMist { 0%,100%{transform:translate(-2%,0);opacity:.6} 50%{transform:translate(2%,-1%);opacity:.95} }
 @keyframes zsFloat { 0%,100%{transform:translateY(0)} 50%{transform:translateY(-2.4%)} }
 @media (prefers-reduced-motion: reduce){ .zs-anim{ animation:none !important } }
+[data-cover-paused] .zs-anim{ animation:none !important; will-change:auto !important }
 `;

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* ── 字段级锁定 / Pin（数据库引入①）──
    给某个实体的某个字段挂锁 → 锁定时**快照其当前值**，之后每回合 enforceLocks() **无条件把它钉回锁定值**，

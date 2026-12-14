@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { persist } from '../platform/persist';
 
 /* 私信（一对一私聊）数据层 —— drpg-dm
    - 可私信对象：契约者 / 随从 / 宠物（土著、召唤物不可）；既可是已建档 NPC，也可是公共频道里尚未建档的发帖人

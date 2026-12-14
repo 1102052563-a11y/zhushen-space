@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware';
 import { debouncedStorage } from '../systems/compressedStorage';   // 合并写盘：settings 块大（正则库/预设/词典），改一个开关也全量 stringify+写盘
 import { importEmbeddedAgentAssets } from '../systems/agent/agentAssets';   // TT 预设内嵌 Agent 资产（skill/子代理）导入（仅依赖 agentSkillStore·无环）
 import { setUserDict } from '../i18n/userDict';
-import { modelsFetchArgs } from '../systems/apiUrl';   // /models 与 chat 同一套地址归一化+协议头口径（纯函数·无环）
+import { requestModels } from '../systems/requestModels';
 
 // position: 0=角色前 1=角色后 2=作者注释上 3=作者注释下 4=主提示前 5=主提示后
 export interface WorldBookEntry {
@@ -1106,7 +1106,7 @@ export const useSettings = create<SettingsState>()(
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 15000);
         try {
-          const res = await fetch(...modelsFetchArgs(api, ctrl.signal));
+          const res = await requestModels(api, ctrl.signal);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const json = await res.json();
           set({ nmAvailableModels: (json.data ?? json.models ?? []).map((m: any) => m.id ?? m.name ?? '').filter(Boolean).sort(), nmModelsLoading: false });
@@ -1127,7 +1127,7 @@ export const useSettings = create<SettingsState>()(
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 15000);
         try {
-          const res = await fetch(...modelsFetchArgs(api, ctrl.signal));
+          const res = await requestModels(api, ctrl.signal);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const json = await res.json();
           set({ availableModels: (json.data ?? json.models ?? []).map((m: any) => m.id ?? m.name ?? '').filter(Boolean).sort(), modelsLoading: false });
@@ -1239,7 +1239,7 @@ export const useSettings = create<SettingsState>()(
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 15000);
         try {
-          const res = await fetch(...modelsFetchArgs(api, ctrl.signal));
+          const res = await requestModels(api, ctrl.signal);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const json = await res.json();
           set({ textAvailableModels: (json.data ?? json.models ?? []).map((m: any) => m.id ?? m.name ?? '').filter(Boolean).sort(), textModelsLoading: false });
