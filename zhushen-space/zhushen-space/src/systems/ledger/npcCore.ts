@@ -5,6 +5,7 @@
      · 事件溯源结构——幂等 roster（同真名只登记一次·治重入）+ 确定性重放 + 随存档快照。
    **对账做成 store-based**（reconcileNpcs 只按 npcStore 现态报"同真名>1 / 幽灵"，不依赖完整喂数据 → 离场/漏挂创建路径都不会误报），
    审计日志用 roster 补"首建来源"。**零行为改动**（仅旁挂 upsertNpc 记账·try 兜底）。持久化 drpg-npc-core（随存档 saveManager 快照）。 */
+import { onStateCommit } from '../stateTransactionCore';
 import { createEventCore, type PendingEvent, type CommitResult } from './eventCore';
 import { useMisc } from '../../store/miscStore';
 import { compressWithMark, decompressMaybe } from '../compressedStorage';   // lz 压缩：溯源日志攒到 1MB+
@@ -49,9 +50,7 @@ function hydrate() { /* no-op：核心载入已由 preloadNpcCore 在启动时�
 export async function preloadNpcCore(): Promise<void> {
   if (_hydrated) return; _hydrated = true;   // 幂等：启动只从 IDB 载一次
   try {
-    let raw = await coreKvGet(KEY);
-    if (raw == null) { const legacy = decompressMaybe(localStorage.getItem(KEY)); if (legacy) { raw = compressWithMark(legacy); await coreKvPut(KEY, raw); } }   // 旧版在 localStorage → 迁进 IDB
-    try { localStorage.removeItem(KEY); } catch { /* */ }   // 无论如何清掉旧键（腾 localStorage）
+    const raw = await coreKvGet(KEY);
     if (raw) { const plain = decompressMaybe(raw); if (plain) core.restore(JSON.parse(plain)); }
   } catch { /* 载入失败→核心空·seedNpcsIfEmpty 会从现场 store 重播基线 */ }
 }
@@ -60,7 +59,7 @@ const curTurn = () => { try { return (useMisc.getState() as any).turnCount ?? 0;
 export function npcCommit(pending: PendingEvent<NpcOp, NpcPayload>[], meta?: { turn?: number; source?: string }): CommitResult {
   hydrate();
   const r = core.commit(pending, { turn: meta?.turn ?? curTurn(), source: meta?.source ?? 'npc' });
-  persist();
+  onStateCommit(persist);
   return r;
 }
 /** 登记一个 NPC 存在（影子：upsertNpc 等创建路径同步喂进来）。幽灵（名===id）自动忽略。 */

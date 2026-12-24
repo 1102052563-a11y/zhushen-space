@@ -61,6 +61,8 @@ export interface AliasGuardSpec<E> {
   finalize?: () => number;                        // 收尾（如 dedupe），返回合并数覆盖命中数
   narrativeTail?: string;
   label?: string;
+  isCurrent?: () => boolean;
+  beforeRequest?: () => boolean;
 }
 
 /** 逐个对新实体做别名裁决，命中则执行合并。返回合并/命中数量。纯附加、失败静默。 */
@@ -74,16 +76,20 @@ export async function runAliasGuard<E>(spec: AliasGuardSpec<E>): Promise<number>
   const schema = buildAliasSchema(existing);
   let hits = 0;
   for (const e of fresh) {
+    if (spec.isCurrent && !spec.isCurrent()) return hits;
+    if (spec.beforeRequest && !spec.beforeRequest()) break;
     try {
       const d = await apiChatObject<AliasDecision>(
         spec.chain,
         [{ role: 'user', content: aliasQuestion(spec.kind, spec.describe(e), existing, spec.narrativeTail || '') }],
         schema,
-        { label: spec.label || 'aliasGuard', timeoutMs: 45000 },
+        { promptTask: 'alias', label: spec.label || 'aliasGuard', timeoutMs: 45000, isCurrent: spec.isCurrent, requireContent: true },
       );
+      if (spec.isCurrent && !spec.isCurrent()) return hits;
       const target = shouldMerge(d, existing);
       if (target) { spec.onAlias(e, target); hits++; }
     } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return hits;
       console.warn(`[别名守卫·${spec.kind}] 单条裁决失败，跳过`, err);
     }
   }

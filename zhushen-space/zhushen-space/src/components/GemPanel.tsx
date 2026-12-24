@@ -1,3 +1,7 @@
+import { runStateTransaction } from '../systems/stateTransaction';
+import { generationScope } from '../systems/generationDiagnostics';
+import { PanelMark } from './PanelChrome';
+import { ForgeEmpty } from './ForgeKit';
 import { useState, useEffect } from 'react';
 import {
   useItems, gradeNameClass, gradeBadgeClass, socketsOf, gradeToNum, MAX_SOCKETS, ITEM_GRADES,
@@ -13,7 +17,7 @@ import { activeGemSets, gemSetName, setForGem, type GemSetDef } from '../systems
 import { useEnhance } from '../store/enhanceStore';
 import { useGemSets, gemAiChain } from '../store/gemSetStore';
 import { apiChatFallback } from '../systems/apiChat';
-import { CAT_ICON } from './BackpackModal';
+import { CAT_ICON } from './ItemVisuals';
 
 /* 宝石商店 + 镶嵌所（从强化所打开）。
    - 商店：选品级 → 刷新随机若干颗（效果各异）→ 乐园币购入背包
@@ -98,31 +102,33 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
   const aiGenGem = async () => {
     if (gemGening) return;
     setGemGening(true); setGemGenErr('');
+    const responseCheck = generationScope();
     try {
-      const { content } = await apiChatFallback(gemAiChain(), [
+      const { content } = responseCheck.watch(await apiChatFallback(gemAiChain(), [
         { role: 'system', content: GEM_GEN_PROMPT },
         { role: 'user', content: `请按要求设计宝石：「${gemPrompt.trim() || '一颗契合当前处境的宝石'}」。品级默认「${gemGrade}」。只输出 JSON 数组。` },
-      ], { timeoutMs: 120000, label: '自定义宝石生成' });
+      ], { promptTask: 'gemCustom', timeoutMs: 120000, label: '自定义宝石生成' }));
       const gems = parseGeneratedGems(content, gemGrade);
       if (!gems.length) throw new Error('未能从模型输出解析出宝石（格式不符，请重试或换非流式模型）');
       gems.forEach((g) => addItem(g));
       flash(`✨ AI 打造 ${gems.length} 颗宝石（已入背包）`);
-    } catch (e: any) { setGemGenErr(e?.message ?? '生成失败'); }
+    } catch (e: any) {
+      responseCheck.fail(e); setGemGenErr(e?.message ?? '生成失败'); }
     finally { setGemGening(false); }
   };
   const sel = selId ? items.find((it) => it.id === selId) ?? null : null;
   useEffect(() => { if ((!selId || !equips.some((e) => e.id === selId)) && equips[0]) setSelId(equips[0].id); }, [equips, selId]);
 
-  const buy = (g: GeneratedGem, idx: number) => {
+  const buy = (g: GeneratedGem, idx: number) => runStateTransaction('宝石购买', () => {
     if (!isHome) return flash('⚠ 仅乐园内可购买');
     if (currency.乐园币 < g.price) return flash('乐园币不足');
     adjustCurrency('乐园币', -g.price, `宝石·购买 ${g.item.name}`);
     addItem(g.item);
     setShopGems((arr) => arr.filter((_, i) => i !== idx));
     flash(`已购入 ${g.item.name}`);
-  };
+  });
 
-  const socket = (equip: InventoryItem, gem: InventoryItem) => {
+  const socket = (equip: InventoryItem, gem: InventoryItem) => runStateTransaction('宝石镶嵌', () => {
     if (!isHome) return flash('⚠ 仅乐园内可镶嵌');
     const max = socketsOf(equip);
     const cur = equip.gems ?? [];
@@ -132,9 +138,9 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
     updateItem(equip.id, { gems: newGems, effect: applyGemsToEffect(equip.effect, newGems) });
     removeItem(gem.id);
     flash(`✓ 已镶嵌 ${gem.name}`);
-  };
+  });
 
-  const unsocket = (equip: InventoryItem, idx: number, safe: boolean) => {
+  const unsocket = (equip: InventoryItem, idx: number, safe: boolean) => runStateTransaction('宝石取出', () => {
     if (!isHome) return flash('⚠ 仅乐园内可剥离');
     const gems = equip.gems ?? [];
     const gem = gems[idx];
@@ -154,9 +160,9 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
       if (shatter) flash(`💥 ${gem.name} 在剥离中碎裂了！`);
       else { addItem(itemFromGem(gem)); flash(`侥幸！${gem.name} 完好取出`); }
     }
-  };
+  });
 
-  const drill = (equip: InventoryItem) => {
+  const drill = (equip: InventoryItem) => runStateTransaction('宝石打孔', () => {
     if (!isHome) return flash('⚠ 仅乐园内可打孔');
     const cur = socketsOf(equip);
     if (cur >= MAX_SOCKETS) return flash(`已达孔位上限 ${MAX_SOCKETS}`);
@@ -165,7 +171,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
     adjustCurrency('乐园币', -cost, '宝石·打孔石扩孔');
     if (Math.random() < drillRate(cur)) { updateItem(equip.id, { sockets: cur + 1 }); flash(`✓ 打孔成功！+1 孔（共 ${cur + 1}）`); }
     else flash('💥 打孔失败，打孔石损耗，孔位不变');
-  };
+  });
 
   // ── 合成「赌狗深渊」──
   const [synthSlots, setSynthSlots] = useState<(InventoryItem | null)[]>([null, null, null]);
@@ -184,7 +190,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
     setSynthSlots((s) => s.map((x, j) => (j === idx ? gem : x)));
     setSynthResult(null);
   };
-  const doSynth = () => {
+  const doSynth = () => runStateTransaction('宝石合成', () => {
     if (!isHome) return flash('⚠ 仅乐园内可合成');
     const gems = synthSlots.filter(Boolean) as InventoryItem[];
     if (gems.length !== 3) return flash('需 3 颗宝石');
@@ -197,7 +203,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
     setSynthSlots([null, null, null]);
     setUseStab(false);
     flash(res.mutated ? `🎲 突变产出 ${res.gem.item.name}` : `🔒 合成 ${res.gem.item.name}`);
-  };
+  });
 
   const TabBtn = ({ k, label }: { k: 'shop' | 'socket' | 'synth' | 'sets' | 'custom'; label: string }) => (
     <button onClick={() => setTab(k)}
@@ -207,31 +213,31 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
   );
 
   return (
-    <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
+    <div data-sheet-veil="" className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-4xl h-[86dvh] rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col">
+      <div data-sheet="Gem" className="forge-desk forge-gems w-full max-w-4xl h-[91dvh] rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col">
 
         {/* 顶栏 */}
-        <header className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-edge bg-panel">
-          <span className="text-lg">💎</span>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-edge bg-panel">
+          <PanelMark id="equip" />
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-slate-100">宝石 · 镶嵌所</div>
+            <div data-sheet-title="" className="text-sm font-bold text-slate-100">宝石 · 镶嵌所</div>
             <div className={`text-[12px] font-mono ${isHome ? 'text-god/60' : 'text-blood/70'}`}>{isHome ? '乐园 · 营业中' : '⚠ 仅乐园内可交易/镶嵌'}</div>
           </div>
           <div className="text-right">
             <div className="text-[11px] font-mono text-dim/50">乐园币</div>
             <div className="text-sm font-bold font-mono text-amber-300">{currency.乐园币.toLocaleString()}</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg ml-2">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg ml-2">✕</button>
         </header>
 
         {/* Tab 切换 */}
-        <div className="shrink-0 flex items-center gap-2 px-4 py-2 border-b border-edge bg-panel2/30">
-          <TabBtn k="shop" label="🛒 宝石商店" />
-          <TabBtn k="socket" label="💎 镶嵌打孔" />
-          <TabBtn k="synth" label="🔥 宝石合成" />
-          <TabBtn k="custom" label="🔨 自定义宝石" />
-          <TabBtn k="sets" label="✨ 套装管理" />
+        <div className="forge-strip shrink-0 border-b border-edge bg-panel2/30">
+          <TabBtn k="shop" label="宝石商店" />
+          <TabBtn k="socket" label="镶嵌打孔" />
+          <TabBtn k="synth" label="宝石合成" />
+          <TabBtn k="custom" label="自定义宝石" />
+          <TabBtn k="sets" label="套装管理" />
         </div>
 
         {/* 当前套装：已装备装备上集齐的同套装宝石激活阶梯加成（跨装备统计·实时） */}
@@ -385,7 +391,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
                   {/* 背包宝石 */}
                   <div className="flex-1 overflow-y-auto onscene-scroll p-2.5">
                     <div className="text-[11px] font-mono text-dim/50 mb-1.5">背包宝石（点击镶入空孔）</div>
-                    {bagGems.length === 0 && <div className="text-center text-dim/40 text-[12px] py-6">背包暂无宝石，去「宝石商店」购买</div>}
+                {bagGems.length === 0 && <ForgeEmpty compact id="shop" heading="背包暂无宝石">前往宝石商店购买。</ForgeEmpty>}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       {bagGems.map((gem) => {
                         const fits = gemFitsSlot(sel.category, gem.gemSlot);
@@ -418,10 +424,10 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
         {tab === 'synth' && (
           <div className="flex-1 flex flex-col min-h-0">
             <div className="shrink-0 px-4 py-2.5 border-b border-edge text-[12px] text-dim/65 leading-snug">
-              🎰 3 颗<b className="text-slate-200">同品级</b>宝石 → 1 颗<b className="text-amber-300">高一阶</b>。三颗<b className="text-emerald-300">同属性</b>必锁定方向；属性不同则<b className="text-rose-400">随机突变</b>（可能产出毫不相干的废属性）——除非投入<b className="text-god">融合稳定剂</b>锁定。
+              3 颗同品级宝石可合成 1 颗高一阶宝石。属性相同则保留，属性不同则随机变化，可用融合稳定剂锁定。
             </div>
             {/* 3 槽 → 产物 */}
-            <div className="shrink-0 px-3 py-3 flex items-center justify-center gap-1.5 flex-wrap">
+            <div className="forge-gem-slots">
               {[0, 1, 2].map((i) => {
                 const g = synthSlots[i];
                 return (
@@ -458,7 +464,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
             {/* 背包宝石选择 */}
             <div className="flex-1 overflow-y-auto onscene-scroll px-3 pb-3">
               <div className="text-[11px] font-mono text-dim/50 mb-1.5">背包宝石（点击放入空槽{synthTier ? ` · 仅 ${synthTier} 级` : ''}）</div>
-              {synthBag.length === 0 && <div className="text-center text-dim/40 text-[12px] py-6">背包暂无可合成宝石</div>}
+              {synthBag.length === 0 && <ForgeEmpty compact id="craft" heading="背包暂无可合成宝石" />}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {synthBag.map((gem) => {
                   const high = isHighGem(gem.gradeDesc);
@@ -557,7 +563,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
             </div>
             {/* 套装列表 */}
             <div className="flex-1 overflow-y-auto onscene-scroll p-3 space-y-3">
-              {gemSetDefs.length === 0 && <div className="text-center text-dim/40 text-[13px] py-10">还没有套装，点「➕ 新建套装」或「✨ AI 生成一套」</div>}
+              {gemSetDefs.length === 0 && <ForgeEmpty compact id="loadout" heading="暂无套装">手动新建或用 AI 生成一套。</ForgeEmpty>}
               {gemSetDefs.map((s) => (
                 <div key={s.key} className="rounded-xl border border-edge bg-panel/50 p-3">
                   <div className="flex items-center gap-2 mb-2">

@@ -1,10 +1,13 @@
 import { defineConfig, type Plugin } from 'vite'
+import type { GetManualChunk } from 'rollup'
 import react from '@vitejs/plugin-react'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
 import { execSync } from 'child_process'
 import { createHash } from 'crypto'
 import { buildResourcePacks } from './scripts/resource-packs.mjs'
+import { appVersion } from './scripts/app-version.mjs'
+import { webClient } from './scripts/web-client.mjs'
 
 // 内置 WIKI：每次 vite build（含 Cloudflare）自动用 mkdocs 重建静态站到 public/ 下。
 // 好处：你只改 <wiki>/docs/*.md，build 时自动重建 → 无需手动 mkdocs、无需提交几百个构建产物（产物已 gitignore）。
@@ -125,11 +128,9 @@ function copyBuiltinPresets(): Plugin {
     // 正文文本预设
     // （曾有 双人成行 V5.2 → textpreset.json：2026-06-18「双人成行内置已移除」后就没有任何代码 fetch 它了，
     //   映射却留着，每次部署白塞 1.18MB 死文件。2026-07-25 摘除；public/presets/textpreset.json 可一并删。）
+    ['../../正文预设/Flash/轮回乐园-Gemini.json', 'zhushen-gemini.json'],
+    ['../../正文预设/Flash/轮回乐园-DeepSeek.json', 'zhushen-deepseek.json'],
     ['../../正文预设/轮回乐园 Alu v4.1 破晓.json', 'zhushen-alu.json'],   // 内嵌「轮回乐园 Alu v4.1 破晓」为内置正文预设（默认不激活，玩家自选）；2026-08-09 从 v2.0 升级——同一 zhushen-alu.json 槽位，旧版内置不再补种即自然消失（builtin 不入库）
-    // Agent 正文模式·内置预设（默认不激活；在 设置→正文生成→Agent 预设 页选用；也可当普通正文预设用）
-    ['../../[Agent] V14.7 狐神抚 · 毓忻.json', 'agent-huyu.json'],
-    ['../../Fairy_Tale 2.3.0.json', 'agent-fairy.json'],
-    ['../../正文预设/轮回乐园 Alu v4.1 破晓-Agent.json', 'agent-alu.json'],   // ⚠ 该 JSON 无 name 字段 → 预设名取 seeds 里给的名字
     // 演化预设
     ['../../演化预设/主角演化.json', 'player.json'],
     ['../../演化预设/物品管理.json', 'item.json'],
@@ -318,36 +319,6 @@ function syncJoyGirls(): Plugin {
   return { name: 'sync-joy-girls', buildStart() { gen() }, configureServer() { gen() } }
 }
 
-// 赌坊荷官立绘：把仓库根 赌场荷官图片/<荷官>/*.png 同步进 public/casino-dealers/，
-// 并生成扁平 manifest.json = { "<荷官>": [urls] }。无图则前端回退 emoji 头像。
-function syncCasinoDealers(): Plugin {
-  const SRC = '../../赌场荷官图片'
-  const DST = 'public/casino-dealers'
-  const IMG = /\.(png|jpe?g|webp|gif|avif)$/i
-  const gen = () => {
-    try {
-      if (!existsSync(SRC)) return
-      const manifest: Record<string, string[]> = {}
-      for (const dealer of readdirSync(SRC, { withFileTypes: true })) {
-        if (!dealer.isDirectory()) continue
-        const dir = SRC + '/' + dealer.name
-        const files = readdirSync(dir).filter((f) => IMG.test(f))
-        if (!files.length) continue
-        const outDir = DST + '/' + dealer.name
-        mkdirSync(outDir, { recursive: true })
-        const urls: string[] = []
-        for (const f of files) {
-          try { copyFileSync(dir + '/' + f, outDir + '/' + f); urls.push(dealer.name + '/' + f) } catch { /* 单图失败跳过 */ }
-        }
-        if (urls.length) manifest[dealer.name] = urls
-      }
-      mkdirSync(DST, { recursive: true })
-      writeFileSync(DST + '/manifest.json', JSON.stringify(manifest, null, 2))
-    } catch { /* 失败不阻断构建 */ }
-  }
-  return { name: 'sync-casino-dealers', buildStart() { gen() }, configureServer() { gen() } }
-}
-
 // 欢愉宫世界书：把仓库根 世界书/新建文件夹/*.json 复制进 public/joy-worldbooks/（安全文件名 wbN.json）+ 生成 manifest（含显示名/稳定 key），前端启动加载为内置世界书（蓝灯常驻/绿灯关键词注入）。
 function syncJoyWorldBooks(): Plugin {
   const SRC = '../../世界书/新建文件夹'
@@ -500,30 +471,87 @@ function desktopOutput(): Plugin {
   }
 }
 
-export default defineConfig(({ mode }) => ({
+function vendorChunk(id: string) {
+  if (!id.includes('node_modules')) return
+  if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'vendor-react'
+  if (/[\\/]node_modules[\\/](react-markdown|remark-|rehype-|micromark|mdast-|unist-|unified|vfile|hast-)/.test(id)) return 'vendor-md'
+  if (id.includes('react-icons')) return 'vendor-icons'
+  if (id.includes('opencc')) return 'vendor-opencc'
+  if (id.includes('@dicebear')) return 'vendor-avatar'
+  if (id.includes('howler')) return 'vendor-audio'
+}
+
+// 显式归组可防止按需面板把整棵游戏依赖带入自身。只允许第三方包和启动时
+// 确实会执行的入口沿静态 import 收集依赖，动态 import 仍是独立加载边界。
+function startupGroups(graph: Parameters<GetManualChunk>[1], desktop: boolean) {
+  const ids = Array.from(graph.getModuleIds())
+  const groups = new Map<string, string>()
+  function collect(id: string, name: string) {
+    if (groups.has(id)) return
+    groups.set(id, name)
+    for (const dep of graph.getModuleInfo(id)?.importedIds ?? []) collect(dep, name)
+  }
+
+  // 先保留原 vendor 边界。React 优先持有公用的 CommonJS 辅助函数，避免反向依赖入口。
+  for (const id of ids) {
+    const vendor = vendorChunk(id)
+    if (vendor) groups.set(id, vendor)
+  }
+  const vendors = Array.from(groups).sort((a, b) => Number(b[1] === 'vendor-react') - Number(a[1] === 'vendor-react'))
+  for (const [id, name] of vendors) {
+    for (const dep of graph.getModuleInfo(id)?.importedIds ?? []) collect(dep, name)
+  }
+
+  function entry(path: string, name: string) {
+    const id = ids.find(file => file.endsWith('/src/' + path + '.ts'))
+    if (id) collect(id, name)
+  }
+  entry('bootstrap', '') // 保留引导代码自身，不让后续阶段抢占它的公共模块。
+  if (desktop) {
+    entry('platform/desktopStorage', 'desktopStorage') // 后续图片、世界书、生命周期继续逐阶段加载
+  } else {
+    entry('systems/webRestore', 'webRestore') // 先恢复，成功后才可执行 main 和持久化 store
+    entry('platform/storageLifecycle', 'storageLifecycle')
+  }
+  return groups
+}
+
+function runtimeChunks(desktop: boolean): GetManualChunk {
+  const builds = new WeakMap<Parameters<GetManualChunk>[1], Map<string, string>>()
+  return (id, graph) => {
+    let groups = builds.get(graph)
+    if (!groups) {
+      groups = startupGroups(graph, desktop)
+      builds.set(graph, groups)
+    }
+    if (groups.has(id)) return groups.get(id) || undefined
+
+    // 同一界面的小组件合并请求。角色抽屉与宽屏浮窗各自按需加载，创角提交仍单独加载。
+    const file = id.split('/src/').pop()
+    if (!file) return
+    if (/^components\/(CharacterStatus|BioBadge|StatusEffectChips|AttrTalentPicker)\.tsx$/.test(file) || file === 'systems/attrTalent.ts') return 'CharacterStatus'
+    if (/^components\/(PortraitPicker|ImagePromptEditModal)\.tsx$/.test(file) || file === 'systems/manualImages.ts') return 'PortraitTools'
+    if (/^components\/(CharacterCreation|creation\/[^/]+)\.tsx$/.test(file) || /^systems\/(characterCreation|creationTalent)\.ts$/.test(file)) return 'CharacterCreation'
+    if (/^components\/(MessageRow|DiceCard|DiceRoller|HtmlSandbox)\.tsx$/.test(file) || file === 'components/timelineChoices.ts' || file === 'systems/renderVars.ts') return 'MessageRow'
+  }
+}
+
+export default defineConfig(({ mode, command }) => ({
   // 显式区分两端入口，避免网页的同步 import 让桌面 lazy() 失效。
   resolve: mode === 'desktop' ? {
     alias: { './platform/afterMenu': resolve('src/platform/afterMenu.desktop.tsx') },
   } : undefined,
-  plugins: [mode === 'desktop' ? desktopOutput() : cleanDist(), react(), buildWiki(), buildLunhuiCharacters(), copyBuiltinPresets(), buildPortraitManifest(), buildStickerManifest(), buildBgmManifest(), syncEnhanceBosses(), syncJoyGirls(), syncJoyWorldBooks(), syncCasinoDealers(), buildWorldDetailShards()],
+  plugins: [
+    webClient(appVersion(process.cwd()), command === 'build' && mode !== 'desktop' ? String(Date.now()) : ''),
+    mode === 'desktop' ? desktopOutput() : cleanDist(), react(), buildWiki(), buildLunhuiCharacters(), copyBuiltinPresets(), buildPortraitManifest(), buildStickerManifest(), buildBgmManifest(), syncEnhanceBosses(), syncJoyGirls(), syncJoyWorldBooks(), buildWorldDetailShards(),
+  ],
   build: {
     outDir: mode === 'desktop' ? DESKTOP_DIST : 'dist',
     emptyOutDir: true,   // 防历史残留（实测不总生效，另有上方 cleanDist 插件兜底强删）
     rollupOptions: {
       output: {
-        // 稳定 vendor 分包：把不随业务代码变动的大依赖拆成独立 chunk——发版后主 chunk 换哈希、
-        // 这些 vendor 哈希不变 → 老玩家更新后二次加载命中缓存；首开也能多路并行下载。
-        // 分组不改变加载时机（懒加载的照旧懒加载），只改打包归属。
-        manualChunks(id: string) {
-          if (!id.includes('node_modules')) return
-          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return 'vendor-react'
-          if (/[\\/]node_modules[\\/](react-markdown|remark-|rehype-|micromark|mdast-|unist-|unified|vfile|hast-)/.test(id)) return 'vendor-md'
-          if (id.includes('react-icons')) return 'vendor-icons'
-          if (id.includes('opencc')) return 'vendor-opencc'
-          if (id.includes('@dicebear')) return 'vendor-avatar'
-          if (id.includes('howler')) return 'vendor-audio'
-          if (id.includes('sql.js')) return 'vendor-sql'
-        },
+        onlyExplicitManualChunks: true,
+        manualChunks: runtimeChunks(mode === 'desktop'),
       },
     },
   },

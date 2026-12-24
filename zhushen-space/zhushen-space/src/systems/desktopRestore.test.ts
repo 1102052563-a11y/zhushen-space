@@ -14,7 +14,9 @@ const state = (turn: number, apiKey: string) => compressWithMark(JSON.stringify(
 const slot = {
   id: 'slot_test',
   data: {
-    stores: { 'drpg-misc': state(5, '旧配置'), 'drpg-settings': '{}', 'drpg-agentskills': '{}' },
+    stores: { 'drpg-misc': state(5, '旧配置'), 'drpg-settings': '{}',
+      'drpg-variable-mode': '{"state":{"mode":"mvu"},"version":0}',
+      'drpg-plugin-chat': 'game-00112233445566778899aabbccddeeff' },
     messages: [{ id: 1, content: '目标楼层', images: [{ url: 'lunhui-img:v1:story' }] }],
     images: { player: 'data:image/png;base64,YWJj' },
     narrativeArchive: [{ role: 'user', content: '上一个世界' }],
@@ -30,7 +32,7 @@ beforeAll(async () => {
   vi.stubGlobal('location', { reload });
   hydrateGameStorage({
     'drpg-misc': state(1, '本机配置'),
-    'drpg-agentrun': JSON.stringify({ state: { persistFiles: { 'persist/notes.md': '上个分支' } } }),
+    'drpg-plugin-chat': 'game-ffeeddccbbaa99887766554433221100',
   });
   send.mockImplementation(async (_: string, body: Uint8Array) => {
     const req = JSON.parse(new TextDecoder().decode(body)) as SqlRequest;
@@ -53,7 +55,6 @@ it('切档失败保持原进度可写，重试一次提交对话、归档、回�
   const { putChanged } = await import('./chatDb');
   await expect(loadSlot(slot.id)).rejects.toThrow('磁盘空间不足');
   expect(reload).not.toHaveBeenCalled();
-  expect(gameStorage.getItem('drpg-agentrun')).toContain('上个分支');
   gameStorage.setItem('drpg-misc', state(2, '本机配置'));
   await putChanged([{ id: 4, role: 'assistant', content: '失败后继续' }]);
   flushPersistWrites();
@@ -63,6 +64,9 @@ it('切档失败保持原进度可写，重试一次提交对话、归档、回�
   await expect(loadSlot('slot_legacy')).rejects.toThrow('磁盘空间不足');
   const legacy = calls.at(-1);
   if (legacy?.op !== 'restoreSlot') throw new Error('旧档未进入切档事务');
+  expect(legacy.changes['drpg-plugin-chat']).toMatch(/^legacy-/);
+  expect(legacy.changes['drpg-variable-mode']).toBeNull();
+  expect(gameStorage.getItem('drpg-plugin-chat')).toBe('game-ffeeddccbbaa99887766554433221100');
   expect(JSON.parse(decompressMaybe(legacy.changes['drpg-misc'])!).state).toEqual({
     miscApi: { apiKey: '本机配置' },
   });
@@ -78,8 +82,8 @@ it('切档失败保持原进度可写，重试一次提交对话、归档、回�
   expect(restore).toEqual({ op: 'restoreSlot', id: slot.id, token: 'native-slot', changes: expect.any(Object) });
   expect(JSON.stringify(calls)).not.toMatch(/目标楼层|上一个世界|回退楼层|lunhui-img|data:image/);
   expect(restore.changes).not.toHaveProperty('drpg-settings');
-  expect(restore.changes).not.toHaveProperty('drpg-agentskills');
-  expect(restore.changes['drpg-agentrun']).toBeNull();
+  expect(restore.changes['drpg-variable-mode']).toBe(slot.data.stores['drpg-variable-mode']);
+  expect(restore.changes['drpg-plugin-chat']).toBe(slot.data.stores['drpg-plugin-chat']);
   expect(JSON.parse(decompressMaybe(restore.changes['drpg-misc'])!).state).toEqual({
     turnCount: 5, miscApi: { apiKey: '本机配置' },
   });

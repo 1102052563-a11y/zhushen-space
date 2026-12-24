@@ -139,7 +139,7 @@ describe('worldScope · thawWorld（同名再入选「继承」）', () => {
     expect(t.factionsReopened).toEqual(['F1']);
     expect(rec('C1').frozenAt).toBeUndefined();
     expect(rec('C1').worldName).toBe('丧尸围城');   // 归属保留
-    expect(rec('C1').onScene).toBe(false);          // 登场仍走登场判断，不由解冻代劳
+    expect(rec('C1').onScene).toBe(false);          // 登场仍走NPC 演化，不由解冻代劳
   });
 
   it('只解冻同名世界的，别的世界仍冻着', () => {

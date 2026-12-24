@@ -1,8 +1,12 @@
 //! 单机正文的重试点。用户输入与提示序列不随备份导出，恢复时只认原来的末楼。
-use super::{agent, protection, Connection, OptionalExtension, Result};
+use super::{protection, Connection, OptionalExtension, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rusqlite::{params, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 const MAX_BYTES: usize = 32 << 20;
 const STALE: &str = "正文检查点已更新或已结束，请重新查看";
@@ -18,7 +22,16 @@ pub(super) enum Action {
     Discard { id: String, revision: u64 },
 }
 
-// 只接受纯文本提示和重试标志。拒绝携带连接信息、请求头、多模态数组等附加字段。
+// 正文与待提交规划只接收文本。拒绝携带连接信息、请求头、多模态数组等附加字段。
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Planning {
+    stage: String,
+    scene: String,
+    recall: String,
+    tabletop: String,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Message {
@@ -40,6 +53,11 @@ pub(super) struct Snapshot {
     messages: Vec<Message>,
     stream: bool,
     prefilled_open_think: bool,
+    // 兼容旧版传来的快照；此字段不再写入或参与请求路由。
+    #[serde(default, rename = "viaTavern", skip_serializing)]
+    _legacy_route: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    planning: Option<Planning>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -60,6 +78,19 @@ struct Header {
     meta: Meta,
     digest: [u8; 32],
     anchor_digest: [u8; 32],
+}
+
+fn checkpoint_id() -> Result<String> {
+    let mut bytes = [0; 24];
+    getrandom::fill(&mut bytes).map_err(|_| "无法生成检查点编号")?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn now() -> Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?)
 }
 
 pub(super) fn schema(db: &Connection) -> Result<()> {
@@ -105,7 +136,7 @@ fn check_anchor(db: &Connection, meta: &Meta) -> Result<[u8; 32]> {
            AND NOT EXISTS(
               SELECT 1 FROM messages WHERE id>?1 AND
                  (id<>?2 OR json_extract(body,'$.role') IS NOT 'assistant'
-                         OR json_extract(body,'$.agentDraft') IS NOT ?3)
+                         OR json_extract(body,'$.narrativeDraft') IS NOT ?3)
            )",
         params![i64::try_from(meta.anchor_id)?, i64::try_from(meta.floor_id)?, meta.draft_key], |row| row.get(0),
     ).optional()?.ok_or(CHANGED)?;
@@ -121,18 +152,13 @@ fn valid_key(key: &str) -> bool {
 }
 
 fn start(db: &Connection, snapshot: Snapshot) -> Result<String> {
-    if db.query_row("SELECT EXISTS(SELECT 1 FROM agent_checkpoint)", [], |r| {
-        r.get::<_, bool>(0)
-    })? {
-        return Err("已有未完成的 Agent 运行，请先继续或放弃".into());
-    }
     if pending(db)? {
         return Err("已有未完成的正文，请先重试或放弃".into());
     }
     if snapshot.schema != 1
         || snapshot.floor_id <= snapshot.anchor_id
-        || snapshot.floor_id > agent::MAX_SAFE_INTEGER
-        || snapshot.turn_count > agent::MAX_SAFE_INTEGER
+        || snapshot.floor_id > MAX_SAFE_INTEGER
+        || snapshot.turn_count > MAX_SAFE_INTEGER
         || snapshot.preset_name.len() > 16 << 10
         || snapshot.anchor_hash.is_empty()
         || snapshot.anchor_hash.len() > 1024
@@ -153,9 +179,9 @@ fn start(db: &Connection, snapshot: Snapshot) -> Result<String> {
         return Err("正文检查点超过 32 MiB，请缩短提示或历史".into());
     }
     let meta = Meta {
-        id: agent::checkpoint_id()?,
+        id: checkpoint_id()?,
         revision: 1,
-        updated_at: agent::now()?,
+        updated_at: now()?,
         anchor_id: snapshot.anchor_id,
         floor_id: snapshot.floor_id,
         turn_count: snapshot.turn_count,
@@ -188,7 +214,7 @@ fn claim(db: &Connection, mut head: Header) -> Result<String> {
     // 仅 start 能写入快照，后续领取只重签摘要，无需复制整棵提示树。
     let snapshot = String::from_utf8(protection::unprotect(&payload)?)?;
     head.meta.revision += 1;
-    head.meta.updated_at = agent::now()?;
+    head.meta.updated_at = now()?;
     db.execute(
         "UPDATE narrative_checkpoint SET header=?1 WHERE slot=1",
         [protection::protect(&serde_json::to_vec(&head)?)?],
@@ -198,6 +224,27 @@ fn claim(db: &Connection, mut head: Header) -> Result<String> {
         serde_json::to_string(&head.meta)?,
         snapshot
     ))
+}
+
+// 只清除持票者的预览，不能误删成品或其他回合。删除预览会推进分页版本，
+// 版本与票据一起提交，保证前端能接着写入正式回复。
+fn consume(db: &Connection, meta: &Meta, expected: Option<&str>) -> Result<String> {
+    if let Some(version) = expected {
+        if super::history::version(db)? != version {
+            return Err("对话已变化，请重新读取".into());
+        }
+    }
+    db.execute(
+        "DELETE FROM messages WHERE id=?1 AND json_extract(body,'$.role')='assistant'
+           AND json_extract(body,'$.narrativeDraft')=?2",
+        params![i64::try_from(meta.floor_id)?, meta.draft_key],
+    )?;
+    clear(db)?;
+    Ok(if expected.is_some() {
+        serde_json::json!({"version":super::history::version(db)?}).to_string()
+    } else {
+        "null".into()
+    })
 }
 
 pub(super) fn request(
@@ -212,7 +259,7 @@ pub(super) fn request(
     if matches!(action, Peek) {
         return Ok(serde_json::to_string(&current(db)?.map(|h| h.meta))?);
     }
-    // 与 Agent 的 start、读档共用 SQLite 写锁。先验证票据，再允许结算或清理。
+    // 与读档共用 SQLite 写锁。先验证票据，再允许结算或清理。
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let result = match action {
         Start { snapshot } => start(&tx, *snapshot)?,
@@ -229,13 +276,7 @@ pub(super) fn request(
                 claim(&tx, head)?
             } else {
                 // 允许玩家在编辑输入后放弃重试。即使楼层 id 已复用，也不删除其他回复。
-                super::consume_checkpoint(
-                    &tx,
-                    head.meta.floor_id,
-                    Some(&head.meta.draft_key),
-                    expected,
-                    clear,
-                )?
+                consume(&tx, &head.meta, expected)?
             }
         }
         Peek => unreachable!(),

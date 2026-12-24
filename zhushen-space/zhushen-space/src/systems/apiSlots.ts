@@ -3,7 +3,7 @@
  * 背景：一个 AI 接口（如某 vertex 逆向网关）可能**同时**存在于多个独立槽位——
  *   ① 公共槽：全局 API / 正文 API / 细纲 API / 取名 API（settingsStore）；
  *   ② 各功能「独立接口」：物品 / 主角 / NPC / 势力 / 领地 / 冒险团 / 万族 / 杂项 / 频道 / 记忆 /
- *      骰子 / 强化 / 合成 / 欢愉宫 / 战斗 / 竞技场 / 登场判断（各自 store 的 `xApi` 字段）；
+ *      骰子 / 强化 / 合成 / 欢愉宫 / 战斗 / 竞技场（各自 store 的 `xApi` 字段）；
  *   ③ 接口库路由条目（settingsStore.apiLibrary）。
  * 删掉其中一处（如接口库那条），其它槽位仍在——某功能路由被删空后会**回退到公共/独立槽**，
  * 于是「删了还在调用」。本工具集中扫描全部槽位、按地址/Key 关键词定位、一键清空，杜绝残留。
@@ -16,7 +16,6 @@ import { useSettings } from '../store/settingsStore';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useNpcEvo } from '../store/npcEvoStore';
-import { useEntryJudge } from '../store/entryJudgeStore';
 import { useFactionEvo } from '../store/factionEvoStore';
 import { useTerritory } from '../store/territoryStore';
 import { useTeam } from '../store/adventureTeamStore';
@@ -39,7 +38,6 @@ const STORES: { name: string; label: string; store: ZStore }[] = [
   { name: 'player',    label: '主角演化',   store: usePlayer as unknown as ZStore },
   { name: 'item',      label: '物品演化',   store: useItems as unknown as ZStore },
   { name: 'npc',       label: 'NPC演化',    store: useNpcEvo as unknown as ZStore },
-  { name: 'entry',     label: '登场判断',   store: useEntryJudge as unknown as ZStore },
   { name: 'faction',   label: '势力演化',   store: useFactionEvo as unknown as ZStore },
   { name: 'territory', label: '领地演化',   store: useTerritory as unknown as ZStore },
   { name: 'team',      label: '冒险团演化', store: useTeam as unknown as ZStore },
@@ -57,7 +55,8 @@ const STORES: { name: string; label: string; store: ZStore }[] = [
 
 // settingsStore 里的公共槽字段友好名（缺省用「<功能>·独立接口」）
 const PUBLIC_FIELD_LABEL: Record<string, string> = {
-  api: '全局 API', textApi: '正文 API', outlineApi: '细纲 API', nmApi: '取名 API', agentApi: 'Agent 正文 API',
+  api: '全局 API', textApi: '正文 API', outlineApi: '细纲 API', nmApi: '剧情记忆 API',
+  mvuApi: 'MVU API',
 };
 
 export interface ApiSlot {
@@ -87,10 +86,8 @@ export function collectApiSlots(): ApiSlot[] {
       if (!isApiField(k, v)) continue;
       const pub = name === 'settings' && k in PUBLIC_FIELD_LABEL;
       // 有的 store 挂了两套独立接口，槽位名要区分开：
-      //   miscStore   → miscApi=杂项演化 / questApi=任务演化（拆分阶段）
       //   adventureTeam → teamApi=冒险团演化 / dispatchApi=派遣战报
-      const slotLabel = (name === 'misc' && k === 'questApi') ? '任务演化·独立接口'
-        : (name === 'team' && k === 'dispatchApi') ? '派遣战报·独立接口'
+      const slotLabel = (name === 'team' && k === 'dispatchApi') ? '派遣战报·独立接口'
         : `${label}·独立接口`;
       slots.push({
         storeName: name, storeLabel: label, field: k,

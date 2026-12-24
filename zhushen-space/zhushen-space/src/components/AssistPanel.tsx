@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasSigil } from './AtlasViews';
 import { useEffect, useMemo, useState } from 'react';
 import { useAssist, type AssistCard } from '../store/assistStore';
 import { assistClient } from '../systems/assistClient';
@@ -169,13 +172,13 @@ export default function AssistPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[85dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="Assist" className="atlas-view atlas-assist w-full max-w-2xl h-[85dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
         {/* 顶栏 */}
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/70 text-lg">🆘</span>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="assist" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">助战大厅</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">助战大厅</div>
             <div className="text-[11px] font-mono text-dim/60 flex items-center gap-1.5">
               <StatusDot status={entered ? st.status : 'idle'} />
               <span>{!entered ? '未进入' : connected ? `${st.cards.length} 张卡 · ${st.online} 人在线` : st.status === 'connecting' ? '连接中…' : st.status === 'closed' ? '已断开' : '未连接'}</span>
@@ -186,13 +189,13 @@ export default function AssistPanel({ onClose }: { onClose: () => void }) {
               {showForm ? '收起' : activeKind === 'player' ? (myPlayerCard ? '✏️ 更新' : '➕ 上传') : '➕ 上传 NPC'}
             </button>
           )}
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         {!entered ? (
           /* ── 门禁（与聊天室共用 Discord 身份）── */
-          <div className="flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
-            <div className="text-5xl">🆘</div>
+          <div className="atlas-gate flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
+            <AtlasSigil id="assist" />
             <div className="text-base font-bold text-slate-100">进入助战大厅</div>
             <div className="text-[12px] text-dim/60 max-w-xs leading-relaxed">把你的<span className="text-god">主角或 NPC</span> 上传成助战角色卡，让其他契约者「邀请助战」并肩作战——助战大厅与聊天室<span className="text-god">共用 Discord 身份</span>。</div>
             <button onClick={doLogin} disabled={busy} className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-50 transition-colors">{busy ? '登录中…' : (loggedIn ? '进入助战大厅' : '用 Discord 登录')}</button>
@@ -201,15 +204,15 @@ export default function AssistPanel({ onClose }: { onClose: () => void }) {
         ) : (
           <>
             {/* 顶层分块：主角助战 / NPC助战 / 我的助战 */}
-            <div className="shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge bg-panel/40 text-[13px]">
-              {([['player', '👤 主角助战'], ['npc', '🎭 NPC助战'], ['mine', `🤝 我的助战${myAssists.length ? ' · ' + myAssists.length : ''}`]] as const).map(([v, label]) => (
-                <button key={v} onClick={() => switchTab(v)} className={`px-3 py-1.5 rounded-lg transition-colors ${kindTab === v ? 'bg-god/20 border border-god/40 text-god font-semibold' : 'border border-transparent text-dim/70 hover:text-god'}`}>{label}</button>
+            <div className="atlas-tabs shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge bg-panel/40 text-[13px]">
+              {([['player', '主角助战'], ['npc', 'NPC助战'], ['mine', `我的助战${myAssists.length ? ' · ' + myAssists.length : ''}`]] as const).map(([v, label]) => (
+                <button aria-pressed={kindTab === v} key={v} onClick={() => switchTab(v)} className={`px-3 py-1.5 rounded-lg transition-colors ${kindTab === v ? 'bg-god/20 border border-god/40 text-god font-semibold' : 'border border-transparent text-dim/70 hover:text-god'}`}>{label}</button>
               ))}
             </div>
 
             {/* 上传表单（contextual：主角 or NPC）*/}
             {showForm && kindTab !== 'mine' && (
-              <div className="shrink-0 px-4 py-3 border-b border-edge bg-panel/30 space-y-2.5">
+              <div className="atlas-popup-controls shrink-0 px-4 py-3 border-b border-edge bg-panel/30 space-y-2.5">
                 {activeKind === 'player' ? (
                   !playerPreview?.name ? (
                     <div className="text-[12px] text-amber-400/80">未检测到主角——请先创建/进入你的角色，再上传助战卡。</div>

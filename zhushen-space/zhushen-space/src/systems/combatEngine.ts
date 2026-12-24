@@ -11,14 +11,11 @@ import {
   ATTR_KEYS, type AttrKey, type DiceAttrs, type EquipItemLite,
 } from './diceEngine';
 import {
-  computeDerived, computeMaxHp, computeMaxEp, fullMaxHp, fullMaxEp, lvFromRealm, normalizeTier, realmFromLevel, effectiveResource, realAttrMult, attrCapForTier, ratioOf,
+  computeDerived, computeMaxHp, computeMaxEp, lvFromRealm, normalizeTier, realmFromLevel, effectiveResource, realAttrMult,
 } from './derivedStats';
-import { effectiveAttrs, withAttrDelta } from './attrBonus';
+import { playerCombatStats, npcCombatStats } from './combatStats';
 import { effectiveCombatStat } from './enhanceEngine';
-import { playerStatusAttrDelta, npcStatusAttrDelta } from './statusAttrs';
 import { playSfx } from './audio';
-import { playerTreeAttrBonus } from '../store/skillTreeStore';
-import { playerTeamAttrBonus, playerTeamPerkAbilities } from '../store/adventureTeamStore';
 import { usePlayer, type StatusEffect, type CombatStatusMod } from '../store/playerStore';
 import { useGame } from '../store/gameStore';
 import { useNpc } from '../store/npcStore';
@@ -33,8 +30,18 @@ import {
   type CombatEffect, type CombatSpec, type CombatTag, type TargetMode, type PassiveMod, type TriggerEvent, type TriggerCond, type SkillLike,
 } from './combatTags';
 import { bfElementMult, bfNum, skillElement, type BattlefieldAffix } from './battlefield';
+import { effectMode, combatTargetMode } from './combatTags';
+import { duelCost, duelCooldown, mitigation, STRIKE_TAGS, budgetScale, dodgeRate, parryReduction, poiseDamage, wearPoise, tierReference } from './combatTactics';
 import { useResource } from '../store/resourceStore';
-import { setAttrEntries, setPassive } from './setBonus';   // 套装（宝石套装+锻造套装）单一口径：六维条目 / 战斗被动
+import { useMp } from '../store/multiplayerStore';
+import { powerCombat } from './powerSystem';
+import { setPassive } from './setBonus';
+import {
+  advanceMarks, finishDebuffs, clearMarks, executeSpecial, recoverLife, specialCosts, specialDamage, specialKit,
+  specialLog, specialTarget, specialTickText,
+} from './combatSpecial';
+import { applyDuelStatus, extraTemplate, isStatusTag, removeStatuses, statusTargetIds, type StatusPrediction } from './combatStatus';
+export type { StatusPrediction } from './combatStatus';
 
 const DEFAULT_ATTRS: DiceAttrs = { str: 5, agi: 5, con: 5, int: 5, cha: 5, luck: 5 };
 
@@ -62,6 +69,7 @@ function skillEpPct(skill?: Skill): number {
 /* 默认朝向「敌方」的标签（其余标签默认作用于己方/友方） */
 const ENEMY_TAGS = new Set<CombatTag>([
   'deal', 'vulnerable', 'weak', 'poison', 'stun', 'burn', 'sunder', 'silence', 'execute', 'pierce', 'lifesteal', 'dispel', 'taunt', 'detonate',
+  'atkDown','defDown','wound','bleed','corrosion',
 ]);
 const RES_BOOST_MULT = 1.3;   // 资源强化档：主角耗自定义能量条点数的爆发倍率（P3）
 
@@ -104,6 +112,7 @@ const equippedOf = (arr: any[] | undefined): EquipItemLite[] =>
    rng 仅在 critChance>0 时消耗一次——保持 settleAction 内 rng 调用序列与旧实现一致（触发器 chance 判定不漂移）。
    ⚠ 新数值机制（新乘区/新保底）只改这里，三个调用方自动同步。 */
 export interface DamagePipelineIn {
+  duelSource?: Pick<CombatStatBlock, 'tier' | 'level'>;
   base: number;               // (mult×攻击档+flat)，未经修正
   atkTier: number;            // 攻击档（力量层折算用）
   defTier: number;            // 目标防御档
@@ -123,8 +132,9 @@ export interface DamagePipelineIn {
 }
 export function damagePipeline(i: DamagePipelineIn): { dmg: number; crit: boolean; critDmg: number } {
   let dmg = applyDamageModifiers({ base: i.base, strengthBonus: strengthBonus(i.strengthStacks ?? 0, i.atkTier), attackerWeak: !!i.attackerWeak, targetVulnerable: !!i.targetVulnerable });
-  dmg = Math.round(dmg * (i.chargeMult ?? 1) * DMG_SCALE * (i.envMult ?? 1) * (i.resBoostMult ?? 1) * (1 + (i.dmgDealtPct ?? 0)) * (1 + (i.dmgTakenPct ?? 0)));
-  dmg = Math.max(Math.max(1, Math.ceil(dmg * CHIP_DMG_FRAC)), dmg - Math.round(i.defTier * DEF_FACTOR * (1 - (i.pierce ?? 0))));
+  const scale = i.duelSource ? mitigation(i.duelSource, i.defTier, i.pierce) : DMG_SCALE;
+  dmg = Math.round(dmg * (i.chargeMult ?? 1) * scale * (i.envMult ?? 1) * (i.resBoostMult ?? 1) * (1 + (i.dmgDealtPct ?? 0)) * (1 + (i.dmgTakenPct ?? 0)));
+  dmg = i.duelSource ? Math.max(1, dmg) : Math.max(Math.max(1, Math.ceil(dmg * CHIP_DMG_FRAC)), dmg - Math.round(i.defTier * DEF_FACTOR * (1 - (i.pierce ?? 0))));
   if (i.targetDefending) dmg = Math.max(1, Math.round(dmg * DEFEND_MITIGATION));
   const critDmg = Math.max(1, Math.round(dmg * (CRIT_BASE + (i.critMult ?? 0))));
   let crit = false;
@@ -216,8 +226,9 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
       bioStrength: override.bioStrength ?? '', favor: undefined,
       patk: d.patk, pdef: d.pdef, matk: d.matk, mdef: d.mdef,
       maxHp: override.maxHp ?? computeMaxHp(attrs), maxEp: override.maxEp ?? computeMaxEp(attrs),
+      ...specialKit(kit),
       passive: withLuckCrit(aggregatePassives(kit), attrs.luck), triggers: aggregateTriggers(kit),
-      bossPhases: override.bossPhases,   // 显式 BOSS 阶段可传入（raid/竞技场调用方自配；自动判定只对非 transient）
+      bossPhases: override.bossPhases,   // 显式 BOSS 阶段可传入（raid调用方自配；自动判定只对非 transient）
       isTransient: true,
     };
   }
@@ -225,17 +236,7 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
     const p = usePlayer.getState().profile;
     const equippedFull = useItems.getState().items.filter((it) => it.equipped);
     const b1c = useCharacters.getState().characters['B1'];
-    // 主角有效六维 = 基础 + 技能树 + 团队效果 + 装备(含宝石) + 技能/天赋的六维加成（与属性面板/正文注入一致）。
-    // 基础六维 + 技能树 + 团队 + **真实属性点直加(realAttrs)**——直加并入基础六维，自动进攻防/HP/EP，并随四阶×5、受本阶极值封顶。
-    const baseTT = withAttrDelta(withAttrDelta(withAttrDelta(withAttrDelta(p.attrs ?? DEFAULT_ATTRS, playerTreeAttrBonus()), playerTeamAttrBonus()), p.realAttrs), playerStatusAttrDelta());
-    const rm = realAttrMult(p.tier, p.level);   // 四阶起六维×5（攻防/伤害/HP/EP 一并放大）
-    const equipForAttr = [...equippedFull, ...(setAttrEntries(equippedFull) as any[])];   // 宝石套装 + 锻造套装的六维加成 → 合成"装备条目"并入有效六维
-    const attrs = scaleCombat(effectiveAttrs(baseTT, b1c?.skills, b1c?.traits, equipForAttr, attrCapForTier(p.tier, p.level)) as DiceAttrs, rm);   // 有效六维先夹本阶上限(遵守阶位)，再×真实倍率
-    const equipped = equippedOf(useItems.getState().items);
-    const d = computeDerived(attrs, p.level, equipped as any);
-    const teamPerkAbil = playerTeamPerkAbilities();   // 团队效果里显式的「生命/法力上限」文本一并计入主角 HP/EP 上限
-    // 上限传**基础六维**（fullMaxHp 内部会折六维加成；传 attrs 会双算技能/天赋的体质加成）；realMult=rm 让四阶起 HP/EP×5
-    const maxHp = fullMaxHp(baseTT, equippedFull as any, b1c?.skills, [...(b1c?.traits ?? []), ...teamPerkAbil], rm, ratioOf(p)), maxEp = fullMaxEp(baseTT, equippedFull as any, b1c?.skills, [...(b1c?.traits ?? []), ...teamPerkAbil], rm, ratioOf(p));
+    const { combatAttrs: attrs, derived: d, maxHp, maxEp } = playerCombatStats(p, equippedFull, b1c?.skills, b1c?.traits);
     const g = useGame.getState().player;
     const b1kit = [...(b1c?.skills ?? []), ...(b1c?.traits ?? []), ...equippedTitleAbilities(b1c)];   // 技能+天赋+佩戴称号 → 聚合常驻被动修正/条件触发器（系统 C）
     return {
@@ -245,22 +246,14 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
       maxHp, maxEp, initHp: effectiveResource(g.hp, g.maxHp, maxHp), initEp: effectiveResource(g.mp, g.maxMp, maxEp),
       // 被动 = 技能/天赋 + 装备&镶嵌宝石的高阶战斗属性(暴击/暴伤/破甲/减伤) + 宝石套装被动（后二者此前从不生效，是"宝石效果不生效"根因）+ 装备套装被动 + 幸运暴击
       passive: withLuckCrit(mergePassive(mergePassive(aggregatePassives(b1kit), equipmentPassive(equippedFull)), setPassive(equippedFull)), attrs.luck),
-      triggers: aggregateTriggers(b1kit),
+      triggers: aggregateTriggers(b1kit), ...specialKit(b1kit,equippedFull),
     };
   }
   const npc = useNpc.getState().npcs[id];
   const equippedFull = (npc?.items ?? []).filter((it) => it.equipped);
   const npcC = useCharacters.getState().characters[id];
   const level = lvFromRealm(npc?.realm);
-  const rm = realAttrMult(npc?.realm, level);   // 四阶起六维×5（攻防/伤害/HP/EP 一并放大）
-  const npcBase = withAttrDelta(withAttrDelta(npc?.attrs ?? DEFAULT_ATTRS, npc?.realAttrs), npcStatusAttrDelta(npc));   // 真实属性点直加(realAttrs)+叙事限时状态六维(statusEffects·与 B1 的 playerStatusAttrDelta 对称)并入基础六维→进攻防/HP/EP并随四阶×5
-  // NPC 亦可镶嵌宝石成套 / 拿到锻造套装部件（赠予·交易·掉落）→ 套装六维同口径并入
-  const npcEquipForAttr = [...(equippedFull as any[]), ...(setAttrEntries(equippedFull as any) as any[])];
-  const attrs = scaleCombat(effectiveAttrs(npcBase, npcC?.skills, npcC?.traits, npcEquipForAttr, attrCapForTier(npc?.realm, level)) as DiceAttrs, rm);  // 有效六维先夹本阶上限(遵守阶位)，再×真实倍率
-  const equipped = equippedOf(npc?.items);
-  const d = computeDerived(attrs, level, equipped as any);
-  // 上限传**基础六维**（fullMaxHp 内部会折六维加成；传 attrs 会双算）；realMult=rm 让四阶起 HP/EP×5
-  const maxHp = fullMaxHp(npcBase, equippedFull as any, npcC?.skills, npcC?.traits, rm, ratioOf(npc)), maxEp = fullMaxEp(npcBase, equippedFull as any, npcC?.skills, npcC?.traits, rm, ratioOf(npc));
+  const { combatAttrs: attrs, derived: d, maxHp, maxEp } = npcCombatStats(npc, npcC?.skills, npcC?.traits);
   const npcKit = [...(npcC?.skills ?? []), ...(npcC?.traits ?? []), ...equippedTitleAbilities(npcC)];   // 技能+天赋+佩戴称号 → 聚合常驻被动修正/条件触发器（系统 C）
   return {
     side, name: npc?.name || id, attrs, trueBonus: sumRealAttrs(npc?.realAttrs), level, tier: normalizeTier(npc?.realm) || realmFromLevel(level),
@@ -269,7 +262,7 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
     maxHp, maxEp,
     initHp: effectiveResource(npc?.hp, npc?.maxHp, maxHp), initEp: effectiveResource(npc?.mp, npc?.maxMp, maxEp),
     passive: withLuckCrit(mergePassive(mergePassive(aggregatePassives(npcKit), equipmentPassive(equippedFull as any)), setPassive(equippedFull as any)), attrs.luck),
-    triggers: aggregateTriggers(npcKit),
+    triggers: aggregateTriggers(npcKit), ...specialKit(npcKit,equippedFull),
   };
 }
 
@@ -292,9 +285,10 @@ export function rollInitiative(b: CombatStatBlock, agiMult = 1, rand: () => numb
 /* 由统计块装配整场战斗运行态 */
 export function assembleBattle(
   blocks: Record<string, CombatStatBlock>,
-  ctx: { reason: string; location: string; endConditions: string[]; battlefieldAffixes?: BattlefieldAffix[] },
+  ctx: { reason: string; location: string; endConditions: string[]; battlefieldAffixes?: BattlefieldAffix[]; rules?: 'duel-v2'; training?: boolean },
   manualAlly = false,
 ): BattleState {
+  if (ctx.rules) blocks = Object.fromEntries(Object.entries(blocks).map(([id, block]) => [id, { ...block, duel: true }]));
   const ids = Object.keys(blocks);
   const participants: Record<string, Combatant> = {};
   const agiInitMult = bfNum(ctx.battlefieldAffixes, 'agiInitMult');   // 战场词缀：先攻敏捷贡献倍率
@@ -305,12 +299,13 @@ export function assembleBattle(
       id, side: b.side, initiative: rollInitiative(b, agiInitMult, seeded(`${battleId}|init|${id}`)),   // 先攻种子化：同局同 id 可复现
       curHp: b.initHp ?? b.maxHp, curEp: b.initEp ?? b.maxEp, curShield: 0, maxShield: 0,
       status: [], cooldowns: {},
+      ...(ctx.rules ? {poise: 100, maxPoise: 100} : {}),
     };
   }
   const order = [...ids].sort((a, c) => participants[c].initiative - participants[a].initiative);
   const playerTeam = ids.filter((id) => blocks[id].side === 'player');
   const enemyTeam = ids.filter((id) => blocks[id].side === 'enemy');
-  // BOSS 多阶段·保守自动判定：敌方单体 && 非 transient（raid/竞技场/联机各有自己的机制）&& 未显式配置
+  // BOSS 多阶段·保守自动判定：敌方单体 && 非 transient（raid/联机各有自己的机制）&& 未显式配置
   // && 血池 ≥ 我方全队总和×1.5（这种局面本来就是"BOSS 战"体验）→ 默认两阶段（70% 气势暴涨 / 35% 狂暴）
   if (enemyTeam.length === 1 && playerTeam.length >= 1) {
     const eb = blocks[enemyTeam[0]];
@@ -322,10 +317,13 @@ export function assembleBattle(
       ];
     }
   }
+  if (ctx.rules) for (const id of ids) {
+    if (blocks[id].bossPhases?.length) participants[id].maxPoise = participants[id].poise = 130;
+  }
   const first = order[0];
   const firstSide = first ? participants[first].side : 'player';
   return {
-    active: true, battleId,
+    active: true, battleId, ...(ctx.rules ? {rules: ctx.rules, training: ctx.training} : {}),
     stage: playerControlled(first, firstSide, manualAlly) ? 'awaiting_player' : 'awaiting_npc',
     round: 1, turn: 0, order, participants, initialState: blocks,
     context: { reason: ctx.reason, location: ctx.location, playerTeam, enemyTeam, endConditions: ctx.endConditions },
@@ -343,7 +341,7 @@ function isMagicSkill(skill?: Skill): boolean {
 }
 function skillEpCost(skill?: Skill): number {
   if (!skill) return 0;
-  const m = /(\d+)/.exec(skill.cost ?? '');
+  const m = /(\d+)/.exec(String(skill.cost ?? ''));
   if (m) return Math.max(0, Number(m[1]));
   for (const tier of Object.keys(SKILL_EP_BY_TIER)) if ((skill.level ?? '').includes(tier)) return SKILL_EP_BY_TIER[tier];
   return 8;
@@ -351,10 +349,15 @@ function skillEpCost(skill?: Skill): number {
 
 /* 技能最终 EP 消耗——引擎结算/敌人AI/面板显示的**单一来源**：
    authored(标签规格 cost > cost 文本数字 > 品级平数值兜底) 与「品级×maxEp 百分比」取大。 */
-export function effectiveSkillCost(skill: Skill | undefined, maxEp: number): number {
+export function effectiveSkillCost(skill: Skill | undefined, maxEp: number, block?: CombatStatBlock): number {
   if (!skill) return 0;
+  if(block?.duel){
+    const special=specialCosts(skill,block);
+    if(special)return special.ep;
+  }
   const sp = parseCombatSpec(skill as any);
   const authored = sp.cost && sp.cost > 0 ? sp.cost : skillEpCost(skill);
+  if (block?.duel) return duelCost(skill, block, authored);
   return Math.max(authored, Math.round(Math.max(0, maxEp) * skillEpPct(skill)));
 }
 
@@ -363,11 +366,23 @@ function parseCooldownRounds(skill?: Skill): number {
   return m ? Math.max(0, Math.min(9, Number(m[1]))) : 0;
 }
 
+export function actionCooldown(s: Skill, b: CombatStatBlock) {
+  if(b.duel){
+    const special=specialCosts(s,b);
+    if(special)return special.cd>0 ? special.cd+1 : 0;
+  }
+  const cd = parseCooldownRounds(s), reduce = b.passive?.cdr ?? 0;
+  return b.duel ? duelCooldown(s, cd, reduce) : Math.max(0, cd - reduce);
+}
+
 /* 蓄力大招识别：技能文本含蓄力类关键词 → 需连续蓄力再释放 */
-function isChargeSkill(skill?: Skill): boolean {
+export function isChargeSkill(skill?: Skill): boolean {
   if (!skill) return false;
   const t = `${skill.name ?? ''}${skill.skillType ?? ''}${skill.effect ?? ''}${skill.desc ?? ''}${(skill.tags ?? []).join('')}`;
-  return /蓄力|蓄势|充能|聚能|聚力|过载|引导|凝聚|积蓄|灌注|吟唱/.test(t);
+  // 聚能标签给下一次攻击加层，本身无需再等一轮。
+  if (parseCombatSpec(skill).effects.some(e => e.tag === 'charge') && !/蓄力|蓄势|吟唱/.test(t)) return false;
+  const own = t.replace(/(?:打断|中断|阻止|克制|停止|取消|免去|无需|不需|不必|免除|破坏|对抗)(?:敌方|对手|目标|敌人|对方|正在|的|自身|本次|技能|额外|进行|一次|当前){0,5}(?:蓄力|蓄势|充能|聚能|聚力|过载|引导|凝聚|积蓄|灌注|吟唱)/g, '');
+  return /蓄力|蓄势|充能|聚能|聚力|过载|引导|凝聚|积蓄|灌注|吟唱/.test(own);
 }
 /* 蓄力回合数：奥义/极道级 2 回合，其余 1 回合 */
 function chargeTurns(skill?: Skill): number {
@@ -376,7 +391,7 @@ function chargeTurns(skill?: Skill): number {
 }
 
 /* 领域/阵法识别：技能文本含领域类关键词（阵法归入领域，不单列） */
-function isDomainSkill(skill?: Skill): boolean {
+export function isDomainSkill(skill?: Skill): boolean {
   if (!skill) return false;
   const t = `${skill.name ?? ''}${skill.skillType ?? ''}${skill.effect ?? ''}${skill.desc ?? ''}${(skill.tags ?? []).join('')}`;
   return /领域|结界|阵法|法阵|大阵|绝阵|场域|领地之|神域|封印之地|囚笼|阵图/.test(t);
@@ -393,8 +408,65 @@ function inferDomainSpec(skill: Skill, ownerMatk: number): Omit<DomainState, 'id
   return { name, emoji: '🌀', profile: 'damage', affects: 'enemy', amountPerRound: Math.max(1, Math.round(ownerMatk * 0.22)), roundsLeft, effectDesc: '敌方每回合受伤' };
 }
 
-/* 把参战者身上的状态修正汇总成有效攻防 + 是否被控制 */
-function effCombatStats(c: Combatant, b: CombatStatBlock): { patk: number; matk: number; pdef: number; mdef: number; cannotAct: boolean } {
+// 联机战斗由房主结算，本机形态不参与房间、讨伐或断线后残留的联机战局。
+export function localPowerBattle(state: BattleState): boolean {
+  const { status } = useMp.getState();
+  return status !== 'connecting' && status !== 'connected' && !state.raid && !state.training &&
+    state.participants.B1?.side === 'player' && !!state.initialState.B1 && !Object.keys(state.participants).some(id => id.startsWith('MP_'));
+}
+
+// 战斗中的血蓝独立于故事面板。形态系统只读写这份临时值，结算成功后再同步到新战况。
+export function combatVitals(state: BattleState) {
+  const actor = state.participants.B1, block = state.initialState.B1;
+  return { hp: actor.curHp, maxHp: block.maxHp, mp: actor.curEp, maxMp: block.maxEp };
+}
+export function syncCombatVitals(next: BattleState, vitals: ReturnType<typeof combatVitals>) {
+  const actor = next.participants.B1;
+  if (!Number.isFinite(vitals.hp) || !Number.isFinite(vitals.mp)) throw Error('形态血蓝消耗无效。');
+  // 形态只能扣除血蓝。活着时至少留 1 点生命，已经阵亡不能因自动检测复活。
+  const curHp = Math.min(actor.curHp, Math.max(1, vitals.hp));
+  const curEp = Math.min(actor.curEp, Math.max(0, vitals.mp));
+  if (curHp !== actor.curHp || curEp !== actor.curEp) {
+    next.participants = { ...next.participants, B1: { ...actor, curHp, curEp } };
+  }
+}
+export function combatPower(state: BattleState) {
+  return localPowerBattle(state) ? powerCombat(combatVitals(state)) : undefined;
+}
+type BattlePower = ReturnType<typeof combatPower>;
+
+/** 纯生活技能不进战斗菜单。独立模式的特殊技和待适配条目都有独立的目标及支付提示。 */
+export function hasCombatAction(skill: Skill, duel = true): boolean {
+  return !skill.numeric?.activeProfile || /领域|阵法/.test(skill.skillType ?? '') ||
+    (duel && !!specialTarget(skill)) || parseCombatSpec(skill).effects.length > 0;
+}
+
+// 预估、实战和自动出招共用只读校验。所有门槛都通过后才允许扣任意一种资源。
+export function combatSkillPayment(actor: Combatant, block: CombatStatBlock, skill: Skill, power: BattlePower) {
+  const cost = effectiveSkillCost(skill, block.maxEp, block);
+  const charge = !(block.duel && specialTarget(skill)) && isChargeSkill(skill);
+  const ep = charge ? Math.max(1, Math.round(cost * 0.5)) : cost;
+  const b1 = actor.id === 'B1';
+  const gate = b1 && skill.numeric?.resGate;
+  const costBar = b1 && skill.numeric?.resCost;
+  const bars = useResource.getState().resources;
+  const threshold = gate && gate.amount > 0 ? bars.find(r => r.id === gate.id) : undefined;
+  const bar = costBar && costBar.amount > 0 ? bars.find(r => r.id === costBar.id) : undefined;
+  const amount = (bar && costBar) ? costBar.amount : 0;
+  let reason = '';
+  const nonCombat = !hasCombatAction(skill, !!block.duel);
+  if (nonCombat) reason = '没有可施展的战斗效果';
+  else if (b1 && power?.locked(skill.id)) reason = '未开启专属形态';
+  else if (isSilenced(actor)) reason = '被沉默';
+  else if (actor.cooldowns[skill.id] > 0) reason = `尚在冷却（剩 ${actor.cooldowns[skill.id]} 回合）`;
+  else if (actor.curEp < ep) reason = `法力不足（需 ${ep} EP）`;
+  else if (gate && threshold && threshold.cur < gate.amount) reason = `${threshold.name}未达门槛（需 ≥${gate.amount}）`;
+  else if (bar && bar.cur < amount) reason = `${bar.name}不足（需 ${amount}）`;
+  return { reason, ep, bar, amount, nonCombat };
+}
+
+/* 把参战者身上的状态修正汇总成有效攻防 + 是否被控制。每次行动只读一次形态，避免扣费影响本次出招。 */
+function combatStats(c: Combatant, b: CombatStatBlock, power: BattlePower): { patk: number; matk: number; pdef: number; mdef: number; cannotAct: boolean } {
   let atkMult = 1, defMult = 1, cannotAct = false;
   for (const s of c.status) {
     const m = s.combat; if (!m) continue;
@@ -403,6 +475,10 @@ function effCombatStats(c: Combatant, b: CombatStatBlock): { patk: number; matk:
     if (m.cannotAct) cannotAct = true;
   }
   atkMult = Math.max(0.1, atkMult); defMult = Math.max(0.1, defMult);
+  if (power && c.id === 'B1' && c.side === 'player') {
+    atkMult *= 1 + power.attackPct / 100;
+    defMult *= 1 + power.defensePct / 100;
+  }
   return {
     patk: Math.max(0, Math.round(b.patk * atkMult)), matk: Math.max(0, Math.round(b.matk * atkMult)),
     pdef: Math.max(0, Math.round(b.pdef * defMult)), mdef: Math.max(0, Math.round(b.mdef * defMult)),
@@ -424,11 +500,17 @@ function statusFlags(c: Combatant): { undying: boolean; hpLock: boolean } {
   for (const s of c.status) { const m = s.combat; if (!m) continue; if (m.undying) undying = true; if (m.hpLock) hpLock = true; }
   return { undying, hpLock };
 }
-/* 对参战者扣 HP，遵守锁血(完全不掉)/不死(保底1)。返回实扣值 + 说明文案 */
-function damageHp(c: Combatant, dmg: number): { lost: number; note: string } {
+/* 对参战者扣 HP 或讨伐护甲，遵守锁血(完全不掉)/不死(保底1)。返回实扣值 + 说明文案 */
+function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string, execution=false): { lost: number; note: string } {
+  if(state.rules && c.raidArmorDamage===undefined)return specialDamage(state,c,dmg,sourceId,execution);
   if (dmg <= 0) return { lost: 0, note: '' };
   const f = statusFlags(c);
   if (f.hpLock) return { lost: 0, note: '（锁血·伤害被冻结）' };
+  // 结算时就阻止扣血，避免先触发击杀/胜利、下轮才试图回填 HP。
+  if (c.raidArmorDamage !== undefined) {
+    c.raidArmorDamage += dmg;
+    return { lost: dmg, note: '（护甲承受）' };
+  }
   let newHp = c.curHp - dmg, note = '';
   if (f.undying && newHp < 1) { newHp = 1; note = '（不死·残血不灭）'; }
   newHp = Math.max(0, newHp);
@@ -450,7 +532,7 @@ function applyCombatStatus(target: Combatant, tpl: SkillStatusTpl, round: number
 }
 
 /* 标签 → 状态模板（仅增益/减益/控制类标签；伤害/护盾/治疗等直接结算，不走这里） */
-function buildStatusTpl(tag: CombatTag, e: CombatEffect, atkTier: number): SkillStatusTpl | null {
+function buildStatusTpl(tag: CombatTag, e: CombatEffect, atkTier: number, duel=false): SkillStatusTpl | null {
   const reg = TAG_REGISTRY[tag];
   const stacks = Math.max(1, e.stacks ?? 1);
   const rounds = e.turns;   // 可为 undefined
@@ -463,11 +545,15 @@ function buildStatusTpl(tag: CombatTag, e: CombatEffect, atkTier: number): Skill
     case 'weak': return { name: '虚弱', emoji: reg.emoji, tone: 'debuff', effect: '造成伤害 ×0.75', rounds: rounds ?? stacks, mod: { weak: true }, toEnemy: true };
     case 'sunder': return { name: '碎甲', emoji: reg.emoji, tone: 'debuff', effect: `防御 −${stacks * 10}%`, rounds: rounds ?? 2, mod: { defMult: -0.1 * stacks }, toEnemy: true };
     case 'poison': { const pu = Math.max(1, Math.round(atkTier * 0.03)); return { name: '中毒', emoji: reg.emoji, tone: 'debuff', effect: `每回合掉血=层数×${pu}（${stacks} 层·每回合层数−1）`, rounds: undefined, mod: { poisonStacks: stacks, poisonUnit: pu }, toEnemy: true }; }   // 毒性单位锚定施毒者攻击档
-    case 'burn': { const bd = Math.max(e.flat ?? 0, Math.round(atkTier * 0.12), 1); return { name: '燃烧', emoji: reg.emoji, tone: 'debuff', effect: `每回合损失 ${bd} 点生命`, rounds: rounds ?? 3, mod: { dotPerRound: bd }, toEnemy: true }; }   // flat 缺省/过小时按攻击档12%兜底
+    case 'burn': {
+      // 旧战斗保留按攻击档兜底。独立演练中的明确固定伤害按原数值执行。
+      const baseline=Math.round(atkTier*.12);
+      const bd=duel?Math.max(1,e.flat??baseline)*stacks:Math.max(1,e.flat??0,baseline);
+      return { name: '燃烧', emoji: reg.emoji, tone: 'debuff', effect: `每回合损失 ${bd} 点生命`, rounds: rounds ?? 3, mod: { dotPerRound: bd }, toEnemy: true }; }   // flat 缺省/过小时按攻击档12%兜底
     case 'stun': return { name: '眩晕', emoji: reg.emoji, tone: 'debuff', effect: '无法行动', rounds: rounds ?? 1, mod: { cannotAct: true }, toEnemy: true };
     case 'silence': return { name: '沉默', emoji: reg.emoji, tone: 'debuff', effect: '无法使用技能', rounds: rounds ?? 1, mod: { silenced: true }, toEnemy: true };
     case 'taunt': return { name: '嘲讽', emoji: reg.emoji, tone: 'debuff', effect: '被迫优先攻击施法者', rounds: rounds ?? 2, mod: { taunt: true }, toEnemy: true };
-    default: return null;
+    default: return extraTemplate(e,atkTier);
   }
 }
 
@@ -485,13 +571,12 @@ function fireBossPhases(state: BattleState, id: string): string[] {
     fired.add(ph.hpPct);
     lines.push(`⚔️【阶段】${ph.announce}`);
     if (ph.cleanse) {
-      const n = c.status.filter((s) => s.tone === 'debuff').length;
-      c.status = c.status.filter((s) => s.tone !== 'debuff');
-      if (n > 0) lines.push(`${b.name} 挣脱了全部减益（${n} 个）。`);
+      const n = removeStatuses(state,c,id,true) + clearMarks(c,true);
+      if (n > 0) lines.push(`${b.name} 挣脱了减益（${n} 个）。`);
     }
     if (ph.strength) applyCombatStatus(c, { name: '力量', emoji: '💪', tone: 'buff', effect: `造成伤害 +${ph.strength * 10}%`, rounds: 99, mod: { strengthStacks: ph.strength }, toEnemy: false }, state.round);
-    if (ph.shieldPct) { const amt = Math.max(1, Math.round(b.maxHp * ph.shieldPct)); c.curShield += amt; c.maxShield = Math.max(c.maxShield, c.curShield); lines.push(`${b.name} 凝起 ${amt} 点护体屏障。`); }
-    if (ph.healPct) { const before = c.curHp; c.curHp = Math.min(b.maxHp, c.curHp + Math.max(1, Math.round(b.maxHp * ph.healPct))); if (c.curHp > before) lines.push(`${b.name} 回复 ${c.curHp - before} 点生命。`); }
+    if (ph.shieldPct) { if (state.rules) c.shieldThrough = state.round + 1; const amt = Math.max(1, Math.round(b.maxHp * ph.shieldPct)); c.curShield += amt; c.maxShield = Math.max(c.maxShield, c.curShield); lines.push(`${b.name} 凝起 ${amt} 点护体屏障。`); }
+    if (ph.healPct) { const before = c.curHp; recoverLife(state,c,Math.max(1,Math.round(b.maxHp*ph.healPct)),b.maxHp); if (c.curHp > before) lines.push(`${b.name} 回复 ${c.curHp - before} 点生命。`); }
   }
   c.phasesFired = [...fired];
   return lines;
@@ -499,6 +584,7 @@ function fireBossPhases(state: BattleState, id: string): string[] {
 
 /* 回合开始结算：持续伤害(燃烧/中毒)/持续治疗 + 状态过期 + 小回蓝（advanceTurn 进入新一轮时调用） */
 export function tickRoundStart(state: BattleState): void {
+  if(state.rules){state.specialEvents=[];state.statusEvents=[];}
   // 战场词缀（P1）：燃烧/中毒 DoT 与回蓝倍率（灼日助燃/雨幕压火/瘴泽助毒/灵潮回蓝…）
   const bfBurn = bfNum(state.battlefieldAffixes, 'burnDotMult');
   const bfPoison = bfNum(state.battlefieldAffixes, 'poisonDotMult');
@@ -509,21 +595,33 @@ export function tickRoundStart(state: BattleState): void {
     let dot = 0, hot = 0;
     for (const s of c.status) { const mm = s.combat; if (!mm) continue; if (mm.dotPerRound) dot += Math.max(1, Math.round(mm.dotPerRound * (/燃烧|灼烧|点燃/.test(s.name || '') ? bfBurn : 1))); if (mm.hotPerRound) hot += mm.hotPerRound; if (mm.poisonStacks) dot += Math.max(1, Math.round(mm.poisonStacks * Math.max(1, mm.poisonUnit ?? 1) * bfPoison)); }   // 毒伤=层数×毒性单位（旧档无 unit 视为 1）×词缀
     if (c.curHp > 0 && dot > 0) {
-      const { lost, note } = damageHp(c, dot);
-      addStat(c, 'taken', lost);   // DoT 承伤计入统计（无明确归属方，不计 dealt）
-      if (lost > 0 || note) state.log.push({ id: newLogId(), round: state.round, type: 'system', actorId: id, text: `${b.name} 受到持续效果 ${lost} 点伤害${note}。`, timestamp: Date.now() });
+      const sources=new Set(c.status.filter(s=>s.combat?.dotPerRound || s.combat?.poisonStacks).map(s=>s.source));
+      const dotSource=sources.size===1?[...sources][0]:undefined;
+      const { lost, note } = damageHp(state,c,dot,dotSource);
+      addStat(c,'taken',lost);
+      if(state.rules && dotSource && state.participants[dotSource])addStat(state.participants[dotSource],'dealt',lost);
+      const ticking=c.status.filter(s=>s.combat?.dotPerRound || s.combat?.poisonStacks);
+      const caption=ticking.map(s=>s.name+(s.combat?.poisonStacks?' '+s.combat.poisonStacks+' 层':'')).join('、');
+      const key=ticking.length===1?ticking[0].combat?.tag:undefined;
+      const story=key==='poison'?['毒意顺着血脉又走了一程，','一阵麻意掠过指尖，','喉间泛起苦味，']:
+        key==='bleed'?['伤口又沁出血来，','动作牵动了旧伤，','衣襟上的血痕又深了些，']:
+        key==='burn'?['余烬复燃，','火星沿着衣角蔓延，','灼痛从伤处传来，']:undefined;
+      const narration=state.rules && lost && story ? story[state.round%story.length]+b.name+'损失了 '+lost+' 点生命。':undefined;
+      if (lost > 0 || note) state.log.push({ id: newLogId(), round: state.round, type: 'system', actorId: id,
+        text: b.name+' 受到持续效果 '+lost+' 点伤害'+note+(state.rules?'（'+caption+'）':'')+'。',narration,timestamp:Date.now() });
       for (const ln of fireBossPhases(state, id)) state.log.push({ id: newLogId(), round: state.round, type: 'system', actorId: id, text: ln, timestamp: Date.now() });   // DoT 压过阶段线也转阶段
     }
     if (c.curHp > 0 && hot > 0) {
-      const before = c.curHp; c.curHp = Math.min(b.maxHp, c.curHp + hot);
+      const before = c.curHp; recoverLife(state,c,hot,b.maxHp);
       if (c.curHp > before) state.log.push({ id: newLogId(), round: state.round, type: 'system', actorId: id, text: `${b.name} 持续回复 ${c.curHp - before} 点生命。`, timestamp: Date.now() });
     }
-    if (c.curHp > 0) c.curEp = Math.min(b.maxEp, c.curEp + Math.max(3, Math.round(b.maxEp * EP_REGEN_RATE * bfEp)));   // 每回合小回蓝 ×词缀（灵潮/荒芜）
+    if (c.curHp > 0) c.curEp = Math.min(b.maxEp, c.curEp + Math.max(3, Math.round((b.duel ? Math.min(b.maxEp, tierReference(b).ep) : b.maxEp) * EP_REGEN_RATE * bfEp)));   // 每回合小回蓝 ×词缀（灵潮/荒芜）
     // 中毒层数每回合 −1
-    for (const s of c.status) { if (s.combat?.poisonStacks) s.combat.poisonStacks -= 1; }
+    for (const s of c.status) { if (s.combat?.poisonStacks) { s.combat.poisonStacks -= 1; if(s.combat.tag==='poison')s.combat.stacks=s.combat.poisonStacks; } }
     // 过期：毒层耗尽即移除；其余按 durationTurns
     c.status = c.status.filter((s) => {
       if (s.combat?.poisonStacks != null && s.combat.poisonStacks <= 0) return false;
+      if (state.rules && (s.combat?.actionTimed || s.combat?.cannotAct || s.combat?.silenced || s.combat?.taunt)) return true;
       return s.durationTurns == null || (state.round - (s.startTurn ?? state.round)) < s.durationTurns;
     });
   }
@@ -543,9 +641,9 @@ export function tickRoundStart(state: BattleState): void {
       for (const tid of ids) {
         const c = state.participants[tid]; const bl = state.initialState[tid];
         if (!c || !bl) continue;
-        if (d.profile === 'damage') damageHp(c, d.amountPerRound);
-        else if (d.profile === 'heal') c.curHp = Math.min(bl.maxHp, c.curHp + d.amountPerRound);
-        else if (d.profile === 'shield') { c.curShield = Math.max(c.curShield, d.amountPerRound); c.maxShield = Math.max(c.maxShield, d.amountPerRound); }
+        if (d.profile === 'damage') damageHp(state,c,d.amountPerRound,d.ownerId);
+        else if (d.profile === 'heal') recoverLife(state,c,d.amountPerRound,bl.maxHp);
+        else if (d.profile === 'shield') { if (state.rules) c.shieldThrough = Math.max(state.round, c.shieldThrough ?? 0); c.curShield = Math.max(c.curShield, d.amountPerRound); c.maxShield = Math.max(c.maxShield, d.amountPerRound); }
         else if (d.profile === 'buff') applyCombatStatus(c, { name: '领域加持', emoji: '⚔️', tone: 'buff', effect: '攻击提升', rounds: 1, mod: { atkMult: d.amountPerRound }, toEnemy: false }, state.round);
         else if (d.profile === 'debuff') applyCombatStatus(c, { name: '领域压制', emoji: '🕸️', tone: 'debuff', effect: '攻击下降', rounds: 1, mod: { atkMult: -d.amountPerRound }, toEnemy: true }, state.round);
       }
@@ -556,6 +654,16 @@ export function tickRoundStart(state: BattleState): void {
       else state.log.push({ id: newLogId(), round: state.round, type: 'system', text: `领域「${d.name}」力竭消散。`, timestamp: Date.now() });
     }
     state.activeArrays = surviving;
+  }
+  for(const e of state.statusEvents??[]){
+    if(e.kind!=='healReduced')continue;
+    const who=state.initialState[e.targetId].name;
+    state.log.push({id:newLogId(),round:state.round,type:'system',actorId:e.targetId,
+      text:who+'受【'+e.name+'】影响，少回复 '+e.hp+' HP。',narration:state.round%2? '药力才走到伤处，便被【'+e.name+'】消磨掉一截。'+who+'的脸色只好转了些许。':who+'的伤口刚刚合拢，又被残存的【'+e.name+'】撕开了一线。',timestamp:Date.now()});
+  }
+  for(const e of state.specialEvents??[]){
+    state.log.push({id:newLogId(),round:state.round,type:'system',actorId:e.targetId,
+      text:specialLog(state,e),narration:specialTickText(state,e),timestamp:Date.now()});
   }
 }
 
@@ -583,6 +691,7 @@ export function inferItemEffect(item: any): ItemEffect {   // 导出：敌人 AI
 }
 
 export interface SettleOutcome {
+  skipped?: boolean;         // 控制、蓄力失败或无效道具等未实际出手，不消耗形态回合
   state: BattleState;
   logLines: string[];        // 结算明细（攒进战斗日志，结束时压成 BATTLE_RECORD）
   actorName: string;
@@ -591,7 +700,7 @@ export interface SettleOutcome {
 }
 
 /* 结算一次出手（玩家或 NPC）。kind: attack/skill/item/defend/flee/charge/cancel。全确定性、必中。 */
-export function settleAction(opts: {
+type ActionOptions = {
   state: BattleState;
   actorId: string;
   kind: CombatActionKind;
@@ -599,14 +708,38 @@ export function settleAction(opts: {
   skillId?: string;
   itemId?: string;
   actionText?: string;
-}): SettleOutcome {
-  const state: BattleState = structuredClone(opts.state);
+  // 试算复用结算，禁用音效、自定义资源写入，按非暴击/全暴击分别估算。
+  probe?: { skill?: Skill; critical: boolean; statusOnly?: boolean };
+};
+
+export function settleAction(opts: ActionOptions): SettleOutcome {
+  const result=resolveAction(opts);
+  for(const e of result.state.statusEvents??[]){
+    if(e.kind==='healReduced')result.logLines.push(result.state.initialState[e.targetId].name+'受【'+e.name+'】影响，少回复 '+e.hp+' HP。');
+  }
+  for(const e of result.state.specialEvents??[]){
+    const line=specialLog(result.state,e);
+    if(line)result.logLines.push(line);
+  }
+  return result;
+}
+
+function resolveAction(opts: ActionOptions): SettleOutcome {
+  const state: BattleState = structuredClone(opts.probe ? { ...opts.state, log: [] } : opts.state);
+  const duel = state.rules === 'duel-v2';
+  if(duel){
+    state.specialEvents=[]; state.statusEvents=[];
+    if(opts.probe)state.statusOdds=[]; else delete state.statusOdds;
+  }
+  const groupProcs=new Set<string>();
   const actor = state.participants[opts.actorId];
   const actorBlock = state.initialState[opts.actorId];
   const actorName = actorBlock?.name ?? opts.actorId;
   const logLines: string[] = [];
   const defeated: string[] = [];
-  if (!actor || !actorBlock) return { state, logLines, actorName, defeated };
+  if (!actor || !actorBlock) return { state, logLines, actorName, defeated, skipped: true };
+  const power = combatPower(state);
+  const effCombatStats = (c: Combatant, b: CombatStatBlock) => combatStats(c, b, power);
 
   const rng = seeded(`${state.battleId}|${state.round}|${state.turn}|${opts.actorId}`);   // 暴击/触发判定（条件触发系统 C）
   const myPassive: PassiveMod = actorBlock.passive ?? {};                                   // 出手方常驻被动修正
@@ -617,14 +750,14 @@ export function settleAction(opts: {
   if (actor.charging && controlled) {
     logLines.push(`${actorName} 蓄力被打断（被控制），「${actor.charging.name}」溃散。`);
     delete actor.charging;
-    return { state, logLines, actorName, defeated };
+    return { state, logLines, actorName, defeated, skipped: true };
   }
   if (controlled) {
     logLines.push(`${actorName} 被控制，本回合无法行动。`);
-    return { state, logLines, actorName, defeated };
+    return { state, logLines, actorName, defeated, skipped: true };
   }
 
-  const sfxOn = useCombat.getState().config?.sfxOn !== false;   // 战斗音效开关（默认开）
+  const sfxOn = !opts.probe && useCombat.getState().config?.sfxOn !== false;   // 战斗音效开关（默认开）
   const abilities = fetchAbilities(opts.actorId);
   let skill: Skill | undefined;
   let targetIds = opts.targetIds;
@@ -634,15 +767,18 @@ export function settleAction(opts: {
   if (actor.charging) {
     // ── 蓄力中：继续灌注 / 释放 / 中断 ──
     const ch = actor.charging;
-    if (opts.kind === 'cancel') {
-      logLines.push(`${actorName} 中断了「${ch.name}」的蓄力。`);
+    skill = abilities.skills.find((s: Skill) => ch.skillId ? s.id === ch.skillId : s.name === ch.name);
+    if (skill && !hasCombatAction(skill, duel)) skill = undefined;
+    if (opts.kind === 'cancel' || !skill || (actor.id === 'B1' && power?.locked(skill.id))) {
+      const reason = opts.kind === 'cancel' ? '' : !skill ? '技能已失效，' : '专属形态已解除，';
+      logLines.push(`${reason}${actorName} 中断了「${ch.name}」的蓄力。`);
       delete actor.charging;
-      return { state, logLines, actorName, defeated };
+      return { state, logLines, actorName, defeated, skipped: true };
     }
     if (actor.curEp < ch.epPerTurn) {
       logLines.push(`${actorName} 法力不足，「${ch.name}」蓄力中断。`);
       delete actor.charging;
-      return { state, logLines, actorName, defeated };
+      return { state, logLines, actorName, defeated, skipped: true };
     }
     actor.curEp = Math.max(0, actor.curEp - ch.epPerTurn);
     ch.turnsLeft -= 1;
@@ -651,25 +787,43 @@ export function settleAction(opts: {
       return { state, logLines, actorName, defeated };
     }
     // 释放！
-    skill = abilities.skills.find((s: Skill) => s.id === ch.skillId || s.name === ch.name);
+    // 主版旧存档以 resourcePaid 标识爆发，独立战斗记录实际倍率。两种标记都只在起手扣费。
+    resBoostMult = ch.boost ?? ('resourcePaid' in ch && ch.resourcePaid === true ? RES_BOOST_MULT : 1);
     targetIds = ch.targetIds;
     chargeMult = 1 + 0.8 * ch.turnsTotal;
-    if (skill) { const cd = Math.max(0, parseCooldownRounds(skill) - (myPassive.cdr ?? 0)); if (cd > 0) actor.cooldowns[skill.id] = cd; }
+    const cd = actionCooldown(skill, actorBlock);
+    if (cd > 0) actor.cooldowns[skill.id] = cd;
     delete actor.charging;
     logLines.push(`${actorName} 蓄力完成，「${ch.name}」轰然释放！`);
   } else {
     // ── 非蓄力分支 ──
-    if (opts.kind === 'defend') { actor.defending = true; const ep = Math.max(5, Math.round(actorBlock.maxEp * EP_REGEN_RATE * 2 * bfNum(state.battlefieldAffixes, 'epRegenMult'))); actor.curEp = Math.min(actorBlock.maxEp, actor.curEp + ep); logLines.push(`${actorName} 摆出防御姿态，本回合承受伤害减半，回复 ${ep} 点 EP。`); fireTriggers('onDefend', opts.actorId); return { state, logLines, actorName, defeated }; }
+    if (duel && (opts.kind === 'parry' || opts.kind === 'dodge' || opts.kind === 'counter')) {
+      actor.stance = opts.kind;
+      const act = { parry: '架起兵刃，准备招架', dodge: '收紧重心，准备闪避', counter: '留力等候反击' };
+      logLines.push(actorName + act[opts.kind] + '。');
+      fireTriggers('onDefend', opts.actorId);
+      return { state, logLines, actorName, defeated };
+    }
+    if (opts.kind === 'defend') { actor.defending = true; const ep = Math.min(actorBlock.maxEp - actor.curEp, Math.max(5, Math.round(actorBlock.maxEp * EP_REGEN_RATE * 2 * bfNum(state.battlefieldAffixes, 'epRegenMult')))); actor.curEp = Math.min(actorBlock.maxEp, actor.curEp + ep); logLines.push(`${actorName} 摆出防御姿态，${duel ? '至下次行动前直击伤害' : '本回合承受伤害'}减半，回复 ${ep} 点 EP。`); fireTriggers('onDefend', opts.actorId); return { state, logLines, actorName, defeated }; }
     if (opts.kind === 'protect') {
       const tgt = opts.targetIds.find((id) => state.participants[id] && !state.participants[id].left && state.participants[id].curHp > 0 && state.initialState[id]?.side === actorBlock.side && id !== opts.actorId);
-      if (!tgt) { logLines.push(`${actorName} 没有可保护的队友。`); return { state, logLines, actorName, defeated }; }
+      if (!tgt) { logLines.push(`${actorName} 没有可保护的队友。`); return { state, logLines, actorName, defeated, skipped: true }; }
       state.participants[tgt].guardedBy = opts.actorId;
       actor.defending = true;   // 保护者自身也进入防御姿态，替挡时少受伤
-      logLines.push(`${actorName} 挺身护住 ${state.initialState[tgt]?.name ?? tgt}，本回合替其挡下来袭。`);
+      logLines.push(`${actorName} 挺身护住 ${state.initialState[tgt]?.name ?? tgt}，${duel ? '至下次行动前' : '本回合'}替其挡下来袭。`);
+      return { state, logLines, actorName, defeated };
+    }
+    if (duel && opts.kind === 'flee') {
+      actor.left = true;
+      if (opts.actorId === 'B1') {
+        state.retreat = true;
+        for (const ally of Object.values(state.participants)) if (ally.side === 'player' && ally.curHp > 0) ally.left = true;
+      }
+      logLines.push(actorName + (state.retreat ? '掩护我方撤离战场。' : '撤离了战场。'));
       return { state, logLines, actorName, defeated };
     }
     if (opts.kind === 'flee') { actor.left = true; state.order = state.order.filter((id) => id !== opts.actorId); logLines.push(`${actorName} 脱离了战斗。`); return { state, logLines, actorName, defeated }; }
-    if (opts.kind === 'charge' || opts.kind === 'cancel') { logLines.push(`${actorName} 当前没有可蓄力的大招。`); return { state, logLines, actorName, defeated }; }
+    if (opts.kind === 'charge' || opts.kind === 'cancel') { logLines.push(`${actorName} 当前没有可蓄力的大招。`); return { state, logLines, actorName, defeated, skipped: true }; }
 
     // ── 用道具（炸弹/药剂/丹药/炼金等；威能为道具自身、不随六维）──
     if (opts.kind === 'item') {
@@ -677,12 +831,12 @@ export function settleAction(opts: {
         : opts.actorId.startsWith('MP_') ? (mpCombatItems[opts.actorId] ?? [])   // 联机来宾道具：房主从注册表读
         : (useNpc.getState().npcs[opts.actorId]?.items ?? []);
       const item = inv.find((i: any) => i.id === opts.itemId || i.name === opts.itemId);
-      if (!item || (item.quantity ?? 1) <= 0) { logLines.push(`${actorName} 没有可用的道具。`); return { state, logLines, actorName, defeated }; }
+      if (!item || (item.quantity ?? 1) <= 0) { logLines.push(`${actorName} 没有可用的道具。`); return { state, logLines, actorName, defeated, skipped: true }; }
       const ie = inferItemEffect(item);
       // P0 锚定：道具平数值（品级×50/文本数字）在高阶 HP/EP 池前形同挠痒 → 伤害类以使用者攻击档、恢复类以目标上限设下限（与原文数值取大，尊重更大的 authored 值）
       const uEff = effCombatStats(actor, actorBlock);
       const atkAnchor = Math.max(uEff.patk, uEff.matk);
-      const dmgFloor = Math.round(atkAnchor * (0.5 + ie.grade * 0.1) * DMG_SCALE);
+      const dmgFloor = Math.round(atkAnchor * (0.5 + ie.grade * 0.1) * (duel ? .65 : DMG_SCALE));
       const recovPct = Math.min(0.5, 0.06 + ie.grade * 0.02);
       const eSide: Side = actorBlock.side === 'player' ? 'enemy' : 'player';
       const pick = (ids: string[], side: Side) => ids.filter((id) => state.participants[id] && !state.participants[id].left && state.participants[id].curHp > 0 && state.initialState[id]?.side === side);
@@ -691,100 +845,87 @@ export function settleAction(opts: {
         if (tg.length === 0) tg = aliveIds(state, eSide).slice(0, 1);
         for (const tid of tg) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
-          if (ie.kind === 'damage') { const { lost, note } = damageHp(tc, Math.max(ie.amount, dmgFloor)); logLines.push(`${actorName} 投出「${ie.name}」，${tb.name} 受到 ${lost} 点伤害${note}。`); addStat(actor, 'dealt', lost); addStat(tc, 'taken', lost); noteMaxHit(state, opts.actorId, tid, lost, `「${ie.name}」`); if (tc.curHp <= 0 && !defeated.includes(tid)) defeated.push(tid); }
-          else { const pStacks = Math.min(15, Math.max(3, Math.round(ie.amount / 3))); const pUnit = Math.max(1, Math.round(atkAnchor * 0.03)); applyCombatStatus(tc, { name: '中毒', emoji: '🧪', tone: 'debuff', effect: `中毒（${pStacks} 层×${pUnit}/回合）`, mod: { poisonStacks: pStacks, poisonUnit: pUnit }, toEnemy: true }, state.round); logLines.push(`${actorName} 用「${ie.name}」使 ${tb.name} 中毒。`); }
+          if (ie.kind === 'damage') { const { lost, note } = damageHp(state,tc,Math.max(ie.amount,dmgFloor),opts.actorId); logLines.push(`${actorName} 投出「${ie.name}」，${tb.name} 受到 ${lost} 点伤害${note}。`); addStat(actor, 'dealt', lost); addStat(tc, 'taken', lost); noteMaxHit(state, opts.actorId, tid, lost, `「${ie.name}」`); if (tc.curHp <= 0 && !defeated.includes(tid)) defeated.push(tid); }
+          else { const pStacks = Math.min(15, Math.max(3, Math.round(ie.amount / 3))); if(duel){inflict(opts.actorId,tid,{tag:'poison',stacks:pStacks},ie.name,atkAnchor);continue;} const pUnit = Math.max(1, Math.round(atkAnchor * 0.03)); applyCombatStatus(tc, { name: '中毒', emoji: '🧪', tone: 'debuff', effect: `中毒（${pStacks} 层×${pUnit}/回合）`, mod: { poisonStacks: pStacks, poisonUnit: pUnit }, toEnemy: true }, state.round); logLines.push(`${actorName} 用「${ie.name}」使 ${tb.name} 中毒。`); }
         }
       } else {
         let tg = ie.aoe ? aliveIds(state, actorBlock.side) : pick(opts.targetIds, actorBlock.side);
         if (tg.length === 0) tg = [opts.actorId];
         for (const tid of tg) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
-          if (ie.kind === 'heal') { const amt = Math.max(ie.amount, Math.round(tb.maxHp * recovPct)); const before = tc.curHp; tc.curHp = Math.min(tb.maxHp, tc.curHp + amt); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 回复 ${tc.curHp - before} 点生命。`); addStat(actor, 'healed', tc.curHp - before); }
+          if (ie.kind === 'heal') { const amt = Math.max(ie.amount, Math.round(tb.maxHp * recovPct)); const before = tc.curHp; recoverLife(state,tc,amt,tb.maxHp); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 回复 ${tc.curHp - before} 点生命。`); addStat(actor, 'healed', tc.curHp - before); }
           else if (ie.kind === 'restoreEp') { const amt = Math.max(ie.amount, Math.round(tb.maxEp * recovPct)); const before = tc.curEp; tc.curEp = Math.min(tb.maxEp, tc.curEp + amt); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 回复 ${tc.curEp - before} 点 EP。`); }
-          else if (ie.kind === 'shield') { const amt = Math.max(ie.amount, Math.round(tb.maxHp * Math.min(0.4, 0.05 + ie.grade * 0.015))); tc.curShield = Math.max(tc.curShield, amt); tc.maxShield = Math.max(tc.maxShield, amt); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 罩上 ${amt} 点护盾。`); }
+          else if (ie.kind === 'shield') { const amt = Math.max(ie.amount, Math.round(tb.maxHp * Math.min(0.4, 0.05 + ie.grade * 0.015))); if (duel) tc.shieldUntil = opts.actorId; tc.curShield = Math.max(tc.curShield, amt); tc.maxShield = Math.max(tc.maxShield, amt); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 罩上 ${amt} 点护盾。`); }
           else if (ie.kind === 'buff') { applyCombatStatus(tc, { name: '力量', emoji: '💪', tone: 'buff', effect: '攻击提升', rounds: 3, mod: { strengthStacks: 3 }, toEnemy: false }, state.round); logLines.push(`${actorName} 用「${ie.name}」强化了 ${tb.name} 的攻击。`); }
-          else if (ie.kind === 'cleanse') { const n = tc.status.filter((s) => s.tone === 'debuff' || s.combat?.cannotAct).length; tc.status = tc.status.filter((s) => !(s.tone === 'debuff' || s.combat?.cannotAct)); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 解除了 ${n} 个负面状态。`); }
+          else if (ie.kind === 'cleanse') { const n = removeStatuses(state,tc,opts.actorId,true) + clearMarks(tc,true); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 解除了 ${n} 个负面状态。`); }
           else logLines.push(`${actorName} 使用了「${ie.name}」。`);
         }
       }
       return { state, logLines, actorName, defeated, consumedItem: { id: item.id, qty: 1 } };
     }
 
-    skill = opts.skillId ? abilities.skills.find((s: Skill) => s.id === opts.skillId || s.name === opts.skillId) : undefined;
-    // 沉默 → 退化普攻
-    if (opts.kind === 'skill' && skill && isSilenced(actor)) {
-      logLines.push(`${actorName} 被沉默，无法施展「${skill.name}」，改为普通攻击。`);
-      skill = undefined;
+    if (opts.kind === 'skill') {
+      skill = opts.probe?.skill ?? (opts.skillId
+        ? abilities.skills.find((s: Skill) => s.id === opts.skillId) ?? abilities.skills.find((s: Skill) => s.name === opts.skillId)
+        : undefined);
     }
-    // 冷却 → 退化普攻
-    if (opts.kind === 'skill' && skill && (actor.cooldowns[skill.id] ?? 0) > 0) {
-      logLines.push(`${actorName} 的「${skill.name}」尚在冷却（剩 ${actor.cooldowns[skill.id]} 回合），改为普通攻击。`);
-      skill = undefined;
-    }
-    // 自定义能量条（主角⚡面板绑定的 numeric.resCost/resGate·P3 把扣点从面板挪进引擎=autoBattle 代打路径也正确）：
-    // 门槛未达/点数不足 → 退化普攻（面板已拦，此处兜底）；付出消耗 → 本次伤害进爆发档 ×1.3。
-    // 引用已删能量条 → 视为无消耗不拦不扣（既有语义）；扣点与道具消耗同口径：撤销出手不返还。
-    if (opts.kind === 'skill' && skill && opts.actorId === 'B1') {
-      try {
-        const rs = useResource.getState();
-        const gRaw = (skill as any)?.numeric?.resGate as { id?: string; amount?: number } | undefined;
-        const gBar = gRaw?.id && (gRaw.amount ?? 0) > 0 ? rs.resources.find((r) => r.id === gRaw.id) : undefined;
-        if (gBar && gBar.cur < (gRaw?.amount ?? 0)) {
-          logLines.push(`${actorName} 的${gBar.name}未达「${skill.name}」的门槛（需 ≥${gRaw?.amount}），改为普通攻击。`);
-          skill = undefined;
+    if (skill) {
+      const { reason, ep, bar, amount, nonCombat } = combatSkillPayment(actor, actorBlock, skill, power);
+      if (nonCombat) {
+        logLines.push('「' + skill.name + '」' + reason + '。');
+        return { state, logLines, actorName, defeated, skipped: true };
+      }
+      // 特殊技自行校验生命、法力和目标并一次支付。形态专属限制先于特殊效果。
+      if (duel && specialTarget(skill)) {
+        const name = skill.name;
+        if (actor.id === 'B1' && power?.locked(skill.id)) {
+          logLines.push(`${actorName} 未开启专属形态，「${name}」未能施展。`);
+          state.specialEvents?.push({ kind: 'blocked', actorId: actor.id, targetId: actor.id, name });
+          return { state, logLines, actorName, defeated, skipped: true };
         }
-        const rcRaw = skill ? ((skill as any)?.numeric?.resCost as { id?: string; amount?: number } | undefined) : undefined;
-        const rcBar = rcRaw?.id && (rcRaw.amount ?? 0) > 0 ? rs.resources.find((r) => r.id === rcRaw.id) : undefined;
-        if (skill && rcBar) {
-          if (rcBar.cur < (rcRaw?.amount ?? 0)) {
-            logLines.push(`${actorName} 的${rcBar.name}不足（需 ${rcRaw?.amount}），「${skill.name}」未能施展，改为普通攻击。`);
-            skill = undefined;
+        if (executeSpecial(state, opts.actorId, skill, opts.targetIds[0], logLines,
+          (effect, tid) => inflict(opts.actorId, tid, effect, name))) {
+          const skipped = state.specialEvents?.some(e => e.kind === 'blocked');
+          return { state, logLines, actorName, defeated, skipped };
+        }
+      }
+      if (reason) {
+        logLines.push(`${actorName} ${reason}，「${skill.name}」未能施展，改为普通攻击。`);
+        skill = undefined;
+      } else {
+        actor.curEp -= ep;
+        if (bar) {
+          // 预演只变更克隆的战斗状态，不扣除主角资料中的能量条。
+          if (!opts.probe) useResource.getState().setCur(bar.id, bar.cur - amount);
+          resBoostMult = RES_BOOST_MULT;
+          logLines.push(`${actorName} 倾注 ${amount} 点${bar.name}，「${skill.name}」进入爆发态！`);
+        }
+        if (isChargeSkill(skill)) {
+          const tt = chargeTurns(skill);
+          if (opts.probe) {
+            chargeMult = 1 + .8 * tt;
           } else {
-            rs.setCur(rcBar.id, rcBar.cur - (rcRaw?.amount ?? 0));
-            resBoostMult = RES_BOOST_MULT;
-            logLines.push(`${actorName} 倾注 ${rcRaw?.amount} 点${rcBar.name}，「${skill.name}」进入爆发态！`);
+            const eside: Side = actorBlock.side === 'player' ? 'enemy' : 'player';
+            const lock = opts.targetIds.length ? opts.targetIds : aliveIds(state, eside).slice(0, 1);
+            actor.charging = {
+              skillId: skill.id, name: skill.name, targetIds: lock, turnsTotal: tt, turnsLeft: tt, epPerTurn: ep,
+              ...(bar ? { resourcePaid: true, boost: resBoostMult } : {}),
+            };
+            logLines.push(`${actorName} 开始蓄力「${skill.name}」，威能积蓄（共 ${tt} 回合）……`);
+            return { state, logLines, actorName, defeated };
+          }
+        } else {
+          const cd = actionCooldown(skill, actorBlock);
+          if (cd > 0) actor.cooldowns[skill.id] = cd;
+          if (isDomainSkill(skill)) {
+            const dspec = inferDomainSpec(skill, effCombatStats(actor, actorBlock).matk);
+            const dom: DomainState = { id: `dom_${opts.actorId}_${Date.now()}`, ownerId: opts.actorId, ownerName: actorName, side: actorBlock.side, ...dspec };
+            state.activeArrays = [...(state.activeArrays ?? []).filter(d => d.ownerId !== opts.actorId), dom];
+            logLines.push(`${actorName} 展开领域【${dom.emoji}${dom.name}】（${dom.effectDesc}，持续 ${dom.roundsLeft} 回合）。`);
+            return { state, logLines, actorName, defeated };
           }
         }
-      } catch {}
-    }
-    // 蓄力技能 → 进入蓄力
-    if (opts.kind === 'skill' && skill && isChargeSkill(skill)) {
-      const tt = chargeTurns(skill);
-      const epPerTurn = Math.max(1, Math.round(effectiveSkillCost(skill, actorBlock.maxEp) * 0.5));
-      if (actor.curEp < epPerTurn) {
-        logLines.push(`${actorName} 法力不足，无法发动蓄力技「${skill.name}」，改为普通攻击。`);
-        skill = undefined;
-      } else {
-        actor.curEp = Math.max(0, actor.curEp - epPerTurn);
-        const eside: Side = actorBlock.side === 'player' ? 'enemy' : 'player';
-        const lock = opts.targetIds.length ? opts.targetIds : aliveIds(state, eside).slice(0, 1);
-        actor.charging = { skillId: skill.id, name: skill.name, targetIds: lock, turnsTotal: tt, turnsLeft: tt, epPerTurn };
-        logLines.push(`${actorName} 开始蓄力「${skill.name}」，威能积蓄（共 ${tt} 回合）……`);
-        return { state, logLines, actorName, defeated };
       }
-    }
-    // 领域技能 → 展开领域（持续每回合生效，本回合不出伤）
-    if (opts.kind === 'skill' && skill && isDomainSkill(skill)) {
-      const cost = effectiveSkillCost(skill, actorBlock.maxEp);
-      if (cost > 0 && actor.curEp < cost) {
-        logLines.push(`${actorName} 法力不足，无法展开领域「${skill.name}」，改为普通攻击。`);
-        skill = undefined;
-      } else {
-        if (cost > 0) actor.curEp = Math.max(0, actor.curEp - cost);
-        const cd = Math.max(0, parseCooldownRounds(skill) - (myPassive.cdr ?? 0)); if (cd > 0) actor.cooldowns[skill.id] = cd;
-        const dspec = inferDomainSpec(skill, actorBlock.matk);
-        const dom: DomainState = { id: `dom_${opts.actorId}_${Date.now()}`, ownerId: opts.actorId, ownerName: actorName, side: actorBlock.side, ...dspec };
-        state.activeArrays = [...(state.activeArrays ?? []).filter((d) => d.ownerId !== opts.actorId), dom];
-        logLines.push(`${actorName} 展开领域【${dom.emoji}${dom.name}】（${dom.effectDesc}，持续 ${dom.roundsLeft} 回合）。`);
-        return { state, logLines, actorName, defeated };
-      }
-    }
-    // 普通技能 EP + 冷却（消耗=effectiveSkillCost：authored 与品级×maxEp 百分比取大）
-    if (opts.kind === 'skill' && skill) {
-      const cost = effectiveSkillCost(skill, actorBlock.maxEp);
-      if (cost > 0 && actor.curEp < cost) { logLines.push(`${actorName} 法力不足（需 ${cost} EP），「${skill.name}」未能施展，改为普通攻击。`); skill = undefined; }
-      else if (cost > 0) actor.curEp = Math.max(0, actor.curEp - cost);
-      if (skill) { const cd = Math.max(0, parseCooldownRounds(skill) - (myPassive.cdr ?? 0)); if (cd > 0) actor.cooldowns[skill.id] = cd; }
     }
   }
 
@@ -805,11 +946,40 @@ export function settleAction(opts: {
   const enemySide: Side = allySide === 'player' ? 'enemy' : 'player';
   const selected = targetIds.filter((id) => state.participants[id] && !state.participants[id].left);
 
-  for (const e of spec.effects) runEffect(e, spec.target);
+  const cap = duel ? budgetScale(skill, spec.effects, atkTier) : 1;
+  const parts = duel ? Math.max(1, spec.effects.filter(e => STRIKE_TAGS.has(e.tag)).length) : 1;
+  const avoided = new Set<string>();
+  const redirected = new Map<string,string>();
+  const applied = new Set<string>();
+  const boost = actor.energyStacks ?? 0;
+  if (duel && cap < .999) logLines.push('招式威力按品级与附加效果折算为 ' + Math.round(100 * cap) + '%。');
+  for (const e of spec.effects) {
+    if (duel && actor.curHp <= 0) break;
+    if (duel && !isStatusTag(e.tag) && e.chance != null && e.chance < 1 &&
+        (e.chance<=0 || (!opts.probe?.statusOnly && rng()>=e.chance)))continue;
+    runEffect(e, spec.target);
+  }
+  if (duel && boost && spec.effects.some(e => STRIKE_TAGS.has(e.tag))) delete actor.energyStacks;
   return { state, logLines, actorName, defeated };
 
   // ───────── 标签执行闭包（捕获本场上下文） ─────────
   function pushDefeated(id: string) { if (!defeated.includes(id)) defeated.push(id); }
+
+  // 所有状态（技能、被动、道具）共用一次目标判定，阈值爆发仍经过锁血、免死和复活。
+  function inflict(ownerId:string,tid:string,e:CombatEffect,name:string,power?:number){
+    const owner=state.participants[ownerId],tc=state.participants[tid];
+    if(!owner || !tc)return false;
+    const atk=power??effCombatStats(owner,state.initialState[ownerId]).patk;
+    return applyDuelStatus(state,ownerId,tid,e,name,adjusted=>buildStatusTpl(adjusted.tag,adjusted,atk,true),
+      rng,!!opts.probe,logLines,amount=>{
+        const {lost}=damageHp(state,tc,amount,ownerId,true);
+        addStat(owner,'dealt',lost); addStat(tc,'taken',lost);
+        noteMaxHit(state,ownerId,tid,lost,'腐败引爆');
+        if(tc.curHp<=0)pushDefeated(tid);
+        logLines.push(...fireBossPhases(state,tid));
+        return lost;
+      });
+  }
 
   function sideFor(tag: CombatTag, mode?: TargetMode): 'ally' | 'enemy' {
     if (mode === 'self' || mode === 'ally' || mode === 'allAlly') return 'ally';
@@ -818,7 +988,7 @@ export function settleAction(opts: {
   }
 
   function targetsFor(e: CombatEffect, specTarget?: TargetMode): string[] {
-    const mode = e.target ?? specTarget;
+    const mode = duel ? effectMode(e, specTarget) : e.target ?? specTarget;
     const side = sideFor(e.tag, mode);
     const wantSide = side === 'ally' ? allySide : enemySide;
     if (mode === 'self') return [opts.actorId];
@@ -826,14 +996,28 @@ export function settleAction(opts: {
     if (all) return aliveIds(state, wantSide);
     const picked = selected.filter((id) => state.initialState[id]?.side === wantSide && state.participants[id].curHp > 0);
     if (picked.length) return picked;
+    if(duel && isStatusTag(e.tag) && selected.some(id=>state.initialState[id]?.side===wantSide))return [];
     return side === 'ally' ? [opts.actorId] : aliveIds(state, enemySide).slice(0, 1);
   }
 
   function runEffect(e: CombatEffect, specTarget?: TargetMode) {
-    const ids = targetsFor(e, specTarget);
+    const ids = targetsFor(e, specTarget).filter(id => !avoided.has(id));
+    if(duel && isStatusTag(e.tag)){
+      const actual=ids.map(id=>redirected.get(id)??id);
+      for(const tid of new Set(actual))inflict(opts.actorId,tid,e,skill?.name??'附加效果',atkTier);
+      return;
+    }
     switch (e.tag) {
       case 'deal': case 'pierce': case 'lifesteal': case 'execute': {
         const times = Math.max(1, (e.times ?? 1) + (e.tag === 'deal' ? (myPassive.extraHits ?? 0) : 0));   // 被动多段：deal 额外段数
+        if (duel) {
+          // 同一招的连段共用防御、力量加成、暴击和触发判定。追加段折合为有限增幅。
+          for (const tid of ids) {
+            if (actor.curHp <= 0) break;
+            dealDamage(tid, e, times);
+          }
+          break;
+        }
         for (const tid of ids) for (let n = 0; n < times; n++) {
           const tc = state.participants[tid];
           if (!tc || tc.left || tc.curHp <= 0) break;
@@ -851,14 +1035,14 @@ export function settleAction(opts: {
           const total = detonatableAmount(tc, state.round, bfBurn, bfPoison);
           if (total <= 0) { logLines.push(`${actorName} 的${label}没有找到可引爆的持续伤害。`); continue; }
           tc.status = tc.status.filter((s) => !(s.tone === 'debuff' && (s.combat?.dotPerRound || s.combat?.poisonStacks)));
-          const { lost, note } = damageHp(tc, Math.max(1, Math.round(total * 1.5)));
+          const { lost, note } = damageHp(state,tc,Math.max(1, Math.round(total * 1.5)),opts.actorId);
           logLines.push(`${actorName} 以${label}引爆 ${tb.name} 身上的毒火沉疴，轰出 ${lost} 点真实伤害${note}！`);
           addStat(actor, 'dealt', lost); addStat(tc, 'taken', lost); noteMaxHit(state, opts.actorId, tid, lost, `${label}·引爆`);
           if (sfxOn) playSfx('crit');
           if (tc.curHp <= 0) pushDefeated(tid);
           logLines.push(...fireBossPhases(state, tid));
           fireTriggers('onHit', opts.actorId, tid);
-          fireTriggers('onHurt', tid, opts.actorId);
+          if(!duel || lost>0) fireTriggers('onHurt', tid, opts.actorId);
           if (tc.curHp <= 0) fireTriggers('onKill', opts.actorId, tid);
         }
         break;
@@ -867,7 +1051,8 @@ export function settleAction(opts: {
         for (const tid of ids) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
           const defTier = effCombatStats(tc, tb).pdef;
-          const amt = Math.max(1, Math.round((blockRaw(e, defTier) + dexterityBonus(effDex(tc), defTier)) * bfBlock));   // ×战场词缀护盾倍率（断壁/迷雾）
+          const amt = Math.max(1, Math.round((blockRaw(e, defTier) + dexterityBonus(effDex(tc), defTier)) * bfBlock * (duel ? .5 : 1)));   // ×战场词缀护盾倍率（断壁/迷雾）
+          if (duel) tc.shieldUntil = opts.actorId;
           tc.curShield += amt; tc.maxShield = Math.max(tc.maxShield, tc.curShield);
           logLines.push(`${actorName} 以${label}为 ${tb.name} 凝起 ${amt} 点护盾。`);
         }
@@ -876,8 +1061,8 @@ export function settleAction(opts: {
       case 'heal': {
         for (const tid of ids) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
-          const amt = healAmount(e, atkTier);
-          const before = tc.curHp; tc.curHp = Math.min(tb.maxHp, tc.curHp + amt);
+          const amt = duel ? Math.min(Math.round(tb.maxHp * .35), Math.round(healAmount(e, atkTier) * .45)) : healAmount(e, atkTier);
+          const before = tc.curHp; recoverLife(state,tc,amt,tb.maxHp);
           logLines.push(`${actorName} 以${label}为 ${tb.name} 回复 ${tc.curHp - before} 点生命。`);
           addStat(actor, 'healed', tc.curHp - before);
         }
@@ -895,8 +1080,7 @@ export function settleAction(opts: {
       case 'cleanse': {
         for (const tid of ids) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
-          const n = tc.status.filter((s) => s.tone === 'debuff').length;
-          tc.status = tc.status.filter((s) => s.tone !== 'debuff');
+          const n = removeStatuses(state,tc,opts.actorId,true) + clearMarks(tc,true);
           logLines.push(`${actorName} 以${label}为 ${tb.name} 净化了 ${n} 个减益。`);
         }
         break;
@@ -904,19 +1088,26 @@ export function settleAction(opts: {
       case 'dispel': {
         for (const tid of ids) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
-          const n = tc.status.filter((s) => s.tone === 'buff').length;
-          tc.status = tc.status.filter((s) => s.tone !== 'buff');
+          const n = removeStatuses(state,tc,opts.actorId,false) + clearMarks(tc,false);
           logLines.push(`${actorName} 以${label}驱散了 ${tb.name} 的 ${n} 个增益。`);
         }
         break;
       }
       default: {
         // 增益/减益/控制类标签 → 施加状态（含 taunt 记 source=施法者，供敌人 AI 读取）
+        if (duel && e.tag === 'charge') {
+          actor.energyStacks = Math.min(3, Math.max(1, e.stacks ?? 1));
+          logLines.push(actorName + ' 聚能 ' + actor.energyStacks + ' 层，下一击强化。');
+          break;
+        }
         const tpl = buildStatusTpl(e.tag, e, atkTier);
         if (tpl) {
           for (const tid of ids) {
             const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb || tc.left) continue;
-            applyCombatStatus(tc, tpl, state.round, opts.actorId);
+            if (duel && tpl.mod.cannotAct && tc.controlWard) {
+              logLines.push(tb.name + ' 刚恢复行动，抵抗了连续眩晕。'); continue;
+            }
+            applyCombatStatus(tc, duel && tpl.mod.cannotAct ? { ...tpl, rounds: Math.min(2, tpl.rounds ?? 1) } : tpl, state.round, opts.actorId);
             logLines.push(`${actorName} 以${label}使 ${tb.name} ${tpl.tone === 'buff' ? '获得' : '陷入'}【${tpl.emoji}${tpl.name}】（${tpl.effect}）。`);
           }
         } else {
@@ -927,7 +1118,7 @@ export function settleAction(opts: {
     }
   }
 
-  function dealDamage(tidIn: string, e: CombatEffect) {
+  function dealDamage(tidIn: string, e: CombatEffect, hits = 1) {
     let tid = tidIn;
     // 保护：被守护者受攻击 → 改由保护者(仍在场·同阵营·非攻击者)承受
     const g0 = state.participants[tidIn];
@@ -936,6 +1127,7 @@ export function settleAction(opts: {
       if (prot && protB && !prot.left && prot.curHp > 0 && g0.guardedBy !== tidIn && g0.guardedBy !== opts.actorId && protB.side === state.initialState[tidIn]?.side) {
         logLines.push(`${protB.name} 挺身替 ${state.initialState[tidIn]?.name ?? tidIn} 挡下攻击！`);
         tid = g0.guardedBy;
+        if(duel)redirected.set(tidIn,tid);
       }
     }
     const tc = state.participants[tid]; const tb = state.initialState[tid];
@@ -943,7 +1135,7 @@ export function settleAction(opts: {
     const defTier = magic ? effCombatStats(tc, tb).mdef : effCombatStats(tc, tb).pdef;
     // 斩杀：目标 HP 占比 ≤ 阈值 → 直接打到 0（仍遵守锁血/不死）
     if (e.tag === 'execute' && tc.curHp / Math.max(1, tb.maxHp) <= EXECUTE_THRESHOLD) {
-      const { lost, note } = damageHp(tc, tc.curHp + 1);
+      const { lost, note } = damageHp(state,tc,tc.curHp+1,opts.actorId,true);
       logLines.push(`${actorName} 以${label}对濒死的 ${tb.name} 发动斩杀，造成 ${lost} 点伤害${note}。`);
       addStat(actor, 'dealt', lost); addStat(tc, 'taken', lost); noteMaxHit(state, opts.actorId, tid, lost, label);
       if (sfxOn) playSfx('crit');
@@ -952,48 +1144,108 @@ export function settleAction(opts: {
     }
     const tPass: PassiveMod = tb.passive ?? {};   // 守方常驻被动（减伤等）
     const react = elementReaction(elem, tc);      // 元素反应（P3）：蒸汽×1.25 / 感电触发眩晕
+    const segments = duel ? (e.times ?? 1) : 1;
+    const extra = duel ? Math.min(.5, Math.max(0, hits - segments) * .15) : 0;
+    const power = ((e.mult ?? 0) * atkTier + (e.flat ?? 0)) * segments * cap * (1 + extra);
+    const open = !!(duel && tc.exposed);
     const pipe = damagePipeline({
-      base: (e.mult ?? 0) * atkTier + (e.flat ?? 0), atkTier, defTier,
-      strengthStacks: effStr(actor), attackerWeak: hasWeak(actor), targetVulnerable: hasVuln(tc),
-      chargeMult, envMult: env.mult * react.mult, resBoostMult,
+      duelSource: duel ? actorBlock : undefined,
+      base: power, atkTier, defTier,
+      strengthStacks: effStr(actor) / parts, attackerWeak: hasWeak(actor), targetVulnerable: hasVuln(tc),
+      chargeMult, envMult: env.mult * react.mult, resBoostMult: resBoostMult * (open ? 1.35 : 1) * (1 + boost * .5),
       dmgDealtPct: myPassive.dmgDealtPct, dmgTakenPct: tPass.dmgTakenPct, pierce: myPassive.pierce,
       targetDefending: tc.defending,
-      critChance: myPassive.critChance, critMult: myPassive.critMult, rng,
+      critChance: myPassive.critChance, critMult: myPassive.critMult, rng: opts.probe ? () => { rng(); return 1; } : rng,
     });
-    let dmg = pipe.dmg;
+    let dmg = opts.probe?.critical ? pipe.critDmg : pipe.dmg;
+    const stance = duel && !open ? tc.stance : undefined;
+    if (stance && (stance !== 'parry' || !magic)) {
+      delete tc.stance;
+      if (stance === 'dodge') {
+        const chance = dodgeRate(tb, actorBlock);
+        if (!opts.probe?.statusOnly && rng() * 100 < chance) {
+          logLines.push(tb.name + ' 闪避成功，避开了' + actorName + '的' + label + '。');
+          avoided.add(tidIn);
+          return;
+        }
+        logLines.push(tb.name + ' 闪避失败。');
+      } else if (stance === 'parry') {
+        const pct = parryReduction(tb, actorBlock);
+        dmg = Math.round(dmg * (1 - pct / 100));
+        logLines.push(tb.name + ' 招架成功，卸去 ' + pct + '% 的力道。');
+      } else dmg = Math.round(dmg * .75);
+    }
+    if (open) {
+      logLines.push(actorName + ' 抓住' + tb.name + '的破绽，直击伤害提高 35%。');
+      tc.poise = tc.maxPoise;
+      delete tc.exposed;
+    }
     const crit = pipe.crit;   // 被动：暴击
     let absorbed = 0;
     if (e.tag !== 'pierce' && tc.curShield > 0) { absorbed = Math.min(tc.curShield, dmg); tc.curShield -= absorbed; dmg -= absorbed; }
-    const { lost, note } = damageHp(tc, dmg);
+    const { lost, note } = damageHp(state,tc,dmg,opts.actorId);
     const shieldTag = absorbed > 0 ? `（护盾抵消 ${absorbed}）` : '';
     const pierceTag = e.tag === 'pierce' ? '（穿透）' : '';
     logLines.push(`${actorName} ${label}${crit ? '·暴击' : ''} 命中 ${tb.name}，造成 ${lost} 点伤害${note}${shieldTag}${pierceTag}${envTag}。`);
     addStat(actor, 'dealt', lost + absorbed); addStat(tc, 'taken', lost + absorbed); noteMaxHit(state, opts.actorId, tid, lost + absorbed, label + (crit ? '·暴击' : ''));   // 打掉的护盾也算输出
+    if (duel && !opts.probe) {
+      const reduction = (1 - mitigation(actorBlock, defTier, myPassive.pierce)) * 100;
+      const channel = magic ? '法攻' : '物攻';
+      const powerPct = Math.round(power / Math.max(1, atkTier) * 1000) / 10;
+      const piercePct = myPassive.pierce ? ' · 穿甲 ' + Math.round(100 * myPassive.pierce) + '%' : '';
+      const modifiers = [chargeMult > 1 && '蓄力 ×' + chargeMult, open && '破绽 +35%', tc.defending && '防御减半', boost > 0 && '聚能 +' + boost * 50 + '%'].filter(Boolean);
+      logLines.push('  ↳ ' + channel + ' ' + atkTier + ' × ' + powerPct + '% · ' + (magic ? '法防 ' : '物防 ') + defTier + piercePct
+        + '（减伤 ' + Number(reduction.toFixed(1)) + '%）' + (modifiers.length ? ' · ' + modifiers.join(' · ') : '') + '。');
+    }
+    if (duel && hits > 1) logLines.push('  ↳ 连击 ' + hits + ' 段，合并结算。');
+    if (duel && !open && !applied.has(tid) && tc.curHp > 0 && lost + absorbed > 0) {
+      const rawPoise = poiseDamage(actorBlock, tb, e, magic, power / Math.max(1, atkTier), skillText);
+      const impact = Math.round(rawPoise * (tc.defending ? .5 : stance === 'parry' && !magic ? .25 : 1));
+      const charging = tc.charging?.name;
+      const broke = wearPoise(tc, impact);
+      logLines.push(broke ? tb.name + ' 韧性崩溃，露出破绽！' + (charging ? '「' + charging + '」蓄力被打断。' : '') :
+        '  ↳ 破韧 ' + impact + '，' + tb.name + ' 剩余韧性 ' + tc.poise + '。');
+    }
+    if (stance === 'counter' && tc.curHp > 0 && actor.curHp > 0) {
+      const riposte = damagePipeline({ base: effCombatStats(tc, tb).patk * .85, atkTier: tb.patk, defTier: effCombatStats(actor, actorBlock).pdef, duelSource: tb, targetDefending: actor.defending }).dmg;
+      const blocked = Math.min(actor.curShield, riposte);
+      actor.curShield -= blocked;
+      const answer = damageHp(state,actor,riposte-blocked,tid).lost;
+      addStat(tc, 'dealt', answer + blocked); addStat(actor, 'taken', answer + blocked);
+      noteMaxHit(state, tid, opts.actorId, answer + blocked, '反击');
+      logLines.push(tb.name + ' 反击命中' + actorName + '，造成 ' + answer + ' 点伤害。');
+      if (actor.curHp <= 0) pushDefeated(opts.actorId);
+      logLines.push(...fireBossPhases(state, opts.actorId));
+    }
     if (sfxOn) playSfx(crit ? 'crit' : 'hit');
     // 元素反应副作用（真结算才执行；preview 只吃倍率）
     if (react.kind === 'steam') {
       tc.status = tc.status.filter((s) => !(s.tone === 'debuff' && !!s.combat?.dotPerRound && /燃烧|灼烧|点燃/.test(s.name || '')));
       logLines.push(`  ↳ 蒸汽反应：水汽轰散烈焰，${tb.name} 的燃烧被淬灭（本击伤害 +25%）。`);
-    } else if (react.kind === 'shock') {
+    } else if (react.kind === 'shock' && !tc.controlWard) {
       tc.shockedOnce = true;
-      applyCombatStatus(tc, { name: '眩晕', emoji: '💫', tone: 'debuff', effect: '无法行动', rounds: 1, mod: { cannotAct: true }, toEnemy: true }, state.round, opts.actorId);
+      if(duel)inflict(opts.actorId,tid,{tag:'stun',turns:1,resistType:'none'},'感电反应');
+      else applyCombatStatus(tc, { name: '眩晕', emoji: '💫', tone: 'debuff', effect: '无法行动', rounds: 1, mod: { cannotAct: true }, toEnemy: true }, state.round, opts.actorId);
       logLines.push(`  ↳ 感电反应：毒素导电，${tb.name} 陷入【💫眩晕】（每场一次）。`);
     }
     if (e.tag === 'lifesteal' && lost > 0) {
       const heal = Math.max(1, Math.round(lost * 0.5));
-      const before = actor.curHp; actor.curHp = Math.min(actorBlock.maxHp, actor.curHp + heal);
+      const before = actor.curHp; recoverLife(state,actor,heal,actorBlock.maxHp);
       if (actor.curHp > before) { logLines.push(`${actorName} 汲取 ${actor.curHp - before} 点生命。`); addStat(actor, 'healed', actor.curHp - before); }
     }
     const th = effThorns(tc);
     if (th > 0 && e.tag !== 'pierce' && actor.curHp > 0) {
-      const { lost: sl } = damageHp(actor, th);
+      const { lost: sl } = damageHp(state,actor,th,tid);
       if (sl > 0) { logLines.push(`${tb.name} 的荆棘反弹 ${sl} 点伤害给 ${actorName}。`); addStat(tc, 'dealt', sl); addStat(actor, 'taken', sl); if (actor.curHp <= 0) pushDefeated(opts.actorId); }
     }
     if (tc.curHp <= 0) pushDefeated(tid);
     logLines.push(...fireBossPhases(state, tid));   // BOSS 压过阶段线 → 转阶段（文案进战报「关键」段）
     // 条件触发：攻方命中 / 守方受击 / 击杀（触发产出的效果不再嵌套触发，避免递归）
-    fireTriggers('onHit', opts.actorId, tid);
-    fireTriggers('onHurt', tid, opts.actorId);
+    if (!duel || !applied.has(tid)) {
+      fireTriggers('onHit', opts.actorId, tid);
+      if(!duel || lost>0) fireTriggers('onHurt', tid, opts.actorId);
+      applied.add(tid);
+    }
     if (tc.curHp <= 0) fireTriggers('onKill', opts.actorId, tid);
   }
 
@@ -1003,7 +1255,7 @@ export function settleAction(opts: {
     const o = state.participants[ownerId]; const ob = state.initialState[ownerId];
     const t = otherId ? state.participants[otherId] : undefined; const tbb = otherId ? state.initialState[otherId] : undefined;
     switch (cond) {
-      case 'targetBurning': return !!t?.status?.some((s) => !!s.combat?.dotPerRound);
+      case 'targetBurning': return !!t?.status?.some(s=>s.combat?.tag==='burn'||(!s.combat?.tag && !!s.combat?.dotPerRound));
       case 'targetPoisoned': return !!t?.status?.some((s) => !!s.combat?.poisonStacks);
       case 'targetStunned': return !!t?.status?.some((s) => !!s.combat?.cannotAct);
       case 'targetLowHp': return !!t && !!tbb && t.curHp / Math.max(1, tbb.maxHp) <= 0.3;
@@ -1015,12 +1267,35 @@ export function settleAction(opts: {
 
   function fireTriggers(event: TriggerEvent, ownerId: string, otherId?: string) {
     const ob = state.initialState[ownerId]; const owner = state.participants[ownerId];
-    if (!ob?.triggers?.length || !owner || owner.left || owner.curHp <= 0) return;
-    for (let ti = 0; ti < ob.triggers.length; ti++) {
-      const t = ob.triggers[ti];
+    if (!ob || !owner || owner.left || owner.curHp <= 0) return;
+    function proc(e:CombatEffect,source:string,key:string){
+      const mode=effectMode(e);
+      if(mode==='allEnemy'||mode==='allAlly'||mode==='all'){
+        const token=[event,ownerId,key].join('/');
+        if(groupProcs.has(token))return false;
+        groupProcs.add(token);
+      }
+      // 击倒后不能把本次命中的单体附加效果转移到另一名敌人。
+      if(mode==='enemy' && otherId && event!=='onKill' && (state.participants[otherId]?.curHp??0)<=0)return false;
+      const ids=statusTargetIds(state,ownerId,e,mode,otherId);
+      let result=false;
+      for(const id of ids)if(inflict(ownerId,id,e,source))result=true;
+      return result;
+    }
+    if(duel)for(const s of ob.specials??[]){
+      if(s.rule.kind==='status' && s.rule.trigger===event)proc(s.rule.effect,s.name,s.key);
+    }
+    const triggers=ob.triggers??[];
+    for (let ti = 0; ti < triggers.length; ti++) {
+      const t = triggers[ti];
       if (t.on !== event || !condMet(t.cond, ownerId, otherId)) continue;
       if (t.once && owner.firedOnce?.includes(ti)) continue;   // once：整场至多一次（chance 未通过不算用掉）
-      if ((t.chance ?? 1) < 1 && rng() >= (t.chance ?? 1)) continue;
+      if(duel && isStatusTag(t.effect.tag)){
+        const success=proc({...t.effect,chance:(t.chance??1)*(t.effect.chance??1)},'触发效果','trigger/'+ti);
+        if(success && t.once)owner.firedOnce=[...(owner.firedOnce??[]),ti];
+        continue;
+      }
+      if ((t.chance ?? 1) < 1 && (opts.probe || rng() >= (t.chance ?? 1))) continue;
       if (t.once) owner.firedOnce = [...(owner.firedOnce ?? []), ti];
       applyTriggerEffect(t.effect, ownerId, otherId);
     }
@@ -1038,20 +1313,20 @@ export function settleAction(opts: {
     const oAtk = effCombatStats(ownerC, ownerB).patk;
     if (e.tag === 'deal' || e.tag === 'pierce' || e.tag === 'lifesteal' || e.tag === 'execute') {
       const defT = effCombatStats(tc, tbb).pdef;
-      let dmg = damagePipeline({ base: (e.mult ?? 0) * oAtk + (e.flat ?? 0), atkTier: oAtk, defTier: defT, targetDefending: tc.defending }).dmg;   // 素链：触发追加不吃攻方 buff/词缀/暴击（防触发滚雪球），但同吃破防保底/防御减半
+      let dmg = damagePipeline({ duelSource: duel ? ownerB : undefined, base: (e.mult ?? 0) * oAtk + (e.flat ?? 0), atkTier: oAtk, defTier: defT, targetDefending: tc.defending }).dmg;   // 素链：触发追加不吃攻方 buff/词缀/暴击（防触发滚雪球），但同吃破防保底/防御减半
       if (e.tag !== 'pierce' && tc.curShield > 0) { const ab = Math.min(tc.curShield, dmg); tc.curShield -= ab; dmg -= ab; }
-      const { lost } = damageHp(tc, dmg);
+      const { lost } = damageHp(state,tc,dmg,ownerId);
       if (lost > 0) logLines.push(`  ↳ ${ownerB.name} 触发·对 ${tbb.name} 追加 ${lost} 点伤害。`);
       addStat(ownerC, 'dealt', lost); addStat(tc, 'taken', lost);
-      if (e.tag === 'lifesteal' && lost > 0) { const b0 = ownerC.curHp; ownerC.curHp = Math.min(ownerB.maxHp, ownerC.curHp + Math.round(lost * 0.5)); addStat(ownerC, 'healed', ownerC.curHp - b0); }
+      if (e.tag === 'lifesteal' && lost > 0) { const b0 = ownerC.curHp; recoverLife(state,ownerC,Math.round(lost*.5),ownerB.maxHp); addStat(ownerC, 'healed', ownerC.curHp - b0); }
       if (tc.curHp <= 0) pushDefeated(tgtId);
       return;
     }
-    if (e.tag === 'heal') { const amt = healAmount(e, oAtk); const b0 = tc.curHp; tc.curHp = Math.min(tbb.maxHp, tc.curHp + amt); if (tc.curHp > b0) { logLines.push(`  ↳ ${ownerB.name} 触发·回复 ${tc.curHp - b0} 点生命。`); addStat(ownerC, 'healed', tc.curHp - b0); } return; }
+    if (e.tag === 'heal') { const amt = healAmount(e, oAtk); const b0 = tc.curHp; recoverLife(state,tc,amt,tbb.maxHp); if (tc.curHp > b0) { logLines.push(`  ↳ ${ownerB.name} 触发·回复 ${tc.curHp - b0} 点生命。`); addStat(ownerC, 'healed', tc.curHp - b0); } return; }
     if (e.tag === 'restore') { const amt = restoreAmount(e.flat, tbb.maxEp, oAtk); tc.curEp = Math.min(tbb.maxEp, tc.curEp + amt); return; }
-    if (e.tag === 'block') { const dT = effCombatStats(tc, tbb).pdef; const amt = Math.max(1, blockRaw(e, dT)); tc.curShield += amt; tc.maxShield = Math.max(tc.maxShield, tc.curShield); return; }
+    if (e.tag === 'block') { const dT = effCombatStats(tc, tbb).pdef; const amt = Math.max(1, blockRaw(e, dT)); if (duel) tc.shieldUntil = ownerId; tc.curShield += amt; tc.maxShield = Math.max(tc.maxShield, tc.curShield); return; }
     const tpl = buildStatusTpl(e.tag, e, oAtk);
-    if (tpl) { applyCombatStatus(tc, tpl, state.round, ownerId); logLines.push(`  ↳ ${ownerB.name} 触发·使 ${tbb.name} ${tpl.tone === 'buff' ? '获得' : '陷入'}【${tpl.emoji}${tpl.name}】。`); }
+    if (tpl && !(tc.controlWard && tpl.mod.cannotAct)) { applyCombatStatus(tc, tpl, state.round, ownerId); logLines.push(`  ↳ ${ownerB.name} 触发·使 ${tbb.name} ${tpl.tone === 'buff' ? '获得' : '陷入'}【${tpl.emoji}${tpl.name}】。`); }
   }
 }
 
@@ -1060,7 +1335,12 @@ export function settleAction(opts: {
    不模拟：护盾吸收(面板已显示目标护盾)、保护改道、触发器追加；暴击不掷骰（不传 rng）、单列 critTotal。
    伤害/治疗/护盾公式已单一来源（damagePipeline/healAmount/blockRaw），改公式无需再手动同步此处；
    仅剩 env 的技能文本拼接与 targets 选取逻辑仍与 settleAction 平行，改那两处才需要对齐。 */
+export function actionTarget(skill?: Skill,duel=false):TargetMode {
+  return skill ? (duel && specialTarget(skill)) || combatTargetMode(skill) : 'enemy';
+}
+
 export interface ActionPreview {
+  specialEvents?: BattleState['specialEvents'];
   kind: 'damage' | 'heal' | 'block';
   total: number;          // 主数值（damage=全部伤害效果合计；heal/block=对应效果量）
   hits: number;           // 总段数（damage 连击+被动多段）
@@ -1068,25 +1348,83 @@ export interface ActionPreview {
   critTotal?: number;     // 全暴击时的总伤（有暴击率才给）
   executeReady?: boolean; // 含斩杀效果且目标已入斩杀线（该效果按补足击杀量计）
   chargeRounds?: number;  // 蓄力技：需先蓄 N 回合（total 为释放时伤害）
+  hpLoss?: number;
+  shieldLoss?: number;
+  poiseLoss?: number;
   targetId: string;       // 实际用于预估的目标
 }
+/** 在隔离快照上试算。只回传会落到卡面上的变化，护卫接刀时归到承伤者。 */
+/** 与实战共用目标、抗性和叠层逻辑。直击的附带效果展示命中后的概率，不泄露本手随机结果。 */
+export function statusForecast(state:BattleState,actorId:string,targetId?:string,skill?:Skill):StatusPrediction[]{
+  const c=state.participants[actorId];
+  if(!state.rules || !c || c.curHp<=0 || c.left || c.status.some(s=>s.combat?.cannotAct))return [];
+  if (skill && !c.charging) {
+    const block = state.initialState[actorId];
+    if (!block || (isDomainSkill(skill) && !specialTarget(skill)) ||
+      combatSkillPayment(c, block, skill, actorId === 'B1' ? combatPower(state) : undefined).reason) return [];
+  }
+  const result=settleAction({state,actorId,kind:skill?'skill':'attack',skillId:skill?.id,
+    targetIds:targetId?[targetId]:[],probe:{skill,critical:false,statusOnly:true}}).state;
+  return result.statusOdds??[];
+}
+
+export function previewTargets(state: BattleState, actorId: string, targetId?: string, skill?: Skill): ActionPreview[] {
+  const actor = state.participants[actorId], b = state.initialState[actorId];
+  if (!actor || !b || actor.left || actor.curHp <= 0 || isDomainSkill(skill)) return [];
+  if (skill && !hasCombatAction(skill, !!state.rules)) return [];
+  if (state.rules && skill && specialTarget(skill)) return []; // 非攻击的特殊技由 specialAction 预览。
+  const mode = actionTarget(skill,!!state.rules);
+  const enemy = b.side === 'player' ? 'enemy' : 'player';
+  const side = mode === 'ally' || mode === 'self' || mode === 'allAlly' ? b.side : enemy;
+  const group = mode === 'allAlly' || mode === 'allEnemy' || mode === 'all';
+  const ids = group ? aliveIds(state, side) : [mode === 'self' ? actorId : targetId || (side === b.side ? actorId : aliveIds(state, side)[0])].filter(Boolean);
+  if (!state.rules) return ids.flatMap(id => {
+    const p = previewAction(state, actorId, id, skill);
+    return p ? [p] : [];
+  });
+  if (actor.status.some(s => s.combat?.cannotAct) || !ids.length) return [];
+  const charge = skill && isChargeSkill(skill) ? chargeTurns(skill) : 0;
+  const chances = b.passive?.critChance ?? 0;
+  const simulate = (critical: boolean) => settleAction({
+    state, actorId, kind: skill ? 'skill' : 'attack', skillId: skill?.id, targetIds: group ? [] : ids,
+    probe: { skill, critical },
+  }).state;
+  const result = simulate(false);
+  const critical = chances > 0 ? simulate(true) : null;
+  const effects: CombatEffect[] = skill ? parseCombatSpec(skill).effects : [{ tag: 'deal', mult: 1 }];
+  const hits = effects.reduce((sum, e) => sum + (STRIKE_TAGS.has(e.tag) ? (e.times ?? 1) + (e.tag === 'deal' ? b.passive?.extraHits ?? 0 : 0) : 0), 0);
+  const rows: ActionPreview[] = [];
+  for (const id of state.order) {
+    const c = state.participants[id], after = result.participants[id];
+    if (!c || c.left || c.curHp <= 0 || !after) continue;
+    const events=result.specialEvents?.filter(e=>e.targetId===id);
+    const delta = c.curHp - after.curHp;
+    const shield = c.curShield - after.curShield;
+    if (c.side === enemy && (delta > 0 || shield > 0 || events?.length || (ids.includes(id) && hits && !c.guardedBy))) {
+      const hpLoss = Math.max(0,delta), shieldLoss = Math.max(0,shield);
+      const crit = critical?.participants[id];
+      rows.push({ kind: 'damage', targetId: id, hpLoss, shieldLoss, hits: hits || 1, ...(events?.length?{specialEvents:events}:{}),
+        poiseLoss: Math.max(0,(c.poise ?? 0)-(after.poise ?? 0)), total: hpLoss+shieldLoss,
+        chargeRounds: charge || undefined, critChance: chances,
+        critTotal: crit ? Math.max(0,c.curHp-crit.curHp)+Math.max(0,c.curShield-crit.curShield) : undefined,
+        executeReady: effects.some(e => e.tag === 'execute') && c.curHp <= state.initialState[id].maxHp * EXECUTE_THRESHOLD });
+    } else if (c.side === b.side && (delta < 0 || shield < 0)) {
+      rows.push({kind: delta < 0 ? 'heal' : 'block', total: delta < 0 ? -delta : -shield, hits: 1, targetId: id, critChance: 0});
+    }
+  }
+  return rows.sort((a,b) => Number(b.kind === 'damage') - Number(a.kind === 'damage'));
+}
+
 export function previewAction(state: BattleState, actorId: string, targetIdIn?: string, skillIn?: Skill): ActionPreview | null {
+  if (state.rules === 'duel-v2') return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
   const actor = state.participants[actorId]; const actorBlock = state.initialState[actorId];
   if (!actor || !actorBlock || actor.left) return null;
-  let skill = skillIn;
-  if (skill && (isSilenced(actor) || (actor.cooldowns[skill.id] ?? 0) > 0)) skill = undefined;   // 引擎会退化普攻 → 预览同口径
-  let resBoostMult = 1;
-  if (skill && actorId === 'B1') {   // 自定义能量条门槛/消耗镜像（只读不扣）：不足→退化普攻、付得起→爆发档 ×1.3——与 settleAction 同口径
-    try {
-      const rs = useResource.getState();
-      const g = (skill as any)?.numeric?.resGate as { id?: string; amount?: number } | undefined;
-      const rc = (skill as any)?.numeric?.resCost as { id?: string; amount?: number } | undefined;
-      const gBar = g?.id && (g.amount ?? 0) > 0 ? rs.resources.find((r) => r.id === g.id) : undefined;
-      const rcBar = rc?.id && (rc.amount ?? 0) > 0 ? rs.resources.find((r) => r.id === rc.id) : undefined;
-      if ((gBar && gBar.cur < (g?.amount ?? 0)) || (rcBar && rcBar.cur < (rc?.amount ?? 0))) skill = undefined;
-      else if (rcBar) resBoostMult = RES_BOOST_MULT;
-    } catch {}
-  }
+  const power = combatPower(state);
+  const effCombatStats = (c: Combatant, b: CombatStatBlock) => combatStats(c, b, power);
+  const payment = skillIn && combatSkillPayment(actor, actorBlock, skillIn, power);
+  if (payment?.nonCombat) return null;
+  const skill = payment?.reason ? undefined : skillIn;
+  const resBoostMult = skill && payment?.bar ? RES_BOOST_MULT : 1;
   if (skill && isDomainSkill(skill)) return null;   // 领域：持续场效果，不做单点数值预览
   const spec: CombatSpec = skill ? parseCombatSpec(skill as any) : { target: 'enemy', effects: [{ tag: 'deal', mult: 1.0, times: 1 }] };
   const magic = isMagicSkill(skill);
@@ -1160,6 +1498,22 @@ export function advanceTurn(prev: BattleState, manualAlly = false): BattleState 
     const p = state.participants[id];
     return !p || p.left || p.curHp <= 0;
   };
+  // 行动次数与全场轮次分开。已行动目标吃到的眩晕，也必须真正跳过下一手。
+  if (state.rules) {
+    const acted = state.participants[state.order[state.turn]];
+    if (acted) {
+      finishDebuffs(acted);
+      acted.controlWard = acted.status.some(s => s.combat?.cannotAct);
+      acted.status = acted.status.filter(s => {
+        if(s.combat?.actionTimed){
+          if(s.durationTurns==null || s.combat.grantedToSelf===state.round)return true;
+        }else if (!s.combat?.cannotAct && !s.combat?.silenced && !s.combat?.taunt) return true;
+        s.durationTurns = (s.durationTurns ?? 1) - 1;
+        s.startTurn = state.round;
+        return s.durationTurns > 0;
+      });
+    }
+  }
   let guard = 0;
   do {
     state.turn += 1;
@@ -1169,20 +1523,38 @@ export function advanceTurn(prev: BattleState, manualAlly = false): BattleState 
       // 新一轮：清防御姿态、清护盾（STS 式格挡每回合重置）、冷却递减
       for (const id of Object.keys(state.participants)) {
         const p = state.participants[id];
-        p.defending = false;
-        p.guardedBy = undefined;
-        p.curShield = 0; p.maxShield = 0;
+        if (!state.rules) {
+          p.defending = false; p.guardedBy = undefined;
+          p.curShield = 0; p.maxShield = 0;
+        }
         for (const k of Object.keys(p.cooldowns)) {
           p.cooldowns[k] = Math.max(0, p.cooldowns[k] - 1);
           if (p.cooldowns[k] === 0) delete p.cooldowns[k];
         }
       }
-      tickRoundStart(state);   // 持续伤害/治疗 + 状态过期 + 小回蓝 + 领域结算
+      tickRoundStart(state);
+      if (state.rules && checkEnd(state)) break;   // 持续伤害/治疗 + 状态过期 + 小回蓝 + 领域结算
     }
     guard += 1;
   } while (isOut(state.order[state.turn]) && guard < state.order.length * 4 + 8);
 
   const cur = state.order[state.turn];
+  if (state.rules && state.participants[cur]) {
+    advanceMarks(state,cur);
+    const next = state.participants[cur];
+    next.defending = false;
+    delete next.stance;
+    for (const p of Object.values(state.participants)) {
+      if (p.guardedBy === cur || (p.guardedBy && isOut(p.guardedBy))) delete p.guardedBy;
+      if (p.shieldThrough && p.curShield === 0) delete p.shieldThrough;
+      if (p.shieldThrough && p.shieldThrough >= state.round) continue;
+      if ((p.shieldUntil ?? p.id) === cur || (p.shieldUntil && isOut(p.shieldUntil))) {
+        delete p.shieldThrough;
+        p.curShield = p.maxShield = 0;
+        delete p.shieldUntil;
+      }
+    }
+  }
   const curSide = cur ? (state.participants[cur]?.side ?? 'player') : 'player';
   state.stage = playerControlled(cur, curSide, manualAlly) ? 'awaiting_player' : 'awaiting_npc';
   return state;
@@ -1190,6 +1562,7 @@ export function advanceTurn(prev: BattleState, manualAlly = false): BattleState 
 
 /* 胜负判定：某一方全部 HP≤0 或离场 → 对方获胜 */
 export function checkEnd(state: BattleState): Side | null {
+  if (state.retreat) return null;
   const alive = (side: Side) => Object.values(state.participants)
     .some((p) => p.side === side && !p.left && p.curHp > 0);
   const playerAlive = alive('player');

@@ -39,15 +39,15 @@ export default function ArenaOpponentDetail({ entry, cid, building, onChallenge,
   const ready = !building && !!cid;
 
   return (
-    <div className="fixed inset-0 z-[66] bg-black/70 flex items-center justify-center p-3" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-lg max-h-[88dvh] flex flex-col rounded-xl border border-rose-500/30 bg-slate-900 shadow-2xl overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-[66] bg-black/70 flex items-center justify-center p-3" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="ArenaOpponentDetail" className="w-full max-w-lg max-h-[88dvh] flex flex-col rounded-xl border border-rose-500/30 bg-slate-900 shadow-2xl overflow-hidden">
         {/* 头部 */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-700/60 bg-slate-950/60">
-          <span className="text-sm font-semibold text-slate-100">
+        <div data-sheet-head="" className="flex items-center justify-between px-4 py-2.5 border-b border-slate-700/60 bg-slate-950/60">
+          <span data-sheet-title="" className="text-sm font-semibold text-slate-100">
             <span className="text-amber-300">#{entry.rank}</span> {entry.name}
             {entry.badge && <span className="text-[9px] px-1 py-0.5 rounded bg-emerald-700/40 text-emerald-200 ml-1.5 align-middle">{entry.badge}</span>}
           </span>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-200 text-lg leading-none">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-slate-400 hover:text-slate-200 text-lg leading-none">✕</button>
         </div>
 
         {!ready ? (

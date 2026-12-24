@@ -1,3 +1,4 @@
+import { reportGenerationFailure } from './generationDiagnostics';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { usePlayer } from '../store/playerStore';
 import { apiChatFallback } from './apiChat';
@@ -79,12 +80,13 @@ export async function generateAttrTalents(o: AttrTalentOpts): Promise<Omit<Trait
     ? '真实属性档（四阶起·六维即真实属性·1点真实≈5点普通之效·判定绝对优先·可抗虚空压制）——必须质变/法则级，每个都要全面碾压普通属性档'
     : '普通属性档（一~三阶·单项≤99）——强力但克制，加成一律用百分比/小数值，严禁真实属性措辞/无视防御/巨额固定值/血脉质变';
   const userMsg = `【角色】${who}　阶位:${o.charTier || '—'}\n【档位】${klassLine}\n【突破属性】${o.attrLabel}\n【当前${o.attrLabel}】${o.trueValue}（已达里程碑 ${o.milestone}）\n【本批等级】${grade}\n\n请围绕【${o.attrLabel}】铸造 4 个**本档**天赋供其挑选，按系统要求只输出 JSON 数组（4 个天赋对象），务必各具一格、丰富多样。`;
-  const { content } = await apiChatFallback(chain, [
+  const { content, traceId } = await apiChatFallback(chain, [
     { role: 'system', content: ATTR_TALENT_GEN_RULE },
     { role: 'user', content: userMsg },
-  ], { timeoutMs: 150000 });
+  ], { promptTask: 'attrTalent', timeoutMs: 150000 });
   const raw: any = lenientJsonParse(extractJsonArray(content ?? ''));
   const arr: any[] = Array.isArray(raw) ? raw : (Array.isArray(raw?.options) ? raw.options : []);
+  if (!arr.some(x => x && x.name)) reportGenerationFailure({ traceId, reply: content, error: '没有收到有效的属性天赋选项' });
   return arr.filter((x) => x && x.name).slice(0, 4).map((x) => ({
     name: String(x.name).trim(),
     desc: x.desc ? String(x.desc).trim() : '',

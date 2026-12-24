@@ -65,14 +65,16 @@ export function pushDiary(extra: Record<string, unknown> | undefined, entry: Npc
 }
 
 /* ── 生成（内聚在本模块·NpcDetail 零 props 穿线，所有渲染点自动获得）──
-   走 npcChatCompletion('observe') 路由（featureKey npcObserve 回退 NPC 演化接口）；
+   走 npcChatCompletion('diary') 路由（featureKey npcObserve 回退 NPC 演化接口）；
    认知边界=eventsKnownTo；污染检测拒收不落盘。 */
 export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; msg: string }> {
   const { useNpc } = await import('../store/npcStore');
   const { useMisc } = await import('../store/miscStore');
   const { usePlayer } = await import('../store/playerStore');
-  const { npcChatCompletion } = await import('./npcEvolutionHelpers');
-  const { eventsKnownTo, observeContaminated } = await import('./npcObserve');
+  const { npcChatCompletion, npcObservationText, npcReplyCheck } = await import('./npcEvolutionHelpers');
+  const { socialRequest } = await import('./socialRequest');
+  const { runStateTransaction } = await import('./stateTransaction');
+  const { eventsKnownTo } = await import('./npcObserve');
   const { sameWorld } = await import('./worldScope');
   const { getPrompt } = await import('../store/promptOverrideStore');
   const { NPC_DIARY_RULE } = await import('../promptRules');
@@ -97,22 +99,34 @@ export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; ms
     known.length && `你知道的时事：${known.slice(0, 3).join('；')}`,
     `【今天】世界：${wn || '轮回乐园'}；时间：${M.worldTime || M.paradiseTime || '（未设定）'}${M.weather ? `；天气：${M.weather}` : ''}`,
   ].filter(Boolean).join('\n');
+  const request = socialRequest(() => {
+    const live = useNpc.getState().npcs[npcId];
+    return !!live && !live.isDead && live.name === rec.name && live.archived === rec.archived && live.frozenAt === rec.frozenAt;
+  });
+  const check = npcReplyCheck('NPC 日记');
+  let writing = false;
   try {
-    const content = await npcChatCompletion(
+    const content = check.watch(await npcChatCompletion(
       getPrompt('NPC_DIARY_RULE', NPC_DIARY_RULE) + '\n\n' + lines,
-      '写下今天的日记（按格式：日期/天气 头字段 + 第一人称正文；涂改标记宁缺毋滥）。', 'observe');
-    if (observeContaminated(content)) return { ok: false, msg: '这一页被墨渍污了（生成不合格），再试一次' };
-    const d = parseDiary(content);
-    if (!d.content || d.content.length < 30) return { ok: false, msg: '日记内容太单薄（生成不合格），再试一次' };
+      '写下今天的日记（按格式：日期/天气 头字段 + 第一人称正文；涂改标记宁缺毋滥）。', 'diary', request.signal, check.onTrace));
+    if (!request.current()) return { ok: false, msg: '当前进度或角色已变更，日记未保存。' };
+    const d = parseDiary(npcObservationText(content, '日记'));
+    if (d.content.length < 30) throw Error('日记正文只有 ' + d.content.length + ' 字，去除日期、天气与纪念品后至少需要 30 字。');
     const entry: NpcDiaryEntry = {
       date: d.date || M.worldTime || M.paradiseTime || '某日',
       weather: d.weather || M.weather || undefined,
       content: d.content, collection: d.collection, at: Date.now(),
     };
-    useNpc.getState().upsertNpc(npcId, { extra: pushDiary(rec.extra as Record<string, unknown> | undefined, entry) } as any);
+    writing = true;
+    runStateTransaction('NPC 日记', () => {
+      const live = useNpc.getState().npcs[npcId];
+      const extra = pushDiary(live.extra, entry);
+      useNpc.getState().upsertNpc(npcId, { extra: extra as Record<string, string> });
+    });
     return { ok: true, msg: '' };
   } catch (e) {
-    console.warn('[日记] 生成失败', e);
-    return { ok: false, msg: '生成失败（网络/接口错误）' };
+    if (!request.current()) return { ok: false, msg: '当前进度或角色已变更，日记未保存。' };
+    check.fail(e, writing ? '写入' : '校验');
+    return { ok: false, msg: writing ? '日记写入失败，详情见生成记录。' : '日记生成失败，详情见生成记录。' };
   }
 }

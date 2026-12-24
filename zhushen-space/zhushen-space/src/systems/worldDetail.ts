@@ -231,7 +231,7 @@ const stageMemory = new Map<string, number>();
  *  mode:'full'=规划层（细纲等）拿完整档案（含全部阶段+隐藏剧情）。切入点仍然不注。
  *  ctxText=最近楼层+本回合输入（相关性打分与阶段推断的证据源）；不传则退化为核心+第1阶段。
  *  与世界志(buildWorldviewInjection)并排放正文最深处；两者互补——世界志=AI 生成的本局动态世界观，详情=静态正典。 */
-export function buildWorldDetailInjection(opts: { ctxText?: string; mode?: 'layered' | 'full' } = {}): { role: 'system'; content: string }[] {
+export function buildWorldDetailInjection(opts: { ctxText?: string; mode?: 'layered' | 'full'; maxScale?: number } = {}): { role: 'system'; content: string }[] {
   try {
     const worldName = useMisc.getState().worldName || '';
     if (!worldName || isHomeWorld(worldName)) return [];
@@ -244,7 +244,7 @@ export function buildWorldDetailInjection(opts: { ctxText?: string; mode?: 'laye
     if (mode === 'full' && !cfg.outlineFull) mode = 'layered';
     if (mode === 'layered' && cfg.mode === 'full') mode = 'full';
     const r = assembleInjection(d.name, d.plot, opts.ctxText || '', {
-      mode, minStage: stageMemory.get(d.name) || 0, scale: BUDGET_SCALE[cfg.budget] ?? 1,
+      mode, minStage: stageMemory.get(d.name) || 0, scale: Math.min(mode === 'layered' ? opts.maxScale ?? Infinity : Infinity, BUDGET_SCALE[cfg.budget] ?? 1),
     });
     if (r.stage > (stageMemory.get(d.name) || 0)) stageMemory.set(d.name, r.stage);
     return [{ role: 'system', content: r.content }];

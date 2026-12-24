@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  buildRelationGraph, egoSubgraph, layoutRelationGraph, classifyRelation, PLAYER_NODE_ID,
+  buildRelationGraph, egoSubgraph, layoutRelationGraph, fitRelationGraph, classifyRelation, PLAYER_NODE_ID,
 } from './relationGraph';
 import type { NpcRecord } from '../store/npcStore';
 
@@ -15,6 +15,27 @@ function mk(id: string, name: string, relations = '', extra: Partial<NpcRecord> 
 }
 
 const OPTS = { playerName: '林越', playerTier: '四阶' };
+
+describe('自适应关系图', () => {
+  it.each([[320,385], [375,245], [691,368], [820,540]])('在 %i × %i 画布为姓名和头像预留独立位置', (w,h) => {
+    for (const count of [1,2,3,5,8,9,12,16,34,73]) {
+      const { nodes } = buildRelationGraph(Array.from({ length: count - 1 }, (_,i) => mk('C'+i,'人物'+i,'B1:盟友')), OPTS);
+      const { points, width, height } = fitRelationGraph(nodes, {}, w, h, PLAYER_NODE_ID);
+      const entries = [...points.values()];
+      expect(points.size).toBe(count);
+      expect(entries.every(p => p.x >= 40 && p.x <= width - 40 && p.y >= 34 && p.y <= height - 49)).toBe(true);
+      expect(entries.some((p,i) => entries.some((q,j) => i < j && Math.abs(p.x-q.x)<84 && Math.abs(p.y-q.y)<83))).toBe(false);
+    }
+  });
+  it('更换焦点后保持布局稳定，适配宽画布', () => {
+    const { nodes, edges } = buildRelationGraph(Array.from({length: 8}, (_,i) => mk('C'+i,'人物'+i,'B1:伙伴')), OPTS);
+    const seed = layoutRelationGraph(nodes, edges, 900, 'C1');
+    const frame = fitRelationGraph(nodes, seed, 900, 390, 'C1');
+    expect(frame).toEqual(fitRelationGraph(nodes, seed, 900, 390, 'C1'));
+    expect(frame.points.get('C1')).toEqual({ x: 450, y: 186 });
+    expect([...frame.points.values()].some(p => p.x < 130)).toBe(true);
+  });
+});
 
 describe('classifyRelation', () => {
   it('宿敌优先于其它含「敌」的词', () => {

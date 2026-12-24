@@ -5,7 +5,7 @@ import { useItems } from '../store/itemStore';
 import { useCharacters } from '../store/characterStore';
 import { usePlayer } from '../store/playerStore';
 
-/* 字段级锁定 / Pin 管理台（数据库引入①）：勾选要钉死的字段 → 演化时 AI 改不动（被无条件退回锁定值）。 */
+/* 字段级锁定 / Pin 管理台：勾选要钉死的字段 → 演化时 AI 改不动（被无条件退回锁定值）。 */
 
 const DIMS: [string, string][] = [['str', '力量'], ['agi', '敏捷'], ['con', '体质'], ['int', '智力'], ['cha', '魅力']];
 const PLAYER_FIELDS: [string, string][] = [['baseAppearance', '外貌基底'], ['profession', '职业']];

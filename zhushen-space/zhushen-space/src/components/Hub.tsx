@@ -1,3 +1,4 @@
+import './ForgeKit.css';
 import { useState } from 'react';
 import { useGame } from '../store/gameStore';
 import { instances } from '../data/instances';
@@ -18,7 +19,7 @@ export default function Hub() {
   const myPower = power(player);
 
   return (
-    <div className="space-y-8">
+    <div className="forge-desk forge-hub space-y-8">
       <section>
         <SectionTitle index="01" title="副本入口" sub="选择一个世界，活着回来" />
         <div className="grid gap-3 sm:grid-cols-2">

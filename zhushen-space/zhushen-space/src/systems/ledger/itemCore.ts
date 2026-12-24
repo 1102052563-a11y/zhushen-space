@@ -5,6 +5,7 @@
    **为何用签名而非 id**：物品有堆叠/装备/强化/换 id，逐 id 影子会因两侧 id 分配不同产生**假漂移**；
    签名(名称｜品级)对 装备/强化/换 id 稳定，只认"这类物品总共几个"，稳健不误报。**零行为改动**（不碰 itemStore 逻辑，仅旁挂记账）。
    下一期可翻权威（itemStore.items 变投影）。持久化 drpg-items-core（随存档由 saveManager 快照）。 */
+import { onStateCommit, onStateRollback } from '../stateTransactionCore';
 import { createEventCore, type PendingEvent, type CommitResult } from './eventCore';
 import { useMisc } from '../../store/miscStore';
 import { compressWithMark, decompressMaybe } from '../compressedStorage';   // lz 压缩：数量核心+塌缩审计
@@ -63,9 +64,7 @@ function restoreFrom(plain: string): void {
 export async function preloadItemCore(): Promise<void> {
   if (_hydrated) return; _hydrated = true;   // 幂等：启动只从 IDB 载一次
   try {
-    let raw = await coreKvGet(KEY);
-    if (raw == null) { const legacy = decompressMaybe(localStorage.getItem(KEY)); if (legacy) { raw = compressWithMark(legacy); await coreKvPut(KEY, raw); } }
-    try { localStorage.removeItem(KEY); } catch { /* */ }
+    const raw = await coreKvGet(KEY);
     if (raw) { const plain = decompressMaybe(raw); if (plain) restoreFrom(plain); }
   } catch { /* 载入失败→核心空·seedItemsIfEmpty 会从现场 store 重播基线 */ }
 }
@@ -75,7 +74,7 @@ const curTurn = () => { try { return (useMisc.getState() as any).turnCount ?? 0;
 export function itemCommit(pending: PendingEvent<ItemOp, ItemPayload>[], meta?: { turn?: number; source?: string }): CommitResult {
   hydrate();
   const r = core.commit(pending, { turn: meta?.turn ?? curTurn(), source: meta?.source ?? 'item' });
-  persist();
+  onStateCommit(persist);
   return r;
 }
 /** 记一次入库（影子：itemStore.addItem 同步喂进来）。 */
@@ -109,15 +108,17 @@ export function commitItems(arr: any[], source = 'commit'): { items: any[]; coll
     if (!id) { out.push(it); continue; }   // 无 id → 无法归并，原样留
     if (seen.has(id)) {                      // 同 id 第二条 = 重复 → 丢弃后来者（首条已在 out 里）
       collapsed++;
-      _collapseLog.push({ id: String(id), kept: String(seen.get(id)?.name ?? ''), dropped: String(it.name ?? ''), source, turn: curTurn() });
+      const previous = _collapseLog;
+      onStateRollback(() => { _collapseLog = previous; });
+      _collapseLog = [...previous, { id: String(id), kept: String(seen.get(id)?.name ?? ''), dropped: String(it.name ?? ''), source, turn: curTurn() }].slice(-200);
       continue;
     }
     seen.set(id, it); out.push(it);
   }
-  if (collapsed > 0) { _collapseLog = _collapseLog.slice(-200); try { persist(); } catch { /* */ } }
+  if (collapsed > 0) { try { onStateCommit(persist); } catch { /* */ } }
   return { items: out, collapsed };
 }
-/** dup-id 塌缩审计日志（供 TableManager / 诊断查"背包重复 id 是哪个源造的"）。 */
+/** dup-id 塌缩审计日志（供诊断查"背包重复 id 是哪个源造的"）。 */
 export function itemCollapseLog(): CollapseRec[] { hydrate(); return _collapseLog; }
 export function itemCoreSnapshot() { hydrate(); return core.snapshot(); }
 export function itemCoreRestore(s: Parameters<typeof core.restore>[0]): void { core.restore(s); }
@@ -158,7 +159,7 @@ export function seedItemsIfEmpty(liveItems: any[]): boolean {
 }
 
 export interface ItemDiag { ok: boolean; drift: { sig: string; core: number; live: number }[]; violations: string[]; }
-/** 一次性对账诊断（漂移 + 不变量违规），供每回合看门狗 / TableManager 显示。 */
+/** 一次性对账诊断（漂移 + 不变量违规），供回合对账与运行概览显示。 */
 export function itemDiagnostics(liveItems: any[]): ItemDiag {
   const drift = reconcileItems(liveItems);
   const violations = itemCoreWatchdog();

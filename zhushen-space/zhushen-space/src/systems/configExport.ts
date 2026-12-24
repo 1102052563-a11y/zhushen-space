@@ -1,3 +1,4 @@
+import { cleanMiscSettings } from './storyMemory/migration';
 /* 全局配置导出 / 导入（"全局预设"一键备份迁移）。
  *
  * 目标：把**所有功能的配置**（各演化阶段提示词预设 + 世界书 + 正文预设 + 正则 +
@@ -14,22 +15,23 @@
  *   配置字段 = `settings` + 任意 `*Api` + 任意 `*UseSharedApi`
  *   运行时/UI = 其余业务数据 + `*AvailableModels`/`*ModelsLoading`/`*ModelsError` 等瞬时态
  */
+import { evolutionLimit } from './evolutionSchedule';
+import { readMvuContext } from './mvu/contextOptions';
+import { currentPrompts, currentSettings } from './retiredConfig';
 import { APP_VERSION } from '../version';
 import { hasCredentials, isRecord, stripKeys } from './portableSecrets';
 import { saveWb } from './wbDb';
 import { flushPersistWrites } from './compressedStorage';
-import { useSettings } from '../store/settingsStore';
+import { readPromptProfile, useSettings } from '../store/settingsStore';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useNpcEvo } from '../store/npcEvoStore';
 import { usePetEvo } from '../store/petEvoStore';
-import { useEntryJudge } from '../store/entryJudgeStore';
 import { useFactionEvo } from '../store/factionEvoStore';
 import { useTerritory } from '../store/territoryStore';
 import { useTeam } from '../store/adventureTeamStore';
 import { useCosmos } from '../store/cosmosStore';
-import { useMisc } from '../store/miscStore';
-import { useMap } from '../store/mapStore';
+import { migrateMiscApi, migrateMiscSettings, useMisc } from '../store/miscStore';
 import { useChannel } from '../store/channelStore';
 import { useMemory } from '../store/memoryStore';
 import { useDice } from '../store/diceStore';
@@ -37,7 +39,7 @@ import { useEnhance } from '../store/enhanceStore';
 import { useCraft } from '../store/craftStore';
 import { useEquipCraft } from '../store/equipCraftStore';
 import { useJoy } from '../store/joyStore';
-import { useImageGen } from '../store/imageGenStore';
+import { useImageGen, migrateImageTemplates } from '../store/imageGenStore';
 import { useComic } from '../store/comicStore';
 import { useNovelVec } from '../store/novelVecStore';
 import { useCreationTemplates } from '../store/creationTemplateStore';
@@ -68,21 +70,13 @@ export interface GlobalConfig {
 // 演化 store 通用：settings + 所有 *Api / *UseSharedApi 字段（自动跳过函数与运行时数据）
 function evoExtract(s: any): any {
   const out: any = {};
-  if (s && typeof s === 'object' && 'settings' in s) out.settings = s.settings;
-  for (const k of Object.keys(s ?? {})) {
-    if (typeof s[k] === 'function') continue;
-    if (/Api$/.test(k) || /UseSharedApi$/.test(k)) out[k] = s[k];
+  if (isRecord(s?.settings)) {
+    out.settings = { ...s.settings };
+    delete out.settings.auditEnabled;
   }
-  return out;
-}
-
-// 登场判断：只导开关/超时/API（不导 entries——每次启动从内置 entry-judge.json 重载，导出徒增体积）。
-function entryJudgeExtract(s: any): any {
-  const out: any = {};
   for (const k of Object.keys(s ?? {})) {
-    if (typeof s[k] === 'function') continue;
-    if (k === 'entries' || k === 'presetName' || k === 'presetVersion') continue;
-    out[k] = s[k];
+    if (typeof s[k] === 'function' || k === 'questApi' || k === 'questUseSharedApi') continue;
+    if (/Api$/.test(k) || /UseSharedApi$/.test(k)) out[k] = s[k];
   }
   return out;
 }
@@ -184,18 +178,22 @@ function settingsExtract(s: any): any {
     apiRoutes: s.apiRoutes,
     apiThrottle: s.apiThrottle,
     phaseSched: s.phaseSched,
-    narrativeMemory: s.narrativeMemory,
-    vectorMemory: s.vectorMemory,
+    smartEvolution: s.smartEvolution,
+    evolutionCallLimit: s.evolutionCallLimit,
+    storyConfig: s.storyConfig,
     nmApi: s.nmApi,
     nmUseSharedApi: s.nmUseSharedApi,
     api: s.api,
-    agentApi: s.agentApi,
-    agentNarrative: s.agentNarrative,
-    agentProfiles: s.agentProfiles,
     systemPrompt: s.systemPrompt,
+    promptProfile: s.promptProfile,
     textApi: s.textApi,
     textUseSharedApi: s.textUseSharedApi,
+    mvuApi: s.mvuApi,
+    mvuUseSharedApi: s.mvuUseSharedApi,
+    mvuSeparate: s.mvuSeparate,
+    mvuContext: readMvuContext(s.mvuContext),
     textStream: s.textStream,
+    narrativePromptMode: s.narrativePromptMode,
     skipNarrativeThinking: s.skipNarrativeThinking,
     forceNarrativeThinking: s.forceNarrativeThinking,
     plotGuidance: s.plotGuidance,
@@ -219,6 +217,10 @@ function settingsExtract(s: any): any {
 
 // settings：世界书/正文预设要保留当前内置项(builtin)，用导入的用户项替换原用户项（避免挤掉内置、避免重复）
 function settingsApply(cur: any, cfg: any): any {
+  cfg = currentSettings(cfg);
+  if ('promptProfile' in cfg) cfg.promptProfile = readPromptProfile(cfg.promptProfile);
+  if ('evolutionCallLimit' in cfg) cfg.evolutionCallLimit = evolutionLimit(cfg.evolutionCallLimit);
+  if ('mvuContext' in cfg) cfg.mvuContext = readMvuContext(cfg.mvuContext);
   const keepBuiltin = (arr: any[], imported: any[]) =>
     imported == null ? arr : [...(arr ?? []).filter((x: any) => x?.builtin), ...imported];
   return {
@@ -233,7 +235,7 @@ function settingsApply(cur: any, cfg: any): any {
 function imageGenApply(cur: any, cfg: any): any {
   const merge = (a: any, b: any) => (b && typeof b === 'object' ? { ...a, ...b } : (b ?? a));
   return {
-    ...cfg,
+    ...migrateImageTemplates(cfg),
     nai: merge(cur.nai, cfg.nai),
     openai: merge(cur.openai, cfg.openai),
     gemini: merge(cur.gemini, cfg.gemini),
@@ -253,17 +255,17 @@ interface StoreSpec {
 
 const SPECS: StoreSpec[] = [
   { key: 'drpg-settings',           label: '综合设置 / API / 世界书 / 正文预设 / 正则', api: useSettings as any,           extract: settingsExtract, apply: settingsApply },
-  { key: 'drpg-player-evo',         label: '主角演化',     api: usePlayer as any,            extract: evoExtract },
-  { key: 'drpg-items',              label: '物品管理',     api: useItems as any,             extract: evoExtract },
+  { key: 'drpg-player-evo',         label: '主角演化',     api: usePlayer as any,            extract: evoExtract, apply: (_, cfg) => evoExtract(cfg) },
+  { key: 'drpg-items',              label: '物品管理',     api: useItems as any,             extract: evoExtract, apply: (_, cfg) => evoExtract(cfg) },
   { key: 'drpg-npc-evo',            label: 'NPC 演化',     api: useNpcEvo as any,            extract: evoExtract },
   { key: 'drpg-pet-evo',            label: '宠物/召唤物演化', api: usePetEvo as any,           extract: evoExtract },
-  { key: 'drpg-entry-judge',        label: '登场判断',     api: useEntryJudge as any,        extract: entryJudgeExtract },
   { key: 'drpg-faction-evo',        label: '势力演化',     api: useFactionEvo as any,        extract: evoExtract },
   { key: 'drpg-territory',          label: '领地演化',     api: useTerritory as any,         extract: evoExtract },
   { key: 'drpg-team',               label: '冒险团演化',   api: useTeam as any,              extract: evoExtract },
   { key: 'drpg-cosmos',             label: '万族演化',     api: useCosmos as any,            extract: evoExtract },
-  { key: 'drpg-misc',               label: '杂项演化',     api: useMisc as any,              extract: evoExtract },
-  { key: 'drpg-map',                label: '地图演化',     api: useMap as any,               extract: (s: any) => ({ settings: s.settings }), apply: (cur: any, cfg: any) => ({ settings: { ...cur.settings, ...(cfg?.settings ?? {}) } }) },   // 只导配置不导图（byWorld 是本档进度）
+  { key: 'drpg-misc',               label: '杂项演化',     api: useMisc as any,              extract: evoExtract,
+    apply: (cur, cfg) => ({ ...evoExtract(cfg), ...migrateMiscApi(cfg, !!useSettings.getState().apiRoutes.misc?.length),
+      settings: { ...cur.settings, ...(cfg.settings ? migrateMiscSettings(cleanMiscSettings(cfg.settings)) : {}) } }) },
   { key: 'drpg-channel',            label: '公共频道',     api: useChannel as any,           extract: evoExtract },
   { key: 'drpg-memory',             label: '生平压缩',     api: useMemory as any,            extract: evoExtract },
   { key: 'drpg-dice',               label: 'ROLL 点设置',  api: useDice as any,              extract: evoExtract },
@@ -279,7 +281,8 @@ const SPECS: StoreSpec[] = [
   { key: 'drpg-skilltree',          label: '技能树模板',   api: useSkillTree as any,         extract: skillTreeExtract, apply: skillTreeApply },
   { key: 'drpg-subproftree',        label: '副职业树模板', api: useSubProfTree as any,       extract: skillTreeExtract, apply: skillTreeApply },
   { key: 'drpg-variables',          label: '自定义变量定义', api: useVariables as any,         extract: variablesExtract, apply: variablesApply },
-  { key: 'drpg-prompt-override',    label: '主提示词覆盖',   api: usePromptOverride as any,    extract: plainExtract },
+  { key: 'drpg-prompt-override', label: '主提示词覆盖', api: usePromptOverride as any,
+    extract: plainExtract, apply: (_, cfg) => currentPrompts(cfg) },
   { key: 'drpg-tts',                label: '语音朗读',     api: useTts as any,               extract: plainExtract },
   { key: 'drpg-theater',            label: '小剧场·花样模板', api: useTheater as any,           extract: plainExtract },
   { key: 'drpg-snippets',           label: '片段库',       api: useSnippets as any,          extract: plainExtract },

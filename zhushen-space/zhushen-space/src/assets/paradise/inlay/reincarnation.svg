@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="252" height="196" viewBox="0 0 252 196" fill="none" stroke="#ff6350" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <path id="glint" stroke="none" d="M0-7Q.4-.5 5 0Q.4.5 0 7Q-.4.5-5 0Q-.4-.5 0-7Z"/><g id="ring">
+      <path d="M-40-3Q-33-40 1-40Q39-37 41-2C41-23 24-36 1-36Q-30-32-40-3ZM37 5Q34 41-1 39Q-35 41-42 4Q-31 35 1 32Q25 31 37 5Z" fill="#ff4336" stroke="#ef533d"/>
+      <path d="M-31-15A34 34 0 0 1 16-31M28-26A39 39 0 0 1 37 13M-34 19A41 41 0 0 0 21 35"/>
+      <circle r="44" stroke-dasharray="12 4 33 8 7 6 3 11 75 4 14 4 1 8"/>
+      <path d="M-34 28 19-42-7 1 0 0ZM-15 46 21-16 14-13 45-47 15-6 21-8Z" fill="#ff6646" stroke-width=".55"/>
+    </g>
+  </defs>
+  <g opacity="0.185">
+    <path d="M0 160 93 61 70 98 142 0M0 57 63 0M0 67 72 0M142 196 182 149 161 184 252 57M63 196 161 96 147 120 252 0M72 196 124 151 155 122 252 67M0 0 54 81 30 62 142 196M252 160 192 106 213 114 63 0" stroke-width=".8" opacity=".8"/>
+    <use href="#ring" transform="translate(62 79) rotate(2) scale(1.14)"/>
+    <use href="#ring" transform="translate(188 167) rotate(-1) scale(0.65)"/>
+    <use href="#ring" transform="translate(188 -29) rotate(-1) scale(0.65)"/>
+    <path d="M78 176 180 44 123 125ZM10 46 32 10 37 10ZM214 155 246 100 229 140ZM157 58 186 34 180 49Z" fill="#d7282d" stroke="none"/>
+    <g fill="#ffa068"><use href="#glint" transform="translate(134 54) rotate(0) scale(0.75)"/>
+    <use href="#glint" transform="translate(191 68) rotate(0) scale(1.1)"/>
+    <use href="#glint" transform="translate(170 92) rotate(0) scale(0.55)"/>
+    <use href="#glint" transform="translate(38 142) rotate(0) scale(0.9)"/>
+    <use href="#glint" transform="translate(16 28) rotate(0) scale(0.75)"/>
+    <use href="#glint" transform="translate(123 179) rotate(0) scale(0.6)"/>
+    <use href="#glint" transform="translate(242 162) rotate(0) scale(0.56)"/>
+    <use href="#glint" transform="translate(10 121) rotate(0) scale(0.62)"/></g>
+    <path d="M24 173l6-8M54 123l4-4M138 95l4-8M94 37l8-9M163 21l4-7M186 85l3-5M216 83l11-15" stroke-width="2.5" stroke="#ff996e"/>
+  </g>
+</svg>

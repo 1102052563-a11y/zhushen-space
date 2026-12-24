@@ -8,25 +8,25 @@ beforeEach(() => { drainSceneNotices(); drainGrowthNotices(); drainFacilityGrant
 
 describe('reportFacilityOutcome（设施统一上报）', () => {
   it('★summary → 场外通报，带统一前缀与守卫语', () => {
-    reportFacilityOutcome({ source: '赌坊', summary: '福袋扭蛋开出「幸运符」×1' });
+    reportFacilityOutcome({ source: '开箱', summary: '宝箱开出「幸运符」×1' });
     const notices = drainSceneNotices();
     expect(notices).toHaveLength(1);
-    expect(notices[0]).toContain('【场外·赌坊】');
-    expect(notices[0]).toContain('福袋扭蛋开出「幸运符」×1');
+    expect(notices[0]).toContain('【场外·开箱】');
+    expect(notices[0]).toContain('宝箱开出「幸运符」×1');
     expect(notices[0]).toContain('勿重复发放/结算');
   });
 
   it('granted → 发放登记（物品阶段勿再建），去重', () => {
-    reportFacilityOutcome({ source: '深渊', summary: '带出战利品', granted: ['噬魂之刃', '噬魂之刃', '复元灵药'] });
+    reportFacilityOutcome({ source: '派遣', summary: '带出战利品', granted: ['噬魂之刃', '噬魂之刃', '复元灵药'] });
     expect(drainFacilityGranted()).toEqual(['噬魂之刃', '复元灵药']);
   });
 
   it('growth → 成长交代（单条/多条都认）', () => {
-    reportFacilityOutcome({ source: '赌坊', summary: '战绩结算', growth: '因赌坊连胜获得称号「赌圣」' });
-    reportFacilityOutcome({ source: '深渊', summary: '觉醒', growth: ['装备「黑刃」觉醒至+2档', '获得称号「堕落行者」'] });
+    reportFacilityOutcome({ source: '竞技场', summary: '战绩结算', growth: '因竞技场连胜获得称号「常胜将军」' });
+    reportFacilityOutcome({ source: '强化', summary: '强化', growth: ['装备「黑刃」强化至+2', '获得称号「锻造师」'] });
     const g = drainGrowthNotices();
     expect(g).toHaveLength(3);
-    expect(g[0]).toContain('赌圣');
+    expect(g[0]).toContain('常胜将军');
   });
 
   it('summary 为空 → 不产生场外通报（只登记 granted/growth）', () => {

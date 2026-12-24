@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { AtlasEmpty } from './AtlasViews';
+import { PanelMark } from './PanelChrome';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useWorkshop } from '../store/workshopStore';
 import { AutoText } from './AutoText';
@@ -261,25 +264,25 @@ export default function WorkshopPanel({ onClose, creationMode = false, initialTa
     : localEntriesOf(pubType);
 
   const TabBtn = ({ id, label }: { id: Tab; label: string }) => (
-    <button onClick={() => setTab(id)}
-      className={`px-3.5 py-1.5 text-[13px] font-mono rounded-lg transition-colors ${tab === id ? 'bg-god/15 text-god border border-god/40' : 'text-dim/60 hover:text-slate-200 border border-transparent'}`}>
+    <button aria-pressed={tab === id} onClick={() => setTab(id)}
+      className={`shrink-0 whitespace-nowrap max-sm:flex-1 min-h-11 sm:min-h-0 px-1 sm:px-3.5 py-1.5 text-xs sm:text-[13px] font-mono rounded-lg transition-colors ${tab === id ? 'bg-god/15 text-god border border-god/40' : 'text-dim hover:text-slate-200 border border-transparent'}`}>
       {label}
     </button>
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-5xl h-[90dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/70 text-xl">🧩</span>
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="Workshop" className="atlas-view atlas-workshop w-full max-w-5xl h-[90dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="workshop" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">创意工坊</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">创意工坊</div>
             <div className="text-[12px] font-mono text-dim/60 truncate">社区共享 · 浏览下载 / 一键上传（无审核·实时可见·显示下载数）</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
-        <div className="shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge bg-panel/50">
+        <div className="atlas-tabs shrink-0 flex items-center gap-0.5 sm:gap-1.5 px-1.5 sm:px-4 py-1 sm:py-2 overflow-x-auto border-b border-edge bg-panel/50">
           <TabBtn id="browse" label="浏览" />
           <TabBtn id="upload" label="上传" />
           <TabBtn id="mine" label={`已上传 ${Object.keys(myUploads).length || ''}`} />
@@ -290,7 +293,7 @@ export default function WorkshopPanel({ onClose, creationMode = false, initialTa
         {/* ── 浏览 ── */}
         {tab === 'browse' && (
           <>
-            <div className="shrink-0 px-4 py-2.5 border-b border-edge bg-panel/30 space-y-2">
+            <div className="atlas-workshop-filter shrink-0 px-4 py-2.5 border-b border-edge bg-panel/30 space-y-2">
               <div className="flex items-center gap-2">
                 <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索名称 / 简介 / 标签 / 作者…"
                   className="flex-1 min-w-0 bg-void border border-edge rounded px-2.5 py-1.5 text-[13px] text-slate-200 placeholder:text-dim/30 focus:outline-none focus:border-god/50" />
@@ -303,14 +306,14 @@ export default function WorkshopPanel({ onClose, creationMode = false, initialTa
                   className="shrink-0 text-[13px] font-mono px-2.5 py-1.5 rounded border border-edge text-dim/70 hover:text-god hover:border-god/40 transition-colors">↻</button>
               </div>
               {/* 类型筛（分组） */}
-              <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="atlas-facets flex items-center gap-1.5 flex-wrap">
                 {visibleKinds.map((k) => (
                   <FilterChip key={k.id} active={filterType === k.id} onClick={() => setFilterType(k.id)} label={`${k.emoji}${k.label}`} />
                 ))}
               </div>
               {/* 子分类筛 */}
               {catsOfType && catsOfType.length > 0 && (
-                <div className="flex items-center gap-1.5 flex-wrap">
+                <div className="atlas-facets flex items-center gap-1.5 flex-wrap">
                   <span className="text-[10px] font-mono text-dim/35">分类</span>
                   <FilterChip active={filterCat === ''} onClick={() => setFilterCat('')} label="全部" />
                   {catsOfType.map((c) => <FilterChip key={c} active={filterCat === c} onClick={() => setFilterCat(c)} label={c} />)}
@@ -321,22 +324,23 @@ export default function WorkshopPanel({ onClose, creationMode = false, initialTa
             <div className="flex-1 overflow-y-auto p-3">
               {loading && <div className="py-16 text-center text-dim/50 text-sm font-mono">加载中…</div>}
               {error && !loading && (
-                <div className="py-12 text-center text-blood/70 text-[13px] font-mono border border-dashed border-blood/30 rounded-xl px-4">
-                  {error}
-                  <div className="text-dim/40 mt-2 text-[11px]">后端可能未部署或不可达。见「设置」检查地址，或参考 multiplayer-worker/WORKSHOP-DEPLOY.md 部署。</div>
-                </div>
+                <AtlasEmpty id="workshop" title="无法加载工坊" action={<button onClick={() => setTab('settings')}>检查连接设置</button>}>
+                  请检查网络和工坊地址，稍后再试。
+                  <details><summary>错误详情</summary><p>{error}</p><p>自建服务可参考 multiplayer-worker/WORKSHOP-DEPLOY.md。</p></details>
+                </AtlasEmpty>
               )}
               {!loading && !error && shown.length === 0 && (
-                <div className="py-16 text-center text-dim/40 text-sm font-mono border border-dashed border-edge rounded-xl">暂无内容 · 来「上传」分享第一个吧</div>
+                <AtlasEmpty id="workshop" title="没有匹配的作品">尝试调整筛选条件，或在「上传」中分享作品。</AtlasEmpty>
               )}
               {!loading && !error && shown.length > 0 && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <div className="atlas-workshop-list grid grid-cols-1 md:grid-cols-2 gap-2.5">
                   {shown.map((m) => {
                     const st = statusFor(installs, m);
                     const kind = kindOf(m.type);
                     return (
                       <div key={m.id} onClick={() => setDetail(m)} role="button" tabIndex={0} title="点击看详情"
-                        className="rounded-xl border border-edge bg-panel/60 p-3 hover:border-god/30 transition-colors flex flex-col cursor-pointer">
+                        onKeyDown={e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setDetail(m); } }}
+                        className="atlas-entry rounded-xl border border-edge bg-panel/60 p-3 hover:border-god/30 transition-colors flex flex-col cursor-pointer">
                         <div className="flex items-start gap-2.5">
                           <span className="text-lg shrink-0 mt-0.5">{kind?.emoji ?? '❔'}</span>
                           <div className="flex-1 min-w-0">
@@ -382,11 +386,11 @@ export default function WorkshopPanel({ onClose, creationMode = false, initialTa
         {/* ── 上传 ── */}
         {tab === 'upload' && (
           <div className="flex-1 overflow-y-auto p-4">
-            <div className="max-w-2xl mx-auto rounded-xl border border-edge bg-panel/50 p-4 space-y-3">
+            <div className="atlas-spot max-w-2xl mx-auto rounded-xl border border-edge bg-panel/50 p-4 space-y-3">
               <div className="text-[14px] font-semibold text-slate-200">上传分享</div>
               <div className="text-[11px] font-mono text-amber-300/70 -mt-1">⚠ 无审核：上传后立即对所有人可见。请勿上传违规内容。</div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-2.5">
                 <label className="text-[11px] font-mono text-dim/60">类型
                   <select value={pubType} onChange={(e) => setPubType(e.target.value as WorkshopKindId)}
                     className="w-full mt-1 bg-void border border-edge rounded px-2 py-1.5 text-[12px] text-slate-200 focus:outline-none focus:border-god/50">
@@ -445,7 +449,7 @@ export default function WorkshopPanel({ onClose, creationMode = false, initialTa
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 min-[480px]:grid-cols-2 gap-2.5">
                 <Field label="标题" value={form.name} onChange={(v) => setForm((f) => ({ ...f, name: v }))} />
                 <label className="text-[11px] font-mono text-dim/60 block">上传者（署名）
                   <div className="w-full mt-1 bg-void/60 border border-edge rounded px-2 py-1.5 text-[12px] flex items-center justify-between gap-2">
@@ -566,15 +570,15 @@ export default function WorkshopPanel({ onClose, creationMode = false, initialTa
 
       {/* ── 详情弹窗（点击条目）── */}
       {detail && (
-        <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) setDetail(null); }}>
-          <div className={`w-full ${detail.type === 'skillTree' || detail.type === 'subProfTree' ? 'max-w-3xl' : detail.type === 'characterCard' || detail.type === 'worldbook' ? 'max-w-2xl' : 'max-w-lg'} max-h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden`}>
-            <header className="shrink-0 flex items-center gap-2.5 px-4 py-3 border-b border-edge bg-panel">
+        <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) setDetail(null); }}>
+          <div data-sheet="Workshop" className={`w-full ${detail.type === 'skillTree' || detail.type === 'subProfTree' ? 'max-w-3xl' : detail.type === 'characterCard' || detail.type === 'worldbook' ? 'max-w-2xl' : 'max-w-lg'} max-h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden`}>
+            <header data-sheet-head="" className="shrink-0 flex items-center gap-2.5 px-4 py-3 border-b border-edge bg-panel">
               <span className="text-lg">{kindOf(detail.type)?.emoji ?? '❔'}</span>
               <div className="flex-1 min-w-0">
                 <div className="text-[15px] font-bold text-slate-100 truncate">{detail.name}</div>
                 <div className="text-[11px] font-mono text-dim/55 truncate">{kindOf(detail.type)?.label}{detail.category ? `·${detail.category}` : ''}{detail.version ? ` · v${detail.version}` : ''} · ⬇{detail.downloads ?? 0}{detail.author ? ` · by ${detail.author}` : ''}</div>
               </div>
-              <button onClick={() => setDetail(null)} className="text-dim/50 hover:text-blood text-lg">✕</button>
+              <button data-sheet-close="" title="关闭" onClick={() => setDetail(null)} className="text-dim/50 hover:text-blood text-lg">✕</button>
             </header>
             <div className="flex-1 overflow-y-auto p-4 space-y-2">
               {detail.summary && <div className="text-[12px] text-dim/75 leading-snug border-l-2 border-god/30 pl-2">{detail.summary}</div>}

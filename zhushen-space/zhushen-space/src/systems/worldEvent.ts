@@ -13,11 +13,11 @@
   · 配额压到 **背景 ≤3 / 区域 ≤3**（卡里是 5/3——任务世界短命，背景事件多了全是噪音）
   · 作用域 `world`：`worldName` 过滤已在 addWorldEvent 落库，这里只做读时筛
   · 结算 outcome='derived' → **派生一条支线**，但**不由前端直接建任务**：
-    走既有任务闸门（新建配额/一世界一主线），前端只把"待派生"注入任务演化阶段，AI 建完前端标记消费。
+    走既有任务闸门（新建配额/一世界一主线），前端只把"待派生"注入杂项任务维护，AI 建完前端标记消费。
 
   ⚠ 刻意**不碰 `worldSource`**：世界之源的唯一权威口径是 AI 每回合按正文末尾隐藏块发一条
     `character.B1.worldSource = X`（**绝对赋值**）。前端 += 会在下一回合被整个覆盖掉，
-    看着像"加了又没加"。所以重大事件的回报走"进世界大事 + 编年史 + 派生支线"，不动那个数。
+    看着像"加了又没加"。所以重大事件的回报走"进世界大事 + 派生支线"，不动那个数。
 
   老数据兼容：全部新字段可选；没有 chain/scope 的旧条目 = 单节点扁平事件，照常显示与注入。
 */
@@ -134,13 +134,13 @@ export function overflowIds(list: WorldEvent[]): string[] {
 
 /* ── 派生支线（§5.4）───────────────────────────────────────── */
 
-/** 已结算为「派生后续」、且还没被任务演化阶段消费掉的事件 */
+/** 已结算为「派生后续」、且还没被杂项任务维护消费掉的事件 */
 export function pendingDerivations(list: WorldEvent[]): WorldEvent[] {
   return list.filter((e) => e.outcome === 'derived' && !e.derivedAt);
 }
 
 /**
- * 注入任务演化阶段的「待派生支线」块。
+ * 注入杂项任务维护的「待派生支线」块。
  * ⚠ 只是**建议**——建不建、建成什么样仍走既有任务闸门（新建配额、一世界一主线、路线图即锁）。
  */
 export function buildDerivationInjection(list: WorldEvent[]): string {
@@ -194,7 +194,7 @@ export function buildActiveEventInjection(list: WorldEvent[]): string {
 /* ── P1·显露递交（借鉴 world-backstage「结果递交」：后台演了 ≠ 正文知道了）──────
    落幕(settleWorldEvent)时非 hidden 事件带上 reveal={pending,0}；注入侧每轮至多给正文 2 条
    「已落幕待显露」候选；回合末对账：正文接住(名字/表象命中 或 杂项 AI 发 eventRevealed) → delivered；
-   没接住 attempts+1；满 3 次且非 direct → shelved 不再注入（事件仍在流水账/编年史，只是不再骚扰正文）。 */
+   没接住 attempts+1；满 3 次且非 direct → shelved 不再注入（事件仍在流水账，只是不再骚扰正文）。 */
 
 export const REVEAL_OFFER_MAX = 2;
 export const REVEAL_MAX_ATTEMPTS = 3;

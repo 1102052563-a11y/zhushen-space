@@ -1,0 +1,85 @@
+.spar-bg{height:100dvh;overflow-y:auto;color:#d9e0dd;background:radial-gradient(ellipse at 76% 20%,#1d3138,transparent 55%),linear-gradient(125deg,#0a121b,#080f14 85%);font:15px/1.7 "Microsoft YaHei",sans-serif}
+.spar-body{max-width:970px;margin:auto;padding:clamp(20px,5vw,62px) clamp(18px,5vw,54px)}
+.spar-body header,.spar-foot,.spar-lead{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.spar-body header{font-size:13px;color:#dcbf8d;letter-spacing:.12em;border-bottom:1px solid #8b9a9e42;padding-bottom:16px}
+.spar-body small{font-size:12px;display:block;color:#9cb1b7;letter-spacing:.04em}
+.spar-lead{margin:38px 0 34px}
+.spar-lead small,.spar-foot strong,.spar-body h2{color:#dabb8b;font-weight:500}
+.spar-body h1{font:normal clamp(36px,5vw,50px)/1.45 SimSun,serif;letter-spacing:.12em;color:#f3e5ca;margin:7px 0 12px}
+.spar-seal{width:24%;max-width:184px;flex:none;color:#cba97b;filter:drop-shadow(0 0 20px #d59d5d55)}
+.spar-body p{max-width:35em;line-height:1.9;color:#b7c5c6;white-space:pre-wrap}
+.spar-body nav,.spar-settings{display:grid;gap:12px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.spar-body nav button,.spar-settings select{font:inherit;color:inherit;border:1px solid #819aa645;background:#13222b91;border-radius:5px;padding:16px;text-align:left}
+.spar-body nav small{margin-top:5px}
+.spar-body button:hover,.spar-body nav button[aria-pressed=true]{background:#40352880;color:#f2d5a3;border-color:#d5ae72}
+.spar-settings{grid-template-columns:repeat(3,minmax(0,1fr));margin:26px 0 18px}
+.spar-settings label,.spar-manual{font-size:13px;color:#98aeb6}
+.spar-settings select{width:100%;display:block;margin-top:6px;color:#d7e4e8;background:#111d25;padding:10px 12px}
+.spar-foot{margin:24px 0;border-block:1px solid #8b9a9e42;padding-block:25px}
+.spar-foot p{font-size:13px;margin-top:4px}
+.spar-body .spar-foot button{min-height:48px;font-size:16px;font-weight:600;letter-spacing:.12em;color:#201c17;border-radius:3px;background:linear-gradient(110deg,#efd4a0,#cfaa77);padding:12px 32px}
+.spar-body .spar-foot button:hover{filter:brightness(1.09)}
+.spar-body article p{font-size:15px;margin:14px 0;max-width:100%;line-height:2}
+.spar-body details{color:#9db3b8;margin-top:16px;font-size:13px}
+.spar-body details p{margin-top:12px;max-width:100%}
+.spar-body summary{cursor:pointer;color:#dabb8b;padding:6px 0}
+.spar-rules { margin:20px 0; border-block-start:1px solid #8b9a9e42; padding-top:16px; }
+.spar-modes,.spar-samples { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.spar-modes h2 { margin-right:auto; font-size:14px; letter-spacing:.1em; }
+.spar-odds, .spar-dummy { display:flex; gap:8px; align-items:center; flex-wrap:wrap; color:#adbec3; font-size:13px; }
+.spar-odds { margin-bottom:12px; }
+.spar-odds button { min-height:36px; padding:5px 12px; border:1px solid #819aa649; border-radius:4px; }
+.spar-odds button[aria-pressed=true] { color:#b7ead0; border-color:#79c6a2; background:#345b494d; }
+.spar-samples + .spar-samples { margin-top:5px; }
+.spar-dummy { padding:8px 10px; margin-bottom:12px; background:#79c6a20c; border-left:2px solid #79c6a280; align-items:baseline; }
+.spar-dummy strong { color:#b7ead0; font-weight:500; }
+.spar-dummy span { flex:1 1 240px; }
+@media(max-width:740px){
+  .spar-odds button { padding:5px 8px; min-height:40px; flex:auto; }
+  .spar-odds small { flex-basis:100%; }
+  .spar-dummy { gap:3px; }
+  .spar-odds > span { width:100%; }
+}
+.spar-modes button,.spar-samples button { min-height:37px; border:1px solid #819aa645; border-radius:4px; padding:6px 14px; font-size:13px; }
+.spar-modes [aria-pressed=true] { color:#f2d5a3; border-color:#c49d64; background:linear-gradient(115deg,#d9b98128,#d9b9810c); }
+.spar-rule-body { margin-top:14px; padding:14px 18px; background:linear-gradient(125deg,#192833ab,#0f1b248c); border:1px solid #819aa633; border-left:2px solid #ccae7f; border-radius:3px; }
+.spar-editor { color:#ccdae0; font-size:14px; margin-bottom:14px; }
+.spar-editor textarea { display:block; margin:7px 0; width:100%; padding:9px 12px; border:1px solid #819aa653; background:#09131a; color:#e1e9ea; font:inherit; border-radius:4px; resize:vertical; }
+.spar-samples button { min-height:30px; padding:4px 9px; font-size:12px; color:#a3cdd8; }
+.spar-diagnosis > div { display:grid; grid-template-columns:9em 6em 1fr; align-items:baseline; gap:7px; font-size:14px; padding-block:3px; }
+.spar-diagnosis > div + div { border-top:1px solid #819aa61c; }
+.spar-diagnosis span { color:#90ced2; font-size:12px; }
+.spar-diagnosis [data-foe=true] span,.spar-diagnosis .spar-pending { color:#f1a49a; }
+.spar-diagnosis strong { color:#ebce9d; font-weight:500; }
+.spar-diagnosis p { max-width:100%; overflow-wrap:anywhere; }
+.spar-rule-body .spar-tip { font-size:13px; color:#9cb1b7; margin:10px 0 12px; max-width:100%; }
+.spar-starting { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; margin-bottom:5px; }
+.spar-starting label { color:#8ad7c0; font-size:13px; accent-color:currentColor; }
+.spar-starting label + label { color:#8fc9eb; }
+.spar-starting span { display:flex; gap:8px; align-items:center; font-variant-numeric:tabular-nums; }
+.spar-starting b { color:#dde8e9; font-weight:500; margin-right:auto; }
+.spar-starting input { display:block; width:100%; height:27px; cursor:pointer; color:inherit; accent-color:inherit; }
+.spar-body .spar-foot button:disabled { opacity:.42; cursor:not-allowed; }
+.spar-body :is(button,select,input,textarea):focus-visible { outline:2px solid #d8b580; outline-offset:2px; }
+@media(max-width:740px){
+.spar-modes h2 { flex-basis:100%; }
+.spar-modes button { flex:auto; padding:6px 10px; min-height:39px; }
+.spar-rule-body { padding:12px; }
+.spar-diagnosis > div { grid-template-columns:auto 1fr; gap:3px 12px; padding-block:6px; }
+.spar-diagnosis p { grid-column:1/-1; }
+.spar-starting { grid-template-columns:1fr; gap:7px; }
+.spar-editor textarea { font-size:16px; }
+.spar-samples button { min-height:36px; }
+}
+@media(max-width:740px){
+.spar-body nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.spar-body nav button{padding:11px;font-size:14px}
+.spar-foot{display:grid;gap:13px;padding-block:16px}
+.spar-lead{margin:24px 0;position:relative}
+.spar-lead p{font-size:14px}
+.spar-seal{position:absolute;right:4px;top:0;width:22%}
+.spar-settings{gap:6px;margin:16px 0}
+.spar-settings select{padding:8px 3px;min-height:44px}
+.spar-body small{font-size:11px}
+.spar-body header{letter-spacing:normal;gap:6px}
+}

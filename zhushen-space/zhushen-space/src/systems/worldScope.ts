@@ -4,7 +4,7 @@
   轮回乐园 = **短命任务世界 + 永久乐园** 的双层结构。任何"世界侧"的数据都必须声明作用域：
 
     · world    绑当前任务世界 → 离世**冻结**（退出活跃视图·仍在库房），同名再入可解冻
-    · paradise 绑乐园 → 跨世界累积，切世界不受影响（契约者/随从/宠物/冒险团/公会/领地…）
+    · paradise 绑乐园 → 跨世界累积，切世界不受影响（契约者/随从/宠物/冒险团/领地…）
     · cosmos   宇宙背景层 → 完全独立于主角行踪（万族/七乐园/深渊）
 
   ⚠ 冻结 ≠ 删除（铁律「库房只存不删」）：`frozenAt` 有值 = 已归档，玩家仍能翻到，
@@ -25,6 +25,7 @@
 import { useNpc, type NpcRecord } from '../store/npcStore';
 import { useFaction } from '../store/factionStore';
 import { normWorldName } from '../store/worldRecordStore';
+import { rethrowInStateTransaction } from './stateTransactionCore';
 /* ⚠ 本文件**不 import miscStore**：miscStore 已经 import 了这里的 isHomeWorld/sameWorld，
    反向再引就成 ESM 循环。任务的封存/解封因此由调用点（App.enterWorld）紧挨着 freezeWorld/thawWorld 调，
    见下方 FreezeReport.tasksFrozen 的说明。 */
@@ -94,7 +95,7 @@ export interface ThawReport {
  * - 势力：`worldName` 明确等于该世界 且 仍标 `inCurrentWorld` → 置 false。
  *   worldName 为空的势力**不动**——它可能是乐园势力，误关会让它从势力面板消失。
  */
-export function freezeWorld(worldName: string, turn: number): FreezeReport {
+export function freezeWorld(worldName: string, turn: number, recordId?: string): FreezeReport {
   const report: FreezeReport = { world: worldName, npcFrozen: [], npcKept: [], npcBackfilled: [], factionsClosed: [] };
   if (!worldName || isHomeWorld(worldName)) return report;
 
@@ -107,20 +108,20 @@ export function freezeWorld(worldName: string, turn: number): FreezeReport {
       if (!belongs && !n.worldName && n.onScene) { belongs = true; report.npcBackfilled.push(n.id); }
       if (!belongs) continue;
       if (isProtectedFromFreeze(n)) { report.npcKept.push(n.id); continue; }
-      N.upsertNpc(n.id, { worldName, frozenAt: turn, onScene: false });
+      N.upsertNpc(n.id, { worldName, frozenAt: Math.max(1, turn), frozenByRecord: recordId, onScene: false });
       report.npcFrozen.push(n.id);
     }
-  } catch (e) { console.warn('[worldScope] 冻结 NPC 失败（跳过·不阻断切世界）:', e); }
+  } catch (e) { rethrowInStateTransaction(e); console.warn('[worldScope] 冻结 NPC 失败（跳过·不阻断切世界）:', e); }
 
   try {
     const F = useFaction.getState();
     for (const f of Object.values(F.factions)) {
       if (!f.inCurrentWorld) continue;
       if (!sameWorld(f.worldName, worldName)) continue;
-      F.setWorld(f.id, false);
+      F.setWorld(f.id, false, turn, recordId);
       report.factionsClosed.push(f.id);
     }
-  } catch (e) { console.warn('[worldScope] 冻结势力失败（跳过）:', e); }
+  } catch (e) { rethrowInStateTransaction(e); console.warn('[worldScope] 冻结势力失败（跳过）:', e); }
 
   // ⚠ 任务的封存不在这里做（避免 miscStore ⇄ worldScope 循环）：
   //   由 App.enterWorld 紧挨着本调用执行 `useMisc.freezeTasksOfWorld(prevWorld, turn)`，结果回填进 report.tasksFrozen。
@@ -131,9 +132,9 @@ export function freezeWorld(worldName: string, turn: number): FreezeReport {
  * 进入某个任务世界并选择「继承」：解冻上次留在这里的 `world` 作用域数据。
  *
  * ⚠ 只在玩家选「继承」时调用。选「重置」= 干净开局，冻结的旧数据留在库房里不动。
- * 解冻不自动把人拉回在场（他们只是重新可被演化/自治/召回），登场仍走登场判断。
+ * 解冻不自动把人拉回在场（他们只是重新可被演化/自治/召回），登场仍走NPC 演化。
  */
-export function thawWorld(worldName: string): ThawReport {
+export function thawWorld(worldName: string, recordId?: string): ThawReport {
   const report: ThawReport = { world: worldName, npcThawed: [], factionsReopened: [] };
   if (!worldName || isHomeWorld(worldName)) return report;
 
@@ -142,20 +143,22 @@ export function thawWorld(worldName: string): ThawReport {
     for (const n of Object.values(N.npcs)) {
       if (!n.frozenAt) continue;
       if (!sameWorld(n.worldName, worldName)) continue;
-      N.upsertNpc(n.id, { frozenAt: undefined });
+      if (recordId && n.frozenByRecord && recordId !== n.frozenByRecord) continue;
+      N.upsertNpc(n.id, { frozenAt: undefined, frozenByRecord: undefined });
       report.npcThawed.push(n.id);
     }
-  } catch (e) { console.warn('[worldScope] 解冻 NPC 失败（跳过）:', e); }
+  } catch (e) { rethrowInStateTransaction(e); console.warn('[worldScope] 解冻 NPC 失败（跳过）:', e); }
 
   try {
     const F = useFaction.getState();
     for (const f of Object.values(F.factions)) {
       if (f.inCurrentWorld || f.isDestroyed) continue;
       if (!sameWorld(f.worldName, worldName)) continue;
+      if (recordId && f.frozenByRecord && recordId !== f.frozenByRecord) continue;
       F.setWorld(f.id, true);
       report.factionsReopened.push(f.id);
     }
-  } catch (e) { console.warn('[worldScope] 解冻势力失败（跳过）:', e); }
+  } catch (e) { rethrowInStateTransaction(e); console.warn('[worldScope] 解冻势力失败（跳过）:', e); }
 
   // ⚠ 任务解封同理由 App.enterWorld 调 `useMisc.thawTasksOfWorld(world)`（见上方注释）
   return report;

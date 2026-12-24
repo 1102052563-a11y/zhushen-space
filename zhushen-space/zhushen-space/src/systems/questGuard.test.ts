@@ -209,7 +209,7 @@ describe('gateTaskSettle（整条成功结算闸：强制环须全达成）', ()
     expect(gateTaskSettle(mk([['done'], ['active'], ['planned']]), '已完成')).toMatch(/强制环/);
     expect(gateTaskSettle(mk([['active'], ['planned'], ['planned']]), '已达成')).toMatch(/强制环/);
   });
-  it('失败/放弃向结算不经此闸；扁平无环任务不拦（语义交给复核裁判）', () => {
+  it('失败/放弃向结算不经此闸；扁平无环任务不拦（正文证据由解析阶段检查）', () => {
     expect(gateTaskSettle(mk([['active'], ['planned'], ['planned']]), '已失败')).toBeNull();
     expect(gateTaskSettle(mk([['active'], ['planned'], ['planned']]), '已放弃')).toBeNull();
     expect(gateTaskSettle(task(), '已完成')).toBeNull();
@@ -252,9 +252,9 @@ describe('miscParser 接线（环推进闸门端到端）', () => {
     expect(useMisc.getState().archivedTasks).toHaveLength(0);
   });
 
-  it('只差最后强制环的"已完成" → 放行归档（07-15"终局打完没 ringAdvance"合法收尾不回归）', () => {
+  it('只差最后强制环且结算证据可核验 → 放行归档', () => {
     seed([task({ kind: '主线', rings: [ring(1, 'done'), ring(2, 'done'), ring(3, 'active')] })]);
-    applyMiscCommands('<upstore>\nadd("T_1", {"5":"已完成"})\n</upstore>', { domain: 'tasks', narrative: NARR });
+    applyMiscCommands('<upstore>\nadd("T_1", {"5":"已完成","evidence":"苏晓潜入据点，夺回了样本"})\n</upstore>', { domain: 'tasks', narrative: NARR });
     expect(useMisc.getState().tasks).toHaveLength(0);
     expect(useMisc.getState().archivedTasks[0]?.status).toBe('已完成');
   });

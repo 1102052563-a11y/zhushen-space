@@ -70,7 +70,12 @@ describe('游戏状态持久化', () => {
     expect(command).toBe('storage_request');
     const patch = JSON.parse(new TextDecoder().decode(payload as Uint8Array));
     expect(patch.op).toBe('statePatch');
-    expect(patch.changes).toMatchObject(snap.stores);
+    // 首次尚未写入的变量只在演化快照中有初始基线。拍快照不能让它变成一笔桌面写入。
+    const { 'drpg-variables': baseline, ...stored } = snap.stores;
+    const { DEFAULT_VARIABLES } = await import('../store/variableStore');
+    expect(JSON.parse(baseline)).toEqual({ state: { variables: DEFAULT_VARIABLES }, version: 0 });
+    expect(patch.changes).not.toHaveProperty('drpg-variables');
+    expect(patch.changes).toMatchObject(stored);
     expect(patch.changes).not.toHaveProperty('drpg-chat-token');
     expect(localStorage.getItem('drpg-misc')).toBe('旧副本');
     expect(localStorage.getItem('drpg-items')).toBeNull();

@@ -1,15 +1,75 @@
 /* ════════════════════════════════════════════
    图片专用 IndexedDB（drpg-images）——头像/装备图体积大，放这里而不是 localStorage(5MB上限)。
    key→值（dataURL；shop-* 域为 dataURL 的 JSON 数组）。key 两域清单见 imageSync 文件头：
-   快照域 player/npc:/item:/npcitem:/map:/outfit:（读档先清后回填、新游戏清空）
+   快照域 player/npc:/item:/npcitem:/outfit:（读档先清后回填、新游戏清空）
    + 全局配置域 joy-girl:/enhance-boss:/shop-*:（名册/店铺定义不随档回滚，读档/新游戏保留）
 ════════════════════════════════════════════ */
 import { isDesktop } from '../platform';
-import { editImages, imageMeta, readImage, readImages, openImageDb as db, IMAGE_STORE as STORE } from '../platform/images';
+import { editImages, imageMeta, readImage, readImages, imageWritesSuspended, openImageDb as db, IMAGE_STORE as STORE } from '../platform/images';
+import type { Changes } from '../platform/sqlite';
+
+/** 网页切档只记录要变动的快照图。衣柜图缺失的旧档保留本机衣柜，全局名册和店铺等不参与。 */
+export async function planWebImages(images: Record<string, string>, snapshotKey: (key: string) => boolean) {
+  const hasOutfit = Object.keys(images).some(k => k.startsWith('outfit:'));
+  const inScope = (key: string) => snapshotKey(key) && (hasOutfit || !key.startsWith('outfit:'));
+  const before: Changes = {};
+  const after: Changes = {};
+  for (const [key, value] of Object.entries(images)) {
+    if (inScope(key) && typeof value === 'string') {
+      before[key] = null;
+      after[key] = value;
+    }
+  }
+  const tx = (await db()).transaction(STORE, 'readonly');
+  const store = tx.objectStore(STORE);
+  const keys = store.getAllKeys();
+  keys.onsuccess = () => {
+    for (const key of keys.result) {
+      if (typeof key !== 'string' || !inScope(key)) continue;
+      const read = store.get(key);
+      read.onsuccess = () => {
+        if (read.result === after[key]) {
+          delete before[key];
+          delete after[key];
+        } else {
+          before[key] = read.result;
+          after[key] ??= null;
+        }
+      };
+    }
+  };
+  await webImagesDone(tx);
+  return { before, after };
+}
+
+function webImagesDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? new Error('读档图片事务已取消'));
+  });
+}
+
+/** 同一事务完成删除和写入。请求已排队不代表事务已提交。 */
+export async function applyWebImages(changes: Changes): Promise<void> {
+  if (!Object.keys(changes).length) return;
+  const tx = (await db()).transaction(STORE, 'readwrite');
+  try {
+    const store = tx.objectStore(STORE);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null) store.delete(key);
+      else store.put(value, key);
+    }
+  } catch (error) {
+    tx.abort();
+    throw error;
+  }
+  await webImagesDone(tx);
+}
 
 export async function putImg(key: string, dataUrl: string): Promise<void> {
   if (isDesktop()) return editImages([[key, dataUrl]], []);
   const d = await db();
+  if (imageWritesSuspended()) return;
   return new Promise((resolve, reject) => {
     const tx = d.transaction(STORE, 'readwrite');
     tx.objectStore(STORE).put(dataUrl, key);
@@ -32,6 +92,7 @@ export async function getImg(key: string): Promise<string | undefined> {
 export async function delImg(key: string): Promise<void> {
   if (isDesktop()) return editImages([], [key]);
   const d = await db();
+  if (imageWritesSuspended()) return;
   return new Promise((resolve) => {
     const tx = d.transaction(STORE, 'readwrite');
     tx.objectStore(STORE).delete(key);
@@ -44,7 +105,7 @@ export async function delImg(key: string): Promise<void> {
 export async function getAllImg(): Promise<Record<string, string>> {
   if (isDesktop()) return readImages();
   const d = await db();
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const out: Record<string, string> = {};
     const tx = d.transaction(STORE, 'readonly');
     const store = tx.objectStore(STORE);
@@ -56,7 +117,7 @@ export async function getAllImg(): Promise<Record<string, string>> {
       keys.forEach((k, i) => { out[String(k)] = vals[i]; });
       resolve(out);
     };
-    tx.onerror = () => resolve(out);
+    tx.onerror = tx.onabort = () => reject(tx.error ?? Error('图片库读取中断'));
   });
 }
 

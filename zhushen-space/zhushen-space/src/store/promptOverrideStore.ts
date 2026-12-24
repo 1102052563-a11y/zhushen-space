@@ -1,7 +1,8 @@
 import { create } from 'zustand';
+import { currentPrompts } from '../systems/retiredConfig';
 import { persist } from '../platform/persist';
-import { expandPromptText, makePromptExpandCtx } from '../systems/promptExpand';   // 统一展开：表格模板(<if var/cell/cond>) → ST 宏({{user}}/{{getvar}}/${变量})
-import { hasTableTemplates } from '../systems/tableTemplate';                       // 快路径：含模板标记才进展开
+import { expandPromptText, makePromptExpandCtx } from '../systems/promptExpand';   // 统一展开：条件模板(<if var/cond>) → ST 宏({{user}}/{{getvar}}/${变量})
+import { hasPromptConditions } from '../systems/promptConditions';                       // 快路径：含模板标记才进展开
 import type { PromptInject } from '../systems/customInject';                        // 🎯 自定义注入条目类型（应用逻辑在 systems/customInject·App 发送前调用）
 import { usePlayer } from './playerStore';
 
@@ -63,12 +64,15 @@ export const usePromptOverride = create<PromptOverrideState>()(
       }),
       removeInject: (id) => set((s) => ({ injects: (Array.isArray(s.injects) ? s.injects : []).filter((x) => x.id !== id) })),
     }),
-    { name: 'drpg-prompt-override' },
+    { name: 'drpg-prompt-override', version: 2,
+      migrate: value => currentPrompts((value ?? {}) as PromptOverrideState) as PromptOverrideState,
+      merge: (value, state) => ({ ...state, ...currentPrompts((value ?? {}) as PromptOverrideState) }),
+    },
   ),
 );
 
 /** 对任意提示词文本跑一遍统一展开（含变量标签/模板标记才处理·否则零开销原样返回）。
-    支持 {{user}}/{{char}}/{{getvar::名}}/${自定义变量}/{{roll 1d100}}/{{random}}，以及表格模板 <if var="主角.HP百分比 < 30">/<if cell/cond>/计算标签（与正文预设同一套引擎）。
+    支持 {{user}}/{{char}}/{{getvar::名}}/${自定义变量}/{{roll 1d100}}/{{random}}，以及条件模板 <if var="主角.HP百分比 < 30">/<if seed/cond>/计算标签（与正文预设同一套引擎）。
     ⚠ keepUnknown=true：**未定义变量一律原样保留**（保护默认文本里的 ${player_skills} / JSON 示例 / {{wordTarget}} 等占位符不被误清空）；stripLeftover=false 同理保留合法的 {{。
     ⚠ 本通道拿不到最新正文 → <if seed> 恒判否（按正文关键词分支请写在正文预设/世界书里）。
     **getPrompt（override 类）与各 field 类注入点（前置提示词/剧情指导/细纲/剧情选项/记忆·它们不走 getPrompt）共用本函数**——让「所有功能预设」都能用变量标签。 */
@@ -77,7 +81,7 @@ let _lastUserMsg = '';
 export function setLastUserMessage(m: string): void { _lastUserMsg = (m || '').trim(); }
 
 export function renderPrompt(text: string): string {
-  if (!text || (!text.includes('{{') && !text.includes('${') && !text.includes('<user>') && !hasTableTemplates(text))) return text;
+  if (!text || (!text.includes('{{') && !text.includes('${') && !text.includes('<user>') && !hasPromptConditions(text))) return text;
   try {
     const nm = usePlayer.getState().profile.name || '主角';
     return expandPromptText(text, makePromptExpandCtx({ user: nm, char: nm, lastUserMessage: _lastUserMsg }), false, true);

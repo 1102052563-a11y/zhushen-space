@@ -1,0 +1,31 @@
+.pref-mvu-break .pref-history-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(128px, 100%), 1fr));
+  gap: 6px;
+}
+.pref-mvu-break .pref-history-controls button { font-size: 13px; padding: 5px 6px }
+.pref-mvu-break .pref-switch { padding: 2px 0 6px }
+.pref-mvu-break details { margin-top: 4px }
+.pref-mvu-break code { color: var(--pf-ink) }
+.pref-mvu-preset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 10px;
+  font-size: 13px;
+}
+.pref-mvu-preset select {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 220px;
+  padding: 8px;
+  color: var(--pf-ink);
+  border: 1px solid var(--pf-line);
+  border-radius: 7px;
+  background: rgb(var(--c-void));
+}
+.pref-mvu-preset select:disabled { opacity: .65; cursor: not-allowed }
+@media (max-width: 680px) {
+  .pref-mvu-break .pref-history-controls { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}

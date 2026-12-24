@@ -1,0 +1,320 @@
+/* 密度与颜色均局限于资源条，主题只提供文字、金属和底板色。 */
+.pwm-meter {
+  --pwm-input: rgb(var(--c-god, 70 227 207));
+  --pwm-hue: color-mix(in srgb, var(--pwm-input) 88%, var(--pwm-ink));
+  --pwm-gold: rgb(var(--c-gold, 216 177 78));
+  --pwm-ink: rgb(var(--c-ink, 199 210 224));
+  --pwm-hot: color-mix(in srgb, var(--pwm-hue) 48%, white);
+  --pwm-deep: color-mix(in srgb, var(--pwm-hue) 60%, #050b17);
+  --pwm-trim: color-mix(in srgb, var(--pwm-hue) 78%, var(--pwm-ink));
+  --pwm-base: color-mix(in srgb, var(--pwm-hue) 9%, rgb(var(--c-void, 7 10 16)));
+  --pwm-rim: color-mix(in srgb, var(--pwm-trim) 32%, rgb(var(--c-edge, 30 42 58)));
+  --pwm-flare: color-mix(in srgb, var(--pwm-hue) 45%, transparent);
+  --pwm-width: 16px;
+  --pwm-pad: 10px;
+  --pwm-band: 8px;
+  --pwm-round: 8px;
+  display: block;
+  min-width: 0;
+  width: 100%;
+  color: var(--pwm-ink);
+  text-align: left;
+}
+.pwm-meter[data-kind="hp"] { --pwm-input: rgb(var(--c-blood, 238 83 112)); }
+.pwm-meter[data-kind="ep"] { --pwm-input: #43baff; }
+html[data-ui-light="1"] .pwm-meter[data-kind="ep"] { --pwm-input: #117bc2; }
+html[data-ui-light="1"] .pwm-meter {
+  --pwm-hue: color-mix(in srgb, var(--pwm-input) 76%, var(--pwm-ink));
+  --pwm-rim: color-mix(in srgb, var(--pwm-trim) 20%, rgb(var(--c-edge, 175 168 160)));
+  --pwm-hot: color-mix(in srgb, var(--pwm-hue) 58%, white);
+}
+.pwm-caption { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 17px; }
+.pwm-label { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-weight: 600; }
+.pwm-amount {
+  margin-left: auto;
+  max-width: 72%;
+  text-align: right;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.pwm-total { color: color-mix(in srgb, var(--pwm-ink) 55%, rgb(var(--c-dim, 139 157 178))); }
+.pwm-rail {
+  display: flex;
+  position: relative;
+  align-items: center;
+  margin-inline: var(--pwm-pad);
+  height: 17px;
+  color: var(--pwm-trim);
+  isolation: isolate;
+}
+.pwm-track {
+  position: relative;
+  display: block;
+  height: var(--pwm-band);
+  width: 100%;
+  overflow: hidden;
+  background: var(--pwm-base);
+  border-radius: var(--pwm-round);
+  box-shadow: 0 0 0 1px var(--pwm-rim), inset 0 1px 2px #0003;
+}
+.pwm-fill {
+  display: block;
+  width: var(--pwm-level);
+  height: 100%;
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(var(--pwm-hot), var(--pwm-hue) 40%, var(--pwm-deep));
+}
+.pwm-fill::before, .pwm-fill::after, .pwm-etch {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.pwm-cap {
+  position: absolute;
+  right: 100%;
+  transform: translateX(calc(var(--pwm-width) - var(--pwm-pad)));
+  width: var(--pwm-width);
+  height: 100%;
+  overflow: visible;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  fill: var(--pwm-base);
+}
+.pwm-cap.pwm-end {
+  right: auto;
+  left: 100%;
+  transform: translateX(calc(var(--pwm-pad) - var(--pwm-width))) scaleX(-1);
+}
+.pwm-tip {
+  position: absolute;
+  left: var(--pwm-level);
+  transform: translateX(-50%);
+  height: var(--pwm-band);
+  width: 2px;
+  background: var(--pwm-hot);
+  box-shadow: 0 0 5px var(--pwm-hue);
+}
+.pwm-mark {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  transform: translateX(-50%);
+  background: #fff4be;
+  box-shadow: 0 0 0 1px #342307e0;
+}
+.pwm-mark::before {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  background: #ffde83;
+  border: 1px solid #442b09;
+  box-sizing: border-box;
+  transform: translate(-2px, -2px) rotate(45deg);
+}
+
+/* 01 细釉与四等分短刻痕 */
+.pwm-meter[data-skin="0"] { --pwm-band: 6px; }
+.pwm-meter[data-skin="0"] .pwm-fill { border-radius: 6px; box-shadow: inset 0 1px #fffa; }
+.pwm-meter[data-skin="0"] .pwm-etch {
+  top: 50%;
+  background: linear-gradient(90deg, transparent calc(100% - 1px), var(--pwm-ink) 0) 0 0 / 25% 100%;
+}
+.pwm-meter[data-skin="0"] .pwm-tip { width: 6px; border-radius: 50%; }
+
+/* 02 断开的斜向栅格 */
+.pwm-meter[data-skin="1"] { --pwm-band: 10px; --pwm-round: 0; --pwm-pad: 12px; }
+.pwm-meter[data-skin="1"] .pwm-track {
+  clip-path: polygon(4px 0, 100% 0, calc(100% - 4px) 100%, 0 100%);
+  mask-image: repeating-linear-gradient(111deg, #000 0 8px, transparent 8px 10px);
+  background: var(--pwm-rim);
+}
+.pwm-meter[data-skin="1"] .pwm-fill {
+  background: linear-gradient(90deg, var(--pwm-deep), var(--pwm-hue) 50%, var(--pwm-hot));
+  box-shadow: inset 0 -3px #02070d30;
+}
+.pwm-meter[data-skin="1"] .pwm-tip { transform: skewX(-21deg); }
+.pwm-meter[data-skin="1"] .pwm-end { transform: translateX(-4px) rotate(180deg); }
+
+/* 03 多角切面 */
+.pwm-meter[data-skin="2"] { --pwm-band: 11px; --pwm-width: 19px; --pwm-round: 0; }
+.pwm-meter[data-skin="2"] .pwm-track {
+  background: color-mix(in srgb, var(--pwm-base) 70%, var(--pwm-rim));
+  clip-path: polygon(0 50%, 7px 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 7px 100%);
+}
+.pwm-meter[data-skin="2"] .pwm-fill::before {
+  background: conic-gradient(from 60deg, #fff5 60deg, #0210283d 60deg 120deg, #0001 120deg 180deg,
+    #07133859 180deg 240deg, #fff8 240deg 300deg, transparent 300deg) 0 0 / 19px 100%;
+}
+.pwm-meter[data-skin="2"] .pwm-tip {
+  width: 7px;
+  height: 7px;
+  transform: translateX(-50%) rotate(45deg);
+  border: 1px solid var(--pwm-deep);
+}
+
+/* 04 月牙、星点与一线轨迹 */
+.pwm-meter[data-skin="3"] { --pwm-pad: 16px; --pwm-band: 9px; }
+.pwm-meter[data-skin="3"] .pwm-track { background: #12162c; }
+.pwm-meter[data-skin="3"] .pwm-fill {
+  background: radial-gradient(ellipse at 65% 100%, var(--pwm-hue), transparent 80%),
+    linear-gradient(100deg, #211740, var(--pwm-deep) 45%, var(--pwm-hot));
+}
+.pwm-meter[data-skin="3"] .pwm-etch {
+  background: radial-gradient(circle at 28% 28%, #ffffffed .7px, transparent 1.2px) 0 0 / 21px 100%,
+    radial-gradient(circle at 62% 70%, #fff9 .6px, transparent 1px) 2px 0 / 13px 100%,
+    radial-gradient(ellipse at 40% 5%, transparent 64%, #ffffff8c 68%, transparent 74%) 0 0 / 60px 100%;
+}
+.pwm-meter[data-skin="3"] .pwm-tip, .pwm-meter[data-skin="9"] .pwm-tip, .pwm-active {
+  width: 12px;
+  height: 15px;
+  background: radial-gradient(white 20%, var(--pwm-hot) 60%, var(--pwm-hue));
+  clip-path: polygon(50% 0, 62% 36%, 100% 50%, 62% 64%, 50% 100%, 38% 64%, 0 50%, 38% 36%);
+  filter: drop-shadow(0 0 3px var(--pwm-hue));
+}
+
+/* 05 金饰收边，叶脉相合 */
+.pwm-meter[data-skin="4"] { --pwm-width: 20px; --pwm-pad: 16px; --pwm-band: 7px; }
+.pwm-meter[data-skin="4"] .pwm-cap, .pwm-meter[data-skin="9"] .pwm-cap { color: var(--pwm-gold); }
+.pwm-meter[data-skin="4"] .pwm-track {
+  box-shadow: 0 0 0 1px var(--pwm-base), 0 0 0 2px color-mix(in srgb, var(--pwm-gold) 69%, transparent);
+}
+.pwm-meter[data-skin="4"] .pwm-etch {
+  background: linear-gradient(35deg, transparent 41%, #ffefa878 44% 53%, transparent 57%) top / 9px 50% repeat-x,
+    linear-gradient(-35deg, transparent 41%, #ffefa878 44% 53%, transparent 57%) bottom / 9px 50% repeat-x;
+}
+.pwm-meter[data-skin="4"] .pwm-tip { border-radius: 50%; width: 7px; background: #fff5db; box-shadow: 0 0 0 1px #a47327; }
+
+/* 06 水面高光与深浅气泡 */
+.pwm-meter[data-skin="5"] { --pwm-band: 11px; --pwm-pad: 14px; }
+.pwm-meter[data-skin="5"] .pwm-fill {
+  border-radius: 0 9px 9px 0;
+  background: linear-gradient(150deg, var(--pwm-deep), var(--pwm-hue) 70%, var(--pwm-hot));
+}
+.pwm-meter[data-skin="5"] .pwm-fill::before {
+  background: radial-gradient(ellipse at center, transparent 41%, #fff9 50%, transparent 63%) 9px 2px / 6px 6px no-repeat,
+    radial-gradient(circle at 70% 73%, #fff9 1px, transparent 1.6px) 0 0 / 17px 100%,
+    radial-gradient(ellipse at 50% -50%, #fff6 61%, #fffd 66%, transparent 72%) 0 0 / 28px 100%;
+}
+.pwm-meter[data-skin="5"] .pwm-track { box-shadow: 0 0 0 1px var(--pwm-rim), inset 0 2px #ffffff21; }
+.pwm-meter[data-skin="5"] .pwm-tip { display: none; }
+
+/* 07 尺规与上下长短刻度 */
+.pwm-meter[data-skin="6"] { --pwm-round: 0; --pwm-band: 10px; --pwm-pad: 11px; }
+.pwm-meter[data-skin="6"] .pwm-fill { background: var(--pwm-hue); }
+.pwm-meter[data-skin="6"] .pwm-etch {
+  background: linear-gradient(90deg, transparent 95%, var(--pwm-base) 95%) 0 0 / 10% 100%,
+    linear-gradient(90deg, transparent 85%, #070c1670 85%) bottom / 2.5% 35% repeat-x,
+    linear-gradient(90deg, transparent 91%, var(--pwm-ink) 91%) top / 5% 20% repeat-x;
+}
+.pwm-meter[data-skin="6"] .pwm-tip { height: 13px; background: var(--pwm-ink); }
+
+/* 08 笔锋缺口与干墨擦痕 */
+.pwm-meter[data-skin="7"] { --pwm-round: 0; --pwm-band: 13px; --pwm-pad: 12px; }
+.pwm-meter[data-skin="7"] .pwm-track {
+  background: var(--pwm-rim);
+  clip-path: polygon(0 19%,17% 0,10% 16%,55% 4%,42% 13%,99% 0,95% 26%,100% 28%,98% 58%,100% 78%,73% 91%,78% 77%,35% 95%,0 82%,6% 70%,0 59%);
+}
+.pwm-meter[data-skin="7"] .pwm-fill {
+  background: linear-gradient(174deg, var(--pwm-hue) 24%, var(--pwm-deep) 50%, var(--pwm-hue) 58%);
+  clip-path: polygon(0 0,100% 0,89% 20%,98% 23%,90% 45%,100% 60%,80% 72%,99% 75%,87% 100%,0 100%);
+}
+.pwm-meter[data-skin="7"] .pwm-etch {
+  background: repeating-linear-gradient(177deg, transparent 0 3px, #ffffff70 3.5px, transparent 4px 6px);
+}
+.pwm-meter[data-skin="7"] .pwm-tip { display: none; }
+
+/* 09 双层导轨，中央脉冲 */
+.pwm-meter[data-skin="8"] { --pwm-band: 11px; --pwm-pad: 14px; --pwm-round: 0; }
+.pwm-meter[data-skin="8"] .pwm-track {
+  background: var(--pwm-rim);
+  clip-path: polygon(0 0,100% 0,100% 31%,0 31%,0 69%,100% 69%,100% 100%,0 100%);
+}
+.pwm-meter[data-skin="8"] .pwm-fill { background: linear-gradient(var(--pwm-hot), var(--pwm-hue) 44%, var(--pwm-deep)); }
+.pwm-meter[data-skin="8"] .pwm-etch {
+  background: linear-gradient(90deg, var(--pwm-base) 2px, transparent 2px) 50% / 17% 100%;
+}
+.pwm-meter[data-skin="8"] .pwm-tip {
+  width: 17px;
+  height: 17px;
+  clip-path: polygon(0 49%,27% 49%,42% 0,60% 65%,70% 38%,83% 49%,100% 49%,100% 56%,79% 56%,74% 50%,58% 100%,43% 32%,34% 56%,0 56%);
+}
+
+/* 10 翼尖、金线、星芒 */
+.pwm-meter[data-skin="9"] { --pwm-width: 23px; --pwm-pad: 19px; --pwm-band: 7px; --pwm-round: 1px; }
+.pwm-meter[data-skin="9"] .pwm-track {
+  box-shadow: 0 -2px var(--pwm-base), 0 2px var(--pwm-base), 0 -3px var(--pwm-gold), 0 3px var(--pwm-gold);
+}
+.pwm-meter[data-skin="9"] .pwm-fill {
+  background: linear-gradient(180deg, var(--pwm-deep), var(--pwm-hue) 30%, #fff4cc 50%, var(--pwm-hue) 70%, var(--pwm-deep));
+}
+.pwm-meter[data-skin="9"] .pwm-etch {
+  background: repeating-linear-gradient(115deg, transparent 0 9px, #ffe5a870 9px 10px, transparent 10px 12px);
+}
+.pwm-meter[data-skin="9"] .pwm-tip { width: 16px; height: 17px; background: radial-gradient(#fff 20%, #ffbc44 60%); }
+
+/* 激活提示和低量提示互不覆盖，静态时也可辨认。 */
+.pwm-active { flex-shrink: 0; background: var(--pwm-trim); }
+.pwm-alert {
+  display: inline-block;
+  width: 13px;
+  line-height: 13px;
+  margin-right: 4px;
+  color: #fff;
+  text-align: center;
+  font-weight: 700;
+  background: #bd3446;
+  border-radius: 50%;
+}
+.pwm-meter[data-low] .pwm-rail { --pwm-rim: color-mix(in srgb, #eb5263 54%, var(--pwm-base)); }
+.pwm-meter[data-low] .pwm-cap { color: rgb(var(--c-blood, 238 83 112)); }
+.pwm-meter[data-active] .pwm-rail { filter: drop-shadow(0 0 3px var(--pwm-flare)); }
+.pwm-meter[data-active] .pwm-fill::after { background: linear-gradient(115deg, transparent 30%, #fff9 50%, transparent 70%); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pwm-fill { transition: width .33s ease-out; }
+  .pwm-tip { transition: left .33s ease-out; }
+  .pwm-meter[data-active] .pwm-fill::after { animation: pwm-sheen 4s ease-in-out infinite; }
+  .pwm-meter[data-low] .pwm-alert { animation: pwm-fade 1.2s ease-in-out 3; }
+}
+@keyframes pwm-sheen { 0% { transform: translateX(-100%); } 52%, 100% { transform: translateX(100%); } }
+@keyframes pwm-fade { 50% { opacity: .58; } }
+
+/* 选择器沿用实际条形，宽度由弹窗或抽屉决定。 */
+.pwm-picker {
+  --pwm-ui: rgb(var(--c-god, 70 227 207));
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+.pwm-choice {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 8px;
+  background: rgb(var(--c-void, 7 10 16) / .38);
+  border: 1px solid rgb(var(--c-edge, 30 42 58));
+  border-radius: 10px;
+  color: rgb(var(--c-ink, 199 210 224));
+  cursor: pointer;
+}
+.pwm-choice:hover { border-color: rgb(var(--c-god, 70 227 207) / .52); }
+.pwm-choice[aria-pressed="true"] {
+  border-color: var(--pwm-ui);
+  background: linear-gradient(115deg, rgb(var(--c-god, 70 227 207) / .15), transparent);
+  box-shadow: inset 0 0 0 1px rgb(var(--c-god, 70 227 207) / .15);
+}
+.pwm-choice:focus-visible { outline: 2px solid var(--pwm-ui); outline-offset: 2px; }
+.pwm-swatch-name { display: flex; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; font-weight: 600; }
+.pwm-swatch-name > span { color: rgb(var(--c-dim, 139 157 178)); font: 11px ui-monospace, Consolas, monospace; }
+.pwm-swatch-name > svg { margin-left: auto; color: var(--pwm-ui); visibility: hidden; }
+.pwm-choice[aria-pressed="true"] .pwm-swatch-name > svg { visibility: visible; }
+.pwm-samples { min-width: 0; }
+.pwm-meter[data-compact] .pwm-rail { height: 15px; }

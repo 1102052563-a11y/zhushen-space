@@ -74,7 +74,7 @@ export async function cloudLogin(): Promise<CloudUser> {
 
 /* ── 本地身份登录（免 Discord，供受限网络玩家）──
    身份码=高熵随机串，既是身份也是凭证：丢失=丢号，泄露=被冒名。可导出/导入在设备间迁移。
-   登录成功后把令牌写进与 Discord 登录**完全相同**的键 → 云存档/聊天/交易/公会等全部下游零改动照旧。 */
+   登录成功后把令牌写进与 Discord 登录**完全相同**的键 → 云存档/聊天/交易等全部下游零改动照旧。 */
 function genLocalId(): string {
   const rnd = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2));
   return ('la_' + rnd() + rnd()).replace(/-/g, '');

@@ -1,12 +1,12 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { isAgentDraft } from './agent/agentCheckpoint';
+import { isNarrativeDraft } from './narrativeCheckpoint';
 
 const sql = vi.hoisted(() => vi.fn());
 vi.mock('../platform', () => ({ isDesktop: () => true }));
 vi.mock('../platform/sqlite', () => ({ sqlite: sql }));
 
-const ticket = { id: 'run', revision: 1, floorId: 10001, draftKey: 'preview-1' };
-const draft = { id: ticket.floorId, role: 'assistant' as const, content: '草稿', agentDraft: ticket.draftKey };
+const ticket = { id: 'run', revision: 1, anchorId: 10000, floorId: 10001, turnCount: 5000, presetName: '', draftKey: 'preview-1' };
+const draft = { id: ticket.floorId, role: 'assistant' as const, content: '草稿', narrativeDraft: ticket.draftKey };
 
 beforeEach(() => {
   vi.resetModules();
@@ -16,22 +16,20 @@ beforeEach(() => {
   });
 });
 
-it.each([
-  ['agent', 'finish'], ['agent', 'discard'], ['narrative', 'finish'], ['narrative', 'discard'],
-] as const)('%s %s 消费失败保留末页版本，重试后忽略迟到草稿并用新版本写下一楼', async (op, kind) => {
+it.each(['finish', 'discard'] as const)('%s 消费失败保留末页版本，重试后忽略迟到草稿并用新版本写下一楼', async kind => {
   const db = await import('./chatDb');
   const page = (await db.openConversation(true)).page!;
   sql.mockResolvedValueOnce({ version: 'b' }).mockRejectedValueOnce(new Error('票据冲突'))
     .mockResolvedValueOnce({ version: 'c' }).mockResolvedValueOnce({ version: 'd' });
   await db.putTailChanged(page, [...page.rows, draft]);
   expect(sql).toHaveBeenLastCalledWith(expect.objectContaining({ op: 'messagesPatchTail', expected: 'a' }));
-  await expect(db.consumeCheckpoint(op, kind, ticket)).rejects.toThrow('票据冲突');
+  await expect(db.consumeCheckpoint(kind, ticket)).rejects.toThrow('票据冲突');
   expect(await db.liveChatVersion()).toBe('b');
-  await db.consumeCheckpoint(op, kind, ticket);
-  expect(sql).toHaveBeenLastCalledWith({ op, action: { kind, id: 'run', revision: 1 }, expected: 'b' });
+  await db.consumeCheckpoint(kind, ticket);
+  expect(sql).toHaveBeenLastCalledWith({ op: 'narrative', action: { kind, id: 'run', revision: 1 }, expected: 'b' });
   await db.putTailChanged(page, [...page.rows, { ...draft, content: '延迟预览' }]);
   expect(sql).toHaveBeenCalledTimes(4);
-  const next = { ...draft, agentDraft: kind === 'finish' ? undefined : 'preview-2', content: '新内容' };
+  const next = { ...draft, narrativeDraft: kind === 'finish' ? undefined : 'preview-2', content: '新内容' };
   await db.putTailChanged(page, [...page.rows, next]);
   expect(sql).toHaveBeenLastCalledWith(expect.objectContaining({
     op: 'messagesPatchTail', expected: 'c', put: [expect.objectContaining({ content: '新内容' })],
@@ -42,9 +40,9 @@ it.each([
 });
 
 it('只有助手楼、楼层和非空草稿标记都相符才允许替换', () => {
-  expect(isAgentDraft(draft, ticket)).toBe(true);
-  expect(isAgentDraft({ ...draft, role: 'user' }, ticket)).toBe(false);
-  expect(isAgentDraft({ ...draft, id: 2 }, ticket)).toBe(false);
-  expect(isAgentDraft({ ...draft, agentDraft: 'other' }, ticket)).toBe(false);
-  expect(isAgentDraft({ ...draft, agentDraft: undefined }, { ...ticket, draftKey: undefined })).toBe(false);
+  expect(isNarrativeDraft(draft, ticket)).toBe(true);
+  expect(isNarrativeDraft({ ...draft, role: 'user' }, ticket)).toBe(false);
+  expect(isNarrativeDraft({ ...draft, id: 2 }, ticket)).toBe(false);
+  expect(isNarrativeDraft({ ...draft, narrativeDraft: 'other' }, ticket)).toBe(false);
+  expect(isNarrativeDraft({ ...draft, narrativeDraft: undefined }, { ...ticket, draftKey: '' })).toBe(false);
 });

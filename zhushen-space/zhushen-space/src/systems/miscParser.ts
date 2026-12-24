@@ -3,7 +3,9 @@ import { usePlayer } from '../store/playerStore';
 import { isHomeWorld } from './playerVitals';
 import { guardTimeAdvance } from './evoGuard';
 import { normVisibility } from './worldEvent';
-import { filterAiTaskPatch, gateNewAiTask, gateRingAdvance, gateRingsPatch, gateTaskSettle, isTerminalTaskStatus } from './questGuard';
+import { sameWorld } from './worldScope';
+import { miscCommandLines, parseQuestCommand } from './questCommands';
+import { evidenceAnchored, filterAiTaskPatch, gateNewAiTask, gateRingAdvance, gateRingsPatch, gateTaskSettle, isTerminalTaskStatus } from './questGuard';
 import { logArbitration } from './npcGrowthGuard';
 import { useCanonRoute } from '../store/canonRouteStore';
 import { useCalendar } from '../store/calendarStore';
@@ -11,8 +13,9 @@ import { lenientJsonParse } from './stateParser';
 import { normPhase, normSupply, normTrend, normCommodityKey, ECON_EVENT_CAP, type Economy } from './economy';
 import { CANON_STATIONS } from '../data/canonRoute';
 import { grantCanonAchievement } from './canonRoute';
+import { rethrowInStateTransaction } from './stateTransactionCore';
 
-/* 杂项演化指令解析（不含小地图）
+/* 杂项演化指令解析
    只认 timeLocation.* / addSmall|LargeSummary / addWorldEvent.. / T_ 任务 / ringAdvance
    —— 用字面量前缀短路，避免与物品/NPC 的 add/set/de 冲突 */
 
@@ -84,7 +87,7 @@ function unquote(s: string): string {
   return s.replace(/\\"/g, '"').replace(/\\n/g, '\n');
 }
 
-function taskFromCols(o: Record<string, any>): MiscTask {
+export function taskFromCols(o: Record<string, any>): MiscTask {
   const t: MiscTask = {
     id: String(o['0'] ?? ''),
     name: String(o['1'] ?? ''),
@@ -116,27 +119,23 @@ function patchFromCols(o: Record<string, any>): Partial<MiscTask> {
   return p;
 }
 
-export function applyMiscCommands(reply: string, opts: { allowLarge?: boolean; taskGuard?: boolean; domain?: 'all' | 'tasks' | 'world'; narrative?: string } = {}): number {
-  const allowLarge = opts.allowLarge !== false;   // 默认允许；非大总结周期传 false，丢弃 AI 误输出的大总结
-  // 域过滤（任务演化与杂项演化拆成两个独立阶段后，各自只应用自己域的指令，互不越权）：
-  //   'tasks' = 只应用 T_ 任务四类指令（set/add/de/ringAdvance），其余（总结/时间/天气/大事/truths/canon*/contractors）静默丢弃 —— 任务演化阶段用
-  //   'world' = 应用除任务外的全部指令，任务指令静默丢弃 —— 杂项演化阶段用
-  //   缺省 'all' = 全部应用（手动生成任务、旧调用路径行为不变）
+export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; domain?: 'all' | 'tasks' | 'world'; narrative?: string; derivations?: Set<string>; consumed?: Set<string> } = {}): number {
+  // 同一次模型返回分域落库。MVU 的世界操作仍仅允许 world，任务不能借此进入任务面板。
   const dom = opts.domain ?? 'all';
   const doTasks = dom !== 'world';
   const doWorld = dom !== 'tasks';
   const block = (reply.match(/<upstore>([\s\S]*?)<\/upstore>/i)?.[1] ?? reply);
   const M = useMisc.getState();
-  // 任务闸门（questGuard）：AI 侧护栏，默认开；玩家主动路径（manualGenTask 等）传 taskGuard:false 全豁免
+  // 任务闸门（questGuard）：AI 侧护栏，默认开；传 taskGuard:false 全豁免
   const guardOn = opts.taskGuard !== false;
   const lockOn = guardOn && M.settings.questGuardLock !== false;         // AI 结构锁：已建档任务只许推进
   const sideMax = M.settings.questSideMax ?? 4;                          // 在场支线上限（0=不限）
   const perRound = M.settings.questNewPerRound ?? 1;                     // 每轮新建配额（0=不限）
-  let tasksCreated = 0;                                                  // 本轮已放行的新建条数
+  let tasksCreated = [...M.tasks, ...M.archivedTasks].filter(t => M.turnCount > 0 && t.miscCreatedTurn === M.turnCount).length;
   // 环推进闸门（questAdvanceGate·治"部分完成就乱推/跳环/整条报完成"；纯函数在 questGuard.ts）
   const advOn = guardOn && M.settings.questAdvanceGate !== false;
   const jumpMax = M.settings.questRingJumpMax ?? 1;                      // 每轮每任务最多翻 done/skipped 的环数（0=不限）
-  const roundRingOps = new Set<string>();                                // 本轮已做过环操作的任务（每轮每任务最多一种环操作）
+  const roundRingOps = new Set(M.tasks.filter(t => M.turnCount > 0 && t.miscAdvanceTurn === M.turnCount).map(t => t.id));
   /* 对既有任务的更新载荷套推进闸：环状态单向+跨环限幅+每轮一种环操作+成功结算闸；被驳回的字段剔除并记仲裁 */
   const applyAdvanceGates = (existing: MiscTask, p0: Partial<MiscTask>): Partial<MiscTask> => {
     if (!advOn) return p0;
@@ -178,13 +177,11 @@ export function applyMiscCommands(reply: string, opts: { allowLarge?: boolean; t
     return !!mm && mm[1].trim() !== (M.worldName || '').trim();
   })();
   let n = 0;
-  for (const raw of block.split('\n')) {
+  for (const raw of (doTasks ? miscCommandLines(reply) : block.split('\n'))) {
     const line = raw.trim();
     if (!line) continue;
     let m: RegExpExecArray | null;
 
-    if (doWorld && (m = /^addSmallSummary\(\s*"([\s\S]*)"\s*\)$/.exec(line))) { M.pushSmall(unquote(m[1])); n++; continue; }
-    if (doWorld && (m = /^addLargeSummary\(\s*"([\s\S]*)"\s*\)$/.exec(line))) { if (allowLarge) { M.pushLarge(unquote(m[1])); n++; } continue; }
 
     // 已确立真相清单（世界真相周期强化数据源·覆盖式 ≤12 条·非数组静默忽略；见 systems/plotThreads）
     if (doWorld && (m = /^truths\(\s*(\[[\s\S]*?\])\s*\)$/.exec(line))) {
@@ -231,7 +228,9 @@ export function applyMiscCommands(reply: string, opts: { allowLarge?: boolean; t
         const where = station ? `${station.name}·阶段${CR.worldPhase}` : '';
         if (state === 'derailed') CR.setSuxiao({ state, derailedAt: note ? `${where}：${note}` : where, note: note || undefined });
         else CR.setSuxiao({ state, note: note || undefined });
-        if (state === 'dead') { try { grantCanonAchievement('slain'); } catch { /* */ } }   // ☠ 击杀白夜 → 传说级隐藏成就
+        if (state === 'dead') {
+          try { grantCanonAchievement('slain'); } catch (error) { rethrowInStateTransaction(error); }
+        }
         n++;
       }
       continue;
@@ -258,7 +257,7 @@ export function applyMiscCommands(reply: string, opts: { allowLarge?: boolean; t
             try {
               grantCanonAchievement('checklist', { station, entry: hitEntry });
               if (/放弃|未接|未做/.test(hitEntry)) grantCanonAchievement('abandoned', { station, entry: hitEntry });
-            } catch { /* */ }
+          } catch (error) { rethrowInStateTransaction(error); }
           }
           n++;
         }
@@ -447,120 +446,112 @@ export function applyMiscCommands(reply: string, opts: { allowLarge?: boolean; t
       continue;
     }
 
-    if (doTasks && (m = /^ringAdvance\(\s*"(T_\d+)"\s*(?:,\s*(\{[\s\S]*\})\s*)?\)$/.exec(line))) {
-      const tid = m[1];
-      const pl = m[2] ? safeJson(m[2]) : null;
-      const sv = pl?.summary ?? pl?.['总结'] ?? pl?.['行为总结'];
-      const rt = pl?.rating ?? pl?.['评级'] ?? pl?.['评分'];
-      const ev = pl?.evidence ?? pl?.['证据'] ?? pl?.['引用'];
-      // 环推进闸门：每轮每任务一种环操作 + summary 必给 + evidence 正文原句锚定（推不动≠信息丢：summary 转存 progress）
-      if (advOn) {
-        const t = useMisc.getState().tasks.find((x) => x.id === tid);
-        if (t) {
-          if (roundRingOps.has(tid)) {
-            logArbitration(`任务 ${tid}`, '环推进驳回：单条任务每轮最多一种环操作（本轮已动过环）');
-            continue;
-          }
-          const reason = gateRingAdvance(t, {
-            summary: sv != null ? String(sv) : undefined,
-            evidence: ev != null ? String(ev) : undefined,
-          }, opts.narrative);
-          if (reason) {
-            logArbitration(`任务 ${tid}`, `环推进驳回：${reason}（本环保持 active，本次已转为进度记录）`);
-            if (sv != null && String(sv).trim()) M.updateTask(tid, { progress: String(sv).trim() });
-            continue;
-          }
-          roundRingOps.add(tid);
-        }
-      }
-      M.advanceRing(tid, pl ? { summary: sv != null ? String(sv) : undefined, rating: rt != null ? String(rt) : undefined } : undefined);
-      n++; continue;
-    }
-    if (doTasks && (m = /^de\(\s*"(T_\d+)"\s*\)$/.exec(line))) {
-      // 图书馆铁则「只存不删」：AI 的删除一律转为「作废」归档留底（面板可查、玩家可 ✏️ 复原），绝不物理删除；玩家在面板删除不受此限
-      const tid = m[1];   // 先取出：m 是 let，闭包内 TS 不保证仍非 null（TS18047）
-      if (useMisc.getState().tasks.some((t) => t.id === tid)) {
-        M.settleTask(tid, '已作废');
-        logArbitration(`任务 ${tid}`, '删除指令已转为「作废」归档留底（数据库只存不删）');
-      }
-      n++; continue;
-    }
-    if (doTasks && (m = /^set\(\s*(\{[\s\S]*\})\s*\)$/.exec(line))) {
-      const o = safeJson(m[1]);
-      if (o && typeof o['0'] === 'string' && /^T_\d+$/.test(o['0'])) {
-        const id = o['0'] as string;
-        const t = taskFromCols(o);
-        const existing = useMisc.getState().tasks.find((x) => x.id === id);
-        if (existing) {
-          // 已建档任务的 set = 更新。AI 结构锁：只放行推进类字段（status/progress/rating/rings/currentRing），
-          // 名称/描述/奖惩/时限/线别/终局冻结（环内容另有 mergeRings 冻结）；再过环推进闸（状态单向/跨环限幅/结算闸）。
-          let p: Partial<MiscTask>;
-          if (lockOn) {
-            const { patch, dropped } = filterAiTaskPatch(existing, t);
-            if (dropped.length) logArbitration(`任务 ${id}`, `结构锁驳回改写：${dropped.join('；')}（要改结构请在任务面板 ✏️ 手动编辑）`);
-            p = applyAdvanceGates(existing, patch);
-            M.updateTask(id, p);
-          } else {
-            // 闸门可能剔除 rings/status 等字段（delete 后键不存在），upsertTask 内部 {...旧,...新} 会自动保留旧值
-            p = applyAdvanceGates(existing, t);
-            M.upsertTask(p as MiscTask);
-          }
-          // 状态直接给的就是已结算（如 AI 一次性给出"已完成"任务）→ 立即归档；被结算闸剔除的状态不触发归档
-          if (p.status != null && isTerminalTaskStatus(p.status)) M.settleTask(id, String(p.status));
-          n++;
-        } else {
-          // 全新任务：布置闸（每轮配额 + 在场支线上限；主线/职业任务/进阶通告豁免——见 questGuard）
-          const reason = guardOn ? gateNewAiTask(t, useMisc.getState().tasks, { sideMax, newPerRound: perRound, roundCreated: tasksCreated }) : null;
-          if (reason) {
-            logArbitration(`任务 ${id}`, `驳回新建「${t.name || id}」：${reason}`);
-          } else {
-            tasksCreated++;
-            M.upsertTask(t);
-            if (isTerminalTaskStatus(o['5'])) M.settleTask(id, String(o['5']));
-            n++;
-          }
-        }
-      }
+    if (!doTasks) continue;
+    const command = parseQuestCommand(line);
+    if (!command) {
+      if (/^(?:setTask|addTask|updateTask|ringAdvance)\s*\(|^(?:set|add|de)\s*\(.*\bT_\d+/.test(line))
+        logArbitration('任务', '任务指令格式或编号不完整，未写入面板');
       continue;
     }
-    if (doTasks && (m = /^add\(\s*"(T_\d+)"\s*,\s*(\{[\s\S]*\})\s*\)$/.exec(line))) {
-      const o = safeJson(m[2]);
-      if (o) {
-        const id = m[1];
-        let p = patchFromCols(o);
-        const existing = useMisc.getState().tasks.find((x) => x.id === id);
-        if (existing && lockOn) {
-          // AI 结构锁：add 增量更新同样只放行推进类字段
-          const { patch, dropped } = filterAiTaskPatch(existing, p);
-          if (dropped.length) logArbitration(`任务 ${id}`, `结构锁驳回改写：${dropped.join('；')}（要改结构请在任务面板 ✏️ 手动编辑）`);
-          p = patch;
+    const { id, op, data } = command;
+    const live = useMisc.getState();
+    const existing = live.tasks.find(t => t.id === id);
+    const reject = (reason: string) => logArbitration('任务 ' + id, reason);
+    if (existing?.worldName && !sameWorld(existing.worldName, live.worldName) && !isHomeWorld(live.worldName)) {
+      reject('任务属于其他世界，不作改动');
+      continue;
+    }
+    const evidence = String(data.evidence ?? '');
+    const proof = !advOn || !opts.narrative || evidenceAnchored(evidence, opts.narrative);
+    if (op === 'ringAdvance') {
+      if (!existing?.rings?.some(r => r.status === 'active')) { reject('缺少可推进的当前环'); continue; }
+      const summary = String(data.summary ?? '').trim();
+      if (advOn) {
+        if (roundRingOps.has(id)) { reject('本轮已进行过环操作，跳过重复推进'); continue; }
+        const reason = gateRingAdvance(existing, { summary, evidence }, opts.narrative);
+        if (reason) {
+          reject('环推进驳回：' + reason + '（本环保持 active）');
+          if (summary && summary !== existing.progress) { M.updateTask(id, { progress: summary }); n++; }
+          continue;
         }
-        // 环推进闸：状态单向 + 跨环限幅 + 每轮一种环操作 + 强制环未全达成时驳回整条成功结算
-        if (existing) p = applyAdvanceGates(existing, p);
-        M.updateTask(id, p);
-        // 任务被标记为完成/失败/放弃 → 移出进行中列表（归档），修复"完成后任务仍在"；被结算闸剔除的状态不触发归档
-        if (p.status != null && isTerminalTaskStatus(p.status)) M.settleTask(id, String(p.status));
+        roundRingOps.add(id);
+      }
+      M.advanceRing(id, { summary, rating: data.rating == null ? undefined : String(data.rating) });
+      if (M.turnCount > 0) M.editTask(id, { miscAdvanceTurn: M.turnCount });
+      n++;
+      continue;
+    }
+    if (op === 'de') {
+      if (existing) {
+        M.settleTask(id, '已作废');
+        reject('删除指令已转为「作废」归档留底');
         n++;
       }
       continue;
     }
-    // 其余（SCENE_MAP / 物品 / NPC 的 add 等）忽略
+    if (existing) {
+      let patch = patchFromCols(data);
+      if (lockOn) {
+        const filtered = filterAiTaskPatch(existing, patch);
+        if (filtered.dropped.length) reject('结构锁驳回改写：' + filtered.dropped.join('；'));
+        patch = filtered.patch;
+      }
+      if (!proof) {
+        if (patch.rings?.some(r => (r.status === 'done' || r.status === 'skipped') &&
+            existing.rings?.find(old => old.idx === r.idx)?.status !== r.status)) {
+          delete patch.rings;
+          delete patch.currentRing;
+          reject('推进缺少本轮正文原句，保留原有环进度');
+        }
+        if (isTerminalTaskStatus(patch.status)) {
+          delete patch.status;
+          delete patch.rating;
+          reject('结算缺少本轮正文原句，任务仍在进行中');
+        }
+      }
+      patch = applyAdvanceGates(existing, patch);
+      if (!Object.keys(patch).length) continue;
+      M.updateTask(id, patch);
+      if (patch.rings && roundRingOps.has(id) && M.turnCount > 0) M.editTask(id, { miscAdvanceTurn: M.turnCount });
+      if (isTerminalTaskStatus(patch.status)) M.settleTask(id, String(patch.status));
+      n++;
+      continue;
+    }
+    // 常见 add("T_1",{名称,描述,…}) 在缺少旧任务时曾被当作空更新。
+    // 只接受带明确名称和目标的完整新增，禁止用进度片段或历史编号重建任务。
+    if (!live.worldName.trim() || isHomeWorld(live.worldName)) { reject('乐园或无任务世界时不新建任务'); continue; }
+    const task = taskFromCols(data);
+    task.name = task.name.trim();
+    if (!task.name || (op === 'add' && !task.desc.trim() && !task.rings?.length)) {
+      reject('新任务缺少名称或目标，不能仅凭更新片段建档'); continue;
+    }
+    if (live.frozenTasks.some(t => t.id === id) || live.archivedTasks.some(t => t.id === id)) {
+      reject('任务编号已归档或封存，禁止重复建档'); continue;
+    }
+    const boundary = live.lastWorldSettleAt || 0;
+    const active = live.tasks.filter(t => !t.worldName || sameWorld(t.worldName, live.worldName));
+    const archived = live.archivedTasks.filter(t => t.settledAt > boundary && (!t.worldName || sameWorld(t.worldName, live.worldName)));
+    const key = (name: string) => name.replace(/[\s【】「」]/g, '').toLowerCase();
+    if ([...active, ...archived].some(t => key(t.name) === key(task.name))) { reject('同名任务已经登记'); continue; }
+    if (isMainQuest(task) && (active.some(t => isMainQuest(t) && (!boundary || t.addedAt > boundary)) || archived.some(isMainQuest))) {
+      reject('本世界已经有主线，请更新原编号'); continue;
+    }
+    if (isTerminalTaskStatus(task.status) && !proof) { reject('没有本轮完成或失败的原句，不能建档即结算'); continue; }
+    const event = data.sourceEvent;
+    if (event !== undefined && (typeof event !== 'string' || !opts.derivations?.has(event) || opts.consumed?.has(event) || isMainQuest(task))) {
+      reject('来源事件无效、重复或不属于本轮待派生支线'); continue;
+    }
+    const reason = guardOn ? gateNewAiTask(task, active, { sideMax, newPerRound: perRound, roundCreated: tasksCreated }) : null;
+    if (reason) { reject('驳回新建「' + task.name + '」：' + reason); continue; }
+    task.addedAt = Math.max(task.addedAt, boundary + 1);
+    if (M.turnCount > 0) task.miscCreatedTurn = M.turnCount;
+    M.upsertTask(task);
+    if (isTerminalTaskStatus(task.status)) M.settleTask(id, task.status);
+    if (typeof event === 'string') opts.consumed?.add(event);
+    tasksCreated++;
+    n++;
   }
   return n;
-}
-
-/* 提取本轮小/大总结（用于挂到当前 assistant 楼层，供叙事记忆三档注入）*/
-export function extractTurnSummaries(reply: string): { small?: string; large?: string } {
-  const block = (reply.match(/<upstore>([\s\S]*?)<\/upstore>/i)?.[1] ?? reply);
-  let small: string | undefined;
-  let large: string | undefined;
-  for (const raw of block.split('\n')) {
-    const line = raw.trim();
-    let m: RegExpExecArray | null;
-    if (!small && (m = /^addSmallSummary\(\s*"([\s\S]*)"\s*\)$/.exec(line))) small = unquote(m[1]);
-    if (!large && (m = /^addLargeSummary\(\s*"([\s\S]*)"\s*\)$/.exec(line))) large = unquote(m[1]);
-  }
-  return { small, large };
 }
 
 /* ── 多环显示 helper ── */

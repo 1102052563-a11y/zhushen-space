@@ -57,7 +57,6 @@ const HUB_TABLE: ReadonlyArray<{ action: string; biasKey: string; event?: DeedEv
   { action: 'bloodline', biasKey: 'study', event: 'bloodline' },
   { action: 'barrier_break', biasKey: 'study', event: 'barrier_break' },
   { action: 'title_smelt', biasKey: 'enhance', event: 'title_smelt' },
-  { action: 'casino', biasKey: 'casino', event: 'casino' },
   { action: 'heal', biasKey: 'heal', event: 'heal' },
 ];
 
@@ -595,7 +594,7 @@ function isActiveThisTurn(n: NpcRecord, turn: number): boolean {
 }
 
 /** 每回合调用：对离场 NPC 跑一次自治（零 API）。返回本回合新增的经历条数。自带开关守卫。 */
-export function runNpcAutonomy(turn: number): number {
+export function runNpcAutonomy(turn: number, skipJustLeft = false): number {
   const ss = useSettings.getState();
   if (!ss.npcAutonomyOn) return 0;
   const every = Math.max(1, ss.npcAutonomyEvery ?? 1);
@@ -614,7 +613,9 @@ export function runNpcAutonomy(turn: number): number {
   // 宠物/召唤物随主人待命、不过独立离场生活（"不自行成长"）→ 排除出轨道A 自治，交给独立的宠物演化。
   // 🧊 世界作用域：已冻结 = 主角早已离开那个任务世界，这些土著不该再每回合被织行动
   //    （此前他们会一直 tick 到被"长期未出场"清理提醒捞走为止，纯属空烧）。见 systems/worldScope.ts。
-  const eligible = Object.values(store.npcs).filter((n) => !n.onScene && !n.archived && !n.frozenAt && !n.isDead && hasRealNpcName(n) && !isPetLike(n) && !canonTracked(n) && !dispatched.has(n.id));   // 归档=玩家封存，不跑离场自治
+  // MVU 把本轮离场提前到了正文提交，角色从下一回合起才参与离场自治。
+  const eligible = Object.values(store.npcs).filter((n) => !n.onScene && (!skipJustLeft || n.lastSeenTurn !== turn) &&
+    !n.archived && !n.frozenAt && !n.isDead && hasRealNpcName(n) && !isPetLike(n) && !canonTracked(n) && !dispatched.has(n.id));
   if (!eligible.length) return 0;
 
   const contractorNames = eligible.filter((n) => !isNative(n)).map((n) => n.name).filter(Boolean);

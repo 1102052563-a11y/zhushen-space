@@ -68,7 +68,7 @@ export async function generateTrainingShot(npcId: string, promptOverride?: strin
   const ig = useImageGen.getState();
   const base = (promptOverride && promptOverride.trim()) ? promptOverride.trim() : buildTrainingImagePrompt(npcId);
   if (!base) throw new Error('提示词为空，无法生成');
-  const refImages = await outfitRefImages(npcId);   // 👗 钦定穿搭参考图（仅 chatimg 多模态线生效）
+  const refImages = await outfitRefImages(npcId, ig.portraitService);
   const prompt = refImages.length ? `${base}\n\n${OUTFIT_REF_HINT}` : base;
   const url = await generateImage(ig.portraitService, { prompt, negative: ig.portraitNegative, refImages, label: `调教场景图 ${short(npc.name)}` });
   const dataUrl = await shrinkDataUrl(url);

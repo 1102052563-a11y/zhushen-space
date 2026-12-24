@@ -1,8 +1,9 @@
+import { validateGeneration } from './generationDiagnostics';
 /* ✨ 正文校正（借鉴 story-oracle「校正模式」思想·代码全自写——上游无 license，只借交互设计）
    事后治疗侧，与 PROSE_BLACKLIST_RULE（注入侧预防）组成闭环：
    1. 前端先把楼层 content 拆成「散文段 / 受保护块」——结构块压根不进模型、按原位拼回（检测收据=拆分产物，权威准确）；
    2. 多个散文段用 ⟦P{n}⟧ 分段标记行合并成**一次调用**；回包必须原样带回全部标记，缺失/乱序=判失败抛错（绝不凑合硬拼）；
-   3. 应用在 App 侧（楼层操作行 ✨ 按钮）：saveBranchPoint 先把原稿存成 🌿 支线（可回收）→ saveMessageEdit 替换 content
+   3. 确认应用后由 App 调用 saveMessageEdit 替换当前正文。
       （与手动编辑楼层同语义：丢 raw）。
    ⚠ 楼层 content 已是剥过 <state>/<upstore>/思维链 的展示视图（App 存楼层时已剥、think 单独存字段），这里的
      受保护块是防「结算块 / HTML 美化壳 / 代码块 / 配图 markdown」被模型改写的第二道保险。
@@ -180,10 +181,12 @@ export async function runPolish(opts: PolishRunOpts): Promise<PolishResult> {
     `【陈词滥调参考清单（视为重点病灶）】\n${getPrompt('PROSE_BLACKLIST_RULE', PROSE_BLACKLIST_RULE)}`,
   ];
   const payload = joinProseForModel(segs);
-  const { content } = await apiChatFallback(chain, [
+  const response = await apiChatFallback(chain, [
     ...sys.map((c) => ({ role: 'system', content: c })),
     { role: 'user', content: `【待校正正文】\n${payload}\n\n现在输出校正后的正文全文（分段标记行原样保留）：` },
-  ], { label: '正文校正', timeoutMs: 240000, rawLang: true, onDelta: opts.onDelta });
-  const polished = mergePolished(segs, String(content ?? ''));
-  return { polished, receipt: polishReceipt(segs), proseChars, changed: polished !== opts.text };
+  ], { promptTask: 'polish', label: '正文校正', timeoutMs: 240000, rawLang: true, onDelta: opts.onDelta });
+  return validateGeneration(response, content => {
+    const polished = mergePolished(segs, String(content ?? ''));
+    return { polished, receipt: polishReceipt(segs), proseChars, changed: polished !== opts.text };
+  });
 }

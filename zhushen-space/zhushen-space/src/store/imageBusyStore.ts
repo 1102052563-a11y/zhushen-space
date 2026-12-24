@@ -1,19 +1,30 @@
 import { create } from 'zustand';
 
-/* 全局「图片生成中」提示（不持久化）。任何生图处 start(标题, 提示词预览) → done()。
-   底部 toast 显示标题 + 实际使用的提示词前若干字，便于确认画风/标签是否生效。*/
+/** 每个图片请求单独登记。取消时立即释放提示，迟到的 finally 不得扣减下一次生成。 */
 interface ImageBusyState {
   busy: number;
   title: string;
   preview: string;
-  start: (title: string, preview?: string) => void;
-  done: () => void;
+  start(title: string, preview: string, signal: AbortSignal): () => void;
 }
 
-export const useImageBusy = create<ImageBusyState>((set) => ({
-  busy: 0,
-  title: '',
-  preview: '',
-  start: (title, preview = '') => set((s) => ({ busy: s.busy + 1, title, preview })),
-  done: () => set((s) => ({ busy: Math.max(0, s.busy - 1) })),
-}));
+export const useImageBusy = create<ImageBusyState>((set) => {
+  const active = new Set<{ title: string; preview: string }>();
+  return {
+    busy: 0, title: '', preview: '',
+    start(title, preview, signal) {
+      if (signal.aborted) return () => {};
+      const job = { title, preview };
+      function done() {
+        if (!active.delete(job)) return;
+        signal.removeEventListener('abort', done);
+        const latest = [...active].at(-1);
+        set({ busy: active.size, title: latest?.title ?? '', preview: latest?.preview ?? '' });
+      }
+      active.add(job);
+      signal.addEventListener('abort', done, { once: true });
+      set({ busy: active.size, title, preview });
+      return done;
+    },
+  };
+});

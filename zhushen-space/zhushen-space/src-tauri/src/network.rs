@@ -276,7 +276,7 @@ impl Network {
 
     fn register(&self, id: u32, kind: Kind, bytes: usize) -> Result<Registration, String> {
         let mut active = self.active.lock().map_err(|_| "网络状态异常")?;
-        let foreground = matches!(kind, Kind::Narrative | Kind::Agent);
+        let foreground = kind == Kind::Narrative;
         let capacity = if foreground { 64 } else { 60 };
         if active.requests.contains_key(&id) || active.requests.len() >= capacity {
             return Err("并发请求过多，请稍后再试".into());

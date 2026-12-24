@@ -9,7 +9,10 @@
 ════════════════════════════════════════════ */
 
 // ── 标签枚举 ──
+import { parseStatusText } from './statusRuleParser';
+
 export type CombatTag =
+  | 'atkDown' | 'defDown' | 'atkUp' | 'defUp' | 'wound' | 'corrosion' | 'bleed'
   // P0 核心 10
   | 'deal' | 'block' | 'heal' | 'restore'
   | 'strength' | 'dexterity' | 'vulnerable' | 'weak' | 'poison' | 'stun'
@@ -24,6 +27,11 @@ export const TARGET_MODES: TargetMode[] = ['self', 'ally', 'enemy', 'allEnemy', 
 
 /** 一条战斗效果（AI 生成时只能填这个；前端只读这个） */
 export interface CombatEffect {
+  rate?: number;
+  maxStacks?: number;
+  stackMode?: 'stack'|'refresh'|'strongest'|'independent';
+  resistType?: 'physical'|'poison'|'mental'|'element'|'curse'|'none';
+  removable?: boolean;
   tag: CombatTag;
   mult?: number;       // 倍率：×出手方攻击力档(deal/lifesteal/execute) 或 ×防御力档(block)
   flat?: number;       // 固定值（与 mult 叠加；纯固定值技能只填 flat）
@@ -85,7 +93,7 @@ export function applyDamageModifiers(opts: {
 
 // ── 标签注册表（面板 chip / 校验 / 生成提示词 三处共用单一来源） ──
 export type TagKind = 'damage' | 'defend' | 'heal' | 'resource' | 'buff' | 'debuff' | 'control' | 'special';
-export type TagParam = 'mult' | 'flat' | 'stacks' | 'turns' | 'times';
+export type TagParam = 'rate' | 'maxStacks' | 'mult' | 'flat' | 'stacks' | 'turns' | 'times';
 
 export interface TagDef {
   tag: CombatTag;
@@ -99,6 +107,13 @@ export interface TagDef {
 }
 
 export const TAG_REGISTRY: Record<CombatTag, TagDef> = {
+  atkDown: {tag:'atkDown',label:'削攻',emoji:'↓',kind:'debuff',tone:'debuff',uses:['rate','turns','stacks','maxStacks'],desc:'每层降低目标攻击力，rate=0.3 表示降低30%',tier:1},
+  defDown: {tag:'defDown',label:'破甲',emoji:'↓',kind:'debuff',tone:'debuff',uses:['rate','turns','stacks','maxStacks'],desc:'每层降低目标防御，rate为比例',tier:1},
+  atkUp: {tag:'atkUp',label:'强攻',emoji:'↑',kind:'buff',tone:'buff',uses:['rate','turns','stacks','maxStacks'],desc:'每层提高攻击力，rate为比例',tier:1},
+  defUp: {tag:'defUp',label:'坚守',emoji:'↑',kind:'buff',tone:'buff',uses:['rate','turns','stacks','maxStacks'],desc:'每层提高防御，rate为比例',tier:1},
+  wound: {tag:'wound',label:'重伤',emoji:'✚',kind:'debuff',tone:'debuff',uses:['rate','turns','stacks'],desc:'按比例减少实际治疗，禁疗优先',tier:1},
+  bleed: {tag:'bleed',label:'流血',emoji:'◆',kind:'debuff',tone:'debuff',uses:['rate','turns','stacks'],desc:'每轮造成施术者攻击力的一定比例伤害',tier:1},
+  corrosion: {tag:'corrosion',label:'腐败',emoji:'✧',kind:'debuff',tone:'debuff',uses:['stacks'],desc:'每层减防8%，3层起减疗50%，5层爆发12%最大生命并清层',tier:1},
   deal:       { tag: 'deal',       label: '伤害',   emoji: '⚔️', kind: 'damage',   tone: 'neutral', uses: ['mult', 'flat', 'times'], desc: '造成伤害=mult×攻击力档(+flat)，times 为连击次数', tier: 0 },
   block:      { tag: 'block',      label: '格挡',   emoji: '🛡️', kind: 'defend',   tone: 'buff',    uses: ['mult', 'flat'],          desc: '获得护盾=mult×防御力档(+flat)，回合末清零（纯 flat 过小时按防御力档六成兜底）', tier: 0 },
   heal:       { tag: 'heal',       label: '治疗',   emoji: '💚', kind: 'heal',     tone: 'buff',    uses: ['mult', 'flat'],          desc: '回复 HP=mult×攻击力档(+flat)，不超上限（纯 flat 过小时按攻击力档六成兜底）', tier: 0 },
@@ -113,7 +128,7 @@ export const TAG_REGISTRY: Record<CombatTag, TagDef> = {
   lifesteal:  { tag: 'lifesteal',  label: '吸血',   emoji: '🩸', kind: 'damage',   tone: 'neutral', uses: ['mult', 'flat'],          desc: '造成伤害并回复其 50% 为 HP', tier: 1 },
   thorns:     { tag: 'thorns',     label: '荆棘',   emoji: '🌵', kind: 'buff',     tone: 'buff',    uses: ['stacks', 'turns'],       desc: '受到攻击时反弹伤害给攻击者（层数×攻击力档4%折算为定值）', tier: 1 },
   regen:      { tag: 'regen',      label: '再生',   emoji: '♻️', kind: 'heal',     tone: 'buff',    uses: ['stacks', 'turns'],       desc: '每回合回复=层数×攻击力档 5% 的 HP', tier: 1 },
-  burn:       { tag: 'burn',       label: '燃烧',   emoji: '🔥', kind: 'debuff',   tone: 'debuff',  uses: ['flat', 'turns'],         desc: '每回合损失 flat HP，持续 turns 回合（flat 缺省/过小时按施放者攻击力档12%兜底）', tier: 1 },
+  burn:       { tag: 'burn',       label: '燃烧',   emoji: '🔥', kind: 'debuff',   tone: 'debuff',  uses: ['flat', 'turns'],         desc: '每层每回合损失 flat HP，持续 turns 回合（flat 缺省时按施放者攻击力档12%折算）', tier: 1 },
   sunder:     { tag: 'sunder',     label: '碎甲',   emoji: '🪓', kind: 'debuff',   tone: 'debuff',  uses: ['stacks', 'turns'],       desc: '目标防御力档 −10%/层（按回合）', tier: 1 },
   silence:    { tag: 'silence',    label: '沉默',   emoji: '🤐', kind: 'control',  tone: 'debuff',  uses: ['turns'],                 desc: '目标 turns 回合内不能使用技能（只能普攻/防御）', tier: 1 },
   execute:    { tag: 'execute',    label: '斩杀',   emoji: '☠️', kind: 'special',  tone: 'neutral', uses: ['mult'],                  desc: '目标 HP 占比 ≤20% 时直接击杀，否则按 mult 造伤', tier: 1 },
@@ -138,6 +153,11 @@ export function normalizeEffects(raw: unknown): CombatEffect[] {
     if (!r || typeof r !== 'object' || !isCombatTag((r as any).tag)) continue;
     const e = r as Record<string, unknown>;
     const eff: CombatEffect = { tag: e.tag as CombatTag };
+    const rate=toNum(e.rate); if(rate!==undefined)eff.rate=clamp(rate,0,1);
+    const max=toNum(e.maxStacks); if(max!==undefined)eff.maxStacks=clamp(Math.round(max),1,99);
+    if(e.stackMode==='stack'||e.stackMode==='refresh'||e.stackMode==='independent'||e.stackMode==='strongest')eff.stackMode=e.stackMode;
+    if(e.resistType==='physical'||e.resistType==='poison'||e.resistType==='mental'||e.resistType==='element'||e.resistType==='curse'||e.resistType==='none')eff.resistType=e.resistType;
+    if(typeof e.removable==='boolean')eff.removable=e.removable;
     const mult = toNum(e.mult); if (mult !== undefined) eff.mult = clamp(mult, 0, 20);
     const flat = toNum(e.flat); if (flat !== undefined) eff.flat = clamp(Math.round(flat), 0, 1_000_000);
     const stacks = toNum(e.stacks); if (stacks !== undefined) eff.stacks = clamp(Math.round(stacks), 0, 99);
@@ -157,6 +177,8 @@ function validTarget(x: unknown): TargetMode | undefined {
 
 /** 旧技能（无 numeric.combat）兜底：从文本字段关键词反推标签，保证旧档不崩。 */
 export interface SkillLike {
+  duelRules?: unknown;
+  target?: string;
   name?: string; desc?: string; effect?: string; damage?: string; skillType?: string;
   tags?: string[]; cost?: string; attrBonus?: string;
   combat?: unknown;   // AI 可直接输出顶层 combat（addSkill 透传保留）；与 numeric.combat 等价
@@ -175,8 +197,19 @@ function parseMagnitude(s?: string): { mult?: number; flat?: number } {
 }
 
 export function inferEffectsFromSkill(s: SkillLike): CombatEffect[] {
+  // 主版的用途标记先于自由文本猜测。显式战斗配置已在 parseCombatSpec 中优先处理。
+  const profile = s.numeric?.activeProfile;
+  if (profile === 'passive') return [];
   const text = [s.name, s.desc, s.effect, s.damage, s.skillType, ...(s.tags ?? [])].filter(Boolean).join(' ');
   const has = (re: RegExp) => re.test(text);
+  // 百分比属于它所在的分句。状态的概率、降幅绝不能直接变成攻击倍率。
+  const status=parseStatusText(s,'active',{includeDamage:true}).rules[0];
+  if(status){
+    if(parseStatusText(s,'active').rules.length)return [status.effect];
+    const segment=(s.effect || s.desc || '').match(/(?:造成|打出)[^，,；;。]{0,22}?伤害|(?:物理|法术|魔法)攻击\s*\d+(?:\.\d+)?%/)?.[0];
+    const hit=parseMagnitude(s.damage || segment);
+    return [{tag:'deal',mult:hit.mult??1,flat:hit.flat,times:1},status.effect];
+  }
   const mag = parseMagnitude(s.damage || s.effect);
   const out: CombatEffect[] = [];
   const push = (e: CombatEffect) => { if (!out.some((x) => x.tag === e.tag)) out.push(e); };
@@ -184,7 +217,7 @@ export function inferEffectsFromSkill(s: SkillLike): CombatEffect[] {
   if (has(/治疗|治療|回复|恢复|回血|愈合|奶量?/)) push({ tag: 'heal', mult: mag.mult ?? 1.0, flat: mag.flat });
   if (has(/护盾|格挡|护罩|结界|防护|铁壁|护体|防御姿态/)) push({ tag: 'block', mult: mag.mult ?? 1.0, flat: mag.flat });
   if (has(/中毒|剧毒|毒(?!瘤)/)) push({ tag: 'poison', stacks: 3 });
-  if (has(/燃烧|灼烧|点燃|焚|烈焰加身/)) push({ tag: 'burn', flat: mag.flat ?? 8, turns: 3 });
+  if (has(/燃烧|灼烧|点燃|焚|烈焰加身/)) push({ tag: 'burn', flat: mag.flat, turns: 3 });
   if (has(/眩晕|定身|冰冻|石化|麻痹|击晕|控制/)) push({ tag: 'stun', turns: 1 });
   if (has(/沉默|封印技能/)) push({ tag: 'silence', turns: 1 });
   if (has(/易伤|破绽|破防|防御下降/)) push({ tag: 'vulnerable', stacks: 2 });
@@ -200,7 +233,13 @@ export function inferEffectsFromSkill(s: SkillLike): CombatEffect[] {
   if (has(/驱散/)) push({ tag: 'dispel' });
   if (has(/引爆|殉爆|起爆/)) push({ tag: 'detonate' });
 
-  // 主动技能默认是一次攻击（除非已识别为纯增益/治疗类）
+  // 补档标明的功用技能不因“辨认攻击方向”等描述触发普通攻击兜底。
+  // 明确的 combat.effects 已由 parseCombatSpec 优先读取，旧档无用途标记时保留原有推断。
+  if (!out.length && profile === 'heal') push({ tag: 'heal', mult: mag.mult ?? 1, flat: mag.flat });
+  if (!out.length && profile === 'guard') push({ tag: 'block', mult: mag.mult ?? 1, flat: mag.flat });
+  if (profile === 'utility' || profile === 'support' || profile === 'guard' || profile === 'heal') return out.slice(0, 6);
+
+  // 没有用途标记的主动技能默认是一次攻击（除非已识别为纯增益/治疗类）
   const onlySupport = out.length > 0 && out.every((e) => ['heal', 'block', 'restore', 'strength', 'dexterity', 'regen', 'cleanse', 'thorns', 'charge'].includes(e.tag));
   if (!onlySupport) {
     const isAttacky = has(/伤害|攻击|斩|劈|刺|轰|击|爆|射|拳|掌|剑气|法术/) || mag.mult !== undefined;
@@ -213,13 +252,13 @@ export function inferEffectsFromSkill(s: SkillLike): CombatEffect[] {
 function parseCost(s: SkillLike, specCost?: unknown): number {
   const c = toNum(specCost);
   if (c !== undefined) return clamp(Math.round(c), 0, 9999);
-  const m = (s.cost || '').match(/(\d+)/);
+  const m = String(s.cost || '').match(/(\d+)/);
   return m ? clamp(Number(m[1]), 0, 9999) : 0;
 }
 
 function guessTarget(effects: CombatEffect[]): TargetMode {
   if (effects.length === 0) return 'enemy';
-  const allSelf = effects.every((e) => ['heal', 'block', 'restore', 'strength', 'dexterity', 'regen', 'cleanse', 'charge'].includes(e.tag));
+  const allSelf = effects.every((e) => ['heal', 'block', 'restore', 'strength', 'dexterity', 'regen', 'cleanse', 'charge', 'atkUp', 'defUp'].includes(e.tag));
   return allSelf ? 'self' : 'enemy';
 }
 
@@ -231,7 +270,26 @@ export function parseCombatSpec(skill: SkillLike): CombatSpec {
     if (effects.length) return { cost: parseCost(skill, raw.cost), target: validTarget(raw.target) ?? guessTarget(effects), effects };
   }
   const inferred = inferEffectsFromSkill(skill);
-  return { cost: parseCost(skill), target: guessTarget(inferred), effects: inferred };
+  const text = [skill.target, skill.name, skill.effect, skill.desc, ...(skill.tags ?? [])].join(' ');
+  const beneficial = guessTarget(inferred) === 'self';
+  const area = /群体|全体|范围|横扫|所有|周围|群攻|波及|溅射/.test(text);
+  const fallback = beneficial ? (area ? 'allAlly' : /自身|自己|自我/.test(text) ? 'self' : 'ally') : area ? 'allEnemy' : 'enemy';
+  return { cost: parseCost(skill), target: validTarget(skill.target) ?? fallback, effects: inferred };
+}
+
+/** 混合技能用各段显式目标优先。旧生成器漏填的己方增益不应落到敌人身上。 */
+const SUPPORT = new Set<CombatTag>(['heal','restore','block','regen','thorns','strength','dexterity','charge','cleanse','atkUp','defUp']);
+export function effectMode(e: CombatEffect, main?: TargetMode): TargetMode {
+  if (e.target) return e.target;
+  const self = SUPPORT.has(e.tag);
+  const friendly = main === 'self' || main === 'ally' || main === 'allAlly';
+  if (self !== friendly || !main) return self ? 'self' : 'enemy';
+  return main;
+}
+export function combatTargetMode(skill: SkillLike): TargetMode {
+  const spec = parseCombatSpec(skill);
+  const modes = spec.effects.map(e => effectMode(e, spec.target));
+  return modes.find(m => m === 'enemy' || m === 'ally') ?? modes.find(m => m !== 'self') ?? 'self';
 }
 
 /** 生成提示词用的枚举表（SKILL_COMBAT_TAG_RULE 注入，保证与注册表永不脱节）。 */
@@ -357,11 +415,16 @@ export function inferTriggersFromSkill(s: SkillLike): CombatTrigger[] {
 function passiveOf(s: SkillLike): PassiveMod | undefined {
   const raw: any = s?.numeric?.combat ?? (s as any)?.combat;
   if (raw && typeof raw === 'object' && raw.passive) { const p = normalizePassive(raw.passive); if (p) return p; }
+  // 有主动规格时，只采纳明确的被动项。「三连斩」不能给整套技能常驻加段。
+  if ((raw?.effects?.length || /主动/.test(s.skillType || '')) && !/被动/.test(s.skillType || '')) return undefined;
+  if(raw?.rules || s.duelRules || parseStatusText(s).rules.length) return undefined;
   return inferPassiveFromSkill(s);
 }
 function triggersOf(s: SkillLike): CombatTrigger[] {
   const raw: any = s?.numeric?.combat ?? (s as any)?.combat;
   if (raw && typeof raw === 'object' && Array.isArray(raw.triggers)) { const t = normalizeTriggers(raw.triggers); if (t.length) return t; }
+  if ((raw?.effects?.length || /主动/.test(s.skillType || '')) && !/被动/.test(s.skillType || '')) return [];
+  if(raw?.rules || s.duelRules || parseStatusText(s).rules.length) return [];
   return inferTriggersFromSkill(s);
 }
 

@@ -8,8 +8,17 @@ export interface SlotDef {
   key: string;       // 对应 item.equipSlot
   label: string;
   icon: string;
-  group: 'weapon' | 'armor' | 'accessory' | 'treasure' | 'vehicle';
+  group: 'weapon' | 'armor' | 'accessory' | 'vehicle';
   allowedCats: ItemCategory[];  // 可装入的物品分类
+}
+
+// 仅用于读回旧档及拒绝旧指令，绝不把旧栏位自动改派给副手或载具。
+export function isRetiredSlot(value?:string) {
+  return typeof value==='string' && /^\s*treasure(?:\s*[:#]|\s*$)/i.test(value);
+}
+export function releaseRetiredSlots<T extends {equipSlot?:string; equipped:boolean}>(items:T[]):T[] {
+  if (!Array.isArray(items) || !items.some(it=>isRetiredSlot(it?.equipSlot))) return items;
+  return items.map(it=>isRetiredSlot(it?.equipSlot) ? {...it,equipped:false,equipSlot:undefined} : it);
 }
 
 export const SLOT_DEFS: SlotDef[] = [
@@ -36,27 +45,19 @@ export const SLOT_DEFS: SlotDef[] = [
     group: 'accessory' as const,
     allowedCats: ['饰品'] as ItemCategory[],
   })),
-  // ── 特殊装备 5槽 ──
-  ...Array.from({ length: 5 }, (_, i) => ({
-    key: `treasure:#${i + 1}`,
-    label: `特殊 ${i + 1}`,
-    icon: '✨',
-    group: 'treasure' as const,
-    allowedCats: ['特殊物品', '法宝', '其他物品', '工具'] as ItemCategory[],
-  })),
   // ── 载具 1槽（坐骑 / 机甲 / 龙 / 飞舟等）──
   { key: 'vehicle:#1', label: '载具', icon: '🐎', group: 'vehicle', allowedCats: ['载具', '特殊物品', '其他物品', '法宝'] },
 ];
 
 /* 「哪些分类可装备」＝存在任一槽位接受它（union of SLOT_DEFS.allowedCats）——**单一来源**。
    BackpackModal 的装备/卸下按钮据此判定，与槽位定义同源，杜绝"能装进槽却没卸下按钮"的漂移
-   （曾漏 工具/其他物品/载具：它们能进特殊/载具槽，却因这里没收录而卸不掉）。 */
+*/
 export const EQUIPPABLE_CATS: ReadonlySet<string> = new Set(SLOT_DEFS.flatMap((d) => d.allowedCats as string[]));
 export function isEquippableCategory(cat?: string): boolean {
   return EQUIPPABLE_CATS.has(String(cat ?? '').trim());
 }
 
-/* 把任意槽位串规范化成合法槽位 key（武器/防具7部位/饰品/特殊装备），
+/* 把任意槽位串规范化成合法槽位 key（武器/防具/饰品/载具），
    修复 AI 写出的 armor:armor / armor:legs / weapon:right / technique:N 等非规范槽 → 装备面板找不到。
    已是合法 key 则原样返回（幂等）。 */
 export function normalizeEquipSlot(raw?: string, category?: string): string {
@@ -86,9 +87,9 @@ export function normalizeEquipSlot(raw?: string, category?: string): string {
       return m[part] ?? (SLOT_DEFS.some((d) => d.key === `armor:${part}`) ? `armor:${part}` : 'armor:upper');
     }
     if (grp === 'accessory') { const n = parseInt(part, 10); return `accessory:#${n >= 1 && n <= 6 ? n : 1}`; }
-    if (grp === 'treasure') { const n = parseInt(part, 10); return `treasure:#${n >= 1 && n <= 5 ? n : 1}`; }
+    if (isRetiredSlot(s)) return '';
     if (grp === 'vehicle' || ['mount', 'ride', 'steed', 'mech', 'mecha', '坐骑', '载具'].includes(part)) return 'vehicle:#1';   // 载具位（单槽）
-    if (grp === 'technique') return (cat === '特殊物品' || cat === '法宝') ? 'treasure:#1' : 'armor:upper'; // 技能槽已移除
+    if (grp === 'technique') return cat === '防具' ? 'armor:upper' : '';
     if (SLOT_DEFS.some((d) => d.key === raw)) return raw as string;   // 已是合法 key
   }
   // 无前缀/无法识别：按分类兜底
@@ -96,12 +97,11 @@ export function normalizeEquipSlot(raw?: string, category?: string): string {
   if (cat === '防具') return 'armor:upper';
   if (cat === '饰品') return 'accessory:#1';
   if (cat === '载具') return 'vehicle:#1';
-  if (['特殊物品', '法宝', '工具', '其他物品'].includes(cat)) return 'treasure:#1';
-  return raw && SLOT_DEFS.some((d) => d.key === raw) ? raw : 'treasure:#1';
+  return '';
 }
 
 /* 防具子槽：按物品名推断 头/上/下/鞋/手/肩/腰（同子槽替换是正确语义——一个部位只能穿一件）*/
-function inferArmorSlot(name: string): string | null {
+export function inferArmorSlot(name: string): string | null {
   const n = name || '';
   if (/(头盔|头部|帽|盔|面罩|面具|头巾|发带|发冠|王冠|护目|眼罩|兜帽|斗笠|头环)/.test(n)) return 'armor:head';
   if (/(鞋|靴|履|足具|脚)/.test(n)) return 'armor:feet';
@@ -118,12 +118,10 @@ function inferArmorSlot(name: string): string | null {
 /* 自然主组：一个分类默认优先落入的槽位组 */
 const NATURAL_GROUP: Partial<Record<string, SlotDef['group']>> = {
   '武器': 'weapon', '饰品': 'accessory', '载具': 'vehicle',
-  '法宝': 'treasure', '特殊物品': 'treasure', '其他物品': 'treasure', '工具': 'treasure',
 };
 
 /* 从物品栏/背包「一键装备」时挑选合适的槽位：
    - 防具：按名称推断头/上/下/鞋/手/肩/腰子槽（同子槽替换是正确语义）
-   - 功法/技能书：无限技能槽，取下一个空号
    - 其余：自然主组第一个空槽 → 任意兼容空槽 → 兜底替换第一个兼容槽
    修复旧版把整个分类塞进同一个固定槽、导致不同部位互相覆盖的问题。*/
 export function pickEquipSlot(item: InventoryItem, items: InventoryItem[]): string {
@@ -167,6 +165,8 @@ export function slotAcceptsCategory(slotKey: string, category?: string): boolean
    按分类/名称自动挑一个对的槽——修复"自动装备把武器装到饰品栏之类"的错配。
    AI 槽位与分类兼容时（含副武器位允许饰品/特殊物品等刻意多类槽）则尊重 AI 的选择。*/
 export function resolveEquipSlot(item: InventoryItem, items: InventoryItem[], rawSlot?: string): string {
+  if (isRetiredSlot(rawSlot)) return '';
+  if (!rawSlot || rawSlot === 'accessory' || rawSlot === 'weapon' || rawSlot === 'armor') return pickEquipSlot(item, items);
   const norm = normalizeEquipSlot(rawSlot, item.category);
   if (slotAcceptsCategory(norm, item.category)) return norm;
   return pickEquipSlot(item, items);

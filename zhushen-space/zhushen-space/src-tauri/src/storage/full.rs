@@ -1,8 +1,6 @@
 //! 本机完整快照。清单由当前 Windows 用户保护，ZIP 里的普通资源并不保密。
 //! 恢复时校验并生成新目录，最后仅原子替换 active-profile，保留之前的整个目录。
-use super::{
-    agent, decode, images, library, protection, Database, Result, APPLICATION_ID, VERSION,
-};
+use super::{decode, images, library, protection, Database, Result, APPLICATION_ID, VERSION};
 use crate::backup::{directory, linked, regular_file, show_directory};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -167,6 +165,25 @@ fn transfer(reader: impl Read, mut writer: impl Write, size: u64) -> Result<Stri
         .collect())
 }
 
+// 只清理备份副本或已经校验的恢复暂存库，正在使用的正文断点保留在原库。
+fn strip_copy(path: &Path) -> Result<()> {
+    let copy = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    copy.execute_batch(
+        "PRAGMA trusted_schema=OFF; PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON;",
+    )?;
+    super::retire_old_checkpoints(&copy, false)?;
+    copy.execute_batch(
+        "DROP TABLE IF EXISTS narrative_checkpoint;
+         DELETE FROM messages WHERE json_type(body,'$.narrativeDraft')='text'
+            AND json_extract(body,'$.narrativeDraft')<>''
+            AND json_extract(body,'$.role')='assistant';",
+    )?;
+    Ok(())
+}
+
 pub(super) fn create(db: &Database) -> Result<String> {
     let root = db.path.parent().ok_or("资源路径无效")?;
     check_dir(root)?;
@@ -181,7 +198,7 @@ pub(super) fn create(db: &Database) -> Result<String> {
     db.conn
         .execute("VACUUM INTO ?1", [sql.to_str().ok_or("无法解析备份路径")?])?;
     validate(snapshot.path(), root)?;
-    agent::strip_copy(&sql)?;
+    strip_copy(&sql)?;
 
     let mut names = vec![DB.to_string()];
     entries(root, "images", &mut names)?;
@@ -329,7 +346,7 @@ pub(super) fn restore(db: &mut Database, name: &str) -> Result<String> {
         .rand_bytes(12)
         .tempdir_in(&db.base)?;
     extract(file, staging.path())?;
-    agent::strip_copy(&staging.path().join(DB))?;
+    strip_copy(&staging.path().join(DB))?;
     let mut pointer = NamedTempFile::new_in(&db.base)?;
     let profile = staging
         .path()

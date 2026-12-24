@@ -1,0 +1,147 @@
+import { captureBackground } from './backgroundTasks';
+import { buildBattleReport } from './arenaReport';
+import { combatFinalVitals, applyCombatVitals, buildCombatResultFallback, runBattleSummaryPhase } from './combatHelpers';
+import { recordCombatTelemetry } from './combatTelemetry';
+import { useCombat, type BattleState, type Side } from '../store/combatStore';
+import { generateRaidLoot, generateRaidReward } from './raidLoot';
+import type { RaidDungeon } from './raidBoss';
+import { runStateTransaction } from './stateTransaction';
+import { useComposer } from '../store/composerStore';
+import { usePlayer } from '../store/playerStore';
+import { type ChannelBattleReport } from '../store/channelStore';
+import { useMp } from '../store/multiplayerStore';
+import { mpClient } from './mpClient';
+import { settleArena } from './arenaSettlement';
+import { flushKey } from './compressedStorage';
+import { onStateRollback, stageStateWrite } from './stateTransactionCore';
+import type { RaidProgress, RaidEncounter } from './raidCombat';
+
+type Ref<T> = { current: T };
+export interface CombatSettlement {
+  raidRef: Ref<RaidProgress | null>;
+  currentEncounterRef: Ref<RaidEncounter | null>;
+  combatSettledRef: Ref<ReturnType<typeof combatFinalVitals> | null>;
+  applyRaidReward(reward: ReturnType<typeof generateRaidReward>): void;
+  postBattleReportToChannel(kind: 'arena' | 'raid', report: ChannelBattleReport, rank?: number): void;
+  currentTurn(): number;
+  fail(error: unknown): void;
+}
+
+export function settleRaid(state: BattleState, victor: Side | null,
+  ctx: Pick<CombatSettlement, 'raidRef' | 'currentEncounterRef' | 'applyRaidReward' | 'postBattleReportToChannel'>) {
+  // 结算依据是已经结束的那一场。切房、解散、另开同名副本或重复完成时不能改动新进度。
+  ctx.raidRef.current = null;
+  ctx.currentEncounterRef.current = null;
+  if (victor !== 'player' || !state.raid) return;
+  const { progress, encounter: enc } = state.raid;
+  const mp = useMp.getState();
+  if (mp.role !== 'host' || mp.room?.roomId !== progress.roomId) return;
+
+  if (!enc) {
+    try { mpClient.relay('raid_loot', generateRaidLoot(progress.boss.rewardTier, progress.boss.name)); }
+    catch (err) { console.warn('[Raid] 掉落生成失败', err); }
+  } else {
+    const dj: RaidDungeon | null = mp.raidDungeon;
+    if (!dj || dj.id !== enc.dungeonId || dj.stage === 'failed') return;
+    const target = dj.encounters.find(e => e.id === enc.encId && e.kind === enc.kind);
+    if (!target || target.status === 'cleared' || (enc.kind === 'boss' && (dj.stage === 'cleared' || dj.bossId !== enc.encId))) return;
+    const drop = enc.kind === 'side' ? 35 : enc.kind === 'dragon' ? 18 : 0;
+    const dread = Math.max(0, (dj.dread || 0) - drop);
+    const next: RaidDungeon = {
+      ...dj, dread,
+      encounters: dj.encounters.map(e => e === target ? { ...e, status: 'cleared' } : e),
+      // 本体通关后仍允许清可选目标，不能因此撤销通关。
+      stage: enc.kind === 'boss' || dj.stage === 'cleared' ? 'cleared' : 'ongoing',
+    };
+    mp._set({ raidDungeon: next });
+    try { mpClient.relay('raid_dungeon', next); } catch (err) { console.warn('[Raid] 副本进度广播失败', err); }
+    if (enc.kind !== 'boss') return;
+    try {
+      const max = dj.dreadMax || 100;
+      const rw = generateRaidReward(dj.bossId, dj.difficulty, Math.max(0, (max - dread) / max), dj.difficultyLabel);
+      ctx.applyRaidReward(rw); // 本地立即入账，回显依奖励编号去重。
+      mpClient.relay('raid_reward', rw);
+    } catch (err) { console.warn('[Raid] 豪华奖励生成或广播失败', err); }
+  }
+
+  try {
+    const party = state.order.filter(id => state.initialState[id]?.side === 'player').map(id => state.initialState[id]?.name).filter(Boolean);
+    ctx.postBattleReportToChannel('raid', buildBattleReport({
+      arena: '组队讨伐', a: party.slice(0, 4).join('、') || '讨伐队', b: progress.boss.name || 'BOSS', victor, state, note: '讨伐成功',
+    }));
+  } catch (err) { console.warn('[Raid] 战报发帖失败:', err); }
+}
+
+// 数值已落地，先展示可直接发送的本地战报。AI 润色只替换同一份尚未编辑的草稿。
+function writeReport(state: BattleState, victor: Side | null, ctx: CombatSettlement) {
+  const { postBattleReportToChannel } = ctx;
+  const live = captureBackground();
+  const turn = ctx.currentTurn();
+  const original = useComposer.getState().value;
+  let owned = useComposer.getState();
+  let text = buildCombatResultFallback(state, victor);
+  let note = '';
+  const settledNote = '（系统：本场战斗的 HP/EP 已结算并写入面板，续写正文请从当前面板状态出发，不要重复结算战斗伤害或再加减 HP/EP。）';
+  function update() {
+    if (!live() || turn !== ctx.currentTurn() || useComposer.getState() !== owned) return;
+    owned.setValue([original.trim() ? original : '', text + '\n' + settledNote, note].filter(Boolean).join('\n\n'));
+    owned = useComposer.getState();
+  }
+  update();
+  const request = new AbortController();
+  const allowed = captureBackground(request.signal);
+  const unsubscribe = useCombat.subscribe(s => {
+    if (s.battle.battleId && s.battle !== state) request.abort();
+  });
+  void runBattleSummaryPhase(state, victor, allowed.signal).then(summary => {
+    if (!summary || !allowed()) return;
+    text = summary;
+    update();
+  }).catch(error => console.warn('[Combat] 已保留本地战报', error)).finally(unsubscribe);
+
+  settleArena(state, victor, (arenaNote, arenaPending) => {
+    note = arenaNote;
+    update();
+    try {
+      postBattleReportToChannel('arena', buildBattleReport({
+        arena: arenaPending.arenaName,
+        a: (usePlayer.getState().profile.name || '主角').split('|')[0].trim(),
+        b: `第${arenaPending.opponent.rank}名·${arenaPending.opponent.name}`,
+        victor, state,
+        note: arenaNote.replace(/^【竞技场】/, '').trim().slice(0, 60) || undefined,
+      }), arenaPending.opponent.rank);
+    } catch (e) { console.warn('[Arena] 战报发帖失败:', e); }
+  }, ctx.fail);
+}
+
+export function finishCombat(victor: Side | null, ctx: CombatSettlement) {
+  const C = useCombat.getState();
+  if (!C.battle.active || C.battle.stage === 'ended') return;
+  const outcome = C.battle.retreat ? '成功撤离' : victor === 'player' ? '战斗胜利' : victor === 'enemy' ? '战斗失败' : '战斗结束';
+  if (C.battle.training) {
+    C.endBattle(victor, outcome);
+    return;
+  }
+  const vitals = combatFinalVitals(C.battle);
+  runStateTransaction('战斗结算', () => {
+    applyCombatVitals(vitals);
+    // NPC 档案平时合并写入。让这批 HP/EP 在战斗结束标记之前落盘，失败时一并补偿。
+    if (Object.keys(vitals.hp).some(id => id !== 'B1')) {
+      let delivered = false;
+      onStateRollback(() => { if (delivered) flushKey('drpg-npc'); });
+      stageStateWrite('combat:flush:npc', () => {
+        delivered = true;
+        flushKey('drpg-npc');
+      });
+    }
+    C.endBattle(victor, outcome);
+  });
+  ctx.combatSettledRef.current = vitals;
+  const state = useCombat.getState().battle;   // 已 ended 的快照（保留完整 log/participants/initialState 供总结与写回）
+  try {   // 战斗遥测（P5·本地环形 50 条）：真实对局的回合数/胜负/阶位分布，喂未来调参（CombatManager「近期战斗」可看）
+    const eTiers = state.order.filter((id) => state.initialState[id]?.side === 'enemy').map((id) => state.initialState[id]?.tier || '?');
+    recordCombatTelemetry({ at: Date.now(), rounds: state.round, victor: victor ?? 'none', playerTier: state.initialState['B1']?.tier || '?', enemyTier: eTiers.join('/') || '?', reason: state.context?.reason });
+  } catch {}
+  settleRaid(state, victor, ctx);
+  writeReport(state, victor, ctx);
+}

@@ -1,3 +1,6 @@
+import { PanelMark } from './PanelChrome';
+import { ForgeEmpty, ForgeIcon, ForgeSearch } from './ForgeKit';
+import type { Receipt } from '../systems/manufacturingCommon';
 import { useMemo, useState } from 'react';
 import { useChest, CHEST_BATCH_MAX, type ChestProduct } from '../store/chestStore';
 import { useItems, gradeColorClass, splitAffixEntries } from '../store/itemStore';
@@ -11,7 +14,7 @@ import { playerLuck } from '../systems/playerVitals';
 interface Props {
   onClose: () => void;
   onOpen: () => Promise<void>;             // App.runChestOpenPhase：读 session.jobs → 每只调装备强化 API → setJobLoot/setJobError
-  onConfirm: () => Promise<void> | void;   // App.confirmChestOpen：逐 job 入库 + 汇总消耗宝箱 + endSession
+  onConfirm: () => Receipt;   // App.confirmChestOpen：逐 job 入库 + 汇总消耗宝箱 + endSession
 }
 
 /** 预览用·一件产物卡（模块级组件，避免内联定义；此卡无受控输入，安全）。 */
@@ -52,7 +55,7 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
 
   const chests = useMemo(
     () => items.filter((it) =>
-      !it.locked && (Math.floor(it.quantity) || 1) > 0 &&
+      !it.locked && !it.archived && !it.equipped && it.quantity > 0 &&
       (showAll || isChest(it)) &&
       (!q || it.name.includes(q) || (it.subType ?? '').includes(q))
     ),
@@ -86,55 +89,44 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
   async function doConfirm() {
     if (busy) return;
     setBusy(true);
-    try { await onConfirm(); flash('✓ 已全部收入储存空间'); }
+    try { const result = onConfirm(); flash(result.ok ? '✓ 已全部收入储存空间' : result.error); }
     finally { setBusy(false); }
   }
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="relative w-full max-w-2xl max-h-[88vh] overflow-hidden flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)]" onClick={(e) => e.stopPropagation()}>
+    <div data-sheet-veil="" className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+      <div data-sheet="Chest" className="forge-desk forge-chests relative w-full max-w-2xl max-h-[88dvh] overflow-hidden flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)]" onClick={(e) => e.stopPropagation()}>
         {/* 标题 */}
-        <div className="flex items-center justify-between px-5 py-3 border-b border-edge">
-          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">🎁 开启宝箱{phase !== 'select' && <span className="text-[12px] text-dim/50 font-normal">· 共 {jobs.length} 只</span>}</h2>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
+        <div data-sheet-head="" className="flex items-center justify-between px-5 py-3 border-b border-edge">
+          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2"><PanelMark id="chest" /> 开启宝箱{phase !== 'select' && <span className="text-[12px] text-dim/50 font-normal">· 共 {jobs.length} 只</span>}</h2>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
         </div>
 
         {toast && <div className="px-5 py-1.5 text-[12px] text-god border-b border-edge bg-god/5">{toast}</div>}
         {session.error && <div className="px-5 py-1.5 text-[12px] text-rose-300 border-b border-edge bg-blood/5">{session.error}</div>}
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="forge-chest-body flex-1 overflow-y-auto">
           {/* ── 选箱阶段 ── */}
           {phase === 'select' && (
             <>
-              <div className="flex items-center gap-2">
-                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索宝箱名…"
-                  className="flex-1 px-3 py-1.5 rounded-lg bg-panel2 border border-edge text-sm text-slate-100 placeholder:text-dim/40 focus:border-god/50 outline-none" />
+              <div className="forge-tools">
+                <ForgeSearch label="搜索宝箱名…" value={q} onChange={setQ} />
                 <label className="flex items-center gap-1.5 text-[12px] text-dim/70 shrink-0 cursor-pointer select-none">
                   <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="accent-god" />
                   显示全部物品
                 </label>
               </div>
-              <div>
-                <label className="text-[12px] text-dim/70">倾向提示（整批共用·可留空 · 只决定方向不决定档次）</label>
-                <input value={tendency} onChange={(e) => useChest.getState().setTendency(e.target.value)}
-                  placeholder="如：偏武器 / 恢复类消耗品 / 某属性装备 / 惊喜就好"
-                  className="mt-1 w-full px-3 py-1.5 rounded-lg bg-panel2 border border-edge text-sm text-slate-100 placeholder:text-dim/40 focus:border-god/50 outline-none" />
+              <div className="forge-luck">
+                <div>开启者幸运 <strong>{luck}</strong></div>
+                <div>开箱加成 <strong>+{Math.round(lb * 100)}%</strong></div>
+                <span>{luckTierLabel(luck)}</span>
               </div>
-              {/* 幸运加成（六维·幸运 → 开箱加成标准表） */}
-              <div className="flex items-center gap-2 flex-wrap text-[12px] rounded-lg border border-god/20 bg-god/5 px-3 py-1.5">
-                <span>🍀 开启者幸运 <b className="text-god">{luck}</b></span>
-                <span className="text-dim/40">·</span>
-                <span>开箱加成 <b className={lb > 0 ? 'text-god' : 'text-dim/60'}>+{Math.round(lb * 100)}%</b>（{luckTierLabel(luck)}）</span>
-                {lb > 0 && <span className="text-dim/45">— 产物更贴近品级上限、可能多开惊喜件</span>}
-              </div>
-              <div className="text-[12px] text-dim/50">
-                勾选宝箱、各设数量后一次开启。开箱调用「装备强化」的 AI 接口，**每只宝箱独立生成、开出的物品各不相同**；不同等级的宝箱有不同的产出上限（幸运只在上限内加成，不越级）。单次最多 {CHEST_BATCH_MAX} 只。
-              </div>
+              <div className="forge-caption"><h3>选择宝箱</h3><span>每批最多 {CHEST_BATCH_MAX} 只</span></div>
+              <p className="forge-note">每只宝箱独立调用 AI 生成奖励。幸运加成不突破品级上限。</p>
               {chests.length === 0 ? (
-                <div className="py-10 text-center text-dim/50 text-sm">
-                  {showAll ? '储存空间是空的。' : '储存空间里没有可开启的宝箱。'}
-                  {!showAll && <div className="mt-1 text-[12px]">（宝箱由物品演化打上「宝箱」标签识别；若你的宝箱没被认出，可勾「显示全部物品」强制开启任意物品）</div>}
-                </div>
+                <ForgeEmpty id="chest" heading={q ? '没有匹配的物品' : showAll ? '暂无可选物品' : '储存空间里没有可开启的宝箱。'}>
+                  {!showAll && '宝箱由同名标签识别。若有遗漏，可勾选「显示全部物品」手动选择。'}
+                </ForgeEmpty>
               ) : (
                 <div className="space-y-1.5">
                   {chests.map((it) => {
@@ -143,9 +135,9 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
                     const stackQty = Math.max(1, Math.floor(it.quantity) || 1);
                     const count = selection[it.id] || 0;
                     return (
-                      <div key={it.id} className={`flex items-center gap-2 px-3 py-2 rounded-xl border transition-colors ${count > 0 ? 'border-god/50 bg-god/5' : 'border-edge bg-panel2/40'}`}>
-                        <button onClick={() => setQty(it.id, count > 0 ? 0 : 1, stackQty)} className="flex items-center gap-2.5 min-w-0 flex-1 text-left">
-                          <span className="text-2xl shrink-0">🎁</span>
+                      <div key={it.id} className={`forge-chest-row flex items-center gap-2 px-3 py-2 rounded-xl border transition-colors ${count > 0 ? 'border-god/50 bg-god/5' : 'border-edge bg-panel2/40'}`}>
+                        <button aria-pressed={count > 0} onClick={() => setQty(it.id, count > 0 ? 0 : 1, stackQty)} className="flex items-center gap-2.5 min-w-0 flex-1 text-left">
+                          <ForgeIcon id="chest" size={24} />
                           <div className="min-w-0 flex-1">
                             <div className="text-sm text-slate-100 truncate">{it.name}{stackQty > 1 && <span className="text-dim/50 text-[12px]"> ×{stackQty}</span>}</div>
                             <div className="text-[11px] text-dim/60 flex items-center gap-1.5 flex-wrap">
@@ -157,7 +149,7 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
                           </div>
                         </button>
                         {/* 数量步进 */}
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="forge-stepper">
                           <button onClick={() => setQty(it.id, count - 1, stackQty)} disabled={count <= 0}
                             className="w-6 h-6 rounded border border-edge text-slate-300 hover:bg-panel2 disabled:opacity-30 text-sm leading-none">−</button>
                           <span className={`w-6 text-center text-sm ${count > 0 ? 'text-god font-semibold' : 'text-dim/50'}`}>{count}</span>
@@ -169,6 +161,12 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
                   })}
                 </div>
               )}
+              <label className="forge-tendency">
+                <span>本批倾向 <small>可选，仅影响方向</small></span>
+                <input value={tendency} onChange={(e) => useChest.getState().setTendency(e.target.value)}
+                  placeholder="如武器、恢复类消耗品或某属性装备"
+                  className="w-full px-3 rounded-lg bg-panel border border-edge text-sm text-slate-100 focus:border-god/50" />
+              </label>
             </>
           )}
 
@@ -207,7 +205,7 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
 
         {/* 底部操作条 */}
         {phase === 'select' && (
-          <div className="px-5 py-3 border-t border-edge flex items-center gap-2">
+          <div className="forge-chest-actions">
             <button onClick={() => useChest.getState().clearSelection()} disabled={busy || totalSel === 0}
               className="px-3 py-1.5 rounded-lg border border-edge text-slate-300 hover:bg-panel2 text-sm disabled:opacity-40">清空</button>
             <div className="flex-1 text-[12px] text-dim/50">
@@ -215,12 +213,12 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
             </div>
             <button onClick={() => doOpen(false)} disabled={busy || totalSel === 0 || overCap}
               className="px-5 py-1.5 rounded-lg border border-god/50 bg-god/10 text-god font-semibold hover:bg-god/20 text-sm disabled:opacity-40">
-              🎁 开启（共 {totalSel} 只）
+              开启（共 {totalSel} 只）
             </button>
           </div>
         )}
         {phase === 'preview' && (
-          <div className="px-5 py-3 border-t border-edge flex items-center gap-2">
+          <div className="forge-chest-actions">
             <button onClick={() => useChest.getState().backToSelect()} disabled={busy}
               className="px-3 py-1.5 rounded-lg border border-edge text-slate-300 hover:bg-panel2 text-sm disabled:opacity-40">放弃</button>
             <button onClick={() => doOpen(true)} disabled={busy}
@@ -235,8 +233,8 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
         {generating && (
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/60 backdrop-blur-sm">
             <div className="flex flex-col items-center gap-3">
-              <div className="text-4xl animate-bounce">🎁</div>
-              <div className="text-god text-sm">✨ 正在开启宝箱… {settled}/{jobs.length || '…'}</div>
+              <ForgeIcon id="chest" size={36} />
+              <div className="text-god text-sm">正在开启宝箱… {settled}/{jobs.length || '…'}</div>
             </div>
           </div>
         )}

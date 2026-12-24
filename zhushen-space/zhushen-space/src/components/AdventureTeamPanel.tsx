@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useState } from 'react';
 import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { useTeam, memberCap, ACTIVITY_GATE, type TeamRank } from '../store/adventureTeamStore';
@@ -50,22 +53,22 @@ export default function AdventureTeamPanel({ onClose }: { onClose: () => void })
 
   return (
     <>
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center justify-between p-4 border-b border-edge shrink-0">
+    <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+      <div data-sheet="AdventureTeam" className="atlas-view atlas-team bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <header data-sheet-head="" className="flex items-center justify-between p-4 border-b border-edge shrink-0">
           <div className="flex items-center gap-2">
-            <span className="text-lg">🛡</span>
+            <PanelMark id="team" />
             <h2 className="text-base font-bold text-slate-100">冒险团</h2>
             {T.established && <span className="text-[13px] font-mono text-dim/50">{T.name || '（未命名）'}</span>}
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
         </header>
 
         {/* 标签栏常驻在滚动区之外：翻到底也切得回来 */}
         {T.established && (
-          <div className="flex items-center gap-1 px-4 pt-2.5 pb-0 border-b border-edge shrink-0">
-            {([['team', '🛡 团队'], ['dispatch', '⚔ 派遣']] as const).map(([k, label]) => (
-              <button key={k} onClick={() => setTab(k)}
+          <div className="atlas-tabs flex items-center gap-1 px-4 pt-2.5 pb-0 border-b border-edge shrink-0">
+            {([['team', '团队'], ['dispatch', '派遣']] as const).map(([k, label]) => (
+              <button aria-pressed={tab === k} key={k} onClick={() => setTab(k)}
                 className={`relative px-3 py-1.5 text-[13px] font-mono rounded-t-lg border-b-2 transition-colors ${tab === k ? 'border-god text-god' : 'border-transparent text-dim/50 hover:text-slate-300'}`}>
                 {label}
                 {k === 'dispatch' && T.dispatchActive && <span className="ml-1.5 text-[11px] text-amber-400/80">出勤中</span>}
@@ -77,10 +80,7 @@ export default function AdventureTeamPanel({ onClose }: { onClose: () => void })
 
         {!T.established ? (
           <div className="flex-1 overflow-y-auto p-4">
-            <div className="text-center text-dim/40 text-sm py-12 leading-relaxed">
-              {T.disbanded ? '冒险团已解散。' : '尚未建立冒险团。'}<br />
-              开启<button onClick={() => openSettingsPage('team-manager')} className="text-god/80 underline underline-offset-2 hover:text-god mx-0.5">「设置→变量管理→🛡 冒险团演化」</button>后，当正文中主角**明确建立永久冒险团**时会自动建团并进入建团试炼。
-            </div>
+            <AtlasEmpty id="team" title={T.disbanded ? '冒险团已解散' : '尚未建立冒险团'} action={<button onClick={() => openSettingsPage('team-manager')}>设置冒险团演化</button>}>开启演化后，剧情中明确建立永久冒险团时会自动建团，进入建团试炼。</AtlasEmpty>
           </div>
         ) : tab === 'dispatch' ? (
           <div className="flex-1 overflow-y-auto p-4"><DispatchPanel /></div>
@@ -88,7 +88,7 @@ export default function AdventureTeamPanel({ onClose }: { onClose: () => void })
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
 
             {/* 概况：阶位徽章 + 双进度条 */}
-            <section className="rounded-lg border border-edge bg-panel p-3 space-y-3">
+            <section className="atlas-spot rounded-lg border border-edge bg-panel p-3 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="text-sm font-bold text-slate-100">{T.name || '（未命名）'}{joined && <span className="text-amber-300/80 text-[11px] ml-2 font-mono">已加入·非团长</span>}{T.disbanded && <span className="text-blood/80 text-[12px] ml-2">已解散</span>}</div>
                 <div className={`text-base font-bold font-mono px-2.5 py-0.5 rounded-lg border ${RANK_CLS[T.rank]}`}>{T.rank} 阶</div>

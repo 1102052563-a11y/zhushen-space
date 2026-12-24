@@ -8,6 +8,7 @@
  *   ③ 结构化结果（供调用方按需回喂自纠）
  * "目标不存在"(de* no-op)的检测放在 stateParser 的包装器里（用 store 增删前后计数判定，零侵入内层逻辑）。
  */
+import { rethrowInStateTransaction } from '../stateTransactionCore';
 import { useLedger, type LedgerEntity, type LedgerOutcome } from './ledgerStore';
 
 export interface EvoCtx {
@@ -57,7 +58,7 @@ export function npcDigest(type: string, id: string, payload: unknown): string {
   return `${type}|${id}|${payloadHash(payload)}`;
 }
 
-/** 写一条演化账本事件（任何失败都吞掉，账本绝不阻断主流程）。*/
+/** 事务中的账本与角色、势力等记录一同提交。 */
 export function recordEvo(
   entity: LedgerEntity,
   ctx: EvoCtx,
@@ -68,8 +69,8 @@ export function recordEvo(
 ): void {
   try {
     useLedger.getState().append({ turn: ctx.turn, source: ctx.source, entity, op, ref, outcome, detail });
-  } catch {
-    /* 账本写入失败可忽略 */
+  } catch (error) {
+    rethrowInStateTransaction(error);
   }
 }
 

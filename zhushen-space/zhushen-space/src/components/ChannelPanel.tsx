@@ -1,3 +1,8 @@
+import { ItemField, ItemSeal, ItemStats, ItemSurface } from './itemEffects/ItemSurface';
+import { ItemShowcase } from './itemEffects/ItemShowcase';
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useState, useRef } from 'react';
 import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { useChannel, CHANNEL_DEFS, type ChannelKey, type ChannelMessage, type ChannelQuote } from '../store/channelStore';
@@ -39,65 +44,45 @@ interface DetailPayload { src: any; price?: string | number; currency?: string; 
 /* 频道物品详情（只读·固定格式全字段）*/
 function ChannelItemDetail({ p, onClose }: { p: DetailPayload; onClose: () => void }) {
   const s = p.src ?? {};
-  const F = ({ label, value, cls }: { label: string; value?: unknown; cls?: string }) => {
-    const t = asText(value);   // 兜底：affix/requirement 等偶被 AI 写成对象/数组(如 [{name,desc}]) → 转文本，防 React #31 整页崩
-    return t ? (<div><div className="text-[11px] font-mono text-dim/40">{label}</div><div className={`text-[13px] ${cls ?? 'text-slate-300'}`}>{t}</div></div>) : null;
+  const item = {
+    ...s, name: asText(s.itemName || s.name), category: asText(s.category),
+    gradeDesc: asText(s.gradeDesc ?? s.grade),
+    image: typeof s.image === 'string' && s.image.startsWith('data:image/') ? s.image : undefined,
   };
-  const hasStatGrid = s.origin || s.subType || s.combatStat || s.durability || s.score || s.killCount;
+  const requirement = asText(s.requirement);
+  const affix = asText(s.affix);
+  const isLearn = /技能书|技能卷轴|功法书|秘籍|卷轴|图纸|配方|蓝图|天赋碎片|知识/.test([s.subType, item.category, item.name].join(''));
   return (
-    <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-md rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[85dvh]">
-        <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-edge bg-panel">
-          <span className="text-amber-300/80 text-lg">📦</span>
+    <div data-sheet-veil="" className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <ItemSurface item={item} sheet="Channel" className="max-w-md max-h-[85dvh]">
+        <header data-sheet-head="" className="flex items-center border-b">
+          <ItemSeal category={item.category}/>
           <div className="flex-1 min-w-0">
-            <div className={`text-sm font-bold truncate ${gradeNameClass(s.gradeDesc)}`}>{s.itemName || '物品'}</div>
-            <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
-              {s.category && <span className="text-[11px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim/60">{s.category}{s.subType ? `·${s.subType}` : ''}</span>}
-              {s.gradeDesc && <span className={`text-[11px] font-mono ${gradeBadgeClass(s.gradeDesc)}`}>{s.gradeDesc}</span>}
-              {s.qty > 1 && <span className="text-[11px] font-mono text-dim/50">×{s.qty}</span>}
+            <div data-sheet-title="" className="truncate">{item.name || '物品'}</div>
+            <div className="item-meta">
+              {item.category && <span>{item.category}{s.subType ? '·' + asText(s.subType) : ''}</span>}
+              {item.gradeDesc && <span>{item.gradeDesc}</span>}
+              {s.qty > 1 && <span>×{s.qty}</span>}
             </div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {hasStatGrid && (
-            <div className="grid grid-cols-2 gap-3 bg-panel2 rounded-xl p-3 border border-edge/40">
-              <F label="产地" value={s.origin} />
-              <F label="类型" value={s.subType} />
-              <F label="攻击/防御" value={asText(s.combatStat)} cls="font-mono text-amber-300/90" />
-              <F label="耐久度" value={s.durability} cls="font-mono text-slate-300" />
-              <F label="评分" value={s.score} cls="font-mono text-emerald-300/90" />
-              <F label="杀敌数量" value={s.killCount} cls="font-mono text-blood/90" />
-            </div>
-          )}
-          <F label="装备需求" value={s.requirement} cls="text-sky-200/80" />
-          <F label="词缀" value={s.affix} cls="text-amber-200/85" />
-          {(() => {
-            // 技能书/卷轴/图纸/天赋碎片：把「效果」当作"学习内容"突出展示
-            const isLearn = /技能书|技能卷轴|功法书|秘籍|卷轴|图纸|配方|蓝图|天赋碎片|知识/.test(`${s.subType ?? ''}${s.category ?? ''}${s.itemName ?? ''}`);
-            if (!s.effect) return null;
-            return (
-              <div>
-                <div className="text-[11px] font-mono text-dim/40">{isLearn ? '📖 学习内容 / 用途' : '效果'}</div>
-                <div className={`text-[13px] leading-relaxed border rounded-lg p-2 ${isLearn ? 'text-sky-200/90 bg-sky-900/10 border-sky-500/25' : 'text-dim/80 bg-panel2 border-edge/40'}`}>{asText(s.effect)}</div>
-              </div>
-            );
-          })()}
-          {s.intro && <div><div className="text-[11px] font-mono text-dim/40">简介</div><div className="text-[13px] text-dim/55 italic border-l-2 border-edge/40 pl-2">{s.intro}</div></div>}
-          <div>
-            <div className="text-[11px] font-mono text-dim/40">外观（生图依据）</div>
-            {s.appearance
-              ? <div className="text-[13px] text-dim/60 italic border-l-2 border-edge/40 pl-2">{s.appearance}</div>
-              : <div className="text-[12px] text-dim/30 italic border-l-2 border-edge/30 pl-2">（卖家未提供外观）</div>}
-          </div>
+        <div className="item-body flex-1 overflow-y-auto p-4 space-y-3">
+          <ItemShowcase item={item}/>
+          <ItemStats item={item}/>
+          {requirement && <ItemField label="装备需求">{requirement}</ItemField>}
+          {affix && <ItemField label="词缀" feature>{affix}</ItemField>}
+          {s.effect && <ItemField label={isLearn ? '📖 学习内容 / 用途' : '效果'} feature>{asText(s.effect)}</ItemField>}
+          {s.intro && <ItemField label="简介">{asText(s.intro)}</ItemField>}
+          <ItemField label="外观（生图依据）">{asText(s.appearance) || '（卖家未提供外观）'}</ItemField>
         </div>
-        <div className="shrink-0 px-4 py-3 border-t border-edge bg-panel/60 flex items-center gap-2">
+        <footer className="item-tools item-trade">
           {p.fromName && <span className="text-[12px] font-mono text-dim/50 truncate">卖家：{p.fromName}</span>}
           <span className="flex-1" />
           {p.price != null && p.price !== '' && <span className="text-amber-300 font-bold font-mono">{p.price} {p.currency ?? '乐园币'}</span>}
-          {p.action && <button onClick={() => { p.action!(); onClose(); }} className="px-3 py-1.5 rounded border border-emerald-600/50 text-emerald-300 hover:bg-emerald-900/30 text-sm font-mono transition-colors">{p.actionLabel ?? '购买'}</button>}
-        </div>
-      </div>
+          {p.action && <button data-item-action="primary" onClick={() => { p.action!(); onClose(); }} className="px-3 py-1.5 rounded border border-emerald-600/50 text-emerald-300 hover:bg-emerald-900/30 text-sm font-mono transition-colors">{p.actionLabel ?? '购买'}</button>}
+        </footer>
+      </ItemSurface>
     </div>
   );
 }
@@ -162,7 +147,7 @@ function MessageCard({ m, onBuy, onAcceptQuote, onCancel, onDetail, onReply, onJ
             className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/30 text-amber-300/70 hover:bg-amber-900/20 transition-colors">⭐ 加好友</button>
         )}
       </div>
-      {isMine && m.replyToName && <div className="text-[11px] font-mono text-god/50 mb-0.5">↩ 回复 @{m.replyToName}</div>}
+      {m.replyToName && <div className="text-[11px] font-mono text-god/50 mb-0.5">↩ 回复 @{m.replyToName}</div>}
       {m.authorPersona && !isMine && <div className="text-[11px] font-mono text-dim/40 mb-0.5">性格·{m.authorPersona}</div>}
       {m.report ? (
         /* 📣 战报卡（竞技场/讨伐·借鉴Zsd对阵卡片）：结构化对阵卡代替纯文本（content 留作舆论回注素材） */
@@ -355,7 +340,7 @@ function PriceHint({ mode, sels, grade, qty, price, currency }: {
 
 function PostForm({ mode, onClose, onPosted }: { mode: 'buy' | 'sell'; onClose: () => void; onPosted: () => void }) {
   const items = useItems((s) => s.items);
-  const sellable = items.filter((it) => !it.equipped);
+  const sellable = items.filter((it) => !it.equipped && !it.locked && !it.archived && it.quantity > 0);
   const [itemName, setItemName] = useState('');
   const [grade, setGrade] = useState('');
   const [qty, setQty] = useState('1');
@@ -397,12 +382,12 @@ function PostForm({ mode, onClose, onPosted }: { mode: 'buy' | 'sell'; onClose: 
 
   const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 focus:outline-none focus:border-god/50';
   return (
-    <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-sm rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden">
-        <div className="px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
+      <div data-sheet="Channel" className="w-full max-w-sm rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden">
+        <div data-sheet-head="" className="px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
           <span className="text-amber-300/80 text-lg">{mode === 'buy' ? '🛒' : '🏷'}</span>
-          <span className="text-base font-bold text-slate-100">{mode === 'buy' ? '发布求购帖' : '发布出售帖'}</span>
+          <span data-sheet-title="" className="text-base font-bold text-slate-100">{mode === 'buy' ? '发布求购帖' : '发布出售帖'}</span>
         </div>
         <div className="px-5 py-4 space-y-2.5">
           {mode === 'buy' ? (
@@ -429,7 +414,7 @@ function PostForm({ mode, onClose, onPosted }: { mode: 'buy' | 'sell'; onClose: 
             <>
               <div>
                 <div className="text-[11px] font-mono text-dim/50 mb-0.5 flex items-center justify-between">
-                  <span>出售物品 *（未装备·可多选打包成套装）</span>
+                  <span>出售物品 *（未装备、未锁定，可多选）</span>
                   {selItems.length > 0 && <span className="text-amber-300/70">已选 {selItems.length} 件</span>}
                 </div>
                 {sellable.length === 0
@@ -504,10 +489,10 @@ function InviteDialog({ m, onInvite, onClose, onJoined }: {
     } finally { setBusy(false); }
   }
   return (
-    <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-sm rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden">
-        <div className="px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
-          <span className="text-cyan-300/80 text-lg">➕</span><span className="text-base font-bold text-slate-100">邀请入队</span>
+    <div data-sheet-veil="" className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="Channel" className="w-full max-w-sm rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden">
+        <div data-sheet-head="" className="px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
+          <span className="text-cyan-300/80 text-lg">➕</span><span data-sheet-title="" className="text-base font-bold text-slate-100">邀请入队</span>
         </div>
         <div className="px-5 py-4 space-y-2.5">
           <div className="text-[12px] font-mono text-dim/60 flex items-center gap-1.5 flex-wrap">
@@ -545,7 +530,7 @@ function InviteDialog({ m, onInvite, onClose, onJoined }: {
   );
 }
 
-export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPaper, onSearch, onSolicit, onPost, onMoreReplies, onOpenShop, onJoin, onInvite, onDm, onDmQuote, onAddFriend }: { onClose: () => void; onRefresh: (force?: boolean) => void; onNewsRefresh?: () => Promise<{ ok: boolean; msg: string }>; onPaper?: () => Promise<{ ok: boolean; msg: string }>; onSearch?: (q: string) => Promise<{ ok: boolean; msg: string; hits: import('../systems/paradiseSearch').SearchHit[] }>; onSolicit?: () => void; onPost?: (channel: ChannelKey, content: string, replyTo?: { authorName: string; content: string }) => Promise<void>; onMoreReplies?: (m: ChannelMessage) => void | Promise<void>; onOpenShop?: () => void; onJoin?: (m: ChannelMessage) => void; onInvite?: (m: ChannelMessage, text: string) => Promise<{ accept: boolean; reason: string }>; onDm?: (m: ChannelMessage) => void; onDmQuote?: (q: ChannelQuote) => void; onAddFriend?: (m: ChannelMessage) => Promise<{ ok: boolean; msg: string }> }) {
+export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPaper, onSearch, onSolicit, onPost, onMoreReplies, onOpenShop, onJoin, onInvite, onDm, onDmQuote, onAddFriend }: { onClose: () => void; onRefresh: (force?: boolean) => void; onNewsRefresh?: () => Promise<{ ok: boolean; msg: string }>; onPaper?: () => Promise<{ ok: boolean; msg: string }>; onSearch?: (q: string) => Promise<{ ok: boolean; msg: string; hits: import('../systems/paradiseSearch').SearchHit[] }>; onSolicit?: () => void; onPost?: (channel: ChannelKey, content: string, replyTo?: { authorName: string; content: string }) => Promise<void>; onMoreReplies?: (m: ChannelMessage) => void | Promise<void>; onOpenShop?: () => void; onJoin?: (m: ChannelMessage) => string | void; onInvite?: (m: ChannelMessage, text: string) => Promise<{ accept: boolean; reason: string }>; onDm?: (m: ChannelMessage) => void; onDmQuote?: (q: ChannelQuote) => void; onAddFriend?: (m: ChannelMessage) => Promise<{ ok: boolean; msg: string }> }) {
   const messages   = useChannel((s) => s.messages);
   const refreshing = useChannel((s) => s.refreshing);
   const channels   = useChannel((s) => s.settings.channels);
@@ -564,7 +549,11 @@ export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPape
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
   const [inviteTarget, setInviteTarget] = useState<ChannelMessage | null>(null);
   function flash(ok: boolean, text: string) { setToast({ ok, text }); setTimeout(() => setToast(null), 4000); }
-  function doJoin(m: ChannelMessage) { if (!onJoin) return; onJoin(m); flash(true, `${m.authorName} 加入了你的临时队伍`); }
+  function doJoin(m: ChannelMessage) {
+    if (!onJoin) return;
+    if (onJoin(m) === '') { flash(false, '招募帖已失效或对方已经入队。'); return; }
+    flash(true, `${m.authorName} 加入了你的临时队伍`);
+  }
   function doAddFriend(m: ChannelMessage) { if (!onAddFriend) return; onAddFriend(m).then((r) => flash(r.ok, r.msg)); }
 
   const [speakText, setSpeakText] = useState('');
@@ -594,75 +583,75 @@ export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPape
     else if (m.kind === 'buy') flash(true, `已买下「${q.itemName ?? m.offer?.itemName ?? '物品'}」，花费 ${r.price} ${r.currency}`);
     else if (isBarterQuote(m, q)) flash(true, `已换得「${q.itemName ?? '物品'}」${(r.price ?? 0) > 0 ? `+找补 ${r.price} ${r.currency}` : '（平换）'}，付出「${m.offer?.itemName ?? '物品'}」`);
     else flash(true, `已卖出「${m.offer?.itemName ?? '物品'}」，收入 ${r.price} ${r.currency}`);
-    if (r.ok) setTimeout(() => removeMessage(m.id), 600);   // 成交后删除该求购/出售帖（不再保留"已成交"记录）
+    const closed = r.ok && useChannel.getState().messages.find(row => row.id === m.id && row.fulfilled);
+    if (closed) setTimeout(() => {
+      if (useChannel.getState().messages.includes(closed)) removeMessage(m.id);
+    }, 600);
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+      <div data-sheet="Channel" className="atlas-view atlas-channel w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
 
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/70 text-lg">📡</span>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="channel" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">公共频道</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">公共频道</div>
             <div className="text-[12px] font-mono text-dim/60 truncate">轮回乐园·契约者公共广场　交易帖可一键成交</div>
           </div>
-          <span className="shrink-0 text-[11px] font-mono text-amber-300/80 whitespace-nowrap" title="当前余额">
-            💰 {currency.乐园币} · 魂 {currency.灵魂钱币}
-          </span>
           <button onClick={() => onRefresh(true)} disabled={refreshing || !enabled}
             title="刷新一批新帖子" className="text-[12px] font-mono px-2.5 py-1 rounded border border-god/40 text-god hover:bg-god/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
-            {refreshing ? '刷新中…' : '🔄'}
+            {refreshing ? '刷新中…' : '刷新'}
           </button>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         {/* 频道 tab + 发帖按钮 */}
-        <div className="shrink-0 flex gap-1 px-4 py-2 border-b border-edge bg-panel flex-wrap items-center">
+        <div className="atlas-tabs shrink-0 flex gap-1 px-4 py-2 border-b border-edge bg-panel flex-wrap items-center">
           {tabs.map((d) => {
             const n = messages.filter((m) => m.channel === d.key).length;
             return (
-              <button key={d.key} onClick={() => { setTab(d.key); setReplyTarget(null); }} title={d.desc}
+              <button aria-pressed={tab === d.key} key={d.key} onClick={() => { setTab(d.key); setReplyTarget(null); }} title={d.desc}
                 className={`px-3 py-1 rounded text-sm font-mono border transition-colors ${tab === d.key ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-200'}`}>
-                {d.icon}{d.label}{n > 0 ? ` (${n})` : ''}
+                {d.label}{n > 0 ? ` (${n})` : ''}
               </button>
             );
           })}
-          <button onClick={() => { setTab('worldnews'); setReplyTarget(null); }} title="任务世界自己的新闻与论坛——当地媒体在报什么、市井在传什么（与契约者频道是两个世界）"
+          <button aria-pressed={tab === 'worldnews'} onClick={() => { setTab('worldnews'); setReplyTarget(null); }} title="任务世界自己的新闻与论坛——当地媒体在报什么、市井在传什么（与契约者频道是两个世界）"
             className={`px-3 py-1 rounded text-sm font-mono border transition-colors ${tab === 'worldnews' ? 'border-violet-500/60 text-violet-300 bg-violet-500/10' : 'border-edge text-dim hover:text-slate-200'}`}>
-            🌍见闻
+            见闻
           </button>
           {onSearch && (
-            <button onClick={() => { setTab('search'); setReplyTarget(null); }} title="世界内检索：主动查这个世界能查到/打听到的信息（幕后事件搜不出来·标了表象的只有传闻）"
+            <button aria-pressed={tab === 'search'} onClick={() => { setTab('search'); setReplyTarget(null); }} title="世界内检索：主动查这个世界能查到/打听到的信息（幕后事件搜不出来·标了表象的只有传闻）"
               className={`px-3 py-1 rounded text-sm font-mono border transition-colors ${tab === 'search' ? 'border-cyan-500/60 text-cyan-300 bg-cyan-500/10' : 'border-edge text-dim hover:text-slate-200'}`}>
-              🔎检索
+              检索
             </button>
           )}
-          <span className="flex-1" />
+        </div>
+        <div className="atlas-market-tools">
+          <span className="shrink-0 text-[11px] font-mono text-amber-300/80 whitespace-nowrap" title="当前余额">
+            乐园币 {currency.乐园币} · 魂 {currency.灵魂钱币}
+          </span>
           <button onClick={() => setPostMode('buy')} disabled={!enabled}
-            className="px-2.5 py-1 rounded text-sm font-mono border border-amber-600/40 text-amber-300 hover:bg-amber-900/20 disabled:opacity-40 transition-colors">🛒 求购</button>
+            className="px-2.5 py-1 rounded text-sm font-mono border border-amber-600/40 text-amber-300 hover:bg-amber-900/20 disabled:opacity-40 transition-colors">求购</button>
           <button onClick={() => setPostMode('sell')} disabled={!enabled}
-            className="px-2.5 py-1 rounded text-sm font-mono border border-amber-600/40 text-amber-300 hover:bg-amber-900/20 disabled:opacity-40 transition-colors">🏷 出售</button>
+            className="px-2.5 py-1 rounded text-sm font-mono border border-amber-600/40 text-amber-300 hover:bg-amber-900/20 disabled:opacity-40 transition-colors">出售</button>
           {onOpenShop && <button onClick={onOpenShop} disabled={!enabled}
-            className="px-2.5 py-1 rounded text-sm font-mono border border-god/40 text-god hover:bg-god/10 disabled:opacity-40 transition-colors">🏪 系统商店</button>}
+            className="px-2.5 py-1 rounded text-sm font-mono border border-god/40 text-god hover:bg-god/10 disabled:opacity-40 transition-colors">系统商店</button>}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+        <div className="atlas-channel-posts flex-1 overflow-y-auto p-4 space-y-2">
           {tab === 'search' ? (
             <SearchView onSearch={onSearch} />
           ) : tab === 'worldnews' ? (
             <WorldNewsView onRefresh={onNewsRefresh} onPaper={onPaper} />
           ) : !enabled ? (
-            <div className="py-16 text-center text-dim/40 text-sm font-mono border border-dashed border-edge rounded-xl">
-              公共频道已停用
-              <div className="mt-2"><button onClick={() => openSettingsPage('channel-manager')} className="text-god/80 underline underline-offset-2 hover:text-god">在「设置 → 变量管理 → 📡 公共频道」开启 →</button></div>
-            </div>
+            <AtlasEmpty id="channel" title="公共频道已停用" action={<button onClick={() => openSettingsPage('channel-manager')}>设置公共频道</button>} />
           ) : list.length === 0 ? (
-            <div className="py-16 text-center text-dim/40 text-sm font-mono border border-dashed border-edge rounded-xl">
-              {refreshing ? '正在生成频道动态…' : '暂无频道动态'}
-              {!refreshing && <div className="mt-2 text-dim/30">点「🔄」生成帖子，或「🛒 求购 / 🏷 出售」自己挂单</div>}
-            </div>
+            <AtlasEmpty id="channel" title={refreshing ? '正在生成频道动态…' : '暂无频道动态'}>
+              {!refreshing && '点「刷新」生成帖子，也可以通过求购或出售自行挂单。'}
+            </AtlasEmpty>
           ) : (
             list.map((m) => <MessageCard key={m.id} m={m} onBuy={setConfirmMsg} onAcceptQuote={doAcceptQuote} onCancel={removeMessage} onDetail={setDetail} onReply={enabled && onPost && tab !== 'system' ? startReply : undefined} onMoreReplies={enabled && tab !== 'system' ? onMoreReplies : undefined} onJoin={enabled && onJoin ? doJoin : undefined} onInviteClick={enabled && onInvite ? setInviteTarget : undefined} onDm={enabled ? onDm : undefined} onDmQuote={enabled ? onDmQuote : undefined} onAddFriendClick={enabled && onAddFriend ? doAddFriend : undefined} />)
           )}
@@ -684,7 +673,7 @@ export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPape
                 value={speakText}
                 onChange={(e) => setSpeakText(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !speaking) doSpeak(); }}
-                placeholder={replyTarget ? `回复 ${replyTarget.authorName}…（TA 会先回你，其他人再插嘴）` : `在「${CHANNEL_DEFS.find((d) => d.key === tab)?.label ?? ''}」频道发言…（发完会收到契约者回复）`}
+                placeholder={replyTarget ? `回复 ${replyTarget.authorName}…（公开回复，其他人也能接话）` : `在「${CHANNEL_DEFS.find((d) => d.key === tab)?.label ?? ''}」频道发言…（发完会收到契约者回复）`}
                 disabled={speaking}
                 className="flex-1 input-base text-sm" />
               <button onClick={doSpeak} disabled={speaking || !speakText.trim()}
@@ -708,17 +697,17 @@ export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPape
 
       {/* 购买确认（NPC 出售帖）*/}
       {confirmMsg && confirmMsg.offer && (
-        <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+        <div data-sheet-veil="" className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={(e) => { if (e.target === e.currentTarget) setConfirmMsg(null); }}>
-          <div className="w-full max-w-sm rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden">
-            <div className="px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
+          <div data-sheet="Channel" className="w-full max-w-sm rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden">
+            <div data-sheet-head="" className="px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
               <span className="text-emerald-300/80 text-lg">💰</span>
-              <span className="text-base font-bold text-slate-100">确认购买</span>
+              <span data-sheet-title="" className="text-base font-bold text-slate-100">确认购买</span>
             </div>
             <div className="px-5 py-4 text-[13px] text-slate-300 leading-relaxed space-y-1">
               <div>向 <span className="text-slate-100">{confirmMsg.authorName}</span> 购买：</div>
               <div className="text-amber-200/90 font-semibold">{confirmMsg.offer.itemName}{confirmMsg.offer.gradeDesc ? `（${confirmMsg.offer.gradeDesc}）` : ''}{(confirmMsg.offer.qty ?? 1) > 1 ? ` ×${confirmMsg.offer.qty}` : ''}</div>
-              <div>花费：<span className="text-amber-300 font-bold">{parseChannelPrice(confirmMsg.offer.price)} {normChannelCurrency(confirmMsg.offer.currency)}</span>　（当前 {currency[normChannelCurrency(confirmMsg.offer.currency)]}）</div>
+              <div>花费：<span className="text-amber-300 font-bold">{parseChannelPrice(confirmMsg.offer.price)} {normChannelCurrency(confirmMsg.offer.currency, confirmMsg.offer.price)}</span>　（当前 {currency[normChannelCurrency(confirmMsg.offer.currency, confirmMsg.offer.price)]}）</div>
             </div>
             <div className="px-5 py-3 border-t border-edge bg-panel/60 flex justify-end gap-2">
               <button onClick={() => setConfirmMsg(null)}

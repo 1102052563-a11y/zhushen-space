@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="100" viewBox="0 0 192 100" fill="none" stroke="#78e6ff" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <path id="glint" stroke="none" d="M0-7Q.4-.5 5 0Q.4.5 0 7Q-.4.5-5 0Q-.4-.5 0-7Z"/><g id="shard">
+      <path d="M0 0-13-25-10-48 0-63 12-48 14-28Z" fill="#2097ea" fill-opacity=".34"/>
+      <path d="M0-63-3-42 12-48 3-30 0 0-3-42-10-48-8-27Z" fill="#a0edff" fill-opacity=".48"/>
+      <path d="M-13-25-3-42 14-28M-10-48 12-48M-3-42 0 0"/>
+      <path d="M0-63 12-48-3-42Z" fill="#e1fcff" fill-opacity=".72"/>
+    </g>
+    <g id="facet"><use href="#shard" transform="rotate(-30) scale(.63)"/><use href="#shard" transform="rotate(32) scale(.78)"/><use href="#shard"/></g>
+  </defs>
+  <g opacity="1">
+    <path d="M5 84 36 76 73 48 109 35 156 40 198 10M18 85 42 78 85 45 129 35 155 38 194 17M0 28 78 66 184 103M12 14 183 93M17 21 101 60 155 99" opacity=".58"/>
+    <path d="M35 75 65 60 115 85 97 97Z M40 83 118 85 150 97Z" fill="#239be7" fill-opacity=".42"/>
+    <use href="#shard" transform="translate(126 87) rotate(-68) scale(1.05)"/>
+    <use href="#shard" transform="translate(127 88) rotate(-35) scale(1.14)"/>
+    <use href="#shard" transform="translate(126 88) rotate(42) scale(1.25)"/>
+    <use href="#shard" transform="translate(130 88) rotate(64) scale(1.12)"/>
+    <use href="#shard" transform="translate(125 88) rotate(9) scale(1.4)"/>
+    <use href="#shard" transform="translate(133 94) rotate(28) scale(0.72)"/>
+    <use href="#shard" transform="translate(120 90) rotate(-23) scale(0.76)"/>
+    <use href="#shard" transform="translate(91 96) rotate(-61) scale(0.65)"/>
+    <path d="M79 9 90 21 84 33 74 22ZM170 4 173 17 165 25 164 11ZM59 47 64 40 72 51Z" fill="#87afff" opacity=".87"/>
+    <g fill="white"><use href="#glint" transform="translate(105 26) rotate(0) scale(0.9)"/>
+    <use href="#glint" transform="translate(159 16) rotate(0) scale(0.8)"/>
+    <use href="#glint" transform="translate(129 26) rotate(0) scale(1.3)"/>
+    <use href="#glint" transform="translate(85 65) rotate(0) scale(0.76)"/>
+    <use href="#glint" transform="translate(48 33) rotate(0) scale(0.6)"/>
+    <use href="#glint" transform="translate(183 32) rotate(0) scale(0.5)"/>
+    <use href="#glint" transform="translate(60 84) rotate(0) scale(1.2)"/>
+    <use href="#glint" transform="translate(114 90) rotate(0) scale(0.7)"/></g>
+  </g>
+</svg>

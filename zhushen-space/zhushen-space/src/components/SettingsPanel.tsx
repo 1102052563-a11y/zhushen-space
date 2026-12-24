@@ -1,3 +1,4 @@
+import { generationScope } from '../systems/generationDiagnostics';
 import { lazy, Suspense, useRef, useState, useEffect, type ChangeEvent } from 'react';
 import { useSettings, endpointToConfig, type WorldBook, type WorldBookEntry, type TextGenPreset, type STPromptEntry, type RegexScript, type ApiEndpoint } from '../store/settingsStore';
 import { apiChatFallback, fetchWithProxy, gwProxyBase } from '../systems/apiChat';
@@ -8,844 +9,80 @@ import { backgroundQueue } from '../systems/apiThrottle';
 import { reloadGame } from '../platform/storageLifecycle';
 import { chatUrlFor, modelsFetchArgs, endsWithVersionSegment, normalizeApiBase, OMITTABLE_PARAMS } from '../systems/apiUrl';
 import { READING_FONTS, readingFontStack } from '../systems/readingFonts';
-import { UI_THEMES } from '../systems/uiThemes';
+import {
+  COMBAT_PROMPT_BUDGETS, COMBAT_WORLD_BOOK_BUDGETS, PROMPT_BUDGETS, WORLD_BOOK_BUDGETS, type PromptMode,
+} from '../systems/promptBudget';
+import { UI_THEMES, themeLabel } from '../systems/uiThemes';
+import { ParadisePalette } from './ParadiseDesign';
 import { toSTPreset, toStRegexScript, toStRegexScripts } from '../systems/stPresetExport';
 import { runRegexReplace, compileFindRegex } from '../systems/regexEngine';   // 正则试跑预览：与 App.applyRegex 同一编译/替换引擎，预览即实况
 // 本地网关（仿 SillyTavern 本地后端）：?raw 内嵌脚本源码 → 设置页一键下载，玩家不需要 clone 仓库；与 tools/ 下文件同源零漂移
 import localGatewaySrc from '../../tools/local-gateway/local-gateway.mjs?raw';
 import localGatewayBat from '../../tools/local-gateway/启动本地网关.bat?raw';
 import { ADVANCE_PRESET_BUILTINS, PLOT_CHOICES_RULE } from '../promptRules';
-import { useDbAdvance, clampWaitSec } from '../store/dbAdvanceStore';   // 数据库推进管线（Stitches 规划层）
 import { useTheater } from '../store/theaterStore';   // 🎭 小剧场·花样模板库
 import PromptCenterPanel, { LintHints } from './PromptCenterPanel';   // 预设中心：各功能主提示词编辑页；LintHints=🩺 模板语法体检提示条
 import { seedInitialVars } from '../systems/initialVars';   // 🌱 [初始变量] 内容包种子（世界书区按钮）
-import DbAdvancePresetEditor from './DbAdvancePresetEditor';   // 数据库推进预设编辑器（缝破限/改模块提示词）
+import SettingsFrame from './SettingsFrame';
+import { PreferenceSwitch } from './SettingsOverview';
+import type { VariableModeSettingsProps } from './VariableModeSettings';
+import MvuSettings from './MvuSettings';
+import { resolveRoute, type GeneralTab, type SettingsRoute, type StyleTab } from './settingsCatalog';
+import './AppearanceSettings.css';
+import './SettingsApi.css';
 import VariableManager from './VariableManager';
 import ApiRoutePicker from './ApiRoutePicker';
-import { useAgentSkills, inScope } from '../store/agentSkillStore';   // Agent 子代理/技能资产（预设内嵌·P3）
 import ApiSlotAudit from './ApiSlotAudit';
-import DbAdvanceInspector from './DbAdvanceInspector';
 import { exportGlossary, parseGlossaryImport } from '../i18n/glossaryIO';
-import ItemManager from './ItemManager';
-import PlayerManager from './PlayerManager';
-import NpcManager from './NpcManager';
-import PetManager from './PetManager';
-import EntryJudgeManager from './EntryJudgeManager';
-import FactionManager from './FactionManager';
-import TerritoryManager from './TerritoryManager';
-import AdventureTeamManager from './AdventureTeamManager';
-import CosmosManager from './CosmosManager';
-import MemoryManager from './MemoryManager';
-import MiscManager from './MiscManager';
-import QuestManager from './QuestManager';
-import MapManager from './MapManager';
-import DiceManager from './DiceManager';
-import CombatManager from './CombatManager';
-import ArenaManager from './ArenaManager';
-import EnhanceManager from './EnhanceManager';
-import CasinoManager from './CasinoManager';
-import CraftManager from './CraftManager';
-import AbyssManager from './AbyssManager';
-import SkillTreeManager from './SkillTreeManager';
-import SubProfTreeManager from './SubProfTreeManager';
-import TableManager from './TableManager';
-import JoyManager from './JoyManager';
-import NovelVecManager from './NovelVecManager';
-import WorldCodexManager from './WorldCodexManager';
-import ChannelManager from './ChannelManager';
-import ImageGenManager from './ImageGenManager';
-import { useMisc } from '../store/miscStore';
-import { useNovelVec } from '../store/novelVecStore';
-import { buildMemPool, inspectVectors, ensureVectors as factVecEnsure, vecStatus as factVecStatus, clearAllVectors as factVecClear, loadAll as factVecLoadAll } from '../systems/factVec';
-import { chronicleRecallCorpus } from '../systems/tablePrompt';   // 纪要召回语料（与 App 正文召回同一池口径）
+import SettingsManagerPage, { isManagerPage } from './SettingsManagerPage';
+const StoryMemorySettings = lazy(() => import('./StoryMemorySettings'));
 
 const DesktopUpdatePanel = lazy(() => import('./DesktopUpdatePanel'));
+const WebUpdatesPage = lazy(() => import('./WebUpdatesPage'));
 const ResourcePacksPanel = lazy(() => import('./ResourcePacksPanel'));
+const PluginSettings = lazy(() => import('./PluginSettings'));
 
 interface SettingsPanelProps {
+  webUpdateBlock?: string;
+  variableMode: VariableModeSettingsProps;
   onClose: () => void;
   onOpenSaveLoad: () => void;   // 打开存档管理面板（导出/导入/重置游戏数据；逻辑复用 SaveLoadPanel）
   initialPage?: string;         // P4·空态深链：面板经 navBus.openSettingsPage 请求直达的子页（如 'arena-manager'）
 }
 
-type Page = 'resource-packs' | 'desktop-updates' | 'model-tasks' | 'home' | 'world-detail' | 'textgen-detail' | 'regex-detail' | 'general' | 'variables' | 'table-manager' | 'item-manager' | 'player-manager' | 'npc-manager' | 'pet-manager' | 'entry-judge-manager' | 'faction-manager' | 'territory-manager' | 'team-manager' | 'cosmos-manager' | 'memory-manager' | 'misc-manager' | 'quest-manager' | 'map-manager' | 'channel-manager' | 'novelvec-manager' | 'codex-manager' | 'dice-manager' | 'combat-manager' | 'arena-manager' | 'enhance-manager' | 'skilltree-manager' | 'subprof-manager' | 'joy-manager' | 'casino-manager' | 'abyss-manager' | 'craft-manager' | 'narrative-memory' | 'vector-memory' | 'image-gen' | 'appearance' | 'prompt-center';
-type Tab = 'worldbook' | 'api' | 'prompt' | 'preset' | 'agent-preset' | 'global-regex' | 'preset-regex';
-
-function DetailLayout({ title, onBack, tabs, activeTab, onTab, children }: {
-  title: string;
-  onBack: () => void;
-  tabs: { key: Tab; label: string; icon: string }[];
-  activeTab: Tab;
-  onTab: (t: Tab) => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-      <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-        <button onClick={onBack} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-          ← 系统设置
-        </button>
-        <span className="text-sm font-mono text-dim">{title}</span>
-        <div className="w-20" />
-      </header>
-      <div className="flex flex-col lg:flex-row flex-1 overflow-hidden">
-        <nav className="shrink-0 w-40 max-lg:w-full max-lg:flex max-lg:overflow-x-auto border-r max-lg:border-r-0 max-lg:border-b border-edge bg-panel py-4 max-lg:py-2 space-y-1 max-lg:space-y-0 max-lg:gap-1 px-2">
-          {tabs.map((item) => (
-            <button
-              key={item.key}
-              onClick={() => onTab(item.key)}
-              className={`w-full max-lg:w-auto max-lg:shrink-0 max-lg:whitespace-nowrap flex items-center gap-2 px-3 py-2.5 rounded text-sm transition-colors text-left ${
-                activeTab === item.key ? 'bg-god/10 text-god border border-god/30' : 'text-dim hover:text-slate-200 hover:bg-panel2'
-              }`}
-            >
-              <span className="text-sm">{item.icon}</span>
-              {item.label}
-            </button>
-          ))}
-        </nav>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">{children}</div>
-      </div>
-    </div>
-  );
-}
-
-export default function SettingsPanel({ onClose, onOpenSaveLoad, initialPage }: SettingsPanelProps) {
-  const [page, setPage] = useState<Page>((initialPage as Page) || 'home');
-  const [tab, setTab] = useState<Tab>('worldbook');
-  // P4·空态深链：设置已打开时又收到新的直达请求 → 跟随切页（首开由 useState 初值处理）
-  useEffect(() => { if (initialPage) setPage(initialPage as Page); }, [initialPage]);
-
-  if (page === 'prompt-center') { return <PromptCenterPanel onClose={() => setPage('home')} />; }
-
-  if (page === 'general' || ((page === 'model-tasks' || page === 'desktop-updates' || page === 'resource-packs') && isDesktop())) {
-    const titles = { general: '综合设置', 'model-tasks': 'AI 任务中心', 'desktop-updates': '版本与更新', 'resource-packs': '资源管理中心' };
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('home')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 系统设置
-          </button>
-          <span className="text-sm font-mono text-dim">{titles[page]}</span>
-          {page === 'model-tasks' ? <button type="button" className="text-sm text-god" onClick={onClose}>返回游戏</button> : <div className="w-20" />}
-        </header>
-        <div key={page} className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <div className={page === 'resource-packs' ? 'max-w-3xl mx-auto' : 'max-w-xl mx-auto'}>
-            {page === 'resource-packs' ?
-              <Suspense fallback={<p className="text-sm text-dim">正在读取资源清单…</p>}><ResourcePacksPanel /></Suspense> :
-              page === 'general' ? <GeneralSettingsSection /> : page === 'desktop-updates' ?
-              <Suspense fallback={<p className="text-sm text-dim">正在读取更新设置…</p>}><DesktopUpdatePanel /></Suspense> : <>
-              <ModelTaskPanel />
-              <ApiThrottleSection />
-            </>}
-          </div>
-        </div>
-      </div>
-    );
+export default function SettingsPanel({ onClose, onOpenSaveLoad, initialPage, variableMode, webUpdateBlock }: SettingsPanelProps) {
+  const [route, setRoute] = useState<SettingsRoute>(() => resolveRoute(initialPage));
+  useEffect(() => { if (initialPage) setRoute(resolveRoute(initialPage)); }, [initialPage]);
+  const { page, tab } = route;
+  function content() {
+    if (isManagerPage(page)) return <SettingsManagerPage page={page} />;
+    switch (page) {
+      case 'general': return <GeneralSettingsSection tab={(tab ?? 'chat') as GeneralTab} variableMode={variableMode} />;
+      case 'audio': return <SoundSettings />;
+      case 'plugins': return <Suspense fallback={<p role="status">正在读取插件设置…</p>}><PluginSettings /></Suspense>;
+      case 'appearance': return <AppearanceSettingsSection tab={(tab ?? 'theme') as StyleTab} setTab={next => setRoute({ page, tab: next })} />;
+      case 'variables': return <VariableManager onOpen={id => setRoute({ page: id })} />;
+      case 'story-memory': return <Suspense fallback={<p role="status">正在读取记忆设置…</p>}><StoryMemorySettings /></Suspense>;
+      case 'prompt-center': return <PromptCenterPanel />;
+      case 'resource-packs': return <Suspense fallback={<p role="status">正在读取资源清单…</p>}><ResourcePacksPanel /></Suspense>;
+      case 'desktop-updates': return <Suspense fallback={<p role="status">正在读取更新设置…</p>}><DesktopUpdatePanel /></Suspense>;
+      case 'web-updates': return <Suspense fallback={<p role="status">正在读取更新设置…</p>}><WebUpdatesPage blocked={webUpdateBlock} onSave={onOpenSaveLoad} /></Suspense>;
+      case 'model-tasks': return <div className="space-y-6"><ModelTaskPanel /><ApiThrottleSection /></div>;
+      case 'world-detail':
+        if (tab === 'api') return <ApiSection />;
+        if (tab === 'prompt') return <PromptSection />;
+        return <WorldSection />;
+      case 'regex-detail': return tab === 'preset-regex' ? <PresetRegexSection /> : <GlobalRegexSection />;
+      case 'textgen-detail':
+        if (tab === 'api') return <TextApiSection />;
+        if (tab === 'preset') return <TextPresetSection />;
+        return <TextWorldSection />;
+      case 'home': return null;
+    }
   }
-
-  if (page === 'appearance') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('home')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 系统设置
-          </button>
-          <span className="text-sm font-mono text-dim">界面外观</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <div className="max-w-xl mx-auto">
-            <AppearanceSettingsSection />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'narrative-memory') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('home')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 系统设置
-          </button>
-          <span className="text-sm font-mono text-dim">叙事记忆</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <div className="max-w-2xl mx-auto">
-            <NarrativeMemorySettings />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'vector-memory') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('home')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 系统设置
-          </button>
-          <span className="text-sm font-mono text-dim">向量记忆</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <div className="max-w-2xl mx-auto">
-            <VectorMemorySettings />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'image-gen') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('home')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 系统设置
-          </button>
-          <span className="text-sm font-mono text-dim">生图设置</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <div className="max-w-3xl mx-auto">
-            <ImageGenManager />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'variables') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('home')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 系统设置
-          </button>
-          <span className="text-sm font-mono text-dim">变量管理</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <VariableManager
-            onOpenTableManager={() => setPage('table-manager')}
-            onOpenItemManager={() => setPage('item-manager')}
-            onOpenPlayerManager={() => setPage('player-manager')}
-            onOpenNpcManager={() => setPage('npc-manager')}
-            onOpenPetManager={() => setPage('pet-manager')}
-            onOpenEntryJudgeManager={() => setPage('entry-judge-manager')}
-            onOpenFactionManager={() => setPage('faction-manager')}
-            onOpenTerritoryManager={() => setPage('territory-manager')}
-            onOpenTeamManager={() => setPage('team-manager')}
-            onOpenCosmosManager={() => setPage('cosmos-manager')}
-            onOpenMemoryManager={() => setPage('memory-manager')}
-            onOpenMiscManager={() => setPage('misc-manager')}
-            onOpenQuestManager={() => setPage('quest-manager')}
-            onOpenMapManager={() => setPage('map-manager')}
-            onOpenDiceManager={() => setPage('dice-manager')}
-            onOpenCombatManager={() => setPage('combat-manager')}
-            onOpenArenaManager={() => setPage('arena-manager')}
-            onOpenEnhanceManager={() => setPage('enhance-manager')}
-            onOpenCasinoManager={() => setPage('casino-manager')}
-            onOpenAbyssManager={() => setPage('abyss-manager')}
-            onOpenSkillTreeManager={() => setPage('skilltree-manager')}
-            onOpenSubProfManager={() => setPage('subprof-manager')}
-            onOpenCraftManager={() => setPage('craft-manager')}
-            onOpenJoyManager={() => setPage('joy-manager')}
-            onOpenChannelManager={() => setPage('channel-manager')}
-            onOpenNovelVecManager={() => setPage('novelvec-manager')}
-            onOpenWorldCodexManager={() => setPage('codex-manager')}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'item-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">物品管理</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <ItemManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'player-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">主角演化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <PlayerManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'npc-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">NPC 演化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <NpcManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'pet-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">宠物/召唤物演化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <PetManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'entry-judge-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">登场判断</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <EntryJudgeManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'faction-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">势力演化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <FactionManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'territory-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">领地演化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <TerritoryManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'team-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">冒险团演化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <AdventureTeamManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'cosmos-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">万族演化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <CosmosManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'codex-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">世界百科</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <WorldCodexManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'memory-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">生平压缩</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <MemoryManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'misc-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">杂项演化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <MiscManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'quest-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">任务演化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <QuestManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'map-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">地图演化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <MapManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'dice-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">ROLL 点设置</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <DiceManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'combat-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">战斗系统</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <CombatManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'arena-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">竞技场</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <ArenaManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'enhance-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">装备强化</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <EnhanceManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'casino-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">赌场</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <CasinoManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'craft-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">合成工坊</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <CraftManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'abyss-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">深渊地牢</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <AbyssManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'skilltree-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">技能树</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <SkillTreeManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'table-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">表格数据库</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <TableManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'subprof-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">副职业设置</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <SubProfTreeManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'joy-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">欢愉宫</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <JoyManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'channel-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">公共频道</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <ChannelManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'novelvec-manager') {
-    return (
-      <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-        <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-          <button onClick={() => setPage('variables')} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-            ← 变量管理
-          </button>
-          <span className="text-sm font-mono text-dim">向量资料库</span>
-          <div className="w-20" />
-        </header>
-        <div className="flex-1 overflow-y-auto p-6 max-lg:p-3">
-          <NovelVecManager />
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 'world-detail') {
-    return (
-      <DetailLayout
-        title="世界选择"
-        onBack={() => { setPage('home'); setTab('worldbook'); }}
-        tabs={[
-          { key: 'worldbook', label: '世界书',  icon: '📚' },
-          { key: 'api',       label: 'API 配置', icon: '⚡' },
-          { key: 'prompt',    label: '提示词',   icon: '📝' },
-        ]}
-        activeTab={tab}
-        onTab={setTab}
-      >
-        {tab === 'worldbook' && <WorldSection />}
-        {tab === 'api'       && <ApiSection />}
-        {tab === 'prompt'    && <PromptSection />}
-      </DetailLayout>
-    );
-  }
-
-  if (page === 'regex-detail') {
-    return (
-      <DetailLayout
-        title="正则"
-        onBack={() => { setPage('home'); setTab('global-regex'); }}
-        tabs={[
-          { key: 'global-regex', label: '全局正则', icon: '🌐' },
-          { key: 'preset-regex', label: '预设正则', icon: '📌' },
-        ]}
-        activeTab={tab}
-        onTab={setTab}
-      >
-        {tab === 'global-regex' && <GlobalRegexSection />}
-        {tab === 'preset-regex' && <PresetRegexSection />}
-      </DetailLayout>
-    );
-  }
-
-  if (page === 'textgen-detail') {
-    return (
-      <DetailLayout
-        title="正文生成"
-        onBack={() => { setPage('home'); setTab('worldbook'); }}
-        tabs={[
-          { key: 'worldbook', label: '世界书',  icon: '📚' },
-          { key: 'api',       label: 'API 配置', icon: '⚡' },
-          { key: 'preset',    label: '预设',     icon: '🗂' },
-          { key: 'agent-preset', label: 'Agent 预设', icon: '🤖' },
-        ]}
-        activeTab={tab}
-        onTab={setTab}
-      >
-        {tab === 'worldbook' && <TextWorldSection />}
-        {tab === 'api'       && <TextApiSection />}
-        {tab === 'preset'    && <TextPresetSection />}
-        {tab === 'agent-preset' && <AgentPresetSection />}
-      </DetailLayout>
-    );
-  }
-
-  // 设置主页
-  return (
-    <div className="h-[100dvh] flex flex-col bg-void text-slate-300">
-      <header className="shrink-0 h-10 flex items-center justify-between px-4 border-b border-edge bg-panel">
-        <button onClick={onClose} className="flex items-center gap-2 text-sm font-mono text-dim hover:text-slate-200 transition-colors">
-          ← 返回主界面
-        </button>
-        <span className="text-sm font-mono text-dim">系统设置</span>
-        <div className="w-20" />
-      </header>
-      <div className="flex-1 overflow-y-auto p-8">
-        <div className="max-w-md mx-auto space-y-3 pt-8">
-          <SettingsMenuItem icon="⚙️" title="综合设置"  desc="历史楼层限制、全局显示与行为偏好"  onClick={() => setPage('general')} />
-          {isDesktop() && <SettingsMenuItem icon="📶" title="AI 任务中心" desc="暂停后台队列、管理请求优先级、查看运行日志" onClick={() => setPage('model-tasks')} />}
-          {isDesktop() && <SettingsMenuItem icon="⬇️" title="版本与更新" desc="查看 Windows 客户端版本，检查、下载与安装更新" onClick={() => setPage('desktop-updates')} />}
-          {isDesktop() && <SettingsMenuItem icon="📦" title="资源管理中心" desc="按需安装、更新、校验和修复百科、立绘与向量库" onClick={() => setPage('resource-packs')} />}
-          <SettingsMenuItem icon="🌍" title="世界选择"  desc="配置 API、提示词与世界书"        onClick={() => { setPage('world-detail');  setTab('worldbook'); }} />
-          <SettingsMenuItem icon="📖" title="正文生成"  desc="配置正文 API、世界书与生成预设"  onClick={() => { setPage('textgen-detail'); setTab('worldbook'); }} />
-          <SettingsMenuItem icon="🎛️" title="预设中心"  desc="各功能主提示词一站编辑 · 恢复默认 / 导入 / 导出" onClick={() => setPage('prompt-center')} />
-          <SettingsMenuItem icon="🔤" title="正则"      desc="全局正则与预设绑定正则脚本"      onClick={() => { setPage('regex-detail');  setTab('global-regex'); }} />
-          <SettingsMenuItem icon="📈" title="变量管理"  desc="自定义 AI 可读写的游戏变量，配置 &lt;state&gt; 更新系统" onClick={() => setPage('variables')} />
-          <SettingsMenuItem icon="🧠" title="叙事记忆"  desc="关键词召回长期剧情记忆，按相关性注入正文（无需向量）" onClick={() => setPage('narrative-memory')} />
-          <SettingsMenuItem icon="🧭" title="向量记忆"  desc="语义向量召回长期记忆（更快·需 embedding 接口）；开启后接管召回" onClick={() => setPage('vector-memory')} />
-          <SettingsMenuItem icon="🖼" title="生图设置"  desc="NAI/OpenAI/Gemini/ComfyUI 多服务 · 肖像/装备/正文配图" onClick={() => setPage('image-gen')} />
-          <SettingsMenuItem icon="🎨" title="界面外观美化"  desc="护眼色调 / 暗角 / 正文字体 / 字号·行距"      onClick={() => setPage('appearance')} />
-          <SettingsMenuItem icon="🔊" title="音效设置"  desc="背景音乐与音效音量"              onClick={() => {}} disabled />
-          <SettingsMenuItem icon="💾" title="存档管理"  desc="导出、导入与重置游戏数据"        onClick={onOpenSaveLoad} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function SettingsMenuItem({
-  icon, title, desc, onClick, disabled,
-}: {
-  icon: string;
-  title: string;
-  desc: string;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className={`w-full flex items-center gap-4 px-5 py-4 rounded-lg border text-left transition-colors
-        ${disabled
-          ? 'border-edge/30 text-dim/40 cursor-not-allowed'
-          : 'border-edge bg-panel hover:bg-panel2 hover:border-god/40 group'
-        }`}
-    >
-      <span className="text-2xl">{icon}</span>
-      <div className="flex-1">
-        <div className={`text-sm font-semibold ${disabled ? 'text-dim/40' : 'text-slate-200 group-hover:text-god transition-colors'}`}>
-          {title}
-          {disabled && <span className="ml-2 text-[12px] font-mono text-dim/40">即将开放</span>}
-        </div>
-        <div className="text-sm text-dim mt-0.5">{desc}</div>
-      </div>
-      {!disabled && <span className="text-dim group-hover:text-god transition-colors text-sm">›</span>}
-    </button>
-  );
+  return <SettingsFrame route={route} navigate={setRoute} onClose={onClose} onSave={onOpenSaveLoad}>
+    {content()}
+  </SettingsFrame>;
 }
 
 /* ─── 选择世界 ─── */
@@ -879,7 +116,7 @@ function WorldSection() {
     <div className="space-y-4">
       <SectionTitle title="世界书" desc="兼容 SillyTavern 世界书 JSON 格式，支持导入与编辑" />
 
-      <div className="flex items-center gap-3">
+      <div className="pc-book-tools flex items-center gap-3">
         <button
           onClick={() => fileRef.current?.click()}
           className="px-4 py-2 border border-god/40 text-god text-sm rounded hover:bg-god/10 transition-colors font-mono"
@@ -1000,7 +237,7 @@ function WorldBookCard({ book, expanded, onToggleExpand, onToggleBook, onRemove,
   return (
     <div className={`border rounded-lg overflow-hidden ${book.enabled ? 'border-edge' : 'border-edge/40 opacity-60'}`}>
       {/* 书头 */}
-      <div className="flex items-center gap-3 px-4 py-3 bg-panel">
+      <div className="pc-book-head flex items-center gap-3 px-4 py-3 bg-panel">
         <Toggle checked={book.enabled} onChange={onToggleBook} />
         <div className="flex-1 min-w-0">
           {editingName ? (
@@ -1021,7 +258,7 @@ function WorldBookCard({ book, expanded, onToggleExpand, onToggleBook, onRemove,
             </button>
           )}
         </div>
-        <button onClick={onToggleExpand} className="text-dim hover:text-slate-200 text-sm font-mono px-2">
+        <button onClick={onToggleExpand} aria-expanded={expanded} className="text-dim hover:text-slate-200 text-sm font-mono px-2">
           {expanded ? '收起 ∧' : '展开 ∨'}
         </button>
         <button onClick={() => downloadWorldBook(book)} className="text-dim hover:text-god text-sm px-2 transition-colors" title="导出为 JSON（可再导入）">导出</button>
@@ -1032,7 +269,7 @@ function WorldBookCard({ book, expanded, onToggleExpand, onToggleBook, onRemove,
       {expanded && (
         <div className="border-t border-edge">
           {/* 工具栏 */}
-          <div className="flex items-center gap-3 px-3 py-1.5 bg-void/60 text-[12px] font-mono text-dim border-b border-edge/50">
+          <div className="flex flex-wrap items-center gap-3 px-3 py-1.5 bg-void/60 text-[12px] font-mono text-dim border-b border-edge/50">
             <span className="flex items-center gap-1.5 shrink-0"><span className="w-2 h-2 rounded-full bg-sky-400 inline-block" />蓝</span>
             <span className="flex items-center gap-1.5 shrink-0"><span className="w-2 h-2 rounded-full bg-emerald-400 inline-block" />绿</span>
             <span className="flex items-center gap-1.5 shrink-0"><span className="w-2 h-2 rounded-full bg-slate-400 inline-block" />普</span>
@@ -1202,7 +439,7 @@ function EntryEditor({ entry, onChange, onClose }: {
           <input
             value={entry.activeWhen ?? ''}
             onChange={(e) => onChange({ activeWhen: e.target.value })}
-            placeholder="例：var:主角.HP百分比 < 30 & seed:战斗（var:/cell:/seed:/random: 可 &与 ,或 !非 ()组合）"
+            placeholder="例：var:主角.HP百分比 < 30 & seed:战斗（var:/seed:/random: 可 &与 ,或 !非 ()组合）"
             className="input-base text-sm font-mono"
           />
           <LintHints text={entry.content || ''} cond={entry.activeWhen} />
@@ -1459,7 +696,7 @@ function TextWorldSection() {
   return (
     <div className="space-y-4">
       <SectionTitle title="正文世界书" desc="兼容 SillyTavern 世界书 JSON，独立于世界选择模块" />
-      <div className="flex items-center gap-3">
+      <div className="pc-book-tools flex items-center gap-3">
         <button onClick={() => fileRef.current?.click()} className="px-4 py-2 border border-god/40 text-god text-sm rounded hover:bg-god/10 transition-colors font-mono">
           + 导入世界书 (.json)
         </button>
@@ -1504,6 +741,48 @@ function TextWorldSection() {
 /* ════════════════════════════════════════════
    正文生成 — API 配置
 ════════════════════════════════════════════ */
+const promptModes: { id: PromptMode; name: string }[] = [
+  { id: 'fast', name: '极速' },
+  { id: 'balanced', name: '均衡' },
+  { id: 'immersive', name: '沉浸' },
+  { id: 'original', name: '原始' },
+];
+
+function NarrativePromptSetting() {
+  const mode = useSettings(s => s.narrativePromptMode);
+  const setMode = useSettings(s => s.setNarrativePromptMode);
+  return (
+    <fieldset className="min-w-0 space-y-2 p-3 rounded-lg border border-edge bg-panel">
+      <legend className="px-1 text-sm font-semibold text-slate-200">正文输入精简</legend>
+      <p className="text-xs text-dim">每回合输入目标（1k = 1,000 tokens）</p>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        {promptModes.map(({ id, name }) => (
+          <label key={id} className="cursor-pointer">
+            <input type="radio" name="narrativePromptMode" className="sr-only peer" value={id}
+              checked={mode === id} onChange={() => setMode(id)} />
+            <span className="flex flex-col items-center gap-0.5 rounded-md border border-edge bg-void/40 px-1 py-2 text-sm text-dim transition-colors hover:border-god/50 peer-checked:border-god/60 peer-checked:bg-god/10 peer-checked:text-god peer-focus-visible:ring-2 peer-focus-visible:ring-god">
+              <span className="font-medium">{name}</span>
+              <span className="text-[11px] tabular-nums">{id === 'original' ? '关闭精简' : `基础 ${PROMPT_BUDGETS[id] / 1000}k`}</span>
+              <span className="text-[11px] tabular-nums">{id === 'original' ? '不设目标' : `战斗 ${COMBAT_PROMPT_BUDGETS[id] / 1000}k`}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      {mode === 'original' ? (
+        <p className="text-xs leading-relaxed text-dim">已关闭精简，按原有方式组装提示词，不额外限制输入量。</p>
+      ) : (
+        <>
+          <p className="text-xs leading-relaxed text-dim">
+            世界书预算已计入总目标，当前档位基础为 {WORLD_BOOK_BUDGETS[mode] / 1000}k，战斗为 {COMBAT_WORLD_BOOK_BUDGETS[mode] / 1000}k。
+          </p>
+          <p className="text-xs leading-relaxed text-dim">日常、任务、战斗和场景不明的回合都会精简。为保留关键动态数据、最近原文和自定义设置，实际输入可能超过目标。</p>
+        </>
+      )}
+      <p className="text-xs leading-relaxed text-dim">结算、切换世界、细纲等特殊流程沿用原始输入。正文字数和输出上限不变。</p>
+    </fieldset>
+  );
+}
+
 function TextApiSection() {
   const textStream         = useSettings((s) => s.textStream);
   const skipNarrativeThinking = useSettings((s) => s.skipNarrativeThinking);
@@ -1551,6 +830,7 @@ function TextApiSection() {
   return (
     <div className="space-y-6 max-w-xl">
       <SectionTitle title="正文 API 配置" desc="用于正文生成请求的语言模型接口" />
+      <NarrativePromptSetting />
 
       {/* 生成相关开关 */}
       <div className="space-y-2">
@@ -1558,21 +838,21 @@ function TextApiSection() {
           <Toggle checked={textStream} onChange={() => setTextStream(!textStream)} />
           <div>
             <div className="text-sm text-slate-200">流式输出（Streaming）</div>
-            <div className="text-sm text-dim mt-0.5">开启后正文逐字生成，关闭则等待完整响应后一次性显示</div>
+            <div className="text-sm text-dim mt-0.5">开启后边接收边显示，关闭后等完整回复再显示。正文预设若指定了流式开关，以预设为准。</div>
           </div>
         </div>
         <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
           <Toggle checked={skipNarrativeThinking} onChange={() => setSkipNarrativeThinking(!skipNarrativeThinking)} />
           <div>
-            <div className="text-sm text-slate-200">跳过正文思维链（提速·思考模型）</div>
-            <div className="text-sm text-dim mt-0.5">在正文请求末尾预填充 <code>&lt;/think&gt;</code>，让思考模型跳过原生思维链直接出正文——更快首字节、更省 token。只影响正文渲染，不碰各演化阶段的推理；并自动剥除泄漏进正文的思维链。默认关；若你的接口不支持「助手预填充」可关掉。</div>
+            <div className="text-sm text-slate-200">跳过正文思维链</div>
+            <div className="text-sm text-dim mt-0.5">适用于旧接口。启用 Gemini 或 DeepSeek 版时自动略过单独的 <code>&lt;/think&gt;</code> 预填。</div>
           </div>
         </div>
         <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
           <Toggle checked={forceNarrativeThinking} onChange={() => setForceNarrativeThinking(!forceNarrativeThinking)} />
           <div>
-            <div className="text-sm text-slate-200">强制正文思维链（预填充 <code>&lt;think&gt;</code>·根治时有时无）</div>
-            <div className="text-sm text-dim mt-0.5">在正文请求末尾以 assistant 身份预填充一个 <code>&lt;think&gt;</code> 开标签，让模型只能从思维链续写——把「十次只出五次思维链」变成基本每次都出（与 SillyTavern 的「继续预填充 / assistant 预填充」同一机制）。<b className="text-slate-300">思考怎么显示由下面「思维链显示」决定</b>（默认折叠块实时直播，可切回整段隐藏），最终都不会残留进正文/提示词。与上面「跳过正文思维链」互斥（开一个自动关另一个）。<b className="text-emerald-400/90">默认开</b>；若接口不支持「助手预填充」（如部分 Gemini 端点拒绝以 assistant 结尾）请关掉。</div>
+            <div className="text-sm text-slate-200">强制正文思维链（默认开启）</div>
+            <div className="text-sm text-dim mt-0.5">适用于旧接口。启用 Gemini 或 DeepSeek 版时自动略过单独的 <code>&lt;think&gt;</code> 预填。模型原生思考由接口控制。</div>
           </div>
         </div>
         <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
@@ -1583,33 +863,33 @@ function TextApiSection() {
             ))}
           </div>
           <div>
-            <div className="text-sm text-slate-200">思维链显示（折叠块 · 酒馆 Reasoning 同款）</div>
-            <div className="text-sm text-dim mt-0.5">正文里的 <code>&lt;think&gt;</code> 思考怎么给你看：<b>隐藏</b>=旧行为，思考期间只显示「💭 思考中……」占位；<b>折叠</b>=渲染成可点开的折叠块（默认·流式实时直播思考，正文开始后自动收起）；<b>展开</b>=折叠块默认展开。折叠块类名与 SillyTavern Reasoning 一致（<code>mes_reasoning_*</code>），酒馆的思维链美化 CSS 可直接命中。无论选哪种，思考都<b>只存在显示层</b>——不进提示词历史、不进演化、不进小说导出。</div>
+            <div className="text-sm text-slate-200">思维链显示</div>
+            <div className="text-sm text-dim mt-0.5">只控制正文中 <code>&lt;think&gt;</code> 段落的显示，隐藏不会缩短推理时间。默认在正文出现后自动折叠。思考内容不进入历史提示词、演化或小说导出。</div>
           </div>
         </div>
         <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
-          <Toggle checked={plotGuidance} onChange={() => { const v = !plotGuidance; setPlotGuidance(v); if (v) { setOutlineEnabled(false); useDbAdvance.getState().setEnabled(false); } }} />
+          <Toggle checked={plotGuidance} onChange={() => { const v = !plotGuidance; setPlotGuidance(v); if (v) setOutlineEnabled(false); }} />
           <div>
-            <div className="text-sm text-slate-200">剧情指导（实验 · 先出建议再写正文）<span className="text-xs text-amber-400/80 ml-1">· 与「数据库推进 / 细纲」三选一</span></div>
+            <div className="text-sm text-slate-200">剧情指导（实验 · 先出建议再写正文）<span className="text-xs text-amber-400/80 ml-1">· 与「细纲」二选一</span></div>
             <div className="text-sm text-dim mt-0.5">开启后：正文生成<b>前</b>先<b>单独跑一遍「剧情指导」</b>——据「最近 5 楼 + 你这步输入 + 当前任务/场景」产出本回合的<b>剧情优化建议</b>（要点式、不写正文），再像<b>叙事回忆</b>那样注入正文，由正文据此写。<b className="text-amber-400/90">每回合 +1 次调用</b>（可在下方挂独立 guidance 路由/便宜模型）。提示词允许它<b>联网搜原作剧情</b>让切入更合理。失败/超时自动跳过、正文照常生成。默认关。</div>
           </div>
         </div>
         <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
-          <Toggle checked={outlineEnabled} onChange={() => { const v = !outlineEnabled; setOutlineEnabled(v); if (v) { setPlotGuidance(false); useDbAdvance.getState().setEnabled(false); } }} />
+          <Toggle checked={outlineEnabled} onChange={() => { const v = !outlineEnabled; setOutlineEnabled(v); if (v) setPlotGuidance(false); }} />
           <div>
-            <div className="text-sm text-slate-200">细纲（先出细纲 · 编辑后再写正文）<span className="text-xs text-amber-400/80 ml-1">· 与「剧情指导 / 数据库推进」三选一</span></div>
+            <div className="text-sm text-slate-200">细纲（先出细纲 · 编辑后再写正文）<span className="text-xs text-amber-400/80 ml-1">· 与「剧情指导」二选一</span></div>
             <div className="text-sm text-dim mt-0.5">开启后：你每次发送，正文生成<b>前</b>先<b>单独跑一遍「细纲师」</b>——用<b>与正文完全一致的上下文</b>（世界书/记忆/角色档案/最近正文/你这步输入）产出<b>本回合细纲</b>（核心事件/情绪/情节点序列/钩子…），弹窗给你<b>编辑</b>；点「确认并生成正文」后，正文会被要求<b>严格遵循这份细纲</b>来写。<b className="text-amber-400/90">每回合 +1 次调用</b>（可在下方挂独立接口）。<b>重新生成</b>正文时不再弹细纲。默认关。</div>
           </div>
         </div>
         <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
           <Toggle checked={castBrief} onChange={() => setCastBrief(!castBrief)} />
           <div>
-            <div className="text-sm text-slate-200">角色立场简报（治配角同质化 / OOC / 谄媚）<span className="text-xs text-emerald-400/80 ml-1">· 不增加调用次数</span></div>
-            <div className="text-sm text-dim mt-0.5">开「细纲」或「数据库推进」时生效：给<b>那一次已有的规划调用</b>额外喂一份<b>只含人格</b>的瘦档案（性格 / 四轴态度 / 原则底线 / 范例台词口癖 / 关系网 / 当前动机），并要求它产出<b>本回合各角色的立场简报</b>（内心 / 第一反应 / 说话意图 / 绝不会做的事），随规划一起注入正文。<b className="text-emerald-400/90">不新增任何 API 调用</b>——原先这两条链子只靠最近几楼正文猜人设，配角自然被写成一个腔调。产出是<b>锁人格不锁语言</b>：台词仍由正文在当下语境自己写，简报只定立场；名单是<b>上限不是配额</b>，不会逼每个人都开口。默认开；关掉即完全恢复原行为。
-              <span className="block mt-1">最多喂
+            <div className="text-sm text-slate-200">角色立场简报<span className="text-xs text-emerald-400/80 ml-1">· 不增加调用次数</span></div>
+            <div className="text-sm text-dim mt-0.5">开启细纲时，按角色的性格、原则、关系和动机规划本回合的反应与立场。具体台词由正文结合当下情境生成。
+              <span className="block mt-1">最多参考
                 <input type="number" min={1} max={12} value={castBriefMax} onChange={(e) => setCastBriefMax(Number(e.target.value))}
                   className="mx-1 w-14 px-1 py-0.5 bg-black/30 border border-edge rounded text-center text-slate-200" />
-                位候选角色（人多字段少，总开销低于 2 张全量 NPC 卡；上限 12）。</span>
+                位候选角色，最多 12 位。</span>
             </div>
           </div>
         </div>
@@ -1634,8 +914,8 @@ function TextApiSection() {
         <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
           <Toggle checked={planningReview} onChange={() => setPlanningReview(!planningReview)} />
           <div>
-            <div className="text-sm text-slate-200">正文前审核（剧情指导 / 数据库推进）</div>
-            <div className="text-sm text-dim mt-0.5">开启后：<b>剧情指导</b>或<b>数据库推进</b>的产出会先<b>弹窗</b>给你——可<b>编辑</b>或<b>重新生成</b>，确认后才写正文（清空文本框＝本回合不注入该规划，取消＝作废本回合）。像「细纲」那样把这两个也变成可审核；<b>只对剧情指导 / 数据库推进生效</b>（细纲本就有弹窗）。重新生成正文时不弹。默认关。</div>
+            <div className="text-sm text-slate-200">正文前审核（剧情指导）</div>
+            <div className="text-sm text-dim mt-0.5">先查看、编辑或重新生成剧情指导，再确认生成正文。清空指导可跳过本回合建议，取消会撤回本回合行动。重写正文时不弹窗，细纲保留独立审核。</div>
           </div>
         </div>
         <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
@@ -1791,8 +1071,6 @@ function TextApiSection() {
         </div>
       )}
 
-      <AgentNarrativeSection />
-
       <ApiRoutePicker routeKey="text" />
     </div>
   );
@@ -1906,261 +1184,6 @@ function TheaterTemplateSection() {
         </div>
       )}
       {!open && note && <div className="text-[12px] font-mono text-god/80">{note}</div>}
-    </div>
-  );
-}
-
-/* ════════════════════════════════════════════
-   正文生成 — 🤖 Agent 预设页（Agent 模式专属预设选择·两枚内置 + 任意已导入预设）
-════════════════════════════════════════════ */
-const AGENT_BUILTIN_PRESETS: { name: string; desc: string }[] = [
-  { name: '[Agent] V14.7 狐神抚 · 毓忻', desc: '为 Agent 工作流设计的正文预设（原生带 agentSystemPrompt/agentTask 槽位）。启用条目精瘦（约 1.4 万字注入），库里另附大量可自选的风格/模块变体条目（默认关）。已自带 4 条前端适配正则（剥 think_fox 思维链/拆 content 壳/拆 fox 标签/收敛空行），「多角色内心OS思维链」条目默认关（它会诱发 Agent 直出跑偏与大段空白，需要可去「预设」页签开回）。' },
-  { name: 'Fairy_Tale 2.3.0', desc: '轻量童话风预设：启用条目极简，注入负担小，适合快模型/低成本运行；剧本格式与 NSFW 等变体条目在库中默认关闭，可到「预设」页签按需开启。' },
-  { name: '轮回乐园 Alu v4.1 破晓-Agent', desc: '专为本作轮回乐园世界观打造的 Agent 流水线预设（134 条·启用 76 条≈3.4 万字）。自带 **6 个规则书 + 4 个审查子代理**（禁词/战斗结算/人设/世界观）与主写手工作流，另含 8 条内嵌正则（隐藏思维链/草稿/杀八股）。子代理可各挂便宜模型，正文强模型 + 审查便宜模型的性价比最优解。' },
-];
-function AgentPresetSection() {
-  const cfg = useSettings((s) => s.agentNarrative);
-  const setCfg = useSettings((s) => s.setAgentNarrative);
-  const presets = useSettings((s) => s.textPresets);
-  const activeTextId = useSettings((s) => s.activeTextPresetId);
-  const sel = (cfg?.presetName || '').trim();
-  const activeTextName = presets.find((p) => p.id === activeTextId)?.name || '（未激活任何预设 → 最简默认）';
-  // 同名去重（玩家改过的非 builtin 版优先，与运行时 resolveAgentPreset 同口径）
-  const byName = new Map<string, (typeof presets)[number]>();
-  for (const p of presets) { const prev = byName.get(p.name); if (!prev || ((prev as { builtin?: boolean }).builtin && !(p as { builtin?: boolean }).builtin)) byName.set(p.name, p); }
-  const stat = (name: string) => {
-    const p = byName.get(name);
-    if (!p) return null;
-    const total = (p.entries ?? []).length;
-    const en = (p.entries ?? []).filter((e) => e.enabled && !e.marker).length;
-    return `${en} 条启用 / ${total} 条`;
-  };
-  const others = [...byName.keys()].filter((n) => !AGENT_BUILTIN_PRESETS.some((b) => b.name === n)).sort();
-  const Row = ({ checked, onPick, title, sub, badge }: { checked: boolean; onPick: () => void; title: string; sub?: string; badge?: string }) => (
-    <button onClick={onPick}
-      className={`w-full text-left p-2.5 rounded-lg border transition-colors ${checked ? 'border-cyan-500/60 bg-cyan-500/10' : 'border-edge bg-panel hover:bg-panel2'}`}>
-      <div className="flex items-center gap-2 text-sm">
-        <span className={checked ? 'text-cyan-300' : 'text-dim'}>{checked ? '●' : '○'}</span>
-        <span className="text-slate-200">{title}</span>
-        {badge && <span className="text-[10px] px-1.5 py-0.5 rounded border border-cyan-500/40 text-cyan-300">{badge}</span>}
-      </div>
-      {sub && <div className="text-xs text-dim mt-1 pl-5">{sub}</div>}
-    </button>
-  );
-  return (
-    <div className="space-y-3">
-      <SectionTitle title="🤖 Agent 模式专属预设" desc="只影响「Agent 正文模式」那一次生成：选中后，Agent 回合的整条组装链（提示词条目/正则/深度注入/采样参数）都用该预设；普通模式与细纲/推进等照旧用「预设」页签里的激活预设。编辑/导出条目请到「预设」页签（同一个库）。" />
-      <Row checked={!sel} onPick={() => setCfg({ presetName: '' })}
-        title="跟随当前正文预设（默认）" sub={`当前激活：${activeTextName}`} />
-      {AGENT_BUILTIN_PRESETS.map((b) => {
-        const loaded = stat(b.name);
-        return (
-          <Row key={b.name} checked={sel === b.name} onPick={() => setCfg({ presetName: b.name })}
-            title={b.name} badge="内置"
-            sub={`${b.desc}${loaded ? ` ｜ ${loaded}` : ' ｜ ⏳ 尚未载入（进入游戏时自动补种，刷新后可见）'}`} />
-        );
-      })}
-      {others.length > 0 && (
-        <div className="p-2.5 rounded-lg border border-edge bg-panel space-y-1.5">
-          <div className="text-sm text-slate-200">其他预设（库内任选）</div>
-          <select
-            value={AGENT_BUILTIN_PRESETS.some((b) => b.name === sel) || !sel ? '' : sel}
-            onChange={(e) => { if (e.target.value) setCfg({ presetName: e.target.value }); }}
-            className="w-full px-2 py-1.5 bg-black/30 border border-edge rounded text-sm text-slate-200 focus:border-cyan-600/50 focus:outline-none">
-            <option value="">— 选择一个已导入的预设作为 Agent 专属 —</option>
-            {others.map((n) => <option key={n} value={n}>{n}{stat(n) ? `（${stat(n)}）` : ''}</option>)}
-          </select>
-        </div>
-      )}
-      <div className="text-[11px] text-dim/70 leading-relaxed">
-        适配说明：预设里的 <code>agentSystemPrompt</code>/<code>agentTask</code> 槽位是 TauriTavern 专用 marker，本作不消费——Agent 工具指令统一深注入在「本回合输入」之前（更强位置），预设其余启用条目全部照常生效。末尾 assistant 预填条目在 Agent 模式会被自动摘除（预填与工具调用在多数端点互斥）。玩家改过的同名预设优先于内置版生效。
-      </div>
-      <AgentSubagentSection selPreset={sel} />
-    </div>
-  );
-}
-
-/* ── Agent 预设页 · 子 Agent 与技能（P3·预设内嵌资产）──
-   TT 预设的 extensions.tauritavern 携带 skill 包（规则书）与子代理档案，导入预设时自动入库（agentSkillStore）。
-   这里按「当前选中的 Agent 预设」作用域展示：子代理可开关、可挂独立接口路由（正文用强模型、审查用便宜模型）。 */
-function AgentSubagentSection({ selPreset }: { selPreset: string }) {
-  const subs = useAgentSkills((s) => s.subagents);
-  const skills = useAgentSkills((s) => s.skills);
-  const notes = useAgentSkills((s) => s.writerNotes);
-  const scopeSubs = subs.filter((d) => inScope(d, selPreset));
-  const scopeSkills = skills.filter((k) => inScope(k, selPreset));
-  if (!selPreset && scopeSubs.length === 0 && scopeSkills.length === 0) return null;
-  return (
-    <div className="p-2.5 rounded-lg border border-edge bg-panel space-y-2">
-      <div className="text-sm text-slate-200">🧩 子 Agent 与技能（随预设内嵌·主 Agent 可用 agent_delegate 委派）</div>
-      {scopeSubs.length === 0 && <div className="text-xs text-dim">当前作用域没有子 Agent{selPreset ? '（该预设未内嵌，或尚未导入——刷新页面自动补）' : '（选择内置 Agent 预设后出现）'}。</div>}
-      {scopeSubs.map((d) => (
-        <div key={d.id} className="border border-edge/60 rounded p-2 space-y-1.5">
-          <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-200">
-            <input type="checkbox" checked={d.enabled !== false} onChange={(e) => useAgentSkills.getState().setSubagentEnabled(d.id, e.target.checked)} />
-            <span>{d.name}</span>
-            <code className="text-dim/60">{d.id}</code>
-            {d.builtin && <span className="text-[10px] px-1 py-0.5 rounded border border-cyan-500/40 text-cyan-300">内置</span>}
-          </label>
-          <div className="text-[11px] text-dim pl-5">{d.desc || '（无描述）'} ｜ 轮数上限 {d.maxRounds ?? 8} · 每局最多 {d.maxInvocationsPerRun ?? 2} 次
-            {(d.skillsVisible?.length ?? 0) > 0 && !d.skillsVisible?.includes('*') ? ` · 规则书：${d.skillsVisible!.join('、')}` : ''}</div>
-          {d.enabled !== false && (
-            <div className="pl-5 space-y-1">
-              <div className="text-[11px] text-cyan-200/80">子代理独立接口（留空=用 Agent 主接口——「正文用强模型、小任务用便宜模型」在这配）</div>
-              <ApiRoutePicker routeKey={`agentSub-${d.id}`} />
-            </div>
-          )}
-        </div>
-      ))}
-      {scopeSkills.length > 0 && (
-        <div className="text-[11px] text-dim">
-          📚 技能包（skill_read 按需读取）：{scopeSkills.map((k) => `${k.name}（${k.files.length} 文件）`).join('、')}
-        </div>
-      )}
-      {selPreset && notes[selPreset] && <div className="text-[11px] text-dim/70">✍️ 该预设附带作者工作流指引（{notes[selPreset].length} 字）——选中此预设的 Agent 运行会自动追加。</div>}
-    </div>
-  );
-}
-
-/* ════════════════════════════════════════════
-   正文生成 — 🤖 Agent 正文模式（独立旁路·docs/AGENT_MODE_PLAN.md）
-════════════════════════════════════════════ */
-const AGENT_TOGGLEABLE_TOOLS: [string, string][] = [
-  ['chat_search', '搜历史楼层'], ['chat_read_messages', '读历史楼层'],
-  ['worldinfo_read_activated', '读世界书激活'], ['lore_search', '向量资料库检索'],
-  ['player_get', '读主角档案'], ['npc_list', 'NPC 名册'], ['npc_get', '读 NPC 档案'],
-  ['quest_get', '读任务态势'], ['faction_get', '读势力档案'], ['db_query', '状态表 SQL 查询'],
-  ['dice_roll', '掷公式骰'], ['workspace_search_files', '工作区搜索'], ['workspace_apply_patch', '精确修订'],
-];
-function AgentNarrativeSection() {
-  const cfg = useSettings((s) => s.agentNarrative);
-  const agentApi = useSettings((s) => s.agentApi);
-  const setCfg = useSettings((s) => s.setAgentNarrative);
-  const setAgentApi = useSettings((s) => s.setAgentApi);
-  const profiles = useSettings((s) => s.agentProfiles ?? []);
-  const [profSel, setProfSel] = useState('');
-  const [profName, setProfName] = useState('');
-  return (
-    <div className={`p-3 bg-panel border rounded-lg space-y-3 ${cfg?.enabled ? 'border-cyan-600/50' : 'border-edge'}`}>
-      <label className="flex items-center gap-2 cursor-pointer">
-        <input type="checkbox" checked={!!cfg?.enabled} onChange={(e) => setCfg({ enabled: e.target.checked })} />
-        <span className="text-sm text-slate-200">🤖 Agent 正文模式（实验·另一种正文生成方式）</span>
-      </label>
-      <div className="text-xs text-dim">开启后正文不再一次性生成：模型带<b>工具循环</b>工作——按需查主角/NPC 档案、搜往期剧情、查世界书与向量资料库、在工作区打草稿修订，最后把成稿 <code className="text-cyan-300">commit</code> 为正文楼层。成稿格式与平时完全一致（状态栏 / <code>&lt;state&gt;</code> 等照常），演化管线不变。输入框旁的 🤖 按钮可快捷开关。<b className="text-amber-300/90">成本提示：</b>一回合约 4~8 次模型调用（每次都带完整上下文），开销为普通正文的数倍。运行语义为整轮非流式，但模型<b>开写正文时会有草稿流式预览</b>（P2）流进楼层；全程进度看输入框上方的时间线，随时可用 ⏹ 停止。</div>
-      {cfg?.enabled && (
-        <>
-          <div className="space-y-1.5 pt-1 border-t border-cyan-700/20">
-            <div className="text-sm text-cyan-200">🗂 配置档案（P2·命名快照）</div>
-            <div className="text-xs text-dim">把当前 Agent 配置（工具/轮数/协议/评稿/独立 API/路由）存成档案，随时一键切换——例如「快速便宜档」和「深度评稿档」。应用档案不改变启用开关；提示词仍走全局预设中心。</div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <select value={profSel} onChange={(e) => setProfSel(e.target.value)}
-                className="px-2 py-1 bg-black/30 border border-edge rounded text-xs text-slate-200 focus:border-cyan-600/50 focus:outline-none">
-                <option value="">— 选择档案（{profiles.length}）—</option>
-                {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-              <button disabled={!profSel} onClick={() => { useSettings.getState().applyAgentProfile(profSel); }}
-                className="px-2 py-1 text-xs border border-cyan-500/40 text-cyan-200 rounded hover:bg-cyan-500/10 disabled:opacity-40">应用</button>
-              <button disabled={!profSel} onClick={() => { useSettings.getState().saveAgentProfile(profiles.find((p) => p.id === profSel)?.name ?? '', profSel); }}
-                title="用当前配置覆盖所选档案" className="px-2 py-1 text-xs border border-edge text-slate-300 rounded hover:bg-panel2 disabled:opacity-40">覆盖</button>
-              <button disabled={!profSel} onClick={() => { useSettings.getState().deleteAgentProfile(profSel); setProfSel(''); }}
-                className="px-2 py-1 text-xs border border-blood/40 text-blood rounded hover:bg-blood/10 disabled:opacity-40">删除</button>
-              <input value={profName} onChange={(e) => setProfName(e.target.value)} placeholder="新档案名…"
-                className="w-28 px-2 py-1 bg-black/30 border border-edge rounded text-xs text-slate-200 placeholder:text-dim/40 focus:border-cyan-600/50 focus:outline-none" />
-              <button onClick={() => { const id = useSettings.getState().saveAgentProfile(profName || `档案${profiles.length + 1}`); setProfSel(id); setProfName(''); }}
-                className="px-2 py-1 text-xs border border-emerald-500/40 text-emerald-200 rounded hover:bg-emerald-500/10">＋存为档案</button>
-            </div>
-          </div>
-          <div className="space-y-1.5 pt-1 border-t border-cyan-700/20">
-            <div className="text-sm text-cyan-200">🔌 Agent · 独立 API</div>
-            <div className="text-xs text-dim">Agent 模式的接口<b>完全独立</b>：优先用下方「agent 接口路由」，路由为空则用这里的独立配置；也可开「复用正文 API」。<b>不开启 Agent 模式时，这里的接口绝不会被调用。</b></div>
-            <label className="flex items-center gap-2 cursor-pointer text-xs text-slate-300">
-              <input type="checkbox" checked={!!cfg.useTextApi} onChange={(e) => setCfg({ useTextApi: e.target.checked })} />
-              复用正文 API（勾选后忽略下面的独立配置）
-            </label>
-            {!cfg.useTextApi && (
-              <div className="grid grid-cols-1 gap-1.5">
-                <input value={agentApi?.baseUrl ?? ''} onChange={(e) => setAgentApi({ baseUrl: e.target.value })} placeholder="API 地址（如 https://xxx/v1）"
-                  className="w-full px-3 py-1.5 bg-black/30 border border-edge rounded-md text-sm text-slate-200 placeholder:text-dim/40 focus:border-cyan-600/50 focus:outline-none" />
-                <input value={agentApi?.apiKey ?? ''} onChange={(e) => setAgentApi({ apiKey: e.target.value })} placeholder="API Key" type="password"
-                  className="w-full px-3 py-1.5 bg-black/30 border border-edge rounded-md text-sm text-slate-200 placeholder:text-dim/40 focus:border-cyan-600/50 focus:outline-none" />
-                <input value={agentApi?.modelId ?? ''} onChange={(e) => setAgentApi({ modelId: e.target.value })} placeholder="模型 ID（建议支持函数调用的模型）"
-                  className="w-full px-3 py-1.5 bg-black/30 border border-edge rounded-md text-sm text-slate-200 placeholder:text-dim/40 focus:border-cyan-600/50 focus:outline-none" />
-              </div>
-            )}
-            <ApiRoutePicker routeKey="agent" />
-          </div>
-          <div className="flex flex-wrap gap-4 pt-1 border-t border-cyan-700/20 text-xs text-slate-300">
-            <label className="flex items-center gap-1.5">轮数上限
-              <input type="number" min={1} max={80} value={cfg.maxRounds}
-                onChange={(e) => setCfg({ maxRounds: Math.max(1, Math.min(80, Number(e.target.value) || 16)) })}
-                className="w-16 px-2 py-1 bg-black/30 border border-edge rounded text-slate-200 focus:border-cyan-600/50 focus:outline-none" />
-            </label>
-            <label className="flex items-center gap-1.5">工具调用预算
-              <input type="number" min={1} max={200} value={cfg.maxToolCalls}
-                onChange={(e) => setCfg({ maxToolCalls: Math.max(1, Math.min(200, Number(e.target.value) || 40)) })}
-                className="w-16 px-2 py-1 bg-black/30 border border-edge rounded text-slate-200 focus:border-cyan-600/50 focus:outline-none" />
-            </label>
-            <label className="flex items-center gap-1.5" title="Agent 省 token 核心开关（仿 TT initialChatHistoryMessages）：-1=跟随全局楼层限制；0=不注入任何楼层（全靠 chat_search 自查）；N=只注入最近 N 楼。只影响发给模型的原文楼层，召回/世界书匹配照常。">初始历史
-              <input type="number" min={-1} max={99} value={cfg.initialHistoryMsgs ?? -1}
-                onChange={(e) => setCfg({ initialHistoryMsgs: Math.max(-1, Math.min(99, Math.floor(Number(e.target.value)))) })}
-                className="w-16 px-2 py-1 bg-black/30 border border-edge rounded text-slate-200 focus:border-cyan-600/50 focus:outline-none" />
-              <span className="text-dim/60">楼(-1=全)</span>
-            </label>
-            <label className="flex items-center gap-1.5">工具协议
-              <select value={cfg.protocol} onChange={(e) => setCfg({ protocol: e.target.value as 'auto' | 'native' | 'text' })}
-                className="px-2 py-1 bg-black/30 border border-edge rounded text-slate-200 focus:border-cyan-600/50 focus:outline-none">
-                <option value="auto">自动（推荐：原生函数调用，失败降级文本）</option>
-                <option value="native">仅原生函数调用</option>
-                <option value="text">仅文本协议（端点不支持函数调用时）</option>
-              </select>
-            </label>
-          </div>
-          <div className="space-y-1.5 pt-1 border-t border-cyan-700/20">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={cfg.parallelDelegates === true}
-                onChange={(e) => setCfg({ parallelDelegates: e.target.checked })} />
-              <span className="text-sm text-cyan-200">并行委派子 Agent</span>
-            </label>
-            <div className="text-xs text-dim">同一轮连续委派多个任务时，最多同时执行两个，结果按原顺序交给主 Agent。默认依次执行。若接口限制并发，请保持关闭。</div>
-          </div>
-          <div className="space-y-1.5 pt-1 border-t border-cyan-700/20">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input type="checkbox" checked={!!cfg.reviewerEnabled} onChange={(e) => setCfg({ reviewerEnabled: e.target.checked })} />
-              <span className="text-sm text-cyan-200">🧐 评稿子代理（P2·可选）</span>
-            </label>
-            <div className="text-xs text-dim">模型请求收尾（finish）时先由<b>评稿人</b>独立审一遍成稿：合格放行；不合格把修改意见回喂给它，逼它修订再提交。每拦截一次 +1 次评稿调用；修订消耗正常轮数（超轮数仍按已提交版保留）。评稿走独立路由，<b>留空则回退 Agent 主接口</b>（同模型自审也有一定效果）。</div>
-            {cfg.reviewerEnabled && (
-              <>
-                <label className="flex items-center gap-1.5 text-xs text-slate-300">最多评几轮
-                  <input type="number" min={1} max={3} value={cfg.reviewerPasses ?? 1}
-                    onChange={(e) => setCfg({ reviewerPasses: Math.max(1, Math.min(3, Number(e.target.value) || 1)) })}
-                    className="w-14 px-2 py-1 bg-black/30 border border-edge rounded text-slate-200 focus:border-cyan-600/50 focus:outline-none" />
-                  <span className="text-dim/60">（达到次数后 finish 直接放行）</span>
-                </label>
-                <ApiRoutePicker routeKey="agentReview" />
-                <div className="text-[11px] text-dim/70">评稿人提示词在「预设中心 → Agent 模式 · 评稿人」编辑（⚠ 首行 PASS/REVISE 协议别改坏）。</div>
-              </>
-            )}
-          </div>
-          <details className="pt-1 border-t border-cyan-700/20">
-            <summary className="text-xs text-cyan-200 cursor-pointer select-none">工具开关（核心的 写文件/读文件/commit/finish 恒开，不在此列）</summary>
-            <div className="grid grid-cols-2 gap-1 pt-1.5">
-              {AGENT_TOGGLEABLE_TOOLS.map(([key, label]) => (
-                <label key={key} className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
-                  <input type="checkbox" checked={cfg.toolToggles?.[key] !== false}
-                    onChange={(e) => setCfg({ toolToggles: { ...cfg.toolToggles, [key]: e.target.checked } })} />
-                  {label}<code className="text-dim/60">{key}</code>
-                </label>
-              ))}
-            </div>
-            <div className="text-[11px] text-dim/70 pt-1">掷骰默认关（对齐原作）：开了模型才会在剧情检定时主动摇骰。</div>
-          </details>
-          <div className="text-[11px] text-dim/70">
-            当前 Agent 预设：<b className="text-cyan-300/90">{(cfg.presetName || '').trim() || '跟随正文预设'}</b>（在顶部「🤖 Agent 预设」页签选择，内置 [Agent] V14.7 狐神抚 与 Fairy_Tale 两枚）。
-            提示词可在「预设中心」编辑：<b>Agent 模式 · 成稿契约 / 收尾铁则与流程</b>。Agent 模式下「思维链预填」自动跳过（assistant 预填与工具调用互斥）。
-          </div>
-        </>
-      )}
     </div>
   );
 }
@@ -2577,15 +1600,15 @@ function RegexScriptCard({ script, onToggle, onUpdate, onRemove, onMoveUp, onMov
   return (
     <div className={`border rounded-lg overflow-hidden ${script.disabled ? 'border-edge/40 opacity-50' : 'border-edge'}`}>
       {/* 行头 */}
-      <div className="flex items-center gap-2 px-3 py-2 bg-panel">
+      <div className="pref-regex-row flex flex-wrap items-center gap-2 px-3 py-2 bg-panel">
         <Toggle checked={!script.disabled} onChange={onToggle} small />
-        <span className="flex-1 text-sm text-slate-300 truncate font-mono">{script.scriptName || '(未命名)'}</span>
+        <span className="flex-1 min-w-24 text-sm text-slate-300 truncate font-mono" title={script.scriptName}>{script.scriptName || '(未命名)'}</span>
         {script.placement.map((p) => (
           <span key={p} className="text-[12px] font-mono px-1.5 py-0.5 border border-edge text-dim rounded">{PLACEMENT_LABELS[p] ?? p}</span>
         ))}
         {script.markdownOnly && <span className="text-[12px] font-mono px-1.5 py-0.5 border border-sky-700/50 text-sky-300 rounded" title="仅格式化显示：只改屏幕渲染，不进发给AI/演化的文本">仅显示</span>}
         {script.promptOnly && <span className="text-[12px] font-mono px-1.5 py-0.5 border border-amber-700/50 text-amber-300 rounded" title="仅格式化提示词：只作用于发给AI的文本，不影响显示">仅AI</span>}
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="pref-regex-actions flex flex-wrap items-center gap-1">
           <button onClick={onMoveUp} disabled={isFirst} className="text-[12px] px-1 text-dim hover:text-god disabled:opacity-20 transition-colors">↑</button>
           <button onClick={onMoveDown} disabled={isLast} className="text-[12px] px-1 text-dim hover:text-god disabled:opacity-20 transition-colors">↓</button>
           <button onClick={() => setExpanded(!expanded)} className={`text-[12px] px-2 py-0.5 rounded border font-mono transition-colors ${expanded ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim hover:border-god/40 hover:text-god'}`}>{expanded ? '收起' : '编辑'}</button>
@@ -2769,7 +1792,25 @@ function GlobalRegexSection() {
    综合设置
 ════════════════════════════════════════════ */
 /* AI Studio 网关接口的多 key 编辑器：一行一个，可加可删；内部以逗号拼回单串存储（HTTP header 安全，网关按逗号/空格拆分轮换） */
-function ApiKeyEditor({ value, onChange, inputCls }: { value: string; onChange: (v: string) => void; inputCls: string }) {
+const apiIconPaths = {
+  gateway: 'M4 9a8 8 0 0 1 16 0M7.5 9a4.5 4.5 0 0 1 9 0M11 9a1 1 0 1 1 2 0 1 1 0 1 1-2 0ZM12 10v5M3 15h18v6H3zM7 18h1m3 0h1',
+  route: 'M5 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM5 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM8 6h2l4 6h2m-8 6h2l4-6',
+  server: 'M4 4h16v6H4zM4 14h16v6H4ZM7 7h.5M7 17h.5M11 7h5M11 17h5',
+  arrow: 'M12 5v14m-6-8 6-6 6 6',
+  chevron: 'M6 9l6 6 6-6',
+  trash: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  pulse: 'M2 12h5l3-8 4 16 3-8h5',
+  plus: 'M5 12h14M12 5v14',
+};
+
+function ApiIcon({ name }: { name: keyof typeof apiIconPaths }) {
+  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" width="17" height="17"
+    stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+    <path d={apiIconPaths[name]} />
+  </svg>;
+}
+
+function ApiKeyEditor({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const [rows, setRows] = useState<string[]>(() => {
     const p = (value || '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
     return p.length ? p : [''];
@@ -2779,28 +1820,26 @@ function ApiKeyEditor({ value, onChange, inputCls }: { value: string; onChange: 
     onChange(next.map((r) => r.trim()).filter(Boolean).join(','));
   };
   return (
-    <div className="space-y-1.5">
+    <div className="api-stack">
       {rows.map((row, i) => (
-        <div key={i} className="flex items-center gap-1.5">
-          <span className="text-[11px] font-mono text-dim/30 w-3.5 text-right shrink-0">{i + 1}</span>
-          <input type="password" value={row} placeholder={`第 ${i + 1} 个 key（AIza…）`}
-            onChange={(e) => { const r = [...rows]; r[i] = e.target.value; commit(r); }}
-            className={inputCls + ' flex-1'} />
+        <div key={i} className="api-inline">
+          <input type="password" value={row} placeholder={`第 ${i + 1} 个 key`}
+            aria-label={`API Key ${i + 1}`} autoComplete="off"
+            onChange={(e) => { const r = [...rows]; r[i] = e.target.value; commit(r); }} />
           {rows.length > 1 && (
-            <button onClick={() => { const r = rows.filter((_, idx) => idx !== i); commit(r.length ? r : ['']); }}
-              title="删除这个 key" className="text-dim/40 hover:text-blood px-1 shrink-0 text-base leading-none">×</button>
+            <button type="button" onClick={() => commit(rows.filter((_, idx) => idx !== i))}
+              aria-label={`删除第 ${i + 1} 个 key`} title="删除这个 key" className="api-tool api-danger"><ApiIcon name="trash" /></button>
           )}
         </div>
       ))}
-      <button onClick={() => commit([...rows, ''])}
-        className="text-[12px] font-mono text-god/80 hover:text-god transition-colors">+ 添加 key</button>
+      <button type="button" onClick={() => commit([...rows, ''])} className="api-link">+ 添加 key</button>
     </div>
   );
 }
 
 /* API 接口库：统一维护多条 LLM 接口，各功能可在其 API 设置里「快捷填入」 */
 function ApiLibrarySection() {
-  const library = useSettings((s) => s.apiLibrary);
+  const library = useSettings((s) => s.apiLibrary) ?? [];
   const add     = useSettings((s) => s.addApiEndpoint);
   const update  = useSettings((s) => s.updateApiEndpoint);
   const remove  = useSettings((s) => s.removeApiEndpoint);
@@ -2829,7 +1868,22 @@ function ApiLibrarySection() {
   const desktop = isDesktop();
   const [gwTest, setGwTest] = useState<{ ok: boolean; msg: string } | null>(null);
 
-  const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[13px] font-mono text-slate-200 outline-none focus:border-god';
+  const expandedRow = useRef<HTMLDivElement>(null);
+  const revealNewRow = useRef(false);
+  useEffect(() => {
+    if (!revealNewRow.current || !expandedRow.current) return;
+    revealNewRow.current = false;
+    expandedRow.current.scrollIntoView({ block: 'nearest' });
+  }, [openId]);
+
+  function addAndOpen() {
+    add();
+    const entry = useSettings.getState().apiLibrary.at(-1);
+    if (entry) {
+      revealNewRow.current = true;
+      setOpenId(entry.id);
+    }
+  }
 
   /* 测试本地网关连通：优先 /health（一键脚本有）；老式 wrangler dev worker 无 /health → 探 /api/gw/proxy 空参的 400 特征响应也算活着 */
   async function testLocalGateway() {
@@ -2876,14 +1930,16 @@ function ApiLibrarySection() {
   async function testEndpoint(ep: ApiEndpoint) {
     if (!ep.baseUrl || !ep.apiKey) { setTestById((p) => ({ ...p, [ep.id]: { ok: false, msg: '请先填地址和 Key' } })); return; }
     setTestingId(ep.id); setTestById((p) => ({ ...p, [ep.id]: undefined }));
+    const responseCheck = generationScope();
     try {
-      const { content } = await apiChatFallback(
+      const { content } = responseCheck.watch(await apiChatFallback(
         [endpointToConfig(ep)],
         [{ role: 'user', content: '连接测试，请只回复两个字：在的' }],
         { timeoutMs: 60000, extra: { max_tokens: 256 } },   // 短输出够测连通(2xx 兜底覆盖思考模型)；放宽超时给慢中转/推理模型留时间
-      );
+      ));
       setTestById((p) => ({ ...p, [ep.id]: { ok: true, msg: (content || '').trim().slice(0, 40) || '(通了，空回复)' } }));
     } catch (e: any) {
+      responseCheck.fail(e);
       const msg = String(e?.message ?? e);
       if (/HTTP\s*2\d\d/.test(msg)) {
         // 上游已 2xx（连接/鉴权/模型都通），只是没解析出文本（常见于思考模型）→ 仍算连接成功
@@ -2926,213 +1982,250 @@ function ApiLibrarySection() {
   }
 
   return (
-    <div className="space-y-3">
-      <SectionTitle title="API 接口库" desc={desktop ? '桌面版通过 Rust 直连所填地址。每次启动后首次访问新地址时需确认，连接失败不会自动切到云端代理。Key 保存在本机。' : '统一填写并管理 LLM 接口（可多条）。各功能的 API 设置页可「⚡ 接口库快捷填入」，不必逐个手填。Key 仅存本地浏览器。'} />
-      <div className="rounded-lg border border-edge/60 bg-panel px-3 py-2 space-y-1.5">
-        <div className="text-[12px] font-mono text-dim/60">本地网关地址<span className="text-dim/40">{desktop ? '（选填，仅在下方为接口启用代理时使用。代理会收到请求内容和 Key。）' : '（选填 · 让中转看到你家 IP＝SillyTavern 本地后端同款待遇，专治「酒馆能用、网页被拒/403/被盾」）'}</span></div>
-        <input value={gwUrl}
-          onChange={(e) => { const v = e.target.value; setGwUrl(v); setGwTest(null); try { v.trim() ? localStorage.setItem('drpg-gateway-url', v.trim()) : localStorage.removeItem('drpg-gateway-url'); } catch { /* ignore */ } }}
-          placeholder={desktop ? '例如 http://localhost:8787' : '留空=云端网关；本机填 http://localhost:8787；手机填 http://电脑局域网IP:8787'} className={inputCls} />
-        <div className="flex items-center gap-2 flex-wrap">
-          <button onClick={() => void testLocalGateway()} disabled={gwTesting || !gwUrl.trim()}
-            className="text-[12px] font-mono px-2.5 py-1 rounded border border-god/40 text-god hover:bg-god/10 disabled:opacity-40 transition-colors">{gwTesting ? '◌ 测试中…' : '🔌 测试连通'}</button>
-          {!desktop && <button onClick={() => { downloadTextFile('local-gateway.mjs', localGatewaySrc); setTimeout(() => downloadTextFile('启动本地网关.bat', localGatewayBat), 250); }}
-            title="下载网关脚本 + Windows 启动器（两个文件，请放进同一个文件夹；浏览器若询问「下载多个文件」请允许）"
-            className="text-[12px] font-mono px-2.5 py-1 rounded border border-edge text-dim hover:border-god/40 hover:text-god transition-colors">⬇ 下载启动器（脚本+.bat）</button>}
-          {gwTest && <span className={`text-[12px] font-mono ${gwTest.ok ? 'text-god' : 'text-blood'}`}>{gwTest.msg}</span>}
-        </div>
-        {!desktop && <div className="text-[11px] text-dim/40 font-mono leading-relaxed">
-          网页出于浏览器安全<span className="text-slate-300">不能替你启动本地程序</span>，所以是「一次下载、之后双击」：
-          ① 点上方下载，两个文件放<span className="text-slate-300">同一文件夹</span>（电脑需装过 <a href="https://nodejs.org/" target="_blank" rel="noopener noreferrer" className="text-god hover:underline">Node.js</a>，LTS 一路下一步）；
-          ② 双击 <code className="text-god">启动本地网关.bat</code>，窗口保持开着；
-          ③ 上方填 <code className="text-god">http://localhost:8787</code> → 点「测试连通」。
-          之后所有代理转发<span className="text-god">优先走本机（你家宽带 IP）</span>；脚本没开会自动回退云端网关，游戏不受影响。
-          手机玩：与电脑同一 WiFi，填电脑局域网 IP（个别浏览器在 https 站点会拦局域网 http 请求）。仓库用户也可直接跑 <code>tools/local-gateway/</code> 下的同名文件。
-        </div>}
+    <section id="settings-api-library" className="api-library" aria-labelledby="api-library-heading">
+      <div className="api-heading">
+        <h2 id="api-library-heading">API 接口库</h2>
+        <span className="api-count">已启用 {library.filter(ep => ep.enabled).length} / {library.length}</span>
+        <button type="button" onClick={addAndOpen} className="api-button api-primary"><ApiIcon name="plus" />添加接口</button>
       </div>
-      <div className="border border-edge rounded-lg bg-panel divide-y divide-edge/50">
-        {(library ?? []).length === 0 && (
-          <div className="px-3 py-6 text-center text-sm text-dim/40 font-mono">接口库为空，点下方「+ 添加接口」</div>
+      <p className="api-note">在各功能的 API 设置中选择「接口库快捷填入」即可复用。
+        {desktop ? '密钥保存在本机。每次启动后首次直连新地址需确认，失败时不会自动改用云端代理。' : '密钥保存在本地浏览器。'}
+      </p>
+
+      <div className="api-list">
+        {!library.length && (
+          <div className="api-empty">
+            <ApiIcon name="server" />
+            <div><strong>还没有接口</strong><p>点击「添加接口」，填写接口地址、API Key 和模型 ID。</p></div>
+          </div>
         )}
-        {(library ?? []).map((ep, i) => (
-          <div key={ep.id} className={`px-3 py-2.5 ${!ep.enabled ? 'opacity-50' : ''}`}>
-            <div className="flex items-center gap-2">
-              <button onClick={() => setOpenId(openId === ep.id ? null : ep.id)} className="text-[11px] text-dim/50 hover:text-god w-4 shrink-0">{openId === ep.id ? '▾' : '▸'}</button>
-              <div className="flex-1 min-w-0 cursor-pointer" onClick={() => setOpenId(openId === ep.id ? null : ep.id)}>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-slate-100 truncate">{ep.name || '未命名'}</span>
-                  <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${ep.enabled ? 'border-god/40 text-god/80' : 'border-edge text-dim/40'}`}>{ep.enabled ? '已启用' : '已禁用'}</span>
-                </div>
-                <div className="text-[12px] font-mono text-dim/50 truncate mt-0.5">{ep.protocol === 'anthropic' ? <span className="text-god/70">[Claude原生] </span> : ep.protocol === 'gemini' ? <span className="text-god/70">[Gemini原生] </span> : null}{ep.modelId || '未设模型'} · {ep.baseUrl || '未设地址'}</div>
-              </div>
-              <button onClick={() => update(ep.id, { enabled: !ep.enabled })} className="text-[11px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim hover:text-god hover:border-god/40 transition-colors shrink-0">{ep.enabled ? '禁用' : '启用'}</button>
-              <button onClick={() => move(ep.id, -1)} disabled={i === 0} className="text-dim/50 hover:text-god disabled:opacity-20 px-1 shrink-0">↑</button>
-              <button onClick={() => move(ep.id, 1)} disabled={i === (library.length - 1)} className="text-dim/50 hover:text-god disabled:opacity-20 px-1 shrink-0">↓</button>
-              <button
-                onClick={() => { if (confirmDel === ep.id) { remove(ep.id); setConfirmDel(null); } else setConfirmDel(ep.id); }}
-                onBlur={() => setConfirmDel(null)}
-                className={`text-[11px] font-mono px-1.5 py-0.5 rounded border shrink-0 transition-colors ${confirmDel === ep.id ? 'border-blood/60 text-blood' : 'border-edge text-dim/40 hover:text-blood hover:border-blood/40'}`}
-              >{confirmDel === ep.id ? '确认删' : '🗑'}</button>
-            </div>
-            {openId === ep.id && (
-              <div className="mt-2 pl-6 space-y-2">
-                <label className="space-y-1 block"><span className="text-[12px] font-mono text-dim/50">名称</span><input value={ep.name} onChange={(e) => update(ep.id, { name: e.target.value })} className={inputCls} /></label>
-                <label className="space-y-1 block"><span className="text-[12px] font-mono text-dim/50">协议<span className="text-dim/30">（默认 OpenAI 兼容；Anthropic/Gemini 原生可直连官方，不需中转）</span></span>
-                  <select value={ep.protocol ?? 'openai'} onChange={(e) => update(ep.id, { protocol: e.target.value as ApiEndpoint['protocol'] })} className={inputCls}>
-                    <option value="openai">OpenAI 兼容（中转 / 聚合站默认）</option>
-                    <option value="anthropic">Anthropic 原生（api.anthropic.com 直连）</option>
-                    <option value="gemini">Google Gemini 原生（generativelanguage.googleapis.com 直连）</option>
-                  </select>
-                </label>
-                <label className="space-y-1 block"><span className="text-[12px] font-mono text-dim/50">接口地址<span className="text-dim/30">（结尾加 # ＝完全按原样调用，不自动拼 /chat/completions）</span></span><input value={ep.baseUrl} onChange={(e) => update(ep.id, { baseUrl: e.target.value })} placeholder={ep.protocol === 'anthropic' ? 'https://api.anthropic.com' : ep.protocol === 'gemini' ? 'https://generativelanguage.googleapis.com' : 'https://api.openai.com/v1'} className={inputCls} /></label>
-                {(ep.baseUrl || '').trim() !== '' && (
-                  <div className="text-[11px] font-mono text-dim/40 truncate" title={chatUrlFor(ep)}>实际请求 → {chatUrlFor(ep)}</div>
-                )}
-                {(ep.protocol ?? 'openai') === 'openai' && /^https?:\/\//i.test((ep.baseUrl || '').trim()) && !endsWithVersionSegment(ep.baseUrl) && (
-                  <button onClick={() => update(ep.id, { baseUrl: normalizeApiBase(ep.baseUrl).base + '/v1' })}
-                    className="text-[11px] font-mono px-2 py-0.5 rounded border border-amber-400/40 text-amber-300/90 hover:bg-amber-400/10 transition-colors">
-                    ⚠ 地址没带版本段，多数中转需要 /v1 → 点击补上
-                  </button>
-                )}
-                {(ep.baseUrl || '').includes('/api/gw/aistudio') ? (
-                  <div className="space-y-1">
-                    <span className="text-[12px] font-mono text-dim/50 block">API Key<span className="text-dim/30"> · 一行一个，网关自动轮换 + 限额(429)自动切换</span></span>
-                    <ApiKeyEditor value={ep.apiKey} onChange={(v) => update(ep.id, { apiKey: v })} inputCls={inputCls} />
-                  </div>
-                ) : (ep.baseUrl || '').includes('/api/gw/vertex') ? (
-                  <div className="space-y-1">
-                    <span className="text-[12px] font-mono text-dim/50 block">API Key<span className="text-dim/30"> · 线上：填 VERTEX_GATE 口令；本地：「📁 导入 JSON」或 base64</span></span>
-                    <div className="flex gap-2 items-center">
-                      <input type="password" value={ep.apiKey} onChange={(e) => update(ep.id, { apiKey: e.target.value })} placeholder="线上填口令 / 本地导入服务账号" className={inputCls + ' flex-1'} />
-                      {/(localhost|127\.0\.0\.1)/.test(ep.baseUrl || '') && (
-                        <label className="shrink-0 px-2.5 py-1 text-[12px] font-mono border border-god/40 text-god rounded hover:bg-god/10 cursor-pointer transition-colors whitespace-nowrap">
-                          📁 导入 JSON
-                          <input type="file" accept=".json,application/json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) importVertexJson(ep.id, f); e.currentTarget.value = ''; }} />
-                        </label>
-                      )}
-                    </div>
-                    {vImport[ep.id] && <div className={`text-[11px] font-mono ${vImport[ep.id]!.ok ? 'text-god' : 'text-blood'}`}>{vImport[ep.id]!.ok ? '✅ ' : '❌ '}{vImport[ep.id]!.msg}</div>}
-                  </div>
-                ) : (
-                  <div className="space-y-1">
-                    <span className="text-[12px] font-mono text-dim/50 block">API Key<span className="text-dim/30"> · 可加多个（每行一个）：401/403/429 自动轮换下一个 Key，429 的 Key 冷却 60s（Gemini 免费池玩法）</span></span>
-                    <ApiKeyEditor value={ep.apiKey} onChange={(v) => update(ep.id, { apiKey: v })} inputCls={inputCls} />
-                  </div>
-                )}
-                <div className="space-y-1">
-                  <span className="text-[12px] font-mono text-dim/50">模型 ID</span>
-                  <div className="flex gap-2">
-                    {(models[ep.id]?.length ?? 0) > 0 ? (
-                      <select value={ep.modelId} onChange={(e) => update(ep.id, { modelId: e.target.value })} className={inputCls + ' flex-1'}>
-                        {!models[ep.id].includes(ep.modelId) && ep.modelId && <option value={ep.modelId}>{ep.modelId}（当前）</option>}
-                        {models[ep.id].map((m) => <option key={m} value={m}>{m}</option>)}
-                      </select>
-                    ) : (
-                      <input value={ep.modelId} onChange={(e) => update(ep.id, { modelId: e.target.value })} placeholder="gpt-4o / gemini-..." className={inputCls + ' flex-1'} />
-                    )}
-                    <button onClick={() => fetchModels(ep)} disabled={loadingId === ep.id}
-                      className="shrink-0 px-2.5 py-1 text-[12px] font-mono border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-40 transition-colors">
-                      {loadingId === ep.id ? '获取中…' : '刷新模型'}
-                    </button>
-                  </div>
-                  {errById[ep.id] && <div className="text-[11px] font-mono text-blood">{errById[ep.id]}</div>}
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="space-y-1"><span className="text-[12px] font-mono text-dim/50">温度</span><input type="number" step={0.05} min={0} max={2} value={ep.temperature} onChange={(e) => update(ep.id, { temperature: parseFloat(e.target.value) || 0 })} className={inputCls} /></label>
-                  <label className="space-y-1"><span className="text-[12px] font-mono text-dim/50">Top-P</span><input type="number" step={0.05} min={0} max={1} value={ep.topP} onChange={(e) => update(ep.id, { topP: parseFloat(e.target.value) || 0 })} className={inputCls} /></label>
-                  <label className="space-y-1"><span className="text-[12px] font-mono text-dim/50">Max Tokens</span><input type="number" step={128} min={128} value={ep.maxTokens} onChange={(e) => update(ep.id, { maxTokens: parseInt(e.target.value) || 512 })} className={inputCls} /></label>
-                </div>
-                <label className="flex items-center gap-2">
-                  <span className="text-[12px] font-mono text-dim/50 shrink-0">思考强度</span>
-                  <select value={ep.reasoningEffort ?? ''} onChange={(e) => update(ep.id, { reasoningEffort: (e.target.value || undefined) as any })}
-                    className="bg-void border border-edge rounded px-2 py-1 text-[12px] font-mono text-slate-200 outline-none focus:border-god">
-                    <option value="">不发送（默认）</option>
-                    <option value="none">关闭思考（none）</option>
-                    <option value="low">低（low）</option>
-                    <option value="medium">中（medium）</option>
-                    <option value="high">高（high）</option>
-                    <option value="max">最大（max）</option>
-                  </select>
-                  <span className="text-[11px] font-mono text-dim/40 min-w-0 truncate">思考模型专用 reasoning_effort：演化/预筛这类要短答案的接口选「关闭思考」，防思考烧光输出预算导致空回复；接口 400 不认此参会自动去参重试</span>
-                </label>
-                <details>
-                  <summary className="text-[12px] font-mono text-dim/50 cursor-pointer select-none">
-                    请求参数排除{(ep.omitParams?.length ?? 0) > 0 ? `（已排除 ${ep.omitParams?.length} 项）` : ''}
-                    <span className="text-dim/30">（个别中转/推理模型见到某些采样参数直接 400，勾选＝该参数不随请求发送）</span>
-                  </summary>
-                  <div className="flex flex-wrap gap-x-4 gap-y-1.5 pt-1.5 pl-4">
-                    {OMITTABLE_PARAMS.map((k) => (
-                      <label key={k} className="flex items-center gap-1.5 text-[12px] font-mono text-dim cursor-pointer">
-                        <input type="checkbox" checked={(ep.omitParams ?? []).includes(k)}
-                          onChange={(e) => { const cur = ep.omitParams ?? []; update(ep.id, { omitParams: e.target.checked ? [...cur, k] : cur.filter((x) => x !== k) }); }} />
-                        {k}
-                      </label>
-                    ))}
-                  </div>
-                </details>
-                <div className="flex items-center gap-2 pt-0.5">
-                  <button onClick={() => testEndpoint(ep)} disabled={testingId === ep.id}
-                    className="shrink-0 px-2.5 py-1 text-[12px] font-mono border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-40 transition-colors">
-                    {testingId === ep.id ? '测试中…' : '🔌 测试连接'}
-                  </button>
-                  {!/\/api\/gw\/(aistudio|vertex)/.test(ep.baseUrl || '') && (
-                    <button onClick={() => toggleProxy(ep)} title="http裸IP / 无CORS / 无HTTPS 的中转，套上网关后端转发即可用（仿 SillyTavern 后端）"
-                      className="shrink-0 px-2.5 py-1 text-[12px] font-mono border border-edge text-dim hover:text-god hover:border-god/40 rounded transition-colors">
-                      {(ep.baseUrl || '').includes('/api/gw/proxy') ? '↩ 取消代理' : desktop && !gwUrl.trim() ? '🛡 经云端代理' : '🛡 经网关代理'}
-                    </button>
-                  )}
-                  {testById[ep.id] && (
-                    <span className={`text-[11px] font-mono truncate ${testById[ep.id]!.ok ? 'text-god' : 'text-blood'}`}>
-                      {testById[ep.id]!.ok ? '✅ ' : '❌ '}{testById[ep.id]!.msg}
+        {library.map((ep, i) => {
+          const expanded = openId === ep.id;
+          const protocol = ep.protocol === 'anthropic' ? 'Anthropic' : ep.protocol === 'gemini' ? 'Gemini' : 'OpenAI 兼容';
+          const vertex = (ep.baseUrl || '').includes('/api/gw/vertex');
+          const studio = (ep.baseUrl || '').includes('/api/gw/aistudio');
+          return (
+            <div key={ep.id} className="api-entry" data-open={expanded}>
+              <div className="api-entry-head" ref={expanded ? expandedRow : null}>
+                <button className="api-summary" type="button" aria-expanded={expanded}
+                  onClick={() => setOpenId(expanded ? null : ep.id)}>
+                  <ApiIcon name="chevron" />
+                  <span className="api-summary-data">
+                    <span className="api-summary-title">
+                      <strong>{ep.name || '未命名'}</strong>
+                      <span className="api-state" data-enabled={ep.enabled}>{ep.enabled ? '已启用' : '已禁用'}</span>
                     </span>
-                  )}
+                    <span className="api-model">{protocol} · {ep.modelId || '未设模型'} · {(ep.baseUrl || '').split('?')[0] || '未设地址'}</span>
+                  </span>
+                </button>
+                <div className="api-tools">
+                  <button type="button" className="api-button" onClick={() => update(ep.id, { enabled: !ep.enabled })}>{ep.enabled ? '禁用' : '启用'}</button>
+                  <button type="button" className="api-tool" title="上移接口" disabled={!i} onClick={() => move(ep.id, -1)}><ApiIcon name="arrow" /></button>
+                  <button type="button" className="api-tool api-down" title="下移接口" disabled={i === library.length - 1} onClick={() => move(ep.id, 1)}><ApiIcon name="arrow" /></button>
+                  <button type="button" className="api-tool api-danger" data-confirm={confirmDel === ep.id}
+                    title={confirmDel === ep.id ? '确认删除接口' : '删除接口'}
+                    onClick={() => { if (confirmDel === ep.id) { remove(ep.id); setConfirmDel(null); } else setConfirmDel(ep.id); }}
+                    onBlur={() => setConfirmDel(null)}>
+                    {confirmDel === ep.id ? '确认删' : <ApiIcon name="trash" />}
+                  </button>
                 </div>
               </div>
-            )}
-          </div>
-        ))}
-        <div className="flex divide-x divide-edge/50">
-          <button onClick={add} className="flex-1 px-3 py-2.5 text-sm font-mono text-god hover:bg-god/5 transition-colors">+ 添加接口</button>
-          <button onClick={() => { addGw(); setGwHint(true); }} title="一键添加指向你 Cloudflare 反代网关的 AI Studio + Vertex 两条接口"
-            className="flex-1 px-3 py-2.5 text-sm font-mono text-god/90 hover:bg-god/5 transition-colors">⚡ 一键填入 AI Studio / Vertex 网关</button>
+              {expanded && (
+                <div className="api-editor">
+                  <div className="api-pair">
+                    <label className="api-field">名称
+                      <input value={ep.name} onChange={(e) => update(ep.id, { name: e.target.value })} />
+                    </label>
+                    <label className="api-field">协议
+                      <select value={ep.protocol ?? 'openai'} onChange={(e) => update(ep.id, { protocol: e.target.value as ApiEndpoint['protocol'] })}>
+                        <option value="openai">OpenAI 兼容（中转 / 聚合站默认）</option>
+                        <option value="anthropic">Anthropic 原生（api.anthropic.com 直连）</option>
+                        <option value="gemini">Google Gemini 原生（generativelanguage.googleapis.com 直连）</option>
+                      </select>
+                    </label>
+                  </div>
+                  <div className="api-field">
+                    <label className="api-field">接口地址
+                      <input value={ep.baseUrl} onChange={(e) => update(ep.id, { baseUrl: e.target.value })}
+                        placeholder={ep.protocol === 'anthropic' ? 'https://api.anthropic.com' : ep.protocol === 'gemini' ? 'https://generativelanguage.googleapis.com' : 'https://api.openai.com/v1'} />
+                    </label>
+                    {!!(ep.baseUrl || '').trim() && <div className="api-note">实际请求 → <code>{chatUrlFor(ep)}</code></div>}
+                    {(ep.protocol ?? 'openai') === 'openai' && (
+                      <>
+                        <p className="api-note">结尾加 # 可按原地址调用，跳过自动拼接 /chat/completions。</p>
+                        {/^https?:\/\//i.test((ep.baseUrl || '').trim()) && !endsWithVersionSegment(ep.baseUrl) && (
+                          <button type="button" className="api-link api-warning" onClick={() => update(ep.id, { baseUrl: normalizeApiBase(ep.baseUrl).base + '/v1' })}>
+                            地址没有版本段，点击补上 /v1
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  <div className="api-field">
+                    <span>API Key</span>
+                    {vertex ? (
+                      <>
+                        <p className="api-note">线上填写 VERTEX_GATE 口令。本地可导入服务账号 JSON 或填写 base64。</p>
+                        <div className="api-inline">
+                          <input type="password" aria-label="API Key" autoComplete="off" value={ep.apiKey} onChange={(e) => update(ep.id, { apiKey: e.target.value })} placeholder="线上填口令 / 本地导入服务账号" />
+                          {/(localhost|127\.0\.0\.1)/.test(ep.baseUrl || '') && (
+                            <label className="api-button">
+                              导入 JSON
+                              <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) importVertexJson(ep.id, f); e.currentTarget.value = ''; }} />
+                            </label>
+                          )}
+                        </div>
+                        {vImport[ep.id] && <p role="status" className="api-result" data-ok={vImport[ep.id]?.ok}>{vImport[ep.id]?.msg}</p>}
+                      </>
+                    ) : (
+                      <>
+                        <p className="api-note">{studio ? '每行一个，网关自动轮换，遇到限额时切换。' : '每行一个。遇到 401、403 或 429 时自动轮换，触发 429 的 Key 冷却 60 秒。'}</p>
+                        <ApiKeyEditor value={ep.apiKey} onChange={(v) => update(ep.id, { apiKey: v })} />
+                      </>
+                    )}
+                  </div>
+                  <div className="api-field">
+                    <span>模型 ID</span>
+                    <div className="api-inline">
+                      {(models[ep.id]?.length ?? 0) > 0 ? (
+                        <select aria-label="模型 ID" value={ep.modelId} onChange={(e) => update(ep.id, { modelId: e.target.value })}>
+                          {!models[ep.id].includes(ep.modelId) && ep.modelId && <option value={ep.modelId}>{ep.modelId}（当前）</option>}
+                          {models[ep.id].map((m) => <option key={m} value={m}>{m}</option>)}
+                        </select>
+                      ) : (
+                        <input aria-label="模型 ID" value={ep.modelId} onChange={(e) => update(ep.id, { modelId: e.target.value })} placeholder="gpt-4o / gemini-..." />
+                      )}
+                      <button type="button" className="api-button" onClick={() => fetchModels(ep)} disabled={loadingId === ep.id}>
+                        {loadingId === ep.id ? '获取中…' : '刷新模型'}
+                      </button>
+                    </div>
+                    {errById[ep.id] && <p className="api-result" data-ok="false" role="alert">{errById[ep.id]}</p>}
+                  </div>
+                  <div className="api-params">
+                    <label className="api-field">温度<input type="number" step={0.05} min={0} max={2} value={ep.temperature} onChange={(e) => update(ep.id, { temperature: parseFloat(e.target.value) || 0 })} /></label>
+                    <label className="api-field">Top-P<input type="number" step={0.05} min={0} max={1} value={ep.topP} onChange={(e) => update(ep.id, { topP: parseFloat(e.target.value) || 0 })} /></label>
+                    <label className="api-field">Max Tokens<input type="number" step={128} min={128} value={ep.maxTokens} onChange={(e) => update(ep.id, { maxTokens: parseInt(e.target.value) || 512 })} /></label>
+                    <label className="api-field">思考强度
+                      <select value={ep.reasoningEffort ?? ''} onChange={(e) => update(ep.id, { reasoningEffort: (e.target.value || undefined) as ApiEndpoint['reasoningEffort'] })}>
+                        <option value="">不发送（默认）</option>
+                        <option value="none">关闭思考（none）</option>
+                        <option value="low">低（low）</option>
+                        <option value="medium">中（medium）</option>
+                        <option value="high">高（high）</option>
+                        <option value="max">最大（max）</option>
+                      </select>
+                    </label>
+                  </div>
+                  <p className="api-note">思考强度依模型而定。启用适配后，Gemini 3.8 Flash 的最低档为低，最高档为高。DeepSeek 官方接口支持关闭思考。</p>
+                  <details className="api-omit">
+                    <summary>请求参数排除{(ep.omitParams?.length ?? 0) > 0 ? `（已排除 ${ep.omitParams?.length} 项）` : ''}</summary>
+                    <p className="api-note">部分接口不接受某些采样参数，勾选后请求中会省略对应参数。</p>
+                    <div className="api-actions">
+                      {OMITTABLE_PARAMS.map((k) => (
+                        <label key={k} className="api-check">
+                          <input type="checkbox" checked={(ep.omitParams ?? []).includes(k)}
+                            onChange={(e) => { const cur = ep.omitParams ?? []; update(ep.id, { omitParams: e.target.checked ? [...cur, k] : cur.filter((x) => x !== k) }); }} />
+                          {k}
+                        </label>
+                      ))}
+                    </div>
+                  </details>
+                  <div className="api-actions">
+                    <button type="button" onClick={() => testEndpoint(ep)} disabled={testingId === ep.id} className="api-button api-primary">
+                      <ApiIcon name="pulse" />{testingId === ep.id ? '测试中…' : '测试连接'}
+                    </button>
+                    {!studio && !vertex && (
+                      <button type="button" onClick={() => toggleProxy(ep)} title="通过网关转发模型请求，代理会收到请求内容及密钥" className="api-button">
+                        {(ep.baseUrl || '').includes('/api/gw/proxy') ? '取消代理' : desktop && !gwUrl.trim() ? '经云端代理' : '经网关代理'}
+                      </button>
+                    )}
+                    <p className="api-note">测试会发送一条短消息，可能消耗生成次数。</p>
+                  </div>
+                  {testById[ep.id] && <p className="api-result" role="status" data-ok={testById[ep.id]?.ok}>
+                    {testById[ep.id]?.ok ? '连接成功 · ' : '测试失败 · '}{testById[ep.id]?.msg}
+                  </p>}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        <div className="api-gateway-fill">
+          <button type="button" className="api-link" onClick={() => { addGw(); setGwHint(true); }} title="添加 AI Studio 和 Vertex 两条网关接口">
+            <ApiIcon name="plus" />一键填入 AI Studio / Vertex 网关
+          </button>
+          {gwHint && (
+            <div className="api-note" role="status">
+              <p>已加入两条接口。在 AI Studio 中填入密钥并刷新模型。</p>
+              <p>Vertex 可在本地填入服务账号，或在云端配置 VERTEX_SA_JSON 与 VERTEX_GATE 后填入口令。</p>
+            </div>
+          )}
         </div>
       </div>
-      {gwHint && (
-        <div className="text-[12px] font-mono text-god/80 bg-god/5 border border-god/30 rounded px-2.5 py-2 leading-relaxed space-y-1">
-          <div>✅ 已加入 <b>AI Studio (网关)</b> + <b>Vertex (网关·本地)</b> 两条接口：</div>
-          <div>· <b>AI Studio (网关)</b> → 线上网关，API Key 填你的 <b>AI Studio key</b>（aistudio.google.com/apikey）；点「刷新模型」可拉全量。</div>
-          <div>· <b>Vertex (网关)</b> → 线上免本地：worker 设 <code className="text-god">VERTEX_SA_JSON</code> + <code className="text-god">VERTEX_GATE</code> 两个密钥再 deploy，本接口 API Key 填那个口令即可（手机也能用）。</div>
-          <div className="text-dim/50">填好点「🔌 测试连接」自检。</div>
-        </div>
-      )}
-      <div className="text-[12px] text-dim/40 font-mono px-1">在各功能的「API 设置」页选「⚡ 接口库快捷填入」即可一键套用此处接口，无需重复填写。</div>
-      {/* 路由方案：整份 apiRoutes 快照一键切换（如「白嫖 Gemini 档」↔「付费 Claude 档」）；应用=整包 set 单入口 */}
-      <div className="rounded-lg border border-edge/60 bg-panel px-3 py-2 space-y-1.5">
-        <div className="text-[12px] font-mono text-dim/60">路由方案<span className="text-dim/40">（把所有功能的接口路由整套存为方案，一键切换；先在各功能路由配好再保存）</span></div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <input value={profName} onChange={(e) => setProfName(e.target.value)} placeholder="方案名（如：白嫖 Gemini 档）" className={inputCls + ' flex-1 min-w-[140px]'} />
-          <label className="flex items-center gap-1 text-[12px] font-mono text-dim cursor-pointer shrink-0" title="保存/应用方案时把当前正文预设一并记录/切换">
-            <input type="checkbox" checked={profWithPreset} onChange={(e) => setProfWithPreset(e.target.checked)} />联动正文预设
-          </label>
-          <button onClick={() => { saveProfile(profName, profWithPreset); setProfName(''); setProfMsg('✅ 已把当前整套路由存为方案'); }}
-            className="shrink-0 px-2.5 py-1 text-[12px] font-mono border border-god/40 text-god rounded hover:bg-god/10 transition-colors">💾 存当前路由</button>
-        </div>
-        {(routeProfiles ?? []).length > 0 && (
-          <div className="flex items-center gap-2 flex-wrap">
-            <select value={profSel} onChange={(e) => setProfSel(e.target.value)} className={inputCls + ' flex-1 min-w-[140px]'}>
-              <option value="">选择方案…</option>
-              {(routeProfiles ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}{(p.presetId !== undefined || p.presetName !== undefined) ? '（联动预设）' : ''}</option>)}
-            </select>
-            <button disabled={!profSel} onClick={() => { applyProfile(profSel); setProfMsg('✅ 已应用：整套接口路由已切换'); }}
-              className="shrink-0 px-2.5 py-1 text-[12px] font-mono border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-40 transition-colors">⚡ 应用</button>
-            <button disabled={!profSel} onClick={() => { deleteProfile(profSel); setProfSel(''); setProfMsg('已删除方案'); }}
-              className="shrink-0 px-2.5 py-1 text-[12px] font-mono border border-edge text-dim/60 hover:text-blood hover:border-blood/40 rounded disabled:opacity-40 transition-colors">🗑</button>
+      <details id="settings-api-profiles" className="api-extra">
+        <summary>
+          <ApiIcon name="route" />
+          <span><strong>路由方案</strong><small>为不同玩法保存、切换整套接口路由</small></span>
+          <span className="api-count">{routeProfiles?.length ?? 0} 套</span>
+          <ApiIcon name="chevron" />
+        </summary>
+        <div className="api-extra-body">
+          <div className="api-actions">
+            <input aria-label="方案名" value={profName} onChange={(e) => setProfName(e.target.value)} placeholder="方案名（如日常探索）" />
+            <label className="api-check" title="保存和应用方案时同步切换正文预设">
+              <input type="checkbox" checked={profWithPreset} onChange={(e) => setProfWithPreset(e.target.checked)} />联动正文预设
+            </label>
+            <button type="button" className="api-button api-primary" onClick={() => { saveProfile(profName, profWithPreset); setProfName(''); setProfMsg('已保存当前路由方案'); }}>
+              存当前路由
+            </button>
           </div>
-        )}
-        {profMsg && <div className="text-[11px] font-mono text-god/80">{profMsg}</div>}
-      </div>
-      <ApiSlotAudit />
-    </div>
+          {(routeProfiles ?? []).length > 0 && (
+            <div className="api-inline">
+              <select aria-label="选择方案" value={profSel} onChange={(e) => setProfSel(e.target.value)}>
+                <option value="">选择方案…</option>
+                {(routeProfiles ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}{(p.presetId !== undefined || p.presetName !== undefined) ? '（联动预设）' : ''}</option>)}
+              </select>
+              <button type="button" className="api-button" disabled={!profSel} onClick={() => { applyProfile(profSel); setProfMsg('已切换整套接口路由'); }}>应用</button>
+              <button type="button" title="删除方案" className="api-tool api-danger" disabled={!profSel} onClick={() => { deleteProfile(profSel); setProfSel(''); setProfMsg('已删除方案'); }}><ApiIcon name="trash" /></button>
+            </div>
+          )}
+          {profMsg && <p role="status" className="api-result">{profMsg}</p>}
+        </div>
+      </details>
+
+      <details id="settings-api-gateway" className="api-extra">
+        <summary>
+          <ApiIcon name="gateway" />
+          <span><strong>本地网关地址</strong><small>为需要代理的接口指定本地转发地址</small></span>
+          <span className="api-count">{gwUrl.trim() ? '已填写' : '选填'}</span>
+          <ApiIcon name="chevron" />
+        </summary>
+        <div className="api-extra-body">
+          <p className="api-note">{desktop ? '仅在接口启用代理时使用。' : '网页直连失败时会尝试代理转发。'}代理会收到请求内容和密钥。</p>
+          <div className="api-inline">
+            <input aria-label="本地网关地址" value={gwUrl}
+              onChange={(e) => { const v = e.target.value; setGwUrl(v); setGwTest(null); try { v.trim() ? localStorage.setItem('drpg-gateway-url', v.trim()) : localStorage.removeItem('drpg-gateway-url'); } catch { /* ignore */ } }}
+              placeholder="http://localhost:8787" />
+            <button type="button" className="api-button" onClick={() => void testLocalGateway()} disabled={gwTesting || !gwUrl.trim()}>
+              {gwTesting ? '测试中…' : '测试连通'}
+            </button>
+          </div>
+          {gwTest && <p role="status" className="api-result" data-ok={gwTest.ok}>{gwTest.msg}</p>}
+          {!desktop && (
+            <>
+              <ol className="api-note">
+                <li>在电脑上安装 <a href="https://nodejs.org/" target="_blank" rel="noopener noreferrer">Node.js</a>，下载启动器，将两个文件放进同一文件夹。</li>
+                <li>双击 <code>启动本地网关.bat</code>，保持窗口开启。也可使用仓库中 <code>tools/local-gateway/</code> 下的同名文件。</li>
+                <li>填入 <code>http://localhost:8787</code>，点击「测试连通」。手机与电脑连接同一 Wi-Fi，使用电脑的局域网 IP。部分浏览器会拦截局域网 HTTP 请求。</li>
+              </ol>
+              <p className="api-note">网页自动转发时，若地址留空或本地网关不可用，可能改用云端网关。</p>
+              <button type="button" className="api-button" onClick={() => { downloadTextFile('local-gateway.mjs', localGatewaySrc); setTimeout(() => downloadTextFile('启动本地网关.bat', localGatewayBat), 250); }}
+                title="若浏览器询问是否下载多个文件，请允许">下载启动器（脚本+.bat）</button>
+            </>
+          )}
+        </div>
+      </details>
+      <div className="api-audit"><ApiSlotAudit /></div>
+    </section>
   );
 }
 
@@ -3168,72 +2261,83 @@ const SCHED_PHASES: { key: string; label: string }[] = [
   { key: 'item', label: '物品演化' },
   { key: 'player', label: '主角演化' },
   { key: 'npc', label: 'NPC 演化' },
+  { key: 'pet', label: '宠物演化' },
   { key: 'faction', label: '势力演化' },
   { key: 'territory', label: '领地演化' },
   { key: 'team', label: '冒险团演化' },
+  { key: 'cosmos', label: '万族演化' },
+  { key: 'subprof', label: '副职业演化' },
   { key: 'misc', label: '杂项演化' },
-  { key: 'quest', label: '任务演化' },
-  { key: 'map', label: '地图演化' },
-  { key: 'nm', label: '叙事记忆抽取' },
 ];
-function PhaseSchedSection() {
+function PhaseSchedSection(variableMode: VariableModeSettingsProps) {
   const sched = useSettings((s) => s.phaseSched);
   const setSched = useSettings((s) => s.setPhaseSched);
+  const smart = useSettings(s => s.smartEvolution);
+  const setSmart = useSettings(s => s.setSmartEvolution);
+  const limit = useSettings(s => s.evolutionCallLimit);
+  const setLimit = useSettings(s => s.setEvolutionCallLimit);
   return (
-    <div className="space-y-3">
-      <SectionTitle title="演化调度（频率 + 读取正文回合）" desc="每个演化阶段可设：①「每N回合」调用一次；②每次「读取最近N回合」的正文。例：设 每3回合 + 读3回合 → 三回合跑一次、刚好把这三回合正文一起送进去不漏。默认 1/1（每回合、只读当回合）。也能顺带降并发缓解 429。" />
-      <div className="rounded-lg border border-edge bg-panel divide-y divide-edge/50">
-        <div className="flex items-center gap-2 px-3 py-1.5 text-[12px] font-mono text-dim/50">
-          <span className="flex-1">演化阶段</span><span className="w-20 text-right">每N回合</span><span className="w-20 text-right">读N回合</span>
+    <div className="pref-stack">
+      <MvuSettings {...variableMode} />
+      <section className="pref-card">
+        <PreferenceSwitch title="按本轮剧情安排演化" checked={smart} onChange={() => setSmart(!smart)}
+          desc="优先核对已有结算，按变化更新主角、物品、宠物和任务。NPC 演化同时核对登退场和人物变化。战斗、联机、跨轮读取或信号不明时按常规处理。"/>
+      </section>
+      <section className="pref-card pref-history">
+        <h3>每回合自动演化上限</h3>
+        <p>主角、物品、NPC 和宠物共用额度。每发起一个模型任务用一次。</p>
+        <div className="pref-history-controls">
+          <div role="group" aria-label="自动演化常用上限">
+            {[2, 4, 6, 0].map(n => <button key={n} type="button" aria-pressed={limit === n}
+              onClick={() => setLimit(n)}>{n ? n + ' 次' : '不限'}</button>)}
+          </div>
+          <label>自定义<input type="number" aria-label="自动演化调用上限" min={0} max={99} inputMode="numeric"
+            value={limit} onFocus={e => e.target.select()} onChange={e => setLimit(Number(e.target.value))}/>次</label>
         </div>
-        {SCHED_PHASES.map(({ key, label }) => {
-          const cfg = sched?.[key] ?? {};
-          return (
-            <div key={key} className="flex items-center gap-2 px-3 py-2 text-sm">
-              <span className="flex-1 text-slate-300">{label}</span>
-              <input type="number" min={1} value={cfg.every ?? 1}
-                onChange={(e) => setSched(key, { every: Math.max(1, Number(e.target.value) || 1) })}
-                className="w-20 bg-void border border-edge rounded px-2 py-1 text-sm font-mono text-slate-200 outline-none focus:border-god text-right" />
-              <input type="number" min={1} value={cfg.read ?? 1}
-                onChange={(e) => setSched(key, { read: Math.max(1, Number(e.target.value) || 1) })}
-                className="w-20 bg-void border border-edge rounded px-2 py-1 text-sm font-mono text-slate-200 outline-none focus:border-god text-right" />
+        <p role="status">{limit ? '达到上限后，剩余请求会跳过并提示核对。已结算的变化保留，手动重算不占额度。' : '当前不限次数。设为 0 可恢复不限。'}</p>
+        <p>正文、其他模块与接口重试不计入。可在「回合洞察」查看本轮用量。</p>
+      </section>
+      <section className="pref-card pref-schedule">
+        <h3>调用频率与读取范围</h3>
+        <p>每隔几回合调用一次，单次读取多少回合的正文？两项都填 3，表示每 3 回合调用一次，读取最近 3 回合。</p>
+        <div className="pref-frequencies">
+          <div><span>演化阶段</span><span>每几回合</span><span>读几回合</span></div>
+          {SCHED_PHASES.map(({ key, label }) => (
+            <div key={key}>
+              <span>{label}</span>
+              {(['every','read'] as const).map(field => (
+                <input key={field} type="number" inputMode="numeric" min={1} step={1}
+                  aria-label={label + (field === 'every' ? '调用间隔' : '读取回合数')}
+                  value={sched?.[key]?.[field] ?? 1} onFocus={e => e.target.select()}
+                  onChange={e => setSched(key, { [field]: Math.max(1, Math.floor(Number(e.target.value) || 1)) })} />
+              ))}
             </div>
-          );
-        })}
-      </div>
-      <div className="text-[12px] text-dim/40 px-1 leading-snug">注：这里的「每N回合」会与各演化页内原有的频率叠加取更稀疏者；建议统一在此处调。读取多回合正文会增大单次请求体积。</div>
+          ))}
+        </div>
+        <p>各演化页也设有频率时，按较长的间隔执行。例如 2 和 3 按 3 回合执行。增大间隔可以减少调用次数，增加读取回合数会消耗更多上下文。</p>
+      </section>
     </div>
   );
 }
+function GeneralSettingsSection({ tab, variableMode }: { tab: GeneralTab; variableMode: VariableModeSettingsProps }) {
+  switch (tab) {
+    case 'api': return <div className="space-y-7"><ApiLibrarySection /><ApiThrottleSection /></div>;
+    case 'schedule': return <PhaseSchedSection {...variableMode} />;
+    case 'advance': return <AdvancePreferences />;
+    case 'opening': return <OpeningPreferences />;
+    case 'chat': return <ChatPreferences />;
+  }
+}
 
-function GeneralSettingsSection() {
+function ChatPreferences() {
   const historyLimit    = useSettings((s) => s.historyLimit);
   const setHistoryLimit = useSettings((s) => s.setHistoryLimit);
-  const customOpening    = useSettings((s) => s.customOpening);
-  const setCustomOpening = useSettings((s) => s.setCustomOpening);
   const disableEnterSend    = useSettings((s) => s.disableEnterSend);
   const setDisableEnterSend = useSettings((s) => s.setDisableEnterSend);
   const showNewlineButton    = useSettings((s) => s.showNewlineButton);
   const setShowNewlineButton = useSettings((s) => s.setShowNewlineButton);
-  const advancePresets       = useSettings((s) => s.advancePresets);
-  const advanceSelected      = useSettings((s) => s.advanceSelected);
-  const autoAdvance          = useSettings((s) => s.autoAdvance);
-  const setAdvancePresets    = useSettings((s) => s.setAdvancePresets);
-  const setAdvanceSelected   = useSettings((s) => s.setAdvanceSelected);
-  const setAutoAdvance       = useSettings((s) => s.setAutoAdvance);
-  // 数据库推进管线（Stitches 规划层）
-  const dbAdvEnabled     = useDbAdvance((s) => s.enabled);
-  const dbAdvUseRecall   = useDbAdvance((s) => s.useRecall);
-  const dbAdvPresetName  = useDbAdvance((s) => s.presetName);
-  const dbAdvHasPreset   = useDbAdvance((s) => !!s.preset);
-  const dbAdvWaitSec     = useDbAdvance((s) => s.waitSec);
-  const [dbAdvWaitInput, setDbAdvWaitInput] = useState(String(dbAdvWaitSec));   // 等待上限输入框草稿（blur/Enter 才夹取提交）
-  const [dbAdvMsg, setDbAdvMsg] = useState('');
-  const [dbEditorOpen, setDbEditorOpen] = useState(false);   // 数据库推进预设编辑器
   const weatherFx            = useSettings((s) => s.weatherFx);
   const setWeatherFx         = useSettings((s) => s.setWeatherFx);
-  const audio                = useSettings((s) => s.audio);
-  const setAudio             = useSettings((s) => s.setAudio);
   const [input, setInput] = useState(String(historyLimit));
 
   function commit(val: string) {
@@ -3241,326 +2345,153 @@ function GeneralSettingsSection() {
     setHistoryLimit(isNaN(n) ? 0 : n);
     setInput(String(isNaN(n) ? 0 : Math.max(0, n)));
   }
+  return <div className="pref-stack">
+    <section className="pref-card pref-history">
+      <h3>历史楼层限制</h3>
+      <p>聊天默认显示最近的楼层，正文 API 也按这个范围读取。较早的消息仍能搜索和翻阅。</p>
+      <div className="pref-history-controls">
+        <div role="group" aria-label="常用楼层数">
+          {[3, 10, 20, 0].map(n => <button key={n} type="button" aria-pressed={historyLimit === n}
+            onClick={() => commit(String(n))}>{n ? n + ' 楼' : '不限'}</button>)}
+        </div>
+        <label>自定义<input type="number" aria-label="历史楼层限制" min={0} inputMode="numeric" step={1} value={input}
+          onChange={e => setInput(e.target.value)} onBlur={e => commit(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter') commit(input); }}/>楼</label>
+      </div>
+      <p role="status">{historyLimit
+        ? historyLimit === 10 ? '轻装长跑模式 · 只读取最近 10 楼，总结和索引可在「剧情记忆」中配置。' : '当前使用最近 ' + historyLimit + ' 楼。调小数值可以减少发送的上下文。'
+        : '当前聊天不限楼层。正文仍受输入预算和剧情记忆设置影响。'}</p>
+    </section>
+    <section className="pref-card">
+      <h3>输入行为</h3>
+      <PreferenceSwitch title="禁用回车发送" desc="回车只换行，点发送按钮发出消息。"
+        checked={disableEnterSend} onChange={() => setDisableEnterSend(!disableEnterSend)}/>
+      <PreferenceSwitch title="显示换行键" desc="键盘也可以用 Shift + Enter 换行。"
+        checked={showNewlineButton} onChange={() => setShowNewlineButton(!showNewlineButton)}/>
+    </section>
+    <section className="pref-card">
+      <h3>界面显示</h3>
+      <PreferenceSwitch title="顶栏天气特效（天启）" desc="按任务世界的天气显示雨雪、日光或雾气。关闭可减少动画。"
+        checked={weatherFx} onChange={() => setWeatherFx(!weatherFx)}/>
+    </section>
+  </div>;
+}
 
+function SoundSettings() {
+  const audio = useSettings(s => s.audio);
+  const setAudio = useSettings(s => s.setAudio);
+  return <div className="pref-stack">
+    <section className="pref-card">
+      <PreferenceSwitch title="游戏音效" desc="控制战斗、检定、消息提示、环境音和背景音乐。"
+        checked={audio.enabled} onChange={() => setAudio({ enabled: !audio.enabled })}/>
+    </section>
+    <section className="pref-card pref-mixer">
+      {([['volume', '总音量', null], ['ambientVolume', '环境音', 'ambient'], ['musicVolume', '背景音乐', 'music']] as const)
+        .map(([volume, title, flag]) => {
+          const value = Math.round(audio[volume] * 100);
+          return <div key={volume} className="pref-channel">
+            {flag ? <PreferenceSwitch title={title} checked={audio[flag]} onChange={() => setAudio({ [flag]: !audio[flag] })}/>
+              : <h3>{title}</h3>}
+            <div><input aria-label={title + '百分比'} type="range" min={0} max={100} value={value}
+              disabled={!audio.enabled || (flag !== null && !audio[flag])}
+              onChange={e => setAudio({ [volume]: Number(e.target.value) / 100 })}/>
+              <output>{value}%</output>
+            </div>
+          </div>;
+        })}
+      {audio.music && <PreferenceSwitch title="随机播放" checked={audio.musicShuffle}
+        onChange={() => setAudio({ musicShuffle: !audio.musicShuffle })}/>}
+    </section>
+  </div>;
+}
+
+function AdvancePreferences() {
+  const advancePresets       = useSettings((s) => s.advancePresets);
+  const advanceSelected      = useSettings((s) => s.advanceSelected);
+  const autoAdvance          = useSettings((s) => s.autoAdvance);
+  const setAdvancePresets    = useSettings((s) => s.setAdvancePresets);
+  const setAdvanceSelected   = useSettings((s) => s.setAdvanceSelected);
+  const setAutoAdvance       = useSettings((s) => s.setAutoAdvance);
   return (
-    <div className="space-y-8">
-      <SectionTitle title="综合设置" desc="全局显示与行为偏好，对所有场景生效" />
+    <div className="pref-stack">
+      <div className="pref-card pref-advance space-y-3">
+        <h3>推进语与循环次数</h3>
+        <p>输入框旁的 ⏩ 会推进一拍，🔁 会按下方次数和间隔连续推进。手动发送消息可以停止循环。</p>
 
-      {/* 历史楼层限制 */}
-      <div className="space-y-4">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">聊天历史</div>
-
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex-1">
-              <div className="text-sm font-semibold text-slate-200">历史楼层限制</div>
-              <div className="text-sm text-dim mt-1 leading-relaxed">
-                聊天默认显示最近 N 楼，正文 API 也按此范围读取。临时回看、搜索和跳转不会扩大模型上下文。
-                <br />设为 <span className="text-god/80 font-mono">0</span> 可浏览全部历史，同时取消此处的发送限制。
-              </div>
-            </div>
-            <div className="shrink-0 flex items-center gap-2">
-              <input
-                type="number"
-                value={input}
-                min={0}
-                max={500}
-                step={1}
-                onChange={(e) => setInput(e.target.value)}
-                onBlur={(e) => commit(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') commit(input); }}
-                className="input-base w-24 text-center font-mono"
-              />
-              <span className="text-sm text-dim font-mono shrink-0">条</span>
-            </div>
-          </div>
-
-          {/* 状态提示 */}
-          <div className={`text-sm font-mono px-3 py-2 rounded border ${
-            historyLimit === 0
-              ? 'border-edge text-dim bg-void/40'
-              : 'border-god/30 text-god/80 bg-god/5'
-          }`}>
-            {historyLimit === 0
-              ? '● 当前：不限制，显示并发送全部历史楼层'
-              : `● 默认显示最近 ${historyLimit} 条，正文 API 使用相同的楼层限制`}
-          </div>
-        </div>
-
-        {/* 🪶 轻装长跑（借鉴 ACU 配套正则「远楼层不发送」思想的本地化）：状态表+大总结+纪要召回承载长期记忆 → 历史可以砍很短 */}
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-2">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex-1">
-              <div className="text-sm font-semibold text-slate-200">🪶 轻装长跑模式 <span className="text-[11px] font-normal text-god/60">一键·长期档省 token</span></div>
-              <div className="text-sm text-dim mt-1 leading-relaxed">
-                把历史楼层限制一键调到 <span className="font-mono text-god/80">10</span> 条（5 个来回）。长期状态不靠楼层扛：每回合注入的状态表 + 纪要<span className="text-god/70">大总结</span>（早期阶段自动归纳进正文）+ <span className="text-god/70">纪要向量召回</span>（提到早期人事按语义捞回）三层兜底——正文 token 断崖式下降，两百回合的老档也跑得动。想回去把上面数字改回 0 即可。
-              </div>
-            </div>
-            <button
-              onClick={() => { commit('10'); }}
-              disabled={historyLimit === 10}
-              className={`shrink-0 text-sm px-3 py-1.5 rounded-lg border font-mono transition-colors ${historyLimit === 10 ? 'border-emerald-700/40 text-emerald-300/70 cursor-default' : 'border-god/50 text-god hover:bg-god/10'}`}
-            >
-              {historyLimit === 10 ? '✓ 已开启' : '开启轻装'}
-            </button>
-          </div>
-          {historyLimit === 10 && !useSettings.getState().vectorMemory?.enabled && (
-            <div className="text-[12px] text-amber-300/80 leading-relaxed">
-              建议同时开启 设置→<span className="font-mono">向量记忆</span>（含纪要召回）：没有它，砍掉的早期剧情只能靠大总结概括，提到细节时召不回原文。
-            </div>
-          )}
-        </div>
-
-        <div className="text-sm text-dim/50 font-mono leading-relaxed px-1">
-          提示：聊天窗口超出限制的旧楼层将隐藏显示，但不会被删除。调低此值可减少 API 的 token 消耗。
-        </div>
-      </div>
-
-      {/* 输入行为 */}
-      <div className="space-y-4">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">输入行为</div>
-        <div className="flex items-start gap-3 border border-edge rounded-lg p-4 bg-panel">
-          <Toggle checked={disableEnterSend} onChange={() => setDisableEnterSend(!disableEnterSend)} />
-          <div>
-            <div className="text-sm font-semibold text-slate-200">禁用回车发送</div>
-            <div className="text-sm text-dim mt-1 leading-relaxed">开启后，输入框按回车（Enter）不再发送消息，只能点击发送按钮 ▶，防止打字时误触发送。</div>
-          </div>
-        </div>
-        <div className="flex items-start gap-3 border border-edge rounded-lg p-4 bg-panel">
-          <Toggle checked={showNewlineButton} onChange={() => setShowNewlineButton(!showNewlineButton)} />
-          <div>
-            <div className="text-sm font-semibold text-slate-200">显示换行键</div>
-            <div className="text-sm text-dim mt-1 leading-relaxed">在正文输入框旁显示「↵ 换行」按钮，点击即可在光标处插入换行。关闭后仍可用 <span className="font-mono text-god/70">Shift+Enter</span> 换行。</div>
-          </div>
-        </div>
-      </div>
-
-      {/* ⏩ 推进 / 循环自动推进 */}
-      <div className="space-y-4">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">⏩ 推进 / 循环自动推进</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-sm text-dim leading-relaxed">
-            输入框旁的 <span className="text-emerald-300">⏩</span> ＝不打字也让剧情自然推进一拍；<span className="text-emerald-300">🔁</span> ＝自动连推数拍（下面设次数/间隔，你一发送就停）。
-          </div>
-
-          {/* 推进语预设 */}
-          <div className="space-y-2">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-xs font-semibold text-slate-300">推进语预设（选中的一条被 ⏩/🔁 使用）</span>
-              <button onClick={() => setAdvancePresets([...(advancePresets ?? []), { name: '新预设', text: '' }])}
-                className="text-[11px] px-2 py-0.5 rounded border border-god/40 text-god hover:bg-god/10">+ 加一条</button>
-              <button onClick={() => { setAdvancePresets(ADVANCE_PRESET_BUILTINS.map((p) => ({ ...p }))); setAdvanceSelected(0); }}
-                className="text-[11px] px-2 py-0.5 rounded border border-edge text-dim hover:text-god hover:border-god/40">↺ 载入内置</button>
-              {(!advancePresets || advancePresets.length === 0) && <span className="text-[11px] text-dim/60">（空＝用内置默认推进语）</span>}
-            </div>
-            {(advancePresets ?? []).map((p, i) => (
-              <div key={i} className="flex gap-2 items-start border border-edge rounded p-2 bg-panel2/40">
-                <input type="radio" name="advSel" checked={advanceSelected === i} onChange={() => setAdvanceSelected(i)}
-                  className="mt-2 accent-god shrink-0" title="设为 ⏩/🔁 使用的推进语" />
-                <div className="flex-1 space-y-1 min-w-0">
-                  <input value={p.name} onChange={(e) => setAdvancePresets((advancePresets ?? []).map((x, idx) => idx === i ? { ...x, name: e.target.value } : x))}
-                    placeholder="预设名" className="w-full bg-panel2 border border-edge rounded px-2 py-1 text-sm text-slate-200 outline-none focus:border-god/50" />
-                  <textarea value={p.text} onChange={(e) => setAdvancePresets((advancePresets ?? []).map((x, idx) => idx === i ? { ...x, text: e.target.value } : x))}
-                    rows={2} placeholder="推进语（作为 OOC 指令随本回合发给正文 AI）"
-                    className="w-full bg-panel2 border border-edge rounded px-2 py-1 text-sm text-slate-200 outline-none focus:border-god/50 resize-y" />
-                </div>
-                <button onClick={() => { setAdvancePresets((advancePresets ?? []).filter((_, idx) => idx !== i)); if (advanceSelected >= i && advanceSelected > 0) setAdvanceSelected(advanceSelected - 1); }}
-                  className="text-blood/70 hover:text-blood px-1 pt-1.5 shrink-0" title="删除">✕</button>
-              </div>
-            ))}
-          </div>
-
-          {/* 自动推进参数 */}
-          <div className="flex items-center gap-4 flex-wrap text-sm text-dim border-t border-edge/60 pt-3">
-            <span className="text-xs font-semibold text-slate-300">🔁 循环自动推进：</span>
-            <label className="flex items-center gap-1.5">连推
-              <input type="number" min={1} value={autoAdvance?.maxLoops ?? 3}
-                onChange={(e) => setAutoAdvance({ maxLoops: Math.max(1, Math.floor(Number(e.target.value) || 1)) })}
-                className="w-16 bg-panel2 border border-edge rounded px-1.5 py-0.5 text-center text-slate-200 outline-none focus:border-god/50" /> 拍</label>
-            <label className="flex items-center gap-1.5">每拍间隔
-              <input type="number" min={0} step={100} value={autoAdvance?.delayMs ?? 1500}
-                onChange={(e) => setAutoAdvance({ delayMs: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
-                className="w-20 bg-panel2 border border-edge rounded px-1.5 py-0.5 text-center text-slate-200 outline-none focus:border-god/50" /> ms</label>
-          </div>
-        </div>
-      </div>
-
-      {/* 🎬 数据库推进管线（Stitches 规划层） */}
-      <div className="space-y-4">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">🎬 数据库推进管线（导演规划层）</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-sm text-dim leading-relaxed">
-            导入数据库「推进预设」（如 Stitches 东方风神录）。开启后，**每回合正文前**先跑它的「召回→推进」规划：产出这一拍的角色行动/场景/跟踪表，注入你的**正文预设**去写散文——<b>预设只做规划，正文仍由你的正文预设生成</b>。（会多 1~2 次 AI 调用，走下方<b>独立「数据库推进」接口路由</b>；未单独指定则回退正文 API；等待上限可调（下方设置·默认 120 秒），超时自动中止跳过，绝不卡正文。）
-          </div>
-
-          <div className="flex items-start gap-3">
-            <Toggle checked={dbAdvEnabled} onChange={() => { const v = !dbAdvEnabled; useDbAdvance.getState().setEnabled(v); if (v) { useSettings.getState().setPlotGuidance(false); useSettings.getState().setOutlineEnabled(false); } }} />
-            <div>
-              <div className="text-sm font-semibold text-slate-200">启用数据库推进管线<span className="text-xs text-amber-400/80 ml-1">· 与「剧情指导 / 细纲」三选一</span></div>
-              <div className="text-sm text-dim mt-1 leading-relaxed">{dbAdvHasPreset ? <>当前预设：<span className="text-god/80 font-mono">{dbAdvPresetName || '（未命名）'}</span></> : <span className="text-amber-300/80">尚未导入推进预设 —— 先「载入内置」或「导入 JSON」。</span>}</div>
-            </div>
-          </div>
-          <div className="flex items-start gap-3">
-            <Toggle checked={dbAdvUseRecall} onChange={() => useDbAdvance.getState().setUseRecall(!dbAdvUseRecall)} />
-            <div>
-              <div className="text-sm font-semibold text-slate-200">跑「召回」子调用</div>
-              <div className="text-sm text-dim mt-1 leading-relaxed">开：先让预设的「召回」模块找相关历史记忆喂给推进（更连贯，多一次调用）。关：跳过召回、只跑「推进」，省一次调用（<span className="font-mono">{'{{recall}}'}</span> 留空）。</div>
-            </div>
-          </div>
-
-          {/* 等待上限：治「前端已判空回、后台抓包 AI 还在流式生成」——旧版写死 45s 且超时不中止请求 */}
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex-1">
-              <div className="text-sm font-semibold text-slate-200">等待上限（秒）</div>
-              <div className="text-sm text-dim mt-1 leading-relaxed">「召回 / 推进」每次调用最多等这么久，超时即<b>中止该次调用</b>并跳过（不卡正文、也不再留后台"僵尸流"白烧 token）。慢速中转 / 思考型模型生成总时长常超 45 秒——若遇「前端显示空回、后台其实还在生成」就把它调大。范围 <span className="font-mono">15~600</span>，默认 <span className="font-mono">120</span>。</div>
-            </div>
-            <div className="shrink-0 flex items-center gap-2">
-              <input
-                type="number"
-                value={dbAdvWaitInput}
-                min={15}
-                max={600}
-                step={5}
-                onChange={(e) => setDbAdvWaitInput(e.target.value)}
-                onBlur={(e) => { const t = e.target.value.trim(); const v = clampWaitSec(t === '' ? NaN : t); useDbAdvance.getState().setWaitSec(v); setDbAdvWaitInput(String(v)); }}
-                onKeyDown={(e) => { if (e.key === 'Enter') { const t = dbAdvWaitInput.trim(); const v = clampWaitSec(t === '' ? NaN : t); useDbAdvance.getState().setWaitSec(v); setDbAdvWaitInput(String(v)); } }}
-                className="input-base w-24 text-center font-mono"
-              />
-              <span className="text-sm text-dim font-mono shrink-0">秒</span>
-            </div>
-          </div>
-
+        {/* 推进语预设 */}
+        <div className="space-y-2">
           <div className="flex items-center gap-2 flex-wrap">
-            <button
-              onClick={() => {
-                setDbAdvMsg('载入中…');
-                fetch('db-presets/stitches-mof.json').then((r) => r.json()).then((j) => {
-                  const ok = useDbAdvance.getState().importPreset(j);
-                  setDbAdvMsg(ok ? '✓ 已载入内置 Stitches（东方风神录）' : '✗ 内置预设解析失败');
-                }).catch(() => setDbAdvMsg('✗ 载入失败（缺 public/db-presets/stitches-mof.json？）'));
-                setTimeout(() => setDbAdvMsg(''), 6000);
-              }}
-              className="text-[12px] px-3 py-1.5 rounded-lg border border-god/40 text-god hover:bg-god/10 font-mono"
-            >↺ 载入内置 Stitches</button>
-            <label className="text-[12px] px-3 py-1.5 rounded-lg border border-edge text-dim hover:text-god hover:border-god/40 font-mono cursor-pointer">
-              📥 导入 JSON
-              <input type="file" accept=".json,application/json" className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0]; if (!f) return;
-                  f.text().then((t) => {
-                    try { const ok = useDbAdvance.getState().importPreset(JSON.parse(t), f.name.replace(/\.json$/i, '')); setDbAdvMsg(ok ? `✓ 已导入 ${f.name}` : '✗ 该 JSON 非有效推进预设（缺 plotTasks）'); }
-                    catch { setDbAdvMsg('✗ JSON 解析失败'); }
-                    setTimeout(() => setDbAdvMsg(''), 6000);
-                  });
-                  e.target.value = '';
-                }} />
-            </label>
-            <button onClick={() => setDbEditorOpen(true)} disabled={!dbAdvHasPreset}
-              title={dbAdvHasPreset ? '在应用内改预设模块的提示词——给召回/推进缝破限，治 AI 拒答→空回' : '先载入/导入预设'}
-              className="text-[12px] px-3 py-1.5 rounded-lg border border-god/40 text-god hover:bg-god/10 font-mono disabled:opacity-40">✏️ 编辑预设 · 缝破限</button>
-            <button onClick={() => { useDbAdvance.getState().clearRuntime(); setDbAdvMsg('✓ 已清空上轮跟踪表'); setTimeout(() => setDbAdvMsg(''), 4000); }}
-              className="text-[12px] px-3 py-1.5 rounded-lg border border-edge text-dim hover:text-slate-200 font-mono">🧹 清上轮记录</button>
-            {dbAdvMsg && <span className="text-[12px] text-god/80">{dbAdvMsg}</span>}
+            <span className="text-xs font-semibold text-slate-300">推进语预设</span>
+            <button onClick={() => setAdvancePresets([...(advancePresets ?? []), { name: '新预设', text: '' }])}
+              className="text-[11px] px-2 py-0.5 rounded border border-god/40 text-god hover:bg-god/10">+ 加一条</button>
+            <button onClick={() => { setAdvancePresets(ADVANCE_PRESET_BUILTINS.map((p) => ({ ...p }))); setAdvanceSelected(0); }}
+              className="text-[11px] px-2 py-0.5 rounded border border-edge text-dim hover:text-god hover:border-god/40">↺ 载入内置</button>
+            {(!advancePresets || advancePresets.length === 0) && <span className="text-[11px] text-dim/60">未添加预设时使用内置推进语。</span>}
           </div>
-          {dbEditorOpen && <DbAdvancePresetEditor onClose={() => setDbEditorOpen(false)} />}
-
-          {/* 独立接口路由：数据库推进的「召回/推进」子调用单独指定接口；留空则回退正文 API（不再蹭剧情指导的 guidance 路由） */}
-          <div className="pt-2 space-y-1.5 border-t border-edge/60">
-            <div className="text-[12px] font-mono text-god/70">🎬 数据库推进 · 接口路由</div>
-            <ApiRoutePicker routeKey="dbadvance" />
-          </div>
-
-          <DbAdvanceInspector />
-        </div>
-      </div>
-
-      {/* 界面显示 */}
-      <div className="space-y-4">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">界面显示</div>
-        <div className="flex items-start gap-3 border border-edge rounded-lg p-4 bg-panel">
-          <Toggle checked={weatherFx} onChange={() => setWeatherFx(!weatherFx)} />
-          <div>
-            <div className="text-sm font-semibold text-slate-200">顶栏天气特效（天启）</div>
-            <div className="text-sm text-dim mt-1 leading-relaxed">任务世界有天气时，顶栏铺一层动态天空背景：雨丝 / 飘雪 / 雾烟 / 雷闪 / 风卷落叶 + 太阳·流云等粒子动画。关闭后顶栏维持原暗色、零性能开销，适合低配设备或想专注阅读时。回归乐园本就无此效果。</div>
-          </div>
-        </div>
-      </div>
-
-      {/* 音效 */}
-      <div className="space-y-4">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">音效</div>
-        <div className="flex items-start gap-3 border border-edge rounded-lg p-4 bg-panel">
-          <Toggle checked={audio.enabled} onChange={() => setAudio({ enabled: !audio.enabled })} />
-          <div className="flex-1 min-w-0">
-            <div className="text-sm font-semibold text-slate-200">游戏音效</div>
-            <div className="text-sm text-dim mt-1 leading-relaxed">开启后：掷骰 / 战斗命中·暴击·格挡 / 世界结算 / 升级 / 赌坊 / 聊天室新消息 等播放音效；随天气放环境音（雨·雷·雪·风·雾）；并循环播放 <span className="font-mono text-god/70">public/audio/bgm/</span> 里的背景音乐。音频文件放在 <span className="font-mono text-god/70">public/audio/</span> 下，<span className="text-dim/60">缺文件不报错、自动跳过</span>；引擎懒加载（Howler），不进主包。</div>
-            {audio.enabled && (
-              <div className="mt-3 space-y-3">
-                <div className="flex items-center gap-3">
-                  <span className="text-[12px] text-dim/70 w-14 shrink-0">总音量</span>
-                  <input type="range" min={0} max={100} step={1} value={Math.round(audio.volume * 100)} onChange={(e) => setAudio({ volume: (parseInt(e.target.value) || 0) / 100 })} className="flex-1" />
-                  <span className="text-[12px] font-mono text-god/80 w-10 text-right">{Math.round(audio.volume * 100)}%</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <Toggle checked={audio.ambient} onChange={() => setAudio({ ambient: !audio.ambient })} />
-                  <span className="text-[12px] text-dim/70 w-14 shrink-0">环境音</span>
-                  <input type="range" min={0} max={100} step={1} value={Math.round(audio.ambientVolume * 100)} disabled={!audio.ambient} onChange={(e) => setAudio({ ambientVolume: (parseInt(e.target.value) || 0) / 100 })} className="flex-1 disabled:opacity-40" />
-                  <span className="text-[12px] font-mono text-god/80 w-10 text-right">{Math.round(audio.ambientVolume * 100)}%</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <Toggle checked={audio.music} onChange={() => setAudio({ music: !audio.music })} />
-                  <span className="text-[12px] text-dim/70 w-14 shrink-0">背景音乐</span>
-                  <input type="range" min={0} max={100} step={1} value={Math.round(audio.musicVolume * 100)} disabled={!audio.music} onChange={(e) => setAudio({ musicVolume: (parseInt(e.target.value) || 0) / 100 })} className="flex-1 disabled:opacity-40" />
-                  <span className="text-[12px] font-mono text-god/80 w-10 text-right">{Math.round(audio.musicVolume * 100)}%</span>
-                </div>
-                {audio.music && (
-                  <div className="flex items-center gap-2 pl-[52px]">
-                    <label className="flex items-center gap-2 cursor-pointer text-[12px] text-dim/70">
-                      <input type="checkbox" checked={audio.musicShuffle} onChange={(e) => setAudio({ musicShuffle: e.target.checked })} className="accent-god" />
-                      随机播放
-                    </label>
-                    <span className="text-[11px] text-dim/50">· 把音乐文件丢进 <span className="font-mono text-god/60">public/audio/bgm/</span>（多首自动组成播放列表，左下角出现迷你播放器）</span>
-                  </div>
-                )}
+          {(advancePresets ?? []).map((p, i) => (
+            <div key={i} className="flex gap-2 items-start border border-edge rounded p-2 bg-panel2/40">
+              <input type="radio" name="advSel" checked={advanceSelected === i} onChange={() => setAdvanceSelected(i)}
+                className="mt-2 accent-god shrink-0" title="设为 ⏩/🔁 使用的推进语" />
+              <div className="flex-1 space-y-1 min-w-0">
+                <input value={p.name} onChange={(e) => setAdvancePresets((advancePresets ?? []).map((x, idx) => idx === i ? { ...x, name: e.target.value } : x))}
+                  placeholder="预设名" className="w-full bg-panel2 border border-edge rounded px-2 py-1 text-sm text-slate-200 outline-none focus:border-god/50" />
+                <textarea value={p.text} onChange={(e) => setAdvancePresets((advancePresets ?? []).map((x, idx) => idx === i ? { ...x, text: e.target.value } : x))}
+                  rows={2} placeholder="推进语（作为 OOC 指令随本回合发给正文 AI）"
+                  className="w-full bg-panel2 border border-edge rounded px-2 py-1 text-sm text-slate-200 outline-none focus:border-god/50 resize-y" />
               </div>
-            )}
-          </div>
+              <button onClick={() => { setAdvancePresets((advancePresets ?? []).filter((_, idx) => idx !== i)); if (advanceSelected >= i && advanceSelected > 0) setAdvanceSelected(advanceSelected - 1); }}
+                className="text-blood/70 hover:text-blood px-1 pt-1.5 shrink-0" title="删除">✕</button>
+            </div>
+          ))}
+        </div>
+
+        {/* 自动推进参数 */}
+        <div className="flex items-center gap-4 flex-wrap text-sm text-dim border-t border-edge/60 pt-3">
+          <span className="text-xs font-semibold text-slate-300">循环自动推进</span>
+          <label className="flex items-center gap-1.5">连推
+            <input type="number" min={1} value={autoAdvance?.maxLoops ?? 3}
+              onChange={(e) => setAutoAdvance({ maxLoops: Math.max(1, Math.floor(Number(e.target.value) || 1)) })}
+              className="w-16 bg-panel2 border border-edge rounded px-1.5 py-0.5 text-center text-slate-200 outline-none focus:border-god/50" /> 拍</label>
+          <label className="flex items-center gap-1.5">每拍间隔
+            <input type="number" min={0} step={100} value={autoAdvance?.delayMs ?? 1500}
+              onChange={(e) => setAutoAdvance({ delayMs: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+              className="w-20 bg-panel2 border border-edge rounded px-1.5 py-0.5 text-center text-slate-200 outline-none focus:border-god/50" /> ms</label>
         </div>
       </div>
+    </div>
+  );
+}
 
-      {/* API 接口库 */}
-      <ApiLibrarySection />
-      {/* API 请求节流（缓解 429）*/}
-      <ApiThrottleSection />
-      {/* 演化调度：频率 + 读取正文回合 */}
-      <PhaseSchedSection />
-
-      {/* 自定义开场白 */}
-      <div className="space-y-3">
-        <SectionTitle title="自定义开场白" desc="角色创建确认后自动发送的第一条消息模板；留空用内置默认" />
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-[13px] text-dim/70 leading-relaxed">
-            支持占位符（发送时按角色创建数据替换，<span className="text-god/70">中英文名均可</span>）：
-            <span className="font-mono text-god/70"> {'${主角名}'} {'${年龄}'} {'${性格}'} {'${性格描述}'} {'${入园前职业}'} {'${乐园}'} {'${难度}'} {'${性别}'} {'${种族}'} {'${种族详情}'} {'${外观}'} {'${天赋名}'} {'${天赋效果}'} {'${契约者ID}'}</span>
-            <div className="mt-1 text-dim/60">天赋（固定格式）：<span className="font-mono text-god/70">{'${天赋全文}'}</span> = 整行固定格式（含评级/类型/等级/来源/效果/属性加成/简描）；也可单取 <span className="font-mono text-god/70">{'${天赋评级}'} {'${天赋类型}'} {'${天赋等级}'} {'${天赋来源}'} {'${天赋属性加成}'} {'${天赋描述}'}</span>。</div>
-            <div className="mt-1 text-dim/60">六维：合并 <span className="font-mono text-god/70">{'${六维}'}</span> 或单项 <span className="font-mono text-god/70">{'${力}${敏}${体}${智}${魅}${幸}'}</span>（英文 {'${name}/${str}/${attrs}'} 等同义）。写错的占位符会原样保留。</div>
-          </div>
-          <textarea
-            value={customOpening}
-            onChange={(e) => setCustomOpening(e.target.value)}
-            rows={6}
-            placeholder={'留空＝使用内置默认开场白（会自动结合姓名/年龄/性格/职业/乐园/天赋/属性，并给主角约一小时熟悉环境的时间）。\n\n示例：\n（角色导入）我是${name}，${age}岁的${prevProfession}，性格${personality}。初入${paradise}，天赋「${talentName}」（${talentEffect}）。请先给我一小时熟悉环境，再缓缓展开剧情。'}
-            className="w-full bg-void border border-edge rounded px-3 py-2 text-[14px] text-slate-200 outline-none focus:border-god/50 leading-relaxed resize-y font-mono"
-          />
-          <div className="flex items-center justify-between">
-            <span className={`text-sm font-mono ${customOpening.trim() ? 'text-god/70' : 'text-dim/50'}`}>
-              {customOpening.trim() ? '● 已启用自定义开场白' : '● 使用内置默认开场白'}
-            </span>
-            {customOpening.trim() && (
-              <button onClick={() => setCustomOpening('')} className="text-[13px] font-mono text-dim/50 hover:text-blood transition-colors">恢复默认</button>
-            )}
-          </div>
+function OpeningPreferences() {
+  const customOpening    = useSettings((s) => s.customOpening);
+  const setCustomOpening = useSettings((s) => s.setCustomOpening);
+  return (
+    <div className="pref-stack">
+      <div className="pref-card pref-opening">
+        <h3>自定义开场白</h3>
+        <p>创角确认后自动发送这条消息。留空时使用内置开场白。</p>
+        <textarea
+          aria-label="自定义开场白" value={customOpening}
+          onChange={(e) => setCustomOpening(e.target.value)}
+          rows={6}
+          placeholder={'留空＝使用内置默认开场白（会自动结合姓名/年龄/性格/职业/乐园/天赋/属性，并给主角约一小时熟悉环境的时间）。\n\n示例：\n（角色导入）我是${name}，${age}岁的${prevProfession}，性格${personality}。初入${paradise}，天赋「${talentName}」（${talentEffect}）。请先给我一小时熟悉环境，再缓缓展开剧情。'}
+          className="w-full bg-void border border-edge rounded px-3 py-2 text-[14px] text-slate-200 outline-none focus:border-god/50 leading-relaxed resize-y font-mono"
+        />
+        <div className="flex flex-wrap items-center gap-3 justify-between">
+          <span>{customOpening.trim() ? '已启用自定义开场白' : '使用内置默认开场白'}</span>
+          {customOpening.trim() && <button type="button" onClick={() => setCustomOpening('')}>恢复默认</button>}
         </div>
+        <details>
+          <summary>可用占位符</summary>
+          <p>发送时按创角资料替换，中英文名均可，如 <code>{'${name}'}</code>。未识别的占位符会原样保留。</p>
+          {[
+            ['角色', '主角名 年龄 性格 性格描述 入园前职业 乐园 难度 性别 种族 种族详情 外观 契约者ID'],
+            ['天赋', '天赋全文 天赋名 天赋效果 天赋评级 天赋类型 天赋等级 天赋来源 天赋属性加成 天赋描述'],
+            ['属性', '六维 力 敏 体 智 魅 幸'],
+          ].map(([name, tokens]) => <div key={name}><b>{name}</b>
+            {tokens.split(' ').map(t => <code key={t}>{'${' + t + '}'}</code>)}
+          </div>)}
+        </details>
       </div>
     </div>
   );
@@ -3572,36 +2503,48 @@ const READ_LETTER_SPACES = [{ label: '标准', v: 0 }, { label: '适中', v: 0.5
 const READ_LINE_HEIGHTS  = [{ label: '紧凑', v: 1.6 }, { label: '标准', v: 1.8 }, { label: '宽松', v: 2.1 }, { label: '超宽', v: 2.4 }];
 const READ_PARA_SPACES   = [{ label: '紧凑', v: 0.1 }, { label: '标准', v: 0.45 }, { label: '宽松', v: 0.8 }, { label: '超宽', v: 1.2 }];
 
-function ReadingOptionRow({ title, desc, opts, cur, onPick, fmt }: {
-  title: string; desc: string; opts: { label: string; v: number }[]; cur: number; onPick: (v: number) => void; fmt: (v: number) => string;
+const APPEARANCE_TABS = [
+  ['theme', '主题'], ['reading', '阅读'], ['layout', '布局'], ['language', '语言'], ['advanced', '进阶'],
+] as const;
+type AppearanceTab = typeof APPEARANCE_TABS[number][0];
+
+function ReadingOptionRow({ title, opts, cur, onPick, fmt }: {
+  title: string; opts: { label: string; v: number }[]; cur: number; onPick: (v: number) => void; fmt: (v: number) => string;
 }) {
   return (
-    <div className="space-y-3">
-      <div className="text-sm font-mono text-god/70 uppercase tracking-widest">{title}</div>
-      <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-        <div className="text-sm text-dim leading-relaxed">{desc}</div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {opts.map((o) => (
-            <button key={o.v} onClick={() => onPick(o.v)}
-              className={`px-2 py-2.5 rounded-lg border text-sm font-mono transition-colors ${
-                cur === o.v ? 'border-god/60 bg-god/15 text-god' : 'border-edge bg-void/40 text-dim hover:border-god/30 hover:text-slate-300'}`}>
-              <div className="font-semibold">{o.label}</div>
-              <div className="text-[11px] opacity-60 mt-0.5">{fmt(o.v)}</div>
-            </button>
-          ))}
-        </div>
+    <div className="aps-type-row" role="group" aria-label={title}>
+      <span>{title}</span>
+      <div className="aps-options">
+        {opts.map((o) => (
+          <button type="button" key={o.v} onClick={() => onPick(o.v)} aria-pressed={cur === o.v}>
+            <span>{o.label}</span>
+            <small>{fmt(o.v)}</small>
+          </button>
+        ))}
       </div>
     </div>
   );
 }
 
-const APPEARANCE_TINTS: { key: 'classic' | 'eyecare' | 'warm'; label: string; desc: string; sw: string }[] = [
-  { key: 'classic', label: '经典',     desc: '原版青光黑底',   sw: 'linear-gradient(135deg,#070a10,#0e141d)' },
-  { key: 'eyecare', label: '柔光护眼', desc: '暖白·弱化光晕',   sw: 'linear-gradient(135deg,#11161f,#f4efe6)' },
-  { key: 'warm',    label: '夜读暖光', desc: '滤蓝光·暖色调',   sw: 'linear-gradient(135deg,#11161f,#f2e1bb)' },
-];
+function AppearanceSwitch({ title, desc, checked, onChange, disabled }: {
+  title: string; desc?: React.ReactNode; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean;
+}) {
+  return (
+    <label className="aps-switch">
+      <span>{title}{desc && <small>{desc}</small>}</span>
+      <input type="checkbox" aria-label={title} checked={checked} disabled={disabled}
+        onChange={e => onChange(e.currentTarget.checked)} />
+    </label>
+  );
+}
 
-function AppearanceSettingsSection() {
+const APPEARANCE_TINTS = [
+  { key: 'classic', label: '经典', sw: '#bad7f2', desc: '保留原始色调' },
+  { key: 'eyecare', label: '柔光护眼', sw: '#f4efe6', desc: '暖白高光，弱化光晕' },
+  { key: 'warm', label: '夜读暖光', sw: '#f2c68a', desc: '偏暖的夜间色调' },
+] as const;
+
+function AppearanceSettingsSection({ tab, setTab }: { tab: AppearanceTab; setTab(tab: AppearanceTab): void }) {
   const reading    = useSettings((s) => s.reading);
   const setReading = useSettings((s) => s.setReading);
   const storyStrip    = useSettings((s) => s.storyStrip);
@@ -3675,816 +2618,286 @@ function AppearanceSettingsSection() {
     };
     reader.readAsText(f);
   };
+  const currentLabel = themeLabel(uiTheme);
+  const readingControls = (
+    <div className="aps-card">
+      <h3>正文字体</h3>
+      <div className="aps-options aps-fonts">
+        {(['default', 'kai', 'song'] as const).map((k) => (
+          <button type="button" key={k} onClick={() => setReading({ fontFamily: k })} aria-pressed={ff === k}
+            title={READING_FONTS[k].desc}>
+            <span style={{ fontFamily: readingFontStack(k) }} aria-hidden="true">永恒契约</span>
+            <small>{READING_FONTS[k].label}</small>
+          </button>
+        ))}
+      </div>
+      <ReadingOptionRow title="字体大小" opts={READ_FONT_SIZES} cur={reading.fontSize} onPick={(v) => setReading({ fontSize: v })} fmt={(v) => `${v}px`} />
+      <ReadingOptionRow title="字间距" opts={READ_LETTER_SPACES} cur={reading.letterSpacing} onPick={(v) => setReading({ letterSpacing: v })} fmt={(v) => `${v}px`} />
+      <ReadingOptionRow title="行间距" opts={READ_LINE_HEIGHTS} cur={reading.lineHeight} onPick={(v) => setReading({ lineHeight: v })} fmt={(v) => `${v}×`} />
+      <ReadingOptionRow title="段落间距" opts={READ_PARA_SPACES} cur={reading.paraSpacing ?? 0.45} onPick={(v) => setReading({ paraSpacing: v })} fmt={(v) => `${v}em`} />
+    </div>
+  );
   return (
-    <div className="space-y-8">
-      <SectionTitle title="界面外观美化" desc="主题配色 / 护眼色调 / 暗角 / 正文字体与排版，实时生效（不改变存档、也不发送给 AI）。" />
-
-      {/* 🧩 渲染期变量（P2·显示层实时替换·默认关） */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="min-w-0">
-          <div className="text-sm text-slate-200">🧩 渲染期变量</div>
-          <div className="text-[11px] text-dim/60 leading-relaxed">楼层显示时把 {'{{getvar::名}}'} / {'${名}'} / {'<if var>'} 替换成当前值（仅显示·原文不改·随机宏按楼层播种恒定不闪变；值变了旧楼下次重渲才刷新）</div>
-        </div>
-        <Toggle checked={renderVars} onChange={() => setRenderVars(!renderVars)} />
-      </div>
-
-      {/* ── 自定义 CSS（酒馆美化包入口·对齐 SillyTavern User Settings → Custom CSS）──
-          注入/作用域化由 <CustomCssStyle/>（App 两个分支都挂）实时生效；文本随 drpg-settings 持久化、随配置导出。 */}
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">自定义 CSS · 酒馆美化包</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-sm text-dim leading-relaxed">
-            把 SillyTavern 美化包的 CSS 粘贴进来（或直接导入 ST 主题 <code>.json</code> / 纯 <code>.css</code> 文件）即可给聊天区换装。
-            楼层 DOM 已挂 ST 同名锚点：<code>#chat</code> / <code>.mes</code>（含 <code>is_user</code> 属性）/ <code>.mes_block</code> / <code>.mes_text</code> / <code>.last_mes</code>，
-            思维链折叠块类名同 ST（<code>mes_reasoning_*</code>），并内置 <code>--SmartTheme*</code> 颜色变量（随本站主题联动）——多数酒馆美化 CSS 贴上就能命中。
-          </div>
-          <div className="flex items-center gap-3 flex-wrap">
-            <Toggle checked={customCss.enabled} onChange={() => setCustomCss({ enabled: !customCss.enabled })} />
-            <span className="text-sm text-slate-300">启用</span>
-            <div className="flex rounded-md overflow-hidden border border-edge">
-              {([['chat', '仅聊天区（推荐）'], ['global', '全局']] as const).map(([k, label]) => (
-                <button key={k} onClick={() => setCustomCss({ scope: k })}
-                  className={`px-2.5 py-1 text-xs font-mono transition-colors ${customCss.scope === k ? 'bg-god/20 text-god' : 'text-dim hover:text-slate-300'}`}>{label}</button>
-              ))}
-            </div>
-            <label className="px-2.5 py-1 rounded border border-edge text-xs font-mono text-dim hover:text-god hover:border-god/40 cursor-pointer transition-colors">
-              📥 导入 .json / .css
-              <input type="file" accept=".json,.css,.txt" className="hidden" onChange={importThemeFile} />
-            </label>
-            <button onClick={() => { if (customCss.text && !confirm('清空自定义 CSS？（界面立即还原）')) return; setCustomCss({ text: '' }); }}
-              className="px-2.5 py-1 rounded border border-edge text-xs font-mono text-dim hover:text-blood transition-colors">清空</button>
-          </div>
-          <textarea
-            value={customCss.text}
-            onChange={(e) => setCustomCss({ text: e.target.value })}
-            rows={8}
-            spellCheck={false}
-            placeholder={'/* 例：#chat { background: #0b0f14 }  .mes_text { line-height: 1.9 } */'}
-            className="w-full bg-void border border-edge rounded-lg px-3 py-2 text-[12.5px] text-slate-300 font-mono leading-relaxed outline-none focus:border-god/50 resize-y"
-          />
-          <div className="text-[12px] text-dim/60 leading-relaxed">
-            「仅聊天区」下每条选择器会被强制加 <code>#chat</code> 前缀（<code>body</code>/<code>:root</code> 视为聊天区本体），美化再野也摸不到界面框架；
-            「全局」原样注入、可改整个界面（自担风险）。样式弄花了点「清空」或关「启用」即刻还原。
-            楼层里 AI 输出的 <code>&lt;style&gt;</code> 美化卡另有独立通道（自动作用域进正文区+消毒），无需在此配置。
-          </div>
-          <div className="flex items-center gap-3 pt-1 border-t border-edge/60">
-            <Toggle checked={htmlExternalMedia !== false} onChange={() => setHtmlExternalMedia(!(htmlExternalMedia !== false))} />
-            <div>
-              <div className="text-sm text-slate-200">允许楼内美化加载外链媒体</div>
-              <div className="text-[12px] text-dim/60 mt-0.5">美化卡里指向站外的 <code>&lt;img&gt;</code> / CSS <code>url()</code>（如图床背景图）。关掉=一律剥除（对外不发任何请求，SillyTavern「Forbid external media」同款）。默认允许。</div>
-            </div>
-          </div>
-          <div className="flex items-center gap-3 pt-1 border-t border-edge/60">
-            <Toggle checked={renderHtmlSandbox} onChange={() => setRenderHtmlSandbox(!renderHtmlSandbox)} />
-            <div>
-              <div className="text-sm text-slate-200">渲染前端卡（```html 代码块 → 沙箱 iframe）<span className="text-xs text-amber-400/80 ml-1">· 实验</span></div>
-              <div className="text-[12px] text-dim/60 mt-0.5">正文里的 <code>```html</code> 围栏/完整 HTML 文档渲染成<b>沙箱 iframe</b>（同酒馆助手 JS-Slash-Runner 思路）：脚本、动画、交互界面全量可跑，但摸不到本站数据与界面——天然隔离。渲染在本楼正文下方、高度自适应。默认关。</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 界面语言：简体（源码原样）/ 繁體（OpenCC 运行时转换·台湾正体）/ English（人工词库·核心界面）。
-          只译界面 chrome，AI 生成的剧情正文始终保持原语言、不受影响。 */}
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">界面语言</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-sm text-dim leading-relaxed">
-            切换界面显示语言。<b className="text-slate-300">繁體中文</b>自动转换全部界面（台湾正体·惯用词）；<b className="text-slate-300">English</b> / <b className="text-slate-300">Tiếng Việt</b> 为人工本地化、覆盖核心界面，未翻译处暂显中文，后续补齐。AI 生成的剧情正文不受影响，始终保持原语言。
-          </div>
-          {/* data-no-i18n：语言名恒以本语言原文呈现（标准语言选择器惯例），不被翻译层改写 */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" data-no-i18n>
-            {[
-              { key: 'zh-Hans', label: '简体中文',   desc: '源码原样' },
-              { key: 'zh-Hant', label: '繁體中文',   desc: '台灣正體' },
-              { key: 'en',      label: 'English',    desc: 'Core UI' },
-              { key: 'vi',      label: 'Tiếng Việt', desc: 'Bản địa hoá' },
-            ].map((o) => (
-              <button key={o.key} onClick={() => setLanguage(o.key as 'zh-Hans' | 'zh-Hant' | 'en' | 'vi')}
-                className={`px-2 py-2.5 rounded-lg border text-sm font-mono transition-colors ${
-                  language === o.key ? 'border-god/60 bg-god/15 text-god' : 'border-edge bg-void/40 text-dim hover:border-god/30 hover:text-slate-300'}`}>
-                <div className="font-semibold">{o.label}</div>
-                <div className="text-[11px] opacity-60 mt-0.5">{o.desc}</div>
-              </button>
-            ))}
-          </div>
-          {/* 演化内容直接用当前语言生成：在各演化提示词注入「输出语言」指令 */}
-          {(language === 'en' || language === 'vi') && (
-            <label className="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
-              <input type="checkbox" checked={evolveOutputLang} onChange={(e) => setEvolveOutputLang(e.target.checked)} className="accent-god w-4 h-4 mt-0.5" />
-              <span>
-                <span className="text-sm text-slate-300">内容用当前语言生成{language === 'vi' ? '（正文＋演化）' : '（演化）'}</span>
-                <span className="block text-[12px] text-dim/60 leading-relaxed">开：让 AI 直接用{language === 'en' ? '英文' : '越南语'}生成演化内容（物品/NPC/势力等名称＋描述），省机翻。{language === 'vi' ? '越南语下还会让正文 API 一起输出越南语 → 正文与数据名称对齐、无脱节。' : '英文下仅演化用英文、正文仍中文 → 名称可能对不上、偶发重复条目；在意剧情-数据一致就关掉、改用「显示层机翻」。'}结构/字段/枚举/数字始终保持中文以防解析出错。</span>
-              </span>
-            </label>
-          )}
-          {/* 在线内容自动机翻：交易行/聊天室等跨玩家 UGC 用玩家自己的 AI 接口译成当前语言（缓存·简体基本不触发） */}
-          <label className="flex items-start gap-2.5 pt-1 cursor-pointer select-none">
-            <input type="checkbox" checked={autoTranslateOnline} onChange={(e) => setAutoTranslateOnline(e.target.checked)} className="accent-god w-4 h-4 mt-0.5" />
-            <span>
-              <span className="text-sm text-slate-300">自动机翻补全（界面 + 在线内容）</span>
-              <span className="block text-[12px] text-dim/60 leading-relaxed">词库没收录的界面文字、以及交易行/聊天室等跨玩家内容，自动机翻成当前语言（英/越生效 · 结果永久缓存 · 中文→繁體走本地转换不耗额度）</span>
-            </span>
-          </label>
-          {autoTranslateOnline && (
-            <div className="grid grid-cols-2 gap-2 pl-6">
-              {[
-                { key: 'ai',   label: 'AI 翻译',  desc: '最地道 · 耗 API 额度' },
-                { key: 'free', label: '免费机翻', desc: '不耗额度 · MyMemory' },
-              ].map((o) => (
-                <button key={o.key} onClick={() => setAutoTranslateEngine(o.key as 'ai' | 'free')}
-                  className={`px-2 py-2 rounded-lg border text-sm font-mono transition-colors ${autoTranslateEngine === o.key ? 'border-god/60 bg-god/15 text-god' : 'border-edge bg-void/40 text-dim hover:border-god/30 hover:text-slate-300'}`}>
-                  <div className="font-semibold">{o.label}</div>
-                  <div className="text-[11px] opacity-60 mt-0.5">{o.desc}</div>
-                </button>
-              ))}
-            </div>
-          )}
-          {/* 手动触发：机翻不自动跑，靠右下角悬浮「🌐 译」按钮点触，省额度 */}
-          {autoTranslateOnline && (
-            <label className="flex items-start gap-2.5 pl-6 cursor-pointer select-none">
-              <input type="checkbox" checked={autoTranslateManual} onChange={(e) => setAutoTranslateManual(e.target.checked)} className="accent-god w-4 h-4 mt-0.5" />
-              <span>
-                <span className="text-sm text-slate-300">仅 AI 翻译手动触发（省额度）</span>
-                <span className="block text-[12px] text-dim/60 leading-relaxed">开：只有 <b>AI 引擎</b>不自动跑（省 API 额度）；<b>免费机翻(MyMemory)仍自动补全</b>、零额度——所以界面基本全自动译好。想要更地道的 AI 译文时点右下角「🌐」。关：所选引擎（含 AI）全自动跑。</span>
-              </span>
-            </label>
-          )}
-          {/* AI 翻译专用接口路由：不填=复用正文/世界 API；填了就用这条独立接口做机翻，跟游戏正文互不抢额度 */}
-          {autoTranslateOnline && autoTranslateEngine === 'ai' && (
-            <div className="pl-6 space-y-1">
-              <div className="text-[11px] text-dim/50 leading-relaxed">翻译专用接口（从「综合设置 → API 接口库」里选一条；留空=复用正文/世界 API）：</div>
-              <ApiRoutePicker routeKey="autotranslate" />
-            </div>
-          )}
-          {/* 翻译映射表 导出/导入：导出「全站界面中文→当前语言」表（已译预填、未译留空）→ 线下编辑优化 → 导入覆盖（你的译文优先） */}
-          {(language === 'en' || language === 'vi') && (
-            <div className="pl-6 space-y-1.5">
-              <div className="text-[11px] text-dim/50 leading-relaxed">翻译映射表：导出「中文 → {language === 'en' ? 'English' : 'Tiếng Việt'}」表(已译预填/未译留空)，线下编辑后导入,你的译文优先于内置词库与机翻。</div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={async () => { try { const n = await exportGlossary(language); window.alert(`已导出 ${n} 条翻译表（zhushen-translation-${language}.json）。编辑后从「导入」传回。`); } catch (e: any) { window.alert('导出失败：' + (e?.message || e)); } }}
-                  className="px-3 py-1.5 rounded-lg border border-edge text-[12px] font-mono text-slate-300 hover:border-god/40 hover:text-god transition-colors">⬇ 导出翻译表</button>
-                <label className="px-3 py-1.5 rounded-lg border border-edge text-[12px] font-mono text-slate-300 hover:border-god/40 hover:text-god transition-colors cursor-pointer">
-                  ⬆ 导入翻译表
-                  <input type="file" accept=".json,application/json" className="hidden" onChange={(e) => {
-                    const f = e.target.files?.[0]; e.currentTarget.value = ''; if (!f) return;
-                    const rd = new FileReader();
-                    rd.onload = () => {
-                      try {
-                        const map = parseGlossaryImport(String(rd.result));
-                        if (!Object.keys(map).length) { window.alert('没解析到有效条目（需 {中文:译文} 对象或 [[中文,译文]] 数组，空译文会跳过）。'); return; }
-                        setUserGlossary(language, map);
-                        window.alert(`已导入 ${Object.keys(map).length} 条译文，即将刷新生效。`);
-                        setTimeout(reloadGame, 300);
-                      } catch (err: any) { window.alert('导入失败：' + (err?.message || err)); }
-                    };
-                    rd.readAsText(f);
-                  }} />
-                </label>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* 主题配色：整体界面色 + 文字色，多套开源配色（Solarized / Gruvbox / Nord / Dracula / Tokyo Night）*/}
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">主题配色</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-sm text-dim leading-relaxed">一键切换整体界面色与文字色。含浅色「羊皮纸 / 暖阳」（暖黄底、深色字，久看更柔和）与多套暗色主题，取材自知名开源配色。</div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {UI_THEMES.map((t) => (
-              <button key={t.key} onClick={() => setUiTheme(t.key)}
-                className={`rounded-lg border p-2 text-left transition-colors ${uiTheme === t.key ? 'border-god/70 ring-1 ring-god/40' : 'border-edge hover:border-god/40'}`}>
-                <div className="h-10 rounded-md mb-1.5 flex items-center gap-1.5 px-2 overflow-hidden border border-black/10" style={{ background: t.swatch.bg }}>
-                  <span className="text-base font-bold leading-none" style={{ color: t.swatch.ink }}>永</span>
-                  <span className="text-[11px] leading-none" style={{ color: t.swatch.ink, opacity: 0.65 }}>Aa</span>
-                  <span className="flex-1" />
-                  <span className="w-3.5 h-3.5 rounded-full shrink-0" style={{ background: t.swatch.accent }} />
-                </div>
-                <div className="text-[13px] font-semibold font-mono text-slate-200">{t.label}</div>
-                <div className="text-[10px] text-dim/60 leading-tight truncate">{t.desc}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* 统一排版规范：圆角三档/面板行高/描边归 edge 的全局令牌层（tailwind 变量路由 + index.css data-ui-unify） */}
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">统一排版</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-2">
-          <label className="flex items-center gap-2.5 cursor-pointer select-none">
-            <input type="checkbox" checked={uiUnify} onChange={(e) => setUiUnify(e.target.checked)} className="accent-god w-4 h-4" />
-            <span className="text-sm text-slate-300">统一排版规范</span>
-            <span className="text-[12px] text-dim/60">圆角三档归一 · 面板文字行高放松 · 描边色统一随主题</span>
-          </label>
-          <div className="text-[12px] text-dim/60 leading-relaxed">把全站散落的 6 档圆角收成「控件 8 / 卡片 12 / 面板 16」，密集面板文字行高 1.25→1.6，游离的灰蓝描边统一回主题描边色（随 8 套主题换色）。纯样式令牌、零动画零性能开销；关闭即逐像素回到旧观感。正文楼层的字号行距仍由下方「正文排版」独立控制。</div>
-        </div>
-      </div>
-
-      {/* 导航分组（P4·新版默认）：48 项右侧导航按功能域分区；不习惯可关回原平铺列表 */}
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">导航布局</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-2">
-          <label className="flex items-center gap-2.5 cursor-pointer select-none">
-            <input type="checkbox" checked={navGrouped} onChange={(e) => setNavGrouped(e.target.checked)} className="accent-god w-4 h-4" />
-            <span className="text-sm text-slate-300">导航分组（新版）</span>
-            <span className="text-[12px] text-dim/60">角色 · 伙伴 · 世界 · 乐园设施 · 社交联机 · 传承 · 系统</span>
-          </label>
-          <div className="text-[12px] text-dim/60 leading-relaxed">右侧导航近 50 项按功能域分成 7 组、组内相关功能挨在一起（装备挨着技能树、频道挨着聊天室），找功能不再靠背位置。不习惯的话关掉即回到原来的单列平铺顺序，功能一个不少。</div>
-          {navGrouped && (
-            <div className="pt-2 border-t border-edge/40 space-y-2">
-              <div className="text-[12px] text-dim/60 leading-relaxed">
-                <b className="text-slate-300">折叠分组</b>：点右侧导航的<b className="text-slate-300">组标题</b>即可把整组收起来（从不用的功能眼不见为净），下次打开还记得。收起的组若有未读红点，会汇总显示在组标题上，不会漏消息。
-              </div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[12px] text-dim/50">当前折叠：{navCollapsed.length ? navCollapsed.join('、') : '无（全部展开）'}</span>
-                {navCollapsed.length > 0 && (
-                  <button onClick={() => setNavCollapsed([])} className="px-2.5 py-1 text-[12px] rounded border border-edge text-dim hover:text-slate-200 hover:bg-panel2 transition-colors">全部展开</button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* 护眼色调（全局滤镜）+ 暗角 */}
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">护眼色调</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-sm text-dim leading-relaxed">全局柔化滤镜：把刺眼的纯白高亮压成暖白、降低「光晕」并滤蓝光，深色背景几乎不变——长时间阅读更不易疲劳。「经典」=关闭、零开销。</div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {APPEARANCE_TINTS.map((o) => (
-              <button key={o.key} onClick={() => setAppearance(o.key)}
-                className={`px-2 py-2.5 rounded-lg border text-sm font-mono transition-colors ${
-                  appearance === o.key ? 'border-god/60 bg-god/15 text-god' : 'border-edge bg-void/40 text-dim hover:border-god/30 hover:text-slate-300'}`}>
-                <div className="h-5 rounded mb-1.5 border border-edge/60" style={{ background: o.sw }} />
-                <div className="font-semibold">{o.label}</div>
-                <div className="text-[11px] opacity-60 mt-0.5">{o.desc}</div>
-              </button>
-            ))}
-          </div>
-          <label className="flex items-center gap-2.5 pt-1 cursor-pointer select-none">
-            <input type="checkbox" checked={uiVignette} onChange={(e) => setUiVignette(e.target.checked)} className="accent-god w-4 h-4" />
-            <span className="text-sm text-slate-300">背景暗角</span>
-            <span className="text-[12px] text-dim/60">四周轻微压暗、聚焦中央正文（纯视觉氛围）</span>
-          </label>
-          <label className="flex items-center gap-2.5 cursor-pointer select-none">
-            <input type="checkbox" checked={holoCardFx} onChange={(e) => setHoloCardFx(e.target.checked)} className="accent-god w-4 h-4" />
-            <span className="text-sm text-slate-300">全息卡片特效</span>
-            <span className="text-[12px] text-dim/60">立绘 / 物品 / 装备放大检视显示全息卡（箔纸 · 旋转 · 2.5D）；关=普通图片</span>
-          </label>
-        </div>
-      </div>
-
-      {/* 正文字体 */}
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">正文字体</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-sm text-dim leading-relaxed">AI 正文楼层的字体。「霞鹜文楷」已内置（按需加载用到的字形、无需联网）；「宋体」用系统字体。</div>
-          <div className="grid grid-cols-3 gap-2">
-            {(['default', 'kai', 'song'] as const).map((k) => (
-              <button key={k} onClick={() => setReading({ fontFamily: k })}
-                className={`px-2 py-3 rounded-lg border transition-colors ${
-                  ff === k ? 'border-god/60 bg-god/15 text-god' : 'border-edge bg-void/40 text-dim hover:border-god/30 hover:text-slate-300'}`}>
-                <div className="text-xl leading-none mb-2" style={{ fontFamily: readingFontStack(k) }}>永恒契约</div>
-                <div className="font-semibold text-sm font-mono">{READING_FONTS[k].label}</div>
-                <div className="text-[11px] opacity-60 mt-0.5">{READING_FONTS[k].desc}</div>
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <ReadingOptionRow title="字体大小" desc="正文文字的字号大小。" opts={READ_FONT_SIZES} cur={reading.fontSize} onPick={(v) => setReading({ fontSize: v })} fmt={(v) => `${v}px`} />
-      <ReadingOptionRow title="字间距" desc="文字之间的横向间隔。" opts={READ_LETTER_SPACES} cur={reading.letterSpacing} onPick={(v) => setReading({ letterSpacing: v })} fmt={(v) => v === 0 ? 'normal' : `${v}px`} />
-      <ReadingOptionRow title="行间距" desc="正文段落内行与行的高度。" opts={READ_LINE_HEIGHTS} cur={reading.lineHeight} onPick={(v) => setReading({ lineHeight: v })} fmt={(v) => `${v}×`} />
-      <ReadingOptionRow title="段落间距" desc="每一处换行之间的纵向留白。正文总觉得「黏在一起、看着累」就调大它——最直接治读起来挤。" opts={READ_PARA_SPACES} cur={reading.paraSpacing ?? 0.45} onPick={(v) => setReading({ paraSpacing: v })} fmt={(v) => `${v}em`} />
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">对话 / 心理美化</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-sm text-dim leading-relaxed">自动识别正文里的对话与心声并区分呈现，让阅读更清爽——**不需要 AI 配合任何格式**，也对已有旧楼层即时生效。</div>
-          <label className="flex items-center gap-2.5 cursor-pointer select-none">
-            <input type="checkbox" checked={reading.dialogueHl !== false} onChange={(e) => setReading({ dialogueHl: e.target.checked })} className="accent-god w-4 h-4" />
-            <span className="text-sm text-slate-300">对话高亮</span>
-            <span className="text-[12px] text-dim/60">「…」/“…” 等引号里的对白用主题强调色标出，一眼从叙述里跳出来</span>
-          </label>
-          <label className="flex items-center gap-2.5 cursor-pointer select-none">
-            <input type="checkbox" checked={reading.innerDim !== false} onChange={(e) => setReading({ innerDim: e.target.checked })} className="accent-god w-4 h-4" />
-            <span className="text-sm text-slate-300">心理 · 旁白弱化</span>
-            <span className="text-[12px] text-dim/60">*心声* 与（旁白）调暗，让它们从主叙述里退后（*星号*会自动隐去）</span>
-          </label>
-        </div>
-      </div>
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">关键词悬浮图鉴</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-sm text-dim leading-relaxed">
-            正文里出现「本档已有的实体」（NPC / 物品 / 技能 / 天赋 / 称号 / 副职业 / 势力 / 万族 / 领地 / 阶位）时自动加虚线下划线，
-            <b className="text-slate-300">悬浮（手机点按）弹出百科卡</b>——不需要 AI 配合任何格式，词典由存档现状实时编成。
-            同一个名字每条正文<b className="text-slate-300">只标首次</b>，避免满屏下划线。
-          </div>
-          <label className="flex items-center gap-2.5 cursor-pointer select-none">
-            <input type="checkbox" checked={reading.codexHl !== false} onChange={(e) => setReading({ codexHl: e.target.checked })} className="accent-god w-4 h-4" />
-            <span className="text-sm text-slate-300">名词悬浮卡</span>
-            <span className="text-[12px] text-dim/60">人物=蓝 · 物品=橙 · 能力=紫 · 世界=绿；点人物卡可直接跳该 NPC 详情</span>
-          </label>
-          <label className={`flex items-center gap-2.5 select-none ${reading.codexHl === false ? 'opacity-40 pointer-events-none' : 'cursor-pointer'}`}>
-            <input type="checkbox" checked={reading.codexWiki === true} onChange={(e) => setReading({ codexWiki: e.target.checked })} className="accent-god w-4 h-4" />
-            <span className="text-sm text-slate-300">并入原著设定（世界档案 + 轮回 wiki）</span>
-            <span className="text-[12px] text-rose-300/70">⚠ 含原著剧透</span>
-          </label>
-          <div className="text-[12px] text-dim/50 leading-relaxed">
-            并入后，正文提到原著人物与宝物也能悬浮看到档案：<b className="text-slate-400">当前世界</b>的主要人物 📖 / 贵重物品 💠
-            （随世界切换自动更换，不占 token），以及轮回 wiki 人物 📚（首次开启拉一次约 2MB 人物库）。
-            <b className="text-slate-400">本档已有的同名实体永远优先</b>，不会被原著设定盖掉；
-            世界档案<b className="text-slate-400">不含</b>剧情线与隐藏伏笔，不会抢在你前面剧透主线进度。
-          </div>
-        </div>
-      </div>
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">楼层信息条</div>
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-3">
-          <div className="text-sm text-dim leading-relaxed">
-            在<b className="text-slate-300">最新一段正文的末尾</b>贴一条扁条，把最该被看见的状态直接摆到眼前，不用再去点右侧面板：
-            世界时间·天气 / 进行中任务 / 未回收伏笔 / 历（未来七天）。点某一段就<b className="text-slate-300">就地展开</b>那段详情，再点收起。
-            纯只读展示——<b className="text-slate-300">不调接口、不写存档、不注入 AI</b>，关掉只是不显示。
-          </div>
-          <label className="flex items-center gap-2.5 cursor-pointer select-none">
-            <input type="checkbox" checked={storyStrip.on !== false} onChange={(e) => setStoryStrip({ on: e.target.checked })} className="accent-god w-4 h-4" />
-            <span className="text-sm text-slate-300">显示楼层信息条</span>
-            <span className="text-[12px] text-dim/60">三段都没内容时自动隐藏，不会平白多出一条空条</span>
-          </label>
-          <div className={`flex flex-wrap gap-x-5 gap-y-2 pl-6 ${storyStrip.on === false ? 'opacity-40 pointer-events-none' : ''}`}>
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input type="checkbox" checked={storyStrip.time !== false} onChange={(e) => setStoryStrip({ time: e.target.checked })} className="accent-god w-4 h-4" />
-              <span className="text-[13px] text-slate-300">时间 · 天气</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input type="checkbox" checked={storyStrip.quest !== false} onChange={(e) => setStoryStrip({ quest: e.target.checked })} className="accent-god w-4 h-4" />
-              <span className="text-[13px] text-slate-300">任务</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input type="checkbox" checked={storyStrip.thread !== false} onChange={(e) => setStoryStrip({ thread: e.target.checked })} className="accent-god w-4 h-4" />
-              <span className="text-[13px] text-slate-300">伏笔</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input type="checkbox" checked={storyStrip.almanac !== false} onChange={(e) => setStoryStrip({ almanac: e.target.checked })} className="accent-god w-4 h-4" />
-              <span className="text-[13px] text-slate-300">历（未来七天）</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <input type="checkbox" checked={storyStrip.map !== false} onChange={(e) => setStoryStrip({ map: e.target.checked })} className="accent-god w-4 h-4" />
-              <span className="text-[13px] text-slate-300">位置（小地图）</span>
-            </label>
-          </div>
-          <div className="text-[12px] text-dim/50 leading-relaxed">
-            伏笔段上的 <span className="text-amber-400/90">⚠</span> 与正文里注入 AI 的〈伏笔催收〉是<b className="text-slate-400">同一口径</b>：
-            标⚠的那几条，正是这一回合前端已经在催 AI 回收的线头——不是另算的一套。
-          </div>
-        </div>
-      </div>
-      <div className="space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">实时预览</div>
-        <div className="border border-edge rounded-lg p-5 bg-void/40">
-          {/* 用 <br> + 对话/心理 span 排版（与真实正文渲染一致）→ 间距与美化开关的效果这里都能真实看到 */}
-          <div className="text-slate-300 narrative-content"
-            data-dlg={reading.dialogueHl === false ? '0' : '1'}
-            data-inner={reading.innerDim === false ? '0' : '1'}
-            style={{ fontSize: `${reading.fontSize}px`, letterSpacing: `${reading.letterSpacing}px`, fontFamily: readingFontStack(ff), '--narr-lh': String(reading.lineHeight), '--narr-para': `${reading.paraSpacing ?? 0.45}em` } as any}>
-            淡金色的文字在你面前浮现——它们不是光，而是直接烙进灵魂的讯息。<br />【乐园】正在校验你的灵魂，适配判定：通过。<br /><br /><span className="narr-dialogue">“欢迎加入，契约者。”</span>冰冷的提示音在空旷的大厅里回响，<span className="narr-inner">（这算盘，打得可真响。）</span><br />你能感觉到黑暗深处，有无数双眼睛正静静注视着你。<br /><br />{reading.codexHl === false
-              ? '光幕上，「绝强」二字缓缓浮现。'
-              : <>光幕上，<span className="zs-ent" data-ek="r:绝强">绝强</span>二字缓缓浮现。（悬浮这个词试试）</>}
-          </div>
-        </div>
-        <button onClick={() => setReading({ fontSize: 17, letterSpacing: 0, lineHeight: 1.8, paraSpacing: 0.45, fontFamily: 'default', dialogueHl: true, innerDim: true, codexHl: true, codexWiki: false })}
-          className="text-[13px] font-mono text-dim/50 hover:text-blood transition-colors">↺ 恢复默认排版（17px / normal / 1.8× / 间距 0.45em / 默认字体 / 对话·心理美化开 / 悬浮图鉴开·不含 wiki）</button>
-      </div>
-    </div>
-  );
-}
-
-/* ─── 向量记忆（语义向量召回，与关键词叙事记忆并行的另一套引擎）─── */
-function VectorMemorySettings() {
-  const cfg = useSettings((s) => s.vectorMemory);
-  const set = useSettings((s) => s.setVectorMemory);
-  const kwEnabled = useSettings((s) => s.narrativeMemory.enabled);
-  const [building, setBuilding] = useState(false);
-  const [status, setStatus] = useState('');
-  const [{ indexed, skipped }, setStats] = useState(factVecStatus);
-  const [checking, setChecking] = useState(false);
-  const [coverage, setCoverage] = useState<Awaited<ReturnType<typeof inspectVectors>>>();
-  const [checkError, setCheckError] = useState('');
-  const buildAbort = useRef<AbortController | null>(null);
-  const [confirmClear, setConfirmClear] = useState(false);
-
-  // 桌面端第一次打开会分页导入旧库。检查本档只查键和模型，不调用嵌入接口。
-  useEffect(() => {
-    let alive = true;
-    factVecLoadAll().then(() => { if (alive) setStats(factVecStatus()); })
-      .catch(() => { if (alive) setCheckError('向量库加载失败，可点「检查本档索引」重试。'); });
-    return () => { alive = false; };
-  }, []);
-
-  const currentPool = () => {
-    const M = useMisc.getState();
-    const cc = cfg.chronicleRecall !== false ? chronicleRecallCorpus() : { chronicleRows: [], bigSummaries: [] };
-    return buildMemPool({ ...M, chronicleRows: cc.chronicleRows, largeSummaries: [...(M.largeSummaries ?? []), ...cc.bigSummaries] }, cfg.maxItems ?? 1000, !!cfg.factsOnly);
-  };
-  const inspect = async () => {
-    if (building || checking) return;
-    setChecking(true); setCheckError(''); setCoverage(undefined);
-    try {
-      setCoverage(await inspectVectors(currentPool(), cfg));
-      setStats(factVecStatus());
-    } catch (error) {
-      setCheckError('检查失败，' + String(error));
-    } finally { setChecking(false); }
-  };
-
-  const num = (label: string, key: 'topK' | 'recentFullTextCount' | 'maxItems', min: number, max: number, hint: string) => (
-    <div className="space-y-1.5">
-      <div className="text-sm font-semibold text-slate-200">{label}</div>
-      <input type="number" min={min} max={max} value={(cfg as any)[key] ?? min}
-        onChange={(e) => set({ [key]: Math.min(max, Math.max(min, parseInt(e.target.value) || 0)) } as any)}
-        className="input-base w-full font-mono" />
-      <div className="text-sm text-dim/60 leading-relaxed">合法范围：{min} - {max}。{hint}</div>
-    </div>
-  );
-
-  const rebuild = async () => {
-    if (building || checking) return;
-    if (!cfg.apiBase || !cfg.apiKey) { setStatus('请先填写 embedding 接口地址与密钥'); return; }
-    const controller = new AbortController();
-    buildAbort.current = controller;
-    setCheckError(''); setCoverage(undefined);
-    setBuilding(true); setStatus('正在构建向量索引…');
-    try {
-      const pool = currentPool();
-      const r = await factVecEnsure(pool, cfg, { signal: controller.signal, onProgress: (d, t) => setStatus(`已保存 ${d} / ${t} 条`) });
-      setCoverage(await inspectVectors(pool, cfg));
-      setStatus(`本次新增 ${r.embedded} 条，本档共有 ${r.total} 条不同的记忆。`);
-    } catch (e: any) {
-      setStatus(controller.signal.aborted ? '已停止补建。已保存的批次会保留。' : '补建失败，' + (e?.message ?? e));
-    } finally {
-      buildAbort.current = null;
-      setStats(factVecStatus());
-      setBuilding(false);
-    }
-  };
-
-  // 清空向量库：全局缓存（含所有存档的向量），二次确认后执行
-  const doClear = async () => {
-    if (building || checking) return;
-    if (!confirmClear) { setConfirmClear(true); setTimeout(() => setConfirmClear(false), 4000); return; }
-    setConfirmClear(false);
-    setChecking(true);
-    try {
-      await factVecClear();
-      setStats(factVecStatus()); setCoverage(undefined); setCheckError('');
-      setStatus('已清空所有存档共享的向量缓存。下次召回时会逐批补建。');
-    } catch (e: any) {
-      setStatus('清空失败：' + (e?.message ?? e));
-    } finally { setChecking(false); }
-  };
-
-  return (
-    <div className="space-y-6">
-      <div className="border-b border-edge pb-3">
-        <h2 className="text-base font-bold text-slate-100">向量记忆（语义召回）</h2>
-        <p className="text-sm text-dim mt-0.5">根据当前情境从长期事实、总结、世界大事和纪要中找出相关记忆。生成向量需要调用接口，相似度匹配在本机完成。</p>
-      </div>
-
-      <div className="border border-amber-700/40 bg-amber-900/10 rounded-lg p-3 text-sm text-amber-200/80 leading-relaxed">
-        启用本项后将<span className="font-semibold text-amber-200">接管召回（优先于关键词叙事记忆）</span>；两套配置各自独立、互不影响，可随时切换。长期事实仍由「叙事记忆」的 LLM 接口（NM 接口）抽取，本页只负责向量化与检索。
-        {kwEnabled && <span className="block mt-1 text-amber-200/70">· 关键词叙事记忆当前也开着——本向量引擎将优先生效。</span>}
-      </div>
-
-      <div className="border border-edge rounded-lg p-4 bg-panel space-y-4">
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex-1">
-            <div className="text-sm font-semibold text-slate-200">启用向量记忆</div>
-            <div className="text-sm text-dim mt-1">开启后用语义向量召回；关闭则回到关键词叙事记忆（若其启用）。</div>
-          </div>
-          <Toggle checked={cfg.enabled} onChange={() => set({ enabled: !cfg.enabled })} />
-        </div>
-
-        <section aria-label="本档索引" className="rounded-lg border border-edge bg-void/40 p-3 space-y-2">
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div>
-              <div className="text-sm font-semibold text-slate-200">本档索引</div>
-              <div className="mt-1 text-xs text-dim">{isDesktop() ? 'SQLite · Rust 检索' : 'IndexedDB · 浏览器检索'} · {indexed < 0 ? (checkError ? '未加载' : '正在读取') : `全部存档共 ${indexed} 条`}</div>
-            </div>
-            <button onClick={inspect} disabled={checking || building}
-              className="px-3 py-1.5 rounded text-sm border border-god/40 text-god hover:bg-god/10 disabled:opacity-50">
-              {checking ? '处理中…' : '检查本档索引'}
-            </button>
-          </div>
-          <div aria-live="polite" className="text-xs text-dim leading-relaxed">
-            {coverage && <div className="space-y-1 mb-2">
-              <div className="break-all">上次检查 · {coverage.model}</div>
-              {coverage.total ? <>
-                <div className="flex justify-between gap-2"><span className="text-emerald-300">已索引 {coverage.present} / {coverage.total} 条</span><span>待补建 {coverage.remaining} 条</span></div>
-                <div className="h-1.5 rounded-full overflow-hidden bg-panel2"><div className="h-full bg-emerald-400" style={{ width: (coverage.present / coverage.total * 100) + '%' }} /></div>
-              </> : <span>当前存档暂无可索引的记忆。</span>}
-            </div>}
-            {skipped > 0 && <div className="text-amber-300">读取时跳过了 {skipped} 条无效向量，后续可补建。</div>}
-            {checkError && <div className="text-amber-300">{checkError}</div>}
-            本地检查按记忆内容和模型统计，不请求接口。召回时还会核对向量维度。
-          </div>
-        </section>
-
-        <div className="space-y-1.5">
-          <div className="text-sm font-semibold text-slate-200">Embedding 接口地址</div>
-          <input type="text" value={cfg.apiBase} onChange={(e) => set({ apiBase: e.target.value })} placeholder="https://api.openai.com/v1" className="input-base w-full font-mono" />
-          <div className="text-sm text-dim/60">OpenAI 兼容 /embeddings 端点；可与「向量资料库」用同一接口。</div>
-        </div>
-        <div className="space-y-1.5">
-          <div className="text-sm font-semibold text-slate-200">API 密钥</div>
-          <input type="password" value={cfg.apiKey} onChange={(e) => set({ apiKey: e.target.value })} placeholder="sk-..." className="input-base w-full font-mono" />
-        </div>
-        <div className="space-y-1.5">
-          <div className="text-sm font-semibold text-slate-200">Embedding 模型</div>
-          <input type="text" value={cfg.model} onChange={(e) => set({ model: e.target.value })} placeholder="Pro/BAAI/bge-m3" className="input-base w-full font-mono" />
-          <div className="text-sm text-dim/60">默认硅基流动 <span className="font-mono">Pro/BAAI/bge-m3</span>；所有事实须用同一模型嵌入，换模型后请点「重建索引」。</div>
-        </div>
-
-        <button
-          onClick={() => { const nv = useNovelVec.getState().settings; set({ apiBase: nv.apiBase || cfg.apiBase, apiKey: nv.apiKey || cfg.apiKey, model: nv.model || cfg.model }); }}
-          className="self-start text-[13px] font-mono text-god/75 hover:text-god border border-god/30 hover:bg-god/10 rounded px-2.5 py-1.5 transition-colors">
-          ↙ 从「向量资料库」导入接口（复用同一硅基流动 Key/模型）
-        </button>
-
-        {num('召回条数 Top-K', 'topK', 1, 30, '每轮 cosine 取最相关的记忆条数。')}
-        <div className="space-y-1.5">
-          <div className="text-sm font-semibold text-slate-200">最低相似度阈值</div>
-          <input type="number" min={0} max={1} step={0.05} value={cfg.threshold ?? 0.3}
-            onChange={(e) => set({ threshold: Math.min(1, Math.max(0, parseFloat(e.target.value) || 0)) })}
-            className="input-base w-full font-mono" />
-          <div className="text-sm text-dim/60">cosine 相似度低于此值不召回（0~1，常用 0.25~0.4）。</div>
-        </div>
-        {num('最近正文全文保留条数', 'recentFullTextCount', 0, 10, '召回的同时额外注入最近 X 楼正文原文。')}
-        {num('索引条目上限', 'maxItems', 50, 5000, '向量索引的记忆条目上限（可远大于关键词模式的事实上限，长期记忆留更多）。')}
-
-        {/* 只召回长期事实：小结/大结/世界大事都不进池 */}
-        <div className="flex items-start justify-between gap-4 border-t border-edge pt-4">
-          <div className="flex-1">
-            <div className="text-sm font-semibold text-slate-200">只召回长期事实</div>
-            <div className="text-sm text-dim mt-1">开启后只索引和召回长期事实。小结、大结、世界大事和纪要仍会保留，关闭后可再次参与检索。</div>
-          </div>
-          <Toggle checked={!!cfg.factsOnly} onChange={() => set({ factsOnly: !cfg.factsOnly })} />
-        </div>
-
-        <div className="flex items-start justify-between gap-4">
-          <div className="flex-1">
-            <div className="text-sm font-semibold text-slate-200">纪要召回 <span className="text-[11px] font-normal text-god/60">默认开</span></div>
-            <div className="text-sm text-dim mt-1">把「纪要表」（剧情编年史）也放进向量召回池——包括已被<span className="text-god/70">大总结</span>折叠的早期纪要：它们离开上下文后，正文提到相关人事时仍能按语义捞回（标签显示为 [纪要]）。掉出注入窗的早期大总结也以 [阶段记忆] 入池。「只召回长期事实」开启时此项不生效。</div>
-          </div>
-          <Toggle checked={cfg.chronicleRecall !== false} onChange={() => set({ chronicleRecall: cfg.chronicleRecall === false })} />
-        </div>
-
-        {/* ── rerank 精排（可选·默认关）：余弦粗召回 → 交叉编码器精排 → 取 Top-K，比纯余弦更准 ── */}
-        <div className="border-t border-edge pt-4 space-y-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex-1">
-              <div className="text-sm font-semibold text-slate-200">启用 rerank 精排 <span className="text-[11px] font-normal text-god/60">可选·更准</span></div>
-              <div className="text-sm text-dim mt-1">先按余弦粗召回一批候选，再用交叉编码器 rerank 精排、取最相关的 Top-K（＝上方「召回条数」）。需下方 rerank 接口；未配/失败自动回退纯余弦，绝不卡回合。</div>
-            </div>
-            <Toggle checked={!!cfg.rerankEnabled} onChange={() => set({ rerankEnabled: !cfg.rerankEnabled })} />
-          </div>
-          {cfg.rerankEnabled && (<>
-            <div className="space-y-1.5">
-              <div className="text-sm font-semibold text-slate-200">rerank 接口地址</div>
-              <input type="text" value={cfg.rerankBase ?? ''} onChange={(e) => set({ rerankBase: e.target.value })} placeholder="https://api.siliconflow.cn/v1" className="input-base w-full font-mono" />
-              <div className="text-sm text-dim/60">Cohere/Jina/SiliconFlow 兼容 <span className="font-mono">/rerank</span> 端点。</div>
-            </div>
-            <div className="space-y-1.5">
-              <div className="text-sm font-semibold text-slate-200">rerank API 密钥</div>
-              <input type="password" value={cfg.rerankKey ?? ''} onChange={(e) => set({ rerankKey: e.target.value })} placeholder="sk-..." className="input-base w-full font-mono" />
-            </div>
-            <div className="space-y-1.5">
-              <div className="text-sm font-semibold text-slate-200">rerank 模型</div>
-              <input type="text" value={cfg.rerankModel ?? ''} onChange={(e) => set({ rerankModel: e.target.value })} placeholder="BAAI/bge-reranker-v2-m3" className="input-base w-full font-mono" />
-            </div>
-            <button
-              onClick={() => set({ rerankBase: cfg.apiBase || cfg.rerankBase, rerankKey: cfg.apiKey || cfg.rerankKey })}
-              className="self-start text-[13px] font-mono text-god/75 hover:text-god border border-god/30 hover:bg-god/10 rounded px-2.5 py-1.5 transition-colors">
-              ↙ 从上方 embedding 接口复用 Key（同一硅基流动账号）
-            </button>
-            <div className="space-y-1.5">
-              <div className="text-sm font-semibold text-slate-200">候选宽度</div>
-              <input type="number" min={5} max={100} step={5} value={cfg.rerankCandidates ?? 40}
-                onChange={(e) => set({ rerankCandidates: Math.min(100, Math.max(1, parseInt(e.target.value) || 40)) })}
-                className="input-base w-full font-mono" />
-              <div className="text-sm text-dim/60">精排前先按余弦取这么多条候选喂给 rerank（越大越准越慢，常用 30~50；应 ≥ 召回条数）。</div>
-            </div>
-            <div className="space-y-1.5">
-              <div className="text-sm font-semibold text-slate-200">精排最低相关分</div>
-              <input type="number" min={0} max={1} step={0.05} value={cfg.rerankThreshold ?? 0}
-                onChange={(e) => set({ rerankThreshold: Math.min(1, Math.max(0, parseFloat(e.target.value) || 0)) })}
-                className="input-base w-full font-mono" />
-              <div className="text-sm text-dim/60">rerank 后相关分低于此值不注入（0~1，0=不筛）。</div>
-            </div>
-          </>)}
-        </div>
-
-        <div className="border-t border-edge pt-4 space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <div className="text-sm text-dim">已索引向量：<span className="font-mono text-god/80">{indexed < 0 ? '未加载' : indexed}</span> 条</div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <button onClick={doClear} disabled={building || checking}
-                className={`px-3 py-1.5 rounded text-sm font-mono border transition-colors ${confirmClear ? 'border-blood/60 text-blood bg-blood/10' : 'border-edge text-dim/70 hover:text-blood hover:border-blood/40'}`}>
-                {confirmClear ? '确认清空？(含所有存档)' : '清空向量库'}
-              </button>
-              <button onClick={building ? () => buildAbort.current?.abort() : rebuild} disabled={checking}
-                className={`px-3 py-1.5 rounded text-sm font-mono border transition-colors ${building ? 'border-edge text-dim/50' : 'border-god/40 text-god hover:bg-god/10'}`}>
-                {building ? '停止补建' : '重建向量索引'}
-              </button>
-            </div>
-          </div>
-          {status && <div className="text-sm font-mono text-dim/70">{status}</div>}
-          <div className="text-[13px] text-dim/55 leading-relaxed">「重建向量索引」将当前存档缺少的记忆分批发给嵌入接口，可能产生费用。每回合自动补建最多 48 条。清空会删除所有存档共享的记忆向量缓存，保留记忆原文。</div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ─── 叙事记忆（关键词召回）─── */
-function NarrativeMemorySettings() {
-  const cfg = useSettings((s) => s.narrativeMemory);
-  const set = useSettings((s) => s.setNarrativeMemory);
-  const vmEnabled = useSettings((s) => s.vectorMemory.enabled);   // 结构化档案召回在向量记忆模式下同样生效
-  const recallOn = cfg.enabled || vmEnabled;                       // 任一召回引擎启用 → 结构化档案召回即生效
-  const api0 = useSettings((s) => s.api);
-  const textApi = useSettings((s) => s.textApi);
-  const textUseShared = useSettings((s) => s.textUseSharedApi);
-  const nmApi = useSettings((s) => s.nmApi);
-  const nmUseShared = useSettings((s) => s.nmUseSharedApi);
-  const nmModels = useSettings((s) => s.nmAvailableModels);
-  const effApi = nmUseShared ? (textUseShared ? api0 : textApi) : nmApi;
-  const modelOpts = nmModels.length > 0 ? nmModels : [effApi.modelId].filter(Boolean);
-
-  const num = (label: string, key: 'recentFullTextCount' | 'distantKeywordThreshold' | 'recallTopK' | 'recallMinScore' | 'requestTimeout' | 'structMaxNpcs' | 'structMaxSkills' | 'structMaxItems' | 'structMaxNpcSkills' | 'structMaxNpcTalents' | 'structMaxNpcItems' | 'structMaxSubProfs' | 'structMaxFactions',
-               min: number, max: number, hint: string, def?: number) => (
-    <div className="space-y-1.5">
-      <div className="text-sm font-semibold text-slate-200">{label}</div>
-      <input type="number" min={min} max={max} value={(cfg as any)[key] ?? def ?? min}
-        onChange={(e) => set({ [key]: Math.min(max, Math.max(min, parseInt(e.target.value) || 0)) } as any)}
-        className="input-base w-full font-mono" />
-      <div className="text-sm text-dim/60 leading-relaxed">合法范围：{min} - {max}。{hint}</div>
-    </div>
-  );
-
-  return (
-    <div className="space-y-6">
-      <div className="border-b border-edge pb-3">
-        <h2 className="text-base font-bold text-slate-100">叙事记忆设置</h2>
-        <p className="text-sm text-dim mt-0.5">管理当前存档的剧情记忆；按关键词命中召回最相关的长期记忆注入正文（无需向量/embedding）。</p>
-      </div>
-
-      {/* 三张说明卡 */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {[
-          { t: '当前长期上下文', s: '叙事记忆', d: '主聊天优先用召回到的长期记忆作为上下文。' },
-          { t: '最近全文注入', s: `最近 ${cfg.recentFullTextCount ?? 5} 条`, d: '叙事记忆开启时，按这里的窗口保留最近正文原文。' },
-          { t: '召回方式', s: '标题关键词', d: '无向量时，长期记忆按标题与关键词命中度召回。' },
-        ].map((c) => (
-          <div key={c.t} className="border border-edge rounded-lg p-3 bg-panel">
-            <div className="text-[12px] font-mono text-dim/50">{c.t}</div>
-            <div className="text-sm font-semibold text-god/90 mt-0.5">{c.s}</div>
-            <div className="text-[13px] text-dim/70 mt-1 leading-relaxed">{c.d}</div>
-          </div>
+    <div className="aps" data-section={tab}>
+      <div className="aps-tabs" role="group" aria-label="外观设置分类">
+        {APPEARANCE_TABS.map(([key, name]) => (
+          <button key={key} type="button" id={`appearance-${key}`}
+            aria-pressed={tab === key} onClick={() => setTab(key)}>{name}</button>
         ))}
       </div>
 
-      <div className="border border-amber-700/40 bg-amber-900/10 rounded-lg p-3 text-sm text-amber-200/80 leading-relaxed">
-        当前为<span className="font-semibold text-amber-200"> 标题关键词模式</span>（无 embedding）。召回源为「🧩 杂项演化」产出的小总结 / 大总结 / 世界大事；需同时启用杂项演化才有素材可召回。
-      </div>
-
-      {/* 基础配置 */}
-      <div className="space-y-4">
-        <div>
-          <div className="text-sm font-mono text-god/70 uppercase tracking-widest">基础配置</div>
-          <div className="text-sm text-dim mt-1">叙事记忆和（按楼层切片的）历史限制互补；开启后按关键词召回相关长期记忆，并保留最近若干楼正文。</div>
-        </div>
-
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex-1">
-              <div className="text-sm font-semibold text-slate-200">启用叙事记忆</div>
-              <div className="text-sm text-dim mt-1">未配置向量时也可启用；长期记忆使用标题关键词召回。</div>
+      {(tab === 'theme' || tab === 'reading') && (
+        <div className="aps-grid aps-workspace">
+          <div className="aps-stack aps-controls">
+            {tab === 'theme' ? (
+              <>
+                <ParadisePalette theme={uiTheme} choose={setUiTheme} />
+                <div className="aps-card">
+                  <h3>主题配色</h3>
+                  <div className="aps-palette">
+                    {UI_THEMES.map(t => (
+                      <button key={t.key} type="button" title={t.desc} aria-pressed={uiTheme === t.key}
+                        onClick={() => setUiTheme(t.key)}>
+                        <span className="aps-swatch" aria-hidden="true" style={{
+                          backgroundColor: t.swatch.bg, color: t.swatch.ink,
+                          '--sample-accent': t.swatch.accent, '--sample-panel': t.swatch.panel,
+                        } as React.CSSProperties}>
+                          <b>永</b>Aa<i />
+                        </span>
+                        <span className="aps-swatch-name">{t.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="aps-card">
+                  <h3>护眼色调</h3>
+                  <div className="aps-options aps-tints">
+                    {APPEARANCE_TINTS.map(o => (
+                      <button type="button" key={o.key} onClick={() => setAppearance(o.key)}
+                        aria-pressed={appearance === o.key} title={o.desc}>
+                        <i style={{ backgroundColor: o.sw }} />{o.label}
+                      </button>
+                    ))}
+                  </div>
+                  <AppearanceSwitch title="背景暗角" desc="压暗画面四周，让视线集中在正文。"
+                    checked={uiVignette} onChange={setUiVignette} />
+                </div>
+              </>
+            ) : (
+              <>
+                {readingControls}
+                <div className="aps-card">
+                  <h3>对话 / 心理美化</h3>
+                  <AppearanceSwitch title="对话高亮" desc="用主题强调色标出引号内的对白。"
+                    checked={reading.dialogueHl !== false} onChange={dialogueHl => setReading({ dialogueHl })} />
+                  <AppearanceSwitch title="心理 · 旁白弱化" desc="调暗心声与括号内的旁白，隐去心声前后的星号。"
+                    checked={reading.innerDim !== false} onChange={innerDim => setReading({ innerDim })} />
+                </div>
+                <div className="aps-card">
+                  <h3>关键词悬浮图鉴</h3>
+                  <AppearanceSwitch title="名词悬浮卡" desc="悬停或点按带下划线的名称，查看本档人物、物品、能力与世界资料。每楼只标首次出现。"
+                    checked={reading.codexHl !== false} onChange={codexHl => setReading({ codexHl })} />
+                  <AppearanceSwitch title="并入原著设定（世界档案 + 轮回 wiki）"
+                    desc="含原著剧透。首次开启会加载约 2 MB 的人物库。同名时优先显示本档内容。"
+                    disabled={reading.codexHl === false} checked={reading.codexWiki === true}
+                    onChange={codexWiki => setReading({ codexWiki })} />
+                </div>
+              </>
+            )}
+          </div>
+          <div className="aps-stack aps-side">
+            <div className="aps-card aps-preview">
+              <div className="aps-preview-title">
+                <h3>实时预览</h3><span>{currentLabel}</span>
+              </div>
+              <svg className="aps-landscape" aria-hidden="true" viewBox="0 0 360 104" fill="none">
+                <g stroke="currentColor">
+                  <circle cx="198" cy="72" r="54" strokeDasharray="1 5" opacity=".52" />
+                  <circle cx="198" cy="72" r="45" opacity=".7" strokeWidth=".75" />
+                  <path d="M12 72h336M198 8v82M146 72l52-52 52 52-52 18Z" opacity=".32" strokeWidth=".65" />
+                </g>
+                <g fill="currentColor">
+                  <circle cx="198" cy="72" r="31" opacity=".18" />
+                  <path d="M198 5l2 7 5 2-5 2-2 7-2-7-5-2 5-2Zm78 19 1.5 5.5L283 31l-5.5 1.5L276 38l-1.5-5.5L269 31l5.5-1.5ZM91 12l1.5 4.5L97 18l-4.5 1.5L91 24l-1.5-4.5L85 18l4.5-1.5Z" />
+                  <circle cx="124" cy="36" r="1.1" /><circle cx="57" cy="31" r="1.2" /><circle cx="304" cy="14" r="1.3" />
+                </g>
+                <g fill="rgb(var(--c-god))">
+                  <path d="M0 99V53l23 9 20-5 24-13 36 25 8-7 14 5 16-14 45 26 23-9 18 1 29-18 15 7 13-13 16 10 35-8 25-8v58Z" opacity=".14" />
+                  <path d="M0 52l19-1 40 22 30-8 33 8 17 10 27-5 23 10 33-1 29-12 32-6 47-24 30 9v50H0Z" opacity=".23" />
+                </g>
+                <path fill="rgb(var(--c-panel))" d="M0 62l22 15 14-2 16 5 35 2 12-7 49 18 82 2 47-18 23 5 23-16 37-3v41H0Z" />
+              </svg>
+              <div className="narrative-content aps-sample" data-no-i18n
+                data-dlg={reading.dialogueHl === false ? '0' : '1'}
+                data-inner={reading.innerDim === false ? '0' : '1'}
+                style={{ fontSize: `${reading.fontSize}px`, letterSpacing: `${reading.letterSpacing}px`, fontFamily: readingFontStack(ff),
+                  lineHeight: reading.lineHeight, '--narr-lh': String(reading.lineHeight), '--narr-para': `${reading.paraSpacing ?? 0.45}em` } as React.CSSProperties}>
+                <span>金色的文字在你面前浮现。</span>
+                <span className="narr-dialogue">“欢迎加入，契约者。”</span>
+                <span className="narr-inner">（是那道熟悉的声音。）</span>
+                <span>光幕上，{reading.codexHl === false ? '绝强' : <span className="zs-ent" data-ek="r:绝强">绝强</span>}二字缓缓亮起。</span>
+              </div>
+              <div className="aps-preview-foot">
+                <span>{READING_FONTS[ff]?.label} · {reading.fontSize}px · {reading.lineHeight}×</span>
+                {tab === 'theme'
+                  ? <button type="button" onClick={() => {
+                      setTab('reading');
+                    }}>调整排版 →</button>
+                  : <button type="button" title="默认字体 · 17px · 行距 1.8 · 段距 0.45em · 重置对话、心理与悬浮图鉴"
+                      onClick={() => setReading({ fontSize: 17, letterSpacing: 0, lineHeight: 1.8, paraSpacing: 0.45, fontFamily: 'default', dialogueHl: true, innerDim: true, codexHl: true, codexWiki: false })}>
+                      恢复默认排版
+                    </button>}
+              </div>
             </div>
-            <Toggle checked={cfg.enabled} onChange={() => set({ enabled: !cfg.enabled })} />
-          </div>
-
-          {num('最近正文全文保留条数', 'recentFullTextCount', 0, 10, '叙事记忆开启时，主聊天仍额外注入最近 X 条正文全文；设为 0 则只依赖召回的记忆与其他上下文。')}
-          {num('关键词召回条数 Top-K', 'recallTopK', 1, 30, '每轮按相关性召回的长期记忆条数。')}
-          {num('召回最低命中分', 'recallMinScore', 1, 20, '关键词命中数低于此值的记忆不召回；越大越严格。')}
-          {num('远层记忆标题关键词阈值', 'distantKeywordThreshold', 0, 5000, '超过这个名次距离的长期记忆只注入标题/关键词；设为 0 则不压缩。')}
-          {num('请求超时（秒）', 'requestTimeout', 30, 300, '叙事记忆相关 LLM 请求超时（预留，关键词模式当前不调用 LLM）；默认 90 秒。')}
-
-          <div className={`text-sm font-mono px-3 py-2 rounded border ${cfg.enabled ? 'border-god/30 text-god/80 bg-god/5' : 'border-edge text-dim bg-void/40'}`}>
-            {cfg.enabled
-              ? `● 当前：最近 ${cfg.recentFullTextCount ?? 5} 楼原文 + 关键词召回 Top-${cfg.recallTopK ?? 6}（命中≥${cfg.recallMinScore ?? 1}）注入 <相关记忆>`
-              : '● 当前：未启用，按「综合设置 · 历史楼层限制」切片'}
           </div>
         </div>
-      </div>
-
-      {/* 结构化档案召回 */}
-      <div className="space-y-4">
-        <div>
-          <div className="text-sm font-mono text-god/70 uppercase tracking-widest">结构化档案召回</div>
-          <div className="text-sm text-dim mt-1 leading-relaxed">
-            把<span className="text-god/70">主角</span>与<span className="text-god/70">相关 NPC</span> 的完整档案（身份/属性/状态/技能/装备等）整理成 <span className="font-mono text-god/70">{'<在场与相关档案>'}</span> 注入正文，让主叙事"看得见"结构化设定，保持人物/数值/装备一致。主角档案始终包含。开启 LLM 两步法时，由 LLM 预测下回合最可能登场的 NPC；否则按"在场优先"本地挑选。<span className="text-amber-200/80">技能/装备上限仅作用于主角；被选中的 NPC 给全量信息（所有技能/天赋/装备）。</span>
-          </div>
-        </div>
-
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex-1">
-              <div className="text-sm font-semibold text-slate-200">启用结构化档案召回</div>
-              <div className="text-sm text-dim mt-1"><span className="text-god/70">叙事记忆或向量记忆任一启用即生效</span>（装备/技能/NPC 档案就靠这里注入，与用哪套召回引擎无关）。注入的档案是只读参考，不会让 AI 照搬复述。</div>
-            </div>
-            <Toggle checked={cfg.structEnabled ?? true} onChange={() => set({ structEnabled: !(cfg.structEnabled ?? true) })} />
-          </div>
-
-          <div className="flex items-start justify-between gap-4 border-t border-edge/40 pt-4">
-            <div className="flex-1">
-              <div className="text-sm font-semibold text-slate-200">用 API 判定注入哪些条目 <span className="text-[11px] font-mono text-amber-400/70">（每轮 +1 次 API 调用）</span></div>
-              <div className="text-sm text-dim mt-1">开：每轮发送前**调一次 API**（走「叙事记忆」接口路由），按「你这轮的输入 + 最近正文」判断该注入哪些 **相关 NPC** + **主角此刻相关的技能 / 装备**（更贴合当下剧情，要打架就调战斗技/武器、要交涉就调社交技…）。关：用本地排序兜底（NPC 在场&gt;好感&gt;最近；技能/装备按品阶，零 API）。**副职业不走 API、始终机械取**。叙事记忆接口未配置时自动回退本地。</div>
-            </div>
-            <Toggle checked={cfg.structApiSelect ?? false} onChange={() => set({ structApiSelect: !(cfg.structApiSelect ?? false) })} />
-          </div>
-
-          {num('注入 NPC 数量上限', 'structMaxNpcs', 0, 10, '每轮注入的相关 NPC 数量（主角不占此额度）。默认 2。')}
-          {num('主角技能数量上限', 'structMaxSkills', 0, 12, '仅限主角：注入的技能条数（按品阶/新近优先）。默认 3。')}
-          {num('主角装备数量上限', 'structMaxItems', 0, 12, '仅限主角：注入的装备条数（已装备优先，再按品阶）。材料/消耗品全部显示(名称+效果)、其它物品不注入。默认 2。')}
-          {num('每个 NPC 技能上限', 'structMaxNpcSkills', 0, 30, '每个被选中 NPC 注入的技能条数（按品阶/新近优先）；超出的只列名称、不带效果说明。默认 8。设 0 = 全量（旧行为；NPC 几十个技能满装备时会撑爆上下文、AI 流口水）。')}
-          {num('每个 NPC 天赋上限', 'structMaxNpcTalents', 0, 30, '每个被选中 NPC 注入的天赋条数（按品阶/新近优先）；超出的只列名称。默认 8。设 0 = 全量。之前天赋是跟着「技能上限」走的，现在可单独控制。', 8)}
-          {num('每个 NPC 装备/物品上限', 'structMaxNpcItems', 0, 30, '每个被选中 NPC 注入的物品条数（已装备/高品优先）；超出的只列名称。默认 8。设 0 = 全量。')}
-          {num('主角副职业数量上限', 'structMaxSubProfs', 0, 12, '仅限主角：注入的副职业条数（含其配方名）。默认 4。')}
-          {num('当前世界势力数量上限', 'structMaxFactions', 0, 12, '注入的当前世界势力条数（按对主角态度强弱+近况排序）。默认 4。')}
-
-          <div className={`text-sm font-mono px-3 py-2 rounded border ${(cfg.structEnabled ?? true) && recallOn ? 'border-god/30 text-god/80 bg-god/5' : 'border-edge text-dim bg-void/40'}`}>
-            {!recallOn
-              ? '● 需先启用叙事记忆 或 向量记忆'
-              : (cfg.structEnabled ?? true)
-                ? `● 当前：主角(技能≤${cfg.structMaxSkills ?? 3}/装备≤${cfg.structMaxItems ?? 2}) + 最多 ${cfg.structMaxNpcs ?? 2} 个NPC(技能≤${(cfg.structMaxNpcSkills ?? 8) || '全量'}/天赋≤${(cfg.structMaxNpcTalents ?? 8) || '全量'}/装备≤${(cfg.structMaxNpcItems ?? 8) || '全量'})　条目选取:${cfg.structApiSelect ? 'API判定NPC+技能+装备(+1调用)' : '本地排序'}${vmEnabled && !cfg.enabled ? '　[向量记忆模式]' : ''}`
-                : '● 未启用结构化档案召回'}
-          </div>
-        </div>
-      </div>
-
-      {/* 使用的模型 / LLM 两步法 */}
-      <div className="space-y-4">
-        <div>
-          <div className="text-sm font-mono text-god/70 uppercase tracking-widest">使用的模型（LLM 两步法）</div>
-          <div className="text-sm text-dim mt-1 leading-relaxed">
-            开启后用 LLM 把召回做"准"：<span className="text-god/70">发送前整理</span>（按情境改写检索关键词，避免只召回最新记忆）+ <span className="text-god/70">回复后写入</span>（从正文抽取长期事实存库）。关闭则纯关键词召回、零额外调用。
-          </div>
-        </div>
-
-        <div className="border border-edge rounded-lg p-4 bg-panel space-y-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex-1">
-              <div className="text-sm font-semibold text-slate-200">启用 LLM 整理 / 抽取</div>
-              <div className="text-sm text-dim mt-1">需要叙事记忆已启用；会在发送前和回复后各发一次轻量 LLM 请求。</div>
-            </div>
-            <Toggle checked={cfg.llmMode} onChange={() => set({ llmMode: !cfg.llmMode })} />
-          </div>
-
-          <ApiRoutePicker routeKey="nm" className="mb-2" />
-
-          {/* 两步分别选模型 */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="发送前整理模型（查询改写，推荐更快）">
-              {modelOpts.length > 1 ? (
-                <select value={cfg.compileModelId} onChange={(e) => set({ compileModelId: e.target.value })} className="input-base">
-                  <option value="">（用默认：{effApi.modelId || '—'}）</option>
-                  {modelOpts.map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-              ) : (
-                <input type="text" value={cfg.compileModelId} onChange={(e) => set({ compileModelId: e.target.value })} placeholder={`默认：${effApi.modelId || ''}`} className="input-base font-mono" />
+      )}
+      {tab === 'layout' && (
+        <div className="aps-grid">
+          <div className="aps-stack">
+            <div className="aps-card">
+              <h3>导航布局</h3>
+              <AppearanceSwitch title="导航分组（新版）" desc="右侧导航按角色、伙伴、世界等分组，关闭后按原顺序平铺。"
+                checked={navGrouped} onChange={setNavGrouped} />
+              {navGrouped && (
+                <div className="aps-note">
+                  <p>点击导航的组标题可以折叠该组。未读数会保留在标题旁。</p>
+                  <p>当前折叠　{navCollapsed.length ? navCollapsed.join('、') : '无（全部展开）'}</p>
+                  {navCollapsed.length > 0 && (
+                    <button type="button" onClick={() => setNavCollapsed([])}>全部展开</button>
+                  )}
+                </div>
               )}
-            </Field>
-            <Field label="回复后写入模型（事实抽取，推荐稳一点）">
-              {modelOpts.length > 1 ? (
-                <select value={cfg.ingestModelId} onChange={(e) => set({ ingestModelId: e.target.value })} className="input-base">
-                  <option value="">（用默认：{effApi.modelId || '—'}）</option>
-                  {modelOpts.map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-              ) : (
-                <input type="text" value={cfg.ingestModelId} onChange={(e) => set({ ingestModelId: e.target.value })} placeholder={`默认：${effApi.modelId || ''}`} className="input-base font-mono" />
-              )}
-            </Field>
+            </div>
+            <div className="aps-card">
+              <h3>统一排版</h3>
+              <AppearanceSwitch title="统一排版规范" desc="统一面板圆角与描边，增加行距。正文排版仍可单独设置。"
+                checked={uiUnify} onChange={setUiUnify} />
+              <AppearanceSwitch title="全息卡片特效" desc="放大立绘、物品和装备时显示旋转与箔纸光泽。"
+                checked={holoCardFx} onChange={setHoloCardFx} />
+            </div>
           </div>
-
-          <div className="text-[12px] text-dim/50 font-mono">两步留空则用上面的默认模型。关闭「启用 LLM 整理/抽取」时这一节不生效。</div>
+          <div className="aps-card">
+            <h3>楼层信息条</h3>
+            <AppearanceSwitch title="显示楼层信息条" desc="显示在最新正文末尾，点按展开详情，没有内容时自动隐藏。"
+              checked={storyStrip.on !== false} onChange={on => setStoryStrip({ on })} />
+            {([['time', '时间 · 天气'], ['quest', '任务'], ['thread', '伏笔'], ['almanac', '历（未来七天）']] as const).map(([key, name]) => (
+              <AppearanceSwitch key={key} title={name} checked={storyStrip[key] !== false}
+                disabled={storyStrip.on === false} onChange={value => setStoryStrip({ [key]: value })} />
+            ))}
+            <p>带有警示标记的伏笔，已在本回合提醒 AI 跟进。显示信息条本身不调用接口。</p>
+          </div>
         </div>
-      </div>
+      )}
+
+      {tab === 'language' && (
+        <div className="aps-grid">
+          <div className="aps-card">
+            <h3>界面语言</h3>
+            <p>繁体中文在本地转换。英文和越南语覆盖核心界面，缺少译文时显示中文。</p>
+            <div className="aps-options aps-languages" data-no-i18n>
+              {([
+                ['zh-Hans', '简体中文'], ['zh-Hant', '繁體中文'], ['en', 'English'], ['vi', 'Tiếng Việt'],
+              ] as const).map(([key, label]) => (
+                <button type="button" key={key} onClick={() => setLanguage(key)} aria-pressed={language === key}>{label}</button>
+              ))}
+            </div>
+            {(language === 'en' || language === 'vi') && (
+              <AppearanceSwitch title={language === 'vi' ? '内容用当前语言生成（正文＋演化）' : '内容用当前语言生成（演化）'}
+                desc={language === 'vi' ? '让 AI 直接用越南语生成正文与物品、人物等内容。' : '只有演化内容使用英文。正文仍用中文，同一名称可能出现两种写法。'}
+                checked={evolveOutputLang} onChange={setEvolveOutputLang} />
+            )}
+            {(language === 'en' || language === 'vi') && (
+              <div className="aps-note">
+                <p>导出翻译映射表后可自行编辑。导入后优先使用你的译文。</p>
+                <div className="aps-actions">
+                  <button type="button"
+                    onClick={async () => { try { const n = await exportGlossary(language); window.alert(`已导出 ${n} 条翻译表（zhushen-translation-${language}.json）。编辑后从「导入」传回。`); } catch (e: any) { window.alert('导出失败：' + (e?.message || e)); } }}>导出翻译表</button>
+                  <label>
+                    导入翻译表
+                    <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => {
+                      const f = e.target.files?.[0]; e.currentTarget.value = ''; if (!f) return;
+                      const rd = new FileReader();
+                      rd.onload = () => {
+                        try {
+                          const map = parseGlossaryImport(String(rd.result));
+                          if (!Object.keys(map).length) { window.alert('没解析到有效条目（需 {中文:译文} 对象或 [[中文,译文]] 数组，空译文会跳过）。'); return; }
+                          setUserGlossary(language, map);
+                          window.alert(`已导入 ${Object.keys(map).length} 条译文，即将刷新生效。`);
+                          setTimeout(reloadGame, 300);
+                        } catch (err: any) { window.alert('导入失败：' + (err?.message || err)); }
+                      };
+                      rd.readAsText(f);
+                    }} />
+                  </label>
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="aps-card">
+            <h3>翻译偏好</h3>
+            <AppearanceSwitch title="自动机翻补全（界面 + 在线内容）" desc="英文和越南语下，翻译未收录的界面词条及交易行、聊天室里的内容。结果会缓存。"
+              checked={autoTranslateOnline} onChange={setAutoTranslateOnline} />
+            {autoTranslateOnline && (
+              <>
+                <div className="aps-options">
+                  {([['ai', 'AI 翻译', '使用 API 额度'], ['free', '免费机翻', 'MyMemory']] as const).map(([k, name, note]) => (
+                    <button type="button" key={k} onClick={() => setAutoTranslateEngine(k)} aria-pressed={autoTranslateEngine === k}>
+                      <span>{name}</span>
+                      <small>{note}</small>
+                    </button>
+                  ))}
+                </div>
+                <AppearanceSwitch title="仅 AI 翻译手动触发（省额度）" desc="打开后，免费机翻仍自动补全。点击右下角的翻译按钮才会调用 AI。"
+                  checked={autoTranslateManual} onChange={setAutoTranslateManual} />
+                {autoTranslateEngine === 'ai' && (
+                  <div className="aps-note">
+                    <p>翻译专用接口可从「综合设置 → API 接口库」中选取。留空时沿用正文或世界接口。</p>
+                    <ApiRoutePicker routeKey="autotranslate" />
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'advanced' && (
+        <div className="aps-grid">
+          <div className="aps-card">
+            <h3>自定义 CSS · 酒馆美化包</h3>
+            <AppearanceSwitch title="启用" checked={customCss.enabled} onChange={enabled => setCustomCss({ enabled })} />
+            <div className="aps-options">
+              {([['chat', '仅聊天区（推荐）'], ['global', '全局']] as const).map(([k, label]) => (
+                <button type="button" key={k} onClick={() => setCustomCss({ scope: k })} aria-pressed={customCss.scope === k}>{label}</button>
+              ))}
+            </div>
+            <p>{customCss.scope === 'global'
+              ? '全局样式会影响整个界面。如果显示异常，关闭上方开关即可恢复。'
+              : '样式限定在 #chat 内，可用 .mes、.mes_block、.mes_text、.last_mes 与 --SmartTheme* 等选择器或变量。'}</p>
+            <textarea aria-label="自定义 CSS" value={customCss.text} onChange={e => setCustomCss({ text: e.target.value })}
+              rows={10} spellCheck={false}
+              placeholder={'/* #chat { background: #0b0f14 }  .mes_text { line-height: 1.9 } */'} />
+            <div className="aps-actions">
+              <label>
+                导入 .json / .css
+                <input type="file" accept=".json,.css,.txt" className="sr-only" onChange={importThemeFile} />
+              </label>
+              <button type="button" onClick={() => { if (customCss.text && !confirm('清空自定义 CSS？（界面立即还原）')) return; setCustomCss({ text: '' }); }}>清空</button>
+            </div>
+            <p>导入 SillyTavern 主题或样式表会替换这里的内容并立即启用。</p>
+          </div>
+          <div className="aps-card">
+            <h3>正文渲染</h3>
+            <AppearanceSwitch title="渲染期变量" checked={renderVars} onChange={setRenderVars}
+              desc={<>显示楼层时，把 <code>{'{{getvar::名}}'}</code>、<code>{'${名}'}</code> 或 <code>{'<if var>'}</code> 替换为当前值。保留原文。</>} />
+            <AppearanceSwitch title="允许楼内美化加载外链媒体" checked={htmlExternalMedia !== false} onChange={setHtmlExternalMedia}
+              desc="允许美化卡中的图片和 CSS 背景从站外加载，可能向第三方发送请求。" />
+            <AppearanceSwitch title="渲染前端卡" checked={renderHtmlSandbox} onChange={setRenderHtmlSandbox}
+              desc="实验功能。在沙箱 iframe 中显示正文里的 HTML 代码块与完整文档，允许脚本、动画及交互。" />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

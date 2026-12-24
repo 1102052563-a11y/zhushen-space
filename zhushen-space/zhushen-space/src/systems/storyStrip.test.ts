@@ -1,36 +1,17 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { useTables } from '../store/tableStore';
-import { useTableJournal } from '../store/tableJournalStore';
+import { describe, it, expect } from 'vitest';
 import type { MiscTask } from '../store/miscStore';
 import { pickThreads, pickQuests, weatherGlyph } from './storyStrip';
 import { DUN_AGE } from './plotThreads';
 
-/* 伏笔表行结构：[row_id, 伏笔, 埋下时间, 涉及对象, 状态, 预期回收, 说明]（content[0] 为表头行） */
-const HEADER = ['', '伏笔', '埋下时间', '涉及对象', '状态', '预期回收', '说明'];
-const row = (id: string, title: string, state: string, expect = ''): string[] => [id, title, '第1章', '某人', state, expect, ''];
-
-/* pickThreads 的「列表」来自入参 content，「账龄」来自 plotThreads 读的两个 store —— 两边喂同一批行才真实 */
-function seed(rows: string[][], journal: { rowId: string; turn: number }[]) {
-  useTables.setState((s) => ({
-    tables: {
-      ...s.tables,
-      foreshadowing: { ...(s.tables as Record<string, unknown>).foreshadowing as object, uid: 'foreshadowing', name: '伏笔表', content: [HEADER, ...rows] },
-    },
-  }) as never);
-  useTableJournal.setState({
-    entries: journal.map((e, i) => ({
-      id: i + 1, turn: e.turn, uid: 'foreshadowing', sheetName: '伏笔表',
-      command: 'updateRow' as const, rowId: e.rowId, pos: 0, before: null, after: null,
-    })),
-  });
-  return [HEADER, ...rows];
+const row = (id: string, title: string, state: string, expect = '') => ({ id, title, state, expect });
+function seed(rows: ReturnType<typeof row>[], changes: { id: string; turn: number }[]) {
+  return rows.map(t => ({ ...t, touched: changes.find(e => e.id === t.id)?.turn }));
 }
 
 const task = (p: Partial<MiscTask> & { id: string; name: string }): MiscTask => ({
   desc: '', reward: '', penalty: '', status: '进行中', startTime: '', endTime: '', addedAt: 0, ...p,
 });
 
-beforeEach(() => { seed([], []); });
 
 describe('pickThreads（楼层信息条·伏笔段）', () => {
   it('剔除已回收/已废弃，只留未收的线头', () => {
@@ -39,27 +20,27 @@ describe('pickThreads（楼层信息条·伏笔段）', () => {
       row('2', '断剑的来历', '已回收'),
       row('3', '城主的账本', '已废弃'),
       row('4', '井底的哭声', '发展中'),
-    ], [{ rowId: '1', turn: 10 }, { rowId: '4', turn: 10 }]);
+    ], [{ id: '1', turn: 10 }, { id: '4', turn: 10 }]);
     const out = pickThreads(content, 10);
-    expect(out.map((t) => t.rowId)).toEqual(['1', '4']);
+    expect(out.map((t) => t.id)).toEqual(['1', '4']);
   });
 
-  it('账龄达到催收线的标 stale 并排到最前，未催收的保持表内顺序', () => {
+  it('账龄达到催收线的标 stale 并排到最前，未催收的保持原有顺序', () => {
     const turn = 100;
     const content = seed([
       row('1', '新鲜线头', '埋下'),
       row('2', '陈旧线头', '埋下'),
       row('3', '另一条新鲜的', '发展中'),
     ], [
-      { rowId: '1', turn: turn - 1 },                 // 账龄 1 → 不催
-      { rowId: '2', turn: turn - DUN_AGE - 5 },       // 账龄 20 → 催收
-      { rowId: '3', turn: turn - 2 },                 // 账龄 2 → 不催
+      { id: '1', turn: turn - 1 },                 // 账龄 1 → 不催
+      { id: '2', turn: turn - DUN_AGE - 5 },       // 账龄 20 → 催收
+      { id: '3', turn: turn - 2 },                 // 账龄 2 → 不催
     ]);
     const out = pickThreads(content, turn);
-    expect(out[0].rowId).toBe('2');
+    expect(out[0].id).toBe('2');
     expect(out[0].stale).toBe(true);
     expect(out[0].age).toBe(DUN_AGE + 5);
-    expect(out.slice(1).map((t) => t.rowId)).toEqual(['1', '3']);   // 稳定排序：未催收的保持原顺序
+    expect(out.slice(1).map((t) => t.id)).toEqual(['1', '3']);   // 稳定排序：未催收的保持原顺序
     expect(out.slice(1).every((t) => !t.stale)).toBe(true);
   });
 
@@ -68,26 +49,26 @@ describe('pickThreads（楼层信息条·伏笔段）', () => {
     const content = seed([
       row('1', '有账龄的陈旧线头', '埋下'),
       row('2', '久远到日志都没了的线头', '埋下'),
-    ], [{ rowId: '1', turn: turn - DUN_AGE - 1 }]);
+    ], [{ id: '1', turn: turn - DUN_AGE - 1 }]);
     const out = pickThreads(content, turn);
-    expect(out[0].rowId).toBe('2');
+    expect(out[0].id).toBe('2');
     expect(out[0].age).toBeNull();
     expect(out[0].stale).toBe(true);
   });
 
-  it('缺 row_id 或标题的脏行跳过；cap 截断', () => {
+  it('跳过缺少 ID 或标题的伏笔，并按上限截断', () => {
     const content = seed([
       row('1', '甲', '埋下'), row('2', '乙', '埋下'), row('3', '丙', '埋下'),
-      ['', '没有 id', '', '', '埋下', '', ''],
-      ['9', '', '', '', '埋下', '', ''],
+      row('', '没有 id', '埋下'),
+      row('9', '', '埋下'),
     ], []);
     expect(pickThreads(content, 1).map((t) => t.title)).toEqual(['甲', '乙', '丙']);
     expect(pickThreads(content, 1, 2)).toHaveLength(2);
   });
 
-  it('无表 / 只有表头 → 空数组，不抛', () => {
+  it('没有伏笔 → 空数组，不抛', () => {
     expect(pickThreads(undefined, 5)).toEqual([]);
-    expect(pickThreads([HEADER], 5)).toEqual([]);
+    expect(pickThreads([], 5)).toEqual([]);
   });
 });
 

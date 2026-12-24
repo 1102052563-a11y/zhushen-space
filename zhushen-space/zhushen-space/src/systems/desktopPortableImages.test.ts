@@ -91,7 +91,7 @@ describe('本机短引用在存档边界的处理', () => {
 
   it('迁移当前进度时恢复正文和回退点的图片，同一张只读取一次', async () => {
     const { migrationBlob, readMigration } = await import('./portableMigration');
-    const blob = await migrationBlob([null], live, { config: false, agents: false });
+    const blob = await migrationBlob([null], live, { config: false });
     expectComplete(readMigration(await blob.text()).slots[0]);
     expect(requests.filter(r => r.op === 'storyImage')).toEqual([{ op: 'storyImage', token }]);
   });

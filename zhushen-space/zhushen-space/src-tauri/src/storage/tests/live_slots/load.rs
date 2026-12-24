@@ -19,18 +19,17 @@ fn load(db: &mut Database, id: &str) -> Result<()> {
 }
 
 fn markers(db: &mut Database) -> Result<()> {
-    db.conn.execute_batch(
-        "INSERT INTO agent_checkpoint VALUES(1, x'00',x'00');
-         INSERT INTO narrative_checkpoint VALUES(1,x'00',x'00');",
-    )?;
+    db.conn
+        .execute_batch("INSERT INTO narrative_checkpoint VALUES(1,x'00',x'00');")?;
     Ok(())
 }
 
 fn marker_count(db: &Database) -> Result<i32> {
-    Ok(db.conn.query_row(
-        "SELECT (SELECT count(*) FROM agent_checkpoint)+(SELECT count(*) FROM narrative_checkpoint)",
-        [], |row| row.get(0)
-    )?)
+    Ok(db
+        .conn
+        .query_row("SELECT count(*) FROM narrative_checkpoint", [], |row| {
+            row.get(0)
+        })?)
 }
 
 #[test]
@@ -122,7 +121,7 @@ fn manual_restores_packed_chat_images_archive_and_embedded_undo() -> Result<()> 
 }
 
 #[test]
-fn autosnap_uses_closest_predecessor_and_binds_it_to_the_token() -> Result<()> {
+fn autosnap_never_infers_undo_from_time_or_another_branch() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Database::open(dir.path())?;
     seed(&mut db);
@@ -131,23 +130,16 @@ fn autosnap_uses_closest_predecessor_and_binds_it_to_the_token() -> Result<()> {
         "data":{"stores":{"drpg-misc":n.to_string()},"messages":[{"id":n}]}})
     };
     let put = |db: &mut Database, slot: Value| run(db, json!({"op":"slotPut","slot":slot}));
-    put(&mut db, snap("autosnap_10", 10))?;
+    put(&mut db, snap("autosnap_10", 25))?;
     put(&mut db, snap("autosnap_30", 30))?;
-    let stale = action(&mut db, "autosnap_30")?;
-    put(&mut db, snap("autosnap_20", 20))?;
-    assert!(run(&mut db, stale).is_err());
-    let stale = action(&mut db, "autosnap_30")?;
-    let mut prior = snap("autosnap_20", 21);
-    prior["data"]["images"] = json!({"player":DATA});
-    put(&mut db, prior.clone())?;
-    assert!(run(&mut db, stale).is_err());
+    put(&mut db, snap(UNDO, 99))?;
+    load(&mut db, "autosnap_30")?;
+    assert_eq!(head(&mut db)?, Value::Null);
     let valid = action(&mut db, "autosnap_30")?;
-    put(&mut db, snap("autosnap_40", 40))?;
+    // 即便另一条支线恰好是第 29 回合，它也不属于这个快照。
+    put(&mut db, snap("autosnap_20", 29))?;
     run(&mut db, valid)?;
-    prior["id"] = json!(UNDO);
-    prior["name"] = json!("↩ 回退点");
-    assert_eq!(run(&mut db, json!({"op":"slotGet","id":UNDO}))?, prior);
-    assert_eq!(head(&mut db)?["legacy"], true);
+    assert_eq!(head(&mut db)?, Value::Null);
     assert_eq!(
         run(&mut db, json!({"op":"messages"}))?["rows"],
         json!([{"id":30}])
@@ -156,18 +148,103 @@ fn autosnap_uses_closest_predecessor_and_binds_it_to_the_token() -> Result<()> {
         run(&mut db, json!({"op":"archive"}))?["rows"][0]["content"],
         "世界一"
     );
-    load(&mut db, "autosnap_10")?;
-    assert_eq!(head(&mut db)?, Value::Null);
     let mut with_undo = snap("autosnap_40", 40);
     with_undo["data"]["undo"] = snap("", 39)["data"].clone();
+    with_undo["data"]["messages"] = json!([{"id":39,"content":"发送前"},{"id":40,"role":"user"}]);
+    put(&mut db, with_undo.clone())?;
+    let stale = action(&mut db, "autosnap_40")?;
+    with_undo["data"]["undo"]["messages"][0]["content"] = json!("发送前");
     put(&mut db, with_undo)?;
+    assert!(run(&mut db, stale).is_err());
     load(&mut db, "autosnap_40")?;
     assert_eq!(head(&mut db)?["stores"]["drpg-misc"], "39");
-    let mut empty = snap("autosnap_20", 20);
-    empty["data"]["messages"] = json!([]);
+    let mut empty = snap("autosnap_50", 50);
+    empty["data"]["undo"] = json!({"stores":{},"messages":[]});
     put(&mut db, empty)?;
-    load(&mut db, "autosnap_30")?;
+    load(&mut db, "autosnap_50")?;
     assert_eq!(head(&mut db)?, Value::Null);
+    Ok(())
+}
+
+#[test]
+fn legacy_embedded_undo_from_another_branch_or_multiple_turns_is_disabled() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(dir.path())?;
+    seed(&mut db);
+    let before = json!({"id":1,"role":"assistant","content":"原文"});
+    for current in [
+        json!([{"id":1,"role":"assistant","content":"同编号的另一分支"}]),
+        json!([before,{"id":2,"role":"user"},{"id":3,"role":"assistant"},{"id":4,"role":"user"}]),
+    ] {
+        let slot = json!({"id":"manual","data":{"stores":{},"messages":current,
+            "undo":{"stores":{},"messages":[before]}}});
+        run(&mut db, json!({"op":"slotPut","slot":slot}))?;
+        let existing = save(&mut db, UNDO, false)?;
+        run(&mut db, existing)?;
+        load(&mut db, "manual")?;
+        assert_eq!(head(&mut db)?, Value::Null);
+        assert_eq!(run(&mut db, json!({"op":"messages"}))?["rows"], current);
+    }
+    Ok(())
+}
+
+#[test]
+fn live_undo_check_is_read_only_and_requires_exactly_one_new_turn() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(dir.path())?;
+    seed(&mut db);
+    let before = json!({"id":1,"role":"assistant","content":"原文"});
+    let action = json!({"id":2,"role":"user","content":"继续"});
+    let reply = json!({"id":3,"role":"assistant","content":"回应"});
+    let check = json!({"op":"slotHasChat","id":UNDO,"checkHistory":true});
+    assert_eq!(run(&mut db, check.clone())?, false);
+    let source = json!({"id":UNDO,"data":{"stores":{},"messages":[before]}});
+    run(&mut db, json!({"op":"slotPut","slot":source}))?;
+    for (messages, valid) in [
+        (json!([]), false),
+        (json!([before]), false),
+        (json!([before, reply]), false),
+        (json!([before, action]), true),
+        (json!([before, action, reply]), true),
+        (json!([before,action,reply,{"id":4,"role":"user"}]), false),
+        (
+            json!([{"id":1,"role":"assistant","content":"另一支线"},action]),
+            false,
+        ),
+    ] {
+        run(&mut db, json!({"op":"messagesReplace","messages":messages}))?;
+        assert_eq!(run(&mut db, check.clone())?, valid);
+        assert_eq!(run(&mut db, json!({"op":"slotGet","id":UNDO}))?, source);
+    }
+    Ok(())
+}
+
+#[test]
+fn paged_auto_slots_restore_the_actual_pre_send_messages() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(dir.path())?;
+    seed(&mut db);
+    let before = json!([{"id":41,"role":"assistant","content":"主线第29回合"}]);
+    run(&mut db, json!({"op":"messagesReplace","messages":before}))?;
+    let capture = save(&mut db, UNDO, false)?;
+    run(&mut db, capture)?;
+    run(
+        &mut db,
+        json!({"op":"messagesPatch","put":[{"id":42,"role":"user"},
+               {"id":43,"role":"assistant","content":"主线第30回合"}],"remove":[]}),
+    )?;
+    for id in ["autosave", "autosnap_30"] {
+        let req = save(&mut db, id, true)?;
+        run(&mut db, req)?;
+    }
+    for id in ["autosave", "autosnap_30"] {
+        let other = json!({"id":UNDO,"data":{"stores":{},"messages":[{"id":900}]}});
+        run(&mut db, json!({"op":"slotPut","slot":other}))?;
+        load(&mut db, id)?;
+        let action = restore(&mut db)?;
+        run(&mut db, action)?;
+        assert_eq!(run(&mut db, json!({"op":"messages"}))?["rows"], before);
+    }
     Ok(())
 }
 
@@ -215,7 +292,7 @@ fn rejects_missing_changed_and_damaged_sources_without_mixing_tables() -> Result
     )?;
     assert!(load(&mut db, "target").is_err());
     assert_eq!(history::version(&db.conn)?, version);
-    assert_eq!(marker_count(&db)?, 2);
+    assert_eq!(marker_count(&db)?, 1);
     assert_eq!(run(&mut db, json!({"op":"info"}))?["messages"], 3);
     assert_eq!(
         run(&mut db, json!({"op":"states"}))?["drpg-misc"],
@@ -352,6 +429,18 @@ fn ten_thousand_rows_restore_slot_ipc_bytes() -> Result<()> {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             })?;
     assert_eq!(ids, (10000, 3, 30000));
+    let stale = json!({"op":"slotHasChat","id":UNDO,"checkHistory":true,
+        "expected":history::version(&db.conn)?});
+    assert_eq!(run(&mut db, stale.clone())?, false);
+    run(
+        &mut db,
+        json!({"op":"messagesPatch","put":[{"id":30001,"role":"user"}],"remove":[]}),
+    )?;
+    assert_eq!(run(&mut db, stale)?, false);
+    let check = json!({"op":"slotHasChat","id":UNDO,"checkHistory":true,
+        "expected":history::version(&db.conn)?});
+    assert!(check.to_string().len() < 256);
+    assert_eq!(run(&mut db, check)?, true);
     assert_eq!(
         db.conn.query_row(
             "SELECT json_array_length(body,'$.data.messages') FROM slots WHERE id=?1",

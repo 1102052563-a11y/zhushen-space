@@ -167,18 +167,18 @@ export function EntityDetailModal({ kind, data, onClose, mt }: { kind: EntityKin
   const rows = FIELDS[kind].map(([label, key]) => [label, fieldText(data, key)] as [string, string]).filter(([, v]) => v);
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-md max-h-[80dvh] flex flex-col rounded-2xl border bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden" style={{ borderColor: `${accent}66` }}>
-        <header className="shrink-0 flex items-center gap-2.5 px-5 py-3.5 border-b border-edge" style={{ background: `linear-gradient(90deg, ${accent}1a, transparent)` }}>
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="EntityDetail" className="w-full max-w-md max-h-[80dvh] flex flex-col rounded-2xl border bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden" style={{ borderColor: `${accent}66` }}>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-2.5 px-5 py-3.5 border-b border-edge" style={{ background: `linear-gradient(90deg, ${accent}1a, transparent)` }}>
           <span className="text-2xl">{entityEmoji(kind, data)}</span>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-base font-bold text-slate-100 truncate" style={{ color: accent }}>{name}</span>
+              <span data-sheet-title="" className="text-base font-bold text-slate-100 truncate" style={{ color: accent }}>{name}</span>
               <GradeChip kind={kind} data={data} />
             </div>
             <div className="text-[10px] font-mono text-dim/50 mt-0.5">{kindLabel(kind)}</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">
           {rows.length === 0 && <div className="text-center text-dim/40 text-xs font-mono py-6">— 无更多信息 —</div>}

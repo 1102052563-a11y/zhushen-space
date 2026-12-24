@@ -1,5 +1,5 @@
 import { useNovelVec, type UserIndexMeta } from '../store/novelVecStore';
-import { fetchWithProxy } from './apiChat';   // 查询 embed 直连失败(CORS/SSL)自动回退服务端代理
+import { requestEmbeddings } from './novelVecBuild';
 import { openDb, kvGet, kvPut, chunkGet, chunksBulk } from './novelVecDb';
 import { NovelVecEngine } from './novelVecEngine';
 import { registerIdleCache } from './idleCaches';
@@ -149,7 +149,7 @@ useNovelVec.subscribe((s, previous) => {
     : s.userIndexes.some(meta => meta.enabled && matches(idx, meta))));
 });
 
-/* 同时到达的正文与 Agent 请求共用一次加载。仅在源启用后读取矩阵，未变更的索引沿用原对象。 */
+/* 同时到达的检索请求共用一次加载。仅在源启用后读取矩阵，未变更的索引沿用原对象。 */
 async function reconcile(): Promise<boolean> {
   const base = import.meta.env.BASE_URL || '/';
   const db = await openDb();
@@ -208,24 +208,13 @@ export async function refreshNovelIndex(): Promise<ReturnType<typeof novelVecSta
 }
 
 /* 用指定模型/接口把查询 embed 并归一化（settings.apiKey；apiBase 缺省用 settings.apiBase） */
-async function embedQueryWith(text: string, model: string, apiBase: string, signal?: AbortSignal): Promise<Float32Array | null> {
-  const s = useNovelVec.getState().settings;
-  const base = (apiBase || s.apiBase || '').replace(/\/+$/, '');
-  const mdl = (model || s.model || '').trim() || 'Pro/BAAI/bge-m3';
-  if (!s.apiKey || !base) throw new Error('未配置 embedding 接口（设置→向量资料库）');
-  const res = await fetchWithProxy(`${base}/embeddings`, {
-    method: 'POST', signal,
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.apiKey}` },
-    body: JSON.stringify({ model: mdl, input: text, encoding_format: 'float' }),
-  });
-  if (!res.ok) throw new Error(`embedding 接口 ${res.status}: ${(await res.text().catch(() => '')).slice(0, 160)}`);
-  const j = await res.json();
-  const v: number[] = j?.data?.[0]?.embedding;
-  if (!Array.isArray(v) || !v.length || !v.every(Number.isFinite)) return null;
-  let n = 0; for (const x of v) n += x * x; if (!Number.isFinite(n) || n === 0) return null;
-  n = Math.sqrt(n);
-  const out = new Float32Array(v.length); for (let i = 0; i < v.length; i++) out[i] = v[i] / n;
-  return out;
+async function embedQueryWith(text: string, model: string, apiBase: string, dimensions: number[],
+    stopped: () => boolean, signal?: AbortSignal): Promise<Float32Array | null> {
+  const { apiKey } = useNovelVec.getState().settings;
+  if (!apiKey || !apiBase) return null;
+  const [v] = await requestEmbeddings({ label: '向量检索', input: text, apiBase, apiKey, model, signal, dimensions, stopped });
+  const norm = Math.sqrt(v.reduce((sum,x) => sum + x*x, 0));
+  return Float32Array.from(v, x => x / norm);
 }
 
 /* 在同模型、同接口的索引上共用一次 embedding，再按原顺序合并候选。 */
@@ -262,7 +251,7 @@ async function searchNovel(queryText: string, signal?: AbortSignal): Promise<Nov
   for (const { model, apiBase, indexes } of groups.values()) {
     if (stopped()) return [];
     let qv: Float32Array | null;
-    try { qv = await embedQueryWith(q, model, apiBase, signal); }
+    try { qv = await embedQueryWith(q, model, apiBase, [...new Set(indexes.map(i => i.dim))], stopped, signal); }
     catch (e) {
       if (stopped()) return [];
       console.warn(`[NovelVec] 组 ${model} 查询 embed 失败`, e);

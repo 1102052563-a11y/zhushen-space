@@ -98,10 +98,10 @@ export interface CastHintData {
 }
 
 /** 从 store 收集本轮的动向提示数据（可能登场 / 刚离场）。cap 防注入块膨胀。 */
-export function collectCastHints(cap = 3): CastHintData {
+export function collectCastHints(cap = 3, npcIds?: ReadonlySet<string>): CastHintData {
   try {
     const all = Object.values(useNpc.getState().npcs)
-      .filter((n) => n.name && !n.frozenAt && !n.archived && !n.isDead && !n.onScene);
+      .filter((n) => (!npcIds || npcIds.has(n.id)) && n.name && !n.frozenAt && !n.archived && !n.isDead && !n.onScene);
     return {
       entering: all.filter((n) => n.auto?.readyToEnter).slice(0, cap),
       leaving: all.filter((n) => n.auto?.exitReason && !n.auto?.readyToEnter).slice(0, cap),
@@ -113,8 +113,8 @@ export function collectCastHints(cap = 3): CastHintData {
  * 构建 `<角色动向提示>` 注入块。挂在注入链**最末**（贴近用户输入 = 离生成最近）。
  * 两边都空 → 不出块。
  */
-export function buildCastHintInjection(cap = 3): { role: 'system'; content: string }[] {
-  const { entering, leaving } = collectCastHints(cap);
+export function buildCastHintInjection(cap = 3, npcIds?: ReadonlySet<string>): { role: 'system'; content: string }[] {
+  const { entering, leaving } = collectCastHints(cap, npcIds);
   if (!entering.length && !leaving.length) return [];
   const parts: string[] = [];
   if (entering.length) parts.push(`即将可能登场：\n${entering.map((n) => `· ${castHintLine(n)}`).join('\n')}`);

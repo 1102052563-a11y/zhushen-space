@@ -1,4 +1,7 @@
+import { readTurnPoint, TURN_POINT_KEY } from './turnRecovery';
+import { migrateOldStory } from './oldStory';
 import { compressWithMark, decompressMaybe, isCompressed } from './compressedStorage';
+import { currentStore } from './retiredConfig';
 import type { SaveSlot } from './saveManager';
 
 // 只识别凭据字段。世界书关键词、变量名、物品等使用的 key / *Key 要原样保留。
@@ -42,13 +45,16 @@ function cleanEndpoint(value: string, depth = 0): string {
 }
 
 // 兼容未压缩旧档和带 LZ 标记的新版存储。出错时中止，绝不回退为写出原串。
-function cleanStore(raw: string): string {
+function cleanStore(raw: string, key: string): string {
   try {
     const plain = decompressMaybe(raw);
     if (!plain) throw new Error();
     const parsed = JSON.parse(plain);
     if (!isRecord(parsed)) throw new Error();
-    const clean = JSON.stringify(stripKeys(parsed));
+    const value = isRecord(parsed.state)
+      ? { ...parsed, state: currentStore(key, parsed.state) }
+      : currentStore(key, parsed);
+    const clean = JSON.stringify(stripKeys(value));
     if (clean === plain) return raw;
     return isCompressed(raw) ? compressWithMark(clean) : clean;
   } catch {
@@ -69,7 +75,7 @@ export function stripKeys<T>(obj: T): T {
     if (key === 'stores' && isRecord(value)) {
       // SaveSlot.data.stores 和 data.undo.stores，含旧版存档嵌入的快照。
       return [key, Object.fromEntries(Object.entries(value).map(([k, v]) => [
-        k, typeof v === 'string' && (k.startsWith('drpg-') || k === 'zhushen-save-v1') ? cleanStore(v) : stripKeys(v),
+        k, typeof v === 'string' && (k.startsWith('drpg-') || k === 'zhushen-save-v1') ? cleanStore(v, k) : stripKeys(v),
       ]))];
     }
     if (typeof value === 'string') {
@@ -92,19 +98,25 @@ export function portableSlot(slot: SaveSlot, allowed: ReadonlySet<string>): Save
     throw new Error('存档格式不正确');
   }
   const pick = (stores: Record<string, string>) => Object.fromEntries(
-    Object.entries(stores).filter(([key]) => allowed.has(key)).map(([key, value]) => {
+    Object.entries(migrateOldStory(stores)).filter(([key]) => allowed.has(key)).map(([key, value]) => {
       if (typeof value !== 'string') throw new Error('存档中的数据格式不正确');
       return [key, value];
     }),
   );
   const stores = pick(data.stores);
   if (!Object.keys(stores).length) throw new Error('未找到可识别的存档数据。');
+  const undo = data.undo && pick(data.undo.stores);
+  if (data.undo && undo && TURN_POINT_KEY in data.undo.stores) {
+    const point = readTurnPoint(data.undo.stores);
+    if (!point) throw new Error('存档中的回退点格式不正确。');
+    undo[TURN_POINT_KEY] = JSON.stringify({ id: point.id, before: point.before, missing: [...point.missing] });
+  }
   return stripKeys({
     ...slot,
     data: {
       ...data,
       stores,
-      ...(data.undo ? { undo: { ...data.undo, stores: pick(data.undo.stores) } } : {}),
+      ...(data.undo && undo ? { undo: { ...data.undo, stores: undo } } : {}),
     },
   });
 }

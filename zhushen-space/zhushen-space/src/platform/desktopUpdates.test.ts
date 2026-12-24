@@ -56,10 +56,24 @@ describe('桌面版检查更新', () => {
     expect(updates.snapshot().automatic).toBe(false);
   });
 
-  it('首次关闭自动检查，读取本机版本不联网，更新说明仅渲染纯文本', async () => {
+  it('默认提醒，明确关闭后跨启动保留选择，手动检查仍然可用', async () => {
+    vi.useFakeTimers();
     const updates = await load();
-    expect(updates.snapshot().automatic).toBe(false);
-    expect(updates.scheduleAutomatic()).toBeUndefined();
+    expect(updates.snapshot().automatic).toBe(true);
+    updates.scheduleAutomatic();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(commands()).toEqual(['check_desktop_update']);
+    updates.setAutomatic(false);
+    vi.resetModules();
+    const reopened = await load();
+    expect(reopened.snapshot().automatic).toBe(false);
+    expect(reopened.scheduleAutomatic()).toBeUndefined();
+    await reopened.check();
+    expect(commands()).toEqual(['check_desktop_update', 'check_desktop_update']);
+  });
+
+  it('读取本机版本不联网，更新说明仅渲染纯文本', async () => {
+    const updates = await load();
     await Promise.all([updates.readVersion(), updates.readVersion()]);
     expect(commands()).toEqual(['desktop_update_info']);
     expect(updates.snapshot().version).toBe('0.3.0');
@@ -204,7 +218,7 @@ describe('更新下载及安装', () => {
     const saving = pending<void>();
     host.flush.mockReturnValueOnce(saving.promise);
     const task = updates.install();
-    const live = beginModelTask('agent');
+    const live = beginModelTask('narrative');
     live.stage('receiving');
     saving.resolve();
     await task;

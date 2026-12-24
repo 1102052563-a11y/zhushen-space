@@ -6,50 +6,34 @@ import { openLegacyDb } from './saveDb';
 import { previewStamp } from './streamPreview';
 import { assertCompleteChat, markPartialChat, readMessageWindow, WINDOW_SIZE, type MessageWindow } from './messageWindow';
 import type { ChatMessage } from './chatMessage';
+import { editFloor } from './chatFloors';
 
-const DB_NAME = 'drpg-chat';
-const STORE = 'messages';
-const ARCHIVE = 'archive';
+import { ARCHIVE, DB_NAME, STORE, db, txDone } from './webChatStorage';
+import { CHAT_IMAGES, IMAGE_DB_VERSION, hydrateWebMessages } from './webChatImages';
+import { webEditMessage, webPatchMessages, webReplaceMessages } from './webMessageWindow';
 
-export interface StoredMsg { id: number; role: 'user' | 'assistant'; content: string; smallSummary?: string; largeSummary?: string; think?: string }
+export interface StoredMsg { id: number; role: 'user' | 'assistant'; content: string; think?: string }
 export interface ArchivedMsg { seq?: number; role: 'user' | 'assistant'; content: string; world?: string }
 
-let dbPromise: Promise<IDBDatabase> | null = null;
-function db(): Promise<IDBDatabase> {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 2);
-    req.onupgradeneeded = () => {
-      const d = req.result;
-      if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE, { keyPath: 'id' });
-      if (!d.objectStoreNames.contains(ARCHIVE)) d.createObjectStore(ARCHIVE, { keyPath: 'seq', autoIncrement: true });
-    };
-    req.onsuccess = () => {
-      const d = req.result;
-      d.onversionchange = () => { d.close(); dbPromise = null; };
-      d.onclose = () => { dbPromise = null; };
-      resolve(d);
-    };
-    req.onerror = () => reject(req.error);
-  }).catch((error) => {
-    dbPromise = null; // 打开失败后允许下一次重试
-    throw error;
-  });
-  return dbPromise;
-}
-
-function txDone(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onabort = () => reject(tx.error ?? new Error('对话数据库事务已取消'));
-  });
-}
-
-async function readAll<T>(name: string): Promise<T[]> {
-  const tx = (await db()).transaction(name, 'readonly');
-  const req = tx.objectStore(name).getAll();
-  await txDone(tx);
-  return req.result;
+// 全量读取、导出和桌面旧库迁移都要把本楼图片还原成可独立使用的 URL。
+async function readWebChat(database: IDBDatabase, includeArchive = false) {
+  const tables = includeArchive ? [STORE, ARCHIVE] : [STORE];
+  const hasImages = database.version >= IMAGE_DB_VERSION;
+  if (hasImages) tables.push(CHAT_IMAGES);
+  const tx = database.transaction(tables, 'readonly');
+  const store = tx.objectStore(STORE);
+  const messages: IDBRequest<StoredMsg[]> = store.getAll();
+  const archive: IDBRequest<ArchivedMsg[]> | undefined = includeArchive ? tx.objectStore(ARCHIVE).getAll() : undefined;
+  const done = txDone(tx);
+  if (hasImages) {
+    const hydrated = new Promise<StoredMsg[]>((resolve, reject) => {
+      messages.onerror = () => reject(messages.error);
+      messages.onsuccess = () => resolve(hydrateWebMessages(store, messages.result));
+    });
+    await Promise.all([done, hydrated]);
+  } else await done;
+  // getAll 按各自的主键 id 和 seq 升序读取。
+  return { messages: messages.result, archive: archive?.result ?? [] };
 }
 
 async function write(name: string, change: (store: IDBObjectStore) => void) {
@@ -64,13 +48,7 @@ export async function legacyChat(): Promise<{ messages: StoredMsg[]; archive: Ar
   const d = await openLegacyDb(DB_NAME);
   if (!d) return { messages: [], archive: [] };
   try {
-    const hasArchive = d.objectStoreNames.contains(ARCHIVE);
-    const tx = d.transaction(hasArchive ? [STORE, ARCHIVE] : [STORE], 'readonly');
-    const messages = tx.objectStore(STORE).getAll();
-    const archive = hasArchive ? tx.objectStore(ARCHIVE).getAll() : undefined;
-    await txDone(tx);
-    // getAll 按各自的主键 id 和 seq 升序读取。
-    return { messages: messages.result, archive: archive?.result ?? [] };
+    return await readWebChat(d, d.objectStoreNames.contains(ARCHIVE));
   } finally { d.close(); }
 }
 
@@ -89,7 +67,7 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
   return result;
 }
 
-// 只记录已提交的内容。桌面快照复制 JSON 容器，复用不可变的正文和图片字符串，
+// 只记录已提交的内容。两端都复制 JSON 容器、复用不可变的正文和图片字符串，
 // 避免每次更新都重新序列化所有楼层，并在缓存中再保留一整套 base64。
 type Snapshots = Map<number, StoredMsg | string>;
 let committed: Snapshots = new Map();
@@ -97,6 +75,10 @@ let committedVersion: object | undefined;
 let retryMessages: StoredMsg[] | undefined;
 let verifyPreview: StoredMsg[] | undefined;
 let awaitingReload = false;
+/** 跨库回滚本身失败时，不能让旧页面的增量消息盖掉等待重启恢复的对话。 */
+export function suspendChatUntilReload() {
+  awaitingReload = true;
+}
 let initialRead: 'pending' | 'ready' | 'failed' = 'pending';
 
 function copyContainers<T>(value: T): T {
@@ -118,12 +100,23 @@ function sameContent(a: unknown, b: unknown): boolean {
     Object.hasOwn(b, key) && sameContent((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }
 
+// IndexedDB 也可存入 Date 等带特殊序列化行为的对象。仅对普通消息使用容器比较，
+// 旧存档中带扩展类型的楼层仍按原来的 JSON 字符串比较，以免把不同日期都视为空对象。
+function plainData(value: unknown): boolean {
+  if (value == null || typeof value === 'string' || typeof value === 'boolean') return true;
+  if (typeof value === 'number') return Number.isFinite(value);
+  if (typeof value !== 'object') return false;
+  if (Array.isArray(value)) return value.every(plainData);
+  const proto = Object.getPrototypeOf(value);
+  return (proto === Object.prototype || proto === null) && Object.values(value).every(plainData);
+}
+
 function snapshots(messages: StoredMsg[], previous?: Snapshots): Snapshots {
   const next: Snapshots = new Map();
   const desktop = isDesktop();
   for (const message of messages) {
     const old = previous?.get(message.id);
-    if (!desktop) next.set(message.id, JSON.stringify(message));
+    if (!desktop && !plainData(message)) next.set(message.id, JSON.stringify(message));
     else if (old && sameContent(old, message)) next.set(message.id, old);
     else next.set(message.id, copyContainers(message));
   }
@@ -145,6 +138,12 @@ export async function currentChatRows(): Promise<ChatMessage[]> {
 }
 
 let displayBaseline = false;
+let completeWebVersion: string | undefined;
+/** 完整列表也要按本页最后读到或写入的版本核对，不能临时采用其他窗口刚提交的版本。 */
+export function committedChatVersion(): string | undefined {
+  return completeWebVersion;
+}
+
 let reading: MessageWindow | undefined;
 // reading 是本轮不可变的起点，live 只跟随已经成功提交的末页。浏览窗口没有写权限。
 let live: { rows: ChatMessage[]; version: string } | undefined;
@@ -155,7 +154,7 @@ let finishedDraft: Pick<CheckpointTicket, 'floorId' | 'draftKey'> | undefined;
 
 /** 原生端可能在消费检查点的事务内删除草稿。下一次尾页提交必须使用该事务的版本。 */
 export async function consumeCheckpoint(
-  op: 'agent' | 'narrative', kind: 'finish' | 'discard', meta: CheckpointTicket,
+  kind: 'finish' | 'discard', meta: CheckpointTicket,
 ) {
   const { id, revision, floorId, draftKey } = meta;
   await flushChatWrites();
@@ -164,7 +163,7 @@ export async function consumeCheckpoint(
     if (verifyPreview) await patch(verifyPreview, undefined, undefined, reading);
     const action = { kind, id, revision };
     const result = await sqlite<{ version: string } | undefined>({
-      op, action, ...(live && { expected: live.version }),
+      op: 'narrative', action, ...(live && { expected: live.version }),
     });
     if (live) {
       if (!result?.version || typeof result.version !== 'string') throw new Error('没有收到检查点提交后的对话版本，请重新载入。');
@@ -175,13 +174,14 @@ export async function consumeCheckpoint(
       finishedDraft = { floorId, draftKey };
       const saved = committed.get(floorId);
       if (saved && typeof saved !== 'string' && saved.role === 'assistant' &&
-          (saved as ChatMessage).agentDraft === draftKey) committed.delete(floorId);
+          (saved as ChatMessage).narrativeDraft === draftKey) committed.delete(floorId);
       committedVersion = undefined;
     }
   });
 }
 
 function setBaseline(rows: StoredMsg[]) {
+  completeWebVersion = undefined;
   committed = snapshots(rows);
   committedVersion = previewStamp(rows).current;
   verifyPreview = undefined;
@@ -195,16 +195,17 @@ function startReading(page: MessageWindow) {
   displayBaseline = true;
 }
 
-/** 桌面只打开末页。网页、待恢复的回合和自动重算沿用完整读取。 */
-export async function openConversation(allowPaging: boolean): Promise<{ messages: ChatMessage[]; page?: MessageWindow }> {
-  if (!isDesktop() || !allowPaging) return { messages: await loadForDisplay() };
+/** 自动重算和重发需要完整历史。已有累计回合数的网页无需扫描旧楼统计玩家发言。 */
+export async function openConversation(allowPaging: boolean, hasCount = false): Promise<{ messages: ChatMessage[]; page?: MessageWindow }> {
+  if (!allowPaging) return { messages: await loadForDisplay() };
   return enqueue(async () => {
     if (retryMessages || awaitingReload) throw new Error('进度正在切换或有尚未提交的对话。');
     try {
-      const page = await readMessageWindow();
+      const page = await readMessageWindow(!isDesktop() && hasCount ? { countUsers: false } : {});
       if (page.start > 0) startReading(page);
       else {
         setBaseline(page.rows as StoredMsg[]);
+        if (!isDesktop()) completeWebVersion = page.version;
         displayBaseline = true;
         reading = undefined;
         live = undefined;
@@ -224,28 +225,13 @@ export async function liveChatVersion(rows?: ChatMessage[]): Promise<string | un
   if (awaitingReload) throw new Error('存档已切换，请等待重新载入。');
   if (!live) {
     if (rows) assertCompleteChat(rows);
+    if (rows && rows.length >= 256 && completeWebVersion && previewStamp(rows).current === committedVersion) {
+      return completeWebVersion;
+    }
     return;
   }
   if (rows && live.rows !== rows) throw new Error('当前对话已变化，请重新保存。');
   return live.version;
-}
-
-// 单楼很大时，当前页可能只有正文，或从玩家输入那一楼开始。向前找到分支的公共父楼。
-export async function branchParent(rows: ChatMessage[]): Promise<number | undefined> {
-  let part = rows;
-  let end = reading?.start ?? 0;
-  let expected: string | undefined;
-  for (;;) {
-    const user = part.map(row => row.role).lastIndexOf('user');
-    if (user > 0) return part[user - 1].id;
-    if (!end) return user === 0 ? -1 : undefined;
-    expected ??= await liveChatVersion(rows);
-    if (!expected) throw new Error('查找分岔点时对话已切换。');
-    const before = await readMessageWindow({ end, expected, limit: user === 0 ? 1 : WINDOW_SIZE });
-    if (user === 0) return before.rows[0].id;
-    part = before.rows;
-    end = before.start;
-  }
 }
 
 /** 队列内编辑单楼。旧版界面到新页安装前仍然只读。 */
@@ -254,15 +240,12 @@ export function editMessage(page: MessageWindow, id: number, content: string) {
     if (reading !== page || live?.rows !== page.rows || live.version !== page.version || awaitingReload || retryMessages) {
       throw new Error('对话已变化，请重新定位要编辑的楼层。');
     }
-    const result = await sqlite<{ version: string; isLastUser: boolean }>({
-      op: 'messageEdit', expected: page.version, id, content,
-    });
-    const rows = page.rows.map(row => {
-      if (row.id !== id) return row;
-      const edited = { ...row, content };
-      delete edited.raw;
-      return edited;
-    });
+    const result = isDesktop()
+      ? await sqlite<{ version: string; isLastUser: boolean }>({ op: 'messageEdit', expected: page.version, id, content })
+      : await webEditMessage(page.version, id, content);
+    // 即使只改了窗口外的楼层，存档版本也已改变。旧回调持有的数组不能通过 liveChatVersion 校验。
+    const updated = editFloor(page.rows, id, content);
+    const rows = updated === page.rows ? page.rows.slice() : updated;
     markPartialChat(rows);
     const next = { ...page, rows, version: result.version, focusId: id };
     startReading(next);
@@ -290,7 +273,7 @@ export function expandConversation(page: MessageWindow): Promise<ChatMessage[]> 
   return enqueue(async () => {
     if (reading !== page || !live || awaitingReload || retryMessages) throw new Error('对话已切换或写入未完成，请稍后再试。');
     const total = page.start + live.rows.length;
-    const all = await sqlite<StoredMsg[]>({ op: 'messages', deferImages: true });
+    const all = isDesktop() ? await sqlite<StoredMsg[]>({ op: 'messages', deferImages: true }) : (await readWebChat(await db())).messages;
     // 游标已验证全量读取内部的一致性，再确认它和界面最初看到的仍是同一份对话。
     const check = await readMessageWindow({ expected: live.version, limit: 1 });
     if (check.total !== total || all.length !== total ||
@@ -299,6 +282,7 @@ export function expandConversation(page: MessageWindow): Promise<ChatMessage[]> 
       throw new Error('本机对话未完整读取，已停止切换。');
     }
     setBaseline(all);
+    if (!isDesktop()) completeWebVersion = live.version;
     reading = undefined;
     live = undefined;
     return all;
@@ -307,7 +291,7 @@ export function expandConversation(page: MessageWindow): Promise<ChatMessage[]> 
 
 /** 返回封面后释放全量基线。读盘期间出现新编辑或返回游戏时保留原数组。 */
 export async function releaseConversation(rows: ChatMessage[], stillIdle: () => boolean, apply: (page: MessageWindow) => void): Promise<void> {
-  if (!isDesktop() || (rows.length <= WINDOW_SIZE && !previouslyPaged) || !stillIdle()) return;
+  if ((rows.length <= WINDOW_SIZE && !previouslyPaged) || !stillIdle()) return;
   await flushChatWrites();
   return enqueue(async () => {
     const eligible = () => stillIdle() && !reading && !retryMessages && !awaitingReload &&
@@ -326,7 +310,7 @@ function loadMessages(deferImages: boolean): Promise<StoredMsg[]> {
     try {
       const all = isDesktop()
         ? await sqlite<StoredMsg[]>({ op: 'messages', ...(deferImages && { deferImages: true }) })
-        : await readAll<StoredMsg>(STORE);
+        : (await readWebChat(await db())).messages;
       // 旁路读取不能把整套图片塞回增量写入基线。首次界面载入始终使用与界面相同的表示。
       if (!reading && !displayBaseline) setBaseline(all);
       if (deferImages) displayBaseline = true;
@@ -400,7 +384,7 @@ async function patch(messages: StoredMsg[], onCompact?: OnCompact, previous?: ob
   const next = snapshots(source, committed);
   const put = source.filter(m => {
     if (finishedDraft && m.id === finishedDraft.floorId && m.role === 'assistant' &&
-        (m as ChatMessage).agentDraft === finishedDraft.draftKey) {
+        (m as ChatMessage).narrativeDraft === finishedDraft.draftKey) {
       const old = committed.get(m.id);
       if (old) next.set(m.id, old);
       else next.delete(m.id);
@@ -427,10 +411,15 @@ async function patch(messages: StoredMsg[], onCompact?: OnCompact, previous?: ob
         receipts = result.receipts;
       } else receipts = await sqlite<unknown>({ op: 'messagesPatch', ...fields });
       if (compact) replacements = applyImageReceipts(rows, receipts);
-    } else await write(STORE, (store) => {
-      for (const m of put) store.put(m);
-      for (const id of remove) store.delete(id);
-    });
+    } else {
+      const saved = put.map(row => {
+        const copy = next.get(row.id);
+        return copy && typeof copy !== 'string' ? copy : row;
+      });
+      const version = await webPatchMessages(saved, remove, live?.version ?? completeWebVersion, page?.rows[0].id);
+      if (live) live.version = version;
+      else completeWebVersion = version;
+    }
   }
   if (incremental) committed.set(last.id, next.get(last.id)!);
   else committed = next;
@@ -512,6 +501,7 @@ export function commitChatRestore(messages: StoredMsg[], commit: () => Promise<v
     if (awaitingReload) throw new Error('存档已切换，请等待重新载入。');
     const next = snapshots(messages);
     await commit();
+    completeWebVersion = undefined;
     reading = undefined;
     live = undefined;
     previouslyPaged = false;
@@ -532,10 +522,7 @@ export function commitNativeRestore(write: () => Promise<void>) {
 export function replaceAll(messages: StoredMsg[]): Promise<void> {
   return commitChatRestore(messages, async () => {
     if (isDesktop()) return sqlite({ op: 'messagesReplace', messages });
-    await write(STORE, (store) => {
-      store.clear();
-      for (const m of messages) store.put(m);
-    });
+    await webReplaceMessages(messages);
   });
 }
 
@@ -545,7 +532,13 @@ export function clearAll(): Promise<void> {
 
 /** 正文归档按 seq 升序读取。读失败必须上报，防止备份把读取异常当作空归档。 */
 export function loadArchive(): Promise<ArchivedMsg[]> {
-  return enqueue(() => isDesktop() ? sqlite<ArchivedMsg[]>({ op: 'archive' }) : readAll<ArchivedMsg>(ARCHIVE));
+  return enqueue(async () => {
+    if (isDesktop()) return sqlite<ArchivedMsg[]>({ op: 'archive' });
+    const tx = (await db()).transaction(ARCHIVE, 'readonly');
+    const req = tx.objectStore(ARCHIVE).getAll();
+    await txDone(tx);
+    return req.result;
+  });
 }
 
 type ArchiveEntry = { role: string; content: string; world?: string };

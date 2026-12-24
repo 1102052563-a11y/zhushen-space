@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useAgentSkills } from '../store/agentSkillStore';
+import { buildGlobalConfig } from './configExport';
 import { useSettings } from '../store/settingsStore';
 import { compressWithMark, decompressMaybe, flushPersistWrites, isCompressed } from './compressedStorage';
 import * as wbDb from './wbDb';
@@ -16,7 +16,6 @@ function sample(): SaveSlot {
       state: { miscApi: { apiKey: 'secret-main' }, turnCount: 45, key: '金币' }, version: 0,
     })),
     'drpg-settings': JSON.stringify({ state: { vectorMemory: { rerankKey: 'secret-rerank' } } }),
-    'drpg-agentskills': JSON.stringify({ state: { writerNotes: { X: 'private notes' } } }),
     'unknown-field': 'unrelated',
   };
   const messages = [{ id: 1, role: 'assistant', content: '剧情' }];
@@ -29,8 +28,8 @@ function sample(): SaveSlot {
 }
 
 const initial = useSettings.getState();
-const noExtras = { config: false, agents: false };
-const all = { config: true, agents: true };
+const noExtras = { config: false };
+const all = { config: true };
 
 // 仅模拟事务生命周期，手动触发 complete / abort，确保不会在请求排队后提前报成功。
 function stubTransaction() {
@@ -54,7 +53,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   useSettings.setState(initial);
-  useAgentSkills.setState({ skills: [], subagents: [], writerNotes: {} });
   flushPersistWrites();
   localStorage.clear();
 });
@@ -74,15 +72,16 @@ describe('便携存档', () => {
     expect(db.close).toHaveBeenCalledTimes(1);
   });
 
-  it('事务因配额中止时不应用可选技能，不覆盖本地内容', async () => {
+  it('事务因配额中止时不应用可选配置，不覆盖本地内容', async () => {
     const { db, tx } = stubTransaction();
     const file = readMigration(JSON.stringify({ kind: 'zhushen-migration', formatVersion: 1, slots: [sample()],
-      agents: { skills: [], subagents: [], writerNotes: { A: '来自迁移包' } } }));
+      config: buildGlobalConfig(false) }));
+    const before = useSettings.getState();
     const pending = importMigration(file, all);
     await new Promise((resolve) => setTimeout(resolve, 0));
     tx.onabort();
     await expect(pending).rejects.toThrow('quota');
-    expect(useAgentSkills.getState().writerNotes).toEqual({});
+    expect(useSettings.getState()).toBe(before);
     expect(db.close).toHaveBeenCalledTimes(1);
   });
 
@@ -167,15 +166,12 @@ describe('便携存档', () => {
     expect(decompressMaybe(data.undo.stores['drpg-misc'])).not.toContain('secret-main');
   });
 
-  it('批量迁移整包预览无副作用，导入新 ID，不默认覆盖本机配置和技能库', async () => {
+  it('批量迁移整包预览无副作用，导入新 ID，不默认覆盖本机配置', async () => {
     const add = vi.spyOn(saveDb, 'addMany').mockResolvedValue(undefined);
     vi.spyOn(saveDb, 'get').mockResolvedValue(sample());
-    useAgentSkills.getState().setWriterNotes('预设', '作者指令');
     useSettings.setState({ systemPrompt: '来源配置' });
     const file = readMigration(await (await migrationBlob(['A', 'B'], [], all)).text());
-    expect(file.slots[0].data.undo?.stores).not.toHaveProperty('drpg-agentskills');
     expect(file.slots[0].data.stores).not.toHaveProperty('drpg-settings');
-    useAgentSkills.setState({ writerNotes: {} });
     useSettings.setState({ systemPrompt: '本机配置' });
     expect(add).not.toHaveBeenCalled();
     const { ids } = await importMigration(file, noExtras);
@@ -184,28 +180,23 @@ describe('便携存档', () => {
     expect(add.mock.calls[0][0]).toHaveLength(2);
     expect(add.mock.calls[0][0][0]).toMatchObject({ data: { images: { player: 'avatar' }, narrativeArchive: sample().data.narrativeArchive } });
     expect(useSettings.getState().systemPrompt).toBe('本机配置');
-    expect(useAgentSkills.getState().writerNotes).toEqual({});
   });
 
-  it('可独立迁移用户世界书、预设和 Agent，保留本机有密钥的连接', async () => {
+  it('可独立迁移用户世界书、预设，保留本机有密钥的连接', async () => {
     const write = vi.spyOn(wbDb, 'saveWb').mockResolvedValue();
     const book = { id: 'book', name: '自制', entries: [], enabled: true, createdAt: 1 };
     const preset = { id: 'preset', name: '自制预设', entries: [], regexScripts: [] };
     useSettings.setState({ worldBooks: [book, { ...book, id: 'builtin', builtin: true }], textPresets: [preset],
       api: { ...initial.api, apiKey: 'secret-main', baseUrl: 'https://source.test' } });
-    useAgentSkills.setState({ skills: [{ name: '技能', files: [{ path: 'SKILL.md', content: '说明' }] }],
-      subagents: [{ id: 'agent', name: '审校', desc: '检查' }], writerNotes: { '自制预设': '作者指令' } });
     const text = await (await migrationBlob([], [], all)).text();
     expect(text).not.toContain('secret-main');
     const file = readMigration(text);
     expect(file.config?.stores['drpg-settings'].worldBooks).toEqual([book]);
     useSettings.setState({ worldBooks: [], textPresets: [], api: { ...initial.api, apiKey: 'local-key', baseUrl: 'https://local.test' } });
-    useAgentSkills.setState({ skills: [], subagents: [], writerNotes: {} });
     await expect(importMigration(file, noExtras)).rejects.toThrow('请选择');
     await importMigration(file, all);
     expect(useSettings.getState().api).toMatchObject({ apiKey: 'local-key', baseUrl: 'https://local.test' });
     expect(write).toHaveBeenCalledWith({ worldBooks: [book], textWorldBooks: [], textPresets: [preset] });
-    expect(useAgentSkills.getState()).toMatchObject({ skills: [{ name: '技能' }], subagents: [{ id: 'agent' }], writerNotes: { '自制预设': '作者指令' } });
   });
 
   it('拒绝坏压缩串、未知版本和无进度的包，失败时不新增部分存档', async () => {

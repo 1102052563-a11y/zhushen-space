@@ -1,0 +1,237 @@
+.sm-theme {
+  --sm-fg: rgb(var(--c-ink));
+  --sm-heading: color-mix(in srgb, var(--sm-fg) 44%, white);
+  --sm-sub: color-mix(in srgb, var(--sm-fg) 18%, rgb(var(--c-ink-dim)));
+  --sm-panel: rgb(var(--c-panel));
+  --sm-base: rgb(var(--c-void));
+  --sm-hover: rgb(var(--c-panel2));
+  --sm-edge: rgb(var(--c-edge));
+  --sm-accent: rgb(var(--c-god));
+  --sm-gold: rgb(var(--c-gold));
+  --sm-pad: clamp(15px, 3vw, 24px);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--sm-fg);
+  overflow-wrap: anywhere;
+}
+html[data-ink="1"] .sm-theme { --sm-heading: var(--sm-fg) }
+html[data-ui-light="1"] .sm-theme {
+  --sm-accent: color-mix(in srgb, rgb(var(--c-god)) 52%, var(--sm-fg));
+  --sm-gold: color-mix(in srgb, rgb(var(--c-gold)) 50%, var(--sm-fg));
+  --sm-sub: color-mix(in srgb, rgb(var(--c-ink-dim)) 62%, var(--sm-fg));
+}
+.sm-dialog {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  max-height: none;
+  max-width: none;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+}
+.sm-dialog[open] { display: grid; place-items: center }
+.sm-dialog::backdrop { background: #04070cbd; backdrop-filter: blur(6px) }
+.sm-shell {
+  overflow: hidden;
+  border: 1px solid var(--sm-edge);
+  border-radius: 18px;
+  box-shadow: 0 25px 80px #0007;
+  width: min(94vw, 800px);
+  height: min(90dvh, 840px);
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(ellipse 70% 25% at 20% 0%,rgb(var(--c-god) / .07), transparent), var(--sm-base);
+}
+.sm-theme :where(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--sm-accent); outline-offset: 2px }
+.sm-theme :where(input, select, textarea, button) { min-width: 0 }
+.sm-theme button:disabled { opacity: .45; cursor: default }
+.sm-theme svg { flex: none }
+.sm-theme :is(h2,h3,h4) { font-weight: 620; color: var(--sm-heading) }
+.sm-theme :is(h2,h3), .sm-row, .sm-actions, .sm-btn, .sm-search, .sm-toggle, .sm-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.sm-theme h2 { font-size: 18px; letter-spacing: .06em }
+.sm-theme h3 { font-size: 15px }
+.sm-theme :is(h2,h3) svg { color: var(--sm-gold) }
+.sm-row { justify-content: space-between }
+.sm-head { justify-content: flex-start; padding: 13px var(--sm-pad) 8px; gap: 14px }
+.sm-close, .sm-message button { margin-left: auto; display: grid; place-items: center; width: 38px; height: 38px; flex-shrink: 0; border-radius: 8px }
+.sm-close:hover, .sm-message button:hover { background: var(--sm-hover); color: var(--sm-heading) }
+.sm-tabs { display: flex; flex-shrink: 0; gap: 23px; padding-inline: var(--sm-pad); border-bottom: 1px solid var(--sm-edge) }
+.sm-tabs button { min-height: 44px; border-bottom: 2px solid transparent; color: var(--sm-sub); justify-content: center }
+.sm-tabs button:hover { color: var(--sm-heading) }
+.sm-tabs button[aria-pressed="true"] { border-bottom-color: currentColor; color: var(--sm-accent) }
+.sm-tabs button span, .sm-state {
+  background: var(--sm-hover);
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  padding: 0 6px;
+}
+.sm-message { padding-inline: var(--sm-pad); color: var(--sm-accent); background: rgb(var(--c-god) / .07); font-size: 13px; min-height: 38px }
+.sm-body { overflow-y: auto; flex: 1; overscroll-behavior: contain; padding: var(--sm-pad); scrollbar-gutter: stable }
+.sm-body > .sm-stack, .sm-settings { container-type: inline-size }
+.sm-stack { display: flex; flex-direction: column; gap: 13px; min-width: 0 }
+.sm-actions { flex-wrap: wrap; justify-content: flex-end }
+.sm-btn {
+  flex-shrink: 0;
+  padding: 5px 12px;
+  min-height: 34px;
+  border: 1px solid var(--sm-edge);
+  border-radius: 8px;
+  font-size: 13px;
+  justify-content: center;
+  color: var(--sm-fg);
+  background: var(--sm-base);
+}
+.sm-primary, .sm-btn:not(:disabled):hover {
+  color: var(--sm-accent);
+  border-color: rgb(var(--c-god) / .35);
+  background: rgb(var(--c-god) / .09);
+}
+.sm-primary:not(:disabled):hover { background: rgb(var(--c-god) / .16) }
+.sm-card, .sm-list {
+  background: var(--sm-panel);
+  border-radius: 13px;
+  border: 1px solid var(--sm-edge);
+  min-width: 0;
+}
+.sm-card { padding: 15px 18px }
+.sm-card > :where(* + *) { margin-top: 12px }
+.sm-card p, .sm-meta, .sm-theme small { color: var(--sm-sub); font-size: 13px }
+.sm-card :is(h3,h4) + p, .sm-card .sm-row + p { margin-top: 5px }
+.sm-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px 26px }
+.sm-overview { background: linear-gradient(115deg,rgb(var(--c-god) / .045),transparent 65%),var(--sm-panel) }
+.sm-overview h3 { font-size: 14px; font-weight: 400; color: var(--sm-fg); gap: 7px }
+.sm-overview b { font-size: 17px; font-weight: 550; color: var(--sm-heading); font-variant-numeric: tabular-nums }
+.sm-overview h3 span { color: var(--sm-sub); margin-inline: 3px }
+.sm-progress { --bar: var(--sm-accent); font-size: 13px }
+.sm-progress + .sm-progress { --bar: var(--sm-gold) }
+.sm-progress small { font-variant-numeric: tabular-nums }
+.sm-progress progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin-top: 8px;
+  appearance: none;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--sm-edge);
+}
+.sm-progress progress::-webkit-progress-bar { background: var(--sm-edge) }
+.sm-progress progress::-webkit-progress-value { background: var(--bar) }
+.sm-progress progress::-moz-progress-bar { background: var(--bar) }
+.sm-search, .sm-choice, .sm-editor, .sm-field :is(input, select, textarea) {
+  border: 1px solid var(--sm-edge);
+  background: var(--sm-base);
+  border-radius: 8px;
+  padding: 8px 12px;
+  color: var(--sm-fg);
+}
+.sm-search { color: var(--sm-sub); background: var(--sm-panel); min-width: 0; flex: 1 }
+.sm-search:focus-within { border-color: var(--sm-accent) }
+.sm-search input { width: 100%; background: transparent; color: var(--sm-fg) }
+.sm-search input:focus-visible { outline: none }
+.sm-empty { padding: 9% 12px; display: grid; justify-items: center; text-align: center; gap: 9px; color: var(--sm-sub) }
+.sm-empty strong { color: var(--sm-fg); font-weight: 500 }
+.sm-empty svg { margin-bottom: 5px; color: var(--sm-gold) }
+.sm-record + .sm-record { border-top: 1px solid var(--sm-edge) }
+.sm-title { width: 100%; padding: 14px 17px; text-align: left; gap: 15px; border-radius: 11px }
+.sm-title:hover { background: rgb(var(--c-god) / .04) }
+.sm-title[aria-expanded="true"] svg, .sm-more[open] > summary::after { transform: rotate(90deg) }
+.sm-title svg { color: var(--sm-sub) }
+.sm-number { font: 13px ui-monospace, monospace; letter-spacing: .03em; color: var(--sm-accent) }
+.sm-record[data-kind="large"] > .sm-title .sm-number { color: var(--sm-gold) }
+.sm-name { display: grid; gap: 3px; margin-right: auto; min-width: 0 }
+.sm-name strong { color: var(--sm-heading); font-size: 15px; font-weight: 540 }
+.sm-meta em { margin-left: 8px; font-style: normal }
+.sm-meta em, .sm-card .sm-warning, .sm-warning, .sm-confirm p { color: var(--sm-gold) }
+.sm-detail { padding: 0 17px 17px; gap: 8px }
+.sm-text, .sm-note > span { line-height: 1.8; white-space: pre-wrap }
+.sm-source, .sm-nested, .sm-confirm {
+  margin-top: 4px;
+  border-radius: 9px;
+  background: var(--sm-base);
+  border: 1px solid var(--sm-edge);
+}
+.sm-confirm, .sm-source { padding: 12px 14px }
+.sm-confirm p { margin-bottom: 8px }
+.sm-source { font-size: 14px }
+.sm-load { display: block; margin: 12px auto }
+.sm-filters { display: flex; gap: 8px }
+.sm-thread > .sm-row > .sm-meta { margin-right: auto }
+.sm-ref { color: var(--sm-accent); text-decoration: underline; text-underline-offset: 3px; padding: 3px 5px }
+.sm-ref:hover { color: var(--sm-heading) }
+.sm-state { flex: none; padding: 2px 8px; color: var(--sm-sub) }
+.sm-state[data-state="open"], .sm-state[data-state="active"] { color: var(--sm-accent) }
+.sm-state[data-state="uncertain"] { color: var(--sm-gold) }
+.sm-theme textarea { resize: vertical; min-height: 78px }
+.sm-settings { margin-inline: auto; max-width: 860px }
+.sm-toggle { font-size: 13px; cursor: pointer }
+.sm-toggle input {
+  appearance: none;
+  width: 36px;
+  height: 21px;
+  border-radius: 16px;
+  border: 1px solid var(--sm-sub);
+  background: var(--sm-base);
+  cursor: pointer;
+}
+.sm-toggle input::before { content: ""; display: block; margin: 3px; width: 13px; height: 13px; border-radius: 50%; background: var(--sm-sub) }
+.sm-toggle input:checked { border-color: var(--sm-accent); background: rgb(var(--c-god) / .13) }
+.sm-toggle input:checked::before { transform: translateX(15px); background: var(--sm-accent) }
+.sm-amount { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 13px }
+.sm-amount > div { display: flex; flex-shrink: 0; border: 1px solid var(--sm-edge); background: var(--sm-base); border-radius: 8px }
+.sm-amount input { width: 58px; text-align: center; font-size: 14px; background: transparent; appearance: textfield; font-variant-numeric: tabular-nums }
+.sm-amount input::-webkit-inner-spin-button, .sm-amount input::-webkit-outer-spin-button { appearance: none; margin: 0 }
+.sm-amount button { width: 33px; min-height: 34px; color: var(--sm-sub); font-size: 18px }
+.sm-amount button:not(:disabled):hover { color: var(--sm-accent) }
+.sm-modes { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; padding: 4px; border-radius: 9px; background: var(--sm-base) }
+.sm-modes button { min-height: 34px; font-size: 13px; border-radius: 6px; color: var(--sm-sub) }
+.sm-modes button:hover { color: var(--sm-heading) }
+.sm-modes button[aria-pressed="true"] { color: var(--sm-accent); background: rgb(var(--c-god) / .10); font-weight: 600 }
+.sm-rule { border-top: 1px solid var(--sm-edge) }
+.sm-field { display: grid; min-width: 0; gap: 5px; font-size: 13px }
+.sm-field :is(input,textarea,select), .sm-editor { font-size: 14px; width: 100% }
+.sm-more > summary { display: flex; align-items: center; gap: 10px; font-weight: 500; list-style: none; cursor: pointer }
+.sm-more > summary::-webkit-details-marker { display: none }
+.sm-more > summary::after { content: ""; width: 16px; height: 16px; background: currentColor; margin-left: auto; clip-path: polygon(32% 17%,40% 11%,76% 50%,40% 89%,32% 83%,61% 50%) }
+.sm-settings .sm-card > .sm-more { padding-top: 10px; border-top: 1px solid var(--sm-edge) }
+.sm-more > summary + .sm-stack { margin-top: 11px }
+
+@container (max-width: 610px) {
+  .sm-settings .sm-grid { grid-template-columns: minmax(0,1fr); gap: 9px }
+  .sm-card { padding: 13px }
+  .sm-title, .sm-detail { padding-inline: 12px }
+  .sm-title { gap: 10px }
+}
+@container (max-width: 445px) {
+  .sm-grid { grid-template-columns: minmax(0,1fr); gap: 10px }
+  .sm-amount small { display: inline-block }
+  .sm-modes { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .sm-overview h3 { font-size: 13px; gap: 5px }
+  .sm-overview h3 span { margin-inline: 0 }
+  .sm-thread .sm-row, .sm-overview .sm-row { flex-wrap: wrap }
+  .sm-title { flex-wrap: wrap; align-items: baseline; gap: 4px }
+  .sm-title svg { order: 2; margin-left: auto }
+  .sm-title .sm-name { order: 3; width: 100% }
+}
+@media (max-width: 640px) {
+  .sm-shell { width: 100vw; height: 100dvh; border: none; border-radius: 0 }
+  .sm-body { padding: 14px; padding-bottom: calc(20px + env(safe-area-inset-bottom)) }
+  .sm-head { padding-top: calc(7px + env(safe-area-inset-top)) }
+  .sm-tabs { justify-content: space-between; gap: 3px }
+  .sm-tabs button { font-size: 13px; gap: 5px }
+  .sm-tabs button svg { display: none }
+  .sm-theme :is(input:not([type="checkbox"]),textarea,select) { font-size: 16px }
+}
+@media (pointer:coarse) {
+  .sm-amount button { width: 40px }
+  .sm-amount button, .sm-btn, .sm-modes button, .sm-close { min-height: 42px }
+  .sm-more summary, .sm-toggle { min-height: 38px }
+}

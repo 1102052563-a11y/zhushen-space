@@ -3,8 +3,7 @@
 //
 //  ① 世界纪元 epoch：切世界（enterWorld，不 reload）时 +1。演化管线开跑时抓一份，
 //     epoch 变了 = 管线属于旧世界 → 未启动的阶段整段跳过、收尾对账不再执行，
-//     防「旧世界的演化结果写进新世界」。（回退/重生成/读档走整页 reload，
-//     在途阶段天然被杀，无需 epoch；epoch 只管不 reload 的切世界。）
+//     同时取消旧世界的后台任务。读档则在挂起持久化时取消，不依赖整页刷新。
 //
 //  ② 一致性哨兵：正文/演化与权威 store 冲突（时间倒退、发送屏障超时、切世界中止…）
 //     只记录不拦截主流程 —— 写进 turnInsightStore.consistency，回合洞察面板可见，
@@ -14,6 +13,7 @@
 //     只有「确定倒退」才拦；认不出格式 = unknown = 一律放行（宁放过不误杀）。
 // ─────────────────────────────────────────────────────────────────────────────
 import { useTurnInsight } from '../store/turnInsightStore';
+import { cancelBackground } from './backgroundTasks';
 import { useMisc } from '../store/miscStore';
 import { extractMonthDay, dayOfYear, DAYS_IN_YEAR, cnNum } from './calendar';
 
@@ -23,6 +23,7 @@ let evoEpoch = 0;
 export function currentEvoEpoch(): number { return evoEpoch; }
 export function bumpEvoEpoch(reason?: string): number {
   evoEpoch++;
+  cancelBackground();
   if (reason) console.log(`[演化守卫] 世界纪元 +1（${reason}）→ ${evoEpoch}`);
   return evoEpoch;
 }

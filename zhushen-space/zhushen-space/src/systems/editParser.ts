@@ -72,7 +72,7 @@ function parseLine(raw: string): EditLine | null {
   let rest = m[3];
   // 原因：末尾 (……) 或 ~……
   let reason: string | undefined;
-  const pr = rest.match(/\(([^)]*)\)\s*$/);
+  const pr = rest.match(/[（(]([^）)]*)[）)]\s*$/);
   if (pr) { reason = pr[1].trim(); rest = rest.slice(0, pr.index).trim(); }
   else { const tr = rest.match(/~\s*([^~]+)$/); if (tr) { reason = tr[1].trim(); rest = rest.slice(0, tr.index).trim(); } }
   // JSON 体
@@ -126,8 +126,12 @@ function toItemCommands(e: EditLine): ItemCommand[] {
 
   if (e.domain === 'cur') {
     const [type, amtTok] = splitFirst(e.rest);
-    const amount = parseInt(toHalf(String(amtTok ?? e.json?.amount ?? '0')).replace(/[^\d]/g, ''), 10) || 0;
-    if (!type || amount <= 0) return out;
+    // 金额仅认一个正整数，避免把小数或第 N 次奖励中的数字拼进金额。
+    const token = toHalf(amtTok || String(e.json?.amount ?? '')).replace(/，/g, ',');
+    const match = /^(["']?)\+?(\d{1,3}(?:,\d{3})+|\d+)\1\s*(?:(?:#|\/\/).*)?$/.exec(token);
+    if (!type || !match) return out;
+    const amount = Number(match[2].replace(/,/g, ''));
+    if (!Number.isSafeInteger(amount) || amount <= 0) return out;
     if (e.verb === 'add') push('transferCurrency', { type, amount, to: 'B1', reason: e.reason });
     else if (e.verb === 'sub') push('transferCurrency', { type, amount, from: 'B1', reason: e.reason });
     return out;

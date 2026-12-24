@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="100" viewBox="0 0 192 100" fill="none" stroke="#83decc" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <path id="tooth" d="M-3-27-2-32H2L3-27" stroke-width="1.6"/>
+    <g id="wheel">
+      <use href="#tooth" transform="rotate(0.00)"/>
+    <use href="#tooth" transform="rotate(20.00)"/>
+    <use href="#tooth" transform="rotate(40.00)"/>
+    <use href="#tooth" transform="rotate(60.00)"/>
+    <use href="#tooth" transform="rotate(80.00)"/>
+    <use href="#tooth" transform="rotate(100.00)"/>
+    <use href="#tooth" transform="rotate(120.00)"/>
+    <use href="#tooth" transform="rotate(140.00)"/>
+    <use href="#tooth" transform="rotate(160.00)"/>
+    <use href="#tooth" transform="rotate(180.00)"/>
+    <use href="#tooth" transform="rotate(200.00)"/>
+    <use href="#tooth" transform="rotate(220.00)"/>
+    <use href="#tooth" transform="rotate(240.00)"/>
+    <use href="#tooth" transform="rotate(260.00)"/>
+    <use href="#tooth" transform="rotate(280.00)"/>
+    <use href="#tooth" transform="rotate(300.00)"/>
+    <use href="#tooth" transform="rotate(320.00)"/>
+    <use href="#tooth" transform="rotate(340.00)"/>
+      <circle r="26"/><circle r="23" stroke-width="1.8"/><circle r="18" stroke-dasharray="1 4.65"/><circle r="7" stroke-width="2"/><circle r="3"/>
+      <path d="M-2-7-4-23M2-7 4-23M7-2 23-4M7 2 23 4M2 7 4 23M-2 7-4 23M-7 2-23 4M-7-2-23-4"/>
+    </g>
+    <path id="tick" d="M0-35V-43M-2-40H2" stroke="#efc580" stroke-width="1.5"/>
+    <g id="quarter"><use href="#tick"/><use href="#tick" transform="rotate(30)"/><use href="#tick" transform="rotate(60)"/></g>
+  </defs>
+  <g opacity="1">
+    <use href="#wheel" transform="translate(59 28) rotate(13) scale(0.94)"/>
+    <use href="#wheel" transform="translate(86 78) rotate(-5) scale(0.72)"/>
+    <use href="#wheel" transform="translate(172 90) rotate(3) scale(0.9)"/>
+    <g transform="translate(132 45) rotate(-8)">
+      <circle r="57" stroke-width=".5"/><circle r="53" stroke-dasharray="46 5 5 5"/><circle r="49" stroke="#dcaa5f" stroke-width="3"/>
+      <circle r="44" stroke-dasharray="1 3.61" stroke-width="3"/><circle r="34"/>
+      <use href="#quarter" transform="rotate(0.00)"/>
+    <use href="#quarter" transform="rotate(90.00)"/>
+    <use href="#quarter" transform="rotate(180.00)"/>
+    <use href="#quarter" transform="rotate(270.00)"/>
+      <circle r="28" stroke-width="1.3" stroke="#c49b64"/><circle r="23" stroke-dasharray=".5 4.02"/>
+      <path d="M-18 18-3-2 10-15 31-23 18-8-1 3ZM-22-22-7-13 3 2 7 14-5 0-16-10Z" fill="#f0cb7d" stroke="#fff0c7"/>
+      <circle r="5" stroke-width="2" fill="#164042"/>
+      <path d="M0-52 6-44 0-32-6-44Z" fill="#b88449"/>
+    </g>
+    <path d="M21 34H84M20 39H82M45 88 95 38M75 6V88" stroke-dasharray="1 4"/>
+  </g>
+</svg>

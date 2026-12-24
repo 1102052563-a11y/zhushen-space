@@ -1,0 +1,124 @@
+.eq-field-title,.eq-field-buttons,.eq-field-buttons button { display:flex; align-items:center; }
+.eq-field-title { font-size:12px; justify-content:space-between; margin-bottom:7px; color:var(--eq-caption); }
+.eq-field-title strong { font-size:13px; font-weight:600; letter-spacing:.06em; color:var(--eq-text); }
+.eq-field-buttons { gap:6px; margin-bottom:12px; }
+.eq-field-buttons button {
+  flex:1; min-width:0; position:relative; gap:7px; justify-content:center; border-radius:var(--eq-edge);
+  padding:7px 1px; font-size:13px; min-height:44px; color:#eff5ff;
+  background:linear-gradient(120deg,var(--fx-shadow),#0c1521);
+  border:1px solid color-mix(in srgb,var(--fx-color) 47%,#162332); cursor:pointer;
+}
+.eq-field-buttons button[aria-pressed=true],.eq-field-buttons button:hover {
+  color:var(--fx-color); border-color:currentColor; background:radial-gradient(ellipse at 42% 108%,var(--fx-shadow),#0b1525);
+  box-shadow:inset 0 -2px currentColor,inset 0 0 18px color-mix(in srgb,currentColor 20%,transparent);
+}
+.eq-field-buttons button[aria-pressed=true]::after {
+  content:''; position:absolute; right:5px; top:5px; width:5px; height:5px; transform:rotate(45deg); background:currentColor;
+}
+.eq-field-buttons svg { width:22px; height:22px; color:var(--fx-color); filter:drop-shadow(0 0 4px currentColor); }
+.eq-lights .eq-field-buttons button:hover { color:var(--fx-color); background:var(--fx-shadow); }
+.eq-rank-field,.eq-rank-gem { pointer-events:none; }
+/* 双龙的鼻尖和吐息会越出画板，给两侧的装备卡预留空间。 */
+.eq-rank-field { transform-origin:154px 232px; }
+.eq-rank-field:has(.eq-dragon-field) { transform:scaleX(.88); }
+@container armor (max-width:560px) {
+  .eq-stage .eq-rank-field { transform:scaleX(.87); }
+  .eq-stage .eq-rank-field:has(.eq-dragon-field) { transform:scaleX(.79); }
+}
+.eq-crystal { --ice-edge:#bcf5ff; --ice-light:#ecfffc; }
+html[data-ui-light="1"] .eq-crystal { --ice-edge:#446ca0; --ice-light:#91dfea; }
+.eq-board .eq-rank-gem { width:18px; height:18px; flex:none; color:var(--eq-tone); }
+.eq-board .eq-caption + .eq-rank-gem { margin-left:auto; }
+.eq-board .eq-grade:has(.eq-rank-gem)::before { display:none; }
+.eq-board .eq-grade .eq-rank-gem { color:currentColor; width:16px; height:16px; }
+.eq-board .eq-slot { position:relative; isolation:isolate; overflow:hidden; }
+.eq-board .eq-slot .eq-caption { z-index:1; }
+.eq-pin[data-worn=true] .eq-caption { overflow:hidden; }
+.eq-board .eq-pin[data-worn=true] .eq-slot {
+  --eq-panel-base:color-mix(in srgb,var(--eq-tone) 7%,var(--eq-surface));
+  background:linear-gradient(110deg,color-mix(in srgb,var(--eq-tone) 13%,transparent),transparent 56%),var(--eq-panel-base);
+}
+.eq-board .eq-pin[data-cut="0"][data-worn=true] .eq-slot { box-shadow:inset 2px 0 var(--eq-tone); }
+.eq-pin:is([data-cut="1"],[data-cut="2"]) .eq-slot::before {
+  content:''; position:absolute; right:3px; bottom:2px; border-bottom:1px solid var(--eq-tone);
+  height:2px; width:23%; opacity:.57;
+}
+.eq-pin[data-cut="2"] .eq-slot::before { border-bottom:3px double var(--eq-tone); }
+.eq-pin[data-cut="3"] .eq-slot::before,.eq-pin[data-cut="4"] .eq-slot::before,.eq-pin[data-cut="5"] .eq-slot::before,
+.eq-pin[data-cut="6"] .eq-slot::before,.eq-pin[data-cut="7"] .eq-slot::before {
+  content:''; position:absolute; pointer-events:none; inset:3px; opacity:.84;
+  background:
+    linear-gradient( 45deg,transparent 41%,var(--eq-tone) 44% 53%,transparent 55%) right top/9px 9px no-repeat,
+    linear-gradient(135deg,transparent 41%,var(--eq-tone) 44% 53%,transparent 55%) right bottom/9px 9px no-repeat,
+    linear-gradient(90deg,transparent 15%,var(--eq-tone)) right 8px top 0/27% 1px no-repeat,
+    linear-gradient(90deg,transparent 15%,var(--eq-tone)) right 8px bottom 0/27% 1px no-repeat;
+}
+.eq-board .eq-pin:is([data-cut="4"],[data-cut="5"],[data-cut="6"],[data-cut="7"]) .eq-slot {
+  background:linear-gradient(115deg,color-mix(in srgb,var(--eq-tone) 23%,transparent),transparent 46%,color-mix(in srgb,var(--eq-tone) 9%,transparent)),var(--eq-panel-base);
+  box-shadow:inset 3px 0 var(--eq-edge-glint),inset -3px 0 17px color-mix(in srgb,var(--eq-tone) 12%,transparent);
+}
+.eq-board .eq-pin:is([data-cut="5"],[data-cut="6"],[data-cut="7"]) .eq-slot {
+  border-color:var(--eq-tone); box-shadow:inset 3px 0 var(--eq-edge-glint),inset 0 0 14px color-mix(in srgb,var(--eq-tone) 23%,transparent),0 0 8px color-mix(in srgb,var(--eq-tone) 13%,transparent);
+}
+.eq-board .eq-pin:is([data-cut="6"],[data-cut="7"]) .eq-slot::before {
+  border:1px solid var(--eq-edge-glint); border-radius:calc(var(--eq-edge) * .5); opacity:.59;
+}
+.eq-board .eq-pin[data-cut="7"] .eq-slot {
+  background:linear-gradient(110deg,#ffce6f3d,transparent 48%,#fee3952a),var(--eq-panel-base);
+  border-color:var(--eq-edge-glint);
+}
+.eq-board .eq-pin[data-cut="7"] .eq-slot .eq-rank-gem { color:var(--eq-edge-glint); filter:drop-shadow(0 0 3px var(--eq-edge-glint)); }
+.eq-pin:is([data-cut="4"],[data-cut="5"],[data-cut="6"],[data-cut="7"]) .eq-slot::after {
+  content:''; pointer-events:none; position:absolute; inset:0; opacity:0;
+  background:linear-gradient(114deg,transparent 23%,color-mix(in srgb,var(--eq-edge-glint) 24%,transparent) 44%,transparent 60%);
+}
+.eq-board .eq-pin[data-on=true] .eq-slot {
+  color:var(--eq-text);border-color:var(--eq-tone);background:color-mix(in srgb,var(--eq-tone) 22%,var(--eq-surface));
+}
+.eq-plate:is([data-grade="12"],[data-grade="13"],[data-grade="14"],[data-grade="15"]):not([data-lit=true]) {
+  filter:drop-shadow(0 0 1.65px color-mix(in srgb,currentColor 38%,transparent));
+}
+.eq-plate[data-grade="15"]:not([data-lit=true]) {
+  stroke-width:1.68; stroke:#ffe29d;
+  filter:drop-shadow(0 0 2.3px #ffbc766e);
+}
+html[data-ui-light="1"] .eq-board .eq-pin .eq-slot .eq-rank-gem { color:color-mix(in srgb,var(--eq-tone) 55%,#26182d); }
+@container armor (max-width:610px) {
+  .eq-field-buttons { gap:4px; }
+  .eq-field-buttons button { font-size:12px; flex-direction:column; gap:4px; }
+  .eq-field-buttons svg { width:19px; height:19px; }
+  .eq-side .eq-slot .eq-rank-gem { position:absolute; right:4px; top:4px; width:12px; height:12px; }
+  .eq-side .eq-pin[data-worn=true] .eq-caption > span { padding-right:8px; }
+  .eq-side .eq-pin .eq-slot:has(+ .eq-picture) .eq-rank-gem { display:none; }
+  .eq-board .eq-side .eq-pin .eq-slot::before { inset:2px; background:none; }
+}
+@container armor (max-width:340px) {
+  .eq-field-buttons button { font-size:11px; }
+  .eq-field-buttons { gap:3px; }
+  .eq-side .eq-slot .eq-rank-gem { top:5px; right:4px; width:10px; height:10px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .eq-look[data-motion=true] .eq-ice-float { animation:eq-ice-float 5.2s ease-in-out infinite; }
+  .eq-look[data-motion=true] .eq-ice-flash { animation:eq-ice-flash 4.1s ease-in-out infinite; }
+  .eq-look[data-motion=true] .eq-metal-sheen { animation:eq-metal-light 7s ease-in-out infinite; }
+  .eq-look[data-motion=true] .eq-pin:is([data-cut="4"],[data-cut="5"],[data-cut="6"],[data-cut="7"]) .eq-slot::after {
+    animation:eq-edge-shine 8.5s ease-in-out infinite;
+  }
+  .eq-look[data-motion=true] .eq-pin:nth-child(even) .eq-slot::after { animation-delay:-3.7s; }
+  .eq-look[data-motion=true] .eq-right .eq-pin .eq-slot::after { animation-delay:-2.1s; }
+}
+@keyframes eq-edge-shine {
+  0%,70% {opacity:0;transform:translateX(-67%)} 81% {opacity:.83} 99%,100% {opacity:0;transform:translateX(79%)}
+}
+@keyframes eq-ice-float {0%,100% {transform:translateY(0)} 50% {transform:translateY(-7px)}}
+@keyframes eq-ice-flash {0%,100% {opacity:.32} 50% {opacity:.97}}
+@keyframes eq-metal-light {0%,68%,100% {opacity:.14} 83% {opacity:.42}}
+
+.eq-ring-rule { color:var(--eq-caption); font-size:12px; line-height:1.55; margin:0 0 9px; }
+.eq-key .eq-grade[data-dominant=true] { font-weight:600; text-decoration:underline; text-underline-offset:4px; }
+.eq-worn-rings { filter:drop-shadow(0 0 3px var(--eq-rank)); }
+@media (prefers-reduced-motion:no-preference) {
+  .eq-look[data-motion=true] .eq-set-orbit { transform-origin:0 0; animation:eq-ring-turn 36s linear infinite; }
+  .eq-look[data-motion=true] .eq-set-orbit:nth-child(even) { animation-duration:25s; animation-direction:reverse; }
+}
+@keyframes eq-ring-turn { to { transform:rotate(360deg) } }

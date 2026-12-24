@@ -1,14 +1,22 @@
+import { PanelMark } from './PanelChrome';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useArena } from '../store/arenaStore';
 import { useCombat, type CombatActionKind, type Combatant, type CombatStatBlock, type BattleState } from '../store/combatStore';
-import { useCharacters } from '../store/characterStore';
+import { useCharacters, type Skill } from '../store/characterStore';
 import { usePlayer } from '../store/playerStore';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
 import { useResource } from '../store/resourceStore';
 import { useMp } from '../store/multiplayerStore';
 import { telegraphIntent } from '../systems/enemyAI';
-import { effectiveSkillCost, previewAction } from '../systems/combatEngine';
-import { parseCombatSpec } from '../systems/combatTags';
+import { actionTarget, aliveIds, combatPower, combatVitals, hasCombatAction, effectiveSkillCost, inferItemEffect, isChargeSkill, isDomainSkill, previewTargets, statusForecast, type ActionPreview } from '../systems/combatEngine';
+import { preparedCombatHand, switchCombatForm } from '../systems/combatPower';
+import { parseCombatSpec, TAG_REGISTRY } from '../systems/combatTags';
+import { isPassiveAbility, specialAction, specialBadges, type SpecialEvent } from '../systems/combatSpecial';
+import { tacticHint } from '../systems/combatTactics';
+import { CombatJournal } from './CombatJournal';
+import './panelSurfaces.css';
+import './combatPanel.css';
 import { pushSceneNotice } from '../systems/allocNotice';
 import { combatIconFor } from './combatIcons';
 
@@ -16,7 +24,8 @@ import { combatIconFor } from './combatIcons';
    战况 + 收集玩家（B1）这一回合的动作，确认后回调 onPlayerAction。 */
 
 const ACTION_LABELS: Record<CombatActionKind, string> = {
-  attack: '普攻', skill: '技能', item: '道具', defend: '防御', protect: '保护', flee: '逃跑', charge: '蓄力', cancel: '撤销',
+  attack: '普攻', skill: '技能', item: '道具', defend: '防御', protect: '保护', flee: '撤退', charge: '蓄力', cancel: '撤销',
+  parry: '招架', dodge: '闪避', counter: '反击',
 };
 
 function hpPct(c: Combatant, b: CombatStatBlock) { return b.maxHp > 0 ? Math.max(0, Math.min(100, (c.curHp / b.maxHp) * 100)) : 0; }
@@ -111,7 +120,78 @@ function Disposal({ battle }: { battle: BattleState }) {
   );
 }
 
-function Card({ id, isCurrent, isTarget, onPick }: { id: string; isCurrent: boolean; isTarget: boolean; onPick?: () => void }) {
+type Offer = NonNullable<ReturnType<typeof specialAction>>;
+
+function specialCost(spec: Offer) {
+  return [
+    spec.hpCost > 0 && '−' + spec.hpCost + ' HP',
+    spec.epCost > 0 && '−' + spec.epCost + ' EP',
+    spec.epGain > 0 && '+' + spec.epGain + ' EP',
+  ].filter(Boolean).join(' · ') || '无消耗';
+}
+
+function eventPreview(e: SpecialEvent) {
+  switch (e.kind) {
+    case 'deathWard': return e.name + ' · 免死';
+    case 'revive': return e.name + ' · 复活 +' + e.hp + ' HP';
+    case 'locked': return '锁血抵挡';
+    case 'survived': return '不死 · 保留 1 HP';
+    case 'manaShield': return '法力盾 −' + e.ep + ' EP';
+    case 'convert': return '受伤转化 +' + e.ep + ' EP';
+    case 'healBlocked': return '治疗被阻止';
+    case 'bypassWard': return '免死被突破';
+    case 'suppressRevive': return '复活被阻止';
+    default: return '';
+  }
+}
+
+function Preview({ pv, c }: { pv: ActionPreview; c: Combatant }) {
+  if (pv.kind === 'heal') return <span className="cb-impact">预计回复 {pv.total} HP</span>;
+  if (pv.kind === 'block') return <span className="cb-impact">预计护盾 +{pv.total}</span>;
+  if (pv.hpLoss == null) return <span className="cb-impact" data-damage="">预计伤害 {pv.total}（吸收前）</span>;
+  const loss = pv.hpLoss;
+  const triggered = pv.specialEvents?.map(eventPreview).filter(Boolean) ?? [];
+  const revived = pv.specialEvents?.some(e => e.kind === 'revive');
+  return (
+    <span className="cb-impact" data-damage="">
+      {pv.chargeRounds ? '蓄力后' : '预计'} {revived && !loss ? '触发复活' : 'HP −' + loss}
+      {!!pv.shieldLoss && ' · 盾 −' + pv.shieldLoss}
+      {!!pv.poiseLoss && ' · 韧性 −' + pv.poiseLoss}
+      {loss >= c.curHp ? <b>可击倒</b> : c.poise && (pv.poiseLoss ?? 0) >= c.poise ? <b>可破势</b> : pv.executeReady ? <b>斩杀线</b> : null}
+      {!!triggered.length && <span className="cb-proc">{triggered.join(' · ')}</span>}
+    </span>
+  );
+}
+
+type Forecast = ReturnType<typeof statusForecast>[number];
+
+const percent = (n: number) => Math.round(n * 1000) / 10 + '%';
+function ForecastLine({ prediction: p }: { prediction: Forecast }) {
+  const periodic = ['poison', 'burn', 'bleed', 'regen'].includes(p.tag);
+  const stacks = p.stacks > 0 || p.nextStacks > 1 || p.tag === 'corrosion';
+  const detail = [
+    p.turns && p.turns < 90 && p.turns + (periodic ? ' 轮' : ' 次行动'),
+    stacks && p.stacks + ' → ' + p.nextStacks + ' 层',
+  ].filter(Boolean).join(' · ');
+  return (
+    <span className="cb-forecast" title={p.description}>
+      <b>预计{p.name} {percent(p.chance)}</b>{detail && ' · ' + detail}
+      <small>基础 {percent(p.baseChance)} · {p.school === '无抗性判定' ? p.school : p.school + '抗性判定'}</small>
+      {p.description && <span>{p.description}</span>}
+    </span>
+  );
+}
+
+function markForecast(offer: Offer) {
+  const rule = offer.rule;
+  if (!rule || !('turns' in rule)) return '预计施加「' + offer.name + '」';
+  const label = rule.kind === 'healBlock' ? '禁疗' : rule.kind === 'antiRevive' ? '禁复活' : rule.kind === 'ignoreWard' ? '破免死' : '';
+  return label ? '预计' + label + ' · ' + rule.turns + ' 次行动' : '预计施加「' + offer.name + '」';
+}
+
+function Card({ id, isCurrent, isTarget, onPick, preview, offer, predictions }: {
+  id: string; isCurrent: boolean; isTarget: boolean; onPick?: () => void; preview?: ActionPreview; offer?: Offer; predictions: Forecast[];
+}) {
   const battle = useCombat((s) => s.battle);
   // 肖像实时按 id 取（图片存 store/IndexedDB，不进战斗存档）：主角 B1 取 profile.avatar，NPC 取 npc.avatar
   const playerAvatar = usePlayer((s) => s.profile.avatar);
@@ -136,31 +216,31 @@ function Card({ id, isCurrent, isTarget, onPick }: { id: string; isCurrent: bool
   const avatar = id === 'B1' ? playerAvatar : npcAvatar;
   const dead = c.curHp <= 0 || c.left;
   const enemy = b.side === 'enemy';
-  const realTop = Math.max(0, ...[b.attrs.str, b.attrs.agi, b.attrs.con, b.attrs.int, b.attrs.cha, b.attrs.luck].map((v) => Math.floor((v || 0) / 80)));  // 最高真实属性（每80普通=1真实）
+  const acted = battle.active && battle.order.indexOf(id) < battle.turn;
+  const intent = enemy && !dead && battle.active && !acted ? telegraphIntent(battle, id) : null;
+  const badges = battle.rules === 'duel-v2' ? specialBadges(battle, id) : [];
+  const realTop = Math.max(0, ...[b.attrs.str, b.attrs.agi, b.attrs.con, b.attrs.int, b.attrs.cha, b.attrs.luck].map(v => Math.floor((v || 0) / 80)));
+  const status = dead ? c.left ? '已离场' : '倒下' : c.status.some(s => s.combat?.cannotAct) ? '受控'
+    : c.exposed ? '破绽' : c.stance ? ACTION_LABELS[c.stance] : c.defending ? '防御中' : acted ? '已行动' : isCurrent ? '行动中' : '';
   return (
     <button
       type="button"
-      disabled={!onPick}
+      disabled={!onPick || dead}
       onClick={onPick}
-      className={`relative w-full text-left rounded-lg border p-2 transition
-        ${dead ? 'opacity-40 grayscale' : ''}
-        ${enemy ? 'border-rose-500/30 bg-gradient-to-b from-rose-950/40 to-slate-900/30' : 'border-cyan-500/30 bg-gradient-to-b from-cyan-950/30 to-slate-900/20'}
-        ${isCurrent ? 'ring-2 ring-amber-400 turn-glow' : ''}
-        ${isTarget ? 'ring-2 ring-rose-400' : ''}
-        ${flash ? 'hit-flash' : ''}
-        ${onPick ? 'hover:brightness-125 cursor-pointer' : 'cursor-default'}`}
+      aria-pressed={onPick ? isTarget : undefined}
+      data-side={b.side}
+      data-acting={isCurrent || undefined}
+      data-marked={isTarget || undefined}
+      className={`cb-card ${dead ? 'opacity-50 grayscale' : ''} ${flash ? 'hit-flash' : ''}`}
     >
       {pop && <span className={`dmg-pop text-sm ${pop.amt > 0 ? 'dmg-hurt' : 'dmg-heal'}`}>{pop.amt > 0 ? `-${pop.amt}` : `+${-pop.amt}`}</span>}
       <div className="flex items-center gap-2 mb-1">
         {avatar && <img src={avatar} alt="" className="w-9 h-9 rounded object-cover flex-none" />}
         <div className="min-w-0 flex-1">
-          <div className="text-xs font-medium text-slate-100 truncate">{b.name}{c.defending ? ' 🛡' : ''}</div>
-          <div className="text-[10px] text-slate-400 truncate">{b.tier || ''}{b.bioStrength ? ` · ${b.bioStrength}` : ''}{realTop > 0 && <span className="text-amber-300"> · 真{realTop}</span>}</div>
+          <div className="cb-name">{b.name}</div>
+          <div className="cb-tier">{[b.tier, b.bioStrength, realTop > 0 && '真' + realTop].filter(Boolean).join(' · ')}</div>
         </div>
-        {enemy && !dead && battle.active && (() => {
-          const it = telegraphIntent(battle, id);
-          return it.label ? <span className="self-start text-[9px] px-1 rounded bg-rose-950/70 text-rose-200 border border-rose-700/40 flex-none max-w-[9rem] truncate" title={it.detail || '敌方意图（与其实际出手同源预演，随战况实时更新）'}>{it.emoji}{it.label}</span> : null;
-        })()}
+        {status && <span className="cb-condition" data-exposed={!!c.exposed || undefined}>{status}</span>}
       </div>
       <div className="space-y-1">
         <div className="flex items-center gap-1">
@@ -173,9 +253,13 @@ function Card({ id, isCurrent, isTarget, onPick }: { id: string; isCurrent: bool
           <div className="flex-1"><Bar pct={epPct(c, b)} color="bg-sky-500" track="bg-slate-800" /></div>
           <span className="text-[9px] text-slate-300 tabular-nums w-14 text-right">{Math.max(0, c.curEp)}/{b.maxEp}</span>
         </div>
-        {c.curShield > 0 && (
-          <div className="text-[9px] text-amber-300">护盾 {c.curShield}</div>
-        )}
+        {(c.maxPoise ?? 0) > 0 && <div className="flex items-center gap-1">
+          <span className="text-[9px] text-amber-300 w-5">韧性</span>
+          <div className="flex-1"><Bar pct={Math.max(0, Math.min(100, 100 * (c.poise ?? 0) / (c.maxPoise || 1)))} color="bg-amber-500" track="bg-slate-800" /></div>
+          <span className="text-[9px] text-slate-300 tabular-nums w-14 text-right">{c.poise ?? 0}/{c.maxPoise}</span>
+        </div>}
+        {c.curShield > 0 && <div className="cb-shield">护盾 {c.curShield}</div>}
+        {c.guardedBy && battle.participants[c.guardedBy]?.curHp > 0 && <div className="cb-shield">{battle.initialState[c.guardedBy]?.name} 正在保护</div>}
         {(c as any).coreArmorMax > 0 && ((c as any).breaking
           ? <div className="text-[9px] text-rose-300 font-medium">💥 破防中——全力输出！</div>
           : <div className="flex items-center gap-1">
@@ -185,28 +269,104 @@ function Card({ id, isCurrent, isTarget, onPick }: { id: string; isCurrent: bool
             </div>
         )}
       </div>
+      {preview && !dead && <Preview pv={preview} c={c} />}
+      {!dead && predictions.map((p, i) => <ForecastLine key={p.tag + i} prediction={p} />)}
+      {offer && isCurrent && <span className="cb-impact">发动后 {offer.hpCost > 0 && 'HP ' + (c.curHp - offer.hpCost) + ' · '}
+        EP {c.curEp - offer.epCost + offer.epGain}</span>}
+      {offer && !isCurrent && isTarget && !predictions.length && <span className="cb-impact" data-damage="">{markForecast(offer)}</span>}
       {c.status.length > 0 && (
-        <div className="flex flex-wrap gap-1 mt-1">
-          {c.status.map((s, i) => {
+        <div className="cb-effects">
+          {[...c.status].reverse().map((s, i) => {
             const tone = s.tone === 'buff' ? 'bg-emerald-800/50 text-emerald-200 border-emerald-600/30'
               : s.tone === 'debuff' ? 'bg-rose-900/50 text-rose-200 border-rose-600/30'
               : 'bg-slate-700/60 text-slate-200 border-slate-600/30';
             const m = s.combat ?? {};
-            const stacks = m.poisonStacks ?? m.strengthStacks ?? m.dexterityStacks ?? m.thorns;
-            const turns = s.durationTurns != null ? Math.max(0, s.durationTurns - (battle.round - (s.startTurn ?? battle.round))) : undefined;
-            const badge = stacks != null ? `×${stacks}` : turns != null ? `${turns}回` : '';
+            const stacks = m.poisonStacks ?? m.stacks ?? m.strengthStacks ?? m.dexterityStacks;
+            const byAction = battle.rules && (m.actionTimed || m.cannotAct || m.silenced || m.taunt);
+            const turns = byAction ? s.durationTurns : s.durationTurns != null
+              ? Math.max(0, s.durationTurns - (battle.round - (s.startTurn ?? battle.round))) : undefined;
+            const from = s.source ? battle.initialState[s.source]?.name ?? s.source : '';
+            const detail = [
+              turns != null && turns < 90 && '剩 ' + turns + (byAction ? ' 次行动' : ' 回合'),
+              m.removable === false && (s.tone === 'debuff' ? '不可净化' : '不可驱散'),
+              m.tag === 'corrosion' && m.removable !== false && '持续至净化或引爆',
+              from && (s.source === id ? '来自自身' : '来自' + from),
+              m.sourceName && m.sourceName !== s.name && m.sourceName !== from && m.sourceName,
+            ].filter(Boolean).join(' · ');
             const Ic = combatIconFor(s.name);
             return (
-              <span key={i} title={s.effect || s.name} className={`text-[9px] px-1 rounded border inline-flex items-center gap-0.5 ${tone}`}>{Ic ? <Ic className="shrink-0" /> : (s.emoji ?? '')}{s.name}{badge ? ` ${badge}` : ''}</span>
+              <span key={s.id || i} title={s.effect || s.name} data-detail={!!m.tag || undefined} className={`cb-effect rounded border ${tone}`}>
+                <b>{Ic ? <Ic className="shrink-0" /> : (s.emoji ?? '')}{s.name}{stacks != null ? ' ' + stacks + ' 层' : m.thorns ? ' ' + m.thorns : ''}</b>
+                {detail && <span>{detail}</span>}
+                {!!battle.rules && s.effect && <small>{s.effect}</small>}
+              </span>
             );
           })}
         </div>
       )}
+      {!!badges.length && <span className="cb-badges">{badges.map((label, i) =>
+        <span key={i} data-pending={label.includes('待适配') || undefined}>{label}</span>)}</span>}
+      {acted && enemy && !dead && status !== '已行动' && <span className="cb-acted">本轮已行动</span>}
+      {intent?.label && <span className="cb-threat" title={intent.detail}>意图 · {intent.label}</span>}
     </button>
   );
 }
 
-export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, mySeatId, takeover }: {
+function BattleForms({ battle, power, onChanged }: {
+  battle: BattleState;
+  power: NonNullable<ReturnType<typeof combatPower>>;
+  onChanged(): void;
+}) {
+  const data = useResource(s => s.power);
+  const resources = useResource(s => s.resources);
+  const [choice, choose] = useState('');
+  const [error, setError] = useState('');
+  const current = power.forms.find(f => f.id === (power.activeId || choice))
+    ?? power.forms.find(f => !f.reason) ?? power.forms[0];
+  const f = data?.forms.find(form => form.id === current?.id);
+  if (!current || !f || !data) return null;
+  const {hpLabel,epLabel} = usePlayer.getState().profile;
+  const v = combatVitals(battle);
+  const bar = f.fuel==='@hp' ? {name:hpLabel||'生命 HP',cur:v.hp}
+    : f.fuel==='@ep' ? {name:epLabel||'蓝量 EP',cur:v.mp} : resources.find(r => r.id === f.fuel);
+  const active = !!power.activeId;
+  const sign = f.mode === 'heat' ? '+' : '−';
+  const details = [
+    bar && bar.name + ' ' + bar.cur,
+    !active && f.cost && '开启' + sign + f.cost,
+    f.upkeep && (f.clock === 'story' ? '剧情' : '维持') + sign + f.upkeep,
+    f.duration && '剩余 ' + (f.duration - (active ? data.elapsed : 0)) + (f.clock === 'story' ? ' 剧情回合' : ' 次'),
+    f.attackPct && '攻击 +' + f.attackPct + '%', f.defensePct && '防御 +' + f.defensePct + '%',
+  ].filter(Boolean);
+  return (
+    <div className="rounded-lg border border-cyan-400/25 bg-cyan-950/30 px-2.5 py-2">
+      <div className="flex items-center gap-2 text-xs">
+        <span className="shrink-0 text-cyan-300">{active ? '已开启' : '形态'}</span>
+        {active ? <strong className="min-w-0 flex-1 break-words text-slate-100">{current.name}</strong> :
+          <select aria-label="选择战斗形态" value={current.id}
+            className="min-w-0 flex-1 rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-slate-100"
+            onChange={e => { choose(e.target.value); setError(''); }}>
+            {power.forms.map(form => <option key={form.id} value={form.id}>
+              {form.name}{form.reason && ' · ' + form.reason}
+            </option>)}
+          </select>}
+        <button type="button" disabled={!active && !!current.reason}
+          className="shrink-0 rounded border border-cyan-500/50 bg-cyan-900/50 px-3 py-1.5 text-cyan-100 disabled:opacity-40"
+          onClick={() => {
+            const reason = switchCombatForm(battle, active ? '' : current.id);
+            setError(reason);
+            if (!reason) { choose(current.id); onChanged(); }
+          }}>{active ? '解除' : '开启'}</button>
+      </div>
+      {!!details.length && <div className="mt-1 text-[11px] text-slate-300">{details.join(' · ')}</div>}
+      {(error || (!active && current.reason)) &&
+        <div role="status" className="mt-1 text-[11px] text-amber-300">{error || current.reason}</div>}
+    </div>
+  );
+}
+
+export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, mySeatId, takeover, failure }: {
+  failure?: { message: string; retry(): void };
   onPlayerAction: (kind: CombatActionKind, targetIds: string[], skillId?: string, itemId?: string) => void;
   onUndo?: () => void;
   canUndo?: boolean;
@@ -215,6 +375,7 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   takeover?: string[];                 // 房主因来宾 AFK 而可接手的 MP_ 战斗角色 id
 }) {
   const battle = useCombat((s) => s.battle);
+  const arenaOpponent = useArena(s => s.pendingChallenge?.opponentCid);
   const apiBusy = useCombat((s) => s.apiBusy);
   const apiStatus = useCombat((s) => s.apiStatus);
   const exitCombat = useCombat((s) => s.exitCombat);
@@ -241,8 +402,11 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const stunned = !!curActor?.status?.some((s) => s.combat?.cannotAct);
   const charging = curActor?.charging;
   const actorSkills = useMemo(() => (curId ? characters[curId]?.skills : undefined) ?? [], [characters, curId]);   // 稳定身份：?? [] 每渲染新数组会让下游 activeSkills memo 失效
-  const isChargeSkill = (s: any) => /蓄力|蓄势|充能|聚能|聚力|过载|引导|凝聚|积蓄|灌注|吟唱/.test(`${s?.name ?? ''}${s?.skillType ?? ''}${s?.effect ?? ''}${(s?.tags ?? []).join('')}`);
-  const isDomainSkillUI = (s: any) => /领域|结界|阵法|法阵|大阵|绝阵|场域|领地之|神域|封印之地|囚笼|阵图/.test(`${s?.name ?? ''}${s?.skillType ?? ''}${s?.effect ?? ''}${(s?.tags ?? []).join('')}`);
+  const duel = battle.rules === 'duel-v2';
+  const silenced = !!curActor?.status.some(s => s.combat?.silenced);
+  const availableActions: CombatActionKind[] = duel
+    ? ['attack', 'skill', 'item', 'parry', 'dodge', 'counter', 'defend', 'protect', 'flee']
+    : ['attack', 'skill', 'item', 'defend', 'protect', 'flee'];
 
   const [action, setAction] = useState<CombatActionKind>('attack');
   const [skillId, setSkillId] = useState<string>('');
@@ -258,85 +422,152 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const actorItems = useMemo(() => (curId === 'B1' || (mpMode === 'guest' && curId === `MP_${mySeatId}`)) ? playerItems : (npcsMap[curId ?? '']?.items ?? []), [curId, mpMode, mySeatId, playerItems, npcsMap]);
   const usableItems = useMemo(() => actorItems.filter((i: any) =>
     !i.equipped && (i.quantity ?? 0) > 0 && !/武器|防具|饰品|宝石/.test(i.category ?? '')
-    && (!!i.effect || /消耗品|丹药|灵药|符箓/.test(i.category ?? ''))
+    && (!!i.effect || /消耗品|丹药|灵药|符箓/.test(i.category ?? '')) && inferItemEffect(i).kind !== 'none'
   ), [actorItems]);
-  const selItem = usableItems.find((i: any) => i.id === itemId);
-  const itemText = selItem ? `${selItem.name ?? ''}${selItem.subType ?? ''}${selItem.effect ?? ''}${(selItem.tags ?? []).join('')}` : '';
-  // UI 侧镜像 combatEngine.inferItemEffect 的「打谁」判断（攻击向→敌方，其余→友方）
-  const itemToEnemy = !!selItem && ((/炸弹|手雷|爆|燃烧弹|火焰弹|雷弹|轰|霰弹|爆裂/.test(itemText) && !/护|防/.test(itemText)) || /毒瓶|毒弹|剧毒|腐蚀|酸液/.test(itemText));
-  const itemAoe = !!selItem && /范围|全体|群|溅射|波及|周围|所有/.test(itemText);
+  const selItem = usableItems.find(i => i.id === itemId);
+  const itemEffect = selItem && inferItemEffect(selItem);
 
-  const activeSkills = useMemo(() => actorSkills.filter((s) => !/被动/.test(s.skillType ?? '')), [actorSkills]);
+  const activeSkills = useMemo(() => actorSkills.filter(s =>
+    (duel ? !isPassiveAbility(s) : !/被动/.test(s.skillType ?? '')) && hasCombatAction(s,duel)
+  ), [actorSkills, duel]);
   const selSkill = activeSkills.find((s) => s.id === skillId);
   const skillCd = (id: string) => curActor?.cooldowns?.[id] ?? 0;
   // EP 消耗单一来源（与引擎/敌AI同一函数：authored 与品级×maxEp 百分比取大）；蓄力技当回合只需一半
   const curBlock = curId ? battle.initialState[curId] : undefined;
-  const epCostOf = (s: any) => effectiveSkillCost(s, curBlock?.maxEp ?? 0);
-  const epNeedNow = (s: any) => (isChargeSkill(s) ? Math.max(1, Math.round(epCostOf(s) * 0.5)) : epCostOf(s));
-  const epShort = (s: any) => (curActor?.curEp ?? 0) < epNeedNow(s);
+  const offers = useMemo(() => {
+    const out = new Map<string, Offer>();
+    if (duel && curId && myTurn) for (const s of activeSkills) {
+      const spec = specialAction(battle, curId, s);
+      if (spec) out.set(s.id, spec);
+    }
+    return out;
+  }, [activeSkills, battle, curId, duel, myTurn]);
+  const epCostOf = (s: Skill) => effectiveSkillCost(s, curBlock?.maxEp ?? 0, curBlock);
+  const epNeedNow = (s: Skill) => offers.get(s.id)?.epCost ??
+    (isChargeSkill(s) ? Math.max(1, Math.round(epCostOf(s) * 0.5)) : epCostOf(s));
+  const costLabel = (s: Skill) => {
+    const spec = offers.get(s.id);
+    return spec ? specialCost(spec) : epNeedNow(s) + (isChargeSkill(s) ? ' EP/回' : ' EP');
+  };
+  const epShort = (s: Skill) => (curActor?.curEp ?? 0) < epNeedNow(s);
   // 技能自定义能量条消耗（仅 B1·能量条存在才生效；引用已删能量条→视为无消耗，不拦不扣）
   const resources = useResource((s) => s.resources);
-  const rcOf = (s: any) => {
+  const powerEnabled = useResource(s => s.power?.enabled);
+  const power = powerEnabled && !mpMode && curId === 'B1' ? combatPower(battle) : undefined;
+  const skillLocked = (s: { id: string }) => !!power?.locked(s.id);
+  const rcOf = (s: Skill) => {
     const rc = s?.numeric?.resCost;
     if (!rc || curId !== 'B1' || !rc.id || !(rc.amount > 0)) return null;
     const def = resources.find((r) => r.id === rc.id);
     return def ? { id: rc.id as string, amount: rc.amount as number, name: def.name, avail: Math.max(0, def.cur ?? 0) } : null;
   };
-  const gateOf = (s: any) => {   // 门槛：需该能量条 ≥ amount 才能放（不消耗）
+  const gateOf = (s: Skill) => {   // 门槛：需该能量条 ≥ amount 才能放（不消耗）
     const g = s?.numeric?.resGate;
     if (!g || curId !== 'B1' || !g.id || !(g.amount > 0)) return null;
     const def = resources.find((r) => r.id === g.id);
     return def ? { id: g.id as string, amount: g.amount as number, name: def.name, avail: Math.max(0, def.cur ?? 0) } : null;
   };
-  const resBlocked = (s: any) => {
-    const rc = rcOf(s); if (rc && rc.avail < rc.amount) return true;   // 消耗不足
-    const g = gateOf(s); if (g && g.avail < g.amount) return true;     // 门槛未达
-    return false;
-  };
-  const skText = (s: any) => `${s?.skillType ?? ''}${s?.target ?? ''}${s?.effect ?? ''}${s?.name ?? ''}${(s?.tags ?? []).join('')}`;
-  const isHeal = action === 'skill' && !!selSkill && /治疗|治愈|回复|恢复|疗伤|救治|加血/.test(skText(selSkill));
-  const isAoe = action === 'skill' && !!selSkill && /群体|全体|范围|周围|所有|群攻|横扫|波及|溅射/.test(skText(selSkill));
-  const isSelfCast = action === 'skill' && !!selSkill && !isHeal && !isAoe && /自身|自我|己身|自己|self/i.test(`${selSkill.target ?? ''}`);
-  const isDomain = action === 'skill' && !!selSkill && isDomainSkillUI(selSkill);
-  // 增益/支援类（buff/护盾/治疗、无攻击意图）→ 选友方目标（可给队友或主角加）
-  const isSupport = action === 'skill' && !!selSkill && !isSelfCast && !isDomain
-    && !/攻击|斩|劈|击|射|刺|炮|轰|冲|噬|咬|拳|爪/.test(skText(selSkill))
-    && /强化|增幅|狂暴|战意|护体|守护|护盾|护罩|铁壁|金钟|再生|回春|不死|不屈|锁血|加持|祝福|庇护|鼓舞|激励|治疗|治愈|回复|恢复|疗|加血/.test(skText(selSkill));
-  const isProtect = action === 'protect';   // 保护：选一名友方替其挡刀
-  // 目标取友方：治疗/支援技能、保护，或「非攻击向」道具（药剂/护盾/净化等）
-  const isAllyTarget = isHeal || isSupport || isProtect || (action === 'item' && !!selItem && !itemToEnemy);
-
-  const needsTarget = ((action === 'attack' || action === 'skill') && !isAoe && !isSelfCast && !isDomain)
-    || isProtect
-    || (action === 'item' && !!selItem && !itemAoe);
-
-  function toggleTarget(id: string) {
-    setTargets((t) => (t.includes(id) ? t.filter((x) => x !== id) : [id]));  // 单目标
+  function skillLock(s: Skill, spec = offers.get(s.id)) {
+    if (skillLocked(s)) return '需开启专属形态';
+    if (spec?.pending) return '待适配';
+    if (silenced) return '沉默中';
+    if (skillCd(s.id)) return '冷却 ' + skillCd(s.id) + ' 回合';
+    if (spec?.blocked) return spec.blocked;
+    if (epShort(s)) return '缺 ' + (epNeedNow(s) - (curActor?.curEp || 0)) + ' EP';
+    const rc = rcOf(s);
+    if (rc && rc.avail < rc.amount) return rc.name + '缺 ' + (rc.amount - rc.avail);
+    const gate = gateOf(s);
+    if (gate && gate.avail < gate.amount) return gate.name + '未达门槛';
+    return '';
+  }
+  const quickSkills = Array.from(new Set([
+    ...activeSkills.filter(s => offers.has(s.id)).slice(0, 4),
+    ...(curActor?.lastSkillIds ?? []).map(id => activeSkills.find(s => s.id === id)).filter((s): s is Skill => !!s),
+    ...activeSkills.filter(s => !skillLock(s)), ...activeSkills,
+  ])).slice(0, 4);
+  const selectedSkill = action === 'skill' ? selSkill : undefined;
+  const isDomain = !!selectedSkill && !offers.has(selectedSkill.id) && isDomainSkill(selectedSkill);
+  const mode = selectedSkill && !isDomain ? actionTarget(selectedSkill, duel) : undefined;
+  const isProtect = action === 'protect';
+  const isAllyTarget = isProtect || mode === 'ally' || (action === 'item' && !itemEffect?.toEnemy);
+  const needsTarget = action === 'attack' || isProtect || mode === 'ally' || mode === 'enemy'
+    || (action === 'item' && !!itemEffect && !itemEffect.aoe);
+  const friends = aliveIds(battle, 'player');
+  const foes = aliveIds(battle, 'enemy');
+  const teammates = friends.filter(id => id !== curId);
+  const eligible = !needsTarget ? [] : isProtect ? teammates : isAllyTarget ? friends : foes;
+  const target = eligible.includes(targets[0]) ? targets[0] : eligible.length === 1 ? eligible[0] : undefined;
+  const ended = battle.stage === 'ended' || (!battle.active && battle.victor !== null);
+  const playerTeam = battle.order.filter(id => battle.participants[id]?.side === 'player');
+  const enemyTeam = battle.order.filter(id => battle.participants[id]?.side === 'enemy');
+  const selectedOffer = selectedSkill && !skillLocked(selectedSkill) && offers.has(selectedSkill.id)
+    ? specialAction(battle, curId, selectedSkill, target) : undefined;
+  const selectedLock = selectedSkill ? skillLock(selectedSkill, selectedOffer) : '';
+  const blocked = !myTurn || stunned || !!charging || apiBusy || !!failure ||
+    (action === 'skill' && (!selSkill || !!selectedLock)) ||
+    (action === 'item' && !selItem) || (needsTarget && !target);
+  const previewing = !blocked && (action === 'attack' || selectedSkill && !isDomain);
+  const forecasts = duel && previewing ? statusForecast(battle, curId, target, selectedSkill) : [];
+  const previews = previewing && !selectedOffer
+    ? previewTargets(battle, curId, target, selectedSkill)
+    : [];
+  const pv = previews[0];
+  const nextFoe = foes.find(id => battle.order.indexOf(id) >= battle.turn) ?? foes[0];
+  const nameOf = (id: string) => battle.initialState[id]?.name ?? id;
+  const groupOdds = forecasts.length > 1 && forecasts.length <= 4 && forecasts.every(p => p.tag === forecasts[0].tag)
+    ? forecasts.map(p => nameOf(p.targetId) + ' ' + percent(p.chance)).join(' / ') : '';
+  const targetHint = needsTarget ? target ? (isProtect ? '保护 ' : '目标 ') + nameOf(target)
+    : '点击' + (isAllyTarget ? '我方' : '敌方') + '角色选择目标'
+    : isDomain ? '展开领域' : mode === 'self' ? '自身' : mode === 'allAlly' || action === 'item' && itemEffect?.aoe && !itemEffect.toEnemy ? '我方全体'
+    : mode === 'all' || mode === 'allEnemy' || action === 'item' && itemEffect?.aoe ? '敌方全体'
+    : action === 'item' ? '请选择道具' : action === 'skill' ? '请选择技能' : '';
+  function hint() {
+    if (selectedLock) return selectedLock;
+    if (selectedOffer) {
+      const cd = selectedOffer.cooldown;
+      const cooldown = cd && !selectedOffer.hint.includes('冷却') ? '冷却 ' + cd + ' 回合' : '';
+      return [targetHint, specialCost(selectedOffer), groupOdds || selectedOffer.hint, cooldown].filter(Boolean).join(' · ');
+    }
+    if (action === 'flee') return curId === 'B1' && duel ? '出手后全队撤离战场' : '当前角色离开战场';
+    if (isProtect) return targetHint + ' · ' + (duel && curBlock ? tacticHint(action, curBlock) : '替队友抵挡来袭');
+    if (action === 'defend') return duel && curBlock ? tacticHint(action, curBlock) : '本回合承伤减半，回复 EP';
+    if (curBlock && (action === 'parry' || action === 'dodge' || action === 'counter')) {
+      const reference = action !== 'counter' && nextFoe && foes.length > 1 ? '对 ' + nameOf(nextFoe) + ' · ' : '';
+      return reference + tacticHint(action, curBlock, nextFoe ? battle.initialState[nextFoe] : undefined);
+    }
+    return [
+      targetHint,
+      target && pv?.kind === 'damage' && pv.targetId !== target && '由 ' + nameOf(pv.targetId) + ' 承伤',
+      selectedSkill && !isDomain && parseCombatSpec(selectedSkill).effects.map(e => TAG_REGISTRY[e.tag].label +
+        (e.chance != null && e.chance < 1 ? Math.round(e.chance * 100) + '%' : '')).join(' / '),
+      groupOdds,
+      pv?.chargeRounds && '蓄力 ' + pv.chargeRounds + ' 回合',
+      pv && pv.hits > 1 && pv.hits + ' 段',
+      pv && pv.critChance > 0 && '暴击 ' + Math.round(pv.critChance * 100) + '%',
+      previews.length === 1 && pv?.critTotal && '全暴击约 ' + pv.critTotal,
+    ].filter(Boolean).join(' · ');
+  }
+  function pick(id: string) {
+    return myTurn && !stunned && !charging && eligible.includes(id) ? () => setTargets([id]) : undefined;
+  }
+  function chooseSkill(id: string) {
+    setAction('skill');
+    setSkillId(id);
   }
   function confirm() {
-    if (!myTurn || stunned) return;
-    if (action === 'item' && !itemId) return;
-    if (needsTarget && targets.length === 0) return;
-    if (action === 'skill') {
-      if (resBlocked(selSkill)) return;                // 消耗不足 / 门槛未达 → 拦下（扣点在引擎 settleAction 统一做：付出消耗的技能进爆发档 ×1.3，autoBattle 代打路径也一致）
-    }
-    onPlayerAction(action, needsTarget ? targets : [], action === 'skill' ? skillId : undefined, action === 'item' ? itemId : undefined);
+    if (blocked) return;
+    onPlayerAction(action, target ? [target] : [], selectedSkill?.id, action === 'item' ? itemId : undefined);
   }
   function skip() { if (myTurn) onPlayerAction('defend', []); }
 
-  const playerTeam = battle.order.filter((id) => battle.participants[id]?.side === 'player');
-  const enemyTeam = battle.order.filter((id) => battle.participants[id]?.side === 'enemy');
-  const log = battle.log;
-  const ended = battle.stage === 'ended' || (!battle.active && battle.victor !== null);
-
   return (
-    <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
-      <div className="w-full max-w-3xl max-h-[94dvh] flex flex-col rounded-xl border border-cyan-500/30 bg-slate-900/95 shadow-2xl overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+      <div data-sheet="Combat" className="cb-sheet flex flex-col" role="dialog" aria-modal="true" aria-label="战斗">
         {/* 头部 */}
-        <div className="flex items-center justify-between px-4 py-2 border-b border-slate-700/60 bg-slate-950/60">
+        <div data-sheet-head="" className="flex items-center justify-between px-4 py-2 border-b border-slate-700/60 bg-slate-950/60">
           <div className="flex items-center gap-2">
-            <span className="text-rose-400">⚔️</span>
-            <span className="text-sm font-semibold text-slate-100">战斗 · 第 {battle.round} 回合</span>
+            <PanelMark id="combatSetup" />
+            <span data-sheet-title="">{battle.training ? '演练' : '战斗'} · 第 {battle.round} 回合</span>
             {battle.context.location && <span className="text-xs text-slate-400">· {battle.context.location}</span>}
             {battle.battlefieldAffixes?.map((a) => (
               <span key={a.id} title={a.desc} className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-900/50 text-indigo-100 border border-indigo-500/30 cursor-help">{a.emoji}{a.name}</span>
@@ -347,8 +578,8 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
 
         {/* 行动顺序条（先攻时间轴·连线 + 高亮当前出手者） */}
         {battle.active && battle.order.length > 0 && (
-          <div className="flex items-center gap-2 px-4 py-2 border-b border-slate-800 bg-slate-950/40 overflow-x-auto">
-            <span className="text-[10px] text-amber-300/70 shrink-0 font-mono">⏱ 行动顺序</span>
+          <div className="cb-order flex items-center gap-2 overflow-x-auto">
+            <span className="cb-caption shrink-0">行动顺序</span>
             <div className="relative flex items-center gap-3 min-w-max">
               <div className="absolute left-2 right-2 top-[18px] h-px bg-gradient-to-r from-amber-500/25 via-slate-600/40 to-transparent pointer-events-none" />
               {battle.order.map((id, i) => {
@@ -359,13 +590,13 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                 const av = id === 'B1' ? playerAvatar : npcsMap[id]?.avatar;
                 const ring = isCur ? 'border-amber-400' : b.side === 'enemy' ? 'border-rose-500/50' : 'border-cyan-500/50';
                 return (
-                  <div key={id} title={`${b.name}${isCur ? '（当前出手）' : ''}`} className={`relative shrink-0 flex flex-col items-center gap-0.5 ${dead ? 'opacity-30 grayscale' : ''}`}>
+                  <div key={id} title={b.name + (isCur ? '（当前出手）' : i < battle.turn ? '（已行动）' : '')} className={`relative shrink-0 flex items-center gap-1.5 ${dead ? 'opacity-30 grayscale' : i < battle.turn ? 'opacity-50' : ''}`}>
                     <div className={`rounded-full ${isCur ? 'turn-glow' : ''}`}>
                       {av
                         ? <img src={av} alt="" className={`w-9 h-9 rounded-full object-cover border-2 ${ring}`} />
-                        : <div className={`w-9 h-9 rounded-full flex items-center justify-center text-[10px] font-bold border-2 ${ring} ${isCur ? 'text-amber-200 bg-amber-950/50' : b.side === 'enemy' ? 'text-rose-200/80 bg-rose-950/40' : 'text-cyan-200/80 bg-cyan-950/40'}`}>{(b.name || id).slice(0, 2)}</div>}
+                        : <div className={`w-9 h-9 rounded-full flex items-center justify-center text-[10px] whitespace-nowrap font-bold border-2 ${ring} ${isCur ? 'text-amber-200 bg-amber-950/50' : b.side === 'enemy' ? 'text-rose-200/80 bg-rose-950/40' : 'text-cyan-200/80 bg-cyan-950/40'}`}>{(b.name || id).slice(0, 2)}</div>}
                     </div>
-                    <span className={`text-[8px] leading-none max-w-[3.6rem] truncate ${isCur ? 'text-amber-300 font-semibold' : 'text-slate-500'}`}>{b.name}</span>
+                    <span className={`max-w-[6rem] truncate ${isCur ? 'text-amber-300 font-semibold' : 'text-slate-400'}`}>{i < battle.turn && !dead && '✓ '}{b.name}</span>
                   </div>
                 );
               })}
@@ -387,21 +618,20 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
         )}
 
         {/* 双方阵容 */}
-        <div className="grid grid-cols-2 gap-3 p-3 border-b border-slate-800">
-          <div className="space-y-2">
-            <div className="text-[11px] text-cyan-300 font-medium">我方</div>
-            {playerTeam.map((id) => (
-              <Card key={id} id={id} isCurrent={curId === id} isTarget={targets.includes(id)}
-                onPick={myTurn && needsTarget && isAllyTarget ? () => toggleTarget(id) : undefined} />
-            ))}
-          </div>
-          <div className="space-y-2">
-            <div className="text-[11px] text-rose-300 font-medium">敌方</div>
-            {enemyTeam.map((id) => (
-              <Card key={id} id={id} isCurrent={curId === id} isTarget={targets.includes(id)}
-                onPick={myTurn && needsTarget && !isAllyTarget ? () => toggleTarget(id) : undefined} />
-            ))}
-          </div>
+        <div className="cb-field">
+          {([playerTeam, enemyTeam]).map((team, i) => (
+            <section key={i} className="cb-team" data-side={i ? 'enemy' : 'player'} aria-label={i ? '敌方' : '我方'}>
+              <div className="cb-caption">{i ? '敌方' : '我方'} <small>{(i ? foes : friends).length} / {team.length}</small></div>
+              {team.map(id => (
+                <Card key={id} id={id} isCurrent={battle.active && curId === id}
+                  isTarget={!blocked && (target === id || selectedOffer?.targetId === id || previews.some(p => p.targetId === id)
+                    || forecasts.some(p => p.targetId === id) || (!!selectedOffer && mode === 'allEnemy' && foes.includes(id)))}
+                  predictions={forecasts.filter(p => p.targetId === id)}
+                  offer={blocked ? undefined : selectedOffer}
+                  preview={previews.find(p => p.targetId === id)} onPick={pick(id)} />
+              ))}
+            </section>
+          ))}
         </div>
 
         {/* 已展开的领域/阵法 */}
@@ -416,46 +646,43 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
           </div>
         )}
 
-        {/* 战斗日志 */}
-        <div className="flex-1 overflow-y-auto px-4 py-2 space-y-1.5 min-h-[100px] text-sm">
-          {log.length === 0 && <div className="text-slate-500 text-xs">战斗开始…</div>}
-          {log.map((e) => (
-            <div key={e.id} className={e.type === 'opening' || e.type === 'context' ? 'text-slate-300 italic' : 'text-slate-200'}>
-              {e.narration && <div>{e.narration}</div>}
-              {e.dialogue && <div className="text-cyan-200">「{e.dialogue}」</div>}
-              {e.text && <div className="text-[11px] text-slate-400">{e.text}</div>}
-            </div>
-          ))}
-        </div>
-
-        {/* 行动区 / 结算区 */}
-        <div className="border-t border-slate-700/60 bg-slate-950/60 p-3">
+        <CombatJournal key={battle.battleId} battle={battle} />
+        <div className="cb-console" data-ended={ended || undefined}>
           {battle.active && (
-            <div className="flex items-center gap-1.5 mb-2 flex-wrap">
+            <div className="cb-tools flex items-center gap-1.5 mb-2 flex-wrap">
+              {myTurn && <strong className="cb-actor">{nameOf(curId)} · 行动</strong>}
               <button onClick={() => setConfig({ autoBattle: !autoOn })} title="自动战斗：你的回合也交给本地 AI 代打（再点关闭）"
                 className={`px-2.5 py-1 rounded text-xs border ${autoOn ? 'bg-emerald-600 border-emerald-400 text-white' : 'border-slate-600 text-slate-300 hover:bg-slate-800'}`}>{autoOn ? '⏸ 自动中' : '▶ 自动'}</button>
               {[2, 4].map((sp) => (
                 <button key={sp} onClick={() => setConfig({ combatSpeed: speed === sp ? 1 : sp })} title="加快回合节奏（再点回 1x）"
                   className={`px-2.5 py-1 rounded text-xs border ${speed === sp ? 'bg-cyan-600 border-cyan-400 text-white' : 'border-slate-600 text-slate-300 hover:bg-slate-800'}`}>{sp}x</button>
               ))}
-              <button onClick={() => setConfig({ sfxOn: !sfxOn })} title="战斗音效开关"
-                className={`px-2.5 py-1 rounded text-xs border ${sfxOn ? 'bg-slate-700 border-slate-500 text-slate-200' : 'border-slate-600 text-dim/60 hover:bg-slate-800'}`}>{sfxOn ? '🔊 音效开' : '🔇 音效关'}</button>
+              {!battle.training && <button onClick={() => setConfig({ sfxOn: !sfxOn })} title="战斗音效开关"
+                className={`px-2.5 py-1 rounded text-xs border ${sfxOn ? 'bg-slate-700 border-slate-500 text-slate-200' : 'border-slate-600 text-dim/60 hover:bg-slate-800'}`}>{sfxOn ? '🔊 音效开' : '🔇 音效关'}</button>}
             </div>
           )}
-          {ended ? (
+          {failure ? (
+            <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-amber-200">
+              <span>{failure.message}</span>
+              <button onClick={failure.retry} className="rounded-md bg-cyan-700 px-3 py-2 text-white hover:bg-cyan-600">重试战斗结算</button>
+            </div>
+          ) : ended ? (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <div className={`text-sm font-semibold ${battle.victor === 'player' ? 'text-emerald-300' : 'text-rose-300'}`}>
-                  {battle.victor === 'player' ? '🎉 战斗胜利' : battle.victor === 'enemy' ? '💀 战斗失败' : '战斗结束'}
-                  {battle.endReason ? ` · ${battle.endReason}` : ''}
+                  {battle.retreat ? '已撤离' : battle.victor === 'player' ? '战斗胜利' : battle.victor === 'enemy' ? '战斗失败' : '战斗结束'}
+                  {battle.endReason && !['战斗胜利','战斗失败','战斗结束','已撤离','成功撤离'].includes(battle.endReason) ? ` · ${battle.endReason}` : ''}
                 </div>
                 <button onClick={exitCombat} className="px-4 py-1.5 rounded-md bg-cyan-600 hover:bg-cyan-500 text-white text-sm font-medium">关闭</button>
               </div>
-              {apiBusy
+              {battle.training ? <div className="text-xs">演练已结束，关闭后可查看战报或更换对手。</div> : apiBusy
                 ? <div className="text-[11px] text-amber-300/90 animate-pulse">📝 {apiStatus || '战斗总结生成中…'}——生成后会写入输入框，可直接关闭、稍后再发。</div>
-                : <div className="text-[11px] text-slate-400">战斗结果已写入输入框，确认/编辑后发送即可续写正文。</div>}
+                : <div className="text-[11px] text-slate-400">战斗结果已写入输入框，可编辑后发送。开始编辑后，后续战报不会替换草稿。</div>}
+              {arenaOpponent && battle.initialState[arenaOpponent] && battle.victor === 'player' && (
+                <div className="text-xs text-amber-200">正在生成竞技场奖励。现在关闭将直接领取保底奖励。</div>
+              )}
               <EndStats battle={battle} />
-              <Disposal battle={battle} />
+              {!battle.training && <Disposal battle={battle} />}
             </div>
           ) : myTurn && stunned ? (
             <div className="flex items-center justify-between">
@@ -464,52 +691,76 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
             </div>
           ) : myTurn && charging ? (
             <div className="flex items-center justify-between gap-2">
-              <div className="text-sm text-amber-300">🔋 蓄力「{charging.name}」中（还需 {charging.turnsLeft} 回合）</div>
+              <div className="text-sm text-amber-300">蓄力「{charging.name}」· 还需 {charging.turnsLeft} 回合，每回合 {charging.epPerTurn} EP
+                {curActor.curEp < charging.epPerTurn && ' · EP 不足，请中断蓄力'}
+              </div>
               <div className="flex gap-2 shrink-0">
                 <button onClick={() => onPlayerAction('cancel', [])} className="px-3 py-1.5 rounded-md bg-slate-600 hover:bg-slate-500 text-white text-sm">中断</button>
-                <button onClick={() => onPlayerAction('charge', charging.targetIds)}
-                  className="px-5 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium">
+                <button disabled={curActor.curEp < charging.epPerTurn} onClick={() => onPlayerAction('charge', charging.targetIds)}
+                  className="px-5 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium disabled:opacity-40">
                   {charging.turnsLeft <= 1 ? '🔥 释放大招' : '继续蓄力'}
                 </button>
               </div>
             </div>
           ) : myTurn ? (
-            <div className="space-y-2">
+            <div className="cb-commands">
               {canTakeOver && (
                 <div className="text-[11px] text-amber-300 bg-amber-950/40 border border-amber-600/30 rounded px-2 py-1">🎮 来宾挂机，你已接手「{battle.initialState[curId]?.name ?? curId}」——可替其出手（其回归后自动收回控制权）</div>
               )}
-              <div className="flex items-center justify-between">
-                <div className="text-[11px] text-cyan-300">当前出手：{battle.initialState[curId]?.name ?? curId}</div>
-                {canUndo && onUndo && (
-                  <button onClick={onUndo} className="text-[11px] text-slate-400 hover:text-amber-300 underline decoration-dotted">↩ 撤销上一手</button>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(['attack', 'skill', 'item', 'defend', 'protect', 'flee'] as CombatActionKind[]).map((a) => {
+              {!!power?.forms.length && !apiBusy && !autoOn &&
+                <BattleForms battle={battle} power={power} onChanged={() => { setSkillId(''); setTargets([]); }} />}
+              <div className="cb-actions" data-duel={duel}>
+                {availableActions.map(a => {
                   const Ic = combatIconFor(a);
+                  const reason = a === 'protect' && !teammates.length ? '没有可保护的队友'
+                    : a === 'skill' && silenced ? '沉默中，暂时无法施放技能'
+                    : a === 'skill' && !activeSkills.length ? '没有主动技能'
+                    : a === 'item' && !usableItems.length ? '没有可用的战斗道具' : undefined;
                   return (
-                  <button key={a} onClick={() => { setAction(a); setTargets([]); }}
-                    className={`px-3 py-1 rounded-md text-sm border inline-flex items-center gap-1 ${action === a ? 'bg-cyan-600 border-cyan-400 text-white' : 'border-slate-600 text-slate-300 hover:bg-slate-800'}`}>
-                    {Ic && <Ic className="text-[15px] opacity-90" />}{actLabel(a)}
-                  </button>
+                    <button key={a} type="button" onClick={() => setAction(a)} aria-pressed={action === a}
+                      disabled={!!reason} title={reason} data-kind={a}>
+                      {Ic && <Ic />}{actLabel(a)}
+                    </button>
                   );
                 })}
               </div>
+              {silenced && <div className="cb-warning">沉默中，暂时无法施放技能</div>}
+              {!!quickSkills.length && !silenced && action !== 'item' && (
+                <div className="cb-quick" aria-label="快捷技能" data-full={quickSkills.length === 4 && quickSkills.every(s => offers.has(s.id)) || undefined}>
+                  {quickSkills.map(s => {
+                    const lock = skillLock(s);
+                    const spec = offers.get(s.id);
+                    return (
+                      <button type="button" key={s.id} aria-pressed={selectedSkill?.id === s.id} disabled={!!lock}
+                        data-special={!!spec || undefined} title={[s.name, lock, spec?.hint || s.effect].filter(Boolean).join(' · ')} onClick={() => chooseSkill(s.id)}>
+                        <b>{s.name}</b><span>{lock || costLabel(s)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {action === 'skill' && (() => {
                 // 单个技能 <option>（keyPrefix 防「最近使用」与分类组重 key；value 相同时 select 选中首个匹配，无碍）
-                const skillOpt = (s: any, kp = '') => { const cd = skillCd(s.id); const rc = rcOf(s); const g = gateOf(s); const ec = epCostOf(s); return (
-                  <option key={kp + s.id} value={s.id} disabled={cd > 0 || resBlocked(s) || epShort(s)}>{s.name}{s.level ? ` · ${s.level}` : ''}{ec > 0 ? ` ⚡${ec}EP${epShort(s) ? '·不足' : ''}` : ''}{rc ? ` ⚡${rc.name}${rc.amount}${rc.avail < rc.amount ? `·不足(${rc.avail})` : ''}` : ''}{g ? ` 🔒${g.name}≥${g.amount}${g.avail < g.amount ? `·未达(${g.avail})` : ''}` : ''}{isChargeSkill(s) ? ' 🔋蓄力' : ''}{isDomainSkillUI(s) ? ' 🌀领域' : ''}{cd > 0 ? ` ⏳冷却${cd}` : ''}</option>
+                const skillOpt = (s: Skill, kp = '') => { const lock = skillLock(s); const rc = rcOf(s); const g = gateOf(s); const spec = offers.get(s.id); return (
+                  <option key={kp + s.id} value={s.id} disabled={!!lock}>
+                    {[s.name, s.level, !spec?.pending && costLabel(s), rc && rc.name + ' ' + rc.avail + '/' + rc.amount,
+                      g && g.name + ' ≥ ' + g.amount, !spec && isChargeSkill(s) && '蓄力', !spec && isDomainSkill(s) && '领域', lock].filter(Boolean).join(' · ')}
+                  </option>
                 ); };
                 // 技能多（≥8）才分组：⏱最近使用（lastSkillIds）+ 攻/辅/控 optgroup；少时平铺不打扰
                 const grouped = activeSkills.length >= 8;
-                const recent = grouped ? (curActor?.lastSkillIds ?? []).map((id) => activeSkills.find((s) => s.id === id)).filter(Boolean) as any[] : [];
-                const groups = grouped ? activeSkills.reduce((acc: Record<'atk' | 'ctrl' | 'sup', any[]>, s: any) => { acc[skillClass(s)].push(s); return acc; }, { atk: [], ctrl: [], sup: [] }) : null;
+                const recent = grouped ? quickSkills.filter(s => curActor?.lastSkillIds?.includes(s.id)) : [];
+                const groups = grouped ? activeSkills.reduce((acc: Record<'atk' | 'ctrl' | 'sup' | 'special', Skill[]>, s) => {
+                  acc[offers.has(s.id) ? 'special' : skillClass(s)].push(s);
+                  return acc;
+                }, { atk: [], ctrl: [], sup: [], special: [] }) : null;
                 return (
-                  <select value={skillId} onChange={(e) => { setSkillId(e.target.value); setTargets([]); }}
+                  <select aria-label="全部技能" value={skillId} onChange={e => chooseSkill(e.target.value)}
                     className="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-sm text-slate-200">
                     <option value="">— 选择技能 —</option>
                     {groups ? (<>
                       {recent.length > 0 && <optgroup label="⏱ 最近使用">{recent.map((s) => skillOpt(s, 'r_'))}</optgroup>}
+                      {groups.special.length > 0 && <optgroup label="特殊能力">{groups.special.map(s => skillOpt(s))}</optgroup>}
                       {groups.atk.length > 0 && <optgroup label="⚔ 攻击">{groups.atk.map((s) => skillOpt(s))}</optgroup>}
                       {groups.sup.length > 0 && <optgroup label="✨ 增益/治疗">{groups.sup.map((s) => skillOpt(s))}</optgroup>}
                       {groups.ctrl.length > 0 && <optgroup label="🕸 控制/减益">{groups.ctrl.map((s) => skillOpt(s))}</optgroup>}
@@ -519,7 +770,7 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
               })()}
               {action === 'item' && (
                 usableItems.length > 0 ? (
-                  <select value={itemId} onChange={(e) => { setItemId(e.target.value); setTargets([]); }}
+                  <select aria-label="战斗道具" value={itemId} onChange={e => setItemId(e.target.value)}
                     className="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-sm text-slate-200">
                     <option value="">— 选择道具 —</option>
                     {usableItems.map((i: any) => (
@@ -530,38 +781,22 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                   <div className="text-xs text-slate-500">没有可用于战斗的道具（炸弹/药剂/丹药等）。</div>
                 )
               )}
-              {(() => {   // 出手预览（P0·数字可见）：与引擎同链的无副作用预估——未选目标时对首个存活敌人估算
-                const pv = (action === 'attack' || (action === 'skill' && selSkill && !epShort(selSkill)))
-                  ? previewAction(battle, curId!, targets[0], action === 'skill' ? (selSkill as any) : undefined)
-                  : null;
-                if (!pv) return null;
-                const pvName = battle.initialState[pv.targetId]?.name ?? '';
-                const txt = pv.kind === 'damage'
-                  ? `预计对${isAoe ? '敌方各' : ` ${pvName} `}造成 ~${pv.total}${pv.hits > 1 ? `（${pv.hits} 段）` : ''}${pv.critTotal ? ` · 暴击 ~${pv.critTotal}（${Math.round(pv.critChance * 100)}%）` : ''}${pv.executeReady ? ' · ☠️已入斩杀线' : ''}${pv.chargeRounds ? ` · 需先蓄力 ${pv.chargeRounds} 回合` : ''}`
-                  : pv.kind === 'heal'
-                  ? `预计回复 ${pvName} ~${pv.total} HP`
-                  : `预计获得护盾 ~${pv.total}`;
-                return <div className="text-[11px] text-amber-300/90" title="按当前双方属性/状态/被动实时预估（与结算公式同源；不含护盾吸收与触发追加）">📐 {txt}</div>;
-              })()}
-              <div className="flex items-center justify-between">
-                <div className="text-xs text-slate-400">
-                  {isAoe
-                    ? `群体技能 · ${isAllyTarget ? '我方全体' : '敌方全体'}（自动命中）`
-                    : isSelfCast
-                    ? '自身增益（无需目标）'
-                    : isDomain
-                    ? '展开领域（笼罩全场，无需目标）'
-                    : action === 'item' && selItem && itemAoe
-                    ? `范围道具 · ${itemToEnemy ? '敌方全体' : '我方全体'}（自动命中）`
-                    : needsTarget
-                    ? (targets.length ? `${isProtect ? '保护' : '目标'}：${battle.initialState[targets[0]]?.name ?? targets[0]}` : `点上方${isAllyTarget ? '我方' : '敌方'}角色卡选${isProtect ? '要保护的队友（本回合替其挡下来袭）' : isAllyTarget ? '目标（给队友/自己加增益）' : action === 'item' ? '目标（投向敌人）' : '目标'}`)
-                    : action === 'item' ? '选择一件道具' : action === 'defend' ? '本回合承伤减半 · 回复 EP' : '尝试脱离战斗'}
-                </div>
-                <button onClick={confirm}
-                  disabled={(action === 'skill' && (!skillId || resBlocked(selSkill) || (!!selSkill && epShort(selSkill)))) || (action === 'item' && !itemId) || (needsTarget && targets.length === 0)}
-                  className="px-5 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium">
-                  出手
-                </button>
+              {action === 'skill' && offers.size > 0 && <details className="cb-rules">
+                <summary>特殊能力说明{[...offers.values()].some(s => s.pending) ? ' · 含待适配能力' : ''}</summary>
+                {activeSkills.filter(s => offers.has(s.id)).map(s => {
+                  const offer = offers.get(s.id)!;
+                  const lock = skillLock(s);
+                  return <p key={s.id}><b>{s.name}</b>　{!offer.pending && costLabel(s) + '　'}{offer.hint}
+                    {lock && !offer.pending && <span className="cb-warning">　{lock}</span>}</p>;
+                })}
+              </details>}
+              <div className="cb-confirm">
+                <div aria-live="polite">{hint()}</div>
+                {canUndo && onUndo && !autoOn && mpMode !== 'guest' &&
+                  <button type="button" className="cb-undo" onClick={onUndo}>
+                    {preparedCombatHand(battle) ? '撤销形态切换' : '撤销上一手'}
+                  </button>}
+                <button type="button" className="cb-go" onClick={confirm} disabled={blocked} data-flee={action === 'flee'}>出手</button>
               </div>
             </div>
           ) : (

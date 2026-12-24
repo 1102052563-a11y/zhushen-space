@@ -3,20 +3,19 @@ import type { FactionRecord } from '../store/factionStore';
 import type { Skill, Talent, Title, SubProfession } from '../store/characterStore';
 import { gradeToNum, type InventoryItem, type CurrencyWallet } from '../store/itemStore';
 import type { PlayerProfile, PlayerAttrs } from '../store/playerStore';
-import { effectiveResource, lvFromRealm, fullMaxHp, fullMaxEp, computeDerived, realAttrMult, attrCapForTier, ratioOf, hpCoefOf, epCoefOf, vitalFormula, npcBaseAttrs } from './derivedStats';
-import { effectiveAttrs, withAttrDelta } from './attrBonus';
-import { effectiveCombatStat } from './enhanceEngine';
-import { playerTreeAttrBonus, playerGrowthSummary } from '../store/skillTreeStore';
-import { playerTeamAttrBonus, playerTeamPerkAbilities } from '../store/adventureTeamStore';
+import { effectiveResource, lvFromRealm, ratioOf, hpCoefOf, epCoefOf, vitalFormula, npcBaseAttrs } from './derivedStats';
+import { withAttrDelta } from './attrBonus';
+import { playerGrowthSummary } from '../store/skillTreeStore';
+import { playerCombatStats, npcCombatStats } from './combatStats';
 import { bioInnate, bioPower, bioStrengthLabel } from './bioStrength';
 import { dispositionLine } from './dispositionGuard';
-import { useResource } from '../store/resourceStore';
-import { playerResourceMax } from './playerVitals';
+import { narrativePower } from './narrativePower';
 import { isCompanionTag, ownerOf } from './petEvolution';
 import { useGemSets } from '../store/gemSetStore';
 import { useEquipSets } from '../store/equipSetStore';
 import { gemSetName } from './gemSets';
-import { setAttrEntries, setDetailLines } from './setBonus';
+import { setDetailLines } from './setBonus';
+import { canLean, type LeanScene } from './promptBudget';
 
 /* ── 套装（宝石套装 + 锻造装备套装）→ 注入正文的两样东西（均走 setBonus 单一口径）──
    ① setAttrEntries：把套装六维加成包成合成"装备条目"并入有效六维——与属性面板/战斗 buildCombatant 完全同口径。
@@ -48,12 +47,8 @@ function equippedTitleLine(titles: Title[] | undefined): string | undefined {
 }
 
 /* ════════════════════════════════════════════
-   结构化档案召回（structured recall）
-   把主角 + 在场/相关 NPC 的「完整档案 + 技能 + 装备」序列化成
-   <在场与相关档案> system 块，注入主正文，让叙事看得见结构化设定。
-   - 主角必含；NPC 取 maxNpcs 个（LLM 预测下回合相关 / 本地在场优先兜底）
-   - 上限只作用于**主角**：技能取 maxSkills、装备取 maxItems；被选中的 NPC 给全量（所有技能/天赋/装备），不截断
-   - 一律排除 addedAt/numeric 原始结构等 UI/内部字段
+   人物、能力与物品的序列化工具。剧情选项可读取完整主角卡。
+   正文只用单行序列化函数，名单和数量由 storyMemory/storyIndex 统一决定。
 ════════════════════════════════════════════ */
 
 export interface RecallLimits {
@@ -148,7 +143,7 @@ function gradeOf(numeric?: Record<string, unknown>): number {
   return typeof g === 'number' ? g : 0;
 }
 /* 副职业 → 紧凑行（名称[档位 进度%] 配方:名(进度%)…）*/
-function subProfLines(list: SubProfession[] | undefined): string[] {
+export function subProfLines(list: SubProfession[] | undefined): string[] {
   return (list ?? []).map((p) => {
     const recs = (p.recipes ?? []).map((r) => `${r.name}(${r.progress ?? 0}%)`).join('、');
     return `    · ${p.name}[${p.tier} ${p.progress ?? 0}%]${recs ? ` ${p.recipeLabel || '配方'}:${recs}` : ''}`;
@@ -163,7 +158,7 @@ function numericOf(it: InventoryItem | NpcOwnedItem): Record<string, unknown> | 
 /* ── 单条技能 → 全量可读行（排除 addedAt / numeric 原始结构等 UI/内部字段）──
    注：**手动编辑表单能改的字段必须全注入**，否则改了品级/类型/目标/伤害/属性加成/标签
    却没进正文 → AI 仍按历史里的旧值描述（"改了正文依旧是老的"的根因）。 */
-function skillLine(s: Skill): string {
+export function skillLine(s: Skill): string {
   const parts = [`「${s.name}」`, s.level && `[${s.level}]`, s.rarity && `·${s.rarity}`, s.skillType && `·${s.skillType}`].filter(Boolean);
   const tail: string[] = [];
   if (s.cooldown) tail.push(`冷却:${s.cooldown}`);
@@ -180,7 +175,7 @@ function skillLine(s: Skill): string {
 }
 
 /* ── 单条天赋 → 全量可读行（同理：编辑表单能改的等级/属性加成也要注入）── */
-function talentLine(t: Talent): string {
+export function talentLine(t: Talent): string {
   const head = `「${t.name}」${t.rarity ? `·${t.rarity}级` : ''}${t.category ? `·${t.category}` : ''}${t.level ? `·${t.level}` : ''}`;
   const body = [t.source && `来源:${t.source}`, t.desc, t.effect && `效果:${t.effect}`, t.attrBonus && `属性加成:${t.attrBonus}`, t.note && `备注:${t.note}`].filter(Boolean).join('；');
   return `    · ${head}${body ? ` — ${body}` : ''}`;
@@ -219,7 +214,7 @@ function playerItemLine(it: InventoryItem): string {
 
 /* ── 主角物品 → 全量行（被「用户输入提到」或「当前已装备」时用）：名称/类型/品级/数量/已装备槽 + 杀敌/词缀/效果/标签；
    **省去 外观/获得途径/备注/简介**（装备与非装备一致，对叙事无用、占 token）。── */
-function playerItemFullLine(it: InventoryItem): string {
+export function playerItemFullLine(it: InventoryItem): string {
   const enh = it.enhanceLevel ? ` +${it.enhanceLevel}` : '';      // 强化等级（攻防已按此放大，正文别当没强化过）
   const head = `「${it.name}」${enh}${(it.category || it.gradeDesc) ? `[${[it.category, it.gradeDesc].filter(Boolean).join('·')}]` : ''}`;
   const marks: string[] = [];
@@ -256,6 +251,42 @@ function block(label: string, lines: string[]): string {
   return lines.length ? `  ${label}：\n${lines.join('\n')}` : `  ${label}：（无）`;
 }
 
+// 只限制普通正文的可选详情。战斗、物品操作、任务等需要核对原始资料的回合沿用原档案。
+const CARD_BUDGET = {
+  fast:      { player: 3, npc: 1, names: 120, bio: 160 },
+  balanced:  { player: 5, npc: 3, names: 240, bio: 320 },
+  immersive: { player: 8, npc: 5, names: 480, bio: 640 },
+};
+function cardBudget(scene?: LeanScene) {
+  if (!scene || !canLean(scene)) return;
+  return CARD_BUDGET[scene.mode];
+}
+
+// 常规匹配刻意忽略单字，压缩长列表时额外保护本轮原文里确实出现的单字名。
+function pinnedNames<T extends { name: string }>(list: T[], text?: string): Set<T> {
+  const pinned = new Set(namesMentionedIn(list, text));
+  if (text) for (const x of list) if (x.name?.length === 1 && text.includes(x.name)) pinned.add(x);
+  return pinned;
+}
+
+// 以完整条目为单位折叠，绝不截断名称、等级或数量；未列出的条目仍属于原档案。
+function shortList<T>(list: T[], label: (x: T) => string, chars: number, noun: string): string {
+  const shown: string[] = [];
+  for (const x of list) {
+    const name = label(x);
+    chars -= name.length + (shown.length ? 1 : 0);
+    if (chars < 0) break;
+    shown.push(name);
+  }
+  const skipped = list.length - shown.length;
+  if (skipped) shown.push(`另有${skipped}项未列出`);
+  return `    · ${noun}简表：${shown.join('、')}`;
+}
+
+const skillName = (s: Skill) => `「${s.name}」${s.level ? `[${s.level}]` : ''}`;
+const talentName = (t: Talent) => `「${t.name}」`;
+const itemName = (it: InventoryItem | NpcOwnedItem) => `「${it.name}」${(it.quantity ?? 1) > 1 ? `×${it.quantity}` : ''}`;
+
 /* ── 主角档案卡（必含）── */
 export function serializePlayerCard(
   profile: PlayerProfile,
@@ -272,6 +303,7 @@ export function serializePlayerCard(
   userInput?: string,   // 仅本轮「用户输入」原文：精简物品栏模式下据此判定「提到的物品」（缺省回退 context）
   leanItems?: boolean,  // true=叙事回忆「精简物品栏」：用户输入提到的 + 当前已装备 → 全量信息，其余整背包 → 仅名称
   allItems?: boolean,   // true=「全部物品栏」：所有类别（装备/材料/消耗品/法宝/杂物/任务…）全量注入（含效果），供「剧情选项」据此设计用物的行动
+  scene?: LeanScene,
 ): string {
   const id = ['姓名:' + (profile.name || '主角'),
     profile.gender && `性别:${profile.gender}`,
@@ -289,37 +321,22 @@ export function serializePlayerCard(
   ].filter(Boolean).join(' | ');
   const a = profile.attrs;
   const pEqp = items.filter((it) => it.equipped);
-  // HP/EP 上限的基 = 基础 + 技能树 + 冒险团团队六维(体/智→HP/EP)，团队增益里的「生命/法力上限+N」并入天赋（与 App.playerMaxHp/EP、属性面板同口径，技能树加的体质/智力同步抬高上限）
-  const hpBase = withAttrDelta(withAttrDelta(withAttrDelta(a, playerTreeAttrBonus('B1')), playerTeamAttrBonus()), profile.realAttrs);   // +真实属性点直加(realAttrs)：AI 看到的血量与面板/战斗同尺度
-  const hpTalents = [...(talents ?? []), ...playerTeamPerkAbilities()];
-  const rmP = realAttrMult(profile.tier, profile.level);   // 四阶起 HP/EP×5（AI 看到的血量与面板/战斗同尺度）
+  const { attrs: effA, derived, maxHp: pMaxHp, maxEp: pMaxEp } = playerCombatStats(profile, pEqp, skills, talents);
   const pRatio = ratioOf(profile);   // 主角自定义转化比（多属性系数表；空=默认 体×20→HP / 智×15→EP）
   const pHpForm = vitalFormula(hpCoefOf(pRatio));   // HP 换算式（多属性混合，如 体×10+智×5）
   const pEpForm = vitalFormula(epCoefOf(pRatio));   // EP 换算式
-  const pMaxHp = fullMaxHp(hpBase, pEqp, skills, hpTalents, rmP, pRatio);
-  const pMaxEp = fullMaxEp(hpBase, pEqp, skills, hpTalents, rmP, pRatio);
-  // 有效六维 = 基础 + 装备/技能/天赋 + 技能树 + 团队 + **套装(宝石套装/锻造套装)** 加成（与属性面板/战斗/骰子完全一致；注入正文用实战值，并标注基础值）
-  const pEqpForAttr = [...pEqp, ...setAttrEntries(pEqp)];   // 套装档六维包成合成"装备条目"（同 PlayerSidebar.equipForAttr / combatEngine.buildCombatant）；此前漏了 → AI 看到的六维比面板低
-  const effA = effectiveAttrs(hpBase, skills, talents, pEqpForAttr, attrCapForTier(profile.tier, profile.level));   // 用 hpBase（已含真实属性点直加 realAttrs + 技能树 + 团队）→ 注入六维=面板「真实属性」+装备/技能/天赋，不再漏 realAttrs
-  // 衍生攻防（与属性面板同式：有效六维 + 等级 + 已装备品级）
-  const derived = computeDerived(effA, profile.level, pEqp.map((it) => ({ category: it.category as string, grade: (it.numeric?.grade as number) ?? gradeToNum(it.gradeDesc), combatStat: effectiveCombatStat(it) })));   // 攻防按强化等级放大，AI 看到的与面板/战斗一致
   const aReal = withAttrDelta(a, profile.realAttrs);   // 真实属性 = 基础六维 + 真实属性点直加(realAttrs)；四阶起面板即此
   const faP = (k: keyof PlayerAttrs) => { if (!a) return ''; return effA[k] === aReal[k] ? `${effA[k]}` : `${effA[k]}(基${aReal[k]})`; };
-  // 自定义能量条（玩家自设·纯剧情资源）：注入当前值/上限 + 一行更新规则，让 AI 按语义驱动
-  const injectRes = useResource.getState().resources.filter((r) => r.inject !== false);
-  const resLines = injectRes.length ? [
-    `【自定义能量条·剧情资源】以下为玩家自设的额外资源条，请结合剧情按各自语义增减：用 <state> 写 \`res.B1.<key> += N\` / \`-= N\` / \`= N\` 改其当前值（**只改这些已存在的条**，勿写上限、勿改名、勿自创新条；上限由前端算）`,
-    ...injectRes.map((r) => { const rmax = playerResourceMax(r); return `· ${r.name}(key=${r.id}): ${Math.min(Math.max(0, r.cur ?? 0), rmax)}/${rmax}${r.desc ? `｜含义/涨落：${r.desc}` : ''}`; }),
-  ] : [];
+  // 行动建议只读取资源和形态，不能结算。
   const growth = playerGrowthSummary('B1', profile.level, profile.tier);   // 技能树成长方向摘要（供剧情呼应）
   const stat = [
     `HP:${effectiveResource(game.hp, game.maxHp, pMaxHp)}/${pMaxHp}（满状态上限=${pMaxHp}，已含${pHpForm}（四阶起真实属性×5）及天赋/装备/技能/技能树/团队全部加成，前端实算；回满/满血即回到 ${pMaxHp}，勿按基础六维自行重算、勿沿用历史旧上限${profile.hpLabel ? `；正文叙述称「${profile.hpLabel}」，状态行/指令仍写 HP` : ''}）`,
     `EP:${effectiveResource(game.mp, game.maxMp, pMaxEp)}/${pMaxEp}（满状态上限=${pMaxEp}，已含${pEpForm}（四阶起×5）及天赋/装备/技能/技能树/团队全部加成，前端实算；回满即回到 ${pMaxEp}，勿自行重算、勿沿用历史旧上限${profile.epLabel ? `；正文叙述称「${profile.epLabel}」，状态行/指令仍写 EP` : ''}）`,
     game.san != null && `SAN:${game.san}/${game.maxSan ?? '?'}`,
-    ...resLines,
+    narrativePower(),
     a && `六维(实战值=基础+装备/宝石/套装/技能/天赋/技能树/团队全部加成,括号内为基础值): 力${faP('str')} 敏${faP('agi')} 体${faP('con')} 智${faP('int')} 魅${faP('cha')} 幸${faP('luck')}`,
     a && `（真实属性口径·重要：四阶起上方六维即「真实属性」，勿÷80换算；1点真实≈5点普通之效、判定享绝对优先；一~三阶为普通属性≤99）`,
-    a && `衍生属性(由含加成的实战六维+已装备品级现算): 物攻${derived.patk} 物防${derived.pdef} 法攻${derived.matk} 法防${derived.mdef}`,
+    a && `衍生属性(已含阶位倍率和装备攻防): 物攻${derived.patk} 物防${derived.pdef} 法攻${derived.matk} 法防${derived.mdef}`,
     a && `生物强度(前端按六维机械判定,勿改): ${bioStrengthLabel(bioInnate(a, profile.tier, profile.level), bioPower(effA, profile.tier, profile.level))}`,
     (profile.attrPoints != null || profile.realAttrPoints != null) &&
       `属性点:${profile.attrPoints ?? 0} | 真实属性点:${profile.realAttrPoints ?? 0}（⚠最新余额·唯一真相，遵【属性点·唯一真相铁则】：玩家在前端面板自行加点消耗，勿复读旧剩余、勿自行增减）`,
@@ -344,12 +361,17 @@ export function serializePlayerCard(
   ].filter(Boolean).join('\n  ');
 
   // 技能：开了 API 选取(pick.skills)→按 API 选的名字注入；否则本地 pickTop(品阶/新近) 兜底（API 给的名都没匹配上也回退本地，避免空）
-  let skillSel = matchByName(skills, pick?.skills, limits.maxSkills);
-  if (!skillSel.length) skillSel = pickTop(skills, limits.maxSkills, skillScore);
+  const budget = leanItems && !allItems ? cardBudget(scene) : undefined;
+  const text = userInput ?? context;
+  const pickedSkills = matchByName(skills, pick?.skills, limits.maxSkills);
+  const skillSel = pickedSkills.length ? [...pickedSkills] : pickTop(skills, limits.maxSkills, skillScore);
   // 护栏：**仅按【用户输入】**字面喊到的技能强制并入（置顶去重，不受 maxSkills 上限约束）——治"玩家都喊技能名了还不注入"。
   // ⚠只扫 userInput、不扫整段正文：正文一提到一堆技能名就会全绕过 maxSkills → 注入"一大堆"违背上限设定（与物品护栏同口径·见下方 leanItems）。
-  for (const s of namesMentionedIn(skills, userInput ?? context)) if (!skillSel.includes(s)) skillSel.unshift(s);
-  const topSkills = skillSel.map(skillLine);
+  const mentionedSkills = budget ? pinnedNames(skills, text) : new Set(namesMentionedIn(skills, text));
+  for (const s of mentionedSkills) if (!skillSel.includes(s)) skillSel.unshift(s);
+  const topSkills = topWithRest(skillSel, 0, skillLine, skillName, '技能', budget && {
+    count: budget.player, chars: budget.names, keep: new Set([...pickedSkills, ...mentionedSkills]),
+  });
   // 物品/装备注入——两种模式：
   //  · 精简物品栏(leanItems，叙事回忆用)：本轮【用户输入】提到的 + 当前已装备 → 全量信息；其余整背包 → 仅名称（省 token，AI 仍知道"有这东西"）。
   //  · 默认(plot/同人/事实判定等)：旧行为——top 装备(API/pickTop, 限 maxItems) + 全部材料/消耗品 全量；其它类不注入。
@@ -357,10 +379,17 @@ export function serializePlayerCard(
   let matConItems: string[] = [];
   let nameOnlyItems: string[] = [];
   if (leanItems) {
-    const mentioned = new Set(namesMentionedIn(items, userInput ?? context));   // 仅按「用户输入」判定提到（缺省回退 context）
+    const mentioned = budget ? pinnedNames(items, text) : new Set(namesMentionedIn(items, text));
     const fullSet = items.filter((it) => it.equipped || mentioned.has(it)).sort((x, y) => itemScore(y) - itemScore(x));
     equipItems = fullSet.map(playerItemFullLine);
-    nameOnlyItems = items.filter((it) => !it.equipped && !mentioned.has(it)).map(nameOnlyItemLine);
+    const rest = items.filter((it) => !it.equipped && !mentioned.has(it));
+    if (budget && rest.length > budget.player * 2) {
+      const keep = new Set(matchByName(rest, pick?.items, limits.maxItems));
+      for (const it of rest) if (it.category === '重要物品') keep.add(it);
+      nameOnlyItems = [...keep].map(nameOnlyItemLine);
+      const tail = rest.filter((it) => !keep.has(it));
+      if (tail.length) nameOnlyItems.push(shortList(tail, itemName, budget.names * 2, '物品'));
+    } else nameOnlyItems = rest.map(nameOnlyItemLine);
   } else if (allItems) {
     // 全部物品栏：所有类别全量（含效果），不设上限——供「剧情选项」据手中物品/装备设计行动
     const EQUIP_CATS = new Set<string>(['武器', '防具', '饰品']);
@@ -378,7 +407,8 @@ export function serializePlayerCard(
     equipItems = equipSel.map(playerItemLine);
     matConItems = items.filter((it) => it.category === '材料' || it.category === '消耗品').map(playerItemLine);
   }
-  const talLines = talents.slice().sort((x, y) => talentScore(y) - talentScore(x)).map(talentLine);
+  const talLines = topWithRest(talents.slice().sort((x, y) => talentScore(y) - talentScore(x)), 0, talentLine, talentName, '天赋',
+    budget && { count: budget.player, chars: budget.names, keep: pinnedNames(talents, text) });
 
   const titleLine = equippedTitleLine(titles);
   const spLines = subProfLines((subProfs ?? []).slice(0, limits.maxSubProfs ?? 4));
@@ -397,9 +427,20 @@ export function serializePlayerCard(
   ].filter(Boolean).join('\n');
 }
 
-/* 取前 cap 条全量 + 其余仅列名称（cap<=0 或未超上限 → 全量）。用于 NPC 技能/物品/天赋限量：
-   重要项照给全效果，长尾折成一行"其余 N 个(仅名称)"——AI 仍知其存在但不吃 token。 */
-function topWithRest<T>(sorted: T[], cap: number, full: (x: T) => string, nameOf: (x: T) => string, noun: string): string[] {
+/* 原有每类上限优先；普通正文另设详情和简表预算，点名/装备等必保条目例外。 */
+function topWithRest<T>(sorted: T[], cap: number, full: (x: T) => string, nameOf: (x: T) => string, noun: string,
+  lean?: { count: number; chars: number; keep: Set<T> }): string[] {
+  if (lean) {
+    const count = cap > 0 ? Math.min(cap, lean.count) : lean.count;
+    const top: string[] = [];
+    const rest: T[] = [];
+    sorted.forEach((x, i) => {
+      if (i < count || lean.keep.has(x)) top.push(full(x));
+      else rest.push(x);
+    });
+    if (rest.length) top.push(shortList(rest, nameOf, lean.chars, noun));
+    return top;
+  }
   if (cap <= 0 || sorted.length <= cap) return sorted.map(full);
   const top = sorted.slice(0, cap).map(full);
   const rest = sorted.slice(cap);
@@ -415,6 +456,8 @@ export function serializeNpcCard(
   titles?: Title[],
   subProfs?: SubProfession[],
   limits?: RecallLimits,
+  userInput?: string,
+  scene?: LeanScene,
 ): string {
   const flags = [npc.isDead && '已死亡', npc.onScene ? '在场' : '离场'].filter(Boolean).join('·');
   // 卡片头按标签分流：宠物/召唤物/随从不再顶着"# NPC"名头注入——标签埋在卡片中段常被忽视，AI 会把宠物当普通NPC演绎（独立社交/自行成长/另建新档）
@@ -433,35 +476,36 @@ export function serializeNpcCard(
   ].filter(Boolean).join(' | ');
   const a = npc.attrs;
   const nEqp = (npc.items ?? []).filter((it) => it.equipped) as any;
-  // 有效六维 = 基础 + 装备/宝石/套装/技能/天赋加成（与 NPC 详情面板、战斗 buildCombatant 一致；注入正文用实战值，并标注基础值）
-  // NPC 也能镶嵌宝石 / 拿到套装部件（赠予·交易）→ 套装档六维同口径并入，别让正文看到的比战斗低。
-  const nEqpForAttr = [...(nEqp as any[]), ...setAttrEntries(nEqp)] as any;
-  const effA = a ? effectiveAttrs(npcBaseAttrs(npc), skills, talents, nEqpForAttr, attrCapForTier(npc.realm, lvFromRealm(npc.realm))) : undefined;   // npcBaseAttrs=attrs+真实属性点直加(realAttrs)：注入六维不再漏真实属性
+  const stats = a ? npcCombatStats(npc, skills, talents) : undefined;
+  const effA = stats?.attrs;
   const aRealN = a ? npcBaseAttrs(npc) : undefined;   // NPC 真实属性 = attrs + realAttrs 直加
   const faN = (k: keyof PlayerAttrs) => { if (!a || !effA || !aRealN) return ''; return effA[k] === aRealN[k] ? `${effA[k]}` : `${effA[k]}(基${aRealN[k]})`; };
-  const rmN = realAttrMult(npc.realm, lvFromRealm(npc.realm));   // 四阶起 HP/EP×5
   const nRatio = ratioOf(npc);   // NPC 自定义转化比（多属性系数表；空=默认 体×20 / 智×15）
   const nHpForm = vitalFormula(hpCoefOf(nRatio)), nEpForm = vitalFormula(epCoefOf(nRatio));
-  const nMaxHp = a ? fullMaxHp(npcBaseAttrs(npc), nEqp, skills, talents, rmN, nRatio) : 0;   // npcBaseAttrs=attrs+真实属性点直加(realAttrs)
-  const nMaxEp = a ? fullMaxEp(npcBaseAttrs(npc), nEqp, skills, talents, rmN, nRatio) : 0;
-  const nDerived = a && effA ? computeDerived(effA, lvFromRealm(npc.realm), nEqp.map((it: any) => ({ category: it.category as string, grade: (it.numeric?.grade as number) ?? gradeToNum(it.gradeDesc), combatStat: effectiveCombatStat(it) }))) : undefined;
+  const nMaxHp = stats?.maxHp ?? 0, nMaxEp = stats?.maxEp ?? 0;
+  const nDerived = stats?.derived;
   const stat = [
     a && `HP:${effectiveResource(npc.hp, npc.maxHp, nMaxHp)}/${nMaxHp}（上限=${nHpForm}，自动算）`,
     a && `EP:${effectiveResource(npc.mp, npc.maxMp, nMaxEp)}/${nMaxEp}（上限=${nEpForm}，自动算）`,
     !a && (npc.hp != null || npc.maxHp != null) && `HP:${npc.hp ?? '?'}/${npc.maxHp ?? '?'}`,
     !a && (npc.mp != null || npc.maxMp != null) && `EP:${npc.mp ?? 0}/${npc.maxMp ?? 0}`,
     a && `六维(实战值=基础+装备/宝石/套装/技能/天赋加成): 力${faN('str')} 敏${faN('agi')} 体${faN('con')} 智${faN('int')} 魅${faN('cha')} 幸${faN('luck')}`,
-    nDerived && `衍生属性(六维+装备现算): 物攻${nDerived.patk} 物防${nDerived.pdef} 法攻${nDerived.matk} 法防${nDerived.mdef}`,
-    a && `生物强度(前端按六维机械判定,勿改): ${bioStrengthLabel(bioInnate(a, npc.realm, lvFromRealm(npc.realm)), bioPower(effA))}`,
+    nDerived && `衍生属性(已含阶位倍率和装备攻防): 物攻${nDerived.patk} 物防${nDerived.pdef} 法攻${nDerived.matk} 法防${nDerived.mdef}`,
+    a && `生物强度(前端按六维机械判定,勿改): ${bioStrengthLabel(bioInnate(a, npc.realm, lvFromRealm(npc.realm)), bioPower(effA, npc.realm, lvFromRealm(npc.realm)))}`,
     `好感:${npc.favor}`,
     `对主角态度·四轴(严格按当前阶段演绎·不跳级；沉沦=只增难减棘轮):${dispositionLine(npc)}`,
   ].filter(Boolean).join(' | ');
   // 基底外观为空 → 回退用容貌/肖像当常驻锚点，确保身高/体型等每回合注入（与主角同口径）
   const npcBaseLook = (npc.baseAppearance || npc.appearanceDetail || npc.appearance5 || '').trim();
+  const budget = cardBudget(scene);
+  // 与本人对话、点名、询问外观或来历时保留原文。常驻外观、关系、动机与近期经历始终完整。
+  const trimBio = budget && !scene?.social && !userInput?.includes(npc.id) && !pinnedNames([npc], userInput).size &&
+    !/外观|肖像|容貌|长相|打量|台词|口癖|自述|身世|背景|来历|过去/.test(userInput ?? '');
+  const optionalBio = (value?: string) => value && (!trimBio || value.length <= budget.bio);
   const detail = [
     npc.personality && `性格:${npc.personality}`,
     npc.principles && `原则底线(独立于主角·据此守住立场·勿为讨好主角OOC软化):${npc.principles}`,
-    npc.sampleLines && `范例台词/口癖(语气基准·据此说话·别与他人同一腔调):${npc.sampleLines}`,
+    optionalBio(npc.sampleLines) && `范例台词/口癖(语气基准·据此说话·别与他人同一腔调):${npc.sampleLines}`,
     npc.status && `当前状态:${npc.status}`,
     (npc.statusEffects?.length ?? 0) > 0 && `限时状态:${npc.statusEffects!.map((e) => `${e.name}${e.durationDesc ? `(${e.durationDesc})` : ''}`).join('、')}`,
     npc.callPlayer && `对主角称呼:${npc.callPlayer}`,
@@ -470,11 +514,11 @@ export function serializeNpcCard(
     npc.shortGoal && `短期目标:${npc.shortGoal}`,
     npc.longGoal && `长期目标:${npc.longGoal}`,
     npc.innerThought && `内心:${npc.innerThought}`,
-    npc.selfNarration && `第一人称自述:${npc.selfNarration}`,
+    optionalBio(npc.selfNarration) && `第一人称自述:${npc.selfNarration}`,
     npcBaseLook && `基底外观(常驻长相·最高基准·绝不漂移):${npcBaseLook}——身高/发色/瞳色/肤色/体型/标志特征以此为准；肖像/容貌/生图标签与生图【绝不可与之矛盾】(如此处写"无肌肉/精瘦"就绝不能写成肌肉发达，写明的瞳色/身高不许擅改)。`,
-    (npc.appearance5 && npc.appearance5 !== npcBaseLook) && `肖像(须与基底外观一致):${npc.appearance5}`,
-    (npc.appearanceDetail && npc.appearanceDetail !== npcBaseLook) && `容貌(须与基底外观一致):${npc.appearanceDetail}`,
-    npc.background && `背景:${npc.background}`,
+    (optionalBio(npc.appearance5) && npc.appearance5 !== npcBaseLook) && `肖像(须与基底外观一致):${npc.appearance5}`,
+    (optionalBio(npc.appearanceDetail) && npc.appearanceDetail !== npcBaseLook) && `容貌(须与基底外观一致):${npc.appearanceDetail}`,
+    optionalBio(npc.background) && `背景:${npc.background}`,
     (npc.deedLog?.length ?? 0) > 0 && `近期经历:${npc.deedLog!.slice(-3).map((d) => d.description).join('；')}`,
   ].filter(Boolean).join('\n  ');
 
@@ -486,9 +530,13 @@ export function serializeNpcCard(
   const skSorted = skills.slice().sort((a, b) => skillScore(b) - skillScore(a));
   const itSorted = (npc.items ?? []).slice().sort((a, b) => itemScore(b) - itemScore(a));
   const taSorted = talents.slice().sort((x, y) => talentScore(y) - talentScore(x));
-  const skillLines = topWithRest(skSorted, capSk, skillLine, (s) => `「${s.name}」${s.level ? `[${s.level}]` : ''}`, '技能');
-  const itemLines = topWithRest(itSorted, capIt, itemLine, (it) => `「${it.name}」`, '物品');
-  const talLines = topWithRest(taSorted, capTa, talentLine, (t) => `「${t.name}」`, '天赋');   // 每 NPC 天赋独立上限（0/缺省=全量）
+  const lean = budget && { count: budget.npc, chars: budget.names };
+  const skillLines = topWithRest(skSorted, capSk, skillLine, skillName, '技能',
+    lean && { ...lean, keep: pinnedNames(skSorted, userInput) });
+  const itemLines = topWithRest(itSorted, capIt, itemLine, lean ? itemName : (it) => `「${it.name}」`, '物品',
+    lean && { ...lean, keep: new Set([...pinnedNames(itSorted, userInput), ...itSorted.filter((it) => it.equipped)]) });
+  const talLines = topWithRest(taSorted, capTa, talentLine, talentName, '天赋',
+    lean && { ...lean, keep: pinnedNames(taSorted, userInput) });
 
   const titleLine = equippedTitleLine(titles);
   const spLines = subProfLines(subProfs);
@@ -511,24 +559,6 @@ export function serializeNpcCard(
     spLines.length ? block('副职业', spLines) : '',
     privLines.length ? block('私密信息', privLines) : '',
   ].filter(Boolean).join('\n');
-}
-
-/* ── 候选 NPC 标题清单（给 LLM 预测用，紧凑省 token）── */
-export function buildNpcCandidateTitles(npcs: NpcRecord[]): string {
-  return npcs.map((r) =>
-    `${r.id}｜${r.name || '未命名'}｜${r.realm || '阶位未知'}｜${r.onScene ? '在场' : '离场'}｜好感${r.favor}${r.relations ? '｜' + r.relations.slice(0, 24) : ''}`
-  ).join('\n');
-}
-
-/* 主角技能候选（名称｜品阶｜简效），供 API 选取「该注入哪些技能」用 */
-export function buildPlayerSkillCandidates(skills: Skill[]): string {
-  return (skills ?? []).map((s) => `${s.name}${s.level ? `｜${s.level}` : ''}${s.effect ? `｜${String(s.effect).slice(0, 24)}` : ''}`).filter(Boolean).join('\n') || '（无）';
-}
-/* 主角装备候选（仅已装备/武器防具饰品的名称｜品级），供 API 选取「该注入哪些装备」用 */
-export function buildPlayerItemCandidates(items: InventoryItem[]): string {
-  const EQUIP_CATS = new Set<string>(['武器', '防具', '饰品']);
-  return (items ?? []).filter((it) => it.equipped || EQUIP_CATS.has(it.category))
-    .map((it) => `${it.name}${it.gradeDesc ? `｜${it.gradeDesc}` : ''}${it.equipped ? '｜已装备' : ''}`).filter(Boolean).join('\n') || '（无）';
 }
 
 /* ── 本地兜底排序：在场且未死 > 好感高 > 最近在场 ── */
@@ -554,26 +584,3 @@ export function pickOffsceneRescue(npcs: NpcRecord[], context: string | undefine
     .sort((a, b) => (b.lastSeenTurn ?? 0) - (a.lastSeenTurn ?? 0))
     .slice(0, cap);
 }
-
-/* ── LLM 选取：按当前情境挑出最该注入正文的结构化条目（相关 NPC + 主角相关技能/装备）── */
-export const NM_STRUCT_SELECT_PROMPT = `你是轮回乐园的「场景调度预测器」。根据【当前情境（用户这一轮的输入 + 最近正文）】，挑出**下一回合最该注入正文的结构化条目**——既包括相关 NPC，也包括主角此刻**最该用到 / 最相关的技能与装备**，以便保持设定 / 数值一致。
-要求：
-- 【NPC】从【候选 NPC】挑，最多 \${max_npcs} 个：已在场优先、用户输入或正文点名 / 暗示要找的人优先；已死且与剧情无关的不选。
-- 【主角技能】从【候选技能】挑最多 \${max_skills} 个：与本轮动作 / 战斗 / 施法 / 情境最相关的（要打就挑战斗技、要交涉就挑社交 / 辅助技、要潜行就挑隐匿技…）；拿不准就挑最强或最常用的。
-- 【主角装备】从【候选装备】挑最多 \${max_items} 个：当前已装备的、与本轮情境最相关的优先。
-- 名称 / id 一律**照抄候选里的原值**，别改字。拿不准就少选、宁缺毋滥；只输出 JSON、不要解释。
-
-【当前情境（最近正文 + 用户输入）】
-\${context}
-
-【候选 NPC（id｜姓名｜阶位｜在场/离场｜好感｜关系）】
-\${candidates}
-
-【候选 主角技能（名称）】
-\${skill_candidates}
-
-【候选 主角装备（名称）】
-\${item_candidates}
-
-【输出格式】只输出一个 JSON 对象（NPC 用 id，技能 / 装备用名称，照抄原值）：
-{"npcs":["C1","C3"],"skills":["技能名A","技能名B"],"items":["装备名A"]}`;

@@ -20,14 +20,27 @@ export const IMAGE_STORE = 'img';
 let dbp: Promise<IDBDatabase> | null = null;
 export function openImageDb(): Promise<IDBDatabase> {
   if (dbp) return dbp;
-  dbp = new Promise((resolve, reject) => {
+  dbp = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open('drpg-images', 1);
+    let blocked = false;
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(IMAGE_STORE)) req.result.createObjectStore(IMAGE_STORE);
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const d = req.result;
+      if (blocked) { d.close(); return; }
+      d.onversionchange = () => { d.close(); dbp = null; };
+      d.onclose = () => { dbp = null; };
+      resolve(d);
+    };
     req.onerror = () => reject(req.error);
-    if (isDesktop()) req.onblocked = () => reject(new Error('旧图片库正被其他窗口占用，请先关闭后重试。'));
+    req.onblocked = () => {
+      blocked = true;
+      reject(new Error('图片库正被其他窗口占用，请先关闭后重试。'));
+    };
+  }).catch(error => {
+    dbp = null;
+    throw error;
   });
   return dbp;
 }
@@ -80,6 +93,7 @@ export function readImages(): Promise<Record<string, string>> {
 
 let suspended = false;
 export function suspendImageWrites(value: boolean) { suspended = value; }
+export function imageWritesSuspended() { return suspended; }
 
 export async function editImages(put: [string, string][], remove: string[], clear = false): Promise<void> {
   if (suspended || (!clear && !put.length && !remove.length)) return;

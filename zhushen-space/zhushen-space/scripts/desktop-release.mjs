@@ -6,6 +6,7 @@ import {
 } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { appVersion } from './app-version.mjs';
 
 // 便携版、安装包与验签共用同一套 Rust 和构建目录，不更改系统 PATH。
 export function prepareRust() {
@@ -20,14 +21,6 @@ export function prepareRust() {
     env.CARGO_TARGET_DIR ??= join(tools, 'windows');
     env.PATH = [bin, join(tools, 'mingw64', 'bin'), env.PATH].join(delimiter);
   }
-}
-
-function appVersion(root) {
-  const manifest = readFileSync(join(root, 'src-tauri/Cargo.toml'), 'utf8');
-  const section = manifest.split(/^[ \t]*\[package\][ \t]*(?:#.*)?$/m)[1]?.split(/^[ \t]*\[/m)[0];
-  const version = section?.match(/^[ \t]*version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"[ \t]*(?:#.*)?$/m)?.[1];
-  if (!version) throw new Error('无法读取 src-tauri/Cargo.toml 的 [package] version');
-  return version;
 }
 
 function checkOutput(out, name) {
@@ -58,7 +51,7 @@ async function signAndVerify(root, dir, artifact, name, version, run) {
   const url = `https://github.com/1102052563-a11y/zhushen-space/releases/download/desktop-v${version}/${name}`;
   const manifest = {
     version,
-    notes: '改善异常退出后的回合恢复，避免已结束的草稿再次出现。备份和退出前等待最后一批对话、图片和资料写入。修复缺少累计回合记录的旧档沿用上一局回合数的问题。已安装的同版资源包可继续使用。0.4.0 及更早版本请在升级前保留所需的独立资源包。',
+    notes: '支持从 GitHub 检查更新，下载和安装前会请你确认。加入酒馆助手与提示词模板，更新力量体系、战斗和剧情结算，改进装备、背包和存档界面。旧版升级前建议备份存档，0.4.0 及更早版本请保留所需的独立资源包。',
     pub_date: new Date().toISOString(),
     platforms: {
       'windows-x86_64': { url, signature, size: lstatSync(artifact).size, sha256: hash.digest('hex') },

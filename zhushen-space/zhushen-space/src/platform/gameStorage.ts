@@ -5,6 +5,8 @@ import { reportStorageFailure, sqlite, type Changes } from './sqlite';
 const managed = new Set(gameStorageKeys);
 const values = new Map<string, string>();
 const dirty = new Map<string, string | null>();
+const webPending = new Map<string, string | null>();
+let webSuspended = false;
 let loaded = false;
 let frozen = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -48,6 +50,7 @@ async function commitPending() {
 }
 
 export async function flushGameStorage(): Promise<void> {
+  flushWebGameWrites();
   clearTimeout(timer);
   timer = undefined;
   while (dirty.size || writing) {
@@ -57,7 +60,33 @@ export async function flushGameStorage(): Promise<void> {
 }
 
 export function hasPendingGameWrites(): boolean {
-  return dirty.size > 0 || !!writing;
+  return dirty.size > 0 || !!writing || webPending.size > 0;
+}
+
+// 直写路径（如玩家血蓝、交易托管）也可能由上层捕获异常。保留失败键的最新值，
+// 防止下一次快照误取旧值并报告成功。网页读档的恢复日志使用独立的同步写入路径。
+function writeWeb(key: string, value: string | null) {
+  if (webSuspended && managed.has(key)) return;
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    webPending.delete(key);
+  } catch (error) {
+    if (managed.has(key)) {
+      const first = !webPending.has(key);
+      webPending.set(key, value);
+      if (first) reportStorageFailure(error);
+    }
+    throw error;
+  }
+}
+
+export function flushWebGameWrites() {
+  for (const [key, value] of webPending) writeWeb(key, value);
+}
+
+export function suspendWebGameWrites(suspended: boolean) {
+  webSuspended = suspended;
 }
 
 /** 读档用独立事务提交快照。成功后直接重载，旧页面不再接受任何实时状态写入。 */
@@ -87,17 +116,25 @@ function keys() {
 export const gameStorage: Storage = {
   get length() { return isDesktop() ? keys().length : localStorage.length; },
   key(index) { return isDesktop() ? keys()[index] ?? null : localStorage.key(index); },
-  getItem(key) { return native(key) ? values.get(key) ?? null : localStorage.getItem(key); },
+  getItem(key) {
+    if (native(key)) return values.get(key) ?? null;
+    return webPending.has(key) ? webPending.get(key)! : localStorage.getItem(key);
+  },
   setItem(key, value) {
     if (native(key)) write(key, String(value));
-    else localStorage.setItem(key, value);
+    else writeWeb(key, String(value));
   },
   removeItem(key) {
     if (native(key)) write(key, null);
-    else localStorage.removeItem(key);
+    else writeWeb(key, null);
   },
   clear() {
-    if (!isDesktop()) return localStorage.clear();
+    if (!isDesktop()) {
+      if (webSuspended) return;
+      localStorage.clear();
+      webPending.clear();
+      return;
+    }
     for (const key of values.keys()) write(key, null);
   },
 };

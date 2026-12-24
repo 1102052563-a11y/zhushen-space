@@ -1,3 +1,4 @@
+import { generationScope } from '../systems/generationDiagnostics';
 import { create } from 'zustand';
 import { persist } from '../platform/persist';
 import { resolveApiChain, useSettings, type ApiConfig } from './settingsStore';
@@ -74,14 +75,15 @@ export const useGemSets = create<GemSetState>()(
       generateSet: async (prompt?: string) => {
         if (get().generating) return;
         set({ generating: true, genError: '' });
+        const responseCheck = generationScope();
         try {
           const chain = gemAiChain();
           const existing = get().sets.map((s) => s.name).join('、');
           const req = (prompt ?? '').trim();
-          const { content } = await apiChatFallback(chain, [
+          const { content } = responseCheck.watch(await apiChatFallback(chain, [
             { role: 'system', content: SET_GEN_PROMPT },
             { role: 'user', content: `请生成 1 套全新宝石套装。${req ? `玩家的具体要求（务必满足）：「${req}」。` : ''}已有套装名（务必避开、勿重复）：${existing || '（无）'}。只输出 JSON 数组。` },
-          ], { timeoutMs: 120000, label: '宝石套装生成' });
+          ], { promptTask: 'gemSet', timeoutMs: 120000, label: '宝石套装生成' }));
           const parsed = parseGeneratedSets(content);
           if (!parsed.length) throw new Error('未能从模型输出解析出套装（格式不符，请重试或换非流式模型）');
           set((s) => {
@@ -90,6 +92,7 @@ export const useGemSets = create<GemSetState>()(
             return { sets: acc };
           });
         } catch (e: any) {
+          responseCheck.fail(e);
           set({ genError: e?.message ?? '生成失败' });
         } finally {
           set({ generating: false });

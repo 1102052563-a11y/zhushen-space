@@ -1,0 +1,341 @@
+import { dump } from 'js-yaml';
+import * as z from 'zod/mini';
+import { profileReview } from './profileReview';
+import { mvuTail, readMvuEnvelope } from './envelope';
+import { repairPatch } from './repair';
+import { npcPathResolver } from './npcPaths';
+
+type Data = Record<string, unknown>;
+
+// 络络《手写mvu变量卡》初始模板。变量列表直接渲染 stat_data，避免依赖酒馆宏。
+// move 用 from/to，数组追加用 /-。Analysis 只记录本回合发生的可核对事实。
+function fullSnapshot(data: Data) {
+  return isObject(data.主角) && isObject(data.世界) && isObject(data.杂项) &&
+    Array.isArray(data.新增NPC) && Array.isArray(data.返场NPC);
+}
+
+// 正式快照用能直接校验的单个新增操作演示层级。局部变量表不引导添加人物或补发资产。
+const npcExample = {
+  op: 'insert', path: '/NPC/林川', value: {
+    姓名: '林川', 身份: '巡逻员', 类别: '土著', 性别: '男', 阶位: '一阶·Lv.2|巡逻员', 状态: '警戒',
+    性格: '谨慎寡言，盘查时先听人把话说完，再挑前后对不上的细节追问。遇到催促反而查得更慢。',
+    形态: '人形', 常驻外貌: '身形精瘦，肩窄臂长，右手虎口磨出厚茧。黑发贴着耳根剪短，左眉中段断开，眉骨上横着一道浅白旧疤。',
+    职业: '守卫', 背景: '林川曾在城门税房替人誊抄货单，熟悉本地商行的印模。有回夜班，他认出车夫是熟人，没翻看路引背面的旧章，险些放过冒名的货队。调入夜巡队后，他把验印放在了每次放行之前。',
+    单位类型: '个体', 生物强度: 'T1·普通', 短期目标: '在下一班岗哨接手前核验证件，把印鉴存疑的路引交给值守官复查。',
+    外观: '横起短枪拦路，另一手提灯照向路引|磨旧的褐色皮甲，左臂系着守卫臂章|城门口内侧的石阶旁|精瘦长臂，重心压在前脚|左眉断处的浅疤映着灯光',
+    当前动机: '路引上的印泥盖住了旧章边缘，他担心再放过一支冒用商号的车队。', 附加信息: { 位置: '城门口' },
+    新增技能: [
+      { 名称: '拦截', 类型: '主动', 等级: 'Lv.2', 品级: '普通', 目标: '近处单体', 消耗: '5 EP', 冷却: '2回合',
+        效果: '目标从正面抢过关口时，横起短枪抵住其前进路线，迫使对方停步或绕行。目标已越过枪杆或从身后接近时无法拦截。' },
+      { 名称: '换岗示警', 类型: '主动', 等级: 'Lv.1',
+        效果: '换岗时发现有人趁乱闯关，按守卫约定的节奏吹哨，提醒听得见哨声的同伴留意岗口。哨声被喧闹盖住时无法传达警讯。' },
+      { 名称: '识伪', 类型: '被动', 等级: 'Lv.1',
+        效果: '查验路引时，对照熟悉的印模辨认字口缺损和边框错位，发现可疑的伪造痕迹。印迹模糊或未见过原印时，无法据此断定真伪。' },
+    ],
+    新增天赋: [{ 名称: '夜视', 品级: 'D', 效果: '夜巡时借月光或灯火余晖，仍能分辨近处行人的手势和衣襟轮廓。完全无光时无法视物。' },
+      { 名称: '沉着', 品级: 'D', 效果: '突遇争执或人群惊叫时，能稳住呼吸，按原顺序核查手中凭证。镇静并不能弥补缺失的线索。' }],
+    新增物品: [{ 名称: '岗哨短枪', 类型: '武器', 品级: '白色', 攻防: '攻击力+5',
+      效果: '短枪便于在狭窄门洞内横握，能以枪杆抵住迎面挤来的行人。枪身较短，够不到退至门外的目标。' },
+      { 名称: '值勤皮甲', 类型: '防具', 品级: '白色', 攻防: '防御力+3', 耐久: '8/10',
+        效果: '胸背的叠皮能分散推搡和轻击带来的冲力。腋下留有活动空隙，挡不住从缝隙刺入的利器。' },
+      { 名称: '守卫臂章', 类型: '饰品', 品级: '白色',
+        效果: '系在上臂时露出夜巡队的纹样，方便同岗守卫在拥挤处辨认执勤人员。臂章不能代替通行凭证。' },
+      { 名称: '巡夜灯', 类型: '工具', 品级: '白色', 数量: 1,
+        效果: '将灯罩侧口朝向摊开的路引，灯光能照清近处的印痕和纸纹。照明范围有限，难以看清远处的人脸。' }],
+  },
+};
+const genericExamples = [
+  { op: 'replace', path: '/对象/已有键', value: '新值' },
+  { op: 'delta', path: '/对象/数值', value: -1 },
+  { op: 'insert', path: '/列表/-', value: '新元素' },
+  { op: 'remove', path: '/列表/0' },
+  { op: 'move', from: '/对象/原键', to: '/对象/目标键' },
+];
+
+function outputFormat(data: Data): string {
+  const full = fullSnapshot(data);
+  const rules = [
+    '回复末尾只给一个完整更新块，不加代码围栏。Analysis 仅用不超过 80 个英文单词记录经过时间、允许的变化和可核实事实。无变更写 No changes. 且 JSONPatch 填 []。',
+    'JSONPatch 是按执行顺序排列的严格 JSON 数组。每条只允许一种结构，insert、replace、delta 仅有 op、path、value 三键，remove 仅有 op、path，move 仅有 op、from、to。不可夹带其他键、注释、重复字段或尾逗号。',
+    '只写当前变量表允许的差异。路径按 JSON Pointer 以 / 分段，键名中的 ~ 转为 ~0，/ 转为 ~1。父路径必须存在，以下划线开头、已锁定和注明只读的字段一律不提交。',
+    'replace 修改已有值，delta 对已有数字加有符号的数值，insert 插入新键或向数组末尾 /- 追加一项。remove 删除已有项，move 从 from 移到 to，仅在对应规则允许时使用。',
+    '遵守快照字段类型。数值用 JSON 数字，不带引号、单位或千位逗号；布尔值用 true 或 false，文本用单行字符串。示例只示范结构，不照抄人物、数值或路径。',
+  ];
+  if (full) {
+    rules.push(
+      '本轮首次确认的人物、宠物、物品、装备、技能、天赋、称号、状态、任务、配方、势力及世界记录，按各组模板一次写全适用字段和有依据的子条目。已结算的奖励、收支和设施操作不重复登记，未知秘密与未获资产不编造。',
+      '主角身份写 /主角档案/身份。人物只用 NPC 字典。更新已有成员用 /NPC/表中原编号/字段，例如 /NPC/C1/好感度。正式返场按 /返场NPC/- 插入原编号。不要自造编号或重复建档。',
+      '首次在场的具名人物逐人 insert 到 /NPC/中文姓名，value 是一个对象。姓名与路径一致，身份为单一称谓，动作、穿着、位置、身段、样貌五段合写到“外观”，阶位末尾的身份必须一致。新增技能、新增天赋、新增物品都是 value 内部的数组，绝不能和 op 并列或拆到主角根级。等级用 Lv.1 等字符串，物品数量用正整数。',
+      '禁止写入 /世界/名称（即使为空或仍在乐园，场景移动只写 /世界/地点）、/主角档案/生物强度（自动计算）、/杂项/_世界阶位、主角阶位、生命与法力上限。只在时间推进时写 /世界/时间，沿用原历法和日期，时刻用有效的 HH:mm；乐园中 /杂项/轮回历 与世界时间一致。不可倒退或用相对时长代替时间。',
+    );
+    const review = profileReview(data);
+    if (review) rules.push(review);
+  }
+  const examples = full ? [npcExample] : genericExamples;
+  return [
+    '变量输出格式:', '  rule:',
+    ...rules.map(line => '    - ' + JSON.stringify(line)),
+    '  format: |-', '    <UpdateVariable>', '    <Analysis>',
+    full ? '    Lin Chuan appeared at the gate to check documents.' : '    Record only confirmed changes.',
+    '    </Analysis>', '    <JSONPatch>', '    [',
+    examples.map(op => '      ' + JSON.stringify(op)).join(',\n'),
+    '    ]', '    </JSONPatch>', '    </UpdateVariable>',
+  ].join('\n');
+}
+
+// 与教程的 {{format_message_variable::stat_data}} 和子路径共用同一份 YAML 序列化。
+export function publicMvuData(data: Data): Data {
+  if (!isObject(data.在场NPC)) return data;
+  const { 在场NPC, 新增NPC: _pending, _离场原卡编号: _bindings, ...rest } = data;
+  return { ...rest, NPC: 在场NPC };
+}
+
+export function formatMvuVariable(data: Data, path: string): string {
+  const [root, ...keys] = path.trim().split('.');
+  if (root !== 'stat_data') return '';
+  // 对模型仅暴露一份 NPC 字典。旧模板显式读取 stat_data.在场NPC 等路径仍能得到原值。
+  if (keys[0] === '_离场原卡编号') return '';
+  let current: unknown = !keys.length || keys[0] === 'NPC' ? publicMvuData(data) : data;
+  for (const key of keys) {
+    if (!isObject(current) || !Object.hasOwn(current, key)) return '';
+    current = current[key];
+  }
+  return current !== null && typeof current === 'object'
+    ? dump(current, { noRefs: true, lineWidth: -1 }).trimEnd() : String(current ?? '');
+}
+
+export function formatMvuMacro(data: Data, path: string): string {
+  const key = path.trim();
+  if (data._精简说明 && /^stat_data(?:\.(?:NPC|在场NPC|宠物|_离场NPC|背包|装备|技能|天赋|副职业|主角经历|称号|成就|任务|势力|传闻|世界事件|万族))?$/.test(key))
+    return '（见本轮变量表）';
+  return formatMvuVariable(data, key);
+}
+
+export function buildMvuPrompt(data: Data, rules: string): string {
+  const current = formatMvuVariable(data, 'stat_data');
+  const checks = rules.trim().replace(/^---[ \t]*\r?\n/, '');
+  return `---
+<status_current_variable>
+${current}
+</status_current_variable>
+---
+${checks}
+---
+${outputFormat(data)}`;
+}
+
+function check(ok: unknown, reason: string): asserts ok {
+  if (!ok) throw new Error(`MVU 变量更新失败：${reason}`);
+}
+
+function isObject(value: unknown): value is Data {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+// 诊断只展示受限长度的字段和路径，不转述模型给的 value、操作名或 Zod 原始消息。
+function fieldLabel(key: string) {
+  return /^(?:[\p{Script=Han}\w~.#·-]{1,28})$/u.test(key) &&
+    !/^(?:sk[-_]|bearer|token|api[-_]?key)/i.test(key) ? key : '…';
+}
+export function patchLabel(index: number, item: unknown) {
+  const path = (v: unknown) => {
+    if (typeof v !== 'string' || !v.startsWith('/')) return '（路径缺失或无效）';
+    if (v.length > 180) return '（路径过长）';
+    return '/' + v.slice(1).split('/').map(fieldLabel).join('/');
+  };
+  const location = !isObject(item) ? '' : item.op === 'move'
+    ? ' from ' + path(item.from) + ' → to ' + path(item.to) : ' ' + path(item.path);
+  return 'JSONPatch 第' + (index + 1) + '条' + location;
+}
+
+function checkKey(key: string) {
+  check(!key.startsWith('_') && key !== 'prototype' && key !== 'constructor', '路径或值包含只读或保留字段 ' + fieldLabel(key));
+}
+
+// 整体替换、删除和移动也不能间接改掉只读字段。检查写入值中的嵌套键及溢出数值。
+function checkValue(value: unknown) {
+  if (typeof value === 'number') check(Number.isFinite(value), '数值超出范围');
+  if (Array.isArray(value)) value.forEach(checkValue);
+  else if (isObject(value)) {
+    for (const [key, item] of Object.entries(value)) {
+      checkKey(key);
+      checkValue(item);
+    }
+  }
+}
+
+function pointer(path: unknown): string[] {
+  check(typeof path === 'string' && path.startsWith('/') && !/~(?![01])/.test(path), 'JSON Pointer 路径无效');
+  return path.slice(1).split('/').map(token => {
+    const key = token.replace(/~1/g, '/').replace(/~0/g, '~');
+    checkKey(key);
+    return key;
+  });
+}
+
+function arrayIndex(list: unknown[], key: string, insert: boolean): number {
+  if (insert && key === '-') return list.length;
+  check(/^(0|[1-9]\d*)$/.test(key), '数组索引格式错误，收到 ' + fieldLabel(key));
+  const index = Number(key);
+  check(index < list.length || (insert && index === list.length), '数组索引越界，索引 ' + fieldLabel(key) + '，数组长度 ' + list.length);
+  return index;
+}
+
+type Action = 'replace' | 'delta' | 'insert' | 'remove' | 'move';
+
+function apply(data: Data, keys: string[], action: Action, value?: unknown): unknown {
+  let node: unknown = data;
+  for (const key of keys.slice(0, -1)) {
+    if (Array.isArray(node)) node = node[arrayIndex(node, key, false)];
+    else {
+      check(isObject(node) && Object.hasOwn(node, key), '父路径不存在，无法读取字段 ' + fieldLabel(key));
+      node = node[key];
+    }
+  }
+  const key = keys[keys.length - 1];
+  const insert = action === 'insert' || action === 'move';
+  const next = (old: unknown) => {
+    checkValue(old);
+    if (action !== 'delta') return value;
+    check(typeof old === 'number' && typeof value === 'number' && Number.isFinite(old + value), 'delta 需要已有数字和有限数值增量');
+    return old + value;
+  };
+
+  if (Array.isArray(node)) {
+    const index = arrayIndex(node, key, insert);
+    if (insert) node.splice(index, 0, value);
+    else {
+      const updated = next(node[index]);
+      if (action === 'remove') return node.splice(index, 1)[0];
+      node[index] = updated;
+    }
+  } else {
+    check(isObject(node), '父路径不是对象或数组');
+    const exists = Object.hasOwn(node, key);
+    if (action === 'insert') check(!exists, 'insert 不能覆盖已有键 ' + fieldLabel(key) + '，更新已有字段请用 replace');
+    if (!insert) check(exists, '目标路径不存在，请核对字段 ' + fieldLabel(key));
+    const old = exists ? node[key] : undefined;
+    const updated = next(old);
+    if (action === 'remove') {
+      delete node[key];
+      return old;
+    }
+    node[key] = updated;
+  }
+}
+
+// 只对完整人物表翻译路径。补录、补档由各自的白名单处理。
+function npcOperations(patch: unknown, data: Data, notes?: string[]) {
+  if (!Array.isArray(patch) || !Array.isArray(data.新增NPC) || !Array.isArray(data.返场NPC)) return patch;
+  const resolve = npcPathResolver(data);
+  return patch.map((op, index) => {
+    if (!isObject(op)) return op;
+    try {
+      if (typeof op.path === 'string' && /^\/(?:stat_data\/)?(?:NPC|人物档案库)\//.test(op.path)) {
+        pointer(op.path);
+        if (Object.hasOwn(op, 'value')) checkValue(op.value);
+      }
+      return resolve(op, message => notes?.push('第' + (index + 1) + '条：' + message));
+    }
+    catch (e) {
+      check(false, patchLabel(index, op) + '，' + (e instanceof Error ? e.message.replace(/^MVU (?:变量|人物)更新失败：/, '') : '人物路径不正确'));
+    }
+  });
+}
+
+// MVU Zod 扩展了 JSON Patch 的操作集。先校验结构，再针对本次游戏快照验证路径与具体数值。
+const patchSchema = z.array(z.discriminatedUnion('op', [
+  z.strictObject({ op: z.literal(['insert', 'replace']), path: z.string(), value: z.unknown() }),
+  z.strictObject({ op: z.literal('delta'), path: z.string(), value: z.number() }),
+  z.strictObject({ op: z.literal('remove'), path: z.string() }),
+  z.strictObject({ op: z.literal('move'), from: z.string(), to: z.string() }),
+]));
+
+function structureProblem(patch: unknown, issue: { code: string; path: PropertyKey[]; keys?: string[] }, indices?: number[]) {
+  const [position, field] = issue.path;
+  if (!Array.isArray(patch) || typeof position !== 'number') return 'JSONPatch 必须是合法的操作数组，最外层使用方括号';
+  const item = patch[position];
+  const prefix = patchLabel(indices?.[position] ?? position, item) + '，';
+  if (!isObject(item)) return prefix + '每条操作必须是 JSON 对象';
+  if (issue.code === 'unrecognized_keys') {
+    const keys = issue.keys?.slice(0, 3).map(fieldLabel).join('、') || '未知字段';
+    const hint = item.path === '/新增NPC/-' ? '。人物字段和新增子表都放在 value 内' : '';
+    return prefix + '含多余字段 ' + keys + hint;
+  }
+  if (field === 'op') return prefix + '字段 op 仅允许 insert、replace、delta、remove、move';
+  if (typeof field !== 'string') return prefix + '请检查操作名、字段和类型';
+  if (!Object.hasOwn(item, field)) return prefix + '缺少 ' + fieldLabel(field) + ' 字段';
+  if (field === 'value' && item.op === 'delta') return prefix + '字段 value 必须是有限数字，delta 不接受带引号的数值或单位';
+  return prefix + '字段 ' + fieldLabel(field) + ' 必须是 JSON Pointer 路径字符串';
+}
+
+function operation(data: Data, item: z.infer<typeof patchSchema>[number]) {
+  const { op } = item;
+  if (op === 'move') {
+    const from = pointer(item.from);
+    const to = pointer(item.to);
+    check(to.length <= from.length || !from.every((key, i) => key === to[i]), '不能移到自身的子路径');
+    const moved = apply(data, from, 'remove');
+    apply(data, to, 'move', moved);
+  } else if (op === 'remove') {
+    apply(data, pointer(item.path), op);
+  } else {
+    check(Object.hasOwn(item, 'value'), '缺少 value 字段');
+    checkValue(item.value);
+    apply(data, pointer(item.path), op, item.value);
+  }
+}
+
+export type VerifiedPatch = { operations: z.infer<typeof patchSchema>; indices?: number[] };
+export type PatchContext = { separate?: boolean; preview?: (patch: VerifiedPatch) => void };
+
+/** 补录和局部数据仍遵守严格协议。正式回合允许恢复确定的标签差异，但操作必须整批通过。 */
+export function parseMvuReply(text: string, data: Data,
+  validate?: (operations: readonly z.infer<typeof patchSchema>[number][]) => void, notes?: string[], context?: PatchContext): Data {
+  const mode = validate || !fullSnapshot(data) ? 'strict' : context?.separate ? 'separate' : 'joint';
+  const envelope = readMvuEnvelope(text, mode);
+  let patch: unknown = envelope.patch;
+  let fixes: ReturnType<typeof repairPatch> | undefined;
+  if (!validate) {
+    patch = npcOperations(patch, data, notes);
+    if (fullSnapshot(data)) {
+      fixes = repairPatch(patch, data);
+      patch = fixes.patch;
+    }
+  }
+  const validated = patchSchema.safeParse(patch);
+  if (!validated.success) check(false, structureProblem(patch, validated.error.issues[0], fixes?.indices));
+  validate?.(validated.data);
+  const preview = context?.preview && structuredClone(validated.data);
+  const result = structuredClone(data);
+  validated.data.forEach((item, index) => {
+    try { operation(result, item); }
+    catch (error) {
+      const reason = error instanceof Error && error.message.startsWith('MVU 变量更新失败：')
+        ? error.message.slice('MVU 变量更新失败：'.length) : '操作失败，请检查路径或字段嵌套';
+      check(false, patchLabel(fixes?.indices?.[index] ?? index, item) + '，' + reason);
+    }
+  });
+  if (preview) context?.preview?.({ operations: preview, indices: fixes?.indices });
+  if (envelope.note && notes) notes.push(envelope.note);
+  if (fixes && notes) for (const note of fixes.notes) notes.push(note);
+  return result;
+}
+
+// 包括格式不合法、重复和截断的更新块，便于玩家核对实际模型输出。不要重新序列化 JSON。
+export function mvuCode(text: string): string {
+  return mvuTail(text);
+}
+
+/** 正文、流式预览与重放共用。隐藏尚未闭合的块以及刚收到一部分的起始标签。 */
+export function stripMvuUpdates(text: string): string {
+  const tail = mvuTail(text);
+  if (tail.startsWith('```')) return text.slice(0, -tail.length).trimEnd();
+  const cleaned = text.replace(/<UpdateVariable(?=[\s>]|$)[\s\S]*?(?:<\/UpdateVariable\s*>|$)/gi, '')
+    .replace(/(?:<Analysis\s*>[\s\S]*?<\/Analysis\s*>\s*)?<JSONPatch(?=[\s>]|$)[\s\S]*$/i, '');
+  const partial = cleaned.match(/<[a-z]+$/i)?.[0];
+  if (partial && ['<updatevariable>', '<analysis>', '<jsonpatch>'].some(tag => tag.startsWith(partial.toLowerCase()))) {
+    return cleaned.slice(0, -partial.length).trimEnd();
+  }
+  return cleaned === text ? text : cleaned.trimEnd();
+}

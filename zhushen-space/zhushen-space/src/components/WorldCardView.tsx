@@ -1,3 +1,4 @@
+import './AtlasViews.css';
 import { useState } from 'react';
 import { type WorldOption } from './WorldSelector';
 
@@ -21,7 +22,9 @@ const SECTIONS: { key: SectionKey; label: string; accent?: string; contentOnly?:
   { key: 'reward',         label: '奖励预览', accent: 'gold' },
 ];
 
-export default function WorldCardView({ worlds, index, onPrev, onNext, onJump, onSelect, onEdit, onClose, onGenWorldview, genBusy, hasWorldview, onGenProfQuests, profBusy, profQuests, onEnterWithProf, onProfQuestsChange }: {
+export default function WorldCardView({ error, entering, worlds, index, onPrev, onNext, onJump, onSelect, onEdit, onClose, onGenWorldview, genBusy, hasWorldview, onGenProfQuests, profBusy, profQuests, onEnterWithProf, onProfQuestsChange }: {
+  error?: string;
+  entering?: boolean;
   worlds: WorldOption[];
   index: number;
   onPrev: () => void;
@@ -46,7 +49,12 @@ export default function WorldCardView({ worlds, index, onPrev, onNext, onJump, o
   return (
     // 桌面：铺在叙事区内（absolute inset-0）。手机：叙事区仅约 400px 高，头/尾吃完只剩个位数像素给正文，
     // 故提成「header 以下整屏」的固定浮层（对齐左右抽屉的 top-14 bottom-0 约定；z-30 仍低于抽屉遮罩 z-40）。
-    <div className="absolute inset-0 max-lg:fixed max-lg:top-14 max-lg:bottom-0 max-lg:left-0 max-lg:right-0 max-lg:z-30 flex flex-col items-center justify-center bg-void/90 backdrop-blur-sm px-6 max-lg:px-2 py-3 max-lg:py-2">
+    <div aria-busy={entering}
+      onClickCapture={entering ? e => { e.stopPropagation(); e.preventDefault(); } : undefined}
+      onKeyDownCapture={entering ? e => { e.stopPropagation(); e.preventDefault(); } : undefined}
+      className="atlas-view atlas-world-card absolute inset-0 max-lg:fixed max-lg:top-14 max-lg:bottom-0 max-lg:left-0 max-lg:right-0 max-lg:z-30 flex flex-col items-center justify-center bg-void/90 backdrop-blur-sm px-6 max-lg:px-2 py-3 max-lg:py-2">
+      {entering && <div className="absolute inset-0 z-50 grid place-items-center bg-void/80 text-gold" role="status">正在保存并进入世界…</div>}
+      {error && !entering && <div role="alert" className="mt-8 mb-2 max-w-lg max-h-24 overflow-y-auto text-sm text-red-300">{error}</div>}
       {/* 关闭 */}
       <button
         onClick={onClose}
@@ -75,7 +83,7 @@ export default function WorldCardView({ worlds, index, onPrev, onNext, onJump, o
         <div className="flex-1 border border-god/30 rounded-2xl bg-panel shadow-[0_0_50px_rgba(70,227,207,0.08)] overflow-hidden flex flex-col min-h-0">
 
           {/* ── 头部：编号 + 世界名 + 类型 ── */}
-          <div className="px-8 max-lg:px-4 pt-4 max-lg:pt-2.5 pb-3.5 max-lg:pb-2 border-b border-edge shrink-0">
+          <div className="atlas-world-title px-8 max-lg:px-4 pt-4 max-lg:pt-2.5 pb-3.5 max-lg:pb-2 border-b border-edge shrink-0">
             <div className="flex items-center justify-between mb-1.5 max-lg:mb-0.5">
               <span className="text-sm max-lg:text-xs font-mono text-god/40 tracking-widest uppercase">
                 World · {String(index + 1).padStart(2, '0')}
@@ -151,7 +159,7 @@ export default function WorldCardView({ worlds, index, onPrev, onNext, onJump, o
           </div>
 
           {/* ── 可滚动正文 ── 编辑模式下展示全部字段（含空字段，便于补写）；浏览模式只显示非空字段 */}
-          <div className="flex-1 overflow-y-auto min-h-0 divide-y divide-edge/40">
+          <div className="atlas-reader flex-1 overflow-y-auto min-h-0 divide-y divide-edge/40">
             {SECTIONS.filter((s) => s.contentOnly ? world[s.key] : (editing || world[s.key])).map((s) => (
               <CardSection
                 key={s.key}
@@ -173,6 +181,7 @@ export default function WorldCardView({ worlds, index, onPrev, onNext, onJump, o
                     >{profEditing ? '✓ 完成' : '✎ 编辑'}</button>
                   )}
                 </div>
+                {profEditing && <p className="mb-1 text-xs text-amber-200">手改后的文字会带入正文。如需同步到任务面板，请附上 &lt;职业任务&gt;[&#123;&quot;name&quot;:&quot;任务名&quot;&#125;]&lt;/职业任务&gt;。</p>}
                 {profEditing && onProfQuestsChange ? (
                   <textarea
                     value={profQuests}

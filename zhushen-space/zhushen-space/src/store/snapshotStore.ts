@@ -10,6 +10,7 @@ import { create } from 'zustand';
 import { persist, activeStorageKeys } from '../platform/persist';
 import { gameStorage } from '../platform/gameStorage';
 import { decompressMaybe, flushPersistWrites } from '../systems/compressedStorage';
+import { useVariables } from './variableStore';
 
 export interface EvoSnapshot {
   turn: number;
@@ -55,7 +56,7 @@ export function snapState(snap: EvoSnapshot | undefined, key: string): any {
 
 /** 抓取本回合"演化前基线"：把所有 drpg-* 进度变量（+主角存档键）整份快照一次，保留最近 keep 份。
  *  读 localStorage（= 各 store 已持久化、已剥图的当前值），文本、体积可控。*/
-export function captureEvoSnapshot(turn: number): void {
+export function captureEvoSnapshot(turn: number): EvoSnapshot | undefined {
   try {
     flushPersistWrites();   // 合并写盘下 localStorage 可能落后 ≤300ms：先落盘，基线才含正文解析刚写入的值（防漂哨对账要准）
     const stores: Record<string, string> = {};
@@ -65,6 +66,13 @@ export function captureEvoSnapshot(turn: number): void {
         if (v != null) stores[k] = v;
       }
     }
-    useSnapshots.getState().push({ turn, ts: Date.now(), stores });
-  } catch { /* 快照失败不阻断回合 */ }
+    // 初始变量尚未写过时也保留基线，才能撤销首次演化产生的变量改动。
+    stores['drpg-variables'] ??= JSON.stringify({ state: { variables: useVariables.getState().variables }, version: 0 });
+    const snapshot = { turn, ts: Date.now(), stores };
+    useSnapshots.getState().push(snapshot);
+    return snapshot;
+  } catch (error) {
+    console.warn('[Snapshot] 本轮基线不可用，跳过依赖基线的校验', error);
+    return undefined;
+  }
 }

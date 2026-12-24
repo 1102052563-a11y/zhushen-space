@@ -4,7 +4,7 @@
 
 export interface LintIssue { level: 'error' | 'warn'; msg: string; }
 
-const KNOWN_IF = new Set(['seed', 'cell', 'cond', 'db', 'sql', 'var']);
+const KNOWN_IF = new Set(['seed', 'cond', 'var']);
 const OPS_RE = /(>=|<=|==|!=|~=|>|<|＝|≥|≤|≦|≠|＞|＜)/;
 
 export function lintPromptTemplate(text: string, known?: { vars?: Set<string>; snippets?: Set<string> }): LintIssue[] {
@@ -13,12 +13,13 @@ export function lintPromptTemplate(text: string, known?: { vars?: Set<string>; s
   // 1) <if 类型合法性
   for (const m of text.matchAll(/<if\s+([a-zA-Z]+)\s*=/g)) {
     const t = (m[1] || '').toLowerCase();
-    if (!KNOWN_IF.has(t)) issues.push({ level: 'error', msg: `未知条件类型 <if ${m[1]}>（可用 var/cell/seed/cond/db/sql）` });
+    if (!KNOWN_IF.has(t)) issues.push({ level: 'error', msg: `未知条件类型 <if ${m[1]}>（可用 var/seed/cond）` });
   }
+  for (const m of text.matchAll(/<if\s+cond\s*=\s*"([^"]*)"/gi)) issues.push(...lintCondExpr(m[1], known?.vars));
   // 2) <if> / </if> 配平
   const opens = (text.match(/<if\s+[a-zA-Z]+\s*=/g) || []).length;
   const closes = (text.match(/<\/if>/gi) || []).length;
-  if (opens !== closes) issues.push({ level: 'error', msg: `<if> 与 </if> 数量不配平（${opens} 开 / ${closes} 闭）——不配平的块会原样漏进提示词` });
+  if (opens !== closes) issues.push({ level: 'error', msg: `<if> 与 </if> 数量不配平（${opens} 开 / ${closes} 闭）` });
   // 3) <if var="…">：要有比较运算符；变量名已知性
   for (const m of text.matchAll(/<if\s+var\s*=\s*"([^"]*)"/gi)) {
     const expr = (m[1] || '').trim();
@@ -52,10 +53,10 @@ export function lintCondExpr(expr: string, vars?: Set<string>): LintIssue[] {
   const atoms = e.split(/[,|&()]/).map((x) => x.trim()).filter(Boolean).map((x) => x.replace(/^!+/, '').trim()).filter(Boolean);
   for (const a of atoms) {
     const m = a.match(/^([a-zA-Z]+):/);
-    if (!m) continue;   // 无前缀原子按 cell 表达式处理，不检
+    if (!m) { issues.push({ level: 'error', msg: '条件应以 var:、seed: 或 random: 开头' }); continue; }
     const p = m[1].toLowerCase();
-    if (!['cell', 'seed', 'var', 'db', 'sql', 'random'].includes(p)) {
-      issues.push({ level: 'error', msg: `未知原子前缀「${m[1]}:」（可用 var:/cell:/seed:/random:/db:/sql:）` });
+    if (!['seed', 'var', 'random'].includes(p)) {
+      issues.push({ level: 'error', msg: `未知原子前缀「${m[1]}:」（可用 var:/seed:/random:）` });
       continue;
     }
     if (p === 'var') {

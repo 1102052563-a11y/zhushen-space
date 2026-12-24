@@ -1,0 +1,170 @@
+import { generationScope } from './generationDiagnostics';
+import { EQUIP_CODEX, ITEM_EXACT_REF_RULE, ENHANCE_FINALIZE_RULE, ENHANCE_BANTER_RULE } from '../promptRules';
+import { apiChatFallback } from './apiChat';
+import { flattenAiText } from './flattenAiText';
+import { captureBackground } from './backgroundTasks';
+import { useItems } from '../store/itemStore';
+import { getPrompt } from '../store/promptOverrideStore';
+import { useEnhance } from '../store/enhanceStore';
+import { PITY_THRESHOLD, stageFromLevel, growthCoef } from './enhanceEngine';
+import type { Dispatch, SetStateAction } from 'react';
+import { manufacturingChain, manufacturingError, productReply } from './manufacturingCommon';
+import { runStateTransaction } from './stateTransaction';
+import { applyGemsToEffect } from './gemEngine';
+import { applyItemCommands, parseAllItemCommands } from './stateParser';
+
+export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<string>>) {
+  let logSequence = 0;
+  /* ─── 装备强化·收尾刷装备（主角停止强化时调一次，仅对净涨了强化等级的那件）───
+     读装备整张卡 + 旧→新强化等级，让 AI 每跨 3 级加 1 条词缀、并刷新效果。
+     AI 只吐 <upstore> updateItem，复用现有解析；只允许写本件装备的两项字段。*/
+  async function runEnhanceFinalizePhase(args: { itemId: string; startLevel: number; newLevel: number; tendency?: string }): Promise<{ ok: boolean; changed: boolean; error?: string }> {
+    const it = useItems.getState().items.find((x) => x.id === args.itemId);
+    if (!it) return { ok: false, changed: false, error: '物品不存在' };
+    const live = captureBackground();
+    const session = useEnhance.getState().session;
+    const base = it.affixLevel ?? (session?.itemId === it.id ? session.startMax : 0);
+    const peak = it.maxEnhanceLevel ?? it.enhanceLevel ?? 0;
+    const stale = { ok: false, changed: false, error: '本次强化已失效，请重新检查装备。' };
+    if (!live() || args.startLevel !== base || args.newLevel !== peak ||
+        Math.floor(peak / 3) <= Math.floor(base / 3)) return stale;
+    const lockedLevel = it.enhanceLevel ?? 0;   // 收尾前的"当前实际等级"（可能因降级低于峰值）——词缀按峰值生成，但等级保持此值
+    const beforeAffix = it.affix ?? '', beforeEffect = it.effect ?? '';   // 收尾前快照，用于判断 AI 是否真的改动了词缀/效果
+    const E = useEnhance.getState();
+    const chain = manufacturingChain('enhance');
+    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
+      const why = !chain[0]?.baseUrl ? '接口地址(baseUrl)为空' : 'API Key 为空';
+      console.warn(`[Enhance] 收尾跳过·未发请求：${why}（复用正文=${E.enhanceUseSharedApi}）→ 去 设置→变量管理→装备强化 把接口填全，或勾「复用正文生成 API」`);
+      return { ok: false, changed: false, error: `未发起调用：${why}（设置→变量管理→装备强化→API；或勾「复用正文生成 API」）` };
+    }
+
+    const addAffix = Math.max(0, Math.floor(args.newLevel / 3) - Math.floor(Math.max(0, args.startLevel) / 3));
+    const card = [
+      `itemId: ${it.id}`,
+      `名称: ${it.name}`,
+      `分类: ${it.category}${it.subType ? ' / ' + it.subType : ''}`,
+      `品质(gradeDesc): ${it.gradeDesc || '—'}`,
+      `强化峰值: 历史最高 +${args.startLevel} → +${args.newLevel}（词缀按历史最高等级生成；当前实际等级 +${lockedLevel}，降级不影响已有词缀）`,
+      `本次强化档数 N=${addAffix}（每 3 级 1 档）：先把已有词缀威力按 ${addAffix} 档上调变强，再新增 ${addAffix} 条全新词缀（每条「【名】：触发+作用」自带说明，**贴合装备主用途、类型多样不只伤害**）；effect 是**非数值特殊性质描述**(对持有者的定性影响)、不写数值不出现词缀名；数值由系统/combatStat 处理`,
+      args.tendency && `★【玩家指定的生成方向·最高优先·务必紧扣】：「${args.tendency}」——本次新增/强化的词缀与效果都要朝这个方向走（例：「攻击类」→给斩击破甲连击增伤系；「辅助类」→给增益光环治疗减控系；「挖矿类/采集类」→给采掘提速·产量·矿脉探测系；「隐匿类」→给潜行·消音·感知规避系）。仍要符合装备本身性质，且 effect 仍只写非数值的特殊性质描述（不写数值/不出现词缀名）。`,
+      `装备属性成长系数: ${growthCoef(it.gradeDesc, it.score)}（品级×评分得出；越高 → 新词缀/效果越强、攻防增幅越大、越有传说感）`,
+      it.combatStat && `当前攻防(combatStat): ${it.combatStat}`,
+      it.requirement && `装备需求: ${it.requirement}`,
+      it.affix && `现有词缀(affix): ${it.affix}`,
+      it.effect && `现有效果(effect): ${it.effect}`,
+      it.appearance && `现有外观(appearance): ${it.appearance}`,
+      it.intro && `现有简介(intro): ${it.intro}`,
+      it.score && `现有评分(score): ${it.score}`,
+    ].filter(Boolean).join('\n');
+
+    const token = ++logSequence;
+    let lastMessage = '';
+    const report = (message: string) => {
+      if (!live() || logSequence !== token) return;
+      lastMessage = message;
+      setItemPhaseLog(message);
+    };
+    const clear = () => {
+      if (logSequence === token) setItemPhaseLog(previous => previous === lastMessage ? '' : previous);
+    };
+    live.signal.addEventListener('abort', clear, { once: true });
+    report(`✨ 强化收尾：刷新「${it.name}」+${args.newLevel}…`);
+    const responseCheck = generationScope();
+    try {
+      const system = ENHANCE_FINALIZE_RULE + '\n' + ITEM_EXACT_REF_RULE + '\n' + getPrompt('EQUIP_CODEX', EQUIP_CODEX);
+      const user = `# 待刷新的强化装备\n${card}\n\n请按【装备强化·收尾刷新铁则】，输出这件装备强化到 +${args.newLevel} 后的 <upstore> updateItem 指令`
+        + `（${addAffix > 0 ? `档数 N=${addAffix}：**先**把已有每条词缀威力按 ${addAffix} 档上调变强，**再**新增 ${addAffix} 条各不相同的全新词缀（每条「【名】：触发+作用+持续」自带说明、**禁止只写词缀名**，**且贴合装备主用途、绝不只给伤害类**）；effect 是**非数值的特殊性质描述**(对持有者的定性影响/特质，数值归 combatStat、**不写数值/不出现词缀名/不复述词缀**)；保留 effect 里的【镶嵌加成】不动` : '本次未跨过 3 级整数倍，可不动词缀/效果（攻防/评分/外观/简介已由系统处理）'}）。只输出这一条 updateItem，只改 affix 和 effect。`;
+      const { content: reply } = responseCheck.watch(await apiChatFallback(chain, [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ], { promptTask: 'equipUpgrade', requireContent: true, timeoutMs: 120000, signal: live.signal }));   // 与 NPC/物品演化一致：用接口自带额度（apiChatFallback 已统一带 stream:true，假流式模型也能用）；2 分钟超时防挂起
+      const inventory = useItems.getState().items;
+      if (!live() || inventory.find(x => x.id === it.id) !== it) return stale;
+      // 只收本件装备的词缀与效果，模型额外返回的货币、背包、世界等更新都不执行。
+      const commands = parseAllItemCommands(productReply(reply, '强化收尾')).flatMap(command => {
+        if (command.type !== 'updateItem' || !command.data) return [];
+        const { data } = command;
+        const name = data.name ?? data.itemName ?? data['1'];
+        if ((name && name !== it.name) || (data.itemId ? data.itemId !== it.id :
+          name !== it.name || inventory.filter(i => i.name === name).length !== 1)) return [];
+        const patch = data.patch ?? data;
+        const affix = flattenAiText(patch.affix).trim();
+        const effect = flattenAiText(patch.effect ?? patch['4']).trim();
+        if (!affix && !effect) return [];
+        return [{ ...command, data: { itemId: it.id, patch: {
+          affix, effect: effect ? applyGemsToEffect(effect, it.gems ?? []) : undefined,
+        } } }];
+      });
+      runStateTransaction('强化收尾', () => {
+        applyItemCommands(commands);
+        const cur = useItems.getState().items.find(x => x.id === it.id);
+        if (!cur || ((cur.affix ?? '') === beforeAffix && (cur.effect ?? '') === beforeEffect)) {
+          throw Error('AI 未改动指定装备的词缀或效果，可重试。');
+        }
+        useItems.getState().updateItem(it.id, { affixLevel: peak });
+      });
+      report(`✓ 强化收尾完成：「${it.name}」+${peak}`);
+      return { ok: true, changed: true };
+    } catch (e) {
+      responseCheck.fail(e);
+      const error = manufacturingError(e);
+      report('⚠ 强化收尾失败：' + error);
+      return { ok: false, changed: false, error };
+    } finally {
+      live.signal.removeEventListener('abort', clear);
+      if (live()) setTimeout(() => { if (live()) clear(); }, 6000);
+    }
+  }
+
+  /* ─── 装备强化·老板吐槽（点立绘触发；读会话实况，返回符合性格的一两句话，纯氛围不改状态）─── */
+  async function enhanceBanter(): Promise<string> {
+    const live = captureBackground();
+    if (!live()) return '';
+    const E = useEnhance.getState();
+    const sess = E.session;
+    const boss = E.settings.bosses.find((b) => b.id === E.settings.selectedBossId) ?? E.settings.bosses[0];
+    if (!boss) return '';
+    const chain = manufacturingChain('enhance');
+    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) return '（强化所的 AI 接口还没配置呢…去 设置→变量管理→装备强化 设置吧）';
+
+    const it = sess ? useItems.getState().items.find((x) => x.id === sess.itemId) : null;
+    const lv = it?.enhanceLevel ?? sess?.curLevel ?? 0;
+    const stage = stageFromLevel(lv);
+    // 分阶段语气：随强化进度逐级升级；女老板走勾引线、男老板走挑衅/劝退线
+    const FEMALE_TONE: Record<number, string> = {
+      1: '【本阶段·正常交流】礼貌、亲和、专业地正常交流，给点强化建议或打气。',
+      2: '【本阶段·诱惑勾引】开始暧昧撩拨：抛媚眼、话里带钩，用亲昵与若有若无的身体暗示，诱导主角继续强化、多花钱。',
+      3: '【本阶段·露骨勾引】毫不掩饰地大胆调情：贴近、放浪，把强化的刺激与情欲绑在一起，言语直白挑逗、极力撩拨。',
+      4: '【本阶段·放飞自我·成人向】彻底放飞，说露骨、私密、充满性暗示与挑逗的荤话（尺度对标角色私密信息），毫不收敛地勾引调情。',
+    };
+    const MALE_TONE: Record<number, string> = {
+      1: '【本阶段·平常交流】爽朗、平常地交流，偶尔憨厚地祝你好运。',
+      2: '【本阶段·挑衅】用激将、轻蔑、嘲讽——看不起主角的手气与胆量，挑衅他敢不敢继续。',
+      3: '【本阶段·鼓励并劝收手】语重心长，既鼓励又劝主角见好就收（"这把够了，别再赌了"），怕他血本无归。',
+      4: '【本阶段·难以置信】被主角的强化结果彻底震惊——瞠目结舌、连连惊叹、不敢相信。',
+    };
+    const tone = (boss.gender === '女' ? FEMALE_TONE : MALE_TONE)[stage];
+    // 该老板的【独立可编辑对话预设】优先；留空则回退「性格 + 默认阶段语气」
+    const preset = (boss.banterPreset || '').trim();
+    const styleBlock = preset
+      ? `【该强化师·对话预设（设计其说话风格，请严格遵循）】\n${preset}`
+      : `性格: ${boss.persona}\n${tone}`;
+    const OUT: Record<string, string> = { success: '刚成功', crit: '刚暴击跳级', guaranteed: '刚靠保底必成', fail: '刚失败', downgrade: '刚失败还降了级', reset: '强化刚归零（掉回+0）', destroy: '装备刚分解爆了' };
+    const lines = [
+      `强化师: ${boss.name}（${boss.gender || '?'}）`,
+      `当前阶段: 第 ${stage} 阶段（共 4 阶，随强化等级升级，预设里如有分阶段说明请按此阶段）`,
+      it ? `正在强化: ${it.name}（${it.gradeDesc || '—'}），当前强化等级 +${lv}` : '主角还没选要强化的装备',
+      sess ? `本轮战况: 成功${sess.success}次 / 失败${sess.fail + sess.downgrade}次 / 爆装${sess.destroy}次，已砸进 ${sess.spent.toLocaleString()} 乐园币` : '',
+      sess?.lastOutcome ? `刚刚的结果: ${OUT[sess.lastOutcome] ?? sess.lastOutcome}` : '',
+      `垫子计数: ${Math.min(E.pity, PITY_THRESHOLD)}/${PITY_THRESHOLD}（爆装攒满必成，还差 ${Math.max(0, PITY_THRESHOLD - E.pity)} 次爆装触发保底）`,
+    ].filter(Boolean).join('\n');
+
+    const { content } = await apiChatFallback(chain, [
+      { role: 'system', content: ENHANCE_BANTER_RULE },
+      { role: 'user', content: `【强化实况】\n${lines}\n\n${styleBlock}\n\n以「${boss.name}」本人的身份，**严格按上面的对话预设、并贴合「当前阶段」**，对正在强化的主角说一两句话。` },
+    ], { promptTask: 'equipBanter', requireContent: true, timeoutMs: 30000, signal: live.signal });
+    if (!live() || useEnhance.getState().session !== sess || useEnhance.getState().settings !== E.settings) return '';
+    return (content || '').replace(/^[「『"'\s]+|[」』"'\s]+$/g, '').trim();
+  }
+  return { runEnhanceFinalizePhase, enhanceBanter };
+}

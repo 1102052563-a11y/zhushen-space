@@ -14,11 +14,11 @@ describe('sceneNotice · 场外操作通报', () => {
 
   it('货币按币种聚合净值 + 收集缘由 + 播报当前余额', () => {
     noteCurrencyChange('乐园币', -500, '装备强化·星骸挽歌');
-    noteCurrencyChange('乐园币', -4500, '赌坊·兑换筹码');
-    noteCurrencyChange('灵魂钱币', 200, '魂赌·赢');
+    noteCurrencyChange('乐园币', -4500, '商店·购买补给');
+    noteCurrencyChange('灵魂钱币', 200, '交易行·出售');
     const joined = drainSceneNotices({ 乐园币: 5000, 灵魂钱币: 1200 }).join('\n');
     expect(joined).toContain('乐园币 -5000');
-    expect(joined).toContain('装备强化·星骸挽歌、赌坊·兑换筹码');   // 缘由合并
+    expect(joined).toContain('装备强化·星骸挽歌、商店·购买补给');   // 缘由合并
     expect(joined).toContain('当前 乐园币 = 5000');
     expect(joined).toContain('灵魂钱币 +200');
     expect(joined).toContain('当前 灵魂钱币 = 1200');

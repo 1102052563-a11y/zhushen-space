@@ -1,3 +1,4 @@
+import { reportGenerationFailure } from './generationDiagnostics';
 // 结构化输出适配器（Waidrin `getObject` 的本项目版）
 // ───────────────────────────────────────────────────────────────────────────
 // 思路来自 p-e-w/waidrin 的 lib/backend.ts：调 AI 拿「结构化状态」时，用 JSON Schema
@@ -167,6 +168,9 @@ function withSchemaInstruction(messages: ChatMsg[], schema: JsonSchema): ChatMsg
 }
 
 export interface ObjectOpts {
+  promptTask?: 'alias' | 'enumPick' | 'structured';
+  isCurrent?: () => boolean; // 关联回合过期后停止结构校验重试
+  requireContent?: boolean;
   name?: string;           // json_schema 名（调试用）
   strict?: boolean;        // OpenAI 严格模式；Gemini 兼容层会忽略，默认 true
   retries?: number;        // 校验失败重试次数（把错误喂回模型自我修正），默认 1
@@ -186,20 +190,27 @@ export async function apiChatObject<T = unknown>(
   opts: ObjectOpts = {},
 ): Promise<T> {
   const retries = opts.retries ?? 1;
-  const provider = opts.provider ?? detectProvider(chain[0]?.modelId, chain[0]?.baseUrl);
-  const hardExtra = structuredExtra(provider, schema, opts.name ?? 'result', opts.strict ?? true);
+  // 每个备用接口单独选择结构约束，避免把首个接口的 schema 类型带给另一家。
+  const extraForApi = (api: ApiConfig) => structuredExtra(
+    opts.provider ?? detectProvider(api.modelId, api.baseUrl), schema, opts.name ?? 'result', opts.strict ?? true,
+  );
   let msgs = opts.reinforcePrompt === false ? [...messages] : withSchemaInstruction(messages, schema);
   let lastErr = '未知错误';
 
   for (let attempt = 0; attempt <= retries; attempt++) {
-    const { content } = await apiChatFallback(chain, msgs, {
+    if (opts.isCurrent && !opts.isCurrent()) throw new DOMException('当前回合已结束', 'AbortError');
+    const { content, traceId } = await apiChatFallback(chain, msgs, {
+      promptTask: opts.promptTask ?? 'structured',
       timeoutMs: opts.timeoutMs ?? 60000,
       label: opts.label ?? 'apiChatObject',
-      extra: { ...hardExtra, ...(opts.extra ?? {}) },
+      requireContent: opts.requireContent,
+      extraForApi, extra: opts.extra,
     });
+    if (opts.isCurrent && !opts.isCurrent()) throw new DOMException('当前回合已结束', 'AbortError');
     const r = coerceToObject<T>(content, schema);
     if (r.ok) return r.value;
     lastErr = r.errors.join('；');
+    reportGenerationFailure({ traceId, reply: content, error: lastErr });
     // 把上次输出 + 校验错误喂回去，让模型自我修正（Waidrin 客户端 schema.parse 失败即重试的思路）
     msgs = [
       ...msgs,
@@ -226,7 +237,7 @@ export async function pickFromList(
     additionalProperties: false,
   };
   const r = await apiChatObject<{ choice: string }>(chain, [{ role: 'user', content: question }], schema, {
-    label: 'pickFromList',
+    promptTask: 'enumPick', label: 'pickFromList',
     ...opts,
   });
   return r.choice;

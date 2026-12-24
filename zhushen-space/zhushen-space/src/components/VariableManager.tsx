@@ -1,122 +1,117 @@
-/* 变量管理页 → 演化系统 · 功能中心
-   原本是自定义变量编辑器（基本不用）+ 顶部一排挤在右上角的功能入口；
-   现改为「居中、放大、分组」的模块卡片启动台。各模块仍是独立子面板（预设/API/调度）。 */
-import { useState, useRef } from 'react';
+import { useId, useRef, useState } from 'react';
 import { downloadGlobalConfig, importGlobalConfig } from '../systems/configExport';
-import VariableBridge from './VariableBridge';
-import LockManager from './LockManager';
-import OracleToolsPanel from './OracleToolsPanel';   // 🔮 剧情工具集中设置页（弧线/诊断/校正/参谋·借鉴 story-oracle）
-import HealthOverview from './HealthOverview';       // 🩺 运行概览（借鉴 ACU 仪表盘·健康行+失败归因）
 import { useSnapshots } from '../store/snapshotStore';
 import { useSettings, type WorldDetailInjectConfig } from '../store/settingsStore';
+import { managerPages, type ManagerPage } from './SettingsManagerPage';
+import { navigationGlyphs as icons } from './navigationGlyphs';
+import GameGlyph from './GameGlyph';
+import VariableBridge from './VariableBridge';
+import LockManager from './LockManager';
+import OracleToolsPanel from './OracleToolsPanel';
+import HealthOverview from './HealthOverview';
+import './VariableManager.css';
 
-type Cb = (() => void) | undefined;
+type Page = Exclude<ManagerPage, 'image-gen'>;
 
-/* 颜色映射用整段字面量类名，Tailwind 才不会被 purge 掉 */
-const COLOR: Record<string, { ring: string; text: string }> = {
-  sky:     { ring: 'border-sky-600/40 hover:border-sky-400/70 hover:bg-sky-500/10',         text: 'text-sky-300' },
-  violet:  { ring: 'border-violet-600/40 hover:border-violet-400/70 hover:bg-violet-500/10', text: 'text-violet-300' },
-  amber:   { ring: 'border-amber-600/40 hover:border-amber-400/70 hover:bg-amber-500/10',     text: 'text-amber-300' },
-  teal:    { ring: 'border-teal-600/40 hover:border-teal-400/70 hover:bg-teal-500/10',        text: 'text-teal-300' },
-  orange:  { ring: 'border-orange-600/40 hover:border-orange-400/70 hover:bg-orange-500/10',  text: 'text-orange-300' },
-  emerald: { ring: 'border-emerald-600/40 hover:border-emerald-400/70 hover:bg-emerald-500/10', text: 'text-emerald-300' },
-  cyan:    { ring: 'border-cyan-600/40 hover:border-cyan-400/70 hover:bg-cyan-500/10',        text: 'text-cyan-300' },
-  fuchsia: { ring: 'border-fuchsia-600/40 hover:border-fuchsia-400/70 hover:bg-fuchsia-500/10', text: 'text-fuchsia-300' },
-  rose:    { ring: 'border-rose-600/40 hover:border-rose-400/70 hover:bg-rose-500/10',        text: 'text-rose-300' },
-  indigo:  { ring: 'border-indigo-600/40 hover:border-indigo-400/70 hover:bg-indigo-500/10',  text: 'text-indigo-300' },
-  lime:    { ring: 'border-lime-600/40 hover:border-lime-400/70 hover:bg-lime-500/10',        text: 'text-lime-300' },
-  pink:    { ring: 'border-pink-600/40 hover:border-pink-400/70 hover:bg-pink-500/10',        text: 'text-pink-300' },
-};
+// 标题与加载器统一由 SettingsManagerPage 提供，目录只保存分组、图标和检索词。
+const modules = {
+  'player-manager': [icons.npc, '六维、技能、天赋与身份'],
+  'npc-manager': [icons.friends, '登退场、人物档案与重点演化'],
+  'pet-manager': [icons.petRoster, '宠物与召唤物的成长规则'],
+  'item-manager': [icons.backpack, '背包、装备与更新规则'],
+  'misc-manager': [icons.playtime, '任务、时间、天气与世界大事'],
+  'faction-manager': [icons.faction, '组织、帮派与阵营'],
+  'territory-manager': [icons.territory, '主神空间的个人基地'],
+  'team-manager': [icons.team, '冒险团成员与团队发展'],
+  'cosmos-manager': [icons.cosmos, '宇宙背景与族群变化'],
+  'memory-manager': [icons.summary, '整理角色生平与长期记忆'],
+  'novelvec-manager': [icons.worldLib, '检索原著与世界书'],
+  'codex-manager': [icons.worldCodex, '同人世界的原著情报'],
+  'channel-manager': [icons.channel, '契约者公共广场'],
+  'dice-manager': ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 7h.5M12 12h.5M16.5 17h.5M7 17h.5M16.5 7h.5', '掷骰与判定规则'],
+  'combat-manager': [icons.combatSetup, '回合制战斗与结算预设'],
+  'arena-manager': [icons.arena, '阶位榜单、挑战与奖励'],
+  'enhance-manager': [icons.equip, '强化等级、保底与看板娘'],
+  'skilltree-manager': [icons.skillTree, '职业树、节点与模板'],
+  'subprof-manager': [icons.subProf, '配方星图与 AI 生成'],
+  'craft-manager': [icons.craft, '投料、合成倾向与图鉴'],
+  'joy-manager': ['M12 21 4 13C-2 7 6 0 12 6c6-6 14 1 8 7Z', '看板娘、情欲值与阶段'],
+} satisfies Record<Page, [string | undefined, string]>;
 
-interface ModuleItem { icon: string; label: string; desc: string; color: keyof typeof COLOR; cb: Cb; }
+const groups: { title: string; pages: Page[] }[] = [
+  { title: '演化系统', pages: [
+    'player-manager', 'npc-manager', 'pet-manager', 'item-manager',
+    'misc-manager', 'faction-manager', 'territory-manager', 'team-manager', 'cosmos-manager',
+  ] },
+  { title: '记忆与资料', pages: ['memory-manager', 'novelvec-manager', 'codex-manager'] },
+  { title: '社交与玩法', pages: [
+    'channel-manager', 'dice-manager', 'combat-manager', 'arena-manager', 'enhance-manager',
+    'skilltree-manager', 'subprof-manager', 'craft-manager', 'joy-manager',
+  ] },
+];
 
-function ModuleCard({ it }: { it: ModuleItem }) {
-  const c = COLOR[it.color];
-  return (
-    <button
-      onClick={it.cb}
-      className={`group relative flex flex-col items-center text-center gap-2 rounded-2xl border bg-panel/50 px-3 py-6 transition-all duration-200 hover:-translate-y-1 hover:shadow-lg ${c.ring}`}
-    >
-      <span className="text-[34px] leading-none transition-transform duration-200 group-hover:scale-110">{it.icon}</span>
-      <span className={`text-[15px] font-bold font-mono tracking-wide ${c.text}`}>{it.label}</span>
-      <span className="text-[12px] text-dim/55 leading-snug px-1">{it.desc}</span>
-    </button>
-  );
+function LineIcon({ d }: { d?: string }) {
+  return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24"
+    fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d={d} />
+  </svg>;
 }
 
-/* 配置备份 / 迁移：把所有功能的预设·世界书·正文预设·正则·API·生图·向量库·角色模板一键导出成一个 JSON，
-   可在别的设备/浏览器导入整套配置。只含配置、不含游戏进度（NPC/背包/剧情等），导入也不会覆盖当前存档进度。 */
-/* 演化快照·防漂：保留回合数滑块（每回合把全部变量快照一次，演化后无据漂移自动退回基线）。*/
 function SnapshotConfigBar() {
-  const keep = useSnapshots((s) => s.keep);
-  const setKeep = useSnapshots((s) => s.setKeep);
-  const snapCount = useSnapshots((s) => s.snaps.length);
+  const keep = useSnapshots(s => s.keep);
+  const setKeep = useSnapshots(s => s.setKeep);
+  const snapCount = useSnapshots(s => s.snaps.length);
   return (
-    <div className="mt-6 rounded-xl border border-edge/50 bg-black/20 p-4">
-      <div className="flex items-center gap-2 mb-2 flex-wrap">
-        <span className="text-sm font-semibold text-slate-200">🛡 演化快照 · 防漂</span>
-        <span className="text-[11px] text-dim/60">每回合把全部变量快照一份；演化后"无剧情依据"的六维/技能/天赋/物品/势力被改写时自动退回基线，防"肉盾变脆皮/技能5回合改3次"。</span>
-      </div>
-      <div className="flex items-center gap-3 text-sm">
-        <label className="text-dim/80 shrink-0">保留回合数</label>
-        <input type="range" min={1} max={10} value={keep} onChange={(e) => setKeep(Number(e.target.value))} className="accent-god flex-1 max-w-xs" />
-        <span className="font-mono text-god w-6 text-center">{keep}</span>
-        <span className="text-[11px] text-dim/50 ml-auto shrink-0">当前已存 {snapCount} 份</span>
-      </div>
-    </div>
-  );
-}
-
-/* 世界资料库 → 正文的注入方式（引擎 systems/worldDetailInject.ts；面板入口 右侧导航🗂世界资料库） */
-function SegBtn({ active, onClick, label, hint }: { active: boolean; onClick: () => void; label: string; hint?: string }) {
-  return (
-    <button onClick={onClick} title={hint}
-      className={`px-2.5 py-1 rounded-lg text-[12px] font-mono border transition-colors ${active ? 'bg-god/15 text-god border-god/40' : 'text-dim/60 border-edge hover:text-slate-200 hover:border-god/30'}`}>
-      {label}
-    </button>
+    <>
+      <p>每回合自动保存变量快照。演化意外改动六维、技能、物品等数据时，系统会用快照恢复。</p>
+      <label className="vm-retention">
+        保留回合数
+        <input type="range" min={1} max={10} value={keep} onChange={e => setKeep(Number(e.target.value))} aria-label="保留回合数" />
+        <strong>{keep}</strong>
+        <span>已保存 {snapCount} 份</span>
+      </label>
+    </>
   );
 }
 
 function WorldDetailInjectBar() {
-  const cfg = useSettings((s) => s.worldDetailInject);
-  const setCfg = useSettings((s) => s.setWorldDetailInject);
+  const cfg = useSettings(s => s.worldDetailInject);
+  const setCfg = useSettings(s => s.setWorldDetailInject);
   const mode = cfg?.mode ?? 'layered';
   const budget = cfg?.budget ?? 'standard';
   const outlineFull = cfg?.outlineFull ?? true;
-  const MODES: { v: WorldDetailInjectConfig['mode']; label: string; hint: string }[] = [
-    { v: 'layered', label: '分层节选（推荐）', hint: '常驻核心+当前阶段剧情线+按近期正文选取的相关节；未来剧情/隐藏剧情对正文不可见（防抢进度/泄底）' },
-    { v: 'full', label: '全量档案', hint: '整份档案(~1万字)每回合注入——最忠实但费 token，且全部剧情线摊开、有抢进度风险' },
-    { v: 'off', label: '关闭', hint: '正文不再注入世界详情档案（世界卡生成不受影响）' },
+  const modes: { v: WorldDetailInjectConfig['mode']; label: string; hint: string }[] = [
+    { v: 'layered', label: '分层节选', hint: '推荐。按当前剧情选取世界资料，隐藏后续发展。' },
+    { v: 'full', label: '全量档案', hint: '每回合加入约 1 万字的完整档案，可能提前透露后续剧情。' },
+    { v: 'off', label: '关闭', hint: '正文不再使用世界详情档案，世界卡生成仍可使用。' },
   ];
-  const BUDGETS: { v: WorldDetailInjectConfig['budget']; label: string; hint: string }[] = [
-    { v: 'lean', label: '精简 ~3千字', hint: '各层预算 ×0.6：上下文紧张/便宜模型用' },
-    { v: 'standard', label: '标准 ~4-5千字', hint: '默认预算：核心2800+剧情线1600+相关2200字' },
-    { v: 'rich', label: '充裕 ~7千字', hint: '各层预算 ×1.6：大上下文模型可开' },
+  const budgets: { v: WorldDetailInjectConfig['budget']; label: string }[] = [
+    { v: 'lean', label: '精简 · 约 3 千字' },
+    { v: 'standard', label: '标准 · 约 4–5 千字' },
+    { v: 'rich', label: '充裕 · 约 7 千字' },
   ];
   return (
-    <div className="mt-6 rounded-xl border border-edge/50 bg-black/20 p-4 space-y-3">
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className="text-sm font-semibold text-slate-200">🗂 世界详情注入</span>
-        <span className="text-[11px] text-dim/60">入世后正文怎么读「世界资料库」档案。分层=只给正文当下需要的部分，未来剧情不摊开；档案本体在 右侧导航→世界资料库 里看/改。</span>
-      </div>
-      <div className="flex items-center gap-2 flex-wrap text-[12px]">
-        <span className="text-dim/70 shrink-0 font-mono">注入模式</span>
-        {MODES.map((m) => <SegBtn key={m.v} active={mode === m.v} onClick={() => setCfg({ mode: m.v })} label={m.label} hint={m.hint} />)}
-      </div>
+    <>
+      <fieldset className="vm-choices">
+        <legend>注入模式</legend>
+        {modes.map(m => <button type="button" key={m.v} aria-pressed={mode === m.v}
+          onClick={() => setCfg({ mode: m.v })}>{m.label}</button>)}
+      </fieldset>
+      <p>{modes.find(m => m.v === mode)?.hint} 在「世界资料库」中可查看和编辑档案。</p>
       {mode === 'layered' && (
-        <div className="flex items-center gap-2 flex-wrap text-[12px]">
-          <span className="text-dim/70 shrink-0 font-mono">体量档位</span>
-          {BUDGETS.map((b) => <SegBtn key={b.v} active={budget === b.v} onClick={() => setCfg({ budget: b.v })} label={b.label} hint={b.hint} />)}
-        </div>
+        <fieldset className="vm-choices">
+          <legend>档案字数</legend>
+          {budgets.map(b => <button type="button" key={b.v} aria-pressed={budget === b.v}
+            onClick={() => setCfg({ budget: b.v })}>{b.label}</button>)}
+        </fieldset>
       )}
       {mode !== 'off' && (
-        <label className="flex items-center gap-2 text-[12px] text-dim/80 cursor-pointer select-none w-fit">
-          <input type="checkbox" checked={outlineFull} onChange={(e) => setCfg({ outlineFull: e.target.checked })} className="accent-god" />
-          细纲（规划层）拿完整档案
-          <span className="text-dim/45">——规划者知全局（含后续阶段/隐藏剧情）、叙事者只知眼前；关掉则细纲也用分层节选</span>
+        <label className="vm-check">
+          <input type="checkbox" checked={outlineFull} onChange={e => setCfg({ outlineFull: e.target.checked })} />
+          <span>细纲使用完整档案<small>允许规划剧情时参考隐藏内容与后续阶段。关闭后细纲也按层节选。</small></span>
         </label>
       )}
-    </div>
+    </>
   );
 }
 
@@ -155,199 +150,124 @@ function ConfigBackupBar() {
   }
 
   return (
-    <div className="mt-12">
-      <div className="flex items-center gap-3 mb-3.5">
-        <span className="text-[12px] font-mono uppercase tracking-[0.25em] text-dim/45">配置备份 · 迁移</span>
-        <div className="h-px flex-1 bg-edge/50" />
+    <>
+      <p>导出或导入预设、世界书、正则、接口、图片模板、向量库参数与角色创建模板。配置备份不包含游戏进度。</p>
+      <label className="vm-check">
+        <input type="checkbox" checked={includeKeys} onChange={e => setIncludeKeys(e.target.checked)} />
+        <span>导出时包含 API 密钥
+          <small className={includeKeys ? 'vm-warning' : ''}>
+            {includeKeys ? '密钥将以明文保存，请妥善保管文件。' : '默认移除密钥，导入后需重新填写。'}
+          </small>
+        </span>
+      </label>
+      <div className="vm-actions">
+        <button type="button" onClick={exportConfig}>
+          <LineIcon d="M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5" />导出全局配置
+        </button>
+        <button type="button" onClick={() => fileRef.current?.click()}>
+          <LineIcon d="M12 15V3M7 8l5-5 5 5M3 16v5h18v-5" />导入 JSON
+        </button>
+        <input ref={fileRef} type="file" accept="application/json,.json" onChange={onPickFile} hidden />
       </div>
-      <div className="rounded-2xl border border-edge bg-panel/50 p-5 space-y-4">
-        <p className="text-[13px] text-dim/70 leading-relaxed">
-          一键导出 / 导入<span className="text-god">全部功能的预设、世界书、正文预设、正则、API 设置、生图模板、向量库参数、角色创建模板</span>。
-          <br />
-          只打包<span className="text-dim/90">配置</span>，<span className="text-dim/90">不含</span>游戏进度（NPC 档案 / 背包 / 剧情 / 主角属性等）；导入也<span className="text-dim/90">不会覆盖</span>当前存档进度。换设备、换浏览器或分享整套配置时用。
-        </p>
-
-        <label className="flex items-center gap-2 text-[13px] text-dim/80 cursor-pointer select-none w-fit">
-          <input type="checkbox" checked={includeKeys} onChange={(e) => setIncludeKeys(e.target.checked)} className="accent-god" />
-          导出时包含 API 密钥
-          <span className={includeKeys ? 'text-amber-400' : 'text-dim/45'}>{includeKeys ? '（密钥将以明文写入，请妥善保管文件）' : '（默认移除密钥，导入后需重新填写）'}</span>
-        </label>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            onClick={exportConfig}
-            className="px-4 py-2 rounded-lg border border-god/40 text-god text-sm font-mono hover:bg-god/10 transition-colors"
-          >
-            ⬇ 导出全局配置
-          </button>
-          <button
-            onClick={() => fileRef.current?.click()}
-            className="px-4 py-2 rounded-lg border border-edge text-dim text-sm font-mono hover:border-god/40 hover:text-god transition-colors"
-          >
-            ⬆ 导入 (.json)
-          </button>
-          <input ref={fileRef} type="file" accept="application/json,.json" onChange={onPickFile} className="hidden" />
-          {msg && <span className={`text-[12px] ${err ? 'text-rose-400' : 'text-emerald-400'}`}>{msg}</span>}
-        </div>
-      </div>
-    </div>
+      {msg && <p role="status" className={err ? 'vm-warning' : ''}>{msg}</p>}
+    </>
   );
 }
 
-export default function VariableManager({
-  onOpenTableManager,
-  onOpenItemManager,
-  onOpenPlayerManager,
-  onOpenNpcManager,
-  onOpenPetManager,
-  onOpenEntryJudgeManager,
-  onOpenFactionManager,
-  onOpenTerritoryManager,
-  onOpenTeamManager,
-  onOpenCosmosManager,
-  onOpenMemoryManager,
-  onOpenMiscManager,
-  onOpenQuestManager,
-  onOpenMapManager,
-  onOpenDiceManager,
-  onOpenCombatManager,
-  onOpenArenaManager,
-  onOpenEnhanceManager,
-  onOpenCasinoManager,
-  onOpenAbyssManager,
-  onOpenJoyManager,
-  onOpenChannelManager,
-  onOpenNovelVecManager,
-  onOpenWorldCodexManager,
-  onOpenSkillTreeManager,
-  onOpenSubProfManager,
-  onOpenCraftManager,
-}: {
-  onOpenTableManager?: () => void;
-  onOpenItemManager?: () => void;
-  onOpenPlayerManager?: () => void;
-  onOpenNpcManager?: () => void;
-  onOpenPetManager?: () => void;
-  onOpenEntryJudgeManager?: () => void;
-  onOpenFactionManager?: () => void;
-  onOpenTerritoryManager?: () => void;
-  onOpenTeamManager?: () => void;
-  onOpenCosmosManager?: () => void;
-  onOpenMemoryManager?: () => void;
-  onOpenMiscManager?: () => void;
-  onOpenQuestManager?: () => void;
-  onOpenMapManager?: () => void;
-  onOpenDiceManager?: () => void;
-  onOpenCombatManager?: () => void;
-  onOpenArenaManager?: () => void;
-  onOpenEnhanceManager?: () => void;
-  onOpenCasinoManager?: () => void;
-  onOpenAbyssManager?: () => void;
-  onOpenJoyManager?: () => void;
-  onOpenCraftManager?: () => void;
-  onOpenChannelManager?: () => void;
-  onOpenNovelVecManager?: () => void;
-  onOpenWorldCodexManager?: () => void;
-  onOpenSkillTreeManager?: () => void;
-  onOpenSubProfManager?: () => void;
-}) {
-  // 🔮 剧情工具页：零 App 布线——本地 state 打开，overlay 渲染在本组件子树内（与其它经 App 的 onOpenXxx 卡不同）
+const tools = [
+  { title: '自定义变量', hint: '变量目录、引用与编辑', icon: icons.settings, body: VariableBridge },
+  { title: '演化快照', hint: '保留回合与防漂移', icon: icons.team, body: SnapshotConfigBar },
+  { title: '世界详情注入', hint: '世界资料库的模式与字数', icon: icons.worldCodex, body: WorldDetailInjectBar },
+  { title: '字段锁定', hint: '固定角色、装备和技能数值', icon: icons.vault, body: LockManager },
+  { title: '配置备份', hint: '导入、导出与设备迁移', icon: icons.save, body: ConfigBackupBar },
+];
+const toolsGroup = '变量与配置';
+
+export default function VariableManager({ onOpen }: { onOpen(page: ManagerPage): void }) {
   const [oracleOpen, setOracleOpen] = useState(false);
-  const GROUPS: { title: string; items: ModuleItem[] }[] = [
-    {
-      title: '演化系统',
-      items: [
-        { icon: '🗃', label: '表格数据库', desc: '游戏状态表 · 查看/编辑',      color: 'cyan',    cb: onOpenTableManager },
-        { icon: '🧬', label: '主角演化',   desc: '六维 · 技能 · 天赋 · 身份',  color: 'sky',     cb: onOpenPlayerManager },
-        { icon: '🧑‍🤝‍🧑', label: 'NPC 演化', desc: '角色档案 · 重点演化',        color: 'violet',  cb: onOpenNpcManager },
-        { icon: '🐾', label: '宠物/召唤物演化', desc: '豢养/召唤 · 不自行成长',  color: 'teal',    cb: onOpenPetManager },
-        { icon: '🚪', label: '登场判断',   desc: 'API · 世界书 · 提示词 · 联网',  color: 'violet',  cb: onOpenEntryJudgeManager },
-        { icon: '⚔',  label: '物品管理',   desc: '背包 · 装备 · 定价',         color: 'amber',   cb: onOpenItemManager },
-        { icon: '🧩', label: '杂项演化',   desc: '总结 · 大事 · 时间天气',      color: 'teal',    cb: onOpenMiscManager },
-        { icon: '🎯', label: '任务演化',   desc: '主线路线图 · 推进结算 · 独立API', color: 'amber',  cb: onOpenQuestManager },
-        { icon: '🧭', label: '地图演化',   desc: '节点图 · 迷雾足迹 · 独立API',   color: 'cyan',    cb: onOpenMapManager },
-        { icon: '🏛', label: '势力演化',   desc: '组织 · 帮派 · 阵营',         color: 'orange',  cb: onOpenFactionManager },
-        { icon: '🏯', label: '领地演化',   desc: '主神空间个人基地',           color: 'emerald', cb: onOpenTerritoryManager },
-        { icon: '🛡', label: '冒险团演化', desc: '主角自有团队',               color: 'cyan',    cb: onOpenTeamManager },
-        { icon: '🌌', label: '万族演化',   desc: '宇宙背景层',                 color: 'fuchsia', cb: onOpenCosmosManager },
-      ],
-    },
-    {
-      title: '记忆 · 资料',
-      items: [
-        { icon: '📜', label: '生平压缩',   desc: '角色记忆整理',               color: 'rose',    cb: onOpenMemoryManager },
-        { icon: '📚', label: '向量资料库', desc: '原著 + 世界书语义检索',       color: 'fuchsia', cb: onOpenNovelVecManager },
-        { icon: '📖', label: '世界百科',   desc: '同人世界原著情报 · 先知',      color: 'indigo',  cb: onOpenWorldCodexManager },
-      ],
-    },
-    {
-      title: '社交 · 玩法',
-      items: [
-        { icon: '📡', label: '公共频道',   desc: '契约者公共广场',             color: 'indigo',  cb: onOpenChannelManager },
-        { icon: '🎲', label: 'ROLL 点设置', desc: '骰子判定系统',              color: 'lime',    cb: onOpenDiceManager },
-        { icon: '⚔️', label: '战斗系统',   desc: '回合制战斗 · 结算 · 预设',    color: 'rose',    cb: onOpenCombatManager },
-        { icon: '🏟', label: '竞技场',     desc: '阶位榜单 · 挑战 · 奖励',      color: 'amber',   cb: onOpenArenaManager },
-        { icon: '⚒', label: '装备强化',   desc: '强化等级 · 看板娘 · 保底',    color: 'amber',   cb: onOpenEnhanceManager },
-        { icon: '🎰', label: '赌场',       desc: '玩法 · API · 限红抽水 · 荷官',  color: 'amber',   cb: onOpenCasinoManager },
-        { icon: '🕳', label: '深渊地牢',   desc: 'API · 门票 · 进度 · 重置',     color: 'violet',  cb: onOpenAbyssManager },
-        { icon: '🌳', label: '技能树',     desc: '职业树 · 节点编辑 · 模板',    color: 'emerald', cb: onOpenSkillTreeManager },
-        { icon: '🛠', label: '副职业设置', desc: '配方星图 · AI 生成 · 独立API',  color: 'teal',    cb: onOpenSubProfManager },
-        { icon: '🧰', label: '合成工坊',   desc: '门类 · 投料 · 倾向 · 合成图鉴',  color: 'teal',    cb: onOpenCraftManager },
-        { icon: '💗', label: '欢愉宫',     desc: '看板娘 · 情欲值 · 四阶段',    color: 'pink',    cb: onOpenJoyManager },
-      ],
-    },
-    {
-      title: '剧情工坊',
-      items: [
-        { icon: '🔮', label: '剧情工具', desc: '故事弧线 · 状态诊断 · 正文校正 · 参谋', color: 'violet', cb: () => setOracleOpen(true) },
-      ],
-    },
-  ];
+  const [overview, setOverview] = useState(false);
+  const [search, setSearch] = useState('');
+  const [group, setGroup] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const overviewId = useId();
+  const query = search.trim().toLowerCase();
+  const matches = (title: string, content: string) => (!group || group === title) &&
+    (!query || (title + ' ' + content).toLowerCase().includes(query));
+  const filtered = groups.map(({ title, pages }) => ({
+    title,
+    pages: pages.filter(page => matches(title, managerPages[page].title + ' ' + modules[page][1])),
+  })).filter(section => section.pages.length);
+  const visibleTools = tools.filter(item => matches(toolsGroup, item.title + ' ' + item.hint));
+  const empty = !filtered.length && !visibleTools.length;
 
   return (
-    <div className="min-h-[72dvh] flex flex-col items-center justify-center py-8">
-      <div className="w-full max-w-5xl">
-        {/* 标题 */}
-        <div className="text-center mb-9">
-          <h2 className="text-xl font-bold text-slate-100 tracking-wide">演化系统 · 功能中心</h2>
-          <p className="text-sm text-dim/70 mt-1.5">各模块独立运行，分别配置预设 / API / 调度。点击进入。</p>
+    <>
+      <div className="vm-directory">
+        <div className="vm-toolbar">
+          <div className="vm-search">
+            <GameGlyph name="search" />
+            <input type="text" ref={input} aria-label="搜索变量管理模块" placeholder="搜索模块或关键词"
+              value={search} onChange={e => setSearch(e.target.value)} />
+            {search && <button type="button" aria-label="清空模块搜索" onClick={() => {
+              setSearch('');
+              input.current?.focus();
+            }}><GameGlyph name="close" /></button>}
+          </div>
+          <select className="vm-filter" aria-label="筛选模块分组" value={group} onChange={e => setGroup(e.target.value)}>
+            <option value="">全部分组</option>
+            {groups.map(section => <option value={section.title} key={section.title}>{section.title}</option>)}
+            <option value={toolsGroup}>{toolsGroup}</option>
+          </select>
+          <button type="button" onClick={() => setOverview(!overview)} aria-expanded={overview} aria-controls={overviewId}>
+            <LineIcon d="M2 12h5l3-8 4 16 3-8h5" />运行概览<GameGlyph name="down" size={15} />
+          </button>
+          <button type="button" onClick={() => setOracleOpen(true)} title="故事弧线、状态诊断与正文校正">
+            <GameGlyph name="compass" />剧情工具
+          </button>
         </div>
+        <div hidden={!overview} id={overviewId} className="vm-overview">{overview && <HealthOverview />}</div>
+        {empty && <div className="vm-empty" role="status">
+          未找到匹配的模块
+          <button type="button" onClick={() => { setGroup(''); setSearch(''); input.current?.focus(); }}>显示全部</button>
+        </div>}
 
-        {/* 🩺 运行概览（借鉴 ACU 仪表盘）：接口/填表/状态指令/一致性 健康行 + 失败归因 */}
-        <HealthOverview />
+        {filtered.map(({ title, pages }) => (
+          <section key={title} aria-label={title} className="vm-group">
+            <h3>{title}<span>{pages.length}</span></h3>
+            <div className="vm-grid">
+              {pages.map(page => {
+                const [icon, desc] = modules[page];
+                return (
+                  <button type="button" className="vm-entry" key={page} onClick={() => onOpen(page)} title={desc}>
+                    <LineIcon d={icon} />
+                    <span className="vm-label"><span>{managerPages[page].title}</span><small>{desc}</small></span>
+                    <GameGlyph name="down" size={15} />
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ))}
 
-        {/* 分组网格 */}
-        <div className="space-y-8">
-          {GROUPS.map((g) => {
-            const items = g.items.filter((i) => i.cb);
-            if (items.length === 0) return null;
-            return (
-              <div key={g.title}>
-                <div className="flex items-center gap-3 mb-3.5">
-                  <span className="text-[12px] font-mono uppercase tracking-[0.25em] text-dim/45">{g.title}</span>
-                  <div className="h-px flex-1 bg-edge/50" />
-                </div>
-                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3.5">
-                  {items.map((it) => <ModuleCard key={it.label} it={it} />)}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        <VariableBridge />
-        <SnapshotConfigBar />
-        <WorldDetailInjectBar />
-        <details className="mt-6 rounded-xl border border-edge/50 bg-black/20 p-4">
-          <summary className="cursor-pointer select-none text-sm font-semibold text-slate-200 flex items-center gap-2">
-            🔒 字段锁定 / Pin
-            <span className="text-[11px] text-dim/60 font-normal">把调好的数值钉死，演化时 AI 改不动（点开设置）</span>
-          </summary>
-          <div className="mt-3"><LockManager /></div>
-        </details>
-        <ConfigBackupBar />
-        {oracleOpen && <OracleToolsPanel onClose={() => setOracleOpen(false)} />}
+        {/* 筛选只隐藏控制项，保留变量编辑器中尚未提交的输入。 */}
+        <section hidden={!visibleTools.length} aria-label={toolsGroup} className="vm-group">
+          <h3>{toolsGroup}<span>{visibleTools.length}</span></h3>
+          <div className="vm-tools">
+            {tools.map(item => (
+              <details key={item.title} hidden={!visibleTools.includes(item)}>
+                <summary>
+                  <LineIcon d={item.icon} />
+                  <span>{item.title}</span>
+                  <small>{item.hint}</small>
+                  <GameGlyph name="down" size={16} />
+                </summary>
+                <div className="vm-options"><item.body /></div>
+              </details>
+            ))}
+          </div>
+        </section>
       </div>
-    </div>
+      {oracleOpen && <OracleToolsPanel onClose={() => setOracleOpen(false)} />}
+    </>
   );
 }

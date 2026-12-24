@@ -1,3 +1,5 @@
+import { paradiseStyle, selectedParadise } from './paradiseThemes';
+
 // 主题配色（整体界面色 + 文字色，可在 设置→界面外观美化 切换）。
 // 取材自知名开源配色：Solarized / Gruvbox / Nord / Dracula / Tokyo Night（均开源、广泛使用）。
 // 原理：Tailwind 的 9 个自定义 token（void/panel/panel2/edge/god/blood/gold/san/dim）已改成 rgb(var(--c-X) / <alpha>)，
@@ -67,13 +69,26 @@ export const UI_THEMES: UiTheme[] = [
   },
 ];
 
-// 把指定主题的 CSS 变量改写到 <html>（+ 浅色标记），全局换色。找不到则回退默认。
-export function applyUiTheme(key: string): void {
-  const t = UI_THEMES.find((x) => x.key === key) || UI_THEMES[0];
-  const s = document.documentElement.style;
-  const v = t.vars as Record<string, string>;
-  for (const k of Object.keys(v)) s.setProperty('--c-' + k, v[k]);
-  document.documentElement.setAttribute('data-ui-light', t.light ? '1' : '0');
-  document.documentElement.setAttribute('data-ink', t.ink ? '1' : '0');
-  document.documentElement.setAttribute('data-ui-theme', t.key);
+export function themeLabel(key: string) {
+  if (key === 'paradise') return '跟随所属乐园';
+  return selectedParadise(key)?.label ?? UI_THEMES.find(t => t.key === key)?.label ?? UI_THEMES[0].label;
+}
+
+// 玩家未创建时沿用默认配色。界面偏好和所属乐园独立，切换主题不会改动档案。
+export function applyUiTheme(key: string, homeParadise?: string): void {
+  const root = document.documentElement;
+  const realm = selectedParadise(key, homeParadise);
+  const basic = UI_THEMES.find(t => t.key === key);
+  const theme = realm ?? basic ?? UI_THEMES[0];
+  if (realm) {
+    for (const [name, value] of Object.entries(paradiseStyle(realm))) root.style.setProperty(name, value);
+    root.setAttribute('data-paradise', realm.id);
+  } else {
+    for (const [k, v] of Object.entries(theme.vars)) root.style.setProperty('--c-' + k, v);
+    root.removeAttribute?.('data-paradise');
+    for (const prop of ['--realm-insignia', '--realm-art', '--realm-focus', '--realm-foil']) root.style.removeProperty?.(prop);
+  }
+  root.setAttribute('data-ui-light', theme.light ? '1' : '0');
+  root.setAttribute('data-ink', theme.ink ? '1' : '0');
+  root.setAttribute('data-ui-theme', key === 'paradise' ? key : theme.key);
 }

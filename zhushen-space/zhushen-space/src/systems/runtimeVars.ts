@@ -13,6 +13,8 @@ import { useGame } from '../store/gameStore';
 import { useItems } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
 import { useVariables } from '../store/variableStore';
+import { playerBioStrength } from './playerVitals';
+import { isMvuMode } from '../store/variableMode';
 import { useCharacters } from '../store/characterStore';   // 主角(B1) 技能/天赋列表 → 名称清单变量
 
 export interface RuntimeVarRow {
@@ -48,7 +50,8 @@ export function runtimeVarCatalog(): RuntimeVarRow[] {
   core('主角.所属乐园', p?.homeParadise, '主角所属乐园');
   core('主角.性别', p?.gender, '主角性别');
   core('主角.外观', p?.appearance, '主角外观描写（会随剧情演化）');
-  core('主角.生物强度', p?.bioStrength, '生物强度模板 T0~T9（如"T3·勇士"）——生成/战力定档用');
+  if (isMvuMode()) core('主角.生物强度', playerBioStrength(), '主角资质与战力，随基础及有效六维实时计算');
+  else core('主角.生物强度', p?.bioStrength, '生物强度模板 T0~T9（如"T3·勇士"）——生成/战力定档用');
   core('主角.种族', p?.race, '主角种族（人类/精灵/吸血鬼…）');
   core('主角.背景', p?.preParadiseJob, '主角入园前背景/职业');
   core('主角.性格', p?.personality, '主角性格特质（简短）');

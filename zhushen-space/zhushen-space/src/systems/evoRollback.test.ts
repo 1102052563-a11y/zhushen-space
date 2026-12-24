@@ -3,10 +3,40 @@ import { rollbackEvoDomains } from './saveManager';
 import { compressWithMark } from './compressedStorage';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
+import { useVariables } from '../store/variableStore';
+import { VARIABLE_MODE_KEY, isMvuMode, useVariableMode } from '../store/variableMode';
+import { captureEvoSnapshot } from '../store/snapshotStore';
 
 const persisted = (state: any) => JSON.stringify({ state, version: 0 });
 
 describe('rollbackEvoDomains 回滚演化变量域（数据库引入②）', () => {
+  it('尚未落盘的初始变量也可回滚首次改动', () => {
+    localStorage.removeItem('drpg-variables');
+    const before = useVariables.getState().variables;
+    const snapshot = captureEvoSnapshot(0)!;
+    useVariables.getState().upsertDefinition({ key: '新建变量', label: '新建变量', type: 'number', value: 1, showInStatusBar: false });
+    expect(rollbackEvoDomains(snapshot)).toContain('drpg-variables');
+    expect(useVariables.getState().variables).toEqual(before);
+  });
+  it('快照恢复自定义变量，保留当前变量模式', () => {
+    const initial = useVariables.getState().variables;
+    try {
+      useVariables.getState().upsertDefinition({ key: '信任', label: '信任', type: 'number', value: 7, showInStatusBar: false });
+      useVariableMode.getState().setMode('standard');
+      const snapshot = captureEvoSnapshot(1)!;
+      expect(snapshot.stores[VARIABLE_MODE_KEY]).toBeTruthy();
+      useVariables.getState().setVariable('信任', 20);
+      useVariableMode.getState().setMode('mvu');
+      const restored = rollbackEvoDomains(snapshot);
+      expect(restored).toContain('drpg-variables');
+      expect(restored).not.toContain(VARIABLE_MODE_KEY);
+      expect(useVariables.getState().variables.find(v => v.key === '信任')?.value).toBe(7);
+      expect(isMvuMode()).toBe(true);
+    } finally {
+      useVariables.setState({ variables: initial });
+      useVariableMode.getState().setMode('standard');
+    }
+  });
   it('可以恢复压缩的演化快照', () => {
     const raw = compressWithMark(persisted({ npcs: { C8: { name: '测试角色' } } }));
     expect(rollbackEvoDomains({ turn: 8, stores: { 'drpg-npc': raw } })).toContain('drpg-npc');

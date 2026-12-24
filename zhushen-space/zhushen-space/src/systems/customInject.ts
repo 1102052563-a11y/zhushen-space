@@ -15,7 +15,7 @@ export interface PromptInject {
   depth?: number;          // pos=depth：插到倒数第 N 楼之前（1=最后一楼前；0 等价 end）
   regex?: string;          // pos=regex：从**末尾往前**找第一条命中楼（不区分大小写）
   at?: 'before' | 'after'; // regex 命中楼的前 / 后（默认 before）
-  activeWhen?: string;     // 可选激活条件（<if cond> 语法：var:/cell:/seed:/random: + &,|!()；空=总是）
+  activeWhen?: string;     // 可选激活条件（<if cond> 语法：var:/seed:/random: + &,|!()；空=总是）
   enabled: boolean;
 }
 

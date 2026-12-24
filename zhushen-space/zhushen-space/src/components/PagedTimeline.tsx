@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useTimelineViewport } from './useTimelineViewport';
 import { useVirtualizer, type Range } from '@tanstack/react-virtual';
 import { adjustAfterJump, recentStart, timelineRange } from '../systems/chatTimeline';
 import type { ChatMessage } from '../systems/chatMessage';
 import { readMessageWindow, type MessageWindow } from '../systems/messageWindow';
+import { prepareVisibleHistory } from '../systems/webHistoryPreparation';
 import { adjacentPage, findPage, joinPage, type PageRequest } from '../systems/pagedTimeline';
 import type { ChatNavigation } from './ChatTimeline';
+import { loadedJump, visiblePageRows } from './timelineWindow';
 
 interface Props {
   tail: MessageWindow;
@@ -19,12 +22,20 @@ interface Props {
 const button = 'shrink-0 rounded border border-edge bg-panel px-2 py-1 text-xs text-dim hover:border-god/60 hover:text-god disabled:opacity-40';
 const estimate = () => 200;
 
-// 换档时一并卸载旧页、尚未完成的请求、定位和输入状态。
+// 编辑时已暂停导航和预取。末页在后台写回或重新分页，不应重建正在编辑的阅读器。
+// 提交或取消后再切换到新版本，过期窗口始终不参与读写。
 export default function PagedTimeline(props: Props) {
-  return <Reader key={props.tail.version + ':' + props.limit} {...props} />;
+  const { tail, limit, editing } = props;
+  const visible = useRef({ tail, limit });
+  useLayoutEffect(() => {
+    if (editing == null) visible.current = { tail, limit };
+  }, [tail, limit, editing]);
+  const page = editing == null ? { tail, limit } : visible.current;
+  return <Reader key={page.tail.version + ':' + page.limit} {...props} {...page} />;
 }
 
 function Reader({ tail, limit, editing, navigation, renderRow, children, onExpand }: Props) {
+  useEffect(() => prepareVisibleHistory(tail.version), [tail.version]);
   const viewport = useRef<HTMLDivElement>(null);
   const [pages, setPages] = useState([tail]);
   const [pending, setPending] = useState<PageRequest | undefined>(() =>
@@ -40,9 +51,10 @@ function Reader({ tail, limit, editing, navigation, renderRow, children, onExpan
   const { total, version } = tail;
   const minimum = browsing ? 0 : recentStart(total, limit);
   const start = Math.max(minimum, pages[0].start);
-  const rows = useMemo(() => pages.flatMap(p => p.rows).slice(start - pages[0].start), [pages, start]);
+  const rows = useMemo(() => visiblePageRows(pages, start), [pages, start]);
   const hasTail = start + rows.length === total;
-  const editIndex = editing == null ? -1 : rows.findIndex(row => row.id === editing);
+  useTimelineViewport(viewport, hasTail && !browsing && !pending && !destination && editing === null);
+  const editIndex = useMemo(() => editing == null ? -1 : rows.findIndex(row => row.id === editing), [editing, rows]);
   const rangeExtractor = useCallback((range: Range) => timelineRange(range, editIndex), [editIndex]);
   const getItemKey = useCallback((index: number) => rows[index]?.id ?? 'tail', [rows]);
   const list = useVirtualizer<HTMLDivElement, HTMLDivElement>({
@@ -82,6 +94,13 @@ function Reader({ tail, limit, editing, navigation, renderRow, children, onExpan
   useLayoutEffect(() => {
     if (!pending) return;
     if (editing != null) { setPending(undefined); return; }
+    const loaded = loadedJump(pages, pending);
+    if (loaded != null) {
+      setBrowsing(true);
+      setDestination({ floor: loaded });
+      setPending(undefined);
+      return;
+    }
     let cancelled = false;
     const { kind, query, target } = pending;
     function obsolete() {

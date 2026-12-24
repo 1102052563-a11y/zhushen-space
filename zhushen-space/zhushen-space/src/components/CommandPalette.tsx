@@ -12,23 +12,19 @@ const ALIAS: Record<string, string> = {
   '技能树': 'jinengshu jns skilltree tree', '称号': 'chenghao ch title', '成就': 'chengjiu cj achievement',
   '势力': 'shili sl faction', '领地': 'lingdi ld territory base', '冒险团': 'maoxiantuan mxt team',
   '队伍': 'duiwu dw party', '万族': 'wanzu wz cosmos race', '世界百科': 'shijiebaike sjbk codex wiki',
-  '战斗': 'zhandou zd combat fight', '乐园设施': 'leyuansheshi lyss facility shop casino',
-  '深渊': 'shenyuan sy abyss dungeon', '幽冥': 'youming ym shenyuan abyss dungeon 深渊',   // 五阶前封印期的显示名，同一面板
+  '战斗': 'zhandou zd combat fight', '乐园设施': 'leyuansheshi lyss facility shop',
   '回合洞察': 'huihedongcha hhdc insight', '任务': 'renwu rw quest task',
-  '参谋': 'canmou cm advisor 顾问 商量 提案 出主意 加任务 埋伏笔 记节日',
-  '坐标': 'zuobiao zb bookmark 收藏 书签 标记 名场面 收藏夹 楼层',
   // P4·⌘K 深动作（不在右侧导航、只从命令面板直达的二级功能）
   '装备强化': 'zhuangbeiqianghua qh enhance forge 强化 强化所',
   '技能升级': 'jinengshengji jnsj upgrade skillup 升级 熔炉 融合',
   '竞技场': 'jingjichang jjc arena 排位',
-  '赌场': 'duchang dc casino 赌坊 扭蛋 魂赌',
   '欢愉宫': 'huanyugong hyg joy',
   '系统商店': 'xitongshangdian xtsd shop store 商店 主神商店 买 卖',
   '结算任务': 'jiesuanrenwu jsrw settle 结算 世界结算',
   '重算变量': 'chongsuanbianliang csbl revar reroll 重roll 重新计算',
   '频道': 'pindao pd channel', '私信': 'sixin sx dm message', '好友': 'haoyou hy friend',
   '联机': 'lianji lj multiplayer online coop', '聊天室': 'liaotianshi lts chat chatroom', '交易行': 'jiaoyihang jyh trade market',
-  '记忆': 'jiyi jy memory summary', '创意工坊': 'chuangyigongfang cygf workshop', '存档': 'cundang cd save archive load',
+  '剧情记忆': 'juqingjiyi jqjy jiyi jy memory summary 总结 伏笔 索引', '创意工坊': 'chuangyigongfang cygf workshop', '存档': 'cundang cd save archive load',
   '游玩时长': 'youwanshichang ywsc playtime shichang paihang leaderboard rank hours',
   '设置': 'shezhi sz setting config',
   // 两本原著百科同一个入口，故 轮回/神秘复苏 两个书名都要能搜到
@@ -68,6 +64,8 @@ export default function CommandPalette({ open, items, onClose, onPick, unread }:
   if (!open) return null;
 
   const onKey = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return; // 输入法选词不触发搜索结果
+    if (e.key === 'Enter' && e.repeat) { e.preventDefault(); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); setSel(filtered.length ? (cur + 1) % filtered.length : 0); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(filtered.length ? (cur - 1 + filtered.length) % filtered.length : 0); }
     else if (e.key === 'Enter') { e.preventDefault(); if (filtered[cur]) onPick(filtered[cur].label); }
@@ -75,11 +73,11 @@ export default function CommandPalette({ open, items, onClose, onPick, unread }:
   };
 
   return (
-    <div className="fixed inset-0 z-[120] bg-black/70 backdrop-blur-sm flex items-start justify-center p-4 pt-[12vh] max-lg:pt-[8vh]"
+    <div data-sheet-veil="" className="fixed inset-0 z-[120] bg-black/70 backdrop-blur-sm flex items-start justify-center p-4 pt-[12vh] max-lg:pt-[8vh]"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-lg rounded-2xl border border-god/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
+      <div data-sheet="CommandPalette" className="w-full max-w-lg rounded-2xl border border-god/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
         {/* 搜索行 */}
-        <div className="flex items-center gap-2 px-3 py-2.5 border-b border-edge">
+        <div data-sheet-head="" className="flex items-center gap-2 px-3 py-2.5 border-b border-edge">
           <span className="text-god/60 text-sm shrink-0">🔍</span>
           <input
             ref={inputRef}
@@ -89,7 +87,7 @@ export default function CommandPalette({ open, items, onClose, onPick, unread }:
             placeholder="跳转到面板…  试试 背包 / sl / shezhi"
             className="flex-1 bg-transparent text-sm text-slate-100 outline-none placeholder:text-dim/40 font-mono"
           />
-          <button onClick={onClose} aria-label="关闭命令面板" className="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-edge text-dim/70 hover:text-blood hover:border-blood/40 transition-colors text-base">✕</button>
+          <button data-sheet-close="" onClick={onClose} aria-label="关闭命令面板" className="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-edge text-dim/70 hover:text-blood hover:border-blood/40 transition-colors text-base">✕</button>
         </div>
         {/* 列表 */}
         <div ref={listRef} className="max-h-[52dvh] overflow-y-auto py-1">

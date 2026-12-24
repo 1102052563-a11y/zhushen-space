@@ -8,9 +8,15 @@ import { persist } from '../platform/persist';
 
 export type DmDealKind = 'buy' | 'sell' | 'request' | 'barter' | 'transfer';   // transfer=💸纯货币转账赠予（仅玩家→NPC；NPC凭空给钱=经济口子，不做反向）
 export type DmDealStatus = 'pending' | 'done' | 'rejected' | 'cancelled';
+export interface DmProposal {
+  itemName?: string; itemId?: string; qty?: number; askPrice?: number;
+  plea?: string; wantName?: string; amount?: number; currency?: string; note?: string;
+}
 
 /* 交易中涉及的物品（玩家收到的物品带固定格式字段，供入库展示）*/
 export interface DmDealItem {
+  itemId?: string;       // 玩家选择的原物品。旧卡没有编号时只接受唯一同名项。
+  addedAt?: number;      // 物品删掉后编号可能被重用。
   name: string;
   gradeDesc?: string;
   category?: string;
@@ -24,6 +30,8 @@ export interface DmDealItem {
 export interface DmDeal {
   id: string;
   kind: DmDealKind;
+  targetName?: string;  // 报价时的交易对象。旧档卡片缺省。
+  targetId?: string;
   giveItem?: DmDealItem;                              // 玩家交出的物品（→ 对方储存空间）
   giveCurrency?: { amount: number; type: string };   // 玩家支付的货币
   getItem?: DmDealItem;                               // 玩家获得的物品
@@ -59,6 +67,7 @@ export interface DmGroupMember { id?: string; name: string }
 
 export interface DmThread {
   id: string;
+  instanceId?: string;  // 空会话也能区分删除后同毫秒重开的实例。
   targetId?: string;        // C-id（已建档则有；频道未建档 NPC 为空）
   targetName: string;
   targetTier?: string;
@@ -137,7 +146,7 @@ export const useDm = create<DmState>()(
                 updatedAt: now,
               }
             : {
-                id, targetId: t.targetId, targetName: t.targetName || '契约者',
+                id, instanceId: uid('T'), targetId: t.targetId, targetName: t.targetName || '契约者',
                 targetTier: t.targetTier, targetJob: t.targetJob, targetPersona: t.targetPersona,
                 targetStrength: t.targetStrength, targetTag: t.targetTag, sourceContent: t.sourceContent,
                 archived: !!t.targetId, messages: [], createdAt: now, updatedAt: now,
@@ -153,7 +162,7 @@ export const useDm = create<DmState>()(
         set((s) => {
           const th = s.threads[threadId];
           if (!th) return s;
-          const m: DmMessage = { id: mid, from: msg.from, text: msg.text, ts: msg.ts ?? Date.now(), deal: msg.deal, kind: msg.kind, orig: msg.orig, quote: msg.quote, meta: msg.meta };
+          const m: DmMessage = { ...msg, id: mid, ts: msg.ts ?? Date.now() };
           const order = [threadId, ...s.order.filter((x) => x !== threadId)];
           return { threads: { ...s.threads, [threadId]: { ...th, messages: [...th.messages, m], updatedAt: Date.now() } }, order };
         });
@@ -170,7 +179,7 @@ export const useDm = create<DmState>()(
           const mergedMembers = [...(prev?.members ?? []), ...members.filter((m) => m.name && !seen.has(m.name))];
           const merged: DmThread = prev
             ? { ...prev, members: mergedMembers, updatedAt: now }
-            : { id, kind: 'group', targetName: nm, members: members.filter((m) => !!m.name), archived: true, messages: [], createdAt: now, updatedAt: now };
+            : { id, instanceId: uid('T'), kind: 'group', targetName: nm, members: members.filter((m) => !!m.name), archived: true, messages: [], createdAt: now, updatedAt: now };
           return { threads: { ...s.threads, [id]: merged }, order: [id, ...s.order.filter((x) => x !== id)] };
         });
         return id;
@@ -186,7 +195,8 @@ export const useDm = create<DmState>()(
         set((s) => {
           const th = s.threads[threadId];
           if (!th) return s;
-          const messages = th.messages.map((m) => m.deal && m.deal.id === dealId ? { ...m, deal: { ...m.deal, ...patch } } : m);
+          const messages = th.messages.map((m) => m.deal?.id === dealId && m.deal.status === 'pending'
+            ? { ...m, deal: { ...m.deal, ...patch } } : m);
           return { threads: { ...s.threads, [threadId]: { ...th, messages, updatedAt: Date.now() } } };
         }),
 

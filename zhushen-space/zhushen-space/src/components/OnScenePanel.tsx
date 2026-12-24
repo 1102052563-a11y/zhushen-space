@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react';
+import QuickShelf from './QuickShelf';
+import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useNpc, hasRealNpcName, type NpcRecord } from '../store/npcStore';
 import { useCharacters } from '../store/characterStore';
-import { lvFromRealm, tierFxClass, effectiveResource, fullMaxHp, fullMaxEp, ratioOf, npcBaseAttrs, realAttrMult } from '../systems/derivedStats';
+import { lvFromRealm, tierFxClass, effectiveResource } from '../systems/derivedStats';
+import { npcCombatStats } from '../systems/combatStats';
 import { useHoloViewer } from '../store/holoViewerStore';
 import { PortraitPicker } from './PortraitPicker';
 
@@ -20,7 +22,6 @@ export default function OnScenePanel({ onOpenNpc }: { onOpenNpc: (id: string) =>
   const onScene = useNpc(useShallow((s) =>
     Object.values(s.npcs).filter((r) => r.onScene && !r.isDead && hasRealNpcName(r)),   // 杜绝无名编号空壳(C11/C22…)出现在在场浮窗
   ));
-  const [collapsed, setCollapsed] = useState(false);
 
   // 复制再排序：onScene 是 useShallow 缓存的那个数组，原地 sort 会改到缓存
   const list = [...onScene]
@@ -29,18 +30,7 @@ export default function OnScenePanel({ onOpenNpc }: { onOpenNpc: (id: string) =>
   if (list.length === 0) return null;
 
   return (
-    <div className="absolute top-3 right-3 z-30 w-[208px] select-none">
-      <div className="rounded-xl border border-edge/70 bg-void/85 backdrop-blur-sm shadow-[0_4px_24px_rgba(0,0,0,0.5)] overflow-hidden">
-        <button
-          onClick={() => setCollapsed((c) => !c)}
-          className="w-full flex items-center gap-1.5 px-2.5 py-1.5 border-b border-edge/60 bg-panel/80 hover:bg-panel transition-colors"
-        >
-          <span className="text-[12px]">🎭</span>
-          <span className="text-[12px] font-mono text-dim/80 flex-1 text-left">在场人物</span>
-          <span className="text-[11px] font-mono text-amber-300/70">{list.length}</span>
-          <span className="text-[10px] text-dim/50">{collapsed ? '▸' : '▾'}</span>
-        </button>
-        {!collapsed && (
+    <QuickShelf icon="user" name="在场人物" count={list.length}>
           <div
             className="overflow-y-auto p-1.5 space-y-1.5 onscene-scroll"
             style={{ maxHeight: MAX_VISIBLE * (CARD_H + 6) + 6 }}
@@ -49,9 +39,7 @@ export default function OnScenePanel({ onOpenNpc }: { onOpenNpc: (id: string) =>
               <OnSceneCard key={r.id} npc={r} onOpen={() => onOpenNpc(r.id)} />
             ))}
           </div>
-        )}
-      </div>
-    </div>
+    </QuickShelf>
   );
 }
 
@@ -81,7 +69,8 @@ function OnSceneCard({ npc, onOpen }: { npc: NpcRecord; onOpen: () => void }) {
 
   return (
     <div
-      onClick={onOpen}
+      onClick={onOpen} tabIndex={0}
+      onKeyDown={e => { if (e.target === e.currentTarget && e.key === 'Enter') onOpen(); }}
       className="group flex gap-2 p-1.5 rounded-lg border border-edge/60 bg-panel/70 hover:border-god/40 hover:bg-god/5 transition-colors cursor-pointer"
       style={{ height: 96 }}
       title="点击查看详情"
@@ -120,10 +109,7 @@ function OnSceneCard({ npc, onOpen }: { npc: NpcRecord; onOpen: () => void }) {
         {identity && <div className="text-[11px] text-dim/55 truncate">{identity}</div>}
         {(npc.attrs != null || npc.hp != null || npc.mp != null) && (() => {
           // 最大HP/EP = 基础六维换算 + 装备"增加HP/EP上限"平值 + 百分比加成
-          const eqp = (npc.items ?? []).filter((it) => it.equipped);
-          const rmN = realAttrMult(npc.realm, lv);   // 四阶起×5·与详情页/战斗/钳制同口径（曾传 1→四阶+ 浮窗上限只有详情页的 1/5）
-          const maxHp = fullMaxHp(npcBaseAttrs(npc), eqp, cdata?.skills, cdata?.traits, rmN, ratioOf(npc));   // npcBaseAttrs=attrs+真实属性点直加(realAttrs)
-          const maxEp = fullMaxEp(npcBaseAttrs(npc), eqp, cdata?.skills, cdata?.traits, rmN, ratioOf(npc));
+          const { maxHp, maxEp } = npcCombatStats(npc, cdata?.skills, cdata?.traits);
           return (
             <div className="flex items-center gap-2 text-[10px] font-mono whitespace-nowrap">
               <span className="text-rose-400/80">❤{effectiveResource(npc.hp, npc.maxHp, maxHp)}/{maxHp}</span>

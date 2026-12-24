@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { NarrativeTiming } from './narrativeTiming';
 
 /* ── 全局 API 调试日志 ───────────────────────────────────────────────
    每次走 apiChatFallback 的调用（正文 + 所有演化阶段 + 各功能）都登记一条：
@@ -26,10 +27,11 @@ export interface ApiCallLog {
   host?: string;                                   // 命中接口的 host
   attempt?: number;                                // 第几条接口成功（1=首选；>1=前面的都失败回退到它）
   usage?: ApiUsage;                                // 上游返回的真实 token 用量（流式末块/一次性 JSON 里带 usage 才有）
+  timing?: NarrativeTiming;                        // 普通正文的分段计时，含发起请求前的准备过程
 }
 
-/** finish 附带的命中信息（成功时才给；失败调用没有） */
-export interface ApiCallMeta { model?: string; host?: string; attempt?: number; usage?: ApiUsage }
+/** 命中信息与用量可选，失败和中止时也可登记已观察到的计时。 */
+export type ApiCallMeta = Pick<ApiCallLog, 'model' | 'host' | 'attempt' | 'usage' | 'timing'>;
 
 interface ApiDebugState {
   calls: ApiCallLog[];
@@ -98,6 +100,14 @@ export const useApiDebugLog = create<ApiDebugState>((set, get) => ({
 
 /** 非 hook 访问（apiChatFallback 等在非组件环境调用） */
 export const apiDebugLog = {
+  // 每个候选接口都可能使用不同的提示词。保留最后一次尝试的实际文本输入和用量。
+  replaceInput(id: number, messages: { role: string; content: string }[]) {
+    if (id < 0 || !useApiDebugLog.getState().calls.some(c => c.id === id)) return;
+    const charsIn = messages.reduce((n, m) => n + m.content.length, 0);
+    useApiDebugLog.setState(s => ({ calls: retained(s.calls.map(c => c.id !== id ? c : {
+      ...c, messages: messages.map(m => ({ ...m })), charsIn,
+    })) }));
+  },
   push: (label: string, messages: { role: string; content: string }[], parts?: { label: string; role: string; content: string }[]) => useApiDebugLog.getState().push(label, messages, parts),
   finish: (id: number, response: string, ok: boolean, error?: string, meta?: ApiCallMeta) => useApiDebugLog.getState().finish(id, response, ok, error, meta),
 };
@@ -107,9 +117,9 @@ export function normApiUsage(u: any): ApiUsage | undefined {
   if (!u || typeof u !== 'object') return undefined;
   const n = (x: unknown) => (typeof x === 'number' && isFinite(x) && x >= 0 ? x : undefined);
   const out: ApiUsage = {
-    prompt: n(u.prompt_tokens ?? u.input_tokens),
-    completion: n(u.completion_tokens ?? u.output_tokens),
-    total: n(u.total_tokens),
+    prompt: n(u.prompt_tokens ?? u.input_tokens ?? u.promptTokenCount),
+    completion: n(u.completion_tokens ?? u.output_tokens ?? u.candidatesTokenCount),
+    total: n(u.total_tokens ?? u.totalTokenCount),
   };
   if (out.total === undefined && out.prompt !== undefined && out.completion !== undefined) out.total = out.prompt + out.completion;
   return out.prompt !== undefined || out.completion !== undefined || out.total !== undefined ? out : undefined;

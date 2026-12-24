@@ -4,7 +4,7 @@ import { POLISH_GOALS, loadPolishPrefs, savePolishPrefs, splitProtectedBlocks, p
 
 /* ✨ 正文校正弹窗（借鉴 story-oracle 校正模式·楼层操作行入口）：
    五目标开关 + 轻/精两档 → 只送散文段（受保护块=检测收据，前端拆分权威准确）→ 流式预览 → 结果可手改 →
-   「应用」由 App 侧完成（saveBranchPoint 存原稿🌿支线 + saveMessageEdit 替换 content）。
+   应用时由 App 替换本楼正文。
    模块级组件（勿内联进父组件），受控 textarea 才不会每键重挂断输入法。 */
 export default function PolishModal({ text, onApply, onClose }: {
   text: string;
@@ -58,13 +58,13 @@ export default function PolishModal({ text, onApply, onClose }: {
   };
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6">
-      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col bg-panel border border-edge rounded-xl shadow-2xl overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6">
+      <div data-sheet="Polish" className="w-full max-w-3xl max-h-[90vh] flex flex-col bg-panel border border-edge rounded-xl shadow-2xl overflow-hidden">
         {/* 头 */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-edge shrink-0">
+        <div data-sheet-head="" className="flex items-center justify-between gap-2 px-4 py-3 border-b border-edge shrink-0">
           <div className="min-w-0">
-            <div className="text-base font-semibold text-slate-100">✨ 正文校正</div>
-            <div className="text-xs text-dim mt-0.5">只改措辞不改事实：去八股 / 机械对白 / 数字播报…（结构块不进模型；应用前可手改；原稿自动存入 🌿 分支树）</div>
+            <div data-sheet-title="" className="text-base font-semibold text-slate-100">✨ 正文校正</div>
+            <div className="text-xs text-dim mt-0.5">只改措辞不改事实：去八股 / 机械对白 / 数字播报…（结构块不进模型；应用前可手改）</div>
           </div>
           <button onClick={onClose} disabled={busy || applying} className="px-2 py-1 rounded-md text-xs border border-edge text-dim hover:text-slate-200 hover:border-slate-500 transition disabled:opacity-40">✕ 关闭</button>
         </div>
@@ -136,10 +136,10 @@ export default function PolishModal({ text, onApply, onClose }: {
           </button>
           <button onClick={apply} disabled={result == null || busy || applying}
             className="px-3 py-1.5 rounded-md text-[13px] font-semibold bg-violet-700/80 text-white hover:bg-violet-600 transition disabled:opacity-40 disabled:cursor-not-allowed"
-            title="原稿先存入 🌿 分支树（可回收），再替换本楼正文">
+            title="用校正结果替换本楼正文">
             {applying ? '应用中…' : '✅ 应用为本楼正文'}
           </button>
-          <span className="text-[11px] font-mono text-dim/50 ml-auto">原稿自动存 🌿 分支树，可随时找回</span>
+          <span className="text-[11px] font-mono text-dim/50 ml-auto">应用会替换本楼原稿，请先核对</span>
         </div>
       </div>
     </div>

@@ -12,7 +12,7 @@ type Props = ComponentProps<typeof ChatTimeline<ChatMessage>> & {
 
 export default function ConversationTimeline({ page, onExpand, ...props }: Props) {
   if (!page) return <ChatTimeline {...props} />;
-  if (page.rows !== props.messages) return <ChatTimeline {...props} tailOffset={page.start} />;
+  if (page.rows !== props.messages && props.editing == null) return <ChatTimeline {...props} tailOffset={page.start} />;
   return <PagedTimeline tail={page} limit={props.limit} editing={props.editing} navigation={props.navigation}
     renderRow={props.renderRow} onExpand={onExpand}>{props.children}</PagedTimeline>;
 }

@@ -1,7 +1,7 @@
+import { reportGenerationFailure } from '../systems/generationDiagnostics';
+import { TreeWorkspace } from './TreeWorkspace';
 import { useEffect, useState } from 'react';
-import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { useSubProfTree, isRecipeNode, subProfMastery } from '../store/subProfTreeStore';
-import { usePinchPanZoom } from '../systems/usePinchPanZoom';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useCharacters, type SubProfession, type Recipe } from '../store/characterStore';
@@ -13,7 +13,6 @@ import {
   canRankUp, availablePP, potentialBudget, treeProgressStats, effectiveTierName,
   nodeRank, nodeMaxRank, SKILLTREE_TUNING, coinPerPP,
 } from '../systems/skillTree';
-import TreeCanvas from './TreeCanvas';
 
 /* 副职业面板（主角 B1）：径向【配方星图】——花潜能点(与技能树共用一池)点亮节点；配方节点学/钻研质变【配方】(只进配方清单、不进技能/天赋栏)。
    副职业熟练度 = 在该副职业配方树上累计耗费的潜能点(阶梯档)，越高配方熟练度涨得越快；微星=纯花点(磨练手艺)。
@@ -62,9 +61,7 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
   const parkCoin = useItems((s) => s.currency['乐园币'] ?? 0);
   const subProfs = useCharacters((s) => s.characters['B1']?.subProfessions ?? []);
 
-  const [view, setView] = useState<'tree' | 'recipes'>('tree');
   const [selId, setSelId] = useState<string | undefined>(undefined);
-  const { scrollRef, zoom, grabbing, bind, zoomBy, reset } = usePinchPanZoom();   // 画布平移+缩放（桌面滚轮/拖动 · 手机双指捏合/单指拖）
   const [, force] = useState(0);
   const [msg, setMsg] = useState('');
   const [qualiaBusy, setQualiaBusy] = useState<string | undefined>(undefined);   // 正在质变的节点 id
@@ -112,6 +109,7 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
   // AI 质变当前配方（rank≥1 再投点）：输入当前配方 → 升级版（提产出/品质/效果/加新效果）
   const aiQualia = async () => {
     if (!selNode || !selRecipe) return;
+    const owner = useCharacters.getState().characters.B1;
     const ss = useSettings.getState();
     const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
     const chain = resolveApiChain('subproftree', legacy);
@@ -122,14 +120,20 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
       const once = (extra?: Record<string, unknown>) => apiChatFallback(chain, [
         { role: 'system', content: SUBPROF_QUALIA_PROMPT },
         { role: 'user', content: `当前配方（质变前·完整信息）：\n${JSON.stringify({ name: cur.name, tier: cur.tier, materials: cur.materials, output: cur.output, desc: cur.desc })}\n\n请据【质变铁则】把它质变升级，只输出升级后的 JSON。` },
-      ], { timeoutMs: 150000, extra });
-      let content: string;
-      try { ({ content } = await once({ tools: [{ google_search: {} }] })); } catch { ({ content } = await once(undefined)); }
+      ], { promptTask: 'recipeQualia', timeoutMs: 150000, extra });
+      let content: string, traceId: number | undefined;
+      try { ({ content, traceId } = await once({ tools: [{ google_search: {} }] })); } catch { ({ content, traceId } = await once(undefined)); }
       const raw: any = lenientJsonParse(extractJson(content));
+      if (!tree || useSubProfTree.getState().trees[tree.id] !== tree || useSubProfTree.getState().progress.B1 !== prog ||
+          useCharacters.getState().characters.B1 !== owner) throw Error('角色或配方树已变更，未扣除潜能点');
       if (raw && typeof raw === 'object' && (raw.output || raw.tier || raw.materials)) {
         const ok = useSubProfTree.getState().applyRecipeUpgrade('B1', selNode.id, { tier: raw.tier, materials: raw.materials, output: raw.output, desc: raw.desc });
+        if (!ok) reportGenerationFailure({ traceId, reply: content, stage: '写入', error: '配方升级未能写入当前副职业' });
         setMsg(ok ? '✓ 配方质变完成！产出更强、熟练度+' : '质变失败');
-      } else setMsg('质变失败（未返回有效内容）');
+      } else {
+        reportGenerationFailure({ traceId, reply: content, error: '配方缺少产出、品质或材料信息' });
+        setMsg('质变失败（未返回有效内容）');
+      }
     } catch (e: any) { setMsg('质变失败：' + (e?.message || String(e))); }
     finally { setQualiaBusy(undefined); setTimeout(() => setMsg(''), 3500); }
   };
@@ -138,136 +142,80 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
     if (!selNode) return;
     if (selIsQualia) { setConfirmQid(selNode.id); return; }   // 质变需二次确认（调 AI·计费）
     if (!canRankUp(tree, selNode.id, prog, ctx).ok) return;
-    const ok = useSubProfTree.getState().rankUpNode('B1', selNode.id);
-    if (ok) { setMsg(selIsRecipe ? `✓ 学会${recipeLabel}：${selRecipe?.name ?? selNode.name}` : '✓ 基本功精进（副职业熟练度+）'); setTimeout(() => setMsg(''), 2800); }
+    try {
+      const ok = useSubProfTree.getState().rankUpNode('B1', selNode.id);
+      if (ok) { setMsg(selIsRecipe ? `✓ 学会${recipeLabel}：${selRecipe?.name ?? selNode.name}` : '✓ 基本功精进（副职业熟练度+）'); setTimeout(() => setMsg(''), 2800); }
+    } catch (error) { setMsg(error instanceof Error ? error.message : '副职业学习失败'); }
     setSelId(selNode.id);
   };
   const doExchange = (n: number) => { if (useSubProfTree.getState().exchangePP('B1', n) > 0) force((x) => x + 1); };
   const totalRecipes = subProfs.reduce((a, sp) => a + (sp.recipes?.length ?? 0), 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-[95vw] max-h-[94dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center justify-between p-4 border-b border-edge shrink-0 gap-3">
+    <TreeWorkspace craft trees={treeList} tree={tree} progress={stats}
+      potential={avail} ranks={ranks} selectedId={selId} availableIds={availableIds} onClose={onClose}
+      onTree={id => { setActiveTree('B1', id); setMsg(''); }}
+      onSelect={id => { setSelId(id); setConfirmQid(undefined); }}
+      notice={msg} status={mastery ? '熟练度 · ' + mastery.tier : effTier} recipeCount={totalRecipes}
+      recipeBook={subProfs.length ? subProfs.map(sp => <SubProfCard key={sp.name} sp={sp} mastery={subProfMastery(sp.name, 'B1')} />) : null}
+      controls={<>
+        <p>与技能树共用潜能。初次点亮可学习{recipeLabel}，再次钻研需确认调用 AI。基本功会提高熟练度。</p>
+        <div className="path-action-row">
+          <span>升级 {budget} · 额外 {prog?.aiBonusPP ?? 0} · 已用 {prog?.spent ?? 0}</span>
+          {mastery && <span className="flex items-center gap-2">
+            {mastery.tier} <span className="w-24"><Bar value={mastery.pct} cls={BAR_CLS[mastery.tier] ?? BAR_CLS['新手']} /></span>
+            {mastery.spent}{mastery.nextMin != null ? '/' + mastery.nextMin : ' · 满'} · 成长 ×{mastery.growthMul}
+          </span>}
+          <button onClick={() => doExchange(1)} disabled={exAffordable < 1}>兑换 1 潜能 · {exPrice.toLocaleString()} 乐园币</button>
+        </div>
+      </>}
+    >
+      {selNode && <>
+        <div className="path-detail-summary">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-lg">🛠</span>
-              <h2 className="text-base font-bold text-slate-100">副职业</h2>
-              {tree && view === 'tree' && <span className="text-[13px] font-mono text-dim/50">已点 {stats.unlocked}/{stats.total} 节点</span>}
-              {mastery && view === 'tree' && <span className={`text-[12px] font-mono px-1.5 py-0.5 rounded border ${TIER_CLS[mastery.tier] ?? TIER_CLS['新手']}`}>副职业熟练度·{mastery.tier}</span>}
-            </div>
-            <p className="text-[13px] text-dim/60 mt-0.5">花<span className="text-lime-300">潜能点</span>（与技能树共用一池）：<span className="text-slate-300">{recipeLabel}</span>节点首点学配方、再投点 AI 质变；微星纯磨练手艺。副职业熟练度=树上累计潜能点（档越高配方熟练度涨越快·{mastery ? `当前×${mastery.growthMul}` : ''}）。有效阶位 <span className="text-slate-300">{effTier}</span>。</p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="text-right">
-              <div className="text-[11px] text-dim/50 font-mono">可用潜能(共享)</div>
-              <div className="text-lg font-bold text-lime-300 leading-none">{avail}</div>
-              <div className="text-[10px] text-dim/40 font-mono">升级{budget}·额外{prog?.aiBonusPP ?? 0}·本树已用{prog?.spent ?? 0}</div>
-            </div>
-            <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono ml-1">✕</button>
-          </div>
-        </header>
-
-        <div className="flex flex-wrap items-center gap-2 max-lg:gap-y-2 px-4 py-2 border-b border-edge/60 shrink-0">
-          <div className="flex items-center rounded-lg border border-edge overflow-hidden">
-            <button onClick={() => setView('tree')} className={`px-3 py-1 text-[12px] font-mono ${view === 'tree' ? 'bg-god/15 text-god' : 'text-dim hover:text-slate-200'}`}>⭐ 配方星图</button>
-            <button onClick={() => setView('recipes')} className={`px-3 py-1 text-[12px] font-mono border-l border-edge ${view === 'recipes' ? 'bg-god/15 text-god' : 'text-dim hover:text-slate-200'}`}>📋 已学配方 {totalRecipes}</button>
-          </div>
-          {view === 'tree' && <>
-            <span className="text-[12px] text-dim/60 font-mono ml-1">副职业树</span>
-            <select value={activeId ?? ''} onChange={(e) => { setActiveTree('B1', e.target.value); setSelId(undefined); }}
-              className="bg-panel2 border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-god/50">
-              {!treeList.length && <option value="">（暂无·去设置→副职业设置创建）</option>}
-              {treeList.map((t) => <option key={t.id} value={t.id}>{t.title || t.profession}</option>)}
-            </select>
-            {tree && mastery && (
-              <span className="flex items-center gap-1.5 text-[11px] text-dim/60">
-                <span className="font-mono">熟练度</span>
-                <span className="w-28"><Bar value={mastery.pct} cls={BAR_CLS[mastery.tier] ?? BAR_CLS['新手']} /></span>
-                <span className="font-mono">{mastery.spent}{mastery.nextMin != null ? `/${mastery.nextMin}` : '·满'}点</span>
+              <span className="text-sm font-bold text-slate-100">{asText(selNode.name)}</span>
+              <span className="text-[11px] px-1.5 py-0.5 rounded border border-edge text-dim/70">
+                {selIsRecipe ? (selNode.kind === 'capstone' ? `宗师级${recipeLabel}` : selNode.kind === 'major' ? `招牌${recipeLabel}` : `${recipeLabel}`) : '基本功'}
               </span>
-            )}
-            {tree && (
-              <div className="ml-auto flex flex-wrap items-center gap-3 max-lg:ml-0 max-lg:w-full max-lg:justify-end">
-                <div className="flex items-center gap-1">
-                  <button onClick={() => zoomBy(-0.2)} aria-label="缩小" className="w-7 h-7 max-lg:w-9 max-lg:h-9 rounded border border-edge text-dim hover:text-slate-200 font-mono">－</button>
-                  <button onClick={reset} className="px-2 h-7 max-lg:h-9 rounded border border-edge text-[11px] font-mono text-dim hover:text-slate-200" title="重置缩放（手机可双指捏合缩放）">{Math.round(zoom * 100)}%</button>
-                  <button onClick={() => zoomBy(0.2)} aria-label="放大" className="w-7 h-7 max-lg:w-9 max-lg:h-9 rounded border border-edge text-dim hover:text-slate-200 font-mono">＋</button>
-                </div>
-                <button onClick={() => doExchange(1)} disabled={exAffordable < 1} title={`兑换下一点 = ${exPrice.toLocaleString()} 乐园币`}
-                  className="text-[12px] font-mono text-amber-300/90 hover:text-amber-200 border border-amber-600/40 rounded px-2 py-1 disabled:opacity-40">
-                  ⇄ 兑换潜能点<span className="text-[10px] text-dim/50 ml-1">可兑{exAffordable}</span>
-                </button>
-              </div>
-            )}
-          </>}
-        </div>
+              <span className="text-[11px] px-1.5 py-0.5 rounded border border-sky-600/50 text-sky-300 font-mono">点数 {selRank}/{selMaxR}</span>
 
-        {view === 'tree' ? (
-          <>
-            <div ref={scrollRef}
-              className={`flex-1 overflow-auto p-3 touch-none ${tree ? (grabbing ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
-              {...(tree ? bind : {})}>
-              {!tree && <div className="text-center text-dim/40 text-sm py-16">还没有副职业树。到<button onClick={() => openSettingsPage('subprof-manager')} className="text-god/80 underline underline-offset-2 hover:text-god mx-0.5">「设置 → 变量管理 → 副职业设置」</button>里创建或 AI 生成一套，或从内置炼金术/锻造开始。</div>}
-              {tree && <TreeCanvas tree={tree} ranks={ranks} availableIds={availableIds} mode="play" selectedId={selId} onNodeClick={setSelId} zoom={zoom} heightVh={76} />}
+              {!!selNode.spentGate && <span className="text-[11px] px-1.5 py-0.5 rounded border border-edge text-amber-300/80 font-mono">需累计 {selNode.spentGate} 点</span>}
             </div>
-
-            {selNode && (
-              <div className="border-t border-edge p-4 shrink-0 max-h-[40dvh] overflow-y-auto bg-panel2/30">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-sm font-bold text-slate-100">{asText(selNode.name)}</span>
-                      <span className="text-[11px] px-1.5 py-0.5 rounded border border-edge text-dim/70">
-                        {selIsRecipe ? (selNode.kind === 'capstone' ? `宗师级${recipeLabel}` : selNode.kind === 'major' ? `招牌${recipeLabel}` : `${recipeLabel}`) : '基本功'}
-                      </span>
-                      <span className="text-[11px] px-1.5 py-0.5 rounded border border-sky-600/50 text-sky-300 font-mono">点数 {selRank}/{selMaxR}</span>
-                      {selNode.tierGate && <span className="text-[11px] px-1.5 py-0.5 rounded border border-violet-600/50 text-violet-300 font-mono">需 {selNode.tierGate}</span>}
-                      {!!selNode.spentGate && <span className="text-[11px] px-1.5 py-0.5 rounded border border-edge text-amber-300/80 font-mono">需累计 {selNode.spentGate} 点</span>}
-                    </div>
-                    {selNode.desc && <p className="text-[13px] text-dim/70 mt-1 leading-relaxed">{asText(selNode.desc)}</p>}
-                  </div>
-                  <button onClick={doRankUp} disabled={!selChk?.ok || !!qualiaBusy}
-                    className={`shrink-0 px-4 py-1.5 rounded text-[13px] font-mono transition-colors ${(selChk?.ok && !qualiaBusy)
-                      ? (selIsQualia ? 'border border-fuchsia-500/50 text-fuchsia-200 bg-fuchsia-500/10 hover:bg-fuchsia-500/20' : 'border border-lime-500/50 text-lime-300 bg-lime-500/10 hover:bg-lime-500/20')
-                      : 'border border-edge text-dim/40 cursor-not-allowed'}`}>
-                    {qualiaBusy === selNode.id ? '质变中…' : selIsQualia ? '⬆ 钻研·质变' : selIsRecipe ? `学会${recipeLabel}` : selRank === 0 ? '研习' : '＋练一次'} <span className="text-[11px] opacity-70">潜能 {selNode.cost}</span>
-                  </button>
-                </div>
-                {!selChk?.ok && selChk?.reason && <p className="text-[12px] text-amber-400/80 mt-1.5">⚠ {selChk.reason}</p>}
-                {confirmQid === selNode.id && selIsQualia && qualiaBusy !== selNode.id && (
-                  <div className="flex items-center gap-2 mt-2 flex-wrap">
-                    <span className="text-[12px] text-fuchsia-300">确认钻研质变此配方？将调用 AI（计费）升级产出/品质/效果。</span>
-                    <button onClick={aiQualia} className="px-3 py-1 rounded border border-fuchsia-500/60 text-fuchsia-200 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 text-[12px] font-mono">确认（调用 AI）</button>
-                    <button onClick={() => setConfirmQid(undefined)} className="px-2 py-1 rounded border border-edge text-dim text-[12px] font-mono">取消</button>
-                  </div>
-                )}
-                {selIsQualia && confirmQid !== selNode.id && qualiaBusy !== selNode.id && !msg && (
-                  <p className="text-[12px] text-fuchsia-300/70 mt-1.5">↑ 已学会此配方，再投一点将调用 AI【质变】它（提产出/品质/效果·加新效果），配方熟练度同步上涨。</p>
-                )}
-                {msg && <p className="text-[12px] text-fuchsia-300 mt-1.5">{msg}</p>}
-                {selRecipe && (
-                  <div className="mt-3 rounded-lg border border-emerald-700/40 bg-emerald-950/15 px-3 py-2 space-y-1">
-                    <div className="flex items-center gap-2 text-[13px]">
-                      <span className="font-semibold text-emerald-200">📜 {asText(selRecipe.name)}</span>
-                      {selRecipe.tier && <span className="text-[11px] px-1.5 py-0.5 rounded border border-emerald-600/40 text-emerald-300/90">{asText(selRecipe.tier)}</span>}
-                    </div>
-                    {selRecipe.materials && <div className="text-[12px] text-slate-300/85"><span className="text-dim/45">材料·</span>{asText(selRecipe.materials)}</div>}
-                    {selRecipe.output && <div className="text-[12px] text-slate-300/85"><span className="text-dim/45">产物·</span>{asText(selRecipe.output)}</div>}
-                    {selRecipe.desc && <div className="text-[12px] text-dim/55 italic">{asText(selRecipe.desc)}</div>}
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        ) : (
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            {subProfs.length === 0 && <div className="text-center text-dim/40 text-sm py-12">还没有副职业。在「配方星图」里点亮配方节点习得（副职业只能经配方树获得，不会从正文凭空添加）。</div>}
-            {subProfs.map((sp) => <SubProfCard key={sp.name} sp={sp} mastery={subProfMastery(sp.name, 'B1')} />)}
+            {selNode.desc && <p className="text-[13px] text-dim/70 mt-1 leading-relaxed">{asText(selNode.desc)}</p>}
+          </div>
+          <button onClick={doRankUp} disabled={!selChk?.ok || !!qualiaBusy}
+            className={`shrink-0 px-4 py-1.5 rounded text-[13px] font-mono transition-colors ${(selChk?.ok && !qualiaBusy)
+              ? (selIsQualia ? 'border border-fuchsia-500/50 text-fuchsia-200 bg-fuchsia-500/10 hover:bg-fuchsia-500/20' : 'border border-lime-500/50 text-lime-300 bg-lime-500/10 hover:bg-lime-500/20')
+              : 'border border-edge text-dim/40 cursor-not-allowed'}`}>
+            {qualiaBusy === selNode.id ? '质变中…' : selIsQualia ? '⬆ 钻研·质变' : selIsRecipe ? `学会${recipeLabel}` : selRank === 0 ? '研习' : '＋练一次'} <span className="text-[11px] opacity-70">潜能 {selNode.cost}</span>
+          </button>
+        </div>
+        {!selChk?.ok && selChk?.reason && <p className="text-[12px] text-amber-400/80 mt-1.5">⚠ {selChk.reason}</p>}
+        {confirmQid === selNode.id && selIsQualia && qualiaBusy !== selNode.id && (
+          <div className="flex items-center gap-2 mt-2 flex-wrap">
+            <span className="text-[12px] text-fuchsia-300">确认钻研质变此配方？将调用 AI（计费）升级产出/品质/效果。</span>
+            <button onClick={aiQualia} className="px-3 py-1 rounded border border-fuchsia-500/60 text-fuchsia-200 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 text-[12px] font-mono">确认（调用 AI）</button>
+            <button onClick={() => setConfirmQid(undefined)} className="px-2 py-1 rounded border border-edge text-dim text-[12px] font-mono">取消</button>
           </div>
         )}
-      </div>
-    </div>
+        {selIsQualia && confirmQid !== selNode.id && qualiaBusy !== selNode.id && !msg && (
+          <p className="text-[12px] text-fuchsia-300/70 mt-1.5">已学会此配方。再次钻研会调用 AI，提升产量、品质或效果。</p>
+        )}
+        {msg && <p className="text-[12px] text-fuchsia-300 mt-1.5">{msg}</p>}
+        {selRecipe && (
+          <div className="mt-3 rounded-lg border border-emerald-700/40 bg-emerald-950/15 px-3 py-2 space-y-1">
+            <div className="flex items-center gap-2 text-[13px]">
+              <span className="font-semibold text-emerald-200">📜 {asText(selRecipe.name)}</span>
+              {selRecipe.tier && <span className="text-[11px] px-1.5 py-0.5 rounded border border-emerald-600/40 text-emerald-300/90">{asText(selRecipe.tier)}</span>}
+            </div>
+            {selRecipe.materials && <div className="text-[12px] text-slate-300/85"><span className="text-dim/45">材料·</span>{asText(selRecipe.materials)}</div>}
+            {selRecipe.output && <div className="text-[12px] text-slate-300/85"><span className="text-dim/45">产物·</span>{asText(selRecipe.output)}</div>}
+            {selRecipe.desc && <div className="text-[12px] text-dim/55 italic">{asText(selRecipe.desc)}</div>}
+          </div>
+        )}
+      </>}
+    </TreeWorkspace>
   );
 }
 

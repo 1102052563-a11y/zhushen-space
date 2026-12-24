@@ -47,6 +47,16 @@ async function main() {
   const diag = await fetch(`${BASE}/api/multiplayer/diagnostics`).then((r) => r.json());
   check(diag.ok === true, '诊断 diagnostics ok');
 
+  for (const feature of ["chat", "trade", "assist", "shop"]) {
+    const info = await fetch(BASE + "/api/" + feature + "/info").then(r => r.json());
+    check(info.ok === true, feature + " 仍可查询");
+  }
+  for (const route of ["/api/arena-world/ws", "/api/arena-world/info"]) {
+    const response = await fetch(BASE + route);
+    check(response.status === 404, "已移除接口 " + route);
+    await response.body?.cancel();
+  }
+
   // 1. 建房（组队讨伐 raid 模式）
   const hostId = 'host-' + Math.random().toString(36).slice(2, 8);
   const created = await fetch(`${BASE}/api/multiplayer/rooms`, {

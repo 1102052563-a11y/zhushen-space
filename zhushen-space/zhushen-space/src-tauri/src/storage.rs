@@ -1,8 +1,4 @@
 //! 桌面端专用 SQLite。命令只接受游戏操作，前端不能提供路径、表名或 SQL。
-mod agent;
-mod agent_history;
-mod branch;
-mod fact_vectors;
 mod full;
 mod history;
 mod images;
@@ -46,18 +42,9 @@ enum Request {
         #[serde(default)]
         payload: Value,
     },
-    Agent {
-        action: agent::Action,
-        expected: Option<String>,
-    },
-    AgentHistoryOpen(agent_history::Open),
-    AgentHistoryPage(agent_history::Page),
     Narrative {
         action: narrative::Action,
         expected: Option<String>,
-    },
-    FactVectors {
-        action: fact_vectors::Action,
     },
     OpenResources,
     FullList,
@@ -88,6 +75,9 @@ enum Request {
     },
     SlotHasChat {
         id: String,
+        #[serde(default, rename = "checkHistory")]
+        check_history: bool,
+        expected: Option<String>,
     },
     StoryImage {
         token: String,
@@ -132,7 +122,6 @@ enum Request {
         name: Option<String>,
         #[serde(rename = "updatedAt")]
         updated_at: Option<u64>,
-        pinned: Option<bool>,
     },
     SlotAll,
     Messages {
@@ -141,7 +130,6 @@ enum Request {
         defer_images: bool,
     },
     MessageWindow(history::Window),
-    BranchWindow(branch::Window),
     MessageEdit {
         expected: String,
         id: i64,
@@ -183,10 +171,8 @@ pub struct Storage(Mutex<Option<Database>>);
 
 struct Database {
     conn: Connection,
-    agent_history: Option<agent_history::Session>,
     counts: Option<history::Counts>,
     search: history::Search,
-    branch_index: Option<branch::Index>,
     story: images::StoryImages,
     path: PathBuf,
     base: PathBuf,
@@ -246,17 +232,14 @@ impl Database {
                 "PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);",
             )?;
         }
-        agent::schema(&conn)?;
         narrative::schema(&conn)?;
-        fact_vectors::schema(&conn)?;
+        retire_old_checkpoints(&conn, true)?;
         conn.execute_batch("PRAGMA journal_mode=WAL;")?;
         history::track_messages(&conn)?;
         Ok(Self {
             conn,
-            agent_history: None,
             counts: None,
             search: history::Search::default(),
-            branch_index: None,
             story: images::StoryImages::default(),
             path,
             base: root.to_path_buf(),
@@ -278,9 +261,17 @@ impl Database {
         let counts: [i64; 5] = self.conn.query_row(
             "SELECT (SELECT count(*) FROM slots), (SELECT count(*) FROM messages),
                     (SELECT count(*) FROM archive), (SELECT count(*) FROM game_state),
-                    EXISTS(SELECT 1 FROM agent_checkpoint) OR EXISTS(SELECT 1 FROM narrative_checkpoint)",
+                    EXISTS(SELECT 1 FROM narrative_checkpoint)",
             [],
-            |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?]),
+            |row| {
+                Ok([
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ])
+            },
         )?;
         Ok(
             json!({"path": self.path, "version": VERSION, "migrated": self.migrated()?,
@@ -338,11 +329,10 @@ impl Database {
 
     fn clear_indexes(&mut self) {
         self.search = history::Search::default();
-        self.branch_index = None;
         self.counts = None;
     }
 
-    // 只释放可以重建的索引。保留连接、临时版本表、Agent 历史会话和已签发的图片句柄。
+    // 只释放可以重建的索引。保留连接、临时版本表和已签发的图片句柄。
     fn trim_caches(&mut self) -> Result<()> {
         if self.retired || !self.conn.is_autocommit() {
             return Ok(());
@@ -375,7 +365,6 @@ impl Database {
                 // 普通状态查询、同页读档、后台回收均不能使仍在使用的句柄失效。
                 if startup && self.conn.is_autocommit() {
                     self.story = images::StoryImages::default();
-                    self.agent_history = None;
                     self.clear_indexes();
                 }
                 return Ok(info);
@@ -392,13 +381,9 @@ impl Database {
             }
             Images { action, payload } => return images::request(self, &action, payload),
             Library { action, payload } => return library::request(self, &action, payload),
-            Agent { action, expected } => {
-                return agent::request(&mut self.conn, action, expected.as_deref())
-            }
             Narrative { action, expected } => {
                 return narrative::request(&mut self.conn, action, expected.as_deref())
             }
-            FactVectors { action } => return fact_vectors::request(&mut self.conn, action),
             OpenResources => return full::show(self),
             FullList => return full::list(self),
             FullBackup => return full::create(self),
@@ -409,10 +394,6 @@ impl Database {
         let db = &mut self.conn;
         let writer = self.story.writer(root);
         match req {
-            AgentHistoryOpen(request) => return request.open(db, &mut self.agent_history),
-            AgentHistoryPage(request) => {
-                return request.read(db, root, self.agent_history.as_ref())
-            }
             States => {
                 let mut stmt = db.prepare("SELECT key, value FROM game_state")?;
                 let pairs = stmt
@@ -430,7 +411,15 @@ impl Database {
                 return Ok(serde_json::to_string(&self.story.read(root, &token)?)?);
             }
             StoryImages { tokens } => return self.story.batch(root, &tokens),
-            SlotHasChat { id } => {
+            SlotHasChat {
+                id,
+                check_history,
+                expected,
+            } => {
+                if check_history {
+                    let valid = id == UNDO && live_slots::has_live_undo(db, expected.as_deref())?;
+                    return Ok(valid.to_string());
+                }
                 let present: bool = db.query_row(
                     "SELECT EXISTS(SELECT 1 FROM slots WHERE id=?1 AND json_array_length(body,'$.data.messages')>0)",
                     [id], |r| r.get(0),
@@ -450,8 +439,7 @@ impl Database {
                 id,
                 name,
                 updated_at,
-                pinned,
-            } => edit_slot_meta(db, &id, name.as_deref(), updated_at, pinned)?,
+            } => edit_slot_meta(db, &id, name.as_deref(), updated_at)?,
             SlotAll => {
                 return collect_records(db, "SELECT body FROM slots ORDER BY id", |body| {
                     decode(root, body, true, None)
@@ -467,7 +455,6 @@ impl Database {
                     &mut self.search,
                 )
             }
-            BranchWindow(window) => return window.read(db, &mut self.branch_index),
             MessageEdit {
                 expected,
                 id,
@@ -714,7 +701,6 @@ fn edit_slot_meta(
     id: &str,
     name: Option<&str>,
     updated_at: Option<u64>,
-    pinned: Option<bool>,
 ) -> Result<()> {
     let mut patch = json!({});
     if let Some(name) = name.map(str::trim).filter(|s| !s.is_empty()) {
@@ -723,19 +709,15 @@ fn edit_slot_meta(
     if let Some(time) = updated_at {
         patch["updatedAt"] = json!(time);
     }
-    if let Some(flag) = pinned {
-        patch["branch"] = json!({ "pinned": flag });
-    }
     let patch = patch.to_string();
     images::reject_embedded(&patch)?;
     let changed = db.execute(
         "UPDATE slots SET meta=json_patch(meta,?2),body=json_patch(body,?2)
-         WHERE id=?1 AND json_extract(meta,'$.id')=?1 AND json_extract(body,'$.id')=?1
-           AND (?3 OR (json_type(meta,'$.branch')='object' AND json_type(body,'$.branch')='object'))",
-        params![id, patch, pinned.is_none()],
+         WHERE id=?1 AND json_extract(meta,'$.id')=?1 AND json_extract(body,'$.id')=?1",
+        params![id, patch],
     )?;
     if changed != 1 {
-        return Err("未找到要修改的存档或支线。".into());
+        return Err("未找到要修改的存档。".into());
     }
     Ok(())
 }
@@ -766,38 +748,42 @@ fn replace_messages(
     write_messages(db, writer, &mut messages, false)
 }
 
-// 领取者已在同一写事务中核验票据。只清除它自己的预览，不能误删成品或其它回合。
-// 删除预览会推进分页版本。读回版本与消费票据一起提交，确保前端能接着写入正式回复。
-fn consume_checkpoint(
-    tx: &rusqlite::Transaction<'_>,
-    floor: u64,
-    key: Option<&str>,
-    expected: Option<&str>,
-    clear: fn(&Connection) -> Result<()>,
-) -> Result<String> {
-    if let Some(version) = expected {
-        if history::version(tx)? != version {
-            return Err("对话已变化，请重新读取".into());
-        }
+// 旧版共用草稿标记。只迁移当前库的实时数据，不改历史存档、用户发言或已完成的正文。
+fn retire_old_checkpoints(db: &Connection, keep_preview: bool) -> Result<()> {
+    let legacy: bool = db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agent_checkpoint')
+          OR EXISTS(SELECT 1 FROM game_state WHERE key IN ('drpg-agentrun','drpg-agentskills'))",
+        [],
+        |row| row.get(0),
+    )?;
+    if !legacy {
+        return Ok(());
     }
-    if let Some(key) = key.filter(|s| !s.is_empty()) {
+    let tx = db.unchecked_transaction()?;
+    let previews = "WHERE json_valid(body) AND json_extract(body,'$.role')='assistant'
+        AND json_type(body,'$.agentDraft')='text' AND json_extract(body,'$.agentDraft')<>''
+        AND json_type(body,'$.narrativeDraft') IS NULL";
+    if keep_preview && narrative::pending(&tx)? {
         tx.execute(
-            "DELETE FROM messages WHERE id=?1 AND json_extract(body,'$.role')='assistant'
-               AND json_extract(body,'$.agentDraft')=?2",
-            params![i64::try_from(floor)?, key],
+            &format!(
+                "UPDATE messages SET body=json_remove(json_set(body,'$.narrativeDraft',
+            json_extract(body,'$.agentDraft')),'$.agentDraft') {previews}"
+            ),
+            [],
         )?;
-    }
-    clear(tx)?;
-    Ok(if expected.is_some() {
-        json!({"version":history::version(tx)?}).to_string()
     } else {
-        "null".into()
-    })
+        tx.execute(&format!("DELETE FROM messages {previews}"), [])?;
+    }
+    tx.execute_batch(
+        "DROP TABLE IF EXISTS agent_checkpoint;
+        DELETE FROM game_state WHERE key IN ('drpg-agentrun','drpg-agentskills');",
+    )?;
+    tx.commit()?;
+    Ok(())
 }
 
 fn clear_messages(db: &Connection) -> Result<()> {
     // 读档、回退和新游戏与上一条时间线的检查点一同切换，失败则一同回滚。
-    agent::clear(db)?;
     narrative::clear(db)?;
     db.execute("DELETE FROM messages", [])?;
     Ok(())

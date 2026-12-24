@@ -2,7 +2,7 @@ import { putImg, delImg } from './imageDb';
 
 /* ════════════════════════════════════════════
    👗 穿搭参考图内存缓存（key=outfit:<charId>:<outfitId> → dataURL）。
-   为什么需要它：与地点图(mapImages)同因——imageSync.snapshotImages() 是**同步**函数（从内存收图做存档快照），
+   为什么需要它：imageSync.snapshotImages() 是**同步**函数（从内存收图做存档快照），
    而穿搭参考图不进 outfitStore（localStorage 不存图）、只存 imageDb——若无此缓存，存档快照收不到穿搭图 →
    读档清快照域后衣柜图全灭，「存档→新游戏→再读旧档」或跨设备导入也无法恢复（2026-08-11 修）。
    本模块保持一份与 imageDb 同步的内存镜像：

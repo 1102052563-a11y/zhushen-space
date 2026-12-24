@@ -1,3 +1,4 @@
+import { generationScope } from './generationDiagnostics';
 /* ════════════════════════════════════════════
    派遣战报 —— 唯一花 token 的一步，且**只花在叙述上**
 
@@ -16,6 +17,7 @@ import { usePlayer } from '../store/playerStore';
 import { apiChatFallback } from './apiChat';
 import { getPrompt } from '../store/promptOverrideStore';
 import { DISPATCH_REPORT_RULE } from './dispatchPrompts';
+import { captureBackground } from './backgroundTasks';
 
 /** 组装喂给 AI 的「已定结算」——就是账本的可读版本 */
 export function buildLedgerBrief(rec: DispatchRecord): string {
@@ -74,12 +76,25 @@ export function fallbackReport(rec: DispatchRecord): string {
  * 结果直接写回 store（reportState: loading → ok/fail）。永不抛错。
  */
 export async function generateDispatchReport(recId: string): Promise<void> {
+  const current = captureBackground();
+  if (!current()) return;
   const T = useTeam.getState();
   const rec = T.dispatchHistory.find((r) => r.id === recId);
   if (!rec?.ledger) return;                                   // 封条未开＝无账本＝不生成（防提前偷看）
   if (rec.reportState === 'loading') return;
 
   T.setReport(recId, { reportState: 'loading', reportErr: '' });
+  const ownsReport = () => {
+    const live = useTeam.getState().dispatchHistory.find(r => r.id === recId);
+    return live?.ledger === rec.ledger && live?.reportState === 'loading';
+  };
+  const release = () => {
+    if (ownsReport()) T.setReport(recId, { reportState: rec.reportState ?? 'none', reportErr: rec.reportErr });
+  };
+  // setReport 会同步通知订阅者，期间也可能切换进度。
+  if (!current()) { release(); return; }
+  current.signal.addEventListener('abort', release, { once: true });
+  const responseCheck = generationScope();
   try {
     const ss = useSettings.getState();
     const legacy = T.dispatchUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : T.dispatchApi;
@@ -87,17 +102,22 @@ export async function generateDispatchReport(recId: string): Promise<void> {
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('未配置派遣战报接口');
 
     const player = usePlayer.getState().profile.name || '主角';
-    const { content } = await apiChatFallback(chain, [
+    const { content } = responseCheck.watch(await apiChatFallback(chain, [
       { role: 'system', content: `${getPrompt('DISPATCH_REPORT_RULE', DISPATCH_REPORT_RULE)}\n\n（主角姓名：${player}，本次未随队出勤。）` },
       { role: 'user', content: `${buildLedgerBrief(rec)}\n\n请据此撰写战报正文（只输出正文，不要任何前后缀说明）。` },
-    ], { timeoutMs: 120000, label: '派遣战报' });
+    ], { promptTask: 'dispatchReport', timeoutMs: 120000, label: '派遣战报', signal: current.signal }));
+    if (!current() || !ownsReport()) return;
 
     const text = (content || '').replace(/<think[^>]*>[\s\S]*?<\/think>/gi, '').trim();
     if (!text) throw new Error('返回为空');
     useTeam.getState().setReport(recId, { report: text, reportState: 'ok', reportErr: '' });
   } catch (e: unknown) {
+    responseCheck.fail(e);
+    if (!current() || !ownsReport()) return;
     const msg = e instanceof Error ? e.message : String(e);
     console.warn('[派遣] 战报生成失败，回落确定性文本:', msg);
     useTeam.getState().setReport(recId, { report: fallbackReport(rec), reportState: 'fail', reportErr: msg.slice(0, 60) });
+  } finally {
+    current.signal.removeEventListener('abort', release);
   }
 }

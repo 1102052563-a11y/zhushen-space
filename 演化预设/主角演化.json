@@ -404,7 +404,7 @@
     {
       "id": "standalone-character-coordinate-ownership",
       "name": "Standalone 角色坐标归属",
-      "content": "【角色坐标归属硬边界】本规则优先于所有角色列16格式示例。\n- 主角 B1 的世界地图坐标只允许由正文状态栏解析或登场判断阶段校准；主角演化若确需更新第16列，位置段必须沿用已知地点语义，不要臆造坐标。\n- NPC/羁绊角色/离场角色的世界地图地点与坐标只允许由登场判断阶段写入；NPC 演化阶段禁止输出 `loc.<id>`、`character.<id>.action.location` 和 `character.<id>.action.coordinates`，也禁止在第16列位置段追加地点或 `x,y` 坐标。\n- NPC 演化只维护当前行为、着装、体态、外貌、动机、目标、状态等角色自身变量；`map.*` 指令已废弃，不得输出 map.add/map.update/map.remove。正式地点/POI 只由地图 UI 或杂项阶段的 createLocation/updateRegion/deleteLocation 维护。\n- 若本轮 NPC 的地点变化会影响返场或距离判断，交给下一轮登场判断处理；本阶段不写地点文字，也不写世界地图坐标。\n",
+      "content": "【角色坐标归属硬边界】本规则优先于所有角色列16格式示例。\n- 主角 B1 的世界地图坐标只允许由正文状态栏解析；主角演化若确需更新第16列，位置段必须沿用已知地点语义，不要臆造坐标。\n- NPC/羁绊角色/离场角色的世界地图地点与坐标不由本任务改写；NPC 演化阶段禁止输出 `loc.<id>`、`character.<id>.action.location` 和 `character.<id>.action.coordinates`，也禁止在第16列位置段追加地点或 `x,y` 坐标。\n- NPC 演化只维护当前行为、着装、体态、外貌、动机、目标、状态等角色自身变量；`map.*` 指令已废弃，不得输出 map.add/map.update/map.remove。正式地点/POI 只由地图 UI 或杂项阶段的 createLocation/updateRegion/deleteLocation 维护。\n- 若本轮 NPC 的地点变化会影响返场或距离判断，以正文明确的进出为准；本阶段不写地点文字，也不写世界地图坐标。\n",
       "enabled": true,
       "role": "system"
     },

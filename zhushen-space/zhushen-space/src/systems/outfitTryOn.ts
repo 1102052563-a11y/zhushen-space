@@ -9,7 +9,7 @@
 ════════════════════════════════════════════ */
 import { generateImage, buildPortraitPrompt, equippedForPrompt, shrinkDataUrl } from './imageGen';
 import { activeOutfit, outfitRefImages } from './outfit';
-import { useImageGen } from '../store/imageGenStore';
+import { canSendReferences, useImageGen } from '../store/imageGenStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
@@ -107,7 +107,7 @@ export async function generateTryOnImage(charId: string, outfit: OutfitRecord, p
   const base = (promptOverride ?? '').trim() || buildTryOnPrompt(charId, outfit);
   if (!base) throw new Error('提示词为空，无法生成');
   const ig = useImageGen.getState();
-  const refImages = c.avatar.startsWith('data:image/') ? [c.avatar] : [];   // 锁脸（仅 chatimg 多模态线生效，其余服务忽略）
+  const refImages = canSendReferences(ig.portraitService) && c.avatar.startsWith('data:image/') ? [c.avatar] : [];
   const prompt = refImages.length ? `${base}\n\n${TRYON_FACE_HINT}` : base;
   const url = await generateImage(ig.portraitService, { prompt, negative: ig.portraitNegative, refImages, label: `试衣 ${c.name}·${outfit.name}` });
   return await shrinkDataUrl(url, 768, 0.85);
@@ -148,7 +148,7 @@ export async function regenAvatarWithPrompt(charId: string, prompt: string): Pro
   const p = String(prompt ?? '').trim();
   if (!p) throw new Error('提示词为空，无法生成');
   const ig = useImageGen.getState();
-  const refImages = await outfitRefImages(charId);   // 👗 钦定穿搭参考图（仅 chatimg 多模态线生效）
+  const refImages = await outfitRefImages(charId, ig.portraitService);
   const url = await generateImage(ig.portraitService, { prompt: p, negative: ig.portraitNegative, refImages, label: `按新提示词重生成 ${c.name} 立绘` });
   const dataUrl = await shrinkDataUrl(url);
   if (charId === 'B1') usePlayer.getState().setProfile({ avatar: dataUrl, avatarPrompt: p });

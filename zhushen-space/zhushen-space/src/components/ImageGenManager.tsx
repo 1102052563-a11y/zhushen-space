@@ -1,18 +1,21 @@
 import { useEffect, useState } from 'react';
 import { useImageGen, IMG_SERVICES, type ImgService, type OpenAIImgConfig, DEFAULT_IMG_CORS_PROXY, imageProxyPatch, imageProxyValue } from '../store/imageGenStore';
 import { isDesktop } from '../platform';
-import { modelFetch } from '../platform/network';
+import { testDepthGateway } from '../systems/depthMap';
 import { useComic, useComicJob } from '../store/comicStore';
 import { listFloors, generateComic, cancelComic, retryMissingPages, redrawPage, restoryboardBatch, type FloorInfo } from '../systems/comic';
 import { listBatches, pagesOfBatch, deleteBatch, type ComicBatch, type ComicPage as ComicPageRec } from '../systems/comicDb';
 import { collectGallery, GALLERY_KINDS, type GalleryGroup, type GalleryKind } from '../systems/gallery';
 import { shareImageToChannel } from '../systems/chatImages';
 import { isTagService } from '../systems/imageTags';
+import ImageDnaPage from './ImageDnaPage';
+import ImageModelFields, { ImageModelPicker, type ImageApiService } from './ImageModelFields';
+import { NAI_MODELS } from '../systems/imageModels';
 import ApiRoutePicker from './ApiRoutePicker';
 
 const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[13px] font-mono text-slate-200 outline-none focus:border-god';
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
-  return <label className="space-y-1 block"><span className="text-[12px] font-mono text-dim/60">{label}</span>{children}{hint && <span className="block text-[11px] text-dim/40">{hint}</span>}</label>;
+  return <label className="space-y-1 block"><span className="text-[12px] font-mono text-slate-300">{label}</span>{children}{hint && <span className="block text-[11px] text-dim">{hint}</span>}</label>;
 }
 function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
   return <button onClick={onChange} className={`shrink-0 w-9 h-5 rounded-full border transition-colors ${checked ? 'bg-god/30 border-god/50' : 'bg-void border-edge'}`}><div className="w-3 h-3 rounded-full bg-white mx-1 transition-all" style={{ transform: checked ? 'translateX(16px)' : 'none' }} /></button>;
@@ -20,7 +23,7 @@ function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void 
 function Row({ title, desc, checked, onChange }: { title: string; desc?: string; checked: boolean; onChange: () => void }) {
   return (
     <div className="flex items-center justify-between gap-3 rounded-lg border border-edge bg-panel px-3 py-2">
-      <div><div className="text-sm text-slate-200">{title}</div>{desc && <div className="text-[12px] text-dim/60 mt-0.5">{desc}</div>}</div>
+      <div><div className="text-sm text-slate-200">{title}</div>{desc && <div className="text-[12px] text-dim mt-0.5">{desc}</div>}</div>
       <Toggle checked={checked} onChange={onChange} />
     </div>
   );
@@ -34,18 +37,14 @@ function ServiceSelect({ value, onChange }: { value: ImgService; onChange: (v: I
 }
 
 /* OpenAI 兼容图片配置（openai/gemini/custom 共用）*/
-function OpenAIImgFields({ cfg, set }: { cfg: OpenAIImgConfig; set: (p: Partial<OpenAIImgConfig>) => void }) {
+function OpenAIImgFields({ service, cfg, set }: { service: ImageApiService; cfg: OpenAIImgConfig; set: (p: Partial<OpenAIImgConfig>) => void }) {
   return (
     <div className="space-y-2">
       <Field label="接口地址"><input value={cfg.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} placeholder="https://api.openai.com/v1" className={inputCls} /></Field>
-      <Field label="API Key"><input type="password" value={cfg.apiKey} onChange={(e) => set({ apiKey: e.target.value })} placeholder="sk-..." className={inputCls} /></Field>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <Field label="模型"><input value={cfg.model} onChange={(e) => set({ model: e.target.value })} placeholder="gpt-image-1" className={inputCls} /></Field>
-        <Field label="尺寸"><input value={cfg.size} onChange={(e) => set({ size: e.target.value })} placeholder="1024x1024" className={inputCls} /></Field>
-        <Field label="质量"><input value={cfg.quality} onChange={(e) => set({ quality: e.target.value })} placeholder="high" className={inputCls} /></Field>
-      </div>
-      <Field label={isDesktop() ? '代理地址（可选）' : 'CORS 代理地址（已默认填好·绕过浏览器跨域；改后自动保存、刷新不丢）'}
-        hint={isDesktop() ? '桌面端默认直连。填写后，代理会收到 API Key 和请求内容。支持 {url} 占位符或路径前缀。本地与内网地址始终直连。' : '留空=直连官方端点；含 {url} 为前缀式，否则 代理/真实地址。公益站/中转站直连常被浏览器跨域拦截（白扣次数）——用默认代理即可。点「↺默认」恢复。本地/内网地址（localhost / 127.x / 192.168.x 等）自动直连、不走代理。'}>
+      <Field label="API Key"><input type="password" value={cfg.apiKey} onChange={(e) => set({ apiKey: e.target.value })} autoComplete="off" placeholder="填写接口密钥" className={inputCls} /></Field>
+      <ImageModelFields service={service} cfg={cfg} set={set} />
+      <Field label={isDesktop() ? '代理地址（可选）' : 'CORS 代理地址（可选）'}
+        hint="留空直连。代理会收到 API Key、提示词和参考图，请仅使用可信代理。本地和内网地址始终直连。">
         <div className="flex gap-1">
           <input value={imageProxyValue(cfg)} onChange={(e) => set(imageProxyPatch(e.target.value))} placeholder="留空=直连" className={inputCls + ' flex-1'} />
           <button type="button" onClick={() => set(imageProxyPatch(DEFAULT_IMG_CORS_PROXY))} title={isDesktop() ? '恢复直连' : '恢复默认代理'} className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
@@ -60,14 +59,8 @@ function DepthTestButton() {
   const { depthUrl, depthKey } = useImageGen();
   const [st, setSt] = useState('');
   async function test() {
-    if (!depthUrl) { setSt('请先填端点地址'); return; }
     setSt('测试中…');
-    try {
-      const tiny = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-      const res = await modelFetch(depthUrl, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(depthKey ? { Authorization: `Bearer ${depthKey}` } : {}) }, body: JSON.stringify({ image: tiny }) });
-      await res.body?.cancel();
-      setSt(res.ok ? `✓ 连通（HTTP ${res.status}）` : `✗ HTTP ${res.status}`);
-    } catch (e: any) { setSt('✗ ' + (e?.message || '连接失败，请检查端点地址')); }
+    setSt(await testDepthGateway(depthUrl, depthKey));
   }
   return <div className="flex items-center gap-2"><button type="button" onClick={test} className="px-3 py-1 text-[12px] font-mono border border-god/50 text-god rounded hover:bg-god/10 transition-colors">🔌 测试端点</button>{st && <span className="text-[12px] font-mono text-dim/70">{st}</span>}</div>;
 }
@@ -75,11 +68,82 @@ function DepthTestButton() {
 /* ── 子页1：生图API配置 ── */
 function ApiConfigPage() {
   const s = useImageGen();
-  const [svc, setSvc] = useState<ImgService>('nai');
+  const [svc, setSvc] = useState<ImgService>(s.storyService);
   return (
     <div className="space-y-4 max-w-2xl">
+
       <div className="rounded-lg border border-edge bg-panel p-3 space-y-2">
-        <div className="text-sm text-god font-mono">全息卡 · 2.5D 深度视差</div>
+        <div className="text-sm text-god font-mono">按用途选择生图服务</div>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <Field label="肖像生成"><ServiceSelect value={s.portraitService} onChange={(v) => s.setService('portraitService', v)} /></Field>
+          <Field label="正文生图"><ServiceSelect value={s.storyService} onChange={(v) => s.setService('storyService', v)} /></Field>
+          <Field label="装备生图">{s.equipUsePortrait ? <div className="text-[12px] text-dim/50 py-1.5">沿用肖像</div> : <ServiceSelect value={s.equipService} onChange={(v) => s.setService('equipService', v)} />}</Field>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-edge bg-panel p-3 space-y-3">
+        <Field label="配置服务" hint="此处只编辑接口。请在上方为肖像、正文或装备选用该服务。"><ServiceSelect value={svc} onChange={setSvc} /></Field>
+
+        {svc === 'nai' && (
+          <div className="space-y-2">
+            <Field label="API URL" hint="默认填 NovelAI 域名，程序自动补 /ai/generate-image"><input value={s.nai.apiUrl} onChange={(e) => s.setNai({ apiUrl: e.target.value })} className={inputCls} /></Field>
+            <Field label={isDesktop() ? '代理地址（可选）' : 'CORS 代理地址（默认已填同源代理·开箱即用·无需配置；改后自动保存）'}
+              hint={isDesktop() ? '桌面端默认直连。填写后，代理会收到 API Token 和请求内容。支持 {url} 占位符或 X-Upstream 请求头。本地与内网地址始终直连。' : '默认 https://zhushen-space.pages.dev/proxy 是与本站同源的内置代理（头式 X-Upstream），玩家零配置直接用。也可换自己的：含 {url} 为前缀式；否则头式。留空=直连=Failed to fetch。'}>
+              <div className="flex gap-1">
+                <input value={imageProxyValue(s.nai)} onChange={(e) => s.setNai(imageProxyPatch(e.target.value))} placeholder="留空=直连" className={inputCls + ' flex-1'} />
+                <button type="button" onClick={() => s.setNai(imageProxyPatch(DEFAULT_IMG_CORS_PROXY))} title={isDesktop() ? '恢复直连' : '恢复默认同源代理'} className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
+              </div>
+            </Field>
+            <Field label="Persistent API Token"><input type="password" value={s.nai.apiToken} onChange={(e) => s.setNai({ apiToken: e.target.value })} className={inputCls} /></Field>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="col-span-2"><ImageModelPicker value={s.nai.model} choices={NAI_MODELS} onChange={model => s.setNai({ model })} /></div>
+              <Field label="尺寸"><div className="flex gap-1 items-center"><input type="number" value={s.nai.width} onChange={(e) => s.setNai({ width: parseInt(e.target.value) || 1024 })} className={inputCls} /><span className="text-dim/40">×</span><input type="number" value={s.nai.height} onChange={(e) => s.setNai({ height: parseInt(e.target.value) || 1024 })} className={inputCls} /></div></Field>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <Field label="Sampler"><input value={s.nai.sampler} onChange={(e) => s.setNai({ sampler: e.target.value })} className={inputCls} /></Field>
+              <Field label="Steps"><input type="number" value={s.nai.steps} onChange={(e) => s.setNai({ steps: parseInt(e.target.value) || 28 })} className={inputCls} /></Field>
+              <Field label="Guidance"><input type="number" step={0.5} value={s.nai.promptGuidance} onChange={(e) => s.setNai({ promptGuidance: parseFloat(e.target.value) || 5 })} className={inputCls} /></Field>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <Field label="Rescale"><input type="number" step={0.05} value={s.nai.promptGuidanceRescale} onChange={(e) => s.setNai({ promptGuidanceRescale: parseFloat(e.target.value) || 0 })} className={inputCls} /></Field>
+              <Field label="负面强度"><input type="number" step={0.05} value={s.nai.undesiredContentStrength} onChange={(e) => s.setNai({ undesiredContentStrength: parseFloat(e.target.value) || 1 })} className={inputCls} /></Field>
+              <Field label="超时(秒)"><input type="number" value={s.nai.timeoutSec} onChange={(e) => s.setNai({ timeoutSec: parseInt(e.target.value) || 0 })} className={inputCls} /></Field>
+            </div>
+            <Row title="NAI 请求队列（串行）" desc={`相邻请求至少间隔 ${s.nai.queueGapSec}s，避免并发打到 NovelAI`} checked={s.nai.queueEnabled} onChange={() => s.setNai({ queueEnabled: !s.nai.queueEnabled })} />
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="发送间隔(秒)"><input type="number" value={s.nai.queueGapSec} onChange={(e) => s.setNai({ queueGapSec: parseInt(e.target.value) || 0 })} className={inputCls} /></Field>
+              <Field label="RPM 上限" hint="0=不限"><input type="number" value={s.nai.rpm} onChange={(e) => s.setNai({ rpm: parseInt(e.target.value) || 0 })} className={inputCls} /></Field>
+            </div>
+            <div className="text-[12px] text-dim/45">「画师串」已移到「肖像生成 → 🎨 画风」统一管理（画风的核心）。</div>
+            <Field label="NAI 全局负面（兜底：肖像/装备未单独设负面时、及正文配图用）"><textarea rows={3} value={s.nai.negativePrompt} onChange={(e) => s.setNai({ negativePrompt: e.target.value })} className={inputCls + ' resize-y'} /></Field>
+          </div>
+        )}
+        {svc === 'openai' && <OpenAIImgFields service="openai" cfg={s.openai} set={s.setOpenai} />}
+        {svc === 'gemini' && <OpenAIImgFields service="gemini" cfg={s.gemini} set={s.setGemini} />}
+        {svc === 'custom' && <OpenAIImgFields service="custom" cfg={s.custom} set={s.setCustom} />}
+        {svc === 'chatimg' && (
+          <div className="space-y-2">
+            <div className="text-[12px] text-dim/50 leading-relaxed">此处使用 chat/completions 兼容接口，可携带角色与穿搭参考图。模型名称以中转服务提供的 ID 为准。</div>
+            <OpenAIImgFields service="chatimg" cfg={s.chatimg} set={s.setChatImg} />
+          </div>
+        )}
+        {svc === 'comfy' && (
+          <div className="space-y-2">
+            <Field label="ComfyUI 地址"><input value={s.comfy.apiUrl} onChange={(e) => s.setComfy({ apiUrl: e.target.value })} placeholder="http://127.0.0.1:8188" className={inputCls} /></Field>
+            <Field label="工作流 JSON（ComfyUI「保存(API格式)」导出）"><textarea rows={6} value={s.comfy.workflowJson} onChange={(e) => s.setComfy({ workflowJson: e.target.value })} className={inputCls + ' resize-y'} /></Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="正向节点 id"><input value={s.comfy.positiveNode} onChange={(e) => s.setComfy({ positiveNode: e.target.value })} className={inputCls} /></Field>
+              <Field label="正向输入名"><input value={s.comfy.positiveInput} onChange={(e) => s.setComfy({ positiveInput: e.target.value })} className={inputCls} /></Field>
+              <Field label="负向节点 id"><input value={s.comfy.negativeNode} onChange={(e) => s.setComfy({ negativeNode: e.target.value })} className={inputCls} /></Field>
+              <Field label="负向输入名"><input value={s.comfy.negativeInput} onChange={(e) => s.setComfy({ negativeInput: e.target.value })} className={inputCls} /></Field>
+              <Field label="轮询间隔(ms)"><input type="number" value={s.comfy.pollIntervalMs} onChange={(e) => s.setComfy({ pollIntervalMs: parseInt(e.target.value) || 1200 })} className={inputCls} /></Field>
+              <Field label="超时(秒)"><input type="number" value={s.comfy.timeoutSec} onChange={(e) => s.setComfy({ timeoutSec: parseInt(e.target.value) || 600 })} className={inputCls} /></Field>
+            </div>
+          </div>
+        )}
+      </div>
+      <details className="rounded-lg border border-edge bg-panel p-3 space-y-2">
+        <summary className="text-sm text-dim cursor-pointer">全息卡 · 2.5D 深度视差</summary>
         <Row title="启用 2.5D 深度视差" desc="放大检视时显示「2.5D 化」按钮，手动把立绘/物品/装备按深度做视差旋转（人物·装备通用）。关=纯平面全息卡。" checked={s.holoParallax} onChange={() => s.setSettings({ holoParallax: !s.holoParallax })} />
         {s.holoParallax && (
           <>
@@ -111,77 +175,7 @@ function ApiConfigPage() {
             )}
           </>
         )}
-      </div>
-      <div className="rounded-lg border border-edge bg-panel p-3 space-y-2">
-        <div className="text-sm text-god font-mono">用途 → 服务商</div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <Field label="肖像生成"><ServiceSelect value={s.portraitService} onChange={(v) => s.setService('portraitService', v)} /></Field>
-          <Field label="正文生图"><ServiceSelect value={s.storyService} onChange={(v) => s.setService('storyService', v)} /></Field>
-          <Field label="装备生图">{s.equipUsePortrait ? <div className="text-[12px] text-dim/50 py-1.5">沿用肖像</div> : <ServiceSelect value={s.equipService} onChange={(v) => s.setService('equipService', v)} />}</Field>
-        </div>
-      </div>
-
-      <div className="rounded-lg border border-edge bg-panel p-3 space-y-3">
-        <Field label="正在配置的服务"><ServiceSelect value={svc} onChange={setSvc} /></Field>
-
-        {svc === 'nai' && (
-          <div className="space-y-2">
-            <Field label="API URL" hint="默认填 NovelAI 域名，程序自动补 /ai/generate-image"><input value={s.nai.apiUrl} onChange={(e) => s.setNai({ apiUrl: e.target.value })} className={inputCls} /></Field>
-            <Field label={isDesktop() ? '代理地址（可选）' : 'CORS 代理地址（默认已填同源代理·开箱即用·无需配置；改后自动保存）'}
-              hint={isDesktop() ? '桌面端默认直连。填写后，代理会收到 API Token 和请求内容。支持 {url} 占位符或 X-Upstream 请求头。本地与内网地址始终直连。' : '默认 https://zhushen-space.pages.dev/proxy 是与本站同源的内置代理（头式 X-Upstream），玩家零配置直接用。也可换自己的：含 {url} 为前缀式；否则头式。留空=直连=Failed to fetch。'}>
-              <div className="flex gap-1">
-                <input value={imageProxyValue(s.nai)} onChange={(e) => s.setNai(imageProxyPatch(e.target.value))} placeholder="留空=直连" className={inputCls + ' flex-1'} />
-                <button type="button" onClick={() => s.setNai(imageProxyPatch(DEFAULT_IMG_CORS_PROXY))} title={isDesktop() ? '恢复直连' : '恢复默认同源代理'} className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
-              </div>
-            </Field>
-            <Field label="Persistent API Token"><input type="password" value={s.nai.apiToken} onChange={(e) => s.setNai({ apiToken: e.target.value })} className={inputCls} /></Field>
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="模型"><input value={s.nai.model} onChange={(e) => s.setNai({ model: e.target.value })} className={inputCls} /></Field>
-              <Field label="尺寸"><div className="flex gap-1 items-center"><input type="number" value={s.nai.width} onChange={(e) => s.setNai({ width: parseInt(e.target.value) || 1024 })} className={inputCls} /><span className="text-dim/40">×</span><input type="number" value={s.nai.height} onChange={(e) => s.setNai({ height: parseInt(e.target.value) || 1024 })} className={inputCls} /></div></Field>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <Field label="Sampler"><input value={s.nai.sampler} onChange={(e) => s.setNai({ sampler: e.target.value })} className={inputCls} /></Field>
-              <Field label="Steps"><input type="number" value={s.nai.steps} onChange={(e) => s.setNai({ steps: parseInt(e.target.value) || 28 })} className={inputCls} /></Field>
-              <Field label="Guidance"><input type="number" step={0.5} value={s.nai.promptGuidance} onChange={(e) => s.setNai({ promptGuidance: parseFloat(e.target.value) || 5 })} className={inputCls} /></Field>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <Field label="Rescale"><input type="number" step={0.05} value={s.nai.promptGuidanceRescale} onChange={(e) => s.setNai({ promptGuidanceRescale: parseFloat(e.target.value) || 0 })} className={inputCls} /></Field>
-              <Field label="负面强度"><input type="number" step={0.05} value={s.nai.undesiredContentStrength} onChange={(e) => s.setNai({ undesiredContentStrength: parseFloat(e.target.value) || 1 })} className={inputCls} /></Field>
-              <Field label="超时(秒)"><input type="number" value={s.nai.timeoutSec} onChange={(e) => s.setNai({ timeoutSec: parseInt(e.target.value) || 0 })} className={inputCls} /></Field>
-            </div>
-            <Row title="NAI 请求队列（串行）" desc={`相邻请求至少间隔 ${s.nai.queueGapSec}s，避免并发打到 NovelAI`} checked={s.nai.queueEnabled} onChange={() => s.setNai({ queueEnabled: !s.nai.queueEnabled })} />
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="发送间隔(秒)"><input type="number" value={s.nai.queueGapSec} onChange={(e) => s.setNai({ queueGapSec: parseInt(e.target.value) || 0 })} className={inputCls} /></Field>
-              <Field label="RPM 上限" hint="0=不限"><input type="number" value={s.nai.rpm} onChange={(e) => s.setNai({ rpm: parseInt(e.target.value) || 0 })} className={inputCls} /></Field>
-            </div>
-            <div className="text-[12px] text-dim/45">「画师串」已移到「肖像生成 → 🎨 画风」统一管理（画风的核心）。</div>
-            <Field label="NAI 全局负面（兜底：肖像/装备未单独设负面时、及正文配图用）"><textarea rows={3} value={s.nai.negativePrompt} onChange={(e) => s.setNai({ negativePrompt: e.target.value })} className={inputCls + ' resize-y'} /></Field>
-          </div>
-        )}
-        {svc === 'openai' && <OpenAIImgFields cfg={s.openai} set={s.setOpenai} />}
-        {svc === 'gemini' && <OpenAIImgFields cfg={s.gemini} set={s.setGemini} />}
-        {svc === 'custom' && <OpenAIImgFields cfg={s.custom} set={s.setCustom} />}
-        {svc === 'chatimg' && (
-          <div className="space-y-2">
-            <div className="text-[12px] text-dim/50 leading-relaxed">多模态 Chat 出图：走 <span className="font-mono">chat/completions</span>，请求里可带参考图、从回复里提图——nano-banana 系（gemini-2.5-flash-image 等）中转/OpenRouter 都是这种用法。漫画工坊推荐用这条线（能发角色立绘当参考图锁长相）。</div>
-            <OpenAIImgFields cfg={s.chatimg} set={s.setChatImg} />
-          </div>
-        )}
-        {svc === 'comfy' && (
-          <div className="space-y-2">
-            <Field label="ComfyUI 地址"><input value={s.comfy.apiUrl} onChange={(e) => s.setComfy({ apiUrl: e.target.value })} placeholder="http://127.0.0.1:8188" className={inputCls} /></Field>
-            <Field label="工作流 JSON（ComfyUI「保存(API格式)」导出）"><textarea rows={6} value={s.comfy.workflowJson} onChange={(e) => s.setComfy({ workflowJson: e.target.value })} className={inputCls + ' resize-y'} /></Field>
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="正向节点 id"><input value={s.comfy.positiveNode} onChange={(e) => s.setComfy({ positiveNode: e.target.value })} className={inputCls} /></Field>
-              <Field label="正向输入名"><input value={s.comfy.positiveInput} onChange={(e) => s.setComfy({ positiveInput: e.target.value })} className={inputCls} /></Field>
-              <Field label="负向节点 id"><input value={s.comfy.negativeNode} onChange={(e) => s.setComfy({ negativeNode: e.target.value })} className={inputCls} /></Field>
-              <Field label="负向输入名"><input value={s.comfy.negativeInput} onChange={(e) => s.setComfy({ negativeInput: e.target.value })} className={inputCls} /></Field>
-              <Field label="轮询间隔(ms)"><input type="number" value={s.comfy.pollIntervalMs} onChange={(e) => s.setComfy({ pollIntervalMs: parseInt(e.target.value) || 1200 })} className={inputCls} /></Field>
-              <Field label="超时(秒)"><input type="number" value={s.comfy.timeoutSec} onChange={(e) => s.setComfy({ timeoutSec: parseInt(e.target.value) || 600 })} className={inputCls} /></Field>
-            </div>
-          </div>
-        )}
-      </div>
+      </details>
     </div>
   );
 }
@@ -253,31 +247,44 @@ function EquipPage() {
 /* ── 子页4：正文生图 ── */
 function StoryPage() {
   const s = useImageGen();
+  const tags = isTagService(s.storyService);
+  const full = tags && s.storyFullPreset;
+  const count = s.storyImageCount;
+  const streaming = s.autoStory && s.storyProgressive;
+  const template = tags ? s.storyTemplate : s.gptStoryTemplate;
   return (
     <div className="space-y-3 max-w-2xl">
-      <Field label="正文生图服务"><ServiceSelect value={s.storyService} onChange={(v) => s.setService('storyService', v)} /></Field>
-      <div className="grid grid-cols-2 gap-2">
-        <Field label="生图数量(1~9)"><input type="number" min={1} max={9} value={s.storyImageCount} onChange={(e) => s.setSettings({ storyImageCount: Math.min(9, Math.max(1, parseInt(e.target.value) || 4)) })} className={inputCls} /></Field>
-        <Field label="正文图尺寸" hint="inherit=沿用接口默认"><input value={s.storySize} onChange={(e) => s.setSettings({ storySize: e.target.value })} className={inputCls} /></Field>
+      <div className="rounded-xl bg-god/5 border border-god/25 p-3 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm text-god font-medium">{s.autoStory ? (streaming ? '逐段配图' : '整楼配图') : '手动配图'}</h3>
+          <span className="text-[12px] text-dim">{full ? '完整预设' : tags ? '英文标签' : '自然语言'}</span>
+        </div>
+        <div className="text-base text-slate-100 font-medium">预计提词 {streaming ? '最多 ' + count : 1} 次 ＋ 出图 {count} 次</div>
+        <p className="text-xs text-dim leading-5">按一楼生成 {count} 张估算，未计接口重试和备用线路。{streaming ? '整楼提词更省请求。' : '每次提词只发送一份正文。'}出图失败可在原楼层单独补图，无需再次提词。</p>
       </div>
-      <div>
-        <div className="text-[12px] font-mono text-dim/60 mb-1">生图标签 LLM 路由（① 正文配图抽锚点 ② 主角/NPC/装备 的中文外观→英文 danbooru 标签翻译）</div>
-        <div className="text-[11px] text-dim/45 mb-1">留空则自动回退用「正文生成 API」。NAI 等标签模型靠它把中文描述翻成准确英文标签，**强烈建议配一个**（推荐 Gemini Flash 等快模型）。</div>
+      <Field label="正文生图服务"><ServiceSelect value={s.storyService} onChange={v => s.setService('storyService', v)} /></Field>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="每楼张数">
+          <select className={inputCls} value={count} onChange={e => s.setSettings({ storyImageCount: +e.target.value })}>
+            {Array.from({ length: 9 }, (_, i) => <option key={i} value={i+1}>{i+1} 张</option>)}
+          </select>
+        </Field>
+        <Field label="正文尺寸" hint="inherit 沿用服务设置"><input value={s.storySize} placeholder="inherit" onChange={e => s.setSettings({ storySize: e.target.value })} className={inputCls} /></Field>
+      </div>
+      <Row title="自动正文生图" desc="关闭后仅在手动点击配图时生成。" checked={s.autoStory} onChange={() => s.setSettings({ autoStory: !s.autoStory })} />
+      {s.autoStory && <Row title="边写边出图" desc="逐段分别提词。关闭后等本楼正文完成，统一提词一次。" checked={s.storyProgressive} onChange={() => s.setSettings({ storyProgressive: !s.storyProgressive })} />}
+      <div className="space-y-1">
+        <div className="text-[13px] text-slate-200">提词模型</div>
+        <div className="text-xs text-dim leading-5">供正文提词与英文标签翻译使用。未指定时沿用正文接口。角色 DNA 从本地档案读取。</div>
         <ApiRoutePicker routeKey="image_story_llm" />
       </div>
-      <Row title="自动正文生图" desc="每回合抽 N 个锚点逐张生成并插入正文" checked={s.autoStory} onChange={() => s.setSettings({ autoStory: !s.autoStory })} />
-      <Row title="边写边出图（流式逐段）" desc="正文还在写时，每写完一段就给那段配 1 张图，更快看到图。代价：每段各调一次提取 LLM（调用次数≈段落数）。需先开「自动正文生图」。" checked={s.storyProgressive} onChange={() => s.setSettings({ storyProgressive: !s.storyProgressive })} />
-      <div className="flex items-center justify-between">
-        <span className="text-[12px] font-mono text-dim/60">正文生图·标签模板（NAI/ComfyUI 用·内置预设失败时回退）</span>
-        <button onClick={s.resetStoryTemplate} className="text-[12px] font-mono text-dim/50 hover:text-god">恢复默认</button>
-      </div>
-      <textarea rows={10} value={s.storyTemplate} onChange={(e) => s.setSettings({ storyTemplate: e.target.value })} className={inputCls + ' resize-y leading-relaxed'} />
-      <div className="flex items-center justify-between mt-2">
-        <span className="text-[12px] font-mono text-dim/60">正文生图·GPT 自然语言模板（gpt-image-2/OpenAI/Gemini/自定义 自动改用·输出中文自然语言而非标签）</span>
-        <button onClick={s.resetGptStoryTemplate} className="text-[12px] font-mono text-dim/50 hover:text-god">恢复默认</button>
-      </div>
-      <textarea rows={10} value={s.gptStoryTemplate} onChange={(e) => s.setSettings({ gptStoryTemplate: e.target.value })} className={inputCls + ' resize-y leading-relaxed'} />
-      <div className="text-[12px] text-dim/50">注：正文生图按【生图服务】自动选模板——NAI/ComfyUI(标签)走内置「生图预设」(NSFW破限)，失败回退上面"标签模板"；gpt-image-2/OpenAI/Gemini/自定义(自然语言)走"GPT 模板"(中文自然语言·SFW)。</div>
+      {tags && <Row title="使用旧版完整预设" desc="包含完整常驻规则和按关键词命中的条目，输入较长。默认使用下方精简模板。" checked={!!full} onChange={() => s.setSettings({ storyFullPreset: !full })} />}
+      {!full && <details className="rounded-lg bg-panel border border-edge p-3">
+        <summary className="cursor-pointer text-sm text-slate-200">{tags ? '英文标签' : '自然语言'}提词模板 · {template.length} 字符</summary>
+        <p className="my-2 text-xs text-dim leading-5">正文、出场角色 DNA、时间和地点自动附加。旧模板已有的占位符仍可用。</p>
+        <textarea rows={8} aria-label="提词模板" value={template} onChange={e => s.setSettings(tags ? { storyTemplate: e.target.value } : { gptStoryTemplate: e.target.value })} className={inputCls + ' resize-y leading-relaxed'} />
+        <button type="button" onClick={tags ? s.resetStoryTemplate : s.resetGptStoryTemplate} className="text-xs text-god py-1">恢复精简默认模板</button>
+      </details>}
     </div>
   );
 }
@@ -386,7 +393,7 @@ function ComicTabPage() {
             <option value="safe">安全适配——成功率优先：命中特写转轨迹/烟尘/结果证据，Gemini 官方线推荐</option>
           </select>
         </Field>
-        <Row title="角色立绘当参考图" desc="把出场角色的立绘/头像发给绘画模型锁长相（仅「多模态Chat出图」服务生效，上限4张）" checked={cs.sendCharRefs} onChange={() => cs.set({ sendCharRefs: !cs.sendCharRefs })} />
+        <Row title="角色立绘当参考图" desc="把出场角色的立绘/头像发给绘画模型锁长相（多模态 Chat 或已允许参考图的 Gemini、OpenAI，最多 4 张）" checked={cs.sendCharRefs} onChange={() => cs.set({ sendCharRefs: !cs.sendCharRefs })} />
         <Row title="送审措辞中性化" desc="把易触发审核的直白措辞换成中性等价描述（罩杯/凝视修辞/猎奇伤害等）——只改发给分镜/演绎模型的请求副本，游戏正文原文一个字不动" checked={cs.neutralize} onChange={() => cs.set({ neutralize: !cs.neutralize })} />
         <Row title="完成后写回楼层" desc="全部页成功后把漫画追加到所选范围最后一个 AI 楼层的正文末尾（漫画库仍保留一份）" checked={cs.insertToFloor} onChange={() => cs.set({ insertToFloor: !cs.insertToFloor })} />
         <div>
@@ -569,26 +576,23 @@ function GalleryTabPage() {
   );
 }
 
-type Tab = 'api' | 'portrait' | 'equip' | 'story' | 'comic' | 'gallery';
+type Tab = 'api' | 'dna' | 'portrait' | 'equip' | 'story' | 'comic' | 'gallery';
 export default function ImageGenManager() {
   const [tab, setTab] = useState<Tab>('api');
   const tabs: { key: Tab; label: string }[] = [
-    { key: 'api', label: '生图API配置' }, { key: 'portrait', label: '肖像生成' },
+    { key: 'api', label: '生图接口' }, { key: 'dna', label: '角色 DNA' }, { key: 'portrait', label: '肖像生成' },
     { key: 'equip', label: '装备生图' }, { key: 'story', label: '正文生图' },
     { key: 'comic', label: '漫画' }, { key: 'gallery', label: '图片库' },
   ];
   return (
     <div className="space-y-4">
-      <div className="border-b border-edge pb-3">
-        <h2 className="text-base font-bold text-slate-100">生图设置</h2>
-        <p className="text-sm text-dim mt-0.5">多服务生图：NAI / OpenAI / Gemini / ComfyUI / 自定义 × 肖像 / 装备 / 正文配图</p>
-      </div>
-      <div className="flex gap-1 p-1 bg-panel rounded-lg border border-edge">
+      <div role="group" aria-label="生图设置分类" className="pc-image-tabs grid grid-cols-4 lg:grid-cols-7 gap-1 p-1 bg-panel rounded-lg border border-edge">
         {tabs.map((t) => (
-          <button key={t.key} onClick={() => setTab(t.key)} className={`flex-1 py-1.5 rounded text-sm font-mono transition-colors ${tab === t.key ? 'bg-god/10 text-god border border-god/30' : 'text-dim hover:text-slate-200'}`}>{t.label}</button>
+          <button key={t.key} onClick={() => setTab(t.key)} aria-pressed={tab === t.key} className={`min-h-9 text-xs sm:text-[13px] rounded transition-colors ${tab === t.key ? 'bg-god/10 text-god border border-god/30' : 'text-dim hover:text-slate-200'}`}>{t.label}</button>
         ))}
       </div>
       {tab === 'api' && <ApiConfigPage />}
+      {tab === 'dna' && <ImageDnaPage />}
       {tab === 'portrait' && <PortraitPage />}
       {tab === 'equip' && <EquipPage />}
       {tab === 'story' && <StoryPage />}

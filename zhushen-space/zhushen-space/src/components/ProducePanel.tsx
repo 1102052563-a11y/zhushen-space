@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useEffect, useRef, useState } from 'react';
 import {
   useShop, hydrateShopImages, SHOP_TYPE_META, MAX_GALLERY, shopEarnMap,
@@ -6,9 +9,10 @@ import {
 import { useJoy, type JoyGirl } from '../store/joyStore';
 import { stageFromDesire } from '../systems/joyGirls';
 import { shrinkDataUrl } from '../systems/imageGen';
-import { useItems, ITEM_CATEGORIES, type ItemCategory } from '../store/itemStore';
-import { pushSceneNotice } from '../systems/allocNotice';
-import { resolveEnhance, enhanceCost, displayRate, isEnhanceable, bumpScore, withEnhanceNote, SCORE_PER_LEVEL, MAX_ENHANCE, isRiskLevel } from '../systems/enhanceEngine';
+import { useItems } from '../store/itemStore';
+import { manufacturingError } from '../systems/manufacturingCommon';
+import { purchaseGoods, enhanceAtSmithy, payAdmission, collectIndustryRevenue, smithPrice, industryCurrency as normCur } from '../systems/industrySettlement';
+import { displayRate, isEnhanceable, MAX_ENHANCE, isRiskLevel } from '../systems/enhanceEngine';
 import { shopClient } from '../systems/shopClient';
 import { useShopMarket } from '../store/shopMarketStore';
 import type { PublishedShop } from '../systems/shopProtocol';
@@ -142,15 +146,15 @@ function GoodDetailModal({ good, currencyLabel, onBuy, onClose }: { good: ShopGo
   const hasImg = !!(good.images?.length || good.image);
   const sold = good.stock === 0;
   return (
-    <div className="fixed inset-0 z-[86] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-md max-h-[88dvh] flex flex-col rounded-2xl border border-cyan-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-cyan-500/20 bg-panel">
+    <div data-sheet-veil="" className="fixed inset-0 z-[86] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="Produce" className="w-full max-w-md max-h-[88dvh] flex flex-col rounded-2xl border border-cyan-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-cyan-500/20 bg-panel">
           <span className="text-lg">{isNpc ? '🧑' : '📦'}</span>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-cyan-100 truncate">{good.name || '（未命名商品）'}{good.aiGen && <span className="ml-1.5 text-[10px] font-mono text-cyan-300/60">AI</span>}</div>
+            <div data-sheet-title="" className="text-sm font-bold text-cyan-100 truncate">{good.name || '（未命名商品）'}{good.aiGen && <span className="ml-1.5 text-[10px] font-mono text-cyan-300/60">AI</span>}</div>
             <div className="text-[11px] font-mono text-cyan-300/50 truncate">{good.category || '商品'} · {good.price} {currencyLabel} · {typeof good.stock === 'number' && good.stock >= 0 ? `库存 ${good.stock}` : '库存 ∞'}</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg shrink-0">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg shrink-0">✕</button>
         </header>
         <div className="p-4 flex-1 overflow-y-auto space-y-3">
           {hasImg && <div className="w-full h-52 rounded-xl border border-edge bg-void overflow-hidden flex items-center justify-center"><SignShow imgs={good.images} cover={good.image} imgClass="object-contain" /></div>}
@@ -205,14 +209,14 @@ function GoodEditModal({ shopId, good, onClose }: { shopId: string; good: ShopGo
   };
 
   return (
-    <div className="fixed inset-0 z-[86] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[86] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-xl rounded-2xl border border-cyan-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[90dvh]">
-        <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-cyan-500/20 bg-panel">
+      <div data-sheet="Produce" className="w-full max-w-xl rounded-2xl border border-cyan-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[90dvh]">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-cyan-500/20 bg-panel">
           <span className="text-base">✎</span>
-          <div className="flex-1 min-w-0"><div className="text-sm font-bold text-cyan-100 truncate">{name || '货品'} · 完整字段</div>
+          <div className="flex-1 min-w-0"><div data-sheet-title="" className="text-sm font-bold text-cyan-100 truncate">{name || '货品'} · 完整字段</div>
             <div className="text-[11px] font-mono text-cyan-300/50">照物品 / 随从固定模板逐字段编辑</div></div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
         <div className="p-4 flex-1 overflow-y-auto space-y-3">
           <div className="flex items-center gap-2">
@@ -307,16 +311,16 @@ function GirlPresetModal({ shopId, girl, onClose }: { shopId: string; girl: JoyG
   };
 
   return (
-    <div className="fixed inset-0 z-[85] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[85] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl rounded-2xl border border-pink-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[90dvh]">
-        <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-pink-500/20 bg-panel">
+      <div data-sheet="Produce" className="w-full max-w-2xl rounded-2xl border border-pink-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[90dvh]">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-pink-500/20 bg-panel">
           <span className="text-base">✎</span>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-pink-100 truncate">{girl.name || '娼妇'} · 预设编辑</div>
+            <div data-sheet-title="" className="text-sm font-bold text-pink-100 truncate">{girl.name || '娼妇'} · 预设编辑</div>
             <div className="text-[11px] font-mono text-pink-300/50">性格 / 经历 / 外观 / 对话 / 四阶段递进</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
         <div className="p-4 flex-1 overflow-y-auto space-y-3">
           <Field label="性格（详细 · AI 优先采用，留空用卡片性格简介）"><textarea value={personality} onChange={(e) => setPersonality(e.target.value)} rows={3} className={taCls} /></Field>
@@ -446,16 +450,16 @@ function ShopEditorModal({ shopId, onClose, onGenerateGoods }: {
   };
 
   return (
-    <div className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-3xl rounded-2xl border border-cyan-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[92dvh]">
-        <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-cyan-500/20 bg-panel">
+      <div data-sheet="Produce" className="w-full max-w-3xl rounded-2xl border border-cyan-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[92dvh]">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-cyan-500/20 bg-panel">
           <span className="text-lg">{meta.emoji}</span>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-cyan-100 truncate">{shop.name || meta.label} · 经营</div>
+            <div data-sheet-title="" className="text-sm font-bold text-cyan-100 truncate">{shop.name || meta.label} · 经营</div>
             <div className="text-[11px] font-mono text-cyan-300/50">{meta.label} · {meta.blurb}</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
 
         <div className="p-4 flex-1 overflow-y-auto space-y-4">
@@ -534,17 +538,12 @@ function ShopEditorModal({ shopId, onClose, onGenerateGoods }: {
 }
 
 /* 货币名归一：店铺自由填的「魂币」等 → itemStore 的 灵魂钱币；其余 → 乐园币。 */
-function normCur(c?: string): '乐园币' | '灵魂钱币' { return (c === '魂币' || c === '灵魂钱币' || c === '魂') ? '灵魂钱币' : '乐园币'; }
 
 /* ══════════ 进店消费·商店买货（确定性：扣币 + 入背包 + 场外通报，照 SystemShop 口径）══════════ */
 function ShopVisitModal({ shopId, onClose, onBuyCompanion }: { shopId: string; onClose: () => void; onBuyCompanion?: (info: any) => void }) {
   const shop = useShop((s) => s.shops.find((x) => x.id === shopId));
-  const upsertGood = useShop((s) => s.upsertGood);
-  const earn = useShop((s) => s.earn);
   const bumpVisit = useShop((s) => s.bumpVisit);
   const currency = useItems((s) => s.currency);
-  const adjustCurrency = useItems((s) => s.adjustCurrency);
-  const addItem = useItems((s) => s.addItem);
   const [toast, setToast] = useState('');
   const [detailGood, setDetailGood] = useState<ShopGood | null>(null);
   const flash = (t: string) => { setToast(t); setTimeout(() => setToast(''), 3000); };
@@ -562,46 +561,25 @@ function ShopVisitModal({ shopId, onClose, onBuyCompanion }: { shopId: string; o
     if (good.stock === 0) { flash('已售罄'); return; }
     if (good.kind === 'npc' && !onBuyCompanion) { flash('随从招募暂未接入'); return; }
     if ((currency[cur] ?? 0) < price) { flash(`${curLabel}不足（需 ${price}）`); return; }
-    if (price > 0) adjustCurrency(cur, -price, `产业·${shop.name}·${good.kind === 'npc' ? '招募' : '购买'} ${good.name || '商品'}`);
-    if (good.kind === 'npc') {
-      onBuyCompanion?.(good.payload && typeof good.payload === 'object' ? { ...good.payload, name: good.name } : { name: good.name });
-      pushSceneNotice(`【场外·产业】在「${shop.name}」花 ${price} ${curLabel} 招募随从「${good.name || '随从'}」（已入队）`);
-    } else {
-      const base: any = good.payload && typeof good.payload === 'object' ? { ...good.payload } : {};
-      addItem({
-        ...base,
-        name: good.name || '商品',
-        category: (ITEM_CATEGORIES.includes(base.category) ? base.category
-          : ITEM_CATEGORIES.includes(good.category as ItemCategory) ? good.category : '特殊物品') as ItemCategory,
-        gradeDesc: base.gradeDesc ?? '',
-        effect: base.effect ?? good.desc ?? '',
-        quantity: 1, equipped: false, tags: base.tags ?? [],
-        subType: base.subType ?? (good.category || undefined),
-        origin: shop.name || '玩家产业',
-        acquisition: `${shop.name || '产业'}·购买`,
-      } as any);
-      pushSceneNotice(`【场外·产业】在「${shop.name}」花 ${price} ${curLabel} 购得「${good.name || '商品'}」（已入背包）`);
-    }
-    if (typeof good.stock === 'number' && good.stock > 0) upsertGood(shopId, { ...good, stock: good.stock - 1 });
-    if (shop.remote) { if (shop.marketId) shopClient.reportEarn(shop.marketId, price, cur); }   // 逛他人店买货 → 记进店主云端营收
-    else earn(shopId, price, cur);                                                              // 自家店 → 本地自营收
+    try { purchaseGoods(shop, good, onBuyCompanion, shopClient.reportEarn); }
+    catch (error) { flash(manufacturingError(error)); return; }
     flash(good.kind === 'npc' ? `已招募「${good.name || '随从'}」` : `已购得「${good.name || '商品'}」`);
   };
 
   return (
-    <div className="fixed inset-0 z-[82] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[82] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[86dvh] flex flex-col rounded-2xl border border-cyan-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-cyan-500/20 bg-panel">
+      <div data-sheet="Produce" className="w-full max-w-2xl h-[86dvh] flex flex-col rounded-2xl border border-cyan-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-cyan-500/20 bg-panel">
           <div className="w-12 h-12 rounded-lg border border-edge bg-void overflow-hidden flex items-center justify-center shrink-0">
             {(shop.signs?.length || shop.sign) ? <SignShow imgs={shop.signs} cover={shop.sign} /> : <span className="text-2xl opacity-30">🏪</span>}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-cyan-100 truncate">{shop.name || '商店'}</div>
+            <div data-sheet-title="" className="text-sm font-bold text-cyan-100 truncate">{shop.name || '商店'}</div>
             <div className="text-[11px] font-mono text-cyan-300/50 truncate">{shop.tagline || '进店选购'}</div>
           </div>
           <span className="text-[11px] font-mono text-amber-300/80 shrink-0">💰 {currency.乐园币} · 魂 {currency.灵魂钱币}</span>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg shrink-0">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg shrink-0">✕</button>
         </header>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-4">
@@ -648,13 +626,9 @@ function ShopVisitModal({ shopId, onClose, onBuyCompanion }: { shopId: string; o
 /* ══════════ 进店消费·铁匠铺强化（独立店面·纯引擎 resolveEnhance/enhanceCost·完全不进强化所）══════════ */
 function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => void }) {
   const shop = useShop((s) => s.shops.find((x) => x.id === shopId));
-  const earn = useShop((s) => s.earn);
   const bumpVisit = useShop((s) => s.bumpVisit);
   const items = useItems((s) => s.items);
   const currency = useItems((s) => s.currency);
-  const adjustCurrency = useItems((s) => s.adjustCurrency);
-  const updateItem = useItems((s) => s.updateItem);
-  const removeItem = useItems((s) => s.removeItem);
   const [selId, setSelId] = useState<string | null>(null);
   const [pity, setPity] = useState(0);
   const [log, setLog] = useState<string[]>([]);
@@ -665,37 +639,28 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
 
   if (!shop || !shop.smith) return null;
   const boss = shop.smith.boss;
-  const feeMul = shop.smith.feeMul ?? 1;
   const cur = normCur(shop.currency);
   const curLabel = shop.currency || '乐园币';
-  const enhanceable = items.filter((it) => isEnhanceable(it.category) && !it.locked);
+  const enhanceable = items.filter((it) => isEnhanceable(it.category) && !it.locked && !it.archived);
   const sel = enhanceable.find((it) => it.id === selId) ?? null;
   const level = sel ? (Number(sel.enhanceLevel) || 0) : 0;
-  const cost = sel ? Math.round(enhanceCost(level, boss, sel.gradeDesc, sel.score) * feeMul) : 0;
+  const cost = sel ? smithPrice(shop.smith, sel) : 0;
   const rate = sel ? Math.round(displayRate(level, boss, false) * 100) : 0;
 
   const doEnhance = () => {
     if (!sel) return;
     if (level >= MAX_ENHANCE) { flash('已达强化上限 +' + MAX_ENHANCE); return; }
     if ((currency[cur] ?? 0) < cost) { flash(`${curLabel}不足（需 ${cost}）`); return; }
-    adjustCurrency(cur, -cost, `产业·${shop.name}·强化 ${sel.name}`);
-    if (shop.remote) { if (shop.marketId) shopClient.reportEarn(shop.marketId, cost, cur); }   // 在他人铁匠铺强化 → 记进店主云端营收
-    else earn(shopId, cost, cur);
-    const r = resolveEnhance(level, boss, { useProtect: false, useAmulet: false, pity });
+    let r;
+    try { r = enhanceAtSmithy(shop, sel, pity, shopClient.reportEarn); }
+    catch (error) { flash(manufacturingError(error)); return; }
     setPity(r.pityAfter);
     if (r.destroyed) {
-      removeItem(sel.id); setSelId(null);
+      setSelId(null);
       setLog((l) => [`💥 ${sel.name} 强化失败，装备分解损毁！`, ...l].slice(0, 30));
-      pushSceneNotice(`【场外·产业】在「${shop.name}」强化「${sel.name}」（+${level}）失败，装备损毁。`);
       flash('💥 装备损毁'); return;
     }
     const to = r.toLevel;
-    updateItem(sel.id, {
-      enhanceLevel: to,
-      maxEnhanceLevel: Math.max(Number(sel.maxEnhanceLevel) || 0, to),
-      score: bumpScore(sel.score, SCORE_PER_LEVEL * (to - level)),
-      appearance: withEnhanceNote(sel.appearance, to, 'appearance'),
-    });
     const msg = r.outcome === 'crit' ? `⚡ 暴击！+${level} → +${to}`
       : r.outcome === 'guaranteed' ? `🛡 保底必成 +${level} → +${to}`
       : r.outcome === 'success' ? `✨ 成功 +${level} → +${to}`
@@ -706,19 +671,19 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
   };
 
   return (
-    <div className="fixed inset-0 z-[82] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[82] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[86dvh] flex flex-col rounded-2xl border border-amber-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-amber-500/20 bg-panel">
+      <div data-sheet="Produce" className="w-full max-w-2xl h-[86dvh] flex flex-col rounded-2xl border border-amber-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-amber-500/20 bg-panel">
           <div className="w-12 h-12 rounded-lg border border-edge bg-void overflow-hidden flex items-center justify-center shrink-0">
             {(shop.signs?.length || shop.sign) ? <SignShow imgs={shop.signs} cover={shop.sign} /> : <span className="text-2xl opacity-30">⚒️</span>}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-amber-100 truncate">{shop.name || '铁匠铺'}</div>
+            <div data-sheet-title="" className="text-sm font-bold text-amber-100 truncate">{shop.name || '铁匠铺'}</div>
             <div className="text-[11px] font-mono text-amber-300/50 truncate">{shop.tagline || '装备强化'}</div>
           </div>
           <span className="text-[11px] font-mono text-amber-300/80 shrink-0">💰 {currency.乐园币} · 魂 {currency.灵魂钱币}</span>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg shrink-0">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg shrink-0">✕</button>
         </header>
 
         <div className="flex-1 overflow-y-auto p-3 flex max-lg:flex-col gap-3">
@@ -792,25 +757,18 @@ function BrothelVisitModal({ shopId, onClose, onJoySend }: {
   const endRef = useRef<HTMLDivElement>(null);
   const STAGE_LABEL: Record<number, string> = { 1: '初见', 2: '微醺', 3: '沉沦', 4: '极致' };
 
+  const entered = useRef<string | null>(null);
   // 进店：把本店娼妇同步进 joyStore（打 shopId·让 App.onJoySend 找得到人设；欢愉宫已按 shopId 过滤隐藏），并计客流。
   useEffect(() => {
     const g = useShop.getState().shops.find((x) => x.id === shopId);
-    if (!g || g.type !== 'brothel') return;
+    if (!g || g.type !== 'brothel' || entered.current === shopId) return;
+    entered.current = shopId;
     const J = useJoy.getState();
     for (const girl of g.girls ?? []) J.upsertGirl({ ...girl, portrait: undefined, shopId });
     bumpVisit(shopId);
     // 门票：进他人娼馆按门票扣付（自家免费·client-authoritative·代入感）；囊中不足则老鸨免票放行。
-    const fee = Math.max(0, Math.round(g.entryFee ?? 0));
-    if (g.remote && fee > 0) {
-      const cur = normCur(g.currency);
-      if ((useItems.getState().currency[cur] ?? 0) >= fee) {
-        useItems.getState().adjustCurrency(cur, -fee, `产业·${g.name}·门票`);
-        if (g.marketId) shopClient.reportEarn(g.marketId, fee, cur);   // 门票 → 记进店主云端营收
-        pushSceneNotice(`【场外·产业】踏入「${g.name || '娼馆'}」，付门票 ${fee} ${g.currency || '乐园币'}`);
-      } else {
-        pushSceneNotice(`【场外·产业】「${g.name || '娼馆'}」门票 ${fee} ${g.currency || '乐园币'}，囊中羞涩——老鸨今日免了你的票`);
-      }
-    }
+    try { payAdmission(g, shopClient.reportEarn); }
+    catch (error) { window.alert(manufacturingError(error)); }
   }, [shopId, bumpVisit]);
 
   const girls = shop?.girls ?? [];
@@ -832,19 +790,19 @@ function BrothelVisitModal({ shopId, onClose, onJoySend }: {
   if (!shop) return null;
 
   return (
-    <div className="fixed inset-0 z-[82] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[82] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-pink-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-pink-500/20 bg-panel">
+      <div data-sheet="Produce" className="w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-pink-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-pink-500/20 bg-panel">
           <div className="w-11 h-11 rounded-lg border border-edge bg-void overflow-hidden flex items-center justify-center shrink-0">
             {(shop.signs?.length || shop.sign) ? <SignShow imgs={shop.signs} cover={shop.sign} /> : <span className="text-2xl opacity-30">💗</span>}
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-pink-100 truncate">{shop.name || '娼馆'}</div>
+            <div data-sheet-title="" className="text-sm font-bold text-pink-100 truncate">{shop.name || '娼馆'}</div>
             <div className="text-[11px] font-mono text-pink-300/50 truncate">{cur ? `陪侍中 · ${cur.name}` : ((shop.entryFee ? `🎫 门票 ${shop.entryFee} ${shop.currency || '乐园币'} · ` : '') + (shop.tagline || '选一位入包间'))}</div>
           </div>
           {cur && <button onClick={() => setCurId(null)} className="text-[12px] font-mono text-pink-200/70 hover:text-pink-100 border border-pink-500/30 rounded px-2 py-0.5 shrink-0">← 换人</button>}
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg shrink-0">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg shrink-0">✕</button>
         </header>
 
         {!cur ? (
@@ -914,20 +872,14 @@ function ShopCard({ shopId, onEdit, onVisit, onPublish }: { shopId: string; onEd
   const earningsRaw = useShop((s) => s.earnings[shopId]);
   const visits = useShop((s) => s.visits[shopId] ?? 0);
   const removeShop = useShop((s) => s.removeShop);
-  const collectEarnings = useShop((s) => s.collectEarnings);
-  const adjustCurrency = useItems((s) => s.adjustCurrency);
   if (!shop) return null;
   const meta = SHOP_TYPE_META[shop.type];
   const count = shop.type === 'store' ? (shop.goods ?? []).length : shop.type === 'brothel' ? (shop.girls ?? []).length : 1;
   const countLabel = shop.type === 'store' ? '件商品' : shop.type === 'brothel' ? '位娼妇' : '位铁匠';
   const earnEntries = Object.entries(shopEarnMap(earningsRaw)).filter(([, n]) => n > 0);
   const collect = () => {
-    const got = collectEarnings(shopId);
-    const parts: string[] = [];
-    for (const [c, n] of Object.entries(got)) {
-      if (n > 0) { adjustCurrency(normCur(c), n, `产业·${shop.name || meta.label}·营收提取`); parts.push(`${n} ${c}`); }
-    }
-    if (parts.length) pushSceneNotice(`【场外·产业】从「${shop.name || meta.label}」提取营收 ${parts.join(' / ')}（已入储存空间）`);
+    try { collectIndustryRevenue(shop); }
+    catch (error) { window.alert(manufacturingError(error)); }
   };
 
   return (
@@ -1038,24 +990,26 @@ export default function ProducePanel({ onClose, onGenerateGoods, onJoySend, onBu
   const tabCls = (k: 'mine' | 'market') => `text-[13px] font-mono px-3 py-1 rounded-lg border ${tab === k ? 'border-cyan-400/50 text-cyan-100 bg-cyan-500/15' : 'border-edge text-dim hover:text-slate-200'}`;
 
   return (
-    <div className="fixed inset-0 z-[70] bg-void/95 backdrop-blur-sm flex flex-col">
-      <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-cyan-500/20 bg-panel">
-        <span className="text-lg">🏪</span>
+    <div data-sheet="Produce" className="atlas-view atlas-produce fixed inset-0 z-[70] bg-void/95 backdrop-blur-sm flex flex-col">
+      <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-cyan-500/20 bg-panel">
+        <PanelMark id="produce" />
         <div className="flex-1 min-w-0">
-          <div className="text-sm font-bold text-cyan-100">玩家产业</div>
-          <div className="text-[11px] font-mono text-cyan-300/50">开店经营 · 上传商城 · 逛别人的店消费</div>
+          <div className="text-base font-semibold text-slate-100">玩家产业</div>
+          <div className="text-xs text-dim truncate">经营店铺 · 发布到商城 · 光顾其他店铺</div>
         </div>
-        <button onClick={() => setTab('mine')} className={tabCls('mine')}>我的产业</button>
-        <button onClick={() => setTab('market')} className={tabCls('market')}>逛商城</button>
-        <button onClick={onClose} className="text-dim/50 hover:text-blood text-xl px-1">✕</button>
+        <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-xl px-1">✕</button>
       </header>
+      <div className="atlas-tabs border-b border-edge shrink-0">
+        <button aria-pressed={tab === 'mine'} onClick={() => setTab('mine')} className={tabCls('mine')}>我的产业</button>
+        <button aria-pressed={tab === 'market'} onClick={() => setTab('market')} className={tabCls('market')}>逛商城</button>
+      </div>
 
       {tab === 'mine' ? (
         <>
-          <div className="shrink-0 flex items-center gap-2 px-4 py-2.5 border-b border-edge bg-panel/50 flex-wrap">
-            <span className="text-[12px] font-mono text-dim/60 mr-1">新开：</span>
+          <div className="atlas-market-tools shrink-0 flex items-center gap-2 px-4 py-2.5 border-b border-edge bg-panel/50 flex-wrap">
+            <span className="text-xs text-dim">新开</span>
             {(Object.keys(SHOP_TYPE_META) as ShopType[]).map((t) => (
-              <button key={t} onClick={() => create(t)} className={btnGhost}>{SHOP_TYPE_META[t].emoji} {SHOP_TYPE_META[t].label}</button>
+              <button key={t} onClick={() => create(t)} className={btnGhost}>{SHOP_TYPE_META[t].label}</button>
             ))}
           </div>
           {(() => {
@@ -1069,23 +1023,23 @@ export default function ProducePanel({ onClose, onGenerateGoods, onJoySend, onBu
               </div>
             );
           })()}
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="atlas-center flex-1 overflow-y-auto p-4">
             {mineShops.length === 0
-              ? <div className="text-center text-dim/50 text-sm py-16">还没有产业。点上方「新开」开你的第一家店 —— 商店卖货、娼馆陪侍、铁匠铺强化。开好后点卡片上的 ⬆ 可上传到商城供他人光顾。</div>
-              : <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+              ? <AtlasEmpty id="produce" title="还没有产业">在上方选择店铺类型，开设第一家店。开好后可上传到商城，供其他玩家光顾。</AtlasEmpty>
+              : <div className="atlas-stores grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                   {mineShops.map((s) => <ShopCard key={s.id} shopId={s.id} onEdit={() => setEditingId(s.id)} onVisit={() => setVisitingId(s.id)} onPublish={() => publish(s)} />)}
                 </div>}
           </div>
         </>
       ) : (
-        <div className="flex-1 overflow-y-auto p-4">
+        <div className="atlas-center flex-1 overflow-y-auto p-4">
           <div className="text-[11px] font-mono text-dim/55 mb-3">
             {mpStatus === 'connected' ? `🟢 商城在线 ${mpOnline} 人 · ${market.length} 家店` : mpStatus === 'connecting' ? '连接商城中…' : (!chatReady() || !chatToken()) ? '逛商城需先登录 Discord（聊天室 / 联机身份）' : '未连接'}
             {mpError ? ` · ${mpError}` : ''}
           </div>
           {market.length === 0
             ? <div className="text-center text-dim/50 text-sm py-16">{mpStatus === 'connected' ? '商城暂时没有店铺，去「我的产业」把你的店 ⬆ 上传吧。' : ''}</div>
-            : <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            : <div className="atlas-stores grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                 {market.map((ps) => <MarketShopCard key={ps.id} shop={ps} mine={!!mpMe && ps.ownerId === mpMe.playerId} onEnter={() => enterRemote(ps)} onUnpublish={() => shopClient.removeShop(ps.id)} />)}
               </div>}
         </div>

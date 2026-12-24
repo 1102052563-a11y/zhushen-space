@@ -142,6 +142,12 @@ describe('正文管线 e2e（node 下消毒透传，验结构）', () => {
     // 关掉悬浮图鉴（省去建索引的 store 装配）与外链限制
     useSettings.setState({ reading: { codexHl: false } as any, htmlExternalMedia: true } as any);
   });
+  it('段距只作用于相邻正文，保留原有空行与 HTML 内容', () => {
+    const html = toHtmlWithImages('第一行\n第二行\n\n新段\n<div>卡片</div>\n末段');
+    expect(html.match(/class="narr-gap"/g)).toHaveLength(1);
+    expect(html).toContain('第一行<br><span class="narr-gap" aria-hidden="true"></span>第二行');
+    expect(html).toContain('第二行<br><br>新段<br><div>卡片</div><br>末段');
+  });
   it('多行 HTML 块整块透传：块内不再被 <br> 打碎', () => {
     const html = toHtmlWithImages('<div class="card">\n<table><tr><td>1</td></tr></table>\n</div>');
     expect(html).toContain('<div class="card">\n<table><tr><td>1</td></tr></table>\n</div>');

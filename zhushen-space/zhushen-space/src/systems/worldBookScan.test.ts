@@ -1,9 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { WorldBook, WorldBookEntry } from '../store/settingsStore';
-import { passActiveWhen } from './tableTemplate';
+import { passActiveWhen } from './promptConditions';
 import { scanWorldBooks } from './worldBookScan';
 import { selectCraftWbEntries } from './craftWorldBook';
-import { selectBattleWbEntries } from './casinoBattleWb';
 import { selectJoyWbEntries } from './joyWorldBook';
 
 vi.mock('./runtimeVars', () => ({ buildRuntimeVars: () => ({ 阶位: '五阶' }) }));
@@ -29,6 +28,23 @@ function reference(books: WorldBook[], ctx: string, homeBare: string, when: (e: 
 }
 
 describe('世界书关键词索引', () => {
+  it.each([false, true])('scanDepth 按楼层局部匹配，不混入更早的命中；索引=%s', indexed => {
+    const latest = entry(['甲'], { scanDepth: 1 });
+    const prior = entry(['Nest'], { scanDepth: 1 });
+    const twoBack = entry(['乙'], { scanDepth: 3, depth: 0 });
+    const older = entry(['丙'], { scanDepth: 3 });
+    const normal = entry(['丙']);
+    const zero = entry(['甲'], { scanDepth: 0 });
+    const fixed = entry([], { scanDepth: 0, constant: true });
+    const books = [...(indexed ? [padding()] : []), book([latest, prior, twoBack, older, normal, zero, fixed])];
+    const recent = ['甲', 'NEST', '乙', '丙'];
+    const text = recent.join(' ').toLowerCase();
+    expect(scanWorldBooks(books, text, { recent })).toEqual([latest, twoBack, normal, fixed]);
+    prior.scanDepth = 2;
+    expect(scanWorldBooks(books, text, { recent })).toEqual([latest, prior, twoBack, normal, fixed]);
+    expect(scanWorldBooks(books, text)).toEqual([latest, prior, twoBack, older, normal, zero, fixed]);
+  });
+
   it('重叠关键词、后缀、大小写和特殊符号都按字面匹配，保留同名条目及注入位置', () => {
     const a = entry(['火', '火', '青火']);
     const b = entry(['火焰'], { position: 4, depth: 3, role: 2 });
@@ -131,13 +147,21 @@ describe('世界书关键词索引', () => {
     }
   });
 
-  it('合成和战斗按 order 升序，欢愉宫保留书内顺序，变量和 seed 条件仍然生效', () => {
+  it('停用依赖旧数据源的常驻或关键词条目，保留不受影响的条目', () => {
+    const normal = entry(['战斗']);
+    const old = entry([], { constant: true, activeWhen: 'cell:人物/角色/好感度 > 20' });
+    const negated = entry(['战斗'], { activeWhen: '!db:x' });
+    const books = [book([normal, old, negated])];
+    expect(selectCraftWbEntries(books, '战斗')).toEqual([normal]);
+    expect(selectJoyWbEntries(books, '战斗')).toEqual([normal]);
+  });
+
+  it('合成按 order 升序，欢愉宫保留书内顺序，变量和 seed 条件仍然生效', () => {
     const later = entry(['BOSS'], { order: 100, activeWhen: 'seed:boss' });
     const earlier = entry([], { order: 1, constant: true, activeWhen: 'var:阶位 == 五阶' });
     const blocked = entry([], { constant: true, activeWhen: 'var:阶位 == 六阶' });
     const books = [padding(), book([later, earlier, blocked])];
     expect(selectCraftWbEntries(books, '打Boss')).toEqual([earlier, later]);
-    expect(selectBattleWbEntries(books, '打Boss')).toEqual([earlier, later]);
     expect(selectJoyWbEntries(books, '打Boss')).toEqual([later, earlier]);
   });
 });

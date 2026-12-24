@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   compressWithMark, decompressMaybe, isCompressed, lzLocalStorage, migrateCompressLegacy,
-  flushPersistWrites, suspendPersistWrites, resumePersistWrites, debouncedLocalStorage,
+  flushPersistWrites, suspendPersistWrites, resumePersistWrites, debouncedLocalStorage, hasPendingPersistWrites,
 } from './compressedStorage';
+import { gameStorage, hasPendingGameWrites } from '../platform/gameStorage';
 
 describe('compressedStorage · drpg-misc 压缩存（治长期事实撑爆 localStorage 配额）', () => {
   it('compress → decompress 往返一致（含大量中文事实）', () => {
@@ -68,11 +69,57 @@ describe('compressedStorage · drpg-misc 压缩存（治长期事实撑爆 local
 describe('合并写盘（debounce·治回合结算几十次全量压缩写卡主线程）', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => {
+    vi.restoreAllMocks();
     flushPersistWrites();      // 清空排程（fake timer 还在时 clearTimeout 才能对上号）
     resumePersistWrites();     // 挂起态是模块级状态，测试间必须复位
     vi.useRealTimers();
     localStorage.removeItem('drpg-db-test');
     localStorage.removeItem('drpg-db-plain');
+    localStorage.removeItem('drpg-misc');
+    localStorage.removeItem('zhushen-save-v1');
+  });
+
+  it.each([lzLocalStorage, debouncedLocalStorage])('定时写失败保留最新值，跨快照重试直到确实写入', storage => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const blocked = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('空间不足'); });
+    storage.setItem('drpg-misc', '回合甲');
+    vi.advanceTimersByTime(300);
+    expect(hasPendingPersistWrites()).toBe(true);
+    expect(storage.getItem('drpg-misc')).toBe('回合甲');
+    expect(() => suspendPersistWrites()).toThrow('空间不足');
+    storage.setItem('drpg-misc', '回合乙');
+    expect(() => flushPersistWrites()).toThrow('空间不足');
+    blocked.mockRestore();
+    flushPersistWrites();
+    expect(hasPendingGameWrites()).toBe(false);
+    expect(hasPendingPersistWrites()).toBe(false);
+    expect(decompressMaybe(localStorage.getItem('drpg-misc'))).toBe('回合乙');
+  });
+
+  it('自管血蓝等直写键失败也会阻止过时快照，后续更新取代失败值', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const blocked = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('配额满'); });
+    expect(() => gameStorage.setItem('zhushen-save-v1', '旧')).toThrow('配额满');
+    expect(() => flushPersistWrites()).toThrow('配额满');
+    expect(gameStorage.getItem('zhushen-save-v1')).toBe('旧');
+    blocked.mockRestore();
+    gameStorage.setItem('zhushen-save-v1', '新');
+    flushPersistWrites();
+    expect(localStorage.getItem('zhushen-save-v1')).toBe('新');
+    expect(hasPendingGameWrites()).toBe(false);
+  });
+
+  it('长时间跨库读档时旧页面的排程和直写都保持挂起，恢复写入后可以正常保存', () => {
+    suspendPersistWrites(0);
+    vi.advanceTimersByTime(60000);
+    gameStorage.setItem('zhushen-save-v1', '迟到的写入');
+    debouncedLocalStorage.setItem('drpg-misc', '迟到的写入');
+    flushPersistWrites();
+    expect(localStorage.getItem('zhushen-save-v1')).toBeNull();
+    expect(localStorage.getItem('drpg-misc')).toBeNull();
+    resumePersistWrites();
+    gameStorage.setItem('zhushen-save-v1', '恢复');
+    expect(localStorage.getItem('zhushen-save-v1')).toBe('恢复');
   });
 
   it('同 key 连写 30 次：窗口内底层零写入，到 300ms 只落盘最后一次的值', () => {

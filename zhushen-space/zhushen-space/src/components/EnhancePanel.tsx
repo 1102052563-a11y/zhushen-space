@@ -1,12 +1,14 @@
+import { PanelMark } from './PanelChrome';
+import { ForgeEmpty } from './ForgeKit';
 import { useState, useEffect, useRef } from 'react';
 import { useItems, gradeNameClass, splitAffixEntries, ITEM_GRADES, type InventoryItem } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
 import { useEnhance, hydrateEnhancePortraits } from '../store/enhanceStore';
-import { CAT_ICON } from './BackpackModal';
+import { CAT_ICON } from './ItemVisuals';
 import {
-  MAX_ENHANCE, PITY_THRESHOLD, resolveEnhance, enhanceCost, protectCost, amuletCost,
+  MAX_ENHANCE, PITY_THRESHOLD, enhanceCost, protectCost, amuletCost,
   displayRate, isDangerLevel, isRiskLevel, isEnhanceable, enhanceColorClass, enhanceFxClass,
-  bumpScore, SCORE_PER_LEVEL, withEnhanceNote, enhancedCombat,
+  enhancedCombat,
   type EnhanceOutcome,
 } from '../systems/enhanceEngine';
 import { loadBossManifest, pickStagePortrait, type BossManifest } from '../systems/enhanceBosses';
@@ -20,7 +22,8 @@ import {
 } from '../systems/equipCraft';
 import { uploadLocal } from '../systems/workshop';
 import GemPanel from './GemPanel';
-import { pushSceneNotice } from '../systems/allocNotice';   // 场外强化结果 → 正文前置须知（按真实等级，勿凭货币"尝试等级"误判）
+import { OUTCOME_TEXT, performEnhancement } from '../systems/enhanceAttempt';
+import { manufacturingError } from '../systems/manufacturingCommon';
 
 export interface EnhanceFinalizeArgs { itemId: string; startLevel: number; newLevel: number; tendency?: string; }
 export interface FinalizeStatus { ok: boolean; changed: boolean; error?: string; }
@@ -40,7 +43,7 @@ export default function EnhancePanel({
 }: {
   onClose: () => void;
   onBanter: () => Promise<string>;
-  onFinalize: (args: EnhanceFinalizeArgs) => Promise<FinalizeStatus | void> | void;
+  onFinalize: (args: EnhanceFinalizeArgs) => Promise<FinalizeStatus>;
   onAscend: (args: { itemId: string; tendency?: string }) => Promise<AscendResult>;
   onAscendConfirm: (preview: AscendPreview) => { ok: boolean; error?: string };
   onCraft: (args: { itemId: string; processId: string; essenceId?: string; tendency?: string }) => Promise<CraftResult>;
@@ -50,9 +53,6 @@ export default function EnhancePanel({
 }) {
   const items          = useItems((s) => s.items);
   const currency       = useItems((s) => s.currency);
-  const updateItem     = useItems((s) => s.updateItem);
-  const removeItem      = useItems((s) => s.removeItem);
-  const adjustCurrency = useItems((s) => s.adjustCurrency);
   const worldName      = useMisc((s) => s.worldName);
 
   const settings   = useEnhance((s) => s.settings);
@@ -60,7 +60,6 @@ export default function EnhancePanel({
   const session    = useEnhance((s) => s.session);
   const selectBoss = useEnhance((s) => s.selectBoss);
   const startSession = useEnhance((s) => s.startSession);
-  const applyAttempt = useEnhance((s) => s.applyAttempt);
   const endSession   = useEnhance((s) => s.endSession);
 
   const tables = settings.tables;
@@ -147,10 +146,9 @@ export default function EnhancePanel({
   // 调一次收尾 AI，把结果（成功/失败/无改动）整理成结果面板数据（加载遮罩由 finalizing 控制）
   const runFinalize = async (args: EnhanceFinalizeArgs) => {
     setFinalizing(true);
-    const r = await Promise.resolve(onFinalize(args)).catch((e: any) => ({ ok: false, changed: false, error: String(e?.message ?? e).slice(0, 80) }));
+    const st = await onFinalize(args).catch((error: unknown) => ({ ok: false, changed: false, error: manufacturingError(error) }));
     setFinalizing(false);
     const upd = useItems.getState().items.find((x) => x.id === args.itemId);
-    const st = (r ?? { ok: false, changed: false }) as FinalizeStatus;
     const okChanged = st.ok && st.changed;
     setFinalizeResult({
       status: okChanged ? 'ok' : 'fail',
@@ -205,82 +203,58 @@ export default function EnhancePanel({
 
   const doEnhance = () => {
     if (!canEnhance || !selItem || !boss) return;
-    const it = useItems.getState().items.find((x) => x.id === selItem.id);
-    if (!it) return;
-    const lv = it.enhanceLevel ?? 0;
-    const risk = isRiskLevel(lv, tables);
-    const cost = enhanceCost(lv, boss, it.gradeDesc, it.score, tables) + (useProtect && risk ? protectCost(lv, tables) : 0) + (useAmulet ? amuletCost(lv, tables) : 0);
-    if (useItems.getState().currency.乐园币 < cost) { setWarn('乐园币不足'); return; }
+    let result;
+    try { result = performEnhancement(selItem, useProtect, useAmulet); }
+    catch (error) { setWarn(manufacturingError(error)); return; }
+    const affected = useEnhance.getState().session;
     setWarn('');
     setRolling(true);
-    adjustCurrency('乐园币', -cost, `装备强化·${it.name}（+${lv}→+${lv + 1}）`);
-
-    const result = resolveEnhance(lv, boss, { useProtect: useProtect && risk, useAmulet, pity: useEnhance.getState().pity }, tables);
-
-    if (result.outcome === 'destroy') { setDying(it); removeItem(it.id); }
-    else if (result.toLevel !== lv) {
-      updateItem(it.id, {
-        enhanceLevel: result.toLevel,
-        maxEnhanceLevel: Math.max(it.maxEnhanceLevel ?? lv, result.toLevel),   // 高水位只升不降：降级保留峰值供词缀判定
-        affixLevel: it.affixLevel ?? lv,   // 首次强化时把"已结算基线"钉在强化前等级（持久化）；之后不变，待结算只看峰值是否超过它，退出重开仍在
-        score: bumpScore(it.score, (result.toLevel - lv) * SCORE_PER_LEVEL),
-        intro: withEnhanceNote(it.intro, result.toLevel, 'intro'),
-        appearance: withEnhanceNote(it.appearance, result.toLevel, 'appearance'),
-      });   // 词缀/效果由 AI 收尾按高水位生成；攻防/评分/外观随当前等级（降级即降）
-    }
-    applyAttempt(result, cost, useProtect && risk, useAmulet);
-    // 场外通报：强化「实际结果」（成功/失败/降级/炸裂）→ 让正文按真实等级知晓，勿凭货币里的"尝试等级"误判
-    try {
-      const outTxt = OUTCOME_TEXT[result.outcome] ?? String(result.outcome);
-      const stateTxt = result.outcome === 'destroy' ? '装备已炸裂损毁' : `现为 +${result.toLevel}`;
-      pushSceneNotice(`【场外·强化】玩家在强化所对「${it.name}」强化（+${lv}→尝试 +${lv + 1}）：${outTxt}，${stateTxt}。该装备当前强化状态以此为准，勿重复播报或另行结算。`);
-    } catch { /* 通报失败不阻断 */ }
+    if (result.outcome === 'destroy') setDying(selItem);
 
     setFx(result.outcome);
     clearTimeout(fxTimer.current);
     fxTimer.current = setTimeout(() => {
       setFx(null);
       setRolling(false);
-      if (result.outcome === 'destroy') { setDying(null); endSession(); }
+      if (result.outcome === 'destroy') {
+        setDying(null);
+        if (useEnhance.getState().session === affected) endSession();
+      }
     }, result.outcome === 'destroy' ? 900 : 760);
   };
 
-  const OUTCOME_TEXT: Record<EnhanceOutcome, string> = {
-    success: '强化成功', crit: '★ 暴击！跳级', guaranteed: '保底·必成', fail: '强化失败', downgrade: '失败·降 1 级', reset: '强化归零！', destroy: '装备分解！',
-  };
   const OUTCOME_CLS: Record<EnhanceOutcome, string> = {
     success: 'text-emerald-300', crit: 'text-fuchsia-300', guaranteed: 'text-cyan-300', fail: 'text-dim/55', downgrade: 'text-orange-300', reset: 'text-rose-400', destroy: 'text-blood',
   };
 
   return (
-    <div className="fixed inset-0 z-[65] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
+    <div data-sheet-veil="" className="fixed inset-0 z-[65] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3"
          onClick={(e) => { if (e.target === e.currentTarget) handleClose(); }}>
-      <div className="relative w-full max-w-5xl h-[88dvh] rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col">
+      <div data-sheet="Enhance" className="forge-desk forge-enhance relative w-full max-w-5xl h-[92dvh] rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col">
 
         {/* 顶栏 */}
-        <header className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-edge bg-panel">
-          <span className="text-lg">⚒</span>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-edge bg-panel">
+          <PanelMark id="enhance" />
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-slate-100">装备强化所</div>
+            <div data-sheet-title="" className="text-sm font-bold text-slate-100">装备强化所</div>
             <div className={`text-[12px] font-mono ${isHome ? 'text-god/60' : 'text-blood/70'}`}>{isHome ? '乐园 · 营业中' : '⚠ 仅乐园内可用'}</div>
           </div>
-          {/* 页签：⚒ 强化 / 🔼 品级进阶 */}
-          <div className="flex items-center gap-1">
-            <button onClick={() => setTab('enhance')}
-              className={`px-2.5 py-1 rounded-lg border text-[12px] font-bold transition-colors ${tab === 'enhance' ? 'border-god/60 bg-god/15 text-god' : 'border-edge text-dim hover:text-slate-200 hover:border-god/30'}`}>⚒ 强化</button>
-            <button onClick={() => setTab('ascend')}
-              className={`px-2.5 py-1 rounded-lg border text-[12px] font-bold transition-colors ${tab === 'ascend' ? 'border-purple-400/60 bg-purple-500/15 text-purple-200' : 'border-edge text-dim hover:text-slate-200 hover:border-purple-400/40'}`}>🔼 品级进阶</button>
-            <button onClick={() => setTab('craft')}
-              className={`px-2.5 py-1 rounded-lg border text-[12px] font-bold transition-colors ${tab === 'craft' ? 'border-sky-400/60 bg-sky-500/15 text-sky-200' : 'border-edge text-dim hover:text-slate-200 hover:border-sky-400/40'}`}>🔨 工艺</button>
-          </div>
-          <div className="text-right">
-            <div className="text-[11px] font-mono text-dim/50">垫子计数 · 爆装攒保底</div>
-            <div className={`text-sm font-bold font-mono ${pityReady ? 'text-emerald-300' : 'text-amber-300'}`}>{Math.min(pity, PITY_THRESHOLD)} / {PITY_THRESHOLD}{pityReady ? ' ★必成' : ''}</div>
-          </div>
-          <button onClick={() => setGemsOpen(true)} className="px-2.5 py-1 rounded-lg border border-god/40 text-god text-[12px] font-bold hover:bg-god/10 ml-1" title="宝石商店 / 镶嵌">💎 宝石</button>
-          <button onClick={handleClose} className="text-dim/50 hover:text-blood text-lg ml-2">✕</button>
-        </header>
 
+          <button onClick={() => setGemsOpen(true)} className="px-2.5 py-1 rounded-lg border border-god/40 text-god text-[12px] font-bold hover:bg-god/10 ml-1" title="宝石商店 / 镶嵌">💎 宝石</button>
+          <button data-sheet-close="" title="关闭" onClick={handleClose} className="text-dim/50 hover:text-blood text-lg ml-2">✕</button>
+        </header>
+        <div className="forge-enhance-bar">
+          <div className="forge-strip">
+            <button aria-pressed={tab === 'enhance'} onClick={() => setTab('enhance')}>强化</button>
+            <button aria-pressed={tab === 'ascend'} onClick={() => setTab('ascend')}>品级进阶</button>
+            <button aria-pressed={tab === 'craft'} onClick={() => setTab('craft')}>工艺</button>
+          </div>
+          <div className="forge-track">
+            <span>爆装保底</span>
+            <progress aria-label="保底进度" max={PITY_THRESHOLD} value={Math.min(pity, PITY_THRESHOLD)} />
+            <span>{Math.min(pity, PITY_THRESHOLD)} / {PITY_THRESHOLD}{pityReady ? ' · 必成' : ''}</span>
+          </div>
+        </div>
         {gemsOpen && <GemPanel onClose={() => setGemsOpen(false)} />}
 
         {/* 收尾 AI 调用中：正在为您强化装备 */}
@@ -448,7 +422,7 @@ export default function EnhancePanel({
               <div className="text-[11px] font-mono text-dim/50 mb-1.5 px-1">选择装备（{candidates.length}）</div>
               <div className="max-h-32 overflow-y-auto space-y-1">
                 {candidates.length === 0
-                  ? <div className="text-[12px] text-dim/30 px-1 py-2">背包/身上没有可强化的装备</div>
+                    ? <ForgeEmpty compact id="equip" heading="暂无可强化装备" />
                   : candidates.map((it) => (
                     <button key={it.id} onClick={() => pickItem(it.id)}
                       className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg border text-left transition-colors ${it.id === session?.itemId ? 'border-god/50 bg-god/10' : 'border-edge/50 hover:bg-panel2'}`}>
@@ -584,10 +558,10 @@ function AscendView({ onAscend, onAscendConfirm }: {
   const affordable = !!pay;
   const canGo = !!sel && !!step && !busy && affordable;
 
-  async function doAscend(regen = false) {
+  async function doAscend() {
     if (!sel || !step || busy) return;
     setBusy(true); setErr(''); setDone('');
-    if (!regen) setPreview(null);
+    setPreview(null);
     try {
       const r = await onAscend({ itemId: sel.id, tendency: tendency.trim() || undefined });
       if (r.ok) setPreview(r.preview);
@@ -608,9 +582,9 @@ function AscendView({ onAscend, onAscendConfirm }: {
         <div className="text-[11px] font-mono text-dim/50 mb-1.5 px-1">选择要进阶的装备（{candidates.length}）</div>
         <div className="max-h-44 overflow-y-auto space-y-1">
           {candidates.length === 0
-            ? <div className="text-[12px] text-dim/30 px-1 py-2">背包/身上没有装备</div>
+              ? <ForgeEmpty compact id="equip" heading="暂无装备" />
             : candidates.map((it) => (
-              <button key={it.id} onClick={() => { setSelId(it.id); setPreview(null); setErr(''); setDone(''); }}
+              <button key={it.id} disabled={busy} onClick={() => { setSelId(it.id); setPreview(null); setErr(''); setDone(''); }}
                 className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg border text-left transition-colors ${it.id === selId ? 'border-purple-400/50 bg-purple-500/10' : 'border-edge/50 hover:bg-panel2'}`}>
                 <span className="text-base shrink-0">{CAT_ICON[it.category] ?? '◆'}</span>
                 <span className={`flex-1 min-w-0 text-[13px] truncate ${gradeNameClass(it.gradeDesc)}`}>{it.name}</span>
@@ -659,7 +633,7 @@ function AscendView({ onAscend, onAscendConfirm }: {
         placeholder="✎ 进阶方向提示词（选填）：如 火焰淬炼 / 深化吸血词缀 / 更名为「XX」…只导方向、不导档次"
         title="AI 会按这个方向写进阶后的形态；留空则按装备本源自然升华；点名「改名/更名」才会改名"
         className="w-full px-2.5 py-1.5 rounded-lg bg-void border border-edge/50 text-[12px] text-slate-200 placeholder:text-dim/35 focus:outline-none focus:border-purple-400/50" />
-      <button onClick={() => doAscend(false)} disabled={!canGo}
+      <button onClick={() => doAscend()} disabled={!canGo}
         className="w-full py-2.5 rounded-xl text-base font-bold border border-purple-400/50 text-purple-200 bg-purple-500/10 hover:bg-purple-500/20 transition-all disabled:opacity-40 disabled:cursor-not-allowed">
         {busy ? '🔥 进阶炉炼化中…' : !step ? '🔼 品级进阶（先选一件装备）' : !affordable ? `资金不足 · 需 ${formatPark(cost)}` : `🔼 品级进阶 ${step.from} → ${step.to} · ${formatPark(cost)}`}
       </button>
@@ -685,7 +659,7 @@ function AscendView({ onAscend, onAscendConfirm }: {
           <div className="flex gap-2 pt-1">
             <button onClick={doConfirm} disabled={busy || !planAscendPayment(preview.cost, wallet)}
               className="flex-1 py-2 rounded-lg border border-emerald-500/50 bg-emerald-500/10 text-emerald-300 font-semibold text-[13px] hover:bg-emerald-500/20 disabled:opacity-40 transition-colors">✅ 确认进阶 · {formatPark(preview.cost)}</button>
-            <button onClick={() => doAscend(true)} disabled={busy}
+            <button onClick={() => doAscend()} disabled={busy}
               className="flex-1 py-2 rounded-lg border border-god/40 text-god/90 text-[13px] hover:bg-god/10 disabled:opacity-40 transition-colors">🔄 重新生成</button>
             <button onClick={() => { setPreview(null); setErr(''); }} disabled={busy}
               className="flex-1 py-2 rounded-lg border border-edge text-dim hover:text-slate-200 text-[13px] disabled:opacity-40 transition-colors">↩ 取消</button>
@@ -740,7 +714,7 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
   const essence = essences.find((e) => e.id === essId) ?? null;
   const essenceOk = !needEssence || (!!essence && !!sel && canInfuse(essence, sel));
   const gamble = proc ? !isPreviewMode(proc) : false;
-  const canGo = !!sel && !!proc && feas.ok && !!pay && essenceOk && !busy;
+  const canGo = !!sel && !!proc && feas.ok && !!pay && essenceOk && !busy && !genBusy;
 
   const totalWeight = proc ? proc.outcomes.reduce((s, o) => s + o.weight, 0) : 0;
   const ev = proc ? expectedValue(proc.outcomes) : 0;
@@ -767,7 +741,7 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
     setGenBusy(true); setErr('');
     try {
       const r = await onGenProcess(genText.trim());
-      if (r.ok) { setProcId(r.def.id); setGenOpen(false); setGenText(''); setDone(`✨ 已创制工艺「${r.def.emoji}${r.def.name}」`); }
+      if (r.ok) { setPreview(null); setProcId(r.def.id); setGenOpen(false); setGenText(''); setDone(`✨ 已创制工艺「${r.def.emoji}${r.def.name}」`); }
       else setErr(r.error);
     } finally { setGenBusy(false); }
   }
@@ -777,8 +751,8 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
     try {
       await uploadLocal('craftProcess', p.id, { name: p.name, summary: p.desc });
       setDone(`📤 「${p.name}」已上传创意工坊`);
-    } catch (e: any) {
-      setErr(e?.message ?? '上传失败');
+    } catch (error) {
+      setErr(manufacturingError(error));
     } finally { setUpBusy(''); }
   }
 
@@ -802,7 +776,7 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
               placeholder="✎ 描述你想要的工艺：如「用位面裂隙的碎片打磨，能稳定加一条防御词缀，但很费潜力」／「赌命重铸：小概率跃升品级，大概率崩毁」"
               className="w-full px-2 py-1.5 rounded-lg bg-void border border-edge/50 text-[12px] text-slate-200 placeholder:text-dim/35 focus:outline-none focus:border-sky-400/50 resize-none" />
             <div className="flex items-center gap-2">
-              <button onClick={doGen} disabled={genBusy || !genText.trim()}
+              <button onClick={doGen} disabled={busy || genBusy || !genText.trim()}
                 className="flex-1 py-1.5 rounded-lg border border-sky-400/50 bg-sky-500/10 text-sky-200 text-[12px] font-bold hover:bg-sky-500/20 disabled:opacity-40">
                 {genBusy ? '🔥 设计中…' : '✨ 生成工艺'}
               </button>
@@ -818,7 +792,7 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
           {processes.map((p) => {
             const on = p.id === proc?.id;
             return (
-              <button key={p.id} onClick={() => { setProcId(p.id); setPreview(null); setErr(''); setDone(''); }}
+              <button key={p.id} disabled={busy} onClick={() => { setProcId(p.id); setPreview(null); setErr(''); setDone(''); }}
                 className={`flex items-start gap-2 px-2 py-1.5 rounded-lg border text-left transition-colors ${on ? 'border-sky-400/50 bg-sky-500/10' : 'border-edge/50 hover:bg-panel2'}`}>
                 <span className="text-base shrink-0 leading-tight">{p.emoji}</span>
                 <span className="flex-1 min-w-0">
@@ -849,7 +823,7 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
                   className="px-1.5 py-0.5 rounded border border-god/40 text-god/85 text-[10.5px] hover:bg-god/10 disabled:opacity-40">
                   {upBusy === proc.id ? '上传中…' : '📤 上传工坊'}
                 </button>
-                <button onClick={() => { if (confirm(`删除自创工艺「${proc.name}」？`)) { removeProcess(proc.id); setProcId('forge'); } }}
+                <button onClick={() => { if (confirm(`删除自创工艺「${proc.name}」？`)) { removeProcess(proc.id); setPreview(null); setProcId('forge'); } }}
                   className="px-1.5 py-0.5 rounded border border-edge text-dim/60 text-[10.5px] hover:text-blood hover:border-blood/40">🗑</button>
               </span>
             )}
@@ -890,12 +864,12 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
         <div className="text-[11px] font-mono text-dim/50 mb-1.5 px-1">选择装备（{candidates.length}）· 条=剩余锻造潜力</div>
         <div className="max-h-40 overflow-y-auto space-y-1">
           {candidates.length === 0
-            ? <div className="text-[12px] text-dim/30 px-1 py-2">背包/身上没有装备</div>
+              ? <ForgeEmpty compact id="equip" heading="暂无装备" />
             : candidates.map((it) => {
               const left = potentialLeft(it); const max = potentialMax(it);
               const st = craftStateOf(it);
               return (
-                <button key={it.id} onClick={() => { setSelId(it.id); setPreview(null); setErr(''); setDone(''); }}
+                <button key={it.id} disabled={busy} onClick={() => { setSelId(it.id); setPreview(null); setErr(''); setDone(''); }}
                   className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-lg border text-left transition-colors ${it.id === selId ? 'border-sky-400/50 bg-sky-500/10' : 'border-edge/50 hover:bg-panel2'}`}>
                   <span className="text-base shrink-0">{CAT_ICON[it.category] ?? '◆'}</span>
                   <span className={`flex-1 min-w-0 text-[13px] truncate ${gradeNameClass(it.gradeDesc)}`}>{it.name}</span>
@@ -940,7 +914,7 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
                   <button key={i} onClick={() => {
                     if (!confirm(`拆解「${sel.name}」，把这条词缀录入精髓图鉴？\n\n${a}\n\n装备本体将被消耗，此操作不可撤销。`)) return;
                     const r = onExtractEssence(sel.id, i);
-                    if (r.ok) { setDone(`⚗ 已录入精髓【${r.name}】`); setSelId(''); setErr(''); }
+                    if (r.ok) { setDone(`⚗ 已录入精髓【${r.name}】`); setSelId(''); setPreview(null); setErr(''); }
                     else setErr(r.error ?? '提取失败');
                   }}
                     className="w-full text-left px-2 py-1.5 rounded-lg border border-edge/50 hover:border-purple-400/50 hover:bg-purple-500/10 text-[12px] text-amber-200/85 leading-snug transition-colors">
@@ -960,7 +934,7 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
               const on = e.id === essId;
               const blocked = !!sel && !canInfuse(e, sel);
               return (
-                <button key={e.id} onClick={() => { setEssId(on ? '' : e.id); setErr(''); }}
+                <button key={e.id} disabled={busy} onClick={() => { setPreview(null); setEssId(on ? '' : e.id); setErr(''); }}
                   className={`w-full flex items-start gap-2 px-2 py-1.5 rounded-lg border text-left transition-colors ${on ? 'border-purple-400/50 bg-purple-500/10' : 'border-edge/50 hover:bg-panel2'} ${blocked ? 'opacity-45' : ''}`}>
                   <span className="flex-1 min-w-0">
                     <span className="block text-[12px] text-amber-200/85 leading-snug line-clamp-2">{e.text}</span>

@@ -10,6 +10,8 @@
      · 垫子计数(账号级全局)：只在【真的爆装/分解】后 +1，满 10 → 下次必成后清零
 ════════════════════════════════════════════ */
 
+import { scaleGearStats } from './gearStatFields';
+
 export const MAX_ENHANCE = 16;          // 强化等级上限（+1 ~ +16，0=未强化）
 export const PITY_THRESHOLD = 10;       // 爆装垫子计数满 10 → 下次强化必成功
 
@@ -193,15 +195,15 @@ export function bumpScore(score: string | undefined, delta: number): string {
 
 /* 攻防(combatStat)每强化 1 级的增幅（前端确定性·显示用；combatStat 是描述性数值，不破坏六维战力）*/
 export const COMBAT_BONUS_PER_LEVEL = 0.10;
-/* 把 combatStat 串里所有数字按强化等级放大，返回 {base, enhanced, pct}；level<=0 或无数字返回 null。
+/* 按强化等级放大 combatStat 中的攻防平值，返回 {base, enhanced, pct}；level<=0 或无数字返回 null。
    不改存储值——存的是基础值，展示时按等级算出强化后数值，方便「基础→强化」双色显示。 */
 export function enhancedCombat(combatStat: string | undefined, level: number): { base: string; enhanced: string; pct: number } | null {
   const s = String(combatStat ?? '').trim();
   if (!s || level <= 0 || !/\d/.test(s)) return null;
   const pct = Math.round(level * COMBAT_BONUS_PER_LEVEL * 100);
   const f = 1 + pct / 100;
-  const enhanced = s.replace(/\d+/g, (n) => String(Math.round(parseInt(n, 10) * f)));
-  return { base: s, enhanced, pct };
+  const enhanced = scaleGearStats(s, f);
+  return enhanced == null ? null : { base: s, enhanced, pct };
 }
 
 /* 「实际生效的攻防数值」= 基础 combatStat 按当前强化等级放大。存储的 combatStat 永远是基础值(见上)，

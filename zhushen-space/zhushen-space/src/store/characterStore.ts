@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { lzStorage } from '../systems/compressedStorage';   // lz 压缩
 import type { CombatSpec } from '../systems/combatTags';
+import type { Rule } from '../systems/combatRuleParser';
+export type AbilityCombat = CombatSpec | { rules: Rule[]; cost?: number };
 
 /* ════════════════════════════════════════════
    经历（对齐 fanren-remake bio.deeds schema）
@@ -37,12 +39,14 @@ export interface CharMemory {
    技能（对齐 fanren-remake addSkill schema）
 ════════════════════════════════════════════ */
 export interface Skill {
+  duelRules?: Rule[];   // 用户单独确认的演练规则，保留技能原文和原有标签
   id: string;             // "S_B1_01"
   name: string;           // "火球术"
   level: string;          // "入门·Lv.15"
   cooldown?: string;      // "1回合"
   desc: string;           // 简描（第4列）
   effect: string;         // 当前激活层效果（第6列）
+  effectDetail?: string;  // NPC 详情中的补充说明，仅用于展示，不参与效果解析
   layers?: string;        // 总层数（第5列）
   layerProgress?: string; // 当前层级进度（第7列）
   cost?: string;          // 消耗档位（第8列）
@@ -68,7 +72,7 @@ export interface Skill {
     mpCostMultiplier?: number;
     resCost?: { id: string; amount: number };   // 战斗消耗的自定义能量条（玩家在主角⚡面板绑定；id=resourceStore 键，amount=每次施放消耗）。战斗中不足则禁用、施放即扣；引用已删能量条→视为无消耗
     resGate?: { id: string; amount: number };    // 战斗门槛：需该能量条 ≥ amount 才能施放（不消耗，纯解锁，如怒气≥80 的爆发技）；与 resCost 可并存
-    combat?: CombatSpec;             // 战斗标签规格（Tag VM 读取；缺省时引擎用 inferEffectsFromSkill 关键词兜底）
+    combat?: AbilityCombat;             // 战斗标签规格（Tag VM 读取；缺省时引擎用 inferEffectsFromSkill 关键词兜底）
     [key: string]: unknown;
   };
   addedAt: number;
@@ -80,10 +84,12 @@ export interface Skill {
    仍需正文明确觉醒/获得证据才新增，同名只更新不重复。
 ════════════════════════════════════════════ */
 export interface Talent {
+  duelRules?: Rule[];
   name: string;       // 天赋名（唯一标识），如「剑术天赋」「力量之心」
   desc: string;       // 简描
   source?: string;    // 觉醒/激活方式：宿主初始激活 / 血脉传承 / 极端考验 / 顿悟升华 / 启蒙之石 / 突破卷轴 等
   effect: string;     // 效果描述
+  effectDetail?: string; // NPC 详情中的补充说明，仅用于展示，不参与效果解析
   rarity: string;     // 评级/品级：D|C|B|A|S|SS|SSS（也允许「负面」表示诅咒/负面天赋）
   category?: string;  // 天赋类型：技巧类 / 属性类 / 能量类 / 特殊异能类 —— 用于「不可重复类型」约束
   // ── 固定格式补充字段（名称|等级|品级|效果|属性加成|描述）──
@@ -92,6 +98,7 @@ export interface Talent {
   note?: string;      // 备注（寓言/评价风格的点评文字）
   numeric?: {
     kind: 'talent';
+    combat?: AbilityCombat;
     rarity?: string;    // 'd'|'c'|'b'|'a'|'s'|'ss'|'sss'
     profile?: string;
     intensity?: string;
@@ -287,7 +294,7 @@ function sanitizeStrings<T extends Record<string, any>>(o: T): T {
 }
 
 /* 同名 upsert 合并：incoming 里"空/缺失"的字段保留 prev 旧值，
-   避免一次极简的重复 add（如对账纠错只给了名字）把已有的详细 desc/effect/品级等冲掉。 */
+   避免一次极简的重复 add（如只给了名字）把已有的详细 desc/effect/品级等冲掉。 */
 function mergeKeepRich<T extends Record<string, any>>(prev: T, incoming: T): T {
   const out: any = { ...prev };
   for (const [k, v] of Object.entries(incoming)) {

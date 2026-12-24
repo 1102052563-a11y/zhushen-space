@@ -2,24 +2,25 @@ import { useGame } from '../store/gameStore';
 import { useVariables } from '../store/variableStore';
 import { useNpc } from '../store/npcStore';
 import { useItems, isResourcePseudoItem } from '../store/itemStore';
-import { useCharacters } from '../store/characterStore';
+import { sameProf, useCharacters } from '../store/characterStore';
 import { useSettings } from '../store/settingsStore';
 import { useSkillTree } from '../store/skillTreeStore';
 import { playerMaxHp, playerMaxEp, playerResourceMax } from './playerVitals';
 import { applyOutfitCommand } from './outfit';   // 👗衣柜换装指令 outfit.<id>=名
 import { useResource } from '../store/resourceStore';
+import { powerProtectedResource } from './powerSystem';
 import { useMisc } from '../store/miscStore';   // 当地货币（世界级·世界限定·离世归零）
-import { effectiveResource, fullMaxHp, fullMaxEp, ratioOf, npcBaseAttrs, realAttrMult, lvFromRealm } from './derivedStats';
-import { parseAllStateUpdates, parseAllItemCommands, applyItemCommands, stripPreviewRewardCurrency, isEquippable, setNpcOwnerResolver, extractStateBlocks, type StateUpdate, type ItemEditResult, type LedgerCtx } from './stateParser';
-import { applyTableEdits, type TableEditResult } from './tableEditParser';   // ACU 表格数据库：<tableEdit> → tableStore
-import { projectStoresToTables } from './tableMigrate';   // 1c：镜像表每回合从 store 投影（漂移从构造上消除）
+import { effectiveResource } from './derivedStats';
+import { npcCombatStats } from './combatStats';
+import { parseStateNumber, parseAllStateUpdates, parseAllItemCommands, applyItemCommands, stripPreviewRewardCurrency, isEquippable, setNpcOwnerResolver, extractStateBlocks, type StateUpdate, type ItemCommand, type ItemEditResult, type LedgerCtx } from './stateParser';
 import { useTurnReport, recordHasActivity } from '../store/turnReportStore';   // 回合级变量事务报告（每次应用收一条可见记录）
 import { seedWalletIfEmpty } from './ledger/walletCore';   // Step 10 货币事件核心
 import { seedItemsIfEmpty } from './ledger/itemCore';   // Step 10 物品事件核心
 import { seedNpcsIfEmpty } from './ledger/npcCore';   // Step 10 NPC 事件核心
 import { watchdogViolations } from './ledger/watchdog';   // Step 10 状态对账看门狗（货币/物品/NPC）
-import { resolveEquipSlot } from './equipSlots';
+import { resolveEquipSlot, isRetiredSlot } from './equipSlots';
 import { SKILLTREE_TUNING } from './skillTree';
+import { rethrowInStateTransaction } from './stateTransactionCore';
 /* NPC 物品 owner 解析器：把物品阶段的"幻觉ID"重定向到真实 NPC（修复 C1/C66 分裂）*/
 export const isRealNpc = (r?: { name: string; id: string; isDead?: boolean }) =>
   !!(r && r.name && r.name !== r.id && !r.isDead);
@@ -122,7 +123,7 @@ export const ATTR_GROWTH_RE = new RegExp(
   '|脱胎换骨|今非昔比|突飞猛进|一日千里|实力大增|功力大涨|修为大进|判若两人' +     // 不需邻接属性词的强成长成语
   '|(?:力量|敏捷|体质|智力|魅力|幸运|属性|六维)\\s*[＋+]\\s*\\d',
 );
-// 本回合登场判断/重点演化涉及的 NPC（优先重定向目标），由 runPostNarrativePhases 维护
+// 本回合NPC 演化涉及的 NPC（优先重定向目标），由 runPostNarrativePhases 维护
 let npcPreferredOwners: string[] = [];
 export function setNpcPreferredOwners(ids: string[]) { npcPreferredOwners = ids; }
 setNpcOwnerResolver((owner) => {
@@ -171,17 +172,56 @@ function unequipNpcItemFallback(itemId: string): boolean {
   return false;
 }
 
-function applyOneUpdate(u: StateUpdate) {
+export interface StateResult {
+  key: string;
+  status: 'applied' | 'skipped' | 'rejected' | 'delegated';
+  reason?: string;
+}
+
+export interface StateApplyOptions {
+  allowSpecial?: boolean;
+  skipStateCurrency?: boolean;
+  onStateResult?: (result: StateResult) => void;
+  filterStateUpdates?: (updates: StateUpdate[]) => StateUpdate[];
+}
+
+export interface ApplyAllOptions extends StateApplyOptions {
+  deferItemCreate?: boolean;
+  suppressCreateNames?: string[];
+  filterItemCommands?: (cmds: ItemCommand[]) => ItemCommand[];
+  onItemResult?: (cmd: ItemCommand, result: ItemEditResult) => void;
+}
+
+function resourceChange(u: StateUpdate) {
+  const amount = parseStateNumber(u.value);
+  if (amount != null) return { amount, op: u.op, full: false };
+  const s = String(u.value).trim();
+  if (/^(?:满|满血|满蓝|满值|满额|满状态|满格|max|full|痊愈|回满|复满|全满|100\s*%)$/i.test(s)) {
+    return { amount: 0, op: '=' as const, full: true };
+  }
+  const ratio = /^([+-]?\d+(?:\.\d+)?)\s*\/\s*\d+(?:\.\d+)?\s*(?:(?:#|\/\/).*|（.*）|\(.*\))?$/.exec(s);
+  const current = ratio && parseStateNumber(ratio[1]);
+  if (current != null) return { amount: current, op: '=' as const, full: false };
+}
+
+function changedValue(current: number, op: StateUpdate['op'], amount: number) {
+  return op === '+=' ? current + amount : op === '-=' ? current - amount : amount;
+}
+
+function applyOneUpdate(u: StateUpdate): Omit<StateResult, 'key'> | void {
   const { key, op, value } = u;
+  const reject = (reason: string) => ({ status: 'rejected' as const, reason });
   const game = useGame.getState();
   const vars = useVariables.getState();
 
   const playerNumericKeys = ['hp', 'maxHp', 'mp', 'maxMp', 'san', 'maxSan', 'points', 'atk', 'def'] as const;
   type PlayerNumericKey = typeof playerNumericKeys[number];
 
-  if ((playerNumericKeys as readonly string[]).includes(key) && typeof value === 'number') {
+  if ((playerNumericKeys as readonly string[]).includes(key)) {
+    const amount = parseStateNumber(value);
+    if (amount == null) return reject('需要有效数值');
     const current = game.player[key as PlayerNumericKey] as number;
-    const next = op === '+=' ? current + value : op === '-=' ? current - value : value;
+    const next = changedValue(current, op, amount);
     game.setPlayerField(key as PlayerNumericKey, next);
     return;
   }
@@ -190,29 +230,28 @@ function applyOneUpdate(u: StateUpdate) {
   // 例：outfit.B1 = 战斗服、outfit.C3 = 礼服、outfit.B1 = 战斗（按场景标签命中）、outfit.B1 = 无（取消钦定）
   const outfitCmd = key.match(/^(?:outfit|穿搭)\.(.+)$/);
   if (outfitCmd && op === '=' && (typeof value === 'string' || typeof value === 'number')) {
-    applyOutfitCommand(outfitCmd[1], String(value));
+    if (!applyOutfitCommand(outfitCmd[1], String(value))) return reject('找不到指定穿搭或角色');
     return;
   }
 
-  // ── 自定义能量条（仅主角·纯剧情资源）：res.B1.<id> 或 res.<id> op value（id 为 ASCII 机器键）──
-  // 例：res.B1.rage += 20、res.corruption = 50、res.B1.spirit -= 10；只改玩家已定义的条，AI 不能自创
-  const customRes = key.match(/^res\.(?:B1\.)?([A-Za-z][\w-]*)$/);
-  if (customRes && (typeof value === 'number' || typeof value === 'string')) {
+  // 已定义的剧情资源可由常规变量更新。命中本地规则时只记跳过，不重复结算。
+  const customRes = key.match(/^res\.(?:B1\.)?([\w-]+)$/);
+  if (customRes) {
     const R = useResource.getState();
     const rid = customRes[1];
-    const def = R.resources.find((r) => r.id === rid || r.name === rid);
-    if (!def) return;   // 未定义的能量条 → 忽略（只玩家定义，不自创）
+    const exact = R.resources.filter(r => r.id === rid);
+    const rows = exact.length ? exact : R.resources.filter(r => r.name === rid);
+    const def = rows[0];
+    if (!def) return reject('能量条未定义');
+    if (rows.length !== 1 || R.resources.some(r => r !== def && r.id === def.id)) return reject('能量条编号或名称重复');
+    if (def.inject === false) return { status: 'skipped', reason: '能量条未开放给正文' };
+    if (powerProtectedResource(def.id)) return { status: 'skipped', reason: '能量条由本地规则结算，已跳过重复更新' };
+    const change = resourceChange(u);
+    if (!change) return reject('无效的能量值');
     const rmax = playerResourceMax(def);
-    let setMode = op === '=', toFull = false, amount = 0;
-    if (typeof value === 'number') amount = value;
-    else {
-      const sv = String(value);
-      if (/满|max|full|回满|复满|全满|100\s*%/i.test(sv)) { toFull = true; setMode = true; }
-      else { const n = Number(sv.split('/')[0].replace(/[^\d.-]/g, '')); if (!Number.isFinite(n)) return; amount = n; setMode = true; }
-    }
     const cur = Math.min(Math.max(0, def.cur ?? 0), rmax);
-    const next = toFull ? rmax : setMode ? Math.min(Math.max(0, amount), rmax) : op === '+=' ? Math.min(cur + amount, rmax) : Math.max(0, cur - amount);
-    R.setCur(def.id, Math.round(next));
+    const next = change.full ? rmax : changedValue(cur, change.op, change.amount);
+    R.setCur(def.id, Math.round(Math.min(rmax, Math.max(0, next))));
     return;
   }
 
@@ -222,35 +261,26 @@ function applyOneUpdate(u: StateUpdate) {
   if (resMatch) {
     const stat = resMatch[1];
     const cid  = resMatch[2];
-    // 数值：纯数字(=/+=/-=) 或 "当前/上限"字符串(如 100/120，视作设定当前值；上限由前端按六维换算，忽略斜杠后的上限)
-    let amount: number; let setMode = op === '='; let toFull = false;
-    if (typeof value === 'number') amount = value;
-    else {
-      const sv = String(value);
-      // "满/满血/MAX/full/痊愈/回满/100%" 等 → 回满（上限前端按六维算，AI 常不知确切数值）
-      if (/满|max|full|痊愈|回满|复满|全满|100\s*%/i.test(sv)) { toFull = true; setMode = true; amount = 0; }
-      else {
-        const digits = sv.split('/')[0].replace(/[^\d.-]/g, '');
-        const n = Number(digits);
-        // 关键修复：digits 为空时 Number('')===0 会把资源误清零（如 AI 写 hp.B1=满）；无有效数字一律跳过
-        if (digits === '' || !Number.isFinite(n)) return;
-        amount = n; setMode = true;
-      }
-    }
+    // 数值和引号数按原操作符更新；“满”与“当前/上限”是明确的绝对值。
+    const change = resourceChange(u);
+    if (!change) return reject('无效的角色资源数值');
+    const { amount, op: resourceOp, full: toFull } = change;
+    const resourceNext = (cur: number, max: number) => toFull ? max
+      : Math.min(max, Math.max(0, changedValue(cur, resourceOp, amount)));
     if (cid === 'B1') {
       // 玩家 HP/EP：上限按体质×20 / 智力×15 自动换算并同步写回 maxHp/maxMp
       if (stat === 'hp' || stat === 'mp') {
         const dmax = stat === 'hp' ? playerMaxHp() : playerMaxEp();
         const curMaxKey = (stat === 'hp' ? 'maxHp' : 'maxMp') as PlayerNumericKey;
         const cur = effectiveResource(game.player[stat as PlayerNumericKey] as number, game.player[curMaxKey] as number, dmax);
-        const next = toFull ? dmax : setMode ? Math.min(Math.max(0, amount), dmax) : op === '+=' ? Math.min(cur + amount, dmax) : Math.max(0, cur - amount);
-        game.setPlayerField(stat as PlayerNumericKey, next);
+        const next = resourceNext(cur, dmax);
         game.setPlayerField(curMaxKey, dmax);
+        game.setPlayerField(stat as PlayerNumericKey, next);
         return;
       }
-      if (toFull) return;   // 非 hp/mp 属性无自动上限，"满"无法换算 → 跳过，避免误清零
+      if (toFull) return reject('该字段没有可换算的上限');
       const cur = (game.player[stat as PlayerNumericKey] as number) ?? 0;
-      const next = setMode ? amount : op === '+=' ? cur + amount : cur - amount;
+      const next = changedValue(cur, resourceOp, amount);
       game.setPlayerField(stat as PlayerNumericKey, next);
       return;
     }
@@ -259,16 +289,16 @@ function applyOneUpdate(u: StateUpdate) {
         const npc = useNpc.getState();
         const rec = npc.npcs[cid];
         const nc = useCharacters.getState().characters[cid];
-        const eqp = (rec?.items ?? []).filter((it) => it.equipped) as any[];
-        const rmN = realAttrMult(rec?.realm, lvFromRealm(rec?.realm));   // 四阶起×5·与 详情页/战斗/状态结算解析 同口径（曾传 1：四阶+ NPC 的钳制上限只有详情页的 1/5，"回满"被拦腰截断）
-        const dmax = stat === 'hp' ? fullMaxHp(npcBaseAttrs(rec), eqp, nc?.skills, nc?.traits, rmN, ratioOf(rec)) : fullMaxEp(npcBaseAttrs(rec), eqp, nc?.skills, nc?.traits, rmN, ratioOf(rec));   // npcBaseAttrs=attrs+真实属性点直加(realAttrs)
+        const stats = npcCombatStats(rec, nc?.skills, nc?.traits);
+        const dmax = stat === 'hp' ? stats.maxHp : stats.maxEp;
         const cur = effectiveResource(stat === 'hp' ? rec?.hp : rec?.mp, stat === 'hp' ? rec?.maxHp : rec?.maxMp, dmax);
-        const next = toFull ? dmax : setMode ? Math.min(Math.max(0, amount), dmax) : op === '+=' ? Math.min(cur + amount, dmax) : Math.max(0, cur - amount);
+        const next = resourceNext(cur, dmax);
         npc.upsertNpc(cid, stat === 'hp' ? { hp: next, maxHp: dmax } : { mp: next, maxMp: dmax });
+        return;
       }
-      return;
+      return reject('该 NPC 资源不支持更新');
     }
-    return;
+    return reject('无法识别的角色');
   }
 
   if (key === 'item.add' && typeof value === 'string') {
@@ -305,7 +335,6 @@ function applyOneUpdate(u: StateUpdate) {
   // 格式: eq.B1 = slot:part:itemId|reason
   // 例如: eq.B1 = armor:head:I_B1_12|装备头部防具
   //        eq.B1 = weapon:right:I_B1_08|右手持武器
-  //        eq.B1 = treasure:#5:I_B1_50|装备法宝
   //        eq.B1 = technique:2:I_B1_01|装备技能书
   if (key.startsWith('eq.') && typeof value === 'string') {
     const valueStr = value.split('|')[0].trim();
@@ -315,7 +344,7 @@ function applyOneUpdate(u: StateUpdate) {
       let slotStr = '';
       if (slot === 'armor') slotStr = `armor:${partOrHand}`;
       else if (slot === 'weapon') slotStr = `weapon:${partOrHand}`;
-      else if (slot === 'treasure') slotStr = partOrHand.startsWith('#') ? `treasure:${partOrHand}` : `treasure:#${partOrHand}`;
+      else if (isRetiredSlot(slot)) return reject('槽位已移除，物品留在储存空间');
       else if (slot === 'accessory') slotStr = partOrHand.startsWith('#') ? `accessory:${partOrHand}` : `accessory:#${partOrHand}`;
       else if (slot === 'technique') slotStr = `technique:${partOrHand}`;
       else slotStr = slot;
@@ -324,17 +353,17 @@ function applyOneUpdate(u: StateUpdate) {
       const item = itemStore.items.find((it) => it.id === itemId || it.name === itemId);
       if (item) {
         // 主角自动装备开关：关闭时忽略 AI 对主角的 eq 指令（玩家在装备面板手动穿戴）
-        if (key === 'eq.B1' && !useSettings.getState().allowAutoEquip) { console.log('[State] 已关闭自动装备，忽略主角 eq 指令'); return; }
-        if (!isEquippable(item.category) || isResourcePseudoItem(item)) { console.warn(`[State] 拒绝装备「${item.name}」：${isResourcePseudoItem(item) ? '货币/点数类资源，不可装备' : item.category + ' 非装备类'}`); return; }
+        if (key === 'eq.B1' && !useSettings.getState().allowAutoEquip) return { status: 'skipped', reason: '已关闭自动装备' };
+        if (!isEquippable(item.category) || isResourcePseudoItem(item)) return reject('物品不可装备');
         // 按分类校验槽位：AI 槽位与分类不符（如武器→饰品槽）时自动改到正确槽
         const fixedSlot = resolveEquipSlot(item, itemStore.items, slotStr);
         itemStore.equipItem(item.id, fixedSlot);
         console.log(`[State] 装备 ${item.name} → ${fixedSlot}`);
       } else if (!equipNpcItemFallback(itemId, slotStr)) {
         // 物品既不在玩家背包，也不在任何 NPC 持有物中
-        console.warn(`[State] eq 指令找不到物品: ${itemId}`);
+        return reject('找不到要装备的物品');
       }
-    }
+    } else return reject('装备槽位格式错误');
     return;
   }
 
@@ -358,53 +387,45 @@ function applyOneUpdate(u: StateUpdate) {
       itemStore.unequipItem(item.id);
       console.log(`[State] 卸下 ${item.name}`);
     } else if (!unequipNpcItemFallback(itemId)) {
-      console.warn(`[State] uneq 指令找不到物品: ${itemId}`);
+      return reject('找不到要卸下的物品');
     }
     return;
   }
 
-  // 副职业短指令：ca.<id>.<副职业名> = 档位/进度 或 += / -= 进度
-  const caM = key.match(/^ca\.(B\d+)\.(.+)$/);   // 副职业仅主角
-  if (caM && !caM[2].includes('::')) {
-    const cid = caM[1]; const name = caM[2].trim();
+  // 与 <upstore> 的 addSubProfession / bumpSubProf 一致，副职业解锁和总熟练度专属配方树。
+  if (/^ca\.B\d+\./.test(key)) return { status: 'skipped', reason: '副职业进度由配方树管理' };
+  const rcM = key.match(/^rc\.B1\.(.+?)::(.+)$/);
+  if (rcM) {
+    const amount = parseStateNumber(value);
+    if (amount == null) return reject('配方进度无效');
     const cs = useCharacters.getState();
-    if (op === '=') {
-      const sv = String(value); const parts = sv.split('/');
-      let tier: string | undefined; let prog: number | undefined;
-      if (parts.length > 1) { tier = parts[0].trim() || undefined; prog = Number(parts[1]); }
-      else if (isNaN(Number(parts[0]))) { tier = parts[0].trim(); }
-      else { prog = Number(parts[0]); }
-      cs.addSubProfession(cid, { name, tier: tier as string, progress: prog });
-    } else if (typeof value === 'number') {
-      cs.bumpSubProf(cid, name, op === '-=' ? -value : value);
-    }
-    return;
-  }
-  // 配方短指令：rc.<id>.<副职业>::<配方> += N / -= N / = N
-  const rcM = key.match(/^rc\.(B\d+)\.(.+?)::(.+)$/);   // 副职业仅主角
-  if (rcM && typeof value === 'number') {
-    useCharacters.getState().bumpRecipe(rcM[1], rcM[2].trim(), rcM[3].trim(), op === '-=' ? -value : value);
+    const prof = cs.characters.B1?.subProfessions?.find(p => sameProf(p.name, rcM[1]));
+    const rec = prof?.recipes?.find(r => r.name === rcM[2] || r.id === rcM[2]);
+    if (!prof || !rec) return reject('配方未解锁');
+    const delta = op === '=' ? amount - (rec.progress ?? 0) : op === '-=' ? -amount : amount;
+    cs.bumpRecipe('B1', prof.name, rec.name, delta);
     return;
   }
 
   // 其他角色短指令前缀（cr./pr./loc./character(s).<id>.*）应用未建模，静默跳过避免控制台噪音
   if (/^(cr|pr|ca|rc|loc|tm)\.[A-Za-z]/.test(key) || /^characters?\.[A-Za-z]/.test(key) || /^npc\.[A-Za-z]/.test(key) || /^faction\.[A-Za-z]/.test(key)) {
-    return;
+    return { status: 'delegated', reason: '由角色或势力专用指令处理' };
   }
 
   const def = vars.variables.find((v) => v.key === key);
-  if (!def) {
-    console.warn(`[State] 未知变量 "${key}"，跳过`);
-    return;
-  }
+  if (!def) return reject('变量未定义');
 
-  if (def.type === 'number' && typeof value === 'number') {
-    const cur = typeof def.value === 'number' ? def.value : 0;
-    const next = op === '+=' ? cur + value : op === '-=' ? cur - value : value;
-    vars.setVariable(key, next);
+  if (def.type === 'number') {
+    const amount = parseStateNumber(value);
+    const cur = parseStateNumber(def.value);
+    if (amount == null || (op !== '=' && cur == null)) return reject('需要有效数值');
+    vars.setVariable(key, changedValue(cur ?? 0, op, amount));
   } else if (def.type === 'boolean') {
-    vars.setVariable(key, Boolean(value));
+    const flag = String(value).trim().toLowerCase();
+    if (op !== '=' || !/^(true|false|1|0)$/.test(flag)) return reject('布尔变量仅支持赋值 true、false、1 或 0');
+    vars.setVariable(key, flag === 'true' || flag === '1');
   } else {
+    if (op !== '=') return reject('文本变量仅支持赋值');
     vars.setVariable(key, String(value));
   }
 }
@@ -450,23 +471,19 @@ export function reconcileSettlementCurrency(raw: string, updates: StateUpdate[])
   return out;
 }
 
-/* ★ 乐园币/灵魂钱币 中文键补扫（纯函数·可单测）：parseLine 的 key 正则是 ASCII \w、「乐园币 += 7000」整行
-   parse 失败（与当地货币同坑，见下方注释），而提示词各处（世界结算模板/物品兜底/开箱入账）教的恰是这个写法——
-   这条主通道此前整个空转，applyOneUpdate 的裸币名分支是死代码。这里只扫 <state> 块内的中文币名行（防正文散文
-   误匹配），合成 StateUpdate 走既有管线：结算回合随后被 reconcileSettlementCurrency 忠于面板收敛，
-   非结算（开箱/交易兜底）照常入账。同一条「统计+发放」写两遍只算一次。 */
+/* 货币保留键只走这条专用通道。限制在 <state> 块内，统计/发放重复出现时只算一次。 */
 export function scanCjkCurrencyUpdates(raw: string): StateUpdate[] {
   const out: StateUpdate[] = [];
   try {
     const seen = new Set<string>();
-    const ccyRe = /^\s*(?:currency\.)?(乐园币|灵魂钱币|魂币)\s*([-+]?=)\s*(-?[\d,]+)\s*(?:[#（(].*)?$/;
+    const ccyRe = /^\s*(?:currency\.)?(乐园币|灵魂钱币|魂币)\s*([-+]?=)\s*(.+)$/;
     for (const block of extractStateBlocks(raw)) {
       for (const line of block.split(/\r?\n/)) {
         const m = ccyRe.exec(line);
         if (!m) continue;
         const key = m[1] === '魂币' ? '灵魂钱币' : m[1];
-        const n = Number(m[3].replace(/,/g, ''));
-        if (!Number.isFinite(n)) continue;
+        const n = parseStateNumber(m[3]);
+        if (n == null || !Number.isSafeInteger(n)) continue;
         const dk = `${key}${m[2]}${n}`;
         if (seen.has(dk)) continue;
         seen.add(dk);
@@ -477,7 +494,7 @@ export function scanCjkCurrencyUpdates(raw: string): StateUpdate[] {
   return out;
 }
 
-export function applyStateUpdates(raw: string): { applied: number; failed: string[] } {
+function applySpecialUpdates(raw: string): void {
   // ★ 点数（潜能点/技能点/黄金技能点/属性点）**只在「世界结算」时由正文一次性发放**：
   //   平时正文只"计入/统计"不入账（防提前发），消耗交由前端确定性系统处理（防按正文"消耗"乱扣），
   //   且各演化阶段(物品/主角/NPC/对账)的输出都不含 <世界结算>，故不会重复计数。判据=本段文本是否含 <世界结算> 块。
@@ -489,7 +506,10 @@ export function applyStateUpdates(raw: string): { applied: number; failed: strin
       let sum = 0; const seen = new Set<string>();
       for (const m of ppM) { const k = m[0].replace(/\s+/g, ''); if (seen.has(k)) continue; seen.add(k); sum += Number(m[1]) || 0; }   // 去重：同一条 += 在「统计」「发放」各写一遍 → 只算一次
       sum = Math.min(sum, SKILLTREE_TUNING.aiBonusTurnCap);
-      if (sum > 0) { try { useSkillTree.getState().grantBonusPP('B1', sum); console.log(`[潜能点] +${sum}`); } catch { /* */ } }
+      if (sum > 0) {
+        try { useSkillTree.getState().grantBonusPP('B1', sum); console.log(`[潜能点] +${sum}`); }
+        catch (e) { rethrowInStateTransaction(e); }
+      }
     }
   }
   // 技能点 / 黄金技能点（世界结算奖励）：`技能点 += N`/`黄金技能点 += N`；长名放前面避免被当成「技能点」重复匹配。
@@ -507,49 +527,63 @@ export function applyStateUpdates(raw: string): { applied: number; failed: strin
         const next = sm[2] === '+=' ? cur + n : sm[2] === '-=' ? cur - n : n;
         I.adjustCurrency(type, next - cur, '世界结算发放', true);   // silent：世界结算(正文驱动)，AI 自知，不生成场外通报
         console.log(`[${type}] ${sm[2]} ${n} → ${next}`);
-      } catch { /* */ }
+      } catch (e) { rethrowInStateTransaction(e); }
     }
   }
-  // 当地货币（任务世界本地货币·世界限定·离世归零）：土著报酬 / 本地买卖走它，别发乐园币/魂币。
-  //   ⚠走独立正则扫 raw（parseLine 的 key 正则是 ASCII \w、匹配不到中文币名，与乐园币同坑）；名称+余额存 miscStore。
-  //   `当地货币名 = 贝利`/`本地货币名 = 戒尼` 设定本世界货币名；`当地货币 += N`/`-= N`/`= N` 加减/校准余额。
-  try {
-    const M = useMisc.getState();
-    const nameM = raw.match(/(?:当地货币名称|当地货币名|本地货币名称|本地货币名)\s*[:=]\s*([^\n，,。;；、（()）]{1,16})/);
-    if (nameM && nameM[1].trim()) M.setLocalCurrencyName(nameM[1].trim());
-    const amtRe = /(?:当地货币|本地货币)\s*([-+]?=)\s*(-?\d[\d,]*)/g;
-    let am: RegExpExecArray | null; const seenAmt = new Set<string>();
-    while ((am = amtRe.exec(raw))) {
-      const k = am[0].replace(/\s+/g, ''); if (seenAmt.has(k)) continue; seenAmt.add(k);   // 去重：同一条「统计+入账」写两遍只算一次
-      const n = Number(am[2].replace(/,/g, ''));
-      if (!Number.isFinite(n)) continue;
-      if (am[1] === '=') M.setLocalCurrency(n); else M.adjustLocalCurrency(am[1] === '-=' ? -n : n);
-    }
-  } catch { /* 当地货币解析失败不阻断其余 state 应用 */ }
+  // 当地货币以指令块为准；兼容旧预设独占整行的裸指令，不在对白中搜索算式。
+  const blocks = extractStateBlocks(raw);
+  const source = blocks.length ? blocks.join('\n') : raw;
+  const seen = new Set<string>();
+  for (const line of source.split(/\r?\n/)) {
+    const name = /^\s*(?:当地|本地)货币名称?\s*[:：=]\s*([^，,。;；、（()）#]{1,16}?)\s*(?:#.*|（.*）|\(.*\))?$/.exec(line);
+    if (name?.[1].trim()) useMisc.getState().setLocalCurrencyName(name[1].trim());
+    const m = /^\s*(?:当地|本地)货币\s*([-+]?=)\s*(.+)$/.exec(line);
+    if (!m) continue;
+    const n = parseStateNumber(m[2]);
+    if (n == null || !Number.isSafeInteger(n)) continue;
+    const key = m[1] + n;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (m[1] === '=') useMisc.getState().setLocalCurrency(n);
+    else useMisc.getState().adjustLocalCurrency(m[1] === '-=' ? -n : n);
+  }
+}
+
+export function applyStateUpdates(raw: string, opts: StateApplyOptions = {}): { applied: number; failed: string[] } {
+  if (opts.allowSpecial !== false) applySpecialUpdates(raw);
   let updates = parseAllStateUpdates(raw);
-  updates.push(...scanCjkCurrencyUpdates(raw));   // 乐园币/灵魂钱币 中文键补扫（parseLine 认不出中文 key，见函数注释）
-  if (updates.length === 0) return { applied: 0, failed: [] };
-  if (atSettlement) updates = reconcileSettlementCurrency(raw, updates);   // 结算·货币忠于【最终清算】面板 + 同类去重防双入账
-  console.log('[State] 解析到变量更新:', updates);
-  // 失败收集（回合事务报告用）：原来只 console.warn 一声就吞掉——键写错/值非法的指令等于静默丢失，
-  //   玩家与 AI 都不知道。收成结构化明细在「变量事务报告」可见（先可见·不自动重试）。
+  if (!opts.skipStateCurrency) {
+    updates.push(...scanCjkCurrencyUpdates(raw));
+    // 即使没有任何可解析指令，仍应为只给了最终清算面板的回复补发。
+    if (/<世界结算>/.test(raw)) updates = reconcileSettlementCurrency(raw, updates);
+  }
+  if (opts.filterStateUpdates) updates = opts.filterStateUpdates(updates);
   const failed: string[] = [];
   let applied = 0;
   for (const u of updates) {
-    try { applyOneUpdate(u); applied++; } catch (e) {
-      console.warn('[State] 应用更新失败:', u, e);
-      failed.push(`${u.key} ${u.op} ${String(u.value)} — ${e instanceof Error ? e.message : String(e)}`);
+    let result: StateResult;
+    try {
+      const outcome = applyOneUpdate(u) ?? { status: 'applied' as const };
+      result = { key: u.key, ...outcome };
+    } catch (e) {
+      rethrowInStateTransaction(e);
+      result = { key: u.key, status: 'rejected', reason: e instanceof Error ? e.message : String(e) };
     }
+    if (result.status === 'applied') applied++;
+    if (result.status === 'rejected') failed.push(u.key + ' ' + u.op + ' ' + String(u.value) + ' — ' + result.reason);
+    try { opts.onStateResult?.(result); }
+    catch (e) { rethrowInStateTransaction(e); console.warn('[State] 结果记录失败', e); }
   }
   return { applied, failed };
 }
 
-export function applyAllUpdates(raw: string, ctx?: LedgerCtx, opts?: { deferItemCreate?: boolean; suppressCreateNames?: string[] }): { itemResults: ItemEditResult[]; deferredCreates: ReturnType<typeof parseAllItemCommands> } {
+export function applyAllUpdates(raw: string, ctx?: LedgerCtx, opts?: ApplyAllOptions): { itemResults: ItemEditResult[]; deferredCreates: ReturnType<typeof parseAllItemCommands> } {
   // ★ 先创建物品（<upstore> createItem），再应用 <state>（含 eq 装备短指令），
   //   否则 eq 会在物品尚未创建时执行而装备失败（物品全堆在储物袋里）。
   const parsedItemCmds = parseAllItemCommands(raw);
   // 奖励预告守卫：正文只是"🎁奖励预告"时，拦掉与预告金额匹配的货币提前入账（非结算回合）——治"预告≠到账却真加钱"。
-  const { cmds: itemCmdsAll, blocked: previewBlocked } = stripPreviewRewardCurrency(raw, parsedItemCmds);
+  const { cmds, blocked: previewBlocked } = stripPreviewRewardCurrency(raw, parsedItemCmds);
+  const itemCmdsAll = opts?.filterItemCommands ? opts.filterItemCommands(cmds) : cmds;
   if (previewBlocked > 0) console.warn(`[货币] 奖励预告守卫：本回合拦截 ${previewBlocked} 笔预告货币提前发放`);
   // 物品阶段独占建物品：主正文在「本回合物品阶段会跑」时传 deferItemCreate=true，跳过正文自带的 createItem，
   //   交由带护栏（思维链/背包快照/判重闸门/货币守卫/回喂纠错）的物品阶段统一建一次——根治
@@ -588,23 +622,12 @@ export function applyAllUpdates(raw: string, ctx?: LedgerCtx, opts?: { deferItem
   if (itemCmds.length > 0) {
     console.log('[Item] 解析到物品指令:', itemCmds);
     itemResults = applyItemCommands(itemCmds, ctx);   // 经单一闸门：解析稳定 id / 去重 / 记账本 / 返回结构化结果
+    if (opts?.onItemResult) itemResults.forEach((result, index) => {
+      try { opts.onItemResult?.(itemCmds[index], result); }
+      catch (e) { rethrowInStateTransaction(e); console.warn('[Item] 结果记录失败', e); }
+    });
   }
-  const stateRes = applyStateUpdates(raw);
-  // ACU 表格数据库：认正文里的 <tableEdit> 块 → 写 tableStore（与 <state>/<upstore> 并存）。
-  // 只有真含 <tableEdit> 的回复（主正文/填表阶段）才动手；其余阶段回复走到这里是 no-op。
-  // 已硬化：幂等（同回合同批指令重复应用=no-op）+ 编辑流水（before/after 镜像·删除可找回）+
-  //   失败清单回喂（buildTableFillPrompt 下回合注给 AI 自纠），见 tableJournalStore。ctx.turn 供幂等/归档。
-  let te: TableEditResult | null = null;
-  try {
-    te = applyTableEdits(raw, ctx);
-    if (te.applied > 0 || te.failed > 0) {
-      console.log(`[Table] 填表：应用 ${te.applied} 条，失败 ${te.failed}`, te.modifiedUids);
-      if (te.errors.length) console.warn('[Table] 填表告警:', te.errors);
-    }
-  } catch (e) { console.warn('[Table] 填表应用失败（忽略）:', e); }
-  // 1c 投影：store 已在上面(item/state)更新完 → 把 13 张镜像表从 store 重新派生（纪要表=编年史不动）。
-  //   单一写入方=store，AI 若用 <tableEdit> 填了镜像表也在此被覆盖 → 表↔store 漂移从构造上不可能发生。
-  try { projectStoresToTables(); } catch (e) { console.warn('[Table] 镜像表投影失败（忽略）:', e); }
+  const stateRes = applyStateUpdates(raw, opts);
   // Step 10 状态对账看门狗：每次应用后按不变量核对 货币/物品/NPC 当前态，corruption/漂移当场告警
   //   （幽灵NPC/重复id双计/装备槽冲突/货币漂移）——不是几周后才发现。纯只读，绝不阻断主流程。
   let driftSnap: string[] = [];
@@ -612,28 +635,27 @@ export function applyAllUpdates(raw: string, ctx?: LedgerCtx, opts?: { deferItem
     seedWalletIfEmpty(useItems.getState().currency as unknown as Record<string, number>);   // 货币影子对齐
     seedItemsIfEmpty((useItems.getState() as { items?: unknown[] }).items ?? []);   // 物品影子对齐
     seedNpcsIfEmpty((useNpc.getState() as { npcs?: Record<string, unknown> }).npcs ?? {});   // NPC 影子对齐
+  } catch (e) { rethrowInStateTransaction(e); }
+  try {
     const viol = watchdogViolations();
     for (const r of viol) console.warn(`[看门狗] ⚠ ${r.domain}：`, r.violations);
     driftSnap = viol.map((r) => `【${r.domain}】${r.violations.join('，')}`);
   } catch { /* 看门狗绝不阻断主流程 */ }
-  // 回合级变量事务报告：本次应用"动了什么/拦了什么/哪里失败"收成一条可见记录（TableManager 📋 展示）。
-  //   无事发生的阶段回复不记（防刷屏）；纯只读收集，绝不阻断主流程。
+  // 回合级变量事务报告：本次应用"动了什么/拦了什么/哪里失败"收成一条可见记录。
+  //   无事发生的阶段回复不记。事务内写报告和实际变动一起提交或撤销。
   try {
     const rec = {
       turn: ctx?.turn ?? -1,
       source: ctx?.source ?? '未知',
       stateApplied: stateRes.applied,
       stateFailed: stateRes.failed,
-      itemApplied: itemResults.filter((r) => r.ok).length,
+      itemApplied: itemResults.filter((r) => r.ok && !r.skipped).length,
       itemRejected: itemResults.filter((r) => !r.ok).map((r) => `${r.op} ${r.ref}${r.reason ? `（${r.reason}${r.detail ? `·${r.detail}` : ''}）` : ''}`),
       itemBlocked: previewBlocked + suppressedCreates,
-      tableApplied: te?.applied ?? 0,
-      tableFailed: te?.errors ?? [],
-      tableSkippedDup: te?.skippedDuplicate === true,
       drift: driftSnap,
     };
     if (recordHasActivity(rec)) useTurnReport.getState().push(rec);
-  } catch { /* 报告收集绝不阻断主流程 */ }
+  } catch (e) { rethrowInStateTransaction(e); }
   return { itemResults, deferredCreates };
 }
 

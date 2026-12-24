@@ -5,7 +5,9 @@ import { validateTree, autoLayout, defaultCost, attrDeltaText, treeBounds, SKILL
 import { TIERS } from '../systems/derivedStats';
 import { ATTR_KEYS, ATTR_LABEL } from '../systems/attrBonus';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
+import { buildTreePlan, treePlanRequest, treeDetailRequest, type TreeRequest } from '../systems/treePlan';
 import { apiChatFallback } from '../systems/apiChat';
+import { generationScope, reportGenerationFailure } from '../systems/generationDiagnostics';
 import { lenientJsonParse } from '../systems/stateParser';
 import { SKILLTREE_STRUCT_PROMPT, SKILLTREE_SKILLS_PROMPT, SKILLTREE_NODES_PROMPT } from '../promptRules';
 import { SkillEditForm, TraitEditForm } from './CharEditForms';
@@ -174,82 +176,92 @@ export default function SkillTreeManager() {
     const ss = useSettings.getState();
     const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
     const chain = resolveApiChain('skilltree', legacy);
-    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { flash('未配置 AI 接口（设置→综合设置 / 正文生成）'); return; }
+    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
+      const error = '未配置 AI 接口（设置→综合设置 / 正文生成）';
+      reportGenerationFailure({ label: '技能树 · 规划结构', stage: '配置', error });
+      flash(error); return;
+    }
     const ref = genRef.trim();
     const desc = genDesc.trim();
     const nBr = Math.max(2, Math.min(12, parseInt(genBranches, 10) || 4));
     const searchExtra = webSearch ? { tools: [{ google_search: {} }] } : undefined;
     // 调一次 AI；统一给足 max_tokens（思考模型要留够 思维链 + 正文输出的空间，否则只思考不出答案）；可选联网搜索(失败回退无搜索)
     const GEN_MAX_TOKENS = 80000;
-    const call = async (sys: string, user: string, useSearch: boolean) => {
+    const call = async (promptTask: 'skillTreePlan' | 'skillTreeFill', sys: string, user: string, useSearch: boolean) => {
       const base = { max_tokens: GEN_MAX_TOKENS };
       const withSearch = useSearch ? { ...base, ...searchExtra } : base;
       const once = (extra: Record<string, unknown>) => apiChatFallback(chain, [
         { role: 'system', content: sys }, { role: 'user', content: user },
-      ], { timeoutMs: 150000, extra });
-      try { return (await once(withSearch)).content; }
-      catch (e) { if (!useSearch) throw e; return (await once(base)).content; }   // 搜索被拒→退回无搜索(仍带 max_tokens)
+      ], { promptTask, timeoutMs: 150000, extra });
+      try { return await once(withSearch); }
+      catch (e) { if (!useSearch) throw e; return await once(base); }   // 搜索被拒→退回无搜索(仍带 max_tokens)
     };
 
+    const planTrace = generationScope('技能树 · 规划结构');
     setGenBusy(true);
     try {
       // ── 第一阶段：结构骨架（短·不会被截断）──
       flash('① 生成结构骨架中…（约 10~30 秒）');
-      const structMsg = [
-        `职业：${prof}`,
-        genTrunk
-          ? `【主干式·树状结构】生成「通用主干 + ${nBr} 条专精流派」：\n ① 先从 core 拉一条【通用主干】branch(id="trunk"、name="通用")：一条直线 6~9 个节点、串成单链(每个节点 prereqs 指向前一个)，放该职业【不论走哪条流派都通用的基础技能】(基础攻击/资源运用/位移/感知/通用强化…)，layer 从 0 依次递增。\n ② 主干末端之后再分流：${nBr} 条【专精流派】branch，每条流派最内侧起点的 prereqs **指向主干的末端节点 id**(不是 core)，从主干顶端分出向上生长。\n ③ 每条专精流派至少 5 颗中型(medium 小技能) + 2 颗大节点(major/capstone)，外加微星/1 星核位/1 无尽端点，约 15~22 节点。\n ④ branches 数组 = 1 条 trunk + ${nBr} 条专精(共 ${nBr + 1} 条)，trunk 放第一个。`
-          : `流派数量：${nBr}（必须 ${nBr} 条 branch；每条至少 5 颗中型(medium 小技能) + 2 颗大节点(major/capstone)，外加微星/星核位/无尽端点，约 15~22 节点）`,
-        ref && `参考来源/风格：${ref}`,
-        desc && `主角对该职业的描述/期望：\n${desc}`,
-        '只搭结构 + 技能名，不要写技能描述。只输出 JSON。',
-      ].filter(Boolean).join('\n');
-      const c1 = await call(SKILLTREE_STRUCT_PROMPT, structMsg, !!webSearch);
-      const raw1: any = lenientJsonParse(extractJson(c1));
-      const rawNodes: any[] = Array.isArray(raw1?.nodes) ? raw1.nodes : [];
-      if (!rawNodes.length) { flash('结构生成失败（未返回节点，可重试）'); return; }
-
-      // ── 第二阶段：技能详写（按批，防截断）──
-      const skillNodes = rawNodes.filter((n) => ['medium', 'major', 'capstone'].includes(n?.kind));
-      const branchName = (id: string) => (raw1?.branches || []).find((b: any) => b?.id === id)?.name || id;
+      const request: TreeRequest = { type: 'skill', profession: prof, count: nBr, trunk: genTrunk, ref, desc };
+      const { content: c1 } = planTrace.watch(await call('skillTreePlan', SKILLTREE_STRUCT_PROMPT, treePlanRequest(request), !!webSearch));
+      const structure = lenientJsonParse(extractJson(c1));
+      if (structure === undefined) throw Error('未能解析结构 JSON，请检查返回是否完整');
+      const raw1 = buildTreePlan(structure, request);
+      const rawNodes = raw1.nodes;
+      const skillNodes = rawNodes.filter(n => n.kind !== 'minor' && !n.sink && !n.socket);
+      if (!skillNodes.length) planTrace.fail('结构中没有可详写的技能节点');
       const skillsById = new Map<string, any>();
       const skillsByName = new Map<string, any>();   // 技能名兜底匹配（AI 常不照抄 id）
       const normName = (x: any) => String(x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()]/g, '').toLowerCase();
       const BATCH = 14;
-      const batches: any[][] = [];
+      const batches: (typeof rawNodes)[] = [];
       for (let i = 0; i < skillNodes.length; i += BATCH) batches.push(skillNodes.slice(i, i + BATCH));
       for (let bi = 0; bi < batches.length; bi++) {
         flash(`② 详写技能中… 第 ${bi + 1}/${batches.length} 批（共 ${skillNodes.length} 个技能）`);
-        const list = batches[bi].map((n) => ({ id: n.id, name: n.name, kind: n.kind, 流派: branchName(n.branch) }));
-        const skillMsg = `职业：${prof}\n请为以下 ${list.length} 个技能节点逐个【详细】撰写(覆盖全部、按 id 一一对应)：\n${JSON.stringify(list)}`;
+        const skillMsg = treeDetailRequest(raw1, request, batches[bi]);
+        const batchTrace = generationScope('技能树 · 详写技能 ' + (bi + 1) + '/' + batches.length);
         try {
-          const c2 = await call(SKILLTREE_SKILLS_PROMPT, skillMsg, !!webSearch);   // 详写也走联网搜索(还原真实技能)
+          const { content: c2 } = batchTrace.watch(await call('skillTreeFill', SKILLTREE_SKILLS_PROMPT, skillMsg, !!webSearch));   // 详写也走联网搜索(还原真实技能)
           const raw2: any = lenientJsonParse(extractJson(c2));
+          if (raw2 === undefined) throw Error('未能解析技能详写 JSON，请检查返回是否完整');
           // 兼容 {skills:[...]} 或直接 [...] 或 {nodeId:{skill}} 等形态
           const arr = Array.isArray(raw2?.skills) ? raw2.skills : (Array.isArray(raw2) ? raw2 : []);
+          if (!arr.length) throw Error('未返回有效的 skills 数组');
           for (const s of arr) {
             if (!s || typeof s !== 'object') continue;
             if (s.id) skillsById.set(String(s.id), s);
             const nm = s.skill?.name ?? s.trait?.name ?? s.name;
             if (nm) skillsByName.set(normName(nm), s);
           }
-        } catch { /* 单批失败不致命，继续其它批 */ }
+          const incomplete = batches[bi].filter(n => {
+            const row = skillsById.get(n.id) || skillsByName.get(normName(n.name));
+            const ability = row?.skill || row?.trait;
+            return !arr.includes(row) || !(ability?.effect || ability?.desc);
+          });
+          if (incomplete.length) batchTrace.fail('未匹配到技能或缺少效果与说明：' + incomplete.map(n => n.name + '(' + n.id + ')').join('、'));
+        } catch (error) {
+          batchTrace.fail(error); // 保留已匹配的部分，继续后续批次。
+        }
       }
 
       // ── 合并 grants（id 优先、技能名兜底）→ 节点说明取技能简述 → 校验 → 落树 ──
       let mergedCnt = 0;
       const mergedNodes = rawNodes.map((n) => {
+        if (n.kind === 'minor' || n.socket || n.sink) return n;
         const s = skillsById.get(String(n.id)) || skillsByName.get(normName(n.name));
         if (s && (s.skill || s.trait)) {
           mergedCnt++;
-          const grant = s.skill ? { skill: s.skill } : { trait: s.trait };
+          const grant = s.skill ? { skill: { ...s.skill, name: n.name } } : { trait: { ...s.trait, name: n.name } };
           const oneLiner = String(s.skill?.desc || s.skill?.effect || s.trait?.desc || s.trait?.effect || '').trim();
           return { ...n, grants: grant, desc: n.desc || (oneLiner ? oneLiner.slice(0, 60) : n.desc) };   // 节点「说明」= 技能简述(若空)
         }
         return n;
       });
       const v = validateTree({ ...raw1, nodes: mergedNodes, source: 'ai', noTierGate: !genTierGate, layout: genTrunk ? 'trunk' : undefined });
-      if (!v.ok) { setValid({ errors: v.errors, warnings: v.warnings }); flash('生成的树有误：' + v.errors[0]); return; }
+      if (!v.ok) {
+        planTrace.fail('生成的树有误：' + v.errors.join('；'));
+        setValid({ errors: v.errors, warnings: v.warnings }); flash('生成的树有误：' + v.errors[0]); return;
+      }
       const t = autoLayout(v.tree);
       st.upsertTree(t); setEditId(t.id); setSelId(undefined); setPickIds(new Set());
       st.setActiveTree('B1', t.id);   // 生成即设为主角当前生效技能树（治「生成完游戏里没变」）
@@ -258,28 +270,34 @@ export default function SkillTreeManager() {
       const extra: string[] = [];
       const expectBr = genTrunk ? nBr + 1 : nBr;   // 主干式多 1 条通用主干
       if (t.branches.length !== expectBr) extra.push(`流派数 ${t.branches.length}（要求 ${expectBr}${genTrunk ? '·含通用主干' : ''}）`);
+      if (extra.length) planTrace.fail(extra.join('；'));
       if (missing > 0) extra.push(`${missing}/${skillNodes.length} 个技能未详写成功（多半是详写阶段被接口截断/报错，可重新生成、或对该节点单独补）`);
       setValid({ errors: [], warnings: [...v.warnings, ...extra] });
       flash(`已生成并设为当前生效树（${t.nodes.length}节点 / ${t.branches.length}流派 / ${filled}个技能）${extra.length ? '·' + extra.join('；') : '，可继续编辑'}`);
     } catch (e: any) {
+      planTrace.fail(e);
       flash('生成失败：' + (e?.message || String(e)));
     } finally { setGenBusy(false); }
   };
 
   // ── AI 单独/批量重写选中节点（与整树生成同 API 路由 skilltree，独立提示词，只改选中节点）──
   const togglePick = (id: string) => setPickIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const callSkilltree = async (sys: string, user: string): Promise<string> => {
+  const callSkilltree = async (sys: string, user: string) => {
     const ss = useSettings.getState();
     const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
     const chain = resolveApiChain('skilltree', legacy);
-    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('未配置 AI 接口（设置→综合设置 / 正文生成）');
+    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
+      const error = new Error('未配置 AI 接口（设置→综合设置 / 正文生成）');
+      reportGenerationFailure({ label: '技能树 · 重写节点', stage: '配置', error });
+      throw error;
+    }
     const base = { max_tokens: 80000 };
     const searchExtra = webSearch ? { tools: [{ google_search: {} }] } : undefined;
     const once = (extra: Record<string, unknown>) => apiChatFallback(chain, [
       { role: 'system', content: sys }, { role: 'user', content: user },
-    ], { timeoutMs: 150000, extra });
-    try { return (await once(webSearch ? { ...base, ...searchExtra } : base)).content; }
-    catch (e) { if (!webSearch) throw e; return (await once(base)).content; }   // 搜索被拒→退回无搜索
+    ], { promptTask: 'skillTreeRewrite', timeoutMs: 150000, extra });
+    try { return await once(webSearch ? { ...base, ...searchExtra } : base); }
+    catch (e) { if (!webSearch) throw e; return await once(base); }   // 搜索被拒→退回无搜索
   };
   const aiGenNodes = async () => {
     if (!tree) return;
@@ -287,6 +305,7 @@ export default function SkillTreeManager() {
     if (!ids.length) { flash('先选中要重写的节点（在画布点节点→「节点检视」里点 ＋AI重写）'); return; }
     const req = nodeReq.trim();
     if (!req) { flash('先写一句对这些节点的要求'); return; }
+    const rewriteTrace = generationScope('技能树 · 重写节点');
     setNodeBusy(true);
     try {
       flash(`正在重写选中的 ${ids.length} 个节点…`);
@@ -299,18 +318,25 @@ export default function SkillTreeManager() {
       }));
       const ctx = JSON.stringify({ 职业: tree.profession, 标题: tree.title, 流派: tree.branches.map((b) => ({ id: b.id, name: b.name })) });
       const userMsg = `职业上下文：${ctx}\n\n主角的要求：${req}\n\n请【只重写】以下 ${picked.length} 个节点（按 id 一一对应、覆盖全部）：\n${JSON.stringify(payload)}`;
-      const c = await callSkilltree(SKILLTREE_NODES_PROMPT, userMsg);
+      const { content: c } = rewriteTrace.watch(await callSkilltree(SKILLTREE_NODES_PROMPT, userMsg));
       const raw: any = lenientJsonParse(extractJson(c));
       const arr: any[] = Array.isArray(raw?.nodes) ? raw.nodes : (Array.isArray(raw) ? raw : (Array.isArray(raw?.skills) ? raw.skills : []));
-      if (!arr.length) { flash('未返回有效节点，可重试'); return; }
+      if (!arr.length) {
+        rewriteTrace.fail(raw === undefined ? '未能解析节点重写 JSON，请检查返回是否完整' : '未返回有效的 nodes 数组');
+        flash('未返回有效节点，可重试'); return;
+      }
       const norm = (x: any) => String(x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()]/g, '').toLowerCase();
       const byId = new Map<string, any>(); const byName = new Map<string, any>();
       for (const a of arr) { if (!a || typeof a !== 'object') continue; if (a.id) byId.set(String(a.id), a); const nm = a.name ?? a.skill?.name ?? a.trait?.name; if (nm) byName.set(norm(nm), a); }
       let cnt = 0;
+      const missing: string[] = [];
       const updated = tree.nodes.map((n) => {
         if (!pickIds.has(n.id)) return n;
         const a = byId.get(n.id) || byName.get(norm(n.name));
-        if (!a || typeof a !== 'object') return n;
+        if (!a || typeof a !== 'object') { missing.push(n.name + '(' + n.id + ')'); return n; }
+        if (!(a.skill || a.trait || a.grants || a.ptAttr || a.kind || (typeof a.name === 'string' && a.name.trim()) || (typeof a.desc === 'string' && a.desc.trim()))) {
+          missing.push(n.name + '(' + n.id + '，未给出重写内容)');
+        }
         cnt++;
         const newKind = ['minor', 'medium', 'major', 'capstone'].includes(a.kind) ? a.kind : n.kind;
         const grant = a.skill ? { skill: a.skill } : (a.trait ? { trait: a.trait } : (a.grants ?? n.grants));
@@ -324,13 +350,18 @@ export default function SkillTreeManager() {
           desc: typeof a.desc === 'string' && a.desc.trim() ? a.desc.trim() : n.desc,
         };
       });
+      if (missing.length) rewriteTrace.fail('返回的节点未匹配所选 id、名称或缺少重写内容：' + missing.join('、'));
       if (!cnt) { flash('返回的节点对不上所选 id/名称，可重试'); return; }
       const v = validateTree({ ...tree, nodes: updated, source: tree.source });   // 复用引擎规则(属性收口/阶位)；不重排版保留布局
-      if (!v.ok) { setValid({ errors: v.errors, warnings: v.warnings }); flash('重写结果有误：' + v.errors[0]); return; }
+      if (!v.ok) {
+        rewriteTrace.fail('重写结果有误：' + v.errors.join('；'));
+        setValid({ errors: v.errors, warnings: v.warnings }); flash('重写结果有误：' + v.errors[0]); return;
+      }
       st.upsertTree(v.tree);
       setValid({ errors: [], warnings: v.warnings });
       flash(`已重写 ${cnt}/${ids.length} 个节点` + (cnt < ids.length ? '（部分未匹配，可重试）' : '，可继续编辑'));
     } catch (e: any) {
+      rewriteTrace.fail(e);
       flash('重写失败：' + (e?.message || String(e)));
     } finally { setNodeBusy(false); }
   };
@@ -715,7 +746,8 @@ export default function SkillTreeManager() {
                 <select className={inputCls} value={tree.maxRankOverride ?? 0}
                   onChange={(e) => {
                     const v = Number(e.target.value);
-                    const pre = clampRanksToMaxRank(tree, st.progress['B1']?.activeTreeId === tree.id ? st.progress['B1']?.ranks : undefined, v >= 1 ? v : undefined);
+                    const prog = st.progress.B1?.activeTreeId === tree.id ? st.progress.B1 : undefined;
+                    const pre = clampRanksToMaxRank(tree, prog?.ranks, v >= 1 ? v : undefined, prog);
                     if (pre.clamped && !window.confirm(`有 ${pre.clamped} 个已点节点超出新上限，点数将被削平；小节点退回 ${pre.refund} 潜能点（大节点不退，技能/天赋保留）。确定？`)) return;
                     st.setMaxRankOverride(tree.id, v);
                   }}>

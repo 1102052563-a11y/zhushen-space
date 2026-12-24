@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { PanelMark } from './PanelChrome';
 import { useTts, type CloudProvider, type LocalProvider, type SovitsVoice } from '../store/ttsStore';
 import { useNpc } from '../store/npcStore';
 import { ttsVoices, speakLine, resolveNpcVoice, ttsSupported } from '../systems/tts';
@@ -57,6 +59,7 @@ function SovitsVoiceRow({ v, onPatch, onRemove, onTry }: {
 }
 
 export default function TtsSettings({ onClose }: { onClose: () => void }) {
+  const [query, setQuery] = useState('');
   const tts = useTts();
   const voices = ttsVoices();
   const local = tts.engine === 'local';
@@ -65,27 +68,27 @@ export default function TtsSettings({ onClose }: { onClose: () => void }) {
   const npcs = Object.values(useNpc.getState().npcs)
     .filter((r) => r.name && r.name !== r.id && !r.isDead)
     .sort((a, b) => (b.onScene ? 1 : 0) - (a.onScene ? 1 : 0));
+  const matches = npcs.filter(n => n.name.toLowerCase().includes(query.trim().toLowerCase()));
   const trySovits = (id: string) => { void speakLine(SAMPLE, id); };
 
   return (
-    <div className="fixed inset-0 z-[200] bg-black/70 overflow-y-auto" onClick={onClose}>
+    <div className="pc-voice fixed inset-0 z-[200] bg-black/70 overflow-y-auto" onClick={onClose}>
       <div className="min-h-full flex items-start justify-center p-3 sm:p-8">
-        <div className="w-full max-w-2xl rounded-2xl border border-edge bg-void/95 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div role="dialog" aria-modal="true" aria-label="语音朗读设置" data-sheet="tts" className="w-full max-w-2xl rounded-2xl border border-edge bg-void/95 shadow-2xl" onClick={(e) => e.stopPropagation()}>
           {/* 顶栏 */}
-          <div className="flex items-center justify-between px-6 py-4 border-b border-edge/60 sticky top-0 bg-void/95 backdrop-blur rounded-t-2xl z-10">
-            <h2 className="text-lg text-god font-semibold">🔊 语音朗读设置</h2>
-            <button onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-lg text-dim hover:text-slate-100 hover:bg-white/5 text-lg">✕</button>
+          <div data-sheet-head="" className="flex items-center justify-between px-6 py-4 border-b border-edge/60 sticky top-0 bg-void/95 backdrop-blur rounded-t-2xl z-10">
+            <h2 className="text-lg text-god font-semibold"><PanelMark id="ttsSettings" /> 语音朗读设置</h2>
+            <button data-sheet-close="" title="关闭" onClick={onClose} className="w-8 h-8 flex items-center justify-center rounded-lg text-dim hover:text-slate-100 hover:bg-white/5 text-lg">✕</button>
           </div>
 
-          <div className="p-5 sm:p-6 space-y-5">
+          <div className="pc-audio-form">
             {/* 引擎与后端 */}
             <section className="rounded-xl border border-edge/50 bg-black/20 p-4">
               <h3 className="text-[13px] font-medium text-slate-300 mb-2.5">引擎</h3>
-              <div className="flex gap-2 flex-wrap">
-                {([['webspeech', '🔈 浏览器内置（免费·离线）'], ['cloud', '☁️ 云 TTS（好听·要联网）'], ['local', '🖥️ 自部署（可克隆音色）']] as const).map(([e, lbl]) => (
-                  <button key={e} onClick={() => tts.set({ engine: e })}
-                    className={`px-4 py-2 rounded-lg border text-[13px] transition-colors ${tts.engine === e ? 'border-god text-god bg-god/10' : 'border-edge text-dim hover:text-slate-200'}`}>
-                    {lbl}
+              <div className="pc-engines">
+                {([['webspeech', '浏览器内置', '使用设备音色'], ['cloud', '云 TTS', '通过网络朗读'], ['local', '自部署', '自有语音服务']] as const).map(([e, lbl, hint]) => (
+                  <button key={e} aria-pressed={e === 'cloud' ? cloud : tts.engine === e} onClick={() => tts.set({ engine: e })}>
+                    <strong>{lbl}</strong><small>{hint}</small>
                   </button>
                 ))}
               </div>
@@ -237,8 +240,10 @@ export default function TtsSettings({ onClose }: { onClose: () => void }) {
                 {npcs.length === 0 ? (
                   <div className="text-dim/50 text-[13px] py-2">暂无 NPC</div>
                 ) : (
-                  <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                    {npcs.map((n) => (
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                    <input type="search" className="sticky top-0 w-full px-3" placeholder="搜索角色音色" aria-label="搜索角色音色" value={query} onChange={e => setQuery(e.target.value)} />
+                    {!matches.length && <p className="text-dim text-sm">没有匹配的角色</p>}
+                    {matches.map((n) => (
                       <div key={n.id} className="flex gap-2 items-center">
                         <span className="w-24 shrink-0 truncate text-[13px] text-slate-300" title={n.name}>{n.onScene ? '· ' : ''}{n.name}</span>
                         <select value={tts.npcVoices[n.name] || ''} onChange={(e) => tts.setNpcVoice(n.name, e.target.value)} className={selCls}>

@@ -1,3 +1,5 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { isDesktop } from '../platform';
 import { resourcePacks } from '../platform/resourcePacks';
@@ -57,9 +59,9 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[120] bg-void flex flex-col">
+    <div data-sheet="Wiki" className="atlas-view atlas-wiki fixed inset-0 z-[120] bg-void flex flex-col">
       {/* 顶栏：手机端缩短标题、放大点击区(min 40px)、避让刘海(safe-area) */}
-      <div
+      <div data-sheet-head=""
         className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-4 border-b border-edge bg-panel"
         style={{ paddingTop: 'max(0.375rem, env(safe-area-inset-top))', paddingBottom: '0.375rem' }}
       >
@@ -73,9 +75,9 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
             <span className="sm:hidden text-base leading-none">←</span>
           </button>
         ) : (
-          <span className="text-god/80 text-base shrink-0 pl-1">📚</span>
+          <PanelMark id="wiki" />
         )}
-        <span className="text-sm font-semibold text-slate-100 truncate">
+        <span data-sheet-title="" className="text-sm font-semibold text-slate-100 truncate">
           {site ? (
             <>
               {site.name}
@@ -99,7 +101,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
             <span className="sm:hidden text-base leading-none">↗</span>
           </a>
         )}
-        <button
+        <button data-sheet-close=""
           onClick={onClose}
           className={`shrink-0 flex items-center justify-center min-w-[40px] h-9 px-2 rounded-lg text-lg leading-none text-dim hover:text-slate-200 hover:bg-panel2 transition-colors${site ? '' : ' ml-auto'}`}
           title="关闭"
@@ -128,7 +130,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
             />
           </>
         ) : (
-          <div className="absolute inset-0 overflow-y-auto px-4 py-8 sm:py-12">
+          <div className="atlas-wiki-shelf absolute inset-0 overflow-y-auto px-4 py-8 sm:py-12">
             <div className="mx-auto w-full max-w-3xl">
               <div className="text-center mb-6 sm:mb-8">
                 <div className="text-slate-100 text-lg sm:text-xl font-semibold">选择要查阅的原著百科</div>
@@ -139,7 +141,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
                   <button
                     key={s.key}
                     onClick={() => enter(s)}
-                    className="group text-left rounded-xl border border-edge bg-panel hover:bg-panel2 p-4 sm:p-5 transition-colors focus:outline-none focus-visible:ring-2"
+                    className="atlas-wiki-book group text-left rounded-xl border border-edge bg-panel hover:bg-panel2 p-4 sm:p-5 transition-colors focus:outline-none focus-visible:ring-2"
                     style={{ ['--tw-ring-color' as string]: s.accent }}
                   >
                     <div className="flex items-center gap-2.5">
@@ -147,7 +149,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
                         className="shrink-0 flex items-center justify-center w-10 h-10 rounded-lg text-xl"
                         style={{ backgroundColor: `${s.accent}1f`, color: s.accent }}
                       >
-                        {s.icon}
+                        <PanelMark id="wiki" compact />
                       </span>
                       <div className="min-w-0">
                         <div className="text-slate-100 font-semibold truncate">{s.name}</div>

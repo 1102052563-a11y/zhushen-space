@@ -1,14 +1,99 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   clearResumeFlag, getResumeFlag, prepareChunkReload, resumingGame, setGameActive, setResumeFlag,
-  PENDING_STARTED_KEY, PENDING_REGEN_KEY, PENDING_REVAR_KEY,
+  PENDING_STARTED_KEY, PENDING_REGEN_KEY, PENDING_REVAR_KEY, stageReplay, clearReplay, claimStartupIntent, PENDING_ROLLBACK_KEY,
 } from './resumeFlag';
 
 const KEY = 'drpg-pending-started';
 
 describe('resumeFlag · 续玩标志跨 reload 存活（手机/PWA 修复）', () => {
   beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
-  afterEach(() => { vi.useRealTimers(); setGameActive(false); });
+
+  it('同毫秒写入相同行动，先发起的回调也不能激活后一次操作', () => {
+    vi.useFakeTimers();
+    const first = stageReplay(PENDING_REGEN_KEY, '原地等候');
+    const next = stageReplay(PENDING_REGEN_KEY, '原地等候');
+    expect(first).toThrow('恢复记录已变化');
+    expect(resumingGame()).toBe(false);
+    next();
+    expect(resumingGame()).toBe(true);
+  });
+
+  it('会话存储后备同样受到有效期约束', () => {
+    vi.useFakeTimers();
+    vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw Error('存储已满'); });
+    setResumeFlag(KEY);
+    expect(getResumeFlag(KEY)).toBe('1');
+    vi.advanceTimersByTime(60_000);
+    expect(getResumeFlag(KEY)).toBeNull();
+    expect(sessionStorage.getItem(KEY)).toBeNull();
+  });
+
+  it.each([{ ready: null }, { ready: 2 }, { t: Date.now() + 1000000 }, { t: '0' }, { v: 1 }])(
+    '损坏或未来的记录不能激活重放 %j', change => {
+      localStorage.setItem(KEY, JSON.stringify({ __rf: 1, t: Date.now(), v: '1', ...change }));
+      expect(resumingGame()).toBe(false);
+      expect(localStorage.getItem(KEY)).toBeNull();
+    });
+
+  it('失效的页面不领取，已撤销的行动仅取回一次', async () => {
+    setResumeFlag(PENDING_ROLLBACK_KEY, '原始输入');
+    expect(resumingGame()).toBe(true);
+    expect(await claimStartupIntent(() => false)).toBeUndefined();
+    const first = await claimStartupIntent(() => true);
+    expect(first?.returned).toBe('原始输入');
+    expect((await claimStartupIntent(() => true))?.returned).toBeNull();
+    expect(first?.confirm?.()).toBe(true);
+    expect(first?.confirm?.()).toBe(false);
+    expect(resumingGame()).toBe(false);
+  });
+
+  it('读库过程中切换到其他进度，旧页不可再激活或清理新页的重放', async () => {
+    stageReplay(PENDING_REGEN_KEY, '走向甲')();
+    const first = await claimStartupIntent(() => true);
+    stageReplay(PENDING_REGEN_KEY, '走向乙')();
+    const second = await claimStartupIntent(() => true);
+    expect(first?.confirm?.()).toBe(false);
+    expect(second?.confirm?.()).toBe(true);
+  });
+
+  it('等待网页锁时发生卸载，保留动作供其他页面恢复', async () => {
+    let active = true;
+    vi.stubGlobal('navigator', { locks: { request: (_: string, take: () => unknown) => {
+      active = false;
+      return take();
+    } } });
+    setResumeFlag(PENDING_REGEN_KEY, '待发');
+    expect(await claimStartupIntent(() => active)).toBeUndefined();
+    expect(getResumeFlag(PENDING_REGEN_KEY)).toBe('待发');
+  });
+
+  it('拒绝加锁只允许取回草稿，不触发自动发送', async () => {
+    vi.stubGlobal('navigator', { locks: { request: async () => { throw Error('权限不足'); } } });
+    setResumeFlag(PENDING_REGEN_KEY, '原行动');
+    expect(await claimStartupIntent(() => true)).toMatchObject({ blocked: true, regen: '原行动' });
+    expect(getResumeFlag(PENDING_REGEN_KEY)).toBeNull();
+  });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); setGameActive(false); });
+
+  it('中断读档不会自动重放，只有成功读档才激活载荷', () => {
+    setResumeFlag(PENDING_REGEN_KEY, '旧输入');
+    const activate = stageReplay(PENDING_REVAR_KEY, '原正文');
+    expect(resumingGame()).toBe(false);
+    activate();
+    expect(getResumeFlag(PENDING_REVAR_KEY)).toBe('原正文');
+    expect(getResumeFlag(PENDING_REGEN_KEY)).toBeNull();
+    clearReplay();
+    expect(resumingGame()).toBe(false);
+  });
+
+  it('过期的读档回调不会复活已取消或被替换的操作', () => {
+    const stale = stageReplay(PENDING_REGEN_KEY, '旧输入');
+    const latest = stageReplay(PENDING_REGEN_KEY, '新输入');
+    expect(stale).toThrow();
+    latest();
+    expect(getResumeFlag(PENDING_REGEN_KEY)).toBe('新输入');
+  });
 
   it('set→get 往返拿回原值', () => {
     setResumeFlag(KEY);

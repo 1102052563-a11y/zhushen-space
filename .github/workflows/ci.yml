@@ -50,5 +50,7 @@ jobs:
         run: npx eslint src
       - name: 单元测试（vitest）
         run: npm test
+      - name: 手机离线启动、客户端升级与发行包校验
+        run: node --test scripts/*.node-test.mjs
       - name: 构建（vite build）
         run: npx vite build

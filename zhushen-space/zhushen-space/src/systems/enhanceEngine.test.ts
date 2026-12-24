@@ -43,6 +43,20 @@ describe('effectiveCombatStat：强化后的攻防要真的进衍生攻防', () 
     expect(effectiveCombatStat({ combatStat: base, enhanceLevel: 5 })).toBe('攻击 150');
   });
 
+  it('攻防栏混写的暴击、属性、生命、百分比和持续时间不参加强化或攻防', () => {
+    const base = '物理攻击+100，暴击率+10%，智力+8，法术防御 20～40，生命上限+100，攻击加成+12.5％，持续2回合';
+    const enhanced = effectiveCombatStat({ combatStat: base, enhanceLevel: 10 });
+    expect(enhanced).toBe('物理攻击+200，暴击率+10%，智力+8，法术防御 40～80，生命上限+100，攻击加成+12.5％，持续2回合');
+    expect(parseCombatStat(enhanced)).toEqual({ patk: 200, mdef: 60, pdef: 0, matk: 0 });
+  });
+
+  it('纯词缀不显示强化差值，纯数字旧档、缩写和多项攻防仍可读', () => {
+    expect(enhancedCombat('暴击率+10%，力量+3，无视防御+40%，攻击速度+6', 10)).toBeNull();
+    expect(parseCombatStat('法术攻击力+10% / 破甲+30 / 魔力+15')).toEqual({ patk: 0, pdef: 0, matk: 0, mdef: 0 });
+    expect(enhancedCombat('1-3', 10)?.enhanced).toBe('2-6');
+    expect(parseCombatStat('物攻+15 法攻+25 / 物防:6 法抗:10')).toEqual({ patk: 15, pdef: 6, matk: 25, mdef: 10 });
+  });
+
   it('每级增幅 = COMBAT_BONUS_PER_LEVEL（改系数时本测试应同步更新）', () => {
     expect(COMBAT_BONUS_PER_LEVEL).toBe(0.10);
     expect(effectiveCombatStat({ combatStat: '攻击 100', enhanceLevel: 1 })).toBe('攻击 110');

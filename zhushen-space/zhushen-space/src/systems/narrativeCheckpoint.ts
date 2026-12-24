@@ -1,6 +1,6 @@
 import { sqlite } from '../platform/sqlite';
 import { consumeCheckpoint } from './chatDb';
-import { anchorHash } from './agent/agentCheckpoint';
+import { anchorHash } from './turnFingerprint';
 
 interface Anchor {
   anchorId: number;
@@ -35,14 +35,14 @@ export const narrativeCheckpoints = {
   start: (snapshot: NarrativeSnapshot) => send<NarrativeMeta>({ kind: 'start', snapshot }),
   peek: () => send<NarrativeMeta | null>({ kind: 'peek' }),
   claim: (meta: Ticket) => send<NarrativeClaim>({ kind: 'claim', ...ticket(meta) }),
-  finish: (meta: Ticket) => consumeCheckpoint('narrative', 'finish', meta),
-  discard: (meta: Ticket) => consumeCheckpoint('narrative', 'discard', meta),
+  finish: (meta: Ticket) => consumeCheckpoint('finish', meta),
+  discard: (meta: Ticket) => consumeCheckpoint('discard', meta),
 };
 
-interface Floor { id: number; role: string; content: string; raw?: string; agentDraft?: string }
+interface Floor { id: number; role: string; content: string; raw?: string; narrativeDraft?: string }
 
 export function isNarrativeDraft(row: Floor | undefined, job: Anchor) {
-  return row?.id === job.floorId && row.role === 'assistant' && !!job.draftKey && row.agentDraft === job.draftKey;
+  return row?.id === job.floorId && row.role === 'assistant' && !!job.draftKey && row.narrativeDraft === job.draftKey;
 }
 
 // 仅同一末楼的未结算草稿允许重写。重试沿用已组装的文本，不重做掷骰、细纲、计回合及一次性提示词消费。

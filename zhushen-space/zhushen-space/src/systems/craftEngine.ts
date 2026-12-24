@@ -7,7 +7,7 @@ import { gradeMidPark } from './itemPricing';
    —— 前端拍板"能不能合 / 成功档 / 产出品级上限 / 词缀预算"，AI 只在护栏内填风味。
    这是"AI 不许凭空乱加数值"铁律的代码护栏：产出品级 ≤ 投入最高品级 +（成功度至多一档），
    AI 拿到的是被锁死的 category + gradeDesc + 词缀条数，越级/注水会被前端夹回。
-   设计见记忆 craft-station-feature（仿 enhanceEngine/casinoEngine 的确定性范式）。
+   设计见记忆 craft-station-feature（仿 enhanceEngine 的确定性范式）。
 ════════════════════════════════════════════ */
 
 /** 玩家投入工坊的一份材料（背包物品 id + 本次投入数量的快照）*/

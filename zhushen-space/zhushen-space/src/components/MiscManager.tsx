@@ -85,33 +85,22 @@ function SettingsSection() {
     URL.revokeObjectURL(url);
   }
 
-  const numField = (label: string, key: 'largeEvery') => (
-    <label className="flex items-center justify-between gap-2 text-sm text-dim">
-      <span>{label}</span>
-      <input type="number" min={1} value={settings[key]}
-        onChange={(e) => setSettings({ [key]: Math.max(1, Number(e.target.value) || 1) } as any)}
-        className="w-20 bg-void border border-edge rounded px-2 py-1 text-sm font-mono text-slate-200 outline-none focus:border-god text-right" />
-    </label>
-  );
-
-  // 记忆保留上限（0=无限）；与 numField 区别在允许 0
-  const capField = (label: string, key: 'factCap' | 'smallCap' | 'largeCap') => (
-    <label className="flex items-center justify-between gap-2 text-sm text-dim">
-      <span>{label}</span>
-      <input type="number" min={0} value={settings[key] ?? 0}
-        onChange={(e) => setSettings({ [key]: Math.max(0, Number(e.target.value) || 0) } as any)}
-        className="w-20 bg-void border border-edge rounded px-2 py-1 text-sm font-mono text-slate-200 outline-none focus:border-god text-right" />
-    </label>
-  );
-
   return (
     <div className="space-y-4 max-w-2xl">
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-edge bg-panel px-3 py-2.5">
-        <div>
-          <div className="text-sm text-slate-200">启用杂项演化</div>
-          <div className="text-[13px] text-dim/70 mt-0.5">正文完成后维护：分段总结 / 双时间 / 天气 / 世界大事（主角任务已拆去独立的「🎯 任务演化」）</div>
-        </div>
-        <Toggle checked={settings.enabled} onChange={() => setSettings({ enabled: !settings.enabled })} />
+      <div className="rounded-lg border border-god/25 bg-god/5 px-3 py-3 space-y-3">
+        <div className="text-sm font-medium text-god">同一回合，共用一次杂项请求</div>
+        <p className="text-[13px] leading-relaxed text-dim">选择要维护的内容。关闭某项会保留已有数据，任务仍可在任务面板查看和编辑。</p>
+        {([['worldEnabled', '世界与时间', '双时间、天气、世界大事、传闻与历法'],
+          ['questEnabled', '主角任务', '登记新任务，核对当前环、进度和结算']] as const).map(([key, title, hint]) =>
+          <div key={key} className="flex items-center gap-3 border-t border-edge/70 pt-2">
+            <div className="min-w-0 flex-1"><div className="text-sm text-slate-100">{title}</div>
+              <div className="text-[12px] text-dim">{hint}</div></div>
+            <Toggle checked={settings[key] !== false} onChange={() => {
+              const on = settings[key] === false;
+              const other = key === 'worldEnabled' ? 'questEnabled' : 'worldEnabled';
+              setSettings({ [key]: on, ...(!on && settings[other] === false ? { enabled: false } : {}) });
+            }} />
+          </div>)}
       </div>
 
       {/* 双时间初始值 */}
@@ -134,24 +123,28 @@ function SettingsSection() {
         </Field>
       </div>
 
-      <div className="rounded-lg border border-edge bg-panel px-3 py-2.5 space-y-2">
-        <div className="text-sm text-dim mb-1">总结节奏</div>
-        {numField('大总结周期（每 N 回合产 1 条大总结）', 'largeEvery')}
-        <div className="text-[12px] text-dim/50 leading-snug">小总结每回合都出（聚焦本回合）；大总结每 N 回合才出一条，对最近若干小总结做阶段压缩，二者内容不再雷同。</div>
-      </div>
-
-      <div className="rounded-lg border border-edge bg-panel px-3 py-2.5 space-y-2">
-        <div className="text-sm text-dim mb-1">记忆保留上限（0 = 无限）</div>
-        {capField('长期事实', 'factCap')}
-        {capField('小总结', 'smallCap')}
-        {capField('大总结', 'largeCap')}
-        <div className="text-[12px] text-dim/50 leading-snug">默认 0=不限。担心存档体积时填正数=只保留最近 N 条（仅影响存储与召回候选，不影响每回合注入）。小总结每回合都产、增长最快。</div>
-      </div>
-
-      {/* 任务注入正文 / 任务闸门 两块设置已随任务拆分挪去「设置 → 变量管理 → 🎯 任务演化」 */}
-      <div className="rounded-lg border border-edge bg-panel px-3 py-2.5 text-[12px] text-dim/60 leading-relaxed">
-        🎯 主角任务（主线路线图 / 环推进 / 结算 / 任务闸门 / 任务注入正文）已拆成<b className="text-slate-300">独立的「任务演化」阶段</b>——调用独立 API、单独开关，去「变量管理 → 🎯 任务演化」配置；任务数据仍在「📋 任务」面板。
-      </div>
+      <section className="rounded-lg border border-edge bg-panel px-3 py-3 space-y-3">
+        <h3 className="text-sm font-medium text-god">任务规则</h3>
+        {([['questInjectEnabled', '向正文提供当前任务', '优先发送主线目标，再按相关性选择支线。'],
+          ['questGuardLock', '保护已有任务结构', '允许更新进度和状态，保留原目标、奖惩、期限与路线。'],
+          ['questAdvanceGate', '核验推进和结算证据', '在本地比对本轮原句和环状态，不额外请求模型。证据不足时保留进度，具体原因见回合洞察。']] as const)
+          .map(([key, title, hint]) => <div key={key} className="flex items-center gap-3">
+            <div className="min-w-0 flex-1"><div className="text-sm text-slate-100">{title}</div>
+              <div className="text-[12px] leading-relaxed text-dim">{hint}</div></div>
+            <Toggle checked={settings[key] !== false} onChange={() => setSettings({ [key]: settings[key] === false })} />
+          </div>)}
+        <div className="grid gap-2 border-t border-edge pt-3 sm:grid-cols-2">
+          {([['questSideCap', '正文引用支线', 3, 20], ['questSideMax', '在场支线上限', 4, 50],
+            ['questNewPerRound', '每轮新建上限', 1, 20], ['questRingJumpMax', '每轮跨环上限', 1, 12]] as const)
+            .map(([key, label, fallback, max]) => <label key={key} className="flex items-center justify-between gap-2 text-[13px] text-dim">
+              {label}
+              <input className="w-16 rounded border border-edge bg-void px-2 py-1 text-right font-mono text-slate-100"
+                type="number" min={0} max={max} value={settings[key] ?? fallback}
+                onChange={e => setSettings({ [key]: Math.max(0, Math.min(max, Math.floor(Number(e.target.value) || 0))) })} />
+            </label>)}
+        </div>
+        <p className="text-[12px] text-dim">正文引用支线填 0 时只提供主线。其余上限填 0 表示不限。手动编辑与重规划沿用任务面板的确认流程。</p>
+      </section>
 
       {/* 预设：导入 / 导出 / 恢复默认 + 条目列表 */}
       <div className="rounded-lg border border-edge bg-panel">
@@ -177,11 +170,10 @@ function SettingsSection() {
         </div>
       </div>
 
-      {/* 杂项演化专属世界书 + CoT 提示（指引去正文世界书编辑）*/}
-      <div className="rounded-lg border border-god/25 bg-god/5 px-3 py-2.5 text-[12px] text-dim/70 leading-relaxed">
-        <div className="text-god/80 font-mono mb-1">📖 杂项演化·专属世界书 + 思维链</div>
-        已内置「<span className="text-slate-300">杂项演化·任务与世界规范图鉴</span>」专属世界书——本阶段每轮<b className="text-slate-300">强制注入其中的世界侧条目</b>（世界大事 / 天气词库 / 双时间 / 总结规范）；任务相关条目（任务类型库 / 环结构 / 奖惩时限）改由「🎯 任务演化」阶段注入。要编辑或关闭，去「设置 → 正文世界书」找这本书。<br />
-        另已加入<b className="text-slate-300">强制思维链(CoT)</b>：每轮先在 <code className="text-god/60">{'<misc_cot>'}</code> 里推演产出的合理性与原因（总结 / 天气 / 世界大事 / 双时间），再落 <code className="text-god/60">{'<upstore>'}</code> 指令。两者均即时生效、无需重导预设。
+      <div className="rounded-lg border border-god/25 bg-god/5 px-3 py-2.5 text-[12px] text-dim leading-relaxed">
+        <div className="text-god/80 font-mono mb-1">任务与世界规范图鉴</div>
+        在「设置 → 正文世界书」里编辑图鉴。杂项会按启用范围读取对应规则。<br />
+        Gemini 和 DeepSeek 版只提交核对后的杂项指令。需要合并小总结时，剧情档案另存到独立标签中。
       </div>
     </div>
   );
@@ -212,11 +204,13 @@ export default function MiscManager() {
       <div className="flex items-start justify-between gap-4 border-b border-edge pb-4">
         <div>
           <h2 className="text-base font-bold text-slate-100">杂项演化</h2>
-          <p className="text-sm text-dim mt-0.5">维护世界级杂项：分段总结 / 双时间 / 天气 / 世界大事（主角任务已拆去「🎯 任务演化」；小地图暂未启用）</p>
+          <p className="text-sm text-dim mt-0.5">一次维护世界、时间和主角任务</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-sm text-dim font-mono">{enabled ? '已启用' : '已停用'}</span>
-          <Toggle checked={enabled} onChange={() => setSettings({ enabled: !enabled })} />
+          <Toggle checked={enabled} onChange={() => setSettings({ enabled: !enabled,
+            ...(!enabled && useMisc.getState().settings.worldEnabled === false && useMisc.getState().settings.questEnabled === false
+              ? { worldEnabled: true, questEnabled: true } : {}) })} />
         </div>
       </div>
 

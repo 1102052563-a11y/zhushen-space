@@ -27,6 +27,7 @@ export interface FactionRecord {
   name: string;
   type: string;          // 帮派/政府/企业/教会/军团/部落/星际势力…
   inCurrentWorld: boolean;
+  frozenByRecord?: string;
   worldName: string;     // 所属世界
   scale: string;         // 规模：小型/中型/大型/巨型
   powerLevel: string;    // 实力等级
@@ -81,7 +82,7 @@ interface FactionState {
   factions: Record<string, FactionRecord>;
   upsertFaction: (id: string, patch: Partial<FactionRecord>) => void;
   applyColumns: (id: string, cols: Record<string, unknown>) => void;     // 命名键覆盖式更新
-  setWorld: (id: string, inCurrentWorld: boolean, turn?: number) => void; // 进入/离开当前世界
+  setWorld: (id: string, inCurrentWorld: boolean, turn?: number, recordId?: string) => void; // 进入/离开当前世界
   setSchedule: (id: string, patch: { freqMode?: 'turn' | 'date'; freqInterval?: number }) => void;
   markEvolved: (id: string, turn: number) => void;
   appendDeed: (id: string, deed: string | Deed) => void;
@@ -124,10 +125,11 @@ export const useFaction = create<FactionState>()(
           return { factions: { ...s.factions, [id]: next } };
         }),
 
-      setWorld: (id, inCurrentWorld, turn) =>
+      setWorld: (id, inCurrentWorld, turn, recordId) =>
         set((s: FactionState) => {
           const prev = s.factions[id] ?? defaultFaction(id);
-          return { factions: { ...s.factions, [id]: { ...prev, inCurrentWorld, lastSeenTurn: inCurrentWorld ? (turn ?? prev.lastSeenTurn) : prev.lastSeenTurn, updatedAt: Date.now() } } };
+          return { factions: { ...s.factions, [id]: { ...prev, inCurrentWorld, frozenByRecord: inCurrentWorld ? undefined : recordId ?? prev.frozenByRecord,
+            lastSeenTurn: inCurrentWorld ? (turn ?? prev.lastSeenTurn) : prev.lastSeenTurn, updatedAt: Date.now() } } };
         }),
 
       setSchedule: (id, patch) =>

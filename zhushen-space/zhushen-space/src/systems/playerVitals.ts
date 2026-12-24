@@ -6,10 +6,12 @@ import { usePlayer, type PlayerAttrs } from '../store/playerStore';
 import { useCharacters } from '../store/characterStore';
 import { useItems } from '../store/itemStore';
 import { playerTreeAttrBonus } from '../store/skillTreeStore';
-import { playerTeamAttrBonus, playerTeamPerkAbilities } from '../store/adventureTeamStore';
-import { withAttrDelta, effectiveAttrs } from './attrBonus';
+import { playerTeamAttrBonus } from '../store/adventureTeamStore';
+import { withAttrDelta } from './attrBonus';
 import { playerStatusAttrDelta } from './statusAttrs';
-import { computeMaxHp, computeMaxEp, fullMaxHp, fullMaxEp, ratioOf, computeAttrPool, realAttrMult, npcBaseAttrs, lvFromRealm, type AttrCoef } from './derivedStats';
+import { computeAttrPool, realAttrMult, type AttrCoef, type ratioOf } from './derivedStats';
+import { bioInnate, bioPower, bioStrengthLabel } from './bioStrength';
+import { playerCombatStats, npcCombatStats } from './combatStats';
 import { useResource } from '../store/resourceStore';
 import { isHomeWorld } from './worldScope';
 
@@ -45,10 +47,7 @@ export function reconcilePlayerVitals(): void {
   const g = useGame.getState();
   const p = g.player;
   if (p.hp === 100 && p.maxHp === 100 && p.mp === 50 && p.maxMp === 50) {
-    const prof = usePlayer.getState().profile;
-    const a = prof.attrs;
-    const r = ratioOf(prof);   // 主角自定义「体质→HP / 智力→EP」转化比（空=默认 20/15）
-    const mh = computeMaxHp(a, 1, r), me = computeMaxEp(a, 1, r);
+    const { maxHp: mh, maxEp: me } = currentPlayerStats();
     if (mh !== 100 || me !== 50) {
       g.setPlayerField('maxHp', mh); g.setPlayerField('hp', mh);
       g.setPlayerField('maxMp', me); g.setPlayerField('mp', me);
@@ -64,33 +63,23 @@ function playerBaseAttrs(prof: { attrs?: PlayerAttrs; realAttrs?: Partial<Player
   return withAttrDelta(withAttrDelta(withAttrDelta(withAttrDelta(prof.attrs, playerTreeAttrBonus()), playerTeamAttrBonus()), prof.realAttrs), playerStatusAttrDelta());
 }
 
-/* 主角 HP/EP 真实上限 = 体质/智力×系数 + 装备上限加成 + 被动/天赋上限加成（如「生命上限+100」被动）。
-   各处统一用这两个，确保正文/面板/AI快照/短指令钳制一致。 */
-export function playerMaxHp(): number {
-  const prof = usePlayer.getState().profile;
-  const a = playerBaseAttrs(prof);   // 基础六维 + 技能树 + 团队 + 真实属性点直加（体质→HP，与属性面板/战斗同口径）
-  const b1 = useCharacters.getState().characters['B1'];
-  const eq = useItems.getState().items.filter((i) => i.equipped) as any[];
-  // ★realMult 必须 = realAttrMult(tier,level)（四阶起×5），与血条/属性面板/战斗同口径——曾误传 1，导致四阶+主角"钳制上限"偏低、把正文当前 HP/EP 钳下去（用户报"血条和状态结算对不上"）。
-  return fullMaxHp(a, eq, b1?.skills, [...(b1?.traits ?? []), ...playerTeamPerkAbilities()], realAttrMult(prof.tier, prof.level), ratioOf(prof));   // 团队效果里「生命上限+N / X%生命加成」一并计入；自定义体质→HP 转化比
-}
-export function playerMaxEp(): number {
-  const prof = usePlayer.getState().profile;
-  const a = playerBaseAttrs(prof);   // 基础六维 + 技能树 + 团队 + 真实属性点直加（智力→EP，与属性面板/战斗同口径）
-  const b1 = useCharacters.getState().characters['B1'];
-  const eq = useItems.getState().items.filter((i) => i.equipped) as any[];
-  return fullMaxEp(a, eq, b1?.skills, [...(b1?.traits ?? []), ...playerTeamPerkAbilities()], realAttrMult(prof.tier, prof.level), ratioOf(prof));   // realMult 同 HP·四阶起×5；自定义智力→EP 转化比
+/** 与主角侧栏一致，资质看基础属性，战力看计入套装、限时状态并按阶位封顶的有效属性。 */
+export function playerBioStrength(): string {
+  const p = usePlayer.getState().profile;
+  return bioStrengthLabel(bioInnate(p.attrs, p.tier, p.level), bioPower(playerEffectiveAttrs(), p.tier, p.level));
 }
 
-/** 主角「有效幸运」= 基础六维 + 技能树 + 团队 + 真实属性点，再折入已装备装备/宝石的幸运加成。
- *  与属性面板/战斗同口径（effectiveAttrs），供开箱幸运加成等按单一来源读取。 */
-export function playerEffectiveAttrs(): PlayerAttrs {
-  const prof = usePlayer.getState().profile;
-  const a = playerBaseAttrs(prof);
-  const b1 = useCharacters.getState().characters['B1'];
-  const eq = useItems.getState().items.filter((i) => i.equipped) as any[];
-  return effectiveAttrs(a, b1?.skills, b1?.traits, eq);
+// 力量体系编辑器用草稿系数预览上限，其他调用沿用已保存的角色设置。
+type VitalBars = Parameters<typeof ratioOf>[0];
+function currentPlayerStats(bars?: VitalBars) {
+  const p = usePlayer.getState().profile;
+  const b1 = useCharacters.getState().characters.B1;
+  return playerCombatStats(p, useItems.getState().items.filter(it => it.equipped), b1?.skills, b1?.traits, bars);
 }
+
+export function playerMaxHp(bars?: VitalBars): number { return currentPlayerStats(bars).maxHp; }
+export function playerMaxEp(bars?: VitalBars): number { return currentPlayerStats(bars).maxEp; }
+export function playerEffectiveAttrs(): PlayerAttrs { return currentPlayerStats().attrs; }
 export function playerLuck(): number {
   return Math.max(0, Math.floor(Number(playerEffectiveAttrs().luck) || 0));
 }
@@ -140,7 +129,7 @@ export function resetCombatResources(): void {
 export function syncPlayerVitalsMax(): void {
   const g = useGame.getState();
   const p = g.player;
-  const liveHp = playerMaxHp(), liveEp = playerMaxEp();
+  const { maxHp: liveHp, maxEp: liveEp } = currentPlayerStats();
   if (p.maxHp !== liveHp) g.setPlayerField('maxHp', liveHp);   // clampPlayer 顺带把超出新上限的 hp 夹回(只降不升)
   if (p.maxMp !== liveEp) g.setPlayerField('maxMp', liveEp);
 }
@@ -153,7 +142,7 @@ export function syncPlayerVitalsMax(): void {
    无六维的档案才回退存储值。*/
 export function refillAllVitals(): { team: number } {
   const g = useGame.getState();
-  const mh = playerMaxHp(), me = playerMaxEp();
+  const { maxHp: mh, maxEp: me } = currentPlayerStats();
   g.setPlayerField('maxHp', mh); g.setPlayerField('hp', mh);
   g.setPlayerField('maxMp', me); g.setPlayerField('mp', me);
   const npc = useNpc.getState();
@@ -167,10 +156,7 @@ export function refillAllVitals(): { team: number } {
     const patch: Partial<import('../store/npcStore').NpcRecord> = {};
     if (rec.attrs) {
       const nc = chars[rec.id];
-      const eqp = (rec.items ?? []).filter((it: any) => it.equipped);
-      const rmN = realAttrMult(rec.realm, lvFromRealm(rec.realm));
-      cmh = fullMaxHp(npcBaseAttrs(rec), eqp, nc?.skills, nc?.traits, rmN, ratioOf(rec));
-      cmm = fullMaxEp(npcBaseAttrs(rec), eqp, nc?.skills, nc?.traits, rmN, ratioOf(rec));
+      ({ maxHp: cmh, maxEp: cmm } = npcCombatStats(rec, nc?.skills, nc?.traits));
       patch.maxHp = cmh; patch.maxMp = cmm;   // 顺手刷新存储上限缓存（镜像表/派遣等读 rec.maxHp 的地方）
     }
     if (cmh > 0 || cmm > 0) { npc.upsertNpc(rec.id, { ...patch, hp: cmh, mp: cmm }); team++; }

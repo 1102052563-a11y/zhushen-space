@@ -11,6 +11,7 @@ import { parseAttrBonus, ATTR_KEYS } from './attrBonus';
 import { computeCompanionAwards, COMPANION_SETTLE_RATIO } from './companionSettlement';   // 随从·队友世界结算同步发点
 import { getSettlementWhitelist, clearSettlementWhitelist } from './settlementSelection';   // 玩家弹窗勾选的随从白名单
 import { pushSceneNotice } from './allocNotice';
+import { rethrowInStateTransaction } from './stateTransactionCore';
 import {
   defaultRepute, normDim, normLevel, normVisibility, canAffectRepute, applyRepute,
   type ReputeDim, type Visibility,
@@ -97,15 +98,17 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
   }
   // 当前状态：固定格式 = 含「:Emoji(…)」结构。若新值是纯状态名、而当前已是固定格式，拒绝覆盖
   // （避免主角演化阶段用纯文本把主正文写好的"带图标+可展开详情"的状态胶囊清掉）。
-  const statusRe = /\bcharacter\.B\d+\.status\s*=\s*"([^"]*)"/g;
+  const statusRe = /\bcharacter\.B\d+\.status\s*=\s*(?:"([^"]*)"|'([^']*)'|(无状态|一切正常|正常|清空|无)(?=\s*(?:$|<\/state>|#|\/\/)))/gm;
   const isFmtStatus = (s: string) => /[:：]\s*\S{0,4}\s*[（(]/.test(s || '');
   const maxTurns = narratedMaxTurns(narrative || reply);   // 正文声明的最长回合时长 → 夹状态文本里"持续N回合"
-  while ((m = statusRe.exec(reply))) {
-    const incoming = clampTurnsInText(m[1], maxTurns);      // 忠于正文：状态里的持续回合数不得超过正文写明的回合数
+  const updateStatus = (raw: string) => {
+    // 明确清除只影响常驻状态，限时效果仍由 deStatus 和过期逻辑管理。
+    const incoming = /^(?:无|无状态|正常|一切正常|清空)?$/.test(raw.trim()) ? '' : clampTurnsInText(raw, maxTurns);
     const cur = usePlayer.getState().profile.status ?? '';
-    if (incoming && !isFmtStatus(incoming) && isFmtStatus(cur)) continue;   // 纯文本不覆盖已格式化状态
+    if (incoming && !isFmtStatus(incoming) && isFmtStatus(cur)) return;   // 纯文本不覆盖已格式化状态
     sp({ status: incoming }); n++;
-  }
+  };
+  while ((m = statusRe.exec(reply))) updateStatus(m[1] ?? m[2] ?? m[3]);
   // 等级变化时，阶位随等级自动对应；并按「真实上升的级数」自动结算每级奖励：+3 属性点 + 1 技能点。
   //（前端确定性·仿潜能点 4/级；delta 守卫=仅 lv>旧值才发，AI 每轮重写同一等级 delta=0 不重复发，本函数被多处多次调用亦幂等）
   const lvRe = /\bcharacter\.B\d+\.level\s*=\s*(\d+)/g;
@@ -119,7 +122,10 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
       : lv >= 31 ? { realAttrPoints: (prof0.realAttrPoints ?? 0) + 3 * gained }
       : { attrPoints: (prof0.attrPoints ?? 0) + 3 * gained };
     sp({ level: lv, tier: realmFromLevel(lv), ...ptPatch });
-    if (gained > 0) { try { useItems.getState().adjustCurrency('技能点', gained); } catch { /* 货币 store 未就绪兜底 */ } }
+    if (gained > 0) {
+      try { useItems.getState().adjustCurrency('技能点', gained); }
+      catch (e) { rethrowInStateTransaction(e); }
+    }
     n++;
   }
   const attrRe = /\bcharacter\.B\d+\.attrs\.(str|agi|con|int|cha|luck)\s*(=|\+=|-=)\s*(-?\d+)/g;
@@ -152,10 +158,7 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
       }
       n++;
     }
-    if (typeof payload['4'] === 'string' && payload['4'].trim()) {
-      sp({ status: clampTurnsInText(payload['4'].trim(), maxTurns) });  // 列4 当前状态/Buff → 侧栏（持续回合数夹到正文上限）
-      n++;
-    }
+    if (typeof payload['4'] === 'string') updateStatus(payload['4'].trim());
     if (typeof payload['10'] === 'string' && payload['10'].trim()) {
       usePlayer.getState().setBackground(payload['10'].trim());
       n++;
@@ -266,9 +269,10 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
           NP.upsertNpc(a.id, patch); n++;
         }
         console.log(`[世界结算·随从] ${awards.length} 名随从同步结算（主角 属性点${pAttr + pReal}/技能点${pSkill} ×${COMPANION_SETTLE_RATIO}）:`, awards.map((a) => `${a.name}+${a.attrPoints + a.realAttrPoints}属/+${a.skillPoints}技`).join('，'));
-        try { pushSceneNotice(`【场外·随从结算】本次世界结算，随行的 ${awards.map((a) => a.name).join('、')} 已按主角结算档位同步获得属性点/技能点（前端已入账、记入各自档案）。后续正文与之保持一致即可，勿据此再另行发放/结算。`); } catch { /* */ }
+        try { pushSceneNotice(`【场外·随从结算】本次世界结算，随行的 ${awards.map((a) => a.name).join('、')} 已按主角结算档位同步获得属性点/技能点（前端已入账、记入各自档案）。后续正文与之保持一致即可，勿据此再另行发放/结算。`); }
+        catch (e) { rethrowInStateTransaction(e); }
       }
-    } catch (e) { console.warn('[世界结算·随从] 结算失败', e); }
+    } catch (e) { rethrowInStateTransaction(e); console.warn('[世界结算·随从] 结算失败', e); }
     clearSettlementWhitelist();   // consume-once：本次结算用掉玩家的随从勾选，下次结算回到自动判定
   }
   applyTimedStatusCommands(reply, turn);   // 主角限时状态 addStatus/deStatus
@@ -277,8 +281,9 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
 
 /* 限时状态指令：addStatus("B1"/"C1",{name,emoji,tone,effect,source,duration}) / deStatus("id","name")
    duration 例："3回合"（回合制）/ "5分钟"/"2小时"/"3天"（游戏时间制，需杂项演化时间可解析）。
-   引擎据此自动过期（见 expireStatuses）。仅处理 onlyId（若给）以适配策略B单角色。 */
-export function applyTimedStatusCommands(reply: string, turn: number, onlyId?: string) {
+   引擎据此自动过期（见 expireStatuses）。按单个角色或本次演化允许的角色范围过滤。 */
+export function applyTimedStatusCommands(reply: string, turn: number, onlyId?: string | ((id: string) => boolean)) {
+  const allowed = typeof onlyId === 'function' ? onlyId : (id: string) => !onlyId || id === onlyId;
   const M = useMisc.getState();
   const nowGameMin = parseGameMinutes(M.worldTime || M.paradiseTime);
   let m: RegExpExecArray | null;
@@ -286,7 +291,7 @@ export function applyTimedStatusCommands(reply: string, turn: number, onlyId?: s
   const addRe = /\baddStatus\s*\(\s*"([A-Za-z]\w*)"\s*,\s*(\{[\s\S]*?\})\s*\)/g;
   while ((m = addRe.exec(reply))) {
     const cid = m[1];
-    if (onlyId && cid !== onlyId) continue;
+    if (!allowed(cid)) continue;
     let d: any; try { d = JSON.parse(m[2]); } catch { try { d = JSON.parse(m[2].replace(/'/g, '"')); } catch { continue; } }
     const name = String(d.name ?? '').trim();
     if (!name) continue;
@@ -331,7 +336,7 @@ export function applyTimedStatusCommands(reply: string, turn: number, onlyId?: s
   const delRe = /\bdeStatus\s*\(\s*"([A-Za-z]\w*)"\s*,\s*"([^"]*)"\s*\)/g;
   while ((m = delRe.exec(reply))) {
     const cid = m[1]; const nm = m[2];
-    if (onlyId && cid !== onlyId) continue;
+    if (!allowed(cid)) continue;
     if (/^B\d+$/.test(cid)) usePlayer.getState().removeStatusEffect(nm);
     else if (/^[CG]\d+$/.test(cid)) useNpc.getState().removeNpcStatus(cid, nm);
   }

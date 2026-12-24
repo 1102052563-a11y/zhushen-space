@@ -1,0 +1,237 @@
+/* 综合设置中的接口库。使用父容器宽度处理有、无侧栏的页面。 */
+.api-library {
+  container-type: inline-size;
+  --api-fg: rgb(var(--c-ink));
+  --api-muted: rgb(var(--c-dim));
+  --api-edge: rgb(var(--c-edge));
+  --api-accent: rgb(var(--c-god));
+  --api-danger: rgb(var(--c-blood));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  color: var(--api-fg);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.api-library :is(.api-heading, .api-tools, .api-actions, .api-inline, .api-summary-title) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.api-library :is(.api-heading, .api-actions) { flex-wrap: wrap; }
+.api-heading h2 { font-size: 17px; font-weight: 650; letter-spacing: .04em; }
+.api-heading .api-button { margin-inline-start: auto; }
+.api-library svg { flex: none; }
+.api-library .api-count, .api-library .api-note {
+  font-size: 13px;
+  color: var(--api-muted);
+  font-weight: 400;
+  line-height: 1.65;
+}
+.api-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.api-library > .api-note { margin-top: -6px; }
+.api-library .api-result { font-size: 13px; color: var(--api-accent); }
+.api-library .api-result[data-ok="false"] { color: var(--api-danger); }
+.api-library a { color: var(--api-accent); text-decoration: underline; text-underline-offset: 3px; }
+.api-library :is(.api-button, .api-link, .api-tool) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  width: fit-content;
+  min-height: 36px;
+  border-radius: 7px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--api-fg);
+  border: 1px solid var(--api-edge);
+  background-color: rgb(var(--c-panel2) / .7);
+  transition: background-color .15s, color .15s, border-color .15s;
+}
+.api-library .api-tool {
+  color: var(--api-muted);
+  padding-inline: 9px;
+  background: none;
+  border-color: transparent;
+}
+.api-library .api-down svg { transform: rotate(180deg); }
+.api-library .api-link {
+  color: var(--api-accent);
+  padding: 4px 0;
+  min-height: 30px;
+  background: none;
+  border: 0;
+}
+.api-library .api-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.api-library .api-warning { color: rgb(var(--c-gold)); }
+.api-library .api-primary {
+  color: var(--api-accent);
+  background: rgb(var(--c-god) / .10);
+  border-color: rgb(var(--c-god) / .38);
+}
+.api-library :is(.api-button, .api-tool):not(:disabled):hover {
+  color: var(--api-accent);
+  background: rgb(var(--c-god) / .13);
+  border-color: rgb(var(--c-god) / .46);
+}
+.api-library .api-tool.api-danger:is(:hover, [data-confirm="true"]):not(:disabled) {
+  color: var(--api-danger);
+  border-color: rgb(var(--c-blood) / .45);
+  background-color: rgb(var(--c-blood) / .08);
+}
+.api-library button:disabled { opacity: .4; cursor: not-allowed; }
+.api-library :is(button, summary):focus-visible, .api-library label.api-button:focus-within {
+  outline: 2px solid var(--api-accent);
+  outline-offset: -2px;
+}
+.api-library :is(.api-list, .api-extra, .api-audit > div) {
+  background-color: rgb(var(--c-panel));
+  border: 1px solid var(--api-edge);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.api-library .api-empty {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 24px;
+  background: linear-gradient(110deg, rgb(var(--c-god) / .05), transparent 60%);
+}
+.api-empty svg { width: 30px; height: 30px; color: var(--api-accent); }
+.api-empty p { color: var(--api-muted); font-size: 13px; margin-top: 3px; }
+.api-entry { border-bottom: 1px solid var(--api-edge); }
+.api-entry-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline-end: 12px;
+  scroll-margin: 12px;
+}
+.api-entry[data-open="true"] > .api-entry-head {
+  box-shadow: inset 3px 0 var(--api-accent);
+  background-color: rgb(var(--c-god) / .05);
+}
+.api-summary {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  padding: 14px 16px;
+  gap: 12px;
+  text-align: start;
+}
+.api-summary > svg, .api-extra summary > svg:last-child {
+  color: var(--api-muted);
+  transition: transform .16s;
+}
+.api-entry[data-open="false"] .api-summary > svg { transform: rotate(-90deg); }
+.api-summary-data { min-width: 0; }
+.api-summary-title strong, .api-model {
+  display: block;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.api-model { color: var(--api-muted); font-size: 12px; margin-top: 3px; }
+.api-state { flex: none; font-size: 12px; color: var(--api-muted); }
+.api-state::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: 2px;
+  background: currentColor;
+}
+.api-state[data-enabled="true"], .api-summary:hover strong { color: var(--api-accent); }
+.api-library .api-tools { flex: none; gap: 3px; }
+.api-gateway-fill { padding: 9px 16px; }
+.api-gateway-fill .api-note { margin-bottom: 6px; }
+.api-editor, .api-extra-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  padding: 18px;
+  border-top: 1px solid var(--api-edge);
+}
+.api-pair, .api-params { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+.api-params { grid-template-columns: repeat(3, minmax(0,1fr)) minmax(0,1.5fr); }
+.api-params + .api-note { margin-top: -9px; }
+.api-field, .api-stack { display: grid; grid-template-columns: minmax(0,1fr); gap: 6px; align-content: start; }
+.api-check { display: inline-flex; align-items: center; font-size: 13px; gap: 6px; min-height: 32px; cursor: pointer; }
+.api-library :is(.api-editor, .api-extra-body) :is(input:not([type="file"], [type="checkbox"]), select) {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--api-edge);
+  background-color: rgb(var(--c-void) / .75);
+  color: var(--api-fg);
+  border-radius: 7px;
+  min-height: 38px;
+  font-size: 14px;
+  padding: 7px 10px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+}
+.api-library :is(.api-editor, .api-extra-body) :is(input:not([type="file"], [type="checkbox"]), select):focus {
+  outline: none;
+  border-color: var(--api-accent);
+  box-shadow: 0 0 0 2px rgb(var(--c-god) / .09);
+}
+.api-library input[type="checkbox"] { accent-color: var(--api-accent); width: 16px; height: 16px; }
+.api-library .api-actions > input { flex: 1 1 175px; }
+.api-library .api-inline > :is(input, select) { flex: 1 1 0; }
+.api-library summary { cursor: pointer; }
+.api-omit {
+  padding-block: 9px;
+  border-block: 1px solid var(--api-edge);
+  font-size: 13px;
+}
+.api-omit summary { padding-block: 4px; }
+.api-omit .api-note { margin: 5px 0; }
+.api-extra > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  list-style: none;
+}
+.api-extra > summary::-webkit-details-marker { display: none; }
+.api-extra > summary > svg:first-child { color: rgb(var(--c-gold)); width: 20px; height: 20px; }
+.api-extra > summary > span:first-of-type { flex: 1; }
+.api-extra small { display: block; margin-top: 1px; color: var(--api-muted); font-size: 13px; }
+.api-extra[open] > summary svg:last-child { transform: rotate(180deg); }
+.api-extra[open] > summary strong, .api-extra > summary:hover strong, .api-library summary:hover { color: var(--api-accent); }
+.api-library .api-extra-body { gap: 10px; }
+.api-extra-body ol { padding-left: 1.3em; list-style: decimal; }
+.api-audit > div > button { min-height: 50px; padding-inline: 16px; text-align: left; }
+.api-audit > div > button > span:first-child { color: var(--api-muted); font-size: 12px; }
+@container (max-width: 600px) {
+  .api-library :is(.api-button, .api-tool) { min-height: 40px; min-width: 40px; padding-inline: 10px; }
+  .api-library .api-count { font-size: 12px; }
+  .api-library .api-empty { padding: 18px 14px; gap: 12px; }
+  .api-library .api-link { min-height: 38px; }
+  .api-entry-head { align-items: stretch; flex-direction: column; padding: 0; gap: 0; }
+  .api-library .api-tools { padding: 0 8px 10px 12px; }
+  .api-tools > button:first-child { margin-inline-end: auto; }
+  .api-summary { gap: 8px; padding: 11px 12px; }
+  .api-gateway-fill { padding: 6px 12px; }
+  .api-editor, .api-extra-body { padding: 14px 12px; }
+  .api-pair { grid-template-columns: minmax(0, 1fr); }
+  .api-params { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .api-extra > summary { padding: 11px 12px; gap: 9px; }
+  .api-extra small { font-size: 12px; }
+  .api-audit > div > button { padding-inline: 12px; }
+  .api-audit > div > button > span:first-child { display: none; }
+}
+@container (max-width: 340px) {
+  .api-heading h2 { font-size: 15px; }
+  .api-library .api-heading { gap: 6px; }
+  .api-library .api-heading .api-button { padding-inline: 8px; }
+  .api-library .api-heading .api-button svg { display: none; }
+  .api-extra > summary > svg:first-child { display: none; }
+}

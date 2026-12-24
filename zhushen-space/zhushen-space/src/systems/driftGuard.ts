@@ -1,7 +1,6 @@
 /* 防漂哨（差分对账·确定性强制）——专治"队友前回合1500血肉盾、后回合300血脆皮"这类六维/HP 无据漂移。
  *
- * 思路对齐原版数据库：它的 NPC 六维是表里的单元格，没被 UPDATE 就字节级冻结。我们演化是"重生成"，
- * 所以改用**事后强制**：拿演化后的六维和"回合初基线"逐项比对——凡是变了、但本回合正文没给出理由的，一律退回基线。
+ * 拿演化后的六维和"回合初基线"逐项比对——凡是变了、但本回合正文没给出理由的，一律退回基线。
  * 幸运(luck)由 ensureNpcLuck 独占机械生成，不在此守，只守 力/敏/体/智/魅 这五维（HP 上限由体质驱动，守住即不再崩）。
  */
 
@@ -56,7 +55,7 @@ export function changedFields(base: any, next: any, fields: readonly string[]): 
   });
 }
 
-/** 字段级锁定（数据库引入①）：给一份 diff 加锁语义——
+/** 字段级锁定：给一份 diff 加锁语义——
     🔒锁定字段无视"有无正文理由"一律退回基线；未锁字段仍只在"无据"时退。返回最终要退回基线的字段名集。
     isFieldLocked 由调用方注入（负责拼锁键 + 查锁），本模块不耦合锁存储。 */
 export function revertSetWithLocks(base: any, cur: any, fields: readonly string[], justified: boolean, isFieldLocked: (f: string) => boolean): string[] {

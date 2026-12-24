@@ -51,7 +51,7 @@ export function maskApiKey(key: string): string {
 }
 
 /** 可被端点勾选排除的请求参数白名单——只有采样类参数可排。
- *  stream / model / messages / response_format 永不在列：stream:false 会招 204（Agent 铁律）、
+ *  stream / model / messages / response_format 永不在列：stream:false 会招 204、
  *  response_format 归约束生成的 aliasGuard 管。 */
 export const OMITTABLE_PARAMS = ['temperature', 'top_p', 'max_tokens', 'frequency_penalty', 'presence_penalty', 'seed'] as const;
 
@@ -66,7 +66,7 @@ export function applyOmitParams<T extends Record<string, unknown>>(body: T, omit
 }
 
 /* ── P1 协议层：OpenAI 兼容 / Anthropic 原生 / Gemini 原生 ＋ 多 Key 拆分 ─────────────
-   Agent 正文模式不接原生协议（tool_calls 协议差异大，httpTransport 仍 OpenAI 兼容 only）。 */
+*/
 
 export type ApiProtocol = 'openai' | 'anthropic' | 'gemini';
 export interface ProtocolApi { baseUrl: string; apiKey?: string; modelId?: string; maxTokens?: number; protocol?: string }
@@ -167,9 +167,17 @@ function geminiBody(oaiBody: Record<string, unknown>): Record<string, unknown> {
     if (m.role === 'system') { const t = partText(m.content); if (t) sys.push(t); continue; }
     const role: 'user' | 'model' = m.role === 'assistant' ? 'model' : 'user';
     const parts: any[] = [];
-    const t = partText(m.content);
-    if (t) parts.push({ text: t });
-    for (const img of partImages(m.content)) parts.push({ inlineData: { mimeType: img.mime, data: img.data } });
+    // 保留图文顺序，尤其是图片之后的本轮任务说明。
+    if (Array.isArray(m.content)) {
+      for (const part of m.content) {
+        if (part?.type === 'text' && part.text) parts.push({ text: String(part.text) });
+        if (part?.type === 'image_url') for (const img of partImages([part]))
+          parts.push({ inlineData: { mimeType: img.mime, data: img.data } });
+      }
+    } else {
+      const t = partText(m.content);
+      if (t) parts.push({ text: t });
+    }
     if (!parts.length) continue;
     const last = contents[contents.length - 1];
     if (last && last.role === role) last.parts.push(...parts);
@@ -184,6 +192,14 @@ function geminiBody(oaiBody: Record<string, unknown>): Record<string, unknown> {
   if (oaiBody.seed != null && Number.isFinite(Number(oaiBody.seed))) gen.seed = Number(oaiBody.seed);
   if (oaiBody.frequency_penalty != null && Number.isFinite(Number(oaiBody.frequency_penalty))) gen.frequencyPenalty = Number(oaiBody.frequency_penalty);
   if (oaiBody.presence_penalty != null && Number.isFinite(Number(oaiBody.presence_penalty))) gen.presencePenalty = Number(oaiBody.presence_penalty);
+  const format = oaiBody.response_format as { type?: string; json_schema?: { schema?: object } } | undefined;
+  if (format?.type === 'json_schema' || format?.type === 'json_object') {
+    gen.responseMimeType = 'application/json';
+    if (format.json_schema?.schema) gen.responseJsonSchema = format.json_schema.schema;
+  }
+  if (/gemini-3\.8-flash/i.test(String(oaiBody.model)) && ['low', 'medium', 'high'].includes(String(oaiBody.reasoning_effort))) {
+    gen.thinkingConfig = { thinkingLevel: String(oaiBody.reasoning_effort).toUpperCase() };
+  }
   const body: Record<string, unknown> = { contents };
   if (sys.length) body.systemInstruction = { parts: [{ text: sys.join('\n\n') }] };
   if (Object.keys(gen).length) body.generationConfig = gen;

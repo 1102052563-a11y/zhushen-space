@@ -1,16 +1,14 @@
+import QuickShelf from './QuickShelf';
 import { useMemo, useState } from 'react';
 import { useItems, gradeNameClass, type InventoryItem } from '../store/itemStore';
-import { ItemDetailModal, CAT_CFG } from './BackpackModal';
+import { CAT_CFG } from './ItemVisuals';
+import { DeferredItemDetail } from './DeferredItemDetail';
 
-/* 叙事区右下角「物品栏」浮窗（在右上角「在场人物」下方）：
-   - 简要列表，只显示物品名称（点击可看详情），不留图片位
-   - 顶部筛选：按分类下拉 + 已装备/未装备
-   - 可折叠；内部上下滚动 */
+/* 阅读栏只显示物品栏入口，展开后显示筛选和完整清单。 */
 type EquipFilter = 'all' | 'equipped' | 'bag';
 
 export default function ItemListPanel() {
   const items = useItems((s) => s.items);
-  const [collapsed, setCollapsed] = useState(false);
   const [cat, setCat] = useState<string>('all');
   const [equip, setEquip] = useState<EquipFilter>('all');
   const [detailItem, setDetailItem] = useState<InventoryItem | null>(null);
@@ -26,20 +24,8 @@ export default function ItemListPanel() {
   if (items.length === 0) return null;
 
   return (
-    <div className="absolute bottom-3 right-3 z-30 w-[200px] select-none">
-      <div className="rounded-xl border border-edge/70 bg-void/85 backdrop-blur-sm shadow-[0_4px_24px_rgba(0,0,0,0.5)] overflow-hidden">
-        <button
-          onClick={() => setCollapsed((c) => !c)}
-          className="w-full flex items-center gap-1.5 px-2.5 py-1.5 border-b border-edge/60 bg-panel/80 hover:bg-panel transition-colors"
-        >
-          <span className="text-[12px]">🎒</span>
-          <span className="text-[12px] font-mono text-dim/80 flex-1 text-left">物品栏</span>
-          <span className="text-[11px] font-mono text-amber-300/70">{filtered.length}</span>
-          <span className="text-[10px] text-dim/50">{collapsed ? '▸' : '▾'}</span>
-        </button>
-
-        {!collapsed && (
-          <>
+    <>
+      <QuickShelf icon="bag" name="物品栏" count={items.length}>
             {/* 筛选 */}
             <div className="flex gap-1 px-1.5 py-1.5 border-b border-edge/50">
               <select
@@ -61,6 +47,7 @@ export default function ItemListPanel() {
               </select>
             </div>
 
+            {filtered.length !== items.length && <div className="px-3 py-1 text-xs text-dim">筛选结果 {filtered.length} / {items.length}</div>}
             {/* 名称列表 */}
             <div className="overflow-y-auto py-1 onscene-scroll" style={{ maxHeight: 220 }}>
               {filtered.length === 0 ? (
@@ -70,7 +57,7 @@ export default function ItemListPanel() {
                   const dot = (CAT_CFG[it.category as keyof typeof CAT_CFG] ?? CAT_CFG['其他物品']).dot;
                   return (
                     <button
-                      key={it.id}
+                      key={it.id} data-open-detail
                       onClick={() => setDetailItem(it)}
                       className="w-full flex items-center gap-2 px-2.5 py-1 text-left hover:bg-god/5 transition-colors"
                       title={it.name}
@@ -83,11 +70,9 @@ export default function ItemListPanel() {
                 })
               )}
             </div>
-          </>
-        )}
-      </div>
+      </QuickShelf>
 
-      {detailItem && <ItemDetailModal item={detailItem} onClose={() => setDetailItem(null)} />}
-    </div>
+      {detailItem && <DeferredItemDetail item={detailItem} onClose={() => setDetailItem(null)} />}
+    </>
   );
 }

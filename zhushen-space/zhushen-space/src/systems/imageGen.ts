@@ -1,24 +1,30 @@
+import { reportGenerationFailure } from './generationDiagnostics';
 import { useImageGen, imageProxyValue, type ImgService, type NaiConfig, type OpenAIImgConfig, type ComfyConfig } from '../store/imageGenStore';
 import { isDesktop } from '../platform';
 import { modelFetch } from '../platform/network';
 import { useImageBusy } from '../store/imageBusyStore';
+import { googleImage, googleRequest, imagesRequest, nativeGoogle } from './imageModels';
+import { applyPortraitDna } from './imageDnaProfile';
 import { activeOutfit } from './outfit';
 import type { OutfitRecord } from '../store/outfitStore';
 import { chatCompletionsUrl } from './apiUrl';
 
 /* ════════════════════════════════════════════
    生图统一入口：generateImage(service, {prompt,...}) → dataURL
-   支持 NAI(zip解码) / OpenAI·Gemini·自定义(/images/generations) / ComfyUI(提交→轮询→取图)
+   支持 NAI(zip解码) / Images API / Gemini 原生 / ComfyUI(提交→轮询→取图)
    见 生图功能-集成指导.md
 ════════════════════════════════════════════ */
 
+interface ImageEvidence { status?: number; reply?: string }
 export interface GenOpts {
+  /** 本次请求私有的错误上下文，不随提示词发送。 */
+  evidence?: ImageEvidence;
   prompt: string;
   negative?: string;
   size?: string;          // "1024x1024"，留空用服务默认
   signal?: AbortSignal;
   label?: string;         // toast 标题（如「生成主角立绘」）
-  refImages?: string[];   // 参考图 dataURL 列表（仅 chatimg 多模态线使用：锁角色长相；其余服务忽略）
+  refImages?: string[];   // 参考图 dataURL 列表（chatimg，或用户选择启用的原生图像接口）
 }
 
 /* ───────── 通用工具 ───────── */
@@ -47,6 +53,7 @@ function withTimeout(signal: AbortSignal | undefined, timeoutSec: number): { sig
 /* 把 fetch 的原生 TypeError("Failed to fetch") 翻译成可定位的中文说明。
    fetch 抛 TypeError = 请求根本没送达（非 HTTP 错误码）：跨域(CORS) / 混合内容 / 地址不通 / 被拦截。*/
 async function safeFetch(url: string, init: RequestInit): Promise<Response> {
+  if (init.signal?.aborted) throw new Error('图片请求超时/被取消');
   try {
     return await modelFetch(url, init);
   } catch (e: any) {
@@ -82,9 +89,10 @@ function htmlBlockMsg(label: string, status: number, cf: boolean): string {
 }
 
 /* 把失败响应(res.ok=false)转成人话：HTML/挑战页给可操作提示；否则回落到原始 body 片段（真·接口 JSON 报错，如额度/模型名错误）。 */
-async function httpFailMsg(res: Response, label: string): Promise<string> {
+async function httpFailMsg(res: Response, label: string, evidence?: ImageEvidence): Promise<string> {
   let body = '';
   try { body = (await res.text()).trim(); } catch { /* ignore */ }
+  if (evidence) { evidence.status = res.status; evidence.reply = body; }
   const { html, cf } = bodyIsHtml(body);
   if (html || cf) return htmlBlockMsg(label, res.status, cf);
   return `${label} (${res.status}): ${body.slice(0, 160)}`;
@@ -92,23 +100,41 @@ async function httpFailMsg(res: Response, label: string): Promise<string> {
 
 /* 读响应体为 JSON：若是 HTML/拦截页（哪怕 HTTP 200·代理/网关返回网页）就抛人话错误——
    不再让 res.json() 甩出 "Unexpected token '<', \"<!doctype\"... is not valid JSON"。 */
-async function readImgJson(res: Response, label: string): Promise<any> {
+async function readImgJson(res: Response, label: string, evidence?: ImageEvidence): Promise<any> {
   const body = (await res.text()).trim();
+  if (evidence) { evidence.status = res.status; evidence.reply = body; }
   const { html, cf } = bodyIsHtml(body);
   if (html || cf) throw new Error(htmlBlockMsg(label, res.status, cf));
   try { return JSON.parse(body); }
   catch { throw new Error(`${label} (HTTP ${res.status})：接口返回的不是合法 JSON：${body.slice(0, 160) || '(空响应)'}`); }
 }
 
+// 排队和轮询也属于请求。取消时立即释放定时器，避免旧任务占用间隔、排到下一局再发请求。
+function imageDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new Error('图片请求超时/被取消')); return; }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(new Error('图片请求超时/被取消'));
+    }
+    signal?.addEventListener('abort', cancel, { once: true });
+  });
+}
+
 /* ───────── NAI 全局串行限速门 ───────── */
 /* NAI 同时/过快请求会失败（429/超时）。所有 NAI 请求排队串行，且相邻请求至少间隔 queueGapSec 秒。*/
 let naiChain: Promise<unknown> = Promise.resolve();
 let lastNaiAt = 0;
-function naiGate(gapSec: number): Promise<void> {
+function naiGate(gapSec: number, signal?: AbortSignal): Promise<void> {
   const gapMs = Math.max(0, (gapSec || 0) * 1000);
   const run = naiChain.then(async () => {
     const wait = Math.max(0, lastNaiAt + gapMs - Date.now());
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    if (wait > 0) await imageDelay(wait, signal);
+    if (signal?.aborted) throw new Error('图片请求超时/被取消');
     lastNaiAt = Date.now();
   });
   naiChain = run.catch(() => {});
@@ -150,20 +176,19 @@ function proxifyImg(proxy: string | undefined, realUrl: string): string {
   return p.replace(/\/+$/, '') + '/' + realUrl.replace(/^https?:\/\//i, '');
 }
 
-async function downloadImage(url: string, signal: AbortSignal): Promise<string> {
+async function downloadImage(url: string, signal: AbortSignal, evidence?: ImageEvidence): Promise<string> {
   // 图片地址可能指向第三方存储，只带取消信号，不沿用生图请求的凭证。
   const res = await safeFetch(url, { method: 'GET', signal });
   if (!res.ok) {
-    await res.body?.cancel();
-    throw new Error(`图片下载失败 (${res.status})`);
+    throw new Error(await httpFailMsg(res, '图片下载失败', evidence));
   }
   return u8ToDataUrl(new Uint8Array(await res.arrayBuffer()), res.headers.get('content-type') || undefined);
 }
 
-function downloadGeneratedImage(cfg: OpenAIImgConfig, url: string, signal: AbortSignal): Promise<string> {
+function downloadGeneratedImage(cfg: OpenAIImgConfig, url: string, signal: AbortSignal, evidence?: ImageEvidence): Promise<string> {
   if (url.startsWith('data:image/')) return Promise.resolve(url);
   if (isDesktop() && !/^https?:\/\//i.test(url)) throw new Error('图片下载地址必须为 HTTP(S)');
-  return downloadImage(proxifyImg(imageProxyValue(cfg), url), signal);
+  return downloadImage(proxifyImg(imageProxyValue(cfg), url), signal, evidence);
 }
 /* NAI 返回 ZIP。仿 fanren 的正规 ZIP 解析：先读「中央目录」(尺寸/压缩方式最可靠，即便本地头因数据描述符把大小写成0也不受影响)，
    再退化扫「本地文件头」；按文件名后缀挑图、按压缩方式还原(0=stored 直接用 / 8=deflate-raw 解压)。比启发式扫描稳得多。*/
@@ -235,9 +260,10 @@ async function genNai(cfg: NaiConfig, o: GenOpts): Promise<string> {
   const negative = ((o.negative && o.negative.trim()) ? o.negative : (cfg.negativePrompt || '')).trim();
   console.log(`[NAI] 最终正向(含画师串):\n${positive}\n[NAI] 最终负向:\n${negative || '（空）'}`);
   const [w, h] = (o.size || `${cfg.width}x${cfg.height}`).split(/[x×*]/).map((n) => parseInt(n) || 1024);
-  const isV4 = /^nai-diffusion-4(?:-|$)/i.test(cfg.model);
+  const model = cfg.model.trim() || 'nai-diffusion-4-5-full';
+  const v5 = /^nai-diffusion-5(?:-|$)/i.test(model);
   const params: Record<string, unknown> = {
-    params_version: 3, width: w, height: h, steps: cfg.steps || 28,
+    params_version: v5 ? 4 : 3, width: w, height: h, steps: cfg.steps || 28,
     scale: cfg.promptGuidance ?? 5, sampler: cfg.sampler || 'k_dpmpp_2m_sde',
     n_samples: 1, ucPreset: 0, qualityToggle: true, sm: false, sm_dyn: false,
     dynamic_thresholding: false, controlnet_strength: 1, legacy: false,
@@ -245,26 +271,32 @@ async function genNai(cfg: NaiConfig, o: GenOpts): Promise<string> {
     cfg_rescale: cfg.promptGuidanceRescale ?? 0, uncond_scale: cfg.undesiredContentStrength ?? 1,
     prompt: positive,
   };
-  if (isV4) {
+  if (v5 || /^nai-diffusion-4(?:-|$)/i.test(model)) {
     params.v4_prompt = { use_coords: false, use_order: false, caption: { base_caption: positive, char_captions: [] } };
     params.v4_negative_prompt = { use_coords: false, use_order: false, caption: { base_caption: negative, char_captions: [] } };
   }
-  if (negative) params.negative_prompt = negative;
+  if (negative || v5) params.negative_prompt = negative;
   if (cfg.seed.trim()) params.seed = parseInt(cfg.seed) || 0;
   if (cfg.sampler === 'k_euler_ancestral') { params.deliberate_euler_ancestral_bug = false; params.prefer_brownian = true; }
 
   // 限速门：开启队列时，相邻 NAI 请求至少间隔 queueGapSec 秒，避免一次性太多调用失败
-  if (cfg.queueEnabled) await naiGate(cfg.queueGapSec);
+  if (cfg.queueEnabled) await naiGate(cfg.queueGapSec, o.signal);
   const { signal, clear } = withTimeout(o.signal, cfg.timeoutSec);
   try {
     const { url: fetchUrl, headers: proxyHeaders } = applyProxy(imageProxyValue(cfg), url);
     const res = await safeFetch(fetchUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...proxyHeaders },
-      body: JSON.stringify({ input: positive, model: cfg.model || 'nai-diffusion-4-5-full', action: 'generate', parameters: params }),
+      body: JSON.stringify({ input: positive, model, action: 'generate', parameters: params }),
       signal,
     });
-    if (!res.ok) throw new Error(await httpFailMsg(res, 'NAI 生图失败'));
+    if (!res.ok) throw new Error(await httpFailMsg(res, 'NAI 生图失败', o.evidence));
+    if (res.headers.get('content-type')?.includes('application/json')) {
+      const data = await readImgJson(res, 'NAI 生图失败', o.evidence);
+      const encoded = data.images?.[0]?.image;
+      if (typeof encoded === 'string' && encoded) return 'data:image/png;base64,' + encoded;
+      throw new Error('NAI 未返回图片');
+    }
     let buf: ArrayBuffer;
     try {
       buf = await res.arrayBuffer();
@@ -277,26 +309,29 @@ async function genNai(cfg: NaiConfig, o: GenOpts): Promise<string> {
   } finally { clear(); }
 }
 
-/* ───────── OpenAI / Gemini / 自定义（/images/generations）───────── */
-async function genOpenAI(cfg: OpenAIImgConfig, o: GenOpts): Promise<string> {
+/* 原生 Gemini 和 Images API 各自组装参数，沿用同一套超时、代理和取消逻辑。 */
+async function genImageApi(service: 'openai' | 'custom' | 'gemini', cfg: OpenAIImgConfig, o: GenOpts): Promise<string> {
   const key = cleanToken(cfg.apiKey);
-  if (!cfg.baseUrl || !key) throw new Error('请先在「生图API配置」填写图片接口地址与 Key');
-  const body: Record<string, unknown> = {
-    model: cfg.model, prompt: o.prompt, size: o.size || cfg.size || '1024x1024',
-    quality: cfg.quality || 'high', n: 1,
-  };
+  if (!cfg.baseUrl.trim() || !key) throw new Error('请先在「生图API配置」填写图片接口地址与 Key');
+  const google = service === 'gemini' && nativeGoogle(cfg);
+  const { url, body } = google ? googleRequest(cfg, o) : imagesRequest(cfg, o, service);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (google) headers['x-goog-api-key'] = key;
+  else headers.Authorization = 'Bearer ' + key;
   const { signal, clear } = withTimeout(o.signal, 600);
   try {
-    const realUrl = cfg.baseUrl.replace(/\/$/, '') + '/images/generations';
-    const res = await safeFetch(proxifyImg(imageProxyValue(cfg), realUrl), {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify(body), signal,
+    const res = await safeFetch(proxifyImg(imageProxyValue(cfg), url), {
+      method: 'POST', headers, body: JSON.stringify(body), signal,
     });
-    if (!res.ok) throw new Error(await httpFailMsg(res, '图片生成失败'));
-    const data = await readImgJson(res, '图片生成失败');
+    if (!res.ok) throw new Error(await httpFailMsg(res, '图片生成失败', o.evidence));
+    const data = await readImgJson(res, '图片生成失败', o.evidence);
+    if (google) return googleImage(data);
     const item = data.data?.[0] ?? {};
-    if (item.b64_json) return `data:image/png;base64,${item.b64_json}`;
-    if (item.url) return await downloadGeneratedImage(cfg, item.url, signal);
+    if (item.b64_json) {
+      const type = data.output_format === 'jpeg' ? 'jpeg' : data.output_format === 'webp' ? 'webp' : 'png';
+      return `data:image/${type};base64,${item.b64_json}`;
+    }
+    if (item.url) return await downloadGeneratedImage(cfg, item.url, signal, o.evidence);
     throw new Error('图片接口未返回图像数据');
   } finally { clear(); }
 }
@@ -349,9 +384,9 @@ async function genChatImg(cfg: OpenAIImgConfig, o: GenOpts): Promise<string> {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
       body: JSON.stringify(body), signal,
     });
-    if (!res.ok) throw new Error(await httpFailMsg(res, '多模态出图失败'));
-    const data = await readImgJson(res, '多模态出图失败');
-    return await downloadGeneratedImage(cfg, extractChatImage(data), signal);
+    if (!res.ok) throw new Error(await httpFailMsg(res, '多模态出图失败', o.evidence));
+    const data = await readImgJson(res, '多模态出图失败', o.evidence);
+    return await downloadGeneratedImage(cfg, extractChatImage(data), signal, o.evidence);
   } finally { clear(); }
 }
 
@@ -378,17 +413,17 @@ async function genComfy(cfg: ComfyConfig, o: GenOpts & { signal: AbortSignal }):
   try { wf = injectWorkflow(cfg, o); } catch { throw new Error('ComfyUI 工作流 JSON 解析失败，请检查格式'); }
   const clientId = 'zhushen_' + Math.random().toString(36).slice(2);
   const sub = await safeFetch(`${base}/prompt`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: wf, client_id: clientId }), signal: o.signal });
-  if (!sub.ok) throw new Error(await httpFailMsg(sub, 'ComfyUI 提交失败'));
-  const promptId = (await readImgJson(sub, 'ComfyUI 提交失败')).prompt_id;
+  if (!sub.ok) throw new Error(await httpFailMsg(sub, 'ComfyUI 提交失败', o.evidence));
+  const promptId = (await readImgJson(sub, 'ComfyUI 提交失败', o.evidence)).prompt_id;
   if (!promptId) throw new Error('ComfyUI 未返回 prompt_id');
   const interval = Math.min(10000, Math.max(250, cfg.pollIntervalMs || 1200));
   const deadline = cfg.timeoutSec > 0 ? Date.now() + cfg.timeoutSec * 1000 : Infinity;
   while (Date.now() < deadline) {
     if (o.signal.aborted) throw new Error('已取消');
-    await new Promise((r) => setTimeout(r, interval));
+    await imageDelay(interval, o.signal);
     const h = await safeFetch(`${base}/history/${encodeURIComponent(promptId)}`, { signal: o.signal });
-    if (!h.ok) { await h.body?.cancel(); continue; }
-    const hist = await readImgJson(h, 'ComfyUI 查询失败');
+    if (!h.ok) { await httpFailMsg(h, 'ComfyUI 查询失败', o.evidence); continue; }
+    const hist = await readImgJson(h, 'ComfyUI 查询失败', o.evidence);
     const entry = hist[promptId];
     const outputs = entry?.outputs ?? {};
     for (const node of Object.values(outputs) as any[]) {
@@ -398,7 +433,7 @@ async function genComfy(cfg: ComfyConfig, o: GenOpts & { signal: AbortSignal }):
         v.searchParams.set('filename', img.filename);
         if (img.subfolder) v.searchParams.set('subfolder', img.subfolder);
         if (img.type) v.searchParams.set('type', img.type);
-        return downloadImage(v.toString(), o.signal);
+        return downloadImage(v.toString(), o.signal, o.evidence);
       }
     }
     const st = entry?.status;
@@ -478,9 +513,10 @@ export function buildPortraitPrompt(f: {
   outfitOverride?: OutfitRecord | null;  // 👗🎨 试衣间：直接指定一套穿搭（优先于 charId 的激活穿搭——不必激活即可预览任意一套）
 }): string {
   const s = useImageGen.getState();
+  f = applyPortraitDna(f);
   const outfit = f.outfitOverride ?? activeOutfit(f.charId);   // 👗 试衣指定套 > 衣柜激活套；都无=null（回退装备栏/外观）
   const base = (f.baseAppearance ?? '').trim();   // 基底外观：所有路径都要带上
-  const equip = (f.equipment ?? '').trim();       // 已装备的衣着/武器：机械读取，比"外观描述里的穿着"可靠
+  const equip = outfit ? '' : (f.equipment ?? '').trim();       // 已装备的衣着/武器：机械读取，比"外观描述里的穿着"可靠
   // 形态：显式设定优先；留空(自动)则按外观/容貌/标签兜底识别（修"AI 召唤物没标形态→默认人形→强套1girl长四肢"）
   const bt = (f.bodyType || '').trim() || inferBodyType([f.race, f.baseAppearance, f.appearance, f.appearanceDetails, f.npcTag].map((x) => x || '').join(' '));
   const humanoid = !bt || bt === '人形';
@@ -489,14 +525,14 @@ export function buildPortraitPrompt(f: {
 
   // —— 非人形（召唤物/野兽/怪物）：走专用「生物」框架，绕开人形肖像（无 1girl、无半身肖像、无人脸五官）——
   if (!humanoid) {
-    const creatureDesc = [base, f.race, f.appearance, f.appearanceDetails].map((x) => (x || '').trim()).filter(Boolean).join('，');
+    const creatureDesc = [base, f.race, f.appearance, f.appearanceDetails, imageTags, outfit?.desc || equip].map((x) => (x || '').trim()).filter(Boolean).join('，');
     if (!tagSvc) {
       // 自然语言模型(gpt-image-2/Gemini/自定义)：明确"只有一只非人生物、无人类无人脸"
       return `请生成一张【${bt === '兽形' ? '兽形·野兽/动物' : '非人形·怪物/生物'}】的全身概念图。画面**只有这一只生物本体**，**绝对没有任何人类、没有人形身体、没有人类面孔与五官**（这不是人、也不是拟人化角色，是一只纯粹的${bt === '兽形' ? '野兽/动物' : '非人生物/怪物'}）。生物外观（严格据此，绝不要套成人形）：${creatureDesc || '（按设定）'}。构图：完整展示生物全貌(full body)，背景简洁只作氛围。${s.styleGuide || ''}`.trim();
     }
     // 标签模型(NAI/ComfyUI)：生物 tag，不加 1girl/1boy；用 no humans / monster / full body 框定
     const subj = bt === '兽形' ? 'no humans, solo, full body, animal, creature, feral' : 'no humans, solo, full body, monster, creature, eldritch';
-    const parts = [subj, imageTags, base, f.race, f.appearance, f.appearanceDetails].map((x) => (x || '').trim()).filter(Boolean);
+    const parts = [subj, imageTags, base, f.race, f.appearance, f.appearanceDetails, outfit?.imageTags || outfit?.desc || equip].map((x) => (x || '').trim()).filter(Boolean);
     if (s.portraitPositive.trim()) parts.push(s.portraitPositive.trim());
     return parts.join(', ');
   }
@@ -509,7 +545,7 @@ export function buildPortraitPrompt(f: {
         .replaceAll('${age}', f.age || '')
         .replaceAll('${tier}', f.tier || '')
         .replaceAll('${appearance}', [f.race, base, f.appearance, f.profession].filter(Boolean).join('，') || '（按设定）')
-        .replaceAll('${appearance_details}', [f.race, base, f.appearanceDetails || f.appearance].filter(Boolean).join('，') || '（按设定）')
+        .replaceAll('${appearance_details}', t.includes('${appearance}') ? (f.appearanceDetails && f.appearanceDetails !== f.appearance ? f.appearanceDetails : '见基础外貌') : [f.race, base, f.appearanceDetails || f.appearance].filter(Boolean).join('，') || '（按设定）')
         .replaceAll('${attire}', outfit?.desc || equip || f.attire || '（按设定）')   // 钦定穿搭 > 装备栏真实穿戴 > 外观里的穿着
         .replaceAll('${equipment}', equip || '（无特别装备）')
         .replaceAll('${装备}', equip || '（无特别装备）')
@@ -554,22 +590,6 @@ export function buildEquipPrompt(item: { name?: string; category?: string; grade
     .replaceAll('${portrait_style}', '');
 }
 
-/* 🧭 由地图节点档案 + 地点模板拼地点生图提示词（OpenAI/Gemini 等自然语言线；NAI/ComfyUI 走 genSceneTags） */
-export function buildScenePrompt(p: { worldName?: string; regionName?: string; name?: string; kind?: string; tags?: string[]; danger?: number; note?: string }): string {
-  const s = useImageGen.getState();
-  const dg = Math.max(0, Math.min(5, p.danger ?? 0));
-  const mood = ['安全平和', '大体安全', '略有戒备', '暗藏危险', '高度危险·压抑', '致命之地·死地'][dg];
-  return s.sceneTemplate
-    .replaceAll('${world_name}', p.worldName ?? '')
-    .replaceAll('${region_name}', p.regionName ?? '')
-    .replaceAll('${place_name}', p.name ?? '')
-    .replaceAll('${place_kind}', p.kind === 'region' ? '大区域' : '场所')
-    .replaceAll('${place_tags}', (p.tags ?? []).join('、'))
-    .replaceAll('${place_mood}', `危险度${dg}（${mood}）`)
-    .replaceAll('${place_note}', p.note ?? '')
-    .replaceAll('${style_guide}', s.styleGuide ?? '');
-}
-
 /* 缩小图片 dataURL：头像/装备图存 localStorage，原图太大(1~3MB)会爆配额。
    **一律 canvas 重编码为小 JPEG**（顺带清掉 ZIP 解出的 PNG 可能带的尾部杂字节 → 修"格式不对"）。
    解码失败 = 图损坏 → **抛错**（绝不把这坨大数据塞进 localStorage，否则白占空间 + 爆配额）。*/
@@ -603,35 +623,62 @@ export async function shrinkDataUrl(dataUrl: string, maxDim = 1024, quality = 0.
 // 「停止生成全部变量」：模块级图片中止器。abortAllImageGen() 一调，正在进行的生图立即 abort，随后重置。
 let _stopImg = new AbortController();
 export function abortAllImageGen(): void { try { _stopImg.abort(); } catch { /* */ } _stopImg = new AbortController(); }
-function mergeStopSignal(sig?: AbortSignal): AbortSignal {
+function mergeStopSignal(sig?: AbortSignal) {
   const stop = _stopImg.signal;
-  if (!sig) return stop;
+  if (!sig) return { signal: stop, clear() {} };
   const ctrl = new AbortController();
-  for (const s of [sig, stop]) { if (s.aborted) { ctrl.abort(); return ctrl.signal; } s.addEventListener('abort', () => ctrl.abort(), { once: true }); }
-  return ctrl.signal;
+  const abort = () => ctrl.abort();
+  const sources = [sig, stop];
+  for (const source of sources) {
+    if (source.aborted) { abort(); break; }
+    source.addEventListener('abort', abort, { once: true });
+  }
+  return {
+    signal: ctrl.signal,
+    clear() { for (const source of sources) source.removeEventListener('abort', abort); },
+  };
 }
 
 export async function generateImage(service: ImgService, o: GenOpts): Promise<string> {
-  o = { ...o, signal: mergeStopSignal(o.signal) };   // 并入全局「停止生成」信号
-  const s = useImageGen.getState();
+  const request = mergeStopSignal(o.signal);
+  const evidence: ImageEvidence = {};
+  const start = Date.now();
   // 全局「生成中」提示 + 控制台日志（便于确认实际使用的提示词/画风）
-  useImageBusy.getState().start(o.label || '生成图片中…', (o.prompt || '').slice(0, 180));
+  const done = useImageBusy.getState().start(o.label || '生成图片中…', (o.prompt || '').slice(0, 180), request.signal);
   console.log(`[ImageGen] ${service} ${o.label || ''}\n提示词: ${o.prompt}`);
   try {
-    switch (service) {
-      case 'nai': return await genNai(s.nai, o);
-      case 'openai': return await genOpenAI(s.openai, o);
-      case 'gemini': return await genOpenAI(s.gemini, o);
-      case 'custom': return await genOpenAI(s.custom, o);
-      case 'chatimg': return await genChatImg(s.chatimg, o);
-      case 'comfy': {
-        const { signal, clear } = withTimeout(o.signal, s.comfy.timeoutSec);
-        try { return await genComfy(s.comfy, { ...o, signal }); }
-        finally { clear(); }
-      }
-      default: throw new Error('未知生图服务');
+    if (request.signal.aborted) throw new Error('图片请求超时/被取消');
+    const image = await requestImage(service, { ...o, signal: request.signal, evidence });
+    // 有的桌面请求在取消后仍会返回最后一包，解码图片时也可能已经切换进度。
+    if (request.signal.aborted) throw new Error('图片请求超时/被取消');
+    return image;
+  } catch (error) {
+    if (!request.signal.aborted) {
+      const state = useImageGen.getState();
+      const secrets = [state.nai?.apiToken, state.openai?.apiKey, state.gemini?.apiKey, state.custom?.apiKey, state.chatimg?.apiKey]
+        .filter((x): x is string => !!x).map(cleanToken);
+      reportGenerationFailure({ ...evidence, label: o.label || '图片生成', model: service, error,
+        ms: Date.now()-start, secrets, stage: evidence.status === 200 ? '响应' : '接口' });
     }
+    throw error;
   } finally {
-    useImageBusy.getState().done();
+    request.clear();
+    done();
+  }
+}
+
+function requestImage(service: ImgService, o: GenOpts): Promise<string> {
+  const s = useImageGen.getState();
+  switch (service) {
+    case 'nai': return genNai(s.nai, o);
+    case 'openai':
+    case 'gemini':
+    case 'custom': return genImageApi(service, s[service], o);
+    case 'chatimg': return genChatImg(s.chatimg, o);
+    case 'comfy': {
+      const { signal, clear } = withTimeout(o.signal, s.comfy.timeoutSec);
+      return genComfy(s.comfy, { ...o, signal }).finally(clear);
+    }
+    default: throw new Error('未知生图服务');
   }
 }

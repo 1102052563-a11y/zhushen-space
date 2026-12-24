@@ -21,6 +21,57 @@ fn restore(db: &mut Database) -> Result<Value> {
 }
 
 #[test]
+fn turn_point_round_trips_metadata_but_restore_applies_only_explicit_changes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(dir.path())?;
+    seed(&mut db);
+    let rows = run(&mut db, json!({"op":"messages"}))?["rows"].clone();
+    let marker = r#"{"before":1,"id":"branch-7","missing":["drpg-items","drpg-ledger"]}"#;
+    // 前端 compressWithMark('{"state":{"npcs":{}},"version":0}') 的实际结果，含末尾空格。
+    let compressed = concat!(
+        "LZ\u{1be1}\u{853}\u{407c}\u{881}\u{551}\u{d9}\u{203d}",
+        "\u{402e}\u{339}\u{4900}\u{c03}\u{4088}\u{2026}\u{75a0}",
+        "\u{13b8}\u{14c}\u{3fb}\u{1460}\u{32e}\u{2020}\u{20}"
+    );
+    let stores = json!({
+        "__turnPointV1": marker, "drpg-npc": compressed, "drpg-misc": "回退点原值"
+    });
+    let mut undo = save(&mut db, UNDO, false)?;
+    undo["slot"]["data"]["stores"] = stores.clone();
+    run(&mut db, undo)?;
+    let header = head(&mut db)?;
+    assert_eq!(header["stores"], stores);
+    assert_eq!(header["hasChat"], true);
+    assert!(header.get("messages").is_none());
+
+    run(
+        &mut db,
+        json!({"op":"messagesPatch","put":[{"id":11,"role":"user"}],"remove":[]}),
+    )?;
+    run(
+        &mut db,
+        json!({"op":"statePatch","changes":{
+            "drpg-items":"首次取得", "drpg-ledger":"未指定删除", "drpg-npc":"本轮更新"
+        }}),
+    )?;
+    // missing 由前端解析。只显式删除物品，未列入 changes 的账本应保留。
+    let request = json!({
+        "op":"restoreUndo","expected":history::version(&db.conn)?,"token":header["token"],
+        "changes":{"drpg-items":null,"drpg-npc":header["stores"]["drpg-npc"],"drpg-misc":"合并后"}
+    });
+    run(&mut db, request)?;
+    let states = run(&mut db, json!({"op":"states"}))?;
+    assert!(states.get("__turnPointV1").is_none());
+    assert!(states.get("drpg-items").is_none());
+    assert_eq!(states["drpg-ledger"], "未指定删除");
+    assert_eq!(states["drpg-npc"], compressed);
+    assert_eq!(states["drpg-misc"], "合并后");
+    assert_eq!(run(&mut db, json!({"op":"messages"}))?["rows"], rows);
+    assert_eq!(head(&mut db)?, header);
+    Ok(())
+}
+
+#[test]
 fn packing_and_embedding_preserve_images_and_skip_pending_drafts() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Database::open(dir.path())?;
@@ -31,7 +82,7 @@ fn packing_and_embedding_preserve_images_and_skip_pending_drafts() -> Result<()>
     run(
         &mut db,
         json!({"op":"messagesReplace","messages":[last,first,
-        {"id":10,"role":"assistant","agentDraft":"pending","content":"未结算"}]}),
+        {"id":10,"role":"assistant","narrativeDraft":"pending","content":"未结算"}]}),
     )?;
     let undo = save(&mut db, UNDO, false)?;
     assert_eq!(run(&mut db, undo)?, UNDO);
@@ -142,24 +193,20 @@ fn restore_checks_slot_and_timeline_and_rolls_back_all_tables_on_bad_row() -> Re
     )?;
     let mut check = restore(&mut db)?;
     assert_ne!(check["token"], stale["token"]);
-    db.conn.execute_batch(
-        "INSERT INTO agent_checkpoint VALUES(1, x'00',x'00');
-        INSERT INTO narrative_checkpoint VALUES(1,x'00',x'00');",
-    )?;
+    db.conn
+        .execute_batch("INSERT INTO narrative_checkpoint VALUES(1,x'00',x'00');")?;
     let checkpoint_count = |db: &Database| -> rusqlite::Result<i32> {
-        db.conn.query_row(
-            "SELECT (SELECT count(*) FROM agent_checkpoint) +
-            (SELECT count(*) FROM narrative_checkpoint)",
-            [],
-            |r| r.get(0),
-        )
+        db.conn
+            .query_row("SELECT count(*) FROM narrative_checkpoint", [], |r| {
+                r.get(0)
+            })
     };
     assert!(run(&mut db, stale)
         .unwrap_err()
         .to_string()
         .contains("已更新"));
     assert!(run(&mut db, check.clone()).is_err());
-    assert_eq!(checkpoint_count(&db)?, 2);
+    assert_eq!(checkpoint_count(&db)?, 1);
     assert_eq!(history::version(&db.conn)?, check["expected"]);
     assert_eq!(
         run(&mut db, json!({"op":"messages"}))?["rows"],

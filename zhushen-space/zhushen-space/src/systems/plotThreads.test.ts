@@ -1,57 +1,44 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { useTables } from '../store/tableStore';
-import { useTableJournal } from '../store/tableJournalStore';
 import { useMisc } from '../store/miscStore';
 import { applyMiscCommands } from './miscParser';
 import {
   collectStaleThreads, buildForeshadowDunning, buildTruthReinforcement, buildPlotGuardInjection, buildPlotStateBrief,
-  DUN_AGE, DUN_URGENT_AGE, DUN_MAX, TRUTH_PERIOD,
+  DUN_AGE, DUN_MAX, TRUTH_PERIOD,
 } from './plotThreads';
 
-/* 伏笔表行结构：[row_id, 伏笔, 埋下时间, 涉及对象, 状态, 预期回收, 说明]（content[0] 为表头行） */
-const HEADER = ['', '伏笔', '埋下时间', '涉及对象', '状态', '预期回收', '说明'];
-const row = (id: string, title: string, state: string, expect = ''): string[] => [id, title, '第1章', '某人', state, expect, ''];
-
-function seedForeshadow(rows: string[][]) {
-  useTables.setState((s) => ({
-    tables: {
-      ...s.tables,
-      foreshadowing: { ...(s.tables as Record<string, unknown>).foreshadowing as object, uid: 'foreshadowing', name: '伏笔表', content: [HEADER, ...rows] },
-    },
-  }) as never);
+const row = (id: string, title: string, state: string, expect = '') => ({ id, title, state, expect });
+function seedForeshadow(storyThreads: ReturnType<typeof row>[]) {
+  useMisc.setState({ storyThreads });
 }
-function seedJournal(list: { rowId: string; turn: number }[]) {
-  useTableJournal.setState({
-    entries: list.map((e, i) => ({
-      id: i + 1, turn: e.turn, uid: 'foreshadowing', sheetName: '伏笔表',
-      command: 'updateRow' as const, rowId: e.rowId, pos: 0, before: null, after: null,
-    })),
-  });
+function markChanges(changes: { id: string; turn: number }[]) {
+  useMisc.setState(s => ({ storyThreads: s.storyThreads.map(t => ({
+    ...t, touched: changes.filter(c => c.id === t.id).map(c => c.turn).sort((a,b) => b - a)[0],
+  })) }));
 }
 
 beforeEach(() => {
   seedForeshadow([]);
-  seedJournal([]);
+  markChanges([]);
   useMisc.setState({ truths: [] } as never);
 });
 
 describe('伏笔催收 collectStaleThreads / buildForeshadowDunning', () => {
   it('新鲜线头（账龄 < DUN_AGE）不催；无陈旧则整块为空串', () => {
     seedForeshadow([row('1', '黑袍人不摘兜帽', '埋下', '真身是未来主角')]);
-    seedJournal([{ rowId: '1', turn: 20 }]);
+    markChanges([{ id: '1', turn: 20 }]);
     expect(collectStaleThreads(20 + DUN_AGE - 1)).toHaveLength(0);
     expect(buildForeshadowDunning(20 + DUN_AGE - 1)).toBe('');
   });
 
   it('已回收/已废弃不催（即便账龄很老）', () => {
     seedForeshadow([row('1', '旧线', '已回收'), row('2', '弃线', '已废弃')]);
-    seedJournal([{ rowId: '1', turn: 1 }, { rowId: '2', turn: 1 }]);
+    markChanges([{ id: '1', turn: 1 }, { id: '2', turn: 1 }]);
     expect(collectStaleThreads(100)).toHaveLength(0);
   });
 
   it('★账龄 ≥DUN_AGE 开始催收：含行号/标题/账龄/预期回收，未到 URGENT 无废弃建议', () => {
     seedForeshadow([row('3', '神秘刀疤', '发展中', '刀疤来自宿敌')]);
-    seedJournal([{ rowId: '3', turn: 10 }]);
+    markChanges([{ id: '3', turn: 10 }]);
     const txt = buildForeshadowDunning(10 + DUN_AGE + 5);   // 账龄 20
     expect(txt).toContain('<伏笔催收>');
     expect(txt).toContain('[3]「神秘刀疤」');
@@ -60,17 +47,16 @@ describe('伏笔催收 collectStaleThreads / buildForeshadowDunning', () => {
     expect(txt).not.toContain('已废弃」**');
   });
 
-  it('★账龄 ≥DUN_URGENT_AGE 升级措辞（建议明确废弃）', () => {
-    seedForeshadow([row('4', '老债', '埋下')]);
-    seedJournal([{ rowId: '4', turn: 1 }]);
-    expect(buildForeshadowDunning(1 + DUN_URGENT_AGE)).toContain('建议本回合直接标「已废弃」');
+  it('旧线索只作叙事参考，不要求模型编辑存档', () => {
+    seedForeshadow([row('9', '渡口', '埋下')]);
+    expect(buildForeshadowDunning(200)).not.toContain('updateRow');
   });
 
   it('★日志无记录（超出留存期）按「久远」催收且视为最紧急', () => {
     seedForeshadow([row('5', '远古之谜', '埋下'), row('6', '近期线', '埋下')]);
-    seedJournal([{ rowId: '6', turn: 5 }]);   // 5 号无任何日志
+    markChanges([{ id: '6', turn: 5 }]);   // 5 号无任何日志
     const list = collectStaleThreads(5 + DUN_AGE);
-    expect(list[0].rowId).toBe('5');          // 久远排最前
+    expect(list[0].id).toBe('5');          // 久远排最前
     expect(list[0].age).toBeNull();
     expect(buildForeshadowDunning(5 + DUN_AGE)).toContain('久远');
   });
@@ -121,47 +107,18 @@ describe('组装 buildPlotGuardInjection', () => {
 });
 
 /* <剧情坐标>：约定表(进行中)+进程表 的正文级小摘要——此前四表只喂剧情指导，不开导演=白填（P2 读回）。 */
-describe('buildPlotStateBrief（剧情坐标·约定/进程读回正文）', () => {
-  const seedSheet = (uid: string, name: string, header: string[], rows: string[][]) =>
-    useTables.setState((s) => ({
-      tables: { ...s.tables, [uid]: { ...(s.tables as Record<string, unknown>)[uid] as object, uid, name, content: [header, ...rows] } },
-    }) as never);
-  const clearSheet = (uid: string, name: string, header: string[]) => seedSheet(uid, name, header, []);
-  const PACT_H = ['', '约定', '对象', '期限', '状态'];
-  const PROG_H = ['', '当前幕', '目标', '备注'];
-
-  beforeEach(() => {
-    clearSheet('pacts', '约定表', PACT_H);
-    clearSheet('progress', '进程表', PROG_H);
-  });
-
-  it('两表全空 → 空串（块不出现·零预算）', () => {
-    expect(buildPlotStateBrief()).toBe('');
-  });
-
-  it('★进行中约定进块；已完成/已作废被滤掉', () => {
-    seedSheet('pacts', '约定表', PACT_H, [
-      ['1', '三日后城门比武', '烈刀客', '第12回合', '进行中'],
-      ['2', '旧债', '钱庄', '', '已完成'],
-    ]);
-    const out = buildPlotStateBrief();
-    expect(out).toContain('剧情坐标');
-    expect(out).toContain('三日后城门比武');
-    expect(out).not.toContain('旧债');
-  });
-
-  it('进程表当前坐标进块，单格截断 40 字', () => {
-    seedSheet('progress', '进程表', PROG_H, [['1', '第二幕', 'X'.repeat(120), '']]);
-    const out = buildPlotStateBrief();
-    expect(out).toContain('第二幕');
-    expect(out).not.toContain('X'.repeat(41));
-  });
-
-  it('并入 buildPlotGuardInjection：有约定时多出一块、排最前', () => {
-    seedSheet('pacts', '约定表', PACT_H, [['1', '守夜之诺', '盲眼婆婆', '', '进行中']]);
-    const blocks = buildPlotGuardInjection(1);   // 非周期回合·无伏笔 → 只剩剧情坐标
-    expect(blocks).toHaveLength(1);
-    expect(blocks[0].content).toContain('守夜之诺');
+describe('本轮相关伏笔只出现一次', () => {
+  it('保留新线索，剔除已结事项和其他世界的线索', () => {
+    useMisc.setState({ worldName: '旧城', turnCount: 40, storyThreads: [
+      { ...row('1','渡口','埋下'), touched: 39 },
+      { ...row('2','旧债','已回收'), touched: 38 },
+      { ...row('3','别处','埋下'), world: '京城', touched: 37 },
+      { ...row('4','古井','埋下'), touched: 3 },
+    ] });
+    expect(buildPlotStateBrief()).toContain('渡口');
+    expect(buildPlotStateBrief()).not.toMatch(/旧债|别处|古井/);
+    expect(buildForeshadowDunning(40)).toContain('古井');
+    expect(buildForeshadowDunning(40)).not.toContain('渡口');
   });
 });
 

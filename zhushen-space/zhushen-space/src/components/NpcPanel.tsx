@@ -1,4 +1,5 @@
-import { useState, useEffect, lazy, Suspense } from 'react';
+import { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import { clearRosterRows, removableRows } from '../systems/rosterActions';
 import { useNpc, hasRealNpcName, type NpcRecord } from '../store/npcStore';
 import { isPetLike } from '../systems/petEvolution';   // 宠物/召唤物分流：默认档案排除宠物，petMode 只看宠物
 import { isDmableTag } from '../store/dmStore';
@@ -8,102 +9,51 @@ import { restoreSnapshot, aiSyncSnapshot } from '../systems/npcRestore';        
 import NpcDetail from './NpcDetail';
 const RelationGraphModal = lazy(() => import('./RelationGraph'));   // 🕸 全局关系图谱（懒加载·不进主 chunk）
 
-/* 好感度颜色 */
-function favorCls(v: number) {
-  if (v >= 60)  return 'text-rose-400';
-  if (v >= 30)  return 'text-amber-400';
-  if (v >= 0)   return 'text-slate-400';
-  if (v >= -30) return 'text-sky-400';
-  return 'text-blood';
-}
-
-function FavorBar({ value }: { value: number }) {
-  const pct  = Math.round(((value + 100) / 200) * 100);
-  const cls  = value >= 0 ? 'bg-rose-500/70' : 'bg-sky-500/70';
-  return (
-    <div className="relative h-1 w-full bg-void/60 rounded-full overflow-hidden">
-      <div className={`absolute inset-y-0 left-0 ${cls} rounded-full transition-all`} style={{ width: `${pct}%` }} />
-      <div className="absolute inset-y-0 left-1/2 w-px bg-edge/60" />
-    </div>
-  );
-}
-
-/* ── NPC 卡片（点击打开完整档案）── */
+import GameGlyph from './GameGlyph';
+import { NpcFace, NpcFavor, NpcGlyph } from './NpcVisuals';
 function NpcCard({ npc, onOpen, onDm, onToggleFriend, onManualUpdate, onRestore, onArchive, updating }: { npc: NpcRecord; onOpen: () => void; onDm?: (r: NpcRecord) => void; onToggleFriend?: (id: string, on: boolean) => void; onManualUpdate?: (id: string) => void; onRestore?: (id: string) => void; onArchive?: (id: string) => void; updating?: boolean }) {
-  const genderCls = npc.gender === '女' ? 'text-rose-400' : npc.gender === '男' ? 'text-sky-400' : 'text-dim/40';
   const itemCount = npc.items?.length ?? 0;
   const canDm = !!onDm && !npc.isDead && isDmableTag(npc.npcTag);
   const canFriend = !!onToggleFriend && !npc.isDead && isDmableTag(npc.npcTag);
 
-  return (
-    <div
-      onClick={onOpen}
-      role="button" tabIndex={0}
-      className={`w-full text-left rounded-xl border transition-all cursor-pointer ${
-        npc.onScene ? 'border-edge bg-panel hover:border-god/40' : 'border-edge/40 bg-panel/50 opacity-70 hover:opacity-100'
-      }`}
-    >
-      <div className="flex items-start gap-3 px-4 py-3">
-        <div className={`shrink-0 mt-0.5 w-9 h-9 rounded-lg flex items-center justify-center text-[13px] font-bold font-mono border overflow-hidden ${
-          npc.onScene ? 'border-god/40 text-god bg-god/5' : 'border-edge text-dim/40 bg-void'
-        }`}>
-          {/* 标准短ID(C1/G1/B1…)直接显示；非标准长ID(如 _Goblin_Ambusher)会撑爆方框，改用姓名首字 */}
-          {/^[A-Za-z]\d{1,3}$/.test(npc.id) ? npc.id : (npc.name?.trim()?.[0] ?? '·')}
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-sm font-semibold text-slate-100 truncate">{npc.name || npc.id}</span>
-            {npc.gender && <span className={`text-[12px] font-mono ${genderCls}`}>{npc.gender}</span>}
-            {npc.npcTag && <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-cyan-700/50 text-cyan-300/80 shrink-0">{npc.npcTag}</span>}
-            {npc.partyMember && <span className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-sky-500/50 text-sky-300/80 bg-sky-900/20 shrink-0" title="临时队友">队</span>}
-            {npc.isDead && <span className="text-[11px] font-mono text-blood ml-1">已死亡</span>}
-            {npc.archived && !npc.isDead && <span className="text-[11px] font-mono text-amber-400/70 ml-1">已归档</span>}
-            {!npc.onScene && !npc.archived && !npc.isDead && <span className="text-[11px] font-mono text-dim/40 ml-1">已离场</span>}
-          </div>
-          {npc.realm && (() => {
-            const full = npc.realm.split('|').join(' · ');
-            const t = normalizeTier(npc.realm);                        // 只给阶位名上特效，其余(Lv·身份)保持原色
-            return <div className="text-[12px] font-mono text-god/60 truncate mt-0.5">
-              {t && full.startsWith(t)
-                ? <><span className={`${tierFxClass(t)} font-bold`}>{t}</span>{full.slice(t.length)}</>
-                : full}
-            </div>;
-          })()}
-          {npc.review && <div className="text-[12px] text-amber-200/55 italic truncate mt-0.5">锐评·{npc.review}</div>}
-          <div className="mt-1.5 flex items-center gap-2">
-            <span className={`text-[12px] font-mono ${favorCls(npc.favor)}`}>好感 {npc.favor > 0 ? '+' : ''}{npc.favor}</span>
-            <div className="flex-1"><FavorBar value={npc.favor} /></div>
-          </div>
-        </div>
-        <div className="shrink-0 flex flex-col items-end gap-1 text-[11px] font-mono text-dim/40">
-          {!npc.onScene && onRestore && (
-            <button onClick={(e) => { e.stopPropagation(); onRestore(npc.id); }} title={npc.archived ? '重新上场（解除归档，拉回在场；档案完整保留，非删除）' : '重新上场（离场保留在档，随时召回，非删除）'}
-              className="px-1.5 py-0.5 rounded border border-god/40 text-god/80 hover:bg-god/10 transition-colors">↑ 上场</button>
-          )}
-          {!npc.archived && onArchive && (
-            <button onClick={(e) => { e.stopPropagation(); onArchive(npc.id); }} title="归档（玩家主动封存：收进归档区，不再参与离场自治/演化/正文召回，随时可重新上场，非删除）"
-              className="px-1.5 py-0.5 rounded border border-edge text-dim/60 hover:border-amber-600/50 hover:text-amber-400 transition-colors">↓ 归档</button>
-          )}
-          {itemCount > 0 && <span>🎒{itemCount}</span>}
-          {canDm && (
-            <button onClick={(e) => { e.stopPropagation(); onDm!(npc); }} title={`私信 ${npc.name || npc.id}`}
-              className="px-1.5 py-0.5 rounded border border-cyan-500/40 text-cyan-300/80 hover:bg-cyan-900/25 transition-colors">✉ 私信</button>
-          )}
-          {canFriend && (
-            <button onClick={(e) => { e.stopPropagation(); onToggleFriend!(npc.id, !npc.isFriend); }} title={npc.isFriend ? '移出好友栏' : '加为好友（每回合参与演化）'}
-              className={`px-1.5 py-0.5 rounded border transition-colors ${npc.isFriend ? 'border-amber-500/50 text-amber-300/90 bg-amber-900/15' : 'border-edge text-dim/50 hover:text-amber-300/80 hover:border-amber-500/40'}`}>{npc.isFriend ? '⭐ 已好友' : '☆ 好友'}</button>
-          )}
-          {onManualUpdate && !npc.isDead && (
-            <button onClick={(e) => { e.stopPropagation(); onManualUpdate(npc.id); }} disabled={updating} title="按最近一次正文，用 AI 单独更新该 NPC 的档案/属性/技能"
-              className="px-1.5 py-0.5 rounded border border-violet-500/40 text-violet-300/80 hover:bg-violet-900/25 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
-              {updating ? <><span className="animate-spin inline-block">◌</span> 更新中</> : '⟳ 更新'}
-            </button>
-          )}
-          <span className="text-god/40">查看›</span>
-        </div>
-      </div>
+  const realm = (npc.realm || '').split('|').join(' · ');
+  const tier = normalizeTier(npc.realm);
+  const role = npc.profession || npc.personality;
+  const tag = npc.isDead ? '已死亡' : npc.archived ? '已归档' : !npc.onScene ? '已离场' : '';
+  return <article className="nr-card">
+    <button className="nr-profile" onClick={onOpen}>
+      <NpcFace npc={npc} />
+      <span className="nr-copy">
+        <span className="nr-title">
+          <strong>{npc.name || npc.id}</strong>
+          {npc.npcTag && <small>{npc.npcTag}</small>}
+          {npc.partyMember && <small>队友</small>}
+          {tag && <small data-dead={npc.isDead}>{tag}</small>}
+        </span>
+        <span className="nr-meta">
+          {[npc.id, npc.gender, npc.profession].filter(Boolean).join(' · ')}
+        </span>
+        {(realm || role) && <span className="nr-meta" title={realm || role}>
+          {tier && realm.startsWith(tier)
+            ? <><span className={tierFxClass(tier)}>{tier}</span>{realm.slice(tier.length)}</>
+            : realm || role}
+        </span>}
+        <NpcFavor value={npc.favor} />
+      </span>
+      <NpcGlyph name="right" />
+      {npc.review && <span className="nr-review"><NpcGlyph name="quote" size={16}/><span>{npc.review}</span></span>}
+    </button>
+    <div className="nr-card-tools">
+      {itemCount > 0 && <span title="持有物品"><GameGlyph name="bag" size={15}/>{itemCount}</span>}
+      {canDm && <button onClick={() => onDm!(npc)} title={'私信 ' + (npc.name || npc.id)}><GameGlyph name="chat" size={15}/>私信</button>}
+      {canFriend && <button onClick={() => onToggleFriend!(npc.id, !npc.isFriend)} title={npc.isFriend ? '移出好友栏' : '加为好友（每回合参与演化）'}
+        aria-pressed={!!npc.isFriend}><NpcGlyph name="star" size={15}/>{npc.isFriend ? '已好友' : '好友'}</button>}
+      {!npc.onScene && onRestore && <button onClick={() => onRestore(npc.id)} title="重新上场并解除归档"><NpcGlyph name="restore" size={15}/>上场</button>}
+      {!npc.archived && onArchive && <button onClick={() => onArchive(npc.id)} title="封存档案，暂停演化和召回，可随时重新上场"><NpcGlyph name="store" size={15}/>归档</button>}
+      {onManualUpdate && !npc.isDead && <button onClick={() => onManualUpdate(npc.id)} disabled={updating}
+        title="按最近一次正文，用 AI 单独更新该角色的档案、属性和技能"><GameGlyph name="redo" size={15}/>{updating ? '更新中' : 'AI 更新'}</button>}
     </div>
-  );
+  </article>;
 }
 
 /* ════════════════════════════════════════════
@@ -111,7 +61,7 @@ function NpcCard({ npc, onOpen, onDm, onToggleFriend, onManualUpdate, onRestore,
    任何被删除/被合并掉的真实 NPC，消失前都在这里留了全量快照。此处可「找回」。
    ⚠ 模块级组件，绝不内联进主弹窗——内联会导致每次父组件重渲染就整个重挂（输入法/焦点全断）。
 ════════════════════════════════════════════ */
-function LibrarySection({ onRestored }: { onRestored: (id: string) => void }) {
+function LibrarySection({ query, onRestored }: { query: string; onRestored: (id: string) => void }) {
   const [snaps, setSnaps] = useState<NpcSnapshot[] | null>(null);
   const [busy, setBusy] = useState<string>('');
   const [msg, setMsg] = useState<string>('');
@@ -134,12 +84,8 @@ function LibrarySection({ onRestored }: { onRestored: (id: string) => void }) {
   }
   if (snaps.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center h-40 gap-3 text-dim/30 text-center px-6">
-        <span className="text-3xl opacity-30">📚</span>
-        <span className="text-sm font-mono">图书馆是空的。</span>
-        <span className="text-[12px] font-mono text-dim/40 leading-relaxed">
-          今后任何有名有姓的 NPC 被删除或被同名合并掉之前，都会在这里留一份完整快照（含技能/天赋/记忆/头像），永不自动清理。
-        </span>
+      <div className="nr-empty"><GameGlyph name="book" size={40}/><strong>暂无快照</strong>
+        <p>有姓名的 NPC 在删除或合并前会保留完整快照，可在这里找回。</p>
       </div>
     );
   }
@@ -147,9 +93,10 @@ function LibrarySection({ onRestored }: { onRestored: (id: string) => void }) {
   // 同名份数（供「删同名」批量清理：一次清掉反复入库的重复角色/战斗敌人）
   const nameCounts = new Map<string, number>();
   for (const s of snaps) nameCounts.set(s.name, (nameCounts.get(s.name) ?? 0) + 1);
-
+  const needle = query.toLowerCase().trim();
+  const matched = snaps.filter(s => (s.name + ' ' + s.npcId).toLowerCase().includes(needle));
   return (
-    <div className="space-y-2">
+    <div className="nr-library space-y-2">
       {/* 头部：总数 + 一键清空（不可恢复·二次确认） */}
       <div className="flex items-center gap-2 px-1 flex-wrap">
         <span className="text-[12px] font-mono text-dim/50 flex-1 min-w-[8rem]">
@@ -157,7 +104,7 @@ function LibrarySection({ onRestored }: { onRestored: (id: string) => void }) {
         </span>
         {!confirmClear ? (
           <button onClick={() => { setConfirmClear(true); setMsg(''); }} disabled={!!busy}
-            className="px-2 py-1 rounded text-[12px] font-mono border border-blood/40 text-blood/80 hover:bg-blood/10 disabled:opacity-40 transition-colors">🗑 清空全部</button>
+            className="px-2 py-1 rounded text-[12px] font-mono border border-blood/40 text-blood/80 hover:bg-blood/10 disabled:opacity-40 transition-colors">清空全部</button>
         ) : (
           <>
             <span className="text-[12px] font-mono text-blood/80">清空后不可恢复，确定？</span>
@@ -169,7 +116,8 @@ function LibrarySection({ onRestored }: { onRestored: (id: string) => void }) {
         )}
       </div>
       {msg && <div className="rounded-lg border border-god/30 bg-god/5 px-3 py-2 text-[12px] font-mono text-god/80">{msg}</div>}
-      {snaps.map((s) => {
+      {!matched.length && <div className="nr-empty"><strong>没有匹配的快照</strong></div>}
+      {matched.map((s) => {
         const dup = nameCounts.get(s.name) ?? 1;
         return (
         <div key={s.key} className="rounded-lg border border-edge bg-panel/60 px-3 py-2">
@@ -196,12 +144,12 @@ function LibrarySection({ onRestored }: { onRestored: (id: string) => void }) {
               }}
               title="确定性还原：档案 / 技能 / 天赋 / 记忆 / 头像原样写回；若已有同名档案会自动合并（丰满的那份当留存者）"
               className="px-2 py-1 rounded text-[12px] font-mono border border-god/40 text-god hover:bg-god/10 disabled:opacity-40 transition-colors"
-            >↩ 找回</button>
+            >找回</button>
             <button
               disabled={!!busy}
               onClick={async () => {
                 const cur = useNpc.getState().npcs[s.npcId];
-                if (!cur) { setMsg('当前没有同 ID 的档案可同步 —— 请先点「↩ 找回」'); return; }
+                if (!cur) { setMsg('当前没有同 ID 的档案可同步 —— 请先点「找回」'); return; }
                 setBusy(s.key);
                 setMsg('AI 同步中…');
                 const r = await aiSyncSnapshot(s, s.npcId);
@@ -210,7 +158,7 @@ function LibrarySection({ onRestored }: { onRestored: (id: string) => void }) {
               }}
               title="AI 提取同步：把这份旧快照里的历史/关系/感情线，融进当前那份同 ID 的档案（适合「当前是 AI 新建空壳」的情况）"
               className="px-2 py-1 rounded text-[12px] font-mono border border-edge text-dim hover:text-slate-200 disabled:opacity-40 transition-colors"
-            >{busy === s.key ? '◌ 处理中' : '✨ AI 同步'}</button>
+            >{busy === s.key ? '◌ 处理中' : 'AI 同步'}</button>
             <div className="flex-1" />
             {dup > 1 && (
               <button
@@ -218,14 +166,14 @@ function LibrarySection({ onRestored }: { onRestored: (id: string) => void }) {
                 onClick={() => void delByName(s.name, (snaps ?? []).filter((x) => x.name === s.name).map((x) => x.key))}
                 title={`删除全部「${s.name}」的 ${dup} 份快照（清理反复入库的重复角色 / 战斗敌人）`}
                 className="px-2 py-1 rounded text-[12px] font-mono border border-blood/30 text-blood/70 hover:bg-blood/10 disabled:opacity-40 transition-colors"
-              >{busy === 'name:' + s.name ? '◌ 删除中' : `🗑 删同名 ×${dup}`}</button>
+              >{busy === 'name:' + s.name ? '◌ 删除中' : `删同名 ×${dup}`}</button>
             )}
             <button
               disabled={!!busy}
               onClick={() => void delOne(s.key)}
               title="从图书馆删除这一份快照（只删这条·不影响当前存档里的同名角色）"
               className="px-2 py-1 rounded text-[12px] font-mono border border-blood/30 text-blood/70 hover:bg-blood/10 disabled:opacity-40 transition-colors"
-            >{busy === 'del:' + s.key ? '◌' : '🗑 删除'}</button>
+            >{busy === 'del:' + s.key ? '◌' : '删除'}</button>
           </div>
         </div>
         );
@@ -239,7 +187,6 @@ function LibrarySection({ onRestored }: { onRestored: (id: string) => void }) {
 ════════════════════════════════════════════ */
 export default function NpcPanel({ onClose, onDm, onManualUpdate, manualUpdatingId, onObserve, observingId, observations, onCultivate, petMode, initialSelectedId }: { onClose: () => void; onDm?: (r: NpcRecord) => void; onManualUpdate?: (id: string) => void; manualUpdatingId?: string | null; onObserve?: (id: string) => void; observingId?: string | null; observations?: Record<string, { text: string; turn: number }>; onCultivate?: (r: NpcRecord) => void; petMode?: boolean; initialSelectedId?: string }) {
   const npcs      = useNpc((s) => s.npcs);
-  const clearAll  = useNpc((s) => s.clearAll);
   const setFriend = useNpc((s) => s.setFriend);
   const upsertNpc = useNpc((s) => s.upsertNpc);
   const restoreNpc = (id: string) => upsertNpc(id, { onScene: true, archived: false });   // 重新上场（离场/归档皆拉回在场，解除归档；非删除）
@@ -264,9 +211,11 @@ export default function NpcPanel({ onClose, onDm, onManualUpdate, manualUpdating
   const [tab, setTab]           = useState<'on' | 'off' | 'arc' | 'lib'>('on');
   const [search, setSearch]     = useState('');
   const [tagFilter, setTagFilter] = useState<string>('');   // 标签筛选（空=全部）
-  const [confirmClear, setConfirmClear] = useState(false);
+  const confirmDialog = useRef<HTMLDialogElement>(null);
+  const [pendingClear, setPendingClear] = useState<NpcRecord[]>([]);
+  const [clearError, setClearError] = useState('');
   const [graphOpen, setGraphOpen] = useState(false);   // 🕸 关系图谱弹窗
-  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null);   // 📜 编年史互链点人名进来时直接落到该角色详情
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null);   // 从正文点击人名时直接落到该角色详情
 
   const selected = selectedId ? npcs[selectedId] : null;
 
@@ -275,149 +224,113 @@ export default function NpcPanel({ onClose, onDm, onManualUpdate, manualUpdating
   const displayed = (tab === 'on' ? onScene : tab === 'off' ? offScene : archived).filter((r) => {
     if (tagFilter && r.npcTag !== tagFilter) return false;
     if (!search) return true;
-    const q = search.toLowerCase();
+    const q = search.trim().toLowerCase();
     return (
-      r.name.toLowerCase().includes(q) ||
+      (r.name || '').toLowerCase().includes(q) ||
       r.id.toLowerCase().includes(q) ||
-      r.realm.toLowerCase().includes(q) ||
-      r.personality.toLowerCase().includes(q)
+      (r.realm || '').toLowerCase().includes(q) ||
+      (r.personality || '').toLowerCase().includes(q)
     );
   });
 
+  const pages = [
+    { id: 'on', label: '在场', count: onScene.length },
+    { id: 'off', label: '离场', count: offScene.length },
+    { id: 'arc', label: '归档', count: archived.length },
+    { id: 'lib', label: '图书馆' },
+  ] as const;
+  const title = petMode ? '宠物 / 召唤物' : 'NPC 档案';
+  const [libraryQuery, setLibraryQuery] = useState('');
+  const isLibrary = tab === 'lib';
+  const query = isLibrary ? libraryQuery : search;
+  const updateQuery = isLibrary ? setLibraryQuery : setSearch;
+  const canClear = (tab === 'on' || tab === 'off') && removableRows(displayed, !!petMode).length > 0;
+  const empty = search.trim() || tagFilter
+    ? '没有匹配的档案' : tab === 'arc' ? '暂无归档' : tab === 'off' ? '暂无离场记录' : petMode ? '暂无在场伙伴' : '当前无在场 NPC';
+  const hint = tab === 'arc' ? '已归档角色暂停演化与召回，可随时重新上场。'
+    : tab === 'off' ? '离场后仍会参与演化，归档后暂停。'
+    : petMode ? '在场的宠物与召唤物' : '当前场景中的人物';
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      <div className="w-full max-w-lg h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
-
-        {/* 标题栏 */}
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/60 text-lg">{petMode ? '🐾' : '📇'}</span>
-          <div>
-            <div className="text-sm font-bold text-slate-100">{petMode ? '宠物 / 召唤物' : 'NPC 档案'}</div>
-            <div className="text-[12px] font-mono text-dim/60">
-              在场 {onScene.length} · 离场 {offScene.length}{archived.length > 0 && <> · <span className="text-amber-400/70">归档 {archived.length}</span></>}
-            </div>
-          </div>
-          <div className="flex-1" />
-          {records.length > 0 && (
-            <button
-              onClick={() => setGraphOpen(true)}
-              title="关系图谱：把所有角色的人际关系（含对主角好感）画成一张网"
-              className="text-[12px] font-mono px-2 py-1 rounded border border-edge text-dim/50 hover:border-god/40 hover:text-god transition-colors"
-            >
-              🕸 图谱
-            </button>
-          )}
-          {records.length > 0 && (
-            <button
-              onClick={() => {
-                if (!confirmClear) { setConfirmClear(true); return; }
-                clearAll();
-                setConfirmClear(false);
-              }}
-              onBlur={() => setConfirmClear(false)}
-              className={`text-[12px] font-mono px-2 py-1 rounded border transition-colors ${
-                confirmClear
-                  ? 'border-blood/60 text-blood'
-                  : 'border-edge text-dim/40 hover:border-blood/40 hover:text-blood'
-              }`}
-            >
-              {confirmClear ? '确认清空' : '清空'}
-            </button>
-          )}
-          <button
-            onClick={onClose}
-            className="w-7 h-7 flex items-center justify-center rounded-lg border border-edge text-dim hover:text-blood hover:border-blood/40 transition-colors text-sm"
-          >
-            ✕
-          </button>
+    <div className="npc-roster fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center"
+      onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="nr-frame" role="dialog" aria-modal="true" aria-label={title}>
+        <header className="nr-header">
+          <span className="nr-medallion"><NpcGlyph name={petMode ? 'pet' : 'npc'} size={23}/></span>
+          <h2>{title}</h2>
+          {records.length > 0 && <button className="nr-action" onClick={() => setGraphOpen(true)} title="查看所有角色的人际关系">
+            <NpcGlyph name="graph"/>图谱
+          </button>}
+          <button onClick={onClose} className="nr-close" title="关闭" aria-label="✕"><GameGlyph name="close" size={19}/></button>
         </header>
 
-        {/* Tab + 搜索 */}
-        <div className="shrink-0 flex items-center gap-2 px-4 py-2 border-b border-edge bg-panel">
-          <div className="flex gap-1 p-0.5 bg-void rounded-lg border border-edge">
-            <button
-              onClick={() => setTab('on')}
-              className={`px-3 py-1 rounded text-[13px] font-mono transition-colors ${
-                tab === 'on' ? 'bg-god/10 text-god border border-god/30' : 'text-dim hover:text-slate-200'
-              }`}
-            >
-              在场 A 区 {onScene.length > 0 && <span className="ml-1 text-[11px] opacity-60">{onScene.length}</span>}
-            </button>
-            <button
-              onClick={() => setTab('off')}
-              className={`px-3 py-1 rounded text-[13px] font-mono transition-colors ${
-                tab === 'off' ? 'bg-god/10 text-god border border-god/30' : 'text-dim hover:text-slate-200'
-              }`}
-            >
-              离场 B 区 {offScene.length > 0 && <span className="ml-1 text-[11px] opacity-60">{offScene.length}</span>}
-            </button>
-            <button
-              onClick={() => setTab('arc')}
-              title="归档区：玩家主动封存的 NPC，不再参与离场自治 / 演化 / 正文召回，随时可「↑ 上场」拉回（非删除）"
-              className={`px-3 py-1 rounded text-[13px] font-mono transition-colors ${
-                tab === 'arc' ? 'bg-amber-500/10 text-amber-300 border border-amber-500/40' : 'text-dim hover:text-slate-200'
-              }`}
-            >
-              归档 {archived.length > 0 && <span className="ml-1 text-[11px] opacity-60">{archived.length}</span>}
-            </button>
-            <button
-              onClick={() => setTab('lib')}
-              title="图书馆：只进不出的档案库。任何有名有姓的 NPC 被删除/被同名合并掉之前，都在这里留了全量快照（含技能/天赋/记忆/头像），永不自动清理 —— 随时可找回"
-              className={`px-3 py-1 rounded text-[13px] font-mono transition-colors ${
-                tab === 'lib' ? 'bg-cyan-500/10 text-cyan-300 border border-cyan-500/40' : 'text-dim hover:text-slate-200'
-              }`}
-            >
-              📚 图书馆
-            </button>
+        <dialog ref={confirmDialog} aria-label="确认清空本页" onClose={() => setPendingClear([])}
+          className="m-auto p-4 w-[min(92vw,24rem)] max-h-[86dvh] overflow-y-auto border border-edge rounded-xl text-slate-100 bg-panel backdrop:bg-black/70">
+          <h2 className="font-bold">清空此页的 {pendingClear.length} 份{petMode ? '宠物或召唤物' : 'NPC'}档案？</h2>
+          <p className="my-2 text-xs text-dim">只删除以下档案和相关技能、记忆。其他名册、已归档和已封存的档案保留。</p>
+          <ul className="max-h-[28dvh] overflow-y-auto text-sm">
+            {pendingClear.map(row => <li key={row.id}>{row.name} · {row.id}</li>)}
+          </ul>
+          {clearError && <p role="alert" className="mt-2 text-sm text-blood">{clearError}</p>}
+          <div className="mt-3 flex justify-end gap-3">
+            <button className="px-3 py-2 border border-edge rounded" onClick={() => confirmDialog.current?.close()}>取消</button>
+            <button className="px-3 py-2 border border-blood/50 rounded text-blood" disabled={!!clearError} onClick={() => {
+              try {
+                if (!clearRosterRows(pendingClear, !!petMode)) return setClearError('档案已变化，请关闭窗口后重新确认。');
+                confirmDialog.current?.close();
+              } catch { setClearError('未能完成清空，请检查档案后重试。'); }
+            }}>确认删除</button>
           </div>
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索姓名/ID/阶位…"
-            className="flex-1 bg-void border border-edge rounded-lg px-3 py-1.5 text-[13px] font-mono text-slate-200 outline-none focus:border-god placeholder:text-dim/30"
-          />
+        </dialog>
+        <nav className="nr-pages" aria-label={title + '分类'}>
+          {pages.map(page => <button key={page.id} aria-pressed={tab === page.id}
+            onClick={() => setTab(page.id)}>
+            {page.label}
+            {'count' in page && <span>{page.count}</span>}
+          </button>)}
+        </nav>
+        <div className="nr-filters">
+          <label className="nr-query"><GameGlyph name="search"/>
+            <input value={query} onChange={e => updateQuery(e.target.value)}
+              aria-label={isLibrary ? '查找快照' : '查找档案'} placeholder={isLibrary ? '搜索快照姓名或 ID…' : '搜索姓名/ID/阶位…'} />
+            {query && <button type="button" onClick={() => updateQuery('')} aria-label="清除搜索"><GameGlyph name="close"/></button>}
+          </label>
+          {!isLibrary && <>
+            <div className="nr-tags" role="group" aria-label="角色标签">
+              {['', ...TAGS].map(tg => <button key={tg} aria-pressed={tagFilter === tg}
+                onClick={() => setTagFilter(tagFilter === tg ? '' : tg)}>{tg || '全部'}</button>)}
+            </div>
+            {deadCount > 0 && <button className="nr-dead" onClick={() => setShowDead(v => !v)} aria-pressed={showDead}
+              title="在各分区中同时显示已死亡的角色">已死亡 {deadCount}</button>}
+          </>}
         </div>
-
-        {/* 标签筛选 */}
-        <div className="shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge bg-panel/60 overflow-x-auto">
-          <span className="text-[11px] font-mono text-dim/40 shrink-0">标签</span>
-          <button onClick={() => setTagFilter('')}
-            className={`shrink-0 px-2 py-0.5 rounded text-[12px] font-mono border transition-colors ${tagFilter === '' ? 'border-god/40 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-200'}`}>全部</button>
-          {TAGS.map((tg) => (
-            <button key={tg} onClick={() => setTagFilter(tagFilter === tg ? '' : tg)}
-              className={`shrink-0 px-2 py-0.5 rounded text-[12px] font-mono border transition-colors ${tagFilter === tg ? 'border-cyan-600/60 text-cyan-300 bg-cyan-900/20' : 'border-edge text-dim hover:text-slate-200'}`}>{tg}</button>
-          ))}
-          {deadCount > 0 && (
-            <button onClick={() => setShowDead((v) => !v)}
-              title="显示/隐藏已死亡的 NPC。默认隐藏——角色在剧情里死亡会从列表消失（档案仍在、未删除），开启即可看回来。"
-              className={`shrink-0 ml-auto px-2 py-0.5 rounded text-[12px] font-mono border transition-colors ${showDead ? 'border-blood/60 text-blood bg-blood/10' : 'border-edge text-dim/60 hover:text-blood/80 hover:border-blood/40'}`}>
-              ☠ 已死亡 {deadCount}
-            </button>
-          )}
-        </div>
-
-        {/* NPC 列表 / 图书馆 */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {tab === 'lib' ? (
-            <LibrarySection onRestored={(id) => { setTab(npcs[id]?.onScene ? 'on' : 'off'); setSelectedId(id); }} />
+        <div key={tab} className="nr-body">
+          {isLibrary ? (
+            <LibrarySection query={libraryQuery} onRestored={id => { setTab(useNpc.getState().npcs[id]?.onScene ? 'on' : 'off'); setSelectedId(id); }} />
           ) : displayed.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-40 gap-3 text-dim/30">
-              <span className="text-3xl opacity-30">📇</span>
-              <span className="text-sm font-mono">
-                {records.length === 0
-                  ? 'NPC 档案为空。启用 NPC 演化后，AI 会自动建立档案。'
-                  : search
-                  ? '无匹配 NPC'
-                  : tab === 'on' ? '当前无在场 NPC' : tab === 'off' ? '当前无离场 NPC' : '归档区为空。在场/离场 NPC 卡片点「↓ 归档」即可封存。'}
-              </span>
+            <div className="nr-empty">
+              <NpcGlyph name={tab === 'arc' ? 'store' : petMode ? 'pet' : 'npc'} size={40}/>
+              <strong>{empty}</strong>
+              {search.trim() || tagFilter ? <button className="nr-action" onClick={() => { setSearch(''); setTagFilter(''); }}>重置筛选</button>
+                : <p>{tab === 'arc' ? '在角色卡片下方选择「归档」即可封存。' : records.length > 0 ? '可切换分区，查看其他档案。'
+                  : petMode ? '获得宠物或召唤物后，可以在这里查看并培养。' : '启用 NPC 演化后，遇见的角色会在这里建立档案。'}</p>}
             </div>
           ) : (
-            displayed.map((npc) => <NpcCard key={npc.id} npc={npc} onOpen={() => setSelectedId(npc.id)} onDm={onDm} onToggleFriend={setFriend} onManualUpdate={onManualUpdate} onRestore={restoreNpc} onArchive={archiveNpc} updating={manualUpdatingId === npc.id} />)
+            <div className="nr-grid">
+              {displayed.map(npc => <NpcCard key={npc.id} npc={npc} onOpen={() => setSelectedId(npc.id)}
+                onDm={onDm} onToggleFriend={setFriend} onManualUpdate={onManualUpdate} onRestore={restoreNpc}
+                onArchive={archiveNpc} updating={manualUpdatingId === npc.id} />)}
+            </div>
           )}
         </div>
+        {!isLibrary && <footer className="nr-foot">
+          <span role="status">{displayed.length} 份档案</span>
+          <span className="nr-foot-hint">{hint}</span>
+          {canClear && <button onClick={() => {
+            setPendingClear(removableRows(displayed, !!petMode));
+            setClearError('');
+            confirmDialog.current?.showModal();
+          }}><GameGlyph name="trash" size={15}/>清空本页</button>}
+        </footer>}
       </div>
 
       {/* 🕸 全局关系图谱：点节点直接落到该角色档案 */}

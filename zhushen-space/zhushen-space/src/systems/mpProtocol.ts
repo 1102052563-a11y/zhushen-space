@@ -17,7 +17,7 @@ export type MpInbound =
   | { type: 'world_snapshot'; payload: any; replay?: boolean }
   | { type: 'narrative_log'; entries?: { role: string; content: string }[] }
   | { type: 'combat_snapshot'; payload: any }
-  | { type: 'combat_action_updated'; payload: any }
+  | { type: 'combat_action_updated'; seatId?: string; payload?: any; skip?: boolean }
   | ({ type: 'relayed' } & RelayedInbound)
   | { type: 'room_comment'; backlog?: MpComment[]; comment?: MpComment }
   | { type: 'room_closed' }
@@ -49,9 +49,10 @@ export interface RaidLootPayload { lootId?: string; name?: string; currency?: nu
 export interface RaidRollPayload { lootId: string; picks: unknown }
 export interface RaidLootResultPayload { lootId: string; results: Record<string, any> }
 // 完整版双视角（主控-分支-对齐）：房主↔来宾三段透传（分头三段式·建房可选）
-export interface PovOutlinePayload { toSeatId: string; outline: string }          // 房主→来宾：你的专属分头支线大纲
-export interface PovDraftPayload { seatId: string; draft: string; noKey?: boolean } // 来宾→房主：本人正文初稿（noKey=没配 key，请房主代渲染）
-export interface PovFinalPayload { toSeatId: string; text: string; evoText?: string }  // 房主→来宾：text=显示正文(本人支线+其他队友分头见闻)；evoText=仅本人支线(据此自我演化，别把队友经历算自己头上)
+// 旧客户端没有 roundId，仍按本轮等待中的席位匹配。新客户端原样回传房主的标识。
+export interface PovOutlinePayload { roundId?: string; toSeatId: string; outline: string }          // 房主→来宾：你的专属分头支线大纲
+export interface PovDraftPayload { roundId?: string; seatId: string; draft: string; noKey?: boolean } // 来宾→房主：本人正文初稿（noKey=没配 key，请房主代渲染）
+export interface PovFinalPayload { roundId?: string; toSeatId: string; text: string; evoText?: string }  // 房主→来宾：text=显示正文(本人支线+其他队友分头见闻)；evoText=仅本人支线(据此自我演化，别把队友经历算自己头上)
 export interface SoloTogglePayload { seatId: string; solo: boolean }                 // 分头行动：某座位脱离主队独自行动/汇合（广播给全房做显示；行动仍由房主统一写进同一份正文）
 export interface HiddenSyncPayload { conditions: { id: string; title: string; requiredItems: string[]; reward: string; met?: boolean }[] } // 隐藏结局：房主广播跨玩家条件库（目标显示+解锁状态）
 

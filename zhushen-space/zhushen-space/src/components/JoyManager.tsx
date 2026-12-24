@@ -111,16 +111,16 @@ function PresetModal({ girl, onClose }: { girl: JoyGirl; onClose: () => void }) 
   const ta = 'w-full bg-void border border-edge rounded-lg px-3 py-2 text-[13px] text-slate-200 leading-relaxed resize-y focus:outline-none focus:border-pink-400/40';
 
   return (
-    <div className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl rounded-2xl border border-pink-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[90dvh]">
-        <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-pink-500/20 bg-panel">
+      <div data-sheet="JoyManager" className="w-full max-w-2xl rounded-2xl border border-pink-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[90dvh]">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-pink-500/20 bg-panel">
           <span className="text-base">✎</span>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-pink-100 truncate">{girl.name} · 预设编辑</div>
+            <div data-sheet-title="" className="text-sm font-bold text-pink-100 truncate">{girl.name} · 预设编辑</div>
             <div className="text-[11px] font-mono text-pink-300/50">迎宾词 / 对话风格 / 四阶段递进 / 初始私密</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
         <div className="p-4 flex-1 overflow-y-auto space-y-3">
           <div className="text-[12px] font-mono text-pink-300/55">人物档案</div>

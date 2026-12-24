@@ -1,0 +1,155 @@
+import { repairNpcItems } from './npcItemTypes';
+import { TIERS } from '../derivedStats';
+import { isHomeWorld } from '../worldScope';
+
+type Row = Record<string, unknown>;
+const object = (v: unknown): v is Row => v !== null && typeof v === 'object' && !Array.isArray(v) &&
+  (Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null);
+const childLists = ['新增技能', '新增天赋', '新增物品', '新增称号', '新增限时状态', '新增经历', '新增记忆'];
+const baseKeys = ['op', 'path', 'value'];
+const exact = (item: Row) => Object.hasOwn(item, 'value') && Object.keys(item).every(k => baseKeys.includes(k));
+const safeText = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 64 &&
+  !/[\p{Cc}\p{Cf}|<>"\\={}\u2028\u2029]|[A-Za-z_]\w*\s*\(/u.test(v);
+
+function person(item: Row, note: (text: string) => void) {
+  const source = item.value;
+  if (!object(source)) return item;
+  const misplaced = Object.keys(item).filter(k => !baseKeys.includes(k));
+  // 不合并同名子表。遇到混杂字段、冲突或非数组保留整条原样，让严格结构校验给出错误。
+  if (misplaced.some(k => !childLists.includes(k) || !Array.isArray(item[k]) || Object.hasOwn(source, k))) return item;
+  const value = { ...source };
+  const result: Row = { ...item, value };
+  for (const key of misplaced) {
+    value[key] = item[key];
+    delete result[key];
+    note('将' + key + '移入新人物 value');
+  }
+  // 新人物的在场提示只交给本轮场景核验，不进入人物卡字段或覆盖旧档。
+  if (typeof value.在场 === 'boolean') {
+    note(value.在场 ? '新人物在场由正文核实，按正常流程建档' : '核实新人物本轮出场后离开，保留完整档案');
+  }
+  if (typeof value.外貌 === 'string') {
+    // 模型常把五段外观写成“外貌”。描述性长文和常驻外貌均为不同字段，不相互覆盖。
+    if (Object.hasOwn(value, '外观') && value.外观 !== value.外貌)
+      throw Error('MVU 人物更新失败：新增人物的外观与外貌不一致，请只保留一份外观');
+    value.外观 = value.外貌;
+    delete value.外貌;
+    note('将人物外貌映射到外观，保留常驻外貌与外貌详情');
+  }
+  const rank = value.阶位;
+  if (typeof rank === 'string' && safeText(value.身份) && value.身份.length <= 48) {
+    const [head, suffix, ...rest] = rank.split('|');
+    // 保留原阶位与等级，仅纠正单个身份尾段，不能用替换尾段抹掉指令或额外列。
+    const tier = /^([^·\s]+)(?:·Lv\.[1-9]\d{0,3})?$/.exec(head)?.[1];
+    if (!rest.length && safeText(suffix) && suffix !== value.身份 && TIERS.some(name => name === tier)) {
+      value.阶位 = head + '|' + value.身份;
+      note('阶位后缀沿用新人物身份');
+    }
+  }
+  return result;
+}
+
+// 只处理原生数值路径。编号、时间、档位、数量说明及自定义变量不可凭内容猜测类型。
+const integerPaths = [
+  /^\/杂项\/契约者人数$/,
+  /^\/世界\/当地货币$/,
+  /^\/主角\/(?:等级|生命值|法力值|理智值|理智上限|攻击|防御|主神奖励点|乐园币|灵魂钱币)$/,
+  /^\/基础属性\/(?:力量|敏捷|体质|智力|魅力|幸运)$/,
+  /^\/世界声誉\/(?:官方评价|民间口碑|暗域地位|业界声望)$/,
+  /^\/能量条\/[a-zA-Z0-9_]+\/当前值$/,
+  /^\/(?:在场NPC|宠物)\/[CG]\d{1,12}\/(?:HP|EP|好感度|信任|尊重|情欲|沉沦|幸运增量|基础属性\/(?:力量|敏捷|体质|智力|魅力))$/,
+];
+function numericValue(data: Row, path: string, text: string) {
+  const source = path === '/主角/世界之源';
+  if (!source && !integerPaths.some(pattern => pattern.test(path))) return;
+  let target: unknown = data;
+  for (const key of path.slice(1).split('/')) {
+    if (!object(target) || !Object.hasOwn(target, key) || key.startsWith('_')) return;
+    target = target[key];
+  }
+  if (typeof target !== 'number' || !Number.isFinite(target)) return;
+  const format = source ? /^-?(?:0|[1-9]\d*)(?:\.\d)?$/ : /^-?(?:0|[1-9]\d*)$/;
+  if (!format.test(text)) return;
+  const value = Number(text);
+  if (source ? Number.isSafeInteger(value * 10) && String(value) === text.replace(/\.0$/, '') : Number.isSafeInteger(value)) return value;
+}
+
+// 世界归属只由世界管理切换。开局世界名可为空，也可能是「轮回乐园·专属房间」等枢纽别名。
+// 只略过复述当前名称或所属乐园的操作，任务世界之间的切换仍由只读校验拒绝。
+function repeatsWorld(data: Row, name: string) {
+  const current = (data.世界 as Row).名称;
+  if (typeof current !== 'string' || !safeText(name)) return false;
+  if (current === name) return true;
+  const home = object(data.主角档案) ? data.主角档案.所属乐园 : '';
+  if (name !== '轮回乐园' && !(safeText(home) && name === home)) return false;
+  if (!current.trim()) return !home || home === name || (typeof home === 'string' && home + '乐园' === name);
+  return (name === '轮回乐园' && isHomeWorld(current)) || current.startsWith(name + '·');
+}
+
+const clock = '/世界/时间', calendar = '/杂项/轮回历', prefix = '轮回乐园·';
+function calendarCorrection(patch: unknown[], world: Row) {
+  if (typeof world.名称 !== 'string' || !isHomeWorld(world.名称)) return;
+  let time: string | undefined, date: string | undefined;
+  for (const item of patch) {
+    if (!object(item)) continue;
+    // 多次写同一时间、移动或整组替换时，不能猜测中间状态。
+    if ([item.from, item.to].some(k => k === clock || k === calendar || k === '/世界' || k === '/杂项') ||
+        item.path === '/世界' || item.path === '/杂项') return;
+    if (item.path !== clock && item.path !== calendar) continue;
+    if (item.op !== 'replace' || !exact(item) || !safeText(item.value)) return;
+    if (item.path === clock && !time) time = item.value;
+    else if (item.path === calendar && !date) date = item.value;
+    else return;
+  }
+  if (date && time && (date === prefix + time || time === prefix + date) &&
+      !(date.startsWith(prefix) && time.startsWith(prefix))) return time;
+}
+
+/** 仅修复完整回合快照中的确定性格式差异，修复后的每个写入仍走原协议、权限与业务校验。 */
+export function repairPatch(patch: unknown, data: Row): { patch: unknown; notes: string[]; indices?: number[] } {
+  const notes: string[] = [];
+  if (!Array.isArray(patch) || !object(data.主角) || !object(data.世界) || !object(data.杂项) ||
+      !Array.isArray(data.新增NPC) || !Array.isArray(data.返场NPC)) return { patch, notes };
+  const aligned = calendarCorrection(patch, data.世界);
+  const output: unknown[] = [];
+  const indices: number[] = [];
+  for (const [index, item] of patch.entries()) {
+    const note = (text: string) => notes.push('第' + (index + 1) + '条：' + text);
+    const keep = (value: unknown) => { output.push(repairNpcItems(value, note)); indices.push(index); };
+    if (object(item) && item.op === 'insert' && item.path === '/新增NPC/-') {
+      keep(person(item, note));
+      continue;
+    }
+    if (object(item) && exact(item) && typeof item.path === 'string' && typeof item.value === 'string') {
+      if (item.op === 'replace' && item.path === '/世界/名称' && repeatsWorld(data, item.value)) {
+        note('跳过只读的世界名称，保留当前世界');
+        continue;
+      }
+      if (item.op === 'replace' && item.path === '/主角档案/生物强度' && object(data.主角档案) &&
+          typeof data.主角档案.生物强度 === 'string' && safeText(item.value) &&
+          (item.value === data.主角档案.生物强度 || /^T(?:[0-9]|1[0-6])(?:[·\s][\p{L}\p{N}]+)?$/u.test(item.value))) {
+        note('跳过主角生物强度，沿用前端计算值');
+        continue;
+      }
+      if (item.op === 'replace' && item.path === '/杂项/_世界阶位' && typeof data.杂项._世界阶位 === 'string' && safeText(item.value)) {
+        note('跳过只读的世界阶位');
+        continue;
+      }
+      if (item.op === 'replace' && item.path === calendar && aligned) {
+        keep({ ...item, value: aligned });
+        note('轮回历前缀与世界时间统一');
+        continue;
+      }
+      if (item.op === 'replace' || item.op === 'delta') {
+        const number = numericValue(data, item.path, item.value);
+        if (number !== undefined) {
+          keep({ ...item, value: number });
+          note(item.path + ' 的数字文本转为数值');
+          continue;
+        }
+      }
+    }
+    keep(item);
+  }
+  return { patch: output, notes, ...(output.length !== patch.length ? { indices } : {}) };
+}

@@ -1,3 +1,4 @@
+import { generationScope } from './generationDiagnostics';
 // 纪念丰碑 · 业务逻辑（快照 / 入碑 + 生平结语 / 召唤 / 遣散）。
 // 范式承袭 systems/assistApply.ts：
 //   · 快照在 buildPlayerSnapshot（有效六维 + HP/EP + 技能/天赋/装备/储存，战力一致）之上补齐"全部信息"
@@ -250,15 +251,17 @@ async function generateEulogy(id: string): Promise<void> {
     return;
   }
   const dossier = buildDossier(entry.snapshot);
+  const responseCheck = generationScope();
   try {
-    const { content } = await apiChatFallback(chain, [
+    const { content } = responseCheck.watch(await apiChatFallback(chain, [
       { role: 'system', content: getPrompt('MONUMENT_EULOGY_RULE', MONUMENT_EULOGY_RULE) },
       { role: 'user', content: `【契约者档案】\n${dossier}\n\n请基于以上档案，按【输出格式】撰写其生平总结与结语。` },
-    ], { label: '纪念丰碑·生平结语', timeoutMs: 60000 });
+    ], { promptTask: 'monument', label: '纪念丰碑·生平结语', timeoutMs: 60000 }));
     const { summary, eulogy } = parseEulogy(content);
     if (summary || eulogy) useMonument.getState().updateEntry(id, { summary, eulogy, eulogyStatus: 'done' });
     else useMonument.getState().updateEntry(id, { eulogyStatus: 'error' });
   } catch (e) {
+    responseCheck.fail(e);
     console.warn('[Monument] 生平结语生成失败：', e);
     useMonument.getState().updateEntry(id, { eulogyStatus: 'error' });
   }

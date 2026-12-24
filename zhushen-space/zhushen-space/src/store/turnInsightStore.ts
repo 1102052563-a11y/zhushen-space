@@ -1,5 +1,7 @@
+import type { EvolutionReport } from '../systems/evolutionSchedule';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { currentInsights } from '../systems/retiredConfig';
 import { lzStorage } from '../systems/compressedStorage';   // lz 压缩：每快照~59KB×14 挡=800KB+
 
 /* 回合洞察：每回合结束抓一份精简快照，用于"本轮相对上一轮变了什么"的对比。 */
@@ -9,6 +11,7 @@ export interface TurnNpc { name: string; favor: number; status: string; motiveNo
 export interface TurnFaction { name: string; favorToPlayer: number; status: string; inCurrentWorld: boolean; goal?: string; territory?: string; resources?: string; scale?: string; powerLevel?: string; relations?: string; leader?: string }
 
 export interface TurnSnapshot {
+  evolution?: EvolutionReport;
   turn: number;
   time: number;
   worldName: string;
@@ -27,8 +30,6 @@ export interface TurnSnapshot {
   npcs: Record<string, TurnNpc>;
   factions: Record<string, TurnFaction>;
   arbitration?: string[];   // ⚖️ 成长仲裁：本回合被闸门驳回/夹逼的 NPC 阶位·等级·bs·六维变更（npcGrowthGuard 日志）
-  // 🤖 Agent 正文模式（P1）：本回合正文若由 Agent 工具循环生成，归档 run 概要（详情看 AgentTimeline 历史）
-  agentRun?: { status: string; rounds: number; toolCalls: number; commits: number; durationMs?: number; errorCode?: string };
   // 🎡 设施动态（P4）：本窗口的场外设施动作一览（facilityBridge 旁路记·所有系统的心跳汇于洞察一处）
   facilityNotes?: string[];
 }
@@ -65,6 +66,9 @@ export const useTurnInsight = create<TurnInsightState>()(
         set((st) => ({ consistency: [...(st.consistency ?? []), e].slice(-MAX_CONSISTENCY) })),   // ?? []：旧存档无此字段
       clear: () => set({ snapshots: [], consistency: [] }),
     }),
-    { name: 'drpg-turn-insight', storage: lzStorage() }
+    { name: 'drpg-turn-insight', storage: lzStorage(), version: 1,
+      migrate: value => currentInsights((value ?? {}) as TurnInsightState) as TurnInsightState,
+      merge: (value, state) => ({ ...state, ...currentInsights((value ?? {}) as TurnInsightState) }),
+    }
   )
 );

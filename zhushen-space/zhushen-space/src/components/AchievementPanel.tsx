@@ -1,3 +1,6 @@
+import { reportGenerationFailure } from '../systems/generationDiagnostics';
+import { PanelMark } from './PanelChrome';
+import { ForgeEmpty } from './ForgeKit';
 import { useEffect, useMemo, useState } from 'react';
 import { usePlayer, type Achievement } from '../store/playerStore';
 import { RARITY_CLS } from '../store/characterStore';
@@ -31,12 +34,15 @@ async function genAchievement(existing: Achievement[]): Promise<Omit<Achievement
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('未配置 AI 接口（设置→主角演化→API设置 或 综合设置→正文生成）');
   const dupes = existing.map((a) => a.name).join('、') || '（无）';
   const userMsg = `【主角档案】\n${buildPlayerGenContext()}\n\n【已解锁成就（勿重复或近义）】\n${dupes}\n\n请据主角档案解锁**一条**贴切的新成就，只输出 JSON。`;
-  const { content } = await apiChatFallback(chain, [
+  const { content, traceId } = await apiChatFallback(chain, [
     { role: 'system', content: getPrompt('ACHIEVEMENT_GEN_RULE', ACHIEVEMENT_GEN_RULE) },
     { role: 'user', content: userMsg },
-  ], { timeoutMs: 120000 });
+  ], { promptTask: 'achievement', timeoutMs: 120000 });
   const raw: any = lenientJsonParse(extractJson(content ?? ''));
-  if (!raw || typeof raw !== 'object' || !raw.name) return null;
+  if (!raw || typeof raw !== 'object' || !raw.name) {
+    reportGenerationFailure({ traceId, reply: content, error: '回复缺少有效的名称字段' });
+    return null;
+  }
   const hidden = !!raw.hidden;
   let category = String(raw.category ?? '').trim();
   if (!CAT_OK.includes(category)) category = hidden ? '隐藏' : '其他';
@@ -55,7 +61,7 @@ async function genAchievement(existing: Achievement[]): Promise<Omit<Achievement
 }
 
 /* 成就系统（仅主角 B1）：
-   - 「已解锁」＝落档成就列表（叙事解锁 + 设施发放 + 图鉴自动解锁 + AI 生成），固定格式，成就不计入叙事记忆注入；
+   - 「已解锁」＝落档成就列表（叙事解锁 + 设施发放 + 图鉴自动解锁 + AI 生成），固定格式，成就不参与剧情索引；
    - 「图鉴」＝声明式成就目录（achievementCatalog·借鉴V3.2）：锁定态显示条件与进度、隐藏成就打码，打开面板即扫描自动解锁。 */
 export default function AchievementPanel({ onClose }: { onClose: () => void }) {
   const achievements = usePlayer((s) => s.achievements);
@@ -100,17 +106,17 @@ export default function AchievementPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={gening ? undefined : onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden"
+    <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={gening ? undefined : onClose}>
+      <div data-sheet="Achievement" className="forge-desk forge-achieve bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center justify-between p-4 border-b border-edge shrink-0">
+        <header data-sheet-head="" className="flex items-center justify-between p-4 border-b border-edge shrink-0">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-lg">🏆</span>
+              <PanelMark id="achieve" />
               <h2 className="text-base font-bold text-slate-100">成就系统</h2>
-              <span className="text-[13px] font-mono text-dim/50">已解锁 {achievements.length} · 图鉴 {codexUnlocked}/{ACHV_CATALOG.length}</span>
+
             </div>
-            <p className="text-[13px] text-dim/60 mt-0.5">主角达成的成就；成就不计入叙事记忆注入。</p>
+
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -118,12 +124,16 @@ export default function AchievementPanel({ onClose }: { onClose: () => void }) {
               disabled={gening}
               title="据主角当前身份/阶位/事迹，AI 解锁一条贴切的新成就"
               className="text-[12px] font-mono px-2 py-1 rounded border border-god/40 text-god hover:bg-god/10 transition-colors disabled:opacity-40">
-              {gening ? '生成中…' : '✨ 生成'}
+              {gening ? '生成中…' : 'AI 生成'}
             </button>
-            <button onClick={onClose} disabled={gening} className="text-dim/50 hover:text-blood text-lg font-mono disabled:opacity-40">✕</button>
+            <button data-sheet-close="" title="关闭" onClick={onClose} disabled={gening} className="text-dim/50 hover:text-blood text-lg font-mono disabled:opacity-40">✕</button>
           </div>
         </header>
-
+        <div className="forge-track">
+          <span>已解锁 {achievements.length}</span>
+          <progress aria-label="图鉴解锁进度" value={codexUnlocked} max={ACHV_CATALOG.length} />
+          <span>图鉴 {codexUnlocked}/{ACHV_CATALOG.length}</span>
+        </div>
         {/* 生成状态条 */}
         {msg && (
           <div className={`px-4 py-2 border-b border-edge/60 text-[13px] font-mono shrink-0 ${msg.startsWith('✓') ? 'text-emerald-300 bg-emerald-900/10' : msg.includes('失败') ? 'text-blood bg-blood/5' : 'text-god bg-god/5'}`}>
@@ -132,28 +142,31 @@ export default function AchievementPanel({ onClose }: { onClose: () => void }) {
         )}
 
         {/* 视图切换 + 分类筛选 */}
-        <div className="px-4 py-2 border-b border-edge/60 shrink-0 flex flex-wrap items-center gap-1.5">
-          <div className="flex rounded-lg border border-edge overflow-hidden mr-2">
+        <div className="forge-browse">
+          <div className="forge-strip">
             {([['unlocked', '已解锁'], ['codex', '图鉴']] as const).map(([v, label]) => (
-              <button key={v} onClick={() => setView(v)}
+              <button key={v} aria-pressed={view === v} onClick={() => setView(v)}
                 className={`text-[13px] font-mono px-2.5 py-0.5 transition-colors ${view === v ? 'bg-god/15 text-god' : 'text-dim/60 hover:text-slate-200'}`}>
                 {label}
               </button>
             ))}
           </div>
-          {view === 'unlocked' && CATEGORIES.map((c) => (
-            <button key={c} onClick={() => setCat(c)}
+          {view === 'unlocked' && achievements.length > 0 && <div className="forge-strip">{CATEGORIES.map((c) => (
+            <button key={c} aria-pressed={cat === c} onClick={() => setCat(c)}
               className={`text-[13px] font-mono px-2 py-0.5 rounded border transition-colors ${
                 cat === c ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim/60 hover:text-slate-200'
               }`}>
               {c}
             </button>
-          ))}
+          ))}</div>}
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
           {view === 'unlocked' && filtered.length === 0 && (
-            <div className="text-center text-dim/40 text-sm py-12">暂无成就。剧情达成时会由叙事解锁，也可到「图鉴」查看可冲刺的目标。</div>
+            <ForgeEmpty id="achieve" heading={cat === '全部' ? '暂无成就' : '该分类暂无成就'}>
+              达成目标时将自动解锁成就。
+              <button className="forge-link" onClick={() => setView('codex')}>浏览图鉴</button>
+            </ForgeEmpty>
           )}
           {view === 'unlocked' && filtered.map((a) => <AchievementCard key={a.id} a={a} onDelete={() => removeAchievement(a.id)} />)}
           {view === 'codex' && ACHV_CATALOG.map((d) => (

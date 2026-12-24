@@ -1,6 +1,7 @@
 import { compressToUTF16, decompressFromUTF16 } from 'lz-string';
 import { createJSONStorage, type StateStorage } from 'zustand/middleware';
-import { gameStorage } from '../platform/gameStorage';
+import { flushWebGameWrites, gameStorage, suspendWebGameWrites } from '../platform/gameStorage';
+import { pauseBackground } from './backgroundTasks';
 
 /* ── lz 压缩版 localStorage（给体积大的 zustand persist store 用）──────────────
    背景：localStorage 是**整个域共享 ~5-10MB 总配额**。`drpg-misc` 的「叙事长期事实」默认不限数量，
@@ -11,7 +12,7 @@ import { gameStorage } from '../platform/gameStorage';
    兼容 & save 无碍：① 旧的**未压缩**值（无 LZ 前缀）原样读出、下次写入即转成压缩，自动迁移；
    ② saveManager.snapshotStores 读的是 localStorage 里的压缩串、读档写回也是压缩串 → reload 后本 storage
    解压即可（存档还顺带变小）；mergeKeepApi 会用 decompressMaybe/compressWithMark 处理压缩值、不丢 miscApi；
-   ③ setItem 仍超配额时静默吞（别 throw 把主流程崩了）。 */
+   ③ 超配额时保留最新待写值，定时器不中断游戏，但显式刷盘失败必须通知存档调用方。 */
 
 const MARK = 'LZ';   // 压缩标记前缀：zustand 存的 JSON 一定以 { 开头、绝不以 LZ 开头，用来区分「已压缩」vs「旧·未压缩」
 
@@ -46,24 +47,30 @@ export function compressWithMark(json: string): string {
       又盖成读档前的值（loadSlot 苦心维持的「零 async 窗口」保证会被 300ms 定时器绕过）。 */
 
 const FLUSH_DELAY_MS = 300;
-interface PendingWrite { json: string; commit: (json: string) => void; timer: ReturnType<typeof setTimeout> }
+interface PendingWrite { json: string; commit: (json: string) => void; timer?: ReturnType<typeof setTimeout> }
 const _pending = new Map<string, PendingWrite>();
 let _suspended = false;
+let resumeBackground: (() => void) | undefined;
 let _suspendTimer: ReturnType<typeof setTimeout> | null = null;
 
-function flushKey(key: string): void {
+/** 同步写出指定档案。战斗结束等跨表提交要在公布结果前获知本次写入是否成功。 */
+export function flushKey(key: string): void {
   const p = _pending.get(key);
   if (!p) return;
-  _pending.delete(key);
   clearTimeout(p.timer);
-  try { p.commit(p.json); } catch { /* 落盘失败（配额满等）：与原直写行为一致，静默 */ }
+  p.timer = undefined;
+  p.commit(p.json);
+  _pending.delete(key);
 }
 
 function scheduleWrite(key: string, json: string, commit: (json: string) => void): void {
   if (_suspended) return;   // 读档挂起窗口：live state 马上被 reload 抛弃，这些写必须丢（防盖掉刚恢复的存档）
   const prev = _pending.get(key);
-  if (prev) { prev.json = json; prev.commit = commit; return; }   // 已有排程：只换值，不重置计时
-  const timer = setTimeout(() => flushKey(key), FLUSH_DELAY_MS);
+  if (prev?.timer !== undefined) { prev.json = json; prev.commit = commit; return; }   // 已有排程：只换值，不重置计时
+  const timer = setTimeout(() => {
+    try { flushKey(key); }
+    catch (error) { console.warn('[存储] 写入失败，保留最新值等待重试', key, error); }
+  }, FLUSH_DELAY_MS);
   _pending.set(key, { json, commit, timer });
 }
 
@@ -75,33 +82,52 @@ function cancelWrite(key: string): void {
 /** 把所有排程中的写立即落盘。凡**直读 localStorage** 的快照/诊断路径（saveManager.snapshotStores、
  *  captureEvoSnapshot、saveDiagnostics 等）读之前必须先调这个，否则读到落后 ≤300ms 的旧值。 */
 export function flushPersistWrites(): void {
-  for (const key of [..._pending.keys()]) flushKey(key);
+  const failures: unknown[] = [];
+  for (const key of [..._pending.keys()]) {
+    try { flushKey(key); } catch (error) { failures.push(error); }
+  }
+  if (failures.length) throw failures[0];
+  flushWebGameWrites();
 }
 
 export function hasPendingPersistWrites(): boolean {
   return _pending.size > 0;
 }
 
+export function persistWritesSuspended(): boolean {
+  return _suspended;
+}
+
 /** 读档专用：先 flush（mergeKeepApi / KEEP_CURRENT 读到的才是最新值），随后**丢弃**一切新的
  *  persist 写，直到 reload（正常读档必 reload）或 maxMs 兜底自动恢复（读档中途抛错没走到
  *  reload 时，持久化不至于从此瘫痪）。 */
 export function suspendPersistWrites(maxMs = 20000): void {
+  if (_suspended) throw new Error('正在读档，请等待重新载入。');
   flushPersistWrites();
   _suspended = true;
+  suspendWebGameWrites(true);
+  resumeBackground = pauseBackground();
   if (_suspendTimer) clearTimeout(_suspendTimer);
-  _suspendTimer = setTimeout(() => resumePersistWrites(), maxMs);
+  // 跨库事务可能超过定时器窗口，由读档调用者显式恢复，避免异步写入污染正在切换的档。
+  _suspendTimer = maxMs > 0 ? setTimeout(() => resumePersistWrites(), maxMs) : null;
 }
 
 /** 解除挂起（suspendPersistWrites 的 maxMs 兜底走这里；测试清理也用）。 */
 export function resumePersistWrites(): void {
   _suspended = false;
+  suspendWebGameWrites(false);
+  resumeBackground?.();
+  resumeBackground = undefined;
   if (_suspendTimer) { clearTimeout(_suspendTimer); _suspendTimer = null; }
 }
 
 // 关页/刷新/切后台强制落盘：pagehide 覆盖刷新与手机杀页，beforeunload 兜桌面，hidden 兜切后台。
 // 读档挂起期间不 flush（那批写正是要丢弃的）。vitest 跑 node 环境（内存 localStorage 垫片）无 window，须守卫。
 if (typeof window !== 'undefined') {
-  const flushIfActive = () => { if (!_suspended) flushPersistWrites(); };
+  const flushIfActive = () => {
+    if (_suspended) return;
+    try { flushPersistWrites(); } catch (error) { console.warn('[存储] 保存进度失败', error); }
+  };
   window.addEventListener('pagehide', flushIfActive);
   window.addEventListener('beforeunload', flushIfActive);
   if (typeof document !== 'undefined') {
@@ -118,10 +144,7 @@ export const lzLocalStorage: StateStorage = {
     return decompressMaybe(v);
   },
   setItem: (name, value) => {
-    scheduleWrite(name, value, (json) => {
-      try { gameStorage.setItem(name, compressWithMark(json)); }
-      catch { /* 压缩后仍超配额：静默——总比 throw 中断整条状态更新链好（配额告警另有 UI） */ }
-    });
+    scheduleWrite(name, value, json => gameStorage.setItem(name, compressWithMark(json)));
   },
   removeItem: (name) => { cancelWrite(name); try { gameStorage.removeItem(name); } catch { /* */ } },
 };
@@ -139,9 +162,7 @@ export const debouncedLocalStorage: StateStorage = {
     try { return gameStorage.getItem(name); } catch { return null; }
   },
   setItem: (name, value) => {
-    scheduleWrite(name, value, (json) => {
-      try { gameStorage.setItem(name, json); } catch { /* 超配额：静默（与 zustand 默认存储行为一致） */ }
-    });
+    scheduleWrite(name, value, json => gameStorage.setItem(name, json));
   },
   removeItem: (name) => { cancelWrite(name); try { gameStorage.removeItem(name); } catch { /* */ } },
 };
@@ -168,6 +189,6 @@ export function migrateCompressLegacy(keys: string[]): void {
     注：事件核心 npc-core/items-core/wallet 已搬 IndexedDB（阶段1），其旧 localStorage 值由 preloadEventCores 迁移，故不在此列。 */
 export const COMPRESSED_KEYS = [
   'drpg-misc', 'drpg-turn-insight',
-  'drpg-npc', 'drpg-faction', 'drpg-characters', 'drpg-fanfic', 'drpg-ledger', 'drpg-tables', 'drpg-channel',
+  'drpg-npc', 'drpg-faction', 'drpg-characters', 'drpg-fanfic', 'drpg-ledger', 'drpg-channel',
   'drpg-worldedit',   // 世界资料库·本地修订（每世界 ~1万字文本）
 ];

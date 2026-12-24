@@ -1,0 +1,160 @@
+import { useId, useState } from 'react';
+import { useSettings, type ApiConfig } from '../store/settingsStore';
+import { storyLimits, type StoryConfig } from '../systems/storyMemory/types';
+import ApiQuickPick from './ApiQuickPick';
+import ApiRoutePicker from './ApiRoutePicker';
+import Icon from './SettingsIcon';
+import './StoryMemory.css';
+
+const modes = {
+  auto: ['智能按需', '本地优先。遇到指代不明等情况，五类资料合用一次 AI 选择。'],
+  local: ['仅本地', '使用本地匹配，索引不调用 AI。总结仍按上方设置运行。'],
+  always: ['完整 AI', '有候选资料时，每回合调用一次 AI 选择。请求失败时使用本地匹配。'],
+  off: ['关闭', '不追加索引资料。自动总结与索引分开控制。'],
+} as const;
+
+type NumericOption = keyof typeof storyLimits;
+
+function Amount({ field, label, unit }: { field: NumericOption; label: string; unit: string }) {
+  const value = useSettings(s => s.storyConfig[field]);
+  const set = useSettings(s => s.setStoryConfig);
+  const [min, max] = storyLimits[field];
+  const [draft, setDraft] = useState<string>();
+  const id = useId();
+  const step = field === 'budget' ? 500 : field === 'largeLength' ? 100 : field === 'smallLength' ? 10 : 1;
+  function commit(n: number) {
+    if (Number.isFinite(n)) set({ [field]: Math.min(max, Math.max(min, Math.round(n))) });
+    setDraft(undefined);
+  }
+  return <div className="sm-amount">
+    <label htmlFor={id}>{label} <small>{unit}</small></label>
+    <div>
+      <button type="button" aria-label={'减少' + label} disabled={value <= min} onClick={() => commit(value - step)}>−</button>
+      <input id={id} type="number" inputMode="numeric" min={min} max={max} title={min + '–' + max + ' ' + unit} value={draft ?? value}
+        onChange={e => setDraft(e.currentTarget.value)}
+        onBlur={e => commit(e.currentTarget.valueAsNumber)}
+        onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }}/>
+      <button type="button" aria-label={'增加' + label} disabled={value >= max} onClick={() => commit(value + step)}>+</button>
+    </div>
+  </div>;
+}
+
+function Models() {
+  const cfg = useSettings(s => s.storyConfig);
+  const set = useSettings(s => s.setStoryConfig);
+  const shared = useSettings(s => s.nmUseSharedApi);
+  const setShared = useSettings(s => s.setNmUseSharedApi);
+  const api = useSettings(s => s.nmApi);
+  const setApi = useSettings(s => s.setNmApi);
+  const textApi = useSettings(s => s.textUseSharedApi ? s.api : s.textApi);
+  const models = useSettings(s => s.textUseSharedApi ? s.availableModels : s.textAvailableModels);
+  const library = useSettings(s => s.apiLibrary);
+  const nmModels = useSettings(s => s.nmAvailableModels);
+  const loading = useSettings(s => s.nmModelsLoading);
+  const error = useSettings(s => s.nmModelsError);
+  const fetchModels = useSettings(s => s.fetchNmModels);
+  const route = useSettings(s => s.apiRoutes?.nm);
+  const first = route?.map(id => library.find(x => x.id === id)).find(x => x?.enabled && x.apiKey && x.baseUrl);
+  const base = first || (shared ? textApi : api);
+  const options = [...new Set([base.modelId, ...nmModels, ...models, ...library.map(x => x.modelId)].filter(Boolean))];
+  const list = useId();
+  return <section className="sm-card">
+    <h3><Icon name="api"/>模型配置</h3>
+    <p>留空时使用{first ? '剧情记忆路由' : shared ? '正文接口' : '独立接口'}的默认模型{base.modelId && ' · ' + base.modelId}。</p>
+    <div className="sm-grid">
+      <label className="sm-field">索引模型<input list={list} value={cfg.indexModel}
+        placeholder="跟随默认" onChange={e => set({ indexModel: e.target.value })}/></label>
+      <label className="sm-field">总结模型<input list={list} value={cfg.summaryModel}
+        placeholder="跟随默认" onChange={e => set({ summaryModel: e.target.value })}/></label>
+    </div>
+    <p>{!cfg.summaryModel.trim() && shared && !route?.length
+      ? '小总结可随杂项演化一起生成。指定总结模型、独立接口或路由后会单独请求。'
+      : '已指定总结模型、独立接口或路由，小总结会单独请求。'}</p>
+    <datalist id={list}>{options.map(model => <option key={model} value={model}/>)}</datalist>
+    <details className="sm-more">
+      <summary>接口与路由</summary>
+      <div className="sm-stack">
+        <p>有可用路由时，索引只使用首个接口，独立总结可依次尝试。未指定路由时使用下方配置。</p>
+        {library.length > 0 && <ApiRoutePicker routeKey="nm"/>}
+        <label className="sm-toggle"><span>共用正文接口</span>
+          <input type="checkbox" role="switch" checked={shared} onChange={e => setShared(e.target.checked)}/>
+        </label>
+        {!shared && <>
+          {library.length > 0 && <ApiQuickPick onPick={setApi}/>}
+          <label className="sm-field">接口地址<input type="url" autoComplete="off" value={api.baseUrl}
+            onChange={e => setApi({ baseUrl: e.target.value })}/></label>
+          <label className="sm-field">密钥<input type="password" autoComplete="off" value={api.apiKey}
+            onChange={e => setApi({ apiKey: e.target.value })}/></label>
+          <div className="sm-grid">
+            <label className="sm-field">默认模型<input list={list} value={api.modelId} onChange={e => setApi({ modelId: e.target.value })}/></label>
+            <label className="sm-field">协议<select value={api.protocol || 'openai'}
+              onChange={e => setApi({ protocol: e.target.value as ApiConfig['protocol'] })}>
+              <option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic</option><option value="gemini">Gemini</option>
+            </select></label>
+          </div>
+        </>}
+        {!first && <><button type="button" className="sm-btn" disabled={loading} onClick={fetchModels}>
+          {loading ? '正在读取模型…' : '读取可用模型'}
+        </button>
+        {error && <p role="alert">{error}</p>}</>}
+      </div>
+    </details>
+  </section>;
+}
+
+export default function StoryMemorySettings() {
+  const cfg = useSettings(s => s.storyConfig);
+  const set = useSettings(s => s.setStoryConfig);
+  return <div className="sm-theme sm-settings sm-stack">
+    <section className="sm-card">
+      <div className="sm-row">
+        <h3><Icon name="book"/>剧情总结</h3>
+        <label className="sm-toggle"><span>自动总结</span>
+          <input type="checkbox" role="switch" checked={cfg.autoSummary}
+            onChange={e => set({ autoSummary: e.target.checked })}/>
+        </label>
+      </div>
+      <p>{cfg.autoSummary
+        ? '每 ' + cfg.smallEvery + ' 个已结算回合生成小总结，每 ' + cfg.largeEvery + ' 条小总结归入一条大总结。'
+        : '自动总结已暂停。可在剧情档案中手动总结最近 ' + cfg.smallEvery + ' 个回合。'}</p>
+      <div className="sm-grid">
+        <Amount field="smallEvery" label="小总结周期" unit="回合"/>
+        <Amount field="largeEvery" label="大总结周期" unit="条"/>
+        <Amount field="smallLength" label="小总结目标" unit="字"/>
+        <Amount field="largeLength" label="大总结目标" unit="字"/>
+      </div>
+    </section>
+    <section className="sm-card">
+      <h3><Icon name="search"/>回合前索引</h3>
+      <div className="sm-modes" role="group" aria-label="索引模式">
+        {(Object.keys(modes) as StoryConfig['mode'][]).map(mode =>
+          <button type="button" key={mode} aria-pressed={cfg.mode === mode} onClick={() => set({ mode })}>{modes[mode][0]}</button>)}
+      </div>
+      <p role="status">{modes[cfg.mode][1]}</p>
+      <div className="sm-rule"/>
+      <h4>每回合追加上限</h4>
+      <p>0 表示关闭该类。允许少选或不选，主角基础状态不占名额。</p>
+      <div className="sm-grid">
+        <Amount field="maxLarge" label="大总结" unit="条"/>
+        <Amount field="maxSmall" label="小总结" unit="条"/>
+        <Amount field="maxNpcs" label="人物" unit="人"/>
+        <Amount field="maxItems" label="物品" unit="件"/>
+        <Amount field="maxPlayer" label="主角资料" unit="条"/>
+      </div>
+    </section>
+    <Models/>
+    <details className="sm-card sm-more">
+      <summary>高级设置</summary>
+      <div className="sm-stack">
+        <div className="sm-grid">
+          <Amount field="budget" label="资料总预算" unit="字符"/>
+          <Amount field="requestTimeout" label="请求超时" unit="秒"/>
+        </div>
+        <label className="sm-field">索引附加提示词<textarea rows={3} value={cfg.indexPrompt}
+          placeholder="例如，优先选择与当前约定相关的资料" onChange={e => set({ indexPrompt: e.target.value })}/></label>
+        <label className="sm-field">总结附加提示词<textarea rows={3} value={cfg.summaryPrompt}
+          placeholder="例如，保留人物间的称呼变化" onChange={e => set({ summaryPrompt: e.target.value })}/></label>
+      </div>
+    </details>
+  </div>;
+}

@@ -1,3 +1,4 @@
+import { validateGeneration } from './generationDiagnostics';
 /* 🧭 故事弧线（借鉴 story-oracle「故事弧线」思想·代码全自写——上游无 license，只借交互设计）
    多拍长线幕后引导：贯穿线+路标+难度+红线 → 一次规划调用分 3~5 拍（玩家可改）→ 每拍开始时**现编一次**
    该拍导演指令并缓存 → 每回合只把缓存注入正文（紧邻 <剧情指导> 槽·零额外串行调用，⚠正文前已 5~7 次调用）→
@@ -13,7 +14,8 @@ import { usePlayer } from '../store/playerStore';
 import { apiChatFallback } from './apiChat';
 import { getPrompt } from '../store/promptOverrideStore';
 import { ARC_PLAN_RULE, ARC_BEAT_RULE } from '../promptRules';
-import { buildAdvisorContext, buildAdvisorNarrativeTail } from './proposalCard';
+import { buildArcContext, buildArcNarrativeTail } from './storyArcContext';
+import { onStateCommit } from './stateTransactionCore';
 
 /* ── 跑偏护栏：镜像 App.guidanceLooksLikeNarrative（组件内函数没法 import，这里复刻同口径）── */
 export function looksLikeNarrativeText(t: string): boolean {
@@ -64,30 +66,33 @@ export function parsePlanReply(text: string, fallbackTitle: string): ArcPlan {
 export async function planArc(draft: ArcDraft): Promise<ArcPlan> {
   if (!draft.throughline.trim()) throw new Error('先写贯穿线（这条弧线到底讲什么）');
   const chain = arcChain();
-  const tail = await buildAdvisorNarrativeTail();
+  const tail = await buildArcNarrativeTail();
   const ctx = [
     `【贯穿线】${draft.throughline.trim().slice(0, 500)}`,
     draft.landmarks.trim() ? `【路标（关键节点·要覆盖进拍子）】\n${draft.landmarks.trim().slice(0, 500)}` : '',
     `【难度】${DIFF_LINE[draft.difficulty]}`,
     draft.redlines.trim() ? `【红线（绝对禁区）】${draft.redlines.trim().slice(0, 300)}` : '',
-    `【存档现状（供衔接·不必全用）】\n${buildAdvisorContext().slice(0, 2600)}`,
+    `【存档现状（供衔接·不必全用）】\n${buildArcContext().slice(0, 2600)}`,
     tail ? `【最近正文（起点参考）】\n${tail}` : '',
   ].filter(Boolean).join('\n\n');
-  const { content } = await apiChatFallback(chain, [
+  const response = await apiChatFallback(chain, [
     { role: 'system', content: getPrompt('ARC_PLAN_RULE', ARC_PLAN_RULE) },
     { role: 'user', content: `${ctx}\n\n请拆拍并按行协议输出：` },
-  ], { label: '弧线规划', timeoutMs: 180000, rawLang: true });
-  return parsePlanReply(String(content ?? ''), draft.throughline.trim().slice(0, 12));
+  ], { promptTask: 'arcPlan', label: '弧线规划', timeoutMs: 180000, rawLang: true });
+  return validateGeneration(response, content => {
+    return parsePlanReply(String(content ?? ''), draft.throughline.trim().slice(0, 12));
+  });
 }
 
 /* ── 每拍导演指令（现编一次·缓存·跑偏拒收）── */
-export async function genBeatInstruction(idx: number): Promise<string> {
+export async function genBeatInstruction(idx: number, current?: () => boolean): Promise<string> {
   const A = useArc.getState();
   const beat = A.beats.find((b) => b.idx === idx);
   if (!beat) throw new Error(`没有第 ${idx} 拍`);
   const chain = arcChain();
   const prev = A.beats.find((b) => b.idx === idx - 1);
-  const tail = await buildAdvisorNarrativeTail();
+  const tail = await buildArcNarrativeTail();
+  if (current && !current()) return '';
   const M = useMisc.getState();
   const ctx = [
     `【贯穿线】${A.throughline.slice(0, 400)}`,
@@ -98,15 +103,18 @@ export async function genBeatInstruction(idx: number): Promise<string> {
     `【当前时空】${[M.worldName, M.worldTime || M.paradiseTime, usePlayer.getState().profile.location].filter(Boolean).join('｜') || '（未设定）'}`,
     tail ? `【最近正文（衔接起点）】\n${tail}` : '',
   ].filter(Boolean).join('\n\n');
-  const { content } = await apiChatFallback(chain, [
+  const response = await apiChatFallback(chain, [
     { role: 'system', content: getPrompt('ARC_BEAT_RULE', ARC_BEAT_RULE) },
     { role: 'user', content: `${ctx}\n\n请为第 ${idx} 拍输出导演指令：` },
-  ], { label: `弧线·第${idx}拍指令`, timeoutMs: 180000, rawLang: true });
-  const text = String(content ?? '').trim();
-  if (!text) throw new Error('模型没有返回指令');
-  if (looksLikeNarrativeText(text)) throw new Error('产出跑偏成了正文（含正文结构标记或过长），已拒收——请重试');
-  useArc.getState().setBeatInstruction(idx, text);
-  return text;
+  ], { promptTask: 'arcBeat', label: `弧线·第${idx}拍指令`, timeoutMs: 180000, rawLang: true });
+  return validateGeneration(response, content => {
+    if (current && !current()) return '';
+    const text = String(content ?? '').trim();
+    if (!text) throw new Error('模型没有返回指令');
+    if (looksLikeNarrativeText(text)) throw new Error('产出跑偏成了正文（含正文结构标记或过长），已拒收——请重试');
+    useArc.getState().setBeatInstruction(idx, text);
+    return text;
+  });
 }
 
 /* ── 每回合注入（纯 store 读·App 历史组装处内联调用，紧邻 <剧情指导> 槽）── */
@@ -142,7 +150,7 @@ export function arcJudgeInjection(): string {
 }
 
 /** 扫杂项回包应用判定：过拍（幂等：拍号必须=当前拍）/ 破红线退出。genNext=过拍后后台现编下一拍（测试传 false）。 */
-export function applyArcJudgment(reply: string, opts?: { genNext?: boolean }): void {
+export function applyArcJudgment(reply: string, opts?: { genNext?: boolean; current?: () => boolean }): void {
   const A = useArc.getState();
   if (!A.active) return;
   const s = String(reply ?? '');
@@ -156,8 +164,14 @@ export function applyArcJudgment(reply: string, opts?: { genNext?: boolean }): v
   const reason = `✔ 第 ${idx} 拍完成${m[2]?.trim() ? `：${m[2].trim().slice(0, 80)}` : ''}`;
   const next = useArc.getState().advanceBeat(reason, useMisc.getState().turnCount || undefined);
   if (next > 0 && opts?.genNext !== false) {
-    void genBeatInstruction(next).catch((e) => {
-      useArc.getState().pushLog(`⚠ 第 ${next} 拍指令生成失败：${String((e as Error)?.message ?? e).slice(0, 60)}（先按拍目标兜底引导，可到弧线面板重编）`);
+    const target = useArc.getState().beats.find(b => b.idx === next);
+    const current = () => (opts?.current?.() ?? true) && useArc.getState().active &&
+      useArc.getState().beats.find(b => b.status === 'active') === target;
+    onStateCommit(() => {
+      if (!current()) return;
+      void genBeatInstruction(next, current).catch((e) => {
+        if (current()) useArc.getState().pushLog(`⚠ 第 ${next} 拍指令生成失败：${String((e as Error)?.message ?? e).slice(0, 60)}（先按拍目标兜底引导，可到弧线面板重编）`);
+      });
     });
   }
 }

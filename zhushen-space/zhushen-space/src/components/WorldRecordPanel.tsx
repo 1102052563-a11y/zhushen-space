@@ -1,7 +1,10 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useState, type ReactNode } from 'react';
 import { useWorldRecord, formatWorldviewForInjection, formatInheritAnchors, type WorldRecord, type WorldSummary } from '../store/worldRecordStore';
 
-// 🗺️ 世界记录 / 世界志：主角经历过的世界。左列表 → 右详情（世界观骨架 + 离世总结）。
+// 世界记录 / 世界志：主角经历过的世界。左列表 → 右详情（世界观骨架 + 离世总结）。
 //  · draft=已生成世界观待进入 · active=当前所在（其世界观注入正文最深处）· left=已离开（有总结）。
 //  · 同名再入的「继承 / 重置」选择（P3）后续接入。
 
@@ -29,39 +32,39 @@ export default function WorldRecordPanel({ onClose, onGenSummary, summaryBusyId,
   const sel = sorted.find((r) => r.id === selId) ?? sorted[0];
 
   return (
-    <div className="fixed inset-0 z-40 bg-void/95 backdrop-blur-sm flex flex-col">
+    <div data-sheet="WorldRecord" className="atlas-view atlas-worldRecord fixed inset-0 z-40 bg-void/95 backdrop-blur-sm flex flex-col">
       {/* 头部 */}
-      <div className="shrink-0 flex items-center gap-3 px-6 py-3 border-b border-edge">
-        <span className="text-lg font-bold text-god god-glow">🗺️ 世界记录</span>
-        <span className="text-xs font-mono text-dim/60">主角经历过的世界 · 世界观骨架进世界后注入正文最深处</span>
+      <div data-sheet-head="" className="atlas-full-head shrink-0 flex items-center gap-3 px-6 py-3 border-b border-edge">
+        <PanelMark id="worldRecord" /><h2 className="text-lg font-bold">世界记录</h2>
+        <span className="text-xs text-dim">共 {records.length} 条</span>
         <button onClick={onClose} className="ml-auto text-dim hover:text-blood text-sm font-mono transition-colors">✕ 关闭</button>
       </div>
 
       {records.length === 0 ? (
-        <div className="flex-1 flex items-center justify-center text-dim/60 font-mono text-sm px-6 text-center">
-          还没有世界记录。<br />在「选择世界」生成卡片后，点卡片上的「🌐 生成世界观」即可为该世界建立记录。
+        <div className="flex-1 overflow-y-auto flex">
+          <AtlasEmpty id="worldRecord" title="还没有世界记录">在「选择世界」生成卡片后，点「生成世界观」即可建立记录。</AtlasEmpty>
         </div>
       ) : (
-        <div className="flex-1 flex min-h-0">
+        <div className="atlas-split flex-1 flex min-h-0">
           {/* 左：列表 */}
-          <div className="w-64 shrink-0 border-r border-edge overflow-y-auto py-2">
+          <div className="atlas-records w-64 shrink-0 border-r border-edge overflow-y-auto py-2">
             {sorted.map((r) => {
               const st = STATUS[r.status] ?? STATUS.draft;
               return (
                 <button
                   key={r.id}
-                  onClick={() => setSelId(r.id)}
+                  aria-current={sel?.id === r.id} onClick={() => setSelId(r.id)}
                   className={`w-full text-left px-4 py-2.5 border-l-2 transition-colors ${sel?.id === r.id ? 'border-god bg-god/5' : 'border-transparent hover:bg-panel/60'}`}
                 >
                   <div className="flex items-center gap-2">
                     <span className="text-sm text-slate-200 font-medium truncate">{r.name || '（未命名世界）'}</span>
                     {r.instanceId > 1 && <span className="text-[10px] font-mono text-amber-400/70 shrink-0">#{r.instanceId}</span>}
                   </div>
-                  <div className="flex items-center gap-2 mt-1">
+                  <div className="flex-wrap flex items-center gap-2 mt-1">
                     <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded border ${st.cls}`}>{st.label}</span>
-                    {r.tier && <span className="text-[10px] font-mono text-sky-400/60">{r.tier}</span>}
-                    {r.worldview ? <span className="text-[10px] font-mono text-violet-300/60">世界观✓</span> : <span className="text-[10px] font-mono text-dim/40">无世界观</span>}
-                    {r.summary && <span className="text-[10px] font-mono text-gold/60">总结✓</span>}
+                    {r.tier && <span className="text-[10px] font-mono text-god">{r.tier}</span>}
+                    {(r.worldviewText ?? r.worldview) ? <span className="text-[10px] font-mono text-violet-300/60">世界观✓</span> : <span className="text-[10px] font-mono text-dim/40">无世界观</span>}
+                    {(r.summaryText ?? r.summary) && <span className="text-[10px] font-mono text-gold/60">总结✓</span>}
                   </div>
                 </button>
               );
@@ -69,17 +72,18 @@ export default function WorldRecordPanel({ onClose, onGenSummary, summaryBusyId,
           </div>
 
           {/* 右：详情 */}
-          <div className="flex-1 overflow-y-auto px-6 py-4">
+          <div className="atlas-reader flex-1 overflow-y-auto px-6 py-4">
             {!sel ? (
-              <div className="text-dim/50 font-mono text-sm">选择左侧一个世界查看。</div>
+              <div className="text-dim/50 font-mono text-sm">选择一个世界查看。</div>
             ) : (
-              <div className="max-w-3xl space-y-5">
-                <div className="flex items-center gap-3 flex-wrap">
+              <div className="mx-auto max-w-3xl space-y-5">
+                <div className="atlas-spot flex items-center gap-3 flex-wrap">
                   <h2 className="text-xl font-bold text-slate-100">{sel.name}{sel.instanceId > 1 && <span className="text-amber-400/70 text-sm ml-2 font-mono">第 {sel.instanceId} 次</span>}</h2>
                   <span className={`text-[11px] font-mono px-2 py-0.5 rounded border ${(STATUS[sel.status] ?? STATUS.draft).cls}`}>{(STATUS[sel.status] ?? STATUS.draft).label}</span>
                   {sel.fromInstance && <span className="text-[11px] font-mono text-emerald-300/80 border border-emerald-500/30 rounded px-1.5 py-0.5">🔗 继承上一世</span>}
-                  {sel.tier && <span className="text-xs font-mono text-sky-400/70">{sel.tier}</span>}
-                  {sel.playerTierAtGen && <span className="text-[11px] font-mono text-dim/50">生成时主角：{sel.playerTierAtGen}·Lv.{sel.playerLevelAtGen ?? '?'}</span>}
+                  {sel.tier && <span className="text-xs font-mono text-god">{sel.tier}</span>}
+                  {sel.playerTierAtGen && <span className="text-[11px] font-mono text-dim/50">生成时主角 {sel.playerTierAtGen}·Lv.{sel.playerLevelAtGen ?? '?'}</span>}
+                  <div className="atlas-record-actions">
                   {sel.status !== 'draft' && onGenSummary && (
                     <button
                       onClick={() => summaryBusyId !== sel.id && onGenSummary(sel.id)}
@@ -87,20 +91,21 @@ export default function WorldRecordPanel({ onClose, onGenSummary, summaryBusyId,
                       title="读取本世界经历（正文/任务/记忆）→ AI 总结这一趟的所作所为与收获。可反复重生成。"
                       className={`ml-auto text-[11px] font-mono rounded px-2 py-0.5 border transition-colors ${summaryBusyId === sel.id ? 'border-gold/30 text-gold/50 cursor-wait' : 'border-gold/40 text-gold/90 hover:bg-gold/10'}`}
                     >
-                      {summaryBusyId === sel.id ? '◌ 总结中…' : sel.summary ? '🔄 重新总结' : '📜 生成离世总结'}
+                      {summaryBusyId === sel.id ? '◌ 总结中…' : sel.summary ? '重新总结' : '生成离世总结'}
                     </button>
                   )}
                   <button
                     onClick={() => { if (confirm(`删除世界记录【${sel.name}】？（世界观 + 总结一并删除）`)) { removeRecord(sel.id); setSelId(null); } }}
                     className={`${sel.status === 'draft' || !onGenSummary ? 'ml-auto ' : ''}text-[11px] font-mono text-dim/50 hover:text-blood border border-edge hover:border-blood/40 rounded px-2 py-0.5 transition-colors`}
                   >删除</button>
+                  </div>
                 </div>
 
                 {/* 世界观（可编辑·override 影响注入） */}
                 <EditableBlock
                   key={`wv_${sel.id}`}
                   border="border-violet-500/15"
-                  header={<span className="text-sm font-mono text-violet-300/80">🌐 世界观骨架 {sel.status === 'active' && <span className="text-god/70">· 正注入本世界正文</span>}</span>}
+                  header={<span className="text-sm font-mono text-violet-300/80">世界观骨架 {sel.status === 'active' && <span className="text-god/70">· 正注入本世界正文</span>}</span>}
                   headerRight={onRegenWorldview ? (
                     <button
                       onClick={() => worldviewBusyId !== sel.id && onRegenWorldview(sel.id)}
@@ -108,14 +113,14 @@ export default function WorldRecordPanel({ onClose, onGenSummary, summaryBusyId,
                       title="用本世界卡片快照 + 当前主角阶位/等级，重新生成世界观骨架（覆盖当前，含你的手动编辑）。"
                       className={`text-[11px] font-mono rounded px-2 py-0.5 border transition-colors ${worldviewBusyId === sel.id ? 'border-violet-400/30 text-violet-300/50 cursor-wait' : 'border-violet-500/40 text-violet-300 hover:bg-violet-500/10'}`}
                     >
-                      {worldviewBusyId === sel.id ? '◌ 生成中…' : (sel.worldview || sel.worldviewText) ? '🔄 重生成' : '🌐 生成世界观'}
+                      {worldviewBusyId === sel.id ? '◌ 生成中…' : (sel.worldview || sel.worldviewText) ? '重生成' : '生成世界观'}
                     </button>
                   ) : undefined}
                   text={sel.worldviewText ?? (sel.worldview ? formatWorldviewForInjection(sel.worldview) : '')}
                   hasOverride={sel.worldviewText != null}
                   onSave={(t) => updateRecord(sel.id, { worldviewText: t })}
                   onReset={() => updateRecord(sel.id, { worldviewText: undefined })}
-                  emptyHint="尚未生成世界观（点右上「🌐 生成世界观」/卡片生成；也可点「✎ 编辑」手动编写）。"
+                  emptyHint="尚未生成世界观。请选择「生成世界观」或「编辑」。"
                 />
 
                 {/* 继承的上次进度（可编辑·override 影响注入） */}
@@ -165,7 +170,7 @@ function EditableBlock({ text, hasOverride, onSave, onReset, border, header, hea
     <section>
       <div className="flex items-center gap-2 mb-1.5 flex-wrap">
         {header}
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {headerRight}
           {!editing ? (
             <button onClick={() => { setDraft(text); setEditing(true); }} className="text-[11px] font-mono px-2 py-0.5 rounded border border-edge text-dim hover:text-slate-200 hover:border-god/40 transition-colors">✎ 编辑</button>

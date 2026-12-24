@@ -6,7 +6,7 @@ import {
   GiBroadsword, GiScrollUnfurled, GiSwapBag, GiShield, GiShieldReflect, GiRun,
   GiSwordWound, GiHealing, GiMagicSwirl, GiBiceps, GiRunningShoe, GiCrackedShield,
   GiBrokenBone, GiPoisonBottle, GiFlame, GiStunGrenade, GiDeathSkull, GiBleedingWound,
-  GiBackstab, GiVortex,
+  GiBackstab, GiVortex, GiSwordClash, GiDodging, GiShieldBash,
 } from 'react-icons/gi';
 
 const MAP: Record<string, IconType> = {
@@ -16,6 +16,9 @@ const MAP: Record<string, IconType> = {
   item: GiSwapBag, 道具: GiSwapBag, 物品: GiSwapBag,
   defend: GiShield, 防御: GiShield,
   protect: GiShieldReflect, 保护: GiShieldReflect,
+  parry: GiSwordClash, 招架: GiSwordClash,
+  dodge: GiDodging, 闪避: GiDodging,
+  counter: GiShieldBash, 反击: GiShieldBash,
   flee: GiRun, 逃跑: GiRun,
   // ── 标签 / 状态名 ──
   deal: GiSwordWound,

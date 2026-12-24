@@ -1,6 +1,6 @@
 import type { WorldBook } from '../store/settingsStore';
 import { scanWorldBooks } from './worldBookScan';
-import { passActiveWhen } from './tableTemplate';    // 🎯 activeWhen 条件门（与正文世界书同款）
+import { passActiveWhen } from './promptConditions';    // 🎯 activeWhen 条件门（与正文世界书同款）
 import { buildRuntimeVars } from './runtimeVars';
 
 /* 欢愉宫世界书注入 + 条目标题提取。

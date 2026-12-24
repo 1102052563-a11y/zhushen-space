@@ -107,7 +107,7 @@ v5.6.png
 | 正则 display/prompt 分域 | 已有，且已踩过坑 |
 | 上下文只抽正文标签 | `buildRecentNarrative` + `sched.read` |
 | 楼层变量保留 N 层 | `turnInsightStore`（滚动 14 份快照） |
-| 事件/条目表格化增删 | `tableStore` + `<tableEdit>` 协议（纪要/进程/伏笔/约定四表） |
+| 事件与未决线索 | `miscStore` 保存事件、事实、总结和 `storyThreads` |
 | 编年史 | `systems/chronicle.ts`（卷→页→注） |
 | 防全知 / 土著不知情 | `ANTI_OMNISCIENCE_RULE` / `NATIVE_UNAWARE_RULE` |
 | 离场 NPC 零 API 自治 | `systems/npcAutonomy.ts`（轨道 A，语料库驱动） |
@@ -147,7 +147,7 @@ v5.6.png
 
 | 项 | 理由 |
 |---|---|
-| JSON Patch (RFC6902) 变量协议 | 前端 `<state>` / `<upstore>` / `<tableEdit>` 已成体系且有容错解析（`lenientJsonParse`）。换协议是纯迁移成本，且 patch 的 insert-vs-replace 判错正是这张卡花最多提示词（`WorldPaper_Update_Format` 7 条硬纪律 + op 决策表）去堵的坑 |
+| JSON Patch (RFC6902) 变量协议 | 前端 `<state>` / `<upstore>` 已成体系且有容错解析（`lenientJsonParse`）。换协议是纯迁移成本，且 patch 的 insert-vs-replace 判错正是这张卡花最多提示词（`WorldPaper_Update_Format` 7 条硬纪律 + op 决策表）去堵的坑 |
 | VOID / Weaver / Recorder 人格外壳 | 纯文风包装，与前端「轮回乐园」术语体系冲突，抄进来是污染 |
 | 远程加载 HTML UI | 前端是 React，直接写组件；且远程 CDN 依赖违反前端的自包含原则 |
 | 副本族通用编排框架 | 前端 `phasePipeline` + `computeFocusList` 已覆盖；泛化成通用框架收益低 |

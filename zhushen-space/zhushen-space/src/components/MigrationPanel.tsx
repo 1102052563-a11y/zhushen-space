@@ -13,10 +13,8 @@ export default function MigrationPanel({ messages, refresh }: { messages: any[];
   const [selected, setSelected] = useState<string[]>([]);
   const [current, setCurrent] = useState(true);
   const [includeConfig, setIncludeConfig] = useState(false);
-  const [includeAgents, setIncludeAgents] = useState(false);
   const [file, setFile] = useState<MigrationFile>();
   const [applyConfig, setApplyConfig] = useState(false);
-  const [applyAgents, setApplyAgents] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
 
@@ -37,7 +35,7 @@ export default function MigrationPanel({ messages, refresh }: { messages: any[];
 
   async function download() {
     const ids = current ? [null, ...selected] : selected;
-    const blob = await migrationBlob(ids, messages, { config: includeConfig, agents: includeAgents });
+    const blob = await migrationBlob(ids, messages, { config: includeConfig });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = `主神空间-迁移包-${new Date().toISOString().slice(0, 10)}.json`;
@@ -49,13 +47,12 @@ export default function MigrationPanel({ messages, refresh }: { messages: any[];
   function preview(input: File) {
     setFile(undefined);
     setApplyConfig(false);
-    setApplyAgents(false);
     void run(async () => setFile(readMigration(await input.text())));
   }
 
   async function restore() {
     if (!file) return;
-    const result = await importMigration(file, { config: applyConfig, agents: applyAgents });
+    const result = await importMigration(file, { config: applyConfig });
     setFile(undefined);
     setStatus(result.message);
     if (result.ids.length) {
@@ -94,8 +91,7 @@ export default function MigrationPanel({ messages, refresh }: { messages: any[];
             </div>
           </div>}
           <label className={option}><input type="checkbox" checked={includeConfig} onChange={(e) => setIncludeConfig(e.target.checked)} />全局配置、用户世界书与预设（不含密钥）</label>
-          <label className={option}><input type="checkbox" checked={includeAgents} onChange={(e) => setIncludeAgents(e.target.checked)} />Agent 技能、子代理与作者指令</label>
-          <button type="button" className={primary} disabled={!current && !selected.length && !includeConfig && !includeAgents} onClick={() => void run(download)}>导出迁移包</button>
+          <button type="button" className={primary} disabled={!current && !selected.length && !includeConfig} onClick={() => void run(download)}>导出迁移包</button>
           <hr className="border-edge" />
         </>}
         <div className="flex items-center gap-3">
@@ -113,11 +109,8 @@ export default function MigrationPanel({ messages, refresh }: { messages: any[];
           {file.config && <label className={option}><input type="checkbox" checked={applyConfig} onChange={(e) => setApplyConfig(e.target.checked)} />
             同意应用全局配置，会覆盖本机对应设置和同 ID 的用户世界书、预设。新接口须重新填密钥。
           </label>}
-          {file.agents && <label className={option}><input type="checkbox" checked={applyAgents} onChange={(e) => setApplyAgents(e.target.checked)} />
-            同意合并 {file.agents.skills.length} 个技能、{file.agents.subagents.length} 个子代理和作者指令，同名内容可能更新。
-          </label>}
           <div className="flex gap-2">
-            <button type="button" className={primary} disabled={!file.slots.length && !applyConfig && !applyAgents} onClick={() => void run(restore)}>确认导入</button>
+            <button type="button" className={primary} disabled={!file.slots.length && !applyConfig} onClick={() => void run(restore)}>确认导入</button>
             <button type="button" className={button} onClick={() => { setFile(undefined); setStatus(''); }}>取消</button>
           </div>
         </>}

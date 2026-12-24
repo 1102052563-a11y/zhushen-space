@@ -1,3 +1,4 @@
+import { generationScope } from '../systems/generationDiagnostics';
 import { useRef, useState } from 'react';
 import { useCosmos, extractCosmosPresetFromJson, type CosmosPresetEntry } from '../store/cosmosStore';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
@@ -71,11 +72,12 @@ function SeedSection() {
 **只输出一个 JSON 对象**，不要任何解释/markdown：
 {"entities":[{"name":"中文名","category":"乐园|种族|文明组织|原生世界|神灵|深渊","priority":0,"power":"实力描述","rank":1,"status":"鼎盛|扩张|稳固|衰退|困顿|沉寂|封印|复苏|覆灭","territory":"疆域","resources":"资源","goal":"动向","towardParadise":"对主角阵营态度","relations":[{"target":"对谁","relation":"关系"}],"extra":{"键":"值"},"era":"纪元/近况"}]}
 priority: 0核心/1次要/2边缘。顶层最重要的给 0。`;
+    const responseCheck = generationScope();
     try {
-      const { content } = await apiChatFallback(chain, [
+      const { content } = responseCheck.watch(await apiChatFallback(chain, [
         { role: 'system', content: sys },
         { role: 'user', content: '只输出 JSON 对象 {"entities":[...]}。' },
-      ], { timeoutMs: 120000 });
+      ], { promptTask: 'cosmosRoster', timeoutMs: 120000 }));
       let txt = String(content || '').trim().replace(/^```json\s*/i, '').replace(/```\s*$/i, '');
       const s = txt.indexOf('{'), e = txt.lastIndexOf('}');
       const j = JSON.parse(s >= 0 && e > s ? txt.slice(s, e + 1) : txt);
@@ -83,7 +85,8 @@ priority: 0核心/1次要/2边缘。顶层最重要的给 0。`;
       if (arr.length === 0) { flash('❌ 生成结果为空/无法解析，重试一次'); return; }
       seedEntities(arr, true);
       flash(`✓ 已生成 ${arr.length} 个宇宙阵营`);
-    } catch (err: any) { flash(`❌ 生成失败：${(err?.message ?? '').slice(0, 40)}`); }
+    } catch (err: any) {
+      responseCheck.fail(err); flash(`❌ 生成失败：${(err?.message ?? '').slice(0, 40)}`); }
     finally { setBusy(false); }
   }
 

@@ -101,16 +101,16 @@ function BanterPresetModal({ boss, onClose }: { boss: BossDef; onClose: () => vo
   const dflt = DEFAULT_BOSSES.find((d) => d.id === boss.id)?.banterPreset ?? '';
   const save = () => { upsertBoss({ ...boss, banterPreset: text.trim() || undefined }); onClose(); };
   return (
-    <div className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[88dvh]">
-        <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-edge bg-panel">
+      <div data-sheet="EnhanceManager" className="w-full max-w-2xl rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col max-h-[88dvh]">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-edge bg-panel">
           <span className="text-base">✎</span>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-slate-100 truncate">{boss.name} · 对话预设</div>
+            <div data-sheet-title="" className="text-sm font-bold text-slate-100 truncate">{boss.name} · 对话预设</div>
             <div className="text-[11px] font-mono text-dim/50">设计该强化师「点立绘吐槽」时的说话风格</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
         <div className="p-4 flex-1 overflow-y-auto space-y-2">
           <p className="text-[12px] text-dim/60 leading-relaxed">

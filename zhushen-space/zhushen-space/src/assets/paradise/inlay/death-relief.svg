@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="100" viewBox="0 0 192 100" fill="none" stroke="#d8e9f4" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <path id="bracket" d="M-6-34H6M-24-24H-12M-24-24V-12M0-38V-18M-9-29H9" stroke-width="1.5"/>
+    <g id="scope"><circle r="27" stroke-dasharray="27.5 15"/><circle r="20" stroke-dasharray="1 3.19"/><circle r="13"/><path d="M-7 0H7M0-7V7"/><use href="#bracket" transform="rotate(0.00)"/>
+    <use href="#bracket" transform="rotate(90.00)"/>
+    <use href="#bracket" transform="rotate(180.00)"/>
+    <use href="#bracket" transform="rotate(270.00)"/></g>
+    <path id="warning" d="M0 0 7-10H12L5 0Z" fill="#f6ad45" stroke="none"/>
+  </defs>
+  <g opacity="1">
+    <g transform="translate(132 49)">
+      <use href="#scope" transform="scale(1.28)"/><circle r="46" stroke-dasharray="2 4 21 6" stroke-width="2"/>
+      <circle r="40" stroke="#eeb15f" stroke-width="3" stroke-dasharray="1 4.23"/>
+      <path d="M-91 0H-5M5 0H62M0-52V53M-15-8 0 6 15-8M-10-18H10M-17 20H17" stroke="#f7b448"/>
+      <path d="M-38-8H-28M-38 8H-28M29-8H39M29 8H39M-4-33H4M-4 34H4" stroke-width="3"/>
+      <circle r="2.5" fill="#ff9456"/>
+    </g>
+    <path d="M8 6H87L101 20M6 93H85L101 77M0 80H66L82 64H101M12 12H57L74 29H81M55 39H86M26 72H64" stroke-opacity=".65"/>
+    <use href="#warning" transform="translate(27 33) rotate(0) scale(0.85)"/>
+    <use href="#warning" transform="translate(37 33) rotate(0) scale(0.85)"/>
+    <use href="#warning" transform="translate(47 33) rotate(0) scale(0.85)"/>
+    <use href="#warning" transform="translate(57 33) rotate(0) scale(0.85)"/>
+    <use href="#warning" transform="translate(67 33) rotate(0) scale(0.85)"/>
+    <path d="M181 7V86M176 15V73M67 56H32M76 87H40" stroke-dasharray="1 4" stroke-width="6"/>
+  </g>
+</svg>

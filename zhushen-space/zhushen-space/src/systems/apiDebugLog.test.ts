@@ -10,6 +10,18 @@ afterEach(() => {
   useApiDebugLog.getState().setCapturing(true);
 });
 
+it('正文成功和中止都能记录分段时间，保留独立的 API 耗时和用量', () => {
+  for (const aborted of [true, false]) {
+    const id = push('输入');
+    const timing = { prepareMs: 120, firstByteMs: 25, attempts: 1, totalMs: 200, aborted };
+    expect(calls()[0].timing).toBeUndefined();
+    apiDebugLog.finish(id, '内容', !aborted, undefined, { timing, usage: { prompt: 10 } });
+    expect(calls()[0]).toMatchObject({
+      timing, usage: { prompt: 10 }, ok: !aborted, pending: false, ms: expect.any(Number),
+    });
+  }
+});
+
 describe('调试日志文本预算', () => {
   it('分段和返回都计入预算，只淘汰整条历史，后到的回执不能恢复旧日志', () => {
     const old = push(text);

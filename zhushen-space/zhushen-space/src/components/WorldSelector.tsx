@@ -1,4 +1,7 @@
+import { generationScope } from '../systems/generationDiagnostics';
+import './AtlasViews.css';
 import { useState, useRef, useEffect, useMemo } from 'react';
+import { useWorldRequests, type WorldRequest } from '../systems/worldRequests';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from '../systems/apiChat';
 import { WORLD_GEN_PROMPT } from '../worldGenPrompt';
@@ -95,6 +98,10 @@ function extractJson(raw: string): any[] {
 
 export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, onSettle, onInsertText, expanded }: Props) {
   const [stage, setStage] = useState<Stage>('idle');
+  const { jobs, active } = useWorldRequests();
+  useEffect(() => {
+    if (stage === 'loading' && active.list == null) setStage('config');
+  }, [active.list, stage]);
   const [quickKind, setQuickKind] = useState<'pose' | 'bdsm' | null>(null);  // 展开的快捷条目类别（姿势/BDSM）
   const [rank, setRank] = useState('');
   const [rolls, setRolls] = useState<number[]>([]);   // 点名的世界编号列表（= 世界书原始 id，可不连续）
@@ -196,6 +203,10 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
   // mode=batch(Roll+自定义一起) / customOnly(仅自定义)；override={names,append}=只生成指定世界名
   //   （单独生成 roll 出的某一个世界·快，不必等全部）；append=true 时结果累加到已生成列表而非整体替换。
   async function generate(mode: 'batch' | 'customOnly' = 'batch', override?: { names: string[]; append?: boolean }) {
+    await jobs.run('list', mode, live => requestList(live, mode, override));
+  }
+
+  async function requestList(live: WorldRequest, mode: 'batch' | 'customOnly', override?: { names: string[]; append?: boolean }) {
     setStage('loading');
     setErrorMsg('');
 
@@ -249,6 +260,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
     let detailPart = '';
     try {
       const details = await fetchWorldDetailsFor(pickedNames);
+      if (!live()) return;
       if (details.length) {
         const per = Math.floor(WORLD_DETAIL_BUDGET / details.length);   // 每世界预算（剧情+切入点合计）
         let truncated = 0;
@@ -293,16 +305,21 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
         ? `以下是「休闲世界」世界书条目（含规则 / 铁则与世界库），供取材与设定参考：\n\n${entriesText}`
         : `以下是该阶世界书条目（含规则 / 铁则与世界库），供取材与设定参考：\n\n${entriesText}`);
 
-    // 发送前记录完整提示词
-    const fullPrompt =
-      `=== SYSTEM ===\n${sysContent}\n\n=== USER ===\n${userMessage}`;
-    onPromptSent(fullPrompt);
+    if (!live()) return;
 
+    const responseCheck = generationScope();
     try {
-      const { content } = await apiChatFallback(chain, [
+      const { content } = responseCheck.watch(await apiChatFallback(chain, [
         { role: 'system', content: sysContent },
         { role: 'user', content: userMessage },
-      ], { timeoutMs: 180000 });
+      ], {
+        promptTask: 'worldSelection', timeoutMs: 180000, signal: live.signal,
+        // 接口回退可能切换模型，预览保留当前实际发送的版本。
+        onPrepared(messages) {
+          if (live()) onPromptSent(messages.map(m => '=== ' + m.role.toUpperCase() + ' ===\n' + m.content).join('\n\n'));
+        },
+      }));
+      if (!live()) return;
       onRawResponse(content || '（响应为空）');
 
       const raw = extractJson(content);
@@ -335,12 +352,15 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
       onWorlds(finalWorlds);
       setStage('results');
     } catch (e: any) {
+      responseCheck.fail(e);
+      if (!live()) return;
       setErrorMsg(e.message ?? '未知错误');
       setStage('error');
     }
   }
 
   function reset() {
+    jobs.cancel('list');
     setStage('idle');
     setRank('');
     setRolls([]);
@@ -354,7 +374,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
   if (stage === 'idle') {
     if (!expanded) return null;   // 默认收起，由状态命令栏点击展开（按钮不常用，省空间）
     return (
-      <div className="shrink-0 border-t border-edge bg-panel px-3 py-2 flex flex-col gap-2">
+      <div className="atlas-view atlas-world-shortcuts shrink-0 border-t border-edge bg-panel px-3 py-2 flex flex-col gap-2">
         <div className="flex items-center gap-2 flex-wrap">
           <button
             onClick={() => setStage('config')}
@@ -410,10 +430,10 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
   /* ── config ── */
   if (stage === 'config') {
     return (
-      <div className="shrink-0 border-t border-god/20 bg-panel px-4 py-3 space-y-3">
+      <div className="atlas-view atlas-world-config shrink-0 border-t border-god/20 bg-panel px-4 py-3 space-y-3">
         {/* 阶位 / 休闲 + 操作按钮 */}
-        <div className="flex items-center gap-0 text-sm">
-          <span className={`text-god/80 font-mono shrink-0 ${leisure ? 'opacity-30' : ''}`}>【选择</span>
+        <div className="flex-wrap flex items-center gap-y-2 text-sm">
+          <span className={`text-god/80 font-mono shrink-0 ${leisure ? 'opacity-30' : ''}`}>选择</span>
           <input
             ref={rankRef}
             value={rank}
@@ -423,7 +443,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
             placeholder="X"
             className={`w-20 bg-void border-b border-god/40 px-1 py-0.5 text-sm text-slate-200 placeholder:text-dim/60 outline-none focus:border-god text-center font-mono ${leisure ? 'opacity-30' : ''}`}
           />
-          <span className={`text-god/80 font-mono shrink-0 ${leisure ? 'opacity-30' : ''}`}>阶世界】</span>
+          <span className={`text-god/80 font-mono shrink-0 ${leisure ? 'opacity-30' : ''}`}>阶世界</span>
           <button
             onClick={() => setLeisure((v) => !v)}
             title="休闲世界：忽略阶位，按内置「休闲世界」世界书生成休闲 / 恋爱向轻松世界"

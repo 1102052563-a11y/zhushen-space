@@ -44,15 +44,15 @@ export default function SettlementCompanionModal({ open, companions, ratioPct, o
   const toggleAll = () => setSelected(allChecked ? new Set() : new Set(companions.map((c) => c.id)));
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6">
-      <div className="w-full max-w-lg max-h-[88vh] flex flex-col bg-panel border border-edge rounded-xl shadow-2xl overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6">
+      <div data-sheet="SettlementCompanion" className="w-full max-w-lg max-h-[88vh] flex flex-col bg-panel border border-edge rounded-xl shadow-2xl overflow-hidden">
         {/* 头 */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-edge">
+        <div data-sheet-head="" className="flex items-center justify-between px-4 py-3 border-b border-edge">
           <div>
-            <div className="text-base font-semibold text-slate-100">🎖️ 结算随从选择</div>
+            <div data-sheet-title="" className="text-base font-semibold text-slate-100">🎖️ 结算随从选择</div>
             <div className="text-xs text-dim mt-0.5">勾选本次世界结算要一并发放成长的随从/队友——每人获得约主角的 {ratioPct}%（属性点/技能点，四阶+随从发真实属性点）。</div>
           </div>
-          <button onClick={onCancel} className="text-dim hover:text-slate-200 text-xl leading-none px-2" title="取消（Esc）">×</button>
+          <button data-sheet-close="" onClick={onCancel} className="text-dim hover:text-slate-200 text-xl leading-none px-2" title="取消（Esc）">×</button>
         </div>
 
         {/* 体 */}

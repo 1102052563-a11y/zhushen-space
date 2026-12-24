@@ -1,3 +1,4 @@
+import { validateGeneration } from './generationDiagnostics';
 // 📖 漫画工坊编排层（完整复刻 comic-orb 工作流·已获授权；适配 zhushen 纯前端架构）：
 //   直接分镜：楼层剧情(chatDb→toProse) + 角色资料 → 分镜 LLM(comic_orb_storyboard_v1) → 并发错峰绘画。
 //   演绎分镜：完整剧情 → 演绎 LLM 切段(comic_orb_adaptation_v1·entity_bible 共享) → 各段错峰并发分镜(首败中止余段省钱)
@@ -5,17 +6,19 @@
 //   安全档位(off/soft/safe) + 送审措辞中性化/年龄剔除（只改请求副本·正文原文不动）+ 可恢复错误自动重试。
 //   成功页立即落库（F5 后漫画库可「补齐缺页」）；全部成功可写回目标楼层（CustomEvent 桥·App 监听）。
 import { loadForDisplay } from './chatDb';
+import { captureBackground } from './backgroundTasks';
 import { toProse } from './novelExport';
 import { lenientJsonParse } from './stateParser';
 import { apiChatFallback } from './apiChat';
+import { canSendReferences } from '../store/imageGenStore';
 import { generateImage } from './imageGen';
 import { resolveApiChain, useSettings } from '../store/settingsStore';
-import { usePlayer } from '../store/playerStore';
-import { useNpc } from '../store/npcStore';
+import { buildStoryRoster, comicDnaResolver, dnaId } from './imageDna';
+import { portraitDnaLocks } from './imageDnaProfile';
 import { useComic, useComicJob, type ComicSettings } from '../store/comicStore';
 import { putBatch, getBatch, putPage, getPage, pagesOfBatch, type ComicBatch } from './comicDb';
 import { isTagService } from './imageTags';
-import { outfitRosterLine, activeOutfit, outfitImageKey } from './outfit';
+import { activeOutfit, outfitImageKey } from './outfit';
 import { getImg } from './imageDb';
 import { neutralizeForTransport, removeAgeExpressions, hasConflictingAgeMetadata } from './comicTransport';
 import {
@@ -54,31 +57,12 @@ export async function listFloors(limit = 80): Promise<FloorInfo[]> {
 
 /* ── 角色外观资料（结构化档案直注——比让 AI 从正文猜外观稳得多）── */
 function buildRoster(narrative: string): string {
-  const lines: string[] = [];
-  const p = usePlayer.getState().profile;
-  if (p?.name) {
-    const look = [(p.baseAppearance || '').trim(), (p.appearance || '').trim()].filter(Boolean).join('；');
-    const ol = outfitRosterLine('B1');   // 👗 钦定穿搭：分镜外观锁的服装以此为准
-    lines.push(`- ${p.name}（主角·${(p.gender || '性别未知').trim()}）：${look || '外观见正文'}${(p.imageTags || '').trim() ? `；画像锚点：${p.imageTags}` : ''}${ol ? `；${ol}` : ''}`);
-  }
-  const npcs = Object.values(useNpc.getState().npcs).filter((r) => !r.isDead && r.name && narrative.includes(r.name));
-  npcs.sort((a, b) => Number(b.onScene ?? false) - Number(a.onScene ?? false));
-  for (const r of npcs.slice(0, 8)) {
-    const seg = (r.appearance5 || '').split('|');
-    const ap = [seg[4], seg[3], seg[1], r.appearanceDetail].map((x) => (x || '').trim()).filter(Boolean).join('，');
-    const base = (r.baseAppearance || '').trim();
-    const bt = (r.bodyType || '').trim();
-    const form = bt && bt !== '人形' ? `／形态：${bt}（非人形，按生物本体画，勿画成人形）` : '';
-    const ol = outfitRosterLine(r.id);   // 👗 钦定穿搭
-    lines.push(`- ${r.name}（${(r.gender || '性别未知').trim()}${form}）：${[base, ap].filter(Boolean).join('；') || '外观见正文'}${(r.imageTags || '').trim() ? `；画像锚点：${r.imageTags}` : ''}${ol ? `；${ol}` : ''}`);
-  }
-  return lines.length ? lines.join('\n') : '（无已建档角色，外观以正文描写为准）';
+  return buildStoryRoster(narrative, true);
 }
 
-/* ── 参考图：出场角色的立绘/头像 + 👗激活穿搭参考图（仅 chatimg 多模态线发送；合计上限 4 张）── */
+/* ── 参考图：出场角色的立绘/头像 + 👗激活穿搭参考图（仅发送给已启用的服务；合计上限 4 张）── */
 async function collectRefs(planChars: { name: string }[]): Promise<{ hints: string[]; images: string[] }> {
-  const p = usePlayer.getState().profile;
-  const npcs = Object.values(useNpc.getState().npcs);
+  const resolveRole = comicDnaResolver();
   const out: { hint: string; img: string }[] = [];
   const push = (hint: string, img: string) => {
     if (img && img.startsWith('data:image/') && !out.some((x) => x.img === img) && out.length < 4) out.push({ hint, img });
@@ -87,14 +71,10 @@ async function collectRefs(planChars: { name: string }[]): Promise<{ hints: stri
     if (out.length >= 4) break;
     const nm = (c?.name || '').trim();
     if (!nm) continue;
-    let charId = '';
-    let avatar = '';
-    if (p?.name && (nm === p.name || nm.includes(p.name) || p.name.includes(nm))) { charId = 'B1'; avatar = p.avatar || ''; }
-    if (!charId) {
-      const hit = npcs.find((r) => !r.isDead && r.name && (r.name === nm || nm.includes(r.name) || r.name.includes(nm)));
-      if (hit) { charId = hit.id; avatar = hit.avatar || ''; }
-    }
-    push(`${nm}（严格锁定其脸型、发色发型、体型与服装辨识特征）`, avatar);
+    const role = resolveRole(nm);
+    if (!role) continue;
+    const charId = dnaId(role);
+    push(`${nm}（严格锁定其脸型、发色发型、体型与服装辨识特征）`, role.avatar || '');
     const outfit = activeOutfit(charId);   // 👗 钦定穿搭参考图：该角色服装以此图为准
     if (outfit?.hasImage && charId) {
       const oimg = await getImg(outfitImageKey(charId, outfit.id));
@@ -265,11 +245,11 @@ async function callStoryboard(userContent: string, cs: ComicSettings, pagesMin: 
   const lang = (cs.language || 'zh-CN').trim() || 'zh-CN';
   const system = storyboardSystem(cs, pagesMin, pagesMax, lang, tagMode);
   const user = `${transportText(cs, userContent)}\n\n【本次要求】漫画输出语言：${lang}${tagMode ? '；绘画模型是英文标签模型，每页必须给 "tags" 字段' : ''}。只输出一个 JSON 对象。`;
-  const { content } = await withRetry(
-    () => apiChatFallback(chain, [{ role: 'system', content: system }, { role: 'user', content: user }], { label, rawLang: true, timeoutMs: 300000 }),
+  const response = await withRetry(
+    () => apiChatFallback(chain, [{ role: 'system', content: system }, { role: 'user', content: user }], { promptTask: 'comicStoryboard', label, rawLang: true, timeoutMs: 300000 }),
     label, signal,
   );
-  return parseComicPlan(content, lang, pagesMax);
+  return validateGeneration(response, content => parseComicPlan(content, lang, pagesMax));
 }
 
 /* ── 演绎调用 ── */
@@ -279,11 +259,11 @@ async function callAdaptation(narrative: string, roster: string, cs: ComicSettin
   const worker = normalizeWorkerSpec(workerSpec);
   const system = [COMIC_ADAPTATION_RULE, COMIC_ADAPT_CLOSED_WORLD_RULE, ...(cs.safetyLevel !== 'off' ? [COMIC_AGE_NEUTRAL_RULE] : [])].join('\n\n');
   const user = `【剧情材料（按楼层顺序）】\n${transportText(cs, narrative)}\n\n【角色外观资料（最高优先级·外观事实只能取自这里与剧情原文）】\n${roster}\n\n【本次要求】总页数范围：${totalMin}-${totalMax} 页；单个分镜AI页数规格：${worker.spec}；漫画输出语言：${lang}。只输出一个 JSON 对象。`;
-  const { content } = await withRetry(
-    () => apiChatFallback(chain, [{ role: 'system', content: system }, { role: 'user', content: user }], { label: '漫画演绎', rawLang: true, timeoutMs: 300000 }),
+  const response = await withRetry(
+    () => apiChatFallback(chain, [{ role: 'system', content: system }, { role: 'user', content: user }], { promptTask: 'comicAdaptation', label: '漫画演绎', rawLang: true, timeoutMs: 300000 }),
     '漫画演绎', signal,
   );
-  return parseAdaptationPlan(content, lang, worker.min, worker.max);
+  return validateGeneration(response, content => parseAdaptationPlan(content, lang, worker.min, worker.max));
 }
 
 /* ── 段落分镜提示词（复刻 adaptationSegmentPrompt·去掉画风分析子系统）── */
@@ -385,12 +365,13 @@ function buildPagePrompt(plan: ComicPlan, pg: ComicPagePlan, refHints: string[],
 
 /* 标签线兜底：分镜没按要求给 tags 时，拼「出场角色画像锚点 + 通用构图标签」——效果打折但不废页 */
 function fallbackPageTags(plan: ComicPlan, pg: ComicPagePlan): string {
-  const p = usePlayer.getState().profile;
-  const npcs = Object.values(useNpc.getState().npcs);
+  const resolveRole = comicDnaResolver();
   const parts: string[] = [];
   for (const c of plan.characters) {
     if (!c.name || !pg.prompt.includes(c.name)) continue;
-    const tags = ((p?.name === c.name ? p?.imageTags : npcs.find((r) => r.name === c.name)?.imageTags) || '').trim();
+    const role = resolveRole(c.name);
+    if (!role) continue;
+    const tags = (portraitDnaLocks(dnaId(role)).imageTags ?? role.imageTags ?? '').trim();
     if (tags) parts.push(tags);
   }
   parts.push('dramatic composition, dynamic angle, detailed background, cinematic lighting');
@@ -411,7 +392,7 @@ function delay(ms: number, signal?: AbortSignal): Promise<void> {
 interface DrawnPage { page: number; dataUrl: string; finalPrompt: string }
 async function drawPages(batchId: string, plan: ComicPlan, cs: ComicSettings, signal: AbortSignal): Promise<DrawnPage[]> {
   const tagMode = isTagService(cs.service);   // NAI/ComfyUI：每页一张关键画面插画（英文 tags 驱动·无守卫无参考图）
-  const refs = !tagMode && cs.sendCharRefs && cs.service === 'chatimg' ? await collectRefs(plan.characters) : { hints: [], images: [] };
+  const refs = !tagMode && cs.sendCharRefs && canSendReferences(cs.service) ? await collectRefs(plan.characters) : { hints: [], images: [] };
   const lang = plan.language || cs.language;
   const done: DrawnPage[] = [];
   await Promise.allSettled(plan.pages.map(async (pg, i) => {
@@ -448,6 +429,7 @@ export async function generateComic(floorNos: number[]): Promise<string | null> 
   if (cs.workflowMode === 'interpretive') assertPageAllocation(Math.min(cs.pagesMin, cs.pagesMax), Math.max(cs.pagesMin, cs.pagesMax), cs.workerPages);   // 提前拦无解组合
   ctrl = new AbortController();
   const signal = ctrl.signal;
+  const canInsert = captureBackground(signal);
   useComicJob.getState().start('读取楼层剧情…');
   try {
     const all = await loadForDisplay();
@@ -455,7 +437,7 @@ export async function generateComic(floorNos: number[]): Promise<string | null> 
       .map((no) => ({ no, msg: all[no - 1] }))
       .filter((x) => x.msg && x.msg.role === 'assistant' && (x.msg.content || '').trim());
     if (!picked.length) throw new Error('所选范围内没有可用的 AI 剧情楼层');
-    const targetMsgId = picked[picked.length - 1].msg.id;   // 写回目标=范围内最后一个 AI 楼层
+    const target = picked[picked.length - 1].msg;   // 写回目标=范围内最后一个 AI 楼层
     let narrative = picked.map((x) => `【楼${x.no}】\n${toProse(x.msg.content)}`).join('\n\n');
     if (narrative.length > 40000) narrative = '（前文过长，已截断保留后段）\n…' + narrative.slice(-40000);
     if (!narrative.trim()) throw new Error('清洗游戏数据后剧情为空');
@@ -484,16 +466,18 @@ export async function generateComic(floorNos: number[]): Promise<string | null> 
     batch.status = drawn.length >= plan.pages.length ? 'done' : 'partial';
     await putBatch(batch);
     // 全部成功 + 开了写回 → 事件桥交给 App 追加进目标楼层正文（漫画库仍是主存放地）
-    if (batch.status === 'done' && cs.insertToFloor && typeof targetMsgId === 'number') {
+    let submitted = false;
+    if (batch.status === 'done' && cs.insertToFloor && canInsert()) {
       try {
         window.dispatchEvent(new CustomEvent('zs-comic-insert', {
-          detail: { msgId: targetMsgId, title: plan.title, pages: drawn.map((d) => ({ url: d.dataUrl, prompt: d.finalPrompt })) },
+          detail: { msgId: target.id, source: target.content, title: plan.title, pages: drawn.map((d) => ({ url: d.dataUrl, prompt: d.finalPrompt })) },
         }));
+        submitted = true;
       } catch { /* 写回失败不影响漫画库 */ }
     }
     useComicJob.getState().finish(
       batch.status === 'done'
-        ? `✓ 《${plan.title}》完成，共 ${drawn.length} 页${cs.insertToFloor ? '（已写回楼层）' : ''}`
+        ? `✓ 《${plan.title}》完成，共 ${drawn.length} 页${cs.insertToFloor ? submitted ? '（已请求写回原楼层）' : '（只保存在漫画库）' : ''}`
         : `⚠ 完成 ${drawn.length}/${plan.pages.length} 页——可在漫画库「补齐缺页」`,
       batchId,
     );
@@ -541,7 +525,7 @@ export async function redrawPage(batchId: string, pageNo: number): Promise<void>
   const finalPrompt = rec?.finalPrompt
     || (pg ? (tagMode ? ((pg.tags || '').trim() || fallbackPageTags(plan, pg)) : buildPagePrompt(plan, pg, [], lang, cs)) : '');
   if (!finalPrompt) throw new Error('找不到该页的绘画提示词');
-  const refs = !tagMode && cs.sendCharRefs && cs.service === 'chatimg' ? await collectRefs(plan.characters) : { hints: [], images: [] };
+  const refs = !tagMode && cs.sendCharRefs && canSendReferences(cs.service) ? await collectRefs(plan.characters) : { hints: [], images: [] };
   const img = await generateImage(cs.service, {
     prompt: finalPrompt, negative: cs.negative || undefined, size: cs.size || undefined,
     refImages: refs.images, label: `漫画·重绘第${pageNo}页`,

@@ -1,3 +1,5 @@
+import { PanelMark } from './PanelChrome';
+import { ForgeEmpty } from './ForgeKit';
 import { useState, useMemo } from 'react';
 import { useItems } from '../store/itemStore';
 import { useCharacters, type Skill, type Trait, type SubProfession } from '../store/characterStore';
@@ -6,9 +8,10 @@ import {
 } from '../store/subProfTreeStore';
 import {
   generateSkillUpgrade, parseLevelNum, crossesWatershed, rarityIndex, bumpRarity,
-  SKILL_RARITIES, TALENT_RARITIES, setSkillUpNote,
+  SKILL_RARITIES, TALENT_RARITIES,
   levelUpCoinCost, rarityUpCoinCost, masteryCoinCost,
 } from '../systems/skillUpgrade';
+import { settleSkillUpgrade, settleSubProfTraining } from '../systems/skillTraining';
 import { normalizeSkillLevel } from '../systems/skillLevelNorm';
 import { usePlayer } from '../store/playerStore';
 import { useNpc } from '../store/npcStore';
@@ -17,7 +20,7 @@ import SkillFusionBox from './SkillFusionBox';   // 技能熔炉 UI（主角 / N
 /* 乐园设施·技能升级面板：
    - 技能/天赋：技能点升等级 / 黄金技能点升品级质变（调 AI 生成升级效果）。
    - 副职业/技艺：技能点提熟练度档位至宗师（纯机械·升档后配方由正文演化质变）。
-   - 三类都可改用【乐园币】支付（见 skillUpgrade.ts 消耗表）。结算→写回→扣资源→给正文一条"已用掉"通知。 */
+   - 三类都可改用【乐园币】支付（见 skillUpgrade.ts 消耗表）。扣费、写回和面板收据同一次结算。 */
 
 type Mode = 'normal' | 'golden';
 type Pay = 'points' | 'coin';
@@ -33,12 +36,8 @@ function tierForSpent(spent: number): string {
 
 export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) {
   const currency = useItems((s) => s.currency);
-  const adjustCurrency = useItems((s) => s.adjustCurrency);
   const chars = useCharacters((s) => s.characters);
-  const updateSkill = useCharacters((s) => s.updateSkill);
-  const updateTrait = useCharacters((s) => s.updateTrait);
   const prof: any = usePlayer((s) => s.profile) ?? {};   // 主角身份 → 传给 SkillFusionBox 当熔铸对象
-  const addSubProfMastery = useSubProfTree((s) => s.addSubProfMastery);
   const subProgress = useSubProfTree((s) => s.progress);
 
   const b1 = chars['B1'];
@@ -134,16 +133,7 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
         ? { id: ownerId, name: npcRec.name || ownerId, tier: (npcRec.realm || '').split('|')[0], identity: npcRec.profession, tag: npcRec.npcTag }
         : undefined;
       const res = await generateSkillUpgrade({ entry, isTalent, mode, points, newLevelNum: newLv, crossed, newRarity, customInput: custom, owner });
-      const { id: _id, addedAt: _a, ...patch } = res.apply as any;
-      if (isTalent) updateTrait(ownerId, entry.name, patch);
-      else updateSkill(ownerId, (entry as Skill).id, patch);
-      const costText = pay === 'coin' ? `${fmt(coinCost)} 乐园币` : `${points} ${ptName}`;
-      if (pay === 'coin') adjustCurrency('乐园币', -coinCost, `${isTalent ? '天赋' : '技能'}升级·${entry.name}`);
-      else if (isNpcTarget) useNpc.getState().upsertNpc(ownerId, { skillPoints: Math.max(0, npcSp - points) });   // 随从自身技能点（P3 唯一的汇）
-      else adjustCurrency(mode === 'normal' ? '技能点' : '黄金技能点', -points, `${isTalent ? '天赋' : '技能'}升级·${entry.name}`);
-      const descChange = mode === 'normal' ? `Lv.${oldLv} → Lv.${newLv}` : `品级 ${(entry as any).rarity ?? ''} → ${newRarity}`;
-      const whoText = isNpcTarget ? `随从「${npcRec?.name || ownerId}」` : '主角';
-      setSkillUpNote(`（系统·面板已结算：${whoText}消耗 ${costText}，将${isTalent ? '天赋' : '技能'}「${entry.name}」升级（${descChange}）。此为面板结算结果，正文知晓即可、无需就此展开情节。）`);
+      const patch = settleSkillUpgrade({ entry, ownerId, isTalent, points, mode, pay }, res.apply);
       setDone({ name: entry.name, level: patch.level, rarity: patch.rarity, effect: patch.effect });
     } catch (e: any) {
       setErr(e?.message ?? '生成失败');
@@ -154,14 +144,14 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
 
   function settleSubprof() {
     if (!subName || !canSettleSub) return;
-    const before = subProfMastery(subName);
-    addSubProfMastery('B1', subName, subGain);
-    const costText = pay === 'coin' ? `${fmt(coinCostSub)} 乐园币` : `${points} 技能点`;
-    if (pay === 'coin') adjustCurrency('乐园币', -coinCostSub, `副职业进修·${subName}`); else adjustCurrency('技能点', -points, `副职业进修·${subName}`);
-    const after = subProfMastery(subName);
-    setSkillUpNote(`（系统·面板已结算：主角消耗 ${costText} 钻研副职业「${subName}」，熟练度提升（${before.tier} → ${after.tier}）。此为面板结算结果，正文知晓即可、无需就此展开情节。）`);
-    setDone({ name: subName, rarity: after.tier, effect: `熟练度档位：${after.tier}${after.tier === '宗师' ? '（已登顶）' : ''}` });
-    setPoints(1);
+    try {
+      const after = settleSubProfTraining(subName, points, pay);
+      setErr('');
+      setDone({ name: subName, rarity: after.tier, effect: '熟练度档位：' + after.tier + (after.tier === '宗师' ? '（已登顶）' : '') });
+      setPoints(1);
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : '副职业进修失败');
+    }
   }
 
   const empty = skills.length === 0 && traits.length === 0 && subprofs.length === 0;
@@ -177,28 +167,26 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
   );
 
   return (
-    <div className="fixed inset-0 z-[72] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">🔼 技能升级</h2>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
+    <div data-sheet-veil="" className="fixed inset-0 z-[72] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+      <div data-sheet="SkillUpgrade" className="forge-desk forge-upgrade w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+        <div data-sheet-head="" className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2"><PanelMark id="skillUp" /> 技能升级</h2>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
         </div>
-        <div className="flex items-center gap-2 text-[12px] flex-wrap">
-          <span className="px-2.5 py-1 rounded-lg border border-sky-500/40 text-sky-300 bg-sky-500/10">技能点 <b className="text-sky-200">{sp}</b></span>
-          <span className="px-2.5 py-1 rounded-lg border border-amber-500/40 text-amber-300 bg-amber-500/10">黄金技能点 <b className="text-amber-200">{gp}</b></span>
-          <span className="px-2.5 py-1 rounded-lg border border-yellow-500/40 text-yellow-300 bg-yellow-500/10">乐园币 <b className="text-yellow-200">{fmt(coin)}</b></span>
+        <div className="forge-balances">
+          <span>技能点 <b>{sp}</b></span>
+          <span>黄金技能点 <b>{gp}</b></span>
+          <span>乐园币 <b>{fmt(coin)}</b></span>
           {isNpcTarget && <span className="px-2.5 py-1 rounded-lg border border-emerald-500/40 text-emerald-300 bg-emerald-500/10">{npcRec?.name || ownerId}·技能点 <b className="text-emerald-200">{npcSp}</b></span>}
         </div>
         {/* 顶部：升级 / 融合 切换 */}
         <div className="flex gap-2">
-          <button onClick={() => switchTab('upgrade')} className={`flex-1 px-3 py-2 rounded-xl border text-[13px] font-semibold transition-colors ${tab === 'upgrade' ? 'border-god/70 bg-god/15 text-god' : 'border-edge text-slate-300 hover:border-god/40'}`}>🔼 升级</button>
-          <button onClick={() => switchTab('fuse')} className={`flex-1 px-3 py-2 rounded-xl border text-[13px] font-semibold transition-colors ${tab === 'fuse' ? 'border-amber-500/70 bg-amber-500/15 text-amber-200' : 'border-edge text-slate-300 hover:border-amber-500/40'}`}>🔮 融合</button>
+          <button onClick={() => switchTab('upgrade')} className={`flex-1 px-3 py-2 rounded-xl border text-[13px] font-semibold transition-colors ${tab === 'upgrade' ? 'border-god/70 bg-god/15 text-god' : 'border-edge text-slate-300 hover:border-god/40'}`}>升级</button>
+          <button onClick={() => switchTab('fuse')} className={`flex-1 px-3 py-2 rounded-xl border text-[13px] font-semibold transition-colors ${tab === 'fuse' ? 'border-amber-500/70 bg-amber-500/15 text-amber-200' : 'border-edge text-slate-300 hover:border-amber-500/40'}`}>融合</button>
         </div>
 
         {tab === 'upgrade' && (
-        <div className="text-[11px] text-dim/50 leading-relaxed">
-          技能点升等级、黄金技能点升品级质变、技能点提副职业熟练度至宗师；三类都可改用<b className="text-yellow-300">乐园币</b>支付（越高级越贵）。与装备强化共用 AI 接口。
-        </div>
+        <p className="forge-note">技能点用于升级或提升副职业熟练度，黄金技能点用于品级质变。也可用乐园币支付。升级与装备强化共用 AI 接口。</p>
         )}
 
         {/* 升级对象（P3）：随从/宠物用自身技能点升级（随从结算发的点此前无处可花）；黄金质变/副职业仅主角 */}
@@ -217,13 +205,13 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
         )}
 
         {tab === 'upgrade' && (empty ? (
-          <div className="text-center text-dim/50 py-8 text-sm">暂无可升级的技能 / 天赋 / 副职业。</div>
+          <ForgeEmpty id="char" heading="暂无可升级的项目">获得技能、天赋或副职业后，可在这里升级。</ForgeEmpty>
         ) : (
           <>
             <div className="space-y-2">
               {skills.length > 0 && (
                 <div>
-                  <div className="text-[11px] text-dim/50 mb-1">技能</div>
+                  <div className="forge-list-label">技能</div>
                   <div className="flex flex-wrap gap-1.5">
                     {skills.map((s) => (
                       <button key={s.id} onClick={() => pick({ kind: 'skill', key: s.id })} className={chipCls(sel?.kind === 'skill' && sel.key === s.id)}>
@@ -235,7 +223,7 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
               )}
               {traits.length > 0 && (
                 <div>
-                  <div className="text-[11px] text-dim/50 mb-1">天赋</div>
+                  <div className="forge-list-label">天赋</div>
                   <div className="flex flex-wrap gap-1.5">
                     {traits.map((t) => (
                       <button key={t.name} onClick={() => pick({ kind: 'talent', key: t.name })} className={chipCls(sel?.kind === 'talent' && sel.key === t.name)}>
@@ -247,7 +235,7 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
               )}
               {subprofs.length > 0 && (
                 <div>
-                  <div className="text-[11px] text-dim/50 mb-1">副职业 / 技艺</div>
+                  <div className="forge-list-label">副职业 / 技艺</div>
                   <div className="flex flex-wrap gap-1.5">
                     {subprofs.map((sp2) => {
                       const m = subProfMastery(sp2.name);

@@ -56,8 +56,8 @@ describe('itemWatchdog 看门狗对账（Phase 1·自动捞回静默丢失）', 
     expect(useItems.getState().items.length).toBe(1);
   });
 
-  // ── Phase 2：经官方 store 方法的移除被登记，看门狗不误捞（交易/赌坊/赠予不可恢复，避免回收复制刷物）──
-  it('★store.removeItem 主动转出(交易/赠予/赌坊) → 已登记 → 对账不误捞回', () => {
+  // ── Phase 2：经官方 store 方法的移除被登记，看门狗不误捞（交易/赠予不可恢复，避免回收复制刷物）──
+  it('★store.removeItem 主动转出(交易/赠予) → 已登记 → 对账不误捞回', () => {
     useItems.setState({ items: [mk({ id: 'A', name: '剑' }), mk({ id: 'B', name: '盾' })], recentlyDeleted: [] });
     const snap = snapshotPlayerBag();              // 清空登记 + 快照
     useItems.getState().removeItem('B');           // 模拟把 B 卖了/赠予了

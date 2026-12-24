@@ -3,16 +3,12 @@ import { paradiseFame, fameTierOf, isRenowned, contractorBaseline, buildFameInje
 import { usePlayer, DEFAULT_PLAYER_PROFILE } from '../store/playerStore';
 import { useTeam } from '../store/adventureTeamStore';
 import { useWorldRecord } from '../store/worldRecordStore';
-import { useAbyss } from '../store/abyssStore';
-import { useGuild } from '../store/guildStore';
 
 /* 每例前把所有来源清干净 —— 声望是纯派生，输入清零则输出必须是"无名之辈" */
 beforeEach(() => {
   usePlayer.setState({ profile: { ...DEFAULT_PLAYER_PROFILE } } as never);
   useTeam.setState({ established: false, disbanded: false, rank: 'E', name: '' } as never);
   useWorldRecord.setState({ records: [] } as never);
-  useAbyss.setState({ meta: { deepestFloor: 0, clearsCount: 0 } } as never);
-  useGuild.setState({ my: null } as never);
 });
 
 const setProfile = (p: Record<string, unknown>) =>
@@ -54,20 +50,6 @@ describe('paradiseFame · 各来源计分', () => {
     expect(paradiseFame().score).toBe(30);   // 封顶
   });
 
-  it('深渊：层深与通关分别计、各自封顶', () => {
-    useAbyss.setState({ meta: { deepestFloor: 37, clearsCount: 2 } } as never);
-    const r = paradiseFame();
-    expect(r.sources.some((s) => s.label.includes('第37层'))).toBe(true);
-    expect(r.sources.some((s) => s.label.includes('通关2次'))).toBe(true);
-    useAbyss.setState({ meta: { deepestFloor: 999, clearsCount: 99 } } as never);
-    expect(paradiseFame().score).toBe(24 + 18);   // 双封顶
-  });
-
-  it('深渊未下过 → 不产生来源', () => {
-    useAbyss.setState({ meta: { deepestFloor: 0, clearsCount: 0 } } as never);
-    expect(paradiseFame().sources).toEqual([]);
-  });
-
   it('冒险团：须已建团且未解散；E 阶不计分', () => {
     useTeam.setState({ established: false, rank: 'S' } as never);
     expect(paradiseFame().sources).toEqual([]);
@@ -77,14 +59,6 @@ describe('paradiseFame · 各来源计分', () => {
     expect(paradiseFame().score).toBe(26);
     useTeam.setState({ established: true, disbanded: true, rank: 'S', name: '暗渊远征队' } as never);
     expect(paradiseFame().sources).toEqual([]);
-  });
-
-  it('公会：等级 + 要职加成', () => {
-    useGuild.setState({ my: { name: '拂晓', level: 5, role: 'member' } } as never);
-    const member = paradiseFame().score;
-    useGuild.setState({ my: { name: '拂晓', level: 5, role: 'leader' } } as never);
-    const leader = paradiseFame().score;
-    expect(leader - member).toBe(8);
   });
 
   it('世界结算评级：只取最好的 3 次，S 以上权重明显更高', () => {
@@ -129,7 +103,6 @@ describe('paradiseFame · 档位与用途', () => {
 
   it('注入块：有成就才出；⚠ 高声望时须写明土著无感知（防破认知隔离）', () => {
     setProfile({ arenaRank: '第1名', brandLevel: '20' });
-    useAbyss.setState({ meta: { deepestFloor: 90, clearsCount: 5 } } as never);
     useTeam.setState({ established: true, disbanded: false, rank: 'SSS', name: '暗渊远征队' } as never);
     const out = buildFameInjection();
     expect(out).toHaveLength(1);

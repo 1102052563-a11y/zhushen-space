@@ -1,0 +1,68 @@
+.eq-dragon-field {
+  isolation:isolate;
+}
+.eq-dragon-eye {
+  fill:#fffcc4;
+  stroke:#ff8b26;
+  filter:drop-shadow(0 0 3px #ff6100);
+}
+.eq-dragon-vein {
+  fill:none;
+  stroke:#ffe478;
+  stroke-width:1.4;
+}
+html[data-ui-light="1"] .eq-dragon-field {
+  --eq-dragon-shadow:#7e220c80;
+}
+html[data-ui-light="1"] .eq-dragon-cinder,
+html[data-ui-light="1"] .eq-dragon-flicker {
+  filter:drop-shadow(0 1px 1px var(--eq-dragon-shadow));
+}
+@media (prefers-reduced-motion:no-preference) {
+  [data-motion=true] .eq-dragon-gate {
+    transform-origin:154px 89px;
+    animation:eq-dragon-turn 46s linear infinite;
+  }
+  [data-motion=true] .eq-dragon-cinder {
+    animation:eq-dragon-drift 4.6s ease-in-out infinite;
+  }
+  [data-motion=true] .eq-dragon-cinder:nth-of-type(even) {
+    animation-delay:-2.3s;
+  }
+  [data-motion=true] .eq-dragon-flicker {
+    animation:eq-dragon-burn 2.1s ease-in-out infinite alternate;
+    transform-box:fill-box;
+    transform-origin:center bottom;
+  }
+  [data-motion=true] .eq-dragon-breath {
+    animation:eq-dragon-exhale 3.4s ease-in-out infinite;
+    transform-origin:3px 91px;
+  }
+  [data-motion=true] .eq-dragon-wing {
+    transform-origin:98px 170px;
+    animation:eq-dragon-open 6s ease-in-out infinite alternate;
+  }
+  [data-motion=true] .eq-dragon-vein {
+    stroke-dasharray:39 8 9 6;
+    animation:eq-dragon-flow 3.6s linear infinite;
+  }
+}
+@keyframes eq-dragon-turn { to { transform:rotate(360deg); } }
+@keyframes eq-dragon-drift {
+  0% { transform:translateY(14px); opacity:.08; }
+  28%,60% { opacity:1; }
+  100% { transform:translate(5px,-36px); opacity:0; }
+}
+@keyframes eq-dragon-burn {
+  from { transform:scale(.9,.82); opacity:.73; }
+  44% { transform:scale(1.04,.98); opacity:1; }
+  71% { transform:scale(.98,.93); opacity:.89; }
+  to { transform:scale(1,1.05); }
+}
+@keyframes eq-dragon-exhale {
+  0%,100% { transform:scale(.64,.57); opacity:.55; }
+  45%,65% { transform:scale(1.03,1.1); }
+  60% { opacity:1; }
+}
+@keyframes eq-dragon-open { to { transform:rotate(2.5deg) scale(.98,1.026); } }
+@keyframes eq-dragon-flow { to { stroke-dashoffset:-62; } }

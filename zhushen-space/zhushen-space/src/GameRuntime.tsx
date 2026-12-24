@@ -1,3 +1,4 @@
+import { GenerationDiagnostics } from './components/GenerationDiagnostics';
 import App from './App';
 import DomI18n from './i18n/DomI18n';
 import type { RuntimeAction } from './components/LaunchMenu';
@@ -8,6 +9,7 @@ export default function GameRuntime({ initialAction }: { initialAction?: Runtime
   return <>
     <App initialAction={initialAction} />
     {isDesktop() && <PausedQueueNotice />}
+    <GenerationDiagnostics />
     <DomI18n />
   </>;
 }

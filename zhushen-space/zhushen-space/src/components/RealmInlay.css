@@ -1,0 +1,59 @@
+/* 每套图稿分为平铺底纹与单幅浮雕，由当前乐园选择。 */
+[data-paradise="reincarnation"] { /* 血环与刃痕 */
+  --realm-weave:url("../assets/paradise/inlay/reincarnation.svg");
+  --realm-relief:url("../assets/paradise/inlay/reincarnation-relief.svg");
+  --inlay-hue:#ee483b;
+  --inlay-size:238px;
+  --relief-strength:.78;
+}
+[data-paradise="death"] { /* 灰钢、铆钉与准星 */
+  --realm-weave:url("../assets/paradise/inlay/death.svg");
+  --realm-relief:url("../assets/paradise/inlay/death-relief.svg");
+  --inlay-hue:#accde5;
+  --inlay-size:210px;
+  --relief-strength:.75;
+}
+[data-paradise="sanctuary"] { /* 烛火与玫瑰花窗 */
+  --realm-weave:url("../assets/paradise/inlay/sanctuary.svg");
+  --realm-relief:url("../assets/paradise/inlay/sanctuary-relief.svg");
+  --inlay-hue:#ecab46;
+  --inlay-size:184px;
+  --relief-strength:.83;
+}
+[data-paradise="apocalypse"] { /* 晶簇与矿脉 */
+  --realm-weave:url("../assets/paradise/inlay/apocalypse.svg");
+  --realm-relief:url("../assets/paradise/inlay/apocalypse-relief.svg");
+  --inlay-hue:#36caff;
+  --inlay-size:218px;
+  --relief-strength:.83;
+}
+[data-paradise="light"] { /* 金羽与圣泉 */
+  --realm-weave:url("../assets/paradise/inlay/light.svg");
+  --realm-relief:url("../assets/paradise/inlay/light-relief.svg");
+  --inlay-hue:#e8ad4c;
+  --inlay-size:224px;
+  --relief-strength:.86;
+}
+[data-paradise="dawn"] { /* 断碑与黑雷 */
+  --realm-weave:url("../assets/paradise/inlay/dawn.svg");
+  --realm-relief:url("../assets/paradise/inlay/dawn-relief.svg");
+  --inlay-hue:#bd7fff;
+  --inlay-size:219px;
+  --relief-strength:.79;
+}
+[data-paradise="watch"] { /* 青铜齿轮与星钟 */
+  --realm-weave:url("../assets/paradise/inlay/watch.svg");
+  --realm-relief:url("../assets/paradise/inlay/watch-relief.svg");
+  --inlay-hue:#6cdcc2;
+  --inlay-size:221px;
+  --relief-strength:.79;
+}
+/* 创角也会独立预览乐园，避免自定义乐园继承外层的固定图稿。 */
+[data-paradise=custom] {
+  --realm-weave:none;
+  --realm-relief:none;
+}
+[data-paradise] {
+  --inlay-tile:var(--realm-weave, none) right top / var(--inlay-size, 220px) auto repeat;
+  --inlay-screen:linear-gradient(110deg, rgb(var(--c-panel) / .87), rgb(var(--c-panel) / .61));
+}

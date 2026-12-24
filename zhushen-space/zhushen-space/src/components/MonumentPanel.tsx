@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useEffect, useMemo, useState } from 'react';
 import { useMonument, type MonumentEntry } from '../store/monumentStore';
 import { useNpc, hasRealNpcName, type NpcRecord } from '../store/npcStore';
@@ -113,23 +116,23 @@ export default function MonumentPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[85dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="Monument" className="atlas-view atlas-monument w-full max-w-2xl h-[85dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
         {/* 顶栏 */}
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/70 text-lg">🪦</span>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="monument" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">纪念丰碑</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">纪念丰碑</div>
             <div className="text-[11px] font-mono text-dim/60">{list.length} 位英灵入碑 · 跨存档常驻 · 可召唤入队</div>
           </div>
           <button onClick={() => setShowPreview((v) => !v)} className="px-3 py-1.5 rounded-lg text-[13px] font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 transition-colors">
-            {showPreview ? '收起' : '🗿 立碑铭刻'}
+            {showPreview ? '收起' : '立碑铭刻'}
           </button>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         {/* 云同步条（与聊天室共用 Discord 身份；登录后自动拉取并入 + 变更自动上传）*/}
-        <div className="shrink-0 flex items-center gap-2 px-4 py-2 border-b border-edge bg-panel/20 text-[12px]">
+        <div className="atlas-cloud shrink-0 flex items-center gap-2 px-4 py-2 border-b border-edge bg-panel/20 text-[12px]">
           <span className="text-god/70">☁</span>
           {!loggedIn ? (
             <>
@@ -147,9 +150,9 @@ export default function MonumentPanel({ onClose }: { onClose: () => void }) {
 
         {/* 立碑表单（主角 / NPC 皆可，全量面板 + AI 生平结语）*/}
         {showPreview && (
-          <div className="shrink-0 px-4 py-3 border-b border-edge bg-panel/30 space-y-2.5">
+          <div className="atlas-popup-controls shrink-0 px-4 py-3 border-b border-edge bg-panel/30 space-y-2.5">
             {/* 来源切换：主角 / NPC */}
-            <div className="flex items-center gap-1.5">
+            <div className="flex-wrap flex items-center gap-1.5">
               {([['player', '🗿 主角'], ['npc', '📇 NPC']] as const).map(([v, label]) => (
                 <button key={v} onClick={() => setEnshrineMode(v)} className={`px-3 py-1 rounded-lg text-[12px] transition-colors ${enshrineMode === v ? 'bg-god/20 border border-god/40 text-god font-semibold' : 'border border-edge text-dim/70 hover:text-god'}`}>{label}</button>
               ))}
@@ -181,20 +184,20 @@ export default function MonumentPanel({ onClose }: { onClose: () => void }) {
         {flash && <div className="shrink-0 px-4 pt-2 text-[12px] font-mono text-god/80">{flash}</div>}
 
         {/* 分块：碑林 / 已召唤 */}
-        <div className="shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge bg-panel/40 text-[13px]">
-          {([['monument', `🗿 碑林${list.length ? ' · ' + list.length : ''}`], ['summoned', `⚔ 已召唤${summoned.length ? ' · ' + summoned.length : ''}`]] as const).map(([v, label]) => (
-            <button key={v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded-lg transition-colors ${view === v ? 'bg-god/20 border border-god/40 text-god font-semibold' : 'border border-transparent text-dim/70 hover:text-god'}`}>{label}</button>
+        <div className="atlas-tabs shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge bg-panel/40 text-[13px]">
+          {([['monument', `碑林${list.length ? ' · ' + list.length : ''}`], ['summoned', `已召唤${summoned.length ? ' · ' + summoned.length : ''}`]] as const).map(([v, label]) => (
+            <button aria-pressed={view === v} key={v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded-lg transition-colors ${view === v ? 'bg-god/20 border border-god/40 text-god font-semibold' : 'border border-transparent text-dim/70 hover:text-god'}`}>{label}</button>
           ))}
         </div>
 
         {view === 'monument' ? (
           <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2.5">
-            {list.length === 0 && <div className="text-center text-dim/40 text-xs font-mono py-12">— 碑林空寂 · 点右上「立碑铭刻当前主角」镌刻第一位英灵 —</div>}
+            {list.length === 0 && <AtlasEmpty id="monument" title="碑林尚空" action={!showPreview && <button onClick={() => setShowPreview(true)}>立碑铭刻</button>}>铭刻主角或已结识的 NPC，之后可跨存档召唤入队。</AtlasEmpty>}
             {list.map((e) => {
               const s = e.snapshot;
               const summonedNpc = summonedByMon.get(e.id);
               return (
-                <div key={e.id} className="rounded-xl border border-edge bg-panel/30 p-3 space-y-2">
+                <div key={e.id} className="atlas-entry rounded-xl border border-edge bg-panel/30 p-3 space-y-2">
                   <div className="flex items-center gap-2.5">
                     <Avatar src={s.avatar} size={40} />
                     <button onClick={() => setDetail(e)} className="flex-1 min-w-0 text-left">
@@ -249,8 +252,8 @@ export default function MonumentPanel({ onClose }: { onClose: () => void }) {
         const summonedNpc = summonedByMon.get(detailLive.id);
         const a: any = s.attrs || {};
         return (
-          <div className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) setDetail(null); }}>
-            <div className="w-full max-w-md max-h-[84dvh] overflow-y-auto rounded-2xl border border-edge bg-void p-4 space-y-3 shadow-[0_0_50px_rgba(0,0,0,0.8)]">
+          <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) setDetail(null); }}>
+            <div data-sheet="Monument" className="w-full max-w-md max-h-[84dvh] overflow-y-auto rounded-2xl border border-edge bg-void p-4 space-y-3 shadow-[0_0_50px_rgba(0,0,0,0.8)]">
               <div className="flex items-start gap-3">
                 <Avatar src={s.avatar} size={64} />
                 <div className="flex-1 min-w-0">

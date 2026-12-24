@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { TreeDef, TreeNode } from '../store/skillTreeStore';
 import { treeBounds, nodeMaxRank } from '../systems/skillTree';
 
@@ -193,4 +193,51 @@ export default function TreeCanvas({
       })}
     </svg>
   );
+}
+
+// 列表和星图只负责选择节点，消耗、升级、星核与配方确认仍复用同一套详情操作。
+export function TreeNodeList({ tree, selectedId, ranks, availableIds, onNodeClick, expressBranches, highlightConstId }: TreeCanvasProps) {
+  const [query, setQuery] = useState('');
+  const [branch, setBranch] = useState('');
+  const keyword = query.trim().toLowerCase();
+  const branches = new Map(tree.branches.map(b => [b.id, b]));
+  const nodes = tree.nodes.filter(n => (!branch || n.branch === branch)
+    && (!keyword || [n.name, n.desc, branches.get(n.branch)?.name].join(' ').toLowerCase().includes(keyword)))
+    .sort((a, b) => a.layer - b.layer);
+  const highlight = tree.constellations?.find(c => c.id === highlightConstId);
+  return <div className="forge-node-browser">
+    <div className="forge-node-tools">
+      <input type="search" aria-label="搜索节点" placeholder="搜索节点…" value={query} onChange={e => setQuery(e.target.value)} />
+      {tree.branches.length > 1 && <select aria-label="筛选分支" value={branch} onChange={e => setBranch(e.target.value)}>
+        <option value="">全部分支</option>
+        {tree.branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+      </select>}
+    </div>
+    <div className="forge-node-list" key={branch + '/' + keyword}>
+      {!nodes.length && <p className="text-dim text-sm py-4 text-center">没有匹配的节点</p>}
+      {nodes.map(node => {
+        const rank = Math.max(0, Math.floor(ranks?.[node.id] ?? 0));
+        const max = nodeMaxRank(node, tree);
+        const route = branches.get(node.branch);
+        const ready = availableIds?.has(node.id);
+        const selected = node.id === selectedId;
+        const state = node.socket ? '星核位' : !node.sink && rank >= max ? '已点满'
+          : ready ? rank ? '可升级' : '可点亮' : rank ? '已点亮' : '未点亮';
+        const category = node.sink ? '无尽' : node.kind === 'capstone' ? '终极' : node.kind === 'major' ? '核心' : node.kind === 'medium' ? '中型' : '普通';
+        return <button type="button" key={node.id} aria-pressed={selected}
+          className="forge-node-entry" data-highlight={highlight?.nodeIds.includes(node.id)}
+          onClick={() => onNodeClick?.(node.id)}>
+          <span className="forge-node-symbol" style={{ borderColor: route?.color }}>{node.socket ? '◇' : !node.layer ? '起' : node.layer}</span>
+          <span>
+            <strong>{String(node.name || node.id)}</strong>
+            <small>{route?.name || category}{!node.socket && <> · 潜能 {expressBranches?.has(node.branch) ? 1 : node.cost}</>}</small>
+          </span>
+          <span className="forge-node-state" data-ready={!!ready}>
+            {state}
+            {!node.socket && <small>{rank} / {node.sink ? '∞' : max}</small>}
+          </span>
+        </button>;
+      })}
+    </div>
+  </div>;
 }

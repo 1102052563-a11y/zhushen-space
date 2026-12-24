@@ -1,3 +1,4 @@
+import { generationScope } from './generationDiagnostics';
 import { resolveApiChain, useSettings } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
 import { usePlayer } from '../store/playerStore';
@@ -138,11 +139,13 @@ export async function sendNpcChat(npc: NpcRecord, userText: string): Promise<voi
     { role: 'user', content: userText },
   ];
 
+  const responseCheck = generationScope();
   try {
-    const { content } = await apiChatFallback(chain, messages, { timeoutMs: 120000 });
+    const { content } = responseCheck.watch(await apiChatFallback(chain, messages, { promptTask: 'npcChat', timeoutMs: 120000 }));
     const { dialogue, scene, joinTeam } = parseNpcChatReply(content);
     useNpcChat.getState().appendTurn(npc.id, { role: 'npc', text: dialogue || '（她沉默着）', scene, joinOffer: joinTeam || undefined });
   } catch (e: any) {
+    responseCheck.fail(e);
     useNpcChat.getState().appendTurn(npc.id, { role: 'npc', text: `（接口异常：${e?.message ?? '请求失败'}）`, scene: '' });
   }
 }

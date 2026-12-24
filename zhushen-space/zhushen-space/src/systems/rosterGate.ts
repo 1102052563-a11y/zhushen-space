@@ -1,3 +1,4 @@
+import { generationScope } from './generationDiagnostics';
 /* 名单预筛 Gate（借鉴 SoulLink 思想·代码自写）────────────────────────────────
    通用「候选名单 + 本回合正文 → 谁真的有变化/戏份」的廉价前置判定件。
    第一个用户是 NPC 演化阶段：在场 NPC 现状是每回合全员各发一次大演化调用，
@@ -28,8 +29,7 @@ export interface RosterGateResult {
   error?: string;          // 失败原因（fail-open 时给日志）
 }
 
-/* 名称归一化（与 mapEngine/calendarStore 的 nameEq 同口径：去空白/标点/大小写）。
-   本模块自带一份而不 import mapEngine——纯逻辑件不该拖上地图引擎的依赖。 */
+/* 名称归一化，去除空白、标点和大小写差异。 */
 function norm(s: string): string {
   return (s || '').replace(/[\s·•・\-—_,，.。、|｜()（）【】[\]:：「」『』"'“”]/g, '').trim().toLowerCase();
 }
@@ -133,19 +133,22 @@ export async function runRosterGate(opts: RosterGateOpts): Promise<RosterGateRes
     ({ ok: false, selected: new Set(), rawNames: [], raw: raw.slice(0, 400), error });
   if (!opts.roster.length) return { ok: true, selected: new Set(), rawNames: [], raw: '' };
   if (!opts.chain?.[0]?.baseUrl || !opts.chain?.[0]?.apiKey) return failOpen('接口未配置');
+  const responseCheck = generationScope();
   try {
     const messages = buildRosterGateMessages(opts.criteria, opts.roster, opts.narrative);
-    const { content } = await apiChatFallback(opts.chain, messages, {
+    const { content } = responseCheck.watch(await apiChatFallback(opts.chain, messages, {
+      promptTask: 'roster',
       timeoutMs: opts.timeoutMs ?? 20000,
       // Gate 专用收紧：短输出+低温（extra 优先于接口自带参数）；名字要与名单逐字一致，禁多语言指令改写
       extra: { max_tokens: 1024, temperature: 0.1 },
       label: opts.label || '名单预筛Gate',
       rawLang: true,
-    });
+    }));
     const parsed = parseRosterGateReply(content, opts.roster);
-    if (!parsed) return failOpen('回复解析失败', content);
+    if (!parsed) { responseCheck.fail('模型回复解析失败'); return failOpen('回复解析失败', content); }
     return { ok: true, selected: parsed.selected, rawNames: parsed.rawNames, raw: (content || '').slice(0, 400) };
   } catch (e: any) {
+    responseCheck.fail(e);
     return failOpen(String(e?.message ?? e ?? '调用失败'));
   }
 }

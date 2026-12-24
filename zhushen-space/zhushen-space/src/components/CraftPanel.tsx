@@ -1,3 +1,6 @@
+import { PanelMark } from './PanelChrome';
+import { ForgeEmpty, ForgeIcon, ForgeSearch } from './ForgeKit';
+import type { Receipt } from '../systems/manufacturingCommon';
 import { useMemo, useState } from 'react';
 import { useCraft } from '../store/craftStore';
 import { useItems, splitAffixEntries } from '../store/itemStore';
@@ -9,8 +12,8 @@ import { tiersForPieces } from '../systems/equipSets';
    确认时 onConfirm 才 consumeItem 投料 + addItem 产物 → 天然支持撤销/重新生成。 */
 interface Props {
   onClose: () => void;
-  onGenerate: () => Promise<void>;   // App.runCraftPhase：读 session → 调 AI → setPending/setError
-  onConfirm: () => Promise<void> | void;   // App.confirmCraft：投料入账 + 产物入库 + 记配方 + endSession
+  onGenerate: (regen?: boolean) => Promise<Receipt>;   // App.runCraftPhase：读 session → 调 AI → setPending/setError
+  onConfirm: () => Receipt;   // App.confirmCraft：投料入账 + 产物入库 + 记配方 + endSession
 }
 
 const TIER_COLOR: Record<string, string> = {
@@ -42,7 +45,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
 
   const pickable = useMemo(
     () => items.filter((it) =>
-      !it.locked && !stagedIds.has(it.id) &&
+      !it.locked && !it.archived && it.quantity > 0 && !stagedIds.has(it.id) &&
       (showAll || mode.prefCats.length === 0 || mode.prefCats.includes(it.category)) &&
       (!q || it.name.includes(q) || (it.subType ?? '').includes(q))
     ),
@@ -68,23 +71,14 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
     if (busy) return;
     setBusy(true);
     try {
-      if (regen) useCraft.getState().resetResult();   // 重新生成：沿用已掷品质、只重掷 AI 风味，不再收费
-      else {
-        // 手工费开炉即收、撤销不退（反白嫖重骰：以前确认才扣费，撤销零成本刷「完美」直到 +1 档）
-        const cfg = useCraft.getState().config;
-        const fee = cfg.costMul > 0 ? craftCost(useCraft.getState().session.inputs, cfg.costMul) : 0;
-        if (fee > 0 && useItems.getState().currency.乐园币 < fee) { flash(`乐园币不足：开炉需 ${fee.toLocaleString()}（开炉即收、撤销不退）`); return; }
-        const r = useCraft.getState().startCraft();
-        if (!r.ok) { flash(r.why || '无法合成'); return; }
-        if (fee > 0) useItems.getState().adjustCurrency('乐园币', -fee, '合成工坊·开炉手工费');
-      }
-      await onGenerate();
+      const result = await onGenerate(regen);
+      if (!result.ok) flash(result.error);
     } finally { setBusy(false); }
   }
   async function doConfirm() {
     if (busy) return;
     setBusy(true);
-    try { await onConfirm(); flash('✓ 已放入储存空间'); }
+    try { const result = onConfirm(); flash(result.ok ? '✓ 已放入储存空间' : result.error); }
     finally { setBusy(false); }
   }
 
@@ -93,21 +87,22 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   const errored = session.phase === 'error';
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3" onClick={onClose}>
-      <div className="w-full max-w-3xl h-[90vh] rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+    <div data-sheet-veil="" className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3" onClick={onClose}>
+      <div data-sheet="Craft" className="forge-desk forge-craft relative w-full max-w-4xl h-[90dvh] rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
-        <div className="px-4 py-3 border-b border-edge bg-panel flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">🛠 合成工坊</h2>
+        <div data-sheet-head="" className="px-4 py-3 border-b border-edge bg-panel flex items-center justify-between">
+          <h2 className="text-base font-bold text-slate-100 flex items-center gap-2"><PanelMark id="craft" /> 合成工坊</h2>
           <div className="flex items-center gap-3 text-[12px]">
             <span className="text-amber-300/80">乐园币 {coin.toLocaleString()}</span>
-            <button onClick={onClose} className="text-dim/60 hover:text-blood text-lg font-mono">✕</button>
+            <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/60 hover:text-blood text-lg font-mono">✕</button>
           </div>
         </div>
 
         {/* 门类 tab */}
-        <div className="px-3 py-2 border-b border-edge bg-panel/50 flex gap-1.5 overflow-x-auto shrink-0">
+        <div className="forge-strip border-b border-edge bg-panel/50 shrink-0">
           {modes.map((m) => (
-            <button key={m.id} onClick={() => { useCraft.getState().setMode(m.id); setQ(''); }}
+            <button key={m.id} aria-pressed={m.id === session.modeId} disabled={generating || preview || errored || m.id === session.modeId}
+              onClick={() => { useCraft.getState().setMode(m.id); setQ(''); }}
               className={`px-3 py-1.5 rounded-lg text-[13px] whitespace-nowrap border transition-colors ${m.id === session.modeId ? 'border-god/60 bg-god/10 text-god' : 'border-edge text-dim hover:text-slate-200 hover:border-god/30'}`}>
               <span className="mr-1">{m.icon}</span>{m.name}
             </button>
@@ -170,18 +165,18 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
             </div>
           ) : (
             /* 选料台 */
-            <div className="h-full flex flex-col md:flex-row overflow-hidden">
+            <div className="forge-workspace h-full flex flex-col md:flex-row overflow-hidden">
               {/* 左：背包选料 */}
-              <div className="md:w-1/2 flex flex-col border-b md:border-b-0 md:border-r border-edge overflow-hidden">
-                <div className="px-3 py-2 flex items-center gap-2 shrink-0">
-                  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索材料…"
-                    className="flex-1 bg-panel2 border border-edge rounded px-2 py-1 text-[12px] text-slate-200 outline-none focus:border-god/40" />
+              <div className="forge-materials md:w-1/2 flex flex-col border-b md:border-b-0 md:border-r border-edge overflow-hidden">
+                <div className="forge-caption"><h3>材料库</h3><span>{pickable.length} 种</span></div>
+                <div className="forge-tools">
+                  <ForgeSearch label="搜索材料…" value={q} onChange={setQ} />
                   <label className="flex items-center gap-1 text-[11px] text-dim/70 whitespace-nowrap cursor-pointer">
                     <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />显示全部
                   </label>
                 </div>
-                <div className="px-3 pb-1 shrink-0 flex items-center gap-2">
-                  <span className="text-[11px] text-dim/50 flex-1 truncate min-w-0">建议投入：{mode.inputHint}</span>
+                <div className="forge-guidance">
+                  <span>建议投入 {mode.inputHint}</span>
                   {pickable.length > 0 && (
                     <button onClick={addAllPickable} disabled={busy}
                       title={`把当前列出的材料一键全投进料台${pickable.length > BULK_CAP ? `（材料较多，本次先投 ${BULK_CAP} 件，可再点续投）` : ''}`}
@@ -191,13 +186,15 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
                   )}
                 </div>
                 <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-1">
-                  {pickable.length === 0 && <div className="text-center text-dim/40 text-[12px] py-8">背包里没有可投入的材料{!showAll && '（试试「显示全部」）'}</div>}
+                  {pickable.length === 0 && <ForgeEmpty compact id="backpack" heading={q ? '没有匹配的材料' : '没有可投入的材料'}>
+                    {!showAll && <button className="text-god" onClick={() => setShowAll(true)}>显示全部物品</button>}
+                  </ForgeEmpty>}
                   {pickable.map((it) => (
                     <button key={it.id} onClick={() => useCraft.getState().addInput({ itemId: it.id, name: it.name, maxQty: it.quantity, gradeDesc: it.gradeDesc, category: it.category, subType: it.subType })}
-                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded border border-edge/60 hover:border-god/40 hover:bg-panel2 text-left transition-colors">
+                      className="forge-part">
                       <span className="text-[13px] text-slate-200 truncate flex-1">{it.name}</span>
                       {it.equipped && <span className="text-[10px] text-amber-400/70 shrink-0">已装备</span>}
-                      {it.gradeDesc && <span className="text-[10px] text-god/70 shrink-0">{it.gradeDesc}</span>}
+                      {it.gradeDesc && <span className="text-xs text-god truncate">{it.gradeDesc}</span>}
                       <span className="text-[11px] text-dim/50 shrink-0">×{it.quantity}</span>
                     </button>
                   ))}
@@ -205,34 +202,35 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
               </div>
 
               {/* 右：料格 + 倾向 + 合成 */}
-              <div className="md:w-1/2 flex flex-col overflow-hidden">
-                <div className="px-3 py-2 text-[12px] text-dim/70 flex items-center justify-between shrink-0">
-                  <span>{mode.icon} {mode.name}·投料台</span>
+              <div className="forge-staging md:w-1/2 flex flex-col overflow-hidden">
+                <div className="forge-caption">
+                  <h3>{mode.name} · 投料台</h3>
+                  <span>{session.inputs.length} 种</span>
                   {session.inputs.length > 0 && <button onClick={() => useCraft.getState().clearInputs()} className="text-[11px] text-dim/50 hover:text-blood">清空</button>}
                 </div>
                 <div className="flex-1 overflow-y-auto px-2 space-y-1 min-h-[80px]">
-                  {session.inputs.length === 0 && <div className="text-center text-dim/40 text-[12px] py-8">从左侧点选材料放入</div>}
+                  {session.inputs.length === 0 && <ForgeEmpty compact id="craft" heading="从材料库选择材料" />}
                   {session.inputs.map((inp) => (
-                    <div key={inp.itemId} className="flex items-center gap-2 px-2 py-1.5 rounded border border-god/25 bg-god/5">
-                      <span className="text-[13px] text-slate-200 truncate flex-1">{inp.name}</span>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button onClick={() => useCraft.getState().setInputQty(inp.itemId, inp.qty - 1)} className="w-5 h-5 rounded bg-panel2 text-dim hover:text-slate-100">−</button>
+                    <div key={inp.itemId} className="forge-staged">
+                      <span className="text-[13px] text-slate-200">{inp.name}</span>
+                      <div className="forge-stepper">
+                        <button title="减少投入数量" onClick={() => useCraft.getState().setInputQty(inp.itemId, inp.qty - 1)} className="bg-panel2 text-dim">−</button>
                         <span className="text-[12px] text-slate-200 w-6 text-center">{inp.qty}</span>
-                        <button onClick={() => useCraft.getState().setInputQty(inp.itemId, inp.qty + 1)} className="w-5 h-5 rounded bg-panel2 text-dim hover:text-slate-100">＋</button>
+                        <button title="增加投入数量" onClick={() => useCraft.getState().setInputQty(inp.itemId, inp.qty + 1)} className="bg-panel2 text-dim">＋</button>
                         <button onClick={() => useCraft.getState().setInputQty(inp.itemId, inp.maxQty)} disabled={inp.qty >= inp.maxQty}
                           title="梭哈：一键拉满到背包现有数量"
                           className="px-1 h-5 rounded bg-panel2 text-[10px] text-god/75 hover:text-god disabled:opacity-30 transition-colors">满</button>
                         <span className="text-[10px] text-dim/40">/{inp.maxQty}</span>
-                        <button onClick={() => useCraft.getState().removeInput(inp.itemId)} className="ml-1 text-dim/50 hover:text-blood text-sm">✕</button>
+                        <button aria-label={'移除' + inp.name} onClick={() => useCraft.getState().removeInput(inp.itemId)} className="ml-auto text-dim hover:text-blood">✕</button>
                       </div>
                     </div>
                   ))}
                 </div>
-                <div className="p-3 border-t border-edge space-y-2 shrink-0">
-                  {mode.id === 'crystal' && <div className="text-[11px] text-amber-300/70">💎 炼晶为确定性生成，产出真·可镶嵌宝石（不走 AI；倾向可指定属性/部位，如「暴击」「防具」「采矿」）</div>}
+                <div className="forge-confirm">
+                  {mode.id === 'crystal' && <div>炼晶直接生成可镶嵌宝石，无需 AI，可指定属性或部位。</div>}
                   {mode.id === 'suit' && (
                     <div className="space-y-1">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-[11px] text-dim/70 mr-1">套装件数</span>
                         {[2, 3, 4, 5, 6].map((n) => (
                           <button key={n} onClick={() => useCraft.getState().setSuitPieces(n)}
@@ -242,18 +240,18 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
                         ))}
                         <span className="text-[10px] text-dim/45 ml-1">解锁档位：{tiersForPieces(session.suitPieces).map((x) => `${x}件`).join(' / ')}</span>
                       </div>
-                      <div className="text-[10px] text-dim/45">🛡 整套同品级、主题统一；件数越多单件越克制，套装效果按已装备件数递进激活</div>
+                      <div>整套同品级，件数越多单件越弱。套装效果随穿戴件数解锁。</div>
                     </div>
                   )}
                   <textarea value={session.tendency} onChange={(e) => useCraft.getState().setTendency(e.target.value)}
-                    placeholder="倾向提示（可选）：攻击向 / 辅助向 / 冰属性 / 隐匿 / 采集…只导方向、不改档次"
+                    aria-label="合成倾向" placeholder="合成倾向（可选），如冰属性、隐匿或采集"
                     rows={2} className="w-full bg-panel2 border border-edge rounded px-2 py-1.5 text-[12px] text-slate-200 outline-none focus:border-god/40 resize-none" />
                   <button onClick={() => doGenerate(false)} disabled={session.inputs.length === 0 || (costPreview > 0 && coin < costPreview)}
                     title={costPreview > 0 && coin < costPreview ? `乐园币不足：开炉需 ${costPreview.toLocaleString()}` : undefined}
                     className="w-full py-2 rounded-lg border border-god/50 bg-god/10 text-god font-semibold text-[14px] hover:bg-god/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
-                    🛠 合成{costPreview > 0 ? `（手工费 ${costPreview.toLocaleString()} 乐园币·开炉即收）` : ''}
+                    合成{costPreview > 0 ? `（手工费 ${costPreview.toLocaleString()} 乐园币）` : ''}
                   </button>
-                  <div className="text-[10px] text-dim/40 text-center">手工费开炉即收、撤销不退；产物先出预览，确认才消耗材料入库</div>
+                  <div>开炉即收手工费，撤销不退。确认预览后才会消耗材料。</div>
                 </div>
               </div>
             </div>
@@ -262,7 +260,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
           {/* 生成中遮罩 */}
           {generating && (
             <div className="absolute inset-0 bg-void/80 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-10">
-              <div className="text-3xl animate-pulse">⚗</div>
+              <ForgeIcon id="craft" size={34} />
               <div className="text-god/90 text-[14px]">工坊正在合成…</div>
             </div>
           )}

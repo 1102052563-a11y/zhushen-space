@@ -1,5 +1,5 @@
 /* 派遣功能的两条提示词常量。
-   单独成文件（照 abyssPrompts.ts 的做法）是为了**断环**：`promptRegistry` 要 import 它们做「预设中心」
+   单独成文件是为了**断环**：`promptRegistry` 要 import 它们做「预设中心」
    的可编辑项，而 dispatchGen/dispatchReport 又要 import `getPrompt` —— 常量留在那两个文件里就成环了。 */
 
 export const DISPATCH_GEN_RULE = `你是《轮回乐园》主神空间「冒险团任务大厅」的委托发布官。玩家的冒险团要接活，你负责把当前挂出的委托单**逐条写实**。

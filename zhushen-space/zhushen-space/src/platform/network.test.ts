@@ -5,7 +5,6 @@ import { modelFetch } from './network';
 import { modelTasks } from './modelTasks';
 import { apiChatFallback, fetchWithProxy } from '../systems/apiChat';
 import { requestModels } from '../systems/requestModels';
-import { runAgentNarrative } from '../systems/agent/agentRuntime';
 
 interface Args {
   request: { url: string; method: string; headers: Record<string, string>; body: string };
@@ -85,27 +84,6 @@ describe('桌面模型网络', () => {
     expect(auth).toEqual(['Bearer first', 'Bearer second']);
     expect(onDelta).toHaveBeenCalledWith('进度');
     expect(result.content).toBe('进度');
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it('Agent 用默认传输接收工具调用并完成提交', async () => {
-    mockIPC((_, args) => {
-      const { request, events } = args as unknown as Args;
-      expect(request.url).toBe(api.baseUrl + '/chat/completions');
-      expect(JSON.parse(request.body).tools.length).toBeGreaterThan(0);
-      const call = (name: string, data = {}) => ({ id: name, type: 'function', function: { name, arguments: JSON.stringify(data) } });
-      json(events, { choices: [{ message: { tool_calls: [
-        call('workspace_write_file', { path: 'output/main.md', content: '已生成正文' }),
-        call('workspace_commit'), call('workspace_finish'),
-      ] } }] });
-    });
-    const result = await runAgentNarrative({
-      baseMessages: [{ role: 'user', content: '行动' }], chain: [api], signal: new AbortController().signal,
-      inputs: { userText: '行动', history: [], wbHits: [] },
-      settings: { enabled: true, protocol: 'native', maxRounds: 3, maxToolCalls: 10, toolToggles: {}, useTextApi: false },
-    });
-    expect(result.status).toBe('completed');
-    expect(result.narrative).toBe('已生成正文');
     expect(fetch).not.toHaveBeenCalled();
   });
 

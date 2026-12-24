@@ -1,14 +1,17 @@
 // NPC 演化·API/上下文/序列化助手（从 App.tsx 抽出；只读 store + 入参，无组件 state/ref 耦合）。
 import { useNpcEvo } from '../store/npcEvoStore';
 import { usePetEvo } from '../store/petEvoStore';
-import { useEntryJudge } from '../store/entryJudgeStore';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { useNpc, type NpcRecord } from '../store/npcStore';
 import { useMisc } from '../store/miscStore';
 import { useCharacters } from '../store/characterStore';
 import { apiChatFallback } from './apiChat';
+import { reportGenerationFailure, reportGenerationRepair } from './generationDiagnostics';
+import { evolutionReply } from './evolutionRequest';
+import { observeContaminated } from './npcObserve';
 import { serializeEvents } from './miscParser';
-import { fullMaxHp, fullMaxEp, effectiveResource, lvFromRealm, ratioOf, npcBaseAttrs, realAttrMult } from './derivedStats';
+import { effectiveResource, lvFromRealm } from './derivedStats';
+import { npcCombatStats } from './combatStats';
 import { bioInnate } from './bioStrength';
 import { dispositionLine } from './dispositionGuard';
 import { isCompanionTag, ownerOf } from './petEvolution';
@@ -37,40 +40,60 @@ export function trimNarrative(narrative: string) {
     : narrative;
 }
 
-/* 登场判断的 legacy 回退接口（集成路由 npcEntry 为空时用）：自配接口 / 与正文共用。 */
-export function getEntryApi() {
-  const ej = useEntryJudge.getState();
-  const ss = useSettings.getState();
-  return ej.useSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : ej.api;
+// 同一条接口路由有多种互斥输出格式，按子任务选择提示词，不依赖用户可改的正文或标签。
+const npcTasks = {
+  npc: 'npcEvolution', group: 'npcEvolutionGroup', gear: 'npcInitialGear',
+  observe: 'npcObserve', diary: 'npcDiary', eavesdrop: 'npcEavesdrop',
+} as const;
+
+// 文本接口沿用字符串返回值。每次请求单独绑定原文和编号，培养提案可在采纳时继续追溯。
+export function npcReplyCheck(label: string) {
+  let traceId: number | undefined;
+  let reply: string | undefined;
+  return {
+    repairs(notes: string[]) { reportGenerationRepair(traceId, notes); },
+    onTrace(id?: number) { traceId = id; },
+    watch(content: string) { reply = content; return content; },
+    fail(error: unknown, stage: '校验' | '写入' = '校验') {
+      // 接口本身失败由 apiChatFallback 记录。这里只记录已收到回复后发生的错误。
+      if (reply !== undefined) reportGenerationFailure({ label, traceId, reply, error, stage });
+    },
+  };
+}
+
+// 日记、观测和窃听的原文只留在本次诊断中。写入档案前去除推演片段，拒绝夹带系统指令的回答。
+export function npcObservationText(reply: string, label: string) {
+  let text: string;
+  try { text = evolutionReply(reply, label, false); }
+  catch { throw Error(label + '未收到有效正文，返回为空或推演标签不完整。'); }
+  if (observeContaminated(text)) throw Error(label + '混入了状态指令、正文标记或结算信息。');
+  return text;
 }
 
 /* 统一的一次 chat/completions 调用，返回正文字符串（接口路由多选→轮流+fallback）*/
-export async function npcChatCompletion(systemPrompt: string, userContent: string, feature: 'npc' | 'entry' | 'observe' = 'npc'): Promise<string> {
-  const isEntry = feature === 'entry';
-  // 登场判断(entry)走独立集成路由 npcEntry（可挂更强的模型判阶位/强度更准）；未配路由则回退到登场判断自配/共享接口，零回归。
+export async function npcChatCompletion(systemPrompt: string, userContent: string, feature: keyof typeof npcTasks = 'npc', signal?: AbortSignal, onTrace?: (id?: number) => void): Promise<string> {
+  const isObservation = feature === 'observe' || feature === 'diary' || feature === 'eavesdrop';
   // 即时观测(observe·P2「看看TA」)走 npcObserve 路由，未配则回退 NPC 演化接口。
-  const chain = resolveApiChain(isEntry ? 'npcEntry' : feature === 'observe' ? 'npcObserve' : 'npc', isEntry ? getEntryApi() : getNpcApi());
+  const chain = resolveApiChain(isObservation ? 'npcObserve' : 'npc', getNpcApi());
   const ss2 = useSettings.getState();
   const activePreset = ss2.textPresets.find((p) => p.id === ss2.activeTextPresetId) ?? ss2.textPresets[0];
   const extra: Record<string, unknown> = {};
   if (activePreset?.temperature != null) extra.temperature = activePreset.temperature;
   if (activePreset?.max_tokens != null) extra.max_tokens = activePreset.max_tokens;
   if (activePreset?.top_p != null && activePreset.top_p > 0 && activePreset.top_p <= 1) extra.top_p = activePreset.top_p;
-  // 联网搜索（仅登场判断·开关在登场判断设置）：给请求体加 Gemini google_search 工具，让模型联网查同人/角色资料后再定档。
-  if (isEntry && useEntryJudge.getState().webSearch) extra.tools = [{ google_search: {} }];
-  const timeoutSec = isEntry
-    ? Math.max(10, useEntryJudge.getState().requestTimeout || 90)
-    : Math.max(10, useNpcEvo.getState().settings.scheduling.requestTimeout || 90);
-  const { content } = await apiChatFallback(
+  const timeoutSec = Math.max(10, useNpcEvo.getState().settings.scheduling.requestTimeout || 90);
+  const { content, traceId } = await apiChatFallback(
     chain,
     [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }],
-    { timeoutMs: timeoutSec * 1000, extra },
+    { promptTask: npcTasks[feature], timeoutMs: timeoutSec * 1000, extra, requireContent: !isObservation, signal },
   );
+  onTrace?.(traceId);
   return content;
 }
 
 /* 宠物/召唤物演化的一次 chat/completions 调用（接口路由 'pet'→轮流+fallback）。与 npcChatCompletion 同构，只是走独立路由与超时。 */
-export async function petChatCompletion(systemPrompt: string, userContent: string): Promise<string> {
+export async function petChatCompletion(systemPrompt: string, userContent: string, promptTask: 'petEvolution' | 'petCultivation' = 'petEvolution',
+  signal?: AbortSignal, onTrace?: (id?: number) => void): Promise<string> {
   const chain = resolveApiChain('pet', getPetApi());
   const ss2 = useSettings.getState();
   const activePreset = ss2.textPresets.find((p) => p.id === ss2.activeTextPresetId) ?? ss2.textPresets[0];
@@ -79,17 +102,18 @@ export async function petChatCompletion(systemPrompt: string, userContent: strin
   if (activePreset?.max_tokens != null) extra.max_tokens = activePreset.max_tokens;
   if (activePreset?.top_p != null && activePreset.top_p > 0 && activePreset.top_p <= 1) extra.top_p = activePreset.top_p;
   const timeoutSec = Math.max(10, usePetEvo.getState().settings.scheduling.requestTimeout || 90);
-  const { content } = await apiChatFallback(
+  const { content, traceId } = await apiChatFallback(
     chain,
     [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }],
-    { timeoutMs: timeoutSec * 1000, extra },
+    { promptTask, timeoutMs: timeoutSec * 1000, extra, requireContent: true, signal },
   );
+  onTrace?.(traceId);
   return content;
 }
 
-/* NPC 上下文变量（两阶段共用） */
-export function buildNpcVars(narrative: string): Record<string, string> {
-  const records  = Object.values(useNpc.getState().npcs);
+/* NPC 上下文变量 */
+export function buildNpcVars(narrative: string, targets?: readonly NpcRecord[]): Record<string, string> {
+  const records = targets ?? Object.values(useNpc.getState().npcs);
   const onScene  = records.filter((r) => r.onScene && !r.isDead);
   const offScene = records.filter((r) => !r.onScene && !r.isDead);
 
@@ -124,12 +148,12 @@ export function buildNpcVars(narrative: string): Record<string, string> {
 
   return {
     story_text: narrative, 本轮正文: narrative, user_input: '',
-    existing_character_ids: existingIds, all_character_ids: existingIds, next_available_npc_id: nextNpcId,
+    existing_character_ids: existingIds, all_character_ids: existingIds, next_available_npc_id: targets ? '': nextNpcId,
     onscreen_characters: onscreenText, offscreen_biographies: offscreenText,
     world_factors: '', world_map_pois: '', world_events: serializeEvents(M.worldEvents),
     current_time: curTime, currentTime: curTime, current_location: curLoc, season: '',
     time_location_row: `${curLoc} ${curTime}`.trim(),
-    focus_list: '', 重点演化列表: '',
+    focus_list: targets?.map(r => r.id).join(', ') ?? '', 重点演化列表: targets?.map(r => r.id).join(', ') ?? '',
     // 单角色重点演化才会被覆盖；这里先置空，避免预设里的 ${...} 占位符原样泄漏进提示词
     character_snapshot: '', npc_biography: '', character_equipment: '', character_items: '',
     character_gongfa: '', beasts_summary: '（无）', target_narrative_memory: '', npc_perspective_story: '',
@@ -155,10 +179,8 @@ export function serializeNpcSnapshot(r: NpcRecord): string {
   const attrs = r.attrs;
   const curTurn = useMisc.getState().turnCount ?? 0;   // 当前累计回合数（注入快照，让 NPC 演化 AI 据此核算/递减 buff/debuff 倒计时）
   const unnamed = !r.name || r.name === r.id || /^[CG]\d+$/i.test(r.name);   // 姓名仍是占位ID（如 C10/G1）
-  const snEqp = (r.items ?? []).filter((it) => it.equipped) as any;
-  const snRm = realAttrMult(r.realm, lvFromRealm(r.realm));   // 四阶起×5·与 详情页/浮窗/hp.<id> 钳制同口径（曾传 1→演化 AI 看到的上限只有前端的 1/5）
-  const snMaxHp = attrs ? fullMaxHp(npcBaseAttrs(r), snEqp, skills, talents, snRm, ratioOf(r)) : 0;   // npcBaseAttrs=attrs+真实属性点直加(realAttrs)
-  const snMaxEp = attrs ? fullMaxEp(npcBaseAttrs(r), snEqp, skills, talents, snRm, ratioOf(r)) : 0;
+  const stats = attrs ? npcCombatStats(r, skills, talents) : undefined;
+  const snMaxHp = stats?.maxHp ?? 0, snMaxEp = stats?.maxEp ?? 0;
   const lines = [
     `角色ID: ${r.id}`,
     `姓名: ${unnamed ? `${r.id}（⚠占位ID·尚未正式命名）` : r.name}${r.gender ? ` | 性别:${r.gender}` : ''}`,
@@ -167,7 +189,7 @@ export function serializeNpcSnapshot(r: NpcRecord): string {
     isCompanionTag(r) && `主人: ${ownerOf(r)}${ownerOf(r) === 'B1' ? '(主角)' : ''}（随从/宠物/召唤物的归属·更新只挂本角色ID，绝不写到主人头上）`,
     r.review && `诙谐评价: ${r.review}`,
     r.realm && `阶位/身份(列2): ${r.realm}（当前锚·默认照抄勿改；升阶须本轮正文明写突破且一回合最多一阶，降阶须明写跌落/封印）`,
-    r.bioStrength && `生物强度档(登场判断所定·生成/校准六维以此为准): ${r.bioStrength}（当前锚·默认照抄勿改；升降档同样须正文证据，且不越出本阶位窗口）`,
+    r.bioStrength && `生物强度档(首次建档确定·生成/校准六维以此为准): ${r.bioStrength}（当前锚·默认照抄勿改；升降档同样须正文证据，且不越出本阶位窗口）`,
     r.title && `称号: ${r.title}`,
     r.profession && `职业: ${r.profession}`,
     r.arenaRank && `竞技场排名: ${r.arenaRank}`,
@@ -219,7 +241,7 @@ export function serializeNpcSnapshot(r: NpcRecord): string {
       return got.length ? `私密/性相关列·当前累积档〔**只增不重置·破膜/性器开发状态不可逆·各部位经验次数只增·解锁服装/开发玩法/性爱姿势去重累加**；本轮正文无明确性情节就原样沿用、连这些字段都别输出，**绝不要把它们重写回"未曾经历/未开发/0次/花瓣紧闭/未见开拓"等处女初始态**——那是清空玩家累积的进度〕:\n${got.join('\n')}` : '';
     })(),
   ].filter(Boolean);
-  return `【该角色已由登场判断建档，本阶段只做"补全 + 增量更新"，不要重造】${unnamed ? `
+  return `【该角色已有档案，本阶段只做"补全 + 增量更新"，不要重造】${unnamed ? `
 - ⚠**例外·必须命名（最高优先）**：该角色当前姓名(列1)仍是占位ID「${r.id}」，从未正式命名。请**本回合务必**结合正文与其已知档案（身份/阶位/背景/种族/外观），把**列1(姓名)**更新成一个**符合世界观的中文名**——这是唯一允许改动姓名的情形，**必须**输出对应指令，不得以"无变化"略过。` : ''}
 - 姓名、阶位(列2)、性格、背景、外观(列16/34)等已确立字段必须**沿用**，禁止重新取名或换成不同的值；只有正文出现明确突破/变故时才更新对应字段。
 - 你的职责是补全缺失列（内心/动机/目标/属性/画像tag/性相关列等）与记录本轮真实发生的变化。

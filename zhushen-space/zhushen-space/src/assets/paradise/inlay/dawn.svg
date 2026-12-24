@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="248" height="188" viewBox="0 0 248 188" fill="none" stroke="#caa5ff" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <g id="obelisk">
+      <path d="M-11-39 0-58 11-39V-18L2-8 8-8 4 0H-11V-11L-3-21-11-19Z" fill="#8840f3" fill-opacity=".32"/>
+      <path d="M-11-39 0-34 11-39M0-58V-23M-8-34V-24M7-33V-18L-7-1M0-18 12-27M2-5 14-13 11-3Z"/>
+    </g>
+    <path id="spark" d="M-10 0-1-1 0-9 1-1 10 0 1 1 0 9-1 1Z" fill="#ebb5fa" stroke="none"/>
+  </defs>
+  <g opacity="0.222">
+    <path d="M0 125 25 124 54 92 81 85 73 76 129 42 134 28 164 0M164 188 202 152 194 146 248 125M0 42 67 53 59 45 93 37 103 19 119 0M119 188 128 173 105 177 158 142 150 119 214 68 222 49 248 42M55 188 77 158 64 162 92 123 96 102 141 89 132 83 164 76 186 24 207 0M55 0 77 22 73 47M207 188 223 161 236 144" stroke-width=".8" opacity=".8"/>
+    <path d="M42 164 75 115 67 115 125 58 86 106 96 101ZM144 129 177 100 165 102 201 65 156 106 169 103Z" fill="#bd7aff"/>
+    <use href="#obelisk" transform="translate(34 93) rotate(-24) scale(0.85)"/>
+    <use href="#obelisk" transform="translate(144 169) rotate(22) scale(1.12)"/>
+    <use href="#obelisk" transform="translate(217 117) rotate(14) scale(0.87)"/>
+    <use href="#obelisk" transform="translate(80 51) rotate(-12) scale(0.71)"/>
+    <path d="M104 132 113 119 116 128 108 138ZM140 50 161 31 149 69ZM215 47 226 18 217 26ZM14 155 32 138 27 159Z" fill="#9972ec" fill-opacity=".55"/>
+    <use href="#spark" transform="translate(65 98) rotate(0) scale(0.62)"/>
+    <use href="#spark" transform="translate(154 87) rotate(0) scale(0.86)"/>
+    <use href="#spark" transform="translate(185 36) rotate(0) scale(0.57)"/>
+    <use href="#spark" transform="translate(183 166) rotate(0) scale(0.46)"/>
+    <use href="#spark" transform="translate(17 84) rotate(0) scale(0.45)"/>
+    <use href="#spark" transform="translate(232 68) rotate(0) scale(0.7)"/>
+  </g>
+</svg>

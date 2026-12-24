@@ -1,10 +1,10 @@
 import type { WorldBook } from '../store/settingsStore';
 import { scanWorldBooks } from './worldBookScan';
-import { passActiveWhen } from './tableTemplate';    // 🎯 activeWhen 条件门（与正文世界书同款）
+import { passActiveWhen } from './promptConditions';    // 🎯 activeWhen 条件门（与正文世界书同款）
 import { buildRuntimeVars } from './runtimeVars';
 
 /* 合成图鉴世界书 → 注入合成工坊「产物生成」(runCraftPhase) 的 system 提示词。
-   注入规则与正文/欢愉宫/赌场战斗一致：constant=蓝灯·常驻必注入；selective && key 命中 matchCtx=绿灯·关键词触发。
+   注入规则与正文/欢愉宫一致：constant=蓝灯·常驻必注入；selective && key 命中 matchCtx=绿灯·关键词触发。
    matchCtx = 当前门类关键词种子(mode.wbSeed) + 投入材料名/分类 + 玩家倾向，lowercased。 */
 
 /** 选中本次要注入的条目（蓝灯常驻 + 绿灯关键词命中），按 order 排序。 */

@@ -3,6 +3,7 @@
 mod backup;
 mod network;
 mod packs;
+mod plugins;
 mod resources;
 mod storage;
 mod updates;
@@ -56,6 +57,7 @@ fn main() {
     let memory = webview_memory::MemoryTarget::default();
     tauri::Builder::default()
         .manage(storage::Storage::default())
+        .manage(plugins::PluginPackages::default())
         .manage(CloseGuard::default())
         .manage(updates::Updates::default())
         .on_page_load(|view, payload| {
@@ -86,6 +88,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             storage::storage_request,
+            plugins::plugin_package,
             packs::resource_packs,
             packs::check_resource_packs,
             packs::manage_resource_pack,

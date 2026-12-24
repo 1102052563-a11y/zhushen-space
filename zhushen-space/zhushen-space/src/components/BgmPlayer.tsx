@@ -5,11 +5,12 @@
    - 主题分类：可先选主题只放该主题，或「🔀 全部随机」跨主题。
    - **拖动**：按住左侧抓手 ⠿ 拖到任意位置（避免压住输入/回合按钮误触）；松手固定，位置记忆（settingsStore）。
      抓手独立于按钮 → 播放/切歌/选主题等点击零干扰。收起态的 🎵 可直接按住拖动、轻点展开。 */
+import GameGlyph from './GameGlyph';
 import { useRef, useState, useSyncExternalStore, useMemo, type PointerEvent as ReactPointerEvent, type ReactNode, type CSSProperties } from 'react';
 import { useSettings } from '../store/settingsStore';
 import { subscribeBgm, getBgmSnapshot, getBgmCategories, getBgmTracks, bgmPlayCategory, bgmPlayTrack, unlockBgm, bgmToggle, bgmNext, bgmPrev } from '../systems/audio';
 
-export default function BgmPlayer() {
+export default function BgmPlayer({ docked = false }: { docked?: boolean }) {
   const snap = useSyncExternalStore(subscribeBgm, getBgmSnapshot, getBgmSnapshot);
   const audio = useSettings((s) => s.audio);
   const setAudio = useSettings((s) => s.setAudio);
@@ -71,7 +72,8 @@ export default function BgmPlayer() {
     <span onPointerDown={(e) => { e.preventDefault(); startDrag(e); }} title="按住拖动播放器" className="shrink-0 px-1 self-stretch flex items-center cursor-grab active:cursor-grabbing text-god/35 hover:text-god/70 text-[12px] leading-none touch-none">⠿</span>
   );
 
-  const wrapClass = `fixed z-[80] select-none ${pos ? '' : 'bottom-3 left-3 max-lg:bottom-2 max-lg:left-2'} ${dragging ? 'ring-2 ring-god/60 rounded-full' : ''}`;
+  const resting = docked && collapsed && !pos;
+  const wrapClass = resting ? 'music-dock' : `fixed z-[80] select-none ${pos ? '' : docked ? 'bottom-32 left-3' : 'bottom-3 left-3 max-lg:bottom-2 max-lg:left-2'} ${dragging ? 'ring-2 ring-god/60 rounded-full' : ''}`;
   const wrapStyle: CSSProperties = { ...(pos ? { left: pos.x, top: pos.y } : {}) };
   const dropdownBelow = pos !== null && pos.y < 220;
 
@@ -80,10 +82,11 @@ export default function BgmPlayer() {
     inner = (
       <button
         onPointerDown={(e) => startDrag(e, () => setCollapsed(false))}
+        onClick={e => { if (!e.detail) setCollapsed(false); }}
         title={!snap.hasTracks ? '背景音乐（暂无曲目）· 按住拖动' : granted ? (snap.name ? `背景音乐：${snap.name}（按住拖动·轻点展开）` : '背景音乐') : `开启背景音乐（${sizeHint}）`}
         className="w-9 h-9 rounded-full border border-god/30 bg-void/90 backdrop-blur text-god/80 shadow-lg flex items-center justify-center hover:text-god transition-colors touch-none"
       >
-        <span className={snap.playing ? 'animate-pulse' : 'opacity-60'}>🎵</span>
+        <span className={snap.playing ? 'animate-pulse' : undefined}><GameGlyph name="music" /></span>
       </button>
     );
   } else if (!snap.hasTracks) {

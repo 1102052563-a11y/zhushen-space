@@ -79,6 +79,15 @@ describe('inferEffectsFromSkill（旧档无 numeric.combat 时关键词兜底）
 });
 
 describe('parseCombatSpec（有 numeric.combat 用之，否则兜底）', () => {
+  it('功用词条不走默认攻击，保留已有辅助效果和正式配置', () => {
+    const numeric = { activeProfile: 'utility' };
+    expect(parseCombatSpec({ name: '辨路', numeric }).effects).toEqual([]);
+    expect(parseCombatSpec({ name: '验货', effect: '核对武器攻击力', numeric }).effects).toEqual([]);
+    expect(parseCombatSpec({ name: '净化', numeric }).effects.map(e => e.tag)).toEqual(['cleanse']);
+    expect(parseCombatSpec({ name: '驱散法术', numeric: { activeProfile: 'support' } }).effects.map(e => e.tag)).toEqual(['dispel']);
+    expect(parseCombatSpec({ name: '疗伤', numeric: { activeProfile: 'heal' } }).effects.map(e => e.tag)).toEqual(['heal']);
+    expect(parseCombatSpec({ name: '护目', numeric, combat: { effects: [{ tag: 'block' }] } }).effects.map(e => e.tag)).toEqual(['block']);
+  });
   it('读取合法 numeric.combat', () => {
     const spec = parseCombatSpec({ name: 'x', numeric: { combat: { cost: 12, target: 'enemy', effects: [{ tag: 'deal', mult: 2 }, { tag: 'vulnerable', stacks: 2 }] } } });
     expect(spec.cost).toBe(12);

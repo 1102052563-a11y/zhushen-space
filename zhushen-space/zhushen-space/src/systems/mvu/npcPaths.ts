@@ -1,0 +1,126 @@
+import { normalizeNpcLoadout } from './castLoadout';
+
+type Data = Record<string, unknown>;
+const object = (v: unknown): v is Data => v !== null && typeof v === 'object' && !Array.isArray(v);
+const idPattern = /^[CG]\d{1,12}$/;
+const uidPattern = /^char_[a-zA-Z0-9_-]{1,64}$/;
+const namePattern = /^[\p{Script=Han}·•]{1,24}$/u;
+
+export const isNpcNameKey = (key: string) => namePattern.test(key);
+
+/** Exact snapshot key or a unique, exact public name. Never derive a local ID from char_123. */
+export function resolveNpcKey(key: string, names: Record<string, string>): string | undefined {
+  if (idPattern.test(key)) return Object.hasOwn(names, key) ? key : undefined;
+  if (!namePattern.test(key)) return;
+  const matches = Object.keys(names).filter(id => idPattern.test(id) && names[id] === key);
+  if (matches.length > 1) throw Error('姓名对应多个人物，请使用 NPC 表中的原编号');
+  return matches[0];
+}
+
+const legacyText = new Map([
+  ['外貌', '外观'], ['外观描写', '外貌详情'], ['人物介绍', '背景'], ['人物介绍与能力', '背景'],
+  ['位置', '附加信息/位置'], ['种族', '附加信息/种族'], ['立场', '附加信息/立场'],
+  ['所属势力', '附加信息/所属势力'], ['势力', '附加信息/所属势力'],
+]);
+function presence(value: unknown) {
+  if (value === '是' || value === true) return false;
+  if (value === '否' || value === false) return true;
+  throw Error('是否已离场须为是或否');
+}
+
+// 原卡允许用技能名、天赋名或装备部位作为键，内部新增仍走条目验证和槽位保护。
+function namedEntry(item: Data, field: string, actor: Data, base: string, note?: (message: string) => void) {
+  const group = /^(技能|天赋|装备|物品栏|称号)\/([\p{Script=Han}\w·•-]{1,80})$/u.exec(field);
+  if (!group || (item.op !== 'add' && item.op !== 'insert')) return;
+  const [, sheet, key] = group;
+  if (key === '-' || key.startsWith('_') || key === 'prototype' || key === 'constructor' || !Object.hasOwn(item, 'value'))
+    throw Error('人物子表键无效或缺少 value');
+  if (!object(item.value) && typeof item.value !== 'string') throw Error('每次只允许添加一项');
+  const target = sheet === '装备' || sheet === '物品栏' ? '新增物品' : '新增' + sheet;
+  const current = actor[sheet === '物品栏' || sheet === '装备' ? '背包' : sheet];
+  if (object(current) && Object.hasOwn(current, key)) throw Error('已有条目请按表中原键逐字段修改');
+  const normalized = normalizeNpcLoadout({ 姓名: actor.姓名, [sheet]: { [key]: item.value } }, actor._原卡编号, note);
+  const rows = normalized[target];
+  if (!Array.isArray(rows) || rows.length !== 1) throw Error('每次只允许添加一个有效条目');
+  if (sheet !== '装备' && !/^item_/.test(key) && rows[0].名称 !== key) throw Error('人物子表名称与路径不一致');
+  return { ...item, op: 'insert', path: base + target + '/-', value: rows[0] };
+}
+
+// 对外只有 NPC 字典。内部创建和更新仍进入不同的权限、场景证据和事务校验。
+// 路径只在本次快照中解析，不能通过猜测编号修改不在作用域中的人物。
+export function npcPathResolver(data: Data) {
+  const people = object(data.在场NPC) ? data.在场NPC : {};
+  const outside = object(data._离场NPC) ? data._离场NPC : {};
+  const names: Record<string, string> = {};
+  const bindings = new Map<string, string>();
+  for (const [id, value] of Object.entries(people)) {
+    if (!idPattern.test(id) || !object(value)) continue;
+    if (typeof value.姓名 === 'string') names[id] = value.姓名;
+    const uid = value._原卡编号;
+    if (typeof uid === 'string' && uidPattern.test(uid)) bindings.set(uid, bindings.has(uid) ? '' : id);
+  }
+  const absent = Object.fromEntries(Object.entries(outside).filter(([, name]) => typeof name === 'string')) as Record<string, string>;
+  if (object(data._离场原卡编号)) for (const [uid, id] of Object.entries(data._离场原卡编号)) {
+    if (uidPattern.test(uid) && typeof id === 'string' && idPattern.test(id) && Object.hasOwn(absent, id))
+      bindings.set(uid, bindings.has(uid) ? '' : id);
+  }
+  const allNames = { ...absent, ...names };
+  const created = new Set<string>();
+  return (item: Data, note?: (message: string) => void): Data => {
+    if (typeof item.path !== 'string') return item;
+    const match = /^\/(?:stat_data\/)?(NPC|人物档案库|在场NPC|新增NPC)\/([^/]+)(\/.*)?$/.exec(item.path);
+    if (!match) return item;
+    const [, root, key, suffix = ''] = match;
+    if (root === '新增NPC') {
+      if (key !== '-' || suffix) return item;
+      return { ...item, op: item.op === 'add' ? 'insert' : item.op, path: '/新增NPC/-' };
+    }
+    // 旧前端的在场表始终只允许使用原编号。
+    if (root === '在场NPC') {
+      if (!suffix || !idPattern.test(key)) return item;
+      const field = suffix === '/外貌' ? '/外观' : suffix;
+      return { ...item, path: '/在场NPC/' + key + field };
+    }
+    const uid = uidPattern.test(key);
+    if (root === '人物档案库' && !uid) throw Error('原卡人物键须为 char_ 编号');
+    const matched = uid ? bindings.get(key) : resolveNpcKey(key, allNames);
+    const id = matched && Object.hasOwn(people, matched) ? matched : undefined;
+    if (matched === '') throw Error('原卡人物编号重复，请核对人物档案');
+    if (!suffix) {
+      if (item.op !== 'add' && item.op !== 'insert') throw Error('不能整档覆盖或删除 NPC，修改字段请用 /NPC/原编号/字段');
+      if (id) throw Error('此 NPC 已建档，请使用 /NPC/' + id + '/字段 更新');
+      if (!object(item.value)) throw Error('新人物 value 须为单个人物对象');
+      const value = { ...item.value };
+      if (uid) {
+        if (Object.hasOwn(value, 'UID') && value.UID !== key) throw Error('value.UID 原卡人物编号与路径不一致');
+        value.UID = key;
+      } else if (key !== '-') {
+        if (!isNpcNameKey(key)) throw Error('新人物用 /NPC/中文姓名，已有编号只能更新本人的字段');
+        if (['姓名', '名称'].some(k => Object.hasOwn(value, k) && value[k] !== key)) throw Error('姓名与 NPC 路径不一致');
+        if (!Object.hasOwn(value, '名称')) value.姓名 = key;
+      }
+      if (key !== '-') {
+        if (created.has(key)) throw Error(uid ? '同一原卡人物编号不能重复创建' : '同名 NPC 不能重复创建');
+        created.add(key);
+      }
+      return { ...item, op: 'insert', path: '/新增NPC/-', value };
+    }
+    let field = suffix.slice(1), value = item.value;
+    if (field === '是否已离场') {
+      if (item.op !== 'replace') throw Error('是否已离场只能用 replace');
+      field = '在场';
+      value = presence(item.value);
+    } else field = legacyText.get(field) ?? field;
+    if (!id) {
+      const off = matched && Object.hasOwn(absent, matched) ? matched : undefined;
+      if (off && item.op === 'replace' && field === '在场' && value === true)
+        return { ...item, op: 'insert', path: '/返场NPC/-', value: off };
+      throw Error(created.has(key) ? '本轮新人物的字段请放在同一个 value 对象内' : '本轮 NPC 表中未找到该人物，首次建档请插入完整对象');
+    }
+    const base = '/在场NPC/' + id + '/';
+    const entry = namedEntry(item, field, people[id] as Data, base, note);
+    if (entry) return entry;
+    const op = item.op === 'add' && /^新增(?:技能|天赋|物品|称号|经历|限时状态|记忆)\/-$/.test(field) ? 'insert' : item.op;
+    return { ...item, op, path: base + field, ...(Object.hasOwn(item, 'value') ? { value } : {}) };
+  };
+}

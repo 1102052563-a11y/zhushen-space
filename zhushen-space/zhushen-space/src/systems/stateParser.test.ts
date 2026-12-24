@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { lenientJsonParse, pickTargetItem, parseAllItemCommands, applyItemCommands } from './stateParser';
 import { useItems } from '../store/itemStore';
+import { useNpc, defaultNpcRecord } from '../store/npcStore';
 
 describe('lenientJsonParse（容忍裸键/单引号/尾逗号的 JSON）', () => {
   it('标准 JSON', () => {
@@ -61,6 +62,17 @@ describe('createItem 确定性护栏（④货币伪物品拒建 + ③combatStat 
 
   const zeroWallet = { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 };
 
+  it('接收长字段 gradeDesc 及数值品级，不丢失装备特效依据', () => {
+    useItems.setState({ items: [] });
+    useNpc.setState({ npcs: { C9: defaultNpcRecord('C9') } });
+    run('createItem({"name":"创世星剑","category":"武器","gradeDesc":"创世"})');
+    run('createItem({"name":"暗纹盔","category":"护甲","numeric":{"grade":8}})');
+    run('createItem({"owner":"C9","name":"流霞","category":"武器","gradeDesc":"淡金"})');
+    expect(useItems.getState().items.find(it=>it.name==='创世星剑')?.gradeDesc).toBe('创世');
+    expect(useItems.getState().items.find(it=>it.name==='暗纹盔')?.numeric?.grade).toBe(8);
+    expect(useNpc.getState().npcs.C9.items?.[0].gradeDesc).toBe('淡金');
+  });
+
   it('④ 货币 createItem(如开宝箱得乐园币) → 不建死条目、直接计入钱包（修"不进货币/不第一时间更新"）', () => {
     useItems.setState({ items: [], currency: { ...zeroWallet } });
     run('createItem({"name":"乐园币","category":"特殊物品","quantity":500})');
@@ -116,6 +128,7 @@ describe('transferItem 安全护栏（治"交易吞掉正文没提的另一件�
 
   it('★按 name 定位：AI 把 itemId 误填成另一件(B)的 id、但 name 是被交易那件(A) → 转走 A、绝不吞掉 B', () => {
     seedTwoWeapons();
+    useNpc.setState({ npcs: { C9: defaultNpcRecord('C9') } });
     // 正文交易的是「寒铁长剑」(A)，AI 却把 itemId 误填成「玄铁巨斧」(B) 的 id —— 旧实现会裸按 id 删掉 B
     run('transferItem({"from":"B1","to":"C9","itemId":"I_B1_02","name":"寒铁长剑"})');
     const items = useItems.getState().items;

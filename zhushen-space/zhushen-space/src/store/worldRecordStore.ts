@@ -82,6 +82,7 @@ export interface WorldSummary {
 export type WorldRecordStatus = 'draft' | 'active' | 'left';
 
 export interface WorldRecord {
+  departureEconomy?: import('../systems/economy').Economy;
   id: string;
   name: string;                 // 世界名（同名再入靠此匹配）
   tier: string;                 // 卡片阶位
@@ -90,7 +91,10 @@ export interface WorldRecord {
   cardSnapshot?: Record<string, string>;   // 生成时卡片的原始信息（enterWorld 拼装用/一致性核对）
   worldview?: Worldview;
   status: WorldRecordStatus;
+  entryTimestamp?: number;
+  departureTimestamp?: number;
   enteredAt?: { worldTime?: string; turn?: number };
+  entryMessageId?: number;  // 对应本次进入世界的玩家消息，区分同名世界多次进入
   leftAt?: { worldTime?: string; turn?: number };
   summary?: WorldSummary;
   playerTierAtGen?: string;     // 生成世界观时主角阶位/等级（调试/一致性参考）
@@ -136,7 +140,7 @@ interface WorldRecordState {
 
   getById: (id: string) => WorldRecord | undefined;
   getActive: () => WorldRecord | undefined;
-  // 同名的、已离开(left·有总结)的历史记录（供再入「继承/重置」选择）。
+  // 同名且已经离开的记录。跳过 AI 总结也能继承本地封存的任务和角色。
   priorLeftByName: (name: string) => WorldRecord[];
 
   clearAll: () => void;
@@ -177,18 +181,18 @@ export const useWorldRecord = create<WorldRecordState>()(
         const now = Date.now();
         let id = recordId || '';
         set((s) => {
-          let records = s.records.map((r) => r.id === s.activeId ? { ...r, status: 'left' as const, leftAt: { turn, worldTime }, updatedAt: now } : r);
+          let records = s.records.map((r) => r.id === s.activeId ? { ...r, status: 'left' as const, departureTimestamp: now, leftAt: { turn, worldTime }, updatedAt: now } : r);
           let target = recordId ? records.find((r) => r.id === recordId) : undefined;
           // 未指定 id：取同名最近的 draft（还没进过的世界观）。
           if (!target) target = [...records].reverse().find((r) => r.status === 'draft' && normWorldName(r.name) === nn);
           if (target) {
             id = target.id;
-            records = records.map((r) => r.id === target!.id ? { ...r, status: 'active' as const, enteredAt: { turn, worldTime }, updatedAt: now } : r);
+            records = records.map((r) => r.id === target!.id ? { ...r, status: 'active' as const, entryTimestamp: now, enteredAt: { turn, worldTime }, updatedAt: now } : r);
           } else {
             // 没有世界观也建一个壳（玩家可事后补生成）。
             id = newId();
             const instanceId = records.filter((r) => normWorldName(r.name) === nn).length + 1;
-            records = [...records, { id, name, tier: tier || '', instanceId, status: 'active' as const, enteredAt: { turn, worldTime }, createdAt: now, updatedAt: now }];
+            records = [...records, { id, name, tier: tier || '', instanceId, status: 'active' as const, entryTimestamp: now, enteredAt: { turn, worldTime }, createdAt: now, updatedAt: now }];
           }
           return { records, activeId: id };
         });
@@ -200,14 +204,15 @@ export const useWorldRecord = create<WorldRecordState>()(
         const now = Date.now();
         let id = '';
         set((s) => {
-          const records = s.records.map((r) => r.id === s.activeId ? { ...r, status: 'left' as const, leftAt: { turn, worldTime }, updatedAt: now } : r);
+          const records = s.records.map((r) => r.id === s.activeId ? { ...r, status: 'left' as const, departureTimestamp: now, leftAt: { turn, worldTime }, updatedAt: now } : r);
           const prior = records.find((r) => r.id === fromId);
           id = newId();
           const instanceId = records.filter((r) => normWorldName(r.name) === nn).length + 1;
           records.push({
             id, name, tier: tier || prior?.tier || '', instanceId, fromInstance: fromId,
-            worldview: prior?.worldview, inheritAnchors: prior?.summary?.继承要点,
-            status: 'active', enteredAt: { turn, worldTime }, createdAt: now, updatedAt: now,
+            worldview: prior?.worldview, worldviewText: prior?.worldviewText,
+            inheritAnchors: prior?.summary?.继承要点,
+            status: 'active', entryTimestamp: now, enteredAt: { turn, worldTime }, createdAt: now, updatedAt: now,
           });
           return { records, activeId: id };
         });
@@ -215,7 +220,7 @@ export const useWorldRecord = create<WorldRecordState>()(
       },
 
       leaveActive: ({ turn, worldTime } = {}) => set((s) => ({
-        records: s.records.map((r) => r.id === s.activeId ? { ...r, status: 'left' as const, leftAt: { turn, worldTime }, updatedAt: Date.now() } : r),
+        records: s.records.map((r) => r.id === s.activeId ? { ...r, status: 'left' as const, departureTimestamp: Date.now(), leftAt: { turn, worldTime }, updatedAt: Date.now() } : r),
         activeId: null,
       })),
 
@@ -226,7 +231,7 @@ export const useWorldRecord = create<WorldRecordState>()(
 
       getById: (id) => get().records.find((r) => r.id === id),
       getActive: () => { const a = get().activeId; return a ? get().records.find((r) => r.id === a) : undefined; },
-      priorLeftByName: (name) => { const nn = normWorldName(name); return get().records.filter((r) => r.status === 'left' && !!r.summary && normWorldName(r.name) === nn); },
+      priorLeftByName: (name) => { const nn = normWorldName(name); return get().records.filter((r) => r.status === 'left' && normWorldName(r.name) === nn); },
 
       clearAll: () => set({ records: [], activeId: null }),
     }),

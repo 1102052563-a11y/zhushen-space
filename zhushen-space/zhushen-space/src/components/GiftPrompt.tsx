@@ -5,11 +5,11 @@ export default function GiftPrompt({ gift, onClose }: { gift: any; onClose: () =
   const items: any[] = gift?.items || [];
   const fromName = gift?.from?.name || '某位道友';
   return (
-    <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-sm rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
-        <header className="px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="GiftPrompt" className="w-full max-w-sm rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+        <header data-sheet-head="" className="px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
           <span className="text-god/70 text-lg">🎁</span>
-          <div className="text-base font-bold text-slate-100 flex-1"><span className="text-god/80">{fromName}</span> 想送你东西</div>
+          <div data-sheet-title="" className="text-base font-bold text-slate-100 flex-1"><span className="text-god/80">{fromName}</span> 想送你东西</div>
         </header>
         <div className="px-5 py-4 space-y-2 max-h-[50dvh] overflow-y-auto">
           {items.length === 0 && <div className="text-[12px] text-dim/50 text-center py-4">（空）</div>}

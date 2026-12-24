@@ -1,3 +1,5 @@
+import { PanelMark } from './PanelChrome';
+import { ForgeEmpty } from './ForgeKit';
 import { useMemo, useState } from 'react';
 import { useCharacters, SKILL_TIER_CLS, SKILL_TIER_DOT, normSkillTier, RARITY_CLS, RARITY_DOT, type Skill, type Talent } from '../store/characterStore';
 import { useLoadout } from '../store/loadoutStore';
@@ -132,30 +134,30 @@ export default function LoadoutPanel({ onClose }: { onClose: () => void }) {
   const selCount = edit ? edit.selS.length + edit.selT.length : 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-4xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden"
+    <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+      <div data-sheet="Loadout" className="forge-desk forge-builds bg-void border border-edge rounded-2xl w-full max-w-4xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}>
         {/* 头部 */}
-        <header className="flex items-center justify-between p-4 border-b border-edge shrink-0">
+        <header data-sheet-head="" className="flex items-center justify-between p-4 border-b border-edge shrink-0">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-lg">🎴</span>
+              <PanelMark id="loadout" />
               <h2 className="text-base font-bold text-slate-100">体系 / 流派</h2>
-              <span className="text-[13px] font-mono text-dim/50">{builds.length} 套模板</span>
+              <span className="pc-head-count text-[13px] font-mono text-dim/50">{builds.length} 套模板</span>
             </div>
-            <p className="text-[13px] text-dim/60 mt-0.5">
-              {inEdit
-                ? <span className="text-god/80">编辑模式：勾选要放进模板的技能 / 天赋（可选出战区或替补席里的任意条目）。</span>
-                : <>应用模板 → 只留模板内技能，其余收进<span className="text-god/80">替补席</span>；卸载 → 全部回流。浏览/下载他人体系在「🧩 创意工坊」。</>}
-            </p>
+
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {!inEdit && <button onClick={startNew} className="text-[12px] font-mono px-2 py-1 rounded border border-god/40 text-god hover:bg-god/10 transition-colors">＋ 新建体系</button>}
-            <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
+            <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
           </div>
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <p className="forge-note">
+            {inEdit ? '从出战区和替补席勾选条目，组合成一套体系。' :
+              '应用后，未选技能移至替补席。卸载时全部回到出战区。'}
+          </p>
           {msg && <div className="text-[13px] text-god bg-god/10 border border-god/30 rounded-lg px-3 py-2">{msg}</div>}
 
           {/* ── 编辑模式：从「出战∪替补」全池勾选 ── */}
@@ -182,13 +184,15 @@ export default function LoadoutPanel({ onClose }: { onClose: () => void }) {
                   {poolT.map((tr) => <TalentChip key={tr.name} tr={tr} selectable selected={edit!.selT.some((n) => eqName(n, tr.name))} onToggle={() => toggle('T', tr.name)} />)}
                 </div>
               </>}
-              {poolS.length + poolT.length === 0 && <div className="text-[13px] text-dim/50 text-center py-8">还没有技能 / 天赋，先在剧情里获得吧。</div>}
+              {poolS.length + poolT.length === 0 && <ForgeEmpty id="loadout" heading="暂无可选技能或天赋" />}
             </div>
           ) : (
             <>
               {/* ── 模板库 ── */}
               <section className="space-y-2">
-                {builds.length === 0 && <div className="text-[13px] text-dim/50 text-center py-4 border border-dashed border-edge rounded-xl">还没有体系模板。点右上「＋ 新建体系」把当前技能存成一套，或去「🧩 创意工坊」下载他人的体系。</div>}
+                {builds.length === 0 && <ForgeEmpty id="loadout" heading="还没有体系模板">
+                  新建体系保存常用搭配，或前往创意工坊下载。
+                </ForgeEmpty>}
                 {builds.map((b) => {
                   const active = b.id === activeBuildId;
                   return (
@@ -196,8 +200,8 @@ export default function LoadoutPanel({ onClose }: { onClose: () => void }) {
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-[14px] font-bold text-slate-100">{b.name}</span>
                         {active && <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-god/20 text-god border border-god/40">应用中</span>}
-                        <span className="text-[12px] font-mono text-dim/50">✨{b.skills.length} · 🧬{b.traits.length}</span>
-                        <div className="ml-auto flex items-center gap-1.5">
+                        <span className="text-[12px] font-mono text-dim/50">技能 {b.skills.length} · 天赋 {b.traits.length}</span>
+                        <div className="ml-auto flex flex-wrap items-center gap-1.5">
                           {active
                             ? <button onClick={doUnapply} className="text-[12px] font-mono px-2 py-1 rounded border border-blood/40 text-blood/90 hover:bg-blood/10">🔓 卸载</button>
                             : <button onClick={() => doApply(b.id, b.name)} className="text-[12px] font-mono px-2 py-1 rounded border border-god/50 text-god hover:bg-god/10">⚔ 应用</button>}
@@ -213,11 +217,11 @@ export default function LoadoutPanel({ onClose }: { onClose: () => void }) {
               </section>
 
               {/* ── 出战区 ｜ 替补席 ── */}
-              <div className="grid md:grid-cols-2 gap-4 pt-1">
+              <div className="forge-lineup grid md:grid-cols-2 gap-4 pt-1">
                 {/* 出战区 */}
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2 text-[13px] font-bold text-slate-200">
-                    <span>⚔ 出战区</span><span className="text-[12px] font-mono text-dim/50">{actSkills.length + actTraits.length} 生效</span>
+                    <span>出战区</span><span className="text-[12px] font-mono text-dim/50">{actSkills.length + actTraits.length} 生效</span>
                   </div>
                   {actSkills.map((sk) => <SkillChip key={sk.id} sk={sk} action={<button title="收进替补席" onClick={() => benchSkill(sk.name)} className={iconBtn}>⬇</button>} />)}
                   {actTraits.map((tr) => <TalentChip key={tr.name} tr={tr} action={<button title="收进替补席" onClick={() => benchTalent(tr.name)} className={iconBtn}>⬇</button>} />)}
@@ -226,7 +230,7 @@ export default function LoadoutPanel({ onClose }: { onClose: () => void }) {
                 {/* 替补席 */}
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2 text-[13px] font-bold text-slate-200">
-                    <span>🗄 替补席</span><span className="text-[12px] font-mono text-dim/50">{bench.skills.length + bench.traits.length} 收纳</span>
+                    <span>替补席</span><span className="text-[12px] font-mono text-dim/50">{bench.skills.length + bench.traits.length} 收纳</span>
                   </div>
                   {bench.skills.map((sk) => <SkillChip key={sk.id} sk={sk} action={<>
                     <button title="上场" onClick={() => activateSkill(sk.name)} className={iconBtn}>⬆</button>

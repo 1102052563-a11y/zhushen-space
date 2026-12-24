@@ -17,54 +17,73 @@ export const EVENT_CORE_KEYS = ['drpg-npc-core', 'drpg-items-core', 'drpg-wallet
 let dbp: Promise<IDBDatabase> | null = null;
 function db(): Promise<IDBDatabase> {
   if (dbp) return dbp;
-  dbp = new Promise((resolve, reject) => {
+  dbp = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, VERSION);
+    let blocked = false;
     req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE); };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const d = req.result;
+      if (blocked) { d.close(); return; }
+      d.onversionchange = () => { d.close(); dbp = null; };
+      d.onclose = () => { dbp = null; };
+      resolve(d);
+    };
+    req.onblocked = () => {
+      blocked = true;
+      reject(Error('事件账本被其他窗口占用。'));
+    };
     req.onerror = () => reject(req.error);
-  });
+  }).catch(error => { dbp = null; throw error; });
   return dbp;
 }
 
+async function transaction(mode: IDBTransactionMode, run: (store: IDBObjectStore) => void) {
+  const d = await db();
+  return new Promise<void>((resolve, reject) => {
+    const tx = d.transaction(STORE, mode);
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error ?? Error('事件账本事务已中止。'));
+    try { run(tx.objectStore(STORE)); }
+    catch (error) { tx.abort(); reject(error); }
+  });
+}
+
+/** 旧格式与新库存的都是快照串。只在迁移事务提交后移除同一份旧值。 */
 export async function coreKvGet(key: string): Promise<string | null> {
-  try {
-    const d = await db();
-    return await new Promise((res) => {
-      const tx = d.transaction(STORE, 'readonly');
-      const r = tx.objectStore(STORE).get(key);
-      r.onsuccess = () => res(typeof r.result === 'string' ? r.result : null);
-      r.onerror = () => res(null);
-    });
-  } catch { return null; }
+  let legacy: string | null = null, result: string | null = null;
+  try { legacy = localStorage.getItem(key); } catch { /* 仍可读取数据库 */ }
+  await transaction(legacy ? 'readwrite' : 'readonly', store => {
+    const read = store.get(key);
+    read.onsuccess = () => {
+      if (typeof read.result === 'string') result = read.result;
+      else if (read.result === undefined && legacy) {
+        store.put(legacy, key);
+        result = legacy;
+      }
+    };
+  });
+  if (legacy && result) {
+    try { if (localStorage.getItem(key) === legacy) localStorage.removeItem(key); } catch { /* 保留副本 */ }
+  }
+  return result;
 }
 
 export async function coreKvPut(key: string, val: string): Promise<void> {
-  try {
-    const d = await db();
-    await new Promise<void>((res) => {
-      const tx = d.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).put(val, key);
-      tx.oncomplete = () => res();
-      tx.onerror = () => res();
-    });
-  } catch { /* 落库失败不阻断游戏（影子账本·下次提交会再写） */ }
+  try { await transaction('readwrite', store => store.put(val, key)); }
+  catch { /* 影子账本下次提交会再写 */ }
 }
 
 export async function coreKvDel(key: string): Promise<void> {
-  try {
-    const d = await db();
-    await new Promise<void>((res) => {
-      const tx = d.transaction(STORE, 'readwrite');
-      tx.objectStore(STORE).delete(key);
-      tx.oncomplete = () => res();
-      tx.onerror = () => res();
-    });
-  } catch { /* */ }
+  try { await transaction('readwrite', store => store.delete(key)); }
+  catch { /* 单项复位还有读档时的整体重置兜底 */ }
 }
 
-/** 读档/新游戏：清掉三个事件核心的 IDB 快照（awaitable·在 reload 前调用），
-    使 reload 后 preload 读到空 → seedIfEmpty 从现场 store 重播影子基线（防读档后旧核心 vs 新 store 假漂移）。 */
+/** 三项属于同一个进度。全部提交以后再清旧键，事务中止则保留原账本供重试。 */
 export async function resetEventCoresIdb(): Promise<void> {
-  for (const k of EVENT_CORE_KEYS) { try { localStorage.removeItem(k); } catch { /* */ } }   // 顺带清掉可能残留的旧 localStorage 键
-  await Promise.all(EVENT_CORE_KEYS.map((k) => coreKvDel(k)));
+  await transaction('readwrite', store => {
+    for (const key of EVENT_CORE_KEYS) store.delete(key);
+  });
+  for (const key of EVENT_CORE_KEYS) {
+    try { localStorage.removeItem(key); } catch { /* 旧库可能不可用 */ }
+  }
 }

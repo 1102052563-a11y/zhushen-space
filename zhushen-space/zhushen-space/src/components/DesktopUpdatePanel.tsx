@@ -77,7 +77,7 @@ export default function DesktopUpdatePanel() {
       {versionError && <p role="alert" className="mt-3 break-words text-amber-200">{versionError}
         <button type="button" className="ml-2 underline" onClick={() => void updates.readVersion()}>重新读取</button>
       </p>}
-      <p className="mt-3 text-xs text-dim">桌面客户端使用独立版本号。更新来自 GitHub Releases。</p>
+      <p className="mt-3 text-xs text-dim">更新来自 GitHub Releases。下载完成后会自动校验安装包签名。</p>
       <p className="mt-1 select-text break-all font-mono text-xs text-slate-400">1102052563-a11y/zhushen-space</p>
       {checked !== undefined && <p className="mt-2 text-xs text-dim">
         上次成功检查于 {new Date(checked).toLocaleString('zh-CN', { hour12: false })}

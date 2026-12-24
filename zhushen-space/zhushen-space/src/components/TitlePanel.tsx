@@ -1,3 +1,6 @@
+import { reportGenerationFailure } from '../systems/generationDiagnostics';
+import { PanelMark } from './PanelChrome';
+import { ForgeIcon, ForgeEmpty } from './ForgeKit';
 import { useState } from 'react';
 import { useCharacters, RARITY_CLS, type Title } from '../store/characterStore';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
@@ -10,7 +13,7 @@ import { getPrompt } from '../store/promptOverrideStore';   // 预设中心：�
 import { buildPlayerGenContext } from '../systems/playerGenContext';
 
 /* 称号库（主角 B1）：展示已获得称号，最多佩戴 1 个；
-   仅佩戴的称号会被叙事记忆结构化召回注入正文。
+   称号库与当前佩戴状态。
    + 称号合成（二合一/三合一）：选 2~3 个称号 → 调 AI 熔铸成一个更强称号，旧的被消耗。 */
 
 function extractJson(text: string): string {
@@ -31,12 +34,15 @@ async function fuseTitles(sources: Title[]): Promise<Omit<Title, 'addedAt'> | nu
     `${i + 1}. 「${t.name}」品级:${t.rarity || '—'}${t.effect ? ` ｜效果:${t.effect}` : ''}${t.desc ? ` ｜描述:${t.desc}` : ''}${t.source ? ` ｜来源:${t.source}` : ''}`,
   ).join('\n');
   const userMsg = `【参与合成的称号（共 ${sources.length} 个）】\n${list}\n\n请把以上 ${sources.length} 个称号熔铸成**一个**全新的、更强大的称号，按系统要求只输出 JSON。`;
-  const { content } = await apiChatFallback(chain, [
+  const { content, traceId } = await apiChatFallback(chain, [
     { role: 'system', content: getPrompt('TITLE_FUSION_RULE', TITLE_FUSION_RULE) },
     { role: 'user', content: userMsg },
-  ], { timeoutMs: 120000 });
+  ], { promptTask: 'titleFusion', timeoutMs: 120000 });
   const raw: any = lenientJsonParse(extractJson(content ?? ''));
-  if (!raw || typeof raw !== 'object' || !raw.name) return null;
+  if (!raw || typeof raw !== 'object' || !raw.name) {
+    reportGenerationFailure({ traceId, reply: content, error: '回复缺少有效的名称字段' });
+    return null;
+  }
   return {
     name: String(raw.name).trim(),
     rarity: String(raw.rarity ?? 'A').trim(),
@@ -59,12 +65,15 @@ async function genTitle(existing: Title[]): Promise<Omit<Title, 'addedAt'> | nul
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('未配置 AI 接口（设置→主角演化→API设置 或 综合设置→正文生成）');
   const dupes = existing.map((t) => t.name).join('、') || '（无）';
   const userMsg = `【主角档案】\n${buildPlayerGenContext()}\n\n【已有称号（勿重复或近义）】\n${dupes}\n\n请据主角档案生成**一枚**贴切的新称号，只输出 JSON。`;
-  const { content } = await apiChatFallback(chain, [
+  const { content, traceId } = await apiChatFallback(chain, [
     { role: 'system', content: getPrompt('TITLE_GEN_RULE', TITLE_GEN_RULE) },
     { role: 'user', content: userMsg },
-  ], { timeoutMs: 120000 });
+  ], { promptTask: 'titleNew', timeoutMs: 120000 });
   const raw: any = lenientJsonParse(extractJson(content ?? ''));
-  if (!raw || typeof raw !== 'object' || !raw.name) return null;
+  if (!raw || typeof raw !== 'object' || !raw.name) {
+    reportGenerationFailure({ traceId, reply: content, error: '回复缺少有效的名称字段' });
+    return null;
+  }
   return {
     name: String(raw.name).trim(),
     rarity: String(raw.rarity ?? 'C').trim(),
@@ -142,22 +151,18 @@ export default function TitlePanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={(fusing || gening) ? undefined : onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden"
+    <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={(fusing || gening) ? undefined : onClose}>
+      <div data-sheet="Title" className="forge-desk forge-titles bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}>
         {/* 头部 */}
-        <header className="flex items-center justify-between p-4 border-b border-edge shrink-0">
+        <header data-sheet-head="" className="flex items-center justify-between p-4 border-b border-edge shrink-0">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-lg">🎖</span>
+              <PanelMark id="title" />
               <h2 className="text-base font-bold text-slate-100">称号库</h2>
-              <span className="text-[13px] font-mono text-dim/50">共 {titles.length} 个</span>
+              <span className="pc-head-count text-[13px] font-mono text-dim/50">共 {titles.length} 个</span>
             </div>
-            <p className="text-[13px] text-dim/60 mt-0.5">
-              {fuseMode
-                ? <span className="text-god/80">合成模式：选 2~3 个称号 → 熔铸成一个更强的新称号（旧称号被消耗）。</span>
-                : <>最多佩戴 1 个；仅<span className="text-god/80">佩戴中</span>的称号会在叙事记忆中注入正文。</>}
-            </p>
+
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {fuseMode
@@ -168,7 +173,7 @@ export default function TitlePanel({ onClose }: { onClose: () => void }) {
                     disabled={gening}
                     title="据主角当前身份/阶位/事迹，AI 生成一枚贴切的新称号"
                     className="text-[12px] font-mono px-2 py-1 rounded border border-god/40 text-god hover:bg-god/10 transition-colors disabled:opacity-40">
-                    {gening ? '生成中…' : '✨ 生成'}
+                    {gening ? '生成中…' : 'AI 生成'}
                   </button>
                   <button
                     onClick={() => {
@@ -179,26 +184,27 @@ export default function TitlePanel({ onClose }: { onClose: () => void }) {
                     disabled={gening}
                     title={titles.length < 2 ? '至少需要 2 个称号才能合成' : '选 2~3 个称号熔铸成一个更强的新称号'}
                     className={`text-[12px] font-mono px-2 py-1 rounded border transition-colors disabled:opacity-40 ${titles.length < 2 ? 'border-edge text-dim/40 hover:text-dim/70' : 'border-god/40 text-god hover:bg-god/10'}`}>
-                    🔮 合成
+                    合成
                   </button>
                 </>}
-            <button onClick={onClose} disabled={fusing || gening} className="text-dim/50 hover:text-blood text-lg font-mono disabled:opacity-40">✕</button>
+            <button data-sheet-close="" title="关闭" onClick={onClose} disabled={fusing || gening} className="text-dim/50 hover:text-blood text-lg font-mono disabled:opacity-40">✕</button>
           </div>
         </header>
 
         {/* 当前佩戴 */}
         {!fuseMode && (
-          <div className="px-4 py-2.5 border-b border-edge/60 bg-panel2/40 shrink-0 flex items-center gap-2 text-sm">
-            <span className="text-dim/50 font-mono">当前佩戴：</span>
+          <div className="forge-worn">
+            <ForgeIcon id="title" size={23} />
+            <span>当前佩戴</span>
             {equipped
               ? <span className="text-god font-semibold">{equipped.name}</span>
-              : <span className="text-dim/40">（未佩戴）</span>}
+              : <span className="text-dim/40">未佩戴</span>}
             {equipped && (
               <button onClick={() => unequipTitle('B1')} className="ml-auto text-[12px] font-mono text-dim/50 hover:text-blood transition-colors">卸下</button>
             )}
           </div>
         )}
-
+        {fuseMode && <div className="forge-worn">选取 2 至 3 枚称号，熔铸将消耗选中的旧称号。</div>}
         {/* 合成结果/状态条 */}
         {fuseMsg && (
           <div className={`px-4 py-2 border-b border-edge/60 text-[13px] font-mono shrink-0 ${fuseMsg.startsWith('✓') ? 'text-emerald-300 bg-emerald-900/10' : fuseMsg.includes('失败') ? 'text-blood bg-blood/5' : 'text-god bg-god/5'}`}>
@@ -209,7 +215,7 @@ export default function TitlePanel({ onClose }: { onClose: () => void }) {
         {/* 列表 */}
         <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
           {sorted.length === 0 && (
-            <div className="text-center text-dim/40 text-sm py-12">暂无称号。称号会在剧情中获得（由叙事自动写入）。</div>
+              <ForgeEmpty id="title" heading="尚未获得称号">剧情中可获得称号，每次只能佩戴一个。收集两枚后可合成。</ForgeEmpty>
           )}
           {sorted.map((t) => {
             const idx = sel.indexOf(t.name);

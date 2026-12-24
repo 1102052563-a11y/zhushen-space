@@ -84,6 +84,34 @@ describe('桌面存储启动', () => {
     expect(calls.map(req => req.op)).toEqual(['info', 'states']);
   });
 
+  it('桌面已迁移存档通过一次提交合并旧剧情，完成后才允许读取，重开不重复', async () => {
+    const states: Record<string, string> = {
+      'drpg-tables': JSON.stringify({ state: { tables: { chronicle: { content: [[], [1, '雨夜', '北湾', '归还信物']] } } } }),
+      'drpg-misc': JSON.stringify({ state: { turnCount: 7 } }),
+      'drpg-dbadvance': JSON.stringify({ state: { enabled: true } }),
+    };
+    const calls = useHost(req => {
+      if (req.op === 'info') return { migrated: true };
+      if (req.op === 'states') return states;
+      if (req.op === 'statePatch') {
+        expect(req.changes).toEqual({ 'drpg-tables': null, 'drpg-dbadvance': null, 'drpg-misc': expect.any(String) });
+        for (const [key, value] of Object.entries(req.changes)) {
+          if (value === null) delete states[key];
+          else states[key] = value;
+        }
+      }
+    });
+    const { prepareDesktopStorage } = await import('./desktopStorage');
+    const { gameStorage } = await import('./gameStorage');
+    await prepareDesktopStorage(vi.fn());
+    expect(JSON.parse(gameStorage.getItem('drpg-misc')!).state).toMatchObject({
+      turnCount: 7, smallSummaries: ['雨夜 · 北湾 · 归还信物'],
+    });
+    vi.resetModules();
+    await (await import('./desktopStorage')).prepareDesktopStorage(vi.fn());
+    expect(calls.map(r => r.op)).toEqual(['info', 'states', 'statePatch', 'info', 'states']);
+  });
+
   it('首次迁移后按已提交的消息数量显示返回入口', async () => {
     legacyIdb();
     useHost(req => req.op === 'info' ? { migrated: false, messages: 0, hasPendingTurn: false } : {});

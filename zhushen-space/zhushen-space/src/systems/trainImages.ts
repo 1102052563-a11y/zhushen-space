@@ -1,7 +1,7 @@
 import { putImg, delImg } from './imageDb';
 
 /* ════════════════════════════════════════════
-   🔗 调教场景图内存缓存（key=train:<npcId>:<shotId> → dataURL）。仿 outfitImages/mapImages：
+   🔗 调教场景图内存缓存（key=train:<npcId>:<shotId> → dataURL）。仿 outfitImages：
    - 图不进 trainingStore（localStorage 不存 dataURL，几张就爆 5MB）——store 只存 gallery 元数据（含 key 引用）；
    - imageSync.snapshotImages() 是**同步**收图做存档快照，故需此内存镜像，否则读档清快照域后调教图全灭；
    - 写/删：trainImgSet/trainImgDel 同步缓存 + imageDb；启动回填 hydrateTrainImgs；新游戏 clearTrainImgCache。

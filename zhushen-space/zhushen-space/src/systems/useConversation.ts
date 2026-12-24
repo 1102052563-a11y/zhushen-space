@@ -1,12 +1,38 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type SetStateAction } from 'react';
+import { flushSync } from 'react-dom';
 import type { ChatMessage } from './chatMessage';
 import * as db from './chatDb';
+import { captureBackground } from './backgroundTasks';
 import type { MessageWindow } from './messageWindow';
 import { reportStorageFailure } from '../platform/sqlite';
 import { replaceSavedImages } from '../platform/storyImages';
 import { isDesktop } from '../platform';
 
-type View = { messages: ChatMessage[]; page?: MessageWindow; retiring?: boolean };
+type View = { messages: ChatMessage[]; page?: MessageWindow; retiring?: boolean; focusAfterWrite?: number };
+
+/** 单楼编辑要求末页版本与数据库完全一致。后台写入尚在等待自动收拢时，先接管这一页。
+ *  先安装收拢后的基线，即使单楼编辑失败也能在同一版本上重试。
+ */
+export async function commitPagedEdit(
+  page: MessageWindow, rows: ChatMessage[], id: number, text: string,
+  current: (expected: MessageWindow, messages: ChatMessage[]) => boolean,
+  install: (next: MessageWindow) => void,
+) {
+  let base = page;
+  if (rows !== page.rows) {
+    await db.settleTail(page, rows, () => current(page, rows), next => {
+      base = next;
+      next.focusId = id;
+      install(next);
+    });
+    if (base === page) throw new Error('末页仍在更新，请稍后重试。');
+  }
+  if (!current(base, base.rows)) return;
+  const result = await db.editMessage(base, id, text);
+  if (!current(base, base.rows)) return;
+  install(result.page);
+  return result.isLastUser;
+}
 
 // 浏览页只在 PagedTimeline 内。发送期间保留起始页身份，界面允许追加和更新末页。
 export function useConversation(messagesRef: MutableRefObject<ChatMessage[]>) {
@@ -40,8 +66,8 @@ export function useConversation(messagesRef: MutableRefObject<ChatMessage[]>) {
     setView(next);
   }, [messagesRef]);
 
-  const open = useCallback(async (allowPaging: boolean) => {
-    const initial = await db.openConversation(allowPaging);
+  const open = useCallback(async (allowPaging: boolean, hasCount = false) => {
+    const initial = await db.openConversation(allowPaging, hasCount);
     if (alive.current) {
       install(initial);
       hydrated.current = true;
@@ -98,17 +124,16 @@ export function useConversation(messagesRef: MutableRefObject<ChatMessage[]>) {
     if (!page || turn.current || editRef.current || expandingRef.current) return Promise.resolve(undefined);
     revision.current++;
     setFailure('');
-    const task = db.editMessage(page, id, text).then(result => {
-      if (!alive.current || page !== pageRef.current) return;
-      install({ messages: result.page.rows, page: result.page });
-      return result.isLastUser;
-    }).catch(error => {
+    const task = commitPagedEdit(page, messagesRef.current, id, text,
+      (expected, rows) => alive.current && pageRef.current === expected && messagesRef.current === rows && !turn.current,
+      next => install({ messages: next.rows, page: next }),
+    ).catch(error => {
       if (alive.current) setFailure('编辑未保存。' + String(error instanceof Error ? error.message : error));
       return undefined;
     }).finally(() => { editRef.current = undefined; });
     editRef.current = task;
     return task;
-  }, [install]);
+  }, [install, messagesRef]);
 
   const withFull = useCallback((action: () => void) => {
     revision.current++;
@@ -117,14 +142,25 @@ export function useConversation(messagesRef: MutableRefObject<ChatMessage[]>) {
     } else if (hydrated.current || !isDesktop()) action();
   }, [ensureFull]);
 
-  const updateRecent = useCallback((update: (previous: ChatMessage[]) => ChatMessage[]) => {
+  const updateRecent = useCallback((update: (previous: ChatMessage[]) => ChatMessage[], editing?: number) => {
     const apply = () => setView(prev => {
       const messages = update(prev.messages);
-      return messages === prev.messages ? prev : { messages, page: prev.page };
+      return messages === prev.messages ? prev : { messages, page: prev.page, focusAfterWrite: editing ?? prev.focusAfterWrite };
     });
     revision.current++;
-    if (!turn.current && (expandingRef.current || editRef.current)) withFull(apply);
-    else apply();
+    // 单楼提交已占用版本时，回写排在它后面，基于提交后的末页计算，避免覆盖新文本。
+    // 等过提交的更新须与 install 一起按序渲染，不能插到刚提交的新版本之前。
+    const immediate = editing != null && !!pageRef.current && !editRef.current;
+    const commit = () => {
+      if (!alive.current) return;
+      if (!turn.current && expandingRef.current) withFull(apply);
+      else if (editRef.current) void editRef.current.then(commit);
+      // 仅在分页编辑期间同步登记外部事件的末页写入。否则同一帧点保存会拿到旧基线，
+      // 单楼事务先提交，随后异步到达的旧末页将被拒绝。正常流式生成仍按批渲染。
+      else if (immediate) flushSync(apply);
+      else apply();
+    };
+    commit();
   }, [withFull]);
 
   const setMessages = useCallback((update: SetStateAction<ChatMessage[]>) => {
@@ -135,27 +171,39 @@ export function useConversation(messagesRef: MutableRefObject<ChatMessage[]>) {
     }));
   }, [updateRecent, withFull]);
 
-  const { page, messages } = view;
+  const { page, messages, focusAfterWrite } = view;
   const dirtyTail = !!page && page.rows !== messages;
+  // 完整进度和末页各自使用对应的写入队列入口。必须在 useTurnSaves 登记自动档之前提交。
+  // 图片压缩回执可能跨越切档或重载，只能替换同一局、同一视图里仍然匹配的图片。
+  const compact = useCallback((origin?: MessageWindow) => {
+    const active = captureBackground();
+    const current = () => active() && alive.current && pageRef.current === origin && !expandingRef.current;
+    return (saved: ReadonlyMap<string, string>) => {
+      if (current()) updateRecent(rows => current() ? replaceSavedImages(rows, saved) : rows);
+    };
+  }, [updateRecent]);
+  useEffect(() => {
+    if (!ready || page) return;
+    void db.putChanged(messages as db.StoredMsg[], compact()).catch(reportStorageFailure);
+  }, [messages, ready, page, compact]);
   useLayoutEffect(() => {
     if (!dirtyTail || !page) return;
-    void db.putTailChanged(page, messages, saved => {
-      if (pageRef.current === page && alive.current && !expandingRef.current) {
-        updateRecent(current => replaceSavedImages(current, saved));
-      }
-    }).catch(reportStorageFailure);
-  }, [page, messages, dirtyTail, updateRecent]);
+    void db.putTailChanged(page, messages, compact(page)).catch(reportStorageFailure);
+  }, [page, messages, dirtyTail, compact]);
 
   useEffect(() => {
     if (!dirtyTail || !page || sending || expanding) return;
     const idle = () => alive.current && pageRef.current === page &&
-      messagesRef.current === messages && !turn.current && !expandingRef.current;
+      messagesRef.current === messages && !turn.current && !expandingRef.current && !editRef.current;
     const timer = setTimeout(() => {
-      void db.settleTail(page, messages, idle, next => install({ page: next, messages: next.rows }))
+      void db.settleTail(page, messages, idle, next => {
+        if (focusAfterWrite != null && next.total === page.total) next.focusId = focusAfterWrite;
+        install({ page: next, messages: next.rows });
+      })
         .catch(error => { if (idle()) setFailure(String(error instanceof Error ? error.message : error)); });
     }, 350);
     return () => clearTimeout(timer);
-  }, [page, messages, dirtyTail, sending, expanding, install, messagesRef]);
+  }, [page, messages, dirtyTail, sending, expanding, install, messagesRef, focusAfterWrite]);
 
   const release = useCallback((rows: ChatMessage[]) => {
     const token = ++revision.current;
@@ -168,7 +216,22 @@ export function useConversation(messagesRef: MutableRefObject<ChatMessage[]>) {
     return () => { clearTimeout(timer); revision.current++; };
   }, [install, messagesRef]);
 
-  return { ...view, ready, expanding, failure, open, setMessages, ensureFull, withFull, updateRecent,
+  // 清空的目标是确认时的视图。与普通 setMessages 不同，数据库已清空后不能再请求展开旧页。
+  const captureClear = useCallback((rows: ChatMessage[], expected?: MessageWindow) => {
+    const token = revision.current;
+    return {
+      current: () => alive.current && hydrated.current && token === revision.current &&
+        !turn.current && !editRef.current && !expandingRef.current && pageRef.current === expected &&
+        messagesRef.current === rows && (!expected || expected.rows === rows),
+      installEmpty() {
+        revision.current++;
+        setFailure('');
+        install({ messages: [] });
+      },
+    };
+  }, [install, messagesRef]);
+
+  return { ...view, ready, expanding, failure, open, setMessages, ensureFull, withFull, updateRecent, captureClear,
     edit, beginTail, endTail, turn, dirtyTail, sending,
     pageRef, hydrated, release, clearFailure: () => setFailure('') };
 }

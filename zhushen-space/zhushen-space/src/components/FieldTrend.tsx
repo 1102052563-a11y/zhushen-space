@@ -19,8 +19,8 @@ function Sparkline({ pts }: { pts: HistPoint[] }) {
   const d = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} className="block" preserveAspectRatio="none">
-      <path d={d} fill="none" stroke="#2dd4bf" strokeWidth={1.5} />
-      {xy.map(([x, y], i) => <circle key={i} cx={x} cy={y} r={1.8} fill="#5eead4" />)}
+      <path d={d} fill="none" stroke="rgb(var(--c-god))" strokeWidth={1.5} />
+      {xy.map(([x, y], i) => <circle key={i} cx={x} cy={y} r={1.8} fill="rgb(var(--c-god))" />)}
     </svg>
   );
 }
@@ -39,13 +39,13 @@ export default function FieldTrend() {
 
   return (
     <div className="space-y-2 text-sm">
-      <div className="text-[11px] text-slate-500 leading-snug">竖着看一个字段：它过去几回合<b className="text-slate-300">怎么一步步变成现在这样</b>。看到某回合无故掉了 → 去 🔒 锁死它。只记<b className="text-slate-300">值变了</b>的回合。</div>
+      <p>选择角色和字段，查看数值发生变化的回合。</p>
       <div className="flex items-center gap-1.5 flex-wrap">
-        <select value={entity} onChange={(e) => setEntity(e.target.value)} className="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200">
+        <select aria-label="趋势角色" value={entity} onChange={(e) => setEntity(e.target.value)} className="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200">
           <option value="player">主角</option>
           {aliveNpcs.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
         </select>
-        <select value={field} onChange={(e) => setField(e.target.value)} className="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200">
+        <select aria-label="趋势字段" value={field} onChange={(e) => setField(e.target.value)} className="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200">
           {fields.map((f) => <option key={f} value={f}>{fieldLabel(f)}</option>)}
         </select>
       </div>

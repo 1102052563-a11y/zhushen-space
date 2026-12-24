@@ -117,7 +117,7 @@ describe('normalizeGradeLabel（一物一档·复合品级收敛护栏）', () =
 });
 
 describe('入库防御网 + 历史迁移（store 集成）', () => {
-  it('addItem 入库即折叠复合品级（兜住扭蛋/赠予/导入路径）', () => {
+  it('addItem 入库即折叠复合品级（兜住开箱/赠予/导入路径）', () => {
     useItems.setState({ items: [] });
     useItems.getState().addItem({ name: '测试剑', category: '武器', gradeDesc: '紫色/史诗', score: '100', quantity: 1, effect: '', tags: [] } as any);
     expect(useItems.getState().items[0].gradeDesc).toBe('紫色');

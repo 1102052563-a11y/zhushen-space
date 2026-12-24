@@ -5,7 +5,7 @@ import { useGame } from '../store/gameStore';
 import { useVariables } from '../store/variableStore';
 import { useSnippets } from '../store/snippetStore';
 
-/* 统一提示词展开：表格模板(<if var>) → ST 宏，一份 runtimeVars 两层共享。 */
+/* 统一提示词展开：条件模板(<if var>) → ST 宏，一份 runtimeVars 两层共享。 */
 describe('promptExpand · expandPromptText', () => {
   beforeEach(() => {
     useVariables.setState({ variables: [] });

@@ -1,0 +1,488 @@
+/* 设置页与游戏共用主题色，左栏和正文各自滚动。 */
+.pref-frame {
+  --pf-mast: 66px;
+  --pf-gap: 16px;
+  --pf-line: rgb(var(--c-edge));
+  --pf-ink: rgb(var(--c-ink));
+  --pf-title: color-mix(in srgb, var(--pf-ink) 40%, white);
+  --pf-dim: rgb(var(--c-ink-dim));
+  --pf-accent: rgb(var(--c-god));
+  --pf-gold: rgb(var(--c-gold));
+  --pf-fill: rgb(var(--c-panel));
+  --pf-hover: rgb(var(--c-panel2));
+  --pf-active: rgb(var(--c-god) / .085);
+  --pf-ring: rgb(var(--c-god) / .28);
+  height: 100vh;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--pf-ink);
+  background-image: radial-gradient(ellipse 78% 68% at 70% 0%, rgb(var(--c-god) / .04), transparent);
+}
+html[data-ink="1"] .pref-frame { --pf-title: var(--pf-ink) }
+html[data-ui-light="1"] .pref-frame {
+  --pf-accent: color-mix(in srgb, rgb(var(--c-god)) 55%, var(--pf-ink));
+  --pf-gold: color-mix(in srgb, rgb(var(--c-gold)) 55%, var(--pf-ink));
+  --pf-dim: color-mix(in srgb, rgb(var(--c-ink-dim)) 70%, var(--pf-ink));
+}
+.pref-frame :where(button, input, textarea, select):focus-visible { outline: 2px solid var(--pf-accent); outline-offset: 2px }
+.pref-frame :where(.pref-mast,.pref-nav,.pref-crumb,.pref-links,.pref-tabs,.pref-card) button {
+  transition: color .15s, background-color .15s, border-color .15s;
+}
+.pref-mast, .pref-mast button, .pref-nav button, .pref-crumb, .pref-crumb button, .pref-tabs button,
+.pref-status, .pref-status span, .pref-links button, .pref-card h3, .pref-card h3 button, .pref-switch,
+.pref-sizes, .pref-history-controls, .pref-history-controls label, .pref-channel > div, .pref-query, #pref-matches button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.pref-mast {
+  height: var(--pf-mast);
+  flex: none;
+  gap: 18px;
+  padding-inline: clamp(18px, 2.3vw, 40px);
+  background: var(--pf-fill);
+  border-bottom: 1px solid var(--pf-line);
+}
+.pref-brand { font-size: 17px; font-weight: 650; color: var(--pf-title); letter-spacing: .12em }
+.pref-brand svg { color: var(--pf-gold); margin-right: 3px }
+.pref-search, .pref-exit {
+  min-height: 38px;
+  padding: 0 13px;
+  font-size: 13px;
+  border: 1px solid var(--pf-line);
+  border-radius: 8px;
+}
+.pref-search { margin-left: auto; width: clamp(212px, 21vw, 328px); color: var(--pf-dim); background: rgb(var(--c-void) / .7) }
+.pref-search kbd { margin-left: auto; border: 1px solid var(--pf-line); border-radius: 4px; padding: 0 6px; background: var(--pf-fill) }
+.pref-exit { background: var(--pf-hover) }
+.pref-layout {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: clamp(202px, 17vw, 248px) minmax(0, 1fr);
+  align-items: start;
+}
+.pref-nav {
+  position: sticky;
+  top: 0;
+  height: calc(100vh - var(--pf-mast));
+  height: calc(100dvh - var(--pf-mast));
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: rgb(var(--c-panel) / .7);
+  border-right: 1px solid var(--pf-line);
+  padding: 20px 14px;
+  scrollbar-width: thin;
+}
+.pref-nav h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 21px 14px 7px;
+  color: var(--pf-gold);
+  font-size: 12px;
+  letter-spacing: .11em;
+  font-weight: 500;
+}
+.pref-nav h2::after { content: ""; flex: 1; height: 1px; background: var(--pf-line) }
+.pref-nav button {
+  width: 100%;
+  min-height: clamp(37px, 4.8vh, 46px);
+  gap: 12px;
+  padding: 6px 13px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+.pref-nav button > svg:first-child { color: var(--pf-dim) }
+.pref-nav button > svg:last-child { margin-left: auto; opacity: 0 }
+.pref-nav button[aria-current="page"] { color: var(--pf-accent); background: var(--pf-active); border-color: var(--pf-ring); font-weight: 600 }
+.pref-nav button[aria-current="page"] > svg:first-child { color: inherit }
+.pref-nav button[aria-current="page"] > svg:last-child { opacity: .8 }
+
+.pref-page, .pref-overview {
+  width: 100%;
+  min-width: 0;
+  max-width: 1190px;
+  margin: 0 auto;
+  padding: clamp(24px, 2.5vw, 40px) clamp(26px, 3.75vw, 62px) 64px;
+}
+.pref-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  min-height: 184px;
+  padding: 26px 4%;
+  border: 1px solid rgb(var(--c-god) / .19);
+  border-radius: 16px;
+  background: radial-gradient(ellipse 46% 140% at 81% 35%, rgb(var(--c-god) / .11), transparent),
+    linear-gradient(105deg, rgb(var(--c-god) / .055), transparent 60%), var(--pf-fill);
+}
+.pref-landscape {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  height: 100%;
+  width: min(100%, 640px);
+  mask-image: linear-gradient(90deg, transparent, black 70%);
+  color: var(--pf-accent);
+  pointer-events: none;
+}
+.pref-kicker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--pf-gold);
+  font-size: 12px;
+  letter-spacing: .24em;
+}
+.pref-kicker::after { content: ""; width: 52px; height: 1px; background: linear-gradient(90deg,currentColor, transparent) }
+.pref-banner h1 {
+  color: var(--pf-title);
+  margin: 4px 0 15px;
+  font: 650 34px/1.45 "Noto Serif SC","Songti SC",STSong,serif;
+  letter-spacing: .14em;
+}
+.pref-status { flex-wrap: wrap; gap: 6px 20px; font-size: 13px }
+.pref-status span { gap: 7px }
+.pref-status svg, .pref-card h3 > svg { color: var(--pf-accent) }
+.pref-links h2, .pref-tuning h2 {
+  color: var(--pf-title);
+  font-weight: 600;
+  font-size: 17px;
+  line-height: 1.5;
+  letter-spacing: .06em;
+  margin: 30px 0 14px;
+}
+.pref-links > div, .pref-pair { display: grid; gap: var(--pf-gap); grid-template-columns: repeat(2,minmax(0, 1fr)) }
+.pref-links > div { grid-template-columns: repeat(4,minmax(0, 1fr)); gap: 12px }
+.pref-links button, .pref-card {
+  background: var(--pf-fill);
+  border-radius: 12px;
+  border: 1px solid var(--pf-line);
+}
+.pref-links button {
+  --link-color: var(--pf-accent);
+  padding: 19px clamp(10px, 1.13vw, 18px);
+  min-height: 90px;
+  gap: clamp(7px, .9vw, 14px);
+  text-align: left;
+}
+.pref-links button:nth-child(2) { --link-color: var(--pf-gold) }
+.pref-links button:nth-child(3) { --link-color: color-mix(in srgb, rgb(var(--c-san)) 76%, var(--pf-title)) }
+.pref-links button:nth-child(4) { --link-color: color-mix(in srgb, #70a9ef 72%, var(--pf-ink)) }
+.pref-links i {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--link-color);
+  border-radius: 11px;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.pref-links b { color: var(--pf-title); font-size: 15px; font-weight: 600 }
+.pref-links small, .pref-switch small { display: block; font-size: 12px; line-height: 1.6; margin-top: 4px; color: var(--pf-dim) }
+.pref-links button > svg { margin-left: auto; color: var(--pf-dim) }
+.pref-card { padding: 18px 22px; min-width: 0 }
+.pref-card h3 { color: var(--pf-title); min-height: 28px; font-size: 15px; font-weight: 600; margin-bottom: 10px }
+.pref-card h3 button { gap: 3px; margin-left: auto; color: var(--pf-dim); font-size: 12px; font-weight: 400; min-height: 30px }
+.pref-pair .pref-card { display: flex; flex-direction: column }
+.pref-switch {
+  flex: 1;
+  width: 100%;
+  justify-content: space-between;
+  gap: 16px;
+  text-align: left;
+  padding: 12px 0;
+  min-height: 50px;
+}
+.pref-switch + .pref-switch, .pref-channel + * { border-top: 1px solid var(--pf-line) }
+.pref-switch i { flex: none; width: 38px; height: 21px; padding: 3px; border-radius: 20px; background: rgb(var(--c-dim) / .36) }
+.pref-switch i::after {
+  content: "";
+  display: block;
+  border-radius: 50%;
+  height: 15px;
+  width: 15px;
+  background: white;
+  box-shadow: 0 1px 3px #0003;
+  transition: transform .16s;
+}
+.pref-switch[aria-checked="true"] i { background: var(--pf-accent) }
+.pref-switch[aria-checked="true"] i::after { transform: translateX(17px); background: rgb(var(--c-void)) }
+.pref-sample { flex: 1; margin: 4px 0 16px; padding: 14px 16px; border-radius: 8px; background: rgb(var(--c-void) / .65); overflow-wrap: anywhere }
+.pref-sizes { gap: 6px; font-size: 13px; color: var(--pf-dim) }
+.pref-sizes span { margin-right: 6px }
+.pref-sizes button, .pref-history-controls button, .pref-history-controls input {
+  flex: 1;
+  min-height: 35px;
+  min-width: 0;
+  background: var(--pf-hover);
+  border: 1px solid var(--pf-line);
+  border-radius: 7px;
+  color: var(--pf-ink);
+  text-align: center;
+}
+.pref-sizes button[aria-pressed="true"], .pref-history-controls button[aria-pressed="true"] {
+  color: var(--pf-accent);
+  background: var(--pf-active);
+  border-color: var(--pf-ring);
+}
+/* 子栏目与综合设置 */
+.pref-page[data-page="audio"] { max-width: 900px }
+.pref-page[data-page="general"] { max-width: 1110px }
+.pref-crumb { gap: 16px; margin-bottom: 22px }
+.pref-crumb button { min-height: 38px; color: var(--pf-dim); gap: 5px }
+.pref-crumb span { color: rgb(var(--c-dim) / .48) }
+.pref-crumb h1 { font-size: 22px; font-weight: 650; color: var(--pf-title); letter-spacing: .055em }
+.pref-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 4px clamp(6px,1vw,16px);
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--pf-line);
+}
+.pref-tabs button {
+  justify-content: center;
+  min-height: 43px;
+  padding: 0 clamp(5px,.75vw,14px);
+  margin-bottom: -1px;
+  color: var(--pf-dim);
+  border-bottom: 2px solid transparent;
+  gap: 6px;
+}
+.pref-tabs button[aria-pressed="true"] { color: var(--pf-accent); border-color: currentColor }
+.pref-body { min-width: 0; overflow-wrap: anywhere }
+.pref-stack { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--pf-gap) }
+.pref-stack .pref-card > .pref-switch:first-child { padding-top: 0 }
+.pref-stack .pref-card > .pref-switch:last-child { padding-bottom: 0 }
+.pref-stack h3 { font-size: 16px }
+.pref-stack .pref-switch small, .pref-stack .pref-card > p, .pref-opening p { font-size: 13px; color: var(--pf-dim); line-height: 1.7 }
+.pref-history-controls { margin: 16px 0 12px; gap: 12px 22px; flex-wrap: wrap }
+.pref-variable-mode details { font-size: 13px; line-height: 1.7; color: var(--pf-dim) }
+.pref-variable-mode summary { cursor: pointer; color: var(--pf-accent); padding-block: 4px }
+.pref-variable-mode details p + p { margin-top: 4px }
+.pref-variable-mode pre { margin-top: 10px; padding: 14px; max-height: 46vh; overflow: auto; white-space: pre-wrap;
+  overflow-wrap: anywhere; background: var(--pf-hover); color: var(--pf-ink); border: 1px solid var(--pf-line); border-radius: 8px; }
+.pref-variable-mode details input { flex: 1; min-width: min(200px,100%); max-width: 100% }
+.pref-variable-mode button:disabled { opacity: .65; cursor: not-allowed }
+.pref-variable-mode p[role="status"] { color: var(--pf-gold) }
+.pref-mvu-api { overflow-wrap: anywhere }
+.pref-mvu-api .api-editor { margin-top: 12px; padding: 14px 0 0 }
+.pref-mvu-api .api-params { margin-top: 8px }
+.pref-mvu-api .pref-mvu-reroll { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--pf-line) }
+.pref-mvu-api .pref-history-controls button { padding: 5px; font-size: 13px }
+.pref-mvu-api:disabled :is(input,select,button) { cursor: not-allowed; opacity: .65 }
+.pref-history-controls > div { flex: 1; max-width: 460px; min-width: min(266px,100%); display: flex; gap: 6px }
+.pref-history-controls label { font-size: 13px; color: var(--pf-dim) }
+.pref-history-controls input { max-width: 84px; font-size: 15px; background: rgb(var(--c-void) / .72) }
+.pref-channel { padding: 14px 0 }
+.pref-channel:first-child { padding-top: 0 }
+.pref-channel h3, .pref-channel .pref-switch { padding: 0; margin-bottom: 6px; min-height: 34px; font-size: 14px; font-weight: 500 }
+.pref-channel input { flex: 1; min-width: 0; height: 26px; accent-color: var(--pf-accent); cursor: pointer }
+.pref-channel input:disabled { cursor: default; opacity: .55 }
+.pref-channel output { width: 52px; font-variant-numeric: tabular-nums; text-align: right; color: var(--pf-accent) }
+.pref-schedule p:last-child { font-size: 12px }
+.pref-frequencies { margin: 12px 0 }
+.pref-frequencies > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, clamp(64px, 15vw, 136px));
+  align-items: center;
+  gap: clamp(6px,2vw,26px);
+  padding: 9px 0;
+  border-bottom: 1px solid var(--pf-line);
+}
+.pref-frequencies > div:first-child { color: var(--pf-dim); font-size: 12px }
+.pref-frequencies span:not(:first-child) { text-align: center }
+.pref-frequencies input {
+  text-align: center;
+  min-width: 0;
+  border: 1px solid var(--pf-line);
+  background: var(--pf-hover);
+  color: var(--pf-title);
+  min-height: 36px;
+  border-radius: 6px;
+}
+.pref-frequencies input:focus, .pref-opening textarea:focus { border-color: var(--pf-ring) }
+.pref-advance button, .pref-advance input:not([type=radio]) { min-height: 36px; padding-inline: 12px; font-size: 13px }
+.pref-opening textarea { margin: 16px 0 6px; line-height: 1.8; border-radius: 8px; min-height: 184px }
+.pref-opening > div { font-size: 13px; color: var(--pf-dim) }
+.pref-opening details { border-top: 1px solid var(--pf-line); margin-top: 16px; padding-top: 8px }
+.pref-opening summary, .pref-opening button { cursor: pointer; padding: 8px 0; color: var(--pf-accent) }
+.pref-opening details > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; margin-top: 16px }
+.pref-opening b { margin-right: 5px }
+.pref-opening code { color: var(--pf-gold); background: var(--pf-hover); padding: 4px 6px; border-radius: 5px }
+.pref-prompts > div > header button { color: var(--pf-ink); min-height: 36px }
+.pref-model { margin-bottom: 18px; container-type: inline-size }
+.pref-model .pref-sizes { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)) }
+.pref-model .pref-sizes button { min-height: 40px; padding: 5px; line-height: 1.35 }
+.pref-model p { font-size: 13px; line-height: 1.7; margin-top: 10px; color: var(--pf-dim) }
+.pref-model-current { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 8px; font-size: 13px }
+.pref-model-current span, .pref-model article code { color: var(--pf-dim) }
+.pref-model-current strong { color: var(--pf-accent) }
+.pref-model details { border-top: 1px solid var(--pf-line); margin-top: 12px }
+.pref-model summary { color: var(--pf-accent); font-size: 13px; cursor: pointer; padding: 10px 0; margin-bottom: -8px }
+.pref-model summary:focus-visible { outline: 2px solid var(--pf-accent) }
+.pref-model-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin-top: 12px }
+.pref-model-columns > * {
+  min-width: 0;
+  border-radius: 8px;
+  border: 1px solid var(--pf-line);
+  background: var(--pf-hover);
+  color: var(--pf-title);
+  padding: 8px 12px;
+  min-height: 40px;
+  font-size: 13px;
+}
+.pref-model article { padding: 14px }
+.pref-model article code { display: block; font-size: 12px; margin-top: 3px }
+.pref-model article div { color: var(--pf-dim); padding-block: 8px; border-bottom: 1px solid var(--pf-line) }
+.pref-model article p { color: var(--pf-ink); white-space: pre-wrap }
+@container (max-width: 490px) {
+  .pref-model .pref-sizes { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .pref-model-columns { grid-template-columns: minmax(0,1fr) }
+}
+
+/* 原生对话框保留焦点约束与 Escape 关闭。 */
+.pref-finder {
+  margin: 12vh auto auto;
+  width: min(540px,92vw);
+  padding: 0;
+  background: var(--pf-fill);
+  border: 1px solid var(--pf-ring);
+  border-radius: 14px;
+  color: var(--pf-ink);
+  box-shadow: 0 24px 80px #0006;
+}
+.pref-finder::backdrop { background: #030911aa; backdrop-filter: blur(4px) }
+.pref-query { padding: 10px 14px 10px 20px; color: var(--pf-dim); border-bottom: 1px solid var(--pf-line) }
+.pref-query input { flex: 1; min-width: 0; height: 40px; font-size: 16px; background: transparent; color: var(--pf-title) }
+.pref-query input:focus-visible { outline: none }
+.pref-query button { display: grid; place-items: center; width: 36px; height: 36px }
+#pref-matches { padding: 8px; max-height: min(410px, 60vh); max-height: min(410px,60dvh); overflow: auto; overscroll-behavior: contain }
+#pref-matches button { width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 7px; text-align: left }
+#pref-matches small { color: var(--pf-dim); margin-left: auto; white-space: nowrap }
+#pref-matches [aria-selected="true"] { color: var(--pf-accent); background: var(--pf-active) }
+#pref-matches p { padding: 32px 4px; text-align: center; color: var(--pf-dim) }
+@media (hover: hover) {
+  .pref-mast button:hover, .pref-card h3 button:hover, .pref-switch:hover > span, .pref-crumb button:hover, .pref-tabs button:hover, .pref-query button:hover { color: var(--pf-accent) }
+  .pref-nav button:hover, #pref-matches button:hover { background-color: var(--pf-hover); color: var(--pf-accent) }
+  .pref-links button:hover { border-color: color-mix(in srgb, var(--link-color) 46%, transparent); background-color: var(--pf-hover) }
+  .pref-search:hover, .pref-exit:hover, .pref-history-controls button:hover, .pref-sizes button:hover { border-color: var(--pf-ring) }
+}
+@media (min-width: 901px) and (max-width: 1210px) {
+  .pref-links button > svg { display: none }
+  .pref-links button { gap: 9px; min-height: 80px; padding: 12px 10px }
+  .pref-links i { width: 32px; height: 36px }
+  .pref-links b { font-size: 14px }
+  .pref-links small { font-size: 11px }
+  .pref-tabs { gap: 2px; font-size: 13px }
+  .pref-tabs button { flex: auto; padding: 0 3px }
+  .pref-page, .pref-overview { padding-inline: 24px }
+  .pref-landscape { mask-image: linear-gradient(90deg, transparent 20%, black 69%) }
+}
+
+/* 窄屏把目录并入总览，详情页单列展示。 */
+@media (max-width: 900px) {
+  .pref-frame { --pf-mast: 58px; --pf-gap: 12px; --gutter: clamp(14px, 3.2vw, 24px) }
+  .pref-mast { padding-inline: var(--gutter); gap: 10px }
+  .pref-layout { display: block }
+  .pref-nav { display: none }
+  .pref-home .pref-layout { display: flex; flex-direction: column; align-items: stretch; padding: var(--gutter) var(--gutter) 36px }
+  .pref-overview { display: contents }
+  .pref-banner { order: -1; flex: none; min-height: 150px; padding: 20px 24px }
+  .pref-home .pref-nav { display: block; position: static; height: auto; flex: none; overflow: visible; background: none; padding: 0; border: 0 }
+  .pref-nav > button { display: none }
+  .pref-nav h2, .pref-links h2, .pref-tuning h2 {
+    color: var(--pf-title);
+    font-size: 15px;
+    font-weight: 600;
+    margin: 20px 0 10px;
+    letter-spacing: .06em;
+  }
+  .pref-nav h2::after { display: none }
+  .pref-nav section > div { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px }
+  .pref-nav button { background: var(--pf-fill); border-color: var(--pf-line); min-height: 48px; padding-inline: 12px; gap: 9px }
+  .pref-nav button > svg:first-child { color: var(--pf-accent) }
+  .pref-nav section:nth-of-type(2) svg:first-child { color: var(--pf-gold) }
+  .pref-nav section:nth-of-type(3) svg:first-child { color: color-mix(in srgb, rgb(var(--c-san)) 72%, var(--pf-title)) }
+  .pref-nav button > svg:last-child { opacity: .65 }
+  .pref-links, .pref-tuning { flex: none }
+  .pref-links > div { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
+  .pref-links button { padding: 12px; min-height: 74px; gap: 10px }
+  .pref-pair { grid-template-columns: minmax(0,1fr) }
+  .pref-page { padding: 12px var(--gutter) 48px }
+  .pref-crumb { gap: 10px; margin-bottom: 12px }
+  .pref-crumb h1 { font-size: 18px }
+  .pref-crumb button { font-size: 13px }
+  .pref-tabs { font-size: 13px; gap: 6px; margin-bottom: 16px }
+  .pref-tabs button { flex: auto; padding: 0 4px }
+  .pref-card { padding: 16px }
+  .pref-sizes button, .pref-history-controls button, .pref-history-controls input { min-height: 40px }
+  .pref-search kbd { display: none }
+}
+@media (max-width: 680px) {
+  .pref-frame { --pf-mast: 56px; --gutter: 12px }
+  .pref-brand { font-size: 15px; gap: 6px; letter-spacing: .08em }
+  .pref-brand svg { width: 27px }
+  .pref-search, .pref-exit { width: auto; padding: 0 10px; gap: 5px; min-height: 36px; font-size: 12px }
+  .pref-search { width: 38px; justify-content: center; padding: 0 }
+  .pref-search span { display: none }
+  .pref-banner { min-height: 130px; padding: 15px 16px; border-radius: 12px }
+  .pref-landscape {
+    right: -26px;
+    width: 100%;
+    height: 100%;
+    mask-image: linear-gradient(90deg,transparent 19%, black 63%), linear-gradient(0deg, transparent 24%, black 48%);
+    mask-composite: intersect;
+  }
+  .pref-kicker { font-size: 10px }
+  .pref-banner h1 { font-size: 25px; margin: 5px 0 12px }
+  .pref-status { font-size: 11px; gap: 5px 12px }
+  .pref-status span { gap: 4px }
+  .pref-nav section > div { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .pref-nav section button:last-child:nth-child(odd) { grid-column: 1/-1 }
+  .pref-regex-actions { width: 100%; justify-content: flex-end; gap: 6px }
+  .pref-regex-actions button { min-width: 30px; min-height: 36px }
+  .pref-frequencies { font-size: 13px }
+  .pref-frequencies input, .pref-opening textarea { font-size: 16px }
+  .pref-nav button { padding: 6px 11px; min-height: 46px; gap: 8px; font-size: 13px }
+  .pref-links button { gap: 8px; padding: 9px; min-height: 70px }
+  .pref-links i { width: 32px; height: 34px; border-radius: 8px }
+  .pref-links i svg { width: 18px }
+  .pref-links b { font-size: 13px }
+  .pref-links small { font-size: 11px; margin-top: 2px }
+  .pref-links button > svg { display: none }
+  .pref-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; border: none }
+  .pref-page:is([data-page="general"],[data-page="world-detail"]) .pref-tabs { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .pref-tabs button { border: 1px solid var(--pf-line); background: var(--pf-fill); border-radius: 7px; min-height: 42px; gap: 4px; margin: 0 }
+  .pref-tabs button[aria-pressed="true"] { background: var(--pf-active); border-color: var(--pf-ring) }
+  .pref-history-controls > div { max-width: none }
+  .pref-history-controls input { font-size: 16px }
+  .pref-finder { margin-top: 7vh }
+  #pref-matches button { font-size: 13px }
+}
+@media (max-width: 370px) {
+  .pref-frame { --gutter: 9px }
+  .pref-status span:first-child { display: none }
+  .pref-nav button { padding-inline: 8px; gap: 6px }
+  .pref-nav button > svg:last-child, .pref-tabs button svg { display: none }
+  .pref-card { padding: 14px 12px }
+  .pref-sizes { gap: 4px; font-size: 12px }
+  .pref-sizes span { margin: 0 }
+  .pref-links small { font-size: 10px }
+  .pref-links button { gap: 6px; padding-inline: 6px }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pref-frame button, .pref-switch i::after { transition: none }
+}

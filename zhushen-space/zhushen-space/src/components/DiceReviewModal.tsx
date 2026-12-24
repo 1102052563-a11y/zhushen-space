@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import DiceCard from './DiceCard';
 import type { AutoDiceOut } from '../systems/autoDice';
 
@@ -18,6 +18,17 @@ export default function DiceReviewModal({
   const [block, setBlock] = useState(initial.block);
   const [rolling, setRolling] = useState(false);
 
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.isComposing) {
+        event.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCancel]);
+
   async function reroll() {
     if (rolling) return;
     setRolling(true);
@@ -28,9 +39,9 @@ export default function DiceReviewModal({
   }
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="w-full max-w-lg bg-void border border-god/30 rounded-2xl p-4 space-y-3 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between">
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+      <div data-sheet="DiceReview" className="w-full max-w-lg bg-void border border-god/30 rounded-2xl p-4 space-y-3 max-h-[90vh] overflow-y-auto">
+        <div data-sheet-head="" className="flex items-center justify-between">
           <h3 className="text-base font-bold text-slate-100">🎲 本回合检定 · 确认</h3>
           <span className="text-[11px] font-mono text-dim/50">重掷 / 编辑后再写正文</span>
         </div>
@@ -59,7 +70,6 @@ export default function DiceReviewModal({
           <div className="flex-1" />
           <button
             onClick={onCancel}
-            disabled={rolling}
             className="px-3 py-1.5 rounded-lg border border-edge text-dim hover:text-slate-200 text-sm font-mono transition-colors disabled:opacity-50">
             取消（作废本回合）
           </button>

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>轮回乐园 · 设置面板改版预览</title>
+<style>
+* { box-sizing: border-box }
+:root { color-scheme:dark }
+body { margin:0; background: radial-gradient(ellipse at 70% 0%,#10252b,transparent 52%), #080c12; color:#d4dfed; font: 14px/1.6 "Microsoft YaHei",sans-serif; min-height:100vh }
+main { max-width:1480px; margin:auto; padding:22px clamp(16px,3vw,44px) }
+header,nav,footer,section,aside { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+header,section,footer { justify-content:space-between }
+h1 { font-size:21px; letter-spacing:.08em; margin:0 }
+h1 span { font:16px serif; color:#e3bd73; margin-right:15px }
+nav { border-bottom:1px solid #23303f; gap:5px; padding:18px 0 14px }
+button { cursor:pointer; border:1px solid transparent; font:inherit; color:#bac8d8; min-height:37px; padding:5px 12px; background:transparent; border-radius:7px }
+button:hover { color:#fff }
+[aria-pressed=true] { color:#68ead9; background:#103035; border-color:#1a5456 }
+:focus-visible { outline:2px solid #e8bc54; outline-offset:2px }
+aside { border:1px solid #263845; background:#0d1520; padding:3px; border-radius:10px; gap:3px }
+aside button { min-width:68px }
+section, footer { margin:14px 0 }
+figure { display:flex; justify-content:center; margin:0; background:radial-gradient(ellipse,#192935,transparent 75%) }
+img { display:block; max-width:100%; max-height:max(460px,calc(100dvh - 274px)); border-radius:10px; outline:1px solid #28394e }
+small,footer { font-size:13px; color:#94aabd }
+[hidden] { display:none }
+@media(max-width:760px) {
+  main { padding:14px }
+  h1 { font-size:18px; width:100% }
+  button { font-size:13px; padding:5px 9px }
+  nav { padding:10px 0 }
+  img { max-height:none }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1><span>轮回乐园</span>设置面板预览</h1>
+  <aside aria-label="版本与主题">
+    <button id="before">改版前</button>
+    <button id="final">新版 · 青光</button>
+    <button id="light">新版 · 羊皮纸</button>
+  </aside>
+</header>
+<nav aria-label="选择画面"></nav>
+<section aria-live="polite"><span id="caption"></span><small id="size"></small></section>
+<figure><a id="full" target="_blank" rel="noopener"><img id="shot" alt=""></a></figure>
+<footer><span>点击截图查看原图</span><span>总览和综合设置可对比旧版，按 1、2、3 切换版本与主题</span></footer>
+</main>
+<script>
+const screens = [
+ ['home','桌面总览','左侧切换栏目，右侧查看当前设置、常用入口与正文预览。','旧版在页面中间逐项列出设置入口。'],
+ ['mobile','手机总览','两列分组展示，返回总览时保留滚动位置。','单列长列表，查看后面的功能需要继续向下滚动。'],
+ ['general','综合设置','六个子栏目分开显示，历史楼层可直接选档或自定义。','输入、接口、调度等选项集中在一张长页面。'],
+ ['general-mobile','手机综合设置','两行分类按钮，常用楼层数和输入开关都能在首屏调整。','长篇的历史楼层说明把输入开关推到了首屏以外。'],
+ ['api','API 接口库','接口、路由方案和本地网关分别管理。'],
+ ['api-mobile','手机接口库','添加接口和路由管理可以直接展开。'],
+ ['schedule','演化调度','分别设置各项演化的调用间隔和读取范围。'],
+ ['db-mobile','数据库推进','开关上方会显示预计额外调用次数。'],
+ ['opening-mobile','开场白','先编辑内容，需要时再展开占位符说明。'],
+ ['appearance','主题外观','通过色板选择主题，在右侧查看阅读效果。'],
+ ['reading-mobile','阅读排版','调整字体、字号和间距时，直接查看正文示例。'],
+ ['variables','变量管理','按组筛选、搜索或直接进入演化与记忆设置。'],
+ ['variables-mobile','手机变量管理','双列入口，上方可搜索名称和关键词。'],
+ ['audio','音效','总音量、环境音和背景音乐可以分别调节。'],
+ ['search','设置搜索','在设置页按 / 搜索，可直接进入匹配的子页。']
+];
+const get = id => document.getElementById(id);
+const versions = ['before','final','light'];
+let version = 'final';
+let index = matchMedia('(max-width:700px)').matches ? 1 : 0;
+const tabs = screens.map(([,name], i) => {
+  const button = document.createElement('button');
+  button.textContent = name;
+  button.onclick = () => { index = i; draw(); };
+  document.querySelector('nav').append(button);
+  return button;
+});
+function draw() {
+  const [file, name, current, previous] = screens[index];
+  if (version === 'before' && !previous) version = 'final';
+  get('before').hidden = !previous;
+  versions.forEach(key => get(key).setAttribute('aria-pressed', key === version));
+  tabs.forEach((button, i) => button.setAttribute('aria-pressed', i === index));
+  get('caption').textContent = version === 'before' ? previous : current;
+  const img = get('shot');
+  img.alt = name + ' · ' + get(version).textContent;
+  img.onload = () => { get('size').textContent = img.alt + ' · ' + img.naturalWidth + ' × ' + img.naturalHeight; };
+  get('full').href = img.src = version + '-' + file + '.png';
+}
+versions.forEach(key => get(key).onclick = () => { version = key; draw(); });
+document.addEventListener('keydown', e => {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (['1','2','3'].includes(e.key)) {
+    const button = get(versions[Number(e.key)-1]);
+    if (!button.hidden) button.click();
+  }
+});
+draw();
+</script>
+</body>
+</html>

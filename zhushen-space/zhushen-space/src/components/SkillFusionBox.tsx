@@ -1,3 +1,4 @@
+import { ForgeEmpty } from './ForgeKit';
 import { useState } from 'react';
 import { useCharacters, type Skill, type Trait } from '../store/characterStore';
 import {
@@ -139,23 +140,23 @@ export default function SkillFusionBox({ owner, skills, traits }: {
   }
 
   return (
-    <div className="space-y-3">
-      <div className="text-[11px] text-dim/50 leading-relaxed">
-        选 <b className="text-god">2 个及以上</b>{charId === 'B1' ? '' : `${who} 的`}技能 / 天赋投入熔炉，AI 会把它们熔铸成<b className="text-god">一个全新条目</b>（基于所有来源与你的倾向）——<b className="text-amber-300">产物是技能还是天赋则随机</b>。融合会<b className="text-blood/80">消耗</b>选中的来源（可撤回）。与装备强化共用 AI 接口。
+    <div className="forge-desk forge-upgrade space-y-3">
+      <div className="forge-note">
+        选择{charId !== 'B1' && <>{who}的</>} 2 至 {FUSE_MAX} 个技能或天赋，AI 将随机融合出一个新技能或天赋。<b className="text-blood">融合消耗所选条目，可撤回。</b>
         {charId !== 'B1' && <span className="text-teal-300/80">　产物强度锚定 {who} 自己的阶位/生物强度，不会越过其主人。</span>}
       </div>
       {fuseCandidates < 2 ? (
-        <div className="text-center text-dim/50 py-8 text-sm">至少需要 2 个技能 / 天赋才能融合。</div>
+        <ForgeEmpty id="craft" heading="至少需要两个技能或天赋" />
       ) : (
         <>
           {skills.length > 0 && (
             <div>
-              <div className="text-[11px] text-dim/50 mb-1">技能</div>
+              <div className="forge-list-label">技能</div>
               <div className="flex flex-wrap gap-1.5">
                 {skills.map((s) => {
                   const key = `skill:${s.id}`; const idx = fuseSel.indexOf(key);
                   return (
-                    <button key={s.id} onClick={() => toggleFuse(key)} className={chipCls(idx >= 0)}>
+                    <button key={s.id} aria-pressed={idx >= 0} onClick={() => toggleFuse(key)} className={chipCls(idx >= 0)}>
                       {idx >= 0 && <span className="text-amber-300 font-mono mr-1">{idx + 1}.</span>}{s.name}<span className="text-dim/40 ml-1">{skillTag(s)}</span>
                     </button>
                   );
@@ -165,12 +166,12 @@ export default function SkillFusionBox({ owner, skills, traits }: {
           )}
           {traits.length > 0 && (
             <div>
-              <div className="text-[11px] text-dim/50 mb-1">天赋</div>
+              <div className="forge-list-label">天赋</div>
               <div className="flex flex-wrap gap-1.5">
                 {traits.map((t) => {
                   const key = `talent:${t.name}`; const idx = fuseSel.indexOf(key);
                   return (
-                    <button key={t.name} onClick={() => toggleFuse(key)} className={chipCls(idx >= 0)}>
+                    <button key={t.name} aria-pressed={idx >= 0} onClick={() => toggleFuse(key)} className={chipCls(idx >= 0)}>
                       {idx >= 0 && <span className="text-amber-300 font-mono mr-1">{idx + 1}.</span>}{t.name}<span className="text-dim/40 ml-1">{t.rarity ?? ''}级</span>
                     </button>
                   );

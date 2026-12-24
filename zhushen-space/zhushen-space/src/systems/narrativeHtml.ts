@@ -166,6 +166,8 @@ function wrapSettlementBlocks(text: string, ctx: ProseCtx): string {
   const closesHtml = (l: string) => (l.match(/<\/(div|details|table|section|article|blockquote|ul|ol|pre)>/gi) ?? []).length;
   const unquote = (l: string) => l.replace(/^\s*[>＞]\s*/, '').replace(/\*\*/g, '');
   let i = 0;
+  // 只在相邻的普通正文行之间加段距，跳过空行、结算卡和 HTML 块。
+  let previousProse = -2;
   let htmlDepth = 0;   // 处于未闭合的 HTML 块内时，一律原样透传，不当结算块处理
   while (i < lines.length) {
     const line = lines[i];
@@ -203,7 +205,10 @@ function wrapSettlementBlocks(text: string, ctx: ProseCtx): string {
       out.push(renderSettleBlock(header, body));
       continue;
     }
-    out.push(styleProse(escapeHtml(line), ctx));   // 普通散文行：转义后套对话/心理美化 span（是否着色由容器 data 属性 + CSS 决定）+ 实体标注
+    const prose = !!line.trim() && !line.trimStart().startsWith('@@ZS');
+    const gap = prose && previousProse === i - 1 ? '<span class="narr-gap" aria-hidden="true"></span>' : '';
+    out.push(gap + styleProse(escapeHtml(line), ctx));
+    if (prose) previousProse = i;
     i++;
   }
   return out.join('<br>');
@@ -412,12 +417,18 @@ function renderTemplate(text: string, images?: StoryImage[], opts?: { speakable?
   // 图片占位符
   let prefix = '@@ZSIMG';
   if (images?.length) while (text.includes(prefix)) prefix += '_';
-  (images ?? []).forEach((img, i) => {
-    const token = `${prefix}${i}@@`;
-    const at = img.anchor && work.includes(img.anchor) ? work.indexOf(img.anchor) + img.anchor.length : -1;
-    if (at >= 0 && work.lastIndexOf('<', at - 1) <= work.lastIndexOf('>', at - 1)) work = work.slice(0, at) + `\n${token}\n` + work.slice(at);
-    else work += `\n${token}\n`;
-  });
+  // 在原文上一次找全锚点，从后往前插入。补回缺图时，同一个锚点按原镜头顺序排列。
+  if (images?.length) {
+    const slots = images.map(({ anchor }, i) => {
+      const start = anchor ? work.indexOf(anchor) : -1;
+      const end = start >= 0 ? start + anchor.length : -1;
+      const at = end >= 0 && work.lastIndexOf('<', end - 1) <= work.lastIndexOf('>', end - 1) ? end : work.length;
+      return { i, at };
+    });
+    for (const { i, at } of slots.sort((a, b) => b.at - a.at || b.i - a.i)) {
+      work = work.slice(0, at) + `\n${prefix}${i}@@\n` + work.slice(at);
+    }
+  }
   // 对话小喇叭占位符（speakable 时注入·复用占位符法穿过 escape）：每句「…」/“…”/『…』末尾插一个可点朗读的小喇叭
   const dlgIcons: string[] = [];
   if (opts?.speakable) {

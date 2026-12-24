@@ -1,5 +1,6 @@
 import type { Player } from '../types';
 import { gameStorage } from '../platform/gameStorage';
+import { isRestoringState, stageStateWrite } from '../systems/stateTransactionCore';
 
 const KEY = 'zhushen-save-v1';
 
@@ -14,8 +15,9 @@ const VERSION = 1;
 export function writeSave(player: Player, enhanceLevels: Record<string, number>) {
   const data: SaveData = { version: VERSION, player, enhanceLevels };
   try {
-    gameStorage.setItem(KEY, JSON.stringify(data));
-  } catch {
+    stageStateWrite(KEY, () => gameStorage.setItem(KEY, JSON.stringify(data)));
+  } catch (error) {
+    if (isRestoringState()) throw error;
     // localStorage 不可用时静默忽略（如隐私模式）
   }
 }

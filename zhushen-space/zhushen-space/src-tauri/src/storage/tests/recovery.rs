@@ -33,8 +33,8 @@ fn interrupt(root: &Path, point: &str) -> Result<()> {
     Ok(())
 }
 
-fn action(op: &str, kind: &str, meta: &Value) -> Value {
-    json!({"op":op,"action":{"kind":kind,"id":meta["id"],"revision":meta["revision"]}})
+fn action(kind: &str, meta: &Value) -> Value {
+    json!({"op":"narrative","action":{"kind":kind,"id":meta["id"],"revision":meta["revision"]}})
 }
 
 fn exit_during(point: &str) -> Result<()> {
@@ -49,17 +49,13 @@ fn exit_during(point: &str) -> Result<()> {
                 json!({"op":"migrationSlot", "slot":slot("uncommitted")}),
             )?;
         }
-        "agent" | "narrative" => {
+        "narrative" => {
             seed(&mut db);
             run(
                 &mut db,
                 json!({"op":"messagesPatch","remove":[],"put":[narrative::input()]}),
             )?;
-            let snapshot = if point == "agent" {
-                checkpoints::snapshot()
-            } else {
-                narrative::snapshot()
-            };
+            let snapshot = narrative::snapshot();
             run(
                 &mut db,
                 json!({"op":point,"action":{"kind":"start","snapshot":snapshot}}),
@@ -67,7 +63,7 @@ fn exit_during(point: &str) -> Result<()> {
             run(
                 &mut db,
                 json!({"op":"messagesPatch","remove":[],"put":[{
-                    "id":11,"role":"assistant","agentDraft":snapshot["draftKey"],"content":"未完成"
+                    "id":11,"role":"assistant","narrativeDraft":snapshot["draftKey"],"content":"未完成"
                 }]}),
             )?;
             // 模拟切档时状态、归档、对话和检查点都已替换，事务尚未提交。
@@ -80,10 +76,9 @@ fn exit_during(point: &str) -> Result<()> {
             replace_messages(&db.conn, writer, vec![json!({"id":99})])?;
             replace_archive(&db.conn, writer, vec![json!({"content":"新世界"})])?;
         }
-        "finish-agent" | "finish-narrative" => {
-            let op = &point["finish-".len()..];
-            let meta = run(&mut db, json!({"op":op,"action":{"kind":"peek"}}))?;
-            run(&mut db, action(op, "finish", &meta))?;
+        "finish-narrative" => {
+            let meta = run(&mut db, json!({"op":"narrative","action":{"kind":"peek"}}))?;
+            run(&mut db, action("finish", &meta))?;
             // 票据已消费，前端尚未来得及补写任何内容。
             process::exit(INTERRUPTED);
         }
@@ -122,122 +117,114 @@ fn interrupted_migration_can_retry() -> Result<()> {
 
 #[test]
 fn interrupted_restore_keeps_pending_turn_and_finish_is_consumed_once() -> Result<()> {
-    for op in ["agent", "narrative"] {
-        let dir = tempfile::tempdir()?;
-        interrupt(dir.path(), op)?;
-        let mut db = Database::open(dir.path())?;
-        assert_eq!(
-            run(&mut db, json!({"op":"info","startup":true}))?["hasPendingTurn"],
-            true
-        );
-        assert_eq!(
-            run(&mut db, json!({"op":"states"}))?["drpg-misc"],
-            "压缩串🌌"
-        );
-        assert_eq!(
-            run(&mut db, json!({"op":"archive"}))?["rows"][0]["content"],
-            "世界一"
-        );
-        assert_eq!(
-            run(&mut db, json!({"op":"messages"}))?["rows"][2]["content"],
-            "未完成"
-        );
-        let original = run(&mut db, json!({"op":op,"action":{"kind":"peek"}}))?;
-        let claimed = run(&mut db, action(op, "claim", &original))?;
-        assert_eq!(claimed["meta"]["revision"], 2);
-        assert_eq!(claimed["snapshot"]["draftKey"], original["draftKey"]);
-        assert!(run(&mut db, action(op, "finish", &original)).is_err());
-        drop(db);
-        interrupt(dir.path(), &format!("finish-{op}"))?;
-        let mut db = Database::open(dir.path())?;
-        assert_eq!(
-            run(&mut db, json!({"op":"info","startup":true}))?["hasPendingTurn"],
-            false
-        );
-        assert_eq!(
-            run(&mut db, json!({"op":"messages"}))?["rows"]
-                .as_array()
-                .unwrap()
-                .last(),
-            Some(&narrative::input())
-        );
-        for kind in ["finish", "discard", "claim"] {
-            assert!(run(&mut db, action(op, kind, &claimed["meta"])).is_err());
-        }
+    let dir = tempfile::tempdir()?;
+    interrupt(dir.path(), "narrative")?;
+    let mut db = Database::open(dir.path())?;
+    assert_eq!(
+        run(&mut db, json!({"op":"info","startup":true}))?["hasPendingTurn"],
+        true
+    );
+    assert_eq!(
+        run(&mut db, json!({"op":"states"}))?["drpg-misc"],
+        "压缩串🌌"
+    );
+    assert_eq!(
+        run(&mut db, json!({"op":"archive"}))?["rows"][0]["content"],
+        "世界一"
+    );
+    assert_eq!(
+        run(&mut db, json!({"op":"messages"}))?["rows"][2]["content"],
+        "未完成"
+    );
+    let original = run(&mut db, json!({"op":"narrative","action":{"kind":"peek"}}))?;
+    let claimed = run(&mut db, action("claim", &original))?;
+    assert_eq!(claimed["meta"]["revision"], 2);
+    assert_eq!(claimed["snapshot"]["draftKey"], original["draftKey"]);
+    assert!(run(&mut db, action("finish", &original)).is_err());
+    drop(db);
+    interrupt(dir.path(), "finish-narrative")?;
+    let mut db = Database::open(dir.path())?;
+    assert_eq!(
+        run(&mut db, json!({"op":"info","startup":true}))?["hasPendingTurn"],
+        false
+    );
+    assert_eq!(
+        run(&mut db, json!({"op":"messages"}))?["rows"]
+            .as_array()
+            .unwrap()
+            .last(),
+        Some(&narrative::input())
+    );
+    for kind in ["finish", "discard", "claim"] {
+        assert!(run(&mut db, action(kind, &claimed["meta"])).is_err());
     }
     Ok(())
 }
 
 #[test]
 fn checkpoint_exit_checks_and_returns_the_paged_version() -> Result<()> {
-    for op in ["agent", "narrative"] {
-        let dir = tempfile::tempdir()?;
-        let mut db = Database::open(dir.path())?;
-        seed(&mut db);
-        let snapshot = if op == "agent" {
-            checkpoints::snapshot()
-        } else {
-            narrative::snapshot()
-        };
-        for kind in ["finish", "discard"] {
-            run(
-                &mut db,
-                json!({"op":"messagesReplace","messages":[narrative::input()]}),
-            )?;
-            let meta = run(
-                &mut db,
-                json!({"op":op,"action":{"kind":"start","snapshot":snapshot}}),
-            )?;
-            let mut stop = action(op, kind, &meta);
-            let before = history::version(&db.conn)?;
-            stop["expected"] = json!(before);
-            run(
-                &mut db,
-                json!({"op":"messagesPatch","remove":[],"put":[{
-                    "id":11,"role":"assistant","content":"预览","agentDraft":meta["draftKey"]
-                }]}),
-            )?;
-            assert!(run(&mut db, stop.clone()).is_err());
-            assert_eq!(
-                run(&mut db, json!({"op":op,"action":{"kind":"peek"}}))?,
-                meta
-            );
-            assert_eq!(
-                run(&mut db, json!({"op":"messages"}))?["rows"][1]["content"],
-                "预览"
-            );
-            let latest = history::version(&db.conn)?;
-            let mut wrong = action(op, "claim", &meta);
-            wrong["expected"] = json!(latest);
-            assert!(run(&mut db, wrong).is_err());
-            stop["expected"] = json!(latest);
-            let result = run(&mut db, stop.clone())?;
-            assert_ne!(result["version"], latest);
-            assert_eq!(result["version"], history::version(&db.conn)?);
-            assert!(run(&mut db, stop).is_err());
-            run(
-                &mut db,
-                json!({"op":"messagesPatchTail","firstId":10,"expected":result["version"],
-                "put":[{"id":11,"role":"assistant","content":"正式正文"}],"remove":[]}),
-            )?;
-            assert_eq!(
-                run(&mut db, json!({"op":"messages"}))?["rows"][1]["content"],
-                "正式正文"
-            );
-        }
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(dir.path())?;
+    seed(&mut db);
+    let snapshot = narrative::snapshot();
+    for kind in ["finish", "discard"] {
         run(
             &mut db,
             json!({"op":"messagesReplace","messages":[narrative::input()]}),
         )?;
         let meta = run(
             &mut db,
-            json!({"op":op,"action":{"kind":"start","snapshot":snapshot}}),
+            json!({"op":"narrative","action":{"kind":"start","snapshot":snapshot}}),
         )?;
-        let mut stop = action(op, "finish", &meta);
-        let expected = history::version(&db.conn)?;
-        stop["expected"] = json!(expected);
-        assert_eq!(run(&mut db, stop)?, json!({"version":expected}));
+        let mut stop = action(kind, &meta);
+        let before = history::version(&db.conn)?;
+        stop["expected"] = json!(before);
+        run(
+            &mut db,
+            json!({"op":"messagesPatch","remove":[],"put":[{
+                "id":11,"role":"assistant","content":"预览","narrativeDraft":meta["draftKey"]
+            }]}),
+        )?;
+        assert!(run(&mut db, stop.clone()).is_err());
+        assert_eq!(
+            run(&mut db, json!({"op":"narrative","action":{"kind":"peek"}}))?,
+            meta
+        );
+        assert_eq!(
+            run(&mut db, json!({"op":"messages"}))?["rows"][1]["content"],
+            "预览"
+        );
+        let latest = history::version(&db.conn)?;
+        let mut wrong = action("claim", &meta);
+        wrong["expected"] = json!(latest);
+        assert!(run(&mut db, wrong).is_err());
+        stop["expected"] = json!(latest);
+        let result = run(&mut db, stop.clone())?;
+        assert_ne!(result["version"], latest);
+        assert_eq!(result["version"], history::version(&db.conn)?);
+        assert!(run(&mut db, stop).is_err());
+        run(
+            &mut db,
+            json!({"op":"messagesPatchTail","firstId":10,"expected":result["version"],
+                "put":[{"id":11,"role":"assistant","content":"正式正文"}],"remove":[]}),
+        )?;
+        assert_eq!(
+            run(&mut db, json!({"op":"messages"}))?["rows"][1]["content"],
+            "正式正文"
+        );
     }
+    run(
+        &mut db,
+        json!({"op":"messagesReplace","messages":[narrative::input()]}),
+    )?;
+    let meta = run(
+        &mut db,
+        json!({"op":"narrative","action":{"kind":"start","snapshot":snapshot}}),
+    )?;
+    let mut stop = action("finish", &meta);
+    let expected = history::version(&db.conn)?;
+    stop["expected"] = json!(expected);
+    assert_eq!(run(&mut db, stop)?, json!({"version":expected}));
     Ok(())
 }
 

@@ -104,24 +104,23 @@ describe('桌面后台逻辑队列', () => {
     expect(modelTasks.snapshot().find(t => t.id === a.id)).toMatchObject({ stage: 'completed', attempts: 2 });
   });
 
-  it('暂停不拦截正文、Agent 或正文前置调用，停止全部会清理等待者', async () => {
+  it('暂停不拦截正文或正文前置调用，停止全部会清理等待者', async () => {
     backgroundQueue.setPaused(true);
     const pending = ask();
     const front = ask({ foreground: true });
-    const independent = ['narrative', 'agent'] as const;
-    const runs = independent.map(kind => modelFetch(api.baseUrl, {}, { kind }));
-    await vi.waitFor(() => expect(calls).toHaveLength(3));
+    const narrative = modelFetch(api.baseUrl, {}, { kind: 'narrative' });
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
     expect(backgroundQueue.snapshot().waiting).toHaveLength(1);
-    expect(calls.map(c => c.request.kind).sort()).toEqual(['agent', 'background', 'narrative']);
+    expect(calls.map(c => c.request.kind).sort()).toEqual(['background', 'narrative']);
     calls.forEach((call, i) => reply(i, call.request.kind));
-    await Promise.all(runs);
+    await narrative;
     await expect(front).resolves.toMatchObject({ content: 'background' });
     expect(modelTasks.snapshot()).toContainEqual(expect.objectContaining({ category: '正文前置', stage: 'completed' }));
     abortAllApiCalls();
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     backgroundQueue.setPaused(false);
     expect(backgroundQueue.snapshot().waiting).toEqual([]);
-    expect(calls).toHaveLength(3);
+    expect(calls).toHaveLength(2);
   });
 
   it('暂停期间外部中止和手动取消都生效，恢复不重放已取消的请求', async () => {

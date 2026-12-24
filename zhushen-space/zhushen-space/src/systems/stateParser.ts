@@ -1,3 +1,6 @@
+import { initialItemDetails } from './loadoutItemDetails';
+import { generatedCombatStat } from './combatEquipment';
+import { normalizeTier, realmFromLevel } from './derivedStats';
 import type { ItemCategory, CurrencyWallet } from '../store/itemStore';
 import { useItems, normalizeGradeLabel, isResourcePseudoItem } from '../store/itemStore';
 import { useCharacters } from '../store/characterStore';
@@ -7,7 +10,9 @@ import { useTerritory } from '../store/territoryStore';
 import { useTeam, type TeamRank } from '../store/adventureTeamStore';
 import { usePlayer } from '../store/playerStore';
 import { useSettings } from '../store/settingsStore';
-import { resolveEquipSlot } from './equipSlots';
+import { resolveEquipSlot, isRetiredSlot } from './equipSlots';
+import { transferOwnedItem, TransferRejected } from './ownedTransfer';
+import { rethrowInStateTransaction } from './stateTransactionCore';
 import { playerUnmetRequirements } from './playerAttrs';
 import { opOf, refOf, isBatchDup, newBatch, recordItem, currencyDupKey, isCurrencyApplied, itemPhaseRefsOfTurn, type ItemOp, type ItemEditResult, type LedgerCtx } from './ledger/itemLedger';
 
@@ -53,7 +58,7 @@ export function stripStateBlocks(text: string): string {
     .replace(/<battle\b[^>]*\/>/gi, '')
     .replace(/<battle\b[^>]*>[\s\S]*?<\/battle>/gi, '')
     .replace(/<battle\b[^>]*>[\s\S]*$/i, '')
-    .replace(/<tableEdit\b[^>]*>[\s\S]*?<\/tableEdit>/gi, '')   // 表格数据库·隐藏数据通道（applyAllUpdates 已在剥离前处理，展示/演化文本剥掉）
+    .replace(/<tableEdit\b[^>]*>[\s\S]*?<\/tableEdit>/gi, '')   // 兼容旧对话，仅隐藏遗留指令
     .replace(/<tableEdit\b[^>]*>[\s\S]*$/i, '')                 // 截断流未闭合形态
     .replace(/<通讯[^>]*>[\s\S]*?<\/通讯>/gi, '')               // 📨 NPC主动来讯·意图块（inlineComm 阶段从 lastRawNarrative 消费；⚠中文标签不能用 \b——CJK 后词边界不成立）
     .replace(/<通讯[^>]*>[\s\S]*$/i, '')
@@ -69,23 +74,35 @@ function parseLine(line: string): StateUpdate | null {
     return { key: `item.${itemMatch[1].toLowerCase()}`, op: '=', value: itemMatch[2].trim(), raw: line };
   }
 
-  const match = trimmed.match(/^([\w.]+)\s*([-+]?=)\s*([\s\S]*)$/);
+  // 支持中文变量、副职业和配方名。惰性匹配避免把无空格的 -= 吃进键名。
+  const match = trimmed.match(/^([\w.\p{Script=Han}-]+?(?:::[\w.\p{Script=Han}-]+?)?)\s*([-+]?=)\s*([\s\S]*)$/u);
   if (!match) return null;
 
   const [, key, op, rawVal] = match;
+  // 这些保留键由结算/货币专用通道处理，不能再经通用变量写一次。
+  if (/^(?:(?:currency\.)?(?:乐园币|灵魂钱币|魂币|技能点|黄金技能点)|(?:当地|本地)货币(?:名称?)?|pp(?:\.B1)?)$/.test(key)) return null;
   const value = parseValue(rawVal.trim());
   if (value === undefined) return null;
   return { key, op: op as StateUpdate['op'], value, raw: line };
 }
 
+// 只允许一个完整数值。引号数和带注释的数也保留原操作符，绝不拼接备注里的数字。
+export function parseStateNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  if (typeof value !== 'string') return undefined;
+  const m = /^(['"]?)([+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+))\1\s*(?:(?:#|\/\/).*|（.*）|\(.*\))?$/.exec(value.trim());
+  if (!m) return undefined;
+  const n = Number(m[2].replace(/,/g, ''));
+  return Number.isFinite(n) && Math.abs(n) <= Number.MAX_SAFE_INTEGER ? n : undefined;
+}
+
 function parseValue(s: string): StateUpdate['value'] | undefined {
-  if (s === 'true') return true;
-  if (s === 'false') return false;
   if (s === 'null' || s === '') return undefined;
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) return s.slice(1, -1);
-  const n = Number(s);
-  if (Number.isFinite(n)) return n;
-  return s;
+  const quoted = /^(["'])(.*?)\1\s*(?:(?:#|\/\/).*|（.*）|\(.*\))?$/.exec(s);
+  if (quoted) return quoted[2]; // 数字和布尔变量在写入时按定义转换，文本保留前导零
+  const flag = /^(true|false)\s*(?:(?:#|\/\/).*|（.*）|\(.*\))?$/i.exec(s);
+  if (flag) return flag[1].toLowerCase() === 'true';
+  return parseStateNumber(s) ?? s;
 }
 
 export function parseStateBlock(blockContent: string): StateUpdate[] {
@@ -180,8 +197,15 @@ function parseUpstoreBlock(block: string): ItemCommand[] {
   return commands;
 }
 
+// 跨阶段凭据和批内去重必须看到相同的数值，避免两个带千分位的金额均被当成 NaN。
+function normalizeTransferAmount(cmd: ItemCommand): ItemCommand {
+  if ((cmd.type !== 'transferCurrency' && cmd.type !== 'transferSpiritStones') || typeof cmd.data?.amount !== 'string') return cmd;
+  const amount = parseStateNumber(cmd.data.amount);
+  return amount == null ? cmd : { ...cmd, data: { ...cmd.data, amount } };
+}
+
 export function parseAllItemCommands(text: string): ItemCommand[] {
-  return [...extractUpstoreBlocks(text).flatMap(parseUpstoreBlock), ...parseEditItems(text)];   // <upstore> 与 <edit> 等效合流
+  return [...extractUpstoreBlocks(text).flatMap(parseUpstoreBlock), ...parseEditItems(text)].map(normalizeTransferAmount);
 }
 
 /* ════════════════════════════════════════════
@@ -189,7 +213,7 @@ export function parseAllItemCommands(text: string): ItemCommand[] {
 ════════════════════════════════════════════ */
 
 /* ── NPC 物品 owner 解析器 ──
-   物品管理阶段经常给 NPC 物品编一个"幻觉ID"（如 C22），与登场判断分配的真实ID（如 C1）对不上，
+   物品管理阶段经常给 NPC 物品编一个"幻觉ID"（如 C22），与NPC 演化分配的真实ID（如 C1）对不上，
    导致同一 NPC 分裂成"基础信息"和"装备"两张卡。这里把未知/空壳 owner 重定向到真实在场 NPC。
    由 App 在挂载时注入。 */
 let npcOwnerResolver: ((owner: string) => string) | null = null;
@@ -251,20 +275,34 @@ export function realAcquiredCurrencyAmounts(raw: string): Set<number> {
   }
   return out;
 }
-const CUR_NAME_RE = /^(乐园币|魂币|灵魂钱币|灵魂币|乐园货币)/;
+// 开箱等回复会用 createItem 表示一笔收入。预告、收据和最终写入共用同一份币种、持有者与数量。
+// 不在 parseAllItemCommands 改类型，保留原始指令给 NPC 归属校验及物品编辑预览。
+export function normalizeWalletItem(cmd: ItemCommand): ItemCommand {
+  if (cmd.type !== 'createItem') return cmd;
+  const data = cmd.data ?? {};
+  const item = data.item ?? data;
+  const name = String(item['1'] ?? item.name ?? '').trim();
+  if (!isResourcePseudoItem({ name }) || /技能点|潜能点|进阶点|属性点/.test(name) ||
+      resolveOwner(data.owner ?? item.owner ?? 'B1') !== 'B1') return cmd;
+  return { ...cmd, type: 'transferCurrency', data: {
+    to: 'B1', type: normalizeCurrencyType(name), amount: parseStateNumber(item['5'] ?? item.quantity),
+    reason: data.reason ?? data.note ?? item.reason ?? item.note, eventId: data.eventId ?? item.eventId,
+  } };
+}
+/** 缺省为入账。仅明确从 B1 转出才支出，自己转给自己或他人间往来不影响玩家。 */
+function playerCurrencyDirection(d: { from?: unknown; to?: unknown }) {
+  if (d.from == null && d.to == null) return 1;
+  return Number(d.to === 'B1') - Number(d.from === 'B1');
+}
 /** 一条物品指令若是「给主角入账货币」，返回其金额（正数）；否则 null。覆盖全部货币向量：
    transferCurrency / transferSpiritStones / currency 命令，以及 createItem 一个货币名（前端会折算进钱包）。 */
-function playerCurrencyGrantAmount(cmd: ItemCommand): number | null {
+export function playerCurrencyGrantAmount(original: ItemCommand): number | null {
+  const cmd = normalizeWalletItem(original);
   const d = (cmd.data ?? {}) as Record<string, unknown>;
   if (cmd.type === 'transferCurrency' || cmd.type === 'transferSpiritStones') {   // 二者 opOf 归一到 'currency' op·是货币入账的唯一命令类型
-    const toB1 = d.to === 'B1' || d.from == null;   // 给主角（非支出/非转给别人）
-    const amt = Number(d.amount ?? 0);
-    return toB1 && amt > 0 ? amt : null;
-  }
-  if (cmd.type === 'createItem') {
-    const item = (d.item ?? d) as Record<string, unknown>;
-    const name = String(item.name ?? item['1'] ?? '').trim();
-    if (CUR_NAME_RE.test(name)) { const q = Number(item.quantity ?? item['4'] ?? 0); return q > 0 ? q : null; }
+    const amt = parseStateNumber(d.amount);
+    return playerCurrencyDirection(d) === 1 && amt != null && amt > 0 && Number.isSafeInteger(amt) &&
+      !isProgressionPointGrade(d.type ?? d.grade) ? amt : null;
   }
   return null;
 }
@@ -346,12 +384,13 @@ export function applyItemCommands(
   // 同一批内：装备类 name|品级 → 首个 NPC 持有者，用于拦截「同一件装备被复制发给多个 NPC」(如玩家给一个队友买套装、AI 却塞进每个人包里)
   const npcEquipDupCtx = new Map<string, string>();
   const batch = newBatch();
-  for (const cmd of commands) {
+  for (const original of commands) {
+    const cmd = normalizeWalletItem(normalizeTransferAmount(original));
     const op = opOf(cmd.type);
     const ref = refOf(cmd);
     try {
       // ① 同批次精确重复（解析/复读把同一条逻辑指令出现两次）→ 跳过
-      if (isBatchDup(batch, cmd)) {
+      if ((op !== 'currency' || Number.isSafeInteger(cmd.data?.amount)) && isBatchDup(batch, cmd)) {
         recordItem(ctx, op, ref, 'dup', '同批次重复指令');
         results.push({ ok: true, op, ref, skipped: true, reason: 'dup' });
         continue;
@@ -365,16 +404,18 @@ export function applyItemCommands(
       }
       if (pre.decision === 'fail') {
         recordItem(ctx, op, ref, 'fail', pre.detail);
-        results.push({ ok: false, op, ref, reason: 'not_found', detail: pre.detail, nearest: pre.nearest });
+        results.push({ ok: false, op, ref, reason: op === 'currency' ? 'invalid' : 'not_found', detail: pre.detail, nearest: pre.nearest });
         continue;
       }
       // ③ 应用（每条都取最新状态：否则同一批里第2条 createItem 看不到第1条刚加的物品）
       applyOneItemCommand(pre.cmd ?? cmd, useItems.getState(), npcEquipDupCtx);
       recordItem(ctx, op, ref, 'applied', undefined, pre.uid);
       results.push({ ok: true, op, ref, uid: pre.uid });
-    } catch (e: any) {
-      recordItem(ctx, op, ref, 'error', String(e?.message ?? e));
-      results.push({ ok: false, op, ref, reason: 'error', detail: String(e?.message ?? e) });
+    } catch (e) {
+      if (!(e instanceof TransferRejected)) rethrowInStateTransaction(e);
+      const detail = e instanceof Error ? e.message : String(e);
+      recordItem(ctx, op, ref, 'error', detail);
+      results.push({ ok: false, op, ref, reason: 'error', detail });
       console.warn('[Item] 应用指令失败:', cmd, e);
     }
   }
@@ -477,25 +518,28 @@ function preflightItemEdit(cmd: ItemCommand, op: ItemOp, ctx?: LedgerCtx): Prefl
   switch (op) {
     case 'currency': {
       // 跨阶段双计去重：同回合同 (币种|金额|原因) 已发放过 → 跳过（防正文+物品阶段把同一笔奖励发两遍）。
-      // 成长点数(技能点/潜能点…)由 applyOneItemCommand 自行拒发，这里不拦；只对真·货币去重。
-      const amount = Number(d.amount ?? 0);
-      const key = currencyDupKey(normalizeCurrencyType(d.type ?? d.grade), amount, d.reason);
+      const amount = parseStateNumber(d.amount);
+      if (amount == null || !Number.isSafeInteger(amount) || amount <= 0) return { decision: 'fail', detail: '转账金额必须为正整数' };
+      if (isProgressionPointGrade(d.type ?? d.grade)) return { decision: 'fail', detail: '成长点数只在结算发放' };
+      const direction = playerCurrencyDirection(d);
+      if (!direction) return { decision: 'fail', detail: '转账未涉及玩家或收付双方相同' };
+      const key = direction > 0 ? currencyDupKey(normalizeCurrencyType(d.type ?? d.grade), amount, d.reason) : null;
       if (key && ctx && isCurrencyApplied(ctx.turn, key)) {
         return { decision: 'skip', uid: key, detail: '本回合已发放同款货币（防跨阶段双计）' };
       }
-      return { decision: 'apply', uid: key ?? undefined };   // uid=key → 记进账本供后续同回合判重
+      return { decision: 'apply', uid: key ?? undefined };
     }
     case 'create': {
       const item = d.item ?? d;
       const owner = resolveOwner(d.owner ?? item.owner ?? 'B1');
       const name = String(item['1'] ?? item.name ?? '').trim();
       if (!name) return { decision: 'apply' };                       // 名缺失交由 applyOneItemCommand 兜底/忽略
-      if (isResourcePseudoItem({ name })) return { decision: 'apply' };  // 货币伪物品自有处理，不在此判重
+      if (isResourcePseudoItem({ name })) return { decision: 'fail', detail: '成长点数与 NPC 货币不能作为玩家物品发放' };
       const cat = String(item['2'] ?? item.category ?? '');
       // 只放行「可堆叠类」（消耗品/材料…靠 store 堆叠累加数量去重）；其余**唯一物**——装备/法宝**以及重要物品/宝箱/任务物品**——一律走判重闸门。
       // 修「重要物品/宝箱跨阶段(正文 upstore + 物品演化阶段)各建一次→重复两把」：旧代码 `!isEquippable` 把非装备的唯一物也漏放行了，与注释本意(仅放行可堆叠)不符。
       if (isStackableCat(cat)) return { decision: 'apply' };
-      const grade = String(item['3'] ?? item.grade ?? item.quality ?? '');
+      const grade = String(item['3'] ?? item.grade ?? item.gradeDesc ?? item.quality ?? '');
       const dup = findIdenticalItem(
         bagOf(owner), name, grade,
         String(item['4'] ?? item.effect ?? ''),
@@ -516,6 +560,13 @@ function preflightItemEdit(cmd: ItemCommand, op: ItemOp, ctx?: LedgerCtx): Prefl
       if (!found) {
         return { decision: 'fail', detail: `未在${owner === 'B1' ? '背包' : owner + ' 储存'}定位到目标`, nearest: nearestItemName(bag, givenName ?? d.itemId) };
       }
+      if (op === 'consume' || op === 'destroy') {
+        if (found.locked) return { decision: 'fail', detail: '目标物品已锁定' };
+        const qty = Number(d.quantity ?? 1);
+        if (op === 'consume' && (!Number.isSafeInteger(qty) || qty < 1 || qty > (found.quantity ?? 1))) {
+          return { decision: 'fail', detail: '消耗数量无效或超过当前库存' };
+        }
+      }
       return { decision: 'apply', cmd: { ...cmd, data: { ...d, itemId: found.id, name: found.name } }, uid: found.id };
     }
     // apply 阶段仅支持主角(B1)的：updateItem/updateItemQuantity
@@ -529,23 +580,9 @@ function preflightItemEdit(cmd: ItemCommand, op: ItemOp, ctx?: LedgerCtx): Prefl
       }
       return { decision: 'apply', cmd: { ...cmd, data: { ...d, itemId: found.id, name: found.name } }, uid: found.id };
     }
-    case 'transfer': {
-      const givenName: string | undefined = d.name ?? d['1'] ?? d.itemName;
-      if (d.from === 'B1') {
-        const bag = useItems.getState().items;
-        const found = pickTargetItem(bag, d.itemId, givenName);
-        if (!found) return { decision: 'fail', detail: '转出失败：背包未定位到该物品', nearest: nearestItemName(bag, givenName ?? d.itemId) };
-        return { decision: 'apply', cmd: { ...cmd, data: { ...d, itemId: found.id, name: found.name } }, uid: found.id };
-      }
-      if (d.to === 'B1' && d.from && d.from !== 'B1') {
-        const owner = resolveOwner(String(d.from));
-        const bag = bagOf(owner);
-        const found = pickTargetItem(bag, d.itemId, givenName);
-        if (!found) return { decision: 'fail', detail: `转入失败：来源 ${owner} 未定位到该物品`, nearest: nearestItemName(bag, givenName ?? d.itemId) };
-        return { decision: 'apply', cmd: { ...cmd, data: { ...d, itemId: found.id, name: found.name } }, uid: found.id };
-      }
-      return { decision: 'apply' };
-    }
+    case 'transfer':
+      // 由转移函数严格核对来源、收方及物品，禁止自动重定向、模糊匹配。
+      return { decision: 'apply', uid: d.itemId };
     default:
       return { decision: 'apply' };  // currency / other：无目标可解析，直接应用（同批次去重已在上游处理）
   }
@@ -571,7 +608,8 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
 
   switch (type) {
     case 'createItem': {
-      const item = data.item ?? data;
+      // 对账会复用正文延后的原指令。字段清洗只改副本，回滚后仍可按原文重试。
+      const item = { ...(data.item ?? data) };
       // 防御：AI 偶把对象塞进本该是字符串的字段（如 effect:{name,effect}），渲染时会触发 React 整页崩。强制字符串化可显示字段。
       for (const k of ['1', '2', '4', 'name', 'gradeDesc', 'quality', 'effect', 'appearance', 'acquisition', 'notes', 'origin', 'subType', 'combatStat', 'attack', 'defense', 'durability', 'requirement', 'affix', 'activeEffect', 'activeDuration', 'score', 'intro', 'killCount', 'category']) {
         const v = (item as any)[k];
@@ -584,29 +622,30 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
       if (!item['1'] && !item.name) break;
       const name: string = item['1'] ?? item.name ?? '未知物品';
 
-      // 货币/点数被 createItem 成物品的拦截（确定性护栏）：乐园币/魂币/技能点/潜能点… 是数值资源、不能当物品。
-      // 但"任务世界开宝箱得乐园币"等场景，AI 常按容器规则「用 createItem 入账内容物」直接 createItem 乐园币 →
-      // 旧逻辑要么变死条目、要么(本护栏初版)被丢弃，两种钱包都不涨（用户报"开箱得乐园币不进货币、不会第一时间更新"）。
-      // 故这里改为【转换而非丢弃】：货币(乐园币/魂币) 按 quantity 直接计入主角钱包（applyAllUpdates 同步应用→第一时间到账）；
-      // 成长点数(技能点/黄金技能点/潜能点/进阶点/属性点) 只在【世界结算】发放，物品阶段一律不补 → 仍拒绝、不计。
-      if (isResourcePseudoItem({ name })) {
-        const isPoint = /技能点|潜能点|进阶点|属性点/.test(name);   // 含 黄金技能点 / 真实属性点
-        const amt = parseInt(String(item['5'] ?? item.quantity ?? '0').replace(/[^\d]/g, ''), 10) || 0;
-        if (!isPoint && amt > 0 && owner === 'B1') {
-          const ccy = normalizeCurrencyType(name);                  // 乐园币 / 灵魂钱币
-          store.adjustCurrency(ccy, amt, `正文获得·${name}`);        // 开箱/掉落等直接入账 → 进流水
-          console.log(`[Item] 「${name}」是货币 → 直接计入钱包 +${amt} ${ccy}（不建成物品死条目）`);
-        } else {
-          console.warn(`[Item] 拒绝把货币/点数「${name}」createItem 成物品（${isPoint ? '点数只在【世界结算】发放' : amt <= 0 ? '数量缺失/为0、无法计入' : 'NPC 货币不计入主角钱包'}；已忽略死条目）`);
-        }
-        break;
-      }
+      // 合法的货币已在预检前转换为转账，字段清洗后也不允许把资源建成物品。
+      if (isResourcePseudoItem({ name })) break;
 
       // 品级收敛（一物一档·纯前端护栏）：剥技能品级词 + 折叠「紫色/史诗」复合品级，评分优先定档
-      const rawGrade = item['3'] ?? item.grade ?? item.quality ?? '';
+      const rawGrade = item['3'] ?? item.grade ?? item.gradeDesc ?? item.quality ?? '';
       const ng = normalizeGradeLabel(rawGrade, { score: item.score, grade: (item.numeric as any)?.grade });
       if (ng.changed) console.log(`[Item] 品级收敛: 「${rawGrade}」→「${ng.grade}」(${name})`);
       const normGrade = ng.grade;
+      // 基值只为新物品补一次。不能因持有者升级或重复下发同 ID 而重算旧装备。
+      const combatStatFor = (cat: string) => {
+        const supplied = [item.combatStat, item.attack, item.defense].find(v => v != null && String(v).trim());
+        if (supplied != null) return sanitizeCombatStat(supplied, { name, category: cat });
+        const id = item['0'] ?? item.id;
+        if (owner === 'B1' && id) {
+          const existing = useItems.getState().items.find(it => it.id === id && it.name === name);
+          if (existing) return existing.combatStat;
+        }
+        if (cat !== '武器' && cat !== '防具') return undefined;
+        const prof = usePlayer.getState().profile;
+        const tier = owner === 'B1' ? normalizeTier(prof.tier) || realmFromLevel(prof.level)
+          : useNpc.getState().npcs[owner]?.realm || '';
+        return generatedCombatStat(tier, cat, normGrade || String(item.numeric?.grade ?? ''),
+          [name, item.subType ?? item.subtype, item['4'] ?? item.effect].join(' '), item.score);
+      };
 
       // 非玩家物品 → 写入 NPC 持有物而非玩家背包
       if (owner !== 'B1') {
@@ -635,23 +674,25 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
           }
           if (!firstOwner) npcEquipDupCtx.set(dupKey, owner);
         }
-        // 是否重复生成交由 AI 判断（同 id 会累加数量；新 id 同名则按 AI 意图新建）
-        const npcGivenId: string | undefined = item['0'] ?? item.id;
+        // 同一毫秒内的多条新物品、模型复用旧 ID，均不能让 addNpcItem 按 ID 把异物堆在一起。
+        const occupied = new Set(useNpc.getState().npcs[owner]?.items?.map(it => it.id));
+        const supplied = item['0'] ?? item.id;
+        const prefix = `I_${owner}_${Date.now()}`;
+        let nextId = typeof supplied === 'string' && supplied.trim() && !occupied.has(supplied) ? supplied : prefix;
+        for (let i = 1; occupied.has(nextId); i++) nextId = prefix + '_' + i;
         npcStore.addNpcItem(owner, {
-          id:         npcGivenId ?? `I_${owner}_${Date.now()}`,
+          id:         nextId,
           name,
           category:   item['2'] ?? item.category ?? '其他物品',
           gradeDesc:  normGrade,
-          effect:     item['4'] ?? item.effect ?? '',
+          ...initialItemDetails(item, data, npcRawCat === '宝石'),
           quantity:   parseInt(item['5'] ?? item.quantity ?? '1') || 1,
           equipped:   false,
           appearance: synthAppearance(item, name, String(npcRawCat), normGrade),
-          acquisition: data.acquisition ?? data.reason,
-          notes:      data.reason,
           tags:       Array.isArray(item.tags) ? item.tags : undefined,
           origin:      item.origin,
           subType:     item.subType ?? item.subtype,
-          combatStat:  sanitizeCombatStat(item.combatStat ?? item.attack ?? item.defense, { name, category: String(npcRawCat) }),
+          combatStat:  combatStatFor(String(npcRawCat)),
           durability:  item.durability,
           requirement: item.requirement ?? item.require,
           affix:       item.affix,
@@ -660,7 +701,7 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
           score:       item.score != null ? String(item.score) : undefined,
           intro:       item.intro ?? item.desc,
           killCount:   item.killCount != null ? String(item.killCount) : (item.kills != null ? String(item.kills) : undefined),
-          numeric:    item.numeric,
+          numeric:    combatPayload(item),
           addedAt:    Date.now(),
         });
         console.log(`[Item] NPC ${owner} 物品: ${name} x${item['5'] ?? 1}（已写入NPC档案）`);
@@ -675,7 +716,7 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
       if (stackTarget) {
         store.updateItem(stackTarget.id, {
           quantity: (stackTarget.quantity || 1) + qty,
-          effect: stackTarget.effect || (item['4'] ?? item.effect ?? ''),
+          effect: stackTarget.effect || initialItemDetails(item, data, category === '宝石').effect,
           appearance: stackTarget.appearance || synthAppearance(item, name, category, normGrade),
         });
         console.log(`[Item] 堆叠 ${name} +${qty} → 共 ${(stackTarget.quantity || 1) + qty}`);
@@ -688,16 +729,15 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
         name,
         category,
         gradeDesc: normGrade,
-        effect: item['4'] ?? item.effect ?? '',
+        numeric: combatPayload(item),
+        ...initialItemDetails(item, data, category === '宝石'),
         quantity: qty,
         equipped: false,
         tags: Array.isArray(item.tags) ? item.tags : [],
         appearance: synthAppearance(item, name, category, normGrade),
-        acquisition: data.acquisition ?? data.reason,
-        notes: data.reason,
         origin:      item.origin,
         subType:     item.subType ?? item.subtype,
-        combatStat:  sanitizeCombatStat(item.combatStat ?? item.attack ?? item.defense, { name, category }),
+        combatStat:  combatStatFor(category),
         durability:  item.durability,
         requirement: item.requirement ?? item.require,
         affix:       item.affix,
@@ -756,7 +796,11 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
       if (item) {
         if (item.locked) { console.warn(`[Item] 拒绝销毁已锁定物品「${item.name}」（玩家锁定·防误删，需先解锁）`); break; }
         // 销毁：若正穿戴，先自动卸下；不直接抹掉，改移入「最近删除」回收站（可恢复，满 3 回合自动清除），防 AI 误删
-        if (item.equipped) { try { store.unequipItem(item.id); } catch { /* */ } console.log(`[Item] 销毁前自动卸下已装备物品「${item.name}」`); }
+        if (item.equipped) {
+          try { store.unequipItem(item.id); }
+          catch (e) { rethrowInStateTransaction(e); }
+          console.log(`[Item] 销毁前自动卸下已装备物品「${item.name}」`);
+        }
         store.binItem(item, classifyDeletion('destroy', data.reason));
         console.log(`[Item] 销毁 ${item.name}（→ 最近删除）`);
       } else { console.warn(`[Item] 未找到要销毁的物品（name=${givenName} id=${data.itemId}）`); }
@@ -775,11 +819,11 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
       }
       const type = normalizeCurrencyType(data.type ?? data.grade);
       const rsn = String(data.reason ?? data.note ?? '').trim();   // AI 可在指令里带 reason → 进货币流水
-      if (data.to === 'B1' || data.from === null || data.from === undefined) {
+      const direction = playerCurrencyDirection(data);
+      if (direction > 0) {
         store.adjustCurrency(type, amount, rsn || '正文入账（奖励/交易/掉落）');
         console.log(`[Item] 获得 +${amount} ${type}`);
-      }
-      if (data.from === 'B1' || data.to === null || data.to === undefined) {
+      } else if (direction < 0) {
         store.adjustCurrency(type, -amount, rsn || '正文支出（消费/给予）');
         console.log(`[Item] 支出 -${amount} ${type}`);
       }
@@ -787,6 +831,8 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
     }
 
     case 'equipItem': {
+      const requestedSlot = buildSlotString(data);
+      if (requestedSlot === null || isRetiredSlot(requestedSlot)) break;
       const owner: string = resolveOwner(data.owner ?? 'B1');
       const givenName: string | undefined = data.name ?? data['1'] ?? data.itemName;
       if (owner !== 'B1') {
@@ -800,7 +846,7 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
         if (!nitem) { console.warn(`[Item] NPC ${owner} 未找到要装备的物品（name=${givenName} id=${data.itemId}）`); break; }
         if (!isEquippable(nitem.category) || isResourcePseudoItem(nitem)) { console.warn(`[Item] 拒绝装备 NPC ${owner}「${nitem.name}」：${isResourcePseudoItem(nitem) ? '货币/点数类资源，不可装备' : nitem.category + ' 非装备类'}`); break; }
         // 按分类校验槽位：AI 槽位与分类不符（如武器→饰品槽）时自动改到正确槽
-        const slot = resolveEquipSlot(nitem as any, bag as any, buildSlotString(data));
+        const slot = resolveEquipSlot(nitem as any, bag as any, requestedSlot);
         npcStore.equipNpcItem(owner, nitem.id, slot);
         console.log(`[Item] NPC ${owner} 装备 ${nitem.name} → ${slot}`);
         break;
@@ -816,7 +862,7 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
         const unmet = playerUnmetRequirements(item.requirement);
         if (unmet.length) { console.warn(`[Item] 拒绝装备「${item.name}」：属性未达需求 ${unmet.map((u) => `${u.real ? '真实' : ''}${u.label}${u.need}(现${u.have})`).join('、')}`); break; }
         // 按分类校验槽位：AI 槽位与分类不符（如武器→饰品槽）时自动改到正确槽
-        const slot = resolveEquipSlot(item, store.items, buildSlotString(data));
+        const slot = resolveEquipSlot(item, store.items, requestedSlot);
         store.equipItem(item.id, slot);
         console.log(`[Item] 装备 ${item.name} → ${slot}`);
       } else { console.warn(`[Item] 未找到要装备的物品（name=${givenName} id=${data.itemId}）`); }
@@ -901,60 +947,9 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
       break;
     }
 
-    case 'transferItem': {
-      const qty = data.quantity ?? 1;
-      const givenName: string | undefined = data.name ?? data['1'] ?? data.itemName;
-
-      // ── 玩家转出（交易/赠予/以物易物给出去）：等同一次"离手"，必须安全 + 可恢复 ──
-      // 旧实现三坑（导致"正文没提的武器被悄悄吞掉、最近删除里也查不到、只能回滚"）：
-      //   ① 只按 itemId 裸查 findItemById → AI 写错 id 就删错另一件（删了 B 而非 A）；
-      //   ② 走 store.consumeItem 绕过 binItem → 不进「最近删除」、玩家无法恢复；
-      //   ③ 不查 locked / equipped。
-      // 改为与 consumeItem / destroyItem 同款护栏：pickTargetItem 按名+模糊定位、拒锁定、用尽走 binItem（可恢复）。
-      if (data.from === 'B1') {
-        const item = pickTargetItem(store.items, data.itemId, givenName);
-        if (!item) { console.warn(`[Item] 转出失败：未定位到玩家物品（name=${givenName} id=${data.itemId}）——不动背包，宁可不转也不删错`); break; }
-        if (item.locked) { console.warn(`[Item] 拒绝转出已锁定物品「${item.name}」（玩家锁定·防误删）`); break; }
-        const used = (item.quantity ?? 1) - qty <= 0;          // 是否整件转走（数量清零）
-        const moveQty = used ? (item.quantity ?? 1) : qty;
-        if (used && item.equipped) { try { store.unequipItem(item.id); } catch { /* */ } console.log(`[Item] 转出前自动卸下已装备物品「${item.name}」`); }
-        // 收方是真实 NPC → 把物品真正转进其储存空间（而非凭空消失）
-        const toOwner = data.to && data.to !== 'B1' ? resolveOwner(String(data.to)) : null;
-        if (toOwner) {
-          try {
-            const npcStore = useNpc.getState();
-            if (!npcStore.npcs[toOwner]) npcStore.upsertNpc(toOwner, defaultNpcRecord(toOwner));
-            const { id: _i, equipped: _e, equipSlot: _s, locked: _l, ...rest } = item as any;
-            npcStore.addNpcItem(toOwner, { ...rest, equipped: false, quantity: moveQty });
-          } catch { /* 收方挂接失败不阻断转出 */ }
-        }
-        // 整件转走 → 进「最近删除」（带原因、可恢复，治"只能回滚"）；部分转走 → 仅扣数量
-        if (used) { store.binItem(item, { kind: 'used', reason: data.reason ?? (toOwner ? `转给 ${toOwner}` : '交易 / 转给他人') }); console.log(`[Item] 转出「${item.name}」→ 最近删除（可恢复）`); }
-        else { store.consumeItem(item.id, qty); console.log(`[Item] 转出「${item.name}」x${qty}（剩 ${(item.quantity ?? 1) - qty}）`); }
-        break;
-      }
-
-      // ── 转入玩家（从某 NPC 处获得）：从来源 NPC 包取出 → 加进玩家背包；绝不去削减玩家已有物品 ──
-      // 旧实现 store.updateItem({quantity: Math.min(...)}) 会把玩家某件已有物品的数量"砍小"（潜在静默丢失），已废弃。
-      if (data.to === 'B1') {
-        const fromOwner = data.from && data.from !== 'B1' ? resolveOwner(String(data.from)) : null;
-        if (fromOwner) {
-          const npcStore = useNpc.getState();
-          const bag = npcStore.npcs[fromOwner]?.items ?? [];
-          const src = pickTargetItem(bag, data.itemId, givenName);
-          if (src) {
-            npcStore.removeNpcItem(fromOwner, src.id);
-            const { id: _i, equipped: _e, equipSlot: _s, locked: _l, ...rest } = src as any;
-            store.addItem({ ...rest, equipped: false, quantity: qty });
-            console.log(`[Item] ${fromOwner} → B1 移交「${src.name}」x${qty}`);
-            break;
-          }
-        }
-        console.warn(`[Item] transferItem→B1 未定位来源物品（from=${data.from} id=${data.itemId} name=${givenName}），已忽略（不改动现有背包；若是新获得请用 createItem）`);
-        break;
-      }
+    case 'transferItem':
+      transferOwnedItem(data);
       break;
-    }
   }
 }
 
@@ -1073,18 +1068,20 @@ function fuzzyFindItem(items: any[], ...queries: (string | undefined)[]): any | 
   return null;
 }
 
-/* 可装备分类白名单：只有装备类（武器/防具/饰品 + 特殊装备/法宝/功法/技能书）能上装备栏；
+/* 可装备分类白名单：只有装备类（武器/防具/饰品 + 特殊物品/法宝/功法）能上装备栏；
    重要物品/消耗品/材料/工具/凡物/丹药/符箓/灵药/阵具/其他物品 等一律不可装备。 */
 const EQUIPPABLE_CATS = new Set(['武器', '防具', '饰品', '特殊物品', '法宝', '功法']);
 export function isEquippable(category?: string): boolean {
   return EQUIPPABLE_CATS.has(String(category ?? '').trim());
 }
 
-function buildSlotString(data: any): string {
+function buildSlotString(data: any): string | null {
   if (data.slot === 'armor' && data.armorPart) return `armor:${data.armorPart}`;
   if (data.slot === 'weapon' && data.weaponHand) return `weapon:${data.weaponHand}`;
-  if (data.slot === 'treasure' && data.slotIndex !== undefined) return `treasure:#${data.slotIndex + 1}`;
-  if (data.slot === 'accessory' && data.slotIndex !== undefined) return `accessory:#${data.slotIndex + 1}`;
+  if (data.slot === 'accessory' && data.slotIndex != null) {
+    const index = String(data.slotIndex).trim();
+    return /^[0-5]$/.test(index) ? 'accessory:#' + (Number(index) + 1) : null;
+  }
   if (data.slot === 'technique' && data.slotIndex !== undefined) return `technique:${data.slotIndex}`;
   return data.slot ?? '';
 }
@@ -1130,6 +1127,16 @@ function normalizeCategory(raw: string): ItemCategory {
    payload 是 JSON 对象 或 带引号的字符串
 ════════════════════════════════════════════ */
 
+// 传输允许顶层 combat。指令落盘时与编辑器的 numeric.combat 对齐，保留原有结构供版本迁移。
+function combatPayload(d: Record<string, any>, kind?:'skill'|'talent') {
+  const old=d.numeric;
+  const payment=d.cost && typeof d.cost==='object';
+  const raw = old?.combat ?? d.combat ?? (d.rules ? {rules:d.rules} : payment ?
+    {cost:d.cost, effects:d.effects, target:d.target, cooldown:d.cooldown} : undefined);
+  if(raw==null)return old;
+  const conflict=old?.combat && d.combat && JSON.stringify(old.combat)!==JSON.stringify(d.combat);
+  return {...old,...(kind?{kind}:{}),combat:conflict ? {pending:true,conflicting:[old.combat,d.combat]} : raw};
+}
 export type CharCommandType = 'addSkill' | 'deSkill' | 'addTrait' | 'deTrait' | 'addTalent' | 'deTalent' | 'addDeed' | 'addMemory' | 'addTitle' | 'deTitle' | 'equipTitle' | 'addAchievement' | 'deAchievement' | 'addSubProfession' | 'deSubProfession' | 'addRecipe' | 'deRecipe' | 'bumpSubProf' | 'bumpRecipe';
 
 export interface CharCommand {
@@ -1232,10 +1239,16 @@ export function applyNpcCommands(
         continue;
       }
       batch.add(key);
+      if (op === 'de' && !useNpc.getState().npcs[c.id]) {
+        recordEvo('npc', ctx, op, ref, 'fail', '目标不存在，未执行离场');
+        results.push({ ok: false, entity: 'npc', op, ref, reason: 'not_found' });
+        continue;
+      }
       applyNpcCommandsRaw([c]);   // 委托内层（含同名重定向/非法ID规范化/软删），行为不变
       recordEvo('npc', ctx, op, ref, 'applied');
       results.push({ ok: true, entity: 'npc', op, ref });
     } catch (e: any) {
+      rethrowInStateTransaction(e);
       recordEvo('npc', ctx, op, ref, 'error', String(e?.message ?? e));
       results.push({ ok: false, entity: 'npc', op, ref, reason: 'error', detail: String(e?.message ?? e) });
     }
@@ -1278,6 +1291,7 @@ function applyNpcCommandsRaw(cmds: NpcCommand[]): void {
         console.log(`[NPC] de ${c.id} → 离场(B区)`);
       }
     } catch (e) {
+      rethrowInStateTransaction(e);
       console.warn('[NPC] 指令应用失败:', c, e);
     }
   }
@@ -1328,6 +1342,7 @@ export function applyFactionCommands(
       recordEvo('faction', ctx, op, ref, 'applied');
       results.push({ ok: true, entity: 'faction', op, ref });
     } catch (e: any) {
+      rethrowInStateTransaction(e);
       recordEvo('faction', ctx, op, ref, 'error', String(e?.message ?? e));
       results.push({ ok: false, entity: 'faction', op, ref, reason: 'error', detail: String(e?.message ?? e) });
     }
@@ -1342,7 +1357,7 @@ function applyFactionCommandsRaw(cmds: FactionCommand[]): void {
     try {
       if (c.type === 'add') { store.applyColumns(c.id, c.payload ?? {}); console.log(`[Faction] add ${c.id}`); }
       else { store.removeFaction(c.id); console.log(`[Faction] de ${c.id} → 移出当前世界`); }
-    } catch (e) { console.warn('[Faction] 指令应用失败:', c, e); }
+    } catch (e) { rethrowInStateTransaction(e); console.warn('[Faction] 指令应用失败:', c, e); }
   }
 }
 
@@ -1432,7 +1447,7 @@ export function applyTerritoryCommands(text: string): number {
     // 去重自愈：把"用名字误当 id"的成员归位到 C-id 并合并；仓库同名物资合并（修 AI 反复生成的重复条目）
     store.reconcileMembers(useNpc.getState().npcs);
     store.dedupeStorage();
-  } catch (e) { console.warn('[Territory] upstore 指令应用失败:', e); }
+  } catch (e) { rethrowInStateTransaction(e); console.warn('[Territory] upstore 指令应用失败:', e); }
 
   // ── <state> 短指令 ──
   const stateText = extractStateBlocks(text).join('\n') || text;
@@ -1504,7 +1519,7 @@ export function applyTeamCommands(text: string): number {
       const desc = d.description ?? d.desc ?? (typeof d === 'string' ? d : '');
       if (desc) { store.appendDeed({ time: d.time ?? '', location: d.location ?? '', description: desc }); n++; }
     }
-  } catch (e) { console.warn('[Team] upstore 指令应用失败:', e); }
+  } catch (e) { rethrowInStateTransaction(e); console.warn('[Team] upstore 指令应用失败:', e); }
 
   // ── <state> 短指令 ──
   const stateText = extractStateBlocks(text).join('\n') || text;
@@ -1576,6 +1591,7 @@ export function applyCharacterCommands(
       recordEvo('char', ctx, op, ref, 'applied');
       results.push({ ok: true, entity: 'char', op, ref });
     } catch (e: any) {
+      rethrowInStateTransaction(e);
       recordEvo('char', ctx, op, ref, 'error', String(e?.message ?? e));
       results.push({ ok: false, entity: 'char', op, ref, reason: 'error', detail: String(e?.message ?? e) });
     }
@@ -1614,12 +1630,12 @@ function applyCharacterCommandsRaw(commands: CharCommand[], _narrative?: string)
           id:            d['0'] ?? d.id ?? `S_${charId}_${Date.now()}`,
           name:          skName,
           level:         lv.level,
-          cooldown:      d['3'] ?? d.cooldown,
+          cooldown:      d['3'] ?? (typeof d.cooldown==='number'?String(d.cooldown):d.cooldown),
           desc:          d['4'] ?? d.desc ?? d.description ?? '',
           layers:        d['5'] ?? d.layers,
           effect:        d['6'] ?? d.effect ?? '',
           layerProgress: d['7'] ?? d.layerProgress,
-          cost:          d['8'] ?? d.cost,
+          cost:          d['8'] ?? (typeof d.cost==='object'?undefined:d.cost),
           layerEffects:  d['9'] ?? d.layerEffects,
           // 固定格式补充字段（命名键）
           skillType:     d.skillType ?? d.type,
@@ -1629,7 +1645,7 @@ function applyCharacterCommandsRaw(commands: CharCommand[], _narrative?: string)
           attrBonus:     d.attrBonus ?? d.attr,
           tags:          Array.isArray(d.tags) ? d.tags : undefined,
           note:          d.note ?? d.remark ?? d['备注'],
-          numeric:       d.numeric,
+          numeric:       combatPayload(d,'skill'),
         });
         console.log(`[Char] addSkill ${charId}: ${d['1'] ?? d.name}`);
       }
@@ -1653,7 +1669,7 @@ function applyCharacterCommandsRaw(commands: CharCommand[], _narrative?: string)
           level:    d.level,
           attrBonus: d.attrBonus ?? d.attr,
           note:     d.note ?? d.remark ?? d['备注'],
-          numeric:  d.numeric,
+          numeric:  combatPayload(d,'talent'),
         });
         console.log(`[Char] ${type} ${charId}: ${d.name}`);
       }
@@ -1667,14 +1683,16 @@ function applyCharacterCommandsRaw(commands: CharCommand[], _narrative?: string)
         const d: any = payload;
         const name = d.name ?? d['0'];
         if (!name) { console.warn('[Char] addTitle 缺少名称，跳过'); continue; }
+        const previous = useCharacters.getState().characters[charId]?.titles?.find(t => t.name === name);
         store.addTitle(charId, {
           name,
-          obtainedTime: d.obtainedTime ?? d.time,
-          rarity:       d.rarity ?? d.tier ?? 'C',
-          source:       d.source,
-          effect:       d.effect,
-          desc:         d.desc ?? d.description,
-          equipped:     d.equipped === true || d.equipped === 'true',
+          obtainedTime: d.obtainedTime ?? d.time ?? previous?.obtainedTime,
+          rarity:       d.rarity ?? d.tier ?? previous?.rarity ?? 'C',
+          source:       d.source ?? previous?.source,
+          effect:       d.effect ?? previous?.effect,
+          desc:         d.desc ?? d.description ?? previous?.desc,
+          bonusEffect:  typeof d.bonusEffect === 'string' ? d.bonusEffect : previous?.bonusEffect,
+          equipped:     d.equipped == null ? !!previous?.equipped : d.equipped === true || d.equipped === 'true',
         });
         console.log(`[Char] addTitle ${charId}: ${name}`);
       }
@@ -1789,6 +1807,7 @@ function applyCharacterCommandsRaw(commands: CharCommand[], _narrative?: string)
       }
 
     } catch (e) {
+      rethrowInStateTransaction(e);
       console.warn('[Char] 指令应用失败:', cmd, e);
     }
   }

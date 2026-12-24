@@ -192,18 +192,36 @@ function stubDb(hasArchive = true) {
     clear: vi.fn(),
   };
   let failNext = false;
+  const metadata = new Map<string, unknown>();
+  function response(result: unknown) {
+    const request = { result, onsuccess: () => {} };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  }
   const db = {
     objectStoreNames: { contains: (name: string) => name !== 'archive' || hasArchive },
     transaction: vi.fn(() => {
       const fail = failNext;
       failNext = false;
+      const staged = new Map(metadata);
+      let aborted = fail;
       const tx = {
         error: new Error('transaction failed'), onabort: () => {}, oncomplete: () => {},
-        objectStore: (name: string) => ({
-          ...operations, getAll: () => ({ result: name === 'archive' ? [oldWorld] : [first, second] }),
-        }),
+        abort: () => { aborted = true; },
+        objectStore: (name: string): object => name === 'restore' ? {
+          getKey: (key: string) => response(staged.has(key) ? key : undefined),
+          get: (key: string) => response(staged.get(key)),
+          put: (value: unknown, key: string) => staged.set(key, value),
+        } : {
+          ...operations, transaction: tx, count: () => response(2),
+          getAll: () => response(name === 'archive' ? [oldWorld] : [first, second]),
+        },
       };
-      queueMicrotask(() => fail ? tx.onabort() : tx.oncomplete());
+      setTimeout(() => {
+        if (aborted) return tx.onabort();
+        for (const [key, value] of staged) metadata.set(key, value);
+        tx.oncomplete();
+      }, 0);
       return tx;
     }),
     close: vi.fn(),

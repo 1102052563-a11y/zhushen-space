@@ -1,4 +1,6 @@
+import { PanelMark } from './PanelChrome';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useTraining } from '../store/trainingStore';
 import { useNpc } from '../store/npcStore';
 import { useBioCycle, DEFAULT_BIO } from '../store/bioCycleStore';
@@ -20,7 +22,7 @@ import { PrivateFieldValue } from './PrivateFieldValue';   // 私密词条·复�
 
 /* 🔗 调教系统（对剧情 NPC 的长线私密养成·可选成人向模块·默认关）：
    左=名册 / 中=对话+快捷动作条 / 右=隐私档案（与 NPC 详情页同源·含生理周期卡合并）。
-   隐私变化经 <调教> 块落 npc.extra；对话永不进正文/叙事记忆。 */
+   隐私变化经 <调教> 块落 npc.extra；对话永不进正文/剧情记忆。 */
 
 const num = (v: unknown): number => { const n = Number(String(v ?? '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : 0; };
 const shortName = (s: string): string => String(s ?? '').split('|')[0].trim();
@@ -99,15 +101,15 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-3" onClick={sending ? undefined : onClose}>
-      <div className="bg-void border border-rose-500/25 rounded-2xl w-full max-w-5xl h-[88dvh] flex flex-col overflow-hidden shadow-[0_0_60px_rgba(0,0,0,0.8)]"
+    <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-3" onClick={sending ? undefined : onClose}>
+      <div data-sheet="Training" className="bg-void border border-rose-500/25 rounded-2xl w-full max-w-5xl h-[88dvh] flex flex-col overflow-hidden shadow-[0_0_60px_rgba(0,0,0,0.8)]"
         onClick={(e) => e.stopPropagation()}>
         {/* 头 */}
-        <header className="flex items-center justify-between px-4 py-3 border-b border-rose-500/15 shrink-0">
+        <header data-sheet-head="" className="flex items-center justify-between px-4 py-3 border-b border-rose-500/15 shrink-0">
           <div className="flex items-center gap-2">
-            <span className="text-lg">🔗</span>
+            <PanelMark id="training" />
             <h2 className="text-base font-bold text-slate-100">调教系统</h2>
-            <span className="text-[12px] font-mono text-dim/50">对剧情角色的私密养成</span>
+            <span className="text-[12px] font-mono text-dim/50 max-sm:hidden">对剧情角色的私密养成</span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             {enabled && (
@@ -117,7 +119,7 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
             <label className="flex items-center gap-1.5 text-[12px] text-dim/70 cursor-pointer" title="启用后对话链路与档案更新才生效（数据保留）">
               <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />启用
             </label>
-            <button onClick={onClose} disabled={sending} className="text-dim/50 hover:text-rose-300 text-lg font-mono disabled:opacity-40">✕</button>
+            <button data-sheet-close="" title="关闭" onClick={onClose} disabled={sending} className="text-dim/50 hover:text-rose-300 text-lg font-mono disabled:opacity-40">✕</button>
           </div>
         </header>
 
@@ -136,14 +138,14 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
         {!enabled ? (
           <div className="flex-1 flex items-center justify-center p-8 text-center">
             <div className="max-w-sm space-y-2">
-              <div className="text-4xl">🔗</div>
+              <div className="pc-training-symbol"><PanelMark id="training" /></div>
               <div className="text-sm text-slate-200 font-semibold">调教系统（可选成人向模块）</div>
               <div className="text-[13px] text-dim/60 leading-relaxed">把剧情 NPC 加入名册，通过专属对话进行私密调教；产生的变化会实时写进<b>该角色的隐私档案</b>（与 NPC 详情页同源），生理周期也在此统一管理。对话不进正文、不进记忆。</div>
               <button onClick={() => setEnabled(true)} className="mt-2 px-4 py-1.5 rounded-lg text-sm font-bold border border-rose-500/50 text-rose-200 hover:bg-rose-500/10">启用</button>
             </div>
           </div>
         ) : (
-          <div className="flex-1 flex min-h-0">
+          <div className="pc-training flex-1 flex min-h-0">
             {/* 左·名册 */}
             <aside className="w-40 sm:w-48 shrink-0 border-r border-rose-500/15 flex flex-col min-h-0">
               <div className="p-2 shrink-0">
@@ -157,7 +159,7 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
                   const ex = (n.extra ?? {}) as Record<string, string>;
                   const on = id === currentId;
                   return (
-                    <button key={id} onClick={() => setCurrent(id)}
+                    <button key={id} aria-pressed={on} onClick={() => setCurrent(id)}
                       className={`w-full text-left rounded-lg border px-2 py-1.5 transition-colors ${on ? 'border-rose-400/60 bg-rose-500/10' : 'border-edge hover:border-rose-500/30'}`}>
                       <div className="text-[13px] text-slate-200 font-semibold truncate">{shortName(n.name)}</div>
                       <div className="flex flex-wrap gap-1 mt-0.5 text-[10px] font-mono">
@@ -177,10 +179,10 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
             {/* 中·对话 */}
             <section className="flex-1 flex flex-col min-w-0">
               {!curNpc ? (
-                <div className="flex-1 flex items-center justify-center text-dim/40 text-sm">从左侧名册选一位角色开始</div>
+                <div className="flex-1 flex items-center justify-center text-dim/40 text-sm">从名册选择一位角色开始</div>
               ) : (
                 <>
-                  <div className="flex items-center gap-2 px-3 py-2 border-b border-rose-500/10 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-rose-500/10 shrink-0">
                     <span className="text-[13px] font-semibold text-slate-200">{shortName(curNpc.name)}</span>
                     {curSess?.appellation && <span className="text-[11px] text-rose-300/70">称你：{curSess.appellation}</span>}
                     <span className="flex-1" />
@@ -451,6 +453,7 @@ function ArchivePane({ npcId }: { npcId: string }) {
 /* 🖼 场景图库卡（调教档案区·缩略图墙 + 放大/删除/分享到频道） */
 function GalleryCard({ npcId }: { npcId: string }) {
   const gallery = useTraining((s) => s.sessions[npcId]?.gallery) ?? EMPTY_GALLERY;
+  const shotIds = useTraining(useShallow((s) => s.sessions[npcId]?.gallery?.map((shot) => shot.id) ?? []));
   const updateShotCaption = useTraining((s) => s.updateShotCaption);
   const npcName = useNpc((s) => shortName(s.npcs[npcId]?.name ?? ''));
   const [imgMap, setImgMap] = useState<Record<string, string>>({});
@@ -462,14 +465,15 @@ function GalleryCard({ npcId }: { npcId: string }) {
     let alive = true;
     (async () => {
       const next: Record<string, string> = {};
-      for (const shot of gallery) {
-        const url = await getImg(trainImageKey(npcId, shot.id));
-        if (url) next[shot.id] = url;
+      for (const id of shotIds) {
+        const url = await getImg(trainImageKey(npcId, id));
+        if (!alive) return;
+        if (url) next[id] = url;
       }
       if (alive) setImgMap(next);
     })();
     return () => { alive = false; };
-  }, [npcId, gallery.map((g) => g.id).join(',')]);
+  }, [npcId, shotIds]);
 
   async function share(shotId: string, caption: string) {
     const url = imgMap[shotId] || (await getImg(trainImageKey(npcId, shotId)));
@@ -507,8 +511,8 @@ function GalleryCard({ npcId }: { npcId: string }) {
 
       {/* 放大 + 操作 */}
       {cur && (
-        <div className="fixed inset-0 z-[80] bg-black/85 flex items-center justify-center p-4" onClick={() => { setLightbox(''); setCapEdit(''); }}>
-          <div className="max-w-md w-full space-y-2" onClick={(e) => e.stopPropagation()}>
+        <div data-sheet-veil="" className="fixed inset-0 z-[80] bg-black/85 flex items-center justify-center p-4" onClick={() => { setLightbox(''); setCapEdit(''); }}>
+          <div data-sheet="Training" className="max-w-md w-full space-y-2" onClick={(e) => e.stopPropagation()}>
             {imgMap[cur.id] && <img src={imgMap[cur.id]} alt="" className="w-full max-h-[70vh] object-contain rounded-lg border border-rose-500/25" />}
             {capEdit === cur.id ? (
               <div className="flex items-center gap-1.5">

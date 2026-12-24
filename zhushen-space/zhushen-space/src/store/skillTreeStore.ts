@@ -1,19 +1,20 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { debouncedStorage } from '../systems/compressedStorage';   // 合并写盘：trees 含整套内置星图定义，单次写不小
-import type { Skill, Trait } from './characterStore';
+import type { CharacterData, Skill, Trait } from './characterStore';
 import { useCharacters } from './characterStore';
 import { usePlayer } from './playerStore';
 import { useItems } from './itemStore';
 import type { AttrDelta } from '../systems/attrBonus';
 import {
-  canRankUp, nodeRank, validateTree, autoLayout, defaultCost,
+  canRankUp, nodeRank, validateTree, autoLayout, defaultCost, refreshTrainingNames,
   DEFAULT_BRANCH_COLORS, SKILLTREE_TUNING, treeAttrDelta, constellationStatus,
   isBigNode, respecMinorPoints, coinPerPP, clampRanksToMaxRank,
   expressBranchIds, ownedNameSet, nodeCostFor, growthSummary,
 } from '../systems/skillTree';
 import { registerTreePool } from '../systems/treePool';
-import { pushGrowthNotice } from '../systems/allocNotice';   // 星图习得/精进 → 正文入戏交代（治"不知道怎么获得技能·各玩各的"）
+import { runStateTransaction } from '../systems/stateTransaction';
+import { recordPanelFact } from '../systems/panelHistory';
 
 /* 主角(或某角色)当前技能树的六维总加成（普通等值；普通节点普通点、sink 真实点 ×80）。
    供 combat/dice/bio/属性面板把它折进有效属性 base，使所有判定生效。 */
@@ -102,6 +103,7 @@ export interface GrantedRef { kind: 'skill' | 'trait'; name: string }
 
 export interface CharTreeProgress {
   activeTreeId?: string;
+  minorPaid?: Record<string, number[]>;   // 小节点每次实际支付的潜能点（传承/原价）
   ranks: Record<string, number>;  // 节点 id → 当前点数(0..maxRank)
   upgrades?: Record<string, NodeGrants>;  // 大节点 rank2/3 升级后的技能/天赋（覆盖 node.grants 显示，与技能栏一致）
   constellationsGranted?: string[];  // 已发放成型奖励的星座 id（防重复发放 + 洗点回滚）
@@ -118,13 +120,27 @@ export function nodeEffectiveGrant(progress: CharTreeProgress | undefined, node:
   return progress?.upgrades?.[node.id] ?? node.grants ?? {};
 }
 
+// 只登记实际落库的技能和天赋，包括本次刚成型的星座奖励。
+function recordGrants(source: string, owner: string, before: CharacterData | undefined) {
+  const now = useCharacters.getState().characters[owner];
+  if (!now || before === now) return;
+  for (const [key, kind] of [['skills', '技能'], ['traits', '天赋']] as const) {
+    const prior = new Set<Skill | Trait>(before?.[key] ?? []);
+    for (const row of now[key]) {
+      if (prior.has(row)) continue;
+      const name = row.name;
+      recordPanelFact(source, kind + '「' + name + '」' + [row.level, row.rarity].filter(Boolean).join('·'), { owner, kind, name });
+    }
+  }
+}
+
 const newProgress = (): CharTreeProgress => ({ ranks: {}, upgrades: {}, constellationsGranted: [], constellationUpgrades: {}, sockets: {}, aiBonusPP: 0, exchangedPP: 0, spent: 0, grantedRefs: [] });
 
 /* ── 星图组装器：core 放射 + 每臂(起始星点→中间星点→显赫节点→侧分叉)→终点后「无尽」sink。
    每节点可点 3 次(豆子)，ptAttr 按层递增(越深每点普通属性加成越多)；
    各臂终点后挂一个 sink 节点(realAttr 真实属性点·无上限·全树点满才解锁)，消化后期溢出潜能点。 */
 interface StarNotable { name: string; kind: 'major' | 'capstone'; tier: string; skill?: any; trait?: any }
-interface StarBranch { id: string; name: string; color: string; a: string; notables: StarNotable[] }
+interface StarBranch { id: string; name: string; color: string; a: string; desc: string; training: string[]; notables: StarNotable[] }
 function assembleStar(opts: {
   id: string; profession: string; title: string; version: number;
   core: { name: string; ptAttr?: any; grants?: any; desc?: string };
@@ -141,8 +157,8 @@ function assembleStar(opts: {
   for (const b of branches) {
     const A = b.a;
     const s1 = nid(), s2 = nid();
-    nodes.push({ id: s1, name: `${b.name}·入径`, branch: b.id, layer: 1, kind: 'minor', cost: 1, prereqs: ['core'], ptAttr: { [A]: ptByLayer(1) }, desc: `踏入${b.name}一脉。` });
-    nodes.push({ id: s2, name: `${b.name}·砺`, branch: b.id, layer: 1, kind: 'minor', cost: 1, prereqs: ['core'], ptAttr: { [A]: ptByLayer(1) } });
+    nodes.push({ id: s1, name: b.training[0], branch: b.id, layer: 1, kind: 'minor', cost: 1, prereqs: ['core'], ptAttr: { [A]: ptByLayer(1) }, desc: `踏入${b.name}一脉。` });
+    nodes.push({ id: s2, name: b.training[1], branch: b.id, layer: 1, kind: 'minor', cost: 1, prereqs: ['core'], ptAttr: { [A]: ptByLayer(1) } });
     // 星核镶嵌位（每臂一个，嵌入星核增益半径内已点亮微星）
     nodes.push({ id: nid(), name: `${b.name}·星核位`, branch: b.id, layer: 2, kind: 'minor', cost: 0, maxRank: 1, prereqs: [s2], socket: true, desc: `${b.name}的星核镶嵌位：选背包物品炼成星核嵌入，作用半径内每颗已点亮的微星额外获得星核属性。` });
     let prev = s1, layer = 2;
@@ -150,14 +166,14 @@ function assembleStar(opts: {
     b.notables.forEach((nb, i) => {
       if (i > 0) {   // 显赫节点前插中间星点，拉长路径(不要太快拿到大节点)
         const mid = nid();
-        nodes.push({ id: mid, name: `${b.name}·径`, branch: b.id, layer, kind: 'minor', cost: 2, prereqs: [prev], ptAttr: { [A]: ptByLayer(layer) } });
+        nodes.push({ id: mid, name: b.training[2 * i + 1], branch: b.id, layer, kind: 'minor', cost: 2, prereqs: [prev], ptAttr: { [A]: ptByLayer(layer) } });
         prev = mid; layer++;
       }
       const id = nid();
       const grants = nb.skill ? { skill: nb.skill } : (nb.trait ? { trait: nb.trait } : {});
       nodes.push({ id, name: nb.name, branch: b.id, layer, kind: nb.kind, cost: nb.kind === 'capstone' ? 14 : 6, tierGate: nb.tier, prereqs: [prev], grants, ptAttr: { [A]: ptByLayer(layer) + (nb.kind === 'capstone' ? 2 : 1) }, ...(nb.kind === 'capstone' ? { spentGate: 16 } : {}) });   // 主星加节奏闸门：累计 16 点才开
       notableIds.push(id);
-      if (i < b.notables.length - 1) nodes.push({ id: nid(), name: `${b.name}·星`, branch: b.id, layer, kind: 'minor', cost: 2, prereqs: [prev], ptAttr: { [A]: ptByLayer(layer) } });
+      if (i < b.notables.length - 1) nodes.push({ id: nid(), name: b.training[2 * i + 2], branch: b.id, layer, kind: 'minor', cost: 2, prereqs: [prev], ptAttr: { [A]: ptByLayer(layer) } });
       prev = id; layer++;
     });
     // 终点后：无上限真实属性 sink（需先点满全树其余节点才解锁）
@@ -171,7 +187,7 @@ function assembleStar(opts: {
       });
     }
   }
-  return { id: opts.id, profession: opts.profession, title: opts.title, source: 'builtin', version: opts.version, branches: branches.map((b) => ({ id: b.id, name: b.name, color: b.color })), nodes, constellations };
+  return { id: opts.id, profession: opts.profession, title: opts.title, source: 'builtin', version: opts.version, branches: branches.map((b) => ({ id: b.id, name: b.name, color: b.color, desc: b.desc })), nodes, constellations };
 }
 
 /* ── 内置星图①：剑士·四道流派（御剑/铁卫/影杀/灵刃） ── */
@@ -181,22 +197,22 @@ function buildJianshiStar() {
     id: 'tree_jianshi_v1', profession: '剑士', title: '剑士·星图', version: 6,
     core: { name: '武者觉醒', ptAttr: { str: 1, con: 1, agi: 1, int: 1 }, desc: '踏入武道，群星之始——免费起手。' },
     branches: [
-      { id: 'yujian', name: '御剑', color: COL[0], a: 'str', notables: [
+      { id: 'yujian', name: '御剑', color: COL[0], a: 'str', desc: '远距离牵引剑势，以多剑齐发压制敌群。', training: ['开锋', '引气入刃', '分光', '踏剑', '御风', '剑阵归一'], notables: [
         { name: '剑气斩', kind: 'major', tier: '三阶', skill: { name: '剑气斩', level: '入门·Lv.1', rarity: '精良', skillType: '主动', target: '单体', effect: '凝气于刃，造成 120% 物理伤害', attrBonus: '力量+2' } },
         { name: '御剑飞行', kind: 'major', tier: '五阶', skill: { name: '御剑飞行', level: '小成·Lv.1', rarity: '稀有', skillType: '主动', target: '自身', effect: '身剑合一，突进并附剑气追击', attrBonus: '敏捷+3' } },
         { name: '万剑归宗', kind: 'capstone', tier: '七阶', skill: { name: '万剑归宗', level: '大成·Lv.1', rarity: '传说', skillType: '奥义', target: '群体', effect: '万剑齐发，范围 400% 物理轰击', attrBonus: '力量+6' } },
       ] },
-      { id: 'tiewei', name: '铁卫', color: COL[1], a: 'con', notables: [
+      { id: 'tiewei', name: '铁卫', color: COL[1], a: 'con', desc: '稳住身位，架盾替同伴分担伤害。', training: ['沉肩', '盾心配重', '卸力', '固守', '列阵', '铸身'], notables: [
         { name: '铁壁', kind: 'major', tier: '三阶', trait: { name: '铁壁', rarity: 'B', category: '能量类', source: '技能树·铁卫', effect: '格挡时减伤提升', attrBonus: '体质+3' } },
         { name: '盾墙', kind: 'major', tier: '五阶', skill: { name: '盾墙', level: '小成·Lv.1', rarity: '稀有', skillType: '主动', target: '自身', effect: '架起护盾吸收伤害，持续 2 回合', attrBonus: '体质+3' } },
         { name: '不动金身', kind: 'capstone', tier: '七阶', trait: { name: '不动金身', rarity: 'S', category: '能量类', source: '技能树·铁卫', effect: '大幅提升减伤，受控时间减半', attrBonus: '体质+8' } },
       ] },
-      { id: 'yingsha', name: '影杀', color: COL[2], a: 'agi', notables: [
+      { id: 'yingsha', name: '影杀', color: COL[2], a: 'agi', desc: '借遮蔽靠近敌人，锁定破绽后迅速脱离。', training: ['敛息', '轻身', '听风', '寻隙', '折影', '封喉'], notables: [
         { name: '匿踪', kind: 'major', tier: '三阶', skill: { name: '匿踪', level: '入门·Lv.1', rarity: '精良', skillType: '主动', target: '自身', effect: '隐入暗影，下一击必暴击', attrBonus: '敏捷+2' } },
         { name: '致命背刺', kind: 'major', tier: '五阶', skill: { name: '致命背刺', level: '小成·Lv.1', rarity: '史诗', skillType: '主动', target: '单体', effect: '对未察觉目标造成 300% 物理伤害', attrBonus: '敏捷+4' } },
         { name: '影杀宗师', kind: 'capstone', tier: '七阶', trait: { name: '影杀宗师', rarity: 'S', category: '技巧类', source: '技能树·影杀', effect: '暴击率与暴击伤害大幅提升', attrBonus: '敏捷+8' } },
       ] },
-      { id: 'lingjian', name: '灵刃', color: COL[3], a: 'int', notables: [
+      { id: 'lingjian', name: '灵刃', color: COL[3], a: 'int', desc: '感知敌人剑路，构筑领域限制走位。', training: ['静心', '引灵入刃', '观隙', '聚念', '定界', '明心'], notables: [
         { name: '剑识', kind: 'major', tier: '三阶', skill: { name: '剑识', level: '入门·Lv.1', rarity: '精良', skillType: '被动', target: '自身', effect: '以神识御剑，命中与法术穿透提升', attrBonus: '智力+3' } },
         { name: '剑域', kind: 'major', tier: '五阶', skill: { name: '剑域', level: '小成·Lv.1', rarity: '史诗', skillType: '领域', target: '范围', effect: '展开剑域，域内敌人持续受创、我方剑势增幅', attrBonus: '智力+4' } },
         { name: '剑心通明', kind: 'capstone', tier: '七阶', trait: { name: '剑心通明', rarity: 'S', category: '特殊异能类', source: '技能树·灵刃', effect: '剑心澄澈，免疫心神干扰，技能冷却缩减', attrBonus: '智力+8' } },
@@ -220,28 +236,28 @@ function buildMiefaStar() {
       desc: '继承灭法之影传承(灵影体质)，群星之始——免费起手。',
     },
     branches: [
-    { id: 'jiben', name: '根基·灭法', color: COL[1], a: 'int', notables: [
+    { id: 'jiben', name: '根基·灭法', color: COL[1], a: 'int', desc: '以青钢影侵蚀能量，逐步掌握灭法之力。', training: ['辨识能量', '引流', '刃上附能', '能量束缚', '容器扩充', '本源凝聚'], notables: [
       { name: '青钢影', kind: 'major', tier: '三阶', skill: { name: '青钢影', level: '入门·Lv.1', skillType: '状态·主动', rarity: '稀有', cost: '2点法力/分钟', cooldown: '无', target: '自身', damage: '—', effect: '开启后，这股能量先途经手臂、之后蔓延到手中的【斩龙闪】上，斩龙闪表面骤然包裹一层蓝光，仔细观察还能看到细微的蓝白色电弧在跳动；持续期间每分钟消耗 2 点法力值，为【魔刃】斩杀持续供能', attrBonus: '智力+3', tags: ['增益', '雷', '蓄能'], desc: '灭法系状态技，魔刃斩杀的能量来源。' } },
       { name: '本源容器', kind: 'major', tier: '五阶', skill: { name: '本源容器', level: '小成·Lv.1', skillType: '被动·光环', rarity: '史诗', cost: '—', cooldown: '被动', target: '范围', damage: '—', effect: '灭法者可自行吸收周边 1000 米内飘散的本源能量，存入本源容器；与灭法天赋、唤醒之碑配合：击杀敌人→本源容器吸收本源能量→灭法天赋转化为魂能→魂能满转灭法技能点', attrBonus: '智力+4', tags: ['本源', '吸收'], desc: '灭法者的能量循环：本源能量系统的入口。' } },
       { name: '灭法天赋', kind: 'capstone', tier: '七阶', trait: { name: '灭法天赋', level: '觉醒·Lv.1', rarity: 'S', category: '能量类', source: '灭法之影·独有天赋(一次觉醒)', effect: '灭法之影独有天赋(S 级·一次觉醒)。主动效果：击杀敌人后，吞噬之核将吸收敌人还未消散的本源能量，转化为魂能；当魂能达到 100% 时获得 1 点灭法系技能点，于唤醒之碑处激活灭法技能点以提升灭法技能等级', attrBonus: '智力+6', desc: '灭法之影的成长引擎：本源→魂能→灭法技能点。' } },
     ] },
-    { id: 'duanhun', name: '断魂影', color: COL[0], a: 'str', notables: [
+    { id: 'duanhun', name: '断魂影', color: COL[0], a: 'str', desc: '让魔刃锁定单体，凭魂核制造斩杀时机。', training: ['感知魂息', '魂刃刻印', '锁定', '凝魂', '同步魂核', '断魂'], notables: [
       { name: '魔刃', kind: 'major', tier: '三阶', skill: { name: '魔刃', level: '核心·Lv.1', skillType: '核心·主动', rarity: '史诗', cost: '青钢影供能', cooldown: '—', target: '单体', damage: '斩杀(无视抗性/豁免/防御)', effect: '攻击生命值 25% 以下的敌方单位时，可外放出斩龙闪内的【刃之魔灵】，刃之魔灵将借助青钢影能量侵入敌人体内，对敌人造成无视抗性、豁免、防御的斩杀效果', attrBonus: '力量+4', tags: ['斩杀', '魔灵', '核心'], desc: '灭法之影的招牌斩杀，残血即死。' } },
       { name: '魂核', kind: 'major', tier: '五阶', skill: { name: '魂核', level: '小成·Lv.1', skillType: '断魂影专属·被动', rarity: '史诗', cost: '—', cooldown: '被动', target: '自身', damage: '—', effect: '断魂影路线专属的魂核能力，强化魔刃与单体作战，是断魂影「单挑最强」的根源', attrBonus: '力量+4', tags: ['魂核', '斩杀', '单挑'], desc: '断魂影流派专属，单挑最强之源。' } },
       { name: '断魂影', kind: 'capstone', tier: '七阶', skill: { name: '断魂影', level: '大成·Lv.1', skillType: '进阶路线·精通', rarity: '奥义', cost: '—', cooldown: '—', target: '单体', damage: '魔刃·魂核斩杀', effect: '灭法之影三进阶路线之一：拥有最强的魔刃能力与断魂影专属的魂核能力，单挑最强。对应主修属性：力、敏、体、意志、身体能量', attrBonus: '力量+8', tags: ['进阶路线', '斩杀', '单挑'], desc: '断魂影路线·单挑无敌。' } },
     ] },
-    { id: 'pokong', name: '破空影', color: COL[2], a: 'agi', notables: [
+    { id: 'pokong', name: '破空影', color: COL[2], a: 'agi', desc: '切入空间缝隙，连续追击受伤的目标。', training: ['辨位', '界隙感应', '错身', '折跃', '步刃同步', '破空连斩'], notables: [
       { name: '龙影闪', kind: 'major', tier: '三阶', skill: { name: '龙影闪', level: '入门·Lv.1', skillType: '主动·位移', rarity: '稀有', cost: '少量法力', cooldown: '短', target: '自身', damage: '—', effect: '高速穿透空间的瞬移身法，瞬间进行约 5 米的空间移动(由斩龙闪「金色」品质解锁)，可用于突进、闪避或衔接斩击', attrBonus: '敏捷+4', tags: ['位移', '穿透空间', '身法'], desc: '破空影路线的标志身法。' } },
       { name: '至尊锋刃', kind: 'major', tier: '五阶', skill: { name: '至尊锋刃', level: '小成·Lv.1', skillType: '灭法之影技能·武器', rarity: '史诗', cost: '祭献武器', cooldown: '被动', target: '自身', damage: '黑蓝色烟雾刀芒', effect: '灭法之影技能，绑定本命武器【斩龙闪】。通过祭献同品级刀类武器积累锋刃值，达标即晋升品质：白→绿→蓝→紫→暗紫→淡金→金→史诗→圣灵→永恒(评分 9250)。沿途获浴血奋战、血流如注、削铁如泥等被动；金色解锁龙影闪、史诗解锁魔刃。青影-魔刃形态外放黑蓝色烟雾刀芒', attrBonus: '力量+5', tags: ['武器', '成长', '祭献'], desc: '驱动斩龙闪祭献强化体系的灭法之影技能。' } },
       { name: '破空影', kind: 'capstone', tier: '七阶', skill: { name: '破空影', level: '大成·Lv.1', skillType: '进阶路线·精通', rarity: '奥义', cost: '—', cooldown: '—', target: '群体', damage: '连续魔刃斩杀(可叠加至100%)', effect: '灭法之影三进阶路线之一：高速穿透空间、连续斩杀流派——拥有最强的龙影闪能力与魔刃连续斩杀能力，接连多次的魔刃斩杀可叠加至 100%。对应主修属性：力、敏、体、魂、生命值', attrBonus: '敏捷+6、力量+4', tags: ['进阶路线', '连斩', '穿透空间'], desc: '破空影路线·速度最快、连斩收割。' } },
     ] },
-    { id: 'shimo', name: '噬魔影', color: COL[3], a: 'int', notables: [
+    { id: 'shimo', name: '噬魔影', color: COL[3], a: 'int', desc: '吞噬残余本源，积蓄下一次爆发的能量。', training: ['捕捉残能', '魔灵共鸣', '汲取', '血气压缩', '聚兽', '噬能'], notables: [
       { name: '吞噬之核', kind: 'major', tier: '三阶', skill: { name: '吞噬之核', level: '入门·Lv.1', skillType: '主动', rarity: '史诗', cost: '—', cooldown: '—', target: '单体', damage: '吞噬转化', effect: '吞噬敌人尚未消散的本源能量，转化为自身魂能(与灭法天赋联动)；是噬魔影路线「最强吞噬之核」的根基，越杀越强', attrBonus: '智力+4', tags: ['吞噬', '本源', '魔灵'], desc: '噬魔影流派核心。' } },
       { name: '血之兽', kind: 'major', tier: '五阶', trait: { name: '血之兽', level: '成长·觉醒', rarity: 'SSS', category: '特殊异能类', source: '苏晓觉醒·SSS级成长天赋', effect: 'SSS 级成长天赋。可生成【血之兽】，造成无视防御的伤害', attrBonus: '智力+5', desc: 'SSS 成长天赋，无视防御。' } },
       { name: '噬灵者', kind: 'major', tier: '六阶', trait: { name: '噬灵者', level: '二次觉醒', rarity: 'SSS', category: '特殊异能类', source: '天赋·二次觉醒为 SSS 级', effect: '天赋(二次觉醒为 SSS 级)。能够剥离敌人的「灵」或「魂」，以提升自身', attrBonus: '智力+5', desc: '二次觉醒 SSS，剥灵夺魂。' } },
       { name: '噬魔影', kind: 'capstone', tier: '七阶', skill: { name: '噬魔影', level: '大成·Lv.1', skillType: '进阶路线·精通', rarity: '奥义', cost: '—', cooldown: '—', target: '群体', damage: '群体魔灵斩杀', effect: '灭法之影三进阶路线之一：拥有最强的吞噬之核与魔灵系能力，所有魔灵系能力都具斩杀特性；群战无敌。对应主修属性：力、敏、体、智、生命值、身体能量', attrBonus: '智力+8', tags: ['进阶路线', '魔灵', '群战'], desc: '噬魔影路线·群战无敌。' } },
     ] },
-    { id: 'mizhuan', name: '秘传·副职', color: COL[4], a: 'cha', notables: [
+    { id: 'mizhuan', name: '秘传·副职', color: COL[4], a: 'cha', desc: '以炼金知识为基础，研习封印和深渊学识。', training: ['辨材', '铭纹', '调和', '封装', '辨识侵蚀', '深渊观测'], notables: [
       { name: '炼金师', kind: 'major', tier: '三阶', trait: { name: '炼金师', level: '副职业', rarity: 'A', category: '技巧类', source: '灭法之影·副职业', effect: '灭法之影副职业之一：炼金师。通晓炼金之术', attrBonus: '智力+3', desc: '灭法者三副职之一。' } },
       { name: '封印师', kind: 'major', tier: '五阶', trait: { name: '封印师', level: '副职业', rarity: 'A', category: '特殊异能类', source: '灭法之影·副职业', effect: '灭法之影副职业之一：封印师。掌握封印之术', attrBonus: '智力+3', desc: '灭法者三副职之一。' } },
       { name: '深渊学者', kind: 'capstone', tier: '七阶', trait: { name: '深渊学者', level: '副职业', rarity: 'S', category: '特殊异能类', source: '灭法之影·副职业', effect: '灭法之影副职业之一：深渊学者。研习深渊与法则知识', attrBonus: '智力+6', desc: '灭法者三副职之一。' } },
@@ -433,7 +449,7 @@ export const useSkillTree = create<SkillTreeState>()(
 
       // 「每个节点可点几次(豆子数)」：n≥1 统一生效；n≤0 恢复默认(按节点自带 maxRank/默认 3)。
       // 调低后已超上限的点数就地削平：小节点(星点)按 rank×cost 退回潜能点，大节点同洗点规矩只削平不退（技能/天赋保留）。
-      setMaxRankOverride: (treeId, n) => {
+      setMaxRankOverride: (treeId, n) => runStateTransaction('技能树洗点', () => {
         const ov = Math.floor(Number(n) || 0);
         const val = ov >= 1 ? Math.min(99, ov) : undefined;
         let refund = 0, clamped = 0;
@@ -443,15 +459,17 @@ export const useSkillTree = create<SkillTreeState>()(
           const progress = { ...s.progress };
           for (const [cid, p] of Object.entries(progress)) {
             if (p.activeTreeId !== treeId) continue;
-            const r = clampRanksToMaxRank(tree, p.ranks, val);
+            const r = clampRanksToMaxRank(tree, p.ranks, val, p);
             if (!r.clamped) continue;
             refund += r.refund; clamped += r.clamped;
-            progress[cid] = { ...p, ranks: r.ranks, spent: Math.max(0, (p.spent ?? 0) - r.refund) };
+            const minorPaid = Object.fromEntries(Object.entries(p.minorPaid ?? {}).map(([id, list]) => [id, list.slice(0, r.ranks[id] ?? 0)]));
+            progress[cid] = { ...p, minorPaid, ranks: r.ranks, spent: Math.max(0, (p.spent ?? 0) - r.refund) };
           }
           return { trees: { ...s.trees, [treeId]: tree }, progress };
         });
+        if (clamped) recordPanelFact('技能树洗点', '调整上限，削减 ' + clamped + ' 个节点，返还 ' + refund + ' 潜能点');
         return { refund, clamped };
-      },
+      }),
 
       relayout: (treeId) => set((s) => {
         const t = s.trees[treeId]; if (!t) return s;
@@ -479,13 +497,13 @@ export const useSkillTree = create<SkillTreeState>()(
         return { progress: { ...s.progress, [charId]: { ...p, aiBonusPP: Math.max(0, (p.aiBonusPP ?? 0) + n) } } };
       }),
 
-      rankUpNode: (charId, nodeId) => {
+      rankUpNode: (charId, nodeId) => runStateTransaction('技能树学习', () => {
         const s = get();
         const prog = s.progress[charId] ?? newProgress();
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
         if (!tree) return false;
         const profile = usePlayer.getState().profile;
-        const ch = useCharacters.getState().characters['B1'];
+        const ch = useCharacters.getState().characters[charId];
         const expressBranches = expressBranchIds(tree, ownedNameSet(ch?.skills, ch?.traits));   // 传承提前解锁的路线
         const ctx = { level: profile.level, tier: profile.tier, expressBranches, charId };   // charId → availablePP 走共享池（与副职业树共用潜能）
         if (!canRankUp(tree, nodeId, prog, ctx).ok) return false;
@@ -493,23 +511,26 @@ export const useSkillTree = create<SkillTreeState>()(
         const wasRank = nodeRank(prog, nodeId);
         const paid = nodeCostFor(node, ctx);   // express 路线全程 1 点
 
+        if (!Number.isSafeInteger(paid) || paid < 0) return false;
+        const minorPaid = { ...prog.minorPaid };
+        if (!isBigNode(node)) {
+          const history = minorPaid[nodeId] ?? [];
+          minorPaid[nodeId] = [...Array.from({ length: wasRank }, (_, i) => history[i] ?? node.cost), paid];
+        }
         // 仅 rank 0→1 时灌一次 grants（技能/天赋）；属性走 treeAttrDelta，不再合成天赋
         const refs: GrantedRef[] = [...prog.grantedRefs];
         if (wasRank === 0) {
-          const treeNm = tree.title || tree.profession;
           if (node.grants?.skill) {
             const name = node.grants.skill.name || node.name;
-            const sk: any = node.grants.skill;
-            useCharacters.getState().addSkill('B1', { id: '', ...(node.grants.skill as any), name });
+            useCharacters.getState().addSkill(charId, { ...node.grants.skill, id: '', name });
+            if (!useCharacters.getState().characters[charId]?.skills.some(r => r.name === name)) throw Error('技能未写入，未扣除潜能点');
             refs.push({ kind: 'skill', name });
-            pushGrowthNotice(`主角在职业星图「${treeNm}」上点亮「${node.name}」，习得技能「${name}」${sk.rarity ? `（${sk.rarity}）` : ''}${sk.skillType ? `·${sk.skillType}` : ''}。`);
           }
           if (node.grants?.trait) {
             const name = node.grants.trait.name || node.name;
-            const tr: any = node.grants.trait;
-            useCharacters.getState().addTrait('B1', { ...(node.grants.trait as any), name });
+            useCharacters.getState().addTrait(charId, { ...node.grants.trait, name });
+            if (!useCharacters.getState().characters[charId]?.traits.some(r => r.name === name)) throw Error('天赋未写入，未扣除潜能点');
             refs.push({ kind: 'trait', name });
-            pushGrowthNotice(`主角在职业星图「${treeNm}」上点亮「${node.name}」，觉醒天赋「${name}」${tr.rarity ? `（${tr.rarity}）` : ''}。`);
           }
         }
 
@@ -523,34 +544,42 @@ export const useSkillTree = create<SkillTreeState>()(
                 activeTreeId: prog.activeTreeId,
                 ranks: { ...cur.ranks, [nodeId]: nodeRank(cur, nodeId) + 1 },
                 spent: (cur.spent ?? 0) + paid,
+                minorPaid,
                 grantedRefs: refs,
               },
             },
           };
         });
-        get().reconcileConstellations(charId);   // 可能因这一点而成型 → 发奖
+        get().reconcileConstellations(charId);
+        recordPanelFact('技能树学习', '点亮「' + node.name + '」第 ' + (wasRank + 1) + ' 次，消耗 ' + paid + ' 潜能点');
+        recordGrants('技能树学习', charId, ch);
         return true;
-      },
+      }),
 
       // 大节点 rank2/3：把 AI 升级后的技能/天赋写回（技能栏 upsert by name + 节点 upgrades 覆盖）+ 加一点
-      applyNodeUpgrade: (charId, nodeId, upd) => {
+      applyNodeUpgrade: (charId, nodeId, upd) => runStateTransaction('技能树升级', () => {
         const s = get();
         const prog = s.progress[charId] ?? newProgress();
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
         if (!tree) return false;
         const profile = usePlayer.getState().profile;
-        if (!canRankUp(tree, nodeId, prog, { level: profile.level, tier: profile.tier, charId }).ok) return false;
+        const ch = useCharacters.getState().characters[charId];
+        const ctx = { level: profile.level, tier: profile.tier, charId, expressBranches: expressBranchIds(tree, ownedNameSet(ch?.skills, ch?.traits)) };
+        if (!canRankUp(tree, nodeId, prog, ctx).ok || !nodeRank(prog, nodeId)) return false;
         const node = tree.nodes.find((n) => n.id === nodeId); if (!node) return false;
+        const base = nodeEffectiveGrant(prog, node);
+        if ((!upd.skill?.name && !upd.trait?.name) || (upd.skill && upd.skill.name !== base.skill?.name) ||
+            (upd.trait && upd.trait.name !== base.trait?.name)) return false;
+        const paid = nodeCostFor(node, ctx);
+        if (!Number.isSafeInteger(paid) || paid < 0) return false;
         const refs: GrantedRef[] = [...prog.grantedRefs];
         if (upd.skill?.name) {
-          useCharacters.getState().addSkill('B1', { id: '', ...(upd.skill as any) });   // 同名 upsert→更新技能栏
+          useCharacters.getState().addSkill(charId, { ...upd.skill, id: '' });   // 同名 upsert→更新技能栏
           if (!refs.some((r) => r.kind === 'skill' && r.name === upd.skill!.name)) refs.push({ kind: 'skill', name: upd.skill.name });
-          pushGrowthNotice(`主角精进了技能「${upd.skill.name}」——在职业星图上钻研更深，威力更强的版本。`);
         }
         if (upd.trait?.name) {
-          useCharacters.getState().addTrait('B1', { ...(upd.trait as any) });
+          useCharacters.getState().addTrait(charId, { ...upd.trait });
           if (!refs.some((r) => r.kind === 'trait' && r.name === upd.trait!.name)) refs.push({ kind: 'trait', name: upd.trait.name });
-          pushGrowthNotice(`主角精进了天赋「${upd.trait.name}」——星图钻研更深，觉醒更强的版本。`);
         }
         set((st) => {
           const cur = st.progress[charId] ?? newProgress();
@@ -562,15 +591,17 @@ export const useSkillTree = create<SkillTreeState>()(
                 activeTreeId: prog.activeTreeId,
                 ranks: { ...cur.ranks, [nodeId]: nodeRank(cur, nodeId) + 1 },
                 upgrades: { ...(cur.upgrades ?? {}), [nodeId]: upd },
-                spent: (cur.spent ?? 0) + (node.cost ?? 0),
+                spent: (cur.spent ?? 0) + paid,
                 grantedRefs: refs,
               },
             },
           };
         });
         get().reconcileConstellations(charId);
+        recordPanelFact('技能树升级', '精进「' + node.name + '」，消耗 ' + paid + ' 潜能点');
+        recordGrants('技能树升级', charId, ch);
         return true;
-      },
+      }),
 
       // 成型星座发奖：所有 nodeIds rank≥1 且未发过 → 灌入 reward 技能/天赋（同名 upsert）+ 标记 + 记 ref（洗点回滚）
       reconcileConstellations: (charId) => {
@@ -583,8 +614,8 @@ export const useSkillTree = create<SkillTreeState>()(
         const refs: GrantedRef[] = [...prog.grantedRefs];
         for (const c of newlyDone) {
           const rw = c.reward ?? {};
-          if (rw.skill?.name) { useCharacters.getState().addSkill('B1', { id: '', ...(rw.skill as any) }); if (!refs.some((r) => r.kind === 'skill' && r.name === rw.skill.name)) refs.push({ kind: 'skill', name: rw.skill.name }); }
-          if (rw.trait?.name) { useCharacters.getState().addTrait('B1', { ...(rw.trait as any) }); if (!refs.some((r) => r.kind === 'trait' && r.name === rw.trait.name)) refs.push({ kind: 'trait', name: rw.trait.name }); }
+          if (rw.skill?.name) { useCharacters.getState().addSkill(charId, { ...rw.skill, id: '' }); if (!refs.some((r) => r.kind === 'skill' && r.name === rw.skill.name)) refs.push({ kind: 'skill', name: rw.skill.name }); }
+          if (rw.trait?.name) { useCharacters.getState().addTrait(charId, { ...rw.trait }); if (!refs.some((r) => r.kind === 'trait' && r.name === rw.trait.name)) refs.push({ kind: 'trait', name: rw.trait.name }); }
           granted.add(c.id);
         }
         set((st) => {
@@ -594,18 +625,21 @@ export const useSkillTree = create<SkillTreeState>()(
       },
 
       // AI 觉醒：把某星座的奖励强化版写回（技能栏同名 upsert + 星座 reward 覆盖）。不改 rank/点数。
-      applyConstellationReward: (charId, cstId, reward) => {
+      applyConstellationReward: (charId, cstId, reward) => runStateTransaction('星座觉醒', () => {
         const s = get();
         const prog = s.progress[charId]; if (!prog) return false;
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined; if (!tree) return false;
+        if (!reward.skill?.name && !reward.trait?.name) return false;
+        const ch = useCharacters.getState().characters[charId];
         const cst = (tree.constellations ?? []).find((c) => c.id === cstId); if (!cst) return false;
         if (!constellationStatus(tree, prog).find((c) => c.id === cstId)?.complete) return false;   // 仅成型星座可觉醒
         const refs: GrantedRef[] = [...prog.grantedRefs];
-        if (reward.skill?.name) { useCharacters.getState().addSkill('B1', { id: '', ...(reward.skill as any) }); if (!refs.some((r) => r.kind === 'skill' && r.name === reward.skill!.name)) refs.push({ kind: 'skill', name: reward.skill.name }); }
-        if (reward.trait?.name) { useCharacters.getState().addTrait('B1', { ...(reward.trait as any) }); if (!refs.some((r) => r.kind === 'trait' && r.name === reward.trait!.name)) refs.push({ kind: 'trait', name: reward.trait.name }); }
+        if (reward.skill?.name) { useCharacters.getState().addSkill(charId, { ...reward.skill, id: '' }); if (!refs.some((r) => r.kind === 'skill' && r.name === reward.skill!.name)) refs.push({ kind: 'skill', name: reward.skill.name }); }
+        if (reward.trait?.name) { useCharacters.getState().addTrait(charId, { ...reward.trait }); if (!refs.some((r) => r.kind === 'trait' && r.name === reward.trait!.name)) refs.push({ kind: 'trait', name: reward.trait.name }); }
         set((st) => { const cur = st.progress[charId] ?? newProgress(); return { progress: { ...st.progress, [charId]: { ...cur, constellationUpgrades: { ...(cur.constellationUpgrades ?? {}), [cstId]: reward }, grantedRefs: refs } } }; });
+        recordGrants('星座觉醒', charId, ch);
         return true;
-      },
+      }),
 
       // 星核镶嵌：嵌入（core 由 AI 据背包物品生成）；六维加成经 treeAttrDelta 自动入所有判定
       embedSocket: (charId, socketId, core) => set((st) => {
@@ -692,27 +726,29 @@ export const useSkillTree = create<SkillTreeState>()(
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
         return respecMinorPoints(tree, prog) * SKILLTREE_TUNING.respecCoinPerPoint;
       },
-      respec: (charId) => {
+      respec: (charId) => runStateTransaction('技能树洗点', () => {
         const s = get();
         const prog = s.progress[charId]; if (!prog) return 0;
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined; if (!tree) return 0;
-        const cost = respecMinorPoints(tree, prog) * SKILLTREE_TUNING.respecCoinPerPoint;
+        const refund = respecMinorPoints(tree, prog);
+        if (!Number.isSafeInteger(refund) || refund <= 0) return 0;
+        const cost = refund * SKILLTREE_TUNING.respecCoinPerPoint;
         const have = useItems.getState().currency['乐园币'] || 0;
         if (cost > have) return -1;   // 乐园币不足（UI 也会拦）
-        if (cost > 0) useItems.getState().adjustCurrency('乐园币', -cost, '技能树·洗点');
-        // 只清非大节点的 rank；大节点保留
-        const newRanks: Record<string, number> = {};
-        let bigSpent = 0;
-        for (const [id, r] of Object.entries(prog.ranks)) {
-          const n = tree.nodes.find((x) => x.id === id);
-          if (isBigNode(n)) { newRanks[id] = r; bigSpent += r * (n?.cost ?? 0); }
+        useItems.getState().adjustCurrency('乐园币', -cost, '技能树·洗点', true);
+        const ranks = { ...prog.ranks }, minorPaid = { ...prog.minorPaid };
+        for (const n of tree.nodes) {
+          if (isBigNode(n)) continue;
+          delete ranks[n.id];
+          delete minorPaid[n.id];
         }
-        set((st) => { const cur = st.progress[charId] ?? newProgress(); return { progress: { ...st.progress, [charId]: { ...cur, ranks: newRanks, spent: bigSpent } } }; });
+        set((st) => ({ progress: { ...st.progress, [charId]: { ...prog, ranks, minorPaid, spent: prog.spent - refund } } }));
+        recordPanelFact('技能树洗点', '返还 ' + refund + ' 潜能点，保留已学技能与天赋');
         return cost;
-      },
+      }),
 
       // 乐园币兑换潜能点：单价 = 阶位基础价(coinPerPP) × ppCoinStep^已兑换数（越买越贵，逐点递增）；返回实际兑换数
-      exchangePP: (charId, count) => {
+      exchangePP: (charId, count) => runStateTransaction('潜能点兑换', () => {
         const want = Math.max(0, Math.floor(count));
         if (!want) return 0;
         const prof = usePlayer.getState().profile;
@@ -726,13 +762,14 @@ export const useSkillTree = create<SkillTreeState>()(
           cost += price; got++;
         }
         if (got <= 0) return 0;
-        useItems.getState().adjustCurrency('乐园币', -cost, `技能树·兑换潜能点 ×${got}`);
+        useItems.getState().adjustCurrency('乐园币', -cost, `技能树·兑换潜能点 ×${got}`, true);
         set((st) => {
           const p = st.progress[charId] ?? newProgress();
           return { progress: { ...st.progress, [charId]: { ...p, aiBonusPP: (p.aiBonusPP ?? 0) + got, exchangedPP: (p.exchangedPP ?? 0) + got } } };
         });
+        recordPanelFact('潜能点兑换', '获得 ' + got + ' 潜能点');
         return got;
-      },
+      }),
     }),
     {
       name: 'drpg-skilltree',
@@ -746,6 +783,7 @@ export const useSkillTree = create<SkillTreeState>()(
         for (const bt of BUILTIN_TREES) {   // 缺失则补入、旧版本则升级（保留用户自建树与解锁进度）
           const old = trees[bt.id];
           if (!old || (!old.userEdited && (old.version ?? 0) < bt.version)) trees[bt.id] = bt;   // 玩家改过的内置树(userEdited)不被版本升级覆盖 → 保住编辑
+          else trees[bt.id] = refreshTrainingNames(old, bt);
         }
         // 进度迁移：旧档 progress.* 用 unlockedNodeIds[]，新模型用 ranks{}；把旧解锁记为 rank 1
         const progress: Record<string, CharTreeProgress> = {};
@@ -755,7 +793,7 @@ export const useSkillTree = create<SkillTreeState>()(
             for (const id of raw.unlockedNodeIds) ranks[id] = 1;
             progress[cid] = { activeTreeId: raw.activeTreeId, ranks, upgrades: {}, constellationsGranted: [], aiBonusPP: raw.aiBonusPP ?? 0, spent: raw.spent ?? 0, grantedRefs: raw.grantedRefs ?? [] };
           } else {
-            progress[cid] = { activeTreeId: raw?.activeTreeId, ranks: raw?.ranks ?? {}, upgrades: raw?.upgrades ?? {}, constellationsGranted: raw?.constellationsGranted ?? [], constellationUpgrades: raw?.constellationUpgrades ?? {}, sockets: raw?.sockets ?? {}, aiBonusPP: raw?.aiBonusPP ?? 0, spent: raw?.spent ?? 0, grantedRefs: raw?.grantedRefs ?? [] };
+            progress[cid] = { activeTreeId: raw?.activeTreeId, ranks: raw?.ranks ?? {}, upgrades: raw?.upgrades ?? {}, constellationsGranted: raw?.constellationsGranted ?? [], constellationUpgrades: raw?.constellationUpgrades ?? {}, sockets: raw?.sockets ?? {}, aiBonusPP: raw?.aiBonusPP ?? 0, exchangedPP: raw?.exchangedPP ?? 0, minorPaid: raw?.minorPaid ?? {}, spent: raw?.spent ?? 0, grantedRefs: raw?.grantedRefs ?? [] };
           }
         }
         return { ...current, trees, progress };

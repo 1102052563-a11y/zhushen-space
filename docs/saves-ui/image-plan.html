@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>轮回乐园 · 正文配图使用指南</title>
+<style>
+:root{color-scheme:dark;--a:#67e3ce;--muted:#a2b4c8;--ink:#e5edf6;--gold:#e4bf79;--stroke:#253448}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse 62% 680px at 78% 0%,#10313a,transparent),#080d14;color:var(--ink);font:16px/1.72 system-ui,"Microsoft Yahei",sans-serif}
+main{max-width:1030px;padding:clamp(24px,5vw,65px) clamp(16px,3.8vw,42px);margin:auto}
+header small{color:var(--gold);letter-spacing:.13em}
+h1,h2,h3,p{margin:0}
+h1{font:650 clamp(28px,4vw,42px)/1.36 "Songti SC",serif;letter-spacing:.04em;margin:14px 0}
+header p{max-width:760px;color:#c6d5e2}
+h2{font-size:21px;margin:36px 0 13px;letter-spacing:.03em}
+h3{font-size:17px;color:var(--ink);margin:0 0 10px}
+a{color:var(--a);text-underline-offset:4px;text-decoration-color:#419f91}
+section,article{border:1px solid var(--stroke);border-radius:14px;padding:clamp(16px,3vw,26px);background:#101924}
+.controls{display:grid;gap:16px 26px;grid-template-columns:1fr 1fr}
+label{display:flex;align-items:center;justify-content:space-between;gap:12px}
+input{accent-color:var(--a);width:100%;display:block;margin:12px 0 0;cursor:pointer}
+output{color:var(--gold);font-weight:600}
+.row{display:grid;grid-template-columns:135px minmax(0,1fr) 67px;align-items:center;gap:15px;margin-top:14px;font-size:14px}
+.bar{background:#233142;height:12px;border-radius:12px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--a);border-radius:12px}
+#per{background:var(--gold)}
+.row b{font-size:15px;text-align:right;font-variant-numeric:tabular-nums}
+.explain{margin-top:18px;padding:14px;border-radius:9px;background:#102b2d;color:#a7f1e4}
+.note,footer,aside{color:var(--muted);font-size:14px;margin-top:14px}
+.cards{display:grid;gap:12px;grid-template-columns:1fr 1fr}
+article p,article aside{color:#bbcbdd}
+article p{font-size:15px}
+article span{font-weight:600;letter-spacing:.04em;color:var(--gold);display:inline-block;font-size:13px;margin-bottom:7px}
+aside{padding:11px 0 0;border-top:1px solid var(--stroke)}
+ul{padding:0 0 0 1.3em;color:#c3d0de;line-height:1.85}
+li+li{margin-top:10px}
+footer{border-top:1px solid var(--stroke);padding:15px 0}
+code{overflow-wrap:anywhere;font-size:.92em}
+@media(max-width:660px){.controls,.cards{grid-template-columns:1fr}.row{grid-template-columns:91px 1fr 53px;gap:9px;font-size:13px}.row b{font-size:14px}body{font-size:15px}}
+.previews{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.previews a{display:grid;gap:10px;text-decoration:none;font-size:15px}.previews img,.wide{width:100%;border-radius:12px;border:1px solid var(--stroke)}.wide{margin-top:20px;max-height:380px;object-fit:cover;object-position:50% 77%}@media(max-width:640px){.previews{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:10px}.previews a{flex:0 0 min(82%,285px);scroll-snap-align:start}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<small>轮回乐园　／　生图设置与调用次数</small>
+<h1>少重复提词，让角色跨回合保持一致</h1>
+<p>在「系统设置 → 生图设置」里选模型、锁定外貌和调整每楼张数。整楼配图只提词一次。图片失败后，回到原楼层就能单独补画。</p>
+</header>
+<h2>一层正文要用多少次请求？</h2>
+<section>
+<div class="controls">
+<div><label for="count">计划配图 <output id="n" for="count"></output></label><input id="count" type="range" min="1" max="9" value="4"></div>
+<div><label for="missing">失败后要补的图片 <output id="m" for="missing"></output></label><input id="missing" type="range" min="0" max="4" value="1"></div>
+</div>
+<div class="row"><span>逐段提词出图</span><div class="bar"><i id="per"></i></div><b id="a"></b></div>
+<div class="row"><span>整楼提词出图</span><div class="bar"><i id="all"></i></div><b id="b"></b></div>
+<div class="row"><span>只补缺图¹</span><div class="bar"><i id="retry"></i></div><b id="c"></b></div>
+<p class="explain" id="cost" aria-live="polite"></p>
+<p class="note">前两行是一次生成的两种选择。假设有足够的有效段落，提词一次解析成功，每张图调用一次生图服务。未含正文生成、接口重试、切换备用接口及轮询。实际计费取决于服务商。¹ 第三行仅计算首次尝试之后的补图请求，需要已有提示词。</p>
+</section>
+<h2>先设好这三项</h2>
+<p>额度有限时，关闭「自动正文生图」，在关键楼层手动点配图。需要自动出图时，关闭「边写边出图」，先试每楼 1～2 张。点击下方截图可放大。</p>
+<div class="previews">
+<a href="igem.png"><img src="igem.png" alt="选择 Gemini 原生接口及模型">1　选服务和模型</a>
+<a href="idna.png"><img src="idna.png" alt="主角固定外貌编辑与锁定">2　锁定角色 DNA</a>
+<a href="istory.png"><img src="istory.png" alt="正文生图设置中的调用预算">3　查看请求次数</a>
+</div>
+<h2>生图接口怎么选</h2>
+<ul>
+<li><a href="https://developers.openai.com/api/docs/models/gpt-image-2.6-flare">GPT Image 2.6 Flare</a> 可用于日常配图，复杂构图可选 <a href="https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst">Sunburst</a>。可调整尺寸、渲染质量和构图复杂度。允许发送参考图后，有参考图时会使用编辑接口。</li>
+<li><a href="https://aistudio.google.com/docs/models/gemini-nano-banana-3">Gemini Nano Banana 3</a> 和 <a href="https://aistudio.google.com/docs/models/gemini-nano-banana-2.1">2.1</a> 可用 Google 原生协议。先用 1K 试图，第三方中转根据其文档选原生、Images 兼容或多模态 Chat。模型 ID 支持手填。</li>
+<li><a href="https://docs.novelai.net/en/image/models/">NovelAI V5 Full 和 Curated</a> 支持英文标签，仍可使用 V4.5。切换前请查看服务商的用量规则。</li>
+</ul>
+<p>选好接口后，还要在「按用途选择生图服务」里选给正文、肖像或装备使用。现有存档保留原来的服务与模型名。OpenAI 与 Gemini 原生参考图发送默认关闭，开启后肖像、试衣和漫画可提交相关图片。正文配图使用文字资料。</p>
+<h2>遇到失败时</h2>
+<div class="cards">
+<article><span>有提示词，图片失败</span><h3>在原楼层点击「补这张」</h3><p>展开「待补配图」可以查看已存提示词。也能一次补齐全部待补图。使用当前生图服务，保留已成功的图片。切换模型前先确认旧提示词与新模型匹配。</p><aside>提示词随楼层保存。旧版失败时没保存提示词的图片没有可恢复的记录。</aside></article>
+<article><span>缺少提示词</span><h3>先检查提词模型</h3><p>没有取到提示词的镜头不能直接补画。检查正文提词模型及返回格式，再决定是否重新提词。重新提词会生成一批新图片。</p><aside>已有图片只需微调时，直接编辑该图提示词再重绘。</aside></article>
+</div>
+<a href="iretry.png"><img class="wide" loading="lazy" src="iretry.png" alt="回退后仍保留的待补配图和补这张按钮"></a>
+<h2>怎样让同一角色更稳定</h2>
+<p>在「角色 DNA」选择主角或 NPC，填入正文常用的别称。按默认、人形、兽形、非人形分别管理外貌和标签。点锁定后可编辑，离开输入框时保存。服装以激活的衣柜穿搭为准，解除锁定后恢复读取人物档案。多人同名时优先使用独有别称或角色编号。</p>
+<p>本地按名字、编号、别称和少数代词筛选相关人物，不调用额外模型。重试沿用当时保存的提示词。画面一致性仍取决于生成模型。<a href="idnapc.png">查看电脑端角色 DNA</a></p>
+<h2>这次精简了多少</h2>
+<p>本地用同一段 17 字正文、4 张计划图，角色、时间和地点均留空。旧版标签提词共 35,471 字符，精简默认版为 338 字符，正文从三份减到一份。此处统计消息文本长度，实际 token 数和费用请看接口账单。自定义模板和完整预设会有不同结果。</p>
+<footer>本页离线估算，不读取存档也不发送生成请求。角色管理参考了 <a href="https://github.com/momojun2002/st-chatu8-dna">st-chatu8-dna</a> 的字段锁定与别称设计。</footer>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+function update() {
+  const n = Number(byId('count').value);
+  byId('missing').max = n;
+  const missing = Math.min(n, Number(byId('missing').value));
+  byId('n').textContent = n + ' 张';
+  byId('m').textContent = missing + ' 张';
+  for(const [bar, label, value] of [['per','a',n*2], ['all','b',n+1], ['retry','c',missing]]){
+    byId(label).textContent=value+' 次';
+    byId(bar).style.width = (value/(2*n)*100)+'%';
+  }
+  byId('cost').textContent = '整楼提词需 1 次提词和 '+n+' 次出图。'+(n>1?'比逐段少 '+(n-1)+' 次提词。':'只画一张时，两种方式请求数相同。')+(missing?'如果已有完整提示词，补 '+missing+' 张只需再出图 '+missing+' 次。':'全部成功时无需补图。');
+}
+for(const el of document.querySelectorAll('input')) el.addEventListener('input',update);
+update();
+</script>
+</body>
+</html>

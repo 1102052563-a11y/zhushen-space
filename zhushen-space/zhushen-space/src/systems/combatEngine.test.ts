@@ -1,9 +1,9 @@
-import { describe, it, expect } from 'vitest';
-import { playerControlled, checkEnd, currentActorId, aliveIds, settleAction, tickRoundStart, assembleBattle, advanceTurn, effectiveSkillCost, previewAction, rollInitiative, buildCombatant, damagePipeline } from './combatEngine';
+import { afterEach, describe, it, expect } from 'vitest';
+import { playerControlled, checkEnd, currentActorId, aliveIds, settleAction, tickRoundStart, assembleBattle, advanceTurn, effectiveSkillCost, hasCombatAction, previewAction, rollInitiative, buildCombatant, damagePipeline } from './combatEngine';
 import { pickEnemyAction, telegraphIntent, enemyArchetype } from './enemyAI';
 import { buildBattleRecord } from './battleRecord';
 import { BATTLEFIELD_AFFIXES } from './battlefield';
-import { useCharacters } from '../store/characterStore';
+import { useCharacters, type Skill } from '../store/characterStore';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
 import type { BattleState, Combatant, CombatStatBlock, Side } from '../store/combatStore';
@@ -132,6 +132,62 @@ describe('tickRoundStart（中毒按层掉血并递减）', () => {
     tickRoundStart(s);
     expect(s.participants['C1'].curHp).toBe(99);
     expect(s.participants['C1'].status.find((x) => x.name === '中毒')).toBeUndefined();
+  });
+});
+
+describe('NPC 日常技能不会当作攻击', () => {
+  const daily: Skill = { id: 'S_C1_1', name: '定点引导', skillType: '主动', level: 'Lv.1', desc: '',
+    effect: '引导练习时比照法术落点，避免击中烛台。', cost: '5 EP', cooldown: '1回合', addedAt: 1,
+    numeric: { kind: 'skill', activeProfile: 'utility' } };
+  const battle = (s: Skill, hp = 160) => {
+    useCharacters.setState({ characters: { C1: { id: 'C1', skills: [s], traits: [] } } });
+    return mkState([mkC('B1', 'player', 100), mkC('C1', 'enemy', hp)], { B1: mkB('主角', 'player'), C1: mkB('向导', 'enemy') });
+  };
+  afterEach(() => useCharacters.setState({ characters: {} }));
+
+  it('自动出手退回正常普攻，手动选技、预演和直接提交不会施放、耗蓝或蓄力', () => {
+    const state = battle(daily);
+    expect(pickEnemyAction(state, 'C1')).toEqual({ kind: 'attack', targetIds: ['B1'] });
+    expect(hasCombatAction(daily)).toBe(false);
+    expect(previewAction(state, 'C1', 'B1', daily)).toBeNull();
+    const out = settleAction({ state, actorId: 'C1', kind: 'skill', skillId: daily.id, targetIds: ['B1'] });
+    expect(out.skipped).toBe(true);
+    expect(out.state.participants).toEqual(state.participants);
+  });
+
+  it('中断旧档误选的日常蓄力，不再扣费、施加冷却或释放伤害', () => {
+    const state = battle(daily);
+    state.participants.C1.charging = { skillId: daily.id, name: daily.name, targetIds: ['B1'], turnsLeft: 1, turnsTotal: 1, epPerTurn: 4 };
+    const out = settleAction({ state, actorId: 'C1', kind: 'charge', targetIds: ['B1'] });
+    expect(out.state.participants.C1.charging).toBeUndefined();
+    expect(out.state.participants.C1).toMatchObject({ curEp: 50, cooldowns: {} });
+    expect(out.state.participants.B1.curHp).toBe(100);
+  });
+
+  it('明确的战斗配置仍可出手，治疗与护盾仍能预览和结算', () => {
+    const attack: Skill = { ...daily, name: '试剑', effect: '练习', numeric: {
+      kind: 'skill', activeProfile: 'utility', combat: { target: 'enemy', effects: [{ tag: 'deal', mult: 2 }] },
+    } };
+    const armed = battle(attack);
+    expect(hasCombatAction(attack)).toBe(true);
+    expect(pickEnemyAction(armed, 'C1')).toMatchObject({ kind: 'skill', skillId: daily.id });
+    expect(previewAction(armed, 'C1', 'B1', attack)?.kind).toBe('damage');
+    expect(settleAction({ state: armed, actorId: 'C1', kind: 'skill', skillId: attack.id, targetIds: ['B1'] })
+      .state.participants.B1.curHp).toBeLessThan(100);
+
+    const heal = { ...daily, name: '医术', effect: '治疗伤员' };
+    const wounded = battle(heal, 20);
+    expect(pickEnemyAction(wounded, 'C1')).toMatchObject({ kind: 'skill', skillId: heal.id, targetIds: ['C1'] });
+    expect(previewAction(wounded, 'C1', 'C1', heal)?.kind).toBe('heal');
+    expect(settleAction({ state: wounded, actorId: 'C1', kind: 'skill', skillId: heal.id, targetIds: ['C1'] })
+      .state.participants.C1.curHp).toBeGreaterThan(20);
+
+    const guard: Skill = { ...daily, name: '护身架势', effect: '收拢双肘', numeric: { kind: 'skill', activeProfile: 'guard' } };
+    const defending = battle(guard);
+    expect(previewAction(defending, 'C1', 'C1', guard)?.kind).toBe('block');
+    const out = settleAction({ state: defending, actorId: 'C1', kind: 'skill', skillId: guard.id, targetIds: ['C1'] });
+    expect(out.state.participants.C1.curShield).toBeGreaterThan(0);
+    expect(out.state.participants.B1.curHp).toBe(100);
   });
 });
 
@@ -552,7 +608,7 @@ describe('佩戴称号进战斗被动（equippedTitleAbilities 接线）', () =>
 });
 
 describe('BOSS 多阶段（通用·叙事强敌）', () => {
-  it('assembleBattle 自动判定：非 transient 单体巨血敌自动配两阶段；transient（raid/竞技场）不配', () => {
+  it('assembleBattle 自动判定：非 transient 单体巨血敌自动配两阶段；transient（raid）不配', () => {
     const battle = assembleBattle({ B1: mkB('主角', 'player'), BOSS: { ...mkB('魔王', 'enemy'), maxHp: 1000 } }, { reason: 't', location: 'l', endConditions: [] });
     expect(battle.initialState['BOSS'].bossPhases?.length).toBe(2);   // 1000 ≥ 200×1.5
     const battle2 = assembleBattle({ B1: mkB('主角', 'player'), BOSS: { ...mkB('讨伐BOSS', 'enemy'), maxHp: 1000, isTransient: true } }, { reason: 't', location: 'l', endConditions: [] });

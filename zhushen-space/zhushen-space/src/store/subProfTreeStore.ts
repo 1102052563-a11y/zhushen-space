@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import { persist } from '../platform/persist';
-import { useCharacters } from './characterStore';
+import { sameProf, useCharacters } from './characterStore';
+import { runStateTransaction } from '../systems/stateTransaction';
+import { recordPanelFact } from '../systems/panelHistory';
 import { usePlayer } from './playerStore';
 import { useItems } from './itemStore';
 import type { TreeDef, TreeNode, TreeBranch, NodeGrants } from './skillTreeStore';
 import {
-  canRankUp, nodeRank, validateTree, autoLayout, defaultCost,
+  canRankUp, nodeRank, validateTree, autoLayout, defaultCost, refreshTrainingNames,
   DEFAULT_BRANCH_COLORS, SKILLTREE_TUNING, coinPerPP, nodeCostFor, isBigNode,
 } from '../systems/skillTree';
 import { registerTreePool } from '../systems/treePool';
@@ -51,7 +53,7 @@ export function subProfTreeSpent(profName: string, charId = 'B1'): number {
   const prog = s.progress[charId]; if (!prog) return 0;
   let sum = 0;
   for (const tree of Object.values(s.trees)) {
-    if (tree.profession !== profName) continue;
+    if (!sameProf(tree.profession, profName)) continue;
     for (const n of tree.nodes) { const r = prog.ranks[n.id] ?? 0; if (r > 0) sum += r * (n.cost ?? 0); }
   }
   sum += prog.bonusMastery?.[profName] ?? 0;   // 技能升级面板·花技能点直接喂的熟练度（不动配方树节点·见 addSubProfMastery）
@@ -69,7 +71,7 @@ export function subProfMastery(profName: string, charId = 'B1'): { spent: number
 /* ── 配方星图组装器：core 放射 N 条流派臂；每臂 起步微星 → 配方(medium) → 径(minor) → 配方(major) → … → 终极配方(capstone)。
    微星=基本功(无 grant·点了加总熟练度)；配方节点 grants.recipe（图纸信息完整）。无属性/无星核/无星座。 */
 interface RecipeNotable { name: string; kind: 'medium' | 'major' | 'capstone'; tier: string; recipe: NodeGrants['recipe'] }
-interface RecipeBranch { id: string; name: string; color: string; notables: RecipeNotable[] }
+interface RecipeBranch { id: string; name: string; color: string; desc: string; training: string[]; notables: RecipeNotable[] }
 function assembleRecipeStar(opts: {
   id: string; profession: string; title: string; version: number; recipeLabel: string; category: string;
   coreName: string; coreDesc?: string;
@@ -82,12 +84,12 @@ function assembleRecipeStar(opts: {
   let c = 0; const nid = () => `r${++c}`;
   for (const b of branches) {
     const s1 = nid();
-    nodes.push({ id: s1, name: `${b.name}·入门`, branch: b.id, layer: 1, kind: 'minor', cost: 1, prereqs: ['core'], desc: `踏入「${b.name}」一脉，磨练基本功（提升副职业总熟练度）。` });
+    nodes.push({ id: s1, name: b.training[0], branch: b.id, layer: 1, kind: 'minor', cost: 1, prereqs: ['core'], desc: `踏入「${b.name}」一脉，磨练基本功（提升副职业总熟练度）。` });
     let prev = s1, layer = 2;
     b.notables.forEach((nb, i) => {
       if (i > 0) {   // 配方之间插一颗「基本功」微星，拉长路径
         const mid = nid();
-        nodes.push({ id: mid, name: `${b.name}·研习`, branch: b.id, layer, kind: 'minor', cost: 2, prereqs: [prev], desc: '反复研习，磨练手艺（提升副职业总熟练度）。' });
+        nodes.push({ id: mid, name: b.training[i], branch: b.id, layer, kind: 'minor', cost: 2, prereqs: [prev], desc: '反复研习，磨练手艺（提升副职业总熟练度）。' });
         prev = mid; layer++;
       }
       const id = nid();
@@ -102,7 +104,7 @@ function assembleRecipeStar(opts: {
   return {
     id: opts.id, profession: opts.profession, title: opts.title, source: 'builtin', version: opts.version,
     recipeLabel: opts.recipeLabel, category: opts.category,
-    branches: branches.map((b) => ({ id: b.id, name: b.name, color: b.color })), nodes,
+    branches: branches.map((b) => ({ id: b.id, name: b.name, color: b.color, desc: b.desc })), nodes,
   };
 }
 
@@ -114,18 +116,18 @@ function buildAlchemyTree() {
     recipeLabel: '图纸', category: '制造',
     coreName: '炼金入门', coreDesc: '掌握炼金台与基础试剂操作，群图之始——免费起手。',
     branches: [
-      { id: 'potion', name: '药剂', color: COL[0], notables: [
+      { id: 'potion', name: '药剂', color: COL[0], desc: '从处理药材到稳定药效，制作恢复与强化药剂。', training: ['药材辨识', '魔力萃取', '强化调配', '稳定活性'], notables: [
         { name: '初级治疗药剂', kind: 'medium', tier: '一阶', recipe: { name: '初级治疗药剂', tier: '熟练', materials: '红草 ×2、净水 ×1、空瓶 ×1', output: '初级治疗药剂：饮用后立即回复少量生命，战斗内外通用', desc: '炼金师的入门款，回血消耗品，需求量极大。' } },
         { name: '法力回复药剂', kind: 'medium', tier: '二阶', recipe: { name: '法力回复药剂', tier: '熟练', materials: '蓝晶草 ×2、灵泉水 ×1、空瓶 ×1', output: '法力回复药剂：回复一定法力/精力，施法者必备', desc: '蓝瓶，续航核心。' } },
         { name: '巨力药剂', kind: 'major', tier: '三阶', recipe: { name: '巨力药剂', tier: '专家', materials: '蛮牛角粉 ×1、烈焰花 ×2、强化基液 ×1', output: '巨力药剂：限时大幅提升力量与近战伤害，有短暂后坐乏力', desc: '战前强化爆发药，战斗流派常备。' } },
         { name: '不朽生命药剂', kind: 'capstone', tier: '五阶', recipe: { name: '不朽生命药剂', tier: '大师', materials: '九叶回春草 ×1、凤凰之泪 ×1、贤者基液 ×1、龙血结晶 ×1', output: '不朽生命药剂：短时间内受到致命伤不死，并持续高额回血；珍稀保命底牌', desc: '炼金药剂一脉的巅峰之作，活命神药。' } },
       ] },
-      { id: 'transmute', name: '转化', color: COL[2], notables: [
+      { id: 'transmute', name: '转化', color: COL[2], desc: '重排物质与元素，制作转化阵与贤者之石。', training: ['矿质分离', '阵式刻画', '元素重构'], notables: [
         { name: '点金图谱', kind: 'medium', tier: '二阶', recipe: { name: '点金图谱', tier: '熟练', materials: '贱金属锭 ×3、点金触媒 ×1', output: '把贱金属转化为少量黄金/乐园币等价物，收益随熟练度提升', desc: '炼金生财之道，转化系入门。' } },
         { name: '元素转化阵', kind: 'major', tier: '四阶', recipe: { name: '元素转化阵', tier: '专家', materials: '元素结晶 ×2、转化符文 ×1、稳定剂 ×1', output: '将一种元素材料转化为另一种等阶元素材料，破解配方材料瓶颈', desc: '高阶炼金的材料调度术。' } },
         { name: '贤者之石', kind: 'capstone', tier: '六阶', recipe: { name: '贤者之石', tier: '宗师', materials: '完全元素 ×4、本源精粹 ×1、贤者基液 ×3、时之沙 ×1', output: '贤者之石：万能催化剂，大幅提升一切炼金产物品质，可短时点石成金、续命', desc: '炼金术的终极幻想，转化一脉的封顶图谱。' } },
       ] },
-      { id: 'forbidden', name: '禁忌', color: COL[3], notables: [
+      { id: 'forbidden', name: '禁忌', color: COL[3], desc: '控制腐蚀性与活性，研究特殊生命制品。', training: ['辨毒', '血清调和', '活性封存'], notables: [
         { name: '腐蚀毒剂', kind: 'medium', tier: '三阶', recipe: { name: '腐蚀毒剂', tier: '专家', materials: '毒囊 ×2、强酸基液 ×1', output: '涂抹武器或投掷，使目标持续掉血并降低防御', desc: '禁忌炼金的下毒手艺。' } },
         { name: '魔像血清', kind: 'major', tier: '五阶', recipe: { name: '魔像血清', tier: '大师', materials: '魔核 ×1、活性血肉 ×3、禁忌触媒 ×1', output: '注入无生命躯体使其成为听命魔像，限时作战', desc: '游走道德边缘的造物术。' } },
         { name: '不死之触', kind: 'capstone', tier: '七阶', recipe: { name: '不死之触', tier: '宗师', materials: '亡者精魄 ×3、深渊基液 ×1、禁忌符文 ×2', output: '不死之触：将素材炼成不死仆从的核心药剂，亵渎而强大', desc: '禁忌炼金的终极禁术，慎用。' } },
@@ -142,12 +144,12 @@ function buildForgeTree() {
     recipeLabel: '锻造图', category: '制造',
     coreName: '锻造入门', coreDesc: '熟悉熔炉、铁砧与淬火，掌握基础锻打——免费起手。',
     branches: [
-      { id: 'weapon', name: '兵器', color: COL[1], notables: [
+      { id: 'weapon', name: '兵器', color: COL[1], desc: '掌握控火与锻打，打造从长剑到巨刃的兵器。', training: ['控火锻坯', '淬火开刃', '重刃叠锻'], notables: [
         { name: '精铁长剑', kind: 'medium', tier: '一阶', recipe: { name: '精铁长剑', tier: '熟练', materials: '精铁锭 ×3、硬木 ×1', output: '精铁长剑：一把均衡的近战武器，攻击力随熟练度小幅提升', desc: '锻造师的第一把像样兵器。' } },
         { name: '寒锋利刃', kind: 'major', tier: '三阶', recipe: { name: '寒锋利刃', tier: '专家', materials: '玄铁锭 ×2、寒铁芯 ×1、淬冰液 ×1', output: '寒锋利刃：附带冰属性的利器，命中有几率减速', desc: '附魔兵器的代表作。' } },
         { name: '屠龙巨刃', kind: 'capstone', tier: '六阶', recipe: { name: '屠龙巨刃', tier: '宗师', materials: '陨铁锭 ×4、龙骨 ×1、星辉结晶 ×2、宗师锻油 ×1', output: '屠龙巨刃：对巨型/龙类目标造成额外重创的传说兵器', desc: '兵器锻造一脉的封顶之作。' } },
       ] },
-      { id: 'armor', name: '甲胄', color: COL[4], notables: [
+      { id: 'armor', name: '甲胄', color: COL[4], desc: '以板材塑形和铆接工艺打造层叠重甲。', training: ['甲片塑形', '铆接承重', '复层加固'], notables: [
         { name: '铁甲胸铠', kind: 'medium', tier: '二阶', recipe: { name: '铁甲胸铠', tier: '熟练', materials: '精铁锭 ×4、皮革 ×2', output: '铁甲胸铠：提供稳定物理防御的基础护甲', desc: '护甲锻造的开端。' } },
         { name: '玄铁重铠', kind: 'major', tier: '四阶', recipe: { name: '玄铁重铠', tier: '专家', materials: '玄铁锭 ×4、龙筋 ×1、强化符 ×1', output: '玄铁重铠：高物理与元素双抗的重型护甲，略降敏捷', desc: '坦克流派的中坚装备。' } },
         { name: '不灭战甲', kind: 'capstone', tier: '七阶', recipe: { name: '不灭战甲', tier: '宗师', materials: '陨铁锭 ×4、不灭核心 ×1、星辉结晶 ×3、宗师锻油 ×2', output: '不灭战甲：受到致命一击时免疫并反弹部分伤害的传说护甲', desc: '甲胄锻造的终极幻想。' } },
@@ -328,7 +330,7 @@ export const useSubProfTree = create<SubProfTreeState>()(
         return { progress: { ...s.progress, [charId]: { ...p, bonusMastery: bm } } };
       }),
 
-      rankUpNode: (charId, nodeId) => {
+      rankUpNode: (charId, nodeId) => runStateTransaction('副职业学习', () => {
         const s = get();
         const prog = s.progress[charId] ?? newProgress();
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
@@ -341,15 +343,14 @@ export const useSubProfTree = create<SubProfTreeState>()(
         const paid = nodeCostFor(node, ctx);
         const chars = useCharacters.getState();
 
-        // 确保该副职业本体存在（带分类/配方叫法/说明），让配方有处可挂、面板能正确显示
-        chars.addSubProfession('B1', { name: tree.profession, tier: '新手', category: tree.category, recipeLabel: tree.recipeLabel, desc: tree.title });
-
         const rec = node.grants?.recipe;
         // 配方节点 rank≥1 的「再投点=质变」走 applyRecipeUpgrade（要调 AI），rankUpNode 不处理，交回面板
-        if (rec?.name && wasRank >= 1) return false;
+        if ((rec?.name && wasRank >= 1) || !Number.isSafeInteger(paid) || paid < 0) return false;
+        const known = chars.characters[charId]?.subProfessions?.find(p => sameProf(p.name, tree.profession));
+        if (!known) chars.addSubProfession(charId, { name: tree.profession, tier: '新手', category: tree.category, recipeLabel: tree.recipeLabel, desc: tree.title });
         if (rec?.name && wasRank === 0) {
           // 首次：学会该配方（进副职业面板的配方清单，绝不进技能/天赋栏）
-          chars.addRecipe('B1', tree.profession, {
+          chars.addRecipe(charId, tree.profession, {
             id: `RT_${node.id}`, name: rec.name, tier: rec.tier,
             progress: LEARN_PROGRESS[node.kind] ?? 20, materials: rec.materials, output: rec.output, desc: rec.desc,
           });
@@ -365,11 +366,17 @@ export const useSubProfTree = create<SubProfTreeState>()(
             },
           };
         });
+        const profession = useCharacters.getState().characters[charId]?.subProfessions?.find(p => sameProf(p.name, tree.profession));
+        if (!profession) throw Error('本次副职业未写入');
+        const recipe = rec?.name && profession.recipes?.find(r => r.id === 'RT_' + node.id);
+        if (rec?.name && !recipe) throw Error('本次配方未写入');
+        recordPanelFact('副职业学习', '「' + profession.name + '」' + (recipe ? '学会「' + recipe.name + '」' : '点亮「' + node.name + '」') +
+          '，消耗 ' + paid + ' 潜能点', recipe ? { owner: charId, kind: '配方', name: recipe.name, profession: profession.name } : undefined);
         return true;
-      },
+      }),
 
       // 配方节点 rank≥1 再投点：先由面板调 AI 把配方【质变升级】（提产出/品质/效果/加新效果），再用结果覆盖配方（同名 upsert·不重置熟练度）+ 加一点 + 配方熟练度小涨。与职业技能树「大节点升级」一致。
-      applyRecipeUpgrade: (charId, nodeId, upgraded) => {
+      applyRecipeUpgrade: (charId, nodeId, upgraded) => runStateTransaction('配方升级', () => {
         const s = get();
         const prog = s.progress[charId] ?? newProgress();
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
@@ -380,18 +387,26 @@ export const useSubProfTree = create<SubProfTreeState>()(
         const node = tree.nodes.find((n) => n.id === nodeId); if (!node) return false;
         const rec = node.grants?.recipe; if (!rec?.name) return false;
         const chars = useCharacters.getState();
-        chars.addRecipe('B1', tree.profession, {   // 质变覆盖：略去 progress → addRecipe 保留原熟练度
-          id: `RT_${node.id}`, name: rec.name,
-          tier: upgraded.tier ?? rec.tier, materials: upgraded.materials ?? rec.materials,
-          output: upgraded.output ?? rec.output, desc: upgraded.desc ?? rec.desc,
-        });
-        chars.bumpRecipe('B1', tree.profession, rec.name, 25);   // 投点钻研 → 配方熟练度+25
+        const profession = chars.characters[charId]?.subProfessions?.find(p => sameProf(p.name, tree.profession));
+        const current = profession?.recipes?.find(r => r.id === 'RT_' + node.id || r.name === rec.name);
+        const paid = nodeCostFor(node, ctx);
+        if (!profession || !current || nodeRank(prog, nodeId) < 1 || !Number.isSafeInteger(paid) || paid < 0) return false;
+        const patch = Object.fromEntries(Object.entries(upgraded).filter(([key, value]) =>
+          ['tier', 'materials', 'output', 'desc'].includes(key) && typeof value === 'string' && value.trim()));
+        if (!Object.keys(patch).length) return false;
+        chars.addRecipe(charId, profession.name, { ...current, ...patch });
+        chars.bumpRecipe(charId, profession.name, current.name, 25);   // 投点钻研 → 配方熟练度+25
         set((st) => {
           const cur = st.progress[charId] ?? newProgress();
-          return { progress: { ...st.progress, [charId]: { ...cur, activeTreeId: prog.activeTreeId, ranks: { ...cur.ranks, [nodeId]: nodeRank(cur, nodeId) + 1 }, spent: (cur.spent ?? 0) + nodeCostFor(node, ctx) } } };
+          return { progress: { ...st.progress, [charId]: { ...cur, activeTreeId: prog.activeTreeId, ranks: { ...cur.ranks, [nodeId]: nodeRank(cur, nodeId) + 1 }, spent: (cur.spent ?? 0) + paid } } };
         });
+        const final = useCharacters.getState().characters[charId]?.subProfessions?.find(p => p.name === profession.name)?.recipes?.find(r => r.id === current.id);
+        if (!final || final === current) throw Error('配方升级未写入');
+        recordPanelFact('配方升级', '「' + profession.name + '」精进「' + final.name + '」，熟练度 ' +
+          (current.progress ?? 0) + '→' + final.progress + '，消耗 ' + paid + ' 潜能点',
+          { owner: charId, kind: '配方', name: final.name, profession: profession.name });
         return true;
-      },
+      }),
 
       setEvoSeenTier: (charId, profName, idx) => set((st) => {
         const cur = st.progress[charId] ?? newProgress();
@@ -399,7 +414,7 @@ export const useSubProfTree = create<SubProfTreeState>()(
       }),
 
       // 乐园币兑换潜能点：单价 = 阶位基础价 × ppCoinStep^已兑换数（越买越贵）；计入共享池。返回实际兑换数
-      exchangePP: (charId, count) => {
+      exchangePP: (charId, count) => runStateTransaction('副职业兑换', () => {
         const want = Math.max(0, Math.floor(count));
         if (!want) return 0;
         const prof = usePlayer.getState().profile;
@@ -413,13 +428,14 @@ export const useSubProfTree = create<SubProfTreeState>()(
           cost += price; got++;
         }
         if (got <= 0) return 0;
-        useItems.getState().adjustCurrency('乐园币', -cost, `副职业·兑换熟练点 ×${got}`);
+        useItems.getState().adjustCurrency('乐园币', -cost, `副职业·兑换潜能点 ×${got}`, true);
         set((st) => {
           const p = st.progress[charId] ?? newProgress();
           return { progress: { ...st.progress, [charId]: { ...p, aiBonusPP: (p.aiBonusPP ?? 0) + got, exchangedPP: (p.exchangedPP ?? 0) + got } } };
         });
+        recordPanelFact('副职业兑换', '获得 ' + got + ' 潜能点');
         return got;
-      },
+      }),
     }),
     {
       name: 'drpg-subproftree',
@@ -432,10 +448,11 @@ export const useSubProfTree = create<SubProfTreeState>()(
         for (const bt of BUILTIN_TREES) {
           const old = trees[bt.id];
           if (!old || (old.version ?? 0) < bt.version) trees[bt.id] = bt;
+          else trees[bt.id] = refreshTrainingNames(old, bt);
         }
         const progress: Record<string, SubProfTreeProgress> = {};
         for (const [cid, raw] of Object.entries((p.progress ?? {}) as Record<string, any>)) {
-          progress[cid] = { activeTreeId: raw?.activeTreeId, ranks: raw?.ranks ?? {}, aiBonusPP: raw?.aiBonusPP ?? 0, exchangedPP: raw?.exchangedPP ?? 0, spent: raw?.spent ?? 0, evoSeenTier: raw?.evoSeenTier ?? {} };
+          progress[cid] = { activeTreeId: raw?.activeTreeId, ranks: raw?.ranks ?? {}, aiBonusPP: raw?.aiBonusPP ?? 0, exchangedPP: raw?.exchangedPP ?? 0, spent: raw?.spent ?? 0, evoSeenTier: raw?.evoSeenTier ?? {}, bonusMastery: raw?.bonusMastery ?? {} };
         }
         return { ...current, trees, progress };
       },

@@ -1,0 +1,44 @@
+import { compactMap, entries, matcher, object, relevance, selectKeys, tail, type Row } from './contextRows';
+import type { ContextSelection } from './contextTypes';
+
+/** 道具与技能保留原索引和可用数量。优先给出穿戴、点名、刚在面板操作过的物品。 */
+export function selectLoadout(data: Row, c: ContextSelection): Row {
+  const { direct, prior, limit } = relevance(c);
+  const settled = matcher(JSON.stringify(data._面板已结算 ?? ''));
+  function detail(groups: string[], size: number) {
+    const ids = new Set<string>();
+    const pool = groups.flatMap(k => entries(data[k])).filter(([id, r]) => {
+      if (r.已装备 || r.已佩戴 || direct(id, r.名称) || settled(id, r.名称)) {
+        ids.add(id);
+        return false;
+      }
+      return true;
+    });
+    const rank = ([id, r]: readonly [string, Row]) => prior(id, r.名称) ? 2 : r._已收纳 ? 0 : 1;
+    pool.sort((a, b) => rank(b) - rank(a) || Number(b[1]._加入时间 || 0) - Number(a[1]._加入时间 || 0));
+    for (const [id] of pool.slice(0, limit(size))) ids.add(id);
+    return ids;
+  }
+  const itemIds = detail(['背包', '装备'], c.options.itemDetail);
+  const skillIds = detail(['技能'], c.options.skillDetail);
+  const items = (v: unknown) => compactMap(v, (r, id) => itemIds.has(id) ? r :
+    selectKeys(r, '名称','类型','品级','数量','槽位','已装备','已锁定','锁定字段','耐久','_强化等级','_破损','_已收纳'));
+  const honors = (k: string) => compactMap(data[k], (r, id) =>
+    r.已佩戴 || direct(id, r.名称) || prior(id, r.名称) || settled(id, r.名称) ? r :
+      selectKeys(r, '名称','品级','已佩戴','_锁定','隐藏','进度','状态','移除'));
+  const hero = { ...object(data.主角档案) };
+  for (const k of ['_立绘标签', '_立绘提示词', '_立绘外观', '_形象特征']) delete hero[k];
+  return {
+    主角档案: hero,
+    主角经历: tail(data.主角经历, limit(c.options.recentDeeds)),
+    背包: items(data.背包), 装备: items(data.装备),
+    技能: compactMap(data.技能, (r, id) => skillIds.has(id) ? r :
+      selectKeys(r, '名称','类型','等级','品级','消耗','冷却','目标','_锁定','锁定字段')),
+    称号: honors('称号'), 成就: honors('成就'),
+    副职业: compactMap(data.副职业, r => ({
+      ...r, 配方: compactMap(r.配方, (recipe, id) =>
+        r._待全配方质变 || direct(id, recipe._名称) || settled(id, recipe._名称) ? recipe :
+          selectKeys(recipe, '_名称','档位','_熟练度','_配方树节点','基础增量')),
+    })),
+  };
+}

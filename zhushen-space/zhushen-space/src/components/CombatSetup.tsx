@@ -1,3 +1,4 @@
+import { SheetHeading, SheetEmpty } from './PanelChrome';
 import { useMemo, useState } from 'react';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
@@ -16,7 +17,7 @@ export default function CombatSetup({ onClose, onStart }: {
 }) {
   const npcs = useNpc((s) => s.npcs);
   const playerName = usePlayer((s) => s.profile.name);
-  const onScene = useMemo(() => Object.values(npcs).filter((n) => n.onScene && !n.isDead), [npcs]);
+  const onScene = useMemo(() => Object.values(npcs).filter((n) => n.onScene && !n.isDead && (n.hp == null || n.hp > 0)), [npcs]);
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   // 战场词缀预览（P1）：由当前天气+地点确定性推导；开关持久在 combat config（开战时 App 按它决定是否烘焙）
   const bfOn = useCombat((s) => s.config.battlefieldOn !== false);
@@ -30,55 +31,44 @@ export default function CombatSetup({ onClose, onStart }: {
   const set = (id: string, v: Pick) => setPicks((p) => ({ ...p, [id]: p[id] === v ? 'none' : v }));
 
   return (
-    <div className="fixed inset-0 z-[55] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3">
-      <div className="w-full max-w-lg max-h-[90dvh] flex flex-col rounded-xl border border-cyan-500/30 bg-slate-900/95 shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-700/60 bg-slate-950/60">
-          <span className="text-sm font-semibold text-slate-100">⚔️ 发起战斗</span>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-200 text-lg leading-none">✕</button>
+    <div data-sheet-veil="" className="fixed inset-0 z-[55] flex items-center justify-center">
+      <div data-sheet="combatSetup" role="dialog" aria-modal="true" aria-label="发起战斗"
+        className="w-full max-w-xl max-h-[90dvh] flex flex-col overflow-hidden">
+        <SheetHeading id="combatSetup" name="发起战斗" subtitle="选择在场角色，分配敌我阵营" onClose={onClose} />
+        <div className="pc-sides" aria-live="polite">
+          <div><span>我方 · {allyIds.length + 1}</span>
+            <p>{[playerName || '主角', ...allyIds.map(id => npcs[id]?.name || id)].join('、')}</p></div>
+          <div><span>敌方 · {enemyIds.length}</span>
+            <p>{enemyIds.map(id => npcs[id]?.name || id).join('、') || '待选择'}</p></div>
         </div>
-        <div className="px-4 py-2 text-xs text-slate-400 border-b border-slate-800">
-          选择当前在场的 NPC 编入战斗——设为敌方或我方队友。{playerName || '主角'} 自动加入我方。
-        </div>
-        <div className="flex-1 overflow-y-auto p-3 space-y-2">
-          {onScene.length === 0 && <div className="text-slate-500 text-sm text-center py-6">当前没有在场的 NPC（先在正文中让角色登场）。</div>}
-          {onScene.map((n) => {
+        <div className="flex-1 overflow-y-auto px-4">
+          {!onScene.length && <SheetEmpty id="npc" name="暂无可参战角色">可选择在场且有行动力的角色，重伤倒地者需要先接受治疗。</SheetEmpty>}
+          {onScene.map(n => {
             const v = picks[n.id] ?? 'none';
-            return (
-              <div key={n.id} className="flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/40 p-2">
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm text-slate-100 truncate">{n.name || n.id}</div>
-                  <div className="text-[10px] text-slate-400 truncate">
-                    {n.realm || ''}{n.bioStrength ? ` · ${n.bioStrength}` : ''}{typeof n.favor === 'number' ? ` · 好感${n.favor}` : ''}
-                  </div>
-                </div>
-                <button onClick={() => set(n.id, 'enemy')}
-                  className={`px-2.5 py-1 rounded text-xs border ${v === 'enemy' ? 'bg-rose-600 border-rose-400 text-white' : 'border-slate-600 text-slate-300 hover:bg-slate-700'}`}>敌方</button>
-                <button onClick={() => set(n.id, 'ally')}
-                  className={`px-2.5 py-1 rounded text-xs border ${v === 'ally' ? 'bg-cyan-600 border-cyan-400 text-white' : 'border-slate-600 text-slate-300 hover:bg-slate-700'}`}>我方</button>
+            return <div key={n.id} className="pc-fighter">
+              <div className="flex-1 min-w-0">
+                <strong>{n.name || n.id}</strong>
+                <p>{[n.realm?.split('|').join(' · '), n.bioStrength, typeof n.favor === 'number' && '好感 ' + n.favor].filter(Boolean).join(' · ')}</p>
               </div>
-            );
+              <div role="group" aria-label={n.name || n.id}>
+                <button aria-pressed={v === 'ally'} onClick={() => set(n.id, 'ally')}>我方</button>
+                <button aria-pressed={v === 'enemy'} onClick={() => set(n.id, 'enemy')}>敌方</button>
+              </div>
+            </div>;
           })}
         </div>
-        <div className="px-3 py-2 border-t border-slate-800 flex items-center gap-2 flex-wrap">
-          <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none" title="按当前天气/地点确定性推导战场词缀，让环境影响战斗数值（燃烧/回蓝/护盾/先攻等）">
-            <input type="checkbox" checked={bfOn} onChange={(e) => setConfig({ battlefieldOn: e.target.checked })} className="accent-cyan-500" />
-            🌦 战场词缀
+        <div className="pc-battle-weather">
+          <label title="按当前天气和地点计算燃烧、回蓝、护盾、先攻等战斗效果">
+            <input type="checkbox" checked={bfOn} onChange={e => setConfig({ battlefieldOn: e.target.checked })} />战场词缀
           </label>
-          {bfOn ? (
-            bfAffixes.length > 0
-              ? bfAffixes.map((a) => <span key={a.id} title={a.desc} className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-900/50 text-indigo-100 border border-indigo-500/30 cursor-help">{a.emoji}{a.name}</span>)
-              : <span className="text-[10px] text-slate-500">当前天气/地点平淡——本场无词缀</span>
-          ) : <span className="text-[10px] text-slate-500">已关闭（环境不影响数值）</span>}
+          {bfOn ? (bfAffixes.length
+            ? bfAffixes.map(a => <span key={a.id} title={a.desc}>{a.emoji}{a.name}</span>)
+            : '当前环境没有附加效果') : '环境不影响战斗数值'}
         </div>
-        <div className="border-t border-slate-700/60 bg-slate-950/60 p-3 flex items-center justify-between">
-          <div className="text-xs text-slate-400">敌方 {enemyIds.length} · 我方 {allyIds.length + 1}（含主角）</div>
-          <button
-            disabled={enemyIds.length === 0}
-            onClick={() => onStart({ enemyIds, allyIds })}
-            className="px-5 py-1.5 rounded-md bg-rose-600 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium">
-            开始战斗
-          </button>
-        </div>
+        <footer className="pc-footer">
+          <span>{enemyIds.length ? '再次点击已选阵营可取消' : '至少选择一名敌人'}</span>
+          <button disabled={!enemyIds.length} onClick={() => onStart({ enemyIds, allyIds })}>开始战斗</button>
+        </footer>
       </div>
     </div>
   );

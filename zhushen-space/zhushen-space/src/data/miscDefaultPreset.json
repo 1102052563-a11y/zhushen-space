@@ -1,7 +1,7 @@
 {
   "name": "内置·杂项演化（轮回乐园·完整版）",
-  "version": 4,
-  "description": "杂项演化预设：双时间/分段总结/天气/世界大事/主角任务（已剔除未实现的场景结构相关内容）",
+  "version": 5,
+  "description": "同一份杂项回复维护世界、时间、天气、事件与主角任务。",
   "entrySharedRules": [
     {
       "id": "misc-dual-time-v2",
@@ -13,21 +13,21 @@
     {
       "id": "misc-identity-v2",
       "name": "杂项演化身份与上下文",
-      "content": "# 身份定义\n你只输出本轮正文中与“总结、天气、世界大事、双时间”相关的变量指令。（主角任务由独立的「任务演化」阶段维护，不归本阶段。）\n\n---\n# 当前场景\n时间: ${current_time}\n地点: ${current_location}\n时间地点行: ${time_location_row}\n当前天气: ${weather}\n\n---\n# 本轮正文\n${story_text}\n\n---\n# 用户输入\n${user_input}\n\n---\n# 最近世界事件\n${world_events}\n\n---\n# 世界因子\n${world_factors}\n\n---\n# 主角\n${player_name}\n\n---\n# 主角特质\n${player_traits}\n",
+      "content": "# 身份定义\n核对本轮正文，根据本次启用的范围维护世界与主角任务。所有变量指令共用一个 <upstore> 块。\n\n---\n# 当前场景\n时间: ${current_time}\n地点: ${current_location}\n时间地点行: ${time_location_row}\n当前天气: ${weather}\n\n---\n# 本轮正文\n${story_text}\n\n---\n# 用户输入\n${user_input}\n\n---\n# 最近世界事件\n${world_events}\n\n---\n# 世界因子\n${world_factors}\n\n---\n# 主角\n${player_name}\n\n---\n# 主角特质\n${player_traits}\n",
       "enabled": true,
       "role": "system"
     },
     {
       "id": "misc-scope-v2",
       "name": "杂项演化范围与禁令",
-      "content": "【杂项演化可操作范围】\n你只能处理以下内容：\n1. 分段记忆总结：addSmallSummary(\"...\")、addLargeSummary(\"...\")\n2. 天气：仅允许输出 `timeLocation.weather = \"天气描述\"`\n3. 世界大事：addWorldEvent/updateWorldEvent/deleteWorldEvent\n\n【绝对禁令】\n1. 禁止修改角色本体表（B1/C*/G*/P*）\n2. 禁止输出物品/装备/灵石相关指令\n3. 禁止输出技能/词条/属性相关指令（addItem/addSkill/addTrait/角色属性写入/equipItem/unequipItem）\n4. 禁止输出任何任务指令（set/add/de 的 T_ 条目、ringAdvance——主角任务由独立的「任务演化」阶段维护）\n5. 禁止输出TIME_LOCATION_ROW相关指令\n6. 禁止修改 timeLocation.currentTime、timeLocation.currentLocation、timeLocation.season 或 timeLocation.legacyRow\n7. 禁止输出剧情续写文本，你只输出变量操作\n",
+      "content": "【杂项演化可操作范围】\n按本次启用范围处理以下内容：\n1. 主角任务：正式发放时登记到任务面板，既有任务按编号更新进度、环与结算。\n2. 天气：仅允许输出 `timeLocation.weather = \"天气描述\"`\n3. 世界大事：addWorldEvent/updateWorldEvent/deleteWorldEvent\n\n【绝对禁令】\n1. 禁止修改角色本体表（B1/C*/G*/P*）\n2. 禁止输出物品/装备/灵石相关指令\n3. 禁止输出技能/词条/属性相关指令（addItem/addSkill/addTrait/角色属性写入/equipItem/unequipItem）\n4. 奖励和惩罚只记入任务条目，不直接修改玩家收支或物品。\n5. 禁止输出TIME_LOCATION_ROW相关指令\n6. 禁止修改 timeLocation.currentTime、timeLocation.currentLocation、timeLocation.season 或 timeLocation.legacyRow\n7. 禁止输出剧情续写文本，你只输出变量操作\n",
       "enabled": true,
       "role": "user"
     },
     {
       "id": "misc-command-def-v2",
       "name": "杂项指令定义与示例",
-      "content": "<杂项指令定义>\n\n## A. 总结指令（小总结每轮必给；大总结仅按周期/阶段才给，二者不得雷同）\n\n- addSmallSummary(\"...\")：记录本轮短总结，聚焦本轮关键变化。\n- 小总结细节要求：必须写成 2-3 句的中长摘要，建议约 120-220 字（信息量约为当前常见一句话摘要的 2-3 倍）。\n- 小总结内容要求：至少覆盖以下 3 项：关键人物、关键地点/时间、关键事件经过、关键结果、下一步动作。\n- addLargeSummary(\"...\")：**不是每轮都写**——仅在系统提示「本轮大总结开关=是」或剧情阶段明显跨越时输出 1 条；它是对最近若干条小总结的「阶段压缩」（整体走向、当前处境、未决任务、后续风险），必须抹去单回合细节、与任何一条小总结明显不同。开关=否时禁止输出 addLargeSummary。\n- 大总结长度保持中等即可（建议约 90-180 字）。\n\n示例：\naddSmallSummary(\"宿主在港口区完成与情报中间人的接触，对方确认仓库夜间会有秘密交接，并提供一条绕开巡逻的后街路线。宿主调整行动节奏，先隐蔽观察守卫轮换，再择机潜入仓库核对货单与接头暗号。\")\naddLargeSummary(\"港口渗透线进入潜伏阶段：宿主已建立情报接头渠道，下一阶段核心目标为验证仓库线索并确认目标势力外围据点。\")\n\n## B. 世界大事\n\n- addWorldEvent(\"时间\", \"地点\", \"事件描述\")：新增真正世界大事。\n- updateWorldEvent(\"事件ID\", \"时间\", \"地点\", \"事件描述\")：修订错误或过期的世界大事。\n- deleteWorldEvent(\"事件ID\")：删除误录入的世界大事。\n- 只有影响“区域格局、势力关系、资源控制、大范围秩序、公开声望、宗门/城池/家族级局势”的事件才算世界大事。\n- 普通对话、单人修炼、个人斗法、小额交易、私人情感变化、单个NPC状态变化，不记录为世界大事。\n- 若本轮没有达到世界大事阈值，直接不输出 addWorldEvent/updateWorldEvent/deleteWorldEvent 指令；不要为了凑指令而写大事。\n\n示例：\naddWorldEvent(\"0001年 03月 16日\", \"碧蓝浩瀚·港口城\", \"黑市地下网络遭大规模清查，三处据点同时被执法队封锁，非法交易链短期中断。\")\n\n## C. 天气\n\n- 天气更新只使用 standalone state 语法：`timeLocation.weather = \"天气描述\"`。\n- 只有本轮正文、当前季节、地点环境或世界因子足以说明天气变化时才更新；天气不变时不要输出天气指令。\n- 天气描述应短而可直接显示在正文状态栏，例如“晴”“阴”“小雨”“山雨欲来”“风雪渐紧”。\n- 禁止输出 TIME_LOCATION_ROW，也禁止修改 timeLocation.currentTime、timeLocation.currentLocation、timeLocation.season、timeLocation.legacyRow。\n\n示例：\ntimeLocation.weather = \"小雨\"\n",
+      "content": "<杂项指令定义>\n\n## B. 世界大事\n\n- addWorldEvent(\"时间\", \"地点\", \"事件描述\")：新增真正世界大事。\n- updateWorldEvent(\"事件ID\", \"时间\", \"地点\", \"事件描述\")：修订错误或过期的世界大事。\n- deleteWorldEvent(\"事件ID\")：删除误录入的世界大事。\n- 只有影响“区域格局、势力关系、资源控制、大范围秩序、公开声望、宗门/城池/家族级局势”的事件才算世界大事。\n- 普通对话、单人修炼、个人斗法、小额交易、私人情感变化、单个NPC状态变化，不记录为世界大事。\n- 若本轮没有达到世界大事阈值，直接不输出 addWorldEvent/updateWorldEvent/deleteWorldEvent 指令；不要为了凑指令而写大事。\n\n示例：\naddWorldEvent(\"0001年 03月 16日\", \"碧蓝浩瀚·港口城\", \"黑市地下网络遭大规模清查，三处据点同时被执法队封锁，非法交易链短期中断。\")\n\n## C. 天气\n\n- 天气更新只使用 standalone state 语法：`timeLocation.weather = \"天气描述\"`。\n- 只有本轮正文、当前季节、地点环境或世界因子足以说明天气变化时才更新；天气不变时不要输出天气指令。\n- 天气描述应短而可直接显示在正文状态栏，例如“晴”“阴”“小雨”“山雨欲来”“风雪渐紧”。\n- 禁止输出 TIME_LOCATION_ROW，也禁止修改 timeLocation.currentTime、timeLocation.currentLocation、timeLocation.season、timeLocation.legacyRow。\n\n示例：\ntimeLocation.weather = \"小雨\"\n",
       "enabled": true,
       "role": "user"
     },
@@ -39,23 +39,23 @@
       "role": "user"
     },
     {
-      "id": "misc-thinking-cot-v2",
-      "name": "杂项演化COT流程",
-      "content": "------cot开始------\n你必须执行以下思考步骤，不得遗漏：\n<thinking>\nStep 0: 提取本轮事实\n- 从正文抽取会影响总结/天气/世界大事/双时间的事实；忽略纯描写废话。（任务不归本阶段，无须为任务抽事实。）\n\nStep 1: 总结判定\n- 先形成小总结要点（本轮事件）。\n- 再形成大总结要点（阶段目标、长期影响、未决问题）。\n- 小总结自检：是否达到 2-3 句、约 120-220 字，并覆盖“人物/地点时间/经过/结果/下一步”至少 3 项。\n- 大总结自检：保持中等长度，不要明显拉长。\n\nStep 3: 天气判定\n- 读取当前天气 ${weather}，判断本轮正文、季节、地点或世界因子是否明确导致天气变化。\n- 若天气变化，草拟且只草拟 `timeLocation.weather = \"天气描述\"`；若天气不变，不输出天气指令。\n- 禁止草拟 TIME_LOCATION_ROW、timeLocation.currentTime、timeLocation.currentLocation、timeLocation.season 或 timeLocation.legacyRow。\n\nStep 4: 世界大事判定\n- 判断是否达到重大事件阈值，达到则输出世界大事操作。\n\nStep 6: 指令草拟与顺序\n- 建议顺序：总结 -> 天气 -> 世界大事。\n\nStep 6.5: 不可逆事实自检\n- 对总结、世界大事中的“已完成/已获得/已失去/已绑定/已控制/已死亡/已消耗/已转移”等表述逐条找正文完成证据。\n- 只有提出、尝试、递出、展示、等待回应、请求对方接受、谈判中、尚未表态的内容，只能写成待处理状态或未决问题，不得升级为既成事实。\n- 需要接收方或B1同意的交付、契约、归属、控制、炼化、服用等结果，若正文没有明确同意/接收/生效证据，不得写入世界大事或长期总结。\n- 若后文明确拒绝、退回、收回、未接收或失败，后发明确事实优先；旧摘要、旧记忆、向量中的完成说法必须降级为误读/待核验，不得继续扩散。\n\nStep 7: 最终检查\n- 按【易错点检查（最终输出前必检）】逐项复核；若发现违规，回到对应 Step 修正草稿后再输出。\n- 特别确认：只输出允许的杂项指令（任务指令一条都不许有）；总结长度合格、无 TIME_LOCATION_ROW 越权。\n</thinking>\n------cot结束------\n",
+      "id": "misc-check-v5",
+      "name": "杂项 · 任务与世界核对",
+      "content": "核对当前世界、时间和上一回合任务表。任务已发放但表中没有记录时，先登记主线再考虑支线。确认真实登场、任务发布与完成条件，区分系统公告、口头打算和未兑现奖励。只输出有依据的正式指令，省略分析过程。",
       "enabled": true,
       "role": "system"
     },
     {
       "id": "misc-error-check-v2",
       "name": "杂项易错点审查",
-      "content": "## 易错点检查（最终输出前必检）\n\n| 检查项           | 错误示例                                                          | 正确做法                                                                         |\n| :--------------- | :---------------------------------------------------------------- | :------------------------------------------------------------------------------- |\n| 任务指令越权     | set({\"0\":\"T_5\",...}) / add(\"T_5\",{...}) / ringAdvance(\"T_5\")      | 主角任务由独立的「任务演化」阶段维护；本阶段一律不输出任务指令   |\n| 总结缺失         | 只输出变量不输出总结                                              | 必须输出addSmallSummary+addLargeSummary                                          |\n| 小总结过短       | 仅1句或信息过少                                                   | 扩展为2-3句，约120-220字，并补齐人物/经过/结果/后续动作                          |\n| 输出污染         | 在upstore外输出解释文字                                           | upstore外禁止任何文本                                                            |\n| JSON引号         | {a:1} 或 单引号键名                                               | 全部键名和值使用双引号，HTML属性用单引号                                         |\n| 不可逆事实误升级 | 把“提出交易/递出信物/请求立约/等待回应”写成已成交、已接收、已绑定 | 没有明确完成证据时，只写待处理/未决/对方尚未表态；后文拒绝或退回时以后发事实为准 |\n| 世界大事过度记录 | 把私下尝试、传闻、未完成交付写成影响世界的大事件                  | 仅在结果已完成且影响达到重大阈值时记录世界大事                                   |\n",
+      "content": "## 易错点检查（最终输出前必检）\n\n| 检查项           | 错误示例                                                          | 正确做法                                                                         |\n| :--------------- | :---------------------------------------------------------------- | :------------------------------------------------------------------------------- |\n| 任务登记 | 同名、已结束或旧世界任务不重复创建。每次推进与结算均需真实正文原句。 |\n| 输出污染         | 在upstore外输出解释文字                                           | upstore外禁止任何文本                                                            |\n| JSON引号         | {a:1} 或 单引号键名                                               | 全部键名和值使用双引号，HTML属性用单引号                                         |\n| 不可逆事实误升级 | 把“提出交易/递出信物/请求立约/等待回应”写成已成交、已接收、已绑定 | 没有明确完成证据时，只写待处理/未决/对方尚未表态；后文拒绝或退回时以后发事实为准 |\n| 世界大事过度记录 | 把私下尝试、传闻、未完成交付写成影响世界的大事件                  | 仅在结果已完成且影响达到重大阈值时记录世界大事                                   |\n",
       "enabled": true,
       "role": "system"
     },
     {
       "id": "misc-output-v2",
       "name": "杂项输出格式铁律",
-      "content": "【输出格式铁律】\n1. 你的最终输出必须且只能是以下结构：\n<upstore>\n指令1\n指令2\n指令3\n</upstore>\n2. <upstore>标签外严禁任何字符（包括解释、道歉、注释）。\n3. 指令必须一行一条，禁止把两条或多条指令压在同一行。\n4. `timeLocation.weather = \"天气描述\"` 必须独占一整行，行尾不得追加 addWorldEvent 或任何其他指令。\n5. 每条 addSmallSummary、addLargeSummary、addWorldEvent、updateWorldEvent、deleteWorldEvent、timeLocation、truths、contractors 指令都必须独占一整行。\n6. 若无任何变化，输出：<upstore></upstore>\n7. 不得输出Markdown代码块。\n",
+      "content": "【输出格式铁律】\n1. 你的最终输出必须且只能是以下结构：\n<upstore>\n指令1\n指令2\n指令3\n</upstore>\n2. <upstore>标签外严禁任何字符（包括解释、道歉、注释）。\n3. 指令必须一行一条，禁止把两条或多条指令压在同一行。\n4. `timeLocation.weather = \"天气描述\"` 必须独占一整行，行尾不得追加 addWorldEvent 或任何其他指令。\n5. 每条 addWorldEvent、updateWorldEvent、deleteWorldEvent、timeLocation、truths、contractors、任务 set/add/de/ringAdvance 指令都必须独占一整行。\n6. 若无任何变化，输出：<upstore></upstore>\n7. 不得输出Markdown代码块。\n",
       "enabled": true,
       "role": "system"
     }

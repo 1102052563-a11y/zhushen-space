@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { webUpdates, webVersion } from '../platform/webUpdates';
 import DiscordAnnounceBar from './DiscordAnnounceBar';
 
 interface StartScreenProps {
+  onUpdates?: () => void;
   paused?: boolean;
   onStart: () => void;
   onContinue: () => void;
@@ -16,7 +18,19 @@ interface StartScreenProps {
 const COVER_W = 1672;
 const COVER_H = 941;
 
-export default function StartScreen({ onStart, onContinue, onSettings, paused }: StartScreenProps) {
+function VersionLink({ open }: { open: () => void }) {
+  const { available, installed } = useSyncExternalStore(webUpdates.subscribe, webUpdates.snapshot, webUpdates.snapshot);
+  return <button type="button" onClick={open}
+    className="inline-flex items-center gap-2 min-h-11 rounded-lg border border-cyan-200/25 bg-slate-950/80 px-3 text-xs text-cyan-100 hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-cyan-300">
+    {webVersion && <span className="font-mono text-slate-300">v{webVersion}</span>}
+    <span aria-live="polite" className={available ? 'text-amber-200' : ''}>
+      {available ? '新版已就绪' : installed ? '版本与更新' : '安装与更新'}
+    </span>
+    <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true"><path d="m4 2 4 4-4 4"/></svg>
+  </button>;
+}
+
+export default function StartScreen({ onStart, onContinue, onSettings, paused, onUpdates }: StartScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [motion, setMotion] = useState(false);
   useEffect(() => {
@@ -120,7 +134,7 @@ export default function StartScreen({ onStart, onContinue, onSettings, paused }:
   }, [animate]);
 
   return (
-    <div data-cover-paused={!animate || undefined} className="h-screen w-screen bg-black grid place-items-center max-lg:flex max-lg:flex-col overflow-hidden select-none">
+    <div data-cover-paused={!animate || undefined} className="zs-launch h-screen w-screen bg-black grid place-items-center max-lg:flex max-lg:flex-col overflow-hidden max-lg:overflow-y-auto select-none">
       <style>{CSS_ANIM}</style>
 
       {/* 📢 常驻公告栏（固定顶部 · 官方 Discord 频道 · 中英双语）*/}
@@ -211,13 +225,13 @@ export default function StartScreen({ onStart, onContinue, onSettings, paused }:
         </div>
 
         {/* 版本号 */}
-        <div className="absolute z-30 bottom-2 left-3 text-[10px] font-mono text-white/30 tracking-widest">
-          轮回乐园 · V0.0.1
+        <div className="absolute z-30 bottom-2 left-3 landscape:left-[max(3.75rem,env(safe-area-inset-left))] landscape:bottom-[max(.5rem,env(safe-area-inset-bottom))] text-[11px] text-white/65">
+          {onUpdates ? <VersionLink open={onUpdates}/> : <>轮回乐园 {webVersion && '· v' + webVersion}</>}
         </div>
       </div>
 
       {/* 手机端：封面在上 + 按钮在下方深色区（桌面 lg: 隐藏，桌面用上方封面内的右侧浮层按钮）*/}
-      <div className="lg:hidden flex-1 w-full flex flex-col items-center justify-center gap-4 bg-gradient-to-b from-[#0a0e18] to-[#02040a]">
+      <div className="zs-cover-controls lg:hidden flex-1 w-full flex flex-col items-center justify-center gap-4 bg-gradient-to-b from-[#0a0e18] to-[#02040a]">
         <div className="w-[80%] max-w-xs flex flex-col gap-4">
           <CoverButton src="/btn-start.webp" label="开始游戏" onClick={onStart} delay={0} />
           <CoverButton src="/btn-continue.webp" label="读取存档" onClick={onContinue} delay={0.5} />
@@ -261,8 +275,17 @@ function CoverButton({
 }
 
 const CSS_ANIM = `
+.zs-launch { height: 100dvh; }
+.zs-cover-controls { padding-bottom: env(safe-area-inset-bottom); }
 .zs-cover { width: min(100vw, calc(100vh * ${COVER_W} / ${COVER_H})); height: min(100vh, calc(100vw * ${COVER_H} / ${COVER_W})); }
 @media (max-width: 1023px){ .zs-cover { width: 100vw; height: auto; aspect-ratio: ${COVER_W} / ${COVER_H}; max-height: 58vh; flex: 0 0 auto; } }
+@media (max-width: 1023px) and (orientation: landscape) {
+  .zs-launch { flex-direction: row; }
+  .zs-cover { width: 63%; height: 100%; max-height: none; }
+  .zs-cover-controls { padding-top: calc(42px + env(safe-area-inset-top)); padding-right: env(safe-area-inset-right); }
+  .zs-cover-controls > div { gap: 4px; width: min(94%, 68dvh); }
+  .zs-return { right: auto; left: max(.75rem, env(safe-area-inset-left)); }
+}
 @keyframes zsDrift { 0%,100%{transform:scale(1.03) translate(0,0)} 50%{transform:scale(1.05) translate(-0.5%,-0.5%)} }
 @keyframes zsMoon { 0%,100%{opacity:.55;transform:translate(-50%,-50%) scale(1)} 50%{opacity:.85;transform:translate(-50%,-50%) scale(1.07)} }
 @keyframes zsBeam { 0%,100%{opacity:.4} 50%{opacity:.85} }

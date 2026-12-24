@@ -3,6 +3,8 @@ import type { WorldBook, WorldBookEntry } from '../store/settingsStore';
 interface ScanOptions {
   homeBare?: string;
   when?: (entry: WorldBookEntry) => boolean;
+  /** 最新到最旧，首项是本次输入。仅有楼层边界的调用才按条目 scanDepth 缩小范围。 */
+  recent?: readonly string[];
 }
 
 // 一个书单共用一棵 Aho–Corasick 字典树。只缓存关键词，不保留正文、玩家输入或条件判断结果。
@@ -125,9 +127,22 @@ function match(nodes: Node[], context: string, size: number) {
 }
 
 /** context 沿用调用方已转小写的匹配文本。按原书单和条目次序返回，排序和深度注入由调用方处理。 */
-export function scanWorldBooks(books: readonly WorldBook[], context: string, { homeBare, when }: ScanOptions = {}): WorldBookEntry[] {
+export function scanWorldBooks(books: readonly WorldBook[], context: string, { homeBare, when, recent }: ScanOptions = {}): WorldBookEntry[] {
   const plan = planFor(books);
   const hits = plan.trie?.size ? match(plan.trie.nodes, context, plan.trie.size) : undefined;
+  // 条目间共用同一深度的窗口。没有单独指定深度的条目仍查原索引。
+  const windows = new Map<number, string>();
+  function byKey(entry: WorldBookEntry, row: number) {
+    let text = context;
+    const n = entry.scanDepth;
+    if (recent && n != null && Number.isSafeInteger(n) && n >= 0) {
+      const depth = Math.min(n, recent.length);
+      if (!depth) return false;
+      text = windows.get(depth) ?? recent.slice(0, depth).join(' ').toLowerCase();
+      windows.set(depth, text);
+    } else if (hits && row < hits.length) return !!hits[row];
+    return keywords(entry)?.some(k => typeof k === 'string' && k && text.includes(k.toLowerCase()));
+  }
   const home = homeBare && homeBare + '乐园';
   const out: WorldBookEntry[] = [];
   let i = 0;
@@ -137,9 +152,7 @@ export function scanWorldBooks(books: readonly WorldBook[], context: string, { h
       const row = i++;
       // random: 等条件按原顺序每轮求值，即使该条目未命中关键词。
       if (!entry.enabled || (when && !when(entry))) continue;
-      const byKey = hits && row < hits.length ? hits[row]
-        : keywords(entry)?.some(k => typeof k === 'string' && k && context.includes(k.toLowerCase()));
-      if (entry.constant || byKey ||
+      if (entry.constant || byKey(entry, row) ||
         (home && (entry.comment || '').endsWith(home))) out.push(entry);
     }
   }

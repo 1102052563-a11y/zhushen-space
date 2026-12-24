@@ -3,6 +3,7 @@
 // 正文配图：App.genStoryImagesFor 的 charLine 追加 outfitRosterLine；
 // 漫画：comic.buildRoster 追加 outfitRosterLine（分镜外观锁直接引用钦定穿搭）。
 // 正文闭环：promptInjections.buildOutfitInjection 注入 <钦定穿搭>；AI 经 <state> `outfit.<id>=名` 换装（applyOutfitCommand）。
+import { canSendReferences, type ImgService } from '../store/imageGenStore';
 import { useOutfits, type OutfitRecord } from '../store/outfitStore';
 import { useNpc } from '../store/npcStore';
 import { outfitImageKey } from './outfitImages';
@@ -18,8 +19,9 @@ export function activeOutfit(charId?: string): OutfitRecord | null {
 /** 穿搭参考图在 imageDb 里的 key（实现移居 systems/outfitImages——内存缓存模块作单一权威源；此处转发导出，旧调用点 import 路径不变）。 */
 export { outfitImageKey };
 
-/** 该角色激活穿搭的参考图（立绘/配图 chatimg 线随请求发送；无钦定/无图返回 []）。 */
-export async function outfitRefImages(charId?: string): Promise<string[]> {
+/** 该角色激活穿搭的参考图（只在服务允许时读取；无钦定/无图返回 []）。 */
+export async function outfitRefImages(charId: string, service: ImgService): Promise<string[]> {
+  if (!canSendReferences(service)) return [];
   const o = activeOutfit(charId);
   if (!o?.hasImage || !charId) return [];
   try {

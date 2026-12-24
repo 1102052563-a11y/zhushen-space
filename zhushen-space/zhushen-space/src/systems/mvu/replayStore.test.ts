@@ -1,0 +1,108 @@
+import { afterEach, expect, it } from 'vitest';
+import { gameStorage } from '../../platform/gameStorage';
+import { useMisc } from '../../store/miscStore';
+import type { ChatMessage } from '../chatMessage';
+import { compressWithMark, decompressMaybe } from '../compressedStorage';
+import { createNarrativeState } from '../narrativeState';
+import { captureMvuOpening, MVU_REPLAY_KEY } from '../saveManager';
+import { captureContext } from './context';
+import { buildMvuSnapshot } from './snapshot';
+import { clearMvuReplay, resumeMvuReplay, saveMvuReplay } from './replayStore';
+
+const first = useMisc.getState();
+const point = { id: 'slot-a', before: 110 };
+const code = '<UpdateVariable><Analysis>ok</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+function create(opening = false, separate = true) {
+  const src = createNarrativeState();
+  const input = '经过检定的原行动', displayed = '药效生效了。';
+  const turn = opening ? 1 : 111;
+  useMisc.setState({ turnCount: 0 });
+  const base = opening ? captureMvuOpening(input) : undefined;
+  useMisc.setState({ turnCount: turn });
+  const rows: ChatMessage[] = [
+    { id: 1, role: 'user', raw: '我服药', content: '服药', inputImages: ['data:image/png;base64,AA=='] },
+    { id: 2, role: 'assistant', content: displayed, mvu: { replayId: crypto.randomUUID(), code, separate } },
+  ];
+  const { data, rules } = buildMvuSnapshot(input);
+  src.turnCountRef.current = turn;
+  src.lastRawNarrativeRef.current = displayed + (separate ? '' : code);
+  src.lastUserInputRef.current = input;
+  src.savedDrops.current = [{ name: '凝霜石', quantity: 1, category: '宝石', gradeDesc: '白色', tags: [], equipped: false, effect: '防御' }];
+  src.replayAnchor.current = {
+    input, displayed, id: 2, turn, opening: base, point: opening ? undefined : point, mvu: {},
+    mvuBefore: { data, rules, worldBookText: '这轮命中的世界书', context: captureContext(data), facilityGranted: ['止血药'] },
+  };
+  expect(saveMvuReplay(src, rows[0], rows[1].mvu)).toBe(true);
+  const target = createNarrativeState();
+  target.turnCountRef.current = turn;
+  return { rows, src, target, input };
+}
+afterEach(() => {
+  clearMvuReplay();
+  useMisc.setState(first, true);
+});
+
+it.each([true, false])('重新加载后原行动、掉落和世界书只读恢复，独立更新 %s', separate => {
+  const { target, rows, src, input } = create(false, separate);
+  rows[0].inputImages = ['lunhui-img:v1:01234567890123456789012345678901'];
+  expect(resumeMvuReplay(target, rows, point)).toBe(true);
+  expect(target.replayAnchor.current?.mvuBefore).toEqual(src.replayAnchor.current?.mvuBefore);
+  expect(target.lastRawNarrativeRef.current).toBe(src.lastRawNarrativeRef.current);
+  expect(target.lastUserInputRef.current).toBe(input);
+  expect(target.savedDrops.current).toEqual(src.savedDrops.current);
+  expect(target.replayAnchor.current?.mvu?.update).toBe(separate ? code : undefined);
+  expect(decompressMaybe(gameStorage.getItem(MVU_REPLAY_KEY))).not.toContain('data:image/png');
+});
+
+it('同回合另一分支、换楼、编辑行动或正文、旧存档均不借用新档快照', () => {
+  const { rows, target } = create();
+  for (const edit of [
+    (r: ChatMessage[]) => { r[0].raw = '丢掉'; },
+    (r: ChatMessage[]) => { r[0].content = '丢掉'; },
+    (r: ChatMessage[]) => { r[0].inputImages = []; },
+    (r: ChatMessage[]) => { r[1].id++; },
+    (r: ChatMessage[]) => { r[1].content += '编辑'; },
+    (r: ChatMessage[]) => { r[1].mvu!.code += '编辑'; },
+    (r: ChatMessage[]) => { r[1].mvu!.replayId = 'branch-b'; },
+    (r: ChatMessage[]) => { delete r[1].mvu!.replayId; },
+  ]) {
+    const copy = structuredClone(rows);
+    edit(copy);
+    expect(resumeMvuReplay(target, copy, point)).toBe(false);
+  }
+  for (const other of [null, undefined, { ...point, id: 'slot-b' }, { ...point, before: 105 }])
+    expect(resumeMvuReplay(target, rows, other)).toBe(false);
+  target.turnCountRef.current++;
+  expect(resumeMvuReplay(target, rows, point)).toBe(false);
+  expect(target.replayAnchor.current).toBeNull();
+  expect(target.lastUserInputRef.current).toBe('');
+  expect(target.lastRawNarrativeRef.current).toBe('');
+});
+
+it('压缩记录丢失、截断或被覆盖时不改变现有进度', () => {
+  const { target, rows } = create();
+  target.lastRawNarrativeRef.current = '原文';
+  create();
+  expect(resumeMvuReplay(target, rows, point)).toBe(false);
+  for (const bad of ['LZ损坏', '{}', compressWithMark('{"version":1}')]) {
+    gameStorage.setItem(MVU_REPLAY_KEY, bad);
+    expect(resumeMvuReplay(target, rows, point)).toBe(false);
+  }
+  clearMvuReplay();
+  expect(resumeMvuReplay(target, rows, point)).toBe(false);
+  expect(target.lastRawNarrativeRef.current).toBe('原文');
+});
+
+it('首轮不递归，不能用被篡改的开局快照覆盖当前进度', () => {
+  create();
+  const { target, rows } = create(true);
+  const v = JSON.parse(decompressMaybe(gameStorage.getItem(MVU_REPLAY_KEY))!);
+  expect(v.opening.stores).not.toHaveProperty(MVU_REPLAY_KEY);
+  expect(resumeMvuReplay(target, rows)).toBe(true);
+  v.opening.stores['drpg-settings'] = '{}';
+  gameStorage.setItem(MVU_REPLAY_KEY, compressWithMark(JSON.stringify(v)));
+  const other = createNarrativeState();
+  other.turnCountRef.current = 1;
+  expect(resumeMvuReplay(other, rows)).toBe(false);
+  expect(other.replayAnchor.current).toBeNull();
+});

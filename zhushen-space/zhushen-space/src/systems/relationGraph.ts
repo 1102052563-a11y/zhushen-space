@@ -327,3 +327,72 @@ const TIER_NODE_COLOR: string[] = [
 export function tierColor(tierIdx: number): string {
   return TIER_NODE_COLOR[tierIdx] ?? '#64748b';
 }
+
+/** 把一次力导向计算得到的相对方位映射到实际画布。小图沿椭圆排布，大图为每个姓名保留独立格位。
+ *  坐标以显示像素为单位，超出画布的部分由视图统一缩放，避免分别拉伸头像或让标签重叠。 */
+export function fitRelationGraph(nodes: RelNode[], seed: Record<string, LayoutPoint>, width: number, height: number, center: string) {
+  const w = Math.max(224, width), h = Math.max(190, height);
+  const focus = nodes.find(n => n.id === center) ?? nodes[0];
+  const points = new Map<string, LayoutPoint>();
+  const around = nodes.filter(n => n !== focus);
+  const cx = w / 2, cy = h / 2 - 9;
+  if (!focus) return { points, width: w, height: h };
+  points.set(focus.id, { x: cx, y: cy });
+  const count = around.length;
+  if (!count) return { points, width: w, height: h };
+  if (count === 1) {
+    const dx = w < h ? 0 : Math.min(w * .235, 170);
+    const dy = w < h ? Math.min(h * .23, 120) : 0;
+    points.set(focus.id, { x: cx - dx, y: cy - dy });
+    points.set(around[0].id, { x: cx + dx, y: cy + dy });
+    return { points, width: w, height: h };
+  }
+  const origin = seed[focus.id] ?? { x: 0, y: 0 };
+  const angle = (id: string) => {
+    const p = seed[id];
+    return p ? Math.atan2(p.y - origin.y, p.x - origin.x) : 0;
+  };
+  if (count <= 14) {
+    const rx = Math.min(w / 2 - 49, w * .39), ry = Math.min(h / 2 - 55, h * .38);
+    const ring = around.slice().sort((a, b) => angle(a.id) - angle(b.id));
+    const start = count === 2 && w < h ? -Math.PI / 2 : count % 2 ? -Math.PI / 2 : -Math.PI;
+    for (const phase of [0, .5, .25, .75]) {
+      const slots = ring.map((_, i) => {
+        const a = start + (i + phase) * 2 * Math.PI / count;
+        return { x: cx + rx * Math.cos(a), y: cy + ry * Math.sin(a) };
+      });
+      const all = [...slots, { x: cx, y: cy }];
+      if (all.some((a, i) => all.some((b, j) => i < j && Math.abs(a.x - b.x) < 88 && Math.abs(a.y - b.y) < 86))) continue;
+      ring.forEach((n, i) => points.set(n.id, slots[i]));
+      return { points, width: w, height: h };
+    }
+  }
+  // 取奇数行列使中心独占一格，优先保证字号，再减少空格。按力导向位置就近分配。
+  let columns = 3, rows = 3, best = Infinity;
+  for (let cols = 3; cols <= Math.max(3, Math.ceil(nodes.length / 3) + 1); cols += 2) {
+    const lines = Math.max(3, Math.ceil(nodes.length / cols) | 1);
+    const cost = Math.max(cols * 90 / w, lines * 88 / h) + .12 * (cols * lines / nodes.length - 1);
+    if (cost < best) { columns = cols; rows = lines; best = cost; }
+  }
+  const vw = Math.max(w, columns * 90), vh = Math.max(h, rows * 88);
+  const middle = { x: vw / 2, y: vh / 2 - 9 };
+  points.set(focus.id, middle);
+  const slots: LayoutPoint[] = [];
+  for (let y = 0; y < rows; y++) for (let x = 0; x < columns; x++) {
+    if (x === (columns - 1) / 2 && y === (rows - 1) / 2) continue;
+    slots.push({ x: (x + .5) * vw / columns, y: (y + .5) * vh / rows - 9 });
+  }
+  for (const n of around) {
+    let pick = 0;
+    const p = seed[n.id];
+    if (p) {
+      let nearest = Infinity;
+      for (let i = 0; i < slots.length; i++) {
+        const d = (slots[i].x / vw - p.x / 900) ** 2 + (slots[i].y / vh - p.y / 900) ** 2;
+        if (d < nearest) { nearest = d; pick = i; }
+      }
+    }
+    points.set(n.id, slots.splice(pick, 1)[0]);
+  }
+  return { points, width: vw, height: vh };
+}

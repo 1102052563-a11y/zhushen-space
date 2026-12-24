@@ -94,12 +94,12 @@ export default function AttrTalentPicker({
   );
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-      <div className="w-full max-w-2xl max-h-[88dvh] flex flex-col rounded-2xl border border-god/30 bg-void shadow-[0_0_70px_rgba(0,0,0,0.85)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-gradient-to-b from-panel to-void">
+    <div data-sheet-veil="" className="fixed inset-0 z-[95] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+      <div data-sheet="AttrTalentPicker" className="w-full max-w-2xl max-h-[88dvh] flex flex-col rounded-2xl border border-god/30 bg-void shadow-[0_0_70px_rgba(0,0,0,0.85)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-gradient-to-b from-panel to-void">
           <span className="text-xl">🌟</span>
           <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-god flex items-center gap-2 flex-wrap">
+            <div data-sheet-title="" className="text-sm font-bold text-god flex items-center gap-2 flex-wrap">
               {isReal ? `真实${attrLabel}` : attrLabel}·里程碑 {milestone} —— {isReal ? '觉醒逆天天赋' : '淬炼属性天赋'}
               <span className={`text-[11px] font-mono font-bold px-1.5 py-0.5 rounded border ${gradeCls}`}>
                 {isReal ? '真实属性档' : '普通属性档'} · {grade}
@@ -115,7 +115,7 @@ export default function AttrTalentPicker({
                 : '普通属性档 · 强力但克制的 A 级天赋（四阶起「真实属性」方觉醒质变级逆天被动）'}
             </div>
           </div>
-          <button onClick={onClose} disabled={loading} className="shrink-0 text-dim/50 hover:text-blood text-lg disabled:opacity-40">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} disabled={loading} className="shrink-0 text-dim/50 hover:text-blood text-lg disabled:opacity-40">✕</button>
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">

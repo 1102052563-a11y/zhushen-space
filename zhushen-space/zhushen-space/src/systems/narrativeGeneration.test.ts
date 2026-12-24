@@ -1,0 +1,280 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import type { ChatMessage } from './chatMessage';
+import { anchorHash } from './turnFingerprint';
+import { narrativeCheckpoints } from './narrativeCheckpoint';
+import { runNarrativeGeneration, type NarrativeRequest } from './narrativeGeneration';
+import * as transport from './narrativeRequest';
+import { NarrativeTimer } from './narrativeTiming';
+import { TurnManager } from './turnManager';
+import * as chat from './chatDb';
+import { apiDebugLog } from './apiDebugLog';
+import { generationLog } from './generationDiagnostics';
+import { insertMvuPrompt } from './mvu/narrative';
+import { storyRefusalReason } from './mvu/refusal';
+import { splitMvuRequest } from './mvu/request';
+import { useSettings } from '../store/settingsStore';
+import * as api from './apiChat';
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+function setup(retry = false) {
+  let rows: ChatMessage[] = [{ id: 3, role: 'user', content: '向北' }];
+  const anchor = { anchorId: 3, floorId: 4, turnCount: 2, presetName: '', draftKey: 'draft' };
+  const request: NarrativeRequest = {
+    ac: new AbortController(), apiChain: [], outMessages: [], useStream: true, prefilledOpenThink: false,
+    isOutline: false, narrateOnly: false, narrLogId: 10, timing: new NarrativeTimer(),
+    checkpoint: retry ? {
+      meta: { ...anchor, id: 'retry', revision: 2, updatedAt: 1 },
+      snapshot: { ...anchor, schema: 1, userText: '向北', anchorHash: anchorHash(rows[0]),
+        messages: [{ role: 'system', content: '规则' }], stream: true, prefilledOpenThink: false },
+    } : undefined,
+  };
+  let pending = request.checkpoint?.meta.id;
+  const session = {
+    rows: () => rows, turn: () => 2, nextId: vi.fn(() => 4), pendingId: () => pending,
+    pause: vi.fn(), beginCommit: vi.fn(), clearPending: vi.fn(() => { pending = undefined; }),
+    setCanPauseNarrative: vi.fn(), setNarrativePhase: vi.fn(), setRawResponse: vi.fn(),
+    setMessages: (fn: (value: ChatMessage[]) => ChatMessage[]) => { rows = fn(rows); },
+    resetImages: vi.fn(), queueImages: vi.fn(), stopAutoAdvance: vi.fn(), filter: (text: string) => text,
+    publish: vi.fn<Parameters<typeof runNarrativeGeneration>[1]['publish']>((parsed, _target, done) => {
+      done(parsed.text);
+      return parsed.text;
+    }),
+  };
+  vi.spyOn(apiDebugLog, 'finish').mockImplementation(() => {});
+  const flush = vi.spyOn(chat, 'flushChatWrites').mockResolvedValue(undefined);
+  const finish = vi.spyOn(narrativeCheckpoints, 'finish').mockResolvedValue(undefined);
+  const discard = vi.spyOn(narrativeCheckpoints, 'discard').mockResolvedValue(undefined);
+  vi.spyOn(transport, 'sendNarrativeRequest').mockResolvedValue({
+    response: new Response('data'), protocol: 'openai', model: 'test',
+  });
+  const read = vi.spyOn(transport, 'readNarrativeReply').mockImplementation(async (_, { preview }) => {
+    preview?.('山路');
+    preview?.('山路');
+    return { raw: '山路尽头', reply: '山路尽头', aborted: false, usage: undefined };
+  });
+  return { request, session, flush, finish, discard, read, run: () => runNarrativeGeneration(request, session) };
+}
+
+it('MVU 中断重试沿用原提示词，流式半截和完整更新块均不进入气泡', async () => {
+  const { run, session, read, request } = setup(true);
+  const messages = insertMvuPrompt([{ role: 'system', content: '规则' }, { role: 'user', content: '问路' }]);
+  request.checkpoint!.snapshot.messages = messages;
+  const raw = '越过山岭。<UpdateVariable><Analysis>No changes.</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+  read.mockImplementationOnce(async (_, { preview }) => {
+    for (const partial of ['越过山岭。<Upda', raw.slice(0, -31), raw]) {
+      preview?.(partial);
+      expect(session.rows().at(-1)?.content).toBe('越过山岭。');
+    }
+    return { raw, reply: raw, aborted: false, usage: undefined };
+  });
+  await run();
+  expect(session.publish.mock.calls[0][0]).toMatchObject({ text: raw, mvu: { prompt: messages[1].content } });
+});
+
+it.each([true, false])('MVU 拒答保留原回复和重试点，成功重试后只结算一次，独立请求 %s', async separate => {
+  const { run, session, read, request, finish, discard } = setup(true);
+  const messages = insertMvuPrompt([{ role: 'system', content: '规则' }, { role: 'user', content: '向北' }], '向北', separate);
+  request.checkpoint!.snapshot.messages = messages;
+  const ep = { ...useSettings.getState().api, baseUrl: 'variable', apiKey: 'test-only' };
+  const split = splitMvuRequest(messages, '向北', separate ? [ep] : undefined);
+  request.outMessages = split.story;
+  request.mvu = true;
+  request.mvuUpdate = split.mvuUpdate;
+  const code = '<UpdateVariable><Analysis>OK</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+  const variable = vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ content: code, api: ep });
+  const refusal = '抱歉，我无法回应这个请求或按此设定生成内容。';
+  read.mockImplementationOnce(async (_, { preview }) => {
+    preview?.(refusal);
+    return { raw: refusal, reply: refusal, aborted: false, usage: undefined };
+  });
+  await expect(run()).rejects.toThrow(storyRefusalReason);
+  expect(generationLog.snapshot()[0]).toMatchObject({
+    label: '正文生成', stage: '响应', reply: refusal, problem: expect.stringContaining('未另行请求变量'),
+  });
+  expect(variable).not.toHaveBeenCalled();
+  expect(session.beginCommit).not.toHaveBeenCalled();
+  expect(session.publish).not.toHaveBeenCalled();
+  expect(session.pendingId()).toBe('retry');
+  expect(finish).not.toHaveBeenCalled();
+  expect(discard).not.toHaveBeenCalled();
+  const raw = '山路尽头。' + (separate ? '' : code);
+  read.mockResolvedValueOnce({ raw, reply: raw, aborted: false, usage: undefined });
+  await expect(run()).resolves.toBe(raw);
+  expect(variable).toHaveBeenCalledTimes(separate ? 1 : 0);
+  expect(session.publish).toHaveBeenCalledOnce();
+  expect(session.pendingId()).toBeUndefined();
+  expect(finish).toHaveBeenCalledOnce();
+});
+
+it.each(['success', 'failed', 'cancel'] as const)('独立 MVU 等正文完成才发变量请求，不带旧楼或正文里的代码 %s', async outcome => {
+  const { run, session, read, request, finish } = setup(true);
+  const messages = insertMvuPrompt([{ role: 'system', content: '旧楼' }, { role: 'user', content: '向北' }], '向北', true);
+  request.checkpoint!.snapshot.messages = messages;
+  const ep = { ...useSettings.getState().api, baseUrl: 'variable', apiKey: 'test-only' };
+  const split = splitMvuRequest(messages, '向北', [ep]);
+  request.outMessages = split.story;
+  request.mvu = true;
+  request.mvuUpdate = split.mvuUpdate;
+  expect(split.story[1].content).toContain('<status_current_variable>');
+  expect(split.story[1].content).not.toContain('JSONPatch');
+  const code = '<UpdateVariable><Analysis>OK</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+  const raw = '<think>草稿</think>越过山岭。<UpdateVariable>误出</UpdateVariable>';
+  read.mockResolvedValueOnce({ raw, reply: raw, aborted: false, usage: undefined });
+  const variable = vi.spyOn(api, 'apiChatFallback').mockImplementation(async () => {
+    expect(finish).not.toHaveBeenCalled();
+    if (outcome === 'failed') throw Error('HTTP 401 test-only');
+    if (outcome === 'cancel') request.ac.abort();
+    return { content: code, api: ep };
+  });
+  if (outcome === 'cancel') {
+    await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+    expect(session.publish).not.toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();
+    return;
+  }
+  await run();
+  expect(variable).toHaveBeenCalledExactlyOnceWith([ep], expect.arrayContaining([
+    { role: 'system', content: expect.stringContaining(messages[1].content) },
+    { role: 'user', content: '<past_observe>\n' + JSON.stringify({ 玩家行动: '向北', 本轮正文: '越过山岭。' }) + '\n</past_observe>' },
+  ]), expect.objectContaining({ requireContent: true, preExpanded: true, signal: request.ac.signal }));
+  expect(transport.sendNarrativeRequest).toHaveBeenCalledOnce();
+  expect(finish).toHaveBeenCalledOnce();
+  const { mvu } = session.publish.mock.calls[0][0];
+  expect(mvu?.update).toBe(outcome === 'failed' ? '' : code);
+  expect(mvu?.pending).toBe(outcome === 'failed' ? '独立 MVU 接口未返回有效内容（HTTP 401）' : undefined);
+});
+
+it('同号回退后迟到的流式预览和正式结果均失效', async () => {
+  const { run, session, read, request } = setup();
+  let live = true;
+  request.current = () => live;
+  read.mockImplementationOnce(async (_, { preview }) => {
+    live = false;
+    preview?.('迟到的旧楼层');
+    return { raw: '旧正文', reply: '旧正文', aborted: false, usage: undefined };
+  });
+  await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(session.queueImages).not.toHaveBeenCalled();
+  expect(session.rows().at(-1)?.content).not.toContain('旧楼层');
+  expect(session.publish).not.toHaveBeenCalled();
+});
+
+it('检查点确认落盘期间切换进度，不会清除其他回合的检查点或发布旧正文', async () => {
+  const { run, session, finish, request } = setup(true);
+  let live = true;
+  request.current = () => live;
+  finish.mockImplementationOnce(async () => { live = false; });
+  await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(session.clearPending).not.toHaveBeenCalled();
+  expect(session.stopAutoAdvance).not.toHaveBeenCalled();
+  expect(session.publish).not.toHaveBeenCalled();
+});
+
+it('普通流式只派发内容有变化的预览，成稿只结算一次', async () => {
+  const { run, session } = setup();
+  expect(await run()).toBe('山路尽头');
+  expect(session.queueImages).toHaveBeenCalledOnce();
+  expect(session.publish).toHaveBeenCalledOnce();
+  expect(session.publish.mock.calls[0][1].ownsPreview?.(session.rows()[1])).toBe(true);
+  expect(session.setNarrativePhase).toHaveBeenLastCalledWith('');
+});
+
+it('细纲走专用预览，不落楼层也不触发图片或正式结算', async () => {
+  const { run, session, request } = setup();
+  request.isOutline = request.narrateOnly = true;
+  request.onDelta = vi.fn();
+  expect(await run()).toBe('山路尽头');
+  expect(request.onDelta).toHaveBeenCalledWith('山路');
+  expect(session.rows()).toHaveLength(1);
+  expect(session.queueImages).not.toHaveBeenCalled();
+  expect(session.publish).not.toHaveBeenCalled();
+});
+
+it('检查点恢复先写对话再核销票据，复用原楼层，不派发逐段图片', async () => {
+  const { run, session, flush, finish } = setup(true);
+  await run();
+  expect(flush).toHaveBeenCalledBefore(session.beginCommit);
+  expect(session.beginCommit).toHaveBeenCalledBefore(finish);
+  expect(finish).toHaveBeenCalledBefore(session.clearPending);
+  expect(session.clearPending).toHaveBeenCalledBefore(session.publish);
+  expect(session.nextId).not.toHaveBeenCalled();
+  expect(session.queueImages).not.toHaveBeenCalled();
+});
+
+it('对话落盘期间原检查点被替换，不进入结算也不尝试核销旧票据', async () => {
+  const { run, session, flush, finish } = setup(true);
+  flush.mockImplementationOnce(async () => { session.pendingId = () => undefined; });
+  await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(session.beginCommit).not.toHaveBeenCalled();
+  expect(finish).not.toHaveBeenCalled();
+  expect(session.publish).not.toHaveBeenCalled();
+});
+
+it('检查点核销失败仍可重试，不触发正文与结算', async () => {
+  const { run, session, finish } = setup(true);
+  finish.mockRejectedValueOnce(Error('无法写入'));
+  await expect(run()).rejects.toThrow('无法写入');
+  expect(session.pendingId()).toBe('retry');
+  expect(session.publish).not.toHaveBeenCalled();
+  expect(session.stopAutoAdvance).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])('核销中点停止或暂停不会把正文留在无票据、无成稿的状态，核销成功=%s', async ok => {
+  const { run, request, session, finish, discard } = setup(true);
+  const turns = new TurnManager();
+  session.beginCommit.mockImplementation(() => turns.beginCommit());
+  session.pause.mockImplementation(() => turns.stop('narrative-pause', request.ac));
+  finish.mockImplementationOnce(async () => {
+    session.pause();
+    turns.stop();
+    turns.stopAll();
+    expect(turns.allStopped).toBe(false);
+    expect(request.ac.signal.aborted).toBe(false);
+    if (!ok) throw Error('核销失败');
+  });
+  const generate = () => turns.generate(ac => {
+    turns.beginTurn(2, 3);
+    request.ac = ac;
+    return run();
+  });
+  try {
+    if (ok) await generate();
+    else {
+      await expect(generate()).rejects.toThrow('核销失败');
+      expect(session.pendingId()).toBe('retry');
+      expect(session.publish).not.toHaveBeenCalled();
+      await generate();
+    }
+    expect(session.pendingId()).toBeUndefined();
+    expect(session.publish).toHaveBeenCalledOnce();
+    expect(discard).not.toHaveBeenCalled();
+    await turns.generate(async ac => {
+      session.pause(); // 已经结束的任务中心回调，不能误停新请求
+      expect(ac.signal.aborted).toBe(false);
+      turns.stop('narrative-pause');
+      expect(ac.signal.reason).toBe('narrative-pause');
+    });
+  } finally { turns.acknowledge(); }
+});
+
+it.each(['narrative-pause', 'stop'])('%s 在末帧到达时禁止正式结算，仅暂停保留草稿', async reason => {
+  const { run, session, request, read, discard, finish } = setup(true);
+  read.mockImplementation(async (_, { preview }) => {
+    preview?.('前段');
+    request.ac.abort(reason);
+    preview?.('无效迟到帧');
+    return { reply: '前段', raw: '前段', aborted: true, usage: undefined };
+  });
+  if (reason === 'narrative-pause') {
+    await expect(run()).rejects.toThrow('暂停');
+    expect(session.rows().at(-1)).toMatchObject({ narrativeDraft: 'draft', content: '前段' });
+    expect(discard).not.toHaveBeenCalled();
+  } else {
+    await run();
+    expect(session.pendingId()).toBeUndefined();
+    expect(discard).toHaveBeenCalledOnce();
+  }
+  expect(finish).not.toHaveBeenCalled();
+  expect(session.publish).not.toHaveBeenCalled();
+});

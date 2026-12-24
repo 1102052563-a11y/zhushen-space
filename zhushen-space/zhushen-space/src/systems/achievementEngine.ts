@@ -2,8 +2,8 @@
    声明式成就引擎（借鉴 色色灵感状态栏V3.2 的成就目录架构）
    - 目录（achievementCatalog.ts）＝唯一事实源：每条成就声明 metric(ctx)→当前进度值 + target 阈值；
    - 引擎对 AchvCtx（各 store 的纯数值快照）机械求值，达标即经 playerStore.addAchievement 落档（按 id upsert·幂等·可重复调用）；
-   - 纯前端零 API；与既有两条发放通道（AI 叙事解锁、casinoHonors/深渊 等设施发放）并存，id 前缀 cat_ 隔离；
-   - 玩家删除 cat_ 成就后下次扫描会自动补回（条件仍达标＝确定性重授，与 casinoHonors 同语义）。
+   - 纯前端零 API；与AI 叙事解锁并存，id 前缀 cat_ 隔离；
+   - 玩家删除 cat_ 成就后下次扫描会自动补回（条件仍达标＝确定性重授）。
    调用点：App 回合推进兜底簇（sendMessage / reprocessVars）+ AchievementPanel 打开时。
 ════════════════════════════════════════════ */
 import { usePlayer } from '../store/playerStore';
@@ -11,7 +11,6 @@ import { useItems, gradeToNum, isResourcePseudoItem } from '../store/itemStore';
 import { useCharacters } from '../store/characterStore';
 import { useNpc } from '../store/npcStore';
 import { useWorldRecord } from '../store/worldRecordStore';
-import { useAbyss } from '../store/abyssStore';
 import { useTeam } from '../store/adventureTeamStore';
 import { useTerritory } from '../store/territoryStore';
 import { useMisc } from '../store/miscStore';
@@ -54,8 +53,6 @@ export interface AchvCtx {
   worldsVisited: number;   // 踏入过的任务世界实例数
   worldsCleared: number;   // 通关数（summary.状态 含「通关」）
   bestRatingNum: number;   // 最佳通关评价档：E=2 D=3 C=4 B=5 A=6 S=7 SS=8 SSS=9（无=0）
-  abyssDeepest: number;    // 地牢最深层
-  abyssClears: number;     // 地牢通关次数
   teamFounded: number;     // 已建冒险团=1
   teamRankNum: number;     // 团评级：E=1 D=2 C=3 B=4 A=5 S=6 SS=7 SSS=8（未建=0）
   territoryLevel: number;  // 个人基地等级 1~5（未开=0）
@@ -85,7 +82,7 @@ export function emptyCtx(): AchvCtx {
     npcCount: 0, npcDead: 0, trustMax: 0, corruptionMax: 0, trainMax: 0, devMax: 0, pregnantCount: 0,
     orgasmMax: 0, creampieMax: 0, birthMax: 0, trainRosterCount: 0,
     worldsVisited: 0, worldsCleared: 0, bestRatingNum: 0,
-    abyssDeepest: 0, abyssClears: 0, teamFounded: 0, teamRankNum: 0, territoryLevel: 0,
+    teamFounded: 0, teamRankNum: 0, territoryLevel: 0,
     turnCount: 0, achievementCount: 0,
   };
 }
@@ -197,12 +194,6 @@ export function buildAchvCtx(): AchvCtx {
       best = Math.max(best, ratingRank(r?.summary?.综合评价));
     }
     c.worldsCleared = cleared; c.bestRatingNum = best;
-    return 0;
-  }, 0);
-  safe(() => {
-    const m = (useAbyss.getState() as any).meta ?? {};
-    c.abyssDeepest = Number(m.deepestFloor) || 0;
-    c.abyssClears = Number(m.clearsCount) || 0;
     return 0;
   }, 0);
   safe(() => {

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>演练场 · 轮回乐园</title>
+</head><body style="margin:0;background:#090f15;color:#c8d8de">
+<div id="root">正在准备演练场…</div>
+<script>
+/* 在任何游戏模块求值之前隔离存储。演练窗口仅保留当次内存，关闭即丢弃。 */
+for(const key of ['localStorage','sessionStorage']){
+  const data = new Map();
+  const storage = {
+    get length(){return data.size}, clear(){data.clear()},
+    getItem(k){return data.get(String(k))??null}, setItem(k,v){data.set(String(k),String(v))},
+    removeItem(k){data.delete(String(k))},key(i){return [...data.keys()][i]??null}
+  };
+  Object.defineProperty(window,key,{value:storage,configurable:false});
+}
+window.duelMemoryOnly = true;
+</script>
+<script type="module" src="/src/training.tsx"></script></body></html>

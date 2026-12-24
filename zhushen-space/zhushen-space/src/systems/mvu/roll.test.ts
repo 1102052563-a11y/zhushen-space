@@ -1,0 +1,132 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { useSettings } from '../../store/settingsStore';
+import { useVariableMode } from '../../store/variableMode';
+import { useMvuRollFailure } from '../../store/mvuRollFailure';
+import * as api from '../apiChat';
+import * as save from '../saveManager';
+import { createNarrativeState } from '../narrativeState';
+import { createProgressActions } from '../progressActions';
+import { TurnManager } from '../turnManager';
+import type { ChatMessage } from '../chatMessage';
+import type { TurnConfirmation } from '../turnTarget';
+import { readRecalculation } from '../turnReplay';
+import { getResumeFlag, PENDING_REVAR_KEY } from '../resumeFlag';
+import { buildMvuSnapshot } from './snapshot';
+
+const defaults = useSettings.getState();
+const ep = { ...defaults.api, apiKey: 'mock-secret', baseUrl: 'variable', modelId: 'mock' };
+const previous = '<UpdateVariable><Analysis>Old</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+const code = previous.replace('Old', 'New');
+afterEach(() => {
+  vi.restoreAllMocks();
+  useSettings.setState(defaults, true);
+  useVariableMode.getState().setMode('standard');
+  useMvuRollFailure.setState({ failure: undefined });
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+function setup(opening?: 'same' | 'edited') {
+  useSettings.setState({ mvuUseSharedApi: false, mvuApi: ep });
+  useVariableMode.getState().setMode('mvu');
+  const state = createNarrativeState();
+  const turns = new TurnManager();
+  const row: ChatMessage = { id: 6, role: 'assistant', content: '抵达山顶。', choices: ['向北'], mvu: { code: previous } };
+  const rows: ChatMessage[] = [{ id: 5, role: 'user', content: '登山' }, row];
+  const point = { id: 'undo-3', before: 2 };
+  state.lastUserInputRef.current = '登山';
+  state.lastRawNarrativeRef.current = row.content + previous;
+  state.turnCountRef.current = 3;
+  const before = buildMvuSnapshot('登山');
+  before.data = { ...before.data, 测试: '行动前的独有值' };
+  const world = '山峰的原始规则';
+  state.replayAnchor.current = { id: 6, turn: 3, input: '登山', displayed: row.content, mvu: { world },
+    mvuBefore: { ...before, worldBookText: world }, point };
+  const restoreOpening = vi.fn(async (current: () => boolean, done: () => void) => {
+    expect(current()).toBe(true);
+    done();
+    return true;
+  });
+  if (opening) {
+    state.turnCountRef.current = 1;
+    rows[0] = { ...rows[0], id: 1, content: opening === 'same' ? '登山' : '改过的开局' };
+    Object.assign(state.replayAnchor.current, { turn: 1, point: undefined, opening: { input: '登山', restore: restoreOpening } });
+  }
+  const show = vi.fn<(action: TurnConfirmation | null) => void>();
+  const error = vi.fn();
+  const restore = vi.spyOn(save, 'loadSlot').mockImplementation(async (_, activate) => { activate?.(); return true; });
+  const send = vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ content: code, api: ep });
+  const actions = createProgressActions({
+    state, turns, messagesRef: { current: rows }, ready: () => true, paged: () => false, ensureFull: async () => true,
+    stopAutoAdvance: vi.fn(), setGenError: error, showConfirmation: show,
+    saves: { beforeChange: async () => true, beforeManual: async () => true, beforeUndo: async () => true,
+      turnPoint: { current: point }, manualPoint: { current: point } },
+  });
+  actions.reRollMvu(6);
+  expect(send).not.toHaveBeenCalled();
+  const confirm = show.mock.calls[0][0]!;
+  return { state, turns, row, send, restore, error, confirm, restoreOpening };
+}
+
+it('只请求一次，按行动前变量重算，回退成功后才允许重放原楼与候选代码', async () => {
+  const { confirm, row, send, restore } = setup();
+  confirm.run();
+  confirm.run();
+  await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce());
+  expect(send).toHaveBeenCalledOnce();
+  const [chain, messages] = send.mock.calls[0];
+  expect(chain).toEqual([ep]);
+  expect(messages.some(m => m.content.includes('行动前的独有值'))).toBe(true);
+  expect(messages.filter(m => m.content.includes('山峰的原始规则'))).toHaveLength(1);
+  const observe = messages.find(m => m.role === 'user')!.content;
+  expect(observe).toContain(row.content);
+  expect(observe).not.toContain('Old');
+  const raw = getResumeFlag(PENDING_REVAR_KEY)!;
+  expect(raw).not.toContain(ep.apiKey);
+  expect(raw).not.toContain('行动前的独有值');
+  expect(readRecalculation(raw, 2)).toMatchObject({
+    input: '登山', narrative: row.content + previous, mvu: { world: '山峰的原始规则', reroll: { code, content: row.content, choices: row.choices } },
+  });
+});
+
+it.each(['网络', '坏代码', '换回合', '停止', '编辑'] as const)('重 Roll 失败保留原楼，不发生回退 · %s', async reason => {
+  const { confirm, turns, state, row, send, restore } = setup();
+  if (reason === '编辑') row.content = '另一段';
+  send.mockImplementation(async () => {
+    if (reason === '网络') throw Error('HTTP 500 ' + ep.apiKey);
+    if (reason === '换回合') state.invalidateReplay();
+    if (reason === '停止') turns.stop();
+    return { content: reason === '坏代码' ? '<UpdateVariable>半截' : code, api: ep };
+  });
+  confirm.run();
+  await vi.waitFor(() => expect(turns.busy).toBe(false));
+  expect(send).toHaveBeenCalledTimes(reason === '编辑' ? 0 : 1);
+  expect(restore).not.toHaveBeenCalled();
+  expect(getResumeFlag(PENDING_REVAR_KEY)).toBeNull();
+  expect(row.mvu?.code).toBe(previous);
+  const failure = useMvuRollFailure.getState().failure;
+  if (reason === '坏代码') expect(failure?.code).toBe('<UpdateVariable>半截');
+  if (reason === '网络') expect(failure?.reason).not.toContain(ep.apiKey);
+});
+
+it('开局重 Roll 只使用本局快照，重放不带普通回退点和整份存档', async () => {
+  const { confirm, send, restore, restoreOpening } = setup('same');
+  confirm.run();
+  await vi.waitFor(() => expect(restoreOpening).toHaveBeenCalledOnce());
+  expect(send).toHaveBeenCalledOnce();
+  expect(restore).not.toHaveBeenCalled();
+  const raw = getResumeFlag(PENDING_REVAR_KEY)!;
+  expect(raw).not.toContain('undo-3');
+  expect(raw).not.toContain('行动前的独有值');
+  expect(readRecalculation(raw, 0)).toMatchObject({ input: '登山', user: { content: '登山' }, mvu: { reroll: { code } } });
+});
+
+it('开场白无法和快照匹配时不消耗请求，也不回退', async () => {
+  const { confirm, send, restore, restoreOpening, turns } = setup('edited');
+  confirm.run();
+  await vi.waitFor(() => expect(turns.busy).toBe(false));
+  expect(send).not.toHaveBeenCalled();
+  expect(restore).not.toHaveBeenCalled();
+  expect(restoreOpening).not.toHaveBeenCalled();
+  expect(getResumeFlag(PENDING_REVAR_KEY)).toBeNull();
+});

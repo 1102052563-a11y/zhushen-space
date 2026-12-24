@@ -1,35 +1,39 @@
+import { reportGenerationFailure } from '../systems/generationDiagnostics';
+import { TreeWorkspace } from './TreeWorkspace';
 import { useEffect, useState } from 'react';
-import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { useSkillTree, nodeEffectiveGrant, type NodeGrants } from '../store/skillTreeStore';
-import { usePinchPanZoom } from '../systems/usePinchPanZoom';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { SKILL_TIER_CLS, RARITY_CLS, normSkillTier, useCharacters } from '../store/characterStore';
 import {
-  canRankUp, availablePP, potentialBudget, attrDeltaText, treeProgressStats, effectiveTierName,
+  canRankUp, isUnlocked, availablePP, potentialBudget, attrDeltaText, treeProgressStats, effectiveTierName,
   nodeRank, nodeMaxRank, treeAttrDelta, SKILLTREE_TUNING, constellationStatus, coinPerPP,
   expressBranchIds, ownedNameSet, clampRanksToMaxRank,
 } from '../systems/skillTree';
 import { apiChatFallback } from '../systems/apiChat';
 import { lenientJsonParse } from '../systems/stateParser';
 import { SKILL_UPGRADE_PROMPT, STARCORE_GEN_PROMPT, CONSTELLATION_AWAKEN_PROMPT } from '../promptRules';
-import TreeCanvas from './TreeCanvas';
 
 /* 通用：调技能树路由的 AI，输入 system+user，回 JSON（联网搜索失败自动回退）*/
-async function aiJson(systemPrompt: string, userMsg: string): Promise<any> {
+async function aiJson(promptTask: 'starAwaken' | 'starCore', systemPrompt: string, userMsg: string): Promise<any> {
   const ss = useSettings.getState();
   const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
   const chain = resolveApiChain('skilltree', legacy);
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('未配置 AI 接口（设置→综合设置/正文生成）');
   const once = (extra: Record<string, unknown>) => apiChatFallback(chain, [
     { role: 'system', content: systemPrompt }, { role: 'user', content: userMsg },
-  ], { timeoutMs: 150000, extra });
+  ], { promptTask, timeoutMs: 150000, extra });
   const base = { max_tokens: 80000 };   // 思考模型留够 思维链+正文 空间
-  let content: string;
-  try { ({ content } = await once({ ...base, tools: [{ google_search: {} }] })); }
-  catch { ({ content } = await once(base)); }
-  return lenientJsonParse(extractJson(content));
+  let content: string, traceId: number | undefined;
+  try { ({ content, traceId } = await once({ ...base, tools: [{ google_search: {} }] })); }
+  catch { ({ content, traceId } = await once(base)); }
+  const result = lenientJsonParse(extractJson(content));
+  const core = result?.core ?? result;
+  if (promptTask === 'starAwaken' ? !result?.name : !(core?.ptAttr || core?.name)) {
+    reportGenerationFailure({ traceId, reply: content, error: promptTask === 'starAwaken' ? '缺少觉醒奖励名称' : '未收到有效的星核属性或名称' });
+  }
+  return result;
 }
 
 /* 抠 JSON 本体：优先代码块 → 从末尾配平括号取最后一个完整对象(绕开思维链零碎{}) → 兜底首{到末} */
@@ -60,7 +64,6 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const profile = usePlayer((s) => s.profile);
   const parkCoin = useItems((s) => s.currency['乐园币'] ?? 0);
   const [selId, setSelId] = useState<string | undefined>(undefined);
-  const { scrollRef, zoom, grabbing, bind, zoomBy, reset } = usePinchPanZoom();   // 画布平移+缩放（桌面滚轮/拖动 · 手机双指捏合/单指拖）
   const [, force] = useState(0);   // 兑换后强制刷新
   const [upgradingId, setUpgradingId] = useState<string | undefined>(undefined);
   const [upMsg, setUpMsg] = useState('');
@@ -87,7 +90,10 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const b1 = useCharacters((s) => s.characters['B1']);
   const expressBranches = expressBranchIds(tree, ownedNameSet(b1?.skills, b1?.traits));
   const ctx = { level: profile.level, tier: profile.tier, expressBranches, charId: 'B1' };   // 共享潜能池（与副职业树合计）
-  const ranks = prog?.ranks ?? {};
+  const ranks = { ...prog?.ranks };
+  for (const node of tree?.nodes ?? []) {
+    if (node.socket && isUnlocked(prog, node.id)) ranks[node.id] = 1;
+  }
   const availableIds = new Set(
     (tree?.nodes ?? []).filter((n) => canRankUp(tree, n.id, prog, ctx).ok).map((n) => n.id),
   );
@@ -134,12 +140,15 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
     const userMsg = `当前${isSkill ? '技能' : '天赋'}（升级前·完整信息）：\n${JSON.stringify(cur)}\n\n请按【升级铁则】稳健强化它一档：**以打磨现有主特效 + 数值提升为主、保持精简、默认不新增效果、品级与阶位相称**，只输出升级后的 JSON。${reqLine}`;
     const once = (extra?: Record<string, unknown>) => apiChatFallback(chain, [
       { role: 'system', content: SKILL_UPGRADE_PROMPT }, { role: 'user', content: userMsg },
-    ], { timeoutMs: 150000, extra });
-    let content: string;
-    try { ({ content } = await once({ tools: [{ google_search: {} }] })); }
-    catch { ({ content } = await once(undefined)); }   // 接口不支持搜索→回退普通
+    ], { promptTask: 'skillTreeUpgrade', timeoutMs: 150000, extra });
+    let content: string, traceId: number | undefined;
+    try { ({ content, traceId } = await once({ tools: [{ google_search: {} }] })); }
+    catch { ({ content, traceId } = await once(undefined)); }   // 接口不支持搜索→回退普通
     const raw: any = lenientJsonParse(extractJson(content));
-    if (!raw || typeof raw !== 'object' || !(raw.name || cur.name)) return null;
+    if (!raw || typeof raw !== 'object' || !(raw.name || cur.name)) {
+      reportGenerationFailure({ traceId, reply: content, error: '未收到有效的技能升级内容' });
+      return null;
+    }
     raw.name = cur.name;   // 同名=同一技能的升级（防 AI 改名导致技能栏另建）
     return isSkill ? { skill: raw } : { trait: raw };
   };
@@ -152,12 +161,15 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
       setUpgradingId(selNode.id); setUpMsg('技能正在升级中…');
       try {
         const upd = await aiUpgrade(selGrant, upReq.trim() || undefined);
+        if (!tree || useSkillTree.getState().progress.B1 !== prog || useSkillTree.getState().trees[tree.id] !== tree ||
+            useCharacters.getState().characters.B1 !== b1) throw Error('角色或技能树已变更，未扣除潜能点');
         if (upd && useSkillTree.getState().applyNodeUpgrade('B1', selNode.id, upd)) setUpMsg('✓ 升级完成！技能栏已同步');
         else setUpMsg('升级失败（未返回有效内容）');
       } catch (e: any) { setUpMsg('升级失败：' + (e?.message || String(e))); }
       finally { setUpgradingId(undefined); setTimeout(() => setUpMsg(''), 3000); }
     } else {
-      useSkillTree.getState().rankUpNode('B1', selNode.id);   // 普通节点 / 大节点 rank0→1（灌技能，无 API）
+      try { useSkillTree.getState().rankUpNode('B1', selNode.id); }
+      catch (error) { setUpMsg(error instanceof Error ? error.message : '技能树学习失败'); }
     }
     setSelId(selNode.id);
   };
@@ -170,7 +182,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const doSetMaxRank = (n: number) => {
     if (!tree || n === (tree.maxRankOverride ?? 0)) return;
     const label = n >= 1 ? `每个节点 ${n} 次` : `默认（${SKILLTREE_TUNING.maxRankDefault} 次·按节点自带）`;
-    const pre = clampRanksToMaxRank(tree, prog?.ranks, n >= 1 ? n : undefined);
+    const pre = clampRanksToMaxRank(tree, prog?.ranks, n >= 1 ? n : undefined, prog);
     if (pre.clamped && !window.confirm(
       `把可点次数改为「${label}」？\n\n有 ${pre.clamped} 个已点节点超出新上限，点数将被削平；其中小节点退回 ${pre.refund} 潜能点（大节点与洗点同规矩：不退，已习得的技能/天赋保留）。`,
     )) return;
@@ -197,8 +209,10 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
     try {
       const members = (cst.nodeIds || []).map((id: string) => tree!.nodes.find((n) => n.id === id)).filter(Boolean)
         .map((n: any) => { const g = nodeEffectiveGrant(prog, n); return `${n.name}${g.skill ? `(技能:${g.skill.name})` : g.trait ? `(天赋:${g.trait.name})` : ''}`; }).join('、');
-      const raw = await aiJson(CONSTELLATION_AWAKEN_PROMPT, `星座：${cst.name}\n组成节点：${members}\n当前模板奖励：${JSON.stringify(cst.reward ?? {})}\n请炼成更强的觉醒奖励 JSON。`);
+      const raw = await aiJson('starAwaken', CONSTELLATION_AWAKEN_PROMPT, `星座：${cst.name}\n组成节点：${members}\n当前模板奖励：${JSON.stringify(cst.reward ?? {})}\n请炼成更强的觉醒奖励 JSON。`);
       if (raw && typeof raw === 'object' && raw.name) {
+        if (!tree || useSkillTree.getState().progress.B1 !== prog || useSkillTree.getState().trees[tree.id] !== tree ||
+            useCharacters.getState().characters.B1 !== b1) throw Error('角色或星座状态已变更，未写入奖励');
         const reward = (raw.skillType || raw.damage || raw.cooldown || raw.target) ? { skill: raw } : { trait: raw };
         setUpMsg(useSkillTree.getState().applyConstellationReward('B1', cst.id, reward) ? '✓ 觉醒完成！已入技能/天赋栏' : '觉醒失败');
       } else setUpMsg('觉醒失败（未返回有效内容）');
@@ -219,7 +233,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
     }
     setEmbeddingId(selNode.id); setSocketPick(false); setUpMsg('星核炼成 + 脉络生成中…');
     try {
-      const raw = await aiJson(STARCORE_GEN_PROMPT, `物品信息（品级越高，星核与终端技能越强；越低则越弱）：\n${JSON.stringify({ name: item.name, category: item.category, grade: item.gradeDesc, effect: item.effect, affix: item.affix, combatStat: item.combatStat, intro: item.intro })}\n请据此炼成星核 + 终端大节点技能 JSON（效果强度随该物品品级递增）。`);
+      const raw = await aiJson('starCore', STARCORE_GEN_PROMPT, `物品信息（品级越高，星核与终端技能越强；越低则越弱）：\n${JSON.stringify({ name: item.name, category: item.category, grade: item.gradeDesc, effect: item.effect, affix: item.affix, combatStat: item.combatStat, intro: item.intro })}\n请据此炼成星核 + 终端大节点技能 JSON（效果强度随该物品品级递增）。`);
       const c = (raw && typeof raw === 'object') ? (raw.core ?? raw) : null;   // 新格式 raw.core / 兼容旧顶层
       const terminal: NodeGrants = {};
       if (raw?.skill && typeof raw.skill === 'object') terminal.skill = raw.skill;
@@ -239,236 +253,152 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-[95vw] max-h-[94dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden"
-        onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center justify-between p-4 border-b border-edge shrink-0 gap-3">
+    <TreeWorkspace trees={treeList} tree={tree} progress={stats}
+      potential={avail} ranks={ranks} selectedId={selId} availableIds={availableIds} onClose={onClose}
+      onTree={id => { setActiveTree('B1', id); setHlConst(undefined); setUpMsg(''); }}
+      onSelect={id => { setSelId(id); setConfirmUpId(undefined); setUpReq(''); setSocketPick(false); }}
+      status={effTier} notice={upMsg} expressBranches={expressBranches} highlightConstId={hlConst}
+      controls={tree && <>
+        <p>每升一级获得 {SKILLTREE_TUNING.ppPerLevel} 潜能点。核心和终极节点需点满直接前置。{tree.noTierGate && '本树不限阶位。'}
+          {attrDeltaText(treeDelta) && '本树加成 · ' + attrDeltaText(treeDelta)}</p>
+        <div className="path-action-row">
+          <span>升级 {budget} · 额外 {prog?.aiBonusPP ?? 0} · 已用 {prog?.spent ?? 0} · 节点等级 {stats.ranksOwned}/{stats.ranksMax}</span>
+          <button onClick={() => doExchange(1)} disabled={exAffordable < 1}
+            title={'每次兑换后价格递增，当前可兑 ' + exAffordable + ' 点'}>兑换 1 潜能 · {exPrice.toLocaleString()} 乐园币</button>
+          <label className="flex items-center gap-1 text-[12px] font-mono text-dim/60"
+            title="调整每个节点的可点次数。无尽端点和免费节点不受影响。调低上限会退回小节点超出的潜能点。">
+            <span>可点次数</span>
+            <select value={tree.maxRankOverride ?? 0} onChange={(e) => doSetMaxRank(Number(e.target.value))}
+              className="bg-panel2 border border-edge rounded px-1.5 py-1 text-[12px] text-slate-200 outline-none focus:border-god/50">
+              <option value={0}>默认（{SKILLTREE_TUNING.maxRankDefault} 次）</option>
+              <option value={1}>1 次·一点点满</option>
+              <option value={2}>2 次</option>
+              <option value={3}>3 次</option>
+              <option value={5}>5 次</option>
+              <option value={10}>10 次</option>
+            </select>
+          </label>
+          <button onClick={doRespec}>洗点</button>
+        </div>
+      </>}
+      rewards={constStats.length > 0 ? <div className="path-rewards">
+        {constStats.map(c => <div key={c.id}>
+          <button aria-pressed={hlConst === c.id} onClick={() => setHlConst(x => x === c.id ? undefined : c.id)}
+            title={String(c.reward?.skill?.effect || c.reward?.trait?.effect || c.desc || '')}>
+            {c.complete ? '★' : '☆'} {c.name} · {c.lit}/{c.total}
+            <small>{asText(c.reward?.skill?.name || c.reward?.trait?.name || c.desc)}</small>
+          </button>
+          {c.complete && <button onClick={() => doAwaken(c)} disabled={!!awakeningId}>
+            {awakeningId === c.id ? '觉醒中…' : '觉醒'}</button>}
+        </div>)}
+      </div> : null}
+    >
+      {selNode && <>
+        <div className="path-detail-summary">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-lg">🌳</span>
-              <h2 className="text-base font-bold text-slate-100">技能树</h2>
-              {tree && <span className="text-[13px] font-mono text-dim/50">已点 {stats.unlocked}/{stats.total} 节点 · {stats.ranksOwned}/{stats.ranksMax} 点</span>}
-            </div>
-            <p className="text-[13px] text-dim/60 mt-0.5">每个节点可点 <span className="text-slate-300">{tree?.maxRankOverride ?? SKILLTREE_TUNING.maxRankDefault}</span> 次(豆子·可在下方「可点次数」改)，每点花<span className="text-lime-300">潜能点</span>给属性加成；升一级得 {SKILLTREE_TUNING.ppPerLevel} 潜能点。有效阶位 <span className="text-slate-300">{effTier}</span>。{tree?.noTierGate && <span className="text-emerald-300/80"> 本树不限阶位（任意阶位可点）。</span>}</p>
-            {attrDeltaText(treeDelta) && <p className="text-[12px] text-sky-300/80 mt-0.5">本树六维加成：{attrDeltaText(treeDelta)}</p>}
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="text-right">
-              <div className="text-[11px] text-dim/50 font-mono">可用潜能</div>
-              <div className="text-lg font-bold text-lime-300 leading-none">{avail}</div>
-              <div className="text-[10px] text-dim/40 font-mono">升级{budget}·额外{prog?.aiBonusPP ?? 0}·已用{prog?.spent ?? 0}</div>
-            </div>
-            <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono ml-1">✕</button>
-          </div>
-        </header>
-
-        {/* 职业树选择 + 洗点 */}
-        <div className="flex flex-wrap items-center gap-2 max-lg:gap-y-2 px-4 py-2 border-b border-edge/60 shrink-0">
-          <span className="text-[12px] text-dim/60 font-mono">职业树</span>
-          <select
-            value={activeId ?? ''}
-            onChange={(e) => { setActiveTree('B1', e.target.value); setSelId(undefined); }}
-            className="bg-panel2 border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-god/50"
-          >
-            {!treeList.length && <option value="">（暂无职业树，去设置→技能树创建）</option>}
-            {treeList.map((t) => <option key={t.id} value={t.id}>{t.title || t.profession}</option>)}
-          </select>
-          {tree && (
-            <div className="ml-auto flex flex-wrap items-center gap-3 max-lg:ml-0 max-lg:w-full max-lg:justify-end">
-              <div className="hidden sm:flex items-center gap-2">
-                {tree.branches.map((b) => (
-                  <span key={b.id} className="flex items-center gap-1 text-[11px] text-dim/60">
-                    <span className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: b.color }} />{b.name}
-                  </span>
-                ))}
-              </div>
-              <div className="flex items-center gap-1">
-                <button onClick={() => zoomBy(-0.2)} aria-label="缩小" className="w-7 h-7 max-lg:w-9 max-lg:h-9 rounded border border-edge text-dim hover:text-slate-200 font-mono">－</button>
-                <button onClick={reset} className="px-2 h-7 max-lg:h-9 rounded border border-edge text-[11px] font-mono text-dim hover:text-slate-200" title="重置缩放（手机可双指捏合缩放）">{Math.round(zoom * 100)}%</button>
-                <button onClick={() => zoomBy(0.2)} aria-label="放大" className="w-7 h-7 max-lg:w-9 max-lg:h-9 rounded border border-edge text-dim hover:text-slate-200 font-mono">＋</button>
-              </div>
-              <button onClick={() => doExchange(1)} disabled={exAffordable < 1}
-                title={`兑换下一点 = ${exPrice.toLocaleString()} 乐园币（越买越贵：阶位基础价 ×1.25^已兑${exBought}）`}
-                className="text-[12px] font-mono text-amber-300/90 hover:text-amber-200 border border-amber-600/40 rounded px-2 py-1 disabled:opacity-40">
-                ⇄ 兑换潜能点<span className="text-[10px] text-dim/50 ml-1">可兑{exAffordable}</span>
-              </button>
-              <label className="flex items-center gap-1 text-[12px] font-mono text-dim/60"
-                title="本树每个节点可点几次（豆子数）。选「1 次」＝点一次就点满、只有一个豆。无尽端点(∞)与免费的中心/星核位不受影响；调低会削平超出的点数并退回小节点的潜能点。">
-                <span>🫘 可点次数</span>
-                <select value={tree.maxRankOverride ?? 0} onChange={(e) => doSetMaxRank(Number(e.target.value))}
-                  className="bg-panel2 border border-edge rounded px-1.5 py-1 text-[12px] text-slate-200 outline-none focus:border-god/50">
-                  <option value={0}>默认（{SKILLTREE_TUNING.maxRankDefault} 次）</option>
-                  <option value={1}>1 次·一点点满</option>
-                  <option value={2}>2 次</option>
-                  <option value={3}>3 次</option>
-                  <option value={5}>5 次</option>
-                  <option value={10}>10 次</option>
-                </select>
-              </label>
-              <button onClick={doRespec} className="text-[12px] font-mono text-dim/50 hover:text-amber-300 border border-edge rounded px-2 py-1">↺ 洗点</button>
-            </div>
-          )}
-          {upMsg && !selNode && <span className="text-[12px] font-mono text-lime-300 w-full text-right max-lg:text-left">{upMsg}</span>}
-        </div>
-
-        {/* 星座成型奖励：点亮一组节点合拢图案 → 觉醒奖励；点击高亮其节点；成型可 AI 觉醒强化 */}
-        {constStats.length > 0 && (
-          <div className="flex items-center gap-2 px-4 py-1.5 border-b border-edge/40 shrink-0 overflow-x-auto">
-            <span className="text-[11px] font-mono text-amber-300/80 shrink-0">✦ 星座</span>
-            {constStats.map((c) => (
-              <span key={c.id} className="shrink-0 flex items-center gap-1">
-                <button
-                  onMouseEnter={() => setHlConst(c.id)} onMouseLeave={() => setHlConst(undefined)}
-                  onClick={() => setHlConst((x) => x === c.id ? undefined : c.id)}
-                  title={`${c.reward?.skill?.name || c.reward?.trait?.name || '奖励'}：${c.reward?.skill?.effect || c.reward?.trait?.effect || ''}`}
-                  className={`text-[11px] font-mono px-2 py-0.5 rounded border transition-colors ${c.complete
-                    ? 'border-amber-400/60 text-amber-200 bg-amber-500/15'
-                    : (hlConst === c.id ? 'border-amber-400/50 text-amber-200' : 'border-edge text-dim/70 hover:text-slate-200')}`}>
-                  {c.complete ? '★' : '☆'} {c.name} {c.lit}/{c.total}
-                </button>
-                {c.complete && (
-                  <button onClick={() => doAwaken(c)} disabled={!!awakeningId}
-                    className="text-[10px] font-mono px-1.5 py-0.5 rounded border border-fuchsia-500/50 text-fuchsia-200 hover:bg-fuchsia-500/15 disabled:opacity-40">
-                    {awakeningId === c.id ? '觉醒中…' : '✨觉醒'}
-                  </button>
-                )}
+              <span className="text-sm font-bold text-slate-100">{asText(selNode.name)}</span>
+              <span className="text-[11px] px-1.5 py-0.5 rounded border border-edge text-dim/70">
+                {selNode.socket ? '星核镶嵌位' : selNode.sink ? '无尽' : selNode.kind === 'capstone' ? '终极' : selNode.kind === 'major' ? '核心' : selNode.kind === 'medium' ? '中型' : '普通'}
               </span>
-            ))}
-          </div>
-        )}
-
-        <div
-          ref={scrollRef}
-          className={`flex-1 overflow-auto p-3 touch-none ${tree ? (grabbing ? 'cursor-grabbing' : 'cursor-grab') : ''}`}
-          {...(tree ? bind : {})}
-        >
-          {!tree && <div className="text-center text-dim/40 text-sm py-16">还没有职业树。到<button onClick={() => openSettingsPage('skilltree-manager')} className="text-god/80 underline underline-offset-2 hover:text-god mx-0.5">「设置 → 变量管理 → 技能树」</button>里创建或导入一套职业模板。</div>}
-          {tree && (
-            <TreeCanvas
-              tree={tree}
-              ranks={ranks}
-              availableIds={availableIds}
-              mode="play"
-              selectedId={selId}
-              onNodeClick={setSelId}
-              zoom={zoom}
-              heightVh={78}
-              highlightConstId={hlConst}
-              expressBranches={expressBranches}
-            />
-          )}
-        </div>
-
-        {/* 选中节点详情 + 解锁 */}
-        {selNode && (
-          <div className="border-t border-edge p-4 shrink-0 max-h-[38dvh] overflow-y-auto bg-panel2/30">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-sm font-bold text-slate-100">{asText(selNode.name)}</span>
-                  <span className="text-[11px] px-1.5 py-0.5 rounded border border-edge text-dim/70">
-                    {selNode.socket ? '星核镶嵌位' : selNode.sink ? '无尽' : selNode.kind === 'capstone' ? '终极' : selNode.kind === 'major' ? '核心' : selNode.kind === 'medium' ? '中型' : '普通'}
-                  </span>
-                  {!selNode.socket && (
-                  <span className="text-[11px] px-1.5 py-0.5 rounded border border-sky-600/50 text-sky-300 font-mono">
-                    点数 {selRank}{selNode.sink ? '/∞' : `/${selMaxR}`}
-                  </span>)}
-                  {!!selNode.spentGate && !selExpress && <span className="text-[11px] px-1.5 py-0.5 rounded border border-edge text-amber-300/80 font-mono">需累计 {selNode.spentGate} 点</span>}
-                  {selExpress && <span className="text-[11px] px-1.5 py-0.5 rounded border border-amber-400/60 text-amber-200 bg-amber-500/15 font-mono">传承·提前解锁（每点 1）</span>}
-                  {selNode.ptAttr && <span className="text-[11px] text-dim/70">每点 {attrDeltaText(selNode.ptAttr)}{selNode.realAttr ? '（真实属性）' : ''}</span>}
-                </div>
-                {selNode.desc && <p className="text-[13px] text-dim/70 mt-1 leading-relaxed">{asText(selNode.desc)}</p>}
-              </div>
               {!selNode.socket && (
-              <button
-                onClick={() => { if (selIsUpgrade) setConfirmUpId(selNode.id); else doRankUp(); }}
-                disabled={!selChk?.ok || !!upgradingId}
-                className={`shrink-0 px-4 py-1.5 rounded text-[13px] font-mono transition-colors ${(selChk?.ok && !upgradingId)
-                  ? (selIsUpgrade ? 'border border-fuchsia-500/50 text-fuchsia-200 bg-fuchsia-500/10 hover:bg-fuchsia-500/20' : 'border border-lime-500/50 text-lime-300 bg-lime-500/10 hover:bg-lime-500/20')
-                  : 'border border-edge text-dim/40 cursor-not-allowed'}`}
-              >{upgradingId === selNode.id ? '升级中…' : selRank === 0 ? '解锁' : selIsUpgrade ? '⬆ 升级技能' : '＋点一次'} <span className="text-[11px] opacity-70">潜能 {selCost}{selExpress ? '·传承' : ''}</span></button>)}
+              <span className="text-[11px] px-1.5 py-0.5 rounded border border-sky-600/50 text-sky-300 font-mono">
+                点数 {selRank}{selNode.sink ? '/∞' : `/${selMaxR}`}
+              </span>)}
+              {!!selNode.spentGate && !selExpress && <span className="text-[11px] px-1.5 py-0.5 rounded border border-edge text-amber-300/80 font-mono">需累计 {selNode.spentGate} 点</span>}
+              {selExpress && <span className="text-[11px] px-1.5 py-0.5 rounded border border-amber-400/60 text-amber-200 bg-amber-500/15 font-mono">传承·提前解锁（每点 1）</span>}
+              {selNode.ptAttr && <span className="text-[11px] text-dim/70">每点 {attrDeltaText(selNode.ptAttr)}{selNode.realAttr ? '（真实属性）' : ''}</span>}
             </div>
-            {/* 星核镶嵌位 */}
-            {selNode.socket && (
-              <div className="mt-2 space-y-1.5">
-                {!socketActive && <p className="text-[12px] text-amber-400/80">⚠ 需先点亮前置节点，星核位才可用。</p>}
-                {socketCore ? (socketCore.active === false ? (
-                  // 已拆卸：保留脉络链，可装回同物品(免 API)或换新物品(替换链)
-                  <div className="rounded border border-edge bg-void/40 px-2.5 py-1.5">
-                    <div className="text-[13px] text-dim/70">💤 已拆卸：「{socketCore.name}」<span className="text-[11px] text-dim/50 ml-2">脉络链已保留</span></div>
-                    <div className="flex items-center gap-2 mt-1 flex-wrap">
-                      <button onClick={() => { useSkillTree.getState().reactivateSocket('B1', selNode.id); force((x) => x + 1); }}
-                        className="text-[11px] font-mono text-fuchsia-200 border border-fuchsia-500/50 rounded px-2 py-0.5 hover:bg-fuchsia-500/15">↺ 装回「{socketCore.itemName}」</button>
-                      <button onClick={() => setSocketPick(true)} disabled={!socketActive || !!embeddingId}
-                        className="text-[11px] font-mono text-dim/70 border border-edge rounded px-2 py-0.5 hover:text-fuchsia-200 disabled:opacity-40">💠 换新物品</button>
-                      <button onClick={() => { if (window.confirm('彻底移除星核 + 脉络链？(物品不返还、已点点数清空)')) { useSkillTree.getState().clearSocket('B1', selNode.id); force((x) => x + 1); } }}
-                        className="text-[11px] font-mono text-dim/40 hover:text-blood ml-auto">彻底移除</button>
-                    </div>
-                  </div>
-                ) : (
-                  // 已嵌入·激活
-                  <div className="rounded border border-fuchsia-600/40 bg-fuchsia-900/10 px-2.5 py-1.5">
-                    <div className="text-[13px] text-fuchsia-200 font-semibold">💠 {socketCore.name}<span className="text-[11px] text-dim/60 ml-2">炼自「{socketCore.itemName}」</span></div>
-                    {socketCore.effect && <div className="text-[12px] text-dim/80 mt-0.5">{socketCore.effect}</div>}
-                    {socketCore.ptAttr && <div className="text-[11px] text-sky-300 mt-0.5">半径内每颗已点亮微星 +{attrDeltaText(socketCore.ptAttr)}</div>}
-                    <div className="flex items-center gap-2 mt-1 flex-wrap">
-                      <button onClick={() => { useSkillTree.getState().detachSocket('B1', selNode.id); force((x) => x + 1); }}
-                        className="text-[11px] font-mono text-dim/60 hover:text-amber-300 border border-edge rounded px-2 py-0.5">拆卸（保留脉络链）</button>
-                      <button onClick={() => setSocketPick(true)} disabled={!!embeddingId}
-                        className="text-[11px] font-mono text-dim/60 hover:text-fuchsia-200 border border-edge rounded px-2 py-0.5">💠 换物品</button>
-                    </div>
-                  </div>
-                )) : (
+            {selNode.desc && <p className="text-[13px] text-dim/70 mt-1 leading-relaxed">{asText(selNode.desc)}</p>}
+          </div>
+          {!selNode.socket && (
+          <button
+            onClick={() => { if (selIsUpgrade) setConfirmUpId(selNode.id); else doRankUp(); }}
+            disabled={!selChk?.ok || !!upgradingId}
+            className={`shrink-0 px-4 py-1.5 rounded text-[13px] font-mono transition-colors ${(selChk?.ok && !upgradingId)
+              ? (selIsUpgrade ? 'border border-fuchsia-500/50 text-fuchsia-200 bg-fuchsia-500/10 hover:bg-fuchsia-500/20' : 'border border-lime-500/50 text-lime-300 bg-lime-500/10 hover:bg-lime-500/20')
+              : 'border border-edge text-dim/40 cursor-not-allowed'}`}
+          >{upgradingId === selNode.id ? '升级中…' : selRank === 0 ? '解锁' : selIsUpgrade ? '⬆ 升级技能' : '＋点一次'} <span className="text-[11px] opacity-70">潜能 {selCost}{selExpress ? '·传承' : ''}</span></button>)}
+        </div>
+        {/* 星核镶嵌位 */}
+        {selNode.socket && (
+          <div className="mt-2 space-y-1.5">
+            {!socketActive && <p className="text-[12px] text-amber-400/80">⚠ 需先点亮前置节点，星核位才可用。</p>}
+            {socketCore ? (socketCore.active === false ? (
+              // 已拆卸：保留脉络链，可装回同物品(免 API)或换新物品(替换链)
+              <div className="rounded border border-edge bg-void/40 px-2.5 py-1.5">
+                <div className="text-[13px] text-dim/70">💤 已拆卸：「{socketCore.name}」<span className="text-[11px] text-dim/50 ml-2">脉络链已保留</span></div>
+                <div className="flex items-center gap-2 mt-1 flex-wrap">
+                  <button onClick={() => { useSkillTree.getState().reactivateSocket('B1', selNode.id); force((x) => x + 1); }}
+                    className="text-[11px] font-mono text-fuchsia-200 border border-fuchsia-500/50 rounded px-2 py-0.5 hover:bg-fuchsia-500/15">↺ 装回「{socketCore.itemName}」</button>
                   <button onClick={() => setSocketPick(true)} disabled={!socketActive || !!embeddingId}
-                    className="text-[12px] font-mono px-3 py-1 rounded border border-fuchsia-500/50 text-fuchsia-200 hover:bg-fuchsia-500/15 disabled:opacity-40">
-                    {embeddingId === selNode.id ? '星核炼成中…' : '💠 镶嵌星核（选背包物品·AI 炼成）'}
+                    className="text-[11px] font-mono text-dim/70 border border-edge rounded px-2 py-0.5 hover:text-fuchsia-200 disabled:opacity-40">💠 换新物品</button>
+                  <button onClick={() => { if (window.confirm('彻底移除星核 + 脉络链？(物品不返还、已点点数清空)')) { useSkillTree.getState().clearSocket('B1', selNode.id); force((x) => x + 1); } }}
+                    className="text-[11px] font-mono text-dim/40 hover:text-blood ml-auto">彻底移除</button>
+                </div>
+              </div>
+            ) : (
+              // 已嵌入·激活
+              <div className="rounded border border-fuchsia-600/40 bg-fuchsia-900/10 px-2.5 py-1.5">
+                <div className="text-[13px] text-fuchsia-200 font-semibold">💠 {socketCore.name}<span className="text-[11px] text-dim/60 ml-2">炼自「{socketCore.itemName}」</span></div>
+                {socketCore.effect && <div className="text-[12px] text-dim/80 mt-0.5">{socketCore.effect}</div>}
+                {socketCore.ptAttr && <div className="text-[11px] text-sky-300 mt-0.5">半径内每颗已点亮微星 +{attrDeltaText(socketCore.ptAttr)}</div>}
+                <div className="flex items-center gap-2 mt-1 flex-wrap">
+                  <button onClick={() => { useSkillTree.getState().detachSocket('B1', selNode.id); force((x) => x + 1); }}
+                    className="text-[11px] font-mono text-dim/60 hover:text-amber-300 border border-edge rounded px-2 py-0.5">拆卸（保留脉络链）</button>
+                  <button onClick={() => setSocketPick(true)} disabled={!!embeddingId}
+                    className="text-[11px] font-mono text-dim/60 hover:text-fuchsia-200 border border-edge rounded px-2 py-0.5">💠 换物品</button>
+                </div>
+              </div>
+            )) : (
+              <button onClick={() => setSocketPick(true)} disabled={!socketActive || !!embeddingId}
+                className="text-[12px] font-mono px-3 py-1 rounded border border-fuchsia-500/50 text-fuchsia-200 hover:bg-fuchsia-500/15 disabled:opacity-40">
+                {embeddingId === selNode.id ? '星核炼成中…' : '💠 镶嵌星核（选背包物品·AI 炼成）'}
+              </button>
+            )}
+            {/* 背包选物弹层 */}
+            {socketPick && (
+              <div className="mt-1 max-h-40 overflow-y-auto border border-edge rounded bg-void/60 divide-y divide-edge/40">
+                {items.length === 0 && <div className="text-[12px] text-dim/40 p-2">背包没有物品。</div>}
+                {items.map((it) => (
+                  <button key={it.id} onClick={() => { if (window.confirm(`把「${it.name}」炼成星核嵌入？将调用 AI（计费）。`)) doEmbed(it); }}
+                    className="w-full text-left px-2 py-1 text-[12px] text-slate-200 hover:bg-fuchsia-500/10">
+                    {it.name} <span className="text-[10px] text-dim/50">{it.gradeDesc || it.category}</span>
                   </button>
-                )}
-                {/* 背包选物弹层 */}
-                {socketPick && (
-                  <div className="mt-1 max-h-40 overflow-y-auto border border-edge rounded bg-void/60 divide-y divide-edge/40">
-                    {items.length === 0 && <div className="text-[12px] text-dim/40 p-2">背包没有物品。</div>}
-                    {items.map((it) => (
-                      <button key={it.id} onClick={() => { if (window.confirm(`把「${it.name}」炼成星核嵌入？将调用 AI（计费）。`)) doEmbed(it); }}
-                        className="w-full text-left px-2 py-1 text-[12px] text-slate-200 hover:bg-fuchsia-500/10">
-                        {it.name} <span className="text-[10px] text-dim/50">{it.gradeDesc || it.category}</span>
-                      </button>
-                    ))}
-                    <button onClick={() => setSocketPick(false)} className="w-full text-[11px] text-dim/50 py-1 hover:text-slate-300">取消</button>
-                  </div>
-                )}
+                ))}
+                <button onClick={() => setSocketPick(false)} className="w-full text-[11px] text-dim/50 py-1 hover:text-slate-300">取消</button>
               </div>
             )}
-            {/* 本次强化的手动提示词（选填·最高优先）——治「重复强化 AI 滥强/堆特效」*/}
-            {selIsUpgrade && upgradingId !== selNode.id && (
-              <div className="mt-2">
-                <textarea rows={2} value={upReq} onChange={(e) => setUpReq(e.target.value)}
-                  placeholder="本次强化要求（选填·最高优先）：如「精简成一条特效」「只提数值，别加新效果」「偏向控制/防御」…留空＝默认稳健强化（不堆特效、品级与阶位相称）"
-                  className="w-full bg-void border border-edge rounded px-2 py-1 text-[12px] text-slate-200 outline-none focus:border-fuchsia-500/50 resize-y leading-snug" />
-              </div>
-            )}
-            {/* 升级二次确认：将调用 AI（计费）*/}
-            {confirmUpId === selNode.id && selIsUpgrade && upgradingId !== selNode.id && (
-              <div className="flex items-center gap-2 mt-2 flex-wrap">
-                <span className="text-[12px] text-fuchsia-300">确认升级此{selGrant.skill ? '技能' : '天赋'}？将调用 AI（计费）稳健强化{upReq.trim() ? '·按你的要求' : ''}。</span>
-                <button onClick={doRankUp} className="px-3 py-1 rounded border border-fuchsia-500/60 text-fuchsia-200 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 text-[12px] font-mono">确认升级（调用 AI）</button>
-                <button onClick={() => setConfirmUpId(undefined)} className="px-2 py-1 rounded border border-edge text-dim text-[12px] font-mono">取消</button>
-              </div>
-            )}
-            {selIsUpgrade && upgradingId !== selNode.id && confirmUpId !== selNode.id && !upMsg && (
-              <p className="text-[12px] text-fuchsia-300/70 mt-1.5">↑ 再投一点将调用 AI 稳健升级此{selGrant.skill ? '技能' : '天赋'}（默认精简·不堆特效；可在上方框写本次要求），技能栏同步更新。</p>
-            )}
-            {upgradingId === selNode.id && <p className="text-[12px] text-fuchsia-300 mt-1.5 animate-pulse">⚙ 技能正在升级中…（联网检索 + 据特性强化，约 10~40 秒）</p>}
-            {upMsg && upgradingId !== selNode.id && <p className="text-[12px] text-fuchsia-300 mt-1.5">{upMsg}</p>}
-            {!selChk?.ok && selChk?.reason && (
-              <p className="text-[12px] text-amber-400/80 mt-1.5">⚠ {selChk.reason}</p>
-            )}
-            {/* 当前生效的技能/天赋（升级后同步显示）*/}
-            <GrantPreview grant={selGrant} />
           </div>
         )}
-      </div>
-    </div>
+        {/* 本次强化的手动提示词（选填·最高优先）——治「重复强化 AI 滥强/堆特效」*/}
+        {selIsUpgrade && upgradingId !== selNode.id && (
+          <div className="mt-2">
+            <textarea rows={2} value={upReq} onChange={(e) => setUpReq(e.target.value)}
+              placeholder="本次强化要求（选填·最高优先）：如「精简成一条特效」「只提数值，别加新效果」「偏向控制/防御」…留空＝默认稳健强化（不堆特效、品级与阶位相称）"
+              className="w-full bg-void border border-edge rounded px-2 py-1 text-[12px] text-slate-200 outline-none focus:border-fuchsia-500/50 resize-y leading-snug" />
+          </div>
+        )}
+        {/* 升级二次确认：将调用 AI（计费）*/}
+        {confirmUpId === selNode.id && selIsUpgrade && upgradingId !== selNode.id && (
+          <div className="flex items-center gap-2 mt-2 flex-wrap">
+            <span className="text-[12px] text-fuchsia-300">确认升级此{selGrant.skill ? '技能' : '天赋'}？将调用 AI（计费）稳健强化{upReq.trim() ? '·按你的要求' : ''}。</span>
+            <button onClick={doRankUp} className="px-3 py-1 rounded border border-fuchsia-500/60 text-fuchsia-200 bg-fuchsia-500/15 hover:bg-fuchsia-500/25 text-[12px] font-mono">确认升级（调用 AI）</button>
+            <button onClick={() => setConfirmUpId(undefined)} className="px-2 py-1 rounded border border-edge text-dim text-[12px] font-mono">取消</button>
+          </div>
+        )}
+        {selIsUpgrade && upgradingId !== selNode.id && confirmUpId !== selNode.id && !upMsg && (
+          <p className="text-[12px] text-fuchsia-300/70 mt-1.5">再次升级需调用 AI。可填写强化要求，结果同步至技能栏。</p>
+        )}
+        {upgradingId === selNode.id && <p className="text-[12px] text-fuchsia-300 mt-1.5 animate-pulse">⚙ 技能正在升级中…（联网检索 + 据特性强化，约 10~40 秒）</p>}
+        {upMsg && upgradingId !== selNode.id && <p className="text-[12px] text-fuchsia-300 mt-1.5">{upMsg}</p>}
+        {!selChk?.ok && selChk?.reason && (
+          <p className="text-[12px] text-amber-400/80 mt-1.5">⚠ {selChk.reason}</p>
+        )}
+        {/* 当前生效的技能/天赋（升级后同步显示）*/}
+        <GrantPreview grant={selGrant} />
+      </>}
+    </TreeWorkspace>
   );
 }
 
@@ -493,7 +423,7 @@ function GrantPreview({ grant }: { grant: NodeGrants }) {
   if (!g.skill && !g.trait && !g.attr) return null;
   return (
     <div className="mt-3 space-y-2">
-      <div className="text-[11px] font-mono text-dim/50">当前技能/天赋（解锁即入技能栏；rank2/3 升级同步更新）</div>
+      <div className="text-[11px] font-mono text-dim/50">技能与天赋</div>
       {g.skill && (
         <div className={`rounded border px-2.5 py-1.5 ${SKILL_TIER_CLS[normSkillTier(asText(g.skill.rarity))] ?? 'border-edge text-slate-300'}`}>
           <div className="flex items-center gap-2 text-[13px] flex-wrap">

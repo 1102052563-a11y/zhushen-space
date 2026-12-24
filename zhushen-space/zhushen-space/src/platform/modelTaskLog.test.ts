@@ -54,7 +54,7 @@ describe('桌面 AI 运行日志', () => {
     }]);
     next.modelTasks.cancel(task.id);
     expect(cancel).not.toHaveBeenCalled();
-    const following = next.beginModelTask('agent');
+    const following = next.beginModelTask('narrative');
     expect(following.id).toBeGreaterThan(task.id);
     following.finish('completed');
     window.dispatchEvent(new Event('pagehide'));
@@ -65,7 +65,7 @@ describe('桌面 AI 运行日志', () => {
   it('首次入队即落盘，合并密集状态，清空会取消旧写入并保留活动任务', async () => {
     const { modelTasks, beginModelTask } = await open();
     const spy = vi.spyOn(localStorage, 'setItem');
-    const live = beginModelTask('agent');
+    const live = beginModelTask('narrative');
     expect(decodeTaskLog(saved())).toMatchObject([{ id: live.id, stage: 'interrupted' }]);
     for (let i = 0; i < 110; i++) {
       const task = beginModelTask('auxiliary');
@@ -96,7 +96,7 @@ describe('桌面 AI 运行日志', () => {
     failed.attempt();
     failed.attempt();
     failed.finish('failed');
-    beginModelTask('agent').finish('completed');
+    beginModelTask('narrative').finish('completed');
     beginModelTask('auxiliary');
     window.dispatchEvent(new Event('pagehide'));
     expect(saved()).not.toMatch(/用户原文|example|私钥/);

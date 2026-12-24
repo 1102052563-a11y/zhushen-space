@@ -1,0 +1,118 @@
+import { useCombat } from '../store/combatStore';
+import { prepareAutomaticEvolution } from './automaticEvolution';
+import type { EvolutionReport } from './evolutionSchedule';
+import { applyCombatVitals } from './combatHelpers';
+import { generateDispatchReport } from './dispatchReport';
+import { currentEvoEpoch, evoEpochStale } from './evoGuard';
+import { finishEvolution, prepareEvolution, type NarrativeState } from './narrativeSettlement';
+import {
+  planPostNarrativePhases, runPostNarrativePipeline, type EvolutionRunners, type PostNarrativeInput,
+} from './postNarrativePhases';
+import { runStateTransaction, StateTransactionError } from './stateTransaction';
+import { recordTurnNotice } from './turnChanges';
+import type { TurnManager } from './turnManager';
+import type { TurnRollback, TurnPoint } from './turnRecovery';
+
+// 手动重算和读档会新建账本。只有同一本账触发的重复回调共用同一次收尾。
+const settlements = new WeakMap<NarrativeState['book'], Promise<void>>();
+
+interface TurnContext extends NarrativeState {
+  turns: TurnManager;
+  assistantMsgId?: number;
+  runners: EvolutionRunners;
+  rows: TurnRollback['rows'];
+  point(): TurnPoint | undefined;
+  currentBook(): boolean;
+  connected(): boolean;
+  buildRecentNarrative: PostNarrativeInput['buildRecentNarrative'];
+  hostExcludeRule(): string;
+  refreshOwners(): void;
+  captureSnapshot(report: EvolutionReport): void;
+  complete(turn: number, messageId?: number): void;
+  fail(error: unknown, rollback?: TurnRollback): Promise<void>;
+}
+
+/** 从正式正文到存档。只等待会改动游戏进度的任务，图片和记忆压缩仍可在后台运行。 */
+export function coordinateTurn(ctx: TurnContext) {
+  const existing = settlements.get(ctx.book);
+  if (existing) return existing;
+  if (!ctx.currentBook()) return Promise.resolve();
+  // 准备阶段会同步写 store，订阅者可能在 startSettlement 返回前重入。
+  // 必须先登记同一个 Promise，且仍在本调用栈内建立 TurnManager 的结算屏障。
+  let start!: () => void;
+  const pending = new Promise<void>((resolve, reject) => {
+    start = () => {
+      try { resolve(startSettlement(ctx)); }
+      catch (error) { reject(error); }
+    };
+  });
+  settlements.set(ctx.book, pending);
+  start();
+  return pending;
+}
+
+function startSettlement(ctx: TurnContext) {
+  const { turns, book, narrative, combat, assistantMsgId } = ctx;
+  const turn = book.turn;
+  turns.resumePhases();
+  turns.beginCommit();
+  const active = turns.phaseGuard();
+  const epoch = currentEvoEpoch();
+  const record = turns.snapshot().unfinished;
+  const point = ctx.point();
+  const connected = ctx.connected();
+  const staleWorld = () => evoEpochStale(epoch);
+  const current = () => active() && !staleWorld() && ctx.currentBook() && turns.snapshot().unfinished === record;
+  const rollback: TurnRollback | undefined = !connected && point && record && assistantMsgId != null &&
+    point.before + 1 === turn && record.turn === turn ? {
+      point, inputId: record.inputId, replyId: assistantMsgId, rows: ctx.rows,
+      current: () => current() && ctx.point() === point && !ctx.connected(),
+    } : undefined;
+
+  async function resolve() {
+    const auto = prepareAutomaticEvolution(book, narrative, ctx.runners, current,
+      !!combat || useCombat.getState().battle.active, connected, assistantMsgId);
+    const prepared = prepareEvolution(ctx, auto.presence);
+    ctx.refreshOwners();
+    const { phases, skipped, localOnly } = planPostNarrativePhases({
+      turn, narrative, assistantMsgId, book, ...auto.routing,
+      hostExcludeRule: ctx.hostExcludeRule(), buildRecentNarrative: ctx.buildRecentNarrative,
+      onCombat: () => { if (combat) runStateTransaction('战斗数值校正', () => applyCombatVitals(combat)); },
+    }, auto.runners);
+    for (const key of skipped) {
+      const reason = localOnly ? '仅重算 MVU，跳过其他演化' : book.mvuMode && !book.mvu ? '世界清算由结算面板处理，常规演化已暂停' : book.mvu
+        ? book.mvu.pending ? 'MVU 变量待核对，未自动补算' : 'MVU 随正文更新，无需补充演化'
+        : '正文未标记变化，本轮也未发现相关线索，跳过额外请求';
+      if (key === 'item' || key === 'npc' || key === 'pet' || key === 'player') {
+        auto.controls.skip(key, reason);
+        continue;
+      }
+      const label = { misc: '杂项', subprof: '副职业', faction: '势力', team: '冒险团', territory: '领地', cosmos: '万族' }[key];
+      recordTurnNotice({ turn, source: key, status: 'skipped', eventId: 'schedule:' + turn + ':' + key,
+        reason: label + ' · ' + reason });
+    }
+    const pipe = runPostNarrativePipeline(phases, {
+      currentTurn: current, currentBook: ctx.currentBook, staleWorld: () => staleWorld() || !active(),
+    });
+    await Promise.all([pipe.snapshotReady, pipe.barrierReady]);
+    if (!current()) return;
+    if (pipe.barrierFailures.length) {
+      console.warn('[结算] 未完成的阶段', pipe.barrierFailures);
+      // 有多个异常时优先保留可以触发整轮恢复的写入错误。
+      throw pipe.barrierErrors.find(e => e instanceof StateTransactionError) ?? new Error('关键结算异常');
+    }
+    finishEvolution(ctx, prepared);
+    ctx.captureSnapshot(auto.report);
+    if (localOnly) {
+      // 仍登记原文，供下一次总结使用。派遣奖励已在 prepareEvolution 本地结算。
+      await ctx.runners.settleStory?.(current, { localOnly });
+      return;
+    }
+    await ctx.runners.settleStory?.(current);
+    if (!current()) return;
+    if (prepared.report) void generateDispatchReport(prepared.report).catch(e => console.warn('[派遣] 战报生成失败', e));
+  }
+
+  // 同步准备和最终对账也在这条 Promise 中。任何一处写入失败都走相同的恢复路径。
+  return turns.settle([resolve], () => ctx.complete(turn, assistantMsgId), error => ctx.fail(error, rollback), current);
+}

@@ -12,7 +12,7 @@ export default function DiscordAnnounceBar() {
       rel="noopener noreferrer"
       title="加入官方 Discord 频道 / Join our official Discord"
       className="group fixed top-0 inset-x-0 z-40 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5
-        px-4 py-1.5 bg-black/70 backdrop-blur-sm border-b border-[#5865F2]/50
+        px-4 pt-[calc(.375rem+env(safe-area-inset-top))] pb-1.5 bg-black/70 backdrop-blur-sm border-b border-[#5865F2]/50
         text-[12px] max-lg:text-[11px] font-mono text-slate-200 hover:bg-[#5865F2]/25 transition-colors"
     >
       <span className="text-sm leading-none">📢</span>

@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useState, useEffect, useMemo } from 'react';
 import { isDesktop } from '../platform';
 import { openSettingsPage } from '../systems/navBus';
@@ -22,7 +25,7 @@ function fmtDate(ts?: number): string { try { return ts ? new Date(ts).toLocaleS
 
 function Chip({ active, onClick, label }: { active: boolean; onClick: () => void; label: string }) {
   return (
-    <button onClick={onClick}
+    <button aria-pressed={active} onClick={onClick}
       className={`px-2 py-0.5 rounded-full text-[11px] font-mono border transition-colors ${active ? 'bg-god/15 text-god border-god/40' : 'text-dim/50 border-edge hover:text-slate-200'}`}>
       {label}
     </button>
@@ -180,7 +183,7 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
   }
 
   const TabBtn = ({ id, label }: { id: Tab; label: string }) => (
-    <button onClick={() => setTab(id)}
+    <button aria-pressed={tab === id} onClick={() => setTab(id)}
       className={`px-3.5 py-1.5 text-[13px] font-mono rounded-lg transition-colors ${tab === id ? 'bg-god/15 text-god border border-god/40' : 'text-dim/60 hover:text-slate-200 border border-transparent'}`}>
       {label}
     </button>
@@ -191,20 +194,20 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
   const hasOverride = !!(selected && overrideNames.has(selected));
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-5xl h-[90dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/70 text-xl">🗂</span>
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-3" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="WorldDetailLib" className="atlas-view atlas-worldLib w-full max-w-5xl h-[90dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="worldLib" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">世界资料库</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">世界资料库</div>
             <div className="text-[12px] font-mono text-dim/60 truncate">
               {index.length || '…'} 个世界档案 · 编辑保存＝本机即刻生效 · 提交审核通过＝全局生效
             </div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
-        <div className="shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge bg-panel/50">
+        <div className="atlas-tabs shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge bg-panel/50">
           <TabBtn id="lib" label="资料库" />
           <TabBtn id="mine" label="我的提交" />
           {adminKey && <TabBtn id="review" label={`审核 ${pending.length || ''}`} />}
@@ -213,33 +216,32 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
         {/* ── 资料库 ── */}
         {tab === 'lib' && !selected && (
           <>
-            <div className="shrink-0 px-4 py-2.5 border-b border-edge bg-panel/30 flex items-center gap-2 flex-wrap">
-              <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索世界名…"
+            <div className="atlas-catalog-filter shrink-0 px-4 py-2.5 border-b border-edge bg-panel/30 flex items-center gap-2 flex-wrap">
+              <input type="search" aria-label="搜索世界名" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索世界名…"
                 className="flex-1 min-w-[180px] bg-void border border-edge rounded px-2.5 py-1.5 text-[13px] text-slate-200 placeholder:text-dim/30 focus:outline-none focus:border-god/50" />
               <Chip active={libFilter === ''} onClick={() => setLibFilter('')} label="全部" />
-              <Chip active={libFilter === 'main'} onClick={() => setLibFilter('main')} label="⚔ 主库" />
-              <Chip active={libFilter === 'leisure'} onClick={() => setLibFilter('leisure')} label="🌸 休闲" />
+              <Chip active={libFilter === 'main'} onClick={() => setLibFilter('main')} label="主库" />
+              <Chip active={libFilter === 'leisure'} onClick={() => setLibFilter('leisure')} label="休闲" />
             </div>
             <div className="flex-1 overflow-y-auto p-3">
               {indexLoading && <div className="py-16 text-center text-dim/50 text-sm font-mono">加载中…</div>}
               {!indexLoading && index.length === 0 && (
-                <div className="py-16 text-center text-dim/40 text-[13px] font-mono border border-dashed border-edge rounded-xl px-4">
-                  {isDesktop() ? <button type="button" className="text-god underline underline-offset-4" onClick={() => { onClose(); openSettingsPage('resource-packs'); }}>
-                    世界详情暂不可用，前往安装或修复资源包 →
-                  </button> : '世界详情分片缺失（/worlddetail/manifest.json 不可达）——重新构建部署后可用'}
-                </div>
+                <AtlasEmpty id="worldLib" title="世界详情暂不可用" action={isDesktop() && <button type="button" onClick={() => { onClose(); openSettingsPage('resource-packs'); }}>安装或修复资源包</button>}>
+                  {isDesktop() ? '请检查世界详情资源包。' : '无法读取世界详情目录，请检查网络与部署资源。'}
+                  {!isDesktop() && <details><summary>错误详情</summary><p>/worlddetail/manifest.json 不可达，请检查构建和部署。</p></details>}
+                </AtlasEmpty>
               )}
               {!indexLoading && index.length > 0 && (
                 <>
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-1.5">
+                  <div className="atlas-library grid grid-cols-2 md:grid-cols-3 gap-1.5">
                     {filtered.slice(0, LIST_CAP).map((w) => (
-                      <button key={w.name} onClick={() => void openWorld(w.name)}
+                      <button title={w.name} key={w.name} onClick={() => void openWorld(w.name)}
                         className="text-left rounded-lg border border-edge bg-panel/60 px-2.5 py-2 hover:border-god/30 transition-colors">
                         <div className="text-[13px] text-slate-200 truncate">{w.name}</div>
-                        <div className="text-[10px] font-mono text-dim/50 flex items-center gap-1.5 mt-0.5">
+                        <div className="flex-wrap text-[10px] font-mono text-dim/50 flex items-center gap-1.5 mt-0.5">
                           <span>{LIB_LABEL[w.lib] || w.lib}</span>
-                          {edits[w.name] && <span className="text-sky-300">🖊 本地修订</span>}
-                          {overrideNames.has(w.name) && <span className="text-emerald-300">🌐 全局修订</span>}
+                          {edits[w.name] && <span className="text-sky-300">本地修订</span>}
+                          {overrideNames.has(w.name) && <span className="text-emerald-300">全局修订</span>}
                         </div>
                       </button>
                     ))}
@@ -247,7 +249,7 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
                   {filtered.length > LIST_CAP && (
                     <div className="py-3 text-center text-dim/40 text-[11px] font-mono">已显示前 {LIST_CAP} 个 · 还有 {filtered.length - LIST_CAP} 个——继续输入以缩小范围</div>
                   )}
-                  {filtered.length === 0 && <div className="py-16 text-center text-dim/40 text-sm font-mono">没有匹配的世界</div>}
+                  {filtered.length === 0 && <AtlasEmpty id="worldLib" title="没有匹配的世界" action={<button onClick={() => { setSearch(''); setLibFilter(''); }}>重置筛选</button>} />}
                 </>
               )}
             </div>
@@ -256,7 +258,7 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
 
         {/* ── 世界详情 / 编辑 ── */}
         {tab === 'lib' && selected && (
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          <div className="atlas-reader flex-1 overflow-y-auto p-4 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
               <button onClick={() => { setSelected(null); setEditing(false); }} className="text-[12px] font-mono px-2 py-1 rounded border border-edge text-dim/70 hover:text-god hover:border-god/40 transition-colors">← 返回</button>
               <span className="text-base font-bold text-slate-100">{selected}</span>
@@ -318,7 +320,7 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
 
         {/* ── 我的提交 ── */}
         {tab === 'mine' && (
-          <div className="flex-1 overflow-y-auto p-3 space-y-2">
+          <div className="atlas-reader flex-1 overflow-y-auto p-3 space-y-2">
             {mineLoading && <div className="py-16 text-center text-dim/50 text-sm font-mono">加载中…</div>}
             {mineErr && !mineLoading && <div className="py-12 text-center text-blood/70 text-[13px] font-mono border border-dashed border-blood/30 rounded-xl px-4">{mineErr}<div className="text-dim/40 mt-2 text-[11px]">后端可能未部署或不可达（与创意工坊同一后端）。</div></div>}
             {!mineLoading && !mineErr && mineList.length === 0 && (

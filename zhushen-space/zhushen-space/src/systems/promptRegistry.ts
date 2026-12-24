@@ -1,3 +1,5 @@
+import { promptSig } from './promptSignature';
+export { promptSig };
 /* 预设中心·「可编辑主提示词」注册表：驱动 PromptCenterPanel 的罗列 + 默认回退 + 读写分派。
    两类条目：
    - kind='field'：绑定现有 store 字段（剧情指导/选项/细纲/前置/记忆…已有的可编辑提示词）——读写走各自 store，零接入。
@@ -8,30 +10,25 @@ import { useMemory, DEFAULT_MEMORY_PROMPT } from '../store/memoryStore';
 import { usePromptOverride } from '../store/promptOverrideStore';
 import {
   PLOT_GUIDANCE_RULE, PLOT_CHOICES_RULE, OUTLINE_GEN_RULE, CAST_BRIEF_RULE, CAST_BRIEF_FOLLOW_RULE, NPC_MINDFLOW_RULE,
-  ITEM_COT_RULE, PLAYER_COT_RULE, NPC_COT_RULE, ENTRY_COT_RULE,
+  ITEM_COT_RULE, PLAYER_COT_RULE, NPC_COT_RULE,
   FACTION_COT_RULE, TERRITORY_COT_RULE, TEAM_COT_RULE,
   EQUIP_CODEX, ITEM_EVOLUTION_CODEX, PARADISE_RULES_RULE,
-  COMBAT_NARRATE_RULE, NPC_CHAT_RULE, NSFW_WRITING_RULE, NPC_TEAM_JOIN_CHAT_RULE, INTERVIEW_RULE, TRAINING_CHAT_RULE, DM_REPLY_PROTOCOL_RULE, GROUP_CHAT_RULE, NPC_DIARY_RULE, LIVE_ROOM_RULE,
+  COMBAT_NARRATE_RULE, NPC_CHAT_RULE, NSFW_WRITING_RULE, NPC_TEAM_JOIN_CHAT_RULE, TRAINING_CHAT_RULE, DM_REPLY_PROTOCOL_RULE, GROUP_CHAT_RULE, NPC_DIARY_RULE,
   MONUMENT_EULOGY_RULE, CHOICES_FANFIC_SYSTEM, FANFIC_RULE, MINI_THEATER_RULE,
   WORLD_SETTLEMENT_RULE, WORLD_SETTLEMENT_COT_RULE, ATTR_POWER_CODEX, NPC_INDEPENDENCE_RULE, DISPOSITION_STAGE_RULE,
   NPC_SELF_NARRATION_RULE, NPC_LIFE_STORY_RULE,
   SKILL_LEVELUP_PROMPT, SKILL_FUSION_RULE, SKILL_FUSION_NPC_RULE, TITLE_GEN_RULE, TITLE_FUSION_RULE, ACHIEVEMENT_GEN_RULE,
   JOY_SYSTEM_RULE, JOY_OUTPUT_RULE, JOY_PRIVATE_FIELDS_RULE,
-  CHEST_OPEN_RULE, ARENA_OPPONENT_RULE, ARENA_REWARD_RULE, GLADIATOR_MATCH_RULE, GACHA_REWARD_RULE,
+  CHEST_OPEN_RULE, ARENA_OPPONENT_RULE, ARENA_REWARD_RULE,
   CRAFT_RULE, EQUIP_SET_RULE, EQUIP_ASCEND_RULE, EQUIP_CRAFT_RULE, CRAFT_PROCESS_GEN_RULE,
-  CHRONICLE_COMPILE_RULE, WORLDVIEW_GEN_PROMPT, WORLD_SUMMARY_PROMPT,
+  WORLDVIEW_GEN_PROMPT, WORLD_SUMMARY_PROMPT,
   CHAOS_RECORD_PROMPT, CHAOS_WORLD_GEN_PROMPT,
   CANON_INERTIA_RULE, SUXIAO_PERSONA_RULE, CANON_MISC_RULE,
-  TABLE_FILL_RULE, TABLE_FILL_MANUAL_RULE,
   NPC_DECENTER_RULE, CAUSAL_WEIGHT_RULE, RUMOR_EVOLUTION_RULE, WORLD_EVENT_LIFECYCLE_RULE, WORLD_EVENT_VISIBILITY_RULE, NPC_INNER_VOICE_RULE, REPUTATION_RULE, DIPLOMACY_RULE, ECONOMY_RULE, ERA_EVOLUTION_RULE, MEMORY_TIERS_RULE,
   NPC_SHIFT_GUARD_RULE, PROSE_BLACKLIST_RULE, POLISH_RULE, STATE_DOCTOR_RULE, ARC_PLAN_RULE, ARC_BEAT_RULE,
-  AGENT_NARRATIVE_CONTRACT_RULE, AGENT_FLOW_RULE, AGENT_REVIEWER_RULE,
 } from '../promptRules';
 import { COMBAT_WRITING_GUIDE_RULE } from './combatWritingGuide';
 import { DISPATCH_GEN_RULE, DISPATCH_REPORT_RULE } from './dispatchPrompts';
-import { ABYSS_BOON_GEN_RULE, ABYSS_SIN_GEN_RULE, ABYSS_AWAKEN_RULE, ABYSS_JUDGE_RULE, ABYSS_ENEMY_GEN_RULE } from './abyssPrompts';
-import { NM_COMPILE_PROMPT, NM_INGEST_PROMPT } from './narrativeMemory';
-import { NM_STRUCT_SELECT_PROMPT } from './structuredRecall';
 import { PROFESSION_QUEST_PROMPT } from '../worldGenPrompt';
 
 export interface PromptEntry {
@@ -56,9 +53,6 @@ export const PROMPT_REGISTRY: PromptEntry[] = [
     read: () => useSettings.getState().outlinePrompt, write: (v) => useSettings.getState().setOutlinePrompt(v), reset: () => useSettings.getState().setOutlinePrompt('') },
   { key: 'preludePrompt', label: '前置提示词', group: '正文前置 / 规划', kind: 'field', def: '', desc: '每回合注入正文最深处（留空=不注入·无内置默认）',
     read: () => useSettings.getState().preludePrompt, write: (v) => useSettings.getState().setPreludePrompt(v), reset: () => useSettings.getState().setPreludePrompt('') },
-  { key: 'AGENT_NARRATIVE_CONTRACT_RULE', label: 'Agent 模式 · 成稿契约', group: '正文前置 / 规划', kind: 'override', def: AGENT_NARRATIVE_CONTRACT_RULE, desc: 'Agent 正文模式：output/main.md 必须是含全部结构模块的完整正文（⚠ 改坏会丢状态栏/<state>）' },
-  { key: 'AGENT_FLOW_RULE', label: 'Agent 模式 · 收尾铁则与流程', group: '正文前置 / 规划', kind: 'override', def: AGENT_FLOW_RULE, desc: 'Agent 正文模式：必须 commit 后 finish、禁纯文本收尾、推荐工具流程' },
-  { key: 'AGENT_REVIEWER_RULE', label: 'Agent 模式 · 评稿人', group: '正文前置 / 规划', kind: 'override', def: AGENT_REVIEWER_RULE, desc: 'P2 评稿子代理：finish 前审成稿，PASS 放行 / REVISE 回喂修改意见（⚠ 首行 PASS/REVISE 协议别改坏）' },
   { key: 'CAST_BRIEF_RULE', label: '角色立场简报 · 产出', group: '正文前置 / 规划', kind: 'override', def: CAST_BRIEF_RULE, desc: '让细纲/推进按人格档案排演各角色的反应（锁人格不锁语言）' },
   { key: 'CAST_BRIEF_FOLLOW_RULE', label: '角色立场简报 · 正文遵循', group: '正文前置 / 规划', kind: 'override', def: CAST_BRIEF_FOLLOW_RULE, desc: '正文侧：怎么用简报（上限不是配额·内心不写成旁白）' },
   { key: 'NPC_MINDFLOW_RULE', label: '🫀 角色心流 · 逐角色推演', group: '正文前置 / 规划', kind: 'override', def: NPC_MINDFLOW_RULE, desc: '逐角色独立小调用产第一人称心流（信息盲区物理隔离·默认关·借鉴SoulLink）' },
@@ -71,13 +65,12 @@ export const PROMPT_REGISTRY: PromptEntry[] = [
   { key: 'ITEM_COT_RULE', label: '物品演化 · 思维链', group: '演化阶段', kind: 'override', def: ITEM_COT_RULE, desc: '物品增删改的逐项自检 CoT' },
   { key: 'PLAYER_COT_RULE', label: '主角演化 · 思维链', group: '演化阶段', kind: 'override', def: PLAYER_COT_RULE, desc: '主角属性/技能/状态演化 CoT' },
   { key: 'NPC_COT_RULE', label: 'NPC 演化 · 思维链', group: '演化阶段', kind: 'override', def: NPC_COT_RULE, desc: '在场 NPC 演化 CoT' },
-  { key: 'ENTRY_COT_RULE', label: 'NPC 登场 · 思维链', group: '演化阶段', kind: 'override', def: ENTRY_COT_RULE, desc: '新 NPC 登场建档 CoT' },
   { key: 'FACTION_COT_RULE', label: '势力演化 · 思维链', group: '演化阶段', kind: 'override', def: FACTION_COT_RULE, desc: '势力登场/演化 CoT' },
   { key: 'TERRITORY_COT_RULE', label: '领地演化 · 思维链', group: '演化阶段', kind: 'override', def: TERRITORY_COT_RULE, desc: '领地建设演化 CoT' },
   { key: 'TEAM_COT_RULE', label: '冒险团 · 思维链', group: '演化阶段', kind: 'override', def: TEAM_COT_RULE, desc: '冒险团演化 CoT' },
   { key: 'NPC_LIFE_STORY_RULE', label: 'NPC 成长小传 · 生成', group: '演化阶段', kind: 'override', def: NPC_LIFE_STORY_RULE, desc: '为 NPC 补一份"从小到大"的来历与性格成因（门控一次·不进每回合注入）' },
   { key: 'NPC_SELF_NARRATION_RULE', label: 'NPC 第一人称自述 · 生成', group: '演化阶段', kind: 'override', def: NPC_SELF_NARRATION_RULE, desc: 'NPC 的自我剖白（门控一次·私聊/演化的人格锚点）' },
-  { key: 'NPC_DECENTER_RULE', label: 'NPC 演化 · 去主角中心自检', group: '演化阶段', kind: 'override', def: NPC_DECENTER_RULE, desc: '逐人填表：动机能否在"完全不知道主角"时成立；非公开行为的关联配额=0（可见性例外挂在传闻/目击上）' },
+  { key: 'NPC_DECENTER_RULE', label: 'NPC 演化 · 去主角中心自检', group: '演化阶段', kind: 'override', def: NPC_DECENTER_RULE, desc: '逐人检查：动机能否在"完全不知道主角"时成立；非公开行为的关联配额=0（可见性例外挂在传闻/目击上）' },
   { key: 'CAUSAL_WEIGHT_RULE', label: '因果权重 · 力量结构铁则', group: '演化阶段', kind: 'override', def: CAUSAL_WEIGHT_RULE, desc: '治"凡人海啸推翻元婴"与其反面；R 值由前端按阶差机械算，AI 只据判定档写（systems/causalWeight）' },
   { key: 'RUMOR_EVOLUTION_RULE', label: '传闻流变 · 维护规则', group: '演化阶段', kind: 'override', def: RUMOR_EVOLUTION_RULE, desc: '真相/流传/偏差三分 + 时效闸门（未到期不动=省 token）+ 影响力五档一次一档（systems/rumor）' },
   { key: 'WORLD_EVENT_LIFECYCLE_RULE', label: '世界事件 · 生命周期', group: '演化阶段', kind: 'override', def: WORLD_EVENT_LIFECYCLE_RULE, desc: '背景/区域各≤3 + 推进=追加脉络（不覆盖描述）+ 结算条件必填 + 三级结算（systems/worldEvent）' },
@@ -89,8 +82,6 @@ export const PROMPT_REGISTRY: PromptEntry[] = [
   { key: 'ECONOMY_RULE', label: '经济气候 · 维护规则', group: '演化阶段', kind: 'override', def: ECONOMY_RULE, desc: '相位/大宗三类/经济事件≤3；⚠物价指数由前端按公式推进(±30%封顶)，AI 只给方向与理由（systems/economy）' },
   { key: 'ERA_EVOLUTION_RULE', label: '时代演化 · 潜在时代（宇宙层）', group: '演化阶段', kind: 'override', def: ERA_EVOLUTION_RULE, desc: '挂万族演化；⚠进度/净干预/临界派生/合并全由前端算，AI 只给方向与命名。进度单向不回退（systems/eraModel）' },
   { key: 'MEMORY_TIERS_RULE', label: '三层记忆 · 衰退规则', group: '演化阶段', kind: 'override', def: MEMORY_TIERS_RULE, desc: '近期8→沉淀8→核心5；⚠"谁该压缩/丢弃"由前端 planDecay 算好，AI 只负责改写成更短的版本（systems/memoryTiers）' },
-  { key: 'TABLE_FILL_RULE', label: '填表 · 填表铁则', group: '演化阶段', kind: 'override', def: TABLE_FILL_RULE, desc: '剧情表（纪要/进程/伏笔/约定）该记什么、怎么记的规则' },
-  { key: 'TABLE_FILL_MANUAL_RULE', label: '填表 · 输出格式铁则', group: '演化阶段', kind: 'override', def: TABLE_FILL_MANUAL_RULE, desc: '填表调用只吐 <tableEdit>、不写正文的格式约束（⚠ 改坏会导致填表解析失败）' },
   // ── 演化阶段 · 图鉴 / 总纲（第二批）──
   { key: 'ITEM_EVOLUTION_CODEX', label: '物品演化 · 图鉴总纲', group: '演化阶段', kind: 'override', def: ITEM_EVOLUTION_CODEX, desc: '物品演化的图鉴/总纲（物品阶段 + 对账）' },
   { key: 'EQUIP_CODEX', label: '装备生成 · 世界书图鉴', group: '演化阶段', kind: 'override', def: EQUIP_CODEX, desc: '装备生成总纲/品级/数值/词缀（物品·强化·开箱·交易·竞技场·深渊·福袋 通用）' },
@@ -106,10 +97,8 @@ export const PROMPT_REGISTRY: PromptEntry[] = [
   { key: 'DM_REPLY_PROTOCOL_RULE', label: '✉ 私信 · 回复行协议', group: '私信 / 聊天', kind: 'override', def: DM_REPLY_PROTOCOL_RULE, desc: '私信回复的状态头+消息花样行协议（状态/心声/说/撤回/引用/戳；⚠改坏字段名会解析不出，兜底成整段纯文本）（借鉴Abstract外置手机）' },
   { key: 'GROUP_CHAT_RULE', label: '👥 群聊 · 输出行协议', group: '私信 / 聊天', kind: 'override', def: GROUP_CHAT_RULE, desc: '群聊的「发言人|内容」行协议+成员互聊规矩（⚠改坏行格式会被解析器整行丢弃）（借鉴Abstract外置手机）' },
   { key: 'NPC_DIARY_RULE', label: '📔 NPC日记 · 偷看生成', group: '私信 / 聊天', kind: 'override', def: NPC_DIARY_RULE, desc: 'NPC 私人日记的第一人称写法+涂改标记稀缺配额（⚠~~ ██ 【【】】标记与渲染器同口径，改坏就不显演出）（借鉴Abstract外置手机）' },
-  { key: 'LIVE_ROOM_RULE', label: '📺 直播间 · 现场生成', group: '私信 / 聊天', kind: 'override', def: LIVE_ROOM_RULE, desc: '乐园直播间的现场生成（弹幕千人千面+礼物按价值分档反应；⚠JSON 结构与解析器同口径）（借鉴Abstract外置手机）' },
   { key: 'NSFW_WRITING_RULE', label: 'NSFW 写作宪章', group: '私信 / 聊天', kind: 'override', def: NSFW_WRITING_RULE, desc: '私聊 / 欢愉宫等成人向写作规则' },
   { key: 'NPC_TEAM_JOIN_CHAT_RULE', label: '私聊 · 入团意愿', group: '私信 / 聊天', kind: 'override', def: NPC_TEAM_JOIN_CHAT_RULE, desc: '队友在私聊里处理入团 / 邀约' },
-  { key: 'INTERVIEW_RULE', label: '🎤 大采访 · 撰稿规则', group: '私信 / 聊天', kind: 'override', def: INTERVIEW_RULE, desc: '局外花絮采访的行协议与写法（借鉴V3.2·⚠改坏行前缀会让杂志排版解析失败回退纯文本）' },
   { key: 'TRAINING_CHAT_RULE', label: '🔗 调教 · 对话与档案更新', group: '私信 / 聊天', kind: 'override', def: TRAINING_CHAT_RULE, desc: '调教对话的 <对白>/<交互>/<调教> 三块协议 + 隐私字段只增不重置铁则（⚠改坏 <调教> 字段名会让变化落不进档案）' },
   // ── 剧情选项 / 番外 ──
   { key: 'CHOICES_FANFIC_SYSTEM', label: '选项 / 番外 · 处理器底座', group: '剧情选项 / 番外', kind: 'override', def: CHOICES_FANFIC_SYSTEM, desc: '正文后幕后处理器 system 底座' },
@@ -143,14 +132,6 @@ export const PROMPT_REGISTRY: PromptEntry[] = [
   { key: 'DISPATCH_REPORT_RULE', label: '冒险团派遣 · 归来战报', group: '玩法设施', kind: 'override', def: DISPATCH_REPORT_RULE, desc: '照已锁死的账本写战报散文' },
   { key: 'ARENA_OPPONENT_RULE', label: '竞技场 · 对手生成', group: '玩法设施', kind: 'override', def: ARENA_OPPONENT_RULE, desc: '竞技场对手生成' },
   { key: 'ARENA_REWARD_RULE', label: '竞技场 · 奖励', group: '玩法设施', kind: 'override', def: ARENA_REWARD_RULE, desc: '竞技场排名奖励' },
-  { key: 'GLADIATOR_MATCH_RULE', label: '角斗 · 赛事', group: '玩法设施', kind: 'override', def: GLADIATOR_MATCH_RULE, desc: '角斗场赛事生成' },
-  { key: 'GACHA_REWARD_RULE', label: '福袋 · 扭蛋', group: '玩法设施', kind: 'override', def: GACHA_REWARD_RULE, desc: '福袋 / 扭蛋产出' },
-  // ── 深渊地牢 ──
-  { key: 'ABYSS_BOON_GEN_RULE', label: '深渊 · 加成卡生成', group: '深渊地牢', kind: 'override', def: ABYSS_BOON_GEN_RULE, desc: '深渊馈赠 · 四选一加成卡' },
-  { key: 'ABYSS_SIN_GEN_RULE', label: '深渊 · 原罪物文案', group: '深渊地牢', kind: 'override', def: ABYSS_SIN_GEN_RULE, desc: '原罪物命名与文案' },
-  { key: 'ABYSS_AWAKEN_RULE', label: '深渊 · 觉醒仪式', group: '深渊地牢', kind: 'override', def: ABYSS_AWAKEN_RULE, desc: '觉醒充能升级文案 / 词缀' },
-  { key: 'ABYSS_JUDGE_RULE', label: '深渊 · 裁判抉择', group: '深渊地牢', kind: 'override', def: ABYSS_JUDGE_RULE, desc: '深渊裁判 / 心魔抉择局' },
-  { key: 'ABYSS_ENEMY_GEN_RULE', label: '深渊 · 敌人面板', group: '深渊地牢', kind: 'override', def: ABYSS_ENEMY_GEN_RULE, desc: '深渊敌人面板生成' },
   // ── 合成工坊 ──
   { key: 'CRAFT_RULE', label: '合成工坊 · 规则', group: '合成工坊', kind: 'override', def: CRAFT_RULE, desc: '合成 / 炼制守恒、格式、品质规则' },
   { key: 'EQUIP_SET_RULE', label: '套装锻造', group: '合成工坊', kind: 'override', def: EQUIP_SET_RULE, desc: '整套主题装备生成 · 套装效果按已装备件数递进解锁' },
@@ -160,12 +141,7 @@ export const PROMPT_REGISTRY: PromptEntry[] = [
   // ── 世界生成 / 总结 ──
   { key: 'WORLDVIEW_GEN_PROMPT', label: '世界观生成', group: '世界生成 / 总结', kind: 'override', def: WORLDVIEW_GEN_PROMPT, desc: '进入世界时生成世界观设定' },
   { key: 'WORLD_SUMMARY_PROMPT', label: '离世总结', group: '世界生成 / 总结', kind: 'override', def: WORLD_SUMMARY_PROMPT, desc: '离开世界时的世界志总结' },
-  { key: 'CHRONICLE_COMPILE_RULE', label: '编年史·修史', group: '世界生成 / 总结', kind: 'override', def: CHRONICLE_COMPILE_RULE, desc: '把一卷纪要实录删繁就简编纂成正史' },
   { key: 'PROFESSION_QUEST_PROMPT', label: '职业任务生成', group: '世界生成 / 总结', kind: 'override', def: PROFESSION_QUEST_PROMPT, desc: '世界卡按钮 · 读技能 / 副职业树生成职业任务' },
-  // ── 叙事记忆 RAG ──
-  { key: 'NM_COMPILE_PROMPT', label: '记忆召回 · 关键词规划', group: '叙事记忆 RAG', kind: 'override', def: NM_COMPILE_PROMPT, desc: '检索关键词规划（LLM 召回模式）' },
-  { key: 'NM_INGEST_PROMPT', label: '记忆抽取 · 长期事实', group: '叙事记忆 RAG', kind: 'override', def: NM_INGEST_PROMPT, desc: '从正文抽取长期事实入库' },
-  { key: 'NM_STRUCT_SELECT_PROMPT', label: '结构化召回 · 选取', group: '叙事记忆 RAG', kind: 'override', def: NM_STRUCT_SELECT_PROMPT, desc: 'API 选取该注入哪些 NPC / 技能 / 装备' },
   // ── 🛤 原著路线 ──
   { key: 'CANON_INERTIA_RULE', label: '原著惯性铁则', group: '🛤 原著路线', kind: 'override', def: CANON_INERTIA_RULE, desc: '原著事件=世界默认走向；玩家可改写、绝不剧情杀掰回、不剧透' },
   { key: 'SUXIAO_PERSONA_RULE', label: '白夜 · 演绎铁则', group: '🛤 原著路线', kind: 'override', def: SUXIAO_PERSONA_RULE, desc: '苏晓的人设/强度锁定、可敌可杀无护甲、脱轨联动、现身节制' },
@@ -217,13 +193,6 @@ export function promptReset(e: PromptEntry): void {
    - 命中 LEGACY_DEF_SIGS 里的已知历史默认 hash ⇒ 同上（治没有 sig 的存量老档）；
    - 真改过 + 底稿已更新 ⇒ 只挂「底稿已更新」徽章，绝不动玩家文本。 */
 
-/** 短签名：FNV-1a 32 位 → base36。先把 \r\n 归一成 \n——同一段文字在 CRLF/LF 构建下必须同签名。 */
-export function promptSig(text: string): string {
-  const t = (text || '').replace(/\r\n/g, '\n');
-  let h = 0x811c9dc5;
-  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 0x01000193); }
-  return (h >>> 0).toString(36);
-}
 /** 归一化等价（EOL 不敏感）。 */
 function sigEq(a: string, b: string): boolean { return promptSig(a) === promptSig(b); }
 

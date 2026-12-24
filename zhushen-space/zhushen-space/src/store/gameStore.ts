@@ -349,6 +349,6 @@ function winInstance(
    guard：仅 player/enhanceLevels 引用变化才写(view/combat 等纯 UI 变化不触发),避免无谓写盘。 */
 useGame.subscribe((s, prev) => {
   if (s.player !== prev.player || s.enhanceLevels !== prev.enhanceLevels) {
-    try { writeSave(s.player, s.enhanceLevels); } catch { /* localStorage 不可用时静默忽略 */ }
+    writeSave(s.player, s.enhanceLevels);
   }
 });

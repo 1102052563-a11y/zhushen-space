@@ -1,6 +1,7 @@
 import { useShopMarket } from '../store/shopMarketStore';
 import type { ShopEntity } from '../store/shopStore';
 import { useItems } from '../store/itemStore';
+import { runStateTransaction } from './stateTransaction';
 import { mpWsBase } from './mpConfig';
 import { chatAvatarVer, chatDicebearSeed } from './chatIdentity';
 import { chatNameColor } from './chatCosmetics';
@@ -92,13 +93,15 @@ function dispatch(m: ShopInbound) {
       set({ revenue: m.pending || {} });
       break;
     case 'revenue_collected': {
-      const amts = m.amounts || {};
-      const parts: string[] = [];
-      for (const c of Object.keys(amts)) {
-        const n = Math.round(Number(amts[c]) || 0);
-        if (n > 0 && (c === '乐园币' || c === '灵魂钱币')) { useItems.getState().adjustCurrency(c, n, '产业·云端营收领取'); parts.push(`${n} ${c}`); }
-      }
-      if (parts.length) pushSceneNotice(`【场外·产业】领取云端营收 ${parts.join(' / ')}（他人光顾我店·已入储存空间）`);
+      runStateTransaction('云端营收', () => {
+        const amts = m.amounts || {};
+        const parts: string[] = [];
+        for (const c of Object.keys(amts)) {
+          const n = Math.round(Number(amts[c]) || 0);
+          if (n > 0 && (c === '乐园币' || c === '灵魂钱币')) { useItems.getState().adjustCurrency(c, n, '产业·云端营收领取'); parts.push(`${n} ${c}`); }
+        }
+        if (parts.length) pushSceneNotice(`【场外·产业】领取云端营收 ${parts.join(' / ')}（他人光顾我店·已入储存空间）`);
+      });
       break;
     }
     case 'shop_added':

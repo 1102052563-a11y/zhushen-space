@@ -1,3 +1,4 @@
+import { generationScope } from './generationDiagnostics';
 import { resolveApiChain, useSettings } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
 import { lenientJsonParse } from './stateParser';
@@ -135,17 +136,19 @@ export async function generateJoinedTeam(npc: NpcRecord): Promise<JoinGenResult>
     { role: 'user', content: `主角已获 ${npc.name || npc.id} 同意，加入其所属冒险团${npc.affiliatedTeam ? `「${npc.affiliatedTeam.split(/[·・|｜（(]/)[0].trim()}」` : ''}。请按【输出格式】生成这支冒险团的全部信息（主角不是团长，作为新成员 B1 列入名单）。` },
   ];
 
+  const responseCheck = generationScope();
   try {
-    const { content } = await apiChatFallback(chain, messages, { timeoutMs: 120000 });
+    const { content } = responseCheck.watch(await apiChatFallback(chain, messages, { promptTask: 'teamJoin', timeoutMs: 120000 }));
     const blockM = content.match(/<冒险团>([\s\S]*?)<\/冒险团>/);
     const jsonStr = blockM ? blockM[1].trim() : content.trim();
     const data = lenientJsonParse(jsonStr);
-    if (!data || typeof data !== 'object') return { ok: false, error: '生成结果解析失败（未拿到有效 JSON）' };
+    if (!data || typeof data !== 'object') { responseCheck.fail('生成结果解析失败（未拿到有效 JSON）'); return { ok: false, error: '生成结果解析失败（未拿到有效 JSON）' }; }
     const payload = toPayload(data, npc);
-    if (!payload.name) return { ok: false, error: '生成结果缺少团名' };
+    if (!payload.name) { responseCheck.fail('生成结果缺少团名'); return { ok: false, error: '生成结果缺少团名' }; }
     useTeam.getState().joinTeam(payload);
     return { ok: true, teamName: payload.name };
   } catch (e: any) {
+    responseCheck.fail(e);
     return { ok: false, error: e?.message ?? '请求失败' };
   }
 }

@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useState } from 'react';
 import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { useCosmos, cleanCosmosName, COSMOS_CATEGORIES, type CosmosCategory, type CosmosEntity } from '../store/cosmosStore';
@@ -74,33 +77,28 @@ export default function CosmosPanel({ onClose }: { onClose: () => void }) {
     .sort((a, b) => Number(a.destroyed) - Number(b.destroyed) || a.priority - b.priority);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+      <div data-sheet="Cosmos" className="atlas-view atlas-cosmos w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
 
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-fuchsia-300/80 text-lg">🌌</span>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="cosmos" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">万族态势</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">万族态势</div>
             <div className="text-[12px] font-mono text-dim/60 truncate">轮回乐园宇宙宏观格局 · 头顶自转的背景层</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         {!enabled && entities.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center p-8 text-center text-dim/50 text-sm font-mono">
-            <div>
-              万族演化未启用 / 棋盘为空。<br />
-              去<button onClick={() => openSettingsPage('cosmos-manager')} className="text-god/80 underline underline-offset-2 hover:text-god mx-0.5">「设置 → 变量管理 → 🌌 万族演化」</button>启用并选择种子（忠于原著 / 随机生成）。
-            </div>
-          </div>
+          <div className="flex-1 overflow-y-auto"><AtlasEmpty id="cosmos" title="万族演化未启用" action={<button onClick={() => openSettingsPage('cosmos-manager')}>设置万族演化</button>}>选择原著或随机种子，建立初始势力格局。</AtlasEmpty></div>
         ) : (
           <>
             {/* 七乐园战力排行榜 */}
             {paradises.length > 0 && (
               <div className="shrink-0 px-4 py-2 border-b border-edge bg-panel/40">
                 <div className="text-[11px] font-mono text-dim/50 mb-1">七乐园战力排行</div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="atlas-ranks flex flex-wrap gap-1.5">
                   {paradises.map((p) => (
                     <span key={p.id} className={`text-[11px] font-mono px-2 py-0.5 rounded-full border ${STATUS_CLS[p.status] ?? STATUS_CLS['稳固']} ${p.destroyed ? 'opacity-50' : ''}`}>
                       {p.rank ?? '?'}·{cleanCosmosName(p.name)}
@@ -111,12 +109,12 @@ export default function CosmosPanel({ onClose }: { onClose: () => void }) {
             )}
 
             {/* 分类 tab */}
-            <div className="shrink-0 flex gap-1 px-4 py-2 border-b border-edge bg-panel flex-wrap">
+            <div className="atlas-tabs shrink-0 flex gap-1 px-4 py-2 border-b border-edge bg-panel flex-wrap">
               {COSMOS_CATEGORIES.map((c) => {
                 const n = entities.filter((e) => e.category === c).length;
                 if (n === 0) return null;
                 return (
-                  <button key={c} onClick={() => setTab(c)}
+                  <button aria-pressed={tab === c} key={c} onClick={() => setTab(c)}
                     className={`px-2.5 py-1 rounded text-sm font-mono border transition-colors ${tab === c ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-200'}`}>
                     {c}{n > 0 ? ` (${n})` : ''}
                   </button>
@@ -124,9 +122,9 @@ export default function CosmosPanel({ onClose }: { onClose: () => void }) {
               })}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start items-start">
+            <div className="atlas-entities flex-1 overflow-y-auto p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start items-start">
               {list.length === 0 ? (
-                <div className="col-span-full py-12 text-center text-dim/40 text-sm font-mono">该分类暂无实体</div>
+                <AtlasEmpty id="cosmos" title="该分类暂无实体" />
               ) : (
                 list.map((e) => <EntityCard key={e.id} e={e} />)
               )}
@@ -135,7 +133,7 @@ export default function CosmosPanel({ onClose }: { onClose: () => void }) {
         )}
 
         <div className="shrink-0 px-4 py-2 border-t border-edge bg-panel/60 text-[11px] font-mono text-dim/40 text-center">
-          这是宇宙背景层（多数与主角无关）；前期纯氛围，中后期主角才够格搅动。点实体卡展开详情。
+          这里记录宇宙中的各方势力。点开卡片可查看详情。
         </div>
       </div>
     </div>

@@ -142,7 +142,8 @@ const FOLLOW_LINE = '（以上为系统判定结果，请让本回合剧情严�
  * 自动检定主流程。返回 null = 本回合不判定（未开启 / 未命中关键词 / 系统回合 / 已手动注入 / AI 判无需检定）。
  * 命中则：按行为类型判属性（可多类→多摇·最多2）→ 记历史 → 返回 { block, cards }。
  */
-export async function runAutoDice(text: string): Promise<AutoDiceOut | null> {
+export async function runAutoDice(text: string, current: () => boolean = () => true): Promise<AutoDiceOut | null> {
+  if (!current()) return null;
   const dice = useDice.getState();
   const s = dice.settings;
   if (!s.enabled || !s.autoMode) return null;
@@ -172,6 +173,8 @@ export async function runAutoDice(text: string): Promise<AutoDiceOut | null> {
   //    失败 → 落到下方前端关键词确定性多摇兜底。 ──
   if (!tags.length && (s.judgeMode === 'ai' || s.judgeMode === 'ai-full')) {   // 有检定标记＝声明优先，不再让 AI 分类
     const cls = await aiClassifyActions({ actorName, action: t, playerSheet: buildPlayerSheet(), onscene: onSceneBrief() });
+    // 审核取消或已切换回合时，迟到的分类也不能触发本地兜底掷骰或写检定历史。
+    if (!current()) return null;
     if (cls.usedAI) {
       if (!cls.behaviors.length) return null;                        // AI 判无需检定 → 不注入
       const attrs = playerEffAttrs();

@@ -1,0 +1,71 @@
+/* 品级光泽只覆盖已选择的物品卡，名字与数值保持可读。 */
+[data-holo-grade] { isolation:isolate; container-type:inline-size; }
+[data-holo-grade] .hi-engraving {
+  pointer-events:none;
+  mix-blend-mode:screen;
+  mask-image:radial-gradient(ellipse at 50% 43%,transparent 22%,#0005 42%,#000 72%);
+}
+[data-holo-grade] .hi-plaque {
+  position:absolute;
+  inset:auto 0 0;
+  display:grid;
+  gap:1.8cqi;
+  padding:15cqi 10cqi 13cqi;
+  text-align:center;
+  color:#fff;
+  pointer-events:none;
+  background:linear-gradient(transparent,rgba(6,9,20,.73) 34%,rgba(3,6,18,.95) 84%);
+}
+.hi-plaque strong {
+  display:block;
+  font:600 clamp(13px,8.4cqi,29px)/1.24 "Noto Serif SC","Songti SC",serif;
+  color:#fff;
+  letter-spacing:.045em;
+  text-shadow:0 1px 5px #030611,0 0 12px var(--hi-tone);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.hi-id,.hi-lines { min-width:0; display:flex; align-items:center; justify-content:center; }
+.hi-id { gap:2cqi; font-size:clamp(10px,4.65cqi,15px); color:var(--hi-edge); }
+.hi-id span {
+  display:block;
+  max-width:100%;
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
+  line-height:1.55;
+  background:#0c1327cc;
+  border:1px solid color-mix(in srgb,var(--hi-tone) 65%,transparent);
+  padding:0 3cqi;
+  border-radius:2px;
+}
+.hi-lines { flex-wrap:wrap; font-size:clamp(10px,4cqi,13px); gap:1cqi 3cqi; color:#eef1fb; line-height:1.4; }
+.hi-lines b { color:var(--hi-tone); }
+.hi-plaque > :empty { display:none; }
+[data-holo-inspector] {
+  padding:16px 6px;
+  overflow:auto;
+  perspective:1200px;
+  overscroll-behavior:contain;
+}
+[data-holo-inspector] > * { flex-shrink:0; }
+[data-holo-inspector] .hi-caption {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:12px;
+  color:var(--hi-edge);
+  font:600 15px/1.4 "Noto Serif SC","Songti SC",serif;
+  letter-spacing:.22em;
+  text-shadow:0 0 16px var(--hi-tone);
+}
+[data-holo-inspector] .hi-caption::before,
+[data-holo-inspector] .hi-caption::after {
+  content:""; width:min(60px,14vw); height:1px;
+  background:linear-gradient(90deg,transparent,var(--hi-edge));
+}
+[data-holo-inspector] .hi-caption::after { transform:rotate(180deg); }
+@media (prefers-reduced-motion:reduce) {
+  [data-holo-grade] .artname { animation:none; }
+}

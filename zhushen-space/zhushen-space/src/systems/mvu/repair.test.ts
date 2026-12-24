@@ -1,0 +1,124 @@
+import { expect, it } from 'vitest';
+import { repairPatch } from './repair';
+
+const snapshot = {
+  主角: { 生命值: 40, 生命上限: 100, 世界之源: 0, 等级: 1 },
+  世界: { 名称: '轮回乐园', 时间: '第1天 09:00', 当地货币: 3 },
+  杂项: { 轮回历: '第1天 09:00', 契约者人数: 18, _世界阶位: '一阶', _累计回合: 1 },
+  新增NPC: [], 返场NPC: [], 在场NPC: { C1: { 好感度: 0, HP: 100 } },
+  能量条: { focus: { 当前值: 5, 上限: 10 } }, 自定义变量: { 数值: 1 },
+};
+const npc = { op: 'insert', path: '/新增NPC/-', value: { 姓名: '林川', 身份: '守卫', 阶位: '一阶·Lv.2|枪手' } };
+const skills = [{ 名称: '拦截', 类型: '主动', 等级: 'Lv.2', 效果: '封锁去路' }];
+const replace = (path: string, value: unknown) => ({ op: 'replace', path, value });
+const worldTime = (value: string) => replace('/世界/时间', value);
+const date = (value: string) => replace('/杂项/轮回历', value);
+const tier = replace('/杂项/_世界阶位', '二阶');
+const count = (value: unknown) => replace('/杂项/契约者人数', value);
+const unchanged = (patch: unknown, data: Record<string, unknown> = snapshot) =>
+  expect(repairPatch(patch, data)).toEqual({ patch, notes: [] });
+
+it('同批修正错层子表、身份、人数和乐园时间，仅忽略世界阶位，原始序号与相邻事件不丢失', () => {
+  const lists = { 新增技能: skills, 新增天赋: [{ 名称: '夜视' }], 新增物品: [{ 名称: '夜巡灯' }],
+    新增称号: [], 新增经历: [], 新增限时状态: [], 新增记忆: [] };
+  const event = { op: 'insert', path: '/新增世界事件/-', value: { 名称: '港口封锁' } };
+  const patch = [tier, { ...npc, ...lists }, event, count('13'), date('轮回乐园·第1天 09:30'), worldTime('第1天 09:30')];
+  const original = structuredClone({ patch, snapshot });
+  const repaired = repairPatch(patch, snapshot);
+  expect({ patch, snapshot }).toEqual(original);
+  expect(repaired.patch).toEqual([{ ...npc, value: { ...npc.value, ...lists, 阶位: '一阶·Lv.2|守卫' } },
+    event, count(13), date('第1天 09:30'), worldTime('第1天 09:30')]);
+  expect(repaired.indices).toEqual([1, 2, 3, 4, 5]);
+  expect(repaired.notes).toHaveLength(11);
+  expect(repaired.notes[0]).toContain('第1条');
+  for (const key of Object.keys(lists)) expect(repaired.notes.some(note => note.includes('第2条') && note.includes(key))).toBe(true);
+  expect(repaired.notes[8]).toMatch(/第2条.*身份/);
+  expect(repaired.notes[9]).toMatch(/第4条.*契约者人数/);
+  expect(repaired.notes[10]).toMatch(/第5条.*轮回历/);
+  unchanged(repaired.patch);
+});
+
+it('非完整快照、格式异常与非数组补丁交回原校验', () => {
+  for (const field of ['主角', '世界', '杂项', '新增NPC', '返场NPC']) {
+    unchanged([tier, { ...npc, 新增技能: skills }, count('12')], { ...snapshot, [field]: null });
+  }
+  for (const value of [null, {}, npc, '[]', [], [null, 1, {}, []]]) unchanged(value);
+});
+
+it('已有同名子表、错误类型、陌生字段与额外列均保持可诊断，不尝试合并或截断', () => {
+  const misplaced = { ...npc, 新增技能: skills };
+  unchanged([
+    { ...misplaced, value: { ...npc.value, 新增技能: [] } },
+    { ...misplaced, 新增物品: {} }, { ...misplaced, 备注: '不在白名单内' },
+    { ...misplaced, op: 'replace' }, { ...misplaced, path: '/新增宠物/-' },
+    { ...misplaced, path: '/在场NPC/C1' }, { ...misplaced, value: null },
+    ...['一阶|甲|乙', '一阶|addNpc(1)', '乱填|枪手', '一阶|守卫', '一阶·Lv.2|'].map(阶位 =>
+      ({ ...npc, value: { ...npc.value, 阶位 } })),
+    replace('/在场NPC/C1/阶位', '一阶·Lv.2|枪手'),
+  ]);
+});
+
+it('只忽略精确的世界阶位文本替换，不吞掉其他只读字段和随操作夹带的内容', () => {
+  unchanged([
+    replace('/杂项/_累计回合', 4), replace('/杂项/_世界阶位/名称', '二阶'), replace('/主角/_世界阶位', '二阶'),
+    { ...tier, op: 'delta' }, { ...tier, op: 'remove' }, { ...tier, op: 'insert' }, { ...tier, 新增事件: [] },
+    { ...tier, value: { 名称: '有其他内容' } }, { ...tier, value: '<state>' }, { op: 'replace', path: tier.path },
+  ]);
+  unchanged([tier], { ...snapshot, 杂项: {} });
+});
+
+it('仅跳过明确的世界名复述和主角强度，异世界、NPC 强度、异常值交回校验器', () => {
+  const data = { ...snapshot, 主角档案: { 所属乐园: '圣光乐园', 生物强度: 'T1·兵卒' }, 世界: { 名称: '' } };
+  const hub = replace('/世界/名称', '圣光乐园');
+  const bio = replace('/主角档案/生物强度', 'T0·杂鱼');
+  expect(repairPatch([hub, bio, count(2)], data).indices).toEqual([2]);
+  unchanged([replace('/世界/名称', '轮回乐园'), replace('/世界/名称', '第三世界'),
+    { ...hub, op: 'delta' }, { ...hub, 多余: true }, { ...bio, value: 'T99' }, { ...bio, value: 'T0|命令' },
+    replace('/在场NPC/C1/生物强度', 'T0')], data);
+});
+
+it('数字仅按已存在的允许路径、严格整数或世界之源一位小数转换，不绕过后续范围校验', () => {
+  const delta = (path: string, value: unknown) => ({ op: 'delta', path, value });
+  const patch = [count('0'), delta('/在场NPC/C1/好感度', '-3'), replace('/主角/生命值', '28'),
+    replace('/能量条/focus/当前值', '8'), replace('/主角/世界之源', '1.5')];
+  const result = repairPatch(patch, snapshot);
+  expect(result.patch).toEqual(patch.map(item => ({ ...item, value: Number(item.value) })));
+  expect(result.notes).toHaveLength(5);
+  unchanged([
+    ...['', ' 1', '07', '\n1', '1\n', '+2', '1.5', '2名', '零', '1,000', '1e2', '0x12', 'NaN', 'Infinity',
+      '9007199254740992', '-9007199254740992', '1.00000000000000000001', true, null, 1].map(count),
+    { ...count('2'), op: 'insert' }, { ...count('2'), note: '多余字段' },
+    replace('/主角/生命上限', '100'), replace('/主角/世界之源', '1.25'), replace('/在场NPC/C9/好感度', '7'),
+    replace('/能量条/focus/上限', '10'), replace('/自定义变量/数值', '2'), replace('/世界/时间', '12'),
+  ]);
+  unchanged([count('3')], { ...snapshot, 杂项: { 契约者人数: '1' } });
+});
+
+it('只在乐园两条明确更新仅差一个指定前缀时以世界时间为准', () => {
+  const plain = '第1天 10:00', marked = '轮回乐园·' + plain;
+  const pair = [worldTime(marked), date(plain)];
+  expect(repairPatch(pair, snapshot).patch).toEqual([worldTime(marked), date(marked)]);
+  unchanged(pair, { ...snapshot, 世界: { ...snapshot.世界, 名称: '雪山' } });
+  unchanged([worldTime(marked)]);
+  unchanged([date(plain)]);
+  unchanged([worldTime(marked), date('第1天 10:01')]);
+  unchanged([worldTime(plain), date('轮回乐园 ' + plain)]);
+  unchanged([worldTime(plain), date('天启乐园·' + plain)]);
+  unchanged([worldTime(marked), date('轮回乐园·' + marked)]);
+  unchanged([...pair, date(plain)]);
+  unchanged([...pair, { op: 'move', from: '/杂项/轮回历', to: '/世界/时间' }]);
+});
+
+it('人物物品别名只作用于相应条目，主角、自定义变量、技能与存量细分类型不受影响', () => {
+  const add = (path: string) => ({ op: 'insert', path, value: { 名称: '冰露', 类型: '丹药', 细分类型: '外敷' } });
+  const ops = [add('/新增物品/-'), add('/在场NPC/C1/新增技能/-'), replace('/自定义变量/类型', '丹药'),
+    add('/在场NPC/C1/新增物品/-'), add('/宠物/G1/新增物品/-'), replace('/在场NPC/C1/背包/I_C1_01/类型', '药水')];
+  const original = structuredClone(ops);
+  const result = repairPatch(ops, snapshot);
+  expect(result.patch).toEqual([...ops.slice(0, 3),
+    ...ops.slice(3, 5).map(op => ({ ...op, value: { 名称: '冰露', 类型: '消耗品', 细分类型: '外敷' } })),
+    replace('/在场NPC/C1/背包/I_C1_01/类型', '消耗品')]);
+  expect(result.notes).toHaveLength(3);
+  expect(ops).toEqual(original);
+  unchanged([replace('/在场NPC/C1/背包/I_C1_01/类型', '灵药\n'), replace('/在场NPC/C1/背包/I_C1_01/类型', '未知灵药')]);
+});

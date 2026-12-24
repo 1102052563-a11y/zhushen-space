@@ -1,26 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useMisc, type MiscTask } from '../store/miscStore';
-import { useTables } from '../store/tableStore';
-import { useTableJournal } from '../store/tableJournalStore';
-import { useRowScope } from '../store/rowScopeStore';
-import { collectStaleThreads, threadInCurrentWorld, FORESHADOW_UID, DUN_AGE } from './plotThreads';
+import { collectStaleThreads, threadInCurrentWorld, DUN_AGE } from './plotThreads';
 import { pickThreads } from './storyStrip';
 
 /* 🌍 世界作用域（worldScope 铁则）：轮回乐园是「一个世界一个世界进去做任务」——
    上个任务世界的未结算任务、未回收伏笔都不该跟进新世界。
    任务走**物理封存**（挪出 tasks ⇒ 所有读取点自动生效）；伏笔走**旁路索引 + 读时过滤**（表是 AI 可见的，不动结构）。 */
-
-const HEADER = ['', '伏笔', '埋下时间', '涉及对象', '状态', '预期回收', '说明'];
-const row = (id: string, title: string, state = '埋下'): string[] => [id, title, '', '', state, '', ''];
-
-function seedThreads(rows: string[][]) {
-  useTables.setState((s) => ({
-    tables: {
-      ...s.tables,
-      foreshadowing: { ...(s.tables as Record<string, unknown>).foreshadowing as object, uid: FORESHADOW_UID, name: '伏笔表', content: [HEADER, ...rows] },
-    },
-  }) as never);
-}
 
 const task = (p: Partial<MiscTask> & { id: string; name: string }): MiscTask => ({
   desc: '', reward: '', penalty: '', status: '进行中', startTime: '', endTime: '', addedAt: 0, ...p,
@@ -28,9 +13,7 @@ const task = (p: Partial<MiscTask> & { id: string; name: string }): MiscTask => 
 
 beforeEach(() => {
   useMisc.setState({ tasks: [], archivedTasks: [], frozenTasks: [], worldName: '', lastWorldSettleAt: 0, worldTier: '' } as never);
-  useRowScope.setState({ scopes: {} } as never);
-  useTableJournal.setState({ entries: [] } as never);
-  seedThreads([]);
+  useMisc.setState({ storyThreads: [] });
 });
 
 describe('任务·离世封存 / 同名再入解封', () => {
@@ -93,65 +76,22 @@ describe('任务·离世封存 / 同名再入解封', () => {
   });
 });
 
-describe('伏笔·世界归属过滤（旁路索引，不动表结构）', () => {
-  it('★只有「明确记了别的任务世界」才过滤；无索引一律保留（老存档/手动加的行绝不弄丢）', () => {
-    useRowScope.getState().note(FORESHADOW_UID, '1', { world: '斗罗大陆' });
-    useRowScope.getState().note(FORESHADOW_UID, '2', { world: '海贼王' });
-    expect(threadInCurrentWorld('1', '海贼王')).toBe(false);   // 别的世界 → 滤掉
-    expect(threadInCurrentWorld('2', '海贼王')).toBe(true);    // 本世界 → 留
-    expect(threadInCurrentWorld('99', '海贼王')).toBe(true);   // 无索引 → 留（不确定就别藏）
+describe('伏笔的世界归属', () => {
+  const here = { id: '1', title: '遗迹', world: '古城', touched: 1, state: '埋下' };
+  const away = { ...here, id: '2', world: '海港' };
+  it('在任务世界只保留本世界、枢纽和未知来源的伏笔', () => {
+    expect(threadInCurrentWorld(away, '古城')).toBe(false);
+    expect(threadInCurrentWorld(here, '古城')).toBe(true);
+    expect(threadInCurrentWorld({ ...here, world: '' }, '古城')).toBe(true);
+    expect(threadInCurrentWorld({ ...here, world: '轮回乐园' }, '古城')).toBe(true);
+    expect(threadInCurrentWorld(here, '轮回乐园')).toBe(true);
+    expect(threadInCurrentWorld(here, '')).toBe(true);
   });
-
-  it('乐园埋的线 / 人在乐园 / 世界名未知 → 全留', () => {
-    useRowScope.getState().note(FORESHADOW_UID, '1', { world: '轮回乐园' });
-    expect(threadInCurrentWorld('1', '海贼王')).toBe(true);    // 乐园埋的线跨世界有效
-    useRowScope.getState().note(FORESHADOW_UID, '2', { world: '斗罗大陆' });
-    expect(threadInCurrentWorld('2', '轮回乐园')).toBe(true);  // 人在乐园 → 不过滤
-    expect(threadInCurrentWorld('2', '')).toBe(true);          // 世界名未知 → 不过滤
-  });
-
-  it('★<伏笔催收> 不再催上个世界的线头', () => {
-    const turn = 100;
-    useMisc.setState({ worldName: '海贼王', turnCount: turn } as never);
-    seedThreads([row('1', '斗罗埋的陈年线'), row('2', '海贼埋的陈年线')]);
-    useTableJournal.setState({
-      entries: [
-        { id: 1, turn: turn - DUN_AGE - 5, uid: FORESHADOW_UID, sheetName: '伏笔表', command: 'updateRow' as const, rowId: '1', pos: 0, before: null, after: null },
-        { id: 2, turn: turn - DUN_AGE - 5, uid: FORESHADOW_UID, sheetName: '伏笔表', command: 'updateRow' as const, rowId: '2', pos: 0, before: null, after: null },
-      ],
-    } as never);
-    useRowScope.getState().note(FORESHADOW_UID, '1', { world: '斗罗大陆' });
-    useRowScope.getState().note(FORESHADOW_UID, '2', { world: '海贼王' });
-
-    const stale = collectStaleThreads(turn);
-    expect(stale.map((t) => t.rowId)).toEqual(['2']);
-  });
-
-  it('★楼层信息条的伏笔段同口径过滤', () => {
-    useRowScope.getState().note(FORESHADOW_UID, '1', { world: '斗罗大陆' });
-    useRowScope.getState().note(FORESHADOW_UID, '2', { world: '海贼王' });
-    const content = [HEADER, row('1', '斗罗的'), row('2', '海贼的'), row('3', '没索引的')];
-    expect(pickThreads(content, 5, 6, '海贼王').map((t) => t.title)).toEqual(['海贼的', '没索引的']);
-    expect(pickThreads(content, 5, 6, '').map((t) => t.title)).toHaveLength(3);   // 不传世界 → 不过滤（兼容旧调用）
-  });
-});
-
-describe('rowScopeStore', () => {
-  it('key 带表前缀：不同表的同号 row 互不覆盖', () => {
-    const R = useRowScope.getState();
-    R.note('foreshadowing', '1', { world: 'A' });
-    R.note('chronicle', '1', { world: 'B' });
-    expect(useRowScope.getState().worldOf('foreshadowing', '1')).toBe('A');
-    expect(useRowScope.getState().worldOf('chronicle', '1')).toBe('B');
-  });
-
-  it('noteMany 批量写；查无返回 undefined', () => {
-    useRowScope.getState().noteMany([
-      { uid: 'foreshadowing', rowId: '5', meta: { world: 'X', turn: 3 } },
-      { uid: 'foreshadowing', rowId: '6', meta: { world: 'Y' } },
-    ]);
-    expect(useRowScope.getState().worldOf('foreshadowing', '5')).toBe('X');
-    expect(useRowScope.getState().worldOf('foreshadowing', '6')).toBe('Y');
-    expect(useRowScope.getState().worldOf('foreshadowing', '404')).toBeUndefined();
+  it('信息条与叙事共用筛选规则', () => {
+    const storyThreads = [here, away];
+    useMisc.setState({ storyThreads, worldName: '海港' });
+    const turn = DUN_AGE + 2;
+    expect(collectStaleThreads(turn).map(t => t.id)).toEqual(['2']);
+    expect(pickThreads(storyThreads, turn, 6, '海港').map(t => t.id)).toEqual(['2']);
   });
 });

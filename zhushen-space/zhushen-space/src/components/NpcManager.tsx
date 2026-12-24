@@ -389,7 +389,7 @@ function PresetSettings() {
     const payload = {
       name: settings.presetName || 'NPC演化预设',
       version: settings.presetVersion,
-      entrySharedRules: entries.map((e) => ({
+      sharedRules: entries.map((e) => ({
         id:      e.identifier,
         name:    e.name,
         content: e.content,
@@ -501,7 +501,7 @@ function PresetSettings() {
                 setTimeout(() => setMsg(''), 5000);
               }}
               className="px-3 py-2 border border-amber-600/50 text-amber-400 text-sm rounded-lg hover:bg-amber-900/20 transition-colors font-mono"
-              title="按当前策略保留所需条目（策略B额外启用登场判断与单角色约束条目）"
+              title="按当前策略保留所需条目（策略B额外启用单角色约束条目）"
             >
               ⚡ 智能筛选
             </button>
@@ -557,11 +557,6 @@ function NpcApiSection() {
 
       <ApiRoutePicker routeKey="npc" />
 
-      <div className="space-y-1.5 p-3 bg-panel/60 border border-edge rounded-lg">
-        <div className="text-sm text-slate-200">登场判断·专用接口（可选）</div>
-        <div className="text-xs text-dim leading-snug">登场判断负责给<b>新 NPC 定阶位 / 等级 / 生物强度档</b>，很吃模型的判断力（判飘了小兵也能给五阶）。可在此单独挂一个更强的接口（如 Opus / Gemini）专跑登场判断；它会读到内置「阶位·生物强度战力图鉴」世界书作参照。<b>留空则沿用上面的 NPC 接口</b>，行为不变。</div>
-        <ApiRoutePicker routeKey="npcEntry" />
-      </div>
     </div>
   );
 }
@@ -642,7 +637,7 @@ function Scheduling() {
       <div className="p-4 bg-panel border border-edge rounded-xl space-y-3">
         <div className="text-sm font-mono text-god/70 uppercase tracking-widest">触发频率（逐目标）</div>
         <p className="text-[13px] text-dim">
-          B1 固定每回合参与；在场 / 刚登场目标无视频率必演化；只有<strong className="text-slate-300">离场 NPC</strong> 受此频率限制。
+          以下间隔用于离场人物。在场人物按全局频率处理。开启「按本轮剧情安排演化」后，自动名单会核对本轮证据，条件合适的同场角色每批最多 4 人。
         </p>
 
         {/* 批量改选 */}
@@ -739,7 +734,7 @@ function Scheduling() {
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm text-slate-200">最大并发</div>
-            <div className="text-[13px] text-dim mt-0.5">同时发起的 LLM 请求数。范围 1–30。</div>
+            <div className="text-[13px] text-dim mt-0.5">同时发起的请求数，范围 1–30。降低并发只能减缓请求速度。</div>
           </div>
           <input
             type="number" min={1} max={30}
@@ -775,7 +770,7 @@ function Scheduling() {
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm text-slate-200">每回合最多演化数</div>
-            <div className="text-[13px] text-dim mt-0.5">本回合最多处理几个 NPC；0 = 不限。</div>
+            <div className="text-[13px] text-dim mt-0.5">限制处理人数，0 为不限。模型任务上限在「演化调度」设置。</div>
           </div>
           <input
             type="number" min={0} max={99}
@@ -807,7 +802,7 @@ function Scheduling() {
       <div className="p-4 bg-panel border border-edge rounded-xl space-y-3">
         <div className="text-sm font-mono text-god/70 uppercase tracking-widest">演化预筛 Gate（策略B）</div>
         <p className="text-[13px] text-dim">
-          每回合先花一次轻量判定「哪些在场 NPC 真的有变化」，没变化的本轮跳过大演化调用——省调用，也从源头减少「没变化硬编变化」的数值/人设漂移。
+          本地无法核对名单时，额外请求一次轻量判断。跳过没有变化的目标，也从源头减少「没变化硬编变化」的数值/人设漂移。
           只裁<strong className="text-slate-300">在场</strong>目标：新登场必建档；离场调度（驱动力闸门/好友轮换）不受影响；判定失败自动回退全量，绝不因预筛漏演化。
         </p>
         <div className="flex gap-1">
@@ -974,7 +969,7 @@ export default function NpcManager() {
             }`}
           >
             <div className="font-bold">策略 A · 单次合并</div>
-            <div className="text-[12px] opacity-70 mt-0.5">每回合一次调用处理所有 NPC，省 token</div>
+            <div className="text-[12px] opacity-70 mt-0.5">用一次主要请求批量处理在场人物</div>
           </button>
           <button
             onClick={() => setSettings({ strategy: 'B' })}
@@ -982,8 +977,8 @@ export default function NpcManager() {
               strategy === 'B' ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-200'
             }`}
           >
-            <div className="font-bold">策略 B · 逐 NPC 并发</div>
-            <div className="text-[12px] opacity-70 mt-0.5">登场判断 + 调度 + 每 NPC 单独演化，忠实原版</div>
+            <div className="font-bold">策略 B · 重点演化</div>
+            <div className="text-[12px] opacity-70 mt-0.5">在演化时同步处理登退场和新档案，重点人物可单独更新</div>
           </button>
         </div>
       </div>

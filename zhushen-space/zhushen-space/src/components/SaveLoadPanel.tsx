@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import './SaveLoadPanel.css';
+import Icon from './SettingsIcon';
+import GameGlyph from './GameGlyph';
+import { EmptySaves, SaveEntries, SnapshotEntries } from './SaveEntries';
 import MigrationPanel from './MigrationPanel';
 import StorageStatus from './StorageStatus';
 import LocalLibrary from './LocalLibrary';
 import FullBackup from './FullBackup';
 import { isDesktop } from '../platform';
+import type { ChatMessage } from '../systems/chatMessage';
 import {
   listSlots, listAutoSnaps, saveSlot, loadSlot, renameSlot, deleteSlot, exportSlot, importSlot, newGame,
   extractPlayerFromSlot, getStorageStatus, requestPersistentStorage, backupCurrentToFolder, chatForExport, AUTOSNAP_KEEP, type SlotMeta,
@@ -26,11 +31,12 @@ import {
 
 interface Props {
   messages: any[];     // 当前界面的原始数组，桌面长档可能只含末页
+  runSaveAction: (action: (rows: ChatMessage[]) => Promise<void>, replace: boolean) => Promise<void>;
   onClose: () => void;
   onCleanupLive?: () => Promise<number>;   // 由 App 按需读取整局，清空正文配图并返回数量
 }
 
-export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Props) {
+export default function SaveLoadPanel({ messages, onClose, onCleanupLive, runSaveAction }: Props) {
   const desktop = isDesktop();
   const [slots, setSlots] = useState<SlotMeta[]>([]);
   const [storageRevision, setStorageRevision] = useState(0);
@@ -38,11 +44,6 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [confirmDel, setConfirmDel] = useState<string | null>(null);
-  const [confirmLoad, setConfirmLoad] = useState<string | null>(null);
-  const [confirmExtract, setConfirmExtract] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
-  const [renameVal, setRenameVal] = useState('');
   const [confirmNew, setConfirmNew] = useState(false);
   const [diag, setDiag] = useState('');         // 诊断包文本（非空=显示结果浮层）
   const [diagBusy, setDiagBusy] = useState(false);
@@ -56,7 +57,6 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
   const [cloudBusy, setCloudBusy] = useState(false);
   const [idImport, setIdImport] = useState('');                        // 导入身份码输入框
   const [confirmCloudDel, setConfirmCloudDel] = useState<string | null>(null);
-  const [snapsOpen, setSnapsOpen] = useState(false);                   // 展开「自动备份」折叠区
   const [autoSnaps, setAutoSnaps] = useState<SlotMeta[]>([]);
   const [listErr, setListErr] = useState('');
   const [snapsErr, setSnapsErr] = useState('');
@@ -68,9 +68,38 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
   const [footprint, setFootprint] = useState<ImgFootprint | null>(null);
   const [cleanBusy, setCleanBusy] = useState(false);
   const [confirmClean, setConfirmClean] = useState<'story' | 'all' | 'live' | 'orphan' | null>(null);
+  const modal = useRef<HTMLDialogElement>(null);
+  const [page, setPage] = useState<'local' | 'snaps' | 'backup' | 'tools'>('local');
+  const [search, setSearch] = useState('');
+  const snapsOpen = page === 'snaps';
+  const [snapsLoading, setSnapsLoading] = useState(false);
+
+  useEffect(() => {
+    const el = modal.current!;
+    el.showModal();
+    el.querySelector<HTMLElement>('#sv-title')?.focus();
+    return () => el.close();
+  }, []);
+  function go(target: typeof page) {
+    setPage(target);
+    setConfirmNew(false);
+    setConfirmClean(null);
+    setConfirmCloudDel(null);
+    if (target !== 'backup') {
+      setCloudOpen(false);
+      setFbOpen(false);
+      setIdImport('');
+    }
+  }
+  function showList() {
+    setSearch('');
+    go('local');
+    modal.current?.querySelector('.sv-scroll')?.scrollTo(0, 0);
+  }
 
   async function toggleClean() {
     const next = !cleanOpen; setCleanOpen(next);
+    setConfirmClean(null);
     if (next && !footprint) { try { setFootprint(await estimateSaveImages()); } catch { /* 估算失败不致命 */ } }
   }
   async function doStrip(mode: 'story' | 'all') {
@@ -121,8 +150,10 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     finally { setSlotsLoading(false); }
   }, [desktop]);
   async function refreshSnaps() {
+    setSnapsLoading(true);
     try { setAutoSnaps(await listAutoSnaps()); setSnapsErr(''); }
     catch (e: any) { setSnapsErr(String(e?.message ?? e) || '未知错误'); }
+    finally { setSnapsLoading(false); }
   }
   useEffect(() => {
     void refresh();
@@ -176,7 +207,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
       await fbCheckPermission(true);        // 选完即在手势内确保读写权限
       await setFolderAutoEnabled(true);     // 选了就默认开启自动备份
       await fbRefresh();
-      flash(`✓ 已选文件夹「${name}」，之后每回合自动备份到此处（存到真实磁盘，浏览器清存储也不会丢）`);
+      flash(`✓ 已选文件夹「${name}」，已启用随自动存档备份`);
     } catch (e: any) { if (e?.name !== 'AbortError') flash('❌ ' + (e?.message ?? e)); }
     finally { setFbBusy(false); }
   }
@@ -213,7 +244,8 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
       await importSlot(txt);
       await refresh();
       if (desktop) { setFbFiles(null); setFbOpen(false); }
-      flash(`✓ 已从「${name}」导入到下方存档列表，点「读取」即可进入`);
+      showList();
+      flash(`✓ 已从「${name}」导入到本机存档，点「读取」即可进入`);
     }
     catch (e: any) { flash('❌ 恢复失败：' + (e?.message ?? e)); }
     finally { setFbBusy(false); }
@@ -275,7 +307,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     catch { flash('复制失败，请手动记下身份码：' + id); }
   }
   async function handleCloudUpload(s: SlotMeta) {
-    if (!cloudLoggedIn()) { flash('请先登录云存档'); setCloudOpen(true); return; }
+    if (!cloudLoggedIn()) { flash('请先登录云存档'); go('backup'); setCloudOpen(true); return; }
     setCloudBusy(true);
     try { await cloudUpload(s.id); await refreshCloud(); flash(`☁️ 已上传「${s.name}」到云端`); }
     catch (e: any) { flash('❌ 上传失败：' + (e?.message ?? e)); }
@@ -283,7 +315,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
   }
   async function handleCloudDownload(cs: CloudSaveMeta) {
     setCloudBusy(true);
-    try { await cloudDownload(cs.id); await refresh(); flash(`✓ 已从云端下载「${cs.name}」到本地（新存档槽）`); }
+    try { await cloudDownload(cs.id); await refresh(); showList(); flash(`✓ 已从云端下载「${cs.name}」到本地（新存档槽）`); }
     catch (e: any) { flash('❌ 下载失败：' + (e?.message ?? e)); }
     finally { setCloudBusy(false); }
   }
@@ -319,27 +351,30 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     if (busy) return;
     setBusy(true);
     try {
-      await action();
+      if (reload) await runSaveAction(action, true);
+      else await action();
       if (reload) return;
     } catch (e: any) { flash(`❌ ${label}失败，${e?.message ?? e}`); }
     setBusy(false);
   }
   function handleNew() {
     return runSlotAction('新建存档', async () => {
-      await saveSlot(null, `存档 ${new Date().toLocaleString('zh-CN', { hour12: false })}`, messages);
+      await runSaveAction(async rows => {
+        await saveSlot(null, `存档 ${new Date().toLocaleString('zh-CN', { hour12: false })}`, rows);
+      }, false);
+      showList();
       await refresh();
       flash('✓ 已新建存档');
     });
   }
   function handleOverwrite(s: SlotMeta) {
     return runSlotAction('覆盖存档', async () => {
-      await saveSlot(s.id, s.name, messages);
+      await runSaveAction(async rows => { await saveSlot(s.id, s.name, rows); }, false);
       await refresh();
       flash(`✓ 已覆盖「${s.name}」`);
     });
   }
   async function handleExtract(id: string) {
-    setConfirmExtract(null);
     setBusy(true);
     try {
       const r = await extractPlayerFromSlot(id);
@@ -352,7 +387,6 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     finally { setBusy(false); }
   }
   function handleLoad(id: string) {
-    setConfirmLoad(null);
     return runSlotAction('读取存档', async () => {
       flash(desktop ? '正在恢复进度…' : '读取中…即将重载页面');
       if (!await loadSlot(id)) {
@@ -363,7 +397,6 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     }, true);
   }
   function handleDelete(id: string) {
-    setConfirmDel(null);
     return runSlotAction('删除存档', async () => {
       await deleteSlot(id);
       await refresh();
@@ -371,8 +404,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
       flash('已删除');
     });
   }
-  function handleRename(id: string) {
-    setRenaming(null);
+  function handleRename(id: string, renameVal: string) {
     return runSlotAction('存档改名', async () => {
       await renameSlot(id, renameVal);
       await refresh();
@@ -383,445 +415,372 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive }: Prop
     e.target.value = '';
     return runSlotAction('导入存档', async () => {
       await importSlot(await file.text());
+      showList();
       await refresh();
       flash('✓ 已导入存档');
     });
   }
 
+  const query = search.trim().toLowerCase();
+  const visible = query ? slots.filter(({ name, preview }) =>
+    [name, preview?.playerName, preview?.location, '回合 ' + (preview?.turn ?? 0)].some(item => String(item || '').toLowerCase().includes(query))) : slots;
+  const snapshotName = desktop ? '库内自动快照' : '自动备份';
+  const saveEvery = autoSaveEvery || 1;
+  const persistWarning = !desktop && persist?.supported && !persist.persisted;
+  const actions = { onRead: handleLoad, onDelete: handleDelete };
   return (
-    <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
-
-        <header className="shrink-0 flex flex-wrap items-center gap-3 max-lg:gap-2 px-5 max-lg:px-3 py-3 border-b border-edge bg-panel">
-          <div className="w-full flex items-center gap-3">
-            <span className="text-god/60 text-lg shrink-0" aria-hidden="true">💾</span>
-            <h2 className="shrink-0 text-base font-bold text-slate-100">存档管理</h2>
-            <span className="hidden sm:inline text-[12px] font-mono text-dim">每个存档包含游戏进度和对话历史</span>
-            <button onClick={onClose} aria-label="关闭存档管理" className="ml-auto px-1 text-dim hover:text-blood text-lg transition-colors">✕</button>
-          </div>
-          <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleImport} />
-          {confirmNew ? (
-            <>
-              <span className="text-[12px] font-mono text-blood">开新游戏会清空当前进度（设置/预设保留）</span>
-              <button onClick={() => runSlotAction('开启新游戏', newGame, true)} disabled={busy} className="px-2.5 py-1 text-[13px] font-mono border border-blood/60 text-blood rounded hover:bg-blood/10">确认新游戏</button>
-              <button onClick={() => setConfirmNew(false)} className="px-2.5 py-1 text-[13px] font-mono border border-edge text-dim rounded">取消</button>
-            </>
-          ) : (
-            <button onClick={() => setConfirmNew(true)} disabled={busy}
-              className="px-2.5 py-1 text-[13px] font-mono border border-amber-600/50 text-amber-400 rounded hover:bg-amber-900/20 transition-colors disabled:opacity-40">🆕 新游戏</button>
-          )}
-          <button onClick={handleNovelExport} disabled={busy}
-            title="把【全部世界】的对话导出成小说形式的 TXT：含已离开的旧世界（按世界分隔标题）+ 当前世界；自动分章，只留剧情正文，剥除 <state>/结算卡/骰子卡等游戏数据，玩家行动以 ▷ 标出"
-            className="px-2.5 py-1 text-[13px] font-mono border border-edge text-dim rounded hover:border-god/40 hover:text-god transition-colors disabled:opacity-40">📖 导出小说</button>
-          <button onClick={handleDiag} disabled={diagBusy}
-            title="导出精简诊断包（不含图片/对话）：各存档与当前进度的 技能/天赋/副职业 计数 + 内存vs本地对照 + 容量占用，可直接粘贴给开发者排查"
-            className="px-2.5 py-1 text-[13px] font-mono border border-edge text-dim rounded hover:border-god/40 hover:text-god transition-colors disabled:opacity-40">{diagBusy ? '生成中…' : '🩺 诊断包'}</button>
-          <button onClick={() => fileRef.current?.click()} disabled={busy}
-            className="px-2.5 py-1 text-[13px] font-mono border border-edge text-dim rounded hover:border-god/40 hover:text-god transition-colors disabled:opacity-40">导入</button>
-          <button onClick={handleNew} disabled={busy}
-            className="sm:ml-auto px-3 py-1 text-[13px] font-mono border border-god/50 text-god rounded hover:bg-god/10 transition-colors disabled:opacity-40">+ 新建存档</button>
+    <dialog ref={modal} className="sv-shell" aria-labelledby="sv-title"
+      onCancel={e => {
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        if (confirmNew) setConfirmNew(false);
+        else if (confirmClean) setConfirmClean(null);
+        else if (!busy) onClose();
+      }}
+      onClick={e => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+      <div className="sv-panel">
+        <header className="sv-top">
+          <i><Icon name="save" size={21}/></i>
+          <h2 id="sv-title" tabIndex={-1}>存档管理</h2>
+          <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleImport}/>
+          <button className="sv-btn sv-import" onClick={() => fileRef.current?.click()} disabled={busy}
+            title="从 JSON 文件导入新存档"><Icon name="update" size={16}/>导入</button>
+          <button className="sv-btn sv-primary" onClick={handleNew} disabled={busy}>+ 新建存档</button>
+          <button className="sv-x" aria-label="关闭存档管理" onClick={onClose}><Icon name="close" size={20}/></button>
         </header>
-
-        {msg && <div role={msg.startsWith('❌') ? 'alert' : 'status'} className={`shrink-0 flex items-center gap-2 px-5 py-1.5 text-sm font-mono ${msg.startsWith('❌') ? 'text-blood' : 'text-god'}`}>
-          <span className="break-all select-text">{msg}</span>
-          {desktop && msg.startsWith('❌') && <button className="ml-auto text-dim" aria-label="关闭提示" onClick={() => setMsg('')}>✕</button>}
+        {msg && <div role={msg.startsWith('❌') ? 'alert' : 'status'} className="sv-notice">
+          <span>{msg}</span>
+          <button aria-label="关闭提示" onClick={() => setMsg('')}><Icon name="close" size={16}/></button>
         </div>}
-
-        {/* ⚠ 存储持久化告警：未授予=浏览器随时可能整批清掉存档（手动档先没→只剩自动档→全没的根因）。让风险可见+可自救。 */}
-        <div className="flex-1 flex flex-col overflow-y-auto">
-        {!desktop && persist && persist.supported && !persist.persisted && (
-          <div className="shrink-0 mx-4 mt-3 rounded-lg border border-blood/50 bg-blood/10 px-4 py-2.5 text-[12px] font-mono leading-relaxed">
-            <div className="text-blood font-bold mb-1">⚠ 存档未受持久化保护——可能被浏览器清除</div>
-            <div className="text-dim/80">
-              浏览器未授予「持久化存储」。存储紧张时本站存档（IndexedDB）可能被<span className="text-blood font-bold">整批清掉</span>——
-              这正是「手动存档先消失、只剩自动档、最后连自动档也没」的原因。
-              {persist.usageMB != null && persist.quotaMB != null && <> 当前已用 {persist.usageMB}MB / 配额 {persist.quotaMB}MB。</>}
+        <div className="sv-layout">
+          <aside className="sv-sidebar">
+            <nav aria-label="存档栏目">
+              <button aria-pressed={page === 'local'} onClick={() => go('local')}><Icon name="save"/>本机存档</button>
+              <button aria-pressed={snapsOpen} onClick={() => go('snaps')} aria-label={'🛟 ' + snapshotName}>
+                <Icon name="memory"/>{desktop ? '自动快照' : '自动备份'}
+              </button>
+              <button aria-pressed={page === 'backup'} onClick={() => go('backup')}><Icon name="box"/>备份迁移</button>
+              <button aria-pressed={page === 'tools'} onClick={() => go('tools')}><Icon name="general"/>存档工具</button>
+            </nav>
+            <div className="sv-options" data-secondary={page !== 'local' && !snapsOpen}>
+              <label className="sv-autosave">
+                自动存档
+                <input type="checkbox" checked={autoSaveEnabled !== false} onChange={e => setAutoSaveEnabled(e.target.checked)}/>
+              </label>
+              {autoSaveEnabled !== false ?
+                <label className="sv-every">每
+                  <input aria-label="自动存档间隔" type="number" inputMode="numeric" min={1} step={1} value={saveEvery}
+                    onFocus={e => e.target.select()} onChange={e => setAutoSaveEvery(Number(e.target.value))}/>
+                  回合存一次
+                </label>
+                : <small>已关闭，请手动保存进度。</small>}
+              {autoSaveEnabled !== false && <p>保留对话配图和附件。换设备时可用「跨设备迁移」带上头像等独立图片。</p>}
             </div>
-            <div className="mt-1.5 flex flex-wrap items-center gap-2">
-              <button onClick={handleRequestPersist} disabled={busy}
-                className="px-2.5 py-1 border border-god/50 text-god rounded hover:bg-god/10 disabled:opacity-40">🔒 申请持久化保护</button>
-              <span className="text-dim/60">或：把本站<b className="text-dim/80">加书签/常访问</b>提高授予率；重要进度用下方 <b className="text-god/80">☁️云存档</b> 或「导出」备份（最稳）。</span>
+            <div className="sv-storage">
+              <Icon name="vars" size={16}/>
+              {desktop ? '本机数据库' : persist?.usageMB != null ? '本机已用 ' + persist.usageMB + ' MB' : '浏览器存储'}
             </div>
-          </div>
-        )}
-        {!desktop && persist && persist.persisted && (
-          <div className="shrink-0 px-5 max-lg:px-3 pt-2 text-[11px] font-mono text-god/55">🔒 持久化存储已开启（存档不会被浏览器随意清除）{persist.usageMB != null && ` · 已用 ${persist.usageMB}MB${persist.quotaMB != null ? ` / ${persist.quotaMB}MB` : ''}`}</div>
-        )}
-
-        {/* 🧹 清理图片 / 存档瘦身：正文配图(dataURL)整张存进存档→单档可达数百 MB。直接剥掉图片缩小存档。 */}
-        <div className="shrink-0 mx-4 mt-3 rounded-lg border border-edge/60 bg-panel/40 text-[12px] font-mono">
-          <button onClick={toggleClean} className="w-full flex items-center justify-between px-3 py-2 text-left hover:bg-void/30">
-            <span className="text-god/90">🧹 清理图片 · 存档瘦身{footprint ? `（${desktop ? '逐档导出' : '全部存档'}约 ${fmtBytes(footprint.storyBytes + footprint.avatarBytes)} 图片）` : ''}</span>
-            <span className="text-dim/60">{cleanOpen ? '▲' : '▼'}</span>
-          </button>
-          {cleanOpen && (
-            <div className="px-3 pb-3 pt-1 space-y-2 border-t border-edge/50">
-              <div className="text-dim/75 leading-relaxed">
-                {desktop ? '本机相同图片共用一份文件。下方按逐档导出估算大小，剥离图片可缩小导出文件。' : '移除存档中的正文配图可以缩小存档体积。'}
-                <b className="text-blood/80">剥掉的图不可恢复</b>，但剧情文字 / 数值 / 角色档案都不受影响。
+          </aside>
+          <div className="sv-scroll" key={page}>
+            {page === 'local' && <>
+              <div className="sv-bar">
+                <h3>本机存档{!slotsLoading && !listErr && <small>{visible.length}{query && ' / ' + slots.length}</small>}</h3>
+                {(slots.length > 0 || query) && <div className="sv-search">
+                  <Icon name="search" size={16}/>
+                  <input aria-label="搜索本机存档" type="search" placeholder="名称、主角、地点、回合" title="按存档名、主角、地点或回合搜索"
+                    value={search} onChange={e => setSearch(e.target.value)}/>
+                </div>}
               </div>
-              {footprint && (
-                <div className="text-dim/70 leading-relaxed">
-                  全部 {footprint.slots} 个存档里：<b className="text-god/80">{footprint.storyImgs}</b> 张正文配图（约 {fmtBytes(footprint.storyBytes)}）
-                  ＋ <b className="text-god/80">{footprint.avatarImgs}</b> 张头像/装备图（约 {fmtBytes(footprint.avatarBytes)}）。
-                </div>
-              )}
-              <div className="flex flex-wrap gap-2">
-                <button disabled={cleanBusy} onClick={() => setConfirmClean('story')}
-                  className="px-2.5 py-1 border border-god/50 text-god rounded hover:bg-god/10 disabled:opacity-40">剥离所有存档·正文配图（留头像）</button>
-                <button disabled={cleanBusy} onClick={() => setConfirmClean('all')}
-                  className="px-2.5 py-1 border border-blood/50 text-blood rounded hover:bg-blood/10 disabled:opacity-40">连头像/装备一起剥（最省）</button>
-                <button disabled={cleanBusy || !onCleanupLive} onClick={() => setConfirmClean('live')}
-                  className="px-2.5 py-1 border border-dim/40 text-dim rounded hover:bg-void/40 disabled:opacity-40">清空当前对话配图</button>
-                <button disabled={cleanBusy} onClick={() => setConfirmClean('orphan')}
-                  className="px-2.5 py-1 border border-god/50 text-god rounded hover:bg-god/10 disabled:opacity-40">{desktop ? '清理孤儿图片引用' : '清理孤儿图片（回收持久化存储）'}</button>
-              </div>
-              <div className="text-dim/60 leading-relaxed">
-                清理孤儿图片只处理已删除或合并的 NPC、已消耗物品残留的图片，保留现有角色的图片。
-                {desktop && '为保护历史存档，仅移除当前图片库的引用，保留磁盘上的共享文件。'}
-              </div>
-              {confirmClean && (
-                <div className="rounded border border-blood/40 bg-blood/10 px-2.5 py-2 flex flex-wrap items-center gap-2">
-                  <span className="text-blood/90">
-                    {confirmClean === 'story' && '确认剥离全部存档的正文配图？（保留头像，不可恢复）'}
-                    {confirmClean === 'all' && '确认剥离全部存档的所有图片？（含头像/装备，不可恢复）'}
-                    {confirmClean === 'live' && '确认清空当前对话的正文配图？（不可恢复）'}
-                    {confirmClean === 'orphan' && '确认清理图片库里的孤儿图？（只删已消失角色/物品的残留图，保留现存角色，不可恢复）'}
-                  </span>
-                  <button disabled={cleanBusy} onClick={() => { if (confirmClean === 'live') doStripLive(); else if (confirmClean === 'orphan') void doPruneOrphans(); else if (confirmClean) void doStrip(confirmClean); }}
-                    className="px-2 py-0.5 border border-blood/60 text-blood rounded hover:bg-blood/20 disabled:opacity-40">{cleanBusy ? '处理中…' : '确认'}</button>
-                  <button disabled={cleanBusy} onClick={() => setConfirmClean(null)} className="px-2 py-0.5 border border-dim/40 text-dim rounded hover:bg-void/40">取消</button>
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+              {persistWarning && <div className="sv-caution">
+                <GameGlyph name="shield" size={19}/>
+                <span>存档未受持久化保护，浏览器空间不足时可能会清除存档。请定期导出备份。</span>
+                <button className="sv-btn sv-warn" disabled={busy} aria-label="🔒 申请持久化保护"
+                  onClick={handleRequestPersist}>申请保护</button>
+              </div>}
+              {!desktop && persist?.persisted && <div className="sv-protected"><GameGlyph name="shield"/>持久化存储已开启</div>}
+              {listErr && <div role="alert" className="sv-error">
+                <b>{desktop ? '无法读取 SQLite 存档列表' : '无法读取浏览器存档列表'}</b>
+                <button className="sv-btn" onClick={refresh} disabled={slotsLoading || busy}>重试</button>
+                <p>{slots.length > 0 && '下方仍显示上次读取的列表。'}
+                  {desktop ? '请在「备份迁移」中检查本地备份与恢复。' : '请重试或刷新页面，也可尝试从备份恢复。'}</p>
+                <span>{listErr}</span>
+              </div>}
+              {!visible.length && !listErr && <EmptySaves loading={slotsLoading} filtered={!!query} clear={() => setSearch('')}/>}
+              {!!visible.length && <SaveEntries slots={visible} disabled={busy || !!listErr} cloudBusy={cloudBusy} {...actions}
+                onOverwrite={handleOverwrite} onRename={handleRename} onExtract={handleExtract} onUpload={handleCloudUpload}
+                onExport={id => runSlotAction('导出存档', () => exportSlot(id))}/>}
+            </>}
 
-        {/* 自动存档包含消息内的配图，独立的头像等图片库仅随手动档打包。 */}
-        <div className="shrink-0 flex flex-wrap items-center gap-x-3 gap-y-1 px-5 max-lg:px-3 py-2 border-b border-edge/60 bg-panel/40 text-[12px] font-mono text-dim">
-          <label className="flex items-center gap-1.5 cursor-pointer select-none">
-            <input type="checkbox" checked={autoSaveEnabled !== false} onChange={(e) => setAutoSaveEnabled(e.target.checked)} className="accent-god" />
-            <span className={autoSaveEnabled !== false ? 'text-god' : 'text-dim'}>{desktop ? '自动存档' : '每回合自动存档'}</span>
-          </label>
-          {autoSaveEnabled !== false && (
-            <label className="flex items-center gap-1.5">
-              <span>每</span>
-              <input type="number" min={1} value={autoSaveEvery} onChange={(e) => setAutoSaveEvery(Number(e.target.value))}
-                className="w-12 bg-void border border-edge rounded px-1 py-0.5 text-center text-slate-200 outline-none focus:border-god/50" />
-              <span>回合存一次</span>
-            </label>
-          )}
-          <span className="text-dim/70 max-lg:basis-full">{autoSaveEnabled !== false ? '自动档保留对话配图和附件。换设备时，请在「跨设备迁移」勾选当前进度，带上头像等独立图片库。' : '自动存档已关闭，请手动新建或覆盖存档。'}</span>
-        </div>
-
-        {/* ☁️ 云存档（Discord 登录 + 手动上传/下载，含图） */}
-        <div className="shrink-0 border-b border-edge/60 bg-panel/30">
-          <button onClick={() => setCloudOpen((v) => !v)} className="w-full flex items-center gap-2 px-5 max-lg:px-3 py-2 text-[12px] font-mono text-dim hover:text-god transition-colors">
-            <span className="text-god/70">☁️</span>
-            <span className="font-bold text-slate-200">云存档</span>
-            {cUser ? <span className="text-god/80">· {cUser.name}</span> : <span className="text-dim/50">· 未登录</span>}
-            {cloudBusy && <span className="animate-spin inline-block">◌</span>}
-            <span className={`ml-auto text-god/50 transition-transform ${cloudOpen ? 'rotate-180' : ''}`}>▾</span>
-          </button>
-          {cloudOpen && (
-            <div className="px-5 max-lg:px-3 pb-2 space-y-2">
-              {!cUser ? (
-                <div className="flex items-center gap-2 flex-wrap text-[12px] font-mono text-dim">
-                  <button onClick={handleCloudLogin} disabled={cloudBusy}
-                    className="px-3 py-1 rounded border border-[#5865F2]/60 text-[#aab4ff] bg-[#5865F2]/10 hover:bg-[#5865F2]/20 disabled:opacity-50 transition-colors">🎮 用 Discord 登录</button>
-                  <button onClick={handleLocalLogin} disabled={cloudBusy}
-                    className="px-3 py-1 rounded border border-edge text-slate-300 bg-slate-500/10 hover:bg-slate-500/20 disabled:opacity-50 transition-colors">📴 本地登录（免 Discord）</button>
-                  <span className="text-dim/40">登录后可把存档(含图)同步到云端，换设备/重装都能拉回</span>
-                  <div className="basis-full flex items-center gap-2 flex-wrap pt-1 text-[11px]">
-                    <span className="text-dim/40">连不上 Discord 就用本地登录；已有旧身份码可导入：</span>
-                    <input value={idImport} onChange={(e) => setIdImport(e.target.value)} placeholder="粘贴身份码"
-                      className="px-2 py-0.5 bg-black/30 border border-edge rounded text-slate-200 w-52 focus:border-god/40 outline-none" />
-                    <button onClick={handleImportId} disabled={cloudBusy || !idImport.trim()}
-                      className="px-2 py-0.5 border border-edge rounded hover:text-god disabled:opacity-40">导入并登录</button>
-                  </div>
+            {snapsOpen && <>
+              <div className="sv-bar">
+                <h3>{snapshotName}{!snapsLoading && !snapsErr && <small>{autoSnaps.length}</small>}</h3>
+                <button className="sv-btn" disabled={snapsLoading || busy} onClick={refreshSnaps}>刷新</button>
+              </div>
+              <p className="sv-guide">每次自动存档时留一份备份，最多保留最近 {AUTOSNAP_KEEP} 份。回滚会替换当前进度，建议先存档。</p>
+              {snapsErr ? <div role="alert" className="sv-error">
+                <b>{desktop ? '读取库内快照失败' : '读取自动备份失败'}</b>
+                <button className="sv-btn" onClick={refreshSnaps}>重试</button>
+                <p>{snapsErr}</p>
+              </div> : !autoSnaps.length ?
+                <div className="sv-empty"><Icon name="memory" size={36}/>
+                  <h4>{snapsLoading ? '读取中…' : desktop ? '暂无库内快照' : '暂无自动备份'}</h4>
                 </div>
-              ) : (
-                <>
-                  <div className="flex items-center gap-2 flex-wrap text-[12px] font-mono">
-                    <span className="text-dim">已登录 <span className="text-god">{cUser.name}</span></span>
-                    <button onClick={refreshCloud} disabled={cloudBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-god disabled:opacity-50">刷新</button>
-                    <button onClick={handleCloudLogout} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-blood">登出</button>
-                    <span className="text-dim/40 max-lg:basis-full">本地存档点「☁️上传」推到云端；下方为你的云端存档</span>
-                  </div>
-                  {loginKind() === 'local' && (
-                    <div className="flex items-center gap-2 flex-wrap text-[11px] font-mono">
-                      <span className="text-amber-400/70">⚠ 本地身份码 = 你的账号密码，换设备/重装前务必备份，否则无法找回：</span>
-                      <button onClick={handleCopyId} className="px-2 py-0.5 border border-god/30 text-god/80 rounded hover:bg-god/10">复制身份码</button>
+                : <SnapshotEntries slots={autoSnaps} disabled={busy || snapsLoading} {...actions}/>}
+            </>}
+
+            {page === 'backup' && <>
+              <div className="sv-bar"><h3>备份与迁移</h3></div>
+              <section className="sv-box sv-transfer">
+                <div>
+                  <h4><Icon name="arrow"/>跨设备迁移</h4>
+                  <p>导出或导入迁移包，按需携带当前进度、存档、图片库和配置。</p>
+                </div>
+                <MigrationPanel messages={messages} refresh={refresh}/>
+              </section>
+              <section className="sv-box">
+                <button className="sv-fold" onClick={() => setFbOpen(v => !v)} aria-expanded={fbOpen}>
+                  <Icon name="box"/>
+                  <span>{desktop ? '本地备份与恢复' : '本地文件夹'}</span>
+                  <small>{fbBusy ? '处理中…' : !fbSupported ? '浏览器不支持' :
+                    fbAuto && fbPerm === 'granted' && autoSaveEnabled !== false ? '已启用自动备份' :
+                    desktop ? '应用专属文件夹' : '备份为 JSON 文件'}</small>
+                  <GameGlyph name="down" size={16}/>
+                </button>
+                {fbOpen && <div className="sv-inner space-y-3">
+                  {desktop && <StorageStatus key={storageRevision} />}
+                  {desktop && <div className="flex flex-wrap gap-2"><LocalLibrary /><FullBackup /></div>}
+                  {desktop && <h3 className="font-bold text-slate-200">独立文件备份</h3>}
+                  {fbError && (
+                    <div className="text-blood break-all" role="alert">{fbError}
+                      <button onClick={fbRefresh} disabled={fbBusy} className="ml-2 text-god underline">重试</button>
                     </div>
                   )}
-                  {cloudSaves.length === 0 ? (
-                    <div className="text-[12px] font-mono text-dim/40 py-1">云端暂无存档——在下方本地存档上点「☁️上传」</div>
-                  ) : cloudSaves.map((cs) => (
-                    <div key={cs.id} className="rounded-lg border border-god/15 bg-god/5 px-3 py-2 flex items-center gap-2 flex-wrap">
-                      <div className="flex-1 min-w-0">
-                        <div className="text-sm font-semibold text-slate-100 truncate">{cs.name} {cs.hasImages && <span className="text-[11px] text-god/60">🖼</span>}</div>
-                        <div className="text-[12px] font-mono text-dim/60 truncate">回合 {cs.turn ?? 0}{cs.playerName ? ` · ${cs.playerName}` : ''} · {new Date(cs.updatedAt).toLocaleString('zh-CN', { hour12: false })} · {(cs.size / 1024 / 1024).toFixed(1)}MB</div>
+                  {desktop && !fbFolder ? (
+                    !fbError && <div className="text-dim">正在检查备份目录…</div>
+                  ) : !fbSupported ? (
+                    <div className="text-dim leading-relaxed">此浏览器不支持文件夹备份。可改用云存档，或在「本机存档」中导出文件。</div>
+                  ) : !fbFolder ? (
+                    <div className="space-y-1.5">
+                      <div className="text-dim leading-relaxed">选定文件夹后，自动存档还会写入独立的 JSON 文件。即使清空浏览器存储，磁盘上的文件仍会保留。</div>
+                      <button onClick={fbPick} disabled={fbBusy} className="px-3 py-1 rounded border border-god/50 text-god bg-god/10 hover:bg-god/20 disabled:opacity-50">📁 选择存档文件夹</button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-dim break-all">文件夹 <span className="text-god select-text">{fbFolder}</span></span>
+                        {desktop ? (
+                          <button onClick={fbOpenDirectory} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-god disabled:opacity-50">打开文件夹</button>
+                        ) : (
+                          <>
+                            <button onClick={fbPick} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-god disabled:opacity-50">更换</button>
+                            <button onClick={fbForget} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-blood disabled:opacity-50">忘记</button>
+                          </>
+                        )}
                       </div>
-                      {confirmCloudDel === cs.id ? (
-                        <>
-                          <button onClick={() => handleCloudDelete(cs.id)} className="px-2 py-0.5 text-[12px] font-mono border border-blood/60 text-blood rounded hover:bg-blood/10">删云端</button>
-                          <button onClick={() => setConfirmCloudDel(null)} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim rounded">取消</button>
-                        </>
-                      ) : (
-                        <>
-                          <button onClick={() => handleCloudDownload(cs)} disabled={cloudBusy} className="px-2 py-0.5 text-[12px] font-mono border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-50">⬇ 下载</button>
-                          <button onClick={() => setConfirmCloudDel(cs.id)} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim rounded hover:border-blood/40 hover:text-blood">删</button>
-                        </>
+                      {desktop && <div className="text-dim leading-relaxed">
+                        备份将当前进度另存为 JSON 文件，每份最多 256 MiB。恢复时会在 SQLite 存档库中新增一个存档，当前进度保持不变。
+                      </div>}
+                      {!desktop && fbPerm !== 'granted' && (
+                        <div className="flex items-center gap-2 flex-wrap rounded border border-amber-600/40 bg-amber-900/10 px-2 py-1">
+                          <span className="text-amber-400">⚠ 写入权限已失效（刷新后浏览器要求重新授权一次）</span>
+                          <button onClick={fbGrant} disabled={fbBusy} className="px-2 py-0.5 border border-amber-500/50 text-amber-300 rounded hover:bg-amber-900/20">授权写入</button>
+                        </div>
+                      )}
+                      <label className="flex items-center gap-1.5 cursor-pointer select-none">
+                        <input type="checkbox" checked={fbAuto} disabled={fbBusy} onChange={(e) => fbToggleAuto(e.target.checked)} className="accent-god" />
+                        <span className={fbAuto ? 'text-god' : 'text-dim'}>{`随自动存档备份（${autoSaveEnabled === false ? '自动存档已关闭，备份暂停' : `每 ${autoSaveEvery || 1} 回合`}，不打包图片库，仅保留一份）`}</span>
+                      </label>
+                      {desktop && fbAuto && lastAutoBackupError() && (
+                        <div role="alert" className="text-blood break-all">上次自动备份失败，{lastAutoBackupError()}</div>
+                      )}
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button onClick={fbBackupNow} disabled={fbBusy} className="px-2.5 py-1 border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-50">💾 立即备份（含图）</button>
+                        <button onClick={fbListFiles} disabled={fbBusy} className="px-2.5 py-1 border border-edge text-dim rounded hover:text-god disabled:opacity-50">📂 从文件夹恢复</button>
+                      </div>
+                      {fbFiles && (
+                        fbFiles.length === 0 ? <div className="text-dim">文件夹里暂无 .json 存档文件</div>
+                          : <div className="space-y-1 max-h-40 overflow-y-auto">
+                              {fbFiles.map((name) => (
+                                <div key={name} className="flex items-center gap-2 rounded border border-edge/60 bg-void/40 px-2 py-1">
+                                  <span className="flex-1 min-w-0 truncate text-slate-300">{name}</span>
+                                  <button onClick={() => fbRestore(name)} disabled={fbBusy} className="px-2 py-0.5 border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-50 shrink-0">{desktop ? '导入为新档' : '导入'}</button>
+                                </div>
+                              ))}
+                            </div>
                       )}
                     </div>
-                  ))}
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* 📁 本地文件夹存档 */}
-        <div className="shrink-0 border-b border-edge/60 bg-panel/30">
-          <div className="flex items-center pr-5 max-lg:pr-3">
-            <button onClick={() => setFbOpen((v) => !v)} aria-expanded={fbOpen} className="flex-1 min-w-0 flex items-center gap-2 px-5 max-lg:px-3 py-2.5 text-[12px] font-mono text-dim hover:text-god transition-colors">
-              <span className="text-god/70">📁</span>
-              <span className="font-bold text-slate-200 shrink-0">{desktop ? '本地备份与恢复' : '本地文件夹'}</span>
-              {desktop
-                ? <span className="text-dim/60 truncate">· {fbAuto && autoSaveEnabled !== false ? '已启用自动备份' : '备份到应用专属文件夹'}</span>
-                : fbSupported
-                ? (fbFolder ? <span className="text-god/80 truncate max-w-[45%]">· {fbFolder}{fbAuto && fbPerm === 'granted' ? ' · 自动备份中' : ''}</span> : <span className="text-dim/50 truncate">· 防清除·推荐</span>)
-                : <span className="text-dim/40 truncate">· 此浏览器不支持</span>}
-              {fbBusy && <span className="animate-spin inline-block">◌</span>}
-              <span className={`ml-auto text-god/50 transition-transform ${fbOpen ? 'rotate-180' : ''}`}>▾</span>
-            </button>
-            <MigrationPanel messages={messages} refresh={refresh} />
-          </div>
-          {fbOpen && (
-            <div className="px-5 max-lg:px-3 pb-2.5 space-y-2 text-[12px] font-mono">
-              {desktop && <StorageStatus key={storageRevision} />}
-              {desktop && <div className="flex flex-wrap gap-2"><LocalLibrary /><FullBackup /></div>}
-              {desktop && <h3 className="font-bold text-slate-200">独立文件备份</h3>}
-              {fbError && (
-                <div className="text-blood break-all" role="alert">{fbError}
-                  <button onClick={fbRefresh} disabled={fbBusy} className="ml-2 text-god underline">重试</button>
-                </div>
-              )}
-              {desktop && !fbFolder ? (
-                !fbError && <div className="text-dim/60">正在检查备份目录…</div>
-              ) : !fbSupported ? (
-                <div className="text-dim/60 leading-relaxed">当前浏览器不支持「选择文件夹」（手机浏览器、Firefox、Safari 都不支持）。请改用上方 <b className="text-god/80">☁️云存档</b>，或下方每个存档的「导出」存成文件备份。</div>
-              ) : !fbFolder ? (
-                <div className="space-y-1.5">
-                  <div className="text-dim/70 leading-relaxed">选一个磁盘文件夹，存档自动写成文件存到那里——文件在你电脑上，<b className="text-god/80">浏览器清存储也删不掉</b>，是最稳的防丢办法。</div>
-                  <button onClick={fbPick} disabled={fbBusy} className="px-3 py-1 rounded border border-god/50 text-god bg-god/10 hover:bg-god/20 disabled:opacity-50">📁 选择存档文件夹</button>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-dim break-all">文件夹 <span className="text-god select-text">{fbFolder}</span></span>
-                    {desktop ? (
-                      <button onClick={fbOpenDirectory} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-god disabled:opacity-50">打开文件夹</button>
-                    ) : (
-                      <>
-                        <button onClick={fbPick} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-god disabled:opacity-50">更换</button>
-                        <button onClick={fbForget} disabled={fbBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-blood disabled:opacity-50">忘记</button>
-                      </>
-                    )}
-                  </div>
-                  {desktop && <div className="text-dim/70 leading-relaxed">
-                    备份将当前进度另存为 JSON 文件，每份最多 256 MiB。恢复时会在 SQLite 存档库中新增一个存档，当前进度保持不变。
-                  </div>}
-                  {!desktop && fbPerm !== 'granted' && (
-                    <div className="flex items-center gap-2 flex-wrap rounded border border-amber-600/40 bg-amber-900/10 px-2 py-1">
-                      <span className="text-amber-400">⚠ 写入权限已失效（刷新后浏览器要求重新授权一次）</span>
-                      <button onClick={fbGrant} disabled={fbBusy} className="px-2 py-0.5 border border-amber-500/50 text-amber-300 rounded hover:bg-amber-900/20">授权写入</button>
+                  )}
+                </div>}
+              </section>
+              <section className="sv-box">
+                <button className="sv-fold" onClick={() => { setConfirmCloudDel(null); setCloudOpen(v => !v); }} aria-expanded={cloudOpen}>
+                  <Icon name="world"/><span>云存档</span>
+                  <small>{cloudBusy ? '处理中…' : cUser?.name ?? '未登录'}</small>
+                  <GameGlyph name="down" size={16}/>
+                </button>
+                {cloudOpen && <div className="sv-inner space-y-3">
+                  {!cUser ? (
+                    <div className="flex items-center gap-2 flex-wrap text-[12px] text-dim">
+                      <button onClick={handleCloudLogin} disabled={cloudBusy}
+                        className="px-3 py-1 rounded border border-[#5865F2]/60 text-[#aab4ff] bg-[#5865F2]/10 hover:bg-[#5865F2]/20 disabled:opacity-50 transition-colors">🎮 用 Discord 登录</button>
+                      <button onClick={handleLocalLogin} disabled={cloudBusy}
+                        className="px-3 py-1 rounded border border-edge text-slate-300 bg-slate-500/10 hover:bg-slate-500/20 disabled:opacity-50 transition-colors">📴 本地登录（免 Discord）</button>
+                      <span className="text-dim">登录后可手动同步含图存档。</span>
+                      <div className="basis-full flex items-center gap-2 flex-wrap pt-1 text-[12px]">
+                        <span className="text-dim">已有身份码时可直接导入登录。</span>
+                        <input value={idImport} onChange={(e) => setIdImport(e.target.value)} aria-label="粘贴身份码" placeholder="粘贴身份码"
+                          className="px-2 py-0.5 bg-black/30 border border-edge rounded text-slate-200 w-52 focus:border-god/40 outline-none" />
+                        <button onClick={handleImportId} disabled={cloudBusy || !idImport.trim()}
+                          className="px-2 py-0.5 border border-edge rounded hover:text-god disabled:opacity-40">导入并登录</button>
+                      </div>
                     </div>
-                  )}
-                  <label className="flex items-center gap-1.5 cursor-pointer select-none">
-                    <input type="checkbox" checked={fbAuto} disabled={fbBusy} onChange={(e) => fbToggleAuto(e.target.checked)} className="accent-god" />
-                    <span className={fbAuto ? 'text-god' : 'text-dim'}>{desktop
-                      ? `随自动存档备份（${autoSaveEnabled === false ? '自动存档已关闭，备份暂停' : `每 ${autoSaveEvery || 1} 回合`}，不打包图片库，仅保留一份）`
-                      : '每回合自动备份到此文件夹（不含图·省空间）'}</span>
-                  </label>
-                  {desktop && fbAuto && lastAutoBackupError() && (
-                    <div role="alert" className="text-blood break-all">上次自动备份失败，{lastAutoBackupError()}</div>
-                  )}
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <button onClick={fbBackupNow} disabled={fbBusy} className="px-2.5 py-1 border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-50">💾 立即备份（含图）</button>
-                    <button onClick={fbListFiles} disabled={fbBusy} className="px-2.5 py-1 border border-edge text-dim rounded hover:text-god disabled:opacity-50">📂 从文件夹恢复</button>
-                  </div>
-                  {fbFiles && (
-                    fbFiles.length === 0 ? <div className="text-dim/40">文件夹里暂无 .json 存档文件</div>
-                      : <div className="space-y-1 max-h-40 overflow-y-auto">
-                          {fbFiles.map((name) => (
-                            <div key={name} className="flex items-center gap-2 rounded border border-edge/60 bg-void/40 px-2 py-1">
-                              <span className="flex-1 min-w-0 truncate text-slate-300">{name}</span>
-                              <button onClick={() => fbRestore(name)} disabled={fbBusy} className="px-2 py-0.5 border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-50 shrink-0">{desktop ? '导入为新档' : '导入'}</button>
-                            </div>
-                          ))}
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-2 flex-wrap text-[12px] font-mono">
+                        <span className="text-dim">已登录 <span className="text-god">{cUser.name}</span></span>
+                        <button onClick={refreshCloud} disabled={cloudBusy} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-god disabled:opacity-50">刷新</button>
+                        <button onClick={handleCloudLogout} className="px-2 py-0.5 border border-edge text-dim rounded hover:text-blood">登出</button>
+                        <span className="text-dim max-lg:basis-full">在「本机存档」中选择「上传」，即可备份到云端。</span>
+                      </div>
+                      {loginKind() === 'local' && (
+                        <div className="flex items-center gap-2 flex-wrap text-[12px] font-mono">
+                          <span className="text-amber-400/70">请妥善保管身份码。换设备或重装前请备份，不要分享给他人。</span>
+                          <button onClick={handleCopyId} className="px-2 py-0.5 border border-god/30 text-god/80 rounded hover:bg-god/10">复制身份码</button>
                         </div>
+                      )}
+                      {cloudSaves.length === 0 ? (
+                        <div className="text-[12px] text-dim py-1">暂无云端存档</div>
+                      ) : cloudSaves.map((cs) => (
+                        <div key={cs.id} className="rounded-lg border border-god/15 bg-god/5 px-3 py-2 flex items-center gap-2 flex-wrap">
+                          <div className="flex-1 min-w-0">
+                            <div className="text-sm font-semibold text-slate-100 truncate">{cs.name} {cs.hasImages && <span className="text-[12px] text-god/60">🖼</span>}</div>
+                            <div className="text-[12px] text-dim truncate">回合 {cs.turn ?? 0}{cs.playerName ? ` · ${cs.playerName}` : ''} · {new Date(cs.updatedAt).toLocaleString('zh-CN', { hour12: false })} · {(cs.size / 1024 / 1024).toFixed(1)}MB</div>
+                          </div>
+                          {confirmCloudDel === cs.id ? (
+                            <>
+                              <button onClick={() => handleCloudDelete(cs.id)} className="px-2 py-0.5 text-[12px] border border-blood/60 text-blood rounded hover:bg-blood/10">删云端</button>
+                              <button onClick={() => setConfirmCloudDel(null)} className="px-2 py-0.5 text-[12px] border border-edge text-dim rounded">取消</button>
+                            </>
+                          ) : (
+                            <>
+                              <button onClick={() => handleCloudDownload(cs)} disabled={cloudBusy} className="px-2 py-0.5 text-[12px] border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-50">⬇ 下载</button>
+                              <button onClick={() => setConfirmCloudDel(cs.id)} className="px-2 py-0.5 text-[12px] border border-edge text-dim rounded hover:border-blood/40 hover:text-blood">删</button>
+                            </>
+                          )}
+                        </div>
+                      ))}
+                    </>
                   )}
+                </div>}
+              </section>
+              {!desktop && persist?.usageMB != null && <p className="sv-guide">本站存储已用 {persist.usageMB} MB
+                {persist.quotaMB != null && '，配额 ' + persist.quotaMB + ' MB'}。</p>}
+            </>}
+
+            {page === 'tools' && <>
+              <div className="sv-bar"><h3>存档工具</h3></div>
+              <section className="sv-box sv-transfer">
+                <div><h4><Icon name="book"/>导出小说</h4>
+                  <p>将全部世界的剧情按章节导出为 TXT，保留玩家行动并移除结算信息。</p>
                 </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="shrink-0 p-4 space-y-2">
-          {listErr && (
-            <div role="alert" className="rounded-lg border border-amber-500/40 px-3 py-2 space-y-1 text-[12px] font-mono">
-              <div className="flex items-center gap-2 text-amber-300">
-                {desktop ? '无法读取 SQLite 存档列表' : '无法读取浏览器存档列表'}
-                <button onClick={refresh} disabled={slotsLoading || busy} className="ml-auto text-god underline disabled:opacity-40">重试</button>
-              </div>
-              <div className="text-dim leading-relaxed">
-                {slots.length > 0 && '下方仍显示上次读取的列表。'}
-                {desktop ? '请展开「本地备份与恢复」检查数据库状态，或先将当前进度备份到独立文件。'
-                  : '请重试或刷新页面。也可以从云存档、本地文件夹或自动备份恢复。'}
-              </div>
-              <div className="text-dim/80 break-all select-text">{listErr}</div>
-            </div>
-          )}
-          {slots.length === 0 && !listErr && (
-            <div className="py-16 text-center text-dim/40 text-sm font-mono border border-dashed border-edge rounded-xl">
-              {slotsLoading ? '正在读取存档…' : <>暂无存档<div className="mt-2 text-dim/30">点右上「+ 新建存档」保存当前进度</div></>}
-            </div>
-          )}
-          {slots.map((s) => (
-            <div key={s.id} className="rounded-lg border border-edge bg-panel/60 px-3 py-2.5 space-y-1.5">
-              <div className="flex items-center gap-2">
-                {renaming === s.id ? (
-                  <input autoFocus value={renameVal} onChange={(e) => setRenameVal(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); if (e.key === 'Escape') setRenaming(null); }}
-                    onBlur={() => handleRename(s.id)}
-                    className="flex-1 bg-void border border-god/40 rounded px-2 py-0.5 text-sm font-mono text-slate-100 outline-none" />
-                ) : (
-                  <span className="flex-1 text-sm font-semibold text-slate-100 truncate">{s.name}</span>
-                )}
-                <span className="text-[12px] font-mono text-dim/50 shrink-0">{new Date(s.updatedAt).toLocaleString('zh-CN', { hour12: false })}</span>
-              </div>
-
-              <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[13px] text-dim/70 font-mono">
-                <span>回合 {s.preview?.turn ?? 0}</span>
-                {s.preview?.playerName && <span>主角 {s.preview.playerName}</span>}
-                {s.preview?.location && <span>📍 {s.preview.location}</span>}
-              </div>
-              {s.preview?.lastText && <div className="text-[13px] text-dim/60 leading-relaxed line-clamp-2">{s.preview.lastText}</div>}
-
-              <fieldset disabled={busy || !!listErr} className="flex min-w-0 flex-wrap items-center gap-1.5 pt-1 disabled:opacity-50">
-                {confirmLoad === s.id ? (
-                  <>
-                    <span className="text-[12px] font-mono text-amber-400">读取将覆盖当前进度？</span>
-                    <button onClick={() => handleLoad(s.id)} disabled={busy} className="px-2 py-0.5 text-[12px] font-mono border border-amber-500/50 text-amber-300 rounded hover:bg-amber-900/20">确认读取</button>
-                    <button onClick={() => setConfirmLoad(null)} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim rounded">取消</button>
-                  </>
-                ) : confirmDel === s.id ? (
-                  <>
-                    <span className="text-[12px] font-mono text-blood">确认删除？</span>
-                    <button onClick={() => handleDelete(s.id)} className="px-2 py-0.5 text-[12px] font-mono border border-blood/60 text-blood rounded hover:bg-blood/10">删除</button>
-                    <button onClick={() => setConfirmDel(null)} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim rounded">取消</button>
-                  </>
-                ) : confirmExtract === s.id ? (
-                  <>
-                    <span className="text-[12px] font-mono text-god">把此档的主角技能/天赋/副职业并入当前游戏（技能只增不减；<span className="text-amber-400">技能树点位会换成此档的</span>以保持一致）？</span>
-                    <button onClick={() => handleExtract(s.id)} disabled={busy} className="px-2 py-0.5 text-[12px] font-mono border border-god/60 text-god rounded hover:bg-god/10">确认提取</button>
-                    <button onClick={() => setConfirmExtract(null)} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim rounded">取消</button>
-                  </>
-                ) : (
-                  <>
-                    <Btn onClick={() => setConfirmLoad(s.id)} cls="border-god/40 text-god hover:bg-god/10">读取</Btn>
-                    <Btn onClick={() => handleOverwrite(s)} cls="border-edge text-dim hover:border-god/40 hover:text-god">覆盖</Btn>
-                    <Btn onClick={() => { setRenaming(s.id); setRenameVal(s.name); }} cls="border-edge text-dim hover:text-slate-200">改名</Btn>
-                    <Btn onClick={() => runSlotAction('导出存档', () => exportSlot(s.id))} cls="border-edge text-dim hover:text-slate-200">导出</Btn>
-                    <Btn onClick={() => handleCloudUpload(s)} cls="border-god/30 text-god/80 hover:bg-god/10" title="把这个存档（含图）上传到云端（需先在上方☁️登录）；同名存档会覆盖云端那份">☁️上传</Btn>
-                    <Btn onClick={() => setConfirmExtract(s.id)} cls="border-god/30 text-god/80 hover:bg-god/10" title="把这个存档里【主角(B1)的 技能/天赋/副职业/称号】补进当前游戏（按名字去重、只增不减），并把技能树点位同步成此档的以保持一致；不读回整档、不动剧情/其它角色——救「技能丢了但旧档还在」">提主角</Btn>
-                    <Btn onClick={() => setConfirmDel(s.id)} cls="border-edge text-dim hover:border-blood/40 hover:text-blood">删除</Btn>
-                  </>
-                )}
-              </fieldset>
-            </div>
-          ))}
-
-          {/* 🛟 自动备份（滚动·从主列表移到这里，避免一堆刷屏）：每回合一份、保最近 AUTOSNAP_KEEP 份，供回滚 */}
-          <div className="rounded-lg border border-edge/60 bg-panel/20">
-            <button onClick={() => setSnapsOpen((v) => !v)} className="w-full flex items-center gap-2 px-3 py-2 text-[12px] font-mono text-dim hover:text-god transition-colors">
-              <span className="text-god/60">🛟</span>
-              <span className="font-bold text-slate-300">{desktop ? '库内自动快照' : '自动备份'}{snapsOpen && autoSnaps.length ? ` (${autoSnaps.length})` : ''}</span>
-              <span className="text-dim/40 max-lg:hidden">{desktop ? '随自动存档生成' : '每回合自动留一份'}·保最近 {AUTOSNAP_KEEP} 份·供回滚</span>
-              <span className={`ml-auto text-god/50 transition-transform ${snapsOpen ? 'rotate-180' : ''}`}>▾</span>
-            </button>
-            {snapsOpen && (
-              <div className="px-3 pb-2 space-y-1.5">
-                {snapsErr ? (
-                  <div role="alert" className="text-[12px] font-mono text-amber-300 break-all">
-                    {desktop ? '读取库内快照失败' : '读取自动备份失败'}，{snapsErr}
-                    <button onClick={refreshSnaps} className="ml-2 text-god underline">重试</button>
-                  </div>
-                ) : autoSnaps.length === 0 ? (
-                  <div className="text-[12px] font-mono text-dim/40 py-1">{desktop ? '暂无库内快照' : '暂无自动备份'}</div>
-                ) : autoSnaps.map((s) => (
-                  <div key={s.id} className="rounded border border-edge/60 bg-void/40 px-2.5 py-1.5 flex items-center gap-2 flex-wrap">
-                    <div className="flex-1 min-w-0">
-                      <div className="text-[13px] text-slate-200 truncate">{s.name}</div>
-                      <div className="text-[11px] font-mono text-dim/50 truncate">回合 {s.preview?.turn ?? 0}{s.preview?.location ? ` · 📍${s.preview.location}` : ''} · {new Date(s.updatedAt).toLocaleString('zh-CN', { hour12: false })}</div>
+                <button className="sv-btn sv-accent" onClick={handleNovelExport} disabled={busy} aria-label="📖 导出小说">导出小说</button>
+              </section>
+              <section className="sv-box sv-transfer">
+                <div><h4><Icon name="tasks"/>诊断包</h4>
+                  <p>统计各存档的角色数据和存储占用，不包含图片或对话。生成后可复制或下载。</p>
+                </div>
+                <button className="sv-btn" onClick={handleDiag} disabled={diagBusy} aria-label={diagBusy ? '生成中…' : '🩺 诊断包'}>
+                  {diagBusy ? '生成中…' : '生成诊断包'}
+                </button>
+              </section>
+              <h4 className="sv-danger-title">谨慎操作</h4>
+              <section className="sv-box">
+                <button className="sv-fold" onClick={toggleClean} aria-expanded={cleanOpen} aria-label="🧹 清理图片 · 存档瘦身">
+                  <Icon name="image"/><span>清理图片 · 存档瘦身</span>
+                  <small>{footprint ? '图片约 ' + fmtBytes(footprint.storyBytes + footprint.avatarBytes) : '查看占用'}</small>
+                  <GameGlyph name="down" size={16}/>
+                </button>
+                {cleanOpen && <div className="sv-inner space-y-3">
+                    <div className="text-dim leading-relaxed">
+                      {desktop ? '本机相同图片共用一份文件。下方按逐档导出估算大小，剥离图片可缩小导出文件。' : '移除存档中的正文配图可以缩小存档体积。'}
+                      <b className="text-blood/80">图片移除后不可恢复</b>，但剧情文字 / 数值 / 角色档案都不受影响。
                     </div>
-                    {confirmLoad === s.id ? (
-                      <>
-                        <span className="text-[12px] font-mono text-amber-400">回滚到此备份(覆盖当前)？</span>
-                        <button onClick={() => handleLoad(s.id)} disabled={busy} className="px-2 py-0.5 text-[12px] font-mono border border-amber-500/50 text-amber-300 rounded hover:bg-amber-900/20">确认</button>
-                        <button onClick={() => setConfirmLoad(null)} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim rounded">取消</button>
-                      </>
-                    ) : confirmDel === s.id ? (
-                      <>
-                        <button onClick={() => handleDelete(s.id)} disabled={busy} className="px-2 py-0.5 text-[12px] font-mono border border-blood/60 text-blood rounded hover:bg-blood/10">删</button>
-                        <button onClick={() => setConfirmDel(null)} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim rounded">取消</button>
-                      </>
-                    ) : (
-                      <>
-                        <button onClick={() => setConfirmLoad(s.id)} className="px-2 py-0.5 text-[12px] font-mono border border-god/40 text-god rounded hover:bg-god/10">回滚</button>
-                        <button onClick={() => setConfirmDel(s.id)} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim rounded hover:border-blood/40 hover:text-blood">删</button>
-                      </>
+                    {footprint && (
+                      <div className="text-dim leading-relaxed">
+                        全部 {footprint.slots} 个存档里：<b className="text-god/80">{footprint.storyImgs}</b> 张正文配图（约 {fmtBytes(footprint.storyBytes)}）
+                        ＋ <b className="text-god/80">{footprint.avatarImgs}</b> 张头像/装备图（约 {fmtBytes(footprint.avatarBytes)}）。
+                      </div>
                     )}
-                  </div>
-                ))}
-              </div>
-            )}
+                    <div className="flex flex-wrap gap-2">
+                      <button disabled={cleanBusy} onClick={() => setConfirmClean('story')}
+                        className="px-2.5 py-1 border border-god/50 text-god rounded hover:bg-god/10 disabled:opacity-40">剥离所有存档·正文配图（留头像）</button>
+                      <button disabled={cleanBusy} onClick={() => setConfirmClean('all')}
+                        className="px-2.5 py-1 border border-blood/50 text-blood rounded hover:bg-blood/10 disabled:opacity-40">连头像/装备一起剥（最省）</button>
+                      <button disabled={cleanBusy || !onCleanupLive} onClick={() => setConfirmClean('live')}
+                        className="px-2.5 py-1 border border-dim/40 text-dim rounded hover:bg-void/40 disabled:opacity-40">清空当前对话配图</button>
+                      <button disabled={cleanBusy} onClick={() => setConfirmClean('orphan')}
+                        className="px-2.5 py-1 border border-god/50 text-god rounded hover:bg-god/10 disabled:opacity-40">{desktop ? '清理孤儿图片引用' : '清理孤儿图片（回收持久化存储）'}</button>
+                    </div>
+                    <div className="text-dim leading-relaxed">
+                      清理孤儿图片只处理已删除或合并的 NPC、已消耗物品残留的图片，保留现有角色的图片。
+                      {desktop && '为保护历史存档，仅移除当前图片库的引用，保留磁盘上的共享文件。'}
+                    </div>
+                    {confirmClean && (
+                      <div className="rounded border border-blood/40 bg-blood/10 px-2.5 py-2 flex flex-wrap items-center gap-2">
+                        <span className="text-blood/90">
+                          {confirmClean === 'story' && '确认剥离全部存档的正文配图？（保留头像，不可恢复）'}
+                          {confirmClean === 'all' && '确认剥离全部存档的所有图片？（含头像/装备，不可恢复）'}
+                          {confirmClean === 'live' && '确认清空当前对话的正文配图？（不可恢复）'}
+                          {confirmClean === 'orphan' && '确认清理图片库里的孤儿图？（只删已消失角色/物品的残留图，保留现存角色，不可恢复）'}
+                        </span>
+                        <button disabled={cleanBusy} onClick={() => { if (confirmClean === 'live') doStripLive(); else if (confirmClean === 'orphan') void doPruneOrphans(); else if (confirmClean) void doStrip(confirmClean); }}
+                          className="px-2 py-0.5 border border-blood/60 text-blood rounded hover:bg-blood/20 disabled:opacity-40">{cleanBusy ? '处理中…' : '确认'}</button>
+                        <button disabled={cleanBusy} onClick={() => setConfirmClean(null)} className="px-2 py-0.5 border border-dim/40 text-dim rounded hover:bg-void/40">取消</button>
+                      </div>
+                    )}
+                </div>}
+              </section>
+              <section className="sv-box sv-transfer sv-new-game">
+                <div><h4><Icon name="play"/>新游戏</h4>
+                  <p>开启新游戏会清空当前进度，设置和预设将保留。请先确认已保存。</p>
+                </div>
+                {confirmNew ? <div className="sv-confirm">
+                  <button className="sv-btn" onClick={() => setConfirmNew(false)}>取消</button>
+                  <button className="sv-btn sv-danger" onClick={() => runSlotAction('开启新游戏', newGame, true)} disabled={busy}>确认新游戏</button>
+                </div> :
+                  <button className="sv-btn sv-danger" aria-label="🆕 新游戏" onClick={() => setConfirmNew(true)} disabled={busy}>新游戏</button>}
+              </section>
+            </>}
           </div>
-        </div>
         </div>
       </div>
 
-      {diag && (
-        <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={(e) => { if (e.target === e.currentTarget) setDiag(''); }}>
-          <div className="w-full max-w-2xl h-[80dvh] flex flex-col rounded-2xl border border-god/30 bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
-            <header className="shrink-0 flex items-center gap-2 px-5 max-lg:px-3 py-3 border-b border-edge bg-panel">
-              <span className="text-god/60 text-lg shrink-0">🩺</span>
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-bold text-slate-100">诊断包</div>
-                <div className="text-[12px] font-mono text-dim/60 truncate">已复制到剪贴板，可直接粘贴；下方亦可手动选择或下载 .txt</div>
-              </div>
-              <button onClick={() => { navigator.clipboard?.writeText(diag).then(() => flash('已复制')).catch(() => {}); }}
-                className="px-2.5 py-1 text-[13px] font-mono border border-god/50 text-god rounded hover:bg-god/10 shrink-0">复制</button>
-              <button onClick={downloadDiag}
-                className="px-2.5 py-1 text-[13px] font-mono border border-edge text-dim rounded hover:text-god hover:border-god/40 shrink-0">下载</button>
-              <button onClick={() => setDiag('')} className="text-dim/50 hover:text-blood text-lg ml-1 shrink-0">✕</button>
-            </header>
-            <textarea readOnly value={diag} onFocus={(e) => e.currentTarget.select()}
-              className="flex-1 w-full resize-none bg-void text-[12px] font-mono text-slate-300 leading-relaxed p-4 outline-none whitespace-pre" />
-          </div>
-        </div>
-      )}
-    </div>
+      {diag && <SaveDiagnostics value={diag} onClose={() => setDiag('')} onCopy={() => {
+        navigator.clipboard?.writeText(diag).then(() => flash('已复制')).catch(() => flash('无法访问剪贴板，请手动复制'));
+      }} onDownload={downloadDiag}/>}
+    </dialog>
   );
 }
 
-function Btn({ onClick, cls, children, title }: { onClick: () => void; cls: string; children: React.ReactNode; title?: string }) {
-  return (
-    <button onClick={onClick} title={title} className={`px-2 py-0.5 text-[12px] font-mono border rounded transition-colors ${cls}`}>
-      {children}
-    </button>
-  );
+function SaveDiagnostics({ value, onClose, onCopy, onDownload }: {
+  value: string; onClose(): void; onCopy(): void; onDownload(): void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const el = ref.current!;
+    el.showModal();
+    return () => el.close();
+  }, []);
+  return <dialog ref={ref} className="sv-diag" aria-label="诊断包" onCancel={onClose}
+    onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+    <div>
+      <header className="sv-top">
+        <h2>诊断包</h2>
+        <button className="sv-btn sv-accent" onClick={onCopy}>复制</button>
+        <button className="sv-btn" onClick={onDownload}>下载</button>
+        <button className="sv-x" onClick={onClose} aria-label="关闭诊断包"><Icon name="close"/></button>
+      </header>
+      <textarea readOnly value={value} aria-label="诊断包内容" onFocus={e => e.currentTarget.select()}/>
+    </div>
+  </dialog>;
 }

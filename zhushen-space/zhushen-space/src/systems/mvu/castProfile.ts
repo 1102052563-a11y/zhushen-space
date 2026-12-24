@@ -1,0 +1,161 @@
+import { isLockedKey, lkNpcAttr, lkNpcField } from '../../store/lockStore';
+import { useMisc } from '../../store/miscStore';
+import { type NpcRecord } from '../../store/npcStore';
+import { clampToTierWindow, nominalTierNum, peakCapForTier } from '../bioStrength';
+import { attrCapForTier, lvFromRealm } from '../derivedStats';
+import { DISP_AXES, DISP_DEFAULT, DISP_ZH, clampDispositionDelta } from '../dispositionGuard';
+import { NPC_PROFILE_GUARD_FIELDS, attrChangeJustified, profileChangeJustified } from '../driftGuard';
+import { currentWorldPeakTier } from '../evolutionWorldLore';
+import { guardAttrValue, guardBioStrength, guardRealmChange, parseRealmParts } from '../npcGrowthGuard';
+import { isCompanionTag, isPetLike } from '../petEvolution';
+import { PRIVATE_KEYS } from '../privateCols';
+import { type Data, bool, check, dimensions, dimKeys, fields, line, numeric, plain, record, snapshot, strings, textPatch } from './castFields';
+
+const text = {
+  性格: 'personality', 对主角称呼: 'callPlayer', 背景: 'background', 内心想法: 'innerThought',
+  外观: 'appearance5', 常驻外貌: 'baseAppearance', 当前动机: 'motiveNow', 短期目标: 'shortGoal', 长期目标: 'longGoal',
+  外貌详情: 'appearanceDetail', 头衔: 'title', 职业: 'profession', 竞技场排名: 'arenaRank', 烙印等级: 'brandLevel',
+  契约者编号: 'contractorId', 所属冒险团: 'affiliatedTeam', 单位类型: 'unitType', 年龄: 'age', 评价: 'review',
+  自述: 'selfNarration', 范例台词: 'sampleLines', 原则底线: 'principles', 生图标签: 'imageTags',
+  新增小传: 'lifeStory', 新增心声: 'innerVoice',
+} as const;
+const frozen = ['selfNarration', 'sampleLines', 'principles', 'lifeStory', 'contractorId'];
+const extraNames = ['化名', '伪装境界', '驻颜理由', '外貌年龄', '额外寿元', '位置', '种族', '所属势力', '立场'];
+const axes = Object.fromEntries(DISP_AXES.map(k => [DISP_ZH[k], k]));
+export const profileFields = new Map<string, string>(Object.entries({
+  ...text, ...axes, 性别: 'gender', 形态: 'bodyType', 战斗中: 'inCombat', 附加信息: 'extra',
+  阶位: 'realm', 生物强度: 'bioStrength', 基础属性: 'attrs', 幸运增量: 'luckDelta', 退出队伍: 'partyMember',
+}));
+
+// 画面资源、幕后心声和只在详情页读取的小传不回灌正文。保留独立的写入口，避免把旧文本意外清空。
+export function profileView(n: NpcRecord): Data & { _锁定: string[] } {
+  const { 新增小传: _life, 新增心声: _voice, ...publicText } = text;
+  const extras = Object.fromEntries(Object.entries(n.extra ?? {}).filter(([k]) =>
+    !PRIVATE_KEYS.has(k) && !k.startsWith('_') && !Object.hasOwn(Object.prototype, k) && k !== 'prototype'));
+  for (const key of extraNames) extras[key] ??= '';
+  return {
+    ...strings(n, publicText), 性别: n.gender, 形态: n.bodyType ?? '', 战斗中: n.inCombat,
+    阶位: plain(n.realm), 生物强度: plain(n.bioStrength), 附加信息: snapshot(extras),
+    ...Object.fromEntries(DISP_AXES.map(k => [DISP_ZH[k], n[k] ?? DISP_DEFAULT[k]])),
+    基础属性: Object.fromEntries(dimKeys.map(k => [dimensions[k], n.attrs?.[k] ?? 5])),
+    幸运增量: n.luckDelta ?? 0, _已建档属性: !!n.attrsEstablished, _属性锁定: !!n.attrsLocked,
+    _真实属性: snapshot(n.realAttrs ?? {}), _属性点: n.attrPoints ?? 0, _真实属性点: n.realAttrPoints ?? 0, _技能点: n.skillPoints ?? 0,
+    _HP系数: snapshot(n.hpRatio ?? {}), _EP系数: snapshot(n.epRatio ?? {}),
+    _已有小传: !!n.lifeStory, 新增小传: '', _心声回合: n.innerVoiceAt ?? null, 新增心声: '',
+    _归属世界: plain(n.worldName), _队友: !!n.partyMember, _队伍世界: plain(n.partyWorld), _队伍职责: plain(n.partyRole),
+    退出队伍: false, _好友: !!n.isFriend, _羁绊: !!n.isBond, _长期保留: !!n.keepForever,
+    _有头像: !!n.avatar, _头像标签: plain(n.avatarTags), _头像提示词: snapshot(n.avatarPrompt ?? ''),
+    _形象特征: snapshot(n.imageDna ?? null), _助战: !!n.assistCardId, _纪念英灵: !!n.monumentId,
+    _自主行动: snapshot(n.auto ?? null), _已发初始装备: !!n.kitDone, _最近在场回合: n.lastSeenTurn ?? null,
+    _锁定: [...Array.from(profileFields).filter(([label, field]) =>
+      isLockedKey(lkNpcField(n.id, field)) || (frozen.includes(field) && n[field as keyof NpcRecord] && label !== '新增小传'))
+      .map(([label]) => label), ...dimKeys.filter(k => isLockedKey(lkNpcAttr(n.id, k))).map(k => dimensions[k]),
+      ...extraNames.filter(key => isLockedKey(lkNpcField(n.id, key))).map(key => '附加信息/' + key)],
+  };
+}
+
+export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh = false) {
+  // 年龄、烙印、排名和编号在档案内都是字符串。模型可能返回整数，带前导零的字符串按原样保留。
+  const values = { ...diff };
+  for (const key of ['年龄', '烙印等级', '竞技场排名', '契约者编号']) {
+    if (typeof values[key] === 'number') values[key] = String(numeric(values[key], key, 0, Number.MAX_SAFE_INTEGER));
+  }
+  const patch = textPatch<NpcRecord>(values, text);
+  if (isPetLike(n) && n.profession && patch.profession !== undefined) check(patch.profession === n.profession, '宠物种类只读');
+  const id = n.id, name = n.name.split('|')[0].trim();
+  const ctx = { narrative, worldPeakTier: currentWorldPeakTier() };
+  for (const [label, key] of profileFields) {
+    if (!(label in diff)) continue;
+    check(!isLockedKey(lkNpcField(id, key)), name + ' 的' + label + '已锁定');
+    if (frozen.includes(key)) check(!n[key as keyof NpcRecord], label + '已建档，只能首次补全');
+  }
+  if ('性别' in diff) {
+    check(diff.性别 === '男' || diff.性别 === '女', '性别格式不正确');
+    patch.gender = diff.性别;
+  }
+  if ('形态' in diff) {
+    const body = diff.形态;
+    check(body === '人形' || body === '兽形' || body === '非人形' || body === '', '形态格式不正确');
+    patch.bodyType = body;
+  }
+  if ('战斗中' in diff) patch.inCombat = bool(diff.战斗中, '战斗中');
+  if ('退出队伍' in diff) check(!fresh && n.partyMember && diff.退出队伍 === true &&
+    narrative.includes(name) && /离队|退队|退出队伍|离开队伍|脱离队伍/.test(narrative), '须明确退出当前队伍');
+  if ('新增心声' in diff) patch.innerVoiceAt = useMisc.getState().turnCount;
+  if ('附加信息' in diff) {
+    const extra = record(diff.附加信息, '附加信息');
+    const change = Object.entries(extra).filter(([k, v]) => v !== plain(n.extra?.[k]));
+    const patchExtra = { ...n.extra };
+    for (const [key, val] of change) {
+      check(!PRIVATE_KEYS.has(key) && !key.startsWith('_') && !Object.hasOwn(Object.prototype, key) &&
+        !isLockedKey(lkNpcField(id, key)) && line(key, '附加信息键', 64) === key, '附加字段不可用');
+      patchExtra[key] = line(val, key, 2048, true);
+    }
+    if (!fresh) {
+      const old = record(profileView(n).附加信息, '原有附加信息');
+      check(Object.keys(old).every(k => Object.hasOwn(extra, k)), '请保留已有附加信息字段');
+    }
+    patch.extra = patchExtra;
+  }
+  for (const key of DISP_AXES) {
+    const label = DISP_ZH[key];
+    if (!(label in diff)) continue;
+    const target = numeric(diff[label], label, 0, 100);
+    const prev = n[key] ?? DISP_DEFAULT[key];
+    const allowed = clampDispositionDelta(key, target - prev, name, narrative);
+    check(fresh || prev + allowed === target, name + ' 的' + label + '变化超过本轮限额');
+    patch[key] = target;
+  }
+  if ('阶位' in diff) {
+    const realm = line(diff.阶位, '阶位', 120);
+    const target = parseRealmParts(realm);
+    check(target.tierIdx >= 0 && !target.id.includes('|'), '阶位格式不正确');
+    const role = parseRealmParts(n.realm).id.trim();
+    if (!isPetLike(n) && role && target.id) check(target.id.trim() === role, '阶位不能改写身份');
+    const result = guardRealmChange(fresh ? '' : n.realm, realm, name, ctx, { exemptPeak: isCompanionTag(n) });
+    check(!result.notes.length, result.notes[0] ?? '阶位变化缺少依据');
+    patch.realm = !target.id && fresh && role ? result.realm + '|' + role : result.realm;
+  }
+  if (!fresh) for (const key of NPC_PROFILE_GUARD_FIELDS) {
+    if (!(key in patch) || !n[key]) continue;
+    check((narrative.includes(name) && profileChangeJustified(narrative)) ||
+      attrChangeJustified(name, n.realm, patch.realm ?? n.realm, narrative), name + ' 的档案变化缺少依据');
+  }
+
+  const realm = patch.realm ?? n.realm;
+  if ('生物强度' in diff) {
+    const bio = line(diff.生物强度, '生物强度', 80);
+    check(/^T[0-9](?:$|[·\s])/.test(bio), '生物强度格式不正确');
+    const result = guardBioStrength(n.bioStrength, bio, realm, name, ctx);
+    check(!result.notes.length, result.notes[0] ?? '生物强度变化缺少依据');
+    patch.bioStrength = result.bs;
+  }
+  if ('幸运增量' in diff) {
+    check(!n.attrsLocked && !isLockedKey(lkNpcAttr(id, 'luck')), '幸运已锁定');
+    const prev = n.luckDelta ?? 0;
+    patch.luckDelta = numeric(diff.幸运增量, '幸运增量', prev - 8, prev + 8);
+  }
+  if ('基础属性' in diff) {
+    check(!n.attrsLocked, '基础属性已锁定');
+    const dimLabels = Object.values(dimensions);
+    const desired = fields(diff.基础属性, dimLabels, '基础属性', fresh ? dimLabels.slice(0, 5) : dimLabels);
+    const attrs = { str: 5, agi: 5, con: 5, int: 5, cha: 5, luck: 5, ...n.attrs };
+    const tn = nominalTierNum(realm, lvFromRealm(realm));
+    const bio = /T\s*(\d+)/i.exec(patch.bioStrength ?? n.bioStrength ?? '');
+    const cap = Math.min(attrCapForTier(realm), bio ? peakCapForTier(clampToTierWindow(+bio[1], tn), tn) : Infinity);
+    for (const k of dimKeys) {
+      const label = dimensions[k];
+      if (!(label in desired) || attrs[k] === desired[label]) continue;
+      check(k !== 'luck', '幸运由前端计算，请改幸运增量');
+      check(!isLockedKey(lkNpcAttr(id, k)), label + '已锁定');
+      const target = numeric(desired[label], label, 0, cap);
+      const result = guardAttrValue({ cur: attrs[k], desired: target, op: '=', established: !!n.attrs,
+        isPet: isPetLike(n), name, ctx });
+      check(result.value === target, result.note ?? label + '变化缺少依据');
+      attrs[k] = target;
+    }
+    patch.attrs = attrs;
+    patch.attrsEstablished = true;
+  }
+  return patch;
+}

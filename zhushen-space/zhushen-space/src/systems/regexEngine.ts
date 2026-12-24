@@ -4,6 +4,15 @@
 // 我们此前用原生替换：$1 纯场景结果一样，但漏了 {{match}}/$0、命名组 $<name>、trimStrings 过滤，且原生会多解析 $'/$` 等。
 import type { RegexScript } from '../store/settingsStore';
 
+// 模板渲染与历史缓存共享同一套判断。{{match}} 只依赖当前匹配，<user> 会随角色改变。
+export function findHasMacro(script: RegexScript) {
+  return (script.substituteRegex === 1 || script.substituteRegex === 2) && /\{\{|\$\{|<user>/i.test(script.findRegex);
+}
+
+export function usesRegexMacros(script: RegexScript) {
+  return /\{\{(?!match\}\})|\$\{|<user>/i.test(script.replaceString) || findHasMacro(script);
+}
+
 /* filterString：照 ST，把 trimStrings 里每个串从捕获内容中逐个删除（用于清掉标签残渣/多余空白等）。 */
 export function filterString(s: string, trimStrings?: string[]): string {
   let out = s;

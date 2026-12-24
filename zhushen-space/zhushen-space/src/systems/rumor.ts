@@ -22,7 +22,7 @@
 */
 import { parseGameMinutes } from './gameClock';
 
-/** 影响力五档（低→高）。达「文化烙印」即升格进编年史后移除。 */
+/** 影响力五档（低→高）。达「文化烙印」后从活跃传闻移除。 */
 export const IMPACT_LEVELS = ['零星耳闻', '圈内谈资', '局部焦点', '全民热议', '文化烙印'] as const;
 export type Impact = typeof IMPACT_LEVELS[number];
 
@@ -133,7 +133,7 @@ export function pruneRumors(list: Rumor[], cap = RUMOR_CAP): { kept: Rumor[]; dr
   return { kept: sorted.slice(0, cap), dropped: sorted.slice(cap) };
 }
 
-/** 达「文化烙印」= 该升格进编年史/传奇，然后从活跃传闻里移除 */
+/** 达「文化烙印」= 从活跃传闻里移除 */
 export function shouldPromote(r: Rumor): boolean {
   return r.impact === '文化烙印';
 }

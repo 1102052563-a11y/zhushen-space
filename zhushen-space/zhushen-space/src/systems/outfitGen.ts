@@ -1,3 +1,4 @@
+import { validateGeneration } from './generationDiagnostics';
 // 👗✨ 按装备生成穿搭描述：读该角色**已装备**物品的外观（生图依据）等字段 → LLM 整理成
 // 完整中文穿搭描述 + 英文服装标签，回填衣柜表单（用户可改再存）。
 // 路由复用「生图标签 LLM」image_story_llm（与 中文外观→英文标签翻译 同一条线），留空回退正文 API。
@@ -41,12 +42,14 @@ export async function generateOutfitFromEquipment(charId: string): Promise<{ des
   const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
   const chain = resolveApiChain('image_story_llm', legacy);
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('没配置「生图标签 LLM」——设置→生图设置→正文生图，给它选个接口（留空则回退正文 API，但正文 API 也未配置）');
-  const { content } = await apiChatFallback(
+  const response = await apiChatFallback(
     chain,
     [{ role: 'system', content: OUTFIT_GEN_RULE }, { role: 'user', content: input }],
-    { label: '按装备生成穿搭', rawLang: true, timeoutMs: 120000 },
+    { promptTask: 'outfitEquipped', label: '按装备生成穿搭', rawLang: true, timeoutMs: 120000 },
   );
-  return parseOutfitJson(content, '模型没给出穿搭描述（desc 为空）');
+  return validateGeneration(response, content => {
+    return parseOutfitJson(content, '模型没给出穿搭描述（desc 为空）');
+  });
 }
 
 /** 共用：LLM 回复 → {desc, tags}（剥围栏/提取首尾花括号/lenient 解析/长度夹取） */
@@ -80,10 +83,12 @@ export async function extractOutfitFromNarrative(charId: string): Promise<{ desc
   const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
   const chain = resolveApiChain('image_story_llm', legacy);
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('没配置「生图标签 LLM」——设置→生图设置→正文生图，给它选个接口（留空则回退正文 API，但正文 API 也未配置）');
-  const { content } = await apiChatFallback(
+  const response = await apiChatFallback(
     chain,
     [{ role: 'system', content: OUTFIT_EXTRACT_RULE }, { role: 'user', content: `【目标角色】${who}\n【最近正文】\n${narrative}` }],
-    { label: '从正文提炼穿搭', rawLang: true, timeoutMs: 120000 },
+    { promptTask: 'outfitExtract', label: '从正文提炼穿搭', rawLang: true, timeoutMs: 120000 },
   );
-  return parseOutfitJson(content, `正文里没找到「${who}」的衣着信息——换个刚描写过穿着的回合再试`);
+  return validateGeneration(response, content => {
+    return parseOutfitJson(content, `正文里没找到「${who}」的衣着信息——换个刚描写过穿着的回合再试`);
+  });
 }

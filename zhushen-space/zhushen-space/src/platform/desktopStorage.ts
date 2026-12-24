@@ -1,3 +1,4 @@
+import { obsoleteStoryKeys, oldStoryChanges, migrateOldStory } from '../systems/oldStory';
 import { legacySlots } from '../systems/saveDb';
 import { legacyChat } from '../systems/chatDb';
 import { hydrateGameStorage } from './gameStorage';
@@ -18,20 +19,29 @@ export async function prepareDesktopStorage(progress: (message: string) => void)
         progress('正在迁移桌面存档，已读取 ' + (++slots) + ' 份。请保持窗口开启。');
       }
       const states: Record<string, string> = {};
-      for (const key of gameStorageKeys) {
+      for (const key of [...gameStorageKeys, ...obsoleteStoryKeys]) {
         const value = localStorage.getItem(key);
         if (value !== null) states[key] = value;
       }
       progress('正在载入对话与游戏状态…');
       const { messages, archive } = await legacyChat();
-      await sqlite({ op: 'migrationCommit', slots, messages, archive, states });
+      await sqlite({ op: 'migrationCommit', slots, messages, archive, states: migrateOldStory(states) });
       count = messages.length;
     } catch (error) {
       await sqlite({ op: 'migrationRollback' }).catch(() => {});
       throw error;
     }
   }
-  hydrateGameStorage(await sqlite<Record<string, string>>({ op: 'states' }));
+  const states = await sqlite<Record<string, string>>({ op: 'states' });
+  const changes = oldStoryChanges(states);
+  if (Object.keys(changes).length) {
+    await sqlite({ op: 'statePatch', changes });
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null) delete states[key];
+      else states[key] = value;
+    }
+  }
+  hydrateGameStorage(states);
   // 只有明确没有检查点时才允许停留在轻量封面。缺少字段仍走完整启动。
   return info.hasPendingTurn === false && Number.isSafeInteger(count) && count >= 0
     ? { hasChat: count > 0 } : undefined;

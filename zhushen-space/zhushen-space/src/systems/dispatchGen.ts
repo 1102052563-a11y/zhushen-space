@@ -1,3 +1,4 @@
+import { generationScope } from './generationDiagnostics';
 /* ════════════════════════════════════════════
    委托板 · AI 生成（**手动触发，绝不自动跑**）
 
@@ -11,8 +12,8 @@
    ② **品级前端锁死**。奖励物品的 `gradeDesc` 由 `gradeForTier()` 按委托阶位定档（吃世界阶
       装备品质上限表），锁死后喂给 AI，AI 只填其余字段——照搬开箱的做法，杜绝越级爆品。
    ③ **物品字段照物品演化的固定格式全填**：注入 `ITEM_FIXED_FORMAT_RULE`（含词缀/效果/数值
-      三分铁则）+ `ITEM_GRADE_TABLE_RULE` + `EQUIP_CODEX`，与开箱/合成/福袋同一套。外观必填。
-   ④ **联网搜索是可选项**：开了才给 Gemini 原生 `tools:[{google_search:{}}]`（同混沌世界/登场判断
+      三分铁则）+ `ITEM_GRADE_TABLE_RULE` + `EQUIP_CODEX`，与开箱/合成同一套。外观必填。
+   ④ **联网搜索是可选项**：开了才给 Gemini 原生 `tools:[{google_search:{}}]`（同混沌世界/NPC 演化
       那条 extra 通道）。关着就凭模型已有认知写，**不许声称"已联网核实"**。
 ════════════════════════════════════════════ */
 import { useTeam, BOARD_SIZE, type DispatchOffer, type DispatchReward } from '../store/adventureTeamStore';
@@ -131,6 +132,7 @@ export async function generateDispatchBoard(turn: number): Promise<GenResult> {
   if (T0.boardBusy) return { ok: false, n: 0, error: '正在生成中' };
 
   T0.setBoardBusy(true);
+  const responseCheck = generationScope();
   try {
     const ss = useSettings.getState();
     const legacy = T0.dispatchUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : T0.dispatchApi;
@@ -169,14 +171,15 @@ export async function generateDispatchBoard(turn: number): Promise<GenResult> {
       `请输出长度为 ${slots.length} 的 JSON 数组（slot 从 1 起，与上表逐条对应）。每条都必须带一件字段填满的 reward。`,
     ].join('\n\n');
 
-    const { content } = await apiChatFallback(chain, [
+    const { content } = responseCheck.watch(await apiChatFallback(chain, [
       { role: 'system', content: system },
       { role: 'user', content: user },
     ], {
+      promptTask: 'dispatchBoard',
       timeoutMs: 180000,
       label: '派遣委托生成',
       extra: web ? { tools: [{ google_search: {} }] } : undefined,
-    });
+    }));
 
     const arr = parseArray(content);
     if (!arr.length) throw new Error('AI 未返回有效委托（可重试）');
@@ -209,6 +212,7 @@ export async function generateDispatchBoard(turn: number): Promise<GenResult> {
     useTeam.getState().setBoardBusy(false);
     return { ok: true, n: offers.length };
   } catch (e: unknown) {
+    responseCheck.fail(e);
     const msg = e instanceof Error ? e.message : String(e);
     console.warn('[派遣] 委托生成失败:', msg);
     useTeam.getState().setBoardBusy(false, msg.slice(0, 80));

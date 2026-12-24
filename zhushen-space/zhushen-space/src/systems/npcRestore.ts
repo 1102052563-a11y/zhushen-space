@@ -1,3 +1,4 @@
+import { generationScope } from './generationDiagnostics';
 /* ════════════════════════════════════════════
    NPC 图书馆 · 找回（systems/npcRestore.ts）
    A. restoreSnapshot —— 确定性还原：把快照原样写回 store（档案 + 技能/天赋/称号/副职业/记忆 + 头像）。
@@ -78,6 +79,7 @@ export async function aiSyncSnapshot(
   targetId: string,
   recentNarrative?: string,
 ): Promise<{ ok: boolean; updated: string[]; msg: string }> {
+  const responseCheck = generationScope();
   try {
     const cur = useNpc.getState().npcs[targetId];
     if (!cur) return { ok: false, updated: [], msg: `当前档案 ${targetId} 不存在` };
@@ -103,16 +105,16 @@ export async function aiSyncSnapshot(
       recentNarrative ? `\n【最近正文（判断当前情境用）】\n${recentNarrative.slice(-2000)}` : '',
     ].filter(Boolean).join('\n');
 
-    const { content } = await apiChatFallback(
+    const { content } = responseCheck.watch(await apiChatFallback(
       chain,
       [{ role: 'system', content: SYNC_RULE }, { role: 'user', content: userContent }],
-      { timeoutMs: 90000, label: `图书馆找回·AI同步 ${snap.name}`, rawLang: true },
-    );
+      { promptTask: 'npcRestore', timeoutMs: 90000, label: `图书馆找回·AI同步 ${snap.name}`, rawLang: true },
+    ));
 
     const parsed = lenientJsonParse(content) as { updates?: Record<string, unknown> } | null;
     const updates = parsed?.updates;
     if (!updates || typeof updates !== 'object') {
-      return { ok: false, updated: [], msg: 'AI 没返回可用的同步结果' };
+      { responseCheck.fail('AI 没返回可用的同步结果'); return { ok: false, updated: [], msg: 'AI 没返回可用的同步结果' }; }
     }
     // 白名单过滤 + 数值 clamp——绝不让 AI 借这条路写白名单外的字段
     const patch: Record<string, unknown> = {};
@@ -133,6 +135,7 @@ export async function aiSyncSnapshot(
     console.log(`[NPC图书馆] AI 同步「${snap.name}」→ ${targetId}：${updated.join(', ')}`);
     return { ok: true, updated, msg: `已同步 ${updated.length} 个字段：${updated.join('、')}` };
   } catch (e) {
+    responseCheck.fail(e);
     console.warn('[NPC图书馆] AI 同步失败:', e);
     return { ok: false, updated: [], msg: `AI 同步失败：${(e as Error)?.message ?? e}` };
   }

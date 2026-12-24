@@ -5,7 +5,7 @@ import { gradeMidPark, SOUL_TO_PARK } from './itemPricing';
 /* ════════════════════════════════════════════
    品级进阶 · 确定性引擎（强化所「品级进阶」页签，纯逻辑无 React）
    —— 前端拍板"下一档是什么 / 花多少钱 / 评分落哪"，AI 只写进阶后的形态（EQUIP_ASCEND_RULE）。
-   仿 abyssStore.applyAwaken（沿 ITEM_GRADES 一次+1档）+ enhanceEngine 的确定性范式。
+   沿 ITEM_GRADES 一次提升一档。
    坑位提醒：addItem/normalizeGradeLabel 会按 score 钳品级（评分封顶只降不升）——
    进阶写回的 score 必须由 targetScoreFor 给出、落在目标档区间内，绝不采信 AI 的评分。
 ════════════════════════════════════════════ */

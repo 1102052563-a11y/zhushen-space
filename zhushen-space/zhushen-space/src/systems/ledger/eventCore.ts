@@ -6,14 +6,16 @@
      · 不可变事件日志         —— 改了什么都在日志里，藏不住（治静默丢·可审计）
      · 确定性 fold/重放       —— state 可从 checkpoint+log 重建（治读档丢·可回滚）
      · 对账看门狗 invariants  —— 每次提交后核对不变量，漂移**当场被抓**（这条=可验证地修好，而非又修一次）
-   纯逻辑·无依赖·域无关。持久化/响应式在「接域」时再包（见后续 domain facade）。 */
+   各域共用，持久化由调用方处理。 */
+
+import { checkpointOnce } from '../stateTransactionCore';
 
 export interface SourcedEvent<Op extends string = string, P = unknown> {
   seq: number;     // 单调递增序号（仅接受时分配）
   id: string;      // 幂等键：同 id 只应用一次
   ts: number;      // 时间戳
   turn: number;    // 游戏回合
-  source: string;  // 写入方（narrative / item-phase / audit …）
+  source: string;  // 写入方（narrative / item-phase …）
   op: Op;          // 操作类型
   payload: P;      // 数据
 }
@@ -121,6 +123,18 @@ export function createEventCore<State, Op extends string = string, P = unknown>(
 
   return {
     commit(pending, meta) {
+      checkpointOnce(seen, () => {
+        // reduce 接收克隆值，旧状态和已追加的历史事件不会被改动。只保存本批的起点。
+        const previous = state, length = logArr.length, before = seq, ids = seenOrder.slice();
+        return () => {
+          state = previous;
+          logArr.length = length;
+          seq = before;
+          seenOrder.length = 0;
+          seen.clear();
+          for (const id of ids) remember(id);
+        };
+      });
       const rejected: CommitResult['rejected'] = [];
       let applied = 0, deduped = 0;
       const seqStart = seq + 1;

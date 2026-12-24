@@ -133,6 +133,7 @@ export class AssistDO {
           const mine = this.cards.filter((c) => c.ownerId === att.playerId && (c.kind || "player") === "npc").length;
           if (mine >= MAX_NPC_PER_OWNER) { this.#sendTo(ws, { type: "error", reason: `NPC 助战卡最多 ${MAX_NPC_PER_OWNER} 张，请先删除一些` }); break; }
         }
+        /** @type {import('../../zhushen-space/zhushen-space/src/systems/assistProtocol').AssistCard} */
         const card = {
           id: prev ? prev.id : crypto.randomUUID(),
           ownerId: att.playerId,

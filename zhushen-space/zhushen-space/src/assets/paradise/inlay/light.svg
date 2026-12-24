@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="176" viewBox="0 0 220 176" fill="none" stroke="#a06a20" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <path id="glint" stroke="none" d="M0-7Q.4-.5 5 0Q.4.5 0 7Q-.4.5-5 0Q-.4-.5 0-7Z"/>
+    <g id="quill">
+      <path d="M0 0Q1-17 18-30L15-24 23-34Q38-44 52-68 55-44 47-34L40-31 46-31Q39-19 29-15L19-14 25-12Q9-7 0 0Z" fill="#e2b85b" fill-opacity=".31"/>
+      <path d="M-8 7Q36-21 51-65M10-8 13-21M18-15 21-29M28-25 32-40M36-35 41-51M21-17 35-20M32-29 46-36M39-39 51-49"/>
+    </g>
+    <g id="wave">
+      <path d="M0 0Q55-19 110 0T220 0M0 6Q55-13 110 6T220 6M0 13Q55-6 110 13T220 13" stroke-width=".85" opacity=".58"/>
+      <path d="M0 29C36 9 63 8 110 29S184 49 220 29" stroke-dasharray="1 4"/>
+    </g>
+  </defs>
+  <g opacity="0.21">
+    <use href="#wave" transform="translate(0 16) rotate(0) scale(1)"/>
+    <use href="#wave" transform="translate(0 104) rotate(0) scale(1)"/>
+    <use href="#quill" transform="translate(24 103) rotate(6) scale(1.12)"/>
+    <use href="#quill" transform="translate(177 163) rotate(-29) scale(0.86)"/>
+    <g transform="translate(124 72) scale(-1 1)"><use href="#quill" transform="scale(.78)"/></g>
+    <path d="M2 113Q43 107 62 77M4 119Q33 114 46 101M109 99Q93 80 78 76M125 160Q147 138 135 124M184 77Q182 41 217 26"/>
+    <g fill="#b97c1d"><use href="#glint" transform="translate(87 53) rotate(0) scale(1.1)"/>
+    <use href="#glint" transform="translate(137 12) rotate(0) scale(0.65)"/>
+    <use href="#glint" transform="translate(199 64) rotate(0) scale(1.35)"/>
+    <use href="#glint" transform="translate(73 147) rotate(0) scale(0.75)"/>
+    <use href="#glint" transform="translate(97 124) rotate(0) scale(1.3)"/>
+    <use href="#glint" transform="translate(155 97) rotate(0) scale(0.7)"/>
+    <use href="#glint" transform="translate(15 44) rotate(0) scale(0.8)"/>
+    <use href="#glint" transform="translate(143 93) rotate(0) scale(0.5)"/>
+    <use href="#glint" transform="translate(71 13) rotate(0) scale(0.5)"/></g>
+    <path d="M144 67Q155 51 145 38Q136 52 144 67ZM162 78Q169 67 164 59Q156 64 162 78Z" fill="#f7cf7d"/>
+  </g>
+</svg>

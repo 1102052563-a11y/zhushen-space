@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { modelTasks, TASK_HISTORY_LIMIT, type TaskStatus, type TaskSummary } from '../platform/modelTasks';
 import { backgroundQueue, FOREGROUND_BURST } from '../systems/apiThrottle';
 
-const names = { narrative: '正文生成', agent: 'Agent', background: '后台对话', auxiliary: '媒体与辅助请求' };
+const names = { narrative: '正文生成', background: '后台对话', auxiliary: '媒体与辅助请求' };
 const stages: Record<TaskStatus, string> = {
   authorizing: '检查授权', queued: '等待中', running: '等待响应', receiving: '接收中',
   completed: '已完成', cancelled: '已取消', failed: '失败', interrupted: '已中断', paused: '已暂停',
@@ -105,7 +105,7 @@ export default function ModelTaskPanel() {
         </>}
       </div>
       <p className="my-2 text-xs leading-5 text-dim">正文前置任务优先。两边都有任务等待时，每放行 {FOREGROUND_BURST} 项前置任务，就轮到 1 项后台任务。置顶只调整后台顺序。</p>
-      <p className="my-2 text-xs leading-5 text-dim">暂停只影响未开始的后台对话，可能延迟演化结算。正文、Agent、正文前置和已发出的请求照常运行。离开此页任务继续，退出客户端会中断请求。</p>
+      <p className="my-2 text-xs leading-5 text-dim">暂停只影响未开始的后台对话，可能延迟演化结算。正文、正文前置和已发出的请求照常运行。离开此页任务继续，退出客户端会中断请求。</p>
       {queue.paused && <p role="status" className="mb-2 text-xs text-amber-300">后台队列已暂停 · 等待放行 {queue.waiting.length} 项</p>}
       {busy ? <ul>{active.map(t => <TaskRow key={t.id} task={t} now={now} position={positions.get(t.id)} />)}</ul>
         : <div className="rounded bg-void/60 px-3 py-4 text-center text-sm text-dim">当前没有正在处理的请求</div>}

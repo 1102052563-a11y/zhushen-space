@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>轮回乐园 · 面板改版对比</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090f17;color:#e2ebf4;font:15px/1.6 "Microsoft YaHei",sans-serif}
+main{max-width:1504px;margin:auto;padding:20px clamp(14px,3vw,32px)}
+header,nav,section,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,section,footer{justify-content:space-between}
+h1{font-size:21px;letter-spacing:.08em;margin:0}
+h1 span{color:#e3bd73;font-family:serif;margin-right:10px}
+nav{margin:17px 0 12px;border-bottom:1px solid #233242;padding-bottom:14px}
+button,a{font:inherit;color:#b4c3d3;cursor:pointer}
+button{background:none;border:1px solid transparent;padding:6px 12px;border-radius:6px;min-height:38px}
+button:hover,a:hover{color:#fff}
+button[aria-pressed=true]{color:#68ead9;background:#103035;border-color:#1a5456}
+:focus-visible{outline:2px solid #ffd383;outline-offset:2px}
+header div{display:flex;border:1px solid #293947;padding:3px;border-radius:9px}
+header button{min-width:76px}
+section{margin-bottom:12px}
+small,footer,footer a{color:#94aabd;font-size:13px}
+figure{display:flex;justify-content:center;margin:0;background:radial-gradient(ellipse,#182634,transparent 78%)}
+img{display:block;width:auto;height:auto;max-width:100%;max-height:max(415px,calc(100dvh - 242px));border-radius:8px;outline:1px solid #273947}
+footer{margin-top:12px}
+@media(max-width:780px){
+ main{padding-top:12px}h1{font-size:17px}button{padding:5px 7px;font-size:14px}
+ header button{min-width:54px}nav{gap:4px;margin:10px 0;padding-bottom:8px}
+ section{font-size:14px;gap:0}img{max-height:none}
+}
+</style>
+<main>
+<header>
+  <h1><span>✧</span>轮回乐园 · 面板对比</h1>
+  <div role="group" aria-label="切换版本"><button id="old">改版前</button><button id="now">改版后</button></div>
+</header>
+<nav aria-label="查看面板"></nav>
+<section aria-live="polite"><span id="caption"></span><small id="size"></small></section>
+<figure><a id="full" target="_blank" rel="noopener"><img id="shot" alt=""></a></figure>
+<footer><span>同一组演示数据 · 点击截图查看原图</span><span>按 1 看旧版，按 2 看新版</span></footer>
+</main>
+<script>
+const panels = [
+  ['wide','桌面主界面','装备、在场人物和物品栏移到正文上方，按需展开。'],
+  ['phone','手机主界面','单独放置发送按钮，清空对话移到上方工具栏。'],
+  ['player','角色面板','先看生命、能量和属性，展开身份档案查看背景。'],
+  ['nav','功能导航','分组内并排展示入口，可用右上角的跳转定位分组。'],
+  ['bag','手机背包','货币默认折叠，首屏能看清五件物品。'],
+  ['bagwide','桌面背包','分类和物品分栏，搜索、排序与批量操作集中在顶部。'],
+  ['mid','窄屏桌面','导航随窗口变窄切换为单列，为正文留出空间。'],
+  ['smallbag','小屏背包','小屏保留搜索、分类和物品，管理工具放在底部。']
+];
+const previous = [
+  '物品浮窗压住了靠右的剧情文字。',
+  '清空按钮位于输入区，聊天和音乐按钮悬浮在界面上。',
+  '头像和身份资料占据主屏，查看衍生属性需要向下滚动。',
+  '所有功能逐项排列，查看后面的分组需要连续滚动。',
+  '货币与点数占满了首屏，看不到物品卡片。',
+  '顶部操作挤在一行，搜索框只剩一个图标的宽度。',
+  '缩窄窗口后，物品列表和聊天按钮盖住了剧情。',
+  '货币列表和底部的纵排统计挤占了物品区域。'
+];
+const get = id => document.getElementById(id);
+const nav = document.querySelector('nav');
+let active = matchMedia('(max-width:700px)').matches ? 4 : 0, before = false;
+const buttons = panels.map(([,title],i) => {
+  const el = document.createElement('button');
+  el.textContent = title;
+  el.onclick = () => { active = i; render(); };
+  nav.append(el);
+  return el;
+});
+function render() {
+  const [file,name,description] = panels[active];
+  buttons.forEach((b,i) => b.setAttribute('aria-pressed', i === active));
+  get('old').setAttribute('aria-pressed',before);
+  get('now').setAttribute('aria-pressed',!before);
+  get('caption').textContent = before ? previous[active] : description;
+  const img = get('shot');
+  img.onload = () => { get('size').textContent = img.alt + '  ·  ' + img.naturalWidth + ' × ' + img.naturalHeight; };
+  img.alt = name + (before ? ' · 改版前' : ' · 改版后');
+  get('full').href = img.src = (before ? 'before-' : '') + file + '.png';
+}
+get('old').onclick = () => { before = true; render(); };
+get('now').onclick = () => { before = false; render(); };
+document.addEventListener('keydown',e => {
+  if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+  if (e.key === '1' || e.key === '2') { before = e.key === '1'; render(); }
+});
+render();
+</script>
+</html>

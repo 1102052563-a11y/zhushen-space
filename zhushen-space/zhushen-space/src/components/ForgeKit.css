@@ -1,0 +1,342 @@
+/* 装备、技能及工坊的内部单元。依赖当前主题变量，不覆写正文、立绘、品质与强化特效。 */
+.forge-desk { min-width: 0; color: rgb(var(--c-ink)); overflow-wrap: anywhere; }
+.forge-icon { flex: none; color: rgb(var(--c-god)); }
+.forge-empty {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 7px;
+  padding: clamp(22px,5vh,52px) 12px;
+  text-align: center;
+  font: 13px/1.7 var(--app-font);
+  color: rgb(var(--c-dim));
+  background: radial-gradient(ellipse 58% 95% at center,rgb(var(--c-god)/.055),transparent);
+  overflow-wrap: anywhere;
+}
+.forge-empty > strong { font: 600 16px/1.5 var(--realm-type,var(--app-font)); color: rgb(var(--c-ink)); letter-spacing: .06em; }
+.forge-empty > div { max-width: 26em; text-wrap: pretty; }
+.forge-emblem {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 58px;
+  height: 58px;
+  margin-bottom: 5px;
+}
+.forge-emblem::before, .forge-emblem::after {
+  content: ''; position: absolute; inset: 9%; z-index: -1;
+  border: 1px solid rgb(var(--c-god) / .24);
+  border-radius: var(--realm-radius,8px);
+  background: rgb(var(--c-panel) / .7); transform: rotate(45deg);
+}
+.forge-emblem::after { inset: 0; border-radius: 50%; background: none; border-color: rgb(var(--c-gold)/.4) transparent; }
+.forge-compact { padding: 15px 8px; gap: 4px; font-size: 12px; }
+.forge-compact > strong { font: 600 13px/1.6 var(--app-font); letter-spacing: .045em; }
+.forge-compact .forge-emblem { width: 40px; height: 40px; }
+.forge-search {
+  display: flex; flex: 1 1 0; min-width: 0; align-items: center; gap: 8px;
+  padding-inline: 10px; border: 1px solid rgb(var(--c-edge)); color: rgb(var(--c-dim));
+  border-radius: var(--realm-radius,8px); background: rgb(var(--c-panel));
+}
+.forge-search:focus-within { border-color: rgb(var(--c-god)); }
+.forge-search > svg { flex: none; }
+.forge-desk .forge-search input {
+  color: rgb(var(--c-ink)); background: transparent; min-height: 38px;
+  width: 100%; min-width: 0; border: 0; box-shadow: none;
+  font: 13px/1.4 var(--app-font); padding: 0;
+}
+.forge-search input::placeholder { color: rgb(var(--c-dim)); }
+.forge-caption { display: flex; align-items: center; gap: 10px; margin-bottom: 9px; }
+.forge-caption h3 { font: 600 15px var(--realm-type,var(--app-font)); letter-spacing: .09em; }
+.forge-caption::before { content: ''; width: 6px; height: 6px; transform: rotate(45deg); background: rgb(var(--c-god)); margin-left: 2px; }
+.forge-caption::after { content: ''; height: 1px; flex: 1; background: linear-gradient(to right,rgb(var(--c-edge)),transparent); }
+.forge-caption span { order: 1; font-size: 12px; font-variant-numeric: tabular-nums; color: rgb(var(--c-dim)); }
+.forge-gear { padding: 14px 18px 20px; container: gear / inline-size; }
+.forge-gear-overview {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; padding: 10px 15px;
+  border-radius: var(--realm-radius,10px); border: 1px solid rgb(var(--c-god)/.25);
+  background: linear-gradient(110deg,rgb(var(--c-god)/.085),transparent), rgb(var(--c-panel));
+  color: rgb(var(--c-dim)); font-size: 13px;
+}
+.forge-gear-overview strong { color: rgb(var(--c-god)); margin-inline: 9px 4px; font: 600 23px/1.3 Georgia,serif; }
+.forge-gear-overview p { width: 100%; margin-block: 2px; font-size: 12px; }
+.forge-gear-overview label {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 40px; margin-left: auto; color: rgb(var(--c-ink)); cursor: pointer;
+}
+.forge-gear-overview label input {
+  appearance: none; cursor: pointer; display: grid; align-items: center;
+  width: 38px; height: 22px; border-radius: 20px; padding-inline: 3px;
+  background: rgb(var(--c-edge)); border: 1px solid rgb(var(--c-dim)/.32);
+}
+.forge-gear-overview label input::after { content: ''; width: 14px; height: 14px; border-radius: 50%; background: rgb(var(--c-ink)); }
+.forge-gear-overview label input:checked { background: rgb(var(--c-god)); }
+.forge-gear-overview label input:checked::after { justify-self: end; background: rgb(var(--c-void)); }
+.forge-slot-group { margin-top: 19px; }
+.forge-sockets { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+[data-group=weapon] .forge-sockets { grid-template-columns: repeat(4,minmax(0,1fr)); }
+[data-group=treasure] .forge-sockets { grid-template-columns: repeat(5,minmax(0,1fr)); }
+[data-group=vehicle] .forge-sockets { grid-template-columns: minmax(0,1fr); }
+@container gear (max-width: 435px) {
+  [data-group=weapon] .forge-sockets { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  [data-group=treasure] .forge-sockets { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .forge-gear-overview label { width: 100%; }
+}
+@container gear (min-width: 510px) {
+  [data-group=accessory] .forge-sockets { grid-template-columns: repeat(6,minmax(0,1fr)); }
+  [data-group=armor] .forge-vacant, [data-group=weapon] .forge-vacant { flex-direction: row; min-height: 58px; gap: 9px; }
+}
+.forge-desk .forge-slot {
+  cursor: pointer; padding: 10px 6px; position: relative; display: flex;
+  flex-direction: column; align-items: center; justify-content: center;
+  gap: 7px; min-width: 0; min-height: 72px; width: 100%;
+  border-radius: var(--realm-radius,9px); font-size: 12px; line-height: 1.35;
+}
+.forge-vacant { color: rgb(var(--c-dim)); background: rgb(var(--c-panel)/.8); border: 1px dashed rgb(var(--c-dim)/.31); }
+.forge-vacant .forge-icon { color: rgb(var(--c-dim)); }
+.forge-equipped { background-image: radial-gradient(ellipse at 50% -15%,rgb(var(--c-god)/.15),transparent); border-width: 1px; }
+.forge-slot:is(:focus-visible,:hover), .forge-slot:is(:focus-visible,:hover) > svg { color: rgb(var(--c-god)); border-color: currentColor; }
+.forge-slot:is(:focus-visible,:hover) { background-color: rgb(var(--c-god)/.07); }
+.forge-tools { display: flex; justify-content: flex-end; gap: 10px; align-items: center; }
+.forge-tools:empty { display: none; }
+.forge-tools > button { min-height: 39px; padding-inline: 14px; }
+.forge-who { font-size: 13px; padding: 6px; background: rgb(var(--c-void)); }
+.forge-abilities { border-bottom: 1px solid rgb(var(--c-edge)); background: rgb(var(--c-panel)); }
+.forge-strip { display: flex; gap: 6px; overflow-x: auto; padding: 8px 12px; scrollbar-width: thin; }
+.forge-strip > button { min-height: 36px; flex: none; }
+.forge-strip > button[aria-pressed=true] { font-weight: 600; color: rgb(var(--c-god)); }
+.forge-abilities .forge-strip > button { flex: 1 0 auto; border-radius: var(--realm-radius,7px); font-family: var(--app-font); font-size: 13px; padding: 6px 8px; }
+.forge-abilities .forge-strip > button:not([aria-pressed=true]) { border-color: transparent; }
+.forge-abilities-body { container: abilities / inline-size; }
+.forge-cards { display: grid; gap: 12px; align-items: start; }
+@container abilities (min-width: 580px) {
+  .forge-cards { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .forge-ability:has([aria-expanded=true]) { grid-column: 1 / -1; }
+}
+.forge-ability { min-width: 0; background-color: rgb(var(--c-panel)); border-radius: var(--realm-radius,10px); }
+.forge-ability-head {
+  display: flex; width: 100%; align-items: center; gap: 8px; text-align: left;
+  min-height: 42px; padding-bottom: 5px; border-bottom: 1px solid rgb(var(--c-edge));
+}
+.forge-ability-head > span { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+.forge-ability-head > svg { flex: none; color: rgb(var(--c-dim)); }
+.forge-ability-head[aria-expanded=true] > svg { transform: rotate(180deg); }
+.forge-blurb { color: rgb(var(--c-dim)); white-space: pre-wrap; line-height: 1.7; font-size: 13px; margin-top: 9px; }
+.forge-ability:not(:has([aria-expanded=true])) .forge-blurb { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.forge-ability-detail { margin-top: 12px; display: grid; gap: 10px; }
+.forge-ability-detail button { min-height: 36px; font-size: 13px; }
+.forge-metadata { display: flex; flex-wrap: wrap; gap: 6px; color: rgb(var(--c-ink)); font-size: 13px; }
+.forge-metadata > span { padding: 4px 8px; border-radius: 4px; background: rgb(var(--c-void)/.65); }
+
+/* 选料与投料分区。窄屏使用同一滚动区域，确保投料、套装件数和确认不受短屏裁切。 */
+.forge-workspace > div { min-width: 0; min-height: 0; }
+.forge-workspace .forge-caption { padding: 12px 14px 0; flex: none; margin-bottom: 12px; }
+.forge-staging { background: rgb(var(--c-panel)/.58); }
+.forge-materials > .forge-tools { padding-inline: 12px; }
+.forge-tools > label:not(.forge-search) { font-size: 13px; color: rgb(var(--c-dim)); min-height: 40px; }
+.forge-tools input[type=checkbox] { width: 16px; height: 16px; accent-color: rgb(var(--c-god)); }
+.forge-guidance { display: flex; align-items: center; gap: 5px; margin: 8px 12px; flex-wrap: wrap; font-size: 12px; color: rgb(var(--c-dim)); line-height: 1.6; }
+.forge-guidance > span { flex: 1 1 11em; }
+.forge-guidance button { min-height: 34px; }
+.forge-part, .forge-staged {
+  width: 100%; min-height: 48px; display: flex; align-items: center; text-align: left; gap: 6px;
+  padding: 8px 10px; border: 1px solid rgb(var(--c-edge)); border-radius: var(--realm-radius,8px);
+  background: rgb(var(--c-panel)); font-variant-numeric: tabular-nums;
+}
+.forge-part::before { content: '+'; font-size: 16px; color: rgb(var(--c-god)); padding-right: 3px; }
+.forge-part > span:nth-last-child(2):not(:first-child) { max-width: 30%; }
+.forge-part:is(:hover,:focus-visible), .forge-staged { border-color: rgb(var(--c-god)/.35); background: rgb(var(--c-god)/.055); }
+.forge-staged { flex-wrap: wrap; justify-content: space-between; }
+.forge-stepper { display: flex; align-items: center; flex: none; gap: 4px; font-variant-numeric: tabular-nums; }
+.forge-stepper button { min-width: 34px; min-height: 34px; border-radius: 6px; font-size: 14px; }
+.forge-stepper button:not(:disabled):hover { background: rgb(var(--c-god)/.12); }
+.forge-confirm { padding: 14px; background: rgb(var(--c-panel)); display: grid; gap: 9px; border-top: 1px solid rgb(var(--c-edge)); overflow-y: auto; }
+.forge-confirm > div { font-size: 12px; color: rgb(var(--c-dim)); }
+.forge-confirm > button, .forge-chest-actions button:last-child {
+  min-height: 44px; font: 600 14px/1.5 var(--app-font);
+  background: rgb(var(--c-god)); color: rgb(var(--c-void)); border-radius: var(--realm-radius,8px);
+}
+.forge-confirm > button:not(:disabled):hover, .forge-chest-actions button:last-child:not(:disabled):hover { filter: brightness(1.09); }
+.forge-confirm textarea { font-size: 13px; min-width: 0; }
+.forge-chest-body { padding: 16px 20px; }
+.forge-chest-body > * + * { margin-top: 14px; }
+.forge-luck {
+  display: flex; align-items: baseline; gap: 3px 15px; flex-wrap: wrap;
+  padding: 10px 14px; border-left: 2px solid rgb(var(--c-gold)/.8);
+  background: linear-gradient(90deg,rgb(var(--c-gold)/.09),transparent);
+  color: rgb(var(--c-dim)); font-size: 13px;
+}
+.forge-luck strong { color: rgb(var(--c-gold)); font: 600 19px/1.5 Georgia,serif; margin-inline-start: 4px; }
+.forge-luck span { margin-left: auto; }
+.forge-note { color: rgb(var(--c-dim)); font-size: 13px; line-height: 1.65; }
+.forge-chest-body .forge-note { margin-top: 6px; }
+.forge-tendency { display: grid; gap: 8px; font-size: 14px; border-top: 1px solid rgb(var(--c-edge)); padding-top: 14px; }
+.forge-tendency small { margin-left: 6px; color: rgb(var(--c-dim)); }
+.forge-tendency input { min-height: 42px; min-width: 0; }
+.forge-chest-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 10px 14px; flex: none; border-top: 1px solid rgb(var(--c-edge)); background: rgb(var(--c-panel));
+}
+.forge-chest-actions button { font-size: 13px; min-height: 40px; padding-inline: 12px; }
+@media (max-width: 767px), (max-height: 520px) {
+  .forge-workspace { overflow-y: auto; flex-direction: column; overscroll-behavior: contain; }
+  .forge-workspace > div { width: 100%; min-height: auto; flex-shrink: 0; overflow: visible; }
+  .forge-materials { border-right: 0; border-bottom: 1px solid rgb(var(--c-edge)); }
+  .forge-materials > .overflow-y-auto, .forge-staging > .overflow-y-auto { max-height: max(150px,32dvh); flex: auto; }
+  .forge-staging > .forge-confirm { max-height: none; overflow-y: visible; }
+  .forge-staged > span { width: 100%; }
+  .forge-stepper { width: 100%; }
+  .forge-stepper button { min-width: 38px; min-height: 40px; }
+  .forge-chest-body, .forge-gear { padding: 12px; }
+  .forge-chest-row > .forge-stepper { width: auto; }
+  .forge-chest-actions button { padding-inline: 8px; }
+  .forge-ability-detail button { min-height: 41px; }
+}
+@media (max-width: 440px) {
+  .forge-chest-row { flex-direction: column; align-items: stretch; }
+  .forge-chest-row > .forge-stepper { justify-content: flex-end; }
+  .forge-chest-row > button { flex: 1 0 auto; }
+  .forge-chest-actions > div:empty { display: none; }
+  .forge-chest-actions button:last-child { flex: 1 1 8em; }
+  .forge-chest-actions button { font-size: 12px; }
+}
+
+/* 养成面板里的共享资源、图鉴进度和节点检查区 */
+.forge-link {
+  display: block; margin: 12px auto 0; min-height: 40px;
+  padding: 8px 16px; color: rgb(var(--c-god)); border: 1px solid rgb(var(--c-god)/.45);
+  background: rgb(var(--c-god)/.07); border-radius: var(--realm-radius,7px);
+}
+.forge-link:hover { background: rgb(var(--c-god)/.15); }
+.forge-balances {
+  display: flex; flex-wrap: wrap; flex-shrink: 0; gap: 8px 0; padding: 12px 5px;
+  background: rgb(var(--c-panel2)/.55); border-block: 1px solid rgb(var(--c-edge)); text-align: center;
+}
+.forge-balances > span {
+  display: grid; gap: 3px; align-content: center; flex: 1 0 31%; min-width: 0; font-size: 12px;
+  line-height: 1.4; color: rgb(var(--c-dim));
+}
+.forge-balances span + span { border-left: 1px solid rgb(var(--c-edge)); }
+.forge-balances span b { font-size: 16px; font-variant-numeric: tabular-nums; color: rgb(var(--c-gold)); }
+.forge-upgrade .forge-balances span:first-child b { color: rgb(var(--c-god)); }
+.forge-list-label { color: rgb(var(--c-ink)); font-weight: 600; font-size: 14px; margin: 14px 0 6px; }
+.forge-list-label + div > button { min-height: 37px; padding: 6px 11px; font-size: 13px; text-align: left; }
+.forge-lineup > div {
+  min-width: 0; border-top: 2px solid rgb(var(--c-god)/.5); background: rgb(var(--c-panel));
+  padding: 12px; border-radius: 0 0 var(--realm-radius,9px);
+}
+.forge-lineup > div:last-child { border-top-color: rgb(var(--c-dim)/.5); }
+.forge-lineup > div > :first-child { min-height: 32px; }
+.forge-builds section button { min-height: 35px; }
+.forge-worn {
+  display: flex; align-items: center; gap: 8px; padding: 14px 18px; font-size: 14px;
+  background: linear-gradient(110deg,rgb(var(--c-gold)/.13),transparent),rgb(var(--c-panel));
+  flex: none; border-bottom: 1px solid rgb(var(--c-edge));
+}
+.forge-worn .forge-icon { color: rgb(var(--c-gold)); }
+.forge-worn button { flex-shrink: 0; }
+.forge-track {
+  display: flex; align-items: center; gap: 12px; min-width: 0; flex: none;
+  padding: 10px 16px; font-size: 13px; font-variant-numeric: tabular-nums; color: rgb(var(--c-ink));
+}
+.forge-track progress {
+  display: block; flex: 1; width: 0; min-width: 0; height: 6px;
+  appearance: none; border: 0; border-radius: 3px; overflow: hidden;
+  accent-color: rgb(var(--c-god)); background: rgb(var(--c-edge));
+}
+.forge-track progress::-webkit-progress-bar { background: rgb(var(--c-edge)); }
+.forge-track progress::-webkit-progress-value { background: rgb(var(--c-god)); }
+.forge-track progress::-moz-progress-bar { background: rgb(var(--c-god)); }
+.forge-browse { display: flex; flex-wrap: wrap; background: rgb(var(--c-panel)); border-block: 1px solid rgb(var(--c-edge)); flex: none; }
+.forge-browse .forge-strip { min-width: 0; padding-block: 6px; }
+.forge-browse .forge-strip button, .forge-enhance-bar .forge-strip button {
+  padding: 7px 13px; font-family: var(--app-font); font-size: 13px; border-radius: var(--realm-radius,6px);
+}
+.forge-strip button[aria-pressed=true] { background: rgb(var(--c-god)/.12); box-shadow: inset 0 -2px 0 rgb(var(--c-god)/.65); }
+.forge-enhance-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex: none; background: rgb(var(--c-panel)); border-bottom: 1px solid rgb(var(--c-edge)); }
+.forge-enhance-bar .forge-track { flex: 1 0 180px; max-width: 300px; }
+.forge-gems .forge-gem-slots {
+  display: grid; gap: 5px; padding: 10px; flex: none; justify-content: center;
+  grid-template-columns: repeat(3,minmax(0,84px)) auto minmax(0,84px); align-items: stretch;
+}
+.forge-gem-slots :is(button,div) { min-width: 0; width: auto; height: auto; min-height: 66px; }
+.forge-gem-slots > span { align-self: center; padding: 0; }
+.forge-gem-slots :is(button,div) > span:last-child { font-size: 12px; }
+.forge-item .forge-field { display: grid; gap: 6px; font-size: 14px; line-height: 1.7; }
+.forge-field > div:first-child { color: rgb(var(--c-god)); font-size: 13px; font-weight: 600; letter-spacing: .08em; }
+.forge-stats { display: grid; gap: 14px; grid-template-columns: repeat(2,minmax(0,1fr)); padding: 14px; background: rgb(var(--c-panel)); border-radius: var(--realm-radius,8px); }
+.forge-stats > div { border-left: 2px solid rgb(var(--c-god)/.32); padding-inline-start: 9px; min-width: 0; }
+.forge-item-actions { display: flex; flex: none; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-top: 1px solid rgb(var(--c-edge)); background: rgb(var(--c-panel)); max-height: 29dvh; overflow-y: auto; }
+.forge-item-actions button { min-height: 38px; }
+.forge-item-actions [title=丢弃] { margin-left: 8px; border-left: 1px solid rgb(var(--c-edge)); width: 38px; color: rgb(var(--c-blood)); }
+.forge-status { min-height: 32px; overflow-wrap: anywhere; }
+.forge-wardrobe main { min-width: 0; }
+.forge-wardrobe main section { border-radius: var(--realm-radius,9px); padding: 14px; }
+.forge-wardrobe main > .forge-strip { padding-inline: 0; }
+.forge-outfit { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.forge-outfit > span { min-width: 80px; }
+.forge-outfit > input { width: 17px; height: 17px; accent-color: rgb(var(--c-god)); }
+.forge-outfit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.forge-outfit-actions button { min-height: 33px; font-size: 12px; padding-inline: 6px; border-radius: 5px; }
+.forge-outfit-actions button:hover, .forge-outfit-actions [aria-pressed=true] { color: rgb(var(--c-god)); background: rgb(var(--c-god)/.09); }
+.forge-shop > .overflow-y-auto > label { padding: 12px; min-height: 58px; border-radius: var(--realm-radius,9px); }
+.forge-shop > .overflow-y-auto input { flex: none; width: 16px; height: 16px; }
+.forge-shop > .overflow-y-auto label > span:last-child { max-width: 38%; text-align: right; }
+.forge-arena button { min-height: 34px; }
+.forge-hub section > div.grid > * { border-radius: var(--realm-radius,10px); min-width: 0; }
+.forge-hub section > div.grid button { min-height: 40px; }
+@media (max-width: 639px) {
+  .forge-enhance-bar { gap: 0; align-items: stretch; flex-direction: column; }
+  .forge-enhance-bar .forge-strip { padding: 5px 10px; gap: 2px; }
+  .forge-enhance-bar .forge-strip > button { flex: 1 0 auto; }
+  .forge-enhance-bar .forge-track { flex: none; max-width: none; padding: 2px 14px 9px; font-size: 12px; }
+  .forge-track { gap: 8px; padding-inline: 10px; }
+  .forge-wardrobe main section { padding: 10px; }
+  .forge-outfit-actions { width: 100%; }
+  .forge-outfit-actions button { min-height: 38px; background: rgb(var(--c-panel2)/.65); }
+  .forge-list-label + div > button { min-height: 40px; }
+  .forge-item-actions button { font-size: 13px; padding-inline: 8px; }
+}
+@media (hover: none) {
+  .forge-worn-item [title="上传图片"] { opacity: 1; min-height: 24px; }
+}
+
+.forge-node-browser { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.forge-node-tools { display: flex; gap: 7px; margin: 10px 12px; }
+.forge-node-tools :is(input,select) {
+  min-width: 0; min-height: 39px; padding: 5px 10px; font-size: 13px;
+  background: rgb(var(--c-panel)); color: rgb(var(--c-ink)); border-radius: var(--realm-radius,6px); border: 1px solid rgb(var(--c-edge));
+}
+.forge-node-tools input { flex: 1; }
+.forge-node-tools select { max-width: 45%; }
+.forge-node-list {
+  display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,290px),1fr));
+  grid-auto-rows: max-content; gap: 8px; align-content: start; flex: 1; overflow-y: auto;
+  padding: 1px 12px 14px; overscroll-behavior: contain; scrollbar-width: thin;
+}
+.forge-node-entry {
+  display: grid; align-items: center; grid-template-columns: auto minmax(0,1fr) auto;
+  text-align: left; padding: 11px; gap: 12px;
+  background: rgb(var(--c-panel)); color: rgb(var(--c-ink));
+  border-radius: var(--realm-radius,10px); border: 1px solid rgb(var(--c-edge));
+  font-size: 14px; line-height: 1.45;
+}
+.forge-node-entry:hover { border-color: rgb(var(--c-god)/.44); }
+.forge-node-entry[aria-pressed=true] {
+  border-color: rgb(var(--c-god)/.75); background: rgb(var(--c-god)/.085);
+}
+.forge-node-entry[data-highlight=true] { box-shadow: inset 3px 0 rgb(var(--c-gold)); }
+.forge-node-entry small { display: block; font: 12px/1.4 var(--app-font); color: rgb(var(--c-dim)); margin-top: 3px; }
+.forge-node-symbol {
+  width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%;
+  border: 1px solid rgb(var(--c-god)); font-variant-numeric: tabular-nums;
+  background: rgb(var(--c-void)); font-size: 14px;
+}
+.forge-node-state { color: rgb(var(--c-dim)); text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.forge-node-state[data-ready=true] { color: rgb(var(--c-god)); font-weight: 600; }
+@media (max-width: 767px) {
+  .forge-node-tools { margin: 8px 10px; }
+  .forge-node-list { padding-inline: 10px; }
+}

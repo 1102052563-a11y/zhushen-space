@@ -7,20 +7,16 @@ import { useCosmos, cosmosNameEq, cleanCosmosName, type CosmosEntity } from '../
 import { useMisc } from '../store/miscStore';
 import { useCalendar } from '../store/calendarStore';
 import { useLocations, locationTreeLines } from '../store/locationStore';
-import { useMap } from '../store/mapStore';
-import { mapWorldKey, resolveNodeIn, serializeSceneMap, serializeWorldPois, splitLocationPath } from './mapEngine';
 import { extractMonthDay, upcoming, visibleIn, dateLabel, TYPE_META } from './calendar';
 import { usePlayer } from '../store/playerStore';
 import { useGame } from '../store/gameStore';
 import { useNpc } from '../store/npcStore';
-import { useGuild } from '../store/guildStore';
-import { useCasino } from '../store/casinoStore';
-import { useAbyss } from '../store/abyssStore';
 import { useShop } from '../store/shopStore';
-import { playerMaxHp, playerMaxEp } from './playerVitals';
+import { playerMaxHp, playerMaxEp, playerEffectiveAttrs } from './playerVitals';
+import { narrativePower } from './narrativePower';
 import { sameWorld } from './worldScope';
 import { narrativeEventView, buildRevealInjection } from './worldEvent';
-import { effectiveResource, isAbyssLocked } from './derivedStats';
+import { effectiveResource } from './derivedStats';
 import { serializeQuestsForNarrative } from './miscParser';
 import { useCanonRoute } from '../store/canonRouteStore';
 import { useOutfits } from '../store/outfitStore';
@@ -93,44 +89,48 @@ export function buildCosmosInjection(): { role: 'system'; content: string }[] {
   }];
 }
 
-/* 始终注入的「主角核心」——结构化召回(叙事记忆)默认关，多数玩家的正文 API 读不到主角真实外观/六维，
-   于是 AI 会凭空改发色、写出默认属性卡再被回写 → 清零。这里无条件补一份精简主角卡兜底（结构化召回开着时跳过，避免重复）。*/
+/** 基础状态与索引开关无关。职业、技能、称号及背包详情仅通过限额后的选择提供。 */
 export function buildPlayerCoreInjection(): { role: 'system'; content: string }[] {
-  const nm = useSettings.getState().narrativeMemory;
-  if (nm?.enabled && nm?.structEnabled !== false) return [];   // 结构化召回已注入完整主角卡
   const p = usePlayer.getState().profile;
   if (!p.name) return [];   // 尚未创建角色
-  const a = p.attrs;
+  const a = playerEffectiveAttrs();
   const look = (p.baseAppearance || p.appearance || '').trim();
   const gp = useGame.getState().player;
   const hpMax = playerMaxHp(), epMax = playerMaxEp();
   const hpCur = effectiveResource(gp.hp, gp.maxHp, hpMax), epCur = effectiveResource(gp.mp, gp.maxMp, epMax);
+  const power = narrativePower(true);
   const bits = [
     `姓名:${p.name}`,
     p.tier && `阶位:${p.tier}`,
     p.level != null && `Lv.${p.level}`,
-    a && `六维: 力${a.str} 敏${a.agi} 体${a.con} 智${a.int} 魅${a.cha} 幸${a.luck}`,
+    a && `实战六维: 力${a.str} 敏${a.agi} 体${a.con} 智${a.int} 魅${a.cha} 幸${a.luck}`,
     `当前HP:${hpCur}/${hpMax} 当前EP:${epCur}/${epMax}`,
     look && `外观:${look}`,
-    p.profession && `职业:${p.profession}`,
+    p.appearance && p.appearance !== look && `即时外观:${p.appearance}`,
+    p.identity && `身份:${p.identity}`,
+    p.gender && `性别:${p.gender}`,
+    p.race && `种族:${p.race}`,
+    p.location && `位置:${p.location}`,
+    p.status && `当前状态:${p.status}`,
+    p.statusEffects?.length && `限时状态:${p.statusEffects.map(e => e.name + (e.durationDesc || '')).join('、')}`,
     p.homeParadise && `所属乐园:${p.homeParadise}`,
   ].filter(Boolean);
   return [{
     role: 'system' as const,
-    content: `<主角核心>（这是主角的真实设定，描写时严格据此，**不要擅自更改主角的发色/外观，也不要改动其六维属性**——属性变化只由系统结算）\n${bits.join(' | ')}\n</主角核心>`,
+    content: `<主角核心>（这是主角的真实设定，描写时严格据此，**不要擅自更改主角的发色/外观，也不要改动其六维属性**——属性变化只由系统结算）\n${bits.join(' | ')}\n</主角核心>${power ? '\n<行动前能量>\n' + power + '\n</行动前能量>' : ''}`,
   }];
 }
 
 /* <钦定穿搭> 注入正文：衣柜激活的穿搭=服装单一权威源（立绘/正文配图/漫画三线已读同一数据），正文描写同样以此为准。
    同时给出各角色衣柜清单（名称+场景标签），并教 AI 用 `outfit.<角色ID>=穿搭名` 指令按剧情换装——
    闭环：AI 换装 → outfitStore → 下回合注入与生图全部跟随。范围=主角 + 在场存活 NPC；全空不出块。 */
-export function buildOutfitInjection(): { role: 'system'; content: string }[] {
+export function buildOutfitInjection(npcIds?: ReadonlySet<string>): { role: 'system'; content: string }[] {
   const byChar = useOutfits.getState().byChar;
   const p = usePlayer.getState().profile;
   const npcs = useNpc.getState().npcs;
   const lines: string[] = [];
   for (const [charId, w] of Object.entries(byChar)) {
-    if (!w.outfits.length) continue;
+    if (!w.outfits.length || (charId !== 'B1' && npcIds && !npcIds.has(charId))) continue;
     if (charId !== 'B1' && (!npcs[charId] || npcs[charId].isDead || !npcs[charId].onScene)) continue;   // NPC 只注入在场存活的
     const name = charId === 'B1' ? (p?.name || '主角') : npcs[charId].name;
     if (!name) continue;
@@ -146,38 +146,19 @@ export function buildOutfitInjection(): { role: 'system'; content: string }[] {
   }];
 }
 
-/* <所属公会> 注入正文：主角隶属的玩家公会（契约者战队）身份 + 已解锁公会增益 → 叙事体现归属/靠山/公会声望士气。
-   这是跨存档·账号级的**社交身份**，非当前任务世界的势力，勿混淆。无公会则不注入。（公会系统见 指导/家族系统-设计.md） */
-export function buildGuildInjection(): { role: 'system'; content: string }[] {
-  const g = useGuild.getState().my;
-  if (!g) return [];
-  const RANK: Record<string, string> = { leader: '会长', viceLeader: '副会长', elder: '长老', member: '成员' };
-  const perks = (g.perks || []).map((p) => p.label).join('、');
-  const bits = [
-    `公会:${g.name}${g.emblem ? ' ' + g.emblem : ''}${g.tag ? ` [${g.tag}]` : ''}`,
-    `我的军衔:${RANK[g.role] || g.role}`,
-    `公会等级:Lv.${g.level}`,
-    perks && `公会庇荫/增益(可化作靠山与士气):${perks}`,
-  ].filter(Boolean);
-  return [{
-    role: 'system' as const,
-    content: `<所属公会>（主角隶属下列玩家公会/契约者战队——叙事可自然体现其归属感、靠山、公会声望与士气；相熟 NPC/契约者可据此提及。这是跨世界的社交身份，**非当前任务世界的势力**，勿混淆）\n${bits.join(' | ')}\n</所属公会>`,
-  }];
-}
-
 /* <当前时空> 注入正文：把「杂项」的两个时间——轮回历(乐园时间) 与 世界时间——连同当前世界名、天气、
    近期世界大事常驻注入，让写正文的 AI 始终知道此刻是什么时间、在哪个世界、什么天气、世界正在发生什么，
    叙事不与之矛盾（结构化召回里没有这些，故独立注入）。
    ★天气闭环：此前 misc 阶段每回合花 API 生成天气→写 store→只服务顶栏 UI 和战场词缀，主正文永远读不回、
    下回合只能自己再编一个（审计"只出不进"头名）。加一行即三方同一现实。
    ★世界大事回流：misc 写的 worldEvents 此前只能靠向量/关键词召回碰运气才被正文看到。
-   时间都未设定时不注入。推进仍由「杂项演化」结算，正文只读不改。 */
+   世界和时间都未设定时不注入。推进仍由「杂项演化」结算，正文只读不改。 */
 export function buildWorldTimeInjection(): { role: 'system'; content: string }[] {
   const M = useMisc.getState();
   const pt = (M.paradiseTime || '').trim();
   const wt = (M.worldTime || '').trim();
   const wn = (M.worldName || '').trim();
-  if (!pt && !wt) return [];   // 两个时间都没设就不注入
+  if (!pt && !wt && !wn) return [];
   const wx = (M.weather || '').trim();
   const bits = [
     wn && `当前世界:${wn}`,
@@ -188,7 +169,7 @@ export function buildWorldTimeInjection(): { role: 'system'; content: string }[]
   // 近期世界大事（最多 3 条·每条截断）：让正文对世界背景演进有感知，而非只靠召回碰运气
   // ⚠ 世界作用域：只喂**属于当前世界**的大事——换世界后继续喂上个世界的事件会直接串戏。
   //   worldName 为空 = 老数据/未归属，放行（宁可多喂，不可把历史存档喂空）。
-  // ⚠ 已结算的事件不再喂进"近期"（它们是历史，进编年史那条线）——否则落幕的事会一直在正文里回响。
+  // ⚠ 已结算的事件不再喂进"近期"——否则落幕的事会一直在正文里回响。
   const evs = (M.worldEvents || [])
     .filter((e) => !e.worldName || sameWorld(e.worldName, wn))
     .filter((e) => !e.settledAt)
@@ -247,32 +228,15 @@ function buildAlmanacLines(worldTime: string, worldName: string): string {
    <2 节点 / 本世界无足迹 → 整段 ''，零 token（同临近的日子三重零成本原则）。 */
 function buildLocationLines(worldName: string): string {
   try {
-    // 🧭 小地图接管：<当前地图> 块启用时本段让位——绝不同时出两份地名清单（两清单会互相漂移+白烧 token）
-    const mp = useMap.getState();
-    if (mp.settings.enabled && mp.settings.injectNarrative && Object.keys(mp.byWorld[mapWorldKey(worldName)]?.nodes ?? {}).length > 0) return '';
     const lines = locationTreeLines(useLocations.getState().nodes, worldName, 24);
     if (!lines.length) return '';
     return `\n已探索地点（缩进表层级·括号为探索纪要；引用时拼全链如「上级-下级」；这些是主角真去过的地方，续写优先复用、勿另造同名新地点）：\n${lines.join('\n')}`;
   } catch { return ''; }
 }
 
-/* <设施近况> 常驻一行注入：主角在各玩法设施留下的长期足迹（赌坊战绩/深渊最深层/产业），
-   让正文和 NPC 对话能自然引用"这个人是赌坊常客/深渊行者/产业主"——此前这些完全游离于叙事外。
-   全部空则不出块；每行都极短，预算 ≤4 行。竞技场名次已在主角卡（structuredRecall.arenaRank），不重复。 */
+// 只在玩家有产业时提供可供正文引用的背景。
 export function buildFacilityInjection(): { role: 'system'; content: string }[] {
   const lines: string[] = [];
-  try {   // 赌坊：玩过才有一行
-    const cs = (useCasino.getState() as any).stats;
-    const played = (cs?.won || 0) + (cs?.lost || 0) > 0 || (cs?.wagered || 0) > 0;
-    if (played) lines.push(`赌坊战绩:累计投注${cs.wagered ?? 0}筹码·最大单赢${cs.biggestWin ?? 0}·最高连胜${cs.bestWinStreak ?? 0}`);
-  } catch { /* casino store 未载入则跳过 */ }
-  try {   // 深渊：下过才有一行（五阶前按封印口径称幽冥）
-    const meta = (useAbyss.getState() as any).meta;
-    if (meta && (meta.deepestFloor > 0 || meta.clearsCount > 0)) {
-      const place = isAbyssLocked(usePlayer.getState().profile) ? '幽冥地牢' : '深渊地牢';
-      lines.push(`${place}:最深抵达第${meta.deepestFloor}层${meta.clearsCount > 0 ? `·通关${meta.clearsCount}次` : ''}`);
-    }
-  } catch { /* */ }
   try {   // 玩家产业：开着店才有一行
     const shops = (useShop.getState() as any).shops as { name?: string; kind?: string }[] | undefined;
     if (shops && shops.length > 0) lines.push(`名下产业:${shops.slice(0, 3).map((s) => s.name).filter(Boolean).join('、')}${shops.length > 3 ? ` 等${shops.length}处` : ''}`);
@@ -280,36 +244,8 @@ export function buildFacilityInjection(): { role: 'system'; content: string }[] 
   if (lines.length === 0) return [];
   return [{
     role: 'system' as const,
-    content: `<设施近况>（主角在乐园各设施的长期足迹·背景事实：对话/叙事可自然引用（如赌客名声、幽冥归来者的气息、产业主身份），勿据此结算数值或重播过程）\n${lines.join('\n')}\n</设施近况>`,
+    content: `<设施近况>（正文可自然提及主角的产业，勿据此结算数值或重播过程）\n${lines.join('\n')}\n</设施近况>`,
   }];
-}
-
-/* 🧭 <当前地图> 注入（小地图·systems/mapEngine）：当前位置全路径 + 本区域已知场所 + 已知区域清单。
-   双重职责：①地理一致性（AI 不再发明矛盾方位/忘记三十回合前的地点）②命名权威（同一地点不得另造新名——
-   治名称漂移的注入侧防线，引擎侧防线是 resolveNodeIn 的别名吸收）。
-   地图启用时旧「已探索地点树」（buildLocationLines）自动让位，绝不出两份地名清单（防两清单漂移+省 token）。
-   target='outline' 走细纲开关（规划层同样要认地图）。空图/关闭一律 []，零 token。 */
-export function buildMapInjection(target: 'text' | 'outline' = 'text'): { role: 'system'; content: string }[] {
-  try {
-    const mp = useMap.getState();
-    if (!mp.settings.enabled) return [];
-    if (target === 'text' ? !mp.settings.injectNarrative : !mp.settings.injectOutline) return [];
-    const M = useMisc.getState();
-    const wn = mapWorldKey(M.worldName || '');
-    const data = mp.byWorld[wn];
-    if (!data || Object.keys(data.nodes).length === 0) return [];
-    const loc = (usePlayer.getState().profile.location || '').trim();
-    const segs = splitLocationPath(loc, wn);
-    const regions = Object.values(data.nodes).filter((n) => n.kind === 'region');
-    const regionNode = segs[0] ? resolveNodeIn(regions, segs[0]) : null;
-    const scene = regionNode ? serializeSceneMap(data, regionNode.id) : '';
-    const pois = serializeWorldPois(data, regionNode?.id);
-    if (!scene && !pois) return [];
-    return [{
-      role: 'system' as const,
-      content: `<当前地图>（系统维护的地理事实：叙事中的地名与相对位置须与本清单一致，同一地点**不得另造新名**；清单外的新地点可自然引入，系统会自动收录；勿据此结算任何数值）\n当前位置：${loc || wn}${regionNode ? `\n【本区域·${regionNode.name}】\n${scene || '（尚无已知场所）'}` : ''}${pois ? `\n【已知区域】${pois}` : ''}\n</当前地图>`,
-    }];
-  } catch { return []; }
 }
 
 /* <当前任务> 注入正文：主线(重·当前目标+下一步+终局，作叙事节奏锚点) + 相关支线(轻·限量)。
@@ -331,7 +267,7 @@ export function buildQuestInjection(deferToPlan = false): { role: 'system'; cont
     sceneText: `${loc} ${onScene}`.trim(),
   });
   if (!body) return [];
-  // 本回合有【剧情指导 / 细纲 / 数据库推进】等前置规划时 deferToPlan=true：任务线降级为「背景参考」，把"是否推进主线"的决定权交给那份规划——
+  // 本回合有【剧情指导 / 细纲】等前置规划时 deferToPlan=true：任务线降级为「背景参考」，把"是否推进主线"的决定权交给那份规划——
   // 治"三个推进 / 提示词写了『不要管主线』被主线强约束盖过"（原措辞的唯一例外只认玩家输入、无视前置规划）。
   if (deferToPlan) {
     return [{
@@ -339,7 +275,7 @@ export function buildQuestInjection(deferToPlan = false): { role: 'system'; cont
       content:
         `<当前任务>（主角任务线 = 预先规划好的剧情大方向·**本回合仅作背景参考**；勿在正文里罗列或写"环/任务/进度"等系统词）\n${body}\n` +
         `【本回合以"前置规划"为准·不强制推进主线】\n` +
-        `- 本回合另有【剧情指导 / 细纲 / 数据库推进】等前置规划——**一律以那份规划为准**：它顺着主线就推进主线，它说暂缓 / 转向 / 让主角休整或自由发展 / 写支线或日常，就照它写，**别硬把剧情拉回主线当前环**。\n` +
+        `- 本回合另有【剧情指导 / 细纲】等前置规划——**一律以那份规划为准**：它顺着主线就推进主线，它说暂缓 / 转向 / 让主角休整或自由发展 / 写支线或日常，就照它写，**别硬把剧情拉回主线当前环**。\n` +
         `- 任务线在这里只是让你知道"大方向在哪"，不是本回合必须达成的硬指标；主线不会因此丢失，下回合没有前置规划时自会照常推进。\n` +
         `- 玩家本轮输入明确转向时同样以玩家为准。\n` +
         `</当前任务>`,

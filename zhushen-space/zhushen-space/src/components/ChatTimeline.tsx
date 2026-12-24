@@ -4,6 +4,8 @@ import {
   adjustAfterJump, findFloor, floorIndex, indexTimeline, recentStart, timelineRange,
   type FloorSearchCache, type TimelineIndex, type TimelineMessage,
 } from '../systems/chatTimeline';
+import { followTrimmedAppend, pruneTimelineSizes } from './timelineWindow';
+import { useTimelineViewport } from './useTimelineViewport';
 
 export interface ChatNavigation {
   jumpToMessage(id: number): boolean;
@@ -41,8 +43,12 @@ export default function ChatTimeline<T extends TimelineMessage>({ messages, tail
   const editIndex = editing === null ? -1 : floorIndex(ids, editing);
   const start = browsing ? 0 : editIndex < 0 ? recent : Math.min(editIndex, recent);
   const visibleCount = count - start;
+  // 此时 DOM 仍是上次提交的窗口。等虚拟列表把新高度写回后，再按原来的阅读位置决定是否跟随。
+  const followTrim = editing === null && !destination &&
+    followTrimmedAppend(lastIndex.current?.ids, ids, start, viewport.current);
+  const tailKey = 'tail-' + ids[count - 1];
   const getItemKey = useCallback((i: number) =>
-    i === visibleCount ? 'tail-' + ids[count - 1] : ids[start + i], [ids, count, start, visibleCount]);
+    i === visibleCount ? tailKey : ids[start + i], [ids, tailKey, start, visibleCount]);
   const rangeExtractor = useCallback((range: Range) => timelineRange(range, editIndex - start), [editIndex, start]);
 
   // 把楼层信息、错误和生成指示也纳入测量，避免图片或尾栏增高把最后一行挤出视口。
@@ -58,6 +64,13 @@ export default function ChatTimeline<T extends TimelineMessage>({ messages, tail
     directDomUpdates: true, directDomUpdatesMode: 'position',
   });
 
+  const previousTail = useRef<string>();
+  useLayoutEffect(() => {
+    pruneTimelineSizes(list.itemSizeCache, ids, start, previousTail.current, tailKey);
+    previousTail.current = tailKey;
+    if (followTrim) list.scrollToEnd({ behavior: 'instant' });
+  }, [list, ids, start, tailKey, followTrim]);
+
   const go = useCallback((id: number) => {
     if (floorIndex(ids, id) < 0) return false;
     setBrowsing(true);
@@ -68,6 +81,7 @@ export default function ChatTimeline<T extends TimelineMessage>({ messages, tail
   useImperativeHandle(navigation, () => ({ jumpToMessage: go }), [go]);
 
   const hasRows = count > 0;
+  useTimelineViewport(viewport, hasRows && !browsing && !destination && editing === null);
   useLayoutEffect(() => {
     if (hasRows) list.scrollToEnd({ behavior: 'instant' });
     else {

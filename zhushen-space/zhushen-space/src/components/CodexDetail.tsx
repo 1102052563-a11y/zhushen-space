@@ -98,15 +98,15 @@ export default function CodexDetail({ ek, onClose }: { ek: string | null; onClos
   if (!ek) return null;
 
   return createPortal(
-    <div
+    <div data-sheet-veil=""
       className="fixed inset-0 z-[300] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3 sm:p-6"
       onClick={onClose}
     >
-      <div
+      <div data-sheet="CodexDetail"
         className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-2xl border border-edge bg-panel shadow-2xl shadow-black/60 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start gap-3 px-4 py-3 border-b border-edge/70 bg-void/30">
+        <div data-sheet-head="" className="flex items-start gap-3 px-4 py-3 border-b border-edge/70 bg-void/30">
           {stack.length > 1 && (
             <button onClick={back} className="text-dim/60 hover:text-slate-200 text-sm mt-0.5 transition-colors shrink-0" title="返回上一条">←</button>
           )}
@@ -114,7 +114,7 @@ export default function CodexDetail({ ek, onClose }: { ek: string | null; onClos
             <div className="text-[17px] font-semibold text-sky-200 truncate">{doc?.title ?? '…'}</div>
             {doc?.meta && <div className="text-[11.5px] font-mono text-dim/70 mt-0.5 line-clamp-2">{doc.meta}</div>}
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-slate-200 text-lg leading-none shrink-0 transition-colors" title="关闭">×</button>
+          <button data-sheet-close="" onClick={onClose} className="text-dim/50 hover:text-slate-200 text-lg leading-none shrink-0 transition-colors" title="关闭">×</button>
         </div>
 
         <div ref={bodyRef} className="flex-1 overflow-y-auto px-4 py-3 space-y-1.5">

@@ -1,3 +1,4 @@
+import { PanelMark } from './PanelChrome';
 import { useMemo, useState } from 'react';
 import { useBioCycle, DEFAULT_BIO } from '../store/bioCycleStore';
 import { useNpc } from '../store/npcStore';
@@ -31,11 +32,11 @@ export default function BioCyclePanel({ onClose }: { onClose: () => void }) {
   }, [npcs, search, chars]);
 
   return (
-    <div className="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="w-full max-w-xl max-h-[86vh] overflow-y-auto rounded-xl border border-edge bg-panel p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <div className="text-sm font-bold text-slate-100">🌸 生理周期（可选模块）</div>
-          <button onClick={onClose} className="text-dim hover:text-slate-200 text-sm">✕</button>
+    <div data-sheet-veil="" className="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-4" onClick={onClose}>
+      <div data-sheet="BioCycle" className="w-full max-w-xl max-h-[86vh] overflow-y-auto rounded-xl border border-edge bg-panel p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+        <div data-sheet-head="" className="flex items-center justify-between">
+          <div data-sheet-title="" className="text-sm font-bold text-slate-100"><PanelMark id="bioCycle" /> 生理周期（可选模块）</div>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim hover:text-slate-200 text-sm">✕</button>
         </div>
         <div className="text-[12px] text-dim/60 leading-relaxed">
           按<b>世界时间</b>前端确定性推算经期/排卵/孕周/预产/产后（AI 不参与计算）；启用的角色<b>在场时</b>注入一行「状态底色」供正文轻描淡写。

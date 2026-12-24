@@ -5,6 +5,8 @@ dist-desktop-resources/
 dist-packs/
 .pack-stage-*/
 dist-windows/
+/dist-windows-*/
+/dist-duel/
 dist-offline/
 dist-installer/
 dist-installer-archive/

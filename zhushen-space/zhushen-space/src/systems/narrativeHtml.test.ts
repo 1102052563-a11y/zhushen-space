@@ -4,6 +4,16 @@ import { toHtmlWithImages, toHtmlWithImagesCached } from './narrativeHtml';
 /* 渲染层缓存（治「打字卡几秒」）：按楼层 id + 内容签名记忆化 toHtmlWithImages。
    核心正确性 = 内容没变才复用、内容一变必重算（绝不留旧 HTML 残影）。 */
 describe('toHtmlWithImagesCached', () => {
+  it('同锚点和无锚点补图保持原顺序，重叠的锚点仍匹配正文', () => {
+    const pictures = ['门', '门前。', '门前。', '', '无匹配'].map((anchor, index) => ({
+      anchor, url: `https://example.org/${index}`, ts: index, nsfw: 'sfw', prompt: '',
+    }));
+    const html = toHtmlWithImagesCached(25, '门前。远处是桥。', pictures);
+    expect([...html.matchAll(/<img [^>]*?data-img-idx="(\d+)"/g)].map(m => m[1])).toEqual(['0', '1', '2', '3', '4']);
+    expect(html.indexOf('data-img-idx="2"')).toBeLessThan(html.indexOf('远处是桥。'));
+    expect(html.indexOf('data-img-idx="3"')).toBeGreaterThan(html.indexOf('远处是桥。'));
+  });
+
   it('相同 id+内容 → 与直接调用完全一致，二次调用命中缓存', () => {
     const t = '苏晓拔剑，寒光一闪，直取咽喉。';
     const direct = toHtmlWithImages(t);

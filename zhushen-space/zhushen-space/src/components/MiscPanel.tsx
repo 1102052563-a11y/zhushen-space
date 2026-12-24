@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useMemo, useState } from 'react';
 import { useMisc, isMainQuest, type MiscTask, type QuestRing } from '../store/miscStore';
 import { useLocations, splitLocPath } from '../store/locationStore';
@@ -81,21 +84,21 @@ export default function MiscPanel({ onClose, onGenerate }: { onClose: () => void
   ];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+      <div data-sheet="Misc" className="atlas-view atlas-misc w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
 
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/60 text-lg">📋</span>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="misc" />
           <div className="flex-1">
-            <div className="text-sm font-bold text-slate-100">杂项 · 任务与世界</div>
-            <div className="text-[12px] font-mono text-dim/60">由杂项演化阶段自动维护</div>
+            <div data-sheet-title="" className="text-sm font-bold text-slate-100">杂项 · 任务与世界</div>
+            <div className="text-[12px] font-mono text-dim/60">任务进度与世界记录</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         {/* 双时间 + 天气 */}
-        <div className="shrink-0 grid grid-cols-3 gap-px bg-edge border-b border-edge text-center">
+        <div className="atlas-clock shrink-0 grid grid-cols-3 gap-px bg-edge border-b border-edge text-center">
           <div className="bg-panel px-2 py-2">
             <div className="text-[11px] font-mono text-dim/50">轮回历时间</div>
             <div className="text-sm text-god font-mono mt-0.5 truncate">{paradiseTime || '—'}</div>
@@ -113,15 +116,15 @@ export default function MiscPanel({ onClose, onGenerate }: { onClose: () => void
         {/* 本世界·其他契约者人口（随世界时间演化·让世界不是单机） */}
         {(contractors.count ?? 0) > 0 && (
           <div className="shrink-0 flex items-center gap-2 px-4 py-1.5 border-b border-edge bg-panel/50 text-[12px]">
-            <span className="font-mono text-dim/50 shrink-0">🧭 本世界契约者</span>
+            <span className="font-mono text-dim/50 shrink-0">本世界契约者</span>
             <span className="font-mono text-amber-300/90 shrink-0">{contractors.count} 人</span>
             {contractors.note && <span className="text-dim/70 truncate">· {contractors.note}</span>}
           </div>
         )}
 
-        <div className="shrink-0 flex items-center gap-1 px-4 py-2 border-b border-edge bg-panel">
+        <div className="atlas-tabs shrink-0 flex items-center gap-1 px-4 py-2 border-b border-edge bg-panel">
           {tabs.map((t) => (
-            <button key={t.key} onClick={() => setTab(t.key)}
+            <button aria-pressed={tab === t.key} key={t.key} onClick={() => setTab(t.key)}
               className={`px-3 py-1 rounded text-sm font-mono border transition-colors ${tab === t.key ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-200'}`}>
               {t.label}{t.n > 0 ? ` (${t.n})` : ''}
             </button>
@@ -130,7 +133,7 @@ export default function MiscPanel({ onClose, onGenerate }: { onClose: () => void
           {tab === 'tasks' && onGenerate && (
             <button onClick={() => setGenOpen(true)} title="按你的倾向手动重新生成本世界主线（覆盖原有）"
               className="px-2.5 py-1 rounded text-[12px] font-mono border border-god/40 text-god/90 bg-god/10 hover:bg-god/20 transition-colors">
-              🎲 手动生成主线
+              手动生成主线
             </button>
           )}
         </div>
@@ -329,7 +332,7 @@ export default function MiscPanel({ onClose, onGenerate }: { onClose: () => void
             </div>
           )}
 
-          {/* 🗺 已探索地点（借鉴V3.2地图库·MVP足迹树）：随主角位置变化自动记录；纪要可编辑并注入正文 */}
+          {/* 🗺 已探索地点：随主角位置变化自动记录；纪要可编辑并注入正文 */}
           {tab === 'places' && (
             placeNodes.length === 0 ? <Empty text="本世界还没有足迹——主角的位置变化会自动记录到这里" /> : (
               <div className="space-y-1">
@@ -455,7 +458,7 @@ export default function MiscPanel({ onClose, onGenerate }: { onClose: () => void
 }
 
 function Empty({ text }: { text: string }) {
-  return <div className="py-16 text-center text-dim/40 text-sm font-mono border border-dashed border-edge rounded-xl">{text}</div>;
+  return <AtlasEmpty id="misc" title={text} />;
 }
 
 /* 环状态 → 文字配色 / 进度条配色 / 前缀符 */
@@ -486,13 +489,13 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived }: { t: Mi
   const total = rings.length ? Math.max(rings.length, ...rings.map((r) => r.idx)) : 0;
   const failed = /失败|放弃|作废|取消/.test(t.status);
   return (
-    <div className={`rounded-lg px-3 py-2 space-y-1 border ${archived ? 'border-edge/50 bg-panel/30 opacity-80' : main ? 'border-god/50 bg-god/10' : 'border-edge bg-panel/60'}`}>
-      <div className="flex items-center gap-2">
+    <div className={`atlas-task rounded-lg px-3 py-2 space-y-1 border ${archived ? 'border-edge/50 bg-panel/30 opacity-80' : main ? 'border-god/50 bg-god/10' : 'border-edge bg-panel/60'}`}>
+      <div className="atlas-task-heading flex items-center gap-2">
         <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${t.prof ? 'bg-sky-500/15 text-sky-300/80 border border-sky-500/30' : main ? 'bg-god/20 text-god border border-god/40' : 'bg-edge/40 text-dim/55'}`}>
           {t.prof ? '职业' : main ? '主线' : '支线'}
         </span>
         <span className="text-[12px] font-mono text-dim/45 shrink-0">{t.id}</span>
-        <span className={`text-sm font-semibold flex-1 truncate ${archived ? (failed ? 'text-blood/70' : 'text-dim/80') : main ? 'text-god' : 'text-slate-100'}`}>{t.name || '（未命名任务）'}</span>
+        <span className={`atlas-task-title text-sm font-semibold flex-1 truncate ${archived ? (failed ? 'text-blood/70' : 'text-dim/80') : main ? 'text-god' : 'text-slate-100'}`}>{t.name || '（未命名任务）'}</span>
         {archived ? (
           <>
             {t.rating && <span className={`text-[11px] font-mono px-1 rounded shrink-0 ${failed ? 'bg-blood/15 text-blood/70' : 'bg-amber-500/15 text-amber-300/80'}`}>评{t.rating}</span>}
@@ -502,8 +505,8 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived }: { t: Mi
           <>
             <span className="text-[12px] font-mono text-amber-400/80 shrink-0">{t.status}</span>
             {onToggleLock && <button onClick={onToggleLock} title={t.locked ? '已锁定·点击解锁（AI 只更新进度、不改任务链）' : '锁定任务链（AI 只更新进度、不改结构）'} className={`text-[12px] font-mono shrink-0 ${t.locked ? 'text-amber-300/90' : 'text-dim/40 hover:text-amber-300/70'}`}>{t.locked ? '🔒' : '🔓'}</button>}
-            {onEdit && <button onClick={onEdit} title="编辑任务" className="text-[12px] font-mono text-dim/50 hover:text-god shrink-0">✏️</button>}
-            {onRemove && <button onClick={onRemove} className="text-[12px] font-mono text-blood/50 hover:text-blood shrink-0">删</button>}
+            {onEdit && <button onClick={onEdit} title="编辑任务" className="text-[12px] font-mono text-dim/50 hover:text-god shrink-0">编辑</button>}
+            {onRemove && <button onClick={onRemove} className="text-[12px] font-mono text-blood/50 hover:text-blood shrink-0">删除</button>}
           </>
         )}
       </div>
@@ -520,7 +523,7 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived }: { t: Mi
             <span className="text-[11px] font-mono text-dim/50 shrink-0">第{pos}/共{total}环</span>
           </div>
           {/* 环列表：已达成/当前环逐条显示；未来(planned)环只提示"还剩N环"、不剧透 */}
-          <div className="space-y-0.5">
+          <div className="atlas-task-steps space-y-0.5">
             {rings.filter((r) => r.status !== 'planned').map((r) => (
               <div key={r.idx} className={`text-[12px] leading-snug ${ringTextTone(r.status)}`}>
                 <span className="font-mono opacity-70">{ringMark(r.status)}环{r.idx}</span> {r.goal}
@@ -608,13 +611,13 @@ function AlmanacEditModal({ item, worldName, onSave, onClose }: { item: AlmanacI
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-md max-h-[86dvh] flex flex-col rounded-2xl border border-god/40 bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-2 px-4 py-2.5 border-b border-edge bg-panel">
-          <span className="text-sm font-bold text-god">🗓 {item.id ? '编辑' : '新增'}一个日子</span>
+      <div data-sheet="Misc" className="w-full max-w-md max-h-[86dvh] flex flex-col rounded-2xl border border-god/40 bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-2.5 border-b border-edge bg-panel">
+          <span data-sheet-title="" className="text-sm font-bold text-god">🗓 {item.id ? '编辑' : '新增'}一个日子</span>
           <span className="flex-1" />
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           <div className="grid grid-cols-[3.6rem_1fr] gap-x-3 gap-y-2 items-center text-[12px]">
@@ -689,13 +692,13 @@ function TaskEditModal({ task, onSave, onClose }: { task: MiscTask; onSave: (pat
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-lg max-h-[86dvh] flex flex-col rounded-2xl border border-god/40 bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-2 px-4 py-2.5 border-b border-edge bg-panel">
-          <span className="text-sm font-bold text-god">✏️ 编辑任务 <span className="font-mono text-dim/50">{task.id}</span></span>
+      <div data-sheet="Misc" className="w-full max-w-lg max-h-[86dvh] flex flex-col rounded-2xl border border-god/40 bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-2.5 border-b border-edge bg-panel">
+          <span data-sheet-title="" className="text-sm font-bold text-god">✏️ 编辑任务 <span className="font-mono text-dim/50">{task.id}</span></span>
           <span className="flex-1" />
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           <div className="grid grid-cols-[3.2rem_1fr] gap-x-3 gap-y-2 items-center text-[12px]">
@@ -785,13 +788,13 @@ function GenerateTaskModal({ onGenerate, onClose }: { onGenerate: (tendency: str
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div className="w-full max-w-md flex flex-col rounded-2xl border border-god/40 bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-2 px-4 py-2.5 border-b border-edge bg-panel">
-          <span className="text-sm font-bold text-god">🎲 手动生成主线</span>
+      <div data-sheet="Misc" className="w-full max-w-md flex flex-col rounded-2xl border border-god/40 bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-2.5 border-b border-edge bg-panel">
+          <span data-sheet-title="" className="text-sm font-bold text-god">🎲 手动生成主线</span>
           <span className="flex-1" />
-          <button onClick={() => !busy && onClose()} className="text-dim/50 hover:text-blood text-lg">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={() => !busy && onClose()} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
         <div className="p-4 space-y-3">
           <div className="text-[12px] text-dim/70 leading-relaxed">按你的<span className="text-god/80">任务倾向</span>为当前世界重规划一条主线并<span className="text-amber-300/80">覆盖原有主线</span>；不填就按世界核心目标常规生成。</div>
@@ -811,7 +814,7 @@ function GenerateTaskModal({ onGenerate, onClose }: { onGenerate: (tendency: str
           )}
         </div>
         <footer className="shrink-0 flex items-center gap-2 px-4 py-2.5 border-t border-edge bg-panel">
-          <span className="text-[11px] font-mono text-dim/40 flex-1 leading-tight">生成会调用任务 API，稍等片刻</span>
+          <span className="text-[11px] font-mono text-dim/40 flex-1 leading-tight">使用杂项接口请求一次，仅重规划主线</span>
           {result?.ok ? (
             <button onClick={onClose} className="text-[12px] font-mono px-3 py-1 rounded border border-god/50 text-god bg-god/10">完成</button>
           ) : (

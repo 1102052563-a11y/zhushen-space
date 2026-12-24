@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useMemo, useState } from 'react';
 import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { useMisc } from '../store/miscStore';
@@ -368,43 +371,35 @@ export default function WorldCodexPanel({ onClose }: { onClose: () => void }) {
   const activeBusy = loading[active];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+      <div data-sheet="WorldCodex" className="atlas-view atlas-worldCodex w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
 
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-indigo-300/80 text-lg">📖</span>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="worldCodex" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">世界百科</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">世界百科</div>
             <div className="text-[12px] font-mono text-dim/60 truncate">同人世界原著情报 · 剧情先知 · 联网考据</div>
           </div>
           {enabled && (!home || readOnly) && <span className="text-[11px] font-mono text-dim/45 shrink-0">{doneCount}/{CODEX_MODULES.length}</span>}
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         {!enabled ? (
-          <div className="flex-1 flex items-center justify-center p-8 text-center text-dim/50 text-sm font-mono">
-            <div>
-              世界百科已关闭。<br />
-              去<button onClick={() => openSettingsPage('codex-manager')} className="text-god/80 underline underline-offset-2 hover:text-god mx-0.5">「设置 → 变量管理 → 📖 世界百科」</button>开启，并可为它单独配置支持联网搜索的接口。
-            </div>
+          <div className="flex-1 overflow-y-auto">
+            <AtlasEmpty id="worldCodex" title="世界百科已关闭" action={<button onClick={() => openSettingsPage('codex-manager')}>设置世界百科</button>}>
+              开启后可查询任务世界的原著资料，也可以单独配置支持联网搜索的接口。
+            </AtlasEmpty>
           </div>
         ) : home && !readOnly ? (
           archives.length === 0 ? (
-            <div className="flex-1 flex items-center justify-center p-8 text-center text-dim/50 text-sm font-mono">
-              <div>
-                当前身处主神空间 / 轮回乐园，没有「原著」可考。<br />
-                进入某个同人任务世界后，再来此处深挖该世界的原著情报。
-              </div>
+            <div className="flex-1 overflow-y-auto">
+              <AtlasEmpty id="worldCodex" title="尚无世界资料">进入同人任务世界后，可在这里查阅原著情报。</AtlasEmpty>
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto px-6 py-6">
-              <div className="text-center text-dim/50 text-sm font-mono mb-6">
-                当前身处主神空间 / 轮回乐园，没有「原著」可考。<br />
-                下面是历次任务世界已存的资料页，随时可以回看。
-              </div>
-              <div className="max-w-md mx-auto">
-                <div className="text-[12px] font-mono text-dim/55 mb-2">🗂 已存资料页 · 点开回看</div>
+              <div className="max-w-lg mx-auto">
+                <h3 className="text-sm font-semibold text-god mb-3">历次任务世界 · 已存资料页</h3>
                 <ArchiveList items={archives} isCur={isCurArchive} onOpen={openArchive} onDelete={deleteArchive} />
               </div>
             </div>
@@ -467,20 +462,19 @@ export default function WorldCodexPanel({ onClose }: { onClose: () => void }) {
             )}
 
             {/* 标签分页 */}
-            <div className="shrink-0 flex gap-1 px-3 py-2 border-b border-edge bg-panel/20 overflow-x-auto">
+            <div className="atlas-tabs shrink-0 flex gap-1 px-3 py-2 border-b border-edge bg-panel/20 overflow-x-auto">
               {CODEX_MODULES.map((mod) => {
                 const sec = entry?.sections?.[mod.key];
                 const busy = !readOnly && !!loading[mod.key];   // 回看别的世界时不显示当前世界的生成脉冲
                 const on = active === mod.key;
                 return (
                   <button
-                    key={mod.key}
+                    aria-pressed={on} key={mod.key}
                     onClick={() => setActive(mod.key)}
                     className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[13px] border transition-colors ${
                       on ? 'border-indigo-500/50 text-indigo-100 bg-indigo-500/15' : 'border-edge text-dim hover:text-slate-200 hover:bg-panel2'
                     }`}
                   >
-                    <span className="text-sm">{mod.icon}</span>
                     <span className="whitespace-nowrap">{SHORT[mod.key] ?? mod.title}</span>
                     <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                       busy ? 'bg-amber-400 animate-pulse' : sec?.content ? 'bg-emerald-400/80' : 'bg-dim/25'
@@ -491,7 +485,7 @@ export default function WorldCodexPanel({ onClose }: { onClose: () => void }) {
             </div>
 
             {/* 当前条目内容 */}
-            <div className="flex-1 overflow-y-auto">
+            <div className="atlas-reader flex-1 overflow-y-auto">
               <div className="sticky top-0 z-10 flex items-center gap-2 px-4 py-2.5 border-b border-edge/60 bg-void/95 backdrop-blur">
                 <span className="text-base">{activeMod.icon}</span>
                 <span className="text-sm font-bold text-slate-100 flex-1">{activeMod.title}</span>

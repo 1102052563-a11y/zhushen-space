@@ -1,3 +1,4 @@
+import { PanelMark } from './PanelChrome';
 import { useState } from 'react';
 import { useCanonRoute } from '../store/canonRouteStore';
 import { useNpc } from '../store/npcStore';
@@ -54,15 +55,15 @@ export default function CanonRoutePanel({ onClose, onEnterWorld, onDmSuxiao }: {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" onClick={onClose}>
-      <div className="w-full max-w-3xl max-h-[92dvh] flex flex-col bg-panel border border-edge rounded-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+    <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3" onClick={onClose}>
+      <div data-sheet="CanonRoute" className="w-full max-w-3xl max-h-[92dvh] flex flex-col bg-panel border border-edge rounded-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
         {/* 头 */}
-        <div className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-edge">
-          <span className="text-god font-bold">🛤 原著路线</span>
+        <div data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-edge">
+          <span className="text-god font-bold"><PanelMark id="worldRecord" /> 原著路线</span>
           <span className="text-[11px] font-mono text-dim">苏晓的足迹 · 已收录 {CANON_STATIONS.length} 站 / 全程 {CANON_ROUTE_META.totalNavWorlds} 站</span>
           <span className="shrink-0 px-2 py-0.5 rounded-full border border-emerald-400/40 text-emerald-300 text-[11px] font-mono" title="原著对照收集册：复刻原著支线/隐藏/猎杀的总进度">📜 {clDone}/{clTotal}</span>
           <span className={`ml-auto shrink-0 px-2 py-0.5 rounded-full border text-[11px] font-mono ${chip.cls}`}>{chip.label}</span>
-          <button onClick={onClose} className="shrink-0 px-2 text-dim hover:text-slate-200 text-lg leading-none">×</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="shrink-0 px-2 text-dim hover:text-slate-200 text-lg leading-none">×</button>
         </div>
 
         {/* 当前站偏差度 */}

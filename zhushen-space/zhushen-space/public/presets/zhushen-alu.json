@@ -463,7 +463,7 @@
       "name": "长线叙事",
       "system_prompt": true,
       "role": "system",
-      "content": "{{setvar::长线叙事::阿律看一下<记忆回溯>中内容，再看一下<scene>。}}\n{{setvar::长线叙事1::请思考，前文中有什么在本轮互动时值得注意的信息？怎么把前文提到的信息融入本轮中？}}",
+      "content": "{{setvar::长线叙事::阿律看一下<剧情记忆>中内容，再看一下<scene>。}}\n{{setvar::长线叙事1::请思考，前文中有什么在本轮互动时值得注意的信息？怎么把前文提到的信息融入本轮中？}}",
       "injection_position": 0,
       "injection_depth": 4,
       "forbid_overrides": false,

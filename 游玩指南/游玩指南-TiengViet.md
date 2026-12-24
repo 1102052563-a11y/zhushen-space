@@ -326,7 +326,7 @@ Một bàn cấu hình Trang Bị/Kỹ Năng theo mô hình "**băng ghế dự 
 ## 6. Chế tạo, cường hóa và Cơ Sở Lạc Viên
 
 ### 🎡 Cơ Sở Lạc Viên (cổng vào tổng)
-Bấm **🎡 Cơ Sở Lạc Viên** trên thanh điều hướng bên phải, sẽ hiện ra một menu nhỏ, tổng hợp các tính năng và cơ sở giải trí trong Không Gian Chủ Thần: **Cường Hóa Trang Bị, Nâng Cấp KN, Hoan Du Cung (nội dung người lớn, có thể tắt), Đấu Trường, Sòng Bạc**. Dưới đây giới thiệu lần lượt từng cái.
+Bấm **🎡 Cơ Sở Lạc Viên** trên thanh điều hướng bên phải, sẽ hiện ra một menu nhỏ, tổng hợp các tính năng và cơ sở giải trí trong Không Gian Chủ Thần: **Cường Hóa Trang Bị, Nâng Cấp KN, Hoan Du Cung (nội dung người lớn, có thể tắt), Đấu Trường**. Dưới đây giới thiệu lần lượt từng cái.
 
 > ⚠️ Các cơ sở như Cường Hóa, Nâng Cấp KN **chỉ dùng được trong Không Gian Chủ Thần (Lạc Viên/phòng riêng)**, sẽ bị làm mờ (không dùng được) trong thế giới nhiệm vụ.
 
@@ -347,9 +347,6 @@ Bàn Chế Tạo **dùng được ở mọi thế giới** 🧰. 10 danh mục l
 
 ### 🎁 Mở Rương
 **Dùng được ở mọi thế giới** 🎁. Chọn một rương báu, mở ra vật phẩm tương xứng với phẩm cấp của nó. Lối chơi tương tự Chế Tạo, sau khi khóa mức sản phẩm, AI sẽ quyết định cụ thể mở ra thứ gì.
-
-### 🎰 Sòng Bạc (Sòng Bạc Luân Hồi)
-**Trò chơi cờ bạc nhỏ** thuần front-end có tính xác định 🎰: Đoán Tài Xỉu, Vòng Quay, Xì Dách (21 điểm), Thang Nhân Đôi, Đấu Trường Giác Đấu tổng cộng 5 lối chơi, cộng thêm Túi May Mắn (gacha). Đặt cược bằng Xu Lạc Viên hoặc Xu Hồn, có ảnh minh họa người chia bài. Vừa để giải trí, vừa có thể thử vận may.
 
 ### 🏟 Đấu Trường
 **Bảng xếp hạng phân nhánh theo Giai Vị** 🏟. Chọn một thứ hạng để thách đấu, thắng thì thay thế thứ hạng của đối phương, top 100 có phần thưởng. Dùng lại hệ thống chiến đấu thực để phân định thắng thua, bảng xếp hạng có ghi nhớ. Nhất giai là Đấu Trường thường, từ ngũ giai trở lên có "Đại Chiến Tranh Bá".
@@ -423,9 +420,6 @@ Hồ sơ **các Thế Lực/tổ chức** khác nhau trong thế giới 🏛 (m�
 ### 🌌 Vạn Tộc
 **Lớp bối cảnh vũ trụ** 🌌 — cục diện Thế Lực lớn "Thất Lạc Viên / Vạn Tộc / Vực Thẳm" trên đầu, sẽ tự xoay chuyển tiến hóa. Thuộc lớp thiết lập bối cảnh làm nổi bật sự hoành tráng của thế giới, tiến hóa độc lập.
 
-### 🕳 Địa Lao Vực Thẳm (Roguelike hệ đọa lạc)
-Một lối chơi **Roguelike hệ đọa lạc** 🕳: vào Địa Lao nhiều tầng trong Không Gian Chủ Thần, đoạt lấy "Nguyên Tội Vật", lấy "Giá Trị Ăn Mòn" làm tài nguyên cốt lõi, càng sâu càng nguy hiểm. Có ba tầng build và nhiều trường phái thẻ cộng thêm. Ai thích phong cách Roguelike / đen tối có thể chơi thử.
-
 ---
 
 ## 10. Thông tin, ký ức và công cụ trải nghiệm
@@ -478,14 +472,8 @@ Một **Phòng Chat thời gian thực toàn cục độc lập** 💬 (người
 ### 🏪 Sản Nghiệp
 **Sản Nghiệp** bạn có thể kinh doanh 🏪 (Cửa Hàng / Kỹ Viện / Lò Rèn), phục vụ người chơi khác đến tiêu dùng. Có trang cửa hàng riêng, hàng hóa do AI tạo, ảnh minh họa xoay vòng, sổ sách hai loại tiền tệ, sổ thu nhập phía server và banner chờ nhận thưởng.
 
-### 🏰 Công Hội
-**Công Hội người chơi không đồng bộ** 🏰 (trước đây gọi là "Gia Tộc"). Tạo/gia nhập Công Hội, danh sách quân hàm, quyên góp đổi phúc lợi, kho Công Hội, biên niên sử, nhiệm vụ hàng tuần, bảng cống hiến, chiến tranh Công Hội, xây dựng căn cứ, v.v. Cấp độ tài khoản, xuyên suốt các bản lưu.
-
 ### 🆘 Trợ Chiến
 **Sảnh Trợ Chiến** 🆘: upload nhân vật chính hoặc NPC của bạn thành thẻ công khai, người khác có thể mời thẻ của bạn hiện thân thành đồng đội tạm thời của họ (và ngược lại). Có bảng xếp hạng.
-
-### 🏆 Đấu Trường Thế Giới
-**Đấu Trường trực tuyến bằng thẻ tham chiến upload lên** 🏆: trọng tài quyền uy phía server (phán định bằng hàm thuần dựa trên chiến lực + seed ngẫu nhiên), tự động chiến đấu, chiếm vị trí thay thế thứ hạng. Mỗi tài khoản có thể đặt 3 thẻ. (Khác với "Đấu Trường" đơn máy trong Cơ Sở Lạc Viên ở mục 6, cái này là **trực tuyến**.)
 
 ### ⏱ Thời Gian Chơi
 Thống kê **thời gian chơi trực tuyến** của bạn ⏱ và lên bảng xếp hạng (dành cho ai đăng nhập Discord). Front-end đếm nhịp tim tích lũy "thời gian trang hoạt động", server có chống gian lận.
@@ -530,7 +518,7 @@ Thống kê **thời gian chơi trực tuyến** của bạn ⏱ và lên bảng
 2. **Tạo nhân vật** (Chương 3): chọn độ khó **Dễ** → phân bổ Thuộc Tính → viết Thiên Phú → xác nhận.
 3. **Chơi vài lượt** (Chương 4): nhập hành động tùy ý, làm quen với nhịp điệu "bạn diễn, AI viết, hệ thống ghi sổ". Xem thử dữ liệu cột trái thay đổi thế nào, Túi Đồ có thêm đồ ra sao.
 4. **Dạo một vòng các tính năng**: mở 📇NPC, 🎒Túi Đồ, ✨Kỹ Năng, 📋Nhiệm Vụ xem hệ thống đã ghi lại những gì cho bạn.
-5. **Muốn cường hóa / giải trí**: về Không Gian Chủ Thần, vào 🎡Cơ Sở Lạc Viên chơi Cường Hóa, Sòng Bạc, Đấu Trường.
+5. **Muốn cường hóa / giải trí**: về Không Gian Chủ Thần, vào 🎡Cơ Sở Lạc Viên chơi Cường Hóa, Đấu Trường.
 6. **Muốn có ảnh / giọng nói**: vào Cài Đặt bật 🖼Sinh Ảnh, 🔊Giọng Nói.
 7. Thấy AI "trí nhớ kém" hoặc dữ liệu hay bị sai: vào Cài Đặt bật **🧠Ký Ức Tự Sự**, kiểm tra **🧾Kiểm Toán**, hoặc dùng **♻Tính lại biến** để sửa.
 

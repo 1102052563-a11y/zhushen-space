@@ -1,3 +1,5 @@
+import { PanelMark } from './PanelChrome';
+import { ForgeEmpty } from './ForgeKit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { usePlayer } from '../store/playerStore';
@@ -15,8 +17,8 @@ import {
 
 export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChallengeBuilt, onDiscardOpponent }: {
   onClose: () => void;
-  onGenerateLadder: (arenaId: string, def: ArenaDef, ranks: number[], windowKey: string) => Promise<void>;
-  onScout: (def: ArenaDef, entry: LadderEntry) => Promise<string | null>;
+  onGenerateLadder: (arenaId: string, def: ArenaDef, ranks: number[], windowKey: string, signal: AbortSignal) => Promise<void>;
+  onScout: (def: ArenaDef, entry: LadderEntry, signal: AbortSignal) => Promise<string | null>;
   onChallengeBuilt: (def: ArenaDef, entry: LadderEntry, cid: string) => void;
   onDiscardOpponent: (cid: string) => void;
 }) {
@@ -43,7 +45,9 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
   const [scoutEntry, setScoutEntry] = useState<LadderEntry | null>(null);
   const [scoutCid, setScoutCid] = useState<string | null>(null);
   const [scoutBuilding, setScoutBuilding] = useState(false);
-  const busyRef = useRef(false);
+  const ladderJob = useRef<AbortController | null>(null);
+  const scoutJob = useRef<AbortController | null>(null);
+  const [error, setError] = useState('');
   const scoutCidRef = useRef<string | null>(null);   // 当前正在查看、尚未挑战的临时对手（关闭即丢弃）
 
   const def = defs.find((d) => d.id === selectedId) ?? null;
@@ -54,19 +58,26 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
     if (!selectedId && defs.length) setSelectedId((defs.find((d) => !d.locked) ?? defs[0]).id);
   }, [defs, selectedId]);
 
-  async function run(msg: string, fn: () => Promise<void>) {
-    if (busyRef.current) return;
-    busyRef.current = true; setBusy(msg);
-    try { await fn(); } catch (e) { console.error('[Arena]', e); }
-    finally { busyRef.current = false; setBusy(''); }
+  async function run(msg: string, fn: (signal: AbortSignal) => Promise<void>) {
+    if (ladderJob.current) return;
+    const job = ladderJob.current = new AbortController();
+    setBusy(msg); setError('');
+    try { await fn(job.signal); }
+    catch (e) { if (!job.signal.aborted) setError(e instanceof Error ? e.message : '榜单保存失败，请重试。'); }
+    finally { if (job === ladderJob.current) { ladderJob.current = null; setBusy(''); } }
+  }
+  function cancelLadder() {
+    ladderJob.current?.abort();
+    ladderJob.current = null;
+    setBusy('');
   }
 
   function loadHome(d: ArenaDef) {
     const seeded = useArena.getState().ensureLadder(d.id, seedPlayerRank(d));
-    return run('正在生成排行榜…', () => onGenerateLadder(d.id, d, buildHomeRanks(seeded.playerRank, d.kind), 'home'));
+    return run('正在生成排行榜…', signal => onGenerateLadder(d.id, d, buildHomeRanks(seeded.playerRank, d.kind), 'home', signal));
   }
   function loadWindow(d: ArenaDef, target: number) {
-    return run(`正在加载第 ${target} 名附近…`, () => onGenerateLadder(d.id, d, buildWindowRanks(target, d.kind), `t${target}`));
+    return run(`正在加载第 ${target} 名附近…`, signal => onGenerateLadder(d.id, d, buildWindowRanks(target, d.kind), `t${target}`, signal));
   }
 
   // 选定竞技场 → 仅确保榜单记录存在(播种「我的名次」)，**不再自动生成榜单**。
@@ -85,76 +96,76 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
 
   // 点对手 → 先建其面板再展示（scout）；关闭即丢弃，挑战则复用
   async function openScout(entry: LadderEntry) {
-    if (!def || scoutBuilding) return;
+    if (!def || scoutJob.current || ladderJob.current) return;
+    const job = scoutJob.current = new AbortController();
+    setError('');
     if (scoutCidRef.current) { onDiscardOpponent(scoutCidRef.current); scoutCidRef.current = null; }
     setScoutEntry(entry); setScoutCid(null); setScoutBuilding(true);
     try {
-      const cid = await onScout(def, entry);
+      const cid = await onScout(def, entry, job.signal);
+      if (job.signal.aborted) { if (cid) onDiscardOpponent(cid); return; }
+      if (!cid) { closeScout(); return; }
       scoutCidRef.current = cid;
       setScoutCid(cid);
-    } catch (e) { console.error('[Arena] scout', e); }
-    finally { setScoutBuilding(false); }
+    } catch (e) {
+      if (!job.signal.aborted) { closeScout(); setError(e instanceof Error ? e.message : '建档失败，请重试。'); }
+    } finally {
+      if (job === scoutJob.current) { scoutJob.current = null; setScoutBuilding(false); }
+    }
   }
   function closeScout() {
+    scoutJob.current?.abort();
+    scoutJob.current = null;
     if (scoutCidRef.current) { onDiscardOpponent(scoutCidRef.current); scoutCidRef.current = null; }
     setScoutEntry(null); setScoutCid(null); setScoutBuilding(false);
   }
   function challengeScouted() {
-    if (!def || !scoutEntry || !scoutCid) return;
-    const cid = scoutCid;
+    if (!def || !scoutEntry || !scoutCid || scoutCidRef.current !== scoutCid) return;
+    try { onChallengeBuilt(def, scoutEntry, scoutCid); }
+    catch (e) { closeScout(); setError(e instanceof Error ? e.message : '开战失败，请重试。'); return; }
     scoutCidRef.current = null;   // 交给战斗，不再丢弃
     setScoutEntry(null); setScoutCid(null);
-    onChallengeBuilt(def, scoutEntry, cid);
     onClose();
   }
   // 关面板时丢弃未挑战的临时对手
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅卸载时清理：若补 onDiscardOpponent（每渲染变身份），清理会在每次渲染时误触发、把还在看的对手提前丢弃
-  useEffect(() => () => { if (scoutCidRef.current) onDiscardOpponent(scoutCidRef.current); }, []);
+  useEffect(() => () => {
+    ladderJob.current?.abort();
+    scoutJob.current?.abort();
+    if (scoutCidRef.current) onDiscardOpponent(scoutCidRef.current);
+  }, [onDiscardOpponent]);
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3">
-      <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-xl border border-cyan-500/30 bg-slate-900/95 shadow-2xl overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3">
+      <div role="dialog" aria-modal="true" aria-label="竞技场" data-sheet="Arena" className="forge-desk forge-arena w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-xl border border-edge bg-void shadow-2xl overflow-hidden">
+        {error && <div role="alert" className="px-4 py-2 text-sm text-red-300">{error}</div>}
         {/* 头部 */}
-        <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-700/60 bg-slate-950/60">
-          <span className="text-sm font-semibold text-slate-100">🏟 竞技场</span>
+        <div data-sheet-head="" className="flex items-center justify-between px-4 py-2.5 border-b border-edge/60 bg-panel">
+          <span data-sheet-title="" className="text-sm font-semibold text-slate-100"><PanelMark id="arena" /> 竞技场</span>
           <div className="flex items-center gap-2">
             {unlocked && (
               <button onClick={() => setShowDefeated((v) => !v)}
-                className={`px-2.5 py-1 rounded text-xs border ${showDefeated ? 'bg-amber-600/80 border-amber-400 text-white' : 'border-slate-600 text-slate-300 hover:bg-slate-700'}`}>
+                className={`px-2.5 py-1 rounded text-xs border ${showDefeated ? 'bg-amber-600/80 border-amber-400 text-white' : 'border-edge text-slate-300 hover:bg-panel2'}`}>
                 🏆 击败记录{defeated.length ? `(${defeated.length})` : ''}
               </button>
             )}
-            <button onClick={onClose} className="text-slate-400 hover:text-slate-200 text-lg leading-none">✕</button>
+            <button data-sheet-close="" title="关闭" onClick={onClose} className="text-slate-400 hover:text-slate-200 text-lg leading-none">✕</button>
           </div>
         </div>
 
         {/* 不可用：① 不在乐园内（任务世界中）② 设置里关掉了 */}
         {!unlocked && (
-          <div className="flex-1 flex flex-col items-center justify-center text-center px-6 py-12 gap-2">
-            <div className="text-4xl opacity-60">🔒</div>
-            {!enabled ? (
-              <>
-                <div className="text-slate-200 text-sm font-medium">竞技场已停用</div>
-                <button onClick={() => openSettingsPage('arena-manager')} className="text-xs text-god/80 underline underline-offset-2 hover:text-god">前往「设置 → 变量管理 → 🏟竞技场」开启 →</button>
-              </>
-            ) : (
-              <>
-                <div className="text-slate-200 text-sm font-medium">需在乐园内才能使用竞技场</div>
-                <div className="text-slate-400 text-xs max-w-sm leading-relaxed">
-                  竞技场只在乐园（枢纽）内开放。你当前身处任务世界{worldName ? <>：<span className="text-slate-200">{worldName}</span></> : ''}，
-                  返回乐园后即可进入竞技场。
-                </div>
-              </>
-            )}
-          </div>
+          <ForgeEmpty id="arena" heading={enabled ? '仅在乐园内开放' : '竞技场已停用'}>
+            {enabled ? <>当前身处{worldName || '任务世界'}，返回乐园后即可挑战。</> :
+              <button className="forge-link" onClick={() => openSettingsPage('arena-manager')}>前往竞技场设置</button>}
+          </ForgeEmpty>
         )}
 
         {/* 击败记录 */}
         {unlocked && showDefeated && (
           <div className="flex-1 overflow-y-auto p-3 space-y-2">
-            {defeated.length === 0 && <div className="text-slate-500 text-sm text-center py-10">还没有击败过任何对手。去排行榜挑战吧。</div>}
+            {defeated.length === 0 && <ForgeEmpty id="arena" heading="暂无击败记录">在排行榜中选择对手发起挑战。</ForgeEmpty>}
             {defeated.map((d) => (
-              <div key={d.id} className="rounded-lg border border-slate-700/60 bg-slate-800/40 p-2.5">
+              <div key={d.id} className="rounded-lg border border-edge/60 bg-slate-800/40 p-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-sm text-slate-100">
                     <span className="text-amber-300">#{d.rank}</span> {d.name}
@@ -178,7 +189,7 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
                 const active = d.id === selectedId;
                 return (
                   <button key={d.id} onClick={() => setSelectedId(d.id)}
-                    className={`min-w-[150px] text-left rounded-lg border px-3 py-2 transition-colors ${active ? 'border-cyan-400 bg-cyan-900/25' : 'border-slate-700 bg-slate-800/40 hover:border-cyan-500/40'}`}>
+                    className={`min-w-[150px] text-left rounded-lg border px-3 py-2 transition-colors ${active ? 'border-cyan-400 bg-cyan-900/25' : 'border-edge bg-slate-800/40 hover:border-cyan-500/40'}`}>
                     <div className="text-sm text-slate-100 flex items-center gap-1">{d.emoji} {d.name}{d.locked && <span className="text-[10px] text-rose-300">🔒</span>}</div>
                     <div className="text-[10px] text-slate-400 mt-0.5 line-clamp-2 leading-snug">{d.desc}</div>
                   </button>
@@ -198,7 +209,7 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
                   <span className="text-slate-300">我的名次 <b className="text-cyan-300">#{ladder?.playerRank ?? '—'}</b></span>
                   <span className="text-slate-500">最佳 #{ladder?.bestRank ?? '—'}</span>
                   {(ladder?.streak ?? 0) > 0 && <span className="text-amber-300">🔥连胜{ladder!.streak}</span>}
-                  <button onClick={() => def && loadHome(def)} className="ml-auto px-2 py-1 rounded border border-slate-600 text-slate-300 hover:bg-slate-700">🔄 刷新</button>
+                  <button onClick={() => def && loadHome(def)} className="ml-auto px-2 py-1 rounded border border-edge text-slate-300 hover:bg-panel2">🔄 刷新</button>
                   <div className="flex items-center gap-1">
                     <input value={targetInput} onChange={(e) => setTargetInput(e.target.value.replace(/[^\d]/g, ''))}
                       placeholder="名次" className="w-16 bg-void border border-edge rounded px-2 py-1 text-xs" />
@@ -226,7 +237,7 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
                       <div key={e.rank}
                         onClick={clickable ? () => openScout(e) : undefined}
                         title={clickable ? '点击查看对手面板' : undefined}
-                        className={`flex items-center gap-2 rounded-lg border p-2 ${e.isPlayer ? 'border-cyan-400/70 bg-cyan-900/25' : 'border-slate-700/50 bg-slate-800/30 hover:border-rose-500/40 hover:bg-slate-800/60 cursor-pointer'}`}>
+                        className={`flex items-center gap-2 rounded-lg border p-2 ${e.isPlayer ? 'border-cyan-400/70 bg-cyan-900/25' : 'border-edge/50 bg-slate-800/30 hover:border-rose-500/40 hover:bg-slate-800/60 cursor-pointer'}`}>
                         <div className={`w-12 text-center text-sm font-mono shrink-0 ${e.rank <= 10 ? 'text-amber-300' : e.rank <= 50 ? 'text-cyan-300' : 'text-slate-400'}`}>#{e.rank}</div>
                         <div className="min-w-0 flex-1">
                           <div className="text-sm text-slate-100 truncate">
@@ -251,6 +262,7 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
           <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-2 z-10">
             <div className="w-7 h-7 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin" />
             <div className="text-xs text-cyan-200">{busy}</div>
+            <button onClick={cancelLadder} className="mt-2 rounded border border-slate-500 px-4 py-2 text-sm text-slate-200">取消生成</button>
           </div>
         )}
       </div>

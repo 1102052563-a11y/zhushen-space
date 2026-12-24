@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="100" viewBox="0 0 192 100" fill="none" stroke="#a76a1e" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <path id="glint" stroke="none" d="M0-7Q.4-.5 5 0Q.4.5 0 7Q-.4.5-5 0Q-.4-.5 0-7Z"/>
+    <linearGradient id="plumage" x2="0.24" y2="1"><stop stop-color="#f2b83f"/><stop offset=".6" stop-color="#b9691d"/><stop offset="1" stop-color="#ffdc82"/></linearGradient>
+    <g id="wing" stroke="url(#plumage)">
+      <path d="M1 20Q-7-11-32-16Q-55-18-71-40Q-70-27-59-19L-63-20Q-61-11-45-7L-51-6Q-47 2-32 4L-37 6Q-30 14-18 14L-20 16Q-10 23 1 20Z" fill="url(#plumage)" fill-opacity=".33"/>
+      <path d="M1 20Q-9-1-31-9Q-55-14-71-40M-59-20Q-32-6-22-4M-50-10-21-1M-49-6Q-22-1-13 5M-33 3Q-17 3-6 13M-25 10Q-14 11-7 16"/>
+      <path d="M-6 22Q-32 24-52 7Q-44 25-19 30L-26 31Q-15 39 0 32Z" fill="#dc9f41" fill-opacity=".27"/>
+      <path d="M-8 28Q-31 25-46 14M-28 29-6 31M-39 21Q-64 13-73-5M-46 24Q-60 24-66 14"/>
+    </g>
+  </defs>
+  <g opacity="1">
+    <g transform="translate(125 51)">
+      <circle r="53" stroke="#c78f33" opacity=".48"/><circle r="47" stroke-dasharray="1 4"/>
+      <ellipse cy="-19" rx="27" ry="8" transform="rotate(-9)" stroke-width="1.4"/>
+      <ellipse cy="-19" rx="32" ry="11" transform="rotate(-9)" opacity=".46"/>
+      <use href="#wing" transform="rotate(-6)"/><use href="#wing" transform="scale(-1 1) rotate(-6)"/>
+      <path d="M0-31 5-3 17 2 6 6 0 36-6 6-17 2-5-3Z" fill="url(#plumage)" stroke="#ffe499"/>
+      <path d="M0-14 4 2 0 18-4 2Z" fill="#fff5da" stroke-width=".7"/>
+      <path d="M-14 37C-98 45-3 53 52 42C65 39 52 36 15 37M-22 34C-63 37-4 44 25 38" opacity=".85"/>
+    </g>
+    <g fill="#bc7e1e"><use href="#glint" transform="translate(76 17) rotate(0) scale(1.1)"/>
+    <use href="#glint" transform="translate(52 55) rotate(0) scale(0.7)"/>
+    <use href="#glint" transform="translate(180 65) rotate(0) scale(1)"/>
+    <use href="#glint" transform="translate(97 8) rotate(0) scale(0.6)"/>
+    <use href="#glint" transform="translate(45 74) rotate(0) scale(1.3)"/>
+    <use href="#glint" transform="translate(79 79) rotate(0) scale(0.5)"/>
+    <use href="#glint" transform="translate(164 15) rotate(0) scale(0.6)"/>
+    <use href="#glint" transform="translate(145 27) rotate(0) scale(0.8)"/></g>
+  </g>
+</svg>

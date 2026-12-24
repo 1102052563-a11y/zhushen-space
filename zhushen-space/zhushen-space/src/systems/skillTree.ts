@@ -101,11 +101,16 @@ export function nodeMaxRank(node: TreeNode, tree?: { maxRankOverride?: number })
   return node.maxRank ?? SKILLTREE_TUNING.maxRankDefault;
 }
 
-/* 改「每节点可点次数」后：把超出新上限的已点点数削平，并算出应退还的潜能点。
-   与洗点同规矩——小节点(星点)按 rank×cost 退还，大节点(带技能/天赋/配方)只削平、不退还（技能/天赋一律保留）。 */
+// 传承可能在多次加点之间生效。退点按每次实付倒序计算，旧档缺记录时才沿用节点原价。
+function minorRefund(node: TreeNode, ranks: number, keep: number, paid?: number[]) {
+  const history = paid?.slice(keep, ranks) ?? [];
+  return (ranks - keep - history.length) * node.cost + history.reduce((sum, p) => sum + p, 0);
+}
+
+/* 调低上限和洗点均只退还小节点，大节点的技能、天赋保留。 */
 export interface RankClampResult { ranks: Record<string, number>; refund: number; clamped: number }
 export function clampRanksToMaxRank(
-  tree: TreeDef | undefined, ranks: Record<string, number> | undefined, override?: number,
+  tree: TreeDef | undefined, ranks: Record<string, number> | undefined, override?: number, progress?: ProgressLike,
 ): RankClampResult {
   const out: Record<string, number> = { ...(ranks ?? {}) };
   let refund = 0, clamped = 0;
@@ -116,13 +121,13 @@ export function clampRanksToMaxRank(
     if (cur <= max) continue;
     out[n.id] = max;
     clamped++;
-    if (!isBigNode(n)) refund += (cur - max) * (n.cost ?? 0);
+    if (!isBigNode(n)) refund += minorRefund(n, cur, max, progress?.minorPaid?.[n.id]);
   }
-  return { ranks: out, refund, clamped };
+  return { ranks: out, refund: Math.min(refund, progress?.spent ?? refund), clamped };
 }
 
 export interface SocketCore { itemName?: string; name?: string; effect?: string; ptAttr?: AttrDelta; radius?: number; chainNodeIds?: string[]; active?: boolean }
-export interface ProgressLike { ranks?: Record<string, number>; aiBonusPP?: number; spent?: number; sockets?: Record<string, SocketCore> }
+export interface ProgressLike { ranks?: Record<string, number>; aiBonusPP?: number; spent?: number; sockets?: Record<string, SocketCore>; minorPaid?: Record<string, number[]> }
 
 export function nodeRank(progress: ProgressLike | undefined, id: string): number {
   return Math.max(0, Math.floor(progress?.ranks?.[id] ?? 0));
@@ -152,9 +157,9 @@ export function gatePass(node: TreeNode, ctx: TreeCtx): boolean {
   return tierIdxOf(effectiveTierName(ctx.tier, ctx.level)) >= need;
 }
 
-/* sink「无上限」节点是否满足前提：本树所有非 sink 节点都已点满 */
+/* 星核位由镶嵌激活，没有可分配的 rank。无尽节点只检查有限加点节点。 */
 export function allNonSinkMaxed(tree: TreeDef, progress: ProgressLike | undefined): boolean {
-  return tree.nodes.filter((n) => !n.sink).every((n) => nodeRank(progress, n.id) >= nodeMaxRank(n, tree));
+  return tree.nodes.every(n => n.sink || n.socket || nodeRank(progress, n.id) >= nodeMaxRank(n, tree));
 }
 
 export interface UnlockCheck { ok: boolean; reason?: string }
@@ -260,12 +265,14 @@ export function growthSummary(tree: TreeDef | undefined, progress: ProgressLike 
 export function isBigNode(node: TreeNode | undefined): boolean {
   return !!(node && (node.grants?.skill || node.grants?.trait || node.grants?.recipe));
 }
-/* 洗点退还的小节点点数（仅非大节点 rank×cost 之和）→ 乘 respecCoinPerPoint = 乐园币代价 */
+/* 洗点退还的小节点点数 → 乘 respecCoinPerPoint = 乐园币代价 */
 export function respecMinorPoints(tree: TreeDef | undefined, progress: ProgressLike | undefined): number {
   if (!tree) return 0;
   let pts = 0;
-  for (const n of tree.nodes) { if (!isBigNode(n)) pts += nodeRank(progress, n.id) * (n.cost ?? 0); }
-  return pts;
+  for (const n of tree.nodes) {
+    if (!isBigNode(n)) pts += minorRefund(n, nodeRank(progress, n.id), 0, progress?.minorPaid?.[n.id]);
+  }
+  return Math.min(pts, progress?.spent ?? pts);
 }
 
 /* 六维增减 → 可读文本「力量+5、智力+3」（喂给合成被动天赋的 attrBonus）*/
@@ -341,6 +348,22 @@ function findCycleNode(nodes: TreeNode[]): string | null {
   };
   for (const n of nodes) { if (color.get(n.id) === 0) { dfs(n.id); if (bad) break; } }
   return bad;
+}
+
+// 旧内置树只更新原有占位名，保留手改内容、连接、星核衍生节点及各节点 ID。
+export function refreshTrainingNames(old: TreeDef, fresh: TreeDef): TreeDef {
+  if (old.source !== 'builtin' || old.userEdited || old.id !== fresh.id || old.version !== fresh.version) return old;
+  const routes = new Map(fresh.branches.map(b => [b.id, b]));
+  const defaults = new Map(fresh.nodes.map(n => [n.id, n]));
+  const nodes = old.nodes.map(n => {
+    if (n.kind !== 'minor' || n.socket || n.sink) return n;
+    const label = routes.get(n.branch)?.name, next = defaults.get(n.id);
+    if (!label || next?.branch !== n.branch || next.kind !== 'minor') return n;
+    if (!['入径', '砺', '径', '星', '入门', '研习'].some(word => n.name === label + '·' + word)) return n;
+    return { ...n, name: next.name };
+  });
+  const branches = old.branches.map(b => b.desc || routes.get(b.id)?.name !== b.name ? b : { ...b, desc: routes.get(b.id)?.desc });
+  return { ...old, nodes, branches };
 }
 
 export interface TreeValidation { ok: boolean; errors: string[]; warnings: string[]; tree: TreeDef }
@@ -570,15 +593,15 @@ export function treeBounds(tree: TreeDef): { w: number; h: number } {
   return { w: Math.max(420, maxX + PAD), h: Math.max(320, maxY + PAD) };
 }
 
-/* 进度统计：已点节点数(rank≥1) / 总节点数 + 累计点数(Σrank) / 满级总点数 */
+/* 节点进度计入已激活的星核，有限点数进度不计星核和无尽。 */
 export function treeProgressStats(tree: TreeDef | undefined, progress: ProgressLike | undefined): { unlocked: number; total: number; ranksOwned: number; ranksMax: number } {
   const nodes = tree?.nodes ?? [];
   let unlocked = 0, ranksOwned = 0, ranksMax = 0;
   for (const n of nodes) {
-    const r = nodeRank(progress, n.id);
-    if (r >= 1) unlocked++;
-    ranksOwned += r;
-    if (!n.sink) ranksMax += nodeMaxRank(n, tree);
+    if (isUnlocked(progress, n.id)) unlocked++;
+    if (n.socket || n.sink) continue;
+    ranksOwned += nodeRank(progress, n.id);
+    ranksMax += nodeMaxRank(n, tree);
   }
   return { unlocked, total: nodes.length, ranksOwned, ranksMax };
 }

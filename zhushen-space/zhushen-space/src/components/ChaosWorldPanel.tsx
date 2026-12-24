@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useState, useEffect, useCallback } from 'react';
 import {
   chaosListWorlds, chaosListRecords, chaosGetRecord, chaosDelete,
@@ -65,7 +68,7 @@ export default function ChaosWorldPanel({ onClose, onGenerate, generating }: {
 
   const TabBtn = ({ id, label }: { id: Tab; label: string }) => (
     <button
-      onClick={() => setTab(id)}
+      aria-pressed={tab === id} onClick={() => setTab(id)}
       className={`px-3.5 py-1.5 text-sm font-mono rounded-lg border transition-colors ${
         tab === id ? 'border-god/60 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-200'
       }`}
@@ -75,22 +78,23 @@ export default function ChaosWorldPanel({ onClose, onGenerate, generating }: {
   const myUploads = Object.values(cfg.myUploads).sort((a, b) => b.uploadedAt - a.uploadedAt);
 
   return (
-    <div className="fixed inset-0 z-[110] flex flex-col bg-void/95 backdrop-blur-sm">
+    <div data-sheet="ChaosWorld" className="atlas-view atlas-chaosWorld fixed inset-0 z-[110] flex flex-col bg-void/95 backdrop-blur-sm">
       {/* 头 */}
-      <div className="px-6 py-3 border-b border-edge flex items-center gap-3 shrink-0">
-        <h2 className="text-lg font-bold text-slate-100 mr-2">☄️ 混沌世界</h2>
-        <TabBtn id="browse" label="浏览" />
-        <TabBtn id="generate" label={`生成世界卡${selected.size ? `（${selected.size}）` : ''}`} />
-        <TabBtn id="mine" label="我的上传" />
-        <TabBtn id="settings" label="设置" />
+      <div data-sheet-head="" className="atlas-full-head px-6 py-3 border-b border-edge flex items-center gap-3 shrink-0">
+        <PanelMark id="chaosWorld" /><h2 className="text-lg font-bold text-slate-100">混沌世界</h2>
         <div className="flex-1" />
         {(tab === 'browse' || tab === 'generate') && (
           <button onClick={loadWorlds} className="text-sm font-mono text-dim hover:text-god">⟳ 刷新</button>
         )}
         <button onClick={onClose} className="text-sm font-mono text-dim hover:text-blood ml-2">✕ 关闭</button>
       </div>
-
-      <div className="flex-1 overflow-y-auto min-h-0">
+      <div className="atlas-tabs shrink-0 border-b border-edge">
+        <TabBtn id="browse" label="浏览" />
+        <TabBtn id="generate" label={`生成世界卡${selected.size ? `（${selected.size}）` : ''}`} />
+        <TabBtn id="mine" label="我的上传" />
+        <TabBtn id="settings" label="设置" />
+      </div>
+      <div className="atlas-center flex-1 overflow-y-auto min-h-0">
         {err && <div className="mx-6 mt-4 text-sm text-blood">加载失败：{err}（后端可能未部署或未配置）</div>}
 
         {/* ── 浏览 / 生成：世界分组看板 ── */}
@@ -99,16 +103,16 @@ export default function ChaosWorldPanel({ onClose, onGenerate, generating }: {
             {loading ? (
               <div className="text-dim font-mono text-sm">◌ 加载中…</div>
             ) : worlds.length === 0 ? (
-              <div className="text-dim/60 font-mono text-sm">还没有任何混沌记录。去闯几个世界、离世时生成并上传吧。</div>
+              <AtlasEmpty id="chaosWorld" title="暂无混沌记录">离开任务世界时，可以生成并上传记录。</AtlasEmpty>
             ) : (
               <div className="grid grid-cols-2 max-lg:grid-cols-1 gap-3">
                 {worlds.map((w) => {
                   const sel = selected.has(w.world);
                   return (
-                    <div
+                    <button type="button" aria-pressed={tab === 'generate' ? sel : undefined}
                       key={w.world}
                       onClick={() => tab === 'generate' ? toggleSelect(w.world) : openWorld(w.world)}
-                      className={`cursor-pointer border rounded-xl px-4 py-3 transition-colors ${
+                      className={`atlas-chaos-card text-left cursor-pointer border rounded-xl px-4 py-3 transition-colors ${
                         sel ? 'border-god/70 bg-god/10' : 'border-edge hover:border-god/40 bg-panel'
                       }`}
                     >
@@ -125,7 +129,7 @@ export default function ChaosWorldPanel({ onClose, onGenerate, generating }: {
                         <span className="text-dim/60">·</span>
                         <span className={bandColor(w.avgOffset)}>平均偏移 {w.avgOffset}</span>
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -253,14 +257,14 @@ export default function ChaosWorldPanel({ onClose, onGenerate, generating }: {
 
       {/* 单条全文弹窗 */}
       {detail && (
-        <div className="fixed inset-0 z-[115] flex items-center justify-center bg-void/80 px-4" onClick={() => setDetail(null)}>
-          <div className="w-full max-w-2xl max-h-[85vh] flex flex-col bg-panel border border-god/30 rounded-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
-            <div className="px-6 py-3 border-b border-edge flex items-center justify-between shrink-0">
+        <div data-sheet-veil="" className="fixed inset-0 z-[115] flex items-center justify-center bg-void/80 px-4" onClick={() => setDetail(null)}>
+          <div data-sheet="ChaosWorld" className="w-full max-w-2xl max-h-[85vh] flex flex-col bg-panel border border-god/30 rounded-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div data-sheet-head="" className="px-6 py-3 border-b border-edge flex items-center justify-between shrink-0">
               <div className="min-w-0">
-                <div className="text-base font-bold text-slate-100 truncate">{detail.world}{detail.title ? ` — ${detail.title}` : ''}</div>
+                <div data-sheet-title="" className="text-base font-bold text-slate-100 truncate">{detail.world}{detail.title ? ` — ${detail.title}` : ''}</div>
                 <div className="text-[12px] font-mono text-dim mt-0.5">{detail.uploaderName} · <span className={bandColor(detail.offset)}>偏移 {detail.offset} · {detail.band}</span> · {fmtTime(detail.createdAt)}</div>
               </div>
-              <button onClick={() => setDetail(null)} className="text-dim hover:text-blood text-sm font-mono ml-3">✕</button>
+              <button data-sheet-close="" title="关闭" onClick={() => setDetail(null)} className="text-dim hover:text-blood text-sm font-mono ml-3">✕</button>
             </div>
             <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4 min-h-0">
               <p className="text-[15px] text-slate-300 leading-relaxed whitespace-pre-wrap">{detail.body}</p>

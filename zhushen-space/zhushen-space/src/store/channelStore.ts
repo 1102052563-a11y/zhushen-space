@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { promptSig } from '../systems/promptSignature';
 import { requestModels } from '../systems/requestModels';
 import { persist } from 'zustand/middleware';
 import { lzStorage } from '../systems/compressedStorage';   // lz 压缩
@@ -15,17 +16,18 @@ import channelDefaultPreset from '../data/channelDefaultPreset.json';   // v4: �
 export type ChannelKey = 'general' | 'trade' | 'team' | 'battle' | 'world' | 'intel' | 'system';
 
 export const CHANNEL_DEFS: { key: ChannelKey; label: string; icon: string; desc: string }[] = [
-  { key: 'general', label: '综合', icon: '💬', desc: '互联网混沌中心：梗 / 情绪 / 整活' },
-  { key: 'trade',   label: '交易', icon: '💰', desc: '买卖装备 / 物品 / 资源（功能化·简洁）' },
-  { key: 'team',    label: '组队', icon: '🤝', desc: '行动层：招募 / 副本匹配 / 职业分配' },
+  { key: 'general', label: '综合', icon: '💬', desc: '闲聊、爆料、求助与老熟人互损' },
+  { key: 'trade',   label: '交易', icon: '💰', desc: '摆摊叫卖、求购、看货和还价' },
+  { key: 'team',    label: '组队', icon: '🤝', desc: '缺人补位、试队与分配约定' },
   { key: 'battle',  label: '战斗', icon: '⚔', desc: '实时战况 / 求支援 / 集火指令' },
   { key: 'world',   label: '世界', icon: '🌐', desc: '世界见闻 / 剧情向闲谈' },
-  { key: 'intel',   label: '情报', icon: '🛰', desc: '认知层：机制解析 / 攻略 / 敌情' },
+  { key: 'intel',   label: '情报', icon: '🛰', desc: '踩坑实测、求证与敌情' },
   { key: 'system',  label: '系统', icon: '📢', desc: '轮回乐园公告 / 结算 / 判定（冷静无情绪）' },
 ];
 
 /* 物品固定格式字段（出售/报价时完整展示 + 购买入背包时带入，与 InventoryItem 同名键对齐）*/
 export interface ChannelItemInfo {
+  addedAt?: number; // 仅玩家挂单，绑定当时选中的背包实例
   origin?: string; subType?: string; combatStat?: string; durability?: string;
   requirement?: string; affix?: string; score?: string; intro?: string;
   appearance?: string; effect?: string; killCount?: string; tags?: string[];
@@ -89,7 +91,7 @@ export interface ChannelMessage {
   fulfilled?: boolean;       // 玩家求购/出售帖已成交（选定某条报价后置 true）
   speak?: boolean;           // 主角发言 / 其回复（发言功能产生：单独限 10 条、免于刷新清理）
   replyTo?: string;          // 回复针对的主角发言帖 id
-  replyToName?: string;      // 主角主动回复某契约者时记录对象名，用于展示「↩ 回复 @X」
+  replyToName?: string;      // 公开接话的对象，系统校验同频道已有昵称后显示
   postedAt: number;          // 落库时间戳（排序/过期用）
   gameTime?: string;         // 发帖时的游戏内时间（展示）
   heat?: number;             // 🔥 热度/点赞数（0-999，AI 按帖子质量分配，玩家可点赞 +1；舆论回注按它排序）
@@ -109,6 +111,38 @@ export const DEFAULT_CHANNEL_ENTRIES: ChannelPresetEntry[] =
 
 const DEFAULT_PRESET_NAME: string = (channelDefaultPreset as any).name ?? '内置·公共频道';
 const DEFAULT_PRESET_VERSION: number | undefined = (channelDefaultPreset as any).version;
+
+// v5 允许用户导入同名、同版本预设。只对原文未改的内置版升级，保留逐条开关。
+export function migrateChannelPreset(ps: Partial<ChannelSettings>) {
+  const { entries, presetName, presetVersion } = ps;
+  const defaults = { entries: DEFAULT_CHANNEL_ENTRIES, presetName: DEFAULT_PRESET_NAME, presetVersion: DEFAULT_PRESET_VERSION };
+  if (!Array.isArray(entries) || !entries.length) return defaults;
+  if (presetName === DEFAULT_PRESET_NAME && typeof presetVersion === 'number' && presetVersion < (DEFAULT_PRESET_VERSION ?? 0)) {
+    const original = presetVersion === 5
+      ? promptSig(JSON.stringify(entries.map(e => [e?.identifier, e?.name, e?.content, e?.role]))) === '17ai6pr'
+      : entries.every(e => DEFAULT_CHANNEL_ENTRIES.some(item => item.identifier === e?.identifier));
+    if (original) return {
+      ...defaults,
+      entries: DEFAULT_CHANNEL_ENTRIES.map(e => ({ ...e, enabled: entries.find(old => old.identifier === e.identifier)?.enabled ?? e.enabled })),
+    };
+  }
+  return { entries, presetName: presetName ?? DEFAULT_PRESET_NAME, presetVersion };
+}
+
+const channelStyles: Partial<Record<ChannelKey, string>> = {
+  general: 'channel-lang-chaos', trade: 'channel-trade', team: 'channel-team',
+  intel: 'channel-intel', battle: 'channel-other', world: 'channel-other', system: 'channel-other',
+};
+
+// 已知的内置频道条目按用途装配，导入的附加规则原样保留。回复/报价有各自的输出格式。
+export function channelRules(entries: ChannelPresetEntry[], keys: ChannelKey[], feed = false) {
+  const keep = new Set(keys.map(key => channelStyles[key]));
+  const known = new Set(Object.values(channelStyles));
+  return buildChannelSystemPrompt(entries.filter(e => {
+    if (e.identifier === 'channel-core') return feed;
+    return !known.has(e.identifier) || keep.has(e.identifier);
+  }));
+}
 
 export function buildChannelSystemPrompt(entries: ChannelPresetEntry[]): string {
   return (entries ?? []).filter((e) => e.enabled).map((e) => e.content).join('\n\n');
@@ -302,7 +336,7 @@ export const useChannel = create<ChannelState>()(
       likeMessage: (id) => set((s) => ({ messages: s.messages.map((m) => (m.id === id && !m.likedByPlayer) ? { ...m, heat: Math.min(999, (m.heat ?? 0) + 1), likedByPlayer: true } : m) })),
       markTraded: (id) => set((s) => ({ messages: s.messages.map((m) => m.id === id ? { ...m, traded: true } : m) })),
       markFulfilled: (postId) => set((s) => ({ messages: s.messages.map((m) => m.id === postId ? { ...m, fulfilled: true } : m) })),
-      clearChannel: () => set({ messages: [], lastRefreshTurn: -999 }),
+      clearChannel: () => set({ messages: [], lastRefreshTurn: -999, refreshing: false }),
       setRefreshing: (v) => set({ refreshing: v }),
       markRefreshed: (turn) => set({ lastRefreshTurn: turn }),
 
@@ -339,10 +373,6 @@ export const useChannel = create<ChannelState>()(
       storage: lzStorage(),   // lz 压缩
       merge: (persisted: any, current) => {
         const ps = persisted?.settings ?? {};
-        const pv = ps.presetVersion;
-        // 内置预设版本升级（如 v1→v2）时自动替换为新默认；但不动用户自行导入的预设（其 version 缺失或非内置编号）
-        const upgrade = !(Array.isArray(ps.entries) && ps.entries.length > 0)
-          || (typeof pv === 'number' && pv < (DEFAULT_PRESET_VERSION ?? 0));
         return {
         ...current,
         ...persisted,
@@ -351,9 +381,7 @@ export const useChannel = create<ChannelState>()(
           ...DEFAULT_SETTINGS,
           ...ps,
           channels: { ...DEFAULT_SETTINGS.channels, ...(ps.channels ?? {}) },
-          entries: upgrade ? DEFAULT_CHANNEL_ENTRIES : ps.entries,
-          presetName: upgrade ? DEFAULT_PRESET_NAME : (ps.presetName ?? DEFAULT_PRESET_NAME),
-          presetVersion: upgrade ? DEFAULT_PRESET_VERSION : ps.presetVersion,
+          ...migrateChannelPreset(ps),
         },
         channelApi: { ...current.channelApi, ...(persisted?.channelApi ?? {}) },
         channelUseSharedApi: persisted?.channelUseSharedApi ?? current.channelUseSharedApi,

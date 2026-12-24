@@ -49,7 +49,7 @@ describe('提示词历史按需处理', () => {
     const cfg = options();
     const empty = cache.open([], cfg, render);
     expect(empty.tail(3)).toEqual([]);
-    expect(empty.full()).toEqual([]);
+    expect(empty.tail(Infinity)).toEqual([]);
     expect(cache.open([row(1, 'system')], cfg, render).tail(3, true)).toEqual([]);
     const rows = [row(1, 'user'), { ...row(2), raw: '' }, row(4, 'system')];
     const view = cache.open(rows, cfg, render);
@@ -61,7 +61,7 @@ describe('提示词历史按需处理', () => {
     expect(view.tail(rows.length)).toEqual([
       { role: 'user', content: '1' }, { role: 'assistant', content: '' }, { role: 'system', content: '4' },
     ]);
-    expect(view.tail(Infinity)).toEqual(view.full());
+    expect(view.tail(Infinity)).toEqual(view.tail(rows.length));
     expect(render).toHaveBeenCalledOnce();
   });
 
@@ -69,8 +69,8 @@ describe('提示词历史按需处理', () => {
     const render = vi.fn(identity);
     const view = new PromptHistoryCache().open([row(1), row(2), row(3)], options(), render);
     const recent = view.tail(2, true);
-    const all = view.full();
-    expect(view.full()).toBe(all);
+    const all = view.tail(Infinity);
+    expect(view.tail(Infinity)).toEqual(all);
     expect(view.tail(2)).toEqual(recent);
     recent[0].content = '调用方拼接';
     view.tail(1)[0].content = '调用方临时覆盖';
@@ -78,17 +78,16 @@ describe('提示词历史按需处理', () => {
     expect(render).toHaveBeenCalledTimes(3);
   });
 
-  it('Agent 先生成全文时动态宏只在此请求展开一次，跨请求不复用旧值', () => {
+  it('动态宏只展开窗口内的对话，跨请求不复用旧值', () => {
     let n = 0;
     const render = vi.fn(() => '宏' + ++n);
     const cache = new PromptHistoryCache();
     const cfg = { ...options(), dynamic: true };
     const rows = [row(1), row(2, 'system'), row(4, 'user')];
-    const first = cache.open(rows, cfg, render);
-    const all = first.full();
-    expect(first.tail(2)).toEqual(all.slice(-2));
-    expect(first.tail(2, true)).toEqual([all[0], all[2]]);
-    expect(first.full()).toBe(all);
+    const active = cache.open(rows, cfg, render);
+    expect(active.tail(Infinity)).toEqual([
+      { role: 'assistant', content: '宏1' }, { role: 'system', content: '2' }, { role: 'user', content: '宏2' },
+    ]);
     expect(render).toHaveBeenCalledTimes(2);
     expect(cache.open(rows, { ...cfg }, render).tail(1)[0].content).toBe('宏3');
     expect(cache.open(rows, { ...cfg, dynamic: false }, render).tail(1)[0].content).toBe('宏4');
@@ -139,13 +138,13 @@ describe('提示词缓存的失效与容量', () => {
     const cfg = options();
     const base = [row(1), row(2)];
     const longer = [...base, row(3, 'system')];
-    cache.open(base, cfg, render).full();
-    cache.open(longer, { ...cfg }, render).full();
+    cache.open(base, cfg, render).tail(Infinity);
+    cache.open(longer, { ...cfg }, render).tail(Infinity);
     expect(render).toHaveBeenCalledTimes(2);
     const sensitive = { ...cfg, depthSensitive: true };
-    cache.open(base, sensitive, render).full();
-    cache.open(longer, { ...sensitive }, render).full();
-    cache.open(longer, { ...sensitive }, render).full();
+    cache.open(base, sensitive, render).tail(Infinity);
+    cache.open(longer, { ...sensitive }, render).tail(Infinity);
+    cache.open(longer, { ...sensitive }, render).tail(Infinity);
     expect(render.mock.calls.slice(2)).toEqual([
       ['1', 'assistant', 1, true], ['2', 'assistant', 0, true],
       ['1', 'assistant', 2, true], ['2', 'assistant', 1, true],
@@ -170,7 +169,7 @@ describe('提示词缓存的失效与容量', () => {
     const cfg = options();
     const render = vi.fn(identity);
     const rows = Array.from({ length: 513 }, (_, i) => row(i));
-    const all = cache.open(rows, cfg, render).full();
+    const all = cache.open(rows, cfg, render).tail(Infinity);
     expect(all).toHaveLength(513);
     cache.open(rows, cfg, render).tail(512);
     expect(render).toHaveBeenCalledTimes(513);
@@ -194,6 +193,82 @@ describe('提示词缓存的失效与容量', () => {
     read(row(3));
     read(exact);
     expect(render).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe('长对话的发送窗口', () => {
+  it('一万楼发送末三楼只索引末三楼各一次，不倒扫再正扫', () => {
+    const reads: number[] = [];
+    const rows = new Proxy(Array.from({ length: 10_000 }, (_, i) => row(i)), {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads.push(Number(key));
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const view = new PromptHistoryCache().open(rows, options(), identity);
+    expect(view.tail(3).map(r => r.content)).toEqual(['9997', '9998', '9999']);
+    expect(reads).toEqual([9997, 9998, 9999]);
+  });
+
+  it('固定 3 楼窗口连续发送，只保留最近 8 楼，切回大窗口时重算更早的正文', () => {
+    const cache = new PromptHistoryCache();
+    const cfg = options();
+    const render = vi.fn(identity);
+    const rows = Array.from({ length: 10_000 }, (_, i) => row(i));
+    for (let i = 0; i < 300; i++) {
+      cache.open(rows, cfg, render).tail(3);
+      rows.push(row(rows.length), row(rows.length + 1));
+    }
+    expect(render).toHaveBeenCalledTimes(3 + 299 * 2);
+    render.mockClear();
+    cache.open(rows, cfg, render).tail(512);
+    expect(render).toHaveBeenCalledTimes(512 - 8);
+    // 从全文切回小窗口时也立即收缩，不继续持有此前的 512 条。
+    cache.open(rows, cfg, render).tail(3);
+    render.mockClear();
+    cache.open(rows, cfg, render).tail(512);
+    expect(render).toHaveBeenCalledTimes(512 - 8);
+  });
+
+  it.each([
+    { size: 640, length: 6, retained: 512 },
+    { size: 100, length: 8192, retained: 64 },
+  ])('超出缓存上限的 $size 楼窗口，重复读取只重算未保留的前缀', ({ size, length, retained }) => {
+    const cache = new PromptHistoryCache();
+    const cfg = options();
+    const render = vi.fn(identity);
+    const text = '字'.repeat(length);
+    const rows = Array.from({ length: 10_000 }, (_, i) => row(i, 'assistant', text));
+    const first = cache.open(rows, cfg, render).tail(size);
+    expect(render).toHaveBeenCalledTimes(size);
+    render.mockClear();
+    expect(cache.open(rows, cfg, render).tail(size)).toEqual(first);
+    expect(render).toHaveBeenCalledTimes(size - retained);
+  });
+
+  it('系统楼密集时按实际返回的对话楼数保留缓存，深度仍然计算系统楼', () => {
+    const rows = [row(1), row(2, 'user'), ...Array.from({ length: 800 }, (_, i) => row(i + 3, 'system'))];
+    const cache = new PromptHistoryCache();
+    const cfg = { ...options(), depthSensitive: true };
+    const render = vi.fn((text: string, _role: string, depth: number) => text + '/' + depth);
+    expect(cache.open(rows, cfg, render).tail(600, true).map(r => r.content)).toEqual(['1/801', '2/800']);
+    expect(cache.open(rows, cfg, render).tail(Infinity, true).map(r => r.content)).toEqual(['1/801', '2/800']);
+    expect(render).toHaveBeenCalledTimes(2);
+  });
+
+  it('同一配置对象切换深度规则后，延迟读取旧窗口不会污染新请求', () => {
+    const cache = new PromptHistoryCache();
+    const cfg = options();
+    const rows = [row(7)];
+    const frozen = cache.open(rows, cfg, () => '旧规则');
+    expect(frozen.tail(1)[0].content).toBe('旧规则');
+    cfg.depthSensitive = true;
+    const active = cache.open(rows, cfg, (source, _, depth) => source + '/' + depth);
+    expect(active.tail(1)[0].content).toBe('7/0');
+    rows.push(row(8, 'system'));
+    expect(active.tail(Infinity)[0].content).toBe('7/1');
+    expect(frozen.tail(1, true)[0].content).toBe('旧规则');
+    expect(active.tail(1, true)[0].content).toBe('7/1');
   });
 });
 

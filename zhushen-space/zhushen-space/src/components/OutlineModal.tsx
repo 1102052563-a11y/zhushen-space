@@ -18,9 +18,9 @@ export interface OutlineModalProps {
   onCancel: () => void;
   onRegenerate: () => void;
   onStop?: () => void;   // 生成中「停止」：只停生成、留住已写的部分转可编辑（弹窗不关）
-  title?: string;        // 标题（复用于剧情指导/数据库推进审核窗；缺省=细纲）
+  title?: string;        // 标题（复用于剧情指导审核窗；缺省=细纲）
   subtitle?: string;     // 副标题说明（缺省=细纲说明）
-  allowEmpty?: boolean;  // 允许空文本确认（剧情指导/数据库推进：清空=本回合不注入该规划）
+  allowEmpty?: boolean;  // 允许空文本确认（剧情指导：清空=本回合不注入该规划）
 }
 
 export default function OutlineModal({ open, loading, text, wordTarget, dice, onConfirm, onCancel, onRegenerate, onStop, title, subtitle, allowEmpty }: OutlineModalProps) {
@@ -76,12 +76,12 @@ export default function OutlineModal({ open, loading, text, wordTarget, dice, on
   }
 
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6">
-      <div className="w-full max-w-3xl max-h-[90vh] flex flex-col bg-panel border border-edge rounded-xl shadow-2xl overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6">
+      <div data-sheet="Outline" className="w-full max-w-3xl max-h-[90vh] flex flex-col bg-panel border border-edge rounded-xl shadow-2xl overflow-hidden">
         {/* 头 */}
-        <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-edge">
+        <div data-sheet-head="" className="flex items-center justify-between gap-2 px-4 py-3 border-b border-edge">
           <div className="min-w-0">
-            <div className="text-base font-semibold text-slate-100">{heading}</div>
+            <div data-sheet-title="" className="text-base font-semibold text-slate-100">{heading}</div>
             <div className="text-xs text-dim mt-0.5">
               {subtitle ?? '先规划这一拍怎么写，编辑满意后再生成正文。正文会被要求严格遵循此细纲。'}
               {subtitle ? '' : (wordTarget ? ` · 字数目标 ≈ ${wordTarget} 字` : '')}
@@ -89,7 +89,7 @@ export default function OutlineModal({ open, loading, text, wordTarget, dice, on
           </div>
           <div className="flex items-center shrink-0">
             <button onClick={() => setMini(true)} className="text-dim hover:text-slate-200 text-xl leading-none px-2" title="收起：缩成顶部小条，回看正文/骰子卡">－</button>
-            <button onClick={onCancel} className="text-dim hover:text-slate-200 text-xl leading-none px-2" title="取消（Esc）：作废本回合">×</button>
+            <button data-sheet-close="" onClick={onCancel} className="text-dim hover:text-slate-200 text-xl leading-none px-2" title="取消（Esc）：作废本回合">×</button>
           </div>
         </div>
 

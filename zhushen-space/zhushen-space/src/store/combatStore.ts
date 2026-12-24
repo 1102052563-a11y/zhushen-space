@@ -5,6 +5,8 @@ import type { StatusEffect } from './playerStore';
 import type { DiceAttrs } from '../systems/diceEngine';
 import type { PassiveMod, CombatTrigger } from '../systems/combatTags';
 import type { BattlefieldAffix } from '../systems/battlefield';
+import type { SpecialEvent, SpecialSource, SpecialMark } from '../systems/combatSpecial';
+import type { RaidBoss, EncounterKind } from '../systems/raidBoss';
 
 /* ════════════════════════════════════════════
    战斗系统 store（drpg-combat）—— 仿 fanren-remake 回合制战斗，重皮成轮回乐园风格。
@@ -15,7 +17,7 @@ import type { BattlefieldAffix } from '../systems/battlefield';
 
 export type CombatStage = 'idle' | 'awaiting_player' | 'awaiting_npc' | 'resolving' | 'ended';
 export type Side = 'player' | 'enemy';
-export type CombatActionKind = 'attack' | 'skill' | 'item' | 'defend' | 'protect' | 'flee' | 'charge' | 'cancel';
+export type CombatActionKind = 'attack' | 'skill' | 'item' | 'defend' | 'protect' | 'flee' | 'charge' | 'cancel' | 'parry' | 'dodge' | 'counter';
 
 /* 领域/阵法：展开后每回合对一方持续生效，直到时限到或主人倒下。阵法视作领域的一种，不单列。 */
 export interface DomainState {
@@ -34,6 +36,7 @@ export interface DomainState {
 
 /* 蓄力大招进行态（轮回乐园风：高威能技能需连续几回合蓄力，蓄满才轰出，被控制会中断） */
 export interface ChargeState {
+  boost?: number;
   skillId: string;
   name: string;
   targetIds: string[];   // 蓄力锁定的目标
@@ -55,6 +58,9 @@ export interface BossPhaseDef {
 
 /* 参战者静态统计块：建战时算一次并锚定（存档/读档据此复原，避免六维漂移影响进行中的战斗） */
 export interface CombatStatBlock {
+  duel?: boolean;
+  specials?: SpecialSource[];
+  pendingRules?: string[];
   side: Side;
   name: string;
   attrs: DiceAttrs;       // 力/敏/体/智/魅/幸
@@ -74,6 +80,16 @@ export interface CombatStatBlock {
 
 /* 参战者动态运行态 */
 export interface Combatant {
+  ruleUses?: Record<string,number>;
+  ruleMarks?: SpecialMark[];
+  poise?: number;
+  maxPoise?: number;
+  exposed?: boolean;
+  stance?: 'parry' | 'dodge' | 'counter';
+  shieldUntil?: string;
+  shieldThrough?: number; // 领域或阶段护盾使用轮次时限，避免一生成就被先手清除
+  energyStacks?: number;
+  controlWard?: boolean;
   id: string;
   side: Side;
   initiative: number;
@@ -83,6 +99,10 @@ export interface Combatant {
   maxShield: number;
   status: StatusEffect[];               // buff/debuff（复用主角/NPC 的限时状态结构）
   cooldowns: Record<string, number>;    // skillId -> 剩余冷却回合
+  raidArmorDamage?: number;            // 核心或部位护甲期累计的伤害，下一轮统一结算。破防期与普通战斗不设该值。
+  coreArmor?: number;
+  coreArmorMax?: number;
+  breaking?: boolean;
   defending?: boolean;                  // 本回合处于防御姿态（承伤减免）
   guardedBy?: string;                   // 被某友方「保护」中：敌方单体攻击会改由该保护者承受（回合开始清除）
   charging?: ChargeState;               // 正在蓄力的大招（蓄满释放，被控制中断）
@@ -113,9 +133,35 @@ export interface BattleContext {
   endConditions: string[];
 }
 
+export interface RaidProgress {
+  boss: RaidBoss;
+  phase: number;
+  roomId?: string;
+  dread?: number;                 // 撤销时只同步回同一房间、同一副本
+  lastRound?: number;
+  marked?: { id: string; round: number };
+  toughness?: number;
+  bossHpMark?: number;
+  poison?: number;
+  armor?: number;
+  armorMax?: number;
+  breakUntil?: number;
+  partArmor?: number;
+  partIdx?: number;
+}
+
+export interface RaidEncounter { encId: string; kind: EncounterKind; dungeonId?: string }
+
 export interface BattleState {
+  rules?: 'duel-v2';
+  retreat?: boolean;
+  specialEvents?: SpecialEvent[];
+  statusEvents?: import('../systems/combatStatus').StatusEvent[];
+  statusOdds?: import('../systems/combatStatus').StatusPrediction[]; // 仅存在于试算快照
+  training?: boolean;
   active: boolean;
   battleId: string;
+  raid?: { progress: RaidProgress; encounter: RaidEncounter | null }; // 随本场撤销、读档恢复，普通战斗和旧档可缺省
   stage: CombatStage;
   round: number;
   turn: number;                                   // order 中当前行动者下标

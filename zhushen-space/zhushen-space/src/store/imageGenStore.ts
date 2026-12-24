@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { OPENAI_MODELS, GOOGLE_MODELS, acceptsReferences } from '../systems/imageModels';
+import { NATURAL_STORY_TEMPLATE, TAG_STORY_TEMPLATE } from '../systems/storyPromptTemplates';
 import { persist } from '../platform/persist';
 import { isDesktop } from '../platform';
 
@@ -42,6 +44,10 @@ export interface NaiConfig {
 export interface OpenAIImgConfig {
   desktopWebProxy?: boolean;
   baseUrl: string; apiKey: string; model: string;
+  protocol?: 'auto' | 'google' | 'images';
+  resolution?: string;
+  complexity?: '' | 'low' | 'medium' | 'high';
+  sendRefs?: boolean;
   size: string; quality: string;     // size "1024x1024"，quality high/medium/low
   corsProxy?: string;                 // CORS 代理（绕过浏览器跨域；中转站转发成功但浏览器拦响应/白扣次数时用）。①含 {url} 前缀式 ②否则 代理/真实地址(去协议)。留空=直连
 }
@@ -67,21 +73,6 @@ const DEFAULT_EQUIP_TEMPLATE = `请生成一张「单件装备设定图 / 概念
 外观描述：\${item_appearance}
 用途/效果参考：\${item_effect}
 请把以上信息转化为装备的造型、材质、颜色、纹路、比例、细节与表面处理。**世界风格自适应**：按外观描述判断该装备属于奇幻/科幻/现代/末世等何种世界并采用对应质感（金属/皮革/合金/能量/布料等），不要默认修仙仙气风。造型可信、结构合理、材质精致、工艺感明确；品阶感通过材质精度/比例/线条/工艺/细节层次体现，而非夸张外形或大面积特效。若该装备**来自已知同人/二次创作作品**，按原作设定的造型、配色、标志性细节准确还原。若有超凡/能量属性，只做克制的局部辉光/细小光点，不要巨大光圈或粒子爆炸。光影柔和干净有高级感。`;
-
-/* 🧭 地点图（小地图节点）：负面=无人物+通用瑕疵（英文 tags，NAI/ComfyUI 消费；OpenAI 线无负面参数自动忽略）*/
-const DEFAULT_SCENE_NEG = 'people, humans, person, 1girl, 1boy, character, portrait, crowd, lowres, worst quality, bad quality, jpeg artifacts, blurry, watermark, signature, username, logo, text, error, cropped, multiple views, abstract, unfinished';
-
-/* 自然语言地点模板（OpenAI/Gemini/自定义/chatimg 用；NAI/ComfyUI 走 genSceneTags 标签翻译不用它）*/
-const DEFAULT_SCENE_TEMPLATE = `请生成一张「场景概念图 / 地点氛围图」。画面只描绘场景环境本身，**不出现任何人物、角色、文字、水印**，地点是唯一视觉主体。构图为略带纵深的环境视角（广角或中景），光影与氛围服务于地点气质。
-地点信息（仅用于指导画面，不要把字段名画进画面）：
-所在世界：\${world_name}
-所属区域：\${region_name}
-地点名称：\${place_name}
-地点类型：\${place_kind}
-特征标签：\${place_tags}
-氛围与危险感：\${place_mood}
-已知描述：\${place_note}
-请把以上信息转化为场景的建筑/地貌、材质、色调、光线、天气与氛围细节。**世界风格自适应**：按世界与描述判断奇幻/科幻/现代/末世等风格并采用对应质感，不要默认修仙仙气风。若该地点来自已知作品，按原作标志性场景设定准确还原。危险感高的地点用阴影、残破、雾气等克制手法表达，不要夸张特效。\${style_guide}`;
 
 /* 自然语言肖像模板（OpenAI/Gemini 等自然语言图像模型用；NAI/ComfyUI 走标签不用它）。
    占位符由角色档案字段填充，仿 fanren 的结构化组装。*/
@@ -198,7 +189,7 @@ export const DEFAULT_STYLES: PortraitStyle[] = [
 ];
 
 /* 正文生图提示词模板（轮回乐园适配版，输出 N 个 <image>，含 anchor/nsfw_rating/prompt）*/
-const DEFAULT_STORY_TEMPLATE = `你是轮回乐园世界的 NovelAI / NAI 正文插图提示词整理 AI。根据本轮正文，挑选 \${image_count} 个最有画面张力的正文瞬间，分别输出可直接投喂 NovelAI 的英文 tags 提示词。
+const OLD_TAG_TEMPLATE = `你是轮回乐园世界的 NovelAI / NAI 正文插图提示词整理 AI。根据本轮正文，挑选 \${image_count} 个最有画面张力的正文瞬间，分别输出可直接投喂 NovelAI 的英文 tags 提示词。
 不要生成 grid / storyboard / contact sheet；每个 <image> 对应一张独立图片。不要输出 col19、不要负面提示词、不要 Markdown。画师串由系统自动追加，无需写入。
 
 在场角色完整外观资料：
@@ -222,7 +213,7 @@ const DEFAULT_STORY_TEMPLATE = `你是轮回乐园世界的 NovelAI / NAI 正文
 
 /* GPT/自然语言图像模型(gpt-image-2 / OpenAI图片 / Gemini图片 / 自定义)专用：<prompt> 内是【中文自然语言描述】而非 NAI 标签。
    genStoryImagesFor 检测到 storyService 非标签模型(!isTagService)时自动改用本模板。*/
-const DEFAULT_GPT_STORY_TEMPLATE = `你是《轮回乐园》世界的"gpt-image-2 正文生图提示词整理 AI"。请根据本轮正文，挑选 \${image_count} 个最有画面张力的瞬间，为每个瞬间生成一套可直接用于 gpt-image-2 的图像生成指令。
+const OLD_NATURAL_TEMPLATE = `你是《轮回乐园》世界的"gpt-image-2 正文生图提示词整理 AI"。请根据本轮正文，挑选 \${image_count} 个最有画面张力的瞬间，为每个瞬间生成一套可直接用于 gpt-image-2 的图像生成指令。
 
 输出要求：优先用自然语言中文的词语/短句，可少量加英文短句；绝不要 NovelAI 权重语法、不要 grid、不要负面词、不要 Markdown 表格、不要画师串。
 
@@ -249,6 +240,14 @@ const DEFAULT_GPT_STORY_TEMPLATE = `你是《轮回乐园》世界的"gpt-image-
 输出格式（不要其它内容）：
 <image><anchor>正文短片段</anchor><nsfw_rating>sfw</nsfw_rating><prompt>Anime style animation CG meta style, sfw，（随后一段完整中文自然语言画面描述：主体/性别/年龄感/肤色/外观/服装/动作/神态/场景/光影/构图）</prompt></image>`;
 
+// 只升级未经修改的旧模板，用户调整过的模板逐字保留。
+export function migrateImageTemplates<T extends Partial<ImageGenSettings>>(stored: T): T {
+  const updated = { ...stored };
+  if (stored.storyTemplate === OLD_TAG_TEMPLATE) updated.storyTemplate = TAG_STORY_TEMPLATE;
+  if (stored.gptStoryTemplate === OLD_NATURAL_TEMPLATE) updated.gptStoryTemplate = NATURAL_STORY_TEMPLATE;
+  return updated;
+}
+
 export interface ImageGenSettings {
   portraitService: ImgService;
   storyService: ImgService;
@@ -266,15 +265,11 @@ export interface ImageGenSettings {
   // 装备
   autoEquipPlayer: boolean; autoEquipNpc: boolean;
   equipTemplate: string; equipNegative: string;
-  // 🧭 地点图（小地图节点·MapPanel 手动生图）
-  sceneUsePortrait: boolean;        // 地点图沿用肖像服务
-  sceneService: ImgService;         // 关闭沿用时用
-  sceneTemplate: string;            // 自然语言地点模板（OpenAI/Gemini/自定义/chatimg 用；NAI/ComfyUI 走 genSceneTags 标签）
-  sceneNegative: string;            // 地点负面（英文 tags：NAI/ComfyUI 消费；OpenAI 线忽略）
   // 画风预设
   activeStyleId: string;
   // 正文配图
   autoStory: boolean; storyProgressive: boolean; storyImageCount: number; storySize: string;
+  storyFullPreset: boolean;
   storyTemplate: string;
   gptStoryTemplate: string;         // GPT/自然语言图像模型(gpt-image-2 等)专用正文生图模板（<prompt> 内为中文自然语言）
   storyLlmRoutes: string[];         // 复用 apiLibrary endpoint id
@@ -328,7 +323,7 @@ export function imageProxyValue(cfg: NaiConfig | OpenAIImgConfig): string {
 export function imageProxyPatch(corsProxy: string) {
   return { corsProxy, desktopWebProxy: isDesktop() && isWebProxy(corsProxy) };
 }
-const DEFAULT_OPENAI_IMG: OpenAIImgConfig = { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: 'gpt-image-1', size: '1024x1024', quality: 'high', corsProxy: DEFAULT_IMG_CORS_PROXY };
+const DEFAULT_OPENAI_IMG: OpenAIImgConfig = { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: OPENAI_MODELS[0][0], size: '1024x1024', quality: 'medium', corsProxy: DEFAULT_IMG_CORS_PROXY };
 
 export const useImageGen = create<ImageGenState>()(
   persist(
@@ -338,9 +333,8 @@ export const useImageGen = create<ImageGenState>()(
       portraitPositive: DEFAULT_STYLES[0].portraitPositive, portraitNegative: DEFAULT_STYLES[0].portraitNegative,
       portraitTemplate: DEFAULT_PORTRAIT_TEMPLATE, styleGuide: DEFAULT_STYLES[0].styleGuide,
       autoEquipPlayer: false, autoEquipNpc: false, equipTemplate: DEFAULT_EQUIP_TEMPLATE, equipNegative: DEFAULT_EQUIP_NEG,
-      sceneUsePortrait: true, sceneService: 'nai', sceneTemplate: DEFAULT_SCENE_TEMPLATE, sceneNegative: DEFAULT_SCENE_NEG,
       activeStyleId: 'nai-anime',
-      autoStory: false, storyProgressive: false, storyImageCount: 4, storySize: 'inherit', storyTemplate: DEFAULT_STORY_TEMPLATE, gptStoryTemplate: DEFAULT_GPT_STORY_TEMPLATE, storyLlmRoutes: [],
+      autoStory: false, storyProgressive: false, storyImageCount: 4, storySize: 'inherit', storyFullPreset: false, storyTemplate: TAG_STORY_TEMPLATE, gptStoryTemplate: NATURAL_STORY_TEMPLATE, storyLlmRoutes: [],
       holoParallax: true, depthProvider: 'local', depthUrl: '', depthKey: '', depthHfMirror: '', holoFlatImgs: [],
       styles: DEFAULT_STYLES.map((s) => ({ ...s })),
 
@@ -351,9 +345,9 @@ export const useImageGen = create<ImageGenState>()(
         negativePrompt: DEFAULT_STYLES[0].portraitNegative, artistTags: DEFAULT_STYLES[0].artistTags, seed: '',
       },
       openai: { ...DEFAULT_OPENAI_IMG },
-      gemini: { ...DEFAULT_OPENAI_IMG, baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'imagen-3.0-generate-002' },
+      gemini: { ...DEFAULT_OPENAI_IMG, baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: GOOGLE_MODELS[0][0], size: '1:1', resolution: '1K', corsProxy: '' },
       custom: { ...DEFAULT_OPENAI_IMG, baseUrl: '' },
-      chatimg: { ...DEFAULT_OPENAI_IMG, baseUrl: '', model: 'gemini-2.5-flash-image', size: '', quality: '' },
+      chatimg: { ...DEFAULT_OPENAI_IMG, baseUrl: '', model: GOOGLE_MODELS[0][0], size: '', quality: '' },
       comfy: { apiUrl: '', workflowJson: '', positiveNode: '', positiveInput: 'text', negativeNode: '', negativeInput: 'text', pollIntervalMs: 1200, timeoutSec: 600, seed: '' },
 
       setService: (key, v) => set({ [key]: v } as any),
@@ -369,8 +363,8 @@ export const useImageGen = create<ImageGenState>()(
         return { holoFlatImgs: flat ? (cur.includes(key) ? cur : [...cur, key]) : cur.filter((k) => k !== key) };
       }),
       resetEquipTemplate: () => set({ equipTemplate: DEFAULT_EQUIP_TEMPLATE, equipNegative: DEFAULT_EQUIP_NEG }),
-      resetStoryTemplate: () => set({ storyTemplate: DEFAULT_STORY_TEMPLATE }),
-      resetGptStoryTemplate: () => set({ gptStoryTemplate: DEFAULT_GPT_STORY_TEMPLATE }),
+      resetStoryTemplate: () => set({ storyTemplate: TAG_STORY_TEMPLATE }),
+      resetGptStoryTemplate: () => set({ gptStoryTemplate: NATURAL_STORY_TEMPLATE }),
       applyStyle: (id) => set((s) => {
         const st = s.styles.find((x) => x.id === id);
         if (!st) return {} as any;
@@ -400,7 +394,7 @@ export const useImageGen = create<ImageGenState>()(
       // 深合并嵌套配置：旧存档缺的新字段（如 nai.corsProxy）用默认值补全，
       // 避免输入框 value 从 undefined→有值 触发"受控/非受控切换"警告。
       merge: (persisted, current) => {
-        const p = (persisted ?? {}) as any;
+        const p = migrateImageTemplates((persisted ?? {}) as any);
         // 画风预设：保留用户已存/改过的，同时把新增的内置画风（按 id）补进来，老用户也能看到新风格（不覆盖自定义）
         const persistedStyles = Array.isArray(p.styles) ? p.styles : null;
         const styles = persistedStyles
@@ -414,6 +408,7 @@ export const useImageGen = create<ImageGenState>()(
           openai: { ...current.openai, ...(p.openai ?? {}) },
           gemini: { ...current.gemini, ...(p.gemini ?? {}) },
           custom: { ...current.custom, ...(p.custom ?? {}) },
+          chatimg: { ...current.chatimg, ...(p.chatimg ?? {}) },
           comfy: { ...current.comfy, ...(p.comfy ?? {}) },
         };
       },
@@ -425,7 +420,8 @@ export const useImageGen = create<ImageGenState>()(
 export function effectiveEquipService(s: ImageGenState): ImgService {
   return s.equipUsePortrait ? s.portraitService : s.equipService;
 }
-/* 地点图（小地图）实际使用的服务 */
-export function effectiveSceneService(s: ImageGenState): ImgService {
-  return s.sceneUsePortrait ? s.portraitService : s.sceneService;
+
+export function canSendReferences(service: ImgService) {
+  const s = useImageGen.getState();
+  return acceptsReferences(service, service === 'openai' || service === 'gemini' ? s[service] : undefined);
 }

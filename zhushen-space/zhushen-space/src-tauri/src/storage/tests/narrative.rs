@@ -6,7 +6,7 @@ pub(super) fn input() -> Value {
 }
 
 fn draft() -> Value {
-    json!({"id":11,"role":"assistant","content":"private-draft","agentDraft":KEY})
+    json!({"id":11,"role":"assistant","content":"private-draft","narrativeDraft":KEY})
 }
 
 pub(super) fn snapshot() -> Value {
@@ -48,6 +48,45 @@ fn ticket(db: &mut Database, kind: &str, meta: &Value) -> Result<Value> {
 
 fn rows(db: &mut Database) -> Result<Value> {
     Ok(run(db, json!({"op":"messages"}))?["rows"].take())
+}
+
+#[test]
+fn narrative_planning_is_private_and_survives_restart() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(dir.path())?;
+    setup(&mut db)?;
+    let mut data = snapshot();
+    data["planning"] = json!({"stage":"旅途","scene":"雨夜","recall":"旧事","tabletop":"前进"});
+    let mut invalid = data.clone();
+    invalid["planning"]["headers"] = json!({});
+    assert!(call(&mut db, json!({"kind":"start","snapshot":invalid})).is_err());
+    let meta = call(&mut db, json!({"kind":"start","snapshot":data}))?;
+    drop(db);
+    let mut db = Database::open(dir.path())?;
+    assert!(peek(&mut db)?.get("planning").is_none());
+    let claim = ticket(&mut db, "claim", &meta)?;
+    assert_eq!(claim["snapshot"]["planning"], data["planning"]);
+    Ok(())
+}
+
+#[test]
+fn legacy_checkpoint_route_is_accepted_and_ignored() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut db = Database::open(dir.path())?;
+    setup(&mut db)?;
+    let mut data = snapshot();
+    data["viaTavern"] = json!(true);
+    data["stream"] = json!(false);
+    call(&mut db, json!({"kind":"start","snapshot":data}))?;
+    drop(db);
+    let mut db = Database::open(dir.path())?;
+    let meta = peek(&mut db)?;
+    assert!(meta.get("viaTavern").is_none());
+    let claim = ticket(&mut db, "claim", &meta)?;
+    assert!(claim["meta"].get("viaTavern").is_none());
+    data.as_object_mut().unwrap().remove("viaTavern");
+    assert_eq!(claim["snapshot"], data);
+    Ok(())
 }
 
 #[test]
@@ -137,15 +176,15 @@ fn narrative_rejects_foreign_floors_and_changed_input() -> Result<()> {
     )?;
     for foreign in [
         json!({"id":11,"role":"assistant","content":"定稿"}),
-        json!({"id":11,"role":"user","agentDraft":KEY}),
-        json!({"id":11,"role":"assistant","agentDraft":"other"}),
+        json!({"id":11,"role":"user","narrativeDraft":KEY}),
+        json!({"id":11,"role":"assistant","narrativeDraft":"other"}),
     ] {
         patch(&mut db, foreign)?;
         assert!(ticket(&mut db, "claim", &meta).is_err());
         assert!(ticket(&mut db, "finish", &meta).is_err());
     }
     ticket(&mut db, "discard", &meta)?;
-    assert_eq!(rows(&mut db)?[2]["agentDraft"], "other");
+    assert_eq!(rows(&mut db)?[2]["narrativeDraft"], "other");
     assert!(start(&mut db).is_err());
     Ok(())
 }
@@ -200,15 +239,11 @@ fn narrative_rejects_malformed_snapshots_and_tampered_payloads() -> Result<()> {
 }
 
 #[test]
-fn narrative_excludes_agent_and_clears_only_on_committed_restore() -> Result<()> {
+fn narrative_clears_only_on_committed_restore() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Database::open(dir.path())?;
     setup(&mut db)?;
-    let agent_start = json!({"op":"agent","action":{"kind":"start","snapshot":{
-        "anchorId":10,"floorId":11,"round":0,"toolCalls":0,"commits":0,"presetName":"p","files":{}
-    }}});
     let meta = start(&mut db)?;
-    assert!(run(&mut db, agent_start.clone()).is_err());
     let restore = json!({"op":"restore","changes":{},"messages":[input()],"keepUndo":false});
     let mut fail = restore.clone();
     fail["undo"] = json!({"id":"bad"});
@@ -217,10 +252,7 @@ fn narrative_excludes_agent_and_clears_only_on_committed_restore() -> Result<()>
     run(&mut db, restore)?;
     assert!(peek(&mut db)?.is_null());
     assert!(ticket(&mut db, "finish", &meta).is_err());
-    run(&mut db, agent_start)?;
-    assert!(start(&mut db).is_err());
     let replace = json!({"op":"messagesReplace","messages":[input()]});
-    run(&mut db, replace.clone())?;
     let next = start(&mut db)?;
     run(&mut db, replace)?;
     assert!(ticket(&mut db, "claim", &next).is_err());
@@ -253,5 +285,44 @@ fn narrative_backup_strips_checkpoint_and_draft_but_keeps_live_run() -> Result<(
     assert!(peek(&mut db)?.is_null());
     assert!(ticket(&mut db, "finish", &meta).is_err());
     assert_eq!(rows(&mut db)?.as_array().unwrap().last(), Some(&input()));
+    Ok(())
+}
+
+#[test]
+fn legacy_preview_migration_preserves_recoverable_narrative() -> Result<()> {
+    for pending in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let mut db = Database::open(dir.path())?;
+        setup(&mut db)?;
+        let meta = pending.then(|| start(&mut db)).transpose()?;
+        db.conn.execute_batch(
+            "CREATE TABLE agent_checkpoint(slot INTEGER PRIMARY KEY,header BLOB,payload BLOB);
+             INSERT INTO game_state VALUES('drpg-agentrun','obsolete'),('drpg-agentskills','obsolete');",
+        )?;
+        if !pending {
+            db.conn
+                .execute("INSERT INTO agent_checkpoint VALUES(1,x'00',x'00')", [])?;
+        }
+        patch(
+            &mut db,
+            json!({"id":11,"role":"assistant","agentDraft":KEY,"content":"private-draft"}),
+        )?;
+        drop(db);
+        let mut db = Database::open(dir.path())?;
+        assert_eq!(
+            run(&mut db, json!({"op":"info"}))?["hasPendingTurn"],
+            pending
+        );
+        assert!(!db.conn.table_exists(None, "agent_checkpoint")?);
+        let states = run(&mut db, json!({"op":"states"}))?;
+        assert!(states.get("drpg-agentrun").is_none() && states.get("drpg-agentskills").is_none());
+        assert_eq!(states["drpg-misc"], "压缩串🌌");
+        if let Some(meta) = meta {
+            assert_eq!(rows(&mut db)?[2], draft());
+            let claimed = ticket(&mut db, "claim", &meta)?;
+            ticket(&mut db, "finish", &claimed["meta"])?;
+        }
+        assert_eq!(rows(&mut db)?.as_array().unwrap().last(), Some(&input()));
+    }
     Ok(())
 }

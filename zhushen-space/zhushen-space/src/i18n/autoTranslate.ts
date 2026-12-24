@@ -1,3 +1,4 @@
+import { reportGenerationFailure } from '../systems/generationDiagnostics';
 /* 在线内容自动翻译（跨玩家 UGC）。与静态 UI 词库(en.ts/vi.ts)不同：交易行挂牌、聊天室消息、
    助战/竞技场/工坊/家族等来自**其他玩家**的中文（或任意语言）内容，无法预置词库 → 运行时机翻。
    ── 取向：贴近本土语言习惯 ──
@@ -135,12 +136,13 @@ async function llmTranslate(texts: string[], target: UiLang): Promise<(string | 
   const s = useSettings.getState();
   const legacy = s.textUseSharedApi ? s.api : s.textApi;
   const chain = resolveApiChain('autotranslate', legacy);
-  const { content } = await apiChatFallback(
+  const { content, traceId } = await apiChatFallback(
     chain,
     [{ role: 'system', content: buildPrompt(target) }, { role: 'user', content: JSON.stringify(texts) }],
-    { timeoutMs: 45000, label: '在线内容机翻', extra: { temperature: 0.3 }, rawLang: true },
+    { promptTask: 'localize', timeoutMs: 45000, label: '在线内容机翻', extra: { temperature: 0.3 }, rawLang: true },
   );
   const parsed = robustParseArray(content, texts.length);
+  if (!parsed) reportGenerationFailure({ traceId, reply: content, error: '翻译回复无法解析为对应的译文数组' });
   return parsed ?? texts.map(() => null);   // 解析失败 → 全 null（不缓存·下次重试）
 }
 

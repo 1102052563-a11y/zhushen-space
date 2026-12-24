@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import HoloCard from './HoloCard';
-import { type HoloFoil } from '../systems/holoFoils';
+import { type HoloFoil, foilForGrade, holoMaterial } from '../systems/holoFoils';
 import { useImageGen } from '../store/imageGenStore';
 import { getDepthMap, getCachedDepth, depthKeyOf } from '../systems/depthMap';
 import { useSettings } from '../store/settingsStore';
@@ -21,6 +21,7 @@ interface Props {
 /** 点击放大检视：全屏暗底弹层 + 大号全息卡（拖动旋转）。可手动「2.5D 化」（本地/网关生成深度图后按深度视差）。 */
 export default function HoloInspector({ open, onClose, img, name, badge, grade, tier, foil, power, rows }: Props) {
   const [vw, setVw] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 375));
+  const [vh, setVh] = useState(() => typeof window !== 'undefined' ? window.innerHeight : 720);
   const holoParallax = useImageGen((s) => s.holoParallax);
   const fxOn = useSettings((s) => s.holoCardFx);
   const [depthSrc, setDepthSrc] = useState<string | undefined>(undefined);
@@ -43,8 +44,8 @@ export default function HoloInspector({ open, onClose, img, name, badge, grade, 
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
-    const onResize = () => setVw(window.innerWidth);
-    setVw(window.innerWidth);
+    const onResize = () => { setVw(window.innerWidth); setVh(window.innerHeight); };
+    onResize();
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
     return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize); };
@@ -62,7 +63,15 @@ export default function HoloInspector({ open, onClose, img, name, badge, grade, 
       </div>
     );
   }
-  const cardW = Math.min(330, vw - 48);
+  const item = foil ?? (grade ? foilForGrade(grade) : undefined);
+  const material = holoMaterial(item);
+  const cardW = material ? Math.max(136, Math.min(352, vw - 48, Math.floor((vh-(holoParallax ? 195 : 151))/1.4)))
+    : Math.min(330, vw - 48);
+  const itemStyles = material ? {
+    '--hi-tone': material.tone, '--hi-edge': material.edge,
+    background: 'radial-gradient(ellipse at 50% 43%, '+material.tone+'45, transparent 56%), #050813f2',
+    justifyContent:'safe center',
+  } as React.CSSProperties : undefined;
   const use2p5d = !!depthSrc && !flat;
 
   async function make2p5d() {
@@ -80,13 +89,14 @@ export default function HoloInspector({ open, onClose, img, name, badge, grade, 
 
   const btnBase: React.CSSProperties = { fontSize: 13, fontWeight: 500, padding: '6px 14px', borderRadius: 9, cursor: 'pointer' };
   return (
-    <div onClick={onClose}
+    <div onClick={onClose} data-holo-inspector={item?.itemGrade}
       style={{
         position: 'fixed', inset: 0, zIndex: 9999, display: 'flex', flexDirection: 'column',
         alignItems: 'center', justifyContent: 'center', gap: 14,
         background: 'radial-gradient(120% 90% at 50% 28%, rgba(20,6,14,.92) 0%, rgba(10,4,12,.95) 55%, rgba(2,1,4,.97) 100%)',
-        backdropFilter: 'blur(3px)',
+        backdropFilter: 'blur(3px)', ...itemStyles,
       }}>
+      {material && <div className="hi-caption">{material.title}</div>}
       <div onClick={(e) => e.stopPropagation()}>
         <HoloCard img={img} name={name} badge={badge} grade={grade} tier={tier} foil={foil} power={power} rows={rows} depthSrc={use2p5d ? depthSrc : undefined} width={cardW} mode="drag" />
       </div>
@@ -109,11 +119,11 @@ export default function HoloInspector({ open, onClose, img, name, badge, grade, 
         </div>
       )}
 
-      <p style={{ margin: 0, fontSize: 13, color: '#c99a8f', textAlign: 'center', padding: '0 16px' }}>
+      <p style={{ margin: 0, fontSize: 13, color: material ? '#d8dfec' : '#c99a8f', textAlign: 'center', padding: '0 16px' }}>
         {use2p5d ? '2.5D · 按住拖动旋转，立绘随深度凸起' : '按住拖动旋转检视 · 松手回正'} · 点空白 / ✕ 关闭
       </p>
       <button onClick={onClose} aria-label="关闭检视"
-        style={{ position: 'fixed', top: 16, right: 16, width: 38, height: 38, borderRadius: 9, fontSize: 18, color: '#f4d78a', background: 'rgba(26,5,8,.8)', border: '0.5px solid #6a3a12', cursor: 'pointer' }}>✕</button>
+        style={{ position: 'fixed', top: 16, right: 16, width: 38, height: 38, borderRadius: 9, fontSize: 18, color: material?.edge ?? '#f4d78a', background: material ? '#0e1325' : 'rgba(26,5,8,.8)', border: '0.5px solid ' + (material?.tone ?? '#6a3a12'), cursor: 'pointer' }}>✕</button>
     </div>
   );
 }

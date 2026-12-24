@@ -18,9 +18,13 @@ const TTL = 60_000;   // 标志有效期（ms）：只需覆盖 reload 重启这
 export const PENDING_STARTED_KEY = 'drpg-pending-started';
 export const PENDING_REGEN_KEY = 'drpg-pending-regen';
 export const PENDING_REVAR_KEY = 'drpg-pending-revar';
+export const PENDING_ROLLBACK_KEY = 'drpg-pending-rollback';
+const CLAIM_KEY = 'drpg-replay-claim';
+const newId = () => globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
 
 export function resumingGame() {
-  return !!(getResumeFlag(PENDING_STARTED_KEY) || getResumeFlag(PENDING_REGEN_KEY) || getResumeFlag(PENDING_REVAR_KEY));
+  return !!(getResumeFlag(PENDING_STARTED_KEY) || getResumeFlag(PENDING_REGEN_KEY) ||
+    getResumeFlag(PENDING_REVAR_KEY) || getResumeFlag(PENDING_ROLLBACK_KEY));
 }
 
 // 只有已进入游戏时，动态模块过期触发的自动刷新才需要新建续玩标志。
@@ -33,37 +37,68 @@ export function prepareChunkReload() {
   if (gameActive) setResumeFlag(PENDING_STARTED_KEY);
 }
 
-interface Wrapped { __rf: 1; v: string; t: number }
+interface Wrapped { __rf: 1; v: string; t: number; ready?: 0 | 1; id?: string }
 
 function isWrapped(o: unknown): o is Wrapped {
-  return !!o && typeof o === 'object' && (o as Wrapped).__rf === 1 && typeof (o as Wrapped).t === 'number';
+  return !!o && typeof o === 'object' && (o as Wrapped).__rf === 1;
 }
 
 /** 写续玩标志。value 可为任意字符串（如 revar 的 JSON 载荷），默认 '1'。 */
 export function setResumeFlag(key: string, value = '1'): void {
   const payload = JSON.stringify({ __rf: 1, v: value, t: Date.now() } as Wrapped);
-  try { localStorage.setItem(key, payload); return; }
-  catch { /* localStorage 写失败（隐私模式/配额）→ 退回 sessionStorage 兜底，至少同标签内可用 */ }
-  try { sessionStorage.setItem(key, value); } catch { /* 两处都写不了：无能为力，静默 */ }
+  try {
+    localStorage.setItem(key, payload);
+    try { sessionStorage.removeItem(key); } catch { /* 会话存储可能不可用 */ }
+  } catch {
+    // 后备路径也保留过期时间，避免刷新时取到上次遗留的行动。
+    try { sessionStorage.setItem(key, payload); } catch { return; }
+    try { localStorage.removeItem(key); } catch { /* 隐私模式 */ }
+  }
 }
 
-/** 读续玩标志；TTL 内返回原值，过期/不存在返回 null。兼容历史 sessionStorage 里的裸值。 */
+export function clearReplay() {
+  clearResumeFlag(CLAIM_KEY);
+  clearResumeFlag(PENDING_REGEN_KEY);
+  clearResumeFlag(PENDING_REVAR_KEY);
+  clearResumeFlag(PENDING_ROLLBACK_KEY);
+}
+
+// 在回退前预留重发/重算载荷所需空间。未提交的标志在异常关页后无效，避免原进度再次执行同一回合。
+export function stageReplay(key: typeof PENDING_REGEN_KEY | typeof PENDING_REVAR_KEY | typeof PENDING_ROLLBACK_KEY, value: string) {
+  clearReplay();
+  const payload: Wrapped = { __rf: 1, t: Date.now(), v: value, ready: 0,
+    id: newId() };
+  const staged = JSON.stringify(payload);
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = globalThis[name];
+      storage.setItem(key, staged);
+      if (storage.getItem(key) !== staged) continue;
+      return () => {
+        if (storage.getItem(key) !== staged) throw new Error('恢复记录已变化');
+        storage.setItem(key, JSON.stringify({ ...payload, t: Date.now(), ready: 1 }));
+      };
+    } catch { /* 换用当前标签页存储 */ }
+  }
+  throw new Error('无法保存重放记录，已取消回退。请检查存储空间。');
+}
+
+/** 兼容旧版裸字符串。两种存储中的新格式标志具有相同的有效期。 */
 export function getResumeFlag(key: string): string | null {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw != null) {
-      try {
-        const o = JSON.parse(raw);
-        if (isWrapped(o)) {
-          if (Date.now() - o.t < TTL) return o.v;
-          try { localStorage.removeItem(key); } catch { /* */ }   // 过期即清
-          return null;
-        }
-      } catch { /* 非本格式 JSON：按裸值处理 */ }
-      return raw;   // 兼容历史直接写入的裸字符串
-    }
-  } catch { /* */ }
-  try { return sessionStorage.getItem(key); } catch { /* */ }   // 兼容旧版遗留在 sessionStorage 的标志
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = globalThis[name];
+      const raw = storage.getItem(key);
+      if (raw == null) continue;
+      let value: unknown;
+      try { value = JSON.parse(raw); } catch { return raw; }
+      if (!isWrapped(value)) return raw;
+      const age = Date.now() - value.t;
+      if (typeof value.v === 'string' && Number.isSafeInteger(value.t) && age >= 0 && age < TTL &&
+          (value.ready === undefined || value.ready === 0 || value.ready === 1)) return value.ready === 0 ? null : value.v;
+      storage.removeItem(key);
+    } catch { /* 继续检查另一种存储 */ }
+  }
   return null;
 }
 
@@ -71,4 +106,62 @@ export function getResumeFlag(key: string): string | null {
 export function clearResumeFlag(key: string): void {
   try { localStorage.removeItem(key); } catch { /* */ }
   try { sessionStorage.removeItem(key); } catch { /* */ }
+}
+
+export type StartupIntent = {
+  started: boolean;
+  regen: string | null;
+  revar: string | null;
+  returned: string | null;
+  blocked: boolean;
+  confirm?: () => boolean;
+};
+
+// 读库期间其他窗口可能切换到同回合的另一分支。切档会清掉凭据，旧页不能再自动执行。
+function claimReplay(): (() => boolean) | undefined {
+  const id = newId();
+  try { localStorage.setItem(CLAIM_KEY, id); }
+  catch { return; }
+  return () => {
+    try {
+      if (localStorage.getItem(CLAIM_KEY) !== id) return false;
+      localStorage.removeItem(CLAIM_KEY);
+      return true;
+    } catch { return false; }
+  };
+}
+
+/** 启动时一次领取已提交的动作。未提交的记录可能属于另一个正在切档的窗口，不能删除。 */
+export async function claimStartupIntent(active: () => boolean): Promise<StartupIntent | undefined> {
+  if (!active()) return;
+  function take(): StartupIntent | undefined {
+    if (!active()) return;
+    let blocked = false;
+    function read(key: string) {
+      const value = getResumeFlag(key);
+      if (value === null) return null;
+      clearResumeFlag(key);
+      if (getResumeFlag(key) !== null) blocked = true;
+      return value;
+    }
+    const started = !!read(PENDING_STARTED_KEY);
+    const returned = read(PENDING_ROLLBACK_KEY);
+    const regen = read(PENDING_REGEN_KEY);
+    const revar = read(PENDING_REVAR_KEY);
+    const replay = !!(returned || regen || revar);
+    const confirm = replay && !blocked ? claimReplay() : undefined;
+    return { started, returned, regen, revar, blocked: blocked || (replay && !confirm), confirm };
+  }
+  // 有两页同时启动时，只允许一页取走重放记录。无标志的普通启动不等待锁。
+  if (!resumingGame()) return { started: false, returned: null, regen: null, revar: null, blocked: false };
+  try {
+    const locks = globalThis.navigator?.locks;
+    if (locks) return await locks.request('drpg-startup-intent', take);
+  } catch {
+    // 部分隐私窗口允许访问存储但拒绝加锁。可以取回输入，不冒险跨页自动发送。
+    const intent = take();
+    if (intent) intent.blocked = true;
+    return intent;
+  }
+  return take();
 }

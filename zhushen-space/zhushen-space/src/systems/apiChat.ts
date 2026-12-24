@@ -1,3 +1,5 @@
+import { generationLog, httpFailureMessage, receivedGeneration, reportGenerationFailure } from './generationDiagnostics';
+import { promptCatalog, modelRequestParameters, profileMessages, resolvePromptProfile, type PromptTask } from './modelPrompts';
 import type { ApiConfig } from '../store/settingsStore';
 import { useSettings } from '../store/settingsStore';
 import { hasSameOriginPages, isDesktop } from '../platform';
@@ -9,8 +11,8 @@ import { applyOmitParams, buildProtocolRequest, protocolOf, keysOf, extractStrea
 import { acquireApiSlot } from './apiThrottle';
 import { apiDebugLog, autoApiLabel, normApiUsage, type ApiUsage } from './apiDebugLog';
 import { reportConsistency } from './evoGuard';
-import { expandPromptText, makePromptExpandCtx } from './promptExpand';   // 统一展开：表格模板(<if var/cell/cond>) → ST 宏
-import { hasTableTemplates } from './tableTemplate';
+import { expandPromptText, makePromptExpandCtx } from './promptExpand';   // 统一展开：条件模板(<if var/cond>) → ST 宏
+import { hasPromptConditions } from './promptConditions';
 import { usePlayer } from '../store/playerStore';
 
 /* 界面语言=越南语/英文时，给「内容演化」类 AI 调用追加一条指令：**自由文本值**用该语言输出，
@@ -179,8 +181,10 @@ export function isKeyRotatableStatus(status: number): boolean {
 }
 
 // 「停止生成全部变量」：模块级中止器。abortAllApiCalls() 一调，所有正在进行的 chat 调用（各演化阶段都走 apiChatFallback）
-// 立即被 abort，随后立刻重置控制器——故不牵连停止之后的新调用（NPC 私聊/骰子/赌坊等照常）。
+// 立即被 abort，随后立刻重置控制器——故不牵连停止之后的新调用（NPC 私聊/骰子等照常）。
 let _stopAll = new AbortController();
+/** 外层重试、分批调度沿用起跑时的信号，不能因全局控制器重置而复活。 */
+export function currentApiSignal(): AbortSignal { return _stopAll.signal; }
 export function abortAllApiCalls(): void { try { _stopAll.abort(); } catch { /* */ } _stopAll = new AbortController(); }
 // 在有桌面任务时共享一个退出监听。关闭期间中止排队、在途和重试，若保存失败留在窗口仍可开始新调用。
 let desktopCalls = 0;
@@ -190,18 +194,35 @@ export async function apiChatFallback(
   messages: { role: string; content: string }[],
   opts?: {
     timeoutMs?: number; extra?: Record<string, unknown>; onDelta?: (accumulated: string) => void;
+    promptTask?: PromptTask;
+    extraForApi?: (api: ApiConfig) => Record<string, unknown>;
+    onPrepared?: (messages: readonly { role: string; content: string }[]) => void;
     label?: string; rawLang?: boolean; signal?: AbortSignal;
+    /** 变量写入只能来自正式输出。禁止把上游的推理字段当成指令执行。 */
+    requireContent?: boolean;
+    /** 已组装的变量表和模型正文是数据，不能再次展开其中的宏。 */
+    preExpanded?: boolean;
+    /** 路由切换到另一类模型时，按实际接口选择已组装的提示词。 */
+    preparedForApi?: (api: ApiConfig) => { role: string; content: string }[];
     /** 正文正在等待的前置调用。共享并发与发送间隔，暂停后台调度时仍可放行。 */
     foreground?: boolean;
+    singleAttempt?: boolean;  // 前置索引有本地降级，不轮换密钥或重试模型
   },
-): Promise<{ content: string; api: ApiConfig }> {
+): Promise<{ content: string; api: ApiConfig; traceId?: number }> {
   const usable = (chain ?? []).filter((a) => a && a.baseUrl && a.apiKey);
-  if (usable.length === 0) throw new Error('无可用 API 接口（请在功能 API 设置选择接口库接口，或填写单独配置）');
-  // ST 宏 + 表格模板（全局兜底·统一 expandPromptText）：对所有调用的消息内容求值，让用户可编辑的人设/预设里的
-  //   {{user}}/{{getvar}}/{{random}} 宏与 <if var/cell/cond> 条件到处生效（runtimeVars 已灌入：主角.HP/自定义变量可解析）；
+  const label = opts?.label || (opts?.promptTask && promptCatalog[opts.promptTask]?.title) || '模型生成';
+  if (usable.length === 0) {
+    const error = new Error('无可用 API 接口（请在功能 API 设置选择接口库接口，或填写单独配置）');
+    if (!opts?.signal?.aborted) reportGenerationFailure({label, error, stage:'配置'});
+    throw error;
+  }
+  let attempt = 0;
+  const failed: number[] = [];
+  // ST 宏 + 条件模板（全局兜底·统一 expandPromptText）：对所有调用的消息内容求值，让用户可编辑的人设/预设里的
+  //   {{user}}/{{getvar}}/{{random}} 宏与 <if var/cond> 条件到处生效（runtimeVars 已灌入：主角.HP/自定义变量可解析）；
   //   仅当真含宏/模板时才处理（无则走原数组，零开销）；全局这条**不清残留**（stripLeftover=false），绝不误删代码提示词里合法的 {{。
   let procMessages = messages;
-  if (messages.some((m) => m.content && (m.content.includes('{{') || m.content.includes('${') || m.content.includes('<user>') || hasTableTemplates(m.content)))) {
+  if (!opts?.preExpanded && messages.some((m) => m.content && (m.content.includes('{{') || m.content.includes('${') || m.content.includes('<user>') || hasPromptConditions(m.content)))) {
     try {
       const pname = usePlayer.getState().profile?.name || '主角';
       const lastUser = [...messages].reverse().find((m) => m.role === 'user')?.content || '';
@@ -223,7 +244,7 @@ export async function apiChatFallback(
     try { reportConsistency('api-input-bloat', `「${_label}」单次调用输入 ${Math.round(_charsIn / 1000)}k 字——疑似全量/重复注入，检查该阶段的注入与裁剪（clampLines）`); } catch { /* 哨兵失败不拦调用 */ }
   }
   // 全局节流：限制并发 + 最小间隔，缓解中转站 429（整条逻辑调用占一个名额，含 fallback 重试）
-  const th = useSettings.getState().apiThrottle;
+  const { apiThrottle: th, promptProfile } = useSettings.getState();
   // 同一逻辑任务的等待、换 Key 和备用接口共享取消信号。重置全局控制器不能复活旧任务。
   const desktop = isDesktop();
   const stopSig = _stopAll.signal;
@@ -232,7 +253,7 @@ export async function apiChatFallback(
   stopSig.addEventListener('abort', cancel, { once: true });
   opts?.signal?.addEventListener('abort', cancel, { once: true });
   if (opts?.signal?.aborted) cancel();
-  const task = desktop ? beginModelTask('background', cancel, opts?.foreground ? '正文前置' : _label) : undefined;
+  const task = desktop ? beginModelTask('background', cancel, opts?.foreground && !opts?.singleAttempt ? '正文前置' : _label) : undefined;
   if (desktop && ++desktopCalls === 1) window.addEventListener?.('lunhui:close', abortAllApiCalls);
   const checkCancelled = () => {
     if (call.signal.aborted) throw new DOMException('调用已取消', 'AbortError');
@@ -243,22 +264,39 @@ export async function apiChatFallback(
     const ticket = task && !opts?.foreground ? { id: task.id, cancel } : undefined;
     release = await acquireApiSlot(th?.maxConcurrent ?? 3, desktop ? 0 : th?.minGapMs ?? 0, call.signal, ticket);
     let lastErr: unknown;
-    // 调用方传入的外部中止信号（如数据库推进的墙钟超时）：已中止→不再发起/回退任何请求，立刻收尾。
+    // 调用方传入的外部中止信号：已中止→不再发起/回退任何请求，立刻收尾。
     //   ⚠不能只靠把 ctrl 挂到信号上——fallback 循环每条接口都新建 ctrl，外部中止后若不在这里拦，会接着试下一条接口白烧 token。
-    for (let i = 0; i < usable.length; i++) {
+    for (let i = 0; i < (opts?.singleAttempt ? 1 : usable.length); i++) {
       checkCancelled();
       const api = usable[i];
-      const body: Record<string, unknown> = { model: api.modelId, messages: procMessages, stream: true, ...(opts?.extra ?? {}) };
+      const profile = opts?.promptTask ? resolvePromptProfile(promptProfile, api.modelId) : 'off';
+      const adapted = profileMessages(opts?.promptTask, profile, opts?.preparedForApi?.(api) ?? procMessages);
+      opts?.onPrepared?.(adapted);
+      if (adapted !== procMessages || i > 0) apiDebugLog.replaceInput(_logId, adapted);
+      const body: Record<string, unknown> = { model: api.modelId, messages: adapted, stream: true, ...opts?.extraForApi?.(api), ...(opts?.extra ?? {}) };
+      const requireContent = profile !== 'off' || opts?.requireContent;
       // 接口自带 temperature/max_tokens；若 extra 已指定（如收尾的 max_tokens）则尊重 extra，不覆盖
       if (body.temperature === undefined && api.temperature != null && isFinite(api.temperature) && api.temperature > 0) body.temperature = api.temperature;
       if (body.max_tokens === undefined && api.maxTokens != null && api.maxTokens > 0) body.max_tokens = api.maxTokens;
       // 思考强度（借鉴 SoulLink）：接口显式配置了才发送（默认不发送最安全）；'none'=关闭思考，治思考模型把输出预算烧光导致 content 为空
       if (body.reasoning_effort === undefined && api.reasoningEffort) body.reasoning_effort = api.reasoningEffort;
+      modelRequestParameters(body, api, profile !== 'off' ? opts?.promptTask : undefined);
       // 多 Key 内环：401/403/429 换下一个 Key 重试同一接口；其余错误换 Key 救不了 → break 切下一条接口
-      const keys = orderedKeys(api);
+      const keys = opts?.singleAttempt ? orderedKeys(api).slice(0,1) : orderedKeys(api);
       for (let ki = 0; ki < keys.length; ki++) {
         checkCancelled();
         const key = keys[ki];
+        let started = Date.now();
+        let status: number | undefined;
+        const uCol: UsageCollector = {};
+        attempt++;
+        const detail = () => ({ label, model: api.modelId, status, attempt, ms: Date.now()-started, secrets: keys });
+        const record = (error: unknown) => {
+          if (call.signal.aborted) return;
+          const id = reportGenerationFailure({ ...detail(), error, reply: uCol.raw,
+            stage: status && status < 400 ? '响应' : '接口' });
+          if (id) failed.push(id);
+        };
         const ctrl = new AbortController();
         const abortAttempt = () => ctrl.abort();
         call.signal.addEventListener('abort', abortAttempt);
@@ -293,26 +331,32 @@ export async function apiChatFallback(
           const sendBody = applyOmitParams(body, api.omitParams);
           let rq = mkReq(sendBody);
           let res = await fetchWithProxy(rq.url, rq.init, schedule);
+          status = res.status;
           checkCancelled();
           if (!res.ok) {
             // 带响应体（中转站/模型的真实报错：model not found / content blocked / invalid api key 等），方便定位
             let errBody = await res.text().catch(() => '');
+            uCol.raw = errBody;
             checkCancelled();
             // 软路径（仿 aliasGuard 对 response_format 的处理）：接口 400 且报错点名 reasoning_effort → 去参对同一接口重试一次
-            if (res.status === 400 && sendBody.reasoning_effort !== undefined && /reasoning[_-]?effort/i.test(errBody)) {
+            if (!opts?.singleAttempt && res.status === 400 && sendBody.reasoning_effort !== undefined && /reasoning[_-]?effort/i.test(errBody)) {
               console.warn(`[API] 接口不认 reasoning_effort，去参对同一接口重试：${api.modelId}`);
+              record(new Error('接口不接受 reasoning_effort，去掉该参数重试'));
+              started = Date.now(); status = undefined; uCol.raw = undefined; attempt++;
               delete sendBody.reasoning_effort;
               rq = mkReq(sendBody);
               res = await fetchWithProxy(rq.url, rq.init, schedule);
-              if (!res.ok) errBody = await res.text().catch(() => '');
+              status = res.status;
+              if (!res.ok) { errBody = await res.text().catch(() => ''); uCol.raw = errBody; }
               checkCancelled();
             }
             if (!res.ok) {
-              const httpErr = new Error(`HTTP ${res.status}${errBody ? ' · ' + errBody.replace(/\s+/g, ' ').slice(0, 200) : ''}`);
+              const httpErr = new Error(httpFailureMessage(res.status, errBody, keys));
               if (isKeyRotatableStatus(res.status) && keys.length > 1) {
                 markKeyBad(api, key, res.status);
                 if (ki < keys.length - 1) {
                   lastErr = httpErr;
+                  record(httpErr);
                   console.warn(`[API] Key ${ki + 1}/${keys.length} HTTP ${res.status}，轮换下一个 Key：${api.modelId} @ ${apiLogHost(api.baseUrl)}`);
                   continue;   // 换 Key 重试同一接口
                 }
@@ -321,16 +365,22 @@ export async function apiChatFallback(
             }
           }
           bump();   // 已收到响应头 = 有进展，给正文读取一个新的空闲窗口
-          const uCol: UsageCollector = {};   // 上游 usage 采集（流式末块/一次性 JSON 带 usage 才有）
-          const content = await readChatContent(res, api, bump, opts?.onDelta, uCol, ctrl.signal);
+          const rawContent = await readChatContent(res, api, bump, opts?.onDelta, uCol, ctrl.signal, requireContent);
           checkCancelled();
+          const content = requireContent ? checkedContent(rawContent) : rawContent;
           markKeyGood(api, key);   // 该接口下次从这个 Key 开始
           task?.finish('completed');
           apiDebugLog.finish(_logId, content, true, undefined, { model: api.modelId, host: apiLogHost(api.baseUrl), attempt: i + 1, usage: uCol.usage });
-          return { content, api };
+          if (content.trim() && !uCol.reasonOnly) generationLog.recovered(failed);
+          const source = { ...detail(), reply: uCol.reasonOnly ? '' : content.trim() ? content : uCol.raw };
+          const traceId = (!content.trim() || uCol.reasonOnly)
+            ? reportGenerationFailure({ ...source, stage: '响应', error: '未收到正式回复，请检查模型输出和推理设置' })
+            : receivedGeneration(source);
+          return { content, api, traceId };
         } catch (e) {
           checkCancelled();
-          lastErr = e;
+          lastErr = ctrl.signal.aborted ? new DOMException('模型响应超时', 'TimeoutError') : e;
+          record(lastErr);
           const more = i < usable.length - 1;
           console.warn(`[API] 接口失败${more ? '，回退下一条' : ''}：${api.modelId} @ ${apiLogHost(api.baseUrl)}`, apiLogFailure(e));
           break;   // 非 Key 类错误（网络/5xx/超时/解析）：换 Key 救不了，切下一条接口
@@ -343,6 +393,7 @@ export async function apiChatFallback(
     }
     throw lastErr ?? new Error('全部接口调用失败');
   } catch (error) {
+    if (!call.signal.aborted && !failed.length) reportGenerationFailure({ label, error, stage: '接口' });
     const failure = call.signal.aborted ? '已取消' : apiLogFailure(error);
     task?.finish(call.signal.aborted ? 'cancelled' : 'failed');
     apiDebugLog.finish(_logId, failure, false, failure);
@@ -359,46 +410,73 @@ export async function apiChatFallback(
    - 流式 SSE：getReader 逐块读，取每个 data: 行的 choices[0].delta.content 累积（与正文 callApi 一致）；
    - 一次性 JSON：取 choices[0].message.content；
    两种都兼容；空内容/204 给清晰报错。 */
-async function readChatContent(res: Response, api: ApiConfig, onProgress?: () => void, onDelta?: (acc: string) => void, uCol?: UsageCollector, signal?: AbortSignal): Promise<string> {
+async function readChatContent(res: Response, api: ApiConfig, onProgress?: () => void, onDelta?: (acc: string) => void, uCol?: UsageCollector, signal?: AbortSignal, requireContent = false): Promise<string> {
   const ctype = (res.headers.get('content-type') || '').toLowerCase();
   if (!res.body || ctype.includes('application/json')) {
-    return parseOnceOrSse(await res.text(), res.status, api, uCol);
+    const body = await res.text();
+    if (uCol) uCol.raw = body;
+    return parseOnceOrSse(body, res.status, api, uCol, requireContent);
   }
-  const stream = collectStream(protocolOf(api), uCol);
+  const stream = collectStream(protocolOf(api), uCol, requireContent);
   let raw = '';
   let visible = 0;
   await readStreamLines(res.body, {
     signal,
-    onLine: stream.consume,
+    onLine(line) { stream.consume(line); stream.check(res.status); },
     onChunk(chunk) {
       onProgress?.();
       // 仅在尚未识别出内容时保留原始体，兼容没有正确设置 Content-Type 的一次性 JSON。
       if (stream.recognized) raw = '';
       else raw += chunk;
+      if (uCol) uCol.raw = stream.content || (stream.recognized ? '' : raw);
       if (visible !== stream.content.length) {
         visible = stream.content.length;
         onDelta?.(stream.content);
       }
     },
   });
+  stream.check(res.status);
   if (stream.content.trim()) return stream.content;
-  if (stream.reasoning.trim()) return stream.reasoning;
-  return parseOnceOrSse(raw, res.status, api, uCol);
+  if (requireContent && stream.recognized) throw new Error('模型仅返回推理，未收到正式内容');
+  if (stream.reasoning.trim()) { if (uCol) uCol.reasonOnly = true; return stream.reasoning; }
+  return parseOnceOrSse(raw, res.status, api, uCol, requireContent);
 }
 
-type UsageCollector = { usage?: ApiUsage };
+function checkedContent(text: string): string {
+  // 兼容把推理拼进 content 的网关。未闭合的思考草稿不能当作已完成指令提交。
+  const body = text.replace(/<(think|thinking|thought)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(?:think|thinking|thought)\b[\s\S]*$/i, '')
+    .replace(/^[\s\S]*?<\/(?:think|thinking|thought)>/i, '').trim();
+  if (!body) throw new Error('模型未返回正式内容，请检查输出上限和推理设置');
+  return body;
+}
+
+type UsageCollector = { usage?: ApiUsage; raw?: string; reasonOnly?: boolean };
 
 /** 每行只解一次 JSON。拿到正文后无需再积累整份思维链。 */
-function collectStream(proto: ApiProtocol, collector?: UsageCollector) {
+function collectStream(proto: ApiProtocol, collector?: UsageCollector, requireContent = false) {
   const stream = {
     content: '',
     reasoning: '',
     recognized: false,
+    failure: undefined as { code?: number; message?: string; type?: string } | undefined,
+    errorPayload: '',
+    check(status: number) {
+      if (!stream.failure) return;
+      if (collector) collector.raw = [stream.content, stream.errorPayload].filter(Boolean).join('\n');
+      throwUpstream(stream.failure, status);
+    },
     consume(line: string) {
       const text = line.trim().replace(/^data:\s*/, '');
       if (text[0] !== '{' && text[0] !== '[') return;
       try {
         const data = JSON.parse(text);
+        const error = data?.error ?? (data?.code && data?.message ? data : null);
+        if (error) {
+          stream.failure = typeof error === 'string' ? { message: error } : error;
+          stream.errorPayload = text;
+          return;
+        }
         if (collector && data?.usage) {
           const usage = normApiUsage(data.usage);
           if (usage) collector.usage = usage;
@@ -410,7 +488,7 @@ function collectStream(proto: ApiProtocol, collector?: UsageCollector) {
           stream.reasoning = '';
         } else if (!stream.recognized || stream.reasoning) {
           const thought = String(extractStreamReasoning(proto, data) ?? '');
-          stream.reasoning += thought;
+          if (!requireContent) stream.reasoning += thought;
           if (thought.trim()) stream.recognized = true;
         }
       } catch { /* 忽略不完整的流式事件 */ }
@@ -443,7 +521,7 @@ function throwUpstream(err: { code?: number; message?: string; type?: string }, 
 }
 
 /* 一次性 JSON 优先；非 JSON 当 SSE 文本兜底；都拿不到 → 先看是不是上游错误，再清晰报错 */
-function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: UsageCollector): string {
+function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: UsageCollector, requireContent = false): string {
   if (!raw || !raw.trim()) {
     console.warn('[API] 接口返回空响应体', { status, model: api.modelId });
     throw new Error(`HTTP ${status} 无响应体——接口既没回流式内容、也没回 JSON，请换接口或模型`);
@@ -453,19 +531,21 @@ function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: Usag
   try { data = JSON.parse(raw); } catch { /* 非 JSON，下面按 SSE 文本兜底 */ }
   if (data) {
     if (uCol) { const u = normApiUsage(data.usage); if (u) uCol.usage = u; }
+    if (data.error) throwUpstream(typeof data.error === 'string' ? { message: data.error } : data.error, status);
     const ch = data.choices?.[0] ?? {};
     const content: string = String(extractOnceContent(proto, data) ?? '');   // 按协议抽；openai 分支含 delta（假流式单 chunk 被当一次性 JSON 回来也能抠到）
     if (content && content.trim()) return content;
     const reasoning: string = ch.message?.reasoning_content ?? ch.delta?.reasoning_content ?? '';   // content 空 → 用思维链兜底
-    if (reasoning && String(reasoning).trim()) { console.warn('[API] content 空，回退使用 reasoning_content', { status, model: api.modelId, reasoningLen: String(reasoning).length }); return reasoning; }
-    if (data.error) throwUpstream(data.error, status);   // 一次性 JSON 里塞了 error（限流/配额等）→ 清晰报错
+    if (!requireContent && reasoning && String(reasoning).trim()) { if (uCol) uCol.reasonOnly = true; console.warn('[API] content 空，回退使用 reasoning_content', { status, model: api.modelId, reasoningLen: String(reasoning).length }); return reasoning; }
     console.warn('[API] 返回内容为空', { status, model: api.modelId, finish_reason: ch.finish_reason, messageKeys: Object.keys(ch.message ?? {}) });
     return content;
   }
-  const stream = collectStream(proto, uCol);
+  const stream = collectStream(proto, uCol, requireContent);
   for (const line of raw.split(/\r\n?|\n/)) stream.consume(line);
+  stream.check(status);
   if (stream.content.trim()) return stream.content;
-  if (stream.reasoning.trim()) return stream.reasoning;
+  if (requireContent && stream.recognized) throw new Error('模型仅返回推理，未收到正式内容');
+  if (stream.reasoning.trim()) { if (uCol) uCol.reasonOnly = true; return stream.reasoning; }
   const up = extractUpstreamError(raw);   // SSE/文本里塞了 error 事件（如 200 里夹 429）→ 清晰报错而非「无法解析」
   if (up) throwUpstream(up, status);
   console.warn('[API] 响应无法解析（非 JSON 非 SSE）', { status, model: api.modelId, length: raw.length });

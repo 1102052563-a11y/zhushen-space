@@ -1,0 +1,38 @@
+.eq-astral-field {
+  --eq-astral-brass: #f5c674;
+  --eq-astral-glint: #ffefc2;
+  --eq-astral-ice: #88d4ff;
+  --eq-astral-light: #fffdf6;
+  --eq-astral-tint: color-mix(in srgb, var(--eq-rank) 70%, #80d6ff);
+  --eq-astral-violet: color-mix(in srgb, var(--eq-aura) 37%, #7653ec);
+  --eq-astral-azure: #417be7;
+  --eq-astral-fog: #091731;
+  --eq-astral-moon: #364573;
+  --eq-astral-haze: .86;
+  --eq-astral-disk: .6;
+  stroke-linejoin: round;
+}
+html[data-ui-light='1'] .eq-astral-field {
+  --eq-astral-brass: #a46016;
+  --eq-astral-glint: #c58026;
+  --eq-astral-ice: #2666a0;
+  --eq-astral-light: #623e24;
+  --eq-astral-tint: color-mix(in srgb, var(--eq-rank) 46%, #102144);
+  --eq-astral-violet: color-mix(in srgb, var(--eq-aura) 26%, #59449d);
+  --eq-astral-azure: #3a67bb;
+  --eq-astral-fog: #adbfdf;
+  --eq-astral-moon: #5a6399;
+  --eq-astral-haze: .59;
+  --eq-astral-disk: .43;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion=true] .eq-astral-dial {
+    transform-origin: 154px 170px;
+    animation: eq-astral-turn 122s linear infinite;
+  }
+  [data-motion=true] .eq-astral-pulse { animation: eq-astral-pulse 4.9s ease-in-out infinite alternate; }
+  [data-motion=true] .eq-astral-trail { animation: eq-astral-trail 31s linear infinite; }
+}
+@keyframes eq-astral-turn { to { transform: rotate(360deg); } }
+@keyframes eq-astral-pulse { from { opacity: .58; } to { opacity: 1; } }
+@keyframes eq-astral-trail { to { stroke-dashoffset: -240; } }

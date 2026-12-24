@@ -1,3 +1,4 @@
+import { generationScope } from './generationDiagnostics';
 /* 🫀 逐角色心流独白（借鉴 SoulLink「发送前角色推演」思想·代码自写·默认关）────────────
    每回合对排序前 N 位**在场**角色各发一次独立小调用：每个角色只拿到**自己的瘦人格档案**+最近剧情尾段+玩家本回合言行，
    产出第一人称心流（情绪/解读/行动倾向），拼成一块「导演注」注入正文调用。
@@ -76,26 +77,34 @@ export async function runMindflowBatch(opts: {
   chain: ApiConfig[];
   max: number;             // 最多几位（每位=一次独立调用）
   timeoutMs?: number;      // 单调用空闲超时（默认 25s）
+  signal?: AbortSignal;    // 发送撤销后停止整批推演
 }): Promise<string> {
   try {
+    if (opts.signal?.aborted) return '';
     if (!opts.chain?.[0]?.baseUrl || !opts.chain?.[0]?.apiKey) return '';
     const targets = pickMindflowTargets(opts.npcs, opts.userText, opts.max);
     if (!targets.length) return '';
     const results = await Promise.all(targets.map(async (r): Promise<MindflowResult | null> => {
+      const responseCheck = generationScope();
       try {
-        const { content } = await apiChatFallback(opts.chain, buildMindflowMessages(r, opts.userText, opts.recentTail), {
+        const { content } = responseCheck.watch(await apiChatFallback(opts.chain, buildMindflowMessages(r, opts.userText, opts.recentTail), {
+          promptTask: 'mindflow',
+          signal: opts.signal,
+          requireContent: true,
           foreground: true,
           timeoutMs: opts.timeoutMs ?? 25000,
           extra: { max_tokens: 1024 },     // 心流 3~6 句，收紧防话痨/思考模型拖时
           label: `心流·${r.name}`,
           rawLang: true,                    // 独白语言跟档案走，不注多语言指令
-        });
+        }));
         return sanitizeMindflowReply(r.name, content);
       } catch (e) {
-        console.warn(`[心流] ${r.name} 推演失败（跳过该角色）`, e);
+        responseCheck.fail(e);
+        if (!opts.signal?.aborted) console.warn(`[心流] ${r.name} 推演失败（跳过该角色）`, e);
         return null;
       }
     }));
+    if (opts.signal?.aborted) return '';
     const ok = results.filter((x): x is MindflowResult => !!x);
     if (ok.length) console.log(`[心流] ${ok.length}/${targets.length} 位角色推演完成：${ok.map((x) => x.name).join('、')}`);
     return buildMindflowBlock(ok);

@@ -5,7 +5,7 @@ import { isMainQuest, mergeRings, type MiscTask, type QuestRing } from '../store
  * 定位：主线环内容已有 mergeRings 路线图锁、玩家可手动 🔒（applyLockedPatch），但此前仍有三个洞：
  *   ① 非锁定任务的顶层结构字段（名称/描述/奖惩/时限/线别/终局）走 {...x,...patch} 直接覆盖——支线多为无环扁平任务，完全裸奔；
  *   ② 新建任务零闸门——AI 每轮杂项演化都能冒新支线，无数量上限、无每轮配额；
- *   ③ de() 物理删除任务——违反「数据库=图书馆只存不删」铁则。
+ *   ③ de() 物理删除任务——会丢失任务历史。
  * 本模块把纪律下沉成代码（Prompt 不是防线），设计对齐 npcGrowthGuard：
  *   - AI 结构锁（filterAiTaskPatch）：已建档任务 AI 只许推进（status/progress/rating/rings/currentRing），
  *     结构字段冻结；环内容仍由 mergeRings 冻结（只放行环状态/总结/评级+占位环填实）。
@@ -214,7 +214,7 @@ export function isSuccessSettleStatus(s?: string): boolean {
 
 /** 裁决一次"整条任务成功结算"：返回 null=放行，否则=驳回原因。
  *  多环任务：强制环须全部 done/skipped；唯一豁免=只剩最后一个强制环未推进（终局已打、没来得及 ringAdvance 的合法收尾）。
- *  无环扁平任务/失败向结算：不拦（扁平任务的完成度由推进复核裁判管）。 */
+ *  无环扁平任务/失败向结算：不拦（正文证据由解析阶段检查）。 */
 export function gateTaskSettle(task: MiscTask, incomingStatus: string): string | null {
   if (!isSuccessSettleStatus(incomingStatus)) return null;
   const rings = Array.isArray(task.rings) ? task.rings : [];

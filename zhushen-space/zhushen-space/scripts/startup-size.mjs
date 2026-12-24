@@ -38,11 +38,12 @@ function include(file) {
   for (const dep of chunks.get(file).deps) include(dep);
 }
 include(join(root, entry));
-if (process.argv.includes('--desktop') || basename(root) === 'dist-desktop') {
-  for (const key of ['desktopStorage', 'images', 'wbDb', 'storageLifecycle']) {
-    const mod = imports.get(key);
-    if (mod) include(mod); // 共享模块可能已经内联
-  }
+const desktop = process.argv.includes('--desktop') || basename(root) === 'dist-desktop';
+// 与 bootstrap.ts 同步。网页也会在 main 之前等待恢复检查，其静态依赖包括图片存储。
+const bootstrap = desktop ? ['desktopStorage', 'images', 'wbDb', 'storageLifecycle'] : ['webRestore'];
+for (const key of bootstrap) {
+  const mod = imports.get(key);
+  if (mod) include(mod); // 共享模块可能已经内联
 }
 include(imports.get('main'));
 function measure() {
@@ -54,7 +55,7 @@ const cover = measure();
 const before = Array.from(files).map(f => basename(f));
 // 桌面普通启动会在绘制封面后加载音乐和更新入口。单独核算停留封面期间的依赖。
 let idleMenu;
-if (process.argv.includes('--desktop') || basename(root) === 'dist-desktop') {
+if (desktop) {
   include(imports.get('DesktopMenuTools'));
   if (files.has(imports.get('GameRuntime'))) throw new Error('封面提前加载了游戏运行时。');
   idleMenu = measure();

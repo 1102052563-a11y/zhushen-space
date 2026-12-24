@@ -1,3 +1,5 @@
+import { releaseRetiredSlots, isRetiredSlot } from '../systems/equipSlots';
+import { isRestoringState, onStateCommit, rethrowInStateTransaction } from '../systems/stateTransactionCore';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { lzStorage } from '../systems/compressedStorage';   // lz 压缩：NPC 档案占 localStorage 大头
@@ -42,6 +44,7 @@ export interface NpcOwnedItem {
   category: string;
   gradeDesc: string;
   effect: string;
+  effectDetail?: string; // NPC 详情中的补充说明，仅用于展示，不参与效果解析
   quantity: number;
   equipped: boolean;
   equipSlot?: string;
@@ -90,7 +93,9 @@ export interface NpcAuto {
 }
 
 export interface NpcRecord {
+  imageDna?: import('../systems/imageDnaProfile').ImageDna;
   id: string;
+  mvuUid?: string;        // 原卡人物编号，只供 MVU 校对归属，不参与本机编号分配
   name: string;
   gender: '男' | '女' | '';
   realm: string;          // 列2：阶位·Lv.X|身份
@@ -169,9 +174,12 @@ export interface NpcRecord {
   // ── 世界作用域（轮回乐园适配·见 systems/worldScope.ts）──
   worldName?: string;     // 归属世界名。**只对 npcTag==='土著' 有意义**（契约者/随从/宠物跟着主角跨世界走）。
                           //   建档时按当时的 miscStore.worldName 落定；老存档为空 = 未归属，永不被冻结（宁漏勿误）。
+  frozenByRecord?: string;
   frozenAt?: number;      // 🧊 冻结回合号：离开该世界时打上 → 退出活跃视图（不演化/不自治/不召回/不进清理建议），
                           //   但**数据仍在**（铁律「库房只存不删」），同名世界再入选「继承」即 thawWorld 捞回。
                           //   与 archived **正交**：archived=玩家主动收纳，frozenAt=切世界的系统行为。不变量：frozenAt ⟹ !onScene。
+  /** MVU 按分组记录已初始化的基础条目，避免后续出售、移除时再次发放。 */
+  mvuLoadoutReady?: Partial<Record<'gear' | 'skills' | 'traits', true>>;
   kitDone?: boolean;      // 已发放过初始家当（装备+储物），避免重复发放
 
   // ── 临时世界队伍（频道组队；世界结束自动解散，与永久冒险团两层分开）──
@@ -241,7 +249,7 @@ const COL_TO_FIELD: Record<string, keyof NpcRecord | null> = {
 };
 
 /* 防占位名覆盖真实名：传入名是占位（空 / 等于 id / 形如 C1·G1 等编号）而该 NPC 已有真实名时，保留原真实名；
-   否则采用传入名（去掉 "|性别" 后缀、去首尾空格）。修复「登场判断重入(reentry)时把已命名 NPC 的名字
+   否则采用传入名（去掉 "|性别" 后缀、去首尾空格）。修复「NPC 演化重入(reentry)时把已命名 NPC 的名字
    重置回 C10/G1…」的回归——upsertNpc({name:e.name??id}) 与重入分支 upsertNpc({name:e.name}) 都会经过它。 */
 export function resolveNpcName(prevName: string | undefined, id: string, incoming: unknown): string {
   const inc = String(incoming ?? '').split('|')[0].trim();
@@ -257,7 +265,7 @@ export function hasRealNpcName(r: { name?: string; id: string }): boolean {
   return !!r.name && r.name !== r.id && !/^[CG]\d+$/i.test(r.name);
 }
 
-/* 事迹留存上限·分层（📜 编年史「人物列传」的数据基础）：
+/* 事迹留存上限·分层：
    重要角色（好友/随从/队友/常驻/已故/契约者）留**全生平**，路人只留近况——
    否则要么列传只有最近十来条读不出弧线，要么几百个路人 NPC 把存档撑爆。
    npcStore 走 lzStorage 压缩，DEED_CAP_KEY 档位的体积开销可接受。 */
@@ -367,7 +375,7 @@ function archiveBeforeRemove(rec: NpcRecord | undefined, reason: ArchiveReason):
       const c = useCharacters.getState().characters[rec.id] as unknown as NpcCharData | undefined;
       if (c) char = { skills: c.skills, talents: c.talents, titles: c.titles, subProfessions: c.subProfessions, memory: c.memory };
     } catch { /* characterStore 未就绪 → 至少把档案存下来 */ }
-    archiveNpc(rec, char, reason);
+    onStateCommit(() => archiveNpc(rec, char, reason));
   } catch (e) { console.warn('[NPC图书馆] 入库前置失败（忽略）:', e); }
 }
 
@@ -398,7 +406,7 @@ function mergeNpcRecords(keeper: NpcRecord, dup: NpcRecord): NpcRecord {
     if (typeof b === 'number' && (typeof a !== 'number' || b > a)) (merged as any)[f] = b;
   }
   for (const f of ['realm', 'personality', 'background', 'appearanceDetail', 'baseAppearance', 'title', 'profession',
-    'contractorId', 'affiliatedTeam', 'gender', 'attrs', 'realAttrs', 'avatar', 'avatarTags', 'avatarPrompt', 'imageTags',
+    'contractorId', 'affiliatedTeam', 'gender', 'attrs', 'realAttrs', 'avatar', 'avatarTags', 'avatarPrompt', 'imageTags', 'imageDna',
     'relations', 'innerThought', 'motiveNow', 'shortGoal', 'longGoal', 'appearance5', 'callPlayer',
     'selfNarration', 'lifeStory', 'sampleLines', 'principles', 'npcTag', 'bioStrength', 'unitType', 'age', 'review', 'deeds',
     'hpRatio', 'epRatio'] as (keyof NpcRecord)[]) {
@@ -451,6 +459,7 @@ export const useNpc = create<NpcState>()(
             p = rest as Partial<NpcRecord>;
           }
           const merged = { ...existing, ...p, updatedAt: Date.now() };
+          if (prev?.mvuUid) merged.mvuUid = prev.mvuUid;
           if ('name' in p) merged.name = resolveNpcName(existing.name, id, p.name);   // 防占位名冲掉真实名（reentry）
           return { npcs: { ...s.npcs, [id]: merged } };
         });
@@ -469,7 +478,7 @@ export const useNpc = create<NpcState>()(
               const [n, g] = val.split('|');
               const newName = n?.trim();
               // 已有真实姓名时，不允许后续阶段（重点演化）把名字改成别的，
-              // 避免"登场判断 + 重点演化"两次取名不一致；仅在尚无真名时填入。
+              // 避免"建档 + 重点演化"两次取名不一致；仅在尚无真名时填入。
               const hasRealName = !!rec.name && rec.name !== rec.id;
               if (newName && !hasRealName) rec.name = newName;
               if (g === '男' || g === '女') rec.gender = g;
@@ -718,7 +727,7 @@ export const useNpc = create<NpcState>()(
         // 图书馆：⚠必须在 removeCharacter 之前入库，否则快照拍到的是被清空技能/记忆的空架子
         archiveBeforeRemove(useNpc.getState().npcs[id], 'hardRemove');
         // 同步清除该 NPC 在 characterStore 的技能/词条，避免孤儿数据
-        try { useCharacters.getState().removeCharacter(id); } catch { /* ignore */ }
+        try { useCharacters.getState().removeCharacter(id); } catch (error) { rethrowInStateTransaction(error); }
         set((s) => {
           if (!s.npcs[id]) return s;
           const next = { ...s.npcs };
@@ -751,7 +760,7 @@ export const useNpc = create<NpcState>()(
         // 挂在这里是为了「没有任何一条删除路径不经过图书馆」这条不变量——将来若放宽幽灵判定，真人也不会漏。
         // ⚠ 在 removeCharacter 之前。
         for (const r of removedRecs) archiveBeforeRemove(r, 'ghostPrune');
-        for (const id of removed) { try { useCharacters.getState().removeCharacter(id); } catch { /* 清 characterStore 孤儿·失败忽略 */ } }
+        for (const id of removed) { try { useCharacters.getState().removeCharacter(id); } catch (error) { rethrowInStateTransaction(error); } }
         return removed.length;
       },
 
@@ -779,12 +788,12 @@ export const useNpc = create<NpcState>()(
           if (g('lg')) rec.extra = { ...rec.extra, '5': g('lg') }; // 灵根/天赋 → 列5
           if (g('bg')) rec.background = g('bg');      // 列10
           if (g('act')) rec.appearance5 = g('act');   // 列16
-          if (g('bs')) {                               // AI 登场判断据正文给的生物强度档/定位(T0~T9 或 杂鱼/首领…)→ 供 autoGen 生成贴合六维
+          if (g('bs')) {                               // AI NPC 演化据正文给的生物强度档/定位(T0~T9 或 杂鱼/首领…)→ 供 autoGen 生成贴合六维
             const gb = guardBioStrength(rec.bioStrength, g('bs'), rec.realm, rec.name || id, growthGuardCtx());   // bs 是六维封顶的锚：夹进本阶窗口+改档裁决，不许裸写
             for (const nt of gb.notes) logArbitration(rec.name || id, nt);
             rec.bioStrength = gb.bs;
           }
-          if (g('ty')) rec.unitType = g('ty');         // AI 登场判断据正文选的类型标签(封闭枚举)→ 供 autoGen 按类型生成主属性方向/形态/凡人
+          if (g('ty')) rec.unitType = g('ty');         // AI NPC 演化据正文选的类型标签(封闭枚举)→ 供 autoGen 按类型生成主属性方向/形态/凡人
           if (g('tag')) {                              // 登场即分类（治"宠物/召唤物出生即被世界默认钉成土著/契约者"）：骨架直给五选一标签，非法值丢弃走前端默认
             const t = g('tag').trim();
             if (t === '契约者' || t === '土著' || t === '随从' || t === '宠物' || t === '召唤物') rec.npcTag = t;
@@ -797,7 +806,7 @@ export const useNpc = create<NpcState>()(
           if (short['apAge'] != null)   rec.extra = { ...rec.extra, 外貌年龄: g('apAge') };
           if (g('yrr')) rec.extra = { ...rec.extra, 驻颜理由: g('yrr') };
           // 兜底：AI 塞进**未知缩写键**（如乱写的"裤"里塞了 HP/基底外观）的内容不静默丢弃——存进 extra，
-          //   至少在「表格数据库/NPC详情」可见、NPC 演化阶段也能据此补正（治"登场给的字段被整段丢了"）。
+          //   至少在「NPC 详情」可见、NPC 演化阶段也能据此补正（治"登场给的字段被整段丢了"）。
           const KNOWN_SKEL = new Set(['n', 'r', 'p', 't', 'lg', 'bg', 'act', 'bs', 'ty', 'tag', 'ow', 'extraSy', 'apAge', 'yrr']);
           for (const k of Object.keys(short)) { if (!KNOWN_SKEL.has(k)) { const v = g(k); if (v) rec.extra = { ...rec.extra, [k]: v }; } }
           rec.onScene = true;
@@ -953,6 +962,8 @@ export const useNpc = create<NpcState>()(
           const purgeRecs: NpcRecord[] = [];   // 图书馆：被合并掉的原始档案（入库留底用）
           for (const group of groups.values()) {
             if (group.length < 2) continue;
+            // 原卡不同编号不得靠同名合并，也不能把已有绑定转移到一份无编号的档案。
+            if (group.some(r => r.mvuUid !== group[0].mvuUid)) continue;
             // 数据分决定留谁；仅在数据分完全持平时才用「在场」当决胜项，最后按 id 稳定排序
             const keeper = group.slice().sort((a, b) =>
               score(b) - score(a) ||
@@ -975,7 +986,7 @@ export const useNpc = create<NpcState>()(
             // 合并虽已把字段并进 keeper，但"只存不删"要求任何档案消失前都留底——万一合并判断失误，还能原样找回。
             for (const r of purgeRecs) archiveBeforeRemove(r, 'dedupeMerge');
             // 同步清除被合并角色在 characterStore 的技能/词条，避免孤儿数据
-            try { for (const id of purge) useCharacters.getState().removeCharacter(id); } catch { /* ignore */ }
+            try { for (const id of purge) useCharacters.getState().removeCharacter(id); } catch (error) { rethrowInStateTransaction(error); }
             return { npcs: next };
           }
           return s;
@@ -995,7 +1006,7 @@ export const useNpc = create<NpcState>()(
           const stripIdPrefix = (n: string) => n.replace(/^[CG]_+/i, '').trim();
           const isSusp = (x?: string) => { const n = (x || '').trim(); return !!n && (/^[CG]_/i.test(n) || !hasCJK(n)); };
           const alive = (r: NpcRecord) => !r.isDead && !!r.name && r.name !== r.id;
-          const suspects = all.filter((r) => alive(r) && isSusp(r.name));
+          const suspects = all.filter((r) => !r.mvuUid && alive(r) && isSusp(r.name));
           if (suspects.length === 0) return s;
           const next = { ...s.npcs };
           const purge: string[] = [];
@@ -1038,7 +1049,7 @@ export const useNpc = create<NpcState>()(
           }
           // 图书馆：被别名合并掉的那份先全量入库（⚠必须在 removeCharacter 之前）
           for (const r of purgeRecs) archiveBeforeRemove(r, 'aliasMerge');
-          try { for (const id of purge) useCharacters.getState().removeCharacter(id); } catch { /* ignore */ }
+          try { for (const id of purge) useCharacters.getState().removeCharacter(id); } catch (error) { rethrowInStateTransaction(error); }
           return { npcs: next };
         });
         return merged;
@@ -1079,14 +1090,14 @@ export const useNpc = create<NpcState>()(
         });
         if (fixed) {
           // 同步把技能/天赋/称号/记忆迁到新 ID（characterStore 也按 ID 索引）
-          try { for (const [o, n] of remap) useCharacters.getState().renameCharacter(o, n); } catch { /* ignore */ }
+          try { for (const [o, n] of remap) useCharacters.getState().renameCharacter(o, n); } catch (error) { rethrowInStateTransaction(error); }
         }
         return fixed;
       },
 
       clearAll: () => {
         // 同步清除所有 NPC 的技能/词条（保留玩家 B*）
-        try { useCharacters.getState().purgeNpcCharacters(); } catch { /* ignore */ }
+        try { useCharacters.getState().purgeNpcCharacters(); } catch (error) { rethrowInStateTransaction(error); }
         set({ npcs: {} });
       },
 
@@ -1179,6 +1190,7 @@ export const useNpc = create<NpcState>()(
 
       equipNpcItem: (ownerId, itemId, slot) =>
         set((s) => {
+          if (!slot || slot==='unknown' || isRetiredSlot(slot)) return s;
           const rec = s.npcs[ownerId];
           if (!rec) return s;
           const items = rec.items.map((it) => {
@@ -1260,7 +1272,7 @@ export const useNpc = create<NpcState>()(
         // 一次性纠偏：历史上因"状态文案含死字"被误标 isDead 的活人，若当前状态并非真死亡则复活（让其重回档案）。
         // 真正死亡（状态写"已死亡/阵亡…"）的仍保持 isDead，不会被误复活。
         npcs: Object.fromEntries(Object.entries(persisted?.npcs ?? {}).map(([id, r]: [string, any]) =>
-          [id, (r && r.isDead && !looksDead(r.status)) ? { ...r, isDead: false } : r],
+          [id, releaseLegacyGear((r && r.isDead && !looksDead(r.status)) ? { ...r, isDead: false } : r)],
         )),
       }),
     },
@@ -1274,28 +1286,39 @@ export const useNpc = create<NpcState>()(
       **只删沉淀幽灵、给新建幽灵宽限一次**——本回合正在建档的新角色(先建壳后补名/技能)绝不误删；配合建档时"无名不建壳"守卫
       (upsertNpc/applyColumns 原子带名建档)，幽灵**无从跨状态存活**。不再单靠 App.pruneGhostNpcs 那条 once-per-turn 时序清理
       （它保留为回合末兜底，判定共用 isGhostNpc）。循环护栏 `_npcCanonicalizing` + try 兜底·绝不阻断主流程。 */
+function releaseLegacyGear(rec:NpcRecord) {
+  if (!rec?.items) return rec;
+  const items=releaseRetiredSlots(rec.items);
+  return items===rec.items ? rec : {...rec,items};
+}
 let _npcCanonicalizing = false;
 useNpc.subscribe((state, prev) => {
-  if (_npcCanonicalizing || state.npcs === prev.npcs) return;
+  if (isRestoringState() || _npcCanonicalizing || state.npcs === prev.npcs) return;
   try {
     // ① 同真名重复建档检测（只读）
     const seen = new Set<string>();
     let dup = false;
+    let repaired:Record<string,NpcRecord>|undefined;
     for (const [id, n] of Object.entries(state.npcs ?? {})) {
+      if (n?.items !== prev.npcs?.[id]?.items) {
+        const next=releaseLegacyGear(n);
+        if(next!==n) (repaired ??= {...state.npcs})[id]=next;
+      }
       const rec = n as { name?: string; isDead?: boolean; archived?: boolean } | null;
       // 归档档案不参与重名检测（与 dedupeByName 的跳过规则单一来源）：玩家封存的档案绝不因 AI 新建同名角色被卷进合并
       if (!rec || !rec.name || rec.name === id || rec.isDead || rec.archived) continue;
       const k = npcNorm(rec.name);
-      if (seen.has(k)) { dup = true; break; }
+      if (seen.has(k)) dup = true;
       seen.add(k);
     }
     _npcCanonicalizing = true;
+    if (repaired) useNpc.setState({npcs:repaired});
     const merged = dup ? useNpc.getState().dedupeByName() : 0;
     const pruned = useNpc.getState().pruneGhosts(prev.npcs);   // ② 沉淀幽灵结构性清除（护建档中新角色）
     _npcCanonicalizing = false;
     if (merged > 0) console.warn(`[NPC facade] 同真名重复建档 → 已合并 ${merged}（重复建档无法跨状态变动存活）`);
     if (pruned > 0) console.warn(`[NPC facade] 幽灵空壳结构性清除 ${pruned}（沉淀幽灵·无从跨状态存活）`);
-  } catch (e) { _npcCanonicalizing = false; console.warn('[NPC facade] 规范化失败（忽略）:', e); }
+  } catch (e) { _npcCanonicalizing = false; rethrowInStateTransaction(e); console.warn('[NPC facade] 规范化失败（忽略）:', e); }
 });
 // 注册后立即校正一次：rehydrate（读档/刷新）已落地的重复真名 / 幽灵空壳（老存档），subscribe 尚未挂时不会捕获——补一刀
 // （对齐物品 facade 的初始规范化；无法在 merge 里调 action 因 store 未建好，故放此处）。初始态无"建档中"，幽灵全删。

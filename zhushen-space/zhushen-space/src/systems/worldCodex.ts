@@ -16,7 +16,7 @@ export async function genCodexSection(mod: CodexModule, ipName: string): Promise
       { role: 'system', content: CODEX_GLOBAL_RULE },
       { role: 'user', content: user },
     ],
-    { timeoutMs: 180000 },
+    { promptTask: 'worldCodex', timeoutMs: 180000 },
   );
   return (content ?? '').trim();
 }

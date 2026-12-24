@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseLibraryItem, uniqueLibraryName } from '../platform/library';
-import type { WbBlob } from './wbDb';
 
 const mocks = vi.hoisted(() => ({
   desktop: vi.fn(), sql: vi.fn(), report: vi.fn(), open: vi.fn(), settings: vi.fn(),
@@ -41,6 +40,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.resetAllMocks();
 });
 
@@ -164,39 +164,78 @@ describe('桌面独立资料库', () => {
     expect(() => parseLibraryItem('worldBooks', JSON.stringify(world), 'other')).toThrow('id');
   });
 
-  it('网页版继续读写 IndexedDB，不触发原生操作', async () => {
+  function webDb(initial?: unknown) {
     mocks.desktop.mockReturnValue(false);
-    const { prepareLibrary, loadWb, saveWb, flushLibrary } = await import('./wbDb');
-    let stored: WbBlob = baseline;
+    const state = { stored: initial, abort: false, close: vi.fn() };
     vi.stubGlobal('indexedDB', { open() {
       const db = {
+        close: state.close,
         transaction() {
+          let update: unknown;
+          let create = false;
           const tx = {
-            oncomplete: () => {},
+            oncomplete() {}, onabort() {},
             objectStore: () => ({
-              put(value: WbBlob) { stored = value; },
-              get() {
-                const req = { result: stored, onsuccess: () => {} };
-                queueMicrotask(() => req.onsuccess());
-                return req;
-              },
+              add(value: unknown) { create = true; update = value; return { result: 'books' }; },
+              put(value: unknown) { update = value; return { result: 'books' }; },
+              get: () => ({ result: state.stored }),
             }),
           };
-          queueMicrotask(() => tx.oncomplete());
+          queueMicrotask(() => {
+            if (state.abort || (create && state.stored !== undefined)) return tx.onabort();
+            if (update) state.stored = update;
+            tx.oncomplete();
+          });
           return tx;
         },
       };
-      const req = { result: db, onsuccess: () => {} };
+      const req = { result: db, onsuccess() {} };
       queueMicrotask(() => req.onsuccess());
       return req;
     } });
-    try {
-      await prepareLibrary();
-      expect(await loadWb()).toEqual(baseline);
-      await saveWb(updated);
-      await flushLibrary();
-      expect(await loadWb()).toEqual(updated);
-      expect(mocks.sql).not.toHaveBeenCalled();
-    } finally { vi.unstubAllGlobals(); }
+    return state;
+  }
+
+  it('网页区分空库、旧格式与损坏记录，迁移不能覆盖其他标签刚写入的资料', async () => {
+    const state = webDb();
+    const { loadWb, migrateWebLibrary } = await import('./wbDb');
+    expect(await loadWb()).toBeNull();
+    state.stored = { worldBooks: [world] };
+    await expect(migrateWebLibrary(updated)).rejects.toThrow('已取消');
+    expect(await loadWb()).toEqual({ ...baseline, textPresets: [] });
+    for (const invalid of [null, {}, { textPresets: '损坏' }, { worldBooks: [null] }]) {
+      state.stored = invalid;
+      await expect(loadWb()).rejects.toThrow('格式不正确');
+    }
+  });
+
+  it('网页事务中止后保留待写数据，重试只提交最新编辑', async () => {
+    const state = webDb(baseline);
+    const { loadWb, scheduleWb, flushLibrary, hasPendingLibraryWrites } = await import('./wbDb');
+    state.abort = true;
+    await expect(loadWb()).rejects.toThrow('已取消');
+    scheduleWb(updated);
+    await expect(flushLibrary()).rejects.toThrow('已取消');
+    expect(hasPendingLibraryWrites()).toBe(true);
+    expect(state.stored).toEqual(baseline);
+    state.abort = false;
+    const latest = { ...updated, textPresets: [] };
+    scheduleWb(latest);
+    await flushLibrary();
+    expect(state.stored).toEqual(latest);
+    expect(hasPendingLibraryWrites()).toBe(false);
+    expect(state.close).toHaveBeenCalledTimes(3);
+  });
+
+  it('网页版继续读写 IndexedDB，不触发原生操作', async () => {
+    const state = webDb(baseline);
+    const { prepareLibrary, loadWb, saveWb, flushLibrary } = await import('./wbDb');
+    await prepareLibrary();
+    expect(await loadWb()).toEqual(baseline);
+    await saveWb(updated);
+    await flushLibrary();
+    expect(await loadWb()).toEqual(updated);
+    expect(state.close).toHaveBeenCalledTimes(3);
+    expect(mocks.sql).not.toHaveBeenCalled();
   });
 });

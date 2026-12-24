@@ -5,7 +5,7 @@ use super::{
     clear_messages, history, images, insert_slot, prepare_slot, protection, write_states, Changes,
     Result, UNDO,
 };
-pub(super) use load::{restore_head, restore_slot};
+pub(super) use load::{has_live_undo, restore_head, restore_slot};
 use rusqlite::{params, Connection, TransactionBehavior};
 use serde::Deserialize;
 use serde_json::{json, value::RawValue, Value};
@@ -106,7 +106,7 @@ struct Message {
     id: i64,
     #[serde(default)]
     role: Option<String>,
-    #[serde(default, rename = "agentDraft")]
+    #[serde(default, rename = "narrativeDraft")]
     draft: Value,
 }
 

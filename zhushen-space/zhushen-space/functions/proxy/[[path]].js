@@ -13,7 +13,7 @@
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Upstream, Accept',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Goog-Api-Key, X-Upstream, Accept',
   'Access-Control-Max-Age': '86400',
 };
 

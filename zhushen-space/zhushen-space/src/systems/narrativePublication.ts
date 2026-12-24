@@ -1,0 +1,262 @@
+import { useCombat } from '../store/combatStore';
+import { useEnhance } from '../store/enhanceStore';
+import { useItems } from '../store/itemStore';
+import { useMp } from '../store/multiplayerStore';
+import { usePlayer } from '../store/playerStore';
+import { useMisc } from '../store/miscStore';
+import { useMvuRollFailure } from '../store/mvuRollFailure';
+import type { TextGenPreset } from '../store/settingsStore';
+import { pushSceneNotice } from './allocNotice';
+import { playSfx } from './audio';
+import { cancelBackground } from './backgroundTasks';
+import { captureCanonSettlement } from './canonRoute';
+import { captureTurnSnapshot } from './captureTurnSnapshot';
+import type { ChatMessage } from './chatMessage';
+import { rollGemDrops } from './gemDrop';
+import { mpHostExcludeRule } from './mpParty';
+import { finalizeNarrative, parseNarrativeReply, placeNarrative, validateNarrativeTarget, type NarrativeFilter, type NarrativeTarget } from './narrativeOutput';
+import type { NarrativeState, TurnGemDrops } from './narrativeState';
+import { refreshNpcPreferredOwners } from './npcEvolution';
+import { clearMvuReplay, saveMvuReplay } from './mvu/replayStore';
+import { lastRow, recentNarrative } from './recentNarrative';
+import { clearReplay } from './resumeFlag';
+import { loadSlot, UNDO_ID } from './saveManager';
+import { onStateCommit, onStateRollback, runStateTransaction, StateTransactionError } from './stateTransaction';
+import { prepareMvuSettlement, type MvuBaseline, type MvuSettlement, type MvuSource } from './mvu/narrative';
+import { mvuCode, stripMvuUpdates } from './mvu/protocol';
+import { MvuValidationError } from './mvu/validation';
+import { captureTurnValues, recordTurnChanges } from './turnChanges';
+import { coordinateTurn } from './turnCoordinator';
+import type { TurnManager } from './turnManager';
+import { stageReturnedAction, type TurnRollback } from './turnRecovery';
+import type { useTurnSaves } from './useTurnSaves';
+
+type TurnContext = Parameters<typeof coordinateTurn>[0];
+type Preset = TextGenPreset | undefined;
+interface Publication {
+  state: NarrativeState;
+  turns: TurnManager;
+  saves: Pick<ReturnType<typeof useTurnSaves>, 'waitForReply' | 'arm' | 'turnPoint' | 'undoTurn'>;
+  messagesRef: { current: ChatMessage[] };
+  combatSettledRef: { current: TurnContext['combat'] };
+  facilityGrantedRef: { current: string[] };
+  itemPhaseWillRunThisTurn(): boolean;
+  narrativeFilter(preset: Preset): NarrativeFilter;
+  runners(assistantMsgId: number | undefined, displayed: string, memoryInput: string): TurnContext['runners'];
+  setMessages(update: (rows: ChatMessage[]) => ChatMessage[]): void;
+  setPhaseFail(flags: Record<string, boolean>): void;
+  setCanonSettleNotice(notice: string): void;
+  setTerritoryPhaseLog(notice: string): void;
+  setItemRecoverNotice(notice: string): void;
+  setGenError(message: string): void;
+  stopAutoAdvance(): void;
+}
+
+/** 正文击杀 → 结算掉落宝石：掷落 → 入背包 + 场外通报（供 AI 一致性），返回追加到展示正文末尾的战利品行（无掉落=''）。
+ *  前端确定性、掉率与开关读 enhanceStore 设置；品级随主角阶位/等级缩放（见 systems/gemDrop）。 */
+function rollAndApplyGemDrops(rawNarrative: string, saved: { current: TurnGemDrops }, replay?: TurnGemDrops): string {
+  const st = useEnhance.getState().settings;
+  if (!replay && st.gemDropEnabled === false) return '';
+  const p = usePlayer.getState().profile;
+  const drops = replay ?? rollGemDrops(rawNarrative, {
+    tier: p?.tier, level: p?.level,
+    config: { enabled: true, rate: st.gemDropRate ?? 0.2, maxPerTurn: 1 },   // 仅击杀强敌可能掉·每回合至多 1 颗
+  });
+  const previous = saved.current;
+  onStateRollback(() => { saved.current = previous; });
+  saved.current = drops;
+  if (!drops.length) return '';
+  const I = useItems.getState();
+  for (const d of drops) I.addItem(d);
+  const names = drops.map((d) => d.name).join('、');
+  pushSceneNotice(`【场外·掉落】击败强敌后，从其身上拾得宝石：${names}（已入背包，可到💎镶嵌所镶嵌；集齐同套装宝石激活套装加成）`);
+  onStateCommit(() => playSfx('coin'));
+  return `\n\n> 💎 **战利品** · 击杀强敌掉落：${drops.map((d) => `**${d.name}**`).join('、')}（已入背包）`;
+}
+
+/** 一次发布调用只对应一次正文事务。显示、后续演化和存档均使用该事务的同一份结果。 */
+export function createNarrativePublication(ctx: Publication) {
+  const { state, turns, saves, messagesRef, combatSettledRef, facilityGrantedRef,
+    itemPhaseWillRunThisTurn, narrativeFilter, setMessages, setPhaseFail, setCanonSettleNotice,
+    setTerritoryPhaseLog, setItemRecoverNotice, setGenError, stopAutoAdvance } = ctx;
+  const { lastRawNarrativeRef, lastNarrativeRef, savedDrops, replayAnchor,
+    eventBook, eventBookRef, turnCountRef, lastUserInputRef } = state;
+  const { undoTurn } = saves;
+
+  function commitNarrative(original: string, replay?: TurnGemDrops, mvu?: MvuSettlement) {
+    turns.beginCommit();
+    const oldText = lastRawNarrativeRef.current;
+    onStateRollback(() => { lastRawNarrativeRef.current = oldText; });
+    lastRawNarrativeRef.current = original;
+    const text = mvu ? stripMvuUpdates(original) : original;
+    if (!mvu && /<世界结算>/.test(text)) {
+      useMisc.getState().markWorldSettled();
+      const progress = captureCanonSettlement(text);
+      onStateCommit(() => {
+        if (progress) setCanonSettleNotice(progress);
+        playSfx('fanfare');
+      });
+    }
+    const book = eventBook();
+    // 仅正式发表推进形态。战斗已逐次结算，任务清算和补档也不额外占用剧情回合。
+    const storyAction = !combatSettledRef.current && !useCombat.getState().battle.active &&
+      !lastUserInputRef.current.includes('【结算任务】') && !text.includes('<世界结算>');
+    book.apply(text, 'narrative', { mvu, storyAction, deferItemCreate: !mvu && !book.mvuMode && itemPhaseWillRunThisTurn(),
+      suppressCreateNames: facilityGrantedRef.current });
+    const beforeDrop = captureTurnValues();
+    const line = rollAndApplyGemDrops(text, savedDrops, replay);
+    if (line) recordTurnChanges(beforeDrop, { turn: book.turn, source: 'settlement', eventId: 'drop:' + book.turn, reason: '击杀掉落' });
+    return line;
+  }
+
+  function reportSettlementFailure(error: unknown) {
+    console.warn('[结算] 关键阶段未完成', error);
+    const reason = error instanceof StateTransactionError ? error.message : '关键结算异常。';
+    setGenError(reason + '本回合未自动存档，请核对变更记录。');
+  }
+
+  // 只有已正式发表的单机回复才能触发跨阶段恢复。开局、联机和未确认的旧回退点保留手动处理。
+  async function recoverFailedSettlement(error: unknown, rollback?: TurnRollback) {
+    stopAutoAdvance();
+    if (!(error instanceof StateTransactionError) || !rollback?.current()) {
+      reportSettlementFailure(error);
+      return;
+    }
+    try {
+      await saves.waitForReply(rollback.replyId);
+      if (!rollback.current()) return;
+      const user = rollback.rows().find(row => row.role === 'user' && row.id === rollback.inputId);
+      if (!user) throw Error('未找到本回合的行动。');
+      const activate = stageReturnedAction(rollback.point.before + 1, user);
+      cancelBackground();
+      setGenError('关键结算写入失败，正在核对行动前的回退点…');
+      const loaded = await loadSlot(UNDO_ID, () => {
+        turns.restored();
+        activate();
+      }, rollback);
+      if (!loaded) throw Error('没有可用的回退点。');
+    } catch (cause) {
+      clearReplay();
+      console.warn('[结算] 自动恢复未完成', error, cause);
+      setGenError('本回合未自动存档。自动恢复未完成，' +
+        (cause instanceof Error ? cause.message : String(cause)) + ' 请核对进度或读取上一次完整存档。');
+    }
+  }
+
+  function runPostNarrativePhases(narrative: string, assistantMsgId?: number, displayed = narrative,
+    update?: string, mvuBefore?: MvuBaseline, record?: ChatMessage['mvu'], replayUser?: ChatMessage) {
+    const memoryInput = lastUserInputRef.current;
+    setPhaseFail({});   // 新回合重跑全部演化：先清空上轮的「更新失败」标记，本轮哪个再失败由其状态日志重新标记
+    const book = eventBook();
+    const opening = book.turn === 1 && book.mvu && mvuBefore && state.opening.current?.input === memoryInput
+      ? state.opening.current : undefined;
+    if (assistantMsgId != null && lastRawNarrativeRef.current && (undoTurn.current === book.turn || opening)) replayAnchor.current = {
+      id: assistantMsgId, turn: book.turn, input: memoryInput, displayed, point: opening ? undefined : saves.turnPoint.current, opening,
+      mvu: book.mvu ? { pending: book.mvu.pending, update, world: mvuBefore?.worldBookText } : undefined, mvuBefore,
+    };
+    // 在自动存档排队前提交，快照和楼层通过独立编号关联，避免旧槽或跨分支误用。
+    if (!record || !mvuBefore || assistantMsgId == null || replayAnchor.current?.id !== assistantMsgId ||
+        (!replayAnchor.current.opening && !replayAnchor.current.point)) {
+      clearMvuReplay();
+    } else {
+      const user = replayUser ?? lastRow(messagesRef.current, row => row.role === 'user' && row.id < assistantMsgId);
+      if (!saveMvuReplay(state, user, record)) {
+        clearMvuReplay();
+        setGenError('正文已保留，但本轮重算快照未能保存。重新读档后可能无法重 Roll。');
+      }
+    }
+    const combat = combatSettledRef.current;
+    combatSettledRef.current = null;
+    void coordinateTurn({
+      turns, book, narrative, assistantMsgId, combat, facilityGranted: facilityGrantedRef.current,
+      currentBook: () => eventBookRef.current === book && turnCountRef.current === book.turn,
+      connected: () => useMp.getState().status === 'connected',
+      rows: () => messagesRef.current, point: () => saves.turnPoint.current,
+      buildRecentNarrative: (latest, n) => recentNarrative(messagesRef.current, latest, n, assistantMsgId),
+      hostExcludeRule: mpHostExcludeRule,
+      refreshOwners: refreshNpcPreferredOwners, captureSnapshot: report => captureTurnSnapshot(book.turn, report),
+      onTerritoryNotice: setTerritoryPhaseLog, onItemNotice: setItemRecoverNotice,
+      runners: ctx.runners(assistantMsgId, displayed, memoryInput),
+      complete(turn, messageId) {
+        if (messageId != null) saves.arm(turn, messageId, displayed);
+      },
+      fail: recoverFailedSettlement,
+    });
+  }
+
+  // 只有正式成稿进入此处。流式正文 替换自己的草稿，普通正文和重算追加新楼层。
+  function publishNarrative(
+    parsed: ReturnType<typeof parseNarrativeReply>, preset: Preset,
+    target: NarrativeTarget, onPublished?: (content: string) => void, replay?: TurnGemDrops, signal?: AbortSignal,
+  ) {
+    if (signal?.aborted) throw new DOMException('本次正文已停止', 'AbortError');
+    validateNarrativeTarget(messagesRef.current, target);
+    // 即便重复回调分配了另一个楼号，也不能二次结算世界、发掉落或追加楼层。
+    if (eventBook().narrativeCommitted) throw Error('本回合正文已结算，已阻止重复发表。');
+    const reroll = parsed.mvu?.reroll;
+    const plan = (source: MvuSource) => {
+      const settlement = prepareMvuSettlement(parsed.text, source, lastUserInputRef.current, facilityGrantedRef.current);
+      if (reroll) settlement.plan.reroll = true;
+      return settlement;
+    };
+    let rejected = '';
+    let mvu = parsed.mvu && plan(reroll ? { update: reroll.code, world: parsed.mvu.world } : parsed.mvu);
+    // 保留原补丁直至候选通过业务校验及事务。失败时仍然只结算一次。
+    if (reroll && mvu?.plan.pending) {
+      rejected = mvu.plan.pending;
+      mvu = plan(parsed.mvu!);
+    }
+    const publish = () => runStateTransaction('正文结算', () =>
+      finalizeNarrative(parsed, narrativeFilter(preset), text => commitNarrative(text, replay, mvu)));
+    let result: ReturnType<typeof finalizeNarrative>;
+    try {
+      for (;;) {
+        try {
+          result = publish();
+          break;
+        } catch (error) {
+          // 换装时可能不再满足门槛。只有整批写入已撤回，才能尝试原补丁或待核对分支。
+          if (!mvu || mvu.plan.pending || !(error instanceof StateTransactionError) ||
+              error.rollbackErrors.length || !(error.cause instanceof MvuValidationError)) throw error;
+          const reason = error.cause.message.slice(0, 100);
+          if (reroll && !rejected) {
+            rejected = reason;
+            mvu = plan(parsed.mvu!);
+          } else {
+            mvu = { commands: '', before: mvu.before, plan: { ...mvu.plan, pending: reason } };
+          }
+        }
+      }
+    } catch (error) {
+      // 开局无上一回合可撤销。只有整批正文写入已还原，才允许原地重试开局。
+      const entry = turns.snapshot().unfinished;
+      if (entry?.turn === 1 && error instanceof StateTransactionError && !error.rollbackErrors.length) {
+        turns.beginTurn(entry.turn, entry.inputId);
+      }
+      throw error;
+    }
+    // 只在事务（含撤回后的待核对分支）结束后固定状态。原文不放进历史提示词或小说正文。
+    const update = reroll && !rejected ? reroll.code : parsed.mvu?.update;
+    if (reroll) {
+      result = { ...result, content: reroll.content, raw: reroll.raw, think: reroll.think };
+      if (rejected) {
+        useMvuRollFailure.setState({ failure: { id: target.id, code: reroll.code, reason: rejected } });
+        setGenError('MVU 重 Roll 未通过校验，已沿用原更新。' + rejected);
+      }
+    }
+    const record = mvu && { replayId: globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), code: update ?? mvuCode(parsed.text), pending: mvu.plan.pending, separate: update !== undefined,
+      ...(!mvu.plan.pending && mvu.receipt ? { receipt: mvu.receipt } : {}) };
+    setMessages(rows => placeNarrative(rows, target, result, record, reroll));
+    lastNarrativeRef.current = result.evolution;
+    if (mvu?.plan.pending) {
+      stopAutoAdvance();
+      setGenError('MVU 未更新，已保留正文和原变量。' + mvu.plan.pending + '。请展开「MVU 结算」查看原始代码和修复选项，本轮未自动补算。');
+    }
+    // 诊断/展示回调异常不可阻断已成功提交的关键结算及存档。
+    try { onPublished?.(result.content); }
+    catch (error) { console.warn('[正文] 发布通知失败', error); }
+    runPostNarrativePhases(result.evolution, target.id, result.content, update, mvu?.before, record, target.replayUser);
+    return result.content;
+  }
+  return { publishNarrative, runPostNarrativePhases, reportSettlementFailure };
+}

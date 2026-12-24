@@ -13,7 +13,9 @@ let curRoom: string | null = null;
 let curName = '道友';
 let curWant: 'play' | 'watch' = 'play';
 let manualClose = false;
-let backupRoom: string | null = null;   // 已为哪个房间快照了单机存档（联机存档隔离）
+let connection = 0;
+let backup: { room: string; ready: Promise<void>; applied: boolean } | undefined;
+let restoring = false;
 
 function set(p: any) { useMp.getState()._set(p); }
 
@@ -43,31 +45,69 @@ async function listRooms() {
 }
 
 function connect(roomId: string, opts: { name: string; want: 'play' | 'watch' }) {
+  if (restoring || (backup && backup.room !== roomId)) {
+    set({ error: '请先完成上一房间的单机存档还原。' });
+    return;
+  }
   cleanupSocket();
+  if (curRoom !== roomId) useMp.getState().reset();
   manualClose = false;
   curRoom = roomId; curName = opts.name; curWant = opts.want;
-  set({ status: 'connecting', error: null });
+  set({ status: 'connecting', connectionId: ++connection, error: null });
   const url = `${mpWsBase()}/api/multiplayer/rooms/${roomId}/ws`
     + `?pid=${encodeURIComponent(myPlayerId())}`
     + `&name=${encodeURIComponent(opts.name)}`
     + `&want=${opts.want}`;
-  ws = new WebSocket(url);
-  ws.onopen = () => { set({ status: 'connected' }); startHb(); };
-  ws.onmessage = (ev) => {
-    if (ev.data === 'pong') return;            // 心跳自动响应
-    let m: any; try { m = JSON.parse(ev.data); } catch { return; }
-    dispatch(m);
+  const socket = new WebSocket(url);
+  ws = socket;
+  let waiting: MpInbound[] | undefined;
+  socket.onopen = () => { if (socket === ws) startHb(); };
+  socket.onmessage = (ev) => {
+    if (socket !== ws || ev.data === 'pong') return;
+    let m: MpInbound; try { m = JSON.parse(ev.data); } catch { return; }
+    if (waiting) { waiting.push(m); return; }
+    if (m.type === 'room_state' && m.room?.roomId && m.room.roomId !== roomId) return;
+    if (m.type === 'room_state' && m.you?.role && m.you.role !== 'host' && !backup?.applied) {
+      // 先落盘，再按接收顺序处理房间快照与奖励。重连沿用同一份备份。
+      const join = useMp.getState().handlers.onGuestJoin;
+      const entry = backup ??= { room: roomId, applied: false, ready: Promise.resolve().then(() => {
+        if (!join) throw Error('界面尚未准备好');
+        return join();
+      }) };
+      const pending = waiting = [m] as MpInbound[];
+      void entry.ready.then(() => {
+        if (ws !== socket || backup !== entry) return;
+        entry.applied = true;
+        waiting = undefined;
+        for (const msg of pending) {
+          if (ws !== socket) break;
+          dispatch(msg);
+        }
+      }, error => {
+        if (ws !== socket || backup !== entry) return;
+        backup = undefined;
+        leave();
+        set({ status: 'error', error: '联机前单机备份失败，已取消入房。' + String(error) });
+      });
+      return;
+    }
+    if (m.type === 'room_state' || m.type === 'error' || m.type === 'room_closed' || useMp.getState().status === 'connected') dispatch(m);
   };
-  ws.onclose = () => {
+  socket.onclose = () => {
+    if (ws !== socket) return;
+    ws = null;
     stopHb();
     if (manualClose) { set({ status: 'closed' }); }
     else { set({ status: 'connecting' }); scheduleReconnect(); }
   };
-  ws.onerror = () => { set({ error: '连接错误' }); };
+  socket.onerror = () => { if (socket === ws) set({ error: '连接错误' }); };
 }
 
 function sendRaw(obj: MpOutbound) {
-  if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
+  if (ws && ws.readyState === 1 && (obj.type === 'leave_room' || useMp.getState().status === 'connected')) {
+    try { ws.send(JSON.stringify(obj)); return true; }
+    catch { set({ error: '发送失败，请检查房间连接。' }); }
+  }
   return false;
 }
 
@@ -83,7 +123,9 @@ function scheduleReconnect() {
 function cleanupSocket() {
   stopHb();
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-  if (ws) { try { ws.onclose = null; ws.close(); } catch {} ws = null; }
+  const previous = ws;
+  ws = null;
+  if (previous) { try { previous.onclose = null; previous.close(); } catch {} }
 }
 
 function leave() {
@@ -91,9 +133,17 @@ function leave() {
   sendRaw({ type: 'leave_room' });
   cleanupSocket();
   curRoom = null;
-  restoreWorldBackup();   // 还原来宾自己的世界（房主无备份则 no-op）
-  if (backupRoom) { backupRoom = null; useMp.getState().handlers.onGuestRestore?.(); }   // 来宾：还原单机存档（会 reload）
+  const entry = backup;
+  backup = undefined;
+  const restore = useMp.getState().handlers.onGuestRestore;
   useMp.getState().reset();
+  restoreWorldBackup();
+  if (entry) {
+    restoring = true;
+    void (entry.applied ? Promise.resolve().then(() => restore?.()) : entry.ready)
+      .catch(error => set({ error: '单机存档处理失败。' + String(error) }))
+      .finally(() => { restoring = false; });
+  }
 }
 
 function dispatch(m: MpInbound) {
@@ -101,14 +151,13 @@ function dispatch(m: MpInbound) {
   switch (m.type) {
     case 'room_state':
       set({
+        status: 'connected',
         room: m.room ? { ...m.room } : null,
         seats: m.room?.seats || [],
         turn: m.room?.turn || null,
         role: m.you?.role ?? st.role,
-        mySeatId: m.you?.seatId ?? st.mySeatId,
+        mySeatId: m.you && 'seatId' in m.you ? m.you.seatId ?? null : st.mySeatId,
       });
-      // 来宾首次进某房：快照单机存档以隔离（联机存档）
-      if (m.you?.role && m.you.role !== 'host' && backupRoom !== curRoom) { backupRoom = curRoom; st.handlers.onGuestJoin?.(); }
       break;
     case 'seats_updated': set({ seats: m.seats || [] }); break;
     case 'player_snapshots': set({ cards: m.seats || [] }); break;
@@ -118,13 +167,13 @@ function dispatch(m: MpInbound) {
     case 'world_snapshot': set({ worldSnapshot: m.payload, lastWorldAt: Date.now() }); st.handlers.onWorld?.(m.payload, m.replay === true); break;
     case 'narrative_log': st.handlers.onNarrativeLog?.(m.entries || []); break;
     case 'combat_snapshot': set({ combatSnapshot: m.payload }); st.handlers.onCombat?.(m.payload); break;
-    case 'combat_action_updated': st.handlers.onCombatAction?.(m.payload); break;
+    case 'combat_action_updated': st.handlers.onCombatAction?.(m.skip ? { kind: 'defend', targetIds: [] } : m.payload, m.seatId); break;
     case 'relayed': st.handlers.onRelay?.(m); break;
     case 'room_comment':
       if (m.backlog) set({ comments: m.backlog });
       else if (m.comment) set({ comments: [...useMp.getState().comments, m.comment].slice(-100) });
       break;
-    case 'room_closed': set({ status: 'closed', error: '房间已被房主关闭' }); cleanupSocket(); restoreWorldBackup(); if (backupRoom) { backupRoom = null; st.handlers.onGuestRestore?.(); } break;
+    case 'room_closed': cleanupSocket(); leave(); set({ status: 'closed', error: '房间已被房主关闭' }); break;
     case 'error': set({ error: m.reason || m.error || '未知错误' }); break;
     default: assertNever(m);   // 新增 MpInbound 类型却忘了在此处理 → 编译期报错（穷尽性守卫）
   }

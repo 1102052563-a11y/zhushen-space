@@ -1,3 +1,4 @@
+import { NpcFace } from './NpcVisuals';
 import { useState, useEffect, useRef } from 'react';
 import { useNpcChat } from '../store/npcChatStore';
 import { sendNpcChat } from '../systems/npcChat';
@@ -76,18 +77,15 @@ export default function NpcChatPanel({ npc, onClose }: { npc: NpcRecord; onClose
     finally { setSending(false); }
   };
 
-  const genderEmoji = npc.gender === '女' ? '🙎‍♀️' : npc.gender === '男' ? '🧑' : '👤';
 
   return (
     <div className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3"
          onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[90dvh] rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col">
+      <div role="dialog" aria-label="角色对话" className="nd-chat w-full max-w-2xl h-[90dvh] rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col">
 
         {/* 顶栏 */}
         <header className="shrink-0 flex items-center gap-3 px-4 py-2.5 border-b border-edge bg-panel">
-          <div className="w-9 h-9 rounded-lg border border-edge bg-void overflow-hidden flex items-center justify-center shrink-0">
-            {npc.avatar ? <img src={npc.avatar} alt={npc.name} className="w-full h-full object-cover" /> : <span className="text-lg">{genderEmoji}</span>}
-          </div>
+          <NpcFace npc={npc}/>
           <div className="flex-1 min-w-0">
             <div className="text-sm font-bold text-slate-100 truncate">{npc.name || npc.id}</div>
             <div className="text-[11px] font-mono text-dim/50 truncate">
@@ -129,8 +127,8 @@ export default function NpcChatPanel({ npc, onClose }: { npc: NpcRecord; onClose
             <div ref={chatEndRef} />
           </div>
           <div className="shrink-0 border-t border-edge bg-panel2/40 p-2.5 flex items-end gap-2">
-            <textarea value={input} onChange={(e) => setInput(e.target.value)} rows={1}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+            <textarea aria-label="对话内容" value={input} onChange={(e) => setInput(e.target.value)} rows={1}
+              onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
               placeholder={`对${npc.name}说……（Enter 发送 / Shift+Enter 换行）`}
               className="flex-1 resize-none bg-void border border-edge rounded-xl px-3 py-2 text-[13px] text-slate-100 leading-snug focus:outline-none focus:border-god/50 max-h-28" />
             <button onClick={send} disabled={!input.trim() || sending}
@@ -143,12 +141,12 @@ export default function NpcChatPanel({ npc, onClose }: { npc: NpcRecord; onClose
         {/* 下：交互描述窗 */}
         <div className="shrink-0 h-[34%] border-t border-god/20 bg-panel2/30 flex flex-col min-h-0">
           <div className="shrink-0 px-3 py-1.5 text-[11px] font-mono text-god/55 border-b border-edge/40 flex items-center gap-2">
-            🎬 此刻交互描述<span className="text-dim/30">（旁白 · 随每轮对话生成）</span>
+            <strong>交互描述</strong><span className="text-dim">每轮对话后更新</span>
           </div>
           <div className="flex-1 overflow-y-auto p-3 min-h-0">
             {lastScene
               ? <div className="text-[13px] text-slate-300/90 leading-relaxed whitespace-pre-wrap">{lastScene}</div>
-              : <div className="text-[12px] text-dim/30 italic">开始对话后，这里会浮现她与你此刻的交互画面……</div>}
+              : <div className="text-sm text-dim">对话开始后，这里会记录双方的动作与神态。</div>}
           </div>
         </div>
       </div>

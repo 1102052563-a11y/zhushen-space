@@ -1,0 +1,93 @@
+/* 主列保留独立滚动，跳转区始终可见。所有颜色跟随玩家主题。 */
+.gn-rail {
+  width: clamp(13.75rem, 17vw, 15rem);
+  color: rgb(var(--c-ink));
+  background-image: linear-gradient(rgb(var(--c-god) / .035), transparent 9rem);
+}
+.gn-menu { display: flex; flex-direction: column; height: 100%; }
+.gn-menu svg {
+  width: 1rem; height: 1rem; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
+.gn-head, .gn-title, .gn-jump, .gn-heading, .gn-item {
+  display: flex; align-items: center;
+}
+.gn-head {
+  flex: none; justify-content: space-between; gap: 4px;
+  padding: 7px 10px 7px 15px;
+  border-bottom: 1px solid rgb(var(--c-edge));
+}
+.gn-title { gap: 8px; font-size: 14px; font-weight: 600; letter-spacing: .07em; }
+.gn-title svg { width: 18px; height: 18px; color: rgb(var(--c-god)); stroke-width: 1.45; }
+.gn-jump {
+  position: relative; justify-content: center; gap: 4px;
+  padding: 0 7px; min-height: 30px; border-radius: 6px;
+  color: rgb(var(--c-god)); background: rgb(var(--c-god) / .075);
+  font-size: 12px; line-height: 1.25; white-space: nowrap;
+}
+.gn-jump svg, .gn-heading svg { width: 14px; height: 14px; stroke-width: 2; }
+.gn-jump select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 16px; }
+.gn-jump option { color: rgb(var(--c-ink)); background: rgb(var(--c-panel)); }
+.gn-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: rgb(var(--c-dim) / .34) transparent;
+  padding: 5px 8px max(16px, env(safe-area-inset-bottom));
+  scroll-padding-top: 6px;
+}
+.gn-section + .gn-section { margin-top: 5px; }
+.gn-heading {
+  width: 100%; padding: 0 7px; min-height: 33px; gap: 7px;
+  color: rgb(var(--c-gold)); border-radius: 5px;
+  font-size: 12px; font-weight: 600; line-height: 1.35; letter-spacing: .09em;
+}
+.gn-rule { height: 1px; flex: 1; background: linear-gradient(90deg, rgb(var(--c-gold) / .32), rgb(var(--c-edge) / .6)); }
+.gn-count, .gn-heading svg { color: rgb(var(--c-dim)); }
+.gn-count { font-size: 11px; font-weight: normal; letter-spacing: normal; font-variant-numeric: tabular-nums; }
+.gn-heading[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.gn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 4px; }
+.gn-item {
+  min-height: 36px; text-align: left; position: relative;
+  gap: 7px; padding: 5px 4px 5px 7px; border-radius: 6px;
+  font-size: 13px; line-height: 1.35; min-width: 0;
+  transition: color .14s, background-color .14s;
+}
+.gn-label { overflow-wrap: anywhere; text-wrap: balance; }
+.gn-item .nav-ico { color: rgb(var(--c-dim)); }
+.gn-unread {
+  display: inline-grid; place-items: center; min-width: 16px; min-height: 16px;
+  padding: 1px 4px; border-radius: 10px; color: #fff; background: rgb(var(--c-blood));
+  box-shadow: 0 0 0 2px rgb(var(--c-panel));
+  font-size: 10px; font-weight: 700; letter-spacing: 0; line-height: 1;
+}
+.gn-item .gn-unread { flex: none; padding-inline: 3px; margin-left: -3px; }
+.gn-menu button:focus-visible, .gn-jump:focus-within { outline: 2px solid rgb(var(--c-god)); outline-offset: -2px; }
+.gn-jump:hover, .gn-heading:is(:hover, :focus), .gn-item:is(:hover, :focus-visible) {
+  background-color: rgb(var(--c-god) / .1);
+}
+.gn-item:is(:hover, :focus-visible) { box-shadow: inset 2px 0 rgb(var(--c-god)); }
+.gn-item:is(:hover, :focus-visible) .nav-ico { color: rgb(var(--c-god)); }
+.gn-item:active { background-color: rgb(var(--c-god) / .18); }
+html[data-ui-light="1"] .gn-heading, html[data-ui-light="1"] .gn-jump { color: rgb(var(--c-ink)); }
+
+@media (min-width: 1024px) and (max-width: 1199px) {
+  .gn-rail { width: 11rem; }
+  .gn-grid { grid-template-columns: minmax(0, 1fr); }
+  .gn-item { gap: 11px; }
+  .gn-item .gn-unread { margin-left: auto; }
+}
+@media (min-width: 1200px) and (max-width: 1399px) {
+  .gn-scroll { padding-inline: 6px; }
+  .gn-item { gap: 5px; padding-inline: 6px 1px; }
+  .gn-label { letter-spacing: -.02em; }
+}
+@media (max-width: 1023px) {
+  .gn-rail { width: min(20rem, 86vw); }
+  .gn-jump { min-height: 40px; padding-inline: 13px; font-size: 13px; }
+  .gn-scroll { padding-inline: 10px; }
+  .gn-heading { min-height: 44px; font-size: 13px; }
+  .gn-item { min-height: 46px; font-size: 14px; padding-inline: 9px; gap: 9px; }
+  .gn-item .nav-ico { width: 18px; height: 18px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gn-rail, .gn-item { transition: none; }
+}

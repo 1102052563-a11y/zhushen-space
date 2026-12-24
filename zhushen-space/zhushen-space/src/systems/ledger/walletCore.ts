@@ -3,6 +3,7 @@
    **本期 = 影子 + 对账**：itemStore 仍权威，walletCore 并行记账（itemStore 的 adjust/set 同步喂进来），
    `reconcileWallet` 核对二者 → 抓"绕过货币闸门的写入 / 双计"。**零行为改动**（reduce 复刻 itemStore：adjust=max(0,cur+delta)）。
    下一期翻成 walletCore 权威（itemStore.currency 变投影）。持久化 drpg-wallet（随存档由 saveManager 快照）。 */
+import { onStateCommit } from '../stateTransactionCore';
 import { createEventCore, type PendingEvent, type CommitResult } from './eventCore';
 import { useMisc } from '../../store/miscStore';
 import { compressWithMark, decompressMaybe } from '../compressedStorage';   // lz 压缩：与物品/NPC 核心同源
@@ -44,9 +45,7 @@ function hydrate() { /* no-op：核心载入已由 preloadWalletCore 在启动�
 export async function preloadWalletCore(): Promise<void> {
   if (_hydrated) return; _hydrated = true;   // 幂等：启动只从 IDB 载一次
   try {
-    let raw = await coreKvGet(KEY);
-    if (raw == null) { const legacy = decompressMaybe(localStorage.getItem(KEY)); if (legacy) { raw = compressWithMark(legacy); await coreKvPut(KEY, raw); } }
-    try { localStorage.removeItem(KEY); } catch { /* */ }
+    const raw = await coreKvGet(KEY);
     if (raw) { const plain = decompressMaybe(raw); if (plain) core.restore(JSON.parse(plain)); }
   } catch { /* 载入失败→核心空·seedWalletIfEmpty 会从现场重播基线 */ }
 }
@@ -56,7 +55,7 @@ const curTurn = () => { try { return (useMisc.getState() as any).turnCount ?? 0;
 export function walletCommit(pending: PendingEvent<WalletOp, WalletPayload>[], meta?: { turn?: number; source?: string }): CommitResult {
   hydrate();
   const r = core.commit(pending, { turn: meta?.turn ?? curTurn(), source: meta?.source ?? 'item' });
-  persist();
+  onStateCommit(persist);
   return r;
 }
 /** 记一笔加减（影子：itemStore.adjustCurrency 同步喂进来）。id 显式传则幂等。reason=人类可读的增减缘由（流水展示）。 */
@@ -128,7 +127,7 @@ export function seedWalletIfEmpty(live: WalletBalances): boolean {
 }
 
 export interface WalletDiag { ok: boolean; drift: { key: string; core: number; live: number }[]; violations: string[]; }
-/** 一次性对账诊断（漂移 + 不变量违规），供每回合看门狗 / TableManager 显示。 */
+/** 一次性对账诊断（漂移 + 不变量违规），供回合对账与运行概览显示。 */
 export function walletDiagnostics(live: WalletBalances): WalletDiag {
   const drift = reconcileWallet(live);
   const violations = walletWatchdog();

@@ -2,6 +2,7 @@
    逻辑与 tools/build-novel-vectors.mjs 一致，但跑在浏览器里、用玩家自己的 embedding key，产出「玩家自建索引」。
    维度不写死：从第一批 embedding 返回长度推断（可用非 bge-m3 的其它模型）。 */
 import { fetchWithProxy } from './apiChat';
+import { generationLog, httpFailureMessage, reportGenerationFailure } from './generationDiagnostics';
 import { openDb, kvPut, chunksBulk, type ChunkRow } from './novelVecDb';
 import { useNovelVec, type UserIndexMeta, type UserIndexKind } from '../store/novelVecStore';
 
@@ -74,32 +75,95 @@ export function chunkText(kind: UserIndexKind, text: string, chunkSize = 700, ov
 /* ── embedding 批量（含重试/退避，走 fetchWithProxy 以便 CORS 时回退服务端代理）── */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-export async function embedBatch(texts: string[], apiBase: string, apiKey: string, model: string, signal?: AbortSignal): Promise<number[][]> {
-  const url = `${apiBase.replace(/\/+$/, '')}/embeddings`;
-  for (let attempt = 0; ; attempt++) {
+function embeddingErrorText(text: string) {
+  // 报错中可能混有整批原文、向量或 base64。保留错误字段及向量维数即可。
+  if (!text) return '';
+  if (/[\x00-\x08\x0e-\x1f]/.test(text)) return '〔已省略二进制数据〕';
+  try {
+    return JSON.stringify(JSON.parse(text), (k, v) => {
+      if (k === 'input') return '〔已省略输入〕';
+      if (k === 'embedding' || (Array.isArray(v) && v.length && v.every(x => typeof x === 'number'))) {
+        return Array.isArray(v) ? '〔' + v.length + ' 维向量〕' : '〔已省略向量〕';
+      }
+      return v;
+    });
+  } catch {
+    return text.replace(/("(?:input|embedding)"\s*:\s*)(?:\[[^\]]*(?:\]|$)|"[^"]*(?:"|$))/gi, '$1"〔已省略〕"');
+  }
+}
+
+type EmbeddingOptions = {
+  label: string;
+  input: string | string[];
+  apiBase: string;
+  apiKey: string;
+  model: string;
+  signal?: AbortSignal;
+  dimensions?: number[];
+  stopped?: () => boolean;
+};
+
+// 单条召回只请求一次，建库沿用原来的 8 次上限。每个并发批次只关联自己的重试。
+export async function requestEmbeddings(opts: EmbeddingOptions): Promise<number[][]> {
+  const { input, apiBase, apiKey, model, signal, label, dimensions } = opts;
+  if (!apiBase.trim() || !apiKey.trim()) throw new Error('未配置 embedding 接口（Base / Key）');
+  const url = apiBase.replace(/\/+$/, '') + '/embeddings';
+  const batch = Array.isArray(input);
+  const maxAttempts = batch ? 8 : 1;
+  const failed: number[] = [];
+  const secrets = [apiKey, url];
+  for (let attempt = 1; ; attempt++) {
     if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    let status: number | undefined;
+    let raw = '';
+    let retry = attempt < maxAttempts;
     try {
       const res = await fetchWithProxy(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ model, input: texts, encoding_format: 'float' }),
-        signal,
+        method: 'POST', signal,
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
+        body: JSON.stringify({ model, input, encoding_format: 'float' }),
       });
-      if (!res.ok) {
-        const body = await res.text().catch(() => '');
-        if ((res.status === 429 || res.status >= 500) && attempt < 7) { await sleep(800 * 2 ** attempt); continue; }
-        throw new Error(`embedding ${res.status}: ${body.slice(0, 200)}`);
+      status = res.status;
+      if (/^(?:image\/|audio\/|video\/|application\/(?:octet-stream|zip))/i.test(res.headers.get('content-type') ?? '')) {
+        await res.body?.cancel();
+        throw new Error('HTTP ' + status + ' · 向量接口返回了二进制，预期为 JSON');
       }
-      const j = await res.json();
-      const data: any[] = j?.data;
+      raw = await res.text();
+      if (!res.ok) throw new Error(httpFailureMessage(status, embeddingErrorText(raw), secrets));
+      let data;
+      try { data = JSON.parse(raw)?.data; }
+      catch { throw new Error('向量接口未返回完整 JSON'); }
       if (!Array.isArray(data)) throw new Error('embedding 返回缺 data');
-      return data.slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map((d) => d.embedding as number[]);
-    } catch (e: any) {
-      if (e?.name === 'AbortError') throw e;
-      if (attempt < 7) { await sleep(800 * 2 ** attempt); continue; }
-      throw e;
+      const vectors = (batch ? data.slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0)) : data.slice(0, 1))
+        .map(row => row.embedding as number[]);
+      // 已经取得结果的批次不因新增校验消耗额外请求。
+      retry = false;
+      const count = batch ? input.length : 1;
+      if (vectors.length !== count) throw new Error('向量数量不符，应为 ' + count + '，收到 ' + vectors.length);
+      const expected = dimensions?.length ? dimensions : [vectors[0]?.length];
+      for (const [i, vector] of vectors.entries()) {
+        if (!Array.isArray(vector) || !vector.length) throw new Error('第 ' + (i+1) + ' 条 embedding 为空或非数组');
+        if (!expected.includes(vector.length)) throw new Error('向量维度不符，应为 ' + expected.join(' 或 ') + '，收到 ' + vector.length);
+        const norm = vector.reduce((n, x) => Number.isFinite(x) ? n + x*x : NaN, 0);
+        if (!Number.isFinite(norm) || !norm) throw new Error('第 ' + (i+1) + ' 条 embedding 含非数值、超限值或全为零');
+      }
+      generationLog.recovered(failed);
+      return vectors;
+    } catch (error) {
+      if (signal?.aborted || opts.stopped?.() || (error instanceof Error && error.name === 'AbortError')) throw error;
+      const id = reportGenerationFailure({ label, model, status, attempt, secrets, error, reply: embeddingErrorText(raw),
+        stage: !status || status >= 400 ? '接口' : '校验' });
+      if (id) failed.push(id);
+      if (!retry) throw error;
+      await sleep(800 * 2 ** (attempt - 1));
     }
   }
+}
+
+export async function embedBatch(texts: string[], apiBase: string, apiKey: string, model: string, signal?: AbortSignal,
+    dim?: number, batch = 1): Promise<number[][]> {
+  return requestEmbeddings({ label: '向量建库 · 第 ' + batch + ' 批', input: texts, apiBase, apiKey, model, signal,
+    dimensions: dim ? [dim] : undefined });
 }
 
 /* 单位归一化 → ×127 → int8，写进 out 的 off 处 */
@@ -159,8 +223,7 @@ export async function buildUserIndex(p: BuildParams): Promise<UserIndexMeta> {
     while (next < starts.length) {
       if (p.signal?.aborted) throw new DOMException('aborted', 'AbortError');
       const s = starts[next++]; const e = Math.min(s + BATCH, total);
-      const embs = await embedBatch(chunks.slice(s, e).map((c) => c.t), apiBase, p.apiKey, p.model, p.signal);
-      if (embs.some((v) => v.length !== dim)) throw new Error('embedding 维度前后不一致（模型异常）');
+      const embs = await embedBatch(chunks.slice(s, e).map((c) => c.t), apiBase, p.apiKey, p.model, p.signal, dim, Math.floor(s / BATCH) + 1);
       for (let k = 0; k < embs.length; k++) quantizeInto(embs[k], vectors, (s + k) * dim, dim);
       done += embs.length;
       p.onProgress?.(Math.min(done, total), total);

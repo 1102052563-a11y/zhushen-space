@@ -6,6 +6,7 @@
         对每个预设块 content 调 processMacros(content, ctx)。无宏文本走快速返回，零开销。 */
 
 export interface MacroCtx {
+  formatMessageVariable?: (path: string) => string;
   vars: Map<string, string>;
   lockedVars: Set<string>;
   random: () => number;
@@ -82,6 +83,10 @@ export function processMacros(text: string, ctx: MacroCtx, stripLeftover = true,
   n = n.replace(RE_CHAR, () => ctx.vars.get('char') ?? '');
   n = n.replace(RE_USER, () => ctx.vars.get('user') ?? '');
   n = n.replace(RE_USERTAG, () => ctx.vars.get('user') ?? '');
+  if (ctx.formatMessageVariable) {
+    const format = ctx.formatMessageVariable;
+    n = n.replace(/\{\{format_message_variable::(stat_data(?:\.[^{}\n]+)?)\}\}/gi, (_, path) => format(path));
+  }
   if (stripLeftover) n = n.replace(RE_LEFTOVER, '');   // 仅 ST 预设场景清残留；全局场景关掉以免误删代码提示词的合法 {{
   return n;
 }

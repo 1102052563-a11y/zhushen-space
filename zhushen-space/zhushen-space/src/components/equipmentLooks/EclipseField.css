@@ -1,0 +1,49 @@
+.eq-eclipse-field {
+  --eq-eclipse-rose: #ff4874;
+  --eq-eclipse-edge: #e883a4;
+  --eq-eclipse-shine: #ffe6d2;
+}
+html[data-ui-light="1"] .eq-eclipse-field {
+  --eq-eclipse-rose: #da1048;
+  --eq-eclipse-edge: #822341;
+  --eq-eclipse-shine: #ffc895;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion=true] .eq-eclipse-pulse {
+    animation: eq-eclipse-pulse 5.3s ease-in-out infinite;
+  }
+  [data-motion=true] .eq-eclipse-wheel {
+    animation: eq-eclipse-wheel 46s linear infinite;
+  }
+  [data-motion=true] .eq-eclipse-drift {
+    animation: eq-eclipse-drift 7.4s ease-in-out infinite;
+  }
+  [data-motion=true] .eq-eclipse-flicker {
+    animation: eq-eclipse-flicker 8s linear infinite;
+  }
+  [data-motion=true] .eq-eclipse-gaze {
+    animation: eq-eclipse-gaze 8.3s ease-in-out infinite;
+  }
+  [data-motion=true] .eq-eclipse-flower {
+    animation: eq-eclipse-wheel 33s linear infinite reverse;
+  }
+  @keyframes eq-eclipse-pulse {
+    0%, 100% { opacity: .75; }
+    50% { opacity: 1; }
+  }
+  @keyframes eq-eclipse-wheel {
+    to { transform: rotate(360deg); }
+  }
+  @keyframes eq-eclipse-drift {
+    0%, 100% { transform: translateY(4px); opacity: .68; }
+    50% { transform: translateY(-6px); opacity: 1; }
+  }
+  @keyframes eq-eclipse-flicker {
+    to { stroke-dashoffset: -96; }
+  }
+  @keyframes eq-eclipse-gaze {
+    0%, 69%, 75%, 100% { transform: scaleY(1); }
+    72% { transform: scaleY(.08); }
+  }
+}

@@ -5,7 +5,7 @@ import ErrorBoundary from './components/ErrorBoundary'
 import { resumingGame, prepareChunkReload } from './systems/resumeFlag'
 import { migrateCompressLegacy, COMPRESSED_KEYS } from './systems/compressedStorage'
 import { installGlobalCrashReporter } from './systems/crashReport'
-import { registerWebServiceWorker } from './platform'
+import { isDesktop } from './platform'
 import { afterFirstPaint } from './platform/firstPaint'
 import { reloadGame } from './platform/storageLifecycle'
 
@@ -64,6 +64,8 @@ export function mountGame(menu?: Menu) {
 // ⚠此前是**纯静默**刷新：玩家视角=「点了按钮毫无反应，等好几秒整页白刷才出来」，像卡死/点击失灵
 //   （每次部署后开着的旧标签第一次点懒加载面板必现一次）。现在刷新前先给一条即时横幅说明缘由。
 window.addEventListener('vite:preloadError', (e) => {
+  // 网页版由玩家确认切换已就绪的新版本。离线时某个面板加载失败也不能打断游戏。
+  if (!isDesktop()) return;
   e.preventDefault();
   try {
     // 循环守卫 + 续玩标志都用 localStorage：跨 location.reload() 稳定存活（手机/PWA 下 sessionStorage 会丢）
@@ -82,4 +84,3 @@ window.addEventListener('vite:preloadError', (e) => {
   } catch { /* */ }
 });
 
-registerWebServiceWorker()

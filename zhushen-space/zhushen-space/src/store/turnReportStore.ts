@@ -1,8 +1,4 @@
-/* ── 回合级变量事务报告（内存态·不持久化）───────────────────────────────────
-   把每次 applyAllUpdates 的结果收成一条可见记录：<state> 应用/失败明细、物品指令应用/拦截、
-   填表应用/失败/幂等跳过、看门狗漂移快照——替代散落 console.warn，玩家在表格数据库页一眼看到
-   "这回合变量动了什么、拦了什么、哪里失败了"，出错当回合就能发现（配合回退点当场回退）。
-   刻意不持久化：这是诊断视图不是数据源；历史追溯走 演化账本(drpg-ledger)+表编辑日志(drpg-table-journal)。 */
+/* 最近的状态与物品处理结果。仅供本次会话的运行概览读取，历史追溯走演化账本。 */
 import { create } from 'zustand';
 
 export interface TurnApplyRecord {
@@ -15,9 +11,6 @@ export interface TurnApplyRecord {
   itemApplied: number;       // 物品指令闸门放行条数
   itemRejected: string[];    // 物品指令未生效明细（not_found / dup …）
   itemBlocked: number;       // 拦截的 createItem/货币（奖励预告守卫 + 设施已发放抑制）
-  tableApplied: number;      // 填表指令应用条数
-  tableFailed: string[];     // 填表失败明细
-  tableSkippedDup: boolean;  // 本批填表被幂等跳过（同回合重复应用）
   drift: string[];           // 应用后的看门狗违规快照（域：明细）
 }
 
@@ -45,7 +38,6 @@ export const useTurnReport = create<TurnReportState>()((set) => ({
 export function recordHasActivity(r: Omit<TurnApplyRecord, 'id' | 'at'>): boolean {
   return (
     r.stateApplied > 0 || r.stateFailed.length > 0 ||
-    r.itemApplied > 0 || r.itemRejected.length > 0 || r.itemBlocked > 0 ||
-    r.tableApplied > 0 || r.tableFailed.length > 0 || r.tableSkippedDup
+    r.itemApplied > 0 || r.itemRejected.length > 0 || r.itemBlocked > 0
   );
 }

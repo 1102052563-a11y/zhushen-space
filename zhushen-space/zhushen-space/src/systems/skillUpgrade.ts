@@ -1,3 +1,4 @@
+import { validateGeneration } from './generationDiagnostics';
 import { resolveApiChain, useSettings } from '../store/settingsStore';
 import { useEnhance } from '../store/enhanceStore';
 import { usePlayer } from '../store/playerStore';
@@ -155,35 +156,37 @@ export async function generateSkillUpgrade(o: SkillUpgradeOpts): Promise<SkillUp
     `请严格按系统要求（尤其"普通升级 vs 黄金质变"的区分、"只增不减·保留原有全部内容再往上叠"、"体现投入点数后的能力提升"），**只输出升级后的完整 ${kind} JSON object**。`,
   ].join('\n\n');
 
-  const { content } = await apiChatFallback(chain, [
+  const response = await apiChatFallback(chain, [
     { role: 'system', content: getPrompt('SKILL_LEVELUP_PROMPT', SKILL_LEVELUP_PROMPT) },
     { role: 'user', content: userMsg },
-  ], { timeoutMs: 150000 });
+  ], { promptTask: 'skillLevel', timeoutMs: 150000 });
+  return validateGeneration(response, content => {
 
-  // 解析 JSON object
-  let s = String(content ?? '').replace(/```json/gi, '').replace(/```/g, '').trim();
-  const i = s.indexOf('{'), j = s.lastIndexOf('}');
-  if (i >= 0 && j > i) s = s.slice(i, j + 1);
-  const raw: any = lenientJsonParse(s);
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new Error('AI 返回的不是有效 JSON 对象（可重试；思考型模型/上下文过长/被安全过滤都可能）');
-  }
+    // 解析 JSON object
+    let s = String(content ?? '').replace(/```json/gi, '').replace(/```/g, '').trim();
+    const i = s.indexOf('{'), j = s.lastIndexOf('}');
+    if (i >= 0 && j > i) s = s.slice(i, j + 1);
+    const raw: any = lenientJsonParse(s);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('AI 返回的不是有效 JSON 对象（可重试；思考型模型/上下文过长/被安全过滤都可能）');
+    }
 
-  // 确定性强制：name 不变；普通=品级不变+目标等级；黄金=目标品级
-  const apply: Record<string, any> = { ...raw, name: entry.name };
-  if (o.mode === 'normal') {
-    apply.rarity = oldRarity;
-    // 顺手治旧数据：老条目的 level 里可能混着品级（"传说·Lv.1"），而 withLevelNum 只换数字、会把它一路带下去
-    const base = o.isTalent ? (raw.level || entry.level) : normalizeSkillLevel(raw.level || entry.level, undefined).level;
-    apply.level = withLevelNum(base, o.newLevelNum);
-  } else {
-    apply.rarity = o.newRarity;
-    if (!raw.level) apply.level = o.isTalent ? `${o.newRarity}·觉醒` : `Lv.1`;
-  }
-  // 清理：天赋不该带技能专属机读字段
-  if (o.isTalent) { delete apply.combat; delete apply.skillType; delete apply.cooldown; delete apply.cost; delete apply.target; delete apply.damage; delete apply.tags; }
+    // 确定性强制：name 不变；普通=品级不变+目标等级；黄金=目标品级
+    const apply: Record<string, any> = { ...raw, name: entry.name };
+    if (o.mode === 'normal') {
+      apply.rarity = oldRarity;
+      // 顺手治旧数据：老条目的 level 里可能混着品级（"传说·Lv.1"），而 withLevelNum 只换数字、会把它一路带下去
+      const base = o.isTalent ? (raw.level || entry.level) : normalizeSkillLevel(raw.level || entry.level, undefined).level;
+      apply.level = withLevelNum(base, o.newLevelNum);
+    } else {
+      apply.rarity = o.newRarity;
+      if (!raw.level) apply.level = o.isTalent ? `${o.newRarity}·觉醒` : `Lv.1`;
+    }
+    // 清理：天赋不该带技能专属机读字段
+    if (o.isTalent) { delete apply.combat; delete apply.skillType; delete apply.cooldown; delete apply.cost; delete apply.target; delete apply.damage; delete apply.tags; }
 
-  return { apply, raw };
+    return { apply, raw };
+  });
 }
 
 /* ════════════════════════════════════════════
@@ -266,31 +269,33 @@ export async function generateSkillFusion(o: SkillFusionOpts): Promise<SkillFusi
 
   const sysPrompt = getPrompt('SKILL_FUSION_RULE', SKILL_FUSION_RULE)
     + (isPlayer ? '' : '\n\n' + getPrompt('SKILL_FUSION_NPC_RULE', SKILL_FUSION_NPC_RULE));   // 非主角才追加（换锚点/不越主人/形态守恒）
-  const { content } = await apiChatFallback(chain, [
+  const response = await apiChatFallback(chain, [
     { role: 'system', content: sysPrompt },
     { role: 'user', content: userMsg },
-  ], { timeoutMs: 150000 });
+  ], { promptTask: 'skillFusion', timeoutMs: 150000 });
+  return validateGeneration(response, content => {
 
-  // 解析 JSON object
-  let s = String(content ?? '').replace(/```json/gi, '').replace(/```/g, '').trim();
-  const i = s.indexOf('{'), j = s.lastIndexOf('}');
-  if (i >= 0 && j > i) s = s.slice(i, j + 1);
-  const raw: any = lenientJsonParse(s);
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !raw.name) {
-    throw new Error('AI 返回的不是有效 JSON 对象（可重试；思考型模型/上下文过长/被安全过滤都可能）');
-  }
+    // 解析 JSON object
+    let s = String(content ?? '').replace(/```json/gi, '').replace(/```/g, '').trim();
+    const i = s.indexOf('{'), j = s.lastIndexOf('}');
+    if (i >= 0 && j > i) s = s.slice(i, j + 1);
+    const raw: any = lenientJsonParse(s);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !raw.name) {
+      throw new Error('AI 返回的不是有效 JSON 对象（可重试；思考型模型/上下文过长/被安全过滤都可能）');
+    }
 
-  // 前端强制产物类型 schema：清理不属于该类型的机读字段、补默认档
-  const apply: Record<string, any> = { ...raw, name: String(raw.name).trim() };
-  delete apply.id; delete apply.addedAt;
-  if (o.outKind === 'talent') {
-    delete apply.combat; delete apply.skillType; delete apply.cooldown; delete apply.cost; delete apply.target; delete apply.damage; delete apply.tags; delete apply.numeric;
-    if (!apply.rarity) apply.rarity = 'B';
-    if (!apply.source) apply.source = `技能熔炉·${o.sources.map((x) => (x.entry as any).name).join('+')}`;
-  } else {
-    if (!apply.rarity) apply.rarity = '稀有';
-    if (!apply.level) apply.level = 'Lv.1';
-  }
+    // 前端强制产物类型 schema：清理不属于该类型的机读字段、补默认档
+    const apply: Record<string, any> = { ...raw, name: String(raw.name).trim() };
+    delete apply.id; delete apply.addedAt;
+    if (o.outKind === 'talent') {
+      delete apply.combat; delete apply.skillType; delete apply.cooldown; delete apply.cost; delete apply.target; delete apply.damage; delete apply.tags; delete apply.numeric;
+      if (!apply.rarity) apply.rarity = 'B';
+      if (!apply.source) apply.source = `技能熔炉·${o.sources.map((x) => (x.entry as any).name).join('+')}`;
+    } else {
+      if (!apply.rarity) apply.rarity = '稀有';
+      if (!apply.level) apply.level = 'Lv.1';
+    }
 
-  return { apply, outKind: o.outKind, raw };
+    return { apply, outKind: o.outKind, raw };
+  });
 }

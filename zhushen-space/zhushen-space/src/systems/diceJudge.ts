@@ -1,3 +1,4 @@
+import { generationScope } from './generationDiagnostics';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { useDice } from '../store/diceStore';
 import { apiChatFallback } from './apiChat';
@@ -85,18 +86,19 @@ function fallback(fe: ResolveResult, error?: string): JudgeOutcome {
 }
 
 export async function aiJudge(inp: JudgeInput): Promise<JudgeOutcome> {
+  const responseCheck = generationScope();
   try {
     const d = useDice.getState();
     const ss = useSettings.getState();
     const legacy = d.diceUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : d.diceApi;
     const chain = resolveApiChain('dice', legacy);
-    const { content } = await apiChatFallback(
+    const { content } = responseCheck.watch(await apiChatFallback(
       chain,
       [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: buildUserMsg(inp) }],
-      { timeoutMs: 45000, extra: { temperature: 0.5 } },
-    );
+      { promptTask: 'diceJudge', timeoutMs: 45000, extra: { temperature: 0.5 } },
+    ));
     const obj = extractJson(content);
-    if (!obj || typeof obj !== 'object') return fallback(inp.fe, '解析失败');
+    if (!obj || typeof obj !== 'object') { responseCheck.fail('模型回复解析失败'); return fallback(inp.fe, '解析失败'); }
     let level = String(obj.level || '').trim() as OutcomeLevel;
     if (!LEVELS.includes(level)) level = inp.fe.level;
     const success = typeof obj.success === 'boolean' ? obj.success : level !== '失败' && level !== '大失败';
@@ -105,6 +107,7 @@ export async function aiJudge(inp: JudgeInput): Promise<JudgeOutcome> {
       : obj.consequences ? [String(obj.consequences)] : [];
     return { success, level, reasoning: String(obj.reasoning || '').slice(0, 200), consequences, usedAI: true };
   } catch (e: any) {
+    responseCheck.fail(e);
     return fallback(inp.fe, e?.message ?? '请求失败');
   }
 }
@@ -176,6 +179,7 @@ const AI_FULL_MISS: AiFullOutcome = { needRoll: false, level: '成功', success:
 
 /** AI 全包：一次调用同时判 needRoll + 估全部数值 + 裁成败。失败/解析失败 → usedAI:false（调用方回退前端）。 */
 export async function aiFullRoll(inp: AiFullInput): Promise<AiFullOutcome> {
+  const responseCheck = generationScope();
   try {
     const d = useDice.getState();
     const ss = useSettings.getState();
@@ -190,13 +194,13 @@ export async function aiFullRoll(inp: AiFullInput): Promise<AiFullOutcome> {
       `【角色面板】\n${inp.playerSheet}`,
       '请自行判断是否需要检定并估算全部数值，只输出 JSON。',
     ].filter(Boolean).join('\n');
-    const { content } = await apiChatFallback(
+    const { content } = responseCheck.watch(await apiChatFallback(
       chain,
       [{ role: 'system', content: AI_FULL_SYSTEM }, { role: 'user', content: user }],
-      { timeoutMs: 45000, extra: { temperature: 0.5 } },
-    );
+      { promptTask: 'diceFull', timeoutMs: 45000, extra: { temperature: 0.5 } },
+    ));
     const obj = extractJson(content);
-    if (!obj || typeof obj !== 'object') return { ...AI_FULL_MISS, error: '解析失败' };
+    if (!obj || typeof obj !== 'object') { responseCheck.fail('解析失败'); return { ...AI_FULL_MISS, error: '解析失败' }; }
     if (obj.needRoll === false) return { needRoll: false, level: '成功', success: false, reasoning: '', consequences: [], usedAI: true };
     let level = String(obj.level || '').trim() as OutcomeLevel;
     if (!LEVELS.includes(level)) level = '成功';
@@ -210,6 +214,7 @@ export async function aiFullRoll(inp: AiFullInput): Promise<AiFullOutcome> {
       calc: obj.calc ? String(obj.calc).slice(0, 120) : undefined, usedAI: true,
     };
   } catch (e: any) {
+    responseCheck.fail(e);
     return { ...AI_FULL_MISS, error: e?.message ?? '请求失败' };
   }
 }
@@ -280,6 +285,7 @@ const toDifficulty = (v: any): Difficulty => { const s = String(v ?? '').trim();
 
 /** 一次调用识别最多 2 个行为的分类（属性/事件难度/目标阶级）；成败与数值由前端算。失败 → usedAI:false（回退关键词多摇）。 */
 export async function aiClassifyActions(inp: ClassifyInput): Promise<ClassifyOut> {
+  const responseCheck = generationScope();
   try {
     const d = useDice.getState();
     const ss = useSettings.getState();
@@ -291,11 +297,11 @@ export async function aiClassifyActions(inp: ClassifyInput): Promise<ClassifyOut
       `【角色面板】\n${inp.playerSheet}`,
       '请识别需检定的行为（最多2个）并只输出 JSON。',
     ].filter(Boolean).join('\n');
-    const { content } = await apiChatFallback(
+    const { content } = responseCheck.watch(await apiChatFallback(
       chain,
       [{ role: 'system', content: AI_CLASSIFY_SYSTEM }, { role: 'user', content: user }],
-      { timeoutMs: 45000, extra: { temperature: 0.4 }, foreground: true },
-    );
+      { promptTask: 'diceClassify', timeoutMs: 45000, extra: { temperature: 0.4 }, foreground: true },
+    ));
     const obj = extractJson(content);
     const arr = Array.isArray(obj?.behaviors) ? obj.behaviors : Array.isArray(obj) ? obj : [];
     const behaviors: ClassifiedBehavior[] = [];
@@ -313,6 +319,7 @@ export async function aiClassifyActions(inp: ClassifyInput): Promise<ClassifyOut
     }
     return { behaviors, usedAI: true };
   } catch (e: any) {
+    responseCheck.fail(e);
     return { behaviors: [], usedAI: false, error: e?.message ?? '请求失败' };
   }
 }
@@ -344,15 +351,16 @@ function normDiff(v: any): Difficulty | undefined {
 }
 
 export async function aiSuggest(inp: { action: string; playerSheet: string; onscene?: string }): Promise<SuggestOutcome> {
+  const responseCheck = generationScope();
   try {
     const d = useDice.getState();
     const ss = useSettings.getState();
     const legacy = d.diceUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : d.diceApi;
     const chain = resolveApiChain('dice', legacy);
     const user = `行动：${inp.action.trim() || '（未填）'}\n【主角面板】\n${inp.playerSheet}${inp.onscene ? `\n【在场角色】${inp.onscene}` : ''}\n请只输出 JSON。`;
-    const { content } = await apiChatFallback(chain, [{ role: 'system', content: SUGGEST_SYSTEM }, { role: 'user', content: user }], { timeoutMs: 30000, extra: { temperature: 0.3 } });
+    const { content } = responseCheck.watch(await apiChatFallback(chain, [{ role: 'system', content: SUGGEST_SYSTEM }, { role: 'user', content: user }], { promptTask: 'diceSuggest', timeoutMs: 30000, extra: { temperature: 0.3 } }));
     const obj = extractJson(content);
-    if (!obj || typeof obj !== 'object') return { error: '解析失败' };
+    if (!obj || typeof obj !== 'object') { responseCheck.fail('解析失败'); return { error: '解析失败' }; }
     return {
       attrKey: normAttr(obj.attr),
       difficulty: normDiff(obj.difficulty),
@@ -360,6 +368,7 @@ export async function aiSuggest(inp: { action: string; playerSheet: string; onsc
       reason: obj.reason ? String(obj.reason).slice(0, 80) : undefined,
     };
   } catch (e: any) {
+    responseCheck.fail(e);
     return { error: e?.message ?? '请求失败' };
   }
 }

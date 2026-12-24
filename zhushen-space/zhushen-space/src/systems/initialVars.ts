@@ -7,7 +7,7 @@ import type { WorldBook } from '../store/settingsStore';
    免得 JSON 漏进提示词——识别不看 enabled，禁用照样能提取）。内容两种形态（lenientJsonParse 宽容解析）：
      · 简写对象：{"好感度": 0, "阵营": "中立", "已觉醒": false}（类型按值推断·label=key）
      · 全量数组：[{key, label?, type?, value?, min?, max?, desc?, showInStatusBar?}, ...]
-   种入铁则：**已存在的 key 一律跳过**——绝不覆盖玩家定义或进行中的值（配合"数据库只存不删"精神）。
+   种入铁则：**已存在的 key 一律跳过**——绝不覆盖玩家定义或进行中的值。
    入口：设置 → 世界书 →「🌱 提取初始变量」按钮（显式操作·不在导入时自动魔法）。 */
 
 const TITLE_RE = /^\[?\s*(初始变量|InitialVariables)\s*\]?$/i;

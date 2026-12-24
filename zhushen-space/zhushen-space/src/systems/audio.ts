@@ -26,6 +26,7 @@ let settings = { enabled: true, volume: 0.7, ambient: true, ambientVolume: 0.4, 
 const loaded = new Map<string, Promise<HowlT | null>>();   // <file>|<file>#loop → 首个能加载的 Howl（null=全缺）
 let ambient: HowlT | null = null;
 let ambientKey = '';
+let ambientRequest = 0;
 
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -90,11 +91,13 @@ export function setAmbient(kind: string): void {
   const file = AMBIENT[kind];
   if (!file) { stopAmbient(); return; }
   if (ambientKey === kind && ambient) return;   // 已在放同一种
+  // 天气会在 Howler 或音频文件加载期间切换。立即停旧天气，迟到的文件只留在缓存中。
+  stopAmbient();
+  const request = ambientRequest;
   ensureMod()
-    .then((m) => load(m, file, true))
+    .then((m) => request === ambientRequest ? load(m, file, true) : null)
     .then((h) => {
-      if (!h || !settings.enabled || !settings.ambient || AMBIENT[kind] !== file) return;
-      stopAmbient();
+      if (!h || request !== ambientRequest || !settings.enabled || !settings.ambient) return;
       ambient = h; ambientKey = kind;
       const vol = clamp(settings.ambientVolume);
       try { h.volume(0); h.play(); h.fade(0, vol, 800); } catch { /* */ }
@@ -103,6 +106,7 @@ export function setAmbient(kind: string): void {
 }
 
 export function stopAmbient(): void {
+  ambientRequest++;
   if (ambient) { try { ambient.stop(); } catch { /* */ } ambient = null; ambientKey = ''; }   // 仅停不卸载（缓存复用）
 }
 

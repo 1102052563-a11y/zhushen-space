@@ -113,8 +113,8 @@ describe('autonomyCorpus · 土著语气库(nativeTone)', () => {
     const plain = collect('老实本分');
     expect([...fierce].some((t) => !plain.has(t))).toBe(true);
   });
-  it('土著经历不混入契约者语气（不含 乐园/赌坊/欢愉宫 等）', () => {
-    const FORBIDDEN = /乐园|赌坊|欢愉宫|魂币|契约者|主神空间/;
+  it('土著经历不混入契约者语气（不含 乐园/欢愉宫 等）', () => {
+    const FORBIDDEN = /乐园|欢愉宫|魂币|契约者|主神空间/;
     for (let i = 0; i < 80; i++) {
       expect(pickDeed('native_daily', { name: '阿木', personality: '功利精明' }, i)).not.toMatch(FORBIDDEN);
     }

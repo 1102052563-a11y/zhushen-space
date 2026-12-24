@@ -4,7 +4,7 @@
   四维声誉绑任务世界，几十回合就随离世归零，价值有限。真正该**永久累积**的是
   「主角在轮回乐园这个圈子里的名声」——而前端早就攒了一堆数据，却从没有任何地方汇总过：
 
-      竞技场排名 / 烙印等级 / 深渊最深层与通关数 / 冒险团阶位 / 公会等级 / 历次世界结算评级
+      竞技场排名 / 烙印等级 / 冒险团阶位 / 历次世界结算评级
 
   它们各自躺在各自的面板里，对叙事零贡献。这个模块把它们**纯派生**地聚成一个声望档，
   用途有三：
@@ -19,8 +19,6 @@
 import { usePlayer } from '../store/playerStore';
 import { useTeam } from '../store/adventureTeamStore';
 import { useWorldRecord } from '../store/worldRecordStore';
-import { useAbyss } from '../store/abyssStore';
-import { useGuild } from '../store/guildStore';
 
 /** 声望七档（低→高）。名号是"别人怎么称呼你"，不是数值。 */
 export const FAME_TIERS = [
@@ -63,20 +61,6 @@ function brandScore(brand?: string): FameSource | null {
   return { label: `烙印${lv}级`, score: Math.min(30, lv * 3) };
 }
 
-/* 深渊：最深层每 10 层 4 分（封顶 24）＋ 每次通关 6 分（封顶 18）。 */
-function abyssScore(): FameSource[] {
-  const out: FameSource[] = [];
-  try {
-    const m = (useAbyss.getState() as { meta?: { deepestFloor?: number; clearsCount?: number } }).meta;
-    if (!m) return out;
-    const floor = m.deepestFloor ?? 0;
-    if (floor > 0) out.push({ label: `深渊第${floor}层`, score: Math.min(24, Math.floor(floor / 10) * 4) });
-    const clears = m.clearsCount ?? 0;
-    if (clears > 0) out.push({ label: `深渊通关${clears}次`, score: Math.min(18, clears * 6) });
-  } catch { /* 深渊未启用 */ }
-  return out.filter((s) => s.score > 0);
-}
-
 const TEAM_RANK_SCORE: Record<string, number> = { E: 0, D: 3, C: 7, B: 12, A: 18, S: 26, SS: 34, SSS: 44 };
 
 function teamScore(): FameSource | null {
@@ -86,18 +70,6 @@ function teamScore(): FameSource | null {
     const s = TEAM_RANK_SCORE[String(t.rank ?? 'E')] ?? 0;
     if (s <= 0) return null;
     return { label: `${t.name || '冒险团'}·${t.rank}阶`, score: s };
-  } catch { return null; }
-}
-
-function guildScore(): FameSource | null {
-  try {
-    const g = (useGuild.getState() as { my?: { name?: string; level?: number; role?: string } }).my;
-    if (!g) return null;
-    const lv = g.level ?? 1;
-    const roleBonus = g.role === 'leader' ? 8 : g.role === 'viceLeader' ? 5 : g.role === 'elder' ? 3 : 0;
-    const s = Math.min(24, lv * 2) + roleBonus;
-    if (s <= 0) return null;
-    return { label: `${g.name || '公会'}Lv.${lv}${roleBonus ? '·要职' : ''}`, score: s };
   } catch { return null; }
 }
 
@@ -133,9 +105,7 @@ export function paradiseFame(): FameReport {
     const a = arenaScore(p?.arenaRank); if (a) sources.push(a);
     const b = brandScore(p?.brandLevel); if (b) sources.push(b);
   } catch { /* */ }
-  sources.push(...abyssScore());
   const t = teamScore(); if (t) sources.push(t);
-  const g = guildScore(); if (g) sources.push(g);
   sources.push(...clearScores());
 
   sources.sort((x, y) => y.score - x.score);

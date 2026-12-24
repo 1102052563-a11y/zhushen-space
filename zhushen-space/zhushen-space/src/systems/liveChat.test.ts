@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  branchParent, commitChatRestore, currentChatRows, editMessage, expandConversation, flushChatWrites, liveChatVersion,
+  commitChatRestore, currentChatRows, editMessage, expandConversation, flushChatWrites, liveChatVersion,
   openConversation, putChanged, putTailChanged, settleTail, type StoredMsg,
 } from './chatDb';
 import { assertCompleteChat, canSendFromTail, type MessageWindow } from './messageWindow';
@@ -26,15 +26,6 @@ beforeEach(async () => {
 });
 
 describe('分页对话写入', () => {
-  it('单楼撑满一页时，跨页定位最近玩家输入的上一楼作为分支父节点', async () => {
-    sql.mockResolvedValueOnce({ ...page, start: 9999, rows: rows.slice(-1) })
-      .mockResolvedValueOnce({ ...page, start: 9998, rows: rows.slice(-2, -1) })
-      .mockResolvedValueOnce({ ...page, start: 9997, rows: rows.slice(-3, -2) });
-    const latest = await openConversation(true);
-    expect(await branchParent(latest.messages)).toBe(rows[9997].id);
-    expect(sql).toHaveBeenLastCalledWith({ op: 'messageWindow', end: 9998, limit: 1, expected: 'a' });
-  });
-
   it('一万楼普通发送只写新增和变化的楼层，流式预览合并后只读回最新一页', async () => {
     const input = [...page.rows, user];
     sql.mockResolvedValueOnce({ version: 'b' }).mockResolvedValueOnce({ version: 'c' })
@@ -86,6 +77,8 @@ describe('分页对话写入', () => {
     const target = rows[122].id;
     const old = await editMessage(page, target, '新正文');
     expect(old.page.focusId).toBe(target);
+    await expect(liveChatVersion(page.rows)).rejects.toThrow('变化');
+    expect(await liveChatVersion(old.page.rows)).toBe('b');
     expect(sql).toHaveBeenLastCalledWith({ op: 'messageEdit', expected: 'a', id: target, content: '新正文' });
     await expect(editMessage(page, target, '旧界面')).rejects.toThrow('变化');
     const latest = await editMessage(old.page, page.rows[94].id, '新行动');
@@ -134,6 +127,6 @@ describe('分页对话写入', () => {
     expect(canSendFromTail(page.rows, 97, [])).toBe(false);
     expect(canSendFromTail(page.rows, 3, [49])).toBe(false);
     expect(canSendFromTail([...page.rows.slice(1), { ...user, role: 'system' }], 96, [])).toBe(false);
-    expect(canSendFromTail([...page.rows, { ...answer, agentDraft: 'draft' }], 3, [])).toBe(false);
+    expect(canSendFromTail([...page.rows, { ...answer, narrativeDraft: 'draft' }], 3, [])).toBe(false);
   });
 });

@@ -17,14 +17,14 @@ export default function ImagePromptEditModal({
 }) {
   const [text, setText] = useState(initialPrompt);
   return (
-    <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4" onClick={() => { if (!busy) onClose(); }}>
-      <div className="bg-void border border-god/30 rounded-2xl w-full max-w-2xl max-h-[90dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center justify-between gap-3 p-4 border-b border-edge shrink-0">
+    <div data-sheet-veil="" className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4" onClick={() => { if (!busy) onClose(); }}>
+      <div data-sheet="ImagePromptEdit" className="bg-void border border-god/30 rounded-2xl w-full max-w-2xl max-h-[90dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <header data-sheet-head="" className="flex items-center justify-between gap-3 p-4 border-b border-edge shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-lg">✏️</span>
             <h2 className="text-base font-bold text-slate-100 truncate">{title || '编辑生图提示词'}</h2>
           </div>
-          <button onClick={onClose} disabled={busy} className="text-dim/50 hover:text-blood text-lg font-mono disabled:opacity-40">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} disabled={busy} className="text-dim/50 hover:text-blood text-lg font-mono disabled:opacity-40">✕</button>
         </header>
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           <textarea

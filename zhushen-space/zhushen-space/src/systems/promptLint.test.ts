@@ -5,6 +5,13 @@ import { lintPromptTemplate, lintCondExpr } from './promptLint';
 describe('promptLint · 模板语法体检', () => {
   const known = { vars: new Set(['主角.HP', '好感度']), snippets: new Set(['战斗风格']) };
 
+  it('旧条件语法不再可用', () => {
+    expect(lintPromptTemplate('<if cell="人物/角色/好感 > 1">A</if>')).toHaveLength(1);
+    expect(lintPromptTemplate('<if cond="db:x | seed:战斗">A</if>')).toHaveLength(1);
+    expect(lintCondExpr('sql:SELECT 1')).toHaveLength(1);
+    expect(lintCondExpr('人物/角色/好感 > 1')).toHaveLength(1);
+  });
+
   it('未知 if 类型 = error', () => {
     const r = lintPromptTemplate('<if foo="x > 1">A</if>', known);
     expect(r.some((i) => i.level === 'error' && i.msg.includes('未知条件类型'))).toBe(true);

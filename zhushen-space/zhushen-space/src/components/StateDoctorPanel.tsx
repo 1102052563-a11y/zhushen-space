@@ -80,7 +80,7 @@ export default function StateDoctorPanel({ defaultOpen = false }: { defaultOpen?
           <div className="mt-2"><ApiRoutePicker routeKey="stateDoctor" /></div>
         </details>
         <div className="text-[11px] text-dim/50 leading-snug">
-          白名单：主角/在场 NPC 的 HP·EP·SAN、自定义资源条、货币、自定义变量。物品/NPC 档案/六维各有演化与对账阶段，不归这里。
+          白名单：主角/在场 NPC 的 HP·EP·SAN、自定义资源条、货币、自定义变量。物品/NPC 档案/六维各有演化阶段，不归这里。
           铁则「只对账不发福利」：没有正文依据的补丁不会出。若演化正在后台跑，建议等它结束再诊断。
         </div>
 

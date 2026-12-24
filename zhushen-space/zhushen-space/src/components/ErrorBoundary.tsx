@@ -1,4 +1,5 @@
 import { reloadGame } from '../platform/storageLifecycle';
+import { isDesktop } from '../platform';
 import React from 'react';
 import { setResumeFlag, clearResumeFlag, prepareChunkReload, PENDING_STARTED_KEY as PENDING_STARTED } from '../systems/resumeFlag';
 import { reportCrash } from '../systems/crashReport';
@@ -27,7 +28,7 @@ export default class ErrorBoundary extends React.Component<{ children: React.Rea
     // 陈旧部署：打开的页面引用旧 chunk 哈希，新版上线后旧 chunk 404 →「Failed to fetch dynamically imported module」。
     // 静默刷新一次拿最新版（20s 内只刷一次防循环，保留当前是否已进入游戏）。
     const emsg = String((error as { message?: string })?.message || error || '');
-    if (/dynamically imported module|module script failed/i.test(emsg)) {
+    if (isDesktop() && /dynamically imported module|module script failed/i.test(emsg)) {
       const last = tsGet(CHUNK_TS);
       if (Date.now() - last > 20000) {
         tsSet(CHUNK_TS);

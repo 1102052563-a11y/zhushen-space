@@ -1,4 +1,23 @@
 fn main() {
+    use sha2::{Digest, Sha256};
+    for (id, var) in [
+        ("JS-Slash-Runner", "LUNHUI_HELPER_SHA256"),
+        ("ST-Prompt-Template", "LUNHUI_TEMPLATE_SHA256"),
+    ] {
+        let path = format!("../dist-desktop-resources/plugins/{id}.zip");
+        println!("cargo:rerun-if-changed={path}");
+        let digest = match std::fs::read(&path) {
+            Ok(bytes) => Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>(),
+            Err(e) if std::env::var_os("LUNHUI_REQUIRE_PACKS").is_some() => {
+                panic!("桌面版缺少内置插件 {path}，{e}");
+            }
+            Err(_) => String::new(),
+        };
+        println!("cargo:rustc-env={var}={digest}");
+    }
     // 发行版固定内置资源清单。首次开发或独立运行 cargo test 可没有桌面构建产物。
     let source = std::path::Path::new("../dist-packs/resource-packs.json");
     println!("cargo:rerun-if-changed={}", source.display());

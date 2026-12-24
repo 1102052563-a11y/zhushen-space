@@ -21,6 +21,7 @@ import {
 } from './derivedStats';
 import { clampToTierWindow, nominalTierNum, BIO_TIER_NAMES } from './bioStrength';
 import { nearName } from './dispositionGuard';
+import { onStateCommit } from './stateTransactionCore';
 
 /* ── 可调参数（实测后按仲裁日志调）── */
 export const EVIDENCE_WIN = 60;        // 证据词就近窗口：NPC 名 ±60 字
@@ -60,9 +61,12 @@ const _arbLog: string[] = [];
 const ARB_LOG_MAX = 60;
 export function logArbitration(who: string, note: string): void {
   const line = `${who}：${note}`;
-  _arbLog.push(line);
-  if (_arbLog.length > ARB_LOG_MAX) _arbLog.splice(0, _arbLog.length - ARB_LOG_MAX);
-  console.log(`[GrowthGuard] ${line}`);
+  // 回合洞察从独立缓冲读取，事务回滚时不能留下并未生效的仲裁。
+  onStateCommit(() => {
+    _arbLog.push(line);
+    if (_arbLog.length > ARB_LOG_MAX) _arbLog.splice(0, _arbLog.length - ARB_LOG_MAX);
+    console.log(`[GrowthGuard] ${line}`);
+  });
 }
 export function drainArbitration(): string[] { return _arbLog.splice(0, _arbLog.length); }
 

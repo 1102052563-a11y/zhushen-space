@@ -1,0 +1,84 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useSettings } from '../store/settingsStore';
+import { apiChatFallback } from './apiChat';
+import { generationLog, generationScope, receivedGeneration, reportGenerationFailure, validateGeneration } from './generationDiagnostics';
+
+const api = { baseUrl: 'https://mock.test/v1', apiKey: 'test-long-credential', modelId: 'local', temperature: .5, maxTokens: 400, topP: 1 };
+const messages = [{ role: 'user', content: '不可入日志的玩家输入' }];
+const request = () => apiChatFallback([api], messages, { label: '补全测试', requireContent: true });
+beforeEach(() => {
+  const s = useSettings.getState();
+  vi.spyOn(useSettings, 'getState').mockReturnValue({ ...s, apiThrottle: { maxConcurrent: 4, minGapMs: 0 } });
+  generationLog.clear();
+});
+afterEach(() => { generationLog.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+describe('本次运行的生成记录', () => {
+  it('并发相同文本按请求号归属，校验或写入错误替换原记录，异常上传不重复计数', () => {
+    const a = generationScope(), b = generationScope();
+    const result = (label: string) => ({ content: '相同', api, traceId: receivedGeneration({ label, reply: '相同' }) });
+    a.watch(result('主角'));
+    b.watch(result('宠物'));
+    const error = new Error('写入失败 ' + api.apiKey);
+    a.fail(error);
+    reportGenerationFailure({ error });
+    expect(generationLog.snapshot()).toMatchObject([
+      { label:'主角', stage: '写入', reply:'相同' }, { label:'宠物', problem:'' },
+    ]);
+    expect(generationLog.snapshot()[0].problem).not.toContain(api.apiKey);
+    b.fail('缺少编号');
+    expect(generationLog.snapshot()[0]).toMatchObject({label:'宠物', problem:'缺少编号'});
+  });
+  it('解析器保留原异常和服务器实际文本，不保存请求、推理字段与密钥', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ choices: [{ message: {
+      reasoning_content: '隐藏过程', content: '<think>不可见</think>不是对象',
+    }}] })));
+    const response = await request();
+    const cause = new Error('缺少 JSON');
+    expect(() => validateGeneration(response, () => { throw cause; })).toThrow(cause);
+    expect(generationLog.snapshot()).toMatchObject([{ status: 200, stage: '校验', reply: '不是对象', problem: cause.message }]);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/不可见|隐藏过程|玩家输入|test-long-credential/);
+  });
+  it('限流错误即使带推理字段也能看到返回的原因，成功回退后保留两次记录', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({
+      reasoning_content: '私密推理', error: { message: '余额不足', debug: api.apiKey },
+      authorization: 'Bearer xxx-secret', url: 'x?key=private-token',
+    }, {status:429})).mockResolvedValueOnce(Response.json({ choices: [{message:{content:'已修复'}}] }));
+    vi.stubGlobal('fetch', fetch);
+    await apiChatFallback([api,{ ...api, modelId:'备用' }], messages, {requireContent:true});
+    const events = generationLog.snapshot();
+    expect(events).toMatchObject([{reply:'已修复',attempt:2},{status:429,attempt:1,recovered:true}]);
+    expect(events[1].problem).toContain('余额不足');
+    expect(events[1].reply).toContain('余额不足');
+    expect(JSON.stringify(events)).not.toMatch(/私密推理|private-token|xxx-secret|test-long-credential/);
+  });
+  it.each(['text/event-stream','application/json'])('部分回复后发生上游失败，保留已收到的正文和错误事件 %s', async type => {
+    const sse = 'data: {"choices":[{"delta":{"content":"部分内容"}}]}\n\ndata: {"error":{"code":429,"message":"稍后重试"}}\n\n';
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(sse, { headers: {'Content-Type':type} })));
+    await expect(request()).rejects.toThrow('稍后重试');
+    expect(generationLog.snapshot()).toHaveLength(1);
+    expect(generationLog.snapshot()[0].reply).toMatch(/部分内容[\s\S]*稍后重试/);
+  });
+  it('手动中止不算失败，无响应不伪造回包，超长回复保留首尾，媒体与推理脱敏', () => {
+    reportGenerationFailure({ error: new DOMException('手动停止','AbortError') });
+    expect(generationLog.snapshot()).toHaveLength(0);
+    reportGenerationFailure({error:new TypeError('Failed to fetch'),stage:'接口'});
+    expect(generationLog.snapshot()[0].reply).toBe('');
+    reportGenerationFailure({error:'拒绝',reply:'开头<think>草稿</think>data:image/png;base64,'+'a'.repeat(1000)+'字'.repeat(68000)+'结尾'});
+    expect(generationLog.snapshot()[0].shortened).toBe(true);
+    const reply = generationLog.snapshot()[0].reply;
+    expect(reply).toMatch(/^开头[\s\S]+结尾$/);
+    expect(reply).not.toMatch(/草稿|base64|aaaa/);
+  });
+  it('高频成功记录不会挤掉最近的失败，清空后监听器可读到空列表', () => {
+    for (let i=0;i<75;i++) reportGenerationFailure({error:'失败'+i});
+    for (let i=0;i<90;i++) receivedGeneration({reply:'短文本'});
+    expect(generationLog.snapshot().filter(e=>e.problem)).toHaveLength(60);
+    expect(generationLog.snapshot()).toHaveLength(96);
+    const fn = vi.fn();
+    const off = generationLog.subscribe(fn);
+    generationLog.clear(); off();
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(generationLog.snapshot()).toEqual([]);
+  });
+});

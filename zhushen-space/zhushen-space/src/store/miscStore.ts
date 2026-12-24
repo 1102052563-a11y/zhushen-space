@@ -1,3 +1,5 @@
+import { emptyStory, type StoryMemory } from '../systems/storyMemory/types';
+import { migrateMiscData, cleanMiscSettings } from '../systems/storyMemory/migration';
 import { create } from 'zustand';
 import { requestModels } from '../systems/requestModels';
 import { persist } from 'zustand/middleware';
@@ -14,11 +16,7 @@ import { isHomeWorld, sameWorld } from '../systems/worldScope';
 
 /* ════════════════════════════════════════════
    杂项演化（misc evolution）
-   维护世界级杂项：分段总结 / 双时间 / 天气 / 世界大事
-   （小地图相关规则保留为可关闭条目，渲染暂未实现）
-   ⚠ 主角任务（T_）的**演化**已拆成独立的「任务演化」阶段（App.tsx runQuestEvolutionPhase，
-     独立 API featureKey='quest'、开关 settings.questEnabled）；任务**数据**仍存本 store（tasks/archivedTasks），
-     面板/结算/正文注入读取处不变。
+   世界与主角任务共用一次杂项请求，任务面板与正文注入读取同一份任务表。
 ════════════════════════════════════════════ */
 
 /* 任务环（questline 的单个阶段）。主线/多环支线的路线图由若干环组成。
@@ -47,6 +45,8 @@ export interface MiscTask {
   startTime: string;
   endTime: string;
   addedAt: number;
+  miscCreatedTurn?: number; // 常规杂项重算沿用同回合配额
+  miscAdvanceTurn?: number; // 重试不能再次推进同一任务
   // ── 多环任务线（v2，全部可选；老存档无这些字段=单环扁平任务，按支线处理）──
   kind?: '主线' | '支线';   // 任务线类型；缺省/未标=支线。主线每世界通常仅一条 active
   rings?: QuestRing[];      // 环路线图（多环任务才有；单环任务可不设）
@@ -57,6 +57,7 @@ export interface MiscTask {
   prof?: boolean;           // 职业任务：仅由「世界卡·生成职业任务」按钮生成、进世界时落到面板；杂项演化只更新进度/结算，绝不新建职业任务
   locked?: boolean;         // 玩家锁定：任务链(名称/终局/环目标/奖惩/环数)全冻结，AI 只能推进环状态/补总结评级/更新 progress，绝不改动结构
   worldName?: string;       // 在哪个任务世界接的（worldScope·world 作用域）。建档时自动记；留空=乐园接的/老存档 → 视为跨世界，永不被封存
+  frozenByRecord?: string; // 仅恢复所选那次离场的内容。旧档没有记录 ID 时按世界名匹配。
   frozenAt?: number;        // 封存回合：离开该世界时未结算的任务被挪进 frozenTasks 时打的戳（同名再入选「继承」可解封）
 }
 
@@ -164,22 +165,13 @@ export interface WorldEvent {
   settleCond?: string; // 结算条件（1~3条·事件的终点）
   settledAt?: number;  // 结算时间戳（有值=已落幕，退出活跃视图但保留在流水账里）
   outcome?: 'historic' | 'derived' | 'faded';   // 三级结算：重大历史 / 派生后续 / 湮灭
-  derivedAt?: number;  // outcome='derived' 的事件被任务演化阶段消费过的标记（防重复派生）
+  derivedAt?: number;  // outcome='derived' 的事件被杂项任务维护消费过的标记（防重复派生）
   // ── P1·世界背面借鉴：可见性 / 暗流到期 / 显露递交（判定逻辑在 systems/worldEvent.ts）──
   visibility?: 'hidden' | 'trace' | 'known' | 'direct';   // 对主角叙事视角的可见性；缺省=known（老数据行为不变）。hidden 永不进正文（同 guide 占卜锚待遇）
   publicTrace?: string;  // visibility='trace' 时外界能观察到的表象（封路/异响/停业）——正文只喂这个，绝不喂内情与事件名
   knownBy?: string;      // 秘闻知情者（逗号分隔人物名）。有值=正文会被告知「其余角色不得表现出知情」
   due?: string;          // 预计结算时刻（世界时间串）。前端 isEventDue 判到期 → 演化里标 ⏰ 逼当轮结算或显式展期
-  reveal?: { state: 'pending' | 'delivered' | 'shelved'; attempts: number };   // 落幕结果的显露递交：注入正文当候选→接住=delivered；3 次没接且非 direct=shelved（编年史仍在）
-}
-
-/* 叙事长期事实（回复后由 LLM 抽取，供关键词召回）*/
-export interface NarrativeFact {
-  id: string;        // "F_1"
-  title: string;
-  text: string;
-  keywords: string[];
-  addedAt: number;
+  reveal?: { state: 'pending' | 'delivered' | 'shelved'; attempts: number };   // 落幕结果的显露递交：注入正文当候选→接住=delivered；3 次没接且非 direct=shelved（仍保留事件记录）
 }
 
 /* ── 预设条目（与主角/NPC 演化同构，可导入导出）── */
@@ -205,6 +197,17 @@ export const DEFAULT_MISC_ENTRIES: MiscPresetEntry[] =
 
 const DEFAULT_PRESET_NAME: string = (miscDefaultPreset as any).name ?? '内置·杂项演化';
 const DEFAULT_PRESET_VERSION: number | undefined = (miscDefaultPreset as any).version;
+
+// 只升级旧内置协议条目。自定义规则和逐项禁用状态保留，旧“任务独立演化”禁令不带入新请求。
+function upgradeMiscPreset(entries: MiscPresetEntry[]) {
+  return entries.map(entry => {
+    if (!entry || typeof entry.content !== 'string' ||
+        !/主角任务由独立|禁止输出任何任务指令|任务指令越权|任务不归本阶段|任务指令一条都不许有|addSmallSummary|addLargeSummary/.test(entry.content)) return entry;
+    const id = entry.identifier === 'misc-thinking-cot-v2' ? 'misc-check-v5' : entry.identifier;
+    const current = DEFAULT_MISC_ENTRIES.find(e => e.identifier === id);
+    return current ? { ...entry, identifier: id, name: current.name, content: current.content } : entry;
+  });
+}
 
 /** 把启用条目拼成 system prompt（运行时再替换 ${...} 占位符）*/
 export function buildMiscSystemPrompt(entries: MiscPresetEntry[]): string {
@@ -239,13 +242,13 @@ export function extractMiscPresetFromJson(
     }
     if (Array.isArray(data.sharedRules)) for (const r of data.sharedRules) push(r, 'sharedRules');
     if (entries.length === 0) return null;
-    return { name, version, entries };
+    return { name, version, entries: upgradeMiscPreset(entries) };
   } catch {
     return null;
   }
 }
 
-/* 拉取 /models 模型列表（杂项 miscApi 与任务演化 questApi 两套配置共用；15s 超时 abort 防挂死——网络门禁规约） */
+/* 拉取 /models 模型列表（15s 超时 abort 防挂死——网络门禁规约） */
 async function fetchModelList(api: ApiConfig): Promise<string[]> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
@@ -259,15 +262,11 @@ async function fetchModelList(api: ApiConfig): Promise<string[]> {
 
 export interface MiscSettings {
   enabled: boolean;
-  questEnabled?: boolean;   // 任务演化阶段开关（独立于杂项演化 enabled；旧档缺省时继承 enabled——见 persist merge 迁移）
+  worldEnabled?: boolean;   // 杂项内的世界维护
+  questEnabled?: boolean;   // 杂项内的任务维护
   entries: MiscPresetEntry[];
   presetName: string;
   presetVersion?: number;
-  largeEvery: number;   // 大总结周期：每 N 个杂项演化回合才产出一条大总结（聚合压缩近期小总结），其余回合只出小总结
-  // 记忆保留上限（0/缺省 = 无限）：担心存档体积时设正数=只保留最近 N 条（仅影响存储/召回候选，不影响每回合注入）
-  factCap?: number;    // 长期事实上限
-  smallCap?: number;   // 小总结上限
-  largeCap?: number;   // 大总结上限
   questInjectEnabled?: boolean;  // 是否把当前任务(主线重/支线轻)注入正文上下文（默认开）
   questSideCap?: number;         // 注入正文的支线条数上限（相关性排序后封顶，默认 3）
   // ── 任务闸门（questGuard·AI 侧护栏；玩家 ✏️ 编辑/手动生成不受限）──
@@ -277,19 +276,15 @@ export interface MiscSettings {
   // ── 环推进闸门（questAdvanceGate·治"部分完成就乱推进度/跳阶段/整条报完成"；见 questGuard.ts）──
   questAdvanceGate?: boolean;    // 确定性推进闸（默认开）：ringAdvance 须附正文原句 evidence（逐字核验）+ 每轮每任务最多一种环操作 + 跨环限幅 + 环状态单向 + 强制环未全达成时驳回整条成功结算
   questRingJumpMax?: number;     // 每轮每任务最多把几个环翻成 done/skipped（0=不限，默认 1）——跨越多环要分轮补账
-  questAdvanceReview?: boolean;  // 推进二次复核（默认开）：推进/跳环/整条结算指令落库前，再调一次任务 API 当"复核裁判"逐要件核验正文证据，未过的剔除（仅 AI 试图推进的回合才多这一次调用）
 }
 
 const DEFAULT_SETTINGS: MiscSettings = {
   enabled: false,
-  questEnabled: false,
+  worldEnabled: true,
+  questEnabled: true,
   entries: DEFAULT_MISC_ENTRIES,
   presetName: DEFAULT_PRESET_NAME,
   presetVersion: DEFAULT_PRESET_VERSION,
-  largeEvery: 6,
-  factCap: 0,    // 0 = 长期事实不限数量
-  smallCap: 0,   // 0 = 小总结不限数量
-  largeCap: 0,   // 0 = 大总结不限数量
   questInjectEnabled: true,
   questSideCap: 3,
   questGuardLock: true,
@@ -297,14 +292,57 @@ const DEFAULT_SETTINGS: MiscSettings = {
   questNewPerRound: 1,
   questAdvanceGate: true,
   questRingJumpMax: 1,
-  questAdvanceReview: true,
 };
 
+// 首次升级才合并两个开关。两者都关闭时保持关闭，玩家重新启用后可同时维护世界和任务。
+export function migrateMiscSettings(raw: unknown) {
+  const value = cleanMiscSettings(raw);
+  delete value.questAdvanceReview;
+  if (Array.isArray(value.entries)) value.entries = upgradeMiscPreset(value.entries);
+  if (typeof value.worldEnabled === 'boolean' || (value.enabled === undefined && value.questEnabled === undefined)) return value;
+  const world = value.enabled === true;
+  const tasks = value.questEnabled === undefined ? world : value.questEnabled === true;
+  return { ...value, enabled: world || tasks, worldEnabled: world || !tasks, questEnabled: tasks || !world };
+}
+
+// 优先保留用户已绑定的路由和原来的杂项专用配置，只有确实独立启用的旧任务接口可作迁移来源。
+export function migrateMiscApi(raw: unknown, bound: boolean): { miscApi?: ApiConfig; miscUseSharedApi?: false } {
+  if (!raw || typeof raw !== 'object' || bound) return {};
+  const old = raw as { miscApi?: ApiConfig; miscUseSharedApi?: boolean; questApi?: ApiConfig; questUseSharedApi?: boolean };
+  const prior = old.miscApi, task = old.questApi;
+  if (old.questUseSharedApi !== false || !task ||
+      [task.baseUrl, task.apiKey, task.modelId].some(v => typeof v !== 'string' || !v.trim())) return {};
+  if (prior?.apiKey || (prior?.baseUrl && prior.baseUrl !== 'https://api.openai.com/v1') ||
+      (prior?.modelId && prior.modelId !== 'gpt-4o')) return {};
+  return { miscApi: { ...task }, miscUseSharedApi: false };
+}
+
+function migrateMiscState(raw: unknown) {
+  const value: Record<string, unknown> = migrateMiscData(raw);
+  for (const key of ['questApi', 'questUseSharedApi', 'questAvailableModels', 'questModelsLoading', 'questModelsError']) delete value[key];
+  return value;
+}
+
+// 旧档中已写入的剧情线索跟随本局进度及回退点，仍可在剧情记忆中编辑。
+export interface StoryThread {
+  id: string;
+  title: string;
+  state: string;
+  expect?: string;
+  subject?: string;
+  note?: string;
+  time?: string;
+  world?: string;
+  touched?: number;
+}
+
 interface MiscState {
+  storyThreads: StoryThread[];
+  archivedNotes: string[];
   tasks: MiscTask[];
   archivedTasks: ArchivedTask[];   // 已结算任务（完成/失败/放弃），移出进行中列表
   /* 封存任务（worldScope·world 作用域）：离开某任务世界时，属于它的**未结算**任务整体挪到这里。
-     ⚠ 为什么物理挪走而不是"读时过滤"：tasks 的读取点散布在正文注入/演化快照/面板/结算/参谋等十来处，
+     ⚠ 为什么物理挪走而不是"读时过滤"：tasks 的读取点散布在正文注入/演化快照/面板/结算等多处，
        靠每处记得加过滤条件必然会漏（本轮就先漏过一次历的过滤）。挪出数组 ⇒ 所有既有读取点自动生效、零遗漏。
      ⚠ 封存 ≠ 删除（铁律「库房只存不删」）：同名世界再入并选「继承」即 thaw 回 tasks；面板也能翻到。 */
   frozenTasks: MiscTask[];
@@ -312,11 +350,10 @@ interface MiscState {
   worldEvents: WorldEvent[];
   rumors: Rumor[];        // 📢 传闻流变（真相/流传/偏差三分·world 作用域·见 systems/rumor.ts）
   economy: Economy | null;  // 💰 本世界经济气候（world 作用域·物价指数由前端按公式推进·见 systems/economy.ts）
-  smallSummaries: string[];
-  largeSummaries: string[];
-  summaryRound: number;   // 杂项演化已运行的回合计数（用于大总结周期判断，持久化）
+  storyMemory: StoryMemory;
+  worldRevision: number;
+  mvuRepaired?: { turn: number; id: number };
   turnCount: number;      // 本存档**累计总回合数**（持久化）：每次玩家发送 +1，跨任务世界/刷新/读档都不归零（进入世界会清空对话，故不能再用"对话里的用户消息数"当回合数）
-  narrativeFacts: NarrativeFact[];
   weather: string;
   weatherFxCss: string;   // AI 为奇异天气生成的纯 CSS 顶栏特效（已 sanitize）
   weatherFxKey: string;   // 该 CSS 对应的天气串（按天气缓存；与当前天气失配则不用）
@@ -335,12 +372,6 @@ interface MiscState {
   miscAvailableModels: string[];
   miscModelsLoading: boolean;
   miscModelsError: string;
-  // ── 任务演化（独立阶段）的接口配置：featureKey='quest' 路由留空时回退到这里 ──
-  questApi: ApiConfig;
-  questUseSharedApi: boolean;
-  questAvailableModels: string[];
-  questModelsLoading: boolean;
-  questModelsError: string;
 
   upsertTask: (t: MiscTask) => void;
   updateTask: (id: string, patch: Partial<MiscTask>) => void;
@@ -352,9 +383,9 @@ interface MiscState {
   advanceRing: (id: string, done?: { summary?: string; rating?: string }) => void;   // 推进：当前 active 环→done（并记下该环行为总结/评级）、下一 planned 环→active，同步顶层快照
   clearArchivedTasks: () => void;
   /** 🌍 离开任务世界：把属于它的未结算任务挪进 frozenTasks。返回封存条数。 */
-  freezeTasksOfWorld: (worldName: string, turn: number) => number;
+  freezeTasksOfWorld: (worldName: string, turn: number, recordId?: string) => number;
   /** 同名世界再入选「继承」：把封存的挪回进行中。返回解封条数。 */
-  thawTasksOfWorld: (worldName: string) => number;
+  thawTasksOfWorld: (worldName: string, recordId?: string) => number;
   /** 玩家在面板上手动捞回单条封存任务。 */
   unfreezeTask: (id: string) => void;
   clearFrozenTasks: () => void;
@@ -365,7 +396,7 @@ interface MiscState {
   removeWorldEvent: (id: string) => void;
   appendEventChain: (id: string, node: { date?: string; text: string }) => void;   // 事件脉络只追加，绝不覆盖
   settleWorldEvent: (id: string, outcome: 'historic' | 'derived' | 'faded', summary?: string) => void;
-  markEventDerived: (id: string) => void;   // 派生支线已被任务演化消费（防重复派生）
+  markEventDerived: (id: string) => void;   // 派生支线已登记（防重复派生）
   // ── 传闻（systems/rumor.ts 是算法，这里只是哑 reducer）──
   addRumor: (r: { name: string; impact?: string; scope?: string; node?: Partial<RumorNode> }) => string;
   appendRumorNode: (id: string, node: Partial<RumorNode>) => void;   // 只 append 新 seq，绝不覆盖旧节点
@@ -375,18 +406,12 @@ interface MiscState {
   // ── 经济（systems/economy.ts 是算法，这里只是哑存储）──
   setEconomy: (e: Economy | null) => void;
   patchEconomy: (patch: Partial<Economy>) => void;
-  pushSmall: (s: string) => void;
-  pushLarge: (s: string) => void;
-  removeSmall: (index: number) => void;   // 按原始数组下标删除一条小总结（玩家在记忆面板手动清理重复/误产条目）
-  removeLarge: (index: number) => void;   // 按原始数组下标删除一条大总结
-  bumpSummaryRound: () => number;   // +1 并返回新值
+  setStoryMemory: (memory: StoryMemory) => void;
+  bumpWorldRevision: () => void;
   setTurnCount: (n: number) => void;   // 设置累计总回合数（持久化）
-  addNarrativeFacts: (items: { title: string; text: string; keywords: string[] }[]) => void;
-  removeNarrativeFact: (id: string) => void;
-  clearNarrativeFacts: () => void;
   setWeather: (w: string) => void;
   setWeatherFx: (key: string, css: string) => void;
-  setTime: (patch: { paradiseTime?: string; worldTime?: string; worldName?: string }) => void;
+  setTime: (patch: { paradiseTime?: string; worldTime?: string; worldName?: string }, explicitEntry?: boolean) => void;
   setWorldTier: (tier: string) => void;   // 进入新世界时锁定本世界难度/阶位
   setTruths: (list: string[]) => void;    // 覆盖式更新已确立真相清单（裁剪至 12 条·去空白）
   setContractors: (count: number, note?: string) => void;   // 更新本世界其他契约者人口（数量/分布）
@@ -405,9 +430,6 @@ interface MiscState {
   setMiscApi: (patch: Partial<ApiConfig>) => void;
   setMiscUseSharedApi: (v: boolean) => void;
   fetchMiscModels: () => Promise<void>;
-  setQuestApi: (patch: Partial<ApiConfig>) => void;
-  setQuestUseSharedApi: (v: boolean) => void;
-  fetchQuestModels: () => Promise<void>;
 }
 
 export const useMisc = create<MiscState>()(
@@ -420,11 +442,10 @@ export const useMisc = create<MiscState>()(
       worldEvents: [],
       rumors: [],
       economy: null,
-      smallSummaries: [],
-      largeSummaries: [],
-      summaryRound: 0,
+      storyMemory: emptyStory(),
+      storyThreads: [], archivedNotes: [],
+      worldRevision: 0,
       turnCount: 0,
-      narrativeFacts: [],
       weather: '',
       weatherFxCss: '',
       weatherFxKey: '',
@@ -446,14 +467,6 @@ export const useMisc = create<MiscState>()(
       miscAvailableModels: [],
       miscModelsLoading: false,
       miscModelsError: '',
-      questApi: {
-        baseUrl: 'https://api.openai.com/v1', apiKey: '', modelId: 'gpt-4o',
-        temperature: 0.6, maxTokens: 4096, topP: 1,
-      },
-      questUseSharedApi: true,
-      questAvailableModels: [],
-      questModelsLoading: false,
-      questModelsError: '',
 
       upsertTask: (t) =>
         set((s) => {
@@ -504,14 +517,14 @@ export const useMisc = create<MiscState>()(
       addProfQuests: (items) =>
         set((s) => {
           if (!Array.isArray(items) || !items.length) return s;
-          // 分配不与现有(含归档)撞号的新 id
-          const nums = [...s.tasks, ...s.archivedTasks].map((t) => Number(/^T_(\d+)$/.exec(t.id)?.[1])).filter((x) => Number.isFinite(x));
+          // 继承时封存任务会重新进入面板，也要保留它们的编号。
+          const nums = [...s.tasks, ...s.archivedTasks, ...s.frozenTasks].map((t) => Number(/^T_(\d+)$/.exec(t.id)?.[1])).filter((x) => Number.isFinite(x));
           let n = nums.length ? Math.max(...nums) : 0;
           const now = Date.now();
           const add = items.filter((it) => it && String(it.name || '').trim()).map((it) => ({
             id: `T_${++n}`, name: String(it.name).trim(), desc: String(it.desc || '').trim(),
             reward: String(it.reward || '').trim(), penalty: '', status: '进行中',
-            startTime: '', endTime: '', addedAt: now, kind: '支线' as const, prof: true,
+            startTime: '', endTime: '', addedAt: now, kind: '支线' as const, prof: true, worldName: s.worldName,
           }));
           return add.length ? { tasks: [...s.tasks, ...add] } : s;
         }),
@@ -563,7 +576,7 @@ export const useMisc = create<MiscState>()(
 
       /* 🌍 离开任务世界：把属于它的**未结算**任务整体挪进 frozenTasks（= 退出所有读取点，但数据仍在）。
          乐园接的任务（worldName 空）与老存档任务一律不动——宁可多留，绝不把玩家的任务弄没。 */
-      freezeTasksOfWorld: (worldName, turn) => {
+      freezeTasksOfWorld: (worldName, turn, recordId) => {
         const wn = String(worldName || '').trim();
         if (!wn || isHomeWorld(wn)) return 0;
         let moved = 0;
@@ -571,7 +584,7 @@ export const useMisc = create<MiscState>()(
           const stay: MiscTask[] = [];
           const frozen: MiscTask[] = [];
           for (const t of s.tasks) {
-            if (t.worldName && sameWorld(t.worldName, wn)) { frozen.push({ ...t, frozenAt: turn }); moved++; }
+            if (t.worldName && sameWorld(t.worldName, wn)) { frozen.push({ ...t, frozenAt: turn, frozenByRecord: recordId }); moved++; }
             else stay.push(t);
           }
           return moved ? { tasks: stay, frozenTasks: [...s.frozenTasks, ...frozen] } : s;
@@ -580,7 +593,7 @@ export const useMisc = create<MiscState>()(
       },
 
       /* 同名世界再入并选「继承」：把封存的任务原样挪回进行中（清掉 frozenAt）。 */
-      thawTasksOfWorld: (worldName) => {
+      thawTasksOfWorld: (worldName, recordId) => {
         const wn = String(worldName || '').trim();
         if (!wn) return 0;
         let moved = 0;
@@ -588,7 +601,10 @@ export const useMisc = create<MiscState>()(
           const back: MiscTask[] = [];
           const keep: MiscTask[] = [];
           for (const t of s.frozenTasks) {
-            if (t.worldName && sameWorld(t.worldName, wn)) { const { frozenAt: _drop, ...rest } = t; back.push(rest); moved++; }
+            if (sameWorld(t.worldName, wn) && (!recordId || !t.frozenByRecord || t.frozenByRecord === recordId)) {
+              const { frozenAt: _drop, frozenByRecord: _owner, ...rest } = t;
+              back.push(rest); moved++;
+            }
             else keep.push(t);
           }
           return moved ? { tasks: [...s.tasks, ...back], frozenTasks: keep } : s;
@@ -600,15 +616,16 @@ export const useMisc = create<MiscState>()(
       unfreezeTask: (id) => set((s) => {
         const t = s.frozenTasks.find((x) => x.id === id);
         if (!t) return s;
-        const { frozenAt: _drop, ...rest } = t;
+        const { frozenAt: _drop, frozenByRecord: _owner, ...rest } = t;
         return { tasks: [...s.tasks, rest], frozenTasks: s.frozenTasks.filter((x) => x.id !== id) };
       }),
 
       clearFrozenTasks: () => set({ frozenTasks: [] }),
       markWorldSettled: () => set({ lastWorldSettleAt: Date.now() }),
       nextTaskId: () => {
-        // 进行中 + 已归档的编号都算"已占用"，避免复用完成任务的编号
-        const all = [...get().tasks, ...get().archivedTasks];
+        // 同名世界再次进入时可以解封，封存中的任务同样占用编号。
+        const { tasks, archivedTasks, frozenTasks } = get();
+        const all = [...tasks, ...archivedTasks, ...(frozenTasks ?? [])];
         const nums = all.map((t) => Number(/^T_(\d+)$/.exec(t.id)?.[1])).filter((n) => Number.isFinite(n));
         return `T_${nums.length ? Math.max(...nums) + 1 : 1}`;
       },
@@ -688,33 +705,19 @@ export const useMisc = create<MiscState>()(
         set((s) => ({ worldEvents: s.worldEvents.map((w) => (w.id === id ? { ...w, ...patch } : w)) })),
       removeWorldEvent: (id) => set((s) => ({ worldEvents: s.worldEvents.filter((w) => w.id !== id) })),
 
-      pushSmall: (str) => set((s) => { const arr = [...s.smallSummaries, str]; const cap = s.settings.smallCap ?? 0; return { smallSummaries: cap > 0 ? arr.slice(-cap) : arr }; }),   // 默认不限；smallCap>0 时保留最近 N 条
-      pushLarge: (str) => set((s) => { const arr = [...s.largeSummaries, str]; const cap = s.settings.largeCap ?? 0; return { largeSummaries: cap > 0 ? arr.slice(-cap) : arr }; }),   // 默认不限；largeCap>0 时保留最近 N 条
-      removeSmall: (i) => set((s) => ({ smallSummaries: s.smallSummaries.filter((_, idx) => idx !== i) })),   // 按下标删；总结是无 id 的字符串数组，只能按位置删（不按内容，避免误删重复文本的所有条目）
-      removeLarge: (i) => set((s) => ({ largeSummaries: s.largeSummaries.filter((_, idx) => idx !== i) })),
-      bumpSummaryRound: () => { const n = get().summaryRound + 1; set({ summaryRound: n }); return n; },
+      setStoryMemory: (storyMemory) => set({ storyMemory }),
+      bumpWorldRevision: () => set(s => ({ worldRevision:s.worldRevision + 1 })),
       setTurnCount: (n) => set({ turnCount: Math.max(0, Math.floor(n) || 0) }),
-      addNarrativeFacts: (items) =>
-        set((s) => {
-          let max = s.narrativeFacts.reduce((m, f) => Math.max(m, Number(/^F_(\d+)$/.exec(f.id)?.[1]) || 0), 0);
-          const add = items
-            .filter((it) => it.text && it.text.trim())
-            .map((it) => ({ id: `F_${++max}`, title: (it.title || it.text.slice(0, 14)).trim(), text: it.text.trim(), keywords: it.keywords ?? [], addedAt: Date.now() }));
-          const arr = [...s.narrativeFacts, ...add];
-          const cap = s.settings.factCap ?? 0;   // 默认 0=不限（旧版固定 300，已取消）；factCap>0 时保留最近 N 条
-          return { narrativeFacts: cap > 0 ? arr.slice(-cap) : arr };
-        }),
-      removeNarrativeFact: (id) => set((s) => ({ narrativeFacts: s.narrativeFacts.filter((f) => f.id !== id) })),
-      clearNarrativeFacts: () => set({ narrativeFacts: [] }),
       setWeather: (w) => set({ weather: w }),
       setWeatherFx: (key, css) => set({ weatherFxKey: key, weatherFxCss: css }),
-      setTime: (patch) => set((s) => {
+      setTime: (patch, explicitEntry = false) => set((s) => {
         // 真·进入新任务世界 → 打结算边界戳（比 App 的 enteredNewWorld 更早、同回合生效）：此后完成的任务才算"本世界"。
         // ⚠只在"从乐园/枢纽(或空态) 切到 任务世界"时才算进新世界；**任务世界内部子地点漂移（甲铁城→甲铁城·金刚郭）不重置边界**——
         // 否则会把边界推到已完成主线之后，导致结算漏掉已完成主线（用户实测："结算不识别已完成主线"）。
         const newIsWorld = patch.worldName != null && patch.worldName !== s.worldName && !/轮回乐园|专属房间|主神空间/.test(patch.worldName);
         const oldIsHubOrEmpty = !s.worldName || /轮回乐园|专属房间|主神空间/.test(s.worldName);
-        const changedToNew = newIsWorld && oldIsHubOrEmpty;
+        // 玩家选卡明确入场时，即使从另一个任务世界直接来，也要建立新的结算边界。
+        const changedToNew = explicitEntry || (newIsWorld && oldIsHubOrEmpty);
         return {
           paradiseTime: patch.paradiseTime ?? s.paradiseTime,
           worldTime: patch.worldTime ?? s.worldTime,
@@ -732,7 +735,7 @@ export const useMisc = create<MiscState>()(
       setLocalCurrencyName: (name) => set({ localCurrencyName: (name ?? '').trim().slice(0, 16) }),
       adjustLocalCurrency: (delta) => set((s) => ({ localCurrency: Math.max(0, s.localCurrency + (Number(delta) || 0)) })),
       setLocalCurrency: (n) => set({ localCurrency: Math.max(0, Number(n) || 0) }),
-      clearMisc: () => set({ tasks: [], archivedTasks: [], frozenTasks: [], lastWorldSettleAt: 0, worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0, worldEvents: [], rumors: [], economy: null, smallSummaries: [], largeSummaries: [], summaryRound: 0, turnCount: 0 }),
+      clearMisc: () => set({ mvuRepaired: undefined, storyThreads: [], archivedNotes: [], truths: [], storyMemory: emptyStory(), tasks: [], archivedTasks: [], frozenTasks: [], lastWorldSettleAt: 0, worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0, worldEvents: [], rumors: [], economy: null, worldRevision: 0, turnCount: 0 }),
 
       setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
       setPresetEntries: (entries, name, version) =>
@@ -759,50 +762,29 @@ export const useMisc = create<MiscState>()(
           set({ miscModelsError: e.message ?? '请求失败', miscModelsLoading: false });
         }
       },
-      setQuestApi: (patch) => set((s) => ({ questApi: { ...s.questApi, ...patch } })),
-      setQuestUseSharedApi: (v) => set({ questUseSharedApi: v }),
-      fetchQuestModels: async () => {
-        const s = get();
-        const api = s.questUseSharedApi
-          ? (() => { const ss = useSettings.getState(); return ss.textUseSharedApi ? ss.api : ss.textApi; })()
-          : s.questApi;
-        if (!api.baseUrl || !api.apiKey) { set({ questModelsError: '请先填写 API 地址和 Key' }); return; }
-        set({ questModelsLoading: true, questModelsError: '' });
-        try {
-          set({ questAvailableModels: await fetchModelList(api), questModelsLoading: false });
-        } catch (e: any) {
-          set({ questModelsError: e.message ?? '请求失败', questModelsLoading: false });
-        }
-      },
     }),
     {
       name: 'drpg-misc',
       storage: lzStorage(),   // ★压缩存：长期事实可累积数千条，裸 JSON 会把 localStorage 整域配额顶满（改API/存记忆/读档回退全报 quota）
       merge: (persisted: any, current) => ({
         ...current,
-        ...persisted,
+        ...migrateMiscState(persisted),
         settings: {
           ...DEFAULT_SETTINGS,
-          ...(persisted?.settings ?? {}),
+          ...migrateMiscSettings(persisted?.settings),
           // 强制覆盖（仿正文世界书的 builtin 重载）：预设条目每次加载都刷成最新内置默认，
           // 用户无需手动「恢复默认」就拿到内置更新。代价＝UI 里对预设条目的手改/导入只当次会话有效、
           // 不跨刷新保留；要长期改预设请改 src/data/miscDefaultPreset.json 或代码注入的 *_RULE。
           entries: DEFAULT_MISC_ENTRIES,
           presetName: DEFAULT_PRESET_NAME,
           presetVersion: DEFAULT_PRESET_VERSION,
-          // 迁移：任务演化拆分前的旧档没有 questEnabled → 继承杂项演化的 enabled（原先任务就是跟着杂项演化跑的，行为无缝）
-          questEnabled: persisted?.settings?.questEnabled ?? persisted?.settings?.enabled ?? DEFAULT_SETTINGS.questEnabled,
         },
         miscApi: { ...current.miscApi, ...(persisted?.miscApi ?? {}) },
         miscUseSharedApi: persisted?.miscUseSharedApi ?? current.miscUseSharedApi,
         miscAvailableModels: [],
         miscModelsLoading: false,
         miscModelsError: '',
-        questApi: { ...current.questApi, ...(persisted?.questApi ?? {}) },
-        questUseSharedApi: persisted?.questUseSharedApi ?? current.questUseSharedApi,
-        questAvailableModels: [],
-        questModelsLoading: false,
-        questModelsError: '',
+        ...(persisted?.questUseSharedApi === false ? migrateMiscApi(persisted, !!useSettings.getState().apiRoutes?.misc?.length) : {}),
       }),
     },
   ),

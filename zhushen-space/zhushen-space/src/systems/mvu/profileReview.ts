@@ -1,0 +1,80 @@
+import type { profileFields } from './hero';
+
+// 从本轮行动前的快照提取缺项。重 Roll 复用这份快照，不能读取已经结算的角色。
+type Row = Record<string, unknown>;
+// 与可写档案一一对应。头衔、排名只在明确授予时记录，不当作必缺资料。
+const heroFields = {
+  身份: true, 职业: true, 原职业: true, 所属乐园: true, 契约者编号: true, 烙印等级: true,
+  性别: true, 种族: true, 外貌基底: true, 体型: true, 性格: true, 背景: true,
+  种族详情: true, 性格详情: true, 生图提示词: true, 头衔: false, 竞技场排名: false,
+} as const satisfies Record<keyof typeof profileFields, boolean>;
+const requiredHeroFields = Object.entries(heroFields).filter(([, required]) => required).map(([key]) => key);
+const common = ['阶位', '生物强度', '形态', '外观', '常驻外貌', '外貌详情', '性格', '当前动机', '短期目标', '背景', '生图标签'];
+const npcFields = ['职业', '性别', '年龄', ...common, '对主角称呼', '长期目标'];
+const anchors = ['自述', '范例台词', '原则底线'];
+const isRow = (value: unknown): value is Row => !!value && typeof value === 'object' && !Array.isArray(value);
+
+const creationSummary = (value: unknown): value is string =>
+  typeof value === 'string' && value.startsWith('【开局设定】') && !value.includes('【补充背景】');
+
+function missingFields(row: Row, keys: string[], locks = row._锁定) {
+  const locked = Array.isArray(locks) ? locks : [];
+  return keys.filter(key => {
+    const value = row[key];
+    return typeof value === 'string' && !value.trim() && !locked.includes(key);
+  });
+}
+
+export function heroReviewGaps(data: Row) {
+  const main = isRow(data.主角档案) ? data.主角档案 : {};
+  const missing = missingFields(main, requiredHeroFields);
+  const actor = isRow(data.主角) ? missingFields(data.主角, ['外观', '状态'], main._主角锁定) : [];
+  const summary = creationSummary(main.背景) && !(Array.isArray(main._锁定) && main._锁定.includes('背景'));
+  return { missing, actor, summary };
+}
+
+/** 仅列字段名与可信路径，避免把姓名、台词等自由文本再拼成指令。只限制提示长度，不截断变量表。 */
+export function profileReview(data: Row): string {
+  const { missing, actor, summary } = heroReviewGaps(data);
+  let list = missing.length ? '/主角档案 缺' + missing.join('、') : '';
+  const append = (entry: string) => { list += (list ? '。' : '') + entry; };
+  for (const key of actor) append('/主角/' + key + ' 未填');
+  const turn = isRow(data.杂项) ? data.杂项._累计回合 : undefined;
+  const opening = (turn === 0 || turn === 1) && isRow(data.主角档案);
+  if (opening) append('开局沿用创角资料和随行者编号，逐项核对，勿重发物品、天赋或属性');
+  if (missing.includes('职业')) append('职业仅写当前已获得的职业');
+  if (missing.includes('原职业')) append('原职业只写入园前的工作');
+  if (summary) append('/主角档案/背景 仅补确知的出身经历，系统保留创角摘要');
+  else if (missing.includes('背景')) append('背景写已知出身和经历');
+  if (list) append((opening ? '无依据不填' : '后续仅补缺和确有变化的字段') + '，锁定不改，禁止编造');
+  groups: for (const group of ['在场NPC', '宠物']) {
+    const roster = data[group];
+    if (!isRow(roster)) continue;
+    // buildCast 已将点名人物排在前面。离场待召回的人物不参与当场补档。
+    for (const [id, row] of Object.entries(roster)) {
+      if (!/^[CG]\d{1,12}$/.test(id) || !isRow(row) || row.在场 !== true) continue;
+      const keys = group === '宠物' ? common : [...npcFields];
+      if (group === '在场NPC' && typeof row.背景 === 'string' && row.背景.trim()) {
+        keys.push(...anchors);
+        if (row._已有小传 === false && anchors.every(key => typeof row[key] === 'string' && row[key].trim())) keys.push('新增小传');
+      }
+      const locked = Array.isArray(row._锁定) ? row._锁定 : [];
+      const extra = row.附加信息;
+      const positions = !isRow(extra) || locked.includes('附加信息') ? [] :
+        ['位置', '种族', '所属势力'].filter(key => extra[key] === '' && !locked.includes('附加信息/' + key));
+      const missing = [missingFields(row, keys).join('、'), ...positions.map(key => '附加信息/' + key)].filter(Boolean).join('、');
+      const tables = ['技能', '天赋', '背包'].filter(key =>
+        isRow(row[key]) && !Object.keys(row[key]).length && !locked.includes(key) &&
+        !locked.includes(key === '背包' ? '新增物品' : '新增' + key) && !(key === '背包' && row._已发初始装备));
+      if (!missing && !tables.length) continue;
+      const entry = '/' + (group === '在场NPC' ? 'NPC' : group) + '/' + id + (missing ? ' 缺' + missing : '') +
+        (tables.length ? ' 尚无' + tables.join('、') : '');
+      if (list.length + entry.length > 430) {
+        append('其余在场人物与宠物按变量表逐一核对');
+        break groups;
+      }
+      append(entry);
+    }
+  }
+  return list ? '行动前档案缺项，优先核对本轮互动者。' + list + '。只补本轮已知项，文字逐项 replace，技能、天赋、背包分别向本人新增技能、新增天赋、新增物品数组末尾 insert。未知留空。' : '';
+}

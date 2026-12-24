@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="176" height="184" viewBox="0 0 176 184" fill="none" stroke="#f3b969" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <path id="petal" d="M0-7Q-9-15 0-24Q9-15 0-7ZM0-13V-20" fill="#d84948" fill-opacity=".45"/>
+    <g id="rose"><use href="#petal" transform="rotate(0.00)"/>
+    <use href="#petal" transform="rotate(30.00)"/>
+    <use href="#petal" transform="rotate(60.00)"/>
+    <use href="#petal" transform="rotate(90.00)"/>
+    <use href="#petal" transform="rotate(120.00)"/>
+    <use href="#petal" transform="rotate(150.00)"/>
+    <use href="#petal" transform="rotate(180.00)"/>
+    <use href="#petal" transform="rotate(210.00)"/>
+    <use href="#petal" transform="rotate(240.00)"/>
+    <use href="#petal" transform="rotate(270.00)"/>
+    <use href="#petal" transform="rotate(300.00)"/>
+    <use href="#petal" transform="rotate(330.00)"/>
+      <circle r="5" fill="#ffbe4a"/><circle r="26" stroke-width="1.8"/>
+      <circle r="29" stroke-width="1.3" stroke-dasharray="1 4.06"/>
+    </g>
+    <g id="arch">
+      <path d="M0 0Q-42 30-41 69V106L0 135 41 106V69Q42 30 0 0ZM0 9Q-35 34-34 68V98L0 123 34 98V68Q35 34 0 9Z"/>
+      <use href="#rose" transform="translate(0 58) scale(.91)"/>
+      <path d="M-32 63Q-26 86-18 83V106M32 63Q26 86 18 83V106M-9 85V111M9 85V111M0 90V115M0 13V26M-10 26 0 17 10 26"/>
+      <path d="M-41 108V155M41 108V155M0 129V169M-34 116V137M34 116V137" stroke-width=".75"/>
+    </g>
+  </defs>
+  <g opacity="0.18">
+    <use href="#arch" transform="translate(0 -21) rotate(0) scale(1)"/>
+    <use href="#arch" transform="translate(0 163) rotate(0) scale(1)"/>
+    <use href="#arch" transform="translate(88 -113) rotate(0) scale(1)"/>
+    <use href="#arch" transform="translate(88 71) rotate(0) scale(1)"/>
+    <use href="#arch" transform="translate(176 -21) rotate(0) scale(1)"/>
+    <use href="#arch" transform="translate(176 163) rotate(0) scale(1)"/>
+    <path d="M44 0V184M132 0V184" stroke-width="1.5" stroke="#ad4939"/>
+    <path d="M44 40 51 53 44 65 37 53ZM132 116 139 129 132 142 125 129Z" fill="#d98739"/>
+  </g>
+</svg>

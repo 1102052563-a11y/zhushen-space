@@ -1,3 +1,5 @@
+import GameGlyph from './GameGlyph';
+import { NpcGlyph } from './NpcVisuals';
 import { useState, useEffect } from 'react';
 import { useItems } from '../store/itemStore';
 
@@ -52,24 +54,23 @@ export default function PetCultivateModal({ open, pet, loading, result, error, o
   const narrative = narrativeOnly(result);
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6">
-      <div className="w-full max-w-2xl max-h-[92vh] flex flex-col bg-panel border border-edge rounded-xl shadow-2xl overflow-hidden">
-        {/* 头 */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-edge">
-          <div>
-            <div className="text-base font-semibold text-slate-100">🌱 培养 · {pet.name}</div>
-            <div className="text-xs text-dim mt-0.5">
-              {pet.npcTag || '宠物'}{pet.realm ? ` · ${pet.realm.split(/[·|]/)[0]}` : ''}{pet.bodyType ? ` · ${pet.bodyType}` : ''} —— 投入材料 + 填写方向，AI 据合理性给出提升，可反复重掷
-            </div>
+    <div className="nd-float fixed inset-0 z-[120] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6">
+      <div className="nd-cultivate" role="dialog" aria-label="宠物培养" aria-modal="true">
+        <header className="nr-header">
+          <span className="nr-medallion"><NpcGlyph name="grow" size={24}/></span>
+          <div className="flex-1 min-w-0">
+            <h2 className="truncate">培养 · {pet.name}</h2>
+            <p className="nr-meta">{[pet.npcTag || '宠物', pet.realm?.split(/[·|]/)[0], pet.bodyType].filter(Boolean).join(' · ')}</p>
           </div>
-          <button onClick={onClose} className="text-dim hover:text-slate-200 text-xl leading-none px-2" title="关闭（Esc）">×</button>
-        </div>
+          <button onClick={onClose} className="nr-close" title="关闭（Esc）" aria-label="关闭培养"><GameGlyph name="close"/></button>
+        </header>
 
         {/* 体 */}
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
           {/* 材料 */}
           <div>
-            <div className="text-sm font-mono text-god/70 uppercase tracking-widest mb-2">投入材料（读取储存空间 · 采纳时消耗）</div>
+            <h3>投入材料 <span aria-live="polite">已选 {materials.reduce((sum, m) => sum + m.qty, 0)} 件</span></h3>
+            <p className="text-dim text-xs mb-3">材料可以留空，仅在采纳结果时消耗。</p>
             {pickable.length === 0 ? (
               <div className="text-xs text-dim px-2 py-3 border border-edge rounded-lg bg-void/40">储存空间暂无可投入的物品（可不投材料，仅凭培养方向）。</div>
             ) : (
@@ -84,9 +85,9 @@ export default function PetCultivateModal({ open, pet, loading, result, error, o
                         <span className="text-[11px] text-dim ml-1">{it.gradeDesc} · {it.category} · 持有{max}</span>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
-                        <button disabled={loading || sel <= 0} onClick={() => setQ(it.id, sel - 1, max)} className="w-6 h-6 rounded border border-edge text-dim hover:text-slate-200 disabled:opacity-30">−</button>
+                        <button disabled={loading || sel <= 0} aria-label={'减少' + it.name} onClick={() => setQ(it.id, sel - 1, max)} className="w-6 h-6 rounded border border-edge text-dim hover:text-slate-200 disabled:opacity-30">−</button>
                         <span className="w-6 text-center text-sm font-mono text-slate-200">{sel}</span>
-                        <button disabled={loading || sel >= max} onClick={() => setQ(it.id, sel + 1, max)} className="w-6 h-6 rounded border border-edge text-dim hover:text-slate-200 disabled:opacity-30">＋</button>
+                        <button disabled={loading || sel >= max} aria-label={'增加' + it.name} onClick={() => setQ(it.id, sel + 1, max)} className="w-6 h-6 rounded border border-edge text-dim hover:text-slate-200 disabled:opacity-30">＋</button>
                       </div>
                     </div>
                   );
@@ -97,11 +98,11 @@ export default function PetCultivateModal({ open, pet, loading, result, error, o
 
           {/* 方向 */}
           <div>
-            <div className="text-sm font-mono text-god/70 uppercase tracking-widest mb-2">培养方向（提示词）</div>
+            <h3>培养方向</h3>
             <textarea
-              value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={loading} spellCheck={false}
+              aria-label="培养方向" value={prompt} onChange={(e) => setPrompt(e.target.value)} disabled={loading} spellCheck={false}
               placeholder="例如：用这些灵材温养它的血脉，侧重强化体质与爪牙之力；或：教它一门御风的技能……（可留空，AI 按材料与常理给合理提升）"
-              className="w-full min-h-[80px] px-3 py-2 bg-black/30 border border-edge rounded-md text-sm text-slate-200 placeholder:text-dim/40 leading-relaxed resize-y focus:border-god/50 focus:outline-none disabled:opacity-60"
+              className="w-full min-h-[80px] px-3 py-2 bg-void/60 border border-edge rounded-md text-sm text-slate-200 placeholder:text-dim/40 leading-relaxed resize-y focus:border-god/50 focus:outline-none disabled:opacity-60"
             />
           </div>
 
@@ -124,17 +125,13 @@ export default function PetCultivateModal({ open, pet, loading, result, error, o
         </div>
 
         {/* 脚 */}
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-edge">
-          <button onClick={onClose} className="px-3 py-1.5 rounded-md text-sm border border-edge text-dim hover:text-slate-200 hover:border-slate-500 transition">关闭</button>
-          <button onClick={() => onGenerate(prompt, materials)} disabled={loading}
-            className="px-3 py-1.5 rounded-md text-sm border border-teal-600/50 text-teal-200 hover:bg-teal-900/25 transition disabled:opacity-40 disabled:cursor-not-allowed">
-            {hasResult ? '🔄 重新生成' : '🌱 生成培养'}
+        <footer>
+          <button onClick={onClose} className="nr-action">关闭</button>
+          <button onClick={() => onGenerate(prompt, materials)} disabled={loading} className="nr-action">
+            {loading ? '培养中…' : hasResult ? '重新生成' : '生成培养'}
           </button>
-          <button onClick={onAccept} disabled={!hasResult}
-            className="px-4 py-1.5 rounded-md text-sm font-semibold bg-teal-700/80 text-white hover:bg-teal-600 transition disabled:opacity-40 disabled:cursor-not-allowed">
-            ✅ 采纳
-          </button>
-        </div>
+          <button onClick={onAccept} disabled={!hasResult} className="nr-action">采纳</button>
+        </footer>
       </div>
     </div>
   );

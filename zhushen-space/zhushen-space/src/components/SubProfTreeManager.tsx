@@ -2,7 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useSubProfTree } from '../store/subProfTreeStore';
 import { validateTree, autoLayout, defaultCost, treeBounds } from '../systems/skillTree';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
+import { buildTreePlan, treePlanRequest, treeDetailRequest, type TreeRequest } from '../systems/treePlan';
 import { apiChatFallback } from '../systems/apiChat';
+import { generationScope, reportGenerationFailure } from '../systems/generationDiagnostics';
 import { lenientJsonParse } from '../systems/stateParser';
 import { SUBPROFTREE_STRUCT_PROMPT, SUBPROFTREE_RECIPE_PROMPT, SUBPROFTREE_NODES_PROMPT } from '../promptRules';
 import ApiRoutePicker from './ApiRoutePicker';
@@ -137,97 +139,119 @@ export default function SubProfTreeManager() {
     const ss = useSettings.getState();
     const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
     const chain = resolveApiChain('subproftree', legacy);
-    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { flash('未配置 AI 接口（下方接口路由 / 综合设置 / 正文生成）'); return; }
+    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
+      const error = '未配置 AI 接口（下方接口路由 / 综合设置 / 正文生成）';
+      reportGenerationFailure({ label: '副职业 · 规划结构', stage: '配置', error });
+      flash(error); return;
+    }
     const ref = genRef.trim(); const desc = genDesc.trim();
     const nBr = Math.max(2, Math.min(10, parseInt(genBranches, 10) || 3));
     const searchExtra = webSearch ? { tools: [{ google_search: {} }] } : undefined;
     const GEN_MAX_TOKENS = 80000;
-    const call = async (sys: string, user: string, useSearch: boolean) => {
+    const call = async (promptTask: 'recipeTreePlan' | 'recipeTreeFill', sys: string, user: string, useSearch: boolean) => {
       const base = { max_tokens: GEN_MAX_TOKENS };
       const withSearch = useSearch ? { ...base, ...searchExtra } : base;
-      const once = (extra: Record<string, unknown>) => apiChatFallback(chain, [{ role: 'system', content: sys }, { role: 'user', content: user }], { timeoutMs: 150000, extra });
-      try { return (await once(withSearch)).content; }
-      catch (e) { if (!useSearch) throw e; return (await once(base)).content; }
+      const once = (extra: Record<string, unknown>) => apiChatFallback(chain, [{ role: 'system', content: sys }, { role: 'user', content: user }], { promptTask, timeoutMs: 150000, extra });
+      try { return await once(withSearch); }
+      catch (e) { if (!useSearch) throw e; return await once(base); }
     };
     const normName = (x: any) => String(x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()]/g, '').toLowerCase();
 
+    const planTrace = generationScope('副职业 · 规划结构');
     setGenBusy(true);
     try {
-      flash('① 推演副职业发展合理性 + 生成结构骨架中…（约 15~40 秒）');
-      const structMsg = [
-        `副职业：${prof}`,
-        `流派/专精方向数量：${nBr}（必须 ${nBr} 条 branch；每条至少 4 张配方：≥2 medium + ≥1 major + 1 capstone，外加微星基本功，约 8~14 节点）`,
-        ref && `参考来源/风格：${ref}`,
-        desc && `主角对该副职业的描述/期望：\n${desc}`,
-        '先做完整的「副职业发展是否合理」思维链，再只搭结构 + 配方名，不要写配方内容。',
-      ].filter(Boolean).join('\n');
-      const c1 = await call(SUBPROFTREE_STRUCT_PROMPT, structMsg, !!webSearch);
-      const raw1: any = lenientJsonParse(extractJson(c1));
-      const rawNodes: any[] = Array.isArray(raw1?.nodes) ? raw1.nodes : [];
-      if (!rawNodes.length) { flash('结构生成失败（未返回节点，可重试）'); return; }
-
-      const recipeNodes = rawNodes.filter((n) => ['medium', 'major', 'capstone'].includes(n?.kind));
-      const branchName = (id: string) => (raw1?.branches || []).find((b: any) => b?.id === id)?.name || id;
+      flash('① 正在规划专精与配方路线…');
+      const request: TreeRequest = { type: 'recipe', profession: prof, count: nBr, ref, desc };
+      const { content: c1 } = planTrace.watch(await call('recipeTreePlan', SUBPROFTREE_STRUCT_PROMPT, treePlanRequest(request), !!webSearch));
+      const structure = lenientJsonParse(extractJson(c1));
+      if (structure === undefined) throw Error('未能解析结构 JSON，请检查返回是否完整');
+      const raw1 = buildTreePlan(structure, request);
+      const rawNodes = raw1.nodes;
+      const recipeNodes = rawNodes.filter(n => n.kind !== 'minor' && !n.sink && !n.socket);
+      if (!recipeNodes.length) planTrace.fail('结构中没有可详写的配方节点');
       const byId = new Map<string, any>(); const byName = new Map<string, any>();
       const BATCH = 12;
-      const batches: any[][] = [];
+      const batches: (typeof rawNodes)[] = [];
       for (let i = 0; i < recipeNodes.length; i += BATCH) batches.push(recipeNodes.slice(i, i + BATCH));
       for (let bi = 0; bi < batches.length; bi++) {
         flash(`② 详写配方中… 第 ${bi + 1}/${batches.length} 批（共 ${recipeNodes.length} 张配方）`);
-        const list = batches[bi].map((n) => ({ id: n.id, name: n.name, kind: n.kind, 流派: branchName(n.branch) }));
-        const recipeMsg = `副职业：${prof}（配方叫法：${raw1?.recipeLabel || '配方'}）\n请为以下 ${list.length} 个配方节点逐张【详细】撰写(覆盖全部、按 id 一一对应)：\n${JSON.stringify(list)}`;
+        const recipeMsg = treeDetailRequest(raw1, request, batches[bi]);
+        const batchTrace = generationScope('副职业 · 详写配方 ' + (bi + 1) + '/' + batches.length);
         try {
-          const c2 = await call(SUBPROFTREE_RECIPE_PROMPT, recipeMsg, !!webSearch);
+          const { content: c2 } = batchTrace.watch(await call('recipeTreeFill', SUBPROFTREE_RECIPE_PROMPT, recipeMsg, !!webSearch));
           const raw2: any = lenientJsonParse(extractJson(c2));
+          if (raw2 === undefined) throw Error('未能解析配方详写 JSON，请检查返回是否完整');
           const arr = Array.isArray(raw2?.recipes) ? raw2.recipes : (Array.isArray(raw2) ? raw2 : []);
+          if (!arr.length) throw Error('未返回有效的 recipes 数组');
           for (const s of arr) {
             if (!s || typeof s !== 'object') continue;
             if (s.id) byId.set(String(s.id), s);
             const nm = s.recipe?.name ?? s.name;
             if (nm) byName.set(normName(nm), s);
           }
-        } catch { /* 单批失败不致命 */ }
+          const incomplete = batches[bi].filter(n => {
+            const row = byId.get(n.id) || byName.get(normName(n.name));
+            const recipe = row?.recipe ?? row;
+            return !arr.includes(row) || !recipe?.materials || !recipe?.output;
+          });
+          if (incomplete.length) batchTrace.fail('未匹配到配方或缺少材料、产物：' + incomplete.map(n => n.name + '(' + n.id + ')').join('、'));
+        } catch (error) {
+          batchTrace.fail(error); // 保留已匹配的部分，继续后续批次。
+        }
       }
 
       let mergedCnt = 0;
       const mergedNodes = rawNodes.map((n) => {
+        if (n.kind === 'minor' || n.socket || n.sink) return n;
         const s = byId.get(String(n.id)) || byName.get(normName(n.name));
         const rec = s?.recipe ?? (s && (s.materials || s.output) ? s : undefined);
         if (rec && (rec.materials || rec.output || rec.name)) {
           mergedCnt++;
           const oneLiner = String(rec.output || rec.desc || '').trim();
-          return { ...n, grants: { recipe: { name: rec.name || n.name, tier: rec.tier, materials: rec.materials, output: rec.output, desc: rec.desc } }, desc: n.desc || (oneLiner ? oneLiner.slice(0, 60) : n.desc) };
+          return { ...n, grants: { recipe: { name: n.name, tier: rec.tier, materials: rec.materials, output: rec.output, desc: rec.desc } }, desc: n.desc || (oneLiner ? oneLiner.slice(0, 60) : n.desc) };
         }
         return n;
       });
       const v = validateTree({ ...raw1, nodes: mergedNodes, source: 'ai' });
-      if (!v.ok) { setValid({ errors: v.errors, warnings: v.warnings }); flash('生成的树有误：' + v.errors[0]); return; }
+      if (!v.ok) {
+        planTrace.fail('生成的树有误：' + v.errors.join('；'));
+        setValid({ errors: v.errors, warnings: v.warnings }); flash('生成的树有误：' + v.errors[0]); return;
+      }
       const t = autoLayout(v.tree);
-      st.upsertTree(t); setEditId(t.id); setSelId(undefined);
+      st.upsertTree(t);
+      // 与技能树一致，打开副职业时直接查看刚生成的树，保留其余树的学习记录。
+      st.setActiveTree('B1', t.id);
+      setEditId(t.id); setSelId(undefined);
       const filled = t.nodes.filter((n) => n.grants?.recipe).length;
       const missing = recipeNodes.length - mergedCnt;
       const extra: string[] = [];
       if (t.branches.length !== nBr) extra.push(`流派数 ${t.branches.length}（要求 ${nBr}）`);
+      if (extra.length) planTrace.fail(extra.join('；'));
       if (missing > 0) extra.push(`${missing}/${recipeNodes.length} 张配方未详写成功（可重新生成、或对该节点单独补）`);
       setValid({ errors: [], warnings: [...v.warnings, ...extra] });
       flash(`已生成（${t.nodes.length}节点 / ${t.branches.length}流派 / ${filled}张配方）${extra.length ? '·' + extra.join('；') : '，可继续编辑'}`);
     } catch (e: any) {
+      planTrace.fail(e);
       flash('生成失败：' + (e?.message || String(e)));
     } finally { setGenBusy(false); }
   };
 
   // ── AI 单独/批量重写选中配方节点（与整树生成同 API 路由 subproftree，独立提示词，只改选中节点）──
   const togglePick = (id: string) => setPickIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const callSubproftree = async (sys: string, user: string): Promise<string> => {
+  const callSubproftree = async (sys: string, user: string) => {
     const ss = useSettings.getState();
     const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
     const chain = resolveApiChain('subproftree', legacy);
-    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('未配置 AI 接口（下方接口路由 / 综合设置 / 正文生成）');
+    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
+      const error = new Error('未配置 AI 接口（下方接口路由 / 综合设置 / 正文生成）');
+      reportGenerationFailure({ label: '副职业 · 重写节点', stage: '配置', error });
+      throw error;
+    }
     const base = { max_tokens: 80000 };
     const searchExtra = webSearch ? { tools: [{ google_search: {} }] } : undefined;
-    const once = (extra: Record<string, unknown>) => apiChatFallback(chain, [{ role: 'system', content: sys }, { role: 'user', content: user }], { timeoutMs: 150000, extra });
-    try { return (await once(webSearch ? { ...base, ...searchExtra } : base)).content; }
-    catch (e) { if (!webSearch) throw e; return (await once(base)).content; }
+    const once = (extra: Record<string, unknown>) => apiChatFallback(chain, [{ role: 'system', content: sys }, { role: 'user', content: user }], { promptTask: 'recipeTreeRewrite', timeoutMs: 150000, extra });
+    try { return await once(webSearch ? { ...base, ...searchExtra } : base); }
+    catch (e) { if (!webSearch) throw e; return await once(base); }
   };
   const aiGenNodes = async () => {
     if (!tree) return;
@@ -235,6 +259,7 @@ export default function SubProfTreeManager() {
     if (!ids.length) { flash('先选中要重写的节点（在画布点节点→「节点检视」里点 ＋AI重写）'); return; }
     const req = nodeReq.trim();
     if (!req) { flash('先写一句对这些配方的要求'); return; }
+    const rewriteTrace = generationScope('副职业 · 重写节点');
     setNodeBusy(true);
     try {
       flash(`正在重写选中的 ${ids.length} 个配方节点…`);
@@ -247,18 +272,25 @@ export default function SubProfTreeManager() {
       }));
       const ctx = JSON.stringify({ 副职业: tree.profession, 配方叫法: tree.recipeLabel || '配方', 流派: tree.branches.map((b) => ({ id: b.id, name: b.name })) });
       const userMsg = `副职业上下文：${ctx}\n\n主角的要求：${req}\n\n请【只重写】以下 ${picked.length} 个配方节点（按 id 一一对应、覆盖全部）：\n${JSON.stringify(payload)}`;
-      const c = await callSubproftree(SUBPROFTREE_NODES_PROMPT, userMsg);
+      const { content: c } = rewriteTrace.watch(await callSubproftree(SUBPROFTREE_NODES_PROMPT, userMsg));
       const raw: any = lenientJsonParse(extractJson(c));
       const arr: any[] = Array.isArray(raw?.nodes) ? raw.nodes : (Array.isArray(raw) ? raw : (Array.isArray(raw?.recipes) ? raw.recipes : []));
-      if (!arr.length) { flash('未返回有效节点，可重试'); return; }
+      if (!arr.length) {
+        rewriteTrace.fail(raw === undefined ? '未能解析节点重写 JSON，请检查返回是否完整' : '未返回有效的 nodes 数组');
+        flash('未返回有效节点，可重试'); return;
+      }
       const norm = (x: any) => String(x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()]/g, '').toLowerCase();
       const byId = new Map<string, any>(); const byName = new Map<string, any>();
       for (const a of arr) { if (!a || typeof a !== 'object') continue; if (a.id) byId.set(String(a.id), a); const nm = a.name ?? a.recipe?.name; if (nm) byName.set(norm(nm), a); }
       let cnt = 0;
+      const missing: string[] = [];
       const updated = tree.nodes.map((n) => {
         if (!pickIds.has(n.id)) return n;
         const a = byId.get(n.id) || byName.get(norm(n.name));
-        if (!a || typeof a !== 'object') return n;
+        if (!a || typeof a !== 'object') { missing.push(n.name + '(' + n.id + ')'); return n; }
+        if (!(a.recipe || a.materials || a.output || a.kind || (typeof a.name === 'string' && a.name.trim()) || (typeof a.desc === 'string' && a.desc.trim()))) {
+          missing.push(n.name + '(' + n.id + '，未给出重写内容)');
+        }
         cnt++;
         const newKind = ['minor', 'medium', 'major', 'capstone'].includes(a.kind) ? a.kind : n.kind;
         const rec = a.recipe ?? ((a.materials || a.output) ? a : undefined);
@@ -274,13 +306,18 @@ export default function SubProfTreeManager() {
           desc: typeof a.desc === 'string' && a.desc.trim() ? a.desc.trim() : n.desc,
         };
       });
+      if (missing.length) rewriteTrace.fail('返回的节点未匹配所选 id、名称或缺少重写内容：' + missing.join('、'));
       if (!cnt) { flash('返回的节点对不上所选 id/名称，可重试'); return; }
       const v = validateTree({ ...tree, nodes: updated, source: tree.source });   // 复用引擎规则；不重排版保留布局
-      if (!v.ok) { setValid({ errors: v.errors, warnings: v.warnings }); flash('重写结果有误：' + v.errors[0]); return; }
+      if (!v.ok) {
+        rewriteTrace.fail('重写结果有误：' + v.errors.join('；'));
+        setValid({ errors: v.errors, warnings: v.warnings }); flash('重写结果有误：' + v.errors[0]); return;
+      }
       st.upsertTree(v.tree);
       setValid({ errors: [], warnings: v.warnings });
       flash(`已重写 ${cnt}/${ids.length} 个配方节点` + (cnt < ids.length ? '（部分未匹配，可重试）' : '，可继续编辑'));
     } catch (e: any) {
+      rewriteTrace.fail(e);
       flash('重写失败：' + (e?.message || String(e)));
     } finally { setNodeBusy(false); }
   };
@@ -340,7 +377,7 @@ export default function SubProfTreeManager() {
   return (
     <div className="max-w-6xl mx-auto">
       <p className="text-[13px] text-dim/60 mb-3">
-        可视化编辑<b className="text-slate-300">副职业·配方星图</b>：节点解锁的是<b className="text-emerald-300">配方</b>（图纸/药方…），学到的配方只进副职业面板、<b className="text-slate-300">不进技能/天赋栏</b>；全程<b className="text-slate-300">不给六维属性</b>。点击空白建点、拖动移动、开「连线模式」点两个节点建前置。✨ AI 生成会先做「副职业发展是否合理」的详细思维链。做好的树可导出 <code className="text-dim">.subtree.json</code> 分享。
+        可视化编辑<b className="text-slate-300">副职业·配方星图</b>：节点解锁的是<b className="text-emerald-300">配方</b>（图纸/药方…），学到的配方只进副职业面板、<b className="text-slate-300">不进技能/天赋栏</b>；全程<b className="text-slate-300">不给六维属性</b>。点击空白建点、拖动移动、开「连线模式」点两个节点建前置。✨ AI 会先检查各流派的成长路线，再分批补全配方。做好的树可导出 <code className="text-dim">.subtree.json</code> 分享。
       </p>
 
       <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -359,7 +396,7 @@ export default function SubProfTreeManager() {
 
       {/* AI 生成副职业树 */}
       <div className="flex flex-wrap items-center gap-2 mb-3 p-2 rounded-lg border border-emerald-600/30 bg-emerald-900/10">
-        <span className="text-[12px] font-mono text-emerald-300">✨ AI 生成（含「副职业发展是否合理」思维链）</span>
+        <span className="text-[12px] font-mono text-emerald-300">✨ AI 生成配方星图</span>
         <input value={genProf} onChange={(e) => setGenProf(e.target.value)} placeholder="副职业名，如：炼金术 / 锻造 / 制符 / 驯兽 / 烹饪"
           onKeyDown={(e) => { if (e.key === 'Enter' && !genBusy) aiGen(); }}
           className="flex-1 min-w-[160px] bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-emerald-500/50" />

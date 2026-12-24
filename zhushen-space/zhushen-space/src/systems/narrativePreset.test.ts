@@ -1,0 +1,169 @@
+import { useNpcEvo } from '../store/npcEvoStore';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { useMisc, type MiscTask } from '../store/miscStore';
+import { defaultNpcRecord, useNpc } from '../store/npcStore';
+import { DEFAULT_PLAYER_PROFILE, usePlayer } from '../store/playerStore';
+import { usePromptOverride } from '../store/promptOverrideStore';
+import { useSettings, type TextGenPreset } from '../store/settingsStore';
+import { useVariables } from '../store/variableStore';
+import { buildNarrativePreset } from './narrativePreset';
+import { settlementRating, settlementTasks } from './presetSettlement';
+import { classifyScene, NarrativeBudget } from './promptBudget';
+import { clearSettlementWhitelist, getSettlementWhitelist, setSettlementWhitelist } from './settlementSelection';
+
+const input = { userInput: '问路', worldInfo: '', seedContent: '战斗结束', questKillTierRule: '限阶' };
+const task: MiscTask = {
+  id: 'T1', name: '寻人', desc: '', reward: '', penalty: '', status: '进行中', addedAt: 1, startTime: '', endTime: '',
+  kind: '主线', rings: [{ idx: 1, goal: '回报', status: 'done', rating: 'A' }],
+};
+
+describe('正文预设接入本轮状态', () => {
+  beforeEach(() => {
+    useSettings.setState({ narrativePov: 'off', smartEvolution: true });
+    useVariables.setState({ variables: [] });
+    usePromptOverride.setState({ overrides: {} });
+    usePlayer.setState({ profile: { ...DEFAULT_PLAYER_PROFILE, name: '阿木' } });
+    useNpc.setState({ npcs: {} });
+    useMisc.setState(useMisc.getInitialState());
+    clearSettlementWhitelist();
+  });
+
+  it('MVU 在完整与精简提示中替换内置输出协议，切回常规保留预设原文', () => {
+    useNpc.setState({ npcs: { C1: { ...defaultNpcRecord('C1'), name: '引路人', onScene: true } } });
+    const preset: TextGenPreset = {
+      id: 'builtin:travel', name: '内置', builtin: true, regexScripts: [],
+      entries: [{ identifier: 'io_law', name: '', content: '末尾追加 <state>。', role: 'system', system_prompt: true, marker: false, enabled: true }],
+    };
+    for (const budget of [undefined, new NarrativeBudget(classifyScene('fast', input.userInput))]) {
+      const { sysPrompt } = buildNarrativePreset({ ...input, mvu: true, budget, preset });
+      expect(sysPrompt).toContain('末尾追加 <UpdateVariable>。');
+      expect(sysPrompt).not.toMatch(/<(state|upstore|edit|状态结算|演化检查|主角状态输出)>/);
+      expect(sysPrompt).toContain('引路人');
+    }
+    expect(buildNarrativePreset({ ...input, preset }).sysPrompt).toContain('末尾追加 <state>。');
+    const previous = useSettings.getState().mvuSeparate;
+    try {
+      useSettings.setState({ mvuSeparate: true });
+      const story = buildNarrativePreset({ ...input, preset, mvu: true }).sysPrompt;
+      expect(story).not.toMatch(/<(state|upstore|edit|UpdateVariable)>/i);
+      expect(story).toContain('独立请求处理');
+      expect(buildNarrativePreset({ ...input, preset }).sysPrompt).toContain('末尾追加 <state>。');
+    } finally { useSettings.setState({ mvuSeparate: previous }); }
+    preset.entries[0].content = '主角 {{format_message_variable::stat_data.主角.姓名}}';
+    expect(buildNarrativePreset({ ...input, preset, mvu: true }).sysSegments[0].content).toBe('主角 阿木');
+  });
+
+  it('登场名单只随按剧情演化的 NPC 重点策略启用，自定义同名变量优先', () => {
+    const { settings } = useNpcEvo.getState();
+    const prompt = () => buildNarrativePreset({ ...input, budget: new NarrativeBudget(classifyScene('balanced', '问路')) }).sysPrompt;
+    try {
+      useNpcEvo.setState({ settings: { ...settings, enabled: true, strategy: 'A' } });
+      expect(prompt()).not.toContain('presence =');
+      useNpcEvo.setState({ settings: { ...settings, enabled: true, strategy: 'B' } });
+      expect(prompt()).toContain('presence = C1:enter');
+      useSettings.setState({ smartEvolution: false });
+      expect(prompt()).not.toContain('presence =');
+      useSettings.setState({ smartEvolution: true });
+      useVariables.getState().upsertDefinition({ key: 'presence', label: '能见度', type: 'number', value: 1, showInStatusBar: false });
+      expect(prompt()).not.toContain('presence =');
+    } finally { useNpcEvo.setState({ settings }); }
+  });
+
+  it('按预设顺序共享宏变量和上轮正文，同一预设再次运行不会沿用上轮变量', () => {
+    const preset: TextGenPreset = {
+      id: 'custom', name: '自定义', regexScripts: [],
+      entries: ['{{setvar::路线::山路}}', '<if seed="战斗">{{user}}/{{char}}/{{lastUserMessage}}/{{getvar::路线}}</if>']
+        .map((content, i) => ({ identifier: String(i), name: '', content, role: 'system', system_prompt: false, marker: false, enabled: true })),
+    };
+    expect(buildNarrativePreset({ ...input, preset }).sysSegments[0].content).toBe('阿木/阿木/问路/山路');
+    preset.entries[0].enabled = false;
+    expect(buildNarrativePreset({ ...input, preset }).sysSegments[0].content).toBe('阿木/阿木/问路/');
+  });
+
+  it('保留自定义覆盖，动态资料靠后，忽略死亡角色，随行宠物沿用原编号', () => {
+    usePromptOverride.getState().setOverride('PROSE_BLACKLIST_RULE', '只用短句');
+    useMisc.setState({ worldName: '雪山', contractors: { count: 7, note: '守卫' }, worldTier: '三阶' });
+    useNpc.setState({ npcs: {
+      C1: { ...defaultNpcRecord('C1'), name: '月白|队友', hp: 2, maxHp: 7, maxMp: 8 },
+      C2: { ...defaultNpcRecord('C2'), name: '已死', isDead: true },
+      G1: { ...defaultNpcRecord('G1'), name: '月犬', npcTag: '宠物', ownerId: 'C1', onScene: false },
+    } });
+
+    const budget = new NarrativeBudget(classifyScene('fast', input.userInput));
+    const { sysPrompt, sysSegments } = buildNarrativePreset({ ...input, budget });
+    expect(sysPrompt).toContain('<演化检查>');
+    expect(sysPrompt).toContain('<文风黑名单>\n只用短句\n</文风黑名单>');
+    expect(sysPrompt).not.toContain('<剧情大总结>');
+    expect(sysPrompt).toContain('月白 当前HP：2/7 当前EP：8/8');
+    expect(sysPrompt).toContain('G1=月犬(宠物·主人C1·随行离场)');
+    expect(sysPrompt).not.toContain('C2=已死');
+    expect(sysSegments.slice(-3).map(s => s.content.split('\n')[0])).toEqual([
+      '<在场NPC当前HPEP>', '<在场角色编号表>', '<其他契约者人口>',
+    ]);
+    useVariables.getState().upsertDefinition({ key: 'evolve', label: '自定义', type: 'number', value: 1, showInStatusBar: false });
+    expect(buildNarrativePreset({ ...input, budget }).sysPrompt).not.toContain('<演化检查>');
+  });
+
+  it('仅明确结算时注入任务及选定队友，读取名单不消耗勾选结果', () => {
+    useMisc.setState({ worldName: '雪山', worldTier: '三阶', tasks: [task] });
+    useNpc.setState({ npcs: {
+      C1: { ...defaultNpcRecord('C1'), name: '白松', onScene: false, npcTag: '随从' },
+      C2: { ...defaultNpcRecord('C2'), name: '蓝雪', npcTag: '随从' },
+    } });
+    setSettlementWhitelist(['C1']);
+    const ordinary = buildNarrativePreset(input);
+    expect(ordinary.sysPrompt).not.toContain('<任务世界结算>');
+    expect(ordinary.sysPrompt).not.toContain('<本世界结算统计>');
+    expect(ordinary.sysPrompt).not.toContain('<演化检查>');
+    const { sysSegments } = buildNarrativePreset({ ...input, userInput: '【结算任务】' });
+    const tags = sysSegments.map(s => s.content.split('\n')[0]);
+    const start = tags.indexOf('<任务世界结算>');
+    expect(tags.slice(start, start + 7)).toEqual([
+      '<任务世界结算>', '<世界结算思维链>', '<本世界锁定难度>', '<随从队友结算名单>',
+      '<本世界结算统计>', '<本世界综合评级建议>', '<装备生成总纲>',
+    ]);
+    expect(sysSegments[start + 3].content).toContain('- 白松');
+    expect(sysSegments[start + 3].content).not.toContain('- 蓝雪');
+    expect(getSettlementWhitelist()).toEqual(['C1']);
+  });
+
+  it('乐园与高阶角色不附加任务世界和低阶限制', () => {
+    useMisc.setState({ worldName: '轮回乐园' });
+    usePlayer.getState().setProfile({ tier: '五阶', level: 42 });
+    const { sysPrompt } = buildNarrativePreset(input);
+    expect(sysPrompt).not.toMatch(/<(四阶前禁真实属性|五阶前禁深渊|土著不知契约者|当地货币报酬)>/);
+  });
+});
+
+describe('结算资料', () => {
+  it('同根地点出现时间漂移时保留任务，排除旧世界和枢纽，未完成的可选环不影响主线计数', () => {
+    const archived = { ...task, kind: '支线' as const, status: '已完成', rings: [], settledAt: 1 };
+    const result = settlementTasks({
+      worldName: '雪山·北门', lastWorldSettleAt: 5,
+      tasks: [{ ...task, rings: [...task.rings!, { idx: 2, goal: '贪婪', status: 'planned', optional: true }] }],
+      archivedTasks: [
+        { ...archived, name: '归档', worldName: '雪山·南门' },
+        { ...archived, name: '旧局', worldName: '平原' },
+        { ...archived, name: '枢纽', worldName: '专属房间', settledAt: 6 },
+        { ...archived, name: '失败', worldName: '雪山', status: '放弃' },
+      ],
+    });
+    expect(result?.done.map(t => t.name)).toEqual(['寻人', '归档', '失败']);
+    expect(result?.summary).toContain('1（主线）＋ 1（支线）');
+    expect(result?.summary).toContain('失败/放弃（不计入完成数）：1 条');
+  });
+
+  it('统计所有任务，评分清单取前 40 条，已跳过可选环参与评分但不算完成奖励', () => {
+    const tasks = Array.from({ length: 45 }, () => task);
+    const result = settlementTasks({ tasks, archivedTasks: [], worldName: '雪山', lastWorldSettleAt: 0 });
+    expect(result?.done.length).toBe(40);
+    expect(result?.summary).toContain('45（主线）');
+    const rating = settlementRating([{ ...task, rings: [
+      { idx: 1, goal: '进入', status: 'done', rating: 'A', optional: true },
+      { idx: 2, goal: '寻找', status: 'skipped', rating: 'B', optional: true },
+    ] }], 0);
+    expect(rating).toContain('共 2 环计入');
+    expect(rating).toContain('打通 1 个贪婪环');
+    expect(rating).toContain('采用此建议评级 B');
+  });
+});

@@ -1,0 +1,175 @@
+/* 基础主题只增加一个入口。所有游戏内材质都由 html[data-paradise] 控制。 */
+.game-mast .game-clock { background:none; border:0; font:inherit; cursor:pointer; padding:0; min-height:38px; }
+.game-clock .realm-caret { width:6px;height:6px; transform:translateY(-2px) rotate(45deg);border-right:1px solid currentColor;border-bottom:1px solid currentColor;opacity:.8;flex:none }
+.game-clock:hover .hdr-time { color:rgb(var(--c-god)); }
+.realm-picker {
+  position:fixed; margin:auto; width:min(495px,calc(100vw - 24px)); max-height:calc(100dvh - 30px);
+  padding:0; color:rgb(var(--c-ink)); font-family:var(--app-font); background:rgb(var(--c-void));
+  border:1px solid rgb(var(--c-god) / .39); border-radius:var(--realm-radius,14px); overscroll-behavior:contain;
+  box-shadow:0 24px 100px #0008;
+}
+.realm-picker::backdrop { background:#0307139c; backdrop-filter:blur(5px); }
+.realm-picker-body { padding:0 17px 16px; }
+.realm-picker header { display:flex;align-items:center;justify-content:space-between; padding:10px 16px;
+  background:linear-gradient(90deg,rgb(var(--c-panel)) 14%,rgb(var(--c-panel)/.52) 83%,rgb(var(--c-panel))),
+    var(--realm-art,none) var(--realm-focus,center)/cover; margin:0 -17px 14px; border-bottom:1px solid rgb(var(--c-edge)); }
+.realm-picker h2 { font:600 18px/1.3 var(--realm-type,var(--app-font)); letter-spacing:.12em; }
+.realm-picker h3 { font-size:13px; color:rgb(var(--c-gold)); margin:14px 0 9px; }
+.realm-picker header button { border:1px solid rgb(var(--c-dim)/.45);width:34px;height:34px;border-radius:50%;font-size:20px;background-color:rgb(var(--c-panel)/.82); }
+.realm-picker :is(.realm-modes,.realm-designs) { display:grid;grid-template-columns:1fr 1fr;gap:8px; }
+.realm-picker :is(.realm-modes,.realm-designs) button {
+  min-width:0; position:relative; border:1px solid rgb(var(--c-edge)); padding:11px;
+  background-color:rgb(var(--c-panel)); border-radius:8px; font-size:14px; line-height:1.35;
+  text-align:left; background-size:cover;
+}
+.realm-picker .realm-modes button[aria-pressed=true] {color:rgb(var(--c-god));background-color:rgb(var(--c-god)/.08)}
+.realm-picker [aria-pressed]:is([aria-pressed=true],:hover) { border-color:currentColor; }
+.realm-picker button[aria-pressed=true] { box-shadow:inset 0 -2px currentColor; }
+.realm-picker button[aria-pressed=true]::after {content:'';position:absolute;right:8px;top:9px;transform:rotate(45deg);width:6px;height:6px;background:currentColor;box-shadow:0 0 5px currentColor}
+.realm-picker .realm-designs button { display:flex;align-items:center;gap:10px;min-height:63px; }
+.realm-designs svg {width:35px;flex:none;--seal-highlight:#fff1cd}
+.realm-designs span {font-weight:600;color:#fff8ed;text-shadow:0 1px 3px #000}
+.realm-picker small { display:block;font-size:11px;font-weight:400;margin-top:4px;color:rgb(var(--c-dim));word-break:break-word }
+.realm-designs small { color:#fff7e1db;letter-spacing:.09em; }
+.realm-help,.realm-picker p { font-size:12px;line-height:1.6;color:rgb(var(--c-dim)); }
+.realm-help { margin:4px 0 10px; }
+.realm-picker p { margin:12px 0 0; }
+@media(max-width:400px){
+  .realm-picker-body{padding-inline:10px}.realm-picker header{margin-inline:-10px}.realm-designs svg{width:27px}
+  .realm-picker :is(.realm-modes,.realm-designs) button{padding:9px 7px;font-size:13px;gap:6px}
+  .realm-picker .realm-designs button{min-height:54px}
+}
+html[data-paradise] {
+  --rs-foil:rgb(var(--realm-metal)); --rs-bright:rgb(var(--realm-metal)/.44);
+  --rs-edge:color-mix(in srgb,var(--rs-foil) 29%,rgb(var(--c-edge)));
+  --rs-plate:linear-gradient(105deg,rgb(var(--c-panel)) 1%,rgb(var(--c-panel)/.90) 34%,rgb(var(--c-panel)/.57) 72%,rgb(var(--c-panel)/.96)),
+    var(--realm-art) var(--realm-focus)/cover no-repeat, rgb(var(--c-panel));
+  --rs-etch:var(--inlay-screen),var(--inlay-tile);
+  --rs-tile:linear-gradient(113deg,rgb(var(--realm-metal)/.066),transparent 60%),var(--rs-etch),rgb(var(--c-panel));
+  --rs-ray:linear-gradient(120deg,transparent 43%,rgb(var(--realm-metal)/.11) 45%,transparent 52%);
+  --rs-pulse:rs-ember 9s ease-in-out infinite;
+}
+html[data-paradise=death] {
+  --rs-ray:linear-gradient(transparent 43%,rgb(var(--realm-metal)/.16) 49.5%,transparent 50%);
+  --rs-pulse:rs-focus 14s steps(10,end) infinite;
+}
+html[data-paradise=sanctuary] {
+  --rs-ray:radial-gradient(ellipse at center top, rgb(var(--c-gold)/.21),transparent 75%);
+  --rs-pulse:rs-breathe 8s ease-in-out infinite;
+}
+html[data-paradise=apocalypse] {
+  --rs-pulse:rs-rise 9s ease-in-out infinite;
+}
+html[data-paradise=light] {
+  --rs-plate:linear-gradient(104deg,#fffcf3 1%,#fffcf3e8 32%,#fffaf19c 72%,#fffcf3ee),var(--realm-art) var(--realm-focus)/cover no-repeat,#fffaf1;
+  --rs-ray:linear-gradient(113deg,transparent 35%,#fffafa8c 46%,#ffebae44 49%,transparent 53%);
+  --rs-pulse:rs-rise 14s ease-in-out infinite;
+}
+html[data-paradise=dawn] {
+  --rs-pulse:rs-thunder 13s ease-in-out infinite;
+}
+html[data-paradise=watch] {
+  --rs-pulse:rs-clock 120s steps(120,end) infinite;
+}
+/* 主画面：页眉、正文、角色档案、回合栏与两侧导航。 */
+html[data-paradise] .game-mast {
+  background:linear-gradient(90deg,rgb(var(--c-panel)/.98),rgb(var(--c-panel)/.72) 26%,rgb(var(--c-panel)/.94) 47% 53%,rgb(var(--c-panel)/.63) 74%,rgb(var(--c-panel)/.98)),
+    var(--realm-art) var(--realm-focus)/cover no-repeat,rgb(var(--c-panel));
+  border-bottom-color:var(--rs-edge); box-shadow:inset 0 -1px rgb(var(--realm-metal)/.12);
+}
+html[data-paradise] .game-clock .realm-clock-seal { filter:drop-shadow(0 0 7px rgb(var(--c-god)/.36)); }
+html[data-paradise] .game-pages::before {
+  height:100%; opacity:1;
+  background:linear-gradient(110deg,rgb(var(--c-void)/.05),rgb(var(--c-void)/.63) 26% 74%,transparent),
+    linear-gradient(180deg,rgb(var(--c-void)/.76),rgb(var(--c-void)/.87) 42%,rgb(var(--c-void)/.95) 100%),var(--inlay-tile),
+    var(--realm-art) var(--realm-focus)/cover no-repeat;
+}
+html[data-paradise] .game-pages::after {
+  content:'';position:absolute;pointer-events:none;z-index:-1;right:-6%;bottom:-5%;
+  width:min(53%,490px);aspect-ratio:1;opacity:.105;
+  background:var(--realm-insignia) center/contain no-repeat;
+}
+html[data-paradise] .game-pages #chat { background-color:transparent; }
+html[data-paradise] .game-pages #chat .mes[is_user=true] .mes_text {
+  border-color:var(--rs-edge);border-radius:var(--realm-radius);box-shadow:inset 3px 0 rgb(var(--c-god)/.67);
+  background:linear-gradient(118deg,rgb(var(--c-god)/.12),transparent),rgb(var(--c-panel)/.74);
+}
+html[data-paradise] .game-pages .narrative-heading {font-family:var(--realm-type);letter-spacing:.095em;color:var(--rs-foil)}
+html[data-paradise] .game-pages .narrative-heading::after { background:var(--realm-stripe);color:var(--rs-foil); }
+html[data-paradise] :is(.turn-strip,.turn-tools,.turn-preview) { background:var(--rs-tile);border-color:var(--rs-edge); }
+html[data-paradise] .action-composer { background:var(--rs-etch),rgb(var(--c-panel));border-color:var(--rs-edge); }
+html[data-paradise] .action-composer:focus-within { border-color:rgb(var(--c-god));box-shadow:0 0 0 2px rgb(var(--c-god)/.12); }
+html[data-paradise] .gn-rail,html[data-paradise] .player-dossier {
+  background:linear-gradient(125deg,rgb(var(--c-panel)/.66),rgb(var(--c-panel)/.74) 50%,rgb(var(--c-panel)/.54)),
+    var(--inlay-tile),linear-gradient(180deg,rgb(var(--c-panel)/.93) 9%,rgb(var(--c-panel)/.75) 62%,rgb(var(--c-panel)/.67)),
+    var(--realm-art) var(--realm-focus)/auto 100% no-repeat,rgb(var(--c-panel));
+  border-color:var(--rs-edge);
+}
+html[data-paradise] .dossier-hero {
+  background:linear-gradient(160deg,rgb(var(--c-panel)/.40),rgb(var(--c-panel)/.86) 67%,rgb(var(--c-panel)/.98)),
+    var(--realm-art) var(--realm-focus)/cover no-repeat,rgb(var(--c-panel));
+}
+html[data-paradise] :is(.gn-head,.dossier-vitals) {background:var(--rs-plate);border-color:var(--rs-edge)}
+html[data-paradise] :is(.dossier-title,.gn-heading) {color:var(--rs-foil);font-family:var(--realm-type);letter-spacing:.065em}
+html[data-paradise] .gn-heading::before,html[data-paradise] .dossier-title:not(summary)::after {
+  content:''; flex:none; width:19px;height:6px;color:var(--rs-foil);background:var(--realm-stripe);opacity:.77;
+}
+html[data-paradise] .dossier-title:not(summary)::after { margin-left:auto; }
+html[data-paradise] .gn-item:is(:hover,:focus-visible) { background:rgb(var(--realm-metal)/.105);box-shadow:inset 2px 0 var(--rs-foil);color:rgb(var(--c-ink)); }
+
+/* 功能窗口含二层弹窗；品级详情、立绘、技能图和画布保留各自的画面。 */
+html[data-paradise] :is([data-sheet],[role=dialog],.nr-frame,.nd-frame,.pref-frame,.sv-panel,.sm-shell,.path-desk,.bp-desk,.vm-shell,.gd-shell):not([data-item-grade],[data-holo-inspector],.realm-creation,.realm-picker) {
+  border-color:var(--rs-edge);border-radius:var(--realm-radius);
+  background:linear-gradient(145deg,rgb(var(--realm-metal)/.045),transparent 47%),
+    linear-gradient(110deg,rgb(var(--c-void)/.73),rgb(var(--c-void)/.48)),var(--inlay-tile),rgb(var(--c-void));
+  box-shadow:0 24px 88px #0007,inset 0 0 0 1px rgb(var(--realm-metal)/.07);
+}
+html[data-paradise] :is([data-sheet]:not([data-item-grade]),.pref-frame,.nr-frame,.nd-frame,.sv-panel,.sm-shell,.path-desk,.vm-shell,.gd-shell)
+  > :is([data-sheet-head],header,.pc-heading,.nr-header,.nd-header,.sm-head,.bp-head,.sv-top,.pref-mast,.vm-head,.gd-head),
+html[data-paradise] :is(.sv-top,.sm-head,.bp-head,.nr-header,.pref-mast,.atlas-full-head,.nd-hero,.pref-banner,.pc-heading,.gd-head,.vm-head) {
+  background:var(--rs-plate);border-color:var(--rs-edge);box-shadow:inset 0 -1px rgb(var(--realm-metal)/.12);
+}
+html[data-paradise] :is([data-sheet]:not([data-item-grade]),.npc-roster,.nd-frame,.pref-frame,.sv-panel,.sm-shell,.pc-surface,.atlas-view,.path-desk,.gd-shell,.vm-shell)
+  :where(h2,h3,[data-sheet-title],.pc-title,.forge-caption,.nd-title,.sm-title,.nr-title,.pref-brand,.path-title) {
+  font-family:var(--realm-type);letter-spacing:.06em;
+}
+html[data-paradise] :is([data-sheet]:not([data-item-grade]),.pref-frame,.nd-frame,.sv-panel,.sm-shell,.npc-roster,.bp-desk,.atlas-view,.path-desk,.gd-shell,.vm-shell)
+  :where(div.bg-panel,section.bg-panel,div.bg-panel2,.border.rounded-lg,.border.rounded-xl,.border.rounded-2xl,details.border,.pc-record,.pc-card,.nr-card,.nd-section,.atlas-entry,.sv-card,.sm-card,.bp-tile,.aps-card,.path-node,.forge-stats,.gd-card,.vm-card):not(:where([data-item-grade],[data-item-grade] *,button,[style*="background"],.eq-stage,.realm-creation *)) {
+  border-radius:var(--realm-radius);border-color:color-mix(in srgb,var(--rs-edge) 45%,rgb(var(--c-edge)));
+  background-image:linear-gradient(120deg,rgb(var(--realm-metal)/.05),transparent 60%),var(--inlay-screen),var(--realm-weave);
+  background-size:auto,auto,var(--inlay-size,220px) auto;
+  background-position:0 0,0 0,right center;
+}
+html[data-paradise] :is(.nr-pages,.nd-tabs,.bp-tabs,.sm-tabs,.pref-nav,.sv-bar,.path-tools,.pc-tabs,.vm-tabs,.gd-tabs,.aps-tabs,.atlas-filter,.forge-search,.path-tabs) {
+  background:var(--rs-etch),rgb(var(--c-panel));border-color:var(--rs-edge);
+}
+html[data-paradise] :is([data-sheet]:not([data-item-grade]),.pref-frame,.nd-frame,.sv-panel,.sm-shell,.npc-roster,.atlas-view,.path-desk,.gd-shell,.vm-shell)
+  :where(button[role=tab][aria-selected=true],.pc-tabs button[aria-pressed=true],.nr-pages button[aria-pressed=true],.sm-tabs button[aria-pressed=true],.aps-tabs button[aria-pressed=true],.path-tabs button[aria-pressed=true],.nd-tabs button[aria-pressed=true],.pref-nav button[aria-current=page]) {
+  color:rgb(var(--c-god));box-shadow:inset 0 -2px currentColor;background-color:rgb(var(--c-god)/.1);
+}
+html[data-paradise] :is(.pc-empty,.forge-empty,.atlas-empty,.bp-empty,.sm-empty,.sv-empty,.nr-empty,.gd-empty,.vm-empty) {
+  background:radial-gradient(ellipse,rgb(var(--c-void)/.94),rgb(var(--c-void)/.91)),var(--realm-insignia) center/auto 85% no-repeat;
+}
+html[data-paradise] :is(.pc-mark,.pc-icon,.atlas-sigil,.forge-emblem,.nr-medallion,.sv-mark,.bp-glyph) {
+  border-radius:var(--realm-radius);border-color:var(--rs-edge);color:var(--rs-foil);
+}
+html[data-paradise] :is(.pref-body,.sv-shell,.nd-frame,.nr-frame,.bp-desk,.sm-shell,.path-desk,[data-sheet]:not([data-item-grade]))
+ :where(textarea,input:not([type=checkbox],[type=radio],[type=range]),select):focus-visible { outline:2px solid var(--rs-bright); outline-offset:1px; }
+@media (prefers-reduced-motion:no-preference) {
+  html[data-paradise] .game-pages::after { animation:var(--rs-pulse); }
+  html[data-paradise] .game-clock .realm-clock-seal { animation:rs-seal 6s ease-in-out infinite; }
+  html[data-paradise] .gn-head { background-image:var(--rs-ray),linear-gradient(105deg,rgb(var(--c-panel)/.91),rgb(var(--c-panel)/.73)),var(--realm-art);
+    background-repeat:no-repeat;background-size:240% 100%,cover,cover;animation:rs-pass 13s ease-in-out infinite; }
+}
+@keyframes rs-ember {0%,100% {opacity:.085;transform:rotate(-4deg)} 50%{opacity:.16;transform:rotate(0)}}
+@keyframes rs-focus {0%,100% {transform:translate(-1%,-2%)}50%{transform:translate(-6%,1%)}}
+@keyframes rs-breathe {0%,100% {opacity:.075} 50%{opacity:.17}}
+@keyframes rs-rise {0%,100% {transform:translateY(1%);opacity:.085}50% {transform:translateY(-3%);opacity:.145}}
+@keyframes rs-thunder {0%,74%,100% {opacity:.09}80%,92% {opacity:.16}85%{opacity:.1}}
+@keyframes rs-clock {to{transform:rotate(360deg)}}
+@keyframes rs-seal {0%,100% {filter:drop-shadow(0 0 2px rgb(var(--c-god)/.17))}50%{filter:drop-shadow(0 0 7px rgb(var(--c-god)/.6))}}
+@keyframes rs-pass {0%,64% {background-position:120% center,center,var(--realm-focus)}100%{background-position:-40% center,center,var(--realm-focus)}}
+@media(max-width:600px){
+  html[data-paradise] .game-pages::after {width:68%;opacity:.08}
+  html[data-paradise] .game-clock .realm-clock-seal { width:27px;height:auto }
+}

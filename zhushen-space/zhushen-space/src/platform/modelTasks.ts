@@ -4,7 +4,7 @@ import { TASK_HISTORY_LIMIT, TASK_LOG_KEY, categories, decodeTaskLog, encodeTask
 export { TASK_HISTORY_LIMIT };
 
 /** 仅记录任务类别、时间和结果。队列不保存提示词、模型地址、请求体或凭据。 */
-export type ModelKind = 'narrative' | 'agent' | 'background' | 'auxiliary';
+export type ModelKind = 'narrative' | 'background' | 'auxiliary';
 export type TransportStage = 'authorizing' | 'queued' | 'running';
 type ActiveStage = TransportStage | 'receiving';
 type Result = 'completed' | 'cancelled' | 'failed' | 'paused';

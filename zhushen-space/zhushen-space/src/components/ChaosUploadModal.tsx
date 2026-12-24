@@ -30,15 +30,15 @@ export default function ChaosUploadModal({ draft, onUpload, onClose }: {
   }
 
   return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-void/80 backdrop-blur-sm px-4" onClick={onClose}>
-      <div
+    <div data-sheet-veil="" className="fixed inset-0 z-[120] flex items-center justify-center bg-void/80 backdrop-blur-sm px-4" onClick={onClose}>
+      <div data-sheet="ChaosUpload"
         className="w-full max-w-2xl max-h-[88vh] flex flex-col bg-panel border border-god/30 rounded-2xl shadow-[0_0_50px_rgba(70,227,207,0.1)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="px-6 py-4 border-b border-edge shrink-0">
+        <div data-sheet-head="" className="px-6 py-4 border-b border-edge shrink-0">
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-bold text-slate-100">☄️ 混沌记录 · 是否上传到混沌世界</h2>
-            <button onClick={onClose} className="text-dim hover:text-blood text-sm font-mono">✕</button>
+            <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim hover:text-blood text-sm font-mono">✕</button>
           </div>
           <p className="text-[12px] text-dim mt-1 leading-relaxed">
             这一趟对【{draft.world}】的影响已生成。上传 = <span className="text-amber-400/90">公开发布</span>到混沌世界看板，别的契约者能读到、并据此生成被你影响过的世界。不上传只是关掉本次。

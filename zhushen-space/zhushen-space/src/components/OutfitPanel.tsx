@@ -1,4 +1,6 @@
+import { ForgeEmpty } from './ForgeKit';
 import { useEffect, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useOutfits, type OutfitRecord } from '../store/outfitStore';
 import { useOutfitTemplates, type OutfitTemplate } from '../store/outfitTemplateStore';
 import { putTplImg, getTplImg, delTplImg } from '../systems/outfitTemplateDb';
@@ -70,13 +72,13 @@ function TryOnModal({ charId, charName, outfit, onSaved, onClose }: {
     setSaving(false);
   }
   return (
-    <div className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => { if (!locked) onClose(); }}>
-      <div className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-xl border border-god/30 bg-panel p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <div className="text-sm font-bold text-slate-100">🎨 试衣 · {charName} ·「{outfit.name}」</div>
-          <button onClick={() => { if (!locked) onClose(); }} className="text-dim hover:text-slate-200 text-sm disabled:opacity-40" disabled={locked}>✕</button>
+    <div data-sheet-veil="" className="fixed inset-0 z-[90] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => { if (!locked) onClose(); }}>
+      <div data-sheet="Outfit" className="w-full max-w-2xl max-h-[90dvh] overflow-y-auto rounded-xl border border-god/30 bg-panel p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+        <div data-sheet-head="" className="flex items-center justify-between">
+          <div data-sheet-title="" className="text-sm font-bold text-slate-100">🎨 试衣 · {charName} ·「{outfit.name}」</div>
+          <button data-sheet-close="" title="关闭" onClick={() => { if (!locked) onClose(); }} className="text-dim hover:text-slate-200 text-sm disabled:opacity-40" disabled={locked}>✕</button>
         </div>
-        <div className="text-[11px] text-dim/50 leading-relaxed">提示词已按「角色基础形象 + 这套穿搭」拼好（<b>不必先激活</b>），可直接修改。生成走「生图设置→立绘服务」；多模态Chat线会附角色现有立绘锁长相、只换衣不换人。</div>
+        <div className="text-[11px] text-dim/50 leading-relaxed">提示词已按「角色基础形象 + 这套穿搭」拼好（<b>不必先激活</b>），可直接修改。生成走「生图设置→立绘服务」；多模态 Chat 或已开启参考图的原生服务会附上角色立绘，方便保留长相。</div>
         <textarea rows={6} value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="试衣生图提示词…" className={inputCls + ' resize-y leading-relaxed font-mono'} />
         <div className="flex items-center gap-2 flex-wrap">
           <button onClick={() => { void gen(); }} disabled={locked || !prompt.trim()}
@@ -170,20 +172,22 @@ export function OutfitPanelBody({ charId, charName, currentAttire }: {
     setExtractBusy(false);
   }
 
+  // 只在有图的穿搭变动时读库，改名、改描述和切换激活状态无需重读。
+  const imageIds = useOutfits(useShallow((s) =>
+    s.byChar[charId]?.outfits.filter((o) => o.hasImage).map((o) => o.id) ?? []));
   useEffect(() => {
     let alive = true;
     (async () => {
       const next: Record<string, string> = {};
-      for (const o of wardrobe.outfits) {
-        if (!o.hasImage) continue;
-        const url = await getImg(outfitImageKey(charId, o.id));
-        if (url) next[o.id] = url;
+      for (const id of imageIds) {
+        const url = await getImg(outfitImageKey(charId, id));
+        if (!alive) return;
+        if (url) next[id] = url;
       }
       if (alive) setImgMap(next);
     })();
     return () => { alive = false; };
-
-  }, [charId, wardrobe.outfits.map((o) => `${o.id}:${o.hasImage ? 1 : 0}`).join(',')]);
+  }, [charId, imageIds]);
 
   function startEdit(o: OutfitRecord) {
     setEditingId(o.id);
@@ -234,21 +238,22 @@ export function OutfitPanelBody({ charId, charName, currentAttire }: {
   }
 
   // ── 📚 跨存档模板库 ──
+  const templateImageIds = useOutfitTemplates(useShallow((s) =>
+    s.templates.filter((t) => t.hasImage).map((t) => t.id)));
   useEffect(() => {
     if (!tplOpen) return;
     let alive = true;
     (async () => {
       const next: Record<string, string> = {};
-      for (const t of templates) {
-        if (!t.hasImage) continue;
-        const url = await getTplImg(t.id);
-        if (url) next[t.id] = url;
+      for (const id of templateImageIds) {
+        const url = await getTplImg(id);
+        if (!alive) return;
+        if (url) next[id] = url;
       }
       if (alive) setTplImgMap(next);
     })();
     return () => { alive = false; };
-
-  }, [tplOpen, templates.map((t) => `${t.id}:${t.hasImage ? 1 : 0}`).join(',')]);
+  }, [tplOpen, templateImageIds]);
 
   async function onSaveTemplate(o: OutfitRecord) {
     setTplMsg('');
@@ -309,26 +314,28 @@ export function OutfitPanelBody({ charId, charName, currentAttire }: {
         </label>
         {shown.map((o) => (
           <div key={o.id} className={`px-2 py-1.5 rounded-lg border transition-colors ${wardrobe.activeId === o.id ? 'border-god/40 bg-god/5' : 'border-edge'}`}>
-            <div className="flex items-center gap-2">
-              <input type="radio" name="of-active" checked={wardrobe.activeId === o.id} onChange={() => setActive(charId, o.id)} />
+            <div className="forge-outfit">
+              <input type="radio" aria-label={'穿上' + o.name} name="of-active" checked={wardrobe.activeId === o.id} onChange={() => setActive(charId, o.id)} />
               {imgMap[o.id] && <img src={imgMap[o.id]} alt="" className="w-8 h-8 rounded object-cover border border-edge shrink-0" />}
               <span className="text-[13px] text-slate-200 font-semibold flex-1 truncate">{o.name}{o.tags ? <span className="text-[11px] text-dim/50 font-normal ml-1.5">[{o.tags}]</span> : null}</span>
-              <button onClick={() => setTryOn(o)} title="试衣：按「角色形象+这套穿搭」生图预览（不必激活），满意可存为参考图" className="text-[12px] text-dim/60 hover:text-god">🎨</button>
+              <div className="forge-outfit-actions">
+              <button onClick={() => setTryOn(o)} title="生图预览，可保存为参考图" className="text-god">试衣</button>
               <button onClick={() => toggleRandomPool(charId, o.id)}
                 title={randomPool.includes(o.id) ? '已在每日随机候选（点击移出）' : '加入每日随机候选（配合下方「每日随机换装」开关）'}
-                className={`text-[12px] disabled:opacity-40 ${randomPool.includes(o.id) ? 'text-amber-300' : 'text-dim/40 hover:text-amber-300'}`}>🎲</button>
-              <button onClick={() => pickImage(o.id)} disabled={imgBusy === o.id} title="上传穿搭参考图（多模态Chat线绘立绘/漫画/配图时锁服装）" className="text-[12px] text-dim/60 hover:text-god disabled:opacity-40">{imgBusy === o.id ? '⏳' : '📷'}</button>
-              {o.hasImage && <button onClick={() => { void removeImage(o); }} title="移除参考图" className="text-[12px] text-dim/60 hover:text-red-300">🚫</button>}
-              <button onClick={() => { void onSaveTemplate(o); }} title="存为模板（跨存档模板库·同名覆盖）" className="text-[12px] text-dim/60 hover:text-amber-300">⭐</button>
-              <button onClick={() => startEdit(o)} className="text-[12px] text-dim/60 hover:text-god">✎</button>
-              <button onClick={() => onRemove(o)} className="text-[12px] text-dim/60 hover:text-red-300">🗑</button>
+                aria-pressed={randomPool.includes(o.id)}>随机候选</button>
+              <button onClick={() => pickImage(o.id)} disabled={imgBusy === o.id} title="上传穿搭参考图">{imgBusy === o.id ? '上传中…' : '参考图'}</button>
+              {o.hasImage && <button onClick={() => { void removeImage(o); }} title="移除参考图">移除图片</button>}
+              <button onClick={() => { void onSaveTemplate(o); }} title="存为模板，同名覆盖">存为模板</button>
+              <button onClick={() => startEdit(o)}>编辑</button>
+              <button onClick={() => onRemove(o)} className="text-blood">删除</button>
+              </div>
             </div>
             <div className="text-[12px] text-dim/70 mt-0.5 pl-6 leading-relaxed">{o.desc}</div>
             {o.imageTags && <div className="text-[11px] font-mono text-dim/45 mt-0.5 pl-6 break-all">{o.imageTags}</div>}
           </div>
         ))}
-        {wardrobe.outfits.length === 0 && <div className="text-[12px] text-dim/40 text-center py-1">还没有穿搭——在下面添加第一套</div>}
-        {wardrobe.outfits.length > 0 && shown.length === 0 && <div className="text-[12px] text-dim/40 text-center py-1">没有匹配「{query.trim()}」的穿搭</div>}
+            {wardrobe.outfits.length === 0 && <ForgeEmpty compact id="outfitWorkshop" heading="还没有穿搭">在下方添加第一套穿搭。</ForgeEmpty>}
+            {wardrobe.outfits.length > 0 && shown.length === 0 && <ForgeEmpty compact id="outfitWorkshop" heading="没有匹配的穿搭" />}
       </div>
 
       {/* 👗 每日随机换装（借鉴V3.2）：世界时间进入新的一天 → 从 🎲 候选里自动换一套 */}
@@ -344,7 +351,7 @@ export function OutfitPanelBody({ charId, charName, currentAttire }: {
       {/* 新增 / 编辑 */}
       <div className="rounded-lg border border-edge bg-void/40 p-2.5 space-y-2">
         <div className="text-[12px] font-mono text-god/70">{editingId ? '✎ 编辑穿搭' : '＋ 添加穿搭'}</div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value.slice(0, 24) })} placeholder="名称（如 战斗服）" className={inputCls} />
           <input value={draft.tags} onChange={(e) => setDraft({ ...draft, tags: e.target.value.slice(0, 40) })} placeholder="场景标签（如 战斗,外出）" className={inputCls} />
         </div>
@@ -377,7 +384,7 @@ export function OutfitPanelBody({ charId, charName, currentAttire }: {
         {tplOpen && (
           <div className="space-y-1.5">
             <div className="text-[11px] text-dim/45 leading-relaxed">衣柜随存档走；模板库<b>不随存档</b>——新开档/换档都在。衣柜里点 ⭐ 存进来（同名覆盖），这里 ⤵ 导入到当前角色的衣柜（含参考图）。</div>
-            {templates.length === 0 && <div className="text-[12px] text-dim/40 text-center py-1">还没有模板——去衣柜里给心仪的穿搭点 ⭐</div>}
+            {templates.length === 0 && <ForgeEmpty compact id="outfitWorkshop" heading="暂无穿搭模板">在衣柜里选一套穿搭，点击「存为模板」。</ForgeEmpty>}
             {templates.map((t) => (
               <div key={t.id} className="flex items-center gap-2 px-2 py-1.5 rounded-lg border border-edge">
                 {tplImgMap[t.id] && <img src={tplImgMap[t.id]} alt="" className="w-8 h-8 rounded object-cover border border-edge shrink-0" />}
@@ -408,11 +415,11 @@ export default function OutfitPanel({ charId, charName, currentAttire, onClose }
   onClose: () => void;
 }) {
   return (
-    <div className="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-4" onClick={onClose}>
-      <div className="w-full max-w-lg max-h-[86vh] overflow-y-auto rounded-xl border border-edge bg-panel p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between">
-          <div className="text-sm font-bold text-slate-100">👗 {charName} 的衣柜</div>
-          <button onClick={onClose} className="text-dim hover:text-slate-200 text-sm">✕</button>
+    <div data-sheet-veil="" className="fixed inset-0 z-[70] bg-black/70 flex items-center justify-center p-4" onClick={onClose}>
+      <div data-sheet="Outfit" className="w-full max-w-lg max-h-[86vh] overflow-y-auto rounded-xl border border-edge bg-panel p-4 space-y-3" onClick={(e) => e.stopPropagation()}>
+        <div data-sheet-head="" className="flex items-center justify-between">
+          <div data-sheet-title="" className="text-sm font-bold text-slate-100">👗 {charName} 的衣柜</div>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim hover:text-slate-200 text-sm">✕</button>
         </div>
         <OutfitPanelBody charId={charId} charName={charName} currentAttire={currentAttire} />
       </div>

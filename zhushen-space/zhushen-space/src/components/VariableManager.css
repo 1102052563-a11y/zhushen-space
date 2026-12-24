@@ -1,0 +1,180 @@
+/* 以设置页的实际内容宽度排列，在抽屉内和分栏下共用同一布局。 */
+.vm-directory {
+  container: vm / inline-size;
+  color: rgb(var(--c-ink));
+  font-family: var(--app-font);
+  overflow-wrap: anywhere;
+}
+.vm-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 10px;
+}
+.vm-toolbar > *, .vm-actions button, .vm-choices button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  min-width: 0;
+  padding: 6px 13px;
+  border: 1px solid rgb(var(--c-edge));
+  background: rgb(var(--c-panel));
+  border-radius: 9px;
+  font-size: 14px;
+}
+.vm-toolbar button svg:first-child, .vm-actions svg { color: rgb(var(--c-god)); }
+.vm-toolbar [aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.vm-choices [aria-pressed=true], .vm-toolbar [aria-expanded=true],
+.vm-actions button:first-child, .vm-toolbar > button:hover, .vm-actions button:hover, .vm-choices button:hover {
+  color: rgb(var(--c-god));
+  background-color: rgb(var(--c-god) / .08);
+  border-color: rgb(var(--c-god) / .35);
+}
+.vm-search {
+  color: rgb(var(--c-dim));
+  padding-block: 0;
+  padding-inline-end: 4px;
+}
+.vm-search:focus-within { border-color: rgb(var(--c-god)); }
+.vm-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  background: transparent;
+  color: rgb(var(--c-ink));
+  outline: none;
+}
+.vm-search input::placeholder { color: rgb(var(--c-dim)); }
+.vm-search button { padding: 10px; }
+.vm-filter { cursor: pointer; max-width: 11em; }
+.vm-overview > div {
+  margin: 14px 0 0;
+  background-color: rgb(var(--c-panel));
+}
+.vm-overview button { min-width: 36px; min-height: 36px; }
+.vm-group { margin-top: 24px; }
+.vm-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 9px;
+  color: rgb(var(--c-gold));
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .06em;
+}
+.vm-group h3 span {
+  font: 12px ui-monospace, monospace;
+  color: rgb(var(--c-dim));
+}
+.vm-group h3::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, rgb(var(--c-gold) / .32), rgb(var(--c-edge) / .24));
+}
+.vm-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.vm-entry, .vm-tools summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 15px;
+  font-size: 14px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+}
+.vm-entry, .vm-tools {
+  background: rgb(var(--c-panel));
+  border: 1px solid rgb(var(--c-edge));
+  border-radius: 10px;
+}
+.vm-entry:hover, .vm-tools summary:hover {
+  background-color: rgb(var(--c-panel2));
+  border-color: rgb(var(--c-god) / .45);
+  color: rgb(var(--c-god));
+}
+.vm-entry svg:first-child, .vm-tools summary svg:first-child {
+  flex-shrink: 0;
+  color: rgb(var(--c-god));
+}
+.vm-label small, .vm-tools summary small, .vm-options small {
+  display: block;
+  color: rgb(var(--c-dim));
+  font-size: 12px;
+  font-weight: 400;
+}
+.vm-label small { margin-top: 3px; }
+.vm-entry svg:last-child, .vm-tools summary svg:last-child {
+  color: rgb(var(--c-dim) / .7);
+  margin-left: auto;
+}
+.vm-entry svg:last-child, .vm-tools details:not([open]) summary svg:last-child { transform: rotate(-90deg); }
+.vm-tools summary { min-height: 52px; list-style: none; border-radius: 9px; }
+.vm-tools summary::-webkit-details-marker { display: none; }
+.vm-tools details:not([hidden]) ~ details { border-top: 1px solid rgb(var(--c-edge)); }
+.vm-options {
+  padding: 0 16px 16px;
+  color: rgb(var(--c-dim));
+  font-size: 13px;
+  line-height: 1.65;
+}
+.vm-options > * + * { margin-top: 12px; }
+.vm-options > .mt-12 { margin-top: 0; }
+.vm-options code { white-space: normal; }
+.vm-options input, .vm-options select { max-width: 100%; accent-color: rgb(var(--c-god)); }
+.vm-options input[type=checkbox] { flex-shrink: 0; width: 16px; height: 16px; margin-top: 3px; }
+.vm-options .vm-warning { color: rgb(var(--c-blood)); }
+.vm-actions, .vm-retention, .vm-choices {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vm-choices legend { float: left; margin-right: 12px; }
+.vm-choices button, .vm-actions button { min-height: 38px; font-size: 13px; padding: 6px 10px; }
+.vm-choices button { background-color: rgb(var(--c-panel2) / .4); }
+.vm-retention input { min-width: 90px; flex: 1; max-width: 360px; height: 36px; }
+.vm-retention strong { color: rgb(var(--c-god)); }
+.vm-retention span { margin-left: auto; }
+.vm-check { display: flex; gap: 8px; align-items: flex-start; cursor: pointer; color: rgb(var(--c-ink)); }
+.vm-empty { padding: 36px 12px; color: rgb(var(--c-dim)); text-align: center; }
+.vm-empty button { padding: 8px; color: rgb(var(--c-god)); }
+.vm-directory :is(button, summary, select):focus-visible { outline: 2px solid rgb(var(--c-god)); outline-offset: 1px; }
+@container vm (max-width: 748px) {
+  .vm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container vm (max-width: 615px) {
+  .vm-toolbar { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .vm-toolbar > * { padding-inline: 9px; min-height: 44px; font-size: 13px; gap: 6px; }
+  .vm-filter { max-width: none; width: 100%; }
+  .vm-overview > div > div:first-child > span:nth-child(2) { display: none; }
+  .vm-overview button { margin-left: auto; }
+  .vm-group { margin-top: 19px; }
+  .vm-entry, .vm-tools summary { min-height: 49px; padding: 10px; gap: 8px; }
+  .vm-entry svg:last-child { display: none; }
+  .vm-options { padding: 0 10px 12px; }
+  .vm-options .p-5 { padding: 10px; }
+  .vm-options :has(> code.shrink-0) { flex-wrap: wrap; }
+  .vm-options code.shrink-0 { max-width: 100%; flex-shrink: 1; }
+  .vm-options :is(button, select, input:not([type=checkbox])) { min-height: 36px; }
+  .vm-choices legend { float: none; margin-bottom: 6px; }
+}
+@container vm (max-width: 446px) {
+  .vm-entry { font-size: 13px; }
+  .vm-entry svg:first-child { width: 17px; height: 17px; }
+  .vm-label small, .vm-tools summary small { display: none; }
+  .vm-toolbar { grid-template-columns: minmax(0, 1fr) minmax(110px, .72fr); }
+  .vm-search { padding-inline-end: 2px; }
+  .vm-search input { font-size: 13px; }
+}
+@container vm (max-width: 334px) {
+  .vm-entry { padding: 8px 6px; gap: 5px; }
+  .vm-grid { gap: 6px; }
+}

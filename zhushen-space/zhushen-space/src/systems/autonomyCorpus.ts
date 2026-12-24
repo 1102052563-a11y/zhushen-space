@@ -40,7 +40,7 @@ export interface AutonomyCorpus {
 type KnownDeedEvent =
   | 'mission_return' | 'mission_death' | 'mission_depart'
   | 'enhance' | 'acquire' | 'arena_win' | 'arena_lose'
-  | 'feud' | 'betray' | 'team_join' | 'trade' | 'casino' | 'heal' | 'rank_up';
+  | 'feud' | 'betray' | 'team_join' | 'trade' | 'heal' | 'rank_up';
 export type DeedEvent = KnownDeedEvent | (string & {});
 
 export interface DeedCtx {

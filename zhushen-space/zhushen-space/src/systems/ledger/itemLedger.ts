@@ -7,8 +7,9 @@
  *  - opOf / refOf / digestOf —— 把一条物品指令归一成 操作类型 / 人类可读引用 / 逻辑身份摘要
  *  - newBatch / isBatchDup —— 同批次精确去重（同一条逻辑指令被解析或复读两次）
  *  - recordItem —— 写一条账本事件（失败绝不阻断主流程）
- *  - buildItemFeedback —— 把未生效的编辑汇成一段回喂自纠文案（仿"数据库脚本"的 SQL_ERROR_FEEDBACK）
+ *  - buildItemFeedback —— 把未生效的编辑汇成一段回喂自纠文案
  */
+import { rethrowInStateTransaction } from '../stateTransactionCore';
 import { useLedger, type LedgerOutcome } from './ledgerStore';
 
 export type ItemOp =
@@ -111,7 +112,7 @@ export function isBatchDup(batch: Set<string>, cmd: CmdLike): boolean {
   return false;
 }
 
-/** 写一条物品账本事件（任何失败都吞掉，账本绝不阻断主流程）。*/
+/** 物品账本也供同回合判重使用，事务内必须与背包同时成功。 */
 export function recordItem(
   ctx: LedgerCtx,
   op: ItemOp,
@@ -122,8 +123,8 @@ export function recordItem(
 ): void {
   try {
     useLedger.getState().append({ turn: ctx.turn, source: ctx.source, entity: 'item', op, ref, uid, outcome, detail });
-  } catch {
-    /* 账本写入失败可忽略 */
+  } catch (error) {
+    rethrowInStateTransaction(error);
   }
 }
 
@@ -173,7 +174,7 @@ export function purgeItemPhaseCurrency(turn: number): void {
  * 扫正文里**明确获得**的货币（排除花费/扣除语义），与本回合账本里的货币入账对账；
  * 某币种正文写了获得、本回合却无任何入账事件 → 返回一段回喂让 AI 补登。turn 已与 turnCountRef 同步，可单回合精确对账。 */
 const CUR_CANON = (s: string): string => (/魂|灵魂/.test(s) ? '灵魂钱币' : '乐园币');
-export function detectUnregisteredCurrencyGains(narrative: string, turn: number): string {
+export function detectUnregisteredCurrencyGains(narrative: string, turn: number, alreadyPaid?: (currency: string) => boolean): string {
   if (!narrative) return '';
   // 用 new RegExp 运行时构造(规避打包器对含中文的正则字面量的转换隐患)·逐币种判定。
   // 只匹配"获得"语义：获得类动词 + 邻近(≤14字) 数额 + 币种，或 币种 + ＋数额；不含 花/付/扣 等支出。
@@ -195,7 +196,7 @@ export function detectUnregisteredCurrencyGains(narrative: string, turn: number)
         .map((e) => CUR_CANON(String(e.ref))),
     );
   } catch { return ''; }
-  const missing = [...wanted].filter((c) => !applied.has(c));
+  const missing = [...wanted].filter((c) => !applied.has(c) && !alreadyPaid?.(c));
   if (missing.length === 0) return '';
   return `# 正文明确写到主角获得了「${missing.join('、')}」，但本轮没有任何入账记录。请用 cur.add <币种> <数额>（或 transferCurrency）把正文里写明的获得数额补登入账——金额以正文为准，别多给。`;
 }

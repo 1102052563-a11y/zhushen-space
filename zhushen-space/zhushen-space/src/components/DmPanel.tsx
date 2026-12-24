@@ -1,5 +1,8 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useState, useRef, useEffect } from 'react';
-import { useDm, isDmableTag, type DmDeal, type DmDealKind, type DmThread, type DmMessage, type DmGroupMember } from '../store/dmStore';
+import { useDm, isDmableTag, type DmDeal, type DmDealKind, type DmThread, type DmMessage, type DmGroupMember, type DmProposal } from '../store/dmStore';
 import { useItems, gradeNameClass, gradeBadgeClass } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { useSettings } from '../store/settingsStore';
@@ -11,7 +14,7 @@ import { normCur } from '../systems/dmTrade';
 
 export interface DmHandlers {
   onReply: (threadId: string, text: string, opts?: { kind?: 'sticker' }) => Promise<void>;
-  onPropose: (threadId: string, kind: DmDealKind, payload: any) => Promise<void>;
+  onPropose: (threadId: string, kind: DmDealKind, payload: DmProposal) => Promise<void>;
   onHaggle: (threadId: string, dealId: string, text: string) => Promise<void>;
   onAccept: (threadId: string, dealId: string) => { ok: boolean; error?: string };
   onGenArchive: (threadId: string) => Promise<void>;
@@ -63,13 +66,13 @@ function DealCard({ deal, busy, onAccept, onHaggle, onReject }: {
         <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
           <button onClick={onAccept} disabled={busy}
             className="px-2 py-0.5 rounded border border-emerald-600/50 text-emerald-300 hover:bg-emerald-900/30 disabled:opacity-40 font-mono text-[11px] transition-colors">✓ 成交</button>
-          <button onClick={() => setHaggle((v) => !v)} disabled={busy}
-            className="px-2 py-0.5 rounded border border-amber-600/40 text-amber-300/80 hover:bg-amber-900/20 disabled:opacity-40 font-mono text-[11px] transition-colors">讨价还价</button>
+          {deal.kind !== 'transfer' && <button onClick={() => setHaggle((v) => !v)} disabled={busy}
+            className="px-2 py-0.5 rounded border border-amber-600/40 text-amber-300/80 hover:bg-amber-900/20 disabled:opacity-40 font-mono text-[11px] transition-colors">讨价还价</button>}
           <button onClick={onReject} disabled={busy}
             className="px-2 py-0.5 rounded border border-edge text-dim/60 hover:text-blood font-mono text-[11px] transition-colors">取消</button>
         </div>
       )}
-      {haggle && !done && !dead && (
+      {haggle && deal.kind !== 'transfer' && !done && !dead && (
         <div className="mt-1.5 flex items-center gap-1.5">
           <input value={text} onChange={(e) => setText(e.target.value)} disabled={busy}
             onKeyDown={(e) => { if (e.key === 'Enter' && text.trim() && !busy) { onHaggle(text.trim()); setText(''); setHaggle(false); } }}
@@ -317,7 +320,7 @@ export default function DmPanel({ onClose, focusThreadId, h }: { onClose: () => 
   const order = useDm((s) => s.order);
   const removeThread = useDm((s) => s.removeThread);
   const playerItems = useItems((s) => s.items);
-  const sellable = playerItems.filter((it) => !it.equipped);
+  const sellable = playerItems.filter(it => !it.equipped && !it.locked && !it.archived && it.quantity > 0);
 
   const [active, setActive] = useState<string | undefined>(focusThreadId ?? order[0]);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
@@ -364,12 +367,12 @@ export default function DmPanel({ onClose, focusThreadId, h }: { onClose: () => 
   }
   function submitAction() {
     if (!th || isBusy || !action) return;
-    let payload: any = null;
+    let payload: DmProposal | null = null;
     if (action === 'buy') { if (!fItemName.trim()) return; payload = { itemName: fItemName.trim(), qty: Math.max(1, Number(fQty) || 1) }; }
     else if (action === 'give') { const it = sellable.find((x) => x.id === fItemId); if (!it) return; payload = { itemId: it.id, qty: Math.max(1, Math.min(Number(fQty) || 1, it.quantity || 1)), askPrice: fPrice ? Math.max(0, Number(fPrice) || 0) : undefined }; }
     else if (action === 'request') { if (!fItemName.trim()) return; payload = { itemName: fItemName.trim(), plea: fPlea.trim() || undefined }; }
     else if (action === 'barter') { const it = sellable.find((x) => x.id === fItemId); if (!it || !fWant.trim()) return; payload = { itemId: it.id, qty: Math.max(1, Math.min(Number(fQty) || 1, it.quantity || 1)), wantName: fWant.trim() }; }
-    else if (action === 'transfer') { const amt = Math.max(1, Number(fPrice) || 0); if (!fPrice || amt < 1) return; payload = { amount: amt, currency: fCurrency, note: fPlea.trim() || undefined }; }
+    else if (action === 'transfer') { const amt = Number(fPrice); if (!Number.isSafeInteger(amt) || amt < 1) return; payload = { amount: amt, currency: fCurrency, note: fPlea.trim() || undefined }; }
     if (!payload) return;
     const kind: DmDealKind = action === 'give' ? 'sell' : action;
     setAction(null); setFItemName(''); setFPrice(''); setFPlea(''); setFWant(''); setFQty('1');
@@ -379,43 +382,45 @@ export default function DmPanel({ onClose, focusThreadId, h }: { onClose: () => 
   const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[12px] text-slate-200 focus:outline-none focus:border-god/50';
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-3xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/70 text-lg">✉</span>
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="Dm" className="atlas-view atlas-dm w-full max-w-3xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="dm" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">私信</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">私信</div>
             <div className="text-[12px] font-mono text-dim/60 truncate">一对一私聊·可向契约者/随从/宠物聊天·交易·索取·赠予</div>
           </div>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+        </header>
+        <div className="atlas-dm-tools">
           {h.onEavesdrop && (
             <button onClick={() => setEavesModal(true)} title="窃听：监听两名离场角色的私下交谈（花乐园币·有被察觉风险）"
-              className="text-[11px] font-mono px-2 py-0.5 rounded border border-edge text-dim/60 hover:text-cyan-300 hover:border-cyan-500/40 transition-colors">🕳 窃听</button>
+              className="text-[11px] font-mono px-2 py-0.5 rounded border border-edge text-dim/60 hover:text-cyan-300 hover:border-cyan-500/40 transition-colors">窃听</button>
           )}
           <button onClick={() => setStickerModal(true)} title="表情包库：添加/删除（名称→图片URL），AI 和你都能在聊天里发"
-            className="text-[11px] font-mono px-2 py-0.5 rounded border border-edge text-dim/60 hover:text-god hover:border-god/40 transition-colors">😊 表情包</button>
+            className="text-[11px] font-mono px-2 py-0.5 rounded border border-edge text-dim/60 hover:text-god hover:border-god/40 transition-colors">表情包</button>
           <InlineCommToggle />
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
-        </header>
-
+        </div>
         <div className="flex-1 min-h-0 flex">
           {/* 会话列表 */}
-          <div className={`${showListMobile ? 'flex' : 'hidden'} sm:flex shrink-0 w-full sm:w-52 flex-col border-r border-edge bg-panel/40`}>
+          <div className={`atlas-threads ${showListMobile ? 'flex' : 'hidden'} sm:flex shrink-0 w-full sm:w-60 flex-col border-r border-edge bg-panel/40`}>
             <div className="shrink-0 px-1.5 pt-1.5">
               <button onClick={() => setGroupModal(true)}
                 title="拉几个随从/契约者/宠物建个群（👥 成员会在群里互相聊天）"
                 className="w-full text-[11px] font-mono px-2 py-1 rounded border border-dashed border-edge text-dim/60 hover:text-god hover:border-god/40 transition-colors">➕ 建群聊</button>
             </div>
             <div className="flex-1 overflow-y-auto p-1.5 space-y-1">
-              {order.length === 0 && <div className="text-[12px] font-mono text-dim/40 text-center py-8 px-2">还没有私信。<br />在「📡 频道」或「📇 NPC」里点对方的「✉ 私信」开始聊。</div>}
+              {order.length === 0 && <div className="atlas-thread-note">在频道或 NPC 档案里点「私信」，即可开始新会话。</div>}
               {order.map((id) => {
                 const t = threads[id]; if (!t) return null;
                 const last = t.messages[t.messages.length - 1];
                 const isGrp = t.kind === 'group';
                 return (
-                  <button key={id} onClick={() => { setActive(id); setShowListMobile(false); setAction(null); }}
-                    className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors ${active === id ? 'border-god/50 bg-god/10' : 'border-transparent hover:border-edge hover:bg-panel/60'}`}>
+                  <button aria-current={active === id} key={id} onClick={() => { setActive(id); setShowListMobile(false); setAction(null); }}
+                    className={`atlas-thread w-full text-left px-2.5 py-2 rounded-lg border transition-colors ${active === id ? 'border-god/50 bg-god/10' : 'border-transparent hover:border-edge hover:bg-panel/60'}`}>
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[13px] font-semibold text-slate-100 truncate flex-1">{isGrp ? '👥 ' : ''}{t.targetName}</span>
+                      <PanelMark id={isGrp ? 'friends' : 'npc'} compact />
+                      <span className="text-sm font-semibold text-slate-100 truncate flex-1">{t.targetName}</span>
                       {(t.unread || 0) > 0 && <span className="text-[9px] font-mono px-1 rounded-full bg-blood/80 text-white shrink-0">{t.unread}</span>}
                       {isGrp && <span className="text-[9px] font-mono px-1 rounded border border-edge text-dim/50 shrink-0">{(t.members?.length ?? 0) + 1}人</span>}
                       {!isGrp && !t.archived && <span className="text-[9px] font-mono px-1 rounded border border-amber-500/40 text-amber-300/70 shrink-0">未建档</span>}
@@ -430,11 +435,11 @@ export default function DmPanel({ onClose, focusThreadId, h }: { onClose: () => 
           {/* 对话区 */}
           <div className={`${showListMobile ? 'hidden' : 'flex'} sm:flex flex-1 min-w-0 flex-col`}>
             {!th ? (
-              <div className="flex-1 flex items-center justify-center text-dim/40 text-sm font-mono">选择左侧一个会话开始私聊</div>
+              <div className="flex-1 flex overflow-y-auto"><AtlasEmpty id="dm" title={order.length ? '选择一个会话' : '还没有私信'}>在这里聊天、赠送物品或发起交易。</AtlasEmpty></div>
             ) : (
               <>
                 {/* 对方信息条 */}
-                <div className="shrink-0 px-4 py-2 border-b border-edge bg-panel/60 flex items-center gap-2 flex-wrap">
+                <div className="atlas-thread-info shrink-0 px-4 py-2 border-b border-edge bg-panel/60 flex items-center gap-2 flex-wrap">
                   <button onClick={() => setShowListMobile(true)} className="sm:hidden text-[12px] font-mono text-dim/60 hover:text-god">‹ 列表</button>
                   <span className="text-[14px] font-semibold text-slate-100">{th.kind === 'group' ? `👥 ${th.targetName}` : th.targetName}</span>
                   {th.kind === 'group' && <span className="text-[11px] font-mono text-dim/55 truncate max-w-[50%]" title={(th.members ?? []).map((m) => m.name).join('、')}>{(th.members ?? []).length + 1} 人：{(th.members ?? []).map((m) => m.name).join('、')}</span>}

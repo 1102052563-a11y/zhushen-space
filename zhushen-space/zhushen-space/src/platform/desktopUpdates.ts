@@ -22,7 +22,7 @@ interface UpdateState {
 const AUTO = 'lunhui-desktop-auto-update-v1';
 const DAY = 'lunhui-desktop-last-auto-check-v1';
 function automaticEnabled() {
-  try { return isDesktop() && localStorage.getItem(AUTO) === '1'; }
+  try { return isDesktop() && localStorage.getItem(AUTO) !== '0'; }
   catch { return false; }
 }
 let state: UpdateState = {

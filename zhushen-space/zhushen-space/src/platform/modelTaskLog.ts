@@ -3,8 +3,8 @@ import type { ModelKind, TaskStatus, TaskSummary } from './modelTasks';
 // 设备日志与更新偏好一样留在 WebView，独立于 SQLite 游戏状态、存档和迁移包。
 export const TASK_LOG_KEY = 'lunhui-desktop-model-log-v1';
 export const TASK_HISTORY_LIMIT = 100;
-export const categories = ['正文前置', '主角演化', '物品演化', 'NPC演化', '队伍演化', '任务演化', '势力演化', '地图演化', '领地演化', '叙事记忆', '频道', '文本翻译', '编年史', '数据库推进', '技能', '装备工艺', '品级进阶', '生图提示词'];
-const kinds: readonly ModelKind[] = ['narrative', 'agent', 'background', 'auxiliary'];
+export const categories = ['正文前置', '主角演化', '物品演化', 'NPC演化', '队伍演化', '杂项演化', '势力演化', '领地演化', '剧情索引', '剧情总结', '频道', '文本翻译', '技能', '装备工艺', '品级进阶', '生图提示词'];
+const kinds: readonly ModelKind[] = ['narrative', 'background', 'auxiliary'];
 const pending: readonly TaskStatus[] = ['authorizing', 'queued', 'running', 'receiving'];
 const stages: readonly TaskStatus[] = [...pending, 'completed', 'cancelled', 'failed', 'interrupted', 'paused'];
 

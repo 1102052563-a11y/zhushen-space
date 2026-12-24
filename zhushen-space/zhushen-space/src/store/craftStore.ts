@@ -11,7 +11,7 @@ import type { PendingEquipSetDef } from '../systems/equipSets';
    - config（门类开关 / 手工费系数 / 匠灵名）+ worldBooks（合成图鉴）= 全局配置（走 configExport；内置书不持久化）
    - session = 当前一次合成的会话：投料 / 倾向 / 掷定的品质档 / AI 产物预览（未入库）——不持久化
    - discovered = 已发现配方缓存（进度，随存档、新游戏清空）
-   - 设计见记忆 craft-station-feature（仿 enhanceStore + casinoStore）
+   - 设计见记忆 craft-station-feature（仿 enhanceStore）
    - 关键：产物 pending 只是"预览"，确认前不入库；确认才 consumeItem 投料 + addItem 产物 → 天然支持撤销/重新生成
 ════════════════════════════════════════════ */
 

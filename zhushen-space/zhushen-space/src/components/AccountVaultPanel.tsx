@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useEffect, useMemo, useState } from 'react';
 import { useAccountVault, type VaultEntry } from '../store/accountVaultStore';
 import { useItems, type InventoryItem } from '../store/itemStore';
@@ -96,20 +99,20 @@ export default function AccountVaultPanel({ onClose }: { onClose: () => void }) 
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[85dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="AccountVault" className="atlas-view atlas-vault w-full max-w-2xl h-[85dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
         {/* 顶栏 */}
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-amber-300/80 text-lg">🏦</span>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="vault" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">账户仓库</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">账户仓库</div>
             <div className="text-[11px] font-mono text-dim/60">跨存档保险箱 · 存进去下个存档能取出（含词缀等全部信息）</div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         {/* 云同步条（与聊天室/丰碑共用 Discord 身份；登录后自动拉取并入 + 变更自动上传）*/}
-        <div className="shrink-0 flex items-center gap-2 px-4 py-2 border-b border-edge bg-panel/20 text-[12px]">
+        <div className="atlas-cloud shrink-0 flex items-center gap-2 px-4 py-2 border-b border-edge bg-panel/20 text-[12px]">
           <span className="text-amber-300/70">☁</span>
           {!loggedIn ? (
             <>
@@ -128,9 +131,9 @@ export default function AccountVaultPanel({ onClose }: { onClose: () => void }) 
         {flash && <div className="shrink-0 px-4 pt-2 text-[12px] font-mono text-amber-300/80">{flash}</div>}
 
         {/* 分块：仓库 / 从背包存入 */}
-        <div className="shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge bg-panel/40 text-[13px]">
-          {([['vault', `🏦 仓库${list.length ? ' · ' + list.length : ''}`], ['deposit', `📥 从背包存入${depositable.length ? ' · ' + depositable.length : ''}`]] as const).map(([v, label]) => (
-            <button key={v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded-lg transition-colors ${view === v ? 'bg-amber-400/15 border border-amber-400/40 text-amber-300 font-semibold' : 'border border-transparent text-dim/70 hover:text-amber-300'}`}>{label}</button>
+        <div className="atlas-tabs shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge bg-panel/40 text-[13px]">
+          {([['vault', `仓库${list.length ? ' · ' + list.length : ''}`], ['deposit', `从背包存入${depositable.length ? ' · ' + depositable.length : ''}`]] as const).map(([v, label]) => (
+            <button aria-pressed={view === v} key={v} onClick={() => setView(v)} className={`px-3 py-1.5 rounded-lg transition-colors ${view === v ? 'bg-amber-400/15 border border-amber-400/40 text-amber-300 font-semibold' : 'border border-transparent text-dim/70 hover:text-amber-300'}`}>{label}</button>
           ))}
           {view === 'vault' && list.length > 0 && (
             confirmClear ? (
@@ -146,9 +149,9 @@ export default function AccountVaultPanel({ onClose }: { onClose: () => void }) 
 
         {view === 'vault' ? (
           <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
-            {list.length === 0 && <div className="text-center text-dim/40 text-xs font-mono py-12">— 仓库空空 · 去「从背包存入」把物品存进来 —<br /><span className="text-dim/30">存进来的物品跨存档常驻，开新档也能取回</span></div>}
+            {list.length === 0 && <AtlasEmpty id="vault" title="仓库还是空的" action={<button onClick={() => setView('deposit')}>从背包存入</button>}>存入的物品会跨存档保留，开新档也能取回。</AtlasEmpty>}
             {list.map((e) => (
-              <div key={e.id} className="rounded-xl border border-edge bg-panel/30 p-2.5 space-y-1.5">
+              <div key={e.id} className="atlas-entry rounded-xl border border-edge bg-panel/30 p-2.5 space-y-1.5">
                 <EntityCard kind={itemKind(e.item)} data={e.item} onOpen={() => setSub({ kind: itemKind(e.item), data: e.item })} />
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] font-mono text-dim/40 truncate">
@@ -183,7 +186,7 @@ export default function AccountVaultPanel({ onClose }: { onClose: () => void }) 
             {depositable.map((it) => {
               const sel = selDep.has(it.id);
               return (
-                <div key={it.id} className={`rounded-xl border p-2.5 space-y-1.5 transition-colors ${sel ? 'border-amber-400/50 bg-amber-400/10' : 'border-edge bg-panel/30'}`}>
+                <div key={it.id} className={`atlas-deposit rounded-xl border p-2.5 space-y-1.5 transition-colors ${sel ? 'border-amber-400/50 bg-amber-400/10' : 'border-edge bg-panel/30'}`}>
                   <div className="flex items-start gap-2">
                     <button onClick={() => toggleDep(it.id)} title={sel ? '取消选择' : '选择'}
                       className={`mt-1 w-5 h-5 shrink-0 rounded border flex items-center justify-center text-[11px] font-mono transition-colors ${sel ? 'border-amber-400/70 bg-amber-400/20 text-amber-300' : 'border-edge text-transparent hover:border-amber-400/40'}`}>✓</button>

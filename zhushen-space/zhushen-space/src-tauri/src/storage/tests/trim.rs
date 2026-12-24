@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn successful_startup_forgets_old_page_indexes_and_agent_session() -> Result<()> {
+fn successful_startup_forgets_old_page_indexes() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Database::open(dir.path())?;
     seed(&mut db);
@@ -12,15 +12,9 @@ fn successful_startup_forgets_old_page_indexes_and_agent_session() -> Result<()>
     )?;
     let version = history::version(&db.conn)?;
     let query = json!({"op":"messageWindow","limit":2,"query":"开场"});
-    let tree = json!({"op":"branchWindow","limit":2,"expected":version});
-    let open = json!({"op":"agentHistoryOpen","length":1,"anchorId":2,"lastId":1});
     let first = run(&mut db, query.clone())?;
-    let branches = run(&mut db, tree.clone())?;
-    let session = run(&mut db, open.clone())?;
-    let page = json!({"op":"agentHistoryPage","session":session["session"],"start":0,"limit":1});
     let info = run(&mut db, json!({"op":"info"}))?;
-    assert!(db.search.bitmap_bytes() > 0 && db.counts.is_some() && db.branch_index.is_some());
-    assert_eq!(run(&mut db, page.clone())?[0]["id"], 1);
+    assert!(db.search.bitmap_bytes() > 0 && db.counts.is_some());
 
     let startup = json!({"op":"info","startup":true});
     // 模拟查询启动状态时出错，仍应可继续当前会话。
@@ -28,18 +22,12 @@ fn successful_startup_forgets_old_page_indexes_and_agent_session() -> Result<()>
         .execute_batch("CREATE TEMP VIEW slots AS SELECT * FROM missing_slots")?;
     assert!(run(&mut db, startup.clone()).is_err());
     db.conn.execute_batch("DROP VIEW temp.slots")?;
-    assert_eq!(run(&mut db, page.clone())?[0]["id"], 1);
+    assert!(db.search.bitmap_bytes() > 0 && db.counts.is_some());
     assert_eq!(run(&mut db, startup)?, info);
-    assert!(db.agent_history.is_none() && db.counts.is_none() && db.branch_index.is_none());
+    assert!(db.counts.is_none());
     assert_eq!(db.search.bitmap_bytes(), 0);
-    assert!(run(&mut db, page.clone()).is_err());
     assert_eq!(history::version(&db.conn)?, version);
     assert_eq!(run(&mut db, query)?, first);
-    assert_eq!(run(&mut db, tree)?, branches);
-    let reopened = run(&mut db, open)?;
-    assert_eq!(reopened["digest"], session["digest"]);
-    assert_ne!(reopened["session"], session["session"]);
-    assert!(run(&mut db, page).is_err());
     Ok(())
 }
 
@@ -56,20 +44,17 @@ fn trim_releases_ten_thousand_floor_indexes_and_rebuilds_on_demand() -> Result<(
     )?;
     let version = history::version(&db.conn)?;
     let query = json!({"op":"messageWindow","limit":2,"query":"记录 9999"});
-    let tree = json!({"op":"branchWindow","limit":3,"expected":version});
     let first = run(&mut db, query.clone())?;
-    let branches = run(&mut db, tree.clone())?;
     let bytes = db.search.bitmap_bytes();
-    assert!(bytes > 0 && db.counts.is_some() && db.branch_index.is_some());
+    assert!(bytes > 0 && db.counts.is_some());
     assert_eq!(first["match"], 9998);
     assert_eq!(first["userCount"], 5000);
     for _ in 0..2 {
         assert_eq!(run(&mut db, json!({"op":"trimCaches"}))?, Value::Null);
         assert_eq!(db.search.bitmap_bytes(), 0);
-        assert!(db.counts.is_none() && db.branch_index.is_none());
+        assert!(db.counts.is_none());
         assert_eq!(history::version(&db.conn)?, version);
     }
-    assert_eq!(run(&mut db, tree)?, branches);
     assert_eq!(db.search.bitmap_bytes(), 0);
     assert_eq!(run(&mut db, query.clone())?, first);
     assert_eq!(db.search.bitmap_bytes(), bytes);
@@ -100,10 +85,6 @@ fn trim_preserves_cursors_history_image_handles_and_restore_tokens() -> Result<(
         "slot":{"id":"sample","data":{"messages":[],"stores":{"drpg-misc":"测试存档"}}}}),
     )?;
     let restore = run(&mut db, json!({"op":"slotRestoreHead","id":"sample"}))?;
-    let agent = run(
-        &mut db,
-        json!({"op":"agentHistoryOpen","length":128,"anchorId":129,"lastId":128}),
-    )?;
     let page = run(&mut db, json!({"op":"messages","deferImages":true}))?;
     assert!(!page["next"].is_null());
     let token = &page["rows"][0]["inputImages"][0];
@@ -116,11 +97,6 @@ fn trim_preserves_cursors_history_image_handles_and_restore_tokens() -> Result<(
         run(&mut db, json!({"op":"storyImage","token":token}))?,
         DATA
     );
-    let result = run(
-        &mut db,
-        json!({"op":"agentHistoryPage","session":agent["session"],"start":127,"limit":1}),
-    )?;
-    assert_eq!(result[0]["id"], 128);
     run(
         &mut db,
         json!({"op":"restoreSlot","id":"sample","token":restore["token"],

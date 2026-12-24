@@ -1,19 +1,19 @@
-/* ── 统一提示词展开（表格模板 → ST 宏）───────────────────────────────────────
-   一次构建共享上下文（runtimeVars 只采集一份），先 resolveTableTemplates（<if var/cell/seed/cond>、
+/* ── 统一提示词展开（条件模板 → ST 宏）───────────────────────────────────────
+   一次构建共享上下文（runtimeVars 只采集一份），先 resolvePromptConditions（<if var/seed/cond>、
    计算标签、$ref），再 processMacros（{{getvar}}/{{random}}/${变量} 等）。
    三处调用点共用，保证语法处处一致：
      · App.buildPresetMessages（正文预设/世界书块·seedContent=末条正文）
      · promptOverrideStore.renderPrompt（玩家自定义主提示词 + field 类注入点·keepUnknown=true）
      · apiChat.apiChatFallback（全局兜底·所有 AI 调用的最终消息）
    ⚠ 只做文本展开，无持久副作用：{{setvar}} 仅在本次 ctx 内生效（重 roll 不会双重应用），持久态只走 stateParser。 */
-import { resolveTableTemplates, type TableTplCtx } from './tableTemplate';
+import { resolvePromptConditions, type PromptConditions } from './promptConditions';
 import { processMacros, makeMacroCtx, type MacroCtx } from './stMacros';
 import { buildRuntimeVars } from './runtimeVars';
 import { snippetMap } from '../store/snippetStore';
 
 export interface PromptExpandCtx {
   macroCtx: MacroCtx;
-  tableCtx: TableTplCtx;
+  conditions: PromptConditions;
   /** 🧩 片段库快照（{{include::名}} 展开用·ctx 构建时采集一份）。 */
   snippets: Record<string, string>;
 }
@@ -50,14 +50,14 @@ export function makePromptExpandCtx(opts: {
   const vars = buildRuntimeVars();
   return {
     macroCtx: makeMacroCtx({ user: opts.user, char: opts.char, lastUserMessage: opts.lastUserMessage, random: opts.random, runtimeVars: vars }),
-    tableCtx: { seedContent: opts.seedContent, random: opts.random, vars },
+    conditions: { seedContent: opts.seedContent, random: opts.random, vars },
     snippets: snippetMap(),
   };
 }
 
-/** 展开一段提示词文本：表格模板 → ST 宏。stripLeftover/keepUnknown 语义同 processMacros
+/** 展开一段提示词文本：条件模板 → ST 宏。stripLeftover/keepUnknown 语义同 processMacros
     （预设块场景默认清残留；玩家自定义/全局兜底场景传 false 保留合法 {{）。 */
 export function expandPromptText(text: string, ctx: PromptExpandCtx, stripLeftover = true, keepUnknown = false): string {
   if (!text) return text;
-  return processMacros(resolveTableTemplates(expandIncludes(text, ctx.snippets), ctx.tableCtx), ctx.macroCtx, stripLeftover, keepUnknown);
+  return processMacros(resolvePromptConditions(expandIncludes(text, ctx.snippets), ctx.conditions), ctx.macroCtx, stripLeftover, keepUnknown);
 }

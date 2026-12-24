@@ -287,13 +287,13 @@ function ReportModal({ rec, onClose }: { rec: DispatchRecord; onClose: () => voi
   const body = live.report || (l ? fallbackReport(live) : '');
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-lg max-h-[85dvh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center gap-2 p-3.5 border-b border-edge shrink-0">
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4" onClick={onClose}>
+      <div data-sheet="Dispatch" className="bg-void border border-edge rounded-2xl w-full max-w-lg max-h-[85dvh] flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <header data-sheet-head="" className="flex items-center gap-2 p-3.5 border-b border-edge shrink-0">
           <span>📜</span>
           <h3 className="text-[15px] font-bold text-slate-100">{live.offer.title}</h3>
           {l && <span className={`text-[13px] font-mono font-bold px-2 py-0.5 rounded border ${RATING_CLS[l.rating] ?? ''}`}>{l.rating}</span>}
-          <button onClick={onClose} className="ml-auto text-dim/50 hover:text-blood text-lg font-mono">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="ml-auto text-dim/50 hover:text-blood text-lg font-mono">✕</button>
         </header>
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
           <div className="text-[12px] font-mono text-dim/50">{live.offer.world}　{TIER_CN[live.offer.tier]}阶　历时 {live.offer.turns} 回合</div>

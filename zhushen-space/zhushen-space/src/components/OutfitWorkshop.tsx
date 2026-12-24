@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { PanelMark } from './PanelChrome';
+import { ForgeEmpty } from './ForgeKit';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { useOutfits } from '../store/outfitStore';
@@ -16,7 +19,7 @@ import { fetchWithProxy } from '../systems/apiChat';
    👗 形象工坊（右侧导航独立入口）——每个角色一个专属衣柜的总控台：
    ① 角色列（主角+NPC）→ ② 读取当前人物形象（档案/装备/激活穿搭）→ ③ 立绘生图提示词查看/编辑/按新词重生成
    → ④ 衣柜（OutfitPanelBody 复用：搭配增删改/激活/🎨试衣生图预览→存参考图）
-   → ⑤ 📦 成衣库：导入 Outfit-Manager 2.0 的 outfit-mgr-char-*.json 资产包（几百套带图），筛选后逐套「入柜」。
+   → ⑤ 成衣库：导入 Outfit-Manager 2.0 的 outfit-mgr-char-*.json 资产包（几百套带图），筛选后逐套「入柜」。
    成衣库存独立 IndexedDB（drpg-outfit-packs·跨存档·不进存档快照）；入柜才拷进 outfitStore+imageDb。
    概念借鉴 ST 插件 Outfit-Manager 2.0（无许可证·代码全自写）。
 ════════════════════════════════════════════ */
@@ -27,7 +30,7 @@ const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[13px
    47MB 大包按 ≤20MB 切片绕开 Cloudflare Pages 单文件 25MiB 上限；分片仍是源格式→同一个 parseOutfitPack）。 */
 interface BuiltinPack { id: string; name: string; count: number; shards: string[] }
 
-/* 📦 成衣库（模块级定义——⚠内联进父组件会每键重挂断输入法） */
+/* 成衣库（模块级定义——⚠内联进父组件会每键重挂断输入法） */
 function PackLibrary({ charId, charName }: { charId: string; charName: string }) {
   const [entries, setEntries] = useState<PackDbEntry[]>([]);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
@@ -71,26 +74,23 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
   }, [entries]);
 
   const q = query.trim().toLowerCase();
-  const filtered = entries.filter((e) =>
+  const filtered = useMemo(() => entries.filter((e) =>
     (!filterPack || e.charName === filterPack)
     && (!filterTag || (e.tags || '').split(',').map((x) => x.trim()).includes(filterTag))
-    && (!q || [e.name, e.desc, e.tags].some((s) => (s || '').toLowerCase().includes(q))));
+    && (!q || [e.name, e.desc, e.tags].some((s) => (s || '').toLowerCase().includes(q)))),
+  [entries, filterPack, filterTag, q]);
   const shown = filtered.slice(0, visible);
 
-  // 缩略图按需加载：只取可见页、逐条从 IDB 单取（避免几百张图一次进内存）
+  // 一次只读当前页首张尚未加载的图。空值标记缺图，不能让坏记录卡住后续条目。
+  const nextThumb = shown.find((e) => e.hasImage && !Object.hasOwn(thumbs, e.key))?.key;
   useEffect(() => {
+    if (nextThumb === undefined) return;
     let alive = true;
-    (async () => {
-      for (const e of shown) {
-        if (!e.hasImage || thumbs[e.key]) continue;
-        const img = await packGetImg(e.key);
-        if (!alive) return;
-        if (img) setThumbs((m) => (m[e.key] ? m : { ...m, [e.key]: img }));
-      }
-    })();
+    void packGetImg(nextThumb).catch(() => undefined).then((img) => {
+      if (alive) setThumbs((m) => ({ ...m, [nextThumb]: img ?? '' }));
+    });
     return () => { alive = false; };
-
-  }, [entries, visible, filterPack, filterTag, q]);
+  }, [nextThumb]);
 
   /** 共用导入管线：去重（key=包名#源id，与手动导整包同键→互不重复）→ 逐张压缩(768) → 入库。可中停续传。 */
   async function runImport(packs: ParsedPack[]) {
@@ -201,7 +201,7 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
   return (
     <div className="space-y-3">
       <div className="text-[12px] text-dim/60 leading-relaxed">
-        📦 成衣库=跨存档的穿搭资产库：导入 Outfit-Manager 导出的 <span className="font-mono">outfit-mgr-char-*.json</span>（几十 MB 的几百套大包也行，全部只进浏览器本地库，<b>不占存档空间</b>、换档/新开档都在）。挑中意的点「⤵ 入柜」拷进当前角色的衣柜（文字+参考图）。
+        成衣库=跨存档的穿搭资产库：导入 Outfit-Manager 导出的 <span className="font-mono">outfit-mgr-char-*.json</span>（几十 MB 的几百套大包也行，全部只进浏览器本地库，<b>不占存档空间</b>、换档/新开档都在）。挑中意的点「⤵ 入柜」拷进当前角色的衣柜（文字+参考图）。
       </div>
       <div className="flex items-center gap-2 flex-wrap">
         <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { void onImportFile(e); }} />
@@ -258,8 +258,8 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
       )}
 
       {loading && <div className="text-[12px] text-dim/40 text-center py-4">读取成衣库…</div>}
-      {!loading && entries.length === 0 && <div className="text-[12px] text-dim/40 text-center py-4">库是空的——点上面「📥 导入成衣包」选择 outfit-mgr-char-*.json</div>}
-      {!loading && entries.length > 0 && shown.length === 0 && <div className="text-[12px] text-dim/40 text-center py-4">没有匹配的穿搭</div>}
+      {!loading && entries.length === 0 && <ForgeEmpty id="outfitWorkshop" heading="成衣库为空">点击「导入成衣包」，选择 outfit-mgr-char-*.json 文件。</ForgeEmpty>}
+      {!loading && entries.length > 0 && shown.length === 0 && <ForgeEmpty compact id="outfitWorkshop" heading="没有匹配的穿搭" />}
 
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
         {shown.map((e) => (
@@ -289,13 +289,40 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
   );
 }
 
+// 角色列表单独订阅排序和显示所需的数据，编辑标签时无需重排所有 NPC。
+const WardrobeChars = memo(function WardrobeChars({ sel, setSel }: { sel: string; setSel: (id: string) => void }) {
+  useNpc((s) => s.npcs);
+  usePlayer((s) => s.profile.name);
+  usePlayer((s) => s.profile.avatar);
+  const byChar = useOutfits((s) => s.byChar);
+  const chars = listWardrobeChars();
+  return (
+    <aside className="lg:w-56 shrink-0 border-b lg:border-b-0 lg:border-r border-edge p-2 flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-x-hidden lg:overflow-y-auto">
+      {chars.map((c) => {
+        const n = byChar[c.id]?.outfits.length ?? 0;
+        return (
+          <button key={c.id} onClick={() => setSel(c.id)}
+            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border text-left shrink-0 lg:shrink lg:w-full transition-colors ${sel === c.id ? 'border-god/50 bg-god/10' : 'border-edge hover:border-god/30'}`}>
+            {c.avatar
+              ? <img src={c.avatar} alt="" className="w-8 h-8 rounded-full object-cover border border-edge shrink-0" />
+              : <span className="w-8 h-8 rounded-full bg-void/60 border border-edge flex items-center justify-center text-dim/30 shrink-0">👤</span>}
+            <span className="min-w-0">
+              <span className={`block text-[13px] font-semibold truncate max-w-[9rem] ${sel === c.id ? 'text-god' : 'text-slate-200'}`}>{c.dead ? '☠ ' : ''}{c.name}</span>
+              <span className="block text-[10px] text-dim/45 truncate">{c.hint}{n ? ` · 👗${n}` : ''}</span>
+            </span>
+          </button>
+        );
+      })}
+    </aside>
+  );
+});
+
 export default function OutfitWorkshop({ onClose }: { onClose: () => void }) {
-  const npcs = useNpc((s) => s.npcs);
+  const [sel, setSel] = useState('B1');
+  const npc = useNpc((s) => s.npcs[sel]);
   const profile = usePlayer((s) => s.profile);
   const setProfile = usePlayer((s) => s.setProfile);
   const upsertNpc = useNpc((s) => s.upsertNpc);
-  const byChar = useOutfits((s) => s.byChar);
-  const [sel, setSel] = useState('B1');
   const [tab, setTab] = useState<'wardrobe' | 'pack'>('wardrobe');
   const [promptOpen, setPromptOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -303,12 +330,15 @@ export default function OutfitWorkshop({ onClose }: { onClose: () => void }) {
   const [note, setNote] = useState('');
   const [tagsDraft, setTagsDraft] = useState<string | null>(null);   // null=非编辑态
 
-  const chars = useMemo(() => listWardrobeChars(), [npcs, profile]);
-  const look = useMemo(() => charLook(sel), [sel, npcs, profile, byChar]);
+  // charLook 还会读当前衣柜和主角装备，换装时要同步更新预览。
+  useOutfits((s) => s.byChar[sel]);
+  useItems((s) => sel === 'B1' ? s.items : undefined);
+  const look = charLook(sel);
   useEffect(() => { setErr(''); setNote(''); setTagsDraft(null); }, [sel]);
 
-  const hasCustomPrompt = sel === 'B1' ? !!(profile.avatarPrompt || '').trim() : !!(npcs[sel]?.avatarPrompt || '').trim();
-  const curImageTags = sel === 'B1' ? (profile.imageTags || '') : (npcs[sel]?.imageTags || '');
+  const current = sel === 'B1' ? profile : npc;
+  const hasCustomPrompt = !!current?.avatarPrompt?.trim();
+  const curImageTags = current?.imageTags || '';
 
   async function regen(p: string) {
     setBusy(true); setErr(''); setNote('');
@@ -323,45 +353,28 @@ export default function OutfitWorkshop({ onClose }: { onClose: () => void }) {
     if (tagsDraft === null) return;
     const v = tagsDraft.trim().slice(0, 400);
     if (sel === 'B1') setProfile({ imageTags: v });
-    else if (npcs[sel]) upsertNpc(sel, { imageTags: v });
+    else if (npc) upsertNpc(sel, { imageTags: v });
     setTagsDraft(null);
     setNote('✓ 生图标签已保存——之后立绘/配图/漫画三条线都用它');
   }
 
   return (
-    <div className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-2 sm:p-6" onClick={onClose}>
-      <div className="w-full max-w-5xl h-[94dvh] sm:h-[92dvh] rounded-xl border border-edge bg-panel flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center justify-between gap-3 px-4 py-3 border-b border-edge shrink-0">
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/70 flex items-center justify-center p-2 sm:p-6" onClick={onClose}>
+      <div data-sheet="OutfitWorkshop" className="forge-desk forge-wardrobe w-full max-w-5xl h-[94dvh] sm:h-[92dvh] rounded-xl border border-edge bg-panel flex flex-col overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <header data-sheet-head="" className="flex items-center justify-between gap-3 px-4 py-3 border-b border-edge shrink-0">
           <div className="min-w-0">
-            <span className="text-sm font-bold text-slate-100">👗 形象工坊</span>
+            <span data-sheet-title="" className="text-sm font-bold text-slate-100"><PanelMark id="outfitWorkshop" /> 形象工坊</span>
             <span className="hidden sm:inline text-[11px] text-dim/50 ml-2">每个角色一个专属衣柜：读形象 · 搭配 · 试衣生图 · 生图提示词</span>
           </div>
-          <button onClick={onClose} className="text-dim/60 hover:text-slate-200 text-sm shrink-0">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/60 hover:text-slate-200 text-sm shrink-0">✕</button>
         </header>
         <div className="flex-1 flex flex-col lg:flex-row min-h-0">
-          {/* 角色列：手机横向滚动条，桌面左侧竖列 */}
-          <aside className="lg:w-56 shrink-0 border-b lg:border-b-0 lg:border-r border-edge p-2 flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-x-hidden lg:overflow-y-auto">
-            {chars.map((c) => {
-              const n = byChar[c.id]?.outfits.length ?? 0;
-              return (
-                <button key={c.id} onClick={() => setSel(c.id)}
-                  className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border text-left shrink-0 lg:shrink lg:w-full transition-colors ${sel === c.id ? 'border-god/50 bg-god/10' : 'border-edge hover:border-god/30'}`}>
-                  {c.avatar
-                    ? <img src={c.avatar} alt="" className="w-8 h-8 rounded-full object-cover border border-edge shrink-0" />
-                    : <span className="w-8 h-8 rounded-full bg-void/60 border border-edge flex items-center justify-center text-dim/30 shrink-0">👤</span>}
-                  <span className="min-w-0">
-                    <span className={`block text-[13px] font-semibold truncate max-w-[9rem] ${sel === c.id ? 'text-god' : 'text-slate-200'}`}>{c.dead ? '☠ ' : ''}{c.name}</span>
-                    <span className="block text-[10px] text-dim/45 truncate">{c.hint}{n ? ` · 👗${n}` : ''}</span>
-                  </span>
-                </button>
-              );
-            })}
-          </aside>
+          <WardrobeChars sel={sel} setSel={setSel} />
           {/* 右侧主区 */}
           <main className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
-            <div className="flex items-center gap-1.5">
-              <button onClick={() => setTab('wardrobe')} className={`px-3 py-1 rounded-lg text-[13px] font-mono border transition-colors ${tab === 'wardrobe' ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim/60 hover:text-slate-200'}`}>👗 衣柜与形象</button>
-              <button onClick={() => setTab('pack')} className={`px-3 py-1 rounded-lg text-[13px] font-mono border transition-colors ${tab === 'pack' ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim/60 hover:text-slate-200'}`}>📦 成衣库</button>
+            <div className="forge-strip">
+              <button onClick={() => setTab('wardrobe')} className={`px-3 py-1 rounded-lg text-[13px] font-mono border transition-colors ${tab === 'wardrobe' ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim/60 hover:text-slate-200'}`}>衣柜与形象</button>
+              <button onClick={() => setTab('pack')} className={`px-3 py-1 rounded-lg text-[13px] font-mono border transition-colors ${tab === 'pack' ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim/60 hover:text-slate-200'}`}>成衣库</button>
             </div>
 
             {tab === 'pack' && <PackLibrary charId={sel} charName={look?.name || sel} />}

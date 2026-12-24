@@ -117,7 +117,7 @@ export default function PetManager() {
           </label>
         </div>
         <div className="text-sm font-mono px-3 py-2 rounded border border-god/30 text-god/80 bg-god/5">
-          {settings.frequency === 1 ? '每回合都演化在场 / 羁绊的宠物 / 召唤物' : `每 ${settings.frequency} 回合演化一次（一次合并调用处理所有在场 / 羁绊宠物）`}
+          {settings.frequency === 1 ? '每回合检查随行宠物和召唤物。' : `每 ${settings.frequency} 回合检查一次，若全局间隔更长则以全局为准。`}智能模式会按本轮指令、参战和状态变化筛选，指代不明时保留合批处理。
         </div>
       </div>
 

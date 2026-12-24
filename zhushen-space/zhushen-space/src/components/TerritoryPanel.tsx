@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasEmpty } from './AtlasViews';
 import { useState } from 'react';
 import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { useTerritory, buildingCap, BUILDING_MAX_LEVEL, type Building, type TerritoryItem } from '../store/territoryStore';
@@ -70,29 +73,26 @@ export default function TerritoryPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center justify-between p-4 border-b border-edge shrink-0">
+    <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+      <div data-sheet="Territory" className="atlas-view atlas-territory bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <header data-sheet-head="" className="flex items-center justify-between p-4 border-b border-edge shrink-0">
           <div className="flex items-center gap-2">
-            <span className="text-lg">🏯</span>
+            <PanelMark id="territory" />
             <h2 className="text-base font-bold text-slate-100">领地</h2>
             {T.unlocked && <span className="text-[13px] font-mono text-dim/50">{T.name || '（未命名）'}</span>}
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
         </header>
 
         {!T.unlocked ? (
           <div className="flex-1 overflow-y-auto p-4">
-            <div className="text-center text-dim/40 text-sm py-12 leading-relaxed">
-              领地尚未开辟。<br />
-              开启<button onClick={() => openSettingsPage('territory-manager')} className="text-god/80 underline underline-offset-2 hover:text-god mx-0.5">「设置→变量管理→🏯 领地演化」</button>后，在轮回乐园建立/获得基地时会自动开辟并建档。
-            </div>
+            <AtlasEmpty id="territory" title="领地尚未开辟" action={<button onClick={() => openSettingsPage('territory-manager')}>设置领地演化</button>}>启用领地演化后，在轮回乐园建立或获得基地时会自动建档。</AtlasEmpty>
           </div>
         ) : (
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
 
             {/* 概况 */}
-            <section className="rounded-lg border border-edge bg-panel p-3 space-y-3">
+            <section className="atlas-spot rounded-lg border border-edge bg-panel p-3 space-y-3">
               <div className="flex items-baseline justify-between gap-3">
                 {editingName ? (
                   <input

@@ -1,7 +1,7 @@
 /* 物品演化底层重构 · Phase 1「看门狗对账」(+1b 随从/宠物)
  *
  * 不变量：一件回合开始时在背包/随从包里的物品，回合演化全部跑完后，要么 ①还在、要么 ②已正常进「最近删除」
- * (主角侧 binItem 销毁/消耗)、要么 ③经官方 store 方法登记移除(交易/赌坊/赠予/转出 → markAccountedRemoval)、
+ * (主角侧 binItem 销毁/消耗)、要么 ③经官方 store 方法登记移除(交易/赠予/转出 → markAccountedRemoval)、
  * 要么 ④可堆叠物被合并进同名同品质的存活条目(数量已保留)。
  * 凡不满足者——即「凭空消失、最近删除还查不到」——一律判为**静默丢失**，自动捞回 + 上报。
  *
@@ -10,6 +10,7 @@
  */
 import { useItems, isStackableCat, clearAccountedRemovals, isAccountedRemoval, logItemEvent, type InventoryItem } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
+import { rethrowInStateTransaction } from './stateTransactionCore';
 
 const norm = (x?: string) => (x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()的之]/g, '').trim().toLowerCase();
 
@@ -57,7 +58,7 @@ export function reconcilePlayerBag(snap: BagSnapshot | null | undefined): { rest
   for (const it of snap.player) {
     if (curIds.has(it.id)) continue;          // 还在背包
     if (binIds.has(it.id)) continue;          // 已进「最近删除」(销毁/消耗)
-    if (isAccountedRemoval(it.id)) continue;   // 经官方方法登记的移除(交易/赌坊/赠予)——主动、不可恢复，不误捞
+    if (isAccountedRemoval(it.id)) continue;   // 经官方方法登记的移除(交易/赠予)——主动、不可恢复，不误捞
     if (mergedAway(it, I.items)) continue;      // 可堆叠物被合并——数量已保留
     if (existsSomewhere(it)) continue;          // ★ 已被移到某个 NPC/从者身上(同id或同名同品级) → 是转移不是丢失，绝不找回(防刷装备)
     lostP.push(it);
@@ -169,7 +170,7 @@ export function pruneBlankDupItems(): { removed: number; names: string[] } {
       const turn = useItems.getState().itemTurn;
       for (const n of r.removed) { names.push(n); logItemEvent(turn, '空壳重复清理', n, '与同名完整条目重复（无攻防/词缀/评分/简介等实质内容）→ 已并入完整条目'); }
     }
-  } catch (e) { console.warn('[Watchdog] 主角背包空壳清理失败', e); }
+  } catch (e) { rethrowInStateTransaction(e); console.warn('[Watchdog] 主角背包空壳清理失败', e); }
   try {
     for (const [id, rec] of Object.entries(useNpc.getState().npcs)) {
       const r = pruneBlanksIn((rec as any).items ?? []);
@@ -182,7 +183,7 @@ export function pruneBlankDupItems(): { removed: number; names: string[] } {
       const turn = useItems.getState().itemTurn;
       for (const n of r.removed) { names.push(`${n}(${(rec as any).name || id})`); logItemEvent(turn, '空壳重复清理', n, `NPC ${id} 处与同名完整条目重复 → 已并入`); }
     }
-  } catch (e) { console.warn('[Watchdog] NPC 空壳清理失败', e); }
+  } catch (e) { rethrowInStateTransaction(e); console.warn('[Watchdog] NPC 空壳清理失败', e); }
   if (names.length) console.warn(`[Watchdog] 🧹 清理 ${names.length} 条空壳重复物品（同名已有完整档，空壳侧字段已回填/数量已累加）：`, names);
   return { removed: names.length, names };
 }

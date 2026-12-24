@@ -13,10 +13,10 @@ export default function PartyPromoteDialog({ ids, onClose }: { ids: string[]; on
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const doPromote = () => { sel.forEach((id) => upsertMember(id, { role: npcs[id]?.partyRole || npcs[id]?.profession || '团员' })); onClose(); };
   return (
-    <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-md rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden">
-        <div className="px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
-          <span className="text-cyan-300/80 text-lg">🛡</span><span className="text-base font-bold text-slate-100">临时队伍解散</span>
+    <div data-sheet-veil="" className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="PartyPromoteDialog" className="w-full max-w-md rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.8)] overflow-hidden">
+        <div data-sheet-head="" className="px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
+          <span className="text-cyan-300/80 text-lg">🛡</span><span data-sheet-title="" className="text-base font-bold text-slate-100">临时队伍解散</span>
         </div>
         <div className="px-5 py-3 text-[13px] text-slate-300 leading-relaxed">
           离开了这个世界，以下临时队友随之解散归档。要把谁<b className="text-cyan-300">转正</b>进你的冒险团{teamName ? `【${teamName}】` : ''}、长期留用吗？

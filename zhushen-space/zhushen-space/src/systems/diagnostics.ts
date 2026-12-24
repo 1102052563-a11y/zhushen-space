@@ -162,10 +162,9 @@ export async function buildDiagnosticBundle(): Promise<string> {
   // ── 关键开关 ──
   try {
     const ss: any = useSettings.getState();
-    const nm = ss.narrativeMemory || {}, vm = ss.vectorMemory || {};
+    const cfg = ss.storyConfig;
     L.push('\n## 关键开关');
-    L.push(`  叙事记忆 ${nm.enabled ? '开' : '关'} · LLM整理抽取 ${nm.llmMode ? '开' : '关'} · 结构化召回 ${nm.structEnabled !== false ? '开' : '关'} · API选取条目 ${nm.structApiSelect ? '开' : '关'}`);
-    L.push(`  向量记忆 ${vm.enabled ? '开' : '关'}`);
+    L.push('  剧情索引 ' + cfg.mode + ' · 自动总结 ' + (cfg.autoSummary ? cfg.smallEvery + ' 回合 / ' + cfg.largeEvery + ' 条' : '关'));
   } catch { /* 设置读取失败：跳过开关段 */ }
 
   // ── 正文预设（注入诊断）── 直接回答「预设到底注没注入正文」 ──
@@ -225,7 +224,7 @@ export async function buildDiagnosticBundle(): Promise<string> {
     L.push(`\n## 演化账本：读取失败 — ${e?.message || e}`);
   }
 
-  // ── 依赖影响体检（借鉴V3.2数据库健康面板）：核心库当前状态 + 「若为空/丢失会连锁影响什么」──
+  // ── 依赖影响体检：核心库当前状态 + 「若为空/丢失会连锁影响什么」──
   L.push('\n## 依赖影响体检  —— 每行：库 | 现状 | 若为空/丢失的连锁影响（报障时先看 ⚠ 行）');
   for (const row of dependencyImpactRows()) L.push('  ' + row);
 
@@ -267,7 +266,7 @@ function dependencyImpactRows(): string[] {
   item('世界卷宗 worldRecords', () => {
     const rs = (useWorldRecord.getState() as any).records ?? [];
     return { status: `${rs.length} 卷（active ${rs.filter((r: any) => r.status === 'active').length}）`, empty: rs.length === 0 };
-  }, '世界观注入/同名继承/前尘提要/编年史史料/通关类成就 缺数据源');
+  }, '世界观注入/同名继承/前尘提要/通关类成就 缺数据源');
   item('自动检定 dice', () => {
     const s: any = (useDice.getState() as any).settings ?? {};
     return { status: `enabled=${!!s.enabled} autoMode=${!!s.autoMode} judge=${s.judgeMode || '?'}`, empty: !s.enabled || !s.autoMode };

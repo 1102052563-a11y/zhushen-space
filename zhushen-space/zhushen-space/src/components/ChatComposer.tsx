@@ -1,8 +1,9 @@
+import GameGlyph from './GameGlyph';
 import { useEffect, useRef, useState } from 'react';
 import { useComposer } from '../store/composerStore';
 import { useSettings } from '../store/settingsStore';
-import { useAgentRun } from '../store/agentRunStore';
 import { rollEncounter } from '../systems/encounter';
+import { prioritizeHistoryPreparation } from '../systems/webHistoryPreparation';
 
 /* 主聊天输入框（2026-07-23 从 App 拆出·治打字卡顿）。
    inputValue 每键都变，留在 1.1 万行的 App 里就是每键整树重渲——拆出后打字只重渲这里。
@@ -37,10 +38,23 @@ export function ComposerTextarea({ onSend, onAddImages }: {
         ref={ref}
         rows={1}
         value={value}
-        onChange={(e) => useComposer.getState().setValue(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { if (disableEnterSend) return; e.preventDefault(); onSend(); } }}
+        onPointerDown={prioritizeHistoryPreparation}
+        onFocus={prioritizeHistoryPreparation}
+        onChange={(e) => {
+          useComposer.getState().setValue(e.target.value);
+          // 长时间阅读时焦点可能一直留在这里，继续输入也要接续已过期的预读。
+          prioritizeHistoryPreparation();
+        }}
+        onKeyDown={e => {
+          if (e.key !== 'Enter' || e.shiftKey || disableEnterSend) return;
+          // 中文选词的回车交给输入法。部分 WebView 在最后一个按键事件里只报告 229。
+          if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+          e.preventDefault();
+          if (!e.repeat) onSend();
+        }}
         onPaste={(e) => { const imgs = Array.from(e.clipboardData?.items || []).filter((it) => it.kind === 'file' && it.type.startsWith('image/')).map((it) => it.getAsFile()).filter(Boolean) as File[]; if (imgs.length) { e.preventDefault(); onAddImages(imgs); } }}
-        placeholder={disableEnterSend ? '在此输入你的行动…（回车发送已禁用，点 ▶ 发送）' : (showNewlineButton ? '在此输入你的行动…（Shift+Enter 或点 ↵ 换行）' : '在此输入你的行动…（Shift+Enter 换行）')}
+        placeholder={disableEnterSend ? '在此输入你的行动…（点发送）' : '在此输入你的行动…'}
+        title={disableEnterSend ? '回车换行，点击发送' : '回车发送，Shift+Enter 换行'}
         className="flex-1 max-lg:basis-full max-lg:order-1 bg-transparent text-sm max-lg:text-base text-slate-200 placeholder:text-dim outline-none resize-none max-h-32 overflow-y-auto leading-relaxed py-1"
       />
       {showNewlineButton && (
@@ -63,7 +77,7 @@ export function ComposerTextarea({ onSend, onAddImages }: {
           title="插入换行（Shift+Enter 同效）"
           className="w-7 h-7 max-lg:w-9 max-lg:h-9 max-lg:order-2 flex items-center justify-center text-dim border border-edge rounded text-sm hover:bg-panel2 hover:text-slate-200 shrink-0 transition-colors"
         >
-          ↵
+          <GameGlyph name="newline" />
         </button>
       )}
     </>
@@ -87,49 +101,30 @@ export function EncounterButton() {
           }
         } finally { setRolling(false); }
       }}
-      title={'🧭 随机邂逅：抽一条赶路/偶遇氛围事件填入输入框（按当前世界时代取池，可编辑后发送；再点一次换一条）'}
+      aria-label="随机邂逅" title={'🧭 随机邂逅：抽一条赶路/偶遇氛围事件填入输入框（按当前世界时代取池，可编辑后发送；再点一次换一条）'}
       className={`w-7 h-7 max-lg:w-9 max-lg:h-9 max-lg:order-2 flex items-center justify-center border rounded shrink-0 transition-colors text-sm text-dim border-edge hover:bg-panel2 hover:text-slate-200 ${rolling ? 'opacity-50' : 'opacity-80'}`}
     >
-      🧭
+      <GameGlyph name="compass" size={19} />
     </button>
   );
 }
 
-/* Agent 正文模式 · 发送钮旁三态开关（off 灰 / on 亮 / running 脉冲）。
-   单击翻转 settings.agentNarrative.enabled；运行中禁点（用停止按钮取消）。自订阅、不重渲 App。 */
-export function AgentModeToggle() {
-  const enabled = useSettings((s) => s.agentNarrative?.enabled);
-  const running = useAgentRun((s) => s.active !== null);
-  return (
-    <button
-      onClick={() => { if (!running) useSettings.getState().setAgentNarrative({ enabled: !enabled }); }}
-      title={running ? 'Agent 正在运行（用 ⏹ 停止按钮取消）' : enabled ? 'Agent 正文模式：开（点击关闭）\n模型将带工具循环产稿：查档案/搜历史/打草稿→提交正文' : 'Agent 正文模式：关（点击开启）\n开启后正文改由工具循环生成，API 走独立配置'}
-      className={`w-7 h-7 max-lg:w-9 max-lg:h-9 max-lg:order-2 flex items-center justify-center border rounded shrink-0 transition-colors text-sm ${
-        running ? 'text-sky-300 border-sky-300/40 animate-pulse cursor-default'
-        : enabled ? 'text-god border-god/40 bg-god/10 hover:bg-god/20'
-        : 'text-dim border-edge hover:bg-panel2 hover:text-slate-200 opacity-70'
-      }`}
-    >
-      🤖
-    </button>
-  );
-}
-
-export function ComposerSendButton({ generating, onSend }: {
+export function ComposerSendButton({ generating, reading, onSend }: {
   generating: boolean;
+  reading: boolean;
   onSend: () => void;
 }) {
   const empty = useComposer((s) => !s.value.trim());   // 布尔选择器：只在 空↔非空 翻转时重渲本按钮
-  // Agent 运行中例外（P1·中途指引）：发送钮保持可点——此时发送 = 向 Agent 注入「中途指引」（sendMessage 顶部分流），不再是普通发消息
-  const agentActive = useAgentRun((s) => s.active !== null);
   return (
     <button
       onClick={onSend}
-      title={agentActive ? '发送 = 给运行中的 Agent 注入「中途指引」（不会成为聊天楼层）' : undefined}
-      disabled={(generating && !agentActive) || empty}
+      data-action="send" aria-label="发送行动"
+      disabled={reading || generating || empty}
       className="w-7 h-7 max-lg:w-9 max-lg:h-9 max-lg:order-2 max-lg:ml-auto flex items-center justify-center text-god border border-god/30 rounded hover:bg-god/10 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
     >
-      {generating ? (agentActive ? '🎯' : <span className="animate-spin text-xs">◌</span>) : '▶'}
+      {generating ? <span className="animate-spin">◌</span> : <>
+        <GameGlyph name="send" size={17} /><span>发送</span>
+      </>}
     </button>
   );
 }

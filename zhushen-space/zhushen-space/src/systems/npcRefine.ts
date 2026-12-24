@@ -1,3 +1,4 @@
+import { validateGeneration } from './generationDiagnostics';
 /* ✨ NPC 档案精编（借鉴 SoulLink「档案精编」思想·代码与提示词自写）────────────────
    对单个 NPC 的「经历时间线(deedLog) + 关系网(relations)」做一次**只整理不创作**的 AI 精编：
    合并重复、规范时间锚点、称呼统一全名、关系网剥离事件细节——治长期游玩攒出的冗余档案。
@@ -74,11 +75,13 @@ export async function generateNpcRefine(npc: NpcRecord): Promise<RefineOutcome> 
   const chain = resolveApiChain('npc', getNpcApi());
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('未配置 AI 接口（设置→变量管理→NPC 演化→API，或综合设置→API 接口库选 NPC 路由）');
   if ((npc.deedLog?.length ?? 0) === 0 && !(npc.relations || '').trim()) throw new Error('该角色暂无可整理的经历/关系网');
-  const { content } = await apiChatFallback(chain, [
+  const response = await apiChatFallback(chain, [
     { role: 'system', content: NPC_REFINE_RULE },
     { role: 'user', content: `${serializeForRefine(npc)}\n\n按红线与整理规则输出精编后的完整 JSON。` },
-  ], { timeoutMs: 90000, label: `档案精编·${npc.name}`, rawLang: true });
-  return parseRefineReply(content, npc);
+  ], { promptTask: 'npcRefine', timeoutMs: 90000, label: `档案精编·${npc.name}`, rawLang: true });
+  return validateGeneration(response, content => {
+    return parseRefineReply(content, npc);
+  });
 }
 
 /** 玩家在预览里确认后才调用：全量替换 deedLog（同步旧字符串字段）+ relations（结果为空且原有非空→保留原文）。 */

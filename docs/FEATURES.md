@@ -13,7 +13,7 @@
 6. NPC 演化系统（含关键修复）
 7. 势力 / 领地 / 冒险团 / 万族 演化（7b. 冒险团派遣·离线委托）
 8. 杂项演化 / 生平压缩
-9. 叙事记忆 + 结构化召回 + 向量资料库
+9. 剧情记忆、智能索引与向量资料库
 10. 中心 API 库 + 多接口路由
 11. 生图系统（三条线）
 12. 公共频道 / 私信 / 好友
@@ -37,7 +37,7 @@
 
 **数据化风格**（参考 `ST_WI_Modular_Output`）：技能/物品/装备/天赋的 effect/描述**必须写具体数值**（+X攻击、+X%暴击、减伤X%、恢复X点、持续/冷却X回合、消耗X）。三预设已把旧「不写数值」禁令翻转为要求 + override（zhushen 无 numeric 战斗引擎，数值只在文本可见）。
 
-**楼层信息条（正文末尾扁条）**：贴在**最新一段正文下方**的一条 12px 扁条，三段——① 世界时间·天气（`miscStore.worldName/worldTime/paradiseTime/weather`，天气串走 `weatherGlyph` 转 emoji）② 任务（`miscStore.tasks`·主线置顶·显示当前环 `N/总`、环目标、上回合进度、🔒锁定、截止）③ 伏笔（伏笔表未回收线头·催收项置顶）。点某段就**就地展开**该段详情，再点收起（同时只开一段）。
+**楼层信息条（正文末尾扁条）**：贴在**最新一段正文下方**的一条 12px 扁条，三段——① 世界时间·天气（`miscStore.worldName/worldTime/paradiseTime/weather`，天气串走 `weatherGlyph` 转 emoji）② 任务（`miscStore.tasks`·主线置顶·显示当前环 `N/总`、环目标、上回合进度、🔒锁定、截止）③ 伏笔（本档未回收线索·催收项置顶）。点某段就**就地展开**该段详情，再点收起（同时只开一段）。
 - **⚠ 与 AI 同一口径**：伏笔段的 ⚠ 直接复用 `plotThreads.collectStaleThreads` 的账龄判定——玩家看到的「21 回合无进展」正是这一回合前端已在 `<伏笔催收>` 里催 AI 回收的那几条，不是另算的一套。
 - **纯只读**：不调 API、不写 store、不注入 AI；三段全空（新档/无任务无伏笔）自动隐藏，不平白多一条空条。
 - **性能铁则**：`components/StoryStrip.tsx` 是**零 props 的 memo 组件** → App 每次重渲（打字 / 流式 100ms 合帧 / 任意 state 变化）都判「props 未变」整棵子树跳过，只有它自己订阅的 store 变了才重渲。**绝不要给它加 props**，否则等于把 App 的高频重渲引进来（同「打字卡顿」教训）。取数纯函数在 `systems/storyStrip.ts`（有单测）。
@@ -55,7 +55,7 @@
 
 **🧭 参谋（局外顾问 + 提案卡）**：右侧导航「参谋」。在**剧情之外**跟 AI 商量——「给我设计一条三环支线」「埋一条关于黑袍人的伏笔」「把宁荣荣的生日记到历上」「T_1 的奖励太高了改一下」。它给**提案卡**，玩家点「应用」才写进存档。
 - **与演化互补**：演化阶段是「AI 替你记账」（自动落库），提案卡是「你想加点什么，让 AI 帮你拟稿」（人拍板）。三种卡：`quest` 任务（含多环路线图）/ `thread` 伏笔 / `almanac` 历。
-- **改已有条目**：卡片开标签带 `ref="T_3"` / `ref="4"`(伏笔 row_id) / `ref="alm_x"` → 更新而非新建。id 来自每次重拼的【存档现状】清单，AI 编不出清单里没有的 id。
+- **改已有条目**：卡片开标签带 `ref="T_3"` / `ref="thread-…"`（伏笔编号） / `ref="alm_x"` → 更新而非新建。id 来自每次重拼的【存档现状】清单，AI 编不出清单里没有的 id。
 - **防抄旧卡**（参考插件踩过的坑）：历史消息喂回 AI 前一律 `stripProposalsForApi`，把卡片块换成「此处曾给出一张卡；现状以下方清单为准」。否则模型会照抄自己上一轮的卡片——而那些内容可能压根没被应用、或已被玩家改过。
 - **与正文彻底隔离**：本窗对话永不进正文上下文，正文也不知道这里聊过什么；它只读存档现状。
 - ⚠ **现状清单按世界过滤**：历条目走 `visibleIn(items, worldName)`，别的任务世界的节日不进参谋视野（否则它会据此讨论/出提案 → 跨世界串味）。任务与伏笔目前是全量——见下方「已知跨世界残留」。
@@ -78,15 +78,12 @@
   - ⚠ **为什么物理挪走而不是读时过滤**：`tasks` 的读取点散在正文注入 / 演化快照 / 面板 / 结算 / 参谋等十来处，靠每处记得加过滤条件**必然会漏**（本轮就先在历上漏过一次）。挪出数组 ⇒ 所有既有读取点自动生效、零遗漏。
   - ⚠ 封存 ≠ 删除（铁律「库房只存不删」）：📋任务面板有「🧊 已封存」区，可逐条「↩ 捞回」或整体清空。
   - ⚠ **不在 `worldScope.ts` 内部调**：miscStore 已 import 了 worldScope 的 `isHomeWorld/sameWorld`，反向再引就成 ESM 循环，故由调用点执行、结果回填 `FreezeReport.tasksFrozen`。
-- **伏笔＝旁路索引 + 读时过滤**。伏笔表是 AI 原生填写的表，加列要动 acuTableSpec/ddl/迁移/提示词且多一个 AI 会填错的字段，故照 `chronicleStore.rowMeta` 的先例走旁路：`store/rowScopeStore.ts`（`drpg-row-scope`，key=`${uid}:${rowId}`，**必须带表前缀**否则跨表 row_id 撞车）在埋下那一刻记世界名。写入点两处：`applyTableEdits` 的 insertRow、以及提案卡的 `applyProposal`（那条是旁路，两样旁路记录都得补）。
-  - 过滤走 `plotThreads.threadInCurrentWorld`，三个读取点同口径：`<伏笔催收>` / 楼层信息条伏笔段 / 参谋现状清单。
-  - ⚠ 判定取向「宁可多显示，不可弄丢」：**无索引一律保留**（老存档历史行、玩家在表格管理里手动加的行都没索引）；乐园埋的线跨世界有效；人在乐园时不过滤。只有「明确记了别的任务世界」才滤掉。
-
-- ⚠ **埋伏笔必须补记表编辑日志**：伏笔账龄（`plotThreads.lastTouchTurn`）只认 `tableJournal`，而日志平时由 `applyTableEdits` 写。提案卡走的是 `useTables.insertRow` 这条旁路，不补记的话「刚埋下的伏笔」查无记录＝判定为「久远」，下一回合就被 `<伏笔催收>` 当陈债催 AI 回收。
+- 伏笔随当前进度保存在 `miscStore.storyThreads`。参谋提案经玩家确认后写入，更新时按编号和世界匹配，保留原归属和埋下时间，记录最近推进回合。
+- 楼层提示、参谋与正文通过 `plotThreads.ts` 共用筛选规则。已回收、已废弃或明确属于其他任务世界的伏笔不参与当前任务。未知归属的旧记录仍可查阅。
 
 ## 2. AI 多阶段流程 + 综合对账 + 阶段编排
 
-**阶段**（除主叙事外都在正文完成后**并发**，`runPostNarrativePhases`）：① 主叙事→解析 `<state>`/`<upstore>` ② 物品管理 ③ 主角演化 ④ NPC 演化 ⑤ 生平压缩 ⑥ 杂项 ⑦ 领地 ⑧ 冒险团 ⑨ 万族 ⑩ 势力 ⑪ 叙事记忆回写 ⑫ 生图。物品管理**绝不 await NPC**（早期曾被慢NPC拖死=「物品管理失效」，已解耦）。
+**回合流程**　正文前选择相关剧情资料。正式正文通过校验后，按调度计划处理物品、主角、NPC、宠物、任务与其他世界变量。关键结算成功后提交剧情记忆并安排存档。图片、生平压缩等后台任务独立进行。
 
 **综合对账纠错 `runMergedAuditPhase`**（物品+主角**合并一次**调用）：`Promise.allSettled([itemP, playerP]).then(...)`——两阶段都跑完只调一次 AI，看「应用后真实数据 + 最近两回合正文」逐项纠正遗漏/错误更新。两个 `auditEnabled` 开关（itemStore/playerStore）共用这一次：`checkPlayer`/`checkItems` 控制各段是否纳入，都关则不调。安全网：物品段硬过滤 createItem/货币（仅删/扣/穿脱）；主角段过滤 `charId==='B1'`；**NPC 物品只纠正 `npcTag∈{随从,宠物}`**。`MERGED_AUDIT_SYSTEM`/`MERGED_AUDIT_PROMPT`。
 
@@ -219,31 +216,31 @@
 
 **未做**：主角加入他人团时反向派遣（团长派你出任务→流进 miscStore 成任务钩子，同结构反方向）；多支队伍同时出勤（store 刻意单团）。
 
-**万族演化**（cosmosStore,宇宙背景层七乐园/万族/深渊,头顶自转）：三子模式+独立API+判词注入。`runCosmosEvolutionPhase`/`buildCosmosInjection`(<万族态势>独立于叙事记忆开关)。详见记忆 `cosmos-evolution-feature`。
+**万族演化**（cosmosStore,宇宙背景层七乐园/万族/深渊,头顶自转）：三子模式+独立API+判词注入。`runCosmosEvolutionPhase`/`buildCosmosInjection`(<万族态势>独立于剧情索引开关)。详见记忆 `cosmos-evolution-feature`。
 
 ## 8. 杂项演化 / 生平压缩
 
-**杂项**（`miscStore`+`miscParser`+`runMiscEvolutionPhase`,并发阶段,只读正文只写变量）：分段总结 `addSmallSummary/addLargeSummary`、世界大事 `addWorldEvent`、天气、契约者人口、truths、canon*、**双时间**（`paradiseTime` 轮回历X年X月X日 + `worldTime` 任务世界时间 + `worldName`）。**⚠任务已拆出**(2026-07)：主角任务(`T_<数字>`)的演化归独立「任务演化」阶段(见下),杂项解析用 `applyMiscCommands({domain:'world'})` 硬过滤任务指令+`MISC_NO_TASK_RULE` 提示词禁写;misc-codex 只注世界侧条目(①⑤⑥⑦⑧)。**回归乐园兜底**(`isHomeWorld`/`reconcileHomeWorld` 每回合开头)：worldName 命中 主神空间/专属房间/轮回乐园 → worldTime 同步 paradiseTime + 旧任务世界势力移出当前世界。`MISC_HOME_TIME_RULE`+`FACTION_HOME_EXIT_RULE` 双保险(已写入预设)。预设条目化 `settings.entries`(默认 `src/data/miscDefaultPreset.json` **v4 8条**,任务条目已剔,导入导出;每刷新强制覆盖为内置)。入口 🧩杂项演化→`MiscManager`;📋任务→`MiscPanel`。⚠纪元名是「轮回历」(曾误「轮回力」)。
+**杂项**（`miscStore`+`miscParser`+`runMiscEvolutionPhase`,并发阶段,只读正文只写变量）：世界大事 `addWorldEvent`、天气、契约者人口、truths、canon*、**双时间**（`paradiseTime` 轮回历X年X月X日 + `worldTime` 任务世界时间 + `worldName`）。**⚠任务已拆出**(2026-07)：主角任务(`T_<数字>`)的演化归独立「任务演化」阶段(见下),杂项解析用 `applyMiscCommands({domain:'world'})` 硬过滤任务指令+`MISC_NO_TASK_RULE` 提示词禁写;misc-codex 只注世界侧条目(①⑤⑥⑦⑧)。**回归乐园兜底**(`isHomeWorld`/`reconcileHomeWorld` 每回合开头)：worldName 命中 主神空间/专属房间/轮回乐园 → worldTime 同步 paradiseTime + 旧任务世界势力移出当前世界。`MISC_HOME_TIME_RULE`+`FACTION_HOME_EXIT_RULE` 双保险(已写入预设)。预设条目化 `settings.entries`(默认 `src/data/miscDefaultPreset.json` **v4 8条**,任务条目已剔,导入导出;每刷新强制覆盖为内置)。入口 🧩杂项演化→`MiscManager`;📋任务→`MiscPanel`。⚠纪元名是「轮回历」(曾误「轮回力」)。
 
 **任务演化**（独立阶段,2026-07 从杂项拆出）：`runQuestEvolutionPhase`(App.tsx)——主角任务 `T_` 的新建/推进/进度/结算专职阶段。**独立 API** `resolveApiChain('quest', legacy)`,legacy=`miscStore.questApi`/`questUseSharedApi`;**独立开关** `miscStore.settings.questEnabled`(persist merge 迁移:旧档缺省继承 `enabled`,行为无缝)。规则链全代码注入：`QUEST_PHASE_FORMAT_RULE`(身份+指令定义+ID/时间纪律+输出格式)+TASK_SYSTEM_ROLE/OUTCOME/SOURCE/PROGRESS/CANON+QUEST_PLANNING/KILL_TIER/RATING/HOME_NO_GEN+ADVANCED_TASK_PROTOCOL+TASK_RECONCILE+`TASK_DETAIL_QUALITY_RULE`(原预设质量边界迁入)+misc-codex 任务条目(②③④按 comment 筛)+`worldLoreTaskInjection`+canon剧本参照(只读,canon* 指令仍归杂项)+`QUEST_COT_RULE`(<quest_cot>)。进入新世界检测(`prevWorldNameRef`)/`markWorldSettled` 边界戳/worldTier 锁定随任务职责迁到本阶段(杂项保留幂等补锁)。解析 `applyMiscCommands({domain:'tasks'})` 只应用任务四类指令;任务数据仍存 miscStore(面板/结算/正文注入不变)。手动生成主线 `manualGenTask` 同走 quest 接口。UI：变量管理→🎯任务演化→`QuestManager`(启用/任务注入正文/任务闸门/API,原 MiscManager 两区块迁入);演化调度加 `quest` 行;♻重算变量加「任务演化」项。
 
 **生平压缩**（`memoryStore`+`characterStore.memory`）：逐角色 `memory.shortTerm/longTerm`(`MemoryEntry{time,location,content}`)。`addMemory("B1"/"C1",{...})` 追加 shortTerm;达阈值(短25→5、长50→20,可调)`runMemoryCompressionPhase` 调 AI 压缩(轮回乐园档案官提示词,不可逆事实自检)。入口 📜生平压缩→`MemoryManager`(独立API)。
 
-## 9. 叙事记忆 + 结构化召回 + 向量资料库
+## 9. 剧情记忆、智能索引与向量资料库
 
-**叙事记忆**（`settingsStore.narrativeMemory`+`systems/narrativeMemory.ts`,默认关）：① 关键词召回——当前输入+上条正文 `tokenize`(中文2-gram)→在 facts(narrativeFacts/小总结/大总结/世界大事)按命中取 TopK→拼 `<相关记忆>`,启用时替换 historyLimit 切片。② LLM 两步法——发送前 `narrativeCompile`(LLM 改写检索关键词,找"相关"非"最新")+回复后 `runNarrativeIngestPhase`(LLM 抽长期事实存 `miscStore.narrativeFacts`,max300)。独立 `nmApi`,可分别选 compile/ingest 模型。入口 设置→🧠叙事记忆;🧠记忆→`SummaryPanel`。
+**剧情记忆**　默认每 5 个已结算回合生成 1 条小总结，每 20 条小总结合成 1 条大总结。归档保留小总结，允许检索、编辑、查看原文和补生成。剧情伏笔随小总结维护，支持手动修正。
 
-**结构化档案召回**（`systems/structuredRecall.ts`+`buildStructuredRecall`,默认开）：解决主正文 API 读不到结构化数据——把主角(必含)+预测/在场 NPC 完整档案序列化成 `<在场与相关档案>` system 块注入正文。NPC 选择：开 LLM 两步法时 `narrativeSelectChars` 预测下回合登场 → 否则 `rankNpcsLocal` 兜底。当前世界势力 `serializeFactionsSection`(全量,限 `structMaxFactions` 默认4)。限量(叙事记忆设置页)：`structMaxNpcs`默认2(选中NPC给全量,不截断)、`structMaxSkills`/`structMaxItems` 仅主角。主角装备精简注入 `playerItemLine`(仅 名称/强化+N/类型/品级/killCount/affix/镶嵌宝石/套装部件/effect)。**套装加成栏**(`setDetailLines`)：宝石套装(`gemSetDetailLines`)+锻造装备套装(`equipSetDetailLines`)按件数已激活的各档 bonus 原文成块注入,并提示下一档还差几件;同时套装六维经 `setBonus.setAttrEntries` 并进注入的实战六维(与属性面板 / 战斗 `buildCombatant` / NpcDetail **四处同口径**,见 `systems/setBonus.ts`)——此前**只注入每颗宝石写进 effect 的【镶嵌加成】、套装档从不注入且六维漏算**,AI 把套装当不存在。NPC 卡同样处理（NPC 也能镶宝石成套/拿到锻造套装部件：`NpcOwnedItem` 已补 `equipSet`/`gemSet` 字段,主角⇄NPC 转移(`itemTransfer`)与私信交易(`dmTrade`)都带着强化/镶嵌/套装归属过户,NPC 详情页也多了「套装加成」栏）。冒险团已建立只注入 等级/成员/团队效果。临时队伍注入「【主角的临时队伍】」段。
+**智能索引**　系统按玩家输入和最近情境选择大总结、小总结、人物、物品、主角资料。各类可独立设数量上限，支持智能按需、仅本地、完整 AI 和关闭。角色与库存状态以当前游戏变量为准。
 
-**向量资料库**（原著当世界书,`store/novelVecStore.ts`+`systems/novelVec.ts`+`NovelVecManager`,默认关）：**双索引**——小说全本(`public/novel-vectors/`)+世界书 `______.json`(`public/worldbook-vectors/`)预建 bge-m3 向量内置前端,运行时查询 embed 一次→在两个库各 cosine→合并 topK→注入 worldInfoText(标 `〔原著·第X章〕`/`〔世界书·猎杀者〕`)。int8 量化(单位归一化×127),cosine=(q·int8)/127。IndexedDB `drpg-novelvec` v2(多源,chunk 键 `<name>#<id>`)。`gunzipJson` 魔数检测(Vite dev 透明解压 .gz → 直接 parse)。建库 `tools/build-novel-vectors.mjs`(`npm run build-vectors` 小说 / `build-vectors-wb` 世界书)。查询 embed 与叙事记忆同句可合并只调一次。详见记忆 `novel-vector-ragbook`。
+**向量资料库**（原著当世界书,`store/novelVecStore.ts`+`systems/novelVec.ts`+`NovelVecManager`,默认关）：**双索引**——小说全本(`public/novel-vectors/`)+世界书 `______.json`(`public/worldbook-vectors/`)预建 bge-m3 向量内置前端,运行时查询 embed 一次→在两个库各 cosine→合并 topK→注入 worldInfoText(标 `〔原著·第X章〕`/`〔世界书·猎杀者〕`)。int8 量化(单位归一化×127),cosine=(q·int8)/127。IndexedDB `drpg-novelvec` v2(多源,chunk 键 `<name>#<id>`)。`gunzipJson` 魔数检测(Vite dev 透明解压 .gz → 直接 parse)。建库 `tools/build-novel-vectors.mjs`(`npm run build-vectors` 小说 / `build-vectors-wb` 世界书)。详见记忆 `novel-vector-ragbook`。
 
 ## 10. 中心 API 库 + 多接口路由
 
 `settingsStore.apiLibrary: ApiEndpoint[]`(增删改启停排序,Key 仅本地)+`apiRoutes: Record<featureKey,string[]>`(有序 endpoint id,上=先调)。`resolveApiChain(key,legacy): ApiConfig[]`——路由有启用接口则返回链,否则回退 legacy 单配置。调用器 `apiChatFallback(chain,messages,{timeoutMs,extra})` 逐个尝试失败切下一条;主正文 callApi 内置同款流式 fallback 循环。featureKey：text/world/item/player/npc/faction/territory/team/misc/quest/memory/nm/image_story_llm/channel。各功能 ApiSection 用 `ApiRoutePicker`(多选+排序)。⚠ 世界选择(world)曾漏接,`WorldSelector.generate()` 早期裸 fetch,已改 `resolveApiChain('world',api)`。维护入口：综合设置→「API 接口库」。
 
-**地址归一化+参数排除（08-15,借鉴 SillyTavern-ApiHub·已授权）**：`systems/apiUrl.ts` 纯函数——`chatCompletionsUrl`/`modelsListUrl`(全部 chat 与 /models 调用点统一走这里,共 4+19 处)；规则保守：只剥尾斜杠+误粘的 `/chat/completions` 后缀,**缺 /v1 绝不静默补**(编辑器出 ⚠chip 点击才写回字段),结尾 `#`＝字面量模式完全按原样调用,含 `/api/gw/` 的网关地址只剥尾斜杠。接口库编辑器新增「实际请求 →」实时预览行。`ApiConfig.omitParams?: string[]`＝端点级请求参数排除(勾选的采样参数不发),白名单 `OMITTABLE_PARAMS`=temperature/top_p/max_tokens/frequency_penalty/presence_penalty/seed,⚠ stream/model/messages/response_format 永不可排(stream:false 会招 204;response_format 归 aliasGuard);`applyOmitParams` 非破坏式(返回拷贝,防 body 跨接口重试串键),生效点=apiChatFallback+主正文 callApi+agent httpTransport 三处。
+**地址归一化+参数排除（08-15,借鉴 SillyTavern-ApiHub·已授权）**：`systems/apiUrl.ts` 纯函数——`chatCompletionsUrl`/`modelsListUrl`(全部 chat 与 /models 调用点统一走这里,共 4+19 处)；规则保守：只剥尾斜杠+误粘的 `/chat/completions` 后缀,**缺 /v1 绝不静默补**(编辑器出 ⚠chip 点击才写回字段),结尾 `#`＝字面量模式完全按原样调用,含 `/api/gw/` 的网关地址只剥尾斜杠。接口库编辑器新增「实际请求 →」实时预览行。`ApiConfig.omitParams?: string[]`＝端点级请求参数排除(勾选的采样参数不发),白名单 `OMITTABLE_PARAMS`=temperature/top_p/max_tokens/frequency_penalty/presence_penalty/seed,⚠ stream/model/messages/response_format 永不可排(stream:false 会招 204;response_format 归 aliasGuard);`applyOmitParams` 非破坏式(返回拷贝,防 body 跨接口重试串键),生效点=apiChatFallback+主正文 callApi 两处。
 
-**P1 三件（08-15 同日实装）**：① **原生协议** `ApiEndpoint.protocol`('openai'缺省/'anthropic'/'gemini')——`buildProtocolRequest` 按协议出 url/headers/body：Anthropic=x-api-key+anthropic-version+`anthropic-dangerous-direct-browser-access`(官方 CORS 直连)+system 提级+**max_tokens 必填强制回填**+user/assistant 交替合并+温度夹≤1+未知参数丢弃；Gemini=**x-goog-api-key 头(key 绝不进 URL)**+contents/parts+systemInstruction+generationConfig 驼峰+data:图片→inlineData+model 进 URL；流式解析按协议分支(`extractStreamDelta`：anthropic=content_block_delta/gemini=candidates.parts·thought 部件归思维链)。生效面=apiChatFallback 全部功能+主正文 callApi+测试连接+拉模型(modelsFetchArgs)；⚠Agent 传输不接原生协议(tool_calls 差异大,仍 OpenAI 兼容 only)。② **多 Key 轮换**——apiKey 逗号/换行分隔多 Key(与 ApiKeyEditor 约定一致,**⚠/api/gw/ 网关地址整串不拆**,aistudio 服务端自轮换),401/403/429 换下一个 Key 重试同接口,429 冷却 60s/401·403 冷却 5min(**仅内存**),上次成功 Key 记游标下次优先;接口库所有普通端点的 Key 输入已换行式 ApiKeyEditor。③ **路由方案** `apiRouteProfiles`——整份 apiRoutes 快照存/一键应用/删(**整包 set 单入口,禁逐 key 部分同步**),可选联动正文预设(记 activeTextPresetId/Name 应用时一并切);UI 在接口库下方「路由方案」块。
+**P1 三件（08-15 同日实装）**：① **原生协议** `ApiEndpoint.protocol`('openai'缺省/'anthropic'/'gemini')——`buildProtocolRequest` 按协议出 url/headers/body：Anthropic=x-api-key+anthropic-version+`anthropic-dangerous-direct-browser-access`(官方 CORS 直连)+system 提级+**max_tokens 必填强制回填**+user/assistant 交替合并+温度夹≤1+未知参数丢弃；Gemini=**x-goog-api-key 头(key 绝不进 URL)**+contents/parts+systemInstruction+generationConfig 驼峰+data:图片→inlineData+model 进 URL；流式解析按协议分支(`extractStreamDelta`：anthropic=content_block_delta/gemini=candidates.parts·thought 部件归思维链)。生效面=apiChatFallback 全部功能+主正文 callApi+测试连接+拉模型(modelsFetchArgs)。② **多 Key 轮换**——apiKey 逗号/换行分隔多 Key(与 ApiKeyEditor 约定一致,**⚠/api/gw/ 网关地址整串不拆**,aistudio 服务端自轮换),401/403/429 换下一个 Key 重试同接口,429 冷却 60s/401·403 冷却 5min(**仅内存**),上次成功 Key 记游标下次优先;接口库所有普通端点的 Key 输入已换行式 ApiKeyEditor。③ **路由方案** `apiRouteProfiles`——整份 apiRoutes 快照存/一键应用/删(**整包 set 单入口,禁逐 key 部分同步**),可选联动正文预设(记 activeTextPresetId/Name 应用时一并切);UI 在接口库下方「路由方案」块。
 
 ## 11. 生图系统（三条线）
 
@@ -305,7 +302,7 @@
 
 **回合洞察**（`turnInsightStore`+`TurnInsightPanel`）：每回合精简快照(主角六维/状态/技能/称号+全NPC好感/状态/动机+势力好感/目标/地盘…),滚动14份,`captureTurnSnapshot` 在自动存档同点调。面板最新vs上一份结构化 diff(纯 store diff 不调LLM)。🔍回合洞察。
 
-**NPC 六维代码层生成**（解决属性与正文不一致）：`applyNarrativeAttrs` 扫正文人物卡六维逐项照抄(登场判断后+重点演化后);`genVariedAttrs`+`autoGenMissingAttrs` 无卡时按 阶位预算+职业排序+生物强度模板T0~T9 生成有起伏六维(仅兜底,不覆盖卡/演化)。`applyNarrativeVitals` 扫"当前HP/EP：X/Y"照抄。演化阶段发全文(物品/主角/记忆抽取去掉2000字截断;NPC/势力仍 trimNarrative 控token)。同人作品遇二创优先 Google Search 原作设定。
+**NPC 六维代码层生成**（解决属性与正文不一致）：`applyNarrativeAttrs` 扫正文人物卡六维逐项照抄(登场判断后+重点演化后);`genVariedAttrs`+`autoGenMissingAttrs` 无卡时按 阶位预算+职业排序+生物强度模板T0~T9 生成有起伏六维(仅兜底,不覆盖卡/演化)。`applyNarrativeVitals` 扫"当前HP/EP：X/Y"照抄。演化阶段发全文(物品/主角去掉2000字截断;NPC/势力仍 trimNarrative 控token)。同人作品遇二创优先 Google Search 原作设定。
 
 ## 15. 身份档案字段
 
@@ -337,7 +334,7 @@
 
 **称号 `Title`**（名称|获得时间|品级|来源|效果|描述|装备）：每角色最多1个 equipped。`addTitle/deTitle/equipTitle`。NPC 生成自带1个称号。结构化召回只注入 equipped 那个。UI 主角 🎖称号→`TitlePanel`;NPC 在 NpcDetail。
 
-**成就**（仅主角 `playerStore.achievements`）：`Achievement{id,name,desc,category,type,rarity,hidden,condition,unlockTime}`。`addAchievement("B1",{...})/deAchievement`(仅B*,NPC不建模)。UI 🏆成就→`AchievementPanel`(隐藏带🔒)。不计入叙事记忆注入。
+**成就**（仅主角 `playerStore.achievements`）：`Achievement{id,name,desc,category,type,rarity,hidden,condition,unlockTime}`。`addAchievement("B1",{...})/deAchievement`(仅B*,NPC不建模)。UI 🏆成就→`AchievementPanel`(隐藏带🔒)。不计入剧情索引。
 
 **HP/EP 上限可成长**：`maxHp/maxMp` 不固定,升级/阶位/体质成长可抬高。主角 `maxHp.B1=N`;NPC `hp.C1=当前/新上限`。**主角 HP/EP 始终按六维换算**(`computeMaxHp`/`computeMaxEp`=Σ六维×**自定义系数表**,**默认 体×20→HP / 智×15→EP,主角/NPC 各自可自定义** `hpRatio`/`epRatio`={属性:系数}(多属性混合,如 HP=体×10+智×5),缺省回退默认,调用方经 `ratioOf()` 传入；主角在血条「✎自定义血条」的 6×2 矩阵改、NPC 在详情编辑矩阵里改),三处兜底：confirmCreation 开局拉满、`reconcilePlayerVitals`(仍100/50旧默认时重算)、`applyNarrativeVitals`(扫正文照抄)。
 
@@ -399,25 +396,9 @@
 
 **坑**：① `item.craft` 字段在 `itemStore` 定义、类型从 `equipCraft` **仅类型导入**（运行时擦除，故循环引用不成环——改这里别写成值导入）。② 内置工艺 `builtin:true`，`upsertProcess` 拒绝覆盖内置、`resetProcesses` 只重置内置不动自创（自创可能已上传工坊）。③ 精髓图鉴是**进度**（进 saveManager 快照、新游戏清空），工艺库是**配置**（进 configExport、跨新游戏保留）——两者生命周期不同，别混。④ 提取精髓会**消耗装备本体**，已装备/已锁定的装备拒绝提取。
 
-### 19c. 编年史 / 传奇模式（📜 右侧导航「编年史」）
+### 19c. 剧情档案
 
-**史观（一句话记住）**：**当朝为实录、前朝方有正史**。当前世界现场投影纪要实录；世界结算/离世后点「✒ 修史」由 AI 一次删繁就简编成正史。正史**不覆盖**实录源数据，可随时重修。引擎 `systems/chronicle.ts`（只读投影、不写 store），数据 `store/chronicleStore.ts`(`drpg-chronicle`)，UI `components/ChroniclePanel.tsx`。
-
-**两个视图·刻意不合并**：
-- **📖 本纪**＝当前存档。**卷**(WorldRecord·一个世界一卷) → **页**(chronicle 纪要表逐回合行 + deedLog 事迹) → **注**(离世总结/归档任务/本卷之最)。
-- **🪦 前尘**＝历代主角丰碑（`drpg-monument` 是**账号级**、跨存档常驻）。它们的回合号来自**不同存档**，并进本纪的时间轴语义上是错的，故独立成卷。
-
-**分卷（关键机制）**：纪要表只有 AI 写的自由文本「时间」列（游戏内时间，对史书比回合号好用），**没有回合号**。故 `applyTableEdits` 在纪要行 `insertRow` 成功后**旁路记** `rowMeta[row_id] = {turn, world}`（不改表结构、不污染 AI 视图）。`volumeIdForRow` 三级降级：turn 落进 `[enteredAt.turn, leftAt.turn]` 区间 → 按世界名匹配 → **散佚残卷**。老存档没有 rowMeta 也不丢数据，只是降级进散佚卷。进行中的卷是**开区间**（无 leaveTurn），故新行不会误判散佚。
-
-**重要性三级**（`classifyText`·确定性关键词表·不花 API）：金=生死/突破/通关/缔约/覆灭；银=战斗/结识/交易/任务；灰=日常，**默认折叠**。⚠ 金词表必须覆盖本作的杀伐说法（斩杀/诛杀/殒命…不只是「击杀」），否则一卷史事全是灰——这是单测抓出来的真实缺口。
-
-**修史**（`runChronicleCompilePhase` + `CHRONICLE_COMPILE_RULE`，走 `resolveApiChain('misc')`）：只送**灰+银流水**给 AI（金料已提炼过，作为"必须保留的事实"另行告知），硬限 160 行防超 token；AI 只做合并/剔除/提炼，**不得杜撰实录里没有的事**；产出经 `sanitizeCompiled` 前端夹取条数(≤40)与字段长度。
-
-**互链**：`extractEntities` 在史事文本里扫已知 NPC/势力/主角名（<2 字的名跳过防误命中），点人名经 `NpcPanel.initialSelectedId` 直落该角色详情页。
-
-**生平留存放宽**（编年史「人物列传」的数据基础）：主角 deedLog 20→**400**；NPC 按 `deedCapOf` 分层——重要角色（好友/随从/常驻/已故/契约者/召唤物）**120**、路人 **30**。npcStore 走 lzStorage 压缩，体积可接受。
-
-**坑**：① 纪要行分卷索引写失败**绝不阻断填表主流程**（没索引只是降级进散佚卷）。② 小/大总结是裸 `string[]`、**零元数据**，故意没接进编年史（改结构要动一片读取点，且与纪要表功能重叠）。③ 世界结算**没有结构化产物**（`lastWorldSettleAt` 只是个被反复覆盖的标量、结算卡只是聊天文本），编年史用 `WorldSummary` 当代理。④ ACU 事件核心（wallet/item/npc）**读档即清零**且是机器口吻，**不能**当史料源——史书≠流水账。
+在剧情记忆中搜索总结、检查未完成的约定或查阅旧档笔记。档案搜索不调用模型。详见[剧情记忆与自动演化](STORY_MEMORY.md)。
 
 ### 19d. 正文关键词悬浮图鉴（阅读设置「关键词悬浮图鉴」开关）
 
@@ -458,22 +439,6 @@
 **体积**：每条支线≈一个 🛟 滚动备份（不含图）。未收藏的只留 `BRANCH_KEEP=12` 条，超出删最旧；📌收藏豁免裁剪。开关 `settings.branchCapture`（缺省开，在分支树面板里）。
 
 **坑**：① 抓取失败一律静默——分支是锦上添花，**绝不能挡住玩家回退/重生成**。② 切支线前会先把当前这条线也存成支线，否则"跳过去"等于把现在这条丢了。③ `listSlots()` 必须排除 `BRANCH_PREFIX`，否则支线会把存档主列表刷屏（已加，且实机验证过）。④ `clearProgress` 清空支线（属"进度"）。⑤ 分叉点不在当前对话里的支线归**游离支线**（读档换了时间线，或分叉点被时间线截断），另列不上树、不删。⑥ 联机房间内禁止切支线（会 reload + 断房）。
-
-## 20. 🤖 Agent 正文模式（另一种可选的正文生成·仿 TauriTavern）
-
-**是什么**：开关开启后，正文不再"一次调用一段流"，而是模型带**工具循环**工作（查主角/NPC/任务/势力档案、搜历史楼层、查世界书与向量库、`db_query` 只读查状态表、在虚拟工作区打草稿修订），最后 `workspace_commit` 把成稿发布为楼层、`workspace_finish` 收尾；**成稿格式与 legacy 完全一致**（状态栏/`<state>`/`<upstore>` 照常），终态后走原有解析+演化管线。设计与行为规范全文：`docs/AGENT_MODE_PLAN.md`（头部有实施状态与偏差记录）；代码定位：`CODE_MAP.md §1`「🤖 Agent 正文模式」。
-
-**铁则**：① 默认关；关闭时 `callApi` 路径一字节不变，**其 API 绝不被调用**。② API 完全独立：`'agent'` 路由 > `agentApi` 独立配置；勾「复用正文 API」才共用（用户明确要求）。③ 传输层恒 `stream:true`（防假流式中转 204），语义仍是整轮非流式。④ Agent 模式跳过思维链预填（assistant 预填与 tools 互斥）。⑤ 楼层在**首次 commit** 才出现；取消/失败不解析不演化（partial=有 commit 的失败，保留成稿并照常结算）。
-
-**P1 能力**：`persist/` 跨回合记忆（**仅 completed 收尾才保存**，单文件24k/总96k）；运行中再发送=「中途指引」注入下一轮（确认框；8条/16k/64k 限额；发送钮运行中变 🎯）；`maxCallsPerTool` 单工具上限（软错误·暂无 UI）；run 概要归档回合洞察。
-
-**坑**：① drift（模型直出纯文本）不是失败——文本存 `output/direct_output.md` 并提醒模型可直接 commit 该文件回收，共享轮数预算；② 只有「未知工具名」「finish 后还有调用」致命，其余工具错误一律软回喂让模型自救；③ 文本协议 `<tool_call>{json}</tool_call>` 是无函数调用端点的降级（auto 模式 HTTP 报错提及 tools 才切换），解析走 lenientJsonParse；④ 中途指引的拦截在 `sendMessage` **忙碌门之前**（否则 generating=true 永远进不去）；⑤ 新增工具记得同步 `SettingsPanel.AGENT_TOGGLEABLE_TOOLS`（核心 workspace 读写/commit/finish 恒开不进列表）。
-**P2 能力**：🗂 **配置档案**（命名快照：cfg+独立API+agent/agentReview 路由，一键应用切换"快速档/深度档"；应用不改启用开关，提示词仍走预设中心）；✍️ **末轮流式预览**（模型经 write_file 写 output/main.md 时，从 SSE 参数流渐进抽 content 做草稿流式（120ms 节流）流进楼层，commit 后由清洗稿接管；⚠ **0 次 commit 就终止的 run 会撤掉预览楼层**——"没 commit 就什么都不留"语义不破）；🧐 **评稿子代理**（finish 拦截：评稿人走 'agentReview' 路由（留空回退 Agent 主接口）审成稿，首行 PASS/REVISE 协议，REVISE 以软错误回喂逼修订再 commit，最多 reviewerPasses(1~3) 轮，评稿调用失败 best-effort 放行；修订消耗正常轮数，超轮按已提交版 partial 保留）。
-**Agent 专属预设（正文生成→🤖 Agent 预设页签）**：内置三枚——`轮回乐园 Alu v4.1 破晓-Agent`（**本作世界观专用流水线**·134 条/启用 76 条≈3.4 万字·自带 6 规则书 + 4 审查子代理（禁词/战斗结算/人设/世界观）+ 主写手 9134 字工作流 + 8 条内嵌正则；⚠ **该 JSON 无 `name` 字段**，预设名取 seeds 里的 fileName——它同时是内嵌资产的作用域锚点，**改名 = 资产全部失配**）、`[Agent] V14.7 狐神抚 · 毓忻`（214 条·启用 58 条非 marker≈1.4 万字·原生带 TauriTavern agentSystemPrompt/agentTask 槽位，本作不消费该槽、指令仍深注入输入前）与 `Fairy_Tale 2.3.0`（轻量·双 prompt_order）。选中后 Agent 回合的**整条组装链**（条目/正则/深注入/采样参数）换用该预设；默认「跟随正文预设」；玩家改过的同名版优先（`resolveAgentPreset`）。⚠ 解析语义（2026-08-02 事故后定版）：`parseSTPreset` 的**忠实 ST 语义**（按 order 序拼装、库存条目禁用）只能 **opt-in**（第 4 参 `stOrderFaithful`，当前仅两枚 Agent 内置预设的补种用）——曾默认忠实化导致玩家重导旧预设后条目顺序/启用集突变、正文格式崩，已回退；**默认行为只保留一处增强：多份 prompt_order 时优先取 `character_id=100001`**（单 order 预设与旧版逐字节一致）。勿再改默认；回归守卫在 `agentPresetEmbed.test.ts`。
-
-**P3 · 子代理与技能包（TT 内嵌资产完整承接）**：导入含 `extensions.tauritavern` 的预设（内置补种/玩家手动导入都算）自动入库 `agentSkillStore`（`drpg-agentskills`·配置类）——① **skill 包**：`ttskill-archive-base64-v1`（base64 zip）经零依赖 `miniZip.ts`（DecompressionStream deflate-raw）解为文本文件，作用域挂到导入预设名，`skill_list/skill_search/skill_read` 三工具按需读取（单次 20k/全程 60k 预算）；② **子代理**：`allowAsSubagent` 档案 → `SubAgentDef`（作者 instructions 作其系统提示词主体、技能可见性、轮数夹到 ≤12），主模型经 `agent_delegate` **同步**委派（结果直接随工具返回——TT 的后台并发/`agent_await` 不移植，await 留兼容桩、handoff 软拒绝），子代理共享父工作区（可读 output/main.md 写 scratch/）、以 `task_return` 收尾、可挂独立接口路由 `agentSub-<id>`（V14.7 实测流水线：主写手→禁词检查员/人设审查员，"正文强模型+审查便宜模型"在此配）；③ **作者工作流指令**：主档案 instructions 挂 `writerNotes[预设名]`，选中该 Agent 预设时追加进系统提示词（带同步适配说明）。UI 在「Agent 预设」页签下方（子代理开关+独立路由+技能清单）；坑：① 子代理内**未知工具不致命**（软回喂，别把便宜模型一杆子打死）；② **资产作用域是并集数组 `scopePresets`（旧 `scopePresetName` 只读兼容）**：同一份 skill/子代理可被多个预设内嵌、或玩家先手动导入过；判重时**内容可跳过但作用域必须继续合并**（含 `agentAssets` 里"同 sha 免解包"那条早退——走 `addScope()` 只补归属）。曾用单值作用域 + 整体 skip → 锁死在首次导入来源、换预设选中就集体隐身（Discord 截图实报，08-02 修）。判据统一用 `inScope()`（空作用域=全局可见）；③ **`drpg-agentskills` 是设备级配置资产、绝不能随存档回滚**——它由「导入了哪些 Agent 预设」决定、跨档共享；曾漏加 `KEEP_CURRENT`，读一个"资产入库前存的档"会把快照里的空库写回、技能包与子代理当场蒸发（Discord 实报，08-02 修；另加"双空即重导"自愈 + 读源码断言 KEEP_CURRENT 的回归守卫）；③ **作用域锚点必须是"本回合实际生效的预设名"**（callApi 传 `preset.name` 进 RunAgentParams.presetName）——曾用 settings.presetName 当锚点，「跟随当前正文预设」时为空串导致预设专属 skill/子代理/作者指令全部静默不生效（Discord 实报，08-02 修）。
-
-**P4 · 初始历史裁剪（Agent 省 token 核心开关·仿 TT initialChatHistoryMessages）**：`agentNarrative.initialHistoryMsgs`（-1=跟随全局楼层限制·默认；0=不注入任何楼层；N=只带最近 N 楼），设置区「初始历史」输入。切点在 callApi 的 recent 四分支汇合+记忆去重**之后**单点裁剪——**只裁发给模型的原文楼层**，世界书关键词匹配/向量与叙事召回/结构化档案/记忆去重都照常用完整近况；系统提示词自动注明「本回合只注入最近 N 楼，用 chat_search/chat_read_messages 查更早剧情」。工作区根同时补齐 `summaries/`（对齐 TT 五根）。已列过**不做**的（勿重复挖）：异步委派+真 agent_await/handoff、run 历史浏览面板、skill 手动导入导出 UI、逐端点重试间隔、includeActivatedWorldInfo=false、checkpoint 回滚——低价值或 TT 自身未完成。
 
 ## 21. 📱 乐园终端社交生态（借鉴 Abstract外置手机·无License只借思想代码全自写）
 

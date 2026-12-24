@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasSigil } from './AtlasViews';
 import { useEffect, useMemo, useState } from 'react';
 import { useTrade, type TradeListing } from '../store/tradeStore';
 import { tradeClient } from '../systems/tradeClient';
@@ -130,13 +133,13 @@ export default function TradePanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-2xl h-[85dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="Trade" className="atlas-view atlas-trade w-full max-w-2xl h-[85dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
         {/* 顶栏 */}
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/70 text-lg">🛒</span>
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="trade" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">交易行 · 挂牌还价</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">交易行 · 挂牌还价</div>
             <div className="text-[11px] font-mono text-dim/60 flex items-center gap-1.5">
               <StatusDot status={entered ? st.status : 'idle'} />
               <span>{!entered ? '未进入' : connected ? `${st.listings.length} 条挂牌 · ${st.online} 人在线` : st.status === 'connecting' ? '连接中…' : st.status === 'closed' ? '已断开' : '未连接'}</span>
@@ -144,13 +147,13 @@ export default function TradePanel({ onClose }: { onClose: () => void }) {
           </div>
           {entered && <button onClick={() => setView((v) => (v === 'history' ? 'board' : 'history'))} className="px-3 py-1.5 rounded-lg text-[13px] border border-edge text-dim/70 hover:text-god hover:border-god/40 transition-colors">{view === 'history' ? '← 挂牌' : '📜 历史'}</button>}
           {entered && view === 'board' && <button onClick={() => setShowForm((v) => !v)} disabled={!connected} className="px-3 py-1.5 rounded-lg text-[13px] font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-40 transition-colors">{showForm ? '收起' : '➕ 上架物品'}</button>}
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         {!entered ? (
           /* ── 门禁（与聊天室共用 Discord 身份）── */
-          <div className="flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
-            <div className="text-5xl">🛒</div>
+          <div className="atlas-gate flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
+            <AtlasSigil id="trade" />
             <div className="text-base font-bold text-slate-100">进入交易行</div>
             <div className="text-[12px] text-dim/60 max-w-xs leading-relaxed">交易行与聊天室<span className="text-god">共用 Discord 身份</span>——挂牌和还价会带上你的头像与专属编号。</div>
             <button onClick={doLogin} disabled={busy} className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-50 transition-colors">{busy ? '登录中…' : (loggedIn ? '进入交易行' : '用 Discord 登录')}</button>
@@ -184,12 +187,12 @@ export default function TradePanel({ onClose }: { onClose: () => void }) {
           <>
             {/* 上架表单 */}
             {showForm && (
-              <div className="shrink-0 border-b border-edge bg-panel/50 px-5 py-3 space-y-2">
+              <div className="atlas-popup-controls shrink-0 border-b border-edge bg-panel/50 px-5 py-3 space-y-2">
                 <div className="text-[11px] font-mono text-amber-400/60">上架即移入「托管」：成交 → 自动交付买家并收款；手动下架 / 满 1 天未成交 → 自动归还（随从/宠物归还花名册）</div>
                 {/* 上架类型切换：物品 / 随从·宠物·召唤物 */}
-                <div className="flex items-center gap-1.5">
+                <div className="atlas-tabs flex items-center gap-1.5">
                   {([['item', '📦 物品'], ['npc', '🐾 随从']] as const).map(([m, lab]) => (
-                    <button key={m} type="button" onClick={() => setListMode(m)}
+                    <button aria-pressed={listMode === m} key={m} type="button" onClick={() => setListMode(m)}
                       className={`px-3 py-1 rounded-lg text-[12px] font-semibold border transition-colors ${listMode === m ? 'bg-god/20 border-god/40 text-god' : 'border-edge text-dim/60 hover:text-slate-200'}`}>{lab}</button>
                   ))}
                 </div>

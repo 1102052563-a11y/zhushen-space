@@ -1,0 +1,196 @@
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { useItems, type InventoryItem } from '../../store/itemStore';
+import { useLocks, lkItemField } from '../../store/lockStore';
+import { useMisc } from '../../store/miscStore';
+import { useNpc } from '../../store/npcStore';
+import { useLedger } from '../ledger/ledgerStore';
+import { itemCoreReset, seedItemsIfEmpty } from '../ledger/itemCore';
+import { seedWalletIfEmpty, walletReset } from '../ledger/walletCore';
+import { runStateTransaction, StateTransactionError } from '../stateTransaction';
+import { TurnSettlement } from '../turnSettlement';
+import { clearTurnChanges } from '../turnChanges';
+import { prepareMvuSettlement } from './narrative';
+import { MvuValidationError } from './validation';
+
+const bag = () => useItems.getState();
+const count = (id: string) => bag().items.find(it => it.id === id)?.quantity;
+const pill: InventoryItem = { id: 'I_B1_01', name: '止血药', category: '消耗品', gradeDesc: '白色',
+  effect: '止血', quantity: 5, equipped: false, tags: [], addedAt: 1 };
+const blade: InventoryItem = { ...pill, id: 'I_B1_02', name: '蚀刻短刀', category: '武器', effect: '锋利', quantity: 1 };
+const sword: InventoryItem = { ...blade, id: 'I_B1_03', name: '雪纹长剑', equipped: true, equipSlot: 'weapon:main' };
+const merchant = '商人收走蚀刻短刀，已经支付了100乐园币，交易完成。';
+const purchase = '你支付20铜币，买下两株雪莲。';
+const flower = { 名称: '雪莲', 类型: '材料', 数量: 2, 品级: '白色', 效果: '制药' };
+const ref = (编号: string, 数量 = 1) => ({ 编号, 数量 });
+const insert = (path: string, value: unknown) => ({ op: 'insert', path, value });
+const event = (value: unknown) => insert('/交易事件/-', value);
+const delta = (path: string, value: number) => ({ op: 'delta', path, value });
+const coin = (n: number) => delta('/主角/乐园币', n);
+const sold = delta('/装备/I_B1_02/数量', -1);
+const sale = { 类型: '出售', 交出: [ref(blade.id)], 货币: '乐园币', 金额: 100 };
+const buy = { 类型: '购买', 收到: [ref('/新增物品/0', 2)], 货币: '铜币', 金额: 20 };
+const create = insert('/新增物品/-', flower);
+
+function prepare(story: string, patch: object[], granted: string[] = []) {
+  const code = '<UpdateVariable><Analysis>Trade</Analysis><JSONPatch>' + JSON.stringify(patch) + '</JSONPatch></UpdateVariable>';
+  return prepareMvuSettlement(story + code, {}, '', granted);
+}
+function settle(story: string, patch: object[]) {
+  const mvu = prepare(story, patch);
+  expect(mvu.plan.pending).toBeUndefined();
+  runStateTransaction('交易', () => new TurnSettlement(7).apply(story, 'narrative', { mvu }));
+  return mvu.trades;
+}
+beforeEach(() => {
+  useLedger.getState().clear();
+  useLocks.getState().clearLocks();
+  useItems.setState({ items: [pill, blade, sword], recentlyDeleted: [], itemTurn: 7,
+    currency: { 乐园币: 50, 灵魂钱币: 30, 技能点: 0, 黄金技能点: 0 } });
+  useMisc.setState({ turnCount: 7, worldName: '北港', localCurrencyName: '铜币', localCurrency: 60 });
+  useNpc.setState({ npcs: {} });
+  seedItemsIfEmpty(bag().items);
+  seedWalletIfEmpty({ ...bag().currency });
+});
+afterEach(() => {
+  useLocks.getState().clearLocks();
+  itemCoreReset();
+  walletReset();
+  clearTurnChanges();
+  useItems.setState(useItems.getInitialState(), true);
+  useMisc.setState(useMisc.getInitialState(), true);
+  useNpc.setState(useNpc.getInitialState(), true);
+  localStorage.clear();
+});
+
+it('支付入城费并喝下药剂，服务费不应被识别为需要商品交付的购买', () => {
+  settle('你支付入城费，又喝下一瓶止血药。', [delta('/主角/乐园币', -11), delta('/背包/I_B1_01/数量', -1)]);
+  expect(bag().currency.乐园币).toBe(39);
+  expect(count('I_B1_01')).toBe(4);
+});
+
+it('第 5 回合仅扣短刀被拒，第 6 回合长剑与货款成对提交并自动卸下', () => {
+  expect(prepare(merchant, [sold]).plan.pending).toContain('到账');
+  const summary = settle('商人收走雪纹长剑，已经支付了150乐园币，交易完成。', [
+    { op: 'replace', path: '/装备/I_B1_03/数量', value: 0 }, coin(150),
+  ]);
+  expect(summary?.[0]).toContain('雪纹长剑');
+  expect(count(blade.id)).toBe(1);
+  expect(count(sword.id)).toBeUndefined();
+  expect(bag().recentlyDeleted).toHaveLength(0);
+  expect(bag().currency.乐园币).toBe(200);
+});
+
+it('单一出售事件与重复声明的同额旧补丁仅结算一次', () => {
+  settle(merchant, [event(sale), sold, coin(100)]);
+  expect(count(blade.id)).toBeUndefined();
+  expect(bag().currency.乐园币).toBe(150);
+  expect(bag().recentlyDeleted).toHaveLength(0);
+});
+
+it('同轮两笔成交按币种合计，不改其他货币', () => {
+  const second = { 类型: '出售', 交出: [ref(pill.id, 2)], 金额: 10, 货币: '乐园币' };
+  settle(merchant + '你又卖掉两瓶止血药，收入10乐园币。', [event(sale), event(second)]);
+  expect(count(pill.id)).toBe(3);
+  expect(bag().currency).toMatchObject({ 乐园币: 160, 灵魂钱币: 30 });
+});
+
+it('当地货币购买新物品及灵魂钱币购买已有堆叠', () => {
+  settle(purchase + '你又花费3灵魂钱币买下止血药。', [create, event(buy),
+    event({ 类型: '购买', 收到: [ref(pill.id)], 金额: 3, 货币: '灵魂钱币' })]);
+  expect(bag().items.find(i => i.name === '雪莲')?.quantity).toBe(2);
+  expect(useMisc.getState().localCurrency).toBe(40);
+  expect(bag().currency.灵魂钱币).toBe(27);
+  expect(count(pill.id)).toBe(6);
+});
+
+it('交换按新增装备下标领取，既不重复创建也不发钱', () => {
+  const weapon = { 名称: '星弓', 类型: '武器', 品级: '绿色', 效果: '瞄准' };
+  settle('你用蚀刻短刀换得星弓。', [insert('/新增装备/-', weapon),
+    event({ 类型: '交换', 交出: [ref(blade.id)], 收到: [ref('/新增装备/0')] })]);
+  expect(bag().items.filter(i => i.name === '星弓')).toHaveLength(1);
+  expect(count(blade.id)).toBeUndefined();
+  expect(bag().currency.乐园币).toBe(50);
+});
+
+it('按在场编号向 NPC 转交物资再取回，双侧数量守恒', () => {
+  useNpc.getState().upsertNpc('C1', { name: '林川', onScene: true });
+  settle('你把两瓶止血药交给林川。', [event({ 类型: '赠送', 对方: 'C1', 交出: [ref(pill.id, 2)] })]);
+  expect(useNpc.getState().npcs.C1.items[0]).toMatchObject({ name: '止血药', quantity: 2, effect: '止血' });
+  expect(count(pill.id)).toBe(3);
+  settle('林川将一瓶止血药归还给你。', [event({ 类型: '转移', 对方: '林川', 收到: [ref(pill.id)] })]);
+  expect(useNpc.getState().npcs.C1.items[0].quantity).toBe(1);
+  expect(count(pill.id)).toBe(4);
+});
+
+it.each([
+  [merchant, [coin(100)]], [merchant, [sold, coin(99)]], [merchant, [event(sale), event(sale)]],
+  [merchant, [event({ ...sale, 货币: '灵魂钱币' })]], [merchant, [event({ ...sale, 交出: [ref(blade.id, 2)] })]],
+  [merchant, [event({ ...sale, 交出: [] })]], [merchant, [event({ ...sale, 金额: 0 })]],
+  [merchant, [event({ ...sale, 金额: 1.5 })]], [merchant, [event({ ...sale, 交出: [ref('假编号')] })]],
+  [purchase, [create]], [purchase, [event(buy)]], [purchase, [delta('/世界/当地货币', -20)]],
+  [purchase, [create, event({ ...buy, 收到: [ref('/新增物品/0')] })]],
+  ['你以99乐园币买下雪莲。', [create, event({ ...buy, 金额: 99, 货币: '乐园币' })]],
+  ['你打算卖掉蚀刻短刀，预计获得100乐园币。', [sold, coin(100)]],
+  ['商人还价，愿意收购蚀刻短刀，出价100乐园币。', [event(sale)]],
+  ['交易频道已售出蚀刻短刀，收入100乐园币。', [sold, coin(100)]],
+  ['交易行已售出蚀刻短刀，收入100乐园币。', [event(sale)]],
+  ['你把止血药交给陌生人。', [event({ 类型: '转移', 对方: 'C3', 交出: [ref(pill.id)] })]],
+] as const)('丢弃缺边、超卖、未成交或已在渠道结算的交易 %s', (story, ops) => {
+  expect(prepare(story, [...ops]).plan.pending).toBeTruthy();
+  expect(bag().items).toEqual([pill, blade, sword]);
+  expect(bag().currency.乐园币).toBe(50);
+});
+
+it('不改变锁定商品，也不重复领取设施已发放的同名商品', () => {
+  useLocks.getState().lock(lkItemField(blade.id, 'quantity'));
+  expect(prepare(merchant, [event(sale)]).plan.pending).toContain('锁定');
+  expect(prepare(purchase, [create, event(buy)], ['雪莲']).plan.pending).toContain('已由设施发放');
+});
+
+it('即使上层漏写钱包，后置校验也会撤销物品变化', () => {
+  const mvu = prepare(merchant, [event(sale)]);
+  expect(mvu.plan.pending).toBeUndefined();
+  try {
+    runStateTransaction('漏写测试', () => mvu.apply!());
+    throw Error('未触发保护');
+  } catch (error) {
+    expect(error).toBeInstanceOf(StateTransactionError);
+    expect((error as StateTransactionError).cause).toBeInstanceOf(MvuValidationError);
+  }
+  expect(count(blade.id)).toBe(1);
+  expect(bag().currency.乐园币).toBe(50);
+});
+
+it.each([
+  '你卖了蚀刻短刀，收入100乐园币。', '你把蚀刻短刀以100乐园币卖给老板。',
+  '买家伸手接过蚀刻短刀，支付100乐园币。', '蚀刻短刀的成交价为100乐园币。',
+  '你与店主完成交易，交割蚀刻短刀，入账100乐园币。', '你卖出蚀刻短刀。货款100乐园币到账。',
+])('中文成交句型要求双方齐全，空补丁不猜账，%s', story => {
+  expect(prepare(story, []).plan.pending).toBeUndefined();
+  expect(prepare(story, [sold]).plan.pending).toBeTruthy();
+  expect(prepare(story, [coin(100)]).plan.pending).toBeTruthy();
+  settle(story, [event(sale)]);
+  expect(count(blade.id)).toBeUndefined();
+  expect(bag().currency.乐园币).toBe(150);
+});
+
+it('同一句合并成交不能把同一笔总价套到两件货物上重复付款', () => {
+  const story = '你卖掉蚀刻短刀和止血药，合计收入100乐园币。';
+  expect(prepare(story, [event(sale), event({ ...sale, 交出: [ref(pill.id)] })]).plan.pending).toBeTruthy();
+  settle(story, [event({ ...sale, 交出: [ref(blade.id), ref(pill.id)] })]);
+  expect(bag().currency.乐园币).toBe(150);
+  expect(count(pill.id)).toBe(4);
+});
+
+it('NPC 无货、未在场、锁定或同名冲突时，转移不会凭空交付', () => {
+  const give = event({ 类型: '赠送', 对方: 'C1', 交出: [ref(pill.id)] });
+  useNpc.getState().upsertNpc('C1', { name: '沈青', onScene: false });
+  expect(prepare('止血药交给沈青。', [give]).plan.pending).toBeTruthy();
+  useNpc.getState().upsertNpc('C1', { onScene: true });
+  expect(prepare('沈青把止血药交给你。', [event({ 类型: '转移', 对方: 'C1', 收到: [ref(pill.id)] })]).plan.pending).toBeTruthy();
+  for (const item of [{ ...pill, effect: '不同属性' }, { ...pill, locked: true }]) {
+    useNpc.getState().upsertNpc('C1', { items: [{ ...item, id: 'I_C1_1' }] });
+    expect(prepare('止血药交给沈青。', [give]).plan.pending).toBeTruthy();
+  }
+  expect(count(pill.id)).toBe(5);
+});

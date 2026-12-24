@@ -1,4 +1,5 @@
 import type { RegexScript } from '../store/settingsStore';
+import { usesRegexMacros } from './regexEngine';
 
 type Speaker = 'assistant' | 'user';
 interface Row { role: Speaker | 'system'; id: number; content: string; raw?: string }
@@ -11,15 +12,16 @@ interface Options {
   depthSensitive: boolean;
   dynamic: boolean;
 }
-interface Entry { source: string; value: string; role: Speaker; depth: number; baked: boolean }
+interface Entry { id: number; source: string; value: string; role: Speaker; depth: number; baked: boolean }
 
 // 仅保留近期的确定性变换。深度规则逐楼失效，角色名、上一条输入等宏必须按当前状态展开。
 const CHAR_LIMIT = 1024 * 1024;
-// 动态模板可能包含随机数或随回合变化的变量。仍需保留首次计算的完整视图，保证续写一致。
+const ROW_LIMIT = 512;
+const cost = (entry: Entry) => entry.source.length + entry.value.length;
+
+// 动态模板可能包含随机数或依赖当前状态，因此不能跨请求复用渲染结果。
 export function needsFrozenHistory(scripts: readonly RegexScript[]) {
-  return scripts.some(s => !s.disabled && !s.markdownOnly && s.findRegex &&
-    (/\{\{(?!match\}\})|\$\{/.test(s.replaceString || '') ||
-      (!!s.substituteRegex && /\{\{|\$\{/.test(s.findRegex))));
+  return scripts.some(s => !s.disabled && !s.markdownOnly && s.findRegex && usesRegexMacros(s));
 }
 
 export class PromptHistoryCache {
@@ -38,63 +40,103 @@ export class PromptHistoryCache {
     if (!previous || previous.global !== options.global || previous.preset !== options.preset ||
         previous.locked !== options.locked || previous.dynamic !== options.dynamic ||
         previous.depthSensitive !== options.depthSensitive) this.clear();
-    this.options = options;
-    const transform = (row: Row, i: number, total = rows.length) => {
-      const source = row.raw ?? row.content ?? '';
-      if (!source || row.role === 'system') return source;
-      const baked = row.role === 'assistant' && row.raw == null;
-      const distance = total - 1 - i;
-      if (options.dynamic || this.options !== options) return render(source, row.role, distance, baked);
-      const depth = options.depthSensitive ? distance : 0;
-      const old = this.entries.get(row.id);
-      if (old && old.source === source && old.role === row.role && old.baked === baked && old.depth === depth) return old.value;
-      const value = render(source, row.role, distance, baked);
-      if (old) this.remove(row.id, old);
-      const cost = source.length + value.length;
-      if (cost <= CHAR_LIMIT) {
-        while (this.entries.size >= 512 || this.chars + cost > CHAR_LIMIT) {
-          const first = this.entries.entries().next().value!;
-          this.remove(first[0], first[1]);
-        }
-        this.entries.set(row.id, { source, value, role: row.role, depth, baked });
-        this.chars += cost;
-      }
-      return value;
-    };
-
-    // 只有 Agent 的历史搜索和未限制上下文的通道需要完整列表。
-    let all: Text<Row['role']>[] | undefined;
-    function full() {
-      return all ??= rows.map((row, i) => ({ role: row.role, content: transform(row, i) }));
-    }
+    // 调用方可以复用或修改 options。独立快照用于识别旧请求的延迟读取。
+    const request = { ...options };
+    this.options = request;
+    const read = this.reader(rows, request, render);
     function tail(limit: number, skipSystem: true): Text<Speaker>[];
     function tail(limit: number): Text<Row['role']>[];
     function tail(limit: number, skipSystem = false) {
-      const selected: Text<Row['role']>[] = [];
-      if (!(limit > 0)) return selected;
-      let start = rows.length;
-      let remaining = Math.max(1, Math.trunc(limit));
-      while (start && remaining > 0) {
-        if (rows[--start].role !== 'system' || !skipSystem) remaining--;
+      if (!(limit > 0)) return [];
+      const total = rows.length;
+      const count = Math.min(total, Math.max(1, Math.trunc(limit)));
+      let start = total - count;
+      let visibleCount = count;
+      if (skipSystem && (start > 0 || count > ROW_LIMIT)) {
+        // 记忆窗口只统计对话，仍以原楼层计算正则深度。普通上下文直接定位起点。
+        start = total;
+        let remaining = count;
+        while (start && remaining > 0) if (rows[--start].role !== 'system') remaining--;
+        visibleCount -= remaining;
       }
-      for (let i = start; i < rows.length; i++) {
-        const row = rows[i];
-        if (skipSystem && row.role === 'system') continue;
-        // 普通上下文保留原有 system 楼层。叙事记忆只统计对话楼层，但正则深度仍按原位置计算。
-        selected.push({ role: row.role, content: all ? all[i].content : transform(row, i) });
-      }
-      return selected;
+      return read(start, skipSystem, visibleCount);
     }
-    // 工具检索使用真实的整局下标，不能按这一页最后一楼重新计算正则深度。
-    function page(part: readonly Row[], start: number, total: number) {
-      return part.map((row, i) => ({ role: row.role, content: transform(row, start + i, total) }));
-    }
-    return { full, tail, page };
+    return { tail };
   }
 
-  private remove(id: number, entry: Entry) {
-    this.entries.delete(id);
-    this.chars -= entry.source.length + entry.value.length;
+  private reader(rows: readonly Row[], request: Options, render: Render) {
+    return (start: number, skipSystem: boolean, count: number) => {
+      // 小窗口留两轮可见范围，至少 8 楼供相邻请求复用。大窗口仍受楼数和字符数上限约束。
+      const capacity = Math.min(ROW_LIMIT, Math.max(8, count * 2));
+      const first = count - ROW_LIMIT;
+      const selected: Text<Row['role']>[] = [];
+      let pending: Entry[] | undefined = this.entries.size > capacity ? [] : undefined;
+      for (let i = start; i < rows.length; i++) {
+        const row = rows[i];
+        const role = row.role;
+        if (skipSystem && role === 'system') continue;
+        const raw = row.raw;
+        const source = raw ?? row.content ?? '';
+        if (!source || role === 'system') {
+          selected.push({ role, content: source });
+          continue;
+        }
+        const baked = role === 'assistant' && raw == null;
+        const distance = rows.length - 1 - i;
+        if (request.dynamic || this.options !== request) {
+          selected.push({ role, content: render(source, role, distance, baked) });
+          continue;
+        }
+        const id = row.id;
+        const depth = request.depthSensitive ? distance : 0;
+        const old = this.entries.get(id);
+        if (old && old.source === source && old.role === role && old.baked === baked && old.depth === depth) {
+          if (selected.length >= first) pending?.push(old);
+          selected.push({ role, content: old.value });
+          continue;
+        }
+        const value = render(source, role, distance, baked);
+        if (selected.length >= first && source.length + value.length <= CHAR_LIMIT) {
+          (pending ??= []).push({ id, source, value, role, depth, baked });
+        }
+        selected.push({ role, content: value });
+      }
+      if (pending && this.options === request) this.retain(pending, capacity);
+      return selected;
+    };
+  }
+
+  // 先按时间顺序渲染，再集中更新缓存。窗口大于容量时，早期未命中的楼层不再逐个
+  // 挤掉本次还没来得及读取的尾部。暂存的只是至多 512 份原文与结果引用。
+  private retain(pending: Entry[], capacity: number) {
+    let first = pending.length;
+    let budget = CHAR_LIMIT;
+    while (first > 0) {
+      const size = cost(pending[first - 1]);
+      if (size > budget) break;
+      budget -= size;
+      first--;
+    }
+    let refresh = this.entries.size > capacity;
+    for (let i = first; i < pending.length; i++) {
+      const entry = pending[i];
+      const old = this.entries.get(entry.id);
+      if (!refresh && old === entry) continue;
+      refresh = true;
+      if (old) this.remove(old);
+      const size = cost(entry);
+      while (this.entries.size >= capacity || this.chars + size > CHAR_LIMIT) {
+        this.remove(this.entries.values().next().value!);
+      }
+      this.entries.set(entry.id, entry);
+      this.chars += size;
+    }
+    while (this.entries.size > capacity) this.remove(this.entries.values().next().value!);
+  }
+
+  private remove(entry: Entry) {
+    this.entries.delete(entry.id);
+    this.chars -= cost(entry);
   }
 }
 

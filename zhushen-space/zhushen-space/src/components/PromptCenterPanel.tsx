@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import ModelPromptSettings from './ModelPromptSettings';
 import {
   PROMPT_REGISTRY, promptEffective, promptIsCustom, promptSetCustom, promptReset,
   exportPromptOverrides, importPromptOverrides, reconcilePromptDefaults, promptDefUpdated, type PromptEntry,
@@ -12,7 +13,7 @@ import { runtimeVarCatalog } from '../systems/runtimeVars';                     
 /* 预设中心：各功能主提示词的统一编辑页（罗列 → 编辑 / 恢复默认 / 导入 / 导出）。
    只收录「主提示词」（各功能人设/CoT/规划/风格）；底层护栏规则不在此、玩家改不到。
    底层：field 类绑现有 store 字段、override 类走 promptOverride store（见 systems/promptRegistry.ts）。 */
-export default function PromptCenterPanel({ onClose }: { onClose: () => void }) {
+export default function PromptCenterPanel() {
   const overrides = usePromptOverride((s) => s.overrides);   // 订阅：override 变→重渲徽标
   void overrides;
   const [editing, setEditing] = useState<PromptEntry | null>(null);
@@ -48,20 +49,16 @@ export default function PromptCenterPanel({ onClose }: { onClose: () => void }) 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-3xl max-h-[90dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/70 text-lg">🎛️</span>
-          <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">预设中心 · 各功能主提示词</div>
-            <div className="text-[11px] font-mono text-dim/60 truncate">编辑各功能主提示词 · 恢复默认=用内置 · 底层护栏规则不在此</div>
-          </div>
+    <div className="pref-prompts">
+      {!editing && view === 'list' && <ModelPromptSettings />}
+      <div>
+        <header className="flex flex-wrap items-center gap-2 mb-4">
+          <span className="flex-1 text-sm text-dim">各功能主提示词</span>
           {editing && <button onClick={() => setEditing(null)} className="shrink-0 text-dim/60 hover:text-slate-200 text-[12px] font-mono px-2 py-1 rounded border border-edge transition-colors">← 返回</button>}
           {!editing && view === 'list' && <button onClick={() => setView('snippets')} className="shrink-0 text-dim/60 hover:text-slate-200 text-[12px] font-mono px-2 py-1 rounded border border-edge transition-colors">🧩 片段库</button>}
           {!editing && view === 'list' && <button onClick={() => setView('injects')} className="shrink-0 text-dim/60 hover:text-slate-200 text-[12px] font-mono px-2 py-1 rounded border border-edge transition-colors">🎯 自定义注入</button>}
           {!editing && view === 'list' && <button onClick={openExport} className="shrink-0 text-dim/60 hover:text-slate-200 text-[12px] font-mono px-2 py-1 rounded border border-edge transition-colors">导入 / 导出</button>}
           {(view === 'io' || view === 'snippets' || view === 'injects') && <button onClick={() => setView('list')} className="shrink-0 text-dim/60 hover:text-slate-200 text-[12px] font-mono px-2 py-1 rounded border border-edge transition-colors">← 返回</button>}
-          <button onClick={onClose} className="shrink-0 text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         {msg && <div className="shrink-0 px-5 py-1.5 text-[12px] font-mono text-god/80 bg-god/5 border-b border-edge/40">{msg}</div>}

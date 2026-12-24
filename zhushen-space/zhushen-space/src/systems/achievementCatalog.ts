@@ -120,10 +120,6 @@ export const ACHV_CATALOG: readonly AchvDef[] = [
     quip: '从此这世上，多了一个流着你血的人。', target: 1, metric: (c) => c.birthMax },
 
   /* ── 设施·基业（探索/其他）── */
-  { id: 'cat_abyss10', name: '幽冥初探', desc: '在幽冥回廊下探至第 10 层。', condition: '回廊最深 ≥ 10 层', category: '探索', type: '阶段', rarity: 'B',
-    target: 10, metric: (c) => c.abyssDeepest },
-  { id: 'cat_abyss50', name: '深不见底', desc: '在幽冥回廊下探至第 50 层。越往下，越安静。', condition: '回廊最深 ≥ 50 层', category: '探索', type: '阶段', rarity: 'S',
-    quip: '下面没有灯。你自己就是灯。', target: 50, metric: (c) => c.abyssDeepest },
   { id: 'cat_teamFound', name: '立旗结社', desc: '创立属于自己的冒险团。从此你的名字前面多了一个团徽。', condition: '创立冒险团', category: '其他', type: '阶段', rarity: 'C',
     target: 1, metric: (c) => c.teamFounded },
   { id: 'cat_teamS', name: '传奇之团', desc: '冒险团评级达到 S 级。乐园布告栏上，你们的委托回执被贴在最上排。', condition: '冒险团评级 ≥ S', category: '其他', type: '阶段', rarity: 'S',

@@ -14,10 +14,6 @@ export interface StorageInfo {
 }
 
 export type SqlRequest =
-  | { op: 'factVectors'; action: import('../systems/factVectorStore').FactVectorAction }
-  | { op: 'agent'; action: import('../systems/agent/agentCheckpoint').CheckpointAction; expected?: string }
-  | { op: 'agentHistoryOpen'; anchorId: number; lastId: number; length: number; expected?: string; digest?: string }
-  | { op: 'agentHistoryPage'; session: string; start: number; limit: number }
   | { op: 'narrative'; action: import('../systems/narrativeCheckpoint').NarrativeAction; expected?: string }
   | { op: 'images' | 'library'; action: string; payload?: unknown }
   | { op: 'fullList' | 'fullBackup' | 'openResources' }
@@ -27,21 +23,21 @@ export type SqlRequest =
   | { op: 'storyImage'; token: string }
   | { op: 'storyImages'; tokens: string[] }
   | { op: 'messages'; deferImages?: boolean }
-  | { op: 'branchWindow'; expected: string; limit: number; end?: number; parentId?: number }
   | ({ op: 'messageWindow'; limit: number } & import('../systems/messageWindow').WindowQuery)
   | { op: 'archive' }
   | { op: 'migrationSlot' | 'slotPut'; slot: unknown }
   | { op: 'slotPutLive'; slot: unknown; expected: string; embedUndo: boolean }
   | { op: 'slotUndoHead' }
   | { op: 'slotRestoreHead'; id: string }
-  | { op: 'slotEditMeta'; id: string; name?: string; updatedAt?: number; pinned?: boolean }
+  | { op: 'slotEditMeta'; id: string; name: string; updatedAt?: number }
   | { op: 'restoreSlot'; id: string; token: string; changes: Changes; expected?: string }
   | { op: 'restoreUndo'; changes: Changes; token: string; expected?: string }
   | { op: 'migrationCommit'; slots: number; messages: unknown[]; archive: unknown[]; states: Changes }
   | { op: 'statePatch'; changes: Changes }
   | { op: 'slotAddMany'; slots: readonly unknown[] }
   | { op: 'slotGet'; id: string; deferImages?: boolean }
-  | { op: 'slotHasChat' | 'slotDelete'; id: string }
+  | { op: 'slotHasChat'; id: string; checkHistory?: boolean; expected?: string }
+  | { op: 'slotDelete'; id: string }
   | { op: 'messagesPatch'; put: unknown[]; remove: number[]; compactImages?: boolean }
   | { op: 'messagesPatchTail'; expected: string; firstId: number; put: unknown[]; remove: number[]; compactImages?: boolean }
   | { op: 'messageEdit'; expected: string; id: number; content: string }
@@ -98,6 +94,8 @@ export async function drainSqlite() {
 }
 
 export function reportStorageFailure(error: unknown) {
-  if (isDesktop()) window.dispatchEvent(new CustomEvent('lunhui:storage-error', { detail: String(error) }));
-  else console.warn('[存储]', error);
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('lunhui:storage-error', { detail: String(error) }));
+  }
+  if (!isDesktop()) console.warn('[存储]', error);
 }

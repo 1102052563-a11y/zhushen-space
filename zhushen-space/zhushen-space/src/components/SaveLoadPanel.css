@@ -1,0 +1,334 @@
+/* 存档页沿用游戏主题，只有列表区域滚动。 */
+.sv-shell {
+  --sv-panel: rgb(var(--c-panel));
+  --sv-base: rgb(var(--c-void));
+  --sv-hover: rgb(var(--c-panel2));
+  --sv-line: rgb(var(--c-edge));
+  --sv-ink: rgb(var(--c-ink));
+  --sv-dim: rgb(var(--c-ink-dim));
+  --sv-title: color-mix(in srgb, var(--sv-ink) 40%, white);
+  --sv-active: rgb(var(--c-god));
+  --sv-gold: rgb(var(--c-gold));
+  --sv-red: color-mix(in srgb, rgb(var(--c-blood)) 72%, white);
+  --sv-ring: rgb(var(--c-god) / .32);
+  --sv-tint: rgb(var(--c-god) / .08);
+  --sv-text: 14px;
+  --sv-pad: clamp(18px, 2.4vw, 28px);
+  font-size: var(--sv-text);
+  line-height: 1.6;
+}
+html[data-ink="1"] .sv-shell { --sv-title: var(--sv-ink) }
+html[data-ui-light="1"] .sv-shell {
+  --sv-active: color-mix(in srgb, rgb(var(--c-god)) 48%, var(--sv-ink));
+  --sv-gold: color-mix(in srgb, rgb(var(--c-gold)) 48%, var(--sv-ink));
+  --sv-dim: color-mix(in srgb, rgb(var(--c-ink-dim)) 68%, var(--sv-ink));
+  --sv-red: color-mix(in srgb, rgb(var(--c-blood)) 65%, #47101a);
+}
+.sv-shell, .sv-diag {
+  padding: 0;
+  border: none;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  background: transparent;
+  color: var(--sv-ink);
+  overflow: hidden;
+}
+.sv-shell[open], .sv-diag[open] { display: grid; place-items: center }
+.sv-shell::backdrop, .sv-diag::backdrop { background: #04070cb8; backdrop-filter: blur(6px) }
+.sv-panel, .sv-diag > div {
+  display: flex;
+  flex-direction: column;
+  width: min(1060px, 94vw);
+  height: min(860px, 91dvh);
+  background: radial-gradient(ellipse 78% 50% at 72% 0%, rgb(var(--c-god) / .04), transparent), var(--sv-base);
+  overflow: hidden;
+  border: 1px solid var(--sv-line);
+  border-radius: 18px;
+  box-shadow: 0 24px 80px #0007;
+}
+.sv-shell :where(button,input,textarea):focus-visible { outline: 2px solid var(--sv-active); outline-offset: 2px }
+.sv-shell button:disabled { cursor: default; opacity: .5 }
+.sv-shell svg { flex: none }
+.sv-top, .sv-btn, .sv-notice, .sv-sidebar nav button, .sv-autosave, .sv-every, .sv-storage, .sv-bar,
+.sv-bar h3, .sv-search, .sv-caution, .sv-protected, .sv-entry-head, .sv-meta, .sv-snap,
+.sv-confirm, .sv-snap-buttons, .sv-transfer, .sv-box h4, .sv-fold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sv-top {
+  flex: none;
+  padding: 17px var(--sv-pad);
+  background: var(--sv-panel);
+  border-bottom: 1px solid var(--sv-line);
+}
+.sv-top > i {
+  display: grid;
+  place-items: center;
+  width: 37px;
+  height: 37px;
+  color: var(--sv-gold);
+  background: rgb(var(--c-gold) / .09);
+  border: 1px solid rgb(var(--c-gold) / .23);
+  border-radius: 10px;
+}
+.sv-top h2, .sv-bar h3 { margin-right: auto; font-size: 18px; color: var(--sv-title); font-weight: 650; letter-spacing: .06em }
+.sv-x, .sv-notice button { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 8px; color: var(--sv-dim); flex: none }
+.sv-x { margin-left: 6px }
+#sv-title:focus { outline: none }
+.sv-btn, .sv-transfer > button:not(.sv-btn) {
+  flex: none;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--sv-line);
+  border-radius: 8px;
+  min-height: 36px;
+  padding: 5px 13px;
+  font-size: 13px;
+  color: var(--sv-ink);
+  background: var(--sv-hover);
+}
+.sv-top .sv-btn { min-height: 38px; padding-inline: 16px }
+.sv-btn.sv-primary { background: var(--sv-active); color: var(--sv-base); font-weight: 600; border-color: transparent }
+.sv-accent { color: var(--sv-active); background: var(--sv-tint); border-color: var(--sv-ring) }
+.sv-warn { color: var(--sv-gold); background: rgb(var(--c-gold) / .07); border-color: rgb(var(--c-gold) / .3) }
+.sv-danger { color: var(--sv-red); background: rgb(var(--c-blood) / .06); border-color: rgb(var(--c-blood) / .28) }
+.sv-notice { flex: none; padding: 4px var(--sv-pad); color: var(--sv-active); background: var(--sv-tint); justify-content: space-between }
+.sv-notice span { overflow-wrap: anywhere; user-select: text; max-height: 14dvh; overflow-y: auto }
+.sv-notice[role="alert"] { color: var(--sv-red); background: rgb(var(--c-blood) / .08) }
+
+.sv-layout { display: grid; grid-template-columns: 230px minmax(0,1fr); flex: 1; min-height: 0 }
+.sv-sidebar, .sv-scroll { overscroll-behavior: contain; overflow-y: auto; scrollbar-width: thin; min-width: 0 }
+.sv-sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 22px 16px;
+  border-right: 1px solid var(--sv-line);
+  background: rgb(var(--c-panel) / .68);
+}
+.sv-sidebar nav { display: grid; gap: 5px }
+.sv-sidebar nav button { gap: 12px; padding: 12px 16px; border: 1px solid transparent; border-radius: 9px }
+.sv-sidebar nav button svg { color: var(--sv-dim) }
+.sv-sidebar nav button[aria-pressed="true"] { background: var(--sv-tint); border-color: var(--sv-ring); color: var(--sv-active); font-weight: 600 }
+.sv-sidebar nav button[aria-pressed="true"] svg { color: currentColor }
+.sv-options { border-top: 1px solid var(--sv-line); padding: 21px 12px; margin-top: 20px }
+.sv-autosave { justify-content: space-between; color: var(--sv-title); font-weight: 600; min-height: 32px; cursor: pointer }
+.sv-autosave input {
+  appearance: none;
+  width: 38px;
+  height: 21px;
+  padding: 3px;
+  border-radius: 22px;
+  background: rgb(var(--c-dim) / .36);
+  cursor: pointer;
+}
+.sv-autosave input::after { content: ""; display: block; width: 15px; height: 15px; border-radius: 50%; background: white }
+.sv-autosave input:checked { background: var(--sv-active) }
+.sv-autosave input:checked::after { background: var(--sv-base); transform: translateX(17px) }
+.sv-every, .sv-options small { margin-top: 12px; gap: 7px; font-size: 13px; color: var(--sv-dim) }
+.sv-every input, .sv-entry-head input {
+  background: var(--sv-base);
+  border: 1px solid var(--sv-line);
+  border-radius: 7px;
+  padding: 5px 8px;
+  color: var(--sv-title);
+  font-size: 14px;
+}
+.sv-every input { width: 60px; padding-inline: 3px; text-align: center; font-variant-numeric: tabular-nums }
+.sv-options p, .sv-storage { margin-top: 14px; color: var(--sv-dim); font-size: 12px; line-height: 1.8 }
+.sv-storage { margin-top: auto; padding: 14px 12px 0; border-top: 1px solid var(--sv-line) }
+
+.sv-scroll { padding: 22px var(--sv-pad) 34px; overflow-wrap: anywhere }
+.sv-bar { justify-content: space-between; margin-bottom: 16px; flex-wrap: wrap; min-height: 36px }
+.sv-bar h3 { font-size: 17px }
+.sv-bar h3 small { padding: 1px 8px; font-size: 12px; color: var(--sv-dim); border-radius: 7px; background: var(--sv-hover); letter-spacing: 0 }
+.sv-search {
+  width: min(310px, 100%);
+  gap: 8px;
+  background: var(--sv-panel);
+  border: 1px solid var(--sv-line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  color: var(--sv-dim);
+}
+.sv-search:focus-within { border-color: var(--sv-active) }
+.sv-search input { background: none; width: 100%; min-width: 0; font-size: 13px; color: var(--sv-ink) }
+.sv-search input:focus-visible { outline: none }
+.sv-search input::placeholder { color: var(--sv-dim) }
+.sv-caution, .sv-protected, .sv-guide, .sv-error { margin: 0 0 16px; color: var(--sv-dim); font-size: 13px }
+.sv-caution, .sv-error {
+  padding: 10px 14px;
+  color: var(--sv-gold);
+  background: rgb(var(--c-gold) / .05);
+  border: 1px solid rgb(var(--c-gold) / .23);
+  border-radius: 9px;
+}
+.sv-caution span { flex: 1 }
+.sv-error button { display: inline-flex; margin-left: 12px }
+.sv-error span { user-select: text }
+.sv-protected { color: var(--sv-active); font-size: 12px; gap: 6px }
+.sv-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: min(46dvh,420px);
+  padding: 32px;
+  border-radius: 13px;
+  color: var(--sv-active);
+  border: 1px dashed rgb(var(--c-dim) / .26);
+  background: radial-gradient(ellipse 70% 80% at 50% 34%, rgb(var(--c-god) / .07), transparent), rgb(var(--c-panel) / .56);
+}
+.sv-empty h4 { margin: 16px 0 8px; font-size: 17px; color: var(--sv-title); font-weight: 600 }
+.sv-empty p { color: var(--sv-dim); font-size: 13px }
+.sv-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; list-style: none; margin: 0; padding: 0 }
+.sv-entry, .sv-snap, .sv-box {
+  padding: 17px 20px;
+  min-width: 0;
+  border: 1px solid var(--sv-line);
+  background: var(--sv-panel);
+  border-radius: 12px;
+}
+.sv-entry[data-auto="true"] {
+  background: linear-gradient(100deg, rgb(var(--c-god) / .053), transparent 66%), var(--sv-panel);
+  border-color: rgb(var(--c-god) / .23);
+}
+.sv-kind {
+  flex: none;
+  color: var(--sv-gold);
+  border: 1px solid rgb(var(--c-gold) / .24);
+  background: rgb(var(--c-gold) / .07);
+  font-size: 12px;
+  line-height: 1.7;
+  padding-inline: 8px;
+  border-radius: 6px;
+}
+.sv-entry[data-auto="true"] .sv-kind { background: var(--sv-tint); border-color: var(--sv-ring); color: var(--sv-active) }
+.sv-entry h4, .sv-snap h4, .sv-box h4 { font-size: 15px; color: var(--sv-title); font-weight: 600 }
+.sv-entry h4 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.sv-entry-head input { flex: 1; min-width: 0 }
+.sv-entry time { flex: none; margin-left: auto; font-size: 12px; color: var(--sv-dim); font-variant-numeric: tabular-nums }
+.sv-meta { font-size: 13px; flex-wrap: wrap; margin-top: 8px; gap: 3px 0; color: var(--sv-dim) }
+.sv-meta > span:first-child { color: var(--sv-ink) }
+.sv-meta > span + span::before { content: "·"; margin: 0 10px; color: var(--sv-dim) }
+.sv-excerpt { margin-top: 9px; font-size: 13px; line-height: 1.75; color: var(--sv-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
+.sv-actions, .sv-confirm, .sv-snap-buttons { min-width: 0; border: 0; padding: 0; margin: 0; gap: 7px; flex-wrap: wrap }
+.sv-actions, .sv-entry .sv-confirm { display: flex; margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--sv-line) }
+.sv-actions button { min-height: 34px; padding-inline: 12px }
+.sv-actions .sv-accent { min-width: 82px; font-weight: 500 }
+.sv-actions .sv-replace { margin-left: auto }
+.sv-delete { color: var(--sv-red); background: none }
+.sv-confirm > span { flex: 1; min-width: min(190px, 100%); font-size: 13px; color: var(--sv-gold) }
+.sv-snap { justify-content: space-between; gap: 12px; flex-wrap: wrap }
+.sv-snap > div { flex: 1; min-width: min(240px,100%); color: var(--sv-dim); font-size: 12px }
+.sv-snap h4 { margin-bottom: 3px; font-size: 14px }
+.sv-snap .sv-confirm { flex-basis: 100% }
+
+.sv-box { margin-bottom: 14px; overflow-wrap: anywhere }
+.sv-box h4 { margin: 0 0 4px }
+.sv-transfer { justify-content: space-between; gap: 14px; flex-wrap: wrap }
+.sv-transfer > div:first-child { flex: 1; min-width: min(220px, 100%) }
+.sv-transfer > div > p { color: var(--sv-dim); font-size: 13px }
+.sv-box h4 svg, .sv-fold svg:first-child { color: var(--sv-active) }
+.sv-fold { width: 100%; min-height: 34px; text-align: left; color: var(--sv-title) }
+.sv-fold > span { font-weight: 600; flex: none }
+.sv-fold small { margin-left: auto; color: var(--sv-dim); font-size: 12px; text-align: right }
+.sv-fold svg:last-child { color: var(--sv-dim) }
+.sv-fold[aria-expanded="true"] svg:last-child { transform: rotate(180deg) }
+.sv-inner { margin-top: 12px; border-top: 1px solid var(--sv-line); padding-top: 14px; font-size: 13px; color: var(--sv-ink) }
+.sv-inner :where(input:not([type=checkbox]),button) { min-height: 34px; max-width: 100%; border-radius: 6px }
+.sv-inner :where(input:not([type=checkbox])) { background: var(--sv-base) }
+.sv-danger-title { font-size: 13px; font-weight: 600; letter-spacing: .07em; margin: 24px 0 10px; color: var(--sv-red) }
+.sv-new-game { border-color: rgb(var(--c-blood) / .28); background: rgb(var(--c-blood) / .035) }
+.sv-new-game h4 svg { color: var(--sv-red) }
+.sv-diag > div { max-width: 708px; height: min(650px,80dvh) }
+.sv-diag textarea { flex: 1; width: 100%; padding: 16px; resize: none; background: var(--sv-base); font: 13px/1.7 monospace; white-space: pre; overflow: auto }
+@media (hover:hover) {
+  .sv-btn:enabled:hover, .sv-transfer > button:enabled:hover { border-color: var(--sv-ring); color: var(--sv-active) }
+  .sv-sidebar nav button:hover, .sv-x:hover, .sv-notice button:hover { background: var(--sv-hover); color: var(--sv-active) }
+  .sv-btn.sv-primary:enabled:hover { color: var(--sv-base); filter: brightness(1.1) }
+  .sv-btn:is(.sv-delete,.sv-danger):enabled:hover { color: var(--sv-red); border-color: currentColor; background: rgb(var(--c-blood) / .12) }
+  .sv-btn.sv-replace:enabled:hover { color: var(--sv-gold); border-color: currentColor }
+  .sv-fold:hover { color: var(--sv-active) }
+}
+@media (max-width: 920px) {
+  .sv-layout { display: flex; flex-direction: column }
+  .sv-sidebar { overflow: visible; flex: none; padding: 0; border-right: 0; border-bottom: 1px solid var(--sv-line) }
+  .sv-sidebar nav { grid-template-columns: repeat(4, minmax(0,1fr)); gap: 5px; padding: 8px var(--sv-pad) }
+  .sv-sidebar nav button { padding: 9px 0; gap: 6px; justify-content: center }
+  .sv-options { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 var(--sv-pad); padding: 9px 0 }
+  .sv-storage, .sv-options p, .sv-options[data-secondary="true"] { display: none }
+  .sv-autosave { gap: 10px; font-size: 13px }
+  .sv-every, .sv-options small { margin-top: 0 }
+  .sv-scroll { flex: 1; padding-top: 17px }
+  .sv-top { padding-block: 11px }
+}
+@media (max-width: 680px) {
+  .sv-shell { --sv-pad: 14px }
+  .sv-panel { height: 100dvh; width: 100%; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top) }
+  .sv-scroll { padding-bottom: calc(26px + env(safe-area-inset-bottom)) }
+  .sv-top { gap: 7px; padding-block: 10px }
+  .sv-top > i { width: 31px; height: 31px }
+  .sv-top > i > svg { width: 18px }
+  .sv-top h2 { font-size: 16px; letter-spacing: .02em }
+  .sv-top .sv-btn { padding-inline: 10px; min-height: 38px }
+  .sv-x { margin-left: 0; margin-right: -5px }
+  .sv-import svg, .sv-sidebar nav svg { display: none }
+  .sv-sidebar nav { gap: 3px; padding-inline: 8px }
+  .sv-sidebar nav button { flex-wrap: nowrap; font-size: 13px; letter-spacing: .01em; white-space: nowrap; min-height: 42px }
+  .sv-every input { font-size: 16px; padding: 4px; width: 50px }
+  .sv-bar { margin-bottom: 12px; gap: 7px }
+  .sv-bar h3 { font-size: 15px; gap: 5px; letter-spacing: 0 }
+  .sv-search { width: 55%; padding: 8px 9px; gap: 5px }
+  .sv-search input, .sv-entry-head input { font-size: 16px }
+  .sv-search input::placeholder { font-size: 12px }
+  .sv-caution { gap: 8px; font-size: 12px; padding: 8px 10px; margin-bottom: 12px }
+  .sv-caution .sv-btn { padding-inline: 8px; font-size: 12px }
+  .sv-entry, .sv-box, .sv-snap { padding: 14px }
+  .sv-cards { gap: 12px }
+  .sv-entry-head { flex-wrap: wrap; gap: 6px 8px }
+  .sv-entry-head h4 { flex: 1; font-size: 14px; white-space: normal }
+  .sv-entry-head time { width: 100% }
+  .sv-meta { margin-top: 5px; font-size: 12px }
+  .sv-meta > span + span::before { margin-inline: 6px }
+  .sv-excerpt { margin-top: 6px; line-height: 1.6 }
+  .sv-actions { display: grid; grid-template-columns: repeat(4,minmax(0, 1fr)); margin-top: 11px; padding-top: 11px; gap: 6px }
+  .sv-actions .sv-replace { margin: 0; grid-column: 3 }
+  .sv-actions .sv-extract { grid-column: span 2 }
+  .sv-actions :is(button,.sv-accent) { padding: 3px; min-width: 0; font-size: 13px; min-height: 39px }
+  .sv-snap-buttons { margin-left: auto }
+  .sv-confirm > span { flex-basis: 100% }
+  .sv-confirm > .sv-btn { flex: 1 }
+  .sv-confirm .sv-btn, .sv-snap-buttons .sv-btn, .sv-transfer > button, .sv-inner button { min-height: 39px }
+  .sv-fold { gap: 7px }
+  .sv-fold small { font-size: 11px }
+  .sv-empty { padding: 22px 14px }
+  .sv-empty svg { max-width: 85% }
+  .sv-transfer { gap: 9px }
+  .sv-transfer > button { margin-left: auto }
+}
+@media (max-width: 365px) {
+  .sv-shell { --sv-pad: 10px }
+  .sv-top > i, .sv-caution > svg { display: none }
+  .sv-bar h3 { font-size: 14px }
+  .sv-search input::placeholder { font-size: 11px }
+  .sv-top .sv-btn { padding-inline: 9px }
+  .sv-entry, .sv-box, .sv-snap { padding: 12px }
+  .sv-sidebar nav button { font-size: 12px }
+  .sv-every, .sv-autosave { gap: 6px; font-size: 12px }
+}
+@media (max-height: 520px) {
+  .sv-panel { width: 100%; height: 100dvh; border: 0; border-radius: 0 }
+  .sv-top { padding-block: 6px }
+  .sv-sidebar nav { padding-block: 4px }
+  .sv-options { padding-block: 5px }
+}
+@media (forced-colors: active) {
+  .sv-autosave input { appearance: auto }
+  .sv-autosave input::after { display: none }
+  .sv-sidebar nav button[aria-pressed=true] { outline: 2px solid Highlight }
+}

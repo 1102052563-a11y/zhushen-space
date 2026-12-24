@@ -1,4 +1,4 @@
-import type { CreationData } from '../components/CharacterCreation';
+import type { CreationData } from './characterCreation';
 
 /** 把开局天赋按「正文固定格式」拼成一行（与 structuredRecall 的 talentLine 同款）：
  *  「名」·评级级·类型·等级 — 来源:…；简描；效果:…；属性加成:… 。无 talentName 返回空串。 */

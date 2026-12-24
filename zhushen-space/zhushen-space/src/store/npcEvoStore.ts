@@ -38,7 +38,7 @@ export interface NpcScheduling {
 
 export interface NpcPresetSettings {
   enabled: boolean;
-  strategy: 'A' | 'B';   // A=单次合并调用 / B=登场判断+逐NPC并发
+  strategy: 'A' | 'B';   // A=单次合并调用 / B=重点人物调度，同步处理登退场
   frequency: number;     // 策略A全局频率
   scheduling: NpcScheduling;
   entries: NpcPresetEntry[];
@@ -125,36 +125,10 @@ const NPC_KEEP_NAMES = new Set([
 ]);
 
 /* 策略B专属：单角色作用域约束条目（A下禁用，B下启用）*/
-const B_CONSTRAINT_NAMES = new Set([
+export const NPC_SINGLE_TARGET_RULES = new Set([
   'Standalone NPC Target Scope',
   '并发演化输出约束',
   'Standalone NPC 世界因子 COT 审视',
-]);
-
-/* 登场判断阶段（entrySharedRules）智能筛选名单 */
-const ENTRY_KEEP_NAMES = new Set([
-  'Standalone 状态命令契约（SSOT）',
-  '全部角色索引',
-  '全地图坐标参考',
-  '上一回合场景',
-  '本轮正文',
-  '用户行为',
-  '世界因子',
-  '在场人物',
-  '离场人物传记',
-  '玩家灵兽列表',
-  '重点演化列表',
-  'NPC登场骨架格式',
-  '数据列参考',
-  '性格与行为生成指南',
-  'JSON语法铁则',
-  '登场阶段时间地点边界',
-  '输出格式',
-  '身份-境界对应参考',
-  '人物称谓与境界规则',
-  '原著剧情指导使用边界',
-  '登场阶段原著角色身份锚定边界',
-  'Standalone 登场阶段 Beast 创建',
 ]);
 
 export const useNpcEvo = create<NpcEvoState>()(
@@ -246,12 +220,7 @@ export const useNpcEvo = create<NpcEvoState>()(
         set((s) => {
           const isB = s.settings.strategy === 'B';
           const next = s.settings.entries.map((e) => {
-            const isEntryRule = e.source === 'entrySharedRules';
-            // 登场判断条目：策略B保留，策略A禁用
-            // NPC演化条目：按 NPC_KEEP_NAMES；B下额外开启单角色约束条目
-            const enable = isEntryRule
-              ? (isB && ENTRY_KEEP_NAMES.has(e.name))
-              : (NPC_KEEP_NAMES.has(e.name) || (isB && B_CONSTRAINT_NAMES.has(e.name)));
+            const enable = NPC_KEEP_NAMES.has(e.name) || (isB && NPC_SINGLE_TARGET_RULES.has(e.name));
             if (enable) kept++;
             return { ...e, enabled: enable };
           });
@@ -305,6 +274,8 @@ export const useNpcEvo = create<NpcEvoState>()(
           scheduling: { ...current.settings.scheduling, ...(persisted?.settings?.scheduling ?? {}) },
           entries: Array.isArray(persisted?.settings?.entries)
             ? persisted.settings.entries
+              .filter((e: NpcPresetEntry) => typeof e?.content === 'string' && e.source !== 'entrySharedRules')
+              .map((e: NpcPresetEntry) => ({ ...e, content: currentNpcRule(e.content) }))
             : current.settings.entries,
         },
         npcApi: { ...current.npcApi, ...(persisted?.npcApi ?? {}) },
@@ -316,6 +287,24 @@ export const useNpcEvo = create<NpcEvoState>()(
     }
   )
 );
+
+// 旧版内置模板与已保存的编辑副本仍可能要求另一个阶段写入进出或事迹。只替换原有固定措辞。
+export function currentNpcRule(content: string) {
+  return content
+    .replace('你要为单个NPC生成本轮的状态变化指令。', '按本次指定的范围更新人物。仅在要求维护场景时登记进出及新档。')
+    .replace(/^\*\*是否本轮登场判断新建\*\*.*\n?/m, '')
+    .replace(/### 退场\/离场删除规则（优先级高）[\s\S]*?(?=## 处理逻辑区分)/,
+      '明确要求核对场景时，实际离场、重入用 scene.编号 = exit 或 enter，不因本轮未提及而删档。\n\n')
+    .replace(/此协议对所有 NPC 都生效，不得只在本轮新建角色时执行。若 .*?只要发现缺失仍必须补全。/,
+      '新档优先补齐属性、技能、特质、外观、关系及副职业。旧档仅补缺失项。')
+    .replace(/当 .*?is_entry_created_target.*?本轮由登场判断刚新建的角色。/, '仅当本轮需要新建该 NPC 时，')
+    .replace(/(?:死亡相关事迹由登场判断的 deedsUpdates 统一记录|本轮NPC事迹统一由登场判断的 deedsUpdates 写入)/g,
+      '有场景核对权限时才使用 deed.编号 = 事迹')
+    .replace('或登场判断阶段校准', '')
+    .replace('只允许由登场判断阶段写入', '不由本任务改写')
+    .replace('交给下一轮登场判断处理', '以正文明确的进出为准')
+    .replace('本审计只处理当前演化目标', '本审计只处理任务明确要求的新建人物及当前演化目标');
+}
 
 /* 从 JSON 提取 NPC 预设条目 */
 export function extractNpcPresetFromJson(
@@ -332,15 +321,16 @@ export function extractNpcPresetFromJson(
       entries.push({
         identifier: rule.id,
         name:       rule.name ?? rule.id,
-        content:    rule.content,
+        content:    currentNpcRule(rule.content),
         enabled:    rule.enabled !== false,
         role:       rule.role ?? 'system',
         source,
       });
     }
 
-    if (Array.isArray(data.entrySharedRules)) {
-      for (const rule of data.entrySharedRules) push(rule, 'entrySharedRules');
+    // 老版导出的 NPC 模板仅含 entrySharedRules。完整预设同时含有 prompts 时丢弃旧单独阶段。
+    if (!data.prompts && !data.sharedRules && Array.isArray(data.entrySharedRules) && !/登场判断/.test(name)) {
+      for (const rule of data.entrySharedRules) push(rule, 'sharedRules');
     }
     if (data.prompts && typeof data.prompts === 'object') {
       for (const [sectionKey, section] of Object.entries(data.prompts) as [string, any][]) {
@@ -358,31 +348,4 @@ export function extractNpcPresetFromJson(
   } catch {
     return null;
   }
-}
-
-/* 重点演化阶段 system prompt：只取非登场判断（source !== entrySharedRules）条目 */
-export function buildNpcSystemPrompt(entries: NpcPresetEntry[]): string {
-  return entries
-    .filter((e) => e.enabled && e.source !== 'entrySharedRules')
-    .map((e) => e.content)
-    .join('\n\n');
-}
-
-/* 登场判断阶段 system prompt：只取 source === entrySharedRules 条目 */
-export function buildEntrySystemPrompt(entries: NpcPresetEntry[]): string {
-  return entries
-    .filter((e) => e.enabled && e.source === 'entrySharedRules')
-    .map((e) => e.content)
-    .join('\n\n');
-}
-
-/* 拆分两阶段条目（供 App 做占位符替换） */
-export function splitNpcEntries(entries: NpcPresetEntry[]): { npc: NpcPresetEntry[]; entry: NpcPresetEntry[] } {
-  const npc: NpcPresetEntry[] = [];
-  const entry: NpcPresetEntry[] = [];
-  for (const e of entries) {
-    if (!e.enabled) continue;
-    (e.source === 'entrySharedRules' ? entry : npc).push(e);
-  }
-  return { npc, entry };
 }

@@ -1,3 +1,6 @@
+import { GenerationLogButton } from './GenerationDiagnostics';
+import { PanelMark, SheetEmpty } from './PanelChrome';
+import { EvolutionUsage } from './EvolutionUsage';
 import { useState } from 'react';
 import { useTurnInsight, type TurnSnapshot, type TurnStatusEffect, type ConsistencyEntry } from '../store/turnInsightStore';
 
@@ -113,12 +116,12 @@ export default function TurnInsightPanel({ onClose }: { onClose: () => void }) {
   const prev = snapshots[n - 2 - offset];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center justify-between p-4 border-b border-edge shrink-0">
+    <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+      <div data-sheet="TurnInsight" className="bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <header data-sheet-head="" className="pc-insight-head flex items-center justify-between p-4 border-b border-edge shrink-0">
           <div>
-            <div className="flex items-center gap-2"><span className="text-lg">🔍</span><h2 className="text-base font-bold text-slate-100">回合洞察</h2></div>
-            <p className="text-[13px] text-dim/60 mt-0.5">按相邻回合整理：{cur ? `第${cur.turn}回合 ← 第${prev?.turn ?? '—'}回合` : '暂无快照'}</p>
+            <div className="flex items-center gap-2"><PanelMark id="insight" /><h2 className="text-base font-bold text-slate-100">回合洞察</h2></div>
+            <p className="text-[13px] text-dim/60 mt-0.5">{cur && prev ? `第 ${prev.turn} → 第 ${cur.turn} 回合` : cur ? `第 ${cur.turn} 回合` : '暂无快照'}</p>
           </div>
           <div className="flex items-center gap-2">
             {n > 2 && (
@@ -127,13 +130,15 @@ export default function TurnInsightPanel({ onClose }: { onClose: () => void }) {
                 <button onClick={() => setOffset((o) => Math.min(n - 2, o + 1))} disabled={offset >= n - 2} className="text-[12px] font-mono px-2 py-1 rounded border border-edge text-dim disabled:opacity-30 hover:text-god">上轮</button>
               </div>
             )}
-            <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
+            <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
           </div>
+          <GenerationLogButton />
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {!cur && <div className="text-center text-dim/40 text-sm py-12">暂无回合快照。每回合结束约 20 秒后自动记录，再回来看变化。</div>}
-          {cur && !prev && <div className="text-center text-dim/40 text-sm py-12">这是第一份快照，还没有可对比的上一轮。</div>}
+          {cur?.evolution && <EvolutionUsage data={cur.evolution} />}
+          {!cur && <SheetEmpty id="history" name="暂无回合快照">每次结算后自动保存，下一回合就能比较变化。</SheetEmpty>}
+          {cur && !prev && <SheetEmpty id="history" name="已记录第一份快照">下一回合结算后，可查看属性、物品与人物关系的变化。</SheetEmpty>}
           {cur && prev && <InsightBody cur={cur} prev={prev} />}
           {(consistency?.length ?? 0) > 0 && <ConsistencySection entries={consistency!} />}
         </div>
@@ -206,19 +211,13 @@ function InsightBody({ cur, prev }: { cur: TurnSnapshot; prev: TurnSnapshot }) {
 
   // ⚖️ 闸门仲裁：本回合被成长闸门（npcGrowthGuard）驳回/夹逼的 NPC 数值变更 + 被任务闸门（questGuard）驳回的任务改写/新建
   const arb = cur.arbitration ?? [];
-  const ag = cur.agentRun;   // 🤖 Agent 正文模式（P1）：本回合 run 概要
   const facNotes = cur.facilityNotes ?? [];   // 🎡 设施动态（P4）：本窗口场外设施动作（强化/交易/派遣/兑换…汇于一处）
 
-  const nothing = !playerHasChange && npcRows.length === 0 && facRows.length === 0 && arb.length === 0 && !ag && facNotes.length === 0;
+  const nothing = !playerHasChange && npcRows.length === 0 && facRows.length === 0 && arb.length === 0 && facNotes.length === 0;
   if (nothing) return <div className="text-center text-dim/40 text-sm py-12">本轮相对上一轮无可识别的结构化变化。</div>;
 
   return (
     <>
-      {ag && (
-        <div className="text-[12px] text-dim/70 font-mono px-1">
-          🤖 本回合正文由 Agent 生成：{ag.status === 'completed' ? '✅ 完成' : ag.status === 'partial' ? '⚠ 部分成功' : ag.status} · {ag.rounds} 轮 · {ag.toolCalls} 次工具 · {ag.commits} 次提交{ag.durationMs ? ` · ${Math.round(ag.durationMs / 1000)}s` : ''}{ag.errorCode ? ` · ${ag.errorCode}` : ''}
-        </div>
-      )}
       {facNotes.length > 0 && (
         <div className="rounded-lg border border-edge/60 bg-panel/40 px-3 py-2">
           <div className="text-[12px] font-semibold text-god/70 mb-1">🎡 设施动态（本窗口的场外操作）</div>

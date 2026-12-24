@@ -1,0 +1,89 @@
+.dna-page {
+  --dna-fg: rgb(var(--c-ink));
+  --dna-muted: rgb(var(--c-ink-dim));
+  --dna-accent: rgb(var(--c-god));
+  --dna-edge: rgb(var(--c-edge));
+  --dna-tint: rgb(var(--c-god) / .08);
+  --dna-ring: rgb(var(--c-god) / .4);
+  --dna-gold: rgb(var(--c-gold));
+  container-type: inline-size;
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  font-size: 14px;
+  color: var(--dna-fg);
+  line-height: 1.55;
+}
+html[data-ui-light="1"] .dna-page {
+  --dna-accent: color-mix(in srgb, rgb(var(--c-god)) 46%, var(--dna-fg));
+  --dna-muted: color-mix(in srgb, rgb(var(--c-ink-dim)) 60%, var(--dna-fg));
+  --dna-gold: color-mix(in srgb, rgb(var(--c-gold)) 48%, var(--dna-fg));
+}
+.dna-page > *, .dna-field { min-width: 0 }
+.dna-page :is(p, small) { color: var(--dna-muted); font-size: 13px }
+.dna-page p.dna-warn { color: var(--dna-gold) }
+.dna-page button, .dna-page summary { cursor: pointer }
+.dna-page :is(input, textarea) {
+  min-width: 0;
+  width: 100%;
+  background: rgb(var(--c-void));
+  color: var(--dna-fg);
+  border-radius: 8px;
+  border: 1px solid var(--dna-edge);
+  padding: 8px 10px;
+  font-size: 14px;
+}
+.dna-page textarea { display: block; resize: vertical; min-height: 76px }
+.dna-page textarea[readonly] { color: var(--dna-muted); background: rgb(var(--c-panel)) }
+.dna-page :is(button, input, textarea, summary):focus-visible { outline: 2px solid var(--dna-ring); outline-offset: 1px }
+.dna-title, .dna-outfit, .dna-field > div, .dna-select, .dna-options button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dna-title { margin-bottom: -6px }
+.dna-title h3 { font-size: 16px; font-weight: 600 }
+.dna-title span { font-size: 12px; color: var(--dna-accent) }
+.dna-picker, .dna-preview {
+  border-radius: 10px;
+  border: 1px solid var(--dna-edge);
+  background: rgb(var(--c-panel));
+}
+.dna-select { width: 100%; text-align: left; padding: 12px; color: var(--dna-accent); font-size: 13px }
+.dna-select[aria-expanded="true"] > svg { transform: rotate(180deg) }
+.dna-owner { flex: 1; min-width: 0; display: grid }
+.dna-owner b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dna-fg); font-size: 15px }
+.dna-avatar { display: grid; place-items: center; width: 43px; height: 43px; border-radius: 50%; border: 1px solid var(--dna-ring); background: var(--dna-tint); object-fit: cover; object-position: 50% 20% }
+.dna-options { display: grid; gap: 6px; padding: 0 10px 10px }
+.dna-options > div { max-height: 190px; overflow-y: auto; overscroll-behavior: contain; min-width: 0 }
+.dna-options button { width: 100%; padding: 8px; min-height: 40px; border-radius: 6px; text-align: left }
+.dna-options button span { overflow-wrap: anywhere }
+.dna-options small { flex-shrink: 0 }
+.dna-options button:is([aria-pressed="true"], :hover) { color: var(--dna-accent); background: var(--dna-tint) }
+.dna-line { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center }
+.dna-forms { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px }
+.dna-forms button, .dna-field button { min-height: 38px; border-radius: 7px; border: 1px solid var(--dna-edge); font-size: 13px }
+.dna-forms button:is([aria-pressed="true"], :hover), .dna-field button:is([aria-pressed="true"], :hover) {
+  border-color: var(--dna-ring);
+  color: var(--dna-accent);
+  background: var(--dna-tint);
+}
+.dna-fields { display: grid; column-gap: 14px; row-gap: 12px }
+.dna-field > div { margin-bottom: 6px }
+.dna-field button { display: inline-flex; align-items: center; padding: 5px 10px; min-height: 34px; gap: 4px }
+.dna-outfit { justify-content: flex-start; color: var(--dna-muted); font-size: 13px }
+.dna-outfit span { flex-shrink: 0 }
+.dna-outfit b { font-weight: 500; color: var(--dna-fg); overflow-wrap: anywhere }
+.dna-preview { padding: 0 12px; overflow-wrap: anywhere }
+.dna-preview summary { padding: 10px 0; color: var(--dna-accent); font-size: 13px }
+.dna-preview p { padding-bottom: 12px; white-space: pre-wrap }
+@container (min-width: 530px) {
+  .dna-fields { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .dna-page textarea { min-height: 130px }
+}
+@container (max-width: 270px) {
+  .dna-line { grid-template-columns: minmax(0, 1fr); gap: 5px }
+  .dna-select { padding: 8px }
+  .dna-forms { gap: 2px }
+}

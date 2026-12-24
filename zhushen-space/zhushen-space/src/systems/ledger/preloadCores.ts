@@ -8,18 +8,32 @@ import { preloadNpcCore } from './npcCore';
 import { preloadItemCore } from './itemCore';
 import { preloadWalletCore } from './walletCore';
 import { resetEventCoresIdb } from './coreKv';
-import { setResumeFlag, getResumeFlag, clearResumeFlag } from '../resumeFlag';
+import { getResumeFlag, clearResumeFlag } from '../resumeFlag';
 
 const RESEED_FLAG = 'drpg-cores-reseed';
 
 /** saveManager 读档/新游戏 reload 前调用：标记"重启后清空三核心、从现场 store 重播"。 */
-export function flagCoresReseed(): void { setResumeFlag(RESEED_FLAG); }
+export function flagCoresReseed(): void {
+  // 这是尚未完成的本地清理任务。即使超过续玩标志的 60 秒有效期也必须完成。
+  const token = 'reset-' + (globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2));
+  try {
+    localStorage.setItem(RESEED_FLAG, token);
+    try { sessionStorage.removeItem(RESEED_FLAG); } catch { /* */ }
+  } catch {
+    try { sessionStorage.setItem(RESEED_FLAG, token); } catch { /* 存储不可用 */ }
+  }
+}
 
 /** App 启动 await：正常续玩→从 IDB 载入三核心；带 reseed 标志（刚读档/新游戏）→清 IDB 留空待本回合重播。 */
 export async function preloadEventCores(): Promise<void> {
-  if (getResumeFlag(RESEED_FLAG)) {
-    clearResumeFlag(RESEED_FLAG);
-    try { await resetEventCoresIdb(); } catch { /* */ }
+  let token = getResumeFlag(RESEED_FLAG);
+  if (token) {
+    if (token === '1') { // 兼容上一个版本带有效期的重置标记
+      flagCoresReseed();
+      token = getResumeFlag(RESEED_FLAG);
+    }
+    await resetEventCoresIdb();
+    if (getResumeFlag(RESEED_FLAG) === token) clearResumeFlag(RESEED_FLAG);
     return;   // 三核心留空 → seedIfEmpty 从现场 store 重播基线
   }
   try { await Promise.all([preloadNpcCore(), preloadItemCore(), preloadWalletCore()]); } catch { /* */ }

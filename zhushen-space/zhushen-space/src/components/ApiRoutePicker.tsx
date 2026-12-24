@@ -2,7 +2,7 @@ import { useSettings } from '../store/settingsStore';
 
 /* 接口路由选择：从「综合设置 → API 接口库」勾选多条接口，按优先级（上=先调用）轮流调用、
    失败自动 fallback。留空则回退到该功能下方的「单独配置 / 共用 API」。
-   routeKey 为功能键（text/world/item/player/npc/faction/territory/team/dispatch/misc/quest/memory/nm）。 */
+   routeKey 为功能键（text/world/item/player/npc/faction/territory/team/dispatch/misc/memory/nm）。 */
 export default function ApiRoutePicker({ routeKey, className = '' }: { routeKey: string; className?: string }) {
   const library = useSettings((s) => s.apiLibrary);
   const routes = useSettings((s) => s.apiRoutes);
@@ -38,7 +38,7 @@ export default function ApiRoutePicker({ routeKey, className = '' }: { routeKey:
 
   return (
     <div className={`rounded-lg border border-god/25 bg-god/5 p-2.5 space-y-2 ${className}`}>
-      <div className="text-[12px] font-mono text-god/70">⚡ 接口路由（多选·按优先级轮流调用，上面的先调用，失败自动切下一条）</div>
+      <div className="text-[12px] font-mono text-god/70">{routeKey === 'nm' ? '剧情记忆路由 · 从上到下依次排序' : '⚡ 接口路由（多选·按优先级轮流调用，上面的先调用，失败自动切下一条）'}</div>
 
       {inRoute.length === 0 ? (
         <div className="text-[12px] text-dim/45 font-mono">未选接口 —— 当前用下方「单独配置 / 共用 API」。从下拉添加可启用多接口轮流。</div>

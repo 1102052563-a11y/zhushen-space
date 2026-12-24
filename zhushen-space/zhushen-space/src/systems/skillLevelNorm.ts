@@ -1,7 +1,7 @@
 /* 技能「品级 / 等级」归一化 —— 独立小模块，**刻意不 import 任何东西**。
    stateParser（写入边界）和 skillUpgrade（升级回写）都要用它，而 skillUpgrade 已经
    import 了 stateParser 的 lenientJsonParse ——常量与工具放这边才不会绕出循环依赖
-   （同 dispatchPrompts.ts / abyssPrompts.ts 的处理）。 */
+   （同 dispatchPrompts.ts 的处理）。 */
 
 // 技能品级 7 档 / 天赋评级 D~SSS（与世界书一致）
 export const SKILL_RARITIES = ['普通', '精良', '稀有', '史诗', '传说', '奥义', '极境'];

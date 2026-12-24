@@ -53,19 +53,6 @@ function warn(message: string, closing = false) {
 
 export async function installStorageLifecycle() {
   let closing = false;
-  window.addEventListener('lunhui:chat-unavailable', () => {
-    const dialog = document.createElement('dialog');
-    dialog.oncancel = event => event.preventDefault();
-    dialog.style.cssText = 'margin:auto;padding:1.5rem;background:#101922;color:#f5d5b5;border-radius:12px;max-width:90vw';
-    dialog.textContent = '未能读取本机对话，已暂停游戏以保护历史记录。';
-    const retry = document.createElement('button');
-    retry.textContent = '重新载入';
-    retry.style.cssText = 'margin-left:1rem;text-decoration:underline';
-    retry.onclick = reloadGame;
-    dialog.append(retry);
-    document.body.append(dialog);
-    dialog.showModal();
-  }, { once: true });
   window.addEventListener('lunhui:storage-error', event => warn((event as CustomEvent<string>).detail));
   window.addEventListener('lunhui:close', async () => {
     if (closing) return;

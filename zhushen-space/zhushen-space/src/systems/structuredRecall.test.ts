@@ -5,6 +5,7 @@ import type { Talent, Skill } from '../store/characterStore';
 import type { InventoryItem } from '../store/itemStore';
 import type { NpcRecord } from '../store/npcStore';
 import { useEquipSets } from '../store/equipSetStore';
+import { classifyScene, type LeanScene } from './promptBudget';
 
 /* 护栏：情境（用户输入+最近正文）里字面喊到的条目名 → 强制注入。
    治"都喊技能名字了还不注入进去"。仅测纯匹配逻辑（namesMentionedIn）。 */
@@ -350,6 +351,93 @@ describe('serializeNpcCard（每-NPC 技能上限：前 N 全量 + 长尾仅名�
     expect(effShown).toBe(2);                        // 只有前 2 条给全效果
     expect(card).toContain('其余 3 个技能(仅名称');   // 长尾折叠提示
     for (const n of ['技能甲', '技能乙', '技能丙', '技能丁', '技能戊']) expect(card).toContain(n);  // 5 个名字都在
+  });
+});
+
+describe('正文档案按场景精简', () => {
+  const input = '坐下，想起旧术第19式、星点第14级，拿出墨和配方残片。';
+  const ordinary = classifyScene('balanced', input);
+  const profile = {
+    name: '云舒', attrs: { str: 50, agi: 50, con: 50, int: 50, cha: 50, luck: 50 },
+  } as PlayerProfile;
+  const limits = { maxNpcs: 2, maxSkills: 20, maxItems: 3, maxNpcItems: 1, maxNpcSkills: 2 };
+  const skills = Array.from({ length: 20 }, (_, i) => ({
+    name: `旧术第${i}式`, effect: `术效${i}。${'日常运用。'.repeat(10)}`, level: 'Lv.3',
+  })) as Skill[];
+  const talents = Array.from({ length: 15 }, (_, i) => ({
+    name: `星点第${i}级`, effect: `星效${i}。${'被动生效。'.repeat(10)}`, attrBonus: i === 13 ? '体质+30' : '',
+  })) as Talent[];
+  const items = [
+    ...Array.from({ length: 180 }, (_, i) => ({ name: `仓库材料${i}号`, category: '材料', quantity: 3 })),
+    { name: '城门令', category: '重要物品' },
+    { name: '墨', category: '材料', effect: '可用来抄写' },
+    { name: '配方残片', category: '材料', quantity: 12, effect: '拼合配方' },
+    { name: '围巾', category: '防具', equipped: true, effect: '抵御寒气' },
+    { name: '鞋子', category: '防具', equipped: true, effect: '适合远足' },
+  ] as InventoryItem[];
+  const npc = {
+    id: 'C23', name: '云歌', onScene: true, favor: 38, relations: '主角的表姐', motiveNow: '寻找旧友',
+    baseAppearance: '栗发绿瞳', selfNarration: '过去的我。'.repeat(100), items, hp: 32, maxHp: 99,
+  } as unknown as NpcRecord;
+  const playerCard = (scene?: LeanScene, leanItems = true, allItems = false) => serializePlayerCard(
+    profile, { hp: 200, maxHp: 200 }, skills, talents, items, limits,
+    undefined, undefined, undefined, { items: ['仓库材料179号'] }, undefined, input, leanItems, allItems, scene);
+  const npcCard = (scene?: LeanScene, text = input) => serializeNpcCard(
+    npc, skills, talents, undefined, undefined, limits, text, scene);
+
+  it('缩短成批的背景条目，保留完整实战值、装备、重要物品、点名和 API 所选物品', () => {
+    const fast = playerCard({ ...ordinary, mode: 'fast' });
+    const balanced = playerCard(ordinary);
+    const immersive = playerCard({ ...ordinary, mode: 'immersive' });
+    expect(balanced.length).toBeLessThan(playerCard().length / 2);
+    expect(fast.length).toBeLessThan(balanced.length);
+    expect(balanced.length).toBeLessThan(immersive.length);
+    expect(immersive.length).toBeLessThan(playerCard().length);
+    expect(fast.split('  技能：')[0]).toBe(playerCard().split('  技能：')[0]);
+    for (const expected of ['[B1]', '/1600', '术效19。', '星效14。', '城门令', '仓库材料179号', '抵御寒气',
+      '适合远足', '可用来抄写', '拼合配方', '×12', '仓库材料0号」×3', '项未列出']) {
+      expect(fast).toContain(expected);
+    }
+    expect(fast).not.toContain('仓库材料178号');
+    expect(fast).not.toContain('术效18。');
+    expect(fast).not.toContain('星效13。');
+    expect(items).toHaveLength(185);
+  });
+
+  it('明确选出的主角技能与本轮另行点名的技能均不受压缩名额影响', () => {
+    const selected = skills.slice(0, 6).map((s) => s.name);
+    const card = serializePlayerCard(profile, { hp: 200, maxHp: 200 }, skills, [], [], limits,
+      undefined, undefined, undefined, { skills: selected }, undefined, input, true, false, { ...ordinary, mode: 'fast' });
+    expect(card).toContain('术效5。');
+    expect(card).toContain('术效19。');
+    expect(card).not.toContain('术效6。');
+  });
+
+  it('NPC 的 ID、关系、动机、外观、超出名额的装备与本轮提及的条目均受保护', () => {
+    const card = npcCard(ordinary);
+    expect(card.length).toBeLessThan(npcCard().length / 2);
+    for (const expected of ['[C23] (在场)', '好感:38', 'HP:32/99', '主角的表姐', '寻找旧友', '栗发绿瞳',
+      '抵御寒气', '适合远足', '术效19。', '星效14。', '拼合配方', '可用来抄写']) expect(card).toContain(expected);
+    expect(card).not.toContain('术效2。');
+    expect(card).not.toContain('过去的我');
+  });
+
+  it('社交、点名或询问来历时保留 NPC 自述', () => {
+    for (const card of [npcCard({ ...ordinary, social: true }), npcCard(ordinary, '云歌走在前面'),
+      npcCard(ordinary, '看向C23'), npcCard(ordinary, '她的来历是什么')]) expect(card).toContain(npc.selfNarration!);
+  });
+
+  it('判断不明、复杂场景和原始档位与不传场景完全一致，其他调用不受影响', () => {
+    for (const key of ['uncertain', 'combat', 'equipment', 'loot', 'quest', 'settlement', 'trade', 'original']) {
+      const scene: LeanScene = key === 'original' ? { ...ordinary, mode: 'original' } : { ...ordinary, [key]: true };
+      expect(playerCard(scene)).toBe(playerCard());
+      expect(npcCard(scene)).toBe(npcCard());
+    }
+    for (const text of ['查看背包', '盘点物品栏', '查看技能和天赋']) {
+      expect(playerCard(classifyScene('fast', text))).toBe(playerCard());
+    }
+    expect(playerCard(ordinary, false)).toBe(playerCard(undefined, false));
+    expect(playerCard(ordinary, false, true)).toBe(playerCard(undefined, false, true));
   });
 });
 

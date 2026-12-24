@@ -1,10 +1,13 @@
+import { isBrokenDurability } from '../systems/mvu/itemLifecycle';
+import { isRestoringState, onStateCommit, rethrowInStateTransaction } from '../systems/stateTransactionCore';
+import { panelEntries, panelItemReserved } from '../systems/panelHistory';
 import { create } from 'zustand';
 import { requestModels } from '../systems/requestModels';
 import { persist } from 'zustand/middleware';
-import { debouncedStorage } from '../systems/compressedStorage';   // 合并写盘：背包物品多，演化/对账一回合写几十次
+import { debouncedStorage } from '../systems/compressedStorage';   // 合并写盘：背包物品多，演化一回合写几十次
 import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
-import { normalizeEquipSlot } from '../systems/equipSlots';
+import { normalizeEquipSlot, releaseRetiredSlots } from '../systems/equipSlots';
 import { walletAdjust, walletSet } from '../systems/ledger/walletCore';   // Step 10 事件核心·货币影子记账
 import { noteCurrencyChange } from '../systems/allocNotice';   // 场外货币变动 → 正文一次性通报（防"花到5000正文却记10000"OOC）
 import { itemCreate, itemConsume, commitItems } from '../systems/ledger/itemCore';   // Step 10 事件核心·物品影子记账 + facade 规范化闸门
@@ -175,6 +178,21 @@ function leadingGradeName(g: string): string {
   return '';
 }
 
+/** 装备外观只认当前档位，描述里的材料名、成长上限不能抬升特效。 */
+export function equipmentGradeNumber(item?: {
+  gradeDesc?: string; numeric?: { grade?: unknown }; score?: number | string;
+}): number {
+  if (!item) return 0;
+  const text = String(item.gradeDesc ?? '').trim().replace(/^(?:品级|品质)?[：:\s【\[]*/, '');
+  const label = leadingGradeName(text);
+  if (label) return gradeToNum(label);
+  // 兼容纯数字档名与旧存档。未知品级返回 0，不能由 gradeToNum 兜底成白色。
+  const raw = /^\d+$/.test(text) ? text : item.numeric?.grade;
+  const value = typeof raw === 'string' ? Number(raw) : raw;
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= ITEM_GRADES.length) return value;
+  return scoreToGradeNum(item.score);
+}
+
 /** 把物品品级文字收敛成【单一档】（ITEM_GRADE_TABLE_RULE「一物一档」铁则的纯前端护栏）：
  *  ① 剥离误用的技能/天赋品级词（普通/精良/稀有/奥义/极境）；
  *  ② 折叠「紫色/史诗」这类复合品级 → 一个档名：评分(score)优先 → numeric.grade → 取较低档（防越级爆品）。
@@ -334,7 +352,7 @@ export interface InventoryItem {
   enhanceLevel?: number;  // 强化等级 0-16（装备强化系统，仅装备类；0/缺省=未强化）
   maxEnhanceLevel?: number;  // 历史最高强化等级（高水位）：词缀只在峰值刷新时按此生成；降级不降此值（降级只降属性，词缀不消失）
   affixLevel?: number;    // 已用 AI 结算过词缀的等级（持久化）；待结算 = floor(maxEnhanceLevel/3) > floor(affixLevel/3)，故退出重开仍能结算，结算成功才推进到峰值
-  awakenLv?: number;      // 深渊觉醒阶数（觉醒系统升品级+加词缀，0/缺省=未觉醒）
+  awakenLv?: number;      // 旧装备保留的觉醒阶数
   ascendLv?: number;      // 品级进阶次数（强化所·品级进阶：沿 ITEM_GRADES 一次+1档，0/缺省=未进阶）
   craft?: EquipCraftState;   // 装备工艺状态（强化所·🔨工艺：锻造潜力已用量/腐化封印/履历）；systems/equipCraft.ts
   equipSet?: string;      // 该装备件所属**锻造套装** key（equipSetStore；合成工坊「套装锻造」入库时烘焙）——按已装备同套件数递进激活套装效果；与 gemSet（宝石套装）互不相干
@@ -366,7 +384,6 @@ export interface ItemPresetSettings {
   entries: ItemPresetEntry[];
   presetName: string;
   presetVersion?: number;
-  auditEnabled?: boolean;   // 物品阶段后追加一次"对账纠错"调用（默认开）
 }
 
 // 「最近删除」回收站条目：被 AI 自动删除/消耗的物品，记下删除回合（满 3 回合自动彻底清除）+ 删除原因
@@ -377,6 +394,7 @@ export type DeletedItem = InventoryItem & {
 };
 
 interface ItemState {
+  panelEvents: import('../systems/panelHistory').PanelEntry[];
   items: InventoryItem[];
   currency: CurrencyWallet;
   recentlyDeleted: DeletedItem[];   // 最近被 AI 自动删除/消耗的物品（回收站），可恢复；进入后满 3 回合自动彻底清除
@@ -423,12 +441,18 @@ interface ItemState {
   fetchItemModels: () => Promise<void>;
 }
 
-function generateId(items: InventoryItem[]): string {
+export function generateId(items: InventoryItem[]): string {
   const max = items.reduce((m, it) => {
     const n = parseInt(it.id.replace(/^I_B1_/, '')) || 0;
-    return Math.max(m, n);
+    return Number.isSafeInteger(n) ? Math.max(m, n) : m;
   }, 0);
-  return `I_B1_${String(max + 1).padStart(2, '0')}`;
+  let n = max + 1;
+  let id = 'I_B1_' + String(n).padStart(2, '0');
+  while (panelItemReserved(id)) {
+    if (!Number.isSafeInteger(++n)) throw Error('无法为入库物品分配新编号。');
+    id = 'I_B1_' + String(n).padStart(2, '0');
+  }
+  return id;
 }
 
 /* 可堆叠判定：消耗品/材料等同名累加；装备类（武器/防具/饰品/特殊/法宝）不堆叠——保留各自杀敌数/耐久/词缀等单件数据 */
@@ -438,7 +462,7 @@ export const isStackableCat = (cat?: string) => !NO_STACK_CATS.has(cat ?? '');
 /* ── 物品演化底层重构 · Phase 2「移除登记」──
  * 一切**经官方 store 方法**离开背包的物品（binItem 销毁/消耗、removeItem 转出、consumeItem 整件用尽）都在此登记 id。
  * 看门狗(itemWatchdog)对账时排除这些「已登记移除」——它只对"绕过所有 store 方法、凭空消失"的真·静默 bug 出手，
- * 从而既**杜绝静默丢失**、又**不误捞**交易/赌坊/赠予这类玩家主动且不可恢复的正常移除（避免回收复制刷物）。
+ * 从而既**杜绝静默丢失**、又**不误捞**交易/赠予这类玩家主动且不可恢复的正常移除（避免回收复制刷物）。
  * 由 itemWatchdog 在每回合快照时清空、对账时读取（放 itemStore 这边，避免与 itemWatchdog 形成循环 import）。*/
 const _accountedRemovals = new Set<string>();
 export const markAccountedRemoval = (id?: string): void => { if (id) _accountedRemovals.add(id); };
@@ -452,15 +476,17 @@ export const isAccountedRemoval = (id: string): boolean => _accountedRemovals.ha
 export interface ItemLogEvent { turn: number; op: string; name: string; detail?: string; at: number }
 const _itemLog: ItemLogEvent[] = [];
 export function logItemEvent(turn: number, op: string, name: string, detail?: string): void {
-  _itemLog.push({ turn, op, name, detail, at: Date.now() });
-  if (_itemLog.length > 300) _itemLog.splice(0, _itemLog.length - 300);
+  onStateCommit(() => {
+    _itemLog.push({ turn, op, name, detail, at: Date.now() });
+    if (_itemLog.length > 300) _itemLog.splice(0, _itemLog.length - 300);
+  });
 }
 export function getItemLog(): ItemLogEvent[] { return _itemLog.slice(); }
 export function clearItemLog(): void { _itemLog.length = 0; }
 
-/** 把一件物品格式化成【含逻辑关键字段】的注入行——供物品演化/对账阶段让 AI 看到**现状全貌**
+/** 把一件物品格式化成【含逻辑关键字段】的注入行——供物品演化阶段让 AI 看到**现状全貌**
  *  (词缀/攻防/评分/强化等级/杀敌/耐久/需求/镶嵌/锁定)，而不只是"名称·品级·效果"摘要，
- *  否则 updateItem 无法"看着旧词缀保留+新增"、对账无法核对评分↔品级。外观/简介等纯 flavor 略去省 token。 */
+ *  否则 updateItem 无法"看着旧词缀保留+新增"、无法核对评分↔品级。外观/简介等纯 flavor 略去省 token。 */
 export function formatItemLine(it: any): string {
   let head = `[${it.id}] ${it.name}（${it.category}${it.gradeDesc ? '·' + it.gradeDesc : ''}）×${it.quantity ?? 1}`;
   if (it.equipped) head += `【已装备${it.equipSlot ? ':' + it.equipSlot : ''}】`;
@@ -488,13 +514,13 @@ export const useItems = create<ItemState>()(
       items: [],
       currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 },
       recentlyDeleted: [],
+      panelEvents: [],
       itemTurn: 0,
       settings: {
         enabled: false,
         frequency: 1,
         entries: [],
         presetName: '',
-        auditEnabled: true,
       },
 
       itemApi: {
@@ -512,7 +538,8 @@ export const useItems = create<ItemState>()(
 
       addItem: (item) =>
         set((s) => {
-          // 防御网：任何入库路径(扭蛋/赠予/导入/对账)都把复合品级收敛为单一档（与 stateParser 同护栏）
+          if (isBrokenDurability(item.durability)) item = { ...item, equipped: false, equipSlot: undefined };
+          // 防御网：任何入库路径(开箱/赠予/导入)都把复合品级收敛为单一档（与 stateParser 同护栏）
           if (item.gradeDesc) {
             const ng = normalizeGradeLabel(item.gradeDesc, { score: (item as any).score, grade: (item as any).numeric?.grade });
             if (ng.changed) item = { ...item, gradeDesc: ng.grade };
@@ -527,7 +554,7 @@ export const useItems = create<ItemState>()(
               // 原地更新保留用户/固有状态：装备槽、锁定，**及品级/评分/类别**——AI 重生成同一件绝不改稀有度、
               //   **也不改类别**（治用户报"演化把饰品莫名改成武器/特殊物品、还卡在武器槽"；类别决定装备槽，一乱改就槽位错乱）。
               //   前端强化/觉醒/宝石、以及玩家在物品编辑里手动改类别走 store.updateItem 不经此路，不受影响。仅原本缺的才采用新值。
-              return { items: s.items.map((it) => it.id === wantId ? { ...it, ...item, id: wantId, equipped: it.equipped, equipSlot: it.equipSlot, locked: it.locked, category: it.category || item.category, gradeDesc: it.gradeDesc || item.gradeDesc, score: (it as any).score ?? (item as any).score } as InventoryItem : it) };
+              return { items: s.items.map((it) => it.id === wantId ? { ...it, ...item, id: wantId, equipped: isBrokenDurability(item.durability) ? false : it.equipped, equipSlot: isBrokenDurability(item.durability) ? undefined : it.equipSlot, locked: it.locked, category: it.category || item.category, gradeDesc: it.gradeDesc || item.gradeDesc, score: (it as any).score ?? (item as any).score } as InventoryItem : it) };
             }
             if (existing) console.warn(`[Item] id ${wantId} 已被「${existing.name}」占用，新物品「${item.name}」改用新 id 防覆盖`);
           }
@@ -541,7 +568,7 @@ export const useItems = create<ItemState>()(
             }
           }
           // ③ 新增（id 未占用则沿用，否则生成）
-          const id = wantId && !s.items.some((it) => it.id === wantId) ? wantId : generateId(s.items);
+          const id = wantId && !panelItemReserved(wantId) && !s.items.some((it) => it.id === wantId) ? wantId : generateId(s.items);
           return { items: [...s.items, { ...item, id, addedAt: Date.now() } as InventoryItem] };
         }),
 
@@ -560,14 +587,19 @@ export const useItems = create<ItemState>()(
       },
 
       updateItem: (id, patch) =>
-        set((s) => ({ items: s.items.map((it) => it.id === id ? { ...it, ...patch } : it) })),
+        set((s) => ({ items: s.items.map(it => {
+          if (it.id !== id) return it;
+          const next = { ...it, ...patch };
+          return (next.equipped || next.equipSlot) && isBrokenDurability(next.durability)
+            ? { ...next, equipped: false, equipSlot: undefined } : next;
+        }) })),
 
       removeItem: (id) => {
-        markAccountedRemoval(id);   // 经官方方法移除（多为交易/赌坊/赠予等主动转出）→ 登记，看门狗不误捞
+        markAccountedRemoval(id);   // 经官方方法移除（多为交易/赠予等主动转出）→ 登记，看门狗不误捞
         set((s) => {
           const it = s.items.find((x) => x.id === id);
           if (it) {
-            logItemEvent(s.itemTurn, '转出/移除', it.name, '经 removeItem（交易/赌坊/赠予等主动转出）');
+            logItemEvent(s.itemTurn, '转出/移除', it.name, '经 removeItem（交易/赠予等主动转出）');
             try { itemConsume(it.name, it.gradeDesc, Number(it.quantity ?? 1) || 1); } catch { /* 物品影子记账失败绝不阻断 */ }
           }
           return { items: s.items.filter((x) => x.id !== id) };
@@ -640,7 +672,8 @@ export const useItems = create<ItemState>()(
       equipItem: (id, slot) =>
         set((s) => {
           const target = s.items.find((it) => it.id === id);
-          const norm = normalizeEquipSlot(slot, target?.category);   // 规范化槽位（armor:armor→armor:upper 等），与装备面板一致
+          const norm = normalizeEquipSlot(slot, target?.category);
+          if (!target || !norm || isBrokenDurability(target.durability)) return s;   // 规范化槽位（armor:armor→armor:upper 等），与装备面板一致
           return { items: s.items.map((it) => {
             if (it.id === id) return { ...it, equipped: true, equipSlot: norm };
             // 同槽位的旧装备先卸回背包，避免被新装备"覆盖"后看不见
@@ -651,7 +684,12 @@ export const useItems = create<ItemState>()(
 
       /* 把已装备物品的槽位全部规范化（修复历史存档里 armor:armor/armor:legs 等非规范槽导致装备面板不显示）*/
       normalizeEquipSlots: () =>
-        set((s) => ({ items: s.items.map((it) => (it.equipped && it.equipSlot ? { ...it, equipSlot: normalizeEquipSlot(it.equipSlot, it.category) } : it)) })),
+        set((s) => ({ items: releaseRetiredSlots(s.items).map(it => {
+          if (!it.equipped || !it.equipSlot) return it;
+          if (isBrokenDurability(it.durability)) return { ...it, equipped: false, equipSlot: undefined };
+          const key = normalizeEquipSlot(it.equipSlot, it.category);
+          return key && key!==it.equipSlot ? {...it, equipSlot:key} : it;
+        }) })),
 
       unequipItem: (id) =>
         set((s) => ({ items: s.items.map((it) => it.id === id ? { ...it, equipped: false, equipSlot: undefined } : it) })),
@@ -695,7 +733,7 @@ export const useItems = create<ItemState>()(
         return removed;
       },
 
-      clearAll: () => set({ items: [], currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }, recentlyDeleted: [], itemTurn: 0 }),
+      clearAll: () => set({ panelEvents: [], items: [], currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }, recentlyDeleted: [], itemTurn: 0 }),
 
       adjustCurrency: (type, delta, reason, silent) => {
         try { walletAdjust(String(type), delta, reason ? { reason } : undefined); } catch { /* 影子记账失败绝不阻断主流程 */ }
@@ -861,11 +899,15 @@ export const useItems = create<ItemState>()(
         const m: any = {
           ...current,
           ...persisted,
+          panelEvents: panelEntries(persisted?.panelEvents),
           settings: {
             ...current.settings,
-            ...(persisted?.settings ?? {}),
+            enabled: persisted?.settings?.enabled ?? current.settings.enabled,
+            frequency: persisted?.settings?.frequency ?? current.settings.frequency,
+            presetName: persisted?.settings?.presetName ?? current.settings.presetName,
+            presetVersion: persisted?.settings?.presetVersion ?? current.settings.presetVersion,
             entries: Array.isArray(persisted?.settings?.entries)
-              ? persisted.settings.entries
+              ? persisted.settings.entries.filter((e: ItemPresetEntry) => !retiredSceneOutput(e?.identifier, e?.content))
               : current.settings.entries,
             systemPrompt: undefined,
           },
@@ -880,7 +922,7 @@ export const useItems = create<ItemState>()(
           itemModelsError: '',
         };
         // 物品 facade：读档时就把持久化里已有的重复 id 塌掉（rehydrate 必经此处·比 subscribe 时序可靠）
-        try { if (Array.isArray(m.items)) m.items = commitItems(m.items, 'rehydrate').items; } catch { /* */ }
+        try { if (Array.isArray(m.items)) m.items = releaseRetiredSlots(commitItems(m.items, 'rehydrate').items); } catch { /* */ }
         return m;
       },
     }
@@ -893,16 +935,17 @@ export const useItems = create<ItemState>()(
    循环护栏 `_canonicalizing` + try 兜底（绝不阻断/崩）。这就是"itemStore.items 经 itemCore 权威闸门"的物品 facade。 */
 let _canonicalizing = false;
 useItems.subscribe((state, prev) => {
-  if (_canonicalizing || state.items === prev.items) return;
+  if (isRestoringState() || _canonicalizing || state.items === prev.items) return;
   try {
-    const { items, collapsed } = commitItems(state.items, 'facade');
-    if (collapsed > 0) {
+    const { items:normalized, collapsed } = commitItems(state.items, 'facade');
+    const items=releaseRetiredSlots(normalized);
+    if (collapsed > 0 || items!==normalized) {
       _canonicalizing = true;
       useItems.setState({ items });
       _canonicalizing = false;
-      console.warn(`[物品facade] 规范化塌掉重复 id ×${collapsed}（背包同 id 双计已结构性根除）`);
+      if (collapsed) console.warn(`[物品facade] 规范化塌掉重复 id ×${collapsed}（背包同 id 双计已结构性根除）`);
     }
-  } catch (e) { _canonicalizing = false; console.warn('[物品facade] 规范化失败（忽略）:', e); }
+  } catch (e) { _canonicalizing = false; rethrowInStateTransaction(e); console.warn('[物品facade] 规范化失败（忽略）:', e); }
 });
 // 注册后立即规范化一次：rehydrate（读档/刷新）在 create() 内同步发生、早于上面 subscribe 挂载，
 // 故初始态里若已有重复 id（老存档）不会被 subscribe 捕获——这里补一刀兜住。
@@ -928,6 +971,11 @@ export function buildItemSystemPrompt(entries: ItemPresetEntry[]): string {
 ────────────────────────────────────────────────────────────── */
 
 
+// 一版物品模板误带了旧人物进出输出格式。保留玩家自行编写的同名物品条目。
+function retiredSceneOutput(id: string, content: string) {
+  return id === 'entry-output' && /deedsUpdates|stateCommands/.test(content);
+}
+
 export function extractItemPresetFromJson(
   raw: string
 ): { name: string; version?: number; entries: ItemPresetEntry[] } | null {
@@ -938,7 +986,7 @@ export function extractItemPresetFromJson(
     const entries: ItemPresetEntry[] = [];
 
     function push(rule: any, source: string) {
-      if (!rule.id || !rule.content) return;
+      if (!rule.id || !rule.content || retiredSceneOutput(rule.id, rule.content)) return;
       entries.push({
         identifier: rule.id,
         name:       rule.name ?? rule.id,

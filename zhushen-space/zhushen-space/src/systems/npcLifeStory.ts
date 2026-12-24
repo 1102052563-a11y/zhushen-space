@@ -1,3 +1,4 @@
+import { validateGeneration } from './generationDiagnostics';
 import { resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
 import { getPrompt } from '../store/promptOverrideStore';
@@ -28,11 +29,13 @@ export async function generateLifeStory(npc: NpcRecord, rewrite = false): Promis
       ? `该角色**已有**一份成长小传，玩家要求**重写**——请无视系统提示里"已非空就不要重写"的那条，据上方档案重新写一份。\n\n【已有的旧小传（可参考其中仍成立的部分，但要写得更好）】\n${npc.lifeStory ?? ''}\n\n`
       : '')
     + `请**只**输出一个 <小传 id="${npc.id}">…</小传> 块，块内是成长小传正文。不要输出 <state>/<upstore> 指令、不要写正文剧情、不要有其它文字。`;
-  const { content } = await apiChatFallback(chain, [
+  const response = await apiChatFallback(chain, [
     { role: 'system', content: system },
     { role: 'user', content: user },
-  ], { timeoutMs: 180000, label: `小传:${npc.id}` });
-  const story = extractLifeStory(content ?? '');
-  if (!story) throw new Error('AI 没有返回可用的小传内容');
-  return story;
+  ], { promptTask: 'npcLifeStory', timeoutMs: 180000, label: `小传:${npc.id}` });
+  return validateGeneration(response, content => {
+    const story = extractLifeStory(content ?? '');
+    if (!story) throw new Error('AI 没有返回可用的小传内容');
+    return story;
+  });
 }

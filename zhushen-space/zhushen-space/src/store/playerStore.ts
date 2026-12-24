@@ -17,6 +17,16 @@ export interface PlayerAttrs {
 
 /* 战斗内数值修正（仅战斗系统使用；挂在 StatusEffect.combat 上，由 combatEngine 解读）。 */
 export interface CombatStatusMod {
+  tag?: import('../systems/combatTags').CombatTag;
+  stacks?: number;
+  maxStacks?: number;
+  stackMode?: import('../systems/combatTags').CombatEffect['stackMode'];
+  actionTimed?: boolean;
+  grantedToSelf?: number;
+  removable?: boolean;
+  healingReduction?: number;
+  sourceName?: string;
+  potency?: number;
   atkMult?: number;      // 攻击倍率增量（+0.25 = 攻击×1.25；负为削弱）
   defMult?: number;      // 防御倍率增量（负=破甲/碎甲，受伤更高）
   dotPerRound?: number;  // 每回合持续伤害（已折算成定值，如燃烧）
@@ -59,6 +69,7 @@ export interface StatusEffect {
 
 /* 主角档案（身份 + 属性 + 背景 + 经历） */
 export interface PlayerProfile {
+  imageDna?: import('../systems/imageDnaProfile').ImageDna;
   // 身份信息
   name: string;          // 姓名
   level: number;         // 等级
@@ -132,7 +143,6 @@ export interface PlayerPresetSettings {
   entries: PlayerPresetEntry[];
   presetName: string;
   presetVersion?: number;
-  auditEnabled?: boolean;   // 主角演化阶段后追加一次"面板对账纠错"调用（默认开）
 }
 
 /* ════════════════════════════════════════════
@@ -266,7 +276,6 @@ export const usePlayer = create<PlayerState>()(
         frequency: 1,
         entries: [],
         presetName: '',
-        auditEnabled: true,
       },
 
       profile: { ...DEFAULT_PLAYER_PROFILE },
@@ -299,7 +308,7 @@ export const usePlayer = create<PlayerState>()(
           const entry: Deed = typeof deed === 'string'
             ? { time: '', location: '', description: deed, addedAt: Date.now() }
             : { ...deed, addedAt: deed.addedAt ?? Date.now() };
-          // 主角生平是 📜 编年史「本纪」的主线，留全量（400 条≈一次长周目）；20 条只够看近况、读不出弧线
+          // 主角生平留全量（400 条≈一次长周目）；20 条只够看近况、读不出弧线
           return { profile: { ...s.profile, deedLog: [...s.profile.deedLog, entry].slice(-400) } };
         }),
 
@@ -431,7 +440,10 @@ export const usePlayer = create<PlayerState>()(
         ...persisted,
         settings: {
           ...current.settings,
-          ...(persisted?.settings ?? {}),
+          enabled: persisted?.settings?.enabled ?? current.settings.enabled,
+          frequency: persisted?.settings?.frequency ?? current.settings.frequency,
+          presetName: persisted?.settings?.presetName ?? current.settings.presetName,
+          presetVersion: persisted?.settings?.presetVersion ?? current.settings.presetVersion,
           entries: Array.isArray(persisted?.settings?.entries)
             ? persisted.settings.entries
             : current.settings.entries,

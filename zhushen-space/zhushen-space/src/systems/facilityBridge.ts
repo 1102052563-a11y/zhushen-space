@@ -1,12 +1,13 @@
 import { pushSceneNotice, pushGrowthNotice, pushFacilityGranted } from './allocNotice';
 import { pushToast } from '../store/toastStore';
+import { onStateCommit } from './stateTransactionCore';
 
 /* ════════════════════════════════════════════
    设施 → 正文 统一接入口（facilityBridge）
 
-   背景：90+ 功能里十几个「玩法设施」（赌坊/深渊/交易/仓库/工坊/丰碑…）玩完什么都不给正文留痕，
+   背景：90+ 功能里十几个「玩法设施」（交易/仓库/工坊/丰碑…）玩完什么都不给正文留痕，
    AI 凭旧记忆 OOC；而已接通报的设施（开箱/合成/产业/派遣…）各自手拼 pushSceneNotice 字符串，
-   守卫语口径不一、pushFacilityGranted 时挂时漏（竞技场/深渊/扭蛋的发放曾全都没登记 → 物品阶段重复建档）。
+   守卫语口径不一、pushFacilityGranted 时挂时漏（奖励未登记 → 物品阶段重复建档）。
 
    方案：设施出结果时调**一个函数**，内部扇出到三条既有桥（allocNotice.ts）：
    - summary  → pushSceneNotice（一次性「仅知晓」通报，进 <前置须知>）
@@ -16,7 +17,7 @@ import { pushToast } from '../store/toastStore';
 ════════════════════════════════════════════ */
 
 export interface FacilityOutcome {
-  /** 设施名（通报前缀），如 '赌坊' / '幽冥地牢' / '交易行'。 */
+  /** 设施名（通报前缀），如 '竞技场' / '开箱' / '交易行'。 */
   source: string;
   /** 一句话结果（不含前缀与守卫语）。 */
   summary: string;
@@ -42,6 +43,10 @@ export function clearFacilityLog(): void { facilityLog = []; }
 
 /** 设施出结果统一上报：一次调用扇出 场外通报 + 发放登记 + 成长交代。失败静默（通报绝不阻断设施本身）。 */
 export function reportFacilityOutcome(o: FacilityOutcome): void {
+  onStateCommit(() => publishFacilityOutcome(o));
+}
+
+function publishFacilityOutcome(o: FacilityOutcome): void {
   try {
     if (o.granted?.length) pushFacilityGranted(o.granted);
     const s = (o.summary ?? '').trim();

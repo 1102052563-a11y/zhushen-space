@@ -1,0 +1,52 @@
+.pref-page[data-page="plugins"] { max-width: 1000px }
+.pref-plugins .plugin-line, .pref-plugins .plugin-buttons, .pref-plugins .plugin-label, .pref-plugins .plugin-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+}
+.pref-plugins .plugin-line { justify-content: space-between }
+.pref-plugins .plugin-action {
+  justify-content: center;
+  min-height: 36px;
+  padding: 7px 14px;
+  border: 1px solid var(--pf-line);
+  border-radius: 8px;
+  color: var(--pf-ink);
+  font-size: 13px;
+}
+.pref-plugins .plugin-action.primary, .pref-plugins .plugin-action:enabled:hover {
+  color: var(--pf-accent);
+  border-color: var(--pf-ring);
+  background: var(--pf-active);
+}
+.pref-plugins .pref-switch {
+  min-height: 44px;
+  width: 44px;
+  flex: none;
+  justify-content: center;
+  padding: 0;
+}
+.pref-plugins button:disabled { opacity: .55; cursor: not-allowed }
+.pref-plugins .plugin-list { margin: 14px 0 12px; border-top: 1px solid var(--pf-line) }
+.pref-plugins .plugin-list:empty { display: none }
+.pref-plugins .plugin-list li { padding: 16px 0; border-bottom: 1px solid var(--pf-line) }
+.pref-plugins .plugin-copy { flex: 1; min-width: 0 }
+.pref-plugins .plugin-label b { font-size: 15px; font-weight: 600; color: var(--pf-title) }
+.pref-plugins .plugin-label code, .pref-plugins .plugin-copy p { font-size: 13px; color: var(--pf-dim) }
+.pref-plugins .plugin-copy p { margin-top: 6px; line-height: 1.7 }
+.pref-plugins .plugin-label span {
+  font-size: 12px; color: var(--pf-dim); display: inline-flex; gap: 6px; align-items: center;
+}
+.pref-plugins .plugin-label span::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+}
+.pref-plugins .plugin-buttons { margin-top: 10px }
+.pref-plugins .plugin-label .is-active, .pref-plugins .pref-card .plugin-result { color: var(--pf-accent); font-size: 13px }
+.pref-plugins .plugin-result:empty { display: none }
+.pref-plugins .pref-card .plugin-message { color: var(--pf-gold); font-size: 13px; margin-top: 9px }
+.pref-plugins .plugin-label, .pref-plugins .plugin-message, .pref-plugins code { overflow-wrap: anywhere }
+@media (max-width: 600px) {
+  .pref-plugins .plugin-action { min-height: 42px; padding-inline: 10px }
+  .pref-plugins .plugin-buttons { gap: 7px }
+}

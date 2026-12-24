@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readNarrativeStream, updatePreview } from './narrativeStream';
+import { narrativeUsage, readNarrativeStream, readNarrativeText, updatePreview } from './narrativeStream';
+import { NarrativeTimer } from './narrativeTiming';
 
 const encode = (s: string) => new TextEncoder().encode(s);
 const frame = (content: string) => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n';
@@ -15,6 +16,164 @@ function setup() {
 }
 
 afterEach(() => vi.useRealTimers());
+
+describe('正文输入用量', () => {
+  it('兼容单次 JSON 及多事件累计用量，输出片段计数按更新值覆盖', () => {
+    expect(narrativeUsage({})).toBeUndefined();
+    expect(narrativeUsage({ usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 50, totalTokenCount: 170 } }))
+      .toEqual({ prompt: 100, completion: 50, total: 170 });
+    const start = narrativeUsage({ message: { usage: { input_tokens: 62, output_tokens: 1 } } });
+    expect(narrativeUsage({ usage: { output_tokens: 30 } }, start)).toEqual({ prompt: 62, completion: 30, total: 92 });
+  });
+  it('流末仅含用量的分片也能读取，正文保持原样', async () => {
+    const body = new ReadableStream<Uint8Array>({ start(c) {
+      c.enqueue(encode(frame('原文') + 'data: {"usage":{"prompt_tokens":10,"completion_tokens":5},"choices":[]}\ndata: [DONE]\n'));
+      c.close();
+    } });
+    const usage = vi.fn();
+    const result = await readNarrativeStream(body, 'openai', new AbortController().signal, undefined, usage);
+    expect(result).toEqual({ accumulated: '原文', aborted: false });
+    expect(usage).toHaveBeenCalledWith({ prompt: 10, completion: 5, total: 15 });
+  });
+});
+
+describe('正文首包和推理信号', () => {
+  it('首片不等换行，推理只通知一次，空分片不伪造推理，中止不补正文', async () => {
+    vi.useFakeTimers();
+    const timing = new NarrativeTimer();
+    timing.request();
+    const abort = new AbortController();
+    const onReasoning = vi.fn();
+    const preview = vi.fn();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(c) { source = c; } });
+    const result = readNarrativeStream(body, 'openai', abort.signal, preview, undefined, { timing, onReasoning });
+    await vi.advanceTimersByTimeAsync(10);
+    source.enqueue(encode('data: '));
+    await vi.advanceTimersByTimeAsync(20);
+    source.enqueue(encode('{"choices":[{"delta":{"reasoning_content":""}}]}\n: 心跳\n'));
+    await vi.advanceTimersByTimeAsync(30);
+    expect(onReasoning).not.toHaveBeenCalled();
+    source.enqueue(encode('data: {"choices":[{"delta":{"reasoning_content":"内部"}}]}\n'.repeat(2)));
+    await vi.advanceTimersByTimeAsync(40);
+    abort.abort();
+    const output = await result;
+    expect(output).toEqual({ accumulated: '', aborted: true });
+    expect(onReasoning.mock.calls).toEqual([[]]);
+    expect(preview).not.toHaveBeenCalled();
+    expect(timing.finish(output.aborted)).toEqual({
+      attempts: 1, prepareMs: 0, firstByteMs: 10, reasoningMs: 60, totalMs: 100, aborted: true,
+    });
+  });
+
+  it.each([
+    ['openai', { choices: [{ delta: { reasoning: '内部', content: '雨' } }] }],
+    ['anthropic', { type: 'content_block_delta', delta: { thinking: '内部', text: '雨' } }],
+    ['gemini', { candidates: [{ content: { parts: [{ thought: true, text: '内部' }, { text: '雨' }] } }] }],
+  ] as const)('%s 仅报告推理状态，混合分片保留正文及末包用量', async (protocol, event) => {
+    vi.useFakeTimers();
+    const timing = new NarrativeTimer();
+    timing.request();
+    const body = new Response('data: ' + JSON.stringify(event) + '\ndata: {"usage":{"total_tokens":27}}\ndata: [DONE]\n');
+    const onReasoning = vi.fn();
+    const usage = vi.fn();
+    const result = await readNarrativeStream(body.body!, protocol, new AbortController().signal, undefined, usage, { timing, onReasoning });
+    expect(result.accumulated).toBe('雨');
+    expect(onReasoning.mock.calls).toEqual([[]]);
+    expect(timing.finish()).toMatchObject({ reasoningMs: 0, reasoningEndMs: 0 });
+    expect(usage).toHaveBeenCalledWith(expect.objectContaining({ total: 27 }));
+  });
+
+  it.each([
+    ['openai', '{"choices":[{"delta":{"reasoning_content":"内部"}}]}', frame('正文')],
+    ['gemini', '{"candidates":[{"content":{"parts":[{"thought":true,"text":"内部"}]}}]}',
+      'data: {"candidates":[{"content":{"parts":[{"text":"正文"}]}}]}\n'],
+    ['anthropic', '{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"内部"}}',
+      'data: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"正文"}}\n'],
+  ] as const)('%s 以推理后首段正文计结束，心跳、空白、用量都不提前结束', async (protocol, thinking, content) => {
+    vi.useFakeTimers();
+    const timing = new NarrativeTimer();
+    timing.request();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(c) { source = c; } });
+    const result = readNarrativeStream(body, protocol, new AbortController().signal, undefined, undefined, { timing });
+    await vi.advanceTimersByTimeAsync(30);
+    source.enqueue(encode('data: ' + thinking + '\n'));
+    await vi.advanceTimersByTimeAsync(20);
+    source.enqueue(encode(': ping\ndata: {"usage":{"total_tokens":10}}\n' + frame(' ')));
+    await vi.advanceTimersByTimeAsync(50);
+    source.enqueue(encode(content));
+    await vi.advanceTimersByTimeAsync(10);
+    source.close();
+    expect((await result).accumulated.trim()).toBe('正文');
+    expect(timing.finish()).toMatchObject({ reasoningMs: 30, reasoningEndMs: 100, totalMs: 110 });
+  });
+
+  it('Anthropic 以对应推理块的结束事件计时，忽略其他块的结束事件', async () => {
+    vi.useFakeTimers();
+    const timing = new NarrativeTimer();
+    timing.request();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(c) { source = c; } });
+    const result = readNarrativeStream(body, 'anthropic', new AbortController().signal, undefined, undefined, { timing });
+    source.enqueue(encode('data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking"}}\n'));
+    await vi.advanceTimersByTimeAsync(10);
+    source.enqueue(encode('data: {"type":"content_block_stop","index":1}\n'));
+    await vi.advanceTimersByTimeAsync(30);
+    source.enqueue(encode('data: {"type":"content_block_stop","index":0}\n'));
+    await vi.advanceTimersByTimeAsync(60);
+    source.enqueue(encode('data: {"type":"content_block_delta","index":2,"delta":{"text":"正文"}}\n'));
+    source.close();
+    expect((await result).accumulated).toBe('正文');
+    expect(timing.finish()).toMatchObject({ reasoningMs: 0, reasoningEndMs: 40, totalMs: 100 });
+  });
+
+  it.each([frame('直接正文'), 'data: {"choices":[{"delta":{"reasoning":"内部"}}]}\n'])('直接回复或仅收到推理后断流均不推断推理结束', async input => {
+    const timing = new NarrativeTimer();
+    timing.request();
+    const body = new Response(input + 'data: [DONE]\n');
+    await readNarrativeStream(body.body!, 'openai', new AbortController().signal, undefined, undefined, { timing });
+    expect(timing.finish().reasoningEndMs).toBeUndefined();
+  });
+
+  it('收到正文后才到的推理不会覆盖预览状态', async () => {
+    const body = new Response(frame('正文') + 'data: {"choices":[{"delta":{"reasoning":"内部"}}]}\n');
+    const onReasoning = vi.fn();
+    const result = await readNarrativeStream(body.body!, 'openai', new AbortController().signal, undefined, undefined, { onReasoning });
+    expect(result.accumulated).toBe('正文');
+    expect(onReasoning).not.toHaveBeenCalled();
+  });
+
+  it('非流式按首个数据块计时，跨块字符仍正确解码，无推理不补推理时间', async () => {
+    vi.useFakeTimers();
+    const timing = new NarrativeTimer();
+    timing.request();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start(c) { source = c; } });
+    const text = readNarrativeText(new Response(body), timing);
+    const bytes = encode('雨🌍');
+    await vi.advanceTimersByTimeAsync(15);
+    source.enqueue(bytes.slice(0, 2));
+    await vi.advanceTimersByTimeAsync(100);
+    source.enqueue(bytes.slice(2));
+    source.close();
+    await expect(text).resolves.toBe('雨🌍');
+    timing.visible();
+    expect(timing.finish()).toEqual({
+      attempts: 1, prepareMs: 0, firstByteMs: 15, visibleMs: 115, totalMs: 115, aborted: false,
+    });
+  });
+
+  it('非流式空响应不计首包，连接中止沿用原始错误', async () => {
+    const timing = new NarrativeTimer();
+    timing.request();
+    await expect(readNarrativeText(new Response(null), timing)).resolves.toBe('');
+    const error = new DOMException('已取消', 'AbortError');
+    const body = new ReadableStream<Uint8Array>({ start(c) { c.error(error); } });
+    await expect(readNarrativeText(new Response(body), timing)).rejects.toBe(error);
+    expect(timing.finish(true).firstByteMs).toBeUndefined();
+  });
+});
 
 describe('正文流预览', () => {
   it('密集分片 100ms 只展示一次，完整结果含未换行的最后一条，结算后无迟到预览', async () => {
@@ -89,4 +248,13 @@ describe('楼层更新', () => {
     expect(next[0].content).toBe('新');
     expect(updatePreview(next, 9, '不存在')).toBe(next);
   });
+});
+
+it('分片末尾的连续数字属于 MVU 原始操作，不能按复读折叠', async () => {
+  const { source, result } = setup();
+  const a = '收到款项。<UpdateVariable><Analysis>Income</Analysis><JSONPatch>[{"op":"delta","path":"/主角/乐园币","value":11111111';
+  const b = '}]</JSONPatch></UpdateVariable>';
+  source.enqueue(encode(frame(a) + frame(b)));
+  source.close();
+  expect((await result).accumulated).toBe(a + b);
 });

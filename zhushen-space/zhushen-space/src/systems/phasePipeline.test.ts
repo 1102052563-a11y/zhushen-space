@@ -9,11 +9,11 @@ describe('runPhasePipeline（演化阶段声明式调度）', () => {
     const phases: Phase[] = [
       { key: 'a', enabled: true, run: async () => { await tick(); order.push('a'); } },
       { key: 'b', enabled: true, run: async () => { await tick(); order.push('b'); } },
-      { key: 'audit', enabled: true, deps: ['a', 'b'], run: () => { order.push('audit'); } },
+      { key: 'after', enabled: true, deps: ['a', 'b'], run: () => { order.push('after'); } },
     ];
     await runPhasePipeline(phases).allDone;
-    expect(order.indexOf('audit')).toBeGreaterThan(order.indexOf('a'));
-    expect(order.indexOf('audit')).toBeGreaterThan(order.indexOf('b'));
+    expect(order.indexOf('after')).toBeGreaterThan(order.indexOf('a'));
+    expect(order.indexOf('after')).toBeGreaterThan(order.indexOf('b'));
   });
 
   it('enabled=false：跳过 run，但依赖它的阶段照常跑', async () => {
@@ -23,6 +23,21 @@ describe('runPhasePipeline（演化阶段声明式调度）', () => {
       { key: 'b', enabled: true, deps: ['a'], run: () => { ran.push('b'); } },
     ]).allDone;
     expect(ran).toEqual(['b']);   // a 跳过，b 仍跑
+  });
+
+  it('同一阶段被多处引用时只派发一次，关键阶段的错误只上报一次', async () => {
+    const runs: string[] = [];
+    const error = new Error('写入失败');
+    const phase = { key: 'item', enabled: true, barrier: true, run: () => { runs.push('item'); throw error; } };
+    const h = runPhasePipeline([
+      { key: 'after', enabled: true, deps: ['item', 'item'], run: () => { runs.push('after'); } },
+      phase,
+      { ...phase, run: () => { runs.push('duplicate'); } },
+    ]);
+    await h.allDone;
+    expect(runs).toEqual(['item', 'after']);
+    expect(h.barrierFailures).toEqual(['item']);
+    expect(h.barrierErrors).toEqual([error]);
   });
 
   it('onDone 在 run 成功后触发', async () => {
@@ -62,8 +77,11 @@ describe('runPhasePipeline（演化阶段声明式调度）', () => {
   it('barrier 阶段抛错也 settle，屏障不悬挂', async () => {
     const h = runPhasePipeline([
       { key: 'boom', enabled: true, barrier: true, run: () => { throw new Error('x'); } },
+      { key: 'optional', enabled: true, run: () => { throw new Error('ignored'); } },
+      { key: 'disabled', enabled: false, barrier: true, run: () => { throw new Error('disabled'); } },
     ]);
     await expect(h.barrierReady).resolves.toBeUndefined();
+    expect(h.barrierFailures).toEqual(['boom']);
   });
 
   it('某阶段抛错不影响其它，allDone 仍 resolve', async () => {

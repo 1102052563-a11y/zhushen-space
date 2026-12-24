@@ -1,0 +1,173 @@
+// 仅驻留当前窗口。记录返回值，不保存请求头、请求消息、凭据、媒体二进制或推理字段。
+export interface GenerationEvent {
+  id: number;
+  at: number;
+  label: string;
+  model?: string;
+  status?: number;
+  attempt?: number;
+  ms?: number;
+  stage: '接口' | '响应' | '校验' | '写入' | '配置';
+  problem: string;
+  hint: string;
+  reply: string;
+  shortened: boolean;
+  recovered?: boolean;
+  repairs?: string[];
+}
+type Source = {
+  label?: string; model?: string; status?: number; attempt?: number; ms?: number; traceId?: number;
+  reply?: string; stage?: GenerationEvent['stage']; secrets?: readonly string[];
+};
+type Failure = Source & { error: unknown };
+const LIMIT = 64000;
+let serial = 0;
+let events: readonly GenerationEvent[] = [];
+const observers = new Set<() => void>();
+const reported = new WeakSet<object>();
+const ping = () => { for (const cb of observers) cb(); };
+
+export const generationLog = {
+  snapshot: () => events,
+  subscribe(cb: () => void) { observers.add(cb); return () => { observers.delete(cb); }; },
+  clear() { events = []; ping(); },
+  recovered(ids: number[]) {
+    if (!ids.length) return;
+    events = events.map(e => ids.includes(e.id) ? { ...e, recovered: true } : e);
+    ping();
+  },
+};
+
+const OMIT = '〔已隐藏〕';
+function clean(value: string, secrets: readonly string[] = []) {
+  let text = String(value ?? '');
+  for (const key of secrets) if (key && key.length >= 4) text = text.split(key).join(OMIT);
+  // 部分网关将非正文片段拼在 content 里。包括半截标签和只收到结束标签的流。
+  text = text.replace(/<(think|thought|thinking|reasoning|analysis|[\w-]+_cot)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, OMIT)
+    .replace(/^[\s\S]*?<\/(?:think|thought|thinking|reasoning|analysis|[\w-]+_cot)\s*>/gi, OMIT);
+  if (/"(?:reasoning(?:_content)?|thinking|thought(?:Signature)?|analysis|encrypted_content)"\s*:|"type"\s*:\s*"(?:thinking|reasoning|redacted_thinking)"/i.test(text)) {
+    const scrub = (line: string) => {
+      const prefix = line.match(/^\s*data:\s*/)?.[0] ?? '';
+      try {
+        const safe = JSON.parse(line.slice(prefix.length), (key, val) => {
+          if (/^(?:thoughtSignature|reasoning.*|analysis|thinking|encrypted_content)$/i.test(key)) return OMIT;
+          if ((key === 'thought' && typeof val === 'string') || val?.thought === true || /^(?:thinking|reasoning|redacted_thinking)$/.test(val?.type)) return OMIT;
+          return val;
+        });
+        return prefix + JSON.stringify(safe);
+      } catch { return OMIT; }
+    };
+    text = /^\s*data:/m.test(text) ? text.split('\n').map(scrub).join('\n') : scrub(text);
+  }
+  return text
+    .replace(/\b(?:Bearer|Basic)\s+[^\s"'<>,]+/gi, 'Bearer ' + OMIT)
+    .replace(/([?&](?:key|token|api[_-]?key|sig(?:nature)?|auth|access_token)=)[^&\s"'<>]+/gi,'$1'+ OMIT)
+    .replace(/(["']?(?:x-api-key|api[_-]?key|access_token|authorization|cookie|token|password|secret)["']?\s*[:=]\s*["']?)[^\r\n",'}]+/gi, '$1'+OMIT)
+    .replace(/\b(?:sk-[\w-]{8,}|AIza[\w-]{16,})/g, OMIT)
+    .replace(/(?:data:[\w.+/-]+;base64,)?[a-z0-9+/]{480,}={0,2}/gi, '〔省略长编码数据〕');
+}
+
+export function httpFailureMessage(status: number, raw: string, secrets?: readonly string[]) {
+  const safe = clean(raw, secrets);
+  let message = safe;
+  try {
+    const obj = JSON.parse(safe);
+    const detail = obj?.error?.message ?? obj?.message ?? obj?.error?.detail ?? obj?.error ?? obj?.detail;
+    if (typeof detail === 'string' && detail.trim()) message = detail;
+  } catch { /* 非 JSON 原样展示已过滤的摘要 */ }
+  const summary = message.replace(/\s+/g, ' ').trim().slice(0, 240);
+  return 'HTTP ' + status + (summary && summary !== OMIT ? ' · ' + summary : '');
+}
+
+export function failureMessage(value: unknown): string {
+  if (value instanceof Error) return value.message || value.name;
+  if (typeof value === 'object' && value) {
+    try { return JSON.stringify(value); } catch { return '接口返回了无法读取的错误对象'; }
+  }
+  return String(value ?? '未提供错误信息');
+}
+
+function advise(error: string, status: number | undefined, stage: GenerationEvent['stage'], body: string) {
+  if (status === 401 || status === 403) return '请检查接口密钥、模型权限和服务商的访问限制。';
+  if (status === 429 || /上游限流|rate.limit/i.test(error)) return '可能达到速率或额度上限。请查看服务商返回的限制和重试时间。';
+  if (status === 402) return '请检查账户余额和该模型的计费权限。';
+  if (status === 404) return '请检查接口路径、协议与模型名称。';
+  if (status === 413 || /context_length|context window|too many tokens/i.test(body)) return '输入可能超过上限。缩短上下文或调整模型窗口后再试。';
+  if (status && status >= 500) return '服务端或中转异常。可稍后重试，或检查备用接口。';
+  if (/超时|timeout|timed out/i.test(error)) return '请求未在时限内完成。检查服务端状态、网络和超时设置。';
+  if (/网络|fetch|network/i.test(error)) return '请检查连接、代理和接口地址。未收到响应时无法确定服务端原因。';
+  if (/推理|空响应|未返回正式|无响应体|内容为空/.test(error)) return '请核对输出长度、推理强度和响应协议。没有正式回复时无法执行更新。';
+  if (stage === '配置') return '检查该功能是否指定了可用接口和模型。';
+  if (stage === '写入') return '对照当前档案、目标编号和更新指令。重试前先核对已生效的结果。';
+  if (stage === '校验') return '模型有返回，但未通过功能校验。请核对必填字段、指令格式或是否截断。';
+  return '可对照接口返回与当前功能的模型配置进一步排查。';
+}
+
+function store(info: Source, error?: unknown) {
+  const old = info.traceId ? events.find(e => e.id === info.traceId) : undefined;
+  const id = old?.id ?? ++serial;
+  const model = clean(info.model || old?.model || '', info.secrets).slice(0,100);
+  const label = clean(info.label || old?.label || '模型生成', info.secrets).slice(0,60);
+  const raw = old?.reply ?? clean(info.reply || '', info.secrets);
+  const shortened = !!old?.shortened || raw.length > LIMIT;
+  const reply = raw.length > LIMIT ? raw.slice(0, LIMIT * .75) + '\n…〔内容过长，已省略中段〕…\n' + raw.slice(-LIMIT * .25) : raw;
+  const status = info.status ?? old?.status;
+  let problem = error === undefined ? '' : clean(failureMessage(error), info.secrets).trim().slice(0, 1200) || '生成未完成';
+  if (status && (problem === OMIT || problem === 'HTTP ' + status)) problem = httpFailureMessage(status, reply);
+  const stage = info.stage ?? (/写入|落地|事务|档案已变|入库|未生效/.test(problem) ? '写入' : '校验');
+  const event: GenerationEvent = {
+    id, at: Date.now(), label, model, status, stage, problem, reply, shortened, repairs: old?.repairs,
+    attempt: info.attempt ?? old?.attempt, ms: info.ms ?? old?.ms,
+    hint: problem ? advise(problem, status, stage, reply) : '',
+  };
+  let total = 0, failures = 0, received = 0;
+  events = [event, ...events.filter(e => e.id !== id)].filter(e => {
+    if (e.problem ? ++failures > 60 : ++received > 36) return false;
+    if (total + e.reply.length > 2000000) return false;
+    total += e.reply.length;
+    return true;
+  });
+  ping();
+  return id;
+}
+
+export const receivedGeneration = (source: Source) => store({ ...source, stage: '响应' });
+export function reportGenerationRepair(traceId: number | undefined, notes: string[]) {
+  if (!traceId || !notes.length || !events.some(e => e.id === traceId)) return;
+  events = events.map(e => e.id === traceId
+    ? { ...e, repairs: [...new Set([...(e.repairs ?? []), ...notes])].slice(0, 24) } : e);
+  ping();
+}
+export function reportGenerationFailure({error, ...source}: Failure) {
+  if (error instanceof Error && error.name === 'AbortError') return;
+  if (typeof error === 'object' && error) {
+    if (reported.has(error)) return;
+    reported.add(error);
+  }
+  return store(source, error ?? '生成未完成');
+}
+
+type GenerationReply = { content: string; traceId?: number; api?: { apiKey?: string } };
+
+function failedReply(result: GenerationReply, error: unknown, label?: string) {
+  const { content: reply, traceId, api } = result;
+  return reportGenerationFailure({ error, label, reply, traceId, secrets: api?.apiKey?.split(/[\s,]+/) });
+}
+
+// 解析器的抛错仍交给原有事务处理，记录只负责把错误关联到同一次请求。
+export function validateGeneration<T>(result: GenerationReply, parse: (content: string) => T): T {
+  try { return parse(result.content); }
+  catch (error) { failedReply(result, error); throw error; }
+}
+
+// 每个消费方独立持有，不能用“最后一条回复”判断并行任务的错误归属。
+export function generationScope(label?: string) {
+  let latest: GenerationReply | undefined;
+  return {
+    repairs(notes: string[]) { reportGenerationRepair(latest?.traceId, notes); },
+    watch<T extends GenerationReply>(result: T) { latest = result; return result; },
+    fail(error: unknown) {
+      if (latest) return failedReply(latest, error, label);
+    },
+  };
+}

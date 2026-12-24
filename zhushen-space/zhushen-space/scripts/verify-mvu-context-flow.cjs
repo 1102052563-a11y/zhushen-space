@@ -1,0 +1,61 @@
+'use strict';
+// 将完整窗口缩到两回合，用相同库存比较相邻两轮的真实请求。只连接本地夹具。
+const assert = require('node:assert/strict');
+const { openGame, read, run } = require('./verify-domain-common.cjs');
+const names = ['赤铜砂','霜石粉','风铃木','云纹布','白骨片','银月花','琥珀粉','明光石'];
+const goods = names.map((name, i) => ({ op: 'insert', path: '/新增物品/-',
+  value: { 名称: name, 类型: '材料', 数量: 3, 品级: '白色', 效果: '特有用途' + i + '研磨后用于炼金。'.repeat(12) } }));
+
+async function scenario(browser, mode) {
+  const separate = mode === 'split';
+  let turn = 1;
+  const requests = [];
+  const game = await openGame(browser, {
+    keys: ['drpg-misc', 'drpg-items'], models: ['text'],
+    settings: { mvuContext: { fullTurns: 2, itemDetail: 0 }, mvuSeparate: separate, mvuBreak: { strategy: 'off' } },
+    progress(state) {
+      const items = read(state, 'drpg-items').items ?? [];
+      return { turn: read(state, 'drpg-misc').turnCount, items: items.filter(i => names.includes(i.name)) };
+    },
+    respond({ prompt }) {
+      const update = prompt.includes('【MVU 独立更新');
+      const yaml = prompt.match(/<status_current_variable>\n([\s\S]*?)\n<\/status_current_variable>/)?.[1] ?? '';
+      requests.push({ turn, update, yaml });
+      const story = turn === 1 ? '你领到' + names.join('、') + '各三份。' :
+        turn === 2 ? '你停下来歇了一会儿。' : '你仔细查看了赤铜砂，确认仍有三份。';
+      if (separate && !update) return story;
+      return (separate ? '' : story) + '<UpdateVariable><Analysis>Checked.</Analysis><JSONPatch>' +
+        JSON.stringify(turn === 1 ? goods : []) + '</JSONPatch></UpdateVariable>';
+    },
+  });
+  const { page, composer } = game;
+  try {
+    await page.addInitScript(() => {
+      if (location.origin === 'https://local.test' && !localStorage.getItem('lunhui-next-game-variable-mode'))
+        localStorage.setItem('lunhui-next-game-variable-mode', JSON.stringify({ version: 0, state: { mode: 'mvu' } }));
+    });
+    const initial = (await game.start('冬青')).live.items;
+    assert.equal(initial.length, 8);
+    for (turn = 2; turn <= 3; turn++) {
+      await composer.fill(turn === 2 ? '原地休息。' : '查看赤铜砂，不消耗。');
+      await composer.press('Enter');
+      const result = await game.settled(turn);
+      assert.deepEqual(result.live.items, initial);
+    }
+    assert.equal(requests.length, separate ? 6 : 3);
+    for (const update of separate ? [true, false] : [false]) {
+      const get = n => requests.find(r => r.turn === n && r.update === update).yaml;
+      assert.match(get(2), /特有用途7/);
+      assert.doesNotMatch(get(2), /_精简说明/);
+      assert.match(get(3), /_精简说明/);
+      assert.match(get(3), /特有用途0/);
+      assert.doesNotMatch(get(3), /特有用途7/);
+      for (const name of names) assert.ok(get(3).includes(name));
+      assert.ok(get(3).length < get(2).length);
+      console.log('PASS', mode, update ? 'update' : 'story', 'YAML', get(2).length, '->', get(3).length,
+        'same inventory, selection after turn 2, calls', requests.length);
+    }
+    assert.deepEqual(game.errors, []);
+  } finally { await game.close(); }
+}
+run(scenario, ['joint','split']).catch(error => { console.error(error); process.exitCode = 1; });

@@ -19,15 +19,15 @@ export interface HiddenCondition { id: string; title: string; requiredItems: str
 export interface MpHandlers {
   onWorld?: (payload: any, isReplay?: boolean) => void;   // 来宾：世界快照 → 同步世界态(+非replay时渲染本回合正文)
   onNarrativeLog?: (entries: { role: string; content: string }[]) => void;  // 中途加入：补看房主正文进度
-  onGuestJoin?: () => void;     // 来宾进房：快照单机存档以隔离（联机存档）
-  onGuestRestore?: () => void;  // 来宾离开/关房：还原单机存档
+  onGuestJoin?: () => Promise<void>;     // 来宾进房：先完成单机备份，再接收房主状态
+  onGuestRestore?: () => Promise<void>;  // 来宾离开/关房：还原单机存档
   onStartRaid?: (boss: any) => void;  // 房主：开战组队讨伐 BOSS
   onRaidTally?: () => void;           // 房主：结算讨伐战利 ROLL 分配
   onGenRaidBoss?: (opts: { theme: string; difficulty: string }) => void;  // 房主：AI 现生 BOSS
   onStartDungeon?: (opts: { difficulty: string; kind?: string }) => void;  // 房主：生成并开启副本（巴卡尔/安图恩，kind 区分）
   onStartDungeonEncounter?: (encId: string) => void;        // 房主：开打副本中某一场（子龙/龙王）
   onCombat?: (payload: any) => void;       // 来宾：收到房主广播的战斗快照 → 渲染观战
-  onCombatAction?: (payload: any) => void; // 房主：收到来宾的战斗出手 → 结算
+  onCombatAction?: (payload: any, seatId?: string) => void; // 房主：只结算当前来宾座位的出手
   onRelay?: (m: RelayedInbound) => void;  // 通用透传(赠予/分享/副本中继)——payload 按 event 收窄，见 mpProtocol RelayPayloads
   onGenHidden?: () => void;    // 隐藏结局：房主用 AI 编织跨玩家隐藏条件
   onTurnStarted?: (turn: MpTurn | null) => void;
@@ -35,6 +35,7 @@ export interface MpHandlers {
 }
 
 interface MpState {
+  connectionId: number;   // 每次连接重新分配，同房重连也不复用旧请求
   status: MpStatus;
   role: MpRole;
   mySeatId: string | null;
@@ -70,6 +71,7 @@ interface MpState {
 }
 
 const INIT = {
+  connectionId: 0,
   status: 'idle' as MpStatus,
   role: null as MpRole,
   mySeatId: null as string | null,

@@ -1,7 +1,7 @@
 import { useSettings } from '../store/settingsStore';
 import { usePlayer } from '../store/playerStore';
 import { makePromptExpandCtx, expandPromptText } from './promptExpand';
-import { hasTableTemplates } from './tableTemplate';
+import { hasPromptConditions } from './promptConditions';
 
 /* ── 🧩 渲染期变量（P2·借鉴 ST-PT render phase 思想·默认关）──────────────────
    楼层**显示时**把 {{getvar::名}} / ${名} / <if var> / {{include}} 等就地替换成当前值：
@@ -24,7 +24,7 @@ function mulberry32(seed: number): () => number {
 export function renderPhaseExpand(msgId: number, text: string): string {
   try {
     if (!text || !useSettings.getState().renderVars) return text;
-    if (!text.includes('{{') && !text.includes('${') && !hasTableTemplates(text)) return text;   // 快路径：无标记零开销
+    if (!text.includes('{{') && !text.includes('${') && !hasPromptConditions(text)) return text;   // 快路径：无标记零开销
     const nm = usePlayer.getState().profile?.name || '主角';
     const ctx = makePromptExpandCtx({ user: nm, char: nm, random: mulberry32(Math.imul(msgId || 1, 2654435761)) });
     return expandPromptText(text, ctx, false, true);

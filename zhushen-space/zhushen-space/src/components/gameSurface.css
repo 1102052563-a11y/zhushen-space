@@ -1,0 +1,202 @@
+/* 游戏内的公共工具与阅读区域。配色来自当前主题，保留正文的用户字体和字号。 */
+.game-shell { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.game-mast {
+  padding-inline: 18px;
+  background: radial-gradient(ellipse 46% 95px at 50% -35%, rgb(var(--c-god) / .08), transparent),
+              rgb(var(--c-panel));
+  box-shadow: inset 0 -1px rgb(var(--c-god) / .04);
+}
+.game-mast > div > button {
+  height: 34px;
+  min-width: 34px;
+  padding-inline: 9px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-radius: 7px;
+  color: rgb(var(--c-ink));
+  font: 13px var(--app-font);
+  background-color: rgb(var(--c-panel2) / .56);
+}
+.game-mast > div > button:is([aria-expanded=true],:hover) {
+  border-color: rgb(var(--c-god) / .46);
+  background-color: rgb(var(--c-god) / .07);
+  color: rgb(var(--c-god));
+}
+.game-mast button[aria-label="返回主界面"], .game-mast button[aria-label="命令面板"] { display: inline-flex; }
+.game-mast kbd { color: rgb(var(--c-dim)); font-size: 11px; white-space: nowrap; }
+.game-clock {
+  max-width: 43%; display: flex; align-items: center; gap: 10px;
+  color: rgb(var(--c-gold));
+}
+.game-clock::before, .game-clock::after {
+  content: ''; flex-shrink: 0; width: clamp(32px,5vw,105px); height: 1px;
+  background: linear-gradient(90deg,transparent,rgb(var(--c-gold) / .46));
+}
+.game-clock::after { transform: scaleX(-1); }
+.game-clock > svg { flex: none; }
+.game-clock .hdr-time { font: 600 17px/1.32 var(--app-font); letter-spacing: .14em; color: rgb(var(--c-ink)); }
+.game-clock .hdr-sub { color: rgb(var(--c-dim)); font-size: 11px; }
+@media (min-width:1024px) {
+  .game-mast .mast-save { color: rgb(var(--c-god)); }
+}
+@media (max-width:1023px) {
+  .game-shell #player-panel { padding-left: env(safe-area-inset-left); padding-bottom: env(safe-area-inset-bottom); }
+  .game-shell .gn-rail { padding-right: env(safe-area-inset-right); }
+  .game-mast { padding-inline: 8px; }
+  .game-mast > div.flex { gap: 4px; }
+  .game-mast > div > button { width: 36px; height: 36px; padding: 0; }
+  .game-clock { max-width: calc(100% - 162px); gap: 5px; }
+  .game-clock .hdr-time { font-size: 15px; letter-spacing: .08em; }
+  .game-clock .hdr-sub { font-size: 10px; }
+  .game-clock::before, .game-clock::after { display: none; }
+  .game-clock > svg { width: 29px; }
+}
+.game-reading { background: rgb(var(--c-void)); }
+.game-pages {
+  background:
+    radial-gradient(ellipse 72% 340px at 50% -110px,rgb(var(--c-god) / .065),transparent),
+    linear-gradient(160deg,rgb(var(--c-panel) / .53),transparent 70%);
+}
+.game-pages #chat { border-color: transparent; scrollbar-gutter: stable; }
+.game-pages #chat .mes[is_user="true"] > .group { max-width: min(94%, 680px); }
+.game-pages #chat .mes[is_user="true"] .mes_text {
+  max-width: 100%; color: rgb(var(--c-ink)); background: rgb(var(--c-god) / .055);
+  border-color: rgb(var(--c-god) / .19); border-radius: 16px 16px 4px 16px;
+  padding: 12px 18px; font: 14px/1.78 var(--app-font); overflow-wrap: anywhere;
+}
+.narrative-heading {
+  display: flex; align-items: center; gap: 7px; height: 28px;
+  margin: 3px 88px 9px 0; font-size: 12px; font-weight: 600;
+  color: rgb(var(--c-gold)); letter-spacing: .18em;
+}
+.narrative-heading::after {
+  content: ''; height: 1px; flex: 1; max-width: 180px;
+  background: linear-gradient(90deg,rgb(var(--c-gold) / .41),transparent);
+}
+.game-pages .narrative-actions { align-items: center; }
+.game-pages .narrative-actions > button { border-color: transparent; background: transparent; }
+.game-pages [aria-label="对话历史"] { border-inline: none; padding-block: 5px; font-family: var(--app-font); }
+.game-pages [aria-label="对话历史"] :is(input,button) { min-height: 29px; border-radius: 6px; }
+@media (max-width:1023px) {
+  .game-pages #chat { padding-inline: 16px; scrollbar-gutter: auto; }
+  .game-pages #chat .mes[is_user="true"] > .group { max-width: 100%; }
+  .game-pages #chat .mes[is_user="true"] .mes_text { padding: 9px 13px; }
+  .game-pages .narrative-actions > button { opacity: .7; }
+}
+.reading-shelf {
+  display: flex; align-items: center; gap: 4px; padding: 4px 12px;
+  background: rgb(var(--c-panel) / .6); border-bottom: 1px solid rgb(var(--c-edge));
+}
+.reading-shelf:empty { display: none; }
+.quick-shelf { position: relative; flex-shrink: 0; }
+.quick-shelf > button {
+  font-size: 12px; padding: 0 8px; height: 30px; border-radius: 6px; color: rgb(var(--c-dim));
+}
+.quick-shelf > button { display: flex; align-items: center; gap: 6px; color: rgb(var(--c-ink)); }
+.quick-shelf svg:first-child { color: rgb(var(--c-gold)); }
+.quick-shelf > button > b { color: rgb(var(--c-god)); font-weight: 500; }
+.quick-shelf > button[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.quick-shelf > button:is(:hover,[aria-expanded=true]) {
+  background: rgb(var(--c-god) / .08); color: rgb(var(--c-god));
+}
+.shelf-popover {
+  position: absolute; top: calc(100% + 4px); left: 0; width: 245px;
+  max-height: min(55dvh,445px); overflow-y: auto; z-index: 33;
+  border: 1px solid rgb(var(--c-edge)); border-radius: 10px; background: rgb(var(--c-panel));
+  box-shadow: 0 16px 32px rgb(0 0 0 / .32);
+}
+.shelf-popover button { min-height: 32px; }
+.turn-strip {
+  gap: 4px 8px; padding: 4px 12px; color: rgb(var(--c-dim));
+  font: 12px var(--app-font); background: rgb(var(--c-panel2) / .78);
+}
+.turn-strip > button:first-child { color: rgb(var(--c-gold)); font-weight: 600; min-height: 28px; }
+.turn-strip > button:first-child > span + span { color: rgb(var(--c-ink)); font-weight: 400; margin-left: 6px; }
+.turn-strip > button[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.turn-strip [role=status] { flex-basis: 100%; font-size: 12px; padding-block: 2px; }
+.turn-preview { display: flex; align-items: center; margin-left: auto; }
+.turn-preview > button {
+  font: 12px var(--app-font); color: rgb(var(--c-dim)); border: 0; padding: 0 8px; min-height: 28px;
+  background-color: transparent; border-radius: 5px;
+}
+.turn-preview > button:is(:hover,[aria-expanded=true]) { color: rgb(var(--c-god)); background: rgb(var(--c-god) / .08); }
+.turn-tools {
+  display: flex; flex-wrap: wrap; align-items: center; flex-shrink: 0; gap: 3px; padding: 5px 10px;
+  font: 12px var(--app-font); color: rgb(var(--c-dim)); background: rgb(var(--c-panel));
+  border-top: 1px solid rgb(var(--c-edge) / .8);
+}
+.turn-buttons { display: contents; }
+.turn-commands { gap: 2px; }
+.turn-tools :is(.prelude-trigger,.chat-trigger,.music-dock > button,button[aria-label="清空对话"],.turn-buttons button) {
+  height: 32px; border: 1px solid transparent; border-radius: 6px; padding: 0 7px;
+  align-items: center; justify-content: center; gap: 5px;
+  box-shadow: none; background: transparent; transition: color .16s,background-color .16s;
+}
+.turn-tools .prelude-trigger { margin-left: auto; display: flex; }
+.prelude-enabled { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.turn-tools .prelude-trigger:is([data-active=true],[aria-expanded=true]) { color: rgb(var(--c-god)); }
+.prelude-editor { order: 5; width: 100%; padding-block: 6px; }
+.chat-dock, .music-dock { position: relative; width: 32px; height: 32px; }
+.turn-tools :is(.music-dock > button,.chat-trigger,button[aria-label="清空对话"]) { display: flex; width: 32px; color: rgb(var(--c-dim)); }
+.chat-trigger { position: absolute; inset: 0; z-index: 30; touch-action: none; user-select: none; }
+.turn-tools .chat-trigger[data-floating=true] { background-color: rgb(var(--c-panel)); border-color: rgb(var(--c-god) / .5); color: rgb(var(--c-god)); }
+.turn-tools button[aria-label="清空对话"] { border-left-color: rgb(var(--c-edge)); border-radius: 0; }
+.turn-tools :is(.prelude-trigger,.chat-trigger,.music-dock > button,.turn-buttons button):enabled:hover {
+  background: rgb(var(--c-god) / .07); color: rgb(var(--c-god));
+}
+.turn-tools button[aria-label="清空对话"]:enabled:hover { color: rgb(var(--c-blood)); background: rgb(var(--c-blood) / .08); }
+.action-composer {
+  display: flex; align-items: center; gap: 3px; padding: 6px; flex-shrink: 0;
+  background: rgb(var(--c-panel)); border: 1px solid rgb(var(--c-edge));
+  border-radius: 11px; margin: 8px 12px max(10px,env(safe-area-inset-bottom));
+}
+.action-composer:is(:focus-within,.is-dragging) { border-color: rgb(var(--c-god) / .52); box-shadow: 0 0 0 3px rgb(var(--c-god) / .05); }
+.action-composer > textarea { min-width: 0; padding-inline: 7px; }
+.action-composer > button {
+  width: 34px; height: 34px; background: transparent; color: rgb(var(--c-dim));
+  border: 1px solid transparent; border-radius: 7px;
+}
+.action-composer > button:is(:enabled:hover,[aria-pressed=true]) { color: rgb(var(--c-god)); background: rgb(var(--c-god) / .1); }
+.action-composer > button[data-action=send] {
+  width: 78px; color: rgb(var(--c-void)); font: 600 13px var(--app-font); background: rgb(var(--c-god)); gap: 5px;
+}
+.action-composer > button[data-action=send]:disabled { opacity: .6; }
+.action-composer > button[data-action=send]:enabled:hover { filter: brightness(1.09); }
+.action-composer > button[aria-label="停止循环自动推进"] { background-color: rgb(var(--c-blood) / .18); color: rgb(var(--c-blood)); }
+.game-reading button:focus-visible,.game-mast button:focus-visible { outline: 2px solid rgb(var(--c-god) / .77); outline-offset: -2px; }
+.turn-tools .turn-commands > button { padding-inline: 6px; }
+.turn-tools .turn-commands > button:last-child { color: rgb(var(--c-blood)); }
+[data-ui-light="1"] .turn-strip :is(button, [role=status] > span:not(.text-blood)),
+[data-ui-light="1"] .game-reading .narrative-heading { color: rgb(var(--c-ink)); }
+[data-ui-light="1"] .action-composer > button[data-action=send] {
+  background: color-mix(in srgb, rgb(var(--c-god)) 52%, rgb(var(--c-ink)));
+  color: rgb(var(--c-void));
+}
+@media (max-width:1320px) and (min-width:1024px) {
+  .turn-tools .turn-commands > button { padding-inline: 5px; }
+  .turn-commands > button:nth-child(n+3) > span { display: none; }
+  .turn-commands > button:nth-child(n+3) { width: 31px; }
+  .turn-tools { padding-inline: 6px; gap: 1px; }
+  .turn-tools .prelude-trigger { padding-inline: 3px; }
+}
+@media (max-width:1080px) and (min-width:1024px) {
+  .turn-commands > button:first-child > span { display: none; }
+}
+@media (max-width:1023px) {
+  .turn-strip { padding-inline: 10px; }
+  .turn-preview > button { padding: 0 7px; min-height: 32px; }
+  .turn-tools { padding: 3px 8px; }
+  .turn-tools .turn-commands { order: 3; gap: 4px; max-height: min(29dvh,160px); margin: 0; overflow-y: auto; }
+  .turn-tools .turn-commands > button { padding-inline: 9px; min-height: 37px; }
+  .turn-tools .turn-buttons > button { height: 36px; font-size: 12px; }
+  .action-composer { flex-wrap: wrap; margin: 6px 9px max(8px,env(safe-area-inset-bottom)); gap: 2px; }
+  .action-composer > textarea { padding-inline: 5px; font-size: 16px; }
+  .action-composer > button { width: clamp(32px,10.3vw,42px); height: 37px; }
+  .action-composer > button[data-action=send] { width: clamp(65px,19.6vw,90px); margin-left: auto; }
+}
+@media (max-width:360px) {
+  .turn-preview > button { padding-inline: 5px; }
+  .turn-tools { gap: 1px; padding-inline: 5px; }
+  .turn-tools .turn-buttons > button, .turn-tools .prelude-trigger { padding-inline: 3px; }
+}

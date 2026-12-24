@@ -1,3 +1,5 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
 import { useEffect, useRef, useState } from 'react';
 import { useRaidImages, fileToScaledDataUrl } from '../store/raidImageStore';
 import { useMp } from '../store/multiplayerStore';
@@ -35,6 +37,8 @@ export default function MultiplayerPanel({ onClose }: { onClose: () => void }) {
   const [maxSeats, setMaxSeats] = useState(4);
   const [joinCode, setJoinCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const creating = useRef(false);
+  useEffect(() => () => { creating.current = false; }, []);
   const [comment, setComment] = useState('');
   const [usePreset, setUsePreset] = useState(true);   // 建房：是否启用联机专用正文规则
   const [usePov, setUsePov] = useState(false);   // 建房：是否启用「分头三段式」（主控-分支-对齐：每人看到自己支线的独立正文）
@@ -49,45 +53,53 @@ export default function MultiplayerPanel({ onClose }: { onClose: () => void }) {
 
   const ensureName = () => { const n = (name || '').trim() || '道友'; setMpName(n); return n; };
   const doCreate = async () => {
+    if (creating.current || useMp.getState().status === 'connecting') return;
+    creating.current = true;
     const n = ensureName(); setBusy(true);
-    useMp.getState().setMpPresetOn(usePreset);   // 本局联机正文规则开关
-    useMp.getState().setPovMode(usePov);   // 本局「分头三段式」开关（主控-分支-对齐）
     try {
       const id = await mpClient.createRoom({ name: roomName.trim() || `${n}的${mode === 'raid' ? '讨伐战' : '秘境'}`, hostName: n, maxSeats, mode });
+      if (!creating.current || useMp.getState().status === 'connected' || useMp.getState().status === 'connecting') return;
+      useMp.getState().setMpPresetOn(usePreset);
+      useMp.getState().setPovMode(usePov);
       mpClient.connect(id, { name: n, want: 'play' });
-    } catch (e: any) { alert('建房失败：' + (e?.message || e)); }
-    setBusy(false);
+    } catch (e: any) { if (creating.current) alert('建房失败：' + (e?.message || e)); }
+    finally { creating.current = false; setBusy(false); }
   };
   const doJoin = (code: string, want: 'play' | 'watch') => {
-    if (!code.trim()) return;
+    if (!code.trim() || creating.current || useMp.getState().status === 'connecting') return;
     mpClient.connect(code.trim().toUpperCase(), { name: ensureName(), want });
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-lg h-[82dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
-        <header className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
-          <span className="text-god/70 text-lg">🌐</span>
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="Multiplayer" className="atlas-view atlas-mp w-full max-w-3xl h-[82dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+        <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
+          <PanelMark id="mp" />
           <div className="flex-1 min-w-0">
-            <div className="text-base font-bold text-slate-100">联机 · 组队 {inRoom && <span className="text-[12px] font-mono text-god/60">{st.room?.roomId}</span>}</div>
+            <div data-sheet-title="" className="text-base font-bold text-slate-100">联机 · 组队 {inRoom && <span className="text-[12px] font-mono text-god/60">{st.room?.roomId}</span>}</div>
             <div className="text-[12px] font-mono text-dim/60 truncate flex items-center gap-1.5">
               <StatusDot status={st.status} />{statusLabel(st.status)}{st.role ? ` · ${roleLabel(st.role)}` : ''}
             </div>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         {st.error && <div className="shrink-0 px-5 py-2 text-[12px] text-blood/80 bg-blood/5 border-b border-blood/20">{st.error}</div>}
 
-        {!inRoom ? (
-          <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+        {st.status === 'connecting' ? (
+          <div className="flex-1 grid place-content-center gap-4 text-center">
+            <p role="status" className="text-sm text-slate-200">正在连接并准备房间进度…</p>
+            <button className="px-4 py-2 rounded-lg border border-edge text-sm text-god" onClick={() => mpClient.leave()}>取消连接</button>
+          </div>
+        ) : !inRoom ? (
+          <div className="atlas-lobby flex-1 overflow-y-auto px-5 py-4 space-y-5">
             <div>
               <label className="text-[12px] font-mono text-dim/70">你的称呼</label>
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="道友"
+              <input aria-label="你的称呼" value={name} onChange={(e) => setName(e.target.value)} placeholder="道友"
                 className="mt-1 w-full px-3 py-2 rounded-lg bg-panel border border-edge text-sm text-slate-100 focus:border-god/50 outline-none" />
             </div>
 
-            <div className="rounded-xl border border-edge bg-panel/50 p-3 space-y-2.5">
+            <div className="atlas-spot atlas-create-room rounded-xl border border-edge bg-panel/50 p-3 space-y-2.5">
               <div className="text-[13px] font-semibold text-god/80">开新房间</div>
               <div className="flex gap-1.5">
                 <button onClick={() => setMode('adventure')} className={`flex-1 px-2 py-1.5 rounded-lg text-[12px] border ${mode === 'adventure' ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>🗺 共同冒险</button>
@@ -115,17 +127,17 @@ export default function MultiplayerPanel({ onClose }: { onClose: () => void }) {
               </label>
             </div>
 
-            <div className="rounded-xl border border-edge bg-panel/50 p-3 space-y-2.5">
+            <div className="atlas-spot rounded-xl border border-edge bg-panel/50 p-3 space-y-2.5">
               <div className="text-[13px] font-semibold text-god/80">用邀请码加入</div>
               <div className="flex items-center gap-2">
-                <input value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder="6 位邀请码" maxLength={6}
+                <input aria-label="邀请码" value={joinCode} onChange={(e) => setJoinCode(e.target.value)} placeholder="6 位邀请码" maxLength={6}
                   className="flex-1 px-3 py-2 rounded-lg bg-panel border border-edge text-sm text-slate-100 font-mono tracking-widest uppercase focus:border-god/50 outline-none" />
                 <button onClick={() => doJoin(joinCode, 'play')} className="px-3 py-2 rounded-lg bg-god/15 border border-god/40 text-god/90 text-sm hover:bg-god/25 transition-colors">加入</button>
                 <button onClick={() => doJoin(joinCode, 'watch')} title="只旁观" className="px-3 py-2 rounded-lg border border-edge text-dim/80 text-sm hover:text-slate-200 hover:bg-panel transition-colors">旁观</button>
               </div>
             </div>
 
-            <div className="space-y-2">
+            <div className="atlas-open-rooms space-y-2">
               <div className="flex items-center gap-2">
                 <div className="text-[13px] font-semibold text-dim/80">公共房间 <span className="font-mono text-dim/50">{rooms.length}</span></div>
                 <button onClick={refreshList} className="ml-auto text-[12px] text-dim/60 hover:text-god/80 transition-colors">{loadingList ? '刷新中…' : '⟳ 刷新'}</button>

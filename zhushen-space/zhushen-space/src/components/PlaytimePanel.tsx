@@ -1,3 +1,5 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
 import { useEffect, useState } from 'react';
 import { chatReady, chatUid, chatName } from '../systems/chatIdentity';
 import { playtimeMe, playtimeTop, isPlaytimeActive, type PlaytimeMe, type PlaytimeTopEntry } from '../systems/playtime';
@@ -50,10 +52,10 @@ export function PlaytimeBoard() {
   }, []);
 
   return (
-    <div className="flex-1 overflow-y-auto p-4 space-y-4">
+    <div className="atlas-view atlas-playtime-board flex-1 overflow-y-auto p-4 space-y-4">
       {/* 我的时长卡 */}
       {logged ? (
-        <div className="rounded-xl border border-god/30 bg-god/5 p-4 text-center space-y-1">
+        <div className="atlas-spot rounded-xl border border-god/30 bg-god/5 p-4 text-center space-y-1">
           <div className="text-[12px] font-mono text-dim/60">你（{chatName() || '道友'}）已游玩</div>
           <div className="text-2xl font-bold text-god">{me ? fmtDurSec(liveSecs ?? me.seconds) : '…'}</div>
           {me && (
@@ -64,15 +66,14 @@ export function PlaytimeBoard() {
           )}
         </div>
       ) : (
-        <div className="rounded-xl border border-edge bg-panel p-4 text-center text-[13px] text-dim/70 leading-relaxed">
-          登录后，你的游玩时长会自动记录并上榜。<br />
-          <span className="text-[12px] text-dim/50">（在本聊天室的门禁页登录即可）</span>
+        <div className="atlas-spot rounded-xl border border-edge bg-panel p-4 text-center text-[13px] text-dim/70 leading-relaxed">
+          在聊天室登录后，游玩时长会自动记录并参与排名。
         </div>
       )}
 
       {/* 排行榜 */}
       <div>
-        <div className="flex items-center gap-2 mb-2 px-1">
+        <div className="flex-wrap flex items-center gap-2 mb-2 px-1">
           <span className="text-xs font-mono text-god/60 uppercase tracking-widest">游玩时长榜</span>
           <span className="text-[11px] font-mono text-dim/40">共 {board.players} 人 · 全服累计 {fmtDur(board.total)}</span>
           <div className="flex-1 h-px bg-edge/30" />
@@ -82,7 +83,7 @@ export function PlaytimeBoard() {
         ) : board.items.length === 0 ? (
           <div className="text-center text-dim/40 text-sm font-mono py-8">还没有人上榜，来当第一名！</div>
         ) : (
-          <div className="space-y-1">
+          <div className="atlas-leaderboard space-y-1">
             {board.items.map((e, i) => {
               const mine = logged && e.uid === myUid;
               return (
@@ -97,7 +98,7 @@ export function PlaytimeBoard() {
         )}
       </div>
 
-      <div className="text-[11px] font-mono text-dim/40 text-center pt-1">时长按"页面可见的活跃游玩"每分钟累计 · 切后台挂机不计</div>
+      <div className="text-xs text-dim text-center pt-1">每分钟统计一次，仅计算游戏界面可见时的活跃时长。</div>
     </div>
   );
 }
@@ -105,14 +106,14 @@ export function PlaytimeBoard() {
 /** 独立 modal 外壳（保留：⌘K 等直接打开时用；主入口已并入聊天室「🏆 时长榜」）。 */
 export default function PlaytimePanel({ onClose }: { onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
-      <div className="bg-void border border-edge rounded-2xl w-full max-w-lg max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-        <header className="flex items-center justify-between p-4 border-b border-edge shrink-0">
+    <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+      <div data-sheet="Playtime" className="atlas-view atlas-playtime bg-void border border-edge rounded-2xl w-full max-w-lg max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <header data-sheet-head="" className="flex items-center justify-between p-4 border-b border-edge shrink-0">
           <div className="flex items-center gap-2">
-            <span className="text-lg">⏱</span>
+            <PanelMark id="playtime" />
             <h2 className="text-base font-bold text-slate-100">游玩时长 · 排行榜</h2>
           </div>
-          <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
+          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
         </header>
         <PlaytimeBoard />
       </div>

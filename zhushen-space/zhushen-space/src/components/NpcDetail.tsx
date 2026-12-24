@@ -1,3 +1,5 @@
+import GameGlyph from './GameGlyph';
+import { NpcGlyph, NpcFace, NpcFavor } from './NpcVisuals';
 import { useState, useRef, useEffect, lazy, Suspense, createContext, useContext, type ReactNode } from 'react';
 import { useNpc, type NpcRecord } from '../store/npcStore';
 import { PRIVATE_COLS, PRIVATE_KEYS } from '../systems/privateCols';   // 私密列定义（与调教系统共用·单一真相源 npc.extra）
@@ -5,20 +7,21 @@ import { isPetLike, isCompanionTag, ownerOf } from '../systems/petEvolution';   
 import SkillFusionBox from './SkillFusionBox';                                 // 技能熔炉（与主角面板同一实现·熔铸对象=该NPC/宠物自己）
 import type { FusionOwner } from '../systems/skillUpgrade';
 import { stageOf, type DispAxis } from '../systems/dispositionGuard';
-import { useCharacters, RARITY_CLS, ELEMENT_CLS, SKILL_TIER_CLS, normSkillTier, type Deed } from '../store/characterStore';
-import { computeDerived, lvFromRealm, normalizeTier, tierFxClass, realmFromLevel, effectiveResource, fullMaxHp, fullMaxEp, TIERS, realAttrCapForTier, realAttrMult, attrCapForTier, ratioOf, hpCoefOf, epCoefOf, vitalFormula, npcBaseAttrs } from '../systems/derivedStats';
-import { computeAttrBreakdown, effectiveAttrs, clampedBonus, ATTR_LABEL, ATTR_KEYS, type AttrBreak } from '../systems/attrBonus';
-import { effectiveCombatStat } from '../systems/enhanceEngine';
-import { setAttrEntries, setDetailLines } from '../systems/setBonus';
+import { useCharacters, RARITY_CLS, ELEMENT_CLS, SKILL_TIER_CLS, normSkillTier } from '../store/characterStore';
+import { DeedTimeline, CharMemoryView, Section, Empty } from './CharacterHistory';
+import { lvFromRealm, normalizeTier, realmFromLevel, effectiveResource, TIERS, realAttrCapForTier, ratioOf, hpCoefOf, epCoefOf, vitalFormula } from '../systems/derivedStats';
+import { clampedBonus, ATTR_LABEL, ATTR_KEYS, type AttrBreak } from '../systems/attrBonus';
+import { npcCombatStats } from '../systems/combatStats';
+import { setDetailLines } from '../systems/setBonus';
 import { bioInnate, bioPower, bioStrengthLabel, BIO_TIER_NAMES, nominalTierNum } from '../systems/bioStrength';
 import BioBadge from './BioBadge';
 import { generateNpcAttrs, resolveForm, UNIT_TYPE_LABELS } from '../systems/npcAttrGen';
 import { usePlayer, type PlayerAttrs } from '../store/playerStore';
-import { useItems, gradeBadgeClass, gradeNameClass, gradeToNum, splitAffixEntries, asText } from '../store/itemStore';
+import { useItems, gradeBadgeClass, gradeNameClass, splitAffixEntries, asText } from '../store/itemStore';
 import { movePlayerItemToNpc, moveNpcItemToPlayer } from '../systems/itemTransfer';
 import { milestonesCrossed } from '../systems/attrTalent';
 import AttrTalentPicker from './AttrTalentPicker';
-import { CAT_ICON } from './BackpackModal';
+import { CAT_ICON } from './ItemVisuals';
 import NpcEquip from './NpcEquip';
 import NpcChatPanel from './NpcChatPanel';
 import HoloCard from './HoloCard';
@@ -26,11 +29,14 @@ import HoloInspector from './HoloInspector';
 import { useTeam } from '../store/adventureTeamStore';
 import { generateJoinedTeam } from '../systems/adventureTeamGen';
 import StatusEffectChips from './StatusEffectChips';
+import { SegmentedText, StatusChips } from './CharacterStatus';
 import { useImageGen, effectiveEquipService } from '../store/imageGenStore';
 import { generateImage, buildPortraitPrompt, buildEquipPrompt, equippedForPrompt, shrinkDataUrl } from '../systems/imageGen';
+import { manualImageTask, uploadManualImage } from '../systems/manualImages';
 import { PrivateFieldValue } from './PrivateFieldValue';   // 私密词条·复合值分段+高亮渲染（与调教档案共用）
 import { useHoloViewer } from '../store/holoViewerStore';
 import { genPortraitTags, genEquipTags, isTagService } from '../systems/imageTags';
+import { portraitDnaLocks } from '../systems/imageDnaProfile';
 import OutfitPanel from './OutfitPanel';
 import { outfitRefImages, OUTFIT_REF_HINT } from '../systems/outfit';
 import { PortraitPicker, PortraitLibraryModal } from './PortraitPicker';
@@ -54,18 +60,18 @@ type TabKey =
   | 'basic' | 'portrait' | 'hidden' | 'custom' | 'attr' | 'bag'
   | 'equip' | 'skill' | 'trait' | 'relation' | 'history';
 
-const TABS: { key: TabKey; icon: string; label: string }[] = [
-  { key: 'basic',    icon: '👤', label: '基本信息' },
-  { key: 'portrait', icon: '🖼', label: '肖像绘卷' },
-  { key: 'hidden',   icon: '🙈', label: '隐秘' },
-  { key: 'custom',   icon: '▦',  label: '自定义列' },
-  { key: 'attr',     icon: '⚡', label: '属性' },
-  { key: 'bag',      icon: '🎒', label: '储存空间' },
-  { key: 'equip',    icon: '🛡', label: '装备' },
-  { key: 'skill',    icon: '✦',  label: '技能' },
-  { key: 'trait',    icon: '❖',  label: '天赋' },
-  { key: 'relation', icon: '👥', label: '关系' },
-  { key: 'history',  icon: '📖', label: '经历' },
+const TABS: { key: TabKey; icon: ReactNode; label: string }[] = [
+  { key: 'basic', icon: <GameGlyph name="user"/>, label: '基本信息' },
+  { key: 'portrait', icon: <GameGlyph name="photo"/>, label: '肖像绘卷' },
+  { key: 'relation', icon: <NpcGlyph name="graph"/>, label: '关系' },
+  { key: 'history', icon: <GameGlyph name="book"/>, label: '经历' },
+  { key: 'attr', icon: <GameGlyph name="tools"/>, label: '属性' },
+  { key: 'bag', icon: <GameGlyph name="bag"/>, label: '储存空间' },
+  { key: 'equip', icon: <GameGlyph name="shield"/>, label: '装备' },
+  { key: 'skill', icon: <GameGlyph name="turn"/>, label: '技能' },
+  { key: 'trait', icon: <NpcGlyph name="star"/>, label: '天赋' },
+  { key: 'hidden', icon: <NpcGlyph name="eye"/>, label: '隐秘' },
+  { key: 'custom', icon: <GameGlyph name="menu"/>, label: '自定义列' },
 ];
 
 /* 第16列：动作|穿着|位置|身段|样貌 */
@@ -81,7 +87,8 @@ function parseAppearance5(s: string) {
 }
 /* 阶位字段：阶位·Lv.X|身份 */
 function parseRealm(realm: string) {
-  const [head, role] = (realm || '').split('|');
+  const [head, ...details] = (realm || '').split('|');
+  const role = details.map(s => s.replace(/\bLv\.?\s*\d+\b/gi, '').trim()).filter(Boolean).join(' · ');
   const hasLv = /Lv\.?\s*\d+/i.test(realm || '');
   const lv = hasLv ? lvFromRealm(realm) : null;
   // 阶位只取合法名（一阶~无上之境）；存量脏数据（如"结丹中期·Lv.25"）按 Lv 推导
@@ -132,13 +139,14 @@ export default function NpcDetail({
   onSelect: (id: string) => void;
   onManualUpdate?: (id: string) => void;
   updating?: boolean;
-  onObserve?: (id: string) => void;                                  // 👁 即时观测「看看TA在做什么」（P2·仅离场角色）
+  onObserve?: (id: string) => void;                                  // 即时观测「看看TA在做什么」（P2·仅离场角色）
   observing?: boolean;
   observation?: { text: string; turn: number } | null;
   onCultivate?: (r: NpcRecord) => void;   // 宠物/召唤物「培养」（仅 isPetLike 显示）
   preview?: boolean;          // 只读卡片预览（助战卡 / 聊天室分享 NPC）：隐藏编辑/对话/删除/转移/生图等可变控件
   previewActions?: ReactNode; // 预览模式下头部右侧自定义按钮（如「邀请助战」），替代默认的对话/编辑/删除
 }) {
+  const manage = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<TabKey>('basic');
   const [confirmDel, setConfirmDel] = useState(false);
   const [editing, setEditing] = useState(false);   // 手动编辑/纠正面板模式
@@ -154,7 +162,7 @@ export default function NpcDetail({
   const cdata = chars[npc.id];
   const skills = cdata?.skills ?? [];
   const traits = cdata?.traits ?? [];
-  // 竞技对手（世界竞技场物化对手 / 局部竞技场对手）强制只读：玩家不得编辑/删除/取走其他玩家上传角色的物品/技能/天赋/装备。
+  // 竞技场的临时对手只读，避免编辑档案或取走物品。
   const effPreview = preview || npc.npcTag === '竞技对手';
 
   // 技能熔炉的熔铸对象＝这个 NPC/宠物/召唤物 自己（强度锚定它的阶位/生物强度，而非主角；随行者另标主人）
@@ -197,182 +205,79 @@ export default function NpcDetail({
 
   return (
     <NpcPreviewContext.Provider value={effPreview}>
-    <div className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-stretch justify-center p-2 sm:p-4" onClick={() => { if (window.innerWidth < 1024) onClose(); }}>
-      <div className="w-full max-w-5xl max-h-full flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_80px_rgba(0,0,0,0.85)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
-
-        {/* ── 头部 ── */}
-        <header className="shrink-0 flex flex-wrap items-center gap-3 max-lg:gap-2 px-5 max-lg:px-3 py-3 border-b border-edge bg-gradient-to-b from-panel to-void">
-          <div className={`shrink-0 w-12 h-12 rounded-xl border flex items-center justify-center text-lg font-bold ${
-            npc.onScene ? 'border-god/40 bg-god/5 text-god' : 'border-edge bg-void text-dim/50'
-          }`}>
-            {(npc.name || npc.id).slice(0, 1)}
-          </div>
-          <div className="min-w-0 max-lg:flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-lg font-bold text-slate-100 truncate">{npc.name || npc.id}</span>
-              {npc.gender && <span className={`text-sm font-mono px-1.5 py-0.5 rounded border border-edge ${genderCls}`}>{npc.gender}</span>}
-              {npc.archived && <span className="text-[12px] font-mono text-amber-400/70" title="玩家已归档·封存（不参与自治/演化/召回）">已归档</span>}
-              {!npc.onScene && !npc.archived && <span className="text-[12px] font-mono text-dim/50">离场</span>}
-              {npc.isDead && <span className="text-[12px] font-mono text-blood">已死亡</span>}
+    <div className="npc-sheet fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center"
+      onClick={e => { if (e.target === e.currentTarget && window.innerWidth < 1024) onClose(); }}>
+      <div className="nd-frame" role="dialog" aria-modal="true" aria-label={(npc.name || npc.id) + '的档案'}>
+        <header className="nd-header">
+          <button className="nd-avatar" onClick={() => { setTab('portrait'); setEditing(false); }} disabled={editing} title="肖像绘卷"><NpcFace npc={npc}/></button>
+          <div className="nd-identity">
+            <div className="nr-title"><h2 title={npc.name}>{npc.name || npc.id}</h2>
+              <small data-dead={npc.isDead}>{effPreview ? '只读' : npc.isDead ? '已死亡' : npc.archived ? '已归档' : npc.onScene ? '在场' : '离场'}</small>
             </div>
-            <div className="text-sm font-mono text-dim/70 truncate">
-              {realm.tier || '—'}{realm.lv != null ? ` Lv.${realm.lv}` : ''}{realm.role ? ` · ${realm.role}` : ''}
-            </div>
+            <span className="nr-meta">
+              {[npc.npcTag, realm.tier, realm.lv != null ? 'Lv.' + realm.lv : ''].filter(Boolean).join(' · ') || npc.id}
+            </span>
           </div>
-
-          <div className="flex-1 max-lg:hidden" />
-
-          {/* 手动更新：按最近一次正文，单独用 AI 重新演化该 NPC（档案/属性/技能/天赋）*/}
-          {!effPreview && onManualUpdate && (
-            <button
-              onClick={() => onManualUpdate(npc.id)}
-              disabled={updating}
-              title="按最近一次正文，用 AI 单独更新该 NPC 的档案 / 属性 / 技能（不影响其他角色）"
-              className={`inline-flex items-center gap-1 px-3 py-1.5 max-lg:px-2 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border font-mono transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
-                updating ? 'border-violet-500/50 text-violet-300 bg-violet-900/15' : 'border-edge text-dim/70 hover:border-violet-500/50 hover:text-violet-300'
-              }`}
-            >
-              {updating ? <><span className="animate-spin inline-block">◌</span> 更新中…</> : '⟳ 手动更新'}
-            </button>
-          )}
-
-          {/* 👁 即时观测（P2·仅离场且在世的角色——已在镜头里的人正文自己会写）：纯观看不写档案不进正文 */}
-          {!effPreview && onObserve && !npc.onScene && !npc.isDead && (
-            <button
-              onClick={() => { setObsOpen(true); if (!observing && !observation) onObserve(npc.id); }}
-              title="看看 TA 此刻在做什么：生成一段第一人称即时片段（纯观看——不写档案、不推时间、不进正文）"
-              className={`inline-flex items-center gap-1 px-3 py-1.5 max-lg:px-2 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border font-mono transition-colors ${
-                observing ? 'border-cyan-500/50 text-cyan-300 bg-cyan-900/15' : 'border-edge text-dim/70 hover:border-cyan-500/50 hover:text-cyan-300'
-              }`}
-            >
-              {observing ? <><span className="animate-spin inline-block">◌</span> 观测中…</> : '👁 看看TA'}
-            </button>
-          )}
-
-          {/* 📔 偷看日记（借鉴Abstract外置手机 diary·好感≥50 解锁）：第一人称真心话+涂改演出；存 npc.extra 单一真相源 */}
-          {!effPreview && !npc.isDead && !isPetLike(npc) && (
-            <button
-              onClick={() => setDiaryOpen(true)}
-              title={(npc.favor ?? 0) >= DIARY_FAVOR_GATE ? '偷看TA的日记：白天嘴上不认的，都写在纸上' : `关系不够（好感 ${npc.favor ?? 0}/${DIARY_FAVOR_GATE}）——连日记本放哪都不知道`}
-              className={`inline-flex items-center gap-1 px-3 py-1.5 max-lg:px-2 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border font-mono transition-colors ${
-                (npc.favor ?? 0) >= DIARY_FAVOR_GATE ? 'border-edge text-dim/70 hover:border-amber-500/50 hover:text-amber-300' : 'border-edge text-dim/35 cursor-help'
-              }`}
-            >
-              📔 日记{(npc.favor ?? 0) < DIARY_FAVOR_GATE ? ' 🔒' : ''}
-            </button>
-          )}
-
-          {/* 培养：仅宠物/召唤物·投材料+提示词，AI 据合理性给出提升，采纳后同步到本面板 */}
-          {!effPreview && onCultivate && isPetLike(npc) && (
-            <button
-              onClick={() => onCultivate(npc)}
-              title="投入储存空间的材料 + 填写培养方向，AI 据合理性培养这只宠物 / 召唤物（提升同步到本面板）"
-              className="inline-flex items-center gap-1 px-3 py-1.5 max-lg:px-2 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border font-mono transition-colors border-edge text-dim/70 hover:border-teal-500/50 hover:text-teal-300"
-            >
-              🌱 培养
-            </button>
-          )}
-
-          {/* 手动转换标签：NPC ↔ 宠物/召唤物 一键互转。
-              治「召唤物被登场判断默认标成土著 → 全跑进 NPC 面板、进不了宠物系统」——AI 没标对时玩家自己一键转。 */}
-          {!effPreview && (
-            <select
-              value={npc.npcTag ?? ''}
-              onChange={(e) => useNpc.getState().upsertNpc(npc.id, { npcTag: e.target.value })}
-              title="手动转换标签：选「宠物 / 召唤物」即转入宠物系统（独立宠物演化 + 🌱培养 + 🐾面板 + 不自行成长）；选回 契约者/土著/随从 则回 NPC 系统"
-              className="px-2 py-1.5 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border border-edge bg-void text-dim/80 font-mono outline-none cursor-pointer transition-colors hover:border-cyan-500/50 hover:text-cyan-300 focus:border-cyan-500/50"
-            >
-              <option value="">🏷 未定</option>
-              {['契约者', '土著', '随从', '宠物', '召唤物'].map((t) => <option key={t} value={t}>🏷 {t}</option>)}
+          <NpcFavor value={npc.favor}/>
+          {list.length > 1 && <div className="nd-switch">
+            <button aria-label="上一个角色" onClick={() => go(-1)}><NpcGlyph name="left"/></button>
+            <select aria-label="切换角色" value={npc.id} onChange={e => { onSelect(e.target.value); setTab('basic'); setEditing(false); }}>
+              {list.map(r => <option key={r.id} value={r.id}>{r.name || r.id}</option>)}
             </select>
-          )}
-
-          {/* 主人登记（随从/宠物/召唤物的归属外键 ownerId·缺省=主角B1）：谁的宠物在数据上说清楚——编号表/召回卡/演化注入都按此标注 */}
-          {!effPreview && isCompanionTag(npc) && (
-            <select
-              value={npc.ownerId ?? 'B1'}
-              onChange={(e) => useNpc.getState().upsertNpc(npc.id, { ownerId: e.target.value })}
-              title="主人：这只随从/宠物/召唤物属于谁（默认主角 B1）。在场角色编号表与召回注入都会标注该归属，防 AI 把它和普通 NPC 弄混"
-              className="px-2 py-1.5 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border border-edge bg-void text-dim/80 font-mono outline-none cursor-pointer transition-colors hover:border-teal-500/50 hover:text-teal-300 focus:border-teal-500/50"
-            >
-              <option value="B1">👑 主人:主角(B1)</option>
-              {Object.values(useNpc.getState().npcs)
-                .filter((r) => !r.isDead && !isPetLike(r) && r.name && r.name !== r.id && r.id !== npc.id)
-                .slice(0, 80)
-                .map((r) => <option key={r.id} value={r.id}>👑 主人:{r.name}({r.id})</option>)}
-            </select>
-          )}
-
-          {effPreview && previewActions}
-
-          {/* 预览(卡片只读)模式隐藏所有会改 store / 调 API 的操作；正常模式照常 */}
-          {!effPreview && (<>
-          {/* 与该 NPC 私聊（独立缓存·NSFW·对白+交互描述）*/}
-          <button
-            onClick={() => setChatOpen(true)}
-            title="与该 NPC 一对一私聊（缓存对话 + 生成交互描述）"
-            className="inline-flex items-center gap-1 px-3 py-1.5 max-lg:px-2 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border font-mono transition-colors border-edge text-dim/70 hover:border-pink-500/50 hover:text-pink-300"
-          >
-            💬 对话
-          </button>
-
-          {/* 编辑面板：手动纠正 AI 写错/遗漏的字段 */}
-          <button
-            onClick={() => setEditing((v) => !v)}
-            title="手动编辑 / 纠正该 NPC 的面板字段"
-            className={`inline-flex px-3 py-1.5 max-lg:px-2 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border font-mono transition-colors ${
-              editing ? 'border-god bg-god/15 text-god' : 'border-edge text-dim/70 hover:border-god/50 hover:text-god'
-            }`}
-          >
-            {editing ? '✏️ 编辑中' : '✏️ 编辑'}
-          </button>
-
-          {/* 离场 / 上场（AI 剧情态：离场仍被追踪）；上场时一并解除归档，保不变量 archived⟹!onScene */}
-          <button
-            onClick={() => upsertNpc(npc.id, npc.onScene ? { onScene: false } : { onScene: true, archived: false })}
-            className={`hidden sm:inline-flex px-3 py-1.5 max-lg:px-2 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border font-mono transition-colors ${
-              npc.onScene ? 'border-edge text-dim hover:border-amber-600/50 hover:text-amber-400' : 'border-god/40 text-god hover:bg-god/10'
-            }`}
-          >
-            {npc.onScene ? '令其离场' : '重新上场'}
-          </button>
-
-          {/* 归档 / 取消归档（玩家封存态·独立第三态：不参与离场自治 / 演化 / 正文召回，随时可重新上场，非删除）*/}
-          <button
-            onClick={() => upsertNpc(npc.id, npc.archived ? { archived: false } : { onScene: false, archived: true })}
-            title={npc.archived ? '取消归档（转为离场，重新参与自治 / 演化 / 召回）' : '归档·封存（收进归档区，不再参与离场自治 / 演化 / 正文召回，随时可重新上场，非删除）'}
-            className={`hidden sm:inline-flex px-3 py-1.5 max-lg:px-2 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border font-mono transition-colors ${
-              npc.archived ? 'border-amber-500/50 text-amber-300 bg-amber-900/15' : 'border-edge text-dim/70 hover:border-amber-600/50 hover:text-amber-400'
-            }`}
-          >
-            {npc.archived ? '📤 取消归档' : '📥 归档'}
-          </button>
-
-          {/* 直接删除该 NPC（物理删除）→ 弹独立确认框（不在挤压的头部里就地两步确认，避免点击后按钮变宽、布局重排把「重新上场」挪到删除位致误触）*/}
-          <button
-            onClick={() => setConfirmDel(true)}
-            title="彻底删除该 NPC（不可恢复）"
-            className="inline-flex px-3 py-1.5 max-lg:px-2 max-lg:py-1 text-sm max-lg:text-[13px] rounded-lg border font-mono transition-colors border-edge text-dim/60 hover:border-blood/50 hover:text-blood"
-          >
-            🗑 删除
-          </button>
-          </>)}
-
-          {/* 上一个 / 选择 / 下一个 */}
-          <div className="flex items-center gap-1">
-            <button onClick={() => go(-1)} className="w-7 h-7 rounded-lg border border-edge text-dim hover:text-god hover:border-god/40 transition-colors text-sm">‹</button>
-            <select
-              value={npc.id}
-              onChange={(e) => { onSelect(e.target.value); setTab('basic'); setEditing(false); }}
-              className="bg-panel border border-edge rounded-lg px-2 py-1.5 text-sm font-mono text-slate-200 outline-none focus:border-god max-w-[8rem]"
-            >
-              {list.map((r) => <option key={r.id} value={r.id}>{r.name || r.id}</option>)}
-            </select>
-            <button onClick={() => go(1)} className="w-7 h-7 rounded-lg border border-edge text-dim hover:text-god hover:border-god/40 transition-colors text-sm">›</button>
-          </div>
-
-          <button onClick={onClose} className="w-7 h-7 flex items-center justify-center rounded-lg border border-edge text-dim hover:text-blood hover:border-blood/40 transition-colors text-sm">✕</button>
+            <button aria-label="下一个角色" onClick={() => go(1)}><NpcGlyph name="right"/></button>
+          </div>}
+          <button onClick={onClose} className="nr-close" title="关闭档案" aria-label="✕"><GameGlyph name="close" size={20}/></button>
         </header>
+        {(effPreview ? !!previewActions : true) && <div className="nd-actions">
+          {effPreview ? previewActions : <>
+            <button className="nd-primary" onClick={() => setChatOpen(true)} title="与该角色单独对话"><GameGlyph name="chat"/>对话</button>
+            {onCultivate && isPetLike(npc) && <button onClick={() => onCultivate(npc)} title="投入材料并指定培养方向"><NpcGlyph name="grow"/>培养</button>}
+            {onObserve && !npc.onScene && !npc.isDead && <button
+              onClick={() => { setObsOpen(true); if (!observing && !observation) onObserve(npc.id); }}
+              title="生成一段离场角色的即时片段，不推进剧情"><NpcGlyph name="eye"/>{observing ? '观测中…' : '看看TA'}</button>}
+            {!npc.isDead && !isPetLike(npc) && <button onClick={() => setDiaryOpen(true)}
+              title={(npc.favor ?? 0) >= DIARY_FAVOR_GATE ? '查看日记' : '好感达到 ' + DIARY_FAVOR_GATE + ' 时解锁'}>
+              {(npc.favor ?? 0) < DIARY_FAVOR_GATE ? <NpcGlyph name="locked"/> : <GameGlyph name="book"/>}日记
+            </button>}
+            <button onClick={() => setEditing(v => !v)} aria-pressed={editing}
+              title="手动编辑 / 纠正该 NPC 的面板字段"><NpcGlyph name="edit"/>{editing ? '退出编辑' : '编辑'}</button>
+            <button onClick={() => manage.current?.showModal()}><GameGlyph name="tools"/>管理</button>
+            {onManualUpdate && <button onClick={() => onManualUpdate(npc.id)} disabled={updating}
+              title="按最近一次正文，用 AI 单独更新该 NPC 的档案、属性与技能"><GameGlyph name="redo"/>{updating ? '更新中…' : '手动更新'}</button>}
+          </>}
+        </div>}
+        {!effPreview && <dialog className="nd-manage" ref={manage} aria-label="管理角色">
+          <header><h3>{npc.name || npc.id}</h3>
+            <button className="nr-close" onClick={() => manage.current?.close()} aria-label="关闭管理"><GameGlyph name="close"/></button>
+          </header>
+          <label>角色标签
+            <select value={npc.npcTag ?? ''} onChange={e => upsertNpc(npc.id, { npcTag: e.target.value })}>
+              <option value="">未定</option>
+              {['契约者', '土著', '随从', '宠物', '召唤物'].map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </label>
+          <p>切换为「宠物」或「召唤物」后，档案会转入宠物面板，由宠物系统独立演化。</p>
+          {isCompanionTag(npc) && <label>主人
+            <select value={npc.ownerId ?? 'B1'} onChange={e => upsertNpc(npc.id, { ownerId: e.target.value })}>
+              <option value="B1">主角 (B1)</option>
+              {Object.values(useNpc.getState().npcs)
+                .filter(r => !r.isDead && !isPetLike(r) && r.name && r.name !== r.id && r.id !== npc.id)
+                .slice(0, 80).map(r => <option key={r.id} value={r.id}>{r.name} ({r.id})</option>)}
+            </select>
+          </label>}
+          <div>
+            <button className="nr-action" onClick={() => {
+              upsertNpc(npc.id, npc.onScene ? { onScene: false } : { onScene: true, archived: false });
+              manage.current?.close();
+            }}>{npc.onScene ? '令其离场' : '重新上场'}</button>
+            <button className="nr-action" onClick={() => {
+              upsertNpc(npc.id, npc.archived ? { archived: false } : { onScene: false, archived: true });
+              manage.current?.close();
+            }}><NpcGlyph name="store"/>{npc.archived ? '取消归档' : '归档'}</button>
+          </div>
+          <p>离场后仍会参与演化。归档后暂停演化和召回，仍可重新上场。</p>
+          <button className="nd-delete" onClick={() => { manage.current?.close(); setConfirmDel(true); }}><GameGlyph name="trash"/>删除档案</button>
+        </dialog>}
 
         {/* 删除确认：独立浮层·居中大按钮，避免在拥挤的头部就地两步确认（点后按钮变宽重排，手机上把「重新上场」挪到删除位→误触）*/}
         {confirmDel && (
@@ -389,13 +294,13 @@ export default function NpcDetail({
 
         {chatOpen && <NpcChatPanel npc={npc} onClose={() => setChatOpen(false)} />}
 
-        {/* 👁 即时观测浮层（P2·借鉴世界背面「看看TA在做什么」）：纯观看层——关闭即走，不写任何档案 */}
+        {/* 即时观测浮层（P2·借鉴世界背面「看看TA在做什么」）：纯观看层——关闭即走，不写任何档案 */}
         {obsOpen && (
           <div className="fixed inset-0 z-[85] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
             onClick={(e) => { if (e.target === e.currentTarget) setObsOpen(false); }}>
             <div className="w-full max-w-md rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[80dvh]">
               <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-edge bg-panel">
-                <span className="text-cyan-300/80 text-lg">👁</span>
+                <NpcGlyph name="eye" size={22}/>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-bold text-slate-100 truncate">{npc.name} · 此刻</div>
                   <div className="text-[11px] font-mono text-dim/50">镜头之外的即时片段{observation ? `（第 ${observation.turn} 回合观测）` : ''}</div>
@@ -428,7 +333,7 @@ export default function NpcDetail({
             onClick={(e) => { if (e.target === e.currentTarget) setDiaryOpen(false); }}>
             <div className="w-full max-w-md rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[80dvh]">
               <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-edge bg-panel">
-                <span className="text-amber-300/80 text-lg">📔</span>
+                <GameGlyph name="book" size={22}/>
                 <div className="flex-1 min-w-0">
                   <div className="text-sm font-bold text-slate-100 truncate">{npc.name} 的日记</div>
                   <div className="text-[11px] font-mono text-dim/50">TA 以为没人会看——涂黑的字点一下能辨认</div>
@@ -474,56 +379,43 @@ export default function NpcDetail({
           </div>
         )}
 
-        {/* 💭 幕后心声（P2.5·借鉴世界背面 innerVoice）：AI 在她处境/情绪真变化时更新；只给玩家看，绝不注入正文 */}
-        {!effPreview && !editing && npc.innerVoice && (
-          <div className="mx-4 max-lg:mx-3 mb-2 px-3 py-2 rounded-lg border border-edge/60 bg-panel/40 flex items-start gap-2"
-            title="幕后视角：她此刻的内心独白——只有你看得到，正文与其他角色都不知道">
-            <span className="text-[13px] shrink-0">💭</span>
-            <span className="flex-1 text-[13px] text-slate-300/90 italic leading-relaxed">{npc.innerVoice}</span>
-            {npc.innerVoiceAt != null && <span className="text-[10px] font-mono text-dim/40 shrink-0 pt-0.5">T{npc.innerVoiceAt}</span>}
-          </div>
-        )}
+        <div className="nd-content">
+          {!editing && <nav className="nd-nav" aria-label="角色档案栏目">
+            {TABS.map(t => (
+              <button key={t.key} onClick={() => setTab(t.key)} aria-pressed={tab === t.key}>
+                {t.icon}{t.label}
+                {!!counts[t.key] && <span>{counts[t.key]}</span>}
+              </button>
+            ))}
+          </nav>}
+          <div className="nd-page" data-view={editing ? 'edit' : tab} key={npc.id + (editing ? '-edit' : tab)}>
+            {!effPreview && !editing && npc.innerVoice &&
+              <details className="nd-voice" open={tab === 'basic'}>
+                <summary><NpcGlyph name="quote"/>内心独白
+                  {npc.innerVoiceAt != null && <span>第 {npc.innerVoiceAt} 回合</span>}
+                  <GameGlyph name="down" size={15}/>
+                </summary>
+                <p>{npc.innerVoice}</p>
+              </details>}
 
-        {/* ── 栏目条（编辑模式下隐藏）── */}
-        {!editing && (
-        <nav className="shrink-0 flex items-center gap-1 px-3 py-2 border-b border-edge bg-panel overflow-x-auto">
-          {TABS.map((t) => (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-mono transition-colors ${
-                tab === t.key ? 'bg-god/10 text-god border border-god/40' : 'text-dim hover:text-slate-200 border border-transparent'
-              }`}
-            >
-              <span className="opacity-80">{t.icon}</span>
-              {t.label}
-              {counts[t.key] !== undefined && counts[t.key]! > 0 && (
-                <span className="text-[11px] px-1 rounded bg-void/60 text-dim/70">{counts[t.key]}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-        )}
-
-        {/* ── 内容 ── */}
-        <div className="flex-1 overflow-y-auto p-5">
           {editing ? (
             <NpcEditForm key={npc.id} npc={npc} onDone={() => setEditing(false)} />
           ) : (
           <>
-          {tab === 'basic'    && <BasicTab npc={npc} realm={realm} genderCls={genderCls} />}
+          {tab === 'basic'    && <BasicTab npc={npc} realm={realm} genderCls={genderCls} onHistory={() => setTab('history')} />}
           {tab === 'portrait' && <PortraitTab npc={npc} />}
           {tab === 'hidden'   && <HiddenTab npc={npc} />}
           {tab === 'custom'   && <CustomTab npc={npc} />}
           {tab === 'attr'     && <AttrTab npc={npc} realm={realm} />}
-          {tab === 'bag'      && <ItemsTab items={bag} empty="储存空间空空如也" ownerId={npc.id} ownerName={npc.name} ownerGender={npc.gender} onClear={() => clearNpcBag(npc.id)} />}
-          {tab === 'equip'    && <NpcEquip npc={npc} />}
+          {tab === 'bag'      && <ItemsTab items={bag} empty="储存空间空空如也" ownerId={effPreview ? undefined : npc.id} ownerName={npc.name} ownerGender={npc.gender} onClear={() => clearNpcBag(npc.id)} />}
+          {tab === 'equip'    && <NpcEquip npc={npc} readOnly={effPreview} />}
           {tab === 'skill'    && <SkillTab skills={skills} charId={npc.id} readOnly={effPreview} fusion={effPreview ? undefined : { owner: fusionOwner, skills, traits }} />}
           {tab === 'trait'    && <TraitTab traits={traits} charId={npc.id} readOnly={effPreview} fusion={effPreview ? undefined : { owner: fusionOwner, skills, traits }} />}
           {tab === 'relation' && <RelationTab npc={npc} list={list} onSelect={onSelect} />}
           {tab === 'history'  && <HistoryTab npc={npc} />}
           </>
           )}
+        </div>
         </div>
       </div>
     </div>
@@ -707,8 +599,8 @@ function NpcEditForm({ npc, onDone }: { npc: NpcRecord; onDone: () => void }) {
           </select>
         </ERow>
         <ERow label="基底外观（常驻长相·不随剧情漂移）" hint="身高/发色/瞳色/肤色/体型/标志特征·生图始终含"><textarea rows={2} className={EDIT_INP} value={f.baseAppearance} onChange={(e) => set({ baseAppearance: e.target.value })} /></ERow>
-        <ERow label="肖像锚点（第16列）" hint="动作|穿着|位置|身段|样貌"><textarea rows={2} className={EDIT_INP} value={f.appearance5} onChange={(e) => set({ appearance5: e.target.value })} /></ERow>
-        <ERow label="容貌与身姿（第34列）"><textarea rows={2} className={EDIT_INP} value={f.appearanceDetail} onChange={(e) => set({ appearanceDetail: e.target.value })} /></ERow>
+        <ERow label="肖像锚点" hint="动作|穿着|位置|身段|样貌"><textarea rows={2} className={EDIT_INP} value={f.appearance5} onChange={(e) => set({ appearance5: e.target.value })} /></ERow>
+        <ERow label="容貌与身姿"><textarea rows={2} className={EDIT_INP} value={f.appearanceDetail} onChange={(e) => set({ appearanceDetail: e.target.value })} /></ERow>
         <ERow label="生图提示词（第19列）" hint="英文 NAI/Danbooru tags"><textarea rows={2} className={EDIT_INP} value={f.imageTags} onChange={(e) => set({ imageTags: e.target.value })} /></ERow>
       </Section>
 
@@ -779,7 +671,7 @@ function NpcEditForm({ npc, onDone }: { npc: NpcRecord; onDone: () => void }) {
         </div>
       </Section>
 
-      <div className="flex justify-end gap-2 pb-2">
+      <div className="nd-edit-actions">
         <button onClick={onDone} className="px-3 py-1.5 text-sm rounded-lg border border-edge text-dim hover:text-slate-200 font-mono transition-colors">取消</button>
         <button onClick={save} className="px-4 py-1.5 text-sm rounded-lg border border-god/50 bg-god/10 text-god hover:bg-god/20 font-mono transition-colors">✓ 保存修改</button>
       </div>
@@ -788,21 +680,10 @@ function NpcEditForm({ npc, onDone }: { npc: NpcRecord; onDone: () => void }) {
 }
 
 /* ────────── 通用小组件 ────────── */
-function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div className="mb-5">
-      <div className="flex items-baseline justify-between mb-2">
-        <h3 className="text-sm font-mono text-god/70 uppercase tracking-widest">{title}</h3>
-        {hint && <span className="text-[12px] text-dim/50">{hint}</span>}
-      </div>
-      <div className="rounded-xl border border-edge bg-panel/60 p-4 space-y-3">{children}</div>
-    </div>
-  );
-}
 /* node = 用富节点（如生物强度徽章）替掉纯文本值；value 仍参与「未设置」判空 */
 function Field({ label, value, accent, node }: { label: string; value?: string; accent?: boolean; node?: ReactNode }) {
   return (
-    <div className="rounded-lg bg-void/40 border border-edge/60 px-3 py-2">
+    <div className="nd-field">
       <div className="text-[12px] font-mono text-dim/50">{label}</div>
       <div className={`text-sm mt-0.5 break-words ${accent ? 'text-god' : value ? 'text-slate-200' : 'text-dim/40'}`}>
         {value ? (node ?? value) : '未设置'}
@@ -818,155 +699,8 @@ function Chip({ label, value, cls = 'text-slate-200' }: { label: string; value: 
     </span>
   );
 }
-function Empty({ text }: { text: string }) {
-  return <div className="py-16 text-center text-dim/40 text-sm font-mono border border-dashed border-edge rounded-xl">{text}</div>;
-}
-
-/* ── 当前状态/Buff 解析为状态胶囊（参考 fanren-remake 的状态栏样式）──
-   格式：`状态名:Emoji(效果|激活条件|结束条件|来源)`，多个用 ；分隔；也兼容无括号简写 */
-interface ParsedBuff { name: string; emoji: string; effect?: string; activate?: string; end?: string; source?: string }
-function parseBuffs(status?: string): ParsedBuff[] {
-  const s = (status ?? '').trim();
-  if (!s || s === '一切正常') return [];
-  const parsed = s.split(/[；;]\s*|\n+/).map((x) => x.trim()).filter(Boolean).map((seg) => {
-    const m = /^(.+?)\s*[:：]?\s*([^\s:：(（]*?)\s*[（(]([\s\S]*)[)）]\s*$/.exec(seg);
-    if (m) {
-      const [effect, activate, end, source] = m[3].split(/\s*\|\s*/).map((p) => p && p.trim());
-      // emoji 段若混入了名字（无 : 分隔时），尽量回退
-      return { name: m[1].trim(), emoji: /[A-Za-z0-9一-龥]/.test(m[2]) ? '' : m[2], effect, activate, end, source };
-    }
-    const m2 = /^(.+?)\s*[:：]\s*(\S*)$/.exec(seg);
-    if (m2) return { name: m2[1].trim(), emoji: /[A-Za-z0-9一-龥]/.test(m2[2]) ? '' : m2[2] };
-    return { name: seg, emoji: '' };
-  });
-  // 防御：AI/旧档偶发把"当前状态"写成一串无结构单字（如 "矩；协；宁；霜…"，或被换行/分号炸开），
-  // 会在状态栏渲染成一排单字垃圾胶囊。多分段时剔除"纯单字、无表情/无任何效果结构"的分段，
-  // 只保留真实状态（真名≥2字，或带表情/效果/激活/结束/来源结构）。剔除条件只命中"长度1且无结构"的纯垃圾，
-  // 故即使全部被剔（整条状态都是单字垃圾）直接返回空也安全；单字状态本身由 parsed.length>1 守卫放行。
-  if (parsed.length > 1) {
-    return parsed.filter((b) =>
-      (b.name?.trim().length ?? 0) >= 2 || !!b.emoji || !!b.effect || !!b.activate || !!b.end || !!b.source);
-  }
-  return parsed;
-}
-function buffTone(b: ParsedBuff): string {
-  const t = b.name + (b.effect ?? '') + (b.source ?? '');
-  if (/毒|伤|虚弱|疲惫|流血|麻痹|眩晕|衰弱|诅咒|损|寒|冻|灼|痛|病|昏迷|中毒|debuff|削弱|束缚|恐惧|混乱|魅惑|冰封/.test(t))
-    return 'border-red-700/50 text-red-300 bg-red-900/20';
-  if (/增益|强化|护|愈|恢复|提升|加成|盾|庇护|祝福|觉醒|充盈|buff|护脉|护体|加速|凝神/.test(t))
-    return 'border-emerald-700/50 text-emerald-300 bg-emerald-900/20';
-  return 'border-amber-700/40 text-amber-300 bg-amber-900/15';
-}
-export function StatusChips({ status, exclude }: { status?: string; exclude?: string[] }) {
-  const [open, setOpen] = useState<number | null>(null);
-  const ex = new Set((exclude ?? []).map((x) => (x ?? '').trim()).filter(Boolean));
-  // 过滤掉与「限时状态」重名的自由文本状态，避免上下重复显示同一个状态
-  const buffs = parseBuffs(status).filter((b) => !ex.has((b.name ?? '').trim()));
-  if (buffs.length === 0) return ex.size ? null : <div className="text-sm text-emerald-300/70">一切正常</div>;
-  const cur = open !== null ? buffs[open] : null;
-  const scroll = buffs.length > 4;   // 超过4个用滑窗
-  return (
-    <div className="space-y-2">
-      <div className={`flex flex-wrap gap-1.5 ${scroll ? 'max-h-[5rem] overflow-y-auto onscene-scroll pr-1' : ''}`}>
-        {buffs.map((b, i) => (
-          <button key={i} onClick={() => setOpen(open === i ? null : i)}
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-sm font-mono transition-colors ${buffTone(b)} ${open === i ? 'ring-1 ring-god/40' : ''}`}>
-            {b.emoji && <span>{b.emoji}</span>}
-            <span>{b.name}</span>
-          </button>
-        ))}
-      </div>
-      {cur && (cur.effect || cur.activate || cur.end || cur.source) && (
-        <div className="rounded-lg border border-edge bg-void/40 px-3 py-2 text-[13px] space-y-0.5">
-          {cur.effect && <div><span className="text-dim/50">效果·</span> <span className="text-slate-200">{cur.effect}</span></div>}
-          {cur.activate && <div><span className="text-dim/50">激活·</span> <span className="text-slate-300">{cur.activate}</span></div>}
-          {cur.end && <div><span className="text-dim/50">结束·</span> <span className="text-slate-300">{cur.end}</span></div>}
-          {cur.source && <div><span className="text-dim/50">来源·</span> <span className="text-slate-300">{cur.source}</span></div>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** 把结构化文本（性格/当前状态/性经验等）按 ；; / 空格竖线 / 换行 切分成多行展示，
- *  并识别 [标签]/【标签】前缀作为左侧小标签。解决"一整块挤在一起"的问题。 */
-export function SegmentedText({ text, fallback = '—', accent = false }: { text?: string; fallback?: string; accent?: boolean }) {
-  const t = (text ?? '').trim();
-  if (!t) return <div className="text-sm text-dim/40">{fallback}</div>;
-  // 按 ；; 、被空格包围的竖线 | 、句号+空格（AI 常用作视觉分段，保留句号）、或换行切分；
-  // buff 内部 (效果|激活|...) 无空格竖线不受影响
-  const segs = t
-    .replace(/。[ \t　]+/g, '。\n')
-    .split(/[；;]\s*|\s+\|\s+|\n+/).map((s) => s.trim()).filter(Boolean);
-  const tone = accent ? 'text-amber-300' : 'text-slate-200';
-  if (segs.length <= 1) return <div className={`text-sm leading-relaxed whitespace-pre-wrap ${tone}`}>{t}</div>;
-  return (
-    <div className="space-y-1.5">
-      {segs.map((s, i) => {
-        const m = /^[[【]([^\]】]{1,12})[\]】][:：]?\s*([\s\S]*)$/.exec(s);
-        if (m) {
-          return (
-            <div key={i} className="flex gap-2.5">
-              <span className="shrink-0 text-[13px] font-mono text-god/60 mt-0.5 min-w-[64px]">{m[1]}</span>
-              <span className={`flex-1 text-sm leading-relaxed ${tone}`}>{m[2]}</span>
-            </div>
-          );
-        }
-        return (
-          <div key={i} className="flex gap-2">
-            <span className="shrink-0 text-god/40 mt-0.5">·</span>
-            <span className={`flex-1 text-sm leading-relaxed ${tone}`}>{s}</span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-/* ────────── 经历时间线（NPC/主角共用） ────────── */
-export function DeedTimeline({
-  log, legacy, onRemove,
-}: { log?: Deed[]; legacy?: string; onRemove?: (index: number) => void }) {
-  const items: Deed[] = log && log.length > 0
-    ? log
-    // 兜底：把旧字符串 deeds 解析成 Deed（识别 "[时间@地点] 描述" 前缀）
-    : (legacy || '').split('\n').filter(Boolean).map((line) => {
-        const m = /^\[([^@]*)@([^\]]*)\]\s*(.*)$/.exec(line);
-        return m
-          ? { time: m[1].trim(), location: m[2].trim(), description: m[3].trim() }
-          : { time: '', location: '', description: line };
-      });
-  // 仅当数据来自结构化 log 时才允许删除（兜底解析出的不可删）
-  const canRemove = !!onRemove && !!log && log.length > 0;
-  if (items.length === 0) return <Empty text="尚无经历记录" />;
-  return (
-    <ol className="relative border-l border-edge/60 ml-2 space-y-4">
-      {items.map((d, i) => (
-        <li key={i} className="ml-4 group">
-          <span className="absolute -left-[5px] mt-1.5 w-2.5 h-2.5 rounded-full bg-god/60 border border-void" />
-          {(d.time || d.location) && (
-            <div className="flex flex-wrap items-center gap-2 text-[12px] font-mono text-dim/60 mb-1">
-              {d.time && <span className="px-1.5 py-0.5 rounded border border-edge">🕒 {d.time}</span>}
-              {d.location && <span className="px-1.5 py-0.5 rounded border border-edge">📍 {d.location}</span>}
-            </div>
-          )}
-          <div className="flex items-start gap-2">
-            <div className="flex-1 text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">{d.description}</div>
-            {canRemove && (
-              <button
-                onClick={() => onRemove!(i)}
-                className="shrink-0 opacity-0 group-hover:opacity-100 text-[12px] font-mono text-blood/50 hover:text-blood transition-opacity"
-              >删</button>
-            )}
-          </div>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 /* ────────── 基本信息 ────────── */
-function BasicTab({ npc: npcProp, realm, genderCls }: { npc: NpcRecord; realm: ReturnType<typeof parseRealm>; genderCls: string }) {
+function BasicTab({ npc: npcProp, realm, genderCls, onHistory }: { onHistory: () => void; npc: NpcRecord; realm: ReturnType<typeof parseRealm>; genderCls: string }) {
   const npc = useNpc((s) => s.npcs[npcProp.id]) ?? npcProp;   // 订阅实时记录：机械生成后生物强度档即时刷新
   const preview = useContext(NpcPreviewContext);              // 只读卡片预览：隐藏改设置的控件
   const ap = parseAppearance5(npc.appearance5);
@@ -976,8 +710,7 @@ function BasicTab({ npc: npcProp, realm, genderCls }: { npc: NpcRecord; realm: R
   const unequipTitle = useCharacters((s) => s.unequipTitle);
   const cdataBio = useCharacters((s) => s.characters[npc.id]);
   // 生物强度：前端按六维机械判定（资质档=基础六维；战力档=含装备/技能/天赋加成），AI 不再判
-  const bioEqp = (npc.items ?? []).filter((i) => i.equipped);
-  const npcBioEff = npc.attrs ? effectiveAttrs(npc.attrs, cdataBio?.skills ?? [], cdataBio?.traits ?? [], [...bioEqp, ...setAttrEntries(bioEqp)] as any, attrCapForTier(npc.realm, lvFromRealm(npc.realm))) : undefined;   // 含套装加成（与战斗/正文注入同口径）
+  const npcBioEff = npc.attrs ? npcCombatStats(npc, cdataBio?.skills, cdataBio?.traits).attrs : undefined;
   const npcBioLabel = npc.attrs ? bioStrengthLabel(bioInnate(npc.attrs, npc.realm, lvFromRealm(npc.realm)), bioPower(npcBioEff, npc.realm, lvFromRealm(npc.realm))) : (npc.bioStrength ?? '');
 
   // ── 隶属冒险团：点击字段 → 强制加入该团（复用与私聊一致的 generateJoinedTeam）/ 退出当前冒险团 ──
@@ -1001,58 +734,54 @@ function BasicTab({ npc: npcProp, realm, genderCls }: { npc: NpcRecord; realm: R
     } finally { setTeamJoining(false); }
   };
   const leaveTeam = () => { useTeam.getState().clearTeam(); setTeamActionMsg('✓ 已退出冒险团。'); };
+  const known = ([
+    ['对你称呼', npc.callPlayer], ['称号', npc.title], ['职业', npc.profession],
+    ['类型', npc.unitType], ['竞技场排名', npc.arenaRank], ['烙印等级', npc.brandLevel],
+    ['契约者ID', npc.contractorId], ['天赋资质', ex['5'] ?? ex['天赋'] ?? ex['灵根']],
+    ['年龄', npc.age ?? ex['年龄'] ?? ex['外貌年龄']],
+  ] as const).filter(([, value]) => value != null && String(value).trim() && value !== '未设置');
+  const recent = npc.deedLog?.at(-1)?.description || String(npc.deeds || '').trim().split('\n').at(-1);
 
   return (
-    <div>
+    <div className="nd-overview">
       <Section title="身份信息">
-        <div className="text-[12px] font-mono text-dim/50">名称</div>
-        <div className="text-2xl font-bold text-slate-100">{npc.name || npc.id}</div>
-        <div className="flex flex-wrap gap-2 pt-1">
-          {npc.npcTag && <Chip label="标签" value={npc.npcTag} cls="text-cyan-300" />}
+        <div className="nd-atlas">
+          <Chip label="角色 ID" value={npc.id} />
           {isCompanionTag(npc) && <Chip label="主人" value={ownerOf(npc) === 'B1' ? '主角(B1)' : `${useNpc.getState().npcs[ownerOf(npc)]?.name || ownerOf(npc)}(${ownerOf(npc)})`} cls="text-teal-300" />}
-          {realm.role && <Chip label="身份" value={realm.role} />}
+          {realm.role && realm.role !== npc.npcTag && realm.role !== npc.profession && <Chip label="身份" value={realm.role} />}
           {npc.gender && <Chip label="性别" value={npc.gender} cls={genderCls} />}
-          {realm.tier && <Chip label="阶位" value={realm.tier} cls={`${tierFxClass(realm.tier)} font-bold`} />}
-          {realm.lv != null && <Chip label="等级" value={`Lv.${realm.lv}`} cls="text-god/80" />}
+          <Chip label="好感" value={String(npc.favor ?? 0)} cls="text-god" />
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2">
-          <Field label="角色 ID" value={npc.id} />
-          <Field label="对你称呼" value={npc.callPlayer} />
-          <Field label="称号" value={npc.title} accent={!!npc.title} />
-          <Field label="职业" value={npc.profession} />
-          <Field label="类型" value={npc.unitType} />
-          <Field label="竞技场排名" value={npc.arenaRank} />
-          <Field label="烙印等级" value={npc.brandLevel} />
-          <Field label="契约者ID" value={npc.contractorId} />
-          {npc.affiliatedTeam ? (
+        {(known.length > 0 || npc.affiliatedTeam || npcBioLabel) && <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          {known.map(([label, value]) => <Field key={label} label={label} value={String(value)} accent={label === '称号'} />)}
+          {npc.affiliatedTeam && !preview ? (
             <button onClick={openTeamAction}
               className="text-left rounded-lg bg-void/40 border border-amber-600/40 px-3 py-2 hover:border-amber-500/70 hover:bg-amber-900/10 transition-colors">
-              <div className="text-[12px] font-mono text-dim/50 flex items-center justify-between gap-2">隶属冒险团 <span className="text-amber-400/70 shrink-0">🛡 加入/退出</span></div>
+              <div className="text-[12px] text-dim flex flex-wrap justify-between gap-2">隶属冒险团 <span className="text-gold">加入 / 退出</span></div>
               <div className="text-sm mt-0.5 break-words text-god">{npc.affiliatedTeam}</div>
             </button>
           ) : (
-            <Field label="隶属冒险团" value={npc.affiliatedTeam} />
+            npc.affiliatedTeam && <Field label="隶属冒险团" value={npc.affiliatedTeam} />
           )}
-          <Field label="生物强度" value={npcBioLabel} node={<BioBadge text={npcBioLabel} title="前端按六维机械判定：资质档(基础六维)/战力档(含装备技能天赋加成)" />} />
-        </div>
+          {npcBioLabel && <Field label="生物强度" value={npcBioLabel} node={<BioBadge text={npcBioLabel} title="资质按基础六维计算，战力包含装备和技能加成" />} />}
+        </div>}
       </Section>
 
-      {!preview && ttsSupported() && npc.name && npc.name !== npc.id && (
-        <Section title="🔊 语音">
-          <div className="text-[12px] text-dim/50 mb-1.5">这个 NPC 的台词朗读用哪个音色（默认按性别自动分配）。引擎 / 语速在正文操作行的 ⚙ 里调。</div>
-          <NpcVoicePicker name={npc.name} />
-        </Section>
-      )}
+      {npc.personality && <Section title="性格"><SegmentedText text={npc.personality} /></Section>}
+      {(recent || npc.background) && <Section title={recent ? '最近经历' : '背景简介'}>
+        <p className="nd-excerpt">{recent || npc.background}</p>
+        <button className="nr-action" onClick={onHistory}>查看经历 <NpcGlyph name="right" size={15}/></button>
+      </Section>}
 
       {titles.length > 0 && (
-        <Section title="称号库" hint="最多佩戴 1 个；仅佩戴者注入叙事记忆">
+        <Section title="称号库" hint="最多同时佩戴 1 个称号">
           <div className="space-y-1.5">
             {[...titles].sort((a, b) => (b.equipped ? 1 : 0) - (a.equipped ? 1 : 0)).map((t) => (
               <div key={t.name} className={`rounded-lg border px-2.5 py-1.5 ${RARITY_CLS[t.rarity] ?? 'border-edge bg-panel/60'}`}>
                 <div className="flex items-center gap-2">
                   <span className="flex-1 text-sm font-semibold text-slate-100 truncate">{t.name}</span>
                   {t.rarity && <span className="text-[12px] font-mono font-bold opacity-80">{t.rarity}</span>}
-                  {t.equipped
+                  {preview ? (t.equipped && <span className="text-god">佩戴中</span>) : t.equipped
                     ? <button onClick={() => unequipTitle(npc.id)} className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-god/50 text-god bg-god/10">佩戴中</button>
                     : <button onClick={() => equipTitle(npc.id, t.name)} className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim hover:border-god/50 hover:text-god transition-colors">佩戴</button>}
                 </div>
@@ -1068,16 +797,12 @@ function BasicTab({ npc: npcProp, realm, genderCls }: { npc: NpcRecord; realm: R
         </Section>
       )}
 
-      <Section title="伪装身份" hint="仅用于叙事；不改变真实姓名、真实阶位、等阶进度或数值">
+      {(ex['化名'] || ex['aliasName'] || ex['伪装境界'] || ex['disguiseRealm']) && <Section title="伪装身份" hint="仅在剧情中使用">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-start">
           <Field label="化名（对外假身份）" value={ex['化名'] ?? ex['aliasName']} />
           <Field label="伪装阶位" value={ex['伪装境界'] ?? ex['disguiseRealm']} />
         </div>
-      </Section>
-
-      <Section title="性格" hint="人物气质">
-        <SegmentedText text={npc.personality} fallback="未设置" />
-      </Section>
+      </Section>}
 
       {npc.review && (
         <Section title="锐评" hint="诙谐吐槽">
@@ -1085,36 +810,29 @@ function BasicTab({ npc: npcProp, realm, genderCls }: { npc: NpcRecord; realm: R
         </Section>
       )}
 
-      <Section title="战斗属性">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <Field label="天赋资质" value={ex['5'] ?? ex['天赋'] ?? ex['灵根']} />
-          <Field label="年龄" value={npc.age ?? ex['年龄'] ?? ex['外貌年龄']} />
-        </div>
-      </Section>
-
-      <Section title="当前状态" hint="点击状态查看详情">
+      {(npc.status || !!npc.statusEffects?.length) && <Section title="当前状态" hint="点击状态查看详情">
         <StatusChips status={npc.status} exclude={(npc.statusEffects ?? []).map((e) => e.name)} />
         {(npc.statusEffects?.length ?? 0) > 0 && (
           <div className="mt-2 pt-2 border-t border-edge/40">
             <div className="text-[11px] text-dim/50 font-mono mb-1">⏳ 限时状态（自动过期）</div>
-            <StatusEffectChips effects={npc.statusEffects!} onRemove={(name) => useNpc.getState().removeNpcStatus(npc.id, name)} />
+            <StatusEffectChips effects={npc.statusEffects!} onRemove={preview ? undefined : (name) => useNpc.getState().removeNpcStatus(npc.id, name)} />
           </div>
         )}
-      </Section>
+      </Section>}
 
-      <Section title="行为与位置">
+      {(ap.action || ap.location || ap.look || npc.appearanceDetail) && <Section title="行为与位置">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="rounded-lg bg-void/40 border border-edge/60 px-3 py-2">
-            <div className="text-[12px] font-mono text-dim/50 mb-1">当前行为</div>
-            <div className="text-sm text-slate-200">{ap.action || '—'}</div>
-            {ap.location && <div className="text-[13px] text-dim/60 mt-1">📍 {ap.location}</div>}
-          </div>
-          <div className="rounded-lg bg-void/40 border border-edge/60 px-3 py-2">
-            <div className="text-[12px] font-mono text-dim/50 mb-1">外观总览</div>
-            <div className="text-sm text-slate-300 leading-relaxed">{ap.look || npc.appearanceDetail || '—'}</div>
-          </div>
+          {(ap.action || ap.location) && <Field label={ap.action ? '当前行为' : '位置'} value={[ap.action, ap.location].filter(Boolean).join(' · ')} />}
+          {(ap.look || npc.appearanceDetail) && <Field label="外观总览" value={ap.look || npc.appearanceDetail}/>}
         </div>
-      </Section>
+      </Section>}
+
+      {!preview && ttsSupported() && npc.name && npc.name !== npc.id && (
+        <details className="nd-tts">
+          <summary><GameGlyph name="speak"/>语音设置<GameGlyph name="down" size={15}/></summary>
+          <NpcVoicePicker name={npc.name} />
+        </details>
+      )}
 
       {/* 隶属冒险团·操作弹窗：强制加入该团 / 退出当前冒险团 */}
       {teamActionOpen && (
@@ -1191,14 +909,15 @@ function AvatarBlock({ npc }: { npc: NpcRecord }) {
   const [libOpen, setLibOpen] = useState(false);
   const [inspectOpen, setInspectOpen] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);   // 「编辑提示词」框
+  const sameAvatar = () => {
+    const selected = useNpc.getState().npcs[npc.id];
+    return !!selected && selected.avatar === npc.avatar && selected.imageDna === npc.imageDna;
+  };
   function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (file.size > 3 * 1024 * 1024) { alert('图片请小于 3MB'); return; }
-    const reader = new FileReader();
-    reader.onload = async () => upsert(npc.id, { avatar: await shrinkDataUrl(String(reader.result)) });
-    reader.readAsDataURL(file);
+    uploadManualImage(file, sameAvatar, avatar => upsert(npc.id, { avatar }), setErr);
   }
   // 按 NPC 当前档案字段拼当前肖像提示词（用现有 imageTags，不重译）——供「编辑提示词」回显 & 无存档 prompt 时兜底
   function buildNpcPortraitPrompt(): string {
@@ -1209,62 +928,67 @@ function AvatarBlock({ npc }: { npc: NpcRecord }) {
       action: ap.action, attire: ap.outfit, location: ap.location, figure: ap.figure, appearanceDetails: npc.appearanceDetail, charId: npc.id });
   }
   async function handleGen() {
-    setGening(true); setErr('');
-    try {
+    return manualImageTask(setGening, setErr, sameAvatar, async current => {
       const ap = parseAppearance5(npc.appearance5);
       const appearance = [ap.look, ap.figure, ap.outfit, npc.appearanceDetail].filter(Boolean).join('，');
-      // 手动「生成」：每次按【当前外观】重新翻译生图标签(列19)，确保新图反映当下场景/外观（旧逻辑只在无标签时翻译→复用旧标签出旧图，正是头像不更新的根因）。翻译失败回退旧标签。
-      const equip = equippedForPrompt(npc.items);   // 读 NPC 装备栏真实穿戴，服装/武器不再靠外观描述
-      const desc = [npc.baseAppearance, `${npc.name}`, npc.gender, appearance, equip, npc.profession, parseRealm(npc.realm).tier, npc.npcTag].filter(Boolean).join('，');
-      const gen = await genPortraitTags(desc);
-      const tags = gen || npc.imageTags;
+      // 自然语言模型直接读档案。标签模型仅在未锁定标签时重新翻译。
+      const locks = portraitDnaLocks(npc.id);
+      const equip = equippedForPrompt(npc.items);
+      const desc = [locks.appearance ?? npc.baseAppearance, npc.name, npc.gender, locks.appearance === undefined && appearance, equip, npc.profession, parseRealm(npc.realm).tier, npc.npcTag].filter(Boolean).join('，');
+      const gen = isTagService(portraitService) && locks.imageTags === undefined ? await genPortraitTags(desc, current.signal) : '';
+      if (!current()) return;
+      const tags = locks.imageTags ?? (gen || npc.imageTags);
       if (gen && gen !== npc.imageTags) upsert(npc.id, { imageTags: gen });
       const basePrompt = buildPortraitPrompt({ gender: npc.gender, age: npc.age, appearance, baseAppearance: npc.baseAppearance, bodyType: npc.bodyType, equipment: equip, profession: npc.profession, tier: parseRealm(npc.realm).tier, npcTag: npc.npcTag, imageTags: tags,
         action: ap.action, attire: ap.outfit, location: ap.location, figure: ap.figure, appearanceDetails: npc.appearanceDetail, charId: npc.id });
-      const refImages = await outfitRefImages(npc.id);   // 👗 钦定穿搭参考图（仅 chatimg 多模态线生效）
+      const refImages = await outfitRefImages(npc.id, portraitService);
+      if (!current()) return;
       const prompt = refImages.length ? `${basePrompt}\n\n${OUTFIT_REF_HINT}` : basePrompt;
-      const url = await generateImage(portraitService, { prompt, negative: portraitNegative, refImages, label: `生成 ${npc.name} 肖像` });
-      upsert(npc.id, { avatar: await shrinkDataUrl(url), avatarTags: tags || '', avatarPrompt: prompt });
-    } catch (e: any) { setErr(e.message ?? '生成失败'); }
-    finally { setGening(false); }
+      const url = await generateImage(portraitService, { prompt, negative: portraitNegative, refImages, label: `生成 ${npc.name} 肖像`, signal: current.signal });
+      if (!current()) return;
+      const avatar = await shrinkDataUrl(url);
+      if (current()) upsert(npc.id, { avatar, avatarTags: tags || '', avatarPrompt: prompt });
+    });
   }
   // 「编辑提示词」框点「重新生成」：按改后的提示词重出头像（不重译标签），并存回 avatarPrompt
   async function handleRegenWithPrompt(prompt: string) {
-    setGening(true); setErr('');
-    try {
-      const refImages = await outfitRefImages(npc.id);   // 👗 钦定穿搭参考图（仅 chatimg 多模态线生效）
-      const url = await generateImage(portraitService, { prompt, negative: portraitNegative, refImages, label: `按新提示词重生成 ${npc.name} 肖像` });
-      upsert(npc.id, { avatar: await shrinkDataUrl(url), avatarPrompt: prompt });
+    return manualImageTask(setGening, setErr, sameAvatar, async current => {
+      const refImages = await outfitRefImages(npc.id, portraitService);
+      if (!current()) return;
+      const url = await generateImage(portraitService, { prompt, negative: portraitNegative, refImages, label: `按新提示词重生成 ${npc.name} 肖像`, signal: current.signal });
+      if (!current()) return;
+      const avatar = await shrinkDataUrl(url);
+      if (!current()) return;
+      upsert(npc.id, { avatar, avatarPrompt: prompt });
       setPromptOpen(false);
-    } catch (e: any) { setErr(e.message ?? '生成失败'); }
-    finally { setGening(false); }
+    });
   }
   const attrRows = npc.attrs ? ATTR_KEYS.map((k) => ({ label: ATTR_LABEL[k], value: String((npc.attrs as any)[k] ?? '—') })) : [];
   const bioPower = npc.bioStrength ? { label: '强度', value: npc.bioStrength } : undefined;
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-4">
+      <div className="nd-portrait">
         {npc.avatar
           ? <div className="shrink-0" title="点击放大检视">
               <HoloCard img={npc.avatar} name={npc.name} badge={parseRealm(npc.realm).tier || undefined}
                 tier={npc.realm} width={168} mode="hover" power={bioPower} rows={attrRows} onClick={() => setInspectOpen(true)} />
             </div>
-          : <div onClick={() => setLibOpen(true)} title="点击从图库选头像"
-              className="shrink-0 w-28 h-28 rounded-lg overflow-hidden border border-edge/60 bg-void/60 flex items-center justify-center cursor-pointer hover:border-god/40">
-              {gening ? <span className="text-[11px] font-mono text-god/70 animate-pulse">生成中…</span>
-                : <span className="text-4xl text-dim/25">👤</span>}
-            </div>}
+          : <button type="button" onClick={() => setLibOpen(true)} disabled={preview} title="点击从图库选头像"
+              className="nd-picture">
+              {gening ? <span className="text-sm text-god animate-pulse">生成中…</span>
+                : <GameGlyph name="photo" size={34}/>}</button>
+        }
         {!preview && (
         <div className="flex flex-col gap-2">
           <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
           <button onClick={handleGen} disabled={gening}
             className="px-3 py-1.5 text-[13px] font-mono border border-god/50 text-god rounded hover:bg-god/10 disabled:opacity-40 transition-colors">
-            {gening ? '生成中…' : '✨ AI 生成'}
+            {gening ? '生成中…' : 'AI 生成'}
           </button>
           {npc.avatar && (
             <button onClick={() => setPromptOpen(true)} disabled={gening} title="查看/编辑当前头像的生图提示词后重新生成"
               className="px-3 py-1.5 text-[13px] font-mono border border-god/30 text-god/80 rounded hover:bg-god/10 disabled:opacity-40 transition-colors">
-              ✏️ 编辑提示词
+              编辑提示词
             </button>
           )}
           <button onClick={() => fileRef.current?.click()}
@@ -1293,6 +1017,7 @@ function AvatarBlock({ npc }: { npc: NpcRecord }) {
 
 /* ────────── 肖像绘卷 ────────── */
 function PortraitTab({ npc }: { npc: NpcRecord }) {
+  const preview = useContext(NpcPreviewContext);
   const ap = parseAppearance5(npc.appearance5);
   const [wardrobeOpen, setWardrobeOpen] = useState(false);   // 👗 衣柜（钦定穿搭）
   const segs = [
@@ -1306,11 +1031,10 @@ function PortraitTab({ npc }: { npc: NpcRecord }) {
     <div>
       <Section title="人物头像">
         <AvatarBlock npc={npc} />
-        <button onClick={() => setWardrobeOpen(true)} title="衣柜·钦定穿搭：激活的穿搭是立绘/正文配图/漫画三条生图线的服装权威源"
-          className="mt-2 text-[12px] font-mono px-2 py-1 rounded border border-edge text-dim hover:text-god transition-colors">👗 衣柜（钦定穿搭）</button>
+        {!preview && <button onClick={() => setWardrobeOpen(true)} className="nr-action"><GameGlyph name="bag" size={15}/>衣柜 · 钦定穿搭</button>}
         {wardrobeOpen && <OutfitPanel charId={npc.id} charName={npc.name} currentAttire={(ap.outfit || '').trim()} onClose={() => setWardrobeOpen(false)} />}
       </Section>
-      <Section title="肖像锚点（第16列）">
+      <Section title="肖像锚点">
         {segs.length === 0 ? <Empty text="暂无肖像描述" /> : (
           <div className="space-y-2">
             {segs.map((s) => (
@@ -1323,7 +1047,7 @@ function PortraitTab({ npc }: { npc: NpcRecord }) {
         )}
       </Section>
       {npc.appearanceDetail && (
-        <Section title="容貌与身姿（第34列）">
+        <Section title="容貌与身姿">
           <SegmentedText text={npc.appearanceDetail} />
         </Section>
       )}
@@ -1383,7 +1107,7 @@ function CustomTab({ npc }: { npc: NpcRecord }) {
   const entries = Object.entries(npc.extra ?? {}).filter(([k]) => !PRIVATE_KEYS.has(k));
   if (entries.length === 0) return <Empty text="暂无自定义列数据" />;
   return (
-    <Section title="自定义列（演化兜底字段）">
+    <Section title="自定义列">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-start">
         {entries.map(([k, v]) => (
           <Field key={k} label={/^\d+$/.test(k) ? `列 ${k}` : k} value={String(v)} />
@@ -1395,20 +1119,13 @@ function CustomTab({ npc }: { npc: NpcRecord }) {
 
 /* ────────── 属性 ────────── */
 function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<typeof parseRealm> }) {
+  const preview = useContext(NpcPreviewContext);
   const npc = useNpc((s) => s.npcs[npcProp.id]) ?? npcProp;   // 订阅实时记录：点「机械生成」改 store 后本面板即时重渲染(上层传的是 getState 快照、不会触发刷新)
   const cdata = useCharacters((s) => s.characters[npc.id]);
   const equippedFull = (npc.items ?? []).filter((it) => it.equipped);
-  // 属性构成：原始 + 装备/宝石/套装/技能/天赋加成（真实加载）
-  // 套装那份走 setBonus 单一口径（NPC 也能镶宝石成套 / 拿到锻造套装部件）——此前只传裸装备，面板比战斗低一截
-  const npcEquipForAttr = [...equippedFull, ...setAttrEntries(equippedFull)] as any;
-  const npcSetLines = setDetailLines(equippedFull);   // 已激活套装详情（空则「套装加成」整栏不渲染）
-  const breakdown = computeAttrBreakdown(npc.attrs, cdata?.skills ?? [], cdata?.traits ?? [], npcEquipForAttr, attrCapForTier(npc.realm, lvFromRealm(npc.realm)));   // 有效六维(含全部加成)夹本阶上限·遵守阶位限制
-  const effAttrs = { str: breakdown.str.total, agi: breakdown.agi.total, con: breakdown.con.total, int: breakdown.int.total, cha: breakdown.cha.total, luck: breakdown.luck.total } as PlayerAttrs;
-  // HP/EP 上限由(有效)体质×20 / 智力×15 自动换算
-  // 最大HP/EP = 基础六维换算 + 装备/被动明确写"增加HP/EP上限"的平值 + 百分比加成；技能/天赋的属性加成不计入上限
-  const rmN = realAttrMult(npc.realm, lvFromRealm(npc.realm));   // 四阶起 HP/EP×5
-  const maxHp = fullMaxHp(npcBaseAttrs(npc), equippedFull as any, cdata?.skills, cdata?.traits, rmN, ratioOf(npc));   // npcBaseAttrs=attrs+真实属性点直加(realAttrs)
-  const maxEp = fullMaxEp(npcBaseAttrs(npc), equippedFull as any, cdata?.skills, cdata?.traits, rmN, ratioOf(npc));
+  const npcSetLines = setDetailLines(equippedFull);
+  const stats = npcCombatStats(npc, cdata?.skills, cdata?.traits);
+  const { derived, derivedNoEq, realMult, maxHp, maxEp } = stats;
   const hpStr = `${effectiveResource(npc.hp, npc.maxHp, maxHp)} / ${maxHp}`;
   const epStr = `${effectiveResource(npc.mp, npc.maxMp, maxEp)} / ${maxEp}`;
   // 转化比公式（仅在自定义时附在 HP/EP 标签上，展示双源交叉项）
@@ -1449,9 +1166,7 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
     setRerollN((v) => v + 1);
   };
   const [attrPop, setAttrPop] = useState<keyof PlayerAttrs | null>(null);
-  const npcEquipped = equippedFull.map((it) => ({ category: it.category, grade: (it.numeric?.grade as number) ?? gradeToNum(it.gradeDesc), combatStat: effectiveCombatStat(it) }));
-  const derived = computeDerived(effAttrs, lvFromRealm(npc.realm), npcEquipped);   // 衍生属性按"有效六维"
-  const derivedNoEq = computeDerived(effAttrs, lvFromRealm(npc.realm), []);
+  const breakdown = showTrue ? stats.breakdown : stats.ordinaryBreakdown;
   const [derivedPop, setDerivedPop] = useState<keyof typeof derived | null>(null);
   // 属性加点（NPC，待确认/结算模型，玩家替其操作）：普通属性「+」消耗「属性点」(每点+1基础 attrs)，真实属性「+」消耗「真实属性点」(每点+1真实·直加 realAttrs，**不动基础**，两者独立)。
   // 点「+/−」只暂存；点「✓ 确认加点」才结算：扣点、加属性，并为跨过的所有里程碑逐个弹四选一逆天天赋写进该 NPC 天赋。
@@ -1525,8 +1240,8 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
         </div>
       </Section>
       <Section title={showTrue ? '真实属性' : '基础属性'} hint={hasAttrs ? undefined : '尚未生成'}>
-        <div className="flex justify-between items-center -mt-1 mb-1">
-          <div className="flex items-center gap-1">
+        <div className="nd-stat-tools">
+          {!preview && <div className="nd-roll">
             <select value={pickRealm} onChange={(e) => setPickRealm(e.target.value)} title="指定阶位（覆盖 AI 给的离谱阶位）：点「机械生成」时会把 NPC 阶位一并改成所选阶并按其重算六维。空=用当前阶位"
               className="text-[11px] font-mono bg-void/60 border border-edge rounded px-1 py-0.5 text-dim/80 hover:border-god/40 max-w-[5.5rem]">
               <option value="">当前阶位</option>
@@ -1544,9 +1259,9 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
             </select>
             <button onClick={regenAttrs} title="按 阶位×(指定/当前)生物强度×职业×形态 机械重算六维（修正离谱属性；每次点击重 roll）"
               className="text-[11px] font-mono px-1.5 py-0.5 rounded border border-god/30 text-god/80 hover:bg-god/10 transition-colors">
-              🎲 机械生成
+              机械生成
             </button>
-          </div>
+          </div>}
           {hasAttrs && (
             <div className="flex items-center gap-1.5 shrink-0">
               <span className="text-[11px] font-mono text-amber-300/80" title={showTrue ? '真实属性点：点「+」暂存、确认后消耗（每点真实+1）' : '属性点：点「+」暂存、确认后消耗（每点基础+1）'}>
@@ -1573,12 +1288,12 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
                 <div className="text-[11px] font-mono text-dim/50">{showTrue ? `真实${label}` : label}</div>
                 <div className="flex items-center justify-between gap-1">
                   {showTrue
-                    ? <span className="text-sm font-mono font-bold text-amber-300/90 ra-gold" title="真实属性 = 基础六维 + 真实属性点直加（四阶起六维即真实属性）">{npc.attrs ? bk.total + (realAttrs[key] ?? 0) : '—'}</span>
+                    ? <span className="text-sm font-mono font-bold text-amber-300/90 ra-gold" title="真实属性含直加、装备、技能与天赋，合计受阶位上限约束">{npc.attrs ? bk.total : '—'}</span>
                     : <button onClick={() => hasAttrs && setAttrPop(attrPop === key ? null : key)} title="点击查看属性构成"
                         className="text-sm font-mono font-bold text-slate-100 hover:text-god transition-colors text-left">
                         {npc.attrs ? bk.total : '—'}{bonus !== 0 && <span className={`ml-0.5 text-[11px] ${bonus > 0 ? 'text-emerald-400/70' : 'text-blood/70'}`}>({bonus > 0 ? '+' : ''}{bonus})</span>}
                       </button>}
-                  {hasAttrs && (
+                  {!preview && hasAttrs && (
                     <span className="flex items-center gap-1 shrink-0">
                       {allocatable && pendCount > 0 && <span className="text-[11px] font-mono text-emerald-400/90" title="待确认的加点">+{pendCount}</span>}
                       {allocatable && pendCount > 0 && <button onClick={() => unstage(key)} title="撤销一点待加点"
@@ -1637,7 +1352,7 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
           return (
             <div className="mt-2 rounded-lg border border-god/30 bg-void/50 px-3 py-2 text-[12px] font-mono space-y-1">
               <div className="flex items-center justify-between"><span className="text-god/80">{label} · 构成</span><button onClick={() => setDerivedPop(null)} className="text-dim/40 hover:text-blood">✕</button></div>
-              <div className="flex justify-between"><span className="text-dim/60">有效六维 + 等级</span><span className="text-slate-200">{derivedNoEq[k]}</span></div>
+              <div className="flex justify-between"><span className="text-dim/60">有效属性{realMult > 1 ? ' ×5' : ''} + 等级项</span><span className="text-slate-200">{derivedNoEq[k]}</span></div>
               {eq !== 0 && <div className="flex justify-between"><span className="text-dim/60">装备加成</span><span className="text-amber-300/80">{eq > 0 ? '+' : ''}{eq}</span></div>}
               <div className="flex justify-between border-t border-edge/40 pt-1"><span className="text-slate-300">合计</span><span className="text-slate-100 font-bold">{total}</span></div>
             </div>
@@ -1733,7 +1448,7 @@ function ItemsTab({ items, empty, showSlot, onClear, ownerId, ownerName, ownerGe
             title="把你（主角）储存空间里的物品转交给该角色"
             className="px-3 py-1.5 text-sm font-mono rounded-lg border border-god/40 text-god hover:bg-god/10 transition-colors"
           >
-            📥 从我的储存空间转入
+            从我的储存空间转入
           </button>
           {onClear && count > 0 && (
             <button
@@ -1743,7 +1458,7 @@ function ItemsTab({ items, empty, showSlot, onClear, ownerId, ownerName, ownerGe
                 confirm ? 'border-blood/60 text-blood bg-blood/10' : 'border-edge text-dim hover:border-blood/40 hover:text-blood'
               }`}
             >
-              {confirm ? `确认清空 ${count} 件？` : `🗑 清空储存空间 (${count})`}
+              {confirm ? `确认清空 ${count} 件？` : `清空储存空间 (${count})`}
             </button>
           )}
         </div>
@@ -1819,6 +1534,15 @@ function GiveItemPicker({ npcId, npcName, onClose, onGiven }: { npcId: string; n
   );
 }
 
+function EffectDetail({ text }: { text?: string }) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  return (
+    <div className="border-l-2 border-god/35 pl-2 text-[13px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+      <span className="mr-1.5 text-[12px] text-god">补充说明</span>{text}
+    </div>
+  );
+}
+
 function NpcItemCard({ it, showSlot, ownerId, ownerGender, onFlash }: { it: NonNullable<NpcRecord['items']>[number]; showSlot?: boolean; ownerId?: string; ownerGender?: string; onFlash?: (msg: string) => void }) {
   const num = (it.numeric ?? {}) as Record<string, any>;
   const statLines: string[] = Array.isArray(num.statLines) ? num.statLines : [];
@@ -1829,30 +1553,32 @@ function NpcItemCard({ it, showSlot, ownerId, ownerGender, onFlash }: { it: NonN
   const fileRef = useRef<HTMLInputElement>(null);
   const [gening, setGening] = useState(false);
   const [imgErr, setImgErr] = useState('');
+  const sameImage = () => {
+    const selected = ownerId && useNpc.getState().npcs[ownerId]?.items?.find(row => row.id === it.id);
+    return !!selected && selected.image === it.image;
+  };
   function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]; e.target.value = '';
     if (!file || !ownerId) return;
-    if (file.size > 3 * 1024 * 1024) { alert('图片请小于 3MB'); return; }
-    const reader = new FileReader();
-    reader.onload = async () => updateNpcItem(ownerId, it.id, { image: await shrinkDataUrl(String(reader.result), 768) });
-    reader.readAsDataURL(file);
+    uploadManualImage(file, sameImage, image => updateNpcItem(ownerId, it.id, { image }), setImgErr, 768);
   }
   async function handleGen() {
     if (!ownerId) return;
-    setGening(true); setImgErr('');
-    try {
+    return manualImageTask(setGening, setImgErr, sameImage, async current => {
       const service = effectiveEquipService(useImageGen.getState());
       // NAI/ComfyUI 等标签模型：把中文装备描述翻成英文 danbooru tags；自然语言模型用中文模板
       let prompt = '';
       if (isTagService(service)) {
         const desc = [it.name, it.category, it.gradeDesc, it.appearance, it.effect].filter(Boolean).join('，');
-        prompt = await genEquipTags(desc);
+        prompt = await genEquipTags(desc, current.signal);
+        if (!current()) return;
       }
       if (!prompt) prompt = buildEquipPrompt({ name: it.name, category: it.category, gradeDesc: it.gradeDesc, appearance: it.appearance, effect: it.effect, ownerGender });
-      const url = await generateImage(service, { prompt, negative: equipNegative, label: `生成装备图 ${it.name}` });
-      updateNpcItem(ownerId, it.id, { image: await shrinkDataUrl(url, 768) });
-    } catch (e: any) { setImgErr(e.message ?? '生成失败'); }
-    finally { setGening(false); }
+      const url = await generateImage(service, { prompt, negative: equipNegative, label: `生成装备图 ${it.name}`, signal: current.signal });
+      if (!current()) return;
+      const image = await shrinkDataUrl(url, 768);
+      if (current()) updateNpcItem(ownerId, it.id, { image });
+    });
   }
   return (
     <div className="rounded-lg border border-edge bg-panel/60 px-3 py-2 space-y-1">
@@ -1925,6 +1651,7 @@ function NpcItemCard({ it, showSlot, ownerId, ownerGender, onFlash }: { it: NonN
         </div>
       )}
       {it.effect && <div className="text-[13px] text-slate-300/80 leading-snug"><span className="text-god/50">效果·</span>{splitAffixEntries(it.effect).map((a, i) => <span key={i} className="block">{a}</span>)}</div>}
+      <EffectDetail text={it.effectDetail} />
       {statLines.length > 0 && <div className="text-[12px] font-mono text-sky-400/70">属性词条：{statLines.join(' / ')}</div>}
       {it.intro && <div className="text-[13px] text-dim/55 leading-relaxed italic border-l-2 border-edge/50 pl-2"><span className="not-italic text-god/40">简介·</span>{it.intro}</div>}
       <div className="text-[13px] leading-relaxed italic border-l-2 border-edge/50 pl-2">
@@ -1941,6 +1668,24 @@ function NpcItemCard({ it, showSlot, ownerId, ownerGender, onFlash }: { it: NonN
 }
 
 /* ────────── 技能（点击展开完整信息） ────────── */
+const skillUsage: Record<string, string> = {
+  utility: '功能', passive: '被动', heal: '治疗', guard: '防护', support: '辅助', attack: '攻击',
+};
+const skillTarget: Record<string, string> = {
+  enemy: '敌方单体', ally: '友方单体', allEnemy: '敌方群体', allAlly: '友方群体', self: '自身',
+};
+function AbilityStats({ rows }: { rows: [string, string | undefined][] }) {
+  const visible = rows.filter(([, value]) => !!value);
+  if (!visible.length) return null;
+  return <dl className="my-1.5 flex flex-wrap gap-y-1.5 rounded-md border border-edge/60 bg-void/40 py-1.5">
+    {visible.map(([label, value]) => <div key={label} className="min-w-0 flex-auto border-l border-edge/60 px-2.5 first:border-l-0">
+      <dt className="text-[11px] tracking-wider text-dim">{label}</dt>
+      <dd className={'text-[13px] font-medium tabular-nums [overflow-wrap:anywhere] ' +
+        (label === '伤害' ? 'text-gold' : label === '属性加成' ? 'text-god' : 'text-slate-200')}>{value}</dd>
+    </div>)}
+  </dl>;
+}
+
 function NpcSkillCard({ sk, charId, readOnly }: { sk: ReturnType<typeof useCharacters.getState>['characters'][string]['skills'][number]; charId: string; readOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -1953,34 +1698,33 @@ function NpcSkillCard({ sk, charId, readOnly }: { sk: ReturnType<typeof useChara
       <div className="flex items-center gap-2">
         <span className="text-sm font-semibold text-slate-100 truncate flex-1">{sk.name}</span>
         {el && el !== 'none' && <span className={`text-[12px] font-mono ${ELEMENT_CLS[el] ?? 'text-dim'}`}>{el}</span>}
-        <span className="text-[11px] text-dim/30 shrink-0">{open ? '收起▲' : '详情▼'}</span>
+        <span className="text-[11px] text-dim shrink-0">{open ? '收起▲' : '详情▼'}</span>
       </div>
       <div className="flex flex-wrap gap-1.5">
-        {sk.level && <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-god/30 text-god/60">{sk.level}</span>}
-        {sk.skillType && <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim/60">{sk.skillType}</span>}
+        {sk.level && <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-god/30 text-god">{sk.level}</span>}
+        {sk.skillType && <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim">{sk.skillType}</span>}
         <span className={`text-[12px] font-mono font-bold px-1.5 py-0.5 rounded border ${SKILL_TIER_CLS[normSkillTier(sk.rarity)] ?? 'border-edge text-dim'}`}>{normSkillTier(sk.rarity)}</span>
         {sk.layers && <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim/60">层数 {sk.layers}</span>}
-        {sk.cooldown && <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim/60">冷却 {sk.cooldown}</span>}
-        {sk.cost && <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim/60">消耗 {sk.cost}</span>}
       </div>
+      <AbilityStats rows={[
+        ['目标', sk.target || skillTarget[num.targetMode]], ['消耗', sk.cost], ['冷却', sk.cooldown],
+        ['伤害', sk.damage && asText(sk.damage)], ['属性加成', sk.attrBonus],
+      ]} />
       {sk.desc && <div className="text-[13px] text-dim/70 leading-relaxed"><span className="text-god/50">技能介绍·</span>{sk.desc}</div>}
       {open && (
         <div className="pt-1.5 border-t border-edge/40 space-y-1">
           {sk.effect && <div className="text-[13px] text-slate-300/80 leading-relaxed"><span className="text-god/50">效果·</span>{sk.effect}</div>}
-          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] font-mono text-dim/60">
-            {sk.target && <span>目标 {sk.target}</span>}
-            {sk.damage && <span className="text-blood/70">伤害 {asText(sk.damage)}</span>}
-            {sk.attrBonus && <span className="text-emerald-300/70">属性加成 {sk.attrBonus}</span>}
-          </div>
+          <EffectDetail text={sk.effectDetail} />
           {sk.tags && sk.tags.length > 0 && <div className="flex flex-wrap gap-1">{sk.tags.map((tg) => <span key={tg} className="text-[11px] font-mono px-1 py-0.5 bg-void border border-edge/50 text-dim/50 rounded">{tg}</span>)}</div>}
           {sk.layerEffects && <div className="text-[13px] text-dim/60 leading-relaxed whitespace-pre-wrap"><span className="text-god/40">层效果·</span>{sk.layerEffects}</div>}
           {sk.note && <div className="text-[12px] text-amber-200/60 italic leading-relaxed border-l-2 border-amber-700/40 pl-2">备注·{sk.note}</div>}
           {sk.layerProgress && <div className="text-[12px] font-mono text-dim/50">熟练进度：{sk.layerProgress}</div>}
           <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] font-mono text-sky-400/60">
             {num.rarityTier && <span>品阶 {num.rarityTier}</span>}
-            {num.grade != null && <span>g{num.grade}</span>}
-            {num.activeProfile && <span>{num.activeProfile}</span>}
-            {num.targetMode && <span>目标 {num.targetMode}{num.targetScope ? `/${num.targetScope}` : ''}{num.maxTargets ? `×${num.maxTargets}` : ''}</span>}
+            {num.grade != null && <span>强度档位 {num.grade}</span>}
+            {num.activeProfile && <span>{skillUsage[num.activeProfile] ?? num.activeProfile}</span>}
+            {num.maxTargets > 1 && <span>最多 {num.maxTargets} 个目标</span>}
+            {!sk.target && num.targetMode && !skillTarget[num.targetMode] && <span>目标 {num.targetMode}</span>}
             {num.cooldownProfile && <span>冷却档 {num.cooldownProfile}</span>}
             {num.mpCostMultiplier != null && <span>耗能×{num.mpCostMultiplier}</span>}
             {num.summonProfile?.count && <span>分身×{num.summonProfile.count}</span>}
@@ -2057,19 +1801,18 @@ function NpcTalentCard({ t, charId, readOnly }: { t: ReturnType<typeof useCharac
         <span className="text-[12px] font-mono font-bold opacity-80">{t.rarity}级</span>
         <span className="text-[11px] opacity-30 shrink-0">{open ? '▲' : '▼'}</span>
       </div>
+      <AbilityStats rows={[
+        ['等级', t.level], ['属性加成', t.attrBonus],
+        ['强度', num.intensity && num.intensity !== t.attrBonus ? asText(num.intensity) : undefined],
+      ]} />
       {t.desc && <div className="text-[13px] opacity-80 mt-1 leading-relaxed"><span className="opacity-50">天赋介绍·</span>{t.desc}</div>}
       {open && (
         <div className="pt-1.5 mt-1 border-t border-current/20 space-y-0.5">
           {t.effect && <div className="text-[13px] opacity-80 leading-relaxed"><span className="opacity-50">效果·</span>{t.effect}</div>}
-          {t.level && <div className="text-[12px] opacity-60">等级：{t.level}</div>}
-          {t.attrBonus && <div className="text-[12px] text-emerald-300/70">属性加成：{t.attrBonus}</div>}
+          <EffectDetail text={t.effectDetail} />
           {t.note && <div className="text-[12px] text-amber-200/60 italic leading-relaxed border-l-2 border-amber-700/40 pl-2">备注·{t.note}</div>}
           {t.source && <div className="text-[12px] opacity-60">觉醒方式：{t.source}</div>}
-          <div className="flex flex-wrap gap-x-3 text-[12px] font-mono opacity-50">
-            {num.profile && <span>领域 {num.profile}</span>}
-            {num.intensity && <span>强度 {num.intensity}</span>}
-            {num.rarity && <span>tier {num.rarity}</span>}
-          </div>
+          {num.profile && num.profile !== t.category && <div className="text-xs text-dim">领域 {num.profile}</div>}
           {!readOnly && (
           <div className="flex items-center justify-end gap-3 pt-0.5">
             <button onClick={(e) => { e.stopPropagation(); setEditing((v) => !v); }}
@@ -2152,49 +1895,6 @@ function RelationTab({ npc, list, onSelect }: { npc: NpcRecord; list: NpcRecord[
     </Section>
     )}
     </div>
-  );
-}
-
-/* ────────── 记忆（生平压缩 short/long）NPC/主角共用 ────────── */
-export function CharMemoryView({ charId }: { charId: string }) {
-  const mem = useCharacters((s) => s.characters[charId]?.memory);
-  const removeMemoryEntry = useCharacters((s) => s.removeMemoryEntry);
-  const short = mem?.shortTerm ?? [];
-  const long = mem?.longTerm ?? [];
-  if (short.length === 0 && long.length === 0) return null;
-  const row = (kind: 'short' | 'long', e: { time: string; location: string; content: string }, i: number) => (
-    <div key={i} className="rounded-lg bg-void/40 border border-edge/60 px-3 py-2 flex items-start gap-2">
-      <div className="flex-1 min-w-0">
-        {(e.time || e.location) && (
-          <div className="flex flex-wrap gap-2 text-[12px] font-mono text-dim/50 mb-0.5">
-            {e.time && <span>🕒 {e.time}</span>}
-            {e.location && <span>📍 {e.location}</span>}
-          </div>
-        )}
-        <div className="text-[14px] text-slate-300 leading-relaxed whitespace-pre-wrap">{e.content}</div>
-      </div>
-      <button
-        onClick={() => removeMemoryEntry(charId, kind, i)}
-        title="删除这条记忆"
-        className="shrink-0 text-[12px] font-mono text-blood/50 hover:text-blood transition-colors"
-      >删</button>
-    </div>
-  );
-  return (
-    <Section title="记忆" hint="生平压缩自动整理">
-      {short.length > 0 && (
-        <div className="space-y-1.5">
-          <div className="text-[12px] font-mono text-god/50">近期记忆 · {short.length}</div>
-          {short.map((e, i) => row('short', e, i))}
-        </div>
-      )}
-      {long.length > 0 && (
-        <div className="space-y-1.5 mt-3">
-          <div className="text-[12px] font-mono text-dim/50">长期记忆 · {long.length}</div>
-          {long.map((e, i) => row('long', e, i))}
-        </div>
-      )}
-    </Section>
   );
 }
 
@@ -2298,6 +1998,7 @@ function LifeStoryBox({ npc }: { npc: NpcRecord }) {
 
 /* ────────── 经历 ────────── */
 function HistoryTab({ npc }: { npc: NpcRecord }) {
+  const preview = useContext(NpcPreviewContext);
   const removeDeed = useNpc((s) => s.removeDeed);
   return (
     <div>
@@ -2313,7 +2014,7 @@ function HistoryTab({ npc }: { npc: NpcRecord }) {
       )}
       <Section title="经历时间线" hint="随剧情追加">
         <RefineBox npc={npc} />
-        <DeedTimeline log={npc.deedLog} legacy={npc.deeds} onRemove={(i) => removeDeed(npc.id, i)} />
+        <DeedTimeline log={npc.deedLog} legacy={npc.deeds} onRemove={preview ? undefined : (i) => removeDeed(npc.id, i)} />
       </Section>
       <CharMemoryView charId={npc.id} />
     </div>

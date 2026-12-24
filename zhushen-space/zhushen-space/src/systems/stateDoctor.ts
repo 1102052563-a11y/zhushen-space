@@ -1,10 +1,11 @@
+import { reportGenerationFailure } from './generationDiagnostics';
 /* 🩺 状态诊断（借鉴 story-oracle「诊断模式」思想·代码全自写——上游无 license，只借交互设计）
    玩家手动触发的「状态 ↔ 正文」对账：AI 读最近楼层正文 + 当前状态快照 → 按「补丁:/依据:」行协议输出
    <state> 行格式的保守补丁 → 前端白名单预检（applyOneUpdate 对未知键**静默跳过**，可用性只能这里把关）→
    玩家逐条勾选 → 包成 <state> 块走 applyStateUpdates 正规管道（点数只在世界结算发放等既有护栏全部生效）→
    撤销 = 应用前按 key 记录旧值生成逆补丁，走同一条管道回写。
    ⚠ 范围刻意窄：主角/在场 NPC 的 HP/EP/SAN、自定义资源条、货币、自定义变量——物品/NPC 档案/六维各有
-     演化+对账阶段，不归这里（白名单直接拒掉并说明去处）。story-oracle 的 AUTO 常驻刻意不借：
+     演化阶段，不归这里（白名单直接拒掉并说明去处）。story-oracle 的 AUTO 常驻刻意不借：
      本作演化流水线已每回合维护状态，常驻自动诊断会双写打架。
    UI：components/StateDoctorPanel.tsx（变量管理页底部）；提示词：promptRules.STATE_DOCTOR_RULE；接口：featureKey 'stateDoctor'。 */
 import { useGame } from '../store/gameStore';
@@ -76,7 +77,7 @@ export function describeDoctorKey(key: string): DoctorKeyInfo {
   }
   // 档案/物品类 → 指路去正确的工具
   if (/^(character|characters|npc|faction|cr|pr|loc|tm)\./.test(key)) return { ok: false, rejectReason: 'NPC/角色档案类不归诊断（用 ♻ 重算变量 → 主角/NPC）' };
-  if (/^(eq|uneq|item|ca|rc|outfit|穿搭)\./.test(key)) return { ok: false, rejectReason: '物品/装备/穿搭不归诊断（走物品对账或手动操作）' };
+  if (/^(eq|uneq|item|ca|rc|outfit|穿搭)\./.test(key)) return { ok: false, rejectReason: '物品/装备/穿搭不归诊断（走物品演化或手动操作）' };
   // 自定义变量（精确键）
   const def = useVariables.getState().variables.find((v) => v.key === key);
   if (def) return { ok: true, scope: '变量', current: String(def.value ?? '') };
@@ -230,12 +231,13 @@ export async function runStateDoctor(scopes: DoctorScopes, extra?: string): Prom
   const ctx = buildDoctorContext(scopes);
   const narrative = await loadRecentNarrative();
   if (!narrative.trim()) throw new Error('没有可对账的正文（先玩几个回合再来）');
-  const { content } = await apiChatFallback(chain, [
+  const { content, traceId } = await apiChatFallback(chain, [
     { role: 'system', content: getPrompt('STATE_DOCTOR_RULE', STATE_DOCTOR_RULE) },
     { role: 'user', content: `${ctx}\n\n【最近正文（对账依据）】\n${narrative}\n${extra?.trim() ? `\n【玩家附加要求】${extra.trim().slice(0, 300)}\n` : ''}\n请对照快照与正文，输出诊断补丁（或「无需修复」）：` },
-  ], { label: '状态诊断', timeoutMs: 180000, rawLang: true });
+  ], { promptTask: 'stateDoctor', label: '状态诊断', timeoutMs: 180000, rawLang: true });
   const rep = parseDoctorReply(String(content ?? ''));
   // 模型没按协议输出补丁行时：若通篇是「一致/没有问题」的意思，也当 clean 处理（原文透传给面板展示）
   if (!rep.patches.length && !rep.clean && /没有|不需要|一致|无误/.test(rep.raw)) return { ...rep, clean: true };
+  if (!rep.clean && !rep.patches.length) reportGenerationFailure({ traceId, reply: content, error: '未找到可识别的修复指令或一致性结论' });
   return rep;
 }

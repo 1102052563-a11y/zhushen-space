@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="100" viewBox="0 0 192 100" fill="none" stroke="#ffca67" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <path id="petal" d="M0-7Q-9-15 0-24Q9-15 0-7ZM0-13V-20" fill="#d84948" fill-opacity=".45"/>
+    <g id="rose"><use href="#petal" transform="rotate(0.00)"/>
+    <use href="#petal" transform="rotate(30.00)"/>
+    <use href="#petal" transform="rotate(60.00)"/>
+    <use href="#petal" transform="rotate(90.00)"/>
+    <use href="#petal" transform="rotate(120.00)"/>
+    <use href="#petal" transform="rotate(150.00)"/>
+    <use href="#petal" transform="rotate(180.00)"/>
+    <use href="#petal" transform="rotate(210.00)"/>
+    <use href="#petal" transform="rotate(240.00)"/>
+    <use href="#petal" transform="rotate(270.00)"/>
+    <use href="#petal" transform="rotate(300.00)"/>
+    <use href="#petal" transform="rotate(330.00)"/>
+      <circle r="5" fill="#ffbe4a"/><circle r="26" stroke-width="1.8"/>
+      <circle r="29" stroke-width="1.3" stroke-dasharray="1 4.06"/>
+    </g>
+    <path id="lancet" d="M0-32Q-8-35-9-45L0-58 9-45Q8-35 0-32ZM0-39V-55" fill="#cf4926" fill-opacity=".45"/>
+    <g id="light"><path d="M0-15C6-6 4-2 0-1Q-8-2 0-15Z" fill="#ffc650"/><path d="M-3 20V2H3V20M-5 5H5"/></g>
+  </defs>
+  <g opacity="1">
+    <g transform="translate(134 49)">
+      <use href="#lancet" transform="rotate(0.00)"/>
+    <use href="#lancet" transform="rotate(22.50)"/>
+    <use href="#lancet" transform="rotate(45.00)"/>
+    <use href="#lancet" transform="rotate(67.50)"/>
+    <use href="#lancet" transform="rotate(90.00)"/>
+    <use href="#lancet" transform="rotate(112.50)"/>
+    <use href="#lancet" transform="rotate(135.00)"/>
+    <use href="#lancet" transform="rotate(157.50)"/>
+    <use href="#lancet" transform="rotate(180.00)"/>
+    <use href="#lancet" transform="rotate(202.50)"/>
+    <use href="#lancet" transform="rotate(225.00)"/>
+    <use href="#lancet" transform="rotate(247.50)"/>
+    <use href="#lancet" transform="rotate(270.00)"/>
+    <use href="#lancet" transform="rotate(292.50)"/>
+    <use href="#lancet" transform="rotate(315.00)"/>
+    <use href="#lancet" transform="rotate(337.50)"/>
+      <circle r="46" stroke-width=".65"/><circle r="32" stroke-width="1.7"/><use href="#rose"/>
+      <path d="M0-26 4-4 20 0 4 4 0 30-4 4-20 0-4-4Z" stroke="#fff3ae" fill="#faac29"/>
+    </g>
+    <path d="M46 114V51Q45 9 117-12M52 112V51Q53 12 124-10M67 112V39L78 23V112M60 44 74 22 79 6M43 67H76M34 5V105M17 11V92" stroke-width="1.5"/>
+    <use href="#light" transform="translate(32 81) rotate(0) scale(1.23)"/>
+    <use href="#light" transform="translate(47 87) rotate(0) scale(1)"/>
+    <use href="#light" transform="translate(60 78) rotate(0) scale(1.29)"/>
+    <use href="#light" transform="translate(72 94) rotate(0) scale(0.79)"/>
+    <use href="#light" transform="translate(86 84) rotate(0) scale(1)"/>
+    <use href="#light" transform="translate(177 87) rotate(0) scale(1.6)"/>
+  </g>
+</svg>

@@ -541,7 +541,9 @@ export const useTeam = create<TeamState>()(
         boardSource: persisted?.boardSource === 'ai' ? 'ai' : 'auto',
         boardBusy: false, boardError: '',      // 生成中途关页/刷新 → 一律回落成「不忙」，免得卡在转圈
         dispatchActive: persisted?.dispatchActive ?? null,
-        dispatchHistory: persisted?.dispatchHistory ?? [],
+        // 自动档可能在战报生成期间写入。重载后原请求已经不存在，允许重新生成。
+        dispatchHistory: Array.isArray(persisted?.dispatchHistory) ? persisted.dispatchHistory.map((r: DispatchRecord) =>
+          r?.reportState === 'loading' ? { ...r, reportState: r.report ? 'ok' : 'none' } : r) : [],
         fatigue: persisted?.fatigue ?? {},
         injury: persisted?.injury ?? {},
       }),

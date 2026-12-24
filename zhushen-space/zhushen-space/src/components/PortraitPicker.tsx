@@ -46,13 +46,13 @@ export function PortraitLibraryModal({ open, onClose, onPick }: {
   if (!open) return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[300] bg-black/75 flex items-center justify-center p-4"
+    <div data-sheet-veil="" className="fixed inset-0 z-[300] bg-black/75 flex items-center justify-center p-4"
       onClick={(e) => { e.stopPropagation(); onClose(); }}>
-      <div className="bg-panel border border-edge rounded-xl w-full max-w-2xl max-h-[80dvh] overflow-auto p-4"
+      <div data-sheet="PortraitPicker" className="bg-panel border border-edge rounded-xl w-full max-w-2xl max-h-[80dvh] overflow-auto p-4"
         onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-sm font-semibold text-slate-200">肖像图库</span>
-          <button type="button" onClick={onClose} className="text-dim hover:text-blood text-sm px-1">✕</button>
+        <div data-sheet-head="" className="flex items-center justify-between mb-3">
+          <span data-sheet-title="" className="text-sm font-semibold text-slate-200">肖像图库</span>
+          <button data-sheet-close="" title="关闭" type="button" onClick={onClose} className="text-dim hover:text-blood text-sm px-1">✕</button>
         </div>
 
         {loading && <div className="text-dim text-sm py-10 text-center font-mono animate-pulse">加载中…</div>}

@@ -1,4 +1,4 @@
-//! 正文、Agent、后台对话、媒体与辅助服务分开排队。所有名额随任务释放，包括取消和断流。
+//! 正文、后台对话、媒体与辅助服务分开排队。所有名额随任务释放，包括取消和断流。
 use serde::Deserialize;
 use std::time::Duration;
 use tokio::{
@@ -10,7 +10,6 @@ use tokio::{
 #[serde(rename_all = "camelCase")]
 pub(super) enum Kind {
     Narrative,
-    Agent,
     Background,
     #[default]
     Auxiliary,
@@ -18,7 +17,6 @@ pub(super) enum Kind {
 
 pub(super) struct Scheduler {
     narrative: Semaphore,
-    agent: Semaphore,
     background: Semaphore,
     auxiliary: Semaphore,
     last_background: Mutex<Option<Instant>>,
@@ -28,7 +26,6 @@ impl Default for Scheduler {
     fn default() -> Self {
         Self {
             narrative: Semaphore::new(2),
-            agent: Semaphore::new(2),
             // 演化任务的用户并发上限在构建请求体前生效。这里再限制实际 HTTP 连接。
             background: Semaphore::new(32),
             auxiliary: Semaphore::new(4),
@@ -41,7 +38,6 @@ impl Scheduler {
     pub(super) async fn acquire(&self, kind: Kind, gap_ms: u32) -> SemaphorePermit<'_> {
         let lane = match kind {
             Kind::Narrative => &self.narrative,
-            Kind::Agent => &self.agent,
             Kind::Background => &self.background,
             Kind::Auxiliary => &self.auxiliary,
         };
@@ -88,9 +84,6 @@ mod tests {
         )
         .await
         .unwrap();
-        let _agent = timeout(Duration::from_secs(1), scheduler.acquire(Kind::Agent, 0))
-            .await
-            .unwrap();
         drop(occupied);
         assert_eq!(scheduler.auxiliary.available_permits(), 4);
     }

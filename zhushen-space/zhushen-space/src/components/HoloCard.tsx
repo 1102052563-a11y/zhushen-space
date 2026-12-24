@@ -1,10 +1,21 @@
-import { useRef, useId, useEffect, useMemo, type CSSProperties } from 'react';
+import { useRef, useId, useEffect, useMemo, useSyncExternalStore, type CSSProperties } from 'react';
 import {
   type HoloFoil, foilForGrade, foilForTier,
-  GRAIN_URI, GLIT_URI, shineCss, cardBg, frameSvg, artClass,
+  GRAIN_URI, GLIT_URI, shineCss, cardBg, frameSvg, artClass, holoMaterial, itemEtching,
 } from '../systems/holoFoils';
 import DepthParallax, { type DepthParallaxHandle } from './DepthParallax';
 import { useSettings } from '../store/settingsStore';
+
+import './HoloItem.css';
+
+const motion = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)');
+const reduced = () => !!(motion() || undefined)?.matches;
+const staticServer = () => true;
+function watchMotion(notify: () => void) {
+  const query = motion() || undefined;
+  query?.addEventListener?.('change', notify);
+  return () => query?.removeEventListener?.('change', notify);
+}
 
 export interface HoloCardProps {
   img?: string;             // 立绘（铺满整卡；缺省显示占位）
@@ -31,11 +42,12 @@ export default function HoloCard({
   img, name, badge, grade, tier, foil: foilProp, depthSrc,
   width = 220, height, nameSize, showName = true, power, rows, mode = 'hover', onClick, className, style,
 }: HoloCardProps) {
-  // useMemo 稳定 foil 引用：foilForGrade/Tier 每次都 new 一个对象，若不缓存，下方 useEffect 的依赖 [foil] 每次渲染都变
-  //   → 每次打字(App 重渲染带动本卡重渲染)都拆掉再挂上指针监听/重启 rAF 摇摆动画，是卡顿源之一。
-  const foil: HoloFoil = useMemo(() => foilProp ?? (grade ? foilForGrade(grade) : tier ? foilForTier(tier) : foilForGrade('白色')), [foilProp, grade, tier]);
+  const foil: HoloFoil = useMemo(() => foilProp ?? (grade ? foilForGrade(grade) : foilForTier(tier)), [foilProp, grade, tier]);
+  const material = holoMaterial(foil);
+  const reduceMotion = useSyncExternalStore(watchMotion, reduced, staticServer);
+  const frame = useId().replace(/[^a-z0-9]/gi, '');
+  const markup = useMemo(() => ({ __html: frameSvg(foil, frame) }), [foil, frame]);
   const w = width, h = height ?? Math.round(width * 7 / 5);
-  const uid = useId().replace(/[^a-z0-9]/gi, '');
   const fxOn = useSettings((s) => s.holoCardFx);
   const cardRef = useRef<HTMLDivElement>(null);
   const shineRef = useRef<HTMLDivElement>(null);
@@ -45,8 +57,10 @@ export default function HoloCard({
   const pxRef = useRef<DepthParallaxHandle>(null);
 
   const shine = shineCss(foil);
-  const baseShineOp = 0.2 + foil.rich * 0.03;
-  const autoSweep = foil.rich >= 2 && foil.pattern !== 'burst';
+  const baseShineOp = material ? .11 + material.weight * .002 : 0.2 + foil.rich * 0.03;
+  const glitter = material ? .02 + foil.rich * .026 : .14;
+  const sweep = !reduceMotion && mode !== 'static' && (material ? (foil.itemGrade ?? 0) >= 5 : foil.rich >= 2 && foil.pattern !== 'burst')
+    ? 'holoSweep ' + (material ? 8 - foil.rich * .68 : 4.4 - foil.rich * .5) + 's linear infinite' : 'none';
 
   useEffect(() => {
     const card = cardRef.current;
@@ -54,20 +68,30 @@ export default function HoloCard({
     const sh = shineRef.current, gl = glitRef.current, ga = glareRef.current, sp = specRef.current;
     const applyHolo = (lx: number, ly: number, mag: number) => {
       pxRef.current?.setOffset((lx - 50) / 50, (ly - 50) / 50);
-      if (sh) { sh.style.animation = 'none'; sh.style.backgroundPosition = `${lx}% ${ly}%`; sh.style.opacity = String(baseShineOp + mag * 0.32); }
-      if (gl) { gl.style.transform = `translate(${(lx - 50) * 0.4}px,${(ly - 50) * 0.4}px)`; gl.style.opacity = String(0.14 + mag * 0.4); }
+      if (sh) { sh.style.animation = 'none'; sh.style.backgroundPosition = `${lx}% ${ly}%`; sh.style.opacity = String(baseShineOp + mag * (material ? .2 : .32)); }
+      if (gl) { gl.style.transform = `translate(${(lx - 50) * 0.4}px,${(ly - 50) * 0.4}px)`; gl.style.opacity = String(glitter + mag * (material ? .17 : .4)); }
       if (ga) ga.style.background = `radial-gradient(circle at ${lx}% ${ly}%, rgba(255,250,235,.5), rgba(255,255,255,0) 46%)`;
       if (sp) { sp.style.backgroundPosition = `${100 - lx}% ${100 - ly}%`; sp.style.opacity = String(0.16 + mag * 0.28); }
     };
     const reset = () => {
       pxRef.current?.setOffset(0, 0);
-      if (sh) { sh.style.backgroundPosition = ''; sh.style.opacity = String(baseShineOp); sh.style.animation = autoSweep ? `holoSweep ${(4.4 - foil.rich * 0.5)}s linear infinite` : 'none'; }
-      if (gl) { gl.style.transform = ''; gl.style.opacity = '0.14'; }
+      if (sh) { sh.style.backgroundPosition = ''; sh.style.opacity = String(baseShineOp); sh.style.animation = sweep; }
+      if (gl) { gl.style.transform = ''; gl.style.opacity = String(glitter); }
       if (ga) ga.style.background = 'none';
       if (sp) { sp.style.backgroundPosition = ''; sp.style.opacity = '0.16'; }
     };
 
+    const clear = () => {
+      card.style.transition = '';
+      card.style.transform = '';
+      if (mode === 'drag') card.style.cursor = '';
+      reset();
+      // 旧 effect 的清理在 React 写完新样式后执行，切换「减弱动态」时不要恢复旧扫光。
+      if (sh) sh.style.animation = 'none';
+    };
     if (mode === 'hover') {
+      reset();
+      if (reduceMotion) return;
       const move = (e: PointerEvent) => {
         const r = card.getBoundingClientRect();
         const px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
@@ -79,11 +103,11 @@ export default function HoloCard({
       const leave = () => { card.style.transition = 'transform .5s ease-out'; card.style.transform = ''; reset(); };
       card.addEventListener('pointermove', move);
       card.addEventListener('pointerleave', leave);
-      return () => { card.removeEventListener('pointermove', move); card.removeEventListener('pointerleave', leave); };
+      return () => { card.removeEventListener('pointermove', move); card.removeEventListener('pointerleave', leave); clear(); };
     }
 
     // mode === 'drag'
-    const st = { rx: -4, ry: 10, drag: false, sx: 0, sy: 0, srx: 0, sry: 0, interacted: false };
+    const st = { rx: reduceMotion ? 0 : -4, ry: reduceMotion ? 0 : 10, drag: false, sx: 0, sy: 0, srx: 0, sry: 0, interacted: false };
     let raf = 0;
     const apply = () => {
       st.rx = Math.max(-72, Math.min(72, st.rx));
@@ -93,21 +117,23 @@ export default function HoloCard({
     };
     const sway = (t: number) => { if (st.interacted) return; st.rx = -4 + Math.sin(t / 1700) * 6; st.ry = 10 + Math.sin(t / 1300) * 13; apply(); raf = requestAnimationFrame(sway); };
     const tween = () => {
+      if (reduceMotion) { st.rx = st.ry = 0; apply(); return; }
       const s0 = st.rx, s1 = st.ry; let start: number | null = null;
-      const step = (t: number) => { if (start === null) start = t; const k = Math.min(1, (t - start) / 500); const e = 1 - Math.pow(1 - k, 3); st.rx = s0 + (-4 - s0) * e; st.ry = s1 + (10 - s1) * e; apply(); if (k < 1 && !st.drag) requestAnimationFrame(step); };
-      requestAnimationFrame(step);
+      const step = (t: number) => { if (start === null) start = t; const k = Math.min(1, (t - start) / 500); const e = 1 - Math.pow(1 - k, 3); st.rx = s0 + (-4 - s0) * e; st.ry = s1 + (10 - s1) * e; apply(); if (k < 1 && !st.drag) raf = requestAnimationFrame(step); };
+      raf = requestAnimationFrame(step);
     };
     const down = (e: PointerEvent) => { st.drag = true; st.interacted = true; cancelAnimationFrame(raf); st.sx = e.clientX; st.sy = e.clientY; st.srx = st.rx; st.sry = st.ry; card.style.transition = 'none'; card.style.cursor = 'grabbing'; try { card.setPointerCapture(e.pointerId); } catch { /* noop */ } };
     const move = (e: PointerEvent) => { if (!st.drag) return; st.ry = st.sry + (e.clientX - st.sx) * 0.42; st.rx = st.srx - (e.clientY - st.sy) * 0.42; apply(); };
     const up = () => { if (!st.drag) return; st.drag = false; card.style.cursor = 'grab'; tween(); };
     card.style.cursor = 'grab';
     apply();
-    raf = requestAnimationFrame(sway);
+    if (!reduceMotion) raf = requestAnimationFrame(sway);
     card.addEventListener('pointerdown', down);
     card.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
-    return () => { cancelAnimationFrame(raf); card.removeEventListener('pointerdown', down); card.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-  }, [mode, foil, autoSweep, baseShineOp, fxOn]);
+    card.addEventListener('lostpointercapture', up);
+    return () => { cancelAnimationFrame(raf); card.removeEventListener('pointerdown', down); card.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); card.removeEventListener('lostpointercapture', up); clear(); };
+  }, [mode, foil, sweep, baseShineOp, fxOn, glitter, material, reduceMotion]);
 
   // 特效总开关关闭：退回普通图片（无箔纸/卡框/旋转）
   if (!fxOn) {
@@ -123,15 +149,22 @@ export default function HoloCard({
 
   const layer: CSSProperties = { position: 'absolute', inset: 0, pointerEvents: 'none' };
   const chipStyle: CSSProperties = { fontFamily: 'var(--font-mono, monospace)', fontSize: Math.max(9, Math.round(w * 0.05)), fontWeight: 500, padding: '1px 8px', borderRadius: 6, background: 'rgba(10,6,14,.72)', color: foil.a1, border: `0.5px solid ${foil.a2}`, alignSelf: 'flex-start', whiteSpace: 'nowrap' };
+  const etching = itemEtching(foil);
   const tcg = !!(power || (rows && rows.length));
   return (
-    <div ref={cardRef} className={className}
+    <div ref={cardRef} className={className} data-holo-grade={foil.itemGrade} data-holo-material={material?.title}
       onClick={onClick}
       style={{
         position: 'relative', width: w, height: h, borderRadius: 16, overflow: 'hidden',
         transformStyle: 'preserve-3d', background: cardBg(foil), border: `2px solid ${foil.a2}`,
         boxShadow: foil.rich >= 3 ? `0 10px 24px rgba(0,0,0,.5), 0 0 16px ${foil.accent}55` : '0 10px 20px rgba(0,0,0,.45)',
-        transition: 'transform .3s ease-out', cursor: onClick ? 'zoom-in' : mode === 'drag' ? 'grab' : undefined,
+        ...(material && {
+          '--hi-tone':material.tone, '--hi-edge':material.edge,
+          border:'1px solid '+material.edge,
+          borderRadius:Math.max(9,Math.round(w*.068)),
+          boxShadow:'0 14px 35px #0406109e,0 0 '+(5+foil.rich*5)+'px '+material.tone+(foil.rich>=3?'59':'29'),
+        }),
+        transition: reduceMotion ? 'none' : 'transform .3s ease-out', cursor: onClick ? 'zoom-in' : mode === 'drag' ? 'grab' : undefined,
         touchAction: mode === 'drag' ? 'none' : undefined,   // 拖动旋转模式禁用触屏手势，否则手机上浏览器抢走手势只能转一点点
         ...style,
       }}>
@@ -141,12 +174,27 @@ export default function HoloCard({
         ? <img src={img} alt={name ?? ''} draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
         : <div style={{ ...layer, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: Math.round(w * 0.3), opacity: 0.16 }}>👤</div>}
       <div style={{ ...layer, backgroundImage: GRAIN_URI, backgroundSize: 'cover', mixBlendMode: 'soft-light', opacity: 0.16 }} />
-      <div ref={shineRef} style={{ ...layer, mixBlendMode: 'overlay', backgroundImage: shine.backgroundImage, backgroundSize: shine.backgroundSize, filter: 'contrast(1.1) saturate(1.35)', opacity: baseShineOp, animation: autoSweep ? `holoSweep ${(4.4 - foil.rich * 0.5)}s linear infinite` : undefined }} />
-      <div ref={glitRef} style={{ position: 'absolute', inset: '-14%', width: '128%', height: '128%', pointerEvents: 'none', backgroundImage: GLIT_URI, backgroundSize: 'cover', mixBlendMode: 'color-dodge', opacity: 0.14 }} />
-      <div style={layer} dangerouslySetInnerHTML={{ __html: frameSvg(foil, uid) }} />
+      {etching && <div className="hi-engraving" style={{ ...layer, backgroundImage:etching,
+        backgroundSize: Math.round(w * .11), opacity:.1 + foil.rich*.048 }}/>}
+      <div ref={shineRef} style={{ ...layer, mixBlendMode: 'overlay', backgroundImage: shine.backgroundImage, backgroundSize: shine.backgroundSize, filter: 'contrast(1.1) saturate(1.35)', opacity: baseShineOp, animation: sweep }} />
+      <div ref={glitRef} style={{ position: 'absolute', inset: '-14%', width: '128%', height: '128%', pointerEvents: 'none', backgroundImage: GLIT_URI, backgroundSize: 'cover', mixBlendMode: 'color-dodge', opacity: glitter }} />
+      {!material && <div style={layer} dangerouslySetInnerHTML={markup} />}
       <div ref={glareRef} style={{ ...layer, mixBlendMode: 'overlay' }} />
       <div ref={specRef} style={{ ...layer, mixBlendMode: 'soft-light', backgroundImage: 'linear-gradient(102deg,transparent 38%,rgba(255,250,235,.5) 48%,rgba(255,250,235,.08) 53%,transparent 68%)', backgroundSize: '250% 250%', opacity: 0.16 }} />
-      {!tcg && showName && name && (
+      {material && <>
+        {(showName && name || tcg || badge) && <div className="hi-plaque">
+          <div className="hi-id">
+            {badge && <span>{badge}</span>}
+            {power && <span>{power.label} {power.value}</span>}
+          </div>
+          {showName && name && <strong title={name} style={{ fontSize:nameSize }}>{name}</strong>}
+          {rows && !!rows.length && w>=158 && <div className="hi-lines">
+            {rows.map((r,i)=><span key={i}>{r.label} <b>{r.value}</b></span>)}
+          </div>}
+        </div>}
+        <div style={layer} dangerouslySetInnerHTML={markup} />
+      </>}
+      {!material && !tcg && showName && name && (
         <>
           <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: '42%', pointerEvents: 'none', background: 'linear-gradient(transparent, rgba(6,8,16,.72))' }} />
           <div style={{ position: 'absolute', left: 6, right: 6, bottom: badge ? 16 : 9, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3, pointerEvents: 'none' }}>
@@ -155,7 +203,7 @@ export default function HoloCard({
           </div>
         </>
       )}
-      {tcg && (
+      {!material && tcg && (
         <>
           <div style={{ position: 'absolute', top: 0, left: 0, right: 0, height: '32%', pointerEvents: 'none', background: 'linear-gradient(rgba(3,5,11,.92), rgba(3,5,11,.4) 52%, transparent)' }} />
           <div style={{ position: 'absolute', top: 6, left: 8, right: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6, pointerEvents: 'none' }}>

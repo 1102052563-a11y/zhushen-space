@@ -1,7 +1,10 @@
+import QuickShelf from './QuickShelf';
 import { useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useItems, gradeBadgeClass, gradeNameClass, asText, type InventoryItem } from '../store/itemStore';
-import { ItemDetailModal, CAT_ICON } from './BackpackModal';
+import { SLOT_DEFS } from '../systems/equipSlots';
+import { ForgeIcon } from './ForgeKit';
+import { DeferredItemDetail } from './DeferredItemDetail';
 import { useHoloViewer } from '../store/holoViewerStore';
 
 /* 叙事区左上角「主角装备」浮窗，与右上角「在场人物」左右对称：
@@ -15,24 +18,13 @@ export default function PlayerEquipPanel() {
   // 只订阅已穿戴的那几件：AI 新建战利品/改数量/加消耗品都会换掉整个 items 数组，
   // 订阅整表的话这些跟装备无关的写入每次都白重渲这个常驻浮窗。
   const equipped = useItems(useShallow((s) => s.items.filter((it) => it.equipped)));
-  const [collapsed, setCollapsed] = useState(false);
   const [detailItem, setDetailItem] = useState<InventoryItem | null>(null);
 
   if (equipped.length === 0) return null;
 
   return (
-    <div className="absolute top-3 left-3 z-30 w-[200px] select-none">
-      <div className="rounded-xl border border-edge/70 bg-void/85 backdrop-blur-sm shadow-[0_4px_24px_rgba(0,0,0,0.5)] overflow-hidden">
-        <button
-          onClick={() => setCollapsed((c) => !c)}
-          className="w-full flex items-center gap-1.5 px-2.5 py-1.5 border-b border-edge/60 bg-panel/80 hover:bg-panel transition-colors"
-        >
-          <span className="text-[12px]">⚔</span>
-          <span className="text-[12px] font-mono text-dim/80 flex-1 text-left">主角装备</span>
-          <span className="text-[11px] font-mono text-amber-300/70">{equipped.length}</span>
-          <span className="text-[10px] text-dim/50">{collapsed ? '▸' : '▾'}</span>
-        </button>
-        {!collapsed && (
+    <>
+      <QuickShelf icon="shield" name="主角装备" count={equipped.length}>
           <div
             className="overflow-y-auto p-1.5 space-y-1.5 onscene-scroll"
             style={{ maxHeight: MAX_VISIBLE * (CARD_H + 6) + 6 }}
@@ -41,11 +33,9 @@ export default function PlayerEquipPanel() {
               <EquipCard key={it.id} item={it} onOpen={() => setDetailItem(it)} />
             ))}
           </div>
-        )}
-      </div>
-
-      {detailItem && <ItemDetailModal item={detailItem} onClose={() => setDetailItem(null)} />}
-    </div>
+      </QuickShelf>
+      {detailItem && <DeferredItemDetail item={detailItem} onClose={() => setDetailItem(null)} />}
+    </>
   );
 }
 
@@ -61,11 +51,11 @@ function EquipCard({ item, onOpen }: { item: InventoryItem; onOpen: () => void }
     reader.onload = () => updateItem(item.id, { image: String(reader.result) });
     reader.readAsDataURL(file);
   }
-  const slotLabel = (item.equipSlot ?? '').split(':').slice(0, 2).join(':');
+  const slotLabel = SLOT_DEFS.find(slot => slot.key === item.equipSlot)?.label ?? item.equipSlot;
   return (
     <div
-      onClick={onOpen}
-      className="group flex gap-2 p-1.5 rounded-lg border border-edge/60 bg-panel/70 hover:border-god/40 hover:bg-god/5 transition-colors cursor-pointer"
+      onClick={onOpen} onKeyDown={e => { if (e.target === e.currentTarget && e.key === 'Enter') e.currentTarget.click(); }} tabIndex={0}
+      className="forge-worn-item group flex gap-2 p-1.5 rounded-lg border border-edge/60 bg-panel/70 hover:border-god/40 hover:bg-god/5 transition-colors cursor-pointer"
       style={{ height: CARD_H }}
       title="点击查看/卸下"
     >
@@ -75,11 +65,11 @@ function EquipCard({ item, onOpen }: { item: InventoryItem; onOpen: () => void }
               onClick={(e) => { e.stopPropagation(); useHoloViewer.getState().showItem(item); }}
               title="点击查看大图"
               className="w-full h-full object-cover cursor-zoom-in" />
-          : <div className="w-full h-full flex items-center justify-center text-xl text-dim/30">{CAT_ICON[item.category] ?? '⚔'}</div>}
+          : <div className="w-full h-full flex items-center justify-center text-xl text-dim/30"><ForgeIcon slot={item.equipSlot} id="equip" /></div>}
         <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
         <button
           onClick={(e) => { e.stopPropagation(); fileRef.current?.click(); }}
-          className="absolute bottom-0 inset-x-0 py-px text-[9px] font-mono bg-black/60 text-dim/70 opacity-0 group-hover:opacity-100 hover:text-god transition-opacity"
+          className="absolute bottom-0 inset-x-0 py-px text-[11px] bg-black/80 text-slate-100 opacity-0 group-hover:opacity-100 hover:text-god transition-opacity"
           title="上传图片"
         >{item.image ? '换图' : '图'}</button>
       </div>

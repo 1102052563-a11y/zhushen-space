@@ -1,9 +1,23 @@
+import { defaultStoryConfig, type StoryConfig } from '../systems/storyMemory/types';
+import { readStoryConfig } from '../systems/storyMemory/migration';
 import { create } from 'zustand';
+import { evolutionLimit } from '../systems/evolutionSchedule';
+import { readMvuContext, type MvuContextOptions } from '../systems/mvu/contextOptions';
+import { currentSettings } from '../systems/retiredConfig';
 import { persist } from 'zustand/middleware';
 import { debouncedStorage } from '../systems/compressedStorage';   // 合并写盘：settings 块大（正则库/预设/词典），改一个开关也全量 stringify+写盘
-import { importEmbeddedAgentAssets } from '../systems/agent/agentAssets';   // TT 预设内嵌 Agent 资产（skill/子代理）导入（仅依赖 agentSkillStore·无环）
 import { setUserDict } from '../i18n/userDict';
 import { requestModels } from '../systems/requestModels';
+import type { PromptMode } from '../systems/promptBudget';
+import type { PromptProfile } from '../systems/modelPrompts';
+
+export function readPromptProfile(value: unknown): PromptProfile {
+  return value === 'gemini' || value === 'deepseek' || value === 'off' ? value : 'auto';
+}
+
+function readPromptMode(mode: unknown): PromptMode {
+  return mode === 'fast' || mode === 'immersive' || mode === 'original' ? mode : 'balanced';
+}
 
 // position: 0=角色前 1=角色后 2=作者注释上 3=作者注释下 4=主提示前 5=主提示后
 export interface WorldBookEntry {
@@ -12,17 +26,18 @@ export interface WorldBookEntry {
   keysecondary: string[];
   comment: string;
   content: string;
-  constant: boolean;   // 绿灯：关键词触发
-  selective: boolean;  // 蓝灯：常驻，始终插入
+  constant: boolean;   // 常驻，始终插入
+  selective: boolean;  // 非常驻时按关键词触发
   enabled: boolean;
   order: number;       // 插入排序权重
   position: number;    // 插入位置
   depth?: number;      // @D 深度注入（position===4 时）：插到对话历史倒数第 N 层
   role?: number;       // @D 注入身份：0=system 1=user 2=assistant
+  scanDepth?: number;  // 关键词扫描最近 N 楼（含当次输入）。未指定则沿用原扫描范围。
   userEdited?: boolean;   // 玩家改过此条（仅内置书用）：内置更新时不覆盖它；若内置又改了同条→冲突询问
   baseSig?: string;       // 首次改动时捕获的「内置原文签名」：3方合并判断内置是否又更新过此条（避免误报冲突）
   userAdded?: boolean;    // 玩家在内置书里新增的条目：内置更新时始终保留
-  activeWhen?: string;    // 🎯 激活条件（可选·<if cond> 语法：var:/cell:/seed:/random: + &,|!()）：非空且求值为否→本回合视同禁用（在 constant/关键词判定之上再加一道门）
+  activeWhen?: string;    // 🎯 激活条件（可选·<if cond> 语法：var:、|、!、括号）：非空且求值为否→本回合视同禁用（在 constant/关键词判定之上再加一道门）
 }
 
 export interface WorldBook {
@@ -41,6 +56,21 @@ export interface WorldbookConflict {
   bookId: string; bookName: string; uid: number; comment: string;
   freshEntry: WorldBookEntry;   // 内置最新版
   userEntry: WorldBookEntry;    // 玩家当前版
+}
+
+export interface MvuBreakOptions {
+  strategy: 'builtin' | 'current' | 'other' | 'off';
+  presetId: string;
+  randomHeader: boolean;
+}
+
+function readMvuBreak(value?: Partial<MvuBreakOptions> | null): MvuBreakOptions {
+  const strategy = value?.strategy;
+  return {
+    strategy: strategy === 'off' || strategy === 'current' || strategy === 'other' ? strategy : 'builtin',
+    presetId: typeof value?.presetId === 'string' ? value.presetId : '',
+    randomHeader: value?.randomHeader !== false,
+  };
 }
 
 export interface ApiConfig {
@@ -77,28 +107,18 @@ export interface ApiRouteProfile {
 export function endpointToConfig(e: ApiEndpoint): ApiConfig {
   return { baseUrl: e.baseUrl, apiKey: e.apiKey, modelId: e.modelId, temperature: e.temperature, maxTokens: e.maxTokens, topP: e.topP, ...(e.omitParams?.length ? { omitParams: e.omitParams } : {}), ...(e.reasoningEffort ? { reasoningEffort: e.reasoningEffort } : {}), ...(e.protocol && e.protocol !== 'openai' ? { protocol: e.protocol } : {}) };
 }
+/** 设置页与实际请求共用同一套优先级和启用条件。 */
+export function activeApiRoute(s: Pick<SettingsState, 'apiLibrary' | 'apiRoutes'>, key: string): ApiEndpoint[] {
+  const ids = s.apiRoutes?.[key] ?? [];
+  return ids
+    .map((id) => s.apiLibrary.find((e) => e.id === id))
+    .filter((e): e is ApiEndpoint => !!e && e.enabled && !!e.baseUrl && !!e.apiKey);
+}
 /** 解析某功能的接口调用链（按优先级，上=先调用，失败 fallback）。
  *  路由有启用接口 → 返回该链；否则回退到传入的 legacy 单配置。 */
 export function resolveApiChain(key: string, legacy: ApiConfig): ApiConfig[] {
-  const s = useSettings.getState();
-  const ids = s.apiRoutes?.[key] ?? [];
-  const chain = ids
-    .map((id) => s.apiLibrary.find((e) => e.id === id))
-    .filter((e): e is ApiEndpoint => !!e && e.enabled && !!e.baseUrl && !!e.apiKey)
-    .map(endpointToConfig);
+  const chain = activeApiRoute(useSettings.getState(), key).map(endpointToConfig);
   return chain.length ? chain : [legacy];
-}
-
-/** Agent 正文模式·预设解析：按 agentNarrative.presetName 找预设（玩家改过的非 builtin 同名版优先，
- *  与 resolveActivePreset 的「玩家副本优先」口径一致）。未配置/找不到 → null（＝跟随当前正文预设）。 */
-export function resolveAgentPreset(): TextGenPreset | null {
-  const s = useSettings.getState();
-  const nm = (s.agentNarrative?.presetName || '').trim();
-  if (!nm) return null;
-  const list = s.textPresets ?? [];
-  return list.find((p) => p.name === nm && !(p as { builtin?: boolean }).builtin)
-    ?? list.find((p) => p.name === nm)
-    ?? null;
 }
 
 // SillyTavern 正则脚本（兼容 ST 导出格式）
@@ -132,6 +152,7 @@ export interface STPromptEntry {
   marker: boolean;
   injection_position?: number;
   injection_depth?: number;
+  injection_order?: number;
 }
 
 // 导入后的完整预设（兼容 ST prompt_manager 格式）
@@ -166,7 +187,7 @@ function extractRegexFromPreset(data: any): RegexScript[] {
   return parseRegexArr(raw);
 }
 
-function parseSTPreset(data: any, fileName: string, id: string, stOrderFaithful = false): TextGenPreset {
+function parseSTPreset(data: any, fileName: string, id: string): TextGenPreset {
   const name = data.name ?? data.preset_name ?? fileName ?? '未命名预设';
   const regexScripts = extractRegexFromPreset(data);
 
@@ -193,32 +214,9 @@ function parseSTPreset(data: any, fileName: string, id: string, stOrderFaithful 
       marker:            Boolean(p.marker),
       injection_position: p.injection_position,
       injection_depth:   p.injection_depth,
+      injection_order:   p.injection_order,
     });
 
-    if (stOrderFaithful && orderArr.length) {
-      // 忠实 ST 语义（**仅显式指定时**，当前只用于两枚 Agent 内置预设的补种）：条目按 order 序拼装、
-      // 启用以 order 为准、不在 order 的库存条目保留但禁用（ST 里它们本就不进 montage）。
-      // ⚠ 不能作为默认：本作社区预设生态多年按「库序 + 库存条目缺省启用」的旧行为调教，
-      //   默认忠实化会让玩家重导旧预设后条目顺序/启用集突变 → 正文格式崩（2026-08-02 玩家实测回归，已回退默认）。
-      const lib = new Map<string, any>();
-      for (const p of data.prompts) { const k = keyOf(p); if (k && !lib.has(k)) lib.set(k, p); }
-      const entries: STPromptEntry[] = [];
-      const seen = new Set<string>();
-      for (const o of orderArr) {
-        const k = String(o.identifier ?? '');
-        const p = lib.get(k);
-        if (!p || seen.has(k)) continue;
-        seen.add(k);
-        entries.push(toEntry(p, o.enabled !== false));
-      }
-      for (const p of data.prompts) {
-        const k = keyOf(p);
-        if (!k || seen.has(k)) { if (!k) entries.push(toEntry(p, false)); continue; }
-        seen.add(k);
-        entries.push(toEntry(p, false));
-      }
-      return { id, name, entries, regexScripts, ...extractGenParams(data) };
-    }
     // 默认（生态兼容·与历史行为一致）：prompts 库序拼装；在 order 里的按 order 启用状态，
     // 不在 order 里的按条目自带 enabled（缺省启用）。
     const enabledMap = new Map(orderArr.map((o) => [String(o.identifier ?? ''), o.enabled !== false]));
@@ -241,6 +239,7 @@ function parseSTPreset(data: any, fileName: string, id: string, stOrderFaithful 
       marker:             Boolean(p.marker),
       injection_position: p.injection_position,
       injection_depth:    p.injection_depth,
+      injection_order:    p.injection_order,
     }));
     return { id, name, entries, regexScripts, ...extractGenParams(data) };
   }
@@ -286,52 +285,6 @@ export interface WorldDetailInjectConfig {
   outlineFull: boolean;                   // 细纲(规划层)是否拿完整档案（含未来阶段+隐藏剧情）；关=细纲也用分层节选
 }
 
-export interface NarrativeMemConfig {
-  enabled: boolean;                // 启用叙事记忆（关键词召回）
-  recentFullTextCount: number;     // 最近正文全文保留条数（0-10）
-  distantKeywordThreshold: number; // 远层记忆标题关键词阈值（0-5000；超过此名次只留标题）
-  recallTopK: number;              // 关键词召回 Top-K
-  recallMinScore: number;          // 召回最低命中分
-  requestTimeout: number;          // 单次 LLM 请求超时（秒）
-  llmMode: boolean;                // 用 LLM 做发送前查询改写 + 回复后事实抽取
-  compileModelId: string;          // 发送前整理模型（空=用 nmApi.modelId）
-  ingestModelId: string;           // 回复后写入模型（空=用 nmApi.modelId）
-  // ── 结构化档案召回（把主角/在场NPC的完整档案+技能+装备注入正文）──
-  structEnabled: boolean;          // 启用结构化档案召回
-  structApiSelect: boolean;        // 用 API 判定注入哪些结构化条目(NPC)：开则按"用户输入+最近正文"调一次 API 选 NPC；关则本地排序(在场/好感)兜底
-  structMaxNpcs: number;           // 注入的 NPC 数量上限（主角必含、不占此额度）
-  structMaxSkills: number;         // 主角注入的技能数量上限
-  structMaxItems: number;          // 主角注入的装备数量上限（材料/消耗品全显示、其它不注入）
-  structMaxNpcSkills: number;      // 每个 NPC 注入的技能上限（0=全量）——治"NPC 几十个技能满装备撑爆上下文"；超出的仅列名称
-  structMaxNpcTalents: number;     // 每个 NPC 注入的天赋上限（0=全量）；超出的仅列名称
-  structMaxNpcItems: number;       // 每个 NPC 注入的物品/装备上限（0=全量）；超出的仅列名称
-  structMaxSubProfs: number;       // 主角注入的副职业数量上限
-  structMaxFactions: number;       // 注入的当前世界势力数量上限
-}
-
-/* 向量召回（语义记忆）——与关键词叙事记忆并行的另一套召回引擎，自带 embedding 端点。
-   启用后接管召回（优先于关键词叙事记忆）：把长期记忆条目随时 embed → 每回合 embed 当前情境 → cosine topK 注入，无 LLM 调用。 */
-export interface VecMemConfig {
-  enabled: boolean;            // 启用向量召回（开则接管召回，优先于关键词叙事记忆）
-  apiBase: string;             // embedding 接口地址（OpenAI 兼容 /embeddings）
-  apiKey: string;
-  model: string;               // embedding 模型（如 bge-m3 / text-embedding-3-small）
-  topK: number;                // cosine 召回条数（rerank 关时=最终注入条数；开时=精排后取几条）
-  threshold: number;           // 最低相似度（0~1）
-  recentFullTextCount: number; // 最近正文全文保留条数
-  maxItems: number;            // 索引的记忆条目上限（与事实 FIFO 解耦，可放大）
-  factsOnly?: boolean;         // 只召回长期事实：小结/大结/世界大事都不进池（默认关=全都进）
-  chronicleRecall?: boolean;   // 纪要召回（借鉴 ACU 交火模式）：编年史行并进召回池（含已压实行）。缺省=开；显式 false 才关
-
-  // ── rerank 精排（可选·默认关）：余弦粗召回一批 → 交叉编码器 rerank 精排 → 取 topK，比纯余弦更准 ──
-  rerankEnabled?: boolean;     // 启用 rerank 精排（需配下面接口）
-  rerankBase?: string;         // rerank 接口地址（Cohere/Jina/SiliconFlow 兼容 /rerank）
-  rerankKey?: string;
-  rerankModel?: string;        // rerank 模型（如 BAAI/bge-reranker-v2-m3）
-  rerankCandidates?: number;   // 精排前的余弦候选宽度（默认 40；喂给精排的料）
-  rerankThreshold?: number;    // 精排后最低相关分（0~1，默认 0=不筛）
-}
-
 export type NarrativePov = 'off' | 'first' | 'second' | 'third';  // 叙事人称：off=跟随预设（不干预）
 
 // 界面语言（仅影响 UI chrome，AI 正文不变）：zh-Hans=简体(源码原样) / zh-Hant=繁體(OpenCC 运行时转换) / en=英文(人工词库) / vi=越南语(人工本地化词库)
@@ -342,8 +295,6 @@ interface SettingsState {
   historyLimit: number;   // 0 = 不限制；> 0 = 仅显示/发送最近 N 条消息
   autoSaveEnabled: boolean;   // 自动存档总开关（关 = 每回合不自动存，需手动「新建/覆盖存档」；省内存/防大档撑爆）
   autoSaveEvery: number;      // 每 N 回合自动存一次（1=每回合；调大=减少自动存频率与体积压力）
-  branchCapture: boolean;     // 🌿 分支树：⟳重新生成/↩回退 前自动把「被丢弃那条时间线」存成可回收支线（缺省=开；关=弃稿照旧直接丢，省存储）
-  setBranchCapture: (v: boolean) => void;
   disableEnterSend: boolean;  // 禁用回车发送（防误触）：开启后输入框回车不再发送，只能点发送按钮
   setDisableEnterSend: (v: boolean) => void;
   showNewlineButton: boolean;  // 是否在正文输入框旁显示「↵ 换行键」（Shift+Enter 始终可换行，不受此开关影响）
@@ -354,9 +305,6 @@ interface SettingsState {
   setAudio: (patch: Partial<{ enabled: boolean; volume: number; ambient: boolean; ambientVolume: number; music: boolean; musicVolume: number; musicShuffle: boolean; musicConsent: '' | 'granted'; musicCategory: string; musicPos: { x: number; y: number } | null }>) => void;
   allowAutoEquip: boolean;  // 是否允许 AI 自动装备主角拾取/生成的装备（关闭=仅能在装备面板手动穿戴）
   setAllowAutoEquip: (v: boolean) => void;
-  // ACU 表格数据库·填表调度：enabled=总开关（关则不再每回合注入填表规则+剧情表·AI 不维护表）；everyN=每 N 回合才填一次（1=每回合·默认）；only=只维护这些剧情表(uid: chronicle/progress/foreshadowing/pacts·空=全部)
-  tableFill: { enabled: boolean; everyN: number; only: string[] };
-  setTableFill: (patch: Partial<{ enabled: boolean; everyN: number; only: string[] }>) => void;
   // ⏩ 推进预设（多条推进语·⏩ 用选中那条·空则回退 PLOT_ADVANCE_DIRECTIVE）+ 循环自动推进（连推 maxLoops 拍·每拍间隔 delayMs·用户手动发送即中断）
   advancePresets: { name: string; text: string }[];
   advanceSelected: number;
@@ -369,11 +317,11 @@ interface SettingsState {
   customOpening: string;  // 自定义开场白模板（角色创建确认后自动发送；含 ${...} 占位符，空=用内置默认）
   reading: { fontSize: number; letterSpacing: number; lineHeight: number; paraSpacing: number; fontFamily: 'default' | 'kai' | 'song'; dialogueHl: boolean; innerDim: boolean; codexHl: boolean; codexWiki: boolean };  // 正文阅读排版：字号/字间距/行距/段落间距(em)/字体 + 对话高亮(dialogueHl)/心理·旁白弱化(innerDim)/关键词悬浮图鉴(codexHl，缺省=开)/图鉴并入轮回wiki人物(codexWiki，缺省=关·含原著剧透)；默认 17/0/1.8/0.45/default/开/开/开/关
   setReading: (patch: Partial<{ fontSize: number; letterSpacing: number; lineHeight: number; paraSpacing: number; fontFamily: 'default' | 'kai' | 'song'; dialogueHl: boolean; innerDim: boolean; codexHl: boolean; codexWiki: boolean }>) => void;
-  storyStrip: { on: boolean; quest: boolean; thread: boolean; time: boolean; almanac: boolean; map: boolean };   // 楼层信息条（components/StoryStrip）：贴在最新正文末尾的扁条，五段=世界时间·天气 / 任务 / 伏笔 / 历(未来七天) / 位置(小地图)，点某段就地展开。纯只读展示：不调 API、不写 store、不注入 AI；全段关掉即整条不出现
-  setStoryStrip: (patch: Partial<{ on: boolean; quest: boolean; thread: boolean; time: boolean; almanac: boolean; map: boolean }>) => void;
+  storyStrip: { on: boolean; quest: boolean; thread: boolean; time: boolean; almanac: boolean };   // 楼层信息条（components/StoryStrip）：贴在最新正文末尾的扁条，四段=世界时间·天气 / 任务 / 伏笔 / 历(未来七天)，点某段就地展开。纯只读展示：不调 API、不写 store、不注入 AI；全段关掉即整条不出现
+  setStoryStrip: (patch: Partial<{ on: boolean; quest: boolean; thread: boolean; time: boolean; almanac: boolean }>) => void;
   inlineComm: { on: boolean; everyN: number };   // 📨 NPC主动来讯（借鉴Abstract外置手机·意图两阶段）：正文尾可附<通讯>意图块→私信链路二次生成落 DmPanel；everyN=至少隔几回合才允许再来一条（注入侧冷却，不注入 AI 就发不了）
   setInlineComm: (patch: Partial<{ on: boolean; everyN: number }>) => void;
-  uiTheme: string;  // 主题配色（整体界面色+文字色）key，见 systems/uiThemes.ts（default/solarized-light/gruvbox-light/nord/dracula…）
+  uiTheme: string;  // 主题配色（整体界面色+文字色）key，见 systems/uiThemes.ts（paradise 跟随所属乐园，paradise-* 固定外观，其余使用普通配色）
   setUiTheme: (v: string) => void;
   appearance: 'classic' | 'eyecare' | 'warm';  // 外观护眼色调（叠加在主题之上的暖光滤镜）：classic=关 / eyecare=柔光护眼 / warm=夜读暖光；全局固定层，pointer-events:none
   setAppearance: (v: 'classic' | 'eyecare' | 'warm') => void;
@@ -435,11 +383,9 @@ interface SettingsState {
   deleteApiRouteProfile: (id: string) => void;
   setApiThrottle: (patch: Partial<{ maxConcurrent: number; minGapMs: number }>) => void;
   setPhaseSched: (key: string, patch: Partial<{ every: number; read: number }>) => void;
-  narrativeMemory: NarrativeMemConfig;
+  storyConfig: StoryConfig;
   worldDetailInject: WorldDetailInjectConfig;   // 世界详情注入（世界详情库 → 正文的分层注入引擎；UI 在 变量管理）
   setWorldDetailInject: (patch: Partial<WorldDetailInjectConfig>) => void;
-  vectorMemory: VecMemConfig;       // 向量召回（与关键词叙事记忆并行的另一套引擎）
-  setVectorMemory: (patch: Partial<VecMemConfig>) => void;
   nmApi: ApiConfig;
   nmUseSharedApi: boolean;
   nmAvailableModels: string[];
@@ -452,12 +398,23 @@ interface SettingsState {
   modelsLoading: boolean;
   modelsError: string;
   systemPrompt: string;
+  promptProfile: PromptProfile;     // 全局模型提示词适配，auto 按每次实际使用的模型选择
   worldBooks: WorldBook[];
 
   // 正文生成模块
   textApi: ApiConfig;
   textUseSharedApi: boolean;
+  mvuApi: ApiConfig;
+  mvuBreak: MvuBreakOptions;
+  mvuContext: MvuContextOptions;
+  mvuUseSharedApi: boolean;  // 包括正文路由。关闭时使用 MVU 自己的路由或单独配置。
+  mvuSeparate: boolean;      // 正文之后单独请求变量。默认同一次生成，避免额外调用。
   textStream: boolean;
+  smartEvolution: boolean;
+  evolutionCallLimit: number;
+  setEvolutionCallLimit: (n: number) => void;
+  setSmartEvolution: (enabled: boolean) => void;
+  narrativePromptMode: PromptMode;   // 普通正文的输入预算，独立于预设篇幅和模型输出参数
   skipNarrativeThinking: boolean;   // 正文末尾预填充 </think>，让思考模型跳过原生思维链直接出正文（提速·省 token）
   forceNarrativeThinking: boolean;  // 正文末尾预填充 <think>，以 assistant 预填充强制模型从思维链开写（根治「正文思维链时有时无」·与 skip 互斥）
   // ── 酒馆美化适配（渲染层·参考 SillyTavern）──
@@ -467,10 +424,10 @@ interface SettingsState {
   renderVars: boolean;              // 🧩 渲染期变量（默认关）：楼层显示时把 {{getvar::名}}/${名}/<if var> 就地替换成当前值（仅显示层·原文不改·systems/renderVars.ts）
   renderHtmlSandbox: boolean;       // 前端卡：正文里 ```html 代码块/完整 HTML 文档渲染成 sandbox iframe（脚本可跑·与宿主完全隔离）；默认关
   plotGuidance: boolean;            // 剧情指导：正文生成前先跑一次"剧情优化建议"调用 → 像叙事回忆一样注入主正文（仅一次正文生成·受指导）
-  planningReview: boolean;          // 正文前审核窗：剧情指导/数据库推进的产出先弹窗给玩家编辑确认，再写正文（细纲本就有弹窗）
+  planningReview: boolean;          // 正文前审核窗：剧情指导的产出先弹窗给玩家编辑确认，再写正文（细纲本就有弹窗）
   guidancePrompt: string;           // 剧情指导自定义提示词（留空=用内置 PLOT_GUIDANCE_RULE）
   choicesPrompt: string;            // 剧情选项自定义提示词·**完全覆盖**（留空=用内置 PLOT_CHOICES_RULE；填了则整段替换掉内置的选项规则）
-  // 细纲：正文生成前先跑一次「细纲师」（信息注入与正文一致·独立API·A2：不带正文预设只发 OUTLINE_GEN_RULE）→ 弹窗给玩家编辑 → 确认后作为「必须遵循」深注入正文。与剧情指导/数据库推进三选一互斥（UI 侧强制）。
+  // 细纲：正文生成前先跑一次「细纲师」（信息注入与正文一致·独立API·A2：不带正文预设只发 OUTLINE_GEN_RULE）→ 弹窗给玩家编辑 → 确认后作为「必须遵循」深注入正文。与剧情指导互斥（UI 侧强制）。
   outlineEnabled: boolean;
   outlinePrompt: string;            // 细纲生成自定义提示词·**完全覆盖**（留空=用内置 OUTLINE_GEN_RULE；填了则整段替换掉内置的人设/COT/格式）
   outlineBias: string;              // 细纲「创作偏好/倾向」·**追加**（追加在内置提示词后·只改"写什么/往哪偏/侧重什么"·不动内置格式/层级/字段）
@@ -478,15 +435,9 @@ interface SettingsState {
   outlineApi: ApiConfig;            // 细纲独立 API（outlineUseSharedApi=false 时用；否则复用正文/共享 API，或配 'outline' 路由）
   outlineUseSharedApi: boolean;
   preludePrompt: string;            // 玩家常驻「前置提示词」：每回合注入正文最深处(紧贴输入前)，玩家可编辑；留空=不注入
-  // Agent 正文模式（仿 TauriTavern·独立于 legacy 的另一种正文生成，见 docs/AGENT_MODE_PLAN.md）：
-  //   模型带工具循环产稿（查档案/搜历史/打草稿）→ commit 成楼层 → finish；终态后走既有 <state> 解析/演化。
-  //   API 完全独立：默认用 agentApi / 'agent' 路由；useTextApi=true 才复用正文 API。关闭时这里的 API 绝不会被调用。
-  agentNarrative: import('../systems/agent/agentTypes').AgentNarrativeSettings;
-  agentApi: ApiConfig;              // Agent 模式独立 API（agentNarrative.useTextApi=false 时用；'agent' 路由优先）
-  agentProfiles: import('../systems/agent/agentTypes').AgentProfileSnapshot[];   // P2·配置档案（命名快照：cfg+独立API+路由；一键应用）
-  // 角色立场简报：给「正文前的规划调用」（细纲 / 数据库推进）额外喂一份**只含人格**的瘦档案（性格/四轴/原则/口癖/关系/动机），
+  // 角色立场简报：给「正文前的规划调用」（细纲）额外喂一份**只含人格**的瘦档案（性格/四轴/原则/口癖/关系/动机），
   //   让它按人设排演本回合各角色的反应，再随规划产物一起注入正文（治配角同质化/OOC/谄媚）。
-  //   只在细纲或数据库推进开启时生效（两者本就与剧情指导三选一），**不新增任何 API 调用**。见 systems/castBrief.ts
+  //   只在细纲开启时生效，**不新增任何 API 调用**。见 systems/castBrief.ts
   castBrief: boolean;
   castBriefMax: number;             // 最多喂几位候选角色（默认 6；人多字段少，总开销低于 2 张全量 NPC 卡）
   // 🫀 逐角色心流独白（借鉴 SoulLink·默认关）：发送时对排序前 N 位**在场**角色各发一次独立小调用（每人只见自己的瘦档案→信息盲区物理隔离），
@@ -508,6 +459,7 @@ interface SettingsState {
   setApi: (patch: Partial<ApiConfig>) => void;
   fetchModels: () => Promise<void>;
   setSystemPrompt: (prompt: string) => void;
+  setPromptProfile: (profile: PromptProfile) => void;
   importWorldBook: (raw: string, fileName?: string, builtin?: boolean, builtinKey?: string) => { ok: boolean; message: string };
   toggleWorldBook: (id: string) => void;
   removeWorldBook: (id: string) => void;
@@ -521,7 +473,13 @@ interface SettingsState {
   // 正文生成操作
   setTextApi: (patch: Partial<ApiConfig>) => void;
   setTextUseSharedApi: (v: boolean) => void;
+  setMvuApi: (patch: Partial<ApiConfig>) => void;
+  setMvuBreak: (patch: Partial<MvuBreakOptions>) => void;
+  setMvuContext: (patch: Partial<MvuContextOptions>) => void;
+  setMvuUseSharedApi: (v: boolean) => void;
+  setMvuSeparate: (v: boolean) => void;
   setTextStream: (v: boolean) => void;
+  setNarrativePromptMode: (mode: PromptMode) => void;
   setSkipNarrativeThinking: (v: boolean) => void;
   setForceNarrativeThinking: (v: boolean) => void;
   setThinkDisplay: (v: 'hidden' | 'fold' | 'open') => void;
@@ -539,11 +497,6 @@ interface SettingsState {
   setOutlineWordTarget: (v: number) => void;
   setOutlineApi: (patch: Partial<ApiConfig>) => void;
   setOutlineUseSharedApi: (v: boolean) => void;
-  setAgentNarrative: (patch: Partial<import('../systems/agent/agentTypes').AgentNarrativeSettings>) => void;
-  setAgentApi: (patch: Partial<ApiConfig>) => void;
-  saveAgentProfile: (name: string, id?: string) => string;   // 抓当前 agentNarrative(去 enabled)+agentApi+agent/agentReview 路由 → 存/覆盖档案，返回 id
-  applyAgentProfile: (id: string) => void;                   // 应用档案（不改 enabled 开关）
-  deleteAgentProfile: (id: string) => void;
   setPreludePrompt: (v: string) => void;
   setCastBrief: (v: boolean) => void;
   setCastBriefMax: (v: number) => void;
@@ -562,7 +515,7 @@ interface SettingsState {
   reconcileBuiltinTextWorldBook: (raw: string, name: string, key: string) => WorldbookConflict[];   // 内置更新·3方合并·返回冲突
   setWorldbookConflicts: (list: WorldbookConflict[]) => void;
   resolveWorldbookConflict: (bookId: string, uid: number, choice: 'fresh' | 'mine') => void;
-  importTextPreset: (raw: string, fileName?: string, builtin?: boolean, activate?: boolean, stOrderFaithful?: boolean) => { ok: boolean; message: string };
+  importTextPreset: (raw: string, fileName?: string, builtin?: boolean, activate?: boolean) => { ok: boolean; message: string };
   removeTextPreset: (id: string) => void;
   renameTextPreset: (id: string, name: string) => void;
   updateTextPreset: (id: string, patch: Partial<TextGenPreset>) => void;
@@ -579,7 +532,7 @@ interface SettingsState {
   setAutoSaveEnabled: (v: boolean) => void;
   setAutoSaveEvery: (n: number) => void;
   setCustomOpening: (s: string) => void;
-  setNarrativeMemory: (patch: Partial<NarrativeMemConfig>) => void;
+  setStoryConfig: (patch: Partial<StoryConfig>) => void;
   setNmApi: (patch: Partial<ApiConfig>) => void;
   setNmUseSharedApi: (v: boolean) => void;
   fetchNmModels: () => Promise<void>;
@@ -618,10 +571,13 @@ function toStringArray(v: any): string[] {
 
 // 内置条目「内容签名」：任一实质字段变化即签名变化。用于 3 方合并判断某内置条目是否被更新过。
 export function sigOfEntry(e: WorldBookEntry): string {
-  return [e.content, (e.key || []).join(''), (e.keysecondary || []).join(''), e.comment, e.constant, e.selective, e.enabled, e.order, e.position, e.depth ?? '', e.role ?? '', ...(e.activeWhen ? [e.activeWhen] : [])].join('');
+  return [e.content, (e.key || []).join(''), (e.keysecondary || []).join(''), e.comment, e.constant, e.selective, e.enabled, e.order, e.position, e.depth ?? '', e.role ?? '', ...(e.activeWhen ? [e.activeWhen] : []), ...(e.scanDepth != null ? ['scanDepth', e.scanDepth] : [])].join('');
 }
 
 function parseEntry(e: any, i: number): WorldBookEntry {
+  const depth = e.depth ?? e.extensions?.depth;
+  const role = e.role ?? e.extensions?.role;
+  const scanDepth = e.scanDepth ?? e.scan_depth ?? e.extensions?.scan_depth ?? e.extensions?.scanDepth;
   return {
     uid: e.uid ?? e.id ?? i,
     key: toStringArray(e.key ?? e.keys ?? e.primary_keywords),
@@ -635,7 +591,11 @@ function parseEntry(e: any, i: number): WorldBookEntry {
     order: typeof e.order === 'number' ? e.order
          : typeof e.insertion_order === 'number' ? e.insertion_order
          : 100,
-    position: typeof e.position === 'number' ? e.position : 0,
+    position: typeof e.position === 'number' ? e.position
+      : typeof e.extensions?.position === 'number' ? e.extensions.position : 0,
+    ...(Number.isSafeInteger(depth) && depth >= 0 ? { depth } : {}),
+    ...(role === 0 || role === 1 || role === 2 ? { role } : {}),
+    ...(Number.isSafeInteger(scanDepth) && scanDepth >= 0 ? { scanDepth } : {}),
     // 自家扩展字段（ST 导入无此字段=undefined；自家导出→再导入要保住）
     ...(typeof e.activeWhen === 'string' && e.activeWhen.trim() ? { activeWhen: e.activeWhen } : {}),
   };
@@ -808,7 +768,7 @@ function builtinFanjiqi(): RegexScript {
 type SetFn = (partial: Partial<SettingsState> | ((s: SettingsState) => Partial<SettingsState>)) => void;
 
 /* 编辑内置正文预设/世界书即「转为用户副本」：清掉 builtin 标记（保留 builtinKey 以便逐本判重）。
-   内置项每次启动从 public/presets 重载且不写入 IndexedDB（见 App.loadBuiltinDefaults / wbDb 镜像的 !builtin 过滤），
+   内置项每次启动从 public/presets 重载且不写入 IndexedDB（见 systems/builtinPresets 和 wbDb 的 !builtin 过滤），
    若不转正，用户的任何改动刷新后都会被默认覆盖丢失。改完即非 builtin → 纳入 IndexedDB 持久化、刷新保留。 */
 function forkIfBuiltin<T extends { builtin?: boolean }>(x: T): T {
   return x.builtin ? { ...x, builtin: false } : x;
@@ -878,19 +838,35 @@ function buildRegexOps(set: SetFn) {
   };
 }
 
+type SettingsLibrary = Pick<SettingsState, 'worldBooks' | 'textWorldBooks' | 'textPresets'>;
+// 旧版设置升级本身就可能触发写盘。只保留从旧设置中读到的三个字段，直到独立资料库确认可用。
+let legacyLibrary: Partial<SettingsLibrary> | undefined;
+function settingsFromStorage(value: unknown) {
+  if (!value || typeof value !== 'object') return {};
+  const clean = currentSettings(value);
+  const { worldBooks, textWorldBooks, textPresets } = clean as Partial<SettingsLibrary>;
+  if (worldBooks?.length || textWorldBooks?.length || textPresets?.length) {
+    legacyLibrary = { worldBooks, textWorldBooks, textPresets };
+  }
+  return clean;
+}
+
+export function restoreSettingsLibrary(data: SettingsLibrary) {
+  legacyLibrary = undefined;
+  useSettings.setState(data);
+}
+
 export const useSettings = create<SettingsState>()(
   persist(
     (set, get): SettingsState => ({
       // 综合设置
       historyLimit: 3,   // 默认仅显示/发送最近 3 条楼层（0=不限制）
       autoSaveEnabled: true,
-      branchCapture: true,
       autoSaveEvery: 1,
       disableEnterSend: false,
       showNewlineButton: true,
       weatherFx: true,
       audio: { enabled: true, volume: 0.7, ambient: true, ambientVolume: 0.4, music: true, musicVolume: 0.5, musicShuffle: false, musicConsent: '', musicCategory: '', musicPos: null },
-      tableFill: { enabled: true, everyN: 1, only: [] },   // 默认：每回合填全部剧情表（＝原行为·不破老档）
       advancePresets: [],   // 空=⏩ 回退内置 PLOT_ADVANCE_DIRECTIVE；可在设置里加「激进/缝合怪」等
       advanceSelected: 0,
       autoAdvance: { maxLoops: 3, delayMs: 1500 },
@@ -898,7 +874,7 @@ export const useSettings = create<SettingsState>()(
       allowAutoEquipNpc: true,
       customOpening: '',
       reading: { fontSize: 17, letterSpacing: 0, lineHeight: 1.8, paraSpacing: 0.45, fontFamily: 'default', dialogueHl: true, innerDim: true, codexHl: true, codexWiki: false },
-      storyStrip: { on: true, quest: true, thread: true, time: true, almanac: true, map: true },
+      storyStrip: { on: true, quest: true, thread: true, time: true, almanac: true },
       inlineComm: { on: true, everyN: 3 },
       uiTheme: 'default',
       appearance: 'classic',
@@ -928,9 +904,8 @@ export const useSettings = create<SettingsState>()(
       apiRouteProfiles: [],
       apiThrottle: { maxConcurrent: 3, minGapMs: 250 },
       phaseSched: {},
-      narrativeMemory: { enabled: false, recentFullTextCount: 5, distantKeywordThreshold: 200, recallTopK: 6, recallMinScore: 1, requestTimeout: 90, llmMode: false, compileModelId: '', ingestModelId: '', structEnabled: true, structApiSelect: false, structMaxNpcs: 2, structMaxSkills: 3, structMaxItems: 2, structMaxNpcSkills: 8, structMaxNpcTalents: 8, structMaxNpcItems: 8, structMaxSubProfs: 4, structMaxFactions: 4 },
+      storyConfig: { ...defaultStoryConfig },
       worldDetailInject: { mode: 'layered', budget: 'standard', outlineFull: true },
-      vectorMemory: { enabled: false, apiBase: 'https://api.siliconflow.cn/v1', apiKey: '', model: 'Pro/BAAI/bge-m3', topK: 6, threshold: 0.3, recentFullTextCount: 5, maxItems: 1000, factsOnly: false, rerankEnabled: false, rerankBase: 'https://api.siliconflow.cn/v1', rerankKey: '', rerankModel: 'BAAI/bge-reranker-v2-m3', rerankCandidates: 40, rerankThreshold: 0 },
       nmApi: { ...DEFAULT_API },
       nmUseSharedApi: true,
       nmAvailableModels: [],
@@ -943,12 +918,23 @@ export const useSettings = create<SettingsState>()(
       modelsLoading: false,
       modelsError: '',
       systemPrompt: '',
+      promptProfile: 'auto',
       worldBooks: [],
 
       // 正文生成
       textApi: { ...DEFAULT_API },
       textUseSharedApi: true,
+      mvuApi: { ...DEFAULT_API },
+      mvuBreak: readMvuBreak(),
+      mvuContext: readMvuContext(),
+      mvuUseSharedApi: true,
+      mvuSeparate: false,
       textStream: true,
+      smartEvolution: true,
+      evolutionCallLimit: 0,
+      setEvolutionCallLimit: n => set({ evolutionCallLimit: evolutionLimit(n) }),
+      setSmartEvolution: enabled => set({ smartEvolution: enabled }),
+      narrativePromptMode: 'balanced',
       skipNarrativeThinking: false,
       forceNarrativeThinking: true,   // 默认开：预填 <think> 强制每回合出思维链（流式期间自动隐藏思考、只显示正文）；端点若拒绝 assistant 结尾可在设置关掉
       thinkDisplay: 'fold',           // 默认折叠块展示（对齐酒馆 Reasoning 体验）；旧档无此字段=同默认
@@ -967,9 +953,6 @@ export const useSettings = create<SettingsState>()(
       outlineApi: { ...DEFAULT_API },
       outlineUseSharedApi: true,
       preludePrompt: '',
-      agentNarrative: { enabled: false, protocol: 'auto', maxRounds: 16, maxToolCalls: 40, toolToggles: { dice_roll: false }, useTextApi: false, reviewerEnabled: false, reviewerPasses: 1, initialHistoryMsgs: -1 },
-      agentApi: { ...DEFAULT_API },
-      agentProfiles: [],
       castBrief: true,      // 默认开：只在细纲/推进已开时才生效，且不新增 API 调用，纯提升配角人格保真度
       castBriefMax: 6,
       mindflowEnabled: false,   // 默认关：每回合新增 N 次小调用，玩家显式开启才花钱
@@ -987,13 +970,11 @@ export const useSettings = create<SettingsState>()(
       // ── 综合设置操作 ──
       setHistoryLimit: (n) => set({ historyLimit: Math.max(0, n) }),
       setAutoSaveEnabled: (v) => set({ autoSaveEnabled: v }),
-      setBranchCapture: (v) => set({ branchCapture: v }),
       setAutoSaveEvery: (n) => set({ autoSaveEvery: Math.max(1, Math.floor(n) || 1) }),
       setDisableEnterSend: (v) => set({ disableEnterSend: v }),
       setShowNewlineButton: (v) => set({ showNewlineButton: v }),
       setWeatherFx: (v) => set({ weatherFx: v }),
       setAudio: (patch) => set((s) => ({ audio: { ...s.audio, ...patch } })),
-      setTableFill: (patch) => set((s) => ({ tableFill: { ...(s.tableFill ?? { enabled: true, everyN: 1, only: [] }), ...patch } })),
       setAdvancePresets: (v) => set({ advancePresets: v }),
       setAdvanceSelected: (i) => set({ advanceSelected: i }),
       setAutoAdvance: (patch) => set((s) => ({ autoAdvance: { ...(s.autoAdvance ?? { maxLoops: 3, delayMs: 1500 }), ...patch } })),
@@ -1093,9 +1074,8 @@ export const useSettings = create<SettingsState>()(
       deleteApiRouteProfile: (id) => set((s) => ({ apiRouteProfiles: (s.apiRouteProfiles ?? []).filter((x) => x.id !== id) })),
       setApiThrottle: (patch) => set((s) => ({ apiThrottle: { ...s.apiThrottle, ...patch } })),
       setPhaseSched: (key, patch) => set((s) => ({ phaseSched: { ...s.phaseSched, [key]: { ...(s.phaseSched?.[key] ?? { every: 1, read: 1 }), ...patch } } })),
-      setNarrativeMemory: (patch) => set((s) => ({ narrativeMemory: { ...s.narrativeMemory, ...patch } })),
+      setStoryConfig: (patch) => set((s) => ({ storyConfig: readStoryConfig({ ...s.storyConfig, ...patch }) })),
       setWorldDetailInject: (patch) => set((s) => ({ worldDetailInject: { ...s.worldDetailInject, ...patch } })),
-      setVectorMemory: (patch) => set((s) => ({ vectorMemory: { ...s.vectorMemory, ...patch } })),
       setNmApi: (patch) => set((s) => ({ nmApi: { ...s.nmApi, ...patch } })),
       setNmUseSharedApi: (v) => set({ nmUseSharedApi: v }),
       fetchNmModels: async () => {
@@ -1137,6 +1117,7 @@ export const useSettings = create<SettingsState>()(
       },
 
       setSystemPrompt: (prompt) => set({ systemPrompt: prompt }),
+      setPromptProfile: profile => set({ promptProfile: readPromptProfile(profile) }),
 
       importWorldBook: (raw, fileName = '', builtin = false, builtinKey?: string) => {
         try {
@@ -1144,10 +1125,11 @@ export const useSettings = create<SettingsState>()(
           let replaced = false;
           set((s) => {
             const idx = s.worldBooks.findIndex((b) => b.name === name);
-            if (idx >= 0) {   // 同名已存在 → 原地覆盖条目（保留 id/启用/内置标记），不再新增，避免重复堆叠
+            if (idx >= 0) {   // 手动导入同名书保留 id 与启用状态，转为会持久化的个人副本。
               replaced = true;
               const next = s.worldBooks.slice();
-              next[idx] = { ...next[idx], name, entries };
+              const updated = { ...next[idx], name, entries };
+              next[idx] = builtin ? updated : forkIfBuiltin(updated);
               return { worldBooks: next };
             }
             return { worldBooks: [...s.worldBooks, { id: `wb_${Date.now()}`, name, entries, enabled: true, createdAt: Date.now(), builtin, builtinKey }] };
@@ -1185,7 +1167,13 @@ export const useSettings = create<SettingsState>()(
       // ── 正文生成操作 ──
       setTextApi: (patch) => set((s) => ({ textApi: { ...s.textApi, ...patch } })),
       setTextUseSharedApi: (v) => set({ textUseSharedApi: v }),
+      setMvuApi: (patch) => set(s => ({ mvuApi: { ...s.mvuApi, ...patch } })),
+      setMvuBreak: patch => set(s => ({ mvuBreak: readMvuBreak({ ...s.mvuBreak, ...patch }) })),
+      setMvuContext: patch => set(s => ({ mvuContext: readMvuContext({ ...s.mvuContext, ...patch }) })),
+      setMvuUseSharedApi: mvuUseSharedApi => set({ mvuUseSharedApi }),
+      setMvuSeparate: mvuSeparate => set({ mvuSeparate }),
       setTextStream: (v) => set({ textStream: v }),
+      setNarrativePromptMode: (mode) => set({ narrativePromptMode: readPromptMode(mode) }),
       // skip 与 force 互斥：开一个自动关另一个（两者都在正文末尾预填充 assistant，语义相反）
       setSkipNarrativeThinking: (v) => set(v ? { skipNarrativeThinking: true, forceNarrativeThinking: false } : { skipNarrativeThinking: false }),
       setForceNarrativeThinking: (v) => set(v ? { forceNarrativeThinking: true, skipNarrativeThinking: false } : { forceNarrativeThinking: false }),
@@ -1204,27 +1192,6 @@ export const useSettings = create<SettingsState>()(
       setOutlineWordTarget: (v) => set({ outlineWordTarget: Math.max(0, Math.round(v || 0)) }),
       setOutlineApi: (patch) => set((s) => ({ outlineApi: { ...s.outlineApi, ...patch } })),
       setOutlineUseSharedApi: (v) => set({ outlineUseSharedApi: v }),
-      setAgentNarrative: (patch) => set((s) => ({ agentNarrative: { ...s.agentNarrative, ...patch } })),
-      setAgentApi: (patch) => set((s) => ({ agentApi: { ...s.agentApi, ...patch } })),
-      saveAgentProfile: (name, id) => {
-        const pid = id || `agp_${Date.now().toString(36)}_${Math.floor(Math.random() * 1e4).toString(36)}`;
-        set((s) => {
-          const { enabled: _e, ...cfg } = s.agentNarrative;
-          const snap = { id: pid, name: (name || '').trim() || '未命名档案', cfg, api: { ...s.agentApi }, routeIds: [...(s.apiRoutes?.agent ?? [])], reviewRouteIds: [...(s.apiRoutes?.agentReview ?? [])] };
-          return { agentProfiles: [...(s.agentProfiles ?? []).filter((p) => p.id !== pid), snap] };
-        });
-        return pid;
-      },
-      applyAgentProfile: (pid) => set((s) => {
-        const p = (s.agentProfiles ?? []).find((x) => x.id === pid);
-        if (!p) return {};
-        return {
-          agentNarrative: { ...s.agentNarrative, ...p.cfg, enabled: s.agentNarrative.enabled },   // 应用档案不改变开关
-          ...(p.api ? { agentApi: { ...s.agentApi, ...p.api } } : {}),
-          apiRoutes: { ...s.apiRoutes, ...(p.routeIds ? { agent: p.routeIds } : {}), ...(p.reviewRouteIds ? { agentReview: p.reviewRouteIds } : {}) },
-        };
-      }),
-      deleteAgentProfile: (pid) => set((s) => ({ agentProfiles: (s.agentProfiles ?? []).filter((x) => x.id !== pid) })),
       setPreludePrompt: (v) => set({ preludePrompt: v }),
       setCastBrief: (v) => set({ castBrief: v }),
       setCastBriefMax: (v) => set({ castBriefMax: Math.min(12, Math.max(1, Math.round(v || 6))) }),
@@ -1341,18 +1308,16 @@ export const useSettings = create<SettingsState>()(
         return { textWorldBooks: books, worldbookConflicts: s.worldbookConflicts.filter((x) => !(x.bookId === bookId && x.uid === uid)) };
       }),
 
-      importTextPreset: (raw, fileName = '', builtin = false, activate = true, stOrderFaithful = false) => {
+      importTextPreset: (raw, fileName = '', builtin = false, activate = true) => {
         try {
           const data = JSON.parse(raw);
           const id = `preset_${Date.now()}`;
-          const parsed = parseSTPreset(data, fileName, id, stOrderFaithful);
+          const parsed = parseSTPreset(data, fileName, id);
           // 内置预设用「稳定 id」(builtin:<名>)：每次启动补种都得到同一 id，用户激活后 activeTextPresetId
           // 跨刷新不再失配（旧版用 Date.now() 每次都换 id → 激活态对不上 → 预设静默不注入，722 词符裸奔）。
           const finalId = builtin ? `builtin:${parsed.name}` : parsed.id;
           const preset = { ...parsed, id: finalId };
           set((s) => ({ textPresets: [...s.textPresets, { ...preset, builtin }], activeTextPresetId: activate ? preset.id : s.activeTextPresetId }));
-          // TauriTavern 预设内嵌 Agent 资产（extensions.tauritavern：skill 包/子代理档案/作者指令）→ 异步导入资产库（失败不影响预设本身）
-          try { void importEmbeddedAgentAssets(data, preset.name, builtin).then((r) => { if (r.skills || r.subagents || r.writerNotes) console.log(`[AgentAssets] 「${preset.name}」内嵌资产：skill×${r.skills} 子代理×${r.subagents}${r.writerNotes ? ' +作者指令' : ''}`); }); } catch { /* */ }
           const rxCount = preset.regexScripts.length;
           return { ok: true, message: `已导入「${preset.name}」，共 ${preset.entries.length} 条 prompt${rxCount ? `，含 ${rxCount} 条正则` : ''}` };
         } catch (e: any) {
@@ -1456,9 +1421,11 @@ export const useSettings = create<SettingsState>()(
       //     新用户走初始 state 已含该脚本，不经 migrate。
       // v2：为存量全局正则自动补「视图作用域」默认（美化框=仅显示 / 配套删框=仅AI），免用户重导入或逐条手动调开关。
       //     只在该条 markdownOnly/promptOnly 都未显式给定时才补（inferViewScopes 内部判重），不覆盖已有设定。
-      version: 2,
+      // v3 清理旧接口和路由配置，已升级过的用户不重新添加内置正则。
+      // v4 在第一次加载时一起清理旧剧情管线的接口、调度和召回选项。
+      version: 4,
       migrate: (persisted: any, _fromVersion: number) => {
-        if (persisted && typeof persisted === 'object') {
+        if (_fromVersion < 2 && persisted && typeof persisted === 'object') {
           const arr: any[] = Array.isArray(persisted.globalRegexScripts) ? persisted.globalRegexScripts : [];
           const withFanjiqi = arr.some((r) => r?.id === BUILTIN_FANJIQI_ID) ? arr : [builtinFanjiqi(), ...arr];
           persisted.globalRegexScripts = inferViewScopes(withFanjiqi as RegexScript[]);
@@ -1469,10 +1436,10 @@ export const useSettings = create<SettingsState>()(
       // 既容纳大世界书（IndexedDB 容量大），又避免撑爆 localStorage 5MB 配额。
       partialize: (s) => ({
         ...s,
-        worldBooks: [],
-        textWorldBooks: [],
+        worldBooks: legacyLibrary?.worldBooks ?? [],
+        textWorldBooks: legacyLibrary?.textWorldBooks ?? [],
         worldbookConflicts: [],
-        textPresets: [],
+        textPresets: legacyLibrary?.textPresets ?? [],
         // 瞬时 UI 态绝不入库：中途刷新/中断会把 modelsLoading:true 写进 localStorage，
         // 下次加载按钮永久卡在「获取中…」(disabled) 无法重试。
         modelsLoading: false,
@@ -1486,7 +1453,13 @@ export const useSettings = create<SettingsState>()(
       // 必须在 merge 阶段每次加载强制复位，否则「刷新模型」按钮启动即卡死。
       merge: (persisted: any, current: SettingsState): SettingsState => ({
         ...current,
-        ...(persisted && typeof persisted === 'object' ? persisted : {}),
+        ...settingsFromStorage(persisted),
+        mvuBreak: readMvuBreak(persisted?.mvuBreak ?? current.mvuBreak),
+        mvuContext: readMvuContext(persisted?.mvuContext ?? current.mvuContext),
+        smartEvolution: persisted?.smartEvolution !== false,
+        evolutionCallLimit: evolutionLimit(persisted?.evolutionCallLimit),
+        narrativePromptMode: readPromptMode(persisted?.narrativePromptMode),
+        promptProfile: readPromptProfile(persisted?.promptProfile),
         // 子对象浅合并回填：老存档的 audio 若缺新字段（music/musicVolume/…），从默认补齐，否则整体覆盖丢默认
         audio: { ...current.audio, ...(persisted && typeof persisted.audio === 'object' ? persisted.audio : {}) },
         worldDetailInject: { ...current.worldDetailInject, ...(persisted && typeof persisted.worldDetailInject === 'object' ? persisted.worldDetailInject : {}) },

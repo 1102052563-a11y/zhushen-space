@@ -2,11 +2,12 @@ name = "zhushen-multiplayer"
 main = "src/index.js"
 compatibility_date = "2026-05-01"
 
-# 四个 Durable Object：
+# 正在使用的 Durable Object：
 #   RoomDO  —— 每个房间一个实例（WS 协调 + 房间权威状态）
 #   LobbyDO —— 单例（idFromName("global")），公共大厅注册表
 #   ChatDO  —— 单例（idFromName("global")），全局实时聊天室（与游戏房解耦）
 #   TradeDO —— 单例（idFromName("global")），全局交易行（挂牌 + 还价 公开看板）
+#   AssistDO、ShopDO —— 全局助战大厅和产业商店
 [[durable_objects.bindings]]
 name = "ROOMS"
 class_name = "RoomDO"
@@ -28,20 +29,8 @@ name = "ASSIST"
 class_name = "AssistDO"
 
 [[durable_objects.bindings]]
-name = "ARENAWORLD"
-class_name = "ArenaWorldDO"
-
-[[durable_objects.bindings]]
 name = "SHOP"
 class_name = "ShopDO"
-
-[[durable_objects.bindings]]
-name = "GUILD"
-class_name = "GuildDO"
-
-[[durable_objects.bindings]]
-name = "GUILDLIST"
-class_name = "GuildListDO"
 
 # SQLite 后端：免费计划可用，且是我们算过的低价档
 [[migrations]]

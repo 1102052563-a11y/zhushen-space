@@ -1,3 +1,4 @@
+import { generationScope } from './generationDiagnostics';
 /* ════════════════════════════════════════════
    🔗 调教系统·对话链路与落库护栏
    - 隐私变化单一真相源 = npc.extra（与 NpcDetail「私密信息」同源）；本模块负责把 <调教> 块安全落到 extra；
@@ -239,8 +240,9 @@ export async function runTrainingTurn(npcId: string, userText: string): Promise<
   const history = sess.msgs.slice(-12).map((m) => ({ role: m.role === 'user' ? 'user' as const : 'assistant' as const, content: m.role === 'npc' ? [m.text, m.scene].filter(Boolean).join('\n') : m.text }));
   const messages = [{ role: 'system' as const, content: system }, ...history, { role: 'user' as const, content: userText }];
 
+  const responseCheck = generationScope();
   try {
-    const { content } = await apiChatFallback(chain, messages, { label: '调教', timeoutMs: 120000 });
+    const { content } = responseCheck.watch(await apiChatFallback(chain, messages, { promptTask: 'training', label: '调教', timeoutMs: 120000 }));
     const reply = parseTrainingReply(content);
     T.appendMsg(npcId, { role: 'npc', text: reply.dialogue || '（她沉默着）', scene: reply.scene });
     const notes = applyTrainPatch(npcId, reply.patch, `${userText}\n${reply.dialogue}\n${reply.scene}`);
@@ -250,6 +252,7 @@ export async function runTrainingTurn(npcId: string, userText: string): Promise<
     if (reply.patch.pregHint) T.setPregConfirm(npcId, true);
     return { ok: true, notes };
   } catch (e: any) {
+    responseCheck.fail(e);
     T.appendMsg(npcId, { role: 'npc', text: `（接口异常：${e?.message ?? '请求失败'}）` });
     return { ok: false, error: e?.message ?? '请求失败' };
   }

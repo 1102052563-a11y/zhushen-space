@@ -1,3 +1,6 @@
+import './AtlasViews.css';
+import { PanelMark } from './PanelChrome';
+import { AtlasSigil } from './AtlasViews';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useChatRoom, type ChatMsg } from '../store/chatRoomStore';
 import { chatClient } from '../systems/chatClient';
@@ -387,19 +390,19 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
   const visible = st.messages;   // 屏蔽功能已移除（点名字误屏蔽的坑），全部显示
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full max-w-3xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="ChatRoom" className="atlas-view atlas-chatRoom w-full max-w-3xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
         {/* 顶栏：手机端把「统计/在玩分布」从被按钮挤窄的标题列里拆出来、各占整行横向 wrap，避免被挤成一长条竖列 */}
-        <header className="shrink-0 flex flex-col gap-1.5 px-4 py-2.5 sm:px-5 sm:py-3 border-b border-edge bg-panel">
+        <header data-sheet-head="" className="shrink-0 flex flex-col gap-1.5 px-4 py-2.5 sm:px-5 sm:py-3 border-b border-edge bg-panel">
           {/* 第 1 行：图标 · 标题 · 操作按钮 */}
           <div className="flex items-center gap-2 sm:gap-3">
-            <span className="text-god/70 text-lg shrink-0">💬</span>
-            <div className="flex-1 min-w-0 text-base font-bold text-slate-100 truncate">聊天室 · 实时 {entered && uid > 0 && <span className="text-[12px] font-mono text-god/60">#{dispUid || uid}</span>}</div>
+            <PanelMark id="chatRoom" />
+            <div data-sheet-title="" className="flex-1 min-w-0 text-base font-bold text-slate-100 truncate">聊天室 · 实时 {entered && uid > 0 && <span className="text-[12px] font-mono text-god/60">#{dispUid || uid}</span>}</div>
             <button onClick={() => setView((v) => (v === 'playtime' ? 'chat' : 'playtime'))} title="游玩时长 · 排行榜（全服）" className={`shrink-0 text-[13px] px-2 py-1 rounded border border-edge transition-colors ${view === 'playtime' ? 'text-god border-god/40' : 'text-dim/60 hover:text-slate-200'}`}>🏆</button>
             {entered && <button onClick={() => setView((v) => (v === 'settings' ? 'chat' : 'settings'))} title="个人设置" className={`shrink-0 text-[13px] px-2 py-1 rounded border border-edge transition-colors ${view === 'settings' ? 'text-god border-god/40' : 'text-dim/60 hover:text-slate-200'}`}>⚙</button>}
             {entered && view === 'chat' && <button onClick={() => setShowRoster((v) => !v)} className="hidden sm:inline-block shrink-0 text-dim/60 hover:text-slate-200 text-[11px] font-mono px-2 py-1 rounded border border-edge transition-colors">{showRoster ? '隐藏在线' : '在线名单'}</button>}
             {entered && <button onClick={doExit} title="断开连接并停止自动进入（保留 Discord 登录）" className="shrink-0 text-dim/50 hover:text-blood text-[11px] font-mono px-2 py-1 rounded border border-edge transition-colors">退出</button>}
-            <button onClick={onClose} className="shrink-0 text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
+            <button data-sheet-close="" title="关闭" onClick={onClose} className="shrink-0 text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
           </div>
           {/* 第 2 行：在聊天室 · 在玩 · 累计在线（整行横向 wrap） */}
           <div className="text-[11px] font-mono text-dim/60 flex items-center gap-x-2 gap-y-0.5 flex-wrap">
@@ -416,7 +419,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
           </div>
           {/* 第 3 行：在玩分布（整行横向 wrap 成小圆牌） */}
           {pres?.byCountry && pres.byCountry.length > 0 && (
-            <div className="flex items-center gap-x-1.5 gap-y-1 flex-wrap">
+            <div className="atlas-online flex items-center gap-x-1.5 gap-y-1 flex-wrap">
               <span className="text-[10px] font-mono text-dim/40 shrink-0">🌍 在玩分布</span>
               {pres.byCountry.map((c) => (
                 <span key={c.country} title={`${countryName(c.country)}：${c.n} 人在玩`}
@@ -439,10 +442,10 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
             <PlaytimeBoard />
           </div>
         ) : !entered ? (
-          <div className="flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
+          <div className="atlas-gate flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
             {!loggedIn ? (
               <>
-                <div className="text-5xl">💬</div>
+            <AtlasSigil id="chatRoom" />
                 <div className="text-base font-bold text-slate-100">进入聊天室</div>
                 <div className="text-[12px] text-dim/60 max-w-xs leading-relaxed">需要登录以获取你的<span className="text-god">专属编号</span>（从 #1 开始，同一账号永久不变）。</div>
                 <button onClick={doLogin} disabled={busy} className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-50 transition-colors">{busy ? '登录中…' : '用 Discord 登录'}</button>
@@ -452,7 +455,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
               </>
             ) : (
               <>
-                <div className="text-3xl">✦</div>
+                <AtlasSigil id="chatRoom" />
                 {uid > 0
                   ? <div className="text-sm text-slate-200">你的专属编号 <span className="text-god font-bold text-lg font-mono">#{dispUid || uid}</span></div>
                   : <div className="text-[12px] text-dim/50">正在分配编号…</div>}
@@ -469,7 +472,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
           </div>
         ) : view === 'settings' ? (
           /* ── 个人设置 ── */
-          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          <div className="atlas-chat-profile flex-1 overflow-y-auto px-6 py-5 space-y-5">
             <div className="flex items-center gap-3">
               <ChatAvatar uid={uid} avv={myAvv} ds={myDs} size={56} ring="#5fd3bc" />
               <div>
@@ -661,8 +664,8 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
                   </div>
                 )}
                 {imgLightbox && (
-                  <div className="fixed inset-0 z-[80] bg-black/85 flex items-center justify-center p-4 cursor-zoom-out" onClick={() => setImgLightbox(null)}>
-                    <div className="max-w-4xl max-h-full flex flex-col items-center gap-2">
+                  <div data-sheet-veil="" className="fixed inset-0 z-[80] bg-black/85 flex items-center justify-center p-4 cursor-zoom-out" onClick={() => setImgLightbox(null)}>
+                    <div data-sheet="ChatRoom" className="max-w-4xl max-h-full flex flex-col items-center gap-2">
                       <img src={imgLightbox.src} alt="" className="max-h-[82vh] max-w-full object-contain rounded" />
                       {imgLightbox.caption && <div className="text-[13px] text-slate-200">{imgLightbox.caption}</div>}
                     </div>
@@ -749,8 +752,8 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
 
       {/* 绑定确认（进入后弹一次）*/}
       {bindConfirm && (
-        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) confirmBind(false); }}>
-          <div className="w-full max-w-sm rounded-2xl border border-god/40 bg-void p-5 shadow-[0_0_60px_rgba(0,0,0,0.85)] text-center space-y-3">
+        <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) confirmBind(false); }}>
+          <div data-sheet="ChatRoom" className="w-full max-w-sm rounded-2xl border border-god/40 bg-void p-5 shadow-[0_0_60px_rgba(0,0,0,0.85)] text-center space-y-3">
             <div className="text-2xl">🔗</div>
             <div className="text-sm font-bold text-slate-100">绑定到此存档？</div>
             <div className="text-[12px] text-dim/60 leading-relaxed">把聊天身份 <span className="text-god font-mono">#{dispUid || uid}</span>「{(name || '道友').trim() || '道友'}」绑定到此存档。<br />以后进聊天室<span className="text-god">免登录直接进</span>，不用每次重来。</div>

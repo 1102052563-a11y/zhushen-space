@@ -1,0 +1,75 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDraft, resolveCreation } from './characterCreation';
+import { genCreationCompanions, genCreationItems } from './creationGeneration';
+
+const api = vi.hoisted(() => ({
+  route: vi.fn(), send: vi.fn(),
+  settings: { textUseSharedApi: true, api: 'shared', textApi: 'text' },
+  items: { itemUseSharedApi: true, itemApi: 'items' },
+}));
+vi.mock('../promptRules', () => ({ ITEM_FIXED_FORMAT_RULE: '物品格式', AFFIX_EFFECT_RULE: '词缀效果' }));
+vi.mock('../store/itemStore', () => ({ useItems: { getState: () => api.items } }));
+vi.mock('../store/settingsStore', () => ({
+  useSettings: { getState: () => api.settings }, resolveApiChain: api.route,
+}));
+vi.mock('./npcEvolutionHelpers', () => ({ getNpcApi: () => 'npc' }));
+vi.mock('./apiChat', () => ({ apiChatFallback: api.send }));
+
+const hero = resolveCreation({
+  ...createDraft(), name: '蓝山', race: '精灵', raceDetail: '森之民', talentName: '巧匠',
+});
+const chain = [{ baseUrl: 'mock', apiKey: 'mock' }];
+const named = Array.from({ length: 15 }, (_, i) => ({ name: String(i) }));
+const parse = vi.fn(() => [null, {}, { name: '' }, ...named]);
+
+describe('开局物品和随从预览', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    api.route.mockReturnValue(chain);
+    api.send.mockResolvedValue({ content: '模型原始内容' });
+  });
+
+  it.each([
+    [false, true, 'items'],
+    [true, false, 'text'],
+    [true, true, 'shared'],
+  ] as const)('物品路由继承设置（物品共享 %s，正文共享 %s），只保留前 12 件有名称的物品', async (itemShared, textShared, expected) => {
+    api.items.itemUseSharedApi = itemShared;
+    api.settings.textUseSharedApi = textShared;
+    const items = await genCreationItems('  木工工具  ', hero, parse);
+    expect(api.route).toHaveBeenCalledWith('item', expected);
+    expect(api.send).toHaveBeenCalledWith(chain, [
+      { role: 'system', content: expect.stringContaining('物品格式\n词缀效果') },
+      { role: 'user', content: expect.stringMatching(/种族:精灵\(森之民\).*天赋:巧匠\n\n【玩家想要的携带物品】\n木工工具\n/) },
+    ], { promptTask: 'creationItems', timeoutMs: 120000 });
+    expect(parse).toHaveBeenCalledWith('模型原始内容');
+    expect(items).toEqual(named.slice(0, 12));
+  });
+
+  it('随从走 NPC 路由，提示模型跳过六维，只保留前 4 名有姓名的随从', async () => {
+    const companions = await genCreationCompanions(' 队友 ', hero, parse);
+    expect(api.route).toHaveBeenCalledWith('npc', 'npc');
+    expect(api.send).toHaveBeenCalledWith(chain, [
+      { role: 'system', content: expect.stringContaining('不要手写六维数值') },
+      { role: 'user', content: expect.stringContaining('【玩家想要的随行人物】\n队友\n') },
+    ], { promptTask: 'creationCompanions', timeoutMs: 120000 });
+    expect(companions).toEqual(named.slice(0, 4));
+  });
+
+  it('空提示直接返回，路由缺失时交给创角页显示配置错误', async () => {
+    for (const generate of [genCreationItems, genCreationCompanions]) {
+      expect(await generate('  ', hero, parse)).toEqual([]);
+    }
+    expect(api.route).not.toHaveBeenCalled();
+    api.route.mockReturnValue([]);
+    await expect(genCreationItems('木工工具', hero, parse)).rejects.toThrow('物品演化 API 未配置');
+    await expect(genCreationCompanions('队友', hero, parse)).rejects.toThrow('NPC 演化 API 未配置');
+    expect(api.send).not.toHaveBeenCalled();
+  });
+
+  it('请求失败不覆盖预览，保留原错误供界面处理', async () => {
+    api.send.mockRejectedValueOnce(new Error('请求超时'));
+    await expect(genCreationItems('木工工具', hero, parse)).rejects.toThrow('请求超时');
+    expect(parse).not.toHaveBeenCalled();
+  });
+});
