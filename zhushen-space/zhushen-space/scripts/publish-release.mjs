@@ -80,17 +80,18 @@ export function checkVersion(version, releases) {
 const run = (cmd, args) => execFileSync(cmd, args,
   { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true }).trim();
 const gh = (...args) => run('gh', ['release', ...args, '--repo', repo]);
-const api = path => JSON.parse(run('gh', ['api', 'repos/' + repo + '/' + path]));
+const api = (path, select = '.') => JSON.parse(run('gh', ['api', 'repos/' + repo + '/' + path, '--jq', select]));
 
 async function publish(mode) {
   const { version, tag, files, notes, msi } = await collectRelease(process.cwd());
   console.log(tag + ' 已核对 ' + files.size + ' 个本地文件');
   if (mode === '--check') return;
   const commit = run('git', ['rev-parse', 'HEAD']);
-  if (api('commits/master').sha !== commit || run('git', ['status', '--porcelain', '--', '.'])) {
+  // 只读取分支引用。大型提交附带的文件差异可能超过子进程的输出限制。
+  if (api('git/ref/heads/master').object.sha !== commit || run('git', ['status', '--porcelain', '--', '.'])) {
     throw Error('请先提交客户端改动并同步到 GitHub master');
   }
-  const releases = api('releases?per_page=100');
+  const releases = api('releases?per_page=100', 'map({tag_name,draft,prerelease})');
   checkVersion(version, releases);
   const existing = releases.find(r => r.tag_name === tag);
   if (existing && !existing.draft) throw Error('此版本已发布，不能覆盖');
