@@ -194,16 +194,28 @@ function Test-LunhuiMsi($Release, [bool]$ComparePortable) {
     $features = @(Read-LunhuiTable $db Feature | Where-Object { $_.Level -eq 1 })
     $enabled = @(Read-LunhuiTable $db FeatureComponents | Where-Object { $_.Feature_ -in $features.Feature })
     $mapping = @{ 'lunhui.exe'=($config.productName + '.exe'); 'WebView2Loader.dll'='WebView2Loader.dll'; 'static\packs.txt'='static\packs.txt' }
+    # The signed 0.19.0 release introduced both built-in plugins. Require
+    # both for every newer version, independently of the files in the MSI.
+    if ($Release.Version -ge [version]'0.19.0') {
+      foreach ($plugin in 'JS-Slash-Runner.zip','ST-Prompt-Template.zip') {
+        $mapping["static\plugins\$plugin"] = "static\plugins\$plugin"
+      }
+    }
     $files = @{}
     foreach ($file in Read-LunhuiTable $db File) {
       $owner = $components[$file.Component_]
       $name = $file.FileName.Split('|')[-1]
-      if ($owner.Directory_ -ne 'INSTALLDIR') {
+      if ($name -match '[\\/]') { throw "Invalid file name in $version" }
+      if ($owner.Directory_ -cne 'INSTALLDIR') {
         $dir = $dirs[$owner.Directory_]
-        if ($dir.Directory_Parent -ne 'INSTALLDIR' -or $dir.DefaultDir -cne 'static') { throw "Unexpected resource directory in $version" }
+        if ($dir.DefaultDir -ceq 'plugins') {
+          $dir = $dirs[$dir.Directory_Parent]
+          $name = 'plugins\' + $name
+        }
+        if ($dir.Directory_Parent -cne 'INSTALLDIR' -or $dir.DefaultDir -cne 'static') { throw "Unexpected resource directory in $version" }
         $name = 'static\' + $name
       }
-      if (!$mapping.ContainsKey($name) -or $name -in @($files.Values | ForEach-Object Path) -or
+      if ($name -cnotin $mapping.Keys -or $name -in @($files.Values | ForEach-Object Path) -or
           $owner.Condition -or !($owner.Attributes -band 256) -or ($owner.Attributes -band 16) -or
           $file.Component_ -notin $enabled.Component_ -or ($name -eq 'lunhui.exe' -and $file.Version -ne "$version.0")) {
         throw "Invalid file or component $name in $version"
@@ -211,8 +223,13 @@ function Test-LunhuiMsi($Release, [bool]$ComparePortable) {
       $files[$file.File] = [pscustomobject]@{ Path=$name; Size=[long]$file.FileSize; Portable=$mapping[$name] }
     }
     if ($files.Count -ne $mapping.Count) { throw "Unexpected installed file count in $version" }
-    if ($ComparePortable -and @(Get-ChildItem -LiteralPath $PortableDirectory -Recurse -File -Force).Count -ne $mapping.Count) {
-      throw 'Unexpected portable file count'
+    if ($ComparePortable) {
+      $root = (Get-Item -LiteralPath $PortableDirectory).FullName.TrimEnd('\') + '\'
+      $portableFiles = @(Get-ChildItem -LiteralPath $root -Recurse -File -Force)
+      if ($portableFiles.Count -ne $mapping.Count) { throw 'Unexpected portable file count' }
+      foreach ($entry in $portableFiles) {
+        if ($entry.FullName.Substring($root.Length) -cnotin $mapping.Values) { throw 'Unexpected portable file path' }
+      }
     }
     $payload = @(Test-LunhuiCabinet $db $files $ComparePortable)
     return [pscustomobject]@{ Version=$version; ProductCode=[guid]$properties.ProductCode; PackageCode=$package
