@@ -1,4 +1,5 @@
 import { runStateTransaction } from '../systems/stateTransaction';
+import { SLOT_DEFS } from '../systems/equipSlots';
 import { useState } from 'react';
 import { useItems, ITEM_CATEGORIES, gradeBadgeClass, gradeNameClass, getItemLog, type InventoryItem, type ItemCategory, type CurrencyWallet } from '../store/itemStore';
 import { walletLedger, type WalletTxn } from '../systems/ledger/walletCore';
@@ -9,6 +10,7 @@ import { useSkillTree } from '../store/skillTreeStore';
 import { availablePP } from '../systems/skillTree';
 import { Ico, ICO_LOCK_CLOSED, ICO_LOCK_OPEN, ICO_EDIT, ICO_TRASH } from './ItemVisuals';
 import { ItemDetailModal, toStashPayload } from './ItemDetailModal';
+import { ItemIcon } from './itemEffects/ItemIcon';
 
 import './BackpackModal.css';
 
@@ -51,7 +53,7 @@ function ItemCard({ item, onOpen, selectable = false, selected = false, onToggle
         aria-pressed={selectable ? selected : undefined} className="bp-open" title={item.name}>
         {selectable && <span aria-hidden="true" className="bp-check">{selected && '✓'}</span>}
         <span className="bp-glyph" aria-hidden="true">
-          <Ico size={24} d={CATEGORY_MARKS[item.category] ?? BAG} />
+          <ItemIcon item={item} size="100%" fallback={<Ico size={24} d={CATEGORY_MARKS[item.category] ?? BAG} />}/>
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
@@ -61,7 +63,7 @@ function ItemCard({ item, onOpen, selectable = false, selected = false, onToggle
           <span className="bp-meta">
             <span className="shrink-0">{item.category}</span>
             {item.gradeDesc && <span className={`truncate ${gradeBadgeClass(item.gradeDesc)}`}>{item.gradeDesc}</span>}
-            {item.equipped && <span className="truncate text-god">{item.equipSlot || '装备中'}</span>}
+            {item.equipped && <span className="truncate text-god">{SLOT_DEFS.find(slot=>slot.key===item.equipSlot)?.label ?? '装备中'}</span>}
             {selectable && item.locked && <Ico d={ICO_LOCK_CLOSED} />}
           </span>
           {item.effect && <span className="bp-effect truncate">{item.effect}</span>}

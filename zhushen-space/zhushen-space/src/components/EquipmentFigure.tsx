@@ -5,6 +5,7 @@ import { RankGem } from './equipmentLooks/RankEffects';
 import { SLOT_DEFS, type SlotDef } from '../systems/equipSlots';
 import { useHoloViewer } from '../store/holoViewerStore';
 import { ForgeIcon } from './ForgeKit';
+import { ItemIcon } from './itemEffects/ItemIcon';
 import { AppearanceStage } from './equipmentLooks/AppearanceStage';
 import { FigureArt } from './equipmentLooks/FigureArt';
 import './EquipmentFigure.css';
@@ -62,13 +63,16 @@ export function EquipmentFigure<T extends Gear>({ owner, items, onInspect, onPic
         data-slot={key} disabled={!item && readOnly} aria-label={label}
         title={item ? label + ' · ' + ranks[grade].title + '（点击查看详情）' : readOnly ? label : '点击装备（'+slot.label+'）'} onClick={() => open(slot)}>
         {docked ? <span className="eq-caption">
-          <span className="eq-slot-name">{!item?.image && <ForgeIcon slot={key} size={15} />}{slot.label}</span>
+          <span className="eq-slot-name">
+            {!item ? <ForgeIcon slot={key} size={15}/> : !item.image && <ItemIcon item={item} size={24}/>}
+            {slot.label}
+          </span>
           {item ? <>
             <strong>{name}</strong>
             <small className="eq-slot-quality"><RankGem grade={grade}/>{gradeName(grade)}</small>
           </> : <small className="eq-slot-empty">{readOnly ? '空位' : '＋ 装备'}</small>}
         </span> : <>
-          {!item?.image && <ForgeIcon slot={key} size={18} />}
+          {!item ? <ForgeIcon slot={key} size={18}/> : !item.image && <ItemIcon item={item} size={36}/>}
           <span className="eq-caption"><span>{key === 'weapon:off1' ? '副手 1' : slot.label}</span>{item && <strong>{name}</strong>}</span>
           <RankGem grade={grade}/>
         </>}

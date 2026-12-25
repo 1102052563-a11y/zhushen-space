@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useItems, gradeBadgeClass, gradeNameClass, asText, type InventoryItem } from '../store/itemStore';
 import { SLOT_DEFS } from '../systems/equipSlots';
-import { ForgeIcon } from './ForgeKit';
+import { ItemIcon } from './itemEffects/ItemIcon';
 import { DeferredItemDetail } from './DeferredItemDetail';
 import { useHoloViewer } from '../store/holoViewerStore';
 
@@ -65,7 +65,7 @@ function EquipCard({ item, onOpen }: { item: InventoryItem; onOpen: () => void }
               onClick={(e) => { e.stopPropagation(); useHoloViewer.getState().showItem(item); }}
               title="点击查看大图"
               className="w-full h-full object-cover cursor-zoom-in" />
-          : <div className="w-full h-full flex items-center justify-center text-xl text-dim/30"><ForgeIcon slot={item.equipSlot} id="equip" /></div>}
+          : <div className="w-full h-full flex items-center justify-center"><ItemIcon item={item} size={44}/></div>}
         <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
         <button
           onClick={(e) => { e.stopPropagation(); fileRef.current?.click(); }}

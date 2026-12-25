@@ -2,20 +2,16 @@ import { memo, type CSSProperties, type ReactNode } from 'react';
 import { fields, gradeName, ranks, type Field } from '../equipmentLooks/ranks';
 import { RankGem } from '../equipmentLooks/RankEffects';
 import { RelicArt } from './RelicArt';
+import type { RelicIdentity } from './weaponKind';
 import { RelicField } from './RelicField';
 import './RelicStage.css';
 
 const roman=['','I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII','XIV','XV'];
 const Art=memo(RelicArt);
 const Emission=memo(RelicField);
-interface StageProps {
+interface StageProps extends RelicIdentity {
   field:Field;
   grade:number;
-  name?:string;
-  category?:string;
-  subType?:string;
-  appearance?:string;
-  description?:string;
   effects?:boolean;
   motion?:boolean;
   children?:ReactNode;
@@ -23,7 +19,7 @@ interface StageProps {
 }
 
 // 同一物品在背包、装备栏、交易与试穿页共用画面。等级只能由当前物品决定。
-export function RelicStage({field,grade,name,category,subType,appearance,description,effects=true,motion=true,children,onField}:StageProps) {
+export function RelicStage({field,grade,effects=true,motion=true,children,onField,...identity}:StageProps) {
   const metal=ranks[grade];
   const family=fields.find(f=>f.id===field)!;
   return <div className="relic-stage" data-grade={grade} data-field={field}
@@ -34,7 +30,7 @@ export function RelicStage({field,grade,name,category,subType,appearance,descrip
       {effects&&grade>0 && <Emission grade={grade} field={field}/>}
       <div className="relic-floor" aria-hidden="true"/>
       {children || <div className="relic-icon" title="物品造型示意">
-        <Art category={category} name={name} grade={grade} subType={subType} appearance={appearance} description={description}/>
+        <Art {...identity} grade={grade}/>
       </div>}
       <div className="relic-frame" aria-hidden="true">
         {[0,1,2,3].map(i=><svg key={i} viewBox="0 0 58 45" fill="none" stroke="currentColor">

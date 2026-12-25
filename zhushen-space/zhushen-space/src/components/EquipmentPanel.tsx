@@ -7,6 +7,7 @@ import { CAT_CFG } from './ItemVisuals';
 import { ItemDetailModal } from './ItemDetailModal';
 import { usePlayer } from '../store/playerStore';
 import { EquipmentFigure } from './EquipmentFigure';
+import { ItemIcon } from './itemEffects/ItemIcon';
 import { SLOT_DEFS, type SlotDef } from '../systems/equipSlots';
 import { playerUnmetRequirements } from '../systems/playerAttrs';
 
@@ -62,7 +63,7 @@ function SlotPicker({
                   title={broken ? '装备已破损，请先修复' : locked ? `属性不足，无法穿戴：${unmet.map((u) => `${u.label} ${u.need}（现${u.have}）`).join('、')}` : undefined}
                   className={`w-full text-left flex items-center gap-3 p-3 rounded-xl border transition-colors ${locked ? 'border-edge/40 bg-panel/40 opacity-60 cursor-not-allowed' : 'border-edge hover:border-god/40 bg-panel hover:bg-god/5'}`}
                 >
-                  <ForgeIcon slot={slotDef.key} />
+                  <ItemIcon item={it}/>
                   <div className="flex-1 min-w-0">
                     <div className={`text-sm font-semibold truncate ${gradeNameClass(it.gradeDesc)}`}>{it.name}</div>
                     <div className="flex items-center gap-1.5 mt-0.5">

@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from 'react';
 import { detectWeapon, type RelicIdentity } from './weaponKind';
 import { WeaponArt } from './WeaponArt';
+import { detectGear } from './gear/catalog';
 
 interface Props extends RelicIdentity {
   grade: number;
@@ -39,8 +40,10 @@ const brass = '#eabe78';
 const mirror = (piece: ReactNode) => <>{piece}<g transform="translate(160 0) scale(-1 1)">{piece}</g></>;
 
 /** 共用淬钢、珐琅、金箔与宝石材质。id 在同屏列表、放大预览以及抽屉中均彼此独立。 */
-export function RelicArt({ category, name, grade, subType, appearance, description }: Props) {
-  const weapon = detectWeapon({ category, name, subType, appearance, description });
+export function RelicArt({ grade, ...item }: Props) {
+  const {category, name} = item;
+  const gear = detectGear(item);
+  const weapon = gear ? undefined : detectWeapon(item);
   const shape = weapon ?? fallbackShape(category, name);
   const id = 'relic-' + useId().replace(/:/g, '');
   const paint = (key: string) => 'url(#' + id + key + ')';
@@ -52,6 +55,9 @@ export function RelicArt({ category, name, grade, subType, appearance, descripti
   const shine = (x: number, y: number, scale = 1) =>
     <use href={'#' + id + 'shine'} transform={`translate(${x} ${y}) scale(${scale})`}/>;
   function draw() {
+    if (gear) return gear.style.draw({
+      steel, enamel, gold, stone, body, ink, edge, color, pearl, grade, crest, shine, mirror,
+    });
     switch (shape) {
       case 'sword':
         return <g transform="translate(45 115) rotate(45)">
@@ -346,7 +352,8 @@ export function RelicArt({ category, name, grade, subType, appearance, descripti
     }
   }
 
-  return <svg viewBox="0 0 160 160" className="relic-art" data-weapon={weapon} aria-hidden="true" fill="none" strokeLinejoin="round" strokeLinecap="round">
+  return <svg viewBox="0 0 160 160" className="relic-art" data-weapon={weapon}
+    data-gear={gear && gear.part + ':' + gear.style.key} aria-hidden="true" fill="none" strokeLinejoin="round" strokeLinecap="round">
     <defs>
       <linearGradient id={id+'steel'} x1=".15" y1="0" x2=".78" y2=".85">
         <stop stopColor="#344567"/><stop offset=".24" stopColor="#c7d6ef"/>

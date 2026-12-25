@@ -2,6 +2,7 @@ import QuickShelf from './QuickShelf';
 import { useMemo, useState } from 'react';
 import { useItems, gradeNameClass, type InventoryItem } from '../store/itemStore';
 import { CAT_CFG } from './ItemVisuals';
+import { ItemIcon } from './itemEffects/ItemIcon';
 import { DeferredItemDetail } from './DeferredItemDetail';
 
 /* 阅读栏只显示物品栏入口，展开后显示筛选和完整清单。 */
@@ -62,7 +63,7 @@ export default function ItemListPanel() {
                       className="w-full flex items-center gap-2 px-2.5 py-1 text-left hover:bg-god/5 transition-colors"
                       title={it.name}
                     >
-                      <span className={`shrink-0 w-1.5 h-1.5 rounded-full ${dot}`} />
+                      <ItemIcon item={it} size={24} fallback={<span className={`shrink-0 w-1.5 h-1.5 rounded-full ${dot}`} />}/>
                       <span className={`flex-1 min-w-0 truncate text-[12px] ${gradeNameClass(it.gradeDesc)}`}>{it.name}</span>
                       {it.equipped && <span className="shrink-0 text-[9px] font-mono text-god/60">装</span>}
                     </button>

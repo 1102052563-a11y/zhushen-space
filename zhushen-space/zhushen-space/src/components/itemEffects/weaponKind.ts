@@ -11,6 +11,7 @@ export interface RelicIdentity {
   category?: string;
   name?: string;
   subType?: string;
+  equipSlot?: string;
   appearance?: string;
   description?: string;
 }

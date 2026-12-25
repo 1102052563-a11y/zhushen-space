@@ -7,7 +7,8 @@ import { ITEM_GRADES, equipmentGradeNumber, gradeNameClass, splitAffixEntries, i
 import { EquipmentFigure } from './EquipmentFigure';
 import { useSettings } from '../store/settingsStore';
 import { releaseRetiredSlots, SLOT_DEFS, type SlotDef } from '../systems/equipSlots';
-import { CAT_CFG, CAT_ICON } from './ItemVisuals';
+import { CAT_CFG } from './ItemVisuals';
+import { ItemIcon } from './itemEffects/ItemIcon';
 
 /* AI 的槽位名 → 规范槽位 key */
 function normalizeSlot(raw: string, category: string): string | null {
@@ -145,7 +146,7 @@ function SlotPicker({ npcId, slot, bag, onClose }: { npcId: string; slot: SlotDe
           {cands.length === 0 ? <div className="py-8 text-center text-dim/30 text-sm font-mono">储存空间无可装备物品</div> :
             cands.map((it) => (
               <button key={it.id} onClick={() => { equip(npcId, it.id, slot.key); onClose(); }} className="w-full text-left flex items-center gap-3 p-3 rounded-xl border border-edge hover:border-god/40 bg-panel hover:bg-god/5 transition-colors">
-                <span className="text-xl">{CAT_ICON[it.category] ?? '◇'}</span>
+                <ItemIcon item={it}/>
                 <div className="flex-1 min-w-0">
                   <div className={`text-sm font-semibold truncate ${gradeNameClass(it.gradeDesc)}`}>{it.name}</div>
                   <div className="text-[12px] text-dim/50 truncate">{it.category}{it.gradeDesc ? ` · ${it.gradeDesc}` : ''}</div>
@@ -214,7 +215,7 @@ export default function NpcEquip({ npc, readOnly = false }: { npc: NpcRecord; re
               const cfg = CAT_CFG[it.category as keyof typeof CAT_CFG] ?? CAT_CFG['其他物品'];
               return (
                 <button key={it.id} onClick={() => setDetail(it)} className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-sm ${cfg.cls}`}>
-                  <span>{CAT_ICON[it.category] ?? '◇'}</span>
+                  <ItemIcon item={it} size={26}/>
                   <span className={`font-semibold ${gradeNameClass(it.gradeDesc)}`}>{it.name}</span>
                   {it.locked && <span className="text-blue-400 text-[12px]">🔒</span>}
                   {it.equipSlot && <span className="text-dim/50 font-mono text-[12px]">{SLOT_DEFS.find(s => s.key === it.equipSlot)?.label}</span>}

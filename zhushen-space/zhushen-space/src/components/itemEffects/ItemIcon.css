@@ -1,0 +1,12 @@
+.item-icon {
+  width:var(--icon-size); height:var(--icon-size); flex:none;
+  display:inline-grid; place-items:center; vertical-align:middle;
+  border-radius:5px; pointer-events:none;
+}
+.item-icon > svg.relic-art, .item-icon > img {
+  display:block; width:100%; height:100%; min-width:0; min-height:0; object-fit:cover;
+  stroke-width:1; border-radius:inherit;
+}
+html[data-ui-light="1"] .item-icon > svg.relic-art {
+  filter:drop-shadow(0 1px 1px #1b213c66);
+}

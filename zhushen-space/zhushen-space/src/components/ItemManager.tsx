@@ -6,6 +6,7 @@ import { evolutionInterval } from '../systems/evolutionSchedule';
 import { activeApiRoute, useSettings } from '../store/settingsStore';
 import { useItems, generateId, ITEM_CATEGORIES, type InventoryItem, type ItemCategory, type CurrencyWallet } from '../store/itemStore';
 import { CAT_CFG } from './ItemVisuals';
+import { ItemIcon } from './itemEffects/ItemIcon';
 import ApiRoutePicker from './ApiRoutePicker';
 import GameGlyph from './GameGlyph';
 import ItemEvolutionPreset from './ItemEvolutionPreset';
@@ -53,7 +54,7 @@ function ItemCard({ item, onEdit, onDelete }: { item: InventoryItem; onEdit(): v
   const broken = isBrokenDurability(item.durability);
   return <article className="ie-card" data-equipped={item.equipped}>
     <div className="ie-meta">
-      <i className={CAT_CFG[item.category]?.dot ?? 'bg-dim'} />
+      <ItemIcon item={item} size={32} fallback={<i className={CAT_CFG[item.category]?.dot ?? 'bg-dim'} />}/>
       <span>{item.category}</span>{item.equipped && <em>已装备</em>}<code>{item.id}</code>
     </div>
     <h4>{item.name}<span>× {item.quantity}</span></h4>
