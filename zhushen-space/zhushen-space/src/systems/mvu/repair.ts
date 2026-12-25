@@ -33,7 +33,7 @@ function person(item: Row, note: (text: string) => void) {
   if (typeof value.外貌 === 'string') {
     // 模型常把五段外观写成“外貌”。描述性长文和常驻外貌均为不同字段，不相互覆盖。
     if (Object.hasOwn(value, '外观') && value.外观 !== value.外貌)
-      throw Error('MVU 人物更新失败：新增人物的外观与外貌不一致，请只保留一份外观');
+      throw Error('MVU 人物更新失败：新人物的外观与外貌不一致，请只保留一份外观');
     value.外观 = value.外貌;
     delete value.外貌;
     note('将人物外貌映射到外观，保留常驻外貌与外貌详情');
@@ -114,6 +114,13 @@ const numericAdditions = new Map<string, readonly string[]>([
 function nativeField(item: Row, data: Row, note: (s: string) => void) {
   if (typeof item.path !== 'string') return item;
   const path = item.path;
+  // 世界钱包的两个字段从开局起就存在。已有余额时不把 insert 猜成余额覆盖。
+  if ((item.op === 'insert' || item.op === 'add') && object(data.世界) &&
+      (path === '/世界/当地货币名' || (path === '/世界/当地货币' &&
+        (!data.世界.当地货币名 || data.世界.当地货币 === 0 || isHomeWorld(String(data.世界.名称)))))) {
+    note('将首次登记的' + path + '改为更新已有字段');
+    return { ...item, op: 'replace' };
+  }
   const keys = path.slice(1).split('/').map(key => key.replace(/~1/g, '/').replace(/~0/g, '~'));
   if (!path.startsWith('/') || keys.some(k => !k || k.startsWith('_') || k === 'constructor' || k === 'prototype')) return item;
   let target: unknown = data;
@@ -160,6 +167,12 @@ export function repairPatch(patch: unknown, data: Row): { patch: unknown; notes:
     const note = (text: string) => notes.push('第' + (index + 1) + '条：' + text);
     const item = object(raw) && exact(raw) ? fixHero(nativeField(raw, data, note), note) : raw;
     const keep = (value: unknown) => { output.push(repairNpcItems(value, note)); indices.push(index); };
+    if (object(item) && exact(item) && item.op === 'delta' &&
+        (item.path === '/世界/当地货币名' || (item.path === '/世界/当地货币' &&
+          (item.value == null || (typeof item.value === 'string' && /^(?:无|暂无|未定|未知|[-—]+)?$/.test(item.value.trim())))))) {
+      note('跳过没有有效金额的当地货币增量，钱包不变');
+      continue;
+    }
     if (object(item) && item.op === 'insert' && item.path === '/新增NPC/-') {
       keep(person(item, note));
       continue;

@@ -17,8 +17,9 @@ import { profileFields } from './castProfile';
 import { detailReport, loadoutLengthRule, profileLengthRule, profileLimit, shortText, withDetail } from './detailLength';
 import { expansionSlots, planExpansion, type ExpansionIndex } from './profileExpansion';
 import { buildHero, planHero } from './hero';
-import { labels, loadoutTarget, minimumGroups, targets } from './loadoutMinimum';
+import { labels, loadoutKey, loadoutTarget, minimumGroups, targets } from './loadoutMinimum';
 import { planMinimum, minimumPrompt, minimumReport, reportMinimum } from './profileLoadout';
+import { publicMvuPath, publicMvuText } from './publicPaths';
 import { formatMvuVariable, parseMvuReply, stripMvuUpdates, type PatchContext } from './protocol';
 import { mvuRoutes, requestMvuUpdate } from './request';
 
@@ -76,16 +77,16 @@ function prompt({ data, paths }: ReturnType<typeof snapshot>) {
     '玩家用 /主角/外观 或 /主角档案/字段。已有 NPC 用 /NPC/原编号/字段，例如 /NPC/C1/性格。只用表内原编号。外观写当前动作穿着，常驻外貌写稳定特征。体型和形态限人形、兽形、非人形，性别限男或女。',
     '仅当正文明确写出中文姓名且人物本人在场、从未建档时，才可 insert 到 /NPC/中文姓名，例如 /NPC/叶青。每人一个对象，最多六人。不能把化名、称谓、回忆、远程联系或仅提及者当作新人。',
     '新人物的姓名取自路径，value 必填身份，禁止自编编号。可选文字字段为' + newcomerFields.slice(2).join('、') + '。文字字段均为单行纯文字。',
-    profileLengthRule, loadoutLengthRule, npcNumberRule,
+    profileLengthRule, loadoutLengthRule, publicMvuText(npcNumberRule),
     '对已有条目逐个核对 _待详述。只在有依据时用 replace 写 /NPC/原编号/补充说明/E编号，对应同一人的 E1、E2 等。每段补充说明单独达到所列最少字数，写实际用法和局限。原效果不动，不增减战力、数值、技能或物品，不要复读原句。',
     '每名 NPC 总计' + loadoutTarget + '。已有角色按 _尚缺 数量用 insert 逐项补足，每次一个对象。下划线字段只读。',
-    paths.size ? '已有 NPC 本次可以追加的全部路径：' + [...paths].map(path => path.replace(/^\/在场NPC\//, '/NPC/')).join('、') + '。只从这里逐字复制路径，每条 value 是一个对象。'
+    paths.size ? '已有 NPC 本次只可向以下路径追加 ' + [...paths].map(publicMvuPath).join('、') + '。只从这里逐字复制路径，每条 value 是一个对象。'
       : '已有 NPC 本次没有可以追加的装备、技能或天赋，不对已有 NPC 使用 insert。',
     '每个角色分别检查。禁止追加经历、记忆、称号、状态、奖励或现金。已达标的组不再追加。补充原条目只用本次 _待详述 中的 E 编号，不写原列表，不新建同名人。',
-    '新建人物在同一个 value 内直接写新增物品、新增技能、新增天赋三个数组，每人分别 3、3、2 条。',
-    '新增物品写名称、类型（武器/防具/饰品/法宝）、品级（普通用白色）、效果，每件数量1，省略槽位，原称如短剑写入细分类型。新增技能写名称、类型、等级（如 Lv.1）、品级（普通至极境）、效果。新增天赋写名称、类型、等级、品级（D 至 SSS 或负面）、效果。加成和攻防使用字符串。',
+    '新建人物在同一个 value 内直接写物品、技能、天赋三个数组，每人分别 3、3、2 条。',
+    '物品写名称、类型（武器/防具/饰品/法宝）、品级（普通用白色）、效果，每件数量1，省略槽位，原称如短剑写入细分类型。技能写名称、类型、等级（如 Lv.1）、品级（普通至极境）、效果。天赋写名称、类型、等级、品级（D 至 SSS 或负面）、效果。加成和攻防使用字符串。',
     '优先正文明确展露的家当与能力，不足时据职业、阶位和世界补合适的基础条目。普通人用日常护具、职业技能和自然特长。不能同义重复、恢复已失去的物品或能力、复制主角物品。',
-    '新增条目的数值只写在该对象内，严禁改动已有内容、主角资产、奖励、状态或其他资料。没有依据的文字跳过，禁止用“未知”等占位。',
+    '各条目的数值只写在该对象内，严禁改动已有内容、主角资产、奖励、状态或其他资料。没有依据的文字跳过，禁止用“未知”等占位。',
     '只输出一个完整更新块。Analysis 简述正文可核对的事实，JSONPatch 为严格 JSON 数组，没有可补内容时填 []。',
     '<UpdateVariable><Analysis>本轮可核实的档案信息</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>',
   ].join('\n');
@@ -119,13 +120,13 @@ function rejectPath(op: { op: string; path?: string }, state: ReturnType<typeof 
     if (key) {
       if (!state.paths.has('/在场NPC/' + id + '/' + key + '/-'))
         throw Error(labels[targets[key]] + '已达标或该栏已锁定，不再追加。额外条目可用单人补录');
-      throw Error('追加条目必须逐个 insert 到该人物的 ' + key + '/-，不能修改原条目');
+      throw Error('追加条目必须逐个 insert 到 ' + publicMvuPath('/在场NPC/' + id + '/' + key + '/-') + '，不能修改原条目');
     }
     if (group === '新增称号') throw Error('批量补档不补称号，可用「补录所选人物」单独追加');
     if (group === '新增经历' || group === '新增记忆') throw Error('经历和记忆不在补档范围，请留给正文回合更新');
     if (group === '姓名' || group === '身份') throw Error('姓名和已有身份只用于辨认人物，不能改写');
     if (!npcProfileFillFields.includes(group)) throw Error('该人物字段不在补档范围，不能改写状态、好感、数值或原条目');
-  } else if (root === '新增NPC') throw Error('新增人物必须有姓名和身份，使用 insert 向 /新增NPC/- 追加完整对象');
+  } else if (root === '新增NPC') throw Error('新人物必须有姓名和身份，使用 insert 向 /NPC/中文姓名 写入完整对象');
   else if (root !== '主角档案' && !(root === '主角' && id === '外观'))
     throw Error('该路径不属于可补档的文字或在场人物，不能修改主角数值、物品、收支或世界状态');
   if (state.writable.has(path)) throw Error('同一空白字段只能补全一次，或操作类型有误');
@@ -164,7 +165,7 @@ function prepare(code: string, state: ReturnType<typeof snapshot>, story: string
         const row = fields(op.value, [...newcomerFields, ...minimumGroups], '新人物', required);
         for (const [key, value] of Object.entries(row)) {
           if (newcomerFields.includes(key)) validateText(key, value);
-          else rows(value, key);
+          else rows(value, loadoutKey(key));
         }
         const name = line(row.姓名, '姓名', 24), normalized = keyOf(name);
         if (names.has(normalized)) throw Error('已有同名人物或化名，不能重复建档');
@@ -285,8 +286,9 @@ export async function fillMvuProfiles(input: string, narrative: string, id: numb
     return planFill(code, state, 'batch', safe => prepare(safe, state, story)).commit();
   } catch (error) {
     active();
-    const reason = error instanceof Error ? error.message : '无法补全档案';
+    const reason = error instanceof Error ? publicMvuText(error.message) : '无法补全档案';
     rememberFillFailure(id, code, reason, narrative, unchanged);
+    if (error instanceof Error && error.message !== reason) error.message = reason;
     throw error;
   }
 }

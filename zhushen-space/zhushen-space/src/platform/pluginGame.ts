@@ -19,6 +19,7 @@ import { useResource } from '../store/resourceStore';
 import { useOutfits } from '../store/outfitStore';
 import { useSubProfTree } from '../store/subProfTreeStore';
 import { useTeam } from '../store/adventureTeamStore';
+import { publicMvuData } from '../systems/mvu/publicPaths';
 import { buildMvuSnapshot } from '../systems/mvu/snapshot';
 import type { ChatMessage } from '../systems/chatMessage';
 import { persistWritesSuspended } from '../systems/compressedStorage';
@@ -66,7 +67,7 @@ export function pluginSnapshot(rows: readonly ChatMessage[]): PluginGameSnapshot
     chatId: pluginChatId(), playerName, characterName: worldName || '轮回乐园', turn: turnCount,
     messages: rows.filter(row => !row.narrativeDraft).map(({ id, role, content }) => ({ id, role, content })),
     variables: { ...variables, custom: variables, worldName, worldTier, worldTime, turn: turnCount,
-      ...(isMvuMode() ? { stat_data: buildMvuSnapshot().data } : {}),
+      ...(isMvuMode() ? { stat_data: publicMvuData(buildMvuSnapshot().data) } : {}),
       player: { name: playerName, level: profile.level, tier: profile.tier,
         profession: profile.profession, location: profile.location } },
     characters, worldBooks,

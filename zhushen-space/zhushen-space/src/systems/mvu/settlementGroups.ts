@@ -1,12 +1,14 @@
 import type { buildMvuSnapshot } from './snapshot';
 import { hasTransfer } from './tradeEvidence';
 import { isMvuHub } from './localCurrency';
+import { itemKey } from './inventory';
+import { publicMvuPath, publicMvuText } from './publicPaths';
 
 type Snapshot = ReturnType<typeof buildMvuSnapshot>;
 export const modules = {
   100: '返回结构', 110: '操作与路径', 120: '回合快照', 130: '写入校验',
   200: '主角档案', 210: '生命与能量', 220: '属性与成长', 230: '状态', 240: '自定义变量',
-  300: '背包、装备与收支', 310: '技能', 320: '天赋与称号', 330: '副职业',
+  300: '物品、装备与收支', 310: '技能', 320: '天赋与称号', 330: '副职业',
   400: 'NPC', 410: '宠物', 420: '人物子项', 430: '穿搭',
   500: '任务', 510: '世界与时间', 520: '势力', 530: '领地与团体', 540: '入场',
   600: '关联操作', 610: '校验规模',
@@ -21,9 +23,9 @@ export type MvuIssue = {
   indices?: number[];
 };
 export function issue(id: Group, reason: string, level: MvuIssue['level'] = '拦截', indices?: number[]): MvuIssue {
-  return { code: 'MVU-' + id, module: modules[id], level, reason, ...(indices ? { indices } : {}) };
+  return { code: 'MVU-' + id, module: modules[id], level, reason: publicMvuText(reason), ...(indices ? { indices } : {}) };
 }
-export const messageOf = (e: unknown) => e instanceof Error ? e.message : '无法校验本轮更新';
+export const messageOf = (e: unknown) => e instanceof Error ? publicMvuText(e.message) : '无法校验本轮更新';
 export function failureIssue(message: string) {
   return issue(/期间|快照|规则已改变/.test(message) ? 120 : /JSONPatch 第|路径/.test(message) ? 110 : 100, message);
 }
@@ -36,8 +38,8 @@ export function pathOf(row: unknown): string {
   return typeof path === 'string' ? path.replace(/^\/stat_data\//, '/') : '';
 }
 
-function classify(row: unknown, snapshot: Snapshot): Group {
-  const [, root, key] = pathOf(row).split('/');
+function classify(path: string, snapshot: Snapshot): Group {
+  const [, root, key] = path.split('/');
   if (!root || root.startsWith('_')) return 110;
   if (root === '主角') {
     if (/^(乐园币|灵魂钱币|主神奖励点|世界之源)$/.test(key)) return 300;
@@ -45,13 +47,15 @@ function classify(row: unknown, snapshot: Snapshot): Group {
     if (/^(等级|阶位|攻击|防御)$/.test(key)) return 220;
     return 210;
   }
-  if (root === '世界') return /^当地货币/.test(key) ? 300 : 510;
-  if (/^(交易事件|背包|新增物品|装备|新增装备)$/.test(root)) return 300;
+  if (root === '世界') return /^(?:当地|本地)货币/.test(key) ? 300 : 510;
+  if (/^(交易事件|物品|装备)$/.test(root)) return 300;
   if (root === '自定义变量') return 240;
   if (root === '能量条') return 210;
   if (root === '穿搭') return 430;
   if (root === '基础属性') return 220;
-  if (/^(宠物|新增宠物)$/.test(root)) return 410;
+  if (root === '宠物') return 410;
+  if (root === '经历') return 200;
+  if (root === '世界历') return 510;
   if (root === 'NPC' || root === '人物档案库' || Object.hasOwn(snapshot.cast, root)) return 400;
   if (Object.hasOwn(snapshot.hero, root)) return 200;
   if (Object.hasOwn(snapshot.honors, root)) return 320;
@@ -90,16 +94,17 @@ function personKey(row: unknown, index: number, bindings: Map<string, string>) {
 
 type Bundle = { id: Group; indices: number[] };
 export function partition(ops: unknown[], snapshot: Snapshot, input: string, story: string) {
-  const ids = ops.map(op => classify(op, snapshot));
-  const paths = ops.map(pathOf);
+  // 对新旧路径使用相同的关联规则。保留原操作及其下标，实际写入仍须逐条通过协议校验。
+  const paths = ops.map(op => publicMvuPath(pathOf(op)));
+  const ids = paths.map(path => classify(path, snapshot));
   const bindings = personBindings(snapshot);
   const assets = ids.includes(300);
   const hub = isMvuHub(String(field(snapshot.data.世界, '名称') ?? ''));
   const entry = hub && ids.includes(500) && (/(?:进入|传送|前往|开启|开始).{0,50}世界/.test(input) ||
     /世界(?:锚定|传送)|已(?:经)?(?:进入|抵达|到达).{0,30}世界|任务区域[：:]/.test(story));
   const trade = paths.some(p => p.startsWith('/交易事件/'));
-  const inventory = paths.some(p => /^\/(?:新增物品|新增装备|背包|装备)\//.test(p));
-  const castStock = paths.some(p => /^\/(?:NPC|人物档案库|在场NPC|宠物)\/[^/]+\/(?:物品|背包|装备|新增物品)(?:\/|$)/.test(p));
+  const inventory = paths.some(p => /^\/(?:物品|装备)\//.test(p));
+  const castStock = paths.some(p => /^\/(?:NPC|人物档案库|宠物)\/[^/]+\/(?:物品|物品栏|装备|背包|新增物品)(?:\/|$)/.test(p));
   const gift = ops.some(op => /^(?:赠送|转移|交换)$/.test(field(field(op, 'value'), '类型')));
   const transfer = gift || ((trade || inventory) && (hasTransfer(story) || castStock));
   const castDebit = castStock && ops.some((op, i) => (ids[i] === 400 || ids[i] === 410) &&
@@ -109,9 +114,23 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
   const reward = ids.includes(500) && (paths.some(p => /^\/任务\/[^/]+\/(?:状态|.*奖励|.*结算|.*完成)/.test(p))
     || /任务.{0,20}(?:完成|发放|结算)|(?:领取|获得).{0,10}奖励|奖励.{0,20}(?:发放|到账|领取|获得)/.test(story));
   // 纯拾取可按新物品分开。任何索引引用、支付、消耗、同名冲突或交易都不能拆分。
+  const drops = new Set<string>();
   const loot = inventory && !trade && !transfer && !reward &&
     !/购买|交易|出售|付清|支付|兑换|花费|消耗|制作|强化|合成|分解|开箱/.test(story) &&
-    paths.every((p, i) => ids[i] !== 300 || /^\/新增(?:物品|装备)\/-$/.test(p));
+    paths.every((p, i) => {
+      if (ids[i] !== 300) return true;
+      const key = /^\/(?:物品|装备)\/([^/]+)$/.exec(p)?.[1];
+      const op = field(ops[i], 'op');
+      if (!key || (op !== 'insert' && op !== 'add') || /^\d+$/.test(key)) return false;
+      const name = field(field(ops[i], 'value'), '名称');
+      const label = key.replace(/~1/g, '/').replace(/~0/g, '~');
+      if (key !== '-' && name !== undefined && name !== label) return false;
+      const drop = key === '-' ? name : label;
+      const dropKey = typeof drop === 'string' ? itemKey(drop) : '';
+      if (!dropKey || drops.has(dropKey)) return false;
+      drops.add(dropKey);
+      return true;
+    });
   const groups = new Map<string, Bundle>();
   let blocked = false;
   for (const [i, row] of ops.entries()) {

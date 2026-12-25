@@ -62,14 +62,14 @@ export function profileReview(data: Row): string {
       const extra = row.附加信息;
       const positions = !isRow(extra) || locked.includes('附加信息') ? [] :
         ['位置', '种族', '所属势力'].filter(key => extra[key] === '' && !locked.includes('附加信息/' + key));
-      const missing = [missingFields(row, keys).join('、'), ...positions.map(key => '附加信息/' + key)].filter(Boolean).join('、');
+      const missing = [missingFields(row, keys).map(k => k === '新增小传' ? '小传' : k).join('、'), ...positions.map(key => '附加信息/' + key)].filter(Boolean).join('、');
       const initialized = Array.isArray(row._已初始化空栏) ? row._已初始化空栏 : [];
       const tables = ['技能', '天赋', '背包'].filter(key => !initialized.includes(key) &&
         isRow(row[key]) && !Object.keys(row[key]).length && !locked.includes(key) &&
         !locked.includes(key === '背包' ? '新增物品' : '新增' + key) && !(key === '背包' && row._已发初始装备));
       if (!missing && !tables.length) continue;
       const entry = '/' + (group === '在场NPC' ? 'NPC' : group) + '/' + id + (missing ? ' 缺' + missing : '') +
-        (tables.length ? ' 尚无' + tables.join('、') : '');
+        (tables.length ? ' 尚无' + tables.map(k => k === '背包' ? '物品' : k).join('、') : '');
       if (list.length + entry.length > 430) {
         append('其余在场人物与宠物按变量表逐一核对');
         break groups;
@@ -77,5 +77,5 @@ export function profileReview(data: Row): string {
       append(entry);
     }
   }
-  return list ? '行动前档案缺项，优先核对本轮互动者。' + list + '。只补本轮已知项，文字逐项 replace，技能、天赋、背包分别向本人新增技能、新增天赋、新增物品数组末尾 insert。未知留空。' : '';
+  return list ? '行动前档案缺项，优先核对本轮互动者。' + list + '。只补本轮已知项，文字逐项 replace，技能、天赋、物品分别在本人路径下用 insert 追加，例如 /NPC/C1/技能/- 或 /宠物/G1/物品/-。未知留空。' : '';
 }

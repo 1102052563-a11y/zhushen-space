@@ -48,10 +48,10 @@ function record(value: unknown, keys?: string[]): Data {
 }
 function additions(value: unknown, limit: number): Data[] {
   check(Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype && value.length <= limit &&
-    Reflect.ownKeys(value).length === value.length + 1, '新增列表无效或超出数量');
+    Reflect.ownKeys(value).length === value.length + 1, '新条目列表无效或超出数量');
   return Array.from({ length: value.length }, (_, i) => {
     const d = Object.getOwnPropertyDescriptor(value, i);
-    check(d?.enumerable && 'value' in d, '新增列表缺少条目');
+    check(d?.enumerable && 'value' in d, '新条目列表存在空缺');
     return record(d.value);
   });
 }
@@ -288,20 +288,17 @@ const itemLabels = Object.keys(itemFields).join('、');
 export function buildInventory(input = ''): { data: Data; rules: string } {
   const data = { 背包: select(ordinaryRows(), input, itemView), 新增物品: [] };
   const rules = [
-    '  背包:',
+    '  物品:',
     '    type: object',
     '    check:',
-    '      - 按编号扣减实际服用的药剂、用掉的材料等。消耗 1 份对 /背包/编号/数量 用 delta -1，用尽 replace 为 0，不移除键。数量是非负整数，不超库存。只有可堆叠物品能增量。',
+    '      - 按编号扣减实际服用的药剂、用掉的材料等。消耗 1 份对 /物品/编号/数量 用 delta -1，用尽 replace 为 0，不移除键。数量是非负整数，不超库存。只有可堆叠物品能增量。',
     '      - 仅计划、报价、展示、试用未消耗时不扣。成交物品按交易规则记一次，不能又卖又耗。整件移除不得改写详情或绕过锁定字段。',
     '      - 物品和装备共用详情字段 ' + itemLabels + '。已有品级和评分只读，空缺才补。改变名称、分类或需求须有重铸、命名等明确依据且未穿戴。分类变更不能跨背包与装备。',
     '      - 标签是字符串数组，条件加成是布尔值（true 表示发动才生效），其余详情用单行字符串。耐久写当前/上限，保留原上限，正文明确修复才能恢复耐久。攻防含数字，杀敌数写累计数字串。已锁定、已装备、锁定字段和所有下划线字段只读，锁定物品不可改。',
     '      - 数值为对象，可补 grade（1 到 15 的整数）和 rarityTier（品阶字符串），可更新 statLines（属性词条字符串数组）。未出现的键用 insert，已有键用 replace，保留其他键。禁止删除数值、修改已有品级。',
     '      - 强化、觉醒、进阶、工艺、套装、镶嵌和底层配置由游戏系统维护。宝石可填宝石部位（武器、防具、饰品、通用）、宝石属性、宝石套装（已存在的套装键）。',
     '      - ' + loadoutDetailRules('item').replaceAll('\n', '\n      - '),
-    '  新增物品:',
-    '    type: array',
-    '    check:',
-    '      - 实际收到时 insert /新增物品/-，每轮最多 8 种。必填名称、类型、数量（1 至 9999 的整数）、效果。类型限' + ordinaryTypes.join('、') + '。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。不要新增装备、货币、点数或已有同名物品。',
+    '      - 实际收到时 insert /物品/-，每轮最多 8 种。必填名称、类型、数量（1 至 9999 的整数）、效果。类型限' + ordinaryTypes.join('、') + '。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。装备另走 /装备/-，这里不写货币、点数或已有同名物品。',
   ].join('\n');
   return { data, rules };
 }
@@ -327,7 +324,7 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
   });
   const added: NewItem[] = additions(after.新增物品, 8).map((row, index) => {
     const result = ordinaryAdd.safeParse(row);
-    if (!result.success) check(false, '新增物品第' + (index + 1) + '件，' + fieldIssues(row, result.error.issues, '物品'));
+    if (!result.success) check(false, '物品第' + (index + 1) + '件，' + fieldIssues(row, result.error.issues, '物品'));
     const p = result.data;
     reserveName(p.名称, names);
     return { name: p.名称, category: p.类型, gradeDesc: p.品级 ?? '', effect: p.效果, quantity: p.数量,

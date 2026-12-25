@@ -5,6 +5,7 @@ import { useNpc } from '../../store/npcStore';
 import { useSettings } from '../../store/settingsStore';
 import { normalizeEquipSlot, slotAcceptsCategory } from '../equipSlots';
 import { check, equal, keyOf, line, rows, type Data, type Write } from './castFields';
+import { loadoutKey } from './loadoutMinimum';
 import { editableRows, planCastRows } from './castRows';
 
 const groups = ['新增技能', '新增物品', '新增天赋', '新增称号'] as const;
@@ -30,11 +31,11 @@ export function planLoadoutAdditions(actor: Data, s: ReturnType<typeof loadoutCo
   const added = new Map<typeof groups[number], Map<string, Data>>();
   for (const k of s.writable) {
     if (!Object.hasOwn(actor, k)) continue;
-    const entries = rows(actor[k], k);
+    const entries = rows(actor[k], loadoutKey(k));
     if (!entries.length) continue;
     const byName = new Map<string, Data>();
     for (const row of entries) {
-      const name = line(row.名称, k + '名称', 80), key = keyOf(name);
+      const name = line(row.名称, loadoutKey(k) + '名称', 80), key = keyOf(name);
       check(key && !used.has(key), '不可重复补录同名条目：' + name);
       used.add(key);
       byName.set(name, row);
@@ -65,7 +66,7 @@ export function planLoadoutAdditions(actor: Data, s: ReturnType<typeof loadoutCo
     const live = records(s.id);
     for (const [k, additions] of added) {
       const previous = live[k].filter(row => !additions.has(row.name));
-      check(equal(previous, s.old[k]) && live[k].length === previous.length + additions.size, k + '未完整写入或改动了旧条目');
+      check(equal(previous, s.old[k]) && live[k].length === previous.length + additions.size, loadoutKey(k) + '未完整写入或改动了旧条目');
       for (const [name, row] of additions) {
         check(live[k].some(v => v.name === name), name + '未写入');
         if (k === '新增物品') {

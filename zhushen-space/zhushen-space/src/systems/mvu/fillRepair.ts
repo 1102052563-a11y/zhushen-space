@@ -3,6 +3,7 @@ import { runStateTransaction } from '../stateTransaction';
 import type { Data } from './castFields';
 import { selectFillCandidates } from './fillCandidates';
 import { normalizeFillEnvelope } from './fillEnvelope';
+import { publicMvuOperation } from './publicPaths';
 import type { PatchContext, VerifiedPatch } from './protocol';
 
 export type LocalFill = { code: string; fromFailure: boolean; minimumOnly?: boolean };
@@ -38,7 +39,8 @@ function describe({ operations }: VerifiedPatch, actors: Record<string, Data>) {
     const npc = group === '在场NPC' && Object.hasOwn(actors, id) ? actors[id] : undefined;
     const entry = key === '补充说明' ? (npc?._待详述 as Record<string, Data>)?.[index] : undefined;
     const target = npc ? String(npc.姓名) + (entry ? ' · ' + entry.名称 : '') + ' · ' : '';
-    return target + op.path + ' → ' + JSON.stringify(op.value);
+    const visible = publicMvuOperation(op);
+    return target + String(visible.path) + ' → ' + JSON.stringify(visible.value);
   });
 }
 

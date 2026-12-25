@@ -23,11 +23,11 @@ export const hasTransfer = (story: string) => gift.test(story) || exchange.test(
 export function currencyOf(name: string, local: string): Coin | undefined {
   if (name === '乐园币') return '乐园币';
   if (name === '灵魂钱币' || name === '魂币') return '灵魂钱币';
-  if (local && (name === local || name === '当地货币')) return '当地货币';
+  if (local && (name === local || name === '当地货币' || name === '本地货币')) return '当地货币';
 }
 
 function price(text: string, local: string): Payment | undefined {
-  const units = ['灵魂钱币', '乐园币', '魂币', ...(local ? [local, '当地货币'] : [])];
+  const units = ['灵魂钱币', '乐园币', '魂币', ...(local ? [local, '当地货币', '本地货币'] : [])];
   const names = units.map(s => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&')).join('|');
   const amount = '(?<![0-9.])([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,16})(?![0-9.])';
   const raw = text.normalize('NFKC').replace(/\s/g, '');

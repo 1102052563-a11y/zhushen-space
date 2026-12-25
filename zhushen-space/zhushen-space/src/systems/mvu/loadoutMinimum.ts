@@ -19,6 +19,8 @@ export function loadoutCounts(items: readonly Piece[] = [], skills?: readonly Na
 }
 
 export const targets = { 新增物品: 'gear', 新增技能: 'skills', 新增天赋: 'traits' } as const;
+// 补录清单与可写路径同名，装备也是本人“物品”表里的条目。
+export const loadoutKey = (group: string) => group.replace(/^新增/, '');
 export const labels = { gear: '装备', skills: '技能', traits: '天赋' } as const;
 export const minimumGroups = Object.keys(targets) as (keyof typeof targets)[];
 export const loadoutTarget = '至少' + MINIMUM.gear + '件装备、' + MINIMUM.skills + '个技能、' + MINIMUM.traits + '个天赋';

@@ -1,6 +1,7 @@
 import { readMvuEnvelope } from './envelope';
 import { expandFillOperation } from './fillAliases';
 import { repairNpcItems } from './npcItemTypes';
+import { publicMvuOperation, publicMvuText } from './publicPaths';
 import { patchLabel } from './protocol';
 
 type Kind = 'batch' | 'single';
@@ -43,7 +44,7 @@ function salvageNewcomer(entry: Candidate, verify: (candidate: Candidate) => voi
 }
 
 function issue(candidate: Candidate, error: unknown) {
-  const reason = error instanceof Error ? error.message : '操作无法验证';
+  const reason = error instanceof Error ? publicMvuText(error.message) : '操作无法验证';
   return patchLabel(candidate.index, candidate.op) + '，' +
     reason.replace(/^MVU (?:人物|变量)更新失败：/, '').replace(/^JSONPatch 第\d+条 [^，]*，/, '');
 }
@@ -83,8 +84,15 @@ export function selectFillCandidates<T>(code: string, kind: Kind, manual: boolea
         }) + '</JSONPatch>');
     return { code: normalized, plan: build(normalized) };
   }
+  // 仅将已通过校验的副本改写为公共路径。原始回包留给诊断，试算和提交始终使用内部路径。
+  function result(list: Candidate[]) {
+    const { plan, code: normalized } = test(list);
+    const visible = normalized.replace(/<JSONPatch>[\s\S]*?<\/JSONPatch>/, () => '<JSONPatch>' +
+      JSON.stringify(list.map(({ op }) => isRow(op) ? publicMvuOperation(op) : op)) + '</JSONPatch>');
+    return { code: visible, plan, fixes: fixes.map(publicMvuText), skipped: skipped.map(publicMvuText) };
+  }
   try {
-    return { ...test(candidates), fixes, skipped };
+    return result(candidates);
   } catch (error) {
     if (!candidates.length) throw error;
     if (candidates.length > 512) throw Error('补档操作超过 512 条，无法安全拆分。');
@@ -118,5 +126,5 @@ export function selectFillCandidates<T>(code: string, kind: Kind, manual: boolea
     throw Error('没有可写入的操作。' + skipped.slice(0, 5).join('。') + more);
   }
   fixes.push('保留 ' + accepted.length + ' 条通过校验的操作，排除 ' + skipped.length + ' 条不适用的操作。');
-  return { ...test(accepted), fixes, skipped };
+  return result(accepted);
 }

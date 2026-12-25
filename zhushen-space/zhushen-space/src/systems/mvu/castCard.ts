@@ -22,7 +22,7 @@ function checkKeys(row: Data, prefix = '') {
   for (const key of Object.keys(row)) {
     const label = prefix + castFieldLabel(key);
     check(!key.startsWith('_') && !PRIVATE_KEYS.has(key) && !forbidden.has(key),
-      '新增人物不能指定私密、受保护或内部字段（' + label + '）');
+      '新人物不能指定私密、受保护或内部字段（' + label + '）');
   }
 }
 
@@ -116,7 +116,7 @@ export function normalizeNpcCard(value: Data): Data {
   checkKeys(extra, '附加信息/');
   check(![...balances, 'UID', '是否已离场', '人物移除倒计时'].some(key => key in extra), '附加信息不能夹带资产或管理字段');
   if (!aliases.some(k => Object.hasOwn(raw, k))) {
-    check(!balances.some(key => key in raw), '新增人物不能指定货币或点数');
+    check(!balances.some(key => key in raw), '新人物不能指定货币或点数');
     return raw;
   }
   const row = { ...raw };

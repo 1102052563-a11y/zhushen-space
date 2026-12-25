@@ -33,7 +33,9 @@ function namedEntry(item: Data, field: string, actor: Data, base: string, note?:
   const group = /^(技能|天赋|装备|物品栏|称号)\/([\p{Script=Han}\w·•-]{1,80})$/u.exec(field);
   if (!group || (item.op !== 'add' && item.op !== 'insert')) return;
   const [, sheet, key] = group;
-  if (key === '-' || key.startsWith('_') || key === 'prototype' || key === 'constructor' || !Object.hasOwn(item, 'value'))
+  // /技能/- 等标准追加交给公共路径解析器，具名原卡仍保留槽位和持有者校验。
+  if (key === '-') return;
+  if (key.startsWith('_') || key === 'prototype' || key === 'constructor' || !Object.hasOwn(item, 'value'))
     throw Error('人物子表键无效或缺少 value');
   if (!object(item.value) && typeof item.value !== 'string') throw Error('每次只允许添加一项');
   const target = sheet === '装备' || sheet === '物品栏' ? '新增物品' : '新增' + sheet;

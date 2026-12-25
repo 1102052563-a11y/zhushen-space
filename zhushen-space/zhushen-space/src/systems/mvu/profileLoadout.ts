@@ -5,7 +5,7 @@ import { shortEffect, type DetailReport } from './detailLength';
 import { itemKey } from './inventory';
 import { baselineOptions } from './loadoutDefaults';
 import { loadoutContext, planLoadoutAdditions } from './loadoutAdditions';
-import { deficits, isGear, labels, loadoutCounts, minimumGroups, targets } from './loadoutMinimum';
+import { deficits, isGear, labels, loadoutCounts, loadoutKey, minimumGroups, targets } from './loadoutMinimum';
 
 type Context = ReturnType<typeof loadoutContext>;
 type Group = typeof minimumGroups[number];
@@ -21,8 +21,8 @@ export function minimumPrompt(id: string, paths: Set<string>, satisfied: Set<str
     const path = '/在场NPC/' + id + '/' + k + '/-';
     if (!need[k]) { satisfied.add(path); continue; }
     paths.add(path);
-    missing[k] = need[k];
-    result['_已有' + labels[targets[k]]] = s.old[k]
+    missing[loadoutKey(k)] = need[k];
+    result['_已有' + loadoutKey(k)] = s.old[k]
       .filter(it => k !== '新增物品' || ('category' in it && isGear(it.category)))
       .map(it => plain(it.name));
     result[k] = [];
@@ -52,7 +52,7 @@ export function planMinimum(id: string, row: Data, story: string, report: Return
   function take(k: Group, candidates: Data[], source: 'generated' | 'local') {
     for (const entry of candidates) {
       if (!need[k]) break;
-      const name = line(entry.名称, k + '名称', 80), key = keyOf(name);
+      const name = line(entry.名称, loadoutKey(k) + '名称', 80), key = keyOf(name);
       if (used.has(key)) continue;
       if (k === '新增物品') {
         check(isGear(entry.类型) && (entry.数量 === undefined || entry.数量 === 1), '补全档案每条只能添加一件装备');
@@ -79,7 +79,7 @@ export function planMinimum(id: string, row: Data, story: string, report: Return
     }
   }
   for (const k of minimumGroups) {
-    if (s.writable.includes(k) && need[k] && Object.hasOwn(row, k)) take(k, rows(row[k], k), 'generated');
+    if (s.writable.includes(k) && need[k] && Object.hasOwn(row, k)) take(k, rows(row[k], loadoutKey(k)), 'generated');
   }
   for (const k of minimumGroups) {
     if (!s.writable.includes(k) || !need[k]) continue;

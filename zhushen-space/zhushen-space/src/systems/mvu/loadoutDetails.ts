@@ -33,8 +33,8 @@ const numberRules = [
   '其余数值直接写效果，按机制择用。如治疗生命上限12%、每回合回复10点生命持续3回合、护盾30点、命中后20%概率眩晕持续1回合、攻击力+10%持续2回合最多叠加3层、召唤2只继承30%攻击持续3回合、位移5米可用2次。日常能力写范围、次数或效率。',
   '被动和天赋写明生效条件与具体收益。常驻六维或上限单列属性加成（如敏捷+1），D级至多一项+1。常驻战斗收益写效果（如暴击率+5%、减伤10%）。条件收益只写效果（如命中后20%概率攻击力+10%，持续2回合，冷却3回合），不加到基础属性。负面写具体惩罚（如受到伤害+5%）。',
 ].join('');
-export const npcNumberRule = '仅对本次允许新增的条目执行以下要求。' + numberRules;
-export const turnNumberRule = '主角、NPC、宠物、召唤物首建或新增时一次写全。升级按原编号或名称同步更新已变化的数值，保留原机制，不重发。' + numberRules;
+export const npcNumberRule = '仅对本次允许补录的条目执行以下要求。' + numberRules;
+export const turnNumberRule = '主角、NPC、宠物、召唤物初次登记时一次写全。升级按原编号或名称同步更新已变化的数值，保留原机制，不重发。' + numberRules;
 
 export function loadoutDetailRules(section: 'item' | 'gear' | 'honors' | 'npc'): string {
   const rules: string[] = [];
@@ -51,7 +51,7 @@ export function loadoutDetailRules(section: 'item' | 'gear' | 'honors' | 'npc'):
     rules.push('攻防只填本体数值，常驻六维与生命上限、蓝量上限写效果，词缀逐条写名称和触发机制。需发动或限时才生效的写主动效果、持续时长。每项加成只写一次，不重复加到基础属性或状态。外观写材质、色泽、部件，简介写来历或用途。');
     if (section === 'gear') {
       const { allowAutoEquipNpc, allowAutoEquip } = useSettings.getState();
-      rules.push('主角装备走新增装备，NPC 和宠物的装备、普通物品都走本人新增物品。槽位仅在穿戴时写。' +
+      rules.push('主角装备使用 /装备/-，普通物品使用 /物品/-。NPC 和宠物的装备与随身物品统一写入该角色的物品表。槽位仅在穿戴时写。' +
         (!allowAutoEquipNpc ? 'NPC 和宠物自动装备关闭，新物品省略槽位。'
           : allowAutoEquip ? 'NPC 和宠物可用上方同类槽位。'
           : 'NPC 和宠物可穿戴，槽位编号限' + SLOT_DEFS.map(s => s.key).join('、') + '。'));

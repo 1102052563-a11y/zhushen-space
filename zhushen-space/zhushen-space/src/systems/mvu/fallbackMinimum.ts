@@ -6,6 +6,7 @@ import { availableMvuNpc } from './cast';
 import { check, type Write } from './castFields';
 import { detailReport } from './detailLength';
 import { minimumReport, planMinimum } from './profileLoadout';
+import { publicMvuText } from './publicPaths';
 import { MvuValidationError } from './validation';
 
 function eligible(id: string, n: NpcRecord | undefined) {
@@ -48,7 +49,7 @@ export function planFallbackMinimum(ids: string[], story: string): {
     } catch (error) {
       const reason = error instanceof MvuValidationError ? error.message.replace(/^MVU 人物更新失败：/, '')
         : '已有档案未通过校验，未补齐该人物';
-      skipped.push(id + ' · ' + reason);
+      skipped.push(id + ' · ' + publicMvuText(reason));
     }
   }
   const result = { count: loadout.local, loadout, skipped };

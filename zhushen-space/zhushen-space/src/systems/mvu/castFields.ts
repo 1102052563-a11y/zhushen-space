@@ -34,7 +34,7 @@ export function fields(value: unknown, allowed: string[], label: string, require
   return row;
 }
 export function rows(value: unknown, key: string): Data[] {
-  check(Array.isArray(value), key + '须为新增列表');
+  check(Array.isArray(value), key + '须为数组');
   return Array.from(value, v => record(v, key));
 }
 export function line(value: unknown, key: string, max = 2048, empty = false): string {

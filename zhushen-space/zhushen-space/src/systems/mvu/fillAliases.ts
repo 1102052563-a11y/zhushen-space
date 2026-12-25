@@ -1,3 +1,4 @@
+import { publicMvuPath } from './publicPaths';
 import { isNpcNameKey, resolveNpcKey } from './npcPaths';
 
 type Kind = 'batch' | 'single';
@@ -11,7 +12,7 @@ const heroText = new Set(['身份', '职业', '原职业', '头衔', '外貌基�
 const npcText = new Set(['性别', '形态', '性格', '对主角称呼', '背景', '外观', '常驻外貌', '当前动机', '短期目标',
   '长期目标', '外貌详情', '头衔', '职业', '年龄', '自述', '范例台词', '原则底线']);
 const arrays = new Map([
-  ['新增物品', '新增物品'], ['新增装备', '新增物品'], ['装备', '新增物品'], ['物品', '新增物品'],
+  ['新增物品', '新增物品'], ['新增装备', '新增物品'], ['装备', '新增物品'], ['物品', '新增物品'], ['背包', '新增物品'],
   ['新增技能', '新增技能'], ['技能', '新增技能'], ['新增天赋', '新增天赋'], ['天赋', '新增天赋'],
   ['新增称号', '新增称号'], ['称号', '新增称号'],
 ]);
@@ -118,25 +119,47 @@ export function expandFillOperation(value: unknown, kind: Kind, names?: Record<s
     }
     if (id) source = '/在场NPC/' + id + (rest ?? '');
     else if (!publicPath) return original;
-    else if (kind === 'batch' && !rest && (op === 'insert' || op === 'add') && isNpcNameKey(key) &&
+    else if (kind === 'batch' && !rest && (op === 'insert' || op === 'add') &&
+        (key === '-' || isNpcNameKey(key)) &&
         object(body) && typeof body.身份 === 'string' && body.身份.trim()) {
-      if (Object.hasOwn(body, '姓名') && body.姓名 !== key) return { ...original, problem: '路径与新人物姓名不一致' };
+      const name = key === '-' ? body.姓名 : key;
+      if (typeof name !== 'string' || !isNpcNameKey(name)) return { ...original, problem: '新人物须有中文姓名' };
+      if (Object.hasOwn(body, '姓名') && body.姓名 !== name) return { ...original, problem: '路径与新人物姓名不一致' };
       source = '/新增NPC/-';
-      body = { ...body, 姓名: key };
+      body = { ...body, 姓名: name };
     } else return { ...original, problem: kind === 'single' ? '只能给本次选中的 NPC 补录' :
-      '未匹配本轮在场 NPC。请用表中原编号，新增人物须按中文姓名 insert 含身份的完整对象' };
+      '未匹配本轮在场 NPC。请用表中原编号，新人物须按中文姓名 insert 含身份的完整对象' };
+  }
+  // 只接受已解析为本轮人物的单条名称路径。编号、旧索引和 replace 不可解释成创建。
+  const named = /^(\/在场NPC\/C\d+\/)(物品|装备|技能|天赋|称号)\/([^/]+)$/.exec(source);
+  if (npc && names && named && !['-', '0'].includes(named[3]) && op !== 'replace') {
+    const [, actor, group, token] = named;
+    const name = token.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (/~(?![01])/.test(token) || /^(?:_|[IS]_[BCG]\d+_|constructor$|prototype$|\d+$)/i.test(name) ||
+        !name.trim() || name !== name.trim() || name.length > 80 || !object(body)) {
+      return { ...original, problem: '补录须使用条目名称与完整对象，不能改写原编号' };
+    }
+    if (Object.hasOwn(body, '名称') && body.名称 !== name) return { ...original, problem: group + '名称与路径不一致' };
+    if (kind === 'batch' && group === '称号') return { ...original, problem: '批量补档不补称号，可用单人补录' };
+    const row = { ...body, 名称: name };
+    if (!newRow(row)) return { ...original, problem: group + '不能指定编号或其他持有者' };
+    const target = actor + arrays.get(group) + '/-';
+    return { operations: [change('insert', target, row)], notes: [] };
   }
   const operations = expand(op, source, body, kind, names);
   if (!operations) return original;
   const first = operations[0];
   if (operations.length === 1 && first.op === op && first.path === path && first.value === value.value) return original;
   // 新协议正常读写只在内部改用在场表和新增队列，不把它误报为格式错误。
-  if (npc && path.startsWith('/NPC/') && operations.length === 1 && first.op === op &&
-      first.path === source && first.value === body) return { operations, notes: [] };
+  if (npc && publicPath && operations.length === 1 && first.op === op) {
+    const creation = source === '/新增NPC/-' && first.path === source && object(body) && !Object.hasOwn(body, '外貌');
+    const sameEntry = first.value === body && publicMvuPath(first.path) === publicMvuPath(source);
+    if (creation || sameEntry) return { operations, notes: [] };
+  }
   // 组级对象中未经校验的子键不写进说明，即使只有一个子键。
   const group = /^\/(?:主角(?:档案)?|在场NPC\/C\d+(?:\/补充说明)?)$/.test(source);
   const summary = group || operations.length > 1 ? '拆为 ' + operations.length + ' 条独立操作'
-    : first.path === path && first.op === op ? '规范新增条目结构' : '转为 ' + first.op + ' ' + first.path;
-  const note = op + ' ' + path + ' 已' + summary + '。';
+    : first.path === path && first.op === op ? '规范条目结构' : '转为 ' + first.op + ' ' + publicMvuPath(first.path);
+  const note = op + ' ' + publicMvuPath(path) + ' 已' + summary + '。';
   return { operations, notes: [note.length > 160 ? note.slice(0, 159) + '…' : note] };
 }

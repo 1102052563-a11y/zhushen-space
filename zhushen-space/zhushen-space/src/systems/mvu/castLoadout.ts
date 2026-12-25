@@ -9,7 +9,7 @@ import { MvuValidationError } from './validation';
 
 // 仅兼容新人物的原卡子表。原生“新增…”数组的类型由统一修复入口处理，不在这里推断字段。
 const sheets = {
-  新增物品: ['装备', '武器与装备', '新增装备', '装备栏', '物品栏', '背包', '随身物品'],
+  新增物品: ['物品', '装备', '武器与装备', '新增装备', '装备栏', '物品栏', '背包', '随身物品'],
   新增技能: ['技能', '技能栏'], 新增天赋: ['天赋', '天赋栏'], 新增称号: ['称号', '称号库'],
 } as const;
 const aliasSheets = new Set<string>([...Object.values(sheets).flat(), '特性Buff']);

@@ -7,6 +7,7 @@ import { usePlayer } from '../../store/playerStore';
 import { useSettings } from '../../store/settingsStore';
 import { runStateTransaction, StateTransactionError } from '../stateTransaction';
 import { type Data } from './castFields';
+import { publicMvuText } from './publicPaths';
 import { planFallbackMinimum } from './fallbackMinimum';
 
 type Actors = Record<string, Data>;
@@ -83,5 +84,5 @@ export function finishAutomaticFill(raw: string, pending: string | undefined, st
   if (local.apply) runStateTransaction('MVU 自动补齐已有角色基础档案', local.apply);
   const skipped = [...scope.skipped, ...(empty?.skipped ?? []), ...local.skipped];
   return { ...empty, count: local.count, loadout: local.loadout, code: raw, localRepair: true,
-    fallbackReason: reason || '没有通过校验的操作。', ...(skipped.length ? { skipped } : {}) };
+    fallbackReason: reason ? publicMvuText(reason) : '没有通过校验的操作。', ...(skipped.length ? { skipped } : {}) };
 }

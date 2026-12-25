@@ -7,6 +7,7 @@ import { TurnSettlement } from '../turnSettlement';
 import { prepareMvuSettlement, type MvuBaseline } from './narrative';
 import { envelopeProblem } from './envelope';
 import type { VerifiedPatch } from './protocol';
+import { publicMvuOperation, publicMvuPath, publicMvuText } from './publicPaths';
 import { isMvuStoryRefusal, storyRefusalReason } from './refusal';
 
 type Attempt = {
@@ -53,11 +54,13 @@ function preview(item: Operation, index: number, data: MvuBaseline['data']) {
     const k = key.replace(/~1/g, '/').replace(/~0/g, '~');
     return v && typeof v === 'object' && Object.hasOwn(v, k) ? Reflect.get(v, k) : undefined;
   }, data);
-  const label = number + item.op + ' ' + path.replace(/^\/新增(任务|势力)\/-$/, '/$1/-');
-  if (item.op === 'move') return number + '移动 ' + item.from + ' → ' + path;
+  // 保留原路径查找行动前的值，交给玩家核对时再将路径与内嵌子表转换为公开名称。
+  const visible = publicMvuOperation(item);
+  const label = number + item.op + ' ' + publicMvuPath(path);
+  if (item.op === 'move') return number + '移动 ' + publicMvuPath(item.from ?? '') + ' → ' + publicMvuPath(path);
   if (item.op === 'remove') return label;
   const previous = item.op === 'replace' || item.op === 'delta' ? JSON.stringify(old) + ' → ' : '';
-  return label + '\n' + previous + (item.op === 'delta' ? '增量 ' : '') + JSON.stringify(item.value);
+  return label + '\n' + previous + (item.op === 'delta' ? '增量 ' : '') + JSON.stringify(visible.value);
 }
 
 function inspect({ turn, row, input, anchor }: Attempt) {
@@ -79,7 +82,7 @@ function inspect({ turn, row, input, anchor }: Attempt) {
   });
   if (prepared.plan.pending || !prepared.before || !prepared.apply)
     throw Error(prepared.plan.pending || '更新块不完整。');
-  const fixes = prepared.repairs ?? [];
+  const fixes = (prepared.repairs ?? []).map(publicMvuText);
   const data = prepared.before.data;
   // 直接使用正式解析器校验过的操作与原序号，不再从返回文本另行截取和修复。
   if (!patch) throw Error('没有通过校验的 JSONPatch。');

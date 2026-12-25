@@ -20,6 +20,7 @@ import { planWorld } from './world';
 import { planResources } from './resources';
 import { syncPlayerVitalsMax } from '../playerVitals';
 import { planGear } from './gear';
+import { publicMvuText } from './publicPaths';
 import { buildMvuPrompt, applyMvuPatch, stripMvuUpdates, type PatchContext, type VerifiedPatch } from './protocol';
 import type { ModuleRetry } from './moduleRetry';
 import { readMvuEnvelope } from './envelope';
@@ -95,7 +96,7 @@ export function insertMvuPrompt(messages: PromptMessage[], input = '', separate 
       .replace(/【自定义能量条·剧情资源】[^\n]*?用 <state> 写 [^\n]*/g,
         '【自定义能量条·剧情资源】根据 MVU 能量条规则更新已有编号的当前值。')
       .replace(/- \*\*记账指令\*\*：进入本世界后先用「当地货币名[^\n]*/g,
-        '- 当地货币按 MVU 世界规则记账。只在确认入场且币名为空时首次登记，已有币名不改，乐园内不写。');
+        '- 任务世界的本地货币仅用 /世界/当地货币 记账，币名只登记一次。未入场时不写这两个字段。乐园币和灵魂钱币一律走主角钱包。');
     return content === message.content ? message : { ...message, content };
   });
   const snapshot = buildMvuSnapshot(input);
@@ -162,7 +163,7 @@ function reconcileGrants(next: Data, granted: readonly string[]) {
 export function prepareMvuSettlement(text: string, source: MvuSource, input = '',
   facilityGranted: readonly string[] = [], context?: PatchContext): MvuSettlement {
   let before: MvuBaseline | undefined;
-  const fail = (reason: string, issues = [failureIssue(reason)]): MvuSettlement => ({ commands: '', plan: { pending: reason }, before, issues });
+  const fail = (reason: string, issues = [failureIssue(reason)]): MvuSettlement => ({ commands: '', plan: { pending: publicMvuText(reason) }, before, issues });
   try {
     const current = buildMvuSnapshot(input);
     if (source.actionData && !equal(source.actionData, current.data) ||
@@ -190,12 +191,12 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       if (!verified) throw Error('没有通过校验的 JSONPatch。');
       const keys = Object.keys(current.data);
       if (keys.length !== Object.keys(next).length || keys.some(key => !Object.hasOwn(next, key))) {
-        throw Error('不能新增或删除变量分组');
+        throw Error('不能添加或删除变量分组');
       }
       if (next._面板已结算 !== current.data._面板已结算) throw Error('面板结算记录只读');
       const arrival = planArrival(next, input, narrative, repairs);
       const entryWorld = arrival?.entry.worldName;
-      const { tradeBase, patch } = prepareLocalCurrency(current.data, next, !!arrival, verified, repairs);
+      const { tradeBase, patch } = prepareLocalCurrency(current.data, next, !!arrival, verified, repairs, narrative);
       if (!indices) context?.preview?.(patch);
       const panelSkips = panelGuard(useItems.getState().panelEvents, input, narrative).stripMvu(current.data, next);
       const trades = planTrades(tradeBase, next, narrative, facilityGranted);
@@ -222,7 +223,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const factions = planFactions(current.factions, part(current.factions), narrative, entryWorld);
       const communities = planCommunities(current.communities, part(current.communities), narrative);
       const issues = skipped.map(reason => issue(420, reason, '保留'));
-      return { ...(issues.length ? { issues } : {}), commands: game.commands, plan: {}, before, panelSkips, powerSkips, repairs, entryWorld, trades: trades.summary, apply() {
+      return { ...(issues.length ? { issues } : {}), commands: game.commands, plan: {}, before, panelSkips, powerSkips, repairs: repairs.map(publicMvuText), entryWorld, trades: trades.summary, apply() {
         game.apply();
         hero();
         honors();

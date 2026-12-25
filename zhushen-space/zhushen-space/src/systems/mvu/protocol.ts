@@ -5,6 +5,8 @@ import { mvuTail, readMvuEnvelope } from './envelope';
 import { repairPatch } from './repair';
 import { npcPathResolver } from './npcPaths';
 import { entityPathResolver } from './entityPaths';
+import { internalMvuOperation, publicMvuData, publicMvuPath, publicMvuText } from './publicPaths';
+export { publicMvuData } from './publicPaths';
 
 type Data = Record<string, unknown>;
 
@@ -25,7 +27,7 @@ const npcExample = {
     单位类型: '个体', 生物强度: 'T1·普通', 短期目标: '在下一班岗哨接手前核验证件，把印鉴存疑的路引交给值守官复查。',
     外观: '横起短枪拦路，另一手提灯照向路引|磨旧的褐色皮甲，左臂系着守卫臂章|城门口内侧的石阶旁|精瘦长臂，重心压在前脚|左眉断处的浅疤映着灯光',
     当前动机: '路引上的印泥盖住了旧章边缘，他担心再放过一支冒用商号的车队。', 附加信息: { 位置: '城门口' },
-    新增技能: [
+    技能: [
       { 名称: '拦截', 类型: '主动', 等级: 'Lv.2', 品级: '普通', 目标: '敌方单体', 消耗: '5 EP', 冷却: '2回合', 伤害: '物理攻击105%',
         效果: '目标从正面抢过关口时，横起短枪击打其膝弯，命中后20%概率眩晕1回合。目标已越过枪杆或从身后接近时无法拦截。' },
       { 名称: '换岗示警', 类型: '主动', 等级: 'Lv.1', 品级: '普通', 目标: '最多3名友军', 消耗: '4 EP', 冷却: '3回合',
@@ -33,11 +35,11 @@ const npcExample = {
       { 名称: '识伪', 类型: '被动', 等级: 'Lv.1', 品级: '普通', 目标: '自身',
         效果: '查验路引时，熟悉的印模使核对效率+10%，辨认字口缺损和边框错位。印迹模糊或未见过原印时，无法据此断定真伪。' },
     ],
-    新增天赋: [{ 名称: '夜视', 品级: 'D', 类型: '感知类', 等级: '觉醒·Lv.1',
+    天赋: [{ 名称: '夜视', 品级: 'D', 类型: '感知类', 等级: '觉醒·Lv.1',
         效果: '夜巡时借月光或灯火余晖，能分辨10米内行人的手势和衣襟轮廓。完全无光时无法视物。' },
       { 名称: '沉着', 品级: 'D', 类型: '精神类', 等级: '觉醒·Lv.1', 属性加成: '智力+1',
         效果: '平日习惯按顺序核查手中凭证，突遇争执或人群惊叫也能稳住呼吸。镇静并不能弥补缺失的线索。' }],
-    新增物品: [{ 名称: '岗哨短枪', 类型: '武器', 品级: '白色', 攻防: '攻击力+5', 耐久: '12/15', 评分: '9',
+    物品: [{ 名称: '岗哨短枪', 类型: '武器', 品级: '白色', 攻防: '攻击力+5', 耐久: '12/15', 评分: '9',
       效果: '短枪便于在狭窄门洞内横握，能以枪杆抵住迎面挤来的行人。枪身较短，够不到退至门外的目标。' },
       { 名称: '值勤皮甲', 类型: '防具', 品级: '白色', 攻防: '防御力+3', 耐久: '8/10', 评分: '8',
         效果: '胸背的叠皮能分散推搡和轻击带来的冲力。腋下留有活动空隙，挡不住从缝隙刺入的利器。' },
@@ -61,14 +63,14 @@ function outputFormat(data: Data): string {
     '回复末尾只给一个完整更新块，不加代码围栏。Analysis 仅用不超过 80 个英文单词记录经过时间、允许的变化和可核实事实。无变更写 No changes. 且 JSONPatch 填 []。',
     'JSONPatch 是按执行顺序排列的严格 JSON 数组。每条只允许一种结构，insert、replace、delta 仅有 op、path、value 三键，remove 仅有 op、path，move 仅有 op、from、to。不加多余键、注释、重复字段或尾逗号。',
     '只写当前变量表允许的差异。路径按 JSON Pointer 以 / 分段，键名中的 ~ 转为 ~0，/ 转为 ~1。父路径必须存在，以下划线开头、已锁定和注明只读的字段一律不提交。',
-    'replace 修改已有值，delta 对已有数字加有符号的数值，insert 插入新键或向数组末尾 /- 追加一项。remove 删除已有项，move 从 from 移到 to，仅在对应规则允许时使用。',
+    'replace 修改已有值，delta 对已有数字加有符号的数值，insert 插入一项，表名后接 /- 表示提交一条完整记录，编号由系统分配。remove 删除已有项，move 从 from 移到 to，仅在对应规则允许时使用。',
     '遵守快照字段类型。数字字段用 JSON 数字，布尔值用 true 或 false，文本用单行字符串。示例只示范结构，不照抄人物、数值或路径。',
   ];
   if (full) {
     rules.push(
       '本轮首次确认的人物、宠物、物品、装备、技能、天赋、称号、状态、任务、配方、势力及世界记录，按各组模板一次写全适用字段和有依据的子条目。已结算的奖励、收支和设施操作不重复登记，未知秘密与未获资产不编造。每项变化只写一次，交易和转交按整笔填写，别另写一次收支。',
-      '主角身份写 /主角档案/身份。人物只用 NPC 字典。更新已有成员用 /NPC/表中原编号/字段，例如 /NPC/C1/好感度。正式返场按 /返场NPC/- 插入原编号。不要自造编号或重复建档。',
-      '首次在场的具名人物逐人 insert 到 /NPC/中文姓名，value 是一个对象。姓名与路径一致，身份为单一称谓，动作、穿着、位置、身段、样貌五段合写到“外观”，阶位末尾的身份必须一致。新增技能、新增天赋、新增物品都是 value 内部的数组，绝不能和 op 并列或拆到主角根级。等级用 Lv.1 等字符串，物品数量用正整数。装备、技能、天赋的消耗、冷却、伤害、属性加成、攻防、耐久和评分按模板写成字符串。',
+      '创建和更新共用同一变量。主角获得物品用 insert /物品/-，装备用 /装备/-，技能用 /技能/-，每次一个完整对象。已有条目按原编号或表中原键逐字段修改，如 delta /物品/I_B1_01/数量。主角身份写 /主角档案/身份。人物只用 NPC 字典。更新已有成员用 /NPC/表中原编号/字段，例如 /NPC/C1/好感度。正式返场按 /返场NPC/- 插入原编号。不要自造编号或重复建档。',
+      '首次在场的具名人物逐人 insert 到 /NPC/中文姓名，value 是一个对象。姓名与路径一致，身份为单一称谓，动作、穿着、位置、身段、样貌五段合写到“外观”，阶位末尾的身份必须一致。技能、天赋、物品都是 value 内部的数组，绝不能和 op 并列或拆到主角根级。等级用 Lv.1 等字符串，物品数量用正整数。装备、技能、天赋的消耗、冷却、伤害、属性加成、攻防、耐久和评分按模板写成字符串。',
       '禁止写入 /世界/名称（即使为空或仍在乐园，场景移动只写 /世界/地点）、/主角档案/生物强度（自动计算）、/杂项/_世界阶位、主角阶位、生命与法力上限。只在时间推进时写 /世界/时间，沿用原历法和日期，时刻用有效的 HH:mm；乐园中 /杂项/轮回历 与世界时间一致。不可倒退或用相对时长代替时间。',
     );
     const review = profileReview(data);
@@ -87,13 +89,6 @@ function outputFormat(data: Data): string {
 }
 
 // 与教程的 {{format_message_variable::stat_data}} 和子路径共用同一份 YAML 序列化。
-export function publicMvuData(data: Data): Data {
-  const { 新增任务: _tasks, 新增势力: _factions, ...visible } = data;
-  if (!isObject(visible.在场NPC)) return visible;
-  const { 在场NPC, 新增NPC: _pending, _离场原卡编号: _bindings, ...rest } = visible;
-  return { ...rest, NPC: 在场NPC };
-}
-
 // 行动前快照仍保存完整战斗数据。正文、独立更新和变量宏只看同一份可读数值，
 // 避免把战斗脚本、推算依据与多份重复公式塞进提示词，或误导模型回写内部对象。
 function visibleValue(this: unknown, key: string, value: unknown): unknown {
@@ -124,8 +119,11 @@ export function formatMvuVariable(data: Data, path: string): string {
   const [root, ...keys] = path.trim().split('.');
   if (root !== 'stat_data') return '';
   // 对模型仅暴露一份 NPC 字典。旧模板显式读取 stat_data.在场NPC 等路径仍能得到原值。
-  if (keys[0] === '_离场原卡编号' || keys[0] === '新增任务' || keys[0] === '新增势力') return '';
-  let current: unknown = !keys.length || keys[0] === 'NPC' ? publicMvuData(data) : data;
+  if (keys[0] === '在场NPC') keys[0] = 'NPC';
+  if (keys[0] === '主角经历') keys[0] = '经历';
+  if (keys[0] === '背包') keys[0] = '物品';
+  if ((keys[0] === 'NPC' || keys[0] === '宠物') && keys[2] === '背包') keys[2] = '物品';
+  let current: unknown = publicMvuData(data);
   for (const key of keys) {
     if (!isObject(current) || !Object.hasOwn(current, key)) return '';
     current = visibleValue.call(current, key, current[key]);
@@ -136,14 +134,18 @@ export function formatMvuVariable(data: Data, path: string): string {
 
 export function formatMvuMacro(data: Data, path: string): string {
   const key = path.trim();
-  if (data._精简说明 && /^stat_data(?:\.(?:NPC|在场NPC|宠物|_离场NPC|背包|装备|技能|天赋|副职业|主角经历|称号|成就|任务|势力|传闻|世界事件|万族))?$/.test(key))
+  if (data._精简说明 && /^stat_data(?:\.(?:NPC|在场NPC|宠物|_离场NPC|背包|物品|装备|技能|天赋|副职业|主角经历|经历|称号|成就|任务|势力|传闻|世界事件|万族))?$/.test(key))
     return '（见本轮变量表）';
   return formatMvuVariable(data, key);
 }
 
 export function buildMvuPrompt(data: Data, rules: string): string {
   const current = formatMvuVariable(data, 'stat_data');
-  const checks = rules.trim().replace(/^---[ \t]*\r?\n/, '');
+  // 旧回合重算也只显示一组变量。移除过去独立的空数组声明，保留其下的写入条件。
+  const checks = rules.replace(/^  新增[^:\n]+:\r?\n    type: array\r?\n    check:\r?\n/gm, '')
+    .replace(/^  背包:$/gm, '  物品:').replace(/^  主角经历:$/gm, '  经历:')
+    .replace(/^  自定义变量:\r?\n(?:^    .*\r?\n?)*|^.*$/gm, line => line.startsWith('  自定义变量:') ? line : publicMvuText(line))
+    .trim().replace(/^---[ \t]*\r?\n/, '');
   return `---
 <status_current_variable>
 ${current}
@@ -155,7 +157,7 @@ ${outputFormat(data)}`;
 }
 
 function check(ok: unknown, reason: string): asserts ok {
-  if (!ok) throw new Error(`MVU 变量更新失败：${reason}`);
+  if (!ok) throw new Error(`MVU 变量更新失败：${publicMvuText(reason)}`);
 }
 
 function isObject(value: unknown): value is Data {
@@ -171,7 +173,7 @@ export function patchLabel(index: number, item: unknown) {
   const path = (v: unknown) => {
     if (typeof v !== 'string' || !v.startsWith('/')) return '（路径缺失或无效）';
     if (v.length > 180) return '（路径过长）';
-    return '/' + v.slice(1).replace(/^新增(任务|势力)(?=\/|$)/, '$1').split('/').map(fieldLabel).join('/');
+    return '/' + publicMvuPath(v).slice(1).split('/').map(fieldLabel).join('/');
   };
   const location = !isObject(item) ? '' : item.op === 'move'
     ? ' from ' + path(item.from) + ' → to ' + path(item.to) : ' ' + path(item.path);
@@ -259,7 +261,6 @@ function resolveOperations(patch: unknown, data: Data, notes?: string[], positio
   if (!Array.isArray(patch)) return patch;
   const resolve = Array.isArray(data.新增NPC) && Array.isArray(data.返场NPC) ? npcPathResolver(data) : undefined;
   const entity = entityPathResolver(data, pointer);
-  if (!resolve && !entity) return patch;
   return patch.map((op, position) => {
     const index = positions?.[position] ?? position;
     if (!isObject(op)) return op;
@@ -268,8 +269,13 @@ function resolveOperations(patch: unknown, data: Data, notes?: string[], positio
         pointer(op.path);
         if (Object.hasOwn(op, 'value')) checkValue(op.value);
       }
-      const row = entity?.(op) ?? op;
-      return resolve?.(row, message => notes?.push('第' + (index + 1) + '条：' + message)) ?? row;
+      const entry = entity?.(op) ?? op;
+      const row = resolve?.(entry, message => notes?.push('第' + (index + 1) + '条：' + message)) ?? entry;
+      const resolved = internalMvuOperation(row, data, pointer);
+      if (typeof row.path === 'string' && typeof resolved.path === 'string' && resolved.path !== row.path &&
+          /^\/世界\/当地货币名?$/.test(resolved.path))
+        notes?.push('第' + (index + 1) + '条：' + row.path + '与' + resolved.path + '使用同一钱包');
+      return resolved;
     }
     catch (e) {
       check(false, patchLabel(index, op) + '，' + (e instanceof Error ? e.message.replace(/^MVU (?:变量|人物)更新失败：/, '') : '变量路径不正确'));
@@ -293,7 +299,7 @@ function structureProblem(patch: unknown, issue: { code: string; path: PropertyK
   if (!isObject(item)) return prefix + '每条操作必须是 JSON 对象';
   if (issue.code === 'unrecognized_keys') {
     const keys = issue.keys?.slice(0, 3).map(fieldLabel).join('、') || '未知字段';
-    const hint = item.path === '/新增NPC/-' ? '。人物字段和新增子表都放在 value 内' : '';
+    const hint = item.path === '/新增NPC/-' ? '。人物字段和子表都放在 value 内' : '';
     return prefix + '含多余字段 ' + keys + hint;
   }
   if (field === 'op') return prefix + '字段 op 仅允许 insert、replace、delta、remove、move';

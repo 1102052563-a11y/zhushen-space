@@ -27,10 +27,10 @@ export function number(value: unknown, field: string, lower = 0, upper = Number.
   return value;
 }
 export function additions(value: unknown, fields: string[]) {
-  check(Array.isArray(value), '新增列表须为数组');
+  check(Array.isArray(value), '新条目列表须为数组');
   return value.map(v => {
     const data = record(v);
-    for (const k of Object.keys(data)) check(fields.includes(k), '新增条目不允许字段 ' + k);
+    for (const k of Object.keys(data)) check(fields.includes(k), '新条目不允许字段 ' + k);
     return data;
   });
 }

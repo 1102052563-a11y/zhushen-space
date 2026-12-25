@@ -200,12 +200,12 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
     const raw = normalizeNpcItem(entry);
     const row = withNpcLoadoutNumbers('新增物品', raw, n);
     fields(row, ['名称', '属性加成', ...keys], '新增物品', ['名称', '类型', '品级', '效果']);
-    const patch = itemPatch(row, '新增物品第' + (++position) + '件「' + castFieldLabel(name) + '」');
+    const patch = itemPatch(row, '物品第' + (++position) + '件「' + castFieldLabel(name) + '」');
     if ('属性加成' in row) patch.effect = itemEffectWithBonus(patch.effect ?? '',
       line(row.属性加成, '物品属性加成', 512), patch.affix, patch.combatStat);
     check(!isResourcePseudoItem({ name }), '点数与货币不是物品');
     const newId = next();
-    check(!useLocks.getState().locksWithPrefix(lkItemField(newId, '')).length, '新增物品编号对应的字段已锁定');
+    check(!useLocks.getState().locksWithPrefix(lkItemField(newId, '')).length, '物品编号对应的字段已锁定');
     const item: NpcOwnedItem = { id: newId, name, category: patch.category!, gradeDesc: patch.gradeDesc!, effect: patch.effect!,
       quantity: 1, equipped: false, addedAt: Date.now(), ...patch };
     const equippedItem = ['武器', '防具', '饰品', '法宝'].includes(item.category) ? quantifyEquipment(item) : item;
@@ -245,8 +245,8 @@ function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data
   additions(skills, change, '新增技能', (row, name) => {
     check(!useLocks.getState().locksWithPrefix(lkCharSkill(id, name, '')).length, castFieldLabel(name) + '技能字段已锁定');
     const parsed = skillAdd.safeParse(row);
-    if (!parsed.success) check(false, '新增技能字段无效（' + castFieldLabel(name) + '），' + fieldIssues(row, parsed.error.issues));
-    check(!isQuestName(name) && !/^配方\s*[:：]/.test(name), '新增技能字段无效，名称不能是任务或配方');
+    if (!parsed.success) check(false, '技能字段无效（' + castFieldLabel(name) + '），' + fieldIssues(row, parsed.error.issues));
+    check(!isQuestName(name) && !/^配方\s*[:：]/.test(name), '技能字段无效，名称不能是任务或配方');
     const p = parsed.data;
     const skill: Omit<Skill, 'addedAt'> = { id: next(), name, skillType: p.类型, level: p.等级, desc: p.描述 ?? '',
       effect: p.效果, rarity: '普通', ...skillPatch(p) };

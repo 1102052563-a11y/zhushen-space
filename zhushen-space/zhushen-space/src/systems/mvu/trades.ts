@@ -20,7 +20,7 @@ export function buildTrades() {
     '  交易事件:', '    type: array', '    check:',
     '      - 只为本轮正文中主角已实际完成的交易 insert /交易事件/-。询价、挂单、口头承诺、任务预告和已由交易行或频道结算的交易不写。禁止重复增减同一笔钱和物品。',
     '      - 出售示例 {"类型":"出售","交出":[{"编号":"物品原编号","数量":1}],"金额":100,"货币":"乐园币"}。购买改为类型购买并用收到替代交出。金额是整笔成交总价的正整数。货币为乐园币、灵魂钱币或当地货币。',
-    '      - 已有物品与装备使用原编号。新买或换得的物品先按原规则插入新增物品或新增装备，再在收到中用 /新增物品/0 或 /新增装备/0 引用本轮新增行，序号从 0 开始。每个编号只用一次。',
+    '      - 已有物品与装备使用原编号。新买或换得的物品先 insert 到 /物品/- 或 /装备/-，再在收到中用 /物品/0 或 /装备/0 引用本轮插入的条目，序号从 0 开始。每个编号只用一次。',
     '      - 交换须同时填交出与收到。赠送、转移只填一个方向，并填对方的在场编号或正文中的姓名。已建档人物的交接由系统同步，勿再修改对方背包。三种均不填金额和货币。',
   ].join('\n');
   return { data: { 交易事件: [] }, rules };
@@ -117,7 +117,7 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
     else check(!unit && !total, type + '不应附带货款');
     for (const { 编号: id, 数量: n, out } of lines) {
       const it = inventory.get(id);
-      check(it && (!out || it.old), '交易编号或新增索引无效，' + id);
+      check(it && (!out || it.old), '交易编号或条目索引无效，' + id);
       const evidence = hints.find(h => !h.blocked && !usedHints.has(h) && (h.kind === (gift ? '赠送' : type) || (money && h.generic)) &&
         (h.text.includes(it.name) || h.text.includes(it.id)) && (!money || h.explicit));
       check(evidence, it.name + '缺少本轮已成交或交接的正文依据');

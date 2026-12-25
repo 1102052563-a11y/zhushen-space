@@ -22,8 +22,7 @@ export function buildMvuSnapshot(input = '') {
   const statuses = { data: playerStatusView(), rules: [
     '  限时状态:', '    type: object', '    check:',
     '      - 按主角已有状态编号更新，明确消失时只把解除改为 true。时长改动从本轮重新计时，不修改战斗引擎字段。',
-    '  新增限时状态:', '    type: array', '    check:',
-    '      - 仅向 /新增限时状态/- 插入，必填名称、时长（如 3回合 或 30分钟）。补全类型、表情、效果、描述、来源、倾向（buff、debuff、neutral）、标签数组、属性加成（中文六维名到整数的对象）。',
+    '      - 仅向 /限时状态/- 插入，必填名称、时长（如 3回合 或 30分钟）。补全类型、表情、效果、描述、来源、倾向（buff、debuff、neutral）、标签数组、属性加成（中文六维名到整数的对象）。',
   ].join('\n') };
   const gear = buildGear(input);
   const professions = buildProfessions(input);

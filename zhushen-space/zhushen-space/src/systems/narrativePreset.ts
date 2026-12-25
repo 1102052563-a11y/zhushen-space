@@ -44,7 +44,7 @@ type AddRule = (tag: string, label: string, content: string, overrideKey?: strin
 // 只改本轮内置规则的输出约定。预算精简版、完整战斗规则与各模型内置预设都可能引用旧协议。
 function adaptMvuInstruction(text: string) {
   return text
-    .replace(/掉落一律用 <upstore> 的 createItem[^\n]*/g, '按 MVU 变量规则区分新增物品与新增装备，同一掉落只记一次。')
+    .replace(/掉落一律用 <upstore> 的 createItem[^\n]*/g, '按 MVU 变量规则将普通掉落写入 /物品/-，装备写入 /装备/-，同一掉落只记一次。')
     .replace(/すべてのドロップは、`<upstore>`[^\n]*/g, 'ドロップは MVU の変数更新ルールに従う。')
     .replace(/<(?:state|upstore|edit|状态结算|世界之源)>(?:[／/·]<(?:state|upstore|edit|状态结算|世界之源)>)*/gi, '<UpdateVariable>');
 }

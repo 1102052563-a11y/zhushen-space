@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import { useMvuRollFailure } from '../store/mvuRollFailure';
 import type { ChatMessage } from '../systems/chatMessage';
-import { envelopeProblem } from '../systems/mvu/envelope';
+import { envelopeProblem, readMvuEnvelope } from '../systems/mvu/envelope';
+import { publicMvuOperation, publicMvuText } from '../systems/mvu/publicPaths';
 import { isMvuStoryRefusal, storyRefusalReason } from '../systems/mvu/refusal';
 import { SkippedUpdates } from './TurnConfirmationDialog';
 
@@ -41,6 +42,17 @@ function CodeText({ code, label }: { code: string; label: string }) {
     className="max-h-[40vh] select-text overflow-auto whitespace-pre-wrap rounded bg-void p-3 font-mono text-[13px] leading-relaxed text-slate-200 [overflow-wrap:anywhere]"><code>{code}</code></pre>;
 }
 
+// 只转换本地拼出的重算结果。原始回包仍可逐字检查，执行与回放均使用未改写的记录。
+function mergedPreview(code: string) {
+  try {
+    const { patch } = readMvuEnvelope(code, 'strict');
+    if (!Array.isArray(patch)) return code;
+    const visible = patch.map(item => item && typeof item === 'object' && !Array.isArray(item)
+      ? publicMvuOperation(item) : item);
+    return code.replace(/<JSONPatch>[\s\S]*<\/JSONPatch>/, () => '<JSONPatch>' + JSON.stringify(visible) + '</JSONPatch>');
+  } catch { return code; }
+}
+
 export type FillMvuProfiles = (id: number, npcId?: string) => void;
 
 function RejectedUpdate({ id }: { id: number }) {
@@ -56,7 +68,7 @@ function RejectedUpdate({ id }: { id: number }) {
       <button type="button" className="ml-auto shrink-0 px-2 py-1.5 text-dim hover:text-god"
         onClick={() => useMvuRollFailure.setState({ failure: undefined })}>关闭提示</button>
     </div>
-    <p role="status" className="leading-relaxed text-amber-200 [overflow-wrap:anywhere]">{failure.npcId && <span>人物 {failure.npcId} · </span>}{reason}</p>
+    <p role="status" className="leading-relaxed text-amber-200 [overflow-wrap:anywhere]">{failure.npcId && <span>人物 {failure.npcId} · </span>}{publicMvuText(reason)}</p>
     {!!code.trim() && <>
       <CodeText code={code} label={filling ? '补全档案未应用的 MVU 代码' : '重 Roll 未应用的 MVU 代码'} />
       <div className="flex flex-wrap items-center justify-end gap-2">
@@ -78,20 +90,20 @@ function ProfileResult({ id }: { id: number }) {
           ? '已自动检查 · 未追加 AI 请求' : '自动修复完成 · 未追加 AI 请求'}
       </span>}
       {fill.count > 0 ? <>已补全 <strong className="text-god">{fill.count}</strong> 项，已写入本局。建议另存一份存档。</>
-        : '本次没有新增内容，原档案未变。'}
+        : '本次没有补入内容，原档案未变。'}
     </p>
     {fill.fallbackReason && <div className="rounded border border-amber-300/20 bg-amber-300/5 px-2 py-1.5 leading-relaxed text-amber-200 [overflow-wrap:anywhere]">
-      <p>模型返回未采纳。{fill.fallbackReason}</p>
+      <p>模型返回未采纳。{publicMvuText(fill.fallbackReason)}</p>
       <p>{loadout?.local ? '已按职业在本地补齐 ' + loadout.local + ' 项基础装备与能力。' :
         loadout?.completed && !loadout.missing.length && !fill.skipped?.length ? '基础装备、技能和天赋均已达标，无需补发。' : '已核对可补齐的基础装备与能力。'}
         人物文字、主角资料及原有条目未变。</p>
       {!fill.code.trim() && <p>本次没有收到可显示的模型正文。</p>}
     </div>}
-    <SkippedUpdates rows={fill.skipped} />
+    <SkippedUpdates rows={fill.skipped?.map(publicMvuText)} />
     {!!repairs?.length && <details open>
       <summary className="cursor-pointer py-1 text-god">修复记录 · {repairs.length} 项</summary>
       <ul className="max-h-40 space-y-1 overflow-y-auto border-l border-god/30 pl-3 leading-relaxed text-dim [overflow-wrap:anywhere]">
-        {repairs.map((line, i) => <li key={i}>{line}</li>)}
+        {repairs.map((line, i) => <li key={i}>{publicMvuText(line)}</li>)}
       </ul>
     </details>}
     {!minimumOnly && !!repairedCode?.trim() && <details>
@@ -109,7 +121,7 @@ function ProfileResult({ id }: { id: number }) {
       {!!loadout.missing.length && <details open>
         <summary className="cursor-pointer py-1 text-gold">仍有缺口</summary>
         <ul className="space-y-1 text-dim [overflow-wrap:anywhere]">
-          {loadout.missing.map((line, i) => <li key={i}>{line}</li>)}
+          {loadout.missing.map((line, i) => <li key={i}>{publicMvuText(line)}</li>)}
         </ul>
       </details>}
     </div>}
@@ -117,13 +129,13 @@ function ProfileResult({ id }: { id: number }) {
     {!!detail?.skipped.length && <details open className="text-amber-300">
       <summary className="cursor-pointer py-1">字数不足，已跳过 {detail.skipped.length} 项（实际 / 最少）</summary>
       <ul className="max-h-40 overflow-y-auto text-dim [overflow-wrap:anywhere]">
-        {detail.skipped.map((line, i) => <li key={i}>{line}</li>)}
+        {detail.skipped.map((line, i) => <li key={i}>{publicMvuText(line)}</li>)}
       </ul>
     </details>}
     {!!detail?.pending.length && <details>
       <summary className="cursor-pointer py-1 text-gold">模型未补充的旧条目 {detail.pending.length} 项</summary>
       <ul className="max-h-40 overflow-y-auto text-dim [overflow-wrap:anywhere]">
-        {detail.pending.map((line, i) => <li key={i}>{line}</li>)}
+        {detail.pending.map((line, i) => <li key={i}>{publicMvuText(line)}</li>)}
       </ul>
     </details>}
     {!minimumOnly && !!fill.code.trim() && <details>
@@ -139,7 +151,7 @@ type Receipt = NonNullable<NonNullable<ChatMessage['mvu']>['receipt']>;
 // 老存档没有结算报告，导入的记录也可能不完整。避免将原始补丁或模型长文本插入摘要。
 function ReceiptDetails({ receipt }: { receipt: Receipt }) {
   const lines = (list: string[]) => Array.isArray(list)
-    ? list.slice(0, 21).filter(s => typeof s === 'string').map(s => s.slice(0, 90)) : [];
+    ? list.slice(0, 21).filter(s => typeof s === 'string').map(s => publicMvuText(s).slice(0, 90)) : [];
   const changes = lines(receipt.changes), checks = lines(receipt.checks), gaps = lines(receipt.gaps);
   const repairs = lines(receipt.repairs ?? []);
   if (!changes.length && !checks.length && !gaps.length && !repairs.length) return null;
@@ -195,21 +207,23 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const [open, setOpen] = useState(automatic || (latest && refused));
   const [saveFailed, setSaveFailed] = useState(false);
   const code = typeof result.code === 'string' ? result.code : '';
+  const shownCode = useMemo(() => open && result.retry ? mergedPreview(code) : code, [open, result.retry, code]);
   const hasCode = !!code.trim();
-  const pending = typeof result.pending === 'string' ? result.pending : '';
+  const pending = typeof result.pending === 'string' ? publicMvuText(result.pending) : '';
   const problem = useMemo(() => pending && !refused ? envelopeProblem(code, !!result.separate, pending) : undefined,
     [pending, refused, code, result.separate]);
-  const issues = Array.isArray(result.issues) ? result.issues.filter(e => e && typeof e.reason === 'string' &&
-    typeof e.code === 'string' && typeof e.module === 'string') : [];
+  const issues = Array.isArray(result.issues) ? result.issues.flatMap((e, index) => e && typeof e.reason === 'string' &&
+    typeof e.code === 'string' && typeof e.module === 'string'
+    ? [{ ...e, index, reason: publicMvuText(e.reason), module: publicMvuText(e.module) }] : []) : [];
   const partial = !pending && !!issues.length;
   const status = partial ? '部分应用' : !hasCode ? '无更新块' : pending ? '未应用' : refused && !result.receipt ? '正文拒答'
     : /<JSONPatch>\s*\[\s*\]\s*<\/JSONPatch>\s*<\/UpdateVariable>\s*$/.test(code) ? '已应用 · 无变更' : '已应用';
   const oldNpcFailure = canOperate && !!onRepairMvu && hasCode && !problem &&
-    /新增NPC的字段或编号不正确|在场为 false，但正文缺少本人本轮明确离场依据/.test(pending);
+    /NPC的字段或编号不正确|在场为 false，但正文缺少本人本轮明确离场依据/.test(pending);
   const warning = !!(issues.length || failure || fill?.fallbackReason || pending || refused || !hasCode || fill?.skipped?.length || result.receipt?.checks?.length || result.receipt?.gaps?.length);
   const summary = failure ? (failure.action === 'fill' ? '补档失败' : '重 Roll 失败')
     : issues.length ? (pending ? '未应用' : '部分应用') + ' · ' + issues.length + ' 项待核对'
-    : fill?.fallbackReason ? (fill.count ? '已自动补齐 ' + fill.count + ' 项' : '已自动检查 · 未新增')
+    : fill?.fallbackReason ? (fill.count ? '已自动补齐 ' + fill.count + ' 项' : '已自动检查 · 无变更')
     : oldNpcFailure ? '未应用 · 可本地核对' : pending ? '未应用 · 待核对' : refused ? '正文拒答' : fill?.skipped?.length ? '已补档 · 部分跳过'
     : fill ? '已补档 ' + fill.count + ' 项'
     : result.receipt?.checks?.length ? '已应用 · 待核对' : result.receipt?.gaps?.length ? '已应用 · 有缺项'
@@ -272,10 +286,10 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         <span className="text-dim">按原始指令编号核对</span>
       </div>
       <ul className="m-0 grid list-none gap-2 p-0">
-        {issues.map((item, index) => {
+        {issues.map(item => {
           const rows = Array.isArray(item.indices) ? item.indices.filter(i => Number.isSafeInteger(i) && i >= 0) : [];
           const soft = item.level === '保留';
-          return <li key={index} className="space-y-1.5 rounded-md border border-edge bg-panel/60 px-3 py-2">
+          return <li key={item.index} className="space-y-1.5 rounded-md border border-edge bg-panel/60 px-3 py-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className={item.level === '拦截' ? 'text-red-400' : 'text-gold'}>
                 {soft ? '保留档案 · 跳过子项' : item.level === '跳过' ? '已跳过' : '已拦截'}
@@ -283,7 +297,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
               <b className="font-medium">{item.module}</b>
               <span className="font-mono text-dim">{item.code}</span>
               {canOperate && !!rows.length && <button type="button" disabled={!!blockReason} title={blockReason || '仅请求这一组的修正代码'}
-                onClick={() => onReRoll?.(id, index)}
+                onClick={() => onReRoll?.(id, item.index)}
                 className="ml-auto min-h-9 rounded border border-god/30 bg-god/5 px-2 text-god hover:bg-god/10 disabled:opacity-50">
                 只重算此组
               </button>}
@@ -312,7 +326,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     </p>}
     {open && <div className="space-y-2 border-t border-edge px-3 py-2">
       {latest && <div className="text-dim sm:hidden">{source}</div>}
-      {hasCode && <CodeText code={code} label={result.retry ? '本次合并代码' : 'MVU 原始代码'} />}
+      {hasCode && <CodeText code={shownCode} label={result.retry ? '本次合并代码' : 'MVU 原始代码'} />}
       {result.retry && typeof result.retry.response === 'string' && typeof result.retry.original === 'string' &&
         <details><summary className="cursor-pointer py-2 text-god">查看分组重算前的代码与本次 AI 返回</summary>
           <CodeText code={result.retry.response} label="本次 AI 返回" />
@@ -324,7 +338,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
           展开结算时自动显示代码
         </label>}
         {saveFailed && <span role="status" className="text-amber-300">无法保存本机偏好</span>}
-        {hasCode && <CopyCode code={code} />}
+        {hasCode && <CopyCode code={shownCode} />}
       </div>
     </div>}
     {canOperate && onFillMvuProfiles && <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-edge px-3 py-2">
