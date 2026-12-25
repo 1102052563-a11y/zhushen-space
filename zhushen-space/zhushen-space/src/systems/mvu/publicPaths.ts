@@ -73,6 +73,10 @@ export function publicMvuPath(path: string) {
   return '/' + parts.join('/');
 }
 
+// 历史失败记录仍保留原文，仅供本地修复入口识别旧版场景拦截。
+export const legacySceneFailure = (reason: string) =>
+  /(?:离场|返场)依据|不能直接离场|新人物缺少本人在场|不为已离场的人物建档|不能按新人物返场并离场/.test(reason);
+
 // 只处理系统编写的提示和诊断，不对真实物品名、返回原文或用户变量进行全局替换。
 export function publicMvuText(text: string) {
   return text.replace(/\/在场NPC(?=\/|$)/g, '/NPC').replace(/\/背包(?=\/|$)/g, '/物品')

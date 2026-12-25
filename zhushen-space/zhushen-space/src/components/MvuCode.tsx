@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
 import { useMvuRollFailure } from '../store/mvuRollFailure';
 import type { ChatMessage } from '../systems/chatMessage';
 import { envelopeProblem, readMvuEnvelope } from '../systems/mvu/envelope';
-import { publicMvuOperation, publicMvuText } from '../systems/mvu/publicPaths';
+import { legacySceneFailure, publicMvuOperation, publicMvuText } from '../systems/mvu/publicPaths';
 import { isMvuStoryRefusal, storyRefusalReason } from '../systems/mvu/refusal';
 import { SkippedUpdates } from './TurnConfirmationDialog';
 
@@ -219,7 +219,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const status = partial ? '部分应用' : !hasCode ? '无更新块' : pending ? '未应用' : refused && !result.receipt ? '正文拒答'
     : /<JSONPatch>\s*\[\s*\]\s*<\/JSONPatch>\s*<\/UpdateVariable>\s*$/.test(code) ? '已应用 · 无变更' : '已应用';
   const oldNpcFailure = canOperate && !!onRepairMvu && hasCode && !problem &&
-    /NPC的字段或编号不正确|在场为 false，但正文缺少本人本轮明确离场依据/.test(pending);
+    (pending.includes('NPC的字段或编号不正确') || legacySceneFailure(pending));
   const warning = !!(issues.length || failure || fill?.fallbackReason || pending || refused || !hasCode || fill?.skipped?.length || result.receipt?.checks?.length || result.receipt?.gaps?.length);
   const summary = failure ? (failure.action === 'fill' ? '补档失败' : '重 Roll 失败')
     : issues.length ? (pending ? '未应用' : '部分应用') + ' · ' + issues.length + ' 项待核对'
@@ -313,7 +313,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     </section>}
     {canOperate && pending && hasCode && !problem && onRepairMvu && <div className="flex flex-wrap items-center gap-2 border-t border-edge px-3 py-2">
       <p className="flex-[1_1_10rem] text-dim">{oldNpcFailure
-        ? '这是旧版的人物校验记录。可用新版重新核对外观和离场依据，确认后写入，无需重 Roll。'
+        ? '这是旧版的人物校验记录。可按原 MVU 回复预览并修复，离场和返场以回复中的标记为准，无需再次生成。'
         : '检查原始代码，确认后才写入。本地处理，不调用 AI。'}</p>
       <button type="button" onClick={() => onRepairMvu(id)}
         className="min-h-10 rounded-md border border-god/40 bg-god/5 px-3 py-2 font-medium text-god hover:bg-god/10">

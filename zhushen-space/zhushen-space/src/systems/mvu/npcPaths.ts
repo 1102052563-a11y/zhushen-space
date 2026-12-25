@@ -1,3 +1,4 @@
+import { scenePresence } from './castScene';
 import { normalizeNpcLoadout } from './castLoadout';
 
 type Data = Record<string, unknown>;
@@ -22,12 +23,6 @@ const legacyText = new Map([
   ['位置', '附加信息/位置'], ['种族', '附加信息/种族'], ['立场', '附加信息/立场'],
   ['所属势力', '附加信息/所属势力'], ['势力', '附加信息/所属势力'],
 ]);
-function presence(value: unknown) {
-  if (value === '是' || value === true) return false;
-  if (value === '否' || value === false) return true;
-  throw Error('是否已离场须为是或否');
-}
-
 // 原卡允许用技能名、天赋名或装备部位作为键，内部新增仍走条目验证和槽位保护。
 function namedEntry(item: Data, field: string, actor: Data, base: string, note?: (message: string) => void) {
   const group = /^(技能|天赋|装备|物品栏|称号)\/([\p{Script=Han}\w·•-]{1,80})$/u.exec(field);
@@ -70,7 +65,16 @@ export function npcPathResolver(data: Data) {
   const created = new Set<string>();
   return (item: Data, note?: (message: string) => void): Data => {
     if (typeof item.path !== 'string') return item;
-    const match = /^\/(?:stat_data\/)?(NPC|人物档案库|在场NPC|新增NPC)\/([^/]+)(\/.*)?$/.exec(item.path);
+    // 先规范原卡的反向标记，后续仍按真实编号、档案绑定、可见范围和锁定状态写入。
+    const scene = /^\/(?:stat_data\/)?(NPC|人物档案库|在场NPC|宠物)\/([^/]+)\/(在场|是否已离场|离场)$/.exec(item.path);
+    if (scene && item.op === 'replace' && Object.hasOwn(item, 'value')) {
+      const [, table, who, key] = scene;
+      const value = scenePresence(key, item.value);
+      if (key !== '在场' || value !== item.value) note?.('按 MVU 标记将' + key + '转换为在场 ' + value);
+      const root = table === '在场NPC' && idPattern.test(who) ? 'NPC' : table;
+      item = { ...item, path: '/' + root + '/' + who + '/在场', value };
+    }
+    const match = /^\/(?:stat_data\/)?(NPC|人物档案库|在场NPC|新增NPC)\/([^/]+)(\/.*)?$/.exec(item.path as string);
     if (!match) return item;
     const [, root, key, suffix = ''] = match;
     if (root === '新增NPC') {
@@ -107,22 +111,20 @@ export function npcPathResolver(data: Data) {
       }
       return { ...item, op: 'insert', path: '/新增NPC/-', value };
     }
-    let field = suffix.slice(1), value = item.value;
-    if (field === '是否已离场') {
-      if (item.op !== 'replace') throw Error('是否已离场只能用 replace');
-      field = '在场';
-      value = presence(item.value);
-    } else field = legacyText.get(field) ?? field;
+    const field = legacyText.get(suffix.slice(1)) ?? suffix.slice(1);
+    if (field === '在场' && item.op !== 'replace') throw Error('在场只能用 replace');
     if (!id) {
       const off = matched && Object.hasOwn(absent, matched) ? matched : undefined;
-      if (off && item.op === 'replace' && field === '在场' && value === true)
-        return { ...item, op: 'insert', path: '/返场NPC/-', value: off };
+      if (off && item.op === 'replace' && field === '在场') {
+        if (item.value === true) return { ...item, op: 'insert', path: '/返场NPC/-', value: off };
+        if (item.value === false) return { ...item, path: '/在场NPC/' + off + '/在场' };
+      }
       throw Error(created.has(key) ? '本轮新人物的字段请放在同一个 value 对象内' : '本轮 NPC 表中未找到该人物，首次建档请插入完整对象');
     }
     const base = '/在场NPC/' + id + '/';
     const entry = namedEntry(item, field, people[id] as Data, base, note);
     if (entry) return entry;
     const op = item.op === 'add' && /^新增(?:技能|天赋|物品|称号|经历|限时状态|记忆)\/-$/.test(field) ? 'insert' : item.op;
-    return { ...item, op, path: base + field, ...(Object.hasOwn(item, 'value') ? { value } : {}) };
+    return { ...item, op, path: base + field };
   };
 }

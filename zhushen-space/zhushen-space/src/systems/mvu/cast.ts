@@ -20,7 +20,7 @@ import { normalizeNpcLoadout, planCastTables } from './castLoadout';
 import { check, record, fields, line, numeric, plain, keyOf, equal, differences, dimensions, type Data, type Write } from './castFields';
 import { profileFields, profilePatch, profileView } from './castProfile';
 import { addRows, castRows, editableRows, planCastRows } from './castRows';
-import { castIdentities, castName as named, castNames, sceneFacts } from './castScene';
+import { castIdentities, castName as named, castNames, sceneFacts, splitScene, presenceRule, partyRule } from './castScene';
 export { castSceneEvidence } from './castScene';
 
 const roster = ['在场NPC', '宠物'] as const;
@@ -43,8 +43,8 @@ function castRules() {
   '    check:',
   '      - 按姓名与原编号逐一对照本轮言行。互动者先补首次明确的档案，再核对动作、位置、称呼、动机、目标、关系与重要经历。仅写有依据的差异，未互动且无新事实者保持原样。仅补已展露却漏记的能力和物品，_已初始化空栏不补发，禁止按职业反复发放家当。已有技能、天赋、随身物品和已穿戴装备先核对名称及编号，已有同名只改变化字段。',
   '      - 已有角色沿用表中原编号逐字段更新，例如 replace /NPC/C1/好感度，value 填变化后的整数。可改实际变化的档案、在场、好感度、关系、状态、HP、EP 与子表。姓名、身份、主人、类别、上限和原卡编号只读。好感度为 -100 至 100 的整数，HP、EP 为 0 到各自上限的整数。',
-  '      - 在场用布尔值。正文明确本人离场才改为 false，未提到不等于离场。离场者本人正式重返才改为 true。回忆、传闻、预告、通信均不算到场。确认死亡须正文点名且同时写状态为已死亡、HP 为 0，系统保留档案并使其离场。濒死、失联、假死均不算死亡。',
-  '      - 队友不可直接离场。仅明确退出临时队伍时把退出队伍改为 true，退队不等于离场。若正文写明某队友退出队伍并走出大厅，则对该原编号同时 replace 退出队伍为 true 和在场为 false。',
+  '      - ' + presenceRule + '确认死亡须正文点名且同时写状态为已死亡、HP 为 0，系统保留档案并使其离场。濒死、失联、假死均不算死亡。',
+  '      - ' + partyRule,
   '      - 关系用 B1:关系;C2:关系 格式，保留未变化关系。状态限 120 字符，关系限 240 字符。只用单行文本，禁止指令。',
   '      - 逐字段修改已有角色的性格、对主角称呼、背景、内心想法、外观（动作|穿着|位置|身段|样貌）、常驻外貌、当前动机、短期目标、长期目标、外貌详情、头衔、职业、年龄、评价、战斗中等。形态限人形、兽形、非人形。身份、姓名保持不变。性别、职业、性格、外貌详情已有值仅在明确变化时更新。',
   '      - 创角随行者已在表内，沿用原编号和归属，按创建时的职业、强度和本轮共同经历补空项。已有背景者先补第一人称自述、范例台词和原则底线，后续互动再用小传记录来历与性格成因，不改已有值。契约者编号只可首次补全，心声只记录当下独白。附加信息按键保存位置、所属势力、种族、化名等单行文本。退出队伍仅在正文写明退队时设为 true。',
@@ -55,7 +55,7 @@ function castRules() {
     ? '允许 NPC 和宠物穿戴符合自身物品类型的装备。按主角规则使用槽位编号，不得顶替已锁定的装备。'
     : '已关闭 NPC 自动装备，人物和宠物的新装备只入储存空间，槽位留空。'),
   '      - 逐一核对真正到场的具名人物。提及、远程联络和无名路人不建档。每位初次登场者用姓名作路径末段，例如 insert /NPC/林川，value 为单个人物对象，必填姓名、身份，姓名与路径一致。仅用中文姓名，限 24 字符，不能用编号或已有名字。每轮最多 6 人。',
-  '      - 新人物默认在场，省略在场字段。只有本人本轮首次出场后又明确离开，才在新人物 value 最外层填写布尔值「在场」为 false，完整保留其档案与子表。禁止填写编号、退出队伍、离场、已死亡、私密或下划线字段，不得复制已有档案的管理字段。',
+  '      - 新人物默认在场，省略在场字段。本人本轮首次出场后已离开，在新人物 value 最外层填写布尔值「在场」为 false，完整保留其档案与子表。禁止填写编号、退出队伍、离场、已死亡、私密或下划线字段，不得复制已有档案的管理字段。',
   '      - ' + profileLengthRule,
   '      - ' + loadoutLengthRule,
   '      - 每位具名剧情人物首次建档都要初始化完整面板。先核对正文和世界设定，再按其身份、阶位与已展露的能力设计合理初始配置。不要只填姓名身份或把技能装备塞进背景。新人物初始持有不等于主角获得、交易或掉落。禁止从主角复制装备、虚增战利品或写未来剧情。',
@@ -72,7 +72,7 @@ function castRules() {
   '  返场NPC:',
   '    type: array',
   '    check:',
-  '      - 本轮正文明确写出 _离场NPC 中某人本人重返现场时，向 /返场NPC/- insert 原编号字符串，例如 "C8"。每人一次，沿用原档，不另建档。已在 NPC 表中者直接修改其在场字段。',
+  '      - 判定 _离场NPC 中某人本轮回到现场时，向 /返场NPC/- insert 原编号字符串，例如 "C8"。每人一次，沿用原档，不另建档。已在 NPC 表中者直接修改其在场字段。',
   '  宠物:',
   '    type: object',
   '    check:',
@@ -168,7 +168,8 @@ function existing(n: NpcRecord, before: Data, after: Data, narrative: string, pr
   check(n.onScene || after.在场, id + ' 离场期间不更新');
   const dead = looksDead(String(diff.状态 ?? ''));
   const present = after.在场 && !dead;
-  if (dead || diff.退出队伍 || n.onScene !== present) {
+  // 离场只改变场景归属，既不解散队伍，也不删除档案。死亡和退队有各自的独立约束。
+  if (dead || diff.退出队伍) {
     const names = castNames(n).filter(name => identities.get(keyOf(name)) === id);
     const facts = sceneFacts(names, narrative, n.gender);
     if (diff.退出队伍) check(facts.leftParty, id + ' 须明确本人退出队伍');
@@ -176,11 +177,6 @@ function existing(n: NpcRecord, before: Data, after: Data, narrative: string, pr
       check(n.onScene && facts.kind === 'death', id + ' 缺少本人当场死亡的正文依据');
       check(!isLockedKey(lkNpcField(id, 'onScene')) && !(n.partyMember && isLockedKey(lkNpcField(id, 'partyMember'))),
         id + ' 的场景或队伍已锁定');
-    } else if (n.onScene !== present) {
-      check(!n.partyMember || present || diff.退出队伍 === true, id + ' 是队友，不能直接离场');
-      // 早期独立调用 planCast 不传正文。实际回合必须逐位核对，不能用他人的动作或传闻改变场景。
-      if (narrative) check(facts.kind === (present ? 'arrival' : 'departure'),
-        id + (present ? ' 缺少本人明确返场依据' : ' 缺少本人明确离场依据'));
     }
   }
   const extra = profilePatch(n, diff, diff.退出队伍 ? narrative.replace(/(退出|离开|脱离)了队伍/g, '$1队伍') : narrative);
@@ -249,15 +245,8 @@ function checkNewcomer<T>(label: string, run: () => T): T {
 }
 
 // 新宠物和 NPC 可共用卡片文本、血蓝比例和子表的校验。种类、主人须由调用方显式提供。
-function initialProfile(value: unknown, pet: boolean, narrative: string): Data {
-  const row = record(value, pet ? '新增宠物' : '新增NPC');
-  if (!pet) {
-    if (!Object.hasOwn(row, '在场')) return normalizeNpcCard(row);
-    const { 在场, ...card } = row;
-    check(typeof 在场 === 'boolean' && !!narrative.trim(), 'NPC 的在场须为布尔值，并有本轮正文依据');
-    check(在场 || !Object.hasOwn(card, '是否已离场'), '新人物在场与原卡离场标记冲突');
-    return normalizeNpcCard(card);
-  }
+function initialProfile(row: Data, pet: boolean): Data {
+  if (!pet) return normalizeNpcCard(row);
   check(!('UID' in row), '宠物不能指定原卡人物编号 UID');
   check(!('身份' in row), '宠物应填种类，不填身份');
   const petCard: Data = { ...row, 身份: row.种类 };
@@ -297,11 +286,6 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
   check(/[\u4e00-\u9fff]/.test(name) && /^[\p{Script=Han}·•]+$/u.test(name) &&
     !/^(主角|玩家|自己|未知|无名|佚名|路人|某人|宠物|召唤物|未命名)$/.test(name), '请填写真实中文姓名');
   check(!names.has(keyOf(name)), '姓名重复，已有角色请使用原编号');
-  if (!pet && narrative && !profilesOnly) {
-    const facts = sceneFacts([name], narrative, row.性别);
-    check(facts.local, '新人物缺少本人在场的正文依据，不能根据回忆或通信建档');
-    check(!left || facts.kind === 'departure', name + ' 的在场为 false，但正文缺少本人本轮明确离场依据');
-  }
   const job = line(pet ? row.种类 : row.身份, pet ? '种类' : '身份', 48);
   check(!job.includes('|'), '身份或种类中不能夹带档案列');
   const world = targetWorld ?? useMisc.getState().worldName.trim();
@@ -399,7 +383,7 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
     (!profilesOnly || !recalls.length), '返场名单不正确');
   const returned = new Set<string>();
   // 只恢复场景归属，不把误写在“新增”里的初始值、物品、属性等覆盖到原档。
-  const returnById = (id: unknown) => {
+  const returnById = (id: unknown, staysAway = false) => {
     check(typeof id === 'string' && /^[CG]\d{1,12}$/.test(id) && !returned.has(id) && !touched.includes(id),
       '请填写唯一的返场人物编号');
     const n = live[id];
@@ -411,8 +395,8 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
       const previous = Object.entries(record(before._离场原卡编号, '原卡编号索引')).find(([, target]) => target === id)?.[0];
       if (previous) check(bindings.get(previous) === id, '离场人物原卡绑定已改变');
     }
-    const labels = castNames(n).filter(name => identities.get(keyOf(name)) === id);
-    check(sceneFacts(labels, narrative, n.gender).kind === 'arrival', id + ' 缺少本人明确返场依据');
+    // 对已离场的同名档案重复声明离场时保留原档，不产生返场或重复发放。
+    if (staysAway) return;
     returned.add(id);
     owners.add(id);
     touched.push(id);
@@ -457,17 +441,17 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
       const who = typeof name === 'string' && /^[\p{Script=Han}·•]{1,24}$/u.test(name) ? '（' + name + '）' : '';
       const label = root + ' 第' + (index + 1) + (pet ? '只' : '人') + who;
       checkNewcomer(label, () => {
-        const row = !profilesOnly ? initialProfile(raw, pet, narrative) : raw;
-        const left = !pet && !profilesOnly && raw.在场 === false;
+        const source = record(raw, label);
+        const { card, left } = profilesOnly ? { card: source, left: false } : splitScene(source);
+        const row = profilesOnly ? card : initialProfile(card, pet);
         const uid = !pet && !profilesOnly && isCardUid(raw.UID) ? raw.UID : undefined;
         if (!pet && !profilesOnly && typeof row.姓名 === 'string') {
           const previous = identities.get(keyOf(row.姓名));
           if (previous && !live[previous]?.onScene) {
             check(!uid || bindings.get(uid) === previous, '原卡人物编号与同名档案不符，不能借返场绑定');
-            check(!left, '同名档案已离场，不能按新人物返场并离场');
             line(row.姓名, '姓名', 24);
             line(row.身份, '身份', 48);
-            returnById(previous);
+            returnById(previous, left);
             return;
           }
         }

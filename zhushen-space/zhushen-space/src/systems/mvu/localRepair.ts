@@ -7,7 +7,7 @@ import { TurnSettlement } from '../turnSettlement';
 import { prepareMvuSettlement, type MvuBaseline } from './narrative';
 import { envelopeProblem } from './envelope';
 import type { VerifiedPatch } from './protocol';
-import { publicMvuOperation, publicMvuPath, publicMvuText } from './publicPaths';
+import { legacySceneFailure, publicMvuOperation, publicMvuPath, publicMvuText } from './publicPaths';
 import { isMvuStoryRefusal, storyRefusalReason } from './refusal';
 
 type Attempt = {
@@ -27,9 +27,15 @@ function neutralTimer(value: unknown) {
       !Array.isArray(属性加成) && Object.keys(属性加成).length === 0));
 }
 
+function sceneOperation(item: Operation) {
+  return (item.op === 'replace' && /^\/(?:在场NPC|宠物)\/[CG]\d+\/在场$/.test(item.path ?? '') && typeof item.value === 'boolean') ||
+    (item.op === 'insert' && item.path === '/返场NPC/-' && typeof item.value === 'string' && /^[CG]\d+$/.test(item.value));
+}
+
 // 没有行动前快照时只允许明确的档案、场景与中性计时写入，不允许回放任何经济、进度、交易或消耗指令。
 // 仅经入场核验的首批任务可随世界一起补登记，不能结算旧任务或消费旧世界事件。
 function safeWithoutAnchor(item: Operation, data: MvuBaseline['data'], entryWorld?: string) {
+  if (sceneOperation(item)) return true;
   const path = item.path ?? '';
   // 只补新传闻，仍须通过 worldLife 的字段、世界范围和重名校验，不可编辑、移除旧传闻。
   if (item.op === 'insert') return path === '/新增NPC/-' || path === '/新增经历/-' || path === '/新增传闻/-'
@@ -87,11 +93,14 @@ function inspect({ turn, row, input, anchor }: Attempt) {
   // 直接使用正式解析器校验过的操作与原序号，不再从返回文本另行截取和修复。
   if (!patch) throw Error('没有通过校验的 JSONPatch。');
   const { operations: items, indices } = patch;
+  if (legacySceneFailure(saved.pending) &&
+      items.some(item => sceneOperation(item) || (item.op === 'insert' && item.path === '/新增NPC/-')))
+    fixes.push('按原 MVU 回复中的在场标记结算离场或返场，保留人物档案');
   if (!fixes.length && items.some(item => item.op !== 'move' && /^\/(?:新增)?(?:任务|势力)\//.test(item.path)) &&
       /\/(?:stat_data\/)?(?:任务|势力)\//.test(saved.pending))
     fixes.push('已按当前任务、势力字典识别旧回复的路径');
   if (!fixes.length) throw Error('没有可自动修复的格式错误，请核对原代码或重 Roll MVU。');
-  if (!items.length && !fixes.some(f => /币名|当地货币/.test(f))) throw Error('只包含只读操作，没有可写入的变量。');
+  if (!items.length && !fixes.some(f => /币名|当地货币|已离场/.test(f))) throw Error('只包含只读操作，没有可写入的变量。');
   const sameBaseline = !!anchor && JSON.stringify(anchor.data) === JSON.stringify(data);
   if (!sameBaseline) {
     if (useItems.getState().panelEvents.length)
@@ -101,7 +110,8 @@ function inspect({ turn, row, input, anchor }: Attempt) {
       '条超出档案修复范围。为防止覆盖进度或重复结算，未应用整批更新。');
   }
   const updates = items.map((op, i) => preview(op, indices?.[i] ?? i, data));
-  if (!updates.length) updates.push('仅跳过多余的货币字段，原币名和余额不变。');
+  if (!updates.length) updates.push(fixes.some(f => f.includes('已离场'))
+    ? '人物已在场外，保留当前记录。' : '仅跳过多余的货币字段，原币名和余额不变。');
   if (prepared.entryWorld) updates.unshift('进入任务世界「' + prepared.entryWorld + '」并登记首批任务，奖励仅作记录。');
   return { prepared, fixes, updates, sameBaseline, snapshot: JSON.stringify([data, prepared.before.rules, prepared.entryWorld]) };
 }

@@ -26,10 +26,6 @@ function person(item: Row, note: (text: string) => void) {
     delete result[key];
     note('将' + key + '移入新人物 value');
   }
-  // 新人物的在场提示只交给本轮场景核验，不进入人物卡字段或覆盖旧档。
-  if (typeof value.在场 === 'boolean') {
-    note(value.在场 ? '新人物在场由正文核实，按正常流程建档' : '核实新人物本轮出场后离开，保留完整档案');
-  }
   if (typeof value.外貌 === 'string') {
     // 模型常把五段外观写成“外貌”。描述性长文和常驻外貌均为不同字段，不相互覆盖。
     if (Object.hasOwn(value, '外观') && value.外观 !== value.外貌)
@@ -167,6 +163,22 @@ export function repairPatch(patch: unknown, data: Row): { patch: unknown; notes:
     const note = (text: string) => notes.push('第' + (index + 1) + '条：' + text);
     const item = object(raw) && exact(raw) ? fixHero(nativeField(raw, data, note), note) : raw;
     const keep = (value: unknown) => { output.push(repairNpcItems(value, note)); indices.push(index); };
+    if (object(item) && exact(item) && item.op === 'replace' && item.value === false &&
+        typeof item.path === 'string' && object(data._离场NPC)) {
+      const id = /^\/在场NPC\/([CG]\d+)\/在场$/.exec(item.path)?.[1];
+      if (id && Object.hasOwn(data._离场NPC, id)) {
+        // 本回合曾召回又离开时，最终仍在场外。不改变旧档、也不创建重复人物。
+        for (let i = output.length - 1; i >= 0; i--) {
+          const op = output[i];
+          if (object(op) && exact(op) && op.op === 'insert' && op.path === '/返场NPC/-' && op.value === id) {
+            output.splice(i, 1);
+            indices.splice(i, 1);
+          }
+        }
+        note(id + ' 已离场，按 MVU 保留场外档案');
+        continue;
+      }
+    }
     if (object(item) && exact(item) && item.op === 'delta' &&
         (item.path === '/世界/当地货币名' || (item.path === '/世界/当地货币' &&
           (item.value == null || (typeof item.value === 'string' && /^(?:无|暂无|未定|未知|[-—]+)?$/.test(item.value.trim())))))) {

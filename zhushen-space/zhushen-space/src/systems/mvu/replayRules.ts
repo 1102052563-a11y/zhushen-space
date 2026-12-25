@@ -1,9 +1,13 @@
+import { partyRule, presenceRule } from './castScene';
 import { currencyRule } from './localCurrency';
 import { questTimeRule } from './questTime';
 
 // 仅转换旧存档自带的规则文本，保留当时的任务上限、锁定策略、世界状态和变量快照。
 export function replayRules(rules: string) {
-  rules = rules.replace('若给截止时间，须为至少七天后的绝对世界时间。', questTimeRule);
+  rules = rules.replace('若给截止时间，须为至少七天后的绝对世界时间。', questTimeRule)
+    .replace(/在场用布尔值。正文明确本人离场[^\n]*?(?=确认死亡须正文点名)/, presenceRule)
+    .replace(/队友不可直接离场。[^\n]*/, partyRule)
+    .replace('本轮正文明确写出 _离场NPC 中某人本人重返现场时', '判定 _离场NPC 中某人本轮回到现场时');
   if (!/^  新增(?:任务|势力):$/m.test(rules)) return rules;
   return rules.replace(/\r\n/g, '\n')
     .replace('    type: 以已有 T_编号 为键的对象', '    type: 任务字典，按名称创建，按原编号更新')

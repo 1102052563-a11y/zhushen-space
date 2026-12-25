@@ -158,8 +158,6 @@ export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
     else if (old.favor !== n.favor) changes.push(name + ' · 好感 ' + sign(n.favor - old.favor));
     if (dead || !castNames(n).some(alias => narrative.includes(alias))) continue;
     const fact = castSceneEvidence(n, narrative);
-    if (fact === 'arrival' && !n.onScene) checks.push(name + ' 可能已返场，仍标为离场');
-    if (fact === 'departure' && n.onScene) checks.push(name + ' 可能已离开，仍标为在场');
     if (fact === 'death') checks.push('请核对' + name + '的生死状态');
     if (n.onScene && !inScope('宠物', n.id)) {
       const fields = [['appearance5', '外观'], ['personality', '性格'], ['motiveNow', '当前动机']] as const;

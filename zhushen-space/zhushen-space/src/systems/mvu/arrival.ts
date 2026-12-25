@@ -3,6 +3,7 @@ import { useNpc } from '../../store/npcStore';
 import { isLockedKey, lkNpcField } from '../../store/lockStore';
 import { isCompanionTag } from '../petEvolution';
 import { castNames } from './castScene';
+import type { VerifiedPatch } from './protocol';
 import { usePlayer } from '../../store/playerStore';
 import { useWorldRecord } from '../../store/worldRecordStore';
 import { sameWorld } from '../worldScope';
@@ -18,7 +19,7 @@ const field = (v: unknown, k: string) => {
 
 // 只在玩家主动入场、正文确认抵达、世界时间和地点及任务公告相互吻合时补建世界记录。
 // 在普通回合中 /世界/名称 仍完全只读，不能用任务名、地名或预告请求切换世界。
-export function planArrival(next: Data, input: string, narrative: string, repairs: string[]) {
+export function planArrival(next: Data, input: string, narrative: string, repairs: string[], patch?: VerifiedPatch) {
   const origin = useMisc.getState();
   if (!hub(origin.worldName) || !Array.isArray(next.新增任务) || !next.新增任务.length) return;
   const action = input.trim();
@@ -43,7 +44,10 @@ export function planArrival(next: Data, input: string, narrative: string, repair
   const destination = prose.slice(prose.indexOf(arrived) + arrived.length);
   const prior = useNpc.getState().npcs;
   const visible = next.在场NPC;
-  const leaving = Object.values(prior).filter(n => n.onScene && !n.isDead && !n.archived && !n.partyMember &&
+  // 仅在 MVU 没写在场状态时才推断跨世界是否同行。显式 true 即使与旧值相同也有意义。
+  const specified = new Set(patch?.operations.flatMap(op =>
+    op.op === 'replace' && typeof op.value === 'boolean' ? [op.path] : []));
+  const leaving = Object.values(prior).filter(n => !specified.has('/在场NPC/' + n.id + '/在场') && n.onScene && !n.isDead && !n.archived && !n.partyMember &&
     !n.isCanonLocked && !isCompanionTag(n) && !isLockedKey(lkNpcField(n.id, 'onScene')) &&
     !!visible && typeof visible === 'object' && Object.hasOwn(visible, n.id) &&
     Reflect.get(visible, n.id)?.在场 === true && !castNames(n).some(name => destination.includes(name)));

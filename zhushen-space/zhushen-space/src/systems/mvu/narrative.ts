@@ -194,7 +194,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
         throw Error('不能添加或删除变量分组');
       }
       if (next._面板已结算 !== current.data._面板已结算) throw Error('面板结算记录只读');
-      const arrival = planArrival(next, input, narrative, repairs);
+      const arrival = planArrival(next, input, narrative, repairs, verified);
       const entryWorld = arrival?.entry.worldName;
       const { tradeBase, patch } = prepareLocalCurrency(current.data, next, !!arrival, verified, repairs, narrative);
       if (!indices) context?.preview?.(patch);
@@ -230,6 +230,8 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
         statuses();
         gear();
         professions();
+        // 招募与职务按本轮互动时的在场状态办理，之后离场不撤销已完成的成员变动。
+        communities();
         cast();
         // 新世界入场先验证旧世界状态，再创建边界和首批任务；普通回合仍先处理事件派生。
         if (arrival) {
@@ -242,7 +244,6 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
           world();
           factions();
         }
-        communities();
         resources();
         syncPlayerVitalsMax();
         // 包括被预告判定、字段锁和状态规则跳过的货币。失败时由外层正文事务统一撤回。

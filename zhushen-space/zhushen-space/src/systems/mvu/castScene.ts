@@ -1,5 +1,30 @@
 import type { NpcRecord } from '../../store/npcStore';
-import { keyOf } from './castFields';
+import { check, keyOf, type Data } from './castFields';
+
+// 同一套标记用于新档、原卡路径和已有角色。显式在场结果不再经过正文关键词复判。
+export const sceneKeys = ['在场', '是否已离场', '离场'] as const;
+export function scenePresence(key: string, value: unknown): boolean {
+  const flag = typeof value === 'string' ? value.trim().toLowerCase() : value;
+  const yes = flag === true || flag === 'true' || flag === '是';
+  check(yes || flag === false || flag === 'false' || flag === '否', key + '须为布尔值或是、否');
+  return key === '在场' ? yes : !yes;
+}
+
+export function splitScene(row: Data) {
+  const card = { ...row };
+  let present: boolean | undefined;
+  for (const key of sceneKeys) {
+    if (!Object.hasOwn(card, key)) continue;
+    const value = scenePresence(key, card[key]);
+    check(present === undefined || present === value, '在场与离场标记冲突');
+    present = value;
+    delete card[key];
+  }
+  return { card, left: present === false };
+}
+
+export const presenceRule = '按本轮结束时是否仍与主角同处现场判断。结合行动、转场和人物去向，离场用 replace /NPC/C1/在场 写 false，返场写 true，C1 换为原编号。未提及不代表离场，回忆、传闻、预告和远程通信不算返场。不变时省略。';
+export const partyRule = '队友可以暂时离场，保留队伍关系。只有明确退队才把退出队伍设为 true，退队与离场分别记录。';
 
 export const castName = (n: NpcRecord) => n.name.split('|')[0].trim();
 
