@@ -11,6 +11,11 @@ on:
         description: 手机模拟器安装和启动测试
         type: boolean
         default: true
+      mac:
+        description: iOS 构建机，排队时可切换架构
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
 
 permissions:
   contents: read
@@ -66,7 +71,7 @@ jobs:
           retention-days: 7
   ios:
     if: inputs.platform != 'android'
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac == 'macos-26-intel' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
