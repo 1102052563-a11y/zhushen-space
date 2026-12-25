@@ -15,6 +15,7 @@ import { syncPlayerVitalsMax } from '../playerVitals';
 import { normalizeSkillLevel } from '../skillLevelNorm';
 import { parseLevelNum } from '../skillUpgrade';
 import { MvuValidationError } from './validation';
+import { castFieldLabel, fieldIssues } from './castFields';
 import { isBrokenDurability, itemRemoval, type Removal } from './itemLifecycle';
 
 type Data = Record<string, unknown>;
@@ -67,7 +68,7 @@ export function buildGear(input: string): { data: Data; rules: string } {
     '  新增装备:',
     '    type: array',
     '    check:',
-    '      - 仅在实际获得新装备时向 /新增装备/- 插入，每轮最多 6 件。必填名称、类型、品级、效果，不填 ID 或数量。可选槽位及背包全部详情字段。按物品模板填写全部已知词条，主动效果和持续时长分开写。',
+    '      - 仅在实际获得新装备时向 /新增装备/- 插入，每轮最多 6 件。必填名称、类型、品级、效果，不填 ID 或数量。长刀归武器、胸铠归防具、戒指归饰品，原称写细分类型。只有正文明确穿戴才写具体槽位，副武器和饰品须指定编号。按物品模板补全详情。',
     '      - 类型限' + gearTypes.join('、') + '。品级限' + ITEM_GRADES.join('、') + '。设施已发放和已有同名装备不重复创建，货币、点数不得作为装备。',
     '      - ' + loadoutDetailRules('gear').replaceAll('\n', '\n      - '),
     '  技能:',
@@ -142,7 +143,7 @@ function checkSlot(category: ItemCategory, requirement: string | undefined, targ
 }
 /** 纯规划。已验证的值与输入补丁分离，应用时由正文事务统一回滚。 */
 export function planGear(before: Data, after: Data, narrative = '', addedEffects: string[] = [],
-  soldIds: ReadonlySet<string> = new Set()): () => void {
+  soldIds: ReadonlySet<string> = new Set(), repairs?: string[]): () => void {
   record(before, roots);
   record(after, roots);
   additions(before.新增装备, 0);
@@ -161,13 +162,14 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
     check(!isBrokenDurability(durability), '破损装备须修复后才能穿戴');
     checkSlot(it.category, it.requirement, target);
     check(!slotTargets.has(target), '多件装备占用同一槽位');
-    slotTargets.add(target);
-    for (const old of items) {
-      if (slotOf(old) !== target) continue;
+    const occupants = items.filter(old => slotOf(old) === target);
+    for (const old of occupants) {
       check(!old.locked && equipment.includes(old) && Object.hasOwn(before.装备 as Data, old.id),
         '不能替换锁定或未列出的装备');
-      takeOff.add(old);
+      check(!isLockedKey(lkItemField(old.id, 'equipSlot')) && !isLockedKey(lkItemField(old.id, 'equipped')), '装备槽位已锁定');
     }
+    slotTargets.add(target);
+    for (const old of occupants) takeOff.add(old);
     equip.set(it, target);
   };
 
@@ -175,7 +177,7 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
   for (const { source, patch } of changes(equipment, itemView, before.装备, after.装备)) {
     check(!source.locked, '已锁定装备只读');
     const p = gearUpdate.safeParse(patch);
-    check(p.success, '装备存在只读字段、无效耐久或非法文本');
+    if (!p.success) check(false, '装备「' + castFieldLabel(source.name) + '」' + fieldIssues(patch, p.error.issues, '装备'));
     const { 槽位: target, ...fields } = p.data;
     const quantity = fields.数量;
     const removal = quantity != null && quantity < source.quantity
@@ -194,14 +196,22 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
   }
   for (const row of additions(after.新增装备, addLimit)) {
     const parsed = gearAdd.safeParse(row);
-    check(parsed.success, '新增装备字段或格式不正确');
+    if (!parsed.success) check(false, '新增装备第' + (newItems.length + 1) + '件，' + fieldIssues(row, parsed.error.issues, '装备'));
     const p = parsed.data;
     reserveName(p.名称, itemNames);
     const item: NewItem = {
       name: p.名称, category: p.类型, gradeDesc: p.品级, effect: p.效果, equipped: false, quantity: 1, tags: [],
       ...itemPatch(p),
     };
-    if (p.槽位) schedule(item, p.槽位);
+    if (p.槽位) {
+      // 入库与自动穿戴可分开。穿戴未获准时保留实物，不改动已占槽位、交易或交付数量。
+      try { schedule(item, p.槽位); }
+      catch (error) {
+        if (!repairs || !(error instanceof MvuValidationError)) throw error;
+        repairs.push('新装备「' + castFieldLabel(item.name) + '」已入背包，未穿戴。' +
+          error.message.replace(/^MVU 主角装备或技能更新失败：/, ''));
+      }
+    }
     newItems.push(item);
   }
   for (const { source, patch } of changes(uniqueRows(skills()), skillView, before.技能, after.技能)) {
@@ -212,7 +222,7 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
       continue;
     }
     const p = skillUpdate.safeParse(patch);
-    check(p.success, '技能存在只读字段、无效品级或非法文本');
+    if (!p.success) check(false, '技能「' + castFieldLabel(source.name) + '」' + fieldIssues(patch, p.error.issues));
     skillEdits.push({ source, patch: skillPatch(p.data, source) });
   }
   const skillNames = new Set(skills().map(sk => skillKey(sk.name)));
@@ -222,7 +232,7 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
       [it.effect, it.affix, it.activeEffect, it.intro, it.appearance].filter((s): s is string => !!s))] : [];
   for (const row of additionsList) {
     const parsed = skillAdd.safeParse(row);
-    check(parsed.success, '新增技能字段或格式不正确');
+    if (!parsed.success) check(false, '新增技能第' + (newSkills.length + 1) + '项，' + fieldIssues(row, parsed.error.issues));
     const p = parsed.data, key = skillKey(p.名称);
     check(key && !skillNames.has(key) && !isQuestName(p.名称) && !/^配方\s*[:：]/.test(p.名称), '技能重复或名称属于任务、配方');
     check(!skillNameIsItemGranted(p.名称, grants) || narrativeShowsAcquisition(p.名称, narrative),

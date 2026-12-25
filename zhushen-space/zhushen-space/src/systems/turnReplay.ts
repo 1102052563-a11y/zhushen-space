@@ -1,4 +1,5 @@
 import type { ChatMessage } from './chatMessage';
+import { readRetry } from './mvu/moduleRetry';
 import type { MvuReroll } from './mvu/narrative';
 import type { rollGemDrops } from './gemDrop';
 import type { TurnPoint } from './turnRecovery';
@@ -74,7 +75,7 @@ function readReroll(value: MvuReroll | undefined): MvuReroll | undefined {
       (images !== undefined && (!Array.isArray(images) || images.some(im => typeof im?.url !== 'string' || typeof im.anchor !== 'string')))) {
     throw Error('MVU 重 Roll 的原楼记录不完整。');
   }
-  return { code, content, raw, think, choices, images };
+  return { code, content, raw, think, choices, images, selection: readRetry(value.selection) };
 }
 
 export function readRecalculation(value: string, before: number): Recalculation {
@@ -89,7 +90,7 @@ export function readRecalculation(value: string, before: number): Recalculation 
   }
   return { input: input ?? '', narrative, drops: Array.isArray(drops) ? drops : [], point,
     ...(mvu && typeof mvu === 'object' ? { mvu: {
-      pending: typeof mvu.pending === 'string' ? mvu.pending.slice(0, 100) : undefined,
+      pending: typeof mvu.pending === 'string' ? mvu.pending : undefined,
       update: typeof mvu.update === 'string' ? mvu.update : undefined,
       world: typeof mvu.world === 'string' ? mvu.world : undefined,
       reroll: readReroll(mvu.reroll),

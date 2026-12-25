@@ -122,3 +122,17 @@ it('人物物品别名只作用于相应条目，主角、自定义变量、技�
   expect(ops).toEqual(original);
   unchanged([replace('/在场NPC/C1/背包/I_C1_01/类型', '灵药\n'), replace('/在场NPC/C1/背包/I_C1_01/类型', '未知灵药')]);
 });
+
+it('只按快照已知类型修正任务、势力、副职业和团体字段，数组 add 只能在末尾追加', () => {
+  const data = { ...snapshot, 任务: { T_1: { 完成本环: false } }, 势力: { F1: { 对主角态度: 0 } },
+    新增势力: [], 副职业: { 锻造: { 配方: { 剑: { 基础增量: 0 } } } }, 冒险团: { 增加经验: 0 } };
+  const rows = [replace('/任务/T_1/完成本环', 'true'), replace('/势力/F1/对主角态度', '-5'),
+    replace('/副职业/锻造/配方/剑/基础增量', '7'), replace('/冒险团/增加经验', '10'),
+    { op: 'add', path: '/新增势力/-', value: { 对主角态度: '0' } }];
+  const fixed = repairPatch(rows, data);
+  expect(fixed.patch).toMatchObject([{ value: true }, { value: -5 }, { value: 7 }, { value: 10 },
+    { op: 'insert', value: { 对主角态度: 0 } }]);
+  expect(fixed.notes).toHaveLength(5);
+  unchanged([replace('/任务/T_1/完成本环', '大概'), replace('/冒险团/增加经验', '2.5'),
+    { op: 'add', path: '/任务/T_1/完成本环', value: true }], data);
+});

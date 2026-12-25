@@ -16,8 +16,8 @@ import { reputeSeenBy } from '../reputation';
 import { sameWorld } from '../worldScope';
 import { MvuValidationError } from './validation';
 import { isCardUid, normalizeNpcCard } from './castCard';
-import { normalizeNpcLoadout } from './castLoadout';
-import { check, record, fields, line, numeric, plain, keyOf, equal, differences, type Data, type Write } from './castFields';
+import { normalizeNpcLoadout, planCastTables } from './castLoadout';
+import { check, record, fields, line, numeric, plain, keyOf, equal, differences, dimensions, type Data, type Write } from './castFields';
 import { profileFields, profilePatch, profileView } from './castProfile';
 import { addRows, castRows, editableRows, planCastRows } from './castRows';
 import { castIdentities, castName as named, castNames, sceneFacts } from './castScene';
@@ -61,10 +61,10 @@ function castRules() {
   '      - 每位具名剧情人物首次建档都要初始化完整面板。先核对正文和世界设定，再按其身份、阶位与已展露的能力设计合理初始配置。不要只填姓名身份或把技能装备塞进背景。新人物初始持有不等于主角获得、交易或掉落。禁止从主角复制装备、虚增战利品或写未来剧情。',
   '      - 同一对象填写类别（土著、契约者、随从，随从另填主人）、职业、性别、年龄、阶位、单位类型、生物强度、形态、状态、常驻外貌、外观、性格、背景、对主角称呼、当前动机、短期目标、长期目标、好感度与关系。附加信息内写位置、种族与所属势力。依据具体言行写动机与立场，未知项省略。位置和穿着不能写成永久外貌。',
   '      - 初始阶位写阶位·Lv.等级|身份，等级与世界上限吻合。生物强度按战力定位，例如 T1·普通、T2·精英。基础属性如填写须含力量、敏捷、体质、智力、魅力五个整数。缺省由前端计算，勿写幸运和血蓝上限，满状态不写 HP 和 EP。已有伤病写状态，限时效果写新增限时状态。',
-  '      - 同一对象内逐项填写新增技能、新增天赋、新增物品数组。每名新 NPC 至少 3 件不同装备、3 项不同技能、2 项不同天赋。装备只计武器、防具、饰品与法宝，每件独立填写；材料和药剂不计。普通人以职业技能、日用穿戴、工具和生活特长体现能力。尊重已知身份与阶位，不强造战力。称号和限时状态有依据时才写。',
+  '      - 同一对象内逐项填写新增技能、新增天赋、新增物品数组。每名新 NPC 至少 3 件不同装备、3 项不同技能、2 项不同天赋。武器、防具、饰品与法宝逐件记录，材料和药剂不计入装备。普通人优先职业技能、日用穿戴和生活特长，称号与限时状态有依据时才写。',
   '      - 技能逐条给名称、类型、等级（Lv.1 等）、效果，按需加品级（普通、精良、稀有、史诗、传说、奥义、极境）、消耗、冷却、目标、伤害、描述。装备与随身物品统一写在这个人的新增物品，逐件写名称、类型、品级、效果，装备带攻防、耐久、词缀等详情。字段中只有数量用正整数，等级和耐久用字符串。' +
     (wear ? '穿戴的装备加槽位，按现有主副武器、防具、饰品槽位分配，不得占同一槽。' : '新装备不填槽位。'),
-  '      - 嵌套结构以末尾输出格式为准。每个新人物只占一条操作，个人子表一律放进该人的 value 内。',
+  '      - 每个新人物只占一条操作，全部子表放入该人物的 value。按末尾示例逐行核对必填项，物品用颜色或装备品级，技能用技能品级，天赋用字母品级。无法确定槽位时省略槽位。',
   '  _离场NPC:',
   '    type: object',
   '    check:',
@@ -268,7 +268,7 @@ function initialProfile(value: unknown, pet: boolean, narrative: string): Data {
   return normalized;
 }
 
-function newcomer(value: unknown, pet: boolean, id: string, names: Set<string>, owners: Set<string>, narrative: string,
+function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<string>, owners: Set<string>, narrative: string,
   profilesOnly: boolean, left: boolean, mvuUid?: string, targetWorld?: string, staged?: NpcRecord[]) {
   const needed = pet ? ['姓名', '种类', '主人'] : ['姓名', '身份'];
   const keys = [...needed, '类别', '主人', '状态', '好感度', '关系', 'HP', 'EP', ...profileFields.keys(), ...addRows];
@@ -299,7 +299,6 @@ function newcomer(value: unknown, pet: boolean, id: string, names: Set<string>, 
     check(facts.local, '新人物缺少本人在场的正文依据，不能根据回忆或通信建档');
     check(!left || facts.kind === 'departure', name + ' 的在场为 false，但正文缺少本人本轮明确离场依据');
   }
-  names.add(keyOf(name));
   const job = line(pet ? row.种类 : row.身份, pet ? '种类' : '身份', 48);
   check(!job.includes('|'), '身份或种类中不能夹带档案列');
   const world = targetWorld ?? useMisc.getState().worldName.trim();
@@ -372,7 +371,8 @@ function newcomer(value: unknown, pet: boolean, id: string, names: Set<string>, 
 
 // 只生成已校验的列和数值，绝不将模型文本拼成角色控制指令。写入由外层正文事务统一提交。
 export function planCast(before: Data, after: Data, narrative = '', profilesOnly = false, targetWorld?: string,
-  staged?: NpcRecord[], repairs?: string[]): () => void {
+  staged?: NpcRecord[], repairs?: string[], skipped?: string[]): () => void {
+  const start = skipped?.length ?? 0;
   const indexed = Object.hasOwn(before, '_离场NPC');
   const hasUids = indexed && Object.hasOwn(before, '_离场原卡编号');
   const keys = hasUids ? [...indexedRoots, '_离场原卡编号'] : indexed ? indexedRoots : roots;
@@ -427,7 +427,14 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
       const expected = fields(previous, keys, id);
       check(keys.every(k => equal(original[k], expected[k])), id + ' 的档案已改变');
       const row = fields(entries[id], keys, id);
-      const apply = existing(n, original, row, narrative, profilesOnly, identities);
+      // 原条目变化可能是合成、转交或遗忘，不能因新条目损坏而单独执行扣除。
+      const split = skipped && !profilesOnly && addRows.some(key => !equal(original[key], row[key])) &&
+        ['背包', '技能', '天赋', '称号', '限时状态'].every(key => equal(original[key], row[key]));
+      const apply = split
+        ? planCastTables(differences(original, row), addRows, false,
+          diff => existing(n, original, { ...original, ...diff }, narrative, false, identities),
+          named(n) + '（' + id + '）', repairs, skipped)
+        : existing(n, original, row, narrative, profilesOnly, identities);
       if (apply) { touched.push(id); writes.push(apply); }
       if (group === '在场NPC' && row.在场 && !looksDead(String(row.状态))) owners.add(id);
     }
@@ -469,11 +476,30 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
         if (uid) bindings.set(uid, id);
         used.add(id);
         touched.push(id);
-        const candidate = !profilesOnly ? normalizeNpcLoadout(row, uid, text => repairs?.push(label + '，' + text)) : row;
-        const write = newcomer(candidate, pet, id, names, owners, narrative, profilesOnly, left, uid, targetWorld, staged);
+        const build = (candidate: Data) => newcomer(candidate, pet, id, names, owners, narrative, profilesOnly, left, uid, targetWorld, staged);
+        // 首次建档缺维时使用既有职业推导流程，不把缺失维度默填为 0，也不丢弃合法的其他子表。
+        // 陌生键、伪造幸运及非法数值仍按原权限检查。已有档案绝不走该分支。
+        let input = row;
+        if (skipped && !profilesOnly && Object.hasOwn(row, '基础属性')) {
+          const attrs = record(row.基础属性, '基础属性');
+          const required = Object.values(dimensions).filter(d => d !== '幸运');
+          const missing = required.filter(k => !Object.hasOwn(attrs, k));
+          if (missing.length && Object.entries(attrs).every(([k, v]) =>
+            required.some(key => key === k) && typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) {
+            input = { ...row };
+            delete input.基础属性;
+            skipped.push(label + ' · 基础属性缺少' + missing.join('、') + '，本次按职业与阶位生成整组属性。');
+          }
+        }
+        const write = profilesOnly ? build(row) : planCastTables(input, addRows, true,
+          (input, note) => build(normalizeNpcLoadout(input, uid, note)), label, repairs, skipped);
+        names.add(keyOf(String(row.姓名)));
         writes.push(() => checkNewcomer(label, write));
       });
     }
+  }
+  if (!writes.length && skipped && skipped.length > start) {
+    throw new MvuValidationError('MVU 人物更新失败：' + skipped.splice(start).join('。'));
   }
   return () => {
     if (!writes.length) return;

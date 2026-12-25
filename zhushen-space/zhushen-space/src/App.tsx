@@ -590,7 +590,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   useLayoutEffect(() => { fillAction.current = completeMvuProfiles; }, [completeMvuProfiles]);
   const fillMvuCb = useCallback((...args: Parameters<typeof completeMvuProfiles>) => fillAction.current(...args), []);
   useLayoutEffect(() => { mvuAction.current = reRollMvu; }, [reRollMvu]);
-  const reRollMvuCb = useCallback((id: number) => mvuAction.current(id), []);
+  const reRollMvuCb = useCallback((id: number, issueIndex?: number) => mvuAction.current(id, issueIndex), []);
 
   const { sendMessage, waitingSubmit, forceHostSend, cancelHostSend } = useActionSender({
     turns, saves, state: narrativeState, conversation, messagesRef, msgId, attachments: attachments.queue,

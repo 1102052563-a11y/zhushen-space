@@ -8,12 +8,16 @@ import { useLocks, lkPlayerAttr, lkCharTrait } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
 import { useGame } from '../../store/gameStore';
 import { useResource } from '../../store/resourceStore';
+import { useSettings } from '../../store/settingsStore';
+import { blankForm, emptyPower } from '../powerRules';
+import { playerMaxHp, playerResourceMax } from '../playerVitals';
 import { useOutfits } from '../../store/outfitStore';
 import { useVariables } from '../../store/variableStore';
 import { useTurnChanges } from '../../store/turnChangesStore';
 import { useCalendar } from '../../store/calendarStore';
 import { TurnSettlement } from '../turnSettlement';
 import { reconcileWallet, seedWalletIfEmpty, walletReset } from '../ledger/walletCore';
+import { itemCoreReset } from '../ledger/itemCore';
 import { runStateTransaction } from '../stateTransaction';
 import { buildMvuSnapshot } from './snapshot';
 import { insertMvuPrompt, prepareMvuSettlement } from './narrative';
@@ -41,11 +45,11 @@ const ops = [
   add('/新增传闻', { 名称: '山间雪怪', 流传版本: '雪里有怪物' }),
   add('/新增世界历', { 名称: '冬祭', 月: 1, 日: 12 }),
 ];
-function plan(text: string, patch: object[]) {
+function plan(text: string, patch: object[], strict = false) {
   const prompt = insertMvuPrompt([{ role: 'system', content: '规则' }, { role: 'user', content: '登山' }], '登山')[1].content;
   const raw = text + '<UpdateVariable><Analysis>Changes in this turn.</Analysis><JSONPatch>' +
     JSON.stringify(patch) + '</JSONPatch></UpdateVariable>';
-  return prepareMvuSettlement(raw, { prompt }, '登山');
+  return prepareMvuSettlement(raw, { prompt }, '登山', [], { strict });
 }
 function commit(text: string, patch: object[], turn = 1) {
   const mvu = plan(text, patch);
@@ -69,18 +73,115 @@ beforeEach(() => {
 });
 afterEach(() => {
   walletReset();
+  itemCoreReset();
   usePlayer.setState(usePlayer.getInitialState());
   useMisc.setState(useMisc.getInitialState());
   useCalendar.setState(useCalendar.getInitialState());
   useGame.setState(useGame.getInitialState());
   useOutfits.setState(useOutfits.getInitialState());
   useResource.setState(useResource.getInitialState());
+  useSettings.setState(useSettings.getInitialState());
   useItems.setState(useItems.getInitialState());
   useCharacters.setState(useCharacters.getInitialState());
   useLocks.setState(useLocks.getInitialState());
   useVariables.setState(useVariables.getInitialState());
   useTurnChanges.setState(useTurnChanges.getInitialState());
   localStorage.clear();
+});
+
+it('单一别名、状态缺段和限时六维数字在完整回合本地规范，上限变化不直接回满', () => {
+  const hpBase = playerMaxHp(), original = profile().attrs.con;
+  const energy = { id: 'rage', name: '怒气', cur: 2, maxFormula: { con: 10 } };
+  useResource.setState({ resources: [energy] });
+  const cap = playerResourceMax(energy);
+  commit('你受到攻击，生命降到 18，怒气增加 2 点。奋起令体质临时增加 2 点，效果持续3回合。', [
+    set('/主角/HP', '18'), set('/主角/状态', '轻伤:🩸(失血);戒备:🛡️(防护｜防御时)'),
+    { op: 'delta', path: '/能量条/怒气/当前', value: '+2' },
+    add('/新增限时状态', { 名称: '奋起', 时长: '3回合', 属性加成: { 体质: '+2' } }),
+  ]);
+  expect(profile().attrs.con).toBe(original);
+  expect(profile().status).toBe('轻伤:🩸(失血|||)；戒备:🛡️(防护|防御时||)');
+  expect(playerMaxHp()).toBeGreaterThan(hpBase);
+  expect(useGame.getState().player.hp).toBe(18);
+  expect(useResource.getState().resources[0].cur).toBe(4);
+  expect(playerResourceMax(energy)).toBe(cap + 20);
+  const result = plan('奋起的效果解除。', [
+    set('/限时状态/' + profile().statusEffects[0].id + '/解除', true),
+    set('/能量条/rage/当前值', cap + 2),
+  ]);
+  result.apply!();
+  expect(result.powerSkips?.join('')).toContain('按新上限');
+  expect(useResource.getState().resources[0].cur).toBe(cap);
+  expect(playerMaxHp()).toBe(hpBase);
+});
+
+it('形态由本地结算，不重复扣费、增加基础属性或叠加同名状态', () => {
+  const form = { ...blankForm('rage'), name: '炎魔' };
+  useResource.setState({ power: { ...emptyPower(), activeId: form.id, forms: [form] } });
+  const result = plan('炎魔形态的维持费已由面板扣除。', [set('/能量条/怒气/当前值', '0')]);
+  expect(result.powerSkips?.join('')).toContain('已跳过');
+  result.apply!();
+  expect(useResource.getState().resources[0].cur).toBe(2);
+  for (const op of [delta('/基础属性/力量', 2), delta('/主角/攻击', 2),
+    add('/新增限时状态', { 名称: '炎魔', 时长: '2回合', 属性加成: { 力量: 2 } })]) {
+    expect(plan('变身炎魔形态，力量和攻击提升了2点。', [op]).plan.pending).toBeTruthy();
+  }
+});
+
+it('重复别名、同名资源、隐藏资源及自定义字段不能绕过权限与唯一编号限制', () => {
+  const old = useResource.getState().resources;
+  useResource.setState({ resources: [...old, { ...old[0], id: 'rage2' }] });
+  for (const ops of [[set('/能量条/怒气/当前值', '3')], [set('/能量条/隐藏/当前值', '2')],
+    [set('/能量条/rage/上限', '90')], [set('/主角/HP', '10'), set('/主角/生命值', 1)],
+    [set('/主角/_生命上限', 20)], [{ ...set('/主角/HP', 1), id: 3 }]]) {
+    expect(plan('测试别名。', ops).plan.pending).toBeTruthy();
+  }
+  expect(useResource.getState().resources[0].cur).toBe(2);
+});
+
+it('非法装备字段指明缺项、错误列与多余列，不显示字段中的私密值', () => {
+  const rejected = plan('获得装备。', [add('/新增装备', { 名称: '铁甲', 类型: '护甲', 数量: 2, 品级: '不合法', 密钥: '敏感内容' })]);
+  expect(rejected.plan.pending).toContain('品级');
+  expect(rejected.plan.pending).toContain('缺少字段：效果');
+  expect(rejected.plan.pending).toContain('数量');
+  expect(rejected.plan.pending).not.toContain('敏感内容');
+  expect(rejected.apply).toBeUndefined();
+});
+
+it('主角物品、装备和技能的别名可识别，保留细分类型和档案，自动穿戴关闭仍入背包', () => {
+  useSettings.setState({ allowAutoEquip: false });
+  const result = plan('获得长刀、兽骨和古物，你习得突进。', [
+    add('/新增物品', { 名称: '古物', 类型: '未知奇物', 数量: '1', 效果: '能发出微光' }),
+    add('/新增物品', { 名称: '狼骨', 类型: '兽骨', 细分类型: '头骨', 数量: '3', 效果: '可锻造' }),
+    add('/新增装备', { 名称: '寒锋', 类型: '长刀', 槽位: '副武器2', 数量: '1', 品级: '蓝', 效果: '斩击', 数值: { grade: '3' } }),
+    add('/新增技能', { 名称: '突进', 类型: '主动', 等级: 2, 效果: '向前突进', 数值: { maxTargets: '2' } }),
+  ]);
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.repairs?.join('')).toContain('自动装备已关闭');
+  result.apply!();
+  expect(useItems.getState().items).toMatchObject([
+    { name: '古物', subType: '未知奇物', category: '凡物', effect: '能发出微光', equipped: false },
+    { name: '狼骨', subType: '头骨', category: '材料', quantity: 3 },
+    { name: '寒锋', category: '武器', gradeDesc: '蓝色', subType: '长刀', quantity: 1, equipped: false, numeric: { grade: 3 } },
+  ]);
+  expect(character().skills).toMatchObject([{ name: '突进', level: 'Lv.2', numeric: { maxTargets: 2 } }]);
+});
+
+it('新增装备遇到锁定槽位不替换旧物，副手与饰品编号分别生效，保留未穿戴的物品', () => {
+  useSettings.setState({ allowAutoEquip: true });
+  const dagger = { 名称: '骨刃', 类型: '匕首', 品级: '白色', 效果: '斩击', 槽位: '副武器3' };
+  commit('获得并穿戴骨刃。', [add('/新增装备', dagger)]);
+  const old = useItems.getState().items[0];
+  expect(old.equipSlot).toBe('weapon:off3');
+  useItems.getState().updateItem(old.id, { locked: true });
+  const result = plan('获得铁刃和缎带，尝试穿戴。', [add('/新增装备', { ...dagger, 名称: '铁刃' }),
+    add('/新增装备', { ...dagger, 名称: '缎带', 类型: '手镯', 槽位: '饰品 6' })]);
+  result.apply!();
+  expect(result.repairs?.join('')).toContain('锁定');
+  expect(useItems.getState().items).toMatchObject([
+    { name: '骨刃', equipped: true, equipSlot: 'weapon:off3', locked: true },
+    { name: '铁刃', equipped: false }, { name: '缎带', equipped: true, equipSlot: 'accessory:#6' },
+  ]);
 });
 
 it('全量提示词各根都有更新规则，旧自定义变量长表、复合名称和标签不被截断', () => {
@@ -141,11 +242,24 @@ it.each([
   ['越权穿搭', story, set('/穿搭/B1/当前编号', 'other')],
   ['资源条越界', story, delta('/能量条/rage/当前值', 100)],
   ['无来源声誉', story, delta('/世界声誉/官方评价', 1)],
-] as const)('拒绝 %s，保留其他变量', (_, body, op) => {
-  const result = plan(body, [set('/世界/天气', '阴天'), op]);
-  expect(result.plan.pending).toBeTruthy();
-  expect(result.apply).toBeUndefined();
+] as const)('严格重算拒绝 %s，正常回合只结算安全的独立组', (_, body, op) => {
+  const patch = [set('/世界/天气', '阴天'), op];
+  const strict = plan(body, patch, true);
+  expect(strict.plan.pending).toBeTruthy();
+  expect(strict.apply).toBeUndefined();
   expect(useMisc.getState().weather).toBe('晴');
+  const result = plan(body, patch);
+  if (op.path.includes('/_')) {
+    expect(result.plan.pending).toBeTruthy();
+    expect(result.apply).toBeUndefined();
+    return;
+  }
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.issues).toMatchObject([{ level: '跳过', indices: [1] }]);
+  const before = buildMvuSnapshot().data;
+  result.apply!();
+  expect(useMisc.getState().weather).toBe('阴天');
+  expect(buildMvuSnapshot().data).toEqual({ ...before, 世界: { ...before.世界 as object, 天气: '阴天' } });
 });
 
 it('属性和天赋锁生效，不能通过整条移除绕开锁', () => {

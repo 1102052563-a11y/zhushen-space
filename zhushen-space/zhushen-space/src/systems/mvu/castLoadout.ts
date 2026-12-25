@@ -5,14 +5,21 @@ import { isResourcePseudoItem, ITEM_CATEGORIES, ITEM_GRADES, scoreToGradeNum } f
 import { inferArmorSlot, SLOT_DEFS, slotAcceptsCategory } from '../equipSlots';
 import { castFieldLabel, check, fields, keyOf, line, numeric, record, rows, type Data } from './castFields';
 import { itemKey } from './inventory';
+import { MvuValidationError } from './validation';
 
 // 仅兼容新人物的原卡子表。原生“新增…”数组的类型由统一修复入口处理，不在这里推断字段。
 const sheets = {
   新增物品: ['装备', '武器与装备', '新增装备', '装备栏', '物品栏', '背包', '随身物品'],
   新增技能: ['技能', '技能栏'], 新增天赋: ['天赋', '天赋栏'], 新增称号: ['称号', '称号库'],
 } as const;
+const aliasSheets = new Set<string>([...Object.values(sheets).flat(), '特性Buff']);
 type Target = keyof typeof sheets;
 const gearSheet = new Set(['装备', '武器与装备', '新增装备', '装备栏']);
+// 持有者和原卡编号必须一致。不得靠拆分条目把别人的物品纳入此人档案。
+class CardOwnershipError extends MvuValidationError {}
+function ownership(ok: unknown, reason: string) {
+  if (!ok) throw new CardOwnershipError('MVU 人物更新失败：' + reason);
+}
 const entry = z.union([z.string(), z.record(z.string(), z.unknown())]);
 const sheet = z.union([z.array(entry), z.record(z.string(), z.union([entry, z.array(entry)]))]);
 const placeholder = /^(?:无|空|空槽|空栏|空位|空置|空白|未装备|未佩戴|未穿戴|未持有|暂无|无装备|无物品|未解锁|未知|不详|待补充|未命名|null|none|empty|[-—？?]+)$/i;
@@ -282,14 +289,14 @@ export function normalizeNpcLoadout(row: Data, originalId?: unknown, note?: (mes
           if (target === '新增物品') {
             if ('持有者' in src) {
               const holder = line(src.持有者, '物品持有者', 80, true);
-              check(!holder || holder === row.姓名 || holder === originalId || holder === '本人', '原卡物品持有者与人物不符');
+              ownership(!holder || holder === row.姓名 || holder === originalId || holder === '本人', '原卡物品持有者与人物不符');
               delete src.持有者;
             }
             if ('UID' in src) {
               const uid = line(src.UID, '物品 UID', 80, true);
               if (uid) {
-                check(/^(?:item|equip)_[a-zA-Z0-9_-]+$/.test(uid) && !ids.has(uid), '原卡物品编号无效或重复');
-                check(!/^item_/.test(key) || key === uid, '物品栏编号与 UID 不符');
+                ownership(/^(?:item|equip)_[a-zA-Z0-9_-]+$/.test(uid) && !ids.has(uid), '原卡物品编号无效或重复');
+                ownership(!/^item_/.test(key) || key === uid, '物品栏编号与 UID 不符');
                 ids.add(uid);
               }
               delete src.UID;
@@ -312,4 +319,82 @@ export function normalizeNpcLoadout(row: Data, originalId?: unknown, note?: (mes
     result[target] = list;
   }
   return result;
+}
+
+// 通常一次规划通过。仅在本轮允许部分提交、且错误来自追加子表时拆行。
+// 每次重新规划同一个人的完整候选，编号、重名、槽位及写入复查都只针对最终留下的条目。
+export function planCastTables<T>(row: Data, keys: readonly string[], fresh: boolean,
+  trial: (input: Data, note: (text: string) => void) => T, label: string, repairs?: string[], skipped?: string[]): T {
+  function plan(input: Data) {
+    const notes: string[] = [];
+    const result = trial(input, text => notes.push(label + '，' + text));
+    return { result, notes };
+  }
+  function finish(value: ReturnType<typeof plan>) {
+    repairs?.push(...value.notes);
+    return value.result;
+  }
+  function reason(error: unknown) {
+    if (!(error instanceof MvuValidationError) || error instanceof CardOwnershipError) throw error;
+    return error.message.replace(/^MVU [^：]{1,20}更新失败：/, '');
+  }
+  try { return finish(plan(row)); }
+  catch (e) {
+    if (!skipped) throw e;
+    reason(e);
+    const base = { ...row }, groups: string[] = [];
+    for (const key of Object.keys(row)) {
+      if (!keys.includes(key) && !(fresh && aliasSheets.has(key))) continue;
+      delete base[key];
+      groups.push(key);
+    }
+    if (!groups.length) throw e;
+    // 首先排除身份、主人、场景证据、只读字段等错误。此处失败仍拦截整人。
+    let accepted = plan(base);
+    const dropped: string[] = [];
+    let budget = 96;
+    for (const group of groups) {
+      const raw = row[group];
+      try {
+        accepted = plan({ ...base, [group]: raw });
+        base[group] = raw;
+        continue;
+      } catch (error) {
+        const message = reason(error);
+        const dictionary = aliasSheets.has(group) && raw && typeof raw === 'object' && !Array.isArray(raw) &&
+          !Object.hasOwn(raw, '名称');
+        if (!dictionary && !Array.isArray(raw)) {
+          dropped.push(label + ' · 跳过' + group + '，' + message);
+          continue;
+        }
+      }
+      let index = 0;
+      function append(value: unknown) {
+        if (--budget < 0) throw e;
+        index++;
+        try {
+          accepted = plan({ ...base, [group]: value });
+          base[group] = value;
+        } catch (error) {
+          dropped.push(label + ' · 跳过' + group + '第' + index + '项，' + reason(error));
+        }
+      }
+      if (Array.isArray(raw)) {
+        for (const entry of raw) append([...((base[group] ?? []) as unknown[]), entry]);
+      } else {
+        // 原卡中的副武器、饰品等可在同一部位下存放多件装备。
+        for (const [key, entry] of Object.entries(record(raw, group))) {
+          if (Array.isArray(entry) && entry.length && gearSheet.has(group) && slotKey(key)) {
+            for (const item of entry) {
+              const table = (base[group] ?? {}) as Data;
+              append({ ...table, [key]: [...((table[key] ?? []) as unknown[]), item] });
+            }
+          } else append({ ...base[group] as Data, [key]: entry });
+        }
+      }
+    }
+    if (!dropped.length) throw e;
+    skipped.push(...dropped);
+    return finish(accepted);
+  }
 }

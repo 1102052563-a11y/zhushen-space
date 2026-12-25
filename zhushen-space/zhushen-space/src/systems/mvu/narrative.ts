@@ -19,7 +19,10 @@ import { planWorld } from './world';
 import { planResources } from './resources';
 import { syncPlayerVitalsMax } from '../playerVitals';
 import { planGear } from './gear';
-import { buildMvuPrompt, parseMvuReply, stripMvuUpdates, type PatchContext, type VerifiedPatch } from './protocol';
+import { buildMvuPrompt, applyMvuPatch, stripMvuUpdates, type PatchContext, type VerifiedPatch } from './protocol';
+import type { ModuleRetry } from './moduleRetry';
+import { readMvuEnvelope } from './envelope';
+import { failureIssue, isolate, issue, messageOf, partition, type MvuIssue } from './settlementGroups';
 import { prepareLocalCurrency } from './localCurrency';
 import { mvuExpander } from './breakPreset';
 import { planArrival } from './arrival';
@@ -45,7 +48,7 @@ export interface MvuPlan {
   reroll?: boolean;
 }
 export type MvuBaseline = Pick<ReturnType<typeof buildMvuSnapshot>, 'data' | 'rules'> & { context?: MvuContext; worldBookText?: string; facilityGranted?: readonly string[] };
-export type MvuReroll = { code: string } & Pick<ChatMessage, 'content' | 'raw' | 'think' | 'images' | 'choices'>;
+export type MvuReroll = { code: string; selection?: ModuleRetry } & Pick<ChatMessage, 'content' | 'raw' | 'think' | 'images' | 'choices'>;
 export interface MvuSettlement {
   commands: string;
   plan: MvuPlan;
@@ -54,6 +57,7 @@ export interface MvuSettlement {
   panelSkips?: string[];
   powerSkips?: string[];
   repairs?: string[];
+  issues?: MvuIssue[];
   entryWorld?: string;
   receipt?: MvuReceipt;
   apply?: () => void;
@@ -155,7 +159,7 @@ function reconcileGrants(next: Data, granted: readonly string[]) {
 export function prepareMvuSettlement(text: string, source: MvuSource, input = '',
   facilityGranted: readonly string[] = [], context?: PatchContext): MvuSettlement {
   let before: MvuBaseline | undefined;
-  const fail = (reason: string): MvuSettlement => ({ commands: '', plan: { pending: reason }, before });
+  const fail = (reason: string, issues = [failureIssue(reason)]): MvuSettlement => ({ commands: '', plan: { pending: reason }, before, issues });
   try {
     const current = buildMvuSnapshot(input);
     if (source.prompt && renderMvu(current, source.update !== undefined) !== source.prompt) return fail('生成期间变量或更新规则已改变');
@@ -163,71 +167,90 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       ...(source.context ? { context: source.context } : {}),
       ...(facilityGranted.length ? { facilityGranted: [...facilityGranted] } : {}) };
     if (source.pending) return fail(source.pending);
-    const repairs: string[] = [];
-    let verified: VerifiedPatch | undefined;
-    const next = parseMvuReply(source.update ?? text, current.data, undefined, repairs,
-      { separate: source.update !== undefined, ...context, preview(patch) { verified = patch; } });
-    if (!verified) throw Error('没有通过校验的 JSONPatch。');
-    const keys = Object.keys(current.data);
-    if (keys.length !== Object.keys(next).length || keys.some(key => !Object.hasOwn(next, key))) {
-      throw Error('不能新增或删除变量分组');
-    }
+    const separate = context?.separate ?? (source.update !== undefined);
+    const envelope = readMvuEnvelope(source.update ?? text, separate ? 'separate' : 'joint');
+    const raw = envelope.patch;
+    if (!Array.isArray(raw)) return fail('MVU 变量更新失败：JSONPatch 必须是合法的操作数组，最外层使用方括号');
+    const ops: unknown[] = raw;
     const narrative = displayNarrative(stripMvuUpdates(text), t => t);
-    if (next._面板已结算 !== current.data._面板已结算) throw Error('面板结算记录只读');
-    const arrival = planArrival(next, input, narrative, repairs);
-    const entryWorld = arrival?.entry.worldName;
-    const { tradeBase, patch } = prepareLocalCurrency(current.data, next, !!arrival, verified, repairs);
-    context?.preview?.(patch);
-    const panelSkips = panelGuard(useItems.getState().panelEvents, input, narrative).stripMvu(current.data, next);
-    const trades = planTrades(tradeBase, next, narrative, facilityGranted);
-    reconcileGrants(next, facilityGranted);
-    const part = (before: Data) => Object.fromEntries(Object.keys(before).map(key => [key, next[key]]));
-    const game = planMvuGameChanges(current.base, part(current.base), input, narrative, trades.soldIds, entryWorld);
-    const local = itemKey(field(next.世界, '当地货币名'));
-    if (local && [next.新增装备, next.新增物品].some(rows =>
-      Array.isArray(rows) && rows.some(row => itemKey(field(row, '名称')) === local))) {
-      throw Error('当地货币不能同时作为物品入库');
-    }
-    const hero = planHero(current.hero, part(current.hero), narrative, (next.主角 as { 等级: number }).等级);
-    const honors = planHonors(current.honors, part(current.honors), narrative);
-    const statuses = planPlayerStatuses(current.statuses, part(current.statuses), narrative);
-    const professions = planProfessions(current.professions, part(current.professions), narrative);
-    const effects = Array.isArray(next.新增物品) ? next.新增物品.flatMap(row =>
-      ['效果', '主动效果', '词缀', '简介', '外观'].map(k => field(row, k)).filter(Boolean)) : [];
-    const gear = planGear(current.gear, part(current.gear), narrative, effects, trades.soldIds);
-    const cast = planCast(current.cast, part(current.cast), narrative, false, entryWorld, undefined, repairs);
-    const powerSkips: string[] = [];
-    const resources = planResources(current.resources, part(current.resources), powerSkips);
-    const quests = planQuests(current.quests, part(current.quests), narrative, arrival?.entry);
-    const world = planWorld(current.world, part(current.world), narrative, field(next.世界, '时间'), arrival);
-    const factions = planFactions(current.factions, part(current.factions), narrative, entryWorld);
-    const communities = planCommunities(current.communities, part(current.communities), narrative);
-    return { commands: game.commands, plan: {}, before, panelSkips, powerSkips, repairs, entryWorld, trades: trades.summary, apply() {
-      game.apply();
-      hero();
-      honors();
-      statuses();
-      gear();
-      professions();
-      cast();
-      // 新世界入场先验证旧世界状态，再创建边界和首批任务；普通回合仍先处理事件派生。
-      if (arrival) {
-        factions();
-        world();
-        game.applyEntryCurrency?.();
-        quests();
-      } else {
-        quests();
-        world();
-        factions();
+    const split = partition(ops, current, input, narrative);
+    // 旧楼修复预览及整轮重 Roll 候选必须全部通过，不以部分结果覆盖已有结算。
+    const strict = !!context?.preview || !!context?.strict;
+    function attempt(indices?: number[]): MvuSettlement {
+      const repairs: string[] = envelope.note ? [envelope.note] : [];
+      const skipped: string[] = [];
+      let verified: VerifiedPatch | undefined;
+      const next = applyMvuPatch(indices ? indices.map(i => ops[i]) : ops, current.data, undefined, repairs,
+        { preview(patch) { verified = patch; } }, indices);
+      if (!verified) throw Error('没有通过校验的 JSONPatch。');
+      const keys = Object.keys(current.data);
+      if (keys.length !== Object.keys(next).length || keys.some(key => !Object.hasOwn(next, key))) {
+        throw Error('不能新增或删除变量分组');
       }
-      communities();
-      resources();
-      syncPlayerVitalsMax();
-      // 包括被预告判定、字段锁和状态规则跳过的货币。失败时由外层正文事务统一撤回。
-      trades.verify();
-    } };
+      if (next._面板已结算 !== current.data._面板已结算) throw Error('面板结算记录只读');
+      const arrival = planArrival(next, input, narrative, repairs);
+      const entryWorld = arrival?.entry.worldName;
+      const { tradeBase, patch } = prepareLocalCurrency(current.data, next, !!arrival, verified, repairs);
+      if (!indices) context?.preview?.(patch);
+      const panelSkips = panelGuard(useItems.getState().panelEvents, input, narrative).stripMvu(current.data, next);
+      const trades = planTrades(tradeBase, next, narrative, facilityGranted);
+      reconcileGrants(next, facilityGranted);
+      const part = (before: Data) => Object.fromEntries(Object.keys(before).map(key => [key, next[key]]));
+      const game = planMvuGameChanges(current.base, part(current.base), input, narrative, trades.soldIds, entryWorld);
+      const local = itemKey(field(next.世界, '当地货币名'));
+      if (local && [next.新增装备, next.新增物品].some(rows =>
+        Array.isArray(rows) && rows.some(row => itemKey(field(row, '名称')) === local))) {
+        throw Error('当地货币不能同时作为物品入库');
+      }
+      const hero = planHero(current.hero, part(current.hero), narrative, (next.主角 as { 等级: number }).等级);
+      const honors = planHonors(current.honors, part(current.honors), narrative);
+      const statuses = planPlayerStatuses(current.statuses, part(current.statuses), narrative);
+      const professions = planProfessions(current.professions, part(current.professions), narrative);
+      const effects = Array.isArray(next.新增物品) ? next.新增物品.flatMap(row =>
+        ['效果', '主动效果', '词缀', '简介', '外观'].map(k => field(row, k)).filter(Boolean)) : [];
+      const gear = planGear(current.gear, part(current.gear), narrative, effects, trades.soldIds, strict ? undefined : repairs);
+      const cast = planCast(current.cast, part(current.cast), narrative, false, entryWorld, undefined, repairs, !strict && split.allowChildSkips ? skipped : undefined);
+      const powerSkips: string[] = [];
+      const resources = planResources(current.resources, part(current.resources), powerSkips);
+      const quests = planQuests(current.quests, part(current.quests), narrative, arrival?.entry, field(next.世界, '时间'), repairs);
+      const world = planWorld(current.world, part(current.world), narrative, field(next.世界, '时间'), arrival);
+      const factions = planFactions(current.factions, part(current.factions), narrative, entryWorld);
+      const communities = planCommunities(current.communities, part(current.communities), narrative);
+      const issues = skipped.map(reason => issue(420, reason, '保留'));
+      return { ...(issues.length ? { issues } : {}), commands: game.commands, plan: {}, before, panelSkips, powerSkips, repairs, entryWorld, trades: trades.summary, apply() {
+        game.apply();
+        hero();
+        honors();
+        statuses();
+        gear();
+        professions();
+        cast();
+        // 新世界入场先验证旧世界状态，再创建边界和首批任务；普通回合仍先处理事件派生。
+        if (arrival) {
+          factions();
+          world();
+          game.applyEntryCurrency?.();
+          quests();
+        } else {
+          quests();
+          world();
+          factions();
+        }
+        communities();
+        resources();
+        syncPlayerVitalsMax();
+        // 包括被预告判定、字段锁和状态规则跳过的货币。失败时由外层正文事务统一撤回。
+        trades.verify();
+      } };
+    }
+    try { return attempt(); }
+    catch (error) {
+      const first = messageOf(error);
+      const { result, issues } = isolate(split, first, attempt, strict);
+      if (result) return { ...result, issues: [...issues, ...(result.issues ?? [])] };
+      return fail(first, issues);
+    }
   } catch (error) {
-    return fail(error instanceof Error ? error.message.slice(0, 100) : '更新块无法解析');
+    return fail(messageOf(error));
   }
 }

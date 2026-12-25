@@ -1,3 +1,4 @@
+import type { core } from 'zod/mini';
 import { PRIVATE_KEYS } from '../privateCols';
 import { MvuValidationError } from './validation';
 
@@ -79,4 +80,16 @@ export function strings<T extends object>(row: T, keys: Record<string, keyof T>)
 export function textPatch<T extends object>(diff: Data, keys: Record<string, keyof T>, required: string[] = []): Partial<T> {
   return Object.fromEntries(Object.entries(keys).filter(([key]) => key in diff)
     .map(([key, field]) => [field, line(diff[key], key, key === '名称' ? 80 : 2048, !required.includes(key))])) as Partial<T>;
+}
+
+// Zod 的原消息可能引用字段值。只保留出错路径和必要的类型提示。
+export function fieldIssues(row: Data, issues: core.$ZodIssue[], label = '技能') {
+  return issues.slice(0, 5).map(issue => {
+    const path = issue.path.map(key => castFieldLabel(String(key))).join('/');
+    if (issue.code === 'unrecognized_keys') {
+      return (path && path + '下') + '无效字段：' + issue.keys.slice(0, 5).map(castFieldLabel).join('、');
+    }
+    if (issue.path.length === 1 && !Object.hasOwn(row, issue.path[0])) return '缺少字段：' + path;
+    return (path || label) + (issue.code === 'invalid_type' && issue.expected === 'string' ? '须为文本' : '格式无效');
+  }).join('，');
 }

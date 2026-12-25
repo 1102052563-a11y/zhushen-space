@@ -1,6 +1,6 @@
-import type { core } from 'zod/mini';
 import { useCharacters, isQuestName, type Talent, type Title, type Skill, type CharacterData } from '../../store/characterStore';
 import { normalizeNpcItem, npcItemTypes } from './npcItemTypes';
+import { verifyMvuPowerStatus } from './resources';
 import { isResourcePseudoItem } from '../../store/itemStore';
 import { isLockedKey, lkItemField, lkNpcField, lkPlayerField, lkCharSkill, lkCharTrait, useLocks } from '../../store/lockStore';
 import { useSettings } from '../../store/settingsStore';
@@ -15,7 +15,7 @@ import { withNpcLoadoutNumbers } from './loadoutNumbers';
 import { talentNumeric } from './honors';
 import { itemKey, itemNumericPatch, numericView, pins } from './inventory';
 import { skillAdd, skillPatch, skillUpdate, skillView } from './gear';
-import { type Data, type Write, bool, castFieldLabel, check, differences, dimensions, dimKeys, equal, fields, keyOf, line, numeric,
+import { type Data, type Write, bool, castFieldLabel, fieldIssues, check, differences, dimensions, dimKeys, equal, fields, keyOf, line, numeric,
   plain, record, rows, snapshot, strings, tags, textPatch } from './castFields';
 
 const itemText = {
@@ -212,18 +212,6 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
   write.push(...equip);
 }
 
-// Zod 的原消息可能引用字段值。只保留出错路径和必要的类型提示。
-function skillIssues(row: Data, issues: core.$ZodIssue[]) {
-  return issues.slice(0, 5).map(issue => {
-    const path = issue.path.map(key => castFieldLabel(String(key))).join('/');
-    if (issue.code === 'unrecognized_keys') {
-      return (path && path + '下') + '无效字段：' + issue.keys.slice(0, 5).map(castFieldLabel).join('、');
-    }
-    if (issue.path.length === 1 && !Object.hasOwn(row, issue.path[0])) return '缺少字段：' + path;
-    return (path || '技能') + (issue.code === 'invalid_type' && issue.expected === 'string' ? '须为文本' : '格式无效');
-  }).join('，');
-}
-
 function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data, change: Data, write: Write[], narrative: string) {
   const id = n.id;
   function lost(diff: Data, name: string, field: '遗忘' | '移除', lockPrefix?: string) {
@@ -245,7 +233,7 @@ function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data
       return;
     }
     const parsed = skillUpdate.safeParse(diff);
-    if (!parsed.success) check(false, '技能字段无效（' + castFieldLabel(s.name) + '），' + skillIssues(diff, parsed.error.issues));
+    if (!parsed.success) check(false, '技能字段无效（' + castFieldLabel(s.name) + '），' + fieldIssues(diff, parsed.error.issues));
     const patch = skillPatch(parsed.data, s);
     check(Object.keys(patch).every(key => !isLockedKey(lkCharSkill(id, s.name, key))) &&
       (!patch.rarity || !isLockedKey(lkCharSkill(id, s.name, 'grade'))), '技能字段已锁定');
@@ -255,7 +243,7 @@ function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data
     const row = id.startsWith('C') ? withNpcLoadoutNumbers('新增技能', raw, n) : raw;
     check(!useLocks.getState().locksWithPrefix(lkCharSkill(id, name, '')).length, castFieldLabel(name) + '技能字段已锁定');
     const parsed = skillAdd.safeParse(row);
-    if (!parsed.success) check(false, '新增技能字段无效（' + castFieldLabel(name) + '），' + skillIssues(row, parsed.error.issues));
+    if (!parsed.success) check(false, '新增技能字段无效（' + castFieldLabel(name) + '），' + fieldIssues(row, parsed.error.issues));
     check(!isQuestName(name) && !/^配方\s*[:：]/.test(name), '新增技能字段无效，名称不能是任务或配方');
     const p = parsed.data;
     const skill: Omit<Skill, 'addedAt'> = { id: next(), name, skillType: p.类型, level: p.等级, desc: p.描述 ?? '',
@@ -391,6 +379,7 @@ export function planPlayerStatuses(before: Data, after: Data, narrative = ''): W
   const write: Write[] = [];
   const list = usePlayer.getState().profile.statusEffects;
   const unlock = () => check(!write.length || !isLockedKey(lkPlayerField('statusEffects')), '主角限时状态已锁定');
+  verifyMvuPowerStatus(change);
   planStatuses('B1', list ?? [], before, change, write, narrative);
   unlock();
   return () => {

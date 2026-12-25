@@ -57,14 +57,14 @@ function outputFormat(data: Data): string {
   const full = fullSnapshot(data);
   const rules = [
     '回复末尾只给一个完整更新块，不加代码围栏。Analysis 仅用不超过 80 个英文单词记录经过时间、允许的变化和可核实事实。无变更写 No changes. 且 JSONPatch 填 []。',
-    'JSONPatch 是按执行顺序排列的严格 JSON 数组。每条只允许一种结构，insert、replace、delta 仅有 op、path、value 三键，remove 仅有 op、path，move 仅有 op、from、to。不可夹带其他键、注释、重复字段或尾逗号。',
+    'JSONPatch 是按执行顺序排列的严格 JSON 数组。每条只允许一种结构，insert、replace、delta 仅有 op、path、value 三键，remove 仅有 op、path，move 仅有 op、from、to。不加多余键、注释、重复字段或尾逗号。',
     '只写当前变量表允许的差异。路径按 JSON Pointer 以 / 分段，键名中的 ~ 转为 ~0，/ 转为 ~1。父路径必须存在，以下划线开头、已锁定和注明只读的字段一律不提交。',
     'replace 修改已有值，delta 对已有数字加有符号的数值，insert 插入新键或向数组末尾 /- 追加一项。remove 删除已有项，move 从 from 移到 to，仅在对应规则允许时使用。',
     '遵守快照字段类型。数值用 JSON 数字，不带引号、单位或千位逗号；布尔值用 true 或 false，文本用单行字符串。示例只示范结构，不照抄人物、数值或路径。',
   ];
   if (full) {
     rules.push(
-      '本轮首次确认的人物、宠物、物品、装备、技能、天赋、称号、状态、任务、配方、势力及世界记录，按各组模板一次写全适用字段和有依据的子条目。已结算的奖励、收支和设施操作不重复登记，未知秘密与未获资产不编造。',
+      '本轮首次确认的人物、宠物、物品、装备、技能、天赋、称号、状态、任务、配方、势力及世界记录，按各组模板一次写全适用字段和有依据的子条目。已结算的奖励、收支和设施操作不重复登记，未知秘密与未获资产不编造。每项变化只写一次，交易和转交按整笔填写，别另写一次收支。',
       '主角身份写 /主角档案/身份。人物只用 NPC 字典。更新已有成员用 /NPC/表中原编号/字段，例如 /NPC/C1/好感度。正式返场按 /返场NPC/- 插入原编号。不要自造编号或重复建档。',
       '首次在场的具名人物逐人 insert 到 /NPC/中文姓名，value 是一个对象。姓名与路径一致，身份为单一称谓，动作、穿着、位置、身段、样貌五段合写到“外观”，阶位末尾的身份必须一致。新增技能、新增天赋、新增物品都是 value 内部的数组，绝不能和 op 并列或拆到主角根级。等级用 Lv.1 等字符串，物品数量用正整数。',
       '禁止写入 /世界/名称（即使为空或仍在乐园，场景移动只写 /世界/地点）、/主角档案/生物强度（自动计算）、/杂项/_世界阶位、主角阶位、生命与法力上限。只在时间推进时写 /世界/时间，沿用原历法和日期，时刻用有效的 HH:mm；乐园中 /杂项/轮回历 与世界时间一致。不可倒退或用相对时长代替时间。',
@@ -227,12 +227,13 @@ function apply(data: Data, keys: string[], action: Action, value?: unknown): unk
 }
 
 // 只对快照中的完整分组翻译路径。补录、补档由各自的白名单处理。
-function resolveOperations(patch: unknown, data: Data, notes?: string[]) {
+function resolveOperations(patch: unknown, data: Data, notes?: string[], positions?: number[]) {
   if (!Array.isArray(patch)) return patch;
   const resolve = Array.isArray(data.新增NPC) && Array.isArray(data.返场NPC) ? npcPathResolver(data) : undefined;
   const entity = entityPathResolver(data, pointer);
   if (!resolve && !entity) return patch;
-  return patch.map((op, index) => {
+  return patch.map((op, position) => {
+    const index = positions?.[position] ?? position;
     if (!isObject(op)) return op;
     try {
       if (typeof op.path === 'string' && /^\/(?:stat_data\/)?(?:NPC|人物档案库)\//.test(op.path)) {
@@ -292,24 +293,35 @@ function operation(data: Data, item: z.infer<typeof patchSchema>[number]) {
 }
 
 export type VerifiedPatch = { operations: z.infer<typeof patchSchema>; indices?: number[] };
-export type PatchContext = { separate?: boolean; preview?: (patch: VerifiedPatch) => void };
+export type PatchContext = { strict?: boolean; separate?: boolean; preview?: (patch: VerifiedPatch) => void };
 
-/** 补录和局部数据仍遵守严格协议。正式回合允许恢复确定的标签差异，但操作必须整批通过。 */
+/** 补录和局部数据仍遵守严格协议。正式回合允许恢复确定的标签差异，独立模块仍须整组通过。 */
 export function parseMvuReply(text: string, data: Data,
   validate?: (operations: readonly z.infer<typeof patchSchema>[number][]) => void, notes?: string[], context?: PatchContext): Data {
   const mode = validate || !fullSnapshot(data) ? 'strict' : context?.separate ? 'separate' : 'joint';
   const envelope = readMvuEnvelope(text, mode);
-  let patch: unknown = envelope.patch;
+  const result = applyMvuPatch(envelope.patch, data, validate, notes, context);
+  if (envelope.note && notes) notes.unshift(envelope.note);
+  return result;
+}
+
+// 已经通过唯一更新块校验。拆分校验时，始终用原始 JSONPatch 序号定位问题。
+export function applyMvuPatch(raw: unknown, data: Data,
+  validate?: (operations: readonly VerifiedPatch['operations'][number][]) => void, notes?: string[],
+  context?: PatchContext, positions?: number[]): Data {
+  // 新插入对象可能被后续操作继续修改，每次预检独占一份值，禁止污染原始补丁或下一次预检。
+  let patch: unknown = structuredClone(raw);
   let fixes: ReturnType<typeof repairPatch> | undefined;
   if (!validate) {
-    patch = resolveOperations(patch, data, notes);
+    patch = resolveOperations(patch, data, notes, positions);
     if (fullSnapshot(data)) {
       fixes = repairPatch(patch, data);
       patch = fixes.patch;
     }
   }
+  const indices = positions ? (fixes?.indices ?? positions.map((_, i) => i)).map(i => positions[i]) : fixes?.indices;
   const validated = patchSchema.safeParse(patch);
-  if (!validated.success) check(false, structureProblem(patch, validated.error.issues[0], fixes?.indices));
+  if (!validated.success) check(false, structureProblem(patch, validated.error.issues[0], indices));
   validate?.(validated.data);
   const preview = context?.preview && structuredClone(validated.data);
   const result = structuredClone(data);
@@ -318,12 +330,12 @@ export function parseMvuReply(text: string, data: Data,
     catch (error) {
       const reason = error instanceof Error && error.message.startsWith('MVU 变量更新失败：')
         ? error.message.slice('MVU 变量更新失败：'.length) : '操作失败，请检查路径或字段嵌套';
-      check(false, patchLabel(fixes?.indices?.[index] ?? index, item) + '，' + reason);
+      check(false, patchLabel(indices?.[index] ?? index, item) + '，' + reason);
     }
   });
-  if (preview) context?.preview?.({ operations: preview, indices: fixes?.indices });
-  if (envelope.note && notes) notes.push(envelope.note);
-  if (fixes && notes) for (const note of fixes.notes) notes.push(note);
+  if (preview) context?.preview?.({ operations: preview, indices });
+  if (fixes && notes) for (const note of fixes.notes) notes.push(positions
+    ? note.replace(/^第(\d+)条/, (_, n) => '第' + (positions[Number(n) - 1] + 1) + '条') : note);
   return result;
 }
 

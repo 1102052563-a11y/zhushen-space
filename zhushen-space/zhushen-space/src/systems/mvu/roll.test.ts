@@ -26,12 +26,15 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-function setup(opening?: 'same' | 'edited') {
+function setup(opening?: 'same' | 'edited', selected?: string) {
   useSettings.setState({ mvuUseSharedApi: false, mvuApi: ep });
   useVariableMode.getState().setMode('mvu');
   const state = createNarrativeState();
   const turns = new TurnManager();
   const row: ChatMessage = { id: 6, role: 'assistant', content: '抵达山顶。', choices: ['向北'], mvu: { code: previous } };
+  if (selected) row.mvu = { code: selected, separate: true, issues: [
+    { code: 'MVU-210', module: '生命与能量', reason: '生命值越界', level: '跳过', indices: [1] },
+  ] };
   const rows: ChatMessage[] = [{ id: 5, role: 'user', content: '登山' }, row];
   const point = { id: 'undo-3', before: 2 };
   state.lastUserInputRef.current = '登山';
@@ -62,7 +65,7 @@ function setup(opening?: 'same' | 'edited') {
     saves: { beforeChange: async () => true, beforeManual: async () => true, beforeUndo: async () => true,
       turnPoint: { current: point }, manualPoint: { current: point } },
   });
-  actions.reRollMvu(6);
+  actions.reRollMvu(6, selected ? 0 : undefined);
   expect(send).not.toHaveBeenCalled();
   const confirm = show.mock.calls[0][0]!;
   return { state, turns, row, send, restore, error, confirm, restoreOpening };
@@ -129,4 +132,28 @@ it('开场白无法和快照匹配时不消耗请求，也不回退', async () =
   expect(restore).not.toHaveBeenCalled();
   expect(restoreOpening).not.toHaveBeenCalled();
   expect(getResumeFlag(PENDING_REVAR_KEY)).toBeNull();
+});
+
+it.each([true, false])('单组重算仅修正指定路径，回退前拒绝越界 · %s', async accepted => {
+  const weather = { op: 'replace', path: '/世界/天气', value: '晴' };
+  const bad = { op: 'replace', path: '/主角/生命值', value: 100000 };
+  const original = JSON.stringify([weather, bad]);
+  const { confirm, send, restore, error } = setup(undefined, original);
+  const fixed = { ...bad, value: 8 };
+  const content = JSON.stringify(accepted ? [fixed] : [fixed, weather]);
+  send.mockImplementationOnce(async () => ({ content, api: ep }));
+  expect(confirm.title).toContain('只重算');
+  confirm.run();
+  await vi.waitFor(() => accepted ? expect(restore).toHaveBeenCalledOnce() :
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('超出所选范围')));
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][1].some(row => row.content.includes('只重算失败模块') && row.content.includes('生命值越界'))).toBe(true);
+  if (!accepted) {
+    expect(restore).not.toHaveBeenCalled();
+    expect(useMvuRollFailure.getState().failure?.code).toBe(content);
+    return;
+  }
+  const selected = readRecalculation(getResumeFlag(PENDING_REVAR_KEY)!, 2).mvu?.reroll;
+  expect(selected?.selection).toMatchObject({ original, indices: [1], response: content });
+  expect(selected?.code).toContain(JSON.stringify([weather, fixed]));
 });

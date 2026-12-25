@@ -24,9 +24,52 @@ function noPatch(text: string): never {
   return fail('没有收到 JSONPatch 操作数组，本地无法凭正文推算变量。请核对模型返回。');
 }
 
-function readArray(body: string) {
-  try { return JSON.parse(body) as unknown; }
-  catch {
+// JSON.parse 会把同一对象中靠前的重名字段静默覆盖。先按字符串边界扫描，
+// 解码键名后逐对象检查。补档等严格模式不改写输入，正式回合也只允许删除尾逗号。
+function readArray(body: string, mode: EnvelopeMode, note = ''): { patch: unknown; note?: string } {
+  const repair = mode !== 'strict' && body.startsWith('[') && body.endsWith(']');
+  const keys: Set<string>[] = [];
+  const chunks: string[] = [];
+  const skipSpaces = (pos: number) => {
+    while (pos < body.length && /[ \r\n\t]/.test(body[pos])) pos++;
+    return pos;
+  };
+  let previous = '', start = 0;
+  try {
+    for (let i = 0; i < body.length; i++) {
+      const c = body[i];
+      if (/[ \r\n\t]/.test(c)) continue;
+      if (c === '"') {
+        const from = i;
+        while (++i < body.length) {
+          if (body[i] === '\\') i++;
+          else if (body[i] === '"') break;
+        }
+        const scope = keys.at(-1);
+        if (scope && body[skipSpaces(i + 1)] === ':') {
+          const key: string = JSON.parse(body.slice(from, i + 1));
+          if (scope.has(key)) return fail('JSONPatch 同一对象内有重复字段，无法确定应保留的值，未执行任何操作。');
+          scope.add(key);
+        }
+      } else if (c === '{') keys.push(new Set());
+      else if (c === '}') keys.pop();
+      else if (repair && c === ',' && /["0-9el}\]]/.test(previous)) {
+        const next = body[skipSpaces(i + 1)];
+        if (next === '}' || next === ']') {
+          chunks.push(body.slice(start, i));
+          start = i + 1;
+        }
+      }
+      previous = c;
+    }
+    if (chunks.length) {
+      note += '已移除 JSONPatch 中 ' + chunks.length + ' 个多余尾逗号。';
+      chunks.push(body.slice(start));
+    }
+    const patch: unknown = JSON.parse(chunks.length ? chunks.join('') : body);
+    return note ? { patch, note } : { patch };
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     if (body.startsWith('[') && !body.endsWith(']'))
       return fail('JSONPatch 数组不完整，可能在生成时截断。请检查输出长度，未执行任何操作。');
     return fail('JSONPatch 不是合法 JSON，未执行任何操作。');
@@ -51,8 +94,8 @@ export function readMvuEnvelope(text: string, mode: EnvelopeMode) {
   if (canonical?.[1].trim() && found.length === 6) {
     const body = canonical[2].trim();
     const inner = mode === 'strict' ? null : body.match(fenced);
-    const patch = readArray(inner?.[1].trim() ?? body);
-    return inner || code !== (separate ? raw : tail) ? { patch, note: '已移除更新块的代码围栏，保留原始操作。' } : { patch };
+    return readArray(inner?.[1].trim() ?? body, mode, inner || code !== (separate ? raw : tail)
+      ? '已移除更新块的代码围栏，保留原始操作。' : '');
   }
   if (mode === 'strict') {
     if (!count('<jsonpatch')) return noPatch(raw);
@@ -61,9 +104,9 @@ export function readMvuEnvelope(text: string, mode: EnvelopeMode) {
   if (!found.length) {
     // 只有整条来自独立变量接口的 JSON 才有明确的执行意图，不从剧情或自然语言中捞取数组。
     if (!separate || !code.startsWith('[')) return noPatch(raw);
-    const patch = readArray(code);
-    if (!Array.isArray(patch) || !patch.length) return noPatch(raw);
-    return { patch, note: '独立接口只返回操作数组，已按原顺序校验。' };
+    const result = readArray(code, mode, '独立接口只返回操作数组，已按原顺序校验。');
+    if (!Array.isArray(result.patch) || !result.patch.length) return noPatch(raw);
+    return result;
   }
   if (!count('<jsonpatch')) return noPatch(raw);
   const match = code.match(tagged);
@@ -78,9 +121,10 @@ export function readMvuEnvelope(text: string, mode: EnvelopeMode) {
       return fail('缺少外层 UpdateVariable，无法将正文与操作示例安全区分。');
   }
   const content = body.trim();
-  const patch = readArray(content.match(fenced)?.[1].trim() ?? content);
-  if (!Array.isArray(patch)) return fail('JSONPatch 必须是合法的操作数组，最外层使用方括号');
-  return { patch, note: '更新块标签或代码围栏不规范，已按完整 JSONPatch 数组校验，未补写操作。' };
+  const result = readArray(content.match(fenced)?.[1].trim() ?? content, mode,
+    '更新块标签或代码围栏不规范，已按完整 JSONPatch 数组校验，未补写操作。');
+  if (!Array.isArray(result.patch)) return fail('JSONPatch 必须是合法的操作数组，最外层使用方括号');
+  return result;
 }
 
 export function envelopeProblem(text: string, separate: boolean, pending?: string) {

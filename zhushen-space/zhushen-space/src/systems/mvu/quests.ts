@@ -1,6 +1,6 @@
 import { isMainQuest, useMisc, type MiscTask, type QuestRing } from '../../store/miscStore';
 import { usePlayer } from '../../store/playerStore';
-import { compareWorldTimes, parseWorldTime } from '../evoGuard';
+import { questDeadline, questStart, questTimeRule } from './questTime';
 import {
   evidenceAnchored, gateNewAiTask, gateRingAdvance, gateRingsPatch, gateTaskSettle, isAdvancedNotice, isTerminalTaskStatus,
 } from '../questGuard';
@@ -114,7 +114,8 @@ export function buildQuests(input: string): { data: Data; rules: string } {
       : '      - 当前在乐园或世界未登记。熟悉环境、倒计时、传送预告不建任务。仅当本轮正文明确已进入具名任务世界且正式发布任务时，才可建档，逐字引用公告原句作为证据。',
     ...(needMain ? ['      - 目前没有主线。初入任务世界时核对是否已正式发布【主线任务】。若已发布，优先记录其名称、具体目标、终局和完整分环，逐环写出达成条件。公告整句连同任务类型作为证据。进入世界本身不等于收到任务。'] : []),
     '      - 新任务写清委托方与目标，已公布的奖励、惩罚、起止时间和当前进度分栏填写。系统公告的主线或支线分类须保持一致。预告、听闻、招募意向或已拒绝均不建档。首环自动激活，勿填编号、完成状态或评级。',
-    '      - 默认为支线。一个世界只能有一条主线，须写明终局及 3 至 12 环。仅正式公告【主线·第一环：名称】明确分阶段发布时，可只记录该环已公开的两个强制目标，名称沿用公告，证据可逐字摘录标题后的完整目标，勿编造后续环节。可选环放末尾。若给截止时间，须为至少七天后的绝对世界时间。文本均为单行，不含指令。',
+    '      - 默认为支线。一个世界只能有一条主线，须写明终局及 3 至 12 环。仅正式公告【主线·第一环：名称】明确分阶段发布时，可只记录该环已公开的两个强制目标，名称沿用公告，证据可逐字摘录标题后的完整目标，勿编造后续环节。可选环放末尾。文本均为单行，不含指令。',
+    '      - ' + questTimeRule + '【紧急任务】按支线登记，类型写支线。若公告标题独占一行，证据摘录紧接其后的完整目标。',
     '      - 仅在明确接下由已落幕世界事件派生的支线时，才填写来源事件为待派生的 W_编号，未接取的机会继续保留。',
   ].join('\n');
   return { data, rules };
@@ -143,7 +144,7 @@ function grade(value: unknown, failed = false): string {
 }
 
 // 全程使用结构化 store 方法。证据只供本轮核验，不写回提示词，也不拼接旧版任务指令。
-function update(t: MiscTask, value: unknown, narrative: string, meta: Partial<MiscTask>): Apply | undefined {
+function update(t: MiscTask, value: unknown, narrative: string, meta: Partial<MiscTask>, repairs?: string[]): Apply | undefined {
   const old = view(t);
   const row = record(value, Object.keys(old));
   const unlocked = useMisc.getState().settings.questGuardLock === false && !t.locked && !t.prof && !isAdvancedNotice(t);
@@ -172,7 +173,10 @@ function update(t: MiscTask, value: unknown, narrative: string, meta: Partial<Mi
     const revised = { ...t, ...meta };
     check(!isAdvancedNotice(revised) && !/职业任务|[【\[]职业[】\]]/.test(revised.name + revised.desc), '不能改成职业或进阶任务');
     if (meta.kind === '主线') check((t.rings?.length ?? 0) >= 3 && revised.finale, '主线必须具备终局和至少三环');
-    if ('startTime' in meta || 'endTime' in meta) deadline(revised.startTime, revised.endTime);
+    if ('startTime' in meta || 'endTime' in meta) {
+      const end = questDeadline(revised.startTime, revised.endTime, t.id, repairs);
+      if ('endTime' in meta || end !== revised.endTime) meta.endTime = end;
+    }
   }
   const advance = row.完成本环;
   const subsequent = rows(row.后续达成, t.rings?.length ?? 0);
@@ -276,41 +280,6 @@ function update(t: MiscTask, value: unknown, narrative: string, meta: Partial<Mi
   };
 }
 
-// 命名月份不能换算成公历。只有同一前缀、同一月份中的日时可直接比较。
-function namedMonthDelta(start: string, end: string) {
-  const stamp = /^(.{0,48}\p{Script=Han}月)\s*(\d{1,2})[日号]\s+(\d{1,2})[:：](\d{2})$/u;
-  const a = stamp.exec(start), b = stamp.exec(end);
-  if (!a || !b || a[1] !== b[1]) return;
-  if ([a,b].some(x => +x[2] < 1 || +x[2] > 31 || +x[3] > 23 || +x[4] > 59)) return;
-  return (+b[2] - +a[2]) * 1440 + (+b[3] - +a[3]) * 60 + (+b[4] - +a[4]);
-}
-
-function taskOrder(start: string, end: string) {
-  const delta = namedMonthDelta(start, end);
-  if (delta === undefined) return compareWorldTimes(start, end);
-  return delta > 0 ? 'forward' : delta < 0 ? 'backward' : 'same';
-}
-
-function deadline(start: string, end: string) {
-  if (!end) return;
-  const minutes = namedMonthDelta(start, end);
-  if (minutes !== undefined) {
-    check(minutes >= 7 * 1440, '截止时间须在当前世界时间至少七天后');
-    return;
-  }
-  const a = parseWorldTime(start), b = parseWorldTime(end);
-  let days = 0;
-  if (a.seq != null && b.seq != null) days = b.seq - a.seq;
-  else if (a.md && b.md) {
-    const from = Date.UTC(a.year ?? 2000, a.md.month - 1, a.md.day);
-    const to = Date.UTC(b.year ?? a.year ?? 2000, b.md.month - 1, b.md.day);
-    days = (to - from) / 86400000;
-  }
-  check(compareWorldTimes(start, end) === 'forward' &&
-    [...end.matchAll(/(\d+)\s*[:：]\s*(\d+)/g)].every(([,h,m]) => +h < 24 && +m < 60 && m.length === 2) &&
-    days * 1440 + (b.clockMin ?? 0) - (a.clockMin ?? 0) >= 7 * 1440, '截止时间须在当前世界时间至少七天后');
-}
-
 function reward(value: unknown, tier: string): string {
   const description = text(value, '奖励', 160, true);
   check(!/世界之源/.test(description), '世界之源不重复计入预设奖励');
@@ -322,13 +291,13 @@ function reward(value: unknown, tier: string): string {
   return description;
 }
 
-function create(value: unknown, id: string, m: State, narrative: string, tier: string): MiscTask {
+function create(value: unknown, id: string, m: State, narrative: string, tier: string, now: string, repairs?: string[]): MiscTask {
   const row = record(value, ['名称', '描述', '证据'], ['类型', '终局', '奖励', '惩罚', '开始时间', '截止时间', '分环', '进度', '来源事件']);
   const name = text(row.名称, '名称', 64), desc = text(row.描述, '描述', 320);
   const quote = proof(row.证据, narrative, [name, desc]);
   // 乐园弹窗常直接以「【主线任务：…】」下达目标，不再额外写“任务发布”。
   // 不接受从传闻、回忆或预告中单独截取的标题。
-  const unavailable = /拒绝|撤销|未接|没有接受|打算|计划|已完成|已失败|已放弃|未发布|尚未|并未|即将|预告|预览|听说|据说|传闻|回忆|(?:你|我|主角)(?:将|已|决定)?(?:委托|指派|请求)(?:他|她|别人|其他人)/;
+  const unavailable = /拒绝|撤销|未接|(?:没有|不)接受|打算|计划(?:接受|接取|发布|委托|指派)|已完成|已失败|已放弃|未发布|尚未|并未|即将|预告|预览|听说|据说|传闻|回忆|(?:你|我|主角)(?:将|已|决定)?(?:委托|指派|请求)(?:他|她|别人|其他人)/;
   // 只从同一行完整的正式公告恢复标题，不能用别处的“主线”字样提升一个普通目标。
   const staged = narrative.split(/[\r\n]/).some(line => {
     const match = /^\s*>?\s*(?:任务目标\s*[：:]\s*)?【(主线·第(?:一|1)环[：:]([^】]+))】\s*(.+?)\s*$/u.exec(line);
@@ -337,16 +306,22 @@ function create(value: unknown, id: string, m: State, narrative: string, tier: s
     return [match[3], line.replace(/^\s*>?\s*/, ''), line.slice(line.indexOf('【'))]
       .some(part => part.trim().replace(/[。！？]$/, '') === cited);
   });
-  const notice = staged ? '主线' : /^【(主线|支线)任务(?:[：:]|】)/.exec(quote)?.[1];
-  const kind = row.类型 === undefined ? notice ?? '支线' : row.类型;
+  const lines = narrative.split(/\r?\n/).map(s => s.trim().replace(/^>\s*/, ''));
+  const heading = lines.find((s,i) => /^【(?:紧急|主线|支线)任务】$/.test(s) &&
+    lines[i+1]?.replace(/[。！？]$/, '') === quote.replace(/[。！？]$/, '') && !unavailable.test(lines[i+1]));
+  const noticeLabel = /^【(主线|支线|紧急)任务(?:[：:]|】)/.exec(heading ?? quote)?.[1];
+  const notice = staged ? '主线' : noticeLabel === '紧急' ? '支线' : noticeLabel;
+  const kind = row.类型 === undefined ? notice ?? '支线' :
+    noticeLabel === '紧急' && (row.类型 === '紧急' || row.类型 === '紧急任务') ? '支线' : row.类型;
   check(kind === '主线' || kind === '支线', '任务类型只能是主线或支线');
   if (notice) {
     check(notice === kind, '任务类型与公告不符');
-    check(staged || narrative.split(/(?:^|[。！？\r\n])\s*>?\s*/u).some(s =>
+    check(staged || heading || narrative.split(/(?:^|[。！？\r\n])\s*>?\s*/u).some(s =>
       s.startsWith(quote.replace(/[。！？]$/, '')) && !unavailable.test(s)), '公告须为本轮正式发布的任务');
   }
   check((notice || /委托|下达|指派|交给你|委派|接取|任务发布|发布.{0,12}任务|触发.{0,12}任务|接受.{0,12}任务|请求你|拜托你|交付任务/.test(quote)) &&
-    !unavailable.test(quote),
+    !unavailable.test(quote) && (notice || narrative.split(/[。！？\r\n]/).some(line =>
+      line.includes(quote.replace(/[。！？]$/, '')) && !unavailable.test(line))),
   '只有本轮正式指派的任务可以新建');
   check(!isAdvancedNotice({name,desc}) && !/职业任务|[【\[]职业[】\]]/.test(name + desc), '职业与进阶任务不可通过普通任务创建');
   const finale = text(row.终局, '终局', 160, true);
@@ -354,6 +329,9 @@ function create(value: unknown, id: string, m: State, narrative: string, tier: s
   const twoGoals = staged && listed.length === 2;
   check(kind !== '主线' || ((twoGoals || listed.length >= 3) && finale), '主线必须设定终局和 3 至 12 环');
   const goals = new Set<string>();
+  const declared = text(row.开始时间, '开始时间', 64, true);
+  const startTime = declared ? questStart(m.worldTime, declared) : now;
+  const endTime = questDeadline(startTime, text(row.截止时间, '截止时间', 64, true), id, repairs);
   let optional = false;
   const rings = listed.map((item, index): QuestRing => {
     const r = record(item, ['目标'], ['提示', '奖励', '惩罚', '可选', '开始时间', '截止时间']);
@@ -367,18 +345,15 @@ function create(value: unknown, id: string, m: State, narrative: string, tier: s
     check(r.可选 === undefined || typeof r.可选 === 'boolean', '可选必须为布尔值');
     check(index ? !optional || r.可选 : !r.可选, '必须先规划强制环，可选环只能放在最后');
     optional = r.可选 === true;
-    const startTime = text(r.开始时间, '本环开始时间', 64, true);
-    const endTime = text(r.截止时间, '本环截止时间', 64, true);
-    if (startTime) check(taskOrder(m.worldTime, startTime) !== 'backward', '本环开始时间早于接取时间');
-    if (endTime) check(taskOrder(startTime || m.worldTime, endTime) === 'forward', '本环时限须晚于本环开始时间');
+    const ringStart = text(r.开始时间, '本环开始时间', 64, true);
+    const from = questStart(startTime, ringStart);
+    // 未激活环的相对时限从该环开始算，不能用整条任务的接取时间提前倒计时。
+    const ringEnd = questDeadline(from, text(r.截止时间, '本环截止时间', 64, true), id + ' 第' + (index+1) + '环',
+      repairs, index > 0 && !ringStart);
     return { idx: index+1, goal, optional, status: index ? 'planned' : 'active',
-      hint: text(r.提示, '分环提示', 320, true) || undefined, startTime: startTime || undefined, endTime: endTime || undefined,
+      hint: text(r.提示, '分环提示', 320, true) || undefined, startTime: ringStart || undefined, endTime: ringEnd || undefined,
       reward: reward(r.奖励, tier) || undefined, penalty: text(r.惩罚, '惩罚', 160, true) || undefined };
   });
-  const startTime = text(row.开始时间, '开始时间', 64, true) || m.worldTime;
-  if (startTime !== m.worldTime) check(taskOrder(m.worldTime, startTime) === 'forward', '任务开始时间不能早于接取时间');
-  const endTime = text(row.截止时间, '截止时间', 64, true);
-  deadline(startTime, endTime);
   const progress = text(row.进度, '进度', 320, true);
   return {
     id, name, desc, kind, status: '进行中', startTime, endTime, addedAt: 0, ...(progress ? { progress } : {}),
@@ -389,7 +364,7 @@ function create(value: unknown, id: string, m: State, narrative: string, tier: s
 }
 
 export function planQuests(before: Data, after: Data, narrative: string,
-  entry?: { worldName: string; worldTime: string }): Apply {
+  entry?: { worldName: string; worldTime: string }, projectedTime?: string, repairs?: string[]): Apply {
   const initial = useMisc.getState();
   // 只有外层正式入场计划可传入新世界。原有任务仍按实时档案校验，不为普通回合推测世界。
   if (entry) check(!canCreate(initial.worldName) && canCreate(entry.worldName), '本轮入场世界不合法');
@@ -415,7 +390,7 @@ export function planQuests(before: Data, after: Data, narrative: string,
     check(task && all.filter(t => t.id === id).length === 1, '任务已结算、编号冲突或不属于当前世界');
     same(view(task), base[id]);
     const meta: Partial<MiscTask> = {};
-    const apply = update(task, next[id], body, meta);
+    const apply = update(task, next[id], body, meta, repairs);
     if (Object.keys(meta).length) revised.set(id, { ...task, ...meta });
     if (apply) {
       steps.push(apply);
@@ -450,7 +425,7 @@ export function planQuests(before: Data, after: Data, narrative: string,
     additions.forEach((entry, i) => {
       const id = 'T_' + (start+i);
       check(/^T_[1-9]\d{0,11}$/.test(id) && !all.some(t => t.id === id), '无法分配任务编号');
-      const task = create(entry, id, m, body, tier);
+      const task = create(entry, id, m, body, tier, projectedTime || m.worldTime, repairs);
       const source = text((entry as Data).来源事件, '来源事件', 32, true);
       if (source) {
         const event = pendingDerivations(m.worldEvents).find(e => e.id === source && e.settledAt &&

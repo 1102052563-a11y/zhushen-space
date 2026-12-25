@@ -18,7 +18,9 @@ import { useResource } from '../store/resourceStore';
 import { emptyPower } from './powerRules';
 import { useVariables } from '../store/variableStore';
 import { useTurnChanges } from '../store/turnChangesStore';
-import { insertMvuPrompt } from './mvu/narrative';
+import { insertMvuPrompt, prepareMvuSettlement } from './mvu/narrative';
+import { buildMvuSnapshot } from './mvu/snapshot';
+import { retrySelection } from './mvu/moduleRetry';
 import { useMvuRollFailure } from '../store/mvuRollFailure';
 import { MvuValidationError } from './mvu/validation';
 import { playerMaxHp } from './playerVitals';
@@ -101,11 +103,11 @@ function mvuSession() {
 const update = (ops: object[]) => '<UpdateVariable>\n<Analysis>Used medicine.</Analysis>\n<JSONPatch>' +
   JSON.stringify(ops) + '</JSONPatch>\n</UpdateVariable>';
 
-it.each([true, false])('MVU 同一份正文跨背包、装备、技能、NPC、宠物和任务原子结算，任务证据有效=%s', valid => {
+it.each([true, false])('MVU 任务证据独立核对，保留已验证的背包、装备、技能、NPC 和宠物，任务证据有效=%s', valid => {
   useMisc.setState({ worldName: '雪山', worldTier: '一阶', worldTime: '第1天 10:00', tasks: [] });
   useNpcEvo.getState().setSettings({ enabled: true });
   useNpc.getState().upsertNpc('C1', { name: '向导', onScene: true, favor: 3 });
-  const { send, start, state, maxHp } = mvuSession();
+  const { send, start, state, maxHp, messagesRef } = mvuSession();
   const evidence = '公会委托你取回铜质徽章。';
   const story = '你喝下止血药，拿到青剑，学会了疾风步。向导对你心生好感。巡逻守卫林川将白狐小白交给你。' +
     (valid ? evidence : '公会大门关闭。');
@@ -122,17 +124,19 @@ it.each([true, false])('MVU 同一份正文跨背包、装备、技能、NPC、�
   expect(send(raw)).toBe(story);
   expect(start).toHaveBeenCalledTimes(1);
   expect(start.mock.calls[0][0].narrative).toBe(story);
-  if (valid) expect(state.eventBook().mvu).toEqual({});
-  else expect(state.eventBook().mvu?.pending).toContain('证据');
-  expect(useGame.getState().player.hp).toBe(valid ? maxHp : maxHp - 20);
-  expect(useItems.getState().items.find(i => i.name === '止血药')?.quantity).toBe(valid ? 2 : 3);
-  expect(useItems.getState().items.filter(i => i.name === '青剑')).toHaveLength(Number(valid));
+  expect(state.eventBook().mvu).toEqual({});
+  const record = messagesRef.current.at(-1)?.mvu;
+  if (valid) expect(record?.issues).toBeUndefined();
+  else expect(record?.issues).toMatchObject([{ code: 'MVU-500', indices: [7], reason: expect.stringContaining('证据') }]);
+  expect(useGame.getState().player.hp).toBe(maxHp);
+  expect(useItems.getState().items.find(i => i.name === '止血药')?.quantity).toBe(2);
+  expect(useItems.getState().items.filter(i => i.name === '青剑')).toHaveLength(1);
   expect(reconcileItems(useItems.getState().items)).toEqual([]);
-  expect(useCharacters.getState().characters.B1?.skills.some(s => s.name === '疾风步') ?? false).toBe(valid);
-  expect(useNpc.getState().npcs.C1.favor).toBe(valid ? 8 : 3);
-  for (const name of ['林川', '小白']) expect(Object.values(useNpc.getState().npcs).some(n => n.name === name)).toBe(valid);
+  expect(useCharacters.getState().characters.B1?.skills.some(s => s.name === '疾风步') ?? false).toBe(true);
+  expect(useNpc.getState().npcs.C1.favor).toBe(8);
+  for (const name of ['林川', '小白']) expect(Object.values(useNpc.getState().npcs).some(n => n.name === name)).toBe(true);
   expect(useMisc.getState().tasks.some(t => t.name === '取回徽章')).toBe(valid);
-  expect(useNpc.getState().npcs.C1.items ?? []).toHaveLength(valid ? 3 : 0);
+  expect(useNpc.getState().npcs.C1.items ?? []).toHaveLength(3);
   if (!valid) return;
   const newcomer = Object.values(useNpc.getState().npcs).find(n => n.name === '林川')!;
   expect(newcomer.mvuLoadoutReady).toEqual({ gear: true, traits: true, skills: true });
@@ -350,4 +354,30 @@ it.each(['推门', '另一局'])('开局只发布与本次创角匹配的专用�
     expect(state.replayAnchor.current?.point).toBeUndefined();
   } else expect(state.replayAnchor.current).toBeNull();
   expect(opening.restore).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('单组重算重放原行动，原扣药不重复，候选不能改写另一个失败模块 · %s', fixed => {
+  const { publish, messagesRef, maxHp } = mvuSession();
+  const spend = { op: 'delta', path: '/背包/I_B1_7/数量', value: -1 };
+  const hp = { op: 'delta', path: '/主角/生命值', value: 10 };
+  const invalid = { op: 'delta', path: '/NPC/无人/好感度', value: 5 };
+  const prior = useMisc.getState().weather;
+  const weather = { op: 'replace', path: '/世界/天气', value: 7 };
+  const original = update([spend, hp, invalid, weather]);
+  const content = '喝下药剂。雨中没有找到向导。';
+  const response = update([{ ...weather, value: fixed ? '小雨' : 100 }]);
+  const snapshot = buildMvuSnapshot('喝药');
+  const initial = prepareMvuSettlement(content, { update: original }, '喝药');
+  expect(initial.issues).toHaveLength(2);
+  const issues = initial.issues;
+  const selected = retrySelection({ code: original, separate: true, issues }, 1);
+  const reroll = { content, ...selected.combine(response, snapshot.data) };
+  publish.publishNarrative(parseNarrativeReply(content, { update: original, reroll }), undefined, { id: 2 });
+  const floor = messagesRef.current.at(-1)!.mvu!;
+  expect(floor.code).toBe(fixed ? reroll.code : original);
+  expect(floor.retry?.response).toBe(fixed ? response : undefined);
+  expect(floor.issues?.[0].indices).toEqual([2]);
+  expect(useMisc.getState().weather).toBe(fixed ? '小雨' : prior);
+  expect(useItems.getState().items[0].quantity).toBe(2);
+  expect(useGame.getState().player.hp).toBe(maxHp - 10);
 });

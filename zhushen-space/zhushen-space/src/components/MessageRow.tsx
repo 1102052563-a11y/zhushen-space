@@ -92,7 +92,7 @@ interface MessageRowProps extends EditProps {
   storyImgBusy: boolean;
   choicesOpen: boolean;
   onToggleChoices: (id: number) => void;
-  onReRollMvu?: (id: number) => void;
+  onReRollMvu?: (id: number, issueIndex?: number) => void;
   onRepairMvu?: (id: number) => void;
   canUndoMvu?: boolean;
   mvuBlockReason?: string;

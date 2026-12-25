@@ -1,4 +1,6 @@
+import { integerAlias } from './rowAliases';
 import { repairNpcItems } from './npcItemTypes';
+import { heroRepairer } from './heroRepair';
 import { TIERS } from '../derivedStats';
 import { isHomeWorld } from '../worldScope';
 
@@ -105,16 +107,58 @@ function calendarCorrection(patch: unknown[], world: Row) {
       !(date.startsWith(prefix) && time.startsWith(prefix))) return time;
 }
 
+// 只读取已声明的字段类型，不能把编号、描述或玩家自定义变量猜成数字。
+const numericAdditions = new Map<string, readonly string[]>([
+  ['新增势力', ['对主角态度']], ['新增世界历', ['月', '日', '持续天数']], ['新增建筑', ['等级']],
+]);
+function nativeField(item: Row, data: Row, note: (s: string) => void) {
+  if (typeof item.path !== 'string') return item;
+  const path = item.path;
+  const keys = path.slice(1).split('/').map(key => key.replace(/~1/g, '/').replace(/~0/g, '~'));
+  if (!path.startsWith('/') || keys.some(k => !k || k.startsWith('_') || k === 'constructor' || k === 'prototype')) return item;
+  let target: unknown = data;
+  for (const key of keys.slice(0, -1)) {
+    if (!object(target) || !Object.hasOwn(target, key)) return item;
+    target = target[key];
+  }
+  const key = keys.at(-1)!;
+  if (Array.isArray(target) && key === '-' && (item.op === 'add' || item.op === 'insert')) {
+    const raw = item.value;
+    const value = object(raw) ? { ...raw } : raw;
+    let fixed = false;
+    if (object(value)) for (const k of numericAdditions.get(keys.at(-2)!) ?? []) {
+      const n = integerAlias(value[k]);
+      if (n !== value[k]) { value[k] = n; fixed = true; }
+    }
+    if (item.op === 'add' || fixed) {
+      note('按数组模板规范追加操作及数值字段');
+      return { ...item, op: 'insert', value };
+    }
+  }
+  if ((item.op !== 'replace' && item.op !== 'delta') || !object(target) || !Object.hasOwn(target, key) ||
+      typeof item.value !== 'string' || !/^(任务|势力|领地|冒险团|万族|世界历|世界事件|传闻|副职业|原著路线|剧情弧|限时状态|天赋|称号|成就)$/.test(keys[0])) return item;
+  const old = target[key];
+  let value: unknown = item.value;
+  if (typeof old === 'number' && Number.isSafeInteger(old)) value = integerAlias(item.value, item.op === 'delta');
+  if (typeof old === 'boolean' && item.op === 'replace' && /^(true|false)$/i.test(item.value))
+    value = item.value.toLowerCase() === 'true';
+  if (value === item.value) return item;
+  note('按已有字段类型将文本还原为' + (typeof old === 'boolean' ? '布尔值' : '整数'));
+  return { ...item, value };
+}
+
 /** 仅修复完整回合快照中的确定性格式差异，修复后的每个写入仍走原协议、权限与业务校验。 */
 export function repairPatch(patch: unknown, data: Row): { patch: unknown; notes: string[]; indices?: number[] } {
   const notes: string[] = [];
   if (!Array.isArray(patch) || !object(data.主角) || !object(data.世界) || !object(data.杂项) ||
       !Array.isArray(data.新增NPC) || !Array.isArray(data.返场NPC)) return { patch, notes };
   const aligned = calendarCorrection(patch, data.世界);
+  const fixHero = heroRepairer(patch, data);
   const output: unknown[] = [];
   const indices: number[] = [];
-  for (const [index, item] of patch.entries()) {
+  for (const [index, raw] of patch.entries()) {
     const note = (text: string) => notes.push('第' + (index + 1) + '条：' + text);
+    const item = object(raw) && exact(raw) ? fixHero(nativeField(raw, data, note), note) : raw;
     const keep = (value: unknown) => { output.push(repairNpcItems(value, note)); indices.push(index); };
     if (object(item) && item.op === 'insert' && item.path === '/新增NPC/-') {
       keep(person(item, note));
@@ -141,7 +185,8 @@ export function repairPatch(patch: unknown, data: Row): { patch: unknown; notes:
         continue;
       }
       if (item.op === 'replace' || item.op === 'delta') {
-        const number = numericValue(data, item.path, item.value);
+        const rawNumber = item.op === 'delta' ? item.value.replace(/^\+(?=\d)/, '') : item.value;
+        const number = numericValue(data, item.path, rawNumber);
         if (number !== undefined) {
           keep({ ...item, value: number });
           note(item.path + ' 的数字文本转为数值');

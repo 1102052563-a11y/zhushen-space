@@ -320,3 +320,15 @@ it('确认框和回执逐项展示未应用原因，长路径可换行，只有�
   expect(render({ code }, false)).not.toContain('已跳过 ·');
   expect(dialog([])).not.toMatch(/已跳过 ·|确认后仅应用可用项/);
 });
+
+it('部分结算展开后展示分组原因、原操作序号，只有末楼的整组拒绝可单独重算', () => {
+  const result: ComponentProps<typeof MvuCode>['result'] = { code, issues: [
+    { code: 'MVU-500', module: '任务', level: '跳过', reason: '缺少任务证据', indices: [3, 5] },
+    { code: 'MVU-420', module: '人物子项', level: '保留', reason: '装备类型冲突' },
+  ] };
+  const html = render(result);
+  for (const text of ['部分应用', '2 项待核对', 'MVU-500', '缺少任务证据', '4、6', '保留档案', '装备类型冲突'])
+    expect(html).toContain(text);
+  expect(html.match(/只重算此组/g)).toHaveLength(1);
+  expect(render(result, false)).not.toContain('只重算此组');
+});

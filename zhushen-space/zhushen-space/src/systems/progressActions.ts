@@ -4,6 +4,7 @@ import { useMp } from '../store/multiplayerStore';
 import { useMvuRollFailure } from '../store/mvuRollFailure';
 import { isMvuMode } from '../store/variableMode';
 import { isMvuStoryRefusal, storyRefusalReason } from './mvu/refusal';
+import { retrySelection } from './mvu/moduleRetry';
 import { rerollMvuUpdate } from './mvu/request';
 import { StateTransactionError } from './stateTransaction';
 import type { MvuReroll } from './mvu/narrative';
@@ -75,7 +76,7 @@ export function createProgressActions(ctx: Session) {
   const regenerateTurn = () => restorePreviousTurn('regen');
   const regenerateVarsOnly = () => restorePreviousTurn('revar');
 
-  function reRollMvu(id: number) {
+  function reRollMvu(id: number, issueIndex?: number) {
     if (busy()) return;
     const last = messagesRef.current.at(-1);
     if (last?.mvu?.pending && isMvuStoryRefusal(last.content)) return setGenError(storyRefusalReason);
@@ -84,10 +85,14 @@ export function createProgressActions(ctx: Session) {
     if (turns.snapshot().unfinished || last?.id !== id || !last.mvu || anchor?.id !== id || !anchor.mvuBefore) {
       return setGenError('只能重 Roll 最新一条有匹配快照的 MVU 回复。');
     }
+    const targetIssue = issueIndex === undefined ? undefined : last.mvu.issues?.[issueIndex];
+    if (issueIndex !== undefined && !targetIssue?.indices?.length) return setGenError('该模块已处理或无法单独重算。');
     setConfirmAction({
-      title: '重 Roll MVU',
-      desc: '保留正文、选项和已有配图，用当前 MVU 接口重新生成一次变量。新代码通过格式检查后会回到行动前重放本轮。本轮之后的手动修改会回退，包含面板消费和获得的物品。继续吗？',
-      run: () => { void restorePreviousTurn('mvu', id); },
+      title: targetIssue ? '只重算「' + targetIssue.module + '」' : '重 Roll MVU',
+      desc: targetIssue ? '只请求一次，修正第 ' + targetIssue.indices!.map(i => i + 1).join('、') +
+        ' 条操作。其他模块沿用原代码。将恢复行动前的进度并重放本轮，本轮之后的面板交易和手动修改会回退。是否继续？'
+        : '保留正文、选项和已有配图，用当前 MVU 接口重新生成一次变量。新代码通过格式检查后会回到行动前重放本轮。本轮之后的手动修改会回退，包含面板消费和获得的物品。继续吗？',
+      run: () => { void restorePreviousTurn('mvu', id, issueIndex); },
     });
   }
 
@@ -186,7 +191,7 @@ export function createProgressActions(ctx: Session) {
     });
   }
 
-  async function restorePreviousTurn(mode: 'rollback' | 'regen' | 'revar' | 'mvu', rollId?: number) {
+  async function restorePreviousTurn(mode: 'rollback' | 'regen' | 'revar' | 'mvu', rollId?: number, issueIndex?: number) {
     if (busy()) return;
     if (useMp.getState().status === 'connected') {
       setGenError('请先离开联机房间，再回退、重新生成或重算变量。');
@@ -246,9 +251,10 @@ export function createProgressActions(ctx: Session) {
             const before = anchor.mvuBefore;
             if (!before || !anchor.mvu || !last.mvu || !user || !valid()) throw Error(changed);
             setGenError('');
+            const retry = issueIndex === undefined ? undefined : retrySelection(last.mvu, issueIndex);
             const code = await turns.generate(async ac => {
               try {
-                return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid);
+                return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid, retry);
               } catch (error) {
                 if (!ac.signal.aborted) throw error;
               }
@@ -256,7 +262,7 @@ export function createProgressActions(ctx: Session) {
             if (!code) return;
             if (!valid()) throw Error(changed);
             const { content, raw, think, images, choices } = messagesRef.current.at(-1)!;
-            reroll = { code, content, raw, think, images, choices };
+            reroll = { ...code, content, raw, think, images, choices };
           }
           activate = stageRecalculation(anchor.turn, user, {
             input: anchor.input, narrative: lastRawNarrativeRef.current, drops: savedDrops.current, point: point ?? undefined,

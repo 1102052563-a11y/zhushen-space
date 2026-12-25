@@ -103,6 +103,19 @@ it('当地货币购买新物品及灵魂钱币购买已有堆叠', () => {
   expect(count(pill.id)).toBe(6);
 });
 
+it('数字文本可按交易字段规范，引用编号不改写，互相冲突时整笔不入账', () => {
+  const receive = (数量: string) => event({ ...buy, 金额: '20', 收到: [{ 编号: '/新增物品/0', 数量 }] });
+  const add = insert('/新增物品/-', { ...flower, 类型: '药材', 数量: '2' });
+  for (const amount of ['3', '2份', '1.9', '02', '1e2', '-1']) {
+    expect(prepare(purchase, [add, receive(amount)]).plan.pending).toBeTruthy();
+    expect(useMisc.getState().localCurrency).toBe(60);
+    expect(bag().items.find(i => i.name === '雪莲')).toBeUndefined();
+  }
+  settle(purchase, [add, receive('2')]);
+  expect(bag().items.find(i => i.name === '雪莲')).toMatchObject({ category: '材料', quantity: 2 });
+  expect(useMisc.getState().localCurrency).toBe(40);
+});
+
 it('交换按新增装备下标领取，既不重复创建也不发钱', () => {
   const weapon = { 名称: '星弓', 类型: '武器', 品级: '绿色', 效果: '瞄准' };
   settle('你用蚀刻短刀换得星弓。', [insert('/新增装备/-', weapon),

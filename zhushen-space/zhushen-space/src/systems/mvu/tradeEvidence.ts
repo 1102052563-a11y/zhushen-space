@@ -18,6 +18,8 @@ const gift = /赠予|赠与|赠给|赠送|送给|送出|送了|送你|获赠|交
 const exchange = /交换|换得|换取|换来|换回|互换|易货|以物换物|换了/;
 const paid = /支付|付款|付清|入账|进账|到账|成交|钱货两清|收款|交易完成|货款|卖得|获得|花费|扣除|收入/;
 
+export const hasTransfer = (story: string) => gift.test(story) || exchange.test(story) || /取回|收下/.test(story);
+
 export function currencyOf(name: string, local: string): Coin | undefined {
   if (name === '乐园币') return '乐园币';
   if (name === '灵魂钱币' || name === '魂币') return '灵魂钱币';

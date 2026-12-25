@@ -87,7 +87,7 @@ export function buildMvuGameData(input = ''): { data: Data; rules: string } {
     '  主角:',
     '    type: object',
     '    check:',
-    '      - 姓名、阶位、生命与法力上限只读。主角本人明确升级才改等级，阶位和升级奖励由系统结算，技能等级不算人物升级。生命值、法力值、理智值用整数，范围从 0 到对应上限。',
+    '      - 姓名、阶位、生命与法力上限只读。等级仅在主角明确升级时改，阶位和升级奖励由系统结算。血蓝即使改名仍写生命值、法力值，与理智值均为 0 至对应上限的整数。临时增益不回满，不重复结算形态维持费。',
     '      - 仅正文明确永久变化时改基础攻击、防御或理智上限。主神奖励点按实际收支变动，不能代替其他货币或成长点数。均为非负整数。',
     '      - 乐园币和灵魂钱币只按实际收支更新为非负整数，不提前发预告奖励。世界之源非负，至多一位小数，回归乐园归零。',
     '      - 每回合核对外观和状态。外观限 512 字符，写当前动作、穿着和伤痕等变化。',
@@ -192,13 +192,15 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
         number(value, key);
         const field = { 攻击: 'atk', 防御: 'def', 理智上限: 'maxSan', 主神奖励点: 'points' }[key];
         check(narrative.split(/[。！？\n]/).some(s => s.includes(key) &&
-          !/暂时|临时|装备|技能|天赋|预计|即将|预告/.test(s) && /升|降|永久|增强|增加|减少|获得|消耗|[＋+－-]/.test(s)), key + '缺少变化依据');
+          !/暂时|临时|装备|技能|天赋|预计|即将|预告/.test(s) &&
+          (key === '主神奖励点' || !/变身|形态|限时|药效|持续\s*\d|加成|[%％]/.test(s)) &&
+          /升|降|永久|增强|增加|减少|获得|消耗|[＋+－-]/.test(s)), key + '缺少变化依据');
         state.push(field + ' = ' + value);
         break;
       }
       case '生命值': case '法力值': case '理智值': {
         const [field, max] = { 生命值: ['hp', hero.生命上限], 法力值: ['mp', hero.法力上限], 理智值: ['san', maxSan] }[key] as [string, number];
-        number(value, key, 0, max);
+        number(value, key + '（允许 0 至 ' + max + '）', 0, max);
         state.push(field + '.B1 = ' + value);
         break;
       }

@@ -24,6 +24,8 @@ import { loadSlot, UNDO_ID } from './saveManager';
 import { onStateCommit, onStateRollback, runStateTransaction, StateTransactionError } from './stateTransaction';
 import { prepareMvuSettlement, type MvuBaseline, type MvuSettlement, type MvuSource } from './mvu/narrative';
 import { mvuCode, stripMvuUpdates } from './mvu/protocol';
+import { issue } from './mvu/settlementGroups';
+import { changedOutcome } from './mvu/moduleRetry';
 import { MvuValidationError } from './mvu/validation';
 import { captureTurnValues, recordTurnChanges } from './turnChanges';
 import { coordinateTurn } from './turnCoordinator';
@@ -194,17 +196,17 @@ export function createNarrativePublication(ctx: Publication) {
     // 即便重复回调分配了另一个楼号，也不能二次结算世界、发掉落或追加楼层。
     if (eventBook().narrativeCommitted) throw Error('本回合正文已结算，已阻止重复发表。');
     const reroll = parsed.mvu?.reroll;
-    const plan = (source: MvuSource) => {
-      const settlement = prepareMvuSettlement(parsed.text, source, lastUserInputRef.current, facilityGrantedRef.current);
+    const plan = (source: MvuSource, strict = false) => {
+      const settlement = prepareMvuSettlement(parsed.text, source, lastUserInputRef.current, facilityGrantedRef.current, { strict });
       if (reroll) settlement.plan.reroll = true;
       return settlement;
     };
     let rejected = '';
-    let mvu = parsed.mvu && plan(reroll ? { update: reroll.code, world: parsed.mvu.world } : parsed.mvu);
+    let mvu = parsed.mvu && plan(reroll ? { update: reroll.code, world: parsed.mvu.world } : parsed.mvu, !!reroll && !reroll.selection);
     // 保留原补丁直至候选通过业务校验及事务。失败时仍然只结算一次。
-    if (reroll && mvu?.plan.pending) {
-      rejected = mvu.plan.pending;
-      mvu = plan(parsed.mvu!);
+    if (reroll && mvu) {
+      rejected = mvu.plan.pending || (reroll.selection && changedOutcome(reroll.selection, mvu.issues)) || '';
+      if (rejected) mvu = plan(parsed.mvu!);
     }
     const publish = () => runStateTransaction('正文结算', () =>
       finalizeNarrative(parsed, narrativeFilter(preset), text => commitNarrative(text, replay, mvu)));
@@ -218,12 +220,12 @@ export function createNarrativePublication(ctx: Publication) {
           // 换装时可能不再满足门槛。只有整批写入已撤回，才能尝试原补丁或待核对分支。
           if (!mvu || mvu.plan.pending || !(error instanceof StateTransactionError) ||
               error.rollbackErrors.length || !(error.cause instanceof MvuValidationError)) throw error;
-          const reason = error.cause.message.slice(0, 100);
+          const reason = error.cause.message;
           if (reroll && !rejected) {
             rejected = reason;
             mvu = plan(parsed.mvu!);
           } else {
-            mvu = { commands: '', before: mvu.before, plan: { ...mvu.plan, pending: reason } };
+            mvu = { commands: '', before: mvu.before, issues: [issue(130, reason)], plan: { ...mvu.plan, pending: reason } };
           }
         }
       }
@@ -240,17 +242,31 @@ export function createNarrativePublication(ctx: Publication) {
     if (reroll) {
       result = { ...result, content: reroll.content, raw: reroll.raw, think: reroll.think };
       if (rejected) {
-        useMvuRollFailure.setState({ failure: { id: target.id, code: reroll.code, reason: rejected } });
+        useMvuRollFailure.setState({ failure: { id: target.id, code: reroll.selection?.response ?? reroll.code, reason: rejected } });
         setGenError('MVU 重 Roll 未通过校验，已沿用原更新。' + rejected);
       }
     }
+    // 原楼已经完全失败时，旧 pending 会阻止再次解析。保留它的分组与原序号，玩家仍可重试。
+    if (rejected && reroll?.selection && mvu?.plan.pending === parsed.mvu?.pending && mvu?.plan.pending) {
+      mvu.issues = [reroll.selection.target, ...reroll.selection.remaining]
+        .sort((a, b) => (a.indices?.[0] ?? Infinity) - (b.indices?.[0] ?? Infinity));
+    }
     const record = mvu && { replayId: globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), code: update ?? mvuCode(parsed.text), pending: mvu.plan.pending, separate: update !== undefined,
+      ...(mvu.issues?.length ? { issues: mvu.issues } : {}),
+      ...(!rejected && reroll?.selection ? { retry: { original: reroll.selection.original, response: reroll.selection.response,
+        indices: reroll.selection.indices } } : {}),
       ...(!mvu.plan.pending && mvu.receipt ? { receipt: mvu.receipt } : {}) };
     setMessages(rows => placeNarrative(rows, target, result, record, reroll));
     lastNarrativeRef.current = result.evolution;
     if (mvu?.plan.pending) {
       stopAutoAdvance();
       setGenError('MVU 未更新，已保留正文和原变量。' + mvu.plan.pending + '。请展开「MVU 结算」查看原始代码和修复选项，本轮未自动补算。');
+    }
+    if (!rejected && !mvu?.plan.pending && mvu?.issues?.length) {
+      stopAutoAdvance();
+      const first = mvu.issues[0];
+      setGenError('MVU 已部分应用，' + mvu.issues.length + ' 项待核对。' + first.code + ' · ' + first.module + ' · ' +
+        first.reason + '。请展开「MVU 结算」查看各项及原始代码。');
     }
     // 诊断/展示回调异常不可阻断已成功提交的关键结算及存档。
     try { onPublished?.(result.content); }

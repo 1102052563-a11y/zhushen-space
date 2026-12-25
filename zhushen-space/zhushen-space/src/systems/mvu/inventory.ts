@@ -8,6 +8,7 @@ import { useMisc } from '../../store/miscStore';
 import { isEquippableCategory, normalizeEquipSlot } from '../equipSlots';
 import { itemCreate, itemConsume } from '../ledger/itemCore';
 import { MvuValidationError } from './validation';
+import { castFieldLabel, fieldIssues } from './castFields';
 import { isBrokenDurability, itemRemoval, resolveDose, validateDurability, type Removal } from './itemLifecycle';
 
 type Data = Record<string, unknown>;
@@ -300,7 +301,7 @@ export function buildInventory(input = ''): { data: Data; rules: string } {
     '  新增物品:',
     '    type: array',
     '    check:',
-    '      - 实际收到时 insert /新增物品/-，每轮最多 8 种。必填名称、类型、数量（1 至 9999）、效果。按剧情补齐全部已知详情，不编造未知属性。类型限' + ordinaryTypes.join('、') + '。不要新增装备、货币、点数或已有同名物品。',
+    '      - 实际收到时 insert /新增物品/-，每轮最多 8 种。必填名称、类型、数量（1 至 9999 的整数）、效果。类型限' + ordinaryTypes.join('、') + '。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。不要新增装备、货币、点数或已有同名物品。',
   ].join('\n');
   return { data, rules };
 }
@@ -316,7 +317,7 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
   const edits = changes(ordinaryRows(), itemView, before.背包, after.背包).map(({ source, patch }) => {
     check(!source.equipped, '已装备物品只读');
     const parsed = ordinaryEdit.safeParse(patch);
-    check(parsed.success, '背包字段不合法或只读');
+    if (!parsed.success) check(false, '背包「' + castFieldLabel(source.name) + '」' + fieldIssues(patch, parsed.error.issues, '物品'));
     if (parsed.data.名称) reserveName(parsed.data.名称, names);
     const quantity = parsed.data.数量;
     const removal = quantity != null && quantity < source.quantity
@@ -324,9 +325,9 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
       : undefined;
     return { source, patch: itemPatch(parsed.data, source, narrative, removal), removal };
   });
-  const added: NewItem[] = additions(after.新增物品, 8).map(row => {
+  const added: NewItem[] = additions(after.新增物品, 8).map((row, index) => {
     const result = ordinaryAdd.safeParse(row);
-    check(result.success, '新增物品字段或类型无效');
+    if (!result.success) check(false, '新增物品第' + (index + 1) + '件，' + fieldIssues(row, result.error.issues, '物品'));
     const p = result.data;
     reserveName(p.名称, names);
     return { name: p.名称, category: p.类型, gradeDesc: p.品级 ?? '', effect: p.效果, quantity: p.数量,

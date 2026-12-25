@@ -179,6 +179,8 @@ export class TurnSettlement {
       this.preview = text;
       this.mvu = opts.mvu?.plan;
       if (this.mvu?.pending) report('MVU 待核对 · ' + this.mvu.pending, 'pending');
+      if (!this.mvu?.pending) for (const entry of opts.mvu?.issues ?? [])
+        report(entry.code + ' · ' + entry.module + ' · ' + entry.reason, 'pending');
       this.plan = this.mvu ? undefined : turnPlan(raw);
       this.panelPaid = !this.mvu && /<世界结算>/.test(text) && /获得货币\s*\**\s*[:：]\s*\**\s*[\d,]+\s*\**\s*(乐园币|灵魂钱币|魂币)/.test(text);
     } else {

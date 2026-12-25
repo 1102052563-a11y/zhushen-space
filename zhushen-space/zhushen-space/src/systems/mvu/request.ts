@@ -1,3 +1,4 @@
+import type { retrySelection } from './moduleRetry';
 import type { ApiConfig } from '../../store/settingsStore';
 import { apiChatFallback } from '../apiChat';
 import type { PromptMessage } from '../narrativeDiagnostics';
@@ -23,6 +24,7 @@ export interface MvuRequest {
   data?: Record<string, unknown>;
   baseline?: MvuBaseline;
   reroll?: boolean;
+  retry?: ReturnType<typeof retrySelection>;
 }
 
 /** 在发送正文前核对两条路由，避免写完正文才发现没有配置变量接口。 */
@@ -80,7 +82,9 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
   const settings = useSettings.getState();
   const { strategy, randomHeader } = settings.mvuBreak;
   // 本轮只计算一次宏和随机头，接口失败切换时复用。预设不携带 API、脚本或正则。
-  const preparedForApi = strategy === 'builtin' ? builtinMvuMessages({ prompt, input, story, world, randomHeader }) : undefined;
+  const builtin = strategy === 'builtin' ? builtinMvuMessages({ prompt, input, story, world, randomHeader }) : undefined;
+  const constrain = (rows: PromptMessage[]) => request.retry?.constrain(rows) ?? rows;
+  const preparedForApi = builtin && ((api: ApiConfig) => constrain(builtin(api)));
   let messages: PromptMessage[];
   try {
     const preset = resolveMvuBreakPreset(settings);
@@ -91,6 +95,7 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
         { role: 'system', content: prompt },
         { role: 'user', content: JSON.stringify({ 玩家行动: input, 本轮正文: story }) },
       ];
+    if (!preparedForApi) messages = constrain(messages);
   } catch {
     return { ...source, update: '', pending: 'MVU 提示词组装失败，请检查预设条目和宏后重 Roll。' };
   }
@@ -111,22 +116,23 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
 
 // 取上一份行动前变量求解，严禁拿已扣过药/已发过奖励的当前状态二次计算。
 export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrative: string, id: number,
-  signal: AbortSignal, current: () => boolean) {
+  signal: AbortSignal, current: () => boolean, retry?: ReturnType<typeof retrySelection>) {
   const apiChain = mvuRoutes(true, []).update!;
   const state = () => renderMvu(buildMvuSnapshot(input));
   const live = state();
   useMvuRollFailure.setState({ failure: undefined });
   const baseline = { ...before, rules: replayRules(before.rules) };
   const response = await requestMvuUpdate({
-    prompt: renderMvu(baseline, true), apiChain, input, world: before.worldBookText, baseline, reroll: true,
+    prompt: renderMvu(baseline, true), apiChain, input, world: before.worldBookText, baseline, reroll: true, retry,
   }, narrative, signal);
   if (signal.aborted || !current()) return;
   const code = response.update ?? '';
   try {
     if (response.pending) throw Error(response.pending);
     if (state() !== live) throw Error('请求期间游戏变量已改变');
+    if (retry) return retry.combine(code, before.data);
     parseMvuReply(code, before.data, undefined, undefined, { separate: true });
-    return code;
+    return { code };
   } catch (error) {
     const reason = error instanceof Error ? error.message : '更新块无法解析';
     useMvuRollFailure.setState({ failure: { id, code, reason } });

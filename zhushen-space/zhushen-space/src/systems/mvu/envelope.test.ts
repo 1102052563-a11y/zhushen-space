@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { mvuCode, parseMvuReply, stripMvuUpdates } from './protocol';
-import { envelopeProblem } from './envelope';
+import { envelopeProblem, readMvuEnvelope } from './envelope';
 
 const data = { 主角: { 乐园币: 10 }, 世界: {}, 杂项: { 契约者人数: 1 }, 新增NPC: [], 返场NPC: [] };
 const delta = { op: 'delta', path: '/主角/乐园币', value: 4 };
@@ -11,6 +11,54 @@ const full = '<UpdateVariable>' + analysis + tags + '</UpdateVariable>';
 const fence = (body: string) => '```json\n' + body + '\n```';
 const parse = (source: string, separate: boolean, notes: string[] = []) =>
   parseMvuReply(source, data, undefined, notes, { separate });
+
+it('仅在正式回合纠正完整数组及对象尾逗号，原始代码仍可复查，严格补录不修复', () => {
+  const extra = json.slice(0, -2) + ', \r\n},\t]';
+  const body = full.replace(json, extra);
+  for (const source of [body, fence(body), body.replace(extra, fence(extra)), tags.replace(json, extra)]) {
+    for (const separate of [true, false]) {
+      const notes: string[] = [];
+      expect(parse(source, separate, notes).主角).toEqual({ 乐园币: 14 });
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toContain('2 个多余尾逗号');
+      expect(mvuCode(source)).toBe(source);
+      expect(envelopeProblem(source, separate)).toBeUndefined();
+    }
+  }
+  expect(parse(extra, true).主角).toEqual({ 乐园币: 14 });
+  expect(() => parse(extra, false)).toThrow();
+  expect(() => parseMvuReply(body, data, () => {}, [], { separate: true })).toThrow(/合法 JSON/);
+  expect(() => readMvuEnvelope(body, 'strict')).toThrow(/合法 JSON/);
+  expect(data.主角.乐园币).toBe(10);
+});
+
+it('字符串内的转义、引号、标点和同名子键不变，嵌套的尾逗号只移除一次', () => {
+  const text = 'a,] b,} "value": "value": \' ,} ] \\" ,] \\\\';
+  const input = '[{"op":"insert","path":"/a/-","value":{"value":' + JSON.stringify(text) +
+    ',"more":[{"value":true,},false,null,],},},{"op":"insert","path":"/b/-","value":"c,]",},]';
+  const result = readMvuEnvelope(input, 'separate');
+  expect(result.patch).toEqual([{ op: 'insert', path: '/a/-', value: { value: text, more: [{ value: true }, false, null] } },
+    { op: 'insert', path: '/b/-', value: 'c,]' }]);
+  expect(result.note).toContain('6 个多余尾逗号');
+  const canonical = full.replace(json, () => JSON.stringify(result.patch));
+  expect(readMvuEnvelope(canonical, 'strict')).toEqual({ patch: result.patch });
+});
+
+it.each(['{"op":"delta","op":"replace"}', '{"path":"/a","pa\\u0074h":"/b"}',
+  '{"value":1,"value":2,}', '{"value":{"等级":1,"\\u7b49级":2}}',
+  '{"value":[{"名称":"旧名","名称":"新名"}]}', '{"a\\"b":1,"a\\u0022b":2}'])(
+  '同一对象的重复键，包括转义拼写，不能被后一个值静默覆盖 %#', item => {
+    const body = full.replace(json, '[' + item + ']');
+    for (const mode of ['strict', 'separate', 'joint'] as const)
+      expect(() => readMvuEnvelope(body, mode)).toThrow(/重复字段/);
+  });
+
+it.each(['[,]', '[{,}]', '[,{}]', '[1,,]', '[1, , ]', '[{"x":,}]', '[{"x":[1,,]}]',
+  '[{"x":"悬空,}]', '[{"x":1},', '[{"x":1,},][{"x":2,},]', '[{"x":1，}]',
+  '[{"x":1,/*comment*/}]', '[{"x":1,},]其他文字'])('空洞、截断、额外文本和多份数组不能被尾逗号修复放行 %#', body => {
+  expect(() => readMvuEnvelope(full.replace(json, body), 'joint')).toThrow();
+  expect(() => readMvuEnvelope(body, 'separate')).toThrow();
+});
 
 it.each([tags, analysis + tags, '<UpdateVariable>' + tags + '</UpdateVariable>',
   full.slice(0, -'</UpdateVariable>'.length), '<UpdateVariable>' + analysis + '<JSONPatch>' + json,

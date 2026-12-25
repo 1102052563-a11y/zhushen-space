@@ -124,7 +124,7 @@ export function previewLocalRepair(attempt: Attempt) {
         useMisc.setState({ mvuRepaired: { turn, id: row.id } });
       });
       consumed = true;
-      return { book, record: { ...live.mvu!, pending: undefined, receipt: mvu.receipt } };
+      return { book, record: { ...live.mvu!, pending: undefined, issues: undefined, receipt: mvu.receipt } };
     },
   };
 }

@@ -6,6 +6,7 @@ import { usePlayer } from '../../store/playerStore';
 import { runStateTransaction } from '../stateTransaction';
 import { parseMvuReply } from './protocol';
 import { buildQuests, planQuests } from './quests';
+import { replayRules } from './replayRules';
 
 type Row = Record<string, unknown>;
 type Snapshot = { 任务: Record<string, Row>; 新增任务: Row[] };
@@ -207,20 +208,21 @@ describe('任务变量', () => {
     expect(apply).toThrow();
   });
 
-  it('二目标例外仅限本人本轮正式公告，不能错引任务、编造目标、缺终局或绕过七天限制', () => {
+  it('二目标例外仅限本人本轮正式公告，不能错引任务、编造目标、缺终局或倒填截止时间', () => {
     useMisc.setState(entry);
     for (const story of ['你听说' + bulletin, '回忆中' + bulletin, bulletin + '（预告）', bulletin + '已撤销',
       bulletin.replace(phase.名称, '主线·第一环：幽谷来客'), bulletin.replace('第一环', '第二环')])
       expect(() => add(phase, story)).toThrow();
     for (const patch of [{ 证据: phase.证据.slice(0, 12) }, { 类型: '支线' }, { 终局: '' },
       { 分环: phase.分环.slice(0, 1) }, { 分环: [phase.分环[0], { 目标: '找到猫咪' }] },
-      { 分环: [phase.分环[0], { ...phase.分环[1], 可选:true }] }, { 截止时间: '雪原·霜羽月19日 08:34' },
+      { 分环: [phase.分环[0], { ...phase.分环[1], 可选:true }] }, { 截止时间: '雪原·霜羽月12日 08:34' },
       { 截止时间: '雪原·霜羽月19日 25:35' }, { 截止时间: '雪原·寒冰月19日 08:35' },
       { 截止时间: '海岛·霜羽月19日 08:35' }])
       expect(() => add({ ...phase, ...patch }, bulletin)).toThrow();
     expect(() => add({ ...phase, 证据: '公会委托你领取巡逻徽章并交付冰晶。' })).toThrow('3 至 12 环');
     expect(() => add(phase, bulletin + '。')).not.toThrow();
     expect(() => add({ ...phase, 证据: bulletin.slice(2) }, bulletin)).not.toThrow();
+    expect(() => add({ ...phase, 截止时间:'雪原·霜羽月12日 08:36' }, bulletin)).not.toThrow();
   });
 
   it('入场时仍核对现役主线、世界切换和实际落库时刻', () => {
@@ -298,7 +300,7 @@ describe('任务变量', () => {
 
   it('新建受数量、主线、期限和等级限制，禁止以玩家计划或伪装职业任务绕过规则', () => {
     for (const edit of [{id:'T_1'},{状态:'已完成'},{名称:'[职业]取回徽章'}, {类型:'主线'}, {奖励:'潜能点+5'},
-      {奖励:'灵魂钱币+2'},{证据:'你打算今晚取回徽章。'}, {截止时间:'第2天 09:00'},
+      {奖励:'灵魂钱币+2'},{证据:'你打算今晚取回徽章。'}, {截止时间:'第1天 09:00'},
       {分环:[{目标:'取回徽章',可选:true}]}, {分环:[{目标:'取回徽章',状态:'done'}]}]) {
       expect(() => add({...request,...edit})).toThrow();
     }
@@ -307,6 +309,62 @@ describe('任务变量', () => {
     expect(useMisc.getState().tasks).toHaveLength(0);
     useMisc.setState({worldName:'轮回乐园'});
     expect(() => add(request)).toThrow();
+  });
+
+  it.each([
+    ['第1天 10:00', '第1天 10:01', '第1天 10:01'],
+    ['第1天 10:00', '第2天 09:00', '第2天 09:00'],
+    ['第1天 10:00', '10:20', '第1天 10:20'],
+    ['第1天 10:00', '半小时', '第1天 10:30'],
+    ['第1天 10:00', '限时三小时内', '第1天 13:00'],
+    ['世界·第十日 23:58', '5分钟', '世界·第11日 00:03'],
+    ['轮回历0001年12月31日 22:00', '两天', '轮回历0002年01月02日 22:00'],
+    ['2024-02-28 23:45', '1小时15分钟', '2024-02-29 01:00'],
+    ['2024-02-28 23:45', '2024-03-01 13:00', '2024-03-01 13:00'],
+    ['14:00', '14:10', '14:10'],
+    [entry.worldTime, '30分钟', '雪原·霜羽月12日 09:05'],
+    [entry.worldTime, '2天', '开始后2天'],
+  ])('允许短时、跨日和跨年期限 %s 加 %s', (worldTime, end, expected) => {
+    useMisc.setState({worldTime});
+    add({...request,截止时间:end})();
+    expect(useMisc.getState().tasks[0]).toMatchObject({startTime:worldTime, endTime:expected});
+  });
+
+  it('紧急任务按正式公告接取，分环与任务使用各自开始时间，快照与预设支持短时限', () => {
+    const goal = '三小时内抵达王都，阻止暗杀。';
+    const story = '【紧急任务】\n' + goal;
+    const data = {名称:'王都危机', 描述:'抵达王都，阻止暗杀', 类型:'紧急任务', 截止时间:'3小时', 证据:goal,
+      分环:[{目标:'抵达王都',截止时间:'30分钟'}, {目标:'阻止暗杀',开始时间:'第1天 11:00',截止时间:'1小时'},
+        {目标:'护送目标',截止时间:'30分钟'}]};
+    for (const prefix of ['你听说', '预告', '回忆中']) expect(() => add(data, prefix + story)).toThrow();
+    expect(() => add(request, '你拒绝了' + announcement)).toThrow();
+    const before = buildQuests('').data as Snapshot;
+    const after = structuredClone(before);
+    after.新增任务.push(data);
+    const repairs: string[] = [];
+    planQuests(before,after,story,undefined,'第1天 10:15',repairs)();
+    expect(useMisc.getState().tasks[0]).toMatchObject({
+      kind:'支线',startTime:'第1天 10:15',endTime:'第1天 13:15',
+      rings:[{endTime:'第1天 10:45'},{endTime:'第1天 12:00'},{endTime:'开始后30分钟'}],
+    });
+    expect(repairs).toHaveLength(4);
+    expect(buildQuests('').rules).not.toContain('七天');
+    expect(replayRules('若给截止时间，须为至少七天后的绝对世界时间。')).toContain('30分钟');
+  });
+
+  it('不可用零时长、伪造日期、跨世界或提前结束，改约也检查时限', () => {
+    for (const end of ['0分钟','-30分钟','第1天 10:00','第2天 24:00','第2天 09:61','第2天 99:99']) {
+      expect(() => add({...request,截止时间:end})).toThrow();
+    }
+    useMisc.setState({worldTime:'2024-02-28 08:00'});
+    expect(() => add({...request,截止时间:'2024-02-31 12:00'})).toThrow();
+    useMisc.setState({worldTime:'雪山·第1天 10:00'});
+    expect(() => add({...request,截止时间:'海岛·第2天 08:00'})).toThrow();
+    useMisc.setState({tasks:[task],settings:{...initial.settings,questGuardLock:false}});
+    const revision = {证据:'公会调整取回徽章委托的期限。'};
+    expect(() => change({...revision,截止时间:'第1天 09:00'})).toThrow();
+    change({...revision,截止时间:'2小时'})();
+    expect(useMisc.getState().tasks[0].endTime).toEqual('第1天 12:00');
   });
 
   it('整批验证通过前不落档，外层事务失败可回滚', () => {

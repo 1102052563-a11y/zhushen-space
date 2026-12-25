@@ -60,7 +60,7 @@ export function buildHero() {
     '      - 只写首次确认或确有变化的事实，不从单次行为推定永久特征。字段用单行文本，体型限人形、兽形、非人形。头衔是身份文字，称号佩戴在称号表处理。已确定的外貌基底、契约者编号、锁定及下划线字段只读。',
     '  基础属性:', '    type: object', '    check:',
     '      - 力量、敏捷、体质、智力、魅力、幸运为永久基础值。仅按本轮主角明确的永久成长或损失修改对应未锁定维度，非负整数，不能超过阶位上限。',
-    '      - 装备、技能、天赋、药效、临时状态和团队加成不得写入基础属性。点数分配由玩家操作，绝不重复发点。',
+    '      - 装备、技能、天赋、形态、药效与团队加成不得写入基础属性。普通限时增益用 /新增限时状态/- 的属性加成填写六维增量（如体质 2），到期由前端还原。点数分配由玩家操作，绝不重复发点。',
     '  世界声誉:', '    type: object', '    check:',
     '      - 仅任务世界可变。官方评价、民间口碑、暗域地位、业界声望为 0 至 5 的整数。最多改三个维度，每次一档，须同时填写传播方式（目击、证据或传闻），无人知晓不变。',
     '  主角经历:', '    type: array', '    check:', '      - 历史经历只读。仅记下本轮重要的个人经历，不重复旧事。',
@@ -73,7 +73,8 @@ function growth(narrative: string, name: string, increase: boolean) {
   const player = usePlayer.getState().profile.name;
   return narrative.split(/[。！？”\n]/).some(line => {
     if (!(line.includes(name) || /六维|全属性|全部属性/.test(line))) return false;
-    if (/暂时|临时|限时|加成|持续\d+|预计|尚未|即将|下次|有望|可能|如果|并未|没有提升|未能/.test(line)) return false;
+    if (/暂时|临时|限时|加成|持续\s*\d+|预计|尚未|即将|下次|有望|可能|如果|并未|没有提升|未能/.test(line)) return false;
+    if (/变身|形态|[%％]/.test(line) && !/永久/.test(line)) return false;
     if (/装备|穿戴|佩戴|天赋|技能|药效|宠物|队友|召唤物/.test(line) && !/永久|基础/.test(line)) return false;
     if (/敌人|队友|对方|宠物|召唤物/.test(line) && !line.includes('你') && !(player && line.includes(player))) return false;
     return increase ? ATTR_GROWTH_RE.test(line) || /永久.{0,8}[+＋]\s*\d/.test(line) :
