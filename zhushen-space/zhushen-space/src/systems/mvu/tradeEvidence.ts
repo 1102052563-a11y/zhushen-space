@@ -40,7 +40,7 @@ function price(text: string, local: string): Payment | undefined {
   if (currency && Number.isSafeInteger(total) && total > 0) return { currency, amount: total };
 }
 
-// 只看本轮已发生的正文。报价、频道已记账和玩家的购买意向都不能当成交依据。
+// 仅供旧版直接记账的摘要和误填币种的纠正参考。MVU 显式交易不依赖正文匹配。
 export function tradeEvidence(text: string, local: string) {
   const sentences = text.split(/(?<=[。！？!?；;\n])/u).map(s => s.trim()).filter(Boolean);
   return sentences.flatMap((line, i) => {

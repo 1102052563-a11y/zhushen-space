@@ -14,13 +14,14 @@ import { isCompanionTag, isPetLike, ownerOf } from '../petEvolution';
 import { isHomeWorld } from '../playerVitals';
 import { reputeSeenBy } from '../reputation';
 import { sameWorld } from '../worldScope';
+import { withMvuScope } from './limits';
 import { MvuValidationError } from './validation';
 import { isCardUid, normalizeNpcCard } from './castCard';
 import { normalizeNpcLoadout, planCastTables } from './castLoadout';
-import { check, record, fields, line, numeric, plain, keyOf, equal, differences, dimensions, type Data, type Write } from './castFields';
+import { check, record, fields, line, numeric, plain, keyOf, equal, differences, type Data, type Write } from './castFields';
 import { profileFields, profilePatch, profileView } from './castProfile';
 import { addRows, castRows, editableRows, planCastRows } from './castRows';
-import { castIdentities, castName as named, castNames, sceneFacts, splitScene, presenceRule, partyRule } from './castScene';
+import { castIdentities, castName as named, castNames, splitScene, presenceRule, partyRule } from './castScene';
 export { castSceneEvidence } from './castScene';
 
 const roster = ['在场NPC', '宠物'] as const;
@@ -43,24 +44,24 @@ function castRules() {
   '    check:',
   '      - 按姓名与原编号逐一对照本轮言行。互动者先补首次明确的档案，再核对动作、位置、称呼、动机、目标、关系与重要经历。仅写有依据的差异，未互动且无新事实者保持原样。仅补已展露却漏记的能力和物品，_已初始化空栏不补发，禁止按职业反复发放家当。已有技能、天赋、随身物品和已穿戴装备先核对名称及编号，已有同名只改变化字段。',
   '      - 已有角色沿用表中原编号逐字段更新，例如 replace /NPC/C1/好感度，value 填变化后的整数。可改实际变化的档案、在场、好感度、关系、状态、HP、EP 与子表。姓名、身份、主人、类别、上限和原卡编号只读。好感度为 -100 至 100 的整数，HP、EP 为 0 到各自上限的整数。',
-  '      - ' + presenceRule + '确认死亡须正文点名且同时写状态为已死亡、HP 为 0，系统保留档案并使其离场。濒死、失联、假死均不算死亡。',
+  '      - ' + presenceRule + '确认死亡时写状态为已死亡，系统将 HP 归零、保留档案并使其离场。濒死、失联、假死均不算死亡。',
   '      - ' + partyRule,
   '      - 关系用 B1:关系;C2:关系 格式，保留未变化关系。状态限 120 字符，关系限 240 字符。只用单行文本，禁止指令。',
   '      - 逐字段修改已有角色的性格、对主角称呼、背景、内心想法、外观（动作|穿着|位置|身段|样貌）、常驻外貌、当前动机、短期目标、长期目标、外貌详情、头衔、职业、年龄、评价、战斗中等。形态限人形、兽形、非人形。身份、姓名保持不变。性别、职业、性格、外貌详情已有值仅在明确变化时更新。',
-  '      - 创角随行者已在表内，沿用原编号和归属，按创建时的职业、强度和本轮共同经历补空项。已有背景者先补第一人称自述、范例台词和原则底线，后续互动再用小传记录来历与性格成因，不改已有值。契约者编号只可首次补全，心声只记录当下独白。附加信息按键保存位置、所属势力、种族、化名等单行文本。退出队伍仅在正文写明退队时设为 true。',
-  '      - 信任、尊重、情欲、沉沦为 0 到 100 整数，每轮普通变化至多 8 点，沉沦至多 5 点且无救赎不回退。阶位形如 一阶·Lv.2|守卫，生物强度形如 T1·普通，遵从原有晋阶证据和世界上限。基础属性下只改力量、敏捷、体质、智力、魅力，普通成长每轮每项至多 2 点或原值的 5%，幸运只改幸运增量，属性锁定时禁止修改。宠物成长须有明确主人投入或进化依据。',
-  '      - 人物下的物品和技能按编号、天赋和称号按名称更新。已有物品只通过槽位穿脱，已装备和已锁定只读。未装备数量归零代表移除。物品写名称、类型、品级、效果，可选数量和槽位等背包详情。' + npcItemRule + '同步执行主角的装备、技能和天赋量化要求，已有内部参数只读。天赋写名称、品级（D 至 SSS 或负面）、类型、等级、效果与适用的属性加成，可附来源、描述、备注。称号写名称、品级，可选获得时间、来源、效果、额外效果、描述、已佩戴，每人最多佩戴一个。确实永久失去技能、天赋或称号时，正文原句必须同时指明人物与条目名称，技能填遗忘为 true，天赋或称号填移除为 true。',
+  '      - 创角随行者已在表内，沿用原编号和归属，按创建时的职业、强度和本轮共同经历补空项。已有背景者先补第一人称自述、范例台词和原则底线，后续互动再用小传记录来历与性格成因。契约者编号只可首次补全，心声只记录当下独白。附加信息按键保存位置、所属势力、种族、化名等单行文本。退出队伍仅在正文写明退队时设为 true。',
+  '      - 信任、尊重、情欲、沉沦为 0 到 100 整数，通常每轮变化至多 8 点，沉沦至多 5 点。阶位形如 一阶·Lv.2|守卫，生物强度形如 T1·兵卒。基础属性按阶位和生物强度填写，普通成长每轮每项至多 2 点或原值的 5%，幸运优先改幸运增量。超界数值自动调整到允许范围，锁定属性禁止修改。',
+  '      - 人物下的物品和技能按编号、天赋和称号按名称更新。已有物品只通过槽位穿脱，已装备和已锁定只读。物品数量归零代表消耗或移除。物品写名称、类型、品级、效果，可选数量和槽位等背包详情。' + npcItemRule + '同步执行主角的装备、技能和天赋量化要求，已有内部参数只读。天赋写名称、品级（D 至 SSS 或负面）、类型、等级、效果与适用的属性加成，可附来源、描述、备注。称号写名称、品级，可选获得时间、来源、效果、额外效果、描述、已佩戴，每人最多佩戴一个。确实永久失去技能、天赋或称号时，技能填遗忘为 true，天赋或称号填移除为 true。',
   '      - 限时状态按编号更新，只在解除时把解除设为 true。限时状态必填名称、时长（如 3回合），可选类型、表情、倾向（buff、debuff 或 neutral）、效果、描述、来源、标签数组、属性加成（以六维中文名为键的整数对象）。经历必填描述，记忆必填内容，均可选时间、地点。给已有角色添加条目用 insert，例如 /NPC/C1/物品/-、/NPC/C1/技能/-、/宠物/G1/天赋/-，不可直接覆盖整张子表。',
   '      - ' + (wear
     ? '允许 NPC 和宠物穿戴符合自身物品类型的装备。按主角规则使用槽位编号，不得顶替已锁定的装备。'
     : '已关闭 NPC 自动装备，人物和宠物的新装备只入储存空间，槽位留空。'),
-  '      - 逐一核对真正到场的具名人物。提及、远程联络和无名路人不建档。每位初次登场者用姓名作路径末段，例如 insert /NPC/林川，value 为单个人物对象，必填姓名、身份，姓名与路径一致。仅用中文姓名，限 24 字符，不能用编号或已有名字。每轮最多 6 人。',
+  '      - 逐一核对真正到场的具名人物。提及、远程联络和无名路人不建档。每位初次登场者用姓名作路径末段，例如 insert /NPC/林川，value 为单个人物对象，必填姓名、身份，姓名与路径一致。仅用中文姓名，限 24 字符，不能用编号或已有名字。',
   '      - 新人物默认在场，省略在场字段。本人本轮首次出场后已离开，在新人物 value 最外层填写布尔值「在场」为 false，完整保留其档案与子表。禁止填写编号、退出队伍、离场、已死亡、私密或下划线字段，不得复制已有档案的管理字段。',
   '      - ' + profileLengthRule,
   '      - ' + loadoutLengthRule,
   '      - 每位具名剧情人物首次建档都要初始化完整面板。先核对正文和世界设定，再按其身份、阶位与已展露的能力设计合理初始配置。不要只填姓名身份或把技能装备塞进背景。新人物初始持有不等于主角获得、交易或掉落。禁止从主角复制装备、虚增战利品或写未来剧情。',
   '      - 同一对象填写类别（土著、契约者、随从，随从另填主人）、职业、性别、年龄、阶位、单位类型、生物强度、形态、状态、常驻外貌、外观、性格、背景、对主角称呼、当前动机、短期目标、长期目标、好感度与关系。附加信息内写位置、种族与所属势力。依据具体言行写动机与立场，未知项省略。位置和穿着不能写成永久外貌。',
-  '      - 初始阶位写阶位·Lv.等级|身份，等级与世界上限吻合。生物强度按战力定位，例如 T1·普通、T2·精英。基础属性如填写须含力量、敏捷、体质、智力、魅力五个整数。缺省由前端计算，勿写幸运和血蓝上限，满状态不写 HP 和 EP。已有伤病写状态，限时效果写限时状态。',
+  '      - 初始阶位写阶位·Lv.等级|身份，等级与世界上限吻合。生物强度按战力定位，例如 T1·兵卒、T2·精英。基础属性如填写须含力量、敏捷、体质、智力、魅力五个整数。缺省由前端计算，勿写幸运和血蓝上限，满状态不写 HP 和 EP。已有伤病写状态，限时效果写限时状态。',
   '      - 同一对象内逐项填写技能、天赋、物品数组。每名新 NPC 至少 3 件不同装备、3 项不同技能、2 项不同天赋。武器、防具、饰品与法宝逐件记录，材料和药剂不计入装备。普通人优先职业技能、日用穿戴和生活特长，称号与限时状态有依据时才写。',
   '      - 技能逐条写名称、类型、等级（Lv.1 等）、品级（普通、精良、稀有、史诗、传说、奥义、极境）、效果。主动必填消耗、冷却、目标，攻击技必填伤害。装备与随身物品统一写在这个人的物品，逐件写名称、类型、品级、效果，装备必填攻防、耐久和评分。数量用正整数，上述数值详情写单行字符串。' +
     (wear ? '穿戴的装备加槽位，按现有主副武器、防具、饰品槽位分配，不得占同一槽。' : '新装备不填槽位。'),
@@ -76,8 +77,8 @@ function castRules() {
   '  宠物:',
   '    type: object',
   '    check:',
-  '      - 按原编号核对出场宠物与召唤物的行动、外观、状态、伤势、体力和消耗，沿用主人、身份、种类与类别。受伤不改基础属性，投喂不重复扣主人背包。只在明确进化或主人投入时更新成长值，不能把别的宠物的收获记给它。',
-  '      - 只向 /宠物/- 插入确立归属的有名宠物，最多 4 只。必填姓名、种类、主人，可选类别（宠物或召唤物）及新人物的可选字段。主人必为 B1 或本轮已知在场人物编号，不能认领旧宠物。',
+  '      - 按原编号核对出场宠物与召唤物的行动、外观、状态、伤势、体力和消耗，沿用主人、身份、种类与类别。受伤不改基础属性，投喂不重复扣主人背包。按本轮变化更新成长值，不能把别的宠物的收获记给它。',
+  '      - 只向 /宠物/- 插入确立归属的有名宠物。必填姓名、种类、主人，可选类别（宠物或召唤物）及新人物的可选字段。主人必为 B1 或本轮已知在场人物编号，不能认领旧宠物。',
   '      - 第一次建档在同一对象写形态、阶位、生物强度、年龄、外观、常驻外貌、性格、背景、当前动机、状态和关系。物种特征、与主人的相处方式和召唤来源分别写清。技能、天赋、物品按实际能力与携带情况逐条填写，限时召唤写明持续时间，不凭空授予装备。',
   ].join('\n');
 }
@@ -149,8 +150,7 @@ function columns(row: Data) {
   return cols;
 }
 
-function existing(n: NpcRecord, before: Data, after: Data, narrative: string, profilesOnly: boolean,
-  identities: ReadonlyMap<string, string | null>) {
+function existing(n: NpcRecord, before: Data, after: Data, narrative: string, profilesOnly: boolean) {
   const id = n.id;
   const diff = differences(before, after);
   for (const key of Object.keys(diff)) {
@@ -165,39 +165,31 @@ function existing(n: NpcRecord, before: Data, after: Data, narrative: string, pr
   }
   if (!Object.keys(diff).length) return;
   check(typeof after.在场 === 'boolean', id + ' 的在场必须是布尔值');
-  check(n.onScene || after.在场, id + ' 离场期间不更新');
   const dead = looksDead(String(diff.状态 ?? ''));
   const present = after.在场 && !dead;
-  // 离场只改变场景归属，既不解散队伍，也不删除档案。死亡和退队有各自的独立约束。
-  if (dead || diff.退出队伍) {
-    const names = castNames(n).filter(name => identities.get(keyOf(name)) === id);
-    const facts = sceneFacts(names, narrative, n.gender);
-    if (diff.退出队伍) check(facts.leftParty, id + ' 须明确本人退出队伍');
-    if (dead) {
-      check(n.onScene && facts.kind === 'death', id + ' 缺少本人当场死亡的正文依据');
-      check(!isLockedKey(lkNpcField(id, 'onScene')) && !(n.partyMember && isLockedKey(lkNpcField(id, 'partyMember'))),
-        id + ' 的场景或队伍已锁定');
-    }
+  // 按 MVU 的明确指令分别处理离场、退队和死亡，不通过正文关键词二次判定。
+  if (dead) {
+    check(!isLockedKey(lkNpcField(id, 'onScene')) && !(n.partyMember && isLockedKey(lkNpcField(id, 'partyMember'))),
+      id + ' 的场景或队伍已锁定');
+    check(!isLockedKey(lkNpcField(id, 'isDead')) && !isLockedKey(lkNpcField(id, 'hp')), id + ' 的生死或 HP 已锁定');
   }
-  const extra = profilePatch(n, diff, diff.退出队伍 ? narrative.replace(/(退出|离开|脱离)了队伍/g, '$1队伍') : narrative);
+  const extra = profilePatch(n, diff, narrative);
   if (profilesOnly) return () => useNpc.getState().upsertNpc(id, extra);
   const children: Write[] = [];
   planCastRows({ ...n, ...extra }, before, diff, children, narrative);
   const cols = columns(diff);
-  if (dead) {
-    check(!isLockedKey(lkNpcField(id, 'isDead')), id + ' 的生死已锁定');
-    check(after.HP === 0, id + ' 确认死亡需同时将 HP 置零');
-  }
-  const vitals: Partial<NpcRecord> = {};
+  // 装备或六维发生变化时，等重算完成后再按新上限截取 HP 和 EP。
+  const recalc = children.length || extra.attrs || extra.realm || extra.bioStrength || extra.luckDelta !== undefined;
+  const vitals: Partial<NpcRecord> = dead ? { hp: 0 } : {};
   if ('HP' in diff) {
     vitals.maxHp = before._HP上限 as number;
     check(n.maxHp === vitals.maxHp || !isLockedKey(lkNpcField(id, 'maxHp')), id + ' 的 HP 上限已锁定');
-    vitals.hp = numeric(diff.HP, id + ' HP', 0, vitals.maxHp);
+    vitals.hp = numeric(diff.HP, 'HP', 0, dead ? 0 : recalc ? undefined : vitals.maxHp);
   }
   if ('EP' in diff) {
     vitals.maxMp = before._EP上限 as number;
     check(n.maxMp === vitals.maxMp || !isLockedKey(lkNpcField(id, 'maxMp')), id + ' 的 EP 上限已锁定');
-    vitals.mp = numeric(diff.EP, id + ' EP', 0, vitals.maxMp);
+    vitals.mp = numeric(diff.EP, 'EP', 0, recalc ? undefined : vitals.maxMp);
   }
   return () => {
     const api = useNpc.getState();
@@ -205,17 +197,17 @@ function existing(n: NpcRecord, before: Data, after: Data, narrative: string, pr
     if (Object.keys(extra).length) api.upsertNpc(id, extra);
     if (diff.退出队伍 || (dead && n.partyMember)) api.leaveParty(id);
     for (const write of children) write();
-    if (children.length || extra.attrs || extra.realm || extra.luckDelta !== undefined) {
+    if (recalc) {
       ensureNpcLuck(target => target === id);
       ensureNpcVitalsCap(target => target === id, true);
       const limits = npcPanelLimits(useNpc.getState().npcs[id]);
       if (vitals.hp !== undefined) {
         vitals.maxHp = limits.maxHp;
-        vitals.hp = Math.min(vitals.hp, limits.maxHp);
+        vitals.hp = numeric(vitals.hp, 'HP', 0, limits.maxHp);
       }
       if (vitals.mp !== undefined) {
         vitals.maxMp = limits.maxMp;
-        vitals.mp = Math.min(vitals.mp, limits.maxMp);
+        vitals.mp = numeric(vitals.mp, 'EP', 0, limits.maxMp);
       }
     }
     const turn = useMisc.getState().turnCount;
@@ -236,7 +228,7 @@ function firstImpression(npcTag: string, job: string) {
 
 function checkNewcomer<T>(label: string, run: () => T): T {
   try {
-    return run();
+    return withMvuScope(label, run);
   } catch (error) {
     if (!(error instanceof MvuValidationError)) throw error;
     throw new MvuValidationError('MVU 人物更新失败：' + label + '，' +
@@ -295,7 +287,7 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
   const owner = companion ? line(row.主人, '主人', 16) : undefined;
   check(companion ? owner && owners.has(owner) : !('主人' in row), '必须明确指向主角或在场人物，不能冒领或转移宠物');
   const cols = columns(row);
-  check(!looksDead(String(cols['4'] ?? '')), '不为已经死亡的角色新建档案');
+  const dead = looksDead(String(cols['4'] ?? ''));
   if (pet && '职业' in row) check(row.职业 === job, '宠物职业不能覆盖种类');
   const patch: Partial<NpcRecord> = {
     name, profession: job, npcTag, ...(owner ? { ownerId: owner } : {}),
@@ -317,7 +309,7 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
   const mp = 'EP' in row ? numeric(row.EP, 'EP', 0, Number.MAX_SAFE_INTEGER) : undefined;
   return () => {
     const api = useNpc.getState();
-    api.upsertNpc(id, { ...patch, ...firstImpression(npcTag, job), ...extra, onScene: !left, lastSeenTurn: useMisc.getState().turnCount });
+    api.upsertNpc(id, { ...patch, ...firstImpression(npcTag, job), ...extra, onScene: !left && !dead, lastSeenTurn: useMisc.getState().turnCount });
     check(useNpc.getState().npcs[id]?.name === name, '新档案未能写入');
     check(useNpc.getState().npcs[id]?.mvuUid === mvuUid, '原卡人物编号未能绑定');
     if (Object.keys(cols).length) api.applyColumns(id, cols);
@@ -342,16 +334,18 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
     if (!extra.attrs) autoGenMissingAttrs(fresh);
     ensureNpcLuck(fresh);
     ensureNpcVitalsCap(fresh, true);
-    if (hp !== undefined || mp !== undefined || hpRatio !== undefined || epRatio !== undefined) {
+    if (dead || hp !== undefined || mp !== undefined || hpRatio !== undefined || epRatio !== undefined) {
       const limits = npcPanelLimits(useNpc.getState().npcs[id]);
       const valueAt = (ratio: unknown, max: number) => {
         if (ratio === undefined) return;
-        check(typeof ratio === 'number' && ratio >= 0 && ratio <= 1, '新人物资源比例越界');
-        return ratio > 0 && max > 0 ? Math.max(1, Math.round(max * ratio)) : 0;
+        const fraction = numeric(ratio, '资源比例', 0, 1, false);
+        return fraction > 0 && max > 0 ? Math.max(1, Math.round(max * fraction)) : 0;
       };
       const life = hp ?? valueAt(hpRatio, limits.maxHp), energy = mp ?? valueAt(epRatio, limits.maxMp);
-      check((life ?? 0) <= limits.maxHp && (energy ?? 0) <= limits.maxMp, '新人物血量或能量越界');
-      api.upsertNpc(id, { ...(life !== undefined ? { hp: life } : {}), ...(energy !== undefined ? { mp: energy } : {}) });
+      api.upsertNpc(id, {
+        ...(dead || life !== undefined ? { hp: numeric(life ?? 0, 'HP', 0, dead ? 0 : limits.maxHp) } : {}),
+        ...(energy !== undefined ? { mp: numeric(energy, 'EP', 0, limits.maxMp) } : {}),
+      });
     }
   };
 }
@@ -415,14 +409,14 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
       check(keys.every(k => equal(original[k], expected[k])), id + ' 的档案已改变');
       const row = fields(entries[id], keys, id);
       // 原条目变化可能是合成、转交或遗忘，不能因新条目损坏而单独执行扣除。
-      const split = skipped && !profilesOnly && addRows.some(key => !equal(original[key], row[key])) &&
+      const split = skipped && !profilesOnly &&
         ['背包', '技能', '天赋', '称号', '限时状态'].every(key => equal(original[key], row[key]));
-      const apply = split
+      const label = named(n) + '（' + id + '）';
+      const apply = withMvuScope(label, () => split
         ? planCastTables(differences(original, row), addRows, false,
-          diff => existing(n, original, { ...original, ...diff }, narrative, false, identities),
-          named(n) + '（' + id + '）', repairs, skipped)
-        : existing(n, original, row, narrative, profilesOnly, identities);
-      if (apply) { touched.push(id); writes.push(apply); }
+          diff => existing(n, original, { ...original, ...diff }, narrative, false), label, repairs, skipped)
+        : existing(n, original, row, narrative, profilesOnly));
+      if (apply) { touched.push(id); writes.push(() => withMvuScope(label, apply)); }
       if (group === '在场NPC' && row.在场 && !looksDead(String(row.状态))) owners.add(id);
     }
   }
@@ -434,8 +428,8 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
   for (const root of ['新增NPC', '新增宠物']) {
     const pet = root === '新增宠物';
     const list = after[root];
-    check(Array.isArray(before[root]) && !before[root].length && Array.isArray(list) && list.length <= (pet ? 4 : 6),
-      pet ? '宠物列表无效或本轮创建了超过 4 只宠物' : 'NPC 列表无效或本轮创建了超过 6 个 NPC');
+    check(Array.isArray(before[root]) && !before[root].length && Array.isArray(list),
+      pet ? '宠物列表无效' : 'NPC 列表无效');
     for (const [index, raw] of list.entries()) {
       const name = raw?.姓名 ?? raw?.名称;
       const who = typeof name === 'string' && /^[\p{Script=Han}·•]{1,24}$/u.test(name) ? '（' + name + '）' : '';
@@ -443,11 +437,11 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
       checkNewcomer(label, () => {
         const source = record(raw, label);
         const { card, left } = profilesOnly ? { card: source, left: false } : splitScene(source);
-        const row = profilesOnly ? card : initialProfile(card, pet);
         const uid = !pet && !profilesOnly && isCardUid(raw.UID) ? raw.UID : undefined;
-        if (!pet && !profilesOnly && typeof row.姓名 === 'string') {
-          const previous = identities.get(keyOf(row.姓名));
+        if (!pet && !profilesOnly && typeof name === 'string') {
+          const previous = identities.get(keyOf(name));
           if (previous && !live[previous]?.onScene) {
+            const row = initialProfile(card, pet);
             check(!uid || bindings.get(uid) === previous, '原卡人物编号与同名档案不符，不能借返场绑定');
             line(row.姓名, '姓名', 24);
             line(row.身份, '身份', 48);
@@ -464,23 +458,9 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
         used.add(id);
         touched.push(id);
         const build = (candidate: Data) => newcomer(candidate, pet, id, names, owners, narrative, profilesOnly, left, uid, targetWorld, staged);
-        // 首次建档缺维时使用既有职业推导流程，不把缺失维度默填为 0，也不丢弃合法的其他子表。
-        // 陌生键、伪造幸运及非法数值仍按原权限检查。已有档案绝不走该分支。
-        let input = row;
-        if (skipped && !profilesOnly && Object.hasOwn(row, '基础属性')) {
-          const attrs = record(row.基础属性, '基础属性');
-          const required = Object.values(dimensions).filter(d => d !== '幸运');
-          const missing = required.filter(k => !Object.hasOwn(attrs, k));
-          if (missing.length && Object.entries(attrs).every(([k, v]) =>
-            required.some(key => key === k) && typeof v === 'number' && Number.isSafeInteger(v) && v >= 0)) {
-            input = { ...row };
-            delete input.基础属性;
-            skipped.push(label + ' · 基础属性缺少' + missing.join('、') + '，本次按职业与阶位生成整组属性。');
-          }
-        }
-        const write = profilesOnly ? build(row) : planCastTables(input, addRows, true,
-          (input, note) => build(normalizeNpcLoadout(input, uid, note)), label, repairs, skipped);
-        names.add(keyOf(String(row.姓名)));
+        const write = profilesOnly ? build(card) : planCastTables(card, addRows, true,
+          (input, note) => build(normalizeNpcLoadout(initialProfile(input, pet), uid, note)), label, repairs, skipped);
+        names.add(keyOf(String(name)));
         writes.push(() => checkNewcomer(label, write));
       });
     }

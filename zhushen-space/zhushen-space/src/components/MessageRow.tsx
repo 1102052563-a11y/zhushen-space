@@ -94,6 +94,7 @@ interface MessageRowProps extends EditProps {
   onToggleChoices: (id: number) => void;
   onReRollMvu?: (id: number, issueIndex?: number) => void;
   onRepairMvu?: (id: number) => void;
+  onApplyEditedMvu?: (id: number, code: string) => Promise<{ ok: boolean; message?: string; issues?: import('../systems/mvu/settlementGroups').MvuIssue[] }>;
   canUndoMvu?: boolean;
   mvuBlockReason?: string;
   onFillMvuProfiles?: FillMvuProfiles;
@@ -104,7 +105,7 @@ interface MessageRowProps extends EditProps {
 }
 
 const MessageRow = memo(function MessageRow({ msg, isLast, draft, reading, thinkDisplay, ttsDlgOpts, storyImgBusy, choicesOpen,
-  onToggleChoices, onReRollMvu, onRepairMvu, canUndoMvu, mvuBlockReason, onFillMvuProfiles, onStartEdit, onSaveEdit, onCancelEdit,
+  onToggleChoices, onReRollMvu, onRepairMvu, onApplyEditedMvu, canUndoMvu, mvuBlockReason, onFillMvuProfiles, onStartEdit, onSaveEdit, onCancelEdit,
   onRegenImage, onEditImagePrompt, onManualImages }: MessageRowProps) {
   const illustClickTimer = useRef<number | null>(null);          // 正文配图单击/双击消歧：单击延时开灯箱，双击则取消并重生成
   const media = useStoryImages(msg);
@@ -224,7 +225,7 @@ const MessageRow = memo(function MessageRow({ msg, isLast, draft, reading, think
           {/* 前端卡沙箱：抽出的 ```html 围栏按序渲染在正文之后（正文里留【🧩 前端卡 n】占位行对应） */}
           {fenceSplit && fenceSplit.fences.map((f, fi) => <HtmlSandbox key={fi} html={f} />)}
           {msg.role === 'assistant' && msg.mvu && <MvuCode result={msg.mvu} story={msg.content} latest={isLast}
-            id={msg.id} canUndo={canUndoMvu} onReRoll={onReRollMvu} onRepairMvu={onRepairMvu}
+            id={msg.id} canUndo={canUndoMvu} onReRoll={onReRollMvu} onRepairMvu={onRepairMvu} onApplyEditedMvu={onApplyEditedMvu}
             mvuBlockReason={mvuBlockReason} onFillMvuProfiles={onFillMvuProfiles} />}
           {msg.role === 'assistant' && <StoryImageActions msg={msg} busy={storyImgBusy} onAction={onManualImages} />}
           {msg.fanficNote && (

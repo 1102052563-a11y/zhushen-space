@@ -1,9 +1,12 @@
-import { lazy, Suspense, useEffect, useId, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMvuRollFailure } from '../store/mvuRollFailure';
+import { useSettings } from '../store/settingsStore';
 import type { ChatMessage } from '../systems/chatMessage';
 import { envelopeProblem, readMvuEnvelope } from '../systems/mvu/envelope';
+import { locateMvuIssue, locationText, type MvuCodeLocation } from '../systems/mvu/locate';
 import { legacySceneFailure, publicMvuOperation, publicMvuText } from '../systems/mvu/publicPaths';
 import { isMvuStoryRefusal, storyRefusalReason } from '../systems/mvu/refusal';
+import type { MvuIssue } from '../systems/mvu/settlementGroups';
 import { SkippedUpdates } from './TurnConfirmationDialog';
 
 const MvuLoadoutAction = lazy(() => import('./MvuLoadoutAction'));
@@ -149,14 +152,17 @@ function ProfileResult({ id }: { id: number }) {
 type Receipt = NonNullable<NonNullable<ChatMessage['mvu']>['receipt']>;
 
 // 老存档没有结算报告，导入的记录也可能不完整。避免将原始补丁或模型长文本插入摘要。
+const numericCorrection = (s: unknown) => typeof s === 'string' && / → [^（）]+（(?:上限|下限|取整|精度)）$/.test(s);
 function ReceiptDetails({ receipt }: { receipt: Receipt }) {
   const lines = (list: string[]) => Array.isArray(list)
     ? list.slice(0, 21).filter(s => typeof s === 'string').map(s => publicMvuText(s).slice(0, 90)) : [];
   const changes = lines(receipt.changes), checks = lines(receipt.checks), gaps = lines(receipt.gaps);
-  const repairs = lines(receipt.repairs ?? []);
+  const repairs = Array.isArray(receipt.repairs) ? receipt.repairs.filter(s => typeof s === 'string').map(publicMvuText) : [];
+  const numbers = repairs.filter(numericCorrection);
   if (!changes.length && !checks.length && !gaps.length && !repairs.length) return null;
   const groups = [
-    { title: '本地修复与处理 · 原始代码已保留', rows: repairs, color: 'text-god' },
+    { title: '数值自动修正 · 原值 → 修正值', rows: numbers, color: 'text-god' },
+    { title: '本地修复与处理 · 原始代码已保留', rows: repairs.filter(row => !numericCorrection(row)), color: 'text-god' },
     { title: '本轮已写入', rows: changes, color: 'text-god' },
     { title: '待核对 · 仅提示，未自动修改', rows: checks, color: 'text-gold' },
     { title: '结算时的档案空缺 · 未知信息可以留空', rows: gaps, color: 'text-dim' },
@@ -173,7 +179,7 @@ function ReceiptDetails({ receipt }: { receipt: Receipt }) {
     <div className="space-y-3 px-3 pb-3">
       {groups.map(({ title, rows, color }) => !!rows.length && <section key={title}>
         <h4 className={'mb-1.5 text-xs font-medium ' + color}>{title}</h4>
-        <ul className="m-0 grid list-none gap-1.5 border-l border-edge pl-3 leading-relaxed [overflow-wrap:anywhere]">
+        <ul className="m-0 grid max-h-72 list-none gap-1.5 overflow-y-auto border-l border-edge pl-3 leading-relaxed [overflow-wrap:anywhere]">
           {rows.map((text, i) => <li key={i}>{text}</li>)}
         </ul>
       </section>)}
@@ -189,13 +195,15 @@ interface Props {
   canUndo?: boolean;
   onReRoll?: (id: number, issueIndex?: number) => void;
   onRepairMvu?: (id: number) => void;
+  onApplyEditedMvu?: (id: number, code: string) => Promise<{ ok: boolean; message?: string; issues?: MvuIssue[] }>;
   mvuBlockReason?: string;
   onFillMvuProfiles?: FillMvuProfiles;
 }
 
 // 只把自动展开偏好应用到末楼。翻阅历史时不挂载长代码，也不让旧楼随新回复开合。
-export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, onRepairMvu, mvuBlockReason, onFillMvuProfiles }: Props) {
+export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, onRepairMvu, onApplyEditedMvu, mvuBlockReason, onFillMvuProfiles }: Props) {
   const hintId = useId();
+  const guardMode = useSettings(s => s.mvuGuardMode);
   const [expandedId, setExpandedId] = useState<number>();
   const expanded = expandedId === id;
   const failure = useMvuRollFailure(s => latest && s.failure?.id === id ? s.failure : undefined);
@@ -206,7 +214,16 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const [automatic, setAutomatic] = useState(() => latest && autoOpen());
   const [open, setOpen] = useState(automatic || (latest && refused));
   const [saveFailed, setSaveFailed] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [draftCode, setDraftCode] = useState('');
+  const [editError, setEditError] = useState('');
+  const [editIssues, setEditIssues] = useState<MvuIssue[]>([]);
+  const [location, setLocation] = useState<MvuCodeLocation>();
+  const [editBusy, setEditBusy] = useState(false);
+  const [autoOpenedKey, setAutoOpenedKey] = useState('');
+  const editorRef = useRef<HTMLTextAreaElement>(null);
   const code = typeof result.code === 'string' ? result.code : '';
+  const edited = typeof result.appliedCode === 'string' && result.appliedCode !== code;
   const shownCode = useMemo(() => open && result.retry ? mergedPreview(code) : code, [open, result.retry, code]);
   const hasCode = !!code.trim();
   const pending = typeof result.pending === 'string' ? publicMvuText(result.pending) : '';
@@ -216,10 +233,12 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     typeof e.code === 'string' && typeof e.module === 'string'
     ? [{ ...e, index, reason: publicMvuText(e.reason), module: publicMvuText(e.module) }] : []) : [];
   const partial = !pending && !!issues.length;
-  const status = partial ? '部分应用' : !hasCode ? '无更新块' : pending ? '未应用' : refused && !result.receipt ? '正文拒答'
+  const status = partial ? '部分应用' : !hasCode ? '无更新块' : pending ? '未应用' : edited ? '已应用 · 人工修正'
+    : refused && !result.receipt ? '正文拒答'
     : /<JSONPatch>\s*\[\s*\]\s*<\/JSONPatch>\s*<\/UpdateVariable>\s*$/.test(code) ? '已应用 · 无变更' : '已应用';
   const oldNpcFailure = canOperate && !!onRepairMvu && hasCode && !problem &&
     (pending.includes('NPC的字段或编号不正确') || legacySceneFailure(pending));
+  const corrected = Array.isArray(result.receipt?.repairs) ? result.receipt.repairs.filter(numericCorrection).length : 0;
   const warning = !!(issues.length || failure || fill?.fallbackReason || pending || refused || !hasCode || fill?.skipped?.length || result.receipt?.checks?.length || result.receipt?.gaps?.length);
   const summary = failure ? (failure.action === 'fill' ? '补档失败' : '重 Roll 失败')
     : issues.length ? (pending ? '未应用' : '部分应用') + ' · ' + issues.length + ' 项待核对'
@@ -227,10 +246,81 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     : oldNpcFailure ? '未应用 · 可本地核对' : pending ? '未应用 · 待核对' : refused ? '正文拒答' : fill?.skipped?.length ? '已补档 · 部分跳过'
     : fill ? '已补档 ' + fill.count + ' 项'
     : result.receipt?.checks?.length ? '已应用 · 待核对' : result.receipt?.gaps?.length ? '已应用 · 有缺项'
+    : corrected ? '已应用 · 数值修正 ' + corrected + ' 项'
+    : edited ? '已应用 · 人工修正'
     : result.receipt?.changes?.length ? '已应用' : status;
   const source = result.separate ? '独立请求' : '随正文生成';
   const blockReason = mvuBlockReason?.trim() || (!canUndo ? '没有与本楼匹配的重算快照或回退点，无法重 Roll MVU。'
     : !onReRoll ? '当前操作结束后可重 Roll MVU。' : '');
+
+  const firstIssue = result.issues?.find(issue => issue?.level === '拦截') ?? result.issues?.[0] ?? issues[0];
+
+  function locateIn(next: string, issue?: Partial<Pick<MvuIssue, 'indices' | 'reason'>> & { reason?: string }, operation?: number) {
+    return locateMvuIssue(next, !!result.separate, issue, operation);
+  }
+
+  function openEditor(issue?: Partial<Pick<MvuIssue, 'indices' | 'reason'>> & { reason?: string }, operation?: number) {
+    const next = code;
+    setDraftCode(next);
+    setEditError('');
+    setEditIssues([]);
+    setLocation(locateIn(next, issue ?? { reason: pending }, operation));
+    setEditing(true);
+  }
+
+  // 保留拦截模式下，本地自动修正无法通过时直接打开定位编辑器，不等玩家再找错误。
+  useEffect(() => {
+    if (!canOperate || !pending || !hasCode || refused || guardMode !== 'manual' || !onApplyEditedMvu) return;
+    const key = id + '|' + pending + '|' + (Array.isArray(result.issues) ? result.issues.length : 0);
+    if (autoOpenedKey === key) return;
+    setAutoOpenedKey(key);
+    setExpandedId(id);
+    openEditor(firstIssue, firstIssue?.indices?.[0]);
+    // openEditor 只读取本次渲染的原文与错误；用 key 保证同一失败只自动打开一次。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canOperate, pending, hasCode, refused, guardMode, onApplyEditedMvu, id, result.issues, autoOpenedKey]);
+
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!editing || !location || !el) return;
+    try {
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(location.start, location.end);
+      const lineHeight = Number.parseFloat(getComputedStyle(el).lineHeight) || 20;
+      el.scrollTop = Math.max(0, (location.line - 4) * lineHeight);
+      el.scrollLeft = 0;
+    } catch { /* 静态预览或受限浏览器不支持选区滚动时保持全文可编辑 */ }
+  }, [editing, location]);
+
+  async function submitEdit() {
+    if (!onApplyEditedMvu || editBusy) return;
+    setEditBusy(true);
+    try {
+      const result = await onApplyEditedMvu(id, draftCode);
+      if (result.ok) {
+        setEditError('');
+        setEditIssues([]);
+        setEditing(false);
+        return;
+      }
+      const nextIssues = result.issues ?? [];
+      const first = nextIssues.find(issue => issue.level === '拦截') ?? nextIssues[0];
+      setEditError(result.message || '修改后的代码仍未通过校验。');
+      setEditIssues(nextIssues);
+      setLocation(locateIn(draftCode, first ? { indices: first.indices, reason: first.reason } : { reason: result.message ?? '' }, first?.indices?.[0]));
+    } catch (error) {
+      setEditError(error instanceof Error ? error.message : '修改后的代码仍未通过校验。');
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  function reloadEditor() {
+    setDraftCode(code);
+    setEditError('');
+    setEditIssues([]);
+    setLocation(locateIn(code, firstIssue, firstIssue?.indices?.[0]));
+  }
 
   function setPreference(enabled: boolean) {
     try {
@@ -282,7 +372,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     </div>}
     {!!issues.length && <section aria-label="MVU 校验结果" className="border-t border-edge bg-void/25 px-3 py-3">
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h4 className="font-medium text-gold">{pending ? '本批未写入' : '其余通过校验的更新已应用'}</h4>
+        <h4 className="font-medium text-gold">{pending ? '本批未写入' : '其余更新已应用 · 本地处理未额外调用 AI'}</h4>
         <span className="text-dim">按原始指令编号核对</span>
       </div>
       <ul className="m-0 grid list-none gap-2 p-0">
@@ -296,11 +386,18 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
               </span>
               <b className="font-medium">{item.module}</b>
               <span className="font-mono text-dim">{item.code}</span>
-              {canOperate && !!rows.length && <button type="button" disabled={!!blockReason} title={blockReason || '仅请求这一组的修正代码'}
-                onClick={() => onReRoll?.(id, item.index)}
-                className="ml-auto min-h-9 rounded border border-god/30 bg-god/5 px-2 text-god hover:bg-god/10 disabled:opacity-50">
-                只重算此组
-              </button>}
+              <span className="ml-auto flex flex-wrap items-center gap-1.5">
+                {canOperate && hasCode && onApplyEditedMvu && <button type="button" title="打开可编辑代码并定位到这一项"
+                  onClick={() => openEditor({ indices: item.indices, reason: item.reason }, rows[0])}
+                  className="min-h-9 rounded border border-gold/35 bg-gold/5 px-2 text-gold hover:bg-gold/10">
+                  定位并修改
+                </button>}
+                {canOperate && !!rows.length && <button type="button" disabled={!!blockReason} title={blockReason || '仅请求这一组的修正代码'}
+                  onClick={() => onReRoll?.(id, item.index)}
+                  className="min-h-9 rounded border border-god/30 bg-god/5 px-2 text-god hover:bg-god/10 disabled:opacity-50">
+                  只重算此组
+                </button>}
+              </span>
             </div>
             {!!rows.length && <p className="text-dim [overflow-wrap:anywhere]">第 {rows.map(i => i + 1).join('、')} 条</p>}
             <p className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">{item.reason}</p>
@@ -311,15 +408,53 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         单组重算会请求一次 AI。确认后按原回退点重放，其他组沿用原代码。本轮之后的面板操作会回退。
       </p>}
     </section>}
-    {canOperate && pending && hasCode && !problem && onRepairMvu && <div className="flex flex-wrap items-center gap-2 border-t border-edge px-3 py-2">
-      <p className="flex-[1_1_10rem] text-dim">{oldNpcFailure
-        ? '这是旧版的人物校验记录。可按原 MVU 回复预览并修复，离场和返场以回复中的标记为准，无需再次生成。'
-        : '检查原始代码，确认后才写入。本地处理，不调用 AI。'}</p>
-      <button type="button" onClick={() => onRepairMvu(id)}
-        className="min-h-10 rounded-md border border-god/40 bg-god/5 px-3 py-2 font-medium text-god hover:bg-god/10">
-        修复并重新应用 MVU
-      </button>
+    {canOperate && pending && hasCode && (onRepairMvu || onApplyEditedMvu) && <div className="flex flex-wrap items-center gap-2 border-t border-edge px-3 py-2">
+      <p className="flex-[1_1_10rem] text-dim">{guardMode === 'manual'
+        ? '自动夹取后仍有错误。已按当前模式定位到原始代码；可修改后重新校验，也可以只修本地可确定的格式/数值问题。'
+        : oldNpcFailure
+          ? '这是旧版的人物校验记录。可按原 MVU 回复预览并修复，离场和返场以回复中的标记为准，无需再次生成。'
+          : '检查原始代码，确认后才写入。本地处理，不调用 AI。'}</p>
+      <span className="flex flex-wrap items-center gap-2">
+        {onApplyEditedMvu && <button type="button" onClick={() => openEditor(firstIssue, firstIssue?.indices?.[0])}
+          className="min-h-10 rounded-md border border-gold/40 bg-gold/5 px-3 py-2 font-medium text-gold hover:bg-gold/10">
+          {guardMode === 'manual' ? '定位错误并人工修改' : '人工修改代码'}
+        </button>}
+        {!problem && onRepairMvu && <button type="button" onClick={() => onRepairMvu(id)}
+          className="min-h-10 rounded-md border border-god/40 bg-god/5 px-3 py-2 font-medium text-god hover:bg-god/10">
+          修复并重新应用 MVU
+        </button>}
+      </span>
     </div>}
+    {editing && canOperate && onApplyEditedMvu && <section aria-label="人工修正 MVU" className="space-y-2 border-t border-gold/25 bg-gold/5 px-3 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <strong className="text-gold">人工修正 MVU 代码</strong>
+        <span className="text-dim" role="status">{location ? '已定位：' + locationText(location) : '未定位到具体字段，可从原文修改。'}</span>
+      </div>
+      <p className="leading-relaxed text-dim">数值越界仍会先自动夹取；这里只需处理夹取后仍无法通过校验的字段、条目或格式。原始返回不会被覆盖。</p>
+      {!!editError && <div role="alert" className="space-y-1 rounded border border-red-400/25 bg-red-400/5 px-2.5 py-2 leading-relaxed text-red-300 [overflow-wrap:anywhere]">
+        <p>{publicMvuText(editError)}</p>
+        {!!editIssues.length && <ul className="m-0 grid list-none gap-1 p-0">
+          {editIssues.slice(0, 8).map((item, index) => <li key={index} className="flex flex-wrap items-start gap-2">
+            <span className="min-w-0 flex-1">{publicMvuText(item.reason)}</span>
+            <button type="button" onClick={() => setLocation(locateIn(draftCode, { indices: item.indices, reason: item.reason }, item.indices?.[0]))}
+              className="shrink-0 rounded border border-gold/35 px-2 py-1 text-gold hover:bg-gold/10">定位</button>
+          </li>)}
+        </ul>}
+      </div>}
+      <textarea ref={editorRef} aria-label="可编辑的 MVU 代码" spellCheck={false} translate="no" data-no-i18n wrap="off"
+        value={draftCode} onChange={e => setDraftCode(e.target.value)}
+        className="h-64 w-full resize-y rounded border border-edge bg-void p-3 font-mono text-[13px] leading-relaxed text-slate-200 outline-none focus:border-gold/60" />
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <button type="button" onClick={reloadEditor} disabled={editBusy}
+          className="mr-auto min-h-10 rounded border border-edge px-3 py-2 text-dim hover:border-gold/40 hover:text-gold disabled:opacity-50">还原原文</button>
+        <button type="button" onClick={() => { setEditing(false); setEditError(''); setEditIssues([]); }} disabled={editBusy}
+          className="min-h-10 rounded border border-edge px-3 py-2 text-dim hover:border-gold/40 hover:text-gold disabled:opacity-50">取消</button>
+        <button type="button" onClick={() => { void submitEdit(); }} disabled={editBusy}
+          className="min-h-10 rounded border border-gold/45 bg-gold/10 px-3 py-2 font-medium text-gold hover:bg-gold/15 disabled:opacity-50">
+          {editBusy ? '正在校验…' : '校验并应用'}
+        </button>
+      </div>
+    </section>}
     {!pending && result.receipt && <ReceiptDetails receipt={result.receipt} />}
     {canOperate && blockReason && <p id={hintId} role="status" className="px-3 pb-2 leading-relaxed text-dim [overflow-wrap:anywhere]">
       {blockReason}
@@ -327,6 +462,11 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     {open && <div className="space-y-2 border-t border-edge px-3 py-2">
       {latest && <div className="text-dim sm:hidden">{source}</div>}
       {hasCode && <CodeText code={shownCode} label={result.retry ? '本次合并代码' : 'MVU 原始代码'} />}
+      {edited && typeof result.appliedCode === 'string' && <details>
+        <summary className="cursor-pointer py-1.5 text-gold">查看人工修正后的已应用代码</summary>
+        <CodeText code={result.appliedCode} label="人工修正后的已应用 MVU 代码" />
+        <div className="mt-2 flex flex-wrap items-center justify-end gap-2"><CopyCode code={result.appliedCode} /></div>
+      </details>}
       {result.retry && typeof result.retry.response === 'string' && typeof result.retry.original === 'string' &&
         <details><summary className="cursor-pointer py-2 text-god">查看分组重算前的代码与本次 AI 返回</summary>
           <CodeText code={result.retry.response} label="本次 AI 返回" />

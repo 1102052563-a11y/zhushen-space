@@ -115,7 +115,7 @@ export function buildWorld(_input = ''): { data: Data; rules: string } {
     ...('_当前拍' in data.剧情弧 ? [
       '  剧情弧:',
       '    check:',
-      '      - 只有本拍目标达成或触碰红线才将对应布尔值改为 true，同时逐字填写本轮正文证据。完成本拍时可附下一拍指引，不要泄露幕后内容。',
+      '      - 只有本拍目标达成或触碰红线才将对应布尔值改为 true，证据可省略。完成本拍时可附下一拍指引，不要泄露幕后内容。',
     ] : ['  剧情弧:', '    check:', '      - 当前没有活动剧情拍，此组只读。']),
   ].join('\n');
   return { data, rules };
@@ -129,19 +129,17 @@ function planMisc(prev: View['杂项'], value: unknown, steps: Apply[], worldTim
   const clock = worldTime ?? m.worldTime;
   const home = !entering && isHomeWorld(m.worldName);
   if ('轮回历' in patch || (home && clock !== m.worldTime)) {
-    const time = '轮回历' in patch ? patch.轮回历 : clock;
+    const time = home && clock !== m.worldTime ? clock : patch.轮回历;
     checkTime(m.paradiseTime, time);
-    if (home && clock !== m.worldTime) check(clock === time, '乐园中两个时间应一致');
     steps.push(() => m.setTime({ paradiseTime: time, ...(home ? { worldTime: time } : {}) }));
   }
   if ('契约者人数' in patch || '契约者动向' in patch) {
-    const count = '契约者人数' in patch ? int(patch.契约者人数) : m.contractors.count;
+    const count = '契约者人数' in patch ? int(patch.契约者人数, 0, Number.MAX_SAFE_INTEGER, '契约者人数') : m.contractors.count;
     const note = '契约者动向' in patch ? text(patch.契约者动向, 320) : undefined;
     steps.push(() => m.setContractors(count, note));
   }
   if ('真相' in patch) {
-    const truths = list(patch.真相, 12).map(v => text(v, 512));
-    check(new Set(truths).size === truths.length, '真相不能重复');
+    const truths = [...new Set(list(patch.真相).map(v => text(v, 512)))].slice(0, 12);
     steps.push(() => m.setTruths(truths));
   }
   if ('天气特效' in patch) {
@@ -163,9 +161,9 @@ function planCalendar(prev: View['世界历'], next: Data, steps: Apply[], targe
     check(!names.has(key), '同世界的纪念日名称重复');
     names.add(key);
     return {
-      name, month: int(row.月, 1, 12), day: int(row.日, 1, 31), world: owner,
+      name, month: int(row.月, 1, 12, name + '月份'), day: int(row.日, 1, 31, name + '日期'), world: owner,
       type: row.类型 === undefined ? 'custom' as const : pick(row.类型, calendarKinds),
-      days: row.持续天数 === undefined ? 1 : int(row.持续天数, 1, 366),
+      days: row.持续天数 === undefined ? 1 : int(row.持续天数, 1, 366, name + '持续天数'),
       displayDate: text(row.显示日期, 20, true), note: text(row.备注, 80, true),
     };
   }
@@ -184,7 +182,7 @@ function planCalendar(prev: View['世界历'], next: Data, steps: Apply[], targe
       steps.push(() => c.upsert(replacement, id));
     }
   }
-  for (const added of list(next.新增世界历, 60)) {
+  for (const added of list(next.新增世界历)) {
     const row = record(added, ['名称', '月', '日'], [...calendarFields, '跨世界']);
     check(row.跨世界 === undefined || typeof row.跨世界 === 'boolean', '跨世界须为布尔值');
     const value = item(row, row.跨世界 || isHomeWorld(world) ? '' : world);
@@ -213,7 +211,7 @@ function planEconomy(prev: View['经济'], next: unknown, steps: Apply[]) {
       };
     });
   }
-  if ('经济事件' in v) patch.events = list(v.经济事件, ECON_EVENT_CAP).map(row => {
+  if ('经济事件' in v) patch.events = list(v.经济事件).slice(0, ECON_EVENT_CAP).map(row => {
     const e = record(row, ['名称', '描述', '态势']);
     return { name: text(e.名称, 24), desc: text(e.描述, 80), stage: pick(e.态势, ['酝酿', '推进中', '趋稳', '消退', '转折']) };
   });
@@ -230,11 +228,14 @@ function planCanon(prev: View['原著路线'], value: unknown, steps: Apply[]) {
   const canon = useCanonRoute.getState();
   const v = change(prev, value, ['阶段', '偏差度', '苏晓状态', '动向', '相遇', '达成']);
   const lines: string[] = [];
-  if ('阶段' in v) lines.push('canonPhase(' + int(v.阶段, canon.worldPhase + 1, Math.min(canon.worldPhase + 2, prev._阶段上限)) + ')');
-  if ('偏差度' in v) lines.push('canonDivergence(' + int(v.偏差度, 0, 100) + ')');
+  if ('阶段' in v) {
+    const high = Math.min(canon.worldPhase + 2, prev._阶段上限);
+    const phase = int(v.阶段, Math.min(canon.worldPhase + 1, high), high, '原著路线阶段');
+    if (phase > canon.worldPhase) lines.push('canonPhase(' + phase + ')');
+  }
+  if ('偏差度' in v) lines.push('canonDivergence(' + int(v.偏差度, 0, 100, '偏差度') + ')');
   if ('苏晓状态' in v || '动向' in v) {
     const state = '苏晓状态' in v ? pick(v.苏晓状态, ['on-track', 'derailed', 'allied', 'dead']) : prev.苏晓状态;
-    check(prev.苏晓状态 !== 'dead', '不能改变已死亡的角色');
     const note = text(v.动向, 120, true);
     lines.push('canonSuxiao("' + state + '", "' + note + '")');
   }
@@ -242,7 +243,8 @@ function planCanon(prev: View['原著路线'], value: unknown, steps: Apply[]) {
   const done = new Set<string>();
   if ('达成' in v) for (const raw of list(v.达成)) {
     const entry = text(raw, 1024);
-    check(prev._可达成.includes(entry) && !done.has(entry), '原著收集条目不存在或重复');
+    check(prev._可达成.includes(entry), '原著收集条目不存在');
+    if (done.has(entry)) continue;
     done.add(entry);
     lines.push('canonChecklist("' + entry + '")');
   }
@@ -252,28 +254,26 @@ function planCanon(prev: View['原著路线'], value: unknown, steps: Apply[]) {
   });
 }
 
-function planArc(prev: View['剧情弧'], next: unknown, narrative: string, steps: Apply[]) {
+function planArc(prev: View['剧情弧'], next: unknown, steps: Apply[]) {
   if (!('_当前拍' in prev)) { same(prev, next); return; }
   const arc = useArc.getState();
   const v = change(prev, next, ['完成本拍', '触碰红线', '证据', '下一拍指引']);
   if (!Object.keys(v).length) return;
   check((v.完成本拍 === true && !('触碰红线' in v)) || (v.触碰红线 === true && !('完成本拍' in v)), '剧情弧判定冲突');
-  const quote = text(v.证据, 320);
-  check(narrative.includes(quote), '剧情弧缺少本轮正文证据');
+  const quote = text(v.证据, 320, true);
   const hint = text(v.下一拍指引, 512, true);
-  check(!hint || (v.完成本拍 && prev._下一拍目标), '当前没有下一拍');
   steps.push(() => {
     check(useArc.getState() === arc, '剧情弧已改变');
-    if (v.触碰红线) arc.exitArc('触碰红线，弧线自动退出：' + quote);
+    if (v.触碰红线) arc.exitArc('触碰红线，弧线自动退出' + (quote ? '：' + quote : ''));
     else {
-      const idx = arc.advanceBeat('第 ' + prev._当前拍 + ' 拍完成，' + quote, useMisc.getState().turnCount || undefined);
+      const idx = arc.advanceBeat('第 ' + prev._当前拍 + ' 拍完成' + (quote ? '，' + quote : ''), useMisc.getState().turnCount || undefined);
       if (idx > 0 && hint) arc.setBeatInstruction(idx, hint);
     }
   });
 }
 
 /** 只接收经过严格解析的结构化数据。与主角、任务等共用外层正文事务，最后按原流程计算物价与传闻。 */
-export function planWorld(before: Data, after: Data, narrative: string, worldTime?: string,
+export function planWorld(before: Data, after: Data, _narrative: string, worldTime?: string,
   arrival?: ReturnType<typeof planArrival>): Apply {
   const m = useMisc.getState();
   const current = worldView();
@@ -288,7 +288,7 @@ export function planWorld(before: Data, after: Data, narrative: string, worldTim
   planCalendar(current.世界历, next, steps, arrival?.entry.worldName);
   planEconomy(current.经济, next.经济, steps);
   planCanon(current.原著路线, next.原著路线, steps);
-  planArc(current.剧情弧, next.剧情弧, narrative, steps);
+  planArc(current.剧情弧, next.剧情弧, steps);
   const calendar = useCalendar.getState().items;
   return () => {
     const now = useMisc.getState();

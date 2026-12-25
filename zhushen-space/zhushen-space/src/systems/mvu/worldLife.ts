@@ -12,7 +12,6 @@ const nameKey = (name?: string) => (name ?? '').normalize('NFKC').toLowerCase().
 
 function register(names: Set<string>, name: string | undefined, label: string) {
   const key = nameKey(name);
-  check(key && !/^(未知|待定|未命名|暂无|无)$/.test(key), label + '名称不能是占位符');
   check(!names.has(key), label + '名称重复，请沿用原编号');
   names.add(key);
 }
@@ -111,22 +110,23 @@ export function planLife(before: ReturnType<typeof lifeView>, next: Data, steps:
     }
     const patch = eventPatch(v, m.worldName);
     if (patch.name && nameKey(patch.name) !== nameKey('名称' in e ? e.名称 : '')) register(eventNames, patch.name, '事件');
-    if (e.可见性 === 'trace' && patch.visibility) check(['known', 'direct'].includes(patch.visibility), '表象只能转公开或亲历');
     check((patch.visibility ?? e.可见性) !== 'trace' || !!(patch.publicTrace ?? e.公开痕迹), '只有表象的事件必须有公开痕迹');
     if (Object.keys(patch).length) steps.push(() => m.updateWorldEvent(id, patch));
     if ('进展' in v) {
       const progress = text(v.进展, 1024);
       steps.push(() => m.appendEventChain(id, { text: progress }));
     }
-    check(('结局' in v) === ('落幕总结' in v), '事件结局必须和落幕总结一起提交');
+    if ('落幕总结' in v && !('结局' in v)) {
+      const summary = text(v.落幕总结, 512);
+      steps.push(() => m.appendEventChain(id, { text: summary }));
+    }
     if ('结局' in v) {
       const outcome = pick(v.结局, ['historic', 'derived', 'faded']);
-      const summary = text(v.落幕总结, 512);
-      check(outcome !== 'derived' || patch.visibility !== 'hidden', '隐秘事件不可直接派生任务');
+      const summary = text(v.落幕总结, 512, true) || text(v.进展, 1024, true) || patch.desc || ('描述' in e ? e.描述 : '') || '';
       steps.push(() => m.settleWorldEvent(id, outcome, summary));
     }
   }
-  for (const row of list(next.新增世界事件, 6)) {
+  for (const row of list(next.新增世界事件)) {
     const v = record(row, ['名称', '描述', '地点'], eventFields);
     const patch = eventPatch(v, m.worldName);
     register(eventNames, patch.name, '事件');
@@ -160,7 +160,7 @@ export function planLife(before: ReturnType<typeof lifeView>, next: Data, steps:
       steps.push(() => m.appendRumorNode(id, detail));
     }
   }
-  for (const row of list(next.新增传闻, 5)) {
+  for (const row of list(next.新增传闻)) {
     const v = record(row, ['名称', '流传版本'], ['影响力', '流传范围', ...nodeFields]);
     const name = text(v.名称, 100);
     register(names, name, '传闻');

@@ -163,7 +163,8 @@ export function autoGenMissingAttrs(inScope?: (id: string) => boolean) {
     if (r.isDead) continue;
     const a = r.attrs;
     const isDefault = !!a && a.str === 5 && a.agi === 5 && a.con === 5 && a.int === 5 && a.cha === 5; // 恰好默认 5/5/5/5/5
-    if (!a || isDefault) {
+    // MVU 明确写出的均匀属性也是有效档案，不能在补缺或读档时重新随机分配。
+    if (!a || (isDefault && !(r.attrsEstablished && isMvuMode()))) {
       const mT = /[Tt]\s*(\d)/.exec(`${r.bioStrength ?? ''} ${r.realm ?? ''}`);
       const attrs = generateNpcAttrs({
         tier: r.realm, level: lvFromRealm(r.realm),
@@ -208,7 +209,7 @@ export function npcSanitySweep(mvu = isMvuMode()): void {
     }
     const realmEff = patch.realm ?? r.realm;
     const a = r.attrs;
-    if (a) {
+    if (a && !mvu) {
       const five = [a.str, a.agi, a.con, a.int, a.cha];
       const allEq = five.every((v) => v === five[0]);
       if (allEq && (five[0] ?? 0) > 5) {
@@ -259,6 +260,19 @@ export function npcSanitySweep(mvu = isMvuMode()): void {
    基础幸运一律由前端按 NPC id 种子机械生成(常态 0~20 浮动；偶尔「天生幸运」随五维上下浮动可超 20；
    机械/虫群无命数≈0、亡灵/植物倒霉折半)，AI 给的绝对赋值忽略、只保留剧情 += / -=(累在 luckDelta)。
    每次正文/演化写完六维后 + 载入时各跑一次：把在场 NPC 的 attrs.luck 重置为 base+luckDelta（确定性·幂等）。 */
+export function npcLuckBase(r: NpcRecord) {
+  const a = r.attrs;
+  if (!a) return 0;
+  return generateLuck({
+    mean5: (a.str + a.agi + a.con + a.int + a.cha) / 5,
+    cap: Math.max(20, attrCapForTier(r.realm)),
+    form: `${r.npcTag ?? ''}${r.profession ?? ''}${(r as any).species ?? ''}${r.name ?? ''}`,
+    themeText: `${r.profession ?? ''}${r.npcTag ?? ''}${r.unitType ?? ''}`,
+    seed: r.id,
+  });
+}
+
+// MVU 将指定的幸运总值折算为与同一基数的差额，载入与回合结束沿用相同上限。
 export function ensureNpcLuck(inScope?: (id: string) => boolean) {
   const npc = useNpc.getState(); let n = 0;
   for (const r of Object.values(npc.npcs)) {
@@ -266,13 +280,7 @@ export function ensureNpcLuck(inScope?: (id: string) => boolean) {
     if (r.isDead || !r.attrs) continue;   // 无六维者先由 autoGenMissingAttrs 生成，下一轮再算幸运
     const a = r.attrs;
     const cap = Math.max(20, attrCapForTier(r.realm));
-    const base = generateLuck({
-      mean5: (a.str + a.agi + a.con + a.int + a.cha) / 5,
-      cap,
-      form: `${r.npcTag ?? ''}${r.profession ?? ''}${(r as any).species ?? ''}${r.name ?? ''}`,
-      themeText: `${r.profession ?? ''}${r.npcTag ?? ''}${r.unitType ?? ''}`,
-      seed: r.id,
-    });
+    const base = npcLuckBase(r);
     const want = Math.min(cap, Math.max(0, base + (r.luckDelta ?? 0)));
     if (a.luck !== want) { npc.upsertNpc(r.id, { attrs: { ...a, luck: want } }); n++; }
   }

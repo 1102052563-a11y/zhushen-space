@@ -57,6 +57,7 @@ export const sections: Partial<Record<Page, TabItem[]>> = {
       '变量模式 变量系统 常规演化 频率 回合 读取 智能 按本轮剧情安排演化 每回合自动演化上限 预算 额度 调用次数 宠物 NPC 登退场 ' +
       'MVU设置与接口 MVU接口 MVUAPI接口 MVU模型 MVU代码 MVU变量 更新规则 MVU同步更新 独立接口 密钥 路由 单独更新 JSONPatch ' +
       'MVU上下文 MVU动态上下文 智能压缩 变量预算 字符上限 变量用量 休眠 唤醒 发送预览 ' +
+      'MVU本地校验模式 本地拦截 自动放行 人工修正 错误定位 自动夹取 ' +
       'MVU破甲 MVU破限方案 内置破限 额外模型 变量更新预设 随机头部 世界书分流 mvu_plot mvu_update' },
     { id: 'advance', name: '自动推进', icon: 'play', keywords: '推进语预设 循环 次数 间隔' },
     { id: 'opening', name: '开场白', icon: 'book', keywords: '自定义开场白 角色创建' },

@@ -60,7 +60,7 @@ export function planResources(before: Data, after: Data, skips: string[] = []) {
     const source = matching();
     check(source.length === 1 && source[0].inject !== false && same(resourceView(source[0]), old), '能量条已变更或编号重复');
     if (old._当前值只读 === true) {
-      check(typeof patch.当前值 === 'number' && Number.isSafeInteger(patch.当前值), '能量条当前值应为整数');
+      number(patch.当前值, id + '当前值', 0, old.上限 as number);
       skips.push('能量条 ' + id + ' 由本地规则结算，已跳过当前值更新');
       continue;
     }

@@ -1,3 +1,4 @@
+import { mvuNumericInput } from './limits';
 import { integerAlias } from './rowAliases';
 import { repairNpcItems } from './npcItemTypes';
 import { heroRepairer } from './heroRepair';
@@ -66,10 +67,7 @@ function numericValue(data: Row, path: string, text: string) {
     target = target[key];
   }
   if (typeof target !== 'number' || !Number.isFinite(target)) return;
-  const format = source ? /^-?(?:0|[1-9]\d*)(?:\.\d)?$/ : /^-?(?:0|[1-9]\d*)$/;
-  if (!format.test(text)) return;
-  const value = Number(text);
-  if (source ? Number.isSafeInteger(value * 10) && String(value) === text.replace(/\.0$/, '') : Number.isSafeInteger(value)) return value;
+  return mvuNumericInput(text);
 }
 
 // 世界归属只由世界管理切换。开局世界名可为空，也可能是「轮回乐园·专属房间」等枢纽别名。
@@ -211,7 +209,8 @@ export function repairPatch(patch: unknown, data: Row): { patch: unknown; notes:
       }
       if (item.op === 'replace' || item.op === 'delta') {
         const rawNumber = item.op === 'delta' ? item.value.replace(/^\+(?=\d)/, '') : item.value;
-        const number = numericValue(data, item.path, rawNumber);
+        // delta 按协议只能是数字。先保留有符号的增量，实际字段上限应用于加减后的结果。
+        const number = item.op === 'delta' ? mvuNumericInput(rawNumber) : numericValue(data, item.path, rawNumber);
         if (number !== undefined) {
           keep({ ...item, value: number });
           note(item.path + ' 的数字文本转为数值');

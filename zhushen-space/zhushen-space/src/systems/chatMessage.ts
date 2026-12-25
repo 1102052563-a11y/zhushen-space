@@ -10,7 +10,10 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   /** 本楼的 MVU 原文与最终结算结果，只供回看，不拼入下轮对话。 */
-  mvu?: { replayId?: string; code: string; pending?: string; separate?: boolean; issues?: MvuIssue[]; retry?: { original: string; response: string; indices: number[] }; receipt?: MvuReceipt };
+  mvu?: { replayId?: string; code: string; pending?: string; separate?: boolean; issues?: MvuIssue[];
+    /** 人工修正后实际应用的代码；原始 code 始终保留。 */
+    appliedCode?: string; edited?: boolean;
+    retry?: { original: string; response: string; indices: number[] }; receipt?: MvuReceipt };
   raw?: string;            // 正则前原文（仅与 content 不同才存）：发正文 API 时每楼从 raw 现算 prompt 视图（promptOnly「对AI隐藏」生效、markdownOnly 美化壳不进提示词）；缺省=旧楼层，退化为对 content 只补跑 promptOnly
   think?: string;          // 本楼思维链原文（折叠块显示用·ST Reasoning 同构）：只进显示层，永不进提示词历史/演化/小说导出
   inputImages?: string[];  // 玩家本楼随行动附带的图片（data:URL·已压缩）→ 随本回合以多模态喂给视觉正文接口，并在用户气泡里显示缩略图

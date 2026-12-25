@@ -1,3 +1,4 @@
+import { boundedNumber } from './limits';
 import { MvuValidationError } from './validation';
 
 export type Data = Record<string, unknown>;
@@ -59,9 +60,8 @@ export function text(value: unknown, max: number, empty = false): string {
   return value.trim();
 }
 
-export function int(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): number {
-  check(typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max, '整数超出范围');
-  return value;
+export function int(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER, field = 'MVU 杂项数值'): number {
+  return boundedNumber(value, field, min, max);
 }
 
 export function pick<const T extends string>(value: unknown, choices: readonly T[]): T {

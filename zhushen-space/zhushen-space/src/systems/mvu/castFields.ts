@@ -43,11 +43,7 @@ export function line(value: unknown, key: string, max = 2048, empty = false): st
   key + '须为安全单行文本，最多 ' + max + ' 字符');
   return value.trim();
 }
-export function numeric(value: unknown, key: string, min: number, max: number): number {
-  check(typeof value === 'number' && Number.isSafeInteger(value) && value >= min && value <= max,
-    key + '应为 ' + min + ' 至 ' + max + ' 的整数');
-  return value;
-}
+export { boundedNumber as numeric } from './limits';
 export function bool(value: unknown, key: string) {
   check(typeof value === 'boolean', key + '须为布尔值');
   return value;

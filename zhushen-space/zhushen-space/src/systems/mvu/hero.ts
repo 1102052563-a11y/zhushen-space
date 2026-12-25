@@ -4,9 +4,7 @@ import { useGame } from '../../store/gameStore';
 import { useMisc } from '../../store/miscStore';
 import { isLockedKey, lkPlayerAttr, lkPlayerField } from '../../store/lockStore';
 import { attrCapForTier, realmFromLevel } from '../derivedStats';
-import { ATTR_GROWTH_RE } from '../stateApply';
-import { applyRepute, defaultRepute, DIM_LABEL, normVisibility, REPUTE_DIMS } from '../reputation';
-import { isHomeWorld } from '../worldScope';
+import { defaultRepute, DIM_LABEL, REPUTE_DIMS } from '../reputation';
 import { playerBioStrength } from '../playerVitals';
 import { availablePP } from '../skillTree';
 import { additions, check, diff, line, number, same, type Data } from './heroFields';
@@ -62,26 +60,14 @@ export function buildHero() {
     '      - 力量、敏捷、体质、智力、魅力、幸运为永久基础值。仅按本轮主角明确的永久成长或损失修改对应未锁定维度，非负整数，不能超过阶位上限。',
     '      - 装备、技能、天赋、形态、药效与团队加成不得写入基础属性。普通限时增益用 /限时状态/- 的属性加成填写六维增量（如体质 2），到期由前端还原。点数分配由玩家操作，绝不重复发点。',
     '  世界声誉:', '    type: object', '    check:',
-    '      - 仅任务世界可变。官方评价、民间口碑、暗域地位、业界声望为 0 至 5 的整数。最多改三个维度，每次一档，须同时填写传播方式（目击、证据或传闻），无人知晓不变。',
+    '      - 仅任务世界可变。官方评价、民间口碑、暗域地位、业界声望为 0 至 5 的整数。按实际影响写最终档位，通常每次一档，并说明传播方式（目击、证据或传闻），无人知晓不变。',
     '  经历:', '    type: array', '    check:', '      - 历史经历只读。仅记下本轮重要的个人经历，不重复旧事。',
     '      - 向 /经历/- 插入含时间、地点、描述的对象，描述必填。时间及地点省略时使用当前值。',
   ].join('\n');
   return { data, rules };
 }
 
-function growth(narrative: string, name: string, increase: boolean) {
-  const player = usePlayer.getState().profile.name;
-  return narrative.split(/[。！？”\n]/).some(line => {
-    if (!(line.includes(name) || /六维|全属性|全部属性/.test(line))) return false;
-    if (/暂时|临时|限时|加成|持续\s*\d+|预计|尚未|即将|下次|有望|可能|如果|并未|没有提升|未能/.test(line)) return false;
-    if (/变身|形态|[%％]/.test(line) && !/永久/.test(line)) return false;
-    if (/装备|穿戴|佩戴|天赋|技能|药效|宠物|队友|召唤物/.test(line) && !/永久|基础/.test(line)) return false;
-    if (/敌人|队友|对方|宠物|召唤物/.test(line) && !line.includes('你') && !(player && line.includes(player))) return false;
-    return increase ? ATTR_GROWTH_RE.test(line) || /永久.{0,8}[+＋]\s*\d/.test(line) :
-      /下降|损失|降低|削减|丧失|减少|扣除|衰退|[-－]\s*\d/.test(line);
-  });
-}
-export function planHero(before: Data, after: Data, narrative: string, level: number) {
+export function planHero(before: Data, after: Data, _narrative: string, level: number) {
   const p = usePlayer.getState().profile;
   const patch: Partial<PlayerProfile> = {};
   const changedFields: (keyof PlayerProfile)[] = [];
@@ -111,22 +97,17 @@ export function planHero(before: Data, after: Data, narrative: string, level: nu
     check(Object.hasOwn(dimensions, k), '属性上限与锁定只读');
     const field = dimensions[k as keyof typeof dimensions];
     check(!isLockedKey(lkPlayerAttr(field)), k + '已锁定');
-    const n = number(value, k, 0, cap);
-    check(growth(narrative, k, n > p.attrs[field]), k + '缺少本轮永久变化依据');
-    attrs[field] = n;
+    attrs[field] = number(value, '主角 · ' + k, 0, cap);
   }
   const { 传播方式, ...repute } = diff(before.世界声誉, after.世界声誉);
+  if (传播方式 !== undefined) line(传播方式, '声誉传播方式');
   if (Object.keys(repute).length) {
-    const world = useMisc.getState().worldName;
-    check(world && !isHomeWorld(world), '当前不在任务世界');
-    const rep = p.repute ?? defaultRepute();
-    const changes = REPUTE_DIMS.filter(k => Object.hasOwn(repute, DIM_LABEL[k])).map(dim => ({
-      dim, delta: number(repute[DIM_LABEL[dim]], '声誉', 0, 5) - rep[dim],
-    }));
-    const visibility = normVisibility(line(传播方式, '声誉传播方式', true));
-    const result = applyRepute(rep, changes, { visibility, collapse: /背叛|揭穿|通敌|叛国|恶行败露/.test(narrative) });
-    check(changes.every(({dim, delta}) => result.next[dim] === rep[dim] + delta), '声誉调整超限或缺乏公开依据');
-    patch.repute = result.next;
+    const rep = { ...(p.repute ?? defaultRepute()) };
+    for (const dim of REPUTE_DIMS) {
+      const key = DIM_LABEL[dim];
+      if (Object.hasOwn(repute, key)) rep[dim] = number(repute[key], '世界声誉 · ' + key, 0, 5);
+    }
+    patch.repute = rep;
   }
   check(same(before.主角经历, after.主角经历), '历史经历只读');
   const descriptions = new Set((p.deedLog ?? []).map(d => d.description));

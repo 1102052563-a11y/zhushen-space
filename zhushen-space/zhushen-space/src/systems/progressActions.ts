@@ -6,6 +6,8 @@ import { isMvuMode } from '../store/variableMode';
 import { isMvuStoryRefusal, storyRefusalReason } from './mvu/refusal';
 import { retrySelection } from './mvu/moduleRetry';
 import { rerollMvuUpdate } from './mvu/request';
+import { mvuGuardMode } from './mvu/guardMode';
+import type { MvuIssue } from './mvu/settlementGroups';
 import { StateTransactionError } from './stateTransaction';
 import type { MvuReroll } from './mvu/narrative';
 import { captureBackground } from './backgroundTasks';
@@ -117,7 +119,7 @@ export function createProgressActions(ctx: Session) {
       if (!current() || busy()) return;
       const matched = anchor?.id === id && anchor.turn === turn ? anchor : undefined;
       const action = previewLocalRepair({ row, input: matched?.input ?? input?.content ?? '', turn,
-        anchor: matched?.mvuBefore });
+        anchor: matched?.mvuBefore, strict: mvuGuardMode() === 'manual' });
       setConfirmAction({
         title: '修复并重新应用 MVU',
         desc: '仅对本楼原始回复进行本地校验，保留正文、选项、配图和原代码。' +
@@ -140,6 +142,69 @@ export function createProgressActions(ctx: Session) {
         },
       });
     }).catch(report);
+  }
+
+  type MvuEditResult = { ok: true } | { ok: false; message: string; issues?: MvuIssue[] };
+
+  /** 人工修正：先严格验证修改后的代码，通过后显示待写预览，再由确认框一次性应用。 */
+  async function applyEditedMvu(id: number, code: string): Promise<MvuEditResult> {
+    if (!code.trim()) return { ok: false, message: 'MVU 代码不能为空。' };
+    if (busy() || !isMvuMode() || turns.snapshot().unfinished)
+      return { ok: false, message: '请等当前操作完成后再人工修正 MVU。' };
+    const row = messagesRef.current.at(-1);
+    if (!row?.mvu?.pending || row.id !== id || !ctx.updateFloor)
+      return { ok: false, message: '只能人工修正最新一条尚未应用的 MVU 回复。' };
+    const input = lastRow(messagesRef.current, m => m.role === 'user');
+    const turn = turnCountRef.current;
+    if (!input && (turn !== 1 || ctx.paged()))
+      return { ok: false, message: '未找到本轮玩家输入，请先展开历史。' };
+    if (isMvuStoryRefusal(row.content)) return { ok: false, message: storyRefusalReason };
+    const matches = target();
+    const current = () => matches() && isMvuMode() && !turns.snapshot().unfinished && !turns.isSettling();
+    const anchor = replayAnchor.current;
+    if (anchor?.id === id && anchor.displayed !== row.content)
+      return { ok: false, message: '最新正文已编辑，不能应用旧更新。' };
+    let previewLocalRepair: typeof import('./mvu/localRepair').previewLocalRepair;
+    let MvuEditError: typeof import('./mvu/localRepair').MvuEditError;
+    try {
+      ({ previewLocalRepair, MvuEditError } = await import('./mvu/localRepair'));
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : '本地校验模块加载失败。' };
+    }
+    if (!current() || busy()) return { ok: false, message: changed };
+    const matched = anchor?.id === id && anchor.turn === turn ? anchor : undefined;
+    let action: ReturnType<typeof previewLocalRepair>;
+    try {
+      action = previewLocalRepair({ row, input: matched?.input ?? input?.content ?? '', turn,
+        anchor: matched?.mvuBefore, code, strict: mvuGuardMode() === 'manual' });
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : '修改后的代码仍未通过校验。',
+        issues: error instanceof MvuEditError ? error.issues : undefined };
+    }
+    const report = (error: unknown) => {
+      if (current()) setGenError('MVU 人工修正未完成。' + (error instanceof Error ? error.message : '请检查修改后的代码。'));
+    };
+    setConfirmAction({
+      title: '应用人工修正的 MVU',
+      desc: '已按人工修改后的代码重新校验；原始回复仍保留。确认后更新当前进度，不增加回合，也不再请求模型。',
+      preview: action.preview,
+      run() {
+        void turns.run('profiles', async () => {
+          if (!current() || !await saves.beforeChange() || !current()) throw Error(changed);
+          const live = messagesRef.current.at(-1);
+          if (!live || !ctx.updateFloor) throw Error(changed);
+          const { book, record } = action.commit(live);
+          state.eventBookRef.current = book;
+          if (anchor?.id === id && anchor.mvu) anchor.mvu.pending = undefined;
+          ctx.updateFloor(id, rows => rows.map(m => m.id === id && m.mvu?.pending === live.mvu?.pending
+            && m.mvu?.code === live.mvu?.code ? { ...m, mvu: record } : m));
+          setConfirmAction(null);
+          useMvuRollFailure.setState({ failure: undefined, fill: undefined });
+          setGenError('');
+        }).catch(report);
+      },
+    });
+    return { ok: true };
   }
 
   function completeMvuProfiles(id: number, npcId?: string) {
@@ -290,5 +355,5 @@ export function createProgressActions(ctx: Session) {
     });
   }
 
-  return { setConfirmAction, runSaveAction, rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, completeMvuProfiles };
+  return { setConfirmAction, runSaveAction, rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu, completeMvuProfiles };
 }

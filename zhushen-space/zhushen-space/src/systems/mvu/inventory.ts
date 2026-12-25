@@ -1,5 +1,6 @@
 import { loadoutDetailRules } from './loadoutDetails';
 import * as z from 'zod/mini';
+import { boundedNumber, mvuNumericInput } from './limits';
 import { itemEffectWithBonus } from '../loadoutItemDetails';
 import { useGemSets } from '../../store/gemSetStore';
 import { ITEM_GRADES, isResourcePseudoItem, isStackableCat, socketsOf, useItems, type InventoryItem } from '../../store/itemStore';
@@ -9,7 +10,7 @@ import { isEquippableCategory, normalizeEquipSlot } from '../equipSlots';
 import { itemCreate, itemConsume } from '../ledger/itemCore';
 import { MvuValidationError } from './validation';
 import { castFieldLabel, fieldIssues } from './castFields';
-import { isBrokenDurability, itemRemoval, resolveDose, validateDurability, type Removal } from './itemLifecycle';
+import { isBrokenDurability, itemRemoval, type Removal } from './itemLifecycle';
 
 type Data = Record<string, unknown>;
 type Row = { id: string; name: string };
@@ -46,9 +47,9 @@ function record(value: unknown, keys?: string[]): Data {
     }), '不允许增删已有字段或写入非法字段');
   return value as Data;
 }
-function additions(value: unknown, limit: number): Data[] {
+function additions(value: unknown, limit = Infinity): Data[] {
   check(Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype && value.length <= limit &&
-    Reflect.ownKeys(value).length === value.length + 1, '新条目列表无效或超出数量');
+    Reflect.ownKeys(value).length === value.length + 1, '新条目列表结构无效或初始队列非空');
   return Array.from({ length: value.length }, (_, i) => {
     const d = Object.getOwnPropertyDescriptor(value, i);
     check(d?.enumerable && 'value' in d, '新条目列表存在空缺');
@@ -147,27 +148,41 @@ function itemView(it: InventoryItem) {
 const line = (max: number) => z.string().check(z.maxLength(max), z.refine(v =>
   v.trim() === v && !!v && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029<>{}\\="]|[A-Za-z_]\w*\s*\(/u.test(v)));
 const optional = (n: number) => z.optional(line(n));
-const durability = line(40).check(z.refine(v => {
-  const m = /^(\d{1,7})\s*\/\s*(\d{1,7})$/.exec(v);
-  return !!m && +m[2] > 0 && +m[1] <= +m[2];
+const durability = z.pipe(line(64).check(z.regex(/^[^/／]+[/／][^/／]+$/)), z.transform((value: string) => {
+  const [current, upper] = value.split(/[/／]/);
+  const max = boundedNumber(upper, '耐久上限', 1, 9999999);
+  return boundedNumber(current, '耐久', 0, max) + '/' + max;
 }));
 
-const tags = z.array(line(64)).check(z.maxLength(64));
-const count = z.number().check(z.int(), z.minimum(0));
+const tags = z.array(line(64));
+const numericInput = z.union([z.number(), z.string()]).check(z.refine(value => mvuNumericInput(value) !== undefined));
+export function numericField(name: string, min = 0, max = Number.MAX_SAFE_INTEGER, integer = true) {
+  return z.pipe(numericInput, z.transform((value: string | number) => boundedNumber(value, name, min, max, integer)));
+}
+const count = numericField('物品数量');
+const storedCount = z.number().check(z.int(), z.minimum(0));
 
 // 只投影原生面板可识别的数值词条。脚本、资源条绑定和其他扩展值只保留在 _数值，不能由模型改写。
 const itemNumbers = {
-  grade: z.optional(count.check(z.minimum(1), z.maximum(ITEM_GRADES.length))),
-  rarityTier: optional(64), statLines: z.optional(z.array(line(512)).check(z.maxLength(128))),
+  grade: z.optional(storedCount.check(z.minimum(1), z.maximum(ITEM_GRADES.length))),
+  rarityTier: optional(64), statLines: z.optional(z.array(line(512))),
 };
 const skillNumbers = {
-  grade: z.optional(count.check(z.minimum(1), z.maximum(4))), rarityTier: optional(64), element: optional(64),
+  grade: z.optional(storedCount.check(z.minimum(1), z.maximum(4))), rarityTier: optional(64), element: optional(64),
   activeProfile: optional(128), cooldownProfile: optional(128), targetMode: optional(128), targetScope: optional(128),
-  maxTargets: z.optional(count.check(z.minimum(1))), mpCostMultiplier: z.optional(z.number().check(z.minimum(0))),
-  summonProfile: z.optional(z.strictObject({ count: count.check(z.minimum(1)) })),
+  maxTargets: z.optional(storedCount.check(z.minimum(1))), mpCostMultiplier: z.optional(z.number().check(z.minimum(0))),
+  summonProfile: z.optional(z.strictObject({ count: storedCount.check(z.minimum(1)) })),
 };
-export const itemNumeric = z.strictObject(itemNumbers);
-export const skillNumeric = z.strictObject(skillNumbers);
+// 投影已有数据时不触发修正，只有模型写入的字段才按边界规范化。
+export const itemNumeric = z.strictObject({
+  ...itemNumbers, grade: z.optional(numericField('物品数值品级', 1, ITEM_GRADES.length)),
+});
+export const skillNumeric = z.strictObject({
+  ...skillNumbers, grade: z.optional(numericField('技能数值品级', 1, 4)),
+  maxTargets: z.optional(numericField('技能目标数', 1, 20)),
+  mpCostMultiplier: z.optional(numericField('技能消耗倍率', 0, Number.MAX_SAFE_INTEGER, false)),
+  summonProfile: z.optional(z.strictObject({ count: numericField('技能召唤数', 1, 12) })),
+});
 
 export function numericView(value: Data | undefined, kind: 'item' | 'skill'): Data {
   const view: Data = {};
@@ -186,10 +201,6 @@ export function itemNumericPatch(value: unknown, previous?: Data) {
   if (value === undefined) return;
   const parsed = itemNumeric.safeParse(value);
   check(parsed.success, '物品数值只接受 grade、rarityTier 和 statLines');
-  const old = numericView(previous, 'item');
-  check(Object.keys(old).every(k => Object.hasOwn(parsed.data, k)), '不能删除物品数值');
-  check((old.grade == null || old.grade === parsed.data.grade) &&
-    (old.rarityTier == null || old.rarityTier === parsed.data.rarityTier), '物品已有数值品级不可改变');
   return { ...previous, ...parsed.data };
 }
 
@@ -197,7 +208,7 @@ const itemFields = {
   效果: optional(4096), 主动效果: optional(4096), 持续时长: optional(128), 条件加成: z.optional(z.boolean()),
   耐久: z.optional(durability), 攻防: z.optional(line(256).check(z.regex(/\d/))), 词缀: optional(4096),
   需求: optional(512), 外观: optional(2048), 产地: optional(256), 细分类型: optional(128),
-  简介: optional(2048), 评分: optional(128), 杀敌数: z.optional(line(24).check(z.regex(/^\d+$/))),
+  简介: optional(2048), 评分: optional(128), 杀敌数: z.optional(z.pipe(numericField('杀敌数'), z.transform((value: number) => String(value)))),
   标签: z.optional(tags), 备注: optional(2048), 获得途径: optional(512), 品级: z.optional(z.enum(ITEM_GRADES)),
   数值: z.optional(itemNumeric),
 };
@@ -206,32 +217,32 @@ const gemFields = {
 };
 const ordinaryAdd = z.strictObject({
   ...itemFields, ...gemFields, 名称: line(64), 类型: z.enum(ordinaryTypes), 属性加成: optional(512),
-  数量: count.check(z.minimum(1), z.maximum(9999)), 效果: z.union([z.literal(''), line(4096)]),
+  数量: numericField('物品初始数量', 1, 9999), 效果: z.union([z.literal(''), line(4096)]),
 });
 const ordinaryEdit = z.strictObject({
   ...itemFields, ...gemFields, 名称: optional(64), 类型: z.optional(z.enum(ordinaryTypes)), 数量: z.optional(count),
 });
 type ItemFields = Omit<z.infer<typeof ordinaryEdit>, '类型'> & { 类型?: InventoryItem['category']; 属性加成?: string };
 
-function itemPatch(p: ItemFields, source?: InventoryItem, narrative = '', removal?: Removal): Partial<InventoryItem> {
+function itemPatch(p: ItemFields, source?: InventoryItem, removal?: Removal): Partial<InventoryItem> {
   if (source) {
     check(!source.locked, '已锁定物品只读');
-    if (p.耐久) validateDurability(source, p.耐久, narrative);
-    check(!p.品级 || !source.gradeDesc?.trim(), '已有品级只能由强化等系统改变');
-    check(!p.评分 || !source.score?.trim(), '已有评分不可更改');
-    if (p.名称 || p.类型) check(!source.equipped && narrative.includes(source.name) &&
-      (!p.名称 || narrative.includes(p.名称)) && /更名|改名|命名|重铸|改造|转化|蜕变|重新鉴定/.test(narrative), '更名或改变分类需要正文明确依据且已卸下');
-    if (p.需求) check(!source.equipped && /需求|要求|重铸|改造|转化|蜕变/.test(narrative), '修改需求需要明确依据且已卸下');
-    if (p.杀敌数) check(Number(p.杀敌数) >= (parseInt(source.killCount || '0', 10) || 0), '杀敌数不能减少');
+    if (p.耐久 && source.durability) {
+      const original = /^\d{1,7}\s*[/／]\s*(\d{1,7})$/.exec(source.durability.trim());
+      if (original && Number(original[1]) > 0) {
+        const [current, upper] = p.耐久.split('/');
+        const limit = Number(original[1]);
+        const max = boundedNumber(upper, '既有物品耐久上限', limit, limit);
+        p.耐久 = boundedNumber(current, '耐久', 0, max) + '/' + max;
+      }
+    }
     if (p.数量 != null) {
-      check(!source.equipped || !!removal, '已装备物品不能直接扣减');
-      check(p.数量 <= source.quantity || isStackableCat(source.category), '不可堆叠物品不能增加数量');
+      if (!isStackableCat(source.category)) p.数量 = boundedNumber(p.数量, '不可堆叠物品数量', 0, source.quantity);
       if (removal === 'transferred') check(Object.keys(p).length === 1, '成交不能同时改写物品详情');
       if (p.数量 === 0) check(Object.keys(p).every(k => k === '数量' ||
-        (k === '耐久' && removal === 'broken' && isBrokenDurability(p.耐久))), '用尽的物品不能同时改写详情');
+        (k === '耐久' && isBrokenDurability(p.耐久))), '用尽的物品不能同时改写详情');
     }
   }
-  if (p.杀敌数) check(Number.isSafeInteger(Number(p.杀敌数)), '杀敌数越界');
   if (p.宝石属性 || p.宝石部位 || p.宝石套装) check((p.类型 ?? source?.category) === '宝石', '只有宝石能填写宝石信息');
   if (p.宝石套装) check(useGemSets.getState().sets.some(s => s.key === p.宝石套装), '宝石套装不存在');
   const effect = p.属性加成 ? itemEffectWithBonus(p.效果 ?? '', p.属性加成, p.词缀, p.攻防) : p.效果;
@@ -293,24 +304,23 @@ export function buildInventory(input = ''): { data: Data; rules: string } {
     '    check:',
     '      - 按编号扣减实际服用的药剂、用掉的材料等。消耗 1 份对 /物品/编号/数量 用 delta -1，用尽 replace 为 0，不移除键。数量是非负整数，不超库存。只有可堆叠物品能增量。',
     '      - 仅计划、报价、展示、试用未消耗时不扣。成交物品按交易规则记一次，不能又卖又耗。整件移除不得改写详情或绕过锁定字段。',
-    '      - 物品和装备共用详情字段 ' + itemLabels + '。已有品级和评分只读，空缺才补。改变名称、分类或需求须有重铸、命名等明确依据且未穿戴。分类变更不能跨背包与装备。',
-    '      - 标签是字符串数组，条件加成是布尔值（true 表示发动才生效），其余详情用单行字符串。耐久写当前/上限，保留原上限，正文明确修复才能恢复耐久。攻防含数字，杀敌数写累计数字串。已锁定、已装备、锁定字段和所有下划线字段只读，锁定物品不可改。',
-    '      - 数值为对象，可补 grade（1 到 15 的整数）和 rarityTier（品阶字符串），可更新 statLines（属性词条字符串数组）。未出现的键用 insert，已有键用 replace，保留其他键。禁止删除数值、修改已有品级。',
+    '      - 物品和装备共用详情字段 ' + itemLabels + '。按实际变化更新名称、品级、评分、分类和需求，分类变更不能跨背包与装备。',
+    '      - 标签是字符串数组，条件加成是布尔值（true 表示发动才生效），其余详情用单行字符串。耐久写当前/上限，沿用原上限，当前值为 0 至上限的整数。攻防含数字，杀敌数写累计数字串。已锁定、已装备、锁定字段和所有下划线字段只读，锁定物品不可改。',
+    '      - 数值为对象，可更新 grade（1 到 15 的整数）和 rarityTier（品阶字符串），可更新 statLines（属性词条字符串数组）。未出现的键用 insert，已有键用 replace，保留其他键。只改本轮发生变化的数值。',
     '      - 强化、觉醒、进阶、工艺、套装、镶嵌和底层配置由游戏系统维护。宝石可填宝石部位（武器、防具、饰品、通用）、宝石属性、宝石套装（已存在的套装键）。',
     '      - ' + loadoutDetailRules('item').replaceAll('\n', '\n      - '),
-    '      - 实际收到时 insert /物品/-，每轮最多 8 种。必填名称、类型、数量（1 至 9999 的整数）、效果。类型限' + ordinaryTypes.join('、') + '。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。装备另走 /装备/-，这里不写货币、点数或已有同名物品。',
+    '      - 实际收到时 insert /物品/-。必填名称、类型、数量（1 至 9999 的整数）、效果。类型限' + ordinaryTypes.join('、') + '。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。装备另走 /装备/-，这里不写货币、点数或已有同名物品。',
   ].join('\n');
   return { data, rules };
 }
 
 export function planInventory(before: Data, after: Data, narrative = '', soldIds: ReadonlySet<string> = new Set(),
-  input = ''): () => void {
+  _input = ''): () => void {
   record(before, roots);
   record(after, roots);
   additions(before.新增物品, 0);
   const items = useItems.getState().items;
   const names = new Set(items.map(it => itemKey(it.name)));
-  let consumptionEvidence: string | undefined;
   const edits = changes(ordinaryRows(), itemView, before.背包, after.背包).map(({ source, patch }) => {
     check(!source.equipped, '已装备物品只读');
     const parsed = ordinaryEdit.safeParse(patch);
@@ -318,11 +328,11 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     if (parsed.data.名称) reserveName(parsed.data.名称, names);
     const quantity = parsed.data.数量;
     const removal = quantity != null && quantity < source.quantity
-      ? itemRemoval(source, quantity, consumptionEvidence ??= resolveDose(narrative, input, items), soldIds.has(source.id), false)
+      ? itemRemoval(source, quantity, narrative, soldIds.has(source.id))
       : undefined;
-    return { source, patch: itemPatch(parsed.data, source, narrative, removal), removal };
+    return { source, patch: itemPatch(parsed.data, source, removal), removal };
   });
-  const added: NewItem[] = additions(after.新增物品, 8).map((row, index) => {
+  const added: NewItem[] = additions(after.新增物品).map((row, index) => {
     const result = ordinaryAdd.safeParse(row);
     if (!result.success) check(false, '物品第' + (index + 1) + '件，' + fieldIssues(row, result.error.issues, '物品'));
     const p = result.data;

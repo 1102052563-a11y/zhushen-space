@@ -22,10 +22,7 @@ export function line(value: unknown, field: string, required = false) {
     !/[\p{Cc}\u2028\u2029<>]/u.test(value), field + '应为单行文本');
   return value;
 }
-export function number(value: unknown, field: string, lower = 0, upper = Number.MAX_SAFE_INTEGER) {
-  check(typeof value === 'number' && Number.isSafeInteger(value) && value >= lower && value <= upper, field + '超出范围或不是整数');
-  return value;
-}
+export { boundedNumber as number } from './limits';
 export function additions(value: unknown, fields: string[]) {
   check(Array.isArray(value), '新条目列表须为数组');
   return value.map(v => {

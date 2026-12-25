@@ -64,7 +64,7 @@ function outputFormat(data: Data): string {
     'JSONPatch 是按执行顺序排列的严格 JSON 数组。每条只允许一种结构，insert、replace、delta 仅有 op、path、value 三键，remove 仅有 op、path，move 仅有 op、from、to。不加多余键、注释、重复字段或尾逗号。',
     '只写当前变量表允许的差异。路径按 JSON Pointer 以 / 分段，键名中的 ~ 转为 ~0，/ 转为 ~1。父路径必须存在，以下划线开头、已锁定和注明只读的字段一律不提交。',
     'replace 修改已有值，delta 对已有数字加有符号的数值，insert 插入一项，表名后接 /- 表示提交一条完整记录，编号由系统分配。remove 删除已有项，move 从 from 移到 to，仅在对应规则允许时使用。',
-    '遵守快照字段类型。数字字段用 JSON 数字，布尔值用 true 或 false，文本用单行字符串。示例只示范结构，不照抄人物、数值或路径。',
+    '遵守快照字段类型。按人物、物品和资源各自的范围给出最终值，越界会按实际上下限修正，delta 填有符号的变化量。数字字段用 JSON 数字，布尔值用 true 或 false，文本用单行字符串。示例只示范结构，不照抄人物、数值或路径。',
   ];
   if (full) {
     rules.push(
@@ -327,7 +327,13 @@ function operation(data: Data, item: z.infer<typeof patchSchema>[number]) {
 }
 
 export type VerifiedPatch = { operations: z.infer<typeof patchSchema>; indices?: number[] };
-export type PatchContext = { strict?: boolean; separate?: boolean; preview?: (patch: VerifiedPatch) => void };
+export type PatchContext = {
+  strict?: boolean;
+  /** 自动放行：校验无法自动修正时跳过出错部分，不把整批更新挂起。 */
+  lenient?: boolean;
+  separate?: boolean;
+  preview?: (patch: VerifiedPatch) => void;
+};
 
 /** 补录和局部数据仍遵守严格协议。正式回合允许恢复确定的标签差异，独立模块仍须整组通过。 */
 export function parseMvuReply(text: string, data: Data,

@@ -64,6 +64,12 @@ export interface MvuBreakOptions {
   randomHeader: boolean;
 }
 
+/** MVU 本地校验策略：lenient 不因本地校验拦住整轮；manual 保留拦截并人工修正。 */
+export type MvuGuardMode = 'lenient' | 'manual';
+export function readMvuGuardMode(value: unknown): MvuGuardMode {
+  return value === 'manual' ? 'manual' : 'lenient';
+}
+
 function readMvuBreak(value?: Partial<MvuBreakOptions> | null): MvuBreakOptions {
   const strategy = value?.strategy;
   return {
@@ -407,6 +413,7 @@ interface SettingsState {
   mvuApi: ApiConfig;
   mvuBreak: MvuBreakOptions;
   mvuContext: MvuContextOptions;
+  mvuGuardMode: MvuGuardMode; // 自动放行或保留拦截后人工修正
   mvuUseSharedApi: boolean;  // 包括正文路由。关闭时使用 MVU 自己的路由或单独配置。
   mvuSeparate: boolean;      // 正文之后单独请求变量。默认同一次生成，避免额外调用。
   textStream: boolean;
@@ -476,6 +483,7 @@ interface SettingsState {
   setMvuApi: (patch: Partial<ApiConfig>) => void;
   setMvuBreak: (patch: Partial<MvuBreakOptions>) => void;
   setMvuContext: (patch: Partial<MvuContextOptions>) => void;
+  setMvuGuardMode: (mode: MvuGuardMode) => void;
   setMvuUseSharedApi: (v: boolean) => void;
   setMvuSeparate: (v: boolean) => void;
   setTextStream: (v: boolean) => void;
@@ -925,9 +933,10 @@ export const useSettings = create<SettingsState>()(
       textApi: { ...DEFAULT_API },
       textUseSharedApi: true,
       mvuApi: { ...DEFAULT_API },
-      mvuBreak: readMvuBreak(),
-      mvuContext: readMvuContext(),
-      mvuUseSharedApi: true,
+  mvuBreak: readMvuBreak(),
+  mvuContext: readMvuContext(),
+  mvuGuardMode: 'lenient',
+  mvuUseSharedApi: true,
       mvuSeparate: false,
       textStream: true,
       smartEvolution: true,
@@ -1170,6 +1179,7 @@ export const useSettings = create<SettingsState>()(
       setMvuApi: (patch) => set(s => ({ mvuApi: { ...s.mvuApi, ...patch } })),
       setMvuBreak: patch => set(s => ({ mvuBreak: readMvuBreak({ ...s.mvuBreak, ...patch }) })),
       setMvuContext: patch => set(s => ({ mvuContext: readMvuContext({ ...s.mvuContext, ...patch }) })),
+      setMvuGuardMode: mvuGuardMode => set({ mvuGuardMode }),
       setMvuUseSharedApi: mvuUseSharedApi => set({ mvuUseSharedApi }),
       setMvuSeparate: mvuSeparate => set({ mvuSeparate }),
       setTextStream: (v) => set({ textStream: v }),
@@ -1456,6 +1466,7 @@ export const useSettings = create<SettingsState>()(
         ...settingsFromStorage(persisted),
         mvuBreak: readMvuBreak(persisted?.mvuBreak ?? current.mvuBreak),
         mvuContext: readMvuContext(persisted?.mvuContext ?? current.mvuContext),
+        mvuGuardMode: readMvuGuardMode(persisted?.mvuGuardMode ?? current.mvuGuardMode),
         smartEvolution: persisted?.smartEvolution !== false,
         evolutionCallLimit: evolutionLimit(persisted?.evolutionCallLimit),
         narrativePromptMode: readPromptMode(persisted?.narrativePromptMode),

@@ -576,7 +576,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     expandAt(id, () => { void manualStoryImagesForMsg(id, action); }),
     [expandAt, manualStoryImagesForMsg]);
   const { setConfirmAction, runSaveAction,
-    rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, completeMvuProfiles } = createProgressActions({
+    rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu, completeMvuProfiles } = createProgressActions({
     state: narrativeState, turns, saves, messagesRef, setGenError, stopAutoAdvance, showConfirmation, updateFloor,
     ready: () => chatHydrated.current && !expanding && !dirtyTail && !tailSending,
     paged: () => !!pageRef.current, ensureFull,
@@ -586,6 +586,9 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const repairAction = useRef(repairMvu);
   useLayoutEffect(() => { repairAction.current = repairMvu; }, [repairMvu]);
   const repairMvuCb = useCallback((id: number) => repairAction.current(id), []);
+  const editAction = useRef(applyEditedMvu);
+  useLayoutEffect(() => { editAction.current = applyEditedMvu; }, [applyEditedMvu]);
+  const applyEditedMvuCb = useCallback((...args: Parameters<typeof applyEditedMvu>) => editAction.current(...args), []);
   const fillAction = useRef(completeMvuProfiles);
   useLayoutEffect(() => { fillAction.current = completeMvuProfiles; }, [completeMvuProfiles]);
   const fillMvuCb = useCallback((...args: Parameters<typeof completeMvuProfiles>) => fillAction.current(...args), []);
@@ -797,6 +800,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
                   reading, thinkDisplay, ttsDlgOpts, onToggleChoices: toggleChoicesCb,
                   canUndoMvu, mvuBlockReason, onReRollMvu: mvuBlocked ? undefined : reRollMvuCb,
                   onRepairMvu: mvuBlocked ? undefined : repairMvuCb,
+                  onApplyEditedMvu: mvuBlocked ? undefined : applyEditedMvuCb,
                   onFillMvuProfiles: mvuBlocked ? undefined : fillMvuCb,
                   onStartEdit: tailSending || dirtyTail || (chatPage && editingMsgId != null) ? undefined : startEditCb,
                   onSaveEdit: saveMessageEdit, onCancelEdit: cancelEditCb, onRegenImage: regenImageCb,

@@ -7,6 +7,7 @@ import ApiQuickPick from './ApiQuickPick';
 import ApiRoutePicker from './ApiRoutePicker';
 import MvuBreakSettings from './MvuBreakSettings';
 import MvuContextSettings from './MvuContextSettings';
+import MvuGuardSettings from './MvuGuardSettings';
 import VariableModeSettings, { type VariableModeSettingsProps } from './VariableModeSettings';
 
 function MvuEndpoint() {
@@ -122,6 +123,7 @@ export default function MvuSettings(props: VariableModeSettingsProps) {
   const ready = first.baseUrl.trim() && first.apiKey.trim() && first.modelId.trim();
   return <>
     <VariableModeSettings {...props}/>
+    <MvuGuardSettings disabled={props.busy || !singlePlayer}/>
     <MvuContextSettings disabled={props.busy || !singlePlayer} forNewGame={props.forNewGame} />
     <fieldset className="pref-card pref-variable-mode pref-mvu-api" disabled={props.busy || !singlePlayer}>
       <h3>MVU API 接口</h3>

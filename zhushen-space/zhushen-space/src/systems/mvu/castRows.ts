@@ -9,7 +9,8 @@ import { useNpc, type NpcOwnedItem, type NpcRecord } from '../../store/npcStore'
 import { usePlayer, type StatusEffect, type PlayerAttrs } from '../../store/playerStore';
 import { normalizeEquipSlot, slotAcceptsCategory } from '../equipSlots';
 import { parseDurationMinutes, parseDurationTurns, parseGameMinutes } from '../gameClock';
-import { narratedMaxTurns } from '../statusCommands';
+import { loadoutRanks } from './castLoadout';
+import { mvuNumericInput } from './limits';
 import { itemEffectWithBonus } from '../loadoutItemDetails';
 import { quantifyEquipment, quantifySkill, quantifyTalent, refreshEquipment, refreshSkill, refreshTalent } from './abilityNumbers';
 import { abilityBasis, withNpcLoadoutNumbers } from './loadoutNumbers';
@@ -148,10 +149,23 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
   const keys = [...Object.keys(itemText), '数量', '槽位', '标签', '宝石部位', '数值'];
   const api = useNpc.getState();
   function itemPatch(diff: Data, label: string, item?: NpcOwnedItem) {
-    const patch = textPatch<NpcOwnedItem>(diff, itemText, ['类型', '品级']);
-    if (patch.category) check(npcItemTypes.some(c => c === patch.category),
-      label + '物品类型未知「' + castFieldLabel(patch.category) + '」，可用类型为' + npcItemTypes.join('、'));
-    if ('数量' in diff) patch.quantity = numeric(diff.数量, '物品数量', item ? 0 : 1, 999999);
+    const normalized = loadoutRanks(normalizeNpcItem(diff), '物品');
+    for (const key of ['杀敌数', '评分']) {
+      if (mvuNumericInput(normalized[key]) !== undefined) normalized[key] = String(numeric(normalized[key], label + key));
+    }
+    const patch = textPatch<NpcOwnedItem>(normalized, itemText, ['类型', '品级']);
+    const durability = patch.durability?.split(/[/／]/);
+    if (durability?.length === 2 && durability.every(v => mvuNumericInput(v) !== undefined)) {
+      const limit = Number(item?.durability?.match(/^\d+\s*[/／]\s*(\d+)$/)?.[1]);
+      const max = limit > 0 ? numeric(durability[1], label + '耐久上限', limit, limit)
+        : numeric(durability[1], label + '耐久上限', 1, 9999999);
+      patch.durability = numeric(durability[0], label + '耐久', 0, max) + '/' + max;
+    }
+    if (patch.category && !npcItemTypes.some(c => c === patch.category)) {
+      patch.subType ||= patch.category;
+      patch.category = '凡物';
+    }
+    if ('数量' in diff) patch.quantity = numeric(diff.数量, label + '数量', item ? 0 : 1, 999999);
     if ('标签' in diff) patch.tags = tags(diff.标签);
     if ('数值' in diff) patch.numeric = itemNumericPatch(diff.数值, item?.numeric);
     if ('宝石部位' in diff) {
@@ -169,10 +183,10 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
     }
     // 沿用原物品指令的 NPC 专用开关。关闭时仍接收物品，留在角色的储存空间。
     if (!useSettings.getState().allowAutoEquipNpc) return;
-    check(slotAcceptsCategory(target, category) && !slots.has(target), '装备槽位无效、重复或类型不匹配');
+    if (!slotAcceptsCategory(target, category) || slots.has(target)) return;
     const locked = bag.some(it => it.equipped && normalizeEquipSlot(it.equipSlot, it.category) === target &&
       (it.locked || isLockedKey(lkItemField(it.id, 'equipped')) || isLockedKey(lkItemField(it.id, 'equipSlot'))));
-    check(!locked, '已有装备锁定了该槽位');
+    if (locked) return;
     slots.add(target);
     equip.push(() => {
       if (useSettings.getState().allowAutoEquipNpc) api.equipNpcItem(id, itemId, target);
@@ -187,12 +201,15 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
     if ('槽位' in diff) changed.push('equipped', 'equipSlot');
     check(changed.every(key => !isLockedKey(lkItemField(it.id, key))), '物品字段已锁定');
     if (patch.quantity === 0) {
-      check(!it.equipped && changed.length === 1, '消耗前先卸下装备且不能同时修改其他词条');
+      check(!useLocks.getState().locksWithPrefix(lkItemField(it.id, '')).length, '物品字段已锁定');
       write.push(() => api.consumeNpcItem(id, it.id, it.quantity));
       return;
     }
+    if (it.equipped && patch.category && !slotAcceptsCategory(it.equipSlot ?? '', patch.category)) {
+      check(!isLockedKey(lkItemField(it.id, 'equipped')) && !isLockedKey(lkItemField(it.id, 'equipSlot')), '物品槽位已锁定');
+      write.push(() => api.unequipNpcItem(id, it.id));
+    }
     if ('槽位' in diff) slot(it.id, patch.category ?? it.category, diff.槽位);
-    else if (it.equipped && patch.category) check(slotAcceptsCategory(it.equipSlot ?? '', patch.category), '物品类型与槽位不匹配');
     if (Object.keys(patch).length) write.push(() => api.updateNpcItem(id, it.id, patch));
   });
   let position = 0;
@@ -215,14 +232,11 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
   write.push(...equip);
 }
 
-function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data, change: Data, write: Write[], narrative: string) {
+function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data, change: Data, write: Write[]) {
   const id = n.id;
   function lost(diff: Data, name: string, field: '遗忘' | '移除', lockPrefix?: string) {
     if (!(field in diff)) return false;
-    check(diff[field] === true && Object.keys(diff).length === 1 &&
-      narrative.split(/[。！？\n]/).some(line => line.includes(n.name.split('|')[0]) && line.includes(name) &&
-        /遗忘|忘却|失去|剥夺|移除|废除|撤销/.test(line) && !/没有|不会|未曾|并未|假如|如果|将会|可能/.test(line)),
-    name + '须明确记载角色永久失去该项');
+    check(diff[field] === true, field + '必须为 true');
     if (lockPrefix) check(!useLocks.getState().locksWithPrefix(lockPrefix).length, name + '字段已锁定');
     return true;
   }
@@ -235,7 +249,7 @@ function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data
       write.push(() => api.removeSkill(id, s.id));
       return;
     }
-    const parsed = skillUpdate.safeParse(diff);
+    const parsed = skillUpdate.safeParse(loadoutRanks(diff, '技能'));
     if (!parsed.success) check(false, '技能字段无效（' + castFieldLabel(s.name) + '），' + fieldIssues(diff, parsed.error.issues));
     const patch = refreshSkill(s, skillPatch(parsed.data, s), abilityBasis(n));
     check(Object.keys(patch).every(key => !isLockedKey(lkCharSkill(id, s.name, key))) &&
@@ -244,7 +258,7 @@ function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data
   });
   additions(skills, change, '新增技能', (row, name) => {
     check(!useLocks.getState().locksWithPrefix(lkCharSkill(id, name, '')).length, castFieldLabel(name) + '技能字段已锁定');
-    const parsed = skillAdd.safeParse(row);
+    const parsed = skillAdd.safeParse(loadoutRanks(row, '技能'));
     if (!parsed.success) check(false, '技能字段无效（' + castFieldLabel(name) + '），' + fieldIssues(row, parsed.error.issues));
     check(!isQuestName(name) && !/^配方\s*[:：]/.test(name), '技能字段无效，名称不能是任务或配方');
     const p = parsed.data;
@@ -256,12 +270,11 @@ function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data
 
   const grades = ['D', 'C', 'B', 'A', 'S', 'SS', 'SSS'];
   function traitPatch(row: Data, src?: Talent) {
-    const patch = textPatch<Talent>(row, talentText, ['品级', '效果']);
+    const patch = textPatch<Talent>(loadoutRanks(row, '天赋'), talentText, ['品级', '效果']);
     if ('数值' in row) patch.numeric = talentNumeric(row.数值, src?.numeric);
     if (patch.rarity) {
       const rank = grades.indexOf(patch.rarity);
       check(rank >= 0 || patch.rarity === '负面', '天赋品级无效');
-      if (src) check(rank >= grades.indexOf(src.rarity), '天赋品级不可下降');
     }
     return patch;
   }
@@ -284,32 +297,32 @@ function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data
   });
 
   const pending: Omit<Title, 'addedAt'>[] = [];
+  let removed = 0;
   edits(titles, t => t.name, before, change, '称号', (t, diff) => {
     if (lost(diff, t.name, '移除')) {
+      removed++;
       write.push(() => api.removeTitle(id, t.name));
       return;
     }
     fields(diff, [...Object.keys(titleText), '已佩戴'], '称号', []);
-    pending.push({ ...t, ...textPatch<Title>(diff, titleText, ['品级']),
+    pending.push({ ...t, ...textPatch<Title>(loadoutRanks(diff, '称号'), titleText, ['品级']),
       equipped: '已佩戴' in diff ? bool(diff.已佩戴, '已佩戴') : t.equipped });
   });
-  let count = titles.length;
+  let count = titles.length - removed;
   additions(titles, change, '新增称号', (row, name) => {
     fields(row, ['名称', ...Object.keys(titleText), '已佩戴'], '新增称号', ['名称', '品级']);
-    const patch = textPatch<Title>(row, titleText, ['品级']);
+    const patch = textPatch<Title>(loadoutRanks(row, '称号'), titleText, ['品级']);
     check(++count <= 50, '称号库已满');
     pending.push({ name, ...patch, rarity: patch.rarity!, equipped: '已佩戴' in row && bool(row.已佩戴, '已佩戴') });
   });
-  check(pending.filter(t => t.equipped && !titles.some(old => old.name === t.name && old.equipped)).length <= 1,
-    '每个角色只能佩戴一个称号');
-  const target = pending.find(t => t.equipped && !titles.some(old => old.name === t.name && old.equipped));
+  // 多条同时佩戴时按最后一次明确选择，其他称号全部入库。
+  const target = [...pending].reverse().find(t => t.equipped && !titles.some(old => old.name === t.name && old.equipped));
   for (const t of pending) if (t !== target) write.push(() => api.addTitle(id, t));
   if (target) write.push(() => api.addTitle(id, target));
 }
 
-function planStatuses(id: string, list: StatusEffect[], before: Data, change: Data, write: Write[], narrative: string) {
+function planStatuses(id: string, list: StatusEffect[], before: Data, change: Data, write: Write[]) {
   const next = nextId('ST_' + id + '_', list);
-  const maxTurns = narratedMaxTurns(narrative);
   const api = useNpc.getState();
   const store = usePlayer.getState();
   const allowed = [...Object.keys(statusText), '标签', '属性加成', '倾向'];
@@ -329,15 +342,21 @@ function planStatuses(id: string, list: StatusEffect[], before: Data, change: Da
       }
       patch.attrs = attrs;
     }
-    let turns = parseDurationTurns(patch.durationDesc);
-    const minutes = parseDurationMinutes(patch.durationDesc);
+    let minutes = parseDurationMinutes(patch.durationDesc);
     if (patch.durationDesc) {
-      numeric(turns ?? minutes, '时长', 1, 1000000);
-      if (turns && maxTurns && turns > maxTurns) {
-        turns = maxTurns;
-        patch.durationDesc = maxTurns + '回合';
+      const raw = patch.durationDesc;
+      const match = /([+-]?\d+(?:\.\d+)?)\s*回合/.exec(raw);
+      const turns = match ? Number(match[1]) : parseDurationTurns(raw);
+      if (minutes !== null && /[-−]\s*\d/.test(raw)) minutes = -minutes;
+      const span = numeric(turns ?? minutes, '时长', 1, 1000000);
+      if (turns !== null) {
+        if (span !== turns) patch.durationDesc = span + '回合';
+        patch.durationTurns = span;
+      } else {
+        if (span !== minutes) patch.durationDesc = span + '分钟';
+        minutes = span;
+        patch.durationTurns = undefined;
       }
-      patch.durationTurns = turns ?? undefined;
     }
     const item = { id: next(), name: '', startTurn: 0, addedAt: Date.now(), ...old, ...patch };
     if (!old) item.name = line(row.名称, '状态名', 80);
@@ -345,7 +364,11 @@ function planStatuses(id: string, list: StatusEffect[], before: Data, change: Da
       if (patch.durationDesc) {
         const { turnCount, worldTime } = useMisc.getState();
         const start = parseGameMinutes(worldTime);
-        check(minutes === null || start !== null, '世界时间未知时请使用回合时长');
+        // 世界时钟尚未初始化时按回合计时，避免限时状态永久驻留。
+        if (minutes !== null && start === null) {
+          item.durationTurns = 1;
+          item.durationDesc = '1回合';
+        }
         item.startTurn = turnCount;
         item.startGameMin = start;
         item.expireAtMin = start !== null && minutes !== null ? start + minutes : null;
@@ -357,7 +380,7 @@ function planStatuses(id: string, list: StatusEffect[], before: Data, change: Da
   edits(list, s => s.id, before, change, '限时状态', (s, diff) => {
     fields(diff, [...allowed, '解除'], '限时状态', []);
     if ('解除' in diff) {
-      check(diff.解除 === true && Object.keys(diff).length === 1, '解除时不改写状态内容');
+      check(diff.解除 === true, '解除必须为 true');
       write.push(() => id === 'B1' ? store.removeStatusEffect(s.id) : api.removeNpcStatus(id, s.id));
     } else statusPatch(diff, s);
   });
@@ -372,7 +395,7 @@ export function playerStatusView(): { 限时状态: Data; 新增限时状态: un
   return { 限时状态: table(list, s => s.id, statusView), 新增限时状态: [] };
 }
 
-export function planPlayerStatuses(before: Data, after: Data, narrative = ''): Write {
+export function planPlayerStatuses(before: Data, after: Data, _narrative = ''): Write {
   const live = playerStatusView();
   const keys = Object.keys(live);
   fields(before, keys, '主角原有限时状态');
@@ -383,7 +406,7 @@ export function planPlayerStatuses(before: Data, after: Data, narrative = ''): W
   const list = usePlayer.getState().profile.statusEffects;
   const unlock = () => check(!write.length || !isLockedKey(lkPlayerField('statusEffects')), '主角限时状态已锁定');
   verifyMvuPowerStatus(change);
-  planStatuses('B1', list ?? [], before, change, write, narrative);
+  planStatuses('B1', list ?? [], before, change, write);
   unlock();
   return () => {
     if (!write.length) return;
@@ -393,14 +416,14 @@ export function planPlayerStatuses(before: Data, after: Data, narrative = ''): W
   };
 }
 
-export function planCastRows(n: NpcRecord, before: Data, change: Data, write: Write[], narrative: string) {
+export function planCastRows(n: NpcRecord, before: Data, change: Data, write: Write[], _narrative: string) {
   const id = n.id, ch = useCharacters.getState().characters[id];
   for (const [key, field] of editableRows) {
     if (key in change) check(!isLockedKey(lkNpcField(id, field)), id + ' 的' + key + '已锁定');
   }
   planBag(n, before, change, write);
-  planAbilities(n, ch, before, change, write, narrative);
-  planStatuses(id, n.statusEffects ?? [], before, change, write, narrative);
+  planAbilities(n, ch, before, change, write);
+  planStatuses(id, n.statusEffects ?? [], before, change, write);
   for (const key of ['新增经历', '新增记忆']) {
     if (!(key in change)) continue;
     const label = key === '新增经历' ? '描述' : '内容';

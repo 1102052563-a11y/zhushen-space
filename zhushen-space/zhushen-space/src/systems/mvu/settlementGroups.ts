@@ -13,7 +13,7 @@ export const modules = {
   500: '任务', 510: '世界与时间', 520: '势力', 530: '领地与团体', 540: '入场',
   600: '关联操作', 610: '校验规模',
 } as const;
-type Group = keyof typeof modules;
+export type Group = keyof typeof modules;
 export type MvuIssue = {
   code: string;
   module: string;
@@ -132,63 +132,93 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
       return true;
     });
   const groups = new Map<string, Bundle>();
-  let blocked = false;
+  // 同一条目的关联写入、数组索引与同一路径上的多次增减必须一起保留。
+  const linkedCast = new Set<string>();
+  for (const [i, row] of ops.entries()) {
+    if (ids[i] !== 400 && ids[i] !== 410) continue;
+    const op = field(row, 'op');
+    if (paths[i].split('/').length <= 3 || typeof op === 'string' && /^(?:insert|add|move|remove)$/.test(op))
+      linkedCast.add(personKey(row, i, bindings));
+  }
   for (const [i, row] of ops.entries()) {
     let id = ids[i];
     const p = paths[i];
-    if (id === 110 || field(row, 'op') === 'move' || !/^\/[^/]+\/.+/.test(p) ||
-        /\/(?:_|constructor(?:\/|$)|prototype(?:\/|$))/.test(p)) blocked = true;
+    const malformed = id === 110 || !/^\/[^/]+\/.+/.test(p) ||
+      /\/(?:_|constructor(?:\/|$)|prototype(?:\/|$))/.test(p);
     // 保留交易事件索引和交接双方。消耗与效果、兑换与成长、任务与实际发奖也不拆账。
-    if (entry) id = 540;
+    if (malformed) id = 110;
+    else if (entry && ([500, 510, 520, 540].includes(id) || (id === 300 && !loot) ||
+      (transfer && (id === 400 || id === 410)) || (reward && [210, 220, 230, 310, 320, 330].includes(id)))) id = 540;
     else if ((transfer && (id === 400 || id === 410)) || (castDebit && (id === 400 || id === 410)) ||
       (inventory && !loot && [210, 220, 230, 310, 320, 330].includes(id)) ||
       (assets && !loot && [220, 310, 330].includes(id)) || (reward && ([210, 220, 230, 310, 320, 330, 500].includes(id) || (fromWorld && id === 510)))) id = 300;
     else if (fromWorld && id === 500) id = 510;
-    const key = id === 400 || id === 410 ? id + ':' + personKey(row, i, bindings)
-      : id === 300 && loot ? 'loot:' + i : String(id);
+    let key = String(id);
+    if (id === 110) key += ':' + i;
+    else if (id === 400 || id === 410) {
+      const who = personKey(row, i, bindings);
+      key += ':' + who;
+      if (!linkedCast.has(who) && !/^\/[^/]+\/[^/]+\/(?:物品|天赋|技能|装备|穿搭|阶位|生物强度|基础属性上限)(?:\/|$)/.test(p))
+        key += ':' + p.split('/').slice(3).join('/');
+    } else if (id === 300 && loot) key = 'loot:' + i;
+    else if (id === 300 && !trade && !inventory && !reward && !transfer && !castDebit &&
+      /^\/主角\/(?:世界之源|主神奖励点)$/.test(p)) key += ':' + p;
+    else if (id === 510 && !fromWorld && /^\/世界\/(?:地点|天气|时间|名称)$/.test(p)) key += ':' + p;
+    else if ([200, 210, 220, 240, 430].includes(id)) {
+      if (/^\/主角\/理智(?:值|上限)$/.test(p)) key += ':理智';
+      else if (!/^\/(?:主角)?经历\//.test(p)) key += ':' + p;
+    } else if ([310, 320, 330, 500, 520, 530].includes(id)) {
+      const [, table, entity] = p.split('/');
+      key += ':' + table + '/' + entity;
+    }
     if (!groups.has(key)) groups.set(key, { id, indices: [] });
     groups.get(key)!.indices.push(i);
   }
-  return { groups: [...groups.values()], paths, blocked, allowChildSkips: !blocked && !trade && !transfer && !castDebit && !entry };
+  return { groups: [...groups.values()], paths, ids, allowChildSkips: !trade && !transfer && !castDebit && !entry };
 }
 
 export type Partition = ReturnType<typeof partition>;
 
-/** 原校验器只产生写入计划。隔离过程中不执行任何 apply，最后重新合并校验一次，确保跨组约束仍成立。 */
+/** 分治只做同步预检。每次包含已接受的原始操作，按原序重新规划，绝不重复执行增减。
+ * 大批更新只有少数错误时无需逐条重建快照。交易、转移、入场和发奖始终以关联组为单位。
+ */
 export function isolate<T>(split: Partition, failed: string,
   attempt: (indices: number[]) => T, strict: boolean) {
   const issues: MvuIssue[] = [];
-  const accepted: number[] = [];
-  const { groups, blocked, paths } = split;
-  let probes = 16;
-  // 对超大坏回复限制重复构建快照的次数，不能只执行前半段。
-  if (groups.length > 48) return { issues: [issue(610, failed + '。分组超过 48 个，已停止自动拆分，请精简更新。')] };
-  for (const { id, indices } of groups) {
-    let reason: string;
-    if (groups.length === 1) reason = failed;
-    else {
-      try { attempt(indices); accepted.push(...indices); continue; }
-      catch (error) { reason = messageOf(error); }
+  let accepted: number[] = [];
+  let result: T | undefined;
+  let budget = 128;
+  function probe(groups: Bundle[], known?: string): void {
+    if (!groups.length) return;
+    const batch = groups.flatMap(g => g.indices);
+    let reason = known;
+    if (reason === undefined) {
+      if (budget-- <= 0) {
+        issues.push(issue(610, '异常操作过多，已保留通过核对的更新，其余操作未写入。', '拦截', batch));
+        return;
+      }
+      const candidate = [...accepted, ...batch].sort((a, b) => a - b);
+      try {
+        result = attempt(candidate);
+        accepted = candidate;
+        return;
+      } catch (error) { reason = messageOf(error); }
     }
-    // 只额外探测无需同批证据的独立数值。严禁把成交、任务证据、数组索引拆开试算后当作可执行项。
-    const details = new Set<string>([reason]);
-    if (!strict && !blocked && indices.length > 1) for (const i of indices) {
-      if (probes <= 0) break;
-      const scalar = /^\/(?:主角\/(?:生命值|法力值|状态|外观)|能量条\/[^/]+\/当前值|自定义变量\/[^/]+|世界\/(?:天气|地点)|主角档案\/(?:身份|职业|背景|性别|性格))$/.test(paths[i]);
-      if (!scalar || indices.some(j => j !== i && paths[j] === paths[i])) continue;
-      probes--;
-      try { attempt([i]); }
-      catch (error) { details.add(messageOf(error)); }
+    if (groups.length > 1) {
+      const mid = Math.floor(groups.length / 2);
+      probe(groups.slice(0, mid));
+      probe(groups.slice(mid));
+      return;
     }
-    issues.push(issue(id, [...details].join('\n'), '拦截', !blocked ? indices : undefined));
+    const { id, indices } = groups[0];
+    const paths = [...new Set(indices.map(i => split.paths[i]).filter(Boolean))];
+    const label = paths.slice(0, 3).map(path => path.slice(0, 120)).join('、');
+    const prefix = label && !reason.includes(label) ? label + (paths.length > 3 ? ' 等' : '') + ' · ' : '';
+    issues.push(issue(id, prefix + reason, '拦截', indices));
   }
+  probe(split.groups, failed);
   if (!issues.length) return { issues: [issue(600, failed)] };
-  if (!accepted.length || strict || blocked) return { issues };
-  try {
-    const result = attempt(accepted.sort((a, b) => a - b));
-    for (const item of issues) if (item.code !== 'MVU-300') item.level = '跳过';
-    return { result, issues };
-  } catch (error) {
-    return { issues: [...issues, issue(600, messageOf(error))] };
-  }
+  if (strict || result === undefined) return { issues };
+  for (const item of issues) item.level = '跳过';
+  return { result, issues };
 }

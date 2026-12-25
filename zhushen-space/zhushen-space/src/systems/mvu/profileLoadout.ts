@@ -1,3 +1,4 @@
+import { boundedNumber } from './limits';
 import { useNpc, type NpcRecord } from '../../store/npcStore';
 import { isLockedKey, lkCharSkill, lkCharTrait, lkNpcField, useLocks } from '../../store/lockStore';
 import { check, keyOf, line, plain, rows, type Data } from './castFields';
@@ -55,7 +56,8 @@ export function planMinimum(id: string, row: Data, story: string, report: Return
       const name = line(entry.名称, loadoutKey(k) + '名称', 80), key = keyOf(name);
       if (used.has(key)) continue;
       if (k === '新增物品') {
-        check(isGear(entry.类型) && (entry.数量 === undefined || entry.数量 === 1), '补全档案每条只能添加一件装备');
+        check(isGear(entry.类型), '补全档案仅接受装备');
+        if (entry.数量 !== undefined) entry.数量 = boundedNumber(entry.数量, '装备数量', 1, 1);
         if (gearNames.has(itemKey(name))) continue;
       } else {
         const lock = k === '新增技能' ? lkCharSkill : lkCharTrait;

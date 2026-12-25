@@ -1,4 +1,4 @@
-import { realmFromLevel, TIERS } from '../derivedStats';
+import { realmFromLevel, TIER_LEVEL_RANGE, TIERS } from '../derivedStats';
 import { PRIVATE_KEYS } from '../privateCols';
 import { castFieldLabel, check, dimensions, fields, line, numeric, record, type Data } from './castFields';
 
@@ -35,8 +35,7 @@ function put(row: Data, key: string, value: string | number) {
 function integer(value: unknown, key: string, min = 0, max = Number.MAX_SAFE_INTEGER) {
   if (typeof value === 'string') {
     const text = line(value, key, 40);
-    check(/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text), key + '应为整数');
-    value = Number(text.replaceAll(',', ''));
+    value = /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(text) ? text.replaceAll(',', '') : text;
   }
   return numeric(value, key, min, max);
 }
@@ -60,21 +59,18 @@ function realm(row: Data) {
   check(!identity.includes('|'), '身份中不能夹带档案列');
   for (const key of ['位阶', '阶位']) {
     if (!(key in row)) continue;
-    const match = /^([^·|]+?)(?:[·\s]*Lv\.?\s*(\d+))?(?:\|([^|]+))?$/i.exec(line(row[key], key, 120));
+    const match = /^([^·|]+?)(?:[·\s]*Lv\.?\s*([+-]?\d+(?:\.\d+)?))?(?:\|([^|]+))?$/i.exec(line(row[key], key, 120));
     check(match && (!match[3] || match[3] === identity), '人物阶位或身份不一致');
     const name = match[1].trim().replace(/^(至强|绝强)巅峰$/, '巅峰$1');
     check(TIERS.some(t => t === name) && (!tier || tier === name), '人物位阶无效或冲突');
     tier = name;
     if (match[2]) {
-      const lv = integer(match[2], '等级', 1, 9999);
-      check(level === undefined || level === lv, '人物等级冲突');
-      level = lv;
+      level ??= integer(match[2], '等级', 1, 9999);
     }
   }
   if (level !== undefined) {
-    const expected = realmFromLevel(level);
-    check(!tier || tier === expected, '人物等级与位阶不符');
-    tier = expected;
+    tier ||= realmFromLevel(level);
+    level = numeric(level, '等级', ...TIER_LEVEL_RANGE[tier]);
   }
   row.阶位 = tier + (level === undefined ? '' : '·Lv.' + level) + '|' + identity;
   delete row.位阶;
@@ -90,16 +86,13 @@ function attributes(row: Data) {
       if (key !== '幸运' && real in attrs) {
         const value = integer(attrs[real], real);
         if (value) {
-          const other = key in attrs ? integer(attrs[key], key) : 0;
-          check(!other || other === value, key + '与' + real + '冲突');
+          // 原卡可能同时有普通属性与觉醒后的真实属性，后者仍按当前阶位和强度封顶。
           attrs[key] = value;
         }
         delete attrs[real];
       }
       if (key in attrs) attrs[key] = integer(attrs[key], key);
     }
-    // 幸运由 ensureNpcLuck 生成，不能通过卡内初始值覆盖本机结果。
-    delete attrs.幸运;
     row.基础属性 = attrs;
   }
   if ('衍生属性' in row) {
@@ -151,7 +144,7 @@ export function normalizeNpcCard(value: Data): Data {
   if (row.性别 === '男性' || row.性别 === '女性') row.性别 = row.性别[0];
   if (row.性别 === '无性别' || row.性别 === '未知' || row.性别 === '') delete row.性别;
   if ('好感度' in row) row.好感度 = integer(row.好感度, '好感度', -100, 100);
-  if (typeof row.生物强度 === 'string') row.生物强度 = row.生物强度.replace(/^(T\d)_/, '$1·');
+  if (typeof row.生物强度 === 'string') row.生物强度 = row.生物强度.replace(/^(T\d+)_/i, '$1·');
 
   for (const [source, target] of [['外观描写', '外貌详情'], ['人物介绍', '背景'], ['人物介绍与能力', '背景']]) {
     if (!(source in row)) continue;

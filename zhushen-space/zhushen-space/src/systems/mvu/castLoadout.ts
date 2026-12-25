@@ -5,6 +5,8 @@ import { isResourcePseudoItem, ITEM_CATEGORIES, ITEM_GRADES, scoreToGradeNum } f
 import { inferArmorSlot, SLOT_DEFS, slotAcceptsCategory } from '../equipSlots';
 import { castFieldLabel, check, fields, keyOf, line, numeric, record, rows, type Data } from './castFields';
 import { itemKey } from './inventory';
+import { mvuNumericInput, withMvuBounds, withMvuScope } from './limits';
+import { profileFields } from './castProfile';
 import { MvuValidationError } from './validation';
 
 // 仅兼容新人物的原卡子表。原生“新增…”数组的类型由统一修复入口处理，不在这里推断字段。
@@ -81,14 +83,33 @@ const titleKeys = ['名称', '品级', '品质', '来源', '效果', '描述', '
 const ranks = ['D', 'C', 'B', 'A', 'S', 'SS', 'SSS'];
 
 function tier(value: string, options: readonly string[]) {
-  check(!placeholder.test(value) && (!Number.isFinite(Number(value)) || !value || /^\d+$/.test(value)), '品级无效');
-  return /^\d+$/.test(value) ? options[numeric(Number(value), '品级', 1, options.length) - 1] : value;
+  check(!placeholder.test(value), '品级无效');
+  return mvuNumericInput(value) === undefined ? value : options[numeric(value, '品级', 1, options.length) - 1];
 }
+
+// 新建、补档与逐字段更新使用同一范围。层级前缀、EX 等非数字标记由原字段格式解析。
+export function loadoutRanks(row: Data, kind: '物品' | '技能' | '天赋' | '称号'): Data {
+  const result = { ...row };
+  if (mvuNumericInput(row.品级) !== undefined) {
+    const grades = kind === '技能' ? SKILL_TIER_ORDER : kind === '天赋' ? ranks : ITEM_GRADES;
+    result.品级 = tier(String(row.品级), grades);
+  }
+  if (kind === '技能' || kind === '天赋') {
+    const value = row.等级;
+    const match = typeof value === 'string' && /^([^\d·]{1,16}·)?(?:Lv\.?)?\s*([+-]?\d+(?:\.\d+)?)级?$/i.exec(value);
+    if (match || mvuNumericInput(value) !== undefined) {
+      const level = numeric(match ? match[2] : value, kind + '等级', 1, 9999);
+      result.等级 = (match && match[1] || '') + 'Lv.' + level;
+    }
+  }
+  return result;
+}
+
 function skillLevel(value: string) {
   if (/^(?:Lv\.?)?(?:MAX|EX)$/i.test(value)) return 'Lv.EX';
-  const parts = value.match(/^([^\d·]{1,16}·)?(?:Lv\.?)?\s*(\d{1,4})级?$/i);
+  const parts = value.match(/^([^\d·]{1,16}·)?(?:Lv\.?)?\s*([+-]?\d+(?:\.\d+)?)级?$/i);
   check(parts, '技能等级无效');
-  return (parts[1] ?? '') + 'Lv.' + numeric(Number(parts[2]), '技能等级', 1, 9999);
+  return (parts[1] ?? '') + 'Lv.' + numeric(parts[2], '技能等级', 1, 9999);
 }
 
 function ability(row: Data, name: string, target: Target): Data {
@@ -154,10 +175,9 @@ function item(row: Data, name: string, gear: boolean, hint: string, taken: Set<s
   fields(row, itemKeys, '装备或物品（' + title + '）', []);
   check(!isResourcePseudoItem({ name }), '货币和点数不能作为物品');
   const raw = read(row, '槽位', '部位', '装备槽');
-  check(!raw || slotKey(raw), title + '槽位无效');
   const declared = read(row, '类型', '分类');
   const position = !ITEM_CATEGORIES.some(c => c === declared) && slotKey(declared) ? declared : '';
-  check(compatibleHint(hint, raw) && compatibleHint(position, raw || hint), title + '槽位冲突');
+  const conflict = !compatibleHint(hint, raw) || !compatibleHint(position, raw || hint);
   const label = raw || hint || (gear ? position : '');
   let slot = slotKey(label);
   const group = (slot || slotKey(position))?.split(':')[0];
@@ -169,19 +189,23 @@ function item(row: Data, name: string, gear: boolean, hint: string, taken: Set<s
   category = String(normalized.类型);
   const subtype = !ITEM_CATEGORIES.some(c => c === category) && gearCategory(category) ? category : '';
   if (subtype) category = gearCategory(subtype);
-  check(npcItemTypes.some(c => c === category), title + '类型不明确或无效「' + castFieldLabel(category) + '」');
+  if (!npcItemTypes.some(c => c === category)) {
+    if (!normalized.细分类型 && category) normalized.细分类型 = category;
+    category = '凡物';
+    note?.(title + '按凡物收纳，保留原类型');
+  }
   if (gear && !slot) {
     const part = category === '防具' && (inferArmorSlot(name) || 'armor:upper');
     slot = part || SLOT_DEFS.find(s => s.allowedCats[0] === category && !taken.has(s.key))?.key;
-    check(slot, title + '缺少有效槽位或无空位');
   }
-  if (slot) {
-    if (taken.has(slot) && /^(饰品|副手|副武器|武器|戒指|额外饰品)$/.test(label)) {
-      slot = SLOT_DEFS.find(s => s.group === group && !taken.has(s.key) && slotAcceptsCategory(s.key, category) &&
-        (!/^副/.test(label) || s.key !== 'weapon:main'))?.key;
-    }
-    check(slot && slotAcceptsCategory(slot, category) && !taken.has(slot), title + '槽位与类型不符、重复或已满');
-    taken.add(slot);
+  if (slot && taken.has(slot) && /^(饰品|副手|副武器|武器|戒指|额外饰品)$/.test(label)) {
+    slot = SLOT_DEFS.find(s => s.group === group && !taken.has(s.key) && slotAcceptsCategory(s.key, category) &&
+      (!/^副/.test(label) || s.key !== 'weapon:main'))?.key;
+  }
+  if (slot && !conflict && (!raw || slotKey(raw)) && slotAcceptsCategory(slot, category) && !taken.has(slot)) taken.add(slot);
+  else {
+    if (gear || raw) note?.(title + '无可用槽位，已放入背包');
+    slot = undefined;
   }
   const score = read(row, '评分');
   const grade = tier(read(row, '品质', '品级'), ITEM_GRADES) || ITEM_GRADES[scoreToGradeNum(score) - 1] ||
@@ -194,8 +218,7 @@ function item(row: Data, name: string, gear: boolean, hint: string, taken: Set<s
   if (score) result.评分 = score;
   if ('数量' in row) {
     const amount = read(row, '数量');
-    check(/^\d+$/.test(amount), '物品数量应为正整数');
-    result.数量 = numeric(Number(amount), '数量', 1, 999999);
+    result.数量 = numeric(amount, '数量', 1, 999999);
   }
   const stats = [read(row, '攻防')];
   for (const [key, alias] of [['攻击力', '攻击'], ['防御力', '防御']]) {
@@ -212,10 +235,7 @@ function item(row: Data, name: string, gear: boolean, hint: string, taken: Set<s
     if (Object.hasOwn(row, k) && row[k] !== '') result[k] = k === '标签' || k === '数值' ? row[k] : read(row, k);
   }
   if (!result.细分类型 && normalized.细分类型) result.细分类型 = normalized.细分类型;
-  if (subtype) {
-    check(!result.细分类型 || result.细分类型 === subtype, title + '细分类型冲突');
-    result.细分类型 = subtype;
-  }
+  if (subtype && !result.细分类型) result.细分类型 = subtype;
   return result;
 }
 
@@ -321,13 +341,21 @@ export function normalizeNpcLoadout(row: Data, originalId?: unknown, note?: (mes
   return result;
 }
 
-// 通常一次规划通过。仅在本轮允许部分提交、且错误来自追加子表时拆行。
+// 只拆可选资料。姓名、主人、身份、归属、编号、在场标记及私密/管理字段都不走该降级路径。
+const optionalFields = new Set([
+  '状态', '好感度', '关系', 'HP', 'EP', '位阶', '等级', '基础属性', '衍生属性', '外观与性格',
+  '人物介绍与能力', '外观描写', '人物介绍', '所属势力', '势力', '位置', '种族', '立场', '爱好', '霸主级', '模板', '数量',
+]);
+
+// 先完整规划，仅在本轮允许局部提交且预检失败时拆分。
 // 每次重新规划同一个人的完整候选，编号、重名、槽位及写入复查都只针对最终留下的条目。
 export function planCastTables<T>(row: Data, keys: readonly string[], fresh: boolean,
   trial: (input: Data, note: (text: string) => void) => T, label: string, repairs?: string[], skipped?: string[]): T {
   function plan(input: Data) {
     const notes: string[] = [];
-    const result = trial(input, text => notes.push(label + '，' + text));
+    // 重试过程中产生的中间数值修正仅在选中该候选时展示。
+    const run = () => trial(input, text => notes.push(label + '，' + text));
+    const result = repairs ? withMvuBounds(notes, () => withMvuScope(label, run)) : run();
     return { result, notes };
   }
   function finish(value: ReturnType<typeof plan>) {
@@ -348,10 +376,50 @@ export function planCastTables<T>(row: Data, keys: readonly string[], fresh: boo
       delete base[key];
       groups.push(key);
     }
-    if (!groups.length) throw e;
-    // 首先排除身份、主人、场景证据、只读字段等错误。此处失败仍拦截整人。
-    let accepted = plan(base);
     const dropped: string[] = [];
+    let accepted: ReturnType<typeof plan>;
+    try { accepted = plan(base); }
+    catch (error) {
+      reason(error);
+      const optional: string[][] = [];
+      for (const field of Object.keys(base)) {
+        if (field === '契约者编号' || field === '退出队伍' || (!optionalFields.has(field) && !profileFields.has(field))) continue;
+        optional.push([field]);
+        delete base[field];
+      }
+      // 原卡 HP/EP 以当前值和上限成对换算比例，不能仅保留其中一项。
+      for (const type of ['HP', 'EP']) {
+        const pair = [type + '_Cur', type + '_Max'].filter(k => Object.hasOwn(base, k));
+        if (pair.length) optional.push(pair);
+        for (const key of pair) delete base[key];
+      }
+      accepted = plan(base);
+      for (const fields of optional) {
+        const key = fields[0];
+        const part = Object.fromEntries(fields.map(k => [k, row[k]]));
+        try {
+          accepted = plan({ ...base, ...part });
+          Object.assign(base, part);
+        } catch (failure) {
+          const message = reason(failure);
+          const raw = row[key];
+          if ((key === '基础属性' || key === '附加信息') && raw && typeof raw === 'object' && !Array.isArray(raw)) {
+            const entries = record(raw, key);
+            const kept: Data = {};
+            for (const [field, value] of Object.entries(entries)) {
+              const candidate = { ...kept, [field]: value };
+              try {
+                accepted = plan({ ...base, [key]: candidate });
+                kept[field] = value;
+                base[key] = candidate;
+              } catch (inner) {
+                dropped.push(label + ' · 跳过' + key + '/' + castFieldLabel(field) + '，' + reason(inner));
+              }
+            }
+          } else dropped.push(label + ' · 跳过' + fields.join('/') + '，' + message);
+        }
+      }
+    }
     let budget = 96;
     for (const group of groups) {
       const raw = row[group];

@@ -4,7 +4,6 @@ import { useMisc } from '../../store/miscStore';
 import { useNpc } from '../../store/npcStore';
 import { usePlayer } from '../../store/playerStore';
 import { BUILDING_MAX_LEVEL, buildingCap, TERRITORY_EFFECT_CAP, useTerritory } from '../../store/territoryStore';
-import { isHomeWorld, sameWorld } from '../worldScope';
 import { availableMvuNpc } from './cast';
 import { MvuValidationError } from './validation';
 import { change, int, list, pick, record, same, show, text, type Apply, type Data } from './worldValidation';
@@ -13,29 +12,12 @@ function check(ok: unknown, why: string): asserts ok {
   if (!ok) throw new MvuValidationError('MVU 团体更新失败：' + why);
 }
 const key = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-const named = (s: string, name: string) => !!key(name) && key(s).includes(key(name));
-const hypothetical = /没有|无法|拒绝|未曾|并未|尚未|不曾|不会|暂不|不要|取消|失败|如果|假如|打算|准备|计划|想要|将要|即将|可能|传闻|听说|据说|回忆|[？?]/;
-const facts = (s: string) => s.split(/[。！\n]/).filter(line => !hypothetical.test(line));
-// “你看见某人建团”与“某人请你建团”都不能让玩家获得组织所有权。
-function byPlayer(line: string) {
-  const name = usePlayer.getState().profile.name?.trim();
-  const source = (name ? line.replaceAll(name, '主角') : line).replace(/\s/g, '');
-  return /(?:^|[，,：:；;「“])(?:随后|最终|此时|这时|于是|恭喜|由)?(?:你|您|主角|玩家|契约者本人)(?:[在于][^，。]{0,12}(?:乐园|大厅|空间|处|中|内|后))?(?:已|已经|成功|正式|本人|亲自|终于|决定|选择|宣布){0,4}(?:建立|获得|开辟|建成|取得|获赠|组建|成立|创立|创建)/.test(source);
-}
-function content(value: unknown, max = 512) {
-  const v = text(value, max);
-  check(key(v) && !/^(?:无|未知|不详|暂无|未命名|待定|待补充)$/.test(v), '新资料不能是占位符');
-  return v;
-}
+const content = (value: unknown, max = 512) => text(value, max);
 function distinct(names: Set<string>, value: unknown) {
   const name = content(value, 64);
   check(!names.has(key(name)), name + ' 已存在，须沿用原条目');
   names.add(key(name));
   return name;
-}
-function home() {
-  const world = useMisc.getState().worldName;
-  return isHomeWorld(world) || sameWorld(world, usePlayer.getState().profile.homeParadise);
 }
 function participants() {
   const { settings } = useCosmos.getState();
@@ -66,7 +48,7 @@ function view() {
   const board = c.entities.filter(e => e.isPlayerKnown && !e.destroyed && e.status !== '覆灭' && /^[\w-]+$/.test(e.id) && !e.id.startsWith('_'));
   return {
     领地: {
-      _已开辟: t.unlocked, _可开辟: !t.unlocked && home(), 开辟: false, 名称: show(t.name), 外观: show(t.appearance),
+      _已开辟: t.unlocked, _可开辟: !t.unlocked, 开辟: false, 名称: show(t.name), 外观: show(t.appearance),
       被动产出: show(t.passiveOutput), _等级: t.level, _建设进度: t.buildProgress, 增加进度: 0, _建筑上限: buildingCap(t.level),
       建筑: Object.fromEntries(t.buildings.map(b => [b.id, { 名称: show(b.name), 等级: b.level, 外观: show(b.appearance),
         效果: show(b.effect), 说明: show(b.description) }])),
@@ -88,11 +70,11 @@ function view() {
 
 const rules = [
   '  领地:', '    type: object', '    check:',
-  '      - 仅可开辟且正文明确主角在乐园获得永久基地时，replace /领地/开辟 为 true，写实际名称、外观、被动产出，未取名可留空。临时据点、他人产业不算。仓库转存由原功能办理。',
-  '      - 明确建成才 insert /领地/建筑/-，例 {"名称":"药房","外观":"白石拱顶","效果":"提供配药工作台","说明":"沿墙设药柜"}。现有建筑仅补空栏，实际升级时等级加一，最高五级。建设贡献按事实填增加进度，最多 30。',
+  '      - 仅可开辟且正文明确主角获得永久基地时，replace /领地/开辟 为 true，写实际名称、外观、被动产出，未取名可留空。临时据点、他人产业不算。仓库转存由原功能办理。',
+  '      - 明确建成才 insert /领地/建筑/-，例 {"名称":"药房","外观":"白石拱顶","效果":"提供配药工作台","说明":"沿墙设药柜"}。现有建筑按实际情况更新，实际升级时等级加一，最高五级。建设贡献按事实填增加进度，最多 30。',
   '  冒险团:', '    type: object', '    check:',
   '      - 仅主角本人正式建立永久冒险团才 replace /冒险团/建立 为 true，填写团名并记录大事。临时组队、加入他人团队、解散后重建不可代办。团长、派遣、阶位、考核只读。原团完成任务、击败强敌等实际贡献才填增加经验与增加活跃度，各至多 30。大事每项填写描述，可填时间和地点。',
-  '      - 领地和冒险团各自维护成员与效果。例 insert /冒险团/成员/- 填 {"编号":"C2","职务":"斥候","备注":"夜间巡逻"}。招募限正文明确加入的在场已建档人物，已有成员按编号改职务与备注。获得长期效果填名称、说明、来源，已有按序号补缺，锁定不可改。',
+  '      - 领地和冒险团各自维护成员与效果。例 insert /冒险团/成员/- 填 {"编号":"C2","职务":"斥候","备注":"夜间巡逻"}。招募限正文明确加入的已建档人物，已有成员按编号改职务与备注。获得长期效果填名称、说明、来源，已有按序号更新，锁定不可改。',
   '  万族:', '    type: object', '    check:',
   '      - 只维护已建立棋盘，正文点名才按 /万族/实体/编号 增量更新。未解锁参与不可因主角改变态度，排名、种子、纪元由原系统处理。已有实体大事为一句具体结果，关系各项含对象与关系。',
   '      - 初次确认新的宏观实体才 insert /万族/实体/-，普通组织归势力。类别限种族、文明组织、原生世界、神灵、深渊。状态限' + COSMOS_STATUSES.join('、') + '。例 {"名称":"雾裔","类别":"种族","状态":"稳固","实力":"擅长隐匿","疆域":"雾海","资源":"雾晶","目标":"守住航道","对乐园态度":"保持中立","大事":["雾裔关闭北航道，商船改道"]}',
@@ -105,23 +87,19 @@ export function buildCommunities(): { data: Data; rules: string } {
   return { data, rules };
 }
 
-function subTables(kind: '领地' | '冒险团', before: ReturnType<typeof view>[typeof kind], diff: Data, lines: string[], steps: Apply[]) {
+function subTables(kind: '领地' | '冒险团', before: ReturnType<typeof view>[typeof kind], diff: Data, steps: Apply[]) {
   const team = kind === '冒险团', a = useTeam.getState(), t = useTerritory.getState();
   const store = team ? a : t;
-  const target = team ? /冒险团|团员|团长|入团/ : /领地|基地|驻地|据点/;
-  const context = (s: string) => target.test(s) || named(s, store.name || String(diff.名称 ?? ''));
-  const member = (id: string, value: Data, fresh: boolean) => {
+  const member = (id: string, value: Data) => {
     const n = useNpc.getState().npcs[id];
-    check(/^C\d+$/.test(id) && n && availableMvuNpc(n) && n.onScene && (!team || id !== a.leaderId),
-      '成员须是已在场且未派遣的有效人物，团长只读');
+    check(/^C\d+$/.test(id) && n && availableMvuNpc(n) && (!team || id !== a.leaderId),
+      '成员须是未派遣的有效人物，团长只读');
     const name = n.name.split('|')[0];
-    check(lines.some(s => named(s, name) && context(s) && (!fresh || /加入|受雇|招募|入团|常驻|任命/.test(s))),
-      name + ' 缺少本轮' + kind + '成员变动依据');
     const patch = { ...('职务' in value ? { role: content(value.职务, 80) } : {}),
       ...('备注' in value ? { note: text(value.备注, 240, true) } : {}) };
     steps.push(() => {
       const live = useNpc.getState().npcs[id];
-      check(live && live.name === n.name && availableMvuNpc(live) && live.onScene, name + '已不在场');
+      check(live && live.name === n.name && availableMvuNpc(live), name + '档案已变化');
       if (team) a.upsertMember(id, patch); else t.addMember(id, patch);
     });
   };
@@ -129,25 +107,22 @@ function subTables(kind: '领地' | '冒险团', before: ReturnType<typeof view>
     const table = record(diff.成员, Object.keys(before.成员));
     for (const [id, old] of Object.entries(before.成员)) {
       const changed = change(old, table[id], ['职务', '备注']);
-      if (Object.keys(changed).length) member(id, changed, false);
+      if (Object.keys(changed).length) member(id, changed);
     }
   }
   if ('新增成员' in diff) {
     const seen = new Set(store.members.map(m => m.id));
-    const rows = list(diff.新增成员, 6);
-    check(!team || a.members.length + rows.length <= memberCap(a.rank), '冒险团人数已满');
+    const rows = list(diff.新增成员);
     for (const raw of rows) {
       const v = record(raw, ['编号', '职务'], ['备注']);
       const id = text(v.编号, 24);
       check(!seen.has(id), '成员重复');
       seen.add(id);
-      member(id, v, true);
+      member(id, v);
     }
   }
   const names = new Set(before.效果.map(e => key(e.名称)));
   const effect = (name: string, desc: string, source: string) => {
-    check(lines.some(s => context(s) && (named(s, name) || named(s, source)) &&
-      /效果|增益|解锁|授权|获得|建成|升级|赋予|奖励|完成/.test(s)), name + ' 缺少' + kind + '效果依据');
     steps.push(() => team ? a.upsertPerk({ name, desc, source }) : t.upsertEffect({ name, desc, source }));
   };
   if ('效果' in diff) {
@@ -156,33 +131,28 @@ function subTables(kind: '领地' | '冒险团', before: ReturnType<typeof view>
     before.效果.forEach((old, i) => {
       const patch = change(old, updated[i], ['说明', '来源']);
       if (!Object.keys(patch).length) return;
-      check(!old._锁定 && (!('说明' in patch) || !old.说明) && (!('来源' in patch) || !old.来源), '锁定或已有的效果不可覆盖');
+      check(!old._锁定, '锁定的效果不可覆盖');
       effect(old.名称, content('说明' in patch ? patch.说明 : old.说明), content('来源' in patch ? patch.来源 : old.来源, 160));
     });
   }
-  if ('新增效果' in diff) for (const raw of list(diff.新增效果, 4)) {
+  if ('新增效果' in diff) for (const raw of list(diff.新增效果)) {
     const v = record(raw, ['名称', '说明', '来源']);
     const name = distinct(names, v.名称);
-    check(team || names.size <= TERRITORY_EFFECT_CAP, '领地效果已达上限');
+    if (!team && names.size > TERRITORY_EFFECT_CAP) break;
     effect(name, content(v.说明), content(v.来源, 160));
   }
 }
 
-function territory(old: ReturnType<typeof view>['领地'], value: unknown, lines: string[], own: string[], steps: Apply[]) {
+function territory(old: ReturnType<typeof view>['领地'], value: unknown, steps: Apply[]) {
   const t = useTerritory.getState();
   const diff = change(old, value, ['开辟', '名称', '外观', '被动产出', '增加进度', '建筑', '新增建筑', '成员', '新增成员', '效果', '新增效果']);
   if (!Object.keys(diff).length) return;
   const name = '名称' in diff ? content(diff.名称, 64) : old.名称;
-  const context = (s: string) => named(s, name) || /领地|基地|驻地|据点/.test(s);
+  if ('开辟' in diff) check(diff.开辟 === true, '开辟应为布尔值');
   if (!t.unlocked) {
-    check(diff.开辟 === true && old._可开辟 && own.some(s => /建立|获得|开辟|建成|取得|获赠/.test(s) &&
-      /领地|基地|驻地|据点/.test(s) && !/临时|暂住|借用/.test(s) && (!name || named(s, name))), '缺少主角在乐园取得领地的依据');
-    const appearance = content(diff.外观);
-    steps.push(() => t.unlock({ name, appearance }));
-  } else {
-    check(!('开辟' in diff) && (!('名称' in diff) || (!old.名称 && lines.some(s => named(s, name)))), '不能重建或改名已有领地');
+    check(diff.开辟 === true, '首次登记领地需要开辟标记');
+    steps.push(() => t.unlock({ name }));
   }
-  check(lines.some(context), '正文没有领地变化依据');
   const patch = { ...('名称' in diff ? { name } : {}), ...('外观' in diff ? { appearance: content(diff.外观) } : {}),
     ...('被动产出' in diff ? { passiveOutput: content(diff.被动产出) } : {}) };
   if (Object.keys(patch).length) steps.push(() => t.setTerritory(patch));
@@ -191,9 +161,8 @@ function territory(old: ReturnType<typeof view>['领地'], value: unknown, lines
     for (const [id, b] of Object.entries(old.建筑)) {
       const d = change(b, table[id], ['等级', '效果', '外观', '说明']);
       if (!Object.keys(d).length) continue;
-      check(lines.some(s => named(s, b.名称) && (!('等级' in d) || /升级|改建|扩建|升至/.test(s))) &&
-        (!('外观' in d) || !b.外观) && (!('效果' in d) || !b.效果) && (!('说明' in d) || !b.说明), '建筑只允许补空或按正文升级');
-      const level = '等级' in d ? int(d.等级, b.等级 + 1, Math.min(b.等级 + 1, BUILDING_MAX_LEVEL)) : b.等级;
+      const nextLevel = Math.min(b.等级 + 1, BUILDING_MAX_LEVEL);
+      const level = '等级' in d ? int(d.等级, nextLevel, nextLevel, b.名称 + '等级') : b.等级;
       const row = { name: b.名称, level, appearance: '外观' in d ? content(d.外观) : b.外观,
         description: '说明' in d ? content(d.说明) : b.说明, effect: '效果' in d ? content(d.效果) : b.效果 };
       steps.push(() => t.upsertBuilding(row));
@@ -201,64 +170,56 @@ function territory(old: ReturnType<typeof view>['领地'], value: unknown, lines
   }
   if ('新增建筑' in diff) {
     const names = new Set(t.buildings.map(b => key(b.name)));
-    const rows = list(diff.新增建筑, 6);
-    check(rows.length + t.buildings.length <= old._建筑上限, '超过建筑上限');
+    const rows = list(diff.新增建筑).slice(0, Math.max(0, old._建筑上限 - t.buildings.length));
     for (const row of rows) {
       const v = record(row, ['名称', '外观', '效果', '说明']);
       const name = distinct(names, v.名称);
-      check(lines.some(s => named(s, name) && /建成|建造|竣工|落成|新建|建立|完成施工|自带/.test(s)), name + ' 尚未建成');
       const next = { name, appearance: content(v.外观), effect: content(v.效果), description: content(v.说明) };
       steps.push(() => t.upsertBuilding(next));
     }
   }
   if ('增加进度' in diff) {
-    check(lines.some(s => context(s) && /建成|升级|扩建|投入|建设|常驻/.test(s)), '建设进度缺少依据');
-    const amount = int(diff.增加进度, 1, 30);
+    const amount = int(diff.增加进度, 1, 30, '领地增加进度');
     steps.push(() => t.addProgress(amount));
   }
-  subTables('领地', old, diff, lines, steps);
+  subTables('领地', old, diff, steps);
 }
 
-function team(old: ReturnType<typeof view>['冒险团'], value: unknown, lines: string[], own: string[], steps: Apply[]) {
+function team(old: ReturnType<typeof view>['冒险团'], value: unknown, steps: Apply[]) {
   const a = useTeam.getState();
   const diff = change(old, value, ['建立', '名称', '增加经验', '增加活跃度', '成员', '新增成员', '效果', '新增效果', '新增大事']);
   if (!Object.keys(diff).length) return;
   const name = '名称' in diff ? content(diff.名称, 64) : a.name;
-  const context = (s: string) => named(s, name) || /冒险团|本团|全团/.test(s);
+  check(!a.disbanded, '已解散冒险团只读');
+  if ('建立' in diff) check(diff.建立 === true, '建立应为布尔值');
   if (!a.established) {
-    check(!a.disbanded && diff.建立 === true && name && own.some(s => named(s, name) &&
-      /(?:建立|组建|成立|创立|创建|组建了).{0,38}冒险团/.test(s) && /永久|正式/.test(s) && !/临时|加入|受邀/.test(s)),
-    '未见主角正式建立永久冒险团');
+    check(diff.建立 === true && name, '首次登记冒险团需要建立标记和名称');
     steps.push(() => a.establish({ name }));
-  } else check(!a.disbanded && !('建立' in diff) && !('名称' in diff), '不能重建、复活或改名冒险团');
-  check(lines.some(context), '正文缺少冒险团依据');
+  } else if ('名称' in diff) steps.push(() => a.setTeam({ name }));
   for (const field of ['增加活跃度', '增加经验'] as const) if (field in diff) {
-    check(a.established && lines.some(s => context(s) && /完成|击杀|击败|取得|获取|获得|贡献|凯旋/.test(s)), '团体贡献缺少依据');
-    const amount = int(diff[field], 1, 30);
+    const amount = int(diff[field], 1, 30, '冒险团' + field);
     steps.push(() => field === '增加经验' ? a.addExp(amount) : a.addActivity(amount));
   }
   if ('新增大事' in diff) {
     const names = new Set(a.deeds.map(d => key(d.description)));
-    for (const raw of list(diff.新增大事, 3)) {
+    for (const raw of list(diff.新增大事)) {
       const v = record(raw, ['描述'], ['时间', '地点']);
       const description = content(v.描述), time = text(v.时间, 64, true), location = text(v.地点, 160, true);
-      check(!names.has(key(description)), '冒险团大事重复');
+      if (names.has(key(description))) continue;
       names.add(key(description));
       steps.push(() => a.appendDeed({ description, time: time || useMisc.getState().worldTime, location }));
     }
   }
-  subTables('冒险团', old, diff, lines, steps);
+  subTables('冒险团', old, diff, steps);
 }
 
-function cosmos(old: ReturnType<typeof view>['万族'], value: unknown, lines: string[], steps: Apply[]) {
+function cosmos(old: ReturnType<typeof view>['万族'], value: unknown, steps: Apply[]) {
   const c = useCosmos.getState();
   const diff = change(old, value, ['实体', '新增实体']);
   if (!Object.keys(diff).length) return;
   check(old._已有棋盘, '请先在万族面板建立棋盘');
   const seen = new Set(c.entities.map(e => key(cleanCosmosName(e.name))));
   function prepare(name: string, v: Data, prev?: CosmosEntity) {
-    const relevant = lines.filter(s => named(s, name));
-    check(relevant.length, name + ' 缺少本轮依据');
     const patch: Partial<CosmosEntity> & { name: string } = { name };
     if (!prev) {
       patch.category = pick(v.类别, COSMOS_CATEGORIES);
@@ -267,20 +228,17 @@ function cosmos(old: ReturnType<typeof view>['万族'], value: unknown, lines: s
     }
     if ('状态' in v) {
       const status = pick(v.状态, COSMOS_STATUSES);
-      check(status !== '覆灭' || (prev && prev.category !== '乐园' &&
-        relevant.some(s => /(?:已经|正式|彻底|已)覆灭/.test(s) && !/濒临|危机|险些/.test(s))), '万族覆灭缺少依据或属于乐园');
-      check(prev?.status !== '封印' || relevant.some(s => /复苏|解封/.test(s)), '封印未解除');
+      check(status !== '覆灭' || prev?.category !== '乐园', '乐园不可覆灭');
       patch.status = status;
     }
-    if (prev && '对乐园态度' in v) check(old._允许主角参与, '宏观参与尚未解锁');
     for (const label of entityKeys) if (label in v) patch[entityText[label]] = content(v[label]);
     if ('新增关系' in v) {
       const targets = new Set<string>();
       const relations = [...(prev?.relations ?? [])];
-      for (const raw of list(v.新增关系, 6)) {
+      for (const raw of list(v.新增关系)) {
         const r = record(raw, ['对象', '关系']);
         const target = distinct(targets, r.对象), relation = content(r.关系);
-        check(!cosmosNameEq(name, target) && relevant.some(s => named(s, target)), '关系缺少另一方依据');
+        check(!cosmosNameEq(name, target), '关系对象不能是自身');
         const idx = relations.findIndex(x => cosmosNameEq(x.target, target));
         if (idx < 0) relations.push({ target, relation }); else relations[idx] = { target, relation };
       }
@@ -288,14 +246,13 @@ function cosmos(old: ReturnType<typeof view>['万族'], value: unknown, lines: s
     }
     if ('新增大事' in v) {
       const names = new Set((prev?.deeds ?? []).map(d => key(d.desc)));
-      patch.deeds = list(v.新增大事, 2).map(raw => {
+      patch.deeds = list(v.新增大事).flatMap(raw => {
         const desc = content(raw);
-        check(!names.has(key(desc)), '万族大事已记录');
+        if (names.has(key(desc))) return [];
         names.add(key(desc));
         return { desc };
       });
     }
-    check(prev || patch.deeds?.length, '万族首建须记录本轮大事');
     steps.push(() => {
       c.upsertEntity(patch);
       c.markEvolved(name, useMisc.getState().turnCount);
@@ -311,27 +268,25 @@ function cosmos(old: ReturnType<typeof view>['万族'], value: unknown, lines: s
       prepare(e.名称, d, found[0]);
     }
   }
-  if ('新增实体' in diff) for (const raw of list(diff.新增实体, 3)) {
-    const v = record(raw, ['名称', '类别', '状态', ...entityKeys, '新增大事'], ['新增关系']);
+  if ('新增实体' in diff) for (const raw of list(diff.新增实体)) {
+    const v = record(raw, ['名称', '类别', '状态', ...entityKeys], ['新增大事', '新增关系']);
     const name = distinct(seen, cleanCosmosName(content(v.名称, 64)));
     prepare(name, v);
   }
 }
 
 /** 仅生成写入计划，避免每轮重复演化。与主角、NPC 和势力共用同一正文事务。 */
-export function planCommunities(before: Data, after: Data, narrative: string): Apply {
+export function planCommunities(before: Data, after: Data, _narrative: string): Apply {
   const t = useTerritory.getState(), a = useTeam.getState(), c = useCosmos.getState(), m = useMisc.getState();
   const origin = before.领地 && typeof before.领地 === 'object' ? origins.get(before.领地) : undefined;
   check(!origin || (origin.world === m.worldName && origin.boundary === m.lastWorldSettleAt), '所属世界已变化');
   const current = view(), steps: Apply[] = [];
-  const lines = facts(narrative);
-  const own = lines.flatMap(s => s.split(/[；;]/)).filter(byPlayer);
   try {
     same(current, before);
     const next = record(after, Object.keys(current));
-    territory(current.领地, next.领地, lines, own, steps);
-    team(current.冒险团, next.冒险团, lines, own, steps);
-    cosmos(current.万族, next.万族, lines, steps);
+    territory(current.领地, next.领地, steps);
+    team(current.冒险团, next.冒险团, steps);
+    cosmos(current.万族, next.万族, steps);
   } catch (error) {
     if (error instanceof MvuValidationError && error.message.startsWith('MVU 杂项更新失败')) {
       throw new MvuValidationError(error.message.replace('MVU 杂项更新失败', 'MVU 团体更新失败'));

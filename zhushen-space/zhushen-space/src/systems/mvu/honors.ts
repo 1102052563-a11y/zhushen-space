@@ -15,7 +15,6 @@ const titles = {
 const achievements = {
   描述: 'desc', 分类: 'category', 类型: 'type', 品级: 'rarity', 隐藏: 'hidden', 解锁条件: 'condition', 解锁时间: 'unlockTime',
 } as const;
-const grades = ['D','C','B','A','S','SS','SSS'];
 type Kind = '天赋' | '称号' | '成就';
 const fields = { 天赋: talents, 称号: titles, 成就: achievements };
 const normalized = (v: string) => v.replace(/[\s·•・\-—_,，.。、|｜()（）【】\[\]:：]/g, '').toLowerCase();
@@ -57,16 +56,16 @@ export function buildHonors() {
   const data = { 天赋: rows.天赋.data, 新增天赋: [], 称号: rows.称号.data, 新增称号: [], 成就: rows.成就.data, 新增成就: [] };
   const rules = [
     '  天赋:','    type: object','    check:',
-    '      - 按名称修改已觉醒天赋，品级按 D、C、B、A、S、SS、SSS 递增。诅咒类可填负面。名称、锁定词条和下划线字段只读。永久失去时才把移除改为 true。',
+    '      - 按名称修改已觉醒天赋，品级推荐 D、C、B、A、S、SS、SSS。诅咒类可填负面。名称、锁定词条和下划线字段只读。永久失去时才把移除改为 true。',
     '      - 天赋必须给出具体收益或惩罚，常驻加成写属性加成，触发型在效果内写条件、幅度、时限与触发上限。内部配置由前端维护。',
-    '      - 仅在本轮点名觉醒或获得时 insert /天赋/- 。必填名称、品级、类型、等级、效果，按事实补全描述、来源、属性加成、备注。不能将装备效果当作天赋。',
+    '      - 本轮觉醒或获得时 insert /天赋/- 。必填名称、品级、类型、等级、效果，按事实补全描述、来源、属性加成、备注。不能将装备效果当作天赋。',
     '  称号:','    type: object','    check:',
     '      - 按名更新称号；已佩戴为布尔值，换装只需把新称号设为 true，旧称号自动卸下。卸下不等于移除。明确失去时才把移除设为 true。',
     '      - 确实获得才 insert /称号/- 。必填名称和品级，补全获得时间、来源、效果、额外效果、描述、已佩戴。',
     '      - ' + loadoutDetailRules('honors').replaceAll('\n', '\n      - '),
     '  成就:','    type: object','    check:',
     '      - 按编号更新成就，仅明确撤销时将移除设为 true。',
-    '      - 仅在本轮点名解锁时 insert /成就/- 。填名称、描述、分类、类型、品级、隐藏（布尔值）、解锁条件、解锁时间。编号由系统生成。',
+    '      - 本轮解锁时 insert /成就/- 。填名称、描述、分类、类型、品级、隐藏（布尔值）、解锁条件、解锁时间。编号由系统生成。',
   ].join('\n');
   return { data, rules };
 }
@@ -82,10 +81,6 @@ function decode(kind: Kind, changes: Data, name: string, previous?: Data) {
     check(Object.hasOwn(map, k), kind + '的' + k + '只读');
     if (kind === '天赋') {
       check(!locked(name, map[k]), name + '的' + k + '已锁定');
-      if (k === '品级') {
-        check(typeof v === 'string' && (grades.includes(v) && grades.indexOf(v) >= grades.indexOf(String(previous?.品级)) ||
-          v === '负面' && (!previous || previous.品级 === '负面')), '天赋品级不合法或降级');
-      }
     }
     if (k === '已佩戴' || k === '隐藏') check(typeof v === 'boolean', k + '必须是布尔值');
     else line(v, k, k === '品级' || (kind === '天赋' && k === '效果'));
@@ -93,7 +88,7 @@ function decode(kind: Kind, changes: Data, name: string, previous?: Data) {
   }
   return patch;
 }
-export function planHonors(before: Data, after: Data, narrative: string) {
+export function planHonors(before: Data, after: Data, _narrative: string) {
   const rows = current(), writes: (() => void)[] = [];
   const c = useCharacters.getState(), p = usePlayer.getState();
   let equipped = '';
@@ -101,9 +96,6 @@ export function planHonors(before: Data, after: Data, narrative: string) {
     check(!equipped, '一次只能佩戴一个称号');
     equipped = name;
   };
-  const evidence = (name: string, loss = false) => narrative.split(/[。！？\n]/).some(s =>
-    normalized(s).includes(normalized(name)) && !/预告|将会|尚未|没有获得|可能获得|可获得|有望|若能|即将/.test(s) &&
-    (loss ? /失去|遗忘|剥夺|撤销|移除|消失|销毁|融合消耗|丧失|收回|废除/ : /获得|得到|解锁|达成|觉醒|领悟|授予|赋予|激活|荣获|取得|获取|入手|传承|进化|开启/).test(s));
   for (const kind of ['天赋', '称号', '成就'] as const) {
     check(same(before[kind], rows[kind].data), kind + '列表已改变');
     const existing = [...rows[kind].map.values()].map(x => normalized(x.name));
@@ -113,7 +105,7 @@ export function planHonors(before: Data, after: Data, narrative: string) {
       const name = source.name;
       check(existing.filter(v => v === normalized(name)).length === 1, kind + '重名，请核对');
       if (changes.移除 === true) {
-        check(Object.keys(changes).length === 1 && evidence(name, true), '移除' + name + '缺少明确依据或与改写冲突');
+        check(Object.keys(changes).length === 1, '移除' + name + '与同轮改写冲突');
         if (kind === '天赋') check(![...Object.values(talents), 'numeric'].some(f => locked(name, f)), '天赋已锁定');
         writes.push(() => {
           if (kind === '天赋') c.removeTrait('B1', name);
@@ -138,7 +130,7 @@ export function planHonors(before: Data, after: Data, narrative: string) {
     for (const entry of added) {
       const { 名称, ...rest } = entry;
       const name = line(名称, kind + '名称', true), key = normalized(name);
-      check(key && name.trim() === name && !names.has(key) && evidence(name), '新增' + kind + '重名或正文无明确获得依据，' + name);
+      check(key && name.trim() === name && !names.has(key), kind + '名称无效或重名，' + name);
       names.add(key);
       const patch = decode(kind, rest, name);
       if (kind !== '成就') check(patch.rarity, kind + '缺少品级');

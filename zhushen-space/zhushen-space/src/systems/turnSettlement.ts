@@ -267,7 +267,7 @@ export class TurnSettlement {
             return false;
           }
           if (!main && isWallet(u.key) && this.panelPaid) { report('结算货币已锁定到面板'); return false; }
-          if (isWallet(u.key) && u.op === '+=' && this.preview &&
+          if (!opts.mvu && isWallet(u.key) && u.op === '+=' && this.preview &&
               stripPreviewRewardCurrency(this.preview, [{ type: 'transferCurrency', data: { amount: u.value, to: 'B1' }, raw: '' }]).blocked) {
             report('仅为奖励预告，未入账');
             return false;
@@ -360,8 +360,8 @@ export class TurnSettlement {
     if (main && !this.mvu?.pending && opts.mvu?.repairs?.length) {
       const receipt = opts.mvu.receipt ??= { changes: [], gaps: [], checks: [] };
       const notes = opts.mvu.repairs;
-      receipt.repairs = notes.length > 20 ? [...notes.slice(0, 20), '另有 ' + (notes.length - 20) + ' 处格式修复'] : notes;
-      report('MVU 本地修复 ' + notes.length + ' 处 · ' + notes[0]);
+      receipt.repairs = notes;
+      report('MVU 本地修正 ' + notes.length + ' 处 · ' + notes[0]);
     }
     if (main && !this.mvu?.pending && this.panel.length) {
       const seen = new Set(this.panel.map(e => e.id));

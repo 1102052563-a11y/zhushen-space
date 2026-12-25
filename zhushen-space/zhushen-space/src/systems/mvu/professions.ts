@@ -1,6 +1,7 @@
 import * as z from 'zod/mini';
 import { sameProf, useCharacters, type Recipe, type SubProfession } from '../../store/characterStore';
 import { subProfMastery, useSubProfTree } from '../../store/subProfTreeStore';
+import { boundedNumber } from './limits';
 import { MvuValidationError } from './validation';
 
 type Data = Record<string, unknown>;
@@ -14,7 +15,7 @@ const key = (name: string) => name.replace(/[\s·•・\-—_,，.。、|｜()�
 const line = (length: number) => z.string().check(z.maxLength(length), z.refine(v =>
   !!v && v.trim() === v && !/[\p{Cc}\p{Cf}\u2028\u2029<>{}\\="]|[A-Za-z_]\w*\s*\(/u.test(v)));
 const fields = { 档位: z.optional(line(64)), 材料: z.optional(line(1024)), 产物: z.optional(line(2048)), 描述: z.optional(line(2048)) };
-const edit = z.strictObject({ ...fields, 基础增量: z.optional(z.number().check(z.int(), z.minimum(3), z.maximum(20))) });
+const edit = z.strictObject({ ...fields, 基础增量: z.optional(z.unknown()) });
 const add = z.strictObject({ ...fields, 名称: line(64), 材料: line(1024), 产物: line(2048) });
 
 function named<T extends { name: string }>(rows: readonly T[]) {
@@ -58,9 +59,9 @@ const rules = [
   '  副职业:',
   '    type: object',
   '    check:',
-  '      - 沿用已解锁副职业名和配方名，不或删除职业，不改树和总熟练度。只在本轮实际练习、制作、使用或钻研配方后修改 /副职业/职业名/配方/配方名/基础增量。正文须写出具体配方名和动作。',
+  '      - 沿用已解锁副职业名和配方名，职业、配方树和总熟练度只读。只在本轮实际练习、制作、使用或钻研配方后修改 /副职业/职业名/配方/配方名/基础增量。',
   '      - 基础增量写 3 至 20 的整数，随手使用 3 至 8，反复制作钻研 10 至 20。前端自动乘成长倍率，配方熟练度最高 100，不手动加倍。',
-  '      - 只有正文明确改良或突破，才改配方的产物、材料、档位和描述，产物写清增强效果。_待全配方质变 为 true 时须一次更新该职业每张配方的产物，全部成功后自动记档。',
+  '      - 只有正文明确改良或突破，才改配方的产物、材料、档位和描述，产物写清增强效果。_待全配方质变 为 true 时优先一次更新全部配方产物，部分更新会保留，全部更新后自动记档。',
   '      - 已解锁职业的配方若只登记了名称，可在正文明确说出该配方和具体内容时，用 replace 逐项补录空白材料、产物或描述，照录原文。补录不升档、不重复学习、不增加熟练度。首次学会树外配方时按下条登记，不要把同一配方重复登记成技能或物品。',
   '      - 仅当正文明确写出主角学会了某一树外配方，才向 /副职业/职业名/配方/- 插入名称、材料、产物，可附档位和描述。获得图纸不等于学会。配方树已有的节点只能由玩家点亮，禁止代学。所有文本使用单行字符串。',
 ].join('\n');
@@ -79,22 +80,8 @@ function record(row: unknown, ref: Data) {
   return row as Data;
 }
 
-function storyEvidence(narrative: string, name: string, action: RegExp) {
-  return narrative.split(/[。！？\n]/u).some(s => s.includes(name) && action.test(s) &&
-    !/可能|假如|如果|还没|没有|尚未|并未|未能|不会|无法|没能|打算|准备|计划|即将|将会|试图|失败|想要|听说|不曾/.test(s));
-}
-const exercise = /练习|练制|试制|制作|制成|研制|调制|配制|炼制|炼成|锻造|打造|加工|烹饪|泡制|冲泡|泡了|使用|运用|钻研|研习|改良|突破|改进/;
-const improved = /改良|突破|改进|升级|质变|远胜从前|变强|精进|提升了品质|优化/;
-
-function detailsKnown(story: string, recipe: Recipe, values: z.infer<typeof edit>) {
-  if (values.档位) return false;
-  const details = [[recipe.materials, values.材料], [recipe.output, values.产物], [recipe.desc, values.描述]];
-  return details.every(([old, value]) => !value || (!old?.trim() && story.split(/[。！？\n]/u).some(sentence =>
-    sentence.includes(recipe.name) && sentence.includes(value) && !/尚未|没有|并未|可能|如果|听说|谣传|计划|打算|预计/.test(sentence))));
-}
-
 /** 只接收角色已解锁的副职业。配方树节点、主角潜能点和职业总进度永远由原系统结算。 */
-export function planProfessions(before: Data, after: Data, narrative = ''): () => void {
+export function planProfessions(before: Data, after: Data, _narrative = ''): () => void {
   const subs = current();
   const state = useSubProfTree.getState();
   const data = buildProfessions().data;
@@ -128,22 +115,18 @@ export function planProfessions(before: Data, after: Data, narrative = ''): () =
       check(names.size === list.length && !list.some(other => other !== r && (other.id === r.id || other.id === r.name)),
         '配方编号或名称重复，无法安全更新');
       const p = parsed.data;
-      const delta = p.基础增量;
-      if (delta) {
-        check(storyEvidence(narrative, r.name, exercise), '配方熟练度缺少练习或使用依据');
+      if (p.基础增量 !== undefined) {
+        const delta = boundedNumber(p.基础增量, r.name + '基础增量', 3, 20);
         steps.push(() => chars.bumpRecipe('B1', sp.name, r.name, Math.round(delta * m.growthMul)));
       }
       if (p.产物 || p.材料 || p.档位 || p.描述) {
-        const fill = !base._待全配方质变 && detailsKnown(narrative, r, p);
-        check(fill || (p.产物 && (base._待全配方质变 || storyEvidence(narrative, r.name, improved))), '补录须有原文，质变须有改良依据及新的产物效果');
         const patch = { id: r.id, name: r.name, tier: p.档位 ?? r.tier, materials: p.材料 ?? r.materials,
           output: p.产物 ?? r.output, desc: p.描述 ?? r.desc };
         steps.push(() => chars.addRecipe('B1', sp.name, patch));
-        if (!fill) upgraded++;
+        if (p.产物) upgraded++;
       }
     }
-    if (base._待全配方质变 && upgraded) {
-      check(upgraded === list.length, '职业升档需一次质变全部已学配方');
+    if (base._待全配方质变 && upgraded && upgraded === list.length) {
       steps.push(() => state.setEvoSeenTier('B1', sp.name, m.idx));
     }
     check(Array.isArray(row.新增配方), '新增配方必须是数组');
@@ -151,9 +134,7 @@ export function planProfessions(before: Data, after: Data, narrative = ''): () =
       const parsed = add.safeParse(value);
       check(parsed.success, '新增配方字段不正确');
       const p = parsed.data, k = key(p.名称);
-      check(k && !names.has(k) && !tree.has(k) && !/^(配方|图纸|药方|食谱|菜谱|丹方|锻造图|图鉴|图谱|蓝图|设计图|方子|秘方|制法|做法)\s*[:：]/.test(p.名称),
-        '配方已存在、含多余前缀或需要在配方树点亮');
-      check(storyEvidence(narrative, p.名称, /学会|习得|掌握|领悟|悟出|学成|学得/), '未在正文中学会该配方');
+      check(k && !names.has(k) && !tree.has(k), '配方已存在或需要在配方树点亮');
       let id: string;
       do { id = 'R_B1_' + ++counter; } while (ids.has(id));
       ids.add(id);

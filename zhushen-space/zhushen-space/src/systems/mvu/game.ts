@@ -6,8 +6,8 @@ import { buildInventory, planInventory } from './inventory';
 import { currencyRule, invalidCurrency, isMvuHub } from './localCurrency';
 import { isLockedKey, lkPlayerField } from '../../store/lockStore';
 import { DEFAULT_VARIABLES, useVariables, type GameVariable } from '../../store/variableStore';
-import { parseWorldTime, compareWorldTimes } from '../evoGuard';
-import { applyMiscCommands } from '../miscParser';
+import { parseWorldTime } from '../evoGuard';
+import { boundedNumber } from './limits';
 import { MvuValidationError } from './validation';
 import { playerMaxHp, playerMaxEp } from '../playerVitals';
 
@@ -25,11 +25,6 @@ function safeText(value: string) {
 function text(value: unknown, field: string, max: number, empty = false): asserts value is string {
   check(typeof value === 'string' && value.length <= max && (empty || !!value.trim()) && safeText(value),
     field + '必须是安全的单行文本，最多 ' + max + ' 字符');
-}
-function number(value: unknown, field: string, min = 0, max = Number.MAX_SAFE_INTEGER, integer = true): asserts value is number {
-  check(typeof value === 'number' && Number.isFinite(value) && (!integer || Number.isSafeInteger(value)) &&
-    Math.abs(value) <= Number.MAX_SAFE_INTEGER && value >= min && value <= max && !/e/i.test(String(value)),
-  field + '超出允许范围或数值格式不正确');
 }
 function visible(value: string | undefined) {
   return String(value ?? '').replace(/[<>\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, ' ');
@@ -139,32 +134,14 @@ function changed<T extends Data>(previous: T, value: unknown, path: string, writ
   }
 }
 
-export function checkTime(previous: string, value: unknown): asserts value is string {
+export function checkTime(_previous: string, value: unknown): asserts value is string {
   text(value, '世界时间', 64);
-  const old = parseWorldTime(previous), parsed = parseWorldTime(value);
+  const parsed = parseWorldTime(value);
   const clocks = [...value.matchAll(/(\d+)\s*[:：]\s*(\d+)/g)];
   check(Object.values(parsed).some(part => part != null) &&
     clocks.every(([, h, m]) => h.length <= 2 && m.length === 2 && +h < 24 && +m < 60) &&
     !/(?:2[4-9]|[3-9]\d|\d{3,})\s*点/.test(value) &&
     (parsed.md || !/\d+\s*(?:月\s*\d+\s*[日号]|[-/]\s*\d+\s*[-/]\s*\d+)/.test(value)), '世界时间格式不正确');
-  check((old.md == null || parsed.md) && (old.seq == null || parsed.seq != null) &&
-    (old.year == null || parsed.year != null), '世界时间需要保留原日期');
-  const order = compareWorldTimes(previous, value);
-  check(order !== 'backward' && !(order === 'unknown' && old.clockMin != null && parsed.clockMin != null &&
-    parsed.clockMin < old.clockMin), '世界时间不能倒退');
-}
-function checkStatus(value: unknown): asserts value is string {
-  text(value, '主角状态', 512);
-  if (value === '一切正常') return;
-  for (const part of value.split('；')) {
-    const m = /^([^:：|()（）]+)[:：]\s*(\S{1,4})\s*[（(][^|]*\|[^|]*\|[^|]*\|[^|]*[）)]$/.exec(part);
-    check(m && m[1].trim() && /^(?:\p{Extended_Pictographic}[\uFE0F\p{Emoji_Modifier}]*|\p{Regional_Indicator}{2})$/u.test(m[2]),
-      '主角状态须包含名称、表情和四段说明，无状态写“一切正常”');
-  }
-}
-function currency(key: string, previous: number, value: unknown) {
-  number(value, key);
-  return key + (value > previous ? ' += ' : ' -= ') + Math.abs(value - previous);
 }
 
 export function planMvuGameChanges(before: Data, after: Data, input = '', narrative = '', soldIds?: ReadonlySet<string>, entryWorld?: string) {
@@ -172,52 +149,52 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
   const { data, defs, inventory } = gameView(input);
   same(data, before, '游戏进度');
   const next = fields(after, Object.keys(data), '游戏进度');
-  const state: string[] = [], store: string[] = [];
+  const state: string[] = [];
+  const updates: { worldTime?: string; weather?: string; status?: string } = {};
+  const vitals: { hp?: number; mp?: number } = {};
   const current = useMisc.getState();
   const custom: [string, GameVariable['value']][] = [];
   const world = fields(next.世界, Object.keys(data.世界), '世界');
   const hero = data.主角;
-  const maxSan = fields(next.主角, Object.keys(hero), '主角').理智上限;
-  number(maxSan, '理智上限');
-  changed(hero, next.主角, '主角', (key, value) => {
+  const actor = fields(next.主角, Object.keys(hero), '主角');
+  const maxSan = boundedNumber(actor.理智上限, '主角 · 理智上限');
+  changed(hero, actor, '主角', (key, value) => {
+    const label = '主角 · ' + key;
     switch (key) {
-      case '等级':
-        number(value, key, hero.等级 + 1);
+      case '等级': {
         check(!isLockedKey(lkPlayerField('level')) && !isLockedKey(lkPlayerField('tier')), '主角等级或阶位已锁定');
-        check(narrative.split(/[。！？\n]/).some(line => /(?:人物|主角|契约者|烙印|自身|角色|你的?|玩家).{0,12}(?:升至|晋升|升级|等级.{0,5}(?:提升|提高|上升|达到))|(?:等级提升|升至|等级升至).{0,5}(?:Lv\.?|级)/i.test(line) &&
-          !/技能|天赋|装备|即将|预计|尚未|宠物/.test(line) && new RegExp('(?:^|\\D)' + value + '(?:\\D|$)').test(line)), '主角升级须在正文明确新等级');
-        state.push('character.B1.level = ' + value);
+        const level = boundedNumber(value, label, Math.max(1, hero.等级), Math.floor(Number.MAX_SAFE_INTEGER / 4));
+        actor.等级 = level;
+        if (level !== hero.等级) state.push('character.B1.level = ' + level);
         break;
+      }
       case '攻击': case '防御': case '理智上限': case '主神奖励点': {
-        number(value, key);
         const field = { 攻击: 'atk', 防御: 'def', 理智上限: 'maxSan', 主神奖励点: 'points' }[key];
-        check(narrative.split(/[。！？\n]/).some(s => s.includes(key) &&
-          !/暂时|临时|装备|技能|天赋|预计|即将|预告/.test(s) &&
-          (key === '主神奖励点' || !/变身|形态|限时|药效|持续\s*\d|加成|[%％]/.test(s)) &&
-          /升|降|永久|增强|增加|减少|获得|消耗|[＋+－-]/.test(s)), key + '缺少变化依据');
-        state.push(field + ' = ' + value);
+        state.push(field + ' = ' + boundedNumber(value, label));
         break;
       }
-      case '生命值': case '法力值': case '理智值': {
-        const [field, max] = { 生命值: ['hp', hero.生命上限], 法力值: ['mp', hero.法力上限], 理智值: ['san', maxSan] }[key] as [string, number];
-        number(value, key + '（允许 0 至 ' + max + '）', 0, max);
-        state.push(field + '.B1 = ' + value);
+      case '生命值': case '法力值':
+        // 装备和属性同轮改变时，以实际写入后的上限为准。
+        vitals[key === '生命值' ? 'hp' : 'mp'] = boundedNumber(value, label, 0, Number.MAX_SAFE_INTEGER, false);
+        break;
+      case '理智值':
+        state.push('san.B1 = ' + boundedNumber(value, label, 0, maxSan));
+        break;
+      case '世界之源': {
+        const max = !entering && isMvuHub(data.世界.名称) ? 0 : Number.MAX_SAFE_INTEGER / 10;
+        state.push('character.B1.worldSource = ' + boundedNumber(value, label, 0, max, false, 1));
         break;
       }
-      case '世界之源':
-        number(value, key, 0, Number.MAX_SAFE_INTEGER / 10, false);
-        check(Math.abs(value * 10 - Math.round(value * 10)) < 1e-8, '世界之源最多一位小数');
-        check(entering || !/轮回乐园|专属房间|主神空间/.test(data.世界.名称) || value === 0, '回归乐园后世界之源只能归零');
-        state.push('character.B1.worldSource = ' + value);
+      case '乐园币': case '灵魂钱币': {
+        const delta = boundedNumber(value, label) - hero[key];
+        if (delta) state.push(key + (delta > 0 ? ' += ' : ' -= ') + Math.abs(delta));
         break;
-      case '乐园币': case '灵魂钱币':
-        state.push(currency(key, hero[key], value));
-        break;
+      }
       case '状态': case '外观':
         check(!isLockedKey(lkPlayerField(key === '状态' ? 'status' : 'appearance')), key + '已锁定');
-        if (key === '状态') checkStatus(value);
-        else text(value, key, 512);
-        state.push('character.B1.' + (key === '状态' ? 'status' : 'appearance') + ' = "' + value + '"');
+        text(value, key, 512, key === '状态');
+        if (key === '状态') updates.status = value === '一切正常' ? '' : value;
+        else state.push('character.B1.appearance = "' + value + '"');
         break;
       default: throw Error('主角.' + key + '为只读字段');
     }
@@ -235,21 +212,20 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
       check(value === value.trim() && !invalidCurrency(value), '请填写有效的当地货币名');
     } else if (key === '当地货币') {
       check(!isMvuHub(entryWorld ?? current.worldName) && world.当地货币名, '本世界还没有指定当地货币');
-      number(value, key);
+      world.当地货币 = boundedNumber(value, key);
     } else if (key === '时间') {
       checkTime(entering ? '' : data.世界.时间, value);
-      if (entering) return;
-      store.push('timeLocation.worldTime = "' + value + '"');
+      if (!entering) updates.worldTime = value;
     } else if (key === '天气') {
       text(value, '天气', 64);
-      store.push('timeLocation.weather = "' + value + '"');
+      updates.weather = value;
     } else if (key === '名称') {
       throw Error('世界.名称为只读字段，/世界/名称 与当前世界不符。场景移动请更新 /世界/地点，跨世界请通过世界管理切换。');
     } else throw Error('世界.' + key + '为只读字段');
   });
   changed(data.自定义变量, next.自定义变量, '自定义变量', (key, value) => {
     const def = defs.find(v => v.key === key)!;
-    if (def.type === 'number') number(value, key, def.min ?? -Number.MAX_SAFE_INTEGER, def.max, false);
+    if (def.type === 'number') value = boundedNumber(value, '自定义变量 · ' + key, def.min ?? -Number.MAX_SAFE_INTEGER, def.max, false);
     else if (def.type === 'string') check(typeof value === 'string' && !/[<>\p{Cc}]/u.test(value), key + '应为单行文本');
     else check(typeof value === 'boolean', key + '必须是布尔值');
     custom.push([key, value as GameVariable['value']]);
@@ -265,6 +241,11 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
     if (world.当地货币 !== origin.当地货币) live.setLocalCurrency(world.当地货币 as number);
   }
   return {
+    applyVitals() {
+      const game = useGame.getState();
+      if (vitals.hp !== undefined) game.setPlayerField('hp', boundedNumber(vitals.hp, '主角 · 生命值', 0, playerMaxHp()));
+      if (vitals.mp !== undefined) game.setPlayerField('mp', boundedNumber(vitals.mp, '主角 · 法力值', 0, playerMaxEp()));
+    },
     applyEntryCurrency: entering ? writeCurrency : undefined,
     commands: state.length ? '<state>\n' + state.join('\n') + '\n</state>' : '',
     apply() {
@@ -275,10 +256,12 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
           '入场前的当地货币已改变');
         current.setTime({ worldTime: world.时间 as string });
       }
-      if (store.length) {
+      if (updates.status !== undefined) usePlayer.getState().setProfile({ status: updates.status });
+      if (updates.worldTime !== undefined || updates.weather !== undefined) {
         const live = useMisc.getState();
         check(live.worldTime === (entering ? world.时间 : current.worldTime) && live.weather === current.weather, '世界时间或天气已改变');
-        check(applyMiscCommands(store.join('\n'), { domain: 'world' }) === store.length, '未能更新世界时间或天气');
+        if (updates.worldTime !== undefined) live.setTime({ worldTime: updates.worldTime });
+        if (updates.weather !== undefined) live.setWeather(updates.weather);
       }
       if (!entering) writeCurrency();
       for (const [key, value] of custom) useVariables.getState().setVariable(key, value);

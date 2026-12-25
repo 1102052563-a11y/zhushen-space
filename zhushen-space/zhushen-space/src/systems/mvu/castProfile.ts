@@ -1,12 +1,13 @@
 import { isLockedKey, lkNpcAttr, lkNpcField } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
 import { type NpcRecord } from '../../store/npcStore';
-import { clampToTierWindow, nominalTierNum, peakCapForTier } from '../bioStrength';
-import { attrCapForTier, lvFromRealm } from '../derivedStats';
-import { DISP_AXES, DISP_DEFAULT, DISP_ZH, clampDispositionDelta } from '../dispositionGuard';
-import { NPC_PROFILE_GUARD_FIELDS, attrChangeJustified, profileChangeJustified } from '../driftGuard';
+import { BIO_TIER_NAMES, clampToTierWindow, nominalTierNum, peakCapForTier, tierWindow } from '../bioStrength';
+import { attrCapForTier, lvFromRealm, TIERS, TIER_LEVEL_RANGE } from '../derivedStats';
+import { DISP_AXES, DISP_DEFAULT, DISP_TURN_CAP, DISP_TURN_CAP_STRONG, DISP_ZH, hasStrongEvent, nearName } from '../dispositionGuard';
 import { currentWorldPeakTier } from '../evolutionWorldLore';
-import { guardAttrValue, guardBioStrength, guardRealmChange, parseRealmParts } from '../npcGrowthGuard';
+import { ATTR_STEP_BASE, ATTR_STEP_PCT, ATTR_STEP_STRONG_BASE, ATTR_STEP_STRONG_PCT, BREAKTHROUGH_KW,
+  EVIDENCE_WIN, LV_STEP_MAX, parseRealmParts, TIER_STEP_MAX, tierIdxOf } from '../npcGrowthGuard';
+import { npcLuckBase } from '../narrativeVitals';
 import { isCompanionTag, isPetLike } from '../petEvolution';
 import { PRIVATE_KEYS } from '../privateCols';
 import { type Data, bool, check, dimensions, dimKeys, fields, line, numeric, plain, record, snapshot, strings, textPatch } from './castFields';
@@ -19,7 +20,7 @@ const text = {
   自述: 'selfNarration', 范例台词: 'sampleLines', 原则底线: 'principles', 生图标签: 'imageTags',
   新增小传: 'lifeStory', 新增心声: 'innerVoice',
 } as const;
-const frozen = ['selfNarration', 'sampleLines', 'principles', 'lifeStory', 'contractorId'];
+const frozen = ['contractorId'];
 const extraNames = ['化名', '伪装境界', '驻颜理由', '外貌年龄', '额外寿元', '位置', '种族', '所属势力', '立场'];
 const axes = Object.fromEntries(DISP_AXES.map(k => [DISP_ZH[k], k]));
 export const profileFields = new Map<string, string>(Object.entries({
@@ -47,8 +48,8 @@ export function profileView(n: NpcRecord): Data & { _锁定: string[] } {
     _有头像: !!n.avatar, _头像标签: plain(n.avatarTags), _头像提示词: snapshot(n.avatarPrompt ?? ''),
     _形象特征: snapshot(n.imageDna ?? null), _助战: !!n.assistCardId, _纪念英灵: !!n.monumentId,
     _自主行动: snapshot(n.auto ?? null), _已发初始装备: !!n.kitDone, _最近在场回合: n.lastSeenTurn ?? null,
-    _锁定: [...Array.from(profileFields).filter(([label, field]) =>
-      isLockedKey(lkNpcField(n.id, field)) || (frozen.includes(field) && n[field as keyof NpcRecord] && label !== '新增小传'))
+    _锁定: [...Array.from(profileFields).filter(([_label, field]) =>
+      isLockedKey(lkNpcField(n.id, field)) || (frozen.includes(field) && n[field as keyof NpcRecord]))
       .map(([label]) => label), ...dimKeys.filter(k => isLockedKey(lkNpcAttr(n.id, k))).map(k => dimensions[k]),
       ...extraNames.filter(key => isLockedKey(lkNpcField(n.id, key))).map(key => '附加信息/' + key)],
   };
@@ -58,12 +59,16 @@ export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh 
   // 年龄、烙印、排名和编号在档案内都是字符串。模型可能返回整数，带前导零的字符串按原样保留。
   const values = { ...diff };
   for (const key of ['年龄', '烙印等级', '竞技场排名', '契约者编号']) {
-    if (typeof values[key] === 'number') values[key] = String(numeric(values[key], key, 0, Number.MAX_SAFE_INTEGER));
+    const value = values[key];
+    if (typeof value !== 'number') continue;
+    if (key === '契约者编号') {
+      check(Number.isSafeInteger(value) && value >= 0, '契约者编号格式不正确');
+      values[key] = String(value);
+    } else values[key] = String(numeric(value, key));
   }
   const patch = textPatch<NpcRecord>(values, text);
   if (isPetLike(n) && n.profession && patch.profession !== undefined) check(patch.profession === n.profession, '宠物种类只读');
   const id = n.id, name = n.name.split('|')[0].trim();
-  const ctx = { narrative, worldPeakTier: currentWorldPeakTier() };
   for (const [label, key] of profileFields) {
     if (!(label in diff)) continue;
     check(!isLockedKey(lkNpcField(id, key)), name + ' 的' + label + '已锁定');
@@ -79,8 +84,7 @@ export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh 
     patch.bodyType = body;
   }
   if ('战斗中' in diff) patch.inCombat = bool(diff.战斗中, '战斗中');
-  if ('退出队伍' in diff) check(!fresh && n.partyMember && diff.退出队伍 === true &&
-    narrative.includes(name) && /离队|退队|退出队伍|离开队伍|脱离队伍/.test(narrative), '须明确退出当前队伍');
+  if ('退出队伍' in diff) bool(diff.退出队伍, '退出队伍');
   if ('新增心声' in diff) patch.innerVoiceAt = useMisc.getState().turnCount;
   if ('附加信息' in diff) {
     const extra = record(diff.附加信息, '附加信息');
@@ -91,68 +95,75 @@ export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh 
         !isLockedKey(lkNpcField(id, key)) && line(key, '附加信息键', 64) === key, '附加字段不可用');
       patchExtra[key] = line(val, key, 2048, true);
     }
-    if (!fresh) {
-      const old = record(profileView(n).附加信息, '原有附加信息');
-      check(Object.keys(old).every(k => Object.hasOwn(extra, k)), '请保留已有附加信息字段');
-    }
     patch.extra = patchExtra;
   }
+  // 剧情只用于放宽变动幅度，不能以缺少关键词为由取消本轮写入。
+  const rates = !fresh && hasStrongEvent(name, narrative) ? DISP_TURN_CAP_STRONG : DISP_TURN_CAP;
   for (const key of DISP_AXES) {
     const label = DISP_ZH[key];
     if (!(label in diff)) continue;
-    const target = numeric(diff[label], label, 0, 100);
-    const prev = n[key] ?? DISP_DEFAULT[key];
-    const allowed = clampDispositionDelta(key, target - prev, name, narrative);
-    check(fresh || prev + allowed === target, name + ' 的' + label + '变化超过本轮限额');
-    patch[key] = target;
+    const prev = Math.max(0, Math.min(100, n[key] ?? DISP_DEFAULT[key]));
+    const step = fresh ? 100 : rates[key];
+    patch[key] = numeric(diff[label], label, Math.max(0, prev - step), Math.min(100, prev + step));
   }
+  const strong = !fresh && '基础属性' in diff && nearName(name, narrative, BREAKTHROUGH_KW, EVIDENCE_WIN);
   if ('阶位' in diff) {
-    const realm = line(diff.阶位, '阶位', 120);
-    const target = parseRealmParts(realm);
+    const input = line(diff.阶位, '阶位', 120);
+    const target = parseRealmParts(input);
     check(target.tierIdx >= 0 && !target.id.includes('|'), '阶位格式不正确');
-    const role = parseRealmParts(n.realm).id.trim();
-    if (!isPetLike(n) && role && target.id) check(target.id.trim() === role, '阶位不能改写身份');
-    const result = guardRealmChange(fresh ? '' : n.realm, realm, name, ctx, { exemptPeak: isCompanionTag(n) });
-    check(!result.notes.length, result.notes[0] ?? '阶位变化缺少依据');
-    patch.realm = !target.id && fresh && role ? result.realm + '|' + role : result.realm;
+    const old = parseRealmParts(n.realm);
+    const role = old.id.trim() || target.id.trim();
+    const prevIdx = fresh ? -1 : old.tierIdx;
+    const peak = isCompanionTag(n) ? -1 : tierIdxOf(currentWorldPeakTier());
+    const tierCap = Math.min(prevIdx < 0 ? TIERS.length - 1 : prevIdx + TIER_STEP_MAX,
+      peak < 0 ? TIERS.length - 1 : Math.max(prevIdx, peak));
+    const idx = numeric(target.tierIdx + 1, '阶位', 1, tierCap + 1) - 1;
+    const tier = TIERS[idx];
+    const [lo, hi] = TIER_LEVEL_RANGE[tier];
+    const rawLv = /Lv\.?\s*([+-]?\d+(?:\.\d+)?)/i.exec(input.split('|')[0])?.[1];
+    const maxLv = prevIdx < 0 || idx < prevIdx ? hi : Math.min(hi,
+      (idx > prevIdx ? lo : old.lv ?? lo) + LV_STEP_MAX);
+    const requested = rawLv ?? (idx === prevIdx ? old.lv : prevIdx >= 0 && idx > prevIdx ? lo : null);
+    const level = requested === null ? '' : '·Lv.' + numeric(requested, '等级', lo, maxLv);
+    patch.realm = tier + level + (role ? '|' + role : '');
   }
-  if (!fresh) for (const key of NPC_PROFILE_GUARD_FIELDS) {
-    if (!(key in patch) || !n[key]) continue;
-    check((narrative.includes(name) && profileChangeJustified(narrative)) ||
-      attrChangeJustified(name, n.realm, patch.realm ?? n.realm, narrative), name + ' 的档案变化缺少依据');
-  }
-
   const realm = patch.realm ?? n.realm;
+  const tn = nominalTierNum(realm, lvFromRealm(realm));
   if ('生物强度' in diff) {
-    const bio = line(diff.生物强度, '生物强度', 80);
-    check(/^T[0-9](?:$|[·\s])/.test(bio), '生物强度格式不正确');
-    const result = guardBioStrength(n.bioStrength, bio, realm, name, ctx);
-    check(!result.notes.length, result.notes[0] ?? '生物强度变化缺少依据');
-    patch.bioStrength = result.bs;
+    const match = /^T\s*([+-]?\d+(?:\.\d+)?)(?:$|[·\s])/i.exec(line(diff.生物强度, '生物强度', 80));
+    check(match, '生物强度格式不正确');
+    const [lo, hi] = tierWindow(tn);
+    const prev = !fresh && /T\s*(\d+)/i.exec(n.bioStrength ?? '');
+    const rank = numeric(match[1], '生物强度', lo, prev ? Math.min(hi, clampToTierWindow(+prev[1], tn) + 1) : hi);
+    patch.bioStrength = 'T' + rank + '·' + BIO_TIER_NAMES[rank];
   }
+  const oldLuck = n.luckDelta ?? 0;
   if ('幸运增量' in diff) {
     check(!n.attrsLocked && !isLockedKey(lkNpcAttr(id, 'luck')), '幸运已锁定');
-    const prev = n.luckDelta ?? 0;
-    patch.luckDelta = numeric(diff.幸运增量, '幸运增量', prev - 8, prev + 8);
+    patch.luckDelta = numeric(diff.幸运增量, '幸运增量', oldLuck - 8, oldLuck + 8);
   }
   if ('基础属性' in diff) {
     check(!n.attrsLocked, '基础属性已锁定');
-    const dimLabels = Object.values(dimensions);
-    const desired = fields(diff.基础属性, dimLabels, '基础属性', fresh ? dimLabels.slice(0, 5) : dimLabels);
+    const desired = fields(diff.基础属性, Object.values(dimensions), '基础属性', []);
     const attrs = { str: 5, agi: 5, con: 5, int: 5, cha: 5, luck: 5, ...n.attrs };
-    const tn = nominalTierNum(realm, lvFromRealm(realm));
     const bio = /T\s*(\d+)/i.exec(patch.bioStrength ?? n.bioStrength ?? '');
     const cap = Math.min(attrCapForTier(realm), bio ? peakCapForTier(clampToTierWindow(+bio[1], tn), tn) : Infinity);
     for (const k of dimKeys) {
       const label = dimensions[k];
-      if (!(label in desired) || attrs[k] === desired[label]) continue;
-      check(k !== 'luck', '幸运由前端计算，请改幸运增量');
+      if (!(label in desired) || (!fresh && attrs[k] === desired[label])) continue;
       check(!isLockedKey(lkNpcAttr(id, k)), label + '已锁定');
-      const target = numeric(desired[label], label, 0, cap);
-      const result = guardAttrValue({ cur: attrs[k], desired: target, op: '=', established: !!n.attrs,
-        isPet: isPetLike(n), name, ctx });
-      check(result.value === target, result.note ?? label + '变化缺少依据');
-      attrs[k] = target;
+      const max = k === 'luck' ? Math.max(20, attrCapForTier(realm)) : cap;
+      const prev = Math.min(max, Math.max(0, attrs[k]));
+      const step = fresh || !n.attrs ? max : strong
+        ? Math.max(ATTR_STEP_STRONG_BASE, Math.round(prev * ATTR_STEP_STRONG_PCT))
+        : Math.max(ATTR_STEP_BASE, Math.round(prev * ATTR_STEP_PCT));
+      attrs[k] = numeric(desired[label], label, Math.max(0, prev - step), Math.min(max, prev + step));
+    }
+    // 幸运沿用现有 base + delta 存储约定，显式增量优先，避免两次叠加。
+    if ('幸运' in desired && (fresh || attrs.luck !== (n.attrs?.luck ?? 5)) && patch.luckDelta === undefined) {
+      check(!isLockedKey(lkNpcField(id, 'luckDelta')), '幸运增量已锁定');
+      const delta = attrs.luck - npcLuckBase({ ...n, ...patch, attrs });
+      patch.luckDelta = fresh ? delta : numeric(delta, '幸运增量', oldLuck - 8, oldLuck + 8);
     }
     patch.attrs = attrs;
     patch.attrsEstablished = true;

@@ -20,15 +20,17 @@ import { planWorld } from './world';
 import { planResources } from './resources';
 import { syncPlayerVitalsMax } from '../playerVitals';
 import { planGear } from './gear';
+import { withMvuBounds } from './limits';
 import { publicMvuText } from './publicPaths';
 import { buildMvuPrompt, applyMvuPatch, stripMvuUpdates, type PatchContext, type VerifiedPatch } from './protocol';
 import type { ModuleRetry } from './moduleRetry';
 import { readMvuEnvelope } from './envelope';
-import { failureIssue, isolate, issue, messageOf, partition, type MvuIssue } from './settlementGroups';
+import { failureIssue, isolate, issue, messageOf, partition, type Group, type MvuIssue } from './settlementGroups';
 import { prepareLocalCurrency } from './localCurrency';
 import { mvuExpander } from './breakPreset';
 import { planArrival } from './arrival';
 import { planQuests } from './quests';
+import { normalizeMvuTime } from './questTime';
 import { buildMvuSnapshot } from './snapshot';
 
 // 使用独立的 system 楼层。桌面版中断后重试也能从原始消息恢复当时的协议与变量。
@@ -63,6 +65,7 @@ export interface MvuSettlement {
   entryWorld?: string;
   receipt?: MvuReceipt;
   apply?: () => void;
+  afterRollback?: (reason: string) => MvuSettlement | undefined;
 }
 
 export function renderMvu({ data, rules }: MvuBaseline, separate = false) {
@@ -180,10 +183,14 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
     const ops: unknown[] = raw;
     const narrative = displayNarrative(stripMvuUpdates(text), t => t);
     const split = partition(ops, current, input, narrative);
-    // 旧楼修复预览及整轮重 Roll 候选必须全部通过，不以部分结果覆盖已有结算。
-    const strict = !!context?.preview || !!context?.strict;
+    // 已成功结算的整轮重算不可用残缺结果替换。未应用的旧楼可按原序号预览局部修复。
+    const strict = !!context?.strict;
+    const lenient = !!context?.lenient;
     function attempt(indices?: number[]): MvuSettlement {
       const repairs: string[] = envelope.note ? [envelope.note] : [];
+      return withMvuBounds(repairs, () => plan(repairs, indices));
+    }
+    function plan(repairs: string[], indices?: number[]): MvuSettlement {
       const skipped: string[] = [];
       let verified: VerifiedPatch | undefined;
       const next = applyMvuPatch(indices ? indices.map(i => ops[i]) : ops, current.data, undefined, repairs,
@@ -194,10 +201,13 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
         throw Error('不能添加或删除变量分组');
       }
       if (next._面板已结算 !== current.data._面板已结算) throw Error('面板结算记录只读');
+      for (const [table, key, label] of [['世界', '时间', '世界'], ['杂项', '轮回历', '轮回历']] as const) {
+        const value = field(next[table], key);
+        if (value && value !== field(current.data[table], key)) (next[table] as Data)[key] = normalizeMvuTime(value, label);
+      }
       const arrival = planArrival(next, input, narrative, repairs, verified);
       const entryWorld = arrival?.entry.worldName;
       const { tradeBase, patch } = prepareLocalCurrency(current.data, next, !!arrival, verified, repairs, narrative);
-      if (!indices) context?.preview?.(patch);
       const panelSkips = panelGuard(useItems.getState().panelEvents, input, narrative).stripMvu(current.data, next);
       const trades = planTrades(tradeBase, next, narrative, facilityGranted);
       reconcileGrants(next, facilityGranted);
@@ -215,7 +225,8 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const effects = Array.isArray(next.新增物品) ? next.新增物品.flatMap(row =>
         ['效果', '主动效果', '词缀', '简介', '外观'].map(k => field(row, k)).filter(Boolean)) : [];
       const gear = planGear(current.gear, part(current.gear), narrative, effects, trades.soldIds, strict ? undefined : repairs);
-      const cast = planCast(current.cast, part(current.cast), narrative, false, entryWorld, undefined, repairs, !strict && split.allowChildSkips ? skipped : undefined);
+      const cast = planCast(current.cast, part(current.cast), narrative, false, entryWorld, undefined, repairs,
+        (!strict && split.allowChildSkips) || lenient ? skipped : undefined);
       const powerSkips: string[] = [];
       const resources = planResources(current.resources, part(current.resources), powerSkips);
       const quests = planQuests(current.quests, part(current.quests), narrative, arrival?.entry, field(next.世界, '时间'), repairs);
@@ -223,38 +234,75 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const factions = planFactions(current.factions, part(current.factions), narrative, entryWorld);
       const communities = planCommunities(current.communities, part(current.communities), narrative);
       const issues = skipped.map(reason => issue(420, reason, '保留'));
-      return { ...(issues.length ? { issues } : {}), commands: game.commands, plan: {}, before, panelSkips, powerSkips, repairs: repairs.map(publicMvuText), entryWorld, trades: trades.summary, apply() {
-        game.apply();
-        hero();
-        honors();
-        statuses();
-        gear();
-        professions();
-        // 招募与职务按本轮互动时的在场状态办理，之后离场不撤销已完成的成员变动。
-        communities();
-        cast();
-        // 新世界入场先验证旧世界状态，再创建边界和首批任务；普通回合仍先处理事件派生。
-        if (arrival) {
-          factions();
-          world();
-          game.applyEntryCurrency?.();
-          quests();
-        } else {
-          quests();
-          world();
-          factions();
-        }
-        resources();
-        syncPlayerVitalsMax();
-        // 包括被预告判定、字段锁和状态规则跳过的货币。失败时由外层正文事务统一撤回。
-        trades.verify();
-      } };
+      const notes = repairs.map(publicMvuText);
+      // 预检仅生成计划。最后一次成功的预检才是本地修复预览的来源。
+      context?.preview?.(patch);
+      let writing: Group[] = [];
+      function write(groups: Group[], run: () => void) {
+        writing = groups;
+        run();
+        writing = [];
+      }
+      const settlement: MvuSettlement = {
+        ...(issues.length ? { issues } : {}), commands: game.commands, plan: {}, before,
+        panelSkips, powerSkips, repairs: notes, entryWorld, trades: trades.summary,
+        apply: () => withMvuBounds(notes, () => {
+          write([300, 510, 240, 200], game.apply);
+          write([200, 220], hero);
+          write([320], honors);
+          write([230], statuses);
+          write([300, 310], gear);
+          write([330], professions);
+          // 招募与职务按互动时的在场状态办理，之后离场不撤销已完成的成员变动。
+          write([530], communities);
+          write([400, 410], cast);
+          if (arrival) {
+            write([520], factions);
+            write([510], world);
+            if (game.applyEntryCurrency) write([300], game.applyEntryCurrency);
+            write([500], quests);
+          } else {
+            write([500], quests);
+            write([510], world);
+            write([520], factions);
+          }
+          write([210, 430], resources);
+          syncPlayerVitalsMax();
+          write([210], game.applyVitals);
+          write([300], trades.verify);
+        }),
+        // 外层确认事务完整撤回后才能重新规划，移除发生写入冲突的关联组，绝不在半写入状态上重放。
+        afterRollback(reason) {
+          if (strict || !writing.length) return;
+          const active = new Set(indices ?? ops.map((_, i) => i));
+          const dropped = split.groups.filter(g => g.indices.some(i => active.has(i) && writing.includes(split.ids[i])));
+          if (!dropped.length) return;
+          for (const group of dropped) for (const i of group.indices) active.delete(i);
+          if (!active.size) return;
+          const fallback = attempt([...active]);
+          fallback.issues = [...(settlement.issues ?? []).filter(item => item.indices?.length),
+            ...dropped.map(g => issue(g.id, reason, '跳过', g.indices)), ...(fallback.issues ?? [])];
+          return fallback;
+        },
+      };
+      return settlement;
     }
     try { return attempt(); }
     catch (error) {
       const first = messageOf(error);
       const { result, issues } = isolate(split, first, attempt, strict);
-      if (result) return { ...result, issues: [...issues, ...(result.issues ?? [])] };
+      if (result) {
+        result.issues = [...issues, ...(result.issues ?? [])];
+        return result;
+      }
+      // 自动放行模式中，整批都不满足本地校验时也结束本次结算：保留可用部分（可能为空）并记录跳过项。
+      // 这不代表修改了原始规则；切到「保留拦截」即可重新查看这些校验错误并人工修正。
+      if (lenient && before) {
+        return {
+          commands: '', before, plan: {}, repairs: [],
+          issues: (issues.length ? issues : [issue(600, first)]).map(item => ({ ...item, level: '跳过' as const })),
+        };
+      }
       return fail(first, issues);
     }
   } catch (error) {

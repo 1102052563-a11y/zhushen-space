@@ -297,10 +297,11 @@ function guardFactionDrift(narrative: string, snap: EvoSnapshot): void {
 /** 同步修复顺序会改变结果。体检在纠偏之后，最终以原著约束和玩家锁定值为准。 */
 export function enforceTurnConsistency(narrative: string, baseline?: EvoSnapshot, mvu = false) {
   sanitizeNumericGate();
-  if (baseline) guardNpcAttrDrift(narrative, baseline, mvu);
+  // MVU 已按补丁结算。不要再用常规演化的阶位上限、关键词或历史快照覆盖它。
+  if (baseline && !mvu) guardNpcAttrDrift(narrative, baseline, mvu);
   npcSanitySweep(mvu);
   enforceCanonLock();
-  if (baseline) {
+  if (baseline && !mvu) {
     guardCharDrift(narrative, baseline);
     guardItemDrift(narrative, baseline);
     guardFactionDrift(narrative, baseline);

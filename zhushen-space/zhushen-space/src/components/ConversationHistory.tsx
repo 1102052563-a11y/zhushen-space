@@ -32,6 +32,7 @@ export function ConversationHistory({
           canUndoMvu={last && !!msg.mvu && row.canUndoMvu} onReRollMvu={last && msg.mvu ? row.onReRollMvu : undefined}
           mvuBlockReason={last && msg.mvu ? row.mvuBlockReason : undefined}
           onRepairMvu={last && msg.mvu?.pending ? row.onRepairMvu : undefined}
+          onApplyEditedMvu={last && msg.mvu?.pending ? row.onApplyEditedMvu : undefined}
           onFillMvuProfiles={last && msg.mvu ? row.onFillMvuProfiles : undefined}
           storyImgBusy={busyStoryIds.has(msg.id)} choicesOpen={openChoices.has(msg.id)} />
       )}>

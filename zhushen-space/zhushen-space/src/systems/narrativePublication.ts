@@ -27,6 +27,7 @@ import { mvuCode, stripMvuUpdates } from './mvu/protocol';
 import { issue } from './mvu/settlementGroups';
 import { changedOutcome } from './mvu/moduleRetry';
 import { MvuValidationError } from './mvu/validation';
+import { mvuGuardMode } from './mvu/guardMode';
 import { captureTurnValues, recordTurnChanges } from './turnChanges';
 import { coordinateTurn } from './turnCoordinator';
 import type { TurnManager } from './turnManager';
@@ -197,12 +198,16 @@ export function createNarrativePublication(ctx: Publication) {
     if (eventBook().narrativeCommitted) throw Error('本回合正文已结算，已阻止重复发表。');
     const reroll = parsed.mvu?.reroll;
     const plan = (source: MvuSource, strict = false) => {
-      const settlement = prepareMvuSettlement(parsed.text, source, lastUserInputRef.current, facilityGrantedRef.current, { strict });
+      const mode = mvuGuardMode();
+      const settlement = prepareMvuSettlement(parsed.text, source, lastUserInputRef.current, facilityGrantedRef.current, {
+        strict: mode === 'manual' || strict,
+        lenient: mode === 'lenient' && !strict,
+      });
       if (reroll) settlement.plan.reroll = true;
       return settlement;
     };
     let rejected = '';
-    let mvu = parsed.mvu && plan(reroll ? { update: reroll.code, world: parsed.mvu.world } : parsed.mvu, !!reroll && !reroll.selection);
+    let mvu = parsed.mvu && plan(reroll ? { update: reroll.code, world: parsed.mvu.world } : parsed.mvu, !!reroll && !reroll.selection && !parsed.mvu.pending);
     // 保留原补丁直至候选通过业务校验及事务。失败时仍然只结算一次。
     if (reroll && mvu) {
       rejected = mvu.plan.pending || (reroll.selection && changedOutcome(reroll.selection, mvu.issues)) || '';
@@ -225,7 +230,10 @@ export function createNarrativePublication(ctx: Publication) {
             rejected = reason;
             mvu = plan(parsed.mvu!);
           } else {
-            mvu = { commands: '', before: mvu.before, issues: [issue(130, reason)], plan: { ...mvu.plan, pending: reason } };
+            let fallback: MvuSettlement | undefined;
+            try { fallback = mvu.afterRollback?.(reason); }
+            catch (failure) { console.warn('[MVU] 无法隔离写入冲突', failure); }
+            mvu = fallback ?? { commands: '', before: mvu.before, issues: [issue(130, reason)], plan: { ...mvu.plan, pending: reason } };
           }
         }
       }
@@ -263,10 +271,9 @@ export function createNarrativePublication(ctx: Publication) {
       setGenError('MVU 未更新，已保留正文和原变量。' + mvu.plan.pending + '。请展开「MVU 结算」查看原始代码和修复选项，本轮未自动补算。');
     }
     if (!rejected && !mvu?.plan.pending && mvu?.issues?.length) {
-      stopAutoAdvance();
       const first = mvu.issues[0];
-      setGenError('MVU 已部分应用，' + mvu.issues.length + ' 项待核对。' + first.code + ' · ' + first.module + ' · ' +
-        first.reason + '。请展开「MVU 结算」查看各项及原始代码。');
+      setGenError('MVU 已应用可用更新，' + mvu.issues.length + ' 项待核对。' + first.code + ' · ' + first.module + ' · ' +
+        first.reason + '。详见「MVU 结算」，本次处理未追加 AI 请求。');
     }
     // 诊断/展示回调异常不可阻断已成功提交的关键结算及存档。
     try { onPublished?.(result.content); }

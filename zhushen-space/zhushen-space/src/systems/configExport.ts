@@ -23,7 +23,7 @@ import { APP_VERSION } from '../version';
 import { hasCredentials, isRecord, stripKeys } from './portableSecrets';
 import { saveWb } from './wbDb';
 import { flushPersistWrites } from './compressedStorage';
-import { readPromptProfile, useSettings } from '../store/settingsStore';
+import { readMvuGuardMode, readPromptProfile, useSettings } from '../store/settingsStore';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useNpcEvo } from '../store/npcEvoStore';
@@ -193,6 +193,7 @@ function settingsExtract(s: any): any {
     mvuUseSharedApi: s.mvuUseSharedApi,
     mvuSeparate: s.mvuSeparate,
     mvuContext: readMvuContext(s.mvuContext),
+    mvuGuardMode: readMvuGuardMode(s.mvuGuardMode),
     textStream: s.textStream,
     narrativePromptMode: s.narrativePromptMode,
     skipNarrativeThinking: s.skipNarrativeThinking,
@@ -222,6 +223,7 @@ function settingsApply(cur: any, cfg: any): any {
   if ('promptProfile' in cfg) cfg.promptProfile = readPromptProfile(cfg.promptProfile);
   if ('evolutionCallLimit' in cfg) cfg.evolutionCallLimit = evolutionLimit(cfg.evolutionCallLimit);
   if ('mvuContext' in cfg) cfg.mvuContext = readMvuContext(cfg.mvuContext);
+  if ('mvuGuardMode' in cfg) cfg.mvuGuardMode = readMvuGuardMode(cfg.mvuGuardMode);
   const keepBuiltin = (arr: any[], imported: any[]) =>
     imported == null ? arr : [...(arr ?? []).filter((x: any) => x?.builtin), ...imported];
   return {

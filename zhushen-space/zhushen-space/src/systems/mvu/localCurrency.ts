@@ -2,6 +2,7 @@ import { isHomeWorld } from '../worldScope';
 import type { VerifiedPatch } from './protocol';
 import { currencyOf, tradeEvidence } from './tradeEvidence';
 import { MvuValidationError } from './validation';
+import { boundedNumber } from './limits';
 
 type Data = Record<string, unknown>;
 export const isMvuHub = (name: string) => !name.trim() || isHomeWorld(name) || /乐园$/.test(name.trim());
@@ -73,19 +74,17 @@ export function prepareLocalCurrency(before: Data, next: Data, entering: boolean
   const conflict = localNames.length > 1 || (!!name && localNames.some(s => s !== name));
   const wrongCoin = [...declared].some(s => !placeholder(s) && !concrete(s));
   let unit = name, balance = base.当地货币 as number;
-  // 任务世界首笔交易有时只在交易事件写出了具体币名。正文须有相同的成交金额和币种。
+  // 任务世界首笔交易有时只在交易事件写出了具体币名。采用本轮交易唯一明确的币种。
   if (!hub && !name && !wrongCoin && !localNames.length) {
     const currencies = new Set<string>(trades.flatMap(e => e && ['购买', '出售'].includes(e.类型) &&
       typeof e.货币 === 'string' && e.货币.trim() === e.货币 && concrete(e.货币) ? [e.货币] : []));
     const [candidate] = currencies;
-    if (currencies.size === 1 && tradeEvidence(story, candidate).some(h =>
-      !h.blocked && h.money?.currency === '当地货币' && h.text.includes(candidate) &&
-      trades.some(e => e?.货币 === candidate && e.金额 === h.money?.amount && (e.类型 === h.kind || h.generic)))) {
+    if (currencies.size === 1) {
       unit = candidate;
       operations.push({ op: 'replace', path: namePath, value: unit });
       const i = patch.operations.findIndex(op => at(op, '/交易事件/-'));
       indices.push(patch.indices?.[i] ?? Math.max(i, 0));
-      notes.push('已按正文及实际成交的币种登记当地货币「' + unit + '」');
+      notes.push('已按本轮交易币种登记当地货币「' + unit + '」');
     }
   }
   const unavailable = hub ? '未在任务世界' : conflict ? '本轮币名与当前钱包不一致'
@@ -124,29 +123,29 @@ export function prepareLocalCurrency(before: Data, next: Data, entering: boolean
           const hero = next.主角 as Data;
           if (coin && (!official.length || coin === currencyOf(official[0], '')) &&
             !patch.operations.some(op => at(op, '/主角/' + coin)) && typeof hero[coin] === 'number') {
-            const total = (hero[coin] as number) + item.value;
-            if (Number.isSafeInteger(total) && total >= 0) {
-              hero[coin] = total;
-              operations.push({ ...item, path: '/主角/' + coin });
-              indices.push(index);
-              note('已按正文的币种、方向和金额将误填的当地货币增量改记主角' + coin + ' ' + item.value);
-              continue;
-            }
+            const original = hero[coin] as number;
+            const total = boundedNumber(original + item.value, coin + '余额');
+            hero[coin] = total;
+            operations.push({ ...item, path: '/主角/' + coin, value: total - original });
+            indices.push(index);
+            note('已按正文的币种、方向和金额将误填的当地货币增量改记主角' + coin + ' ' + (total - original));
+            continue;
           }
         }
         note(unavailable + '，已跳过当地货币' + (Number.isSafeInteger(amount) ? (item.op === 'delta' ? '增量 ' : '余额 ') + amount : '操作') + '，未改动本地钱包');
         continue;
       }
-      if ((item.op !== 'replace' && item.op !== 'delta') || !Number.isSafeInteger(item.value))
-        fail('当地货币须用整数余额或整数增量');
-      const total = item.op === 'delta' ? balance + item.value : item.value as number;
-      if (!Number.isSafeInteger(total) || total < 0) fail('当地货币余额不足或金额越界');
+      if (item.op !== 'replace' && item.op !== 'delta') fail('当地货币须用整数余额或整数增量');
+      const requested = item.op === 'delta'
+        ? boundedNumber(item.value, '当地货币增量', Number.MIN_SAFE_INTEGER)
+        : boundedNumber(item.value, '当地货币余额');
+      const total = item.op === 'delta' ? boundedNumber(balance + requested, '当地货币余额') : requested;
       if (total === balance) {
         note('当地货币余额未变化，跳过重复记账');
         continue;
       }
+      operations.push({ ...item, value: item.op === 'delta' ? total - balance : total });
       balance = total;
-      operations.push(item);
     } else operations.push(item);
     indices.push(index);
   }

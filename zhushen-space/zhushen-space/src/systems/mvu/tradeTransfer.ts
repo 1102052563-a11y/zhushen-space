@@ -2,6 +2,7 @@ import { isStackableCat } from '../../store/itemStore';
 import { useNpc } from '../../store/npcStore';
 import { itemFields, itemKey } from './inventory';
 import { ensureTrade } from './tradeEvidence';
+import { boundedNumber } from './limits';
 
 type Data = Record<string, unknown>;
 type Bag = Record<string, Data>;
@@ -15,20 +16,24 @@ function actor(state: Data, target: string) {
   return matches[0];
 }
 
-export function mirrorTransfer(before: Data, after: Data, target: string, text: string, item: Data, amount: number, outgoing: boolean) {
+export function mirrorTransfer(before: Data, after: Data, target: string, item: Data, requested: number, outgoing: boolean) {
   const name = String(item.名称);
   const match = actor(before, target);
   if (!match) {
-    ensureTrade(!/^[BCG]\d+$/i.test(target) && text.includes(target) &&
-      !Object.values(useNpc.getState().npcs).some(n => n.name.split('|')[0].trim() === target), '对方不是在场人物或本轮明确接触的对象');
+    ensureTrade(!/^[BCG]\d+$/i.test(target) &&
+      !Object.values(useNpc.getState().npcs).some(n => n.name.split('|')[0].trim() === target), '对方档案编号无效或未列入本轮数据');
     return;
   }
   const [id, old] = match;
   const next = actor(after, id)?.[1];
-  ensureTrade(old.在场 && next && (text.includes(old.姓名) || text.includes(id)), '交接对象不在现场或正文未提及');
+  ensureTrade(next, '交接对象已变化');
   const found = Object.entries(old.背包).filter(([, row]) => itemKey(String(row.名称)) === itemKey(name));
   ensureTrade(found.length < 2 && !next.新增物品.some(row => itemKey(String(row.名称)) === itemKey(name)), '人物背包同名冲突或重复交付');
-  const expected = (found.length ? Number(found[0][1].数量) : 0) + (outgoing ? amount : -amount);
+  const previous = found.length ? Number(found[0][1].数量) : 0;
+  // NPC 物品数量上限与 castRows 一致。按接收方容量确定同一笔实际交接数量，双方共用。
+  const expected = outgoing ? boundedNumber(previous + requested, '人物物品数量', 0, 999999) : previous - requested;
+  const amount = Math.abs(expected - previous);
+  if (outgoing) ensureTrade(expected > previous, '对方背包已无法接收' + name);
   ensureTrade(Number.isSafeInteger(expected) && expected >= 0, '对方没有足够的' + name);
   if (found.length) {
     const [itemId, owned] = found[0];
@@ -48,8 +53,8 @@ export function mirrorTransfer(before: Data, after: Data, target: string, text: 
     }
     next.新增物品.push(row);
   }
-  return () => {
+  return { amount, verify() {
     const rows = useNpc.getState().npcs[id]?.items.filter(row => itemKey(row.name) === itemKey(name)) ?? [];
     ensureTrade(expected === 0 ? rows.length === 0 : rows.length === 1 && rows[0].quantity === expected, '人物背包实际交接数量不符');
-  };
+  } };
 }
