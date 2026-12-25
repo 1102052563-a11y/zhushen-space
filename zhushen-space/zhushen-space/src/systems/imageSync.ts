@@ -11,6 +11,7 @@ import { allTrainImgs, hydrateTrainImgs, clearTrainImgCache, trainImageKey } fro
 import { useTraining } from '../store/trainingStore';
 import { logWarn } from '../utils/log';
 import { isDesktop } from '../platform';
+import { portableResourceUrl, resourceUrl } from '../platform/resourceUrl';
 import { editImages, registerImageFlush, suspendImageWrites } from '../platform/images';
 
 /* ════════════════════════════════════════════
@@ -28,9 +29,9 @@ import { editImages, registerImageFlush, suspendImageWrites } from '../platform/
 function collect(): Map<string, string> {
   const m = new Map<string, string>();
   const pf = usePlayer.getState().profile;
-  if (pf.avatar) m.set('player', pf.avatar);
+  if (pf.avatar) m.set('player', portableResourceUrl(pf.avatar));
   for (const r of Object.values(useNpc.getState().npcs)) {
-    if (r.avatar) m.set('npc:' + r.id, r.avatar);
+    if (r.avatar) m.set('npc:' + r.id, portableResourceUrl(r.avatar));
     for (const it of r.items ?? []) if ((it as any).image) m.set('npcitem:' + r.id + ':' + it.id, (it as any).image);
   }
   for (const it of useItems.getState().items) if (it.image) m.set('item:' + it.id, it.image);
@@ -123,13 +124,13 @@ export async function hydrateImages(): Promise<void> {
   }
 
   // 主角
-  if (all['player']) { try { usePlayer.getState().setProfile({ avatar: all['player'] }); } catch { /* */ } }
+  if (all['player']) { try { usePlayer.getState().setProfile({ avatar: resourceUrl(all['player']) }); } catch { /* */ } }
   // NPC 头像 + 持有物图
   const npc = useNpc.getState();
   for (const [k, v] of Object.entries(all)) {
     if (k.startsWith('npc:')) {
       const id = k.slice(4);
-      if (npc.npcs[id]) try { npc.upsertNpc(id, { avatar: v }); } catch { /* */ }
+      if (npc.npcs[id]) try { npc.upsertNpc(id, { avatar: resourceUrl(v) }); } catch { /* */ }
     } else if (k.startsWith('npcitem:')) {
       const rest = k.slice(8);
       const sep = rest.indexOf(':');

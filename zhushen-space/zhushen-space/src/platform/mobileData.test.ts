@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { downloadFile } from './downloadFile';
-import { resourceUrl } from './resourceUrl';
+import { portableResourceUrl, resourceUrl } from './resourceUrl';
 import { modelFetch } from './network';
 import { fetchWithProxy } from '../systems/apiChat';
 import { imageProxyPatch, imageProxyValue } from '../store/imageGenStore';
@@ -37,8 +37,10 @@ describe('手机资源', () => {
       expect(resourceUrl('/' + id + '/file')).toBe('https://zhushen-space.pages.dev/' + id + '/file');
     }
     expect(resourceUrl('./portraits/')).toBe('https://zhushen-space.pages.dev/portraits/');
-    for (const path of ['/wiki-backup', '/presets/data.json', '/api/test', '//host/wiki/', 'https://cdn.test/bgm']) {
+    expect(portableResourceUrl(resourceUrl('/portraits/人物.png'))).toBe('/portraits/人物.png');
+    for (const path of ['/wiki-backup', '/wiki/../api/test', '/presets/data.json', '/api/test', '//host/wiki/', 'https://cdn.test/bgm', 'data:image/png;base64,abc']) {
       expect(resourceUrl(path)).toBe(path);
+      expect(portableResourceUrl(path)).toBe(path);
     }
     for (const mode of ['desktop', 'production']) {
       vi.stubEnv('MODE', mode);

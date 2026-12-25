@@ -8,7 +8,7 @@ on:
         options: [both, android, ios]
         default: both
       smoke:
-        description: 安卓模拟器安装和启动测试
+        description: 手机模拟器安装和启动测试
         type: boolean
         default: true
 
@@ -86,4 +86,13 @@ jobs:
           path: zhushen-space/zhushen-space/dist-mobile-release/*-ios-unsigned.ipa
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
+      - name: iPhone 模拟器安装与启动
+        if: inputs.smoke
+        run: bash scripts/ios-smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.smoke
+        with:
+          name: ios-screen
+          path: zhushen-space/zhushen-space/dist-mobile-release/ios-screen.png
           retention-days: 7

@@ -6,9 +6,32 @@
 
 ## 安卓和 iPhone
 
+从 [GitHub 正式版](https://github.com/1102052563-a11y/zhushen-space/releases/latest) 选择手机安装包。安装包内置主程序、封面与基础预设，启动无需打开网站。大型图库、百科和 AI 生成需要联网。模型接口请填写完整 HTTPS 地址，原生网络请求可能等到生成结束才显示全文。取消等待后服务端可能继续处理。
+
+- 安卓请下载以 `-android.apk` 结尾的签名包，打开文件并按系统提示安装。建议先更新系统 WebView。
+- iOS 15 及以上的 `-ios-unsigned.ipa` 仅供自行签名。iPhone 无法直接安装未签名文件。也可由开发者另行配置 [Apple 分发签名](https://developer.apple.com/help/account/provisioning-profiles/create-an-ad-hoc-provisioning-profile) 或 [TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/)。
+- 启动时自动检查 GitHub 正式版，或在「系统设置 → 版本与更新」点「检查更新」。保存并备份后再下载，同签名、同应用标识覆盖安装。iOS 每次更新都要先签名。不要卸载原应用。
+- 网页、主屏幕应用、Windows 和手机安装包各自保存数据。首次切换前从原端导出存档或迁移包，到新端导入。手机上导出时从系统分享菜单选择目标位置。
+
+### 构建和发布手机安装包
+
+1. 与桌面版共用 `src-tauri/Cargo.toml` 的正式版本号。更新时递增版本，推送代码，在 [Mobile 工作流](https://github.com/1102052563-a11y/zhushen-space/actions/workflows/mobile.yml) 选择对应提交所在分支，运行构建。下载、核对提交并解压产物到内层项目的 `dist-mobile-release/`。构建机不需要正式签名密钥。
+2. 也可以在本地执行 `npm ci`，再按平台运行 `npm run mobile:android`（JDK 21、Android SDK 36）或 `npm run mobile:ios`（macOS、Xcode 26）。Windows 下建议在纯英文路径构建。两个命令会各自重建同一份前端目录，需依次执行。
+3. 在原 Windows 签名机用 PowerShell 7 执行 `pwsh -File scripts/sign-android.ps1 -SdkRoot "$env:ANDROID_HOME"`，需要 SDK Build Tools 36.0.0。脚本检查包名、版本与对齐，随后签名并验证 APK。仅首次创建新应用身份时使用 `-Initialize`。丢失密钥会影响覆盖升级，请保管好 `%LOCALAPPDATA%\LunhuiSigning` 中的安卓密钥并另存安全的离线备份。口令受 Windows 当前用户 DPAPI 保护，仅复制加密文件到另一台机器无法解密。切勿提交或上传密钥、口令。
+4. 将两个手机文件作为附件上传到同版本的 `desktop-vX.Y.Z` 正式版，保留桌面安装包和更新清单。下例在桌面版发布后执行，后续请替换版本号。GitHub 发行说明要写明 IPA 需要签名。
+
+```powershell
+$version = '0.19.0'
+gh release upload "desktop-v$version" "dist-mobile-release/Lunhui-$version-android.apk" "dist-mobile-release/Lunhui-$version-ios-unsigned.ipa" --repo 1102052563-a11y/zhushen-space
+```
+
+客户端只提示最新正式版中版本号更高且存在对应附件的更新。不要上传 `-android-unsigned.apk`，也不要覆盖已发布的同版本附件。
+
+### 手机网页版
+
 用安卓 Chrome 或 iPhone Safari 打开 [轮回乐园](https://zhushen-space.pages.dev/)，点封面「安装与更新」。安卓可用浏览器菜单中的「安装应用」或「添加到主屏幕」。iPhone 从分享菜单选择「添加到主屏幕」，如有「作为网页 App 打开」请保持开启。安装后的图标会启动独立窗口。首次启动、AI 请求和没有缓存的内容需要联网。
 
-手机使用可安装的网页应用（PWA）。源码同步至 GitHub 的 `master` 后，Cloudflare Pages 构建并部署网页。Windows 和网页都从 `src-tauri/Cargo.toml` 读取版本号，网页还按构建时间区分同版本的两次部署。上传 Windows 安装包不会单独触发手机更新。
+源码同步至 GitHub 的 `master` 后，Cloudflare Pages 构建并部署网页。网页会按构建时间区分同版本的两次部署。网页应用的更新独立于手机安装包。
 
 启动时及间隔至少 15 分钟回到前台时会检查网页更新。新文件下载完成后，封面显示「新版已就绪」。也可在「系统设置 → 版本与更新」中检查，保存进度后点「应用更新 → 确认更新并刷新」。游戏中不会强制刷新。关闭所有本站窗口后，下次启动也可能直接进入已准备好的新版。
 
