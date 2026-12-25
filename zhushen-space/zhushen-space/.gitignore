@@ -3,6 +3,7 @@ dist
 dist-desktop/
 /dist-mobile/
 /dist-mobile-release/
+/dist-content/
 *.jks
 *.keystore
 *.p12

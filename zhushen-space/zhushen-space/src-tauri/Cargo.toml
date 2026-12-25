@@ -1,6 +1,6 @@
 [package]
 name = "lunhui"
-version = "0.19.2"
+version = "0.19.3"
 description = "轮回乐园桌面客户端"
 edition = "2021"
 publish = false

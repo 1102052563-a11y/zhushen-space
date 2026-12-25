@@ -1,6 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { isDesktop } from '../platform';
 import { desktopUpdates as updates } from '../platform/desktopUpdates';
+import { contentUpdates } from '../platform/contentUpdates';
+import ContentUpdatePanel, { useUpdateGuard } from './ContentUpdatePanel';
 import { openSettingsPage } from '../systems/navBus';
 
 const button = 'rounded border border-edge px-3 py-1.5 text-sm text-slate-200 hover:border-god/60 hover:text-god disabled:opacity-50';
@@ -12,10 +14,11 @@ const formatSize = (bytes: number) => bytes < 1024 ** 2
 /** 仅由桌面主菜单挂载，离开主菜单时撤销未执行的检查。 */
 export function DesktopUpdateNotice({ onOpen }: { onOpen?: () => void } = {}) {
   const { release, notice } = useSyncExternalStore(updates.subscribe, updates.snapshot, updates.snapshot);
+  const { available } = useSyncExternalStore(contentUpdates.subscribe, contentUpdates.snapshot, contentUpdates.snapshot);
   useEffect(() => updates.scheduleAutomatic(), []);
-  if (!isDesktop() || !notice || !release) return null;
+  if (!isDesktop() || !notice || (!release && !available)) return null;
   return <aside className="fixed bottom-5 left-1/2 z-40 flex w-max max-w-[92vw] -translate-x-1/2 flex-wrap items-center gap-3 rounded-xl border border-god/40 bg-panel px-4 py-3 text-sm text-slate-200 shadow-xl">
-    <span role="status">桌面客户端 {release.version} 可用</span>
+    <span role="status">{release ? '桌面客户端 ' + release.version + ' 可用' : '游戏内容修订 ' + available?.revision + ' 可用'}</span>
     <button type="button" className={primary} onClick={() => {
       updates.dismiss();
       if (onOpen) onOpen();
@@ -25,8 +28,9 @@ export function DesktopUpdateNotice({ onOpen }: { onOpen?: () => void } = {}) {
   </aside>;
 }
 
-function ReleaseActions({ size, ready }: { size: number; ready: boolean }) {
+function ReleaseActions({ size, ready, blocked, reason }: { size: number; ready: boolean; blocked?: string; reason(): string | undefined }) {
   const [confirm, setConfirm] = useState<'download' | 'install'>();
+  if (ready && blocked) return <p role="status">{blocked}</p>;
   if (!confirm) return <div className="flex flex-wrap items-center gap-3">
     {ready && <button type="button" className={primary} onClick={() => setConfirm('install')}>安装更新</button>}
     <button type="button" className={ready ? button : primary} onClick={() => setConfirm('download')}>
@@ -45,15 +49,17 @@ function ReleaseActions({ size, ready }: { size: number; ready: boolean }) {
       <button type="button" className={button} onClick={() => setConfirm(undefined)}>取消</button>
       <button type="button" className={primary} onClick={() => {
         setConfirm(undefined);
-        if (installing) void updates.install();
+        if (installing) void updates.install(reason);
         else void updates.download();
       }}>{installing ? '确认安装并退出' : '确认下载'}</button>
     </div>
   </div>;
 }
 
-export default function DesktopUpdatePanel() {
+export default function DesktopUpdatePanel({ blocked }: { blocked?: string } = {}) {
   const state = useSyncExternalStore(updates.subscribe, updates.snapshot, updates.snapshot);
+  const reason = useUpdateGuard(blocked);
+  const content = useSyncExternalStore(contentUpdates.subscribe, contentUpdates.snapshot, contentUpdates.snapshot);
   const { version, automatic, phase, release, ready, received, checked, error, versionError } = state;
   useEffect(() => { if (state.notice) updates.dismiss(); }, [state.notice]);
   useEffect(() => { void updates.readVersion(); }, []);
@@ -70,7 +76,7 @@ export default function DesktopUpdatePanel() {
             {version ?? (versionError ? '未能读取' : '读取中…')}
           </span></p>
         </div>
-        <button type="button" className={primary} disabled={phase !== 'idle'} onClick={() => void updates.check()}>
+        <button type="button" className={primary} disabled={phase !== 'idle' || content.phase !== 'idle' || content.pendingReload !== undefined} onClick={() => void updates.check()}>
           {checking ? '正在检查…' : '检查更新'}
         </button>
       </div>
@@ -85,7 +91,7 @@ export default function DesktopUpdatePanel() {
       {ready && !installing && <p className="mt-2 text-xs text-amber-200">再次检查成功会清除已下载的临时安装包。</p>}
     </div>
     <div className="space-y-2" aria-live="polite">
-      {!checking && !error && checked !== undefined && !release && <p className="text-god">已是最新版本。</p>}
+      {!checking && !error && checked !== undefined && !release && <p className="text-god">客户端已是最新版本。</p>}
       {error && <p role="alert" className="break-words rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-amber-200">{error}</p>}
       {installing && <p className="text-god">正在保存进度并启动安装程序，请保持窗口开启…</p>}
       {state.cancelled && <p className="text-dim">下载已取消，可以重新下载。</p>}
@@ -108,8 +114,10 @@ export default function DesktopUpdatePanel() {
         </div>
       </div>}
       {ready && !installing && <p className="text-xs text-god">安装包已通过校验。</p>}
-      {phase === 'idle' && <ReleaseActions key={release.version} size={release.size} ready={ready} />}
+      {phase === 'idle' && content.phase === 'idle' && content.pendingReload === undefined &&
+        <ReleaseActions key={release.version} size={release.size} ready={ready} blocked={blocked} reason={reason} />}
     </div>}
+    <ContentUpdatePanel blocked={phase !== 'idle' ? '请等待客户端更新操作结束。' : blocked} full={!!release} />
     <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-edge p-4">
       <input type="checkbox" className="mt-1 accent-teal-400" checked={automatic}
         onChange={event => updates.setAutomatic(event.target.checked)} />

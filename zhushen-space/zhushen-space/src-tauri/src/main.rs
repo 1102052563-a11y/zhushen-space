@@ -1,7 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod backup;
 mod background;
+mod backup;
+mod content;
 mod network;
 mod packs;
 mod plugins;
@@ -110,6 +111,7 @@ fn main() {
             updates::download_desktop_update,
             updates::cancel_desktop_update,
             updates::install_desktop_update,
+            content::content_update,
             enable_close_guard,
             background::set_background_generation,
             finish_close,
@@ -130,6 +132,9 @@ fn main() {
                 base.push("dev");
             }
             let resources = app.path().resource_dir()?;
+            let content = content::Content::new(&base, !tauri::is_dev());
+            let routes = content.routes.clone();
+            app.manage(content);
             let packs = packs::Packs::new(&base, &resources);
             let mounts = packs.mounts.clone();
             app.manage(packs);
@@ -137,7 +142,9 @@ fn main() {
             if !tauri::is_dev() {
                 let root = resources.join("static");
                 window = window.on_web_resource_request(move |request, response| {
-                    resources::serve(&root, &mounts, &request, response);
+                    if !routes.serve(&request, response) {
+                        resources::serve(&root, &mounts, &request, response);
+                    }
                 });
             }
             window.build()?;

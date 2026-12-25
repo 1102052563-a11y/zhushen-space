@@ -6,6 +6,9 @@
   "scripts": {
     "dev": "vite",
     "mobile:build": "vite build --mode mobile",
+    "content:baseline": "node scripts/content-release.mjs baseline",
+    "content:build": "node scripts/content-release.mjs build",
+    "content:publish": "node scripts/content-release.mjs publish",
     "mobile:android": "npm run mobile:build && cap sync android && node scripts/android-package.mjs",
     "mobile:ios": "npm run mobile:build && node scripts/ios-package.mjs",
     "desktop:dev": "node scripts/desktop.mjs dev",

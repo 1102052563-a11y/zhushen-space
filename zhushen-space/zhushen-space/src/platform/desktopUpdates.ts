@@ -1,7 +1,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { isDesktop } from './index';
-import { modelTasks } from './modelTasks';
-import { flushDesktopWrites } from './storageLifecycle';
+import { contentUpdates } from './contentUpdates';
+import { saveForUpdate } from './updateSafety';
 
 interface Release { version: string; size: number; notes: string }
 interface UpdateState {
@@ -61,6 +61,8 @@ function setAutomatic(enabled: boolean) {
 
 async function check(automatic = false) {
   if (!isDesktop() || state.phase !== 'idle') return;
+  const content = contentUpdates.snapshot();
+  if (content.phase !== 'idle' || content.pendingReload !== undefined) return;
   if (automatic) {
     if (!state.automatic || !automaticEnabled() || state.ready) return;
     const date = new Date();
@@ -71,15 +73,18 @@ async function check(automatic = false) {
       localStorage.setItem(DAY, today);
     } catch { return; }
   }
+  if (!contentUpdates.beginCheck()) return;
   publish({ phase: 'checking', notice: false, error: undefined, cancelled: false });
   try {
     const release = await invoke<Release | null>('check_desktop_update');
+    const revision = release ? contentUpdates.skipCheck() : await contentUpdates.check();
     // 原生层在检查成功时会清理上次的临时包。版本号相同也需要重新校验本次下载。
     publish({
       phase: 'idle', release: release ?? undefined, checked: Date.now(),
-      notice: automatic && state.automatic && !!release, ready: false, received: 0,
+      notice: automatic && state.automatic && !!(release || revision), ready: false, received: 0,
     });
   } catch (error) {
+    contentUpdates.skipCheck();
     publish({ phase: 'idle', error: reason(error) });
   }
 }
@@ -93,7 +98,7 @@ function scheduleAutomatic() {
 let transfer = 0;
 async function download() {
   const { release } = state;
-  if (!isDesktop() || state.phase !== 'idle' || !release) return;
+  if (!isDesktop() || state.phase !== 'idle' || !release || contentUpdates.snapshot().phase !== 'idle') return;
   const id = ++transfer;
   publish({ phase: 'downloading', received: 0, ready: false, error: undefined, cancelled: false, notice: false });
   try {
@@ -128,21 +133,13 @@ async function cancel() {
   }
 }
 
-function requireIdleModels() {
-  if (modelTasks.snapshot().some(task => task.ended === undefined)) {
-    throw new Error('还有 AI 请求未完成。请等待请求结束，或在「AI 任务中心」中取消后再安装。');
-  }
-}
-
-async function install() {
+async function install(blocked: () => string | undefined = () => undefined) {
   const { release } = state;
-  if (!isDesktop() || state.phase !== 'idle' || !release || !state.ready) return;
+  if (!isDesktop() || state.phase !== 'idle' || !release || !state.ready || contentUpdates.snapshot().phase !== 'idle') return;
   publish({ phase: 'installing', error: undefined });
   let launched = false;
   try {
-    requireIdleModels();
-    await flushDesktopWrites();
-    requireIdleModels();
+    await saveForUpdate(blocked);
     launched = true;
     await invoke('install_desktop_update', { version: release.version });
   } catch (error) {

@@ -1,4 +1,5 @@
 import { webVersion } from './webUpdates';
+import { contentUpdates } from './contentUpdates';
 
 const repository = '1102052563-a11y/zhushen-space';
 const releaseRoot = `https://github.com/${repository}/releases`;
@@ -11,6 +12,7 @@ type State = {
   checking: boolean;
   checked?: number;
   available?: Package;
+  contentRevision?: number;
   missing?: string;
   error?: string;
   openError?: string;
@@ -67,7 +69,9 @@ async function check() {
     publish({ error: '无法读取手机系统或安装包版本。' });
     return;
   }
-  publish({ platform: target, checking: true, error: undefined, openError: undefined });
+  if (target === 'android' && !contentUpdates.beginCheck()) return;
+  publish({ platform: target, checking: true, error: undefined, openError: undefined,
+    available: undefined, missing: undefined, contentRevision: undefined });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
   try {
@@ -76,8 +80,11 @@ async function check() {
     });
     if (!response.ok) throw Error('network');
     const result = mobileRelease(await response.json(), target, webVersion);
-    publish({ available: result.available, missing: result.missing, checked: Date.now(), checking: false });
+    if (target === 'android' && result.available) contentUpdates.skipCheck();
+    const contentRevision = target === 'android' && !result.available ? await contentUpdates.check() : undefined;
+    publish({ available: result.available, missing: result.missing, contentRevision, checked: Date.now(), checking: false });
   } catch {
+    if (target === 'android') contentUpdates.skipCheck();
     publish({ checking: false, error: '暂时无法从 GitHub 检查更新，请联网后重试。' });
   } finally { clearTimeout(timer); }
 }

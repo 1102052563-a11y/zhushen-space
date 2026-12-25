@@ -51,7 +51,7 @@ async function signAndVerify(root, dir, artifact, name, version, run) {
   const url = `https://github.com/1102052563-a11y/zhushen-space/releases/download/desktop-v${version}/${name}`;
   const manifest = {
     version,
-    notes: 'MVU 的任务和势力可以直接按名称建档。修复进入任务世界时币名登记失败、余额被清空的问题，兼容旧回复和读档重算。升级前请先备份存档。',
+    notes: '首次启用双层更新，本次请覆盖安装。之后兼容的游戏内容可下载差异包，确认重载即可生效。需要系统功能时再更新安装包。包含 MVU 任务、势力、货币修复和装备外观更新。请先备份存档。',
     pub_date: new Date().toISOString(),
     platforms: {
       'windows-x86_64': { url, signature, size: lstatSync(artifact).size, sha256: hash.digest('hex') },

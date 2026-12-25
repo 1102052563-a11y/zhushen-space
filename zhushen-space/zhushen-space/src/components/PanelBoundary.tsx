@@ -1,5 +1,4 @@
 import { reloadGame } from '../platform/storageLifecycle';
-import { isDesktop } from '../platform';
 import React from 'react';
 import { reportCrash } from '../systems/crashReport';
 import { setResumeFlag } from '../systems/resumeFlag';
@@ -11,7 +10,6 @@ import { setResumeFlag } from '../systems/resumeFlag';
    ⚠ 模块级组件：勿在 App 内内联定义包装组件（每键重挂，见 IME 断字坑）。 */
 
 const PENDING_STARTED = 'drpg-pending-started';   // 与 ErrorBoundary/saveManager 一致：刷新后直接回到游戏
-const CHUNK_TS = 'zs-chunk-reload-ts';            // 与 ErrorBoundary/main.tsx 共用的陈旧 chunk 刷新守卫
 
 interface Props { label?: string; onReset?: () => void; children: React.ReactNode }
 interface State { error: Error | null; copied: boolean; minimized: boolean }
@@ -20,20 +18,6 @@ export default class PanelBoundary extends React.Component<Props, State> {
   state: State = { error: null, copied: false, minimized: false };
 
   static getDerivedStateFromError(error: Error): Partial<State> {
-    // 陈旧部署：懒加载面板的旧 chunk 已 404 → 沿用顶层 ErrorBoundary 的静默刷新自愈（20s 守卫防循环），
-    // 否则这里会把本该自愈的情况拦成错误卡片。
-    const emsg = String((error as { message?: string })?.message || error || '');
-    if (isDesktop() && /dynamically imported module|module script failed/i.test(emsg)) {
-      try {
-        const last = Number(localStorage.getItem(CHUNK_TS) || 0);
-        if (Date.now() - last > 20000) {
-          localStorage.setItem(CHUNK_TS, String(Date.now()));
-          setResumeFlag(PENDING_STARTED);
-          reloadGame();
-          return { error: null };
-        }
-      } catch { /* */ }
-    }
     return { error };
   }
 

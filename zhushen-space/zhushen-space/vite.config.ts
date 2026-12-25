@@ -451,6 +451,24 @@ function reuseVersion(mode: string, command: string) {
   return mode === 'desktop' && command === 'build' ? process.env.LUNHUI_REUSE_PACKS : undefined
 }
 
+// 仅构建内容更新时不改动已打包的安装目录、插件和离线包。
+function contentOutput(mobile: boolean): Plugin {
+  const dir = mobile ? 'dist-content/mobile' : 'dist-content/desktop'
+  return {
+    name: 'content-output',
+    config() {
+      return { build: { outDir: dir, copyPublicDir: false } }
+    },
+    writeBundle() {
+      if (mobile) return
+      const packs = new Set(readFileSync('src-tauri/resources.txt', 'utf8').trim().split(/\s+/))
+      for (const name of readdirSync('public')) if (!packs.has(name)) copyBuiltinAsset(dir, name)
+      mkdirSync(join(dir, 'bgm'), { recursive: true })
+      writeFileSync(join(dir, 'bgm/manifest.json'), '[]')
+    },
+  }
+}
+
 const DESKTOP_DIST = 'dist-desktop'
 const DESKTOP_RESOURCES = 'dist-desktop-resources'
 function desktopOutput(release?: string): Plugin {
@@ -566,8 +584,7 @@ function runtimeChunks(desktop: boolean): GetManualChunk {
 }
 
 // 手机包只打入程序、预设及常用界面资源，大型离线包保留在发行站点。
-function mobileOutput(): Plugin {
-  const dir = 'dist-mobile'
+function mobileOutput(dir = 'dist-mobile'): Plugin {
   return {
     name: 'mobile-output',
     configResolved(config) {
@@ -587,16 +604,20 @@ function mobileOutput(): Plugin {
   }
 }
 
-export default defineConfig(({ mode, command }) => ({
+export default defineConfig(({ mode, command }) => {
+  const content = command === 'build' && process.env.LUNHUI_CONTENT_BUILD === '1'
+    && (mode === 'desktop' || mode === 'mobile')
+  return ({
   // 显式区分两端入口，避免网页的同步 import 让桌面 lazy() 失效。
   resolve: mode === 'desktop' ? {
     alias: { './platform/afterMenu': resolve('src/platform/afterMenu.desktop.tsx') },
   } : undefined,
   plugins: [
     webClient(appVersion(process.cwd()), command === 'build' && !['desktop', 'mobile'].includes(mode) ? String(Date.now()) : ''),
-    mode === 'mobile' ? mobileOutput() : mode === 'desktop' ? desktopOutput(reuseVersion(mode, command)) : cleanDist(),
+    ...(content ? [contentOutput(mode === 'mobile'), ...(mode === 'mobile' ? [mobileOutput('dist-content/mobile')] : [])]
+      : [mode === 'mobile' ? mobileOutput() : mode === 'desktop' ? desktopOutput(reuseVersion(mode, command)) : cleanDist()]),
     react(), buildLunhuiCharacters(), copyBuiltinPresets(), buildStickerManifest(), syncJoyWorldBooks(),
-    ...(mode === 'mobile' || reuseVersion(mode, command) ? [] : [buildWiki(), buildPortraitManifest(), buildBgmManifest(), syncEnhanceBosses(), syncJoyGirls(), buildWorldDetailShards()]),
+    ...(content || mode === 'mobile' || reuseVersion(mode, command) ? [] : [buildWiki(), buildPortraitManifest(), buildBgmManifest(), syncEnhanceBosses(), syncJoyGirls(), buildWorldDetailShards()]),
   ],
   build: {
     outDir: mode === 'mobile' ? 'dist-mobile' : mode === 'desktop' ? DESKTOP_DIST : 'dist',
@@ -622,4 +643,5 @@ export default defineConfig(({ mode, command }) => ({
       },
     },
   },
-}))
+  })
+})

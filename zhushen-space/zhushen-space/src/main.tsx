@@ -2,12 +2,11 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import LaunchMenu, { type RuntimeAction } from './components/LaunchMenu'
 import ErrorBoundary from './components/ErrorBoundary'
-import { resumingGame, prepareChunkReload } from './systems/resumeFlag'
+import { resumingGame } from './systems/resumeFlag'
 import { migrateCompressLegacy, COMPRESSED_KEYS } from './systems/compressedStorage'
 import { installGlobalCrashReporter } from './systems/crashReport'
-import { isDesktop } from './platform'
+import { contentUpdates } from './platform/contentUpdates'
 import { afterFirstPaint } from './platform/firstPaint'
-import { reloadGame } from './platform/storageLifecycle'
 
 // 全局崩溃上报兜网（事件回调/Promise 里的异常；渲染期异常由 ErrorBoundary/PanelBoundary 上报）
 installGlobalCrashReporter()
@@ -29,6 +28,12 @@ const GameRuntime = React.lazy(() => {
 
 type Menu = { hasChat: boolean }
 
+// 在挂载成功后确认试运行内容。加载失败时交由错误边界提示，避免自动刷新打断进度。
+function ContentMounted() {
+  React.useEffect(() => { void contentUpdates.confirm() }, [])
+  return null
+}
+
 function Startup({ menu }: { menu?: Menu }) {
   const [resume] = React.useState(resumingGame)
   const [painted, setPainted] = React.useState(false)
@@ -47,7 +52,10 @@ function Startup({ menu }: { menu?: Menu }) {
       <DesktopMenuTools onUpdate={() => choose('desktop-updates')} />
     </React.Suspense>}
   </>
-  return <React.Suspense fallback={cover}>{ready ? <GameRuntime initialAction={choice} /> : cover}</React.Suspense>
+  return <React.Suspense fallback={cover}>
+    {ready ? <GameRuntime initialAction={choice} /> : cover}
+    <ContentMounted />
+  </React.Suspense>
 }
 
 export function mountGame(menu?: Menu) {
@@ -59,28 +67,4 @@ export function mountGame(menu?: Menu) {
     </React.StrictMode>,
   )
 }
-
-// 陈旧部署兜底：vite 预加载动态 chunk 失败（旧版页面遇到新部署、旧 chunk 已 404）→ 刷新一次取最新版。
-// ⚠此前是**纯静默**刷新：玩家视角=「点了按钮毫无反应，等好几秒整页白刷才出来」，像卡死/点击失灵
-//   （每次部署后开着的旧标签第一次点懒加载面板必现一次）。现在刷新前先给一条即时横幅说明缘由。
-window.addEventListener('vite:preloadError', (e) => {
-  // 网页版由玩家确认切换已就绪的新版本。离线时某个面板加载失败也不能打断游戏。
-  if (!isDesktop()) return;
-  e.preventDefault();
-  try {
-    // 循环守卫 + 续玩标志都用 localStorage：跨 location.reload() 稳定存活（手机/PWA 下 sessionStorage 会丢）
-    const last = Number(localStorage.getItem('zs-chunk-reload-ts') || 0);
-    if (Date.now() - last > 20000) {
-      localStorage.setItem('zs-chunk-reload-ts', String(Date.now()));
-      prepareChunkReload();
-      try {
-        const tip = document.createElement('div');
-        tip.textContent = '⚡ 检测到新版本，正在为你刷新…';
-        tip.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:99999;background:rgba(10,12,20,.95);color:#e2e8f0;border:1px solid rgba(148,163,184,.4);border-radius:10px;padding:8px 14px;font-size:13px;font-family:system-ui;box-shadow:0 8px 30px rgba(0,0,0,.5)';
-        document.body.appendChild(tip);
-      } catch { /* 横幅失败不影响刷新 */ }
-      setTimeout(reloadGame, 250);   // 留一帧给横幅渲染，桌面版等 SQLite 写入后刷新
-    }
-  } catch { /* */ }
-});
 

@@ -68,7 +68,7 @@ export default function SettingsPanel({ onClose, onOpenSaveLoad, initialPage, va
       case 'story-memory': return <Suspense fallback={<p role="status">正在读取记忆设置…</p>}><StoryMemorySettings /></Suspense>;
       case 'prompt-center': return <PromptCenterPanel />;
       case 'resource-packs': return <Suspense fallback={<p role="status">正在读取资源清单…</p>}><ResourcePacksPanel /></Suspense>;
-      case 'desktop-updates': return <Suspense fallback={<p role="status">正在读取更新设置…</p>}><DesktopUpdatePanel /></Suspense>;
+      case 'desktop-updates': return <Suspense fallback={<p role="status">正在读取更新设置…</p>}><DesktopUpdatePanel blocked={webUpdateBlock} /></Suspense>;
       case 'web-updates': return <Suspense fallback={<p role="status">正在读取更新设置…</p>}><ClientUpdatesPage blocked={webUpdateBlock} onSave={onOpenSaveLoad} /></Suspense>;
       case 'model-tasks': return <div className="space-y-6"><ModelTaskPanel /><ApiThrottleSection /></div>;
       case 'world-detail':

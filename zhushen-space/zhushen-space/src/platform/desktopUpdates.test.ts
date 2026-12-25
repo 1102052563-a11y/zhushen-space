@@ -31,6 +31,7 @@ beforeEach(() => {
   host.invoke.mockImplementation(async (command: string) => {
     if (command === 'desktop_update_info') return { version: '0.3.0' };
     if (command === 'check_desktop_update') return release;
+    if (command === 'content_update') return { shell: '0.3.0', active: 0 };
     return undefined;
   });
 });
@@ -120,7 +121,7 @@ describe('桌面版检查更新', () => {
     vi.setSystemTime(new Date(2026, 11, 15, 0, 5));
     reopened.scheduleAutomatic();
     await vi.advanceTimersByTimeAsync(6000);
-    expect(host.invoke).toHaveBeenCalledTimes(3);
+    expect(commands()).toEqual(['check_desktop_update', 'check_desktop_update', 'content_update', 'check_desktop_update']);
     reopened.setAutomatic(false);
     expect(reopened.scheduleAutomatic()).toBeUndefined();
     expect(reopened.snapshot().notice).toBe(false);

@@ -102,6 +102,34 @@ fn empty(response: &mut AssetResponse, status: StatusCode) {
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
 }
 
+// 增量资源来自已验签的内存快照。保留 Tauri 安全头，禁止 WebView 缓存覆盖下一次切换。
+pub(crate) fn serve_content(
+    path: &str,
+    bytes: &[u8],
+    request: &Request<Vec<u8>>,
+    response: &mut AssetResponse,
+) {
+    empty(response, StatusCode::NOT_FOUND);
+    if request.method() != Method::GET && request.method() != Method::HEAD {
+        *response.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
+        response
+            .headers_mut()
+            .insert(ALLOW, HeaderValue::from_static("GET, HEAD"));
+        return;
+    }
+    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    let mut asset = Asset {
+        len: bytes.len() as u64,
+        mime: HeaderValue::from_str(mime.as_ref())
+            .unwrap_or(HeaderValue::from_static("application/octet-stream")),
+        etag: None,
+        source: io::Cursor::new(bytes),
+    };
+    if asset.respond(request, response).is_err() {
+        empty(response, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+}
+
 struct Asset<R> {
     source: R,
     len: u64,
