@@ -38,7 +38,8 @@ import SettingsManagerPage, { isManagerPage } from './SettingsManagerPage';
 const StoryMemorySettings = lazy(() => import('./StoryMemorySettings'));
 
 const DesktopUpdatePanel = lazy(() => import('./DesktopUpdatePanel'));
-const WebUpdatesPage = lazy(() => import('./WebUpdatesPage'));
+const ClientUpdatesPage = lazy(() => import.meta.env.MODE === 'mobile'
+  ? import('./MobileUpdatesPage') : import('./WebUpdatesPage'));
 const ResourcePacksPanel = lazy(() => import('./ResourcePacksPanel'));
 const PluginSettings = lazy(() => import('./PluginSettings'));
 
@@ -66,7 +67,7 @@ export default function SettingsPanel({ onClose, onOpenSaveLoad, initialPage, va
       case 'prompt-center': return <PromptCenterPanel />;
       case 'resource-packs': return <Suspense fallback={<p role="status">正在读取资源清单…</p>}><ResourcePacksPanel /></Suspense>;
       case 'desktop-updates': return <Suspense fallback={<p role="status">正在读取更新设置…</p>}><DesktopUpdatePanel /></Suspense>;
-      case 'web-updates': return <Suspense fallback={<p role="status">正在读取更新设置…</p>}><WebUpdatesPage blocked={webUpdateBlock} onSave={onOpenSaveLoad} /></Suspense>;
+      case 'web-updates': return <Suspense fallback={<p role="status">正在读取更新设置…</p>}><ClientUpdatesPage blocked={webUpdateBlock} onSave={onOpenSaveLoad} /></Suspense>;
       case 'model-tasks': return <div className="space-y-6"><ModelTaskPanel /><ApiThrottleSection /></div>;
       case 'world-detail':
         if (tab === 'api') return <ApiSection />;

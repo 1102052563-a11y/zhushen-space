@@ -4,6 +4,7 @@
 import { openDb, kvPut, chunksBulk, kvGet, chunksByPrefix, type ChunkRow } from './novelVecDb';
 import { useNovelVec, type UserIndexMeta, type UserIndexKind, type UserIndexOrigin } from '../store/novelVecStore';
 import { invalidateUserIndex } from './novelVec';
+import { downloadFile } from '../platform/downloadFile';
 
 const FMT = 'zhushen-novelvec@1';
 
@@ -89,12 +90,7 @@ export async function exportUserIndexToFile(meta: UserIndexMeta): Promise<void> 
   const payload = await buildIndexPayload(meta);
   const gz = await gzip(JSON.stringify(payload));
   const blob = new Blob([gz as unknown as BlobPart], { type: 'application/gzip' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${(meta.name || 'novelvec').replace(/[\\/:*?"<>|]+/g, '_')}.zsvec`;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  await downloadFile(blob, `${(meta.name || 'novelvec').replace(/[\\/:*?"<>|]+/g, '_')}.zsvec`);
 }
 
 /* ── 从文件导入（解 gzip → 解析 → 落地）── */

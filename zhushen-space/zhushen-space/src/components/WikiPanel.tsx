@@ -3,6 +3,7 @@ import { PanelMark } from './PanelChrome';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { isDesktop } from '../platform';
 import { resourcePacks } from '../platform/resourcePacks';
+import { resourceUrl } from '../platform/resourceUrl';
 import { openSettingsPage } from '../systems/navBus';
 
 /* 原著WIKI：内置的两部原著世界观百科（均为 Material for MkDocs 静态站，由 vite 插件 build-wiki 构建到 public/ 下）。
@@ -91,7 +92,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
         </span>
         {site && (
           <a
-            href={site.url}
+            href={resourceUrl(site.url)}
             target="_blank"
             rel="noreferrer"
             className="ml-auto shrink-0 flex items-center justify-center min-w-[40px] h-9 px-2 rounded-lg text-dim hover:text-slate-200 hover:bg-panel2 transition-colors"
@@ -120,7 +121,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
             )}
             <iframe
               key={site.key}                 /* 换书时强制重建 iframe，避免残留上一站的历史栈 */
-              src={site.url}
+              src={resourceUrl(site.url)}
               title={site.name}
               className="w-full h-full border-0"
               /* 深色底：切页瞬间的空白用深色兜底，杜绝「耀眼白屏」（与暗色 app + slate wiki 一致）。
@@ -134,7 +135,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
             <div className="mx-auto w-full max-w-3xl">
               <div className="text-center mb-6 sm:mb-8">
                 <div className="text-slate-100 text-lg sm:text-xl font-semibold">选择要查阅的原著百科</div>
-                <div className="text-dim text-xs sm:text-sm mt-1.5">{isDesktop() ? '安装对应资源包后即可离线查阅' : '逐章考据 · 忠于原著 · 全部离线内置'}</div>
+                <div className="text-dim text-xs sm:text-sm mt-1.5">{isDesktop() ? '安装对应资源包后即可离线查阅' : import.meta.env.MODE === 'mobile' ? '百科需要联网查阅' : '逐章考据 · 忠于原著 · 全部离线内置'}</div>
               </div>
               <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
                 {SITES.map((s) => (

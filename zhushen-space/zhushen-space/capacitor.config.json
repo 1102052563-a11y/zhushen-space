@@ -1,0 +1,21 @@
+{
+  "appId": "app.zhushen.lunhui",
+  "appName": "轮回乐园",
+  "webDir": "dist-mobile",
+  "backgroundColor": "#070a10",
+  "loggingBehavior": "none",
+  "server": {
+    "hostname": "localhost",
+    "androidScheme": "https",
+    "iosScheme": "capacitor"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "scrollEnabled": false,
+    "webContentsDebuggingEnabled": false
+  }
+}

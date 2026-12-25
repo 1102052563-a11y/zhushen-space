@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">轮回乐园</string>
+    <string name="title_activity_main">轮回乐园</string>
+    <string name="package_name">app.zhushen.lunhui</string>
+    <string name="custom_url_scheme">app.zhushen.lunhui</string>
+</resources>

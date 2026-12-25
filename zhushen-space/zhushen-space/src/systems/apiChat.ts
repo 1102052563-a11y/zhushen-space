@@ -124,8 +124,8 @@ async function fetchViaProxy(url: string, init?: RequestInit): Promise<Response>
  *  仿 fanren：按 origin 记忆——某源直连失败过，之后直接走代理，不再每回合先撞一遍 CORS。
  *  注:IP 锁定的中转(本地能用线上不能)需把「本地网关地址」设为你本地 worker，才会用你家 IP 转发。 */
 export async function fetchWithProxy(url: string, init?: RequestInit, schedule?: ModelSchedule): Promise<Response> {
-  // 桌面端直连填写的地址，失败交给原有接口链处理，禁止静默改经公共代理。
-  if (isDesktop()) return modelFetch(url, init, schedule);
+  // 安装包直连填写的地址，失败交给原有接口链处理，禁止静默改经公共代理。
+  if (isDesktop() || import.meta.env.MODE === 'mobile') return modelFetch(url, init, schedule);
   // 不需要/不能代理：非绝对 http(s)、已是代理地址(网关 /api/gw/)、或本就同源(如手填 /proxy/<上游>) → 直接发
   const proxyable = /^https?:\/\//i.test(url) && !url.includes('/api/gw/') && !isSameOrigin(url);
   if (!proxyable) return await fetch(url, init);

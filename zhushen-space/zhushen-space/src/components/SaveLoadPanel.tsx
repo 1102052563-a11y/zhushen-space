@@ -8,6 +8,7 @@ import StorageStatus from './StorageStatus';
 import LocalLibrary from './LocalLibrary';
 import FullBackup from './FullBackup';
 import { isDesktop } from '../platform';
+import { downloadFile, jsonFileTypes } from '../platform/downloadFile';
 import type { ChatMessage } from '../systems/chatMessage';
 import {
   listSlots, listAutoSnaps, saveSlot, loadSlot, renameSlot, deleteSlot, exportSlot, importSlot, newGame,
@@ -340,10 +341,8 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive, runSav
   }
   function downloadDiag() {
     const blob = new Blob([diag], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `诊断包_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`;
-    a.click(); URL.revokeObjectURL(url);
+    void downloadFile(blob, `诊断包_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.txt`)
+      .catch(e => flash(e instanceof Error ? e.message : '导出诊断包失败'));
   }
 
   // 读档和新游戏成功后由系统重载。失败时恢复操作，保留错误供用户查看。
@@ -442,7 +441,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive, runSav
         <header className="sv-top">
           <i><Icon name="save" size={21}/></i>
           <h2 id="sv-title" tabIndex={-1}>存档管理</h2>
-          <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleImport}/>
+          <input ref={fileRef} type="file" accept={jsonFileTypes} className="hidden" onChange={handleImport}/>
           <button className="sv-btn sv-import" onClick={() => fileRef.current?.click()} disabled={busy}
             title="从 JSON 文件导入新存档"><Icon name="update" size={16}/>导入</button>
           <button className="sv-btn sv-primary" onClick={handleNew} disabled={busy}>+ 新建存档</button>

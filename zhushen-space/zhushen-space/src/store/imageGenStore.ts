@@ -310,18 +310,19 @@ interface ImageGenState extends ImageGenSettings {
   resetStyles: () => void;
 }
 
-// 网页旧配置已自动填入 Pages 代理。桌面导入时默认直连，不把凭证转发给该代理。
+// 网页旧配置已自动填入 Pages 代理。安装包导入时默认直连，不把凭证转发给该代理。
 const WEB_IMG_PROXY = 'https://zhushen-space.pages.dev/proxy';
-export const DEFAULT_IMG_CORS_PROXY = isDesktop() ? '' : WEB_IMG_PROXY;
+export const directImages = () => isDesktop() || import.meta.env.MODE === 'mobile';
+export const DEFAULT_IMG_CORS_PROXY = directImages() ? '' : WEB_IMG_PROXY;
 function isWebProxy(value: string): boolean {
   return value.trim().replace(/\/+$/, '') === WEB_IMG_PROXY;
 }
 export function imageProxyValue(cfg: NaiConfig | OpenAIImgConfig): string {
   const value = cfg.corsProxy ?? '';
-  return isDesktop() && !cfg.desktopWebProxy && isWebProxy(value) ? '' : value;
+  return directImages() && !cfg.desktopWebProxy && isWebProxy(value) ? '' : value;
 }
 export function imageProxyPatch(corsProxy: string) {
-  return { corsProxy, desktopWebProxy: isDesktop() && isWebProxy(corsProxy) };
+  return { corsProxy, desktopWebProxy: directImages() && isWebProxy(corsProxy) };
 }
 const DEFAULT_OPENAI_IMG: OpenAIImgConfig = { baseUrl: 'https://api.openai.com/v1', apiKey: '', model: OPENAI_MODELS[0][0], size: '1024x1024', quality: 'medium', corsProxy: DEFAULT_IMG_CORS_PROXY };
 

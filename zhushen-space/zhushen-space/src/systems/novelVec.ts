@@ -3,6 +3,7 @@ import { requestEmbeddings } from './novelVecBuild';
 import { openDb, kvGet, kvPut, chunkGet, chunksBulk } from './novelVecDb';
 import { NovelVecEngine } from './novelVecEngine';
 import { registerIdleCache } from './idleCaches';
+import { resourceUrl } from '../platform/resourceUrl';
 import type { NovelCandidate, NovelMatrix } from './novelVecSearch';
 import { canonMaxVolume, cnVolToInt } from './canonRoute';   // 🛤 原著路线·剧透闸（≤本站卷才放行原著片段）
 
@@ -81,7 +82,7 @@ async function gunzipJson(buf: ArrayBuffer): Promise<any> {
 async function loadBuiltinOne(db: IDBDatabase, base: string, name: string): Promise<LoadedIndex | null> {
   const grab = async (file: string): Promise<Response | null> => {
     let r: Response;
-    try { r = await fetch(`${base}${name}/${file}`, { cache: 'no-cache' }); } catch { return null; }
+    try { r = await fetch(resourceUrl(`${base}${name}/${file}`), { cache: 'no-cache' }); } catch { return null; }
     return r.ok ? r : null;
   };
   const mres = await grab('manifest.json');

@@ -2,6 +2,7 @@
 // 仅保留剧情正文：剥掉游戏数据块（<世界结算>/<检定结果>/<状态结算>…）、结算/日志卡片（【…结算…】+ > 引用块）、HTML 卡片标记与 markdown。
 // 玩家行动以「▷」标出，AI 正文作为故事主体。放在 存档管理（SaveLoadPanel）里调用。
 import { usePlayer } from '../store/playerStore';
+import { downloadFile } from '../platform/downloadFile';
 import { loadArchive } from './chatDb';
 
 export interface NovelMsg { role: string; content: string; world?: string }
@@ -97,16 +98,13 @@ export function buildNovel(messages: NovelMsg[], opts: NovelOpts = {}): { text: 
   return { text: head + body + '\n', chapters: chapters.length };
 }
 
-// 生成并触发浏览器下载，返回章数 / 字数（供 UI 提示）
-export function exportNovelTxt(messages: NovelMsg[], opts?: NovelOpts): { chapters: number; chars: number } {
+// 生成并导出文件，返回章数 / 字数（供 UI 提示）
+export async function exportNovelTxt(messages: NovelMsg[], opts?: NovelOpts): Promise<{ chapters: number; chars: number }> {
   const { text, chapters } = buildNovel(messages, opts);
   const name = (usePlayer.getState().profile?.name || '轮回乐园').trim() || '轮回乐园';
   const fname = `${name}·小说_${new Date().toISOString().slice(0, 10)}.txt`;
   const blob = new Blob(['﻿' + text], { type: 'text/plain;charset=utf-8' });   // 加 BOM，Windows 记事本不乱码
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = fname; document.body.appendChild(a); a.click();
-  setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+  await downloadFile(blob, fname);
   return { chapters, chars: text.length };
 }
 

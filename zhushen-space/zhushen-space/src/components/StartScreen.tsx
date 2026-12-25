@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { webUpdates, webVersion } from '../platform/webUpdates';
+import { mobileUpdates } from '../platform/mobileUpdates';
 import DiscordAnnounceBar from './DiscordAnnounceBar';
 
 interface StartScreenProps {
@@ -19,12 +20,15 @@ const COVER_W = 1672;
 const COVER_H = 941;
 
 function VersionLink({ open }: { open: () => void }) {
-  const { available, installed } = useSyncExternalStore(webUpdates.subscribe, webUpdates.snapshot, webUpdates.snapshot);
+  const mobile = import.meta.env.MODE === 'mobile';
+  const updates = mobile ? mobileUpdates : webUpdates;
+  const { available, installed } = useSyncExternalStore<{ available?: { version: string }; installed: boolean }>(
+    updates.subscribe, updates.snapshot, updates.snapshot);
   return <button type="button" onClick={open}
     className="inline-flex items-center gap-2 min-h-11 rounded-lg border border-cyan-200/25 bg-slate-950/80 px-3 text-xs text-cyan-100 hover:bg-slate-800 focus-visible:ring-2 focus-visible:ring-cyan-300">
     {webVersion && <span className="font-mono text-slate-300">v{webVersion}</span>}
     <span aria-live="polite" className={available ? 'text-amber-200' : ''}>
-      {available ? '新版已就绪' : installed ? '版本与更新' : '安装与更新'}
+      {available ? (mobile ? '发现新版' : '新版已就绪') : installed ? '版本与更新' : '安装与更新'}
     </span>
     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" aria-hidden="true"><path d="m4 2 4 4-4 4"/></svg>
   </button>;

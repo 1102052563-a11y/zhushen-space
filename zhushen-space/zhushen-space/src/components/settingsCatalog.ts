@@ -37,7 +37,9 @@ if (isDesktop()) groups.push({ name: '客户端', links: [
   { page: 'desktop-updates', icon: 'update', name: '版本与更新', keywords: '检查更新 安装' },
 ] });
 else groups.push({ name: '客户端', links: [
-  { page: 'web-updates', icon: 'update', name: '版本与更新', keywords: '检查更新 安装 添加到主屏幕 手机 安卓 苹果 iPhone iOS Android PWA' },
+  { page: 'web-updates', icon: 'update', name: '版本与更新', keywords: import.meta.env.MODE === 'mobile'
+    ? '检查更新 下载安装包 手机 安卓 苹果 iPhone iOS Android APK IPA GitHub'
+    : '检查更新 安装 添加到主屏幕 手机 安卓 苹果 iPhone iOS Android PWA' },
 ] });
 export const menuLinks = groups.flatMap(g => g.links);
 export const homeLink: SettingLink = { page: 'home', name: '设置总览', icon: 'home' };

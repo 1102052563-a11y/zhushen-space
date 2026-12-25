@@ -1,4 +1,5 @@
 import { saveDb } from './saveDb';
+import { downloadFile } from '../platform/downloadFile';
 import { PLUGIN_CHAT_KEY, restoredPluginChatId } from './pluginChatIdentity';
 import { assertCompleteChat, readMessageWindow } from './messageWindow';
 import type { ChatMessage } from './chatMessage';
@@ -914,12 +915,7 @@ export async function exportSlot(id: string) {
   const slot = await saveDb.get<SaveSlot>(id);
   if (!slot) return;
   const blob = new Blob([JSON.stringify(await externalSlot(slot), null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${slot.name || 'save'}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+  await downloadFile(blob, `${slot.name || 'save'}.json`);
 }
 
 /* 「上一局存档」：在 clearProgress（新游戏 / 开局角色创建）真正清空前，先把当前这局整存成一个带时间戳的

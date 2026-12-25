@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { isDesktop } from '../platform';
+import { resourceUrl } from '../platform/resourceUrl';
 import { openSettingsPage } from '../systems/navBus';
 
 /* 肖像图库：从 public/portraits/manifest.json 读取内置肖像，点缩略图即把图片 URL 写入 avatar。
@@ -11,7 +12,7 @@ import { openSettingsPage } from '../systems/navBus';
 
 export interface PortraitEntry { file: string; name?: string; category?: string }
 
-const PORTRAIT_BASE = (import.meta.env.BASE_URL || '/') + 'portraits/';
+const PORTRAIT_BASE = resourceUrl((import.meta.env.BASE_URL || '/') + 'portraits/');
 let cache: PortraitEntry[] | null = null;   // 进程内缓存：manifest 只拉一次
 
 /** 受控的图库弹窗：open 控制显隐，选中后回调 onPick(url) 并自动关闭。*/
@@ -61,7 +62,7 @@ export function PortraitLibraryModal({ open, onClose, onPick }: {
           <div className="text-blood/80 text-[13px] py-10 text-center leading-relaxed">
             {isDesktop() ? <button type="button" className="text-god underline underline-offset-4" onClick={() => { onClose(); openSettingsPage('resource-packs'); }}>
               肖像图库暂不可用，前往安装或修复「人物立绘」 →
-            </button> : <>{err}
+            </button> : import.meta.env.MODE === 'mobile' ? '暂时无法加载肖像图库，请检查网络后重新打开。' : <>{err}
               <div className="text-dim/60 mt-1 text-[12px]">把图片放到 public/portraits/，并在 portraits/manifest.json 里登记</div></>}
           </div>
         )}
@@ -69,7 +70,7 @@ export function PortraitLibraryModal({ open, onClose, onPick }: {
         {!loading && !err && list.length === 0 && (
           <div className="text-dim text-sm py-10 text-center leading-relaxed">
             图库为空
-            <div className="text-dim/50 mt-1 text-[12px]">把图片放到 public/portraits/ 并登记到 manifest.json</div>
+            {import.meta.env.MODE !== 'mobile' && <div className="text-dim/50 mt-1 text-[12px]">把图片放到 public/portraits/ 并登记到 manifest.json</div>}
           </div>
         )}
 

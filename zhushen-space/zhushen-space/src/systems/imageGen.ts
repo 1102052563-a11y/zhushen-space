@@ -58,7 +58,7 @@ async function safeFetch(url: string, init: RequestInit): Promise<Response> {
     return await modelFetch(url, init);
   } catch (e: any) {
     if (e?.name === 'AbortError') throw new Error('图片请求超时/被取消');
-    if (isDesktop()) throw e;
+    if (isDesktop() || import.meta.env.MODE === 'mobile') throw e;
     const msg = String(e?.message ?? e);
     if (e instanceof TypeError || /failed to fetch|load failed|networkerror|fetch/i.test(msg)) {
       let hint = `无法连接图片接口（请求未送达，非接口报错）：\n`;
@@ -187,6 +187,7 @@ async function downloadImage(url: string, signal: AbortSignal, evidence?: ImageE
 
 function downloadGeneratedImage(cfg: OpenAIImgConfig, url: string, signal: AbortSignal, evidence?: ImageEvidence): Promise<string> {
   if (url.startsWith('data:image/')) return Promise.resolve(url);
+  if (import.meta.env.MODE === 'mobile' && !/^https:\/\//i.test(url)) throw new Error('手机端图片下载地址必须为 HTTPS');
   if (isDesktop() && !/^https?:\/\//i.test(url)) throw new Error('图片下载地址必须为 HTTP(S)');
   return downloadImage(proxifyImg(imageProxyValue(cfg), url), signal, evidence);
 }
@@ -302,7 +303,7 @@ async function genNai(cfg: NaiConfig, o: GenOpts): Promise<string> {
       buf = await res.arrayBuffer();
     } catch (e: any) {
       if (signal.aborted) throw new Error('图片请求超时/被取消');
-      if (isDesktop()) throw e;
+      if (isDesktop() || import.meta.env.MODE === 'mobile') throw e;
       throw new Error(`已连到接口、HTTP 200，但读取图片数据失败（多半是代理把 NAI 的 Content-Encoding/Content-Length 等响应头原样转发、与实际 body 对不上）。请改用"更干净版 Worker"（读完整 body 再发、只保留 ACAO+Content-Type）。原始错误：${e?.message ?? e}`);
     }
     return u8ToDataUrl(await extractImageFromZip(buf));

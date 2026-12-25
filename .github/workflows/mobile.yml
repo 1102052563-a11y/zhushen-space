@@ -1,0 +1,89 @@
+name: Mobile
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 构建平台
+        type: choice
+        options: [both, android, ios]
+        default: both
+      smoke:
+        description: 安卓模拟器安装和启动测试
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: zhushen-space/zhushen-space
+
+jobs:
+  android:
+    if: inputs.platform != 'ios'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: zhushen-space/zhushen-space/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run mobile:android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-unsigned
+          path: zhushen-space/zhushen-space/dist-mobile-release/*-android-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: 启用 KVM
+        if: inputs.smoke
+        run: sudo chmod 666 /dev/kvm
+      - name: 模拟器安装与启动
+        if: inputs.smoke
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_5
+          working-directory: zhushen-space/zhushen-space
+          script: bash scripts/android-smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.smoke
+        with:
+          name: android-screen
+          path: zhushen-space/zhushen-space/dist-mobile-release/android-screen.png
+          retention-days: 7
+  ios:
+    if: inputs.platform != 'android'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: zhushen-space/zhushen-space/package-lock.json
+      - run: xcodebuild -version
+      - run: npm ci
+      - run: npm run mobile:ios
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned
+          path: zhushen-space/zhushen-space/dist-mobile-release/*-ios-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { downloadFile, jsonFileTypes } from '../platform/downloadFile';
 import { listSlots, type SlotMeta } from '../systems/saveManager';
 import { importMigration, migrationBlob, readMigration, type MigrationFile } from '../systems/portableMigration';
 
@@ -36,11 +37,7 @@ export default function MigrationPanel({ messages, refresh }: { messages: any[];
   async function download() {
     const ids = current ? [null, ...selected] : selected;
     const blob = await migrationBlob(ids, messages, { config: includeConfig });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = `主神空间-迁移包-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
+    await downloadFile(blob, `主神空间-迁移包-${new Date().toISOString().slice(0, 10)}.json`);
     setStatus(`已生成迁移包，含 ${ids.length} 个存档。请将文件复制到目标设备。`);
   }
 
@@ -96,7 +93,7 @@ export default function MigrationPanel({ messages, refresh }: { messages: any[];
         </>}
         <div className="flex items-center gap-3">
           <h3 className="font-bold text-god">导入迁移包</h3>
-          <input ref={picker} type="file" accept=".json,application/json" hidden onChange={(e) => {
+          <input ref={picker} type="file" accept={jsonFileTypes} hidden onChange={(e) => {
             const input = e.target.files?.[0];
             e.target.value = '';
             if (input) preview(input);

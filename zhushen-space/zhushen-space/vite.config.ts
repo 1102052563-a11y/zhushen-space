@@ -536,17 +536,50 @@ function runtimeChunks(desktop: boolean): GetManualChunk {
   }
 }
 
+// 手机包只打入程序、预设及常用界面资源，大型离线包保留在发行站点。
+function mobileOutput(): Plugin {
+  const dir = 'dist-mobile'
+  return {
+    name: 'mobile-output',
+    configResolved(config) {
+      if (config.command !== 'build') return
+      if (resolve(config.root, config.build.outDir) !== resolve(dir)) throw Error('手机输出目录不正确')
+      rmrfManual(dir)
+      if (existsSync(dir)) throw Error('无法清理手机构建目录')
+    },
+    writeBundle() {
+      const include = ['audio', 'fonts', 'icons', 'plugins', 'presets', 'stickers', 'joy-worldbooks',
+        'btn-continue.webp', 'btn-settings.webp', 'btn-start.webp', 'cover-bg.webp',
+        'joy-plays.json', 'lunhui-characters.json', 'ui-strings.json', 'manifest.webmanifest']
+      function copy(relative: string) {
+        if (/\.bak|^\.|[\\/]\./.test(relative)) return
+        const path = join('public', relative)
+        const stat = lstatSync(path)
+        if (stat.isFile()) copyFileSync(path, join(dir, relative))
+        else if (stat.isDirectory()) {
+          mkdirSync(join(dir, relative), { recursive: true })
+          for (const name of readdirSync(path)) copy(join(relative, name))
+        } else throw Error('不支持的手机资源 ' + path)
+      }
+      for (const name of include) copy(name)
+    },
+  }
+}
+
 export default defineConfig(({ mode, command }) => ({
   // 显式区分两端入口，避免网页的同步 import 让桌面 lazy() 失效。
   resolve: mode === 'desktop' ? {
     alias: { './platform/afterMenu': resolve('src/platform/afterMenu.desktop.tsx') },
   } : undefined,
   plugins: [
-    webClient(appVersion(process.cwd()), command === 'build' && mode !== 'desktop' ? String(Date.now()) : ''),
-    mode === 'desktop' ? desktopOutput() : cleanDist(), react(), buildWiki(), buildLunhuiCharacters(), copyBuiltinPresets(), buildPortraitManifest(), buildStickerManifest(), buildBgmManifest(), syncEnhanceBosses(), syncJoyGirls(), syncJoyWorldBooks(), buildWorldDetailShards(),
+    webClient(appVersion(process.cwd()), command === 'build' && !['desktop', 'mobile'].includes(mode) ? String(Date.now()) : ''),
+    mode === 'mobile' ? mobileOutput() : mode === 'desktop' ? desktopOutput() : cleanDist(),
+    react(), buildLunhuiCharacters(), copyBuiltinPresets(), buildStickerManifest(), syncJoyWorldBooks(),
+    ...(mode === 'mobile' ? [] : [buildWiki(), buildPortraitManifest(), buildBgmManifest(), syncEnhanceBosses(), syncJoyGirls(), buildWorldDetailShards()]),
   ],
   build: {
-    outDir: mode === 'desktop' ? DESKTOP_DIST : 'dist',
+    outDir: mode === 'mobile' ? 'dist-mobile' : mode === 'desktop' ? DESKTOP_DIST : 'dist',
+    copyPublicDir: mode !== 'mobile',
     emptyOutDir: true,   // 防历史残留（实测不总生效，另有上方 cleanDist 插件兜底强删）
     rollupOptions: {
       output: {

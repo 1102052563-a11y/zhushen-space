@@ -1,5 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 import { webUpdates } from './webUpdates';
+import { mobileUpdates } from './mobileUpdates';
 
 /** 桌面调试也会打开 Vite 地址，宿主身份以 Tauri 注入的运行时标记为准。 */
 export function isDesktop(): boolean {
@@ -14,8 +15,9 @@ export function hasSameOriginPages(): boolean {
     && !['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]'].includes(hostname);
 }
 
-/** 桌面端从安装包加载前端资源，不让 PWA 缓存介入更新。 */
+/** 安装包使用内置资源，只有部署的网页注册离线缓存。 */
 export function registerWebServiceWorker(): void {
-  if (import.meta.env.DEV || typeof window === 'undefined' || isDesktop() || !('serviceWorker' in navigator)) return;
-  webUpdates.start();
+  if (import.meta.env.DEV || typeof window === 'undefined' || isDesktop()) return;
+  if (import.meta.env.MODE === 'mobile') mobileUpdates.start();
+  else if ('serviceWorker' in navigator) webUpdates.start();
 }

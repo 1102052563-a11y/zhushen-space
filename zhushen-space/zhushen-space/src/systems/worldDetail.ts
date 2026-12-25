@@ -15,6 +15,7 @@ import { wdApiBase } from './worldDetailShare';
 import { assembleInjection, BUDGET_SCALE } from './worldDetailInject';
 import { useSettings } from '../store/settingsStore';
 import { registerIdleCache } from './idleCaches';
+import { resourceUrl } from '../platform/resourceUrl';
 
 export type WorldDetail = { name: string; plot: string; cut?: string };
 type ShardRec = { p: string; c?: string };
@@ -43,7 +44,7 @@ async function fetchJson<T>(url: string): Promise<T | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 20000);
   try {
-    const r = await fetch(url, { signal: ctrl.signal });
+    const r = await fetch(resourceUrl(url), { signal: ctrl.signal });
     if (!r.ok) return null;
     return await r.json() as T;
   } catch { return null; } finally { clearTimeout(timer); }

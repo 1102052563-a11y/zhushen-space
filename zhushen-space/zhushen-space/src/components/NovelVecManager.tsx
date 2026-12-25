@@ -272,7 +272,7 @@ export default function NovelVecManager() {
         )}
         {buildMsg && <div className="text-[12px] font-mono text-emerald-300/80 whitespace-pre-wrap">{buildMsg}</div>}
         <div className="pt-1 border-t border-edge/50">
-          <input ref={importFileRef} type="file" accept=".zsvec,.gz,application/gzip" onChange={doImportFile} className="hidden" />
+          <input ref={importFileRef} type="file" accept={import.meta.env.MODE === 'mobile' ? undefined : '.zsvec,.gz,application/gzip'} onChange={doImportFile} className="hidden" />
           <button onClick={() => importFileRef.current?.click()} className={btnCls}>📥 从 .zsvec 文件导入</button>
           <span className="text-[12px] text-dim/40 ml-2">别人导出的向量库文件</span>
         </div>

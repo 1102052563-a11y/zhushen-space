@@ -19,9 +19,9 @@ type ModelEvent =
 // Rust 释放 Channel 前仍可能有迟到的分片。终态后不再通过回调持有请求和响应流。
 const ignoreEvent = () => {};
 
-/** 桌面版只把模型 HTTP 请求交给 Rust。静态资源和 blob/data URL 保留浏览器语义。 */
+/** 桌面和手机安装包只把模型 HTTP 请求交给原生端。静态资源和 blob/data URL 保留浏览器语义。 */
 export async function modelFetch(url: string, init: RequestInit = {}, schedule?: ModelSchedule): Promise<Response> {
-  if (!isDesktop()) return globalThis.fetch(url, init);
+  if (import.meta.env.MODE !== 'mobile' && !isDesktop()) return globalThis.fetch(url, init);
   const target = url.trim();
   if (!/^https?:\/\//i.test(target)) {
     // 不允许无协议的 //host 或反斜杠变体绕开桌面联网确认。
@@ -29,6 +29,10 @@ export async function modelFetch(url: string, init: RequestInit = {}, schedule?:
       return globalThis.fetch(url, init);
     }
     throw new TypeError('请填写完整的 HTTP 或 HTTPS 地址');
+  }
+  if (import.meta.env.MODE === 'mobile') {
+    const { mobileModelFetch } = await import('./mobileHttp');
+    return mobileModelFetch(target, init);
   }
   const { signal, body } = init;
   if (signal?.aborted) throw signal.reason ?? new DOMException('已取消', 'AbortError');

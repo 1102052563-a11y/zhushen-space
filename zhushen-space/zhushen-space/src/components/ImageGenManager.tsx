@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useImageGen, IMG_SERVICES, type ImgService, type OpenAIImgConfig, DEFAULT_IMG_CORS_PROXY, imageProxyPatch, imageProxyValue } from '../store/imageGenStore';
-import { isDesktop } from '../platform';
+import { useImageGen, IMG_SERVICES, type ImgService, type OpenAIImgConfig, DEFAULT_IMG_CORS_PROXY, imageProxyPatch, imageProxyValue, directImages } from '../store/imageGenStore';
 import { testDepthGateway } from '../systems/depthMap';
 import { useComic, useComicJob } from '../store/comicStore';
 import { listFloors, generateComic, cancelComic, retryMissingPages, redrawPage, restoryboardBatch, type FloorInfo } from '../systems/comic';
@@ -43,11 +42,11 @@ function OpenAIImgFields({ service, cfg, set }: { service: ImageApiService; cfg:
       <Field label="接口地址"><input value={cfg.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} placeholder="https://api.openai.com/v1" className={inputCls} /></Field>
       <Field label="API Key"><input type="password" value={cfg.apiKey} onChange={(e) => set({ apiKey: e.target.value })} autoComplete="off" placeholder="填写接口密钥" className={inputCls} /></Field>
       <ImageModelFields service={service} cfg={cfg} set={set} />
-      <Field label={isDesktop() ? '代理地址（可选）' : 'CORS 代理地址（可选）'}
+      <Field label={directImages() ? '代理地址（可选）' : 'CORS 代理地址（可选）'}
         hint="留空直连。代理会收到 API Key、提示词和参考图，请仅使用可信代理。本地和内网地址始终直连。">
         <div className="flex gap-1">
           <input value={imageProxyValue(cfg)} onChange={(e) => set(imageProxyPatch(e.target.value))} placeholder="留空=直连" className={inputCls + ' flex-1'} />
-          <button type="button" onClick={() => set(imageProxyPatch(DEFAULT_IMG_CORS_PROXY))} title={isDesktop() ? '恢复直连' : '恢复默认代理'} className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
+          <button type="button" onClick={() => set(imageProxyPatch(DEFAULT_IMG_CORS_PROXY))} title={directImages() ? '恢复直连' : '恢复默认代理'} className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
         </div>
       </Field>
     </div>
@@ -87,11 +86,11 @@ function ApiConfigPage() {
         {svc === 'nai' && (
           <div className="space-y-2">
             <Field label="API URL" hint="默认填 NovelAI 域名，程序自动补 /ai/generate-image"><input value={s.nai.apiUrl} onChange={(e) => s.setNai({ apiUrl: e.target.value })} className={inputCls} /></Field>
-            <Field label={isDesktop() ? '代理地址（可选）' : 'CORS 代理地址（默认已填同源代理·开箱即用·无需配置；改后自动保存）'}
-              hint={isDesktop() ? '桌面端默认直连。填写后，代理会收到 API Token 和请求内容。支持 {url} 占位符或 X-Upstream 请求头。本地与内网地址始终直连。' : '默认 https://zhushen-space.pages.dev/proxy 是与本站同源的内置代理（头式 X-Upstream），玩家零配置直接用。也可换自己的：含 {url} 为前缀式；否则头式。留空=直连=Failed to fetch。'}>
+            <Field label={directImages() ? '代理地址（可选）' : 'CORS 代理地址（默认已填同源代理·开箱即用·无需配置；改后自动保存）'}
+              hint={directImages() ? '默认直连。填写后，代理会收到 API Token 和请求内容。支持 {url} 占位符或 X-Upstream 请求头。本地与内网地址始终直连。' : '默认 https://zhushen-space.pages.dev/proxy 是与本站同源的内置代理（头式 X-Upstream），玩家零配置直接用。也可换自己的：含 {url} 为前缀式；否则头式。留空=直连=Failed to fetch。'}>
               <div className="flex gap-1">
                 <input value={imageProxyValue(s.nai)} onChange={(e) => s.setNai(imageProxyPatch(e.target.value))} placeholder="留空=直连" className={inputCls + ' flex-1'} />
-                <button type="button" onClick={() => s.setNai(imageProxyPatch(DEFAULT_IMG_CORS_PROXY))} title={isDesktop() ? '恢复直连' : '恢复默认同源代理'} className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
+                <button type="button" onClick={() => s.setNai(imageProxyPatch(DEFAULT_IMG_CORS_PROXY))} title={directImages() ? '恢复直连' : '恢复默认同源代理'} className="shrink-0 px-2 text-[12px] font-mono text-dim hover:text-god border border-edge rounded transition-colors">↺默认</button>
               </div>
             </Field>
             <Field label="Persistent API Token"><input type="password" value={s.nai.apiToken} onChange={(e) => s.setNai({ apiToken: e.target.value })} className={inputCls} /></Field>

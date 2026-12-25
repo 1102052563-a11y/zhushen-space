@@ -1,3 +1,5 @@
+import { resourceUrl } from './platform/resourceUrl';
+
 /* 背景音乐（BGM）来源地址。
  *
  * 默认空字符串 = 同源 /bgm/：
@@ -13,5 +15,5 @@
  */
 export const BGM_SOURCE: string = '';   // 标注 string（非字面量 ''），否则 TS 把下面三元真值分支判成 never
 
-/** 规范化后的 BGM 基址：空→同源 /bgm（避开静态化的 /audio/*）；否则去掉结尾斜杠的外部地址。 */
-export const bgmBase = (): string => (BGM_SOURCE ? BGM_SOURCE.replace(/\/+$/, '') : '/bgm');
+/** 默认走 /bgm（手机包从资源站加载），自定义来源去掉结尾斜杠。 */
+export const bgmBase = (): string => (BGM_SOURCE ? BGM_SOURCE.replace(/\/+$/, '') : resourceUrl('/bgm'));

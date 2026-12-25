@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { downloadGlobalConfig, importGlobalConfig } from '../systems/configExport';
+import { jsonFileTypes } from '../platform/downloadFile';
 import { useSnapshots } from '../store/snapshotStore';
 import { useSettings, type WorldDetailInjectConfig } from '../store/settingsStore';
 import { managerPages, type ManagerPage } from './SettingsManagerPage';
@@ -121,12 +122,13 @@ function ConfigBackupBar() {
   const [err, setErr] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  function exportConfig() {
+  async function exportConfig() {
     if (includeKeys) {
       setIncludeKeys(false);
       if (!window.confirm('导出的 JSON 文件会以明文保存 API 密钥。拿到文件的人可以使用这些密钥并产生费用。确定要包含密钥吗？')) return;
     }
-    downloadGlobalConfig(includeKeys);
+    try { await downloadGlobalConfig(includeKeys); setMsg(''); }
+    catch (e) { setErr(true); setMsg(e instanceof Error ? e.message : '配置导出失败'); }
   }
 
   function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -167,7 +169,7 @@ function ConfigBackupBar() {
         <button type="button" onClick={() => fileRef.current?.click()}>
           <LineIcon d="M12 15V3M7 8l5-5 5 5M3 16v5h18v-5" />导入 JSON
         </button>
-        <input ref={fileRef} type="file" accept="application/json,.json" onChange={onPickFile} hidden />
+        <input ref={fileRef} type="file" accept={jsonFileTypes} onChange={onPickFile} hidden />
       </div>
       {msg && <p role="status" className={err ? 'vm-warning' : ''}>{msg}</p>}
     </>

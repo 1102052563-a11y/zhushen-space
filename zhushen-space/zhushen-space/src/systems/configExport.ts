@@ -1,4 +1,5 @@
 import { cleanMiscSettings } from './storyMemory/migration';
+import { downloadFile } from '../platform/downloadFile';
 /* 全局配置导出 / 导入（"全局预设"一键备份迁移）。
  *
  * 目标：把**所有功能的配置**（各演化阶段提示词预设 + 世界书 + 正文预设 + 正则 +
@@ -317,16 +318,11 @@ export function buildGlobalConfig(includeApiKeys: boolean): GlobalConfig {
   };
 }
 
-export function downloadGlobalConfig(includeApiKeys: boolean): void {
+export async function downloadGlobalConfig(includeApiKeys: boolean): Promise<void> {
   const data = buildGlobalConfig(includeApiKeys);
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
   const date = new Date().toISOString().slice(0, 10);
-  a.download = `诛神空间-全局配置-${date}${includeApiKeys ? '' : '-无密钥'}.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+  await downloadFile(blob, `诛神空间-全局配置-${date}${includeApiKeys ? '' : '-无密钥'}.json`);
 }
 
 /* ── 导入 ── */

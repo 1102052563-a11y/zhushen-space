@@ -31,6 +31,7 @@ export async function onRequest(context) {
 
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
+  headers.set('Access-Control-Allow-Origin', '*');
   headers.set('etag', obj.httpEtag);
   headers.set('accept-ranges', 'bytes');
   headers.set('cache-control', key.endsWith('.json') ? 'public, max-age=60' : 'public, max-age=31536000, immutable');
