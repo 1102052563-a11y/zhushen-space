@@ -17,7 +17,9 @@ const json = path => JSON.parse(read(path));
 const put = (path, doc) => writeFileSync(path, JSON.stringify(doc, null, 2) + '\n');
 const run = (exe, args, opts) => execFileSync(exe, args, { cwd: root, encoding: 'utf8', ...opts })?.trim();
 const git = (...args) => run('git', ['-c', 'safe.directory=' + repoRoot.replaceAll('\\', '/'), '-C', repoRoot, ...args]);
-const release = (...args) => run('gh', ['release', ...args, '--repo', repo]);
+const localCli = join(process.env.LOCALAPPDATA ?? '', 'LunhuiBuild/aux-tools/gh_2.108.0_windows_amd64/bin/gh.exe');
+const gh = process.platform === 'win32' && process.env.LOCALAPPDATA && existsSync(localCli) ? localCli : 'gh';
+const release = (...args) => run(gh, ['release', ...args, '--repo', repo]);
 const asset = (shell, revision, platform) => 'Lunhui-' + shell + '-r' + revision + '-' + platform + '.zip';
 
 function assertRevision(revision) {
@@ -32,13 +34,14 @@ export function inventory(dir) {
       const path = join(folder, name);
       const key = prefix + name;
       const stat = lstatSync(path);
-      if (/^[.]|[\\/:*?"<>|\u0000-\u001f]|[. ]$/.test(name) || found.has(key.toLowerCase())
+      if (/^[.]|[\\/:*?"<>|%#\u0000-\u001f]|[. ]$/.test(name) || found.has(key.toLowerCase())
+          || key.length > 1024 || key.split('/').length > 32
           || !stat.isFile() && !stat.isDirectory()) throw Error('文件名不安全或重复 ' + key);
       found.add(key.toLowerCase());
       if (stat.isDirectory()) scan(path, key + '/');
       else {
         if (!/\.(?:js|mjs|css|html|json|webmanifest|md|txt|zip|png|jpg|jpeg|webp|avif|ico|svg|woff2?|ttf|otf|wav|ogg|mp3|mp4|webm|wasm)$/i.test(name)
-            || /^(?:cordova(?:_plugins)?\.js|capacitor\.[^/]+)$/i.test(key)) throw Error('不支持的内容文件 ' + key);
+            || /^(?:cordova|capacitor\.|_capacitor_|native-bridge\.js)/i.test(key)) throw Error('不支持的内容文件 ' + key);
         files[key] = sha(readFileSync(path));
       }
     }
@@ -108,7 +111,8 @@ function buildFrontend() {
 }
 
 function cleanCommit() {
-  if (git('status', '--porcelain')) throw Error('请先提交工作区的改动，再构建和发布补丁');
+  if (git('diff', '--name-only', 'HEAD') || git('ls-files', '--others', '--exclude-standard') ||
+      git('diff', '--cached', '--name-only')) throw Error('请先提交工作区的改动，再构建和发布补丁');
   return git('rev-parse', 'HEAD');
 }
 
@@ -150,6 +154,9 @@ async function build(shell, revision, channel, out, notes) {
   for (const platform of platforms) {
     const dir = join(root, 'dist-content', platform === 'android' ? 'mobile' : 'desktop');
     const delta = difference(dir, files[platform], revision);
+    if (platform === 'android' && delta.paths.some(name => /^plugins\//i.test(name))) {
+      throw Error('安卓游戏插件必须在 game-plugins 目录中，不能覆盖原生桥');
+    }
     const filename = asset(shell, revision, platform);
     const digest = sha(delta.zip);
     const signed = sign(stage, { schema: 1, platform, shell, revision, size: delta.zip.length, sha256: digest, notes });
@@ -189,7 +196,7 @@ function publish(shell, revision, channel, out, live) {
     if (sha(readFileSync(join(out, name))) !== record.digests[name]) throw Error('文件已变动 ' + name);
   }
   if (!live) return console.log('已校验 ' + tag + '。加 --publish 后才会上传附件、提交清单并推送 master。');
-  const api = path => JSON.parse(run('gh', ['api', 'repos/' + repo + '/' + path]));
+  const api = path => JSON.parse(run(gh, ['api', 'repos/' + repo + '/' + path]));
   if (git('branch', '--show-current') !== 'master' || api('git/ref/heads/master').object.sha !== record.commit ||
       api('releases/latest').tag_name !== 'desktop-v' + shell) throw Error('请核对正式版本及 master 同步状态');
   const releases = api('releases?per_page=100');
@@ -199,12 +206,13 @@ function publish(shell, revision, channel, out, live) {
     release('create', tag, '--draft', '--prerelease', '--target', record.commit, '--title',
       '游戏内容更新 ' + shell + ' R' + revision, '--notes', record.notes);
   }
-  const view = () => JSON.parse(release('view', tag, '--json', 'assets,isDraft,isPrerelease,targetCommitish'));
+  const view = () => JSON.parse(release('view', tag, '--json', 'databaseId,isDraft,isPrerelease,targetCommitish'));
   const missing = () => {
     const info = view();
     if (info.targetCommitish !== record.commit || !info.isPrerelease) throw Error('补丁发行状态异常');
+    const remote = api('releases/' + info.databaseId + '/assets');
     return names.filter(name => {
-      const item = info.assets.find(a => a.name === name);
+      const item = remote.find(a => a.name === name);
       if (!item) return true;
       if (item.state !== 'uploaded' || item.digest !== 'sha256:' + record.digests[name]) throw Error('远端文件不符 ' + name);
       return false;

@@ -161,6 +161,12 @@ async function exercise() {
     for (const name of ['AI 任务中心', '资源管理中心', '版本与更新']) {
       check(button(name, nav), '客户端设置入口缺失 ' + name);
     }
+    await click('版本与更新', nav);
+    await until('已读取安装包与游戏内容状态', () =>
+      document.body.innerText.includes('当前客户端版本') && document.body.innerText.includes('内置版'));
+    const status = await invoke('content_update', { action: 'status', revision: 0 });
+    check(status.shell && status.active === 0, '首次启动内容版本异常');
+    checkpoints.push('版本与更新可读取安装包及内容修订号');
     await click('后台继续生成', nav);
     const toggle = await until('后台开关', () => document.querySelector('[role="switch"][aria-label="后台继续生成"]'));
     check(toggle.getAttribute('aria-checked') === 'false', '后台开关应默认关闭');
