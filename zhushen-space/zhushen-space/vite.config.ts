@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from 'vite'
 import type { GetManualChunk } from 'rollup'
 import react from '@vitejs/plugin-react'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { join, resolve } from 'path'
 import { execSync } from 'child_process'
 import { createHash } from 'crypto'
@@ -562,6 +562,8 @@ function mobileOutput(): Plugin {
         } else throw Error('不支持的手机资源 ' + path)
       }
       for (const name of include) copy(name)
+      // Capacitor 在同步 Cordova 插件时会重建 public/plugins，游戏插件须单独存放。
+      renameSync(join(dir, 'plugins'), join(dir, 'game-plugins'))
     },
   }
 }

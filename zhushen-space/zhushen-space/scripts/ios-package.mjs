@@ -22,6 +22,9 @@ function checkResources(bundle) {
   const config = JSON.parse(readFileSync(join(bundle, 'capacitor.config.json'), 'utf8'));
   assert.equal(config.appId, 'app.zhushen.lunhui');
   assert.ok(!config.server?.url, '发布版必须使用包内资源');
+  for (const id of ['JS-Slash-Runner', 'ST-Prompt-Template']) {
+    assert.ok(existsSync(join(bundle, 'public/game-plugins', id + '.zip')), '缺少游戏插件 ' + id);
+  }
   for (const name of ['CAPBrowserPlugin', 'FilesystemPlugin', 'SharePlugin']) {
     assert.ok(config.packageClassList?.includes(name), `iOS 缺少原生插件 ${name}`);
   }

@@ -5,6 +5,9 @@ import { appVersion } from './app-version.mjs';
 
 const version = appVersion(process.cwd());
 if (!existsSync('android/app/src/main/assets/public/index.html')) throw Error('请先运行 cap sync android');
+for (const id of ['JS-Slash-Runner', 'ST-Prompt-Template']) {
+  if (!existsSync('android/app/src/main/assets/public/game-plugins/' + id + '.zip')) throw Error('缺少游戏插件 ' + id);
+}
 const gradle = ['--no-daemon', '--max-workers=3', ':app:assembleRelease'];
 if (process.platform === 'win32') {
   execFileSync('cmd.exe', ['/d', '/c', 'gradlew.bat', ...gradle], { cwd: 'android', stdio: 'inherit' });

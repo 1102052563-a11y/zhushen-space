@@ -27,7 +27,8 @@ export async function readPackage(id:string):Promise<PluginPackage> {
   requireId(id);
   if (isDesktop()) return local('read',id);
   const { unzipSync,strFromU8 } = await import('fflate');
-  const response = await window.fetch('/plugins/'+id+'.zip',{ signal:AbortSignal.timeout(30000) });
+  const base = import.meta.env.MODE === 'mobile' ? '/game-plugins/' : '/plugins/';
+  const response = await window.fetch(base+id+'.zip',{ signal:AbortSignal.timeout(30000) });
   if (!response.ok) throw Error('无法加载本地插件包 '+response.status);
   const bytes = unzipSync(new Uint8Array(await response.arrayBuffer()));
   const manifest = JSON.parse(strFromU8(bytes['manifest.json']));
