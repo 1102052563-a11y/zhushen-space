@@ -459,6 +459,16 @@ function contentOutput(mobile: boolean): Plugin {
     config() {
       return { build: { outDir: dir, copyPublicDir: false } }
     },
+    configResolved(config) {
+      // 手机端由 mobileOutput 清理。Windows 增量包按整目录取差集，不能带入上一版的旧哈希文件。
+      if (config.command !== 'build' || mobile) return
+      const target = resolve(config.root, 'dist-content/desktop')
+      const parent = resolve(config.root, 'dist-content')
+      if (resolve(config.root, config.build.outDir) !== target || resolve(dir) !== target ||
+          (existsSync(parent) && !lstatSync(parent).isDirectory())) throw Error('桌面内容更新输出目录不正确')
+      rmrfManual(target)
+      if (existsSync(target)) throw Error('无法清理桌面内容更新构建目录')
+    },
     writeBundle() {
       if (mobile) return
       const packs = new Set(readFileSync('src-tauri/resources.txt', 'utf8').trim().split(/\s+/))
