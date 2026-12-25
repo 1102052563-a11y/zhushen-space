@@ -49,7 +49,7 @@ export function selectWorld(data: Row, rules: string, c: ContextSelection) {
     if (!land._已开辟 && !/领地|封地|开辟|驻地/.test(text)) inactive.add('领地');
     if (!team._已建立 && !/冒险团|建团|组团/.test(text)) inactive.add('冒险团');
     if (!board._已有棋盘 && !/万族|虚空|棋盘/.test(text)) inactive.add('万族');
-    for (const k of ['经济','传闻','世界历','副职业','成就','势力','世界事件'])
+    for (const k of ['经济','传闻','世界历','副职业','成就','世界事件'])
       if (empty(k) && !text.includes(k)) inactive.add(k);
   }
   const parts = rules.split(/\n(?=  [^\s:]+:)/u);

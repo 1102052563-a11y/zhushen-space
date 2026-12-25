@@ -110,8 +110,9 @@ export function createProgressActions(ctx: Session) {
     stopAutoAdvance();
     void import('./mvu/localRepair').then(({ previewLocalRepair }) => {
       if (!current() || busy()) return;
-      const action = previewLocalRepair({ row, input: input?.content ?? '', turn,
-        anchor: anchor?.id === id && anchor.turn === turn ? anchor.mvuBefore : undefined });
+      const matched = anchor?.id === id && anchor.turn === turn ? anchor : undefined;
+      const action = previewLocalRepair({ row, input: matched?.input ?? input?.content ?? '', turn,
+        anchor: matched?.mvuBefore });
       setConfirmAction({
         title: '修复并重新应用 MVU',
         desc: '仅对本楼原始回复进行本地校验，保留正文、选项、配图和原代码。' +

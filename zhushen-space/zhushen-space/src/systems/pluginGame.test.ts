@@ -101,7 +101,9 @@ it.each([
     const prompt = prepared.find(m => m.content.includes('<status_current_variable>'))!.content;
     expect(prompt).toContain('NPC: {}');
     expect(prompt).not.toContain('新增NPC: []');
-    for (const key of ['新增装备', '新增技能', '新增宠物', '新增任务']) expect(prompt).toContain(key + ': []');
+    for (const key of ['新增装备', '新增技能', '新增宠物']) expect(prompt).toContain(key + ': []');
+    for (const key of ['任务', '势力']) expect(prompt).toContain(key + ': {}');
+    expect(prompt).not.toMatch(/新增任务|新增势力/);
     expect(prompt).not.toContain('补充演化');
   }
   expect(session.setNarrativePreview.mock.calls[0][0]).toBe(prepared);

@@ -5,6 +5,7 @@ import { displayNarrative } from '../narrativeOutput';
 import { resolveMvuApiChain } from './api';
 import { recordMvuContext } from '../../store/mvuContextStats';
 import { captureContext, projectMvuContext } from './context';
+import { replayRules } from './replayRules';
 import { originalMvuBase, findMvuPrompt, isSeparateMvuPrompt, mvuStoryMessages, mvuWorldHeader, renderMvu, type MvuBaseline, type MvuSource } from './narrative';
 import { useSettings } from '../../store/settingsStore';
 import { resolveMvuBreakPreset, mvuPresetMessages } from './breakPreset';
@@ -115,8 +116,9 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
   const state = () => renderMvu(buildMvuSnapshot(input));
   const live = state();
   useMvuRollFailure.setState({ failure: undefined });
+  const baseline = { ...before, rules: replayRules(before.rules) };
   const response = await requestMvuUpdate({
-    prompt: renderMvu(before, true), apiChain, input, world: before.worldBookText, baseline: before, reroll: true,
+    prompt: renderMvu(baseline, true), apiChain, input, world: before.worldBookText, baseline, reroll: true,
   }, narrative, signal);
   if (signal.aborted || !current()) return;
   const code = response.update ?? '';

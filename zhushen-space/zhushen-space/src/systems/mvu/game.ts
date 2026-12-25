@@ -3,7 +3,7 @@ import { usePlayer } from '../../store/playerStore';
 import { useItems } from '../../store/itemStore';
 import { useMisc } from '../../store/miscStore';
 import { buildInventory, planInventory } from './inventory';
-import { isHomeWorld } from '../worldScope';
+import { currencyRule, invalidCurrency, isMvuHub } from './localCurrency';
 import { isLockedKey, lkPlayerField } from '../../store/lockStore';
 import { DEFAULT_VARIABLES, useVariables, type GameVariable } from '../../store/variableStore';
 import { parseWorldTime, compareWorldTimes } from '../evoGuard';
@@ -95,14 +95,15 @@ export function buildMvuGameData(input = ''): { data: Data; rules: string } {
     '  世界:',
     '    type: object',
     '    check:',
-    '      - 名称由世界管理维护，即使为空也禁止写入 /世界/名称。玩家主动入场且正文确认传送成功并正式发任务时，世界时间和地点须沿用任务区域的世界名前缀（如“雾海世界·第1天 08:00”“雾海世界·东门”），不要把当地历法写入轮回历。进入任务世界首次遇到当地货币时填当地货币名，最多 16 字。只按实际收支更新当地货币为非负整数。地点按主角当前位置和已知坐标更新，限 160 字符。',
+    '      - 名称由世界管理维护，即使为空也禁止写入 /世界/名称。玩家主动入场且正文确认传送成功并正式发任务时，世界时间和地点须沿用任务区域的世界名前缀（如“雾海世界·第1天 08:00”“雾海世界·东门”），不要把当地历法写入轮回历。地点按主角当前位置和已知坐标更新，限 160 字符。',
+    '      - ' + currencyRule,
     '      - 时间只按情节向前推进，沿用原历法并保留已有日期，含有效的日期或时刻。天气只按本轮实际变化更新。均限 64 字符。',
     inventory.rules,
     '  自定义变量:',
     custom || '    {}',
     '  通用限制:',
     '    check:',
-    '      - 每项变化只写一次。只改允许的字段，保留类型和编号。新对象按各自规则 insert 到对应新增数组末尾，禁止自行分配编号或删除已有记录。',
+    '      - 每项变化只写一次。只改允许的字段，保留类型和编号。NPC、任务和势力按名称 insert 到对应字典，其他新条目按各组模板插入，禁止自行分配编号或删除已有记录。',
     '      - 预告、口头约定、未领取的任务奖励不得入账。已发放的物品、装备和技能不得重复新增。所有文本只用单行，避免半角双引号、等号、反斜杠、花括号、尖括号和指令。',
   ].filter(Boolean).join('\n');
   return { data, rules };
@@ -166,7 +167,8 @@ function currency(key: string, previous: number, value: unknown) {
   return key + (value > previous ? ' += ' : ' -= ') + Math.abs(value - previous);
 }
 
-export function planMvuGameChanges(before: Data, after: Data, input = '', narrative = '', soldIds?: ReadonlySet<string>, entering = false) {
+export function planMvuGameChanges(before: Data, after: Data, input = '', narrative = '', soldIds?: ReadonlySet<string>, entryWorld?: string) {
+  const entering = !!entryWorld;
   const { data, defs, inventory } = gameView(input);
   same(data, before, '游戏进度');
   const next = fields(after, Object.keys(data), '游戏进度');
@@ -203,7 +205,7 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
       case '世界之源':
         number(value, key, 0, Number.MAX_SAFE_INTEGER / 10, false);
         check(Math.abs(value * 10 - Math.round(value * 10)) < 1e-8, '世界之源最多一位小数');
-        check(!/轮回乐园|专属房间|主神空间/.test(data.世界.名称) || value === 0, '回归乐园后世界之源只能归零');
+        check(entering || !/轮回乐园|专属房间|主神空间/.test(data.世界.名称) || value === 0, '回归乐园后世界之源只能归零');
         state.push('character.B1.worldSource = ' + value);
         break;
       case '乐园币': case '灵魂钱币':
@@ -218,17 +220,19 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
       default: throw Error('主角.' + key + '为只读字段');
     }
   });
-  changed(data.世界, next.世界, '世界', (key, value) => {
+  // 入场后的钱包属于目的地，切换时由 setTime 清零，之后才写本轮收支。
+  const origin = entering ? { ...data.世界, 当地货币名: '', 当地货币: 0 } : data.世界;
+  changed(origin, next.世界, '世界', (key, value) => {
     if (key === '地点') {
       check(!isLockedKey(lkPlayerField('location')), '地点已锁定');
       text(value, key, 160);
       state.push('character.B1.location = "' + value + '"');
     } else if (key === '当地货币名') {
       text(value, key, 16);
-      check(!data.世界.当地货币名 && current.worldName && !isHomeWorld(current.worldName) &&
-        value === value.trim() && !/乐园币|灵魂钱币|魂币|属性点|技能点/.test(value), '仅能在任务世界初次设置当地货币');
+      check(!origin.当地货币名 && !isMvuHub(entryWorld ?? current.worldName), '当前世界不允许更改当地货币名');
+      check(value === value.trim() && !invalidCurrency(value), '请填写有效的当地货币名');
     } else if (key === '当地货币') {
-      check(world.当地货币名, '本世界还没有指定当地货币');
+      check(!isMvuHub(entryWorld ?? current.worldName) && world.当地货币名, '本世界还没有指定当地货币');
       number(value, key);
     } else if (key === '时间') {
       checkTime(entering ? '' : data.世界.时间, value);
@@ -250,11 +254,23 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
   });
   const part = (source: Data) => Object.fromEntries(Object.keys(inventory.data).map(k => [k, source[k]]));
   const writeInventory = planInventory(part(before), part(next), narrative, soldIds, input);
+  function writeCurrency() {
+    const live = useMisc.getState();
+    if (!entering && world.当地货币名 === origin.当地货币名 && world.当地货币 === origin.当地货币) return;
+    check(live.worldName === (entryWorld ?? current.worldName) && live.localCurrencyName === origin.当地货币名 &&
+      live.localCurrency === origin.当地货币, '世界或当地货币已改变，请重新核对收支');
+    if (world.当地货币名 !== origin.当地货币名) live.setLocalCurrencyName(world.当地货币名 as string);
+    if (world.当地货币 !== origin.当地货币) live.setLocalCurrency(world.当地货币 as number);
+  }
   return {
+    applyEntryCurrency: entering ? writeCurrency : undefined,
     commands: state.length ? '<state>\n' + state.join('\n') + '\n</state>' : '',
     apply() {
       if (entering) {
-        check(useMisc.getState().worldTime === current.worldTime, '入场前的时间已改变');
+        const live = useMisc.getState();
+        check(live.worldTime === current.worldTime, '入场前的时间已改变');
+        check(live.localCurrencyName === current.localCurrencyName && live.localCurrency === current.localCurrency,
+          '入场前的当地货币已改变');
         current.setTime({ worldTime: world.时间 as string });
       }
       if (store.length) {
@@ -262,8 +278,7 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
         check(live.worldTime === (entering ? world.时间 : current.worldTime) && live.weather === current.weather, '世界时间或天气已改变');
         check(applyMiscCommands(store.join('\n'), { domain: 'world' }) === store.length, '未能更新世界时间或天气');
       }
-      if (world.当地货币名 !== data.世界.当地货币名) current.setLocalCurrencyName(world.当地货币名 as string);
-      if (world.当地货币 !== data.世界.当地货币) current.setLocalCurrency(world.当地货币 as number);
+      if (!entering) writeCurrency();
       for (const [key, value] of custom) useVariables.getState().setVariable(key, value);
       writeInventory();
     },

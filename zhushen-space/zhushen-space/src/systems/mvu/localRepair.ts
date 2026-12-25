@@ -35,6 +35,9 @@ function safeWithoutAnchor(item: Operation, data: MvuBaseline['data'], entryWorl
     || (!!entryWorld && path === '/新增任务/-' && !!item.value && typeof item.value === 'object' && !('来源事件' in item.value))
     || (path === '/新增限时状态/-' && neutralTimer(item.value));
   if (item.op !== 'replace') return false;
+  // 无快照只补经入场证据确认的币名。余额变动和交易仍在下方逐条拒绝。
+  if (path === '/世界/当地货币名') return !!entryWorld && typeof item.value === 'string' &&
+    !(data.世界 as Record<string, unknown>).当地货币名 && (data.世界 as Record<string, unknown>).当地货币 === 0;
   if (path === '/世界/名称') return item.value === (data.世界 as Record<string, unknown>).名称 || (!!entryWorld && item.value === entryWorld);
   return /^\/主角\/(?:外观|状态)$/.test(path)
     || /^\/世界\/(?:时间|地点|天气)$/.test(path)
@@ -50,7 +53,7 @@ function preview(item: Operation, index: number, data: MvuBaseline['data']) {
     const k = key.replace(/~1/g, '/').replace(/~0/g, '~');
     return v && typeof v === 'object' && Object.hasOwn(v, k) ? Reflect.get(v, k) : undefined;
   }, data);
-  const label = number + item.op + ' ' + path;
+  const label = number + item.op + ' ' + path.replace(/^\/新增(任务|势力)\/-$/, '/$1/-');
   if (item.op === 'move') return number + '移动 ' + item.from + ' → ' + path;
   if (item.op === 'remove') return label;
   const previous = item.op === 'replace' || item.op === 'delta' ? JSON.stringify(old) + ' → ' : '';
@@ -77,12 +80,15 @@ function inspect({ turn, row, input, anchor }: Attempt) {
   if (prepared.plan.pending || !prepared.before || !prepared.apply)
     throw Error(prepared.plan.pending || '更新块不完整。');
   const fixes = prepared.repairs ?? [];
-  if (!fixes.length) throw Error('没有可自动修复的格式错误，请核对原代码或重 Roll MVU。');
   const data = prepared.before.data;
   // 直接使用正式解析器校验过的操作与原序号，不再从返回文本另行截取和修复。
   if (!patch) throw Error('没有通过校验的 JSONPatch。');
   const { operations: items, indices } = patch;
-  if (!items.length) throw Error('只包含只读操作，没有可写入的变量。');
+  if (!fixes.length && items.some(item => item.op !== 'move' && /^\/(?:新增)?(?:任务|势力)\//.test(item.path)) &&
+      /\/(?:stat_data\/)?(?:任务|势力)\//.test(saved.pending))
+    fixes.push('已按当前任务、势力字典识别旧回复的路径');
+  if (!fixes.length) throw Error('没有可自动修复的格式错误，请核对原代码或重 Roll MVU。');
+  if (!items.length && !fixes.some(f => /币名|当地货币/.test(f))) throw Error('只包含只读操作，没有可写入的变量。');
   const sameBaseline = !!anchor && JSON.stringify(anchor.data) === JSON.stringify(data);
   if (!sameBaseline) {
     if (useItems.getState().panelEvents.length)
@@ -92,6 +98,7 @@ function inspect({ turn, row, input, anchor }: Attempt) {
       '条超出档案修复范围。为防止覆盖进度或重复结算，未应用整批更新。');
   }
   const updates = items.map((op, i) => preview(op, indices?.[i] ?? i, data));
+  if (!updates.length) updates.push('仅跳过多余的货币字段，原币名和余额不变。');
   if (prepared.entryWorld) updates.unshift('进入任务世界「' + prepared.entryWorld + '」并登记首批任务，奖励仅作记录。');
   return { prepared, fixes, updates, sameBaseline, snapshot: JSON.stringify([data, prepared.before.rules, prepared.entryWorld]) };
 }

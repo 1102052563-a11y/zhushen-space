@@ -119,7 +119,9 @@ describe('任务变量', () => {
       archivedTasks:[{...task,id:'T_5',worldName:'海岛',settledAt:12}] });
     const {data,rules} = buildQuests('');
     expect(load('变量更新规则:\n' + rules)).toHaveProperty('变量更新规则.任务');
-    const patch = [{op:'insert',path:'/新增任务/-',value:{...request,奖励:'乐园币+500',截止时间:'第8天 10:00'}}];
+    expect(rules).toContain('insert /任务/任务名');
+    expect(rules).not.toContain('新增任务');
+    const patch = [{op:'insert',path:'/任务/取回徽章',value:{...request,奖励:'乐园币+500',截止时间:'第8天 10:00'}}];
     const after = parseMvuReply(announcement+'<UpdateVariable><Analysis>New task</Analysis><JSONPatch>'+
       JSON.stringify(patch)+'</JSONPatch></UpdateVariable>',data);
     const apply = planQuests(data,after,announcement);

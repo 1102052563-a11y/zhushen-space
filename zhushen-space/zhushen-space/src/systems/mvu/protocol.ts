@@ -4,6 +4,7 @@ import { profileReview } from './profileReview';
 import { mvuTail, readMvuEnvelope } from './envelope';
 import { repairPatch } from './repair';
 import { npcPathResolver } from './npcPaths';
+import { entityPathResolver } from './entityPaths';
 
 type Data = Record<string, unknown>;
 
@@ -85,8 +86,9 @@ function outputFormat(data: Data): string {
 
 // 与教程的 {{format_message_variable::stat_data}} 和子路径共用同一份 YAML 序列化。
 export function publicMvuData(data: Data): Data {
-  if (!isObject(data.在场NPC)) return data;
-  const { 在场NPC, 新增NPC: _pending, _离场原卡编号: _bindings, ...rest } = data;
+  const { 新增任务: _tasks, 新增势力: _factions, ...visible } = data;
+  if (!isObject(visible.在场NPC)) return visible;
+  const { 在场NPC, 新增NPC: _pending, _离场原卡编号: _bindings, ...rest } = visible;
   return { ...rest, NPC: 在场NPC };
 }
 
@@ -94,7 +96,7 @@ export function formatMvuVariable(data: Data, path: string): string {
   const [root, ...keys] = path.trim().split('.');
   if (root !== 'stat_data') return '';
   // 对模型仅暴露一份 NPC 字典。旧模板显式读取 stat_data.在场NPC 等路径仍能得到原值。
-  if (keys[0] === '_离场原卡编号') return '';
+  if (keys[0] === '_离场原卡编号' || keys[0] === '新增任务' || keys[0] === '新增势力') return '';
   let current: unknown = !keys.length || keys[0] === 'NPC' ? publicMvuData(data) : data;
   for (const key of keys) {
     if (!isObject(current) || !Object.hasOwn(current, key)) return '';
@@ -141,7 +143,7 @@ export function patchLabel(index: number, item: unknown) {
   const path = (v: unknown) => {
     if (typeof v !== 'string' || !v.startsWith('/')) return '（路径缺失或无效）';
     if (v.length > 180) return '（路径过长）';
-    return '/' + v.slice(1).split('/').map(fieldLabel).join('/');
+    return '/' + v.slice(1).replace(/^新增(任务|势力)(?=\/|$)/, '$1').split('/').map(fieldLabel).join('/');
   };
   const location = !isObject(item) ? '' : item.op === 'move'
     ? ' from ' + path(item.from) + ' → to ' + path(item.to) : ' ' + path(item.path);
@@ -224,10 +226,12 @@ function apply(data: Data, keys: string[], action: Action, value?: unknown): unk
   }
 }
 
-// 只对完整人物表翻译路径。补录、补档由各自的白名单处理。
-function npcOperations(patch: unknown, data: Data, notes?: string[]) {
-  if (!Array.isArray(patch) || !Array.isArray(data.新增NPC) || !Array.isArray(data.返场NPC)) return patch;
-  const resolve = npcPathResolver(data);
+// 只对快照中的完整分组翻译路径。补录、补档由各自的白名单处理。
+function resolveOperations(patch: unknown, data: Data, notes?: string[]) {
+  if (!Array.isArray(patch)) return patch;
+  const resolve = Array.isArray(data.新增NPC) && Array.isArray(data.返场NPC) ? npcPathResolver(data) : undefined;
+  const entity = entityPathResolver(data, pointer);
+  if (!resolve && !entity) return patch;
   return patch.map((op, index) => {
     if (!isObject(op)) return op;
     try {
@@ -235,10 +239,11 @@ function npcOperations(patch: unknown, data: Data, notes?: string[]) {
         pointer(op.path);
         if (Object.hasOwn(op, 'value')) checkValue(op.value);
       }
-      return resolve(op, message => notes?.push('第' + (index + 1) + '条：' + message));
+      const row = entity?.(op) ?? op;
+      return resolve?.(row, message => notes?.push('第' + (index + 1) + '条：' + message)) ?? row;
     }
     catch (e) {
-      check(false, patchLabel(index, op) + '，' + (e instanceof Error ? e.message.replace(/^MVU (?:变量|人物)更新失败：/, '') : '人物路径不正确'));
+      check(false, patchLabel(index, op) + '，' + (e instanceof Error ? e.message.replace(/^MVU (?:变量|人物)更新失败：/, '') : '变量路径不正确'));
     }
   });
 }
@@ -297,7 +302,7 @@ export function parseMvuReply(text: string, data: Data,
   let patch: unknown = envelope.patch;
   let fixes: ReturnType<typeof repairPatch> | undefined;
   if (!validate) {
-    patch = npcOperations(patch, data, notes);
+    patch = resolveOperations(patch, data, notes);
     if (fullSnapshot(data)) {
       fixes = repairPatch(patch, data);
       patch = fixes.patch;

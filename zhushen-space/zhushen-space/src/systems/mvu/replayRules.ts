@@ -1,0 +1,16 @@
+import { currencyRule } from './localCurrency';
+
+// 仅转换旧存档自带的规则文本，保留当时的任务上限、锁定策略、世界状态和变量快照。
+export function replayRules(rules: string) {
+  if (!/^  新增(?:任务|势力):$/m.test(rules)) return rules;
+  return rules.replace(/\r\n/g, '\n')
+    .replace('    type: 以已有 T_编号 为键的对象', '    type: 任务字典，按名称创建，按原编号更新')
+    .replace(/\n  新增任务:\n    type: \|-\n      (\{名称: [^\n]+\})\[\]\n    check:/,
+      '\n      - |-\n        新任务 value 格式 $1')
+    .replace(/(\n  _势力归档:\n(?:    [^\n]+\n)+)  新增势力:\n    type: array\n    check:\n((?:      - [^\n]+\n?)+)/,
+      (_, archive, additions) => '\n' + additions.trimEnd() + archive)
+    .replaceAll('/新增任务/-', '/任务/任务名').replaceAll('/新增势力/-', '/势力/势力名')
+    .replace('新增任务保持 []', '不创建任务').replace('作为新增任务的来源', '作为新任务的来源')
+    .replace('新对象按各自规则 insert 到对应新增数组末尾', 'NPC、任务和势力按名称 insert 到对应字典，其他新条目按各组模板插入')
+    .replace('进入任务世界首次遇到当地货币时填当地货币名，最多 16 字。只按实际收支更新当地货币为非负整数。', currencyRule);
+}

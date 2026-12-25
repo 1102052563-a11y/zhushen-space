@@ -35,19 +35,34 @@ function plan(ops: object[], narrative = '白塔会在城门集结。') {
 
 it('提示词的完整示例可提交，同轮多个组织分配全局唯一编号，旧档只增量更新', () => {
   const { rules } = buildFactions();
-  expect(load('变量更新规则:\n' + rules)).toHaveProperty('变量更新规则.新增势力');
+  expect(load('变量更新规则:\n' + rules)).toHaveProperty('变量更新规则.势力');
+  expect(rules).toContain('insert /势力/势力名');
+  expect(rules).not.toContain('新增势力');
   expect(rules).toContain(JSON.stringify(sample));
   useFaction.getState().upsertFaction('F7', { name: '异界军队', worldName: '边城' });
-  const write = plan([add(), add({ ...sample, 名称: '青鸟会' })], '白塔会和青鸟会分别守门。');
+  const write = plan([{ ...add(), path: '/势力/白塔会' }, add({ ...sample, 名称: '青鸟会' })], '白塔会和青鸟会分别守门。');
   expect(live().F8).toBeUndefined();
   runStateTransaction('势力', write);
   expect(live().F8).toMatchObject({ name: '白塔会', status: '备战', worldName: '白城', leader: '罗林',
     favorToPlayer: 0, powerLevel: sample.实力等级, assets: sample.资产, background: sample.背景, lastEvolvedTurn: 4 });
   expect(live().F9.name).toBe('青鸟会');
-  plan([{ op: 'delta', path: '/势力/F8/对主角态度', value: 5 },
+  plan([{ op: 'delta', path: '/势力/白塔会/对主角态度', value: 5 },
     { op: 'insert', path: '/势力/F8/新增大事/-', value: { 描述: '封锁东门', 地点: '东门' } }])();
   expect(live().F8).toMatchObject({ name: '白塔会', goal: sample.目标, favorToPlayer: 5,
     deeds: [{ description: '封锁东门', location: '东门', time: '第1天 12:00' }] });
+});
+
+it('跨世界同名势力不能借入场回合修改原档案，新世界可独立建档', () => {
+  plan([add()])();
+  const { data } = buildFactions();
+  const parse = (op: object) => parseMvuReply('<UpdateVariable><Analysis>Transfer.</Analysis><JSONPatch>' +
+    JSON.stringify([op]) + '</JSONPatch></UpdateVariable>', data);
+  const old = parse({ op: 'replace', path: '/势力/白塔会/目标', value: '回城' });
+  expect(() => planFactions(data, old, '白塔会已经回城。', '新城')).toThrow('原世界');
+  const fresh = parse({ ...add(), path: '/势力/白塔会' });
+  planFactions(data, fresh, '新城的白塔会正在守门。', '新城')();
+  expect(live().F1).toMatchObject({ name: '白塔会', worldName: '白城', goal: '守住城门' });
+  expect(live().F2).toMatchObject({ name: '白塔会', worldName: '新城' });
 });
 
 it('缺失、占位、重复、跨世界和无依据的势力不会落库，归档、冻结或覆灭档案不泄露详情', () => {

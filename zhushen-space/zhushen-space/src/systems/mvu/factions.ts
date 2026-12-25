@@ -25,10 +25,9 @@ const rules = [
   '      - 按本轮正文点名的组织逐一核对，含旗号、据点、成员报出的归属。已有档案按编号仅改变化和已查明的缺项，例如 replace /势力/F1/目标。未涉及则不动。名称、世界、旧大事、锁定项和归档只读。不可改名重建或跨世界调用。',
   '      - 可 insert /势力/F1/新增大事/-，必填描述，可填时间、地点。重大变动才记，勿复述旧记录。状态仅在正文明确该组织已覆灭或正式解散时写已覆灭或已解散，传闻、危机、宣战都不算。',
   '      - 对主角态度为 -100 到 100 整数。势力关系可按目标名称加冒号和档位，多个用中文分号隔开。已有关系每次相邻一档，正文明确宣战、重大背叛或核心人物被杀才可跨档降级。档位依次为' + DIPLO_LEVELS.join('、') + '。',
-  '  _势力归档:', '    type: object', '    check:', '      - 同世界已移出、冻结或覆灭的势力仅供查重，禁止重新建档、召回或改写。',
-  '  新增势力:', '    type: array', '    check:',
-  '      - 仅本世界本轮正文首次点名的真实组织，每个 insert /新增势力/- 一次，最多 6 个。先核对全称、别名、首领和地盘。无名人群、假设和已覆灭组织不建。编号与世界由前端填。',
+  '      - 仅本世界本轮正文首次点名的真实组织，每个 insert /势力/势力名 一次，例如 /势力/白塔会。value 为单个组织对象，名称与路径一致。最多 6 个。先核对全称、别名、首领和地盘。无名人群、假设和已覆灭组织不建。编号与世界由前端填。',
   '      - 按下例一次填全所有字段。结合正文与设定写明组织结构、行动能力、目标、资产及背景。姓名未公开可写职务，未接触时态度为 0，禁止空值、占位或捏造交易、奖励。新人物用姓名，勿猜编号。示例 ' + JSON.stringify(example),
+  '  _势力归档:', '    type: object', '    check:', '      - 同世界已移出、冻结或覆灭的势力仅供查重，禁止重新建档、召回或改写。',
 ].join('\n');
 
 function check(ok: unknown, reason: string): asserts ok {
@@ -169,7 +168,9 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
   }
   for (const [id, entry] of Object.entries(current.势力)) {
     const diff = change(entry, updated[id], writable);
-    if (Object.keys(diff).length) prepare(id, entry.名称, diff, api.factions[id]);
+    if (!Object.keys(diff).length) continue;
+    check(!targetWorld || sameWorld(targetWorld, world), '入场回合不能修改原世界的势力档案');
+    prepare(id, entry.名称, diff, api.factions[id]);
   }
   for (const row of list(next.新增势力, 6)) {
     const value = record(row, required, ['新增大事']);

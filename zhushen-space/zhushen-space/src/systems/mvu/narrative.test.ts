@@ -24,8 +24,9 @@ it('动态变量靠近最终输入，不移动预填，列表与两份 YAML 规�
   expect(isMvuPrompt(prompt)).toBe(true);
   const [, list, rules, format] = prompt.split(/^---\n/m);
   expect(load(list.match(/<status_current_variable>\n([\s\S]*)\n<\/status_current_variable>/)![1]))
-    .toMatchObject({ 主角: { 生命值: expect.any(Number) }, 装备: {}, 技能: {}, NPC: {}, 宠物: {}, 任务: {}, 新增装备: [], 新增任务: [] });
-  expect(load(rules)).toMatchObject({ 变量更新规则: { 新增装备: {}, 新增技能: {}, NPC: {}, 新增宠物: {}, 新增任务: {} } });
+    .toMatchObject({ 主角: { 生命值: expect.any(Number) }, 装备: {}, 技能: {}, NPC: {}, 宠物: {}, 任务: {}, 势力: {}, 新增装备: [] });
+  expect(load(rules)).toMatchObject({ 变量更新规则: { 新增装备: {}, 新增技能: {}, NPC: {}, 新增宠物: {}, 任务: {}, 势力: {} } });
+  expect(prompt).not.toMatch(/新增任务|新增势力/);
   expect(load(format)).toMatchObject({ 变量输出格式: { format: expect.stringContaining('<JSONPatch>') } });
   expect(prompt).not.toContain('{{format_message_variable');
 });

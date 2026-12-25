@@ -3,6 +3,7 @@ const { openSettlement } = require('./verify-mvu-ui.cjs');
 // node scripts/verify-mvu-arrival.cjs [joint|split|legacy]
 // 仅在 verify-domain-common 的全新 local.test 上下文里模拟玩家、模型和待修复楼层。
 const assert = require('node:assert/strict');
+const { load } = require('js-yaml');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
 
 const input = '进入雾海世界';
@@ -10,11 +11,14 @@ const world = '雾海世界';
 const time = world + '·霜月3日 06:15';
 const place = world + '·东港大厅';
 const title = '雾中灯塔';
+const currency = '雾海银铢';
+const guild = '东港灯会';
 const goals = ['取回东港灯芯', '点亮海岸灯塔'];
 const objective = goals.join('，再') + '。';
 const notice = '【主线·第一环：' + title + '】' + objective;
 const story = [
   '你已进入雾海世界。叶青走进大厅。',
+  '东港灯会的告示写明本地通用货币为' + currency + '。',
   '任务区域：' + place,
   '任务目标：' + notice,
   '任务奖励：乐园币 300',
@@ -24,6 +28,7 @@ const replace = (path, value) => ({ op: 'replace', path, value });
 const ops = [
   replace('/世界/时间', time),
   replace('/世界/地点', place),
+  replace('/世界/当地货币名', currency),
   replace('/杂项/轮回历', time),
   { op: 'insert', path: '/新增任务/-', value: {
     名称: title, 类型: '主线', 描述: objective, 证据: notice, 终局: '恢复东港航路', 奖励: reward,
@@ -35,6 +40,15 @@ const block = rows => '<UpdateVariable><Analysis>Arrival fixture.</Analysis><JSO
   JSON.stringify(rows) + '</JSONPatch></UpdateVariable>';
 const original = block(ops);
 const invalid = block([...ops, { op: 'delta', path: '/主角/生命值', value: '非法数值' }]);
+// 旧失败楼层沿用旧路径。新回复用同一个字典创建条目，再从下一轮变量表读回分配的编号。
+const current = block([
+  ...ops.map(op => op.path === '/新增任务/-' ? { ...op, path: '/任务/' + title } : op),
+  { op: 'insert', path: '/势力/' + guild, value: {
+    名称: guild, 类型: '行会', 规模: '小型', 实力等级: '一阶水手为主', 地盘: '东港码头', 首领: '灯会会长',
+    核心成员: '三名守塔人', 势力关系: '港务署：友好', 对主角态度: 0, 目标: '恢复航路', 资源: '两艘快艇',
+    状态: '修缮灯塔', 背景: '由守塔人组建', 资产: '码头与灯塔',
+  } },
+]);
 
 function progress(stores) {
   const misc = read(stores, 'drpg-misc');
@@ -42,6 +56,7 @@ function progress(stores) {
   const npcs = read(stores, 'drpg-npc').npcs ?? {};
   return {
     turn: misc.turnCount, world: misc.worldName, time: misc.worldTime, calendar: misc.paradiseTime,
+    currency: misc.localCurrencyName, balance: misc.localCurrency,
     place: read(stores, 'drpg-player-evo').profile?.location,
     wallet: read(stores, 'drpg-items').currency,
     active: (records.records ?? []).filter(r => r.status === 'active').map(r =>
@@ -59,6 +74,8 @@ function checkArrival(row, before) {
   assert.equal(row.world, world);
   assert.equal(row.time, time);
   assert.equal(row.place, place);
+  assert.equal(row.currency, currency);
+  assert.equal(row.balance, 0);
   assert.equal(row.calendar, before.calendar);
   assert.deepEqual(row.wallet, before.wallet, '预告奖励不得发钱');
   assert.deepEqual(row.active, [[world, true, 2, time]]);
@@ -105,7 +122,9 @@ async function oldFailure(page) {
 
 async function scenario(browser, mode) {
   const split = mode === 'split', legacy = mode === 'legacy';
+  const expected = legacy ? original : current;
   const calls = [];
+  const snapshots = [];
   let turn = 1;
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-worldrecord', 'drpg-npc', 'drpg-items', 'drpg-player-evo'], progress, models: ['text'],
@@ -113,8 +132,9 @@ async function scenario(browser, mode) {
     respond({ prompt }) {
       const update = prompt.includes('【MVU 独立更新');
       calls.push([turn, update ? 'update' : 'story']);
-      const prose = turn === 1 ? '你在乐园大厅等待传送。' : story;
-      const reply = turn === 1 ? block([]) : legacy ? invalid : original;
+      if (turn === 3) snapshots.push(prompt.match(/<status_current_variable>\n([\s\S]*?)\n<\/status_current_variable>/)?.[1]);
+      const prose = turn === 1 ? '你在乐园大厅等待传送。' : turn === 2 ? story : '你又看了一眼大厅里的告示。';
+      const reply = turn !== 2 ? block([]) : legacy ? invalid : current;
       return split ? (update ? reply : prose) : prose + reply;
     },
   });
@@ -123,7 +143,7 @@ async function scenario(browser, mode) {
   async function checkCode() {
     const control = latest();
     if (await control.getAttribute('aria-expanded') !== 'true') await control.click();
-    assert.equal(await page.locator('pre[aria-label="MVU 原始代码"]').last().textContent(), original);
+    assert.equal(await page.locator('pre[aria-label="MVU 原始代码"]').last().textContent(), expected);
     await control.click();
   }
   try {
@@ -155,6 +175,7 @@ async function scenario(browser, mode) {
       await preview.waitFor();
       assert.match(await preview.textContent(), /雾海世界/);
       assert.match(await preview.textContent(), /雾中灯塔/);
+      assert.match(await preview.textContent(), /雾海银铢/);
       await preview.getByRole('button', { name: '取消' }).click();
       assert.deepEqual((await game.current()).live, second.live);
       await repair.click();
@@ -179,8 +200,31 @@ async function scenario(browser, mode) {
     await checkCode();
     assert.equal(await button('修复并重新应用 MVU').count(), 0);
     assert.deepEqual(calls, split ? [[1, 'story'], [1, 'update'], [2, 'story'], [2, 'update']] : [[1, 'story'], [2, 'story']]);
+    turn = 3;
+    await composer.fill('再看一眼东港灯会的告示与雾中灯塔任务。');
+    await composer.press('Enter');
+    await game.settled(turn);
+    assert.equal(snapshots.length, split ? 2 : 1);
+    for (const yaml of snapshots) {
+      assert.ok(yaml, '重新加载后缺少行动前变量表');
+      const data = load(yaml);
+      assert.equal(data.世界.当地货币名, currency);
+      assert.equal(data.世界.当地货币, 0);
+      assert.ok(!Object.hasOwn(data, '新增任务') && !Object.hasOwn(data, '新增势力'));
+      const tasks = Object.entries(data.任务);
+      assert.equal(tasks.length, 1);
+      assert.match(tasks[0][0], /^T_\d+$/);
+      assert.equal(tasks[0][1].名称, title);
+      const factions = Object.entries(data.势力);
+      assert.equal(factions.length, legacy ? 0 : 1);
+      if (!legacy) {
+        assert.match(factions[0][0], /^F\d+$/);
+        assert.equal(factions[0][1].名称, guild);
+        assert.equal(factions[0][1]._世界, world);
+      }
+    }
     assert.deepEqual(game.errors, []);
-    console.log('PASS', mode, 'arrival, two goals, no payout, reload, no additional calls', calls.length);
+    console.log('PASS', mode, 'arrival, two goals, no payout, reload, next-turn currency and dictionaries', calls.length);
   } catch (error) {
     console.error(mode, turn, calls, (await page.locator('body').innerText()).split('\n')
       .filter(line => /未应用|未更新|失败|未完成/.test(line)).slice(-6));

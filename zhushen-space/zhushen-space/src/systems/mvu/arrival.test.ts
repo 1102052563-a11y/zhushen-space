@@ -87,3 +87,78 @@ it('不重放无快照收支，预览过期或后续失败时不能留下半个�
   expect(() => action.commit(row)).toThrow();
   expect(useMisc.getState().tasks).toHaveLength(0);
 });
+
+const coinName = (value: string) => ({ op: 'replace', path: '/世界/当地货币名', value });
+const funds = (value: number) => ({ op: 'delta', path: '/世界/当地货币', value });
+const inWorld = { worldName: '雾海世界', localCurrencyName: '银铢', localCurrency: 15 };
+const enter = ops.map(item => item.path === '/新增任务/-' ? { ...item, path: '/任务/主线·第一环：霜羽印记' } : item);
+const failed = (list: object[]) => ({ ...row, mvu: { ...row.mvu, code: code(list),
+  pending: 'MVU 游戏变量更新失败：仅能在任务世界初次设置当地货币' } });
+
+it.each([true, false])('入场首次记账按新世界零余额处理，不被切换世界清零，独立更新 %s', separate => {
+  useMisc.setState({ localCurrencyName: '旧铜币', localCurrency: 42 });
+  const list = [...enter, coinName(' 银铢 '), funds(15)];
+  const mvu = separate ? plan(story, input, list) : prepareMvuSettlement(story + code(list), {}, input);
+  expect(mvu.plan.pending).toBeUndefined();
+  expect(useMisc.getState().localCurrency).toBe(42);
+  runStateTransaction('入场', mvu.apply!);
+  expect(useMisc.getState()).toMatchObject(inWorld);
+  expect(useMisc.getState().tasks).toHaveLength(1);
+});
+
+it('没有币名和收支时不继承前世界钱包，新世界不允许透支旧余额', () => {
+  useMisc.setState({ localCurrencyName: '旧铜币', localCurrency: 42 });
+  expect(plan(story, input, [...enter, coinName('银铢'), funds(-2)]).plan.pending).toContain('余额不足');
+  runStateTransaction('入场', plan().apply!);
+  expect(useMisc.getState()).toMatchObject({ localCurrency: 0, localCurrencyName: '' });
+});
+
+it('旧失败可按新路径和原序号预览，无快照只补入场币名，金额须核对行动前快照', () => {
+  const list = [...enter, coinName('银铢'), funds(0)];
+  const initial = failed(list);
+  const dry = previewLocalRepair({ ...attempt, row: initial });
+  expect(dry.preview.updates.join()).toContain('/任务/-');
+  expect(dry.preview.updates.join()).not.toMatch(/新增任务|第7条/);
+  const paid = failed([...list, funds(15)]);
+  expect(() => previewLocalRepair({ ...attempt, row: paid })).toThrow(/第8条超出/);
+  const anchor = plan().before;
+  const repair = previewLocalRepair({ ...attempt, row: paid, anchor });
+  expect(repair.sameBaseline).toBe(true);
+  expect(repair.preview.updates.at(-1)).toContain('第8条');
+  expect(repair.commit(paid).record.code).toBe(paid.mvu.code);
+  expect(useMisc.getState()).toMatchObject(inWorld);
+  expect(() => previewLocalRepair({ ...attempt, row: paid, anchor })).toThrow('重复');
+});
+
+it('已登记币名、乐园误填和占位词不阻塞其他合法字段，含收支的冲突保留整轮', () => {
+  for (const worldName of ['轮回乐园','天启乐园','','雾海世界']) {
+    useMisc.setState({ worldName, localCurrency: 0, localCurrencyName: '' });
+    for (const value of ['未知', '乐园币', '灵魂钱币', '无', '当地货币', '']) {
+      const result = plan('晴。','', [coinName(value), { op: 'replace', path: '/世界/天气', value: '晴' }]);
+      expect(result.plan.pending).toBeUndefined();
+      result.apply!();
+      expect(useMisc.getState()).toMatchObject({ localCurrencyName: '', weather: '晴' });
+      expect(plan('', '', [coinName(value), funds(3)]).plan.pending).toBeTruthy();
+    }
+    if (worldName !== '雾海世界') expect(plan('', '', [coinName('银铢'), funds(3)]).plan.pending).toContain('未确认进入');
+  }
+  useMisc.setState(inWorld);
+  const stale = failed([coinName('铜币')]);
+  const fix = previewLocalRepair({ ...attempt, row: stale });
+  expect(fix.preview.fixes[0]).toContain('银铢');
+  fix.commit(stale);
+  expect(plan('', '', [coinName('铜币'), funds(3)]).plan.pending).toContain('无法确认币种');
+  expect(useMisc.getState()).toMatchObject(inWorld);
+  const same = plan('', '', [coinName(' 银铢 '), funds(-3)]);
+  expect(same.plan.pending).toBeUndefined();
+  same.apply!();
+  expect(useMisc.getState()).toMatchObject({ ...inWorld, localCurrency: 12 });
+});
+
+it('入场期间变动钱包不会被覆盖，事务失败也回滚新币种与金额', () => {
+  const mvu = plan(story, input, [...enter, coinName('银铢'), funds(15)]);
+  expect(() => runStateTransaction('中断', () => { mvu.apply!(); throw Error('中断'); })).toThrow('中断');
+  expect(useMisc.getState()).toMatchObject({ worldName: '轮回乐园', localCurrencyName: '', localCurrency: 0 });
+  useMisc.setState({ localCurrency: 1 });
+  expect(() => mvu.apply!()).toThrow('当地货币已改变');
+});

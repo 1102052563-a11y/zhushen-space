@@ -194,3 +194,22 @@ it('NPC 无货、未在场、锁定或同名冲突时，转移不会凭空交付
   }
   expect(count(pill.id)).toBe(5);
 });
+
+it('入场首轮可卖出物品并收到当地货币，旧世界余额不计入成交金额', () => {
+  useMisc.setState({ worldName: '轮回乐园', worldTime: '00:05' });
+  const story = '衍生世界锚定完毕。\n任务区域：雾海世界·城镇\n公会委托你取回铜质徽章。\n' + merchant.replace('乐园币','银铢');
+  const ops = [
+    { op: 'replace', path: '/世界/时间', value: '雾海世界·第1天 09:00' },
+    { op: 'replace', path: '/世界/地点', value: '雾海世界·广场' },
+    insert('/任务/取回徽章', { 描述: '取回铜质徽章', 证据: '公会委托你取回铜质徽章。' }),
+    { op: 'replace', path: '/世界/当地货币名', value: '银铢' },
+    event({ ...sale, 货币: '银铢' }),
+  ];
+  const update = '<UpdateVariable><Analysis>Trade</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
+  const mvu = prepareMvuSettlement(story, { update }, '进入雾海世界');
+  expect(mvu.plan.pending).toBeUndefined();
+  runStateTransaction('交易', () => new TurnSettlement(7).apply(story, 'narrative', { mvu }));
+  expect(useMisc.getState()).toMatchObject({ localCurrencyName: '银铢', localCurrency: 100 });
+  expect(mvu.receipt?.changes).toContain('银铢 +100');
+  expect(count(blade.id)).toBeUndefined();
+});

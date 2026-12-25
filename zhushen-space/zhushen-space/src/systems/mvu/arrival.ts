@@ -5,12 +5,12 @@ import { isCompanionTag } from '../petEvolution';
 import { castNames } from './castScene';
 import { usePlayer } from '../../store/playerStore';
 import { useWorldRecord } from '../../store/worldRecordStore';
-import { isHomeWorld, sameWorld } from '../worldScope';
+import { sameWorld } from '../worldScope';
 import { MvuValidationError } from './validation';
 import { checkTime } from './game';
+import { isMvuHub as hub } from './localCurrency';
 
 type Data = Record<string, unknown>;
-const hub = (name: string) => !name.trim() || isHomeWorld(name) || /乐园$/.test(name.trim());
 const field = (v: unknown, k: string) => {
   const text = v && typeof v === 'object' && Object.hasOwn(v, k) ? Reflect.get(v, k) : undefined;
   return typeof text === 'string' ? text.trim() : '';

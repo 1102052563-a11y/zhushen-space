@@ -1,0 +1,43 @@
+import { expect, it } from 'vitest';
+import { load } from 'js-yaml';
+import { replayRules } from './replayRules';
+import { buildMvuSnapshot } from './snapshot';
+import { projectMvuContext, captureContext } from './context';
+import { renderMvu } from './narrative';
+
+it('旧版重算沿用原回合限制，任务与势力按名称建档，规则仍是可解析的 YAML', () => {
+  const legacy = [
+    '变量更新规则:',
+    '  世界:', '    type: object', '    check:',
+    '      - 进入任务世界首次遇到当地货币时填当地货币名，最多 16 字。只按实际收支更新当地货币为非负整数。',
+    '  势力:', '    type: object', '    check:', '      - 更新',
+    '  _势力归档:', '    type: object', '    check:', '      - 归档只读',
+    '  新增势力:', '    type: array', '    check:', '      - insert /新增势力/- 一次', '      - 示例',
+    '  任务:', '    type: 以已有 T_编号 为键的对象', '    check:', '      - 核对进度',
+    '  新增任务:', '    type: |-', '      {名称: string, 描述: string, 证据: string}[]', '    check:',
+    '      - insert /新增任务/-，每轮上限 2。',
+  ].join('\n');
+  const rules = replayRules(legacy);
+  expect(rules).not.toMatch(/新增任务|新增势力/);
+  expect(load(rules)).toMatchObject({ 变量更新规则: {
+    世界: { check: [expect.stringContaining('已有币名')] },
+    势力: { check: ['更新','insert /势力/势力名 一次','示例'] },
+    _势力归档: { check: ['归档只读'] },
+    任务: { check: ['核对进度', expect.stringContaining('新任务 value 格式'), 'insert /任务/任务名，每轮上限 2。'] },
+  } });
+  expect(replayRules(rules)).toEqual(rules);
+});
+
+it('新回合及长档精简模式即使尚无势力也保留建档模板和货币规则', () => {
+  const base = buildMvuSnapshot();
+  expect(replayRules(base.rules)).toBe(base.rules);
+  const policy = captureContext(base.data);
+  const compact = projectMvuContext(base, '向前走', '', '重算',
+    { ...policy, budget: 4000, options: { ...policy.options, dynamicRules: true } });
+  for (const prompt of [renderMvu(base), compact.prompt]) {
+    expect(prompt).toContain('/任务/任务名');
+    expect(prompt).toContain('/势力/势力名');
+    expect(prompt).toContain('已有币名');
+    expect(prompt).not.toMatch(/新增任务|新增势力/);
+  }
+});

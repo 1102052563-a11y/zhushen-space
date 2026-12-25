@@ -110,7 +110,9 @@ export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
     if (Number.isFinite(value - old) && value !== old) changes.push(key + ' ' + sign(value - old));
   };
   for (const key of ['乐园币', '灵魂钱币'] as const) delta(key, before.currency[key], after.currency[key]);
-  delta(after.localCurrencyName || '当地货币', before.localCurrency, after.localCurrency);
+  if (after.localCurrencyName && (before.worldName !== after.worldName || !before.localCurrencyName))
+    changes.push('当地货币 · ' + after.localCurrencyName);
+  delta(after.localCurrencyName || '当地货币', before.worldName === after.worldName ? before.localCurrency : 0, after.localCurrency);
   for (const [key, label] of [['hp', '生命'], ['mp', '法力'], ['san', '理智'], ['points', '主神奖励点']] as const)
     delta(label, before.player[key], after.player[key]);
   const resources = new Map(before.resources.map(r => [r.id, r.cur]));
