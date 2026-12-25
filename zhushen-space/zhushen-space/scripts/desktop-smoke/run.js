@@ -161,6 +161,17 @@ async function exercise() {
     for (const name of ['AI 任务中心', '资源管理中心', '版本与更新']) {
       check(button(name, nav), '客户端设置入口缺失 ' + name);
     }
+    await click('后台继续生成', nav);
+    const toggle = await until('后台开关', () => document.querySelector('[role="switch"][aria-label="后台继续生成"]'));
+    check(toggle.getAttribute('aria-checked') === 'false', '后台开关应默认关闭');
+    toggle.click();
+    await until('本机已记住开关', () => localStorage.getItem('lunhui-background-generation-v1') === '1');
+    await invoke('set_background_generation', { active: true, notify: false });
+    await wait(200);
+    await invoke('set_background_generation', { active: false, notify: false });
+    toggle.click();
+    await until('已释放后台设置', () => localStorage.getItem('lunhui-background-generation-v1') === '0');
+    checkpoints.push('后台继续生成开关、本机偏好和 Windows 防休眠');
     await click('综合设置', nav);
     await click('演化调度');
     await until('演化频率', () => document.querySelector('input[aria-label="物品演化调用间隔"]'));

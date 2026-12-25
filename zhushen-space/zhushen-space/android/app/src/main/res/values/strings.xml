@@ -4,4 +4,7 @@
     <string name="title_activity_main">轮回乐园</string>
     <string name="package_name">app.zhushen.lunhui</string>
     <string name="custom_url_scheme">app.zhushen.lunhui</string>
+    <string name="generation_channel">后台生成</string>
+    <string name="generation_title">正在等待模型回复</string>
+    <string name="generation_message">点按返回轮回乐园，生成结束后自动关闭通知。</string>
 </resources>

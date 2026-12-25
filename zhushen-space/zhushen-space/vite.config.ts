@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSy
 import { join, resolve } from 'path'
 import { execSync } from 'child_process'
 import { createHash } from 'crypto'
-import { buildResourcePacks } from './scripts/resource-packs.mjs'
+import { buildResourcePacks, reuseResourcePacks } from './scripts/resource-packs.mjs'
 import { appVersion } from './scripts/app-version.mjs'
 import { webClient } from './scripts/web-client.mjs'
 
@@ -434,10 +434,26 @@ function cleanDist(): Plugin {
   }
 }
 
-// public/ 的生成插件和原始 URL 不变。只在桌面构建成功产出独立包后，移除内嵌目录的冗余副本。
+// 手机包和复用离线包的桌面补丁都只复制选中的内置资源。
+function copyBuiltinAsset(dir: string, relative: string) {
+  if (/\.bak|^\.|[\\/]\./.test(relative)) return
+  const path = join('public', relative)
+  const stat = lstatSync(path)
+  if (stat.isFile()) copyFileSync(path, join(dir, relative))
+  else if (stat.isDirectory()) {
+    mkdirSync(join(dir, relative), { recursive: true })
+    for (const name of readdirSync(path)) copyBuiltinAsset(dir, join(relative, name))
+  } else throw Error('不支持的内置资源 ' + path)
+}
+
+// 仅桌面正式构建可显式复用旧版资源。开发服务、网页和手机包不受影响。
+function reuseVersion(mode: string, command: string) {
+  return mode === 'desktop' && command === 'build' ? process.env.LUNHUI_REUSE_PACKS : undefined
+}
+
 const DESKTOP_DIST = 'dist-desktop'
 const DESKTOP_RESOURCES = 'dist-desktop-resources'
-function desktopOutput(): Plugin {
+function desktopOutput(release?: string): Plugin {
   let root: string
   let outDir: string
   let resources: string
@@ -458,15 +474,28 @@ function desktopOutput(): Plugin {
       mkdirSync(resources, { recursive: true })
     },
     writeBundle() {
-      const { packs } = buildResourcePacks({ root })
-      for (const { id } of packs) {
-        const copy = join(outDir, id)
-        rmrfManual(copy)
-        if (existsSync(copy)) throw new Error(`无法移除桌面资源副本 ${copy}`)
+      if (release) {
+        const { packs } = reuseResourcePacks({ root, release })
+        const excluded = new Set(packs.map(({ id }: { id: string }) => id))
+        for (const name of readdirSync('public')) {
+          if (name !== 'bgm' && !excluded.has(name)) copyBuiltinAsset(outDir, name)
+        }
+        if (!excluded.has('bgm')) {
+          mkdirSync(join(outDir, 'bgm'), { recursive: true })
+          writeFileSync(join(outDir, 'bgm/manifest.json'), '[]')
+        }
+        console.log(`[desktop] 复用 desktop-v${release} 的 ${packs.length} 个资源包`)
+      } else {
+        const { packs } = buildResourcePacks({ root })
+        for (const { id } of packs) {
+          const copy = join(outDir, id)
+          rmrfManual(copy)
+          if (existsSync(copy)) throw new Error(`无法移除桌面资源副本 ${copy}`)
+        }
+        console.log(`[desktop] dist-packs/ 独立资源包 ${packs.length} 个`)
       }
       // WiX 需要一个非空的资源目录。安装包里只保留说明，空的背景音乐清单仍内置。
       writeFileSync(join(resources, 'packs.txt'), '可选资源请在「系统设置」中安装。\n')
-      console.log(`[desktop] dist-packs/ 独立资源包 ${packs.length} 个`)
     },
   }
 }
@@ -551,17 +580,7 @@ function mobileOutput(): Plugin {
       const include = ['audio', 'fonts', 'icons', 'plugins', 'presets', 'stickers', 'joy-worldbooks',
         'btn-continue.webp', 'btn-settings.webp', 'btn-start.webp', 'cover-bg.webp',
         'joy-plays.json', 'lunhui-characters.json', 'ui-strings.json', 'manifest.webmanifest']
-      function copy(relative: string) {
-        if (/\.bak|^\.|[\\/]\./.test(relative)) return
-        const path = join('public', relative)
-        const stat = lstatSync(path)
-        if (stat.isFile()) copyFileSync(path, join(dir, relative))
-        else if (stat.isDirectory()) {
-          mkdirSync(join(dir, relative), { recursive: true })
-          for (const name of readdirSync(path)) copy(join(relative, name))
-        } else throw Error('不支持的手机资源 ' + path)
-      }
-      for (const name of include) copy(name)
+      for (const name of include) copyBuiltinAsset(dir, name)
       // Capacitor 在同步 Cordova 插件时会重建 public/plugins，游戏插件须单独存放。
       renameSync(join(dir, 'plugins'), join(dir, 'game-plugins'))
     },
@@ -575,13 +594,13 @@ export default defineConfig(({ mode, command }) => ({
   } : undefined,
   plugins: [
     webClient(appVersion(process.cwd()), command === 'build' && !['desktop', 'mobile'].includes(mode) ? String(Date.now()) : ''),
-    mode === 'mobile' ? mobileOutput() : mode === 'desktop' ? desktopOutput() : cleanDist(),
+    mode === 'mobile' ? mobileOutput() : mode === 'desktop' ? desktopOutput(reuseVersion(mode, command)) : cleanDist(),
     react(), buildLunhuiCharacters(), copyBuiltinPresets(), buildStickerManifest(), syncJoyWorldBooks(),
-    ...(mode === 'mobile' ? [] : [buildWiki(), buildPortraitManifest(), buildBgmManifest(), syncEnhanceBosses(), syncJoyGirls(), buildWorldDetailShards()]),
+    ...(mode === 'mobile' || reuseVersion(mode, command) ? [] : [buildWiki(), buildPortraitManifest(), buildBgmManifest(), syncEnhanceBosses(), syncJoyGirls(), buildWorldDetailShards()]),
   ],
   build: {
     outDir: mode === 'mobile' ? 'dist-mobile' : mode === 'desktop' ? DESKTOP_DIST : 'dist',
-    copyPublicDir: mode !== 'mobile',
+    copyPublicDir: mode !== 'mobile' && !reuseVersion(mode, command),
     emptyOutDir: true,   // 防历史残留（实测不总生效，另有上方 cleanDist 插件兜底强删）
     rollupOptions: {
       output: {

@@ -51,7 +51,7 @@ async function signAndVerify(root, dir, artifact, name, version, run) {
   const url = `https://github.com/1102052563-a11y/zhushen-space/releases/download/desktop-v${version}/${name}`;
   const manifest = {
     version,
-    notes: '支持从 GitHub 检查更新，下载和安装前会请你确认。加入酒馆助手与提示词模板，更新力量体系、战斗和剧情结算，改进装备、背包和存档界面。旧版升级前建议备份存档，0.4.0 及更早版本请保留所需的独立资源包。',
+    notes: '新增「系统设置 → 后台继续生成」。开启后，生成期间可以切换窗口，点关闭会最小化。任务结束时任务栏会提醒，空闲时照常退出。升级前请先备份存档。',
     pub_date: new Date().toISOString(),
     platforms: {
       'windows-x86_64': { url, signature, size: lstatSync(artifact).size, sha256: hash.digest('hex') },

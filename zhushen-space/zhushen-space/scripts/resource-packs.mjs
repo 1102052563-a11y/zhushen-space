@@ -163,6 +163,34 @@ function checkPrevious(out) {
   return { names, text };
 }
 
+// 仅供桌面补丁版使用。固定已发布的两份附件，原样保留 release 及其对应的下载地址。
+// 新增可复用版本时，从已确认全部资源齐全的 GitHub Release 记录两个附件的 SHA-256。
+export function reuseResourcePacks({ root = process.cwd(), release }) {
+  const current = defaultRelease(root);
+  if (!RELEASE.test(release) || !RELEASE.test(current) ||
+      release.localeCompare(current, 'en', { numeric: true }) >= 0) {
+    throw Error('复用资源时必须明确指定低于本次客户端的已发布版本');
+  }
+  const pin = JSON.parse(readFileSync(join(root, 'scripts/pack-sources.json'), 'utf8'))[release];
+  if (!pin) throw Error('未登记已发布的资源版本 ' + release);
+  const dir = join(root, 'dist-packs');
+  const previous = checkPrevious(dir);
+  if (!previous?.text || !previous.names.includes(SIGNATURE) ||
+      fileHash(join(dir, CATALOG)) !== pin.catalog || fileHash(join(dir, SIGNATURE)) !== pin.signature) {
+    throw Error('本地资源清单或签名与已发布版本不一致 ' + release);
+  }
+  const catalog = JSON.parse(previous.text);
+  const ids = readIds(root);
+  const found = new Set(catalog.packs.map(p => p.id));
+  if (catalog.release !== release || found.size !== catalog.packs.length ||
+      ids.some(id => id !== 'bgm' && !found.has(id)) ||
+      catalog.packs.some(p => !ids.includes(p.id) || !previous.names.includes(packName(p)) ||
+        lstatSync(join(dir, packName(p))).size !== p.size)) {
+    throw Error('已发布的资源包缺失或与当前客户端不匹配 ' + release);
+  }
+  return catalog;
+}
+
 function removeFlat(dir, names) {
   // 本机 Node 的递归删除有静默失败记录。只移除暂存目录中明确生成或已检查过的普通文件。
   for (const name of names) unlinkSync(join(dir, name));

@@ -5,6 +5,7 @@ import { apiChatFallback, fetchWithProxy, gwProxyBase } from '../systems/apiChat
 import { isDesktop } from '../platform';
 import { modelFetch } from '../platform/network';
 import ModelTaskPanel from './ModelTaskPanel';
+import { BackgroundGenerationSettings } from './BackgroundGeneration';
 import { backgroundQueue } from '../systems/apiThrottle';
 import { reloadGame } from '../platform/storageLifecycle';
 import { chatUrlFor, modelsFetchArgs, endsWithVersionSegment, normalizeApiBase, OMITTABLE_PARAMS } from '../systems/apiUrl';
@@ -60,6 +61,7 @@ export default function SettingsPanel({ onClose, onOpenSaveLoad, initialPage, va
     switch (page) {
       case 'general': return <GeneralSettingsSection tab={(tab ?? 'chat') as GeneralTab} variableMode={variableMode} />;
       case 'audio': return <SoundSettings />;
+      case 'background-generation': return <BackgroundGenerationSettings />;
       case 'plugins': return <Suspense fallback={<p role="status">正在读取插件设置…</p>}><PluginSettings /></Suspense>;
       case 'appearance': return <AppearanceSettingsSection tab={(tab ?? 'theme') as StyleTab} setTab={next => setRoute({ page, tab: next })} />;
       case 'variables': return <VariableManager onOpen={id => setRoute({ page: id })} />;

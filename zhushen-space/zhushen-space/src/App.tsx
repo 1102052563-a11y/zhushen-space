@@ -62,6 +62,7 @@ import { useConversationFloors } from './systems/useConversationFloors';
 import { flushSync } from 'react-dom';
 import { runNarrativeGeneration, type NarrativeRequest } from './systems/narrativeGeneration';
 import { watchIdleMemory } from './platform/idleMemory';
+import { BackgroundGenerationWarning } from './components/BackgroundGeneration';
 import { useCheckpointRecovery } from './systems/useCheckpointRecovery';
 
 import { useState, useSyncExternalStore, useRef, useEffect, useLayoutEffect, useMemo, useCallback, lazy, Suspense } from 'react';
@@ -980,6 +981,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
         {onSceneDetailId && <SceneNpcPanel id={onSceneDetailId} select={setOnSceneDetailId} />}
         <CharacterPanels nav={gamePanels} />
       {/* ── 全局 API 工作指示器（顶部滑动光条，仅剧情生成时）；物品更新的"小药丸"已移除，物品阶段状态见底部「状态命令栏」── */}
+      <BackgroundGenerationWarning />
       {generating && (
         <div className="fixed inset-x-0 top-0 z-[200] pointer-events-none flex flex-col">
           {/* 滑动光条 */}

@@ -2,6 +2,7 @@ import { reportGenerationFailure } from './generationDiagnostics';
 import { useImageGen, imageProxyValue, type ImgService, type NaiConfig, type OpenAIImgConfig, type ComfyConfig } from '../store/imageGenStore';
 import { isDesktop } from '../platform';
 import { modelFetch } from '../platform/network';
+import { beginBackgroundGeneration } from '../platform/backgroundGeneration';
 import { useImageBusy } from '../store/imageBusyStore';
 import { googleImage, googleRequest, imagesRequest, nativeGoogle } from './imageModels';
 import { applyPortraitDna } from './imageDnaProfile';
@@ -647,6 +648,7 @@ export async function generateImage(service: ImgService, o: GenOpts): Promise<st
   // 全局「生成中」提示 + 控制台日志（便于确认实际使用的提示词/画风）
   const done = useImageBusy.getState().start(o.label || '生成图片中…', (o.prompt || '').slice(0, 180), request.signal);
   console.log(`[ImageGen] ${service} ${o.label || ''}\n提示词: ${o.prompt}`);
+  const release = beginBackgroundGeneration();
   try {
     if (request.signal.aborted) throw new Error('图片请求超时/被取消');
     const image = await requestImage(service, { ...o, signal: request.signal, evidence });
@@ -663,6 +665,7 @@ export async function generateImage(service: ImgService, o: GenOpts): Promise<st
     }
     throw error;
   } finally {
+    release();
     request.clear();
     done();
   }

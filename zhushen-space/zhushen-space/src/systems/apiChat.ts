@@ -5,6 +5,7 @@ import { useSettings } from '../store/settingsStore';
 import { hasSameOriginPages, isDesktop } from '../platform';
 import { modelFetch, type ModelSchedule } from '../platform/network';
 import { beginModelTask } from '../platform/modelTasks';
+import { beginBackgroundGeneration } from '../platform/backgroundGeneration';
 import { readStreamLines } from './streamLines';
 import { apiLogFailure, apiLogHost } from './apiLog';
 import { applyOmitParams, buildProtocolRequest, protocolOf, keysOf, extractStreamDelta, extractStreamReasoning, extractOnceContent, type ApiProtocol } from './apiUrl';   // 地址归一化+参数排除+三协议构造/解析+多Key
@@ -259,6 +260,7 @@ export async function apiChatFallback(
     if (call.signal.aborted) throw new DOMException('调用已取消', 'AbortError');
   };
   let release: (() => void) | undefined;
+  const releaseGeneration = beginBackgroundGeneration();
   try {
     // 先限制昂贵请求体的构造数量。桌面端由 Rust 在实际发出每一次请求前错峰。
     const ticket = task && !opts?.foreground ? { id: task.id, cancel } : undefined;
@@ -399,6 +401,7 @@ export async function apiChatFallback(
     apiDebugLog.finish(_logId, failure, false, failure);
     throw error;
   } finally {
+    releaseGeneration();
     release?.();
     if (desktop && --desktopCalls === 0) window.removeEventListener?.('lunhui:close', abortAllApiCalls);
     stopSig.removeEventListener('abort', cancel);

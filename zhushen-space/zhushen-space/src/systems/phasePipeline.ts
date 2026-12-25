@@ -14,6 +14,8 @@
 //   假定阶段图无环；遇环则忽略成环的那条依赖边以防死循环。
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { beginBackgroundGeneration } from '../platform/backgroundGeneration';
+
 export interface Phase {
   key: string;
   enabled: boolean;
@@ -36,6 +38,13 @@ export interface PipelineHandle {
   barrierErrors: readonly unknown[];
   /** 全部阶段（含 delay）settle */
   allDone: Promise<void>;
+}
+
+// 结算屏障不含延迟生图等慢任务，全部阶段结束后才能释放保护。
+async function waitForAll(phases: Promise<void>[]) {
+  const release = beginBackgroundGeneration();
+  try { await Promise.allSettled(phases); }
+  finally { release(); }
 }
 
 export function runPhasePipeline(phases: Phase[]): PipelineHandle {
@@ -85,6 +94,6 @@ export function runPhasePipeline(phases: Phase[]): PipelineHandle {
         }
       });
     }),
-    allDone: Promise.allSettled(all).then(() => undefined),
+    allDone: waitForAll(all),
   };
 }

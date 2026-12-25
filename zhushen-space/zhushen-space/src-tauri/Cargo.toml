@@ -1,6 +1,6 @@
 [package]
 name = "lunhui"
-version = "0.19.0"
+version = "0.19.1"
 description = "轮回乐园桌面客户端"
 edition = "2021"
 publish = false
@@ -30,7 +30,7 @@ zip = { version = "6.0.0", default-features = false, features = ["deflate-flate2
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows-core = "0.62"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Storage_FileSystem", "Win32_Security_Cryptography", "Win32_System_Power"] }
 
 [profile.release]
 strip = true

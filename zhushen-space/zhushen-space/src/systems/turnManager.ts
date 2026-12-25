@@ -1,4 +1,5 @@
 import { cancelBackground } from './backgroundTasks';
+import { beginBackgroundGeneration } from '../platform/backgroundGeneration';
 
 /** 所有可能替换当前对话的入口共用一个操作锁。一次发送可先生成细纲，再生成正文。 */
 export type TurnOperation = 'send' | 'world' | 'create' | 'recover' | 'restore' | 'save' | 'clear' | 'profiles';
@@ -111,9 +112,11 @@ export class TurnManager {
     this.request = ac;
     this.resumePhases();
     this.update({ generating: true });
+    const release = beginBackgroundGeneration();
     try {
       return await request(ac);
     } finally {
+      release();
       this.request = undefined;
       this.committingRequest = false;
       this.update({ generating: false });

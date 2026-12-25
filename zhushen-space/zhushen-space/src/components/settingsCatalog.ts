@@ -1,10 +1,11 @@
 import { isDesktop } from '../platform';
+import { backgroundPlatform } from '../platform/backgroundGeneration';
 import { isManagerPage, managerPages, type ManagerPage } from './SettingsManagerPage';
 import type { SettingsIconName } from './SettingsIcon';
 
 type Page = ManagerPage | 'home' | 'general' | 'appearance' | 'audio' | 'world-detail' | 'textgen-detail' |
   'prompt-center' | 'regex-detail' | 'variables' | 'story-memory' |
-  'model-tasks' | 'desktop-updates' | 'web-updates' | 'resource-packs' | 'plugins';
+  'model-tasks' | 'background-generation' | 'desktop-updates' | 'web-updates' | 'resource-packs' | 'plugins';
 export type GeneralTab = 'chat' | 'api' | 'schedule' | 'advance' | 'opening';
 export type StyleTab = 'theme' | 'reading' | 'layout' | 'language' | 'advanced';
 type Tab = GeneralTab | StyleTab | 'worldbook' | 'api' | 'prompt' | 'preset' | 'global-regex' | 'preset-regex';
@@ -41,6 +42,10 @@ else groups.push({ name: '客户端', links: [
     ? '检查更新 下载安装包 手机 安卓 苹果 iPhone iOS Android APK IPA GitHub'
     : '检查更新 安装 添加到主屏幕 手机 安卓 苹果 iPhone iOS Android PWA' },
 ] });
+if (backgroundPlatform()) groups[groups.length - 1].links.unshift({
+  page: 'background-generation', icon: 'tasks', name: '后台继续生成',
+  keywords: '后台运行 后台生成 挂起 息屏 锁屏 最小化 防休眠 切换应用 任务栏 通知',
+});
 export const menuLinks = groups.flatMap(g => g.links);
 export const homeLink: SettingLink = { page: 'home', name: '设置总览', icon: 'home' };
 type TabItem = { id: Tab; name: string; icon: SettingsIconName; keywords?: string };

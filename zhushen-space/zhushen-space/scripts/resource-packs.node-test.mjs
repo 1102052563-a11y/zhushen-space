@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
-import { buildResourcePacks } from './resource-packs.mjs';
+import { buildResourcePacks, reuseResourcePacks } from './resource-packs.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const output = (out, pack) => join(out, pack.id + '-' + pack.version + '.lhpack');
@@ -44,6 +44,47 @@ function fixture(t) {
   writeFileSync(join(source, 'bgm/manifest.json'), '[]');
   return { root, source, out, json, sig };
 }
+
+function published(t) {
+  const paths = fixture(t);
+  const { root, json, sig } = paths;
+  const release = '0.4.9';
+  const catalog = buildResourcePacks({ root, release });
+  writeFileSync(sig, 'published-signature\n');
+  mkdirSync(join(root, 'scripts'));
+  writeFileSync(join(root, 'scripts/pack-sources.json'), JSON.stringify({
+    [release]: { catalog: sha(readFileSync(json)), signature: sha(readFileSync(sig)) },
+  }));
+  return { ...paths, release, catalog };
+}
+
+test('桌面补丁原样沿用已发布资源，不改清单、签名、下载版本或旧包', t => {
+  const { root, source, out, release, catalog } = published(t);
+  const snapshot = () => readdirSync(out).sort().map(name => [name, sha(readFileSync(join(out, name)))]);
+  const before = snapshot();
+  writeFileSync(join(source, 'wiki/a.css'), 'b{}');
+  assert.deepEqual(reuseResourcePacks({ root, release }), catalog);
+  assert.deepEqual(snapshot(), before);
+  for (const version of ['0.4.8', '0.5.0', '0.10.0', '0.04.9', '../0.4.9']) {
+    assert.throws(() => reuseResourcePacks({ root, release: version }), /未登记|必须明确指定/);
+  }
+});
+
+test('桌面补丁遇到改动、缺件或新增必要分组时停止，绝不自动全量替换', t => {
+  const { root, out, json, sig, release, catalog } = published(t);
+  const read = () => reuseResourcePacks({ root, release });
+  for (const file of [json, sig, output(out, catalog.packs[0])]) {
+    const bytes = readFileSync(file);
+    writeFileSync(file, Buffer.concat([bytes, Buffer.from(' ')]));
+    assert.throws(read, /不一致|已修改/);
+    unlinkSync(file);
+    assert.throws(read);
+    assert.equal(existsSync(file), false);
+    writeFileSync(file, bytes);
+  }
+  writeFileSync(join(root, 'src-tauri/resources.txt'), 'wiki\nportraits\nworlddetail\n');
+  assert.throws(read, /缺失或与当前客户端不匹配/);
+});
 
 test('连续文件区间、逐项双哈希、整包校验、中文路径和原文解压一致', t => {
   const { root, source, out, json } = fixture(t);

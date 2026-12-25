@@ -62,7 +62,10 @@ jobs:
           arch: x86_64
           profile: pixel_5
           working-directory: zhushen-space/zhushen-space
-          script: bash scripts/android-smoke.sh
+          script: |
+            bash scripts/android-smoke.sh
+            adb uninstall app.zhushen.lunhui
+            cd android && sh gradlew --no-daemon --max-workers=3 :app:connectedDebugAndroidTest
       - uses: actions/upload-artifact@v4
         if: always() && inputs.smoke
         with:

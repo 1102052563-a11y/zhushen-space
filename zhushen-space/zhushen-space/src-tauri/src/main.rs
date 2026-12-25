@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backup;
+mod background;
 mod network;
 mod packs;
 mod plugins;
@@ -59,19 +60,29 @@ fn main() {
         .manage(storage::Storage::default())
         .manage(plugins::PluginPackages::default())
         .manage(CloseGuard::default())
+        .manage(background::Generation::default())
         .manage(updates::Updates::default())
         .on_page_load(|view, payload| {
             if view.label() == "main"
                 && matches!(payload.event(), tauri::webview::PageLoadEvent::Started)
             {
                 view.state::<network::Network>().cancel_all();
+                view.state::<background::Generation>().stop();
+                let _ = view.window().set_title("轮回乐园");
                 view.state::<CloseGuard>().0.store(false, Ordering::Release);
             }
         })
         .on_window_event(move |window, event| {
+            let generating = window.state::<background::Generation>().active();
             #[cfg(windows)]
-            memory.on_event(window, event);
+            if !generating || matches!(event, tauri::WindowEvent::Focused(true)) {
+                memory.on_event(window, event);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if background::minimize_on_close(window, generating) {
+                    api.prevent_close();
+                    return;
+                }
                 if window.label() == "main"
                     && window.state::<CloseGuard>().0.load(Ordering::Acquire)
                 {
@@ -100,6 +111,7 @@ fn main() {
             updates::cancel_desktop_update,
             updates::install_desktop_update,
             enable_close_guard,
+            background::set_background_generation,
             finish_close,
             network::model_http,
             network::cancel_model_http,
