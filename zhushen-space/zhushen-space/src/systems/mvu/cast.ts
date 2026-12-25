@@ -41,7 +41,7 @@ function castRules() {
   '  NPC:',
   '    type: object',
   '    check:',
-  '      - 按姓名与原编号逐一对照本轮言行。互动者先补首次明确的档案，再核对动作、位置、称呼、动机、目标、关系与重要经历。仅写有依据的差异，未互动且无新事实者保持原样。旧档仅补已展露却漏记的能力和物品，禁止按职业反复发放家当。已有技能、天赋、随身物品和已穿戴装备先核对名称及编号，已有同名只改变化字段。',
+  '      - 按姓名与原编号逐一对照本轮言行。互动者先补首次明确的档案，再核对动作、位置、称呼、动机、目标、关系与重要经历。仅写有依据的差异，未互动且无新事实者保持原样。仅补已展露却漏记的能力和物品，_已初始化空栏不补发，禁止按职业反复发放家当。已有技能、天赋、随身物品和已穿戴装备先核对名称及编号，已有同名只改变化字段。',
   '      - 已有角色沿用表中原编号逐字段更新，例如 replace /NPC/C1/好感度，value 填变化后的整数。可改实际变化的档案、在场、好感度、关系、状态、HP、EP 与子表。姓名、身份、主人、类别、上限和原卡编号只读。好感度为 -100 至 100 的整数，HP、EP 为 0 到各自上限的整数。',
   '      - 在场用布尔值。正文明确本人离场才改为 false，未提到不等于离场。离场者本人正式重返才改为 true。回忆、传闻、预告、通信均不算到场。确认死亡须正文点名且同时写状态为已死亡、HP 为 0，系统保留档案并使其离场。濒死、失联、假死均不算死亡。',
   '      - 队友不可直接离场。仅明确退出临时队伍时把退出队伍改为 true，退队不等于离场。若正文写明某队友退出队伍并走出大厅，则对该原编号同时 replace 退出队伍为 true 和在场为 false。',
@@ -49,7 +49,7 @@ function castRules() {
   '      - 逐字段修改已有角色的性格、对主角称呼、背景、内心想法、外观（动作|穿着|位置|身段|样貌）、常驻外貌、当前动机、短期目标、长期目标、外貌详情、头衔、职业、年龄、评价、战斗中等。形态限人形、兽形、非人形。身份、姓名保持不变。性别、职业、性格、外貌详情已有值仅在明确变化时更新。',
   '      - 创角随行者已在表内，沿用原编号和归属，按创建时的职业、强度和本轮共同经历补空项。已有背景者先补第一人称自述、范例台词和原则底线，后续互动再用新增小传记来历与性格成因，不改已有值。契约者编号只可首次补全，新增心声只记录当下独白。附加信息按键保存位置、所属势力、种族、化名等单行文本。退出队伍仅在正文写明退队时设为 true。',
   '      - 信任、尊重、情欲、沉沦为 0 到 100 整数，每轮普通变化至多 8 点，沉沦至多 5 点且无救赎不回退。阶位形如 一阶·Lv.2|守卫，生物强度形如 T1·普通，遵从原有晋阶证据和世界上限。基础属性下只改力量、敏捷、体质、智力、魅力，普通成长每轮每项至多 2 点或原值的 5%，幸运只改幸运增量，属性锁定时禁止修改。宠物成长须有明确主人投入或进化依据。',
-  '      - 人物下的背包和技能按编号、天赋和称号按名称更新。已有物品只通过槽位穿脱，已装备和已锁定只读。未装备数量归零代表移除。新增物品写名称、类型、品级、效果，可选数量和槽位等背包详情。' + npcItemRule + '数值对象与主角同类条目规则一致，已有内部参数只读。新增技能写名称、类型、等级、效果和技能详情。新增天赋写名称、品级（D 至 SSS 或负面）、效果，可选类型、等级、来源、描述、属性加成、备注。新增称号写名称、品级，可选获得时间、来源、效果、额外效果、描述、已佩戴，每人最多佩戴一个。确实永久失去技能、天赋或称号时，正文原句必须同时指明人物与条目名称，技能填遗忘为 true，天赋或称号填移除为 true。',
+  '      - 人物下的背包和技能按编号、天赋和称号按名称更新。已有物品只通过槽位穿脱，已装备和已锁定只读。未装备数量归零代表移除。新增物品写名称、类型、品级、效果，可选数量和槽位等背包详情。' + npcItemRule + '同步执行主角的装备、技能和天赋量化要求，已有内部参数只读。新增天赋写名称、品级（D 至 SSS 或负面）、类型、等级、效果与适用的属性加成，可附来源、描述、备注。新增称号写名称、品级，可选获得时间、来源、效果、额外效果、描述、已佩戴，每人最多佩戴一个。确实永久失去技能、天赋或称号时，正文原句必须同时指明人物与条目名称，技能填遗忘为 true，天赋或称号填移除为 true。',
   '      - 限时状态按编号更新，只在解除时把解除设为 true。新增限时状态必填名称、时长（如 3回合），可选类型、表情、倾向（buff、debuff 或 neutral）、效果、描述、来源、标签数组、属性加成（以六维中文名为键的整数对象）。新增经历必填描述，新增记忆必填内容，均可选时间、地点。所有新增行用 insert 追加到所属人物下同名新增数组的 /- 路径。',
   '      - ' + (wear
     ? '允许 NPC 和宠物穿戴符合自身物品类型的装备。按主角规则使用槽位编号，不得顶替已锁定的装备。'
@@ -62,7 +62,7 @@ function castRules() {
   '      - 同一对象填写类别（土著、契约者、随从，随从另填主人）、职业、性别、年龄、阶位、单位类型、生物强度、形态、状态、常驻外貌、外观、性格、背景、对主角称呼、当前动机、短期目标、长期目标、好感度与关系。附加信息内写位置、种族与所属势力。依据具体言行写动机与立场，未知项省略。位置和穿着不能写成永久外貌。',
   '      - 初始阶位写阶位·Lv.等级|身份，等级与世界上限吻合。生物强度按战力定位，例如 T1·普通、T2·精英。基础属性如填写须含力量、敏捷、体质、智力、魅力五个整数。缺省由前端计算，勿写幸运和血蓝上限，满状态不写 HP 和 EP。已有伤病写状态，限时效果写新增限时状态。',
   '      - 同一对象内逐项填写新增技能、新增天赋、新增物品数组。每名新 NPC 至少 3 件不同装备、3 项不同技能、2 项不同天赋。武器、防具、饰品与法宝逐件记录，材料和药剂不计入装备。普通人优先职业技能、日用穿戴和生活特长，称号与限时状态有依据时才写。',
-  '      - 技能逐条给名称、类型、等级（Lv.1 等）、效果，按需加品级（普通、精良、稀有、史诗、传说、奥义、极境）、消耗、冷却、目标、伤害、描述。装备与随身物品统一写在这个人的新增物品，逐件写名称、类型、品级、效果，装备带攻防、耐久、词缀等详情。字段中只有数量用正整数，等级和耐久用字符串。' +
+  '      - 技能逐条写名称、类型、等级（Lv.1 等）、品级（普通、精良、稀有、史诗、传说、奥义、极境）、效果。主动必填消耗、冷却、目标，攻击技必填伤害。装备与随身物品统一写在这个人的新增物品，逐件写名称、类型、品级、效果，装备必填攻防、耐久和评分。数量用正整数，上述数值详情写单行字符串。' +
     (wear ? '穿戴的装备加槽位，按现有主副武器、防具、饰品槽位分配，不得占同一槽。' : '新装备不填槽位。'),
   '      - 每个新人物只占一条操作，全部子表放入该人物的 value。按末尾示例逐行核对必填项，物品用颜色或装备品级，技能用技能品级，天赋用字母品级。无法确定槽位时省略槽位。',
   '  _离场NPC:',
@@ -102,6 +102,12 @@ function cardOwners(npcs: Record<string, NpcRecord>) {
 function view(n: NpcRecord, bindings: ReadonlyMap<string, string | null>): Data {
   const { maxHp: hp, maxMp: ep } = npcPanelLimits(n);
   const profile = profileView(n);
+  const ch = useCharacters.getState().characters[n.id], ready = n.mvuLoadoutReady;
+  // 已售尽、已遗忘或手动移除的空栏不再作为首建缺口提示模型。
+  const empty: string[] = [];
+  if (ready?.skills && !ch?.skills.length) empty.push('技能');
+  if (ready?.traits && !ch?.traits.length) empty.push('天赋');
+  if (ready?.gear && !n.items?.length) empty.push('背包');
   const identity = isPetLike(n) ? n.profession : n.realm?.split('|')[1]?.trim() || n.profession;
   return {
     姓名: plain(named(n)), 身份: plain(identity || n.realm?.split('|')[1]), 类别: plain(n.npcTag),
@@ -110,7 +116,7 @@ function view(n: NpcRecord, bindings: ReadonlyMap<string, string | null>): Data 
     ...(isCompanionTag(n) ? { 主人: plain(ownerOf(n)) } : {}),
     在场: n.onScene, 好感度: n.favor, 关系: plain(n.relations), 状态: plain(n.status),
     HP: effectiveResource(n.hp, n.maxHp, hp), EP: effectiveResource(n.mp, n.maxMp, ep), _HP上限: hp, _EP上限: ep,
-    ...profile, ...castRows(n, useCharacters.getState().characters[n.id]),
+    ...profile, ...castRows(n, ch), ...(empty.length ? { _已初始化空栏: empty } : {}),
     _锁定: [...profile._锁定, ...Array.from(editableRows).filter(([, field]) => isLockedKey(lkNpcField(n.id, field))).map(([label]) => label)],
   };
 }
@@ -183,7 +189,7 @@ function existing(n: NpcRecord, before: Data, after: Data, narrative: string, pr
   const extra = profilePatch(n, diff, diff.退出队伍 ? narrative.replace(/(退出|离开|脱离)了队伍/g, '$1队伍') : narrative);
   if (profilesOnly) return () => useNpc.getState().upsertNpc(id, extra);
   const children: Write[] = [];
-  planCastRows(n, before, diff, children, narrative);
+  planCastRows({ ...n, ...extra }, before, diff, children, narrative);
   const cols = columns(diff);
   if (dead) {
     check(!isLockedKey(lkNpcField(id, 'isDead')), id + ' 的生死已锁定');
@@ -325,7 +331,7 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
     check(useNpc.getState().npcs[id]?.name === name, '新档案未能写入');
   };
   const children: Write[] = [];
-  planCastRows(n, {}, row, children, narrative);
+  planCastRows({ ...n, ...extra }, {}, row, children, narrative);
   const hp = 'HP' in row ? numeric(row.HP, 'HP', 0, Number.MAX_SAFE_INTEGER) : undefined;
   const mp = 'EP' in row ? numeric(row.EP, 'EP', 0, Number.MAX_SAFE_INTEGER) : undefined;
   return () => {

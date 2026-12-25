@@ -1,4 +1,7 @@
 import { PanelMark } from './PanelChrome';
+import { SkillNumbers, TalentNumbers, useSkillOwner } from './SkillNumbers';
+import { getMvuNumbers } from '../systems/mvu/abilityNumbers';
+import type { CombatStatBlock } from '../store/combatStore';
 import { ForgeEmpty, ForgeSearch } from './ForgeKit';
 import GameGlyph from './GameGlyph';
 import { useState } from 'react';
@@ -20,7 +23,7 @@ const breakSentences = (s: string) => s.replace(/\r?\n/g, '\n').replace(/([。�
 /* ════════════════════════════════════════════
    技能卡片
 ════════════════════════════════════════════ */
-function SkillCard({ skill, charId, onDelete }: { skill: Skill; charId: string; onDelete: () => void }) {
+function SkillCard({ skill, charId, onDelete, owner }: { skill: Skill; owner?: CombatStatBlock; charId: string; onDelete: () => void }) {
   const [expand, setExpand] = useState(false);
   const [editing, setEditing] = useState(false);
   const sTier   = normSkillTier(skill.rarity);                       // 7 档品级：普通→极境
@@ -28,6 +31,7 @@ function SkillCard({ skill, charId, onDelete }: { skill: Skill; charId: string; 
   const tierText = tierCls.match(/text-\S+/)?.[0] ?? 'text-dim';     // 提取文字色（值里有对齐空格，不能用 split[1]）
   const element = skill.numeric?.element ?? 'none';
   const elemCls = ELEMENT_CLS[element] ?? 'text-dim';
+  const numbers = getMvuNumbers(skill.numeric);
 
   return (
     <div className={`forge-ability rounded-xl border p-3 bg-panel ${tierCls}`}>
@@ -46,6 +50,7 @@ function SkillCard({ skill, charId, onDelete }: { skill: Skill; charId: string; 
         </span>
         <GameGlyph name="down" size={16} />
       </button>
+      {numbers && <SkillNumbers skill={skill} owner={owner} data={numbers} expanded={expand} />}
       {skill.desc && <p className="forge-blurb">{breakSentences(skill.desc)}</p>}
 
       {/* 展开：当前效果 + 冷却 + 消耗 */}
@@ -56,13 +61,13 @@ function SkillCard({ skill, charId, onDelete }: { skill: Skill; charId: string; 
           )}
           <div className="forge-metadata">
             {skill.skillType   && <span>类型: {skill.skillType}</span>}
-            {skill.cooldown    && <span>冷却: {skill.cooldown}</span>}
-            {skill.cost        && <span>消耗: {skill.cost}</span>}
-            {skill.target      && <span>目标: {skill.target}</span>}
-            {skill.damage      && <span className="text-blood/70">伤害: {asText(skill.damage)}</span>}
+            {!numbers && skill.cooldown    && <span>冷却: {skill.cooldown}</span>}
+            {!numbers && skill.cost        && <span>消耗: {skill.cost}</span>}
+            {!numbers && skill.target      && <span>目标: {skill.target}</span>}
+            {!numbers && skill.damage      && <span className="text-blood/70">伤害: {asText(skill.damage)}</span>}
             {skill.layers      && <span>层数: {skill.layers}</span>}
             {skill.layerProgress && <span>进度: {skill.layerProgress}</span>}
-            {skill.attrBonus   && <span className="text-emerald-300/70">属性加成: {skill.attrBonus}</span>}
+            {!numbers && skill.attrBonus   && <span className="text-emerald-300/70">属性加成: {skill.attrBonus}</span>}
           </div>
           {skill.tags && skill.tags.length > 0 && (
             <div className="flex flex-wrap gap-1">
@@ -111,6 +116,7 @@ function TraitCard({ trait, charId, onDelete }: { trait: Trait; charId: string; 
   const [editing, setEditing] = useState(false);
   const cls = RARITY_CLS[trait.rarity] ?? RARITY_CLS['C'];
   const dot = RARITY_DOT[trait.rarity] ?? 'bg-slate-400';
+  const numbers = getMvuNumbers(trait.numeric);
 
   return (
     <div className={`forge-ability rounded-xl border p-3 ${cls}`}>
@@ -121,6 +127,7 @@ function TraitCard({ trait, charId, onDelete }: { trait: Trait; charId: string; 
         <span className={`text-[12px] font-mono font-bold shrink-0 ${cls.split(' ')[1]}`}>{trait.rarity}级</span>
         <GameGlyph name="down" size={16} />
       </button>
+      {numbers && <TalentNumbers trait={trait} data={numbers} />}
       {trait.desc && <p className="forge-blurb">{breakSentences(trait.desc)}</p>}
 
       {expand && (
@@ -129,10 +136,10 @@ function TraitCard({ trait, charId, onDelete }: { trait: Trait; charId: string; 
             <p className="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap"><span className="text-god/50 font-mono">效果·</span>{breakSentences(trait.effect)}</p>
           )}
           <div className="forge-metadata">
-            {trait.level && <span>等级: {trait.level}</span>}
+            {!numbers && trait.level && <span>等级: {trait.level}</span>}
             {trait.source && <span>觉醒: {trait.source}</span>}
             {trait.category && <span>类型: {trait.category}</span>}
-            {trait.attrBonus && <span className="text-emerald-300/70">属性加成: {trait.attrBonus}</span>}
+            {!numbers && trait.attrBonus && <span className="text-emerald-300/70">属性加成: {trait.attrBonus}</span>}
             {trait.numeric?.profile && <span>领域: {trait.numeric.profile}</span>}
           </div>
           {trait.note && (
@@ -228,6 +235,7 @@ export default function CharacterPanel({ onClose }: { onClose: () => void }) {
   const char    = characters[activeChar];
   const skills  = char?.skills  ?? [];
   const traits  = char?.traits  ?? [];
+  const owner = useSkillOwner(activeChar, tab === 'skills' ? skills : []);
   const [query, search] = useState('');
   const matches = (...parts: unknown[]) => parts.join(' ').toLowerCase().includes(query.trim().toLowerCase());
   const matchSkill = (sk: Skill) => matches(sk.name, sk.desc, sk.effect, sk.skillType, sk.rarity, sk.tags);
@@ -302,6 +310,7 @@ export default function CharacterPanel({ onClose }: { onClose: () => void }) {
                     <SkillCard
                       key={`${sk.id}-${i}`}
                       skill={sk}
+                      owner={owner}
                       charId={activeChar}
                       onDelete={() => removeSkill(activeChar, sk.id)}
                     />

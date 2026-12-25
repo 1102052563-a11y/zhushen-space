@@ -23,10 +23,11 @@ export const labels = { gear: '装备', skills: '技能', traits: '天赋' } as 
 export const minimumGroups = Object.keys(targets) as (keyof typeof targets)[];
 export const loadoutTarget = '至少' + MINIMUM.gear + '件装备、' + MINIMUM.skills + '个技能、' + MINIMUM.traits + '个天赋';
 
-export function deficits(counts: ReturnType<typeof loadoutCounts>) {
+// 初始组一旦就绪，后来卖出、遗忘或手动删除都不构成补录缺口。
+export function deficits(counts: ReturnType<typeof loadoutCounts>, ready?: Partial<Record<keyof typeof MINIMUM, boolean>>) {
   return {
-    新增物品: Math.max(0, MINIMUM.gear - counts.gear),
-    新增技能: Math.max(0, MINIMUM.skills - counts.skills),
-    新增天赋: Math.max(0, MINIMUM.traits - counts.traits),
+    新增物品: ready?.gear ? 0 : Math.max(0, MINIMUM.gear - counts.gear),
+    新增技能: ready?.skills ? 0 : Math.max(0, MINIMUM.skills - counts.skills),
+    新增天赋: ready?.traits ? 0 : Math.max(0, MINIMUM.traits - counts.traits),
   };
 }

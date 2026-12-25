@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { lzStorage } from '../systems/compressedStorage';   // lz 压缩
+import { refreshSkill, refreshTalent, type MvuNumbers } from '../systems/mvu/abilityNumbers';
 import type { CombatSpec } from '../systems/combatTags';
 import type { Rule } from '../systems/combatRuleParser';
 export type AbilityCombat = CombatSpec | { rules: Rule[]; cost?: number };
@@ -72,6 +73,7 @@ export interface Skill {
     mpCostMultiplier?: number;
     resCost?: { id: string; amount: number };   // 战斗消耗的自定义能量条（玩家在主角⚡面板绑定；id=resourceStore 键，amount=每次施放消耗）。战斗中不足则禁用、施放即扣；引用已删能量条→视为无消耗
     resGate?: { id: string; amount: number };    // 战斗门槛：需该能量条 ≥ amount 才能施放（不消耗，纯解锁，如怒气≥80 的爆发技）；与 resCost 可并存
+    mvu?: MvuNumbers;
     combat?: AbilityCombat;             // 战斗标签规格（Tag VM 读取；缺省时引擎用 inferEffectsFromSkill 关键词兜底）
     [key: string]: unknown;
   };
@@ -98,6 +100,7 @@ export interface Talent {
   note?: string;      // 备注（寓言/评价风格的点评文字）
   numeric?: {
     kind: 'talent';
+    mvu?: MvuNumbers;
     combat?: AbilityCombat;
     rarity?: string;    // 'd'|'c'|'b'|'a'|'s'|'ss'|'sss'
     profile?: string;
@@ -390,7 +393,7 @@ export const useCharacters = create<CharacterState>()(
         set((s) => {
           const char = s.characters[charId]; if (!char) return s;
           const clean = sanitizeStrings(patch as Record<string, any>);
-          const next = char.skills.map((sk) => sk.id === skillId ? { ...sk, ...clean } : sk);
+          const next = char.skills.map((sk) => sk.id === skillId ? { ...sk, ...refreshSkill(sk, clean) } : sk);
           return { characters: { ...s.characters, [charId]: { ...char, skills: next } } };
         }),
 
@@ -424,7 +427,7 @@ export const useCharacters = create<CharacterState>()(
         set((s) => {
           const char = s.characters[charId]; if (!char) return s;
           const clean = sanitizeStrings(patch as Record<string, any>);
-          const next = char.traits.map((t) => nameEq(t.name, traitName) ? { ...t, ...clean } : t);
+          const next = char.traits.map((t) => nameEq(t.name, traitName) ? { ...t, ...refreshTalent(t, clean) } : t);
           return { characters: { ...s.characters, [charId]: { ...char, traits: next } } };
         }),
 

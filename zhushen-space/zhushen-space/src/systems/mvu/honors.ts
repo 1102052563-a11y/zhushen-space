@@ -1,3 +1,5 @@
+import { quantifyTalent, refreshTalent } from './abilityNumbers';
+import { abilityBasis } from './loadoutNumbers';
 import { loadoutDetailRules } from './loadoutDetails';
 import { useCharacters, type Trait, type Title } from '../../store/characterStore';
 import { usePlayer, type Achievement } from '../../store/playerStore';
@@ -56,9 +58,9 @@ export function buildHonors() {
   const rules = [
     '  天赋:','    type: object','    check:',
     '      - 按名称修改已觉醒天赋，品级按 D、C、B、A、S、SS、SSS 递增。诅咒类可填负面。名称、锁定词条和下划线字段只读。永久失去时才把移除改为 true。',
-    '      - 若有结构化数值，数值对象可填 kind（talent）、rarity、profile、intensity，均为字符串。扩展配置只读。',
+    '      - 天赋必须给出具体收益或惩罚，常驻加成写属性加成，触发型在效果内写条件、幅度、时限与触发上限。内部配置由前端维护。',
     '  新增天赋:','    type: array','    check:',
-    '      - 仅在本轮点名觉醒或获得时 insert /新增天赋/- 。必填名称、品级、效果，并按事实补全类型、等级、描述、来源、属性加成、备注。不能将装备效果当作天赋。',
+    '      - 仅在本轮点名觉醒或获得时 insert /新增天赋/- 。必填名称、品级、类型、等级、效果，按事实补全描述、来源、属性加成、备注。不能将装备效果当作天赋。',
     '  称号:','    type: object','    check:',
     '      - 按名更新称号；已佩戴为布尔值，换装只需把新称号设为 true，旧称号自动卸下。卸下不等于移除。明确失去时才把移除设为 true。',
     '  新增称号:','    type: array','    check:',
@@ -124,6 +126,10 @@ export function planHonors(before: Data, after: Data, narrative: string) {
         continue;
       }
       const patch = decode(kind, changes, name, old);
+      if (kind === '天赋') {
+        Object.assign(patch, refreshTalent(source as Trait, patch, abilityBasis(p.profile)));
+        check(Object.keys(patch).every(field => !locked(name, field)), name + '的天赋字段已锁定');
+      }
       if (patch.equipped === true) mark(name);
       writes.push(() => {
         if (kind === '天赋') c.updateTrait('B1', name, patch);
@@ -142,7 +148,7 @@ export function planHonors(before: Data, after: Data, narrative: string) {
       if (kind === '天赋') check(patch.effect, '天赋缺少效果');
       if (patch.equipped === true) mark(name);
       writes.push(() => {
-        if (kind === '天赋') c.addTrait('B1', { name, effect: '', rarity: 'C', desc: '', ...patch });
+        if (kind === '天赋') c.addTrait('B1', quantifyTalent({ name, effect: '', rarity: 'C', desc: '', ...patch }, abilityBasis(p.profile)));
         else if (kind === '称号') c.addTitle('B1', { name, rarity: 'C', ...patch });
         else {
           const ids = new Set(usePlayer.getState().achievements.map(a => a.id));

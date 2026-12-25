@@ -71,7 +71,7 @@ const ENEMY_TAGS = new Set<CombatTag>([
   'deal', 'vulnerable', 'weak', 'poison', 'stun', 'burn', 'sunder', 'silence', 'execute', 'pierce', 'lifesteal', 'dispel', 'taunt', 'detonate',
   'atkDown','defDown','wound','bleed','corrosion',
 ]);
-const RES_BOOST_MULT = 1.3;   // 资源强化档：主角耗自定义能量条点数的爆发倍率（P3）
+export const RES_BOOST_MULT = 1.3;   // 资源强化档：主角耗自定义能量条点数的爆发倍率（P3）
 
 /* 真实属性·直加分配总和（Σ realAttrs[k]）—— 计入参战者 trueBonus（展示/平衡用）。 */
 function sumRealAttrs(ra?: Partial<Record<AttrKey, number>>): number {
@@ -145,17 +145,25 @@ export function damagePipeline(i: DamagePipelineIn): { dmg: number; crit: boolea
 /* flat-only（未写 mult）的治疗/护盾/回能在高阶资源池前形同挠痒（与 P0 修燃烧/道具同病根）
    → 兜底锚定：heal 锚攻击档六成、block 锚防御档六成、restore 锚 EP 上限 8%（与旧 atkTier×0.3 取大）；
    写了 mult 即视为作者已按档位表达，完全尊重；authored 更大时取大（尊重原文）。 */
-function healAmount(e: CombatEffect, atkTier: number): number {
+// 新 MVU 的治疗、再生与护盾已给出逐项数值，不再套用旧文本技能的兜底倍率。
+function supportAmount(e: CombatEffect, stat: number, maxHp: number): number {
+  return Math.max(1, Math.round((e.mult ?? 0) * stat + (e.flat ?? 0) + (e.rate ?? 0) * maxHp));
+}
+
+export function healAmount(e: CombatEffect, atkTier: number, mvuMaxHp?: number): number {
+  if (mvuMaxHp !== undefined) return supportAmount(e, atkTier, mvuMaxHp);
   const authored = Math.round(((e.mult ?? 0) * atkTier + (e.flat ?? 0)) * DMG_SCALE);
   if ((e.mult ?? 0) > 0) return Math.max(1, authored);
   return Math.max(1, authored, Math.round(atkTier * 0.6 * DMG_SCALE));
 }
-function blockRaw(e: CombatEffect, defTier: number): number {   // 裸护盾量：敏捷层加值与战场词缀倍率由调用方叠
+export function blockRaw(e: CombatEffect, defTier: number, mvuMaxHp?: number): number {   // 裸护盾量：敏捷层加值与战场词缀倍率由调用方叠
+  if (mvuMaxHp !== undefined) return supportAmount(e, defTier, mvuMaxHp);
   const authored = Math.round(((e.mult ?? 0) * defTier + (e.flat ?? 0)) * DMG_SCALE);
   if ((e.mult ?? 0) > 0) return Math.max(0, authored);
   return Math.max(authored, Math.round(defTier * 0.6 * DMG_SCALE));
 }
-function restoreAmount(flat: number | undefined, maxEp: number, atkTier: number): number {
+function restoreAmount(flat: number | undefined, maxEp: number, atkTier: number, explicit = false): number {
+  if (explicit && flat !== undefined) return flat;
   return Math.max(1, Math.round(Math.max(flat ?? 0, maxEp * 0.08, atkTier * 0.3)));
 }
 
@@ -246,7 +254,7 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
       maxHp, maxEp, initHp: effectiveResource(g.hp, g.maxHp, maxHp), initEp: effectiveResource(g.mp, g.maxMp, maxEp),
       // 被动 = 技能/天赋 + 装备&镶嵌宝石的高阶战斗属性(暴击/暴伤/破甲/减伤) + 宝石套装被动（后二者此前从不生效，是"宝石效果不生效"根因）+ 装备套装被动 + 幸运暴击
       passive: withLuckCrit(mergePassive(mergePassive(aggregatePassives(b1kit), equipmentPassive(equippedFull)), setPassive(equippedFull)), attrs.luck),
-      triggers: aggregateTriggers(b1kit), ...specialKit(b1kit,equippedFull),
+      triggers: aggregateTriggers([...b1kit, ...equippedFull.filter(it => it.numeric?.mvu)]), ...specialKit(b1kit,equippedFull),
     };
   }
   const npc = useNpc.getState().npcs[id];
@@ -262,7 +270,7 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
     maxHp, maxEp,
     initHp: effectiveResource(npc?.hp, npc?.maxHp, maxHp), initEp: effectiveResource(npc?.mp, npc?.maxMp, maxEp),
     passive: withLuckCrit(mergePassive(mergePassive(aggregatePassives(npcKit), equipmentPassive(equippedFull as any)), setPassive(equippedFull as any)), attrs.luck),
-    triggers: aggregateTriggers(npcKit), ...specialKit(npcKit,equippedFull),
+    triggers: aggregateTriggers([...npcKit, ...equippedFull.filter(it => it.numeric?.mvu)]), ...specialKit(npcKit,equippedFull),
   };
 }
 
@@ -334,8 +342,10 @@ export function assembleBattle(
 }
 
 /* ── 出手攻击通道推断（决定用物攻档还是法攻档） ── */
-function isMagicSkill(skill?: Skill): boolean {
+export function isMagicSkill(skill?: Skill): boolean {
   if (!skill) return false;
+  const spec = skill.numeric?.combat;
+  if (skill.numeric?.mvu && spec && typeof spec === 'object' && 'channel' in spec && spec.channel) return spec.channel === 'magic';
   const t = `${skill.skillType ?? ''}${skill.damage ?? ''}${skill.effect ?? ''}${skill.name ?? ''}`;
   return /法术|术法|灵能|精神|意念|咒|魔|元素|能量|智力/.test(t);
 }
@@ -372,7 +382,10 @@ export function actionCooldown(s: Skill, b: CombatStatBlock) {
     if(special)return special.cd>0 ? special.cd+1 : 0;
   }
   const cd = parseCooldownRounds(s), reduce = b.passive?.cdr ?? 0;
-  return b.duel ? duelCooldown(s, cd, reduce) : Math.max(0, cd - reduce);
+  if (b.duel) return duelCooldown(s, cd, reduce);
+  const rounds = Math.max(0, cd - reduce);
+  // 设置当轮结束即减一，MVU 明确写出的冷却应当完整跳过 N 轮。
+  return s.numeric?.mvu && rounds ? rounds + 1 : rounds;
 }
 
 /* 蓄力大招识别：技能文本含蓄力类关键词 → 需连续蓄力再释放 */
@@ -382,10 +395,11 @@ export function isChargeSkill(skill?: Skill): boolean {
   // 聚能标签给下一次攻击加层，本身无需再等一轮。
   if (parseCombatSpec(skill).effects.some(e => e.tag === 'charge') && !/蓄力|蓄势|吟唱/.test(t)) return false;
   const own = t.replace(/(?:打断|中断|阻止|克制|停止|取消|免去|无需|不需|不必|免除|破坏|对抗)(?:敌方|对手|目标|敌人|对方|正在|的|自身|本次|技能|额外|进行|一次|当前){0,5}(?:蓄力|蓄势|充能|聚能|聚力|过载|引导|凝聚|积蓄|灌注|吟唱)/g, '');
+  if (skill.numeric?.mvu) return /蓄力|蓄势|吟唱/.test(own);
   return /蓄力|蓄势|充能|聚能|聚力|过载|引导|凝聚|积蓄|灌注|吟唱/.test(own);
 }
 /* 蓄力回合数：奥义/极道级 2 回合，其余 1 回合 */
-function chargeTurns(skill?: Skill): number {
+export function chargeTurns(skill?: Skill): number {
   const t = `${skill?.name ?? ''}${skill?.skillType ?? ''}${skill?.effect ?? ''}${skill?.level ?? ''}`;
   return /极道|奥义|大招|绝技|终极|毁灭|湮灭|本源|禁咒/.test(t) ? 2 : 1;
 }
@@ -393,6 +407,7 @@ function chargeTurns(skill?: Skill): number {
 /* 领域/阵法识别：技能文本含领域类关键词（阵法归入领域，不单列） */
 export function isDomainSkill(skill?: Skill): boolean {
   if (!skill) return false;
+  if (skill.numeric?.mvu) return false;
   const t = `${skill.name ?? ''}${skill.skillType ?? ''}${skill.effect ?? ''}${skill.desc ?? ''}${(skill.tags ?? []).join('')}`;
   return /领域|结界|阵法|法阵|大阵|绝阵|场域|领地之|神域|封印之地|囚笼|阵图/.test(t);
 }
@@ -437,6 +452,9 @@ type BattlePower = ReturnType<typeof combatPower>;
 
 /** 纯生活技能不进战斗菜单。独立模式的特殊技和待适配条目都有独立的目标及支付提示。 */
 export function hasCombatAction(skill: Skill, duel = true): boolean {
+  if (skill.numeric?.mvu && !skill.duelRules) {
+    return skill.numeric.activeProfile !== 'passive' && (parseCombatSpec(skill).effects.length > 0 || (duel && !!specialTarget(skill)));
+  }
   return !skill.numeric?.activeProfile || /领域|阵法/.test(skill.skillType ?? '') ||
     (duel && !!specialTarget(skill)) || parseCombatSpec(skill).effects.length > 0;
 }
@@ -500,8 +518,16 @@ function statusFlags(c: Combatant): { undying: boolean; hpLock: boolean } {
   for (const s of c.status) { const m = s.combat; if (!m) continue; if (m.undying) undying = true; if (m.hpLock) hpLock = true; }
   return { undying, hpLock };
 }
+// 护盾结算后的临时减伤，另乘于常驻被动。斩杀与腐败引爆沿用原先的强制扣血。
+function reducedDamage(c: Combatant, amount: number): number {
+  const reduction = c.status.reduce((n, s) => n + (s.combat?.damageReduction ?? 0), 0);
+  if (reduction <= 0 || amount <= 0) return amount;
+  return Math.max(1, Math.round(amount * (1 - Math.min(.9, reduction))));
+}
+
 /* 对参战者扣 HP 或讨伐护甲，遵守锁血(完全不掉)/不死(保底1)。返回实扣值 + 说明文案 */
 function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string, execution=false): { lost: number; note: string } {
+  if (!execution) dmg = reducedDamage(c, dmg);
   if(state.rules && c.raidArmorDamage===undefined)return specialDamage(state,c,dmg,sourceId,execution);
   if (dmg <= 0) return { lost: 0, note: '' };
   const f = statusFlags(c);
@@ -532,7 +558,7 @@ function applyCombatStatus(target: Combatant, tpl: SkillStatusTpl, round: number
 }
 
 /* 标签 → 状态模板（仅增益/减益/控制类标签；伤害/护盾/治疗等直接结算，不走这里） */
-function buildStatusTpl(tag: CombatTag, e: CombatEffect, atkTier: number, duel=false): SkillStatusTpl | null {
+function buildStatusTpl(tag: CombatTag, e: CombatEffect, atkTier: number, duel=false, mvuMaxHp?: number): SkillStatusTpl | null {
   const reg = TAG_REGISTRY[tag];
   const stacks = Math.max(1, e.stacks ?? 1);
   const rounds = e.turns;   // 可为 undefined
@@ -540,7 +566,11 @@ function buildStatusTpl(tag: CombatTag, e: CombatEffect, atkTier: number, duel=f
     case 'strength': return { name: '力量', emoji: reg.emoji, tone: 'buff', effect: `造成伤害 +${stacks * 10}%`, rounds: rounds ?? 99, mod: { strengthStacks: stacks }, toEnemy: false };
     case 'dexterity': return { name: '敏捷', emoji: reg.emoji, tone: 'buff', effect: `格挡 +${stacks * 10}%`, rounds: rounds ?? 99, mod: { dexterityStacks: stacks }, toEnemy: false };
     case 'thorns': { const th = stacks * Math.max(1, Math.round(atkTier * 0.04)); return { name: '荆棘', emoji: reg.emoji, tone: 'buff', effect: `反弹 ${th} 点伤害`, rounds: rounds ?? 99, mod: { thorns: th }, toEnemy: false }; }   // 层数×攻击力档4%折成定值（平数值在高阶 HP 池前形同装饰）
-    case 'regen': return { name: '再生', emoji: reg.emoji, tone: 'buff', effect: '每回合回复生命', rounds: rounds ?? 3, mod: { hotPerRound: Math.max(1, Math.round(stacks * atkTier * 0.05)) }, toEnemy: false };
+    case 'regen': {
+      const amount = mvuMaxHp !== undefined && (e.rate || e.mult || e.flat)
+        ? healAmount(e, atkTier, mvuMaxHp) * stacks : Math.max(1, Math.round(stacks * atkTier * .05));
+      return { name: '再生', emoji: reg.emoji, tone: 'buff', effect: '每回合回复 ' + amount + ' 点生命', rounds: rounds ?? 3, mod: { hotPerRound: amount }, toEnemy: false };
+    }
     case 'vulnerable': return { name: '易伤', emoji: reg.emoji, tone: 'debuff', effect: '受到伤害 ×1.5', rounds: rounds ?? stacks, mod: { vulnerable: true }, toEnemy: true };
     case 'weak': return { name: '虚弱', emoji: reg.emoji, tone: 'debuff', effect: '造成伤害 ×0.75', rounds: rounds ?? stacks, mod: { weak: true }, toEnemy: true };
     case 'sunder': return { name: '碎甲', emoji: reg.emoji, tone: 'debuff', effect: `防御 −${stacks * 10}%`, rounds: rounds ?? 2, mod: { defMult: -0.1 * stacks }, toEnemy: true };
@@ -621,7 +651,7 @@ export function tickRoundStart(state: BattleState): void {
     // 过期：毒层耗尽即移除；其余按 durationTurns
     c.status = c.status.filter((s) => {
       if (s.combat?.poisonStacks != null && s.combat.poisonStacks <= 0) return false;
-      if (state.rules && (s.combat?.actionTimed || s.combat?.cannotAct || s.combat?.silenced || s.combat?.taunt)) return true;
+      if (s.combat?.actionTimed || (state.rules && (s.combat?.cannotAct || s.combat?.silenced || s.combat?.taunt))) return true;
       return s.durationTurns == null || (state.round - (s.startTurn ?? state.round)) < s.durationTurns;
     });
   }
@@ -727,7 +757,7 @@ export function settleAction(opts: ActionOptions): SettleOutcome {
 function resolveAction(opts: ActionOptions): SettleOutcome {
   const state: BattleState = structuredClone(opts.probe ? { ...opts.state, log: [] } : opts.state);
   const duel = state.rules === 'duel-v2';
-  if(duel){
+  if (duel || state.statusEvents || opts.probe?.skill?.numeric?.mvu) {
     state.specialEvents=[]; state.statusEvents=[];
     if(opts.probe)state.statusOdds=[]; else delete state.statusOdds;
   }
@@ -931,6 +961,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
 
   // ===== 标签 VM 施放（普通技能 / 普攻 / 蓄力释放共用）=====
   const spec: CombatSpec = skill ? parseCombatSpec(skill as any) : { target: 'enemy', effects: [{ tag: 'deal', mult: 1.0, times: 1 }] };
+  const mvu = !!skill?.numeric?.mvu;
   const magic = isMagicSkill(skill);
   // 战场词缀（P1 环境入数值）：元素通道倍率（雨压火/沼助毒…）+ 护盾获取倍率——previewAction 有同款镜像，改这里必须同步
   const skillText = skill ? `${skill.name ?? ''}${skill.skillType ?? ''}${skill.damage ?? ''}${skill.effect ?? ''}` : '';
@@ -951,11 +982,12 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   const avoided = new Set<string>();
   const redirected = new Map<string,string>();
   const applied = new Set<string>();
+  const groupTargets: Partial<Record<Side, string[]>> = {};
   const boost = actor.energyStacks ?? 0;
   if (duel && cap < .999) logLines.push('招式威力按品级与附加效果折算为 ' + Math.round(100 * cap) + '%。');
   for (const e of spec.effects) {
     if (duel && actor.curHp <= 0) break;
-    if (duel && !isStatusTag(e.tag) && e.chance != null && e.chance < 1 &&
+    if ((duel || mvu) && !isStatusTag(e.tag) && e.chance != null && e.chance < 1 &&
         (e.chance<=0 || (!opts.probe?.statusOnly && rng()>=e.chance)))continue;
     runEffect(e, spec.target);
   }
@@ -966,11 +998,14 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   function pushDefeated(id: string) { if (!defeated.includes(id)) defeated.push(id); }
 
   // 所有状态（技能、被动、道具）共用一次目标判定，阈值爆发仍经过锁血、免死和复活。
-  function inflict(ownerId:string,tid:string,e:CombatEffect,name:string,power?:number){
+  function inflict(ownerId:string,tid:string,e:CombatEffect,name:string,power?:number,explicit=false){
     const owner=state.participants[ownerId],tc=state.participants[tid];
     if(!owner || !tc)return false;
     const atk=power??effCombatStats(owner,state.initialState[ownerId]).patk;
-    return applyDuelStatus(state,ownerId,tid,e,name,adjusted=>buildStatusTpl(adjusted.tag,adjusted,atk,true),
+    const maxHp = explicit ? state.initialState[tid].maxHp : undefined;
+    // 普通战斗采用明示概率；独立演练仍按两方属性修正抗性。
+    const effect: CombatEffect = duel ? e : { ...e, resistType: 'none' };
+    return applyDuelStatus(state,ownerId,tid,effect,name,adjusted=>buildStatusTpl(adjusted.tag,adjusted,atk,true,maxHp),
       rng,!!opts.probe,logLines,amount=>{
         const {lost}=damageHp(state,tc,amount,ownerId,true);
         addStat(owner,'dealt',lost); addStat(tc,'taken',lost);
@@ -988,23 +1023,28 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   }
 
   function targetsFor(e: CombatEffect, specTarget?: TargetMode): string[] {
-    const mode = duel ? effectMode(e, specTarget) : e.target ?? specTarget;
+    const mode = duel || mvu ? effectMode(e, specTarget) : e.target ?? specTarget;
     const side = sideFor(e.tag, mode);
     const wantSide = side === 'ally' ? allySide : enemySide;
     if (mode === 'self') return [opts.actorId];
     const all = mode === 'all' || mode === 'allAlly' || mode === 'allEnemy';
-    if (all) return aliveIds(state, wantSide);
+    if (all) {
+      if (!mvu) return aliveIds(state, wantSide);
+      // 后续附带状态不能越过目标上限，转移给第一段未命中的其他敌人。
+      const ids = groupTargets[wantSide] ??= limitedTargets(aliveIds(state, wantSide), skill);
+      return ids.filter(id => state.participants[id].curHp > 0 && !state.participants[id].left);
+    }
     const picked = selected.filter((id) => state.initialState[id]?.side === wantSide && state.participants[id].curHp > 0);
-    if (picked.length) return picked;
-    if(duel && isStatusTag(e.tag) && selected.some(id=>state.initialState[id]?.side===wantSide))return [];
+    if (picked.length) return mvu ? picked.slice(0, 1) : picked;
+    if((duel || mvu) && isStatusTag(e.tag) && selected.some(id=>state.initialState[id]?.side===wantSide))return [];
     return side === 'ally' ? [opts.actorId] : aliveIds(state, enemySide).slice(0, 1);
   }
 
   function runEffect(e: CombatEffect, specTarget?: TargetMode) {
     const ids = targetsFor(e, specTarget).filter(id => !avoided.has(id));
-    if(duel && isStatusTag(e.tag)){
+    if((duel || mvu) && isStatusTag(e.tag)){
       const actual=ids.map(id=>redirected.get(id)??id);
-      for(const tid of new Set(actual))inflict(opts.actorId,tid,e,skill?.name??'附加效果',atkTier);
+      for(const tid of new Set(actual))inflict(opts.actorId,tid,e,skill?.name??'附加效果',atkTier,mvu);
       return;
     }
     switch (e.tag) {
@@ -1051,7 +1091,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
         for (const tid of ids) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
           const defTier = effCombatStats(tc, tb).pdef;
-          const amt = Math.max(1, Math.round((blockRaw(e, defTier) + dexterityBonus(effDex(tc), defTier)) * bfBlock * (duel ? .5 : 1)));   // ×战场词缀护盾倍率（断壁/迷雾）
+          const amt = Math.max(1, Math.round((blockRaw(e, defTier, mvu ? tb.maxHp : undefined) + dexterityBonus(effDex(tc), defTier)) * bfBlock * (duel && !mvu ? .5 : 1)));   // ×战场词缀护盾倍率（断壁/迷雾）
           if (duel) tc.shieldUntil = opts.actorId;
           tc.curShield += amt; tc.maxShield = Math.max(tc.maxShield, tc.curShield);
           logLines.push(`${actorName} 以${label}为 ${tb.name} 凝起 ${amt} 点护盾。`);
@@ -1061,7 +1101,8 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       case 'heal': {
         for (const tid of ids) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
-          const amt = duel ? Math.min(Math.round(tb.maxHp * .35), Math.round(healAmount(e, atkTier) * .45)) : healAmount(e, atkTier);
+          const heal = healAmount(e, atkTier, mvu ? tb.maxHp : undefined);
+          const amt = duel ? Math.min(Math.round(tb.maxHp * .35), mvu ? heal : Math.round(heal * .45)) : heal;
           const before = tc.curHp; recoverLife(state,tc,amt,tb.maxHp);
           logLines.push(`${actorName} 以${label}为 ${tb.name} 回复 ${tc.curHp - before} 点生命。`);
           addStat(actor, 'healed', tc.curHp - before);
@@ -1071,7 +1112,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       case 'restore': {
         for (const tid of ids) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
-          const amt = restoreAmount(e.flat, tb.maxEp, atkTier);
+          const amt = restoreAmount(e.flat, tb.maxEp, atkTier, mvu);
           const before = tc.curEp; tc.curEp = Math.min(tb.maxEp, tc.curEp + amt);
           logLines.push(`${actorName} 以${label}为 ${tb.name} 回复 ${tc.curEp - before} 点 EP。`);
         }
@@ -1148,12 +1189,13 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     const extra = duel ? Math.min(.5, Math.max(0, hits - segments) * .15) : 0;
     const power = ((e.mult ?? 0) * atkTier + (e.flat ?? 0)) * segments * cap * (1 + extra);
     const open = !!(duel && tc.exposed);
+    const pierce = Math.max(myPassive.pierce ?? 0, e.pierce ?? 0);
     const pipe = damagePipeline({
       duelSource: duel ? actorBlock : undefined,
       base: power, atkTier, defTier,
       strengthStacks: effStr(actor) / parts, attackerWeak: hasWeak(actor), targetVulnerable: hasVuln(tc),
       chargeMult, envMult: env.mult * react.mult, resBoostMult: resBoostMult * (open ? 1.35 : 1) * (1 + boost * .5),
-      dmgDealtPct: myPassive.dmgDealtPct, dmgTakenPct: tPass.dmgTakenPct, pierce: myPassive.pierce,
+      dmgDealtPct: myPassive.dmgDealtPct, dmgTakenPct: tPass.dmgTakenPct, pierce,
       targetDefending: tc.defending,
       critChance: myPassive.critChance, critMult: myPassive.critMult, rng: opts.probe ? () => { rng(); return 1; } : rng,
     });
@@ -1189,10 +1231,10 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     logLines.push(`${actorName} ${label}${crit ? '·暴击' : ''} 命中 ${tb.name}，造成 ${lost} 点伤害${note}${shieldTag}${pierceTag}${envTag}。`);
     addStat(actor, 'dealt', lost + absorbed); addStat(tc, 'taken', lost + absorbed); noteMaxHit(state, opts.actorId, tid, lost + absorbed, label + (crit ? '·暴击' : ''));   // 打掉的护盾也算输出
     if (duel && !opts.probe) {
-      const reduction = (1 - mitigation(actorBlock, defTier, myPassive.pierce)) * 100;
+      const reduction = (1 - mitigation(actorBlock, defTier, pierce)) * 100;
       const channel = magic ? '法攻' : '物攻';
       const powerPct = Math.round(power / Math.max(1, atkTier) * 1000) / 10;
-      const piercePct = myPassive.pierce ? ' · 穿甲 ' + Math.round(100 * myPassive.pierce) + '%' : '';
+      const piercePct = pierce ? ' · 穿甲 ' + Math.round(100 * pierce) + '%' : '';
       const modifiers = [chargeMult > 1 && '蓄力 ×' + chargeMult, open && '破绽 +35%', tc.defending && '防御减半', boost > 0 && '聚能 +' + boost * 50 + '%'].filter(Boolean);
       logLines.push('  ↳ ' + channel + ' ' + atkTier + ' × ' + powerPct + '% · ' + (magic ? '法防 ' : '物防 ') + defTier + piercePct
         + '（减伤 ' + Number(reduction.toFixed(1)) + '%）' + (modifiers.length ? ' · ' + modifiers.join(' · ') : '') + '。');
@@ -1250,7 +1292,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   }
 
   // ── 条件触发系统（C）：fireTriggers 找匹配触发器 → condMet 判条件 → applyTriggerEffect 落地效果 ──
-  function condMet(cond: TriggerCond | undefined, ownerId: string, otherId?: string): boolean {
+  function condMet(cond: TriggerCond | undefined, ownerId: string, otherId?: string, threshold = .3): boolean {
     if (!cond || cond === 'always') return true;
     const o = state.participants[ownerId]; const ob = state.initialState[ownerId];
     const t = otherId ? state.participants[otherId] : undefined; const tbb = otherId ? state.initialState[otherId] : undefined;
@@ -1258,8 +1300,8 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       case 'targetBurning': return !!t?.status?.some(s=>s.combat?.tag==='burn'||(!s.combat?.tag && !!s.combat?.dotPerRound));
       case 'targetPoisoned': return !!t?.status?.some((s) => !!s.combat?.poisonStacks);
       case 'targetStunned': return !!t?.status?.some((s) => !!s.combat?.cannotAct);
-      case 'targetLowHp': return !!t && !!tbb && t.curHp / Math.max(1, tbb.maxHp) <= 0.3;
-      case 'selfLowHp': return !!o && !!ob && o.curHp / Math.max(1, ob.maxHp) <= 0.3;
+      case 'targetLowHp': return !!t && !!tbb && t.curHp / Math.max(1, tbb.maxHp) <= threshold;
+      case 'selfLowHp': return !!o && !!ob && o.curHp / Math.max(1, ob.maxHp) <= threshold;
       case 'selfHasShield': return (o?.curShield ?? 0) > 0;
       default: return true;
     }
@@ -1268,7 +1310,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   function fireTriggers(event: TriggerEvent, ownerId: string, otherId?: string) {
     const ob = state.initialState[ownerId]; const owner = state.participants[ownerId];
     if (!ob || !owner || owner.left || owner.curHp <= 0) return;
-    function proc(e:CombatEffect,source:string,key:string){
+    function proc(e:CombatEffect,source:string,key:string,channel?:CombatSpec['channel']){
       const mode=effectMode(e);
       if(mode==='allEnemy'||mode==='allAlly'||mode==='all'){
         const token=[event,ownerId,key].join('/');
@@ -1279,7 +1321,8 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       if(mode==='enemy' && otherId && event!=='onKill' && (state.participants[otherId]?.curHp??0)<=0)return false;
       const ids=statusTargetIds(state,ownerId,e,mode,otherId);
       let result=false;
-      for(const id of ids)if(inflict(ownerId,id,e,source))result=true;
+      const atk = channel === 'magic' ? effCombatStats(owner, ob).matk : undefined;
+      for(const id of ids)if(inflict(ownerId,id,e,source,atk,!!channel))result=true;
       return result;
     }
     if(duel)for(const s of ob.specials??[]){
@@ -1288,45 +1331,64 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     const triggers=ob.triggers??[];
     for (let ti = 0; ti < triggers.length; ti++) {
       const t = triggers[ti];
-      if (t.on !== event || !condMet(t.cond, ownerId, otherId)) continue;
-      if (t.once && owner.firedOnce?.includes(ti)) continue;   // once：整场至多一次（chance 未通过不算用掉）
-      if(duel && isStatusTag(t.effect.tag)){
-        const success=proc({...t.effect,chance:(t.chance??1)*(t.effect.chance??1)},'触发效果','trigger/'+ti);
-        if(success && t.once)owner.firedOnce=[...(owner.firedOnce??[]),ti];
-        continue;
+      if (t.on !== event || !condMet(t.cond, ownerId, otherId, t.threshold)) continue;
+      if (t.once && owner.firedOnce?.includes(ti)) continue;
+      if ((owner.triggerReadyRound?.[ti] ?? 0) > state.round) continue;
+      const chance = (t.chance ?? 1) * (t.mvuChannel || (duel && isStatusTag(t.effect.tag)) ? t.effect.chance ?? 1 : 1);
+      if ((duel || t.mvuChannel) && isStatusTag(t.effect.tag)) {
+        if (!proc({ ...t.effect, chance }, t.note || '触发效果', 'trigger/' + ti, t.mvuChannel)) continue;
+      } else {
+        if (chance < 1 && (opts.probe || rng() >= chance)) continue;
+        if (!applyTriggerEffect(t.effect, ownerId, otherId, t.mvuChannel, t.note)) continue;
       }
-      if ((t.chance ?? 1) < 1 && (opts.probe || rng() >= (t.chance ?? 1))) continue;
+      // 只有实际触发后才消耗场次和间隔。失败判定、预览不会写回原战局。
       if (t.once) owner.firedOnce = [...(owner.firedOnce ?? []), ti];
-      applyTriggerEffect(t.effect, ownerId, otherId);
+      if (t.cooldown) (owner.triggerReadyRound ??= {})[ti] = state.round + t.cooldown;
     }
   }
 
-  function applyTriggerEffect(e: CombatEffect, ownerId: string, otherId?: string) {
+  function applyTriggerEffect(e: CombatEffect, ownerId: string, otherId?: string, channel?: CombatSpec['channel'], name?: string): boolean {
     const ownerC = state.participants[ownerId]; const ownerB = state.initialState[ownerId];
-    if (!ownerC || !ownerB) return;
+    if (!ownerC || !ownerB) return false;
     const toEnemy = ENEMY_TAGS.has(e.tag);
     let tgtId = toEnemy ? otherId : ownerId;                 // 朝敌效果→事件另一方；其余→自身
     if (toEnemy && !tgtId) tgtId = aliveIds(state, ownerB.side === 'player' ? 'enemy' : 'player')[0];
-    if (!tgtId) return;
+    if (!tgtId) return false;
     const tc = state.participants[tgtId]; const tbb = state.initialState[tgtId];
-    if (!tc || !tbb || tc.left || (toEnemy && tc.curHp <= 0)) return;
-    const oAtk = effCombatStats(ownerC, ownerB).patk;
+    if (!tc || !tbb || tc.left || (toEnemy && tc.curHp <= 0)) return false;
+    const oAtk = effCombatStats(ownerC, ownerB)[channel === 'magic' ? 'matk' : 'patk'];
+    const source = ownerB.name + (name ? '「' + name + '」' : '');
+    const maxHp = channel ? tbb.maxHp : undefined;
     if (e.tag === 'deal' || e.tag === 'pierce' || e.tag === 'lifesteal' || e.tag === 'execute') {
-      const defT = effCombatStats(tc, tbb).pdef;
-      let dmg = damagePipeline({ duelSource: duel ? ownerB : undefined, base: (e.mult ?? 0) * oAtk + (e.flat ?? 0), atkTier: oAtk, defTier: defT, targetDefending: tc.defending }).dmg;   // 素链：触发追加不吃攻方 buff/词缀/暴击（防触发滚雪球），但同吃破防保底/防御减半
+      const defT = effCombatStats(tc, tbb)[channel === 'magic' ? 'mdef' : 'pdef'];
+      const base = ((e.mult ?? 0) * oAtk + (e.flat ?? 0)) * (channel ? e.times ?? 1 : 1);
+      let dmg = damagePipeline({ duelSource: duel ? ownerB : undefined, base, atkTier: oAtk, defTier: defT, pierce: e.pierce, targetDefending: tc.defending }).dmg;   // 素链：触发追加不吃攻方 buff/词缀/暴击（防触发滚雪球），但同吃破防保底/防御减半
       if (e.tag !== 'pierce' && tc.curShield > 0) { const ab = Math.min(tc.curShield, dmg); tc.curShield -= ab; dmg -= ab; }
       const { lost } = damageHp(state,tc,dmg,ownerId);
-      if (lost > 0) logLines.push(`  ↳ ${ownerB.name} 触发·对 ${tbb.name} 追加 ${lost} 点伤害。`);
+      if (lost > 0) logLines.push(`  ↳ ${source} 触发·对 ${tbb.name} 追加 ${lost} 点伤害。`);
       addStat(ownerC, 'dealt', lost); addStat(tc, 'taken', lost);
       if (e.tag === 'lifesteal' && lost > 0) { const b0 = ownerC.curHp; recoverLife(state,ownerC,Math.round(lost*.5),ownerB.maxHp); addStat(ownerC, 'healed', ownerC.curHp - b0); }
       if (tc.curHp <= 0) pushDefeated(tgtId);
-      return;
+      return true;
     }
-    if (e.tag === 'heal') { const amt = healAmount(e, oAtk); const b0 = tc.curHp; recoverLife(state,tc,amt,tbb.maxHp); if (tc.curHp > b0) { logLines.push(`  ↳ ${ownerB.name} 触发·回复 ${tc.curHp - b0} 点生命。`); addStat(ownerC, 'healed', tc.curHp - b0); } return; }
-    if (e.tag === 'restore') { const amt = restoreAmount(e.flat, tbb.maxEp, oAtk); tc.curEp = Math.min(tbb.maxEp, tc.curEp + amt); return; }
-    if (e.tag === 'block') { const dT = effCombatStats(tc, tbb).pdef; const amt = Math.max(1, blockRaw(e, dT)); if (duel) tc.shieldUntil = ownerId; tc.curShield += amt; tc.maxShield = Math.max(tc.maxShield, tc.curShield); return; }
+    if (e.tag === 'heal') { const amt = healAmount(e, oAtk, maxHp); const b0 = tc.curHp; recoverLife(state,tc,amt,tbb.maxHp); if (tc.curHp > b0) { logLines.push(`  ↳ ${source} 触发·回复 ${tc.curHp - b0} 点生命。`); addStat(ownerC, 'healed', tc.curHp - b0); } return !channel || tc.curHp > b0; }
+    if (e.tag === 'restore') {
+      const before = tc.curEp;
+      tc.curEp = Math.min(tbb.maxEp, tc.curEp + restoreAmount(e.flat, tbb.maxEp, oAtk, !!channel));
+      if (channel && tc.curEp > before) logLines.push(source + ' 触发·回复 ' + (tc.curEp - before) + ' EP。');
+      return !channel || tc.curEp > before;
+    }
+    if (e.tag === 'block') {
+      const amt = Math.max(1, blockRaw(e, effCombatStats(tc, tbb).pdef, maxHp));
+      if (duel) tc.shieldUntil = ownerId;
+      tc.curShield += amt;
+      tc.maxShield = Math.max(tc.maxShield, tc.curShield);
+      if (channel) logLines.push(source + ' 触发·获得 ' + amt + ' 点护盾。');
+      return true;
+    }
     const tpl = buildStatusTpl(e.tag, e, oAtk);
-    if (tpl && !(tc.controlWard && tpl.mod.cannotAct)) { applyCombatStatus(tc, tpl, state.round, ownerId); logLines.push(`  ↳ ${ownerB.name} 触发·使 ${tbb.name} ${tpl.tone === 'buff' ? '获得' : '陷入'}【${tpl.emoji}${tpl.name}】。`); }
+    if (tpl && !(tc.controlWard && tpl.mod.cannotAct)) { applyCombatStatus(tc, tpl, state.round, ownerId); logLines.push(`  ↳ ${source} 触发·使 ${tbb.name} ${tpl.tone === 'buff' ? '获得' : '陷入'}【${tpl.emoji}${tpl.name}】。`); return true; }
+    return false;
   }
 }
 
@@ -1357,7 +1419,7 @@ export interface ActionPreview {
 /** 与实战共用目标、抗性和叠层逻辑。直击的附带效果展示命中后的概率，不泄露本手随机结果。 */
 export function statusForecast(state:BattleState,actorId:string,targetId?:string,skill?:Skill):StatusPrediction[]{
   const c=state.participants[actorId];
-  if(!state.rules || !c || c.curHp<=0 || c.left || c.status.some(s=>s.combat?.cannotAct))return [];
+  if((!state.rules && !skill?.numeric?.mvu) || !c || c.curHp<=0 || c.left || c.status.some(s=>s.combat?.cannotAct))return [];
   if (skill && !c.charging) {
     const block = state.initialState[actorId];
     if (!block || (isDomainSkill(skill) && !specialTarget(skill)) ||
@@ -1366,6 +1428,11 @@ export function statusForecast(state:BattleState,actorId:string,targetId?:string
   const result=settleAction({state,actorId,kind:skill?'skill':'attack',skillId:skill?.id,
     targetIds:targetId?[targetId]:[],probe:{skill,critical:false,statusOnly:true}}).state;
   return result.statusOdds??[];
+}
+
+function limitedTargets(ids: string[], skill?: Skill): string[] {
+  const n = skill?.numeric?.maxTargets;
+  return skill?.numeric?.mvu && n && Number.isInteger(n) && n > 0 ? ids.slice(0, n) : ids;
 }
 
 export function previewTargets(state: BattleState, actorId: string, targetId?: string, skill?: Skill): ActionPreview[] {
@@ -1377,7 +1444,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
   const enemy = b.side === 'player' ? 'enemy' : 'player';
   const side = mode === 'ally' || mode === 'self' || mode === 'allAlly' ? b.side : enemy;
   const group = mode === 'allAlly' || mode === 'allEnemy' || mode === 'all';
-  const ids = group ? aliveIds(state, side) : [mode === 'self' ? actorId : targetId || (side === b.side ? actorId : aliveIds(state, side)[0])].filter(Boolean);
+  const ids = group ? limitedTargets(aliveIds(state, side), skill) : [mode === 'self' ? actorId : targetId || (side === b.side ? actorId : aliveIds(state, side)[0])].filter(Boolean);
   if (!state.rules) return ids.flatMap(id => {
     const p = previewAction(state, actorId, id, skill);
     return p ? [p] : [];
@@ -1427,6 +1494,7 @@ export function previewAction(state: BattleState, actorId: string, targetIdIn?: 
   const resBoostMult = skill && payment?.bar ? RES_BOOST_MULT : 1;
   if (skill && isDomainSkill(skill)) return null;   // 领域：持续场效果，不做单点数值预览
   const spec: CombatSpec = skill ? parseCombatSpec(skill as any) : { target: 'enemy', effects: [{ tag: 'deal', mult: 1.0, times: 1 }] };
+  const mvu = !!skill?.numeric?.mvu;
   const magic = isMagicSkill(skill);
   const pvSkillText = skill ? `${skill.name ?? ''}${skill.skillType ?? ''}${skill.damage ?? ''}${skill.effect ?? ''}` : '';
   const env = bfElementMult(state.battlefieldAffixes, pvSkillText);   // 战场词缀元素倍率（镜像 settleAction）
@@ -1454,7 +1522,7 @@ export function previewAction(state: BattleState, actorId: string, targetIdIn?: 
     for (const e of dmgEffects) {
       if (e.tag === 'execute' && tc.curHp / Math.max(1, tb.maxHp) <= EXECUTE_THRESHOLD) { executeReady = true; total += tc.curHp; critTotal += tc.curHp; hits += 1; continue; }
       if (e.tag === 'detonate') {   // 引爆预览：目标当前 DoT 未来总量 ×1.5（无 DoT=0，不占段数）
-        const amt = Math.round(detonatableAmount(tc, state.round, bfNum(state.battlefieldAffixes, 'burnDotMult'), bfNum(state.battlefieldAffixes, 'poisonDotMult')) * 1.5);
+        const amt = reducedDamage(tc, Math.round(detonatableAmount(tc, state.round, bfNum(state.battlefieldAffixes, 'burnDotMult'), bfNum(state.battlefieldAffixes, 'poisonDotMult')) * 1.5));
         if (amt > 0) { total += amt; critTotal += amt; hits += 1; }
         continue;
       }
@@ -1462,13 +1530,13 @@ export function previewAction(state: BattleState, actorId: string, targetIdIn?: 
         base: (e.mult ?? 0) * atkTier + (e.flat ?? 0), atkTier, defTier,
         strengthStacks: effStr(actor), attackerWeak: hasWeak(actor), targetVulnerable: hasVuln(tc),
         chargeMult, envMult: env.mult * react.mult, resBoostMult,
-        dmgDealtPct: myPassive.dmgDealtPct, dmgTakenPct: tPass.dmgTakenPct, pierce: myPassive.pierce,
+        dmgDealtPct: myPassive.dmgDealtPct, dmgTakenPct: tPass.dmgTakenPct, pierce: Math.max(myPassive.pierce ?? 0, e.pierce ?? 0),
         targetDefending: tc.defending,
         critMult: myPassive.critMult,   // 不传 rng：预览不掷暴击，critDmg 单列
       });
       const times = Math.max(1, (e.times ?? 1) + (e.tag === 'deal' ? (myPassive.extraHits ?? 0) : 0));
-      total += dmg * times; hits += times;
-      critTotal += critDmg * times;
+      total += reducedDamage(tc, dmg) * times; hits += times;
+      critTotal += reducedDamage(tc, critDmg) * times;
     }
     const cc = myPassive.critChance ?? 0;
     return { kind: 'damage', total, hits, critChance: cc, critTotal: cc > 0 ? critTotal : undefined, executeReady: executeReady || undefined, chargeRounds: chargeRounds || undefined, targetId };
@@ -1476,7 +1544,7 @@ export function previewAction(state: BattleState, actorId: string, targetIdIn?: 
   const healE = spec.effects.find((e) => e.tag === 'heal');
   if (healE) {
     const tid = (targetIdIn && state.participants[targetIdIn] && state.initialState[targetIdIn]?.side === actorBlock.side) ? targetIdIn : actorId;
-    const amt = healAmount(healE, atkTier);
+    const amt = healAmount(healE, atkTier, mvu ? state.initialState[tid].maxHp : undefined);
     return { kind: 'heal', total: amt, hits: 1, critChance: 0, targetId: tid };
   }
   const blockE = spec.effects.find((e) => e.tag === 'block');
@@ -1485,7 +1553,7 @@ export function previewAction(state: BattleState, actorId: string, targetIdIn?: 
     const tc = state.participants[tid]; const tb = state.initialState[tid];
     if (!tc || !tb) return null;
     const defT = effCombatStats(tc, tb).pdef;
-    const amt = Math.max(1, Math.round((blockRaw(blockE, defT) + dexterityBonus(effDex(tc), defT)) * bfNum(state.battlefieldAffixes, 'blockMult')));
+    const amt = Math.max(1, Math.round((blockRaw(blockE, defT, mvu ? tb.maxHp : undefined) + dexterityBonus(effDex(tc), defT)) * bfNum(state.battlefieldAffixes, 'blockMult')));
     return { kind: 'block', total: amt, hits: 1, critChance: 0, targetId: tid };
   }
   return null;
@@ -1499,20 +1567,19 @@ export function advanceTurn(prev: BattleState, manualAlly = false): BattleState 
     return !p || p.left || p.curHp <= 0;
   };
   // 行动次数与全场轮次分开。已行动目标吃到的眩晕，也必须真正跳过下一手。
-  if (state.rules) {
-    const acted = state.participants[state.order[state.turn]];
-    if (acted) {
-      finishDebuffs(acted);
-      acted.controlWard = acted.status.some(s => s.combat?.cannotAct);
-      acted.status = acted.status.filter(s => {
-        if(s.combat?.actionTimed){
-          if(s.durationTurns==null || s.combat.grantedToSelf===state.round)return true;
-        }else if (!s.combat?.cannotAct && !s.combat?.silenced && !s.combat?.taunt) return true;
-        s.durationTurns = (s.durationTurns ?? 1) - 1;
-        s.startTurn = state.round;
-        return s.durationTurns > 0;
-      });
-    }
+  const acted = state.participants[state.order[state.turn]];
+  if (acted && (state.rules || acted.controlWard || acted.status.some(s => s.combat?.actionTimed))) {
+    if (state.rules) finishDebuffs(acted);
+    acted.controlWard = acted.status.some(s => s.combat?.cannotAct && (state.rules || s.combat.actionTimed));
+    acted.status = acted.status.filter(s => {
+      if (!state.rules && !s.combat?.actionTimed) return true;
+      if (s.combat?.actionTimed) {
+        if (s.durationTurns == null || s.combat.grantedToSelf === state.round) return true;
+      } else if (!s.combat?.cannotAct && !s.combat?.silenced && !s.combat?.taunt) return true;
+      s.durationTurns = (s.durationTurns ?? 1) - 1;
+      s.startTurn = state.round;
+      return s.durationTurns > 0;
+    });
   }
   let guard = 0;
   do {

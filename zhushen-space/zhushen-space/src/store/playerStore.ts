@@ -25,6 +25,7 @@ export interface CombatStatusMod {
   grantedToSelf?: number;
   removable?: boolean;
   healingReduction?: number;
+  damageReduction?: number; // 限时减伤（0~0.9），在防御和护盾后按实际伤害折减
   sourceName?: string;
   potency?: number;
   atkMult?: number;      // 攻击倍率增量（+0.25 = 攻击×1.25；负为削弱）

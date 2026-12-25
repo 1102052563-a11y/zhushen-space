@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react';
+import { GearNumbers } from '../AbilityNumbers';
 import { asText, type InventoryItem } from '../../store/itemStore';
 import { enhancedCombat } from '../../systems/enhanceEngine';
 import { SLOT_DEFS } from '../../systems/equipSlots';
@@ -95,7 +96,7 @@ function Crest() {
   </svg>;
 }
 
-type ItemFacts = Partial<Record<'origin'|'subType'|'combatStat'|'durability'|'score'|'killCount'|'category',unknown>>;
+type ItemFacts = Partial<Record<'origin'|'subType'|'combatStat'|'durability'|'score'|'killCount'|'category'|'numeric',unknown>>;
 
 function CombatFigure({ item, level }: { item: ItemFacts; level: number }) {
   const original = asText(item.combatStat).trim();
@@ -141,9 +142,10 @@ export function ItemStats({ item, owned, editor }: { item: ItemFacts; owned?: In
     ['origin','产地',asText(item.origin)],
   ] as const;
   const visible = details.filter(([, , value])=>!!value);
-  if (!owned && !visible.length && !asText(item.combatStat).trim()) return null;
+  if (!owned && !visible.length && !asText(item.combatStat).trim()) return <GearNumbers numeric={item.numeric} />;
   return <div className="item-stats">
     <CombatFigure item={item} level={owned?.enhanceLevel ?? 0}/>
+    <GearNumbers numeric={item.numeric} />
     {owned && <RecordLine item={owned}/>}
     {visible.length>0 && <dl className="item-metrics">
       {visible.map(([icon,name,value])=><div key={icon} className={typeof value!=='string'||value.length>10?'item-metric-wide':''}>

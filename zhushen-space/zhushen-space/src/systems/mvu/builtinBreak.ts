@@ -2,6 +2,7 @@ import type { ApiConfig } from '../../store/settingsStore';
 import { resolvePromptProfile } from '../modelPrompts';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import { claudeHead, geminiHead } from './builtinHeads';
+import { npcNumberRule, turnNumberRule } from './loadoutDetails';
 
 interface UpdateContext {
   prompt: string;
@@ -22,6 +23,8 @@ const task = `<must>
 /** MagVarUpdate 0.201.0 的额外模型顺序。把观察标记连同数据放在一条消息中，
  * 避免 Anthropic/Gemini 提升 system 后掏空观察区。末尾只约束本前端的 JSONPatch 协议。 */
 export function builtinMvuMessages({ prompt, input, story, world, randomHeader }: UpdateContext) {
+  // 局部协议可能只允许改文字。只有本轮明确提供量化要求时才提醒检查。
+  const quantified = prompt.includes(turnNumberRule) || prompt.includes(npcNumberRule);
   const observe: PromptMessage = {
     role: 'user',
     content: '<past_observe>\n' + JSON.stringify({ 玩家行动: input, 本轮正文: story }) + '\n</past_observe>',
@@ -47,7 +50,9 @@ export function builtinMvuMessages({ prompt, input, story, world, randomHeader }
           ...(world.trim() ? ['<additional_information>', world, '</additional_information>'] : []),
           prompt,
         ].join('\n')),
-        { role: 'user', content: observe.content + '\n请核对本轮事实，只提交一个完整的更新块。不要续写、解释或使用代码围栏。' },
+        { role: 'user', content: observe.content + '\n请核对本轮事实，只提交一个完整的更新块。' +
+          (quantified ? '逐项检查本次允许写入的装备、技能与天赋，效果必须有数字，不能只写等级和消耗。' : '') +
+          '不要续写、解释或使用代码围栏。' },
       ];
       variants.set(variant, messages);
       return messages;
@@ -58,7 +63,9 @@ export function builtinMvuMessages({ prompt, input, story, world, randomHeader }
       rows.unshift(system(Array.from(parts, n => n.toString(16).padStart(8, '0')).join('\n')));
     }
     rows.push(system(gemini
-      ? '仅提交一个完整的 <UpdateVariable> 块，依次填写 Analysis 和 JSONPatch。先核对主角和逐位在场人物，包括初次登场和本轮首次确认的档案。确无变化才填 []，不要续写剧情。'
+      ? '仅提交一个完整的 <UpdateVariable> 块，依次填写 Analysis 和 JSONPatch。先核对主角和逐位在场人物，包括初次登场和本轮首次确认的档案。' +
+        (quantified ? '按模板逐行核验适用字段。主动含目标、消耗、冷却和量化效果，攻击另填伤害，被动或天赋量化收益，装备写攻防和耐久。仅检查可写条目，不另列检查表。' : '') +
+        '确无变化才填 []，不要续写剧情。'
       : 'Return only one complete <UpdateVariable> block with Analysis followed by JSONPatch. No roleplay or code fences. Check the player and each present character for first appearances and newly confirmed facts. Use [] only if nothing changed.'));
     variants.set(variant, rows);
     return rows;

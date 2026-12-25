@@ -27,6 +27,8 @@ export const TARGET_MODES: TargetMode[] = ['self', 'ally', 'enemy', 'allEnemy', 
 
 /** 一条战斗效果（AI 生成时只能填这个；前端只读这个） */
 export interface CombatEffect {
+  mitigation?: boolean; // 仅 defUp：按 rate 折减承受伤害，和防御力提升分开计算
+  pierce?: number;     // 本段忽略的防御比例，与常驻穿透取较高值；不同于穿盾标签 pierce
   rate?: number;
   maxStacks?: number;
   stackMode?: 'stack'|'refresh'|'strongest'|'independent';
@@ -46,6 +48,9 @@ export interface CombatEffect {
     注：自定义能量条消耗/门槛不在此——那是玩家在主角⚡面板绑定的 skill.numeric.resCost/resGate（引擎结算时读取：
     付出消耗的技能自动进爆发档 ×1.3，门槛/点数不足退化普攻），AI 不生成该字段。 */
 export interface CombatSpec {
+  channel?: 'physical' | 'magic';
+  passive?: PassiveMod;
+  triggers?: CombatTrigger[];
   cost?: number;       // EP 消耗（缺省 0）
   target?: TargetMode; // 默认作用目标
   effects: CombatEffect[];
@@ -153,6 +158,8 @@ export function normalizeEffects(raw: unknown): CombatEffect[] {
     if (!r || typeof r !== 'object' || !isCombatTag((r as any).tag)) continue;
     const e = r as Record<string, unknown>;
     const eff: CombatEffect = { tag: e.tag as CombatTag };
+    if (eff.tag === 'defUp' && e.mitigation === true) eff.mitigation = true;
+    const pierce = toNum(e.pierce); if (pierce !== undefined) eff.pierce = clamp(pierce, 0, 1);
     const rate=toNum(e.rate); if(rate!==undefined)eff.rate=clamp(rate,0,1);
     const max=toNum(e.maxStacks); if(max!==undefined)eff.maxStacks=clamp(Math.round(max),1,99);
     if(e.stackMode==='stack'||e.stackMode==='refresh'||e.stackMode==='independent'||e.stackMode==='strongest')eff.stackMode=e.stackMode;
@@ -267,8 +274,14 @@ export function parseCombatSpec(skill: SkillLike): CombatSpec {
   const raw: any = skill?.numeric?.combat ?? (skill as any)?.combat;
   if (raw && typeof raw === 'object') {
     const effects = normalizeEffects(raw.effects);
-    if (effects.length) return { cost: parseCost(skill, raw.cost), target: validTarget(raw.target) ?? guessTarget(effects), effects };
+    // 新 MVU 的空效果也是明确声明（被动/场外能力）；不要把叙述猜成普攻。
+    if (effects.length || skill.numeric?.mvu) {
+      const spec: CombatSpec = { cost: parseCost(skill, raw.cost), target: validTarget(raw.target) ?? guessTarget(effects), effects };
+      if (raw.channel === 'magic' || raw.channel === 'physical') spec.channel = raw.channel;
+      return spec;
+    }
   }
+  if (skill.numeric?.mvu) return { cost: 0, target: 'self', effects: [] };
   const inferred = inferEffectsFromSkill(skill);
   const text = [skill.target, skill.name, skill.effect, skill.desc, ...(skill.tags ?? [])].join(' ');
   const beneficial = guessTarget(inferred) === 'self';
@@ -317,7 +330,12 @@ export const TRIGGER_CONDS: TriggerCond[] = ['always', 'targetBurning', 'targetP
 
 /** 一条触发器：on 事件发生时(可选满足 cond·按 chance 概率)触发 effect（标签效果，作用对象同事件目标/自身）。
     once=true 时整场战斗至多触发一次（「背水一战/濒死觉醒」类爆发；判重按聚合数组下标记在 Combatant.firedOnce）。 */
-export interface CombatTrigger { on: TriggerEvent; cond?: TriggerCond; chance?: number; once?: boolean; effect: CombatEffect; note?: string }
+export interface CombatTrigger {
+  on: TriggerEvent; cond?: TriggerCond; chance?: number; once?: boolean; effect: CombatEffect; note?: string;
+  threshold?: number;   // selfLowHp、targetLowHp 的最大生命比例阈值
+  cooldown?: number;    // 成功后两次触发的最小轮数间隔，1 表示同一轮仅一次
+  mvuChannel?: CombatSpec['channel'];  // 仅聚合时从来源继承，不由模型单独指定
+}
 
 /** 被动战斗修正（常驻；来自技能/天赋，聚合后全程生效）。所有项默认 0/无。 */
 export interface PassiveMod {
@@ -359,6 +377,8 @@ export function normalizeTriggers(raw: unknown): CombatTrigger[] {
     if ((TRIGGER_CONDS as string[]).includes(t.cond as string)) trig.cond = t.cond as TriggerCond;
     const ch = toNum(t.chance); trig.chance = ch !== undefined ? clamp(ch, 0, 1) : 1;
     if (t.once === true || t.once === 'true') trig.once = true;
+    const cooldown = toNum(t.cooldown); if (cooldown !== undefined) trig.cooldown = clamp(Math.round(cooldown), 0, 99);
+    const threshold = toNum(t.threshold); if (threshold !== undefined) trig.threshold = clamp(threshold, 0, 1);
     out.push(trig);
     if (out.length >= 8) break;
   }
@@ -415,6 +435,7 @@ export function inferTriggersFromSkill(s: SkillLike): CombatTrigger[] {
 function passiveOf(s: SkillLike): PassiveMod | undefined {
   const raw: any = s?.numeric?.combat ?? (s as any)?.combat;
   if (raw && typeof raw === 'object' && raw.passive) { const p = normalizePassive(raw.passive); if (p) return p; }
+  if (s.numeric?.mvu) return undefined;
   // 有主动规格时，只采纳明确的被动项。「三连斩」不能给整套技能常驻加段。
   if ((raw?.effects?.length || /主动/.test(s.skillType || '')) && !/被动/.test(s.skillType || '')) return undefined;
   if(raw?.rules || s.duelRules || parseStatusText(s).rules.length) return undefined;
@@ -422,6 +443,11 @@ function passiveOf(s: SkillLike): PassiveMod | undefined {
 }
 function triggersOf(s: SkillLike): CombatTrigger[] {
   const raw: any = s?.numeric?.combat ?? (s as any)?.combat;
+  if (s.numeric?.mvu) {
+    return normalizeTriggers(raw?.triggers).map(t => ({
+      ...t, mvuChannel: raw?.channel === 'magic' ? 'magic' : 'physical', note: s.name,
+    }));
+  }
   if (raw && typeof raw === 'object' && Array.isArray(raw.triggers)) { const t = normalizeTriggers(raw.triggers); if (t.length) return t; }
   if ((raw?.effects?.length || /主动/.test(s.skillType || '')) && !/被动/.test(s.skillType || '')) return [];
   if(raw?.rules || s.duelRules || parseStatusText(s).rules.length) return [];
@@ -462,11 +488,13 @@ export function mergePassive(a?: PassiveMod, b?: PassiveMod): PassiveMod {
  *  技能/天赋走 aggregatePassives；装备与宝石的高阶战斗属性（暴击/暴伤/破甲穿透无视防御/减伤）此前从不参与
  *  标签战斗结算 → "宝石效果不生效" 的根因。此函数把它们抽成 PassiveMod，与技能被动合并后即机械生效。
  *  只认能映射进标签 VM 的四类（暴击率/暴击伤害/穿透/减伤）；元素附魔·真伤等定值加成仍为叙述类，供正文/AI 读取。 */
-export function equipmentPassive(items: { effect?: string; affix?: string; combatStat?: string }[]): PassiveMod {
+export function equipmentPassive(items: (SkillLike & { affix?: string; combatStat?: string })[]): PassiveMod {
+  const explicit = aggregatePassives((items ?? []).filter(it => it.numeric?.mvu));
   const text = (items ?? [])
-    .map((it) => [it.effect, it.affix, it.combatStat].filter(Boolean).join(' '))
+    // MVU 的叙述、词缀与数值描述同一条效果。只把之后镶嵌的宝石另计。
+    .map(it => it.numeric?.mvu ? gemBonusText(it.effect) : [it.effect, it.affix, it.combatStat].filter(Boolean).join(' '))
     .join(' ');
-  if (!text.trim()) return {};
+  if (!text.trim()) return explicit;
   const sumPct = (re: RegExp): number => { let m: RegExpExecArray | null, s = 0; const r = new RegExp(re.source, 'gi'); while ((m = r.exec(text)) !== null) s += Number(m[1]) / 100; return s; };
   const maxPct = (re: RegExp): number => { let m: RegExpExecArray | null, s = 0; const r = new RegExp(re.source, 'gi'); while ((m = r.exec(text)) !== null) s = Math.max(s, Number(m[1]) / 100); return s; };
   const p: PassiveMod = {};
@@ -474,7 +502,12 @@ export function equipmentPassive(items: { effect?: string; affix?: string; comba
   const cm = sumPct(/暴击伤害\s*[+＋]?\s*(\d+(?:\.\d+)?)\s*%/);                    if (cm) p.critMult = clamp(cm, 0, 10);
   const pi = maxPct(/(?:无视|穿透|破甲)[^%\d]{0,4}?(\d+(?:\.\d+)?)\s*%/);          if (pi) p.pierce = clamp(pi, 0, 1);
   const dr = sumPct(/(?:伤害减免|减免伤害|受到?伤害[^%\d]{0,4}?减[免少]|减伤)\s*(\d+(?:\.\d+)?)\s*%/); if (dr) p.dmgTakenPct = -clamp(dr, 0, 0.9);
-  return p;
+  return mergePassive(p, explicit);
+}
+
+/** 镶嵌系统独立维护的加成，不能随基础装备词条再计一次。 */
+export function gemBonusText(effect?: string): string {
+  return String(effect ?? '').match(/【镶嵌加成：[^】]*】/gu)?.join(' ') ?? '';
 }
 
 /** 聚合某角色全部技能+天赋的触发器。 */

@@ -232,7 +232,8 @@ describe('MVU 主角装备与技能', () => {
     ]), before);
     planGear(before, next)();
     expect(learned()[0].numeric).toEqual({ ...numeric, maxTargets: 2, summonProfile: { count: 3, extra: 3 } });
-    expect(learned()[1].numeric).toEqual({ kind: 'skill', grade: 2, element: 'wind' });
+    expect(learned()[1].numeric).toMatchObject({ kind: 'skill', grade: 2, element: 'wind',
+      mvu: { profile: '位移', scope: 'field' }, combat: { effects: [] } });
     for (const invalid of [{ grade: 1 }, { grade: 5 }, { mpCostMultiplier: -1 }, { resCost: {} }, { combat: {} }, { maxTargets: 0 }]) {
       const currentState = current(), after = structuredClone(currentState);
       Object.assign(after.技能.S_B1_01.数值 as Row, invalid);

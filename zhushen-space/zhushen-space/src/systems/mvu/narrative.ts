@@ -9,6 +9,7 @@ import type { PromptMessage } from '../narrativeDiagnostics';
 import type { ChatMessage } from '../chatMessage';
 import { displayNarrative } from '../narrativeOutput';
 import { planCast } from './cast';
+import { equal } from './castFields';
 import { planPlayerStatuses } from './castRows';
 import { planMvuGameChanges } from './game';
 import { itemKey } from './inventory';
@@ -120,6 +121,8 @@ export function mvuStoryMessages(messages: PromptMessage[], prompt: string): Pro
 }
 
 export interface MvuSource {
+  /** 仅用于本地过期检查。复用行动前的完整快照，不能以发往模型的数值摘要替代。 */
+  actionData?: MvuBaseline['data'];
   context?: MvuContext;
   prompt?: string;
   world?: string;
@@ -162,7 +165,9 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
   const fail = (reason: string, issues = [failureIssue(reason)]): MvuSettlement => ({ commands: '', plan: { pending: reason }, before, issues });
   try {
     const current = buildMvuSnapshot(input);
-    if (source.prompt && renderMvu(current, source.update !== undefined) !== source.prompt) return fail('生成期间变量或更新规则已改变');
+    if (source.actionData && !equal(source.actionData, current.data) ||
+        source.prompt && renderMvu(current, source.update !== undefined) !== source.prompt)
+      return fail('生成期间变量或更新规则已改变');
     before = { data: current.data, rules: current.rules, worldBookText: source.world,
       ...(source.context ? { context: source.context } : {}),
       ...(facilityGranted.length ? { facilityGranted: [...facilityGranted] } : {}) };

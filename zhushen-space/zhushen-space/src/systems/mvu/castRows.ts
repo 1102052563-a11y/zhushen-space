@@ -11,7 +11,8 @@ import { normalizeEquipSlot, slotAcceptsCategory } from '../equipSlots';
 import { parseDurationMinutes, parseDurationTurns, parseGameMinutes } from '../gameClock';
 import { narratedMaxTurns } from '../statusCommands';
 import { itemEffectWithBonus } from '../loadoutItemDetails';
-import { withNpcLoadoutNumbers } from './loadoutNumbers';
+import { quantifyEquipment, quantifySkill, quantifyTalent, refreshEquipment, refreshSkill, refreshTalent } from './abilityNumbers';
+import { abilityBasis, withNpcLoadoutNumbers } from './loadoutNumbers';
 import { talentNumeric } from './honors';
 import { itemKey, itemNumericPatch, numericView, pins } from './inventory';
 import { skillAdd, skillPatch, skillUpdate, skillView } from './gear';
@@ -181,6 +182,7 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
     check(!it.locked, '物品已锁定');
     fields(diff, keys, '背包', []);
     const patch = itemPatch(diff, '背包「' + castFieldLabel(it.name) + '」', it);
+    if (it.quantity && patch.quantity !== 0 && ['武器', '防具', '饰品', '法宝'].includes(patch.category ?? it.category)) refreshEquipment(it, patch);
     const changed = Object.keys(patch);
     if ('槽位' in diff) changed.push('equipped', 'equipSlot');
     check(changed.every(key => !isLockedKey(lkItemField(it.id, key))), '物品字段已锁定');
@@ -196,7 +198,7 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
   let position = 0;
   additions(bag, change, '新增物品', (entry, name) => {
     const raw = normalizeNpcItem(entry);
-    const row = id.startsWith('C') ? withNpcLoadoutNumbers('新增物品', raw, n) : raw;
+    const row = withNpcLoadoutNumbers('新增物品', raw, n);
     fields(row, ['名称', '属性加成', ...keys], '新增物品', ['名称', '类型', '品级', '效果']);
     const patch = itemPatch(row, '新增物品第' + (++position) + '件「' + castFieldLabel(name) + '」');
     if ('属性加成' in row) patch.effect = itemEffectWithBonus(patch.effect ?? '',
@@ -206,7 +208,8 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
     check(!useLocks.getState().locksWithPrefix(lkItemField(newId, '')).length, '新增物品编号对应的字段已锁定');
     const item: NpcOwnedItem = { id: newId, name, category: patch.category!, gradeDesc: patch.gradeDesc!, effect: patch.effect!,
       quantity: 1, equipped: false, addedAt: Date.now(), ...patch };
-    write.push(() => api.addNpcItem(id, item));
+    const equippedItem = ['武器', '防具', '饰品', '法宝'].includes(item.category) ? quantifyEquipment(item) : item;
+    write.push(() => api.addNpcItem(id, equippedItem));
     if (row.槽位 !== undefined && row.槽位 !== '') slot(newId, item.category, row.槽位);
   });
   write.push(...equip);
@@ -234,13 +237,12 @@ function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data
     }
     const parsed = skillUpdate.safeParse(diff);
     if (!parsed.success) check(false, '技能字段无效（' + castFieldLabel(s.name) + '），' + fieldIssues(diff, parsed.error.issues));
-    const patch = skillPatch(parsed.data, s);
+    const patch = refreshSkill(s, skillPatch(parsed.data, s), abilityBasis(n));
     check(Object.keys(patch).every(key => !isLockedKey(lkCharSkill(id, s.name, key))) &&
       (!patch.rarity || !isLockedKey(lkCharSkill(id, s.name, 'grade'))), '技能字段已锁定');
     write.push(() => api.updateSkill(id, s.id, patch));
   });
-  additions(skills, change, '新增技能', (raw, name) => {
-    const row = id.startsWith('C') ? withNpcLoadoutNumbers('新增技能', raw, n) : raw;
+  additions(skills, change, '新增技能', (row, name) => {
     check(!useLocks.getState().locksWithPrefix(lkCharSkill(id, name, '')).length, castFieldLabel(name) + '技能字段已锁定');
     const parsed = skillAdd.safeParse(row);
     if (!parsed.success) check(false, '新增技能字段无效（' + castFieldLabel(name) + '），' + fieldIssues(row, parsed.error.issues));
@@ -248,7 +250,8 @@ function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data
     const p = parsed.data;
     const skill: Omit<Skill, 'addedAt'> = { id: next(), name, skillType: p.类型, level: p.等级, desc: p.描述 ?? '',
       effect: p.效果, rarity: '普通', ...skillPatch(p) };
-    write.push(() => api.addSkill(id, skill));
+    const quantified = quantifySkill(skill, abilityBasis(n));
+    write.push(() => api.addSkill(id, quantified));
   });
 
   const grades = ['D', 'C', 'B', 'A', 'S', 'SS', 'SSS'];
@@ -268,16 +271,16 @@ function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data
       return;
     }
     fields(diff, [...Object.keys(talentText), '数值'], '天赋', []);
-    const patch = traitPatch(diff, t);
+    const patch = refreshTalent(t, traitPatch(diff, t), abilityBasis(n));
     check(Object.keys(patch).every(key => !isLockedKey(lkCharTrait(id, t.name, key))), '天赋字段已锁定');
     write.push(() => api.updateTrait(id, t.name, patch));
   });
-  additions(talents, change, '新增天赋', (raw, name) => {
-    const row = id.startsWith('C') ? withNpcLoadoutNumbers('新增天赋', raw, n) : raw;
+  additions(talents, change, '新增天赋', (row, name) => {
     fields(row, ['名称', ...Object.keys(talentText), '数值'], '新增天赋', ['名称', '品级', '效果']);
     check(!useLocks.getState().locksWithPrefix(lkCharTrait(id, name, '')).length, castFieldLabel(name) + '天赋字段已锁定');
     const patch = traitPatch(row);
-    write.push(() => api.addTrait(id, { name, effect: patch.effect!, rarity: patch.rarity!, desc: '', ...patch }));
+    const trait = quantifyTalent({ name, effect: patch.effect!, rarity: patch.rarity!, desc: '', ...patch }, abilityBasis(n));
+    write.push(() => api.addTrait(id, trait));
   });
 
   const pending: Omit<Title, 'addedAt'>[] = [];

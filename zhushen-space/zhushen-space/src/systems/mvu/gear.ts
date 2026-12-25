@@ -1,4 +1,7 @@
-import { loadoutDetailRules } from './loadoutDetails';
+import { quantifyEquipment, quantifySkill, refreshEquipment, refreshSkill } from './abilityNumbers';
+import { abilityBasis, withNpcLoadoutNumbers } from './loadoutNumbers';
+import { usePlayer } from '../../store/playerStore';
+import { loadoutDetailRules, turnNumberRule } from './loadoutDetails';
 import * as z from 'zod/mini';
 import { ITEM_GRADES, isResourcePseudoItem, useItems, type InventoryItem, type ItemCategory } from '../../store/itemStore';
 import { isQuestName, normSkillTier, SKILL_TIER_ORDER, useCharacters, type Skill } from '../../store/characterStore';
@@ -76,11 +79,11 @@ export function buildGear(input: string): { data: Data; rules: string } {
     '    check:',
     '      - 仅更新主角永久技能，按已有 ID 修改详情，名称只读，不能降级。仅本轮明确遗忘或失去某项技能时，将对应遗忘设为 true 并保留其他字段。升级只记已发生的成长，不能重复结算设施升级。',
     '      - 等级写 Lv.1 至 Lv.9999，可保留入门·等前缀，满级可用 Lv.EX。品级按' + SKILL_TIER_ORDER.join('、') + '递增。',
-    '      - 数值为对象，支持 grade（1 到 4 整数）、rarityTier、element、activeProfile、cooldownProfile、targetMode、targetScope（均字符串）、maxTargets、summonProfile.count（正整数）、mpCostMultiplier（非负数）。保留已有键，禁止改写脚本和资源条绑定。',
+    '      - ' + turnNumberRule,
     '  新增技能:',
     '    type: array',
     '    check:',
-    '      - 仅向 /新增技能/- 插入实际习得的技能，每轮最多 6 项。必填名称、等级、类型（如主动、被动）、效果。按实际情况补齐品级、冷却、消耗、目标、伤害、属性加成、描述、总层数、层级进度、各层效果、标签（字符串数组）、备注。',
+    '      - 仅向 /新增技能/- 插入实际习得的技能，每轮最多 6 项。必填名称、等级、品级、类型（如主动、被动）、效果与上述适用的数值字段。按实际情况补齐描述、总层数、层级进度、各层效果、标签（字符串数组）、备注。',
     '      - 不添加任务、配方、装备附带能力和未使用的技能卷轴。文本写单行字符串，名称限 64 字，效果、词缀、各层效果限 4096 字，描述、备注限 2048 字。战斗配置和资源绑定由前端维护。',
   ].join('\n');
   return { data, rules };
@@ -192,17 +195,18 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
     }
     if (fields.名称) reserveName(fields.名称, itemNames);
     const update = itemPatch(fields, source, narrative, removal);
+    if (!removal) refreshEquipment(source, update);
     if (Object.keys(update).length) itemEdits.push({ source, patch: update, removal });
   }
   for (const row of additions(after.新增装备, addLimit)) {
-    const parsed = gearAdd.safeParse(row);
+    const parsed = gearAdd.safeParse(withNpcLoadoutNumbers('新增物品', row));
     if (!parsed.success) check(false, '新增装备第' + (newItems.length + 1) + '件，' + fieldIssues(row, parsed.error.issues, '装备'));
     const p = parsed.data;
     reserveName(p.名称, itemNames);
-    const item: NewItem = {
+    const item: NewItem = quantifyEquipment({
       name: p.名称, category: p.类型, gradeDesc: p.品级, effect: p.效果, equipped: false, quantity: 1, tags: [],
       ...itemPatch(p),
-    };
+    });
     if (p.槽位) {
       // 入库与自动穿戴可分开。穿戴未获准时保留实物，不改动已占槽位、交易或交付数量。
       try { schedule(item, p.槽位); }
@@ -223,7 +227,7 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
     }
     const p = skillUpdate.safeParse(patch);
     if (!p.success) check(false, '技能「' + castFieldLabel(source.name) + '」' + fieldIssues(patch, p.error.issues));
-    skillEdits.push({ source, patch: skillPatch(p.data, source) });
+    skillEdits.push({ source, patch: refreshSkill(source, skillPatch(p.data, source), abilityBasis(usePlayer.getState().profile)) });
   }
   const skillNames = new Set(skills().map(sk => skillKey(sk.name)));
   const additionsList = additions(after.新增技能, addLimit);
@@ -238,8 +242,8 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
     check(!skillNameIsItemGranted(p.名称, grants) || narrativeShowsAcquisition(p.名称, narrative),
       '装备附带或尚未使用的卷轴技能不能直接习得');
     skillNames.add(key);
-    newSkills.push({ name: p.名称, skillType: p.类型, level: p.等级, desc: p.描述 ?? '', effect: p.效果,
-      rarity: '普通', ...skillPatch(p) });
+    newSkills.push(quantifySkill({ name: p.名称, skillType: p.类型, level: p.等级, desc: p.描述 ?? '', effect: p.效果,
+      rarity: '普通', ...skillPatch(p) }, abilityBasis(usePlayer.getState().profile)));
   }
 
   const checkLocks = () => {

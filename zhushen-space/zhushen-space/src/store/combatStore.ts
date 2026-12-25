@@ -109,6 +109,7 @@ export interface Combatant {
   left?: boolean;                       // 已撤退/逃离战场（不再排进出手顺序）
   lastSkillIds?: string[];              // 最近两次施放的技能 id（敌人 AI「不连放同技」读取；settleAction 维护）
   phasesFired?: number[];               // BOSS 已触发的阶段阈值（hpPct 列表，防重复触发；随存档走）
+  triggerReadyRound?: Record<number, number>; // 触发器下次可用轮次，按入场时的聚合下标记录
   firedOnce?: number[];                 // once 触发器已触发的下标（背水一战类每场一次；按聚合 triggers 数组下标记）
   shockedOnce?: boolean;                // 感电元素反应已在本场发生过（每场每目标限一次，防控制链）
   stats?: { dealt: number; taken: number; healed: number };   // 战斗统计累计（输出/承伤/治疗量；ended 统计卡+战报「数据=」段）

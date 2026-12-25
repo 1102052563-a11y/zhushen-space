@@ -1,3 +1,4 @@
+import { gemBonusText } from './combatTags';
 import type { PlayerAttrs } from '../store/playerStore';
 
 /* 把技能/天赋/装备文本里的「属性加成」解析成对六维的实际数值增减，
@@ -73,6 +74,15 @@ function sumBonus(items: any[], fields: string[], gateConditional = false): Attr
     // 优先 attrBonus；为空再退回其它字段，避免同一加成在 attrBonus 与 effect 里被重复计两次
     const primary = (it?.attrBonus ?? '').toString().trim();
     let texts = primary ? [primary] : fields.map((f) => it?.[f]).filter(Boolean);
+    // MVU 条件触发与主动技能说明中的六维不常驻。生成时仅把永久项写入 attrBonus。
+    if (it?.numeric?.mvu) {
+      const explicit = primary || String(it.numeric.attrBonus ?? '');
+      const active = it.numeric.kind === 'skill' && it.numeric.activeProfile && it.numeric.activeProfile !== 'passive';
+      const temporary = /低于|高于|不足|击杀|每回合|概率|几率|叠加|濒死/.test(explicit);
+      texts = active || temporary || it.numeric.mvu.scope === 'field'
+        ? [] : [stripConditionalAttrSegments(explicit).replace(/[+-]?\d+(?:\.\d+)?\s*[％%]/g, '')];
+      if (gateConditional) texts.push(gemBonusText(it.effect));
+    }
     // 装备：先把"需发动/触发/限时状态"的条件段落剔掉，只按常驻被动算——防条件加成被当永久加成塞进状态栏
     if (gateConditional) texts = texts.map((t) => stripConditionalAttrSegments(String(t))).filter(Boolean);
     // 注：镶嵌宝石的加成已由 gemEngine.applyGemsToEffect 写进装备 effect（effect 已在上面被读取），

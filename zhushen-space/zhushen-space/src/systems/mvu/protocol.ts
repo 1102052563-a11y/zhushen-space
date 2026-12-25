@@ -26,20 +26,22 @@ const npcExample = {
     外观: '横起短枪拦路，另一手提灯照向路引|磨旧的褐色皮甲，左臂系着守卫臂章|城门口内侧的石阶旁|精瘦长臂，重心压在前脚|左眉断处的浅疤映着灯光',
     当前动机: '路引上的印泥盖住了旧章边缘，他担心再放过一支冒用商号的车队。', 附加信息: { 位置: '城门口' },
     新增技能: [
-      { 名称: '拦截', 类型: '主动', 等级: 'Lv.2', 品级: '普通', 目标: '近处单体', 消耗: '5 EP', 冷却: '2回合',
-        效果: '目标从正面抢过关口时，横起短枪抵住其前进路线，迫使对方停步或绕行。目标已越过枪杆或从身后接近时无法拦截。' },
-      { 名称: '换岗示警', 类型: '主动', 等级: 'Lv.1',
-        效果: '换岗时发现有人趁乱闯关，按守卫约定的节奏吹哨，提醒听得见哨声的同伴留意岗口。哨声被喧闹盖住时无法传达警讯。' },
-      { 名称: '识伪', 类型: '被动', 等级: 'Lv.1',
-        效果: '查验路引时，对照熟悉的印模辨认字口缺损和边框错位，发现可疑的伪造痕迹。印迹模糊或未见过原印时，无法据此断定真伪。' },
+      { 名称: '拦截', 类型: '主动', 等级: 'Lv.2', 品级: '普通', 目标: '敌方单体', 消耗: '5 EP', 冷却: '2回合', 伤害: '物理攻击105%',
+        效果: '目标从正面抢过关口时，横起短枪击打其膝弯，命中后20%概率眩晕1回合。目标已越过枪杆或从身后接近时无法拦截。' },
+      { 名称: '换岗示警', 类型: '主动', 等级: 'Lv.1', 品级: '普通', 目标: '最多3名友军', 消耗: '4 EP', 冷却: '3回合',
+        效果: '发现有人趁乱闯关，按约定的节奏吹哨，提醒同伴靠拢举盾。听见哨声的友军防御力+8%，持续2回合，隔墙无法传达警讯。' },
+      { 名称: '识伪', 类型: '被动', 等级: 'Lv.1', 品级: '普通', 目标: '自身',
+        效果: '查验路引时，熟悉的印模使核对效率+10%，辨认字口缺损和边框错位。印迹模糊或未见过原印时，无法据此断定真伪。' },
     ],
-    新增天赋: [{ 名称: '夜视', 品级: 'D', 效果: '夜巡时借月光或灯火余晖，仍能分辨近处行人的手势和衣襟轮廓。完全无光时无法视物。' },
-      { 名称: '沉着', 品级: 'D', 效果: '突遇争执或人群惊叫时，能稳住呼吸，按原顺序核查手中凭证。镇静并不能弥补缺失的线索。' }],
-    新增物品: [{ 名称: '岗哨短枪', 类型: '武器', 品级: '白色', 攻防: '攻击力+5',
+    新增天赋: [{ 名称: '夜视', 品级: 'D', 类型: '感知类', 等级: '觉醒·Lv.1',
+        效果: '夜巡时借月光或灯火余晖，能分辨10米内行人的手势和衣襟轮廓。完全无光时无法视物。' },
+      { 名称: '沉着', 品级: 'D', 类型: '精神类', 等级: '觉醒·Lv.1', 属性加成: '智力+1',
+        效果: '平日习惯按顺序核查手中凭证，突遇争执或人群惊叫也能稳住呼吸。镇静并不能弥补缺失的线索。' }],
+    新增物品: [{ 名称: '岗哨短枪', 类型: '武器', 品级: '白色', 攻防: '攻击力+5', 耐久: '12/15', 评分: '9',
       效果: '短枪便于在狭窄门洞内横握，能以枪杆抵住迎面挤来的行人。枪身较短，够不到退至门外的目标。' },
-      { 名称: '值勤皮甲', 类型: '防具', 品级: '白色', 攻防: '防御力+3', 耐久: '8/10',
+      { 名称: '值勤皮甲', 类型: '防具', 品级: '白色', 攻防: '防御力+3', 耐久: '8/10', 评分: '8',
         效果: '胸背的叠皮能分散推搡和轻击带来的冲力。腋下留有活动空隙，挡不住从缝隙刺入的利器。' },
-      { 名称: '守卫臂章', 类型: '饰品', 品级: '白色',
+      { 名称: '守卫臂章', 类型: '饰品', 品级: '白色', 攻防: '防御力+1', 耐久: '6/8', 评分: '4',
         效果: '系在上臂时露出夜巡队的纹样，方便同岗守卫在拥挤处辨认执勤人员。臂章不能代替通行凭证。' },
       { 名称: '巡夜灯', 类型: '工具', 品级: '白色', 数量: 1,
         效果: '将灯罩侧口朝向摊开的路引，灯光能照清近处的印痕和纸纹。照明范围有限，难以看清远处的人脸。' }],
@@ -60,13 +62,13 @@ function outputFormat(data: Data): string {
     'JSONPatch 是按执行顺序排列的严格 JSON 数组。每条只允许一种结构，insert、replace、delta 仅有 op、path、value 三键，remove 仅有 op、path，move 仅有 op、from、to。不加多余键、注释、重复字段或尾逗号。',
     '只写当前变量表允许的差异。路径按 JSON Pointer 以 / 分段，键名中的 ~ 转为 ~0，/ 转为 ~1。父路径必须存在，以下划线开头、已锁定和注明只读的字段一律不提交。',
     'replace 修改已有值，delta 对已有数字加有符号的数值，insert 插入新键或向数组末尾 /- 追加一项。remove 删除已有项，move 从 from 移到 to，仅在对应规则允许时使用。',
-    '遵守快照字段类型。数值用 JSON 数字，不带引号、单位或千位逗号；布尔值用 true 或 false，文本用单行字符串。示例只示范结构，不照抄人物、数值或路径。',
+    '遵守快照字段类型。数字字段用 JSON 数字，布尔值用 true 或 false，文本用单行字符串。示例只示范结构，不照抄人物、数值或路径。',
   ];
   if (full) {
     rules.push(
       '本轮首次确认的人物、宠物、物品、装备、技能、天赋、称号、状态、任务、配方、势力及世界记录，按各组模板一次写全适用字段和有依据的子条目。已结算的奖励、收支和设施操作不重复登记，未知秘密与未获资产不编造。每项变化只写一次，交易和转交按整笔填写，别另写一次收支。',
       '主角身份写 /主角档案/身份。人物只用 NPC 字典。更新已有成员用 /NPC/表中原编号/字段，例如 /NPC/C1/好感度。正式返场按 /返场NPC/- 插入原编号。不要自造编号或重复建档。',
-      '首次在场的具名人物逐人 insert 到 /NPC/中文姓名，value 是一个对象。姓名与路径一致，身份为单一称谓，动作、穿着、位置、身段、样貌五段合写到“外观”，阶位末尾的身份必须一致。新增技能、新增天赋、新增物品都是 value 内部的数组，绝不能和 op 并列或拆到主角根级。等级用 Lv.1 等字符串，物品数量用正整数。',
+      '首次在场的具名人物逐人 insert 到 /NPC/中文姓名，value 是一个对象。姓名与路径一致，身份为单一称谓，动作、穿着、位置、身段、样貌五段合写到“外观”，阶位末尾的身份必须一致。新增技能、新增天赋、新增物品都是 value 内部的数组，绝不能和 op 并列或拆到主角根级。等级用 Lv.1 等字符串，物品数量用正整数。装备、技能、天赋的消耗、冷却、伤害、属性加成、攻防、耐久和评分按模板写成字符串。',
       '禁止写入 /世界/名称（即使为空或仍在乐园，场景移动只写 /世界/地点）、/主角档案/生物强度（自动计算）、/杂项/_世界阶位、主角阶位、生命与法力上限。只在时间推进时写 /世界/时间，沿用原历法和日期，时刻用有效的 HH:mm；乐园中 /杂项/轮回历 与世界时间一致。不可倒退或用相对时长代替时间。',
     );
     const review = profileReview(data);
@@ -92,6 +94,32 @@ export function publicMvuData(data: Data): Data {
   return { ...rest, NPC: 在场NPC };
 }
 
+// 行动前快照仍保存完整战斗数据。正文、独立更新和变量宏只看同一份可读数值，
+// 避免把战斗脚本、推算依据与多份重复公式塞进提示词，或误导模型回写内部对象。
+function visibleValue(this: unknown, key: string, value: unknown): unknown {
+  if (key !== '_数值' || !isObject(this) || !isObject(value) || !isObject(value.mvu)) return value;
+  const row = this, view: Data = {};
+  const metrics = Array.isArray(value.mvu.metrics) ? value.mvu.metrics : [];
+  const lines = new Set<string>();
+  for (const metric of metrics) {
+    if (!isObject(metric) || typeof metric.label !== 'string' || typeof metric.value !== 'string') continue;
+    const { label, value: amount } = metric;
+    if (!label.trim() || label.length > 20 || !amount.trim() || amount.length > 96) continue;
+    if (typeof row[label] === 'string' && row[label]) continue;
+    if (label === '每段伤害' && row.伤害) continue;
+    if (typeof row.属性加成 === 'string' && row.属性加成.includes(label + amount)) continue;
+    lines.add(label + ' ' + amount);
+    if (lines.size >= 10) break;
+  }
+  if (lines.size) view.机制 = [...lines].join('，');
+  for (const field of ['resCost', 'resGate']) {
+    const binding = value[field];
+    if (isObject(binding) && typeof binding.id === 'string' && typeof binding.amount === 'number')
+      view[field] = { id: binding.id, amount: binding.amount };
+  }
+  return Object.keys(view).length ? view : undefined;
+}
+
 export function formatMvuVariable(data: Data, path: string): string {
   const [root, ...keys] = path.trim().split('.');
   if (root !== 'stat_data') return '';
@@ -100,10 +128,10 @@ export function formatMvuVariable(data: Data, path: string): string {
   let current: unknown = !keys.length || keys[0] === 'NPC' ? publicMvuData(data) : data;
   for (const key of keys) {
     if (!isObject(current) || !Object.hasOwn(current, key)) return '';
-    current = current[key];
+    current = visibleValue.call(current, key, current[key]);
   }
   return current !== null && typeof current === 'object'
-    ? dump(current, { noRefs: true, lineWidth: -1 }).trimEnd() : String(current ?? '');
+    ? dump(current, { noRefs: true, lineWidth: -1, replacer: visibleValue }).trimEnd() : String(current ?? '');
 }
 
 export function formatMvuMacro(data: Data, path: string): string {

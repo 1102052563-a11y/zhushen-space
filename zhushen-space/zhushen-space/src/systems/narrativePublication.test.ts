@@ -114,7 +114,7 @@ it.each([true, false])('MVU 任务证据独立核对，保留已验证的背包�
   const raw = story + update([
     { op: 'delta', path: '/背包/I_B1_7/数量', value: -1 },
     { op: 'delta', path: '/主角/生命值', value: 20 },
-    { op: 'insert', path: '/新增装备/-', value: { 名称: '青剑', 类型: '武器', 品级: '白色', 效果: '锋利' } },
+    { op: 'insert', path: '/新增装备/-', value: { 名称: '青剑', 类型: '武器', 品级: '白色', 效果: '锋利', 耐久: '20/20' } },
     { op: 'insert', path: '/新增技能/-', value: { 名称: '疾风步', 类型: '主动', 等级: 'Lv.1', 效果: '快速移动' } },
     { op: 'delta', path: '/在场NPC/C1/好感度', value: 5 },
     { op: 'insert', path: '/新增NPC/-', value: { 姓名: '林川', 身份: '巡逻守卫' } },

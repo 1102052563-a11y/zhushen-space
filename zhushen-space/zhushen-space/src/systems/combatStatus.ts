@@ -67,7 +67,9 @@ export function extraTemplate(e:CombatEffect,atk:number):StatusTemplate|null {
     case 'atkDown':return make({atkMult:-capped},'攻击降低 '+pct(capped));
     case 'defDown':return make({defMult:-capped},'防御降低 '+pct(capped));
     case 'atkUp':return make({atkMult:rate},'攻击提高 '+pct(rate));
-    case 'defUp':return make({defMult:rate},'防御提高 '+pct(rate));
+    case 'defUp':
+      if (e.mitigation) return { ...make({ damageReduction: capped }, '受到伤害降低 ' + pct(capped)), name: '减伤' };
+      return make({defMult:rate},'防御提高 '+pct(rate));
     case 'wound':return make({healingReduction:rate},'受到治疗减少 '+pct(rate));
     case 'bleed':{
       const loss=Math.max(1,Math.round(atk*rate));
@@ -79,7 +81,7 @@ export function extraTemplate(e:CombatEffect,atk:number):StatusTemplate|null {
   }
 }
 function potency(mod:CombatStatusMod){
-  return Math.abs(mod.atkMult??0)+Math.abs(mod.defMult??0)+(mod.dotPerRound??0)+(mod.hotPerRound??0)+
+  return (mod.damageReduction ?? 0) + Math.abs(mod.atkMult??0)+Math.abs(mod.defMult??0)+(mod.dotPerRound??0)+(mod.hotPerRound??0)+
     (mod.poisonUnit??0)*(mod.poisonStacks??0)+(mod.healingReduction??0)+(mod.thorns??0)+
     (mod.strengthStacks??0)+(mod.dexterityStacks??0);
 }
@@ -95,7 +97,10 @@ export function applyDuelStatus(state:BattleState,actorId:string,targetId:string
   const target=state.participants[targetId],a=state.initialState[actorId],b=state.initialState[targetId];
   if(!a||!b||!target||target.left||target.curHp<=0)return false;
   const tag=e.tag, mode=modeFor(e), reg=TAG_REGISTRY[tag];
-  const same=target.status.filter(s=>s.combat?.tag===tag || (!s.combat?.tag && s.name===reg.label));
+  const same = target.status.filter(s => {
+    if (tag === 'defUp' && !!s.combat?.damageReduction !== !!e.mitigation) return false;
+    return s.combat?.tag === tag || (!s.combat?.tag && s.name === reg.label);
+  });
   const prev=mode==='independent'?undefined:same[0];
   const before=layers(prev);
   const max=tag==='corrosion'?5:Math.max(1,Math.min(99,e.maxStacks??(tag==='poison'?15:99)));

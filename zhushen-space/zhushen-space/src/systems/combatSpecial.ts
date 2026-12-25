@@ -24,9 +24,13 @@ const mark = (c:Combatant, kind:SpecialMark['kind']) => c.ruleMarks?.find(m=>m.k
 
 export function readSpecial(input:Holder,mode:'active'|'passive'|'auto'='auto'){
   if(input.duelRules!==undefined) return parseSpecial({rules:input.duelRules},mode);
+  // 玩家手动适配优先。MVU 已有明确的战斗标签时，不再把叙述中的条件重复编译为演练规则。
+  const numeric = (input as Skill).numeric;
+  if (numeric?.mvu && numeric.combat && typeof numeric.combat === 'object' && 'effects' in numeric.combat) return { rules: [] };
   return parseSpecial(input,mode);
 }
 export function isPassiveAbility(item:Skill) {
+  if(item.numeric?.mvu && item.numeric.activeProfile === 'passive') return true;
   if(/被动|passive/i.test(item.skillType||''))return true;
   const result=readSpecial(item);
   return !result.pending && !!result.rules.length && !result.rules.some(isActiveRule);

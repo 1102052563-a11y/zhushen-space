@@ -163,3 +163,29 @@ it('关闭 NPC 自动装备时完整入库但不会穿戴，也尊重结算前�
     expect(npcs().C1.items[0].equipped).toBe(false);
   } finally { useSettings.setState({ allowAutoEquipNpc: original }); }
 });
+
+it('MVU 新增技能升级时重算本地数值，保留来源和自定义资源，数值锁生效', () => {
+  perform([insert('新增技能', { 名称: '斩击', 类型: '主动', 等级: 'Lv.1', 效果: '挥剑攻击目标' })]);
+  const first = characters().C1.skills[0];
+  expect(first.numeric?.mvu?.source).toBe('local');
+  useCharacters.getState().updateSkill('C1', first.id, {
+    numeric: { ...first.numeric, kind: 'skill', resCost: { id: 'rage', amount: 1 } },
+  });
+  const level = (n: number) => set('技能/' + first.id + '/等级', 'Lv.' + n);
+  perform([level(10)]);
+  const next = characters().C1.skills[0];
+  expect(next.damage).not.toBe(first.damage);
+  expect(next.numeric?.resCost).toEqual({ id: 'rage', amount: 1 });
+  useLocks.getState().lock(lkCharSkill('C1', first.name, 'numeric'));
+  expect(() => perform([level(15)])).toThrow('锁定');
+  expect(characters().C1.skills[0]).toEqual(next);
+});
+
+it('带段数和穿透的显式伤害在升级后保持，更新只重新计算派生字段', () => {
+  perform([insert('新增技能', { 名称: '流光', 类型: '主动', 等级: 'Lv.1', 伤害: '3段，每段物理攻击60%，穿透10%', 效果: '闪身挥剑。' })]);
+  const { id } = characters().C1.skills[0];
+  perform([set('技能/' + id + '/等级', 'Lv.3')]);
+  expect(characters().C1.skills[0].numeric?.combat).toMatchObject({
+    effects: [{ tag: 'deal', times: 3, mult: .6, pierce: .1 }],
+  });
+});

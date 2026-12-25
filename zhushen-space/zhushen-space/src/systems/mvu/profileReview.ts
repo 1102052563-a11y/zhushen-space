@@ -63,7 +63,8 @@ export function profileReview(data: Row): string {
       const positions = !isRow(extra) || locked.includes('附加信息') ? [] :
         ['位置', '种族', '所属势力'].filter(key => extra[key] === '' && !locked.includes('附加信息/' + key));
       const missing = [missingFields(row, keys).join('、'), ...positions.map(key => '附加信息/' + key)].filter(Boolean).join('、');
-      const tables = ['技能', '天赋', '背包'].filter(key =>
+      const initialized = Array.isArray(row._已初始化空栏) ? row._已初始化空栏 : [];
+      const tables = ['技能', '天赋', '背包'].filter(key => !initialized.includes(key) &&
         isRow(row[key]) && !Object.keys(row[key]).length && !locked.includes(key) &&
         !locked.includes(key === '背包' ? '新增物品' : '新增' + key) && !(key === '背包' && row._已发初始装备));
       if (!missing && !tables.length) continue;

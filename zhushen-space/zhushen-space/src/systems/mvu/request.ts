@@ -3,6 +3,7 @@ import type { ApiConfig } from '../../store/settingsStore';
 import { apiChatFallback } from '../apiChat';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import { displayNarrative } from '../narrativeOutput';
+import { equal } from './castFields';
 import { resolveMvuApiChain } from './api';
 import { recordMvuContext } from '../../store/mvuContextStats';
 import { captureContext, projectMvuContext } from './context';
@@ -57,7 +58,7 @@ export function splitMvuRequest(messages: PromptMessage[], input: string, apiCha
   return {
     story: apiChain ? mvuStoryMessages(sent, visible) : sent,
     mvuUpdate: apiChain ? { apiChain, input, prompt, world: mvuWorld, baseline } : undefined,
-    mvuWorld, mvuOriginal: { prompt, context },
+    mvuWorld, mvuOriginal: { prompt, context, actionData: baseline?.data },
   };
 }
 
@@ -75,7 +76,8 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
   const story = displayNarrative(stripMvuUpdates(text), t => t);
   if (isMvuStoryRefusal(story)) throw Error(storyRefusalReason);
   const world = request.world ?? '';
-  const source = { prompt: request.prompt, world, ...(baseline?.context ? { context: baseline.context } : {}) };
+  const source = { prompt: request.prompt, world, ...(baseline ? { actionData: baseline.data } : {}),
+    ...(baseline?.context ? { context: baseline.context } : {}) };
   const { prompt, data } = baseline
     ? forModel(request.prompt, baseline, input, story, request.reroll ? '重算' : '独立更新')
     : request;
@@ -118,7 +120,11 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
 export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrative: string, id: number,
   signal: AbortSignal, current: () => boolean, retry?: ReturnType<typeof retrySelection>) {
   const apiChain = mvuRoutes(true, []).update!;
-  const state = () => renderMvu(buildMvuSnapshot(input));
+  // 发送的数值已精简，等待期间还须核对被隐藏的战斗配置。
+  const state = () => {
+    const { data, rules } = buildMvuSnapshot(input);
+    return { data, rules };
+  };
   const live = state();
   useMvuRollFailure.setState({ failure: undefined });
   const baseline = { ...before, rules: replayRules(before.rules) };
@@ -129,7 +135,7 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
   const code = response.update ?? '';
   try {
     if (response.pending) throw Error(response.pending);
-    if (state() !== live) throw Error('请求期间游戏变量已改变');
+    if (!equal(state(), live)) throw Error('请求期间游戏变量已改变');
     if (retry) return retry.combine(code, before.data);
     parseMvuReply(code, before.data, undefined, undefined, { separate: true });
     return { code };

@@ -10,10 +10,7 @@ import { deficits, isGear, labels, loadoutCounts, minimumGroups, targets } from 
 type Context = ReturnType<typeof loadoutContext>;
 type Group = typeof minimumGroups[number];
 function gaps({ old, npc }: Context) {
-  const need = deficits(loadoutCounts(old.新增物品, old.新增技能, old.新增天赋));
-  // 已初始化过的分组，即使后来被出售、消耗、遗忘或手动删除，也不能当成初始缺失。
-  for (const k of minimumGroups) if (npc.mvuLoadoutReady?.[targets[k]]) need[k] = 0;
-  return need;
+  return deficits(loadoutCounts(old.新增物品, old.新增技能, old.新增天赋), npc.mvuLoadoutReady);
 }
 
 export function minimumPrompt(id: string, paths: Set<string>, satisfied: Set<string>): Data {

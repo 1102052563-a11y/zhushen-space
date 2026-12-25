@@ -1,4 +1,8 @@
 import GameGlyph from './GameGlyph';
+import { GearNumbers } from './AbilityNumbers';
+import { SkillNumbers, TalentNumbers, useSkillOwner } from './SkillNumbers';
+import { getMvuNumbers } from '../systems/mvu/abilityNumbers';
+import type { CombatStatBlock } from '../store/combatStore';
 import { NpcGlyph, NpcFace, NpcFavor } from './NpcVisuals';
 import { useState, useRef, useEffect, lazy, Suspense, createContext, useContext, type ReactNode } from 'react';
 import { useNpc, type NpcRecord } from '../store/npcStore';
@@ -1643,6 +1647,7 @@ function NpcItemCard({ it, showSlot, ownerId, ownerGender, onFlash }: { it: NonN
           {it.killCount && <span className="text-blood/80">杀敌:{it.killCount}</span>}
         </div>
       )}
+      <GearNumbers numeric={it.numeric} />
       {it.requirement && <div className="text-[13px] text-sky-200/70 leading-relaxed"><span className="text-dim/40">需求·</span>{it.requirement}</div>}
       {it.affix && <div className="text-[13px] text-amber-200/80 leading-snug"><span className="text-dim/40">词缀·</span>{splitAffixEntries(it.affix).map((a, i) => <span key={i} className="block">{a}</span>)}</div>}
       {(it.gems?.length ?? 0) > 0 && (
@@ -1686,30 +1691,32 @@ function AbilityStats({ rows }: { rows: [string, string | undefined][] }) {
   </dl>;
 }
 
-function NpcSkillCard({ sk, charId, readOnly }: { sk: ReturnType<typeof useCharacters.getState>['characters'][string]['skills'][number]; charId: string; readOnly?: boolean }) {
+function NpcSkillCard({ sk, charId, readOnly, owner }: { owner?: CombatStatBlock; sk: ReturnType<typeof useCharacters.getState>['characters'][string]['skills'][number]; charId: string; readOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const removeSkill = useCharacters((s) => s.removeSkill);
   const el = (sk.numeric?.element as string | undefined) ?? undefined;
   const num = (sk.numeric ?? {}) as Record<string, any>;
+  const numbers = getMvuNumbers(sk.numeric);
   return (
     <div onClick={() => setOpen((o) => !o)}
       className="rounded-lg border border-edge bg-panel/60 px-3 py-2 space-y-1 cursor-pointer hover:border-god/30 transition-colors">
-      <div className="flex items-center gap-2">
+      <button type="button" aria-expanded={open} className="flex items-center w-full text-left gap-2"
+        onClick={e => { e.stopPropagation(); setOpen(v => !v); }}>
         <span className="text-sm font-semibold text-slate-100 truncate flex-1">{sk.name}</span>
         {el && el !== 'none' && <span className={`text-[12px] font-mono ${ELEMENT_CLS[el] ?? 'text-dim'}`}>{el}</span>}
         <span className="text-[11px] text-dim shrink-0">{open ? '收起▲' : '详情▼'}</span>
-      </div>
+      </button>
       <div className="flex flex-wrap gap-1.5">
         {sk.level && <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-god/30 text-god">{sk.level}</span>}
         {sk.skillType && <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim">{sk.skillType}</span>}
         <span className={`text-[12px] font-mono font-bold px-1.5 py-0.5 rounded border ${SKILL_TIER_CLS[normSkillTier(sk.rarity)] ?? 'border-edge text-dim'}`}>{normSkillTier(sk.rarity)}</span>
         {sk.layers && <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim/60">层数 {sk.layers}</span>}
       </div>
-      <AbilityStats rows={[
+      {numbers ? <SkillNumbers skill={sk} owner={owner} data={numbers} expanded={open} /> : <AbilityStats rows={[
         ['目标', sk.target || skillTarget[num.targetMode]], ['消耗', sk.cost], ['冷却', sk.cooldown],
         ['伤害', sk.damage && asText(sk.damage)], ['属性加成', sk.attrBonus],
-      ]} />
+      ]} />}
       {sk.desc && <div className="text-[13px] text-dim/70 leading-relaxed"><span className="text-god/50">技能介绍·</span>{sk.desc}</div>}
       {open && (
         <div className="pt-1.5 border-t border-edge/40 space-y-1">
@@ -1722,12 +1729,12 @@ function NpcSkillCard({ sk, charId, readOnly }: { sk: ReturnType<typeof useChara
           <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] font-mono text-sky-400/60">
             {num.rarityTier && <span>品阶 {num.rarityTier}</span>}
             {num.grade != null && <span>强度档位 {num.grade}</span>}
-            {num.activeProfile && <span>{skillUsage[num.activeProfile] ?? num.activeProfile}</span>}
-            {num.maxTargets > 1 && <span>最多 {num.maxTargets} 个目标</span>}
+            {!numbers && num.activeProfile && <span>{skillUsage[num.activeProfile] ?? num.activeProfile}</span>}
+            {!numbers && num.maxTargets > 1 && <span>最多 {num.maxTargets} 个目标</span>}
             {!sk.target && num.targetMode && !skillTarget[num.targetMode] && <span>目标 {num.targetMode}</span>}
             {num.cooldownProfile && <span>冷却档 {num.cooldownProfile}</span>}
             {num.mpCostMultiplier != null && <span>耗能×{num.mpCostMultiplier}</span>}
-            {num.summonProfile?.count && <span>分身×{num.summonProfile.count}</span>}
+            {!numbers && num.summonProfile?.count && <span>分身×{num.summonProfile.count}</span>}
           </div>
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-mono text-dim/30">{sk.id}</span>
@@ -1767,6 +1774,7 @@ function FusionSection({ fusion }: { fusion: { owner: FusionOwner; skills: any[]
 
 function SkillTab({ skills, charId, readOnly, fusion }: { skills: ReturnType<typeof useCharacters.getState>['characters'][string]['skills']; charId: string; readOnly?: boolean; fusion?: { owner: FusionOwner; skills: any[]; traits: any[] } }) {
   const [adding, setAdding] = useState(false);
+  const owner = useSkillOwner(charId, skills ?? []);
   return (
     <div className="space-y-2">
       {fusion && <FusionSection fusion={fusion} />}
@@ -1780,7 +1788,7 @@ function SkillTab({ skills, charId, readOnly, fusion }: { skills: ReturnType<typ
       {(!skills || skills.length === 0)
         ? <Empty text="暂无技能" />
         : <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-start">
-            {skills.map((sk, i) => <NpcSkillCard key={`${sk.id}-${i}`} sk={sk} charId={charId} readOnly={readOnly} />)}
+            {skills.map((sk, i) => <NpcSkillCard key={`${sk.id}-${i}`} sk={sk} charId={charId} readOnly={readOnly} owner={owner} />)}
           </div>}
     </div>
   );
@@ -1792,19 +1800,21 @@ function NpcTalentCard({ t, charId, readOnly }: { t: ReturnType<typeof useCharac
   const [editing, setEditing] = useState(false);
   const removeTrait = useCharacters((s) => s.removeTrait);
   const num = (t.numeric ?? {}) as Record<string, any>;
+  const numbers = getMvuNumbers(t.numeric);
   return (
     <div onClick={() => setOpen((o) => !o)}
       className={`rounded-lg border px-3 py-2 cursor-pointer hover:opacity-90 transition-opacity ${RARITY_CLS[t.rarity] ?? 'border-edge bg-panel/60'}`}>
-      <div className="flex items-center gap-2">
+      <button type="button" aria-expanded={open} className="flex items-center w-full text-left gap-2"
+        onClick={e => { e.stopPropagation(); setOpen(v => !v); }}>
         <span className="text-sm font-semibold truncate flex-1">{t.name}</span>
         {t.category && <span className="text-[12px] font-mono opacity-50">{t.category}</span>}
         <span className="text-[12px] font-mono font-bold opacity-80">{t.rarity}级</span>
-        <span className="text-[11px] opacity-30 shrink-0">{open ? '▲' : '▼'}</span>
-      </div>
-      <AbilityStats rows={[
+        <span className="text-[11px] opacity-75 shrink-0">{open ? '收起▲' : '详情▼'}</span>
+      </button>
+      {numbers ? <TalentNumbers trait={t} data={numbers} /> : <AbilityStats rows={[
         ['等级', t.level], ['属性加成', t.attrBonus],
         ['强度', num.intensity && num.intensity !== t.attrBonus ? asText(num.intensity) : undefined],
-      ]} />
+      ]} />}
       {t.desc && <div className="text-[13px] opacity-80 mt-1 leading-relaxed"><span className="opacity-50">天赋介绍·</span>{t.desc}</div>}
       {open && (
         <div className="pt-1.5 mt-1 border-t border-current/20 space-y-0.5">

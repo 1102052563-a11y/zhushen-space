@@ -35,7 +35,7 @@ function snapshot(id: string) {
   const { autoEquip, writable, occupied, old } = loadoutContext(id, actor);
   check(writable.length, '该人物的技能、物品、天赋和称号均已锁定');
   const paths = writable.map(k => '/在场NPC/' + id + '/' + k + '/-');
-  const needed = deficits(loadoutCounts(old.新增物品, old.新增技能, old.新增天赋));
+  const needed = deficits(loadoutCounts(old.新增物品, old.新增技能, old.新增天赋), npc.mvuLoadoutReady);
   const names = (list: {name: string}[]) => list.map(it => plain(it.name));
   const profile = ['姓名', '身份', '职业', '阶位', '生物强度', '类别', '性别', '头衔', '背景', '性格', '当前动机', '外观', '常驻外貌', '外貌详情'];
   const data = {
@@ -68,7 +68,7 @@ function prompt({ data, paths: internalPaths, autoEquip, occupied }: Context) {
     '<status_current_variable>', formatMvuVariable(data, 'stat_data'), '</status_current_variable>',
     '先核对已有名称、穿戴及正文。只补有根据的缺项，含义相同的不得改名重复添加。已失去、破损或消耗的东西不得借机恢复。',
     '依本人身份、职业、外观、世界与阶位补录合适的基础能力和装备，普通人物优先日常工具、护具与职业技能。',
-    '每位 NPC 总量' + loadoutTarget + '。按 _尚缺 逐类补齐，已有装备含未穿戴的武器、防具、饰品及法宝。其他物品和称号须有明确依据，资料已足且没有新依据返回空数组。',
+    '每位 NPC 初始总量' + loadoutTarget + '。以 _尚缺 为准，缺口为0的组只补本轮明确展露却漏记的条目。已有装备含未穿戴的武器、防具、饰品及法宝。资料已足且没有新依据返回空数组。',
     '只允许 insert 到以下路径，每次一个对象，合计最多' + maxEntries + '条。禁止修改现有条目、已用槽位、佩戴称号、其他人物或主角。',
     paths.join('、') + '。格式为 {"op":"insert","path":"' + paths[0] + '","value":{}}，value 必须填入相应条目的中文字段，不填编号。',
     '新增技能：名称、类型、等级（Lv.1 至 Lv.9999 或 Lv.EX）、品级（' + SKILL_TIER_ORDER.join('/') + '）、效果，主动必填消耗、冷却、目标，攻击技必填伤害。按实际填写属性加成、描述、总层数、层级进度、各层效果、标签、备注。',

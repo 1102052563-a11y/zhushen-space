@@ -1,0 +1,59 @@
+/* 使用乐园的基础色，装备详情页沿用品级色。 */
+.ability-values {
+  --av-accent: var(--is-key, rgb(var(--c-god)));
+  --av-line: color-mix(in srgb, var(--av-accent) 20%, rgb(var(--c-edge)));
+  --av-caption: color-mix(in srgb, rgb(var(--c-dim)) 75%, rgb(var(--c-ink)));
+  min-width: 0;
+  color: rgb(var(--c-ink));
+  background: linear-gradient(112deg, color-mix(in srgb, var(--av-accent) 7%, transparent), transparent 72%), rgb(var(--c-void) / .58);
+  border: 1px solid var(--av-line);
+  border-radius: var(--realm-radius, 8px);
+  margin-block: 8px;
+  padding: 8px 10px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ability-values[data-scope="attribute"] { --av-accent: var(--is-key, rgb(var(--c-gold))); }
+.item-stats > .ability-values, .item-stats > .ability-values-origin { display: block; margin: 8px 12px; }
+.ability-values-head, .ability-values-context, .ability-values-preview dl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+.ability-values-head { align-items: center; gap: 4px 8px; color: var(--av-caption); font-size: 12px; }
+.ability-values-head strong { color: var(--av-accent); font-size: 13px; letter-spacing: .06em; }
+.ability-values-head strong::before {
+  content: '';
+  display: inline-block;
+  border: 1px solid currentColor;
+  outline: 1px solid currentColor;
+  outline-offset: 2px;
+  margin: 0 8px 2px 4px;
+  width: 4px; height: 4px;
+  transform: rotate(45deg);
+}
+.ability-values-head small { margin-inline-start: auto; }
+.ability-values small, .ability-values-origin { font-size: 11.5px; color: var(--av-caption, rgb(var(--c-dim))); }
+.ability-values > small, .ability-values-preview small { display: block; margin-top: 5px; }
+.ability-values-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+  margin-block: 8px;
+  align-items: start;
+}
+.ability-values-grid > div {
+  flex: 1 1 max-content;
+  min-width: min(100%, 48px);
+  max-width: 100%;
+  border-inline-start: 2px solid var(--av-line);
+  padding-inline-start: 7px;
+}
+.ability-values dt { color: var(--av-caption); font-size: 11.5px; }
+.ability-values dd { margin: 0; font-size: 13px; font-weight: 600; }
+.ability-values-grid dd { font-size: 14px; }
+.ability-values-context, .ability-values-preview { border-top: 1px solid var(--av-line); padding-top: 6px; margin-top: 6px; }
+.ability-values-context > div, .ability-values-preview dl > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 5px; }
+.ability-values-preview dd { font-size: 15px; color: var(--av-accent); }

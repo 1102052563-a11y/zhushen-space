@@ -2,9 +2,17 @@ import { ITEM_GRADES } from '../../store/itemStore';
 import { targetScoreFor } from '../equipAscend';
 import { parseRealmParts } from '../npcGrowthGuard';
 import { normalizeSkillLevel, SKILL_RARITIES, TALENT_RARITIES } from '../skillLevelNorm';
+import type { AbilityBasis } from './abilityNumbers';
 import type { Data } from './castFields';
 
 type Npc = { realm?: string; profession?: string };
+export function abilityBasis(owner: Npc & { tier?: string; attrs?: { int: number; str: number; agi: number } }): AbilityBasis {
+  const { attrs, profession = '' } = owner;
+  const caster = /术士|法师|牧师|祭司|魔导|巫师|咒师|召唤师/.test(profession);
+  const physical = /战士|剑士|枪手|武者|弓手|格斗|刺客/.test(profession);
+  return { tier: Math.max(1, parseRealmParts(owner.realm || owner.tier || '').tierIdx + 1),
+    affinity: caster || !physical && attrs && attrs.int > Math.max(attrs.str, attrs.agi) ? 'magic' : 'physical' };
+}
 const text = (v: unknown) => typeof v === 'string' ? v.trim() : '';
 const empty = (v: unknown) => v === undefined || (typeof v === 'string' && !v.trim());
 function fill(row: Data, defaults: Data) {

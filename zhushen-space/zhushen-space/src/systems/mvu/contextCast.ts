@@ -35,7 +35,7 @@ export function indexCast(data: Row): CastIndex {
 
 function character(row: Row, detailed: boolean, context: ContextSelection) {
   const main = selectKeys(row, '姓名','身份','类别','种类','主人','在场','关系','好感度','状态','HP','EP','_HP上限','_EP上限',
-    '_原卡编号','_锁定','职业','阶位','性别','限时状态','当前动机','短期目标','_队友','_好友','_羁绊','战斗中',
+    '_原卡编号','_锁定','_已初始化空栏','职业','阶位','性别','限时状态','当前动机','短期目标','_队友','_好友','_羁绊','战斗中',
     '基础属性','_属性锁定','新增经历','新增记忆','新增物品','新增技能','新增天赋','新增称号','新增限时状态');
   if (!detailed) return {
     ...main,

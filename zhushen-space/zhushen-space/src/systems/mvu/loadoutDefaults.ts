@@ -184,8 +184,8 @@ export function baselineOptions(n: Profile): { 新增物品: Data[]; 新增技�
     新增物品: options(role?.gear, common.gear).map(([名称, 效果, 类型 = '防具']) =>
       withNpcLoadoutNumbers('新增物品', { 名称, 类型, 品级: '白色', 数量: 1, 效果 }, n)),
     新增技能: options(role?.skills, common.skills).map(([名称, 效果]) =>
-      withNpcLoadoutNumbers('新增技能', { 名称, 类型: '主动', 等级: 'Lv.1', 品级: '普通', 目标: workTargets[名称] ?? '自身', 效果 }, n)),
+      ({ 名称, 类型: '主动', 等级: 'Lv.1', 品级: '普通', 目标: workTargets[名称] ?? '自身', 效果 })),
     新增天赋: options(role?.traits, common.traits).map(([名称, 效果]) =>
-      withNpcLoadoutNumbers('新增天赋', { 名称, 品级: 'D', 效果 }, n)),
+      ({ 名称, 品级: 'D', 效果 })),
   };
 }
