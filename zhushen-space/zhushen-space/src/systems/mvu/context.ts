@@ -3,6 +3,7 @@ import type { MvuContextStats } from '../../store/mvuContextStats';
 import { buildMvuSnapshot } from './snapshot';
 import { buildMvuPrompt, formatMvuVariable } from './protocol';
 import { selectRuleGuide } from './ruleGuide';
+import { jointOpening } from './jointReview';
 import { contextBudget, readMvuContext, type MvuContextOptions } from './contextOptions';
 import { indexCast, selectCast, type CastIndex } from './contextCast';
 import { selectCastLoadout } from './castLoadoutView';
@@ -77,7 +78,9 @@ export function projectMvuContext(base: Base, input: string, story: string, phas
     ? notice.replace('可见编号和字段', '可见编号和字段及规则允许补写的空栏') : notice;
   const active = activityView(base, input, story, policy.recent);
   // 保留完整的行动前规则用于重算和结算核对。正文参考只发送变量，无须筛选输出示例。
-  const dynamic = policy.options.dynamicRules && !restoreRules && phase !== '正文参考';
+  // 开局的玩家输入只提供创角资料。根据它精简会漏掉正文才出现的建档、物品和交易模板。
+  const opening = phase === '随正文' && jointOpening(base.data, input);
+  const dynamic = policy.options.dynamicRules && !restoreRules && phase !== '正文参考' && !opening;
   const { apply, lightIds } = fieldView(active.data, policy, input, story);
   const guide = selectRuleGuide(active.data, active.rules, input, story, policy.recent, dynamic, !!lightIds, policy.options.sceneRules);
   // 首次发送的完整检查点已生成同一份 YAML 和协议。近况可能额外唤醒势力或副职业，届时重新计量。

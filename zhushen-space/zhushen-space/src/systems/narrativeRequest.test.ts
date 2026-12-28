@@ -43,7 +43,9 @@ describe('正文请求与读取', () => {
     for (const promptProfile of ['gemini', 'deepseek', 'off'] as const) {
       for (const jointMvu of [true, false]) {
         const send = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(reply));
-        await sendNarrativeRequest({ ...options(), outMessages: source, promptProfile, jointMvu }, send);
+        const jointMvuView = { 主角档案: { 性格详情: '', 种族详情: '', 编号: '隐藏资料', 原职业: '', _锁定: ['原职业'] } };
+        await sendNarrativeRequest({ ...options(), outMessages: source, promptProfile, jointMvu, jointMvuView }, send);
+        expect(send).toHaveBeenCalledTimes(1);
         const { messages } = JSON.parse(String(send.mock.calls[0][1]?.body));
         const last = messages.filter((m: { role: string }) => m.role === 'user').at(-1);
         const tail = typeof last.content === 'string' ? last.content : last.content.at(-1).text;
@@ -51,7 +53,13 @@ describe('正文请求与读取', () => {
         expect(messages[3].content[1]).toEqual(source[3].content[1]);
         expect(messages[4]).toEqual(source[4]);
         expect(JSON.stringify(messages).match(/<UpdateVariable>/g) ?? []).toHaveLength(jointMvu ? 1 : 0);
+        expect(tail.includes('按独立结算的标准')).toBe(jointMvu);
         if (jointMvu) {
+          expect(tail).toContain('本轮待核对：种族详情、性格详情。');
+          expect(tail).not.toMatch(/隐藏资料|原职业/);
+          for (const cue of ['/经历/-', '/限时状态/-', '剩余时长', '契约者动向', '/杂项/真相/-', '人物与世界',
+            '任务进度', '已结算', '未选行动', '首次确认']) expect(tail).toContain(cue);
+          expect(tail.indexOf('限时效果')).toBeLessThan(tail.indexOf('<JSONPatch>'));
           expect(tail).toContain('<JSONPatch>');
           expect(tail).toContain('[]');
           expect(tail).toContain('不要额外的结算标签');

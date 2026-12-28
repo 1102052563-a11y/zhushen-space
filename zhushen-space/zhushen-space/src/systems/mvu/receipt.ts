@@ -87,6 +87,17 @@ function heroChanges(old: Profile, profile: Profile, changes: string[]) {
   labelled(changes, '主角档案更新 ' + updated.length + ' 项 · ', updated);
 }
 
+// 只核对时间结算行明确给出的剩余期限。不从剧情、候选或倒计时推算状态并写入存档。
+function checkOpeningTimer(profile: Profile, narrative: string, checks: string[]) {
+  const timer = /^[\t >*]*(?:自由|新人|新手)?(适应期|保护期)截止(?:时间)?[：:][^\r\n｜|]{1,48}[｜|][ \t]*剩余[：: \t]*((?:\d{1,6}[ \t]*(?:分钟|小时|天)[ \t]*){1,3})\**$/gm;
+  const seen = new Set<string>();
+  for (const [, name, duration] of narrative.matchAll(timer)) {
+    if (!/[1-9]/.test(duration) || seen.has(name) || profile.statusEffects?.some(s => s.name.includes(name))) continue;
+    checks.push('正文标明' + name + '剩余 ' + duration.replace(/\s/g, '') + '，限时状态中未找到对应记录');
+    seen.add(name);
+  }
+}
+
 function statusChanges(before: Profile, after: Profile, changes: string[]) {
   if (before.statusEffects === after.statusEffects) return;
   const previous = new Map((before.statusEffects ?? []).map(s => [s.id, s]));
@@ -201,6 +212,7 @@ export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
   worldChanges(before, after, changes);
   taskChanges(before, after, changes);
   statusChanges(before.profile, profile, changes);
+  checkOpeningTimer(profile, narrative, checks);
   heroGaps(before, profile, data, narrative, gaps);
 
   const inScope = (group: string, id: string) => Object.hasOwn(data[group] ?? {}, id);

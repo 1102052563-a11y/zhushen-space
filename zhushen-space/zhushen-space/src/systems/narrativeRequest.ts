@@ -9,6 +9,7 @@ import { applyOmitParams, buildProtocolRequest, extractOnceContent, protocolOf }
 import type { ApiUsage } from './apiDebugLog';
 import { hasNarrativeReasoning, narrativeUsage, readNarrativeStream, readNarrativeText } from './narrativeStream';
 import type { NarrativeTimer } from './narrativeTiming';
+import { jointReview } from './mvu/jointReview';
 
 type VisionPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 export type NarrativeMessage = { role: string; content: string | VisionPart[] };
@@ -60,15 +61,15 @@ export function directScene(messages: NarrativeMessage[]): NarrativeMessage[] {
 
 // Gemini 等适配器会在末尾追加任务，部分协议还会把变量表提到历史之前。
 // 联合输出约定跟随本轮请求，在模型适配后写入最后一条 user，与旁白开关、预填和存档设置无关。
-function requireJointUpdate(messages: NarrativeMessage[]) {
+function requireJointUpdate(messages: NarrativeMessage[], view?: Record<string, unknown>) {
   let index = messages.length - 1;
   while (index >= 0 && messages[index].role !== 'user') index--;
   if (index < 0) throw Error('MVU 未找到本轮玩家输入，已停止发送。');
   return appendToUser(messages, index, '\n\n【本轮输出要求 · 正文与 MVU 一次生成】同一条正式回复必须写完正文和变量。预设中的停笔、篇幅限制只约束剧情。' +
     '正文和触发模块写完后，按需附世界之源明细和候选栏。如有候选，先闭合 </dnd-check>，未选行动不入账。\n' +
-    '最后另起一行，按变量输出格式追加唯一的 <UpdateVariable> 块，放在正文和思考标签之外，不加代码围栏。' +
+    jointReview(view) + '\n' +
+    '为完整结算预留篇幅，必要时缩短剧情描写。最后另起一行，按变量输出格式追加唯一的 <UpdateVariable> 块，放在正文和思考标签之外，不加代码围栏。' +
     '先用 <Analysis> 和 </Analysis> 包住一句结果摘要，再用 <JSONPatch> 和 </JSONPatch> 包住完整的 JSON 操作数组。' +
-    '对照行动前变量表，只写已发生的变化。仅时间推进也要写操作，/世界/名称 只读，位置写 /世界/地点。' +
     '确无变化时摘要写 No changes.，数组写 []，保留全部标签。全文以 </UpdateVariable> 结束，后面不要额外的结算标签或文字。');
 }
 
@@ -82,6 +83,7 @@ interface RequestOptions {
   task?: ModelTask;
   promptTask?: 'narrative' | 'branchNarrative' | 'settlement';
   jointMvu?: boolean;
+  jointMvuView?: Record<string, unknown>;
   promptProfile?: PromptProfile;
   onInput?(messages: { role: string; content: string }[]): void;
 }
@@ -91,7 +93,7 @@ function requestBody(ep: ApiConfig, options: RequestOptions) {
   const profile = resolvePromptProfile(options.promptProfile, ep.modelId);
   const task = options.promptTask ?? 'narrative';
   const profiled = profileMessages(task, profile, task === 'narrative' ? directScene(outMessages) : outMessages);
-  const messages = options.jointMvu && task === 'narrative' ? requireJointUpdate(profiled) : profiled;
+  const messages = options.jointMvu && task === 'narrative' ? requireJointUpdate(profiled, options.jointMvuView) : profiled;
   if (options.onInput) options.onInput(messages.map(({ role, content }) => ({
     role, content: typeof content === 'string' ? content : content.map(p => p.type === 'text' ? p.text : '').join('\n'),
   })));

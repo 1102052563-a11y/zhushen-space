@@ -29,6 +29,24 @@ const messages = (input: string, separate = false) => insertMvuPrompt([
   { role: 'system', content: '剧情' }, { role: 'user', content: input },
 ], input, separate);
 
+it.each(['# 轮回乐园·开局', '# 天启乐园・开局', '自定开场白'])('联合开局在正文出现前保留完整建档规则 %s', input => {
+  const base = buildMvuSnapshot(input);
+  Object.assign(base.data.杂项 as object, { _累计回合: 1 });
+  if (input === '自定开场白') {
+    Object.assign(base.data.主角档案 as object, { 背景: '【开局设定】所属乐园：天启乐园' });
+    Object.assign(base.data.世界 as object, { 时间: '', 名称: '' });
+  }
+  const policy = captureContext(base.data);
+  const view = projectMvuContext(base, input, '', '随正文', policy);
+  const fixed = projectMvuContext(base, input, '', '随正文',
+    { ...policy, options: { ...policy.options, dynamicRules: false } });
+  expect(view.prompt).toBe(fixed.prompt);
+  expect(view.prompt).toContain(fullExample);
+  expect(view.prompt).not.toContain('"/NPC/原编号/在场"');
+  Object.assign(base.data.杂项 as object, { _累计回合: 2 });
+  expect(projectMvuContext(base, rest, '', '随正文').prompt).not.toContain(fullExample);
+});
+
 it.each([0, 2000])('日常规则不改变量表，不受数据预算 %i 影响，固定版可复现', budget => {
   const base = buildMvuSnapshot(rest);
   const snap = structuredClone(base.data);

@@ -143,6 +143,9 @@ it.each([false, true])('联合回合只发一次，正文请求带完整收尾�
   expect(update).not.toHaveBeenCalled();
   const sent = JSON.parse(String(send.mock.calls[0][1]?.body)).messages;
   expect(sent.some((m: { content: string }) => m.content.includes('<status_current_variable>'))).toBe(true);
+  expect(sent.at(-1).content).toContain('本轮待核对：');
+  expect(sent.at(-1).content).toContain('insert /限时状态/-');
+  expect(sent.at(-1).content).toContain('交易和转交按整笔记一次');
   expect(sent.at(-1).content).toMatch(/<\/task>[\s\S]*<UpdateVariable>[\s\S]*<Analysis>[\s\S]*<JSONPatch>[\s\S]*<\/JSONPatch>[\s\S]*<\/UpdateVariable>/);
   expect(split.story.at(-1)?.content).toBe(input);
   const parsed = session.publish.mock.calls[0][0];

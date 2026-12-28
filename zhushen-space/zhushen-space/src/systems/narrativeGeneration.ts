@@ -146,6 +146,7 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
       apiChain, preset, outMessages, useStream, signal, timing, task,
       promptProfile: useSettings.getState().promptProfile,
       jointMvu,
+      jointMvuView: jointMvu ? mvu?.sentView?.data : undefined,
       promptTask: narrateOnly ? 'branchNarrative' : requestsSettlement(action) ? 'settlement' : 'narrative',
       onInput(messages) {
         const last = messages.at(-1);

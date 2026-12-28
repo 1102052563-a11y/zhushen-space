@@ -27,6 +27,22 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it('核对明确的适应期剩余时间，缺项只提示，不把推测、已结束或已登记的期限当成漏写', () => {
+  const before = captureTurnValues();
+  const line = '> 自由适应期截止：17:00｜剩余 175分钟';
+  const text = '【时间结算块】\n' + line + '\n你仍在大厅。';
+  expect(mvuReceipt(before, before, {}, text)?.checks).toContain('正文标明适应期剩余 175分钟，限时状态中未找到对应记录');
+  const timers = [line, line, '新手保护期截止时间：17:00 | 剩余 2小时 55分钟'].join('\n');
+  expect(mvuReceipt(before, before, {}, timers)?.checks).toEqual([
+    '正文标明适应期剩余 175分钟，限时状态中未找到对应记录', '正文标明保护期剩余 2小时55分钟，限时状态中未找到对应记录',
+  ]);
+  for (const other of ['如果接受邀请，你将得到三小时适应期。', line.replace('175', '0'), '任务截止：17:00｜剩余 30分钟'])
+    expect(mvuReceipt(before, before, {}, other)?.checks ?? []).toEqual([]);
+  const effect = { id: 'ST_B1_1', name: '新人适应期', durationDesc: '175分钟', startTurn: 1, addedAt: 0 };
+  const after = { ...before, profile: { ...before.profile, statusEffects: [effect] } };
+  expect(mvuReceipt(before, after, {}, text)?.checks).toEqual([]);
+});
+
 it('以已入账金额和实际扣货为准，正常成交不再提示漏账', () => {
   const before = captureTurnValues();
   const after = { ...before, items: [], currency: { ...before.currency, 乐园币: before.currency.乐园币 + 150 } };
