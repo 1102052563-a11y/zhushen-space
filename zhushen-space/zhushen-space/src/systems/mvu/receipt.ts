@@ -1,3 +1,4 @@
+import { canUsePrivateArchive, missingArchiveFields, readPrivateArchive, PRIVATE_ARCHIVE_FIELDS } from '../privateArchive';
 import { isPetLike } from '../petEvolution';
 import type { PanelEntry } from '../panelHistory';
 import { tradeEvidence } from './tradeEvidence';
@@ -212,6 +213,11 @@ export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
     if (!name) continue;
     const dead = n.isDead || looksDead(n.status);
     const full = isPetLike(n) || fullNpcTier(tier(n));
+    if (canUsePrivateArchive(n) && (n.onScene || !old) && !isLockedKey(lkNpcField(n.id, 'privateArchive'))) {
+      const missing = missingArchiveFields(readPrivateArchive(n)).length;
+      if (missing) checks.push(name + ' · 私密档案有 ' + missing + ' 项待补录，下轮继续核对');
+      else if (!old) changes.push(name + ' · 已建立完整私密档案（' + PRIVATE_ARCHIVE_FIELDS.length + ' 项）');
+    }
     if (!old && !isPetLike(n)) {
       const ch = after.characters[n.id], items = n.items ?? [];
       const counts = loadoutCounts(items, ch?.skills, ch?.traits);
@@ -242,6 +248,7 @@ export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
         const change = (n[key] ?? initial) - (old[key] ?? initial);
         if (Number.isFinite(change) && change) fields.push(label + ' ' + sign(change));
       }
+      if (!equal(old.privateArchive ?? {}, n.privateArchive ?? {})) fields.push('私密档案更新');
       if (old.motiveNow !== n.motiveNow) fields.push('当前动机更新');
       if (!equal(old.deedLog ?? [], n.deedLog ?? [])) fields.push('经历更新');
       if (!equal(before.characters[n.id]?.memory, after.characters[n.id]?.memory)) fields.push('记忆更新');

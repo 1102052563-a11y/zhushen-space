@@ -7,7 +7,9 @@ import type { CombatStatBlock } from '../store/combatStore';
 import { NpcGlyph, NpcFace, NpcFavor } from './NpcVisuals';
 import { useState, useRef, useEffect, lazy, Suspense, createContext, useContext, type ReactNode } from 'react';
 import { useNpc, type NpcRecord } from '../store/npcStore';
-import { PRIVATE_COLS, PRIVATE_KEYS } from '../systems/privateCols';   // 私密列定义（与调教系统共用·单一真相源 npc.extra）
+import { PRIVATE_KEYS } from '../systems/privateCols';
+import { canUsePrivateArchive, isPrivateArchiveKey } from '../systems/privateArchive';
+import LitePrivateArchive from './LitePrivateArchive';
 import { isPetLike, isCompanionTag, ownerOf } from '../systems/petEvolution';   // 宠物/召唤物专属「培养」按钮门控 + 主人登记（归属外键）
 import SkillFusionBox from './SkillFusionBox';                                 // 技能熔炉（与主角面板同一实现·熔铸对象=该NPC/宠物自己）
 import type { FusionOwner } from '../systems/skillUpgrade';
@@ -38,7 +40,6 @@ import { SegmentedText, StatusChips } from './CharacterStatus';
 import { useImageGen, effectiveEquipService } from '../store/imageGenStore';
 import { generateImage, buildPortraitPrompt, buildEquipPrompt, equippedForPrompt, shrinkDataUrl } from '../systems/imageGen';
 import { manualImageTask, uploadManualImage } from '../systems/manualImages';
-import { PrivateFieldValue } from './PrivateFieldValue';   // 私密词条·复合值分段+高亮渲染（与调教档案共用）
 import { useHoloViewer } from '../store/holoViewerStore';
 import { genPortraitTags, genEquipTags, isTagService } from '../systems/imageTags';
 import { portraitDnaLocks } from '../systems/imageDnaProfile';
@@ -992,54 +993,27 @@ function PortraitTab({ npc }: { npc: NpcRecord }) {
 }
 
 /* ────────── 隐秘 ────────── */
-/* 性相关列（与 NPC 演化预设「性相关列定义」一致）：汇总进「私密信息」面板，并从「自定义列」隐藏。
-   列19=画像提示(imageTags) 已映射到字段、不在 extra，故不含。*/
-/* 性相关/私密列已抽到 systems/privateCols.ts（NPC 演化 + 私密信息版块 + 🔗调教系统 三方共用·单一真相源 npc.extra）。 */
-
-function HiddenTab({ npc }: { npc: NpcRecord }) {
-  const ex = npc.extra ?? {};
-  const priv = PRIVATE_COLS
-    .map((c) => ({ ...c, value: ex[c.key] ?? ex[c.alias] }))
-    .filter((p) => p.value != null && String(p.value).trim());
+function HiddenTab({ npc: selected }: { npc: NpcRecord }) {
+  const preview = useContext(NpcPreviewContext);
+  const npc = useNpc(s => preview ? undefined : s.npcs[selected.id]) ?? selected;
   return (
     <div>
-      <Section title="内心想法">
-        <SegmentedText text={npc.innerThought} fallback="此人心思尚不可知" />
-      </Section>
-      <Section title="当前动机">
-        <div className="text-sm text-slate-300">{npc.motiveNow || '—'}</div>
-      </Section>
-      {priv.length > 0 && (
-        <Section title="私密信息">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-start">
-            {priv.map((p) => (
-              <div key={p.key} className="rounded-lg border border-god/12 bg-void/25 px-3 py-2">
-                <div className="text-[12px] font-mono text-god/55 mb-1.5 pb-1 border-b border-god/10">{p.label}</div>
-                {p.num
-                  ? (() => { const n = Number(String(p.value).replace(/[^\d.-]/g, '')); return Number.isFinite(n)
-                      ? <div className="flex items-center gap-1.5"><div className="flex-1 h-1.5 rounded bg-edge/50 overflow-hidden"><div className="h-full bg-rose-400/60" style={{ width: `${Math.max(0, Math.min(100, n))}%` }} /></div><span className="text-[12px] font-mono text-rose-300/85 shrink-0">{n}/100</span></div>
-                      : <div className="text-sm font-mono text-rose-300/85">{String(p.value)}</div>; })()
-                  : p.inline
-                    ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {String(p.value).split(/[；;、,，/｜|]+/).map((s) => s.trim()).filter(Boolean).map((it, i) => (
-                          <span key={i} className="text-[12px] px-2 py-0.5 rounded-full border border-edge bg-void/40 text-slate-300">{it}</span>
-                        ))}
-                      </div>
-                    )
-                    : <PrivateFieldValue value={String(p.value)} />}
-              </div>
-            ))}
-          </div>
+      {!preview && canUsePrivateArchive(npc) && <LitePrivateArchive key={npc.id} npc={npc} />}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4">
+        <Section title="内心想法">
+          <SegmentedText text={npc.innerThought} fallback="此人心思尚不可知" />
         </Section>
-      )}
+        <Section title="当前动机">
+          <div className="text-sm text-slate-300">{npc.motiveNow || '—'}</div>
+        </Section>
+      </div>
     </div>
   );
 }
 
 /* ────────── 自定义列 ────────── */
 function customEntries(npc: NpcRecord) {
-  return Object.entries(npc.extra ?? {}).filter(([k, v]) => !PRIVATE_KEYS.has(k) && !(k === '日记' && Array.isArray(v)));
+  return Object.entries(npc.extra ?? {}).filter(([k, v]) => !PRIVATE_KEYS.has(k) && !isPrivateArchiveKey(k) && !(k === '日记' && Array.isArray(v)));
 }
 
 function CustomTab({ npc }: { npc: NpcRecord }) {

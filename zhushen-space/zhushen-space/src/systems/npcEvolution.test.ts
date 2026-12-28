@@ -22,6 +22,9 @@ import { migrateOldStory } from './oldStory';
 import { currentSettings, currentPrompts } from './retiredConfig';
 import { extractItemPresetFromJson, useItems } from '../store/itemStore';
 import { transferOwnedItem } from './ownedTransfer';
+import { lkNpcField, useLocks } from '../store/lockStore';
+import { archiveField, PRIVATE_ARCHIVE_FIELDS, privateArchiveRule } from './privateArchive';
+import { PRIVATE_COLS } from './privateCols';
 
 const settings = useSettings.getState(), pets = usePetEvo.getState(), phase = useNpcEvo.getState();
 const npc = (id: string, extra: Partial<NpcRecord> = {}) =>
@@ -317,6 +320,137 @@ function smartB(narrative = gathering, presence = people, limit = 0) {
 }
 
 const handoff = '青衣把羊皮水囊递给白露，白露接过收好。';
+
+it.each(['整体', '单人', '同场分段'])('私密档案在%s演化中只回传目标档案，嵌套对象增量入库', async mode => {
+  const { run, rt } = smartB();
+  if (mode === '整体') useNpcEvo.getState().setSettings({ strategy: 'A' });
+  const api = useNpc.getState();
+  api.upsertNpc('C1', { gender: '女', age: '26岁', kitDone: true, extra: { '8': '原有列', '22': '10' },
+    privateArchive: { 关系定位: '同盟', 私密记录: '本人旧档', 亲密次数: 3 } });
+  api.upsertNpc('C2', { gender: '男', age: '30岁', kitDone: true });
+  api.upsertNpc('C3', { gender: '女', age: '22岁', privateArchive: { 私密记录: '非目标旧档' } });
+  const send = vi.mocked(helpers.npcChatCompletion);
+  send.mockImplementationOnce(async (_, _user, feature) => {
+    const changes = '<upstore>add("C1",{"4":"值夜","私密档案":{"亲密次数":4,"私密记录":"本人新档"}})\n' +
+      'add("C1",{"私密档案":{"羞耻度":0}})</upstore>';
+    return feature === 'group' ? '<npc id="C1">' + changes + '</npc><npc id="C2"><state/></npc>' : changes;
+  });
+  if (mode === '单人') await rt.runNpcEvolutionForTarget('C1', gathering, new Set());
+  else await run();
+  const [system, user] = send.mock.calls[0];
+  expect(system).toContain(privateArchiveRule('regular', gathering));
+  expect(system).toContain('本人旧档');
+  expect(system + user).not.toContain('非目标旧档');
+  expect(helpers.serializeNpcSnapshot(live().C1)).not.toMatch(/本人旧档|原有列/);
+  expect(live().C1).toMatchObject({ status: '值夜', extra: { '8': '原有列', '22': '10' },
+    privateArchive: { 关系定位: '同盟', 私密记录: '本人旧档\n本人新档', 亲密次数: 4, 羞耻度: 0 } });
+  expect(live().C1.extra).not.toHaveProperty('私密档案');
+  expect(live().C2.privateArchive).toBeUndefined();
+});
+
+it('新建角色先处理年龄短指令，再接收私密档案全部字段', async () => {
+  const values = Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k, '未记录']));
+  Object.assign(values, { 处女: '是', 身高: '170cm', 经验人数: 0, 沦陷百分比: 15 });
+  expect(Object.keys(values)).toHaveLength(96);
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
+    '<state>character.C9.age = "25岁"</state><upstore>add("C9",' +
+    JSON.stringify({ '1': '安娜|女', 私密档案: values }) + ')</upstore>');
+  await runtime().runNpcEvolutionForTarget('', '安娜走来。', new Set(), undefined, undefined, true);
+  expect(live().C9.privateArchive).toEqual(values);
+  expect(live().C9.extra).not.toHaveProperty('私密档案');
+});
+
+it.each([['女', '17岁'], ['女', ''], ['男', '23岁']] as const)('不向不适用的角色写入或回传私密档案（%s，%s）', async (gender, age) => {
+  useNpc.getState().upsertNpc('C1', { gender, age });
+  const send = vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
+    '<upstore>add("C1",{"4":"守夜","私密档案":{"私密记录":"误写"},"初吻":"误写","8":"误写","19":"portrait","表性癖":"误写","淫纹":"误写"})</upstore>');
+  await runtime().runNpcEvolutionForTarget('C1', gathering, new Set());
+  expect(send.mock.calls[0][0]).not.toContain(privateArchiveRule('regular', gathering));
+  expect(live().C1.status).toBe('守夜');
+  expect(live().C1.privateArchive).toBeUndefined();
+  expect(live().C1.extra).not.toHaveProperty('私密档案');
+  expect(live().C1.extra).not.toHaveProperty('初吻');
+  expect(live().C1.extra).not.toHaveProperty('8');
+  expect(live().C1.extra).not.toHaveProperty('表性癖');
+  expect(live().C1.extra).not.toHaveProperty('淫纹');
+  expect(live().C1.imageTags).toBe('portrait');
+});
+
+it('初见时自动建立全量档案，旧数字列和命名列只补充嵌套对象未提供的字段', async () => {
+  const send = vi.mocked(helpers.npcChatCompletion);
+  send.mockResolvedValueOnce('<upstore>add("C9",{"1":"安娜|女","年龄":"25岁","8":"旧列","22":12,"初体验":"旧值","性爱次数":4})\n' +
+    'add("C9",{"私密档案":{"初体验":"本人记录","亲密次数":2,"沦陷百分比":0}})\n' +
+    'add("C9",{"性爱次数":7,"初体验":"另一个旧值"})\n' +
+    'add("C8",{"1":"白露|女","年龄":"27岁"})</upstore>');
+  await runtime().runNpcEvolutionForTarget('', '安娜和白露走来。', new Set(), undefined, undefined, true);
+  for (const id of ['C8', 'C9']) expect(Object.keys(live()[id].privateArchive ?? {})).toHaveLength(96);
+  expect(live().C8.privateArchive?.性经验).toBe('待补录');
+  expect(live().C9.privateArchive).toMatchObject({ 性经验: '旧列', 情欲值: 12, 初体验: '本人记录', 亲密次数: 2, 沦陷百分比: 0 });
+  expect(live().C9.extra).toMatchObject({ '8': '旧列', '22': '12', 初体验: '本人记录', 性爱次数: '2' });
+  send.mockResolvedValueOnce('<upstore>add("C8",{"17":"补齐","开发·乳部":15})</upstore>');
+  await runtime().runNpcEvolutionForTarget('C8', '白露在场。', new Set());
+  expect(send.mock.calls[1][0]).toContain('本轮核对并补足缺项');
+  expect(live().C8.privateArchive).toMatchObject({ 表性癖: '补齐', 胸部开发: 15 });
+});
+
+it('所有旧私密列名与列号在正式演化中均落入合并后的对应字段', async () => {
+  const values = Object.fromEntries(PRIVATE_COLS.map(col =>
+    [col.key, col.num ? 5 : col.key === '贞操状态' ? '是' : '内容' + col.key]));
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
+    '<upstore>add("C9",' + JSON.stringify({ '1': '安娜|女', 年龄: '25岁', ...values }) + ')</upstore>');
+  await runtime().runNpcEvolutionForTarget('', '安娜走来。', new Set(), undefined, undefined, true);
+  for (const col of PRIVATE_COLS) {
+    const name = archiveField(col.key);
+    expect(name).toBeTruthy();
+    expect(archiveField(col.alias)).toBe(name);
+    expect(live().C9.privateArchive?.[name!]).toBe(values[col.key]);
+  }
+});
+
+it('旧版预设的性别分流和剧情门槛不推迟初次建档，女性格式、画像和字段说明仍保留', async () => {
+  const rules = [
+    { id: 'npc-columns-male', content: '## NPC第8列性经验详解（男性NPC）\n男性 NPC 第8列记录行为履历' },
+    { id: 'npc-columns-female', content: '## NPC第8列性经验详解（女性NPC）\n女档格式' },
+    { id: 'npc-columns-nsfw', content: '| 8 | 性经验 | 按当前目标性别读取对应性别专属规则：男 NPC 只参考男性 NPC 第8列专属规则 |\n| 19 | 画像提示 | 画像规则 |' },
+    { id: 'npc-columns-private-extra', content: '## 女性私密补充字段\n**仅当目标为女性 NPC、且本轮正文确有性接触/身体开发剧情时**才维护；\n| 独特技巧 | 字段说明 |' },
+  ];
+  const preset = extractNpcPresetFromJson(JSON.stringify({ prompts: { npc: { rules } } }))!;
+  useNpcEvo.getState().setPresetEntries(preset.entries, '旧预设');
+  useNpc.getState().upsertNpc('C1', { gender: '女', age: '26岁' });
+  await runtime().runNpcEvolutionForTarget('C1', gathering, new Set());
+  const system = vi.mocked(helpers.npcChatCompletion).mock.calls[0][0];
+  expect(system).toContain('女档格式');
+  expect(system).toContain('画像规则');
+  expect(system).toContain('字段说明');
+  expect(system).toContain('首次建档必填');
+  expect(system).toContain('96 个不同键');
+  expect(system).not.toMatch(/男性 NPC 第8列|本轮正文确有性接触|正文有相应剧情才写|完整38项|次要女角待/);
+});
+
+it('私密档案锁定或玩家在请求期间修正时，回复不能覆盖旧值', async () => {
+  const api = useNpc.getState();
+  const key = lkNpcField('C1', 'privateArchive');
+  api.upsertNpc('C1', { gender: '女', age: '成年', privateArchive: { 关系定位: '锁定值' } });
+  const send = vi.mocked(helpers.npcChatCompletion);
+  const change = '<upstore>add("C1",{"8":"过期旧列","淫纹":"过期标记","私密档案":{"关系定位":"过期回复"}})</upstore>';
+  const run = () => runtime().runNpcEvolutionForTarget('C1', gathering, new Set());
+  useLocks.getState().lock(key);
+  try {
+    send.mockResolvedValueOnce(change);
+    await run();
+    expect(live().C1.privateArchive?.关系定位).toBe('锁定值');
+    expect(live().C1.extra).not.toHaveProperty('8');
+    expect(live().C1.extra).not.toHaveProperty('淫纹');
+    expect(send.mock.calls[0][0]).not.toContain('锁定值');
+  } finally { useLocks.getState().unlock(key); }
+  send.mockImplementationOnce(async () => {
+    api.upsertNpc('C1', { privateArchive: { 关系定位: '新值' } });
+    return change;
+  });
+  await run();
+  expect(live().C1.privateArchive?.关系定位).toBe('新值');
+});
+
 const longStory = handoff + '雾气笼住林道，马蹄声越来越远。'.repeat(450) + '黄昏时，驿站的灯亮了。';
 
 it.each(['整体', '单人', '同场分段'])('NPC %s演化能读到长文开头的物品交接和结尾', async mode => {

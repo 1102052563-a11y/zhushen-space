@@ -1,3 +1,5 @@
+import { canUsePrivateArchive, readPrivateArchive, isArchiveUnknown } from './privateArchive';
+import { isLockedKey, lkNpcField } from '../store/lockStore';
 import { generationScope } from './generationDiagnostics';
 /* ════════════════════════════════════════════
    🔗 调教系统·对话链路与落库护栏
@@ -104,7 +106,7 @@ export function parseTrainingBlock(block: string): TrainPatch {
    返回落库摘要（供 UI 提示「本轮进展」）。 */
 export function applyTrainPatch(npcId: string, patch: TrainPatch, narrative: string): string[] {
   const npc = useNpc.getState().npcs[npcId];
-  if (!npc) return [];
+  if (!npc || !canUsePrivateArchive(npc) || isLockedKey(lkNpcField(npcId, 'privateArchive'))) return [];
   const cur = (npc.extra ?? {}) as Record<string, string>;
   const nextExtra: Record<string, string> = {};
   const notes: string[] = [];
@@ -204,6 +206,7 @@ export async function buildTrainingSystem(npc: NpcRecord, appellation: string, s
   const parts = [
     getPrompt('NSFW_WRITING_RULE', NSFW_WRITING_RULE),
     getPrompt('TRAINING_CHAT_RULE', TRAINING_CHAT_RULE),
+    ...(!canUsePrivateArchive(npc) ? [] : ['【本人私密档案】' + JSON.stringify(Object.fromEntries(Object.entries(readPrivateArchive(npc)).filter(([, v]) => !isArchiveUnknown(v))))]),
     `【你要扮演的 NPC 档案（含私密累积档·据此保持一致、只增不重置）】\n${serializeNpcSnapshot(npc)}`,
   ];
   const bl = bioLine(npc.id);

@@ -1,3 +1,4 @@
+import { ensurePrivateArchive, mergeArchiveRecords, PRIVATE_ARCHIVE_CONTAINERS } from '../systems/privateArchive';
 import { releaseRetiredSlots, isRetiredSlot } from '../systems/equipSlots';
 import { isGearPiece } from '../systems/mvu/loadoutMinimum';
 import type { RelationshipTurn } from '../systems/npcRelationship';
@@ -170,6 +171,7 @@ export interface NpcRecord {
   realAttrs?: Partial<PlayerAttrs>;  // 真实属性·直加分配（真实属性点加点 +1 这里，与基础属性独立、不互相影响）；显示真实属性 = floor(基础/80) + 直加值
   luckDelta?: number;     // 幸运·剧情增减累加器（AI 的 attrs.luck += / -= 记这里，叠加在前端基础幸运上，前端重算不丢；见 ensureNpcLuck）
   items: NpcOwnedItem[];  // NPC 持有物品列表
+  privateArchive?: Record<string, string | number>; // 合并后的私密档案，旧 extra 列由 ensurePrivateArchive 同步
   extra: Record<string, string>; // 其余列兜底
   onScene: boolean;       // true=在场(A区) false=离场(B区)
 
@@ -425,7 +427,7 @@ function mergeNpcRecords(keeper: NpcRecord, dup: NpcRecord): NpcRecord {
     if ((merged[f] == null || merged[f] === '') && dup[f] != null && dup[f] !== '') (merged as any)[f] = dup[f];
   }
   for (const f of ['isBond', 'keepForever', 'isFriend', 'partyMember'] as const) if (dup[f]) (merged as any)[f] = true;
-  return merged;
+  return mergeArchiveRecords(merged, dup);
 }
 
 export function isGhostNpc(r: NpcRecord, charData?: Record<string, { skills?: unknown[]; traits?: unknown[] }>): boolean {
@@ -473,7 +475,7 @@ export const useNpc = create<NpcState>()(
           const merged = { ...existing, ...p, updatedAt: Date.now() };
           if (prev?.mvuUid) merged.mvuUid = prev.mvuUid;
           if ('name' in p) merged.name = resolveNpcName(existing.name, id, p.name);   // 防占位名冲掉真实名（reentry）
-          return { npcs: { ...s.npcs, [id]: merged } };
+          return { npcs: { ...s.npcs, [id]: ensurePrivateArchive(merged, prev) } };
         });
         try { const n = useNpc.getState().npcs[id]; if (n?.name && n.name !== id) npcRegister(n.name, id, 'upsert'); } catch { /* NPC 影子记账失败绝不阻断 */ }
       },
@@ -483,6 +485,7 @@ export const useNpc = create<NpcState>()(
           const rec = { ...(s.npcs[id] ?? defaultNpcRecord(id)) };
 
           for (const [col, rawVal] of Object.entries(cols)) {
+            if (PRIVATE_ARCHIVE_CONTAINERS.includes(col) || col === 'privateArchive') continue;
             const val = String(rawVal ?? '');
 
             // 列1：name|gender
@@ -556,7 +559,7 @@ export const useNpc = create<NpcState>()(
           //   同 upsertNpc 的"无名不建壳"守卫——堵住 favor.C22 / realm.C22 等短指令对**未建档** NPC 凭空冒编号空壳（幽灵）的源头。
           //   已存在的真名 NPC 用任意列更新照常（prev 存在→放行）；带真名列(1)的登场/建档照常（rec.name 已成真名→放行）。
           if (!s.npcs[id] && (!rec.name || rec.name === id)) return s;
-          return { npcs: { ...s.npcs, [id]: rec } };
+          return { npcs: { ...s.npcs, [id]: ensurePrivateArchive(rec, s.npcs[id]) } };
         }),
 
       // 四轴对主角态度增量/绝对赋值（clamp 0-100）。限速/棘轮由 dispositionGuard 先算好最终 delta 再调本 action。
@@ -578,7 +581,7 @@ export const useNpc = create<NpcState>()(
           rec.updatedAt = Date.now();
           // 无名不建壳守卫（同 applyColumns）：对未建档 NPC 的态度指令不凭空冒空壳
           if (!prev && (!rec.name || rec.name === id)) return s;
-          return { npcs: { ...s.npcs, [id]: rec } };
+          return { npcs: { ...s.npcs, [id]: ensurePrivateArchive(rec, s.npcs[id]) } };
         }),
 
       // extra 兜底列合并写（调教系统隐私字段落库口）：只并入非空键，空串跳过（调用方护栏已算好"只增不重置"）。
@@ -597,7 +600,7 @@ export const useNpc = create<NpcState>()(
             changed = true;
           }
           if (!changed) return s;
-          return { npcs: { ...s.npcs, [id]: { ...prev, extra: nextExtra, updatedAt: Date.now() } } };
+          return { npcs: { ...s.npcs, [id]: ensurePrivateArchive({ ...prev, extra: nextExtra, updatedAt: Date.now() }, prev) } };
         }),
 
       removeExtraKey: (id, key) =>
@@ -606,7 +609,7 @@ export const useNpc = create<NpcState>()(
           if (!prev?.extra || !(key in prev.extra)) return s;
           const nextExtra = { ...prev.extra };
           delete nextExtra[key];
-          return { npcs: { ...s.npcs, [id]: { ...prev, extra: nextExtra, updatedAt: Date.now() } } };
+          return { npcs: { ...s.npcs, [id]: ensurePrivateArchive({ ...prev, extra: nextExtra, updatedAt: Date.now() }, prev) } };
         }),
 
       removeNpc: (id) =>
@@ -685,7 +688,7 @@ export const useNpc = create<NpcState>()(
             onScene: true, partyMember: true, keepForever: true, isBond: true, isFriend: true,   // 开局随行：在场+入队+好友(参与演化)+长期保留(不进清理名单)
             updatedAt: Date.now(),
           };
-          return { npcs: { ...s.npcs, [newId]: rec } };
+          return { npcs: { ...s.npcs, [newId]: ensurePrivateArchive(rec) } };
         });
         return newId;
       },
@@ -829,7 +832,7 @@ export const useNpc = create<NpcState>()(
           for (const k of Object.keys(short)) { if (!KNOWN_SKEL.has(k)) { const v = g(k); if (v) rec.extra = { ...rec.extra, [k]: v }; } }
           rec.onScene = true;
           rec.updatedAt = Date.now();
-          return { npcs: { ...s.npcs, [id]: rec } };
+          return { npcs: { ...s.npcs, [id]: ensurePrivateArchive(rec, s.npcs[id]) } };
         }),
 
       setScene: (id, onScene, turn) =>

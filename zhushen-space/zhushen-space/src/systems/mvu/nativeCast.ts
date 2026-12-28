@@ -1,3 +1,5 @@
+import { canUsePrivateArchive, ensurePrivateArchive } from '../privateArchive';
+import { privateColumn, privatePatch } from './privateCast';
 import { useCharacters, type CharacterData, type Title, type Trait } from '../../store/characterStore';
 import { useMisc } from '../../store/miscStore';
 import { defaultNpcRecord, looksDead, useNpc, type NpcRecord } from '../../store/npcStore';
@@ -161,14 +163,19 @@ function profile(n: NpcRecord, before: Data, row: Data, fresh: boolean, pet: boo
   const { turnCount } = useMisc.getState();
   for (const [label, value] of Object.entries(diff)) {
     const field = fields.get(label);
-    if (!field || field === 'extra' || field === 'attrs' || label === '退出队伍') continue;
+    if (!field || field === 'privateArchive' || field === 'extra' || field === 'attrs' || label === '退出队伍') continue;
     Reflect.set(n, field, numbers.has(field) ? num(value) : switches.has(field) ? bool(value) : string(value));
   }
+  if (diff.性别 === '女性' || diff.性别 === '男性') n.gender = diff.性别 === '女性' ? '女' : '男';
   if (fresh) {
     n.npcTag ||= pet ? '宠物' : isHomeWorld(world) ? '契约者' : '土著';
     if (n.npcTag === '土著') n.worldName ??= world;
     if (pet || n.npcTag === '随从') n.ownerId ??= 'B1';
     n.profession ??= string(row.身份);
+  }
+  if ('私密档案' in diff) {
+    if (pet) throw Error('宠物不能填写私密档案');
+    n.privateArchive = privatePatch(n, diff.私密档案);
   }
   if ('身份' in diff || '位阶' in diff || '等级' in diff || (fresh && !n.realm)) {
     const [rank, role] = n.realm.split('|');
@@ -192,6 +199,7 @@ function profile(n: NpcRecord, before: Data, row: Data, fresh: boolean, pet: boo
   if (Object.keys(extra).length) {
     n.extra = { ...n.extra };
     for (const [key, value] of Object.entries(extra)) {
+      if (privateColumn(key)) continue;
       if (value == null) delete n.extra[key];
       else Object.defineProperty(n.extra, key, { value: string(value), enumerable: true, configurable: true, writable: true });
     }
@@ -255,6 +263,32 @@ function notes(n: NpcRecord, ch: CharacterData, diff: Data) {
 }
 
 // 原生模式直接把结构化数据映射到两个存储。按角色复制更新，保留其他角色原有对象和本地私有字段。
+// 原生模式也在写入主角、财物之前检查私密对象，不能利用同一批改年龄或换编号绕过原档限制。
+export function validateNativeArchives(before: Data, after: Data) {
+  function validate(value: unknown, old: Data, key: string, pet: boolean) {
+    const r = object(value);
+    if (equal(old.私密档案, r.私密档案)) return;
+    const id = string(r.编号 ?? r._编号 ?? key);
+    const prior = useNpc.getState().npcs[id];
+    if (pet || (prior && (!canUsePrivateArchive(prior) || key !== id || !prior.onScene)))
+      throw Error('当前人物不可写入私密档案');
+    const n = { ...(prior ?? defaultNpcRecord(id)) };
+    if ('性别' in r) n.gender = r.性别 === '女' || r.性别 === '女性' ? '女' : '';
+    if ('年龄' in r) n.age = string(r.年龄);
+    if (r.形态 === '兽形' || r.形态 === '非人形' || r.形态 === '人形') n.bodyType = r.形态;
+    if ('类别' in r || '人物类型' in r) n.npcTag = string(r.类别 ?? r.人物类型);
+    privatePatch(n, r.私密档案);
+  }
+  for (const group of ['在场NPC', '宠物']) {
+    const old = object(before[group]);
+    for (const [id, r] of Object.entries(object(after[group]))) validate(r, object(old[id]), id, group === '宠物');
+  }
+  for (const group of ['新增NPC', '新增宠物']) {
+    const rows = after[group];
+    if (Array.isArray(rows)) for (const r of rows) validate(r, {}, '', group === '新增宠物');
+  }
+}
+
 export function applyNativeCast(before: Data, after: Data) {
   const npcs = { ...useNpc.getState().npcs };
   const characters = { ...useCharacters.getState().characters };
@@ -283,7 +317,7 @@ export function applyNativeCast(before: Data, after: Data) {
     ch.traits = honors.traits;
     ch.titles = honors.titles;
     notes(n, ch, changes(old, row));
-    npcs[id] = n;
+    npcs[id] = ensurePrivateArchive(n, npcs[id]);
     characters[id] = ch;
     changed = true;
   }

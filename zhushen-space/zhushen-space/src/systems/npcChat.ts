@@ -13,22 +13,7 @@ import { getPrompt } from '../store/promptOverrideStore';   // 预设中心：�
 
 const HISTORY_TURNS = 20;   // 每次调用回带的最近回合数
 
-/* NPC 私密字段（与 NpcDetail 的「私密信息」一致；命名键 + 数字列双取）*/
-const PRIVATE_FIELDS: { keys: string[]; label: string }[] = [
-  { keys: ['性经验', '8'], label: '性经验' },
-  { keys: ['表性癖', '17'], label: '表性癖' },
-  { keys: ['里性癖', '18'], label: '里性癖' },
-  { keys: ['敏感部位', '20'], label: '敏感部位' },
-  { keys: ['性器状态', '21'], label: '性器状态' },
-  { keys: ['情欲值', '22'], label: '情欲值' },
-  { keys: ['快感值', '23'], label: '快感值' },
-  { keys: ['性观念', '24'], label: '性观念' },
-  { keys: ['淫纹'], label: '淫纹' },
-  { keys: ['解锁服装'], label: '解锁服装' },
-  { keys: ['独特技巧'], label: '独特技巧' },
-  { keys: ['性爱姿势'], label: '性爱姿势' },
-  { keys: ['开发玩法'], label: '开发玩法' },
-];
+import { readPrivateArchive, isArchiveUnknown } from './privateArchive';
 
 function field(label: string, v?: string | number | null): string {
   const s = v == null ? '' : String(v).trim();
@@ -36,10 +21,7 @@ function field(label: string, v?: string | number | null): string {
 }
 
 function serializeNpcPersona(npc: NpcRecord): string {
-  const ex = (npc as any).extra ?? {};
-  const privacy = PRIVATE_FIELDS
-    .map((f) => { const k = f.keys.find((kk) => ex[kk] != null && String(ex[kk]).trim()); return k ? `${f.label}：${ex[k]}` : ''; })
-    .filter(Boolean);
+  const privacy = Object.entries(readPrivateArchive(npc)).filter(([, v]) => !isArchiveUnknown(v)).map(([k, v]) => field(k, v));
   const lines = [
     field('姓名', npc.name),
     field('性别', npc.gender),

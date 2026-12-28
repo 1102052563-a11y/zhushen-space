@@ -19,7 +19,7 @@ import { parseNpcScene, sceneInstruction } from './npcScene';
 import { readNpcReply, type NpcReplyScope } from './npcReply';
 import { bindEvolutionWorld, parseEvolutionJson, type EvolutionContext, type EvolutionGuard } from './evolutionRequest';
 import { currentWorldPeakTier } from './evolutionWorldLore';
-import { sceneRules, buildGrowthGuardCtx, buildNpcPhaseSystemPrompt } from './npcEvolutionPrompts';
+import { sceneRules, buildGrowthGuardCtx, buildNpcPhaseSystemPrompt, npcPrivateArchivePrompt } from './npcEvolutionPrompts';
 import { availableNpc, computeFocusList, gateFocusIds, maybeAskCleanup, maybePurgeDead } from './npcEvolutionRoster';
 import type { createNpcShortCommands } from './npcShortCommands';
 
@@ -88,8 +88,9 @@ export function createNpcEvolution(ctx: NpcContext) {
     if (!guard.current() || (charId && (!availableNpc(recForSelf) || (recForSelf.isDead && settings.scheduling.skipDead !== false))))
       throw new DOMException('NPC 已离开演化名单', 'AbortError');
     const entries = withScene ? settings.entries.filter(e => !NPC_SINGLE_TARGET_RULES.has(e.name)) : settings.entries;
-    const systemPrompt = buildNpcPhaseSystemPrompt(entries, narrative, charId || undefined, createdIds)
-      + (withScene ? '\n' + sceneRules() + '\n' + sceneInstruction(before, charId || 'new') : '');
+    const systemPrompt = buildNpcPhaseSystemPrompt(entries, narrative, charId || undefined, createdIds, undefined, undefined, withScene)
+      + (withScene ? '\n' + sceneRules() + '\n' + sceneInstruction(before, charId || 'new') : '')
+      + npcPrivateArchivePrompt(recForSelf ? [recForSelf] : [], narrative, withScene);
     const needSelf = !!(recForSelf && recForSelf.background && !recForSelf.selfNarration);   // 门控：已有背景但还没自述 → 本轮一并生成
     const needPrinciples = !!(recForSelf && recForSelf.background && !recForSelf.principles); // 门控：缺原则底线 → 一并生成
     const needSample = !!(recForSelf && recForSelf.background && !recForSelf.sampleLines);    // 门控：缺范例台词 → 一并生成
@@ -127,6 +128,7 @@ export function createNpcEvolution(ctx: NpcContext) {
     const targets = ids.map(id => before[id]);
     const entries = settings.entries.filter(e => !NPC_SINGLE_TARGET_RULES.has(e.name));
     const system = buildNpcPhaseSystemPrompt(entries, narrative, undefined, undefined, undefined, targets)
+      + npcPrivateArchivePrompt(targets, narrative, false)
       + '\n【同场分段规则】在一次回复中依次处理 ' + ids.join('、') + '。以上单人规则逐段适用。每个 <npc id="编号"> 段内只可更新对应角色，读该角色现有档案，禁止新建角色、改动主角或其他人。属性与状态赋值放在 <state>，增删指令放在 <upstore>，技能只做有依据的增量更新。每段都要闭合标签。';
     const user = [
       targets.map(serializeNpcSnapshot).join('\n\n'), '# 本轮正文', narrative,
@@ -339,12 +341,13 @@ ${AFFIX_EFFECT_RULE}`;
     try {
       const before = useNpc.getState().npcs;
       const entries = settings.entries.filter(e => !NPC_SINGLE_TARGET_RULES.has(e.name));
-      const systemPrompt = buildNpcPhaseSystemPrompt(entries, narrative) + '\n' + sceneRules() + '\n' + sceneInstruction(before);
       const snapNpcs = Object.values(before).filter(r => availableNpc(r) && r.onScene && !r.isDead && r.name && r.name !== r.id);
+      const systemPrompt = buildNpcPhaseSystemPrompt(entries, narrative) + '\n' + sceneRules() + '\n' + sceneInstruction(before)
+        + npcPrivateArchivePrompt(snapNpcs, narrative, true);
       const beforeNpcIds = new Set(Object.keys(before));
       const snapBlock = snapNpcs.length
         ? `# 当前在场 NPC 的完整现有档案（据此**查漏补缺 / 修正错误 / 去重 / 别搞混 C 编号**；只更新真有变化的字段，其余原样保留·勿凭空重建）\n`
-          + `⚠**骨架补全铁则**：旧档可能仅有"骨架"（姓名/阶位/性格/背景/外观/生物强度）。下面档案里凡**缺 技能 / 天赋 / 生图提示词(19) / 基底外观 / 私密信息 / 目标 等核心字段**的 NPC，本轮一律**视同首次建档、按其「阶位×生物强度档」一次性全量补全**这些缺失字段（技能/天赋的数量与品级照【档位强制表】配齐）；已完整的 NPC 只按正文增量更新、别重复堆叠。\n`
+          + `⚠**骨架补全铁则**：旧档可能仅有"骨架"（姓名/阶位/性格/背景/外观/生物强度）。下面档案里凡**缺 技能 / 天赋 / 生图提示词(19) / 基底外观 / 目标 等核心字段**的 NPC，本轮一律**视同首次建档、按其「阶位×生物强度档」一次性全量补全**这些缺失字段（技能/天赋的数量与品级照【档位强制表】配齐）；已确认成年的女性 NPC 初次建档必须填全私密档案，旧档补缺。已完整的 NPC 只按正文增量更新、别重复堆叠。\n`
           + `${snapNpcs.map(serializeNpcSnapshot).join('\n\n')}\n\n`
         : '';
       const userContent = snapBlock + '# 本轮正文\n' + narrative +

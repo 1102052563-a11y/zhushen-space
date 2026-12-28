@@ -1,3 +1,5 @@
+import { completePrivateArchives } from './privateCompletion';
+import { privateArchiveRule } from '../privateArchive';
 import { fillScope, reconcileFill, finishAutomaticFill } from './automaticFill';
 import { npcNumberRule } from './loadoutDetails';
 import { useTeam } from '../../store/adventureTeamStore';
@@ -21,7 +23,7 @@ import { labels, loadoutKey, loadoutTarget, minimumGroups, targets } from './loa
 import { planMinimum, minimumPrompt, minimumReport, reportMinimum } from './profileLoadout';
 import { publicMvuPath, publicMvuText } from './publicPaths';
 import { formatMvuVariable, parseMvuReply, stripMvuUpdates, type PatchContext } from './protocol';
-import { mvuRoutes, requestMvuUpdate } from './request';
+import { mvuRoutes, requestMvuUpdate, responseEndpoint } from './request';
 
 const heroFields = ['身份', '职业', '原职业', '头衔', '外貌基底', '体型', '性别', '种族', '种族详情', '性格', '性格详情', '背景'];
 const required = ['姓名', '身份'];
@@ -71,12 +73,13 @@ function snapshot() {
 
 function prompt({ data, paths }: ReturnType<typeof snapshot>) {
   return [
-    '【MVU · 仅补全当前人物档案】正文已结算。补录正文确证的空白文字，并补齐在场人物的基础装备和能力。不续写，不推断隐秘设定，不重做任何结算。',
+    '【MVU · 仅补全当前人物档案】正文已结算。补录正文确证的空白文字，并补齐在场人物的基础装备和能力。不续写，不改写已有私密设定，不重做任何结算。',
     '<status_current_variable>', formatMvuVariable(data, 'stat_data'), '</status_current_variable>',
     '逐一检查主角和每名在场 NPC。只对上表已有空字符串使用 replace，每个字段一次。姓名和现有 NPC 的身份只用于辨认。',
     '玩家用 /主角/外观 或 /主角档案/字段。已有 NPC 用 /NPC/原编号/字段，例如 /NPC/C1/性格。只用表内原编号。外观写当前动作穿着，常驻外貌写稳定特征。体型和形态限人形、兽形、非人形，性别限男或女。',
     '仅当正文明确写出中文姓名且人物本人在场、从未建档时，才可 insert 到 /NPC/中文姓名，例如 /NPC/叶青。每人一个对象，最多六人。不能把化名、称谓、回忆、远程联系或仅提及者当作新人。',
     '新人物的姓名取自路径，value 必填身份，禁止自编编号。可选文字字段为' + newcomerFields.slice(2).join('、') + '。文字字段均为单行纯文字。',
+    '以下私密档案规则仅对本次新建的 NPC 生效。' + privateArchiveRule('mvu', data._世界),
     profileLengthRule, loadoutLengthRule, publicMvuText(npcNumberRule),
     '对已有条目逐个核对 _待详述。只在有依据时用 replace 写 /NPC/原编号/补充说明/E编号，对应同一人的 E1、E2 等。每段补充说明单独达到所列最少字数，写实际用法和局限。原效果不动，不增减战力、数值、技能或物品，不要复读原句。',
     '每名 NPC 总计' + loadoutTarget + '。已有角色按 _尚缺 数量用 insert 逐项补足，每次一个对象。下划线字段只读。',
@@ -162,8 +165,9 @@ function prepare(code: string, state: ReturnType<typeof snapshot>, story: string
         if (!min || !shortText(field, String(op.value), min)) writable.delete(op.path);
         else continue;
       } else if (op.op === 'insert' && op.path === '/新增NPC/-') {
-        const row = fields(op.value, [...newcomerFields, ...minimumGroups], '新人物', required);
+        const row = fields(op.value, [...newcomerFields, '私密档案', ...minimumGroups], '新人物', required);
         for (const [key, value] of Object.entries(row)) {
+          if (key === '私密档案') continue;
           if (newcomerFields.includes(key)) validateText(key, value);
           else rows(value, loadoutKey(key));
         }
@@ -208,7 +212,7 @@ function prepare(code: string, state: ReturnType<typeof snapshot>, story: string
   const textOnly = (row: Data, allowed: readonly string[]) =>
     Object.fromEntries(Object.entries(row).filter(([key]) => allowed.includes(key)));
   for (const [id, row] of Object.entries(next.在场NPC)) present[id] = { ...actors[id], ...textOnly(row, npcProfileFillFields) };
-  const newcomers = next.新增NPC.map(row => textOnly(row, newcomerFields));
+  const newcomers = next.新增NPC.map(row => textOnly(row, [...newcomerFields, '私密档案']));
   const staged: NpcRecord[] = [];
   const fillCast = planCast(cast, { ...cast, 在场NPC: present, 新增NPC: newcomers }, story, true, undefined, staged);
   check(staged.length === next.新增NPC.length, '新人物建档计划与补全信息不一致');
@@ -267,7 +271,8 @@ export async function fillMvuProfiles(input: string, narrative: string, id: numb
     const story = displayNarrative(stripMvuUpdates(narrative), t => t);
     const reply = await requestMvuUpdate({ apiChain, input, data: state.data, prompt: prompt(state) }, story, signal);
     active();
-    code = reply.update ?? '';
+    code = reply.pending ? reply.update ?? '' : await completePrivateArchives(reply.update ?? '', true, responseEndpoint.get(reply) ?? apiChain[0], signal);
+    active();
     if (strategy === 'automatic') {
       const now = snapshot();
       const scope = reconcileFill(start, now.data.在场NPC);

@@ -10,7 +10,8 @@ import { ATTR_STEP_BASE, ATTR_STEP_PCT, ATTR_STEP_STRONG_BASE, ATTR_STEP_STRONG_
   EVIDENCE_WIN, LV_STEP_MAX, parseRealmParts, TIER_STEP_MAX, tierIdxOf } from '../npcGrowthGuard';
 import { npcLuckBase } from '../narrativeVitals';
 import { isCompanionTag, isPetLike } from '../petEvolution';
-import { PRIVATE_KEYS } from '../privateCols';
+import { canUsePrivateArchive, readPrivateArchive } from '../privateArchive';
+import { privateColumn, privatePatch } from './privateCast';
 import { isRelaxedMvu } from './relaxed';
 import { type Data, bool, check, dimensions, dimKeys, fields, line, numeric, plain, record, snapshot, strings, textPatch } from './castFields';
 
@@ -27,7 +28,7 @@ const frozen = ['contractorId', 'lifeStory'];
 const extraNames = ['化名', '伪装境界', '驻颜理由', '外貌年龄', '额外寿元', '位置', '种族', '所属势力', '立场'];
 const axes = Object.fromEntries(DISP_AXES.map(k => [DISP_ZH[k], k]));
 export const profileFields = new Map<string, string>(Object.entries({
-  ...text, ...axes, 性别: 'gender', 形态: 'bodyType', 战斗中: 'inCombat', 附加信息: 'extra',
+  ...text, ...axes, 性别: 'gender', 形态: 'bodyType', 战斗中: 'inCombat', 附加信息: 'extra', 私密档案: 'privateArchive',
   阶位: 'realm', 生物强度: 'bioStrength', 基础属性: 'attrs', 幸运增量: 'luckDelta', 退出队伍: 'partyMember',
 }));
 
@@ -35,11 +36,12 @@ export const profileFields = new Map<string, string>(Object.entries({
 export function profileView(n: NpcRecord): Data & { _锁定: string[] } {
   const { 新增小传: _life, 新增心声: _voice, ...publicText } = text;
   const extras = Object.fromEntries(Object.entries(n.extra ?? {}).filter(([k]) =>
-    !PRIVATE_KEYS.has(k) && !k.startsWith('_') && !Object.hasOwn(Object.prototype, k) && k !== 'prototype'));
+    !privateColumn(k) && !k.startsWith('_') && !Object.hasOwn(Object.prototype, k) && k !== 'prototype'));
   for (const key of extraNames) extras[key] ??= '';
   return {
     ...strings(n, publicText), 性别: n.gender, 形态: n.bodyType ?? '', 战斗中: n.inCombat,
     阶位: plain(n.realm), 生物强度: plain(n.bioStrength), 附加信息: snapshot(extras),
+    ...(canUsePrivateArchive(n) ? { 私密档案: readPrivateArchive(n) } : {}),
     ...Object.fromEntries(DISP_AXES.map(k => [DISP_ZH[k], n[k] ?? DISP_DEFAULT[k]])),
     基础属性: Object.fromEntries(dimKeys.map(k => [dimensions[k], n.attrs?.[k] ?? 5])),
     幸运增量: n.luckDelta ?? 0, _已建档属性: !!n.attrsEstablished, _属性锁定: !!n.attrsLocked,
@@ -86,6 +88,10 @@ export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh 
     check(body === '人形' || body === '兽形' || body === '非人形' || body === '', '形态格式不正确');
     patch.bodyType = body;
   }
+  if ('私密档案' in diff) {
+    check(fresh || canUsePrivateArchive(n), '本轮人物不可更新私密档案');
+    patch.privateArchive = privatePatch({ ...n, ...patch }, diff.私密档案);
+  }
   if ('战斗中' in diff) patch.inCombat = bool(diff.战斗中, '战斗中');
   if ('退出队伍' in diff) bool(diff.退出队伍, '退出队伍');
   if ('新增心声' in diff) patch.innerVoiceAt = useMisc.getState().turnCount;
@@ -94,7 +100,7 @@ export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh 
     const change = Object.entries(extra).filter(([k, v]) => v !== plain(n.extra?.[k]));
     const patchExtra = { ...n.extra };
     for (const [key, val] of change) {
-      check(!PRIVATE_KEYS.has(key) && !key.startsWith('_') && !Object.hasOwn(Object.prototype, key) &&
+      check(!privateColumn(key) && !key.startsWith('_') && !Object.hasOwn(Object.prototype, key) &&
         !isLockedKey(lkNpcField(id, key)) && line(key, '附加信息键', 64) === key, '附加字段不可用');
       patchExtra[key] = line(val, key, 2048, true);
     }

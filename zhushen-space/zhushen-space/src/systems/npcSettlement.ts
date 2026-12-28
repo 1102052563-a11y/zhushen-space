@@ -16,6 +16,11 @@ import { takeRelationshipColumns, unawareOfPrivateEvent, type RelationshipBatch 
 import { castNames, sceneFacts } from './mvu/castScene';
 import { isLockedKey, lkNpcField } from '../store/lockStore';
 import { scopeOfNpc, sameWorld } from './worldScope';
+import {
+  archiveField, canUsePrivateArchive, ensurePrivateArchive, isPrivateArchiveKey, mergePrivateArchive,
+  PRIVATE_ARCHIVE_CONTAINERS, readPrivateArchive,
+} from './privateArchive';
+import { PRIVATE_KEYS } from './privateCols';
 
 // 解析 npc.<id> = {n:"..",r:"..",..} 短键骨架
 export function parseSkeleton(stateCommands: string): { id: string; short: Record<string, unknown> } | null {
@@ -229,6 +234,36 @@ function applyFocusDetails(reply: string, id: string, turn: number) {
 }
 
 type Scope = (id: string) => boolean;
+type ArchiveInput = { columns: Record<string, unknown>; objects: unknown[] };
+
+// 旧数字列、命名列和整份档案可能分在不同的 add 中。先收齐，再按统一名称排重。
+function takeArchiveColumns(payload: Record<string, unknown>, input: ArchiveInput) {
+  for (const [key, value] of Object.entries(payload)) {
+    if (PRIVATE_ARCHIVE_CONTAINERS.includes(key) || key === 'privateArchive' || key === '私密信息') {
+      input.objects.push(value);
+    } else if (PRIVATE_KEYS.has(key) || isPrivateArchiveKey(key)) {
+      const name = archiveField(key);
+      if (name) input.columns[name] = value;
+    } else continue;
+    delete payload[key];
+  }
+}
+
+function saveArchive(n: NpcRecord, { columns, objects }: ArchiveInput) {
+  // 嵌套对象优先，避免同一条首次记录先由旧列写入，随后被保护规则拒绝。
+  for (const patch of objects) {
+    if (patch && typeof patch === 'object') for (const key of Object.keys(patch)) {
+      const name = archiveField(key);
+      if (name) delete columns[name];
+    }
+  }
+  let privateArchive = n.privateArchive;
+  if (Object.keys(columns).length) privateArchive = mergePrivateArchive(n, columns);
+  for (const patch of objects) privateArchive = mergePrivateArchive({ ...n, privateArchive }, patch);
+  const complete = ensurePrivateArchive({ ...n, privateArchive });
+  if (complete.privateArchive) useNpc.getState().upsertNpc(n.id, { privateArchive: complete.privateArchive });
+}
+
 type NpcReply = {
   turn: number;
   reply: string;
@@ -247,16 +282,25 @@ export function settleNpcReply(opts: NpcReply) {
   const ctx = { turn, source: kind === 'pet' ? 'pet-phase' : 'npc-phase' };
   return runStateTransaction(reason, () => {
     const before = captureTurnValues();
+    const liveBeforeReply = useNpc.getState().npcs;
     const created = opts.scene ? applyEntryResult(opts.scene, turn, growth) : new Set<string>();
     const inScope: Scope = id => created.has(id) || (kind === 'focus' ? id === opts.id : opts.inScope(id));
     const sceneChanges = created.size + (opts.scene?.entries?.filter(e => e.type === 'reentry').length ?? 0) +
       (opts.scene?.exits?.length ?? 0) + Object.keys(opts.scene?.deedsUpdates ?? {}).length;
     const batch: RelationshipBatch = { turn, eventId, columns: new Map(), observed: opts.observed };
+    // add 的普通列会转成字符串。嵌套档案先分离，等姓名、性别、年龄和身份短指令落库后再核对。
+    const archives = new Map<string, ArchiveInput>();
+    for (const id of created) archives.set(id, { columns: {}, objects: [] });
     const npcCmds = parseAllNpcCommands(reply).filter(c => inScope(c.id) &&
       !(c.type === 'de' && isLockedKey(lkNpcField(c.id, 'onScene')))).map(c => {
+      if (c.type !== 'add' || !c.payload) return c;
       const n = useNpc.getState().npcs[c.id];
-      return n && c.type === 'add' && c.payload && !created.has(c.id)
-        ? { ...c, payload: takeRelationshipColumns(n, c.payload, batch, growth.narrative) } : c;
+      const payload = n && !created.has(c.id)
+        ? takeRelationshipColumns(n, c.payload, batch, growth.narrative) : { ...c.payload };
+      const input = archives.get(c.id) ?? { columns: {}, objects: [] };
+      takeArchiveColumns(payload, input);
+      if (input.objects.length || Object.keys(input.columns).length) archives.set(c.id, input);
+      return { ...c, payload };
     });
     withGrowthGuardCtx(growth, () => applyNpcCommands(npcCmds, ctx));
     const charCmds = parseAllCharCommands(reply).filter(c => {
@@ -268,6 +312,18 @@ export function settleNpcReply(opts: NpcReply) {
     });
     applyCharacterCommands(charCmds, undefined, ctx);
     const shorts = opts.shortCommands(reply, inScope, growth.narrative, batch);
+    for (const [id, input] of archives) {
+      const n = useNpc.getState().npcs[id];
+      const observed = opts.observed?.[id];
+      const previous = liveBeforeReply[id];
+      if (kind === 'pet' || !n || !canUsePrivateArchive(n) || isLockedKey(lkNpcField(id, 'privateArchive'))) continue;
+      if (previous && !canUsePrivateArchive(previous) && (previous.gender === '男' || (previous.gender === '女' && previous.age) ||
+        previous.npcTag === '宠物' || previous.npcTag === '召唤物')) continue;
+      // 网络请求在途期间玩家已改档，旧回复不能覆盖玩家的修正或恢复被删字段。
+      if (observed && previous && observed !== previous &&
+        JSON.stringify(readPrivateArchive(observed)) !== JSON.stringify(readPrivateArchive(previous))) continue;
+      saveArchive(n, input);
+    }
     for (const id of created) useNpc.getState().markEvolved(id, turn);
     if (kind === 'focus') applyFocusDetails(reply, opts.id, turn);
     else {

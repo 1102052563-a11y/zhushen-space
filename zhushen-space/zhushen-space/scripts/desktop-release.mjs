@@ -51,7 +51,7 @@ async function signAndVerify(root, dir, artifact, name, version, run) {
   const url = `https://github.com/1102052563-a11y/zhushen-space/releases/download/desktop-v${version}/${name}`;
   const manifest = {
     version,
-    notes: '首次启用双层更新，本次请覆盖安装。之后兼容的游戏内容可下载差异包，确认重载即可生效。需要系统功能时再更新安装包。包含 MVU 任务、势力、货币修复和装备外观更新。请先备份存档。',
+    notes: '整合开场与续玩、装备图鉴与阶位特效、参谋、合成和剧情检定。改进联机交易、NPC 日记与私信、MVU 结算和剧情恢复。新增成年女性 NPC 私密档案，合并 96 项资料，支持首建补录、编辑和锁定。此次含原生存储更新，请先备份存档，再覆盖安装。',
     pub_date: new Date().toISOString(),
     platforms: {
       'windows-x86_64': { url, signature, size: lstatSync(artifact).size, sha256: hash.digest('hex') },

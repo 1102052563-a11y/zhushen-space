@@ -3,7 +3,7 @@ import type { CastIndex } from './contextCast';
 import { entries, matcher, object, selectKeys, type Row } from './contextRows';
 import { fullNpcTier, npcTier, taskInvolvement } from './npcTier';
 
-const overview = ['姓名','身份','类别','职业','性别','在场','状态','关系','好感度','对主角称呼','外观','常驻外貌',
+const overview = ['姓名','身份','类别','职业','性别','年龄','私密档案','在场','状态','关系','好感度','对主角称呼','外观','常驻外貌',
   'HP','EP','_HP上限','_EP上限','战斗中','限时状态','_原卡编号','_锁定','_属性锁定','_已初始化空栏','_已发初始装备',
   '背包','技能','天赋','称号','新增物品','新增技能','新增天赋','新增称号','新增限时状态','新增经历','新增记忆'];
 const goals = ['性格','当前动机','短期目标','长期目标'];

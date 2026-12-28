@@ -4,7 +4,7 @@ import { checkAction } from './actionBoundary';
 import { nativePatch, readNativePatch } from './nativePatch';
 import { applyNativeHero, nativeEntry } from './nativeHero';
 import { applyNativeAssets, previewTradeAssets } from './nativeAssets';
-import { applyNativeCast, nativeCastData } from './nativeCast';
+import { applyNativeCast, nativeCastData, validateNativeArchives } from './nativeCast';
 import { applyNativeWorld } from './nativeWorld';
 import { addNativeFields, saveNativeFields } from './nativeFields';
 import { useMisc } from '../../store/miscStore';
@@ -20,6 +20,7 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   nativeCastData(data);
   addNativeFields(data);
   const { after, patch, errors } = nativePatch(data, raw);
+  validateNativeArchives(data, after);
   const paths = patch.operations.flatMap(op => op.op === 'move' ? [op.from, op.to] : [op.path]);
   if (facts) checkAction(facts.input, facts.story, data, previewTradeAssets(data, after, paths), patch);
   const entryWorld = nativeEntry(data, after, paths);

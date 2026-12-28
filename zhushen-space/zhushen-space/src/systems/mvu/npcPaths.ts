@@ -1,3 +1,4 @@
+import { privatePath } from './privateCast';
 import { scenePresence } from './castScene';
 import { normalizeNpcLoadout } from './castLoadout';
 import { check, line, record } from './castFields';
@@ -117,7 +118,7 @@ export function npcPathResolver(data: Data) {
     // 旧前端的在场表始终只允许使用原编号。
     if (root === '在场NPC') {
       if (!suffix || !idPattern.test(key)) return item;
-      const field = suffix === '/外貌' ? '/外观' : suffix;
+      const field = suffix === '/外貌' ? '/外观' : '/' + privatePath(suffix.slice(1));
       return { ...item, path: '/在场NPC/' + key + field };
     }
     const uid = uidPattern.test(key);
@@ -144,7 +145,7 @@ export function npcPathResolver(data: Data) {
       }
       return { ...item, op: 'insert', path: '/新增NPC/-', value: uid ? value : newNpcDetails(value, note) };
     }
-    const field = legacyText.get(suffix.slice(1)) ?? suffix.slice(1);
+    const field = legacyText.get(suffix.slice(1)) ?? privatePath(suffix.slice(1));
     if (field === '在场' && item.op !== 'replace') throw Error('在场只能用 replace');
     if (!id) {
       const off = matched && Object.hasOwn(absent, matched) ? matched : undefined;

@@ -1,3 +1,5 @@
+import { privateArchiveRule } from '../privateArchive';
+import { archiveReplacement, hiddenArchivePath } from './privateCast';
 import { dump } from 'js-yaml';
 import * as z from 'zod/mini';
 import { readableNumbers } from './readableNumbers';
@@ -183,7 +185,11 @@ export function compactRuleIndent(text: string): string {
 export function buildMvuPrompt(data: Data, rules: string, options: PromptOptions = {}) {
   const current = options.current ?? formatMvuVariable(data, 'stat_data');
   // 旧回合重算也只显示一组变量。移除过去独立的空数组声明，保留其下的写入条件。
-  const checks = rules.replace(/^  新增[^:\n]+:\r?\n    type: array\r?\n    check:\r?\n/gm, '')
+  // 详版与精简版都保留这句锚点。只对现行人物规则注入，不改写其他阶段的自定义预设。
+  const marker = '私密档案仅按专用规则更新。';
+  const expanded = rules.includes(marker)
+    ? rules.replace(marker, () => privateArchiveRule('mvu', isObject(data.世界) ? String(data.世界.名称 ?? '') : '')) : rules;
+  const checks = expanded.replace(/^  新增[^:\n]+:\r?\n    type: array\r?\n    check:\r?\n/gm, '')
     .replace(/^  背包:$/gm, '  物品:').replace(/^  主角经历:$/gm, '  经历:')
     .replace(/^  自定义变量:\r?\n(?:^    .*\r?\n?)*|^.*$/gm, line => line.startsWith('  自定义变量:') ? line : publicMvuText(line))
     .trim().replace(/^---[ \t]*\r?\n/, '');
@@ -269,6 +275,7 @@ function apply(data: Data, keys: string[], action: Action, value?: unknown): unk
   const insert = action === 'insert' || action === 'move';
   const next = (old: unknown) => {
     checkValue(old);
+    if (action === 'replace') return archiveReplacement(keys, old, value);
     if (action !== 'delta') return value;
     check(typeof old === 'number' && typeof value === 'number' && Number.isFinite(old + value), 'delta 需要已有数字和有限数值增量');
     return old + value;
@@ -368,10 +375,12 @@ function operation(data: Data, item: z.infer<typeof patchSchema>[number]) {
   if (op === 'move') {
     const from = pointer(item.from);
     const to = pointer(item.to);
+    check(!hiddenArchivePath(from) && !hiddenArchivePath(to), '不得移动私密档案');
     check(to.length <= from.length || !from.every((key, i) => key === to[i]), '不能移到自身的子路径');
     const moved = apply(data, from, 'remove');
     apply(data, to, 'move', moved);
   } else if (op === 'remove') {
+    check(!hiddenArchivePath(pointer(item.path)), '不得删除私密档案');
     apply(data, pointer(item.path), op);
   } else {
     check(Object.hasOwn(item, 'value'), '缺少 value 字段');

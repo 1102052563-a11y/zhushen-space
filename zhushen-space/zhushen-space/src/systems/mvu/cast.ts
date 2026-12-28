@@ -42,7 +42,7 @@ const writable = new Map([
   ['在场', 'onScene'], ['好感度', 'favor'], ['关系', 'relations'], ['状态', 'status'], ['HP', 'hp'], ['EP', 'mp'],
 ]);
 export const tierRule = '类别只填土著、契约者或随从，不填人物重要性。核心人物（随从、好友、羁绊、队友）保留完整档案、关系和记忆。主要人物（当前任务关键者、战斗人员等）补身份、外观、性格、当前动机、能力和关系。普通居民只记已知身份、外貌、状态、关系与目标，商人、店员等只记姓名、职业、外貌、位置与态度。后两类只录实际展露的物品和能力，不凑数量。身份升级沿用原编号。';
-export const npcDetailRule = '在场核心、主要人物首建及互动时逐人核对「外观」「性格」「当前动机」。只补言行已体现的空项，未知不猜。阵营和工牌号分别填「附加信息」内的「所属势力」和「胸牌」。人物编号由客户端分配，不写「编号」。';
+export const npcDetailRule = '在场核心、主要人物首建及互动时逐人核对「外观」「性格」「当前动机」。只补言行已体现的空项，未知不猜。阵营和工牌号分别填「附加信息」内的「所属势力」和「胸牌」。人物编号由客户端分配，不写「编号」。私密档案仅按专用规则更新。';
 export function castRules(wear = useSettings.getState().allowAutoEquipNpc, tiered = false) {
   return [
   '  NPC:',
@@ -62,7 +62,7 @@ export function castRules(wear = useSettings.getState().allowAutoEquipNpc, tiere
     ? '允许 NPC 和宠物穿戴符合自身物品类型的装备。按主角规则使用槽位编号，不得顶替已锁定的装备。'
     : '已关闭 NPC 自动装备，人物和宠物的新装备只入储存空间，槽位留空。'),
   '      - 逐一核对真正到场的具名人物。提及、远程联络和无名路人不建档。每位初次登场者用姓名作路径末段，例如 insert /NPC/林川，value 为单个人物对象，必填姓名、身份，姓名与路径一致。仅用中文姓名，限 24 字符，不能用编号或已有名字。',
-  '      - 新人物默认在场，省略在场字段。本人本轮首次出场后已离开，在新人物 value 最外层填写布尔值「在场」为 false，完整保留其档案与子表。禁止填写编号、退出队伍、离场、已死亡、私密或下划线字段，不得复制已有档案的管理字段。',
+  '      - 新人物默认在场，省略在场字段。本人本轮首次出场后已离开，在新人物 value 最外层填写布尔值「在场」为 false，完整保留其档案与子表。禁止填写编号、退出队伍、离场、已死亡或下划线字段，私密字段只允许放在本人私密档案对象内，不得复制已有档案的管理字段。',
   '      - ' + npcDetailRule,
   '      - ' + profileLengthRule,
   '      - ' + loadoutLengthRule,
@@ -174,7 +174,7 @@ function existing(n: NpcRecord, before: Data, after: Data, narrative: string, pr
     const field = writable.get(key);
     check(field, id + ' 的' + key + '只读');
     check(!isLockedKey(lkNpcField(id, field)), id + ' 的' + key + '已锁定');
-    if (['trust', 'respect', 'lust', 'corruption', 'favor', 'relations', 'memory', 'deedLog'].includes(field)) {
+    if (['trust', 'respect', 'lust', 'corruption', 'favor', 'relations', 'memory', 'deedLog', 'privateArchive'].includes(field)) {
       check(!unawareOfPrivateEvent(n, narrative), id + ' 未知情，不能根据私下互动更新' + key);
     }
     if (profilesOnly) {
@@ -307,7 +307,7 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
   if (profilesOnly) {
     check(!pet, '补档不能创建宠物');
     for (const key of Object.keys(row)) {
-      if (needed.includes(key)) continue;
+      if (needed.includes(key) || key === '私密档案') continue;
       check(key !== '职业' && npcProfileFillFields.includes(key), '新档案不能填写' + key);
       line(row[key], key, 2048);
     }

@@ -383,6 +383,8 @@ export function planCastTables<T>(row: Data, keys: readonly string[], fresh: boo
       reason(error);
       const optional: string[][] = [];
       for (const field of Object.keys(base)) {
+        // 对其他可选字段做容错时，必须同时保留私密对象及其资格依据，不能拆掉年龄或性别再校验。
+        if ('私密档案' in base && ['私密档案', '性别', '年龄', '形态', '类别', '人物类型'].includes(field)) continue;
         if (field === '契约者编号' || field === '退出队伍' || (!optionalFields.has(field) && !profileFields.has(field))) continue;
         optional.push([field]);
         delete base[field];

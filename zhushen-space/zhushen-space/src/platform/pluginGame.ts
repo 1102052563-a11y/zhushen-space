@@ -43,6 +43,16 @@ export type PluginGameSnapshot = {
 };
 
 // 明确挑选可读字段，不传整个 store、原始推理、图片、账号或接口配置。
+function pluginMvuData(input: string) {
+  // publicMvuData 已生成独立的角色行。插件不能读取私密表或把它带进共享状态。
+  const data = publicMvuData(activityView(buildMvuSnapshot(input), input).data);
+  for (const row of Object.values((data.NPC ?? {}) as Record<string, Record<string, unknown>>)) {
+    delete row.私密档案;
+    if (Array.isArray(row._锁定)) row._锁定 = row._锁定.filter(k => k !== '私密档案');
+  }
+  return data;
+}
+
 export function pluginSnapshot(rows: readonly ChatMessage[]): PluginGameSnapshot {
   const { profile } = usePlayer.getState();
   const { worldName, worldTier, worldTime, turnCount } = useMisc.getState();
@@ -69,7 +79,7 @@ export function pluginSnapshot(rows: readonly ChatMessage[]): PluginGameSnapshot
     chatId: pluginChatId(), playerName, characterName: worldName || '轮回乐园', turn: turnCount,
     messages: rows.filter(row => !row.narrativeDraft).map(({ id, role, content }) => ({ id, role, content })),
     variables: { ...variables, custom: variables, worldName, worldTier, worldTime, turn: turnCount,
-      ...(isMvuMode() ? { stat_data: publicMvuData(activityView(buildMvuSnapshot(latest), latest).data) } : {}),
+      ...(isMvuMode() ? { stat_data: pluginMvuData(latest) } : {}),
       player: { name: playerName, level: profile.level, tier: profile.tier,
         profession: profile.profession, location: profile.location } },
     characters, worldBooks,

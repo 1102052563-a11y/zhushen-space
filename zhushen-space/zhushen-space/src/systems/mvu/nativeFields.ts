@@ -1,3 +1,4 @@
+import { hiddenArchivePath } from './privateCast';
 import { itemView } from './inventory';
 import { useItems } from '../../store/itemStore';
 import { useGame } from '../../store/gameStore';
@@ -29,7 +30,7 @@ export function addNativeFields(data: Data) {
   }
   // 额外字段只能挂在变量数据上，不允许穿过继承属性、创建失效的 ID 或覆盖新版本已支持的字段。
   for (const { keys, value } of world.nativeMvuFields ?? []) {
-    if (!keys.length || keys.some(k => ['__proto__','constructor','prototype'].includes(k))) continue;
+    if (!keys.length || hiddenArchivePath(keys) || keys.some(k => ['__proto__','constructor','prototype'].includes(k))) continue;
     const parent = keys.slice(0, -1).reduce<unknown>((v, k) =>
       record(v) && Object.hasOwn(v, k) ? v[k] : undefined, data);
     const key = keys[keys.length - 1];
@@ -52,6 +53,7 @@ export function saveNativeFields(before: Data, after: Data) {
   }
   find(before, after, []);
   const nativeMvuFields = [...extra.values()].flatMap(keys => {
+    if (hiddenArchivePath(keys)) return [];
     const value = keys.reduce<unknown>((v, k) => record(v) && Object.hasOwn(v, k) ? v[k] : undefined, after);
     return value === undefined || (keys[0] === '自定义变量' && keys.length === 2 &&
       ['string','boolean','number'].includes(typeof value)) ? [] : [{ keys, value: structuredClone(value) }];

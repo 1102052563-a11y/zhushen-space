@@ -1,3 +1,4 @@
+import { isPrivateArchiveKey } from './privateArchive';
 import { usePlayer } from '../store/playerStore';
 import { useNpc } from '../store/npcStore';
 import { useFaction } from '../store/factionStore';
@@ -180,7 +181,10 @@ function pickMisc(m: any) {
 export function buildWorldSnapshot() {
   try {
     return {
-      npcs: stripMedia(useNpc.getState().npcs),
+      npcs: stripMedia(Object.fromEntries(Object.entries(useNpc.getState().npcs).map(([id, n]) => {
+        const publicFields = (row: object) => Object.fromEntries(Object.entries(row).filter(([k]) => !isPrivateArchiveKey(k)));
+        return [id, { ...publicFields(n), extra: publicFields(n.extra ?? {}) }];
+      }))),
       factions: stripMedia(useFaction.getState().factions),
       misc: stripMedia(pickMisc(useMisc.getState())),
     };

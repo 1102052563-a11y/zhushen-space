@@ -1,6 +1,4 @@
-/* 性相关/私密列定义（NPC 演化 + NpcDetail 私密信息版块 + 🔗调教系统 三方共用·单一真相源在 npc.extra）。
-   抽成独立小模块：让 TrainingPanel 引用它而不必把 6 万字的 NpcDetail 拉进自己的 chunk。
-   调教对话的隐私变化直接落这些键（systems/training.ts），三处 UI 即时同源反映。 */
+/* 旧版私密列。调教、演化仍可读写 npc.extra，统一档案和等价列由 ensurePrivateArchive 同步。 */
 export interface PrivateCol { key: string; label: string; alias: string; num?: boolean; inline?: boolean }
 
 export const PRIVATE_COLS: PrivateCol[] = [

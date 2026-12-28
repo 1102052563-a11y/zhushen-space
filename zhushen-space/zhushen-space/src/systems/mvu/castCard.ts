@@ -1,5 +1,5 @@
 import { realmFromLevel, TIER_LEVEL_RANGE, TIERS } from '../derivedStats';
-import { PRIVATE_KEYS } from '../privateCols';
+import { privateCard, privateColumn } from './privateCast';
 import { castFieldLabel, check, dimensions, fields, line, numeric, record, type Data } from './castFields';
 import { mvuNumericInput } from './limits';
 
@@ -22,7 +22,11 @@ const forbidden = new Set([
 function checkKeys(row: Data, prefix = '') {
   for (const key of Object.keys(row)) {
     const label = prefix + castFieldLabel(key);
-    check(!key.startsWith('_') && !PRIVATE_KEYS.has(key) && !forbidden.has(key),
+    if (!prefix && key === '私密档案') {
+      check(row.性别 === '女' || row.性别 === '女性', '私密档案的角色性别不符');
+      continue;
+    }
+    check(!key.startsWith('_') && !privateColumn(key) && !forbidden.has(key),
       '新人物不能指定私密、受保护或内部字段（' + label + '）');
   }
 }
@@ -104,12 +108,12 @@ function attributes(row: Data) {
 }
 
 export function normalizeNpcCard(value: Data): Data {
-  const raw = record(value, '新人物');
+  const raw = privateCard(record(value, '新人物'));
   checkKeys(raw);
   const extra = '附加信息' in raw ? { ...record(raw.附加信息, '附加信息') } : {};
   checkKeys(extra, '附加信息/');
   check(![...balances, 'UID', '是否已离场', '人物移除倒计时'].some(key => key in extra), '附加信息不能夹带资产或管理字段');
-  if (!aliases.some(k => Object.hasOwn(raw, k))) {
+  if (!aliases.some(k => Object.hasOwn(raw, k)) && !('私密档案' in raw)) {
     check(!balances.some(key => key in raw), '新人物不能指定货币或点数');
     return raw;
   }

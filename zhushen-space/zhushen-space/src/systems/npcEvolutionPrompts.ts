@@ -1,5 +1,9 @@
 import { type GrowthGuardCtx } from './npcGrowthGuard';
 import { useNpc, type NpcRecord } from '../store/npcStore';
+import { isLockedKey, lkNpcField } from '../store/lockStore';
+import { useMisc } from '../store/miscStore';
+import { canUsePrivateArchive, missingArchiveFields, privateArchiveRule, readPrivateArchive } from './privateArchive';
+import { currentNpcPrivacyRule, type NpcPresetEntry } from '../store/npcEvoStore';
 import { buildRelationGraph } from './relationGraph';
 import { usePlayer } from '../store/playerStore';
 import { detectCircles, canKnowAbout } from './socialCircle';
@@ -30,13 +34,13 @@ export function buildGrowthGuardCtx(reply: string, narrative?: string): GrowthGu
 
 const NPC_PRIVATE_EXTRA_RULE = `
 【私密信息·物种前置硬门槛（最高优先，先判这条再谈其它）】所有私密信息——既包括下面这些命名字段（淫纹/解锁服装/独特技巧/性爱姿势/开发玩法），也包括性相关列（8性经验/17表性癖/18里性癖/20敏感部位/21性器状态/22情欲值/23快感值/24性观念）——**只适用于"人类或具人形人格的拟人化智慧种族"**：人类，以及猫女/兽娘/兽人/龙娘/精灵/魅魔/妖女等**有人形、有人格心智**的角色。**普通动物·野兽·宠物·坐骑·灵兽、以及无拟人化人形的魔物（如母猫、猎犬、灵猴、妖兽坐骑）一律不写任何私密信息**（命名字段与性相关列全部留空），即使其性别被标成「女/母」也不写。判据是"有没有人形人格"，**不是**看性别。例：母猫=不写；猫女=按下方规则照常维护。**本门槛凌驾预设中任何"不得遗漏此列／必须生成此列"之类措辞**：对非人形动物，性相关列即便预设要求"不得遗漏"，也一律留空、不得填写。
-【女性 NPC 私密补充字段·铁则】**仅当目标是女性 NPC（第1列性别=女）、是上述"人形角色"、且本轮正文确有性接触/身体开发剧情时**才维护以下命名字段；无相关剧情、男性 NPC、或非人形的动物一律不写、留空。用 add("<id>",{...}) 写入（会展示在「私密信息」面板）：
+【女性 NPC 私密补充字段】仅已确认成年的女性人形 NPC 首次建档即填写以下项目，与其余字段统一放入私密档案。
 - 淫纹：印刻在该女性**小腹**上的纹路，**每个女性随其性格与经历各不相同**，会随着被征服与开发的程度逐步浮现/演变（尚未开发可写「未显现」）。需描述纹路形态并与其性格/经历呼应。
 - 解锁服装：该女性**已在性爱过程中穿过**的服装，分号分隔、**去重累积**（如「校服；护士服；婚纱」）。
 - 独特技巧：属于该女性的**独特榨精技巧**——结合她的性格/身份/特点**发挥想象原创**（禁止套模板照抄），每次性爱后精进（可附熟练度/进化）。
 - 性爱姿势：记录**已掌握**的体位（传教士/观音坐莲/后入/骑乘等），每次性爱把本轮新掌握的并入、**合并类似姿势**；下列仅参考，禁止不经思考照抄。
 - 开发玩法：该女性被主角**开发过**的玩法，分号分隔累积。**参考库（仅供参考、禁止无脑照抄，按实际剧情思考选用）**：阿黑颜；性玩具[假阳具/口球/跳蛋/炮机/尿道塞/乳夹/阴蒂夹/肛塞/肛珠/肛勾/振动棒/圆头按摩棒/眼罩/手足枷/口衔]；装置[十字架/反省板/三角木马/拘束推车]；捆绑[后手反捆/龟甲缚/M字开腿缚/高抬腿缚/片足上吊缚]。
-铁则：①只对女性 NPC、且正文有相应剧情才写；②**累积式更新**，不要每轮清空重来；无新进展则不输出这些字段；③参考库只是清单，必须结合角色与剧情思考，禁止照抄堆砌；④**【强制】本轮正文只要发生了**人形**女性的性行为（性接触/插入/口交/调教/被开发等；非人形的动物/野兽/宠物不适用），事后必须把该女性的全部私密条目逐项更新或新增——既包括上面这些命名字段，也包括性相关列（8性经验/17表性癖/18里性癖/20敏感部位/21性器状态/22情欲值/23快感值/24性观念），一项都不能漏；情欲值/快感值给具体数值，独特技巧/性爱姿势/开发玩法按本轮新进展累积。`;
+首次完整填写，后续按实际进展更新。解锁服装、开发玩法、性爱姿势去重累积，参考清单禁止照抄。`;
 
 const NPC_TIER_LOADOUT_RULE = `
 【NPC 配置·档位强制表（生物强度档 T0~T9·建档基准）】给某 NPC 生成或补全「技能 / 天赋 / 储存空间物品」时，**数量与品级必须落在其档位区间内**。档位看该 NPC 的阶位＋战力定位：杂兵/平民≈T0–T1、精英/老兵≈T2、勇士/头目/小Boss≈T3、英雄/首领/主将≈T4、领主/魔将/Boss≈T5、王者/霸主/宗师≈T6、半神≈T7、真神≈T8、源初/神话/主神≈T9。
@@ -94,13 +98,39 @@ function infoReachInjection(charId?: string, targets?: readonly NpcRecord[]): st
   } catch { return ''; }
 }
 
+// 仅正式 NPC 演化可读本次目标的私密快照。通用快照也用于小传、宠物等请求，不在其中拼接。
+export function npcPrivateArchivePrompt(targets: readonly NpcRecord[], narrative: string, allowNew: boolean): string {
+  const rows = targets.filter(canUsePrivateArchive).map(n => {
+    if (isLockedKey(lkNpcField(n.id, 'privateArchive'))) return n.id + ' 私密档案已锁定，不输出。';
+    const archive = readPrivateArchive(n);
+    const missing = missingArchiveFields(archive);
+    return n.id + ' 私密档案 ' + JSON.stringify(archive) +
+      (missing.length ? ' 本轮核对并补足缺项和待补录项，无法确认的填未知。' : '');
+  });
+  if (!allowNew && !rows.length) return '';
+  const rule = privateArchiveRule('regular', [useMisc.getState().worldName, narrative].join('\n'));
+  return '\n' + [NPC_PRIVATE_EXTRA_RULE, rule, ...rows].join('\n');
+}
+
+function scopedNpcRule(entry: NpcPresetEntry, allowPrivate: boolean): string {
+  const { identifier, content } = entry;
+  if (identifier === 'npc-columns-male' || /^## NPC第8列性经验详解（男性NPC）/m.test(content)) return '';
+  if (!allowPrivate) {
+    if (identifier === 'npc-columns-female' || identifier === 'npc-columns-private-extra') return '';
+    // 原预设把画像提示也放在这组，所有角色都需要这条公开规则。
+    if (identifier === 'npc-columns-nsfw') return content.match(/^\| 19 \| 画像提示 .*$/m)?.[0] ?? '';
+  }
+  return currentNpcPrivacyRule(content);
+}
+
 export function buildNpcPhaseSystemPrompt(
-  entries: import('../store/npcEvoStore').NpcPresetEntry[],
+  entries: NpcPresetEntry[],
   narrative: string,
   charId?: string,
   entryCreatedIds?: Set<string>,
   petTail?: string,   // 宠物/召唤物演化：追加在完整 NPC 规则尾之后（如 PET_EVOLUTION_RULE·不自行成长）
   targets?: readonly NpcRecord[],  // 限定批次可见的角色，避免预设宏展开全员档案
+  withScene = false,
 ): string {
   const vars = buildNpcVars(narrative, targets);
   const rec = charId ? useNpc.getState().npcs[charId] : undefined;
@@ -116,12 +146,14 @@ export function buildNpcPhaseSystemPrompt(
   vars.is_offscene = charId ? String(!rec?.onScene) : String(onSceneIds.length === 0);
   vars.is_entry_created_target = String(!!(charId && entryCreatedIds?.has(charId)));
 
+  const allowPrivate = !petTail && (withScene || (rec ? canUsePrivateArchive(rec) : targets?.some(canUsePrivateArchive) ?? true));
   return entries
     .filter((e) => e.enabled && e.source !== 'entrySharedRules')
-    .map((e) => fillVars(e.content, vars))
+    .map((e) => fillVars(scopedNpcRule(e, allowPrivate), vars))
+    .filter(Boolean)
     .join('\n\n')
     + '\n只报本人知情且实际改变的关系或数值。关系文字、好感和四项态度分别判断，同一维度只报一次，初次印象缺省由本地声誉计算。'
-    + '\n\n' + NARRATIVE_FIRST_RULE + '\n' + BUFF_AS_STATUS_RULE + '\n' + NPC_AGE_RULE + '\n' + TALENT_NO_CAP_RULE + '\n' + TITLE_DIVERSITY_RULE + '\n' + NPC_DEAD_EXCLUDE_RULE + '\n' + NPC_ID_RULE + '\n' + SKILL_TALENT_NOTE_RULE + '\n' + NPC_SKILL_KEEP_RULE + '\n' + ITEM_GRANTED_SKILL_RULE + '\n' + SKILL_STABILITY_RULE + '\n' + SKILL_COMBAT_TAG_RULE + '\n' + NPC_REVIEW_TAG_RULE +'\n' + NPC_TEAM_AFFILIATION_RULE + '\n' + TIER_RULE + '\n' + IMAGE_TAGS_RULE + '\n' + HPEP_NARRATIVE_ONLY_RULE + '\n' + POINTS_NARRATIVE_RULE + '\n' + getPrompt('ATTR_POWER_CODEX', ATTR_POWER_CODEX) + '\n' + NPC_ATTR_GEN_RULE + '\n' + ATTR_SANITY_RULE + '\n' + ATTR_CAP_RULE + '\n' + STATUS_FORMAT_RULE + '\n' + STATUS_COUNTDOWN_TURN_RULE + '\n' + NPC_PRIVATE_EXTRA_RULE + '\n' + NPC_TIER_LOADOUT_RULE + '\n' + SKILL_TALENT_ATTR_CAP_RULE + '\n' + FIRST_UPDATE_COMPLETE_RULE + '\n' + EVO_EXACT_REF_RULE + '\n' + SKILL_TALENT_GUIDE + '\n' + getPrompt('NPC_COT_RULE', NPC_COT_RULE) + '\n' + ANTI_OMNISCIENCE_RULE + '\n' + getPrompt('NPC_DECENTER_RULE', NPC_DECENTER_RULE) + (targets ? (petTail ? '' : targets.map(r => infoReachInjection(r.id, targets)).join('')) : infoReachInjection(charId)) + '\n' + NATIVE_LIFE_LOCAL_RULE + '\n' + getPrompt('NPC_INDEPENDENCE_RULE', NPC_INDEPENDENCE_RULE) + '\n' + getPrompt('DISPOSITION_STAGE_RULE', DISPOSITION_STAGE_RULE) + '\n' + DISPOSITION_DELTA_RULE + '\n' + getPrompt('NPC_SHIFT_GUARD_RULE', NPC_SHIFT_GUARD_RULE) + '\n' + getPrompt('NPC_INNER_VOICE_RULE', NPC_INNER_VOICE_RULE) + causalWeightInjection() + worldLoreEvoInjection()
+    + '\n\n' + NARRATIVE_FIRST_RULE + '\n' + BUFF_AS_STATUS_RULE + '\n' + NPC_AGE_RULE + '\n' + TALENT_NO_CAP_RULE + '\n' + TITLE_DIVERSITY_RULE + '\n' + NPC_DEAD_EXCLUDE_RULE + '\n' + NPC_ID_RULE + '\n' + SKILL_TALENT_NOTE_RULE + '\n' + NPC_SKILL_KEEP_RULE + '\n' + ITEM_GRANTED_SKILL_RULE + '\n' + SKILL_STABILITY_RULE + '\n' + SKILL_COMBAT_TAG_RULE + '\n' + NPC_REVIEW_TAG_RULE +'\n' + NPC_TEAM_AFFILIATION_RULE + '\n' + TIER_RULE + '\n' + IMAGE_TAGS_RULE + '\n' + HPEP_NARRATIVE_ONLY_RULE + '\n' + POINTS_NARRATIVE_RULE + '\n' + getPrompt('ATTR_POWER_CODEX', ATTR_POWER_CODEX) + '\n' + NPC_ATTR_GEN_RULE + '\n' + ATTR_SANITY_RULE + '\n' + ATTR_CAP_RULE + '\n' + STATUS_FORMAT_RULE + '\n' + STATUS_COUNTDOWN_TURN_RULE + '\n' + NPC_TIER_LOADOUT_RULE + '\n' + SKILL_TALENT_ATTR_CAP_RULE + '\n' + FIRST_UPDATE_COMPLETE_RULE + '\n' + EVO_EXACT_REF_RULE + '\n' + SKILL_TALENT_GUIDE + '\n' + getPrompt('NPC_COT_RULE', NPC_COT_RULE) + '\n' + ANTI_OMNISCIENCE_RULE + '\n' + getPrompt('NPC_DECENTER_RULE', NPC_DECENTER_RULE) + (targets ? (petTail ? '' : targets.map(r => infoReachInjection(r.id, targets)).join('')) : infoReachInjection(charId)) + '\n' + NATIVE_LIFE_LOCAL_RULE + '\n' + getPrompt('NPC_INDEPENDENCE_RULE', NPC_INDEPENDENCE_RULE) + '\n' + getPrompt('DISPOSITION_STAGE_RULE', DISPOSITION_STAGE_RULE) + '\n' + DISPOSITION_DELTA_RULE + '\n' + getPrompt('NPC_SHIFT_GUARD_RULE', NPC_SHIFT_GUARD_RULE) + '\n' + getPrompt('NPC_INNER_VOICE_RULE', NPC_INNER_VOICE_RULE) + causalWeightInjection() + worldLoreEvoInjection()
     // 门控：仅当该 NPC 已有背景、却还没第一人称自述时，才追加"生成自述"规则（一次性·省 token）
     + (rec && rec.background && !rec.selfNarration ? '\n' + getPrompt('NPC_SELF_NARRATION_RULE', NPC_SELF_NARRATION_RULE) : '')
     // 门控：成长小传（从小到大的来历+性格成因）。**错开一回合**——等自述/原则/台词那批生成完了下次再要，

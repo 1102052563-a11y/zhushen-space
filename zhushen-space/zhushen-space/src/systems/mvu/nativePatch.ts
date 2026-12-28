@@ -1,3 +1,4 @@
+import { archiveReplacement, hiddenArchivePath, privatePath, privateCard, privateColumn } from './privateCast';
 import { readMvuEnvelope } from './envelope';
 import { publicMvuPath } from './publicPaths';
 import type { VerifiedPatch } from './protocol';
@@ -87,12 +88,22 @@ function locate(root: Data, source: unknown, append: boolean, value?: unknown) {
       } else if (Object.hasOwn(obj, table)) parts[i] = table;
       else if (Array.isArray(obj[queue])) parts[i] = queue;
     }
+    if (i === 2 && ['在场NPC','宠物','新增NPC','新增宠物'].includes(parts[0])) {
+      const field = privatePath(parts.slice(2).join('/'));
+      if (field.startsWith('私密档案')) parts.splice(2, parts.length - 2, ...field.split('/'));
+    }
     if (i === 2 && ['在场NPC','宠物','新增NPC','新增宠物'].includes(parts[0]) &&
         (parts[i] === '离场' || parts[i] === '是否已离场')) {
       parts[i] = '在场';
       if (typeof value === 'boolean') value = !value;
     }
     parent = child(parent, parts[i]);
+  }
+  if (['在场NPC','宠物','新增NPC','新增宠物'].includes(parts[0])) {
+    if (parts.length === 2 && record(value)) value = privateCard(value);
+    if (parts[2] !== '私密档案' && hiddenArchivePath(parts)) throw Error('请用本人私密档案路径');
+    const extra = parts.length === 2 ? row(value).附加信息 : parts[2] === '附加信息' && parts.length === 3 ? value : undefined;
+    if (Object.keys(row(extra)).some(privateColumn)) throw Error('附加信息不能写私密字段');
   }
   if (parts[0] === '交易事件' && record(value)) {
     for (const key of ['收到', '交出']) for (const entry of list(value[key]))
@@ -109,6 +120,7 @@ function write(root: Data, keys: string[], op: string, value?: unknown) {
   for (const key of keys.slice(0, -1)) node = child(node, key);
   const last = keys[keys.length - 1];
   const old = child(node, last);
+  if (op === 'replace' && old !== undefined) value = archiveReplacement(keys, old, value);
   if (op === 'delta') {
     value = Number(old ?? 0) + Number(value);
     if (!Number.isFinite(value)) throw Error('增量不能转换为数字');
@@ -138,9 +150,12 @@ export function nativePatch(data: Data, raw: unknown[]) {
       if (op === 'move') {
         const draft = structuredClone(after);
         const from = locate(draft, item.from, false);
+        if (hiddenArchivePath(from.parts) || (['在场NPC','新增NPC'].includes(from.parts[0]) && from.parts.length <= 2))
+          throw Error('不得移动私密档案或整个人物');
         const moved = write(draft, from.parts, 'remove');
         if (moved === undefined) throw Error('找不到移动来源');
         const to = locate(draft, item.to ?? item.path, true, moved);
+        if (hiddenArchivePath(to.parts)) throw Error('不得移动到私密档案');
         write(draft, to.parts, 'insert', to.value);
         after = draft;
         operations.push({ op, from: from.path, to: to.path });
@@ -149,6 +164,7 @@ export function nativePatch(data: Data, raw: unknown[]) {
         if (op !== 'remove' && !Object.hasOwn(item, 'value')) throw Error('缺少操作值');
         const target = locate(after, item.path, op === 'insert', jsonCopy(item.value));
         const { path, value } = target;
+        if (op === 'remove' && hiddenArchivePath(target.parts)) throw Error('不得删除私密档案');
         write(after, target.parts, op, value);
         operations.push(op === 'remove' ? { op, path } : op === 'delta' ? { op, path, value: Number(value) }
           : { op, path, value: structuredClone(value) });

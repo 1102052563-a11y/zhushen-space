@@ -1,3 +1,4 @@
+import { useLocks, lkNpcField } from '../store/lockStore';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { parseTrainingBlock, parseTrainingReply, applyTrainPatch } from './training';
 import { useNpc } from '../store/npcStore';
@@ -5,7 +6,7 @@ import { useNpc } from '../store/npcStore';
 /* 造一个最小 NPC 档案塞进 store（字段用 as any 免造全字段） */
 function seedNpc(id: string, extra: Record<string, string> = {}, disp: Partial<{ trust: number; respect: number; lust: number; corruption: number }> = {}, name = '测试娘') {
   useNpc.setState((s: any) => ({
-    npcs: { ...s.npcs, [id]: { id, name, onScene: true, extra: { ...extra }, trust: 10, respect: 10, lust: 0, corruption: 0, ...disp } },
+    npcs: { ...s.npcs, [id]: { id, name, age: '26岁', gender: '女', onScene: true, extra: { ...extra }, trust: 10, respect: 10, lust: 0, corruption: 0, ...disp } },
   }));
 }
 
@@ -41,6 +42,19 @@ describe('parseTrainingBlock 字段白名单', () => {
 
 describe('applyTrainPatch 落库护栏', () => {
   beforeEach(() => { useNpc.setState({ npcs: {} } as any); });
+
+  it('档案已锁定、男性或年龄不明时不写入任何私密列', () => {
+    seedNpc('C1', { 情欲值: '12' });
+    const update = () => applyTrainPatch('C1', { extra: { 情欲值: '+=20' }, disp: {}, pregHint: false }, '');
+    const key = lkNpcField('C1', 'privateArchive');
+    useLocks.getState().lock(key);
+    try { expect(update()).toEqual([]); } finally { useLocks.getState().unlock(key); }
+    useNpc.getState().upsertNpc('C1', { gender: '男' });
+    expect(update()).toEqual([]);
+    useNpc.getState().upsertNpc('C1', { gender: '女', age: '' });
+    expect(update()).toEqual([]);
+    expect(useNpc.getState().npcs.C1.extra.情欲值).toBe('12');
+  });
 
   it('clamp 数值键 0~100·可增可减', () => {
     seedNpc('C1', { 情欲值: '90' });
