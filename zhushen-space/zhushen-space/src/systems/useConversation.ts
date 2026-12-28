@@ -103,7 +103,7 @@ export function useConversation(messagesRef: MutableRefObject<ChatMessage[]>) {
     return task;
   }, [install]);
 
-  // 普通发送与细纲、检定共用同一轮。结束后才能响应“载入全部”，避免在流式写入中途更换基线。
+  // 普通发送与检定共用同一轮。结束后才能响应“载入全部”，避免在流式写入中途更换基线。
   const beginTail = useCallback(() => {
     if (!pageRef.current || turn.current || editRef.current || expandingRef.current) return false;
     revision.current++;

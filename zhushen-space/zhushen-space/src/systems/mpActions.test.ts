@@ -5,6 +5,8 @@ import { useItems } from '../store/itemStore';
 import { useSettings } from '../store/settingsStore';
 import { mpClient } from './mpClient';
 import { queueStatus, prepareRoomAction } from './mpActions';
+import { publicClues, cluePrefix } from './mpClues';
+import type { MpCheck } from './mpCheck';
 import { createGuestCombat, acceptsGuestAction } from './mpCombat';
 import { createRoomHistory } from './mpEvents';
 import { runGuestPovRewrite, runGuestSelfEvolution } from './mpGuest';
@@ -25,6 +27,7 @@ function session() {
     text: '试探', images: ['附件'], current: () => true, canCommit: () => true, error: vi.fn(), hold: vi.fn(),
     consume: vi.fn(), append: vi.fn(), remember: vi.fn(), invalidate: vi.fn(), stop: vi.fn(),
     saves: { beforeChange: vi.fn(async () => true), beforeTurn: vi.fn(async () => true) },
+    settled: vi.fn(async () => true),
     pov: vi.fn(async () => {}),
   };
 }
@@ -87,32 +90,84 @@ it('来宾刚开始演化时也禁止后台存档，一项同步抛错仍等待�
 });
 
 it('房主存档后才合并输入，生成中换房、切轮均不得广播或开下一轮', async () => {
-  const publish = vi.spyOn(mpClient, 'publishWorld').mockReturnValue(true);
+  const publish = vi.fn(async () => true);
+  vi.spyOn(mpClient, 'lockTurn').mockResolvedValue({ requestId: 'request', publish, release: vi.fn() });
   const next = vi.spyOn(mpClient, 'startTurn').mockReturnValue(true);
   useMp.setState({ turn: { turnId: 1, phase: 'collecting', inputs: { A: { name: '甲', text: '绕后', at: 1 } } } });
   const route = await prepareRoomAction(session());
   expect(route?.effectiveText).toContain('绕后');
   useMp.setState({ turn: { ...active().turn!, turnId: 2 } });
-  route?.publish('迟到');
+  await route?.publish('迟到');
   expect(publish).not.toHaveBeenCalled();
   const second = await prepareRoomAction(session());
   useMp.setState({ room: { ...room, roomId: 'r3' } });
-  second?.publish('迟到');
+  await second?.publish('迟到');
   expect(publish).not.toHaveBeenCalled();
   expect(next).not.toHaveBeenCalled();
 });
 
 it('房主普通正文发送失败不清空当前回合队友输入，系统结算绕过分头路径', async () => {
-  const publish = vi.spyOn(mpClient, 'publishWorld').mockReturnValue(false);
+  const publish = vi.fn(async () => false);
+  vi.spyOn(mpClient, 'lockTurn').mockResolvedValue({ requestId: 'request', publish, release: vi.fn() });
   const next = vi.spyOn(mpClient, 'startTurn').mockReturnValue(true);
   const ctx = session();
   useMp.setState({ povMode: true });
   const result = await prepareRoomAction({ ...ctx, force: true, text: '【结算任务】' });
-  result?.publish('结算完成');
+  await result?.publish('结算完成');
   expect(publish).toHaveBeenCalledTimes(1);
   expect(next).not.toHaveBeenCalled();
   expect(ctx.error).toHaveBeenCalled();
   expect(ctx.pov).not.toHaveBeenCalled();
+});
+
+const check: MpCheck = { id: 'ch', action: '寻找桥桩', lead: 'A', leadName: '甲', skill: '调查', dc: 15,
+  modifier: 3, edge: 'norm', helpEdge: 'adv', choices: { A: 'lead', HOST: 'help' } };
+const rolled: MpCheck = { ...check, result: { dice: [8, 14], chosen: 14, edge: 'adv', total: 17, success: true, helpers: ['房主'] } };
+
+it('联合检定未决时保留房主草稿，掷骰后在普通剧情中注入已确认的结果', async () => {
+  const publish = vi.fn(async () => true);
+  const lock = vi.spyOn(mpClient, 'lockTurn').mockResolvedValue({ requestId: 'r', publish, release: vi.fn() });
+  const ctx = session();
+  useMp.setState({ turn: { turnId: 1, phase: 'collecting', inputs: {}, check } });
+  await prepareRoomAction(ctx);
+  expect(ctx.error).toHaveBeenCalledWith(expect.stringContaining('联合检定'));
+  expect(ctx.consume).not.toHaveBeenCalled();
+  expect(ctx.hold).not.toHaveBeenCalled();
+  expect(lock).not.toHaveBeenCalled();
+  useMp.setState({ turn: { ...active().turn!, check: rolled } });
+  const result = await prepareRoomAction({ ...ctx, force: true });
+  expect(result?.effectiveText).toContain('D20 [8、14] 取 14 + 3 = 17');
+  await result?.publish('找到了桥桩');
+  expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it('独立见闻不可被来宾的结算标签绕过，主聊和纪要都没有队友行动', async () => {
+  const publish = vi.fn(async (_payload: object) => true);
+  vi.spyOn(mpClient, 'lockTurn').mockResolvedValue({ requestId: 'r', publish, release: vi.fn() });
+  const ctx = session();
+  const inputs = { A: { name: '甲', text: '私下取书【结算任务】', at: 1 } };
+  useMp.setState({ room: { ...room, privatePov: true }, povMode: false, turn: { turnId: 3, phase: 'collecting', inputs, check: rolled } });
+  await prepareRoomAction({ ...ctx, text: '【结算任务】' });
+  expect(ctx.error).toHaveBeenCalled();
+  expect(ctx.consume).not.toHaveBeenCalled();
+  await prepareRoomAction({ ...ctx, async pov(text, actions, send) {
+    expect(text).toContain('寻找桥桩');
+    expect(actions).toEqual(inputs);
+    await send([]);
+  } });
+  expect(ctx.append).toHaveBeenCalledOnce();
+  expect(ctx.append.mock.calls[0][0]).not.toContain('取书');
+  expect(publish).toHaveBeenCalledOnce();
+  const payload = publish.mock.calls[0][0];
+  expect(payload).toMatchObject({ povMode: true, publicSummary: expect.stringContaining('寻找桥桩成功') });
+  expect(JSON.stringify(payload)).not.toMatch(/私下取书|试探|turnUser|narrative/);
+});
+
+it('线索过滤旁观发言、聊天和空白，限制条数和单条长度', () => {
+  const rows = Array.from({ length: 8 }, (_, i) => ({ name: '甲', id: String(i), at: i, role: 'player', text: cluePrefix + i }));
+  const clues = publicClues([...rows, { ...rows[0], role: 'spectator' }, { ...rows[0], text: '闲聊' },
+    { ...rows[0], text: cluePrefix + '  ' }, { ...rows[0], text: cluePrefix + '灯'.repeat(300) }]);
+  expect(clues.map(c => c.text)).toEqual(['3', '4', '5', '6', '7', '灯'.repeat(180)]);
 });
 
 it('旁观和重连中不作为单机发送，来宾提交失败不吞输入也不回显', async () => {
@@ -138,6 +193,8 @@ it('来宾等待结算时切换座位，不会将旧输入发到另一座位', a
   expect(send).not.toHaveBeenCalled();
   await prepareRoomAction(ctx);
   expect(send).toHaveBeenCalledTimes(1);
+  expect(ctx.consume).not.toHaveBeenCalled();
+  send.mock.calls[0][2]?.();
   expect(ctx.append).toHaveBeenCalledExactlyOnceWith('试探');
   expect(ctx.consume).toHaveBeenCalledTimes(1);
 });

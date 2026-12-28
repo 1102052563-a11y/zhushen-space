@@ -21,8 +21,6 @@ export const useMonumentCloud = create<MonCloudState>((set): MonCloudState => ({
 }));
 const set = (p: Partial<MonCloudState>) => useMonumentCloud.getState()._set(p);
 
-export function monumentCloudReady(): boolean { return chatReady(); }
-
 /** 拉取云端丰碑并入本地（union·新者胜）。返回云端条目数；失败返回 -1。 */
 export async function pullMonumentCloud(): Promise<number> {
   if (!chatReady()) { set({ status: 'offline', msg: '未登录' }); return -1; }

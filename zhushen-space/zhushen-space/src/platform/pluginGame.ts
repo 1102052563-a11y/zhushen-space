@@ -11,7 +11,6 @@ import { isMvuMode, useVariableMode } from '../store/variableMode';
 import { useGame } from '../store/gameStore';
 import { useItems } from '../store/itemStore';
 import { useCharacters } from '../store/characterStore';
-import { useArc } from '../store/arcStore';
 import { useCalendar } from '../store/calendarStore';
 import { useCanonRoute } from '../store/canonRouteStore';
 import { useLocks } from '../store/lockStore';
@@ -20,6 +19,7 @@ import { useOutfits } from '../store/outfitStore';
 import { useSubProfTree } from '../store/subProfTreeStore';
 import { useTeam } from '../store/adventureTeamStore';
 import { publicMvuData } from '../systems/mvu/publicPaths';
+import { activityView } from '../systems/mvu/context';
 import { buildMvuSnapshot } from '../systems/mvu/snapshot';
 import type { ChatMessage } from '../systems/chatMessage';
 import { persistWritesSuspended } from '../systems/compressedStorage';
@@ -47,6 +47,8 @@ export function pluginSnapshot(rows: readonly ChatMessage[]): PluginGameSnapshot
   const { profile } = usePlayer.getState();
   const { worldName, worldTier, worldTime, turnCount } = useMisc.getState();
   const playerName = profile.name || '主角';
+  const current = rows.filter(row => !row.narrativeDraft && (row.role === 'user' || row.role === 'assistant')).slice(-2);
+  const latest = current.map(row => row.content).join('\n').slice(-3500);
   const variables = Object.fromEntries(useVariables.getState().variables
     .filter(v => !['__proto__', 'prototype', 'constructor'].includes(v.key) &&
       ['string', 'number', 'boolean'].includes(typeof v.value))
@@ -67,7 +69,7 @@ export function pluginSnapshot(rows: readonly ChatMessage[]): PluginGameSnapshot
     chatId: pluginChatId(), playerName, characterName: worldName || '轮回乐园', turn: turnCount,
     messages: rows.filter(row => !row.narrativeDraft).map(({ id, role, content }) => ({ id, role, content })),
     variables: { ...variables, custom: variables, worldName, worldTier, worldTime, turn: turnCount,
-      ...(isMvuMode() ? { stat_data: publicMvuData(buildMvuSnapshot().data) } : {}),
+      ...(isMvuMode() ? { stat_data: publicMvuData(activityView(buildMvuSnapshot(latest), latest).data) } : {}),
       player: { name: playerName, level: profile.level, tier: profile.tier,
         profession: profile.profession, location: profile.location } },
     characters, worldBooks,
@@ -142,7 +144,6 @@ function subscribeGame(session: Session) {
   const unsub = [
     useVariableMode.subscribe(stateChanged),
     useCharacters.subscribe(() => { if (isMvuMode()) stateChanged(); }),
-    useArc.subscribe(() => { if (isMvuMode()) stateChanged(); }),
     useCalendar.subscribe(() => { if (isMvuMode()) stateChanged(); }),
     useCanonRoute.subscribe(() => { if (isMvuMode()) stateChanged(); }),
     useLocks.subscribe(() => { if (isMvuMode()) stateChanged(); }),

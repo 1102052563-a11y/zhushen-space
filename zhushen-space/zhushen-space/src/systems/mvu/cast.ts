@@ -14,17 +14,22 @@ import { isCompanionTag, isPetLike, ownerOf } from '../petEvolution';
 import { isHomeWorld } from '../playerVitals';
 import { reputeSeenBy } from '../reputation';
 import { sameWorld } from '../worldScope';
+import { mergeRelations, unawareOfPrivateEvent } from '../npcRelationship';
 import { withMvuScope } from './limits';
+import { isRelaxedMvu } from './relaxed';
 import { MvuValidationError } from './validation';
 import { isCardUid, normalizeNpcCard } from './castCard';
 import { normalizeNpcLoadout, planCastTables } from './castLoadout';
 import { check, record, fields, line, numeric, plain, keyOf, equal, differences, type Data, type Write } from './castFields';
 import { profileFields, profilePatch, profileView } from './castProfile';
 import { addRows, castRows, editableRows, planCastRows } from './castRows';
-import { castIdentities, castName as named, castNames, splitScene, presenceRule, partyRule } from './castScene';
+import { restingPet } from './castPet';
+import { castIdentities, castName as named, castNames, checkCastScene, splitScene, presenceRule, partyRule, stillFaceToFace, metAndLeft } from './castScene';
+import type { VerifiedPatch } from './protocol';
 export { castSceneEvidence } from './castScene';
 
 const roster = ['在场NPC', '宠物'] as const;
+const statusLimit = 512;
 const roots = [...roster, '新增NPC', '新增宠物'];
 const indexedRoots = [...roots, '_离场NPC', '返场NPC'];
 // 单独补档只允许空白文本。普通结算仍使用完整的可写字段与原有校验。
@@ -36,8 +41,9 @@ const writable = new Map([
   ...profileFields, ...editableRows,
   ['在场', 'onScene'], ['好感度', 'favor'], ['关系', 'relations'], ['状态', 'status'], ['HP', 'hp'], ['EP', 'mp'],
 ]);
-function castRules() {
-  const wear = useSettings.getState().allowAutoEquipNpc;
+export const tierRule = '类别只填土著、契约者或随从，不填人物重要性。核心人物（随从、好友、羁绊、队友）保留完整档案、关系和记忆。主要人物（当前任务关键者、战斗人员等）补身份、外观、性格、当前动机、能力和关系。普通居民只记已知身份、外貌、状态、关系与目标，商人、店员等只记姓名、职业、外貌、位置与态度。后两类只录实际展露的物品和能力，不凑数量。身份升级沿用原编号。';
+export const npcDetailRule = '在场核心、主要人物首建及互动时逐人核对「外观」「性格」「当前动机」。只补言行已体现的空项，未知不猜。阵营和工牌号分别填「附加信息」内的「所属势力」和「胸牌」。人物编号由客户端分配，不写「编号」。';
+export function castRules(wear = useSettings.getState().allowAutoEquipNpc, tiered = false) {
   return [
   '  NPC:',
   '    type: object',
@@ -46,38 +52,37 @@ function castRules() {
   '      - 已有角色沿用表中原编号逐字段更新，例如 replace /NPC/C1/好感度，value 填变化后的整数。可改实际变化的档案、在场、好感度、关系、状态、HP、EP 与子表。姓名、身份、主人、类别、上限和原卡编号只读。好感度为 -100 至 100 的整数，HP、EP 为 0 到各自上限的整数。',
   '      - ' + presenceRule + '确认死亡时写状态为已死亡，系统将 HP 归零、保留档案并使其离场。濒死、失联、假死均不算死亡。',
   '      - ' + partyRule,
-  '      - 关系用 B1:关系;C2:关系 格式，保留未变化关系。状态限 120 字符，关系限 240 字符。只用单行文本，禁止指令。',
+  '      - 关系用 B1:关系;C2:关系 格式，保留未变化关系。状态限 ' + statusLimit + ' 字符，关系限 240 字符。只用单行文本，禁止指令。',
   '      - 逐字段修改已有角色的性格、对主角称呼、背景、内心想法、外观（动作|穿着|位置|身段|样貌）、常驻外貌、当前动机、短期目标、长期目标、外貌详情、头衔、职业、年龄、评价、战斗中等。形态限人形、兽形、非人形。身份、姓名保持不变。性别、职业、性格、外貌详情已有值仅在明确变化时更新。',
-  '      - 创角随行者已在表内，沿用原编号和归属，按创建时的职业、强度和本轮共同经历补空项。已有背景者先补第一人称自述、范例台词和原则底线，后续互动再用小传记录来历与性格成因。契约者编号只可首次补全，心声只记录当下独白。附加信息按键保存位置、所属势力、种族、化名等单行文本。退出队伍仅在正文写明退队时设为 true。',
+  '      - 创角随行者已在表内，沿用原编号和归属，按创建时的职业、强度和本轮共同经历补空项。' + (tiered ? '核心人物中' : '') + '已有背景者先补第一人称自述、范例台词和原则底线，后续互动再用小传记录来历与性格成因。契约者编号只可首次补全，心声只记录当下独白。附加信息按键保存位置、所属势力、种族、化名等单行文本。退出队伍仅在正文写明退队时设为 true。',
   '      - 信任、尊重、情欲、沉沦为 0 到 100 整数，通常每轮变化至多 8 点，沉沦至多 5 点。阶位形如 一阶·Lv.2|守卫，生物强度形如 T1·兵卒。基础属性按阶位和生物强度填写，普通成长每轮每项至多 2 点或原值的 5%，幸运优先改幸运增量。超界数值自动调整到允许范围，锁定属性禁止修改。',
   '      - 人物下的物品和技能按编号、天赋和称号按名称更新。已有物品只通过槽位穿脱，已装备和已锁定只读。物品数量归零代表消耗或移除。物品写名称、类型、品级、效果，可选数量和槽位等背包详情。' + npcItemRule + '同步执行主角的装备、技能和天赋量化要求，已有内部参数只读。天赋写名称、品级（D 至 SSS 或负面）、类型、等级、效果与适用的属性加成，可附来源、描述、备注。称号写名称、品级，可选获得时间、来源、效果、额外效果、描述、已佩戴，每人最多佩戴一个。确实永久失去技能、天赋或称号时，技能填遗忘为 true，天赋或称号填移除为 true。',
-  '      - 限时状态按编号更新，只在解除时把解除设为 true。限时状态必填名称、时长（如 3回合），可选类型、表情、倾向（buff、debuff 或 neutral）、效果、描述、来源、标签数组、属性加成（以六维中文名为键的整数对象）。经历必填描述，记忆必填内容，均可选时间、地点。给已有角色添加条目用 insert，例如 /NPC/C1/物品/-、/NPC/C1/技能/-、/宠物/G1/天赋/-，不可直接覆盖整张子表。',
+  '      - 限时状态按编号更新，只在解除时把解除设为 true。限时状态必填名称、时长（如 3回合），可选类型、表情、倾向（buff、debuff 或 neutral）、效果、描述、来源、标签数组、属性加成（以六维中文名为键的整数对象）。每人每轮最多记录一条不重复的重要经历，描述可用【重要】标明转折。记忆必填内容，均可选时间、地点。给已有角色添加条目用 insert，例如 /NPC/C1/物品/-、/NPC/C1/技能/-、/宠物/G1/天赋/-，不可直接覆盖整张子表。',
   '      - ' + (wear
     ? '允许 NPC 和宠物穿戴符合自身物品类型的装备。按主角规则使用槽位编号，不得顶替已锁定的装备。'
     : '已关闭 NPC 自动装备，人物和宠物的新装备只入储存空间，槽位留空。'),
   '      - 逐一核对真正到场的具名人物。提及、远程联络和无名路人不建档。每位初次登场者用姓名作路径末段，例如 insert /NPC/林川，value 为单个人物对象，必填姓名、身份，姓名与路径一致。仅用中文姓名，限 24 字符，不能用编号或已有名字。',
   '      - 新人物默认在场，省略在场字段。本人本轮首次出场后已离开，在新人物 value 最外层填写布尔值「在场」为 false，完整保留其档案与子表。禁止填写编号、退出队伍、离场、已死亡、私密或下划线字段，不得复制已有档案的管理字段。',
+  '      - ' + npcDetailRule,
   '      - ' + profileLengthRule,
   '      - ' + loadoutLengthRule,
-  '      - 每位具名剧情人物首次建档都要初始化完整面板。先核对正文和世界设定，再按其身份、阶位与已展露的能力设计合理初始配置。不要只填姓名身份或把技能装备塞进背景。新人物初始持有不等于主角获得、交易或掉落。禁止从主角复制装备、虚增战利品或写未来剧情。',
+  ...(tiered ? ['      - ' + tierRule] : []),
+  '      - ' + (tiered ? '以下完整面板与数量要求仅用于核心及主要人物。' : '每位具名剧情人物首次建档都要初始化完整面板。') + '先核对正文和世界设定，再按其身份、阶位与已展露的能力设计合理初始配置。不要只填姓名身份或把技能装备塞进背景。新人物初始持有不等于主角获得、交易或掉落。禁止从主角复制装备、虚增战利品或写未来剧情。',
   '      - 同一对象填写类别（土著、契约者、随从，随从另填主人）、职业、性别、年龄、阶位、单位类型、生物强度、形态、状态、常驻外貌、外观、性格、背景、对主角称呼、当前动机、短期目标、长期目标、好感度与关系。附加信息内写位置、种族与所属势力。依据具体言行写动机与立场，未知项省略。位置和穿着不能写成永久外貌。',
   '      - 初始阶位写阶位·Lv.等级|身份，等级与世界上限吻合。生物强度按战力定位，例如 T1·兵卒、T2·精英。基础属性如填写须含力量、敏捷、体质、智力、魅力五个整数。缺省由前端计算，勿写幸运和血蓝上限，满状态不写 HP 和 EP。已有伤病写状态，限时效果写限时状态。',
-  '      - 同一对象内逐项填写技能、天赋、物品数组。每名新 NPC 至少 3 件不同装备、3 项不同技能、2 项不同天赋。武器、防具、饰品与法宝逐件记录，材料和药剂不计入装备。普通人优先职业技能、日用穿戴和生活特长，称号与限时状态有依据时才写。',
+  '      - 同一对象内逐项填写技能、天赋、物品数组。' + (tiered ? '新核心及主要人物' : '每名新 NPC') + ' 至少 3 件不同装备、3 项不同技能、2 项不同天赋。武器、防具、饰品与法宝逐件记录，材料和药剂不计入装备。' + (tiered ? '' : '普通人优先职业技能、日用穿戴和生活特长，') + '称号与限时状态有依据时才写。',
   '      - 技能逐条写名称、类型、等级（Lv.1 等）、品级（普通、精良、稀有、史诗、传说、奥义、极境）、效果。主动必填消耗、冷却、目标，攻击技必填伤害。装备与随身物品统一写在这个人的物品，逐件写名称、类型、品级、效果，装备必填攻防、耐久和评分。数量用正整数，上述数值详情写单行字符串。' +
     (wear ? '穿戴的装备加槽位，按现有主副武器、防具、饰品槽位分配，不得占同一槽。' : '新装备不填槽位。'),
-  '      - 每个新人物只占一条操作，全部子表放入该人物的 value。按末尾示例逐行核对必填项，物品用颜色或装备品级，技能用技能品级，天赋用字母品级。无法确定槽位时省略槽位。',
+  '      - 每个新人物只占一条操作，全部子表放入该人物的 value。' + (tiered ? '仅核心和主要人物' : '') + '按末尾示例逐行核对必填项，物品用颜色或装备品级，技能用技能品级，天赋用字母品级。无法确定槽位时省略槽位。',
   '  _离场NPC:',
   '    type: object',
   '    check:',
-  '      - 只读的场外人物编号与姓名，供核对身份。不得据此安排登场、泄露信息或补写场外经历。',
-  '  返场NPC:',
-  '    type: array',
-  '    check:',
-  '      - 判定 _离场NPC 中某人本轮回到现场时，向 /返场NPC/- insert 原编号字符串，例如 "C8"。每人一次，沿用原档，不另建档。已在 NPC 表中者直接修改其在场字段。',
+  '      - 这里只读编号与姓名，不据此安排登场或补写场外经历。确认本人回到现场时，用 replace /NPC/C8/在场 写 true，C8 换为原编号。只恢复在场，不重复建档。',
   '  宠物:',
   '    type: object',
   '    check:',
-  '      - 按原编号核对出场宠物与召唤物的行动、外观、状态、伤势、体力和消耗，沿用主人、身份、种类与类别。受伤不改基础属性，投喂不重复扣主人背包。按本轮变化更新成长值，不能把别的宠物的收获记给它。',
+  '      - 未在场的宠物和召唤物只列基本资料，提及不等于召唤。确实出场时仅用 replace /宠物/G1/在场 写 true，G1 换为原编号。下一轮读取原档，不补发技能或物品。收回时将同一字段改为 false。',
+  '      - 按原编号核对在场宠物与召唤物的行动、外观、状态、伤势、体力和消耗，沿用主人、身份、种类与类别。受伤不改基础属性，投喂不重复扣主人背包。',
   '      - 只向 /宠物/- 插入确立归属的有名宠物。必填姓名、种类、主人，可选类别（宠物或召唤物）及新人物的可选字段。主人必为 B1 或本轮已知在场人物编号，不能认领旧宠物。',
   '      - 第一次建档在同一对象写形态、阶位、生物强度、年龄、外观、常驻外貌、性格、背景、当前动机、状态和关系。物种特征、与主人的相处方式和召唤来源分别写清。技能、天赋、物品按实际能力与携带情况逐条填写，限时召唤写明持续时间，不凭空授予装备。',
   ].join('\n');
@@ -98,6 +103,11 @@ function cardOwners(npcs: Record<string, NpcRecord>) {
 }
 
 function view(n: NpcRecord, bindings: ReadonlyMap<string, string | null>): Data {
+  if (isPetLike(n) && !n.onScene) return restingPet({
+    姓名: plain(named(n)), 类别: plain(n.npcTag), 种类: plain(n.profession), 主人: plain(ownerOf(n)),
+    在场: false, 状态: plain(n.status), 阶位: plain(n.realm),
+    _锁定: isLockedKey(lkNpcField(n.id, 'onScene')) ? ['在场'] : [],
+  });
   const { maxHp: hp, maxMp: ep } = npcPanelLimits(n);
   const profile = profileView(n);
   const ch = useCharacters.getState().characters[n.id], ready = n.mvuLoadoutReady;
@@ -128,9 +138,11 @@ export function buildCast(input: string): { data: Data; rules: string } {
   const known = castIdentities(Object.values(npcs), usePlayer.getState().profile.name);
   const mentioned = (n: NpcRecord) => ids.has(n.id) || castNames(n).some(name =>
     input.includes(name) && known.get(keyOf(name)) === n.id);
-  function group(pets: boolean) {
+  function group(pets: boolean, visibleOwners: Record<string, Data> = {}) {
     const list = all.filter(n => isPetLike(n) === pets);
     const selected = [...list.filter(mentioned), ...list.filter(n => n.onScene && !mentioned(n))];
+    if (pets) selected.push(...list.filter(n => !n.onScene && !mentioned(n) &&
+      (ownerOf(n) === 'B1' || visibleOwners[ownerOf(n)]?.在场 === true)));
     return Object.fromEntries(selected.map(n => [n.id, view(n, bindings)]));
   }
   const present = group(false);
@@ -139,24 +151,32 @@ export function buildCast(input: string): { data: Data; rules: string } {
   // 只为本来就能返场且有唯一绑定的人物保留旧卡标识。模型仍用 _离场NPC 中的本机编号。
   const outsideIds = Object.fromEntries([...bindings].filter(([, id]) => id && Object.hasOwn(outside, id)));
   const index = Object.keys(outsideIds).length ? { _离场原卡编号: outsideIds } : {};
-  return { data: { 在场NPC: present, 宠物: group(true), _离场NPC: outside, ...index, 返场NPC: [], 新增NPC: [], 新增宠物: [] }, rules: castRules() };
+  // 返场队列只在本地兼容旧回合。新旧路径最终都由 returnById 核对原编号和归属。
+  return { data: { 在场NPC: present, 宠物: group(true, present), _离场NPC: outside, ...index, 返场NPC: [], 新增NPC: [], 新增宠物: [] }, rules: castRules() };
 }
 
-function columns(row: Data) {
+function columns(row: Data, existing?: NpcRecord) {
   const cols: Record<string, string | number> = {};
-  if (Object.hasOwn(row, '好感度')) cols['15'] = numeric(row.好感度, '好感度', -100, 100);
-  if (Object.hasOwn(row, '关系')) cols['13'] = line(row.关系, '关系', 240, true);
-  if (Object.hasOwn(row, '状态')) cols['4'] = line(row.状态, '状态', 120);
+  // 已有人物的好感与四轴一起收拢，绝对赋值不能绕开本轮已处理标记。
+  if (!existing && Object.hasOwn(row, '好感度')) cols['15'] = numeric(row.好感度, '好感度', -100, 100);
+  if (Object.hasOwn(row, '关系')) {
+    const update = line(row.关系, '关系', 240, true);
+    cols['13'] = existing ? mergeRelations(existing.relations, update) : update;
+  }
+  if (Object.hasOwn(row, '状态')) cols['4'] = line(row.状态, '状态', statusLimit);
   return cols;
 }
 
-function existing(n: NpcRecord, before: Data, after: Data, narrative: string, profilesOnly: boolean) {
+function existing(n: NpcRecord, before: Data, after: Data, narrative: string, profilesOnly: boolean, eventId?: string) {
   const id = n.id;
   const diff = differences(before, after);
   for (const key of Object.keys(diff)) {
     const field = writable.get(key);
     check(field, id + ' 的' + key + '只读');
     check(!isLockedKey(lkNpcField(id, field)), id + ' 的' + key + '已锁定');
+    if (['trust', 'respect', 'lust', 'corruption', 'favor', 'relations', 'memory', 'deedLog'].includes(field)) {
+      check(!unawareOfPrivateEvent(n, narrative), id + ' 未知情，不能根据私下互动更新' + key);
+    }
     if (profilesOnly) {
       check(n.onScene && !isPetLike(n) && npcProfileFillFields.includes(key), '仅可补全在场 NPC 的档案');
       check(!plain(before[key]).trim(), id + ' 的' + key + '已有内容');
@@ -167,17 +187,19 @@ function existing(n: NpcRecord, before: Data, after: Data, narrative: string, pr
   check(typeof after.在场 === 'boolean', id + ' 的在场必须是布尔值');
   const dead = looksDead(String(diff.状态 ?? ''));
   const present = after.在场 && !dead;
-  // 按 MVU 的明确指令分别处理离场、退队和死亡，不通过正文关键词二次判定。
+  if (diff.退出队伍) checkCastScene(castNames(n), narrative, '退出队伍');
+  if (!dead && present !== n.onScene) checkCastScene(castNames(n), narrative, present ? '返场' : '离场');
   if (dead) {
+    checkCastScene(castNames(n), narrative, '死亡');
     check(!isLockedKey(lkNpcField(id, 'onScene')) && !(n.partyMember && isLockedKey(lkNpcField(id, 'partyMember'))),
       id + ' 的场景或队伍已锁定');
     check(!isLockedKey(lkNpcField(id, 'isDead')) && !isLockedKey(lkNpcField(id, 'hp')), id + ' 的生死或 HP 已锁定');
   }
-  const extra = profilePatch(n, diff, narrative);
+  const extra = profilePatch(n, diff, narrative, false, eventId);
   if (profilesOnly) return () => useNpc.getState().upsertNpc(id, extra);
   const children: Write[] = [];
   planCastRows({ ...n, ...extra }, before, diff, children, narrative);
-  const cols = columns(diff);
+  const cols = columns(diff, n);
   // 装备或六维发生变化时，等重算完成后再按新上限截取 HP 和 EP。
   const recalc = children.length || extra.attrs || extra.realm || extra.bioStrength || extra.luckDelta !== undefined;
   const vitals: Partial<NpcRecord> = dead ? { hp: 0 } : {};
@@ -212,9 +234,9 @@ function existing(n: NpcRecord, before: Data, after: Data, narrative: string, pr
     }
     const turn = useMisc.getState().turnCount;
     // setScene 只在入场时记回合。主动离场也要记，避免本回合又被离场自治接管。
-    if (!present) vitals.lastSeenTurn = turn;
+    if (!present && n.onScene) vitals.lastSeenTurn = turn;
     if (Object.keys(vitals).length) api.upsertNpc(id, vitals);
-    api.setScene(id, present, turn);
+    if (present || n.onScene) api.setScene(id, present, turn);
   };
 }
 
@@ -237,8 +259,25 @@ function checkNewcomer<T>(label: string, run: () => T): T {
 }
 
 // 新宠物和 NPC 可共用卡片文本、血蓝比例和子表的校验。种类、主人须由调用方显式提供。
-function initialProfile(row: Data, pet: boolean): Data {
-  if (!pet) return normalizeNpcCard(row);
+function initialProfile(row: Data, pet: boolean, note: (text: string) => void, targetWorld?: string): Data {
+  if (!pet) {
+    const card = normalizeNpcCard(row);
+    // 有些回复把建档详略写进类别。仅在任务世界无归属、无跨世界身份线索时沿用当地人的默认值。
+    if (isRelaxedMvu() && typeof card.类别 === 'string' && /^(?:主要|普通|次要|关键)人物$/.test(card.类别) &&
+        typeof card.身份 === 'string' && !('主人' in card) && !('契约者编号' in card) &&
+        !/契约者|猎杀者|随从|召唤物|违规者|职工者|使徒/.test(card.身份 + String(card.职业 ?? '')) &&
+        !isHomeWorld(targetWorld ?? useMisc.getState().worldName.trim())) {
+      note('「' + card.类别 + '」说明人物重要性，按任务世界当地人登记，保留原身份');
+      return { ...card, 类别: '土著' };
+    }
+    if (isRelaxedMvu() && typeof card.类别 === 'string' && /^(?:商人|摊主|商贩|店主|店员|公证员|(?:轮回)?乐园职员)$/.test(card.类别) &&
+        typeof card.身份 === 'string' && !('主人' in card)) {
+      // 商人或职员的身份不足以认定为契约者，更不能推定随从关系。
+      note('「' + card.类别 + '」按当地人物登记，保留身份与职业');
+      return { ...card, 类别: '土著', 职业: card.职业 || card.类别 };
+    }
+    return card;
+  }
   check(!('UID' in row), '宠物不能指定原卡人物编号 UID');
   check(!('身份' in row), '宠物应填种类，不填身份');
   const petCard: Data = { ...row, 身份: row.种类 };
@@ -288,6 +327,7 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
   check(companion ? owner && owners.has(owner) : !('主人' in row), '必须明确指向主角或在场人物，不能冒领或转移宠物');
   const cols = columns(row);
   const dead = looksDead(String(cols['4'] ?? ''));
+  if (dead || left) checkCastScene([name], narrative, dead ? '死亡' : '离场');
   if (pet && '职业' in row) check(row.职业 === job, '宠物职业不能覆盖种类');
   const patch: Partial<NpcRecord> = {
     name, profession: job, npcTag, ...(owner ? { ownerId: owner } : {}),
@@ -350,9 +390,31 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
   };
 }
 
+// 只补明确省略的在场标记。原补丁中的 false 即使与旧值相同也必须保留。
+// 使用 applyMvuPatch 创建的独立副本，后续 planCast 仍执行全部锁、角色和场景校验。
+export function repairCastReturn(next: Data, patch: VerifiedPatch, narrative: string, repairs: string[]) {
+  if (isRelaxedMvu()) return;
+  const rows = record(next.在场NPC, '人物资料');
+  const live = useNpc.getState().npcs;
+  const player = usePlayer.getState().profile.name;
+  for (const [id, value] of Object.entries(rows)) {
+    const n = live[id];
+    if (!n || n.onScene || isPetLike(n) || !availableMvuNpc(n) || isLockedKey(lkNpcField(id, 'onScene'))) continue;
+    const row = record(value, id);
+    if (row.在场 !== false || row.退出队伍 || !row.外观 || row.外观 === n.appearance5 ||
+        typeof row.状态 !== 'string' || row.状态 === n.status || looksDead(row.状态)) continue;
+    const name = named(n);
+    if (!stillFaceToFace(name, player, row.状态, narrative) ||
+        castIdentities(Object.values(live), player).get(keyOf(name)) !== id ||
+        patch.operations.some(op => op.op === 'move' || op.path === '/在场NPC/' + id + '/在场' || op.path === '/返场NPC/-')) continue;
+    row.在场 = true;
+    repairs.push(name + ' · 当面接触的状态、外观与正文结尾一致，补记返场');
+  }
+}
+
 // 只生成已校验的列和数值，绝不将模型文本拼成角色控制指令。写入由外层正文事务统一提交。
 export function planCast(before: Data, after: Data, narrative = '', profilesOnly = false, targetWorld?: string,
-  staged?: NpcRecord[], repairs?: string[], skipped?: string[]): () => void {
+  staged?: NpcRecord[], repairs?: string[], skipped?: string[], patch?: VerifiedPatch, actionId?: number): () => void {
   const start = skipped?.length ?? 0;
   const indexed = Object.hasOwn(before, '_离场NPC');
   const hasUids = indexed && Object.hasOwn(before, '_离场原卡编号');
@@ -391,6 +453,12 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
     }
     // 对已离场的同名档案重复声明离场时保留原档，不产生返场或重复发放。
     if (staysAway) return;
+    // 编号、归属和同名冲突始终校验。宽松模式不以正文中的别名推翻已唯一定位的编号。
+    if (!isRelaxedMvu()) {
+      const aliases = castNames(n).filter(name => narrative.includes(name));
+      check(!aliases.length || aliases.some(name => identities.get(keyOf(name)) === id), '返场依据中的姓名有歧义');
+      checkCastScene(aliases, narrative, '返场');
+    }
     returned.add(id);
     owners.add(id);
     touched.push(id);
@@ -408,15 +476,28 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
       const expected = fields(previous, keys, id);
       check(keys.every(k => equal(original[k], expected[k])), id + ' 的档案已改变');
       const row = fields(entries[id], keys, id);
+      if (group === '宠物' && !n.onScene) {
+        check(keys.every(k => k === '在场' || equal(original[k], row[k])), id + ' 未在场，只能更新在场');
+      }
       // 原条目变化可能是合成、转交或遗忘，不能因新条目损坏而单独执行扣除。
       const split = skipped && !profilesOnly &&
         ['背包', '技能', '天赋', '称号', '限时状态'].every(key => equal(original[key], row[key]));
       const label = named(n) + '（' + id + '）';
+      const eventId = patch ? 'mvu:' + (actionId ?? 'legacy') + ':' + id : undefined;
       const apply = withMvuScope(label, () => split
         ? planCastTables(differences(original, row), addRows, false,
-          diff => existing(n, original, { ...original, ...diff }, narrative, false), label, repairs, skipped)
-        : existing(n, original, row, narrative, profilesOnly));
+          diff => existing(n, original, { ...original, ...diff }, narrative, false, eventId), label, repairs, skipped)
+        : existing(n, original, row, narrative, profilesOnly, eventId));
       if (apply) { touched.push(id); writes.push(() => withMvuScope(label, apply)); }
+      if (apply && patch && !profilesOnly && !targetWorld && group === '在场NPC' && !n.onScene &&
+          row.在场 === false && typeof row.状态 === 'string' && row.状态 !== original.状态 && !looksDead(row.状态) &&
+          typeof row.外观 === 'string' && row.外观 !== original.外观 && identities.get(keyOf(named(n))) === id &&
+          !isLockedKey(lkNpcField(id, 'onScene')) && !isLockedKey(lkNpcField(id, 'lastSeenTurn')) &&
+          patch.operations.some(op => op.op === 'replace' && op.path === '/在场NPC/' + id + '/在场' && op.value === false) &&
+          metAndLeft(named(n), narrative, row.状态, row.外观)) {
+        repairs?.push(named(n) + ' · 本轮见面后离开，更新最近在场回合，仍为离场');
+        writes.push(() => useNpc.getState().upsertNpc(id, { lastSeenTurn: useMisc.getState().turnCount }));
+      }
       if (group === '在场NPC' && row.在场 && !looksDead(String(row.状态))) owners.add(id);
     }
   }
@@ -441,7 +522,7 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
         if (!pet && !profilesOnly && typeof name === 'string') {
           const previous = identities.get(keyOf(name));
           if (previous && !live[previous]?.onScene) {
-            const row = initialProfile(card, pet);
+            const row = initialProfile(card, pet, text => repairs?.push(text));
             check(!uid || bindings.get(uid) === previous, '原卡人物编号与同名档案不符，不能借返场绑定');
             line(row.姓名, '姓名', 24);
             line(row.身份, '身份', 48);
@@ -459,7 +540,7 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
         touched.push(id);
         const build = (candidate: Data) => newcomer(candidate, pet, id, names, owners, narrative, profilesOnly, left, uid, targetWorld, staged);
         const write = profilesOnly ? build(card) : planCastTables(card, addRows, true,
-          (input, note) => build(normalizeNpcLoadout(initialProfile(input, pet), uid, note)), label, repairs, skipped);
+          (input, note) => build(normalizeNpcLoadout(initialProfile(input, pet, note, targetWorld), uid, note)), label, repairs, skipped);
         names.add(keyOf(String(name)));
         writes.push(() => checkNewcomer(label, write));
       });

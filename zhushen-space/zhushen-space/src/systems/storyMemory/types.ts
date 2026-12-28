@@ -1,5 +1,9 @@
 export interface StoryConfig {
   autoSummary: boolean;
+  trackThreads: boolean;
+  remindThreads: boolean;
+  reminderAge: number;
+  reminderLimit: number;
   smallEvery: number;
   largeEvery: number;
   smallLength: number;
@@ -14,20 +18,24 @@ export interface StoryConfig {
   summaryModel: string;
   budget: number;
   requestTimeout: number;
+  indexWait: number;
+  summaryFirstByteTimeout: number;
   indexPrompt: string;
   summaryPrompt: string;
 }
 
 export const defaultStoryConfig: StoryConfig = {
+  trackThreads: true, remindThreads: true, reminderAge: 15, reminderLimit: 5,
   autoSummary: true, smallEvery: 5, largeEvery: 20, smallLength: 200, largeLength: 1000,
   mode: 'auto', maxLarge: 1, maxSmall: 3, maxNpcs: 3, maxItems: 3, maxPlayer: 5,
-  indexModel: '', summaryModel: '', budget: 6000, requestTimeout: 90, indexPrompt: '', summaryPrompt: '',
+  indexModel: '', summaryModel: '', budget: 6000, requestTimeout: 90, indexWait: 15, summaryFirstByteTimeout: 300, indexPrompt: '', summaryPrompt: '',
 };
 
 export const storyLimits = {
+  reminderAge: [1, 100], reminderLimit: [1, 10],
   smallEvery: [1, 30], largeEvery: [2, 50], smallLength: [80, 800], largeLength: [300, 3000],
   maxLarge: [0, 5], maxSmall: [0, 10], maxNpcs: [0, 15], maxItems: [0, 15], maxPlayer: [0, 20],
-  budget: [500, 24000], requestTimeout: [15, 300],
+  budget: [500, 24000], requestTimeout: [15, 300], indexWait: [3, 300], summaryFirstByteTimeout: [15, 300],
 } as const;
 
 export interface StoryTurn {

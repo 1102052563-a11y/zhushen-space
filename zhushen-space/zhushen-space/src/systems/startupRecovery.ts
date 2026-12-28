@@ -48,7 +48,7 @@ export function startupRecovery(intent: StartupIntent, before: number, allowRepl
     if (regen !== null) {
       const action = readRegeneration(regen, before);
       if (allowReplay && !intent.blocked) return { kind: 'regen', action };
-      return { kind: 'draft', action: { turn: before + 1, ...action } };
+      return { kind: 'draft', action: { turn: before + 1, input: action.input, images: action.images } };
     }
     if (revar !== null) {
       const data = readRecalculation(revar, before);
@@ -92,7 +92,7 @@ export async function executeStartupRecovery(ctx: Actions, recovery: Recovery, b
       try { await ctx.send(recovery.action, () => { submitted = true; }); }
       catch (error) { if (ctx.active()) ctx.error('重新生成未完成。' + String(error)); }
       finally {
-        if (!submitted && ctx.active()) ctx.offer({ turn: before + 1, ...recovery.action });
+        if (!submitted && ctx.active()) ctx.offer({ turn: before + 1, input: recovery.action.input, images: recovery.action.images });
       }
       return;
     }

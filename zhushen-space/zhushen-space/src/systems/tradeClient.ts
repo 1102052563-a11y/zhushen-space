@@ -1,11 +1,10 @@
 import { useTrade, TRADE_MAX_LISTINGS, type TradeListing } from '../store/tradeStore';
 import { gameStorage } from '../platform/gameStorage';
 import { useItems } from '../store/itemStore';
+import { isLoanItem } from './mpExchangeGuard';
 import { useNpc } from '../store/npcStore';
 import { materializeTradedNpc, npcToSnapshotRaw } from './assistApply';
-import { mpWsBase } from './mpConfig';
-import { chatAvatarVer, chatDicebearSeed } from './chatIdentity';
-import { chatNameColor } from './chatCosmetics';
+import { createLobbySocket } from './lobbySocket';
 import { reportFacilityOutcome } from './facilityBridge';
 import type { TradeInbound, TradeOutbound, TradeRecord } from './tradeProtocol';
 
@@ -21,12 +20,9 @@ const RATE_MSG = '操作太快了，稍等一下';
 const ESCROW_KEY = 'drpg-trade-escrow';
 const COIN_KEY = 'drpg-trade-coin-escrow';   // 出价即托管的货币（买家本地·扣款持有，成交付卖家、未成交退回）
 
-let ws: WebSocket | null = null;
-let hbTimer: any = null;
-let reconnectTimer: any = null;
-let manualClose = false;
-let curName = '道友';
-let curToken = '';
+const { connect, leave, sendRaw, isOpen } = createLobbySocket<TradeInbound, TradeOutbound>(
+  'trade', set, dispatch, () => useTrade.getState().reset(),
+);
 
 function set(p: Partial<ReturnType<typeof useTrade.getState>>) { useTrade.getState()._set(p as any); }
 
@@ -180,33 +176,6 @@ export function settleHelloHistory(hist: TradeRecord[]): void {
   else (hist || []).forEach(applyTrade);   // 离线期间的成交→重连补结算（已成交的托管物/币会被消费，不误归还）
 }
 
-function connect(name: string, token: string) {
-  cleanup();
-  manualClose = false;
-  curName = (name || '').trim() || '道友';
-  if (token) curToken = token;
-  set({ status: 'connecting', error: null });
-  const url = `${mpWsBase()}/api/trade/ws`
-    + `?token=${encodeURIComponent(curToken)}`
-    + `&name=${encodeURIComponent(curName)}`
-    + `&avv=${chatAvatarVer()}`
-    + `&ds=${encodeURIComponent(chatDicebearSeed())}`
-    + `&nc=${encodeURIComponent(chatNameColor())}`;
-  ws = new WebSocket(url);
-  ws.onopen = () => { set({ status: 'connected', error: null }); startHb(); };
-  ws.onmessage = (ev) => {
-    if (ev.data === 'pong') return;
-    let m: any; try { m = JSON.parse(ev.data); } catch { return; }
-    dispatch(m);
-  };
-  ws.onclose = () => {
-    stopHb();
-    if (manualClose) { set({ status: 'closed' }); }
-    else { set({ status: 'connecting' }); scheduleReconnect(); }
-  };
-  ws.onerror = () => { set({ error: '连接错误' }); };
-}
-
 function dispatch(m: TradeInbound) {
   const st = useTrade.getState();
   switch (m.type) {
@@ -262,7 +231,7 @@ function assertNever(_m: never): void { /* 仅用于穷尽性检查；运行时�
 
 // qty = 上架数量（部分上架：只挂 n 件，剩余留背包）。clamp 到 1..库存。
 function listItem(item: any, qty: number, price: number, currency: string, note: string) {
-  if (!item) return false;
+  if (!item || isLoanItem(item)) return false;
   const max = Math.max(1, Math.floor(Number(item.quantity) || 1));
   const n = Math.min(max, Math.max(1, Math.floor(Number(qty) || 1)));
   const token = 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -334,27 +303,6 @@ function buyListing(listing: TradeListing): boolean {
   return true;
 }
 
-function sendRaw(obj: TradeOutbound) {
-  if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
-  return false;
-}
-function startHb() { stopHb(); hbTimer = setInterval(() => { try { ws?.send('ping'); } catch {} }, 25000); }
-function stopHb() { if (hbTimer) { clearInterval(hbTimer); hbTimer = null; } }
-function scheduleReconnect() {
-  if (reconnectTimer || manualClose) return;
-  reconnectTimer = setTimeout(() => { reconnectTimer = null; if (!manualClose) connect(curName, curToken); }, 2000);
-}
-function cleanup() {
-  stopHb();
-  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-  if (ws) { try { ws.onclose = null; ws.close(); } catch {} ws = null; }
-}
-function leave() {
-  manualClose = true;
-  cleanup();
-  useTrade.getState().reset();
-}
-
 export const tradeClient = {
   connect,
   leave,
@@ -364,5 +312,5 @@ export const tradeClient = {
   buyListing,
   closeListing: (listingId: string) => sendRaw({ type: 'close_listing', listingId }),
   acceptOffer: (listingId: string, offerId: string) => sendRaw({ type: 'accept_offer', listingId, offerId }),
-  isOpen: () => !!ws && ws.readyState === 1,
+  isOpen,
 };

@@ -1,4 +1,8 @@
 import { releaseRetiredSlots, isRetiredSlot } from '../systems/equipSlots';
+import { isGearPiece } from '../systems/mvu/loadoutMinimum';
+import type { RelationshipTurn } from '../systems/npcRelationship';
+import { sameWorld } from '../systems/worldScope';
+import { noteNpcLoadoutLoss } from '../systems/mvu/npcLoss';
 import { isRestoringState, onStateCommit, rethrowInStateTransaction } from '../systems/stateTransactionCore';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
@@ -20,8 +24,14 @@ export function looksDead(status?: string): boolean {
   if (!t) return false;
   // 只是"提到死/濒死/怕死"但并未真死 —— 一律不判死亡
   if (/濒死|濒临死亡|濒临身亡|垂死|将死|半死|九死一生|死里逃生|向死而生|视死如归|出生入死|生不如死|不死|永生|假死|诈死|装死|怕死|惧死|畏死|死亡威胁|生死未卜|生死攸关|生死/.test(t)) return false;
-  // 显式死亡标记：已X / 确认 / 当场 + 死亡词
-  if (/(已|确认|当场|彻底)(死亡|阵亡|身亡|战死|殒命|毙命|气绝|丧命|横死|暴毙)/.test(t)) return true;
+  // “得知信差已死亡”只报告他人死讯。逐个检查标记，转述不能跨分句或遮住后续本人的死亡。
+  let start = 0;
+  for (const hit of t.matchAll(/(?:已|确认|当场|彻底)(?:死亡|阵亡|身亡|战死|殒命|毙命|气绝|丧命|横死|暴毙)/g)) {
+    const prefix = t.slice(Math.max(start, hit.index - 26), hit.index);
+    const subject = /(?:得知|听闻|听说|获悉|听到)([一-鿿·]{1,24})$/.exec(prefix)?.[1];
+    if (!subject || /本人|自己|自身|死讯|噩耗|消息|之后|随后|[后时]$/.test(subject)) return true;
+    start = hit.index + hit[0].length;
+  }
   // 状态以死亡词起头（剥掉前导表情/标点/英文后，第一个汉语词即死亡词）→ 视作死亡状态标签
   const head = t.replace(/^[^一-鿿]+/, '');
   return /^(死亡|阵亡|身亡|战死|殒命|毙命|气绝|丧命|横死|暴毙)/.test(head);
@@ -143,6 +153,7 @@ export interface NpcRecord {
   principles?: string;    // 原则底线（独立于主角的立场红线/绝不做的事·反谄媚锚点；建档生成，冻结防漂）
   // 四轴对主角态度(disposition)·各 0-100；每回合增量走 applyDisposition + dispositionGuard 限速，禁跳级
   trust?: number;         // 信任（默认10·可回落）
+  relationshipTurn?: RelationshipTurn; // 本地本轮数值基准与回执，随角色快照还原
   respect?: number;       // 尊重（默认10·可回落）
   lust?: number;          // 情欲：对主角的即时性欲火（默认0·即时可回落）
   corruption?: number;    // 沉沦：为主角弃守原则/越界的累计（默认0·棘轮·只增难减）
@@ -185,6 +196,7 @@ export interface NpcRecord {
   // ── 临时世界队伍（频道组队；世界结束自动解散，与永久冒险团两层分开）──
   partyMember?: boolean;  // 是否当前的临时队友
   partyWorld?: string;    // 为哪个世界(worldName)入队的
+  partyNextWorld?: boolean; // 在乐园确认的剧情同行者，仅随队进入下一趟任务
   partyRole?: string;     // 队内职责（坦克/治疗/输出/侦察…）
 
   // ── 助战（其他玩家上传、本玩家「邀请助战」物化进来的真人主角卡；见 systems/assistApply.ts）──
@@ -487,7 +499,7 @@ export const useNpc = create<NpcState>()(
             // 列15：favor（数字）
             if (col === '15') {
               const n = Number(rawVal);
-              if (Number.isFinite(n)) rec.favor = n;
+              if (Number.isFinite(n)) rec.favor = Math.max(-100, Math.min(100, Math.round(n)));
               continue;
             }
             // 四轴 disposition（信任/尊重/情欲/沉沦）：建档/校准的绝对赋值(clamp 0-100)；
@@ -520,6 +532,12 @@ export const useNpc = create<NpcState>()(
             }
             // 列4：状态——仅当状态表示"真的死亡"时才标记 isDead（精确判定，避免"濒临死亡/挚友身亡"误杀）
             if (col === '4') {
+              // 读档会纠正「死亡标记与文字矛盾」的旧档。演化不能只改状态文案，造成下次读档误复活。
+              // 明确的死亡描述仍可补充。手动复活已清除 isDead，不受此处影响。
+              if (rec.isDead && growthGuardCtx() && looksDead(rec.status) && !looksDead(val)) {
+                logArbitration(rec.name || id, '角色已死亡，保留死亡状态，其他字段照常更新');
+                continue;
+              }
               rec.status = val;
               if (looksDead(val)) rec.isDead = true;
               continue;
@@ -706,7 +724,7 @@ export const useNpc = create<NpcState>()(
       setFriend: (id, on) =>
         set((s) => (s.npcs[id] ? { npcs: { ...s.npcs, [id]: { ...s.npcs[id], isFriend: on, friendedAt: on ? Date.now() : s.npcs[id].friendedAt, updatedAt: Date.now() } } } : s)),
       leaveParty: (id) =>
-        set((s) => (s.npcs[id] ? { npcs: { ...s.npcs, [id]: { ...s.npcs[id], partyMember: false, updatedAt: Date.now() } } } : s)),
+        set((s) => (s.npcs[id] ? { npcs: { ...s.npcs, [id]: { ...s.npcs[id], partyMember: false, partyNextWorld: false, updatedAt: Date.now() } } } : s)),
       disbandPartyForWorld: (currentWorld) => {
         const cw = (currentWorld || '').trim();
         const out: string[] = [];
@@ -715,7 +733,7 @@ export const useNpc = create<NpcState>()(
           for (const [id, r] of Object.entries(s.npcs) as [string, NpcRecord][]) {
             if (r.partyMember && (r.partyWorld || '') !== cw) {
               out.push(id);
-              npcs[id] = { ...r, partyMember: false, onScene: false, updatedAt: Date.now() };   // 离队 + 离场归档（软删除，保留档案）
+              npcs[id] = { ...r, partyMember: false, partyNextWorld: false, onScene: false, updatedAt: Date.now() };   // 离队 + 离场归档（软删除，保留档案）
             }
           }
           return out.length ? { npcs } : s;
@@ -963,7 +981,9 @@ export const useNpc = create<NpcState>()(
           for (const group of groups.values()) {
             if (group.length < 2) continue;
             // 原卡不同编号不得靠同名合并，也不能把已有绑定转移到一份无编号的档案。
-            if (group.some(r => r.mvuUid !== group[0].mvuUid)) continue;
+            if (group.some(r => r.mvuUid !== group[0].mvuUid || r.frozenAt != null)) continue;
+            const world = group.find(r => r.worldName)?.worldName;
+            if (world && group.some(r => r.worldName && !sameWorld(r.worldName, world))) continue;
             // 数据分决定留谁；仅在数据分完全持平时才用「在场」当决胜项，最后按 id 稳定排序
             const keeper = group.slice().sort((a, b) =>
               score(b) - score(a) ||
@@ -1180,13 +1200,17 @@ export const useNpc = create<NpcState>()(
           return { npcs: { ...s.npcs, [ownerId]: { ...rec, items, updatedAt: Date.now() } } };
         }),
 
-      removeNpcItem: (ownerId, itemId) =>
+      removeNpcItem: (ownerId, itemId) => {
+        let lostGear = false;
         set((s) => {
           const rec = s.npcs[ownerId];
           if (!rec) return s;
+          lostGear = rec.items.some(it => it.id === itemId && isGearPiece(it));
           markAccountedRemoval(itemId);   // 经官方方法移除（转给玩家/赠予等）→ 登记，看门狗不误捞
           return { npcs: { ...s.npcs, [ownerId]: { ...rec, items: rec.items.filter((it) => it.id !== itemId), updatedAt: Date.now() } } };
-        }),
+        });
+        if (lostGear) noteNpcLoadoutLoss(ownerId, 'gear');
+      },
 
       equipNpcItem: (ownerId, itemId, slot) =>
         set((s) => {
@@ -1212,25 +1236,33 @@ export const useNpc = create<NpcState>()(
           return { npcs: { ...s.npcs, [ownerId]: { ...rec, items, updatedAt: Date.now() } } };
         }),
 
-      consumeNpcItem: (ownerId, itemId, qty) =>
+      consumeNpcItem: (ownerId, itemId, qty) => {
+        let lostGear = false;
         set((s) => {
           const rec = s.npcs[ownerId];
           if (!rec) return s;
           const target = rec.items.find((it) => it.id === itemId);
+          lostGear = !!target && target.quantity <= qty && isGearPiece(target);
           if (target && (target.quantity - qty) <= 0) markAccountedRemoval(itemId);   // 整件用尽 → 登记移除，看门狗不误捞
           const items = rec.items
             .map((it) => it.id === itemId ? { ...it, quantity: it.quantity - qty } : it)
             .filter((it) => it.quantity > 0);
           return { npcs: { ...s.npcs, [ownerId]: { ...rec, items, updatedAt: Date.now() } } };
-        }),
+        });
+        if (lostGear) noteNpcLoadoutLoss(ownerId, 'gear');
+      },
 
-      clearNpcBag: (ownerId) =>
+      clearNpcBag: (ownerId) => {
+        let lostGear = false;
         set((s) => {
           const rec = s.npcs[ownerId];
           if (!rec) return s;
           const items = rec.items.filter((it) => it.equipped || it.locked); // 只保留已装备 / 已锁定
+          lostGear = rec.items.some(it => !it.equipped && !it.locked && isGearPiece(it));
           return { npcs: { ...s.npcs, [ownerId]: { ...rec, items, updatedAt: Date.now() } } };
-        }),
+        });
+        if (lostGear) noteNpcLoadoutLoss(ownerId, 'gear');
+      },
 
       addNpcStatus: (id, e) =>
         set((s) => {

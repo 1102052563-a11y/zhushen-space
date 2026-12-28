@@ -103,7 +103,8 @@ async function actors(browser) {
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-turn-insight', 'drpg-npc'],
     models: ['text', 'actors', 'pet'],
-    settings: { smartEvolution: true, apiRoutes: { text: ['text'], npc: ['actors'], pet: ['pet'] } },
+    // 只统计角色调度请求。剧情索引与总结在 verify-memory-turn 中独立计数。
+    settings: { smartEvolution: true, storyConfig: { mode: 'local', autoSummary: false }, apiRoutes: { text: ['text'], npc: ['actors'], pet: ['pet'] } },
     progress: stores => {
       const npcs = read(stores, 'drpg-npc').npcs;
       return {

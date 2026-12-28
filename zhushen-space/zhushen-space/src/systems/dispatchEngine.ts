@@ -323,8 +323,7 @@ function applyLedger(rec: DispatchRecord, ledger: DispatchLedger, turn: number):
   if (Object.keys(fatDelta).length) useTeam.getState().patchFatigue(fatDelta);
 
   const t = useTeam.getState();
-  t.addExp(ledger.teamExp);
-  t.addActivity(ledger.activity);
+  t.setProgress(t.teamExp + ledger.teamExp, t.activity + ledger.activity);
   // 委托进账：真金白银入主角钱包。此前只写进 deed 文字、面板与战报都显示"进账 N"但钱包一分不涨——
   // "可重复的被动收入"这条设计整个是断的。kind 是阶位口径（魂币/乐园币），钱包键是 灵魂钱币/乐园币 → 归一；
   // 回合结算中入账失败时，奖励和委托状态必须一起撤销。

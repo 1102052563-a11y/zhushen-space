@@ -67,8 +67,9 @@ async function seed({ count, history, mode, initialTurn }) {
   const api = { id: 'local', enabled: true, name: '离线测试', modelId: 'long-local', temperature: 0.2,
     topP: 1, maxTokens: 4096, baseUrl: location.origin + '/offline/openai/v1', apiKey: 'mock-only' };
   const state = { apiLibrary: [api], apiRoutes: { text: [api.id] }, textStream: false, historyLimit: history, narrativePromptMode: mode,
-    forceNarrativeThinking: false, autoSaveEnabled: true, autoSaveEvery: 1, plotGuidance: false, outlineEnabled: false };
+    forceNarrativeThinking: false, autoSaveEnabled: true, autoSaveEvery: 1 };
   localStorage.setItem('drpg-settings', JSON.stringify({ version: 2, state }));
+  localStorage.setItem('drpg-dice', JSON.stringify({ version: 0, state: { settings: { autoMode: false } } }));
   if (initialTurn != null) localStorage.setItem('drpg-misc', JSON.stringify({ version: 0, state: { turnCount: initialTurn } }));
   const db = await new Promise((ok, fail) => {
     const req = indexedDB.open('drpg-chat', 3);

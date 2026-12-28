@@ -1,5 +1,7 @@
 import { itemGradeAlias, skillLevelAlias, slotAlias, integerAlias } from './rowAliases';
-import { itemCategoryAlias } from './npcItemTypes';
+import { itemCategoryAlias, withoutItemDefaults } from './npcItemTypes';
+import { heroFields } from './profileReview';
+import { isRelaxedMvu } from './relaxed';
 
 type Row = Record<string, unknown>;
 const object = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v) &&
@@ -94,6 +96,7 @@ function tradeField(key: string, v: unknown) {
   return v;
 }
 function insertion(path: string, value: Row, note: (message: string) => void) {
+  if (path === '/新增物品/-') value = withoutItemDefaults(value, false, note);
   if (path === '/交易事件/-') return mapFields(value, tradeField);
   const m = /^\/新增(物品|装备|技能|限时状态)\/-$/.exec(path);
   if (!m) return value;
@@ -112,17 +115,40 @@ function insertion(path: string, value: Row, note: (message: string) => void) {
   return result;
 }
 
+// 精简变量表会省略空栏，但完整快照中主角档案和外观等字段已存在。只接收明确的文本栏，
+// 不将 0、false、未展示的记录、只读列以及自定义数据视为“空”。写入仍走 replace 的全部检查。
+function fillableText(data: Row, path: string, value: string, paths: Map<string, number>) {
+  const parts = /^\/(主角档案|主角)\/([^/]+)$/.exec(path);
+  if (!parts || !value.trim() || paths.get(path) !== 1 || paths.has('/' + parts[1])) return false;
+  const [, root, key] = parts;
+  if (root === '主角档案' ? !Object.hasOwn(heroFields, key) : key !== '外观' && key !== '状态') return false;
+  const row = data[root], profile = data.主角档案;
+  if (!object(row) || !Object.hasOwn(row, key) || !object(profile)) return false;
+  const locks = root === '主角档案' ? profile._锁定 : profile._主角锁定;
+  if (!Array.isArray(locks) || locks.includes(key)) return false;
+  const old = row[key];
+  return typeof old === 'string' && (!old.trim() || old === value);
+}
+
 /** 原样保留未识别的字段和操作，留给后续结构、锁、库存、交易及正文依据检查。 */
 export function heroRepairer(patch: unknown[], data: Row) {
   const paths = new Map<string, number>();
-  for (const entry of patch) if (object(entry) && typeof entry.path === 'string') {
-    const path = correctedPath(entry.path, data);
-    paths.set(path, (paths.get(path) ?? 0) + 1);
+  const relaxed = isRelaxedMvu();
+  for (const entry of patch) if (object(entry)) {
+    for (const raw of relaxed && entry.op === 'move' ? [entry.from, entry.to] : [entry.path]) {
+      if (typeof raw !== 'string') continue;
+      const path = correctedPath(raw, data);
+      paths.set(path, (paths.get(path) ?? 0) + 1);
+    }
   }
   return (row: Row, note: (message: string) => void) => {
     if (typeof row.path !== 'string') return row;
     let value = row.value;
     let path = row.path;
+    if (relaxed && row.op === 'insert' && typeof value === 'string' && fillableText(data, path, value, paths)) {
+      note(path + ' 为已有文本栏，insert 改用 replace');
+      row = { ...row, op: 'replace' };
+    }
     if (row.op === 'insert' && object(value)) value = insertion(path, value, note);
     else if (row.op === 'replace' || row.op === 'delta' || row.op === 'insert') {
       const fixed = correctedPath(path, data);

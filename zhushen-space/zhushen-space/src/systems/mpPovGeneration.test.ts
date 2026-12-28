@@ -57,6 +57,19 @@ it('保留最近两条有效剧情、队伍档案和原提示词，宽松提取�
   expect(povJson('{坏数据}')).toEqual({});
 });
 
+it('独立见闻只把公开线索送入全局规划，校对每人时隔离其他人的初稿和大纲', async () => {
+  chat.mockResolvedValue({ content: '{"outlines":{"HOST":"山路","A":"密道"}}' });
+  const outlines = await povDeriveBranches(roster, [], signal, [{ name: '甲', text: '蓝结' }]);
+  expect(chat.mock.calls[0][1][1].content).toContain('蓝结');
+  chat.mockResolvedValue({ content: '' });
+  await povAlign({ HOST: '山中有鸟', A: '洞里有灯' }, roster, signal, outlines);
+  const one = chat.mock.calls[1][1][1].content, two = chat.mock.calls[2][1][1].content;
+  expect(one).toContain('山路');
+  expect(one).not.toMatch(/密道|洞里有灯/);
+  expect(two).toContain('密道');
+  expect(two).not.toMatch(/山路|山中有鸟/);
+});
+
 it('代写使用来宾档案和当前人称，去除正文首尾空白', async () => {
   chat.mockResolvedValue({ content: '  正文 ' });
   for (const [selection, label] of [['off', '第二人称（你）'], ['first', '第一人称（我）'], ['third', '第三人称']]) {

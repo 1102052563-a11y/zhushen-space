@@ -1,7 +1,7 @@
 import { useItems } from '../store/itemStore';
 import { pickTargetItem } from './stateParser';
 import type { CharCommand, ItemCommand, StateUpdate } from './stateParser';
-import type { PanelEntry, PanelTarget } from './panelHistory';
+import { replayedAllocation, type PanelEntry, type PanelTarget } from './panelHistory';
 
 type Row = Record<string, unknown>;
 const key = (s: unknown) => String(s ?? '').normalize('NFKC').replace(/[\s·•・\-—_,，.。、|｜【】〔〕「」『』〈〉（）()]/g, '').toLowerCase();
@@ -173,14 +173,27 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
   }
 
   // 仅调整校验前的候选表。先确认稳定编号和本地余额，交易事件另由交易模块核对。
-  function stripMvu(before: Row, next: Row) {
+  const allocation = (turn: number, label: string, current: number, proposed: number) =>
+    replayedAllocation(events, turn, label, current, proposed, story, input);
+
+  function stripMvu(before: Row, next: Row, matchedTrades?: PanelEntry[]) {
     const skipped = new Set<string>();
+    const base = before.基础属性, attrs = next.基础属性;
+    const turn = object(before.杂项) && before.杂项._累计回合;
+    if (object(base) && object(attrs) && typeof turn === 'number') for (const label of Object.keys(attrs)) {
+      const current = base[label], value = attrs[label];
+      if (typeof current === 'number' && typeof value === 'number' && allocation(turn, label, current, value)) {
+        attrs[label] = current;
+        skipped.add('属性分配 · ' + label);
+      }
+    }
     protectLearning(before, next, skipped);
     const traded = new Set<string>(), wallets = new Set<string>();
     if (Array.isArray(next.交易事件) && events.length) {
       next.交易事件 = next.交易事件.filter(sale => {
         const prior = object(sale) && priorTrade(sale, next);
         if (!prior) return true;
+        matchedTrades?.push(prior);
         skipped.add(prior.source + ' · ' + prior.items.map(i => i.name).join('、'));
         return false;
       });
@@ -240,5 +253,5 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     }
     return [...skipped].map(s => '面板已结算，跳过重复更新 · ' + s);
   }
-  return { blocked, state, stripMvu, character };
+  return { blocked, state, stripMvu, character, allocation };
 }

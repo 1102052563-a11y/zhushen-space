@@ -12,7 +12,7 @@ import {
   expressBranchIds, ownedNameSet, clampRanksToMaxRank,
 } from '../systems/skillTree';
 import { apiChatFallback } from '../systems/apiChat';
-import { lenientJsonParse } from '../systems/stateParser';
+import { parseLastObjectReply } from '../systems/modelJson';
 import { SKILL_UPGRADE_PROMPT, STARCORE_GEN_PROMPT, CONSTELLATION_AWAKEN_PROMPT } from '../promptRules';
 
 /* 通用：调技能树路由的 AI，输入 system+user，回 JSON（联网搜索失败自动回退）*/
@@ -28,31 +28,12 @@ async function aiJson(promptTask: 'starAwaken' | 'starCore', systemPrompt: strin
   let content: string, traceId: number | undefined;
   try { ({ content, traceId } = await once({ ...base, tools: [{ google_search: {} }] })); }
   catch { ({ content, traceId } = await once(base)); }
-  const result = lenientJsonParse(extractJson(content));
+  const result = parseLastObjectReply(content);
   const core = result?.core ?? result;
   if (promptTask === 'starAwaken' ? !result?.name : !(core?.ptAttr || core?.name)) {
     reportGenerationFailure({ traceId, reply: content, error: promptTask === 'starAwaken' ? '缺少觉醒奖励名称' : '未收到有效的星核属性或名称' });
   }
   return result;
-}
-
-/* 抠 JSON 本体：优先代码块 → 从末尾配平括号取最后一个完整对象(绕开思维链零碎{}) → 兜底首{到末} */
-function extractJson(text: string): string {
-  let s = String(text ?? '');
-  const fences = [...s.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
-  for (let k = fences.length - 1; k >= 0; k--) { const blk = fences[k][1].trim(); if (blk.includes('{')) { s = blk; break; } }
-  s = s.replace(/```json/gi, '').replace(/```/g, '').trim();
-  const end = s.lastIndexOf('}');
-  if (end >= 0) {
-    let depth = 0;
-    for (let k = end; k >= 0; k--) {
-      const c = s[k];
-      if (c === '}') depth++;
-      else if (c === '{') { depth--; if (depth === 0) return s.slice(k, end + 1); }
-    }
-  }
-  const i = s.indexOf('{'), j = s.lastIndexOf('}');
-  return (i >= 0 && j > i) ? s.slice(i, j + 1) : s;
 }
 
 /* 玩家技能树面板（主角 B1）：选职业树 → 花潜能点逐点点节点(3豆子) → 灌进技能/天赋 + 六维加成。 */
@@ -144,7 +125,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
     let content: string, traceId: number | undefined;
     try { ({ content, traceId } = await once({ tools: [{ google_search: {} }] })); }
     catch { ({ content, traceId } = await once(undefined)); }   // 接口不支持搜索→回退普通
-    const raw: any = lenientJsonParse(extractJson(content));
+    const raw: any = parseLastObjectReply(content);
     if (!raw || typeof raw !== 'object' || !(raw.name || cur.name)) {
       reportGenerationFailure({ traceId, reply: content, error: '未收到有效的技能升级内容' });
       return null;

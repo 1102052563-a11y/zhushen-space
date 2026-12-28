@@ -16,7 +16,7 @@ export default function VariableModeSettings({ busy, forNewGame, reason, recover
   return <section className="pref-card pref-variable-mode">
     <h3>{forNewGame ? '变量模式 · 下次新游戏' : '变量模式'}</h3>
     <p>{forNewGame ? '变量模式仅用于下一次新游戏，不影响已有存档。' : '变量模式随单机存档保存。'}
-      MVU 接管主角成长、物品装备、技能、NPC、宠物、任务、副职业、势力、领地、冒险团、万族和世界杂项。单机每回合只用一套变量系统。</p>
+      精简版 MVU 同步主角成长、物品装备、交易、技能、NPC、宠物、任务、副职业、势力和当前世界信息。单机每回合只用一套变量系统。</p>
     <div className="pref-history-controls">
       <div role="group" aria-label="变量模式">
         <button type="button" aria-pressed={!mvu} disabled={locked} onClick={() => setMode('standard')}>常规演化</button>
@@ -34,10 +34,12 @@ export default function VariableModeSettings({ busy, forNewGame, reason, recover
     </div>}
     <details>
       <summary>MVU 更新范围</summary>
-      <p>主角可升级、成长基础属性、觉醒天赋、获得和佩戴称号。同步档案、声誉、成就、能量条、穿搭、限时状态和自定义变量。</p>
-      <p>背包、装备与技能支持按字段更新。强化、镶嵌、点数分配等由游戏系统处理。NPC 和宠物可同步档案、关系、成长及随身物品。</p>
-      <p>杂项包括双时间、天气、世界事件、传闻、世界历、经济等。任务按本轮正文证据接取、推进分环和结算。</p>
+      <p>主角可升级、提升基础属性、觉醒天赋、获得和佩戴称号。同步档案、重要经历、能量条、限时状态和自定义变量。声誉和成就保留在游戏面板。</p>
+      <p>背包、装备与技能支持按字段更新。强化、镶嵌、点数分配等由游戏系统处理。NPC 返场沿用原编号。未召唤的宠物仅显示基本资料，召唤后恢复详情。</p>
+      <p>世界信息包括世界时间、轮回历、天气、地点、当地货币、契约者人数与动向、已确认的真相。任务按本轮剧情接取、推进和结算。只发送与本轮有关的势力和正在使用的已解锁副职业。</p>
+      <p>交易同步商品与收支，也可记录服务支出和非实物收入。精简范围以本存档的变量预览为准，其他面板和已有资料保留。</p>
       <p>下方可调整每次发送的变量范围。更新块无效时保留正文，提示核对，不自动补算。</p>
+      <p>冒险团由独立接口维护。可在「变量管理 → 冒险团演化」选择独立 API 并启用，按设定间隔另发请求。单独重 Roll MVU 不会再次请求冒险团接口。</p>
       <p>开箱、合成和强化等已结算操作只向正文通报结果。记忆总结和配图仍可独立调用模型。联机期间使用常规演化。</p>
     </details>
   </section>;

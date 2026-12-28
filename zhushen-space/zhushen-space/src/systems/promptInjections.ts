@@ -90,9 +90,13 @@ export function buildCosmosInjection(): { role: 'system'; content: string }[] {
 }
 
 /** 基础状态与索引开关无关。职业、技能、称号及背包详情仅通过限额后的选择提供。 */
-export function buildPlayerCoreInjection(): { role: 'system'; content: string }[] {
+export function buildPlayerCoreInjection() {
+  return playerCoreForStory().rows;
+}
+
+export function playerCoreForStory(mvu = false) {
   const p = usePlayer.getState().profile;
-  if (!p.name) return [];   // 尚未创建角色
+  if (!p.name) return { rows: [] };
   const a = playerEffectiveAttrs();
   const look = (p.baseAppearance || p.appearance || '').trim();
   const gp = useGame.getState().player;
@@ -115,10 +119,21 @@ export function buildPlayerCoreInjection(): { role: 'system'; content: string }[
     p.statusEffects?.length && `限时状态:${p.statusEffects.map(e => e.name + (e.durationDesc || '')).join('、')}`,
     p.homeParadise && `所属乐园:${p.homeParadise}`,
   ].filter(Boolean);
-  return [{
-    role: 'system' as const,
-    content: `<主角核心>（这是主角的真实设定，描写时严格据此，**不要擅自更改主角的发色/外观，也不要改动其六维属性**——属性变化只由系统结算）\n${bits.join(' | ')}\n</主角核心>${power ? '\n<行动前能量>\n' + power + '\n</行动前能量>' : ''}`,
-  }];
+  const priority = mvu ? '\n行动前余额和持有物以变量表的钱包、当地货币、物品和装备为准。外观、任务和回忆中的旧记载不能作为收支或持有凭据，省略不等于清零。' : '';
+  const render = () => `<主角核心>（这是主角的真实设定，描写时严格据此，**不要擅自更改主角的发色/外观，也不要改动其六维属性**——属性变化只由系统结算）\n${bits.join(' | ')}${priority}\n</主角核心>`;
+  const full = render();
+  const rows = [{ role: 'system' as const, content: full + (power ? '\n<行动前能量>\n' + power + '\n</行动前能量>' : '') }];
+  // 仅准备候选引用。保留外貌基底，等最终发送的变量表能核对即时外观后再决定是否使用。
+  const appearance = p.appearance;
+  if (mvu && appearance && appearance.length >= 32 && !/[\r\n]/.test(appearance)) {
+    const label = appearance === look ? '外观:' : '即时外观:';
+    const index = bits.indexOf(label + appearance);
+    if (index >= 0) {
+      bits[index] = label + '见行动前变量表「主角/外观」';
+      return { rows, reference: { full, compact: render(), appearance } };
+    }
+  }
+  return { rows };
 }
 
 /* <钦定穿搭> 注入正文：衣柜激活的穿搭=服装单一权威源（立绘/正文配图/漫画三线已读同一数据），正文描写同样以此为准。
@@ -153,7 +168,7 @@ export function buildOutfitInjection(npcIds?: ReadonlySet<string>): { role: 'sys
    下回合只能自己再编一个（审计"只出不进"头名）。加一行即三方同一现实。
    ★世界大事回流：misc 写的 worldEvents 此前只能靠向量/关键词召回碰运气才被正文看到。
    世界和时间都未设定时不注入。推进仍由「杂项演化」结算，正文只读不改。 */
-export function buildWorldTimeInjection(): { role: 'system'; content: string }[] {
+export function buildWorldTimeInjection(mvu = false): { role: 'system'; content: string }[] {
   const M = useMisc.getState();
   const pt = (M.paradiseTime || '').trim();
   const wt = (M.worldTime || '').trim();
@@ -170,7 +185,9 @@ export function buildWorldTimeInjection(): { role: 'system'; content: string }[]
   // ⚠ 世界作用域：只喂**属于当前世界**的大事——换世界后继续喂上个世界的事件会直接串戏。
   //   worldName 为空 = 老数据/未归属，放行（宁可多喂，不可把历史存档喂空）。
   // ⚠ 已结算的事件不再喂进"近期"——否则落幕的事会一直在正文里回响。
-  const evs = (M.worldEvents || [])
+  // 精简版 MVU 仍参考双时钟、天气和地点，不附加事件、显露候选和节日表。
+  const events = mvu ? [] : (M.worldEvents || []);
+  const evs = events
     .filter((e) => !e.worldName || sameWorld(e.worldName, wn))
     .filter((e) => !e.settledAt)
     // 🔒 可见性门（P1·worldEvent.ts）：hidden 整条不进正文（同占卜锚待遇）；trace 只给表象、连事件名都不给；
@@ -191,10 +208,10 @@ export function buildWorldTimeInjection(): { role: 'system'; content: string }[]
   const evBlock = evs.length ? `\n近期世界大事（背景事实·可自然呼应，勿整段复述）：\n${evs.join('\n')}` : '';
   const out: { role: 'system'; content: string }[] = [{
     role: 'system' as const,
-    content: `<当前时空>（叙事须与下列时间/世界/天气保持一致，勿自相矛盾；时间与天气由系统推进，正文勿擅自跳改）\n${bits.join(' | ')}${evBlock}${buildAlmanacLines(wt, wn)}${buildLocationLines(wn)}\n</当前时空>`,
+    content: `<当前时空>（叙事须与下列时间/世界/天气保持一致，勿自相矛盾；时间与天气由系统推进，正文勿擅自跳改）\n${bits.join(' | ')}${evBlock}${mvu ? '' : buildAlmanacLines(wt, wn)}${buildLocationLines(wn)}\n</当前时空>`,
   }];
   // 🔔 显露递交（P1）：已落幕待显露的后台结果 ≤2 条作为"自然带出"候选；接没接住由回合末对账（App）判定
-  const rv = buildRevealInjection(M.worldEvents || [], wn, sameWorld);
+  const rv = buildRevealInjection(events, wn, sameWorld);
   if (rv) out.push({ role: 'system' as const, content: rv });
   return out;
 }
@@ -250,7 +267,7 @@ export function buildFacilityInjection(): { role: 'system'; content: string }[] 
 
 /* <当前任务> 注入正文：主线(重·当前目标+下一步+终局，作叙事节奏锚点) + 相关支线(轻·限量)。
    解决"主线没存在感、要手动口胡才回归"——把任务面板回流进正文生成上下文。 */
-export function buildQuestInjection(deferToPlan = false): { role: 'system'; content: string }[] {
+export function buildQuestInjection(): { role: 'system'; content: string }[] {
   const M = useMisc.getState();
   if (M.settings.questInjectEnabled === false) return [];
   const tasks = M.tasks ?? [];
@@ -267,20 +284,6 @@ export function buildQuestInjection(deferToPlan = false): { role: 'system'; cont
     sceneText: `${loc} ${onScene}`.trim(),
   });
   if (!body) return [];
-  // 本回合有【剧情指导 / 细纲】等前置规划时 deferToPlan=true：任务线降级为「背景参考」，把"是否推进主线"的决定权交给那份规划——
-  // 治"三个推进 / 提示词写了『不要管主线』被主线强约束盖过"（原措辞的唯一例外只认玩家输入、无视前置规划）。
-  if (deferToPlan) {
-    return [{
-      role: 'system' as const,
-      content:
-        `<当前任务>（主角任务线 = 预先规划好的剧情大方向·**本回合仅作背景参考**；勿在正文里罗列或写"环/任务/进度"等系统词）\n${body}\n` +
-        `【本回合以"前置规划"为准·不强制推进主线】\n` +
-        `- 本回合另有【剧情指导 / 细纲】等前置规划——**一律以那份规划为准**：它顺着主线就推进主线，它说暂缓 / 转向 / 让主角休整或自由发展 / 写支线或日常，就照它写，**别硬把剧情拉回主线当前环**。\n` +
-        `- 任务线在这里只是让你知道"大方向在哪"，不是本回合必须达成的硬指标；主线不会因此丢失，下回合没有前置规划时自会照常推进。\n` +
-        `- 玩家本轮输入明确转向时同样以玩家为准。\n` +
-        `</当前任务>`,
-    }];
-  }
   return [{
     role: 'system' as const,
     content:

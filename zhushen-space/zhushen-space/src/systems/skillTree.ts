@@ -199,8 +199,6 @@ export function canRankUp(
   if (avail < cost) return { ok: false, reason: `潜能点不足（需 ${cost}，有 ${avail}）` };
   return { ok: true };
 }
-/** 向后兼容旧引用名 */
-export const canUnlock = canRankUp;
 
 /* 技能树累计六维加成 → 普通属性等值（喂给所有判定的有效六维 base）。
    普通节点 ptAttr 按普通点；sink 节点 realAttr=true 的 ptAttr 按真实点 ×80。 */

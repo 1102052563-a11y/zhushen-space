@@ -3,7 +3,7 @@ import { useEnhance, hydrateEnhancePortraits } from '../store/enhanceStore';
 import { shrinkDataUrl } from '../systems/imageGen';
 import { MAX_ENHANCE, DEFAULT_BOSSES, type BossDef } from '../systems/enhanceEngine';
 import ApiRoutePicker from './ApiRoutePicker';
-import { useSettings, resolveApiChain } from '../store/settingsStore';
+import { useSettings, resolveFeatureApiChain } from '../store/settingsStore';
 
 /* 装备强化系统配置：老板名册（立绘/性格/加成）+ 率表/费用 + 独立 API。
    挂在 设置→变量管理→装备强化。属全局配置（走 configExport，立绘存 IndexedDB）。 */
@@ -153,8 +153,9 @@ export default function EnhanceManager() {
   const _textApi = useSettings((s) => s.textApi);
   const _mainApi = useSettings((s) => s.api);
   const _textShared = useSettings((s) => s.textUseSharedApi);
-  void _routes; void _lib;
-  const effChain = resolveApiChain('enhance', useShared ? (_textShared ? _mainApi : _textApi) : enhanceApi);
+  const effChain = resolveFeatureApiChain('enhance', useShared, enhanceApi, {
+    apiRoutes: _routes, apiLibrary: _lib, textUseSharedApi: _textShared, api: _mainApi, textApi: _textApi,
+  });
   const effModel = effChain[0]?.modelId || '（未配置）';
   const effHost = (() => { const u = effChain[0]?.baseUrl; if (!u) return ''; try { return new URL(u).host; } catch { return u; } })();
 

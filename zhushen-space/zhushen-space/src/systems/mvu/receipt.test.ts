@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { useCharacters } from '../../store/characterStore';
 import { type InventoryItem, useItems } from '../../store/itemStore';
 import { lkNpcField, lkPlayerField, useLocks } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
@@ -18,6 +19,7 @@ beforeEach(() => {
   useLocks.getState().clearLocks();
 });
 afterEach(() => {
+  useCharacters.setState(useCharacters.getInitialState());
   useItems.setState(useItems.getInitialState());
   useMisc.setState(useMisc.getInitialState());
   useNpc.setState(useNpc.getInitialState());
@@ -33,13 +35,130 @@ it('以已入账金额和实际扣货为准，正常成交不再提示漏账', (
   expect(receipt?.checks).toEqual([]);
 });
 
+it('单独推进时钟也有回执，未生效的时间和天气不从正文中推断', () => {
+  useMisc.setState({ worldTime: '第三日 23:55', paradiseTime: '第一日 05:00', weather: '冷雨' });
+  const before = captureTurnValues();
+  useMisc.setState({ worldTime: '第四日 00:10' });
+  const midnight = captureTurnValues();
+  expect(mvuReceipt(before, midnight, {}, '雨停了。')?.changes).toEqual(['世界时间 · 第四日 00:10']);
+  useMisc.setState({ weather: '海雾', paradiseTime: '第一日 05:15' });
+  const after = captureTurnValues();
+  expect(mvuReceipt(midnight, after, {}, '时钟退回到昨夜。')?.changes)
+    .toEqual(['轮回历 · 第一日 05:15', '天气 · 海雾']);
+  expect(mvuReceipt(after, after, {}, '天气转晴。')).toBeUndefined();
+});
+
+it('任务进度、分环和归档分别核对，避免复述进度、误报封存或重报旧档', () => {
+  useMisc.setState({ tasks: [{
+    id: 'T_1', name: '疫区存身', desc: '', reward: '', penalty: '', status: '进行中',
+    startTime: '', endTime: '', addedAt: 1, currentRing: 1,
+    rings: [{ idx: 1, goal: '领牌', status: 'active' }, { idx: 2, goal: '验牌', status: 'planned' }],
+  }] });
+  const before = captureTurnValues();
+  useMisc.getState().updateTask('T_1', { progress: '尚欠两枚先令，距封账还有25分钟。' });
+  const progress = captureTurnValues();
+  expect(mvuReceipt(before, progress, {}, '')?.changes).toEqual(['任务 · 疫区存身 · 进度更新']);
+  useMisc.getState().advanceRing('T_1', { summary: '出示回执，领牌完毕。' });
+  const next = captureTurnValues();
+  expect(mvuReceipt(progress, next, {}, '')?.changes).toEqual(['任务 · 疫区存身 · 进入第2环']);
+  expect(mvuReceipt(next, { ...next, tasks: [] }, {}, '已完成任务。')).toBeUndefined();
+  useMisc.getState().settleTask('T_1', '已完成');
+  const ended = captureTurnValues();
+  expect(mvuReceipt(next, ended, {}, '')?.changes).toEqual(['任务归档 · 疫区存身 · 已完成']);
+  expect(mvuReceipt(ended, ended, {}, '')).toBeUndefined();
+});
+
+it('按状态编号报告新增、时长变化和结束，重排或只补计时基准不算变更', () => {
+  const before = captureTurnValues();
+  const status = { id: 'ST_B1_01', name: '防雾', durationDesc: '30分钟', startTurn: 6, addedAt: 1 };
+  const other = { ...status, id: 'ST_B1_02', name: '护盾' };
+  const withStatus = (...statusEffects: typeof before.profile.statusEffects) => ({
+    ...before, profile: { ...before.profile, statusEffects },
+  });
+  const active = withStatus(status, other);
+  expect(mvuReceipt(withStatus(other), active, {}, '')?.changes).toEqual(['新增限时状态 · 防雾 · 30分钟']);
+  expect(mvuReceipt(active, withStatus(other, { ...status, startGameMin: 123 }), {}, '')).toBeUndefined();
+  expect(mvuReceipt(active, withStatus({ ...other, durationDesc: '3回合' }), {}, '')?.changes)
+    .toEqual(['调整时长 · 护盾 · 3回合', '限时状态结束 · 防雾']);
+});
+
+it('只扣货时把库存、正文约定和余额放在一起，不代替玩家补账', () => {
+  const before = captureTurnValues();
+  const text = '商人收走蚀刻短刀，已经支付了100乐园币，交易完成。';
+  const after = { ...before, items: [] };
+  const receipt = mvuReceipt(before, after, {}, text);
+  expect(receipt?.checks).toEqual(['「蚀刻短刀」减少 1 件，正文货款 100 乐园币，本轮乐园币余额未变。请核对收支，未自动补款']);
+  expect(after.currency).toEqual(before.currency);
+  expect(after.items).toEqual([]);
+  const withIncome = (amount: number) => ({ ...after, currency: { ...before.currency, 乐园币: before.currency.乐园币 + amount } });
+  expect(mvuReceipt(before, withIncome(40), {}, text)?.checks.join('')).toContain('余额净变动 +40');
+  expect(mvuReceipt(before, withIncome(100), {}, text)?.checks.join('')).not.toContain('未自动补款');
+  expect(mvuReceipt(before, after, {}, text, ['出售短刀'])?.checks).toEqual([]);
+});
+
+it('物品换编号、只报价格与跨世界货币切换都不报少收款', () => {
+  const before = captureTurnValues();
+  const copy = { ...before, items: [{ ...blade, id: 'I_B1_02' }] };
+  const text = '你卖出蚀刻短刀，收到100乐园币。';
+  expect(mvuReceipt(before, copy, {}, text)?.checks.join('')).not.toContain('未自动补款');
+  const after = { ...before, items: [] };
+  expect(mvuReceipt(before, after, {}, '商人报价100乐园币收购蚀刻短刀，尚未成交。')?.checks).toEqual([]);
+  const start = { ...before, worldName: '雾港', localCurrencyName: '银票', localCurrency: 4 };
+  const sale = '你卖出蚀刻短刀，收到100银票。';
+  expect(mvuReceipt(start, { ...start, items: [] }, {}, sale)?.checks.join('')).toContain('银票余额未变');
+  expect(mvuReceipt(start, { ...start, items: [], worldName: '雪原' }, {}, sale)?.checks.join('')).not.toContain('未自动补款');
+});
+
+it('面板只抵掉一笔同方向同货款的提示，后续漏记继续显示', () => {
+  const before = captureTurnValues();
+  const prior = { id: 'shop', source: '系统商店购买', items: [{ id: blade.id, name: blade.name, delta: 1, left: 1 }],
+    coins: [{ name: '乐园币', delta: -100, left: 50 }] };
+  const text = '你买下蚀刻短刀，支付100乐园币。你卖出蚀刻短刀，得到100乐园币。你再次买下蚀刻短刀，支付100乐园币。';
+  const receipt = mvuReceipt(before, before, {}, text, [], [prior]);
+  expect(receipt?.checks).toEqual(['正文提到出售「蚀刻短刀」，未发现对应的交易记录', '正文提到购买「蚀刻短刀」，未发现对应的交易记录']);
+  expect(mvuReceipt(before, before, {}, '你买下蚀刻短刀，支付120乐园币。', [], [prior])?.checks).toHaveLength(1);
+});
+
 it('正文成交却没有更新时只给出提示，报价和意向不会改变库存', () => {
   const before = captureTurnValues();
+  const remark = '崔幺娘说：“你要是拧开了，这阀门卖出去，我分你该得的。” 台钳仅出借，不记主角持有。';
+  expect(mvuReceipt(before, before, {}, remark)?.checks ?? []).toEqual([]);
+  expect(mvuReceipt(before, before, {}, remark+'你卖出蚀刻短刀，收到150乐园币。')?.checks).toHaveLength(1);
   const receipt = mvuReceipt(before, before, {}, '你卖出蚀刻短刀，收到150乐园币。');
   expect(receipt?.checks.join('')).toContain('未发现对应的交易记录');
   expect(receipt?.changes).toEqual([]);
   expect(mvuReceipt(before, before, {}, '你打算出售蚀刻短刀，先问问价。')).toBeUndefined();
   expect(useItems.getState().items).toEqual([blade]);
+});
+
+it('最后一卷棉布明确用尽才提示，已扣货、他人消耗、假设和回忆不提示', () => {
+  const name = '普通洁净棉布条';
+  useItems.setState({ items: [{ ...blade, name, category: '消耗品', equipped: false }] });
+  useNpc.getState().upsertNpc('C1', { name: '韩奎', onScene: true });
+  const before = captureTurnValues();
+  const line = '已取出马甲左胸内暗袋仅剩的一卷普通洁净棉布条将右手背木刺擦伤妥善缠绕系牢，该卷棉布已全部耗用于右手包扎。';
+  for (const text of [line, '你用尽随身最后一卷普通洁净棉布条包扎。', '普通洁净棉布条已用完。'])
+    expect(mvuReceipt(before, before, {}, text)?.checks).toContain('正文提到使用「' + name + '」，库存数量未变');
+  for (const text of ['昨天你用完了普通洁净棉布条。', '韩奎用尽普通洁净棉布条。', '他用完了普通洁净棉布条。',
+    '如果伤口裂开，就用尽普通洁净棉布条。', '打算用尽普通洁净棉布条。', line.replace('该卷棉布', '该卷绷带')])
+    expect(mvuReceipt(before, before, {}, text)?.checks ?? []).toEqual([]);
+  expect(mvuReceipt(before, { ...before, items: [] }, {}, line)?.checks).toEqual([]);
+  expect(useItems.getState().items[0].quantity).toBe(1);
+});
+
+it('同轮离场不遮掉关系和记忆变动，重复记忆不会再次报告', () => {
+  useNpc.getState().upsertNpc('C6', { name: '艾琳', onScene: true, favor: 2, trust: 12, respect: 13 });
+  const data = { 在场NPC: { C6: {} } };
+  const before = captureTurnValues();
+  useNpc.getState().upsertNpc('C6', { onScene: false, favor: 4, trust: 15, respect: 14, motiveNow: '收好物品' });
+  const entry = { time: '00:10', location: '当铺', content: '完成委托的细节' };
+  useCharacters.getState().appendMemory('C6', entry);
+  const after = captureTurnValues();
+  expect(mvuReceipt(before, after, data, '')?.changes).toEqual([
+    '离场 · 艾琳', '艾琳 · 好感 +2、信任 +3、尊重 +1、当前动机更新、记忆更新',
+  ]);
+  useCharacters.getState().appendMemory('C6', entry);
+  expect(mvuReceipt(after, captureTurnValues(), data, '')).toBeUndefined();
 });
 
 it('区分待核对和档案缺项，不提示用户锁定的空字段', () => {

@@ -74,7 +74,7 @@ it('仅传选中人物的必要资料，四类条目一次落地，保留血蓝�
   const [chain, messages] = send.mock.calls[0];
   expect(chain[0].modelId).toBe(ep.modelId);
   const system = messages[0].content;
-  for (const evidence of ['沈姝', '背短弓', '一阶·Lv.2|向导', '雪山', '/NPC/C1/新增技能/-']) expect(system).toContain(evidence);
+  for (const evidence of ['沈姝', '背短弓', '一阶·Lv.2|向导', '雪山', '/NPC/C1/技能/-']) expect(system).toContain(evidence);
   expect(system).not.toMatch(/\/(在场NPC|新增NPC)\//);
   expect(system).not.toMatch(/乔风|黑狼|林川|青石|山鬼|不可外发/);
   expect(messages.at(-1)?.content).toContain(story);
@@ -285,11 +285,11 @@ it('单人单操作缺数组先拒绝，原人本地预览不写入，确认只�
   expect(() => previewLocalFill(7, story, 'C1', { code: raw, fromFailure: false })).toThrow(/对应人物/);
   const action = previewLocalFill(7, story, 'C1', local);
   expect(action.preview.fixes.join(' ')).toContain('方括号');
-  expect(action.preview.updates.join(' ')).toMatch(/沈姝.*新增技能.*速射/);
+  expect(action.preview.updates.join(' ')).toMatch(/沈姝.*\/NPC\/C1\/技能\/-.*速射/);
   expect(useNpc.getState()).toBe(npcs);
   expect(useCharacters.getState()).toBe(characters);
   expect(transaction).not.toHaveBeenCalled();
-  expect(action.commit()).toMatchObject({ code: raw, count: 1, localRepair: true, repairedCode: expect.stringContaining('[' + raw + ']') });
+  expect(action.commit()).toMatchObject({ code: raw, count: 1, localRepair: true, repairedCode: expect.stringContaining(JSON.stringify([{ ...skill, path: '/NPC/C1/技能/-' }])) });
   expect(() => action.commit()).toThrow();
   expect(char().skills).toMatchObject([{ name: shot.名称 }]);
   expect(npc().items ?? []).toHaveLength(0);
@@ -337,7 +337,7 @@ it.each(['关闭诊断', '切换楼层', '离场', '锁定装备', '更改穿戴
 it('单人修复只保留本人的有效装备技能，重复槽位、跨人和坏条目分列原因，试算不会占用槽位', async () => {
   const { code, send } = reply([item, add('新增物品', { ...bow, 名称: '另一张弓' }), skill,
     add('新增技能', shot, 'C3'), add('新增天赋', { 名称: '霜冻', 品级: 'F', 效果: '无' }), talent]);
-  await expect(fill()).rejects.toThrow(/第2条.*新增物品/);
+  await expect(fill()).rejects.toThrow(/第2条.*\/NPC\/C1\/物品\/-/);
   const action = previewLocalFill(7, story, 'C1', { code, fromFailure: true });
   expect(action.preview.skipped).toHaveLength(3);
   expect(npc().items ?? []).toHaveLength(0);

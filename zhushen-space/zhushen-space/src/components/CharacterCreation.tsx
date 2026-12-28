@@ -30,6 +30,12 @@ export default function CharacterCreation({ onConfirm, onCancel, onGenItems, onG
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [revision, setRevision] = useState(0);
   const [submitting, setSubmitting] = useState(false);
+  const [running, setRunning] = useState({ startItems: false, companions: false });
+  const awaitingPreview = running.startItems || running.companions;
+  function onBusy(kind: keyof typeof running, busy: boolean) {
+    setRunning(state => ({ ...state, [kind]: busy }));
+    if (busy) setTemplatesOpen(false);
+  }
   const submission = useRef(false);
   const [error, setError] = useState('');
   const modal = useRef<HTMLDialogElement>(null);
@@ -73,7 +79,7 @@ export default function CharacterCreation({ onConfirm, onCancel, onGenItems, onG
             <ParadiseSeal id={skin.id} className="w-9 sm:w-11 text-god" />
             <h1 id="creation-title" className="text-xl sm:text-2xl font-bold tracking-wider text-slate-100">{data ? '最终确认' : '角色创建'}</h1>
           </div>
-          {!data && <button type="button" className={action + ' gap-1.5'} aria-expanded={templatesOpen} aria-controls="creation-templates"
+          {!data && <button type="button" disabled={awaitingPreview} className={action + ' gap-1.5'} aria-expanded={templatesOpen} aria-controls="creation-templates"
             onClick={() => { if (!templatesOpen) toTop(); setTemplatesOpen(!templatesOpen); }}>
             角色模板<Chevron open={templatesOpen} />
           </button>}
@@ -83,7 +89,7 @@ export default function CharacterCreation({ onConfirm, onCancel, onGenItems, onG
         <div className={frame + ' py-3 sm:py-6'}>
           {data ? <>
             <ParadiseBanner p={skin} name={data.paradise} />
-            <CreationSummary data={data} used={used} />
+            <CreationSummary data={data} used={used} busy={submitting} />
           </> : <>
             <div id="creation-templates">{templatesOpen && <TemplateTools draft={draft} onLoad={template => {
               setDraft(createDraft(template));
@@ -101,14 +107,17 @@ export default function CharacterCreation({ onConfirm, onCancel, onGenItems, onG
               <ProfileFields {...fields} />
               <TalentFields {...fields} />
               <div key={revision} className="grid min-w-0 gap-3 sm:gap-5">
-                <StartingAssets {...fields} kind="startItems" generate={onGenItems} />
-                <StartingAssets {...fields} kind="companions" generate={onGenCompanions} />
+                <StartingAssets {...fields} kind="startItems" generate={onGenItems} onBusy={onBusy} />
+                <StartingAssets {...fields} kind="companions" generate={onGenCompanions} onBusy={onBusy} />
               </div>
             </div>
           </>}
         </div>
       </div>
-      <footer aria-busy={submitting} className="shrink-0 border-t border-edge bg-panel pb-[env(safe-area-inset-bottom)]">
+      <footer aria-busy={submitting || awaitingPreview} className="shrink-0 border-t border-edge bg-panel pb-[env(safe-area-inset-bottom)]">
+        {awaitingPreview && <p role="status" className={frame + ' pt-2 text-sm text-god'}>
+          正在生成{[running.startItems && '携带物品', running.companions && '随行人物'].filter(Boolean).join('和')}，完成或取消后可继续。
+        </p>}
         {error && <div role="alert" className={frame + ' pt-2 text-sm text-blood [overflow-wrap:anywhere]'}>{error}</div>}
         <div className={frame + ' flex items-center gap-1.5 min-[375px]:gap-2 sm:gap-3 py-2.5 sm:py-3'}>
           {data ? <>
@@ -122,7 +131,7 @@ export default function CharacterCreation({ onConfirm, onCancel, onGenItems, onG
               onClick={() => { setTemplatesOpen(false); scroll.current?.querySelector('#creation-attributes')?.scrollIntoView({ block: 'start' }); }} title="返回属性分配">
               {remaining < 0 ? '超出' + -remaining : '剩余' + remaining}点<span aria-hidden className="hidden min-[360px]:inline"> ↑</span>
             </button>
-            <button type="button" disabled={remaining < 0} className={primary + ' sm:px-6'} onClick={() => {
+            <button type="button" disabled={remaining < 0 || awaitingPreview} className={primary + ' sm:px-6'} onClick={() => {
               editTop.current = scroll.current?.scrollTop ?? 0;
               setTemplatesOpen(false);
               setConfirming(true);

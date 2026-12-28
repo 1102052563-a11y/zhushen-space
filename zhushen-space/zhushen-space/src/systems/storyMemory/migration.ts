@@ -10,13 +10,18 @@ const num = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && 
 
 export function readStoryConfig(raw: unknown): StoryConfig {
   const data = fields(raw), cfg = { ...defaultStoryConfig };
-  if (typeof data.autoSummary === 'boolean') cfg.autoSummary = data.autoSummary;
+  for (const key of ['autoSummary', 'trackThreads', 'remindThreads'] as const) {
+    if (typeof data[key] === 'boolean') cfg[key] = data[key];
+  }
   const mode = data.mode;
   if (mode === 'off' || mode === 'auto' || mode === 'always' || mode === 'local') cfg.mode = mode;
   for (const key of Object.keys(storyLimits) as (keyof typeof storyLimits)[]) {
     const [lo, hi] = storyLimits[key], n = data[key];
     if (typeof n === 'number' && Number.isFinite(n)) cfg[key] = Math.min(hi, Math.max(lo, Math.round(n)));
   }
+  // 已自行调整过请求时限的旧配置继续使用原值。默认配置允许多楼总结更久才返回首包。
+  if (data.summaryFirstByteTimeout === undefined && cfg.requestTimeout !== defaultStoryConfig.requestTimeout)
+    cfg.summaryFirstByteTimeout = cfg.requestTimeout;
   for (const key of ['summaryModel','indexModel','summaryPrompt','indexPrompt'] as const) {
     if (typeof data[key] === 'string') cfg[key] = data[key];
   }

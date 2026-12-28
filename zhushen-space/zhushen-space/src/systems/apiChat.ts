@@ -1,3 +1,4 @@
+import { EmptyCompletionError, finishReason, trackFinish } from './completionStatus';
 import { generationLog, httpFailureMessage, receivedGeneration, reportGenerationFailure } from './generationDiagnostics';
 import { promptCatalog, modelRequestParameters, profileMessages, resolvePromptProfile, type PromptTask } from './modelPrompts';
 import type { ApiConfig } from '../store/settingsStore';
@@ -194,7 +195,7 @@ export async function apiChatFallback(
   chain: ApiConfig[],
   messages: { role: string; content: string }[],
   opts?: {
-    timeoutMs?: number; extra?: Record<string, unknown>; onDelta?: (accumulated: string) => void;
+    firstByteTimeoutMs?: number; timeoutMs?: number; extra?: Record<string, unknown>; onDelta?: (accumulated: string) => void;
     promptTask?: PromptTask;
     extraForApi?: (api: ApiConfig) => Record<string, unknown>;
     onPrepared?: (messages: readonly { role: string; content: string }[]) => void;
@@ -207,9 +208,11 @@ export async function apiChatFallback(
     preparedForApi?: (api: ApiConfig) => { role: string; content: string }[];
     /** 正文正在等待的前置调用。共享并发与发送间隔，暂停后台调度时仍可放行。 */
     foreground?: boolean;
+    /** 由当前调用方在本地判定后结清，仅收集这一条请求的可降级失败。 */
+    localFallback?: number[];
     singleAttempt?: boolean;  // 前置索引有本地降级，不轮换密钥或重试模型
   },
-): Promise<{ content: string; api: ApiConfig; traceId?: number }> {
+): Promise<{ content: string; api: ApiConfig; traceId?: number; finish?: string }> {
   const usable = (chain ?? []).filter((a) => a && a.baseUrl && a.apiKey);
   const label = opts?.label || (opts?.promptTask && promptCatalog[opts.promptTask]?.title) || '模型生成';
   if (usable.length === 0) {
@@ -290,13 +293,17 @@ export async function apiChatFallback(
         const key = keys[ki];
         let started = Date.now();
         let status: number | undefined;
-        const uCol: UsageCollector = {};
+        // 剧情总结有自己的首包策略，其他普通调用仍按网络分片计时。
+        const uCol: UsageCollector = { modelClock: !!opts?.firstByteTimeoutMs && !!requireContent &&
+          opts.promptTask !== 'storySmall' && opts.promptTask !== 'storyLarge' };
         attempt++;
         const detail = () => ({ label, model: api.modelId, status, attempt, ms: Date.now()-started, secrets: keys });
         const record = (error: unknown) => {
           if (call.signal.aborted) return;
-          const id = reportGenerationFailure({ ...detail(), error, reply: uCol.raw,
+          const empty = error instanceof EmptyCompletionError;
+          const id = reportGenerationFailure({ ...detail(), error, localFallback: opts?.localFallback, finish: uCol.finish, reply: empty ? '' : uCol.raw,
             stage: status && status < 400 ? '响应' : '接口' });
+          if (empty) error.traceId = id;
           if (id) failed.push(id);
         };
         const ctrl = new AbortController();
@@ -305,18 +312,27 @@ export async function apiChatFallback(
         // timeoutMs 当「空闲超时」用：只要流还在持续吐数据就不中止（推理模型/慢中转的流式总时长常超过它，
         // 按总时长掐断反而拿不到任何内容）；另设绝对上限防止真卡死无限挂起。
         const idleMs = opts?.timeoutMs ?? 0;
+        const firstMs = opts?.firstByteTimeoutMs ?? idleMs;
         let idleTimer: ReturnType<typeof setTimeout> | null = null;
-        const bump = () => { if (!idleMs) return; if (idleTimer) clearTimeout(idleTimer); idleTimer = setTimeout(() => ctrl.abort(), idleMs); };
         let hardTimer: ReturnType<typeof setTimeout> | null = null;
+        let deadline = '';
+        const arm = (ms: number, message: string) => {
+          if (idleTimer) clearTimeout(idleTimer);
+          if (ms) idleTimer = setTimeout(() => { deadline = message; ctrl.abort(); }, ms);
+        };
+        const bump = () => arm(idleMs, '模型返回中断，已连续 ' + idleMs / 1000 + (uCol.modelClock ? ' 秒无有效增量' : ' 秒未收到数据'));
         const startTimeout = () => {
-          if (!hardTimer && idleMs) hardTimer = setTimeout(abortAttempt, Math.max(idleMs * 4, 240000));
-          bump();
+          if (!hardTimer && idleMs) hardTimer = setTimeout(() => {
+            deadline = '模型请求达到总时限';
+            ctrl.abort();
+          }, Math.max(idleMs * 4, firstMs + idleMs, 240000));
+          arm(firstMs, '等待模型首包超时（' + firstMs / 1000 + ' 秒）');
         };
         const schedule: ModelSchedule = {
           kind: 'background', minGapMs: useSettings.getState().apiThrottle?.minGapMs ?? 0, task,
           onStage(stage) {
             if (stage === 'running') startTimeout();
-            else if (stage === 'queued') {
+            else if (stage === 'queued' || (stage === 'authorizing' && opts?.firstByteTimeoutMs)) {
               if (idleTimer) clearTimeout(idleTimer);
               if (hardTimer) clearTimeout(hardTimer);
               hardTimer = null;
@@ -366,7 +382,8 @@ export async function apiChatFallback(
               throw httpErr;
             }
           }
-          bump();   // 已收到响应头 = 有进展，给正文读取一个新的空闲窗口
+          // 网关可能先返回 HTTP 200，再等待上游模型。首包以实际内容为准。
+          if (!opts?.firstByteTimeoutMs) bump();
           const rawContent = await readChatContent(res, api, bump, opts?.onDelta, uCol, ctrl.signal, requireContent);
           checkCancelled();
           const content = requireContent ? checkedContent(rawContent) : rawContent;
@@ -374,14 +391,15 @@ export async function apiChatFallback(
           task?.finish('completed');
           apiDebugLog.finish(_logId, content, true, undefined, { model: api.modelId, host: apiLogHost(api.baseUrl), attempt: i + 1, usage: uCol.usage });
           if (content.trim() && !uCol.reasonOnly) generationLog.recovered(failed);
-          const source = { ...detail(), reply: uCol.reasonOnly ? '' : content.trim() ? content : uCol.raw };
+          const source = { ...detail(), finish: uCol.finish, reply: uCol.reasonOnly ? '' : content.trim() ? content : uCol.raw };
           const traceId = (!content.trim() || uCol.reasonOnly)
-            ? reportGenerationFailure({ ...source, stage: '响应', error: '未收到正式回复，请检查模型输出和推理设置' })
+            ? reportGenerationFailure({ ...source, localFallback: opts?.localFallback, stage: '响应', error: '未收到正式回复，请检查模型输出和推理设置' })
             : receivedGeneration(source);
-          return { content, api, traceId };
+          return { content, api, traceId, ...(uCol.finish ? { finish: uCol.finish } : {}) };
         } catch (e) {
           checkCancelled();
-          lastErr = ctrl.signal.aborted ? new DOMException('模型响应超时', 'TimeoutError') : e;
+          if (deadline && uCol.thought && !uCol.raw?.trim()) deadline += '（仅收到推理，未收到正式内容）';
+          lastErr = ctrl.signal.aborted ? new DOMException(opts?.firstByteTimeoutMs && deadline ? deadline : '模型响应超时', 'TimeoutError') : e;
           record(lastErr);
           const more = i < usable.length - 1;
           console.warn(`[API] 接口失败${more ? '，回退下一条' : ''}：${api.modelId} @ ${apiLogHost(api.baseUrl)}`, apiLogFailure(e));
@@ -415,34 +433,68 @@ export async function apiChatFallback(
    两种都兼容；空内容/204 给清晰报错。 */
 async function readChatContent(res: Response, api: ApiConfig, onProgress?: () => void, onDelta?: (acc: string) => void, uCol?: UsageCollector, signal?: AbortSignal, requireContent = false): Promise<string> {
   const ctype = (res.headers.get('content-type') || '').toLowerCase();
-  if (!res.body || ctype.includes('application/json')) {
-    const body = await res.text();
+  const jsonHeader = ctype.includes('application/json');
+  const modelClock = uCol?.modelClock;
+  if (!res.body || (jsonHeader && !modelClock)) {
+    const body = res.body && onProgress
+      ? await new Response(res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          if (chunk.byteLength) onProgress();
+          controller.enqueue(chunk);
+        },
+      }))).text() : await res.text();
     if (uCol) uCol.raw = body;
     return parseOnceOrSse(body, res.status, api, uCol, requireContent);
   }
   const stream = collectStream(protocolOf(api), uCol, requireContent);
   let raw = '';
   let visible = 0;
+  let advanced = false;
+  // 部分中转会把 SSE 标作 application/json，也会以 text/plain 分片发送一次性 JSON。
+  // 根据首个非空字符区分，整条 JSON 直到最后一片才可解析，期间按非空白分片计时。
+  let jsonBody: boolean | undefined;
+  const detect = (text: string) => {
+    if (!modelClock || jsonBody !== undefined) return;
+    const first = text.trimStart()[0];
+    if (first) jsonBody = first === '{' || first === '[';
+  };
   await readStreamLines(res.body, {
     signal,
-    onLine(line) { stream.consume(line); stream.check(res.status); },
+    onDone() { if (uCol) uCol.finish = trackFinish(uCol.finish, 'done'); },
+    onLine(line) {
+      detect(line);
+      if (jsonBody && jsonHeader) return;
+      if (stream.consume(line)) advanced = true;
+      stream.check(res.status);
+    },
     onChunk(chunk) {
-      onProgress?.();
+      detect(chunk);
+      if (!modelClock || advanced || (jsonBody && !ctype.includes('event-stream') && !stream.recognized && chunk.trim())) onProgress?.();
+      advanced = false;
       // 仅在尚未识别出内容时保留原始体，兼容没有正确设置 Content-Type 的一次性 JSON。
       if (stream.recognized) raw = '';
       else raw += chunk;
-      if (uCol) uCol.raw = stream.content || (stream.recognized ? '' : raw);
+      if (uCol) uCol.raw = stream.content || (stream.recognized || modelClock ? '' : raw);
       if (visible !== stream.content.length) {
         visible = stream.content.length;
         onDelta?.(stream.content);
       }
     },
   });
+  if (jsonBody && jsonHeader) return parseOnceOrSse(raw, res.status, api, uCol, requireContent);
   stream.check(res.status);
+  if (requireContent && !stream.content.trim() && !stream.refusal && (stream.recognized || stream.emptyChoice))
+    checkEmptyOutput(uCol?.finish, stream.recognized);
+  if (stream.recognized && uCol) uCol.finish ??= 'no_marker';
   if (stream.content.trim()) return stream.content;
   if (requireContent && stream.recognized) throw new Error('模型仅返回推理，未收到正式内容');
   if (stream.reasoning.trim()) { if (uCol) uCol.reasonOnly = true; return stream.reasoning; }
   return parseOnceOrSse(raw, res.status, api, uCol, requireContent);
+}
+
+function checkEmptyOutput(finish: string | undefined, reasoning: boolean) {
+  if (finish === 'stop' || finish === 'end_turn' || finish === 'stop_sequence' || finish === 'done')
+    throw new EmptyCompletionError(finish, reasoning);
 }
 
 function checkedContent(text: string): string {
@@ -454,7 +506,7 @@ function checkedContent(text: string): string {
   return body;
 }
 
-type UsageCollector = { usage?: ApiUsage; raw?: string; reasonOnly?: boolean };
+type UsageCollector = { finish?: string; usage?: ApiUsage; raw?: string; reasonOnly?: boolean; modelClock?: boolean; thought?: boolean };
 
 /** 每行只解一次 JSON。拿到正文后无需再积累整份思维链。 */
 function collectStream(proto: ApiProtocol, collector?: UsageCollector, requireContent = false) {
@@ -462,6 +514,8 @@ function collectStream(proto: ApiProtocol, collector?: UsageCollector, requireCo
     content: '',
     reasoning: '',
     recognized: false,
+    emptyChoice: false,
+    refusal: false,
     failure: undefined as { code?: number; message?: string; type?: string } | undefined,
     errorPayload: '',
     check(status: number) {
@@ -471,9 +525,11 @@ function collectStream(proto: ApiProtocol, collector?: UsageCollector, requireCo
     },
     consume(line: string) {
       const text = line.trim().replace(/^data:\s*/, '');
+      if (text === '[DONE]' && collector) collector.finish = trackFinish(collector.finish, 'done');
       if (text[0] !== '{' && text[0] !== '[') return;
       try {
         const data = JSON.parse(text);
+        if (collector) collector.finish = trackFinish(collector.finish, finishReason(data));
         const error = data?.error ?? (data?.code && data?.message ? data : null);
         if (error) {
           stream.failure = typeof error === 'string' ? { message: error } : error;
@@ -484,15 +540,23 @@ function collectStream(proto: ApiProtocol, collector?: UsageCollector, requireCo
           const usage = normApiUsage(data.usage);
           if (usage) collector.usage = usage;
         }
+        const choice = data?.choices?.[0];
+        if (choice?.delta?.content === '' || choice?.message?.content === '') stream.emptyChoice = true;
+        if (choice?.delta?.refusal || choice?.message?.refusal || data?.promptFeedback?.blockReason) stream.refusal = true;
         const delta = String(extractStreamDelta(proto, data) ?? '');
         stream.content += delta;
         if (delta.trim()) {
           stream.recognized = true;
           stream.reasoning = '';
-        } else if (!stream.recognized || stream.reasoning) {
+          return true;
+        } else if (!stream.recognized || stream.reasoning || collector?.modelClock) {
           const thought = String(extractStreamReasoning(proto, data) ?? '');
           if (!requireContent) stream.reasoning += thought;
-          if (thought.trim()) stream.recognized = true;
+          if (thought.trim()) {
+            stream.recognized = true;
+            if (collector?.modelClock) collector.thought = true;
+            return true;
+          }
         }
       } catch { /* 忽略不完整的流式事件 */ }
     },
@@ -533,12 +597,15 @@ function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: Usag
   let data: any = null;
   try { data = JSON.parse(raw); } catch { /* 非 JSON，下面按 SSE 文本兜底 */ }
   if (data) {
+    if (uCol) uCol.finish = finishReason(data);
     if (uCol) { const u = normApiUsage(data.usage); if (u) uCol.usage = u; }
     if (data.error) throwUpstream(typeof data.error === 'string' ? { message: data.error } : data.error, status);
     const ch = data.choices?.[0] ?? {};
     const content: string = String(extractOnceContent(proto, data) ?? '');   // 按协议抽；openai 分支含 delta（假流式单 chunk 被当一次性 JSON 回来也能抠到）
     if (content && content.trim()) return content;
     const reasoning: string = ch.message?.reasoning_content ?? ch.delta?.reasoning_content ?? '';   // content 空 → 用思维链兜底
+    if (requireContent && !ch.message?.refusal && !ch.delta?.refusal && !data.promptFeedback?.blockReason &&
+        (reasoning || ch.message?.content === '' || ch.delta?.content === '')) checkEmptyOutput(uCol?.finish, !!reasoning);
     if (!requireContent && reasoning && String(reasoning).trim()) { if (uCol) uCol.reasonOnly = true; console.warn('[API] content 空，回退使用 reasoning_content', { status, model: api.modelId, reasoningLen: String(reasoning).length }); return reasoning; }
     console.warn('[API] 返回内容为空', { status, model: api.modelId, finish_reason: ch.finish_reason, messageKeys: Object.keys(ch.message ?? {}) });
     return content;
@@ -546,6 +613,9 @@ function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: Usag
   const stream = collectStream(proto, uCol, requireContent);
   for (const line of raw.split(/\r\n?|\n/)) stream.consume(line);
   stream.check(status);
+  if (requireContent && !stream.content.trim() && !stream.refusal && (stream.recognized || stream.emptyChoice))
+    checkEmptyOutput(uCol?.finish, stream.recognized);
+  if (stream.recognized && uCol) uCol.finish ??= 'no_marker';
   if (stream.content.trim()) return stream.content;
   if (requireContent && stream.recognized) throw new Error('模型仅返回推理，未收到正式内容');
   if (stream.reasoning.trim()) { if (uCol) uCol.reasonOnly = true; return stream.reasoning; }

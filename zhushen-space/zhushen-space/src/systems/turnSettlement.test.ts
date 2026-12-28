@@ -13,6 +13,8 @@ import { playerMaxHp } from './playerVitals';
 import { checkpointNotices, peekSceneNotices } from './allocNotice';
 import { getSettlementWhitelist, setSettlementWhitelist } from './settlementSelection';
 import { applyItemCommands } from './stateParser';
+import { completeEvolutionCommands } from './evolutionRequest';
+import { applyAllUpdates } from './stateApply';
 import { clearTurnChanges, correctTurnChange } from './turnChanges';
 import { runStateTransaction } from './stateTransaction';
 import { TurnSettlement } from './turnSettlement';
@@ -37,7 +39,7 @@ beforeEach(() => {
     currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 },
   });
   useVariables.setState({ variables: [{ key: '好感度', label: '好感度', value: 2, type: 'number', showInStatusBar: false }] });
-  useMisc.setState({ localCurrency: 0 });
+  useMisc.setState({ localCurrency: 0, localCurrencyName: '' });
   usePlayer.getState().setProfile({ location: '营地' });
   const max = playerMaxHp();
   useGame.setState({ player: { ...useGame.getState().player, hp: max, maxHp: max } });
@@ -45,6 +47,54 @@ beforeEach(() => {
 afterEach(() => clearTurnChanges());
 
 describe('按回合记录正文与演化的落地结果', () => {
+  it.each(['当地货币', '本地货币', '灰铁芬尼'])('正文收支、物品补录和重试共用当地货币收据 %s', type => {
+    const turn = new TurnSettlement(7);
+    const pay = command('transferCurrency', { from: 'C1', to: 'B1', type, amount: 30, reason: '工钱' });
+    const spend = command('transferCurrency', { from: 'B1', to: 'C2', type, amount: 4, reason: '住宿' });
+    turn.apply(state('当地货币名 = 灰铁芬尼\n当地货币 += 30\n本地货币 -= 4') + pay, 'narrative');
+    expect(turn.brief()).toContain('当地货币 +30');
+    expect(turn.brief()).toContain('当地货币 -4');
+    const reply = completeEvolutionCommands(pay + '\n' + spend, '物品');
+    turn.apply(reply, 'item-phase');
+    turn.apply(reply, 'item-phase-retry');
+    expect(useMisc.getState().localCurrency).toBe(26);
+    expect(money()).toMatchObject({ 乐园币: 0, 灵魂钱币: 0 });
+    expect(turn.paid('乐园币')).toBe(false);
+  });
+
+  it('独立物品转账按主角收付方向记入当地余额，乐园币同额入账互不影响', () => {
+    const turn = new TurnSettlement(7);
+    turn.apply(state('当地货币名 = 灰铁芬尼\n乐园币 += 30'), 'narrative');
+    const pay = command('transferCurrency', { from: 'C1', to: 'B1', type: '灰铁芬尼', amount: 30 });
+    turn.apply(completeEvolutionCommands(pay, '物品'), 'item-phase');
+    turn.apply(edit('cur.add 当地货币 30\ncur.sub 灰铁芬尼 4'), 'item-phase-retry');
+    expect(useMisc.getState().localCurrency).toBe(26);
+    expect(money()).toMatchObject({ 乐园币: 30, 灵魂钱币: 0 });
+  });
+
+  it('正文同一块刚指定的实际币名立即生效，普通入口也不会双计', () => {
+    const pay = command('transferCurrency', { from: 'C1', to: 'B1', type: '灰铁芬尼', amount: 30 });
+    const turn = new TurnSettlement(7);
+    turn.apply(state('当地货币名 = 灰铁芬尼') + pay, 'narrative');
+    expect(useMisc.getState().localCurrency).toBe(30);
+    applyAllUpdates(state('当地货币 += 30') + pay);
+    expect(useMisc.getState().localCurrency).toBe(60);
+    expect(money().乐园币).toBe(0);
+  });
+
+  it('明确的未知币种不默认换成乐园币，当地币无主角方向或余额不足不入账', () => {
+    const turn = new TurnSettlement(7);
+    const bad = command('transferCurrency', { from: 'C1', to: 'B1', type: '未知币', amount: 10 });
+    expect(() => completeEvolutionCommands(bad, '物品')).toThrow('币种');
+    turn.apply(bad + edit('cur.add 未知魂币 2'), 'narrative');
+    turn.apply(command('transferCurrency', { type: '当地货币', amount: 30 }), 'item-phase');
+    turn.apply(command('transferCurrency', { type: '当地货币', from: 'C1', to: 'C2', amount: 6 }), 'item-phase');
+    turn.apply(edit('cur.sub 当地货币 2'), 'item-phase');
+    expect(useMisc.getState().localCurrency).toBe(0);
+    expect(turn.needsReview).toBe(true);
+    expect(money()).toMatchObject({ 乐园币: 0, 灵魂钱币: 0 });
+  });
+
   it('常规正文只修复正式块中的全角指令，行文中的示例不能触发扣款', () => {
     const turn = new TurnSettlement(4);
     const before = useItems.getState().currency.乐园币;

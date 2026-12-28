@@ -1,4 +1,5 @@
 import { generationScope } from '../systems/generationDiagnostics';
+import NarrativePaceOption from './NarrativePaceOption';
 import { lazy, Suspense, useRef, useState, useEffect, type ChangeEvent } from 'react';
 import { useSettings, endpointToConfig, type WorldBook, type WorldBookEntry, type TextGenPreset, type STPromptEntry, type RegexScript, type ApiEndpoint } from '../store/settingsStore';
 import { apiChatFallback, fetchWithProxy, gwProxyBase } from '../systems/apiChat';
@@ -20,7 +21,7 @@ import { runRegexReplace, compileFindRegex } from '../systems/regexEngine';   //
 // 本地网关（仿 SillyTavern 本地后端）：?raw 内嵌脚本源码 → 设置页一键下载，玩家不需要 clone 仓库；与 tools/ 下文件同源零漂移
 import localGatewaySrc from '../../tools/local-gateway/local-gateway.mjs?raw';
 import localGatewayBat from '../../tools/local-gateway/启动本地网关.bat?raw';
-import { ADVANCE_PRESET_BUILTINS, PLOT_CHOICES_RULE } from '../promptRules';
+import { ADVANCE_PRESET_BUILTINS } from '../promptRules';
 import { useTheater } from '../store/theaterStore';   // 🎭 小剧场·花样模板库
 import PromptCenterPanel, { LintHints } from './PromptCenterPanel';   // 预设中心：各功能主提示词编辑页；LintHints=🩺 模板语法体检提示条
 import { seedInitialVars } from '../systems/initialVars';   // 🌱 [初始变量] 内容包种子（世界书区按钮）
@@ -781,7 +782,7 @@ function NarrativePromptSetting() {
           <p className="text-xs leading-relaxed text-dim">日常、任务、战斗和场景不明的回合都会精简。为保留关键动态数据、最近原文和自定义设置，实际输入可能超过目标。</p>
         </>
       )}
-      <p className="text-xs leading-relaxed text-dim">结算、切换世界、细纲等特殊流程沿用原始输入。正文字数和输出上限不变。</p>
+      <p className="text-xs leading-relaxed text-dim">结算、切换世界等特殊流程沿用原始输入。正文字数和输出上限不变。</p>
     </fieldset>
   );
 }
@@ -792,41 +793,15 @@ function TextApiSection() {
   const forceNarrativeThinking = useSettings((s) => s.forceNarrativeThinking);
   const thinkDisplay       = useSettings((s) => s.thinkDisplay ?? 'fold');
   const setThinkDisplay    = useSettings((s) => s.setThinkDisplay);
-  const plotGuidance       = useSettings((s) => s.plotGuidance);
-  const guidancePrompt     = useSettings((s) => s.guidancePrompt);
   const setTextStream      = useSettings((s) => s.setTextStream);
   const setSkipNarrativeThinking = useSettings((s) => s.setSkipNarrativeThinking);
   const setForceNarrativeThinking = useSettings((s) => s.setForceNarrativeThinking);
-  const setPlotGuidance    = useSettings((s) => s.setPlotGuidance);
-  const planningReview     = useSettings((s) => s.planningReview);
-  const setPlanningReview  = useSettings((s) => s.setPlanningReview);
-  const castBrief          = useSettings((s) => s.castBrief);
-  const setCastBrief       = useSettings((s) => s.setCastBrief);
-  const castBriefMax       = useSettings((s) => s.castBriefMax);
-  const setCastBriefMax    = useSettings((s) => s.setCastBriefMax);
-  const mindflowEnabled    = useSettings((s) => s.mindflowEnabled);
-  const setMindflowEnabled = useSettings((s) => s.setMindflowEnabled);
-  const mindflowMax        = useSettings((s) => s.mindflowMax);
-  const setMindflowMax     = useSettings((s) => s.setMindflowMax);
-  const setGuidancePrompt  = useSettings((s) => s.setGuidancePrompt);
-  const outlineEnabled     = useSettings((s) => s.outlineEnabled);
-  const outlinePrompt      = useSettings((s) => s.outlinePrompt);
-  const outlineBias        = useSettings((s) => s.outlineBias);
-  const outlineWordTarget  = useSettings((s) => s.outlineWordTarget);
-  const setOutlineEnabled  = useSettings((s) => s.setOutlineEnabled);
-  const setOutlinePrompt   = useSettings((s) => s.setOutlinePrompt);
-  const setOutlineBias     = useSettings((s) => s.setOutlineBias);
-  const setOutlineWordTarget = useSettings((s) => s.setOutlineWordTarget);
-  const plotChoices        = useSettings((s) => s.plotChoices);
-  const setPlotChoices     = useSettings((s) => s.setPlotChoices);
   const fanficMode         = useSettings((s) => s.fanficMode);
   const setFanficMode      = useSettings((s) => s.setFanficMode);
   const factCheck          = useSettings((s) => s.factCheck);
   const setFactCheck       = useSettings((s) => s.setFactCheck);
   const miniTheater        = useSettings((s) => s.miniTheater);
   const setMiniTheater     = useSettings((s) => s.setMiniTheater);
-  const choicesPrompt      = useSettings((s) => s.choicesPrompt);
-  const setChoicesPrompt   = useSettings((s) => s.setChoicesPrompt);
   const narrativePov       = useSettings((s) => s.narrativePov);
   const setNarrativePov    = useSettings((s) => s.setNarrativePov);
 
@@ -871,64 +846,6 @@ function TextApiSection() {
           </div>
         </div>
         <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
-          <Toggle checked={plotGuidance} onChange={() => { const v = !plotGuidance; setPlotGuidance(v); if (v) setOutlineEnabled(false); }} />
-          <div>
-            <div className="text-sm text-slate-200">剧情指导（实验 · 先出建议再写正文）<span className="text-xs text-amber-400/80 ml-1">· 与「细纲」二选一</span></div>
-            <div className="text-sm text-dim mt-0.5">开启后：正文生成<b>前</b>先<b>单独跑一遍「剧情指导」</b>——据「最近 5 楼 + 你这步输入 + 当前任务/场景」产出本回合的<b>剧情优化建议</b>（要点式、不写正文），再像<b>叙事回忆</b>那样注入正文，由正文据此写。<b className="text-amber-400/90">每回合 +1 次调用</b>（可在下方挂独立 guidance 路由/便宜模型）。提示词允许它<b>联网搜原作剧情</b>让切入更合理。失败/超时自动跳过、正文照常生成。默认关。</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
-          <Toggle checked={outlineEnabled} onChange={() => { const v = !outlineEnabled; setOutlineEnabled(v); if (v) setPlotGuidance(false); }} />
-          <div>
-            <div className="text-sm text-slate-200">细纲（先出细纲 · 编辑后再写正文）<span className="text-xs text-amber-400/80 ml-1">· 与「剧情指导」二选一</span></div>
-            <div className="text-sm text-dim mt-0.5">开启后：你每次发送，正文生成<b>前</b>先<b>单独跑一遍「细纲师」</b>——用<b>与正文完全一致的上下文</b>（世界书/记忆/角色档案/最近正文/你这步输入）产出<b>本回合细纲</b>（核心事件/情绪/情节点序列/钩子…），弹窗给你<b>编辑</b>；点「确认并生成正文」后，正文会被要求<b>严格遵循这份细纲</b>来写。<b className="text-amber-400/90">每回合 +1 次调用</b>（可在下方挂独立接口）。<b>重新生成</b>正文时不再弹细纲。默认关。</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
-          <Toggle checked={castBrief} onChange={() => setCastBrief(!castBrief)} />
-          <div>
-            <div className="text-sm text-slate-200">角色立场简报<span className="text-xs text-emerald-400/80 ml-1">· 不增加调用次数</span></div>
-            <div className="text-sm text-dim mt-0.5">开启细纲时，按角色的性格、原则、关系和动机规划本回合的反应与立场。具体台词由正文结合当下情境生成。
-              <span className="block mt-1">最多参考
-                <input type="number" min={1} max={12} value={castBriefMax} onChange={(e) => setCastBriefMax(Number(e.target.value))}
-                  className="mx-1 w-14 px-1 py-0.5 bg-black/30 border border-edge rounded text-center text-slate-200" />
-                位候选角色，最多 12 位。</span>
-            </div>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
-          <Toggle checked={mindflowEnabled} onChange={() => setMindflowEnabled(!mindflowEnabled)} />
-          <div>
-            <div className="text-sm text-slate-200">🫀 角色心流（逐角色独立推演 · 借鉴SoulLink）<span className="text-xs text-amber-400/80 ml-1">· 每回合 +N 次小调用</span></div>
-            <div className="text-sm text-dim mt-0.5">开启后：你每次发送，系统对<b>排序前 N 位在场角色各发一次独立小调用</b>——每个角色<b>只拿到自己的人格档案</b>（信息盲区物理隔离，别人的秘密真给不到它），产出该角色此刻的<b>第一人称心流</b>（情绪 / 对你言行的解读 / 行动倾向），作为「导演注」注入正文：驱动各角色反应、但严禁被当正文素材照抄。与「立场简报」的分工：简报是一次规划调用里的<b>群像意向书</b>（零新增调用），心流是<b>逐人深推演</b>（更贴人格、能演误读）。推演与检定 / 细纲 / 推进的等待窗口<b>并行</b>起跑，不拖慢流程；直发路径最多多等 20 秒，超时 / 失败自动放行不注入。默认关。
-              <span className="block mt-1">每回合最多推演
-                <input type="number" min={1} max={4} value={mindflowMax} onChange={(e) => setMindflowMax(Number(e.target.value))}
-                  className="mx-1 w-14 px-1 py-0.5 bg-black/30 border border-edge rounded text-center text-slate-200" />
-                位在场角色（每位 = 一次独立调用；上限 4）。</span>
-            </div>
-            {mindflowEnabled && (
-              <div className="mt-2">
-                <div className="text-[12px] text-dim/70 mb-1">心流独立接口（不选 = 沿用 NPC 演化接口链）：</div>
-                <ApiRoutePicker routeKey="npcMindflow" />
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
-          <Toggle checked={planningReview} onChange={() => setPlanningReview(!planningReview)} />
-          <div>
-            <div className="text-sm text-slate-200">正文前审核（剧情指导）</div>
-            <div className="text-sm text-dim mt-0.5">先查看、编辑或重新生成剧情指导，再确认生成正文。清空指导可跳过本回合建议，取消会撤回本回合行动。重写正文时不弹窗，细纲保留独立审核。</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
-          <Toggle checked={plotChoices} onChange={() => setPlotChoices(!plotChoices)} />
-          <div>
-            <div className="text-sm text-slate-200">剧情选项（8 选项）</div>
-            <div className="text-sm text-dim mt-0.5">每段正文后额外生成 8 个「主角视角」行动选项，点击填入输入框；八个方向各异（最后 1 个 H 为限制级 18+），至少 5 个会调用主角的技能/天赋/装备/物品；原著世界时还会联网搜原著剧情、让选项接入原著剧情线。</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">
           <Toggle checked={fanficMode} onChange={() => setFanficMode(!fanficMode)} />
           <div>
             <div className="text-sm text-slate-200">同人增强（防 OOC）</div>
@@ -951,6 +868,9 @@ function TextApiSection() {
         </div>
         {miniTheater && <TheaterTemplateSection />}
         <div className="p-3 bg-panel border border-edge rounded-lg">
+          <NarrativePaceOption />
+        </div>
+        <div className="p-3 bg-panel border border-edge rounded-lg">
           <div className="text-sm text-slate-200">叙事人称</div>
           <div className="text-sm text-dim mt-0.5 mb-2">强制正文以指定人称叙述主角，最高优先（压过预设文风块与历史惯性，无需依赖预设里的人称块）。「跟随预设」=不干预，由预设/模型决定。仅作用于主角，NPC 始终第三人称；对白不受影响。</div>
           <div className="flex flex-wrap gap-1.5">
@@ -967,110 +887,11 @@ function TextApiSection() {
         </div>
       </div>
 
-      {(plotChoices || fanficMode || factCheck || miniTheater) && (
+      {(fanficMode || factCheck || miniTheater) && (
         <div className="p-3 bg-panel border border-edge rounded-lg space-y-2">
-          <div className="text-sm text-slate-200">选项 / 同人 / 事实 / 小剧场 · 共用 API 路由</div>
-          <div className="text-xs text-dim">四者共用同一接口、正文生成后只调用一次。留空则复用上面的「正文 API」。</div>
+          <div className="text-sm text-slate-200">同人 / 事实 / 小剧场 · 共用 API 路由</div>
+          <div className="text-xs text-dim">开启任意一项后，每回合正文生成完毕会合并调用一次。留空则复用上面的「正文 API」。</div>
           <ApiRoutePicker routeKey="plot" />
-        </div>
-      )}
-
-      {plotChoices && (
-        <div className="p-3 bg-panel border border-fuchsia-700/40 rounded-lg space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-sm text-slate-200">🎭 剧情选项提示词（自定义 · 完全覆盖）</div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                onClick={() => setChoicesPrompt(PLOT_CHOICES_RULE)}
-                className="text-[11px] font-mono px-2 py-1 rounded-md border border-fuchsia-600/40 text-fuchsia-200/90 hover:bg-fuchsia-600/15 transition-colors">
-                载入内置默认
-              </button>
-              {choicesPrompt.trim() && (
-                <button
-                  onClick={() => setChoicesPrompt('')}
-                  className="text-[11px] font-mono px-2 py-1 rounded-md border border-edge text-dim hover:text-slate-200 transition-colors">
-                  清空/恢复默认
-                </button>
-              )}
-            </div>
-          </div>
-          <div className="text-xs text-dim">
-            <b>留空 = 用内置默认规则</b>（人设一致性 / 能力运用 / 原著接轨 / 8 选项分工 / H 为 18+ 等）。想自己改选项的口味、数量口径、方向分工、NSFW 尺度就写在这里——<b>填了则整段替换掉内置规则</b>。点「载入内置默认」可先把内置规则填进来再改。
-            <br /><span className="text-fuchsia-300/70">注意：自定义时请保留结尾输出 <code>&lt;choices&gt;</code> 块、A~H 逐行的格式，否则前端解析不到选项。</span>
-          </div>
-          <textarea
-            value={choicesPrompt}
-            onChange={(e) => setChoicesPrompt(e.target.value)}
-            rows={8}
-            placeholder="（留空 = 用内置默认剧情选项提示词；点上方「载入内置默认」可载入后再改）"
-            className="w-full px-3 py-2 bg-black/30 border border-edge rounded-md text-sm text-slate-200 placeholder:text-dim/40 font-mono resize-y focus:border-fuchsia-600/50 focus:outline-none"
-          />
-        </div>
-      )}
-
-      {plotGuidance && (
-        <div className="p-3 bg-panel border border-violet-700/40 rounded-lg space-y-3">
-          <div className="text-sm text-slate-200">剧情指导 · 配置</div>
-          <div className="text-xs text-dim">正文生成<b>前</b>先据「最近 5 楼 + 你这步输入 + 当前任务/场景」跑一次，产出本回合的<b>剧情优化建议</b>（要点式、不写正文），再像叙事回忆一样注入正文，由正文据此写。世界书/记忆/角色档案仍由正文那遍照常注入。</div>
-          <div className="space-y-1.5 pt-1 border-t border-violet-700/20">
-            <div className="text-sm text-violet-200">🧭 剧情指导 · 接口路由</div>
-            <div className="text-xs text-dim">跑剧情指导用的模型——建议挂一条<b>能联网搜索（Google）</b>的模型，让它据原作剧情给更合理的切入/推进；只出建议、不写正文，挂便宜模型即可。<b>留空则复用上面的正文 API</b>。</div>
-            <ApiRoutePicker routeKey="guidance" />
-          </div>
-          <div className="space-y-1.5 pt-1 border-t border-violet-700/20">
-            <div className="text-sm text-slate-200">剧情指导提示词（自定义）</div>
-            <div className="text-xs text-dim">留空 = 用内置默认（要点式建议 + 允许联网搜原作剧情 + 禁写正文/对白）。想自己调指导口吻/侧重就写在这里。</div>
-            <textarea
-              value={guidancePrompt}
-              onChange={(e) => setGuidancePrompt(e.target.value)}
-              rows={4}
-              placeholder="（留空用内置默认剧情指导提示词）"
-              className="w-full px-3 py-2 bg-black/30 border border-edge rounded-md text-sm text-slate-200 placeholder:text-dim/40 font-mono resize-y focus:border-violet-600/50 focus:outline-none"
-            />
-          </div>
-        </div>
-      )}
-
-      {outlineEnabled && (
-        <div className="p-3 bg-panel border border-violet-700/40 rounded-lg space-y-3">
-          <div className="text-sm text-slate-200">细纲 · 配置</div>
-          <div className="text-xs text-dim">正文<b>前</b>先用<b>与正文一致的上下文</b>跑一遍「职业编剧」，产出本回合细纲弹窗给你编辑；确认后正文严格遵循。内置提示词把 AI 设为<b>资深网文编剧</b>：先做一遍<b>专注剧情合理性</b>的 <code className="text-violet-300">&lt;剧情推演&gt;</code> 思维链（推演不进弹窗、只用来把细纲做扎实），再产出结构化细纲。世界书/记忆/角色档案与正文那遍一致（<b>不带正文预设</b>的写正文/排版指令，产出更干净）。</div>
-          <div className="space-y-1.5 pt-1 border-t border-violet-700/20">
-            <div className="text-sm text-violet-200">📝 细纲 · 接口路由（独立）</div>
-            <div className="text-xs text-dim">跑细纲用的模型。建议挂一条<b>能联网搜索（Google）</b>的模型——提示词会让编剧搜原作剧情/设定/时间线来校准合理性；<b>留空则复用上面的正文 API</b>。</div>
-            <ApiRoutePicker routeKey="outline" />
-          </div>
-          <div className="space-y-1.5 pt-1 border-t border-violet-700/20">
-            <div className="text-sm text-slate-200">字数目标</div>
-            <div className="text-xs text-dim">写进细纲的「字数目标」，并要求正文贴合。<b>0 = 不限定</b>，由 AI 按本回合体量把握。</div>
-            <input
-              type="number" min={0} step={100} value={outlineWordTarget}
-              onChange={(e) => setOutlineWordTarget(Number(e.target.value) || 0)}
-              className="w-32 px-3 py-1.5 bg-black/30 border border-edge rounded-md text-sm text-slate-200 focus:border-violet-600/50 focus:outline-none"
-            />
-          </div>
-          <div className="space-y-1.5 pt-1 border-t border-violet-700/20">
-            <div className="text-sm text-emerald-200">🎯 细纲偏好 / 倾向（追加 · 保持格式）</div>
-            <div className="text-xs text-dim">在<b>不改变内置格式 / 结构</b>的前提下，指定这一拍的<b>创作倾向</b>——例如"整体调性阴郁压抑""多给感情线笔墨""战斗细写、日常快带过""偏慢热""每回合埋个小伏笔""主角克制隐忍"。它会<b>追加</b>在内置编剧提示词之后，只影响"写什么、往哪偏、什么调性"，<b>不动</b>核心事件 / 情节点序列 / 钩子那套结构。<b className="text-emerald-300/90">想调偏向、优先用这里。</b></div>
-            <textarea
-              value={outlineBias}
-              onChange={(e) => setOutlineBias(e.target.value)}
-              rows={3}
-              placeholder="例：整体调性偏阴郁；多给主角与 XX 的关系线笔墨；战斗细写、日常快带过；每回合埋一个小伏笔…"
-              className="w-full px-3 py-2 bg-black/30 border border-edge rounded-md text-sm text-slate-200 placeholder:text-dim/40 resize-y focus:border-emerald-600/50 focus:outline-none"
-            />
-          </div>
-          <div className="space-y-1.5 pt-1 border-t border-violet-700/20">
-            <div className="text-sm text-slate-200">细纲提示词 · <b className="text-amber-400/90">完全覆盖</b>（高级）</div>
-            <div className="text-xs text-dim">留空 = 用内置默认（职业编剧人设 + 剧情推演 COT + 对齐示例的固定结构）。<b>一旦填写就整段替换内置提示词</b>——人设 / COT / 输出格式全以你写的为准（只想微调倾向请用上面的「偏好」，别写这里）。<b>{'{{wordTarget}}'}</b> 占位会替换成字数目标。</div>
-            <textarea
-              value={outlinePrompt}
-              onChange={(e) => setOutlinePrompt(e.target.value)}
-              rows={4}
-              placeholder="（留空用内置默认细纲提示词；填了=整段覆盖内置人设 / COT / 格式）"
-              className="w-full px-3 py-2 bg-black/30 border border-edge rounded-md text-sm text-slate-200 placeholder:text-dim/40 font-mono resize-y focus:border-violet-600/50 focus:outline-none"
-            />
-          </div>
         </div>
       )}
 
@@ -2119,7 +1940,7 @@ function ApiLibrarySection() {
                       </select>
                     </label>
                   </div>
-                  <p className="api-note">思考强度依模型而定。启用适配后，Gemini 3.8 Flash 的最低档为低，最高档为高。DeepSeek 官方接口支持关闭思考。</p>
+                  <p className="api-note">思考强度依模型而定。启用适配后，Gemini 3.8 Flash 的最低档为低，最高档为高。DeepSeek 关闭档会请求停用思考，部分中转接口仍可能返回推理。</p>
                   <details className="api-omit">
                     <summary>请求参数排除{(ep.omitParams?.length ?? 0) > 0 ? `（已排除 ${ep.omitParams?.length} 项）` : ''}</summary>
                     <p className="api-note">部分接口不接受某些采样参数，勾选后请求中会省略对应参数。</p>
@@ -2477,7 +2298,7 @@ function OpeningPreferences() {
           aria-label="自定义开场白" value={customOpening}
           onChange={(e) => setCustomOpening(e.target.value)}
           rows={6}
-          placeholder={'留空＝使用内置默认开场白（会自动结合姓名/年龄/性格/职业/乐园/天赋/属性，并给主角约一小时熟悉环境的时间）。\n\n示例：\n（角色导入）我是${name}，${age}岁的${prevProfession}，性格${personality}。初入${paradise}，天赋「${talentName}」（${talentEffect}）。请先给我一小时熟悉环境，再缓缓展开剧情。'}
+          placeholder={'留空＝使用内置默认开场白（会自动结合姓名/年龄/性格/职业/乐园/天赋/属性，并给主角三小时熟悉环境的时间）。\n\n示例：\n（角色导入）我是${name}，${age}岁的${prevProfession}，性格${personality}。初入${paradise}，天赋「${talentName}」（${talentEffect}）。请先给我三小时熟悉环境，再缓缓展开剧情。'}
           className="w-full bg-void border border-edge rounded px-3 py-2 text-[14px] text-slate-200 outline-none focus:border-god/50 leading-relaxed resize-y font-mono"
         />
         <div className="flex flex-wrap items-center gap-3 justify-between">
@@ -2788,7 +2609,7 @@ function AppearanceSettingsSection({ tab, setTab }: { tab: AppearanceTab; setTab
               <AppearanceSwitch key={key} title={name} checked={storyStrip[key] !== false}
                 disabled={storyStrip.on === false} onChange={value => setStoryStrip({ [key]: value })} />
             ))}
-            <p>带有警示标记的伏笔，已在本回合提醒 AI 跟进。显示信息条本身不调用接口。</p>
+            <p>带有警示标记的伏笔已达到跟进提醒条件。可在「记忆与社交 → 伏笔设置」调整。显示信息条本身不调用接口。</p>
           </div>
         </div>
       )}

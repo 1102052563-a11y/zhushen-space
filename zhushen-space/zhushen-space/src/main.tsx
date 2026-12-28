@@ -44,10 +44,10 @@ function Startup({ menu }: { menu?: Menu }) {
   }, [resume, choice])
   // 无恢复任务的桌面封面只加载播放器、语言和更新工具。离开封面后再展开整局状态。
   const ready = resume || !!choice || (!menu && painted)
-  const cover = resume || choice ? <div role="status" className="grid h-screen place-items-center text-god">
+  const cover = resume || choice ? <div role="status" className="op-loading grid h-screen place-items-center text-god">
     {resume ? '正在恢复进度…' : '正在打开…'}
   </div> : <>
-    <LaunchMenu onChoose={choose} onReturn={menu?.hasChat ? () => choose('return') : undefined} />
+    <LaunchMenu bootstrap onChoose={choose} onReturn={menu?.hasChat ? () => choose('return') : undefined} />
     {menu && painted && <React.Suspense fallback={null}>
       <DesktopMenuTools onUpdate={() => choose('desktop-updates')} />
     </React.Suspense>}

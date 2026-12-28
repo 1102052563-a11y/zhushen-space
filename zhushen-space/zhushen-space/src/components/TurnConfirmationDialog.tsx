@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef } from 'react';
+import { publicMvuText } from '../systems/mvu/publicPaths';
 import type { TurnConfirmation } from '../systems/turnTarget';
 
 type Props = { action: TurnConfirmation; onClose(): void };
@@ -10,7 +11,7 @@ export function SkippedUpdates({ rows, warningId }: { rows?: string[]; warningId
     <details open>
       <summary className="cursor-pointer py-1.5 font-medium text-amber-300">已跳过 · {rows.length} 项</summary>
       <ul tabIndex={0} aria-label="跳过原因" className="max-h-[30dvh] min-w-0 divide-y divide-amber-300/20 overflow-y-auto text-slate-200">
-        {rows.map((row, i) => <li className="whitespace-pre-wrap py-1.5" key={i}>{row}</li>)}
+        {rows.map((row, i) => <li className="whitespace-pre-wrap py-1.5" key={i}>{publicMvuText(row)}</li>)}
       </ul>
     </details>
   </div>;

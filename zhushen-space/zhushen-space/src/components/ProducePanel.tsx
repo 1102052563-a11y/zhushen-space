@@ -1,6 +1,7 @@
 import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
+import { ForgeMark } from './resonance/ForgeMark';
 import { useEffect, useRef, useState } from 'react';
 import {
   useShop, hydrateShopImages, SHOP_TYPE_META, MAX_GALLERY, shopEarnMap,
@@ -12,7 +13,8 @@ import { shrinkDataUrl } from '../systems/imageGen';
 import { useItems } from '../store/itemStore';
 import { manufacturingError } from '../systems/manufacturingCommon';
 import { purchaseGoods, enhanceAtSmithy, payAdmission, collectIndustryRevenue, smithPrice, industryCurrency as normCur } from '../systems/industrySettlement';
-import { displayRate, isEnhanceable, MAX_ENHANCE, isRiskLevel } from '../systems/enhanceEngine';
+import { enhancementOdds, MAX_ENHANCE, PITY_THRESHOLD } from '../systems/enhanceEngine';
+import { canSelectEquipment } from '../systems/enhanceAttempt';
 import { shopClient } from '../systems/shopClient';
 import { useShopMarket } from '../store/shopMarketStore';
 import type { PublishedShop } from '../systems/shopProtocol';
@@ -641,11 +643,12 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
   const boss = shop.smith.boss;
   const cur = normCur(shop.currency);
   const curLabel = shop.currency || '乐园币';
-  const enhanceable = items.filter((it) => isEnhanceable(it.category) && !it.locked && !it.archived);
+  const enhanceable = items.filter(canSelectEquipment);
   const sel = enhanceable.find((it) => it.id === selId) ?? null;
   const level = sel ? (Number(sel.enhanceLevel) || 0) : 0;
-  const cost = sel ? smithPrice(shop.smith, sel) : 0;
-  const rate = sel ? Math.round(displayRate(level, boss, false) * 100) : 0;
+  const cost = sel ? smithPrice(shop.smith, sel, cur) : 0;
+  const odds = enhancementOdds(level, boss, { pity, useProtect: false, useAmulet: false });
+  const risk = { destroy: '损毁一件，返还镶嵌宝石', reset: '强化归零', downgrade: '降低一级', fail: '等级不变' }[odds.failure];
 
   const doEnhance = () => {
     if (!sel) return;
@@ -700,10 +703,17 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
             </div>
             {sel ? (
               <div className="rounded-xl border border-edge bg-panel p-3 space-y-2">
-                <div className="text-sm font-semibold text-slate-100 truncate">{sel.name} <span className="text-amber-300 font-mono">+{level}</span></div>
-                <div className="text-[12px] font-mono text-dim/70">明面成功率 <span className="text-emerald-300">{rate}%</span></div>
-                <div className="text-[12px] font-mono text-dim/70">强化费 <span className="text-amber-300">{cost} {curLabel}</span></div>
-                {isRiskLevel(level) && <div className="text-[11px] font-mono text-blood/80">⚠ 危险区：失败可能归零或损毁</div>}
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-100">
+                  <span className="truncate">{sel.name}</span>
+                  {level > 0 ? <ForgeMark item={sel} compact/> : <span className="text-dim">+0</span>}
+                </div>
+                {level < MAX_ENHANCE && <>
+                  <div className="text-[12px] font-mono text-dim/70">{odds.guaranteed ? '保底必成' : '实际成功率'} <span className="text-emerald-300">{Number((odds.rate * 100).toFixed(2))}%</span></div>
+                  <div className="text-[12px] font-mono text-dim/70">单件强化费 <span className="text-amber-300">{cost} {curLabel}</span></div>
+                  {cur === '灵魂钱币' && <div className="text-[11px] text-dim/80">每 15 万乐园币折 1 枚，不足整枚按整枚计</div>}
+                  {pity > 0 && <div className="text-[11px] text-dim/80">本次到店保底 {pity}/{PITY_THRESHOLD} · 离店清空</div>}
+                  {odds.rate < 1 && <div className="text-[11px] font-mono text-blood/80">失败时{risk}</div>}
+                </>}
                 <button onClick={doEnhance} disabled={level >= MAX_ENHANCE}
                   className={`w-full text-[13px] font-mono py-1.5 rounded-lg border ${level >= MAX_ENHANCE ? 'border-edge text-dim/40' : 'border-amber-400/50 text-amber-100 bg-amber-500/15 hover:bg-amber-500/25'}`}>
                   {level >= MAX_ENHANCE ? `已满 +${MAX_ENHANCE}` : `强化 → +${level + 1}`}
@@ -723,14 +733,14 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
             {enhanceable.length === 0
               ? <div className="py-12 text-center text-dim/40 text-sm font-mono">背包里没有可强化的装备（武器 / 防具 / 饰品 / 法宝 / 特殊物品）。</div>
               : enhanceable.map((it) => {
-                const lv = Number(it.enhanceLevel) || 0;
                 return (
                   <button key={it.id} onClick={() => setSelId(it.id)}
                     className={`w-full text-left flex items-center gap-2 px-2.5 py-2 rounded-lg border transition-colors ${selId === it.id ? 'border-amber-400/50 bg-amber-500/10' : 'border-edge bg-panel/50 hover:border-amber-400/30'}`}>
                     <div className="flex-1 min-w-0">
-                      <div className="text-sm font-semibold text-slate-100 truncate">{it.name}{lv > 0 && <span className="ml-1.5 text-amber-300 font-mono">+{lv}</span>}</div>
+                      <div className="text-sm font-semibold text-slate-100 truncate">{it.name}</div>
                       <div className="text-[11px] text-dim/50 truncate">{it.category}{it.gradeDesc ? ` · ${it.gradeDesc}` : ''}</div>
                     </div>
+                    <ForgeMark item={it} compact/>
                     {it.equipped && <span className="text-[10px] font-mono text-cyan-300/60 shrink-0">已装备</span>}
                   </button>
                 );

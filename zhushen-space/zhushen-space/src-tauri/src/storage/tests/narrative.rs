@@ -70,6 +70,26 @@ fn narrative_planning_is_private_and_survives_restart() -> Result<()> {
 }
 
 #[test]
+fn settlement_selection_survives_restart_and_empty_selection_is_explicit() -> Result<()> {
+    for selected in [json!([]), json!(["C1", "C20"])] {
+        let dir = tempfile::tempdir()?;
+        let mut db = Database::open(dir.path())?;
+        setup(&mut db)?;
+        let mut data = snapshot();
+        data["settlementParty"] = json!(vec!["C1"; 25]);
+        assert!(call(&mut db, json!({"kind":"start","snapshot":data})).is_err());
+        data["settlementParty"] = selected.clone();
+        let meta = call(&mut db, json!({"kind":"start","snapshot":data}))?;
+        drop(db);
+        let mut db = Database::open(dir.path())?;
+        assert!(peek(&mut db)?.get("settlementParty").is_none());
+        let claim = ticket(&mut db, "claim", &meta)?;
+        assert_eq!(claim["snapshot"]["settlementParty"], selected);
+    }
+    Ok(())
+}
+
+#[test]
 fn legacy_checkpoint_route_is_accepted_and_ignored() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Database::open(dir.path())?;

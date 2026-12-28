@@ -47,6 +47,21 @@ function terms(s: string) {
 
 const reference = /当年|那时|曾经|以前|那次|上次|之前|先前|上回|当时|另一个|老朋友|旧事|约定|承诺|还给|记得|记忆|曾救|往事|那[个位件本张把只枚封名块柄种部段条份人]|那边的|[他她它](?!人|方)|\b(?:him|her|them|it|previously)\b/iu;
 
+
+/** 只有同一句内已点明唯一人物且代词紧随其后，才省去一次额外索引请求。旧约、物品、多人仍走原消歧。 */
+function localPronoun(input: string,catalog:Catalog,list:Shortlist) {
+  const s=clean(input);
+  const pronouns=s.match(/[他她](?!人|方|们)/g);
+  if (!pronouns || new Set(pronouns).size!==1 || reference.test(s.replace(/[他她](?!人|方|们)/g,''))) return false;
+  const names=catalog.characters.filter(r=>r.name.length>=2 && s.includes(clean(r.name)));
+  if (names.length!==1 || names[0].id!==list.characters[0]?.id) return false;
+  const name=clean(names[0].name);
+  const at=s.indexOf(name),pos=s.indexOf(pronouns[0]);
+  if (pos<at+name.length || pos-at>35 || /[。；!?！？]|另外|旁人|对方|另有|而非|不是/.test(s.slice(at,pos))) return false;
+  return !catalog.characters.some(r=>r.id!==names[0].id && [r.name,...(r.aliases??[])].some(n=>
+    clean(n).length>=2 && s.includes(clean(n))));
+}
+
 function rankEntries(catalog: Catalog, q: Query, cfg: StoryConfig): Shortlist {
   const cap = limits(cfg);
   const query = clean(q.input), scene = clean(q.scene), tokens = terms(q.input);
@@ -118,14 +133,17 @@ const instruction = `你是剧情资料索引员。只选择与本轮行动相�
 仅返回一个 JSON 对象，无解释。格式 {"largeSummaries":[],"smallSummaries":[],"characters":[],"items":[],"player":[]}。`;
 
 export async function selectStory(catalog: Catalog, query: Query, cfg: StoryConfig, signal: AbortSignal):
-  Promise<{ selected: Selection; route: Route }> {
+  Promise<{ selected: Selection; route: Route; localReason?: string }> {
   if (signal.aborted || cfg.mode === 'off') {
     return { selected: { largeSummaries: [], smallSummaries: [], characters: [], items: [], player: [] }, route: 'off' };
   }
   const list = rankEntries(catalog, query, cfg);
   const local = (route: Route) => ({ selected: choose(list, cfg), route });
   if (!groups.some(g => list[g].length)) return local('off');
-  const needAI = reference.test(query.input) || groups.some(g => {
+  // 开场模板本身含“那枚”等指代。没有前情时仍匹配本地人物与物品，不为这些词单独请求索引。
+  const hasHistory = !!query.scene.trim() || !!catalog.largeSummaries.length || !!catalog.smallSummaries.length;
+  if (cfg.mode === 'auto' && !hasHistory) return local('local');
+  const needAI = (reference.test(query.input) && !localPronoun(query.input,catalog,list)) || groups.some(g => {
     const [a,b] = list[g];
     return a?.score > 0 && b?.score === a.score && limits(cfg)[g] === 1;
   });
@@ -136,13 +154,29 @@ export async function selectStory(catalog: Catalog, query: Query, cfg: StoryConf
   }))]));
   const input = JSON.stringify({ ...query, limits: limits(cfg), candidates });
   const trace = generationScope('剧情索引');
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.addEventListener('abort', cancel, { once: true });
+  const wait = Math.min(300, Math.max(3, cfg.indexWait || 15));
+  let timedOut = false;
+  const timeout = setTimeout(() => { timedOut = true; cancel(); }, wait * 1000);
+  const stopped = new Promise<undefined>(resolve => {
+    controller.signal.addEventListener('abort', () => resolve(undefined), { once: true });
+  });
+  const fallback = () => ({ ...local('fallback'), ...(timedOut && { localReason: '索引等待已达 ' + wait + ' 秒，已使用本地匹配' }) });
   try {
-    const reply = await requestStory('index', [cfg.indexPrompt, instruction].filter(Boolean).join('\n'), input, signal);
-    if (!reply) return local('local');
+    const reply = await Promise.race([
+      requestStory('index', [cfg.indexPrompt, instruction].filter(Boolean).join('\n'), input, controller.signal), stopped,
+    ]);
+    if (controller.signal.aborted) return fallback();
+    if (!reply) return { ...local('local'), localReason: '剧情索引未配置可用接口，已使用本地匹配' };
     return { selected: choose(list, cfg, trace.watch(reply).content), route: 'ai' };
   } catch (error) {
     if (!signal.aborted) trace.fail(error);
     // 用户停止或读档由上层丢弃；其余错误只在本地降级，不再发第二次请求。
-    return local('fallback');
+    return fallback();
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', cancel);
   }
 }

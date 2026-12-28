@@ -1,8 +1,10 @@
 import { useMisc, type StoryThread } from '../store/miscStore';
+import { useSettings } from '../store/settingsStore';
+import { defaultStoryConfig } from './storyMemory/types';
 import { sameWorld, isHomeWorld } from './worldScope';
 
-export const DUN_AGE = 15;
-export const DUN_MAX = 5;
+export const DUN_AGE = defaultStoryConfig.reminderAge;
+export const DUN_MAX = defaultStoryConfig.reminderLimit;
 export const TRUTH_PERIOD = 6;
 export const TRUTH_CAP = 12;
 
@@ -21,20 +23,23 @@ export function threadAge(thread: StoryThread, turn: number) {
 
 export function collectStaleThreads(turn: number) {
   const { storyThreads, worldName } = useMisc.getState();
+  const { reminderAge } = useSettings.getState().storyConfig;
   return activeThreads(storyThreads, worldName)
     .map(t => ({ ...t, age: threadAge(t, turn) }))
-    .filter(t => t.age === null || t.age >= DUN_AGE)
+    .filter(t => t.age === null || t.age >= reminderAge)
     .sort((a, b) => (b.age ?? Infinity) - (a.age ?? Infinity));
 }
 
 export function buildForeshadowDunning(turn: number): string {
+  const { remindThreads, reminderLimit } = useSettings.getState().storyConfig;
+  if (!remindThreads) return '';
   const stale = collectStaleThreads(turn);
   if (!stale.length) return '';
-  const lines = stale.slice(0, DUN_MAX).map(t => {
+  const lines = stale.slice(0, reminderLimit).map(t => {
     const age = t.age === null ? '久远' : `已 ${t.age} 回合`;
     return `- [${t.id}]「${t.title.slice(0, 100)}」${age}无进展${t.expect ? '，预期回收：' + t.expect.slice(0, 80) : ''}`;
   });
-  const more = stale.length > DUN_MAX ? `\n另有 ${stale.length - DUN_MAX} 条较陈旧未列出。` : '';
+  const more = stale.length > reminderLimit ? `\n另有 ${stale.length - reminderLimit} 条较陈旧未列出。` : '';
   return `<伏笔催收>\n仅在时机合适时自然推进其中一条，不得把未证实的线索写成事实。\n${lines.join('\n')}${more}\n</伏笔催收>`;
 }
 
@@ -49,8 +54,9 @@ export function buildTruthReinforcement(turn: number): string {
 
 export function buildPlotStateBrief(turn?: number): string {
   const { storyThreads, worldName, turnCount } = useMisc.getState();
+  const { reminderAge } = useSettings.getState().storyConfig;
   const lines = activeThreads(storyThreads, worldName)
-    .filter(t => (threadAge(t, turn ?? turnCount) ?? Infinity) < DUN_AGE)
+    .filter(t => (threadAge(t, turn ?? turnCount) ?? Infinity) < reminderAge)
     .slice(-4).map(t => '- ' + [t.title, t.subject, t.state, t.expect].filter(Boolean).join(' · ').slice(0, 140));
   return lines.length ? '【未决线索，按本轮证据推进】\n' + lines.join('\n') : '';
 }

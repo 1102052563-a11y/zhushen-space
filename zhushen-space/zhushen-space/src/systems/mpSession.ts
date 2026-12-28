@@ -9,7 +9,7 @@ export function sameRoom(start: RoomState, live = useMp.getState()) {
 }
 
 export function sameRoomTurn(start: RoomState, live = useMp.getState()) {
-  return sameRoom(start, live) && start.turn?.turnId === live.turn?.turnId;
+  return sameRoom(start, live) && (start.turn?.turnId ?? 0) === (live.turn?.turnId ?? 0);
 }
 
 export function missingPlayers(mp: RoomState) {

@@ -4,11 +4,12 @@ import { useSkillTree } from '../store/skillTreeStore';
 import { useMp } from '../store/multiplayerStore';
 import { pushSceneNotice } from './allocNotice';
 import { pushToast } from '../store/toastStore';
+import { returnLoan } from './mpExchangeInventory';
 
 /* ════════════════════════════════════════════
    联机来宾 · 奖励防回滚（drpg-mp-pending / drpg-mp-replay）
 
-   问题：来宾进房 saveSlot('mp-solo-backup') 快照单机态，离房 loadSlot 整档还原 + reload——
+   问题：来宾进房保留单机备份，离房 loadSlot 整档还原 + reload——
    期间入账的讨伐战利货币、ROLL 到的物品、副本豪华奖励（币/物/潜能点/称号）、接受的赠予
    **全部随还原蒸发**（房主无备份不受影响）→ 同一场副本房主拿全套、来宾一场空。
 
@@ -94,6 +95,7 @@ function applyOne(e: MpPendingReward): void {
 
 /** 开机补发（App 挂载时调一次）：重放 replay 流水 → 清空 → 一条场外通报。返回补发笔数。 */
 export function replayMpPendingOnBoot(): number {
+  returnLoan();   // 断电/刷新/读档：先原子收回临时装备，永不写入奖励流水。
   const list = read(REPLAY_KEY);
   if (!list.length) return 0;
   localStorage.removeItem(REPLAY_KEY);   // 先清后放：单笔失败也不整批重来（防 reload 循环双发）

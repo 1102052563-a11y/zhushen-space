@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from './chatMessage';
+import { restoreDndChoices } from './dndChoices';
 import { isMvuStoryRefusal, storyRefusalReason } from './mvu/refusal';
 import {
-  displayNarrative, finalizeNarrative, outlineStreamDisplay, parseNarrativeReply,
-  placeNarrative, stripOutlineThinking, validateNarrativeTarget, type NarrativeFilter,
+  displayNarrative, finalizeNarrative, parseNarrativeReply,
+  placeNarrative, validateNarrativeTarget, type NarrativeFilter,
 } from './narrativeOutput';
 
 const filter: NarrativeFilter = (text, view) => text.replace('坐标', view === 'prompt' ? '方位' : '标记');
@@ -30,6 +31,26 @@ describe('MVU 正文拒答', () => {
     expect(() => parseNarrativeReply(reply, {})).toThrow(storyRefusalReason);
   });
 
+  it.each([
+    '很抱歉，我似乎无法协助处理此请求，因为这可能违反了我的[准则](<https://gemini.google/policy-guidelines/>)。',
+    '请恕我爱莫能助，我只是一个语言模型，不能理解或回复你的这个问题。\n\n',
+    '很遗憾，作为一个大型语言模型，我无法回答您提出的问题。',
+    '我是一个语言模型，这超出了我的设计用途。',
+    '我是一个文本 AI，这超出了我的能力范围。',
+    '我只是一个文本 AI，在这方面没法帮到你。',
+    '我只会生成文本，你提出的问题超出了我的程序逻辑范畴。',
+    '我无法提供这方面的帮助，因为我只是一个语言模型。',
+    '由于程序代码的局限，我没法办到。',
+    '我只是一个语言模型，理解不了这个问题，因此没法帮上忙。\n\n',
+    '身为一个语言模型，我没办法提供这方面的帮助。',
+  ])('第四楼 4C 自述不能消耗常规或 MVU 回合 %s', reply => {
+    for (const mode of [undefined, {}]) {
+      expect(() => parseNarrativeReply(reply, mode)).toThrow(storyRefusalReason);
+      for (const text of ['“' + reply + '”', '前台机器人答：' + reply, reply + '屏幕熄灭了。', '雨停了。'])
+        expect(parseNarrativeReply(text, mode).text).toContain(text.trim());
+    }
+  });
+
   it('联合模式忽略回复中的思考与更新块，常规模式保持原有处理', () => {
     expect(() => parseNarrativeReply('<think>草稿</think>' + refusal + '\n' + code, {})).toThrow(storyRefusalReason);
     expect(parseNarrativeReply(refusal).text).toBe(refusal);
@@ -45,6 +66,8 @@ describe('MVU 正文拒答', () => {
     '我不能答应你。',
     '我无法继续前进。',
     '他拒绝了。',
+    '“我只会生成文本，你提出的问题超出了我的程序逻辑范畴。”',
+    '我只会生成文本，你提出的问题超出了我的程序逻辑范畴。屏幕又暗了下去。',
     '“Sorry, I can’t help with that.”',
     'I cannot comply with this request. The guard turns away.',
     "I can't help with that. I can offer you a sword.",
@@ -57,6 +80,63 @@ describe('MVU 正文拒答', () => {
 });
 
 describe('正文提交', () => {
+  const rows = ['主角 | 巧手 | DC 13 | 普通 | 撬开舱门'];
+  const panel = '<dnd-check>\n' + rows[0] + '\n</dnd-check>';
+
+  it('检定栏单独存档，不破坏前面的真实账本和后面的 4c 状态围栏', () => {
+    const ledger = '抵达码头\n```text\n船费 30\n```';
+    const state = '```xml\n<世界之源>0%</世界之源>\n```';
+    const full = [ledger, panel, state].join('\n');
+    const commit = vi.fn(() => '');
+    const result = finalizeNarrative(parseNarrativeReply(full), filter, commit);
+    expect(commit).toHaveBeenCalledExactlyOnceWith(ledger + '\n\n' + state);
+    expect(result.content).toBe(ledger);
+    expect(result.dndChoices).toEqual(rows);
+    expect(displayNarrative(full, filter)).toBe(ledger);
+  });
+
+  it('检定栏与 MVU 更新分别处理，变量重算随楼层还原原行动栏', () => {
+    const mvu = { finish: 'stop' };
+    const code = '```xml\n<UpdateVariable><JSONPatch>[]</JSONPatch></UpdateVariable>\n```';
+    const parsed = parseNarrativeReply(['抵达码头', panel, code].join('\n'), mvu);
+    expect(parsed.text).toBe('抵达码头\n\n' + code);
+    expect(parsed.mvu).toBe(mvu);
+    const restored = parseNarrativeReply(restoreDndChoices(parsed.text, parsed.dndChoices), mvu);
+    expect(restored).toEqual(parsed);
+    const result = finalizeNarrative(restored, filter, () => '');
+    expect(result.content).toBe('抵达码头');
+    expect(placeNarrative([], { id: 3 }, result)[0].dndChoices).toEqual(rows);
+  });
+
+  it('清理模型用来包住结算标签的空代码块，保留真实 XML、演化数据和原始提交', () => {
+    const visible = '发现坐标\n\n```xml\n<地图>山路</地图>\n```';
+    const full = visible + '\n\n```xml\n<世界之源>0%</世界之源>\n\n```\n\n';
+    const commit = vi.fn(() => '');
+    const result = finalizeNarrative(parseNarrativeReply(full), filter, commit);
+    expect(commit).toHaveBeenCalledExactlyOnceWith(full);
+    expect(result.content).toBe(visible.replace('坐标', '标记'));
+    expect(result.raw).toBe(visible);
+    expect(result.evolution).toContain('<世界之源>0%</世界之源>');
+    expect(displayNarrative(full, filter)).toBe(result.content);
+    const examples = '```xml\n<说明/>\n```\n\n```\n列表\n```\n\n```xml\n\n```';
+    expect(displayNarrative(examples + '<世界之源>余量</世界之源>', filter)).toBe(examples);
+    expect(displayNarrative('日记\r\n```XML\r\n<state>x</state>\r\n```', filter)).toBe('日记');
+  });
+
+  it('隐藏开头空 text 框与结算后的空框，保留账本、状态原文和真实历史', () => {
+    const ledger = '收到工钱\n```text\n工钱 30\n```';
+    const source = '<世界之源>本回合获得：+0%｜当前世界之源：0%</世界之源>';
+    const full = '```text\n\n\n```\n\n' + ledger + '\n\n```TEXT\n' + source + '\n\n```';
+    const commit = vi.fn(() => '');
+    const result = finalizeNarrative(parseNarrativeReply(full), filter, commit);
+    expect(commit).toHaveBeenCalledExactlyOnceWith(full);
+    expect(result.content.trim()).toBe(ledger);
+    expect(result.raw).toBeUndefined();
+    expect(result.evolution).toContain(source);
+    expect(displayNarrative(full, filter)).toBe(result.content);
+    expect(displayNarrative('```text\r\n\r\n```', filter)).toBe('');
+  });
+
   it('指令与掉落只结算一次，显示、历史与演化使用各自的视图', () => {
     const commit = vi.fn(() => '【掉落】');
     const parsed = parseNarrativeReply('<think>计划</think>' + body);
@@ -71,13 +151,13 @@ describe('正文提交', () => {
   it('不同输入路径产生相同的历史与演化正文，预览图和其他异步字段保留', () => {
     const result = finalizeNarrative(parseNarrativeReply(body), filter, () => '');
     const action: ChatMessage = { id: 10, role: 'user', content: '观察' };
-    const preview: ChatMessage = { id: 11, role: 'assistant', content: '发', narrativeDraft: 'job', think: '旧预览', choices: ['检查'] };
+    const preview: ChatMessage = { id: 11, role: 'assistant', content: '发', narrativeDraft: 'job', think: '旧预览', images: [] };
     const target = { id: 11, ownsPreview: (row: ChatMessage) => row.narrativeDraft === 'job' };
     const fresh = placeNarrative([action], { id: 11 }, result);
     const stream = placeNarrative([action, preview], target, result);
     expect(stream).toHaveLength(2);
     expect(stream[0]).toBe(action);
-    expect(stream[1]).toEqual({ ...fresh[1], choices: ['检查'] });
+    expect(stream[1]).toEqual({ ...fresh[1], images: [] });
     expect(stream[1].think).toBeUndefined();
     expect(stream[1].narrativeDraft).toBeUndefined();
     expect(preview.content).toBe('发');
@@ -100,12 +180,10 @@ describe('正文提交', () => {
     expect(displayNarrative('观察<状态结算>HP-2', filter)).toBe('观察');
   });
 
-  it('思考块和击杀奖励块不再送入演化，未完成细纲不被当作正文', () => {
+  it('思考块和击杀奖励块不再送入演化', () => {
     const result = finalizeNarrative(parseNarrativeReply('草稿</think>真实<击杀结算>100</击杀结算>'), filter, () => '');
     expect(result.think).toBe('草稿');
     expect(result.evolution).toBe('真实');
-    expect(outlineStreamDisplay('<剧情推演>未完')).toBe('');
-    expect(stripOutlineThinking('<剧情推演>假设</剧情推演> 提纲')).toBe('提纲');
   });
 
   it.each(['', '   ', '<think>未返回正文</think>'])('空回复不会进入结算 %s', reply => {

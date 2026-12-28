@@ -118,42 +118,42 @@ html[data-paradise] .dossier-title:not(summary)::after { margin-left:auto; }
 html[data-paradise] .gn-item:is(:hover,:focus-visible) { background:rgb(var(--realm-metal)/.105);box-shadow:inset 2px 0 var(--rs-foil);color:rgb(var(--c-ink)); }
 
 /* 功能窗口含二层弹窗；品级详情、立绘、技能图和画布保留各自的画面。 */
-html[data-paradise] :is([data-sheet],[role=dialog],.nr-frame,.nd-frame,.pref-frame,.sv-panel,.sm-shell,.path-desk,.bp-desk,.vm-shell,.gd-shell):not([data-item-grade],[data-holo-inspector],.realm-creation,.realm-picker) {
+html[data-paradise] :is([data-sheet],[role=dialog],.nr-frame,.nd-frame,.pref-frame,.sv-panel,.sm-shell,.path-desk):not([data-item-grade],[data-holo-inspector],.realm-creation,.realm-picker) {
   border-color:var(--rs-edge);border-radius:var(--realm-radius);
   background:linear-gradient(145deg,rgb(var(--realm-metal)/.045),transparent 47%),
     linear-gradient(110deg,rgb(var(--c-void)/.73),rgb(var(--c-void)/.48)),var(--inlay-tile),rgb(var(--c-void));
   box-shadow:0 24px 88px #0007,inset 0 0 0 1px rgb(var(--realm-metal)/.07);
 }
-html[data-paradise] :is([data-sheet]:not([data-item-grade]),.pref-frame,.nr-frame,.nd-frame,.sv-panel,.sm-shell,.path-desk,.vm-shell,.gd-shell)
-  > :is([data-sheet-head],header,.pc-heading,.nr-header,.nd-header,.sm-head,.bp-head,.sv-top,.pref-mast,.vm-head,.gd-head),
-html[data-paradise] :is(.sv-top,.sm-head,.bp-head,.nr-header,.pref-mast,.atlas-full-head,.nd-hero,.pref-banner,.pc-heading,.gd-head,.vm-head) {
+html[data-paradise] :is([data-sheet]:not([data-item-grade]),.pref-frame,.nr-frame,.nd-frame,.sv-panel,.sm-shell,.path-desk)
+  > :is([data-sheet-head],header,.pc-heading,.nr-header,.nd-header,.sm-head,.bp-head,.sv-top,.pref-mast),
+html[data-paradise] :is(.sv-top,.sm-head,.bp-head,.nr-header,.pref-mast,.atlas-full-head,.nd-hero,.pref-banner,.pc-heading) {
   background:var(--rs-plate);border-color:var(--rs-edge);box-shadow:inset 0 -1px rgb(var(--realm-metal)/.12);
 }
-html[data-paradise] :is([data-sheet]:not([data-item-grade]),.npc-roster,.nd-frame,.pref-frame,.sv-panel,.sm-shell,.pc-surface,.atlas-view,.path-desk,.gd-shell,.vm-shell)
+html[data-paradise] :is([data-sheet]:not([data-item-grade]),.npc-roster,.nd-frame,.pref-frame,.sv-panel,.sm-shell,.pc-surface,.atlas-view,.path-desk)
   :where(h2,h3,[data-sheet-title],.pc-title,.forge-caption,.nd-title,.sm-title,.nr-title,.pref-brand,.path-title) {
   font-family:var(--realm-type);letter-spacing:.06em;
 }
-html[data-paradise] :is([data-sheet]:not([data-item-grade]),.pref-frame,.nd-frame,.sv-panel,.sm-shell,.npc-roster,.bp-desk,.atlas-view,.path-desk,.gd-shell,.vm-shell)
-  :where(div.bg-panel,section.bg-panel,div.bg-panel2,.border.rounded-lg,.border.rounded-xl,.border.rounded-2xl,details.border,.pc-record,.pc-card,.nr-card,.nd-section,.atlas-entry,.sv-card,.sm-card,.bp-tile,.aps-card,.path-node,.forge-stats,.gd-card,.vm-card):not(:where([data-item-grade],[data-item-grade] *,button,[style*="background"],.eq-stage,.realm-creation *)) {
+html[data-paradise] :is([data-sheet]:not([data-item-grade]),.pref-frame,.nd-frame,.sv-panel,.sm-shell,.npc-roster,.atlas-view,.path-desk)
+  :where(div.bg-panel,section.bg-panel,div.bg-panel2,.border.rounded-lg,.border.rounded-xl,.border.rounded-2xl,details.border,.pc-record,.pc-card,.nr-card,.nd-section,.atlas-entry,.sv-card,.sm-card,.bp-tile,.aps-card,.path-node):not(:where([data-item-grade],[data-item-grade] *,button,[style*="background"],.eq-stage,.realm-creation *)) {
   border-radius:var(--realm-radius);border-color:color-mix(in srgb,var(--rs-edge) 45%,rgb(var(--c-edge)));
   background-image:linear-gradient(120deg,rgb(var(--realm-metal)/.05),transparent 60%),var(--inlay-screen),var(--realm-weave);
   background-size:auto,auto,var(--inlay-size,220px) auto;
   background-position:0 0,0 0,right center;
 }
-html[data-paradise] :is(.nr-pages,.nd-tabs,.bp-tabs,.sm-tabs,.pref-nav,.sv-bar,.path-tools,.pc-tabs,.vm-tabs,.gd-tabs,.aps-tabs,.atlas-filter,.forge-search,.path-tabs) {
+html[data-paradise] :is(.nr-pages,.nd-tabs,.bp-tabs,.sm-tabs,.pref-nav,.sv-bar,.path-tools,.pc-tabs,.aps-tabs,.atlas-filter,.forge-search,.path-tabs) {
   background:var(--rs-etch),rgb(var(--c-panel));border-color:var(--rs-edge);
 }
-html[data-paradise] :is([data-sheet]:not([data-item-grade]),.pref-frame,.nd-frame,.sv-panel,.sm-shell,.npc-roster,.atlas-view,.path-desk,.gd-shell,.vm-shell)
+html[data-paradise] :is([data-sheet]:not([data-item-grade]),.pref-frame,.nd-frame,.sv-panel,.sm-shell,.npc-roster,.atlas-view,.path-desk)
   :where(button[role=tab][aria-selected=true],.pc-tabs button[aria-pressed=true],.nr-pages button[aria-pressed=true],.sm-tabs button[aria-pressed=true],.aps-tabs button[aria-pressed=true],.path-tabs button[aria-pressed=true],.nd-tabs button[aria-pressed=true],.pref-nav button[aria-current=page]) {
   color:rgb(var(--c-god));box-shadow:inset 0 -2px currentColor;background-color:rgb(var(--c-god)/.1);
 }
-html[data-paradise] :is(.pc-empty,.forge-empty,.atlas-empty,.bp-empty,.sm-empty,.sv-empty,.nr-empty,.gd-empty,.vm-empty) {
+html[data-paradise] :is(.pc-empty,.forge-empty,.atlas-empty,.bp-empty,.sm-empty,.sv-empty,.nr-empty) {
   background:radial-gradient(ellipse,rgb(var(--c-void)/.94),rgb(var(--c-void)/.91)),var(--realm-insignia) center/auto 85% no-repeat;
 }
 html[data-paradise] :is(.pc-mark,.pc-icon,.atlas-sigil,.forge-emblem,.nr-medallion,.sv-mark,.bp-glyph) {
   border-radius:var(--realm-radius);border-color:var(--rs-edge);color:var(--rs-foil);
 }
-html[data-paradise] :is(.pref-body,.sv-shell,.nd-frame,.nr-frame,.bp-desk,.sm-shell,.path-desk,[data-sheet]:not([data-item-grade]))
+html[data-paradise] :is(.pref-body,.sv-shell,.nd-frame,.nr-frame,.sm-shell,.path-desk,[data-sheet]:not([data-item-grade]))
  :where(textarea,input:not([type=checkbox],[type=radio],[type=range]),select):focus-visible { outline:2px solid var(--rs-bright); outline-offset:1px; }
 @media (prefers-reduced-motion:no-preference) {
   html[data-paradise] .game-pages::after { animation:var(--rs-pulse); }

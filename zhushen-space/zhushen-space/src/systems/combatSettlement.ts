@@ -81,7 +81,10 @@ function writeReport(state: BattleState, victor: Side | null, ctx: CombatSettlem
   let owned = useComposer.getState();
   let text = buildCombatResultFallback(state, victor);
   let note = '';
-  const settledNote = '（系统：本场战斗的 HP/EP 已结算并写入面板，续写正文请从当前面板状态出发，不要重复结算战斗伤害或再加减 HP/EP。）';
+  const arena = state.context?.arena;
+  const saved = ctx.combatSettledRef.current;
+  const exit = arena ? `${state.context.location}排名挑战已结束，双方存活。主角离场 HP ${saved?.hp.B1}，EP ${saved?.ep.B1}。` : '';
+  const settledNote = `（系统：${exit}本场战斗的 HP/EP 已结算并写入面板，不要重复扣除战斗伤害或消耗。如果玩家另行要求战后治疗，才单独结算实际治疗及费用。若恢复数值，请在“状态与收益”写明主角战后恢复的 HP、EP 点数和前后值，并按本轮变量规则同步。仅包扎时说明未回血。）`;
   function update() {
     if (!live() || turn !== ctx.currentTurn() || useComposer.getState() !== owned) return;
     owned.setValue([original.trim() ? original : '', text + '\n' + settledNote, note].filter(Boolean).join('\n\n'));

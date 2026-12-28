@@ -10,6 +10,7 @@ import { dmAccept, dmHaggle, dmPropose } from './socialDeals';
 import { dmReply, groupChatReply, eavesdropNpcs, runInlineCommPhase } from './socialMessages';
 import { dmGenArchive, addFriendByInfo, addFriendFromChannel, inviteToParty, joinPartyFromPost } from './socialContacts';
 import { threadRequest } from './socialRequest';
+import { bindPreparedParty } from './partyRoster';
 
 export { getChannelApi, postBattleReportToChannel } from './socialChannel';
 export { stripDeadWords } from './socialContacts';
@@ -30,6 +31,7 @@ export function createSocialActions(ctx: SocialContext) {
   /* 临时队伍生命周期：世界切换/回归时，解散非当前世界的临时队友（离队+离场归档）；有冒险团则弹"转正" */
   function reconcilePartyLifecycle() {
     const world = useMisc.getState().worldName || '';
+    bindPreparedParty(world);
     const disbanded = useNpc.getState().disbandPartyForWorld(world);
     if (disbanded.length) {
       const team = useTeam.getState();

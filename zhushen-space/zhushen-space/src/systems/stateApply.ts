@@ -10,6 +10,8 @@ import { applyOutfitCommand } from './outfit';   // 👗衣柜换装指令 outfi
 import { useResource } from '../store/resourceStore';
 import { powerProtectedResource } from './powerSystem';
 import { useMisc } from '../store/miscStore';   // 当地货币（世界级·世界限定·离世归零）
+import { transferCurrencyType } from './transferCurrency';
+import { playerCurrencyDirection } from './stateParser';
 import { effectiveResource } from './derivedStats';
 import { npcCombatStats } from './combatStats';
 import { parseStateNumber, parseAllStateUpdates, parseAllItemCommands, applyItemCommands, stripPreviewRewardCurrency, isEquippable, setNpcOwnerResolver, extractStateBlocks, type StateUpdate, type ItemCommand, type ItemEditResult, type LedgerCtx } from './stateParser';
@@ -180,6 +182,8 @@ export interface StateResult {
 
 export interface StateApplyOptions {
   allowSpecial?: boolean;
+  onLocalCurrency?: (delta: number) => void;
+  onInsufficientCurrency?: (currency: string) => void;
   skipStateCurrency?: boolean;
   onStateResult?: (result: StateResult) => void;
   filterStateUpdates?: (updates: StateUpdate[]) => StateUpdate[];
@@ -192,7 +196,7 @@ export interface ApplyAllOptions extends StateApplyOptions {
   onItemResult?: (cmd: ItemCommand, result: ItemEditResult) => void;
 }
 
-function resourceChange(u: StateUpdate) {
+export function resourceChange(u: StateUpdate) {
   const amount = parseStateNumber(u.value);
   if (amount != null) return { amount, op: u.op, full: false };
   const s = String(u.value).trim();
@@ -318,6 +322,7 @@ function applyOneUpdate(u: StateUpdate): Omit<StateResult, 'key'> | void {
     const itemStore = useItems.getState();
     const cur = itemStore.currency[type];
     const next = op === '+=' ? cur + value : op === '-=' ? cur - value : value;
+    if (!Number.isSafeInteger(next) || next < 0) return reject(type + '余额不足或数值越界');
     itemStore.adjustCurrency(type, next - cur, ccRsn, true);   // silent：正文<state>驱动，AI 自知，不生成场外通报
     return;
   }
@@ -327,6 +332,7 @@ function applyOneUpdate(u: StateUpdate): Omit<StateResult, 'key'> | void {
     const itemStore = useItems.getState();
     const cur = itemStore.currency[ck];
     const next = op === '+=' ? cur + value : op === '-=' ? cur - value : value;
+    if (!Number.isSafeInteger(next) || next < 0) return reject(ck + '余额不足或数值越界');
     itemStore.adjustCurrency(ck, next - cur, ccRsn, true);   // silent：正文<state>驱动，不生成场外通报
     return;
   }
@@ -530,6 +536,12 @@ function applySpecialUpdates(raw: string): void {
       } catch (e) { rethrowInStateTransaction(e); }
     }
   }
+}
+
+// 先处理正文中的币名与本地收支，随后同楼物品转账才能识别新币名并核对已到账的金额。
+function applyLocalCurrency(raw: string, opts?: StateApplyOptions) {
+  if (opts?.allowSpecial === false) return;
+  const deltas = new Set<number>();
   // 当地货币以指令块为准；兼容旧预设独占整行的裸指令，不在对白中搜索算式。
   const blocks = extractStateBlocks(raw);
   const source = blocks.length ? blocks.join('\n') : raw;
@@ -544,12 +556,29 @@ function applySpecialUpdates(raw: string): void {
     const key = m[1] + n;
     if (seen.has(key)) continue;
     seen.add(key);
+    const before = useMisc.getState().localCurrency;
+    const target = m[1] === '=' ? n : before + (m[1] === '-=' ? -n : n);
+    if (!Number.isSafeInteger(target) || target < 0) {
+      opts?.onInsufficientCurrency?.('当地货币');
+      continue;
+    }
     if (m[1] === '=') useMisc.getState().setLocalCurrency(n);
     else useMisc.getState().adjustLocalCurrency(m[1] === '-=' ? -n : n);
+    const delta = useMisc.getState().localCurrency - before;
+    if (delta) {
+      deltas.add(delta);
+      opts?.onLocalCurrency?.(delta);
+    }
   }
+  return deltas;
 }
 
 export function applyStateUpdates(raw: string, opts: StateApplyOptions = {}): { applied: number; failed: string[] } {
+  applyLocalCurrency(raw, opts);
+  return applyRemainingState(raw, opts);
+}
+
+function applyRemainingState(raw: string, opts: StateApplyOptions = {}) {
   if (opts.allowSpecial !== false) applySpecialUpdates(raw);
   let updates = parseAllStateUpdates(raw);
   if (!opts.skipStateCurrency) {
@@ -578,9 +607,14 @@ export function applyStateUpdates(raw: string, opts: StateApplyOptions = {}): { 
 }
 
 export function applyAllUpdates(raw: string, ctx?: LedgerCtx, opts?: ApplyAllOptions): { itemResults: ItemEditResult[]; deferredCreates: ReturnType<typeof parseAllItemCommands> } {
+  const local = applyLocalCurrency(raw, opts);
   // ★ 先创建物品（<upstore> createItem），再应用 <state>（含 eq 装备短指令），
   //   否则 eq 会在物品尚未创建时执行而装备失败（物品全堆在储物袋里）。
-  const parsedItemCmds = parseAllItemCommands(raw);
+  const parsed = parseAllItemCommands(raw);
+  const parsedItemCmds = !local?.size ? parsed : parsed.filter(({ type, data }) =>
+    (type !== 'transferCurrency' && type !== 'transferSpiritStones') ||
+    transferCurrencyType(data.type, data.grade) !== '当地货币' ||
+    !local.has(playerCurrencyDirection(data) * Number(data.amount)));
   // 奖励预告守卫：正文只是"🎁奖励预告"时，拦掉与预告金额匹配的货币提前入账（非结算回合）——治"预告≠到账却真加钱"。
   const { cmds, blocked: previewBlocked } = stripPreviewRewardCurrency(raw, parsedItemCmds);
   const itemCmdsAll = opts?.filterItemCommands ? opts.filterItemCommands(cmds) : cmds;
@@ -627,7 +661,7 @@ export function applyAllUpdates(raw: string, ctx?: LedgerCtx, opts?: ApplyAllOpt
       catch (e) { rethrowInStateTransaction(e); console.warn('[Item] 结果记录失败', e); }
     });
   }
-  const stateRes = applyStateUpdates(raw, opts);
+  const stateRes = applyRemainingState(raw, opts);
   // Step 10 状态对账看门狗：每次应用后按不变量核对 货币/物品/NPC 当前态，corruption/漂移当场告警
   //   （幽灵NPC/重复id双计/装备槽冲突/货币漂移）——不是几周后才发现。纯只读，绝不阻断主流程。
   let driftSnap: string[] = [];

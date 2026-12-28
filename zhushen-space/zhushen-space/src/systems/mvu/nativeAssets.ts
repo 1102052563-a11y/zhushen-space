@@ -1,0 +1,268 @@
+import { useCharacters, type Skill } from '../../store/characterStore';
+import { markAccountedRemoval, useItems, type InventoryItem } from '../../store/itemStore';
+import { useMisc } from '../../store/miscStore';
+import type { NpcOwnedItem } from '../../store/npcStore';
+import { itemCommit, itemsToSigMap } from '../ledger/itemCore';
+import { itemEffectWithBonus } from '../loadoutItemDetails';
+import { entries, object, type Row } from './contextRows';
+import { mvuNumericInput } from './limits';
+import { slotAlias } from './rowAliases';
+import { currencyOf, type Coin } from './tradeEvidence';
+import { paymentDirection } from './tradePayment';
+
+// 这里只做面板数据的双向字段转换。保留未投影的图片、演练规则和资源绑定。
+// 不将模型文本传回旧的命令解析器，不调用会合并同名条目或检查锁的入库方法。
+const itemText = {
+  名称: 'name', 类型: 'category', 品级: 'gradeDesc', 效果: 'effect', 外观: 'appearance', 备注: 'notes',
+  获得途径: 'acquisition', 产地: 'origin', 细分类型: 'subType', 攻防: 'combatStat', 耐久: 'durability',
+  需求: 'requirement', 词缀: 'affix', 主动效果: 'activeEffect', 持续时长: 'activeDuration',
+  评分: 'score', 简介: 'intro', 杀敌数: 'killCount', _锻造套装: 'equipSet',
+  宝石部位: 'gemSlot', 宝石属性: 'gemAttr', 宝石套装: 'gemSet',
+} satisfies Record<string, keyof InventoryItem>;
+const itemNumbers = {
+  数量: 'quantity', _强化等级: 'enhanceLevel', _历史最高强化等级: 'maxEnhanceLevel', _词缀结算等级: 'affixLevel',
+  _觉醒阶数: 'awakenLv', _进阶次数: 'ascendLv', _镶嵌孔: 'sockets',
+} satisfies Record<string, keyof InventoryItem>;
+const skillText = {
+  名称: 'name', 类型: 'skillType', 等级: 'level', 品级: 'rarity', 效果: 'effect', 冷却: 'cooldown', 消耗: 'cost',
+  目标: 'target', 伤害: 'damage', 属性加成: 'attrBonus', 描述: 'desc', 层级进度: 'layerProgress', 总层数: 'layers',
+  各层效果: 'layerEffects', 备注: 'note',
+} satisfies Record<string, keyof Skill>;
+
+const str = (v: unknown) => v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+const yes = (v: unknown) => v === true || v === 1 || v === 'true' || v === '1' || v === '是';
+const same = (a: unknown, b: unknown) => Object.is(a, b) || JSON.stringify(a) === JSON.stringify(b);
+const changed = (a: Row, b: Row, k: string) => !same(a[k], b[k]);
+const rows = (v: unknown) => Array.isArray(v) ? v.map(object) : [];
+
+function fields(old: Row, row: Row, source: NpcOwnedItem | Skill, skill: boolean) {
+  const result: Row = {};
+  for (const [key, field] of Object.entries(skill ? skillText : itemText))
+    if (changed(old, row, key)) result[field] = str(row[key]);
+  if (changed(old, row, '标签')) result.tags = Array.isArray(row.标签) ? row.标签.map(str) : row.标签 ? [str(row.标签)] : [];
+  if (changed(old, row, '_加入时间')) result.addedAt = mvuNumericInput(row._加入时间) ?? source.addedAt;
+  if (changed(old, row, '_数值')) result.numeric = row._数值 ? object(row._数值) : undefined;
+  if (changed(old, row, '数值')) {
+    const prev = object(old.数值), next = object(row.数值);
+    const numeric = { ...('numeric' in result ? object(result.numeric) : source.numeric) };
+    for (const key of Object.keys(prev)) if (!Object.hasOwn(next, key)) delete numeric[key];
+    result.numeric = { ...numeric, ...next, ...(skill && { kind: 'skill' }) };
+  }
+  return result;
+}
+
+type Asset = NpcOwnedItem | Skill;
+type Sheet = { row: Row; table: string };
+
+// 主角分背包和装备，人物把两者放在一个背包。已存在的对象只改动有变化的字段，
+// 包括原本未出现在变量表里的存档内容。新增数组的每一项都单独分配编号。
+function mapRows<T extends Asset>(prefix: string, list: T[], before: Row, after: Row, tables: string[],
+  apply: (old: Row, row: Row, source?: T) => T | undefined, reserved: Asset[] = []) {
+  const original = new Map<string, Row>(), current = new Map<string, Sheet>();
+  const additions: Sheet[] = [];
+  for (const table of tables) {
+    if (same(before[table], after[table])) continue;
+    for (const [key, row] of entries(before[table])) original.set(key, row);
+    for (const [key, row] of entries(after[table])) current.set(key, { row, table });
+    for (const row of rows(after[table])) additions.push({ row, table });
+  }
+  if (!original.size && !current.size && !additions.length) return list;
+  const ids = new Set([...list, ...reserved].map(it => it.id));
+  let serial = 0;
+  for (const id of ids) {
+    if (typeof id !== 'string' || !id.startsWith(prefix)) continue;
+    const n = Number(id.slice(prefix.length));
+    if (Number.isSafeInteger(n) && n < 1e15) serial = Math.max(serial, n);
+  }
+  const result: T[] = [];
+  for (const source of list) {
+    const key = source.id;
+    const prev = original.get(key), next = current.get(key);
+    if (!next && prev) continue;
+    current.delete(key);
+    if (!next || same(prev, next.row)) { result.push(source); continue; }
+    const updated = apply(prev ?? {}, next.row, source);
+    if (updated) result.push(updated);
+  }
+  function add({ row, table }: Sheet, key = '') {
+    if (!Object.keys(row).length) return;
+    let id = str(row._编号 ?? row.编号 ?? (key.startsWith(prefix) ? key : ''));
+    if (!id || ids.has(id) || ['constructor', 'prototype', '__proto__'].includes(id)) {
+      do { id = prefix + String(++serial).padStart(2, '0'); } while (ids.has(id));
+    }
+    ids.add(id);
+    const fallback = table.includes('装备') ? { 类型: '其他物品' } : {};
+    const item = apply({}, { 名称: key || id, ...fallback, ...row });
+    if (item) {
+      item.id = id;
+      result.push(item);
+    }
+  }
+  for (const [key, entry] of current) if (!same(original.get(key), entry.row)) add(entry, key);
+  for (const entry of additions) add(entry);
+  return result;
+}
+
+export function nativeSkills(id: string, list: Skill[], before: Row, after: Row): Skill[] {
+  return mapRows('S_' + id + '_', list, before, after, ['技能', '新增技能'], (old, row, source) => {
+    if (yes(row.遗忘) || yes(row.移除)) return;
+    const skill = source ?? { id: '', name: '', level: 'Lv.1', desc: '', effect: '', addedAt: Date.now() };
+    return { ...skill, ...fields(old, row, skill, true) };
+  });
+}
+
+export function nativeInventory(id: string, list: NpcOwnedItem[], before: Row, after: Row): NpcOwnedItem[] {
+  const equipped = new Set<NpcOwnedItem>();
+  const next = mapRows('I_' + id + '_', list, before, after, ['背包', '物品', '装备', '新增物品', '新增装备'], (old, row, source) => {
+    const base = source ?? { id: '', name: '', category: '凡物', gradeDesc: '', effect: '', quantity: 1, equipped: false,
+      tags: [], addedAt: Date.now() };
+    const patch = fields(old, row, base, false);
+    for (const [key, name] of Object.entries(itemNumbers)) {
+      if (changed(old, row, key)) patch[name] = mvuNumericInput(row[key]) ?? (name === 'quantity' ? base.quantity : undefined);
+    }
+    if (patch.quantity === 0 || yes(row.移除)) return;
+    if (changed(old, row, '槽位')) {
+      patch.equipSlot = str(slotAlias(row.槽位)) || undefined;
+      patch.equipped = !!patch.equipSlot;
+    }
+    if (changed(old, row, '已装备')) patch.equipped = yes(row.已装备);
+    if (changed(old, row, '已锁定')) patch.locked = yes(row.已锁定);
+    if (changed(old, row, '条件加成')) patch.condBonus = yes(row.条件加成);
+    if (changed(old, row, '_已收纳')) patch.archived = yes(row._已收纳);
+    if (changed(old, row, '_嵌入宝石')) patch.gems = rows(row._嵌入宝石);
+    if (changed(old, row, '_工艺')) patch.craft = row._工艺 ? object(row._工艺) : undefined;
+    const item = { ...base, ...patch };
+    if (item.equipped && item.equipSlot && patch.equipped) equipped.add(item);
+    if (changed(old, row, '属性加成')) item.effect = itemEffectWithBonus(item.effect, row.属性加成, item.affix, item.combatStat);
+    return item;
+  }, id === 'B1' ? useItems.getState().recentlyDeleted : []);
+  if (next === list) return list;
+  // 旧槽位被明确换装时卸回背包，不能让旧装备仍然提供加成。明确指定的新装备全部保留。
+  const slots = new Set([...equipped].map(item => item.equipSlot));
+  const remaining = new Set(next.map(it => it.id));
+  for (const old of list) if (!remaining.has(old.id)) markAccountedRemoval(old.id);
+  return next.map(it => it.equipped && slots.has(it.equipSlot) && !equipped.has(it)
+    ? { ...it, equipped: false, equipSlot: undefined } : it);
+}
+
+// 交易事件可能没有任何钱包或背包指令。先在独立副本上算出同样的收支和交割，再核对玩家的行动。
+export function previewTradeAssets(before: Row, after: Row, paths: readonly string[]) {
+  if (!rows(after.交易事件).length) return after;
+  const snapshot = { ...after };
+  trades(before, snapshot, paths, (coin, amount) => {
+    const group = coin === '当地货币' ? '世界' : '主角';
+    const data = object(snapshot[group]);
+    snapshot[group] = { ...data, [coin]: (mvuNumericInput(data[coin]) ?? 0) + amount };
+  });
+  return snapshot;
+}
+
+function trades(before: Row, after: Row, paths: readonly string[], previewCash?: (coin: Coin, amount: number) => void) {
+  const events = rows(after.交易事件);
+  if (!events.length) return;
+  const explicit = (path: string) => paths.some(p => p === path || path.startsWith(p + '/'));
+  const cash = new Map<Coin, number>();
+  const stock = new Map<string, { item: Row; change: number }>();
+  const people = new Map<string, Map<string, { item: Row; change: number }>>();
+  const local = str(object(after.世界).当地货币名) || '当地货币';
+  const owned = [...entries(before.背包), ...entries(before.装备)];
+  const added = ['物品', '装备'].flatMap(key => rows(after['新增' + key]).map((it, i) => [key + '/' + i, it] as const));
+
+  for (const event of events) {
+    const type = str(event.类型), other = str(event.对方);
+    const coin = currencyOf(str(event.货币), local);
+    const direction = paymentDirection(type);
+    const sign = type === '出售' || direction === '非实物收入' ? 1 : type === '购买' || direction === '服务支出' ? -1 : 0;
+    if (coin && sign) cash.set(coin, (cash.get(coin) ?? 0) + sign * (mvuNumericInput(event.金额) ?? 0));
+    for (const side of ['交出', '收到']) for (const goods of rows(event[side])) {
+      const key = str(goods.编号 ?? goods.名称);
+      const ref = key.replace(/^\/(?:新增)?/, '');
+      const fresh = added.find(([id, row]) => id === ref || row.名称 === key || row.编号 === key || row._编号 === key);
+      const found = owned.find(([id]) => id === key) ?? owned.find(([, it]) => it.名称 === key);
+      const item = fresh?.[1] ?? found?.[1] ?? goods;
+      const name = str(item.名称);
+      const change = (side === '交出' ? -1 : 1) * (mvuNumericInput(goods.数量) ?? 1);
+      // 新增物品的数量即最终数量。已有物品收到多笔交易时合计，明确写过数量则直接采用该值。
+      if (!fresh && (found || name)) {
+        const id = found?.[0] ?? name;
+        stock.set(id, { item, change: (stock.get(id)?.change ?? 0) + change });
+      }
+      if (name && other && (type === '赠送' || type === '转移')) {
+        const bag = people.get(other) ?? new Map();
+        bag.set(name, { item, change: (bag.get(name)?.change ?? 0) - change });
+        people.set(other, bag);
+      }
+    }
+  }
+
+  for (const [coin, amount] of cash) {
+    const group = coin === '当地货币' ? '世界' : '主角';
+    if (!amount || explicit('/' + group + '/' + coin) || changed(object(before[group]), object(after[group]), coin)) continue;
+    if (previewCash) previewCash(coin, amount);
+    else if (coin === '当地货币') useMisc.setState(s => ({ localCurrency: s.localCurrency + amount }));
+    else {
+      const bag = useItems.getState();
+      bag.setCurrency({ [coin]: bag.currency[coin] + amount });
+    }
+  }
+
+  function move(prev: Row, next: Row, path: string, id: string, item: Row, change: number) {
+    if (!change) return;
+    const table = Object.hasOwn(object(prev.装备), id) ? '装备' : '背包';
+    const old = object(object(prev[table])[id]), row = object(object(next[table])[id]);
+    if (Object.keys(old).length) {
+      if (!Object.keys(row).length || changed(old, row, '数量') || explicit(path + '/' + table + '/' + id + '/数量')) return;
+      next[table] = { ...object(next[table]), [id]: { ...row, 数量: (mvuNumericInput(old.数量) ?? 0) + change } };
+    } else if (change > 0 && !['新增物品', '新增装备'].some(key => rows(next[key]).some(it => it.名称 === item.名称))) {
+      const received = { ...item, _编号: undefined, 编号: undefined, 已装备: false, 槽位: '', 数量: change };
+      next.新增物品 = [...rows(next.新增物品), received];
+    }
+  }
+  for (const [id, { item, change }] of stock) move(before, after, '', id, item, change);
+  // 人物侧交接也合入同一份候选变量，随后由人物映射一次写入。
+  for (const [target, bag] of people) {
+    for (const group of ['在场NPC', '宠物']) {
+      const partner = entries(after[group]).find(([id, actor]) => id === target || actor.姓名 === target);
+      if (!partner) continue;
+      const [owner, next] = partner, prev = object(object(before[group])[owner]);
+      const actor = { ...next };
+      for (const [name, { item, change }] of bag) {
+        const id = entries(prev.背包).find(([, row]) => row.名称 === name)?.[0] ?? name;
+        move(prev, actor, '/' + group + '/' + owner, id, item, change);
+      }
+      after[group] = { ...object(after[group]), [owner]: actor };
+      break;
+    }
+  }
+}
+
+// 数量账本记录实际写入的差额，不参与审核。
+function commitInventory(previous: InventoryItem[], items: InventoryItem[]) {
+  const from = itemsToSigMap(previous), to = itemsToSigMap(items);
+  const changes: Parameters<typeof itemCommit>[0] = [];
+  for (const sig of new Set([...Object.keys(from), ...Object.keys(to)])) {
+    const delta = (to[sig] ?? 0) - (from[sig] ?? 0);
+    if (delta) changes.push({ op: delta > 0 ? 'create' : 'consume', payload: { sig, delta: Math.abs(delta) } });
+  }
+  if (changes.length) itemCommit(changes, { source: 'mvu-native' });
+  useItems.setState({ items });
+}
+
+export function applyNativeAssets(before: Row, after: Row, paths: readonly string[] = []): void {
+  trades(before, after, paths);
+  const bag = useItems.getState();
+  const items = nativeInventory('B1', bag.items, before, after) as InventoryItem[];
+  if (items !== bag.items) {
+    // 回收站和普通模式共享编号序列，避免下一楼把刚用尽的物品编号发给新品。已转交的物品不进回收站。
+    const owned = new Set(items.map(it => it.id));
+    const given = new Set(rows(after.交易事件).flatMap(e => rows(e.交出).map(r => r.编号)));
+    const consumed = bag.items.filter(it => !owned.has(it.id) && !given.has(it.id) && !given.has(it.name));
+    if (consumed.length) bag.binItems(consumed, { kind: 'used', reason: '原生 MVU 移除' });
+    commitInventory(bag.items, items);
+  }
+
+  const { characters } = useCharacters.getState();
+  const hero = characters.B1 ?? { id: 'B1', skills: [], traits: [] };
+  const skills = nativeSkills('B1', hero.skills, before, after);
+  if (skills !== hero.skills) useCharacters.setState({ characters: { ...characters, B1: { ...hero, skills } } });
+}

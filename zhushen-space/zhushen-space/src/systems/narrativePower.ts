@@ -4,7 +4,7 @@ import { powerContext, powerProtectedResource } from './powerSystem';
 
 const text = (value: string, limit: number) => value.replace(/[<>\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, limit);
 
-// 正文、细纲和行动选项共用同一份资源说明。MVU 的正式请求以行动前快照替换这段。
+// 正文的资源说明。MVU 的正式请求以行动前快照替换这段。
 export function narrativePower(commands = false): string {
   const lines: string[] = [];
   const power = powerContext();

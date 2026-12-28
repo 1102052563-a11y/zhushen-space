@@ -4,9 +4,14 @@ import { AtlasEmpty, ContactSearch } from './AtlasViews';
 import { useState } from 'react';
 import { useNpc, type NpcRecord } from '../store/npcStore';
 import { isDmableTag } from '../store/dmStore';
-import { lvFromRealm, tierFxClass } from '../systems/derivedStats';
+import { lvFromRealm } from '../systems/derivedStats';
+import { TierBadge } from './resonance/RankBadge';
 import BioBadge from './BioBadge';
 import { useHoloViewer } from '../store/holoViewerStore';
+import { useMisc } from '../store/miscStore';
+import { useTeam } from '../store/adventureTeamStore';
+import { partyCandidate, registerPartyMember } from '../systems/partyRoster';
+import { isHomeWorld } from '../systems/worldScope';
 
 /* 临时队伍：本世界临时组队的同伴（主角是队长），与「冒险团」不同——世界结束即自动解散。
    - 来源：📡 公共频道·组队帖「＋加入」/「邀请入队」，或剧情中招募
@@ -34,11 +39,11 @@ function PartyCard({ npc, onOpen, onLeave, onKick, onDm }: { npc: NpcRecord; onO
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-1.5">
           <button type="button" className="atlas-person-name" title={npc.name || npc.id} onClick={e => { e.stopPropagation(); onOpen(); }}>{npc.name || npc.id}</button>
-          <span className="text-[9px] font-mono px-1 py-0.5 rounded border border-sky-500/50 text-sky-300/80 bg-sky-900/20 shrink-0" title="临时队友">队</span>
+          <span className="text-[10px] font-mono px-1 py-0.5 rounded border border-sky-500/50 text-sky-300/80 bg-sky-900/20 shrink-0" title="临时队友">{npc.partyNextWorld ? '下趟同行' : '队友'}</span>
           <span className={`text-[10px] font-mono px-1 py-0.5 rounded border shrink-0 ${npc.onScene ? 'border-emerald-600/40 text-emerald-300/70' : 'border-edge text-dim/40'}`}>{npc.onScene ? '在场' : '离场'}</span>
         </div>
         <div className="text-[11px] font-mono text-dim/60 truncate mt-0.5">
-          {tier && <span className={`atlas-person-tier ${tierFxClass(tier)} font-bold`}>{tier}</span>}
+          {tier && <TierBadge tier={tier} />}
           {lv > 0 && <span className="text-dim/50"> Lv.{lv}</span>}
           {role && <span className="text-sky-300/55"> · {role}</span>}
         </div>
@@ -62,10 +67,31 @@ function PartyCard({ npc, onOpen, onLeave, onKick, onDm }: { npc: NpcRecord; onO
   );
 }
 
-export default function PartyPanel({ onClose, onOpenNpc, onDm }: { onClose: () => void; onOpenNpc: (id: string) => void; onDm?: (id: string) => void }) {
+export default function PartyPanel({ onClose, onOpenNpc, onDm, blocked }: { onClose: () => void; onOpenNpc: (id: string) => void; onDm?: (id: string) => void; blocked?: string }) {
   const npcs = useNpc((s) => s.npcs);
   const leaveParty = useNpc((s) => s.leaveParty);
   const hardRemoveNpc = useNpc((s) => s.hardRemoveNpc);
+  const currentWorld = useMisc(s => s.worldName?.trim() || '');
+  const away = useTeam(s => s.dispatchActive?.memberIds);
+  const [adding, setAdding] = useState(false);
+  const [selected, setSelected] = useState('');
+  const [notice, setNotice] = useState('');
+  const options = Object.values(npcs).filter(n => partyCandidate(n, currentWorld, away))
+    .sort((a, b) => Number(!!b.isFriend) - Number(!!a.isFriend) || (b.lastSeenTurn ?? 0) - (a.lastSeenTurn ?? 0));
+  const candidate = options.find(n => n.id === selected);
+
+  function confirmParty() {
+    if (!candidate || blocked) return;
+    if (!registerPartyMember(candidate.id, currentWorld, candidate.name)) {
+      setNotice('人物状态已变化，请重新选择。');
+      setSelected('');
+      return;
+    }
+    setQuery('');
+    setSelected('');
+    setAdding(false);
+    setNotice(candidate.name + ' 已登记。' + (isHomeWorld(currentWorld) ? '下次进入任务世界时同行。' : '本次任务结束后解散。'));
+  }
 
   const list = Object.values(npcs)
     .filter((r) => r.partyMember && !r.isDead)
@@ -79,7 +105,7 @@ export default function PartyPanel({ onClose, onOpenNpc, onDm }: { onClose: () =
 
   return (
     <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div data-sheet="Party" className="atlas-view atlas-party w-full max-w-3xl h-[82dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+      <div data-sheet="Party" data-escape-layer="" role="dialog" aria-label="临时队伍" aria-modal="true" className="atlas-view atlas-party w-full max-w-3xl h-[82dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
         <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
           <PanelMark id="party" />
           <div className="flex-1 min-w-0">
@@ -89,22 +115,42 @@ export default function PartyPanel({ onClose, onOpenNpc, onDm }: { onClose: () =
           <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
-        <div className="shrink-0 px-5 py-2 border-b border-edge bg-panel/50 text-[11px] font-mono text-dim/45 leading-relaxed">
-          返回乐园时队伍会解散，队友档案仍会保留。有冒险团时可选择将队友转正。
+        <div className="shrink-0 max-h-[52%] overflow-auto px-5 py-3 border-b border-edge bg-panel/50 text-xs text-dim leading-relaxed">
+          <div className="flex items-center flex-wrap gap-2">
+            <button type="button" className="px-3 py-2 rounded border border-god/50 text-god hover:bg-god/10 disabled:opacity-50"
+              disabled={!!blocked && !adding} aria-expanded={adding}
+              onClick={() => { setAdding(!adding); setSelected(''); setNotice(''); }}>
+              {adding ? '取消登记' : '登记剧情队友'}
+            </button>
+            <span>{blocked || '回到乐园后解散，保留人物档案。有冒险团可申请转正。'}</span>
+          </div>
+          {adding && <div className="space-y-2 mt-3">
+            <p>只登记已经在剧情中同意组队的人。{isHomeWorld(currentWorld) ? '下次进入任务世界时同行。' : '仅在当前世界组队。'}登记会影响随队和同伴结算，不代签契约、不扣费。</p>
+            {options.length ? <div className="flex flex-wrap gap-2 items-center">
+              <select aria-label="选择已同意组队的人" value={selected} onChange={e => setSelected(e.target.value)}
+                className="min-w-0 flex-1 basis-52 max-w-full rounded border border-edge bg-void text-slate-100 text-sm px-2 py-2">
+                <option value="">选择在场人物</option>
+                {options.map(n => <option key={n.id} value={n.id}>{n.name} · {n.id}{n.isFriend ? ' · 好友' : ''}{n.profession ? ' · ' + n.profession : ''}</option>)}
+              </select>
+              <button type="button" onClick={confirmParty} disabled={!candidate || !!blocked}
+                className="px-3 py-2 border border-emerald-500/50 text-emerald-300 rounded disabled:opacity-40 hover:enabled:bg-emerald-600/10">已同意，确认入队</button>
+            </div> : <p>当前没有可登记的在场人物。请先在剧情中会合，或通过频道邀请。</p>}
+          </div>}
+          {notice && <p className="mt-2 text-sky-300" role="status">{notice}</p>}
         </div>
 
         {(list.length > 3 || query) && <ContactSearch query={query} onChange={setQuery} onScene={list.filter(r => r.onScene).length} count={list.length} />}
         <div className="atlas-contacts flex-1 overflow-y-auto">
           {list.length === 0 ? (
-            <AtlasEmpty id="party" title="还没有临时队友">在频道的组队帖中加入队伍，或邀请契约者同行。</AtlasEmpty>
+            <AtlasEmpty id="party" title="还没有临时队友">已在剧情中组队可直接登记，也可从频道的组队帖邀请同行。</AtlasEmpty>
           ) : shown.length === 0 ? (
             <AtlasEmpty id="party" title="没有找到匹配的角色" action={<button onClick={() => setQuery('')}>清除搜索</button>} />
           ) : (
             shown.map((r) => (
               <PartyCard key={r.id} npc={r}
                 onOpen={() => onOpenNpc(r.id)}
-                onLeave={() => leaveParty(r.id)}
-                onKick={() => hardRemoveNpc(r.id)}
+                onLeave={() => { leaveParty(r.id); setNotice(r.name + ' 已离队，档案已保留。'); }}
+                onKick={() => { hardRemoveNpc(r.id); setNotice(''); }}
                 onDm={onDm && isDmableTag(r.npcTag) ? () => onDm(r.id) : undefined} />
             ))
           )}

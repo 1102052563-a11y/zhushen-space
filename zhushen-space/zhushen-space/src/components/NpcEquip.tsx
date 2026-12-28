@@ -1,6 +1,6 @@
 import { EffectLine } from './itemEffects/ItemDossier';
 import { ItemField, ItemSeal, ItemStats, ItemSurface } from './itemEffects/ItemSurface';
-import { ItemShowcase } from './itemEffects/ItemShowcase';
+import { ItemForgeLabel, ItemShowcase } from './itemEffects/ItemShowcase';
 import { useState } from 'react';
 import { useNpc, type NpcRecord, type NpcOwnedItem } from '../store/npcStore';
 import { ITEM_GRADES, equipmentGradeNumber, gradeNameClass, splitAffixEntries, isResourcePseudoItem, asText } from '../store/itemStore';
@@ -9,6 +9,7 @@ import { useSettings } from '../store/settingsStore';
 import { releaseRetiredSlots, SLOT_DEFS, type SlotDef } from '../systems/equipSlots';
 import { CAT_CFG } from './ItemVisuals';
 import { ItemIcon } from './itemEffects/ItemIcon';
+import { ForgeMark } from './resonance/ForgeMark';
 
 /* AI 的槽位名 → 规范槽位 key */
 function normalizeSlot(raw: string, category: string): string | null {
@@ -64,9 +65,10 @@ function EquipDetail({ npcId, item, onClose, readOnly }: { readOnly: boolean; np
           <ItemSeal category={item.category}/>
           <div className="flex-1 min-w-0">
             <div data-sheet-title="" className="truncate">{item.name}</div>
-            <div className="item-meta">
+            <div className="item-meta items-center">
               <span>{item.category}</span>
               {slotName && <span>{slotName}</span>}
+              <ItemForgeLabel item={item}/>
               {item.locked && <span>🔒 锁定</span>}
             </div>
           </div>
@@ -151,6 +153,7 @@ function SlotPicker({ npcId, slot, bag, onClose }: { npcId: string; slot: SlotDe
                   <div className={`text-sm font-semibold truncate ${gradeNameClass(it.gradeDesc)}`}>{it.name}</div>
                   <div className="text-[12px] text-dim/50 truncate">{it.category}{it.gradeDesc ? ` · ${it.gradeDesc}` : ''}</div>
                 </div>
+                <ForgeMark item={it} compact/>
                 <span className="text-[12px] font-mono text-god/50 border border-god/30 px-2 py-1 rounded">装备</span>
               </button>
             ))}
@@ -217,6 +220,7 @@ export default function NpcEquip({ npc, readOnly = false }: { npc: NpcRecord; re
                 <button key={it.id} onClick={() => setDetail(it)} className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-sm ${cfg.cls}`}>
                   <ItemIcon item={it} size={26}/>
                   <span className={`font-semibold ${gradeNameClass(it.gradeDesc)}`}>{it.name}</span>
+                  <ForgeMark item={it} compact/>
                   {it.locked && <span className="text-blue-400 text-[12px]">🔒</span>}
                   {it.equipSlot && <span className="text-dim/50 font-mono text-[12px]">{SLOT_DEFS.find(s => s.key === it.equipSlot)?.label}</span>}
                 </button>

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettings } from '../store/settingsStore';
+import { useTeam } from '../store/adventureTeamStore';
+import { useTurnChanges } from '../store/turnChangesStore';
 import { bumpEvoEpoch } from './evoGuard';
 import { replaceProgress } from './backgroundTasks';
 import * as settlement from './narrativeSettlement';
@@ -16,6 +18,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+  useTeam.setState(useTeam.getInitialState(), true);
+  useTurnChanges.setState(useTurnChanges.getInitialState(), true);
   useSettings.setState(settings, true);
   localStorage.clear();
   vi.useRealTimers();
@@ -52,6 +56,35 @@ function setup() {
 }
 
 describe('正文交付后的回合调度', () => {
+  it.each([true, false])('从行动前恢复时，先结算派遣，再本地重放一次冒险团增量，重 Roll %s', async reroll => {
+    const c = setup();
+    useTeam.setState({ established: true, name: '青鸟', teamExp: 0, teamUseSharedApi: false,
+      settings: { ...useTeam.getState().settings, enabled: true } });
+    c.book.mvu = { reroll };
+    c.book.replayTeam = true;
+    c.book.teamReply = '<state>team.exp += 5</state>';
+    c.prepare.mockImplementationOnce(() => {
+      useTeam.getState().addExp(7);
+      return { bag: { npc: [], player: [] }, report: undefined, baseline: undefined };
+    });
+    c.finish.mockImplementationOnce(() => { expect(useTeam.getState().teamExp).toBe(12); });
+    await Promise.all([c.start(), c.start()]);
+    expect(c.runners.team).not.toHaveBeenCalled();
+    expect(useTurnChanges.getState().records.find(r => r.source === 'team')?.reason).toContain('已沿用原楼');
+    expect(useTeam.getState().teamExp).toBe(12);
+    expect(c.complete).toHaveBeenCalledOnce();
+  });
+
+  it('旧快照无冒险团指令时，即便独立演化已开启也不重新发起请求', async () => {
+    const c = setup();
+    useTeam.setState({ teamUseSharedApi: false, settings: { ...useTeam.getState().settings, enabled: true } });
+    c.book.mvu = {};
+    c.book.replayTeam = true;
+    await c.start();
+    expect(c.runners.team).not.toHaveBeenCalled();
+    expect(useTurnChanges.getState().records.find(r => r.source === 'team')?.reason).toContain('原楼没有');
+  });
+
   it('单独重算 MVU 只做本地结算、剧情登记与保存，延迟任务和派遣战报也不再请求模型', async () => {
     const c = setup();
     const report = vi.spyOn(dispatch, 'generateDispatchReport').mockResolvedValue(undefined);

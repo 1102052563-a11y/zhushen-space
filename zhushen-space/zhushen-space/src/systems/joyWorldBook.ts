@@ -45,7 +45,7 @@ function cleanQuickTitle(comment: string): string {
 
 /** 取某世界书里可作为快捷插入的条目标题列表（去重、保序、去配置注解）。*/
 export function quickInsertTitles(book: WorldBook | undefined): string[] {
-  if (!book) return [];
+  if (!book?.enabled) return [];
   const seen = new Set<string>();
   const out: string[] = [];
   for (const e of book.entries) {
@@ -60,5 +60,5 @@ export function quickInsertTitles(book: WorldBook | undefined): string[] {
 /** 在世界书列表里按名字找「姿势」「BDSM」两本（用于包间快捷按钮）。*/
 export function findJoyBook(books: WorldBook[], kind: 'pose' | 'bdsm'): WorldBook | undefined {
   const re = kind === 'pose' ? /姿势|体位/i : /BDSM|调教|束缚|捆绑/i;
-  return (books ?? []).find((b) => re.test(b.name));
+  return (books ?? []).find((b) => b.enabled && re.test(b.name));
 }

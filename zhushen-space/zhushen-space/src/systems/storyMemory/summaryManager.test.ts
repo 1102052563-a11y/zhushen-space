@@ -149,6 +149,20 @@ describe('双层剧情总结', () => {
 });
 
 describe('伏笔', () => {
+  it('关掉自动跟踪后只更新小总结，忽略模型仍然给出的伏笔变更', () => {
+    const cfg = { ...short, trackThreads: false };
+    const initial = add(emptyStory(), 1, 2);
+    const first = applySummary(initial, nextSmall(initial, short)!, reply('初遇', [{ text: '相约', status: 'open' }]));
+    const next = add(first, 3, 4);
+    const plan = nextSmall(next, cfg)!;
+    expect(plan.threads).toEqual([]);
+    expect(summaryPrompt(plan, cfg).system).toContain('本次不改动伏笔状态');
+    const result = applySummary(next, plan, reply('再次相遇', [{ id:'F0001', status:'done' }, { text:'另一个约定', status:'open' }]));
+    expect(result.small.at(-1)?.text).toBe('再次相遇');
+    expect(result.threads).toEqual(first.threads);
+    expect(result.nextThread).toBe(first.nextThread);
+    expect(result.small.at(-1)?.threadIds).toEqual([]);
+  });
   const create = () => {
     const m = add(emptyStory(), 1, 2);
     return applySummary(m, nextSmall(m,short)!, reply('承诺', [

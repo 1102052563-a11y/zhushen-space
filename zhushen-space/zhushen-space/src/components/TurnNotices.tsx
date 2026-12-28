@@ -16,15 +16,17 @@ export function GameNotice({ text, dismiss, viewRoute }: { text: string; dismiss
 type UnfinishedProps = {
   record: NonNullable<TurnActivity['unfinished']>;
   undo?: () => void;
+  retry?: () => void;
   retryOpening(): void;
   keep(): void;
 };
 
-export function InterruptedTurnNotice({ record, undo, retryOpening, keep }: UnfinishedProps) {
+export function InterruptedTurnNotice({ record, undo, retry, retryOpening, keep }: UnfinishedProps) {
   const generating = record.phase === 'generation';
   return (
     <div role="alert" className="shrink-0 flex flex-wrap items-center gap-2 px-4 py-2 text-xs text-amber-200 bg-panel">
       <span>第 {record.turn} 回合{generating ? '正文未生成完，尚未结算。' : '结算中断，请核对进度。'}</span>
+      {generating && retry && <button type="button" className="rounded border border-god/50 bg-god/10 px-3 py-2 font-medium text-god" onClick={retry}>用原行动重试正文</button>}
       {!undo && record.turn === 1 && generating &&
         <button type="button" className="px-2 py-1 underline" onClick={retryOpening}>重试开局</button>}
       {undo && <button type="button" className="px-2 py-1 underline" onClick={undo}>撤销本次行动</button>}

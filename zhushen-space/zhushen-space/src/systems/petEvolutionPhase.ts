@@ -93,7 +93,7 @@ export function createPetEvolution(ctx: PetPhaseContext) {
       if (!petIds.size) return false;
       const inScope = (id: string) => petIds.has(id);
       const { total, profiles, skills, shorts } = settleNpcReply({
-        kind: 'pet', turn: guard.turn, reply, inScope,
+        kind: 'pet', turn: guard.turn, reply, inScope, observed: Object.fromEntries(petRecs.map(n => [n.id, n])),
         growth: buildGrowthGuardCtx(reply, narrative), shortCommands: applyNpcShortCommands,
         refresh: () => { autoGenMissingAttrs(inScope); ensureNpcLuck(inScope); ensureNpcVitalsCap(inScope); },
       });
@@ -128,7 +128,7 @@ export function createPetEvolution(ctx: PetPhaseContext) {
       console.log(`[宠物] 回合 ${currentTurn()} 不触发（每 ${freq} 回合一次）`);
       return;
     }
-    await runPetEvolutionPhaseCore(narrative, undefined, force ? undefined : schedule);
+    return runPetEvolutionPhaseCore(narrative, undefined, force ? undefined : schedule);
   }
   return { runPetEvolutionPhase, runPetEvolutionPhaseCore };
 }

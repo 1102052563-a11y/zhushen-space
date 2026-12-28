@@ -5,7 +5,7 @@ import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
 import { getAllImg, putImg, delImg } from '../systems/imageDb';
 import {
-  DEFAULT_BOSSES, DEFAULT_TABLES,
+  DEFAULT_BOSSES, DEFAULT_TABLES, normalizePity,
   type BossDef, type EnhanceTables, type EnhanceOutcome, type EnhanceResult,
 } from '../systems/enhanceEngine';
 
@@ -35,7 +35,7 @@ export interface EnhanceSession {
   amuletUsed: number;
   lastOutcome?: EnhanceOutcome;
   destroyed: boolean;
-  log: { outcome: EnhanceOutcome; level: number; ts: number }[];
+  log: { outcome: EnhanceOutcome; level: number; ts: number; rate: number; cost: number }[];
 }
 
 export interface EnhanceSettings {
@@ -147,28 +147,28 @@ export const useEnhance = create<EnhanceState>()(
       resetTables: () => set((s) => ({ settings: { ...s.settings, tables: { ...DEFAULT_TABLES } } })),
       resetBosses: () => set((s) => ({ settings: { ...s.settings, bosses: DEFAULT_BOSSES.map((b) => ({ ...b })), selectedBossId: DEFAULT_BOSSES[0].id } })),
 
-      setPity: (n) => set({ pity: Math.max(0, n) }),
+      setPity: (n) => set({ pity: normalizePity(n) }),
 
       startSession: (itemId, itemName, startLevel, startMax) => set({ session: newSession(itemId, itemName, startLevel, startMax) }),
 
       applyAttempt: (r, cost, usedProtect, usedAmulet) =>
         set((s) => {
           const sess = s.session;
-          if (!sess) return { pity: r.pityAfter };
+          if (!sess || sess.destroyed || sess.curLevel !== r.fromLevel) throw Error('强化会话已变化，请重新选择装备。');
           const next: EnhanceSession = {
             ...sess,
             spent: sess.spent + cost,
             lastOutcome: r.outcome,
             protectUsed: sess.protectUsed + (usedProtect ? 1 : 0),
             amuletUsed: sess.amuletUsed + (usedAmulet ? 1 : 0),
-            log: [{ outcome: r.outcome, level: r.toLevel, ts: Date.now() }, ...sess.log].slice(0, 40),
+            log: [{ outcome: r.outcome, level: r.toLevel, ts: Date.now(), rate: r.rate, cost }, ...sess.log].slice(0, 40),
           };
           if (r.outcome === 'success' || r.outcome === 'crit' || r.outcome === 'guaranteed') { next.success += 1; next.curLevel = r.toLevel; }
           else if (r.outcome === 'downgrade') { next.downgrade += 1; next.curLevel = r.toLevel; }
           else if (r.outcome === 'reset') { next.reset += 1; next.curLevel = 0; }
           else if (r.outcome === 'destroy') { next.destroy += 1; next.destroyed = true; next.curLevel = -1; }
           else { next.fail += 1; }
-          return { session: next, pity: r.pityAfter };
+          return { session: next, pity: normalizePity(r.pityAfter) };
         }),
 
       endSession: () => set({ session: null }),
@@ -229,7 +229,7 @@ export const useEnhance = create<EnhanceState>()(
               ? { ...DEFAULT_TABLES, ...persisted.settings.tables }
               : { ...DEFAULT_TABLES },   // 版本变更/旧存档无 version → 强制刷新成新率表（base+floor）
           },
-          pity: typeof persisted?.pity === 'number' ? persisted.pity : 0,
+          pity: normalizePity(persisted?.pity),
           session: null,
           enhanceApi: { ...current.enhanceApi, ...(persisted?.enhanceApi ?? {}) },
           enhanceUseSharedApi: persisted?.enhanceUseSharedApi ?? current.enhanceUseSharedApi,

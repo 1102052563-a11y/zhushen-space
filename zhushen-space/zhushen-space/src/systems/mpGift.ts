@@ -1,6 +1,7 @@
 import { useItems } from '../store/itemStore';
 import { mpClient } from './mpClient';
 import { recordMpReward } from './mpPendingRewards';
+import { isLoanItem } from './mpExchangeGuard';
 
 // 联机·赠予物品 + 分享(技能/天赋/物品)到房间聊天，都走通用 relay。
 // 赠予=托管转移：赠出即从自己背包扣下托管，对方接受→进其背包；拒收/90s无响应→退回自己（不丢不复制）。
@@ -19,7 +20,7 @@ function stripShare(data: any) {
 const pending = new Map<string, { items: any[]; timer: any }>();
 
 export function giveItems(toPlayerId: string, items: any[]) {
-  if (!toPlayerId || !items?.length) return;
+  if (!toPlayerId || !items?.length || items.some(isLoanItem)) return;
   const giftId = 'g_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   const stripped = items.map(stripItem);
   for (const it of items) { try { useItems.getState().removeItem(it.id); } catch {} }   // 托管扣下

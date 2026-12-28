@@ -6,6 +6,7 @@ import {
 } from '../systems/chatTimeline';
 import { followTrimmedAppend, pruneTimelineSizes } from './timelineWindow';
 import { useTimelineViewport } from './useTimelineViewport';
+import { TimelineHit, type TextHit } from './TimelineHit';
 
 export interface ChatNavigation {
   jumpToMessage(id: number): boolean;
@@ -34,6 +35,7 @@ export default function ChatTimeline<T extends TimelineMessage>({ messages, tail
   const [destination, setDestination] = useState<{ id: number | null }>();
   const [highlight, setHighlight] = useState<number | null>(null);
   const [term, setTerm] = useState('');
+  const [hit, setHit] = useState<TextHit>();
   const [miss, setMiss] = useState(false);
   const found = useRef<number | null>(null);
   const searchCache = useRef<FloorSearchCache>({});
@@ -73,6 +75,7 @@ export default function ChatTimeline<T extends TimelineMessage>({ messages, tail
 
   const go = useCallback((id: number) => {
     if (floorIndex(ids, id) < 0) return false;
+    setHit(undefined);
     setBrowsing(true);
     setMiss(false);
     setDestination({ id });
@@ -88,6 +91,7 @@ export default function ChatTimeline<T extends TimelineMessage>({ messages, tail
       setBrowsing(false);
       setHighlight(null);
       setTerm('');
+      setHit(undefined);
       setMiss(false);
       found.current = null;
       searchCache.current = {};
@@ -123,6 +127,7 @@ export default function ChatTimeline<T extends TimelineMessage>({ messages, tail
 
   function latest() {
     setBrowsing(false);
+    setHit(undefined);
     setTerm('');
     setMiss(false);
     found.current = null;
@@ -132,9 +137,11 @@ export default function ChatTimeline<T extends TimelineMessage>({ messages, tail
   function search(direction: 1 | -1) {
     const from = found.current === null ? -1 : floorIndex(ids, found.current);
     const index = findFloor(rows, term, from, direction, searchCache.current);
-    if (index < 0) { setMiss(true); return; }
+    if (index < 0) { setHit(undefined); setMiss(true); return; }
     found.current = ids[index];
     go(ids[index]);
+    const query = term.trim();
+    if (!/^#?\d+$/.test(query)) setHit({ floor: index + 1, term: query, content: rows[index].content });
   }
 
   const items = list.getVirtualItems();
@@ -153,7 +160,7 @@ export default function ChatTimeline<T extends TimelineMessage>({ messages, tail
           ? <button type="button" className={button + ' text-god'} title="仅展开显示，保持模型上下文限制" onClick={() => go(ids[start - 1])}>查看历史<span className="max-sm:hidden"> · {start} 楼</span></button>
           : <span className="shrink-0 tabular-nums text-dim" title="当前首个可见楼层 / 对话总楼层">{current} / {count} 楼</span>}
         <input type="search" aria-label="搜索正文或跳到楼层" placeholder="搜索正文或楼层号" value={term}
-          onChange={e => { setTerm(e.target.value); setMiss(false); found.current = null; searchCache.current = {}; }}
+          onChange={e => { setTerm(e.target.value); setHit(undefined); setMiss(false); found.current = null; searchCache.current = {}; }}
           onKeyDown={e => {
             e.stopPropagation();
             if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
@@ -167,6 +174,7 @@ export default function ChatTimeline<T extends TimelineMessage>({ messages, tail
         <button type="button" className={button} onClick={latest} title="回到最新消息并恢复显示范围">最新 ↓</button>
       </div>}
       {miss && <div role="status" className="text-xs py-1 px-3 text-amber-300 bg-panel">找不到匹配的正文或楼层。当前共 {count} 楼。</div>}
+      <TimelineHit hit={hit} viewport={viewport} />
       <div id="chat" ref={viewport} className="flex-1 min-h-0 overflow-y-auto px-6 max-lg:px-3 border-x border-edge"
         style={{ overflowAnchor: 'none', scrollBehavior: 'auto' }}>
         {!count ? <div className="h-full py-4 space-y-4">{children}</div> : (

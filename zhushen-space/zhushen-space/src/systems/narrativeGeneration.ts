@@ -8,14 +8,21 @@ import { captureBackground } from './backgroundTasks';
 import { flushChatWrites } from './chatDb';
 import type { ChatMessage } from './chatMessage';
 import { narrativeCheckpoints, validateNarrative, isNarrativeDraft, narrativeDraft, type NarrativeClaim } from './narrativeCheckpoint';
-import { displayNarrative, parseNarrativeReply, stripOutlineThinking, type NarrativeFilter, type NarrativeTarget } from './narrativeOutput';
+import { displayNarrative, parseNarrativeReply, type NarrativeFilter, type NarrativeTarget } from './narrativeOutput';
 import { checkNarrativeSignal, readNarrativeReply, sendNarrativeRequest, type NarrativeMessage } from './narrativeRequest';
 import { updatePreview } from './narrativeStream';
+import { readingChoices } from './readingChoices';
+import { dndStreamText } from './dndChoices';
 import type { NarrativeTimer } from './narrativeTiming';
-import { splitThinkStream } from './stateApply';
+import { splitThinkStream, stripLeakedThinking } from './stateApply';
 import { markStreamPreview } from './streamPreview';
 import { stripMvuUpdates } from './mvu/protocol';
 import { findMvuPrompt, isSeparateMvuPrompt, type MvuSource } from './mvu/narrative';
+import { lengthLimit, blockedOutput } from './completionStatus';
+import { isSettlementCard } from './settlementCard';
+import { setSettlementWhitelist } from './settlementSelection';
+import { requestsSettlement } from './settlementIntent';
+import { repairMvuTurn } from './mvu/automaticRepair';
 import { requestMvuUpdate, type MvuRequest } from './mvu/request';
 
 export interface NarrativeRequest {
@@ -27,13 +34,13 @@ export interface NarrativeRequest {
   outMessages: NarrativeMessage[];
   useStream: boolean;
   prefilledOpenThink: boolean;
-  isOutline: boolean;
   narrateOnly: boolean;
   mvu?: boolean;
   mvuUpdate?: MvuRequest;
   mvuWorld?: string;
   mvuOriginal?: MvuSource;
-  onDelta?: (text: string) => void;
+  mvuInput?: string;
+  mvuGrants?: readonly string[];
   narrLogId: number;
   onInput?(messages: { role: string; content: string }[]): void;
   checkpoint?: NarrativeClaim;
@@ -61,9 +68,11 @@ interface NarrativeSession {
 
 /** 首次生成和中断重试共用同一条处理路径。预览不结算，正式成稿只提交一次。 */
 export async function runNarrativeGeneration(request: NarrativeRequest, session: NarrativeSession) {
-  const { ac, apiChain, preset, outMessages, useStream, prefilledOpenThink, isOutline, narrateOnly,
-    onDelta, narrLogId, checkpoint, timing } = request;
-  const { setMessages, setCanPauseNarrative, setNarrativePhase, setRawResponse, stopAutoAdvance } = session;
+  const { ac, apiChain, preset, outMessages, useStream, prefilledOpenThink, narrateOnly,
+    narrLogId, checkpoint, timing } = request;
+  const { setMessages, setCanPauseNarrative, setRawResponse, stopAutoAdvance } = session;
+  let phase = '';
+  const setNarrativePhase = (value: string) => { phase = value; session.setNarrativePhase(value); };
   const task = isDesktop() ? beginModelTask('narrative', checkpoint ? session.pause : undefined) : undefined;
   let outcome: 'completed' | 'cancelled' | 'failed' | 'paused' = 'completed';
   const current = request.current ?? (() => true);
@@ -108,11 +117,17 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     setNarrativePhase('正在生成正文…');
   };
   const details = {
-    label: isOutline ? '细纲生成' : narrateOnly ? '分支正文' : '正文生成',
+    label: narrateOnly ? '分支正文' : '正文生成',
     model: '', status: 0, reply: '', secrets: apiChain.flatMap(ep => String(ep.apiKey || '').split(/[\n,]/)).map(k=>k.trim()),
   };
   const started = Date.now();
   let traceId: number | undefined;
+  let finish: string | undefined;
+  let openThink = prefilledOpenThink;
+  let readingStream = false;
+  let provisionalId: number | undefined;
+  const reading = readingChoices();
+  const solo = () => !['connected','connecting'].includes(useMp.getState().status);
   try {
     const signal = ac.signal;
     checkCancelled();
@@ -125,11 +140,11 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     if (mvu && isSeparateMvuPrompt(mvu.prompt) !== !!request.mvuUpdate) throw Error('MVU 请求方式与变量列表不符。');
     const forDisplay = (text: string) => mvu ? stripMvuUpdates(text) : text;
     const allowImages = captureBackground(signal);
-    let openThink = prefilledOpenThink;
+    const action = request.mvuInput ?? checkpoint?.snapshot.userText ?? '';
     const transport = await sendNarrativeRequest({
       apiChain, preset, outMessages, useStream, signal, timing, task,
       promptProfile: useSettings.getState().promptProfile,
-      promptTask: isOutline ? 'outline' : narrateOnly ? 'branchNarrative' : 'narrative',
+      promptTask: narrateOnly ? 'branchNarrative' : requestsSettlement(action) ? 'settlement' : 'narrative',
       onInput(messages) {
         const last = messages.at(-1);
         openThink = prefilledOpenThink && last?.role === 'assistant' && /^\s*<think\b/i.test(last.content);
@@ -140,7 +155,7 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     checkCancelled();
     details.status = transport.response.status;
     details.model = transport.model;
-    let preview = isOutline ? onDelta : undefined;
+    let preview: ((text: string) => void) | undefined;
     let streamId: number | undefined;
     if (useStream && !narrateOnly) {
       if (!transport.response.body) throw new Error('模型未返回内容');
@@ -153,14 +168,23 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
       // 仅刷新实际变化的预览，隐藏思考时不重复写入同一个占位符。
       let lastContent: string | undefined;
       let lastThink: string | undefined;
+      let updating = false;
       preview = text => {
         if (signal.aborted || !current()) return;
-        const { visible, think } = splitThinkStream(forDisplay(text), openThink);
+        const { visible: prose, think } = splitThinkStream(forDisplay(text), openThink);
+        const visible = prose && dndStreamText(prose);
         if (!hasVisible) {
           // 部分兼容接口忽略预填。没有显式标记时不把普通文本误报成原生推理。
           if (think && /<\/?(?:think|thinking|thought)\b/i.test(text)) markReasoning();
           if (hasReasoning && /<\/(?:think|thinking|thought)>/i.test(text)) timing.reasoningEnd();
           markVisible(visible);
+        }
+        if (visible && prose && solo()) {
+          const shown=reading.stream(streamMsgId,prose);
+          if (mvu && !request.mvuUpdate && !updating && /<UpdateVariable(?:\s|>)/i.test(text)) {
+            updating=true;
+            setNarrativePhase('正文可读，正在接收变量…');
+          } else if (shown && !updating) setNarrativePhase('行动可先填入草稿，等待本轮完成…');
         }
         const hidden = useSettings.getState().thinkDisplay === 'hidden';
         const content = visible ?? (hidden ? '💭 思考中……' : '');
@@ -175,9 +199,14 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
       };
     }
 
+    readingStream = useStream;
     const { raw, reply, usage, aborted } = await readNarrativeReply(transport, {
-      signal, timing, useStream, preview, capture: text => { details.reply = text; }, onReasoning: narrateOnly ? undefined : markReasoning,
+      onQuiet: narrateOnly ? undefined : quiet => {
+        if (current() && !signal.aborted) session.setNarrativePhase(quiet ? '已超过 45 秒未收到新内容，仍在等待…' : phase);
+      },
+      signal, timing, useStream, preview, finish: reason => { finish = reason; }, capture: text => { details.reply = text; }, onReasoning: narrateOnly ? undefined : markReasoning,
     });
+    readingStream = false;
     if (!current()) throw new DOMException('进度已变更，已忽略旧正文', 'AbortError');
     if (aborted || signal.aborted) {
       if (checkpoint && (signal.reason === 'narrative-pause' || !signal.aborted)) {
@@ -198,12 +227,17 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     }
 
     if (reply.trim()) details.reply = reply;
+    // 有的中转在思考标签内直接结束流，没有抛出连接错误。仅检查显式标签，兼容忽略预填的模型。
+    if (/^\s*<(?:think|thinking|thought)\b[^>]*>/i.test(reply) && !splitThinkStream(reply, false).visible) {
+      throw Error('模型仅返回推理，未收到正文。');
+    }
+    if (!narrateOnly) timing.storyComplete();
     const parsed = parseNarrativeReply(reply, mvu);
     details.reply = parsed.text;
-    traceId = receivedGeneration({ ...details, ms: Date.now()-started });
+    traceId = receivedGeneration({ ...details, finish, ms: Date.now()-started });
     if (narrateOnly) {
       apiDebugLog.finish(narrLogId, raw, true, undefined, { usage });
-      return isOutline ? stripOutlineThinking(parsed.text) : displayNarrative(parsed.text, session.filter);
+      return displayNarrative(parsed.text, session.filter);
     }
 
     // 单包流可能在首帧预览前结束，仍要补记已经闭合的推理段。
@@ -213,31 +247,88 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     }
     if (request.mvuUpdate && mvu) {
       checkCancelled();
-      setNarrativePhase('正文已生成，正在更新 MVU 变量…');
+      // 最后一帧通常还在节流队列中。先把解析过的可见正文放回同一草稿，
+      // 变量、候选、图片和存档仍然只在正式发布时提交。
+      if (streamId == null) {
+        const id = checkpoint?.meta.floorId ?? session.nextId();
+        streamId = id;
+        setMessages(prev => checkpoint
+          ? narrativeDraft(prev, checkpoint.meta, { id, role: 'assistant', content: '', narrativeDraft: checkpoint.meta.draftKey })
+          : [...prev, { id, role: 'assistant', content: '' }]);
+      }
+      {
+        const id = streamId;
+        const content = displayNarrative(forDisplay(parsed.text), session.filter);
+        if (content.trim()) {
+          markVisible(content);
+          if (solo()) reading.show(id,parsed.dndChoices);
+          setMessages(prev => checkpoint && !isNarrativeDraft(prev.at(-1), checkpoint.meta)
+            ? prev : markStreamPreview(prev, updatePreview(prev, id, content, undefined)));
+        }
+      }
+      provisionalId = streamId;
+      setNarrativePhase(hasVisible ? '正文已显示，正在核对变量…' : '正在核对变量…');
       parsed.mvu = await requestMvuUpdate(request.mvuUpdate, parsed.text, signal);
       checkCancelled();
+    }
+    if (parsed.mvu) {
+      if (!request.mvuUpdate) {
+        parsed.mvu.finish = finish;
+        parsed.mvu.traceId = traceId;
+        if (lengthLimit(finish)) parsed.mvu.pending = '接口达到输出上限，未执行可能截断的变量更新。';
+        else if (blockedOutput(finish)) parsed.mvu.pending = '接口未返回可执行的正式更新。';
+      }
+      if (useSettings.getState().mvuGuardMode !== 'native' && useSettings.getState().variableAutoRepair) {
+        const input = request.mvuInput ?? request.mvuUpdate?.input ?? checkpoint?.snapshot.userText ?? '';
+        const endpoint = apiChain[transport.routeIndex ?? 0];
+        const repaired = await repairMvuTurn(parsed.text, parsed.mvu, input, request.mvuGrants ?? [], endpoint, signal, current, setNarrativePhase);
+        checkCancelled();
+        parsed.text = repaired.text;
+        parsed.mvu = repaired.source;
+      }
+    }
+    if (!parsed.mvu && isSettlementCard(action, parsed.text)
+        && (lengthLimit(finish) || blockedOutput(finish))) {
+      throw Error('世界结算回复被截断，未发放奖励。');
     }
     await release();
     checkCancelled();
     const id = streamId ?? checkpoint?.meta.floorId ?? session.nextId();
     const ownsPreview = streamId == null ? undefined : (row: ChatMessage) => checkpoint
       ? isNarrativeDraft(row, checkpoint.meta) : row.id === id && row.role === 'assistant' && !row.narrativeDraft;
+    if (checkpoint && requestsSettlement(action) && Array.isArray(checkpoint.snapshot.settlementParty))
+      setSettlementWhitelist(checkpoint.snapshot.settlementParty);
     return session.publish(parsed, { id, ownsPreview }, content => {
+      provisionalId = undefined;
       setRawResponse(raw);
       markVisible(content);
       apiDebugLog.finish(narrLogId, reply, true, undefined, { model: transport.model, usage, timing: timing.finish() });
     });
   } catch (error) {
     outcome = checkpoint && ac.signal.reason === 'narrative-pause' ? 'paused' : ac.signal.aborted ? 'cancelled' : 'failed';
+    if (outcome === 'failed' && !traceId && details.reply) {
+      // 断流可能早于首次预览。只在失败时清理一次，避免逐分片扫描全文或改变思考展示。
+      const partial = readingStream && openThink ? splitThinkStream(details.reply, true).visible : details.reply;
+      details.reply = stripLeakedThinking(partial ?? '').replace(/<(?:think|thinking|thought)\b[\s\S]*$/i, '');
+    }
     if (outcome === 'failed') reportGenerationFailure({
-      ...details, status: details.status || undefined, error, ms: Date.now()-started,
+      ...details, finish, status: details.status || undefined, error, ms: Date.now()-started,
       traceId, stage: traceId ? '写入' : details.status ? '响应' : '接口',
     });
     throw error;
   } finally {
+    reading.clear();
     task?.finish(outcome);
-    if (!narrateOnly) setNarrativePhase('');
-    setCanPauseNarrative(false);
+    if (!narrateOnly && current() && (!checkpoint || !session.pendingId() || session.pendingId() === checkpoint.meta.id)) {
+      setNarrativePhase('');
+      setCanPauseNarrative(false);
+      // 无桌面检查点的独立更新也可能被取消。只撤销本次尚未提交的临时楼层。
+      if (!checkpoint && provisionalId != null && outcome !== 'completed') {
+        const id = provisionalId;
+        setMessages(prev => current() && prev.at(-1)?.id === id && prev.at(-1)?.role === 'assistant'
+          && !prev.at(-1)?.narrativeDraft ? prev.slice(0, -1) : prev);
+      }
+    }
     if (checkpoint && current() && session.pendingId() === checkpoint.meta.id) {
       stopAutoAdvance();
       if (ac.signal.aborted && ac.signal.reason !== 'narrative-pause') {

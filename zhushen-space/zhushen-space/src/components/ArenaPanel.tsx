@@ -1,16 +1,100 @@
-import { PanelMark } from './PanelChrome';
-import { ForgeEmpty } from './ForgeKit';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  LuArrowLeft, LuChevronRight, LuCrown, LuGift, LuLandmark, LuListOrdered,
+  LuLockKeyhole, LuRefreshCw, LuSwords, LuTreePine, LuTrophy, LuX,
+} from 'react-icons/lu';
+import { VenueHeader } from './VenueHeader';
 import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { usePlayer } from '../store/playerStore';
-import { useArena } from '../store/arenaStore';
-import { useMisc } from '../store/miscStore';
+import { useArena, type DefeatedRec } from '../store/arenaStore';
 import ArenaOpponentDetail from './ArenaOpponentDetail';
 import {
-  arenasForTier, inParadise, tierIndex, seedPlayerRank, effectiveTier,
+  arenasForTier, REWARD_BANDS, tierIndex, seedPlayerRank, effectiveTier, playerLadderEntry,
   buildHomeRanks, buildWindowRanks, reserveSeatNotice, ladderBadge, normalArenaId,
   type ArenaDef, type LadderEntry,
 } from '../systems/arena';
+import './ArenaPanel.css';
+
+const ARENA_ICONS = { normal: LuLandmark, championship: LuSwords, tree: LuTreePine };
+
+/** 赤旗、双枝月桂与头盔。按左右两半绘制，使小屏下的面甲轮廓保持清晰。 */
+function ArenaCrest() {
+  const metal = useId();
+  return (
+    <svg className="arena-crest" viewBox="0 0 160 134" aria-hidden="true">
+      <defs>
+        <linearGradient id={metal} x2=".25" y2="1">
+          <stop stopColor="#fff1bb"/><stop offset=".42" stopColor="#f1b35f"/>
+          <stop offset=".63" stopColor="#a65425"/><stop offset=".9" stopColor="#ffcf80"/>
+          <stop offset="1" stopColor="#a45c30"/>
+        </linearGradient>
+      </defs>
+      <circle cx="80" cy="66" r="49" stroke="#e2ad67" fill="#250f0f" fillOpacity=".68" strokeOpacity=".42"/>
+      <circle cx="80" cy="66" r="45" stroke="#e2ad67" fill="none" strokeOpacity=".28" strokeDasharray="1 4"/>
+      {[false, true].map(flip => (
+        <g key={String(flip)} fill={`url(#${metal})`} transform={flip ? 'translate(160) scale(-1 1)' : undefined}>
+          <path d="M85 127C34 118 20 80 27 42M72 117C34 106 28 74 34 48" fill="none" stroke="#d09958"/>
+          <path d="M27 50Q19 35 34 20Q35 32 27 50M25 64Q10 57 10 37Q18 46 25 64M27 79Q12 73 6 55Q20 62 27 79M33 93Q15 90 8 75Q25 81 33 93M45 107Q23 106 16 94Q34 95 45 107M62 119Q43 123 29 112Q47 111 62 119M72 123Q64 132 46 128L62 122Z"/>
+          <path d="M30 78Q30 66 39 58Q37 72 30 78M37 92Q33 83 40 72Q43 82 37 92M48 104Q39 94 44 85Q51 94 48 104M63 114Q49 108 50 98Q62 106 63 114"/>
+          <path d="M80 7L76 28L62 31L54 17Q65 9 80 7" fill="#b52e23" stroke="#f98a54"/>
+          <path d="M80 25Q53 30 50 59L75 71L80 94V25ZM51 64L55 91L73 104L68 78L58 75L55 66Z"/>
+          <path d="M80 26L75 61L54 55L72 57L80 26ZM80 94L71 68L50 59L73 65L80 94ZM55 91L52 65L59 89L73 104Z" fill="#532415" opacity=".78"/>
+        </g>
+      ))}
+      <path d="M80 1L84 13L80 25L76 13ZM80 104L85 112L80 120L75 112Z" fill="#ffe29b"/>
+    </svg>
+  );
+}
+
+function ArenaRewards({ championship }: { championship: boolean }) {
+  return (
+    <section className="arena-prizes">
+      <h3><LuGift aria-hidden="true"/>排名奖励</h3>
+      <table>
+        <thead><tr><th>名次</th><th>物品品级</th><th>基础乐园币</th></tr></thead>
+        <tbody>
+          {Object.entries(REWARD_BANDS).map(([key, band]) => {
+            if (championship && key === 'top100') return null;
+            return (
+              <tr key={key}>
+                <th scope="row">{band.giveTitle && <LuCrown aria-hidden="true"/>}{band.label}</th>
+                <td>{band.grades}</td>
+                <td>{band.paradiseCoin.map(n => n.toLocaleString('zh-CN')).join(' – ')}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p>胜后按新名次结算，三连胜起获得额外乐园币。登顶可获专属称号。</p>
+    </section>
+  );
+}
+
+function DefeatedList({ records, onBack }: { records: DefeatedRec[]; onBack: () => void }) {
+  if (!records.length) return (
+    <div className="arena-notice">
+      <LuTrophy aria-hidden="true" />
+      <h3>暂无击败记录</h3>
+      <p>在排行榜中挑选对手，获胜后可在这里回顾战报和奖励。</p>
+      <button className="arena-primary" onClick={onBack}>前往排行榜</button>
+    </div>
+  );
+  return (
+    <ol className="arena-records">
+      {records.map(d => (
+        <li key={d.id}>
+          <span className="arena-place">#{d.rank}</span>
+          <div>
+            <h3>{d.name}<span>{d.arenaName}</span></h3>
+            <p>{[d.tier, d.job, d.strength].filter(Boolean).join(' · ')}</p>
+            {d.summary && <p className="arena-summary">{d.summary}</p>}
+            {d.reward && <p className="arena-reward"><LuGift aria-hidden="true"/>{d.reward}</p>}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 /* 竞技场面板：阶位分支 → 选竞技场 → 排行榜（带记忆缓存）→ 自选名次 → 点对手看面板 → 挑战。
    AI 调用由 App 注入：onGenerateLadder(榜单) / onScout(建对手面板) / onChallengeBuilt(用已建对手开战) / onDiscardOpponent(丢弃)。 */
@@ -22,18 +106,12 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
   onChallengeBuilt: (def: ArenaDef, entry: LadderEntry, cid: string) => void;
   onDiscardOpponent: (cid: string) => void;
 }) {
-  const rawTier = usePlayer((s) => s.profile.tier);
-  const level = usePlayer((s) => s.profile.level);
-  const tier = effectiveTier(rawTier, level);
-  const playerName = usePlayer((s) => s.profile.name);
+  const profile = usePlayer(s => s.profile);
+  const tier = effectiveTier(profile.tier, profile.level);
+  const playerName = profile.name;
   const ladders = useArena((s) => s.ladders);
   const defeated = useArena((s) => s.defeated);
-  const enabled = useArena((s) => s.config.enabled);
-  const worldName = useMisc((s) => s.worldName);
-
-  const inHub = true;   // 区域限制已取消：竞技场在任何世界均可使用
-  void inParadise; void worldName;
-  const unlocked = enabled && inHub;
+  const unlocked = useArena((s) => s.config.enabled);
   const ti = tierIndex(tier);
   const champQualified = (ladders[normalArenaId(5)]?.bestRank ?? 99999) <= 50;
   const defs = useMemo(() => arenasForTier(tier, champQualified), [tier, champQualified]);
@@ -49,17 +127,17 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
   const scoutJob = useRef<AbortController | null>(null);
   const [error, setError] = useState('');
   const scoutCidRef = useRef<string | null>(null);   // 当前正在查看、尚未挑战的临时对手（关闭即丢弃）
+  const triggerRef = useRef<Element | null>(null);
 
-  const def = defs.find((d) => d.id === selectedId) ?? null;
-  const ladder = selectedId ? ladders[selectedId] : undefined;
-
-  // 自动选第一个可进入的竞技场
-  useEffect(() => {
-    if (!selectedId && defs.length) setSelectedId((defs.find((d) => !d.locked) ?? defs[0]).id);
-  }, [defs, selectedId]);
+  const def = defs.find((d) => d.id === selectedId) ?? defs.find(d => !d.locked) ?? defs[0];
+  const ladder = ladders[def.id];
+  const target = Number(targetInput);
+  // 窗口会向后枚举 25 位，须确保上界仍能按整数逐个递增。
+  const validTarget = Number.isSafeInteger(target) && target > 0 && target <= Number.MAX_SAFE_INTEGER - 26;
 
   async function run(msg: string, fn: (signal: AbortSignal) => Promise<void>) {
     if (ladderJob.current) return;
+    triggerRef.current = document.activeElement;
     const job = ladderJob.current = new AbortController();
     setBusy(msg); setError('');
     try { await fn(job.signal); }
@@ -81,22 +159,28 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
   }
 
   // 选定竞技场 → 仅确保榜单记录存在(播种「我的名次」)，**不再自动生成榜单**。
-  // 榜单一旦生成就缓存为「记忆」，重开/切回不刷新；要换一批对手由玩家手动点「🔄 刷新」。
+  // 榜单一旦生成就缓存为「记忆」，重开/切回不刷新。
   useEffect(() => {
-    if (!def || def.locked) return;
-    useArena.getState().ensureLadder(def.id, seedPlayerRank(def));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [def?.id]);
+    if (unlocked && !def.locked && !ladder) useArena.getState().ensureLadder(def.id, seedPlayerRank(def));
+  }, [def, ladder, unlocked]);
 
   const sortedEntries = useMemo(
     () => (ladder?.entries ? [...ladder.entries].sort((a, b) => a.rank - b.rank) : []),
     [ladder?.entries],
   );
-  const reserveNotice = def ? reserveSeatNotice(def.id, ti, ladder?.playerRank ?? 99999) : undefined;
+  const reserveNotice = reserveSeatNotice(def.id, ti, ladder?.playerRank ?? 99999);
+
+  // 自选窗口以目标名次为中心，不让玩家从窗口首行再次查找。
+  const targetRow = useRef<HTMLButtonElement>(null);
+  const targetRank = ladder?.windowKey?.startsWith('t') ? Number(ladder.windowKey.slice(1)) : null;
+  useEffect(() => {
+    targetRow.current?.scrollIntoView({ block: 'center' });
+  }, [sortedEntries, targetRank]);
 
   // 点对手 → 先建其面板再展示（scout）；关闭即丢弃，挑战则复用
   async function openScout(entry: LadderEntry) {
-    if (!def || scoutJob.current || ladderJob.current) return;
+    if (scoutJob.current || ladderJob.current) return;
+    triggerRef.current = document.activeElement;
     const job = scoutJob.current = new AbortController();
     setError('');
     if (scoutCidRef.current) { onDiscardOpponent(scoutCidRef.current); scoutCidRef.current = null; }
@@ -120,7 +204,7 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
     setScoutEntry(null); setScoutCid(null); setScoutBuilding(false);
   }
   function challengeScouted() {
-    if (!def || !scoutEntry || !scoutCid || scoutCidRef.current !== scoutCid) return;
+    if (!scoutEntry || !scoutCid || scoutCidRef.current !== scoutCid) return;
     try { onChallengeBuilt(def, scoutEntry, scoutCid); }
     catch (e) { closeScout(); setError(e instanceof Error ? e.message : '开战失败，请重试。'); return; }
     scoutCidRef.current = null;   // 交给战斗，不再丢弃
@@ -134,144 +218,170 @@ export default function ArenaPanel({ onClose, onGenerateLadder, onScout, onChall
     if (scoutCidRef.current) onDiscardOpponent(scoutCidRef.current);
   }, [onDiscardOpponent]);
 
+  const arenaRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    arenaRef.current?.focus({ preventScroll: true });
+  }, []);
+  useEffect(() => {
+    const panel = arenaRef.current;
+    if (!panel || (!busy && !scoutEntry)) return;
+    const trigger = triggerRef.current;
+    panel.inert = true;
+    return () => {
+      panel.inert = false;
+      const next = trigger instanceof HTMLElement && panel.contains(trigger) ? trigger : panel;
+      next.focus({ preventScroll: true });
+    };
+  }, [busy, scoutEntry]);
+
   return (
-    <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3">
-      <div role="dialog" aria-modal="true" aria-label="竞技场" data-sheet="Arena" className="forge-desk forge-arena w-full max-w-3xl max-h-[92dvh] flex flex-col rounded-xl border border-edge bg-void shadow-2xl overflow-hidden">
-        {error && <div role="alert" className="px-4 py-2 text-sm text-red-300">{error}</div>}
-        {/* 头部 */}
-        <div data-sheet-head="" className="flex items-center justify-between px-4 py-2.5 border-b border-edge/60 bg-panel">
-          <span data-sheet-title="" className="text-sm font-semibold text-slate-100"><PanelMark id="arena" /> 竞技场</span>
-          <div className="flex items-center gap-2">
+    <div data-sheet-veil="" className="fixed inset-0 z-[60] flex items-center justify-center"
+      onKeyDown={e => {
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing || e.defaultPrevented) return;
+        e.stopPropagation();
+        if (busy) cancelLadder();
+        else if (scoutEntry) closeScout();
+        else if (showDefeated) setShowDefeated(false);
+        else onClose();
+      }}>
+      <div role="dialog" aria-modal="true" aria-label="竞技场" data-sheet="Arena" className="venue venue-arena arena-sheet">
+        <div ref={arenaRef} className="arena-shell" tabIndex={-1}>
+          <VenueHeader id="arena" title="竞技场"
+            subtitle={!unlocked ? '赛事暂停' : showDefeated ? '击败记录' : `${tier} · ${playerName || '契约者'}`}
+            onClose={onClose}>
             {unlocked && (
-              <button onClick={() => setShowDefeated((v) => !v)}
-                className={`px-2.5 py-1 rounded text-xs border ${showDefeated ? 'bg-amber-600/80 border-amber-400 text-white' : 'border-edge text-slate-300 hover:bg-panel2'}`}>
-                🏆 击败记录{defeated.length ? `(${defeated.length})` : ''}
+              <button className="arena-history" onClick={() => setShowDefeated(v => !v)}>
+                {showDefeated ? <><LuArrowLeft aria-hidden="true"/>返回榜单</> :
+                  <><LuTrophy aria-hidden="true"/>击败记录{defeated.length > 0 && <b>{defeated.length}</b>}</>}
               </button>
             )}
-            <button data-sheet-close="" title="关闭" onClick={onClose} className="text-slate-400 hover:text-slate-200 text-lg leading-none">✕</button>
-          </div>
-        </div>
+          </VenueHeader>
 
-        {/* 不可用：① 不在乐园内（任务世界中）② 设置里关掉了 */}
-        {!unlocked && (
-          <ForgeEmpty id="arena" heading={enabled ? '仅在乐园内开放' : '竞技场已停用'}>
-            {enabled ? <>当前身处{worldName || '任务世界'}，返回乐园后即可挑战。</> :
-              <button className="forge-link" onClick={() => openSettingsPage('arena-manager')}>前往竞技场设置</button>}
-          </ForgeEmpty>
-        )}
-
-        {/* 击败记录 */}
-        {unlocked && showDefeated && (
-          <div className="flex-1 overflow-y-auto p-3 space-y-2">
-            {defeated.length === 0 && <ForgeEmpty id="arena" heading="暂无击败记录">在排行榜中选择对手发起挑战。</ForgeEmpty>}
-            {defeated.map((d) => (
-              <div key={d.id} className="rounded-lg border border-edge/60 bg-slate-800/40 p-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-sm text-slate-100">
-                    <span className="text-amber-300">#{d.rank}</span> {d.name}
-                    <span className="text-[10px] text-slate-400 ml-2">{d.tier}{d.job ? ` · ${d.job}` : ''}{d.strength ? ` · ${d.strength}` : ''}</span>
-                  </div>
-                  <span className="text-[10px] text-slate-500 shrink-0">{d.arenaName}</span>
-                </div>
-                {d.summary && <div className="text-[11px] text-slate-300/90 mt-1 leading-snug">{d.summary}</div>}
-                {d.reward && <div className="text-[11px] text-emerald-300/90 mt-1">🎁 {d.reward}</div>}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* 竞技场主体 */}
-        {unlocked && !showDefeated && (
-          <div className="flex-1 flex flex-col overflow-hidden">
-            {/* 竞技场卡片选择 */}
-            <div className="flex gap-2 p-3 border-b border-slate-800 overflow-x-auto shrink-0">
-              {defs.map((d) => {
-                const active = d.id === selectedId;
-                return (
-                  <button key={d.id} onClick={() => setSelectedId(d.id)}
-                    className={`min-w-[150px] text-left rounded-lg border px-3 py-2 transition-colors ${active ? 'border-cyan-400 bg-cyan-900/25' : 'border-edge bg-slate-800/40 hover:border-cyan-500/40'}`}>
-                    <div className="text-sm text-slate-100 flex items-center gap-1">{d.emoji} {d.name}{d.locked && <span className="text-[10px] text-rose-300">🔒</span>}</div>
-                    <div className="text-[10px] text-slate-400 mt-0.5 line-clamp-2 leading-snug">{d.desc}</div>
-                  </button>
-                );
-              })}
+          {error && <div role="alert" className="arena-error">
+            <span>{error}</span>
+            <button aria-label="关闭错误提示" onClick={() => setError('')}><LuX aria-hidden="true"/></button>
+          </div>}
+          {!unlocked ? (
+            <div className="arena-notice">
+              <LuLockKeyhole aria-hidden="true"/>
+              <h3>竞技场已停用</h3>
+              <button className="arena-primary" onClick={() => openSettingsPage('arena-manager')}>前往竞技场设置</button>
             </div>
-
-            {def?.locked ? (
-              <div className="flex-1 flex flex-col items-center justify-center text-center px-6 gap-2">
-                <div className="text-3xl opacity-60">🔒</div>
-                <div className="text-slate-300 text-xs max-w-md leading-relaxed">{def.lockHint}</div>
-              </div>
-            ) : def ? (
-              <>
-                {/* 工具条：我的名次 + 刷新 + 自选名次 */}
-                <div className="px-3 py-2 border-b border-slate-800 bg-slate-950/40 flex flex-wrap items-center gap-2 text-xs shrink-0">
-                  <span className="text-slate-300">我的名次 <b className="text-cyan-300">#{ladder?.playerRank ?? '—'}</b></span>
-                  <span className="text-slate-500">最佳 #{ladder?.bestRank ?? '—'}</span>
-                  {(ladder?.streak ?? 0) > 0 && <span className="text-amber-300">🔥连胜{ladder!.streak}</span>}
-                  <button onClick={() => def && loadHome(def)} className="ml-auto px-2 py-1 rounded border border-edge text-slate-300 hover:bg-panel2">🔄 刷新</button>
-                  <div className="flex items-center gap-1">
-                    <input value={targetInput} onChange={(e) => setTargetInput(e.target.value.replace(/[^\d]/g, ''))}
-                      placeholder="名次" className="w-16 bg-void border border-edge rounded px-2 py-1 text-xs" />
-                    <button disabled={!targetInput}
-                      onClick={() => { const t = parseInt(targetInput, 10); if (t > 0 && def) loadWindow(def, t); }}
-                      className="px-2 py-1 rounded bg-cyan-700 hover:bg-cyan-600 disabled:opacity-40 text-white">跳转</button>
-                  </div>
-                </div>
-                {reserveNotice && <div className="px-3 py-1.5 text-[11px] text-amber-300/90 bg-amber-900/15 border-b border-amber-700/30">📌 {reserveNotice}</div>}
-
-                {/* 榜单 */}
-                <div className="flex-1 overflow-y-auto p-2 space-y-1">
-                  {sortedEntries.length === 0 && !busy && (
-                    <div className="flex flex-col items-center gap-3 py-12 text-center">
-                      <div className="text-slate-500 text-sm">还没有这个竞技场的排行榜。</div>
-                      <button onClick={() => def && loadHome(def)}
-                        className="px-4 py-2 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white text-sm font-medium">🔄 生成排行榜</button>
-                      <div className="text-[11px] text-slate-500/80 max-w-xs leading-relaxed">榜单生成后会被记住，重新打开不会自动刷新；想换一批对手时再点「刷新」。</div>
-                    </div>
-                  )}
-                  {sortedEntries.map((e) => {
-                    const badge = e.badge ?? ladderBadge(def.kind, e.rank);
-                    const clickable = !e.isPlayer;
-                    return (
-                      <div key={e.rank}
-                        onClick={clickable ? () => openScout(e) : undefined}
-                        title={clickable ? '点击查看对手面板' : undefined}
-                        className={`flex items-center gap-2 rounded-lg border p-2 ${e.isPlayer ? 'border-cyan-400/70 bg-cyan-900/25' : 'border-edge/50 bg-slate-800/30 hover:border-rose-500/40 hover:bg-slate-800/60 cursor-pointer'}`}>
-                        <div className={`w-12 text-center text-sm font-mono shrink-0 ${e.rank <= 10 ? 'text-amber-300' : e.rank <= 50 ? 'text-cyan-300' : 'text-slate-400'}`}>#{e.rank}</div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-sm text-slate-100 truncate">
-                            {e.isPlayer ? (playerName || '我') : e.name}
-                            {e.isPlayer && <span className="text-[10px] text-cyan-300 ml-1">（我）</span>}
-                            {badge && <span className="text-[9px] px-1 py-0.5 rounded bg-emerald-700/40 text-emerald-200 ml-1.5 align-middle">{badge}</span>}
-                          </div>
-                          <div className="text-[10px] text-slate-400 truncate">{e.tier}{e.job ? ` · ${e.job}` : ''}{e.strength ? ` · ${e.strength}` : ''}{e.persona ? ` · ${e.persona}` : ''}</div>
-                        </div>
-                        {clickable && <span className="text-[11px] text-rose-300/70 shrink-0 pr-1 whitespace-nowrap">查看 ›</span>}
+          ) : showDefeated ? (
+            <DefeatedList records={defeated} onBack={() => setShowDefeated(false)}/>
+          ) : (
+            <div className="arena-layout">
+              <aside className="arena-side">
+                <div className="arena-banner">
+                  <ArenaCrest/>
+                  {def.locked ? <strong>尚未取得资格</strong> : (
+                    <dl>
+                      <div className="arena-current">
+                        <dt>我的名次</dt><dd>#{ladder?.playerRank ?? '—'}</dd>
                       </div>
+                      <div><dt>历史最佳</dt><dd>#{ladder?.bestRank ?? '—'}</dd></div>
+                      <div><dt>当前连胜</dt><dd>{ladder?.streak ?? 0}</dd></div>
+                    </dl>
+                  )}
+                </div>
+                <nav className="arena-venues" aria-label="选择赛场">
+                  {defs.map(d => {
+                    const Icon = ARENA_ICONS[d.kind];
+                    if (defs.length === 1) return <strong key={d.id}><Icon aria-hidden="true"/>{d.name}</strong>;
+                    return (
+                      <button key={d.id} aria-pressed={d.id === def.id} aria-label={d.name}
+                        onClick={() => { setSelectedId(d.id); setError(''); setTargetInput(''); }}>
+                        <Icon aria-hidden="true"/>{d.name}
+                        {d.locked ? <LuLockKeyhole aria-label="未解锁"/> : <LuChevronRight aria-hidden="true"/>}
+                      </button>
                     );
                   })}
-                </div>
-              </>
-            ) : null}
-          </div>
-        )}
+                </nav>
+                <p className="arena-description">{def.desc}</p>
+              </aside>
 
-        {/* 忙碌遮罩 */}
+              {def.locked ? (
+                <div className="arena-notice">
+                  <LuLockKeyhole aria-hidden="true"/>
+                  <h3>{def.name}尚未解锁</h3>
+                  <p>{def.lockHint}</p>
+                </div>
+              ) : (
+                <section className="arena-board" aria-label={def.name}>
+                  <div className="arena-tools">
+                    <h3><LuListOrdered aria-hidden="true"/>排行榜</h3>
+                    {sortedEntries.length > 0 && (
+                      <button type="button" className="arena-refresh" title="刷新排行榜" aria-label="刷新排行榜"
+                        onClick={() => loadHome(def)}>
+                        <LuRefreshCw aria-hidden="true"/><span>刷新</span>
+                      </button>
+                    )}
+                    <form onSubmit={e => { e.preventDefault(); if (validTarget) loadWindow(def, target); }}>
+                      <input type="text" inputMode="numeric" value={targetInput} aria-label="目标名次"
+                        onChange={e => setTargetInput(e.target.value.replace(/[^\d]/g, ''))} placeholder="目标名次"/>
+                      <button disabled={!validTarget}>跳转</button>
+                    </form>
+                  </div>
+                  <div className="arena-scroll" key={`${def.id}-${ladder?.generatedAt}`}>
+                    {reserveNotice && <p className="arena-reserve">{reserveNotice}</p>}
+                    {sortedEntries.length === 0 ? (
+                      <>
+                        <div className="arena-start">
+                          <button className="arena-primary" onClick={() => loadHome(def)}>
+                            <LuSwords aria-hidden="true"/>生成排行榜
+                          </button>
+                          <p>根据你的名次匹配对手。榜单会自动保存，可随时刷新。</p>
+                        </div>
+                        <ArenaRewards championship={def.kind === 'championship'}/>
+                      </>
+                    ) : (
+                      <ol className="arena-entries">
+                        {sortedEntries.map(row => {
+                          const e = row.rank === ladder?.playerRank || row.isPlayer
+                            ? playerLadderEntry(row.rank, def.kind, profile) : row;
+                          const badge = e.badge ?? ladderBadge(def.kind, e.rank);
+                          const name = e.isPlayer ? (playerName || '我') : e.name;
+                          const details = [e.tier, e.job, e.strength, e.persona].filter(Boolean).join(' · ');
+                          return (
+                            <li key={e.rank}>
+                              <button className="arena-entry" disabled={e.isPlayer}
+                                ref={e.rank === targetRank ? targetRow : undefined}
+                                data-target={e.rank === targetRank || undefined}
+                                title={[name, details].filter(Boolean).join(' · ')}
+                                onClick={() => openScout(e)}>
+                                <span className="arena-place" data-top={e.rank <= 3 ? e.rank : undefined}>#{e.rank}</span>
+                                <span className="arena-fighter">
+                                  <span><strong>{name}</strong>{badge && <em>{badge}</em>}</span>
+                                  {details && <small>{details}</small>}
+                                </span>
+                                {e.isPlayer ? <b>我</b> : <span className="arena-inspect">查看<LuChevronRight aria-hidden="true"/></span>}
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
+                  </div>
+                </section>
+              )}
+            </div>
+          )}
+        </div>
+
         {busy && (
-          <div className="absolute inset-0 bg-black/60 flex flex-col items-center justify-center gap-2 z-10">
-            <div className="w-7 h-7 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin" />
-            <div className="text-xs text-cyan-200">{busy}</div>
-            <button onClick={cancelLadder} className="mt-2 rounded border border-slate-500 px-4 py-2 text-sm text-slate-200">取消生成</button>
+          <div className="arena-busy" role="status">
+            <span className="arena-spinner"/>
+            <p>{busy}</p>
+            <button className="arena-primary" autoFocus onClick={cancelLadder}>取消生成</button>
           </div>
         )}
       </div>
 
-      {/* 对手详情（点对手 → 看面板 → 挑战） */}
       {scoutEntry && (
         <ArenaOpponentDetail
           entry={scoutEntry} cid={scoutCid} building={scoutBuilding}
           onChallenge={challengeScouted} onClose={closeScout}
+          currentRank={ladder?.playerRank}
         />
       )}
     </div>

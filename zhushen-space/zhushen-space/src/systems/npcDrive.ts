@@ -22,19 +22,6 @@ import type { NpcRecord } from '../store/npcStore';
 
 export type DriveReason = 'scene' | 'bond' | 'quest' | 'world' | 'social' | null;
 
-export const DRIVE_LABEL: Record<Exclude<DriveReason, null>, string> = {
-  scene: '在场',
-  bond: '羁绊',
-  quest: '任务',
-  world: '局势',
-  social: '社交',
-};
-
-/** UI 角标：静滞用 ⏸，其余各给一个一眼可辨的字形 */
-export const DRIVE_ICON: Record<Exclude<DriveReason, null>, string> = {
-  scene: '🎬', bond: '🔗', quest: '🎯', world: '🌍', social: '👥',
-};
-
 export interface DriveCtx {
   /** 任务面板里的文本（名称 + 描述 + 各环目标拼起来即可） */
   questText: string;

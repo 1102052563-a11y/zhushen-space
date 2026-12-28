@@ -7,7 +7,7 @@ import { useItems } from '../store/itemStore';
 import { useCharacters, type SubProfession, type Recipe } from '../store/characterStore';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from '../systems/apiChat';
-import { lenientJsonParse } from '../systems/stateParser';
+import { parseLastObjectReply } from '../systems/modelJson';
 import { SUBPROF_QUALIA_PROMPT } from '../promptRules';
 import {
   canRankUp, availablePP, potentialBudget, treeProgressStats, effectiveTierName,
@@ -39,18 +39,6 @@ function Bar({ value, cls }: { value: number; cls: string }) {
       <div className={`h-full ${cls} transition-all`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
     </div>
   );
-}
-
-/* 抠 JSON：优先代码块 → 末尾配平括号 → 兜底首{到末} */
-function extractJson(text: string): string {
-  let s = String(text ?? '');
-  const fences = [...s.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
-  for (let k = fences.length - 1; k >= 0; k--) { const blk = fences[k][1].trim(); if (blk.includes('{')) { s = blk; break; } }
-  s = s.replace(/```json/gi, '').replace(/```/g, '').trim();
-  const end = s.lastIndexOf('}');
-  if (end >= 0) { let depth = 0; for (let k = end; k >= 0; k--) { const c = s[k]; if (c === '}') depth++; else if (c === '{') { depth--; if (depth === 0) return s.slice(k, end + 1); } } }
-  const i = s.indexOf('{'), j = s.lastIndexOf('}');
-  return (i >= 0 && j > i) ? s.slice(i, j + 1) : s;
 }
 
 export default function SubProfessionPanel({ onClose }: { onClose: () => void }) {
@@ -123,7 +111,7 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
       ], { promptTask: 'recipeQualia', timeoutMs: 150000, extra });
       let content: string, traceId: number | undefined;
       try { ({ content, traceId } = await once({ tools: [{ google_search: {} }] })); } catch { ({ content, traceId } = await once(undefined)); }
-      const raw: any = lenientJsonParse(extractJson(content));
+      const raw: any = parseLastObjectReply(content);
       if (!tree || useSubProfTree.getState().trees[tree.id] !== tree || useSubProfTree.getState().progress.B1 !== prog ||
           useCharacters.getState().characters.B1 !== owner) throw Error('角色或配方树已变更，未扣除潜能点');
       if (raw && typeof raw === 'object' && (raw.output || raw.tier || raw.materials)) {

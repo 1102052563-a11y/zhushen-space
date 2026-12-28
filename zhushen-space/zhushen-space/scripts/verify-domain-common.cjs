@@ -42,20 +42,24 @@ async function snapshot(page, keys, progress) {
     rolls: Object.entries(slots).filter(([id]) => id.startsWith('autosnap_')).map(([, s]) => s).sort((a, b) => a.turn - b.turn) };
 }
 
-async function openGame(browser, { keys, progress, models, respond, delayed, onDialog, settings = {} }) {
+async function openGame(browser, { keys, progress, models, respond, delayed, onDialog, settings = {}, dice = { autoMode: false } }) {
   const ctx = await browser.newContext({ locale: 'zh-CN', serviceWorkers: 'block', reducedMotion: 'reduce', viewport: { width: 1440, height: 960 } });
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   const errors = [];
-  await ctx.addInitScript(({ origin, models, delayed, settings }) => {
+  await ctx.addInitScript(({ origin, models, delayed, settings, dice }) => {
     if (window !== top || location.origin !== origin) return;
     if (!localStorage.getItem('drpg-settings')) {
+      // 普通场景只为正文与指定模块提供桩。检定场景自行指定开关和识别方式。
+      if (!localStorage.getItem('drpg-dice')) {
+        localStorage.setItem('drpg-dice', JSON.stringify({ version: 0, state: { settings: dice } }));
+      }
       const apiLibrary = models.map(id => ({ id, name: id, modelId: id, enabled: true,
         baseUrl: origin + '/offline/v1', apiKey: 'local-test', temperature: 0.2, topP: 1, maxTokens: 4096 }));
       const apiRoutes = Object.fromEntries(models.map(id => [id, [id]]));
       localStorage.setItem('drpg-settings', JSON.stringify({ version: 2, state: {
         apiLibrary, apiRoutes, autoSaveEnabled: true, autoSaveEvery: 1, navGrouped: false,
-        textStream: false, forceNarrativeThinking: false, smartEvolution: false, plotGuidance: false, ...settings,
+        textStream: false, forceNarrativeThinking: false, smartEvolution: false, ...settings,
       } }));
       if (models.includes('npc')) {
         localStorage.setItem('drpg-npc-evo', JSON.stringify({ version: 0, state: { settings: {
@@ -73,7 +77,7 @@ async function openGame(browser, { keys, progress, models, respond, delayed, onD
       window.__delayedReturned = true;
       return response;
     };
-  }, { origin, models, delayed, settings });
+  }, { origin, models, delayed, settings, dice });
   await ctx.routeWebSocket(/.*/, socket => socket.close());
   await ctx.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());

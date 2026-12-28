@@ -3,14 +3,16 @@ import { hasTransfer } from './tradeEvidence';
 import { isMvuHub } from './localCurrency';
 import { itemKey } from './inventory';
 import { publicMvuPath, publicMvuText } from './publicPaths';
+import { paymentDirection } from './tradePayment';
+import { looksDead } from '../../store/npcStore';
 
 type Snapshot = ReturnType<typeof buildMvuSnapshot>;
 export const modules = {
-  100: '返回结构', 110: '操作与路径', 120: '回合快照', 130: '写入校验',
+  100: '返回结构', 101: '变量接口', 110: '操作与路径', 120: '回合快照', 130: '写入校验',
   200: '主角档案', 210: '生命与能量', 220: '属性与成长', 230: '状态', 240: '自定义变量',
   300: '物品、装备与收支', 310: '技能', 320: '天赋与称号', 330: '副职业',
-  400: 'NPC', 410: '宠物', 420: '人物子项', 430: '穿搭',
-  500: '任务', 510: '世界与时间', 520: '势力', 530: '领地与团体', 540: '入场',
+  400: 'NPC', 410: '宠物', 420: '人物子项',
+  500: '任务', 510: '世界与时间', 520: '势力', 540: '入场',
   600: '关联操作', 610: '校验规模',
 } as const;
 export type Group = keyof typeof modules;
@@ -27,6 +29,7 @@ export function issue(id: Group, reason: string, level: MvuIssue['level'] = '拦
 }
 export const messageOf = (e: unknown) => e instanceof Error ? publicMvuText(e.message) : '无法校验本轮更新';
 export function failureIssue(message: string) {
+  if (message.startsWith('独立 MVU 接口')) return issue(101, message);
   return issue(/期间|快照|规则已改变/.test(message) ? 120 : /JSONPatch 第|路径/.test(message) ? 110 : 100, message);
 }
 
@@ -51,11 +54,9 @@ function classify(path: string, snapshot: Snapshot): Group {
   if (/^(交易事件|物品|装备)$/.test(root)) return 300;
   if (root === '自定义变量') return 240;
   if (root === '能量条') return 210;
-  if (root === '穿搭') return 430;
   if (root === '基础属性') return 220;
   if (root === '宠物') return 410;
   if (root === '经历') return 200;
-  if (root === '世界历') return 510;
   if (root === 'NPC' || root === '人物档案库' || Object.hasOwn(snapshot.cast, root)) return 400;
   if (Object.hasOwn(snapshot.hero, root)) return 200;
   if (Object.hasOwn(snapshot.honors, root)) return 320;
@@ -65,7 +66,6 @@ function classify(path: string, snapshot: Snapshot): Group {
   if (Object.hasOwn(snapshot.quests, root)) return 500;
   if (Object.hasOwn(snapshot.world, root)) return 510;
   if (Object.hasOwn(snapshot.factions, root)) return 520;
-  if (Object.hasOwn(snapshot.communities, root)) return 530;
   return 110;
 }
 
@@ -92,6 +92,113 @@ function personKey(row: unknown, index: number, bindings: Map<string, string>) {
   return who && who !== '-' ? bindings.get(who) || who : '#' + index;
 }
 
+// 混合交易中只拆明确免费发放或独立拾取的实物。拿不准出处或交付对象就保留原关联。
+// 任何对新增队列的索引使用都锁住整条队列，避免剔除一行后交易指向另一件物品。
+function separateDrops(ops: unknown[], paths: string[], story: string, snapshot: Snapshot) {
+  const frozen = new Set<string>(), duplicate = new Set<string>(), names = new Set<string>();
+  const candidates: { index: number; bucket: string; key: string; name: string }[] = [];
+  function record(name: unknown) {
+    if (typeof name !== 'string') return '';
+    const key = itemKey(name);
+    if (names.has(key)) duplicate.add(key);
+    names.add(key);
+    return key;
+  }
+  for (const bucket of ['背包', '装备']) {
+    for (const row of Object.values(snapshot.data[bucket] ?? {})) record(field(row, '名称'));
+  }
+  const none = new Set<number>();
+  for (const [index, row] of ops.entries()) {
+    const path = paths[index], action = field(row, 'op'), value = field(row, 'value');
+    if (action === 'move' || /^\/(?:物品|装备|交易事件)$/.test(path)) return none;
+    if (path.startsWith('/交易事件/')) {
+      if (path !== '/交易事件/-' || (action !== 'insert' && action !== 'add')) return none;
+      for (const side of ['收到', '交出']) {
+        const lines = field(value, side);
+        if (lines === undefined) continue;
+        if (!Array.isArray(lines)) return none;
+        for (const line of lines) {
+          const id = field(line, '编号');
+          if (typeof id !== 'string') return none;
+          const bucket = /^\/(?:新增)?(物品|装备)\//.exec(id)?.[1];
+          if (bucket) frozen.add(bucket);
+        }
+      }
+    }
+    if (/^\/(?:NPC|人物档案库|宠物)\//.test(path)) {
+      // 交接双方出现同名物品或无法解析的整表操作时不拆。已建档 NPC 消耗自己的药品不妨碍主角拾取。
+      const [, root, who, stock, id] = path.split('/');
+      if (!stock) return none;
+      if (/^(?:物品|装备|物品栏|背包|新增物品)$/.test(stock)) {
+        const person = field(snapshot.data[root === 'NPC' ? '在场NPC' : root], who);
+        const old = field(field(person, '背包'), id);
+        const name = field(old, '名称') ?? field(value, '名称');
+        if (!name) return none;
+        record(name);
+        if (path.endsWith('/名称')) record(value);
+      }
+    }
+    const [, bucket, key, ...rest] = path.split('/');
+    if (bucket !== '物品' && bucket !== '装备') continue;
+    if (!key || /^\d+$/.test(key) || (key === '-' && rest.length)) frozen.add(bucket);
+    if (rest.length) {
+      if (rest[0] === '名称') record(value);
+      continue;
+    }
+    if (action !== 'insert' && action !== 'add') return none;
+    const label = key.replace(/~1/g, '/').replace(/~0/g, '~');
+    const name = field(value, '名称') ?? (key === '-' ? '' : label);
+    const normalized = record(name), origin = field(value, '获得途径');
+    if (!normalized || (key !== '-' && label !== name) || typeof origin !== 'string') continue;
+    if (/买|购|售|付|花费|交易|换取|兑换|合成|转交|奖励|赠|交付|出让|加工|消耗|未获|计划|预计|并非|不是/.test(origin)) continue;
+    if (/免费(?:发放|领取|获得|登记)|无偿发放|战利品|拾取|捡到|拾得|击杀.{0,40}(?:割取|掉落|取得|获得|搜取)/.test(origin))
+      candidates.push({ index, bucket, key: normalized, name });
+  }
+  const conflicting = story.split(/[。！？；\n]/).filter(line => /买|购|卖|售|支付|付费|交换|兑换|转交|转移|交付|赠送|消耗|合成|分解|未获得/.test(line));
+  return new Set(candidates.filter(c => !frozen.has(c.bucket) && !duplicate.has(c.key) &&
+    !conflicting.some(line => line.includes(c.name))).map(c => c.index));
+}
+
+// 明确无交接时，已持有武器的单独杀敌计数、在场人物的动机和普通离场不依赖付款。
+// 排除本轮新建、转移、死亡、退队及相关装备的其他改动。计数的重复写入仍须整组处理。
+function tradeMetadata(ops: unknown[], paths: string[], snapshot: Snapshot) {
+  const blocked = new Set<string>(), candidates = new Map<number, string>();
+  let scene = true;
+  for (const [i, row] of ops.entries()) {
+    const [, root, id, key, ...rest] = paths[i].split('/');
+    const action = field(row, 'op'), value = field(row, 'value');
+    if (action === 'move') return;
+    if (root === '交易事件') {
+      const type = field(value, '类型');
+      if (paths[i] !== '/交易事件/-' || (action !== 'insert' && action !== 'add') ||
+        (type !== '出售' && type !== '购买' && !paymentDirection(type))) return;
+      if (field(value, '对方')) scene = false;
+      for (const side of ['收到', '交出']) {
+        const lines = field(value, side);
+        if (lines === undefined) continue;
+        if (!Array.isArray(lines)) return;
+        for (const line of lines) {
+          const item = field(line, '编号');
+          if (typeof item !== 'string') return;
+          blocked.add(item);
+        }
+      }
+    } else if (root === '装备') {
+      if (!id) return;
+      if (key === '杀敌数' && !rest.length && action === 'replace' && field(snapshot.data.装备, id)) candidates.set(i, id);
+      else blocked.add(id);
+    } else if (root === 'NPC') {
+      const actor = field(snapshot.data.在场NPC, id);
+      if (!actor || !key || !['在场', '当前动机', '短期目标', '状态', 'EP', '物品'].includes(key) ||
+        (key === '状态' && looksDead(String(value))) || (key === '在场' && value !== false)) scene = false;
+      if (action === 'replace' && !rest.length && field(actor, '在场') === true &&
+        (key === '当前动机' || key === '短期目标' || key === '在场' && value === false)) candidates.set(i, '');
+    } else if (root === '人物档案库' || root === '返场NPC' || root === '宠物') scene = false;
+  }
+  for (const [i, id] of candidates) if (id ? blocked.has(id) : !scene) candidates.delete(i);
+  return candidates;
+}
+
 type Bundle = { id: Group; indices: number[] };
 export function partition(ops: unknown[], snapshot: Snapshot, input: string, story: string) {
   // 对新旧路径使用相同的关联规则。保留原操作及其下标，实际写入仍须逐条通过协议校验。
@@ -100,8 +207,11 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
   const bindings = personBindings(snapshot);
   const assets = ids.includes(300);
   const hub = isMvuHub(String(field(snapshot.data.世界, '名称') ?? ''));
-  const entry = hub && ids.includes(500) && (/(?:进入|传送|前往|开启|开始).{0,50}世界/.test(input) ||
-    /世界(?:锚定|传送)|已(?:经)?(?:进入|抵达|到达).{0,30}世界|任务区域[：:]/.test(story));
+  // 与 planArrival 的结构识别保持一致。时间、地点和任务单独通过时也不能拆掉入场的一半。
+  const entry = hub && (paths.includes('/世界/名称') || ids.includes(500) && (
+    paths.includes('/世界/地点') && ops.some((op, i) => paths[i] === '/世界/时间' && /[·・]/.test(String(field(op, 'value')))) ||
+    /(?:进入|传送|前往|开启|开始).{0,50}世界/.test(input) ||
+    /世界(?:锚定|传送)|已(?:经)?(?:进入|抵达|到达).{0,30}世界|任务区域[：:]/.test(story)));
   const trade = paths.some(p => p.startsWith('/交易事件/'));
   const inventory = paths.some(p => /^\/(?:物品|装备)\//.test(p));
   const castStock = paths.some(p => /^\/(?:NPC|人物档案库|宠物)\/[^/]+\/(?:物品|物品栏|装备|背包|新增物品)(?:\/|$)/.test(p));
@@ -109,8 +219,7 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
   const transfer = gift || ((trade || inventory) && (hasTransfer(story) || castStock));
   const castDebit = castStock && ops.some((op, i) => (ids[i] === 400 || ids[i] === 410) &&
     (field(op, 'op') === 'remove' || /\/(数量|持有者|归属)$/.test(paths[i])));
-  const fromWorld = ids.includes(500) && (paths.some(p => (!hub && p === '/世界/时间') || /\/来源事件$/.test(p))
-    || ops.some(op => !!field(field(op, 'value'), '来源事件')));
+  const fromWorld = ids.includes(500) && !hub && paths.includes('/世界/时间');
   const reward = ids.includes(500) && (paths.some(p => /^\/任务\/[^/]+\/(?:状态|.*奖励|.*结算|.*完成)/.test(p))
     || /任务.{0,20}(?:完成|发放|结算)|(?:领取|获得).{0,10}奖励|奖励.{0,20}(?:发放|到账|领取|获得)/.test(story));
   // 纯拾取可按新物品分开。任何索引引用、支付、消耗、同名冲突或交易都不能拆分。
@@ -131,6 +240,9 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
       drops.add(dropKey);
       return true;
     });
+  const mixed = trade && inventory && !entry && !reward && !gift;
+  const freeDrops = mixed ? separateDrops(ops, paths, story, snapshot) : undefined;
+  const metadata = mixed && !hasTransfer(story) ? tradeMetadata(ops, paths, snapshot) : undefined;
   const groups = new Map<string, Bundle>();
   // 同一条目的关联写入、数组索引与同一路径上的多次增减必须一起保留。
   const linkedCast = new Set<string>();
@@ -148,26 +260,28 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
     // 保留交易事件索引和交接双方。消耗与效果、兑换与成长、任务与实际发奖也不拆账。
     if (malformed) id = 110;
     else if (entry && ([500, 510, 520, 540].includes(id) || (id === 300 && !loot) ||
+      (id === 400 && /^\/NPC\/[^/]+$/.test(p)) ||
       (transfer && (id === 400 || id === 410)) || (reward && [210, 220, 230, 310, 320, 330].includes(id)))) id = 540;
-    else if ((transfer && (id === 400 || id === 410)) || (castDebit && (id === 400 || id === 410)) ||
-      (inventory && !loot && [210, 220, 230, 310, 320, 330].includes(id)) ||
-      (assets && !loot && [220, 310, 330].includes(id)) || (reward && ([210, 220, 230, 310, 320, 330, 500].includes(id) || (fromWorld && id === 510)))) id = 300;
+    else if (!metadata?.has(i) && ((transfer && (id === 400 || id === 410)) || (castDebit && (id === 400 || id === 410)) ||
+      ((inventory || trade) && !loot && [210, 220, 230, 310, 320, 330].includes(id)) ||
+      (assets && !loot && [220, 310, 330].includes(id)) || (reward && ([210, 220, 230, 310, 320, 330, 500].includes(id) || (fromWorld && id === 510))))) id = 300;
     else if (fromWorld && id === 500) id = 510;
     let key = String(id);
     if (id === 110) key += ':' + i;
     else if (id === 400 || id === 410) {
       const who = personKey(row, i, bindings);
       key += ':' + who;
-      if (!linkedCast.has(who) && !/^\/[^/]+\/[^/]+\/(?:物品|天赋|技能|装备|穿搭|阶位|生物强度|基础属性上限)(?:\/|$)/.test(p))
+      if (!linkedCast.has(who) && !/^\/[^/]+\/[^/]+\/(?:物品|天赋|技能|装备|阶位|生物强度|基础属性上限)(?:\/|$)/.test(p))
         key += ':' + p.split('/').slice(3).join('/');
-    } else if (id === 300 && loot) key = 'loot:' + i;
+    } else if (id === 300 && (loot || freeDrops?.has(i))) key = 'loot:' + i;
+    else if (id === 300 && metadata?.has(i)) key = 'kills:' + metadata.get(i);
     else if (id === 300 && !trade && !inventory && !reward && !transfer && !castDebit &&
       /^\/主角\/(?:世界之源|主神奖励点)$/.test(p)) key += ':' + p;
     else if (id === 510 && !fromWorld && /^\/世界\/(?:地点|天气|时间|名称)$/.test(p)) key += ':' + p;
-    else if ([200, 210, 220, 240, 430].includes(id)) {
+    else if ([200, 210, 220, 240].includes(id)) {
       if (/^\/主角\/理智(?:值|上限)$/.test(p)) key += ':理智';
       else if (!/^\/(?:主角)?经历\//.test(p)) key += ':' + p;
-    } else if ([310, 320, 330, 500, 520, 530].includes(id)) {
+    } else if ([310, 320, 330, 500, 520].includes(id)) {
       const [, table, entity] = p.split('/');
       key += ':' + table + '/' + entity;
     }
@@ -214,7 +328,10 @@ export function isolate<T>(split: Partition, failed: string,
     const paths = [...new Set(indices.map(i => split.paths[i]).filter(Boolean))];
     const label = paths.slice(0, 3).map(path => path.slice(0, 120)).join('、');
     const prefix = label && !reason.includes(label) ? label + (paths.length > 3 ? ' 等' : '') + ' · ' : '';
-    issues.push(issue(id, prefix + reason, '拦截', indices));
+    // 任务、时钟与奖品处于同一事务，诊断仍应指向实际报错的任务。重试继续沿用整组索引。
+    const cause = /MVU 任务更新失败/.test(reason) && paths.some(p => p.startsWith('/任务/')) ? 500
+      : /限时状态/.test(reason) && paths.some(p => p.startsWith('/限时状态/')) ? 230 : id;
+    issues.push(issue(cause, prefix + reason, '拦截', indices));
   }
   probe(split.groups, failed);
   if (!issues.length) return { issues: [issue(600, failed)] };

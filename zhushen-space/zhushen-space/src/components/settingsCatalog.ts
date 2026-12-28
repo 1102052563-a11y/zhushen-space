@@ -29,7 +29,7 @@ export const groups: Group[] = [
   ] },
   { name: '演化与记忆', links: [
     { page: 'variables', icon: 'vars', name: '变量管理', keywords: '演化 配置备份 导出 导入 自定义变量' },
-    { page: 'story-memory', icon: 'memory', name: '剧情记忆', keywords: '总结 周期 小总结 大总结 索引 伏笔 长期 角色 物品 资料 模型' },
+    { page: 'story-memory', icon: 'memory', name: '剧情记忆', keywords: '总结 周期 小总结 大总结 记忆小项 索引 伏笔设置 跟进 提醒 长期 角色 物品 资料 模型' },
   ] },
 ];
 if (isDesktop()) groups.push({ name: '客户端', links: [
@@ -56,15 +56,19 @@ export const sections: Partial<Record<Page, TabItem[]>> = {
     { id: 'schedule', name: '演化调度', icon: 'time', keywords:
       '变量模式 变量系统 常规演化 频率 回合 读取 智能 按本轮剧情安排演化 每回合自动演化上限 预算 额度 调用次数 宠物 NPC 登退场 ' +
       'MVU设置与接口 MVU接口 MVUAPI接口 MVU模型 MVU代码 MVU变量 更新规则 MVU同步更新 独立接口 密钥 路由 单独更新 JSONPatch ' +
-      'MVU上下文 MVU动态上下文 智能压缩 变量预算 字符上限 变量用量 休眠 唤醒 发送预览 ' +
-      'MVU本地校验模式 本地拦截 自动放行 人工修正 错误定位 自动夹取 ' +
+      'MVU上下文 MVU动态上下文 智能压缩 动态规则 按需发送更新规则 建档示例 变量预算 字符上限 变量用量 休眠 唤醒 发送预览 ' +
+      '按场景调整规则详略 场景规则 日常场景 ' +
+      'NPC分级建档 非战斗精简NPC装备与技能 NPC装备 NPC技能 装备与技能摘要 ' +
+      '精简NPC空字段与重复内容 空白字段 在场宠物 ' +
+      '精简主角档案与物品字段 主角装备 主角背包 主角技能 重复数值 重复描述 精简MVU更新协议 结构说明 路径说明 更新示例 ' +
+      '变量纠错 AI自动纠错 变量温度 结构化输出 JSON模式 截断续写 MVU本地校验模式 本地拦截 原生模式 无本地审核与拦截 原生宽松 自动放行 人工修正 错误定位 自动夹取 ' +
       'MVU破甲 MVU破限方案 内置破限 额外模型 变量更新预设 随机头部 世界书分流 mvu_plot mvu_update' },
     { id: 'advance', name: '自动推进', icon: 'play', keywords: '推进语预设 循环 次数 间隔' },
     { id: 'opening', name: '开场白', icon: 'book', keywords: '自定义开场白 角色创建' },
   ],
   'textgen-detail': [
     { id: 'worldbook', name: '世界书', icon: 'book' },
-    { id: 'api', name: 'API 配置', icon: 'api', keywords: '正文模型 温度 流式 剧情指导' },
+    { id: 'api', name: 'API 配置', icon: 'api', keywords: '正文模型 温度 流式 同人增强 事实增强 小剧场' },
     { id: 'preset', name: '预设', icon: 'preset', keywords: '正文预设 导入 SillyTavern' },
   ],
   'world-detail': [

@@ -5,13 +5,29 @@ import type { ChatMessage } from './chatMessage';
 const rows: ChatMessage[] = [
   { id: 1, role: 'user', content: '出发' },
   { id: 5, role: 'user', content: '登船', raw: '<行动>登船</行动>', inputImages: ['航线'] },
-  { id: 8, role: 'assistant', content: '入港', choices: ['下船'], raw: '<正文>入港</正文>' },
+  { id: 8, role: 'assistant', content: '入港', factNote: '码头位置', raw: '<正文>入港</正文>' },
   { id: 9, role: 'system', content: '已结算' },
 ];
 const page = { url: '码头', prompt: '白帆' };
 const detail = { msgId: 8, source: '入港', pages: [page] };
 
 describe('编辑楼层', () => {
+  it('修改原行动清除旧卡和重放快照，未改动文字时保留', () => {
+    const user = { ...rows[1], dice: [], diceBlock: '<检定结果>成功</检定结果>' };
+    const changed = editFloor([user], 5, '离船')[0];
+    expect(changed).not.toHaveProperty('dice');
+    expect(changed).not.toHaveProperty('diceBlock');
+    expect(editFloor([user], 5, '登船')[0].diceBlock).toBe(user.diceBlock);
+  });
+  it('修改剧情撤下旧检定选项，保留事实查证和 MVU 修正记录', () => {
+    const assistant = { ...rows[2], dndChoices: ['主角 | 巧手 | DC 13 | 普通 | 撬开舱门'],
+      mvu: { code: '原代码', appliedCode: '新代码', edited: true, issues: [] } };
+    const changed = editFloor([assistant], 8, '已进舱')[0];
+    expect(changed).not.toHaveProperty('dndChoices');
+    expect(changed).toMatchObject({ factNote: '码头位置', mvu: assistant.mvu });
+    expect(editFloor([assistant], 8, '入港')[0].dndChoices).toEqual(assistant.dndChoices);
+  });
+
   it('按实际顺序识别最后一次玩家行动，忽略系统楼和缺失的楼号', () => {
     expect(isLastInput(rows, 5)).toBe(true);
     for (const id of [1, 2, 8, 9]) expect(isLastInput(rows, id)).toBe(false);
@@ -30,10 +46,10 @@ describe('编辑楼层', () => {
     expect(editFloor(rows, 2, '不在末页')).toBe(rows);
   });
 
-  it('保留编辑期间写回的漫画与选项', () => {
+  it('保留编辑期间写回的漫画与事实查证', () => {
     const insert = comicInsert(detail)!;
     const next = editFloor(insert.change(rows), 8, '靠岸');
-    expect(next[2]).toMatchObject({ content: '靠岸', images: [page], choices: ['下船'] });
+    expect(next[2]).toMatchObject({ content: '靠岸', images: [page], factNote: '码头位置' });
     expect(next[2]).not.toHaveProperty('raw');
     expect(rows[2].images).toBeUndefined();
   });

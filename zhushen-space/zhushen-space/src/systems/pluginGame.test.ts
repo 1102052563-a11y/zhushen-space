@@ -12,6 +12,7 @@ import { useApiDebugLog } from './apiDebugLog';
 import { narrativeCheckpoints } from './narrativeCheckpoint';
 import { createNarrativePipeline, pluginNarrativeMessages } from './narrativePipeline';
 import { PLUGIN_CHAT_KEY, pluginChatId, restoredPluginChatId } from './pluginChatIdentity';
+import { splitMvuRequest } from './mvu/request';
 import { TurnManager } from './turnManager';
 
 const host = vi.hoisted(() => ({
@@ -22,12 +23,13 @@ const host = vi.hoisted(() => ({
 }));
 vi.mock('../plugins/host', () => host);
 vi.mock('./narrativeSources', () => ({
-  loadNarrativeSources: async () => ({}), planNarrative: async () => ({ budget: {} }),
+  loadNarrativeSources: async () => ({}), planNarrative: () => ({ budget: {} }),
 }));
 vi.mock('./narrativeRecall', () => ({
   recallNarrative: async () => ({ npcIds: [] }), previewRecall: () => () => '',
 }));
-vi.mock('./narrativeContext', () => ({
+vi.mock('./narrativeContext', async original => ({
+  ...(await original<typeof import('./narrativeContext')>()),
   storyNotices: () => ({}), assembleStory: async () => ({
     system: '规则 {{test}}', history: [{ role: 'user', content: '出发' }], prefilledOpenThink: false,
   }),
@@ -79,7 +81,7 @@ it.each([
     ...snapshot, id: 'ticket', revision: 1, updatedAt: 1,
   }));
   const session = {
-    turns: new TurnManager(), planning: {}, msgId: { current: 1 }, messagesRef: { current: rows.slice(0, 1) },
+    turns: new TurnManager(), msgId: { current: 1 }, messagesRef: { current: rows.slice(0, 1) },
     turnCountRef: { current: 1 }, lastNarrativeRef: { current: '' }, lastUserInputRef: { current: '' },
     paged: () => false, ensureBuiltins: async () => {},
     invalidateReplay: vi.fn(), advanceTurnCount: vi.fn(), prepareTurnState: vi.fn(),
@@ -101,20 +103,27 @@ it.each([
     const prompt = prepared.find(m => m.content.includes('<status_current_variable>'))!.content;
     expect(prompt).toContain('NPC: {}');
     expect(prompt).not.toContain('新增NPC: []');
-    for (const key of ['新增装备', '新增技能', '新增宠物']) expect(prompt).toContain(key + ': []');
-    for (const key of ['任务', '势力']) expect(prompt).toContain(key + ': {}');
-    expect(prompt).not.toMatch(/新增任务|新增势力/);
+    for (const key of ['物品', '装备', '技能', '宠物', '任务']) expect(prompt).toContain(key + ': {}');
+    expect(prompt).not.toMatch(/新增任务|新增势力|新增装备: \[\]|新增技能: \[\]|新增宠物: \[\]/);
+    expect(prompt).not.toMatch(/^(?:万族|领地|冒险团|剧情弧|原著路线|经济|传闻|世界事件|世界历|穿搭|返场NPC|成就|世界声誉|副职业|势力|_势力归档):/m);
     expect(prompt).not.toContain('补充演化');
   }
-  expect(session.setNarrativePreview.mock.calls[0][0]).toBe(prepared);
+  const preview = session.setNarrativePreview.mock.calls[0][0];
+  if (mvu) {
+    // 桌面检查点保留完整变量，重试时应能还原与首次请求相同的精简消息。
+    const restored = splitMvuRequest(structuredClone(prepared), input);
+    expect(preview).toEqual(restored.story);
+    expect(preview[0].content).toBe('规则 通过');
+    expect(JSON.stringify(preview).length).toBeLessThan(JSON.stringify(prepared).length);
+  } else expect(preview).toBe(prepared);
   expect(session.requestNarrative).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    apiChain: [expect.objectContaining({ baseUrl: 'test' })], outMessages: prepared, useStream: true, mvu,
+    apiChain: [expect.objectContaining({ baseUrl: 'test' })], outMessages: preview, useStream: true, mvu,
   }));
 });
 
-it('关插件、联机、图片、细纲和分头草稿不进入插件', async () => {
+it('关插件、联机、图片和分头草稿不进入插件', async () => {
   const { signal } = new AbortController();
-  for (const options of [{ images: ['图'] }, { task: 'outline' as const }, { narrateOnly: true }]) {
+  for (const options of [{ images: ['图'] }, { narrateOnly: true }]) {
     expect(await pluginNarrativeMessages(messages, options, signal)).toBe(messages);
   }
   useMp.setState({ status: 'connecting' });
@@ -141,7 +150,9 @@ it('插件只在单机 MVU 模式收到 game.stat_data 副本，修改副本不�
   useVariableMode.getState().setMode('mvu');
   const snapshot = pluginSnapshot(rows).variables.stat_data as { 主角: { 生命值: number } };
   expect(snapshot.主角.生命值).toEqual(expect.any(Number));
-  expect(snapshot).toMatchObject({ 装备: {}, 技能: {}, 在场NPC: {}, 宠物: {}, 任务: {} });
+  expect(snapshot).toMatchObject({ 装备: {}, 技能: {}, NPC: {}, 宠物: {}, 任务: {}, 交易事件: [], 能量条: {} });
+  for (const key of ['在场NPC', '万族', '领地', '冒险团', '剧情弧', '原著路线', '经济', '传闻', '世界事件', '世界历', '穿搭', '成就', '世界声誉', '返场NPC', '势力', '_势力归档', '副职业'])
+    expect(snapshot).not.toHaveProperty(key);
   snapshot.主角.生命值 = -999;
   expect(pluginSnapshot(rows).variables.stat_data).not.toEqual(snapshot);
   useMp.setState({ status: 'connected' });

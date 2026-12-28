@@ -2,6 +2,7 @@ import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
 import { useState, type ReactNode } from 'react';
+import { cardFields } from '../systems/worldCardSnapshot';
 import { useWorldRecord, formatWorldviewForInjection, formatInheritAnchors, type WorldRecord, type WorldSummary } from '../store/worldRecordStore';
 
 // 世界记录 / 世界志：主角经历过的世界。左列表 → 右详情（世界观骨架 + 离世总结）。
@@ -32,7 +33,7 @@ export default function WorldRecordPanel({ onClose, onGenSummary, summaryBusyId,
   const sel = sorted.find((r) => r.id === selId) ?? sorted[0];
 
   return (
-    <div data-sheet="WorldRecord" className="atlas-view atlas-worldRecord fixed inset-0 z-40 bg-void/95 backdrop-blur-sm flex flex-col">
+    <div data-sheet="WorldRecord" data-escape-layer="" className="atlas-view atlas-worldRecord fixed inset-0 z-40 bg-void/95 backdrop-blur-sm flex flex-col">
       {/* 头部 */}
       <div data-sheet-head="" className="atlas-full-head shrink-0 flex items-center gap-3 px-6 py-3 border-b border-edge">
         <PanelMark id="worldRecord" /><h2 className="text-lg font-bold">世界记录</h2>
@@ -101,6 +102,20 @@ export default function WorldRecordPanel({ onClose, onGenSummary, summaryBusyId,
                   </div>
                 </div>
 
+                {sel.cardSnapshot && (
+                  <details key={sel.id} className="rounded-lg border border-edge px-4 py-3 text-sm">
+                    <summary className="cursor-pointer text-god">
+                      {sel.entrySnapshot ? '本次入场卡' : sel.status === 'draft' ? '世界卡草稿' : '历史卡片（可能未包含入场修改）'}
+                    </summary>
+                    <dl className="mt-3 space-y-2">
+                      {Object.entries(cardFields).map(([field, label]) => sel.cardSnapshot?.[field] ? (
+                        <div key={field}><dt className="text-dim">{label}</dt>
+                          <dd className="whitespace-pre-wrap break-words">{sel.cardSnapshot[field]}</dd>
+                        </div>
+                      ) : null)}
+                    </dl>
+                  </details>
+                )}
                 {/* 世界观（可编辑·override 影响注入） */}
                 <EditableBlock
                   key={`wv_${sel.id}`}

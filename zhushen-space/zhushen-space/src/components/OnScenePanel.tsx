@@ -3,7 +3,8 @@ import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useNpc, hasRealNpcName, type NpcRecord } from '../store/npcStore';
 import { useCharacters } from '../store/characterStore';
-import { lvFromRealm, tierFxClass, effectiveResource } from '../systems/derivedStats';
+import { lvFromRealm, effectiveResource } from '../systems/derivedStats';
+import { TierBadge } from './resonance/RankBadge';
 import { npcCombatStats } from '../systems/combatStats';
 import { useHoloViewer } from '../store/holoViewerStore';
 import { PortraitPicker } from './PortraitPicker';
@@ -23,23 +24,28 @@ export default function OnScenePanel({ onOpenNpc }: { onOpenNpc: (id: string) =>
     Object.values(s.npcs).filter((r) => r.onScene && !r.isDead && hasRealNpcName(r)),   // 杜绝无名编号空壳(C11/C22…)出现在在场浮窗
   ));
 
-  // 复制再排序：onScene 是 useShallow 缓存的那个数组，原地 sort 会改到缓存
-  const list = [...onScene]
-    .sort((a, b) => (b.lastSeenTurn ?? 0) - (a.lastSeenTurn ?? 0) || (b.favor ?? 0) - (a.favor ?? 0));
-
-  if (list.length === 0) return null;
+  if (onScene.length === 0) return null;
 
   return (
-    <QuickShelf icon="user" name="在场人物" count={list.length}>
-          <div
-            className="overflow-y-auto p-1.5 space-y-1.5 onscene-scroll"
-            style={{ maxHeight: MAX_VISIBLE * (CARD_H + 6) + 6 }}
-          >
-            {list.map((r) => (
-              <OnSceneCard key={r.id} npc={r} onOpen={() => onOpenNpc(r.id)} />
-            ))}
-          </div>
+    <QuickShelf icon="user" name="在场人物" count={onScene.length}>
+      <OnSceneList onScene={onScene} onOpenNpc={onOpenNpc} />
     </QuickShelf>
+  );
+}
+
+function OnSceneList({ onScene, onOpenNpc }: { onScene: NpcRecord[]; onOpenNpc(id: string): void }) {
+  // 展开时才排序，保留 useShallow 缓存的原始顺序。
+  const list = [...onScene]
+    .sort((a, b) => (b.lastSeenTurn ?? 0) - (a.lastSeenTurn ?? 0) || (b.favor ?? 0) - (a.favor ?? 0));
+  return (
+    <div
+      className="overflow-y-auto p-1.5 space-y-1.5 onscene-scroll"
+      style={{ maxHeight: MAX_VISIBLE * (CARD_H + 6) + 6 }}
+    >
+      {list.map((r) => (
+        <OnSceneCard key={r.id} npc={r} onOpen={() => onOpenNpc(r.id)} />
+      ))}
+    </div>
   );
 }
 
@@ -103,7 +109,7 @@ function OnSceneCard({ npc, onOpen }: { npc: NpcRecord; onOpen: () => void }) {
           {npc.partyMember && <span className="shrink-0 text-[9px] font-mono px-1 rounded border border-sky-500/50 text-sky-300/80 bg-sky-900/20" title="临时队友">队</span>}
         </div>
         <div className="text-[11px] font-mono text-dim/60 truncate">
-          {tier && <span className={`${tierFxClass(tier)} font-bold`}>{tier}</span>}
+          {tier && <TierBadge tier={tier} />}
           {lv > 0 && <span className="text-dim/50"> Lv.{lv}</span>}
         </div>
         {identity && <div className="text-[11px] text-dim/55 truncate">{identity}</div>}

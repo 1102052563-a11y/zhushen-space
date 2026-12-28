@@ -1,6 +1,10 @@
 /* 游戏内的公共工具与阅读区域。配色来自当前主题，保留正文的用户字体和字号。 */
-.game-shell { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+.game-shell {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  --game-mast-bottom: calc(var(--game-mast-height, 3.5rem) + env(safe-area-inset-top));
+}
 .game-mast {
+  padding-block: 5px;
   padding-inline: 18px;
   background: radial-gradient(ellipse 46% 95px at 50% -35%, rgb(var(--c-god) / .08), transparent),
               rgb(var(--c-panel));
@@ -26,7 +30,7 @@
 .game-mast button[aria-label="返回主界面"], .game-mast button[aria-label="命令面板"] { display: inline-flex; }
 .game-mast kbd { color: rgb(var(--c-dim)); font-size: 11px; white-space: nowrap; }
 .game-clock {
-  max-width: 43%; display: flex; align-items: center; gap: 10px;
+  max-width: 54%; display: flex; align-items: center; gap: 10px;
   color: rgb(var(--c-gold));
 }
 .game-clock::before, .game-clock::after {
@@ -36,7 +40,25 @@
 .game-clock::after { transform: scaleX(-1); }
 .game-clock > svg { flex: none; }
 .game-clock .hdr-time { font: 600 17px/1.32 var(--app-font); letter-spacing: .14em; color: rgb(var(--c-ink)); }
-.game-clock .hdr-sub { color: rgb(var(--c-dim)); font-size: 11px; }
+.game-clock .hdr-sub { color: rgb(var(--c-dim)); font-size: 12px; line-height: 1.4; }
+.hdr-clocks {
+  display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 22px;
+  font-variant-numeric: tabular-nums;
+}
+.hdr-clocks > span { display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; text-wrap: balance; }
+.hdr-clocks b { flex: none; color: rgb(var(--c-god)); font-weight: 500; }
+header.wfx-lt .hdr-clocks b { color: #15354e; }
+@media (max-width:639px) {
+  .hdr-clocks { gap: 0 9px; }
+  .hdr-clocks > span { gap: 3px; white-space: nowrap; min-width: 0; }
+  .game-clock .hdr-clocks { line-height: 1.65; font-weight: 500; }
+  .game-mast.wfx-lt .game-clock { border-radius: 8px; background: rgb(232 244 255 / .48); backdrop-filter: blur(4px); }
+  .game-mast.wfx-lt .game-clock .hdr-time { color: #10263b; }
+  .game-mast.wfx-lt .game-clock .hdr-sub { color: #10334b; }
+}
+@media (max-width:1023px) {
+  .game-shell:has(.atlas-world-card) .chat-trigger { visibility: hidden; pointer-events: none; }
+}
 @media (min-width:1024px) {
   .game-mast .mast-save { color: rgb(var(--c-god)); }
 }
@@ -48,9 +70,21 @@
   .game-mast > div > button { width: 36px; height: 36px; padding: 0; }
   .game-clock { max-width: calc(100% - 162px); gap: 5px; }
   .game-clock .hdr-time { font-size: 15px; letter-spacing: .08em; }
-  .game-clock .hdr-sub { font-size: 10px; }
+  .game-clock .hdr-sub { font-size: 11px; }
   .game-clock::before, .game-clock::after { display: none; }
   .game-clock > svg { width: 29px; }
+}
+@media (max-width: 420px) {
+  .game-clock > svg { display: none; }
+}
+/* 单时间与开场保留一行，双时钟才给中间让出空间。 */
+@media (max-width: 369px) {
+  .game-mast:has(.hdr-clocks > span + span) > div.flex { flex-direction: column; flex: none; }
+  .game-mast:has(.hdr-clocks > span + span) .game-clock { max-width: calc(100% - 88px); }
+}
+@media (max-width: 307px) {
+  .game-mast > div.flex { flex-direction: column; flex: none; }
+  .game-clock { max-width: calc(100% - 88px); }
 }
 .game-reading { background: rgb(var(--c-void)); }
 .game-pages {
@@ -166,7 +200,7 @@
 .action-composer > button[aria-label="停止循环自动推进"] { background-color: rgb(var(--c-blood) / .18); color: rgb(var(--c-blood)); }
 .game-reading button:focus-visible,.game-mast button:focus-visible { outline: 2px solid rgb(var(--c-god) / .77); outline-offset: -2px; }
 .turn-tools .turn-commands > button { padding-inline: 6px; }
-.turn-tools .turn-commands > button:last-child { color: rgb(var(--c-blood)); }
+.turn-tools .turn-commands > button[data-stop-updates] { color: rgb(var(--c-blood)); }
 [data-ui-light="1"] .turn-strip :is(button, [role=status] > span:not(.text-blood)),
 [data-ui-light="1"] .game-reading .narrative-heading { color: rgb(var(--c-ink)); }
 [data-ui-light="1"] .action-composer > button[data-action=send] {

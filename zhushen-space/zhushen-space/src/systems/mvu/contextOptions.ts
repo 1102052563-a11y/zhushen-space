@@ -1,4 +1,4 @@
-/** 上下文只控制本轮发送视图，绝不裁剪存档或关闭关键资料保护。 */
+/** 控制本轮变量视图、更新协议和 NPC 建档规则，不裁剪已有存档。 */
 export interface MvuContextOptions {
   enabled: boolean;
   fullTurns: number;
@@ -13,13 +13,27 @@ export interface MvuContextOptions {
   sideQuests: number;
   autoWake: boolean;
   dynamicRules: boolean;
+  sceneRules: boolean;
+  tieredNpcs: boolean;
+  compactNpcLoadout: boolean;
+  compactNpcFields: boolean;
+  compactHeroFields: boolean;
+  compactProtocol: boolean;
 }
 
 const defaults: MvuContextOptions = {
-  enabled: true, fullTurns: 100, mode: 'balanced', maxChars: 0,
-  npcDetail: 8, npcIndex: 20, sleepTurns: 30, itemDetail: 15, skillDetail: 12,
-  recentDeeds: 5, sideQuests: 3, autoWake: true, dynamicRules: true,
+  enabled: true, fullTurns: 5, mode: 'balanced', maxChars: 0,
+  npcDetail: 3, npcIndex: 20, sleepTurns: 30, itemDetail: 15, skillDetail: 12,
+  recentDeeds: 5, sideQuests: 3, autoWake: true, dynamicRules: true, sceneRules: true,
+  tieredNpcs: true, compactNpcLoadout: true, compactNpcFields: true,
+  compactHeroFields: true, compactProtocol: true,
 };
+
+const switchFields = [
+  'enabled', 'autoWake', 'dynamicRules', 'sceneRules', 'tieredNpcs', 'compactNpcLoadout', 'compactNpcFields',
+  'compactHeroFields', 'compactProtocol',
+] as const;
+export type MvuContextSwitch = typeof switchFields[number];
 
 export const contextLimits = {
   maxChars: 1000000,
@@ -38,7 +52,7 @@ export function readMvuContext(value?: unknown): MvuContextOptions {
   const result = { ...defaults };
   if (!value || typeof value !== 'object' || Array.isArray(value)) return result;
   const input = value as Record<string, unknown>;
-  for (const key of ['enabled', 'autoWake', 'dynamicRules'] as const) {
+  for (const key of switchFields) {
     const v = input[key];
     if (typeof v === 'boolean') result[key] = v;
   }

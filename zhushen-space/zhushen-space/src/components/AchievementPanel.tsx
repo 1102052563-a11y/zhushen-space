@@ -7,7 +7,7 @@ import { RARITY_CLS } from '../store/characterStore';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { useMisc } from '../store/miscStore';
 import { apiChatFallback } from '../systems/apiChat';
-import { lenientJsonParse } from '../systems/stateParser';
+import { parseSingleObjectReply } from '../systems/modelJson';
 import { ACHIEVEMENT_GEN_RULE } from '../promptRules';
 import { getPrompt } from '../store/promptOverrideStore';   // 预设中心：主提示词 override
 import { buildPlayerGenContext } from '../systems/playerGenContext';
@@ -16,13 +16,6 @@ import { ACHV_CATALOG } from '../systems/achievementCatalog';
 
 const CATEGORIES = ['全部', '战斗', '探索', '任务', '生存', '隐藏', '其他'];
 const CAT_OK = ['战斗', '探索', '任务', '生存', '隐藏', '其他'];
-
-function extractJson(text: string): string {
-  let s = String(text ?? '').replace(/```json/gi, '').replace(/```/g, '').trim();
-  const i = s.indexOf('{'), j = s.lastIndexOf('}');
-  if (i >= 0 && j > i) s = s.slice(i, j + 1);
-  return s;
-}
 
 /* 调 AI 据主角当前处境「凭空」解锁一条贴切成就（走主角演化路由，回退正文/共享 API）。
    id 一律前端新生成，避免 AI 复用 id 覆盖既有成就（addAchievement 按 id 或同名 upsert）。 */
@@ -38,7 +31,7 @@ async function genAchievement(existing: Achievement[]): Promise<Omit<Achievement
     { role: 'system', content: getPrompt('ACHIEVEMENT_GEN_RULE', ACHIEVEMENT_GEN_RULE) },
     { role: 'user', content: userMsg },
   ], { promptTask: 'achievement', timeoutMs: 120000 });
-  const raw: any = lenientJsonParse(extractJson(content ?? ''));
+  const raw: any = parseSingleObjectReply(content);
   if (!raw || typeof raw !== 'object' || !raw.name) {
     reportGenerationFailure({ traceId, reply: content, error: '回复缺少有效的名称字段' });
     return null;

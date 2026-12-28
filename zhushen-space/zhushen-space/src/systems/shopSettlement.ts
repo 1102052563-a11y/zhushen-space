@@ -1,5 +1,8 @@
 import { useItems, ITEM_CATEGORIES, type ItemCategory, type InventoryItem } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
+import { lkItemField, useLocks } from '../store/lockStore';
+import { isLoanItem } from './mpExchangeGuard';
+import { receivedItemEvent } from './ledger/itemCore';
 import { captureBackground } from './backgroundTasks';
 import { onStateCommit, runStateTransaction } from './stateTransaction';
 import { reportFacilityOutcome } from './facilityBridge';
@@ -32,7 +35,9 @@ export function shopScope() {
 export function validSaleQuote(quote?: SaleQuote) {
   if (!quote || !quote.current() || !Number.isSafeInteger(quote.price) || quote.price <= 0) return false;
   const item = quote.item;
-  return !item.locked && !item.equipped && Number.isSafeInteger(quote.qty) && quote.qty > 0 &&
+  return !item.locked && !item.equipped && !item.archived && !isLoanItem(item) &&
+    !useLocks.getState().locksWithPrefix(lkItemField(item.id, '')).length &&
+    Number.isSafeInteger(quote.qty) && quote.qty > 0 &&
     item.quantity === quote.qty && useItems.getState().items.find(x => x.id === item.id) === item;
 }
 
@@ -53,9 +58,17 @@ function count() {
   return useItems.getState().items.reduce((sum, it) => sum + (it.quantity ?? 1), 0);
 }
 
-export function buyShopItems(batch: ShopItem[], current: () => boolean) {
+// 面板每次确认产生独立订单。同一订单回调复用身份，重新补货或重新选购会生成新订单。
+const orders = new WeakMap<ShopItem[], string>();
+export function buyShopItems(batch: ShopItem[], current: () => boolean, orderId?: string) {
   if (!batch.length || !current()) throw Error('商品已过期，请重新补货');
   const localName = useMisc.getState().localCurrencyName;
+  const receipt = orderId || orders.get(batch) || globalThis.crypto?.randomUUID?.() ||
+    Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+  if (receipt.length > 128) throw Error('订单标识过长');
+  orders.set(batch, receipt);
+  const eventId = 'shop:buy:' + receipt;
+  if (useItems.getState().shopOrders.includes(receipt) || receivedItemEvent(eventId)) return;
   runStateTransaction('系统商店购买', () => {
     let need当地 = 0;
     const bought: string[] = [];
@@ -75,10 +88,11 @@ export function buyShopItems(batch: ShopItem[], current: () => boolean) {
         equipped: false, tags: [], subType: it.subType, combatStat: it.combatStat, durability: it.durability,
         requirement: it.requirement, affix: it.affix, origin: it.origin ?? '系统商店', intro: it.intro,
         appearance: it.appearance, score: it.score, acquisition: '系统商店购买',
-      });
-      if (count() !== before + qty) throw Error('商品入库失败');
+      }, 'shop', bought.length === 0 ? eventId : undefined);
+      if (!Number.isSafeInteger(before + qty) || count() !== before + qty) throw Error('商品入库失败');
       bought.push(it.name);
     }
+    useItems.setState(s => ({ shopOrders: [...s.shopOrders.slice(-499), receipt] }));
     onStateCommit(() => reportFacilityOutcome({
       source: '系统商店',
       summary: `主角在系统商店购入 ${bought.slice(0, 6).map((x) => `「${x}」`).join('、')}${bought.length > 6 ? ' 等' : ''}${need当地 > 0 ? `（其中部分以${localName || '当地货币'}支付 ${need当地}）` : ''}，已入背包`,

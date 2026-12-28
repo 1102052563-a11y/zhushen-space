@@ -4,6 +4,7 @@ import type { ChatMessage } from './chatMessage';
 import { loadForDisplay, suspendChatUntilReload, type StoredMsg } from './chatDb';
 import { debouncedLocalStorage, flushPersistWrites, persistWritesSuspended, resumePersistWrites } from './compressedStorage';
 import { gameStorage } from '../platform/gameStorage';
+import { ADVISOR_KEY, useAdvisor } from '../store/advisorStore';
 import { VARIABLE_MODE_KEY, isMvuMode, useNextGameVariableMode, useVariableMode } from '../store/variableMode';
 import { TurnManager } from './turnManager';
 import { captureBackground } from './backgroundTasks';
@@ -134,6 +135,31 @@ it('游戏插件的聊天标识跟随存档恢复，旧档不会沿用当前对�
   expect(localStorage.getItem(PLUGIN_CHAT_KEY)).toBe(original);
 });
 
+it.each([false, true])('参谋聊天、草稿和采用记录随存档切换，旧档缺键时从空白开始，旧档 %s', async legacy => {
+  const { push, clear, setDraft, markApplied } = useAdvisor.getState();
+  if (!legacy) {
+    clear();
+    const id = push('assistant', '甲的提案', '水城', 29);
+    markApplied(id, 1);
+    setDraft('甲的追问');
+  }
+  const slot = await saveSlot(null, '旅程甲', previous, false);
+  expect(db.slots.get(slot)!.data.messages).toEqual(previous);
+  clear();
+  push('user', '另一条时间线', '山城', 7);
+  setDraft('乙的追问');
+  await loadSlot(slot);
+  await useAdvisor.persist.rehydrate();
+  if (legacy) {
+    expect(localStorage.getItem(ADVISOR_KEY)).toBeNull();
+    expect(useAdvisor.getState()).toMatchObject({ msgs: [], draft: '' });
+  } else {
+    expect(useAdvisor.getState()).toMatchObject({
+      msgs: [{ role: 'assistant', content: '甲的提案', world: '水城', turn: 29, applied: [1] }], draft: '甲的追问',
+    });
+  }
+});
+
 it.each(['固定自动档', '滚动快照'])('%s 保存真正发送前的对话和状态，旧快照隔多轮也不串档', async kind => {
   await saveSlot('autosnap_1000000000000', '25 回合', other, false);
   const oldInventory = JSON.stringify({ state: { items: ['物品29'] } });
@@ -236,6 +262,21 @@ async function webTurnPoint() {
   vi.mocked(loadForDisplay).mockResolvedValue(structuredClone(rows));
   return { before, rows, rollback };
 }
+
+it('回退参谋会话时还原草稿和提案状态，去掉此后新增的问答', async () => {
+  const { push, clear, setDraft, markApplied } = useAdvisor.getState();
+  clear();
+  const id = push('assistant', '备选路线', '山城', 29);
+  setDraft('追问风险');
+  const { rollback } = await webTurnPoint();
+  markApplied(id, 0);
+  setDraft('');
+  push('user', '追问风险', '山城', 30);
+  await loadSlot(UNDO_ID, undefined, { turn: 30, point: rollback.point });
+  await useAdvisor.persist.rehydrate();
+  expect(useAdvisor.getState()).toMatchObject({ msgs: [{ id, turn: 29 }], draft: '追问风险' });
+  expect(useAdvisor.getState().msgs[0].applied).toBeUndefined();
+});
 
 it.each(['standard', 'mvu', 'legacy'] as const)('回退、重生成和重算共用的恢复点保留当前变量模式 · %s', async old => {
   if (old !== 'legacy') useVariableMode.getState().setMode(old);

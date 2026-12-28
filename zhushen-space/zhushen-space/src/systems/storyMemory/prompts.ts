@@ -5,7 +5,7 @@ const tag = 'storySummary';
 
 export function summaryPrompt(plan: SummaryPlan, cfg: StoryConfig, shared = false) {
   const large = plan.kind === 'large';
-  const maintain = !large && !plan.previous;
+  const maintain = !large && !plan.previous && plan.trackThreads !== false;
   const scope = large
     ? '按时间顺序归纳所给小总结中的主要转折、人物关系、物品去向、世界变化和仍未解决的伏笔。区分不同世界，避免重复细节。关联伏笔状态供核对，done 代表已经完成，不重复列为未决，不把本段之后的进展倒写进历史。'
     : '只记录给定回合中实际发生的事件、关键对话、人物关系、物品去向和承诺。玩家的意图、猜想和尝试不能当作已发生的结果。';
@@ -29,6 +29,9 @@ export function summaryPrompt(plan: SummaryPlan, cfg: StoryConfig, shared = fals
   const user = [
     plan.threads.length ? '【已有伏笔，仅供核对】' + JSON.stringify(plan.threads.map(({ id, text, status }) => ({ id, text, status }))) : '',
     (large ? '【待归档小总结】' : '【待总结的回合原文】') + JSON.stringify(material),
+    // 长篇原文中的对白和时间块容易被当成最后一个用户请求。独立总结在原文之后重申任务和返回结构。
+    shared ? '' : '【归档要求】以上第 ' + plan.from + '～' + plan.to + ' 回合的素材到此结束。请现在完成剧情' +
+      (large ? '大' : '小') + '总结，保留实际收支与物品去向。不要续写、询问下一步或解释格式。只返回一个 JSON 对象 ' + output,
   ].filter(Boolean).join('\n');
   return { system, user };
 }

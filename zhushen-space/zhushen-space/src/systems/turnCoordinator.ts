@@ -3,6 +3,7 @@ import { prepareAutomaticEvolution } from './automaticEvolution';
 import type { EvolutionReport } from './evolutionSchedule';
 import { applyCombatVitals } from './combatHelpers';
 import { generateDispatchReport } from './dispatchReport';
+import { settleTeamEvolution } from './groupEvolutionSettlement';
 import { currentEvoEpoch, evoEpochStale } from './evoGuard';
 import { finishEvolution, prepareEvolution, type NarrativeState } from './narrativeSettlement';
 import {
@@ -51,6 +52,14 @@ export function coordinateTurn(ctx: TurnContext) {
   return pending;
 }
 
+function teamSkipReason(book: TurnContext['book'], connected: boolean) {
+  if (connected) return '联机时暂停 MVU 的独立冒险团演化';
+  if (book.replayTeam || book.mvu?.reroll) return book.teamReply
+    ? '已沿用原楼的冒险团指令，未再次请求'
+    : '原楼没有已保存的冒险团指令，重算时不追加请求';
+  return '未启用独立冒险团演化';
+}
+
 function startSettlement(ctx: TurnContext) {
   const { turns, book, narrative, combat, assistantMsgId } = ctx;
   const turn = book.turn;
@@ -71,8 +80,12 @@ function startSettlement(ctx: TurnContext) {
 
   async function resolve() {
     const auto = prepareAutomaticEvolution(book, narrative, ctx.runners, current,
-      !!combat || useCombat.getState().battle.active, connected, assistantMsgId);
+      !!combat || useCombat.getState().battle.active, connected, assistantMsgId, ctx.rows);
     const prepared = prepareEvolution(ctx, auto.presence);
+    // 派遣已按行动前进度重新结算。只补原楼的团队增量，避免重复派遣奖励或带回手动修改。
+    if (book.mvu && book.replayTeam && book.teamReply && !connected) {
+      settleTeamEvolution({ turn, current }, book.teamReply);
+    }
     ctx.refreshOwners();
     const { phases, skipped, localOnly } = planPostNarrativePhases({
       turn, narrative, assistantMsgId, book, ...auto.routing,
@@ -80,7 +93,8 @@ function startSettlement(ctx: TurnContext) {
       onCombat: () => { if (combat) runStateTransaction('战斗数值校正', () => applyCombatVitals(combat)); },
     }, auto.runners);
     for (const key of skipped) {
-      const reason = localOnly ? '仅重算 MVU，跳过其他演化' : book.mvuMode && !book.mvu ? '世界清算由结算面板处理，常规演化已暂停' : book.mvu
+      const reason = key === 'team' && book.mvu ? teamSkipReason(book, connected)
+        : localOnly ? '仅重算 MVU，跳过其他演化' : book.mvuMode && !book.mvu ? '世界清算由结算面板处理，常规演化已暂停' : book.mvu
         ? book.mvu.pending ? 'MVU 变量待核对，未自动补算' : 'MVU 随正文更新，无需补充演化'
         : '正文未标记变化，本轮也未发现相关线索，跳过额外请求';
       if (key === 'item' || key === 'npc' || key === 'pet' || key === 'player') {

@@ -1,30 +1,44 @@
-import { parseBioChips, bioFxClass, bioVarClass } from '../systems/bioStrength';
+import type { CSSProperties } from 'react';
+import { parseBioChips, bioVarClass } from '../systems/bioStrength';
+import { useSettings } from '../store/settingsStore';
+import { bioIcon } from './resonance/bioIcon';
+import { bioColor } from './resonance/palette';
+import './resonance/RankBadge.css';
 
-/* 生物强度徽章：把「资质T0·杂鱼 / 战力T1·兵卒」渲染成一档一色的小胶囊徽章（T0~T16 十七档色阶）。
-   纯展示层——档位判定仍归 systems/bioStrength.ts，本组件只解析文本 + 套 CSS 挂钩（index.css `.bio-chip/.bio-b*`）。
-   - text 吃 bioStrengthLabel 的输出，也吃旧存档 npc.bioStrength 的自由文本；认不出档位的原样回退纯文字（不猜档）
-   - size: sm = 面板（主角侧栏 / NPC 详情） · xs = 列表行（临时队伍 / 分享卡）
-   - fallback: text 为空时显示的占位文字（不传则整体不渲染） */
-export default function BioBadge({ text, size = 'sm', title, className = '', fallback }: {
+// 只使用本地绘制的固定 SVG。存档文字始终作为 React 文本节点渲染。
+const glyphs = bioColor.map((_, i) => ({ __html: bioIcon(i) }));
+
+/** 使用生物强度原有判档。旧档中无法识别的段落保留原文，只有详情页传入 onToggle 后可展开。 */
+export default function BioBadge({ text, size = 'sm', title, className = '', fallback, expanded, onToggle }: {
   text?: string; size?: 'sm' | 'xs'; title?: string; className?: string; fallback?: string;
+  expanded?: number; onToggle?: (level: number) => void;
 }) {
+  const fx = useSettings(s => s.holoCardFx);
   const chips = parseBioChips(text);
   const fbSize = size === 'xs' ? 'text-[10px]' : 'text-[12px]';
   if (!chips.length) return fallback ? <span className={`${fbSize} font-mono text-dim/40 ${className}`}>{fallback}</span> : null;
-  const shell = size === 'xs' ? 'px-1.5 py-[1px] gap-1' : 'px-2 py-[2px] gap-1.5';
   const nameSize = size === 'xs' ? 'text-[11px]' : 'text-[12.5px]';
   return (
-    <span className={`inline-flex flex-wrap items-center gap-1 ${className}`} title={title}>
-      {chips.map((c, i) => c.num < 0
-        ? <span key={i} className={`${nameSize} font-mono text-amber-300/70`}>{c.raw}</span>
-        : (
-          <span key={i} className={`bio-chip ${bioVarClass(c.num)} ${shell}`}>
-            <i className="bio-pip" />
+    <span className={`inline-flex flex-wrap items-center gap-1 min-w-0 max-w-full ${className}`} title={title}>
+      {chips.map((c, i) => {
+        if (c.num < 0) return <span key={i} className={`${nameSize} font-mono text-amber-300/70`}>{c.raw}</span>;
+        const chip = (
+          <span key={i} className={`bio-chip rank-mark rank-bio ${bioVarClass(c.num)}`} data-compact={size === 'xs'} data-fx={fx}
+            style={{ '--rank-tone': bioColor[c.num] } as CSSProperties}>
+            <svg aria-hidden="true" className="rank-glyph" viewBox="0 0 32 32" dangerouslySetInnerHTML={glyphs[c.num]} />
             {c.kind && <span className="bio-chip-k">{c.kind}</span>}
             <span className="bio-chip-t">{c.code}</span>
-            <span className={`${bioFxClass(c.num)} ${nameSize} font-bold`}>{c.name}</span>
+            <b className="rank-letter">{c.name}</b>
           </span>
-        ))}
+        );
+        if (!onToggle || !fx) return chip;
+        return (
+          <button key={i} type="button" className="rank-trigger" aria-expanded={expanded === c.num} onClick={() => onToggle(c.num)}
+            aria-label={`${expanded === c.num ? '收起' : '查看'}${c.kind}${c.code}·${c.name}的生物强度特效`}>
+            {chip}
+          </button>
+        );
+      })}
     </span>
   );
 }

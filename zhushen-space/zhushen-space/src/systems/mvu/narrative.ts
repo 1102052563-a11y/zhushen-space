@@ -1,17 +1,23 @@
-import { contextForMacros, type MvuContext } from './context';
+import { inspectTextSnapshot, verifyRetryContext } from './checkpointView';
+import { nativeSettlement } from './nativeSettlement';
+import { activityView, captureContext, projectMvuContext, type MvuContext } from './context';
+import { checkContextAccess } from './contextAccess';
+import { readMvuContext } from './contextOptions';
 import type { MvuReceipt } from './receipt';
 import { useItems } from '../../store/itemStore';
+import type { PanelEntry } from '../panelHistory';
 import { panelGuard } from '../panelGuard';
 import { planFactions } from './factions';
-import { planCommunities } from './communities';
 import { planTrades } from './trades';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import type { ChatMessage } from '../chatMessage';
 import { displayNarrative } from '../narrativeOutput';
-import { planCast } from './cast';
-import { equal } from './castFields';
+import { isModelServiceError, serviceErrorReason } from '../completionStatus';
+import { planCast, repairCastReturn } from './cast';
+import { boundaryChange, changedTarget, changedTag, inspectMvuData } from './snapshotGuard';
 import { planPlayerStatuses } from './castRows';
-import { planMvuGameChanges } from './game';
+import { reviewEffects, reviewMvu } from '../settlementReview';
+import { planMvuGameChanges, repairMvuClocks } from './game';
 import { itemKey } from './inventory';
 import { planHero } from './hero';
 import { planHonors } from './honors';
@@ -20,17 +26,19 @@ import { planWorld } from './world';
 import { planResources } from './resources';
 import { syncPlayerVitalsMax } from '../playerVitals';
 import { planGear } from './gear';
+import { withRelaxedMvu } from './relaxed';
 import { withMvuBounds } from './limits';
 import { publicMvuText } from './publicPaths';
 import { buildMvuPrompt, applyMvuPatch, stripMvuUpdates, type PatchContext, type VerifiedPatch } from './protocol';
 import type { ModuleRetry } from './moduleRetry';
 import { readMvuEnvelope } from './envelope';
+import { checkAction } from './actionBoundary';
 import { failureIssue, isolate, issue, messageOf, partition, type Group, type MvuIssue } from './settlementGroups';
 import { prepareLocalCurrency } from './localCurrency';
 import { mvuExpander } from './breakPreset';
 import { planArrival } from './arrival';
 import { planQuests } from './quests';
-import { normalizeMvuTime } from './questTime';
+import { clockFormat } from '../gameClock';
 import { buildMvuSnapshot } from './snapshot';
 
 // 使用独立的 system 楼层。桌面版中断后重试也能从原始消息恢复当时的协议与变量。
@@ -48,17 +56,27 @@ export function findMvuPrompt(messages: readonly { role: string; content: unknow
 }
 
 export interface MvuPlan {
+  native?: boolean;
   pending?: string;
   reroll?: boolean;
 }
-export type MvuBaseline = Pick<ReturnType<typeof buildMvuSnapshot>, 'data' | 'rules'> & { context?: MvuContext; worldBookText?: string; facilityGranted?: readonly string[] };
-export type MvuReroll = { code: string; selection?: ModuleRetry } & Pick<ChatMessage, 'content' | 'raw' | 'think' | 'images' | 'choices'>;
+/** 联合楼部分纠错后，只有指定的原始操作使用了正文补充的变量表。 */
+type TurnContext = MvuContext & { storyIndices?: readonly number[] };
+export type MvuBaseline = Pick<ReturnType<typeof buildMvuSnapshot>, 'data' | 'rules'> & { context?: TurnContext; worldBookText?: string; facilityGranted?: readonly string[] };
+export type MvuReroll = { code: string; selection?: ModuleRetry; checkpoint?: string } & Pick<ChatMessage, 'content' | 'raw' | 'think' | 'images'>;
 export interface MvuSettlement {
+  separate?: boolean;
+  reviews?: ReturnType<typeof reviewMvu>;
+  native?: boolean;
+  sourceWritten?: boolean;
+  energyWritten?: boolean;
   commands: string;
   plan: MvuPlan;
   before?: MvuBaseline;
   trades?: string[];
+  recipients?: ReadonlySet<string>;
   panelSkips?: string[];
+  panelTrades?: PanelEntry[];
   powerSkips?: string[];
   repairs?: string[];
   issues?: MvuIssue[];
@@ -68,34 +86,50 @@ export interface MvuSettlement {
   afterRollback?: (reason: string) => MvuSettlement | undefined;
 }
 
-export function renderMvu({ data, rules }: MvuBaseline, separate = false) {
+export function renderMvu(base: MvuBaseline & { input?: string }, separate = false) {
+  const { data, rules } = activityView(base, base.input ?? '');
   return (separate ? separateHeader : header) + buildMvuPrompt(data, rules);
 }
 
 export const mvuWorldHeader = '【MVU · 回合世界书快照】\n';
-const plotRule = '【MVU · 剧情边界】按玩家已表明的行动推进，进入新世界、花点、分配属性和主动升级须有明确选择。区分临时加成与永久成长、技能等级与品阶、任务预告与实际发放。只依据当前角色能获知的事实写反应。世界书中旧变量路径和输出示例仅作设定参考，结算按本轮变量表。';
+const plotRule = '【MVU · 剧情边界】只写入已发生的事。询问与备选均不授权扣款、交货、登记队伍或接受可选任务。世界之源公示如有增长，同步用 replace /主角/世界之源 写公示后的累计数，预告不计。主动技能依实际发动次数按档案记消耗，未选择的行动不要代做。进入新世界、花点、分配属性和主动升级须有明确选择。区分临时加成与永久成长、技能等级与品阶、任务预告与实际发放。只依据当前角色能获知的事实写反应。世界书中旧变量路径和输出示例仅作设定参考，结算按本轮变量表。';
 
 // 本次组装复用同一份快照，原消息仍可独立序列化为桌面端中断检查点。
-const prepared = new WeakMap<PromptMessage[], { prompt: string; base: MvuBaseline }>();
+type Prepared = { prompt: string; base: MvuBaseline;
+  macro?: { input: string; policy: MvuContext; view: ReturnType<typeof projectMvuContext> } };
+const prepared = new WeakMap<PromptMessage[], Prepared>();
 export function originalMvuBase(messages: PromptMessage[], prompt: string, input: string) {
   const saved = prepared.get(messages);
-  if (saved?.prompt === prompt) return saved.base;
-  const base = buildMvuSnapshot(input);
-  return renderMvu(base, isSeparateMvuPrompt(prompt)) === prompt ? base : undefined;
+  if (saved?.prompt === prompt) return saved;
+  // 中断重试尚未发出请求。保留原输入、世界书和请求方式，以重试时的状态同时生成请求和比较基线。
+  const { data, rules } = buildMvuSnapshot(input);
+  const base = { data, rules };
+  const refreshed = renderMvu({ ...base, input }, isSeparateMvuPrompt(prompt));
+  if (refreshed !== prompt) verifyRetryContext(prompt, refreshed);
+  return { base, prompt: refreshed, macro: undefined };
 }
 
-export function insertMvuPrompt(messages: PromptMessage[], input = '', separate = false, world?: string): PromptMessage[] {
+/** 旧版剧情世界书把“正文末尾”写成了“全文末尾”。只修正已知的内置模块位置，
+ * 不编辑世界书、玩家输入、历史、独立更新或世界之源的数值口径。 */
+export function jointStoryOrder(text: string) {
+  if (!text.includes('世界之源') || !/\[mvu[_-]plot\]/i.test(text)) return text;
+  return text
+    .replace('全文最末尾另追加隐藏块 `<世界之源>', '在正文末尾、候选和变量更新之前追加隐藏块 `<世界之源>')
+    .replace('每回合正文**最末尾**（全文最后、所有可见模块之后）必须追加下面这一隐藏块',
+      '每回合在所有正文模块之后、候选与变量更新之前追加下面这一隐藏块');
+}
+
+export function insertMvuPrompt(messages: PromptMessage[], input = '', separate = false, world?: string, recent = ''): PromptMessage[] {
   let index = messages.length - 1;
   while (index > 0 && messages[index].role !== 'user') index--;
   if (index < 1) throw Error('MVU 未找到本轮玩家输入，已停止发送。');
-  // 衣柜、资源条和当地货币说明在预设以外另行拼入。保留原有资料和对话，只替换内置记账示例。
+  // 资源条和当地货币说明在预设以外另行拼入。保留原有资料和对话，只替换内置记账示例。
   const result = messages.map(message => {
     if (message.role !== 'system') return message;
-    const content = message.content
+    const content = (separate ? message.content : jointStoryOrder(message.content))
       // 两种 MVU 请求都从快照读取相同的行动前状态，避免叠加常规资源指令。
       .replace(/(<\/主角核心>)\n<行动前能量>\n[\s\S]*?\n<\/行动前能量>/g, '$1')
-      .replace(/(<钦定穿搭>[^\n]*?)在 <state> 指令里写 [^\n]*?只能从该角色衣柜/g,
-        '$1根据 MVU 穿搭规则切换当前编号。只能从该角色衣柜')
+      .replace(/^<钦定穿搭>[^\n]*?在 <state> 指令里写 [^\n]*只能从该角色衣柜[^\n]*(?:\n[\s\S]*?^<\/钦定穿搭>)?\n?/gm, '')
       .replace(/【自定义能量条·剧情资源】[^\n]*?用 <state> 写 [^\n]*/g,
         '【自定义能量条·剧情资源】根据 MVU 能量条规则更新已有编号的当前值。')
       .replace(/- \*\*记账指令\*\*：进入本世界后先用「当地货币名[^\n]*/g,
@@ -103,12 +137,19 @@ export function insertMvuPrompt(messages: PromptMessage[], input = '', separate 
     return content === message.content ? message : { ...message, content };
   });
   const snapshot = buildMvuSnapshot(input);
-  const data = world && /format_message_variable\s*::\s*stat_data\./i.test(world)
-    ? contextForMacros(snapshot, input) : snapshot.data;
-  const info = world && mvuExpander({ data, input }, true)(world);
-  // 检查点只保存文本。紧接变量表的资料在 splitMvuRequest 中取出，不重复发送给正文。
   const prompt = renderMvu(snapshot, separate);
-  prepared.set(result, { prompt, base: { data: snapshot.data, rules: snapshot.rules } });
+  const base = { data: snapshot.data, rules: snapshot.rules };
+  // 仅本次组装复用投影。世界书宏必须与相同阶段、相同近况下实际发出的资料一致。
+  let macro: Prepared['macro'];
+  if (world && /format_message_variable\s*::\s*stat_data\./i.test(world)) {
+    const policy = captureContext(base.data, recent);
+    const view = projectMvuContext(base, input, '', separate ? '正文参考' : '随正文', policy,
+      { preparedBody: prompt.slice(prompt.indexOf(start)) });
+    macro = { input, policy, view };
+  }
+  const info = world && mvuExpander({ data: macro?.view.data ?? base.data, input }, true)(world);
+  // 检查点只保存文本。紧接变量表的资料在 splitMvuRequest 中取出，不重复发送给正文。
+  prepared.set(result, { prompt, base, macro });
   result.splice(index, 0, { role: 'system', content: prompt },
     ...(info ? [{ role: 'system', content: mvuWorldHeader + info }] : []), { role: 'system', content: plotRule });
   return result;
@@ -119,15 +160,34 @@ export function mvuStoryMessages(messages: PromptMessage[], prompt: string): Pro
   const end = '</status_current_variable>';
   const boundary = prompt.lastIndexOf(end);
   if (!isSeparateMvuPrompt(prompt) || boundary < 0) throw Error('独立 MVU 变量列表不完整。');
-  const content = '【行动前状态】仅供写作参考。变量由其他接口处理。只生成正文，不要输出变量、状态指令或更新块。\n' +
+  const content = '【行动前状态】仅供写作参考。人物和能力可能只列摘要，省略不表示失去。变量由其他接口处理。只生成正文，不要输出变量、状态指令或更新块。\n' +
     prompt.slice(separateHeader.length, boundary + end.length);
   return messages.map(m => m.role === 'system' && m.content === prompt ? { ...m, content } : m);
 }
 
 export interface MvuSource {
+  /** 本地输入楼层编号，独立更新或重试复用相同行动，与网络尝试号分开。 */
+  actionId?: number;
+  finish?: string;
+  traceId?: number;
+  correction?: NonNullable<ChatMessage['mvu']>['correction'];
   /** 仅用于本地过期检查。复用行动前的完整快照，不能以发往模型的数值摘要替代。 */
   actionData?: MvuBaseline['data'];
-  context?: MvuContext;
+  /** 与 actionData 来自同一次组装。无需在结算时重新渲染 YAML 和示例来判断规则是否变化。 */
+  actionRules?: string;
+  context?: TurnContext;
+  /** 实际发送的变量副本仅随本次请求传递，不写入回放档案。 */
+  sentView?: { data: Data; separate: boolean };
+  /** 联合楼按组纠错，只有带原序号的修正项使用纠错请求实际看过的正文视图。 */
+  correctedView?: Data;
+  /** 重放只传原本参与筛选的近况。空串表示本轮没有可用近况，仍须检查可见范围。 */
+  replayRecent?: string;
+  /** 重放时沿用混合请求各自的原操作范围。 */
+  storyIndices?: readonly number[];
+  /** 分组重算不重新执行其他被跳过的操作，保留原序号供玩家逐组处理。 */
+  deferredIssues?: MvuIssue[];
+  /** 原楼已提交的冒险团指令，仅供回退后本地重放。 */
+  teamReply?: string;
   prompt?: string;
   world?: string;
   pending?: string;
@@ -168,27 +228,73 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
   let before: MvuBaseline | undefined;
   const fail = (reason: string, issues = [failureIssue(reason)]): MvuSettlement => ({ commands: '', plan: { pending: publicMvuText(reason) }, before, issues });
   try {
-    const current = buildMvuSnapshot(input);
-    if (source.actionData && !equal(source.actionData, current.data) ||
-        source.prompt && renderMvu(current, source.update !== undefined) !== source.prompt)
-      return fail('生成期间变量或更新规则已改变');
+    const current = buildMvuSnapshot(input, context?.native);
+    if (context?.native) {
+      before = { data: current.data, rules: current.rules, worldBookText: source.world, context: source.context,
+        ...(facilityGranted.length ? { facilityGranted: [...facilityGranted] } : {}) };
+      if (source.pending && !(source.update ?? text).trim()) return fail(source.pending);
+      return nativeSettlement(before, source.update ?? text, context.separate ?? source.update !== undefined, context.preview,
+        { input, story:displayNarrative(stripMvuUpdates(text), t=>t) });
+    }
+    let drift = source.actionData && inspectMvuData(source.actionData, current.data);
+    const relaxed = !!context?.relaxed;
+    let rulesChanged = source.actionRules !== undefined && source.actionRules !== current.rules;
+    if (source.prompt && (!source.actionData || source.actionRules === undefined)) {
+      const rendered = renderMvu({ data: source.actionData ?? current.data, rules: current.rules, input }, source.update !== undefined);
+      if (rendered !== source.prompt) {
+        const old = inspectTextSnapshot(source.prompt, rendered);
+        if (!old) return fail('无法识别原回合快照，请保留正文并重算本楼变量');
+        drift ??= old.drift;
+        rulesChanged ||= old.rulesChanged;
+      }
+    }
+    // 宽松档按当前锁及规则预检实际写入路径；未涉及的字段不阻挡整楼。无完整快照的旧回复不能盲目重放。
+    const boundary = drift && (relaxed && source.actionData ? boundaryChange(drift.changes) : drift.conflict);
+    if (boundary) return fail('生成期间变量已改变，涉及 ' + boundary);
+    if (rulesChanged && (!relaxed || !source.actionData)) return fail('生成期间更新规则已改变，请按当前规则重算本楼变量');
+    // 不用后来调高的详情额度为缺少原视图的旧档授权。保留基础索引、明确点名和必要详情。
+    const legacyReplay = !source.context && (source.replayRecent !== undefined || !!source.reroll);
+    const policy = source.context ?? (legacyReplay
+      ? { ...captureContext(current.data, source.replayRecent, false, readMvuContext({
+        fullTurns: 0, itemDetail: 0, skillDetail: 0, npcDetail: 0, npcIndex: 0, sleepTurns: 0, sideQuests: 0,
+      })), storyIndices: source.storyIndices } : undefined);
     before = { data: current.data, rules: current.rules, worldBookText: source.world,
-      ...(source.context ? { context: source.context } : {}),
+      ...(policy ? { context: policy } : {}),
       ...(facilityGranted.length ? { facilityGranted: [...facilityGranted] } : {}) };
     if (source.pending) return fail(source.pending);
     const separate = context?.separate ?? (source.update !== undefined);
+    if (separate && isModelServiceError(source.update ?? text)) return fail(serviceErrorReason.mvu);
     const envelope = readMvuEnvelope(source.update ?? text, separate ? 'separate' : 'joint');
     const raw = envelope.patch;
     if (!Array.isArray(raw)) return fail('MVU 变量更新失败：JSONPatch 必须是合法的操作数组，最外层使用方括号');
     const ops: unknown[] = raw;
     const narrative = displayNarrative(stripMvuUpdates(text), t => t);
-    const split = partition(ops, current, input, narrative);
+    // 联合请求只有行动前资料。独立更新还可根据刚生成的正文唤醒条目。
+    // 等名称和路径别名解析为原编号后再校验，防止隐藏条目被猜测编号覆盖。
+    const retried = policy?.storyIndices && new Set(policy.storyIndices);
+    // 现场核对仍使用实时快照，仅模型权限读发送时的视图。回放或混合纠错按原操作来源各重建一次。
+    const views = new Map<boolean, Data>();
+    if (source.sentView) views.set(source.sentView.separate, source.sentView.data);
+    if (source.correctedView) views.set(true, source.correctedView);
+    function visibleFor(withStory: boolean) {
+      const known = views.get(withStory);
+      if (known) return known;
+      const base = source.actionData ? { data: source.actionData, rules: source.actionRules ?? current.rules } : current;
+      const story = withStory ? narrative : '';
+      const view = policy
+        ? projectMvuContext(base, input, story, withStory ? '独立更新' : '随正文', policy).data
+        : activityView(base, input, story).data;
+      views.set(withStory, view);
+      return view;
+    }
+    const split = partition(ops, current, relaxed ? '' : input, relaxed ? '' : narrative);
     // 已成功结算的整轮重算不可用残缺结果替换。未应用的旧楼可按原序号预览局部修复。
     const strict = !!context?.strict;
-    const lenient = !!context?.lenient;
+    const lenient = !strict && (relaxed || !!context?.lenient);
     function attempt(indices?: number[]): MvuSettlement {
       const repairs: string[] = envelope.note ? [envelope.note] : [];
-      return withMvuBounds(repairs, () => plan(repairs, indices));
+      if (legacyReplay) repairs.push('旧楼缺少原发送视图，已按基础索引与本轮明确涉及的资料核对');
+      return withRelaxedMvu(relaxed, () => withMvuBounds(repairs, () => plan(repairs, indices)));
     }
     function plan(repairs: string[], indices?: number[]): MvuSettlement {
       const skipped: string[] = [];
@@ -196,23 +302,40 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const next = applyMvuPatch(indices ? indices.map(i => ops[i]) : ops, current.data, undefined, repairs,
         { preview(patch) { verified = patch; } }, indices);
       if (!verified) throw Error('没有通过校验的 JSONPatch。');
+      if (source.prompt || source.actionData || policy || source.sentView) for (const [i, op] of verified.operations.entries()) {
+        const withStory = retried ? retried.has(verified.indices?.[i] ?? i) : separate;
+        checkContextAccess(current.data, visibleFor(withStory), op);
+      }
+      // 只在还原了原编号和字段别名后判断。冲突的关联组单独保留，不影响独立操作。
+      const tag = drift && (changedTag(drift.tags, verified) || (relaxed && changedTarget(drift.changes, verified)));
+      if (tag) throw Error('生成期间变量已改变，保留最新的 ' + tag);
       const keys = Object.keys(current.data);
       if (keys.length !== Object.keys(next).length || keys.some(key => !Object.hasOwn(next, key))) {
         throw Error('不能添加或删除变量分组');
       }
+      const reviews = reviewMvu(next, verified.operations);
       if (next._面板已结算 !== current.data._面板已结算) throw Error('面板结算记录只读');
-      for (const [table, key, label] of [['世界', '时间', '世界'], ['杂项', '轮回历', '轮回历']] as const) {
+      for (const [table, key] of [['世界', '时间'], ['杂项', '轮回历']] as const) {
         const value = field(next[table], key);
-        if (value && value !== field(current.data[table], key)) (next[table] as Data)[key] = normalizeMvuTime(value, label);
+        if (value && value !== field(current.data[table], key)) (next[table] as Data)[key] = clockFormat(value);
       }
       const arrival = planArrival(next, input, narrative, repairs, verified);
       const entryWorld = arrival?.entry.worldName;
+      // 宽松预检也不能把已走过的分钟再加到新时刻。重算已先还原本楼行动前检查点。
+      const anchored = (source.actionData || source.replayRecent !== undefined) && !drift?.changes.some(([root, key]) =>
+        (root === '世界' && key === '时间') || (root === '杂项' && key === '轮回历'));
+      repairMvuClocks(current.data, next, !!arrival, repairs, verified, strict, anchored ? input : '', narrative);
+      if (!strict && !arrival && !indices && !context?.preview && !source.reroll)
+        repairCastReturn(next, verified, narrative, repairs);
       const { tradeBase, patch } = prepareLocalCurrency(current.data, next, !!arrival, verified, repairs, narrative);
-      const panelSkips = panelGuard(useItems.getState().panelEvents, input, narrative).stripMvu(current.data, next);
-      const trades = planTrades(tradeBase, next, narrative, facilityGranted);
+      const panelTrades: PanelEntry[] = [];
+      const panelSkips = panelGuard(useItems.getState().panelEvents, input, narrative).stripMvu(current.data, next, panelTrades);
+      const trades = planTrades(tradeBase, next, narrative, facilityGranted, patch);
+      checkAction(input, narrative, tradeBase, next, patch);
+      panelSkips.push(...trades.skipped);
       reconcileGrants(next, facilityGranted);
       const part = (before: Data) => Object.fromEntries(Object.keys(before).map(key => [key, next[key]]));
-      const game = planMvuGameChanges(current.base, part(current.base), input, narrative, trades.soldIds, entryWorld);
+      const game = planMvuGameChanges(current.base, part(current.base), input, narrative, trades.soldIds, entryWorld, repairs);
       const local = itemKey(field(next.世界, '当地货币名'));
       if (local && [next.新增装备, next.新增物品].some(rows =>
         Array.isArray(rows) && rows.some(row => itemKey(field(row, '名称')) === local))) {
@@ -226,13 +349,12 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
         ['效果', '主动效果', '词缀', '简介', '外观'].map(k => field(row, k)).filter(Boolean)) : [];
       const gear = planGear(current.gear, part(current.gear), narrative, effects, trades.soldIds, strict ? undefined : repairs);
       const cast = planCast(current.cast, part(current.cast), narrative, false, entryWorld, undefined, repairs,
-        (!strict && split.allowChildSkips) || lenient ? skipped : undefined);
+        (!strict && split.allowChildSkips) || lenient ? skipped : undefined, verified, source.actionId);
       const powerSkips: string[] = [];
       const resources = planResources(current.resources, part(current.resources), powerSkips);
       const quests = planQuests(current.quests, part(current.quests), narrative, arrival?.entry, field(next.世界, '时间'), repairs);
       const world = planWorld(current.world, part(current.world), narrative, field(next.世界, '时间'), arrival);
       const factions = planFactions(current.factions, part(current.factions), narrative, entryWorld);
-      const communities = planCommunities(current.communities, part(current.communities), narrative);
       const issues = skipped.map(reason => issue(420, reason, '保留'));
       const notes = repairs.map(publicMvuText);
       // 预检仅生成计划。最后一次成功的预检才是本地修复预览的来源。
@@ -244,17 +366,18 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
         writing = [];
       }
       const settlement: MvuSettlement = {
+        separate, reviews,
+        energyWritten: verified.operations.some(op => op.op !== 'move' && op.path === '/主角/法力值'),
+        sourceWritten: verified.operations.some(op => op.op !== 'move' && op.path === '/主角/世界之源'),
         ...(issues.length ? { issues } : {}), commands: game.commands, plan: {}, before,
-        panelSkips, powerSkips, repairs: notes, entryWorld, trades: trades.summary,
-        apply: () => withMvuBounds(notes, () => {
+        panelSkips, panelTrades, powerSkips, repairs: notes, entryWorld, trades: trades.summary, recipients: trades.recipients,
+        apply: () => withRelaxedMvu(relaxed, () => withMvuBounds(notes, () => {
           write([300, 510, 240, 200], game.apply);
           write([200, 220], hero);
           write([320], honors);
           write([230], statuses);
           write([300, 310], gear);
           write([330], professions);
-          // 招募与职务按互动时的在场状态办理，之后离场不撤销已完成的成员变动。
-          write([530], communities);
           write([400, 410], cast);
           if (arrival) {
             write([520], factions);
@@ -266,11 +389,12 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
             write([510], world);
             write([520], factions);
           }
-          write([210, 430], resources);
+          write([210], resources);
           syncPlayerVitalsMax();
           write([210], game.applyVitals);
+          reviewEffects(reviews, game.doses, repairs);
           write([300], trades.verify);
-        }),
+        })),
         // 外层确认事务完整撤回后才能重新规划，移除发生写入冲突的关联组，绝不在半写入状态上重放。
         afterRollback(reason) {
           if (strict || !writing.length) return;
@@ -286,6 +410,16 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
         },
       };
       return settlement;
+    }
+    const deferred = source.deferredIssues?.filter(i => i.indices?.length);
+    if (deferred?.length) {
+      const excluded = new Set(deferred.flatMap(i => i.indices!));
+      const included = ops.map((_, i) => i).filter(i => !excluded.has(i));
+      if (!included.length || included.length + excluded.size !== ops.length) return fail('分组重算范围与原操作不符');
+      // 连同已成功的其他操作一起预检，任何新的失败都会触发现场恢复。
+      const result = attempt(included);
+      result.issues = [...deferred, ...(result.issues ?? [])];
+      return result;
     }
     try { return attempt(); }
     catch (error) {

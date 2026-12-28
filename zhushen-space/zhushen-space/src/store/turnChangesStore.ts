@@ -22,6 +22,8 @@ export interface TurnChange {
   label: string;
   before: TurnValue;
   after: TurnValue;
+  proposal?: number | string;
+  rule?: string;
   target?: ChangeTarget;
   readOnly?: string;
 }

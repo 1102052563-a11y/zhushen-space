@@ -3,7 +3,7 @@ import { activeNpcFocus, npcBatchBlocks, npcFocusJobs } from './npcBatch';
 import { resolveNpcPresence, type Presence } from './npcPresence';
 import { useNpc } from '../store/npcStore';
 import { setNpcPreferredOwners, isRealNpc } from './stateApply';
-import { trimNarrative, npcChatCompletion, serializeNpcSnapshot, getNpcApi } from './npcEvolutionHelpers';
+import { npcChatCompletion, serializeNpcSnapshot, getNpcApi } from './npcEvolutionHelpers';
 import { settleNpcEntry, settleNpcReply, settleNpcRefresh, settleNpcKits } from './npcSettlement';
 import { applyNarrativeAttrs, autoGenMissingAttrs, ensureNpcLuck, ensureNpcVitalsCap } from './narrativeVitals';
 import { NPC_SINGLE_TARGET_RULES, useNpcEvo } from '../store/npcEvoStore';
@@ -15,8 +15,9 @@ import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { AFFIX_EFFECT_RULE } from '../promptRules';
 import { reconcileNewNpcNames } from './npcNameGuard';
 import { reportGenerationFailure, reportGenerationRepair } from './generationDiagnostics';
-import { parseNpcScene, sceneInstruction, verifyNpcBlocks } from './npcScene';
-import { bindEvolutionWorld, completeEvolutionCommands, parseEvolutionJson, type EvolutionContext, type EvolutionGuard } from './evolutionRequest';
+import { parseNpcScene, sceneInstruction } from './npcScene';
+import { readNpcReply, type NpcReplyScope } from './npcReply';
+import { bindEvolutionWorld, parseEvolutionJson, type EvolutionContext, type EvolutionGuard } from './evolutionRequest';
 import { currentWorldPeakTier } from './evolutionWorldLore';
 import { sceneRules, buildGrowthGuardCtx, buildNpcPhaseSystemPrompt } from './npcEvolutionPrompts';
 import { availableNpc, computeFocusList, gateFocusIds, maybeAskCleanup, maybePurgeDead } from './npcEvolutionRoster';
@@ -55,16 +56,14 @@ export function createNpcEvolution(ctx: NpcContext) {
   async function requestNpc<T>(
     system: string, user: string, label: string, feature: 'npc' | 'group' | 'gear',
     guard: EvolutionGuard, schedule: AutoSchedule | undefined, apply: (reply: string, repair: (notes: string[]) => void) => T,
+    scope?: NpcReplyScope,
   ) {
     let reply: string | undefined, traceId: number | undefined;
     const repair = (notes: string[]) => reportGenerationRepair(traceId, notes);
     const send = async () => {
       reserve(schedule, label);
-      reply = await npcChatCompletion(system, user, feature, guard.signal, id => { traceId = id; });
-      if (feature === 'gear') return reply;
-      const text = completeEvolutionCommands(reply, label, false, repair);
-      verifyNpcBlocks(text);
-      return text;
+      reply = await npcChatCompletion(system, user, feature, guard.signal, id => { traceId = id; }, label);
+      return scope ? readNpcReply(reply, label, scope, repair) : reply;
     };
     try {
       const text = feature === 'gear' ? await send()
@@ -79,16 +78,17 @@ export function createNpcEvolution(ctx: NpcContext) {
     }
   }
 
+  // 正式演化的预设和用户消息使用同一份完整正文，避免漏掉长文开头的登场、交接与伤势。
   /* 手动单人刷新始终锁定原目标。自动调度只让一个任务兼管本轮场景。 */
   async function runNpcEvolutionForTarget(charId: string, narrative: string, createdIds: Set<string>, guard = evolutionTurn(),
     schedule?: AutoSchedule, withScene = false): Promise<number> {
     const { settings } = useNpcEvo.getState();
     const before = useNpc.getState().npcs;
     const recForSelf = before[charId];
-    if (!guard.current() || (charId && !availableNpc(recForSelf))) throw new DOMException('NPC 已离开演化名单', 'AbortError');
-    const trimmed = trimNarrative(narrative);
+    if (!guard.current() || (charId && (!availableNpc(recForSelf) || (recForSelf.isDead && settings.scheduling.skipDead !== false))))
+      throw new DOMException('NPC 已离开演化名单', 'AbortError');
     const entries = withScene ? settings.entries.filter(e => !NPC_SINGLE_TARGET_RULES.has(e.name)) : settings.entries;
-    const systemPrompt = buildNpcPhaseSystemPrompt(entries, trimmed, charId || undefined, createdIds)
+    const systemPrompt = buildNpcPhaseSystemPrompt(entries, narrative, charId || undefined, createdIds)
       + (withScene ? '\n' + sceneRules() + '\n' + sceneInstruction(before, charId || 'new') : '');
     const needSelf = !!(recForSelf && recForSelf.background && !recForSelf.selfNarration);   // 门控：已有背景但还没自述 → 本轮一并生成
     const needPrinciples = !!(recForSelf && recForSelf.background && !recForSelf.principles); // 门控：缺原则底线 → 一并生成
@@ -101,35 +101,35 @@ export function createNpcEvolution(ctx: NpcContext) {
     if (needLife) extraGen.push(`<小传 id="${charId}">`);
     const genInstr = extraGen.length ? `，并按系统提示为该角色生成 ${extraGen.join('、')} 块` : '';
     const scope = withScene ? '同时核对进出并补齐新人物档案' : '禁止更新其他角色';
-    const userContent = '# 本轮正文\n' + trimmed + '\n\n---\n' +
+    const userContent = '# 本轮正文\n' + narrative + '\n\n---\n' +
       (charId ? '为角色 ' + charId + ' 输出变化，' : '') + scope + genInstr +
       '。只输出 <state> 与 <upstore> 指令及点名的附加块。无变化输出空标签。';
     const label = charId ? 'NPC ' + charId + ' 重点演化' : 'NPC 新人物演化';
     return requestNpc(systemPrompt, userContent, label, 'npc', guard, schedule, reply => {
       const records = useNpc.getState().npcs;
       const live = records[charId];
-      if (charId && (!availableNpc(live) || live.name !== recForSelf.name || (live.isDead && !recForSelf.isDead))) {
+      if (charId && (!availableNpc(live) || live.name !== recForSelf.name || !!live.isDead !== !!recForSelf.isDead)) {
         throw new DOMException('NPC 更新已过期', 'AbortError');
       }
       const result = settleNpcReply({
         ...(charId ? { kind: 'focus' as const, id: charId } : { kind: 'all' as const, inScope: () => false, refresh: () => {} }),
-        turn: guard.turn, reply, scene: withScene ? parseNpcScene(reply, before, records) : undefined,
+        turn: guard.turn, reply, observed: before, scene: withScene ? parseNpcScene(reply, before, records) : undefined,
         growth: buildGrowthGuardCtx(reply, narrative), shortCommands: applyNpcShortCommands, panel: ctx.eventBook?.(guard.turn).panelGuard(narrative),
       });
       if (withScene) refreshNpcPreferredOwners(result.created);
       return result.total;
-    });
+    }, { before, narrative, target: charId, scene: withScene });
   }
 
   async function runNpcBatch(ids: string[], narrative: string, guard: EvolutionGuard, schedule?: AutoSchedule) {
     const { settings } = useNpcEvo.getState();
-    const targets = ids.map(id => useNpc.getState().npcs[id]);
-    const trimmed = trimNarrative(narrative);
+    const before = useNpc.getState().npcs;
+    const targets = ids.map(id => before[id]);
     const entries = settings.entries.filter(e => !NPC_SINGLE_TARGET_RULES.has(e.name));
-    const system = buildNpcPhaseSystemPrompt(entries, trimmed, undefined, undefined, undefined, targets)
+    const system = buildNpcPhaseSystemPrompt(entries, narrative, undefined, undefined, undefined, targets)
       + '\n【同场分段规则】在一次回复中依次处理 ' + ids.join('、') + '。以上单人规则逐段适用。每个 <npc id="编号"> 段内只可更新对应角色，读该角色现有档案，禁止新建角色、改动主角或其他人。属性与状态赋值放在 <state>，增删指令放在 <upstore>，技能只做有依据的增量更新。每段都要闭合标签。';
     const user = [
-      targets.map(serializeNpcSnapshot).join('\n\n'), '# 本轮正文', trimmed,
+      targets.map(serializeNpcSnapshot).join('\n\n'), '# 本轮正文', narrative,
       '仅更新以上在场角色，分开判断其知情范围。每人必须返回一段，段内只写该编号的变化。无变化保留空标签。严格按以下结构输出，不要追加解释。',
       ids.map(id => '<npc id="' + id + '"><state></state><upstore></upstore></npc>').join('\n'),
     ].join('\n');
@@ -139,12 +139,12 @@ export function createNpcEvolution(ctx: NpcContext) {
         for (const id of ids) {
           const block = blocks.get(id)!;
           settleNpcReply({
-            kind: 'focus', turn: guard.turn, id, reply: block,
+            kind: 'focus', turn: guard.turn, id, reply: block, observed: before,
             growth: buildGrowthGuardCtx(block, narrative), shortCommands: applyNpcShortCommands, panel: ctx.eventBook?.(guard.turn).panelGuard(narrative),
           });
         }
       });
-    });
+    }, { before, narrative, batch: ids });
   }
 
   /* 策略 B 保留逐人预算、并发和可靠名册的批量路径。 */
@@ -265,6 +265,8 @@ export function createNpcEvolution(ctx: NpcContext) {
       });
       if (complete) schedule?.applied('npc');
       if (complete || presence) await backfillNpcStarterKits(guard, schedule, presence);
+      // 逐人事务互相独立。即使某个目标失败，前面已写入的人物也要随手动重算一起保存。
+      return guard.current() && useNpc.getState().npcs !== roster;
     } catch (e) {
       if (e instanceof StateTransactionError && guard.current()) setNpcPhaseLog('⚠ ' + e.message);
       throw e;
@@ -335,10 +337,9 @@ ${AFFIX_EFFECT_RULE}`;
     setNpcPhaseRunning(true);
     setNpcPhaseLog('NPC 演化阶段处理中…');
     try {
-      const trimmed = trimNarrative(narrative);
       const before = useNpc.getState().npcs;
       const entries = settings.entries.filter(e => !NPC_SINGLE_TARGET_RULES.has(e.name));
-      const systemPrompt = buildNpcPhaseSystemPrompt(entries, trimmed) + '\n' + sceneRules() + '\n' + sceneInstruction(before);
+      const systemPrompt = buildNpcPhaseSystemPrompt(entries, narrative) + '\n' + sceneRules() + '\n' + sceneInstruction(before);
       const snapNpcs = Object.values(before).filter(r => availableNpc(r) && r.onScene && !r.isDead && r.name && r.name !== r.id);
       const beforeNpcIds = new Set(Object.keys(before));
       const snapBlock = snapNpcs.length
@@ -346,13 +347,13 @@ ${AFFIX_EFFECT_RULE}`;
           + `⚠**骨架补全铁则**：旧档可能仅有"骨架"（姓名/阶位/性格/背景/外观/生物强度）。下面档案里凡**缺 技能 / 天赋 / 生图提示词(19) / 基底外观 / 私密信息 / 目标 等核心字段**的 NPC，本轮一律**视同首次建档、按其「阶位×生物强度档」一次性全量补全**这些缺失字段（技能/天赋的数量与品级照【档位强制表】配齐）；已完整的 NPC 只按正文增量更新、别重复堆叠。\n`
           + `${snapNpcs.map(serializeNpcSnapshot).join('\n\n')}\n\n`
         : '';
-      const userContent = snapBlock + '# 本轮正文\n' + trimmed +
+      const userContent = snapBlock + '# 本轮正文\n' + narrative +
         '\n\n---\n在同一份 <state> 和 <upstore> 中更新本轮人物、登记进出、建立新档。无变化时保留空标签。';
       const { total, profiles, skills, sceneChanges, created } = await requestNpc(systemPrompt, userContent,
         'NPC 整体演化', 'npc', guard, schedule, reply => {
           const records = useNpc.getState().npcs;
           return settleNpcReply({
-            kind: 'all', turn: guard.turn, reply, scene: parseNpcScene(reply, before, records),
+            kind: 'all', turn: guard.turn, reply, observed: before, scene: parseNpcScene(reply, before, records),
             growth: buildGrowthGuardCtx(reply, narrative), shortCommands: applyNpcShortCommands, panel: ctx.eventBook?.(guard.turn).panelGuard(narrative),
             inScope: id => {
               if (!/^[CG]\d+$/.test(id)) return false;
@@ -361,11 +362,11 @@ ${AFFIX_EFFECT_RULE}`;
             },
             refresh: () => { applyNarrativeAttrs(narrative); autoGenMissingAttrs(); ensureNpcLuck(); ensureNpcVitalsCap(); },
           });
-        });
+        }, { before, narrative, scene: true });
       refreshNpcPreferredOwners(created);
       // 名字守卫（约束生成试点·Waidrin 动态 enum）：本回合新冒出的 NPC 裁决是否某现有在场 NPC 的别名/错名，是则改名并入（复用 dedupeByName）
       try {
-        const merged = await reconcileNewNpcNames(resolveApiChain('npc', getNpcApi()), beforeNpcIds, snapNpcs.map((r) => r.name), trimmed.slice(-800), guard.current, guard.turn,
+        const merged = await reconcileNewNpcNames(resolveApiChain('npc', getNpcApi()), beforeNpcIds, snapNpcs.map((r) => r.name), narrative.slice(-800), guard.current, guard.turn,
           schedule ? () => schedule.take('npc', 'NPC 重名核对') : undefined);
         if (merged) console.log(`[NPC名字守卫] 本回合并入 ${merged} 个别名/ghost`);
       } catch (e) {
@@ -379,6 +380,7 @@ ${AFFIX_EFFECT_RULE}`;
       setNpcPhaseLog(total > 0
         ? `✓ NPC 演化完成：${sceneChanges} 条场景变化，${profiles} 条档案更新，${skills} 条技能/天赋指令`
         : '✓ NPC 演化完成：本轮无变化');
+      return total > 0 || useNpc.getState().npcs !== before;
     } catch (e: any) {
       if (!guard.current() && !(e instanceof StateTransactionError)) return;
       if (e instanceof NpcBudgetStop) { setNpcPhaseLog('NPC 演化额度已用尽，可手动重算'); return; }
@@ -416,14 +418,14 @@ ${AFFIX_EFFECT_RULE}`;
 
     if (settings.strategy === 'B') {
       // 策略B：频率由调度层逐目标控制，这里每回合都进入管线
-      await runNpcPipelineB(narrative, schedule);
+      return runNpcPipelineB(narrative, schedule);
     } else {
       const freq = settings.frequency || 1;
       if (!force && !schedule && currentTurn() % freq !== 0) {   // force=手动「按楼层更新/重ROLL」→ 无视频率，强制跑
         console.log(`[NPC] 回合 ${currentTurn()} 不触发（每 ${freq} 回合一次）`);
         return;
       }
-      await runNpcEvolutionPhaseCoreA(narrative, schedule);
+      return runNpcEvolutionPhaseCoreA(narrative, schedule);
     }
   }
 

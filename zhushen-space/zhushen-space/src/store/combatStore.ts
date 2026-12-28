@@ -127,6 +127,7 @@ export interface CombatLogEntry {
 }
 
 export interface BattleContext {
+  arena?: boolean;
   reason: string;
   location: string;
   playerTeam: string[];
@@ -140,7 +141,12 @@ export interface RaidProgress {
   roomId?: string;
   dread?: number;                 // 撤销时只同步回同一房间、同一副本
   lastRound?: number;
-  marked?: { id: string; round: number };
+  marked?: {
+    id: string;
+    round: number;
+    // 只给跨轮落下的这一次点名使用，不把上一轮的防护延长到普通攻击。
+    cover?: Record<string, Pick<Combatant, 'defending' | 'guardedBy' | 'curShield'>>;
+  };
   toughness?: number;
   bossHpMark?: number;
   poison?: number;

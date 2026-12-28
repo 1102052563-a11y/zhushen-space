@@ -11,6 +11,14 @@ button.gen-open:hover,.gen-dialog button:hover { color:var(--gd-accent); }
   border-radius:var(--pc-radius,12px); padding:0;
 }
 .gen-toast { position:fixed; display:flex; align-items:flex-start; z-index:10050; right:14px; top:max(52px,env(safe-area-inset-top)); max-width:calc(100vw - 28px); width:375px; border-left:3px solid var(--gd-bad); }
+/* 提示放在主界面上方和操作弹窗下方。私信面板有自己的行内提示容器。 */
+.game-shell ~ .gen-toast { z-index: 40; }
+@media (min-width:1024px) {
+  .game-shell ~ .gen-toast { inset-inline:0; margin-inline:auto; top:calc(106px + env(safe-area-inset-top)); }
+}
+@media (max-width:1023px) {
+  .game-shell:has(.game-mast button[aria-expanded="true"]) ~ .gen-toast { display:none; }
+}
 .gen-toast button:first-child { flex:1; display:grid; text-align:left; gap:4px; min-width:0; padding:13px 0 13px 15px; }
 .gen-toast button:last-child { width:40px; height:40px; color:var(--gd-muted); }
 .gen-toast :is(span,strong,small) { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere; }

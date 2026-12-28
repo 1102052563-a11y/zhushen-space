@@ -1,0 +1,151 @@
+/* 场景色取自横幅，底色与玩家所选的乐园混色。浅色主题保留深色画幅。 */
+.venue-chat {
+  --venue-dye: 103 228 223;
+  --venue-deep: 0 102 109;
+  --venue-night: #081722;
+  --venue-scene: 0%;
+  --venue-horizon: 17%;
+}
+.venue-enhance {
+  --venue-dye: 255 191 103;
+  --venue-deep: 142 72 11;
+  --venue-night: #1b1411;
+  --venue-scene: 33.3333%;
+  --venue-horizon: 50%;
+}
+.venue-joy {
+  --venue-dye: 255 172 203;
+  --venue-deep: 148 43 86;
+  --venue-night: #21111f;
+  --venue-scene: 66.6667%;
+  --venue-horizon: 31%;
+}
+.venue-arena {
+  --venue-dye: 255 184 117;
+  --venue-deep: 145 58 23;
+  --venue-night: #1d1113;
+  --venue-scene: 100%;
+  --venue-horizon: 46%;
+}
+html [data-sheet-veil] > [data-sheet].venue {
+  --c-god: var(--venue-dye);
+  --venue-accent: rgb(var(--c-god));
+  --venue-ink: var(--venue-night);
+  --venue-bg: color-mix(in srgb, var(--venue-night) 74%, rgb(var(--c-void)));
+  --venue-pane: color-mix(in srgb, var(--venue-night) 54%, rgb(var(--c-panel2)));
+  --venue-text: color-mix(in srgb, var(--venue-accent) 8%, #f5f5f7);
+  --venue-muted: color-mix(in srgb, var(--venue-text) 65%, var(--venue-bg));
+  --venue-line: color-mix(in srgb, var(--venue-accent) 17%, var(--venue-pane));
+  --pc-muted: var(--venue-muted);
+  --pc-line: var(--venue-line);
+  --pc-keyline: color-mix(in srgb, var(--venue-accent) 36%, var(--venue-pane));
+  min-width: 0;
+  color: var(--venue-text);
+  border: 1px solid var(--pc-keyline);
+  border-radius: var(--realm-radius, 14px);
+  background: var(--venue-bg);
+  box-shadow: 0 25px 90px #000a, inset 0 0 0 1px rgb(var(--venue-dye) / .035);
+  scrollbar-color: rgb(var(--c-god) / .32) transparent;
+}
+html[data-ui-light="1"] [data-sheet-veil] > [data-sheet].venue {
+  --c-god: var(--venue-deep);
+  --venue-ink: #fff;
+  --venue-bg: color-mix(in srgb, var(--venue-accent) 5%, rgb(var(--c-void)));
+  --venue-pane: rgb(var(--c-panel));
+  --venue-text: color-mix(in srgb, var(--venue-night) 28%, rgb(var(--c-ink)));
+  --venue-muted: color-mix(in srgb, var(--venue-text) 77%, var(--venue-bg));
+  --venue-line: color-mix(in srgb, var(--venue-accent) 25%, var(--venue-pane));
+}
+.venue :is(button,summary,select,input,textarea,[tabindex]):focus-visible {
+  outline: 2px solid var(--venue-accent);
+  outline-offset: -2px;
+}
+html [data-sheet].venue .venue-head[data-sheet-head] {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  min-height: 90px;
+  padding: 12px 22px;
+  color: #fff;
+  background: var(--venue-night);
+  border-bottom: 1px solid rgb(var(--venue-dye) / .42);
+  box-shadow: none;
+}
+/* 四幅等高图共用一张纹理。两侧裁切，横幅高度随窗口变化时仍保持原画比例。 */
+.venue-head::before, .venue-head::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+}
+.venue-head::before {
+  z-index: -2;
+  top: var(--venue-horizon);
+  left: 0;
+  transform: translateY(calc(-1 * var(--venue-horizon)));
+  width: 100%;
+  min-height: 94px;
+  aspect-ratio: 6.55;
+  background: url("../assets/venues.webp") center var(--venue-scene) / max(100%, 615px) 405% no-repeat;
+}
+.venue-head::after {
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(90deg, var(--venue-night), rgb(6 8 15 / .76) 23%, transparent 51%, transparent 64%, rgb(6 8 15 / .58) 85%, var(--venue-night)),
+              linear-gradient(0deg,rgb(5 7 14 / .43),transparent 45%);
+  box-shadow: inset 0 1px rgb(var(--venue-dye) / .09);
+}
+.venue-mark {
+  flex: none;
+  width: 50px;
+  color: rgb(var(--venue-dye));
+  filter: drop-shadow(0 0 8px rgb(var(--venue-dye) / .28));
+}
+.venue-caption {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  text-shadow: 0 2px 6px #000;
+}
+html .venue .venue-head .venue-caption [data-sheet-title] {
+  color: #fffaf4;
+  font: 700 24px/1.28 var(--realm-type, var(--app-font));
+  letter-spacing: .11em;
+  white-space: nowrap;
+}
+.venue-caption > div {
+  font-size: 12px;
+  color: color-mix(in srgb, rgb(var(--venue-dye)) 66%, white);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+html .venue .venue-head > button[data-sheet-close] {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #f7f5f0;
+  background: rgb(9 12 18 / .64);
+  border: 1px solid #fff4;
+}
+html .venue .venue-head > button[data-sheet-close]:hover { color: #fff; background: #792a36; border-color: #ff909b; }
+.venue .venue-head button:focus-visible { outline-color: rgb(var(--venue-dye)); }
+@media (max-width: 700px), (max-height: 520px) {
+  html [data-sheet].venue .venue-head[data-sheet-head] { min-height: 68px; padding: 9px 12px; gap: 8px; }
+  .venue .venue-head .venue-mark { width: 37px; }
+  html .venue .venue-head .venue-caption [data-sheet-title] { font-size: 18px; letter-spacing: .07em; }
+  .venue .venue-head::before { min-height: 73px; background-size: max(100%, 475px) 405%; }
+  .venue .venue-head::after { background: linear-gradient(90deg,var(--venue-night),#040711b5 36%,#06091438 58%,#040711b5); }
+}
+@media (max-width: 640px) {
+  html [data-sheet-veil] > [data-sheet].venue { border: 0; border-radius: 0; }
+}
+@media (max-width: 365px), (max-height: 440px) {
+  .venue .venue-head .venue-mark { display: none; }
+  html [data-sheet].venue .venue-head[data-sheet-head] { padding: 7px 10px; gap: 6px; min-height: 60px; }
+}

@@ -18,7 +18,7 @@ async function scenario(browser, mode) {
   const header = label => page.locator('header').filter({ hasText: label }).last();
   const dismiss = async label => {
     const bar = header(label);
-    await bar.getByRole('button', { name: '✕' }).click();
+    await bar.getByRole('button', { name: '关闭' + label }).click();
     await bar.waitFor({ state: 'hidden' });
   };
   try {

@@ -1,4 +1,5 @@
 import GameGlyph from './GameGlyph';
+import { isLoanItem } from '../systems/mpExchangeGuard';
 import { GearNumbers } from './AbilityNumbers';
 import { SkillNumbers, TalentNumbers, useSkillOwner } from './SkillNumbers';
 import { getMvuNumbers } from '../systems/mvu/abilityNumbers';
@@ -18,7 +19,7 @@ import { clampedBonus, ATTR_LABEL, ATTR_KEYS, type AttrBreak } from '../systems/
 import { npcCombatStats } from '../systems/combatStats';
 import { setDetailLines } from '../systems/setBonus';
 import { bioInnate, bioPower, bioStrengthLabel, BIO_TIER_NAMES, nominalTierNum } from '../systems/bioStrength';
-import BioBadge from './BioBadge';
+import { RankDetails, TierBadge } from './resonance/RankBadge';
 import { generateNpcAttrs, resolveForm, UNIT_TYPE_LABELS } from '../systems/npcAttrGen';
 import { usePlayer, type PlayerAttrs } from '../store/playerStore';
 import { useItems, gradeBadgeClass, gradeNameClass, splitAffixEntries, asText } from '../store/itemStore';
@@ -47,7 +48,8 @@ import { PortraitPicker, PortraitLibraryModal } from './PortraitPicker';
 import ImagePromptEditModal from './ImagePromptEditModal';
 import { SkillEditForm, TraitEditForm } from './CharEditForms';
 import NpcVoicePicker from './NpcVoicePicker';
-import { generateNpcDiary, diariesOf, tokenizeDiary, DIARY_FAVOR_GATE } from '../systems/npcDiary';   // 📔 NPC日记（借鉴Abstract外置手机·内聚生成零props）
+import { npcDiaryBook } from '../systems/npcDiary';
+const NpcDiaryPanel = lazy(() => import('./NpcDiaryPanel'));
 // 🕸 ego 关系图（懒加载：只有翻到关系页才拉这块布局代码）
 const RelationEgoGraph = lazy(() => import('./RelationGraph').then((m) => ({ default: m.RelationEgoGraph })));
 import { ttsSupported } from '../systems/tts';
@@ -100,32 +102,6 @@ function parseRealm(realm: string) {
   return { tier, lv, role: (role || '').trim() };
 }
 
-/* 📔 日记正文渲染（模块级组件·勿移进父组件内——IME 重挂坑）：
-   ~~划掉~~=删除线；██涂黑██=点击显形（TA涂死不想让人看的字）；【【着重】】=用力写下的 */
-function DiaryBody({ content }: { content: string }) {
-  const [revealed, setRevealed] = useState<Set<number>>(new Set());
-  const segs = tokenizeDiary(content);
-  return (
-    <div className="text-[13px] text-slate-200/90 leading-relaxed whitespace-pre-wrap">
-      {segs.map((s, i) => {
-        if (s.type === 'strike') return <span key={i} className="line-through text-dim/50">{s.text}</span>;
-        if (s.type === 'mark') return <span key={i} className="font-bold text-amber-300/90">{s.text}</span>;
-        if (s.type === 'censored') {
-          const on = revealed.has(i);
-          return (
-            <span key={i} title={on ? '点击重新涂黑' : '被涂死的字——点击辨认'} role="button"
-              onClick={() => setRevealed((prev) => { const n = new Set(prev); if (n.has(i)) n.delete(i); else n.add(i); return n; })}
-              className={`cursor-pointer rounded px-0.5 transition-colors ${on ? 'bg-slate-700/60 text-rose-200' : 'bg-slate-200 text-slate-200 select-none'}`}>
-              {s.text}
-            </span>
-          );
-        }
-        return <span key={i}>{s.text}</span>;
-      })}
-    </div>
-  );
-}
-
 function favorCls(v: number) {
   if (v >= 60) return 'text-rose-400';
   if (v >= 30) return 'text-amber-400';
@@ -156,9 +132,7 @@ export default function NpcDetail({
   const [editing, setEditing] = useState(false);   // 手动编辑/纠正面板模式
   const [chatOpen, setChatOpen] = useState(false);  // 与该 NPC 私聊窗
   const [obsOpen, setObsOpen] = useState(false);    // 👁 观测浮层
-  const [diaryOpen, setDiaryOpen] = useState(false);   // 📔 日记浮层（借鉴Abstract外置手机 diary）
-  const [diaryBusy, setDiaryBusy] = useState(false);
-  const [diaryMsg, setDiaryMsg] = useState('');
+  const [diaryOpen, setDiaryOpen] = useState(false);
   const upsertNpc = useNpc((s) => s.upsertNpc);
   const clearNpcBag = useNpc((s) => s.clearNpcBag);
   const hardRemoveNpc = useNpc((s) => s.hardRemoveNpc);
@@ -195,7 +169,7 @@ export default function NpcDetail({
   const counts: Partial<Record<TabKey, number>> = {
     bag: bag.length, equip: equipped.length, skill: skills.length, trait: traits.length,
     relation: typeof npc.relations === 'string' ? npc.relations.split(/[;；\n]+/).map((s) => s.trim()).filter((s) => s && !/\[object Object\]/i.test(s)).length : 0,
-    custom: Object.keys(npc.extra ?? {}).filter((k) => !PRIVATE_KEYS.has(k)).length,
+    custom: customEntries(npc).length,
     history: npc.deedLog?.length ?? 0,
   };
 
@@ -219,7 +193,10 @@ export default function NpcDetail({
               <small data-dead={npc.isDead}>{effPreview ? '只读' : npc.isDead ? '已死亡' : npc.archived ? '已归档' : npc.onScene ? '在场' : '离场'}</small>
             </div>
             <span className="nr-meta">
-              {[npc.npcTag, realm.tier, realm.lv != null ? 'Lv.' + realm.lv : ''].filter(Boolean).join(' · ') || npc.id}
+              {npc.npcTag}{npc.npcTag && (realm.tier || realm.lv != null) ? ' · ' : ''}
+              {realm.tier && <TierBadge tier={realm.tier} />}
+              {realm.lv != null && `${realm.tier ? ' · ' : ''}Lv.${realm.lv}`}
+              {!npc.npcTag && !realm.tier && realm.lv == null && npc.id}
             </span>
           </div>
           <NpcFavor value={npc.favor}/>
@@ -239,14 +216,13 @@ export default function NpcDetail({
             {onObserve && !npc.onScene && !npc.isDead && <button
               onClick={() => { setObsOpen(true); if (!observing && !observation) onObserve(npc.id); }}
               title="生成一段离场角色的即时片段，不推进剧情"><NpcGlyph name="eye"/>{observing ? '观测中…' : '看看TA'}</button>}
-            {!npc.isDead && !isPetLike(npc) && <button onClick={() => setDiaryOpen(true)}
-              title={(npc.favor ?? 0) >= DIARY_FAVOR_GATE ? '查看日记' : '好感达到 ' + DIARY_FAVOR_GATE + ' 时解锁'}>
-              {(npc.favor ?? 0) < DIARY_FAVOR_GATE ? <NpcGlyph name="locked"/> : <GameGlyph name="book"/>}日记
+            {npcDiaryBook(npc) && <button onClick={() => setDiaryOpen(true)} title="查看日记">
+              <GameGlyph name="book"/>日记
             </button>}
             <button onClick={() => setEditing(v => !v)} aria-pressed={editing}
               title="手动编辑 / 纠正该 NPC 的面板字段"><NpcGlyph name="edit"/>{editing ? '退出编辑' : '编辑'}</button>
             <button onClick={() => manage.current?.showModal()}><GameGlyph name="tools"/>管理</button>
-            {onManualUpdate && <button onClick={() => onManualUpdate(npc.id)} disabled={updating}
+            {onManualUpdate && !npc.isDead && <button onClick={() => onManualUpdate(npc.id)} disabled={updating}
               title="按最近一次正文，用 AI 单独更新该 NPC 的档案、属性与技能"><GameGlyph name="redo"/>{updating ? '更新中…' : '手动更新'}</button>}
           </>}
         </div>}
@@ -331,57 +307,13 @@ export default function NpcDetail({
           </div>
         )}
 
-        {/* 📔 日记浮层（借鉴Abstract外置手机 diary）：偷看=玩家上帝视角福利；涂黑点开显形；生成走 observe 路由 */}
-        {diaryOpen && (
-          <div className="fixed inset-0 z-[85] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-            onClick={(e) => { if (e.target === e.currentTarget) setDiaryOpen(false); }}>
-            <div className="w-full max-w-md rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col max-h-[80dvh]">
-              <header className="shrink-0 flex items-center gap-2 px-4 py-3 border-b border-edge bg-panel">
-                <GameGlyph name="book" size={22}/>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-bold text-slate-100 truncate">{npc.name} 的日记</div>
-                  <div className="text-[11px] font-mono text-dim/50">TA 以为没人会看——涂黑的字点一下能辨认</div>
-                </div>
-                <button onClick={() => setDiaryOpen(false)} className="text-dim/50 hover:text-blood text-lg">✕</button>
-              </header>
-              <div className="flex-1 overflow-y-auto p-4 space-y-4">
-                {(npc.favor ?? 0) < DIARY_FAVOR_GATE ? (
-                  <div className="py-10 text-center text-dim/40 text-sm font-mono">🔒 好感 {npc.favor ?? 0} / 需 ≥{DIARY_FAVOR_GATE}<br />关系不到位，连TA的日记本放哪都不知道</div>
-                ) : diariesOf(npc.extra as Record<string, unknown> | undefined).length === 0 && !diaryBusy ? (
-                  <div className="py-10 text-center text-dim/40 text-sm font-mono">还没翻到过TA的日记——点下方「翻开最新一页」</div>
-                ) : (
-                  diariesOf(npc.extra as Record<string, unknown> | undefined).map((d, i) => (
-                    <div key={d.at ?? i} className={`rounded-lg border border-edge/70 bg-panel/40 px-3 py-2.5 ${i > 0 ? 'opacity-75' : ''}`}>
-                      <div className="flex items-center gap-2 text-[11px] font-mono text-dim/55 mb-1.5">
-                        <span>{d.date}</span>{d.weather && <span>{d.weather}</span>}
-                        {i === 0 && <span className="text-amber-300/60">最新</span>}
-                      </div>
-                      <DiaryBody content={d.content} />
-                      {d.collection && (
-                        <div className="mt-2 pt-1.5 border-t border-dashed border-edge/50 text-[12px] text-amber-200/70 font-mono">🗃 夹着的纪念品：{d.collection}</div>
-                      )}
-                    </div>
-                  ))
-                )}
-                {diaryBusy && <div className="py-4 text-center text-amber-300/70 text-sm font-mono"><span className="animate-spin inline-block mr-2">◌</span>正在辨认TA的字迹…</div>}
-                {diaryMsg && <div className="text-[12px] font-mono text-amber-300/70 text-center">{diaryMsg}</div>}
-              </div>
-              <footer className="shrink-0 px-4 py-2.5 border-t border-edge bg-panel/60 flex items-center gap-2">
-                <span className="flex-1 text-[11px] text-dim/40 leading-snug">偷看是幕后福利：不进正文、TA 不知情；最多留 3 篇，新的顶掉旧的。</span>
-                <button
-                  onClick={() => {
-                    if (diaryBusy || (npc.favor ?? 0) < DIARY_FAVOR_GATE) return;
-                    setDiaryBusy(true); setDiaryMsg('');
-                    generateNpcDiary(npc.id).then((r) => setDiaryMsg(r.ok ? '' : r.msg)).finally(() => setDiaryBusy(false));
-                  }}
-                  disabled={diaryBusy || (npc.favor ?? 0) < DIARY_FAVOR_GATE}
-                  className="shrink-0 text-[12px] font-mono px-2.5 py-1 rounded border border-amber-600/50 text-amber-300 hover:bg-amber-900/20 disabled:opacity-40 transition-colors">
-                  {diaryBusy ? '辨认中…' : '📖 翻开最新一页'}
-                </button>
-              </footer>
-            </div>
-          </div>
-        )}
+        {diaryOpen && <Suspense fallback={null}>
+          <NpcDiaryPanel initialSelectedId={npc.id} onClose={() => setDiaryOpen(false)}
+            onOpenNpc={id => {
+              setDiaryOpen(false);
+              if (id !== npc.id) { setEditing(false); setTab('basic'); onSelect(id); }
+            }} />
+        </Suspense>}
 
         <div className="nd-content">
           {!editing && <nav className="nd-nav" aria-label="角色档案栏目">
@@ -756,7 +688,8 @@ function BasicTab({ npc: npcProp, realm, genderCls, onHistory }: { onHistory: ()
           {npc.gender && <Chip label="性别" value={npc.gender} cls={genderCls} />}
           <Chip label="好感" value={String(npc.favor ?? 0)} cls="text-god" />
         </div>
-        {(known.length > 0 || npc.affiliatedTeam || npcBioLabel) && <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <RankDetails key={npc.id} tier={realm.tier} strength={npcBioLabel} />
+        {(known.length > 0 || npc.affiliatedTeam) && <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {known.map(([label, value]) => <Field key={label} label={label} value={String(value)} accent={label === '称号'} />)}
           {npc.affiliatedTeam && !preview ? (
             <button onClick={openTeamAction}
@@ -767,7 +700,6 @@ function BasicTab({ npc: npcProp, realm, genderCls, onHistory }: { onHistory: ()
           ) : (
             npc.affiliatedTeam && <Field label="隶属冒险团" value={npc.affiliatedTeam} />
           )}
-          {npcBioLabel && <Field label="生物强度" value={npcBioLabel} node={<BioBadge text={npcBioLabel} title="资质按基础六维计算，战力包含装备和技能加成" />} />}
         </div>}
       </Section>
 
@@ -1106,9 +1038,12 @@ function HiddenTab({ npc }: { npc: NpcRecord }) {
 }
 
 /* ────────── 自定义列 ────────── */
+function customEntries(npc: NpcRecord) {
+  return Object.entries(npc.extra ?? {}).filter(([k, v]) => !PRIVATE_KEYS.has(k) && !(k === '日记' && Array.isArray(v)));
+}
+
 function CustomTab({ npc }: { npc: NpcRecord }) {
-  // 隐藏已归入「私密信息」的性相关列，避免重复
-  const entries = Object.entries(npc.extra ?? {}).filter(([k]) => !PRIVATE_KEYS.has(k));
+  const entries = customEntries(npc);
   if (entries.length === 0) return <Empty text="暂无自定义列数据" />;
   return (
     <Section title="自定义列">
@@ -1235,7 +1170,7 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <Field label={`生命 HP${hpRatioCustom ? `·${hpForm}` : ''}`} value={hpStr} />
           <Field label={`蓝量 EP${epRatioCustom ? `·${epForm}` : ''}`} value={epStr} />
-          <Field label="阶位" value={realm.tier} accent />
+          <Field label="阶位" value={realm.tier} node={<TierBadge tier={realm.tier} compact={false} />} accent />
           <Field label="等级" value={realm.lv != null ? `Lv.${realm.lv}` : ''} />
           <Field label="属性点" value={npc.attrPoints != null ? String(npc.attrPoints) : undefined} />
           <Field label="真实属性点" value={npc.realAttrPoints != null ? String(npc.realAttrPoints) : undefined} />
@@ -1484,7 +1419,7 @@ function ItemsTab({ items, empty, showSlot, onClear, ownerId, ownerName, ownerGe
 function GiveItemPicker({ npcId, npcName, onClose, onGiven }: { npcId: string; npcName?: string; onClose: () => void; onGiven: (name: string) => void }) {
   const items = useItems((s) => s.items);
   const [q, setQ] = useState('');
-  const givable = items.filter((it) => !it.equipped);   // 已装备的不可转交（先卸下）
+  const givable = items.filter((it) => !it.equipped && !isLoanItem(it));
   const ql = q.trim().toLowerCase();
   const list = ql
     ? givable.filter((it) => it.name.toLowerCase().includes(ql) || (it.gradeDesc ?? '').toLowerCase().includes(ql) || it.category.toLowerCase().includes(ql))

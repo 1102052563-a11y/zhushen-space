@@ -122,7 +122,7 @@ async function scenario(browser, mode) {
     assert.doesNotMatch(input.本轮正文, /JSONPatch|UpdateVariable/);
     if (before) {
       assert.ok(input.玩家行动.includes(turns[turn].action));
-      assert.equal(data.背包[id].数量, before.potion[0].quantity);
+      assert.equal(data.物品[id].数量, before.potion[0].quantity);
     }
     const now = await game.until(s => s.live.coins === coins && s.live.turn === turn &&
       s.chat.length === turn * 2 && s.auto?.coins === coins && s.rolls.some(r => r.turn === turn && r.coins === coins));

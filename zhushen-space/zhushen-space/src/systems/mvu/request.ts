@@ -1,21 +1,30 @@
 import type { retrySelection } from './moduleRetry';
 import type { ApiConfig } from '../../store/settingsStore';
+import { jsonMode, variableFormat } from '../variableBatch';
+import { blockedOutput, isModelServiceError, lengthLimit, serviceErrorReason, variableTiming } from '../completionStatus';
 import { apiChatFallback } from '../apiChat';
+import { emptyVariableResponse } from '../variableRepair';
+import { noteMvuFailure } from './settlementDiagnostics';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import { displayNarrative } from '../narrativeOutput';
-import { equal } from './castFields';
+import { snapshotConflict } from './snapshotGuard';
 import { resolveMvuApiChain } from './api';
 import { recordMvuContext } from '../../store/mvuContextStats';
-import { captureContext, projectMvuContext } from './context';
+import { captureContext, contextForMacros, projectMvuContext } from './context';
 import { replayRules } from './replayRules';
 import { originalMvuBase, findMvuPrompt, isSeparateMvuPrompt, mvuStoryMessages, mvuWorldHeader, renderMvu, type MvuBaseline, type MvuSource } from './narrative';
 import { useSettings } from '../../store/settingsStore';
 import { resolveMvuBreakPreset, mvuPresetMessages } from './breakPreset';
 import { builtinMvuMessages } from './builtinBreak';
-import { isMvuStoryRefusal, storyRefusalReason } from './refusal';
+import { isMvuStoryRefusal, isVariableRefusal, mvuVariableRefusalReason, storyRefusalReason } from './refusal';
+import { readNativePatch } from './nativePatch';
+import { mvuGuardOptions } from './guardMode';
 import { parseMvuReply, stripMvuUpdates } from './protocol';
 import { useMvuRollFailure } from '../../store/mvuRollFailure';
 import { buildMvuSnapshot } from './snapshot';
+
+// 仅正式请求期间保留实际路由，不把接口地址、凭据和消息放进回放快照。
+export const responseEndpoint = new WeakMap<MvuSource, ApiConfig>();
 
 export interface MvuRequest {
   apiChain: ApiConfig[];
@@ -41,57 +50,74 @@ export function mvuRoutes(separate: boolean, text: ApiConfig[]) {
 
 // 恢复时从原始消息还原调用方式和变量，不把密钥、地址等配置写入检查点。
 export function splitMvuRequest(messages: PromptMessage[], input: string, apiChain?: ApiConfig[], recent = '') {
-  const prompt = findMvuPrompt(messages);
-  const index = prompt ? messages.findIndex(m => m.role === 'system' && m.content === prompt) + 1 : -1;
+  const original = findMvuPrompt(messages);
+  const index = original ? messages.map(m => m.role === 'system' ? m.content : '').lastIndexOf(original) + 1 : -1;
   const next = messages[index];
   const mvuWorld = next?.role === 'system' && next.content.startsWith(mvuWorldHeader)
     ? next.content.slice(mvuWorldHeader.length) : undefined;
   const clean = mvuWorld !== undefined ? messages.filter((_, i) => i !== index) : messages;
-  if (apiChain && (!prompt || !isSeparateMvuPrompt(prompt))) throw Error('缺少独立 MVU 提示词，已停止生成。');
-  if (!prompt) return { story: clean, mvuUpdate: undefined, mvuWorld, mvuOriginal: undefined };
-  const base = originalMvuBase(messages, prompt, input);
-  const context = base && captureContext(base.data, recent);
-  const baseline = base && { data: base.data, rules: base.rules, context };
-  const visible = baseline ? forModel(prompt, baseline, input, '', apiChain ? '正文参考' : '随正文').prompt : prompt;
-  const sent = visible === prompt ? clean : clean.map(m =>
-    m.role === 'system' && m.content === prompt ? { ...m, content: visible } : m);
+  if (apiChain && (!original || !isSeparateMvuPrompt(original))) throw Error('缺少独立 MVU 提示词，已停止生成。');
+  if (!original) return { story: clean, mvuUpdate: undefined, mvuWorld, mvuOriginal: undefined };
+  const { base, prompt, macro } = originalMvuBase(messages, original, input);
+  const phase = apiChain ? '正文参考' : '随正文';
+  const cached = macro?.input === input && macro.policy.recent === recent.slice(-5000) && macro.view.stats.phase === phase
+    ? macro : undefined;
+  const context = cached?.policy ?? captureContext(base.data, recent);
+  const baseline = { data: base.data, rules: base.rules, context };
+  const { prompt: visible, data } = forModel(prompt, baseline, input, '', phase, {}, cached?.view);
+  const sent = visible === original ? clean : clean.map((m, i) =>
+    i === index - 1 ? { ...m, content: visible } : m);
   return {
     story: apiChain ? mvuStoryMessages(sent, visible) : sent,
     mvuUpdate: apiChain ? { apiChain, input, prompt, world: mvuWorld, baseline } : undefined,
-    mvuWorld, mvuOriginal: { prompt, context, actionData: baseline?.data },
+    mvuWorld, mvuOriginal: { prompt, context, actionData: baseline.data, actionRules: baseline.rules,
+      ...(!apiChain ? { sentView: { data, separate: false } } : {}) },
   };
 }
 
 function forModel(original: string, base: MvuBaseline, input: string, story: string,
-  phase: Parameters<typeof projectMvuContext>[3]) {
+  phase: Parameters<typeof projectMvuContext>[3], { json = false, restoreRules = false } = {},
+  cached?: ReturnType<typeof projectMvuContext>) {
   const offset = original.indexOf('---\n<status_current_variable>');
-  const view = projectMvuContext(base, input, story, phase, base.context, original.slice(offset));
-  recordMvuContext(view.stats);
-  return { prompt: original.slice(0, offset) + view.prompt, data: view.data };
+  const header = original.slice(0, offset);
+  const preparedBody = phase === '随正文' || phase === '正文参考' ? original.slice(offset) : '';
+  const view = cached ?? projectMvuContext(base, input, story, phase, base.context, { json, restoreRules, preparedBody });
+  if (phase === '随正文' || phase === '正文参考') recordMvuContext(view.stats);
+  return { prompt: (json ? header.replace('UpdateVariable 块', 'JSON 对象') : header) + view.prompt,
+    data: view.data, stats: view.stats };
 }
 
 /** 玩家输入和正文只作为事实交给变量接口，不包含旧回合、附件、思考草稿或正文接口误出的补丁。 */
 export async function requestMvuUpdate(request: MvuRequest, text: string, signal: AbortSignal): Promise<MvuSource> {
   const { apiChain, input, baseline } = request;
   const story = displayNarrative(stripMvuUpdates(text), t => t);
-  if (isMvuStoryRefusal(story)) throw Error(storyRefusalReason);
+  if (useSettings.getState().mvuGuardMode !== 'native') {
+    if (isModelServiceError(text)) throw Error(serviceErrorReason.story);
+    if (isMvuStoryRefusal(story)) throw Error(storyRefusalReason);
+  }
   const world = request.world ?? '';
-  const source = { prompt: request.prompt, world, ...(baseline ? { actionData: baseline.data } : {}),
+  const source = { prompt: request.prompt, world, ...(baseline ? { actionData: baseline.data, actionRules: baseline.rules } : {}),
     ...(baseline?.context ? { context: baseline.context } : {}) };
-  const { prompt, data } = baseline
-    ? forModel(request.prompt, baseline, input, story, request.reroll ? '重算' : '独立更新')
-    : request;
   const settings = useSettings.getState();
   const { strategy, randomHeader } = settings.mvuBreak;
   // 本轮只计算一次宏和随机头，接口失败切换时复用。预设不携带 API、脚本或正则。
-  const builtin = strategy === 'builtin' ? builtinMvuMessages({ prompt, input, story, world, randomHeader }) : undefined;
-  const constrain = (rows: PromptMessage[]) => request.retry?.constrain(rows) ?? rows;
+  // 整轮重算与独立更新共用协议。分组重试另有固定的序号约束。
+  const json = settings.variableJson && !!baseline && !request.retry;
+  const { prompt, data, stats } = baseline
+    ? forModel(request.prompt, baseline, input, story, request.reroll ? '重算' : '独立更新',
+      { json, restoreRules: !!request.retry })
+    : { ...request, stats: undefined };
+  const builtin = strategy === 'builtin' ? builtinMvuMessages({ prompt, input, story, world, randomHeader, json }) : undefined;
+  const constrain = (rows: PromptMessage[]) => {
+    if (json) return [...rows, { role: 'user', content: variableFormat('MVU') }];
+    return request.retry?.constrain(rows) ?? rows;
+  };
   const preparedForApi = builtin && ((api: ApiConfig) => constrain(builtin(api)));
   let messages: PromptMessage[];
   try {
     const preset = resolveMvuBreakPreset(settings);
     messages = preparedForApi ? preparedForApi(apiChain[0]) : preset
-      ? mvuPresetMessages(preset, { prompt, input, story, world, data: data ?? buildMvuSnapshot(input).data })
+      ? mvuPresetMessages(preset, { prompt, input, story, world, data: data ?? contextForMacros(buildMvuSnapshot(input), input) })
       : [
         ...(world ? [{ role: 'system', content: world }] : []),
         { role: 'system', content: prompt },
@@ -102,15 +128,37 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
     return { ...source, update: '', pending: 'MVU 提示词组装失败，请检查预设条目和宏后重 Roll。' };
   }
   try {
-    const { content } = await apiChatFallback(apiChain, messages, {
+    if (stats && !signal.aborted) recordMvuContext(stats);
+    const { content, api, traceId, finish } = await apiChatFallback(apiChain, messages, {
       label: 'MVU · 独立更新', foreground: true, signal, requireContent: true,
-      preExpanded: true, preparedForApi, rawLang: true, timeoutMs: 120000,
-      extraForApi: api => ({ temperature: api.temperature, top_p: api.topP }),
+      preExpanded: true, preparedForApi, rawLang: true, timeoutMs: variableTiming.timeoutMs, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs,
+      extraForApi: api => ({
+        ...(settings.mvuUseSharedApi ? { temperature: settings.variableTemperature } : { temperature: api.temperature, top_p: api.topP }),
+        ...(json ? jsonMode(api) : {}),
+      }),
+    }).catch(error => {
+      if (request.reroll || request.retry || signal.aborted) throw error;
+      return emptyVariableResponse(error, apiChain);
     });
-    return { ...source, update: content };
+    const pending = settings.mvuGuardMode === 'native' && content?.trim() ? undefined
+      : isModelServiceError(content) ? serviceErrorReason.mvu
+      : isVariableRefusal(content) ? mvuVariableRefusalReason
+      : blockedOutput(finish) ? '变量接口未提供可用的正式内容。'
+      : lengthLimit(finish) ? '变量接口达到输出上限，未执行可能截断的指令。' : undefined;
+    const result = { ...source, update: content, traceId, finish, pending,
+      ...(data ? { sentView: { data, separate: true } } : {}) };
+    if (api) responseEndpoint.set(result, api);
+    return result;
   } catch (error) {
     if (signal.aborted) throw error;
     // 提供方的响应和异常可能含有认证信息，不能记录到楼层和存档。
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      const why = error.message.includes('首包') ? '等待首包超时'
+        : /未收到数据|无有效增量/.test(error.message) ? '接收数据中断超时'
+        : error.message.includes('总时限') ? '达到请求总时限' : '请求超时';
+      const detail = error.message.includes('仅收到推理') ? '仅收到推理，没有正式更新' : '未取得完整更新';
+      return { ...source, update: '', pending: '独立 MVU 接口' + why + '，' + detail + '。可保留正文单独重 Roll MVU' };
+    }
     const status = error instanceof Error && error.message.match(/\bHTTP \d{3}\b/)?.[0];
     return { ...source, update: '', pending: '独立 MVU 接口未返回有效内容' + (status ? '（' + status + '）' : '') };
   }
@@ -129,18 +177,27 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
   useMvuRollFailure.setState({ failure: undefined });
   const baseline = { ...before, rules: replayRules(before.rules) };
   const response = await requestMvuUpdate({
-    prompt: renderMvu(baseline, true), apiChain, input, world: before.worldBookText, baseline, reroll: true, retry,
+    prompt: renderMvu({ ...baseline, input }, true), apiChain, input, world: before.worldBookText, baseline, reroll: true, retry,
   }, narrative, signal);
   if (signal.aborted || !current()) return;
   const code = response.update ?? '';
   try {
     if (response.pending) throw Error(response.pending);
-    if (!equal(state(), live)) throw Error('请求期间游戏变量已改变');
-    if (retry) return retry.combine(code, before.data);
-    parseMvuReply(code, before.data, undefined, undefined, { separate: true });
+    const policy = mvuGuardOptions(true);
+    if (policy.native) {
+      if (retry) return retry.combine(code, before.data, policy);
+      readNativePatch(code, true);
+      return { code };
+    }
+    const conflict = snapshotConflict(live, state());
+    if (conflict) throw Error(conflict === '更新规则' ? '请求期间更新规则已改变' : '请求期间游戏变量已改变，涉及 ' + conflict);
+    if (retry) return retry.combine(code, before.data, policy);
+    parseMvuReply(code, before.data, undefined, undefined, { ...policy, separate: true });
     return { code };
   } catch (error) {
     const reason = error instanceof Error ? error.message : '更新块无法解析';
+    noteMvuFailure(response.traceId, reason === mvuVariableRefusalReason || reason === serviceErrorReason.mvu ? reason
+      : 'MVU 重算未通过校验，已保留原结果。请展开「MVU 结算」核对。');
     useMvuRollFailure.setState({ failure: { id, code, reason } });
     throw Error(reason);
   }

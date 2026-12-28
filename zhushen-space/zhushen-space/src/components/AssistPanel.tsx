@@ -1,3 +1,4 @@
+import StatusDot from './StatusDot';
 import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasSigil } from './AtlasViews';
@@ -23,10 +24,6 @@ function nameColor(c?: AssistCard) { return c?.nc || (typeof c?.hue === 'number'
 function rankClass(i: number) { return i === 0 ? 'assist-rank-1' : i === 1 ? 'assist-rank-2' : i === 2 ? 'assist-rank-3' : i < 10 ? 'assist-rank-top' : ''; }
 function rankMedal(i: number) { return i === 0 ? '👑' : i === 1 ? '🥈' : i === 2 ? '🥉' : String(i + 1); }
 function rankNumColor(i: number) { return i === 0 ? 'text-amber-300' : i === 1 ? 'text-slate-200' : i === 2 ? 'text-orange-400' : 'text-dim/45'; }
-function StatusDot({ status }: { status: string }) {
-  const c = status === 'connected' ? 'bg-emerald-400' : status === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-dim/40';
-  return <span className={`inline-block w-2 h-2 rounded-full ${c}`} />;
-}
 function CatBadge({ cat }: { cat: string }) {
   return <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-god/15 border border-god/30 text-god/90 whitespace-nowrap">{CATEGORY_EMOJI[cat] || '✨'}{cat}</span>;
 }

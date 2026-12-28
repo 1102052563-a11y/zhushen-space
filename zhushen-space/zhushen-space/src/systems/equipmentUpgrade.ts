@@ -3,7 +3,8 @@ import { EQUIP_CODEX, ITEM_EXACT_REF_RULE, ENHANCE_FINALIZE_RULE, ENHANCE_BANTER
 import { apiChatFallback } from './apiChat';
 import { flattenAiText } from './flattenAiText';
 import { captureBackground } from './backgroundTasks';
-import { useItems } from '../store/itemStore';
+import { splitAffixEntries, useItems } from '../store/itemStore';
+import { canSelectEquipment } from './enhanceAttempt';
 import { getPrompt } from '../store/promptOverrideStore';
 import { useEnhance } from '../store/enhanceStore';
 import { PITY_THRESHOLD, stageFromLevel, growthCoef } from './enhanceEngine';
@@ -11,7 +12,30 @@ import type { Dispatch, SetStateAction } from 'react';
 import { manufacturingChain, manufacturingError, productReply } from './manufacturingCommon';
 import { runStateTransaction } from './stateTransaction';
 import { applyGemsToEffect } from './gemEngine';
-import { applyItemCommands, parseAllItemCommands } from './stateParser';
+import { parseAllItemCommands } from './stateParser';
+
+// 历史峰值每跨三级只兑现一条。模型漏写旧词缀时原样保留，超量和同名重复不占额。
+function settleAffixes(previous: string, reply: unknown, due: number) {
+  const entries = splitAffixEntries(previous);
+  const keyOf = (line: string) => line.match(/^[【\[]([^】\]]+)[】\]]/)?.[1] ?? line.split(/[:：]/, 1)[0];
+  const key = (name: string) => name.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+  const slots = new Map(entries.map((s, i) => [key(keyOf(s)), i]));
+  const additions = new Map<string, string>();
+  for (const raw of splitAffixEntries(reply)) {
+    const line = raw.replace(/[；，;,\s]+$/u, '');
+    const match = line.match(/^(?:[【\[]([^】\]\n]+)[】\]]\s*[:：]?|([^:：\n]+)[:：])\s*(.+)$/s);
+    if (!match) continue;
+    const name = (match[1] || match[2]).trim();
+    const detail = match[3].trim();
+    if (!name || !/[\p{L}\p{N}]/u.test(detail) || /^(无|暂无|略|待定|null|undefined)$/i.test(detail)) continue;
+    const id = key(name), index = slots.get(id);
+    const text = '【' + name + '】：' + detail;
+    if (index !== undefined) entries[index] = text;
+    else if (!additions.has(id) && additions.size < due) additions.set(id, text);
+  }
+  if (additions.size < due) throw Error('本次应新增 ' + due + ' 条词缀，仅收到 ' + additions.size + ' 条有效新词缀。进度已保留，可重试。');
+  return [...entries, ...additions.values()].join('\n');
+}
 
 export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<string>>) {
   let logSequence = 0;
@@ -26,10 +50,9 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
     const base = it.affixLevel ?? (session?.itemId === it.id ? session.startMax : 0);
     const peak = it.maxEnhanceLevel ?? it.enhanceLevel ?? 0;
     const stale = { ok: false, changed: false, error: '本次强化已失效，请重新检查装备。' };
-    if (!live() || args.startLevel !== base || args.newLevel !== peak ||
+    if (!live() || !canSelectEquipment(it) || it.quantity !== 1 || args.startLevel !== base || args.newLevel !== peak ||
         Math.floor(peak / 3) <= Math.floor(base / 3)) return stale;
     const lockedLevel = it.enhanceLevel ?? 0;   // 收尾前的"当前实际等级"（可能因降级低于峰值）——词缀按峰值生成，但等级保持此值
-    const beforeAffix = it.affix ?? '', beforeEffect = it.effect ?? '';   // 收尾前快照，用于判断 AI 是否真的改动了词缀/效果
     const E = useEnhance.getState();
     const chain = manufacturingChain('enhance');
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
@@ -88,20 +111,19 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
         if ((name && name !== it.name) || (data.itemId ? data.itemId !== it.id :
           name !== it.name || inventory.filter(i => i.name === name).length !== 1)) return [];
         const patch = data.patch ?? data;
-        const affix = flattenAiText(patch.affix).trim();
         const effect = flattenAiText(patch.effect ?? patch['4']).trim();
-        if (!affix && !effect) return [];
-        return [{ ...command, data: { itemId: it.id, patch: {
-          affix, effect: effect ? applyGemsToEffect(effect, it.gems ?? []) : undefined,
-        } } }];
+        if (!patch.affix && !effect) return [];
+        return [{ affix: patch.affix, effect }];
       });
+      if (commands.length !== 1) throw Error('需返回本件装备的一条强化结果，进度已保留，可重试。');
+      const affix = settleAffixes(it.affix ?? '', commands[0].affix, addAffix);
+      const effect = commands[0].effect ? applyGemsToEffect(commands[0].effect, it.gems ?? []) : it.effect;
       runStateTransaction('强化收尾', () => {
-        applyItemCommands(commands);
+        useItems.getState().updateItem(it.id, { affix, effect, affixLevel: peak });
         const cur = useItems.getState().items.find(x => x.id === it.id);
-        if (!cur || ((cur.affix ?? '') === beforeAffix && (cur.effect ?? '') === beforeEffect)) {
-          throw Error('AI 未改动指定装备的词缀或效果，可重试。');
+        if (!cur || cur.affix !== affix || cur.effect !== effect || cur.affixLevel !== peak) {
+          throw Error('装备词缀未完成写入，进度已保留，可重试。');
         }
-        useItems.getState().updateItem(it.id, { affixLevel: peak });
       });
       report(`✓ 强化收尾完成：「${it.name}」+${peak}`);
       return { ok: true, changed: true };

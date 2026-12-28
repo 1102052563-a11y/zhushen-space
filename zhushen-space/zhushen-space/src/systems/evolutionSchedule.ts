@@ -23,11 +23,20 @@ export interface EvolutionContext {
   readonly plan?: ReadonlySet<ManagedPhase>;
   readonly latest: string;
   readonly raw: string;
+  /** 仅自动跨轮读取时设置，最新楼在前。参考用的旧正文不能作为收支或属性变动的凭据。 */
+  readonly pending?: readonly { turn: number; content: string }[];
   readonly presence?: string;
   take(key: EvolutionKey, purpose: string): boolean;
   remaining(): number;
   skip(key: EvolutionKey, reason: string): void;
   applied(key: EvolutionKey): void;
+}
+
+export function evolutionHeading(schedule?: EvolutionContext) {
+  const count = schedule?.pending?.length;
+  if (!count) return '# 本轮正文';
+  const scope = count === 1 ? '【本回合正文】' : '从【前' + (count - 1) + '回合正文】到【本回合正文】';
+  return '# 正文\n仅核对' + scope + '中尚未结算的变化。更早正文只作背景，不得据此重复增减、补登或覆盖当前状态。';
 }
 
 export interface EvolutionReport {

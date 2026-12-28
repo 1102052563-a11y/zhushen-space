@@ -110,13 +110,15 @@ const ENHANCEABLE_CATS = new Set(['武器', '防具', '饰品', '特殊物品', 
 export const isEnhanceable = (cat?: string) => ENHANCEABLE_CATS.has(cat ?? '');
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+export const normalizePity = (n: number) => Number.isFinite(n) ? Math.max(0, Math.min(PITY_THRESHOLD, Math.floor(n))) : 0;
 
 /* 品质串 → 费用倍率（按关键字由高到低匹配，避免「淡金」先命中「金」）*/
 function gradeMul(t: EnhanceTables, grade?: string): number {
-  const g = String(grade ?? '');
+  const g = String(grade ?? '').trim().replace(/^(?:品级|品质)?[：:\s【\[]*/, '');
   const order = ['创世', '永恒', '起源', '不朽', '圣灵', '史诗', '传说', '暗金', '淡金', '金', '暗紫', '紫', '蓝', '绿', '白'];
-  for (const k of order) if (g.includes(k)) return t.gradeCostMul[k] ?? 1;
-  return 1;
+  // 先读开头的实际品级，避免把「蓝色（成长上限：永恒）」按永恒收费。
+  const key = order.find(k => g.startsWith(k)) ?? order.find(k => g.includes(k));
+  return key ? t.gradeCostMul?.[key] ?? DEFAULT_TABLES.gradeCostMul[key] ?? 1 : 1;
 }
 
 /** 危险区：失败会【分解/爆】（≥ destroyFloor）。用于警告文案 + 垫子计数判断。 */
@@ -125,12 +127,12 @@ export function isDangerLevel(level: number, t: EnhanceTables = DEFAULT_TABLES):
 }
 /** 风险区：失败有【归零或分解】的持久后果（≥ resetFloor），保护石在此区才生效。 */
 export function isRiskLevel(level: number, t: EnhanceTables = DEFAULT_TABLES): boolean {
-  return level >= t.resetFloor;
+  return level >= t.resetFloor || isDangerLevel(level, t);
 }
 
 /** 实际成功率（含老板加成 + 强化符）*/
 export function actualRate(level: number, boss: BossDef, useAmulet: boolean, t: EnhanceTables = DEFAULT_TABLES): number {
-  const base = t.base[Math.min(level, t.base.length - 1)] ?? 0;
+  const base = t.base?.[Math.min(level, t.base.length - 1)] ?? DEFAULT_TABLES.base[level] ?? 0;
   return clamp01(base + (boss.rateAdd || 0) + (useAmulet ? t.amuletRateAdd : 0));
 }
 
@@ -237,7 +239,7 @@ export function withEnhanceNote(text: string | undefined, level: number, kind: '
 
 /* 强化费 = 基数·(L+1)^指数·品级倍率·评分倍率·老板倍率（品级↓评分↓ → 更便宜）*/
 export function enhanceCost(level: number, boss: BossDef, grade: string, score: string | undefined, t: EnhanceTables = DEFAULT_TABLES): number {
-  return Math.max(0, Math.round(t.costBase * Math.pow(level + 1, t.costPow) * gradeMul(t, grade) * scoreCostMul(score) * (boss.costMul || 1)));
+  return Math.max(0, Math.round(t.costBase * Math.pow(level + 1, t.costPow) * gradeMul(t, grade) * scoreCostMul(score) * (boss.costMul ?? 1)));
 }
 
 /* 强化等级 → 立绘阶段（1~4）：+0~3=1, +4~6=2, +7~9=3, +10及以上=4（含 12+） */
@@ -264,73 +266,51 @@ export interface EnhanceResult {
   rate: number;        // 本次实际成功率（日志/吐槽用）
 }
 
+type EnhanceOptions = { useProtect: boolean; useAmulet: boolean; pity: number };
+
+/** 面板与实际投骰共用。保底仍是下一次必成，保护石只抵消归零/分解，符只收有增益的那一张。 */
+export function enhancementOdds(level: number, boss: BossDef, opts: EnhanceOptions, t: EnhanceTables = DEFAULT_TABLES) {
+  const pity = normalizePity(opts.pity);
+  const guaranteed = pity >= PITY_THRESHOLD;
+  const base = guaranteed ? 1 : actualRate(level, boss, false, t);
+  const boosted = guaranteed ? 1 : actualRate(level, boss, true, t);
+  const amuletGain = Math.max(0, boosted - base);
+  const useAmulet = opts.useAmulet && amuletGain > 0;
+  const rate = useAmulet ? boosted : base;
+  const quotedRate = guaranteed ? 1 : displayRate(level, boss, useAmulet, t);
+  const canProtect = rate < 1 && isRiskLevel(level, t);
+  const useProtect = opts.useProtect && canProtect;
+  const failure = useProtect ? 'fail' : isDangerLevel(level, t) ? 'destroy'
+    : level >= t.resetFloor ? 'reset' : level > 0 && level >= t.downgradeFloor ? 'downgrade' : 'fail';
+  const critChance = guaranteed || level + 1 >= MAX_ENHANCE ? 0 : clamp01(boss.critJump || 0);
+  return { pity, guaranteed, rate, quotedRate, useAmulet, amuletGain, canProtect, useProtect, failure, critChance } as const;
+}
+
 /** 单次强化结算（纯随机；调用方负责扣费/改装备/写计数）*/
 export function resolveEnhance(
   level: number,
   boss: BossDef,
-  opts: { useProtect: boolean; useAmulet: boolean; pity: number },
+  opts: EnhanceOptions,
   t: EnhanceTables = DEFAULT_TABLES,
 ): EnhanceResult {
-  const rate = actualRate(level, boss, opts.useAmulet, t);
+  if (!Number.isInteger(level) || level < 0 || level >= MAX_ENHANCE) throw Error('当前等级无法继续强化。');
+  const { rate, guaranteed, pity, critChance, failure } = enhancementOdds(level, boss, opts, t);
+  if (!Number.isFinite(rate)) throw Error('请检查强化成功率设置。');
 
   // 保底：垫子计数满 → 必成（稳 +1，不触发暴击跳级），随后清零
-  if (opts.pity >= PITY_THRESHOLD) {
+  if (guaranteed) {
     return { outcome: 'guaranteed', fromLevel: level, toLevel: Math.min(level + 1, MAX_ENHANCE), destroyed: false, guaranteed: true, pityAfter: 0, rate };
   }
 
   if (Math.random() < rate) {
     let to = level + 1;
     let outcome: EnhanceOutcome = 'success';
-    if ((boss.critJump || 0) > 0 && to < MAX_ENHANCE && Math.random() < boss.critJump) { to += 1; outcome = 'crit'; }
-    return { outcome, fromLevel: level, toLevel: Math.min(to, MAX_ENHANCE), destroyed: false, guaranteed: false, pityAfter: opts.pity, rate };
+    if (critChance > 0 && Math.random() < critChance) { to += 1; outcome = 'crit'; }
+    return { outcome, fromLevel: level, toLevel: to, destroyed: false, guaranteed: false, pityAfter: pity, rate };
   }
 
   // ── 失败：按当前等级分三段（floor 全局可配）──
-  const fb = { fromLevel: level, destroyed: false, guaranteed: false, rate };
-  // 风险区（≥resetFloor）：保护石可免 —— 不归零/不爆，停留原级，垫子计数不增
-  if (level >= t.resetFloor && opts.useProtect) {
-    return { ...fb, outcome: 'fail', toLevel: level, pityAfter: opts.pity };
-  }
-  if (level >= t.destroyFloor) {
-    // 分解/爆：装备消失，垫子计数 +1
-    return { ...fb, outcome: 'destroy', toLevel: -1, destroyed: true, pityAfter: opts.pity + 1 };
-  }
-  if (level >= t.resetFloor) {
-    // 强化归零：回 +0（垫子计数不增——只有真爆才 +1）
-    return { ...fb, outcome: 'reset', toLevel: 0, pityAfter: opts.pity };
-  }
-  if (level >= t.downgradeFloor) {
-    // 降 1 级
-    return { ...fb, outcome: 'downgrade', toLevel: level - 1, pityAfter: opts.pity };
-  }
-  // < downgradeFloor：理论不达（base=1 必成）
-  return { ...fb, outcome: 'fail', toLevel: level, pityAfter: opts.pity };
-}
-
-/** 每跨过 3 个强化等级追加 1 条词缀/效果 —— 算本次（旧→新）应新增几条 */
-export function newAffixCount(fromLevel: number, toLevel: number): number {
-  return Math.max(0, Math.floor(toLevel / 3) - Math.floor(Math.max(0, fromLevel) / 3));
-}
-
-/* ── +N 角标特效（复用 index.css 现成 .grade-* 流光；等级越高越华丽）── */
-export function enhanceFxClass(level: number): string {
-  if (level <= 0) return '';
-  // 网游风逐级升级特效（index.css .enh-fx*）：暖金→亮金→青蓝光环→紫电→烈焰→满级彩虹旋环
-  if (level >= 16) return 'enh-fx enh-fx-6';
-  if (level >= 13) return 'enh-fx enh-fx-5';
-  if (level >= 10) return 'enh-fx enh-fx-4';
-  if (level >= 7)  return 'enh-fx enh-fx-3';
-  if (level >= 4)  return 'enh-fx enh-fx-2';
-  return 'enh-fx enh-fx-1';
-}
-
-/** +N 纯文字配色（用于不便套流光的小角标）*/
-export function enhanceColorClass(level: number): string {
-  if (level >= 16) return 'text-rose-300';
-  if (level >= 13) return 'text-fuchsia-300';
-  if (level >= 10) return 'text-cyan-200';
-  if (level >= 7)  return 'text-amber-400';
-  if (level >= 4)  return 'text-yellow-300';
-  if (level >= 1)  return 'text-amber-300';
-  return 'text-dim/50';
+  const destroyed = failure === 'destroy';
+  const toLevel = destroyed ? -1 : failure === 'reset' ? 0 : failure === 'downgrade' ? level - 1 : level;
+  return { outcome: failure, fromLevel: level, toLevel, destroyed, guaranteed: false, pityAfter: pity + Number(destroyed), rate };
 }

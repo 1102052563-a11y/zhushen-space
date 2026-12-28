@@ -4,6 +4,7 @@ import { anchorHash } from './turnFingerprint';
 import { narrativeCheckpoints } from './narrativeCheckpoint';
 import { runNarrativeGeneration, type NarrativeRequest } from './narrativeGeneration';
 import * as transport from './narrativeRequest';
+import { useReadingChoices } from './readingChoices';
 import { NarrativeTimer } from './narrativeTiming';
 import { TurnManager } from './turnManager';
 import * as chat from './chatDb';
@@ -11,18 +12,79 @@ import { apiDebugLog } from './apiDebugLog';
 import { generationLog } from './generationDiagnostics';
 import { insertMvuPrompt } from './mvu/narrative';
 import { storyRefusalReason } from './mvu/refusal';
+import { projectMvuContext } from './mvu/context';
 import { splitMvuRequest } from './mvu/request';
 import { useSettings } from '../store/settingsStore';
 import * as api from './apiChat';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+// 固定本地回放。只记录发往传输层的消息长度和耗时，不输出正文或配置。
+it('同档回放 · 随正文和独立更新各自的请求与可读时刻', async () => {
+  const { useItems } = await import('../store/itemStore');
+  const { useMisc } = await import('../store/miscStore');
+  const { prepareMvuSettlement } = await import('./mvu/narrative');
+  const { TurnSettlement } = await import('./turnSettlement');
+  const original = [useItems, useMisc, useSettings].map(store => {
+    const state = store.getState();
+    return () => store.setState(state as never, true);
+  });
+  const input = '向守卫问路', text = '守卫指了指北面的山路。';
+  const code = '<UpdateVariable><Analysis>OK</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+  try {
+    useItems.setState({ items: Array.from({ length: 60 }, (_, i) => ({ id: 'I_B1_' + (i + 1), name: '旧材料' + i,
+      gradeDesc: '白色', category: '材料', addedAt: i, equipped: false, effect: '从北港带回的锻造原料。'.repeat(22), quantity: 3, tags: [] })) });
+    useMisc.setState({ worldName: '北港', turnCount: 4 });
+    for (const fullTurns of [100, 3, 0, 5]) for (const separate of [false, true]) {
+      useSettings.setState({ mvuContext: { ...useSettings.getState().mvuContext, fullTurns } });
+      const { session, request, read, run } = setup();
+      const ep = { ...useSettings.getState().api, baseUrl: 'variable', apiKey: 'mock' };
+      const start = performance.now();
+      const clock = () => +(performance.now() - start).toFixed(2);
+      let ready: number | undefined, first: number | undefined, complete = 0, variable = 0, sent = 0;
+      const chars: number[] = [];
+      const messages = insertMvuPrompt([{ role: 'system', content: '规则' }, { role: 'user', content: input }], input, separate);
+      const split = splitMvuRequest(messages, input, separate ? [ep] : undefined);
+      Object.assign(request, { mvu: true, mvuOriginal: split.mvuOriginal, mvuInput: input, outMessages: split.story, mvuUpdate: split.mvuUpdate, useStream: false });
+      vi.mocked(transport.sendNarrativeRequest).mockImplementationOnce(async opts => {
+        sent = clock(); opts.timing.request(); chars.push(JSON.stringify(opts.outMessages).length);
+        return { response: new Response('data'), protocol: 'openai', model: 'test' };
+      });
+      read.mockImplementationOnce(async () => {
+        complete = clock();
+        const reply = text + (separate ? '' : code);
+        return { raw: reply, reply, aborted: false, usage: undefined };
+      });
+      vi.spyOn(api, 'apiChatFallback').mockImplementationOnce(async (_, rows) => {
+        chars.push(JSON.stringify(rows).length);
+        expect(session.rows().at(-1)?.content).toBe(text);
+        return { content: code, api: ep };
+      });
+      const update = session.setMessages;
+      session.setMessages = fn => { update(fn); if (session.rows().at(-1)?.content === text) first ??= clock(); };
+      session.publish.mockImplementationOnce((parsed, _target, done) => {
+        const mvu = prepareMvuSettlement(parsed.text, parsed.mvu!, input);
+        expect(mvu.plan.pending).toBeUndefined();
+        new TurnSettlement(4).apply(text, 'narrative', { mvu });
+        variable = clock(); first ??= clock(); done(text);
+        return text;
+      });
+      await run();
+      ready = clock();
+      expect(chars).toHaveLength(separate ? 2 : 1);
+      expect(useItems.getState().items).toHaveLength(60);
+      console.info('REPLAY', JSON.stringify({ fullTurns, separate, chars, sent, first, complete, variable, ready }));
+      vi.restoreAllMocks();
+    }
+  } finally { original.forEach(restore => restore()); }
+}, 30000);
+
 function setup(retry = false) {
   let rows: ChatMessage[] = [{ id: 3, role: 'user', content: '向北' }];
   const anchor = { anchorId: 3, floorId: 4, turnCount: 2, presetName: '', draftKey: 'draft' };
   const request: NarrativeRequest = {
     ac: new AbortController(), apiChain: [], outMessages: [], useStream: true, prefilledOpenThink: false,
-    isOutline: false, narrateOnly: false, narrLogId: 10, timing: new NarrativeTimer(),
+    narrateOnly: false, narrLogId: 10, timing: new NarrativeTimer(),
     checkpoint: retry ? {
       meta: { ...anchor, id: 'retry', revision: 2, updatedAt: 1 },
       snapshot: { ...anchor, schema: 1, userText: '向北', anchorHash: anchorHash(rows[0]),
@@ -56,6 +118,39 @@ function setup(retry = false) {
   return { request, session, flush, finish, discard, read, run: () => runNarrativeGeneration(request, session) };
 }
 
+it.each([
+  ['推理期间断流', '', '', '', '仅收到推理'],
+  ['正文期间断流', '山路尽头，', '', '山路尽头，', '连接中断'],
+  ['行内思考期间断流', '<think>隐藏草稿', '', '', '连接中断'],
+  ['行内思考后断流', '<think>隐藏草稿</think>山路', '', '山路', '连接中断'],
+  ['仅推理后服务报错', '', '{"error":{"message":"服务暂不可用"}}', '', '服务暂不可用'],
+  ['已有正文后服务报错', '山路', '{"error":"服务暂不可用"}', '山路', '服务暂不可用'],
+  ['仅推理后正常结束', '', '[DONE]', '', '仅返回推理'],
+  ['行内思考未闭合就结束', '<think>隐藏草稿', '[DONE]', '', '仅返回推理'],
+  ['推理后收到服务错误原句', '', 'I encountered an error doing what you asked. Could you try again?',
+    'I encountered an error doing what you asked. Could you try again?', '正文模型报告服务错误'],
+])('%s，生成记录只保留正文，检查点可重试', async (_, content, end, reply, problem) => {
+  const { run, read, session } = setup(true);
+  read.mockRestore();
+  const frame = (delta: object) => 'data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n';
+  const frames = frame({ role: 'assistant' }) + frame({ reasoning_content: '隐藏草稿' })
+    + ': heartbeat\nevent: message\ndata: {"内部字段"\n' + frame({ content: content || ' ' })
+    + frame({ reasoning_content: '隐藏草稿' }) + (end ? 'data: ' + end + '\n' : '');
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) { controller.enqueue(new TextEncoder().encode(frames)); },
+    pull(controller) { controller.error(new Error('连接中断')); },
+  });
+  vi.mocked(transport.sendNarrativeRequest).mockResolvedValueOnce({
+    response: new Response(body), protocol: 'openai', model: 'test',
+  });
+  await expect(run()).rejects.toThrow(problem);
+  const event = generationLog.snapshot()[0];
+  expect(event).toMatchObject({ status: 200, stage: '响应', reply, problem: expect.stringContaining(problem) });
+  expect(JSON.stringify(event)).not.toMatch(/choices|reasoning_content|隐藏草稿|内部字段|heartbeat/);
+  expect(session.publish).not.toHaveBeenCalled();
+  expect(session.pendingId()).toBe('retry');
+});
+
 it('MVU 中断重试沿用原提示词，流式半截和完整更新块均不进入气泡', async () => {
   const { run, session, read, request } = setup(true);
   const messages = insertMvuPrompt([{ role: 'system', content: '规则' }, { role: 'user', content: '问路' }]);
@@ -70,6 +165,30 @@ it('MVU 中断重试沿用原提示词，流式半截和完整更新块均不进
   });
   await run();
   expect(session.publish.mock.calls[0][0]).toMatchObject({ text: raw, mvu: { prompt: messages[1].content } });
+});
+
+it.each([true, false])('正文仅返回整句模型服务错误，保留回包和重试点，不发布或请求变量，独立 MVU=%s', async mvu => {
+  const { run, session, read, request, finish, discard } = setup(true);
+  if (mvu) {
+    const messages = insertMvuPrompt([{ role: 'system', content: '规则' }, { role: 'user', content: '向北' }], '向北', true);
+    const ep = { ...useSettings.getState().api, baseUrl: 'variable', apiKey: 'mock' };
+    const split = splitMvuRequest(messages, '向北', [ep]);
+    request.checkpoint!.snapshot.messages = messages;
+    request.outMessages = split.story;
+    request.mvu = true;
+    request.mvuUpdate = split.mvuUpdate;
+  }
+  const variable = vi.spyOn(api, 'apiChatFallback').mockRejectedValue(Error('意外的变量请求'));
+  const reply = 'I encountered an error doing what you asked. Could you try again?';
+  read.mockResolvedValueOnce({ raw: reply, reply, aborted: false, usage: undefined });
+  await expect(run()).rejects.toThrow('正文模型报告服务错误');
+  expect(generationLog.snapshot()[0]).toMatchObject({ label: '正文生成', stage: '响应', reply, status: 200 });
+  expect(variable).not.toHaveBeenCalled();
+  expect(session.beginCommit).not.toHaveBeenCalled();
+  expect(session.publish).not.toHaveBeenCalled();
+  expect(session.pendingId()).toBe('retry');
+  expect(finish).not.toHaveBeenCalled();
+  expect(discard).not.toHaveBeenCalled();
 });
 
 it.each([true, false])('MVU 拒答保留原回复和重试点，成功重试后只结算一次，独立请求 %s', async separate => {
@@ -107,7 +226,7 @@ it.each([true, false])('MVU 拒答保留原回复和重试点，成功重试后�
   expect(finish).toHaveBeenCalledOnce();
 });
 
-it.each(['success', 'failed', 'cancel'] as const)('独立 MVU 等正文完成才发变量请求，不带旧楼或正文里的代码 %s', async outcome => {
+it.each(['success', 'failed', 'cancel', 'nonstream'] as const)('独立 MVU 等正文完成才发变量请求，不带旧楼或正文里的代码 %s', async outcome => {
   const { run, session, read, request, finish } = setup(true);
   const messages = insertMvuPrompt([{ role: 'system', content: '旧楼' }, { role: 'user', content: '向北' }], '向北', true);
   request.checkpoint!.snapshot.messages = messages;
@@ -116,12 +235,18 @@ it.each(['success', 'failed', 'cancel'] as const)('独立 MVU 等正文完成才
   request.outMessages = split.story;
   request.mvu = true;
   request.mvuUpdate = split.mvuUpdate;
+  if (outcome === 'nonstream') request.useStream = false;
   expect(split.story[1].content).toContain('<status_current_variable>');
   expect(split.story[1].content).not.toContain('JSONPatch');
   const code = '<UpdateVariable><Analysis>OK</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
   const raw = '<think>草稿</think>越过山岭。<UpdateVariable>误出</UpdateVariable>';
-  read.mockResolvedValueOnce({ raw, reply: raw, aborted: false, usage: undefined });
+  read.mockImplementationOnce(async (_, { preview }) => {
+    preview?.('越过');
+    return { raw, reply: raw, aborted: false, usage: undefined };
+  });
+  let beforeVariable = '';
   const variable = vi.spyOn(api, 'apiChatFallback').mockImplementation(async () => {
+    beforeVariable = session.rows().at(-1)?.content ?? '';
     expect(finish).not.toHaveBeenCalled();
     if (outcome === 'failed') throw Error('HTTP 401 test-only');
     if (outcome === 'cancel') request.ac.abort();
@@ -134,15 +259,79 @@ it.each(['success', 'failed', 'cancel'] as const)('独立 MVU 等正文完成才
     return;
   }
   await run();
+  // 结算保留完整快照，独立接口只接收结合已完成正文选出的变量和规则。
+  expect(beforeVariable.trim()).toBe('越过山岭。');
+  const baseline = split.mvuUpdate!.baseline!;
+  const view = projectMvuContext(baseline, '向北', '越过山岭。', '独立更新', baseline.context);
+  const header = messages[1].content.split('---\n<status_current_variable>')[0];
+  expect(header).toContain('【MVU 独立更新');
+  expect(view.prompt).toContain('<status_current_variable>');
+  expect(view.prompt).toContain('变量更新规则:');
   expect(variable).toHaveBeenCalledExactlyOnceWith([ep], expect.arrayContaining([
-    { role: 'system', content: expect.stringContaining(messages[1].content) },
+    { role: 'system', content: '<additional_information>\n' + header + view.prompt + '\n</additional_information>' },
     { role: 'user', content: '<past_observe>\n' + JSON.stringify({ 玩家行动: '向北', 本轮正文: '越过山岭。' }) + '\n</past_observe>' },
   ]), expect.objectContaining({ requireContent: true, preExpanded: true, signal: request.ac.signal }));
   expect(transport.sendNarrativeRequest).toHaveBeenCalledOnce();
   expect(finish).toHaveBeenCalledOnce();
   const { mvu } = session.publish.mock.calls[0][0];
+  expect(mvu?.prompt).toBe(messages[1].content);
+  expect(variable.mock.calls[0][1].map(row => row.content).join('\n')).not.toMatch(/旧楼|草稿|误出/);
   expect(mvu?.update).toBe(outcome === 'failed' ? '' : code);
   expect(mvu?.pending).toBe(outcome === 'failed' ? '独立 MVU 接口未返回有效内容（HTTP 401）' : undefined);
+});
+
+it('候选栏闭合时可先读，结算前不进消息档案，完成后撤下预览',async()=>{
+  const {run,session,read}=setup();
+  const action='主角 | 调查 | DC 12 | 普通 | 寻找水源';
+  const head='你到达了山顶。<dnd-check>'+action;
+  const raw=head+'</dnd-check>';
+  read.mockImplementationOnce(async(_, {preview})=>{
+    preview?.(head);
+    expect(useReadingChoices.getState().current).toBeUndefined();
+    preview?.(raw);
+    expect(useReadingChoices.getState().current?.choices).toEqual([action]);
+    expect(session.rows().at(-1)?.dndChoices).toBeUndefined();
+    expect(session.publish).not.toHaveBeenCalled();
+    return {raw,reply:raw,aborted:false,usage:undefined};
+  });
+  await run();
+  expect(session.publish).toHaveBeenCalledTimes(1);
+  expect(useReadingChoices.getState().current).toBeUndefined();
+});
+
+it('C5 迟到的旧回复不能释放新任务的阶段和暂停锁', async () => {
+  const { request, session, run, read } = setup(true);
+  let active = true;
+  request.current = () => active;
+  read.mockImplementationOnce(async () => {
+    active = false;
+    session.setCanPauseNarrative.mockClear();
+    session.setNarrativePhase.mockClear();
+    return { raw: '旧行动结束。', reply: '旧行动结束。', aborted: false, usage: undefined };
+  });
+  await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(session.setCanPauseNarrative).not.toHaveBeenCalled();
+  expect(session.setNarrativePhase).not.toHaveBeenCalled();
+  expect(session.publish).not.toHaveBeenCalled();
+});
+
+it('C5 非流式独立更新在正文可读后取消，丢弃未提交临时楼层', async () => {
+  const { request, session, read, run } = setup();
+  const ep = { ...useSettings.getState().api, baseUrl: 'variable', apiKey: 'mock' };
+  const split = splitMvuRequest(insertMvuPrompt([{ role: 'system', content: '冒险' }, { role: 'user', content: '向北' }], '向北', true), '向北', [ep]);
+  Object.assign(request, { mvu: true, mvuOriginal: split.mvuOriginal, outMessages: split.story, mvuUpdate: split.mvuUpdate, useStream: false });
+  const raw = '<think>不显示</think>山脚下是村庄。<UpdateVariable>误出</UpdateVariable>';
+  read.mockResolvedValueOnce({ raw, reply: raw, aborted: false, usage: undefined });
+  const rows = session.rows();
+  const variable = vi.spyOn(api, 'apiChatFallback').mockImplementationOnce(async () => {
+    expect(session.rows().map(m => m.content)).toEqual(['向北', '山脚下是村庄。']);
+    request.ac.abort();
+    throw new DOMException('已停止', 'AbortError');
+  });
+  await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(variable).toHaveBeenCalledOnce();
+  expect(session.publish).not.toHaveBeenCalled();
+  expect(session.rows()).toEqual(rows);
 });
 
 it('同号回退后迟到的流式预览和正式结果均失效', async () => {
@@ -180,12 +369,10 @@ it('普通流式只派发内容有变化的预览，成稿只结算一次', asyn
   expect(session.setNarrativePhase).toHaveBeenLastCalledWith('');
 });
 
-it('细纲走专用预览，不落楼层也不触发图片或正式结算', async () => {
+it('联机分支只返回正文，不落楼层也不触发图片或正式结算', async () => {
   const { run, session, request } = setup();
-  request.isOutline = request.narrateOnly = true;
-  request.onDelta = vi.fn();
+  request.narrateOnly = true;
   expect(await run()).toBe('山路尽头');
-  expect(request.onDelta).toHaveBeenCalledWith('山路');
   expect(session.rows()).toHaveLength(1);
   expect(session.queueImages).not.toHaveBeenCalled();
   expect(session.publish).not.toHaveBeenCalled();

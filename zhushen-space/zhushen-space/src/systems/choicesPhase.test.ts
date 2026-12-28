@@ -14,15 +14,14 @@ const initial = [useSettings, useFact, useFanfic, useTheater].map(store => {
   const state = store.getState();
   return () => store.setState(state as never, true);
 });
-const disabled = { plotChoices: false, fanficMode: false, factCheck: false, miniTheater: false };
-const enabled = { plotChoices: true, fanficMode: true, factCheck: true, miniTheater: true };
+const disabled = { fanficMode: false, factCheck: false, miniTheater: false };
+const enabled = { fanficMode: true, factCheck: true, miniTheater: true };
 const config = { ...useSettings.getState().api, apiKey: 'test', modelId: 'test', baseUrl: 'https://example.invalid' };
 const reply = (content: string) => ({ content, api: config });
 const fanfic = (detail = '旧设定') => '<details><summary>同人搜索内容</summary>角色所属作品：雨城\n角色名/别名：林青 / 小青、阿青\n关键设定：' + detail + '</details>';
 const fact = (detail = '沿海有雨') => '<details open><summary>事实查证</summary>本轮可查证元素：海岸\n需锁定的时代/事实锚点：' + detail + '；无；—</details>';
 const play = '<details><summary>茶会</summary>A. 番外台词</details>';
-const choices = '<choices>A. 出发\n继续前进\nA. 重复\nB、停下</choices>';
-const generation = (detail = '旧设定') => reply(choices + fanfic(detail) + fact(detail) + '<xiaojuchang>' + play + '</xiaojuchang>');
+const generation = (detail = '旧设定') => reply(fanfic(detail) + fact(detail) + '<xiaojuchang>' + play + '</xiaojuchang>');
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
@@ -30,7 +29,7 @@ function deferred<T>() {
 }
 function setup(defer = false) {
   const ui = { busy: vi.fn(), failed: vi.fn(), notice: vi.fn() };
-  let rows: ChatMessage[] = [{ role: 'assistant', id: 2, content: '海岸', choices: ['原选项'], theaterHtml: '旧番外' }];
+  let rows: ChatMessage[] = [{ role: 'assistant', id: 2, content: '海岸', theaterHtml: '旧番外' }];
   let apply: (previous: ChatMessage[]) => ChatMessage[] = prev => prev;
   const updateFloor = vi.fn((_id: number, change: typeof apply) => {
     if (defer) apply = change;
@@ -52,10 +51,10 @@ afterEach(() => {
   initial.forEach(restore => restore());
 });
 
-it('无外层剧场标签时独立识别同人、事实和多行选项，不吞掉折叠块或将其当作番外', () => {
-  const raw = fanfic() + fact() + 'A. 出发\n继续前进\na. 重复\nB）停下';
+it('无外层剧场标签时独立识别同人和事实，不吞掉折叠块或将其当作番外', () => {
+  const raw = fanfic() + fact();
   const result = parseChoicesOutput(raw, enabled);
-  expect(result.patch).toMatchObject({ choices: ['出发 继续前进', '停下'], factNote: expect.stringContaining('海岸') });
+  expect(result.patch).toMatchObject({ factNote: expect.stringContaining('海岸') });
   expect(result.patch.theaterHtml).toBeUndefined();
   expect(result.missing).toEqual(['小剧场']);
   expect(result.anchors).toEqual(['沿海有雨']);
@@ -64,16 +63,16 @@ it('无外层剧场标签时独立识别同人、事实和多行选项，不吞�
   expect(parseChoicesOutput(raw + play, disabled)).toEqual({ patch: {}, entries: [], anchors: [], missing: [] });
 });
 
-it('只认正式且闭合的区块，番外里的选项、同人和锚点都不能进入主线', () => {
-  const body = '<xiaojuchang>' + choices + fanfic() + fact() + '</xiaojuchang><xiaojuchang>' + play + '</xiaojuchang>';
-  const result = parseChoicesOutput(body + '<choices>\nA. 截断', enabled);
-  expect(result.patch).toEqual({ theaterHtml: choices + fanfic() + fact() + '\n' + play });
-  expect(result.missing).toEqual(['选项']);
+it('只认正式且闭合的区块，番外里的同人和锚点都不能进入主线', () => {
+  const body = '<xiaojuchang>' + fanfic() + fact() + '</xiaojuchang><xiaojuchang>' + play + '</xiaojuchang>';
+  const result = parseChoicesOutput(body + '<xiaojuchang>' + fanfic('未闭合'), enabled);
+  expect(result.patch).toEqual({ theaterHtml: fanfic() + fact() + '\n' + play });
+  expect(result.missing).toEqual([]);
   expect(result.entries).toEqual([]);
   expect(result.anchors).toEqual([]);
 });
 
-it('四项一请求一楼层提交，用实际展示文本校验楼层，等待确认后仅同步一次资料', async () => {
+it('三项一请求一楼层提交，用实际展示文本校验楼层，等待确认后仅同步一次资料', async () => {
   const job = setup(true);
   const upsert = vi.spyOn(useFanfic.getState(), 'upsert');
   await job.runChoicesPhase('海岸原文', 2, '海岸');
@@ -81,7 +80,7 @@ it('四项一请求一楼层提交，用实际展示文本校验楼层，等待�
   const [, messages, opts] = vi.mocked(api.apiChatFallback).mock.calls[0];
   expect(opts).toMatchObject({ requireContent: true, signal: expect.any(AbortSignal), timeoutMs: 180000 });
   expect(messages[0].content).toContain('沏茶');
-  expect(messages[1].content).toContain('…海岸原文');
+  expect(messages[1].content).toContain('海岸原文');
   expect(job.updateFloor).toHaveBeenCalledOnce();
   expect(upsert).not.toHaveBeenCalled();
   job.rows()[0].think = '并发写入';
@@ -89,19 +88,43 @@ it('四项一请求一楼层提交，用实际展示文本校验楼层，等待�
   job.sync();
   expect(upsert).toHaveBeenCalledOnce();
   expect(useFact.getState().facts).toEqual(['旧设定']);
-  expect(job.rows()[0]).toMatchObject({ choices: ['出发 继续前进', '停下'], theaterHtml: play, think: '并发写入' });
+  expect(job.rows()[0]).toMatchObject({ theaterHtml: play, think: '并发写入' });
 });
 
-it('重复提交只发一次，手动方向结合前版选项，自定义规则和越南语生效', async () => {
+it('重复提交只发一次，手动方向和越南语生效，仅请求事实查证', async () => {
   const job = setup();
-  useSettings.setState({ ...disabled, plotChoices: true, choicesPrompt: '自定义风格', language: 'vi', evolveOutputLang: true });
+  useSettings.setState({ ...disabled, factCheck: true, language: 'vi', evolveOutputLang: true });
   await Promise.all([job.rerunChoices('沿岸寻找'), job.rerunChoices('另一个方向')]);
   expect(wiki.loadLunhuiCharacters).not.toHaveBeenCalled();
   expect(api.apiChatFallback).toHaveBeenCalledOnce();
   const [, messages] = vi.mocked(api.apiChatFallback).mock.calls[0];
-  for (const word of ['沿岸寻找', 'A. 原选项', '自定义风格', 'Tiếng Việt']) expect(messages[0].content).toContain(word);
+  for (const word of ['沿岸寻找', '事实查证', 'Tiếng Việt']) expect(messages[0].content).toContain(word);
   expect(job.rows()[0].theaterHtml).toBe('旧番外');
   expect(job.rows()[0].fanficNote).toBeUndefined();
+});
+
+it('单独生成小剧场时只发送番外所需的资料', async () => {
+  const job = setup();
+  useSettings.setState({ ...disabled, miniTheater: true });
+  await job.rerunChoices('');
+  const [, messages] = vi.mocked(api.apiChatFallback).mock.calls[0];
+  expect(messages[0].content).toContain('沏茶');
+  expect(messages[1].content).not.toContain('海岸');
+  expect(job.rows()[0].theaterHtml).toBe(play);
+  expect(job.rows()[0].fanficNote).toBeUndefined();
+  expect(job.rows()[0].factNote).toBeUndefined();
+});
+
+it('只开启同人增强时，仅更新同人资料并保留已有番外', async () => {
+  const job = setup();
+  useSettings.setState({ ...disabled, fanficMode: true });
+  await job.rerunChoices('');
+  job.sync();
+  expect(wiki.loadLunhuiCharacters).not.toHaveBeenCalled();
+  expect(job.rows()[0].fanficNote).toContain('林青');
+  expect(job.rows()[0].factNote).toBeUndefined();
+  expect(job.rows()[0].theaterHtml).toBe('旧番外');
+  expect(useFact.getState().facts).toEqual([]);
 });
 
 it('共享资料写入异常不打断渲染，失败提示超时后保留重算标记', async () => {
@@ -166,7 +189,7 @@ it('请求中途修改正文或提交时切换进度，楼层和资料均不得�
   await job.rerunChoices('');
   cancelBackground();
   job.commit();
-  expect(job.rows()[0].choices).toEqual(['原选项']);
+  expect(job.rows()[0].theaterHtml).toBe('旧番外');
   expect(useFact.getState().facts).toEqual([]);
   expect(useFanfic.getState().entries).toEqual({});
 });
@@ -207,14 +230,14 @@ it('取材期间即上锁，取消后档案迟到不再发请求', async () => {
   expect(job.ui.busy).toHaveBeenLastCalledWith(false);
 });
 
-it('仅同人或事实时无需强制生成选项，合法省略不报错', async () => {
+it('仅同人或事实时合法省略不报错', async () => {
   const job = setup();
   useSettings.setState({ ...disabled, factCheck: true });
   vi.mocked(api.apiChatFallback).mockResolvedValueOnce(reply('<skip/>'));
   await job.rerunChoices('');
   const [, messages] = vi.mocked(api.apiChatFallback).mock.calls[0];
-  expect(messages[0].content).not.toContain('原选项');
-  expect(messages[1].content).not.toContain('8 个选项');
+  expect(messages[0].content).toContain('<skip/>');
+  expect(messages[1].content).toContain('海岸');
   expect(job.ui.failed).toHaveBeenLastCalledWith(false);
   expect(job.ui.notice).toHaveBeenLastCalledWith(expect.stringContaining('没有需要补充'));
 });
@@ -230,11 +253,11 @@ it('接口缺失、准备失败与仅返回推理都保留旧结果并可重算�
   vi.mocked(wiki.loadLunhuiCharacters).mockRejectedValueOnce(Error('读档案失败'));
   await job.rerunChoices('');
   expect(job.ui.busy).toHaveBeenLastCalledWith(false);
-  vi.mocked(api.apiChatFallback).mockResolvedValueOnce(reply('<analysis>' + choices + '</analysis>'));
+  vi.mocked(api.apiChatFallback).mockResolvedValueOnce(reply('<analysis>' + play + '</analysis>'));
   await job.rerunChoices('');
   expect(job.ui.failed).toHaveBeenLastCalledWith(true);
-  expect(job.rows()[0].choices).toEqual(['原选项']);
+  expect(job.rows()[0].theaterHtml).toBe('旧番外');
   await job.rerunChoices('');
   expect(job.ui.failed).toHaveBeenLastCalledWith(false);
-  expect(job.rows()[0].choices).toEqual(['出发 继续前进', '停下']);
+  expect(job.rows()[0].theaterHtml).toBe(play);
 });

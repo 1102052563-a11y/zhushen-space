@@ -10,8 +10,8 @@ const replace = (path, value) => ({ op: 'replace', path, value });
 const code = ops => '<UpdateVariable><Analysis>Local fixture.</Analysis><JSONPatch>\n' +
   JSON.stringify(ops, null, 2) + '\n</JSONPatch></UpdateVariable>';
 const time = '第1天 09:30';
-const deed = '前往临时医馆登记';
-const meeting = '你前往临时医馆登记。女医师叶青迎面走来。巡逻员林川站在你面前，举起短枪检查路引。林川收起短枪，扶着墙，头也不回地往大厅东侧的长廊挪去。';
+const deed = '救出受伤的哨兵并前往临时医馆登记';
+const meeting = '你救出受伤的哨兵并前往临时医馆登记。女医师叶青迎面走来。巡逻员林川站在你面前，举起短枪检查路引。林川收起短枪，扶着墙，头也不回地往大厅东侧的长廊挪去。';
 const ignored = replace('/杂项/_世界阶位', '八阶');
 const invalid = { op: 'delta', path: '/主角/生命值', value: '负一点' };
 const arrival = [
@@ -126,7 +126,7 @@ async function scenario(browser, mode) {
   let step = 1;
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-npc', 'drpg-characters', 'drpg-player-evo'], models: ['text'], progress,
-    settings: { mvuSeparate: separate, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
+    settings: { mvuGuardMode: 'manual', mvuContext: { tieredNpcs: false }, mvuSeparate: separate, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
     respond({ prompt }) {
       const update = prompt.includes('【MVU 独立更新');
       requests.push([step, update ? 'update' : 'story']);
@@ -137,6 +137,14 @@ async function scenario(browser, mode) {
   });
   const { page, composer, button } = game;
   const latest = () => page.getByRole('button', { name: /MVU 代码/ }).last();
+  // 手动拦截会在恢复结束后自动展开。先读 aria-expanded 再点击可能刚好把新打开的详情收起。
+  async function checkAutoEditor(messageId) {
+    const row = page.locator('[data-msg-id="' + messageId + '"]');
+    await row.getByRole('textbox', { name: '可编辑的 MVU 代码', exact: true }).waitFor();
+    const toggle = row.getByRole('button', { name: '收起 MVU 结算', exact: true });
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await row.getByRole('button', { name: /MVU 代码/ }).waitFor();
+  }
   async function checkCode(expected) {
     const control = latest();
     if (await control.getAttribute('aria-expanded') !== 'true') await control.click();
@@ -149,11 +157,11 @@ async function scenario(browser, mode) {
     const text = await page.locator('[data-mvu-receipt]').last().textContent();
     assert.match(text, /本地已修复/);
     assert.match(text, /第1条.*世界阶位/);
-    assert.match(text, /第2条.*新增技能/);
-    assert.match(text, /第4条.*新增物品/);
-    assert.match(text, /第2条.*在场/);
-    assert.match(text, /第4条.*出场后离开/);
-    assert.match(text, /林川.*本轮已离场/);
+    assert.match(text, /第2条[^第]*将技能移入新人物 value/);
+    assert.match(text, /第4条[^第]*将物品移入新人物 value/);
+    // 回执将出场状态直接附在人物名下。实际在场标记另在 assertRepaired 中核对。
+    assert.match(text, /新建档案 · 叶青/);
+    assert.match(text, /新建档案 · 林川.*本轮已离场/);
     assert.match(text, /第5条.*契约者人数/);
     assert.match(text, /第6条.*轮回历/);
     assert.match(text, /第8条.*世界名称/);
@@ -187,7 +195,8 @@ async function scenario(browser, mode) {
     const before = (await game.current()).live;
     assert.equal(before.world, '轮回乐园');
     const second = await send(2, '去临时医馆登记。');
-    await openSettlement(page);
+    if (legacy) await checkAutoEditor(4);
+    else await openSettlement(page);
     assert.ok(second.chat.at(-1)[1].includes(meeting));
     assert.ok(!second.chat.at(-1)[1].includes('JSONPatch'));
     if (legacy) {
@@ -195,7 +204,7 @@ async function scenario(browser, mode) {
       assert.deepEqual(second.live, { ...before, turn: 2 });
       await legacyFixture(page);
       await reload(game);
-      await openSettlement(page);
+      await checkAutoEditor(4);
       await checkCode(original);
       const repair = button('修复并重新应用 MVU');
       const preview = page.getByRole('dialog').filter({ hasText: '确认应用' });
@@ -225,7 +234,7 @@ async function scenario(browser, mode) {
     assert.equal(await button('修复并重新应用 MVU').count(), 0);
     if (!legacy) {
       const failed = await send(3, '检查登记册。');
-      await openSettlement(page);
+      await checkAutoEditor(6);
       assert.match(await latest().innerText(), /未应用/);
       assert.match(await page.locator('body').innerText(), /JSONPatch 第4条.*生命值.*value/);
       await checkCode(rejected);

@@ -1,0 +1,445 @@
+/* 欢愉宫。标题沿用乐园设施的场景，室内以暖金和绛色区分立绘、名册及操作。 */
+.venue.venue-joy {
+  --joy-gold: #f1c995;
+  --joy-tint: color-mix(in srgb, var(--venue-accent) 9%, transparent);
+  --joy-type: 'STKaiti', 'KaiTi', 'Noto Serif SC', serif;
+  --joy-pad: clamp(14px, 2vw, 24px);
+  max-height: 820px;
+  font-size: 14px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.venue-joy :is(.joy-lobby,.joy-picker,.joy-chamber) {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  background: radial-gradient(ellipse at 35% 0%, var(--joy-tint), transparent 75%);
+}
+.venue-joy :is(.joy-lobby,.joy-picker,.joy-chamber) * { min-width: 0; }
+.venue-joy :is(.joy-list,.joy-greeting p,.joy-status,.joy-log,.joy-menu,.joy-selected) {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--venue-accent) 36%, transparent) transparent;
+  overflow-wrap: anywhere;
+}
+.venue-joy :is(button,summary) { transition: color .18s, border-color .18s, background-color .18s, filter .18s; }
+.venue-joy :is(button,summary,input,textarea,select):focus-visible { outline: 2px solid var(--venue-accent); outline-offset: -2px; }
+.venue-joy button:disabled { cursor: not-allowed; }
+.venue-joy button svg { width: 17px; height: 17px; flex: none; }
+.venue-joy .joy-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 7px 10px;
+  border: 1px solid #ffd6e343;
+  border-radius: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: #ffe5ef;
+  background: #1c081dd1;
+  cursor: pointer;
+}
+.venue-joy .joy-sync input {
+  appearance: none;
+  width: 30px;
+  height: 17px;
+  padding: 2px;
+  border-radius: 10px;
+  background: #725c6e;
+  cursor: pointer;
+}
+.joy-sync input::before { content: ''; display: block; border-radius: 50%; width: 13px; height: 13px; background: #fff6fa; }
+.venue-joy .joy-sync input:checked { background: #e38ba8; }
+.joy-sync input:checked::before { transform: translateX(13px); background: #3b1421; }
+.venue-joy .joy-sync input:focus-visible { outline-offset: 3px; }
+.joy-row, .joy-pages, .joy-link, .joy-main, .joy-caption, .joy-greet, .joy-heading, .joy-range, .joy-entry, .joy-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.joy-row, .joy-caption { justify-content: space-between; }
+.joy-row { font-size: 13px; color: var(--venue-muted); }
+.joy-link {
+  min-height: 36px;
+  flex: none;
+  color: var(--venue-accent);
+  white-space: nowrap;
+}
+.joy-link:hover:enabled { color: var(--venue-text); }
+.joy-link:disabled { opacity: .5; }
+.joy-main {
+  border: 1px solid color-mix(in srgb, var(--venue-accent) 72%, #ffe4ca);
+  background: linear-gradient(109deg, #ffd2ba74, transparent 60%, #dc80942e), var(--venue-accent);
+  box-shadow: inset 0 1px #fff6d33d, 0 5px 22px #d347711a;
+  color: var(--venue-ink);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: .1em;
+  justify-content: center;
+  min-height: 46px;
+  padding-inline: 18px;
+  border-radius: 9px;
+}
+.joy-main:enabled:hover { filter: brightness(1.1); }
+.joy-main:disabled { color: var(--venue-muted); background: var(--venue-pane); border-color: var(--venue-line); box-shadow: none; }
+.venue-joy .joy-main:focus-visible { outline-color: var(--venue-ink); outline-offset: -4px; }
+.joy-empty { display: grid; justify-items: center; align-content: center; gap: 14px; height: 100%; color: var(--venue-muted); text-align: center; }
+.joy-empty strong { font: 600 20px var(--joy-type); color: var(--venue-text); }
+.joy-empty .joy-lotus { color: var(--venue-accent); width: 46px; opacity: .8; }
+
+/* 大厅迎宾 */
+.joy-lobby { grid-template-columns: minmax(0, 1.52fr) minmax(308px, 1fr); gap: var(--joy-pad); padding: var(--joy-pad); }
+.joy-welcome {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  border-radius: 14px;
+  border: 1px solid var(--venue-line);
+  background: linear-gradient(135deg, transparent 50%, var(--joy-tint)), var(--venue-pane);
+  overflow: hidden;
+}
+.joy-host, .joy-photo, .joy-room-art { position: relative; min-height: 0; overflow: hidden; background-color: #1e0e20; }
+.joy-photo { display: block; height: 100%; width: 100%; }
+.joy-photo img, .joy-room-art img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 34%; }
+.venue-joy [data-seal="0"] { --joy-seal: #9bd4c9; }
+.venue-joy [data-seal="1"] { --joy-seal: #f1accc; }
+.venue-joy [data-seal="2"] { --joy-seal: #dfbcf7; }
+.venue-joy [data-seal="3"] { --joy-seal: #ffbc8a; }
+.venue-joy .joy-no-portrait {
+  display: block;
+  position: relative;
+  height: 100%;
+  background:
+    repeating-radial-gradient(circle at 50% 45%, transparent 0 58px, #ffca9524 59px, transparent 60px 66px, #ffca9518 67px, transparent 68px 86px),
+    radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--joy-seal) 36%, #39192e), #190f21);
+}
+.joy-no-portrait::before, .joy-no-portrait::after, .venue-joy .joy-no-portrait .joy-lotus {
+  position: absolute;
+  top: 45%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.joy-no-portrait::before, .joy-no-portrait::after {
+  content: '';
+  width: 94px;
+  aspect-ratio: 1;
+  border-radius: 32%;
+  border: 1px solid #ffdaaa77;
+}
+.joy-no-portrait::after { transform: translate(-50%, -50%) rotate(45deg); }
+.venue-joy .joy-no-portrait .joy-lotus { width: 62px; height: auto; color: #ffdaaa; stroke-width: 1; }
+/* 画册用各自的印记区分人物，大厅和包间无立绘时回落到宫室全景。 */
+.venue-joy :is(.joy-host,.joy-room-art) .joy-no-portrait {
+  background: #1e0e20 url("../assets/joy-salon.webp") center 45% / cover no-repeat;
+}
+.venue-joy :is(.joy-host,.joy-room-art) .joy-no-portrait::before,
+.venue-joy :is(.joy-host,.joy-room-art) .joy-no-portrait::after,
+.venue-joy :is(.joy-host,.joy-room-art) .joy-no-portrait .joy-lotus { display: none; }
+.joy-caption {
+  position: absolute;
+  inset: 0;
+  padding: clamp(16px, 2.3vw, 28px);
+  align-items: end;
+  color: #fff6eb;
+  background: linear-gradient(0deg, #170713fa, #1f071b8a 22%, transparent 55%);
+  text-shadow: 0 2px 5px #130312c9;
+}
+.joy-id { display: block; text-align: left; }
+.joy-id strong, .joy-id small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.joy-id strong { font: 650 18px/1.3 var(--joy-type); letter-spacing: .08em; }
+.joy-id small { font-size: 13px; margin-top: 4px; color: var(--venue-muted); }
+.joy-caption strong { font-size: 30px; }
+.joy-caption small { color: #ffdfd6; letter-spacing: .06em; }
+.joy-greet, .joy-pages {
+  flex: none;
+  color: #fff2e6;
+  font-size: 13px;
+  background: #1b081cbe;
+  border: 1px solid #ffd2ca66;
+  border-radius: 20px;
+}
+.joy-greet { align-self: end; padding: 8px 13px; }
+.joy-photo:hover:enabled .joy-greet { border-color: #ffd2ca; background: #481c37e8; }
+.joy-pages { gap: 2px; white-space: nowrap; }
+.joy-host .joy-pages { position: absolute; right: 14px; top: 14px; }
+.joy-pages button { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; }
+.joy-pages button[disabled] { opacity: .35; }
+.joy-pages button:enabled:hover { color: #ffedca; background: #ffefe326; }
+.joy-greeting {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border-top: 1px solid var(--venue-line);
+  padding: 19px 22px 20px;
+}
+.joy-greeting span { flex: none; font: 52px/.95 Georgia, serif; color: var(--joy-gold); }
+.joy-greeting p { font-size: 15px; line-height: 1.8; max-height: 5.4em; }
+
+/* 名册以花押区分角色，不因更换立绘或滚动一次加载全馆图片。 */
+.joy-directory { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 14px; }
+.joy-heading { border-bottom: 1px solid var(--venue-line); padding: 10px 0 17px; }
+.joy-heading .joy-lotus { color: var(--joy-gold); width: 29px; }
+.venue-joy .joy-heading h3 { font: 650 21px/1.4 var(--joy-type); letter-spacing: .09em; }
+.joy-heading > span { margin-left: auto; color: var(--venue-muted); font-size: 13px; }
+.joy-list button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  min-height: clamp(68px, 11dvh, 96px);
+  gap: clamp(9px, 1.2vw, 16px);
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--venue-line);
+  color: var(--venue-text);
+}
+.joy-list button:enabled:hover { background: linear-gradient(90deg, transparent, var(--joy-tint)); color: var(--venue-accent); }
+.joy-list .joy-id { flex: 1; }
+.joy-list button > svg { color: var(--venue-muted); }
+.joy-list button:hover > svg { color: var(--venue-accent); }
+.joy-score { flex: none; font-size: 12px; color: var(--joy-gold); }
+.joy-seal {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  aspect-ratio: 1;
+  color: var(--joy-seal);
+  flex: none;
+  font: 600 20px/1 var(--joy-type);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--joy-seal) 26%, #190e20), #190e20);
+  border: 1px solid color-mix(in srgb, var(--joy-seal) 60%, transparent);
+}
+.joy-seal::before, .joy-seal::after {
+  content: '';
+  position: absolute;
+  inset: 12%;
+  border-radius: 33%;
+  border: 1px solid;
+  opacity: .45;
+}
+.joy-seal::after { transform: rotate(45deg); }
+
+/* 画册 */
+.joy-picker {
+  padding: 12px var(--joy-pad) var(--joy-pad);
+  gap: 14px;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.joy-picker .joy-pages { color: var(--venue-accent); background: var(--venue-pane); border-color: var(--venue-line); }
+.joy-picker .joy-pages button:enabled:hover { color: var(--venue-text); background-color: var(--joy-tint); }
+.joy-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 12px; }
+.joy-gallery .joy-photo { border-radius: 12px; border: 1px solid var(--venue-line); }
+.joy-gallery .joy-photo:hover { border-color: var(--venue-accent); }
+.joy-gallery .joy-photo[aria-pressed=true] { border-color: #ffcdaa; box-shadow: 0 0 0 2px #ffcdaa, 0 0 16px #ffcdaa38; }
+.joy-gallery .joy-photo:only-child { grid-column: 1 / -1; }
+.joy-gallery .joy-caption { padding: 18px; }
+.joy-gallery .joy-caption strong { font-size: 23px; }
+.joy-check {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  right: 12px;
+  top: 12px;
+  width: 30px;
+  height: 30px;
+  color: #401425;
+  background: #ffcdaa;
+  border-radius: 50%;
+  box-shadow: 0 1px 8px #28152380;
+}
+
+/* 包间 */
+.joy-chamber {
+  grid-template-columns: minmax(0, 46%) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 52%) minmax(0, 1fr);
+  grid-template-areas: "nav nav" "art chat" "status chat";
+  font-size: 14px;
+}
+.joy-room-nav { grid-area: nav; padding: 6px var(--joy-pad); border-bottom: 1px solid var(--venue-line); }
+.joy-room-nav span { color: var(--joy-gold); }
+.joy-switch { display: none; }
+.joy-room-art { grid-area: art; }
+.joy-room-art img { object-fit: contain; object-position: center; }
+.joy-status {
+  grid-area: status;
+  padding: 16px 20px;
+  background: var(--venue-pane);
+  font-size: 13px;
+}
+.joy-status strong { color: var(--venue-text); }
+.joy-status .joy-row { margin-bottom: 10px; }
+.joy-thought { margin-top: 10px; padding-left: 12px; border-left: 2px solid var(--venue-accent); }
+.joy-thought p, .joy-status dd { white-space: pre-wrap; }
+.joy-status details { padding-block: 5px; margin: 13px 0 6px; border-block: 1px solid var(--venue-line); }
+.joy-status summary { font-size: 14px; cursor: pointer; color: var(--venue-accent); }
+.joy-status dl > div { display: grid; grid-template-columns: 5em 1fr; gap: 6px; padding: 6px 0; }
+.joy-status dt, .joy-reset { color: var(--venue-muted); }
+.joy-range { color: var(--venue-accent); margin-bottom: 8px; }
+.joy-range input { flex: 1; accent-color: var(--venue-accent); height: 26px; cursor: pointer; }
+.joy-chat {
+  grid-area: chat;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  border-left: 1px solid var(--venue-line);
+}
+.joy-dialog { position: relative; }
+.joy-log, .joy-menu { position: absolute; inset: 0; padding: 16px; }
+.joy-message {
+  white-space: pre-wrap;
+  background: var(--venue-pane);
+  border: 1px solid var(--venue-line);
+  border-radius: 14px 14px 14px 2px;
+  padding: 10px 14px;
+  line-height: 1.75;
+  width: fit-content;
+  max-width: 88%;
+}
+.joy-message + .joy-message { margin-top: 12px; }
+.joy-message[data-author=user] {
+  margin-left: auto;
+  border-radius: 14px 14px 2px 14px;
+  background: color-mix(in srgb, var(--venue-accent) 16%, var(--venue-pane));
+}
+.joy-menu { padding-top: 6px; }
+.joy-filters { margin: 6px 0 12px; }
+[data-sheet].venue-joy .joy-filters :is(input,select), [data-sheet].venue-joy .joy-entry textarea {
+  color: var(--venue-text);
+  background: var(--venue-bg);
+  border: 1px solid var(--venue-line);
+  border-radius: 8px;
+  font: 14px/1.55 var(--app-font);
+  padding: 7px 10px;
+}
+.venue-joy .joy-entry textarea::placeholder, .venue-joy .joy-filters input::placeholder { color: var(--venue-muted); }
+.joy-filters input { flex: 1; }
+.joy-filters select { max-width: 40%; }
+.joy-options, .joy-selected { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+.joy-options button, .joy-selected button {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--venue-line);
+  color: var(--venue-text);
+  min-height: 34px;
+}
+.joy-options span { color: var(--venue-muted); font-size: 12px; }
+.joy-options button:disabled { opacity: .5; }
+.joy-options button:is(:enabled:hover,[aria-pressed=true],[aria-expanded=true]), .joy-selected button {
+  color: var(--venue-accent);
+  border-color: var(--venue-accent);
+  background: var(--joy-tint);
+}
+.joy-selected { max-height: 74px; }
+.joy-selected button { font-size: 12px; color: var(--joy-gold); border-color: var(--venue-line); }
+.joy-selected button svg { width: 13px; }
+.joy-composer {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-top: 1px solid var(--venue-line);
+  background: var(--venue-pane);
+}
+.venue-joy .joy-entry textarea { flex: 1; min-height: 44px; padding: 10px; resize: none; field-sizing: content; max-height: 100px; }
+.joy-entry .joy-main { min-height: 44px; align-self: end; flex: none; }
+html[data-ui-light="1"] .venue.venue-joy { --joy-gold: #884d19; }
+html[data-ui-light="1"] .venue-joy .joy-main { background: var(--venue-accent); }
+html[data-ui-light="1"] .venue-joy .joy-main:disabled { background: var(--venue-pane); }
+
+/* 窄屏时名册独立滚动，包间状态与会话共用下半屏，确保输入始终可达。 */
+@media (max-width: 720px) and (min-height: 481px), (max-width: 559px) {
+  .venue.venue-joy { --joy-pad: 13px; max-height: 100dvh; }
+  .venue-joy .joy-sync { font-size: 12px; gap: 6px; padding: 7px 8px; }
+  .joy-lobby { grid-template-columns: minmax(0, 1fr); grid-template-rows: 49% minmax(0, 1fr); gap: 9px; }
+  .joy-greeting { padding: 11px 13px; gap: 7px; }
+  .joy-greeting p { font-size: 14px; line-height: 1.65; max-height: 4.95em; }
+  .joy-greeting span { font-size: 38px; }
+  .joy-host .joy-pages { top: 9px; right: 9px; }
+  .joy-caption { padding: 13px; }
+  .joy-caption strong { font-size: 24px; }
+  .joy-caption small { margin-top: 1px; }
+  .joy-greet { padding: 7px 10px; font-size: 12px; gap: 6px; }
+  .joy-directory { gap: 6px; }
+  .joy-heading { padding: 5px 2px 8px; }
+  .venue-joy .joy-heading h3 { font-size: 18px; }
+  .joy-heading .joy-lotus { width: 24px; }
+  .joy-list button { min-height: clamp(54px, 7.7dvh, 72px); padding: 5px; gap: 11px; }
+  .joy-list .joy-id strong { font-size: 16px; }
+  .joy-list .joy-id small { margin-top: 1px; font-size: 12px; }
+  .joy-seal { width: 36px; font-size: 17px; }
+  .joy-main { min-height: 43px; }
+  .joy-picker { gap: 11px; }
+  .joy-gallery { gap: 9px; }
+  .joy-gallery .joy-caption { padding: 12px; }
+  .joy-gallery .joy-caption strong { font-size: 19px; }
+  .joy-gallery .joy-caption small { font-size: 12px; letter-spacing: 0; }
+  .joy-check { width: 26px; height: 26px; top: 8px; right: 8px; }
+  .joy-chamber {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 32%) minmax(0, 1fr);
+    grid-template-areas: "nav" "art" "body";
+  }
+  .joy-room-nav { padding-block: 3px; }
+  .joy-switch { display: flex; }
+  .joy-chat, .joy-status { grid-area: body; border-left: 0; }
+  .joy-chamber[data-show-status=true] .joy-chat, .joy-chamber[data-show-status=false] .joy-status { visibility: hidden; }
+  .joy-composer { padding: 10px; gap: 8px; }
+  .joy-options button { padding: 4px 8px; }
+  .joy-log, .joy-menu { padding: 9px 12px; }
+}
+@media (max-width: 720px) and (max-height: 740px) and (min-height: 481px), (max-width: 559px) and (max-height: 480px) {
+  .venue.venue-joy { --joy-pad: 10px; }
+  .joy-lobby { grid-template-rows: 44% minmax(0, 1fr); gap: 5px; }
+  .joy-directory { gap: 5px; }
+  .joy-heading { padding-block: 4px; }
+  .joy-list button { min-height: 46px; padding-block: 2px; }
+  .joy-greeting { padding: 8px 11px; }
+  .joy-main { min-height: 40px; }
+  .joy-gallery .joy-caption { padding: 9px; }
+}
+@media (max-height: 640px) {
+  .joy-greeting p { max-height: 3.3em; line-height: 1.65; }
+  .joy-composer { padding: 8px; gap: 6px; }
+  .joy-selected { max-height: 34px; }
+  .joy-room-nav { padding-block: 2px; }
+}
+@media (max-height: 480px) {
+  [data-sheet-veil] .venue.venue-joy { overflow-y: auto; }
+  .venue.venue-joy { --joy-pad: 9px; }
+  .venue-joy .joy-picker { padding-block: 6px; gap: 6px; min-height: 225px; }
+  .joy-gallery { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .joy-gallery .joy-caption { padding: 8px; }
+  .joy-gallery .joy-caption strong { font-size: 18px; }
+  .joy-gallery .joy-caption small { font-size: 12px; letter-spacing: 0; }
+  .joy-main { min-height: 36px; }
+  .joy-chamber { grid-template-rows: auto minmax(0, 40%) minmax(0, 1fr); }
+}
+@media (max-height: 480px) and (min-width: 560px) {
+  .venue-joy .joy-lobby { min-height: 230px; grid-template-columns: minmax(0, 1.5fr) minmax(240px, 1fr); }
+  .joy-heading { padding: 0 0 5px; }
+  .venue-joy .joy-heading h3, .joy-id strong { font-size: 16px; }
+  .joy-id small { font-size: 12px; margin-top: 1px; }
+  .joy-caption { padding: 12px; }
+  .joy-caption strong { font-size: 22px; }
+  .joy-greeting { padding: 8px; font-size: 13px; }
+  .joy-greeting p { font-size: 13px; }
+  .joy-greeting span { font-size: 34px; }
+  .joy-directory { gap: 6px; }
+  .joy-list button { min-height: 46px; padding: 2px 4px; }
+  .joy-seal { width: 35px; font-size: 16px; }
+  .joy-status { padding: 10px; }
+  .venue-joy .joy-chamber { min-height: 220px; }
+  .joy-entry .joy-main { padding-inline: 12px; }
+}
+@media (max-height: 480px) and (max-width: 559px) {
+  .venue-joy .joy-lobby { min-height: 440px; }
+  .joy-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .venue-joy .joy-picker { min-height: 344px; }
+  .venue-joy .joy-chamber { grid-template-rows: auto 0 minmax(0, 1fr); min-height: 225px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .venue-joy :is(button,summary) { transition: none; }
+}

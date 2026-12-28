@@ -27,7 +27,7 @@ type Action = { kind: CombatActionKind; targetIds: string[]; skillId?: string; i
 type Failure = { battle: BattleState; message: string; retry(): void };
 
 export function applyCombatHand(state: BattleState, actorId: string, action: Action, hand?: CombatUndo) {
-  if (useCombat.getState().battle !== state || !state.active || state.retreat || currentActorId(state) !== actorId) return;
+  if (!canDriveBattle() || useCombat.getState().battle !== state || !state.active || state.retreat || currentActorId(state) !== actorId) return;
   const { kind, targetIds, skillId, line, itemId } = action;
   let isStatusCast=false;
   // 在事务外拒绝无效的特殊操作，保留本次行动，不掷触发骰也不支付资源。
@@ -91,9 +91,10 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
   return victor;
 }
 
-function guest() {
+// 重连期间保留上次快照。来宾不会因连接状态短暂变化而在本地接管敌人或执行点名。
+function canDriveBattle() {
   const mp = useMp.getState();
-  return mp.status === 'connected' && mp.role != null && mp.role !== 'host';
+  return mp.status !== 'connecting' && (mp.status !== 'connected' || mp.role === 'host');
 }
 
 export function useCombatTurns(ctx: Context) {
@@ -119,7 +120,7 @@ export function useCombatTurns(ctx: Context) {
   const fail = (error: unknown) => setGenError(String(error instanceof Error ? error.message : error));
 
   function attempt(state: BattleState, commit: () => void) {
-    if (state !== useCombat.getState().battle || !state.active || guest()) return;
+    if (state !== useCombat.getState().battle || !state.active || !canDriveBattle()) return;
     setFailure(undefined);
     try { commit(); }
     catch (error) {
@@ -164,7 +165,7 @@ export function useCombatTurns(ctx: Context) {
       const action = pickEnemyAction(state, actor);
       await new Promise(r => setTimeout(r, Math.round(320 / Math.max(1, C.config.combatSpeed || 1))));
       const next = useCombat.getState();
-      if (running.current !== state || next.battle !== state || !live() || guest()) return;
+      if (running.current !== state || next.battle !== state || !live() || !canDriveBattle()) return;
       if (state.stage === 'awaiting_player' && !next.config.autoBattle) return;
       // 自动代打每次进入新的可操作回合都另起一手，避免停止自动后将整段战斗一起撤销。
       const hand = state.stage === 'awaiting_player'
@@ -183,7 +184,7 @@ export function useCombatTurns(ctx: Context) {
     }
   }
   function undoCombatAction() {
-    if (combatDrivingRef.current || guest()) return;
+    if (combatDrivingRef.current || !canDriveBattle()) return;
     const c = useCombat.getState();
     if (c.config.autoBattle || c.apiBusy || c.battle.stage !== 'awaiting_player') return;
     const prepared = preparedCombatHand(c.battle);
@@ -211,7 +212,7 @@ export function useCombatTurns(ctx: Context) {
       undo.current = undefined;
       return;
     }
-    if (battle !== useCombat.getState().battle || failed.current?.battle === battle || guest()) return;
+    if (battle !== useCombat.getState().battle || failed.current?.battle === battle || !canDriveBattle()) return;
     const C = useCombat.getState();
     const b = C.battle;
     if (C.apiBusy || combatDrivingRef.current || combatFinishingRef.current) return;

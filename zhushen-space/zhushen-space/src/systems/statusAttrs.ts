@@ -1,7 +1,7 @@
 import { usePlayer, type StatusEffect, type PlayerAttrs } from '../store/playerStore';
 import { useMisc } from '../store/miscStore';
 import { ATTR_KEYS, parseAttrBonus, type AttrDelta } from './attrBonus';
-import { parseDurationTurns, parseDurationMinutes, parseGameMinutes, fmtMinutes } from './gameClock';
+import { parseDurationTurns, parseDurationMinutes, statusClockMinutes, fmtMinutes } from './gameClock';
 
 /* 限时状态·六维加成汇总（发动/服药类临时增益）。
    与"常驻装备加成"分开：限时状态存续期间把 StatusEffect.attrs 折进有效六维，
@@ -46,7 +46,7 @@ export function applyItemActiveBuff(item: { name: string; activeEffect?: string;
   const durMin = parseDurationMinutes(durSrc);
   const M = useMisc.getState();
   const turn = M.turnCount ?? 0;
-  const nowGameMin = parseGameMinutes(M.worldTime || M.paradiseTime);
+  const nowGameMin = statusClockMinutes(M.worldTime, M.paradiseTime);
   const anchored = durMin != null && nowGameMin != null;   // 时间制能否锚定到游戏时钟（否则退回合制以确保会过期）
   // 回合数：显式回合→用之；能锚定的时间制→留空交给 expireAtMin；其余（含"1小时但无游戏时钟"）→默认 3 回合，必定自动过期
   const turns = durTurns ?? (anchored ? undefined : 3);

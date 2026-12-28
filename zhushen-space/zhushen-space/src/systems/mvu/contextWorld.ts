@@ -1,11 +1,9 @@
-import { compactMap, object, relevance, selectKeys, tail, type Row } from './contextRows';
+import { selectFactions } from './contextFactions';
+import { compactMap, entries, matcher, object, relevance, selectKeys, type Row } from './contextRows';
 import type { ContextSelection } from './contextTypes';
 
 export function selectWorld(data: Row, rules: string, c: ContextSelection) {
   const { direct, prior, limit } = relevance(c);
-  const relevant = (id: string, r: Row) => direct(id, r.名称) || prior(id, r.名称);
-  const text = c.input + '\n' + c.story;
-  const land = object(data.领地), team = object(data.冒险团), board = object(data.万族);
   const view: Row = {};
   let branches = limit(c.options.sideQuests);
   view.任务 = compactMap(data.任务, (r, id) => {
@@ -21,38 +19,90 @@ export function selectWorld(data: Row, rules: string, c: ContextSelection) {
     });
     return task;
   });
-  view.势力 = compactMap(data.势力, (r, id) => relevant(id, r) ? r :
-    selectKeys(r, '名称','类型','实力等级','地盘','首领','状态','对主角态度','目标','_锁定字段'));
-  view.世界事件 = compactMap(data.世界事件, (r, id) => relevant(id, r) ? r :
-    r._已到期 || r._待派生 || r._显露状态 === 'pending' ? (r.脉络 ? { ...r, 脉络: tail(r.脉络, 3) } : r) :
-      selectKeys(r, '名称','可见性','公开痕迹','已显露','地点','参与角色','结算条件','到期','进展','结局','落幕总结'));
-  view.传闻 = compactMap(data.传闻, (r, id) => relevant(id, r) ? r :
-    { ...r, 历程: tail(r.历程, r._已到期 ? 3 : 1) });
-  view.世界历 = compactMap(data.世界历, (r, id) => relevant(id, r) ? r :
-    selectKeys(r, '名称','类型','月','日','显示日期','持续天数','移除'));
-  if (!/领地|建筑|建设|修建|驻地/.test(text)) view.领地 = {
-    ...land, 建筑: compactMap(land.建筑, (r, id) => relevant(id, r) ? r : selectKeys(r, '名称','等级','效果')),
-  };
-  if (!/万族|虚空|棋盘|种族战争/.test(text)) view.万族 = {
-    ...board, 实体: compactMap(board.实体, (r, id) => relevant(id, r) ? r :
-      selectKeys(r, '名称','类别','状态','_排名','目标','对乐园态度','新增大事','新增关系')),
-  };
-  const economy = object(data.经济);
-  if (economy.大宗 && !/交易|市场|物价|买|卖|行情|经济/.test(text)) view.经济 = {
-    ...economy, 大宗: compactMap(economy.大宗, (r, id) => relevant(id, r) ? r : selectKeys(r, '供需','趋势')),
-  };
+  return { view, rules };
+}
 
-  // 只略去没有当前对象且与行动无关的可选系统。新增人物、交易、技能、任务等协议始终随请求发送。
-  const inactive = new Set<string>();
-  const empty = (k: string) => !Object.keys(object(data[k])).length;
-  if (c.options.dynamicRules) {
-    if (!land._已开辟 && !/领地|封地|开辟|驻地/.test(text)) inactive.add('领地');
-    if (!team._已建立 && !/冒险团|建团|组团/.test(text)) inactive.add('冒险团');
-    if (!board._已有棋盘 && !/万族|虚空|棋盘/.test(text)) inactive.add('万族');
-    for (const k of ['经济','传闻','世界历','副职业','成就','世界事件'])
-      if (empty(k) && !text.includes(k)) inactive.add(k);
-  }
+function withoutRules(rules: string, inactive: Set<string>) {
+  if (!inactive.size || !rules) return rules;
   const parts = rules.split(/\n(?=  [^\s:]+:)/u);
   const selected = parts.filter(part => !inactive.has(/^  ([^\s:]+):/u.exec(part)?.[1] ?? ''));
-  return { view, rules: selected.join('\n') };
+  return selected.join('\n');
+}
+
+type Activity = Pick<ContextSelection, 'input' | 'story' | 'recent'>;
+const craft = /制作|制备|配方|图纸|药方|食谱|工艺|手艺|技艺|熟练度|学习|学会|练习|研习|钻研|研究|改良|调制|调配|炼制|炼成|合成|加工|打造|锻造|铸造|酿造|烹饪|冲泡|烹制|缝制|绘制|制成|做[一两几\d]/;
+const vague = /^(?:副职业|职业|手艺|配方|图纸|熟练度|制作|制造|加工|合成)$/;
+const specialties: [RegExp, RegExp][] = [
+  [/锻造|铁匠|铸造/, /打铁|铸造|锻造|锻打|淬火|打造.{0,8}(?:兵器|武器|防具|刀|剑|铠|甲)/],
+  [/炼金/, /炼金(?!师|店|铺)|(?:调配|调制|炼制|配制|制作).{0,8}(?:药剂|试剂|血清)/],
+  [/制药|炼药/, /制药|炼药|配药/],
+  [/烹饪|厨师|厨艺|料理/, /烹饪|下厨|做饭|做菜|烹调|食谱|菜谱/],
+  [/制茶|茶艺/, /制茶|泡茶|茶艺/],
+  [/裁缝|缝纫/, /缝制|裁缝|缝纫/],
+  [/制符|符箓/, /制符|画符|绘符/],
+];
+
+function professionMatches(text: string) {
+  const mentions = matcher(text);
+  // “卖掉雪茶，再制作药剂”只按制作所在分句识别配方。
+  const making = text.split(/[\n。，,！!？?；;]/).filter(s => craft.test(s)).join('\n');
+  const inWork = matcher(making);
+  const known = (value: unknown, hit = mentions) => typeof value === 'string' && value.length >= 2 && !vague.test(value) && hit(value);
+  return (p: Row, key: string) => {
+    const name = String(p._名称 ?? p.name ?? key);
+    if (known(name) || known(p._配方称呼 ?? p.recipeLabel)) return true;
+    if (known(name.replace(/(?:术士|师|术)$/, ''), inWork)) return true;
+    if (specialties.some(([job, action]) => job.test(name) && action.test(text))) return true;
+    // 商品名和配方常同名。仅购买、出售或携带成品不启用制作规则。
+    if (!making) return false;
+    if (Array.isArray(p.recipes)) return p.recipes.some(r => known(object(r).name, inWork) || known(object(r).id, inWork));
+    return entries(p.配方).some(([id, r]) => known(r._名称 ?? id, inWork) || known(r._编号, inWork));
+  };
+}
+
+/** 只裁剪发送副本。无论是否开启预算压缩，都不以过往配方、职业树或其它存档补全本轮职业。 */
+export function selectActivities(base: Row, view: Row, rules: string, c: Activity) {
+  const data = { ...view };
+  const inactive = new Set<string>();
+  const text = c.input + '\n' + c.story;
+  const direct = professionMatches(text);
+  // 只有明确延续制作时才用最近一段剧情消解省略的配方名。
+  const prior = c.recent && /(?:继续|接着|再次|再来|再做|再制).{0,5}(?:制作|练习|钻研|调配|炼制|一份|一炉|一批|一瓶|一把|做)|(?:这|上|那)(?:一)?(?:份|张|个)配方/.test(text)
+    ? professionMatches(c.recent.slice(-450)) : undefined;
+  const select = (rows: (readonly [string, Row])[]) => {
+    const hit = rows.filter(([id, row]) => direct(row, id));
+    return hit.length || !prior ? hit : rows.filter(([id, row]) => prior(row, id));
+  };
+  const jobs = select(entries(view.副职业));
+  if (jobs.length) data.副职业 = Object.fromEntries(jobs);
+  else {
+    delete data.副职业;
+    inactive.add('副职业');
+  }
+  for (const group of ['在场NPC', 'NPC', '宠物']) {
+    if (!view[group]) continue;
+    data[group] = compactMap(view[group], row => {
+      if (!Object.hasOwn(row, '_副职业')) return row;
+      const copy = { ...row };
+      const list = Array.isArray(row._副职业) ? row._副职业.map(object) : [];
+      const subset = select(list.map(p => [String(p.name ?? ''), p] as const));
+      if (subset.length) copy._副职业 = subset.map(([, p]) => p);
+      else delete copy._副职业;
+      return copy;
+    });
+  }
+  const { live, archive } = selectFactions(base, view, c);
+  if (Object.keys(live).length) data.势力 = live;
+  else {
+    delete data.势力;
+    delete data.新增势力;
+    inactive.add('势力');
+    inactive.add('新增势力');
+  }
+  if (Object.keys(archive).length) data._势力归档 = archive;
+  else {
+    delete data._势力归档;
+    inactive.add('_势力归档');
+  }
+  return { data, rules: withoutRules(rules, inactive) };
 }

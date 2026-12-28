@@ -48,7 +48,7 @@ export default function ManualEvolutionPanel(props: Props) {
     { icon: '🖼', label: '生图（肖像 + 装备）', fk: 'image', run: () => confirm({
       title: '重 ROLL「生图（肖像 + 装备）」', desc: '重新生成肖像与装备图片。确定继续？', run: onImages,
     }) },
-    { icon: '🎭', label: '选项 / 同人 / 事实 / 小剧场', fk: 'choices', run: onChoices },
+    { icon: '🎭', label: '同人 / 事实 / 小剧场', fk: 'choices', run: onChoices },
   ];
   return (
     <>

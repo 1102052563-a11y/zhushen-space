@@ -1,4 +1,8 @@
 /** 仅用于常规变量。只解释完整的数据，不推断收支、目标、任务进度或角色关系。 */
+import { profileTextField } from './playerCommandFields';
+import { isVariableRefusal, variableRefusalReason } from './mvu/refusal';
+import { transferCurrencyType } from './transferCurrency';
+
 export type RepairReporter = (notes: string[]) => void;
 
 const punctuation: Record<string, string> = {
@@ -9,7 +13,7 @@ const unsafe = new Set(['__proto__', 'prototype', 'constructor']);
 const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
 // 标点只在字符串之外转换。禁止补全未闭合的引号、数组、对象或缺值，也不执行 JS。
-function decode(input: string): unknown {
+function decode(input: string, onObjectSemicolon?: () => void): unknown {
   let output = '', quote = '', start = 0;
   for (let i = 0; i < input.length; i++) {
     const c = input[i];
@@ -24,6 +28,12 @@ function decode(input: string): unknown {
       quote = quotes[c]; start = i + 1;
     } else {
       const ch = punctuation[c] ?? c;
+      // 只认对象最后一个值与右花括号之间的单个分号，字段分隔、数组末尾和字符串内容不动。
+      if (ch === ';' && onObjectSemicolon && /^\s*[}｝]/.test(input.slice(i + 1)) &&
+          /(?:["\d}\]]|true|false|null)$/.test(output.trimEnd())) {
+        onObjectSemicolon();
+        continue;
+      }
       if (ch === ',' && /^\s*[}\]｝］]/.test(input.slice(i + 1)) && !/[[{,]\s*$/.test(output)) continue;
       if (/[{\[,]/.test(ch)) {
         const key = /^\s*([\w$\p{Script=Han}-]+)\s*[:：]/u.exec(input.slice(i + 1));
@@ -69,7 +79,7 @@ function names(label: string) {
   const verbs = /杂项|世界/.test(label) ? quest + ' ' + world : /任务/.test(label) ? quest
     : /势力/.test(label) ? 'addFaction deFaction addDeed' : /领地/.test(label) ? territory
     : /冒险团/.test(label) ? team : /副职业/.test(label) ? prof : /物品/.test(label) ? items
-    : /主角/.test(label) ? chars + ' ' + prof : /NPC|宠物/i.test(label) ? 'add de ' + chars
+    : /主角/.test(label) ? 'add addStatus deStatus repute ' + chars + ' ' + prof : /NPC|宠物/i.test(label) ? 'add de ' + chars
     : /正文/.test(label) ? [items, chars, prof, 'add de addFaction deFaction'].join(' ') : '';
   return new Map(verbs.split(' ').filter(Boolean).map(v => [v.toLowerCase(), v]));
 }
@@ -114,7 +124,7 @@ function itemFields(op: string, args: unknown[], notes: Set<string>) {
   if (money) {
     if (root.from !== 'B1' && root.to !== 'B1' || root.from === root.to) throw Error('交易方向不明确，需用 from 或 to 指明 B1');
     if (root.type != null && root.grade != null && root.type !== root.grade) throw Error('交易币种冲突');
-    if (!/^(?:乐园币|灵魂钱币|魂币|灵魂币|下品|中品|上品|极品)$/.test(String(root.type ?? root.grade ?? ''))) throw Error('币种缺失或无法确定');
+    if ((root.type ?? root.grade) == null || !transferCurrencyType(root.type, root.grade)) throw Error('币种缺失或无法确定');
     const amount = String(root.amount ?? '');
     if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(amount) || !Number.isSafeInteger(Number(amount.replaceAll(',', ''))) ||
       Number(amount.replaceAll(',', '')) <= 0 || root.quantity != null) throw Error('交易金额不明确或无效');
@@ -184,8 +194,40 @@ function closingParen(s: string, start: number) {
   return -1;
 }
 
+// 只有带明确字段名的单行文本可以补引号。拒绝将一段状态栏、假设或多字段清单当成地点。
+function playerAssignment(line: string, tagged: boolean, notes: Set<string>) {
+  const text = line.replace(/^((?:hp|mp|ep|san)\.b1)(?=\s*[-+＋－]?[=＝])/i,
+    key => key.toLowerCase().replace(/^ep/, 'mp').replace(/b1$/, 'B1'));
+  if (text !== line) notes.add('统一 B1 资源字段');
+  const match = /^((?:当前|主角)(?:位置|地点|外观)|character\.B1\.[\w.]+)\s*([:：=＝])\s*(.+)$/.exec(text);
+  if (!match) return text;
+  const [, key, separator, raw] = match;
+  const alias = !key.startsWith('character.');
+  if (!tagged && (alias || /[:：]/.test(separator))) return text;
+  const field = alias ? 'character.B1.' + (key.endsWith('外观') ? 'appearance' : 'location') : key;
+  if (!profileTextField(field)) return text;
+  const value = raw.trim();
+  let data: unknown;
+  if (/^["'“‘＂]/.test(value)) {
+    const literal = /^("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|“[^”]*”|‘[^’]*’|＂[^＂]*＂)\s*(?:[;；,，]\s*)?(?:(?:#|\/\/).*)?$/.exec(value);
+    if (!literal) throw Error('主角 ' + field + ' 引号未闭合或行尾混入其他内容');
+    data = decode(literal[1]);
+  } else {
+    if (!/\.(?:location|appearance)$/.test(field) || /["'“”‘’＂=＝<>｜|【】\[\]{}#;；]|\/\/|[:：]|(?:未知|未定|不详|无变化|待确认|保持原样|^无$|^null$)/.test(value))
+      return text;
+    data = value;
+  }
+  if (typeof data !== 'string' || /["\\\r\n]/.test(data) || alias && (!data.trim() || /[｜|【】]/.test(data)))
+    throw Error('主角 ' + field + ' 内容不明确，请逐行赋值');
+  if (!alias && separator === '=' && value === JSON.stringify(data)) return text;
+  notes.add('规范主角档案字段与字符串引号');
+  return field + ' = ' + JSON.stringify(data);
+}
+
 function commands(body: string, label: string, tag: string, notes: Set<string>, strict: boolean): string | undefined {
   const allowed = names(label);
+  const readArgument = (input: string, op: string, line: number) => decode(input, /主角|NPC|物品/i.test(label)
+    ? () => notes.add('第 ' + (line + 1) + ' 行 ' + op + ' 已移除对象末尾多余的分号') : undefined);
   const rows: string[] = [];
   let count = 0;
   const source = tag === 'state' ? body.replace(/npc\.[CG]\d+\s*[=＝]\s*[{｛][^{}｛｝]*[}｝]/g,
@@ -193,7 +235,8 @@ function commands(body: string, label: string, tag: string, notes: Set<string>, 
   if (source !== body) notes.add('合并跨行 NPC 档案');
   const lines = source.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
-    const line = stripList(lines[i]);
+    const rawLine = stripList(lines[i]);
+    const line = tag === 'state' && /主角/.test(label) ? playerAssignment(rawLine, !strict, notes) : rawLine;
     if (!line || /^(?:\/\/|#)/.test(line)) {
       if (strict && line) return;
       rows.push(line ? '' : lines[i]); continue;
@@ -224,7 +267,7 @@ function commands(body: string, label: string, tag: string, notes: Set<string>, 
       }
       let args;
       try {
-        args = decode('[' + stmt.slice(start, close) + ']');
+        args = readArgument('[' + stmt.slice(start, close) + ']', op, first);
         if (!Array.isArray(args) || !args.length) throw Error('缺少参数');
         if (items.split(' ').includes(op)) {
           // 正文旧协议允许省略入账方向。原本合法的英文 JSON 交还既有账本处理，修复不重新解释它。
@@ -260,7 +303,7 @@ function commands(body: string, label: string, tag: string, notes: Set<string>, 
         if (/^(?:登场|入场|在场|进场|enter)$/i.test(action)) v = 'enter';
         if (/^(?:离开|离场|退场|exit)$/i.test(action)) v = 'exit';
       } else if (/^npc\.[CG]\d+$/.test(key) && /^[{｛]/.test(v)) {
-        try { v = JSON.stringify(decode(v)); }
+        try { v = JSON.stringify(readArgument(v, key, i)); }
         catch { throw Error(label + ' 的 ' + key + ' 建档对象不完整'); }
       } else if (key.startsWith('timeLocation.') && /^[“‘'＂]/.test(v)) {
         try { v = JSON.stringify(decode(v)); }
@@ -280,10 +323,34 @@ function commands(body: string, label: string, tag: string, notes: Set<string>, 
   return strict && !count ? undefined : rows.join('\n');
 }
 
+/** 复制 Markdown 产生的转义只在行边界处理。内容须已构成完整独立的指令块，不能再补缺失的标签。 */
+function copiedCommands(source: string, label: string, notes: Set<string>) {
+  if (/正文/.test(label) || !/<\/?(?:state|upstore|edit)\b/i.test(source)) return source;
+  const clean = source
+    .replace(/^[ \t]*(?:&#x20;[ \t]*)+/gmi, indent => indent.replace(/&#x20;/gi, ' '))
+    .replace(/^([ \t]*)\\(?=<\/?(?:state|upstore|edit)\s*\/?>)/gmi, '$1')
+    .replace(/(?<!\\)\\[ \t]*(?=\r?\n)/g, '')
+    .replace(/(>)\\$/, '$1');
+  if (clean === source) return source;
+  let position = 0, open = '';
+  for (const tag of clean.matchAll(/<(\/?)(state|upstore|edit)\s*(\/?)>/gi)) {
+    const between = clean.slice(position, tag.index);
+    const name = tag[2].toLowerCase();
+    if ((!open && between.trim()) || (tag[1] ? open !== name || tag[3] : open)
+        || /^\s*(?:(?:\/\/|#)[^\r\n]*)?(?:示例|例如|样例|仅供参考|不要执行|禁止执行|example)/im.test(between))
+      throw Error(label + ' 的复制内容包含说明、示例或错位的指令标签');
+    open = tag[1] || tag[3] ? '' : name;
+    position = tag.index! + tag[0].length;
+  }
+  if (open || !position || clean.slice(position).trim()) throw Error(label + ' 的复制内容缺少完整标签或包含额外文字');
+  notes.add('还原复制时转义的标签、换行或缩进');
+  return clean;
+}
+
 export function repairEvolutionText(text: string, label: string, report?: RepairReporter): string {
   if (!text || /<\/?(?:think|thought|thinking|analysis|reasoning|\w+_cot|UpdateVariable|JSONPatch)\b/i.test(text)) return text;
   const notes = new Set<string>();
-  const source = text.trim().replace(fence, '$1').trim();
+  const source = copiedCommands(text.trim().replace(fence, '$1').trim(), label, notes);
   let result = source.replace(/[<＜]\s*([/／]?)\s*(state|upstore|edit)\s*([/／]?)\s*[>＞]/gi,
     (raw, end, key, slash) => {
       const tag = '<' + (end ? '/' : '') + key + (slash ? '/' : '') + '>';
@@ -292,6 +359,7 @@ export function repairEvolutionText(text: string, label: string, report?: Repair
     });
   const tags = Array.from(result.matchAll(tagRe));
   if (!/正文/.test(label)) {
+    if (isVariableRefusal(result)) throw Error(variableRefusalReason);
     const before = tags.length && !tags[0][1] ? result.slice(0, tags[0].index).trim() : result.split('\n')[0];
     if (/示例|例子|例如|假设|样例|不要执行|禁止执行|无法|不能确认|拒绝|抱歉|example|sorry|cannot|can't/i.test(before) && !call.test(stripList(before)) && !assign.test(stripList(before)))
       throw Error(label + '回复含有示例或拒答说明，未执行指令');

@@ -34,7 +34,7 @@ async function setup(system: string) {
   const { default: Cover } = await import('../components/StartScreen');
   const render = (blocked?: string) => renderToStaticMarkup(createElement(Page, { onSave: vi.fn(), blocked }));
   const cover = () => renderToStaticMarkup(createElement(Cover, {
-    onStart: vi.fn(), onContinue: vi.fn(), onSettings: vi.fn(), onUpdates: vi.fn(),
+    onStart: vi.fn(), onContinue: vi.fn(), canContinue: false, onLoad: vi.fn(), onSettings: vi.fn(), onUpdates: vi.fn(),
   }));
   return { updates, register, request, start: registerWebServiceWorker, render, cover };
 }

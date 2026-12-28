@@ -6,17 +6,20 @@ import { useNpc } from '../../store/npcStore';
 import { useMisc } from '../../store/miscStore';
 import { useResource } from '../../store/resourceStore';
 import { useOutfits } from '../../store/outfitStore';
+import { TurnSettlement } from '../turnSettlement';
 import { buildHero, planHero } from './hero';
 import { buildCast, planCast } from './cast';
 import { profileReview } from './profileReview';
 import { buildResources, planResources } from './resources';
 import { parseMvuReply } from './protocol';
+import { prepareMvuSettlement } from './narrative';
+import { buildMvuSnapshot } from './snapshot';
 
 const summary = '【开局设定】所属乐园：轮回乐园｜年龄：十九｜主角背景：学生';
 const hero = () => usePlayer.getState().profile;
-const prepare = (changes: Record<string, unknown>) => {
+const prepare = (changes: Record<string, unknown>, narrative = '') => {
   const { data } = buildHero();
-  return planHero(data, { ...data, 主角档案: { ...data.主角档案, ...changes } }, '', hero().level);
+  return planHero(data, { ...data, 主角档案: { ...data.主角档案, ...changes } }, narrative, hero().level);
 };
 beforeEach(() => {
   useMisc.setState({ turnCount: 1, worldName: '边城', worldTier: '一阶' });
@@ -36,6 +39,67 @@ afterEach(() => {
   localStorage.clear();
 });
 
+const insert = (path: string, value: unknown) => ({ op: 'insert', path, value });
+const identity = insert('/主角档案/身份', '契约者');
+const bodyType = insert('/主角档案/体型', '人形');
+const code = (ops: object[]) => '<UpdateVariable><Analysis>Opening.</Analysis><JSONPatch>' +
+  JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
+
+it.each([true, false])('原生宽松首楼按空栏补入身份和体型，保留原文、序号和预检结果，独立=%s', separate => {
+  useMisc.setState({ worldName: '', worldTime: '', paradiseTime: '' });
+  const text = '沈砚以契约者身份站在长廊边。';
+  const ops = [{ op: 'replace', path: '/主角/外观', value: '深灰粗麻布长衫' }, identity, bodyType,
+    { op: 'replace', path: '/世界/时间', value: '轮回乐园·适应期 00:15' }];
+  const raw = code(ops);
+  const result = prepareMvuSettlement(separate ? text : text + raw, separate ? { update: raw } : {}, '', [], {
+    separate, relaxed: true, preview: patch => expect(patch.operations).toEqual(ops.map(op => ({ ...op, op: 'replace' }))),
+  });
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.issues).toBeUndefined();
+  expect(result.repairs?.join()).toMatch(/第2条.*身份.*replace.*第3条.*体型.*replace/);
+  expect(hero().identity).toBeFalsy();
+  new TurnSettlement(1).apply(text, 'narrative', { mvu: result });
+  expect(hero()).toMatchObject({ identity: '契约者', bodyType: '人形', appearance: '深灰粗麻布长衫' });
+  expect(useMisc.getState().worldTime).toBe('轮回乐园·适应期 00:15');
+  expect(code(ops)).toBe(raw);
+  expect(profileReview(buildHero().data)).toContain('replace');
+});
+
+it('仅修复唯一、可写、空白或完全等值的本轮字段，拒绝跨字段替换和非法体型', () => {
+  usePlayer.getState().setProfile({ identity: '契约者', contractorId: '008', personality: '  ' });
+  const run = (ops: object[], relaxed = true) =>
+    prepareMvuSettlement('登上高台。', { update: code(ops) }, '', [], { relaxed, strict: true });
+  expect(run([identity, insert('/主角档案/性格', '冷静'), insert('/主角/外观', '灰衣')]).plan.pending).toBeUndefined();
+  expect(run([bodyType], false).plan.pending).toContain('insert');
+  for (const ops of [
+    [insert(identity.path, '冒险者')], [insert('/主角档案/原职业', '侦察兵')],
+    [insert('/主角档案/契约者编号', '008')], [insert('/主角档案/生物强度', 'T1')],
+    [insert('/主角档案/未知资料', '甲')], [insert('/主角/姓名', '秋林')], [insert('/主角/等级', 1)],
+    [insert(bodyType.path, '不存在')], [insert(bodyType.path, { 类型: '人形' })],
+    [{ ...bodyType, op: 'replace', value: '兽形' }, bodyType], [bodyType, bodyType],
+    [insert('/主角档案/职业', '法师'), { ...identity, extra: true }],
+  ]) expect(run(ops).plan.pending).toBeTruthy();
+  useLocks.getState().lock(lkPlayerField('bodyType'));
+  useLocks.getState().lock(lkPlayerField('identity'));
+  expect(run([bodyType]).plan.pending).toBeTruthy();
+  expect(run([identity]).plan.pending).toBeTruthy();
+  expect(hero().bodyType).toBeFalsy();
+});
+
+it('修复的写入仍按原路径核对并发修改，并保留独立操作', () => {
+  usePlayer.getState().setProfile({ identity: '来客' });
+  const before = buildMvuSnapshot();
+  usePlayer.getState().setProfile({ identity: '' });
+  const result = prepareMvuSettlement('抵达哨所。', {
+    update: code([identity, { op: 'replace', path: '/世界/天气', value: '晨雾' }]),
+    actionData: before.data, actionRules: before.rules,
+  }, '', [], { relaxed: true });
+  expect(result.issues?.[0].reason).toContain('生成期间变量已改变');
+  result.apply!();
+  expect(hero().identity).toBe('');
+  expect(useMisc.getState().weather).toBe('晨雾');
+});
+
 it('开局摘要保留年龄与背景，补录只替换后段，编号保留前导零且写入后标为只读', () => {
   const review = (turn: number) => profileReview({ ...buildHero().data, 主角: { 外观: '' }, 杂项: { _累计回合: turn } });
   expect(review(1)).toContain('创角摘要');
@@ -49,6 +113,65 @@ it('开局摘要保留年龄与背景，补录只替换后段，编号保留前�
   prepare({ 背景: '在医馆长大，师从老郎中' })();
   expect(hero().background).toBe(summary + '【补充背景】在医馆长大，师从老郎中');
   expect(review(2)).not.toMatch(/开局沿用|创角摘要/);
+});
+
+it.each(['', '机械师'])('世界任务指定的临时岗位不覆盖职业「%s」和契约者身份，其他更新仍生效', profession => {
+  usePlayer.getState().setProfile({ profession, identity: '契约者' });
+  const job = '三号货栈临时记账学徒';
+  prepare({ 职业: job, 身份: job, 头衔: '过磅记录员' }, '任务内容：作为三号货栈的临时记账学徒，你需在外港封锁期内活下来。')();
+  expect(hero()).toMatchObject({ profession, identity: '契约者', preParadiseJob: '学生', title: '过磅记录员' });
+  expect(buildHero().rules).toContain('不覆盖契约者身份、长期职业或原职业');
+});
+
+it.each(['秋林假扮成向导。', '你的临时身份：向导。', '你临时担任向导，跟随车队。'])('临时身份不会转写职业或挤占同轮新取得的身份：%s', line => {
+  prepare({ 职业: '向导', 身份: '契约者' }, line)();
+  expect(hero()).toMatchObject({ profession: '', identity: '契约者' });
+});
+
+it.each([
+  ['向导', '韩奎假扮成向导。你完成了正式转职，成为向导。'],
+  ['向导', '你临时担任向导。考核通过，你正式转职为向导。'],
+  ['向导', '你临时担任向导助理。你正式获得职业向导。'],
+  ['临时工', '你正式获得隐藏职业「临时工」。'],
+  ['向导', ''],
+])('没有同一临时岗位的明确依据时，保留原有职业写入逻辑：%s %s', (job, line) => {
+  prepare({ 职业: job }, line)();
+  expect(hero().profession).toBe(job);
+});
+
+const temporaryJob = '三号货栈临时记账学徒';
+const revocation = '职业一栏仍挂着灰石港世界切入时生成的『三号货栈临时记账学徒』衍生表层标识。脱离灰石港封锁区并完成最终清算后，这项临时雇工身份对应的异界契约约束早已终止，仅余一条灰色待归档记录。林远以意识点选解除并注销该衍生临时身份，灰色字样随即敛散清空，职业栏恢复成未转职的空白底框，身上再无老锚头货栈的半点挂靠痕迹。';
+
+it('旧档注销临时岗位并恢复未转职空白时，允许清空职业且不改身份和背景', () => {
+  usePlayer.getState().setProfile({ name: '林远', profession: temporaryJob, identity: '契约者' });
+  prepare({ 职业: '' }, revocation)();
+  expect(hero()).toMatchObject({ profession: '', identity: '契约者', preParadiseJob: '学生', background: summary });
+});
+
+it.each([
+  ['临时装卸工', revocation],
+  ['机械师', revocation.replace(temporaryJob, '机械师')],
+  [temporaryJob, revocation.replace('注销', '未注销')],
+  [temporaryJob, revocation.replace('注销', '准备注销')],
+  [temporaryJob, revocation.replace('注销', '查看')],
+  [temporaryJob, revocation.replace('未转职的空白', '原来的职业')],
+  [temporaryJob, ''],
+])('注销证据不充分不能清空职业 %s', (profession, story) => {
+  usePlayer.getState().setProfile({ profession });
+  expect(() => prepare({ 职业: '' }, story)).toThrow('职业应为单行文本');
+  expect(hero().profession).toBe(profession);
+});
+
+it('明确注销仍保留锁、其他字段非空及原值复核', () => {
+  usePlayer.getState().setProfile({ profession: temporaryJob, identity: '契约者' });
+  expect(() => prepare({ 职业: '  ' }, revocation)).toThrow();
+  expect(() => prepare({ 身份: '' }, revocation)).toThrow();
+  const apply = prepare({ 职业: '' }, revocation);
+  usePlayer.getState().setProfile({ profession: '机械师' });
+  expect(apply).toThrow('已改变');
+  usePlayer.getState().setProfile({ profession: temporaryJob });
+  useLocks.getState().lock(lkPlayerField('profession'));
+  expect(() => prepare({ 职业: '' }, revocation)).toThrow('已锁定');
 });
 
 it('锁定、占位和提交时玩家修改的内容不能被初次补录覆盖', () => {
@@ -80,16 +203,21 @@ it('开局随从与宠物按原编号补录，区分不可覆盖的身份、职�
   const patch = (value: object[]) => planCast(data, parseMvuReply('<UpdateVariable><Analysis>First.</Analysis><JSONPatch>' +
     JSON.stringify(value) + '</JSONPatch></UpdateVariable>', data), '苏宁喂了小白。');
   const set = (path: string, value: unknown) => ({ op: 'replace', path, value });
-  expect(() => patch([set('/在场NPC/C1/阶位', '一阶·Lv.2|冒名使者')])).toThrow('身份');
+  expect(() => patch([set('/在场NPC/C1/身份', '冒名使者')])).toThrow();
   expect(() => patch([set('/宠物/G1/职业', '黑熊')])).toThrow('种类');
   expect(() => patch([set('/宠物/G1/附加信息/种族', '灵狐')])).toThrow('附加字段不可用');
-  patch([set('/在场NPC/C1/年龄', 21), set('/在场NPC/C1/自述', '我在边城行医。'),
+  patch([set('/在场NPC/C1/阶位', '一阶·Lv.3|冒名使者'),
+    set('/在场NPC/C1/年龄', 21), set('/在场NPC/C1/自述', '我在边城行医。'),
     set('/在场NPC/C1/附加信息/所属势力', '青衣堂'),
     set('/在场NPC/C1/范例台词', '先把手伸出来。'), set('/在场NPC/C1/原则底线', '先救伤者'),
     set('/宠物/G1/常驻外貌', '雪白绒毛')])();
-  expect(useNpc.getState().npcs.C1).toMatchObject({ age: '21', profession: '药师', npcTag: '随从', extra: { 所属势力: '青衣堂' } });
+  expect(useNpc.getState().npcs.C1).toMatchObject({ age: '21', realm: '一阶·Lv.3|青衣使者', profession: '药师',
+    npcTag: '随从', extra: { 所属势力: '青衣堂' } });
+  expect(buildCast('').data.在场NPC).toMatchObject({ C1: { 身份: '青衣使者' } });
   expect(useNpc.getState().npcs.G1).toMatchObject({ ownerId: 'C1', baseAppearance: '雪白绒毛' });
-  expect(profileReview(buildCast('').data)).toContain('新增小传');
+  const nextReview = profileReview(buildCast('').data);
+  expect(nextReview).toMatch(/\/NPC\/C1[^。]*小传/);
+  expect(nextReview).not.toContain('新增小传');
 });
 
 it('新召唤物按原卡比例建档，专属持有物和技能保留，不能伪造内部比例', () => {
@@ -108,18 +236,19 @@ it('新召唤物按原卡比例建档，专属持有物和技能保留，不能�
   expect(useCharacters.getState().characters.G1.skills[0].name).toBe('俯冲');
 });
 
-it('开局资源与衣柜保留玩家输入，校验全部通过后才提交，禁止覆盖中途手改', () => {
+it('开局资源独立于衣柜，能量条更新不覆盖玩家中途手改', () => {
   useResource.setState({ resources: [{ id: 'focus', name: '专注', cur: 9, max: 50 }] });
   const dress = useOutfits.getState().addOutfit('B1', { name: '白袍', desc: '', tags: '', imageTags: '' });
-  const { data } = buildResources(buildCast('').data);
+  const { data, rules } = buildResources();
+  expect(data).not.toHaveProperty('穿搭');
+  expect(rules).not.toMatch(/穿搭|衣柜/);
   const next = structuredClone(data);
   next.能量条.focus.当前值 = 7;
-  next.穿搭.B1.当前编号 = dress;
   const apply = planResources(data, next);
   useOutfits.getState().removeOutfit('B1', dress);
-  expect(apply).toThrow('穿搭已变更');
-  expect(useResource.getState().resources[0].cur).toBe(9);
-  const again = planResources(data, { ...data, 能量条: next.能量条 });
+  apply();
+  expect(useResource.getState().resources[0].cur).toBe(7);
+  const again = planResources(next, data);
   useResource.getState().setCur('focus', 15);
   expect(again).toThrow('能量条已变更');
   expect(useResource.getState().resources[0].cur).toBe(15);

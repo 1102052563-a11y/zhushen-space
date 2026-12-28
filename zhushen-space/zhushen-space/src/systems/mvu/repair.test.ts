@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { repairPatch } from './repair';
+import { withRelaxedMvu } from './relaxed';
 
 const snapshot = {
   主角: { 生命值: 40, 生命上限: 100, 世界之源: 0, 等级: 1 },
@@ -17,6 +18,60 @@ const tier = replace('/杂项/_世界阶位', '二阶');
 const count = (value: unknown) => replace('/杂项/契约者人数', value);
 const unchanged = (patch: unknown, data: Record<string, unknown> = snapshot) =>
   expect(repairPatch(patch, data)).toEqual({ patch, notes: [] });
+
+it('仅宽松建档忽略满值上限、清理未移除标记和数字消耗，原件、伤势和已有角色均不变', () => {
+  const role = { 姓名: '邝有田', 身份: '列车员', HP: 240, EP: 110, _HP上限: 240, _EP上限: 110,
+    技能: [{ 名称: '报站', 消耗: 5 }], 天赋: { 记名: { 名称: '记名', 移除: false } } };
+  const op = { ...npc, value: role };
+  const raw = structuredClone(op);
+  withRelaxedMvu(false, () => unchanged([op]));
+  withRelaxedMvu(true, () => {
+    const fixed = repairPatch([op], snapshot);
+    expect(fixed.patch).toEqual([{ ...op, value: { 姓名: '邝有田', 身份: '列车员',
+      技能: [{ 名称: '报站', 消耗: '5' }], 天赋: { 记名: { 名称: '记名' } } } }]);
+    expect(op).toEqual(raw);
+    unchanged([{ ...op, path: '/在场NPC/C1' }]);
+    for (const pair of [{ HP: 239, _HP上限: 240 }, { EP: 0, _EP上限: 0 }, { _HP上限: 240 },
+      { _EP上限: '110', EP: 110 }, { _生命上限: 40 }, { 技能: [{ 消耗: -2 }] }, { 天赋: [{ 移除: true }] }]) {
+      unchanged([{ ...op, value: { 姓名: '邝有田', 身份: '列车员', ...pair } }]);
+    }
+  });
+});
+
+it('新清册只略过精确的面板默认值，保留原始回复、领域字段和后续操作', () => {
+  const book = { 名称: '东垛盐鱼潮耗清册', 类型: '凡物', 品级: '白色', 数量: 1, 槽位: '', 数值: {} };
+  const value = { ...book, 已装备: false, 条件加成: false, 已锁定: false, _已收纳: false, _镶嵌孔: 0, _有图片: false };
+  const add = { op: 'insert', path: '/在场NPC/C1/新增物品/-', value };
+  const hero = { ...add, path: '/新增物品/-' };
+  const events = [add, hero, count(2)];
+  const raw = structuredClone(events);
+  const fixed = repairPatch(events, snapshot);
+  expect(fixed.patch).toEqual([{ ...add, value: book }, { ...hero, value: {
+    名称: book.名称, 类型: book.类型, 品级: book.品级, 数量: 1, 数值: {}, 条件加成: false,
+  } }, count(2)]);
+  expect(fixed.notes[0]).toMatch(/第1条.*_已收纳/);
+  expect(events).toEqual(raw);
+  unchanged([replace('/在场NPC/C1/背包/I_C1_01', value), { ...add, path: '/自定义变量/-' }]);
+  for (const field of [{ _镶嵌孔: 1 }, { _已收纳: true }, { _有图片: 'false' }, { 已锁定: true },
+    { _其他: false }, { 条件加成: true }, { 槽位: '主手', 已装备: false }, { 数值: { _已收纳: false } }])
+    unchanged([{ ...add, value: { ...book, ...field } }]);
+});
+
+it('换发通行证只忽略新增背包物品的空槽位，不改已有物品、卸装或冲突操作', () => {
+  const permit = { 名称: '检疫署特许核验通行证', 类型: '重要物品', 细分类型: '通行证', 品级: '白色', 数量: 1, 条件加成: false };
+  const add = { op: 'insert', path: '/新增物品/-', value: { ...permit, 已装备: false, 槽位: '' } };
+  const raw = structuredClone(add);
+  const result = repairPatch([add], snapshot);
+  expect(result.patch).toEqual([{ ...add, value: permit }]);
+  expect(result.notes.join(' ')).toContain('槽位');
+  expect(add).toEqual(raw);
+  for (const change of [{ 槽位: ' ' }, { 槽位: '主手' }, { 槽位: null }, { 槽位: '', 已装备: true },
+    { 槽位: '', 装备槽: '主手' }, { 槽位: '', 部位: '手部' }]) {
+    unchanged([{ ...add, value: { ...permit, ...change } }]);
+  }
+  unchanged([replace('/装备/I_B1_01/槽位', ''), replace('/背包/I_B1_01/槽位', ''),
+    { ...add, path: '/新增装备/-', value: { 名称: '短刀', 类型: '武器', 槽位: '' } }]);
+});
 
 it('同批修正错层子表、身份、人数和乐园时间，仅忽略世界阶位，原始序号与相邻事件不丢失', () => {
   const lists = { 新增技能: skills, 新增天赋: [{ 名称: '夜视' }], 新增物品: [{ 名称: '夜巡灯' }],
@@ -77,18 +132,23 @@ it('仅跳过明确的世界名复述和主角强度，异世界、NPC 强度、
     replace('/在场NPC/C1/生物强度', 'T0')], data);
 });
 
-it('数字仅按已存在的允许路径、严格整数或世界之源一位小数转换，不绕过后续范围校验', () => {
+it('仅为已有的数值字段转换完整数字文本，精度和上限交给对应模块校验', () => {
   const delta = (path: string, value: unknown) => ({ op: 'delta', path, value });
   const patch = [count('0'), delta('/在场NPC/C1/好感度', '-3'), replace('/主角/生命值', '28'),
     replace('/能量条/focus/当前值', '8'), replace('/主角/世界之源', '1.5')];
   const result = repairPatch(patch, snapshot);
   expect(result.patch).toEqual(patch.map(item => ({ ...item, value: Number(item.value) })));
   expect(result.notes).toHaveLength(5);
+  const numbers = [' 1', '07', '\n1', '1\n', '+2', '1.5', '1e2', '9007199254740992',
+    '-9007199254740992', '1.00000000000000000001'].map(count);
+  numbers.push(replace('/主角/世界之源', '1.25'));
+  const parsed = repairPatch(numbers, snapshot);
+  expect(parsed.patch).toEqual(numbers.map(item => ({ ...item, value: Number(item.value) })));
+  expect(parsed.notes).toHaveLength(numbers.length);
   unchanged([
-    ...['', ' 1', '07', '\n1', '1\n', '+2', '1.5', '2名', '零', '1,000', '1e2', '0x12', 'NaN', 'Infinity',
-      '9007199254740992', '-9007199254740992', '1.00000000000000000001', true, null, 1].map(count),
+    ...['', '2名', '零', '1,000', '0x12', 'NaN', 'Infinity', '1e999', true, null, 1].map(count),
     { ...count('2'), op: 'insert' }, { ...count('2'), note: '多余字段' },
-    replace('/主角/生命上限', '100'), replace('/主角/世界之源', '1.25'), replace('/在场NPC/C9/好感度', '7'),
+    replace('/主角/生命上限', '100'), replace('/在场NPC/C9/好感度', '7'),
     replace('/能量条/focus/上限', '10'), replace('/自定义变量/数值', '2'), replace('/世界/时间', '12'),
   ]);
   unchanged([count('3')], { ...snapshot, 杂项: { 契约者人数: '1' } });
@@ -123,16 +183,16 @@ it('人物物品别名只作用于相应条目，主角、自定义变量、技�
   unchanged([replace('/在场NPC/C1/背包/I_C1_01/类型', '灵药\n'), replace('/在场NPC/C1/背包/I_C1_01/类型', '未知灵药')]);
 });
 
-it('只按快照已知类型修正任务、势力、副职业和团体字段，数组 add 只能在末尾追加', () => {
+it('只修正保留的任务、势力、副职业字段，不修正旧版冒险团字段', () => {
   const data = { ...snapshot, 任务: { T_1: { 完成本环: false } }, 势力: { F1: { 对主角态度: 0 } },
     新增势力: [], 副职业: { 锻造: { 配方: { 剑: { 基础增量: 0 } } } }, 冒险团: { 增加经验: 0 } };
   const rows = [replace('/任务/T_1/完成本环', 'true'), replace('/势力/F1/对主角态度', '-5'),
     replace('/副职业/锻造/配方/剑/基础增量', '7'), replace('/冒险团/增加经验', '10'),
     { op: 'add', path: '/新增势力/-', value: { 对主角态度: '0' } }];
   const fixed = repairPatch(rows, data);
-  expect(fixed.patch).toMatchObject([{ value: true }, { value: -5 }, { value: 7 }, { value: 10 },
+  expect(fixed.patch).toMatchObject([{ value: true }, { value: -5 }, { value: 7 }, { value: '10' },
     { op: 'insert', value: { 对主角态度: 0 } }]);
-  expect(fixed.notes).toHaveLength(5);
+  expect(fixed.notes).toHaveLength(4);
   unchanged([replace('/任务/T_1/完成本环', '大概'), replace('/冒险团/增加经验', '2.5'),
     { op: 'add', path: '/任务/T_1/完成本环', value: true }], data);
 });

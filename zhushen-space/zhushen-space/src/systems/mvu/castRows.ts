@@ -8,13 +8,16 @@ import { useMisc } from '../../store/miscStore';
 import { useNpc, type NpcOwnedItem, type NpcRecord } from '../../store/npcStore';
 import { usePlayer, type StatusEffect, type PlayerAttrs } from '../../store/playerStore';
 import { normalizeEquipSlot, slotAcceptsCategory } from '../equipSlots';
-import { parseDurationMinutes, parseDurationTurns, parseGameMinutes } from '../gameClock';
+import { parseDurationMinutes, parseDurationTurns, statusClockMinutes } from '../gameClock';
 import { loadoutRanks } from './castLoadout';
+import { checkCastLoss } from './castScene';
 import { mvuNumericInput } from './limits';
+import { isRelaxedMvu } from './relaxed';
 import { itemEffectWithBonus } from '../loadoutItemDetails';
 import { quantifyEquipment, quantifySkill, quantifyTalent, refreshEquipment, refreshSkill, refreshTalent } from './abilityNumbers';
 import { abilityBasis, withNpcLoadoutNumbers } from './loadoutNumbers';
 import { talentNumeric } from './honors';
+import { deedKey, importantDeeds, isImportantDeed } from './heroDeeds';
 import { itemKey, itemNumericPatch, numericView, pins } from './inventory';
 import { skillAdd, skillPatch, skillUpdate, skillView } from './gear';
 import { type Data, type Write, bool, castFieldLabel, fieldIssues, check, differences, dimensions, dimKeys, equal, fields, keyOf, line, numeric,
@@ -77,6 +80,9 @@ function table<T>(list: T[], key: (row: T) => string, render: (row: T) => Data) 
 
 export const addRows = ['新增物品', '新增技能', '新增天赋', '新增称号', '新增经历', '新增限时状态', '新增记忆'];
 export function castRows(n: NpcRecord, ch?: CharacterData): Data {
+  // 旧字符串是时间线末六条的副本。仅在没有结构化记录时回退，不把日常动作重复发出。
+  const deeds = n.deedLog?.length ? importantDeeds(n.deedLog) :
+    importantDeeds((n.deeds ?? '').split(/\r?\n/).map(text => text.replace(/^\[[^\]]*@[^\]]*\]\s*/, '')));
   return {
     背包: table(n.items ?? [], it => it.id, itemView),
     技能: table(ch?.skills ?? [], s => s.id, s => ({ ...skillView(s, n.id), 遗忘: false })),
@@ -91,7 +97,7 @@ export function castRows(n: NpcRecord, ch?: CharacterData): Data {
     限时状态: table(n.statusEffects ?? [], s => s.id, statusView),
     // 副职业与配方由独立配方树维护，保留全部条目及进度供剧情引用。
     _副职业: snapshot(ch?.subProfessions ?? []),
-    _经历: snapshot(n.deedLog ?? []), _旧版近况: plain(n.deeds),
+    _经历: snapshot(deeds),
     _记忆: snapshot(ch?.memory ?? { shortTerm: [], longTerm: [], core: [] }),
     ...Object.fromEntries(addRows.map(key => [key, []])),
   };
@@ -232,12 +238,14 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
   write.push(...equip);
 }
 
-function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data, change: Data, write: Write[]) {
+function planAbilities(n: NpcRecord, ch: CharacterData | undefined, before: Data, change: Data, write: Write[], narrative: string) {
   const id = n.id;
   function lost(diff: Data, name: string, field: '遗忘' | '移除', lockPrefix?: string) {
     if (!(field in diff)) return false;
     check(diff[field] === true, field + '必须为 true');
+    check(Object.keys(diff).length === 1, field + '与同轮改写冲突');
     if (lockPrefix) check(!useLocks.getState().locksWithPrefix(lockPrefix).length, name + '字段已锁定');
+    checkCastLoss(n, name, narrative);
     return true;
   }
   const api = useCharacters.getState();
@@ -362,13 +370,9 @@ function planStatuses(id: string, list: StatusEffect[], before: Data, change: Da
     if (!old) item.name = line(row.名称, '状态名', 80);
     write.push(() => {
       if (patch.durationDesc) {
-        const { turnCount, worldTime } = useMisc.getState();
-        const start = parseGameMinutes(worldTime);
-        // 世界时钟尚未初始化时按回合计时，避免限时状态永久驻留。
-        if (minutes !== null && start === null) {
-          item.durationTurns = 1;
-          item.durationDesc = '1回合';
-        }
+        const { turnCount, worldTime, paradiseTime } = useMisc.getState();
+        // 开局可能只有轮回历，或两种时钟均未初始化。原时长保留，首个有效时间再开始倒计时。
+        const start = statusClockMinutes(worldTime, paradiseTime);
         item.startTurn = turnCount;
         item.startGameMin = start;
         item.expireAtMin = start !== null && minutes !== null ? start + minutes : null;
@@ -385,7 +389,9 @@ function planStatuses(id: string, list: StatusEffect[], before: Data, change: Da
     } else statusPatch(diff, s);
   });
   additions(list, change, '新增限时状态', row => {
-    fields(row, ['名称', ...allowed], '新增限时状态', ['名称', '时长']);
+    // 新状态有时照抄现有表里的默认值。解除=true 仍只能用于一个已存在的编号。
+    const echo = isRelaxedMvu() && row.解除 === false;
+    fields(row, ['名称', ...allowed, ...(echo ? ['解除'] : [])], '新增限时状态', ['名称', '时长']);
     statusPatch(row);
   });
 }
@@ -416,14 +422,15 @@ export function planPlayerStatuses(before: Data, after: Data, _narrative = ''): 
   };
 }
 
-export function planCastRows(n: NpcRecord, before: Data, change: Data, write: Write[], _narrative: string) {
+export function planCastRows(n: NpcRecord, before: Data, change: Data, write: Write[], narrative: string) {
   const id = n.id, ch = useCharacters.getState().characters[id];
   for (const [key, field] of editableRows) {
     if (key in change) check(!isLockedKey(lkNpcField(id, field)), id + ' 的' + key + '已锁定');
   }
   planBag(n, before, change, write);
-  planAbilities(n, ch, before, change, write);
+  planAbilities(n, ch, before, change, write, narrative);
   planStatuses(id, n.statusEffects ?? [], before, change, write);
+  let recorded = false;
   for (const key of ['新增经历', '新增记忆']) {
     if (!(key in change)) continue;
     const label = key === '新增经历' ? '描述' : '内容';
@@ -432,8 +439,11 @@ export function planCastRows(n: NpcRecord, before: Data, change: Data, write: Wr
       const time = '时间' in row ? line(row.时间, '时间', 80, true) : useMisc.getState().worldTime;
       const location = '地点' in row ? line(row.地点, '地点', 160, true) : '';
       const content = line(row[label], label);
-      if (key === '新增经历') write.push(() => useNpc.getState().appendDeed(id, { time, location, description: content }));
-      else write.push(() => useCharacters.getState().appendMemory(id, { time, location, content }));
+      if (key === '新增经历') {
+        if (recorded || !isImportantDeed(content) || n.deedLog?.some(d => deedKey(d.description) === deedKey(content))) continue;
+        recorded = true;
+        write.push(() => useNpc.getState().appendDeed(id, { time, location, description: content }));
+      } else write.push(() => useCharacters.getState().appendMemory(id, { time, location, content }));
     }
   }
 }

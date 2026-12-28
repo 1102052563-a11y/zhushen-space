@@ -5,11 +5,13 @@ import { useMisc } from '../../store/miscStore';
 import { useNpc, defaultNpcRecord } from '../../store/npcStore';
 import { usePlayer } from '../../store/playerStore';
 import { useSettings } from '../../store/settingsStore';
+import { useVariableMode } from '../../store/variableMode';
+import { storyCatalog } from './storyCatalog';
+import { buildStoryContext } from './contextBuilder';
 import { cancelBackground } from '../backgroundTasks';
 import { previewRecall, recallNarrative, type NarrativeRecall } from '../narrativeRecall';
 import { PromptHistoryCache } from '../promptHistory';
 import { buildPlayerCoreInjection } from '../promptInjections';
-import { buildCastBlock } from '../narrativePlanningRequests';
 import { collectCastHints } from '../castHint';
 import { buildNarrativePreset } from '../narrativePreset';
 import { generationLog } from '../generationDiagnostics';
@@ -18,7 +20,7 @@ import { defaultStoryConfig, emptyStory, type StorySummary } from './types';
 
 vi.mock('./api', () => ({ requestStory: vi.fn() }));
 const request = vi.mocked(requestStory);
-const reset = [useSettings, useMisc, useCharacters, useNpc, usePlayer, useItems].map(store => {
+const reset = [useSettings, useMisc, useCharacters, useNpc, usePlayer, useItems, useVariableMode].map(store => {
   const state = store.getState();
   return () => store.setState(state as never, true);
 });
@@ -64,10 +66,47 @@ beforeEach(() => {
   useItems.setState({ items: [item('I1','潮纹铜铃'),item('I2','斩月长刀')] });
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   cancelBackground();
   reset.forEach(restore => restore());
   request.mockReset();
   generationLog.clear();
+});
+
+it('相同备注不合并不同人物、物品或主角档案，同一编号和重复总结仍只发一次', () => {
+  const row = (id: string) => ({ id, name: id, hint: '', detail: () => id + '｜已签收' });
+  const result = buildStoryContext({
+    characters: [row('C1'), row('C2')], items: [row('I1'), row('I2')], player: [row('P1')],
+    largeSummaries: [], smallSummaries: [row('S1'), row('S2')],
+  }, {
+    characters: ['C1', 'C1', 'C2'], items: ['I1', 'I2'], player: ['P1'],
+    largeSummaries: [], smallSummaries: ['S1', 'S2'],
+  }, defaultStoryConfig, new Set());
+  expect([...result.npcIds]).toEqual(['C1', 'C2']);
+  expect(result.structRest[0].content.match(/已签收/g)).toHaveLength(4);
+  expect(result.structPlayer[0].content).toContain('P1｜已签收');
+  expect(result.memory[0].content.match(/已签收/g)).toHaveLength(1);
+});
+
+it('MVU 索引保留离场人物与在场宠物，跳过未召唤宠物详情、副职业目录和日常经历', () => {
+  const deedLog = ['与旧友决裂', '午后散步'].map(description => ({ description, location: '', time: '' }));
+  useNpc.setState({ npcs: {
+    C1: { ...npc('C1', '沈棠'), deedLog },
+    G1: { ...npc('G1', '云雀'), npcTag: '宠物', onScene: false },
+    G2: { ...npc('G2', '月犬'), npcTag: '召唤物', onScene: true },
+  } });
+  const read = () => storyCatalog({ ...defaultStoryConfig, maxNpcs: 3, maxPlayer: 3 });
+  useVariableMode.getState().setMode('mvu');
+  const mvu = read();
+  expect(mvu.characters.map(r => r.id)).toEqual(['C1', 'G2']);
+  expect(mvu.characters[0].detail()).toContain('与旧友决裂');
+  expect(mvu.characters[0].detail()).not.toContain('午后散步');
+  expect(mvu.player.map(r => r.name)).not.toContain('药剂师');
+  useVariableMode.getState().setMode('standard');
+  const normal = read();
+  expect(normal.characters.map(r => r.id)).toContain('G1');
+  expect(normal.characters[0].detail()).toContain('午后散步');
+  expect(normal.player.map(r => r.name)).toContain('药剂师');
 });
 
 it('按需消解指代时五类只发一次请求，目录不发总结正文，结果去重且读取真实值', async () => {
@@ -93,6 +132,44 @@ it('按需消解指代时五类只发一次请求，目录不发总结正文，�
   expect(text).toContain('主角持有');
   expect(text).toContain('辨认符文');
   expect(text).not.toMatch(/C999|早已完成|白帆|斩月长刀|龙血|铸造师/);
+});
+
+it('自动索引在新开局和开局重试时只用本地资料，不因模板中的指代多发请求', async () => {
+  useMisc.setState({ storyMemory: emptyStory() });
+  const input = '你伸手触碰那枚印记。沈棠带着潮纹铜铃走来。';
+  for (const allHistory of [[], [{ role: 'user' as const, id: 1, content: input }]]) {
+    const result = await recall(input, { allHistory });
+    expect(result?.route).toBe('local');
+    expect(preview(result)).toContain('潮纹铜铃');
+    expect(result?.npcIds.has('C1')).toBe(true);
+  }
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('没有最近正文时保留玩家强制 AI 的选择，也允许自动索引已有总结', async () => {
+  request.mockResolvedValue({ content: '{"characters":["C1"]}' });
+  expect((await recall('把那枚铜铃还给她', { allHistory: [] }))?.route).toBe('ai');
+  useMisc.setState({ storyMemory: emptyStory() });
+  configure({ mode: 'always' });
+  expect((await recall('找沈棠', { allHistory: [] }))?.route).toBe('ai');
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('自动索引在首次回复后仍能按指代请求 AI，不必等到第一份总结', async () => {
+  useMisc.setState({ storyMemory: emptyStory() });
+  request.mockResolvedValueOnce({ content: '{"characters":["C1"]}' });
+  expect((await recall('我把铜铃交给她'))?.route).toBe('ai');
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('单名与紧接的代词本地命中，旧约和强制索引仍消歧', async () => {
+  request.mockResolvedValue({content:'{"characters":["C1"]}'});
+  expect((await recall('我向沈棠询问她的计划'))?.route).toBe('local');
+  expect(request).not.toHaveBeenCalled();
+  expect((await recall('我向沈棠询问她当年的计划'))?.route).toBe('ai');
+  configure({mode:'always'});
+  expect((await recall('我向沈棠询问她的计划'))?.route).toBe('ai');
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 it('明确输入和普通休息不调用 AI，历史细节能命中归档的原始小总结', async () => {
@@ -132,14 +209,42 @@ it('AI 返回空数组或编造的编号时不自动补入任何档案', async (
   expect([res?.memory, res?.structPlayer, res?.structRest]).toEqual([[],[],[]]);
 });
 
-it('自动索引没有配置时直接使用本地匹配，不报告失败', async () => {
+it.each([
+  ['auto', 'apiKey'], ['always', 'apiKey'], ['always', 'baseUrl'], ['always', 'modelId'],
+] as const)('%s 索引未配置 %s 时直接使用本地匹配，说明原因且不报告失败', async (mode, missing) => {
+  configure({ mode });
   const real = await vi.importActual<typeof import('./api')>('./api');
-  useSettings.setState({ apiRoutes: {}, nmUseSharedApi: false, nmApi: { ...useSettings.getState().nmApi, apiKey: '' } });
+  const fetch = vi.fn(), notice = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  useSettings.setState({ apiRoutes: {}, nmUseSharedApi: false, nmApi: {
+    ...useSettings.getState().nmApi, baseUrl: 'https://local.test', apiKey: 'mock', modelId: 'test',
+    [missing]: mode === 'auto' ? '' : '  ',
+  } });
   request.mockImplementationOnce(real.requestStory);
-  const res = await recall('把她当年的信物还给她');
+  const res = await recall('把沈棠当年的信物还给她', { notice });
   expect(request).toHaveBeenCalledTimes(1);
+  expect(fetch).not.toHaveBeenCalled();
   expect(res?.route).toBe('local');
+  expect(preview(res)).toContain('人物 C1');
+  expect(notice.mock.calls.at(-1)?.[0]).toContain('未配置可用接口，已使用本地匹配');
   expect(generationLog.snapshot()).toHaveLength(0);
+});
+
+it('专用索引模型补齐接口模型名，真实请求失败保留诊断，不轮换路由', async () => {
+  configure({ mode:'always', indexModel:'index-demo' });
+  const real = await vi.importActual<typeof import('./api')>('./api');
+  const entry = { ...useSettings.getState().nmApi, baseUrl:'https://local.test', apiKey:'mock', modelId:'', enabled:true };
+  useSettings.setState({ apiRoutes: { nm:['one', 'two'] },
+    apiLibrary:['one', 'two'].map(id => ({ ...entry, id, name:id })) });
+  const fetch = vi.fn().mockResolvedValue(new Response('Unavailable', { status:503 }));
+  vi.stubGlobal('fetch', fetch);
+  request.mockImplementationOnce(real.requestStory);
+  const res = await recall('找沈棠');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(fetch.mock.calls[0][1].body).model).toBe('index-demo');
+  expect(res?.route).toBe('fallback');
+  expect(preview(res)).toContain('人物 C1');
+  expect(generationLog.snapshot()).toMatchObject([{ label:'剧情索引', status:503 }]);
 });
 
 it.each(['无法解析', '{"characters":"C1"}', '网络错误'])('请求出错只在本地降级，无第二次 AI 调用 %s', async failure => {
@@ -153,6 +258,24 @@ it.each(['无法解析', '{"characters":"C1"}', '网络错误'])('请求出错�
   else expect(failures).toMatchObject([{ label: '剧情索引', reply: failure, stage: '校验' }]);
   expect(preview(res)).toContain('人物 C1');
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('索引收不到完整答复时停止等待，单次调用转本地匹配，不取消正文', async () => {
+  vi.useFakeTimers();
+  try {
+    configure({ mode: 'always', indexWait: 5 });
+    const notice = vi.fn(), ac = new AbortController();
+    request.mockImplementationOnce(() => new Promise(() => {}));
+    const pending = recall('找沈棠归还铜铃', { notice, signal: ac.signal });
+    await vi.advanceTimersByTimeAsync(5001);
+    const res = await pending;
+    expect(res?.route).toBe('fallback');
+    expect(preview(res)).toContain('人物 C1');
+    expect(notice.mock.calls.at(-1)?.[0]).toContain('5 秒');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][3]?.aborted).toBe(true);
+    expect(ac.signal.aborted).toBe(false);
+  } finally { vi.useRealTimers(); }
 });
 
 it('不发送归档、冻结、死亡角色，等待时归档、丢弃、设置缩小和重新计算的数值立即生效', async () => {
@@ -174,10 +297,8 @@ it('不发送归档、冻结、死亡角色，等待时归档、丢弃、设置�
   expect(text).not.toMatch(/沈棠|潮纹铜铃|火焰短剑|L0001|C3|C4|C5/);
 });
 
-it('读档时取消旧选择，模型返回也不能继续生成；细纲只在本地检索', async () => {
+it('读档时取消旧选择，模型返回也不能继续生成', async () => {
   configure({ mode:'always' });
-  await recall('找沈棠', { localOnly:true });
-  expect(request).not.toHaveBeenCalled();
   request.mockImplementationOnce(async () => {
     cancelBackground();
     return { content: '{"characters":["C1"]}' };
@@ -236,8 +357,7 @@ it('旧事实关键词可定位原文，已归档子项的关联人物会优先�
   expect((await recall('去风雪渡'))?.route).toBe('ai');
 });
 
-it('细纲、动向提示沿用索引名单，不为点名者重复补入；在场结算编号独立保留', async () => {
-  useSettings.setState({ castBrief:true });
+it('动向提示沿用索引名单，不为点名者重复补入；在场结算编号独立保留', async () => {
   useNpc.setState({ npcs:{
     C1:{...npc('C1','沈棠'),onScene:true,hp:6,maxHp:7},
     C2:{...npc('C2','白帆'),auto:{phase:'hub',turns:1,readyToEnter:true}},
@@ -247,9 +367,6 @@ it('细纲、动向提示沿用索引名单，不为点名者重复补入；在�
   configure({mode:'local',maxNpcs:1});
   const res = await recall('询问沈棠');
   expect(res?.npcIds).toEqual(new Set(['C1']));
-  const cast = buildCastBlock('询问白帆', res!.npcIds);
-  expect(cast).toContain('沈棠');
-  expect(cast).not.toMatch(/白帆|离场灵狐/);
   expect(collectCastHints(3,res!.npcIds).entering).toHaveLength(0);
   configure({maxNpcs:0});
   const { sysPrompt } = buildNarrativePreset({userInput:'问路',worldInfo:'',seedContent:'',questKillTierRule:''});

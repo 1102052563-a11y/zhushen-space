@@ -3,10 +3,12 @@ import { clearRosterRows, removableRows } from '../systems/rosterActions';
 import { useNpc, hasRealNpcName, type NpcRecord } from '../store/npcStore';
 import { isPetLike } from '../systems/petEvolution';   // 宠物/召唤物分流：默认档案排除宠物，petMode 只看宠物
 import { isDmableTag } from '../store/dmStore';
-import { normalizeTier, tierFxClass } from '../systems/derivedStats';
+import { normalizeTier } from '../systems/derivedStats';
+import { TierBadge } from './resonance/RankBadge';
 import { listSnapshots, removeSnapshot, clearLibrary, REASON_LABEL, type NpcSnapshot } from '../systems/npcLibrary';   // NPC 图书馆：只进不出的档案库（删除仅供玩家显式清理）
 import { restoreSnapshot, aiSyncSnapshot } from '../systems/npcRestore';                 // 找回：A 确定性还原 / B AI 提取同步
 import NpcDetail from './NpcDetail';
+const NpcDiaryPanel = lazy(() => import('./NpcDiaryPanel'));
 const RelationGraphModal = lazy(() => import('./RelationGraph'));   // 🕸 全局关系图谱（懒加载·不进主 chunk）
 
 import GameGlyph from './GameGlyph';
@@ -35,7 +37,7 @@ function NpcCard({ npc, onOpen, onDm, onToggleFriend, onManualUpdate, onRestore,
         </span>
         {(realm || role) && <span className="nr-meta" title={realm || role}>
           {tier && realm.startsWith(tier)
-            ? <><span className={tierFxClass(tier)}>{tier}</span>{realm.slice(tier.length)}</>
+            ? <><TierBadge tier={tier} />{realm.slice(tier.length)}</>
             : realm || role}
         </span>}
         <NpcFavor value={npc.favor} />
@@ -215,6 +217,7 @@ export default function NpcPanel({ onClose, onDm, onManualUpdate, manualUpdating
   const [pendingClear, setPendingClear] = useState<NpcRecord[]>([]);
   const [clearError, setClearError] = useState('');
   const [graphOpen, setGraphOpen] = useState(false);   // 🕸 关系图谱弹窗
+  const [diaryOpen, setDiaryOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null);   // 从正文点击人名时直接落到该角色详情
 
   const selected = selectedId ? npcs[selectedId] : null;
@@ -257,10 +260,13 @@ export default function NpcPanel({ onClose, onDm, onManualUpdate, manualUpdating
         <header className="nr-header">
           <span className="nr-medallion"><NpcGlyph name={petMode ? 'pet' : 'npc'} size={23}/></span>
           <h2>{title}</h2>
+          {!petMode && <button className="nr-action" onClick={() => setDiaryOpen(true)} title="选择人物，查看或生成日记">
+            <GameGlyph name="book"/>日记
+          </button>}
           {records.length > 0 && <button className="nr-action" onClick={() => setGraphOpen(true)} title="查看所有角色的人际关系">
             <NpcGlyph name="graph"/>图谱
           </button>}
-          <button onClick={onClose} className="nr-close" title="关闭" aria-label="✕"><GameGlyph name="close" size={19}/></button>
+          <button onClick={onClose} className="nr-close" title="关闭" aria-label={'关闭' + title}><GameGlyph name="close" size={19}/></button>
         </header>
 
         <dialog ref={confirmDialog} aria-label="确认清空本页" onClose={() => setPendingClear([])}
@@ -342,6 +348,11 @@ export default function NpcPanel({ onClose, onDm, onManualUpdate, manualUpdating
           />
         </Suspense>
       )}
+
+      {diaryOpen && <Suspense fallback={null}>
+        <NpcDiaryPanel onClose={() => setDiaryOpen(false)} onOpenRoster={() => setDiaryOpen(false)}
+          onOpenNpc={id => { setDiaryOpen(false); setSelectedId(id); }} />
+      </Suspense>}
 
       {/* 单个 NPC 完整档案 */}
       {selected && (

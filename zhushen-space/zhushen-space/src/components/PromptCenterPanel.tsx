@@ -102,7 +102,7 @@ export default function PromptCenterPanel() {
               <div className="text-[12px] text-dim/70 leading-relaxed">下框是你<b>已自定义</b>的主提示词包（JSON，按功能键）。复制它备份；或粘贴一份 JSON 后点「导入」<b>合并</b>进来（不动未提及的项）。<br /><span className="text-dim/40">提示：全局配置导出也会带上这些（随各自设置一起），此处是可单独分享的主提示词包。</span></div>
               <textarea value={ioText} onChange={(e) => setIoText(e.target.value)} rows={16}
                 className="w-full px-3 py-2 bg-black/40 border border-edge rounded-md text-[12px] text-slate-200 font-mono resize-y focus:border-god/50 focus:outline-none"
-                placeholder={'{\n  "ITEM_COT_RULE": "...",\n  "guidancePrompt": "..."\n}'} />
+                placeholder={'{\n  "ITEM_COT_RULE": "...",\n  "preludePrompt": "..."\n}'} />
               <div className="flex flex-wrap items-center gap-2">
                 <button onClick={() => copy(ioText)} className="text-[13px] px-3 py-1.5 rounded border border-edge text-dim/70 hover:text-slate-200 transition-colors">📋 复制</button>
                 <button onClick={doImport} className="text-[13px] px-3 py-1.5 rounded bg-god/15 border border-god/40 text-god hover:bg-god/25 transition-colors">⬇ 导入（合并）</button>

@@ -1,4 +1,5 @@
 import { TIERS, normalizeTier, realmFromLevel } from './derivedStats';
+import type { PlayerProfile } from '../store/playerStore';
 
 /* ════════════════════════════════════════════
    竞技场（纯逻辑，无 React / 无 AI）
@@ -32,6 +33,16 @@ export interface LadderEntry {
   isPlayer?: boolean;    // 主角自己那一行
 }
 
+// 本人不参与模型抽取。渲染旧榜时也从现有角色重建，职业、强度未定就留空。
+export function playerLadderEntry(rank: number, kind: ArenaKind,
+  profile: Pick<PlayerProfile, 'name' | 'tier' | 'level' | 'profession' | 'bioStrength' | 'personality'>): LadderEntry {
+  return {
+    rank, isPlayer: true, name: profile.name || '我', tier: effectiveTier(profile.tier, profile.level),
+    job: profile.profession || '', strength: profile.bioStrength || '', persona: profile.personality || undefined,
+    badge: ladderBadge(kind, rank),
+  };
+}
+
 /* 主角阶位下标（一阶=0 … 五阶=4 … 七阶=6）；取不到当 0。 */
 export function tierIndex(tier?: string): number {
   const t = normalizeTier(tier);
@@ -48,24 +59,6 @@ export function effectiveTier(tier: string | undefined, level: number): string {
   const ia = TIERS.indexOf(a as typeof TIERS[number]);
   const ib = TIERS.indexOf(b as typeof TIERS[number]);
   return (ia >= ib ? (a || b) : b) || '一阶';
-}
-
-export const CHAMPIONSHIP_INDEX = 4;   // 五阶起才有强者争霸战资格（普通竞技场一阶即可用）
-
-/* 竞技场对所有阶位开放：一~四阶为「本阶竞技场」（普通），五阶起增开强者争霸战，七阶+ 树之竞技场。
-   保留此函数以兼容调用方（恒为 true）。 */
-export function arenaUnlocked(_tier?: string): boolean {
-  return true;
-}
-
-/* 是否身处乐园（枢纽）内 —— 竞技场只在乐园内可用。
-   依据杂项演化的当前世界名（miscStore.worldName）：乐园/专属房间/主神空间 = 在枢纽；
-   任务世界/衍生世界（有自己的地名）= 在外，不可用。空名按"在乐园"（开局兜底，不误锁）。
-   比 isHomeWorld 略宽：覆盖天启/圣域/死亡等任意「…乐园」枢纽。 */
-export function inParadise(worldName?: string): boolean {
-  const s = (worldName ?? '').trim();
-  if (!s) return true;
-  return /乐园|专属房间|主神空间/.test(s);
 }
 
 /* 普通竞技场的稳定 id（按阶位下标），如六阶=ti5→'n5'。 */

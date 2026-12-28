@@ -1,14 +1,8 @@
 import { useRef, useState } from 'react';
 import { useFactionEvo, extractFactionPresetFromJson } from '../store/factionEvoStore';
 import ApiRoutePicker from './ApiRoutePicker';
+import Toggle from './Toggle';
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
-  return (
-    <button onClick={onChange} className={`shrink-0 w-9 h-5 rounded-full border transition-colors ${checked ? 'bg-god/30 border-god/50' : 'bg-void border-edge'}`}>
-      <div className="w-3 h-3 rounded-full bg-white mx-1 transition-all" style={{ transform: checked ? 'translateX(16px)' : 'none' }} />
-    </button>
-  );
-}
 function Num({ label, value, onChange, min = 0, hint }: { label: string; value: number; onChange: (n: number) => void; min?: number; hint?: string }) {
   return (
     <label className="flex items-center justify-between gap-2 text-sm text-dim">

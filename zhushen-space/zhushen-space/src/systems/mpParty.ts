@@ -8,47 +8,72 @@ import { captureBackground } from './backgroundTasks';
 import { mpClient } from './mpClient';
 import { myTextChain, povJson } from './mpPovGeneration';
 import { sameRoom } from './mpSession';
+import { partyRoster } from './mpSnapshot';
 
 // 联机房主：真人队友不是NPC的铁则（附给 NPC + 物品阶段，避免房主把队友当NPC演化/给物品）
 export function mpHostExcludeRule(): string {
   const mp = useMp.getState();
   if (mp.status !== 'connected' || mp.role !== 'host') return '';
-  const names = (mp.seats || []).map((s) => s.name).filter(Boolean);
+  const names = partyRoster().map(s => s.name);
   if (!names.length) return '';
   return `\n\n【联机·真人队友铁则】以下是真人玩家操控的队友角色，**不是NPC**：${names.join('、')}。绝不要为他们建立或更新NPC档案、不要演化他们的属性/技能、不要给他们增减任何物品或装备——他们由各自的玩家自行演化。你只演化真正的NPC与世界本身。`;
 }
 
 // ── 分头行动·隐藏结局（Phase 3 跨玩家条件触发）──
-// 全队合计持有的物品名集合（房主自己背包 + 各来宾上报卡里的装备/物品）
+// 允许排版差异，不用子串匹配。普通「钥匙」或「王城钥匙碎片」都不能替代「王城钥匙」。
+function itemName(value: unknown) {
+  return typeof value === 'string' ? value.normalize('NFKC').trim().replace(/^【(.+)】$/, '$1').trim().toLowerCase() : '';
+}
+
 function partyItemNames(): Set<string> {
-  const norm = (s: any) => String(s || '').trim().toLowerCase();
   const set = new Set<string>();
-  for (const it of (useItems.getState().items || [])) set.add(norm(it.name));
-  for (const c of (useMp.getState().cards || [])) {
-    const sn: any = c?.snapshot;
-    for (const e of (sn?.equipment || [])) set.add(norm(e?.name));
-    for (const it of (sn?.items || [])) set.add(norm(it?.name));
+  function addItems(items: unknown) {
+    if (!Array.isArray(items)) return;
+    for (const it of items) {
+      const name = itemName(it?.name);
+      if (name && Number(it?.quantity ?? 1) > 0) set.add(name);
+    }
   }
-  set.delete('');
+  addItems(useItems.getState().items);
+  for (const { snapshot } of partyRoster()) {
+    addItems(snapshot?.equipment);
+    addItems(snapshot?.items);
+  }
   return set;
 }
-// 房主：检查未达成的隐藏条件是否已集齐（确定性·宽松名称匹配）；新达成则标记+广播+返回解锁注入
-export function checkHiddenConditions(): string {
-  if (useMp.getState().role !== 'host') return '';
-  const conds = useMp.getState().hiddenConditions || [];
-  if (!conds.length) return '';
+
+// 生成只取得提示词。房主收到对应的正文发布确认后才提交，停止或失败后可以继续触发。
+export function prepareHiddenConditions(): { inject: string; commit(requestId?: string): void } {
+  const start = useMp.getState();
+  const conds = start.hiddenConditions;
+  const empty = { inject: '', commit() {} };
+  if (start.status !== 'connected' || start.role !== 'host' || !start.room || !conds.length) return empty;
   const have = partyItemNames();
-  const satisfies = (req: string) => { const r = String(req || '').trim().toLowerCase(); if (!r) return false; for (const n of have) if (n.includes(r) || r.includes(n)) return true; return false; };
-  const newly: HiddenCondition[] = [];
-  let changed = false;
-  const next = conds.map((c) => {
-    if (c.met) return c;
-    if ((c.requiredItems || []).length && (c.requiredItems || []).every(satisfies)) { changed = true; newly.push(c); return { ...c, met: true }; }
-    return c;
-  });
-  if (changed) { useMp.getState()._set({ hiddenConditions: next }); try { mpClient.relay('hidden_sync', { conditions: next }); } catch { /* */ } }
-  if (!newly.length) return '';
-  return newly.map((c) => `【隐藏条件达成·${c.title}】队伍已集齐【${(c.requiredItems || []).join('、')}】！请据此触发隐藏剧情/结局：${c.reward}。让它成为本回合的高光转折，而非一笔带过。`).join('\n');
+  const unlocked = new Set(conds.filter(c => c.met).map(c => c.id));
+  const ready = new Map<string, HiddenCondition>();
+  for (const c of conds) {
+    if (!c.id || unlocked.has(c.id) || ready.has(c.id)) continue;
+    if (c.requiredItems.length && c.requiredItems.every(req => have.has(itemName(req)))) ready.set(c.id, c);
+  }
+  if (!ready.size) return empty;
+  const inject = [...ready.values()].map(c => `【隐藏条件达成·${c.title}】队伍已集齐【${c.requiredItems.join('、')}】！请据此触发隐藏剧情/结局：${c.reward}。让它成为本回合的高光转折，而非一笔带过。`).join('\n');
+  return {
+    inject,
+    commit(requestId) {
+      const live = useMp.getState();
+      // 更换条件库、重复回执或切房均不能把旧解锁写进当前状态。
+      if (live.hiddenConditions !== conds) return;
+      if (requestId && start.turn?.requestId && requestId !== start.turn.requestId) return;
+      if (!sameRoom(start, live)) {
+        // 刚刚发布就断线时，只接受服务器重连快照中与本次发布一致的回执。
+        if (!requestId || live.room?.lastRequestId !== requestId ||
+          !sameRoom(start, { ...live, connectionId: start.connectionId })) return;
+      }
+      const conditions = conds.map(c => ready.has(c.id) ? { ...c, met: true } : c);
+      live._set({ hiddenConditions: conditions });
+      if (!mpClient.relay('hidden_sync', { conditions })) live._set({ error: '隐藏结局已解锁，未能同步给队友。' });
+    },
+  };
 }
 // 房主：用 AI 编织 1~2 个跨玩家隐藏条件（集齐剧情道具触发）→ 全房可见当目标
 let generation = 0;
@@ -62,8 +87,7 @@ export async function genHiddenConditions(setGenError: (message: string) => void
   const chain = myTextChain();
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { setGenError('编织隐藏结局需要房主配置「正文生成」API'); return; }
   const myName = usePlayer.getState().profile.name || '主角';
-  const cards = (useMp.getState().cards || []).map((c) => c?.snapshot).filter(Boolean) as any[];
-  const roster = [myName, ...cards.map((s) => s?.name)].filter(Boolean).join('、');
+  const roster = [myName, ...partyRoster().map(s => s.name)].join('、');
   const haveItems = Array.from(partyItemNames()).slice(0, 30).join('、') || '（暂无）';
   const world = useMisc.getState().worldName;
   const sys = `你是「隐藏结局编织者」。为这局组队设计 1~2 个【跨玩家隐藏条件】——只有当队伍通过分头行动集齐特定「剧情道具」时才触发的隐藏剧情/结局，鼓励玩家分头去不同支线搜集稀有之物、再回援汇合。

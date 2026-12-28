@@ -139,18 +139,20 @@ function quantityTarget(a: InventoryItem | undefined, b: InventoryItem | undefin
   return { kind: 'item', key: b.id, version: identity(b), min: 1 };
 }
 
-export function recordTurnChanges(before: Snapshot, meta: TurnChangeMeta) {
+export function recordTurnChanges(before: Snapshot, meta: TurnChangeMeta, reviews?: import('./settlementReview').Reviews) {
   if (before.session !== session) return;
   const after = captureTurnValues();
   const changes: TurnChange[] = [];
   let omitted = 0;
-  function add(label: string, a: TurnValue | undefined, b: TurnValue | undefined, target?: ChangeTarget) {
-    if (a === b || (a == null && b == null)) return;
+  function add(label: string, a: TurnValue | undefined, b: TurnValue | undefined, target?: ChangeTarget, review?: import('./settlementReview').Review) {
+    if ((a === b || (a == null && b == null)) && (review?.proposal == null || review.proposal === b)) return;
     if (changes.length >= CHANGE_DETAIL_CAP) { omitted++; return; }
     const prev = shown(a ?? null), next = shown(b ?? null);
     const masked = sensitive.test(label) || (target && safe(target.key, 100) !== target.key);
     const row: TurnChange = { label: safe(label, 90), before: masked ? '（隐藏）' : prev, after: masked ? '（隐藏）' : next };
-    if (target && !masked && a === prev && b === next) row.target = target;
+    if (!masked && review?.proposal != null) row.proposal = typeof review.proposal === 'string' ? safe(review.proposal) : review.proposal;
+    if (!masked && review?.rule) row.rule = safe(review.rule);
+    if (target && !masked && a === prev && b === next && a !== b && !review?.rule) row.target = target;
     else row.readOnly = '涉及档案、结构变动或受保护字段';
     changes.push(row);
   }
@@ -159,18 +161,18 @@ export function recordTurnChanges(before: Snapshot, meta: TurnChangeMeta) {
     const max = key === 'hp' ? 'maxHp' : 'maxMp';
     const label = key === 'hp' ? '主角 HP' : '主角 MP（EP）';
     add(label, before.player[key], after.player[key], after.player[max] === before.player[max]
-      ? { kind: 'player', key, version: revisions[key], min: 0, max: after.player[max] } : undefined);
+      ? { kind: 'player', key, version: revisions[key], min: 0, max: after.player[max] } : undefined, reviews?.get(key));
     add(label + '上限', before.player[max], after.player[max]);
   }
   for (const key of currencies) {
-    add(key, before.currency[key], after.currency[key], { kind: 'wallet', key, version: revisions[key], min: 0 });
+    add(key, before.currency[key], after.currency[key], { kind: 'wallet', key, version: revisions[key], min: 0 }, reviews?.get(key));
   }
-  add('当地货币 · ' + (after.localCurrencyName || before.localCurrencyName || '余额'), before.localCurrency, after.localCurrency);
+  add('当地货币 · ' + (after.localCurrencyName || before.localCurrencyName || '余额'), before.localCurrency, after.localCurrency, undefined, reviews?.get('当地货币'));
   add('主角理智', before.player.san, after.player.san);
   add('主角外观', before.profile.appearance, after.profile.appearance);
-  add('世界时间', before.worldTime, after.worldTime);
+  add('世界时间', before.worldTime, after.worldTime, undefined, reviews?.get('世界时间'));
   add('天气', before.weather, after.weather);
-  add('轮回历', before.world.paradiseTime, after.world.paradiseTime);
+  add('轮回历', before.world.paradiseTime, after.world.paradiseTime, undefined, reviews?.get('轮回历'));
   add('契约者人数', before.world.contractors.count, after.world.contractors.count);
   add('契约者动向', before.world.contractors.note, after.world.contractors.note);
   add('世界事件条数', before.world.worldEvents.length, after.world.worldEvents.length);
@@ -196,7 +198,7 @@ export function recordTurnChanges(before: Snapshot, meta: TurnChangeMeta) {
   }
   compareRows(before.items, after.items, x => x.id, (a, b, id) => {
     const name = (b ?? a)!.name + ' · ' + id;
-    add(name + ' 数量', a?.quantity, b?.quantity, quantityTarget(a, b));
+    add(name + ' 数量', a?.quantity, b?.quantity, quantityTarget(a, b), reviews?.get('item:' + id));
     if (a && b) {
       add(name + ' 装备', a.equipped, b.equipped);
       if (a.equipped && b.equipped) add(name + ' 槽位', a.equipSlot, b.equipSlot);
@@ -256,14 +258,19 @@ export function recordTurnChanges(before: Snapshot, meta: TurnChangeMeta) {
     }
   }
   if (before.npcs !== after.npcs) {
-    const fields = { favor: '好感', relations: '关系', status: '状态', onScene: '在场', isDead: '死亡', hp: 'HP', mp: 'MP', trust: '信任', respect: '尊重' };
+    const fields = { favor: '好感', relations: '关系', status: '状态', onScene: '在场', isDead: '死亡', hp: 'HP', mp: 'MP', trust: '信任', respect: '尊重', corruption: '沉沦', lust: '情欲' };
     for (const id of new Set([...Object.keys(before.npcs), ...Object.keys(after.npcs)])) {
       const a = before.npcs[id], b = after.npcs[id];
       if (a === b) continue;
       const title = ((b ?? a).name || id).split('|')[0] + ' · ' + id;
       if (!a || !b) add('人物 · ' + id, a?.name, b?.name);
       else for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
-        add(title + ' ' + fields[key], a[key], b[key]);
+        const axis = b.relationshipTurn?.axis;
+        const k = key as keyof NonNullable<typeof axis>;
+        const decision = axis?.[k];
+        const fresh = decision && decision !== a.relationshipTurn?.axis[k] && decision.actual === b[key];
+        add(title + ' ' + fields[key], a[key], b[key], undefined, fresh
+          ? { proposal: decision.proposed, rule: decision.reason } : undefined);
       }
       if (a && b && a.attrs !== b.attrs) {
         for (const k of attrKeys) add(title + ' ' + attributes[k], a.attrs?.[k], b.attrs?.[k]);
@@ -289,14 +296,15 @@ export function recordTurnChanges(before: Snapshot, meta: TurnChangeMeta) {
   if (!changes.length && (!meta.status || meta.status === 'applied')) return;
   // 只允许单一对象的独立标量修改。钱包联动、道具交换、跨对象写入都不能只倒回其中一半。
   const multi = changes.length > 1 && !changes.every(row => row.target?.kind === 'player');
-  const locked = omitted || multi || before.worldName !== after.worldName ||
+  const locked = meta.source === 'panel' || omitted || multi || before.worldName !== after.worldName ||
     transaction.test([meta.source, meta.reason, meta.evidence].join(' ')) ||
     (meta.status && meta.status !== 'applied' && meta.status !== 'corrected');
   if (locked) for (const row of changes) {
     delete row.target;
     row.readOnly = '关联变更、交易或未完成的操作';
   }
-  save(meta, changes, omitted);
+  const noChange = !omitted && changes.length && changes.every(row => row.before === row.after);
+  save(noChange && !meta.status ? { ...meta, status: 'skipped' } : meta, changes, omitted);
 }
 
 function current(target: ChangeTarget): TurnValue {

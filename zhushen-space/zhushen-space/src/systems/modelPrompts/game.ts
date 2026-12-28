@@ -3,7 +3,6 @@ import {
   ARENA_LADDER_RULE, ARENA_OPPONENT_RULE, CHAOS_RECORD_PROMPT, CHAOS_WORLD_GEN_PROMPT,
   CHEST_OPEN_RULE, CRAFT_RULE, EQUIP_SET_RULE, EQUIP_ASCEND_RULE, EQUIP_CRAFT_RULE,
 } from '../../promptRules';
-import { WORLD_GEN_PROMPT } from '../../worldGenPrompt';
 
 // Gemini 在上下文末尾重申本次任务。DeepSeek 在稳定前缀中明确边界和接收端字段。
 export const gamePrompts = {
@@ -300,7 +299,6 @@ function gameRule(task: string): string | undefined {
   switch (task) {
     case 'arenaLadder': return ARENA_LADDER_RULE;
     case 'arenaOpponent': return ARENA_OPPONENT_RULE;
-    case 'worldSelection': return WORLD_GEN_PROMPT;
     case 'worldCodex': return CODEX_GLOBAL_RULE;
     case 'chaosRecord': return CHAOS_RECORD_PROMPT;
     case 'chaosWorld': return CHAOS_WORLD_GEN_PROMPT;
@@ -323,11 +321,6 @@ function compactGameRule(task: string, rule: string): string {
     case 'worldCodex':
       return rule.replace('【强制搜索】', '【资料核实】')
         .replace('生成前必须调用 Google 搜索工具（types.GoogleSearch() / Google_Search）', '有搜索工具时使用工具，无工具则注明未联网核实。依据可用资料');
-    case 'worldSelection':
-      return rule.replace(/【生成前思考[^\n]+\n正式输出前[^\n]+/, '【世界卡一致性要求】')
-        .replace(/【输出格式】先输出一对 <thinking>[^\n]*?紧接着输出/, '【输出格式】直接输出')
-        .replace('除该思考块外，JSON', 'JSON')
-        .replace('先按切入点铁则用 googlesearch 核对', '先用世界书和可用资料核对');
     case 'chaosRecord':
     case 'chaosWorld':
       return rule.replace(/【生成前思考[^\n]+\n/, '')

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { useItems, type InventoryItem } from '../../store/itemStore';
-import { useLocks, lkItemField } from '../../store/lockStore';
+import { useLocks, lkItemField, lkNpcField } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
 import { useNpc } from '../../store/npcStore';
 import { useLedger } from '../ledger/ledgerStore';
@@ -60,6 +60,39 @@ afterEach(() => {
   useMisc.setState(useMisc.getInitialState(), true);
   useNpc.setState(useNpc.getInitialState(), true);
   localStorage.clear();
+});
+
+it('E6 交易事件兼容同笔旧钱货和额外服务费，拒绝尚未成交的实物', () => {
+  const fee = event({ 类型: '服务支出', 货币: '乐园币', 金额: 5, 用途: '登记费' });
+  const no = '你询问蚀刻短刀的价格，并没有卖出。';
+  expect(prepare(no, [event(sale)]).plan.pending).toBeTruthy();
+  expect(prepare(no, [sold, coin(100)]).plan.pending).toBeTruthy();
+  settle(merchant + '你另付5乐园币登记费。', [event(sale), sold, coin(100), fee]);
+  expect(bag().currency.乐园币).toBe(145);
+  expect(count(blade.id)).toBeUndefined();
+});
+
+it('E7 转移拒绝同名与锁定，接收中断撤回双方', () => {
+  for (const id of ['C1','C2']) useNpc.getState().upsertNpc(id, { name: '林川', onScene: true, mvuUid: 'char_00' + id.slice(1) });
+  expect(Object.keys(useNpc.getState().npcs)).toHaveLength(2);
+  const story = '你将两瓶止血药交给林川。';
+  const give = (对方: string) => event({ 类型: '转移', 对方, 交出: [ref(pill.id, 2)] });
+  const ambiguous = prepare(story, [give('林川')]);
+  expect(ambiguous.plan.pending).toBeTruthy();
+  useLocks.getState().lock(lkNpcField('C1', 'items'));
+  expect(prepare(story, [give('C1')]).plan.pending).toBeTruthy();
+  useLocks.getState().clearLocks();
+  const plan = prepare(story, [give('C1')]);
+  expect(plan.plan.pending).toBeUndefined();
+  let thrown = false;
+  const stop = useNpc.subscribe(s => {
+    if (!thrown && s.npcs.C1.items.length) { thrown = true; throw Error('模拟接收失败'); }
+  });
+  try { expect(() => new TurnSettlement(7).apply(story, 'narrative', { mvu: plan })).toThrow(); }
+  finally { stop(); }
+  expect(thrown).toBe(true);
+  expect(count(pill.id)).toBe(5);
+  expect(Object.values(useNpc.getState().npcs).map(n => n.items.length)).toEqual([0, 0]);
 });
 
 it('支付入城费并喝下药剂，服务费不应被识别为需要商品交付的购买', () => {
@@ -122,6 +155,36 @@ it('交换按新增装备下标领取，既不重复创建也不发钱', () => {
     event({ 类型: '交换', 交出: [ref(blade.id)], 收到: [ref('/新增装备/0')] })]);
   expect(bag().items.filter(i => i.name === '星弓')).toHaveLength(1);
   expect(count(blade.id)).toBeUndefined();
+  expect(bag().currency.乐园币).toBe(50);
+});
+
+it('宽松模式整件交给在场人物时保留原物资料，忽略空库存备注，不能顺手改效果或出售', () => {
+  useNpc.getState().upsertNpc('C1', { name: '林川', onScene: true });
+  const give = event({ 类型: '转移', 对方: 'C1', 交出: [ref(pill.id, 5)] });
+  const note = { op: 'replace', path: '/物品/I_B1_01/备注', value: '已交给林川保管，撤离时取回' };
+  const empty = { op: 'replace', path: '/物品/I_B1_01/数量', value: 0 };
+  const attempt = (ops: object[]) => {
+    const code = '<UpdateVariable><Analysis>Transfer</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
+    return prepareMvuSettlement('你把五瓶止血药都交给林川。' + code, {}, '把五瓶止血药交给林川', [], { relaxed: true });
+  };
+  for (const invalid of [[empty, { ...note, path: '/物品/I_B1_01/效果' }, give],
+    [note, event({ 类型: '转移', 对方: 'C1', 交出: [ref(pill.id, 2)] })],
+    [empty, note, event({ ...sale, 交出: [ref(pill.id, 5)] })]]) {
+    const mvu = attempt(invalid);
+    expect(mvu.plan.pending || mvu.issues?.length, JSON.stringify(invalid)).toBeTruthy();
+    if (mvu.apply) runStateTransaction('不完整交接', () => new TurnSettlement(7).apply('尚未交接。', 'narrative', { mvu }));
+    expect(count(pill.id)).toBe(5);
+    expect(useNpc.getState().npcs.C1.items).toHaveLength(0);
+    expect(bag().currency.乐园币).toBe(50);
+  }
+  const mvu = attempt([empty, note, give]);
+  expect(mvu.plan.pending).toBeUndefined();
+  runStateTransaction('临时交接', () => new TurnSettlement(7).apply('你把五瓶止血药都交给林川。', 'narrative', { mvu }));
+  expect(count(pill.id)).toBeUndefined();
+  const pack = useNpc.getState().npcs.C1.items;
+  expect(pack).toHaveLength(1);
+  expect(pack[0]).toMatchObject({ name: '止血药', effect: '止血', quantity: 5 });
+  expect(pack[0].notes).not.toBe(note.value);
   expect(bag().currency.乐园币).toBe(50);
 });
 

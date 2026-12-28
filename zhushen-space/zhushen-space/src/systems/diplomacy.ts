@@ -146,10 +146,6 @@ export function canTransition(from: number, to: number, ctx: TransitionCtx = {})
 
 export type Intervention = 'mediate' | 'incite' | 'proxy';
 
-export const INTERVENTION_LABEL: Record<Intervention, string> = {
-  mediate: '调解', incite: '挑拨', proxy: '代行',
-};
-
 export interface InterventionResult { ok: boolean; next: number; reason: string }
 
 /**

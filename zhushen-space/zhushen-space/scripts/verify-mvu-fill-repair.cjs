@@ -63,7 +63,7 @@ async function scenario(browser, mode) {
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-player-evo', 'drpg-items', 'drpg-npc', 'drpg-characters'],
     models: ['text'], progress,
-    settings: { mvuSeparate: split, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
+    settings: { mvuContext: { tieredNpcs: false }, mvuSeparate: split, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
     respond({ prompt }) {
       if (step === 'opening') {
         const update = prompt.includes('【MVU 独立更新');

@@ -1,0 +1,130 @@
+dialog.adv-dialog {
+  width: 100%; height: 100dvh; max-width: 100%; max-height: 100dvh;
+  margin: 0; border: none; overflow: hidden;
+}
+.adv-dialog[open] { display: grid; place-items: center }
+.adv-dialog::backdrop { background: transparent }
+.adv-sheet {
+  width: min(100%, 740px); max-height: min(100%, 860px); font-size: 14px;
+  --adv-accent: rgb(var(--c-god)); --adv-wash: rgb(var(--c-god) / .07);
+  --adv-gutter: clamp(14px, 3.5vw, 26px);
+}
+.adv-sheet button { transition: color .16s, background-color .16s, border-color .16s }
+.adv-sheet button:disabled { opacity: .45; cursor: not-allowed }
+.adv-tool, .adv-author, .adv-reference, .adv-caption, .adv-prompts button, .adv-confirm, .adv-error,
+.adv-input, .adv-proposal header, .adv-proposal footer { display: flex; align-items: center; gap: 8px }
+.adv-tool, .adv-confirm button, .adv-proposal button, .adv-stop {
+  min-height: 35px; padding: 0 12px; color: var(--pc-muted); font-size: 13px;
+  border: 1px solid var(--pc-line); border-radius: 8px; background: rgb(var(--c-panel) / .7);
+}
+.adv-tool[aria-label] { padding: 0 9px }
+.adv-tool[aria-expanded=true], .adv-sheet :is(.adv-tool,.adv-prompts button,.adv-stop,.adv-proposal button:not(.adv-primary)):not(:disabled):hover {
+  background: var(--adv-wash); color: var(--adv-accent); border-color: rgb(var(--c-god) / .5);
+}
+.adv-reference {
+  width: 100%; flex-shrink: 0; padding: 11px var(--adv-gutter); font-size: 12px;
+  color: var(--pc-muted); border-bottom: 1px solid var(--pc-line); text-align: left;
+}
+.adv-reference b { font-weight: 550; color: rgb(var(--c-ink)) }
+.adv-reference span { margin-left: auto }
+.adv-reference[aria-expanded=true] svg:last-child { transform: rotate(180deg) }
+.adv-reference[aria-expanded=true], .adv-reference:hover { color: var(--adv-accent); background: var(--adv-wash) }
+.adv-options {
+  background: rgb(var(--c-panel)); border-bottom: 1px solid var(--pc-line);
+  padding: 14px var(--adv-gutter); flex-shrink: 0; max-height: 38%; overflow: auto;
+  font-size: 13px; overflow-wrap: anywhere;
+}
+.adv-options .adv-text { margin-top: 10px; border-top: 1px solid var(--pc-line); padding-top: 10px; font-size: 13px }
+.adv-options .adv-hint { margin-block: 6px }
+.adv-confirm, .adv-proposal footer { flex-wrap: wrap; justify-content: flex-end; font-size: 13px }
+.adv-confirm p, .adv-proposal footer p { min-width: 12em; flex: 1; line-height: 1.6 }
+.adv-feed {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 20px;
+  padding: 22px var(--adv-gutter); scrollbar-gutter: stable both-edges;
+}
+.adv-feed > * { flex-shrink: 0 }
+.adv-hint, .adv-caption, .adv-archive, .adv-proposal dt { color: var(--pc-muted); font-size: 12px; line-height: 1.65 }
+.adv-archive summary { width: fit-content; margin: auto; cursor: pointer }
+.adv-archive[open] { padding-bottom: 12px; border-bottom: 1px solid var(--pc-line) }
+.adv-archive .adv-text { padding-top: 12px; font-size: 13px }
+.adv-welcome { width: min(100%, 510px); margin: auto; text-align: center; padding-block: 12px }
+.adv-emblem {
+  display: grid; place-items: center; width: 82px; height: 82px; margin: 0 auto 16px;
+  color: var(--adv-accent); border-radius: 50%; border: 1px solid rgb(var(--c-god) / .25);
+  background: radial-gradient(circle at center, var(--adv-wash) 47%, transparent 49%),
+    repeating-conic-gradient(from -1deg, rgb(var(--c-god) / .35) 0deg 1deg, transparent 1deg 10deg);
+  box-shadow: 0 0 60px rgb(var(--c-god) / .12);
+}
+.adv-emblem svg { border-radius: 50%; padding: 9px; width: 65px; height: 65px; background: rgb(var(--c-panel)) }
+.adv-welcome h3 { font: 650 22px/1.6 var(--pc-title); letter-spacing: .035em }
+.adv-welcome p { margin: 6px auto 22px; line-height: 1.85; color: var(--pc-muted); font-size: 13px }
+.adv-prompts { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px }
+.adv-prompts button {
+  min-height: 49px; padding: 0 14px; border: 1px solid var(--pc-keyline);
+  background: var(--pc-card); border-radius: var(--pc-radius); font-size: 14px;
+}
+.adv-prompts svg, .adv-author, .adv-caption button, .adv-error button { color: var(--adv-accent) }
+.adv-prompts span { margin-left: auto; color: var(--pc-muted); font-size: 13px }
+.adv-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.85; font-size: 15px }
+.adv-question {
+  max-width: 85%; margin-left: auto; padding: 10px 16px;
+  background: var(--adv-wash); border: 1px solid var(--pc-keyline); border-radius: 15px 15px 3px;
+}
+.adv-author { font-weight: 600; font-size: 13px; margin-bottom: 6px }
+.adv-author span:last-child:not(.pc-icon) { margin-left: 3px; font-size: 12px; color: var(--pc-muted); font-weight: 400 }
+.adv-proposal {
+  border-radius: var(--pc-radius); overflow-wrap: anywhere; margin-top: 14px;
+  border: 1px solid rgb(var(--c-god) / .32); background: var(--pc-card); overflow: hidden;
+}
+.adv-proposal header {
+  padding: 11px 16px; font-size: 14px; background: var(--adv-wash);
+  color: var(--adv-accent); border-bottom: 1px solid var(--pc-keyline);
+}
+.adv-proposal header span { margin-left: auto; flex-shrink: 0; font-size: 12px }
+.adv-proposal[data-applied=true] { border-color: var(--pc-line) }
+.adv-proposal[data-applied=true] header { color: var(--pc-good) }
+.adv-proposal dl { display: grid; gap: 6px; padding: 14px 16px; line-height: 1.65 }
+.adv-proposal dl > div { display: grid; grid-template-columns: 64px minmax(0,1fr); gap: 6px }
+.adv-proposal dt { padding-top: 2px }
+.adv-proposal footer { padding: 10px 14px; border-top: 1px solid var(--pc-line) }
+.adv-proposal > p { padding: 0 14px 12px }
+.adv-compose { flex-shrink: 0; padding: 14px var(--adv-gutter) 11px; border-top: 1px solid var(--pc-line); background: rgb(var(--c-panel)) }
+.adv-compose > p { padding-bottom: 8px }
+.adv-input { gap: 12px; align-items: stretch }
+.adv-input textarea { flex: 1; padding: 10px 12px; resize: none }
+.adv-sheet .adv-input textarea { font-size: 15px }
+.adv-sheet .adv-primary, .adv-stop {
+  display: inline-flex; justify-content: center; align-items: center; gap: 6px; border: 0;
+  background: var(--adv-accent); border-radius: 8px; color: rgb(var(--c-void)); font-weight: 650;
+}
+.adv-input button { min-width: 88px; font-size: 14px }
+.adv-sheet .adv-stop { background: var(--adv-wash); border: 1px solid var(--pc-keyline); color: var(--adv-accent) }
+.adv-primary:not(:disabled):hover { filter: brightness(1.1) }
+.adv-caption { margin-top: 8px; gap: 10px }
+.adv-keys { margin-left: auto }
+.adv-warning, .adv-error, .adv-confirm .adv-warning { color: var(--pc-alert); font-size: 13px }
+.adv-error { margin-bottom: 8px; overflow-wrap: anywhere; max-height: 15dvh; overflow: auto }
+.adv-error button { margin-left: auto; flex-shrink: 0; padding: 4px }
+@media (max-width: 640px) {
+  .adv-sheet { --adv-gutter: 14px }
+  .adv-keys { display: none }
+  .adv-tool { min-height: 38px; padding: 0 9px; gap: 5px }
+  .adv-reference { gap: 5px; flex-wrap: wrap }
+  .adv-feed { padding: 16px 14px; gap: 16px; scrollbar-gutter: auto }
+  .adv-welcome h3 { font-size: 20px }
+  .adv-prompts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px }
+  .adv-prompts button { min-height: 45px; padding-inline: 10px; font-size: 13px }
+  .adv-proposal footer button { min-height: 40px }
+  .adv-input { gap: 8px }
+  .adv-sheet .adv-input textarea { font-size: 16px }
+  .adv-input button { min-width: 64px; gap: 4px; padding: 0 6px }
+  .adv-caption { flex-wrap: wrap; gap: 5px 9px }
+  .adv-caption button { min-height: 26px }
+}
+@media (max-height: 490px) {
+  .adv-sheet .adv-emblem, .adv-sheet .adv-welcome p { display: none }
+  .adv-sheet .adv-feed.overflow-y-auto { min-height: 90px; flex-shrink: 1 }
+  .adv-welcome h3 { margin-bottom: 12px }
+  .adv-compose { padding-block: 6px }
+  .adv-caption { margin-top: 4px }
+}

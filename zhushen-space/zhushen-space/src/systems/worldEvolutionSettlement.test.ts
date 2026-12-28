@@ -2,7 +2,6 @@ import { createWorldEvolution } from './worldEvolution';
 import { prepareStoryTurn } from './storyMemory/actions';
 import { emptyStory } from './storyMemory/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useArc } from '../store/arcStore';
 import { useCalendar } from '../store/calendarStore';
 import { useCanonRoute } from '../store/canonRouteStore';
 import { useMisc } from '../store/miscStore';
@@ -10,20 +9,19 @@ import { usePlayer } from '../store/playerStore';
 import { useTurnChanges } from '../store/turnChangesStore';
 import * as settings from '../store/settingsStore';
 import * as api from './apiChat';
-import * as arcContext from './storyArcContext';
 import { useLedger } from './ledger/ledgerStore';
 import { runStateTransaction } from './stateTransaction';
 import { StateTransactionError } from './stateTransactionCore';
 import { settleWorldEvolution } from './worldEvolutionSettlement';
 
-const snapshots = [settings.useSettings, useArc, useCalendar, useCanonRoute, useMisc, usePlayer, useLedger, useTurnChanges].map(store => {
+const snapshots = [settings.useSettings, useCalendar, useCanonRoute, useMisc, usePlayer, useLedger, useTurnChanges].map(store => {
   const snapshot = store.getState();
   return () => store.setState(snapshot as never, true);
 });
 const worldReply = [
   '<upstore>', 'timeLocation.weather = "雪"', 'almanac([{"name":"冰灯节","month":1,"day":2}])',
   'addSmallSummary("路标")', 'addLargeSummary("雪原")', 'set({"0":"T_1","1":"不得创建"})',
-  'canonDivergence(50)', '</upstore>', 'arcRedline = 已触碰',
+  'canonDivergence(50)', '</upstore>',
 ].join('\n');
 function context() {
   return {
@@ -35,10 +33,6 @@ function context() {
 beforeEach(() => {
   useMisc.setState({ worldName: '雪原', turnCount: 7, worldRevision: 4, weather: '晴', worldTier: '' });
   useCanonRoute.setState({ enabled: true });
-  useArc.getState().startArc(
-    { title: '雪原', throughline: '探访北境', landmarks: '', difficulty: '常规', redlines: '', blind: false },
-    [{ idx: 1, goal: '路标' }, { idx: 2, goal: '归途' }],
-  );
 });
 afterEach(() => { vi.restoreAllMocks(); snapshots.forEach(reset => reset()); });
 
@@ -67,32 +61,6 @@ describe('杂项演化的同步结算', () => {
     expect(useMisc.getState().storyMemory.small[0]).toMatchObject({id:'S0001',title:'风雪',rowIds:[9]});
   });
 
-  it('弧线下一拍只在提交后生成，旧回合返回的指令不得覆盖当前拍', async () => {
-    const request = context();
-    let valid = true;
-    request.guard.current = () => valid;
-    const config = { ...settings.useSettings.getState().api, apiKey: 'mock', baseUrl: 'mock' };
-    vi.spyOn(settings, 'resolveApiChain').mockReturnValue([config]);
-    const tail = vi.spyOn(arcContext, 'buildArcNarrativeTail').mockResolvedValue('雪原');
-    let finish!: () => void;
-    const chat = vi.spyOn(api, 'apiChatFallback').mockImplementation(async () => {
-      await new Promise<void>(resolve => { finish = resolve; });
-      return { content: '上一轮的过期指令', api: config };
-    });
-    const commit = () => settleWorldEvolution(request, 'arcBeat.1 = done｜已发现路标');
-    expect(() => runStateTransaction('外层', () => { commit(); throw new Error('撤销'); })).toThrow(StateTransactionError);
-    expect(tail).not.toHaveBeenCalled();
-    expect(chat).not.toHaveBeenCalled();
-    runStateTransaction('外层', () => { commit(); expect(tail).not.toHaveBeenCalled(); });
-    await Promise.resolve();
-    expect(chat).toHaveBeenCalledTimes(1);
-    valid = false;
-    finish();
-    await chat.mock.results[0].value;
-    await Promise.resolve();
-    expect(useArc.getState().beats[1].instruction || '').toBe('');
-  });
-
   it('更新世界时忽略任务指令，忽略旧总结指令且不重复推进', () => {
     const request = context();
     runStateTransaction('外层', () => {
@@ -100,20 +68,18 @@ describe('杂项演化的同步结算', () => {
     });
     const M = useMisc.getState();
     expect(M).toMatchObject({ worldRevision: 5, weather: '雪', tasks: [], worldTier: '二阶', storyMemory: {small:[],large:[]} });
-    expect(useArc.getState().active).toBe(false);
     expect(useCalendar.getState().items[0]?.name).toBe('冰灯节');
     expect(useLedger.getState().eventsOfTurn(7)[0]).toMatchObject({ source: 'misc-phase' });
     expect(settleWorldEvolution(request, worldReply)).toBeUndefined();
     expect(useMisc.getState().worldRevision).toBe(5);
   });
 
-  it('下游记账失败回滚天气、历法、原著进度、世界版本和故事弧线，不触发 React 消息更新', () => {
+  it('下游记账失败回滚天气、历法、原著进度和世界版本，不触发 React 消息更新', () => {
     const request = context();
-    const misc = useMisc.getState(), arc = useArc.getState(), calendar = useCalendar.getState(), canon = useCanonRoute.getState();
+    const misc = useMisc.getState(), calendar = useCalendar.getState(), canon = useCanonRoute.getState();
     useLedger.setState({ append: () => { throw new Error('写入失败'); } });
     expect(() => settleWorldEvolution(request, worldReply)).toThrow(StateTransactionError);
     expect(useMisc.getState()).toBe(misc);
-    expect(useArc.getState()).toBe(arc);
     expect(useCalendar.getState()).toBe(calendar);
     expect(useCanonRoute.getState()).toBe(canon);
   });

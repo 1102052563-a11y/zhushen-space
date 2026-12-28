@@ -14,7 +14,7 @@ const sizes = {
 const block = ops => '<UpdateVariable><Analysis>Offline fixture.</Analysis><JSONPatch>' +
   JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
 const arrival = '医师叶青走进大厅，摊开登记册，向你点了点头。' +
-  block([{ op: 'insert', path: '/NPC/叶青', value: { 身份: '医师' } }]);
+  block([{ op: 'insert', path: '/NPC/叶青', value: { 姓名: '叶青', 身份: '医师' } }]);
 const follow = '叶青留在桌旁，耐心地等你看完登记册。' + block([]);
 
 async function scenario(browser, mode) {
@@ -33,12 +33,37 @@ async function scenario(browser, mode) {
     }),
   });
   const { page, composer } = game;
-  const panel = page.locator('.mvc-panel');
+  const panel = page.getByRole('group', { name: 'MVU 上下文管理', exact: true });
   const input = label => panel.getByLabel(label, { exact: true });
   const button = name => panel.getByRole('button', { name, exact: typeof name === 'string' });
   const check = label => panel.getByRole('switch', { name: label, exact: true });
+  const modes = panel.getByRole('group', { name: '压缩模式' });
+  const modeButton = name => modes.getByRole('button', { name: new RegExp('^' + name) });
+  const opening = input('开局完整发送变量');
+  const dynamic = check('按需发送更新规则');
+  const scene = check('按场景调整规则详略');
   const last = panel.getByRole('region', { name: '最近一次请求用量' });
   const preview = panel.getByRole('region', { name: '预览用量' });
+  const trigger = panel.locator('.mvc-preview > summary');
+  const code = panel.locator('pre[aria-label="MVU 变量和规则"]');
+  async function generatePreview() {
+    await panel.locator('.mvc-preview-form').getByRole('button', { name: '生成预览', exact: true }).click();
+    await preview.waitFor();
+    const prompt = await code.textContent();
+    const table = prompt.match(/<status_current_variable>\n([\s\S]*?)\n<\/status_current_variable>/)?.[1];
+    assert.ok(table && table.includes('叶青') && table.includes('秋林'), '预览包含主角和在场人物');
+    return { prompt, table, usage: await preview.innerText() };
+  }
+  async function assertDefaults() {
+    assert.equal(await opening.inputValue(), '5');
+    assert.equal(await input('自定义软上限').inputValue(), '0');
+    assert.equal(await modeButton('均衡').getAttribute('aria-pressed'), 'true');
+    assert.match(await panel.innerText(), /从第 6 回合起压缩变量/);
+    for (const label of ['智能压缩', '按需发送更新规则', '按场景调整规则详略', '精简 MVU 更新协议',
+      '精简主角档案与物品字段', 'NPC 分级建档', '非战斗精简 NPC 装备与技能', '精简 NPC 空字段与重复内容']) {
+      assert.equal(await check(label).getAttribute('aria-checked'), 'true', label);
+    }
+  }
   async function openPanel() {
     await page.keyboard.press('Control+k');
     const search = page.getByPlaceholder(/^跳转到面板/);
@@ -77,45 +102,55 @@ async function scenario(browser, mode) {
     await openPanel();
     if (uiTheme.startsWith('paradise-'))
       assert.equal(await page.locator('html').getAttribute('data-paradise'), uiTheme.slice(9));
-    assert.equal(await input('开局完整发送').inputValue(), '100');
-    assert.equal(await button(/^均衡/).getAttribute('aria-pressed'), 'true');
+    await assertDefaults();
     assert.match(await last.innerText(), /第 2 回合.*完整/);
     await last.locator('summary').click();
     assert.ok(await last.locator('dl > div').count() >= 1);
     await shot('settings');
     await shot('usage', last);
     const latest = await last.innerText();
-    await button(/^经济/).click();
-    await input('开局完整发送').fill('0');
+    await modeButton('经济').click();
+    await opening.fill('0');
     await input('自定义软上限').fill('3000');
     const limits = panel.locator('.mvc-advanced summary');
     await limits.click();
+    assert.equal(await input('NPC 详情').inputValue(), '3');
     for (const [label, n] of [['NPC 详情', 1], ['NPC 索引', 5], ['NPC 休眠间隔', 12],
-      ['物品与装备详情', 9], ['技能详情', 8], ['主角近期经历', 3], ['支线任务', 2]]) {
+      ['物品与装备详情', 9], ['技能详情', 8], ['重要经历与近期记忆', 3], ['支线任务', 2]]) {
       await input(label).fill(String(n));
     }
     await check('按行动唤醒 NPC').click();
-    await check('按需发送更新规则').click();
     await shot('limits', limits);
     await limits.click();
-    const trigger = panel.locator('.mvc-preview > summary');
     await trigger.click();
+    await input('预览行动').fill('原地休息。');
+    const quiet = await generatePreview();
+    assert.match(quiet.usage, /日常回合，已缩短部分规则说明/);
+    assert.match(quiet.usage, /软上限 3,000/);
+    await scene.click();
+    assert.equal(await scene.getAttribute('aria-checked'), 'false');
+    assert.equal(await code.count(), 0, '切换场景规则后不能保留过期预览');
+    const prior = await generatePreview();
+    assert.doesNotMatch(prior.usage, /日常回合，已缩短部分规则说明/);
+    assert.match(prior.usage, /软上限 3,000/);
+    assert.equal(quiet.table, prior.table, '开关仅改变说明，不改变变量和详情名额');
+    assert.ok(quiet.prompt.length < prior.prompt.length, '日常场景应实际缩短说明');
+    await dynamic.click();
+    assert.equal(await scene.count(), 0, '关闭按需规则后隐藏场景子项');
     await input('预览行动').fill('请叶青查看我的随身物品。');
-    await button('生成预览').click();
-    await preview.waitFor();
-    assert.match(await preview.innerText(), /智能压缩/);
-    assert.match(await preview.innerText(), /3,000/);
-    const code = panel.locator('pre[aria-label="MVU 变量和规则"]');
-    const prompt = await code.textContent();
-    assert.ok(prompt.includes('叶青') && prompt.includes('秋林'));
+    const inspected = await generatePreview();
+    assert.match(inspected.usage, /第 3 回合.*智能压缩/);
+    assert.match(inspected.usage, /软上限 3,000/);
     assert.equal(await last.innerText(), latest, '本地预览不得覆盖实际发送记录');
     await preview.locator('summary').click();
     await shot('preview', trigger);
-    const after = await game.until(s => s.live.config?.maxChars === 3000 && s.live.config?.dynamicRules === false);
+    const after = await game.until(s => s.live.config?.maxChars === 3000 &&
+      s.live.config.dynamicRules === false && s.live.config.sceneRules === false);
     const { config, ...live } = after.live;
     assert.deepEqual(config, { enabled: true, fullTurns: 0, mode: 'economy', maxChars: 3000,
       npcDetail: 1, npcIndex: 5, sleepTurns: 12, itemDetail: 9, skillDetail: 8, recentDeeds: 3,
-      sideQuests: 2, autoWake: false, dynamicRules: false });
+      sideQuests: 2, autoWake: false, dynamicRules: false, sceneRules: false,
+      tieredNpcs: true, compactNpcLoadout: true, compactNpcFields: true, compactHeroFields: true, compactProtocol: true });
     assert.deepEqual({ ...live, config: before.live.config }, before.live);
     assert.deepEqual(after.chat, before.chat);
     assert.equal(requests, 2);
@@ -127,25 +162,35 @@ async function scenario(browser, mode) {
     await composer.waitFor();
     await openPanel();
     assert.equal(await input('自定义软上限').inputValue(), '3000');
-    assert.equal(await input('开局完整发送').inputValue(), '0');
-    assert.equal(await button(/^经济/).getAttribute('aria-pressed'), 'true');
+    assert.equal(await opening.inputValue(), '0');
+    assert.equal(await modeButton('经济').getAttribute('aria-pressed'), 'true');
     assert.deepEqual((await game.current()).live.config, config);
     assert.equal(await last.count(), 0, '统计不随档案写入');
+    assert.equal(await scene.count(), 0);
+    await dynamic.click();
+    assert.equal(await scene.getAttribute('aria-checked'), 'false', '刷新后保留已关闭的场景子项');
+    await scene.click();
+    assert.equal(await scene.getAttribute('aria-checked'), 'true');
+    await dynamic.click();
+    assert.equal(await scene.count(), 0);
+    await dynamic.click();
+    assert.equal(await scene.getAttribute('aria-checked'), 'true', '重新打开按需规则后保留场景偏好');
     await trigger.click();
     assert.equal(await input('预览行动').inputValue(), '');
-    await button(/^完整/).click();
-    await button('生成预览').click();
-    await preview.waitFor();
-    assert.match(await preview.innerText(), /完整/);
-    assert.match(await preview.innerText(), /不限/);
-    await button(/^精细/).click();
+    await modeButton('完整').click();
+    const full = await generatePreview();
+    assert.match(full.usage, /第 3 回合.*完整/);
+    assert.match(full.usage, /不限/);
+    await modeButton('精细').click();
     assert.equal(await code.count(), 0, '配置变动后不显示过期预览');
     await check('智能压缩').click();
-    assert.equal(await input('开局完整发送').count(), 0);
+    assert.equal(await opening.count(), 0);
+    await scene.click();
+    assert.equal(await scene.getAttribute('aria-checked'), 'false', '关闭预算仍可调整场景规则');
     await button('恢复默认值').click();
-    assert.equal(await input('开局完整发送').inputValue(), '100');
-    assert.equal(await input('自定义软上限').inputValue(), '0');
-    assert.equal(await button(/^均衡/).getAttribute('aria-pressed'), 'true');
+    await assertDefaults();
+    await limits.click();
+    assert.equal(await input('NPC 详情').inputValue(), '3');
     assert.deepEqual(game.errors, []);
     assert.equal(requests, 2);
     console.log('PASS', mode, width, '2 local turns, settings, usage, preview, reload, no extra requests', output);

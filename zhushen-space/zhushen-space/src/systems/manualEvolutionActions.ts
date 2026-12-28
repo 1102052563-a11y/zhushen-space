@@ -18,6 +18,7 @@ interface ManualContext {
   narrative(): string;
   blocked(key: ManualPhase): boolean;
   online(): boolean;
+  saveChanges?(): Promise<void>;
   setFailure(update: (prior: Record<string, boolean>) => Record<string, boolean>): void;
   setItemLog(text: SetStateAction<string>): void;
   error(text: string): void;
@@ -59,6 +60,12 @@ export function createManualEvolution(ctx: ManualContext) {
     ctx.error(error instanceof Error ? error.message : '手动更新失败，请检查变更记录。');
   }
 
+  // 手动重算发生在回合自动存档之后。只在实际提交后保存一次，沿用现有存档锁和开关。
+  async function persistResult(applied: unknown, current: () => boolean) {
+    if (applied === true && current() && !ctx.online() && !turns.busy && !turns.isSettling() &&
+      !turns.snapshot().unfinished) await ctx.saveChanges?.();
+  }
+
   async function single(key: ManualPhase, history: boolean) {
     const guard = claim(key);
     if (!guard) return;
@@ -79,7 +86,8 @@ export function createManualEvolution(ctx: ManualContext) {
     await jobs.single(key, async owns => {
       failed(key, false);
       try {
-        await runManualPhase(runners, key, text);
+        const applied = await runManualPhase(runners, key, text);
+        await persistResult(applied, () => owns() && guard.current());
       } catch (error) {
         if (!owns() || !guard.current()) return;
         reportError(key, error);
@@ -101,7 +109,8 @@ export function createManualEvolution(ctx: ManualContext) {
     if (!guard) return;
     failed(key, false);
     try {
-      await jobs.run(ctx.rows(), { key, range, extra, runners, current: guard.current });
+      const applied = await jobs.run(ctx.rows(), { key, range, extra, runners, current: guard.current });
+      await persistResult(applied, guard.current);
     } catch (error) {
       if (guard.current()) reportError(key, error);
     }

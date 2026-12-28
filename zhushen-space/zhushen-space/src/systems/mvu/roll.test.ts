@@ -9,9 +9,11 @@ import { createProgressActions } from '../progressActions';
 import { TurnManager } from '../turnManager';
 import type { ChatMessage } from '../chatMessage';
 import type { TurnConfirmation } from '../turnTarget';
+import { extractDndChoices } from '../dndChoices';
 import { readRecalculation } from '../turnReplay';
 import { getResumeFlag, PENDING_REVAR_KEY } from '../resumeFlag';
 import { buildMvuSnapshot } from './snapshot';
+import { captureContext } from './context';
 
 const defaults = useSettings.getState();
 const ep = { ...defaults.api, apiKey: 'mock-secret', baseUrl: 'variable', modelId: 'mock' };
@@ -31,7 +33,7 @@ function setup(opening?: 'same' | 'edited', selected?: string) {
   useVariableMode.getState().setMode('mvu');
   const state = createNarrativeState();
   const turns = new TurnManager();
-  const row: ChatMessage = { id: 6, role: 'assistant', content: '抵达山顶。', choices: ['向北'], mvu: { code: previous } };
+  const row: ChatMessage = { id: 6, role: 'assistant', content: '抵达山顶。', mvu: { code: previous } };
   if (selected) row.mvu = { code: selected, separate: true, issues: [
     { code: 'MVU-210', module: '生命与能量', reason: '生命值越界', level: '跳过', indices: [1] },
   ] };
@@ -57,22 +59,36 @@ function setup(opening?: 'same' | 'edited', selected?: string) {
   }
   const show = vi.fn<(action: TurnConfirmation | null) => void>();
   const error = vi.fn();
+  const protect = vi.spyOn(save, 'saveSlot').mockImplementation(async id => id!);
   const restore = vi.spyOn(save, 'loadSlot').mockImplementation(async (_, activate) => { activate?.(); return true; });
   const send = vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ content: code, api: ep });
   const actions = createProgressActions({
     state, turns, messagesRef: { current: rows }, ready: () => true, paged: () => false, ensureFull: async () => true,
     stopAutoAdvance: vi.fn(), setGenError: error, showConfirmation: show,
-    saves: { beforeChange: async () => true, beforeManual: async () => true, beforeUndo: async () => true,
+    saves: { refreshCurrent: vi.fn(async () => true), beforeChange: async () => true, beforeManual: async () => true, beforeUndo: async () => true,
       turnPoint: { current: point }, manualPoint: { current: point } },
   });
   actions.reRollMvu(6, selected ? 0 : undefined);
   expect(send).not.toHaveBeenCalled();
   const confirm = show.mock.calls[0][0]!;
-  return { state, turns, row, send, restore, error, confirm, restoreOpening };
+  return { state, turns, row, send, restore, error, confirm, restoreOpening, protect };
 }
 
+it('备份写入失败时不动现场，也不激活回退', async () => {
+  const { confirm, protect, turns, restore, error } = setup();
+  protect.mockRejectedValueOnce(Error('备份空间不足'));
+  confirm.run();
+  await vi.waitFor(() => expect(turns.busy).toBe(false));
+  expect(error).toHaveBeenCalledWith(expect.stringContaining('备份空间不足'));
+  expect(restore).not.toHaveBeenCalled();
+  expect(getResumeFlag(PENDING_REVAR_KEY)).toBeNull();
+});
+
 it('只请求一次，按行动前变量重算，回退成功后才允许重放原楼与候选代码', async () => {
-  const { confirm, row, send, restore } = setup();
+  const { confirm, row, send, restore, state } = setup();
+  const teamReply = '<state>team.exp += 5</state>';
+  state.replayAnchor.current!.mvu!.teamReply = teamReply;
+  row.dndChoices = ['主角 | 隐匿 | DC 14 | 普通 | 潜入山洞'];
   confirm.run();
   confirm.run();
   await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce());
@@ -80,6 +96,7 @@ it('只请求一次，按行动前变量重算，回退成功后才允许重放�
   const [chain, messages] = send.mock.calls[0];
   expect(chain).toEqual([ep]);
   expect(messages.some(m => m.content.includes('行动前的独有值'))).toBe(true);
+  expect(messages.some(m => m.content.includes(teamReply))).toBe(false);
   expect(messages.filter(m => m.content.includes('山峰的原始规则'))).toHaveLength(1);
   const observe = messages.find(m => m.role === 'user')!.content;
   expect(observe).toContain(row.content);
@@ -87,9 +104,31 @@ it('只请求一次，按行动前变量重算，回退成功后才允许重放�
   const raw = getResumeFlag(PENDING_REVAR_KEY)!;
   expect(raw).not.toContain(ep.apiKey);
   expect(raw).not.toContain('行动前的独有值');
-  expect(readRecalculation(raw, 2)).toMatchObject({
-    input: '登山', narrative: row.content + previous, mvu: { world: '山峰的原始规则', reroll: { code, content: row.content, choices: row.choices } },
+  const replay = readRecalculation(raw, 2);
+  expect(extractDndChoices(replay.narrative)).toEqual({ text: row.content + previous, dndChoices: row.dndChoices });
+  expect(observe).not.toContain('潜入山洞');
+  expect(replay).toMatchObject({
+    input: '登山', mvu: { world: '山峰的原始规则', teamReply, reroll: { code, content: row.content } },
   });
+});
+
+it('重算保留筛选近况，不携带旧设置、人物索引和行动前变量', async () => {
+  const { confirm, state, restore } = setup();
+  const before = state.replayAnchor.current!.mvuBefore!;
+  const recent = '上轮琉璃卫队提到冲泡雪茶。';
+  before.context = { ...captureContext(before.data, recent), storyIndices: [0] };
+  confirm.run();
+  await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce());
+  const raw = getResumeFlag(PENDING_REVAR_KEY)!;
+  expect(raw).not.toMatch(/mock-secret|行动前的独有值|npcDetail|compactProtocol/);
+  expect(JSON.parse(raw).mvu).not.toHaveProperty('context');
+  expect(readRecalculation(raw, 2).mvu).toMatchObject({ replayRecent: recent, storyIndices: [0] });
+  const legacy = JSON.parse(raw);
+  legacy.mvu.storyIndices = [-1];
+  expect(() => readRecalculation(JSON.stringify(legacy), 2)).toThrow('分组序号无效');
+  delete legacy.mvu.storyIndices;
+  delete legacy.mvu.replayRecent;
+  expect(readRecalculation(JSON.stringify(legacy), 2).mvu?.replayRecent).toBe('');
 });
 
 it.each(['网络', '坏代码', '换回合', '停止', '编辑'] as const)('重 Roll 失败保留原楼，不发生回退 · %s', async reason => {

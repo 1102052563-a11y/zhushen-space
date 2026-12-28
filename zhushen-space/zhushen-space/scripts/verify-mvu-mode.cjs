@@ -33,7 +33,8 @@ async function scenario(browser,mode){
     else{
       await page.keyboard.press('Control+k');
       const search=page.getByPlaceholder(/^跳转到面板/);
-      await search.fill('设置');
+      // “设置”也能匹配排在前面的伏笔设置、记忆设置。
+      await search.fill('shezhi');
       await search.press('Enter');
     }
     await page.locator('.pref-links').getByText('演化调度').click();

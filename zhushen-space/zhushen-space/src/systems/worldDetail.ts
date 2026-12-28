@@ -229,21 +229,19 @@ function getCachedDetail(raw: string): WorldDetail | null {
 const stageMemory = new Map<string, number>();
 
 /** C2 正文注入块（分层引擎 worldDetailInject.ts）：①常驻核心＋③进度门控剧情线＋②按 ctxText 打分的相关节选；
- *  mode:'full'=规划层（细纲等）拿完整档案（含全部阶段+隐藏剧情）。切入点仍然不注。
+ *  mode:'full' 注入完整档案（含全部阶段+隐藏剧情）。切入点仍然不注。
  *  ctxText=最近楼层+本回合输入（相关性打分与阶段推断的证据源）；不传则退化为核心+第1阶段。
  *  与世界志(buildWorldviewInjection)并排放正文最深处；两者互补——世界志=AI 生成的本局动态世界观，详情=静态正典。 */
-export function buildWorldDetailInjection(opts: { ctxText?: string; mode?: 'layered' | 'full'; maxScale?: number } = {}): { role: 'system'; content: string }[] {
+export function buildWorldDetailInjection(opts: { ctxText?: string; maxScale?: number } = {}): { role: 'system'; content: string }[] {
   try {
     const worldName = useMisc.getState().worldName || '';
     if (!worldName || isHomeWorld(worldName)) return [];
-    // 玩家设置（变量管理→世界详情注入）：off=不注入；full=正文也拿全量(旧行为)；outlineFull 关=细纲也退回分层
-    const cfg = useSettings.getState().worldDetailInject || { mode: 'layered' as const, budget: 'standard' as const, outlineFull: true };
+    // 玩家设置（变量管理→世界详情注入）：off=不注入；full=正文也拿全量(旧行为)
+    const cfg = useSettings.getState().worldDetailInject || { mode: 'layered' as const, budget: 'standard' as const };
     if (cfg.mode === 'off') return [];
     const d = getCachedDetail(worldName);
     if (!d) return [];
-    let mode: 'layered' | 'full' = opts.mode ?? 'layered';
-    if (mode === 'full' && !cfg.outlineFull) mode = 'layered';
-    if (mode === 'layered' && cfg.mode === 'full') mode = 'full';
+    const mode = cfg.mode;
     const r = assembleInjection(d.name, d.plot, opts.ctxText || '', {
       mode, minStage: stageMemory.get(d.name) || 0, scale: Math.min(mode === 'layered' ? opts.maxScale ?? Infinity : Infinity, BUDGET_SCALE[cfg.budget] ?? 1),
     });

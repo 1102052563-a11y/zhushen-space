@@ -71,6 +71,11 @@ async function scenario(browser, mode) {
       await search.press('Enter');
       await message(id).locator('button[title^="编辑这"]').click();
       const draft = message(id).locator('textarea');
+      // 楼 3 和 4 都早于末尾的第 300 楼。编辑历史应说明本次回退风险，不能让人误点重写最新回合。
+      const description = await draft.evaluate(el => document.getElementById(el.getAttribute('aria-describedby'))?.textContent ?? '');
+      assert.match(description, /历史记录.*回退点.*存档/);
+      assert.match(description, /替代原始文本/);
+      assert.doesNotMatch(description, /可用「重新生成正文」/);
       const text = '校正行动与正文' + id;
       await draft.fill(text);
       if (tailFirst && mode !== 'instant') {

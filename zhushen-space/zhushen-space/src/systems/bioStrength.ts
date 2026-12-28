@@ -1,6 +1,5 @@
 import type { PlayerAttrs } from '../store/playerStore';
 import { TIERS, ATTR_CAP_BY_TIER, normalizeTier, realmFromLevel } from './derivedStats';
-import { effectiveAttrs } from './attrBonus';
 
 /* ── 生物强度·纯机械判定（取代 AI 主观判档）────────────────────────────────────
    把角色六维按「轮回乐园·生物强度生成框架(T0~T9 属性预算)」反向换算成生物强度档：
@@ -27,13 +26,6 @@ export function tierVitalMult(bioNum: number): number {
   const n = Math.max(0, Math.min(MAX_BIO_NUM, Math.round(bioNum || 0)));
   return n < 4 ? 1 : Math.pow(2, Math.min(6, n - 3));   // 封顶 ×64：T9 起不再翻倍，防 NPC HP 爆炸
 }
-
-// 各档「Flex 使用率」区间 [lo,hi]（占本阶 Flex_total 的比例）——生物强度框架模板 T0~T6 的 Flex%。
-// 反推档位(templateFromRatio)与正向生成属性(npcAttrGen)共用同一套边界，确保 读数↔回填 闭环一致。
-// T6 封顶满配(1.0)：基础六维不得超本阶硬上限，T6+ 的「外源加成」属装备/技能层，不在基础六维生成范围。
-export const TEMPLATE_FLEX_RANGES: ReadonlyArray<readonly [number, number]> = [
-  [0.00, 0.20], [0.20, 0.35], [0.35, 0.55], [0.55, 0.75], [0.75, 0.92], [0.92, 1.00], [1.00, 1.00],
-] as const;
 
 // 峰值口径：强度 = 「最强单属性」在本阶位**窗口内**的相对位置。
 // 关键：每个阶位「窗口最高档」(一阶T3、二阶T4、五阶T7…)的单属性上限 = 本阶满配 Cap；
@@ -148,20 +140,6 @@ export function bioPower(eff?: PlayerAttrs, nominalTier?: string, level?: number
   const [min, cap] = tierBounds(tn);
   const peakRatio = cap > min ? (peak - min) / (cap - min) : 0;
   return mk(peakToTierInTier(peak, tn), peakRatio, tn);
-}
-
-type AbilityLite = { attrBonus?: string; effect?: string };
-type EquipLite = { effect?: string; affix?: string; attrBonus?: string };
-
-/* 便捷组合：从角色原始数据一次算出 资质档 + 战力档（内部自动聚合有效六维）。
-   equipped 传「已佩戴」的装备列表（与 effectiveAttrs 约定一致，调用方自行过滤 equipped）。 */
-export function bioStrengthOf(args: {
-  base?: PlayerAttrs; tier?: string; level?: number;
-  skills?: AbilityLite[]; talents?: AbilityLite[]; equipped?: EquipLite[];
-}): { innate: BioTier | null; power: BioTier | null } {
-  const { base, tier, level, skills = [], talents = [], equipped = [] } = args;
-  const eff = base ? effectiveAttrs(base, skills, talents, equipped) : undefined;
-  return { innate: bioInnate(base, tier, level), power: bioPower(eff, tier, level) };
 }
 
 /* 资质档 + 战力档 合成一行展示文本：两档相同只显一个；不同显「资质X / 战力Y」。

@@ -7,20 +7,21 @@ import {
   WORLDSOURCE_RULE, POINTS_NARRATIVE_RULE, ATTR_SANITY_RULE, ATTR_CAP_RULE, PLAYER_ATTR_LOCK_RULE,
   APPEARANCE_UPDATE_RULE,
 } from '../promptRules';
-import { apiChatFallback } from './apiChat';
+import { requestEvolutionCommands } from './requestEvolutionCommands';
 import { isHomeWorld, playerMaxHp, playerMaxEp } from './playerVitals';
 import { defaultRepute, formatRepute } from './reputation';
 import { bioInnate } from './bioStrength';
 import { StateTransactionError } from './stateTransaction';
 import { settlePlayerReply } from './evolutionSettlement';
 import { usePlayer, buildPlayerSystemPrompt } from '../store/playerStore';
+import { withoutAbilityRules } from './playerPresetRules';
 import { useCharacters } from '../store/characterStore';
 import { useMisc } from '../store/miscStore';
 import { getPrompt } from '../store/promptOverrideStore';
-import type { EvolutionContext as Schedule } from './evolutionSchedule';
+import { evolutionHeading, type EvolutionContext as Schedule } from './evolutionSchedule';
 import { settledLocally } from './settledEvolution';
 import type { TurnSettlement } from './turnSettlement';
-import { completeEvolutionCommands, evolutionRoute, evolutionSampling, type EvolutionContext } from './evolutionRequest';
+import { evolutionRoute, type EvolutionContext } from './evolutionRequest';
 import {
   STATUS_FORMAT_RULE, TALENT_NO_CAP_RULE, TITLE_DIVERSITY_RULE, SKILL_TALENT_ATTR_CAP_RULE,
 } from './characterEvolutionRules';
@@ -67,7 +68,7 @@ export function createPlayerEvolution(ctx: PlayerContext) {
     console.log('[Player] 预设名称:', settings.presetName || '（无）');
     console.log('[Player] 总条目数:', allEntries.length, '| 已启用:', enabledEntries.length);
 
-    const { current, latest } = evolutionTurn(currentTurn(), 'player');
+    const { current, latest, signal } = evolutionTurn(currentTurn(), 'player');
     if (schedule && !schedule.take('player', '主角演化')) return false;
     setPlayerPhaseRunning(true);
     setPlayerPhaseLog('主角演化阶段处理中…');
@@ -92,9 +93,10 @@ export function createPlayerEvolution(ctx: PlayerContext) {
       const pSkills = b1?.skills ?? [];
       const pTalents = b1?.traits ?? [];
       // 只有单轮智能调度且无成长、改造信号时才简写无关条目。已点名的技能与天赋始终保留完整效果。
-      const compact = schedule?.smart && schedule.plan && !book.needsReview &&
-        !/技能|天赋|领悟|习得|进阶|升级|强化|加点|变异|觉醒|突破|改造|新增|重置|遗忘|attribute|skill|trait|talent/i.test(schedule.raw);
-      const indexNote = compact ? '未列效果的条目仅作索引，禁止补全、重写或删改。' : '';
+      const compact = schedule?.smart && schedule.plan && !book.needsReview && currentTurn() > 1 &&
+        (schedule.pending?.length ?? 1) <= 1 &&
+        !/技能|天赋|称号|领悟|学会|习得|掌握|传承|进阶|升级|强化|加点|变异|觉醒|突破|改造|新增|重置|遗忘|attribute|skill|trait|talent|title/i.test(schedule.raw);
+      const indexNote = compact ? '未列效果的条目仅作索引。本楼没有明确的能力变更，不得因使用、装备或提及而补全、重写或删改技能、天赋和称号。' : '';
       const pSkillsLine = clampLines(pSkills.length ? pSkills.map((s) => {
         const info = `· ${s.id}「${s.name}」${s.level ?? ''}${s.skillType ? `[${s.skillType}]` : ''}${s.rarity ? `·${s.rarity}` : ''}`;
         if (compact && !schedule.raw.includes(s.name) && !(s.id && schedule.raw.includes(s.id))) return info;
@@ -129,30 +131,37 @@ export function createPlayerEvolution(ctx: PlayerContext) {
         `已有天赋(${pTalents.length})【${compact ? '本轮相关档案' : '完整档案'}·本轮正文没有"这一个天赋明确觉醒/进阶"就整条原样冻结、绝不重发 addTalent；万一确有升级，务必把下面这条的"效果/加成"原样保留后再往上叠，绝不可重写成更短/更弱或改掉评级】:\n${pTalentsLine}`,
         (b1?.subProfessions?.length ?? 0) > 0 && `副职业(勿重复add,按需累加进度): ${b1!.subProfessions!.map((p) => `${p.name}[${p.tier} ${p.progress ?? 0}%]${p.recipes?.length ? `(${p.recipeLabel || '配方'}:${p.recipes.map((r) => r.name).join('、')})` : ''}`).join('；')}`,
       ].filter(Boolean).join('\n');
-      const systemPrompt = buildPlayerSystemPrompt(enabledEntries)
+      const preset = buildPlayerSystemPrompt(compact ? withoutAbilityRules(enabledEntries) : enabledEntries)
         .replaceAll('${character_snapshot}', playerProfileSnapshot)
         .replaceAll('${player_skills}', pSkillsLine)
-        .replaceAll('${player_traits}', pTalentsLine)
-        + '\n\n' + getPrompt('PARADISE_RULES_RULE', PARADISE_RULES_RULE) + '\n\n' + NARRATIVE_FIRST_RULE + '\n' + EVO_VERIFY_RULE + '\n' + BUFF_AS_STATUS_RULE + '\n' + SUBPROF_RULE + '\n' + TALENT_NO_CAP_RULE + '\n' + TITLE_DIVERSITY_RULE + '\n' + SKILL_TALENT_NOTE_RULE + '\n' + SKILL_TIER_RULE + '\n' + SKILL_TALENT_ATTR_CAP_RULE + '\n' + PLAYER_SKILL_KEEP_RULE + '\n' + ITEM_GRANTED_SKILL_RULE + '\n' + SKILL_STABILITY_RULE + '\n' + SKILL_COMBAT_TAG_RULE + '\n' + TIER_RULE +'\n' + IMAGE_TAGS_RULE + '\n' + HPEP_NARRATIVE_ONLY_RULE + '\n' + WORLDSOURCE_RULE + '\n' + POINTS_NARRATIVE_RULE + '\n' + ATTR_SANITY_RULE + '\n' + ATTR_CAP_RULE + '\n' + PLAYER_ATTR_LOCK_RULE + '\n' + APPEARANCE_UPDATE_RULE + '\n' + STATUS_FORMAT_RULE + '\n' + STATUS_COUNTDOWN_TURN_RULE + '\n' + FIRST_UPDATE_COMPLETE_RULE + '\n' + EVO_EXACT_REF_RULE + '\n' + SKILL_TALENT_GUIDE + '\n' + getPrompt('PLAYER_COT_RULE', PLAYER_COT_RULE)
-        + (indexNote ? '\n' + indexNote : '')
+        .replaceAll('${player_traits}', pTalentsLine);
+      const systemPrompt = [
+        preset + '\n', getPrompt('PARADISE_RULES_RULE', PARADISE_RULES_RULE) + '\n',
+        NARRATIVE_FIRST_RULE, EVO_VERIFY_RULE, BUFF_AS_STATUS_RULE, SUBPROF_RULE,
+        ...(compact ? [] : [TALENT_NO_CAP_RULE, TITLE_DIVERSITY_RULE, SKILL_TALENT_NOTE_RULE, SKILL_TIER_RULE,
+          SKILL_TALENT_ATTR_CAP_RULE, PLAYER_SKILL_KEEP_RULE, ITEM_GRANTED_SKILL_RULE, SKILL_STABILITY_RULE, SKILL_COMBAT_TAG_RULE]),
+        TIER_RULE, IMAGE_TAGS_RULE, HPEP_NARRATIVE_ONLY_RULE, WORLDSOURCE_RULE, POINTS_NARRATIVE_RULE,
+        ATTR_SANITY_RULE, ATTR_CAP_RULE, PLAYER_ATTR_LOCK_RULE, APPEARANCE_UPDATE_RULE, STATUS_FORMAT_RULE,
+        STATUS_COUNTDOWN_TURN_RULE, FIRST_UPDATE_COMPLETE_RULE, EVO_EXACT_REF_RULE,
+        ...(compact ? [indexNote] : [SKILL_TALENT_GUIDE]), getPrompt('PLAYER_COT_RULE', PLAYER_COT_RULE),
+      ].join('\n')
         + (isHomeWorld(useMisc.getState().worldName || '') ? '' : '\n' + getPrompt('REPUTATION_RULE', REPUTATION_RULE)   // 四维声誉是 world 作用域：人在乐园不注入
           + `\n【当前四维声誉】${formatRepute(usePlayer.getState().profile.repute ?? defaultRepute())}`);
-      const userContent  = `# 本轮正文\n${trimmedNarrative}${book.brief()}\n\n---\n请根据以上正文处理本轮主角属性与状态的变化。**先输出一个 <think>…</think> 思考块**，按系统提示里的「主角演化思维链」逐项自检；**随后**输出 <state>（及如有需要的 <upstore>）指令块，无变化时输出空块。除 <think> / <state> / <upstore> 外不要有其它文字。`;
+      const userContent  = `${evolutionHeading(schedule)}\n${trimmedNarrative}${book.brief()}\n\n---\n请根据以上正文处理本轮主角属性与状态的变化。核对本轮变化与已处理流水，按下方提交格式生成完整结果。`;
 
       console.log('[Player] 📏 输入体量(字符·若超模型上限，从这几项找膨胀源):', { 系统提示总: systemPrompt.length, 用户内容: userContent.length, 其中正文: trimmedNarrative.length, 技能清单: pSkillsLine.length, 天赋清单: pTalentsLine.length, 档案快照: playerProfileSnapshot.length });
-      const extra = evolutionSampling();
-
-      const { content: reply } = responseCheck.watch(await apiChatFallback(chain, [
-        { role: 'system', content: systemPrompt },
-        { role: 'user',   content: userContent },
-      ], { promptTask: 'playerEvolution', extra, timeoutMs: 120000, requireContent: true, label: '主角演化' }));
-      if (!current()) return false;
-      const cleanReply = completeEvolutionCommands(reply, '主角', false, responseCheck.repairs);
-      const { attributes, skills } = settlePlayerReply(book, cleanReply, narrative, trimmedNarrative);
+      const result = await requestEvolutionCommands('主角', chain, systemPrompt, userContent,
+        { current, signal, settledPoints: book.settledPoints }, responseCheck, schedule);
+      if (!result || !current() || signal?.aborted) return false;
+      const { cleanReply } = result;
+      // 旧楼只作背景，不能借用其中的成长描写。多楼待核对时先读最新楼，避免较早的累计值覆盖当前值。
+      const evidence = schedule?.pending?.map(floor => floor.content).join('\n\n');
+      const { attributes: profileCount, skills: commandCount } = settlePlayerReply(book, cleanReply, evidence ?? narrative, evidence ?? trimmedNarrative, schedule?.latest);
       schedule?.applied('player');
-      setPlayerPhaseLog(attributes + skills > 0
-        ? `✓ 主角演化完成：${attributes} 条属性更新，${skills} 条技能/天赋指令`
-        : '✓ 主角演化完成：本轮无变化');
+      const counts = [profileCount && `${profileCount} 条档案指令`, commandCount && `${commandCount} 条角色指令`]
+        .filter(Boolean).join('、');
+      setPlayerPhaseLog(result.partial ? '主角演化部分应用 · ' + result.partial
+        : counts ? '✓ 主角演化 · 已解析 ' + counts : '✓ 主角演化 · 无待处理指令');
       return true;
     } catch (e: any) {
       responseCheck.fail(e);

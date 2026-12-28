@@ -1,46 +1,23 @@
 'use strict';
-// node scripts/verify-turn-reviews.cjs。隔离浏览器，检定、细纲与正文均不外发。
+// node scripts/verify-turn-reviews.cjs。隔离浏览器，检定与正文均不外发。
 const assert = require('node:assert/strict');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
 
 async function scenario(browser) {
-  const outlines = [], stories = [];
-  const { page, button, composer, current, start, settled, deliver, errors, close } = await openGame(browser, {
+  const stories = [];
+  const { page, composer, current, start, settled, errors, close } = await openGame(browser, {
     keys: ['drpg-misc'], progress: stores => ({ turn: read(stores, 'drpg-misc').turnCount }),
-    models: ['text', 'outline'], settings: { outlineEnabled: true }, delayed: '"outline"',
-    async respond({ model, messages, gate }) {
-      if (model === 'outline') {
-        outlines.push(messages);
-        if (outlines.length === 1) { await gate; return '迟到的废稿'; }
-        return outlines.length === 2 ? '首份待改稿' : '新生成的细纲';
-      }
+    models: ['text'],
+    dice: { enabled: true, autoMode: true, tabletop: true, tableManual: true, mode: 'd20',
+      judgeMode: 'frontend', diceReview: true, animMs: 10 },
+    async respond({ messages }) {
       stories.push(messages);
       return stories.length === 1 ? '雾港旧灯塔已经熄灭。' : '你将灯芯翻转，点亮了塔灯。';
     },
   });
   try {
-    await page.addInitScript(() => {
-      if (window === top && location.origin === 'https://local.test') {
-        localStorage.setItem('drpg-dice', JSON.stringify({ version: 0, state: {
-          settings: { enabled: true, autoMode: true, diceReview: true, animMs: 10 },
-        } }));
-      }
-    });
     const opening = await start('雾港守灯人');
-    const confirm = button(/确认并生成正文/);
-    const pending = page.waitForRequest(request => request.method() === 'POST' && request.postDataJSON().model === 'outline');
-    const discarded = '在雾港等天明';
-    await composer.fill(discarded);
-    await composer.press('Enter');
-    await pending;
-    await confirm.waitFor();
-    await page.keyboard.press('Escape');
-    await confirm.waitFor({ state: 'hidden' });
-    await deliver();
-    assert.equal(await composer.inputValue(), discarded);
-    assert.deepEqual(await current(), opening, '取消和迟到的细纲均不能落楼或改写回退点');
-
-    const action = '观察雾港灯芯 🎲[力量:普通]';
+    const action = '调查雾港灯芯上的线索 🎲[力量:普通]';
     await composer.fill(action);
     await composer.evaluate(async el => {
       const board = document.createElement('canvas');
@@ -54,74 +31,58 @@ async function scenario(browser) {
     const attachment = page.locator('button[title="移除这张图片"]');
     await attachment.waitFor();
     await composer.press('Enter');
-    const acceptDice = button(/确认并写正文/);
-    await acceptDice.waitFor();
-    await button(/取消（作废本回合）/).click();
-    await acceptDice.waitFor({ state: 'hidden' });
+    const desk = page.getByRole('dialog', { name: '本回合检定' });
+    const roll = desk.getByRole('button', { name: '掷出 D20' });
+    const cancel = desk.getByRole('button', { name: '取消行动' });
+    const acceptDice = desk.getByRole('button', { name: '确认并续写' });
+    const history = async () => read({ dice: await page.evaluate(() => localStorage.getItem('drpg-dice')) }, 'dice').history ?? [];
+    await roll.waitFor();
+    await desk.getByText('调查', { exact: true }).waitFor();
+    assert.equal(await acceptDice.count(), 0);
+    await cancel.click();
+    await desk.waitFor({ state: 'hidden' });
     assert.equal(await composer.inputValue(), action);
     await attachment.waitFor();
-    assert.equal(outlines.length, 1);
+    assert.equal(stories.length, 1);
+    assert.deepEqual(await history(), [], '掷骰前取消不写入检定记录');
     assert.deepEqual(await current(), opening);
 
     await composer.press('Enter');
-    await button('🎲 重掷').click();
-    await acceptDice.click({ trial: true });
-    const edited = '<检定结果>灯芯判定已审核</检定结果>';
-    await page.locator('div').filter({ has: page.getByRole('heading', { name: /本回合检定/ }) })
-      .filter({ has: acceptDice }).last().locator('textarea').fill(edited);
-    await acceptDice.click();
-    const draft = page.getByPlaceholder(/内容将在这里生成/);
-    await confirm.click({ trial: true });
-    assert.equal(await draft.inputValue(), '首份待改稿');
-    await button('🔄 重新生成').evaluate(el => { el.click(); el.click(); });
-    await confirm.click({ trial: true });
-    assert.equal(await draft.inputValue(), '新生成的细纲');
-    assert.equal(outlines.length, 3);
-    assert.deepEqual(await current(), opening);
-    await draft.fill('改稿点灯一次');
-    await confirm.evaluate(el => { el.click(); el.click(); });
+    await roll.evaluate(el => { el.click(); el.click(); });
+    await acceptDice.waitFor();
+    assert.equal(await roll.count(), 0);
+    assert.equal(await cancel.count(), 0);
+    assert.equal(await desk.locator('textarea').count(), 0, '检定结果不可编辑');
+    assert.equal(await desk.getByRole('button', { name: /重掷/ }).count(), 0);
+    const faces = await desk.locator('.tp-ledger b').allTextContents();
+    assert.equal(faces.length, 1, '双击只消耗一枚 D20');
+    const face = Number(faces[0]);
+    assert.ok(Number.isInteger(face) && face >= 1 && face <= 20);
+    await page.keyboard.press('Escape');
+    assert.ok(await acceptDice.isVisible(), '投出后不得取消并反复重投');
+    await acceptDice.evaluate(el => { el.click(); el.click(); });
     const result = await settled(2);
     assert.equal(result.undo?.turn, 1);
     assert.deepEqual(result.chat[2], ['user', action]);
     assert.equal(stories.length, 2);
-    const pictures = [...outlines.slice(1), stories[1]].map(request => {
-      const raw = JSON.stringify(request);
-      for (const token of [action, edited]) assert.equal(raw.split(token).length - 1, 1, token);
-      assert.ok(!raw.includes(discarded));
-      const parts = request.findLast(m => m.role === 'user').content;
-      assert.ok(Array.isArray(parts), '生成细纲、重新生成和正文都需保留图片');
-      const urls = parts.filter(p => p.type === 'image_url').map(p => p.image_url.url);
-      assert.equal(urls.length, 1);
-      return urls[0];
-    });
-    assert.ok(pictures[0].startsWith('data:image/'));
-    assert.equal(new Set(pictures).size, 1);
-    assert.match(JSON.stringify(stories[1]), /改稿点灯一次/);
-
-    // 审核稿已加载，收起弹窗后继续修改下一条行动。全局停止应保留正在编辑的行动。
-    await composer.fill('走过雾港拱桥');
-    await composer.press('Enter');
-    await confirm.click({ trial: true });
-    await draft.fill('即将取消的手改稿');
-    await page.locator('button[title^="收起：缩成顶部小条"]').click();
-    const revised = '回到雾港小屋';
-    await composer.fill(revised);
-    await page.locator('button[title^="停止正在进行的全部变量"]').click();
-    await button(/⤢ 展开/).waitFor({ state: 'hidden' });
-    assert.equal(await composer.inputValue(), revised);
-    await composer.press('Enter');
-    await confirm.click({ trial: true });
-    assert.equal(await draft.inputValue(), '新生成的细纲');
-    await page.keyboard.press('Escape');
-    await confirm.waitFor({ state: 'hidden' });
-    assert.equal(await composer.inputValue(), revised);
-    assert.equal(outlines.length, 5);
-    assert.equal(stories.length, 2);
-    assert.deepEqual(await current(), result);
+    const records = await history();
+    assert.equal(records.length, 1, '重复确认只提交一张卡');
+    assert.deepEqual(records[0].dice, [face]);
+    const request = stories[1];
+    const raw = JSON.stringify(request);
+    assert.equal(raw.split(action).length - 1, 1, action);
+    const parts = request.findLast(m => m.role === 'user').content;
+    assert.ok(Array.isArray(parts), '正文保留图片');
+    const blocks = parts.filter(p => p.type === 'text').flatMap(p => p.text.match(/<检定结果>[\s\S]*?<\/检定结果>/g) ?? []);
+    assert.equal(blocks.length, 1, '每次请求都只注入一份检定');
+    assert.ok(blocks[0].includes('P1=' + face + '\n'), '提示中的骰点与盲掷台不一致');
+    const urls = parts.filter(p => p.type === 'image_url').map(p => p.image_url.url);
+    assert.equal(urls.length, 1);
     assert.deepEqual(errors, []);
-    console.log('TURN REVIEWS OK', '细纲取消 → 检定取消和重掷 → 带图重新生成 → 编辑确认 → 全局停止后重开，仅提交一次');
+    assert.ok(urls[0].startsWith('data:image/'));
+    console.log('TURN REVIEWS OK', '投前撤销、投后锁定，带图确认只提交一次');
   } catch (error) {
-    console.error('细纲', outlines.length, '正文', stories.length, errors);
+    console.error('正文', stories.length, errors);
     throw error;
   } finally { await close(); }
 }

@@ -1,10 +1,13 @@
 import { useRef, useState } from 'react';
 import { useTeam, extractTeamPresetFromJson, type TeamPresetEntry } from '../store/adventureTeamStore';
+import { useSettings } from '../store/settingsStore';
+import ApiEndpointEditor from './ApiEndpointEditor';
 import ApiRoutePicker from './ApiRoutePicker';
+import { useTeamEvolutionStatus } from './useTeamEvolutionStatus';
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
+function Toggle({ checked, onChange, label }: { checked: boolean; onChange: () => void; label: string }) {
   return (
-    <button onClick={onChange} className={`shrink-0 w-9 h-5 rounded-full border transition-colors ${checked ? 'bg-god/30 border-god/50' : 'bg-void border-edge'}`}>
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={onChange} className={`shrink-0 w-9 h-5 rounded-full border transition-colors ${checked ? 'bg-god/30 border-god/50' : 'bg-void border-edge'}`}>
       <div className="w-3 h-3 rounded-full bg-white mx-1 transition-all" style={{ transform: checked ? 'translateX(16px)' : 'none' }} />
     </button>
   );
@@ -18,7 +21,7 @@ function EntryRow({ entry }: { entry: TeamPresetEntry }) {
   return (
     <div className={`px-3 py-2 ${!entry.enabled ? 'opacity-40' : ''}`}>
       <div className="flex items-center gap-2">
-        <Toggle checked={entry.enabled} onChange={() => toggle(entry.identifier)} />
+        <Toggle label={entry.name} checked={entry.enabled} onChange={() => toggle(entry.identifier)} />
         <span className="flex-1 text-sm text-slate-300 truncate font-mono">{entry.name}</span>
         <span className="text-[11px] font-mono text-dim/40 shrink-0">{Math.round(entry.content.length / 3.5)}t</span>
         <button onClick={() => { setOpen(!open); setContent(entry.content); }} className="text-[12px] font-mono text-dim/50 hover:text-god transition-colors shrink-0">{open ? '收起' : '编辑'}</button>
@@ -35,7 +38,6 @@ function EntryRow({ entry }: { entry: TeamPresetEntry }) {
 
 function SettingsSection() {
   const settings = useTeam((s) => s.settings);
-  const setSettings = useTeam((s) => s.setSettings);
   const setPresetEntries = useTeam((s) => s.setPresetEntries);
   const resetPreset = useTeam((s) => s.resetPreset);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -61,24 +63,9 @@ function SettingsSection() {
 
   return (
     <div className="space-y-4 max-w-2xl">
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-edge bg-panel px-3 py-2.5">
-        <div>
-          <div className="text-sm text-slate-200">启用冒险团演化</div>
-          <div className="text-[13px] text-dim/70 mt-0.5">维护主角冒险团：阶位/经验/活跃度 / 成员 / 团队效果 / 考核试炼（仅正文明确建团后运作）</div>
-        </div>
-        <Toggle checked={settings.enabled} onChange={() => setSettings({ enabled: !settings.enabled })} />
-      </div>
-
-      <div className="rounded-lg border border-edge bg-panel px-3 py-2.5">
-        <label className="flex items-center justify-between gap-2 text-sm text-dim">
-          <span>触发频率（每 N 回合演化一次）</span>
-          <input type="number" min={1} value={settings.frequency} onChange={(e) => setSettings({ frequency: Math.max(1, Number(e.target.value) || 1) })} className="w-20 bg-void border border-edge rounded px-2 py-1 text-sm font-mono text-slate-200 outline-none focus:border-god text-right" />
-        </label>
-      </div>
-
       <div className="rounded-lg border border-edge bg-panel">
-        <div className="flex items-center gap-2 px-3 py-2.5 border-b border-edge">
-          <div className="flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 border-b border-edge">
+          <div className="flex-1 min-w-[120px]">
             <div className="text-sm text-slate-200">预设规则</div>
             <div className="text-[13px] text-dim/60 mt-0.5 truncate">{settings.presetName || '（未命名）'} · {entries.length} 条</div>
           </div>
@@ -91,7 +78,7 @@ function SettingsSection() {
         <div className="divide-y divide-edge/50 max-h-[420px] overflow-y-auto">
           {entries.length === 0 ? <div className="px-3 py-8 text-center text-sm text-dim/40 font-mono">无条目，点「导入 JSON」或「恢复默认」</div> : entries.map((e) => <EntryRow key={e.identifier} entry={e} />)}
         </div>
-        <div className="px-3 py-2 text-[12px] text-dim/50 leading-relaxed border-t border-edge">
+        <div className="px-3 py-2 text-[12px] text-dim/50 leading-relaxed border-t border-edge break-all">
           占位符：<code className="text-god/60">{'${story_text} ${team_snapshot} ${onscreen_npcs} ${player_name}'}</code>
         </div>
       </div>
@@ -99,66 +86,101 @@ function SettingsSection() {
   );
 }
 
-function ApiSection() {
-  const auto = useTeam((s) => s.dispatchReportAuto);
-  const setAuto = useTeam((s) => s.setDispatchReportAuto);
+function ApiSection({ state }: { state: ReturnType<typeof useTeamEvolutionStatus> }) {
+  const { shared, hasRoute, viaRoute, model, frequency } = state;
+  const setShared = useTeam(s => s.setTeamUseSharedApi);
+  const api = useTeam(s => s.teamApi);
+  const update = useTeam(s => s.setTeamApi);
+  const every = useTeam(s => s.settings.frequency);
+  const setSettings = useTeam(s => s.setSettings);
+  const hasLibrary = useSettings(s => !!s.apiLibrary.length);
+  const source = viaRoute ? '优先路由' : shared ? '正文接口' : '单独配置';
   return (
-    <div className="space-y-6 max-w-xl">
-      <div>
-        <div className="text-sm text-slate-200 mb-1.5">冒险团演化</div>
-        <ApiRoutePicker routeKey="team" />
-      </div>
-      <div className="space-y-2">
-        <div>
-          <div className="text-sm text-slate-200 mb-0.5">⚔ 派遣战报</div>
-          <div className="text-[13px] text-dim/70 mb-1.5 leading-relaxed">
-            队伍归来时**只**调一次，让 AI 照着<b>已经定死的账本</b>写战报散文。
-            评级/伤亡/战利品/进账全部由前端结算，AI 改不了——不配接口也能玩，只是战报换成系统纪要。
-          </div>
-          <ApiRoutePicker routeKey="dispatch" />
+    <div className="space-y-4 text-[13px] text-dim leading-relaxed">
+      <section className="rounded-lg border border-edge bg-panel p-3 space-y-3">
+        <div role="group" aria-label="冒险团演化方式" className="grid grid-cols-2 gap-2">
+          {([true, false] as const).map(value => (
+            <button key={String(value)} type="button" aria-pressed={shared === value} onClick={() => setShared(value)}
+              className={`rounded-lg border p-2 text-sm ${shared === value ? 'bg-god/10 border-god/50 text-god' : 'border-edge text-dim hover:text-slate-200'}`}>
+              {value ? '仅常规' : '独立 API'}
+            </button>
+          ))}
         </div>
-        <label className="flex items-center justify-between gap-3 rounded-lg border border-edge bg-panel px-3 py-2.5">
-          <div>
-            <div className="text-sm text-slate-200">归来时自动生成战报</div>
-            <div className="text-[13px] text-dim/70 mt-0.5">关掉则在「🛡 冒险团 → ⚔ 派遣」里手动点「生成战报」</div>
-          </div>
-          <Toggle checked={auto} onChange={() => setAuto(!auto)} />
+        <p>{shared
+          ? '只在常规模式自动演化。优先使用冒险团路由，未选路由时沿用正文接口。单机 MVU 可选「独立 API」开启演化。'
+          : '常规和单机 MVU 都能自动演化。选了路由就只用路由，全部不可用时暂停请求。清空路由后只用下方单独配置。'}</p>
+        <label className="flex items-center justify-between gap-2 border-t border-edge pt-3 text-sm text-slate-200">
+          演化间隔（回合）
+          <input type="number" min={1} step={1} value={every} onChange={e => setSettings({ frequency: Math.max(1, Math.floor(Number(e.target.value) || 1)) })}
+            className="w-20 rounded border border-edge bg-void px-2 py-1 text-right outline-none focus:border-god" />
         </label>
-      </div>
+        <p>与全局调度取较长间隔，{frequency}检查一次。单机 MVU 只检查正式剧情回合，世界结算卡、重算和单独重 Roll MVU 都不会触发。</p>
+        <p className="text-amber-300">开启后，即使尚未建团，也会按间隔额外发送正文、主角姓名、在场 NPC 和团队资料，可能产生费用。</p>
+      </section>
+      <section className="rounded-lg border border-edge bg-panel p-3 space-y-2">
+        <h3 className="text-sm text-slate-200">冒险团演化与 NPC 入团</h3>
+        <p>通过 NPC 加入其他冒险团时，也会使用这里的接口生成团队档案。</p>
+        <p role="status" className={model ? 'text-god break-all' : 'text-amber-300'}>
+          {model ? `${source} · ${model}` : hasRoute ? '暂时没有可用接口，请检查路由。'
+            : shared ? '请配置正文接口或选择冒险团路由。' : '请补全接口地址、API Key 和模型 ID。'}
+        </p>
+        {(hasLibrary || hasRoute) && <ApiRoutePicker routeKey="team" independentTeam={!shared}
+          fallbackHint={shared ? '未选路由，沿用正文接口。' : '未选路由，使用下方单独配置。'} />}
+        {!shared && !hasRoute && <ApiEndpointEditor api={api} update={update}
+          parameterNote="冒险团演化和通过 NPC 入团时使用这些参数。"/>}
+      </section>
     </div>
   );
 }
 
-type TeamTab = 'settings' | 'api';
+function DispatchSettings() {
+  const auto = useTeam(s => s.dispatchReportAuto);
+  const setAuto = useTeam(s => s.setDispatchReportAuto);
+  const shared = useTeam(s => s.dispatchUseSharedApi);
+  return (
+    <div className="space-y-3">
+      <p className="text-[13px] text-dim leading-relaxed">
+        派遣战报和 AI 委托单独使用以下路由。评级、伤亡、战利品和收入由游戏结算，未生成战报时可查看系统纪要。
+      </p>
+      <ApiRoutePicker routeKey="dispatch" fallbackHint={shared ? '未选路由，沿用正文接口。' : '未选路由，使用已保存的派遣接口。'} />
+      <label className="flex items-center justify-between gap-3 rounded-lg border border-edge bg-panel px-3 py-2.5">
+        <div>
+          <div className="text-sm text-slate-200">归来时自动生成战报</div>
+          <div className="text-[13px] text-dim mt-0.5">关闭后可在「冒险团 → 派遣」手动生成战报。</div>
+        </div>
+        <Toggle label="归来时自动生成战报" checked={auto} onChange={() => setAuto(!auto)} />
+      </label>
+    </div>
+  );
+}
+
+const tabs = [['api', 'API 设置'], ['settings', '演化规则'], ['dispatch', '派遣战报']] as const;
 export default function AdventureTeamManager() {
-  const enabled = useTeam((s) => s.settings.enabled);
-  const setSettings = useTeam((s) => s.setSettings);
-  const [tab, setTab] = useState<TeamTab>('settings');
-  const tabs: { key: TeamTab; label: string; icon: string }[] = [
-    { key: 'settings', label: '演化设置', icon: '🛡' },
-    { key: 'api', label: 'API 设置', icon: '⚡' },
-  ];
+  const enabled = useTeam(s => s.settings.enabled);
+  const setSettings = useTeam(s => s.setSettings);
+  const state = useTeamEvolutionStatus();
+  const [tab, setTab] = useState<typeof tabs[number][0]>('api');
   return (
     <div className="space-y-4 max-w-2xl">
       <div className="flex items-start justify-between gap-4 border-b border-edge pb-4">
         <div>
           <h2 className="text-base font-bold text-slate-100">冒险团演化</h2>
-          <p className="text-sm text-dim mt-0.5">维护主角自己的冒险团：阶位 E-SSS / 经验+活跃度 / 成员 / 团队效果 / 考核试炼（跨世界保留，仅正文明确建团后运作）</p>
+          <p role="status">{state.mode} · {state.status}</p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <span className="text-sm text-dim font-mono">{enabled ? '已启用' : '已停用'}</span>
-          <Toggle checked={enabled} onChange={() => setSettings({ enabled: !enabled })} />
-        </div>
+        <label className="flex items-center gap-2 shrink-0 py-1">
+          <span className="text-sm text-dim">{enabled ? '已启用' : '已停用'}</span>
+          <Toggle label="启用冒险团演化" checked={enabled} onChange={() => setSettings({ enabled: !enabled })} />
+        </label>
       </div>
       <div className="flex gap-1 p-1 bg-panel rounded-lg border border-edge">
-        {tabs.map((t) => (
-          <button key={t.key} onClick={() => setTab(t.key)} className={`flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded text-sm font-mono transition-colors ${tab === t.key ? 'bg-god/10 text-god border border-god/30' : 'text-dim hover:text-slate-200'}`}>
-            <span>{t.icon}</span>{t.label}
-          </button>
+        {tabs.map(([key, label]) => (
+          <button key={key} type="button" aria-pressed={tab === key} onClick={() => setTab(key)}
+            className={`flex-1 rounded text-sm ${tab === key ? 'bg-god/10 text-god border border-god/30' : 'text-dim hover:text-slate-200'}`}>{label}</button>
         ))}
       </div>
+      {tab === 'api' && <ApiSection state={state} />}
       {tab === 'settings' && <SettingsSection />}
-      {tab === 'api' && <ApiSection />}
+      {tab === 'dispatch' && <DispatchSettings />}
     </div>
   );
 }

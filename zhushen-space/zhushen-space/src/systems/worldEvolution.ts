@@ -6,6 +6,7 @@ import {
 } from '../promptRules';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
+import { variableTiming } from './completionStatus';
 import { buildCanonWorldInjection, buildSuxiaoTrackInjection } from './promptInjections';
 import { isHomeWorld } from './playerVitals';
 import { sameWorld } from './worldScope';
@@ -18,12 +19,14 @@ import { StateTransactionError } from './stateTransaction';
 import { settleWorldEvolution } from './worldEvolutionSettlement';
 import { usePlayer } from '../store/playerStore';
 import { useWorldRecord } from '../store/worldRecordStore';
+import { previousWorldStory } from './standardWorldVisit';
+import { stripStateBlocks } from './stateParser';
+import { manualExtraPrefix, type ManualEvidence } from './manualEvolution';
 import { useMisc, buildMiscSystemPrompt, type WorldEvent } from '../store/miscStore';
 import { useCalendar } from '../store/calendarStore';
 import { serializeEvents, serializeTasks } from './miscParser';
 import { getPrompt } from '../store/promptOverrideStore';
 import { TRUTHS_MAINTAIN_RULE } from './plotThreads';
-import { arcJudgeInjection } from './storyArc';
 import type { ChatMessage } from './chatMessage';
 import { isMvuMode } from '../store/variableMode';
 import { prepareQuestEvolution } from './questSettlement';
@@ -117,6 +120,7 @@ export function causalWeightInjection(): string {
 }
 
 interface WorldContext extends EvolutionContext {
+  eventBook?(): Pick<import('./turnSettlement').TurnSettlement, 'actionClock' | 'turn'>;
   rows(): ChatMessage[];
   updateFloor(id: number, change: (rows: ChatMessage[]) => ChatMessage[]): void;
   setMiscPhaseLog(log: string): void;
@@ -128,15 +132,34 @@ export function createWorldEvolution(ctx: WorldContext) {
   const { currentTurn, evolutionTurn, setMiscPhaseLog } = ctx;
 
   const previous = ctx.prevWorldNameRef ?? { current: '' };
-  async function runMiscEvolutionPhase(narrative: string, _assistantMsgId?: number, shared?: SharedSummary, manual = false) {
+  async function runMiscEvolutionPhase(narrative: string, assistantMsgId?: number, shared?: SharedSummary, manual = false,
+    selection?: ManualEvidence) {
     if (isMvuMode()) return;
     const guard = evolutionTurn(currentTurn(), 'misc');
     const phaseGuard = { ...guard, current: () => guard.current() && !isMvuMode() };
     setMiscPhaseLog('');
     const M = useMisc.getState();
     if (!manual && !M.settings.enabled) return;
+    const book = !manual ? ctx.eventBook?.() : undefined;
+    const actionClock = book?.turn === guard.turn ? book.actionClock : undefined;
     const worldEnabled = M.settings.worldEnabled !== false;
-    const quest = M.settings.questEnabled !== false ? prepareQuestEvolution(phaseGuard, previous) : undefined;
+    // 额外要求随提示发给模型，不能充当任务验收、公告或新世界入场证据。
+    const evidence = manual ? selection?.body ?? narrative.split(manualExtraPrefix, 1)[0] : narrative;
+    // 单次重算没有消息编号，按楼层重算有编号。两条路径都只采信最新一条已发表、确实选中的常规正文。
+    const latest = manual && selection?.single !== false ? ctx.rows().at(-1) : undefined;
+    const source = latest?.raw || latest?.content;
+    const selectedText = latest?.content;
+    const manualStory = latest?.role === 'assistant' && source && (assistantMsgId == null || assistantMsgId === latest.id) &&
+      !latest.narrativeDraft && !latest.mvu && !source.includes('<世界结算>') &&
+      [latest.content, source, stripStateBlocks(source)].some(text => text.trim() === evidence.trim())
+      ? () => {
+        const row = ctx.rows().at(-1);
+        if (row?.role === 'assistant' && row.id === latest.id && !row.narrativeDraft && !row.mvu &&
+            row.content === selectedText && (row.raw || row.content) === source) return evidence;
+      } : undefined;
+    const previousStory = !manual || manualStory ? () => previousWorldStory(ctx.rows(), assistantMsgId) : undefined;
+    const quest = M.settings.questEnabled !== false
+      ? prepareQuestEvolution(phaseGuard, previous, previousStory, manual ? () => manualStory?.() : undefined) : undefined;
     if (!worldEnabled && !quest) {
       if (manual) setMiscPhaseLog('世界和任务都已关闭，请在杂项设置中启用至少一项。');
       return;
@@ -171,7 +194,7 @@ export function createWorldEvolution(ctx: WorldContext) {
       .replaceAll('${current_world_time}', M.worldTime || '（未设定）')
       .replaceAll('${current_world_name}', M.worldName || '轮回乐园')
       .replaceAll('${weather}', M.weather || '（未设定）')
-      .replaceAll('${current_tasks}', quest ? serializeTasks(M.tasks) : '（关闭）')
+      .replaceAll('${current_tasks}', quest ? serializeTasks(quest.promptTasks) : '（关闭）')
       .replaceAll('${world_events}', serializeEvents(M.worldEvents))
       .replaceAll('${next_available_task_id}', quest ? M.nextTaskId() : '（关闭）')
       // ── 原版 13 条规则里残留的占位符──
@@ -215,10 +238,10 @@ export function createWorldEvolution(ctx: WorldContext) {
         if (!list.length) return '（空——正文确立了"每年这天"的节日/生日/纪念日时再建档，没有就别硬造）';
         return list.map((it) => `${it.month}/${it.day}${(it.days ?? 1) > 1 ? `起${it.days}天` : ''} ${it.name}${it.world ? `（${it.world}）` : ''}`).join('；');
       })()}`
-      + '\n\n' + ALMANAC_MAINTAIN_RULE
-      + arcJudgeInjection();
+      + '\n\n' + ALMANAC_MAINTAIN_RULE;
     const systemPrompt = [
       worldPrompt, miscCodexInjection,
+      worldEnabled && actionClock ? '本轮已按' + actionClock.reason + '推进至 ' + actionClock.end + '，无需再次推进世界时间。' : '',
       quest ? questPrompt(quest, ctx.worldLoreTaskInjection?.() ?? '') : '已关闭任务维护，本次仅更新世界。',
       !worldPrompt.includes(narrative) ? '【本回合正文】\n' + narrative : '',
       '只返回一个完整 <upstore> 指令块，每条指令单独一行。无更新时返回 <upstore></upstore>。' +
@@ -231,7 +254,9 @@ export function createWorldEvolution(ctx: WorldContext) {
       const { content: reply, traceId } = responseCheck.watch(await apiChatFallback(chain, [
         { role: 'system', content: shared ? systemPrompt + '\n【输出补充】本回合仅剧情总结例外，允许在 </upstore> 之后追加独立总结块。\n' + shared.system : systemPrompt },
         { role: 'user', content: shared ? '请按要求先输出本轮 <upstore> 指令，另附剧情总结。以下素材仅用于总结，禁止据此更新本轮变量。\n' + shared.user : '请按【输出格式铁律】只输出 <upstore> 指令块。' },
-      ], { promptTask: shared ? 'worldWithSummary' : 'worldEvolution', timeoutMs: 120000, signal: phaseGuard.signal, requireContent: true }));
+      ], { promptTask: shared ? 'worldWithSummary' : 'worldEvolution', label: '世界与杂项演化',
+        timeoutMs: variableTiming.timeoutMs, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs,
+        signal: phaseGuard.signal, requireContent: true }));
       if (!phaseGuard.current()) return;
 
       const formal = evolutionReply(reply, '杂项', false);
@@ -243,9 +268,12 @@ export function createWorldEvolution(ctx: WorldContext) {
       if (!/<upstore\s*>/i.test(commands)) throw Error('未收到杂项或任务更新指令');
       const worldReply = weather ? commands + '\n' + weather : commands;
       const applied = settleWorldEvolution({
-        guard: phaseGuard, worldName: M.worldName, playerTier, round, worldEnabled, quest, narrative,
+        guard: phaseGuard, worldName: M.worldName, playerTier, round, worldEnabled, quest, narrative: evidence,
+        previousStory, actionClock, clockBefore: M,
       }, worldReply);
       if (applied != null && shared) { shared.reply = formal; shared.traceId = traceId; }
+      // 手动批次只在收到 true 后刷新一次自动档。成功的事务还可能推进物价、剧情弧或世界版本。
+      if (manual) return applied != null;
     } catch (error) {
       responseCheck.fail(error);
       if (!phaseGuard.current() && !(error instanceof StateTransactionError)) return;

@@ -2,9 +2,7 @@ import { useShopMarket } from '../store/shopMarketStore';
 import type { ShopEntity } from '../store/shopStore';
 import { useItems } from '../store/itemStore';
 import { runStateTransaction } from './stateTransaction';
-import { mpWsBase } from './mpConfig';
-import { chatAvatarVer, chatDicebearSeed } from './chatIdentity';
-import { chatNameColor } from './chatCosmetics';
+import { createLobbySocket } from './lobbySocket';
 import { shrinkDataUrl } from './imageGen';
 import { pushSceneNotice } from './allocNotice';
 import type { PublishedShop, ShopInbound, ShopOutbound } from './shopProtocol';
@@ -16,12 +14,9 @@ import type { PublishedShop, ShopInbound, ShopOutbound } from './shopProtocol';
 
 const RATE_MSG = '操作太快了，稍等一下';
 
-let ws: WebSocket | null = null;
-let hbTimer: any = null;
-let reconnectTimer: any = null;
-let manualClose = false;
-let curName = '道友';
-let curToken = '';
+const { connect, leave, sendRaw, isOpen } = createLobbySocket<ShopInbound, ShopOutbound>(
+  'shop', set, dispatch, () => useShopMarket.getState().reset(),
+);
 
 function set(p: Partial<ReturnType<typeof useShopMarket.getState>>) { useShopMarket.getState()._set(p as any); }
 
@@ -54,33 +49,6 @@ async function buildSnapshot(shop: ShopEntity): Promise<any> {
     type: shop.type, name: shop.name, intro: shop.intro, tagline: shop.tagline, ownerPersona: shop.ownerPersona,
     currency: shop.currency, entryFee: shop.entryFee, world: shop.world, sign, signs, goods, girls, smith,
   };
-}
-
-function connect(name: string, token: string) {
-  cleanup();
-  manualClose = false;
-  curName = (name || '').trim() || '道友';
-  if (token) curToken = token;
-  set({ status: 'connecting', error: null });
-  const url = `${mpWsBase()}/api/shop/ws`
-    + `?token=${encodeURIComponent(curToken)}`
-    + `&name=${encodeURIComponent(curName)}`
-    + `&avv=${chatAvatarVer()}`
-    + `&ds=${encodeURIComponent(chatDicebearSeed())}`
-    + `&nc=${encodeURIComponent(chatNameColor())}`;
-  ws = new WebSocket(url);
-  ws.onopen = () => { set({ status: 'connected', error: null }); startHb(); };
-  ws.onmessage = (ev) => {
-    if (ev.data === 'pong') return;
-    let m: any; try { m = JSON.parse(ev.data); } catch { return; }
-    dispatch(m);
-  };
-  ws.onclose = () => {
-    stopHb();
-    if (manualClose) { set({ status: 'closed' }); }
-    else { set({ status: 'connecting' }); scheduleReconnect(); }
-  };
-  ws.onerror = () => { set({ error: '连接错误' }); };
 }
 
 function dispatch(m: ShopInbound) {
@@ -138,27 +106,6 @@ async function publishShop(shop: ShopEntity): Promise<boolean> {
   return sendRaw({ type: 'publish_shop', srcId: shop.id, shopType: shop.type, name: shop.name, snapshot });
 }
 
-function sendRaw(obj: ShopOutbound) {
-  if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
-  return false;
-}
-function startHb() { stopHb(); hbTimer = setInterval(() => { try { ws?.send('ping'); } catch {} }, 25000); }
-function stopHb() { if (hbTimer) { clearInterval(hbTimer); hbTimer = null; } }
-function scheduleReconnect() {
-  if (reconnectTimer || manualClose) return;
-  reconnectTimer = setTimeout(() => { reconnectTimer = null; if (!manualClose) connect(curName, curToken); }, 2000);
-}
-function cleanup() {
-  stopHb();
-  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-  if (ws) { try { ws.onclose = null; ws.close(); } catch {} ws = null; }
-}
-function leave() {
-  manualClose = true;
-  cleanup();
-  useShopMarket.getState().reset();
-}
-
 export const shopClient = {
   connect,
   leave,
@@ -167,5 +114,5 @@ export const shopClient = {
   visit: (shopId: string) => sendRaw({ type: 'visit', shopId }),
   reportEarn: (shopId: string, amount: number, currency: string) => sendRaw({ type: 'earn', shopId, amount, currency }),   // 在他人店消费 → 记进店主云端营收
   collectRevenue: () => sendRaw({ type: 'collect_revenue' }),
-  isOpen: () => !!ws && ws.readyState === 1,
+  isOpen,
 };

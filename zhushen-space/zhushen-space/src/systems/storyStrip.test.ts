@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { MiscTask } from '../store/miscStore';
-import { pickThreads, pickQuests, weatherGlyph } from './storyStrip';
+import { pickThreads, pickQuests, stripTime, weatherGlyph } from './storyStrip';
+import { questDeadlineText } from './questRings';
 import { DUN_AGE } from './plotThreads';
 
 const row = (id: string, title: string, state: string, expect = '') => ({ id, title, state, expect });
@@ -73,6 +74,20 @@ describe('pickThreads（楼层信息条·伏笔段）', () => {
 });
 
 describe('pickQuests（楼层信息条·任务段）', () => {
+  it('显示全部进行中任务，兼容旧档已完成环且保留紧迫的当环期限', () => {
+    const rows = Array.from({ length: 7 }, (_, i) => task({ id: 'T_' + (i + 1), name: '主线' + i,
+      endTime: '雾月19日 21:15', currentRing: 1, rings: [
+        { idx: 1, goal: '前往车站', status: '已完成' as 'done' },
+        { idx: 2, goal: '查验齿盘', status: 'active', endTime: '白塔历114年·雾月13日 03:00' },
+      ] }));
+    const result = pickQuests(rows);
+    expect(result).toHaveLength(7);
+    expect(result[0]).toMatchObject({ ringIdx: 2, ringGoal: '查验齿盘', endTime: '雾月19日 21:15' });
+    expect(questDeadlineText('白塔历114年·雾月12日 21:15', result[0].ringEnd)).toContain('剩5时45分');
+    expect(questDeadlineText('白塔历114年·雾月12日 21:15', '03:00')).toBe('03:00');
+    expect(stripTime('云苔荒原', '云苔荒原 第2天 12:20', '晴')).toBe('第2天 12:20 · 云苔荒原 · 晴');
+    expect(pickQuests([task({ ...rows[0], rings: rows[0].rings?.slice(0, 1) })])[0].ringLabel).toBe('已达成 1/1 环');
+  });
   it('主线置顶，其余保持既有顺序', () => {
     const out = pickQuests([
       task({ id: 'T_1', name: '支线甲' }),

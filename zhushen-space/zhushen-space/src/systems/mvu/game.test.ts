@@ -13,6 +13,7 @@ import { clearTurnChanges } from '../turnChanges';
 import { runStateTransaction } from '../stateTransaction';
 import { playerMaxHp, playerMaxEp } from '../playerVitals';
 import { buildMvuGameData, planMvuGameChanges } from './game';
+import { withMvuBounds } from './limits';
 
 const potion: InventoryItem = {
   id: 'I_B1_1', name: '止血药', category: '消耗品', quantity: 5,
@@ -35,6 +36,8 @@ function settle(mvu: ReturnType<typeof planMvuGameChanges>) {
     new TurnSettlement(7).apply('停下休息。<state>乐园币 += 999</state>', 'narrative', {
       mvu: { ...mvu, plan: {} }, deferItemCreate: false,
     });
+    // 与 narrative.ts 一致，在同轮装备、限时加成和属性落盘后单独结算血蓝。
+    mvu.applyVitals();
   });
 }
 
@@ -182,25 +185,39 @@ describe('MVU 游戏变量', () => {
     expect(current()).toEqual(before);
   });
 
+  it('自动校正生命、法力、货币和自定义数值，保留未格式化的单行状态与按编号改名的物品', () => {
+    const before = current(), after = structuredClone(before), notes: string[] = [];
+    Object.assign(after.主角, { 生命值: -1, 法力值: playerMaxEp() + 1, 灵魂钱币: 0.5, 世界之源: 1.23, 状态: '轻伤' });
+    after.自定义变量.饥饿 = 101;
+    after.背包.I_B1_1.名称 = '红药';
+    withMvuBounds(notes, () => settle(planMvuGameChanges(before, after)));
+    expect(current()).toEqual({ ...after, 主角: { ...after.主角, 生命值: 0, 法力值: playerMaxEp(), 灵魂钱币: 1, 世界之源: 1.2 },
+      自定义变量: { ...after.自定义变量, 饥饿: 100 } });
+    expect(notes).toEqual(expect.arrayContaining([
+      '主角 · 生命值 -1 → 0（下限）', '主角 · 法力值 ' + (playerMaxEp() + 1) + ' → ' + playerMaxEp() + '（上限）',
+      '主角 · 灵魂钱币 0.5 → 1（取整）', '主角 · 世界之源 1.23 → 1.2（精度）', '自定义变量 · 饥饿 101 → 100（上限）',
+    ]));
+  });
+
   const invalid: [string, (v: View) => unknown][] = [
     ['只读字段', v => v.主角.姓名 = '其他人'],
     ['删除字段', v => delete v.世界.名称],
     ['指令注入', v => v.主角.外观 = '无"></state><state>乐园币 += 50'],
-    ['缺少状态四段', v => v.主角.状态 = '轻伤'],
-    ['错误生命值', v => v.主角.生命值 = -1],
+    ['状态含指令', v => v.主角.状态 = '<state>攻击 += 5</state>'],
+    ['错误生命值', v => v.主角.生命值 = '负一'],
     ['非有限数', v => v.主角.理智值 = NaN],
-    ['超上限', v => v.主角.法力值 = playerMaxEp() + 1],
-    ['小数货币', v => v.主角.灵魂钱币 = 0.5],
-    ['错误精度', v => v.主角.世界之源 = 1.23],
+    ['法力含单位', v => v.主角.法力值 = '3点'],
+    ['货币含公式', v => v.主角.灵魂钱币 = '1/2'],
+    ['百分号混入', v => v.主角.世界之源 = '1.23%'],
     ['时间倒退', v => v.世界.时间 = '第1天 08:45'],
     ['错误时间', v => v.世界.时间 = '第2日 25:00'],
     ['丢失原日期', v => v.世界.时间 = '11:30'],
     ['缺少表情', v => v.主角.状态 = '重伤:X(失血|||战斗)'],
     ['作者偏好', v => v.自定义变量.世界观偏好 = '未知'],
-    ['变量越界', v => v.自定义变量.饥饿 = 101],
+    ['非数值变量', v => v.自定义变量.饥饿 = '饱腹'],
     ['变量类型不符', v => v.自定义变量.结盟 = 'false'],
     ['物品锁定', v => v.背包.I_B1_3.数量 = 0],
-    ['物品改名', v => v.背包.I_B1_1.名称 = '红药'],
+    ['物品改成已有名称', v => v.背包.I_B1_1.名称 = '灵石'],
     ['重复创建', v => v.新增物品.push(award, award)],
     ['伪装货币', v => v.新增物品.push({ ...award, 名称: '乐园币' })],
     ['伪造装备', v => v.新增物品.push({ ...award, 类型: '装备' })],

@@ -1,6 +1,7 @@
 import { mvuNumericInput } from './limits';
 import { integerAlias } from './rowAliases';
 import { repairNpcItems } from './npcItemTypes';
+import { isRelaxedMvu } from './relaxed';
 import { heroRepairer } from './heroRepair';
 import { TIERS } from '../derivedStats';
 import { isHomeWorld } from '../worldScope';
@@ -13,6 +14,44 @@ const baseKeys = ['op', 'path', 'value'];
 const exact = (item: Row) => Object.hasOwn(item, 'value') && Object.keys(item).every(k => baseKeys.includes(k));
 const safeText = (v: unknown): v is string => typeof v === 'string' && !!v.trim() && v.length <= 64 &&
   !/[\p{Cc}\p{Cf}|<>"\\={}\u2028\u2029]|[A-Za-z_]\w*\s*\(/u.test(v);
+
+// 只用于新建人物。与只读上限相同的满值不参与面板计算，受伤、冲突、缺值仍走正常校验。
+function normalizeFreshCard(value: Row, note: (text: string) => void) {
+  for (const key of ['HP', 'EP']) {
+    const max = '_' + key + '上限';
+    const full = value[max];
+    if (Object.hasOwn(value, max) && typeof full === 'number' && Number.isSafeInteger(full) &&
+        full > 0 && value[key] === full && !(key + '_Max' in value) && !(key + '_Cur' in value)) {
+      delete value[max];
+      delete value[key];
+      note('新人物 ' + key + ' 已满，忽略复述的只读上限，由本地档案计算');
+    }
+  }
+  for (const key of ['技能', '新增技能', '天赋', '新增天赋']) {
+    const rows = value[key];
+    if (!Array.isArray(rows) && !object(rows)) continue;
+    let changed = 0;
+    const normalize = (row: unknown) => {
+      if (!object(row)) return row;
+      if (key.endsWith('技能') && typeof row.消耗 === 'number' && Number.isSafeInteger(row.消耗) && row.消耗 >= 0) {
+        changed++;
+        return { ...row, 消耗: String(row.消耗) };
+      }
+      if (key.endsWith('天赋') && row.移除 === false) {
+        changed++;
+        const copy = { ...row };
+        delete copy.移除;
+        return copy;
+      }
+      return row;
+    };
+    const copy = Array.isArray(rows) ? rows.map(normalize) : Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, normalize(v)]));
+    if (changed) {
+      value[key] = copy;
+      note('新人物' + key + ' ' + changed + ' 项' + (key.endsWith('技能') ? '消耗转为同值文本' : '略去未移除标记'));
+    }
+  }
+}
 
 function person(item: Row, note: (text: string) => void) {
   const source = item.value;
@@ -35,6 +74,7 @@ function person(item: Row, note: (text: string) => void) {
     delete value.外貌;
     note('将人物外貌映射到外观，保留常驻外貌与外貌详情');
   }
+  if (isRelaxedMvu()) normalizeFreshCard(value, note);
   const rank = value.阶位;
   if (typeof rank === 'string' && safeText(value.身份) && value.身份.length <= 48) {
     const [head, suffix, ...rest] = rank.split('|');
@@ -54,7 +94,6 @@ const integerPaths = [
   /^\/世界\/当地货币$/,
   /^\/主角\/(?:等级|生命值|法力值|理智值|理智上限|攻击|防御|主神奖励点|乐园币|灵魂钱币)$/,
   /^\/基础属性\/(?:力量|敏捷|体质|智力|魅力|幸运)$/,
-  /^\/世界声誉\/(?:官方评价|民间口碑|暗域地位|业界声望)$/,
   /^\/能量条\/[a-zA-Z0-9_]+\/当前值$/,
   /^\/(?:在场NPC|宠物)\/[CG]\d{1,12}\/(?:HP|EP|好感度|信任|尊重|情欲|沉沦|幸运增量|基础属性\/(?:力量|敏捷|体质|智力|魅力))$/,
 ];
@@ -103,7 +142,7 @@ function calendarCorrection(patch: unknown[], world: Row) {
 
 // 只读取已声明的字段类型，不能把编号、描述或玩家自定义变量猜成数字。
 const numericAdditions = new Map<string, readonly string[]>([
-  ['新增势力', ['对主角态度']], ['新增世界历', ['月', '日', '持续天数']], ['新增建筑', ['等级']],
+  ['新增势力', ['对主角态度']],
 ]);
 function nativeField(item: Row, data: Row, note: (s: string) => void) {
   if (typeof item.path !== 'string') return item;
@@ -127,17 +166,25 @@ function nativeField(item: Row, data: Row, note: (s: string) => void) {
     const raw = item.value;
     const value = object(raw) ? { ...raw } : raw;
     let fixed = false;
+    let renamed = false;
+    // 新登场组织的摘要偶尔沿用其他档案模板。已有不同背景时不替模型选值。
+    if (isRelaxedMvu() && path === '/新增势力/-' && object(value) && Object.hasOwn(value, '简介') &&
+        typeof value.简介 === 'string' && value.简介.trim() &&
+        (!Object.hasOwn(value, '背景') || value.背景 === value.简介)) {
+      value.背景 = value.简介;
+      delete value.简介;
+      renamed = true;
+      note('按势力档案模板将简介写入背景');
+    }
     if (object(value)) for (const k of numericAdditions.get(keys.at(-2)!) ?? []) {
       const n = integerAlias(value[k]);
       if (n !== value[k]) { value[k] = n; fixed = true; }
     }
-    if (item.op === 'add' || fixed) {
-      note('按数组模板规范追加操作及数值字段');
-      return { ...item, op: 'insert', value };
-    }
+    if (item.op === 'add' || fixed) note('按数组模板规范追加操作及数值字段');
+    if (item.op === 'add' || fixed || renamed) return { ...item, op: 'insert', value };
   }
   if ((item.op !== 'replace' && item.op !== 'delta') || !object(target) || !Object.hasOwn(target, key) ||
-      typeof item.value !== 'string' || !/^(任务|势力|领地|冒险团|万族|世界历|世界事件|传闻|副职业|原著路线|剧情弧|限时状态|天赋|称号|成就)$/.test(keys[0])) return item;
+      typeof item.value !== 'string' || !/^(任务|势力|副职业|限时状态|天赋|称号)$/.test(keys[0])) return item;
   const old = target[key];
   let value: unknown = item.value;
   if (typeof old === 'number' && Number.isSafeInteger(old)) value = integerAlias(item.value, item.op === 'delta');

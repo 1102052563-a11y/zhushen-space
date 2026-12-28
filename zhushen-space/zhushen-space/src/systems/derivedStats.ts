@@ -438,11 +438,6 @@ export function clampLevelToTier(level: number, tier?: string): number {
 export function trueAttr(value: number): number {
   return Math.floor(Math.max(0, value || 0) / 80);
 }
-export function trueAttrs<T extends Record<string, number>>(attrs: T): T {
-  const out = {} as Record<string, number>;
-  for (const k of Object.keys(attrs)) out[k] = trueAttr(attrs[k]);
-  return out as T;
-}
 
 /* 合法阶位枚举（轮回乐园），由低到高。阶位字段只允许这些值。 */
 export const TIERS = ['一阶', '二阶', '三阶', '四阶', '五阶', '六阶', '七阶', '八阶', '九阶', '绝强', '巅峰绝强', '至强', '巅峰至强', '无上之境'] as const;

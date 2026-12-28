@@ -4,6 +4,7 @@ import { PanelMark } from './PanelChrome';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useWorkshop } from '../store/workshopStore';
 import { AutoText } from './AutoText';
+import { ForgeMark } from './resonance/ForgeMark';
 import TreeCanvas from './TreeCanvas';
 import { autoLayout } from '../systems/skillTree';
 import type { TreeDef } from '../store/skillTreeStore';
@@ -732,7 +733,7 @@ function CardItemList({ title, items }: { title: string; items: any[] }) {
         <div key={i} className="text-[12px] border-l-2 border-edge pl-2">
           <span className="text-slate-100 font-semibold"><AutoText text={it.name} /></span>
           {it.gradeDesc && <span className="text-[10px] text-dim/45 ml-1.5">{it.gradeDesc}</span>}
-          {it.enhanceLevel ? <span className="text-[10px] text-amber-300/70 ml-1">+{it.enhanceLevel}</span> : null}
+          {it.enhanceLevel ? <span className="inline-flex align-middle ml-1"><ForgeMark item={it} compact/></span> : null}
           {(it.combatStat || it.durability) && <div className="text-dim/60">{[it.combatStat, it.durability ? `耐久${it.durability}` : ''].filter(Boolean).join(' · ')}</div>}
           {it.effect && <div className="text-dim/70 whitespace-pre-wrap">{it.effect}</div>}
           {it.affix && <div className="text-fuchsia-300/60">{it.affix}</div>}

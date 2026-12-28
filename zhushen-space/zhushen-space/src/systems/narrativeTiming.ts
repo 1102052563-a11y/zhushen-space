@@ -1,3 +1,5 @@
+import type { TurnManager } from './turnManager';
+
 /** 普通正文的单次调用计时。单位为毫秒，未观察到的事件留空，0 表示发生在同一毫秒。 */
 export interface NarrativeTiming {
   prepareMs?: number;     // 点击至首次发起请求
@@ -5,6 +7,9 @@ export interface NarrativeTiming {
   reasoningMs?: number;   // 首次请求至首个推理标记
   reasoningEndMs?: number; // 首次请求至推理块结束信号，缺少明确结束事件时以推理后的首段文本为准
   visibleMs?: number;     // 首次请求至首次显示正文
+  storyCompleteMs?: number; // 点击至收完正文回复
+  variablesMs?: number;  // 点击至本轮关键结算完成
+  readyMs?: number;      // 点击至操作锁与结算屏障均已释放
   totalMs: number;        // 点击至完成、中止或失败
   attempts: number;
   aborted: boolean;
@@ -17,7 +22,7 @@ export class NarrativeTimer {
 
   constructor(private readonly clickedAt = performance.now()) {}
 
-  private elapsed() {
+  elapsed() {
     return Math.max(0, Math.round(performance.now() - this.clickedAt));
   }
 
@@ -37,7 +42,27 @@ export class NarrativeTimer {
   reasoningEnd() {
     if (this.marks.reasoningMs !== undefined) this.mark('reasoningEndMs');
   }
+  storyComplete() {
+    if (!this.result) this.marks.storyCompleteMs ??= this.elapsed();
+  }
   visible() { this.mark('visibleMs'); }
+
+  /** 不阻塞发送。失败、回退或切档不补记旧回合的成功时间。 */
+  observeSettlement(turns: TurnManager, current: () => boolean, update: (times: Partial<NarrativeTiming>) => void) {
+    void turns.waitForSettlement(null).then(ok => {
+      if (!ok || !current() || turns.snapshot().unfinished) return;
+      update({ variablesMs: this.elapsed() });
+      const check = () => {
+        const s = turns.snapshot();
+        if (!current() || s.unfinished || s.settling) return unsubscribe();
+        if (s.operation || s.generating) return;
+        unsubscribe();
+        update({ readyMs: this.elapsed() });
+      };
+      const unsubscribe = turns.subscribe(check);
+      check();
+    });
+  }
 
   finish(aborted = false): NarrativeTiming {
     return this.result ??= { ...this.marks, totalMs: this.elapsed(), aborted };

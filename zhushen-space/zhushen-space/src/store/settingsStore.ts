@@ -64,10 +64,14 @@ export interface MvuBreakOptions {
   randomHeader: boolean;
 }
 
-/** MVU 本地校验策略：lenient 不因本地校验拦住整轮；manual 保留拦截并人工修正。 */
-export type MvuGuardMode = 'lenient' | 'manual';
+/** native 直接写入变量，relaxed 按指令结算，lenient 增加剧情核对，manual 还要求整批通过。 */
+export type MvuGuardMode = 'native' | 'relaxed' | 'lenient' | 'manual';
 export function readMvuGuardMode(value: unknown): MvuGuardMode {
-  return value === 'manual' ? 'manual' : 'lenient';
+  return value === 'native' || value === 'manual' || value === 'lenient' ? value : 'relaxed';
+}
+
+export function variableTemperatureOf(value: unknown) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(2, Math.max(0, value)) : 0.2;
 }
 
 function readMvuBreak(value?: Partial<MvuBreakOptions> | null): MvuBreakOptions {
@@ -120,11 +124,19 @@ export function activeApiRoute(s: Pick<SettingsState, 'apiLibrary' | 'apiRoutes'
     .map((id) => s.apiLibrary.find((e) => e.id === id))
     .filter((e): e is ApiEndpoint => !!e && e.enabled && !!e.baseUrl && !!e.apiKey);
 }
-/** 解析某功能的接口调用链（按优先级，上=先调用，失败 fallback）。
- *  路由有启用接口 → 返回该链；否则回退到传入的 legacy 单配置。 */
-export function resolveApiChain(key: string, legacy: ApiConfig): ApiConfig[] {
-  const chain = activeApiRoute(useSettings.getState(), key).map(endpointToConfig);
-  return chain.length ? chain : [legacy];
+/** 只在没有可用路由且调用方提供了备用配置时回退。设置预览可传入同一份快照。 */
+export function resolveApiChain(key: string, legacy: ApiConfig | undefined,
+  source: Pick<SettingsState, 'apiLibrary' | 'apiRoutes'> = useSettings.getState()): ApiConfig[] {
+  const chain = activeApiRoute(source, key).map(endpointToConfig);
+  return chain.length ? chain : legacy ? [legacy] : [];
+}
+
+/** 功能自己的有效路由优先。只有开启共用正文时，才沿用正文路由、顺序及其旧版备用配置。 */
+export function resolveFeatureApiChain(key: string, shareText: boolean, own: ApiConfig,
+  source: Pick<SettingsState, 'apiLibrary' | 'apiRoutes' | 'textUseSharedApi' | 'api' | 'textApi'> = useSettings.getState()) {
+  const direct = resolveApiChain(key, undefined, source);
+  if (direct.length || !shareText) return direct.length ? direct : [own];
+  return resolveApiChain('text', source.textUseSharedApi ? source.api : source.textApi, source);
 }
 
 // SillyTavern 正则脚本（兼容 ST 导出格式）
@@ -288,7 +300,6 @@ function extractGenParams(data: any): Partial<TextGenPreset> {
 export interface WorldDetailInjectConfig {
   mode: 'layered' | 'full' | 'off';       // 正文注入模式：layered=分层节选(默认) / full=整份档案(旧行为·档案会摊开含后续剧情) / off=不注入
   budget: 'lean' | 'standard' | 'rich';   // 分层体量档位 → 三层预算成套缩放（见 worldDetailInject.BUDGET_SCALE）
-  outlineFull: boolean;                   // 细纲(规划层)是否拿完整档案（含未来阶段+隐藏剧情）；关=细纲也用分层节选
 }
 
 export type NarrativePov = 'off' | 'first' | 'second' | 'third';  // 叙事人称：off=跟随预设（不干预）
@@ -325,7 +336,7 @@ interface SettingsState {
   setReading: (patch: Partial<{ fontSize: number; letterSpacing: number; lineHeight: number; paraSpacing: number; fontFamily: 'default' | 'kai' | 'song'; dialogueHl: boolean; innerDim: boolean; codexHl: boolean; codexWiki: boolean }>) => void;
   storyStrip: { on: boolean; quest: boolean; thread: boolean; time: boolean; almanac: boolean };   // 楼层信息条（components/StoryStrip）：贴在最新正文末尾的扁条，四段=世界时间·天气 / 任务 / 伏笔 / 历(未来七天)，点某段就地展开。纯只读展示：不调 API、不写 store、不注入 AI；全段关掉即整条不出现
   setStoryStrip: (patch: Partial<{ on: boolean; quest: boolean; thread: boolean; time: boolean; almanac: boolean }>) => void;
-  inlineComm: { on: boolean; everyN: number };   // 📨 NPC主动来讯（借鉴Abstract外置手机·意图两阶段）：正文尾可附<通讯>意图块→私信链路二次生成落 DmPanel；everyN=至少隔几回合才允许再来一条（注入侧冷却，不注入 AI 就发不了）
+  inlineComm: { on: boolean; everyN: number };   // 剧情触发和随机私信共用开关，everyN 为最短回合间隔
   setInlineComm: (patch: Partial<{ on: boolean; everyN: number }>) => void;
   uiTheme: string;  // 主题配色（整体界面色+文字色）key，见 systems/uiThemes.ts（paradise 跟随所属乐园，paradise-* 固定外观，其余使用普通配色）
   setUiTheme: (v: string) => void;
@@ -342,8 +353,6 @@ interface SettingsState {
   setNavCollapsed: (names: string[]) => void;
   holoCardFx: boolean;  // 全息卡片特效总开关：on=立绘/物品/装备显示全息卡（默认）；off=普通图片（回退原样）
   setHoloCardFx: (v: boolean) => void;
-  plotChoices: boolean;   // 剧情选项：每段正文生成后，额外生成 8 个主角行动选项（最后 1 个限制级）
-  setPlotChoices: (v: boolean) => void;
   fanficMode: boolean;    // 同人增强：识别已知作品角色→输出/锁定设定→下回合注入正文防 OOC
   setFanficMode: (v: boolean) => void;
   factCheck: boolean;     // 事实增强：核实正文里的现实可查证元素→锁定时代/事实锚点→下回合注入防穿帮
@@ -413,7 +422,11 @@ interface SettingsState {
   mvuApi: ApiConfig;
   mvuBreak: MvuBreakOptions;
   mvuContext: MvuContextOptions;
-  mvuGuardMode: MvuGuardMode; // 自动放行或保留拦截后人工修正
+  variableTemperature: number;
+  variableAutoRepair: boolean;
+  variableJson: boolean;
+  variableRepairEndpoint: string;
+  mvuGuardMode: MvuGuardMode;
   mvuUseSharedApi: boolean;  // 包括正文路由。关闭时使用 MVU 自己的路由或单独配置。
   mvuSeparate: boolean;      // 正文之后单独请求变量。默认同一次生成，避免额外调用。
   textStream: boolean;
@@ -430,28 +443,7 @@ interface SettingsState {
   customCss: { text: string; scope: 'chat' | 'global'; enabled: boolean };   // 全局自定义 CSS（酒馆美化包入口）：scope=chat 时选择器强制作用域进聊天区，global=原样全局注入
   renderVars: boolean;              // 🧩 渲染期变量（默认关）：楼层显示时把 {{getvar::名}}/${名}/<if var> 就地替换成当前值（仅显示层·原文不改·systems/renderVars.ts）
   renderHtmlSandbox: boolean;       // 前端卡：正文里 ```html 代码块/完整 HTML 文档渲染成 sandbox iframe（脚本可跑·与宿主完全隔离）；默认关
-  plotGuidance: boolean;            // 剧情指导：正文生成前先跑一次"剧情优化建议"调用 → 像叙事回忆一样注入主正文（仅一次正文生成·受指导）
-  planningReview: boolean;          // 正文前审核窗：剧情指导的产出先弹窗给玩家编辑确认，再写正文（细纲本就有弹窗）
-  guidancePrompt: string;           // 剧情指导自定义提示词（留空=用内置 PLOT_GUIDANCE_RULE）
-  choicesPrompt: string;            // 剧情选项自定义提示词·**完全覆盖**（留空=用内置 PLOT_CHOICES_RULE；填了则整段替换掉内置的选项规则）
-  // 细纲：正文生成前先跑一次「细纲师」（信息注入与正文一致·独立API·A2：不带正文预设只发 OUTLINE_GEN_RULE）→ 弹窗给玩家编辑 → 确认后作为「必须遵循」深注入正文。与剧情指导互斥（UI 侧强制）。
-  outlineEnabled: boolean;
-  outlinePrompt: string;            // 细纲生成自定义提示词·**完全覆盖**（留空=用内置 OUTLINE_GEN_RULE；填了则整段替换掉内置的人设/COT/格式）
-  outlineBias: string;              // 细纲「创作偏好/倾向」·**追加**（追加在内置提示词后·只改"写什么/往哪偏/侧重什么"·不动内置格式/层级/字段）
-  outlineWordTarget: number;        // 细纲/正文的字数目标（0=不限定，由 AI 按体量把握）
-  outlineApi: ApiConfig;            // 细纲独立 API（outlineUseSharedApi=false 时用；否则复用正文/共享 API，或配 'outline' 路由）
-  outlineUseSharedApi: boolean;
   preludePrompt: string;            // 玩家常驻「前置提示词」：每回合注入正文最深处(紧贴输入前)，玩家可编辑；留空=不注入
-  // 角色立场简报：给「正文前的规划调用」（细纲）额外喂一份**只含人格**的瘦档案（性格/四轴/原则/口癖/关系/动机），
-  //   让它按人设排演本回合各角色的反应，再随规划产物一起注入正文（治配角同质化/OOC/谄媚）。
-  //   只在细纲开启时生效，**不新增任何 API 调用**。见 systems/castBrief.ts
-  castBrief: boolean;
-  castBriefMax: number;             // 最多喂几位候选角色（默认 6；人多字段少，总开销低于 2 张全量 NPC 卡）
-  // 🫀 逐角色心流独白（借鉴 SoulLink·默认关）：发送时对排序前 N 位**在场**角色各发一次独立小调用（每人只见自己的瘦档案→信息盲区物理隔离），
-  //   产出第一人称心流，作为「导演注」注入正文。与检定/细纲/推进的等待窗口**并行**起跑，正文组装时最多再等 20s，超时/失败=不注入（fail-open）。
-  //   独立接口槽 'npcMindflow'（未配置回退 NPC 演化链）。见 systems/mindflow.ts
-  mindflowEnabled: boolean;
-  mindflowMax: number;              // 每回合最多推演几位在场角色（默认 2，上限 4——每位=一次独立调用）
   textAvailableModels: string[];
   textModelsLoading: boolean;
   textModelsError: string;
@@ -483,6 +475,7 @@ interface SettingsState {
   setMvuApi: (patch: Partial<ApiConfig>) => void;
   setMvuBreak: (patch: Partial<MvuBreakOptions>) => void;
   setMvuContext: (patch: Partial<MvuContextOptions>) => void;
+  setVariableOptions: (patch: Partial<Pick<SettingsState, 'variableTemperature' | 'variableAutoRepair' | 'variableJson' | 'variableRepairEndpoint'>>) => void;
   setMvuGuardMode: (mode: MvuGuardMode) => void;
   setMvuUseSharedApi: (v: boolean) => void;
   setMvuSeparate: (v: boolean) => void;
@@ -495,21 +488,9 @@ interface SettingsState {
   setCustomCss: (patch: Partial<{ text: string; scope: 'chat' | 'global'; enabled: boolean }>) => void;
   setRenderVars: (v: boolean) => void;
   setRenderHtmlSandbox: (v: boolean) => void;
-  setPlotGuidance: (v: boolean) => void;
-  setPlanningReview: (v: boolean) => void;
-  setGuidancePrompt: (v: string) => void;
-  setChoicesPrompt: (v: string) => void;
-  setOutlineEnabled: (v: boolean) => void;
-  setOutlinePrompt: (v: string) => void;
-  setOutlineBias: (v: string) => void;
-  setOutlineWordTarget: (v: number) => void;
-  setOutlineApi: (patch: Partial<ApiConfig>) => void;
-  setOutlineUseSharedApi: (v: boolean) => void;
+  compactNarrative: boolean;
+  setCompactNarrative: (v: boolean) => void;
   setPreludePrompt: (v: string) => void;
-  setCastBrief: (v: boolean) => void;
-  setCastBriefMax: (v: number) => void;
-  setMindflowEnabled: (v: boolean) => void;
-  setMindflowMax: (v: number) => void;
   fetchTextModels: () => Promise<void>;
   importTextWorldBook: (raw: string, fileName?: string, builtin?: boolean, builtinKey?: string) => { ok: boolean; message: string };
   toggleTextWorldBook: (id: string) => void;
@@ -782,6 +763,14 @@ function forkIfBuiltin<T extends { builtin?: boolean }>(x: T): T {
   return x.builtin ? { ...x, builtin: false } : x;
 }
 
+// 同一毫秒可导入多本资料。只给新增项分配未占用的 id，不能改写已有的用户副本或其引用。
+function newLibraryId(items: readonly { id: string }[], preferred: string) {
+  const used = new Set(items.map(item => item.id));
+  let id = preferred;
+  for (let n = 2; used.has(id); n++) id = preferred + '-' + n;
+  return id;
+}
+
 function buildRegexOps(set: SetFn) {
   // ── 全局正则 ──
   function updateGlobal(updater: (arr: RegexScript[]) => RegexScript[]) {
@@ -891,7 +880,6 @@ export const useSettings = create<SettingsState>()(
       navGrouped: true,
       navCollapsed: [],
       holoCardFx: true,
-      plotChoices: false,
       fanficMode: false,
       factCheck: false,
       miniTheater: false,
@@ -913,7 +901,7 @@ export const useSettings = create<SettingsState>()(
       apiThrottle: { maxConcurrent: 3, minGapMs: 250 },
       phaseSched: {},
       storyConfig: { ...defaultStoryConfig },
-      worldDetailInject: { mode: 'layered', budget: 'standard', outlineFull: true },
+      worldDetailInject: { mode: 'layered', budget: 'standard' },
       nmApi: { ...DEFAULT_API },
       nmUseSharedApi: true,
       nmAvailableModels: [],
@@ -935,7 +923,11 @@ export const useSettings = create<SettingsState>()(
       mvuApi: { ...DEFAULT_API },
   mvuBreak: readMvuBreak(),
   mvuContext: readMvuContext(),
-  mvuGuardMode: 'lenient',
+      variableTemperature: 0.2,
+      variableAutoRepair: false,
+      variableJson: false,
+      variableRepairEndpoint: '',
+      mvuGuardMode: 'relaxed',
   mvuUseSharedApi: true,
       mvuSeparate: false,
       textStream: true,
@@ -951,21 +943,8 @@ export const useSettings = create<SettingsState>()(
       customCss: { text: '', scope: 'chat', enabled: true },
       renderVars: false,
       renderHtmlSandbox: false,
-      plotGuidance: false,
-      planningReview: false,
-      guidancePrompt: '',
-      choicesPrompt: '',
-      outlineEnabled: false,
-      outlinePrompt: '',
-      outlineBias: '',
-      outlineWordTarget: 0,
-      outlineApi: { ...DEFAULT_API },
-      outlineUseSharedApi: true,
       preludePrompt: '',
-      castBrief: true,      // 默认开：只在细纲/推进已开时才生效，且不新增 API 调用，纯提升配角人格保真度
-      castBriefMax: 6,
-      mindflowEnabled: false,   // 默认关：每回合新增 N 次小调用，玩家显式开启才花钱
-      mindflowMax: 2,
+      compactNarrative: false,
       textAvailableModels: [],
       textModelsLoading: false,
       textModelsError: '',
@@ -1004,7 +983,6 @@ export const useSettings = create<SettingsState>()(
       }),
       setNavCollapsed: (names) => set({ navCollapsed: Array.isArray(names) ? names : [] }),
       setHoloCardFx: (v) => set({ holoCardFx: v }),
-      setPlotChoices: (v) => set({ plotChoices: v }),
       setNpcAutonomyOn: (v) => set({ npcAutonomyOn: v }),
       setNpcAutonomyDeath: (v) => set({ npcAutonomyDeath: v }),
       setNpcAutonomyMax: (v) => set({ npcAutonomyMax: Math.min(60, Math.max(1, Math.floor(v) || 1)) }),
@@ -1089,7 +1067,7 @@ export const useSettings = create<SettingsState>()(
       setNmUseSharedApi: (v) => set({ nmUseSharedApi: v }),
       fetchNmModels: async () => {
         const s = get();
-        const api = s.nmUseSharedApi ? (s.textUseSharedApi ? s.api : s.textApi) : s.nmApi;
+        const [api] = resolveFeatureApiChain('nm', s.nmUseSharedApi, s.nmApi, s);
         if (!api.baseUrl || !api.apiKey) { set({ nmModelsError: '请先填写 API 地址和 Key' }); return; }
         set({ nmModelsLoading: true, nmModelsError: '' });
         const ctrl = new AbortController();
@@ -1141,7 +1119,7 @@ export const useSettings = create<SettingsState>()(
               next[idx] = builtin ? updated : forkIfBuiltin(updated);
               return { worldBooks: next };
             }
-            return { worldBooks: [...s.worldBooks, { id: `wb_${Date.now()}`, name, entries, enabled: true, createdAt: Date.now(), builtin, builtinKey }] };
+            return { worldBooks: [...s.worldBooks, { id: newLibraryId(s.worldBooks, `wb_${Date.now()}`), name, entries, enabled: true, createdAt: Date.now(), builtin, builtinKey }] };
           });
           return { ok: true, message: replaced ? `已更新「${name}」（同名覆盖），共 ${entries.length} 条条目` : `已导入「${name}」，共 ${entries.length} 条条目` };
         } catch (e: any) { return { ok: false, message: `导入失败：${e.message}` }; }
@@ -1179,6 +1157,7 @@ export const useSettings = create<SettingsState>()(
       setMvuApi: (patch) => set(s => ({ mvuApi: { ...s.mvuApi, ...patch } })),
       setMvuBreak: patch => set(s => ({ mvuBreak: readMvuBreak({ ...s.mvuBreak, ...patch }) })),
       setMvuContext: patch => set(s => ({ mvuContext: readMvuContext({ ...s.mvuContext, ...patch }) })),
+      setVariableOptions: patch => set(patch),
       setMvuGuardMode: mvuGuardMode => set({ mvuGuardMode }),
       setMvuUseSharedApi: mvuUseSharedApi => set({ mvuUseSharedApi }),
       setMvuSeparate: mvuSeparate => set({ mvuSeparate }),
@@ -1192,21 +1171,8 @@ export const useSettings = create<SettingsState>()(
       setCustomCss: (patch) => set((s) => ({ customCss: { ...s.customCss, ...patch } })),
       setRenderVars: (v) => set({ renderVars: v }),
       setRenderHtmlSandbox: (v) => set({ renderHtmlSandbox: v }),
-      setPlotGuidance: (v) => set({ plotGuidance: v }),
-      setPlanningReview: (v) => set({ planningReview: v }),
-      setGuidancePrompt: (v) => set({ guidancePrompt: v }),
-      setChoicesPrompt: (v) => set({ choicesPrompt: v }),
-      setOutlineEnabled: (v) => set({ outlineEnabled: v }),
-      setOutlinePrompt: (v) => set({ outlinePrompt: v }),
-      setOutlineBias: (v) => set({ outlineBias: v }),
-      setOutlineWordTarget: (v) => set({ outlineWordTarget: Math.max(0, Math.round(v || 0)) }),
-      setOutlineApi: (patch) => set((s) => ({ outlineApi: { ...s.outlineApi, ...patch } })),
-      setOutlineUseSharedApi: (v) => set({ outlineUseSharedApi: v }),
       setPreludePrompt: (v) => set({ preludePrompt: v }),
-      setCastBrief: (v) => set({ castBrief: v }),
-      setCastBriefMax: (v) => set({ castBriefMax: Math.min(12, Math.max(1, Math.round(v || 6))) }),
-      setMindflowEnabled: (v) => set({ mindflowEnabled: v }),
-      setMindflowMax: (v) => set({ mindflowMax: Math.min(4, Math.max(1, Math.round(v || 2))) }),
+      setCompactNarrative: (v) => set({ compactNarrative: v }),
 
       fetchTextModels: async () => {
         const s = get();
@@ -1237,7 +1203,7 @@ export const useSettings = create<SettingsState>()(
               next[idx] = { ...next[idx], name, entries };
               return { textWorldBooks: next };
             }
-            return { textWorldBooks: [...s.textWorldBooks, { id: `twb_${Date.now()}`, name, entries, enabled: true, createdAt: Date.now(), builtin, builtinKey }] };
+            return { textWorldBooks: [...s.textWorldBooks, { id: newLibraryId(s.textWorldBooks, `twb_${Date.now()}`), name, entries, enabled: true, createdAt: Date.now(), builtin, builtinKey }] };
           });
           return { ok: true, message: replaced ? `已更新「${name}」（同名覆盖），共 ${entries.length} 条条目` : `已导入「${name}」，共 ${entries.length} 条条目` };
         } catch (e: any) { return { ok: false, message: `导入失败：${e.message}` }; }
@@ -1278,8 +1244,9 @@ export const useSettings = create<SettingsState>()(
           set((s) => {
             const existing = s.textWorldBooks.find((b) => b.builtinKey === key);
             if (!existing) {   // 全新内置：直接整本导入
-              const book: WorldBook = { id: `twb_${Date.now()}`, name, entries: fresh.map((e) => ({ ...e })), enabled: true, createdAt: Date.now(), builtin: true, builtinKey: key };
-              return { textWorldBooks: [...s.textWorldBooks.filter((b) => b.builtinKey !== key), book] };
+              const id = newLibraryId(s.textWorldBooks, `builtin:${key}`);
+              const book: WorldBook = { id, name, entries: fresh.map((e) => ({ ...e })), enabled: true, createdAt: Date.now(), builtin: true, builtinKey: key };
+              return { textWorldBooks: [...s.textWorldBooks, book] };
             }
             const userByUid = new Map(existing.entries.map((e) => [e.uid, e]));
             const removed = new Set(existing.removedBuiltinUids || []);
@@ -1298,7 +1265,8 @@ export const useSettings = create<SettingsState>()(
               if (!freshUids.has(u.uid) && !merged.some((m) => m.uid === u.uid)) merged.push(u);
             }
             const nextBook: WorldBook = { ...existing, entries: merged };   // 保留 existing 的 name/id/启用/builtin(Key)/removedBuiltinUids
-            return { textWorldBooks: s.textWorldBooks.map((b) => b.builtinKey === key ? nextBook : b) };
+            // 同一来源可能有多份个人副本，仅替换此次参与三方合并的那一本。
+            return { textWorldBooks: s.textWorldBooks.map((b) => b === existing ? nextBook : b) };
           });
         } catch { /* parse 失败 → 保留现状 */ }
         return conflicts;
@@ -1325,7 +1293,7 @@ export const useSettings = create<SettingsState>()(
           const parsed = parseSTPreset(data, fileName, id);
           // 内置预设用「稳定 id」(builtin:<名>)：每次启动补种都得到同一 id，用户激活后 activeTextPresetId
           // 跨刷新不再失配（旧版用 Date.now() 每次都换 id → 激活态对不上 → 预设静默不注入，722 词符裸奔）。
-          const finalId = builtin ? `builtin:${parsed.name}` : parsed.id;
+          const finalId = newLibraryId(get().textPresets, builtin ? `builtin:${parsed.name}` : parsed.id);
           const preset = { ...parsed, id: finalId };
           set((s) => ({ textPresets: [...s.textPresets, { ...preset, builtin }], activeTextPresetId: activate ? preset.id : s.activeTextPresetId }));
           const rxCount = preset.regexScripts.length;
@@ -1433,8 +1401,10 @@ export const useSettings = create<SettingsState>()(
       //     只在该条 markdownOnly/promptOnly 都未显式给定时才补（inferViewScopes 内部判重），不覆盖已有设定。
       // v3 清理旧接口和路由配置，已升级过的用户不重新添加内置正则。
       // v4 在第一次加载时一起清理旧剧情管线的接口、调度和召回选项。
-      version: 4,
+      // v5 将之前的默认自动放行迁移至原生宽松，保留人工模式及之后的手动选择。
+      version: 5,
       migrate: (persisted: any, _fromVersion: number) => {
+        if (_fromVersion < 5 && persisted?.mvuGuardMode === 'lenient') persisted.mvuGuardMode = 'relaxed';
         if (_fromVersion < 2 && persisted && typeof persisted === 'object') {
           const arr: any[] = Array.isArray(persisted.globalRegexScripts) ? persisted.globalRegexScripts : [];
           const withFanjiqi = arr.some((r) => r?.id === BUILTIN_FANJIQI_ID) ? arr : [builtinFanjiqi(), ...arr];
@@ -1461,28 +1431,37 @@ export const useSettings = create<SettingsState>()(
       }),
       // rehydrate 不经 partialize：存量用户 localStorage 里若已存了 modelsLoading:true，
       // 必须在 merge 阶段每次加载强制复位，否则「刷新模型」按钮启动即卡死。
-      merge: (persisted: any, current: SettingsState): SettingsState => ({
-        ...current,
-        ...settingsFromStorage(persisted),
-        mvuBreak: readMvuBreak(persisted?.mvuBreak ?? current.mvuBreak),
-        mvuContext: readMvuContext(persisted?.mvuContext ?? current.mvuContext),
-        mvuGuardMode: readMvuGuardMode(persisted?.mvuGuardMode ?? current.mvuGuardMode),
-        smartEvolution: persisted?.smartEvolution !== false,
-        evolutionCallLimit: evolutionLimit(persisted?.evolutionCallLimit),
-        narrativePromptMode: readPromptMode(persisted?.narrativePromptMode),
-        promptProfile: readPromptProfile(persisted?.promptProfile),
-        // 子对象浅合并回填：老存档的 audio 若缺新字段（music/musicVolume/…），从默认补齐，否则整体覆盖丢默认
-        audio: { ...current.audio, ...(persisted && typeof persisted.audio === 'object' ? persisted.audio : {}) },
-        worldDetailInject: { ...current.worldDetailInject, ...(persisted && typeof persisted.worldDetailInject === 'object' ? persisted.worldDetailInject : {}) },
-        storyStrip: { ...current.storyStrip, ...(persisted && typeof persisted.storyStrip === 'object' ? persisted.storyStrip : {}) },
-        inlineComm: { ...current.inlineComm, ...(persisted && typeof persisted.inlineComm === 'object' ? persisted.inlineComm : {}) },
-        modelsLoading: false,
-        modelsError: '',
-        textModelsLoading: false,
-        textModelsError: '',
-        nmModelsLoading: false,
-        nmModelsError: '',
-      }),
+      merge: (saved: unknown, current: SettingsState): SettingsState => {
+        // 子配置也从同一份已迁移的数据回填，避免旧字段重新混入。
+        const persisted: Partial<SettingsState> = settingsFromStorage(saved);
+        return {
+          ...current,
+          ...persisted,
+          mvuBreak: readMvuBreak(persisted?.mvuBreak ?? current.mvuBreak),
+          mvuContext: readMvuContext(persisted?.mvuContext ?? current.mvuContext),
+          variableTemperature: variableTemperatureOf(persisted?.variableTemperature ?? current.variableTemperature),
+          variableAutoRepair: (persisted?.variableAutoRepair ?? current.variableAutoRepair) === true,
+          variableJson: (persisted?.variableJson ?? current.variableJson) === true,
+          variableRepairEndpoint: typeof persisted?.variableRepairEndpoint === 'string' ? persisted.variableRepairEndpoint : current.variableRepairEndpoint,
+          mvuGuardMode: readMvuGuardMode(persisted?.mvuGuardMode ?? current.mvuGuardMode),
+          smartEvolution: persisted?.smartEvolution !== false,
+          evolutionCallLimit: evolutionLimit(persisted?.evolutionCallLimit),
+          narrativePromptMode: readPromptMode(persisted?.narrativePromptMode),
+          compactNarrative: persisted?.compactNarrative === true,
+          promptProfile: readPromptProfile(persisted?.promptProfile),
+          // 子对象浅合并回填：老存档的 audio 若缺新字段（music/musicVolume/…），从默认补齐，否则整体覆盖丢默认
+          audio: { ...current.audio, ...(persisted && typeof persisted.audio === 'object' ? persisted.audio : {}) },
+          worldDetailInject: { ...current.worldDetailInject, ...(persisted && typeof persisted.worldDetailInject === 'object' ? persisted.worldDetailInject : {}) },
+          storyStrip: { ...current.storyStrip, ...(persisted && typeof persisted.storyStrip === 'object' ? persisted.storyStrip : {}) },
+          inlineComm: { ...current.inlineComm, ...(persisted && typeof persisted.inlineComm === 'object' ? persisted.inlineComm : {}) },
+          modelsLoading: false,
+          modelsError: '',
+          textModelsLoading: false,
+          textModelsError: '',
+          nmModelsLoading: false,
+          nmModelsError: '',
+        };
+      },
     }
   )
 );

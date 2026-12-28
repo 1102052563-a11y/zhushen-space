@@ -2,6 +2,17 @@ import type { ChatMessage } from './chatMessage';
 
 export type FloorChange = (rows: ChatMessage[]) => ChatMessage[];
 
+/** 页面编辑和分页数据库共用。改变行动后，旧检定与新行动无关。 */
+export function replaceFloorText(row: ChatMessage, content: string) {
+  if (row.role === 'assistant' && content !== row.content) delete row.dndChoices;
+  if (row.role === 'user' && content !== row.content) {
+    delete row.dice;
+    delete row.diceBlock;
+  }
+  row.content = content;
+  delete row.raw;
+}
+
 /** 只改目标楼。保留配图、选项等并发写入，丢掉会覆盖新文本的正则前原文。 */
 export function editFloor(rows: ChatMessage[], id: number, content: string): ChatMessage[] {
   const index = rows.findIndex(row => row.id === id);
@@ -9,8 +20,8 @@ export function editFloor(rows: ChatMessage[], id: number, content: string): Cha
   const row = rows[index];
   if (row.content === content && row.raw == null) return rows;
   const next = rows.slice();
-  const edited = { ...row, content };
-  delete edited.raw;
+  const edited = { ...row };
+  replaceFloorText(edited, content);
   next[index] = edited;
   return next;
 }

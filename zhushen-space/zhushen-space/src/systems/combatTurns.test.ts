@@ -50,6 +50,22 @@ const inventory = () => useItems.getState().items;
 const drink = () => applyCombatHand(hand.battle, 'B1', { kind: 'item', itemId: 'heal', targetIds: ['B1'] }, hand);
 
 describe('战斗出手和整手撤销', () => {
+  it('重连中不接管战斗，来宾恢复连接也不能在本地结算房主的出手', () => {
+    useMp.setState({ status: 'connecting', role: 'player' });
+    drink();
+    expect(battle()).toBe(hand.battle);
+    useMp.setState({ status: 'connected' });
+    drink();
+    expect(battle()).toBe(hand.battle);
+    expect(inventory()).toHaveLength(1);
+    useMp.setState({ status: 'connecting', role: 'host' });
+    drink();
+    expect(battle()).toBe(hand.battle);
+    useMp.setState({ status: 'connected' });
+    drink();
+    expect(inventory()).toHaveLength(0);
+    expect(battle()).not.toBe(hand.battle);
+  });
   it('最后一瓶药用完，撤销时原位置恢复且不移除新物品，重复点击无效', () => {
     const original = inventory()[0];
     drink();

@@ -147,7 +147,7 @@
 .bp-open { flex: 1; min-height: 76px; height: 100%; padding: 11px 6px 11px 12px; gap: 11px; border-radius: inherit; text-align: left; }
 .bp-check { width: 18px; height: 18px; border: 1px solid var(--bp-quiet); border-radius: 4px; }
 .bp-open[aria-pressed=true] .bp-check { background: var(--bp-aqua); border-color: transparent; color: rgb(var(--c-void)); }
-.bp-glyph { background: linear-gradient(140deg, rgb(var(--c-gold) / .12), transparent); color: var(--bp-gold); border-color: rgb(var(--c-gold) / .26); }
+.bp-glyph { grid-template: minmax(0,1fr) / minmax(0,1fr); background: linear-gradient(140deg, rgb(var(--c-gold) / .12), transparent); color: var(--bp-gold); border-color: rgb(var(--c-gold) / .26); }
 .bp-tile[data-equipped=true] .bp-glyph { color: var(--bp-aqua); border-color: rgb(var(--c-god) / .3); background: var(--bp-mark); }
 .bp-qty { font-size: 12px; font-weight: 600; color: var(--bp-gold); flex: none; max-width: 48%; }
 .bp-meta, .bp-effect { color: var(--bp-quiet); font-size: 12px; margin-top: 2px; }
@@ -232,6 +232,7 @@
 }
 @media (max-width: 419px) {
   .bp-window { --pad: 10px; }
+  .bp-title .bp-emblem { display: none; }
   .bp-tabs button { padding-inline: 6px; }
   .bp-tabs svg, .bp-filters .bp-control svg, .bp-economy > button svg, .bp-foot .bp-danger svg { display: none; }
   .bp-glyph { width: 36px; height: 40px; }

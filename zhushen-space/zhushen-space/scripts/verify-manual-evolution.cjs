@@ -51,7 +51,7 @@ async function scenario(browser) {
     assert.ok(await item.isDisabled());
     assert.equal(requests.length, 2);
     await button('关闭').click();
-    await button(/停止生成$/).click();
+    await button('停止后台更新').click();
     await menu.click();
     await batch('第二次核对');
     await until(() => requests.length >= 3);
@@ -63,6 +63,7 @@ async function scenario(browser) {
     assert.deepEqual(await current(), initial);
     release();
     await item.getByText(/按楼层/).waitFor();
+    await game.until(async () => await item.isEnabled());
     assert.ok(await item.isEnabled());
     assert.equal(await item.getByText(/更新失败/).count(), 0);
     const result = await until(s => s.live.coins === initial.live.coins + 37);

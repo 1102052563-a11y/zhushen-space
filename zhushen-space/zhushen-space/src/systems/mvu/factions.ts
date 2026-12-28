@@ -4,6 +4,8 @@ import { useMisc } from '../../store/miscStore';
 import { useNpc } from '../../store/npcStore';
 import { DIPLO_LEVELS, parseLegacyRelations } from '../diplomacy';
 import { sameWorld, scopeOfNpc } from '../worldScope';
+import { indexFactionAliases } from './contextFactions';
+import { isRelaxedMvu } from './relaxed';
 import { MvuValidationError } from './validation';
 import { change, int, list, record, same, show, text, type Apply, type Data } from './worldValidation';
 
@@ -13,19 +15,13 @@ const columns = {
 } as const satisfies Record<string, keyof FactionRecord>;
 const labels = Object.keys(columns) as (keyof typeof columns)[];
 const writable = [...labels, '新增大事'];
-const example = {
-  名称: '白塔会', 类型: '法师公会', 规模: '中型', 实力等级: '一阶法师为主', 地盘: '西城白塔', 首领: '罗林',
-  核心成员: '三名导师', 势力关系: '巡夜队：友好', 对主角态度: 0, 目标: '守住城门', 资源: '两队卫兵',
-  状态: '备战', 背景: '由守塔人组建', 资产: '白塔与药铺',
-} satisfies Record<typeof labels[number] | '名称', string | number>;
-
 const rules = [
   '  势力:', '    type: object', '    check:',
-  '      - 按本轮正文点名的组织逐一核对，含旗号、据点、成员报出的归属。已有档案按编号仅改变化和已查明的缺项，例如 replace /势力/F1/目标。未涉及则不动。名称、世界、旧大事、锁定项和归档只读。不可改名重建或跨世界调用。',
-  '      - 可 insert /势力/F1/大事/-，必填描述，可填时间、地点。重大变动才记，勿复述旧记录。状态仅在正文明确该组织已覆灭或正式解散时写已覆灭或已解散，传闻、危机、宣战都不算。',
+  '      - 按本轮正文点名的组织逐一核对，含旗号、据点、成员报出的归属。已有档案按编号仅改变化和已查明的缺项，例如 replace /势力/编号/目标。未涉及则不动。名称、世界、旧大事、锁定项和归档只读。不可改名重建或跨世界调用。',
+  '      - 可 insert /势力/编号/大事/-，必填描述，可填时间、地点。重大变动才记，勿复述旧记录。状态仅在正文明确该组织已覆灭或正式解散时写已覆灭或已解散，传闻、危机、宣战都不算。',
   '      - 对主角态度为 -100 到 100 整数。势力关系可按目标名称加冒号和档位，多个用中文分号隔开。按实际变化直接写最终档位。档位依次为' + DIPLO_LEVELS.join('、') + '。',
-  '      - 仅本世界本轮正文首次点名的真实组织，每个 insert /势力/势力名 一次，例如 /势力/白塔会。value 为单个组织对象，名称与路径一致。先核对全称、别名、首领和地盘。编号与世界由前端填。',
-  '      - 按下例一次填全所有字段。结合正文与设定写明组织结构、行动能力、目标、资产及背景。姓名未公开可写职务，未接触时态度为 0，禁止空值、占位或捏造交易、奖励。新人物用姓名，勿猜编号。示例 ' + JSON.stringify(example),
+  '      - 仅为本世界本轮正文首次点名的真实组织 insert /势力/势力名 一次。value 为单个对象，名称与路径一致。先核对全称、别名、首领和地盘。未展示的旧档、归档禁止重建，编号和世界由前端填。',
+  '      - 建档必填名称，按已知信息填写' + labels.join('、') + '。未接触时态度为 0，禁止编造、占位或猜编号。',
   '  _势力归档:', '    type: object', '    check:', '      - 同世界已移出、冻结或覆灭的势力仅供查重，禁止重新建档、召回或改写。',
 ].join('\n');
 
@@ -52,11 +48,13 @@ function view(f: FactionRecord) {
 function dataView() {
   const world = currentWorld();
   const all = Object.entries(useFaction.getState().factions).filter(([id, f]) => /^F\d+$/.test(id) && f.id === id && belongs(f, world));
-  return {
+  const data = {
     势力: Object.fromEntries(all.filter(([, f]) => !inactive(f)).map(([id, f]) => [id, view(f)])),
     _势力归档: Object.fromEntries(all.filter(([, f]) => inactive(f)).map(([id, f]) => [id, show(f.name)])),
     新增势力: [],
   };
+  indexFactionAliases(data.势力, all);
+  return data;
 }
 
 const origins = new WeakMap<object, { world: string; boundary: number }>();
@@ -81,18 +79,35 @@ function relations(value: string, old: FactionRecord | undefined, visible: Data)
   return [value, ...keep.map(e => e.target + '：' + DIPLO_LEVELS[e.level])].join('；');
 }
 
-function validateReferences(value: string, visible: Data) {
+function validateReferences(value: string, visible: Data, world: string) {
   for (const [id] of value.matchAll(/(?<![A-Za-z0-9_])[FCG]\d+(?![A-Za-z0-9_])/g)) {
     if (id.startsWith('F')) check(Object.hasOwn(visible, id), id + ' 不是当前世界可用势力');
     else {
       const n = useNpc.getState().npcs[id];
       check(n && !n.frozenAt && !n.archived && (scopeOfNpc(n) !== 'world' || !n.worldName ||
-        sameWorld(n.worldName, currentWorld())), id + ' 不是当前世界可用人物');
+        sameWorld(n.worldName, world)), id + ' 不是当前世界可用人物');
     }
   }
 }
 
-function plan(before: Data, after: Data, _narrative: string, targetWorld?: string): Apply {
+// 覆灭会把整份档案移出当前世界，须确认消失的是该组织，不能把敌方的结局写给它。
+function confirmedEnd(story: string, names: string[]) {
+  return story.split(/[。！？!?；;\n]/).some(line => {
+    if (/传闻|据说|听说|谣言|可能|即将|尚未|并未|没有|濒临|假如|如果|危机/.test(line)) return false;
+    const sentence = key(line);
+    return names.some(name => {
+      const subject = key(name);
+      if (!subject) return false;
+      const at = sentence.indexOf(subject);
+      return at >= 0 &&
+        /^(?:宣布|宣告)?(?:现已|已经|已|彻底|正式|当场|全[军员])*(?:覆灭|覆没|解散|灭亡|瓦解|不复存在|(?:被|遭到?)(?:彻底|全部)?(?:消灭|剿灭|歼灭|铲除|瓦解))/.test(sentence.slice(at + subject.length));
+    });
+  });
+}
+
+const placeholder = /^(?:未知|暂无|不明|未公开|不详|未命名|待定|[-—]+)$/;
+
+function plan(before: Data, after: Data, narrative: string, targetWorld?: string): Apply {
   const m = useMisc.getState();
   const world = currentWorld();
   const origin = before.势力 && typeof before.势力 === 'object' ? origins.get(before.势力) : undefined;
@@ -104,6 +119,10 @@ function plan(before: Data, after: Data, _narrative: string, targetWorld?: strin
   const updated = record(next.势力, Object.keys(current.势力));
   const api = useFaction.getState();
   const all = Object.values(api.factions);
+  const relaxed = isRelaxedMvu();
+  const story = relaxed ? '' : narrative.replace(/<(state|upstore|think|analysis|edit|updatevariable)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  const mentioned = key(story);
+  const visible = targetWorld && !sameWorld(targetWorld, world) ? {} : current.势力;
   const names = new Set(all.filter(f => belongs(f, targetWorld ?? world)).flatMap(f => [f.name, ...(f.extra?.别名 ?? '').split(/[、，,|]/)]).map(key));
   let seq = Object.keys(api.factions).reduce((max, id) => /^F\d+$/.test(id) ? Math.max(max, Number(id.slice(1))) : max, 0);
   const steps: Apply[] = [];
@@ -118,10 +137,14 @@ function plan(before: Data, after: Data, _narrative: string, targetWorld?: strin
         continue;
       }
       const value = text(diff[label], label === '背景' ? 1024 : 512, true);
-      validateReferences(value, current.势力);
-      patch[columns[label]] = label === '势力关系' ? relations(value, old, current.势力) : value;
+      // 新建档案的未查明文本按省略处理，避免一个空首领让整份势力和同批大事丢失。
+      if (!old && (!value || placeholder.test(value))) continue;
+      check(!placeholder.test(value), label + '不能填占位词，未知字段请省略');
+      validateReferences(value, visible, targetWorld ?? world);
+      patch[columns[label]] = label === '势力关系' ? relations(value, old, visible) : value;
     }
     if (looksDestroyed(patch.status)) {
+      if (!relaxed) check(confirmedEnd(story, [name, ...(old?.extra?.别名 ?? '').split(/[、，,|]/)]), name + ' 未明确覆灭或解散');
       patch.isDestroyed = true;
       patch.inCurrentWorld = false;
     }
@@ -154,6 +177,8 @@ function plan(before: Data, after: Data, _narrative: string, targetWorld?: strin
     const value = record(row, ['名称'], writable);
     const name = text(value.名称, 64);
     check(!names.has(key(name)), name + ' 已有同名势力，请复用原编号');
+    check(key(name) && !placeholder.test(name) && !/^[FCG]\d+$/i.test(name) && (relaxed || mentioned.includes(key(name))),
+      relaxed ? '势力名称不能是编号或占位词' : '正文未点名该势力或名称为占位词');
     names.add(key(name));
     do { seq++; check(Number.isSafeInteger(seq), '势力编号超出范围'); }
     while (useLocks.getState().locksWithPrefix(lkFactionField('F' + seq, '')).length);

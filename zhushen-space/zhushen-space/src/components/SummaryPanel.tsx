@@ -6,14 +6,14 @@ import StoryThreads from './StoryThreads';
 import StoryMemorySettings from './StoryMemorySettings';
 import Icon from './SettingsIcon';
 
-const tabs = [['archive', '剧情档案', 'book'], ['threads', '剧情伏笔', 'preset'], ['settings', '记忆设置', 'general']] as const;
+const tabs = [['archive', '剧情档案', 'book'], ['items', '记忆小项', 'memory'], ['threads', '剧情伏笔', 'preset'], ['settings', '记忆设置', 'general']] as const;
 type Tab = typeof tabs[number][0];
 
-export default function SummaryPanel({ onClose }: { onClose(): void }) {
+export default function SummaryPanel({ onClose, initialTab = 'archive' }: { onClose(): void; initialTab?: Tab }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const memory = useMisc(s => s.storyMemory);
   const extra = useMisc(s => s.storyThreads);
-  const [tab, setTab] = useState<Tab>('archive');
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -60,9 +60,10 @@ export default function SummaryPanel({ onClose }: { onClose(): void }) {
       <div className="sm-body" key={tab}>
         {tab === 'settings' ? <StoryMemorySettings/> :
           <div className="sm-stack">
-            {tab === 'archive'
-              ? <StoryArchive memory={memory} jump={id => change('threads', id)} generate={generate} busy={busy} query={query} search={setQuery}/>
-              : <StoryThreads threads={memory.threads} jump={id => change('archive', id)} query={query} search={setQuery}/>}
+            {tab === 'threads'
+              ? <StoryThreads threads={memory.threads} jump={id => change('items', id)} query={query} search={setQuery}/>
+              : <StoryArchive memory={memory} itemsOnly={tab === 'items'} jump={id => change('threads', id)}
+                  generate={generate} busy={busy} query={query} search={setQuery}/>}
           </div>}
       </div>
     </div>

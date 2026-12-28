@@ -27,10 +27,18 @@ export function worldNarrative(rows: ChatMessage[], rec: WorldRecord, records: W
     const visits = records.filter(r => r.status !== 'draft' && normWorldName(r.name) === name);
     const from = visits.findIndex(r => r.id === rec.id);
     if (from >= 0) start = markers.filter(m => m.name === name).at(from - visits.length)?.index ?? -1;
-    if (start < 0 && !markers.length && rec.status === 'active' && visits.length <= 1) start = 0;
+    if (start < 0 && !markers.length && visits.length <= 1 && rec.status === 'active') start = 0;
+  }
+  const departure = rec.departureMessageId == null ? -1 :
+    rows.findIndex(row => row.id === rec.departureMessageId && row.role === 'assistant' && row.content.includes('<世界结算>'));
+  // MVU 按正文入场时没有【进入世界】消息。只在能定位本次结算时使用前一个结算楼作为下界。
+  if (start < 0 && departure >= 0 && rec.entryMessageId == null) {
+    start = departure;
+    while (start > 0 && !rows[start - 1].content.includes('<世界结算>')) start--;
   }
   if (start < 0) return '';
-  const end = markers.find(m => m.index > start)?.index ?? rows.length;
+  const next = markers.find(m => m.index > start)?.index ?? rows.length;
+  const end = departure >= start ? Math.min(departure + 1, next) : next;
   const lines: string[] = [];
   let size = 0;
   for (let i = end - 1; i >= start && size < 16000; i--) {

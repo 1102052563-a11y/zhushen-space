@@ -93,6 +93,26 @@ describe('模型适配', () => {
     expect(JSON.stringify(messages)).toBe(copy);
   });
 
+  it('只对适配过的 DeepSeek V4 兼容路由转换用户选择的关闭思考，保留完整输出预算', () => {
+    const relay = { ...ds, modelId: '[test]deepseek-v4.1-flash-1214', baseUrl:'https://proxy.invalid/v1' };
+    const body = { model:relay.modelId, max_tokens:60000, reasoning_effort:'none' };
+    modelRequestParameters(body, relay, 'narrative');
+    expect(body).toEqual({ model:relay.modelId, max_tokens:60000, thinking:{type:'disabled'} });
+    for (const effort of [undefined,'low','high']) {
+      const data = { model:relay.modelId, reasoning_effort:effort };
+      modelRequestParameters(data, relay, 'storyIndex');
+      expect(data).not.toHaveProperty('response_format');
+      expect(data).not.toHaveProperty('thinking');
+      expect(data.reasoning_effort).toBe(effort);
+    }
+    for (const other of [{...relay,protocol:'anthropic' as const},{...relay,modelId:'deepseek-chat'}]) {
+      const data = { model:other.modelId, reasoning_effort:'none' };
+      modelRequestParameters(data, other, 'narrative');
+      expect(data).not.toHaveProperty('thinking');
+      expect(data.reasoning_effort).toBe('none');
+    }
+  });
+
   it('纯对象、混合标签和未适配接口各自保留正确的协议', () => {
     for (const task of ['storyIndex','storySmall','storyLarge'] as const) {
       const a = { model: gem.modelId, messages: input };
@@ -144,6 +164,18 @@ describe('模型适配', () => {
     vi.stubGlobal('fetch', send);
     await expect(apiChatFallback([ds, gem], input, { promptTask: 'storyIndex', singleAttempt: true })).rejects.toThrow();
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['gemini','deepseek'] as const)('结算 %s 引用已有快照，换模型时不重写源数据或篇幅', model => {
+    const saved = '正文可充分展开。\n<本世界结算快照>\n回归前已入账世界之源 17.5%。\n</本世界结算快照>';
+    const source = [{ role:'system', content:saved }, { role:'user', content:'【结算任务】' }];
+    const out = profileMessages('settlement', model, source);
+    expect(out[0].content).toContain(saved);
+    const rule = model === 'gemini' ? out.at(-1)!.content : out[0].content;
+    expect(rule).toContain('按系统的「本世界结算快照」');
+    expect(rule).toContain('0% 是有效累计值，禁止从评级或奖励倒推');
+    expect(rule).toContain('按任务记录判定主线是否完成');
+    expect(source[0].content).toBe(saved);
   });
 
   it('世界结算按系统规则识别，回归条件、卡片字段和玩家的字面引用保留', () => {

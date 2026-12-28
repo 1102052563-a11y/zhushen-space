@@ -1,6 +1,7 @@
-import { ITEM_GRADES } from '../store/itemStore';
+import { ITEM_GRADES, equipmentGradeNumber, normalizeGradeLabel } from '../store/itemStore';
 import type { InventoryItem, ItemCategory } from '../store/itemStore';
-import { gradeToNum, gradeName } from './craftEngine';
+import { gradeName } from './craftEngine';
+import { hashStr, makeRng } from './autonomyCorpus';
 
 /* ════════════════════════════════════════════
    开箱系统 · 确定性引擎（纯逻辑，无 React）
@@ -20,7 +21,7 @@ export const CHEST_TAG = '宝箱';
 const CHEST_NAME_WORDS = [
   '宝箱', '宝盒', '宝匣', '百宝箱', '百宝盒', '藏宝箱', '藏宝盒', '财宝箱', '聚宝盆',
   '战利品箱', '补给箱', '奖励箱', '奖励包', '礼盒', '礼包', '大礼包', '盲盒', '福袋', '锦囊', '宝袋',
-  '遗宝箱', '秘宝箱', '宝箱钥', 'lootbox',
+  '遗宝箱', '秘宝箱', '军械箱', '武器箱', '装备箱', '材料箱', '防具箱', '饰品箱', '宝石箱', 'lootbox',
 ];
 // 明显不是"可开启战利品箱"的盛装容器/物件——即使名字带箱/匣/包/袋也绝不算宝箱（治 弹匣/残档匣/工具箱 误判）。
 const NOT_CHEST_WORDS = ['弹匣', '弹夹', '工具箱', '工具包', '储物', '背包', '行李', '箱笼', '信箱', '邮箱', '冰箱', '书箱', '药箱', '针剂', '烟盒', '饭盒'];
@@ -30,14 +31,15 @@ const CHEST_EXCLUDE_CATS = new Set<string>(['武器', '防具', '饰品', '宝�
 /** 判断一件背包物品是否是"可开启的宝箱"。
  *  首选：物品演化打的专属标签 CHEST_TAG（或 subType=宝箱）——最权威、绕过一切名称启发式；
  *  兜底：名称强匹配（旧存档里未打标签的宝箱 / AI 漏标时），并排除装备大类与明显非宝箱容器（弹匣/工具箱…）。
- *  面板另有「显示全部」兜底，可强开任意物。*/
-export function isChest(it?: InventoryItem | null): boolean {
+ *  面板另有手动识别，兼容缺少宝箱标签的旧容器。*/
+export function isChest(it?: Pick<InventoryItem, 'name' | 'category' | 'subType' | 'tags' | 'equipped'> | null): boolean {
   if (!it) return false;
   if (it.equipped) return false;
   if ((it.tags ?? []).includes(CHEST_TAG)) return true;            // 首选：专属标签
   if (String(it.subType ?? '') === CHEST_TAG) return true;        // 首选：subType=宝箱
   if (CHEST_EXCLUDE_CATS.has(String(it.category ?? ''))) return false;
-  const name = String(it.name ?? '');
+  const name = String(it.name ?? '').toLowerCase();
+  if (/(宝[箱盒匣]|礼盒|奖励箱|补给箱|盲盒).{0,5}(钥匙?|碎片|图纸|残片|兑换券)/.test(name)) return false;
   if (NOT_CHEST_WORDS.some((w) => name.includes(w))) return false;   // 弹匣/工具箱… 一律排除
   return CHEST_NAME_WORDS.some((w) => name.includes(w));            // 兜底：名称强匹配
 }
@@ -46,23 +48,23 @@ export function isChest(it?: InventoryItem | null): boolean {
    首选宝箱自身 gradeDesc 的品级；没标品级时按名称里的"箱质"关键词推断；再不行给一个保守默认档。 */
 const NAME_TIER_HINTS: Array<[RegExp, number]> = [
   [/(创世|开天)/, 15],
-  [/(永恒|无尽|轮回)/, 14],
+  [/(永恒|无尽|轮回(?!乐园))/, 14],
   [/(起源|本源|世界之)/, 13],
   [/(不朽|不灭)/, 12],
-  [/(圣灵|神圣|圣)/, 11],
+  [/(圣灵|神圣)/, 11],
   [/(史诗)/, 10],
   [/(传说|神话|远古|古神|太古)/, 9],
   [/(暗金|帝王|王级|至尊|皇)/, 8],
+  [/(淡金|铂金|白金|璀璨|华丽)/, 6],
   [/(黄金|金)/, 7],
-  [/(铂金|白金|璀璨|华丽)/, 6],
-  [/(白银|水晶|钻石|精致)/, 5],
+  [/(暗紫|白银|水晶|钻石|精致)/, 5],
   [/(紫|秘银|魔法|奥术)/, 4],
   [/(青铜|铜|蓝)/, 3],
   [/(木|绿|寻常|普通)/, 2],
   [/(破旧|简陋|粗糙|白)/, 1],
 ];
 function inferGradeFromName(name?: string): number {
-  const s = String(name ?? '');
+  const s = String(name ?? '').split(/(?:可成长|成长上限|可进阶|最高可|上限为|内含|有机会获得)/, 1)[0];
   for (const [re, g] of NAME_TIER_HINTS) if (re.test(s)) return g;
   return 0;
 }
@@ -70,8 +72,15 @@ function inferGradeFromName(name?: string): number {
 /** 宝箱自身品级序号（1..15）。优先 gradeDesc，其次名称推断，最后保守默认「蓝色(3)」。*/
 export function chestGradeNum(it?: InventoryItem | null): number {
   if (!it) return 3;
-  const byGrade = gradeToNum(it.gradeDesc);   // 命中 ITEM_GRADES 里的品级名
+  const normalized = normalizeGradeLabel(it.gradeDesc).grade;
+  // 只认当前品级，不将「蓝色（可成长至永恒）」中的上限当作当前档。
+  const byGrade = equipmentGradeNumber({ gradeDesc: normalized, numeric: it.numeric });
   if (byGrade > 0) return byGrade;
+  const prefix = String(it.name ?? '').replace(/^[【\[「\s]+/, '');
+  const named = equipmentGradeNumber({ gradeDesc: prefix });
+  if (named && !/^(白金|白银)/.test(prefix)) return named;
+  const byScore = equipmentGradeNumber({ score: it.score });
+  if (byScore) return byScore;
   const byName = inferGradeFromName(it.name);
   if (byName > 0) return byName;
   return 3;   // 未标品级的"神秘宝箱" → 当作蓝色档普通宝箱
@@ -117,8 +126,11 @@ const LUCK_BONUS_TABLE: Array<[min: number, bonus: number]> = [
   [0, 0.00],      // 幸运<20：无加成
 ];
 /** 幸运值 → 开箱加成系数 B（0~1）。见 LUCK_BONUS_TABLE 标准表。*/
+function validLuck(luck = 0) {
+  return Number.isFinite(luck) ? Math.max(0, Math.floor(luck)) : 0;
+}
 export function luckBonus(luck?: number): number {
-  const v = Math.max(0, Math.floor(Number(luck) || 0));
+  const v = validLuck(luck);
   for (const [min, bonus] of LUCK_BONUS_TABLE) if (v >= min) return bonus;
   return 0;
 }
@@ -128,15 +140,20 @@ export function luckTierLabel(luck?: number): string {
   return b <= 0 ? '无' : b < 0.3 ? '微' : b < 0.6 ? '中' : b < 0.88 ? '高' : '极';
 }
 
-function randInt(a: number, b: number): number { return a + Math.floor(Math.random() * (b - a + 1)); }
+/** 选箱预告与实际掷骰共同使用。两次额外判定独立，不要求先命中第一件。 */
+export function chestOdds(cap: number, luck = 0) {
+  const bonus = luckBonus(luck);
+  const [low, high] = cap <= 3 ? [1, 2] : cap <= 6 ? [2, 3] : cap <= 9 ? [2, 4] : cap <= 12 ? [3, 4] : [3, 5];
+  const extra = [bonus, bonus * .4];
+  const peak = cap === 1 ? 1 : .5 + .5 * bonus;
+  return { low, high, extra, peak, floor: peak === 1 ? cap : cap - 1,
+    min: low + extra.filter(p => p === 1).length, max: high + extra.filter(p => p > 0).length };
+}
 
-/** 按上限档定"开几件"：越高档的宝箱开得越多。*/
-function rollCount(cap: number): number {
-  if (cap <= 3) return randInt(1, 2);
-  if (cap <= 6) return randInt(2, 3);
-  if (cap <= 9) return randInt(2, 4);
-  if (cap <= 12) return randInt(3, 4);
-  return randInt(3, 5);
+/** 同一堆存量未变时，改倾向、取消、读档、改批量均不能刷新本次奖池。 */
+export function chestRoller(chest: InventoryItem, index: number) {
+  const key = JSON.stringify([chest.id, chest.addedAt, chest.quantity, index]);
+  return makeRng(hashStr(key));
 }
 
 /* 建议类别加权池：装备/材料/消耗品为主，宝石/工具/特殊物品较少。
@@ -159,10 +176,10 @@ function themedPool(chest: InventoryItem): CatWeight[] {
   if (/(工具|机关|装置|器械)/.test(s)) boost('工具', 3);
   return pool;
 }
-function pickWeighted(pool: CatWeight[]): ItemCategory {
+function pickWeighted(pool: CatWeight[], random: () => number): ItemCategory {
   const total = pool.reduce((a, [, w]) => a + Math.max(0, w), 0) || 1;
-  let r = Math.random() * total;
-  for (const [c, w] of pool) { r -= Math.max(0, w); if (r <= 0) return c; }
+  let r = random() * total;
+  for (const [c, w] of pool) { r -= Math.max(0, w); if (r < 0) return c; }
   return pool[0][0];
 }
 
@@ -172,8 +189,7 @@ function pickWeighted(pool: CatWeight[]): ItemCategory {
    例：「消耗品补给箱」「军械箱」「材料宝箱」→ 锁定对应品类；「藏宝箱/百宝箱/福袋」无明示 → null。 */
 const CAT_DECL: Array<[RegExp, ItemCategory[]]> = [
   [/消耗品|药剂|丹药|药箱|口粮|食盒|急救|恢复剂/, ['消耗品']],
-  [/补给|物资|军需/, ['消耗品', '材料']],
-  [/材料箱|材料包|材料宝箱|矿[箱包]|锻材|原料|工料/, ['材料']],
+  [/材料|矿[箱包]|锻材|原料|工料/, ['材料']],
   [/军械|兵器|武器/, ['武器']],
   [/护甲|铠甲|防具/, ['防具']],
   [/首饰|饰品|珠宝/, ['饰品']],
@@ -181,13 +197,22 @@ const CAT_DECL: Array<[RegExp, ItemCategory[]]> = [
   [/工具箱|器械|装置箱/, ['工具']],
   [/载具|战车|坐骑/, ['载具']],
   [/装备|军备|披挂/, ['武器', '防具', '饰品']],
+  [/补给|物资|军需/, ['消耗品', '材料']],
 ];
 export function chestCategoryLock(it?: InventoryItem | null): ItemCategory[] | null {
   if (!it) return null;
-  const idHay = `${it.name ?? ''} ${it.subType ?? ''} ${(it.tags ?? []).join(' ')}`;
-  for (const [re, cats] of CAT_DECL) if (re.test(idHay)) return cats;   // 结构化身份（名称/子类型/标签）优先
-  const descHay = `${it.intro ?? ''} ${it.effect ?? ''}`;
-  for (const [re, cats] of CAT_DECL) if (re.test(descHay)) return cats;   // 再看简介/效果里的明示
+  const explicit = (text: string) => CAT_DECL.find(([re]) => re.test(text))?.[1];
+  for (const text of [it.name, it.subType, (it.tags ?? []).join(' ')]) {
+    const set = text && explicit(text);
+    if (set) return set;
+  }
+  // 「击败武器大师获得」属来历。只有明确写出内容物才按说明锁定品类。
+  const desc = `${it.effect ?? ''}。${it.intro ?? ''}`;
+  const match = desc.match(/(?:仅含|只含|内含|只装|仅装|只会开出|仅可开出|只能开出|必出|必得)[：:\s]*([^，,。；;\n]{1,50})/);
+  if (match) {
+    const cats = match[1].split(/或|和|及|、|\//).flatMap(s => explicit(s) ?? []);
+    if (cats.length) return [...new Set(cats)];
+  }
   return null;
 }
 
@@ -197,12 +222,15 @@ export function chestCategoryLock(it?: InventoryItem | null): ItemCategory[] | n
  * - 第 1 件是"主奖"：品级 = cap 或 cap-1；其余是"附带"：品级 = cap-1..cap-3（下探至白色）。
  * - 类别：若宝箱明示内含品类（chestCategoryLock）→ 锁定只出该类（locked=true）；否则按主题加权抽取（AI 可微调）。
  */
-export function rollChestPlan(chest: InventoryItem, luck = 0): ChestLootPlan {
+export function rollChestPlan(chest: InventoryItem, luck = 0, random: () => number = Math.random): ChestLootPlan {
   const chestGrade = chestGradeNum(chest);
   const cap = Math.max(1, Math.min(ITEM_GRADES.length, chestGrade));
   const B = luckBonus(luck);                 // 幸运加成系数 0~1
-  const baseCount = rollCount(cap);
-  const luckExtra = (Math.random() < B ? 1 : 0) + (Math.random() < B * 0.4 ? 1 : 0);   // 幸运额外件 0~2
+  const odds = chestOdds(cap, luck);
+  const randInt = (a: number, b: number) => a + Math.floor(random() * (b - a + 1));
+  const baseCount = randInt(odds.low, odds.high);
+  const luckExtra = odds.extra.filter(chance => random() < chance).length;
+  const main = random() < odds.peak ? cap : odds.floor;
   const count = baseCount + luckExtra;
   const lockSet = chestCategoryLock(chest);   // 宝箱声明的内含品类（治"消耗品箱却开出装备"）
   const pool: CatWeight[] = lockSet
@@ -211,20 +239,20 @@ export function rollChestPlan(chest: InventoryItem, luck = 0): ChestLootPlan {
   const slots: ChestSlot[] = Array.from({ length: count }, (_, i) => {
     let g: number;
     if (i === 0) {
-      g = (Math.random() < 0.5 + 0.5 * B) ? cap : Math.max(1, cap - 1);   // 主奖：幸运越高越可能顶到品级上限
+      g = main;
     } else if (i >= baseCount) {
       g = Math.max(1, cap - randInt(1, 2));                                // 幸运额外件：贴近上限的惊喜
     } else {
-      const reduce = (Math.random() < B ? 1 : 0) + (Math.random() < B * 0.5 ? 1 : 0);   // 幸运把降档量往回收
-      g = Math.max(1, Math.min(cap, cap - Math.max(0, randInt(1, 3) - reduce)));         // 附带：略低于上限，幸运越高越贴近
+      const reduce = (random() < B ? 1 : 0) + (random() < B * 0.5 ? 1 : 0);
+      g = Math.max(1, Math.min(main, cap - randInt(1, 3) + reduce));
     }
-    const cat = pickWeighted(pool);
-    const note = i === 0 ? '本箱主奖（贴近品级上限）' : i >= baseCount ? '幸运额外产物（气运加身）' : '附带产物（略低于上限）';
+    const cat = pickWeighted(pool, random);
+    const note = i === 0 ? '本箱主奖' : i >= baseCount ? '幸运额外产物' : '附带产物';
     return { category: cat, gradeDesc: gradeName(g), gradeNum: g, note, locked: !!lockSet };
   });
   return {
     chestId: chest.id, chestName: chest.name, chestGrade,
     capGrade: cap, capName: gradeName(cap), count, slots,
-    luck: Math.max(0, Math.floor(Number(luck) || 0)), luckBonus: B, luckExtra,
+    luck: validLuck(luck), luckBonus: B, luckExtra,
   };
 }

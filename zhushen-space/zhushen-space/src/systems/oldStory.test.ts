@@ -21,7 +21,7 @@ const progress = (turn: number): Record<string, string> => ({
   'drpg-row-scope': pack({ scopes: { 'foreshadowing:7': { world: '水城', turn: 3 } } }),
   'drpg-table-journal': pack({ entries: [turn, 4].map(t => ({ uid: 'foreshadowing', rowId: 7, turn: t })) }),
   'drpg-dbadvance': pack({ enabled: true }),
-  'drpg-advisor': pack({ msgs: [{ content: '不写入剧情的草稿' }] }),
+  'drpg-advisor': pack({ msgs: [{ id: 1, role: 'assistant', ts: 100, content: '不写入剧情的草稿', applied: turn === 14 ? [] : [0] }] }),
   'drpg-entry-judge': pack({ enabled: true, entries: [{ content: '旧场景规则' }] }),
 });
 
@@ -30,7 +30,8 @@ describe('旧档记忆迁移', () => {
     const input = progress(14);
     if (compressed) input['drpg-misc'] = compressWithMark(input['drpg-misc']);
     const output = migrateOldStory(input);
-    expect(Object.keys(output)).toEqual(['drpg-misc']);
+    expect(Object.keys(output)).toEqual(['drpg-misc', 'drpg-advisor']);
+    expect(output['drpg-advisor']).toBe(input['drpg-advisor']);
     expect(isCompressed(output['drpg-misc'])).toBe(compressed);
     expect(read(output['drpg-misc'])).toMatchObject({
       turnCount: 14, settings: { enabled: false }, largeSummaries: ['乙', '甲'],
@@ -41,16 +42,18 @@ describe('旧档记忆迁移', () => {
     expect(migrateOldStory(output)).toBe(output);
     expect(migrateOldStory({ ...input, ...output })).toEqual(output);
     expect(oldStoryChanges(output)).toEqual({});
-    expect(oldStoryChanges(input)).toEqual({ ...output, ...Object.fromEntries(obsoleteStoryKeys.map(k => [k, null])) });
+    expect(oldStoryChanges(input)).toEqual({ 'drpg-misc': output['drpg-misc'], ...Object.fromEntries(obsoleteStoryKeys.map(k => [k, null])) });
   });
 
   it('同一导出包的正档与回退点独立转换，不重写旧槽或改变回退点身份', () => {
     const saved = progress(15), before = progress(14);
     markTurnPoint(before, { id: '独立', before: 14 });
     const raw = { data: { stores: saved, undo: { stores: before } } } as SaveSlot;
-    const result = portableSlot(raw, new Set(['drpg-misc'])).data;
+    const result = portableSlot(raw, new Set(['drpg-misc', 'drpg-advisor'])).data;
     expect(read(result.stores['drpg-misc']).smallSummaries[0]).toContain('已交付');
     const rollback = result.undo!.stores;
+    expect(read(result.stores['drpg-advisor']).msgs[0].applied).toEqual([0]);
+    expect(read(rollback['drpg-advisor']).msgs[0].applied).toEqual([]);
     expect(read(rollback['drpg-misc']).smallSummaries[0]).toContain('承诺赠剑');
     expect(readTurnPoint(rollback)).toMatchObject({ id: '独立', before: 14 });
     expect(raw.data.stores['drpg-tables']).toBeTruthy();
@@ -77,11 +80,11 @@ describe('旧档记忆迁移', () => {
     }
   });
 
-  it('旧的局外会话不迁入剧情，已写入的线索和任务原样保留', () => {
+  it('旧参谋会话单独保留，不迁入剧情或改写已有线索和任务', () => {
     const misc = pack({ storyThreads: [{ id: '7', title: '旧线索' }], tasks: [{ id: 'T_1', name: '旧任务' }] });
     const input = { 'drpg-misc': misc, 'drpg-advisor': pack({ msgs: [{ content: '草稿' }] }) };
-    expect(migrateOldStory(input)).toEqual({ 'drpg-misc': misc });
-    expect(oldStoryChanges(input)).toEqual({ 'drpg-advisor': null });
+    expect(migrateOldStory(input)).toBe(input);
+    expect(oldStoryChanges(input)).toEqual({});
   });
 
   it('旧规划只保留只读笔记，未发生的事件不能变成事实', () => {

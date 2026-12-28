@@ -72,9 +72,8 @@ async function scenario(browser, mode) {
         ['万族演化', 'CosmosManager'],
         ['世界百科', 'WorldCodexManager'],
         ['生平压缩', 'MemoryManager'],
-        ['杂项演化', 'MiscManager'],
-        ['任务演化', 'QuestManager'],
-        ['ROLL 点设置', 'DiceManager'],
+        ['杂项演化 · 含任务', 'MiscManager'],
+        ['剧情检定 · ROLL 点', 'DiceManager'],
         ['战斗系统', 'CombatManager'],
         ['竞技场', 'ArenaManager'],
         ['装备强化', 'EnhanceManager'],
@@ -88,6 +87,11 @@ async function scenario(browser, mode) {
       for (const [title, chunk] of pages) {
         await exact(title).click();
         await loaded(title, chunk);
+        if (chunk === 'MiscManager') await exact('任务规则').waitFor();
+        if (chunk === 'DiceManager') {
+          await exact('剧情检定 · 双卡 D20').waitFor();
+          await button('打开演练场').waitFor();
+        }
         await button('← 变量管理').click();
       }
     }

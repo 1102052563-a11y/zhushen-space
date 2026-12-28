@@ -11,13 +11,11 @@ import ImageDnaPage from './ImageDnaPage';
 import ImageModelFields, { ImageModelPicker, type ImageApiService } from './ImageModelFields';
 import { NAI_MODELS } from '../systems/imageModels';
 import ApiRoutePicker from './ApiRoutePicker';
+import Toggle from './Toggle';
 
 const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[13px] font-mono text-slate-200 outline-none focus:border-god';
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
   return <label className="space-y-1 block"><span className="text-[12px] font-mono text-slate-300">{label}</span>{children}{hint && <span className="block text-[11px] text-dim">{hint}</span>}</label>;
-}
-function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
-  return <button onClick={onChange} className={`shrink-0 w-9 h-5 rounded-full border transition-colors ${checked ? 'bg-god/30 border-god/50' : 'bg-void border-edge'}`}><div className="w-3 h-3 rounded-full bg-white mx-1 transition-all" style={{ transform: checked ? 'translateX(16px)' : 'none' }} /></button>;
 }
 function Row({ title, desc, checked, onChange }: { title: string; desc?: string; checked: boolean; onChange: () => void }) {
   return (

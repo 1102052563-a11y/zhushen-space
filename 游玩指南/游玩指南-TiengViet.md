@@ -343,7 +343,11 @@ Cường hóa Trang Bị từ **+0 lên +16** ⚒. Đây là một lối chơi *
 Tương tự Cường Hóa Trang Bị, nhưng nâng cấp là **Kỹ Năng** 🔼. Dùng "Điểm Kỹ Năng" để nâng cấp Kỹ Năng (mỗi 10 cấp sẽ thêm hiệu ứng mới), dùng "Điểm Kỹ Năng Vàng" để nâng **phẩm cấp** Kỹ Năng (biến đổi về chất). Cũng nằm trong Cơ Sở Lạc Viên.
 
 ### 🧰 Xưởng Chế Tạo
-Bàn Chế Tạo **dùng được ở mọi thế giới** 🧰. 10 danh mục lớn dựa trên dữ liệu, có rào chắn xác định ở front-end (tung phẩm chất, khóa phẩm cấp, tính ngân sách từ tố) + AI thêm hương vị. Có bách khoa công thức. Dùng khi muốn tự chế Trang Bị/vật phẩm.
+Mở Xưởng Chế Tạo ở bất kỳ thế giới nào để chọn một trong 11 hạng mục, gồm rèn, luyện tinh thể và rèn bộ trang bị. Bạn có thể luyện tinh thể ngoại tuyến. Các hạng mục khác cần API chế tạo hoặc API chính của truyện.
+
+- **Chọn nguyên liệu**　Nhấn vào số lượng để nhập trực tiếp. Xưởng cập nhật xác suất từng mức chất lượng và phẩm cấp tối đa theo số lượng. Vật phẩm đang trang bị, bị khóa hoặc đã cất riêng sẽ không được sử dụng.
+- **Mở lò**　Phí chế tạo được trừ khi mở lò và không được hoàn khi hủy. Tạo lại kết quả giữ nguyên mức chất lượng và không tốn thêm phí chế tạo. Nguyên liệu chỉ bị trừ khi bạn xác nhận kết quả xem trước.
+- **Sổ công thức**　Sau khi xác nhận, xưởng lưu tỉ lệ nguyên liệu, yêu cầu chế tạo và số món trong bộ. Áp dụng công thức chỉ điền sẵn các lựa chọn. Xưởng sẽ báo số nguyên liệu còn thiếu và tính lại chất lượng khi mở lò mới. Công thức cũ thiếu số lượng chỉ có thể xem.
 
 ### 🎁 Mở Rương
 **Dùng được ở mọi thế giới** 🎁. Chọn một rương báu, mở ra vật phẩm tương xứng với phẩm cấp của nó. Lối chơi tương tự Chế Tạo, sau khi khóa mức sản phẩm, AI sẽ quyết định cụ thể mở ra thứ gì.

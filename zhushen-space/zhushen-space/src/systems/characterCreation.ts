@@ -170,3 +170,13 @@ export function resolveCreation(draft: CreationDraft): CreationData {
     canonRoute: draft.canonRoute,
   };
 }
+export function startingQuantity(value: unknown): number {
+  if (typeof value !== 'string' && typeof value !== 'number') return 1;
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : 1;
+}
+
+export function displayAge(age?: string) {
+  const value = age?.trim() || '未知';
+  return /^[0-9０-９]+(?:[.．]\d+)?(?:\s*岁)?$/.test(value) ? value.replace(/\s*岁$/, '') + '岁' : value;
+}

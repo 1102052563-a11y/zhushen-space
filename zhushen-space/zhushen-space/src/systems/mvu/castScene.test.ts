@@ -79,6 +79,12 @@ it.each(['你想起晚秋推门而入的那一幕。', '据说晚秋已经回来
     expect(all().C8.onScene).toBe(false);
   });
 
+it.each(['晚秋推门而入，提起昨日的事。', '晚秋没有回话，走进大厅。', '你想起晚秋。晚秋朝你招手。',
+  '晚秋拎着木箱向你点头。'])('传闻和否定不能否决同一轮另有现场互动的明确返场 %s', story => {
+  plan([recall], story)();
+  expect(all().C8).toMatchObject({ onScene: true, lastSeenTurn: 8, background: '旧档' });
+});
+
 it('不根据提及私自改动，不根据有歧义的别名创建、合并或恢复角色', () => {
   const before = all();
   plan([], '晚秋回到大厅。向导离开了。')();
@@ -95,7 +101,10 @@ it('队友退出和离场分别核验，退队不自动离场，离场记当前�
   put('C1', { partyMember: true });
   const quit = set('C1', '退出队伍', true);
   const exit = set('C1', '在场', false);
-  expect(() => plan([exit], '向导走出了大厅。')).toThrow('队友');
+  plan([exit], '向导走出了大厅。')();
+  expect(all().C1).toMatchObject({ partyMember: true, onScene: false, lastSeenTurn: 8 });
+  plan([set('C1', '在场', true)], '向导回到大厅。', '寻找向导')();
+  expect(all().C1).toMatchObject({ partyMember: true, onScene: true });
   expect(() => plan([quit, exit], '向导退出队伍。')).toThrow('离场');
   expect(() => plan([quit, exit], '你想起向导退出队伍并离开大厅的那天。')).toThrow('队伍');
   plan([quit], '向导退出了队伍。')();
@@ -130,17 +139,19 @@ it('连续动作中的离开和再次返回按最后的明确证据核验，其�
     expect(fact(prose)).not.toBe('departure');
 });
 
-it('死亡需状态、归零和对应正文，濒死与传言不能判死，不删除档案或解锁人物', () => {
+it('明确死亡自动归零，濒死与传言不能判死，不删除档案或解锁人物', () => {
   const died = [set('C1', '状态', '已死亡'), set('C1', 'HP', 0)];
   const evidence = '向导当场身亡。';
+  useLocks.getState().lock(lkNpcField('C1', 'hp'));
   expect(() => plan(died.slice(0, 1), evidence)).toThrow('HP');
+  useLocks.getState().clearLocks();
   expect(() => plan(died, '向导听说队友死亡。')).toThrow('死亡');
   expect(() => plan(died, '向导濒临死亡。')).toThrow('死亡');
   useLocks.getState().lock(lkNpcField('C1', 'onScene'));
   expect(() => plan(died, evidence)).toThrow('锁定');
   useLocks.getState().clearLocks();
   put('C1', { partyMember: true });
-  plan(died, evidence)();
+  plan(died.slice(0, 1), evidence)();
   expect(all().C1).toMatchObject({ name: '向导', isDead: true, hp: 0, onScene: false, partyMember: false });
   expect(buildCast('向导').data._离场NPC).toEqual({ C8: '晚秋' });
   expect(() => plan([add('向导')], '向导回到现场。')).toThrow('返场');

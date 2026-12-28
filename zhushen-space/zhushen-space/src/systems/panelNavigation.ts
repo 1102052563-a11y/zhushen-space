@@ -1,5 +1,11 @@
 // 菜单、命令面板与版本提示使用同一份路由。显示名可以变化，面板状态只认内部名称。
 const menu = [
+  { icon: '🧠', label: '剧情记忆', panel: 'summary' },
+  { icon: '📑', label: '记忆小项', panel: 'memoryItems' },
+  { icon: '🖋', label: '伏笔设置', panel: 'storyThreads' },
+  { icon: '📔', label: 'NPC日记', panel: 'npcDiary' },
+  { icon: '✉', label: '私信', panel: 'dm' },
+  { icon: '💬', label: '群聊', panel: 'groupChat' },
   { icon: '⚔', label: '装备', panel: 'equip' },
   { icon: '🎒', label: '储存空间', panel: 'backpack' },
   { icon: '👗', label: '形象工坊', panel: 'outfitWorkshop' },
@@ -29,8 +35,8 @@ const menu = [
   { icon: '🔍', label: '回合洞察', panel: 'insight' },
   { icon: '🧾', label: '审计', panel: 'audit' },
   { icon: '📋', label: '任务', panel: 'misc' },
+  { icon: '🧭', label: '参谋', panel: 'advisor' },
   { icon: '📡', label: '频道', panel: 'channel' },
-  { icon: '✉', label: '私信', panel: 'dm' },
   { icon: '👥', label: '好友', panel: 'friends' },
   { icon: '🌐', label: '联机', panel: 'mp' },
   { icon: '💬', label: '聊天室', panel: 'chatRoom' },
@@ -40,13 +46,15 @@ const menu = [
   { icon: '🆘', label: '助战', panel: 'assist' },
   { icon: '🪦', label: '纪念丰碑', panel: 'monument' },
   { icon: '🏦', label: '账户仓库', panel: 'vault' },
-  { icon: '🧠', label: '剧情记忆', panel: 'summary' },
   { icon: '🧩', label: '创意工坊', panel: 'workshop' },
   { icon: '💾', label: '存档', panel: 'save' },
   { icon: '🔊', label: '语音', panel: 'ttsSettings' },
   { icon: '⚙', label: '设置', panel: 'settings' },
 ] as const;
 const shortcuts = [
+  { icon: '🌍', label: '选择世界', panel: 'selectWorld' },
+  { icon: '🪙', label: '钱包流水', panel: 'wallet' },
+  { icon: '⚙', label: '变量模式', panel: 'settings' },
   { icon: '⚒', label: '装备强化', panel: 'enhance' },
   { icon: '🔼', label: '技能升级', panel: 'skillUp' },
   { icon: '🏟', label: '竞技场', panel: 'arena' },
@@ -59,7 +67,7 @@ const joy = { icon: '💗', label: '欢愉宫', panel: 'joy' } as const;
 const plugins = { icon: '🔌', label: '插件', panel: 'pluginTools' } as const;
 const entries = [...menu, ...shortcuts, joy, plugins];
 const targets = new Map<string, PanelId>(entries.map(({ label, panel }) => [label, panel]));
-const internal = ['history', 'cmdk', 'showVer', 'bioCycle', 'choicesRevar', 'canonRoute'] as const;
+const internal = ['history', 'cmdk', 'showVer', 'choicesRevar', 'canonRoute'] as const;
 
 export type PanelId = typeof entries[number]['panel'] | typeof internal[number];
 export type PanelFlags = Readonly<Record<PanelId, boolean>>;
@@ -87,13 +95,14 @@ export function panelReducer(state: PanelFlags, action: PanelAction): PanelFlags
 }
 
 const NAV_GROUPS: { name: string; members: string[] }[] = [
+  { name: '记忆与社交', members: ['剧情记忆', '记忆小项', '伏笔设置', 'NPC日记', '私信', '群聊'] },
   { name: '角色', members: ['装备', '储存空间', '形象工坊', '技能', '技能树', '体系', '副职业', '称号', '成就'] },
   { name: '伙伴', members: ['NPC', '调教', '宠物/召唤物', '队伍', '冒险团', '好友'] },
-  { name: '世界', members: ['任务', '势力', '领地', '万族', '世界记录', '混沌世界', '世界百科', '世界资料库', '原著WIKI'] },
+  { name: '世界', members: ['任务', '参谋', '势力', '领地', '万族', '世界记录', '混沌世界', '世界百科', '世界资料库', '原著WIKI'] },
   { name: '乐园设施', members: ['战斗', '乐园设施', '合成', '开箱'] },
-  { name: '社交联机', members: ['频道', '私信', '聊天室', '联机', '交易行', '产业', '助战', '游玩时长'] },
+  { name: '社交联机', members: ['频道', '聊天室', '联机', '交易行', '产业', '助战', '游玩时长'] },
   { name: '传承', members: ['纪念丰碑', '账户仓库', '创意工坊', '存档'] },
-  { name: '系统', members: ['回合洞察', '审计', '剧情记忆', '语音', '插件', '设置'] },
+  { name: '系统', members: ['回合洞察', '审计', '语音', '插件', '设置'] },
 ];
 export function navTarget(label: string) { return targets.get(label === '记忆' ? '剧情记忆' : label); }
 

@@ -1,6 +1,9 @@
 import { useCharacters } from '../../store/characterStore';
 import { isLockedKey, lkCharSkill, lkCharTrait, lkItemField, lkNpcField, useLocks } from '../../store/lockStore';
+import { useMisc } from '../../store/miscStore';
 import { useNpc, type NpcRecord } from '../../store/npcStore';
+import { useSettings } from '../../store/settingsStore';
+import { isMvuMode } from '../../store/variableMode';
 import { isPetLike } from '../petEvolution';
 import type { captureTurnValues } from '../turnChanges';
 import { availableMvuNpc } from './cast';
@@ -10,10 +13,20 @@ import { detailReport } from './detailLength';
 import { loadoutContext } from './loadoutAdditions';
 import { isGearPiece, minimumGroups, targets } from './loadoutMinimum';
 import { withNpcLoadoutNumbers } from './loadoutNumbers';
+import { fullNpcTier, tierForCast } from './npcTier';
+import { onNpcLoadoutLoss } from './npcLoss';
 import { minimumReport, planMinimum } from './profileLoadout';
 
 type Snapshot = Pick<ReturnType<typeof captureTurnValues>, 'characters' | 'npcs'>;
 type Ready = NonNullable<NpcRecord['mvuLoadoutReady']>;
+
+// 两次正文之间的手动删除不会出现在本轮差异里。沿用各组原有标记，不为从未给过的组置位。
+onNpcLoadoutLoss((id, group) => {
+  if (!id.startsWith('C') || !isMvuMode() || !useSettings.getState().mvuContext.tieredNpcs) return;
+  const n = useNpc.getState().npcs[id];
+  if (!n || isPetLike(n) || n.mvuLoadoutReady?.[group] || isLockedKey(lkNpcField(id, 'mvuLoadoutReady'))) return;
+  useNpc.getState().upsertNpc(id, { mvuLoadoutReady: { ...n.mvuLoadoutReady, [group]: true } });
+});
 
 // 旧存档第一次成功结算时，只为本轮未改动、未锁定的旧条目补空字段。
 // 沿用 MVU 子表的编号、类型及数值校验，避免把内部字段或展示说明直接写回。
@@ -48,11 +61,16 @@ function planOldNumbers(n: NpcRecord, before: Snapshot, ready: Ready, story: str
 }
 
 // 只在已通过验证的正文事务内执行。库存下降不是初始化缺口，尤其是旧档首次迁移的同一回合。
-export function autoCompleteMvuProfiles(before: Snapshot, story: string) {
+export function autoCompleteMvuProfiles(before: Snapshot, story: string, recipients?: ReadonlySet<string>) {
   const changes: string[] = [], checks: string[] = [];
+  const tiered = useSettings.getState().mvuContext.tieredNpcs;
+  const { tasks, worldName } = useMisc.getState();
+  const tier = tierForCast(tiered, tasks, worldName);
   for (const [id, n] of Object.entries(useNpc.getState().npcs)) {
-    if (id !== n.id || !id.startsWith('C') || !n.onScene || !availableMvuNpc(n) || isPetLike(n) ||
+    if (id !== n.id || !id.startsWith('C') || (!n.onScene && !(tiered && before.npcs[id]?.onScene)) || !availableMvuNpc(n) || isPetLike(n) ||
       isLockedKey(lkNpcField(id, 'mvuLoadoutReady'))) continue;
+    // 已有人物本轮发生实物交接时不夹带初始化发放。下次普通建档仍可补齐。
+    if (recipients?.has(id)) continue;
     const ready = { ...n.mvuLoadoutReady };
     if (ready.gear && ready.skills && ready.traits) continue;
     const { old } = loadoutContext(id, {});
@@ -60,6 +78,11 @@ export function autoCompleteMvuProfiles(before: Snapshot, story: string) {
     const prev = before.characters[id];
     if (prev?.skills.some(s => !old.新增技能.some(o => o.id === s.id))) ready.skills = true;
     if (prev?.traits.some(t => !old.新增天赋.some(o => o.name === t.name))) ready.traits = true;
+    // 先记录本轮售出、遗忘、移除，含离场当轮。未出示过的组保持未初始化，日后参战才首次补缺。
+    if (tiered && n.kitDone && !n.items?.length) ready.gear = true;
+    if (minimumGroups.some(k => ready[targets[k]] && !n.mvuLoadoutReady?.[targets[k]]))
+      useNpc.getState().upsertNpc(id, { mvuLoadoutReady: ready });
+    if (!n.onScene || !fullNpcTier(tier(n))) continue;
     const label = n.name.split('|')[0];
     const issue = (e: unknown) => checks.push(label + ' · ' + (e instanceof Error ? e.message : '本地补齐未通过校验'));
     let updates: Write[] = [];
@@ -68,8 +91,6 @@ export function autoCompleteMvuProfiles(before: Snapshot, story: string) {
     // 规划失败不会否决正文。任何实际写入失败仍须由外层事务整体回滚。
     for (const apply of updates) apply();
     if (updates.length) changes.push(label + ' · 补全旧档数值 ' + updates.length + ' 项');
-    if (minimumGroups.some(k => ready[targets[k]] && !n.mvuLoadoutReady?.[targets[k]]))
-      useNpc.getState().upsertNpc(id, { mvuLoadoutReady: ready });
     const report = minimumReport();
     let plan;
     try { plan = planMinimum(id, {}, story, report, detailReport()); }

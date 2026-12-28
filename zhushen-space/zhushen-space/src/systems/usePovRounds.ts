@@ -5,7 +5,8 @@ import type { ChatMessage } from './chatMessage';
 import { mpClient } from './mpClient';
 import { povAlign, povDeriveBranches, povRender } from './mpPovGeneration';
 import { createPovRounds } from './mpPovRounds';
-import { buildCardProfile, buildWorldSnapshot } from './mpSnapshot';
+import { buildCardProfile } from './mpSnapshot';
+import { publicClues } from './mpClues';
 import type { TurnManager } from './turnManager';
 
 interface Options {
@@ -38,7 +39,11 @@ export function usePovRounds(options: Options) {
       current.current.setMessages(rows => rows.filter(row => row.id !== id));
     },
     relay: mpClient.relay,
-    derive: (roster, signal) => povDeriveBranches(roster, current.current.messagesRef.current, signal),
+    derive(roster, signal) {
+      const mp = useMp.getState();
+      return povDeriveBranches(roster, current.current.messagesRef.current, signal,
+        mp.room?.privatePov ? publicClues(mp.comments) : undefined);
+    },
     render(outline, guest, others, signal) {
       const snap = useMp.getState().cards.find(c => c.seatId === guest.id)?.snapshot;
       return povRender(outline, guest.name, others, snap ? buildCardProfile(snap) : '', signal);
@@ -52,10 +57,8 @@ export function usePovRounds(options: Options) {
       try { return await narrate(outline); }
       finally { signal.removeEventListener('abort', stop); }
     },
-    commit(text, id, turnId, startNext) {
+    commit(text, id) {
       current.current.commit(text, id);
-      mpClient.publishWorld({ povMode: true, turnId, world: buildWorldSnapshot() });
-      if (startNext) mpClient.startTurn();
     },
     evolve: (text, id) => { void current.current.evolve(text, id); },
   }));

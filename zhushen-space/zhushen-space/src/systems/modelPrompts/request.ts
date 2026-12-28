@@ -41,14 +41,18 @@ export function modelRequestParameters(body: Record<string, unknown>, api: ApiCo
     if (tools.length) body.tools = tools;
     else delete body.tools;
   }
-  // 兼容网关未必支持原生字段。仅在 DeepSeek 直连且明确使用该模型时转换思考档位。
-  if (!/^https:\/\/api\.deepseek\.com(?:\/|$)/i.test(api.baseUrl) || api.protocol === 'anthropic') return;
+  // 部分 DeepSeek V4 兼容路由不识别 reasoning_effort=none，也可能忽略关闭请求。只转换玩家主动选的关闭档。
+  // 关闭适配、空档位、非 V4 中转以及其他协议都沿用原参数。格式设置仍只限直连。
+  const direct = /^https:\/\/api\.deepseek\.com(?:\/|$)/i.test(api.baseUrl);
+  if (api.protocol === 'anthropic') return;
   const effort = body.reasoning_effort ?? api.reasoningEffort;
+  const relayV4 = (!api.protocol || api.protocol === 'openai') && /deep[-_ ]?seek[-_ /]?v4(?:$|[.\/:_ -])/i.test(model);
+  if (!direct && !(relayV4 && effort === 'none')) return;
   if (effort === 'none') {
     body.thinking ??= { type: 'disabled' };
     delete body.reasoning_effort;
   } else if (effort) {
     body.reasoning_effort = effort;
   }
-  if (schema && !body.response_format) body.response_format = { type: 'json_object' };
+  if (direct && schema && !body.response_format) body.response_format = { type: 'json_object' };
 }

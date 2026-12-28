@@ -203,9 +203,21 @@ html[data-ui-light="1"] .sm-theme {
 .sm-more > summary::after { content: ""; width: 16px; height: 16px; background: currentColor; margin-left: auto; clip-path: polygon(32% 17%,40% 11%,76% 50%,40% 89%,32% 83%,61% 50%) }
 .sm-settings .sm-card > .sm-more { padding-top: 10px; border-top: 1px solid var(--sm-edge) }
 .sm-more > summary + .sm-stack { margin-top: 11px }
+.sm-thread-options > summary { color: var(--sm-heading); font-weight: 600 }
+.sm-thread-options > summary svg { color: var(--sm-gold) }
+.sm-thread-options .sm-toggle { justify-content: space-between; font-size: 14px; gap: 16px }
+.sm-thread-options .sm-toggle small { display: block; margin-top: 2px }
+.sm-thread-options .sm-toggle input { flex: none }
+.sm-thread-options .sm-grid { padding-top: 12px; border-top: 1px solid var(--sm-edge) }
+.sm-thread-new > * { margin-top: 0 }
+.sm-parent { display: inline-block; margin-left: .8em; color: var(--sm-gold) }
+.sm-pending { border-top: 1px solid var(--sm-edge); padding-top: 10px; font-size: 13px }
+.sm-pending details { margin-top: 8px; border-radius: 8px; background: var(--sm-base); padding: 8px 12px }
+.sm-pending details summary { color: var(--sm-accent); cursor: pointer }
+.sm-pending .sm-text { max-height: 40dvh; overflow-y: auto; margin-top: 8px; font-size: 14px }
 
 @container (max-width: 610px) {
-  .sm-settings .sm-grid { grid-template-columns: minmax(0,1fr); gap: 9px }
+  .sm-settings .sm-grid, .sm-thread-options .sm-grid { grid-template-columns: minmax(0,1fr); gap: 9px }
   .sm-card { padding: 13px }
   .sm-title, .sm-detail { padding-inline: 12px }
   .sm-title { gap: 10px }
@@ -229,6 +241,13 @@ html[data-ui-light="1"] .sm-theme {
   .sm-tabs button { font-size: 13px; gap: 5px }
   .sm-tabs button svg { display: none }
   .sm-theme :is(input:not([type="checkbox"]),textarea,select) { font-size: 16px }
+}
+@media (max-width: 380px) {
+  .sm-tabs { padding-inline: 11px }
+  .sm-tabs button span { display: none }
+  .sm-filters .sm-search { padding-inline: 8px }
+  .sm-filters .sm-search svg { display: none }
+  .sm-filters .sm-choice { padding-inline: 6px }
 }
 @media (pointer:coarse) {
   .sm-amount button { width: 40px }

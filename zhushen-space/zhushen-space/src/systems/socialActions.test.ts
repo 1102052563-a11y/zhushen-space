@@ -4,11 +4,13 @@ import { useDm, type DmDeal } from '../store/dmStore';
 import { useItems, type InventoryItem } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { useMisc } from '../store/miscStore';
+import { useSettings } from '../store/settingsStore';
+import { usePromptOverride } from '../store/promptOverrideStore';
 import * as api from './apiChat';
 import * as npcApi from './npcEvolutionHelpers';
 import { cancelBackground } from './backgroundTasks';
 import { dmAccept, dmHaggle, dmPropose } from './socialDeals';
-import { dmReply, groupChatReply, eavesdropNpcs } from './socialMessages';
+import { dmReply, groupChatReply, eavesdropNpcs, runInlineCommPhase } from './socialMessages';
 import { dmGenArchive, joinPartyFromPost, inviteToParty } from './socialContacts';
 import { refreshChannel } from './socialChannel';
 import { EAVESDROP_COST } from './eavesdrop';
@@ -16,7 +18,7 @@ import { EAVESDROP_COST } from './eavesdrop';
 vi.mock('./facilityBridge', () => ({ reportFacilityOutcome: vi.fn() }));
 vi.mock('./npcEvolution', () => ({ refreshNpcPreferredOwners: vi.fn() }));
 
-const restore = [useDm, useItems, useNpc, useMisc, useChannel].map(store => {
+const restore = [useDm, useItems, useNpc, useMisc, useChannel, useSettings, usePromptOverride].map(store => {
   const snapshot = store.getState();
   return () => store.setState(snapshot as never, true);
 });
@@ -53,6 +55,69 @@ afterEach(() => {
   cancelBackground();
   vi.restoreAllMocks();
   restore.forEach(reset => reset());
+});
+
+function incoming() {
+  useMisc.setState({ turnCount: 5 });
+  useSettings.getState().setInlineComm({ on: true, everyN: 3 });
+  return runInlineCommPhase({ current: '天色晚了。' });
+}
+it('随机来讯在接口成功前不建会话，沿用自定义预设和私信回复格式，同轮不重复生成', async () => {
+  usePromptOverride.getState().setOverride('DM_INITIATE_RULE', '开口直说来意');
+  const pending = incoming();
+  await runInlineCommPhase({ current: '第二次结算' });
+  expect(api.apiChatFallback).toHaveBeenCalledOnce();
+  expect(useDm.getState().order).toEqual([tid]);
+  const [, prompt, opts] = vi.mocked(api.apiChatFallback).mock.calls[0];
+  expect(opts?.promptTask).toBe('dmInitiate');
+  expect(prompt[0].content).toContain('开口直说来意');
+  expect(prompt[0].content).not.toContain('财富 乐园币1000');
+  expect(prompt.at(-1)?.content).toMatch(/关系：初次联系\n话题：(交易|组队)/);
+  reply('状态：缺钱｜码头｜等船\n心声：急着周转\n说：有个旧护腕，你要么？\n贴：不存在的表情包\n说：有个旧护腕，你要么？');
+  await pending;
+  const state = useDm.getState();
+  expect(state.order).toHaveLength(2);
+  const created = state.threads[state.order[0]];
+  expect(created.unread).toBe(1);
+  expect(created.messages).toMatchObject([{ from: 'npc', replyTo: null, incoming: expect.stringMatching(/交易|组队/),
+    turn: 5, text: '有个旧护腕，你要么？', meta: { thought: '急着周转' } }]);
+  expect(created.messages[0].deal).toBeUndefined();
+  expect(useItems.getState().currency.乐园币).toBe(1000);
+  expect(useNpc.getState().npcs).toEqual({});
+});
+
+it.each(['关闭', '切换存档', '心声', '错误格式', '空回复'])('来讯期间%s时不留下空会话或未读', async mode => {
+  const pending = incoming();
+  if (mode === '关闭') useSettings.getState().setInlineComm({ on: false });
+  if (mode === '切换存档') cancelBackground();
+  reply(mode === '心声' ? '状态：担忧\n心声：不该发这条消息' : mode === '错误格式' ? '[]' : mode === '空回复' ? '' : '说：晚点再说。');
+  await pending;
+  expect(useDm.getState().order).toEqual([tid]);
+  expect(messages()).toEqual([]);
+});
+
+it('剧情指定人选优先，读取本人档案与私信历史，生成期间被玩家插话则丢弃', async () => {
+  const id = useNpc.getState().createArchivedContractor({ name: '阿星', tag: '契约者' });
+  const rec = useNpc.getState().npcs[id];
+  useNpc.setState({ npcs: { [id]: { ...rec, isFriend: true, sampleLines: '急什么，船又没开。', shortGoal: '赶上早班船' } } });
+  const dm = useDm.getState();
+  dm.patchThread(tid, { targetId: id });
+  const replyTo = dm.addMsg(tid, { from: 'player', text: '下次别坐慢船了。', turn: 2 });
+  dm.addMsg(tid, { from: 'npc', text: '我试试。', replyTo });
+  useMisc.setState({ turnCount: 5 });
+  useSettings.getState().setInlineComm({ on: true });
+  const pending = runInlineCommPhase({ current: '<通讯>私信|阿星|吐槽|又误了船</通讯>' });
+  expect(api.apiChatFallback).toHaveBeenCalledOnce();
+  const prompt = vi.mocked(api.apiChatFallback).mock.calls[0][1];
+  expect(prompt[0].content).toContain('急什么，船又没开。');
+  expect(prompt[0].content).toContain('赶上早班船');
+  expect(prompt[1].content).toContain('别坐慢船');
+  expect(prompt.at(-1)?.content).toMatch(/关系：熟人\n话题：剧情来讯\n缘由：吐槽 又误了船/);
+  dm.addMsg(tid, { from: 'player', text: '我来接你了。', turn: 5 });
+  reply('说：又要在码头吹风了。');
+  await pending;
+  expect(messages()).toHaveLength(3);
+  expect(useDm.getState().order).toEqual([tid]);
 });
 
 it('议价中成交只交割一次，旧报价回包不能再发第二张卡', async () => {

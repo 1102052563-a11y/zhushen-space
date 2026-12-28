@@ -8,9 +8,73 @@ const json = JSON.stringify([delta]);
 const tags = '<JSONPatch>' + json + '</JSONPatch>';
 const analysis = '<Analysis>Received payment.</Analysis>';
 const full = '<UpdateVariable>' + analysis + tags + '</UpdateVariable>';
+it('开局把零增量来源脚注放在完整更新之后，保留原文，只核对一次；拒绝夹带和真实增量',()=>{
+  const footer='<世界之源>本回合获得：+0%｜当前世界之源：0%</世界之源>';
+  const text='剧情。\n'+full+'\n\n'+footer;
+  const notes:string[]=[];
+  expect(parse(text,false,notes).主角).toEqual({乐园币:14});
+  expect(notes.join('')).toContain('零增量');
+  expect(parse(text.replace('+0%','+0%（无对应结算事件）'),false).主角).toEqual({乐园币:14});
+  expect(parse(text.replace('+0%','+0%（无对应事件）'),false).主角).toEqual({乐园币:14});
+  expect(()=>parse(text.replace('+0%','+0%（另扣款100）'),false)).toThrow();
+  expect(mvuCode(text)).toContain(footer);
+  expect(()=>readMvuEnvelope(text,'strict')).toThrow();
+  for(const input of [text+full,text+footer,text+'以后再执行',text.replace('+0%','+5%'),text.replace('</JSONPatch>','')])
+    expect(()=>parse(input,false)).toThrow();
+});
+
+it('长夜线的完整分项公示不挡住其他变量，原代码及公示可追溯，公示本身不生成补丁', () => {
+  const footer = '<世界之源>本回合获得：主线任务·完成第一环=+15.0%｜当前世界之源：15.0%</世界之源>';
+  const text = '找到车厢。\n' + full + '\n\n' + footer;
+  const result = readMvuEnvelope(text, 'joint');
+  expect(result.patch).toEqual([delta]);
+  expect(result.note).toContain('单独核对实际入账');
+  expect(stripMvuUpdates(text)).toContain(footer);
+  expect(mvuCode(text)).toContain(footer);
+  for (const input of [text + footer, footer + text, text + '其他', text + full,
+    text.replace('=+15.0%', '=+16%'), text.replace('=+15.0%', '=+15%另扣钱'),
+    text.replace('完成第一环', '<JSONPatch>'), text.replace('</JSONPatch>', '')]) {
+    expect(() => readMvuEnvelope(input, 'joint')).toThrow();
+  }
+  expect(() => readMvuEnvelope(full + footer, 'strict')).toThrow();
+  expect(() => readMvuEnvelope(full + footer, 'separate')).toThrow();
+});
+
+it('被困客车的公示有合计式，只有分项、等式和总额相符时才拆读，不能藏入第二条操作', () => {
+  const text = full + '\n<世界之源>本回合获得：关键剧情推进（与第三节车厢取得联系，确认七名乘客与车班位置）=+3.0%｜当前世界之源：18.0%（= 上回合累计15% + 本回合3.0%）</世界之源>';
+  expect(readMvuEnvelope(text, 'joint').patch).toEqual([delta]);
+  for (const broken of [text.replace('18.0%', '28.0%'), text.replace('=+3.0%', '=+1%'), text.replace('15%', '1%'),
+    text.replace('3.0%）', '3.0%另付100）'), text.replace('车班', '<state>')]) {
+    expect(() => readMvuEnvelope(broken, 'joint')).toThrow();
+  }
+});
+
 const fence = (body: string) => '```json\n' + body + '\n```';
 const parse = (source: string, separate: boolean, notes: string[] = []) =>
   parseMvuReply(source, data, undefined, notes, { separate });
+
+it('独立更新只漏 JSONPatch 结束标签时保留原始代码和数值，正文与严格模式仍拒绝', () => {
+  const source = full.replace('</JSONPatch>', '\n');
+  const notes: string[] = [];
+  expect(parse(source, true, notes).主角).toEqual({ 乐园币: 14 });
+  expect(notes[0]).toContain('JSONPatch 结束标签');
+  expect(envelopeProblem(source, true)).toBeUndefined();
+  expect(mvuCode(source)).toBe(source);
+  expect(() => parse(source, false)).toThrow();
+  expect(() => readMvuEnvelope(source, 'strict')).toThrow();
+});
+
+it('缺少内层结束标签时不接纳截断、重复、空块、尾逗号、示例以及额外内容', () => {
+  const source = full.replace('</JSONPatch>', '');
+  for (const bad of ['[]', '{}', json.slice(0, -1), json + json, json + '附注',
+    json.slice(0, -1) + ',]', '[{"op":"delta","op":"remove"}]']) {
+    expect(() => readMvuEnvelope(source.replace(json, bad), 'separate')).toThrow();
+  }
+  for (const bad of [source + source, source + '附注', source.replace(analysis, ''),
+    source.replace('Received payment.', '示例'), source.replace('</UpdateVariable>', '</UpdateVariable></JSONPatch>')]) {
+    expect(() => readMvuEnvelope(bad, 'separate')).toThrow();
+  }
+});
 
 it('仅在正式回合纠正完整数组及对象尾逗号，原始代码仍可复查，严格补录不修复', () => {
   const extra = json.slice(0, -2) + ', \r\n},\t]';
@@ -73,6 +137,26 @@ it.each([tags, analysis + tags, '<UpdateVariable>' + tags + '</UpdateVariable>',
     if (!separate) expect(stripMvuUpdates(text)).toBe('收到酬金。');
   }
   expect(data.主角.乐园币).toBe(10);
+});
+
+it('独立更新兼容无标签的时间结算单段和完整数组，不在正文或补录里猜测边界', () => {
+  const header = '90 minutes elapsed. The player received payment. Updated time, wallet, and transactions.';
+  for (const prefix of [header, '时间推进90分钟。已更新时间、余额和交易。']) {
+    const source = prefix + '\r\n\r\n' + json;
+    const notes: string[] = [];
+    expect(parse(source, true, notes).主角).toEqual({ 乐园币: 14 });
+    expect(notes.join('')).toContain('时间结算');
+    expect(() => parse(source, false)).toThrow();
+    expect(() => parseMvuReply(source, data, () => {}, [], { separate: true })).toThrow();
+  }
+  for (const bad of [
+    '90 minutes elapsed. Example: Updated time.', '90 minutes elapsed. Updated time. Do not execute.',
+    '90 minutes elapsed. Updated profile. ' + json, '时间推进90分钟。示例，已更新时间。',
+    '90 minutes elapsed. Updated time.\nSecond paragraph.', 'Updated time, wallet.',
+    '90 minutes elapsed.', '我捡到了四枚金币。', '时间推进10分钟。已更新模板。',
+  ]) expect(() => parse(bad + '\n\n' + json, true)).toThrow();
+  for (const bad of [json.slice(0, -1), json + '\n说明', json + json, json.replace('"value":4', '"value":4,"value":5')])
+    expect(() => parse(header + '\n\n' + bad, true)).toThrow();
 });
 
 it('只在独立正式回合接收整条裸数组，不扫正文、受限补录或示例片段', () => {

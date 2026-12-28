@@ -35,12 +35,13 @@ export function CombatJournal({ battle }: { battle: BattleState }) {
           const actor = e.actorId ? battle.initialState[e.actorId] : undefined;
           const detail = !!e.narration && !!e.text && e.text !== e.narration;
           const main = numbers ? e.text || e.narration : e.narration || e.text;
+          const startsWithActor = actor?.name && main?.startsWith(actor.name);
           return (
             <article key={e.id} data-side={actor?.side}>
               <span className="cb-turn">{e.round > 0 ? '第 ' + e.round + ' 回合' : '开场'}</span>
               <div>
-                {actor && <b className="cb-speaker">{actor.name}</b>}
-                {actor?.name && main?.startsWith(actor.name) ? main.slice(actor.name.length).trimStart() : main}
+                {actor && <b className="cb-speaker">{actor.name}{!startsWithActor && '出手 '}</b>}
+                {actor && startsWithActor ? main!.slice(actor.name.length).trimStart() : main}
                 {e.dialogue && <p className="cb-dialogue">「{e.dialogue}」</p>}
                 {detail && !numbers && <details>
                   <summary>结算明细</summary>

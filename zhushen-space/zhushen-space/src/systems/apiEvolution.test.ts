@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettings } from '../store/settingsStore';
 import { abortAllApiCalls, apiChatFallback, currentApiSignal } from './apiChat';
 import { useApiDebugLog } from './apiDebugLog';
+import { generationLog } from './generationDiagnostics';
+import { npcChatCompletion } from './npcEvolutionHelpers';
 import { retryNpcEvolution } from './evolutionSafety';
 import { runAliasGuard } from './aliasGuard';
 import { reconcileNewFactions } from './factionNameGuard';
@@ -28,6 +30,20 @@ afterEach(() => {
 });
 
 describe('演化接口只接受正式输出', () => {
+  it('NPC 新人物请求的两份日志保留阶段名，未选正文预设时仍使用变量温度', async () => {
+    vi.mocked(useSettings.getState).mockReturnValue({
+      ...useSettings.getState(), api, apiRoutes: {}, textUseSharedApi: true, textPresets: [], variableTemperature: 0.35,
+    });
+    const send = vi.fn().mockResolvedValue(json('<upstore></upstore>'));
+    vi.stubGlobal('fetch', send);
+    const label = 'NPC 新人物演化';
+    await npcChatCompletion('技能品级与等级系统（轮回乐园·一阶）', '巡逻队员马洛到场。', 'npc', undefined, undefined, label);
+    expect(send).toHaveBeenCalledOnce();
+    expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ temperature: 0.35, max_tokens: api.maxTokens });
+    expect(useApiDebugLog.getState().calls[0].label).toBe(label);
+    expect(generationLog.snapshot()[0].label).toBe(label);
+  });
+
   it.each([() => json(''), stream, () => json('<think>' + hidden + '</think>'), () => json('<thinking>' + hidden)])(
     '只有推理时切到备用接口，草稿不会进入正式回复或日志', async first => {
       const fetch = vi.fn().mockResolvedValueOnce(first()).mockResolvedValueOnce(json('<think>' + hidden + '</think>' + valid));

@@ -12,13 +12,6 @@ export function getCanonStation(index: number): CanonStation | undefined {
   return CANON_STATIONS[index];
 }
 
-/** 当前站（未启用/越界 → undefined） */
-export function currentCanonStation(): CanonStation | undefined {
-  const st = useCanonRoute.getState();
-  if (!st.enabled) return undefined;
-  return CANON_STATIONS[st.stationIndex];
-}
-
 const worldNorm = (s: string) => s.replace(/[\s·•・\-—_,，。、|｜()（）【】：:]/g, '').toLowerCase();
 
 /** 原著路线开启、且当前所在世界=当前站世界 → 返回该站；否则 null（各注入/过滤共用的单一判定） */

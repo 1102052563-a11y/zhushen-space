@@ -1,6 +1,9 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { useSettings } from '../store/settingsStore';
+import * as api from './apiChat';
 import { completeEvolutionCommands as parse, parseEvolutionJson } from './evolutionRequest';
-import { parseAllItemCommands, parseAllStateUpdates } from './stateParser';
+import { requestEvolutionCommands } from './requestEvolutionCommands';
+import { parseAllCharCommands, parseAllItemCommands, parseAllStateUpdates } from './stateParser';
 import { generationLog, generationScope, receivedGeneration } from './generationDiagnostics';
 import { profileMessages } from './modelPrompts';
 import { currentSettings } from './retiredConfig';
@@ -22,6 +25,58 @@ it('中英文键、尾逗号、中文标点和多行函数只修复语法，保�
   expect(report).toHaveBeenCalledOnce();
   expect(parse(text, '物品', false, report)).toBe(text);
   expect(report).toHaveBeenCalledOnce();
+});
+
+it('长回复中两条主角记忆的对象末尾多出分号，原文留档、逐行报告，不追加纠错请求', async () => {
+  const contents = ['教官说：“回收(半价)；寄售(抽税)。”门牌上的符号是 "; }，尾部保留；', '拒绝赊账；日后另行询价。'];
+  const commands = contents.map(content => 'addMemory("B1",' + JSON.stringify({ time: '10:30', location: '训练厅', description: '', content }) + ')');
+  const state = '<state>\ncharacter.B1.location = "训练厅"\ncharacter.B1.appearance = "外套齐整；手心泛红"\n</state>\n';
+  const raw = state + '<upstore>\n' + commands.map((line, i) => line.slice(0, -2) + (i ? '；' : ';') + '})').join('\n') + '\n</upstore>';
+  const endpoint = { ...useSettings.getState().api, modelId: 'test', apiKey: 'mock', baseUrl: 'https://local.test' };
+  const traceId = receivedGeneration({ label: '主角演化', reply: raw, status: 200 });
+  const send = vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ api: endpoint, content: raw, traceId });
+  const settings = vi.spyOn(useSettings, 'getState').mockReturnValue({
+    ...useSettings.getState(), variableAutoRepair: true, variableJson: false,
+  });
+  try {
+    const result = await requestEvolutionCommands('主角', [endpoint], '档案', '训练', { current: () => true }, generationScope());
+    expect(send).toHaveBeenCalledOnce();
+    expect(result?.corrected).toBe(false);
+    expect(result?.cleanReply).toBe(state + '<upstore>\n' + commands.join('\n') + '\n</upstore>');
+    expect(parseAllCharCommands(result!.cleanReply)).toMatchObject(contents.map(content => ({ type: 'addMemory', charId: 'B1', payload: { content } })));
+    const event = generationLog.snapshot()[0];
+    expect(event).toMatchObject({ reply: raw, problem: '' });
+    expect(event.repairs?.filter(note => note.includes('分号'))).toHaveLength(2);
+  } finally { send.mockRestore(); settings.mockRestore(); }
+});
+
+it('NPC 和物品只移除紧邻对象末尾的单个分号，字符串和完整指令不变', () => {
+  const report = vi.fn();
+  const npc = parse('<upstore>add("C1",{"4":"已包扎；留观"; })</upstore>', 'NPC 重点演化', false, report);
+  expect(npc).toBe('<upstore>add("C1",{"4":"已包扎；留观"})</upstore>');
+  const item = parse('createItem（｛owner：“B1”，item：｛name：“绷带”，effect：“缠两圈；压紧;｝”，quantity：2；｝｝）', '物品', false, report);
+  expect(parseAllItemCommands(item)[0].data.item).toEqual({ name: '绷带', effect: '缠两圈；压紧;｝', quantity: 2 });
+  expect(report.mock.calls.every(([notes]) => notes.join().includes('分号'))).toBe(true);
+  expect(parse(item, '物品', false, report)).toBe(item);
+  expect(report).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  '{"name":"药";"quantity":2}', '{"name":"药";;}', '{"name":"药",;}', '{"name":"药","quantity":;}', '{;}',
+  '{"name":"药","quantity":1,"quantity":2;}', '{"name":"药","tags":["恢复";]}', '{"name":"药";',
+  '{"name":"药;}', '{"name":"药","effect":"de(1)";}', '{"name":"药";destroyItem({name:"药"})}',
+])('尾分号修复不掩盖缺值、截断、冲突和嵌套指令 %s', value => {
+  const report = vi.fn();
+  expect(() => parse('<upstore>createItem(' + value + ')</upstore>', '物品', false, report)).toThrow();
+  expect(report).not.toHaveBeenCalled();
+});
+
+it('裸 JSON、任务、正文和 MVU 不继承演化指令对象的分号兼容', () => {
+  expect(parseEvolutionJson('{"kits":[];}')).toBeNull();
+  expect(() => parse('add("T_1",{"进度":"完成";})', '任务')).toThrow();
+  expect(() => repairEvolutionText('<upstore>add("C1",{"4":"已包扎";})</upstore>', '正文')).toThrow();
+  const update = '<UpdateVariable><JSONPatch>[{"op":"remove","path":"/任务/T_1";}]</JSONPatch></UpdateVariable>';
+  expect(repairEvolutionText(update, '主角')).toBe(update);
 });
 
 it('只为参数完整的单块补漏标签，兼容一行多条和错位的引号', () => {

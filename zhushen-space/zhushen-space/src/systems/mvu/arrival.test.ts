@@ -6,6 +6,7 @@ import { useItems } from '../../store/itemStore';
 import { useWorldRecord } from '../../store/worldRecordStore';
 import { usePlayer } from '../../store/playerStore';
 import { useCharacters } from '../../store/characterStore';
+import { TurnSettlement } from '../turnSettlement';
 import { runStateTransaction } from '../stateTransaction';
 import { previewLocalRepair } from './localRepair';
 import { prepareMvuSettlement } from './narrative';
@@ -68,10 +69,32 @@ it('传闻、预告、普通行动和不匹配的时间、地点及任务区域�
   useMisc.setState({ worldTime: '00:12', paradiseTime: '00:12' });
   for (const s of [story.replace('锚定完毕', '即将锚定完毕'), story.replace('锚定完毕', '传送失败'),
     story.replace('衍生世界锚定完毕', '「衍生世界锚定完毕」'), story.replace('雾海世界', '异界')])
-    expect(plan(s).plan.pending).toContain('不可新建任务');
-  expect(plan(story, '看看能否进入雾海世界').plan.pending).toContain('不可新建任务');
-  expect(plan(story, input, [ops[0], { ...ops[1], value: '异界·大厅' }, ...ops.slice(2)]).plan.pending).toContain('不可新建任务');
-  expect(useMisc.getState().tasks).toHaveLength(0);
+    expect(plan(s).plan.pending).toContain('入场失败');
+  expect(plan(story, '看看能否进入雾海世界').plan.pending).toContain('未确认进入');
+  const mixed = plan(story, input, [ops[0], { ...ops[1], value: '异界·大厅' }, ...ops.slice(2)]);
+  expect(mixed.plan.pending).toContain('世界名不一致');
+  expect(mixed.apply).toBeUndefined();
+  expect(mixed.issues).toMatchObject([{ code: 'MVU-540', indices: [0, 1, 2, 3, 4] }]);
+  expect(useMisc.getState()).toMatchObject({ tasks: [], worldName: '轮回乐园', worldTime: '00:12' });
+  expect(useNpc.getState().npcs.C3).toBeUndefined();
+});
+it('乐园内更新轮回历并接取跨世界任务时不开启新副本', () => {
+  const result = plan('公会委托你收集徽章。', '接取委托', [
+    { ...ops[0], value:'轮回历·第1天 22:30' }, { ...ops[1], value:'轮回乐园·公会' },
+    { op:'insert',path:'/任务/收集徽章',value:{描述:'收集三枚徽章'} },
+  ]);
+  expect(result.entryWorld).toBeUndefined();
+  runStateTransaction('乐园接取', result.apply!);
+  expect(useMisc.getState()).toMatchObject({worldName:'轮回乐园',tasks:[{name:'收集徽章',worldName:undefined}]});
+  expect(useWorldRecord.getState().getActive()).toBeUndefined();
+});
+
+it('入场不需固定公告，传送重试成功按最后结果入场', () => {
+  const result = plan('传送失败。重新传送成功，叶青走进大厅。', '再试一次');
+  expect(result.plan.pending).toBeUndefined();
+  runStateTransaction('重试入场', result.apply!);
+  expect(useMisc.getState().worldName).toBe('雾海世界');
+  expect(useNpc.getState().npcs.C3.worldName).toBe('雾海世界');
 });
 it('不重放无快照收支，预览过期或后续失败时不能留下半个新世界', () => {
   const paid = { ...row, mvu: { ...row.mvu, code: code([...ops, { op: 'delta', path: '/主角/乐园币', value: 100 }]) } };
@@ -95,6 +118,18 @@ const enter = ops.map(item => item.path === '/新增任务/-' ? { ...item, path:
 const failed = (list: object[]) => ({ ...row, mvu: { ...row.mvu, code: code(list),
   pending: 'MVU 游戏变量更新失败：仅能在任务世界初次设置当地货币' } });
 
+it('入场同楼首次获得世界之源，不能被入场前的乐园归零', () => {
+  usePlayer.getState().setProfile({ worldSource: 0 });
+  const mvu = plan(story + '。击杀怪物，获得世界之源 0.3%。', input, [
+    ...enter, { op: 'delta', path: '/主角/世界之源', value: 0.3 },
+  ]);
+  expect(mvu.plan.pending).toBeUndefined();
+  expect(mvu.entryWorld).toBe('雾海世界');
+  new TurnSettlement(2).apply(story, 'narrative', { mvu });
+  expect(useMisc.getState().worldName).toBe('雾海世界');
+  expect(usePlayer.getState().profile.worldSource).toBe(0.3);
+});
+
 it.each([true, false])('入场首次记账按新世界零余额处理，不被切换世界清零，独立更新 %s', separate => {
   useMisc.setState({ localCurrencyName: '旧铜币', localCurrency: 42 });
   const list = [...enter, coinName(' 银铢 '), funds(15)];
@@ -106,9 +141,16 @@ it.each([true, false])('入场首次记账按新世界零余额处理，不被�
   expect(useMisc.getState().tasks).toHaveLength(1);
 });
 
-it('没有币名和收支时不继承前世界钱包，新世界不允许透支旧余额', () => {
+it('新世界不允许透支旧余额，入场首次扣费按新余额下限修正', () => {
   useMisc.setState({ localCurrencyName: '旧铜币', localCurrency: 42 });
-  expect(plan(story, input, [...enter, coinName('银铢'), funds(-2)]).plan.pending).toContain('余额不足');
+  const result = plan(story, input, [...enter, coinName('银铢'), funds(-2)]);
+  expect(result.repairs?.join('')).toContain('当地货币余额 -2 → 0（下限）');
+  runStateTransaction('入场', result.apply!);
+  expect(useMisc.getState()).toMatchObject({ ...inWorld, localCurrency: 0 });
+});
+
+it('没有币名和收支时不继承前世界钱包', () => {
+  useMisc.setState({ localCurrencyName: '旧铜币', localCurrency: 42 });
   runStateTransaction('入场', plan().apply!);
   expect(useMisc.getState()).toMatchObject({ localCurrency: 0, localCurrencyName: '' });
 });
@@ -130,7 +172,17 @@ it('旧失败可按新路径和原序号预览，无快照只补入场币名，�
   expect(() => previewLocalRepair({ ...attempt, row: paid, anchor })).toThrow('重复');
 });
 
-it('已登记币名、乐园误填和占位词不阻塞其他合法字段，含收支的冲突保留整轮', () => {
+it('已登记币名、乐园误填和占位词不阻塞其他合法字段，币种冲突跳过收支并保留钱包', () => {
+  const skip = (value: string) => {
+    const money = { ...useItems.getState().currency };
+    const { localCurrency, localCurrencyName } = useMisc.getState();
+    const result = plan('', '', [coinName(value), funds(3), { op: 'replace', path: '/世界/天气', value: '雨' }]);
+    expect(result.plan.pending).toBeUndefined();
+    expect(result.repairs?.join('')).toContain('已跳过当地货币增量 3');
+    result.apply!();
+    expect(useMisc.getState()).toMatchObject({ localCurrency, localCurrencyName, weather: '雨' });
+    expect(useItems.getState().currency).toEqual(money);
+  };
   for (const worldName of ['轮回乐园','天启乐园','','雾海世界']) {
     useMisc.setState({ worldName, localCurrency: 0, localCurrencyName: '' });
     for (const value of ['未知', '乐园币', '灵魂钱币', '无', '当地货币', '']) {
@@ -138,16 +190,16 @@ it('已登记币名、乐园误填和占位词不阻塞其他合法字段，含�
       expect(result.plan.pending).toBeUndefined();
       result.apply!();
       expect(useMisc.getState()).toMatchObject({ localCurrencyName: '', weather: '晴' });
-      expect(plan('', '', [coinName(value), funds(3)]).plan.pending).toBeTruthy();
+      skip(value);
     }
-    if (worldName !== '雾海世界') expect(plan('', '', [coinName('银铢'), funds(3)]).plan.pending).toContain('未确认进入');
+    if (worldName !== '雾海世界') skip('银铢');
   }
   useMisc.setState(inWorld);
   const stale = failed([coinName('铜币')]);
   const fix = previewLocalRepair({ ...attempt, row: stale });
   expect(fix.preview.fixes[0]).toContain('银铢');
   fix.commit(stale);
-  expect(plan('', '', [coinName('铜币'), funds(3)]).plan.pending).toContain('无法确认币种');
+  skip('铜币');
   expect(useMisc.getState()).toMatchObject(inWorld);
   const same = plan('', '', [coinName(' 银铢 '), funds(-3)]);
   expect(same.plan.pending).toBeUndefined();

@@ -2,18 +2,18 @@ import { promptSig } from './promptSignature';
 export { promptSig };
 /* 预设中心·「可编辑主提示词」注册表：驱动 PromptCenterPanel 的罗列 + 默认回退 + 读写分派。
    两类条目：
-   - kind='field'：绑定现有 store 字段（剧情指导/选项/细纲/前置/记忆…已有的可编辑提示词）——读写走各自 store，零接入。
+   - kind='field'：绑定现有 store 字段（前置/记忆…已有的可编辑提示词）——读写走各自 store，零接入。
    - kind='override'：走 promptOverride store（各演化阶段主提示词），接入点用 getPrompt('KEY', 内置常量) 生效。
    ⚠ 只登记「主提示词」；底层护栏规则（去重/锁值/数值守卫…）不进这里，玩家改不到、拼接处也不包 getPrompt。 */
 import { useSettings } from '../store/settingsStore';
 import { useMemory, DEFAULT_MEMORY_PROMPT } from '../store/memoryStore';
 import { usePromptOverride } from '../store/promptOverrideStore';
 import {
-  PLOT_GUIDANCE_RULE, PLOT_CHOICES_RULE, OUTLINE_GEN_RULE, CAST_BRIEF_RULE, CAST_BRIEF_FOLLOW_RULE, NPC_MINDFLOW_RULE,
   ITEM_COT_RULE, PLAYER_COT_RULE, NPC_COT_RULE,
   FACTION_COT_RULE, TERRITORY_COT_RULE, TEAM_COT_RULE,
   EQUIP_CODEX, ITEM_EVOLUTION_CODEX, PARADISE_RULES_RULE,
-  COMBAT_NARRATE_RULE, NPC_CHAT_RULE, NSFW_WRITING_RULE, NPC_TEAM_JOIN_CHAT_RULE, TRAINING_CHAT_RULE, DM_REPLY_PROTOCOL_RULE, GROUP_CHAT_RULE, NPC_DIARY_RULE,
+  COMBAT_NARRATE_RULE, NPC_CHAT_RULE, NSFW_WRITING_RULE, NPC_TEAM_JOIN_CHAT_RULE, TRAINING_CHAT_RULE,
+  INLINE_COMM_RULE, DM_INITIATE_RULE, DM_REPLY_PROTOCOL_RULE, GROUP_CHAT_RULE, NPC_DIARY_RULE,
   MONUMENT_EULOGY_RULE, CHOICES_FANFIC_SYSTEM, FANFIC_RULE, MINI_THEATER_RULE,
   WORLD_SETTLEMENT_RULE, WORLD_SETTLEMENT_COT_RULE, ATTR_POWER_CODEX, NPC_INDEPENDENCE_RULE, DISPOSITION_STAGE_RULE,
   NPC_SELF_NARRATION_RULE, NPC_LIFE_STORY_RULE,
@@ -25,7 +25,7 @@ import {
   CHAOS_RECORD_PROMPT, CHAOS_WORLD_GEN_PROMPT,
   CANON_INERTIA_RULE, SUXIAO_PERSONA_RULE, CANON_MISC_RULE,
   NPC_DECENTER_RULE, CAUSAL_WEIGHT_RULE, RUMOR_EVOLUTION_RULE, WORLD_EVENT_LIFECYCLE_RULE, WORLD_EVENT_VISIBILITY_RULE, NPC_INNER_VOICE_RULE, REPUTATION_RULE, DIPLOMACY_RULE, ECONOMY_RULE, ERA_EVOLUTION_RULE, MEMORY_TIERS_RULE,
-  NPC_SHIFT_GUARD_RULE, PROSE_BLACKLIST_RULE, POLISH_RULE, STATE_DOCTOR_RULE, ARC_PLAN_RULE, ARC_BEAT_RULE,
+  NPC_SHIFT_GUARD_RULE, PROSE_BLACKLIST_RULE, STATE_DOCTOR_RULE, ADVISOR_SYSTEM_RULE,
 } from '../promptRules';
 import { COMBAT_WRITING_GUIDE_RULE } from './combatWritingGuide';
 import { DISPATCH_GEN_RULE, DISPATCH_REPORT_RULE } from './dispatchPrompts';
@@ -44,23 +44,12 @@ export interface PromptEntry {
 }
 
 export const PROMPT_REGISTRY: PromptEntry[] = [
-  // ── 正文前置 / 规划（已有可编辑字段·留空=用内置默认）──
-  { key: 'guidancePrompt', label: '剧情指导', group: '正文前置 / 规划', kind: 'field', def: PLOT_GUIDANCE_RULE, desc: '正文前先给本回合剧情要点建议',
-    read: () => useSettings.getState().guidancePrompt, write: (v) => useSettings.getState().setGuidancePrompt(v), reset: () => useSettings.getState().setGuidancePrompt('') },
-  { key: 'choicesPrompt', label: '剧情选项', group: '正文前置 / 规划', kind: 'field', def: PLOT_CHOICES_RULE, desc: '正文后生成的行动选项（完全覆盖）',
-    read: () => useSettings.getState().choicesPrompt, write: (v) => useSettings.getState().setChoicesPrompt(v), reset: () => useSettings.getState().setChoicesPrompt('') },
-  { key: 'outlinePrompt', label: '细纲', group: '正文前置 / 规划', kind: 'field', def: OUTLINE_GEN_RULE, desc: '正文前的可编辑细纲（职业编剧·完全覆盖）',
-    read: () => useSettings.getState().outlinePrompt, write: (v) => useSettings.getState().setOutlinePrompt(v), reset: () => useSettings.getState().setOutlinePrompt('') },
-  { key: 'preludePrompt', label: '前置提示词', group: '正文前置 / 规划', kind: 'field', def: '', desc: '每回合注入正文最深处（留空=不注入·无内置默认）',
+  // ── 正文与辅助工具（已有可编辑字段·留空=用内置默认）──
+  { key: 'preludePrompt', label: '前置提示词', group: '正文与辅助工具', kind: 'field', def: '', desc: '每回合注入正文最深处（留空=不注入·无内置默认）',
     read: () => useSettings.getState().preludePrompt, write: (v) => useSettings.getState().setPreludePrompt(v), reset: () => useSettings.getState().setPreludePrompt('') },
-  { key: 'CAST_BRIEF_RULE', label: '角色立场简报 · 产出', group: '正文前置 / 规划', kind: 'override', def: CAST_BRIEF_RULE, desc: '让细纲/推进按人格档案排演各角色的反应（锁人格不锁语言）' },
-  { key: 'CAST_BRIEF_FOLLOW_RULE', label: '角色立场简报 · 正文遵循', group: '正文前置 / 规划', kind: 'override', def: CAST_BRIEF_FOLLOW_RULE, desc: '正文侧：怎么用简报（上限不是配额·内心不写成旁白）' },
-  { key: 'NPC_MINDFLOW_RULE', label: '🫀 角色心流 · 逐角色推演', group: '正文前置 / 规划', kind: 'override', def: NPC_MINDFLOW_RULE, desc: '逐角色独立小调用产第一人称心流（信息盲区物理隔离·默认关·借鉴SoulLink）' },
-  { key: 'PROSE_BLACKLIST_RULE', label: '文风黑名单 · 陈词滥调禁令', group: '正文前置 / 规划', kind: 'override', def: PROSE_BLACKLIST_RULE, desc: '禁 AI 高频陈词（不是…而是…/指节泛白/嘴角勾起…）；只约束措辞不改结构模块（借鉴V3.2）' },
-  { key: 'POLISH_RULE', label: '✨ 正文校正 · 校对规则', group: '正文前置 / 规划', kind: 'override', def: POLISH_RULE, desc: '一键校正楼层正文的总规则（只改措辞不改事实；⚠改坏分段标记条款会让多段正文拼不回）（借鉴story-oracle）' },
-  { key: 'STATE_DOCTOR_RULE', label: '🩺 状态诊断 · 军医规则', group: '正文前置 / 规划', kind: 'override', def: STATE_DOCTOR_RULE, desc: '状态↔正文对账的保守补丁规则（⚠改坏「补丁:/依据:」行协议会解析不出补丁）（借鉴story-oracle）' },
-  { key: 'ARC_PLAN_RULE', label: '🧭 故事弧线 · 分拍规划', group: '正文前置 / 规划', kind: 'override', def: ARC_PLAN_RULE, desc: '把贯穿线拆成 3~5 拍的规划师规则（⚠改坏「弧名:/拍N:」行协议会解析失败）（借鉴story-oracle）' },
-  { key: 'ARC_BEAT_RULE', label: '🧭 故事弧线 · 每拍导演指令', group: '正文前置 / 规划', kind: 'override', def: ARC_BEAT_RULE, desc: '每拍现编的幕后引导指令规则（要点式·玩家优先让路条款·禁写正文）（借鉴story-oracle）' },
+  { key: 'PROSE_BLACKLIST_RULE', label: '文风黑名单 · 陈词滥调禁令', group: '正文与辅助工具', kind: 'override', def: PROSE_BLACKLIST_RULE, desc: '每轮正文都会加入这条规则，用具体动作和对白减少套话。清空后恢复默认。' },
+  { key: 'ADVISOR_SYSTEM_RULE', label: '参谋 · 局外问答与提案', group: '正文与辅助工具', kind: 'override', def: ADVISOR_SYSTEM_RULE, desc: '调整参谋的回答方式。请保留 proposal 标签、种类及字段名，便于预览和应用提案。' },
+  { key: 'STATE_DOCTOR_RULE', label: '🩺 状态诊断 · 军医规则', group: '正文与辅助工具', kind: 'override', def: STATE_DOCTOR_RULE, desc: '状态↔正文对账的保守补丁规则（⚠改坏「补丁:/依据:」行协议会解析不出补丁）（借鉴story-oracle）' },
   // ── 各演化阶段 · 思维链（override·留空=内置默认）──
   { key: 'ITEM_COT_RULE', label: '物品演化 · 思维链', group: '演化阶段', kind: 'override', def: ITEM_COT_RULE, desc: '物品增删改的逐项自检 CoT' },
   { key: 'PLAYER_COT_RULE', label: '主角演化 · 思维链', group: '演化阶段', kind: 'override', def: PLAYER_COT_RULE, desc: '主角属性/技能/状态演化 CoT' },
@@ -94,16 +83,18 @@ export const PROMPT_REGISTRY: PromptEntry[] = [
   { key: 'COMBAT_WRITING_GUIDE_RULE', label: '战斗写作指导', group: '战斗', kind: 'override', def: COMBAT_WRITING_GUIDE_RULE, desc: '战斗镜头 / 力量标尺 / CoT 写作指导' },
   // ── 私信 / 聊天 ──
   { key: 'NPC_CHAT_RULE', label: '私聊 · 输出格式 / 入戏', group: '私信 / 聊天', kind: 'override', def: NPC_CHAT_RULE, desc: 'NPC 私聊的输出格式与入戏' },
-  { key: 'DM_REPLY_PROTOCOL_RULE', label: '✉ 私信 · 回复行协议', group: '私信 / 聊天', kind: 'override', def: DM_REPLY_PROTOCOL_RULE, desc: '私信回复的状态头+消息花样行协议（状态/心声/说/撤回/引用/戳；⚠改坏字段名会解析不出，兜底成整段纯文本）（借鉴Abstract外置手机）' },
+  { key: 'INLINE_COMM_RULE', label: '✉ 私信 · 剧情来讯时机', group: '私信 / 聊天', kind: 'override', def: INLINE_COMM_RULE, desc: '让正文根据剧情提出私信人选和来意。请保留 ${roster} 名单占位符、<通讯> 标签及竖线分隔的四个字段。' },
+  { key: 'DM_INITIATE_RULE', label: '✉ 私信 · 主动来讯', group: '私信 / 聊天', kind: 'override', def: DM_INITIATE_RULE, desc: '调整 NPC 主动谈交易、邀人组队、跟进剧情或找熟人闲聊时的说话方式。消息格式沿用回复行协议。' },
+  { key: 'DM_REPLY_PROTOCOL_RULE', label: '✉ 私信 · 回复行协议', group: '私信 / 聊天', kind: 'override', def: DM_REPLY_PROTOCOL_RULE, desc: '主动来讯与私信回复共用的口吻和消息格式。请保留状态、心声、说等字段名与分隔符。' },
   { key: 'GROUP_CHAT_RULE', label: '👥 群聊 · 输出行协议', group: '私信 / 聊天', kind: 'override', def: GROUP_CHAT_RULE, desc: '群聊的「发言人|内容」行协议+成员互聊规矩（⚠改坏行格式会被解析器整行丢弃）（借鉴Abstract外置手机）' },
   { key: 'NPC_DIARY_RULE', label: '📔 NPC日记 · 偷看生成', group: '私信 / 聊天', kind: 'override', def: NPC_DIARY_RULE, desc: 'NPC 私人日记的第一人称写法+涂改标记稀缺配额（⚠~~ ██ 【【】】标记与渲染器同口径，改坏就不显演出）（借鉴Abstract外置手机）' },
   { key: 'NSFW_WRITING_RULE', label: 'NSFW 写作宪章', group: '私信 / 聊天', kind: 'override', def: NSFW_WRITING_RULE, desc: '私聊 / 欢愉宫等成人向写作规则' },
   { key: 'NPC_TEAM_JOIN_CHAT_RULE', label: '私聊 · 入团意愿', group: '私信 / 聊天', kind: 'override', def: NPC_TEAM_JOIN_CHAT_RULE, desc: '队友在私聊里处理入团 / 邀约' },
   { key: 'TRAINING_CHAT_RULE', label: '🔗 调教 · 对话与档案更新', group: '私信 / 聊天', kind: 'override', def: TRAINING_CHAT_RULE, desc: '调教对话的 <对白>/<交互>/<调教> 三块协议 + 隐私字段只增不重置铁则（⚠改坏 <调教> 字段名会让变化落不进档案）' },
-  // ── 剧情选项 / 番外 ──
-  { key: 'CHOICES_FANFIC_SYSTEM', label: '选项 / 番外 · 处理器底座', group: '剧情选项 / 番外', kind: 'override', def: CHOICES_FANFIC_SYSTEM, desc: '正文后幕后处理器 system 底座' },
-  { key: 'FANFIC_RULE', label: '同人增强', group: '剧情选项 / 番外', kind: 'override', def: FANFIC_RULE, desc: '同人梗 / 桥段增强' },
-  { key: 'MINI_THEATER_RULE', label: '小剧场 · 番外彩蛋', group: '剧情选项 / 番外', kind: 'override', def: MINI_THEATER_RULE, desc: '正文后的小剧场 / 番外彩蛋' },
+  // ── 正文增强与番外 ──
+  { key: 'CHOICES_FANFIC_SYSTEM', label: '正文增强与番外 · 共用规则', group: '正文增强与番外', kind: 'override', def: CHOICES_FANFIC_SYSTEM, desc: '正文后幕后处理器 system 底座' },
+  { key: 'FANFIC_RULE', label: '同人增强', group: '正文增强与番外', kind: 'override', def: FANFIC_RULE, desc: '同人梗 / 桥段增强' },
+  { key: 'MINI_THEATER_RULE', label: '小剧场 · 番外彩蛋', group: '正文增强与番外', kind: 'override', def: MINI_THEATER_RULE, desc: '正文后的小剧场 / 番外彩蛋' },
   // ── 生平 / 纪念 ──
   { key: 'MONUMENT_EULOGY_RULE', label: '英灵生平 · 悼词', group: '生平 / 纪念', kind: 'override', def: MONUMENT_EULOGY_RULE, desc: '陨落契约者的生平总结 + 结语' },
   // ── 世界结算（第三批·addRule 门控注入）──

@@ -4,9 +4,10 @@ import type { ModelTask } from '../platform/modelTasks';
 import type { ApiConfig, TextGenPreset } from '../store/settingsStore';
 import { fetchWithProxy, isKeyRotatableStatus, markKeyBad, markKeyGood, orderedKeys } from './apiChat';
 import { apiLogFailure } from './apiLog';
+import { finishReason, isModelServiceError, serviceErrorReason } from './completionStatus';
 import { applyOmitParams, buildProtocolRequest, extractOnceContent, protocolOf } from './apiUrl';
 import type { ApiUsage } from './apiDebugLog';
-import { narrativeUsage, readNarrativeStream, readNarrativeText } from './narrativeStream';
+import { hasNarrativeReasoning, narrativeUsage, readNarrativeStream, readNarrativeText } from './narrativeStream';
 import type { NarrativeTimer } from './narrativeTiming';
 
 type VisionPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
@@ -28,6 +29,32 @@ export function attachImagesToLastUser(messages: { role: string; content: string
   return messages;
 }
 
+/** 仅随单机正文请求发送。最后的提醒与用户行动明确分隔，不改楼层、存档、骰点或变量输入。 */
+export function directScene(messages: NarrativeMessage[]): NarrativeMessage[] {
+  if (!messages.some(m => m.role === 'system' && typeof m.content === 'string' && m.content.startsWith('【行动边界】'))) return messages;
+  let i = messages.length - 1;
+  while (i >= 0 && messages[i].role === 'assistant') i--;
+  const last = messages[i];
+  if (last?.role !== 'user') return messages;
+  const action = typeof last.content === 'string' ? last.content :
+    last.content.map(p => p.type === 'text' ? p.text : '').join('\n');
+  if (!action || /【(?:结算任务|回归乐园)|已结算并写入面板/.test(action)) return messages;
+  const opening = /^#\s*轮回乐园[·・]开局/.test(action);
+  const joint = messages.some(m=>m.role==='system' && typeof m.content==='string' && m.content.startsWith('【MVU 随正文更新'));
+  const rules = [
+    '\n\n【旁白要求，以下不是玩家行动】我控制主角，你扮演环境和其他人。',
+    opening
+      ? '我刚到大厅，尚未行动。镜头停在我站立的地方。让印记显示编号和附近的去处，让别人的举动带出一件我可以介入的事。全段我保持沉默，在原地旁观。天赋是档案资料，尚未使用，能量不变。不触碰物品，不离开，不接受邀请。第一步由我下一轮选择。'
+      : '只结清上文我已选择的动作。我的决定到此为止。接下来可以写他人的原话、场景变化、行动代价和结果。未给出的台词、发动能力、同意条件与下一步行动留给我。即便差几个字也停在需要我表态之前，不靠替我演戏凑字数。',
+    '可选做法只放入候选栏，省去组队手续与利益磋商。',
+  ];
+  if (joint) rules.push('回复格式按此顺序完成。先写正文，若有世界之源明细，紧跟正文。再写候选。最后必须有且仅有一份 <UpdateVariable>，内含 Analysis 和 JSONPatch 数组，哪怕只有时间改变也要写。/世界/名称 只读，位置写 /世界/地点。以 </UpdateVariable> 结束，后面不要额外的结算标签。');
+  const text = rules.join('');
+  const result = messages.slice();
+  result[i] = { ...last, content: typeof last.content === 'string' ? last.content + text : [...last.content,{type:'text',text}] };
+  return result;
+}
+
 interface RequestOptions {
   apiChain: ApiConfig[];
   preset?: Sampling;
@@ -36,7 +63,7 @@ interface RequestOptions {
   signal: AbortSignal;
   timing: NarrativeTimer;
   task?: ModelTask;
-  promptTask?: 'narrative' | 'outline' | 'branchNarrative';
+  promptTask?: 'narrative' | 'branchNarrative' | 'settlement';
   promptProfile?: PromptProfile;
   onInput?(messages: { role: string; content: string }[]): void;
 }
@@ -44,7 +71,8 @@ interface RequestOptions {
 function requestBody(ep: ApiConfig, options: RequestOptions) {
   const { outMessages, preset, useStream } = options;
   const profile = resolvePromptProfile(options.promptProfile, ep.modelId);
-  const messages = profileMessages(options.promptTask ?? 'narrative', profile, outMessages);
+  const task = options.promptTask ?? 'narrative';
+  const messages = profileMessages(task, profile, task === 'narrative' ? directScene(outMessages) : outMessages);
   if (options.onInput) options.onInput(messages.map(({ role, content }) => ({
     role, content: typeof content === 'string' ? content : content.map(p => p.type === 'text' ? p.text : '').join('\n'),
   })));
@@ -56,6 +84,8 @@ function requestBody(ep: ApiConfig, options: RequestOptions) {
     top_p: preset?.top_p ?? ep.topP,
     stream: useStream,
   };
+  // OpenAI 兼容中转也应沿用接口库的显式选择。留空时不发送，由服务端自行决定。
+  if (protocolOf(ep) === 'openai' && ep.reasoningEffort) body.reasoning_effort = ep.reasoningEffort;
   if (preset?.frequency_penalty) body.frequency_penalty = preset.frequency_penalty;
   if (preset?.presence_penalty) body.presence_penalty = preset.presence_penalty;
   if (preset?.seed != null && preset.seed !== -1) body.seed = preset.seed;
@@ -74,8 +104,8 @@ export async function sendNarrativeRequest(options: RequestOptions, send = fetch
   let lastError: unknown;
   const failures: number[] = [];
   let attempt = 0;
-  const label = options.promptTask === 'outline' ? '细纲生成' : options.promptTask === 'branchNarrative' ? '分支正文' : '正文生成';
-  for (const ep of apiChain) {
+  const label = options.promptTask === 'branchNarrative' ? '分支正文' : '正文生成';
+  for (const [routeIndex, ep] of apiChain.entries()) {
     checkNarrativeSignal(signal);
     if (!ep.baseUrl || !ep.apiKey) continue;
     const keys = orderedKeys(ep);
@@ -99,7 +129,7 @@ export async function sendNarrativeRequest(options: RequestOptions, send = fetch
         if (response.ok) {
           markKeyGood(ep, key);
           generationLog.recovered(failures);
-          return { response, model: ep.modelId, protocol: protocolOf(ep) };
+          return { response, model: ep.modelId, protocol: protocolOf(ep), ...(routeIndex ? { routeIndex } : {}) };
         }
         const detail = await response.text();
         checkNarrativeSignal(signal);
@@ -128,29 +158,43 @@ interface ReadOptions {
   useStream: boolean;
   preview?: (text: string) => void;
   onReasoning?: () => void;
+  onQuiet?: (quiet: boolean) => void;
   capture?: (text: string) => void;
+  finish?: (reason?: string) => void;
 }
 
 /** 一旦开始读正文就不再自动换接口。中止时仅交还已收到的片段，由界面决定如何保留。 */
 export async function readNarrativeReply(
   { response, protocol }: Awaited<ReturnType<typeof sendNarrativeRequest>>,
-  { signal, timing, useStream, preview, onReasoning, capture }: ReadOptions,
+  { signal, timing, useStream, preview, onReasoning, onQuiet, capture, finish }: ReadOptions,
 ) {
   checkNarrativeSignal(signal);
   if (!useStream) {
     const raw = await readNarrativeText(response, timing);
     checkNarrativeSignal(signal);
-    capture?.(raw);
-    const data = JSON.parse(raw);
-    if (data?.error) throw Error(String(data.error?.message || '接口在成功状态下返回错误'));
+    let data;
+    try { data = JSON.parse(raw); }
+    catch {
+      if (isModelServiceError(raw)) {
+        capture?.(raw);
+        throw Error(serviceErrorReason.story);
+      }
+      // JSON.parse 的异常可能附带响应原文片段。
+      throw Error('正文接口未返回完整的 JSON 响应。');
+    }
+    if (data?.error) throw Error(String(data.error.message || (typeof data.error === 'string' && data.error) || '接口在成功状态下返回错误'));
+    finish?.(finishReason(data));
     const reply = String(extractOnceContent(protocol, data) ?? '');
+    if (reply.trim()) capture?.(reply);
+    else if (hasNarrativeReasoning(protocol, data)) throw Error('模型仅返回推理，未收到正文。');
     return { raw, reply, usage: narrativeUsage(data), aborted: false };
   }
   if (!response.body) throw new Error('模型未返回内容');
   let usage: ApiUsage | undefined;
-  const { accumulated, aborted } = await readNarrativeStream(
+  const { accumulated, aborted, reasoningOnly } = await readNarrativeStream(
     response.body, protocol, signal, preview, value => { usage = value; },
-    onReasoning || capture ? { timing: onReasoning ? timing : undefined, onReasoning, capture } : undefined,
+    onReasoning || onQuiet || capture || finish ? { finish, onQuiet, timing: onReasoning ? timing : undefined, onReasoning, capture } : undefined,
   );
+  if (reasoningOnly && !signal.aborted) throw Error('模型仅返回推理，未收到正文。');
   return { raw: accumulated, reply: accumulated, usage, aborted: aborted || signal.aborted };
 }

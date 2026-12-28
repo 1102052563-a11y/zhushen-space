@@ -2,7 +2,7 @@ import { RealmSwitch } from './RealmSwitch';
 import { useParadiseSkin } from './ParadiseDesign';
 import ParadiseSeal from './ParadiseSeal';
 import { usePlayer } from '../store/playerStore';
-import { memo, type Dispatch, type SetStateAction } from 'react';
+import { memo, useLayoutEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { isDesktop } from '../platform';
 import { useMisc } from '../store/miscStore';
 import { useSettings } from '../store/settingsStore';
@@ -10,6 +10,7 @@ import type { PanelId } from '../systems/panelNavigation';
 import { isHomeWorld } from '../systems/playerVitals';
 import { isLightSky, parseWeather } from '../systems/weatherFx';
 import { TaskShortcut } from './TaskShortcut';
+import { compactClock, withoutWorldPrefix } from '../systems/displayClock';
 import GameGlyph from './GameGlyph';
 import './gameSurface.css';
 import WeatherFx from './WeatherFx';
@@ -39,11 +40,29 @@ export const GameHeader = memo(function GameHeader({
   const skin = useParadiseSkin();
   const homeName = usePlayer(s => s.profile.homeParadise);
   const worldName = miscWorldName || homeName || '轮回乐园';
-  const time = [miscParadiseTime, (!home || !miscParadiseTime) && miscWorldTime, miscWeather]
-    .filter((value, i, all) => !!value && all.indexOf(value) === i).join(' · ');
+  const paradise = miscParadiseTime.trim();
+  const local = home && paradise ? '' : miscWorldTime.trim();
+  const showLocal = local && local !== paradise;
+  // 存档中的时间可能已经带有历法、世界名前缀，标题和标签已展示这部分。
+  const paradiseValue = paradise.replace(/^轮回历[\s·：:]*/, '') || paradise;
+  const localValue = withoutWorldPrefix(worldName, local);
+  const title = [worldName, paradise && '轮回历 ' + paradiseValue, showLocal && '当地 ' + local, miscWeather]
+    .filter(Boolean).join(' · ');
   const weatherActive = weatherFxOn && !!miscWeather && !home;
+  const mast = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    // 双时间换行后，手机抽屉和世界选择浮层也要从顶栏的实际下沿开始。
+    const header = mast.current;
+    const shell = header?.parentElement;
+    if (!header || !shell) return;
+    const sync = () => shell.style.setProperty('--game-mast-height', header.offsetHeight + 'px');
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
   return (
-    <header className={`game-mast shrink-0 h-14 flex items-center justify-between px-3 border-b border-edge bg-panel z-10 relative overflow-hidden ${(weatherActive && isLightSky(parseWeather(miscWeather).kind)) ? 'wfx-lt' : ''}`}>
+    <header ref={mast} className={`game-mast shrink-0 min-h-14 flex items-center justify-between px-3 border-b border-edge bg-panel z-10 relative overflow-hidden ${(weatherActive && isLightSky(parseWeather(miscWeather).kind)) ? 'wfx-lt' : ''}`}>
       <WeatherFx weather={miscWeather} active={weatherActive} aiCss={miscWeatherFxKey === miscWeather ? miscWeatherFxCss : ''} />
       <div className="flex-1 flex items-center gap-2 text-xs font-mono min-w-0 relative z-10">
         <button
@@ -62,7 +81,7 @@ export const GameHeader = memo(function GameHeader({
         </button>
         {isDesktop() && <TaskShortcut compact onOpen={() => openSettings('model-tasks')} />}
       </div>
-      <RealmSwitch title={[worldName, time].filter(Boolean).join(' · ')}>
+      <RealmSwitch title={title}>
         {skin ? <ParadiseSeal id={skin.id} className="realm-clock-seal" /> : <svg aria-hidden="true" viewBox="0 0 42 42" width="38" height="38" fill="none" stroke="currentColor">
           <circle cx="21" cy="21" r="15" strokeOpacity=".6"/>
           <path d="M3 21h36M21 3v36M9 9l24 24M9 33 33 9" strokeOpacity=".42"/>
@@ -70,10 +89,18 @@ export const GameHeader = memo(function GameHeader({
           <path d="m21 8 2.5 10.5L34 21l-10.5 2.5L21 34l-2.5-10.5L8 21l10.5-2.5z" fill="currentColor" stroke="none"/>
           <circle cx="21" cy="21" r="2.5" fill="rgb(var(--c-god))" stroke="rgb(var(--c-void))"/>
         </svg>}
-        <div className="min-w-0">
-          <div className="hdr-time truncate">{worldName}</div>
-          {time && <div className="hdr-sub truncate">{time}</div>}
-        </div>
+        <span className="min-w-0">
+          <span className="flex items-center justify-center gap-2">
+            <span className="hdr-time truncate">{worldName}</span>
+            {miscWeather && <span className="hdr-sub truncate max-sm:hidden">{miscWeather}</span>}
+          </span>
+          {(paradise || showLocal) && <span className="hdr-sub hdr-clocks">
+            {paradise && <span><b>轮回历</b><span className="max-sm:hidden">{withoutWorldPrefix('轮回乐园', paradiseValue)}</span>
+              <span className="sm:hidden truncate">{compactClock(paradiseValue)}</span></span>}
+            {showLocal && <span><b>当地</b><span className="max-sm:hidden">{localValue}</span>
+              <span className="sm:hidden truncate">{compactClock(localValue)}</span></span>}
+          </span>}
+        </span>
       </RealmSwitch>
       <div className="flex-1 flex items-center justify-end gap-2 min-w-0 relative z-10">
         {cosmosTicker && (

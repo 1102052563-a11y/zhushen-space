@@ -1,7 +1,7 @@
 import { generationScope } from '../systems/generationDiagnostics';
 import { create } from 'zustand';
 import { persist } from '../platform/persist';
-import { resolveApiChain, useSettings, type ApiConfig } from './settingsStore';
+import { resolveFeatureApiChain, useSettings, type ApiConfig } from './settingsStore';
 import { apiChatFallback } from '../systems/apiChat';
 import { useEnhance } from './enhanceStore';
 import {
@@ -12,8 +12,7 @@ import {
 export function gemAiChain(): ApiConfig[] {
   const en = useEnhance.getState();
   const ss = useSettings.getState();
-  const legacy = en.enhanceUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : en.enhanceApi;
-  return resolveApiChain('enhance', legacy);
+  return resolveFeatureApiChain('enhance', en.enhanceUseSharedApi, en.enhanceApi, ss);
 }
 
 /* ════════════════════════════════════════════

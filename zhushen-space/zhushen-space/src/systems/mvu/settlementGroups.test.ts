@@ -18,8 +18,9 @@ const code = (ops: object[]) => '<UpdateVariable><Analysis>Checked.</Analysis><J
   JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
 const weather = op('/世界/天气', '雨');
 const badNpc = op('/NPC/不存在/好感度', 5);
-const badTask = op('/任务/寻物', { 描述: '寻找一片枫叶', 证据: '公会正式委托你寻找枫叶。' }, 'insert');
-const badHp = op('/主角/生命值', 99999999);
+// 名称可由路径补齐，描述仍必填。数字越界自动夹取，非数字才会触发分组隔离。
+const badTask = op('/任务/寻物', {}, 'insert');
+const badHp = op('/主角/生命值', '不详');
 const dust = op('/新增物品/-', { 名称: '星尘', 类型: '材料', 数量: 1, 效果: '照明' }, 'insert');
 const story = '天气转雨。你捡到两份星尘。';
 const plan = (ops: object[], strict = false) => prepareMvuSettlement(story, { update: code(ops) }, '', [], { strict });
@@ -36,6 +37,20 @@ afterEach(() => {
   useItems.setState(useItems.getInitialState());
   useNpc.setState(useNpc.getInitialState());
   useGame.setState(useGame.getInitialState());
+});
+
+it('任务和时钟仍然联动，旧经济操作被单独拦截且不写入行情', () => {
+  const market = op('/经济/大宗/能源/行情', '外港柴煤供应吃紧');
+  const time = op('/世界/时间', '第1天 11:00');
+  const steps = [time, op('/任务/T_1/进度', '已查账'), market];
+  expect(partition(steps, buildMvuSnapshot(), '', '查完账。').groups.map(g => g.indices)).toEqual([[0, 1], [2]]);
+  const prior = structuredClone(useMisc.getState().economy);
+  const result = plan([time, market]);
+  expect(result.issues?.map(i => i.indices)).toEqual([[1]]);
+  expect(result.plan.pending).toBeFalsy();
+  runStateTransaction('拦截旧行情', () => new TurnSettlement(2).apply(story, 'narrative', { mvu: result }));
+  expect(useMisc.getState().worldTime).toBe('第1天 11:00');
+  expect(useMisc.getState().economy).toEqual(prior);
 });
 
 it('逐组报告失败及原序号，首次校验、隔离和合并都不能污染原始对象或重复累加', () => {
@@ -64,7 +79,13 @@ it('无有效组、过期快照和严格重算均不写入，并展示每个失�
   }
   expect(prepareMvuSettlement(story, { update: code([weather]), prompt: '其他快照' }).issues?.[0].code).toBe('MVU-120');
   for (const bad of [op('/陌生表/资源', 2), op('/主角档案/_属性点', 2), { op: 'move', from: '/主角/生命值', to: '/不存在' }]) {
-    expect(plan([weather, bad]).apply).toBeUndefined();
+    const blocked = plan([weather, bad], true);
+    expect(blocked.apply).toBeUndefined();
+    expect(blocked.plan.pending).toBeTruthy();
+    const isolated = plan([weather, bad]);
+    expect(isolated.issues).toMatchObject([{ level: '跳过', indices: [1] }]);
+    isolated.apply!();
+    expect(useMisc.getState().weather).toBe('雨');
   }
 });
 
@@ -72,7 +93,7 @@ it('未通过整笔交易时不得扣款或发放，合法天气仍可结算', (
   const wallet = { ...useItems.getState().currency };
   const mvu = plan([weather, dust, op('/交易事件/-', { 类型: '购买', 收到: [{ 编号: '/新增物品/0', 数量: 3 }], 金额: 5, 货币: '乐园币' }, 'insert'),
     op('/主角/乐园币', -5, 'delta')]);
-  expect(mvu.issues).toMatchObject([{ code: 'MVU-300', level: '拦截', indices: [1, 2, 3] }]);
+  expect(mvu.issues).toMatchObject([{ code: 'MVU-300', level: '跳过', indices: [1, 2, 3] }]);
   runStateTransaction('交易', () => new TurnSettlement(2).apply(story, 'narrative', { mvu }));
   expect(useMisc.getState().weather).toBe('雨');
   expect(useItems.getState().currency).toEqual(wallet);
@@ -87,13 +108,34 @@ it('时间、来源事件、任务和实际非货币奖励传递合并，交接�
   expect(partition([op('/NPC/C1/背包/I_1/数量', 0), dust], snapshot, '', '').allowChildSkips).toBe(false);
 });
 
+it('仅宽松档允许同一名新巡卫把原编号移到附加信息里的胸牌', () => {
+  const insert = (value: object) => op('/NPC/卢卡斯·佩恩', { 姓名: '卢卡斯·佩恩', 身份: '巡卫', ...value }, 'insert');
+  const badge = '督巡·3-112';
+  const data = buildMvuSnapshot().data;
+  const retry = (id: string) => retrySelection({
+    code: code([insert({ 编号: id })]), issues: [issue(400, '编号', '跳过', [0])],
+  }, 0);
+  const change = (id: string) => code([insert({ 附加信息: { 胸牌: id } })]);
+  expect(retry(badge).combine(change(badge), data, { relaxed: true }).code).toContain('胸牌');
+  expect(() => retry(badge).combine(change(badge), data)).toThrow(/超出所选范围/);
+  for (const replacement of [change('督巡·3-047'), code([insert({})]),
+    code([insert({ 姓名: '同事', 附加信息: { 胸牌: badge } })]),
+    code([insert({ 编号: 'C8', 附加信息: { 胸牌: badge } })])])
+    expect(() => retry(badge).combine(replacement, data, { relaxed: true })).toThrow(/超出所选范围/);
+  expect(() => retry('C1').combine(change('C1'), data, { relaxed: true })).toThrow(/超出所选范围/);
+});
+
 it('只能替换失败组原位置，其他成功和待核对操作保持原样，拒绝越界返回', () => {
   const ops = [badHp, weather, badNpc];
   const result = plan(ops);
   const retry = retrySelection({ code: code(ops), issues: result.issues }, 0);
+  expect(retry.draft()).toContain('/主角/生命值');
+  expect(retry.draft()).not.toContain('天气');
+  expect(retry.draft()).not.toContain('好感度');
   const fixed = op('/主角/生命值', 1);
   const data = buildMvuSnapshot().data;
   const merged = retry.combine(code([fixed]), data);
+  expect(retry.combine(retry.draft().replace('"不详"', '1'), data).code).toEqual(merged.code);
   expect(merged.code).toContain(JSON.stringify([fixed, weather, badNpc]));
   expect(merged.selection.response).toBe(code([fixed]));
   expect(changedOutcome(merged.selection, plan([fixed, weather, badNpc]).issues)).toBeUndefined();
@@ -111,17 +153,29 @@ it('无收支的独立拾取逐件保留，不拆分同一件的后续引用', (
   expect(charged.apply).toBeUndefined();
 });
 
-it('同一模块的两处独立数值错误可同时定位，按组回退', () => {
-  const p = plan([weather, badHp, op('/主角/法力值', -6)]);
+it('同一模块的两处非数字错误可同时定位，独立隔离，越界数字自动夹取', () => {
+  const p = plan([weather, badHp, op('/主角/法力值', '不详')]);
   expect(p.issues?.[0].reason).toContain('生命值');
-  expect(p.issues?.[0].reason).toContain('法力值');
-  expect(p.issues?.[0].indices).toEqual([1, 2]);
+  expect(p.issues?.[1].reason).toContain('法力值');
+  expect(p.issues?.map(i => i.indices)).toEqual([[1], [2]]);
+  const bounded = plan([weather, op('/主角/生命值', 99999999), op('/主角/法力值', -6)], true);
+  expect(bounded.plan.pending).toBeUndefined();
+  runStateTransaction('校正生命法力', bounded.apply!);
+  expect(bounded.repairs?.join('')).toMatch(/生命值.*上限/);
+  expect(bounded.repairs?.join('')).toMatch(/法力值.*下限/);
+  const player = buildMvuSnapshot().data.主角 as Record<string, number>;
+  expect(player.生命值).toBe(player.生命上限);
+  expect(player.法力值).toBe(0);
 });
 
-it('同一 NPC 姓名、编号、原卡编号属于同组', () => {
+it('同一 NPC 的姓名、编号和原卡编号按字段合并，关联写入保持整组', () => {
   const snapshot = buildMvuSnapshot();
   snapshot.cast.在场NPC = { C1: { 姓名: '林川', _原卡编号: 'char_one' } };
-  const { groups } = partition([op('/NPC/林川/好感度', 5), op('/在场NPC/C1/外观', '旧'),
-    op('/人物档案库/char_one/状态', '新')], snapshot, '', '');
-  expect(groups).toEqual([{ id: 400, indices: [0, 1, 2] }]);
+  const rows = [op('/NPC/林川/好感度', 5), op('/在场NPC/C1/外观', '旧'),
+    op('/人物档案库/char_one/状态', '新')];
+  expect(partition(rows, snapshot, '', '').groups).toEqual([0, 1, 2].map(i => ({ id: 400, indices: [i] })));
+  expect(partition(rows.map(r => op(r.path.replace(/[^/]+$/, '好感度'), 1, 'delta')), snapshot, '', '').groups)
+    .toEqual([{ id: 400, indices: [0, 1, 2] }]);
+  expect(partition([...rows, op('/NPC/C1/物品/-', {}, 'insert')], snapshot, '', '').groups)
+    .toEqual([{ id: 400, indices: [0, 1, 2, 3] }]);
 });

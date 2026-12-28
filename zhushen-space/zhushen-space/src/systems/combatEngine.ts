@@ -545,6 +545,42 @@ function damageHp(state:BattleState,c: Combatant, dmg: number, sourceId?:string,
   return { lost, note };
 }
 
+// 保护只改道一次。命中时复核保护者，防止离场、倒下或相互保护时转错目标。
+export function hitRecipient(state: BattleState, target: string, attacker: string, guard = state.participants[target]?.guardedBy) {
+  if (!guard || guard === target || guard === attacker) return target;
+  const p = state.participants[guard];
+  const block = state.initialState[guard];
+  return p && !p.left && p.curHp > 0 && block && block.side === state.initialState[target]?.side ? guard : target;
+}
+
+function shieldedHit(state: BattleState, target: Combatant, amount: number, source: string, pierce: boolean, priorShield = 0) {
+  // 已过期的盾只参与点名，不与新一轮领域盾相加，也不会在点名后留给下一次攻击。
+  const available = Math.max(target.curShield || 0, priorShield);
+  const absorbed = pierce ? 0 : Math.min(available, amount);
+  if (absorbed > 0) target.curShield = Math.min(target.curShield || 0, available - absorbed);
+  return { absorbed, ...damageHp(state, target, amount - absorbed, source) };
+}
+
+/** 仅在副本本轮快照内处理。保留点名固定基础伤害，不附加普攻的暴击或额外触发。 */
+export function applyRaidStrike(state: BattleState, baseDamage: number) {
+  const mark = state.raid?.progress.marked;
+  if (!mark || state.round <= mark.round) return;
+  const original = state.participants[mark.id];
+  if (!original || original.left || original.curHp <= 0) return;
+  const id = hitRecipient(state, mark.id, 'BOSS', mark.cover?.[mark.id]?.guardedBy);
+  const recipient = state.participants[id];
+  const prior = mark.cover?.[id];
+  const defending = prior?.defending || recipient.defending;
+  const multiplier = 1 + (state.initialState[id]?.passive?.dmgTakenPct ?? 0);
+  const damage = Math.max(1, Math.round(baseDamage * multiplier * (defending ? DEFEND_MITIGATION : 1)));
+  const hit = shieldedHit(state, recipient, damage, 'BOSS', false, prior?.curShield);
+  const total = hit.absorbed + hit.lost;
+  addStat(state.participants.BOSS, 'dealt', total);
+  addStat(recipient, 'taken', total);
+  noteMaxHit(state, 'BOSS', id, total, '点名重击');
+  return { id, defending, ...hit };
+}
+
 interface SkillStatusTpl { name: string; emoji: string; tone: 'buff' | 'debuff'; effect: string; rounds?: number; mod: CombatStatusMod; toEnemy: boolean }
 
 /* 施加一条战斗状态（同名刷新）。source 用于嘲讽等需要回溯施法者的标签。 */
@@ -1160,16 +1196,10 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   }
 
   function dealDamage(tidIn: string, e: CombatEffect, hits = 1) {
-    let tid = tidIn;
-    // 保护：被守护者受攻击 → 改由保护者(仍在场·同阵营·非攻击者)承受
-    const g0 = state.participants[tidIn];
-    if (g0?.guardedBy) {
-      const prot = state.participants[g0.guardedBy]; const protB = state.initialState[g0.guardedBy];
-      if (prot && protB && !prot.left && prot.curHp > 0 && g0.guardedBy !== tidIn && g0.guardedBy !== opts.actorId && protB.side === state.initialState[tidIn]?.side) {
-        logLines.push(`${protB.name} 挺身替 ${state.initialState[tidIn]?.name ?? tidIn} 挡下攻击！`);
-        tid = g0.guardedBy;
-        if(duel)redirected.set(tidIn,tid);
-      }
+    const tid = hitRecipient(state, tidIn, opts.actorId);
+    if (tid !== tidIn) {
+      logLines.push(`${state.initialState[tid].name} 挺身替 ${state.initialState[tidIn]?.name ?? tidIn} 挡下攻击！`);
+      if (duel) redirected.set(tidIn, tid);
     }
     const tc = state.participants[tid]; const tb = state.initialState[tid];
     if (!tc || !tb) return;
@@ -1223,9 +1253,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       delete tc.exposed;
     }
     const crit = pipe.crit;   // 被动：暴击
-    let absorbed = 0;
-    if (e.tag !== 'pierce' && tc.curShield > 0) { absorbed = Math.min(tc.curShield, dmg); tc.curShield -= absorbed; dmg -= absorbed; }
-    const { lost, note } = damageHp(state,tc,dmg,opts.actorId);
+    const { absorbed, lost, note } = shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce');
     const shieldTag = absorbed > 0 ? `（护盾抵消 ${absorbed}）` : '';
     const pierceTag = e.tag === 'pierce' ? '（穿透）' : '';
     logLines.push(`${actorName} ${label}${crit ? '·暴击' : ''} 命中 ${tb.name}，造成 ${lost} 点伤害${note}${shieldTag}${pierceTag}${envTag}。`);
@@ -1586,6 +1614,17 @@ export function advanceTurn(prev: BattleState, manualAlly = false): BattleState 
     state.turn += 1;
     if (state.turn >= state.order.length) {
       state.turn = 0;
+      // 点名在下一轮开始的持续效果、领域与燃域之后结算。先留存最后一手后的余额，
+      // 届时若保护者已倒下，仍可按被点名者自己的防御和盾结算。
+      const mark = state.raid?.progress.marked;
+      if (mark && mark.round === state.round && !state.rules) {
+        const guard = hitRecipient(state, mark.id, 'BOSS');
+        mark.cover = {};
+        for (const id of new Set([mark.id, guard])) {
+          const p = state.participants[id];
+          if (p) mark.cover[id] = { guardedBy: p.guardedBy, defending: p.defending, curShield: p.curShield };
+        }
+      }
       state.round += 1;
       // 新一轮：清防御姿态、清护盾（STS 式格挡每回合重置）、冷却递减
       for (const id of Object.keys(state.participants)) {

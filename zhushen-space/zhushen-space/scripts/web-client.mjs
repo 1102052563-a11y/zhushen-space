@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 
-const cover = ['cover-bg.webp', 'btn-start.webp', 'btn-continue.webp', 'btn-settings.webp'];
+// 加载海报随应用壳缓存，V5.2 影片只缓存实际播放过的分片。
+const opening = /^assets\/opening-(?:01-poster|01|02|wordmark|blade)-[\w-]+\.webp$/;
 
 // 只预载启动、恢复、设置和读档所需的静态依赖。其余按需面板在首次使用后才缓存。
 function appShell(bundle) {
-  const files = new Set(cover);
+  const files = new Set(Object.keys(bundle).filter(name => opening.test(name)));
   function include(name) {
     if (files.has(name)) return;
     const chunk = bundle[name];
@@ -35,15 +36,20 @@ export function webClient(version, build) {
     transformIndexHtml() {
       if (build) return [{ tag: 'meta', attrs: { name: 'lunhui-build', content: build } }];
     },
-    generateBundle(_, bundle) {
-      if (!build) return; // 桌面安装包不带 Service Worker
-      const release = { version, build };
-      const shell = appShell(bundle);
-      const assets = Object.keys(bundle).filter(name => /^assets\/.+\.(js|css|woff2|webp)$/.test(name));
-      const worker = readFileSync(new URL('./web-worker.js', import.meta.url), 'utf8');
-      const source = `const RELEASE = ${JSON.stringify({ ...release, shell, assets })};\n${worker}`;
-      this.emitFile({ type: 'asset', fileName: 'sw.js', source });
-      this.emitFile({ type: 'asset', fileName: 'web-version.json', source: JSON.stringify(release) });
+    // 等 Vite 删除纯样式模块的临时 JS，再收集离线资源。
+    generateBundle: {
+      order: 'post',
+      handler(_, bundle) {
+        if (!build) return; // 桌面安装包不带 Service Worker
+        const release = { version, build };
+        const shell = appShell(bundle);
+        const assets = Object.keys(bundle).filter(name => /^assets\/.+\.(js|css|woff2|webp)$/.test(name)
+          || /^assets\/j52-\d{2}-[\w-]+\.mp4$/.test(name));
+        const worker = readFileSync(new URL('./web-worker.js', import.meta.url), 'utf8');
+        const source = `const RELEASE = ${JSON.stringify({ ...release, shell, assets })};\n${worker}`;
+        this.emitFile({ type: 'asset', fileName: 'sw.js', source });
+        this.emitFile({ type: 'asset', fileName: 'web-version.json', source: JSON.stringify(release) });
+      },
     },
   };
 }

@@ -2,8 +2,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useMp, type MpHandlers } from '../store/multiplayerStore';
 import { mpClient } from './mpClient';
 
-vi.mock('./mpConfig', () => ({ mpWsBase: () => 'ws://example.invalid', myPlayerId: () => 'me' }));
-vi.mock('./mpSnapshot', () => ({ restoreWorldBackup: vi.fn() }));
+vi.mock('./mpConfig', () => ({ roomBase: () => 'http://example.invalid', roomWsBase: () => 'ws://example.invalid', myPlayerId: () => 'me', mpClientKey: () => 'local-test-session-key' }));
+vi.mock('./mpSnapshot', () => ({ restoreWorldBackup: vi.fn(), buildPlayerSnapshot: () => ({ name: '来宾' }),
+  buildWorldSnapshot: () => ({ misc: { weather: '雨' } }) }));
 
 const sockets: LocalSocket[] = [];
 class LocalSocket {
@@ -17,7 +18,7 @@ class LocalSocket {
   send = vi.fn();
   receive(message: object) { this.onmessage?.({ data: JSON.stringify(message) }); }
   join(roomId = '台城', role = 'player') {
-    this.receive({ type: 'room_state', room: { roomId, hostId: 'h' }, you: { role, seatId: 'A' } });
+    this.receive({ type: 'room_state', room: { roomId, hostId: 'h', protocolVersion: 2 }, you: { role, seatId: 'A' } });
   }
 }
 const connect = (id = '台城') => {
@@ -43,6 +44,41 @@ afterEach(async () => {
   await settle();
   handlers({});
   vi.unstubAllGlobals();
+});
+
+it('旧服不支持独立见闻，禁止偷偷创建普通房间', async () => {
+  const fetch = vi.fn(async () => Response.json({ rooms: [] }));
+  vi.stubGlobal('fetch', fetch);
+  await expect(mpClient.createRoom({ name: '独立', hostName: '我', privatePov: true })).rejects.toThrow('不支持独立见闻');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith(expect.any(String), expect.not.objectContaining({ method: 'POST' }));
+});
+
+it('旧服无标记时识别为兼容房，禁止自动发送同步角色卡命令', async () => {
+  handlers({ onGuestJoin: async () => {} });
+  const socket = connect();
+  socket.receive({ type: 'room_state', room: { roomId: '台城' }, you: { role: 'player', seatId: 'A' } });
+  await settle();
+  expect(state().room?.protocolVersion).toBe(1);
+  expect(mpClient.syncCard()).toBe(false);
+  expect(socket.send).not.toHaveBeenCalled();
+});
+
+it('房主只在最新回合成功结算后补发世界，失败和迟到的请求静默失效', async () => {
+  const socket = connect();
+  socket.join('台城', 'host');
+  const save = pending();
+  socket.receive({ type: 'world_snapshot', requestId: 'a', payload: { narrative: '上一轮' } });
+  const previous = mpClient.refreshAfterSettlement('a', async () => { await save.task; return true; });
+  socket.receive({ type: 'world_snapshot', requestId: 'b', payload: { narrative: '本轮' } });
+  save.finish();
+  await previous;
+  await mpClient.refreshAfterSettlement('b', async () => false);
+  expect(socket.send).not.toHaveBeenCalled();
+  await mpClient.refreshAfterSettlement('b', async () => true);
+  expect(socket.send).toHaveBeenCalledExactlyOnceWith(JSON.stringify({
+    type: 'refresh_world', requestId: 'b', world: { misc: { weather: '雨' } },
+  }));
 });
 
 it('来宾备份完成前不应用任何房主快照或历史，离房只还原一次', async () => {

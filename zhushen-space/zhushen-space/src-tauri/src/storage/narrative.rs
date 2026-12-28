@@ -53,6 +53,9 @@ pub(super) struct Snapshot {
     messages: Vec<Message>,
     stream: bool,
     prefilled_open_think: bool,
+    // 缺省沿用自动名单。显式空数组表示本次无人同步结算。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settlement_party: Option<Vec<String>>,
     // 兼容旧版传来的快照；此字段不再写入或参与请求路由。
     #[serde(default, rename = "viaTavern", skip_serializing)]
     _legacy_route: Option<bool>,
@@ -160,6 +163,9 @@ fn start(db: &Connection, snapshot: Snapshot) -> Result<String> {
         || snapshot.floor_id > MAX_SAFE_INTEGER
         || snapshot.turn_count > MAX_SAFE_INTEGER
         || snapshot.preset_name.len() > 16 << 10
+        || snapshot.settlement_party.as_ref().is_some_and(|ids| {
+            ids.len() > 24 || ids.iter().any(|id| id.is_empty() || id.len() > 256)
+        })
         || snapshot.anchor_hash.is_empty()
         || snapshot.anchor_hash.len() > 1024
         || !valid_key(&snapshot.draft_key)

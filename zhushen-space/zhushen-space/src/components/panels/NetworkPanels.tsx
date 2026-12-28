@@ -33,6 +33,7 @@ export function NetworkPanels({ nav: { panels, closePanel, openPanel }, fullChat
   } = social;
   const mpIncomingGift = useMp(s => s.incomingGift);
   const mpRaidLoot = useMp(s => s.raidLoot);
+  const closeMessages = () => { closePanel('dm'); closePanel('groupChat'); };
   return (
     <>
       {panels.channel && (
@@ -41,7 +42,10 @@ export function NetworkPanels({ nav: { panels, closePanel, openPanel }, fullChat
           onDmQuote={(q) => { if (q.fromTag && !isDmableTag(q.fromTag)) return; openDmFor({ targetName: q.fromName, targetTier: q.fromTier, targetTag: q.fromTag || '契约者', sourceContent: q.note ? String(q.note) : undefined }); }}
           onAddFriend={addFriendFromChannel} />
       )}
-      {panels.dm && <DmPanel onClose={() => closePanel('dm')} focusThreadId={dmFocusThread} h={dmHandlers} />}
+      {(panels.dm || panels.groupChat) && <DmPanel key={panels.groupChat ? 'group' : 'dm'}
+        initialTab={panels.groupChat ? 'group' : 'dm'} onClose={closeMessages}
+        onOpenChannel={() => { closeMessages(); openPanel('channel'); }}
+        focusThreadId={dmFocusThread} h={dmHandlers} />}
       {panels.mp && fullChat && <MultiplayerPanel onClose={() => closePanel('mp')} />}
       {panels.chatRoom && <ChatRoomPanel onClose={() => closePanel('chatRoom')} />}
       {panels.trade && <TradePanel onClose={() => closePanel('trade')} />}

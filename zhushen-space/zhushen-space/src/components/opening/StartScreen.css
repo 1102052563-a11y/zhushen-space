@@ -1,0 +1,631 @@
+/* 开局页独立于正文皮肤。视线从上方的敌人落到下方的背影，菜单不进入两者之间。 */
+.zs-launch {
+  --op-gutter: max(3.25vw, 22px);
+  --op-bottom: max(4dvh, 20px);
+  --op-serif: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", serif;
+  --op-hud: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  user-select: none;
+  font: 400 14px/1.3 var(--op-hud);
+  color: #fff8ec;
+  background: #08080a;
+  -webkit-tap-highlight-color: transparent;
+}
+.zs-launch :is(button, a) {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  text-decoration: none;
+}
+.zs-launch :is(button, a):focus-visible {
+  outline: 1px solid var(--op-light);
+  outline-offset: 2px;
+}
+.op-stage, .op-stage > *, .op-interface, .op-shade, .op-restore {
+  position: absolute;
+  inset: 0;
+}
+.op-stage, .op-shade, .op-edges {
+  pointer-events: none;
+}
+.op-edges {
+  position: absolute;
+  inset: -6%;
+  width: 112%;
+  height: 112%;
+  filter: blur(clamp(18px, 2.7vmax, 54px)) brightness(.65);
+}
+.op-stage {
+  margin: auto;
+  width: min(100%, 100dvh * 16 / 9);
+  height: 100%;
+  overflow: hidden;
+}
+.op-stage > * {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 50%;
+}
+.op-movie { opacity: 0 }
+.op-movie[data-ready] { opacity: 1 }
+.zs-launch[data-dim] .op-stage { filter: brightness(.48) }
+.zs-launch[data-dim] .op-edges { opacity: .48 }
+.zs-launch[data-motion="static"] .op-progress { display: none }
+.op-shade {
+  background:
+    linear-gradient(90deg, rgb(3 4 7 / .79), rgb(5 5 7 / .68) 19%, rgb(4 4 6 / .36) 30%, transparent 43%),
+    radial-gradient(ellipse at 52% 41%, transparent 45%, rgb(3 3 6 / .31) 84%, rgb(3 3 6 / .62)),
+    linear-gradient(0deg, rgb(4 4 7 / .85), transparent 16%),
+    radial-gradient(ellipse 58% 24% at 88% 0%, rgb(0 0 0 / .88), rgb(0 0 0 / .29) 58%, transparent);
+  transition: opacity .22s;
+}
+@media (aspect-ratio > 16/9) {
+  .op-edges {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    filter: blur(clamp(1.25px, .24dvh, 4px)) brightness(.93);
+  }
+  .op-edges:not([hidden]) + .op-stage {
+    mask-image: linear-gradient(90deg, transparent 9%, black 14% 86%, transparent 91%);
+  }
+}
+
+/* 手书题字和菜单项共用一组对齐线。 */
+.op-identity {
+  width: min(30.2vw, 53dvh, 660px);
+  position: absolute;
+  left: max(4.35vw, env(safe-area-inset-left));
+  top: 50%;
+  transform: translateY(-50%);
+}
+.op-identity h1 {
+  margin: 0;
+  color: #fff5e5;
+  filter: drop-shadow(0 3px 12px #000a);
+}
+.op-identity h1 img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.op-identity h1 span {
+  margin: 1.3% 6% 0;
+  padding-left: .45em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.1em;
+  white-space: nowrap;
+  font: 500 clamp(10px, min(1vw, 1.7dvh), 21px)/1.3 Georgia, "Times New Roman", serif;
+  text-transform: uppercase;
+  letter-spacing: .43em;
+  text-shadow: 0 1px 4px #000;
+}
+.op-identity h1 span::before, .op-identity h1 span::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--op-light));
+}
+.op-identity h1 span::after { transform: scaleX(-1) }
+.op-actions {
+  display: flex;
+  flex-direction: column;
+  width: 88%;
+  gap: clamp(3px, .77dvh, 10px);
+  margin: clamp(22px, 5.9dvh, 88px) auto 0;
+}
+.zs-launch .op-choice {
+  /* 刀牌的菱座在横向 13.94%，横向拉伸时图标仍落在座心。 */
+  --op-blade: url('../../assets/opening/opening-blade.webp') center / 100% 258% no-repeat;
+  display: grid;
+  position: relative;
+  isolation: isolate;
+  height: clamp(48px, min(6.15vw, 8.35dvh), 104px);
+  place-items: center;
+  width: 100%;
+  padding: 0 0 0 8%;
+  font: 600 clamp(18px, min(1.6vw, 2.82dvh), 36px)/1 var(--op-serif);
+  letter-spacing: .26em;
+  text-shadow: 0 2px 4px #000, 0 0 8px #000b;
+  white-space: nowrap;
+  color: #e6dfd4;
+  transition: color .15s, transform .21s cubic-bezier(.17,.85,.3,1);
+}
+.op-choice::before, .op-choice::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+}
+.op-choice::before {
+  background: var(--op-blade);
+  filter: brightness(.87) drop-shadow(0 2px 3px #0008);
+}
+.op-choice::after {
+  background:
+    radial-gradient(ellipse 7% 54% at 14% 50%, var(--op-light), transparent),
+    linear-gradient(106deg, var(--op-ink) 2%, transparent 14%, var(--op-ink) 22% 57%, transparent 96%);
+  mask: var(--op-blade);
+  mix-blend-mode: screen;
+  opacity: 0;
+  transition: opacity .14s;
+}
+.op-choice[data-command="back"] { letter-spacing: .12em }
+.op-choice:where(:lang(en), :lang(vi)) > span {
+  max-width: 69%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 600 .82em/1.2 var(--op-hud);
+  letter-spacing: .025em;
+}
+.op-choice svg {
+  position: absolute;
+  left: 13.94%;
+  transform: translateX(-50%);
+  width: min(1em, 6%);
+  height: auto;
+  filter: drop-shadow(0 1px 2px #000);
+}
+.op-choice i {
+  position: absolute;
+  right: 11%;
+  height: .48em;
+  width: .48em;
+  border-top: .105em solid;
+  border-right: .105em solid;
+  transform: translateX(-80%) rotate(45deg);
+  opacity: 0;
+  transition: transform .22s, opacity .15s;
+}
+.op-choice i::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: inherit;
+  transform: translate(-72%, 72%);
+  opacity: .55;
+}
+/* 键盘与鼠标共用单个选中态，未操作时首项亮起。 */
+.op-actions:not(:has(:hover, :focus-visible)) > :first-child,
+.op-actions:not(:has(:focus-visible)) .op-choice:enabled:hover,
+.op-actions .op-choice:focus-visible {
+  color: #fff;
+  transform: translateX(2%);
+}
+.op-actions:not(:has(:hover, :focus-visible)) > :first-child::after,
+.op-actions:not(:has(:focus-visible)) .op-choice:enabled:hover::after,
+.op-choice:focus-visible::after { opacity: .92 }
+.op-actions:not(:has(:hover, :focus-visible)) > :first-child i,
+.op-actions:not(:has(:focus-visible)) .op-choice:enabled:hover i,
+.op-choice:focus-visible i { opacity: 1; transform: rotate(45deg) }
+.zs-launch .op-actions .op-choice:enabled:active { transform: translateX(2%) scale(.973) }
+.zs-launch .op-choice:focus-visible { outline-offset: -2px }
+.op-tools {
+  display: flex;
+  align-items: center;
+  position: absolute;
+  top: max(2.25dvh, env(safe-area-inset-top));
+  right: max(var(--op-gutter), env(safe-area-inset-right));
+  gap: 1.6em;
+  font-size: clamp(12px, .97vw, 16px);
+}
+.zs-launch .op-tools > * {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: .52em;
+  color: #f1ebe5;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: 0 1px 5px #000, 0 1px 16px #000;
+  transition: color .15s;
+}
+.op-tools > * + *::before {
+  content: '';
+  height: 1em;
+  width: 1px;
+  margin-right: 1em;
+  background: #fff5;
+  transform: skewX(-18deg);
+}
+.op-tools svg { filter: drop-shadow(0 1px 3px black) }
+.zs-launch .op-version {
+  position: absolute;
+  left: max(var(--op-gutter), calc(60px + env(safe-area-inset-left)));
+  bottom: max(calc(var(--op-bottom) - 8px), env(safe-area-inset-bottom));
+  display: inline-flex;
+  align-items: center;
+  gap: .85em;
+  min-height: 44px;
+  color: #ddd6cb;
+  font: 400 clamp(11px, .9vw, 15px)/1.3 var(--op-hud);
+  letter-spacing: .06em;
+  text-shadow: 0 1px 4px black;
+}
+.op-version > :first-child { font-family: Consolas, monospace; letter-spacing: .06em }
+.op-version svg { width: 1em; height: 1em; margin-left: -.6em }
+.op-update { color: #ffcf71 }
+.zs-launch .op-tools > :hover, .zs-launch button.op-version:hover { color: var(--op-light) }
+
+/* 独立的放映控制。按钮有完整的触控范围，进度不触发 React 重绘。 */
+.op-film {
+  position: absolute;
+  right: max(var(--op-gutter), env(safe-area-inset-right));
+  bottom: max(var(--op-bottom), env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 1.6vw, 30px);
+  text-shadow: 0 1px 4px #000, 0 0 14px #000;
+  isolation: isolate;
+}
+/* 暴雨和刃光很亮，局部压暗控制区，避免模糊人物和刀锋。 */
+.op-film::before, .op-tools::after {
+  content: '';
+  position: absolute;
+  inset: -70% -20%;
+  background: radial-gradient(ellipse, #030306c9 16%, #0303068f 45%, transparent 72%);
+  pointer-events: none;
+  z-index: -1;
+}
+.op-tools { isolation: isolate }
+.op-controls { display: flex; align-items: center }
+.op-controls button {
+  display: grid;
+  place-items: center;
+  width: clamp(42px, 3.05vw, 57px);
+  height: clamp(44px, 3.05vw, 57px);
+  color: #fff8f1;
+}
+.op-controls svg {
+  width: clamp(17px, 1.3vw, 25px);
+  height: auto;
+  filter: drop-shadow(0 1px 3px #000);
+  transition: transform .18s;
+}
+.op-controls button:enabled:hover svg { transform: scale(1.16); color: var(--op-light) }
+.op-controls button:last-child {
+  position: relative;
+  width: auto;
+  min-width: 44px;
+  padding-left: 1.6em;
+}
+.op-controls button:last-child::before {
+  content: '';
+  position: absolute;
+  left: .45em;
+  height: 32%;
+  width: 1px;
+  background: #fff6;
+}
+.op-controls button:last-child svg { width: clamp(19px, 1.5vw, 26px) }
+.op-progress {
+  position: absolute;
+  inset: auto 0 -4px;
+  height: 1px;
+  background: #d6cec660;
+}
+.op-progress span {
+  display: block;
+  width: 100%;
+  height: 2px;
+  transform: scaleX(0);
+  transform-origin: left;
+  background: var(--op-light);
+  box-shadow: 0 0 8px var(--op-ink);
+}
+.op-fault { position: absolute; bottom: 100%; right: 0; font-size: 12px; color: #ffdeac }
+.zs-launch[data-art] { z-index: 90 }
+.zs-launch[data-art] :is(.op-shade, .op-interface) { opacity: 0; visibility: hidden }
+.zs-launch .op-restore { display: block; width: 100%; height: 100%; cursor: zoom-out }
+.op-restore span {
+  position: absolute;
+  bottom: 5%;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: .58em 1.1em;
+  background: #050608c9;
+  font-size: 13px;
+  letter-spacing: .12em;
+  animation: op-notice 1.9s both;
+}
+@keyframes op-notice { 0%,68% { opacity: 1 } 100% { opacity: 0 } }
+
+/* 较窄的横屏仍让出中央 30%，不把人物推到侧边。 */
+@media (max-width: 1000px), (max-height: 540px) {
+  .zs-launch { --op-bottom: 14px; --op-gutter: 18px }
+  .op-identity { left: max(3.2vw, env(safe-area-inset-left)); width: min(32vw, 59dvh) }
+  .op-identity h1 span { font-size: 9px; letter-spacing: .33em }
+  .op-actions { width: 90%; margin-top: 4dvh }
+  .zs-launch .op-choice { font-size: clamp(15px, 2.15vw, 21px); letter-spacing: .18em }
+  .op-film { gap: 6px }
+  .op-controls button { width: 38px }
+  .op-tools { top: max(.8dvh, env(safe-area-inset-top)); gap: .8em }
+  .op-tools > * + *::before { margin-right: .26em }
+}
+@media (max-height: 460px) and (orientation: landscape) {
+  .op-identity { top: 46%; width: min(32vw, 61dvh) }
+  .op-actions { margin-top: 2.7dvh; gap: 0; width: 98% }
+  .zs-launch .op-choice { font-size: 15px; height: clamp(32px, 11dvh, 46px) }
+  .op-identity h1 span { font-size: 8px; letter-spacing: .27em }
+  .op-tools { font-size: 11px; top: env(safe-area-inset-top) }
+  .zs-launch .op-version { bottom: env(safe-area-inset-bottom); font-size: 10px }
+  .op-controls button { height: 36px; width: 35px }
+}
+
+/* 画面高度决定烙印半径，窄横屏按双刃左尖的位置收短题字。 */
+@media (min-aspect-ratio: 11/10) and (max-aspect-ratio: 17/10) {
+  .op-identity {
+    left: max(3.35vw, env(safe-area-inset-left));
+    width: clamp(21vw, 44.8vw - 27.1dvh, 30vw);
+  }
+  .op-identity h1 span { font-size: clamp(8px, .95vw, 18px); letter-spacing: .3em }
+  .op-actions { margin-left: 0; width: max(100%, 24vw) }
+  .zs-launch .op-choice { letter-spacing: .2em }
+}
+@media (min-aspect-ratio: 11/10) and (max-aspect-ratio: 13/10) {
+  .op-actions { width: max(105%, 25vw) }
+}
+@media (max-width: 700px) and (orientation: landscape) {
+  .op-identity { width: min(30vw, 61dvh) }
+  .op-identity h1 { width: min(100%, max(22vw, 45vw - 27.2dvh)) }
+  .zs-launch .op-choice { font-size: clamp(13px, 2.2vw, 15px); letter-spacing: .12em }
+}
+
+/* 竖屏用画面的中段铺满宽度。标题接在人物脚下，其余高度留给操作。 */
+@media (max-aspect-ratio: 11/10) {
+  .zs-launch {
+    --op-head: calc(36px + env(safe-area-inset-top));
+    --op-foot: max(15px, env(safe-area-inset-bottom));
+    --op-row: clamp(42px, 5.9dvh, 62px);
+    --op-title: min(57vw, 25.5dvh);
+    --op-rows: 4;
+    --op-bar: calc(var(--op-foot) + max(50px, 7.6dvh));
+    --op-details: calc(var(--op-row) * var(--op-rows) + var(--op-title) * .347 + clamp(10.4px, 1.3dvh, 14.3px) + 1.6dvh + var(--op-bar));
+    --op-height: calc(100dvh - var(--op-head) - var(--op-details) + min(1.7dvh, 12px));
+    background: radial-gradient(ellipse at 50% 43%, color-mix(in srgb, var(--op-ink) 29%, #08080a), #08080a 81%);
+  }
+  .zs-launch:has(.op-choice:nth-child(5)) { --op-rows: 5; --op-row: clamp(37px, 5dvh, 52px) }
+  .op-stage {
+    top: var(--op-head);
+    bottom: auto;
+    height: min(var(--op-height), 100vw);
+    width: min(100%, var(--op-height) * 16 / 9);
+    mask-image: linear-gradient(transparent, black 5% 96%, transparent);
+  }
+  .op-edges { filter: blur(28px) brightness(.36) }
+  .op-shade {
+    background:
+      linear-gradient(0deg, #030407a8, transparent 42%),
+      radial-gradient(ellipse 83% 58% at 50% 33%, transparent 45%, #03040647);
+  }
+  .op-identity {
+    top: auto;
+    bottom: var(--op-bar);
+    left: 50%;
+    width: min(90%, 420px);
+    transform: translateX(-50%);
+  }
+  .op-identity h1 { width: var(--op-title); margin: 0 auto }
+  .op-identity h1 span { font-size: clamp(8px, 1dvh, 11px); letter-spacing: .3em }
+  .op-actions { gap: 0; margin: 1.6dvh auto 0; width: min(88%, 32dvh) }
+  .zs-launch .op-choice {
+    height: var(--op-row);
+    font-size: clamp(16px, 2.2dvh, 22px);
+    letter-spacing: .23em;
+  }
+  .op-tools { top: env(safe-area-inset-top); right: 5%; font-size: 11px }
+  .zs-launch .op-version {
+    top: env(safe-area-inset-top);
+    bottom: auto;
+    left: 5%;
+    font-size: 10px;
+  }
+  .op-film { bottom: var(--op-foot); right: 5%; left: 5%; justify-content: center; gap: 0 }
+  .op-controls button { width: clamp(36px, 10vw, 49px) }
+  .op-controls button:last-child { min-width: 39px; padding-left: 1.1em }
+  .op-controls button:last-child::before { left: .25em }
+
+}
+@media (max-aspect-ratio: 11/10) and (max-height: 700px) {
+  .zs-launch { --op-title: min(54vw, 24dvh); --op-row: 40px; --op-foot: max(10px, env(safe-area-inset-bottom)) }
+  .op-identity { bottom: var(--op-bar) }
+  .op-actions { width: max(190px, 30dvh); margin-top: 1dvh }
+  .op-controls button { height: 40px }
+}
+/* 极窄桌面窗口只收起工具的文字，保留悬浮说明、无障碍名称和点击区域。 */
+@media (max-width: 485px) {
+  .op-tools:has(button) { gap: 2px }
+  .zs-launch .op-tools button { justify-content: center; min-width: 40px; font-size: 0; gap: 0 }
+  .op-tools button + button::before { display: none }
+  .op-tools:has(button) a::before { margin-right: 8px }
+}
+@media (max-width: 370px) {
+  .op-controls button { width: 32px }
+  .op-controls button:last-child { min-width: 32px; padding-left: .7em }
+}
+@media (max-width: 700px) and (min-aspect-ratio: 11/10) {
+  .op-film { display: grid; justify-items: center; gap: 0 }
+  .op-controls button { height: 35px; width: 36px }
+}
+@media (min-aspect-ratio: 4/5) and (max-aspect-ratio: 11/10) {
+  .op-stage {
+    mask-image: linear-gradient(transparent, black 4% 96%, transparent), linear-gradient(90deg, transparent, black 10% 90%, transparent);
+    mask-composite: intersect;
+  }
+}
+/* 全屏观影保留完整 16:9 构图。 */
+.zs-launch[data-art] .op-stage {
+  inset: 0;
+  width: min(100%, 100dvh * 16 / 9);
+  height: min(100dvh, 100vw * 9 / 16);
+  max-height: none;
+  mask-image: none;
+}
+.zs-launch, .zs-launch .op-restore { touch-action: pan-y pinch-zoom }
+@media (prefers-reduced-motion: reduce) {
+  .zs-launch *, .zs-launch *::before, .zs-launch *::after { animation: none; transition: none }
+  .op-restore span { display: none }
+}
+
+/* 沿用题字与刀牌的对齐线。整套菜单位于播放器外，所有场景位置固定。 */
+@media (min-aspect-ratio: 1101/1000) {
+  .zs-launch {
+    --op-center: max(16vw, calc(50vw - 60dvh));
+    --op-width: min(24vw, 42.67dvh);
+  }
+  .op-identity {
+    left: max(env(safe-area-inset-left), calc(var(--op-center) - var(--op-width) / 2));
+    width: var(--op-width);
+    top: 0;
+    height: 100%;
+    transform: none;
+    pointer-events: none;
+  }
+  .op-identity h1 {
+    width: 100%;
+    position: absolute;
+    bottom: 55.6%;
+  }
+  .op-actions {
+    position: absolute;
+    top: 56.3%;
+    left: 6%;
+    width: 88%;
+    margin: 0;
+    pointer-events: auto;
+    gap: .45dvh;
+  }
+  .zs-launch .op-choice {
+    height: min(7.25dvh, 5.6vw);
+    font-size: clamp(15px, min(1.43vw, 2.56dvh), 34px);
+    letter-spacing: .21em;
+  }
+  .op-actions:has(:nth-child(5)) .op-choice { height: 6.05dvh }
+  .op-shade {
+    background:
+      radial-gradient(ellipse 24% 42% at var(--op-center) 84%, #04050ba6 10%, #04050b69 53%, transparent 94%),
+      radial-gradient(ellipse 24% 23% at var(--op-center) 33%, #04050bc7 22%, #04050b95 57%, transparent 99%),
+      linear-gradient(90deg, #03030776, #03030730 19%, transparent 39%),
+      linear-gradient(0deg, #030407a8, transparent 6%),
+      radial-gradient(ellipse 55% 21% at 92% 0%, #020205e6, #02020561 58%, transparent);
+  }
+  .op-choice::before {
+    filter: brightness(.78) drop-shadow(0 2px 4px #000a);
+  }
+  .op-identity h1 span { font-size: clamp(8px, min(.82vw, 1.48dvh), 20px); letter-spacing: .36em }
+  .op-tools { top: max(1.5dvh, env(safe-area-inset-top)) }
+}
+@media (min-aspect-ratio: 1101/1000) and (max-aspect-ratio: 3/2) {
+  .zs-launch { --op-width: 27vw; --op-center: 16.6vw }
+  .op-actions { width: 100%; left: 0 }
+}
+@media (min-aspect-ratio: 1101/1000) and (max-height: 600px) {
+  .zs-launch { --op-width: min(30vw, 48dvh); --op-center: max(18vw, calc(50vw - 60dvh)) }
+  .op-identity h1 span { font-size: 8px; letter-spacing: .21em }
+  .op-actions { width: 100%; left: 0 }
+  .zs-launch .op-choice { height: 8.1dvh; font-size: clamp(12px, 3.3dvh, 16px) }
+  .op-actions:has(:nth-child(5)) .op-choice { height: 6.6dvh }
+  .zs-launch .op-version { min-height: 30px; bottom: max(0px, env(safe-area-inset-bottom)) }
+  .op-controls button { height: 36px; width: 36px }
+  .op-tools { top: env(safe-area-inset-top) }
+}
+.zs-launch .op-choice:disabled, .zs-launch .op-controls button:disabled {
+  color: #a49b94;
+  cursor: not-allowed;
+}
+.op-choice:disabled::before { filter: grayscale(1) brightness(.56) }
+.op-choice:disabled svg { opacity: .78 }
+.zs-launch[data-motion="reduced"] *, .zs-launch[data-motion="static"] * { animation: none; transition: none }
+.zs-launch:is([data-motion="reduced"], [data-motion="static"]) .op-restore span { display: none }
+
+/* 给断刀留出空间，位置只随窗口改变。 */
+@media (aspect-ratio > 11/10) {
+  .zs-launch[data-controls="grid"] .op-controls:has(:nth-child(6)) {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .zs-launch[data-controls="rail"] .op-controls { flex-direction: column }
+  .zs-launch:is([data-controls="grid"], [data-controls="rail"]) .op-controls button {
+    width: clamp(36px, 2.9vw, 48px);
+    min-width: 36px;
+    height: clamp(34px, 5.3dvh, 44px);
+    padding: 0;
+  }
+  .zs-launch:is([data-controls="grid"], [data-controls="rail"]) .op-controls button:last-child::before {
+    display: none;
+  }
+  .zs-launch:is([data-controls="grid"], [data-controls="rail"]) .op-film::before {
+    inset: -50% -40%;
+  }
+  .zs-launch[data-controls="rail"] .op-film { bottom: max(6dvh, var(--op-bottom)) }
+  .zs-launch[data-controls="rail"] .op-fault { width: 168px; text-align: right }
+  .zs-launch[data-controls="grid"] .op-fault { width: 175px; text-align: right }
+}
+@media (aspect-ratio >= 5/2) {
+  .op-edges { filter: blur(.61dvh) brightness(.77) }
+}
+
+/* Both dialogs use native modal focus and a real cancel key. */
+.op-options, .op-continue {
+  margin: auto;
+  width: min(90vw, 390px);
+  max-height: 90dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: #f7efe3;
+  color-scheme: dark;
+  font: 400 15px/1.6 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  padding: 0;
+  border: 1px solid #99786788;
+  border-top: 2px solid #cb5945;
+  border-radius: 3px;
+  background: linear-gradient(110deg, #211d20, #111117 82%);
+  box-shadow: 0 14px 70px #000b;
+}
+.op-options::backdrop, .op-continue::backdrop { background: #04040985 }
+.op-options section, .op-continue section { padding: 22px 24px 25px; overflow-wrap: anywhere }
+.op-options header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px }
+.op-options h2, .op-continue h2 {
+  font: 600 21px/1.3 "Songti SC", "SimSun", serif;
+  letter-spacing: .15em;
+}
+.op-options header button { width: 36px; height: 36px; font-size: 23px; color: #ddd0bb }
+.op-options section > button {
+  display: block;
+  text-align: left;
+  width: 100%;
+  padding: 10px 12px 10px 16px;
+  border-left: 2px solid transparent;
+}
+.op-options small { display: block; font-size: 12px; color: #bcb4af; margin-top: 2px }
+.op-options button:hover, .op-continue button:enabled:hover { background: #ffffff0d }
+.op-options section > button[aria-pressed="true"] { background: #ac392735; color: #ffb69e; border-left-color: #ff806e }
+.op-continue h2 { margin-bottom: 20px }
+.op-continue h3 { font-size: 18px; margin-top: 4px; color: #fff1e1 }
+.op-continue .op-date, .op-continue .op-place { color: #d6c0ac; font-size: 13px }
+.op-continue .op-place { margin-bottom: 17px }
+.op-continue p { font-size: 14px }
+.op-continue p[role="alert"] { color: #ffab99 }
+.op-continue footer { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px }
+.op-continue button {
+  background: #ffffff06;
+  border: 1px solid #84756b;
+  padding: 8px 16px;
+  color: #fff1e3;
+}
+.op-continue button:last-child { background: #842b24; border-color: #b65c49 }
+.op-continue button:last-child:enabled:hover { background: #9e392d }
+.op-continue button:focus-visible { outline: 2px solid #ffbaa0; outline-offset: 2px }
+.op-continue button:disabled { opacity: .50; cursor: default }

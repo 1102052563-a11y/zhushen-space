@@ -83,7 +83,7 @@ export function useConversationFloors(
       if (isLastInput(messagesRef.current, id)) lastUserInputRef.current = text;
       setMessages(rows => editFloor(rows, id, text));
     }
-    // 正文校正也借用此入口，不能关掉另一楼的编辑器或迟到后关掉同楼新开的编辑器。
+    // 只关闭提交时的编辑器，避免迟到的保存操作关掉新开的编辑器。
     if (session?.id === id && session === editor.current) cancelEditCb();
   }, [cancelEditCb, edit, ensureFull, expanding, lastUserInputRef, messagesRef, pageRef, setMessages]);
 

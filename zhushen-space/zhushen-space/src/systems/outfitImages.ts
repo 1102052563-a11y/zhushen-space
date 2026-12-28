@@ -34,11 +34,6 @@ export function outfitImgDel(key: string): Promise<void> {
   return delImg(key);
 }
 
-/** 同步读（只查缓存；未命中≈无图。面板/生图线仍按需 getImg，此口给同步场景备用）。 */
-export function outfitImgGet(key: string): string | undefined {
-  return cache.get(key);
-}
-
 /** 全量只读视图：imageSync.collect() 并进存档快照用。 */
 export function allOutfitImgs(): ReadonlyMap<string, string> {
   return cache;

@@ -182,7 +182,14 @@ export function locateMvuIssue(
   const sourceOps = Array.isArray(patch) ? patch : [];
   const hinted = issue?.indices?.filter(i => Number.isSafeInteger(i) && i >= 0) ?? [];
   let index = operationOverride ?? hinted[0] ?? 0;
-  if (operationOverride === undefined && !hinted.length && reason) {
+  // 交易组第一条常常是钱包。保留整组重算顺序，编辑器默认定位到已核实的错误交易。
+  const position = /MVU 交易未结算，JSONPatch 第(\d+)(?:、\d+)*条/.exec(reason);
+  const tradeIndex = position ? Number(position[1]) - 1 : -1;
+  const trade = sourceOps[tradeIndex];
+  if ((operationOverride === undefined || operationOverride === hinted[0]) && (!hinted.length || hinted.includes(tradeIndex)) &&
+    trade && /^\/(?:stat_data\/)?交易事件\/-$/.test(trade.path)) {
+    index = tradeIndex;
+  } else if (operationOverride === undefined && !hinted.length && reason) {
     // 缺少原始序号时，找最可能含报错字段的操作。
     const keys = new Set<string>();
     for (const op of sourceOps) collectKeys(op && typeof op === 'object' ? (op as Record<string, unknown>).value : undefined, keys);

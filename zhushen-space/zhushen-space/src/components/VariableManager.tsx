@@ -80,7 +80,6 @@ function WorldDetailInjectBar() {
   const setCfg = useSettings(s => s.setWorldDetailInject);
   const mode = cfg?.mode ?? 'layered';
   const budget = cfg?.budget ?? 'standard';
-  const outlineFull = cfg?.outlineFull ?? true;
   const modes: { v: WorldDetailInjectConfig['mode']; label: string; hint: string }[] = [
     { v: 'layered', label: '分层节选', hint: '推荐。按当前剧情选取世界资料，隐藏后续发展。' },
     { v: 'full', label: '全量档案', hint: '每回合加入约 1 万字的完整档案，可能提前透露后续剧情。' },
@@ -105,12 +104,6 @@ function WorldDetailInjectBar() {
           {budgets.map(b => <button type="button" key={b.v} aria-pressed={budget === b.v}
             onClick={() => setCfg({ budget: b.v })}>{b.label}</button>)}
         </fieldset>
-      )}
-      {mode !== 'off' && (
-        <label className="vm-check">
-          <input type="checkbox" checked={outlineFull} onChange={e => setCfg({ outlineFull: e.target.checked })} />
-          <span>细纲使用完整档案<small>允许规划剧情时参考隐藏内容与后续阶段。关闭后细纲也按层节选。</small></span>
-        </label>
       )}
     </>
   );
@@ -223,7 +216,7 @@ export default function VariableManager({ onOpen }: { onOpen(page: ManagerPage):
           <button type="button" onClick={() => setOverview(!overview)} aria-expanded={overview} aria-controls={overviewId}>
             <LineIcon d="M2 12h5l3-8 4 16 3-8h5" />运行概览<GameGlyph name="down" size={15} />
           </button>
-          <button type="button" onClick={() => setOracleOpen(true)} title="故事弧线、状态诊断与正文校正">
+          <button type="button" onClick={() => setOracleOpen(true)} title="状态诊断与参谋">
             <GameGlyph name="compass" />剧情工具
           </button>
         </div>

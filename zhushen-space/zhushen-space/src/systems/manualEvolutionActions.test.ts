@@ -25,10 +25,10 @@ function setup() {
   const evolution = createEvolutionContext(session);
   const progress: ManualProgress[] = [];
   const jobs = new ManualBatches(value => progress.push(value));
-  const run = vi.fn(async (..._args: unknown[]) => {});
+  const run = vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined);
   const markers: Record<string, boolean>[] = [{ item: true }];
   const ctx = {
-    jobs, turns, evolution, rows: () => rows, narrative: () => latestNarrative('', rows),
+    jobs, turns, evolution, saveChanges: vi.fn(async () => {}), rows: () => rows, narrative: () => latestNarrative('', rows),
     blocked: vi.fn(() => false), online: vi.fn(() => false), setItemLog: vi.fn(), error: vi.fn(),
     setFailure(fn: (prior: Record<string, boolean>) => Record<string, boolean>) { markers.push(fn(markers.at(-1)!)); },
     runners: {
@@ -39,6 +39,26 @@ function setup() {
   return { ...ctx, ...createManualEvolution(ctx), run, progress, markers, session };
 }
 afterEach(() => { vi.clearAllMocks(); localStorage.clear(); });
+
+it.each(['player', 'misc', 'npc', 'item'] as const)('%s 重算落库后更新自动档，整段楼层只保存一次，失败和迟到不覆盖存档', async phase => {
+  const c = setup();
+  c.run.mockResolvedValue(true);
+  await c.runFloorBatches(phase, range, '');
+  expect(c.run).toHaveBeenCalledTimes(2);
+  expect(c.saveChanges).toHaveBeenCalledOnce();
+  await c.recalculate(phase);
+  expect(c.saveChanges).toHaveBeenCalledTimes(2);
+  c.run.mockResolvedValue(false);
+  await c.runFloorBatches(phase, range, '');
+  await c.triggerItemPhaseManually();
+  const pending = wait();
+  c.run.mockImplementationOnce(async () => { await pending.ready; return true; });
+  const late = c.runFloorBatches(phase, range, '');
+  c.jobs.reset();
+  pending.resume();
+  await late;
+  expect(c.saveChanges).toHaveBeenCalledTimes(2);
+});
 
 it('列表页的一次重算、楼层批次、背包更新共享同一项的占用，不阻止其他楼层阶段', async () => {
   const c = setup(), pending = wait();

@@ -5,6 +5,8 @@ import type { ApiConfig, WorldBook, WorldBookEntry } from './settingsStore';
 import { useSettings, parseWorldBook } from './settingsStore';
 import { CRAFT_MODES, craftMode, rollCraftQuality, craftCost, validateInputs, type CraftQuality } from '../systems/craftEngine';
 import type { PendingEquipSetDef } from '../systems/equipSets';
+import { useItems } from './itemStore';
+import { craftRecipeOf, matchCraftRecipe, type CraftDiscovery } from '../systems/craftRecipes';
 
 /* ════════════════════════════════════════════
    合成工坊 store（drpg-craft）
@@ -99,6 +101,10 @@ const DEFAULT_CONFIG: CraftConfig = {
   craftsmanName: '工坊匠灵',
 };
 
+function inputQty(n: number, max: number) {
+  return Number.isFinite(n) ? Math.max(1, Math.min(Math.floor(n), max)) : 1;
+}
+
 function freshSession(modeId = CRAFT_MODES[0].id): CraftSession {
   return { modeId, inputs: [], tendency: '', quality: null, cost: 0, pending: null, suitPieces: 3, pendingSet: null, phase: 'idle' };
 }
@@ -120,9 +126,9 @@ const DEFAULT_CRAFT_WB: WorldBook = {
   id: 'craftwb_builtin', name: '合成图鉴（内置）',
   builtin: true, builtinKey: CRAFT_WB_KEY, enabled: true, createdAt: 0,
   entries: [
-    cwbEntry(1, '守恒律（最高铁则）', '产物的品级与威能由【投入材料】决定：产出品级＝投入最高品级 ±（成功度带来的至多一档），且绝不超过系统在【产出槽】给出的 gradeDesc 上限。投入越稀有、越契合、用料越足 → 产物越好，但一档都不许越。玩家的【倾向提示】只决定产物的**方向**（攻击向/辅助向/某属性/某风格），绝不决定**档次**——写"给我个神器"也顶不破材料定下的上限。忠于原料，不得凭空注水拔高。'),
+    cwbEntry(1, '守恒律（最高铁则）', '产物的品级与威能由【投入材料】决定：产出品级由每件可分得的材料价值和本炉成功度共同决定，且绝不超过系统在【产出槽】给出的 gradeDesc 上限。投入越稀有、越契合、用料越足 → 产物越好，但一档都不许越。玩家的【倾向提示】只决定产物的**方向**（攻击向/辅助向/某属性/某风格），绝不决定**档次**——写"给我个神器"也顶不破材料定下的上限。忠于原料，不得凭空注水拔高。'),
     cwbEntry(2, '三分格式', '产物"作用"三分、各归其位、绝不重叠：带数字的攻防→combatStat，六维/上限/抗性等数值→attrBonus，带名字的能力机制→affix（每条【名】：触发+作用），说不清数字但确有的定性特质/影响→effect。消耗品（食物/丹药/符箓）的用途与限时增益写进 effect（含效果与持续时间）。'),
-    cwbEntry(3, '失败＝黑暗产物（要有趣）', '当【产出槽】给的是白色/废料档（合成失败），产物不是报错、不是空——而是一件"翻车"的正经物品：黑暗料理（难吃但能吃、带滑稽副作用）、炸炉废渣、写坏的乱码符、半融的金属疙瘩……可以无用/滑稽/有微小负面，但仍要按固定格式写全、写得好玩。玩家亏的是材料，收获的是乐子。'),
+    cwbEntry(3, '失败＝黑暗产物（要有趣）', '仅当【合成品质档】明确为失败时，产物不是报错、不是空——而是一件"翻车"的正经物品：黑暗料理（难吃但能吃、带滑稽副作用）、炸炉废渣、写坏的乱码符、半融的金属疙瘩……可以无用/滑稽/有微小负面，但仍要按固定格式写全、写得好玩。玩家亏的是材料，收获的是乐子。'),
     cwbEntry(4, '命名与来历', '产物名要呼应投入材料与门类（火矿+利刃→「熔火之刃」，龙血+丹→「龙血回元丹」）。简介(intro)里写明来历——"由 X 与 Y 于工坊中合成"。外观(appearance)逐部件可视化，画得出图。'),
     cwbEntry(5, '锻造工艺', '锻造重在选材与火候：金属需属性相容才能熔铸，杂质多则成品脆；淬火（水/油/血/元素）决定锋利与韧性；铭纹/回火可附额外词条。产物按材料定位——利器给攻击/破甲/元素附魔，重甲给防御/格挡/抗性，饰品给增益/感知。矿石纯度低就只能出低阶货。', ['锻造', '熔炉', '矿石', '金属', '淬火', '铭纹', '兵器', '铸造', '锻锤', '铁']),
     cwbEntry(6, '烹饪·增益时效', '烹饪产物是食物/药膳，食用后获得**限时增益 buff**（写清效果 + 持续，如「30 分钟内力量+15、饱腹」）。搭配讲究：蛋白质回体力、灵植增法力、辛辣提攻速、糖分补精神。同种增益的食材一起做会叠得更强，但一道菜一般只主打一种主效果。乱炖不搭 → 黑暗料理。', ['烹饪', '食材', '火候', '调味', '药膳', '料理', '饱腹', '食物', '菜']),
@@ -144,7 +150,7 @@ interface CraftState {
   config: CraftConfig;
   session: CraftSession;
   worldBooks: WorldBook[];
-  discovered: Record<string, { name: string; at: number }>;   // recipeKey → 最近产物名（配方图鉴/一致性）
+  discovered: Record<string, CraftDiscovery>;
 
   craftApi: ApiConfig;
   craftUseSharedApi: boolean;
@@ -168,8 +174,9 @@ interface CraftState {
   setPending: (products: CraftProduct[]) => void;
   setError: (msg: string) => void;
   resetResult: () => void;      // 重新生成前：清 pending（品质保留，供重新生成沿用）
-  backToStaging: () => void;    // 撤销：丢弃预览+品质，回到选料台（保留投料/倾向，未消耗任何东西）
+  backToStaging: () => void;    // 撤销：丢弃预览+品质，回到选料台（保留投料/倾向，材料未消耗、手工费不退）
   recordDiscovered: (names: string[]) => void;
+  stageRecipe: (key: string) => string | undefined;
   endSession: () => void;       // 关面板/确认后：整会话清空
 
   /* ── 配置 ── */
@@ -213,50 +220,54 @@ export const useCraft = create<CraftState>()(
 
       setMode: (id) => set({ session: freshSession(id) }),
 
-      addInput: (input) =>
-        set((s) => {
-          if (s.session.inputs.some((x) => x.itemId === input.itemId)) return s;   // 已在料格
-          const qty = Math.max(1, Math.min(input.qty ?? 1, input.maxQty));
-          return { session: { ...s.session, inputs: [...s.session.inputs, { ...input, qty }], quality: null, pending: null, phase: 'idle' } };
-        }),
+      addInput: (input) => get().addInputs([input]),
 
-      addInputs: (inputs) =>
-        set((s) => {
-          const have = new Set(s.session.inputs.map((x) => x.itemId));
-          const add = inputs
-            .filter((i) => i && i.itemId && !have.has(i.itemId))
-            .map((i) => ({ ...i, qty: Math.max(1, Math.min(i.qty ?? 1, i.maxQty)) }));
-          if (!add.length) return s;
-          return { session: { ...s.session, inputs: [...s.session.inputs, ...add], quality: null, pending: null, phase: 'idle' } };
-        }),
+      addInputs: (inputs) => set((s) => {
+        if (s.session.phase !== 'idle') return s;
+        const have = new Set(s.session.inputs.map(x => x.itemId));
+        const add: CraftSessionInput[] = [];
+        for (const i of inputs) {
+          if (!i?.itemId || have.has(i.itemId) || !Number.isSafeInteger(i.maxQty) || i.maxQty < 1) continue;
+          if (s.session.modeId === 'salvage' && have.size) break;
+          have.add(i.itemId);
+          const qty = s.session.modeId === 'salvage' ? 1 : inputQty(i.qty ?? 1, i.maxQty);
+          add.push({ ...i, qty });
+        }
+        return add.length ? { session: { ...s.session, inputs: [...s.session.inputs, ...add] } } : s;
+      }),
 
-      setInputQty: (itemId, qty) =>
-        set((s) => ({
-          session: {
-            ...s.session,
-            inputs: s.session.inputs.map((x) => (x.itemId === itemId ? { ...x, qty: Math.max(1, Math.min(Math.floor(qty) || 1, x.maxQty)) } : x)),
-            quality: null, pending: null, phase: 'idle',
-          },
-        })),
+      setInputQty: (itemId, qty) => set((s) => {
+        if (s.session.phase !== 'idle' || s.session.modeId === 'salvage') return s;
+        return { session: { ...s.session, inputs: s.session.inputs.map(x =>
+          x.itemId === itemId ? { ...x, qty: inputQty(qty, x.maxQty) } : x) } };
+      }),
 
-      removeInput: (itemId) =>
-        set((s) => ({ session: { ...s.session, inputs: s.session.inputs.filter((x) => x.itemId !== itemId), quality: null, pending: null, phase: 'idle' } })),
+      removeInput: (itemId) => set((s) => s.session.phase !== 'idle' ? s :
+        { session: { ...s.session, inputs: s.session.inputs.filter(x => x.itemId !== itemId) } }),
 
-      clearInputs: () => set((s) => ({ session: { ...s.session, inputs: [], quality: null, pending: null, phase: 'idle' } })),
+      clearInputs: () => set((s) => s.session.phase !== 'idle' ? s : { session: { ...s.session, inputs: [] } }),
 
-      setTendency: (t) => set((s) => ({ session: { ...s.session, tendency: t } })),
+      setTendency: (t) => set((s) => s.session.phase !== 'idle' ? s : { session: { ...s.session, tendency: t } }),
 
-      setSuitPieces: (n) => set((s) => ({ session: { ...s.session, suitPieces: Math.max(2, Math.min(6, Math.round(n) || 3)), quality: null, pending: null, pendingSet: null, phase: 'idle' } })),
+      setSuitPieces: (n) => set((s) => s.session.phase !== 'idle' ? s :
+        { session: { ...s.session, suitPieces: Math.max(2, Math.min(6, Math.round(n) || 3)) } }),
 
       setPendingSet: (def) => set((s) => ({ session: { ...s.session, pendingSet: def } })),
 
       startCraft: () => {
         const s = get();
         const mode = craftMode(s.session.modeId);
-        const v = validateInputs(mode, s.session.inputs);
+        if (s.session.phase !== 'idle') return { ok: false, why: '请先确认或撤销当前合成' };
+        if (!s.config.enabled || mode.id !== s.session.modeId || s.config.enabledModes[mode.id] === false) {
+          return { ok: false, why: '此门类未开启' };
+        }
+        const v = validateInputs(mode, s.session.inputs, s.session.suitPieces);
         if (!v.ok) return v;
-        const quality = rollCraftQuality(s.session.inputs, mode);
         const cost = craftCost(s.session.inputs, s.config.costMul);
+        if (!Number.isSafeInteger(cost) || cost > useItems.getState().currency.乐园币) {
+          return { ok: false, why: '乐园币不足，请检查手工费' };
+        }
+        const quality = rollCraftQuality(s.session.inputs, mode, Math.random, s.session.suitPieces);
         set({ session: { ...s.session, quality, cost, pending: null, phase: 'generating', error: undefined } });
         return { ok: true };
       },
@@ -269,10 +280,22 @@ export const useCraft = create<CraftState>()(
 
       recordDiscovered: (names) =>
         set((s) => {
-          const mode = s.session.modeId;
-          const key = mode + '|' + s.session.inputs.map((x) => x.name).sort().join('+');
-          return { discovered: { ...s.discovered, [key]: { name: names.join('、'), at: Date.now() } } };
+          const recipe = craftRecipeOf(s.session);
+          // 配比、倾向和套装件数都参与区分；重复制作更新最近的一次产物。
+          const key = JSON.stringify(recipe);
+          return { discovered: { ...s.discovered, [key]: { name: names.join('、'), at: Date.now(), recipe } } };
         }),
+
+      stageRecipe: (key) => {
+        const { session, discovered, config } = get();
+        if (session.phase !== 'idle') return '请先完成或撤销当前合成';
+        const recipe = discovered[key]?.recipe;
+        if (!recipe) return '这条记录没有保存材料用量';
+        const match = matchCraftRecipe(recipe, useItems.getState().items, config.enabledModes);
+        if (!match.ok) return match.reason;
+        set({ session: { ...freshSession(recipe.modeId), inputs: match.inputs,
+          tendency: recipe.tendency, suitPieces: recipe.suitPieces ?? 3 } });
+      },
 
       endSession: () => set((s) => ({ session: freshSession(s.session.modeId) })),
 

@@ -9,7 +9,7 @@ import { useItems } from '../store/itemStore';
 import { useResource } from '../store/resourceStore';
 import { useMp } from '../store/multiplayerStore';
 import { telegraphIntent } from '../systems/enemyAI';
-import { actionTarget, aliveIds, combatPower, combatVitals, hasCombatAction, effectiveSkillCost, inferItemEffect, isChargeSkill, isDomainSkill, previewTargets, statusForecast, type ActionPreview } from '../systems/combatEngine';
+import { actionTarget, aliveIds, combatPower, combatVitals, hasCombatAction, hitRecipient, effectiveSkillCost, inferItemEffect, isChargeSkill, isDomainSkill, previewTargets, statusForecast, type ActionPreview } from '../systems/combatEngine';
 import { preparedCombatHand, switchCombatForm } from '../systems/combatPower';
 import { parseCombatSpec, TAG_REGISTRY } from '../systems/combatTags';
 import { isPassiveAbility, specialAction, specialBadges, type SpecialEvent } from '../systems/combatSpecial';
@@ -383,6 +383,8 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const playerItems = useItems((s) => s.items);
   const npcsMap = useNpc((s) => s.npcs);
   const raidDungeon = useMp((s) => s.raidDungeon);   // 副本：恐惧值团灭计时条（房主权威·relay 同步给来宾）
+  const roomWaiting = useMp(s => s.status === 'connecting' ? '正在重新连接房间，战斗操作已暂停。'
+    : s.room?.hostOfflineUntil ? '房主正在重新连接，战斗操作已暂停。' : '');
   const playerAvatar = usePlayer((s) => s.profile.avatar);   // 行动顺序条头像（B1）
   const config = useCombat((s) => s.config);
   const setConfig = useCombat((s) => s.setConfig);
@@ -398,7 +400,7 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const curIsGuestOwned = !!curId && curId.startsWith('MP_');
   const canTakeOver = mpMode === 'host' && !!curId && (takeover ?? []).includes(curId);   // 来宾 AFK → 房主已解锁接手该角色
   const mineToControl = mpMode === 'guest' ? curId === `MP_${mySeatId}` : mpMode === 'host' ? (!curIsGuestOwned || canTakeOver) : true;
-  const myTurn = battle.stage === 'awaiting_player' && battle.active && !!curActor && mineToControl;
+  const myTurn = !roomWaiting && battle.stage === 'awaiting_player' && battle.active && !!curActor && mineToControl;
   const stunned = !!curActor?.status?.some((s) => s.combat?.cannotAct);
   const charging = curActor?.charging;
   const actorSkills = useMemo(() => (curId ? characters[curId]?.skills : undefined) ?? [], [characters, curId]);   // 稳定身份：?? [] 每渲染新数组会让下游 activeSkills memo 失效
@@ -514,6 +516,9 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const pv = previews[0];
   const nextFoe = foes.find(id => battle.order.indexOf(id) >= battle.turn) ?? foes[0];
   const nameOf = (id: string) => battle.initialState[id]?.name ?? id;
+  const mark = battle.raid?.progress.marked;
+  const markedId = mark?.round === battle.round && friends.includes(mark.id) ? mark.id : undefined;
+  const recipient = markedId && hitRecipient(battle, markedId, 'BOSS');
   const groupOdds = forecasts.length > 1 && forecasts.length <= 4 && forecasts.every(p => p.tag === forecasts[0].tag)
     ? forecasts.map(p => nameOf(p.targetId) + ' ' + percent(p.chance)).join(' / ') : '';
   const targetHint = needsTarget ? target ? (isProtect ? '保护 ' : '目标 ') + nameOf(target)
@@ -529,8 +534,10 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
       return [targetHint, specialCost(selectedOffer), groupOdds || selectedOffer.hint, cooldown].filter(Boolean).join(' · ');
     }
     if (action === 'flee') return curId === 'B1' && duel ? '出手后全队撤离战场' : '当前角色离开战场';
-    if (isProtect) return targetHint + ' · ' + (duel && curBlock ? tacticHint(action, curBlock) : '替队友抵挡来袭');
-    if (action === 'defend') return duel && curBlock ? tacticHint(action, curBlock) : '本回合承伤减半，回复 EP';
+    if (isProtect) return targetHint + ' · ' + (target && target === markedId ? '代挡重击，伤害减半，使用自己的护盾'
+      : duel && curBlock ? tacticHint(action, curBlock) : '替队友抵挡来袭');
+    if (action === 'defend') return curId === markedId && recipient === curId ? '点名重击减半，回复 EP'
+      : duel && curBlock ? tacticHint(action, curBlock) : '本回合承伤减半，回复 EP';
     if (curBlock && (action === 'parry' || action === 'dodge' || action === 'counter')) {
       const reference = action !== 'counter' && nextFoe && foes.length > 1 ? '对 ' + nameOf(nextFoe) + ' · ' : '';
       return reference + tacticHint(action, curBlock, nextFoe ? battle.initialState[nextFoe] : undefined);
@@ -661,7 +668,17 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                 className={`px-2.5 py-1 rounded text-xs border ${sfxOn ? 'bg-slate-700 border-slate-500 text-slate-200' : 'border-slate-600 text-dim/60 hover:bg-slate-800'}`}>{sfxOn ? '🔊 音效开' : '🔇 音效关'}</button>}
             </div>
           )}
-          {failure ? (
+          {!ended && markedId && recipient && <div className="cb-raid-warning" role="status">
+            <span>下轮重击 <b>{nameOf(markedId)}</b>
+              {recipient !== markedId ? ' · ' + nameOf(recipient) + ' 代挡' : battle.participants[markedId].defending ? ' · 已防御' : ''}
+              {battle.raid?.encounter?.encId === 'stun' && ' · 受伤会麻痹'}</span>
+            {myTurn && !stunned && !charging && !failure && recipient === markedId &&
+              <button type="button" disabled={apiBusy} onClick={() => {
+                setAction(markedId === curId ? 'defend' : 'protect');
+                setTargets(markedId === curId ? [] : [markedId]);
+              }}>{markedId === curId ? '选择防御' : '选择代挡'}</button>}
+          </div>}
+          {roomWaiting && !ended ? <div role="status" className="text-center text-sm py-1">{roomWaiting}</div> : failure ? (
             <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-amber-200">
               <span>{failure.message}</span>
               <button onClick={failure.retry} className="rounded-md bg-cyan-700 px-3 py-2 text-white hover:bg-cyan-600">重试战斗结算</button>
@@ -682,7 +699,11 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
                 <div className="text-xs text-amber-200">正在生成竞技场奖励。现在关闭将直接领取保底奖励。</div>
               )}
               <EndStats battle={battle} />
-              {!battle.training && <Disposal battle={battle} />}
+              {battle.context.arena && <div className="text-xs text-amber-200">
+                {battle.context.location} · {battle.participants.B1?.curHp <= 0 ? '已救护离场，保留 1 点生命。' : '按赛末状态离场。'}
+                生命、能量和道具消耗已结算。需要治疗时可在战报后说明恢复目标和费用上限。
+              </div>}
+              {!battle.training && !battle.context.arena && <Disposal battle={battle} />}
             </div>
           ) : myTurn && stunned ? (
             <div className="flex items-center justify-between">

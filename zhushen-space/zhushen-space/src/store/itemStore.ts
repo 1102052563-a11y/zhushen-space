@@ -1,4 +1,5 @@
 import { isBrokenDurability } from '../systems/mvu/itemLifecycle';
+import { isLoanItem } from '../systems/mpExchangeGuard';
 import { isRestoringState, onStateCommit, rethrowInStateTransaction } from '../systems/stateTransactionCore';
 import { panelEntries, panelItemReserved } from '../systems/panelHistory';
 import { create } from 'zustand';
@@ -8,6 +9,7 @@ import { debouncedStorage } from '../systems/compressedStorage';   // 合并写�
 import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
 import { normalizeEquipSlot, releaseRetiredSlots } from '../systems/equipSlots';
+import { isLockedKey, lkItemField } from './lockStore';
 import { walletAdjust, walletSet } from '../systems/ledger/walletCore';   // Step 10 事件核心·货币影子记账
 import { noteCurrencyChange } from '../systems/allocNotice';   // 场外货币变动 → 正文一次性通报（防"花到5000正文却记10000"OOC）
 import { itemCreate, itemConsume, commitItems } from '../systems/ledger/itemCore';   // Step 10 事件核心·物品影子记账 + facade 规范化闸门
@@ -394,6 +396,8 @@ export type DeletedItem = InventoryItem & {
 };
 
 interface ItemState {
+  shopOrders: string[]; // 随库存写入检查点，不依赖易清理的面板摘要或内存影子账本
+  savedWalletTrail?: string;  // 仅在插槽导入时交给账本启动步骤
   panelEvents: import('../systems/panelHistory').PanelEntry[];
   items: InventoryItem[];
   currency: CurrencyWallet;
@@ -408,7 +412,7 @@ interface ItemState {
   itemModelsLoading: boolean;
   itemModelsError: string;
 
-  addItem: (item: Omit<InventoryItem, 'id' | 'addedAt'> & { id?: string }) => void;
+  addItem: (item: Omit<InventoryItem, 'id' | 'addedAt'> & { id?: string }, source?: 'production' | 'shop', eventId?: string) => void;
   normalizeGrades: () => number;   // 一次性迁移：把已存背包物品的复合品级收敛为单一档，返回收敛件数
   updateItem: (id: string, patch: Partial<InventoryItem>) => void;
   removeItem: (id: string) => void;
@@ -426,7 +430,7 @@ interface ItemState {
   clearAll: () => void;
 
   adjustCurrency: (type: keyof CurrencyWallet, delta: number, reason?: string, silent?: boolean) => void;   // reason=增减缘由（进货币流水·walletLedger 展示）；silent=true 时不生成场外通报（正文<state>/世界结算驱动·AI 自知）
-  setCurrency: (wallet: Partial<CurrencyWallet>) => void;
+  setCurrency: (wallet: Partial<CurrencyWallet>, reason?: string) => void;
 
   setSettings: (patch: Partial<Omit<ItemPresetSettings, 'entries'>>) => void;
   setPresetEntries: (entries: ItemPresetEntry[], name: string, version?: number) => void;
@@ -514,6 +518,7 @@ export const useItems = create<ItemState>()(
       items: [],
       currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 },
       recentlyDeleted: [],
+      shopOrders: [],
       panelEvents: [],
       itemTurn: 0,
       settings: {
@@ -536,7 +541,7 @@ export const useItems = create<ItemState>()(
       itemModelsLoading: false,
       itemModelsError: '',
 
-      addItem: (item) =>
+      addItem: (item, source, eventId) =>
         set((s) => {
           if (isBrokenDurability(item.durability)) item = { ...item, equipped: false, equipSlot: undefined };
           // 防御网：任何入库路径(开箱/赠予/导入)都把复合品级收敛为单一档（与 stateParser 同护栏）
@@ -544,7 +549,10 @@ export const useItems = create<ItemState>()(
             const ng = normalizeGradeLabel(item.gradeDesc, { score: (item as any).score, grade: (item as any).numeric?.grade });
             if (ng.changed) item = { ...item, gradeDesc: ng.grade };
           }
-          try { itemCreate(item.name, item.gradeDesc, Number(item.quantity ?? 1) || 1); } catch { /* 物品影子记账失败绝不阻断主流程 */ }
+          if (eventId) {
+            const posted = itemCreate(item.name, item.gradeDesc, Number(item.quantity ?? 1), { id: eventId, source });
+            if (posted.applied !== 1) throw Error('入库流水重复或未通过核对');
+          } else try { itemCreate(item.name, item.gradeDesc, Number(item.quantity ?? 1) || 1); } catch { /* 物品影子记账失败绝不阻断主流程 */ }
           const wantId = (item as { id?: string }).id;
           const wantEquipped = !!(item as { equipped?: boolean }).equipped;
           // ① 指定 id 且该 id 已存在：同名→原地更新（防重复生成、保留装备/锁定）；异名→落到堆叠/新增
@@ -562,8 +570,13 @@ export const useItems = create<ItemState>()(
           if (!wantEquipped && isStackableCat(item.category)) {
             const stack = s.items.find((it) =>
               !it.equipped && isStackableCat(it.category) &&
+              // 产物不能被同名异类、锁定或隐藏的旧堆吸收，否则新拿到的物品会变类或无法使用。
+              (source !== 'production' || (it.category === item.category && !it.locked && !it.archived && !isLoanItem(it))) &&
               stackNorm(it.name) === stackNorm(item.name) && stackNorm(it.gradeDesc) === stackNorm(item.gradeDesc));
             if (stack) {
+              if (source === 'shop' && (stack.locked || stack.archived || stack.category !== item.category ||
+                  isLoanItem(stack) || isLockedKey(lkItemField(stack.id, 'quantity')) ||
+                  !Number.isSafeInteger(stack.quantity + item.quantity))) throw Error('已有物品被锁定、不可合并或数量越界');
               return { items: s.items.map((it) => it.id === stack.id ? { ...it, quantity: (it.quantity || 1) + (item.quantity || 1) } : it) };
             }
           }
@@ -733,7 +746,7 @@ export const useItems = create<ItemState>()(
         return removed;
       },
 
-      clearAll: () => set({ panelEvents: [], items: [], currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }, recentlyDeleted: [], itemTurn: 0 }),
+      clearAll: () => set({ shopOrders: [], panelEvents: [], items: [], currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }, recentlyDeleted: [], itemTurn: 0 }),
 
       adjustCurrency: (type, delta, reason, silent) => {
         try { walletAdjust(String(type), delta, reason ? { reason } : undefined); } catch { /* 影子记账失败绝不阻断主流程 */ }
@@ -742,8 +755,8 @@ export const useItems = create<ItemState>()(
         if (!silent) { try { noteCurrencyChange(String(type), delta, reason); } catch { /* 通报失败绝不阻断 */ } }
       },
 
-      setCurrency: (wallet) => {
-        try { walletSet(wallet as Record<string, number>); } catch { /* 影子记账失败绝不阻断 */ }
+      setCurrency: (wallet, reason) => {
+        try { walletSet(wallet as Record<string, number>, reason ? { reason, source: 'narrative' } : undefined); } catch { /* 影子记账失败绝不阻断 */ }
         set((s) => ({ currency: { ...s.currency, ...wallet } }));
       },
 
@@ -886,6 +899,7 @@ export const useItems = create<ItemState>()(
       // 物品图(image)体积大，不写 localStorage（改存 IndexedDB）
       partialize: (s: any) => ({
         ...s,
+        savedWalletTrail: undefined,
         items: Array.isArray(s.items) ? s.items.map((it: any) => ({ ...it, image: undefined })) : s.items,
         // ★「最近删除」条目同样剥掉大体积 image（图在 IndexedDB·恢复时回填）+ 条目封顶——否则删掉带生图的装备会把
         //   drpg-items 撑爆 localStorage 配额、persist 静默失败 → 这次删除没落盘，刷新后「最近删除」就空了（用户报此 bug）。
@@ -899,6 +913,8 @@ export const useItems = create<ItemState>()(
         const m: any = {
           ...current,
           ...persisted,
+          shopOrders: Array.isArray(persisted?.shopOrders)
+            ? persisted.shopOrders.slice(-500).filter((v: unknown) => typeof v === 'string' && v.length <= 128) : [],
           panelEvents: panelEntries(persisted?.panelEvents),
           settings: {
             ...current.settings,
@@ -953,14 +969,6 @@ try {
   const { items, collapsed } = commitItems(useItems.getState().items, 'init');
   if (collapsed > 0) { useItems.setState({ items }); console.warn(`[物品facade] 初始规范化塌掉重复 id ×${collapsed}`); }
 } catch { /* */ }
-
-/* ── 从 JSON 构建有效 system prompt（仅 enabled 条目） ── */
-export function buildItemSystemPrompt(entries: ItemPresetEntry[]): string {
-  return entries
-    .filter((e) => e.enabled)
-    .map((e) => e.content)
-    .join('\n\n');
-}
 
 /* ── 从 concurrent-evo preset JSON 中提取所有条目 ── */
 /* ──────────────────────────────────────────────────────────────

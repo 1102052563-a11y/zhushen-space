@@ -36,20 +36,6 @@ export const DIFFICULTY_BASE: Record<Difficulty, { rate: number; dc: number }> =
   几乎不可能: { rate: 10, dc: 25 },
 };
 
-/** 敌方强度档 → 强度分（未建档敌人在骰子页选；建档 NPC 由 bioStrength/阶位 取） */
-export const STRENGTH_TIERS: { key: string; label: string; score: number }[] = [
-  { key: 'T0', label: 'T0 杂鱼', score: 0 },
-  { key: 'T1', label: 'T1 一阶', score: 10 },
-  { key: 'T2', label: 'T2 二阶', score: 20 },
-  { key: 'T3', label: 'T3 勇士', score: 30 },
-  { key: 'T4', label: 'T4 四阶', score: 40 },
-  { key: 'T5', label: 'T5 五阶', score: 50 },
-  { key: 'T6', label: 'T6 六阶', score: 60 },
-  { key: 'T7', label: 'T7 七阶', score: 70 },
-  { key: 'T8', label: 'T8 八阶', score: 80 },
-  { key: 'T9', label: 'T9 源初', score: 90 },
-];
-
 /** 成功等级 → 后果倍率（大失败为反噬，倍率指反噬幅度） */
 export const CRIT_MULT: Record<OutcomeLevel, number> = {
   大成功: 2, 碾压成功: 1.5, 极难成功: 1.5, 困难成功: 1.25, 成功: 1, 失败: 0, 大失败: 1,
@@ -129,22 +115,6 @@ export function talentsTotalMod(talents: TalentLite[] | undefined, mode: DiceMod
   return clamp(Math.round(diminishingSum(vals, tune.decay)), -cap, cap);
 }
 
-/** 装备品类对某属性检定的相关权重（武器→力/敏攻击，防具→体质防御，饰品→智/魅/幸） */
-function equipWeight(cat: string, attr: AttrKey): number {
-  const isCombat = attr === 'str' || attr === 'agi';
-  if (cat === '武器') return isCombat ? 1 : attr === 'con' ? 0.3 : 0.1;
-  if (cat === '防具') return attr === 'con' ? 1 : isCombat ? 0.3 : 0.1;
-  return attr === 'int' || attr === 'cha' || attr === 'luck' ? 0.5 : 0.2;  // 饰品/特殊/法宝/其它
-}
-/** 已装备物品对检定的加成（按属性相关性 × 品质，递减收益 + 低封顶防碾压） */
-export function equipMod(equipped: EquipItemLite[] | undefined, attrKey: AttrKey, mode: DiceMode, tune: DiceTuning = DEFAULT_TUNING): number {
-  if (!equipped?.length) return 0;
-  const per = mode === 'd20' ? 0.4 : 2;
-  const vals = equipped.map((it) => Math.max(1, it.grade ?? 1) * equipWeight(it.category, attrKey) * per);
-  const cap = mode === 'd20' ? tune.equipCap : tune.equipCap * 4;
-  return clamp(Math.round(diminishingSum(vals, tune.decay)), -cap, cap);
-}
-
 /* ── 文本→枚举解析（供调用方从 store 数据提取）── */
 export function skillTierFromLevel(level?: string): SkillTier | null {
   const s = level ?? '';
@@ -159,43 +129,9 @@ export function talentRarityFromRaw(raw?: string): TalentRarity | null {
   for (const r of ['SSS', 'SS', 'S', 'A', 'B', 'C', 'D'] as TalentRarity[]) if (up.includes(r)) return r;
   return null;
 }
-export function favorTierFromValue(favor: number | undefined): FavorTier {
-  const v = favor ?? 50;
-  if (v < 0) return '敌对';
-  if (v < 30) return '冷淡';
-  if (v < 50) return '中立';
-  if (v < 70) return '友好';
-  if (v < 90) return '亲密';
-  return '挚爱';
-}
-/** 从 bioStrength 文本（"T3·勇士"）取强度分；取不到按阶位/等级兜底 */
-export function strengthScoreFromBio(bio?: string, realmLevel?: number): number | undefined {
-  const m = /T(\d)/i.exec(bio ?? '');
-  if (m) return Math.min(9, Number(m[1])) * 10;
-  if (realmLevel != null) return clamp(Math.round(realmLevel / 10) * 10, 0, 90);
-  return undefined;
-}
 
 /* ── 掷骰 ── */
 export function rollDie(sides: number): number { return Math.floor(Math.random() * Math.max(2, sides)) + 1; }
-
-/** 解析并掷 "2d6+3" / "1d20" / "3d6*2" / 纯数字 */
-export function rollExpr(expr: string): { total: number; rolls: number[]; detail: string } {
-  const m = String(expr).replace(/\s/g, '').match(/^(\d*)d(\d+)([+-]\d+)?(?:[*×](\d+(?:\.\d+)?))?$/i);
-  if (!m) {
-    const n = Number(expr);
-    return Number.isFinite(n) ? { total: n, rolls: [], detail: String(n) } : { total: 0, rolls: [], detail: '0' };
-  }
-  const count = clamp(parseInt(m[1] || '1', 10), 1, 50);
-  const sides = Math.max(2, parseInt(m[2], 10));
-  const add = m[3] ? parseInt(m[3], 10) : 0;
-  const mult = m[4] ? parseFloat(m[4]) : 1;
-  const rolls = Array.from({ length: count }, () => rollDie(sides));
-  const total = Math.round((rolls.reduce((a, b) => a + b, 0) + add) * mult);
-  const addStr = add ? (add > 0 ? `+${add}` : `${add}`) : '';
-  const multStr = mult !== 1 ? `×${mult}` : '';
-  return { total, rolls, detail: `${count}d${sides}${addStr}${multStr} = [${rolls.join(',')}]${addStr}${multStr} = ${total}` };
-}
 
 /* ── 主裁决 ── */
 /** 一方的检定要素（对战时敌方用） */
@@ -309,23 +245,6 @@ export function resolve(inp: ResolveInput): ResolveResult {
   return { mode, dice, chosen, mods, dc: P, P, total: chosen, success, level, isCrit: level === '大成功', isFumble: level === '大失败', multiplier: CRIT_MULT[level], backlash: level === '大失败' };
 }
 
-/** 把裁决结果拼成注入主提示词的 `<检定结果>` 块 */
-export function buildCheckResultBlock(opts: {
-  actorName: string; actionText?: string; attrLabel: string;
-  difficulty?: Difficulty; opposed?: boolean; opponentName?: string;
-  res: ResolveResult;
-}): string {
-  const { actorName, attrLabel, difficulty, opposed, opponentName, res } = opts;
-  const head = opposed
-    ? `${actorName}（${attrLabel}） vs ${opponentName || '对手'}`
-    : `${actorName}（${attrLabel}）${difficulty ? ` 难度=${difficulty}` : ''}`;
-  const calc = res.mode === 'd20'
-    ? `d20:${res.chosen} + 修正${res.mods.total >= 0 ? '+' : ''}${res.mods.total} = ${res.total} ${res.success ? '≥' : '<'} DC${res.dc}`
-    : `d100:${res.chosen} ${res.success ? '≤' : '>'} 成功率${res.P}%`;
-  const mult = res.backlash ? '（大失败·后果反噬己方）' : res.multiplier !== 1 ? `（后果×${res.multiplier}）` : '';
-  return `<检定结果> ${head} → ${res.level}${mult}（${calc}） </检定结果>\n（以上为系统骰子判定结果，请让本回合剧情严格服从该成败与等级，不要推翻。）`;
-}
-
 /* ════════════════════════════════════════════
    目标阶级感知 DC（确定性·吸收「诡秘序列 DC 公式」思想·调成 zhushen 口径）
    针对具体目标的行动（掳走/击败/说服某人某物），难度随【目标阶级】缩放，而非只按玩家自身相对难度。
@@ -338,14 +257,6 @@ export const TARGET_TIER_BASE: Record<string, number> = {
   一阶: 50, 二阶: 80, 三阶: 99, 四阶: 150, 五阶: 175, 六阶: 200, 七阶: 250, 八阶: 300,
   九阶: 500, 绝强: 1000, 巅峰绝强: 2500, 至强: 4000, 巅峰至强: 8000, 无上之境: 20000,
 };
-/** 目标阶级标签 → 强度基准（含包含匹配，如「赤瞳普通人」「七阶强者」；未知按一阶 50）。 */
-export function targetTierBase(label?: string): number {
-  const s = String(label || '').trim();
-  if (!s) return 50;
-  if (TARGET_TIER_BASE[s] != null) return TARGET_TIER_BASE[s];
-  for (const k of Object.keys(TARGET_TIER_BASE)) if (s.includes(k)) return TARGET_TIER_BASE[k];
-  return 50;
-}
 /** 事件系数（这件事本身多难·与目标强弱独立；单属性尺度）。 */
 export const EVENT_COEFF: Record<Difficulty, number> = {
   简单: 0.3, 普通: 0.6, 困难: 1.0, 极难: 1.6, 几乎不可能: 2.5,

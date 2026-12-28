@@ -1,5 +1,6 @@
 import type { NpcRecord } from '../store/npcStore';
 import { availableNpc } from './npcEvolutionRoster';
+import { npcProfessionLine } from './npcProfession';
 import { parseSkeleton, type EntryResult } from './npcSettlement';
 import { sanitizeEntryName } from './stateApply';
 import { parseAllCharCommands, parseAllNpcCommands } from './stateParser';
@@ -27,6 +28,7 @@ export function verifyNpcBlocks(reply: string) {
     const text = body.trim();
     if (!text) continue;
     if (tag.toLowerCase() === 'state') {
+      if (text.split(/\r?\n/).some(npcProfessionLine)) continue;
       if (!/\b(?:scene|deed|npc|character|loc|hp|mp|cr)\.[CG]\d+(?:\.[\w一-鿿]+)*\s*[+-]?=\s*\S|\b(?:partyLeave|leaveParty)\s*\(/.test(text)) {
         throw Error('NPC 的 <state> 中没有可识别的角色编号与赋值指令');
       }
@@ -55,7 +57,9 @@ export function parseNpcScene(reply: string, before: Roster, live: Roster): Entr
       if (newcomers.get(id) !== name) throw Error(id + ' 被分配给多个人物');
       return;
     }
-    const same = Object.values(live).find(r => r.name === name);
+    const matches = Object.values(live).filter(r => r.name.split('|')[0].trim() === name);
+    if (matches.length > 1) throw Error('同名人物有歧义，须用原编号返场');
+    const same = matches[0];
     if (same) { move(same.id, 'enter'); return; }
     newcomers.set(id, name);
     entries.push({ id, type: 'new', name: raw, stateCommands });

@@ -25,7 +25,6 @@ const paths = {
   stop: 'M5 5h14v14H5z',
   redo: 'M20 10a8 8 0 1 0-1.8 7.4M20 4v6h-6',
   back: 'M9 5l-6 6 6 6M3 11h10a8 8 0 0 1 8 8',
-  polish: 'm4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM13 7l4 4M5 3v6M2 6h6M19 15v6m-3-3h6',
   speak: 'M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q6 7 0 14',
   voice: 'M4 10v4m4-8v12m4-15v18m4-14v10m4-7v4',
 };

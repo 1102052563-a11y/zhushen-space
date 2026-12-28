@@ -1,12 +1,13 @@
 import { useGame } from '../store/gameStore';
-import { useNpc } from '../store/npcStore';
+import { useNpc, looksDead } from '../store/npcStore';
 import { useMisc } from '../store/miscStore';
 import { useFaction } from '../store/factionStore';
 import { usePlayer, type PlayerAttrs } from '../store/playerStore';
 import { useCharacters } from '../store/characterStore';
 import { useItems } from '../store/itemStore';
 import { playerTreeAttrBonus } from '../store/skillTreeStore';
-import { playerTeamAttrBonus } from '../store/adventureTeamStore';
+import { playerTeamAttrBonus, useTeam } from '../store/adventureTeamStore';
+import { isSettlingCompanion } from './companionSettlement';
 import { withAttrDelta } from './attrBonus';
 import { playerStatusAttrDelta } from './statusAttrs';
 import { computeAttrPool, realAttrMult, type AttrCoef, type ratioOf } from './derivedStats';
@@ -49,8 +50,7 @@ export function reconcilePlayerVitals(): void {
   if (p.hp === 100 && p.maxHp === 100 && p.mp === 50 && p.maxMp === 50) {
     const { maxHp: mh, maxEp: me } = currentPlayerStats();
     if (mh !== 100 || me !== 50) {
-      g.setPlayerField('maxHp', mh); g.setPlayerField('hp', mh);
-      g.setPlayerField('maxMp', me); g.setPlayerField('mp', me);
+      g.refillPlayer(mh, me);
     }
   }
 }
@@ -79,6 +79,50 @@ function currentPlayerStats(bars?: VitalBars) {
 
 export function playerMaxHp(bars?: VitalBars): number { return currentPlayerStats(bars).maxHp; }
 export function playerMaxEp(bars?: VitalBars): number { return currentPlayerStats(bars).maxEp; }
+
+export function vitalsBaseline() {
+  const { maxHp, maxEp } = currentPlayerStats();
+  return { maxHp, maxEp, player: useGame.getState().player };
+}
+
+/** 只跟随推导上限有变化的那一项，不覆盖原生模式明确指定的上限或越界数值。 */
+export function syncDerivedVitals(before: ReturnType<typeof vitalsBaseline>, paths: string[] = []) {
+  const next = vitalsBaseline();
+  const p = next.player;
+  const patch: Partial<typeof p> = {};
+  if (next.maxHp !== before.maxHp && p.maxHp === before.player.maxHp && !paths.includes('/主角/生命上限')) {
+    patch.maxHp = next.maxHp;
+    if (p.hp > next.maxHp && p.hp === before.player.hp) patch.hp = next.maxHp;
+  }
+  if (next.maxEp !== before.maxEp && p.maxMp === before.player.maxMp && !paths.includes('/主角/法力上限')) {
+    patch.maxMp = next.maxEp;
+    if (p.mp > next.maxEp && p.mp === before.player.mp) patch.mp = next.maxEp;
+  }
+  if (Object.keys(patch).length) useGame.setState({ player: { ...p, ...patch } });
+}
+
+/** 装备替换和加点有多次同步写入，只取整次操作的最终状态，避免中途卸装误扣生命。 */
+export function followPlayerVitals() {
+  let previous = vitalsBaseline();
+  let queued = false, stopped = false;
+  function update() {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      if (stopped) return;
+      queued = false;
+      syncDerivedVitals(previous);
+      previous = vitalsBaseline();
+    });
+  }
+  const stops = [
+    usePlayer.subscribe((s, p) => { if (s.profile !== p.profile) update(); }),
+    useItems.subscribe((s, p) => { if (s.items !== p.items) update(); }),
+    useCharacters.subscribe((s, p) => { if (s.characters.B1 !== p.characters.B1) update(); }),
+    useResource.subscribe((s, p) => { if (s.power !== p.power) update(); }),
+  ];
+  return () => { stopped = true; stops.forEach(stop => stop()); };
+}
 export function playerEffectiveAttrs(): PlayerAttrs { return currentPlayerStats().attrs; }
 export function playerLuck(): number {
   return Math.max(0, Math.floor(Number(playerEffectiveAttrs().luck) || 0));
@@ -140,26 +184,36 @@ export function syncPlayerVitalsMax(): void {
    NPC 现算 fullMaxHp/EP（六维+装备/技能/天赋上限加成·四阶起×5，与浮窗/详情/钳制同口径）。
    ⚠曾按存储的 rec.maxHp 回满——那是陈旧缓存（换装/学技能后无人重算）→"回满"仍差一截、装备加成形同虚设；
    无六维的档案才回退存储值。*/
-export function refillAllVitals(): { team: number } {
-  const g = useGame.getState();
+export function refillPreview() {
+  const p = useGame.getState().player;
   const { maxHp: mh, maxEp: me } = currentPlayerStats();
-  g.setPlayerField('maxHp', mh); g.setPlayerField('hp', mh);
-  g.setPlayerField('maxMp', me); g.setPlayerField('mp', me);
+  const hero = { id: 'B1', name: usePlayer.getState().profile.name || '主角', hp: p.hp, mp: p.mp, maxHp: mh, maxMp: me };
   const npc = useNpc.getState();
   const chars = useCharacters.getState().characters;
-  let team = 0;
-  for (const r of Object.values(npc.npcs)) {
-    const rec: any = r;
-    if (rec.isDead) continue;
-    if (!(rec.onScene || rec.partyMember || rec.keepForever)) continue;   // 只回满在场/常驻队友，不动满世界的路人 NPC
+  const away = useTeam.getState().dispatchActive?.memberIds;
+  const team = [];
+  for (const rec of Object.values(npc.npcs)) {
+    if (!isSettlingCompanion(rec) || rec.archived || rec.frozenAt != null || looksDead(rec.status) ||
+        (rec.ownerId && rec.ownerId !== 'B1') || away?.includes(rec.id) || rec.npcTag === '竞技对手') continue;
     let cmh = rec.maxHp ?? 0, cmm = rec.maxMp ?? 0;
-    const patch: Partial<import('../store/npcStore').NpcRecord> = {};
     if (rec.attrs) {
       const nc = chars[rec.id];
       ({ maxHp: cmh, maxEp: cmm } = npcCombatStats(rec, nc?.skills, nc?.traits));
-      patch.maxHp = cmh; patch.maxMp = cmm;   // 顺手刷新存储上限缓存（镜像表/派遣等读 rec.maxHp 的地方）
     }
-    if (cmh > 0 || cmm > 0) { npc.upsertNpc(rec.id, { ...patch, hp: cmh, mp: cmm }); team++; }
+    if (cmh > 0 || cmm > 0) team.push({ id: rec.id, name: rec.name, hp: rec.hp, mp: rec.mp, maxHp: cmh, maxMp: cmm });
   }
-  return { team };
+  return { hero, team };
+}
+
+export function refillAllVitals(confirmed?: ReturnType<typeof refillPreview>) {
+  const plan = refillPreview();
+  if (confirmed && JSON.stringify(confirmed) !== JSON.stringify(plan)) return { team: 0, changed: true };
+  useGame.getState().refillPlayer(plan.hero.maxHp, plan.hero.maxMp);
+  for (const { id, maxHp, maxMp } of plan.team) {
+    useNpc.getState().upsertNpc(id, {
+      ...(maxHp > 0 && { hp: maxHp, maxHp }),
+      ...(maxMp > 0 && { mp: maxMp, maxMp }),
+    });
+  }
+  return { team: plan.team.length, changed: false };
 }

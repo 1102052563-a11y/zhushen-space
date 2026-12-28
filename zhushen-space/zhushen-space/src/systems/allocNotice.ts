@@ -13,8 +13,6 @@ let growthPending: string[] = [];   // 「需入戏交代」的成长事件（�
 export function pushGrowthNotice(note: string): void { const t = (note ?? '').trim(); if (t && !growthPending.includes(t)) growthPending.push(t); }
 /** 取出并清空本回合成长通报。 */
 export function drainGrowthNotices(): string[] { const out = [...growthPending]; growthPending = []; return out; }
-/** 仅查看不清空（调试/测试用）。 */
-export function peekGrowthNotices(): string[] { return growthPending.slice(); }
 
 /* 本回合已由「设施」（开箱/合成…）**确定性发放、且已入背包**的物品名。
    背景：开箱等设施把产物直接 addItem 入库，并（可选）让正文入戏交代"主角取出了这些之物"。
@@ -70,12 +68,9 @@ export function drainSceneNotices(wallet?: Record<string, number>): string[] {
   pending = [];
   return out;
 }
-/** @deprecated 语义已泛化，等价 drainSceneNotices；保留名以兼容 App.callApi 等旧调用点。 */
-export const drainAllocNotices = drainSceneNotices;
 
 /** 仅查看不清空（调试/诊断用）。 */
 export function peekSceneNotices(): string[] { return pending.slice(); }
-export const peekAllocNotices = peekSceneNotices;
 
 export function checkpointNotices() {
   const notices = pending.slice(), growth = growthPending.slice(), granted = facilityGranted.slice();

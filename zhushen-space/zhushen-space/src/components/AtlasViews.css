@@ -170,6 +170,10 @@
 .atlas-view.atlas-world-config { overflow-y: auto; max-height: min(55dvh,540px); }
 :is(.atlas-world-config,.atlas-world-shortcuts) button { min-height: 34px; border-radius: var(--atlas-radius); }
 .atlas-view.atlas-world-config input { min-height: 34px; }
+@media (max-width: 620px) {
+  .atlas-custom-world > span { flex-basis: 100%; }
+  .atlas-custom-world input { flex: 1 1 0; min-width: 0; }
+}
 .atlas-view.atlas-world-config .text-center.w-5 { width: 36px; }
 .atlas-view .atlas-clock > div { min-width: 0; padding-block: 12px; }
 .atlas-view .atlas-clock > div > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -201,29 +205,17 @@
 }
 
 /* 公共频道和私信将会话切换、发帖、交易分在各自的行上。 */
-.atlas-view .atlas-dm-tools, .atlas-view .atlas-market-tools {
+.atlas-view .atlas-market-tools {
   display: flex; align-items: center; gap: 8px; flex: none; flex-wrap: wrap;
   padding: 8px 16px; border-bottom: 1px solid var(--atlas-line); background: rgb(var(--c-panel) / .64);
 }
 .atlas-market-tools > [title="当前余额"] { margin-right: auto; font-size: 13px; font-variant-numeric: tabular-nums; color: rgb(var(--c-gold)); }
-.atlas-view :is(.atlas-dm-tools,.atlas-market-tools) button {
+.atlas-view .atlas-market-tools button {
   font-size: 13px; padding: 5px 12px; border-radius: var(--atlas-radius); min-height: 34px;
 }
-.atlas-dm-tools button:last-child { margin-left: auto; }
 .atlas-view .atlas-channel-posts > div[class*="rounded-"]:not(.atlas-empty) {
   border-radius: var(--atlas-radius); padding: 14px; line-height: 1.7;
 }
-.atlas-view .atlas-threads > div:first-child button {
-  min-height: 38px; font-size: 13px; color: var(--atlas-accent); border-radius: var(--atlas-radius);
-  border: 1px solid rgb(var(--c-god)/.28); background: rgb(var(--c-god)/.07);
-}
-.atlas-thread-note { padding: 18px 10px; font-size: 13px; line-height: 1.8; color: var(--atlas-muted); }
-.atlas-view .atlas-thread {
-  padding: 11px 10px; min-height: 64px; border-radius: var(--atlas-radius);
-}
-.atlas-thread > div + div { padding-left: 24px; font-size: 12px; line-height: 1.7; }
-.atlas-view .atlas-thread[aria-current=true] { box-shadow: inset 3px 0 var(--atlas-accent); }
-.atlas-thread-info { max-height: 25dvh; overflow-y: auto; }
 .atlas-view .atlas-cloud { padding: 10px 16px; flex-wrap: wrap; line-height: 1.6; }
 .atlas-view .atlas-cloud > span:not(:first-child) { flex: 1 1 150px; }
 .atlas-view .atlas-cloud button { min-height: 34px; border-radius: var(--atlas-radius); }
@@ -259,8 +251,8 @@
   .atlas-view .atlas-lobby { grid-template-columns: minmax(0,1fr); padding: 12px; gap: 10px; }
   .atlas-lobby > .atlas-create-room { grid-row: auto; }
   .atlas-view .atlas-lobby input:not([type=checkbox]) { min-width: 0; }
-  .atlas-view .atlas-dm-tools, .atlas-view .atlas-market-tools, .atlas-view .atlas-cloud { padding: 7px 10px; gap: 6px; }
-  .atlas-view :is(.atlas-dm-tools,.atlas-market-tools) button { font-size: 12px; padding: 5px 9px; min-height: 38px; }
+  .atlas-view .atlas-market-tools, .atlas-view .atlas-cloud { padding: 7px 10px; gap: 6px; }
+  .atlas-view .atlas-market-tools button { font-size: 12px; padding: 5px 9px; min-height: 38px; }
   .atlas-channel .atlas-market-tools > [title="当前余额"] { flex-basis: 100%; white-space: normal; }
   .atlas-market-tools button { flex: 1 0 auto; }
   .atlas-view .atlas-workshop-filter input { min-height: 36px; }

@@ -8,6 +8,7 @@ import { archiveInactive } from '../../systems/rosterActions';
 import PartyPromoteDialog from '../PartyPromoteDialog';
 
 const NpcPanel = lazy(() => import('../NpcPanel'));
+const NpcDiaryPanel = lazy(() => import('../NpcDiaryPanel'));
 const PetCultivateModal = lazy(() => import('../PetCultivateModal'));
 const NpcDetail = lazy(() => import('../NpcDetail'));
 const FriendsPanel = lazy(() => import('../FriendsPanel'));
@@ -116,11 +117,12 @@ type ContactsProps = {
   openDetail(id: string): void;
   openDmFor: Message;
   promoteCandidates: string[];
+  partyBlocked?: string;
   clearCandidates(): void;
 };
 
 export function ContactPanels({
-  nav: { panels, closePanel }, turn, openDetail, openDmFor, promoteCandidates, clearCandidates,
+  nav: { panels, closePanel, openPanel }, turn, openDetail, openDmFor, promoteCandidates, clearCandidates, partyBlocked,
 }: ContactsProps) {
   const handlers = (id: 'friends' | 'party') => ({
     onClose: () => closePanel(id),
@@ -134,8 +136,11 @@ export function ContactPanels({
   });
   return (
     <>
+      {panels.npcDiary && <NpcDiaryPanel onClose={() => closePanel('npcDiary')}
+        onOpenRoster={() => { closePanel('npcDiary'); openPanel('npc'); }}
+        onOpenNpc={id => { closePanel('npcDiary'); openDetail(id); }} />}
       {panels.friends && <FriendsPanel turn={turn} {...handlers('friends')} />}
-      {panels.party && <PartyPanel {...handlers('party')} />}
+      {panels.party && <PartyPanel {...handlers('party')} blocked={partyBlocked} />}
       {promoteCandidates.length > 0 && <PartyPromoteDialog ids={promoteCandidates} onClose={clearCandidates} />}
     </>
   );

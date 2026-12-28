@@ -1,40 +1,43 @@
 import { EvolutionLimitNotice } from './EvolutionUsage';
 import { lazy, Suspense, useMemo, type ComponentProps } from 'react';
 import { createEditDraft } from './MessageEditor';
+import { lastRow } from '../systems/recentNarrative';
 import type { takeReturnedAction } from '../systems/turnRecovery';
 import { useComposer } from '../store/composerStore';
+import { generationProblem } from '../systems/generationDiagnostics';
 import ConversationTimeline from './ConversationTimeline';
 import PanelLoading from './PanelLoading';
 import StoryStrip from './StoryStrip';
 
 const MessageRow = lazy(() => import('./MessageRow'));
 
-type Row = Omit<ComponentProps<typeof MessageRow>, 'msg' | 'isLast' | 'draft' | 'storyImgBusy' | 'choicesOpen'>;
+type Row = Omit<ComponentProps<typeof MessageRow>, 'msg' | 'isLast' | 'draft' | 'storyImgBusy'>;
 type Props = Omit<ComponentProps<typeof ConversationTimeline>, 'renderRow'> & {
   row: Row;
   busyStoryIds: ReadonlySet<number>;
-  openChoices: ReadonlySet<number>;
   generating: boolean;
-  phase: string;
   error: string;
 };
 
 /** 普通和分页列表共享同一个楼层渲染器。保留行组件的独立回调，避免流式预览刷新其他楼层。 */
 export function ConversationHistory({
-  row, busyStoryIds, openChoices, generating, phase, error, children, ...timeline
+  row, busyStoryIds, generating, error, children, ...timeline
 }: Props) {
   const empty = !timeline.messages.length;
   const draft = useMemo(() => timeline.editing == null ? undefined : createEditDraft(timeline.editing), [timeline.editing]);
+  // 超长末页有时只有一条正文。看不到最后的行动时不猜测楼号。
+  const latestInput = draft ? lastRow(timeline.messages, m => m.role === 'user')?.id : undefined;
   return (
     <Suspense fallback={<PanelLoading />}>
       <ConversationTimeline {...timeline} renderRow={(msg, last) => (
         <MessageRow {...row} key={msg.id} msg={msg} isLast={last} draft={timeline.editing === msg.id ? draft : undefined}
+          latestInput={draft && timeline.editing === msg.id && latestInput != null ? msg.id === latestInput : undefined}
           canUndoMvu={last && !!msg.mvu && row.canUndoMvu} onReRollMvu={last && msg.mvu ? row.onReRollMvu : undefined}
           mvuBlockReason={last && msg.mvu ? row.mvuBlockReason : undefined}
           onRepairMvu={last && msg.mvu?.pending ? row.onRepairMvu : undefined}
-          onApplyEditedMvu={last && msg.mvu?.pending ? row.onApplyEditedMvu : undefined}
+          onApplyEditedMvu={last && (msg.mvu?.pending || msg.mvu?.issues?.length) ? row.onApplyEditedMvu : undefined}
           onFillMvuProfiles={last && msg.mvu ? row.onFillMvuProfiles : undefined}
-          storyImgBusy={busyStoryIds.has(msg.id)} choicesOpen={openChoices.has(msg.id)} />
+          storyImgBusy={busyStoryIds.has(msg.id)} />
       )}>
         {empty && !generating && !error && (
           <div className="h-full flex items-center justify-center text-dim/30 text-sm font-mono select-none">
@@ -43,15 +46,9 @@ export function ConversationHistory({
         )}
         {!empty && <EvolutionLimitNotice />}
         {!empty && <StoryStrip />}
-        {generating && (
-          <div role="status" className="flex items-center gap-2 text-dim text-xs font-mono">
-            <span aria-hidden="true" className="animate-spin inline-block">◌</span>
-            <span>{phase || '正在生成…'}</span>
-          </div>
-        )}
         {error && (
           <div role="alert" className="text-xs text-blood font-mono px-3 py-2 border border-blood/30 rounded-lg bg-blood/5 [overflow-wrap:anywhere]">
-            ⚠ {error}
+            ⚠ {generationProblem(error)}
           </div>
         )}
         {children}

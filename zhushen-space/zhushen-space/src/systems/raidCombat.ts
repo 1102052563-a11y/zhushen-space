@@ -1,5 +1,6 @@
 import { generationScope } from './generationDiagnostics';
 import { useCharacters } from '../store/characterStore';
+import { useArena } from '../store/arenaStore';
 import { newLogId, useCombat, type BattleState, type CombatStatBlock, type RaidProgress, type RaidEncounter, type Side } from '../store/combatStore';
 import { useMisc } from '../store/miscStore';
 import { useMp } from '../store/multiplayerStore';
@@ -11,6 +12,7 @@ import { effectiveTier as arenaEffectiveTier } from './arena';
 import { deriveBattlefieldAffixes } from './battlefield';
 import { assembleBattle, buildCombatant, clearMpCombatItems, setMpCombatItems } from './combatEngine';
 import { mpClient } from './mpClient';
+import { battleWaitReason } from './mpCardStatus';
 import { purgeMpCharacters } from './mpSnapshot';
 import { resetCombatResources } from './playerVitals';
 import { generateRaidBoss, generateBakalDungeon, generateAntonDungeon, generateVykasDungeon, type RaidBoss, type RaidDifficulty, type RaidDungeon } from './raidBoss';
@@ -63,6 +65,16 @@ export function createRaidCombat(ctx: RaidCombatContext) {
     setTimeout(() => setGenError(previous => previous === message ? '' : previous), 5000);
   }
 
+  function canStartBattle() {
+    const mp = useMp.getState();
+    if (mp.status === 'connecting') { reportError('正在连接房间，请稍后再开战。'); return false; }
+    if (mp.status !== 'connected') return true;
+    if (mp.role !== 'host') { reportError('战斗由房主发起。'); return false; }
+    const wait = battleWaitReason(mp);
+    if (wait) { reportError('开战前请等待' + wait + '。'); return false; }
+    return true;
+  }
+
   // 同时发布本场战斗和初始 UI，防止旧的出手、撤销快照或副本关卡进入下一场。
   function begin(battle: BattleState) {
     resetCombatResources();
@@ -79,7 +91,7 @@ export function createRaidCombat(ctx: RaidCombatContext) {
 
   function startCombatWithSelection(picks: { enemyIds: string[]; allyIds: string[] }) {
     const C = useCombat.getState();
-    if (C.battle.active || picks.enemyIds.length === 0) return;
+    if (C.battle.active || picks.enemyIds.length === 0 || !canStartBattle()) return;
     const blocks: Record<string, CombatStatBlock> = { B1: buildCombatant('B1', 'player') };
     for (const id of picks.allyIds) if (id !== 'B1' && !blocks[id]) blocks[id] = buildCombatant(id, 'player');
     for (const id of picks.enemyIds) if (!blocks[id]) blocks[id] = buildCombatant(id, 'enemy');
@@ -90,15 +102,20 @@ export function createRaidCombat(ctx: RaidCombatContext) {
     const npcs = useNpc.getState().npcs;
     const enemyNames = picks.enemyIds.map((id) => npcs[id]?.name || id).join('、');
     // 战场词缀（P1 环境入数值）：由当前天气+地点**确定性**推导（config.battlefieldOn 关=不推导；词缀烘焙进 battle 随存档走）
-    const bfAffixes = C.config.battlefieldOn === false ? [] : deriveBattlefieldAffixes(useMisc.getState().weather, usePlayer.getState().profile.location);
+    const pending = useArena.getState().pendingChallenge;
+    const arena = pending && picks.enemyIds.length === 1 && picks.enemyIds[0] === pending.opponentCid ? pending : null;
+    // 排名挑战在独立场地举行，不能把上个场景的摊位、风雪或环境加成带进擂台。
+    const bfAffixes = arena || C.config.battlefieldOn === false ? [] : deriveBattlefieldAffixes(useMisc.getState().weather, usePlayer.getState().profile.location);
     const battle = assembleBattle(blocks, {
-      reason: `与${enemyNames}交战`,
-      location: usePlayer.getState().profile.location || '',
+      reason: arena ? `排名挑战 · 第${arena.targetRank}名 ${enemyNames}` : `与${enemyNames}交战`,
+      location: arena ? arena.arenaName : usePlayer.getState().profile.location || '',
       endConditions: ['击败所有敌人'],
       rules: isHost() ? undefined : 'duel-v2',
       battlefieldAffixes: bfAffixes,
     }, C.config.manualAllyControl);
-    battle.log = [{ id: newLogId(), round: 0, type: 'opening', text: '', narration: `战斗开始——对手：${enemyNames}。`, timestamp: Date.now() }];
+    if (arena) battle.context.arena = true;
+    const opening = arena ? `${arena.arenaName} · 排名挑战。对手为第${arena.targetRank}名${enemyNames}。倒下判负，离场至少保留 1 点生命。` : `战斗开始——对手：${enemyNames}。`;
+    battle.log = [{ id: newLogId(), round: 0, type: 'opening', text: '', narration: opening, timestamp: Date.now() }];
     if (bfAffixes.length) battle.log.push({ id: newLogId(), round: 0, type: 'context', text: '', narration: `🌦 战场环境：${bfAffixes.map((a) => `${a.emoji}${a.name}（${a.desc}）`).join('、')}`, timestamp: Date.now() });
     begin(battle);
   }
@@ -131,7 +148,7 @@ export function createRaidCombat(ctx: RaidCombatContext) {
 
   function startRaidCombat(boss: RaidBoss, encounter: RaidEncounter | null = null) {
     const C = useCombat.getState();
-    if (!isHost() || C.battle.active) return;
+    if (!isHost() || C.battle.active || !canStartBattle()) return;
     // ⚠ 先种技能再 buildCombatant：transient 分支在建块时聚合 characters[id] 的技能被动/触发器（系统 C），
     //   种晚了聚合恒空（BOSS/来宾的技能被动此前从不生效——2026-08-14 修序）。enemyAI 选技池实时读 store 不受此影响。
     try { useCharacters.setState((s) => ({ characters: { ...s.characters, BOSS: { id: 'BOSS', skills: boss.skillsByPhase[0] || [], traits: [] } } })); } catch {}

@@ -5,7 +5,8 @@ import type { TurnPoint } from './turnRecovery';
 import { browserFailureStore, saveFingerprint } from './turnSaveFailure';
 import { TurnManager } from './turnManager';
 import { markStreamPreview } from './streamPreview';
-import { createTurnSaves } from './turnSaves';
+import { placeNarrative } from './narrativeOutput';
+import { createTurnSaves, publishedReply } from './turnSaves';
 
 const success = { saved: true, snapshot: true, snapshotId: 'autosnap_123' };
 const partial = { ...success, snapshot: false };
@@ -265,10 +266,34 @@ describe('回合存档与回退点', () => {
 });
 
 describe('自动档写入中刷新', () => {
-  it.each(['尚未追加', '同号流式预览'])('排队的手动存档遇到正文%s时等正式末楼，再让自动档和手动档共用成稿', async stage => {
+  it('MVU 先结算后发表时，首次空占位不能消耗自动存档任务，成稿与回执一起保存', async () => {
+    const ctx = setup();
+    const [user, reply] = ctx.messages;
+    const mvu = { code: '[]', separate: true, receipt: { changes: ['黑水先令 -2'], checks: [], gaps: [], repairs: [] } };
+    ctx.messagesRef.current = [user, { ...reply, content: '' }];
+    ctx.saves.arm(3, reply.id, reply.content);
+    const flush = () => ctx.saves.flushReady(publishedReply(ctx.messagesRef.current)?.id);
+    await flush();
+    expect(ctx.saveAuto).not.toHaveBeenCalled();
+    expect(ctx.failures.read()).not.toBeNull();
+    ctx.messagesRef.current = placeNarrative(ctx.messagesRef.current, { id: reply.id, ownsPreview: () => true },
+      { content: reply.content, evolution: reply.content, raw: undefined, think: undefined }, mvu);
+    await flush();
+    expect(ctx.saveAuto).toHaveBeenCalledOnce();
+    expect(ctx.saveAuto.mock.calls[0][0].at(-1)).toMatchObject({ content: reply.content, mvu });
+    expect(ctx.failures.read()).toBeNull();
+  });
+
+  it('显示正则隐藏正文但仍有原文的楼层可以保存', () => {
+    const [user, reply] = setup().messages;
+    expect(publishedReply([user, { ...reply, content: '', raw: reply.content }])?.raw).toBe(reply.content);
+  });
+
+  it.each(['尚未追加', '同号空占位', '同号流式预览'])('排队的手动存档遇到正文%s时等正式末楼，再让自动档和手动档共用成稿', async stage => {
     const ctx = setup();
     const [user, reply] = ctx.messages;
     ctx.messagesRef.current = stage === '尚未追加' ? [user]
+      : stage === '同号空占位' ? [user, { ...reply, content: '' }]
       : markStreamPreview(ctx.messages, [user, { ...reply, content: '来到' }]);
     let release!: () => void;
     ctx.waitForReply.mockImplementationOnce(() => new Promise<void>(done => { release = done; }));

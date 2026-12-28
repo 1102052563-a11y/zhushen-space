@@ -9,7 +9,7 @@ type Scope = {
   id: string; from: number; to: number; world: string; previous?: StorySummary; threads: PlotThread[];
 };
 export type SummaryPlan = Scope & (
-  | { kind: 'small'; rows: StoryTurn[] }
+  | { kind: 'small'; rows: StoryTurn[]; trackThreads?: boolean }
   | { kind: 'large'; children: StorySummary[] }
 );
 
@@ -41,7 +41,8 @@ export function nextSmall(m: StoryMemory, cfg: StoryConfig, force = false): Summ
   const rows = m.pending.slice(0, boundary < 0 ? cfg.smallEvery : Math.min(boundary, cfg.smallEvery));
   if (!rows.length) return;
   return { kind: 'small', id: nextId(m, 'small'), from: first.turn, to: rows[rows.length - 1].turn,
-    world: first.world, rows, threads: threadCandidates(m, first.world) };
+    world: first.world, rows, trackThreads: cfg.trackThreads,
+    threads: cfg.trackThreads === false ? [] : threadCandidates(m, first.world) };
 }
 
 function largePlan(m: StoryMemory, id: string, children: StorySummary[], previous?: StorySummary): SummaryPlan {
@@ -123,7 +124,8 @@ export function applySummary(m: StoryMemory, plan: SummaryPlan, reply: string, s
     const threadIds = [...new Set(plan.children.flatMap(s => s.threadIds))];
     return { ...updated, nextLarge: next, large: [...m.large, { ...common, children, rowIds, threadIds }] };
   }
-  const { threads, nextThread, threadIds } = applyThreadChanges(m, id, world, plan.threads, changes);
+  // 即使模型忽略了关闭跟踪的指令，也只提交小总结正文。
+  const { threads, nextThread, threadIds } = applyThreadChanges(m, id, world, plan.threads, plan.trackThreads === false ? [] : changes);
   const rowIds = plan.rows.map(t => t.rowId);
   const rowHashes = plan.rows.map(t => textHash(t.text));
   return { ...updated, nextSmall: next, small: [...m.small, { ...common, rowIds, rowHashes, threadIds }], threads, nextThread,

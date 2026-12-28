@@ -14,9 +14,11 @@ async function fixture(id) {
   const files = {
     'index.html': '<html><head></head><body><script type="module" src="./entry.js"></script></body></html>',
     'entry.js': `window.marker = import.meta.env.VITE_WEB_VERSION + '-' + import.meta.env.VITE_WEB_BUILD;
-      window.play = () => import('./GameRuntime.js'); window.lazy = () => import('./Other.js');`,
+      window.play = () => import('./GameRuntime.js'); window.lazy = () => import('./Other.js');
+      window.styles = () => import('./panel.css');`,
     'GameRuntime.js': 'import "./style.css"; export const loaded = true;',
     'style.css': 'body { background: #aabbcc }',
+    'panel.css': '.optional { color: blue }',
     'Other.js': 'export const optional = true;',
   };
   for (const [name, body] of Object.entries(files)) writeFileSync(join(root, name), body);
@@ -35,6 +37,12 @@ test('桌面构建保留正式版本且不输出网页更新程序', async () =>
   assert.equal(files['sw.js'], undefined);
   assert.equal(files['web-version.json'], undefined);
   assert.ok(Object.values(files).some(body => body.includes('1.2.3')));
+});
+
+test('离线缓存清单只包含实际输出的静态资源，排除纯样式模块的临时脚本', async () => {
+  const files = await fixture('100003');
+  const { assets } = JSON.parse(files['sw.js'].split('\n')[0].slice('const RELEASE = '.length, -1));
+  assert.deepEqual(assets.slice().sort(), Object.keys(files).filter(name => name.startsWith('assets/')).sort());
 });
 
 test('手机客户端离线启动、失败回退和确认升级', { timeout: 45000 }, async t => {

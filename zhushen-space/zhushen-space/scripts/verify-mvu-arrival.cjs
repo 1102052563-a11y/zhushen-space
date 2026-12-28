@@ -128,7 +128,7 @@ async function scenario(browser, mode) {
   let turn = 1;
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-worldrecord', 'drpg-npc', 'drpg-items', 'drpg-player-evo'], progress, models: ['text'],
-    settings: { mvuSeparate: split, mvuBreak: { strategy: 'off', randomHeader: false } },
+    settings: { storyConfig: { mode: 'local', autoSummary: false }, mvuGuardMode: legacy ? 'manual' : 'relaxed', mvuSeparate: split, mvuBreak: { strategy: 'off', randomHeader: false } },
     respond({ prompt }) {
       const update = prompt.includes('【MVU 独立更新');
       calls.push([turn, update ? 'update' : 'story']);
@@ -215,7 +215,8 @@ async function scenario(browser, mode) {
       assert.equal(tasks.length, 1);
       assert.match(tasks[0][0], /^T_\d+$/);
       assert.equal(tasks[0][1].名称, title);
-      const factions = Object.entries(data.势力);
+      // 精简协议在没有势力时省去空表。有势力时仍必须找到指定编号、名称和世界。
+      const factions = Object.entries(data.势力 ?? {});
       assert.equal(factions.length, legacy ? 0 : 1);
       if (!legacy) {
         assert.match(factions[0][0], /^F\d+$/);

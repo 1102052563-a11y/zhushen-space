@@ -16,7 +16,9 @@ const parse = (...ops: object[]) => parseMvuReply(reply(...ops), data);
 it('变量表和宏只输出任务、势力字典，保留原快照的内部数组', () => {
   for (const snapshot of [data, { ...data, 在场NPC: {}, 新增NPC: [], 返场NPC: [] }]) {
     const view = publicMvuData(snapshot);
-    expect(view).toMatchObject({ 任务: data.任务, 势力: data.势力 });
+    expect(view.任务).toEqual(data.任务);
+    expect(view.势力).toEqual({ F1: { 名称: '卫队', 对主角态度: 0, 大事: [] } });
+    expect(snapshot.势力.F1.新增大事).toEqual([]);
     expect(view).not.toHaveProperty('新增任务');
     expect(view).not.toHaveProperty('新增势力');
     expect(load(formatMvuVariable(snapshot, 'stat_data'))).toEqual(view);

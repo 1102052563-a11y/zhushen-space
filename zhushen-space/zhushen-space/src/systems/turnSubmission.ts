@@ -3,18 +3,15 @@ import type { ChatMessage } from './chatMessage';
 
 export type NarrativeOptions = {
   retryOpening?: boolean;
+  /** 追加检定裁决前的行动，用于剧情索引。 */
+  recallInput?: string;
   startedAt?: number;
   ordinary?: boolean;
   anchorId?: number;
   narrateOnly?: boolean;
-  task?: 'outline';
-  outline?: string;
-  guidance?: string;
   images?: string[];
-  onDelta?: (text: string) => void;
 };
 
-type ReviewMode = 'outline' | 'guidance';
 interface Submission {
   text: string;
   prompt: string;
@@ -22,54 +19,46 @@ interface Submission {
   images: string[];
   startedAt: number;
   connected: boolean;
-  auto: boolean;
-  skipOutline?: boolean;
+  decision?: AutoDiceOut; // 重新生成专用，含已决定免检的空记录
   current(): boolean;
   roll(text: string): Promise<AutoDiceOut | null>;
   reviewDice(result: AutoDiceOut): Promise<AutoDiceOut | null>;
   checkpoint(): Promise<boolean>;
-  append(cards: DiceCardData[]): number | undefined;
-  settings(): { outline: boolean; planningReview: boolean; guidance: boolean };
-  review(mode: ReviewMode, input: string, cards: DiceCardData[]): Promise<string | null>;
+  append(cards: DiceCardData[], block: string): number | undefined;
   withdraw(): void;
   generate(text: string, history: ChatMessage[], options: NarrativeOptions): Promise<string | undefined>;
 }
 
-/** 审核只处理草稿和检定卡。空字符串是有效的编辑结果，取消时不动已完成回合。 */
+/** 审核检定卡并合并检定结果，取消时不动已完成回合。 */
 async function prepare(session: Submission) {
   const { images, startedAt, connected, current } = session;
   let input = session.prompt;
   let cards: DiceCardData[] = [];
+  let block = '';
   if (!current()) return;
   if (!connected) {
-    let result: AutoDiceOut | null = null;
-    try { result = await session.roll(session.text); }
-    catch (error) { console.warn('[AutoDice] 自动检定失败，跳过本回合判定', error); }
-    if (!current()) return;
-    if (result) {
-      const decided = await session.reviewDice(result);
-      if (!current() || !decided) return;
-      if (decided.block.trim()) {
-        input += '\n' + decided.block.trim();
-        cards = decided.cards;
+    let decision = session.decision;
+    if (!decision) {
+      let result: AutoDiceOut | null = null;
+      try { result = await session.roll(session.text); }
+      catch (error) { console.warn('[AutoDice] 自动检定失败，跳过本回合判定', error); }
+      if (!current()) return;
+      if (result) {
+        const decided = await session.reviewDice(result);
+        if (!current() || !decided) return;
+        decision = decided;
       }
+    }
+    if (decision?.block.trim()) {
+      block = decision.block.trim();
+      if (!input.includes(block)) input += '\n' + block;
+      cards = decision.cards;
     }
   }
 
   const options: NarrativeOptions = { startedAt, images, ordinary: true };
-  if (!connected && !session.auto) {
-    const settings = session.settings();
-    let mode: ReviewMode | undefined;
-    if (settings.outline && !session.skipOutline) mode = 'outline';
-    else if (settings.planningReview && settings.guidance) mode = 'guidance';
-    if (mode) {
-      const edited = await session.review(mode, input, cards);
-      if (edited === null || !current()) return;
-      options[mode] = edited;
-      options.ordinary = mode !== 'outline';
-    }
-  }
-  return { input, cards, options };
+  if (block && input.endsWith('\n' + block)) options.recallInput = input.slice(0, -block.length - 1);
+  return { input, cards, block, options };
 }
 
 /** 旧回退点一直保留到审核通过。先保存行动前的对话，再一次性落玩家楼和检定卡。 */
@@ -80,7 +69,7 @@ export async function submitTurn(session: Submission) {
     if (!draft || !session.current()) return;
     // 联机房主在分头行动和普通发送分流前已统一保存回退点。
     if (!session.connected && (!await session.checkpoint() || !session.current())) return;
-    draft.options.anchorId = session.append(draft.cards);
+    draft.options.anchorId = session.append(draft.cards, draft.block);
     submitted = true;
     return session.generate(draft.input, session.history, draft.options);
   } finally {

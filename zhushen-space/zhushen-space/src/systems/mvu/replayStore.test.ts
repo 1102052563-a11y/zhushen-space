@@ -54,6 +54,48 @@ it.each([true, false])('重新加载后原行动、掉落和世界书只读恢�
   expect(decompressMaybe(gameStorage.getItem(MVU_REPLAY_KEY))).not.toContain('data:image/png');
 });
 
+it.each([undefined, false, true])('历史快照缺少场景开关时沿用旧规则，存在时保留原值 %s', sceneRules => {
+  const { rows, target } = create();
+  const replay = JSON.parse(decompressMaybe(gameStorage.getItem(MVU_REPLAY_KEY))!);
+  const options = replay.before.context.options;
+  if (sceneRules === undefined) delete options.sceneRules;
+  else options.sceneRules = sceneRules;
+  options.compactProtocol = false;
+  options.npcDetail = 0;
+  const stored = compressWithMark(JSON.stringify(replay));
+  gameStorage.setItem(MVU_REPLAY_KEY, stored);
+  expect(resumeMvuReplay(target, rows, point)).toBe(true);
+  expect(target.replayAnchor.current?.mvuBefore?.context?.options).toEqual({ ...options, sceneRules: sceneRules ?? false });
+  expect(gameStorage.getItem(MVU_REPLAY_KEY)).toBe(stored);
+  expect(captureContext(replay.before.data).options.sceneRules).toBe(true);
+});
+
+it('冒险团指令只归属当前回退点，存档中损坏的指令不能恢复', () => {
+  const { rows, src, target } = create();
+  const reply = '<state>team.exp += 5</state>';
+  src.replayAnchor.current!.mvu!.teamReply = reply;
+  expect(saveMvuReplay(src, rows[0], rows[1].mvu)).toBe(true);
+  expect(resumeMvuReplay(target, rows, { ...point, id: 'slot-b' })).toBe(false);
+  expect(target.replayAnchor.current).toBeNull();
+  expect(resumeMvuReplay(target, rows, point)).toBe(true);
+  const anchor = target.replayAnchor.current;
+  expect(anchor?.mvu?.teamReply).toBe(reply);
+  const snapshot = JSON.parse(decompressMaybe(gameStorage.getItem(MVU_REPLAY_KEY))!);
+  snapshot.teamReply = '<state>team.exp += 8';
+  gameStorage.setItem(MVU_REPLAY_KEY, compressWithMark(JSON.stringify(snapshot)));
+  expect(resumeMvuReplay(target, rows, point)).toBe(false);
+  expect(target.replayAnchor.current).toBe(anchor);
+});
+
+it('没有上下文快照的旧回放不增补当前设置', () => {
+  const { rows, target } = create();
+  const replay = JSON.parse(decompressMaybe(gameStorage.getItem(MVU_REPLAY_KEY))!);
+  delete replay.before.context;
+  gameStorage.setItem(MVU_REPLAY_KEY, compressWithMark(JSON.stringify(replay)));
+  expect(resumeMvuReplay(target, rows, point)).toBe(true);
+  expect(target.replayAnchor.current?.mvuBefore).not.toHaveProperty('context');
+});
+
 it('同回合另一分支、换楼、编辑行动或正文、旧存档均不借用新档快照', () => {
   const { rows, target } = create();
   for (const edit of [
@@ -91,6 +133,20 @@ it('压缩记录丢失、截断或被覆盖时不改变现有进度', () => {
   clearMvuReplay();
   expect(resumeMvuReplay(target, rows, point)).toBe(false);
   expect(target.lastRawNarrativeRef.current).toBe('原文');
+});
+
+it('旧版首轮快照忽略已停用的进度，保留原始回放且不接受其他未知字段', () => {
+  const { target, rows } = create(true);
+  const replay = JSON.parse(decompressMaybe(gameStorage.getItem(MVU_REPLAY_KEY))!);
+  replay.opening.stores['drpg-arc'] = JSON.stringify({ state: { active: true }, version: 0 });
+  const legacy = compressWithMark(JSON.stringify(replay));
+  gameStorage.setItem(MVU_REPLAY_KEY, legacy);
+  expect(resumeMvuReplay(target, rows)).toBe(true);
+  expect(target.replayAnchor.current?.opening?.slot.data.stores).not.toHaveProperty('drpg-arc');
+  expect(gameStorage.getItem(MVU_REPLAY_KEY)).toBe(legacy);
+  replay.opening.stores['drpg-unknown'] = '{}';
+  gameStorage.setItem(MVU_REPLAY_KEY, compressWithMark(JSON.stringify(replay)));
+  expect(resumeMvuReplay(target, rows)).toBe(false);
 });
 
 it('首轮不递归，不能用被篡改的开局快照覆盖当前进度', () => {

@@ -11,9 +11,13 @@ const items = [
   { 名称: '止血散', 类型: '灵药', 品级: '绿色', 数量: 2, 效果: '药包用蜡纸封好，供护卫在外巡逻时随身携带。' },
   { 名称: '青铜护甲', 类型: '护甲', 品级: '白色', 数量: 1, 效果: '胸前的铜片能挡住正面劈砍，侧面缝隙较大。' },
 ];
-const original = '<UpdateVariable><Analysis>Arrival and rumor.</Analysis><JSONPatch>\n' + JSON.stringify([
+const withRumor = '<UpdateVariable><Analysis>Arrival and rumor.</Analysis><JSONPatch>\n' + JSON.stringify([
   { op: 'insert', path: '/NPC/曹坤', value: { 身份: '护卫', 新增物品: items } },
   { op: 'insert', path: '/新增传闻/-', value: rumor },
+], null, 2) + '\n</JSONPatch></UpdateVariable>';
+// 传闻表已退出精简版。独立测试旧字段被跳过时，合法人物与物品是否仍能保留。
+const original = '<UpdateVariable><Analysis>Arrival.</Analysis><JSONPatch>\n' + JSON.stringify([
+  { op: 'insert', path: '/NPC/曹坤', value: { 身份: '护卫', 新增物品: items } },
 ], null, 2) + '\n</JSONPatch></UpdateVariable>';
 const truncated = original.slice(0, original.indexOf('止血散') + 3);
 
@@ -48,7 +52,7 @@ function checkApplied(state) {
     assert.ok(!state.player.bag.some(row => row.name === expected.名称));
   }
   assert.equal(state.items.filter(i => ['武器', '防具', '饰品', '法宝'].includes(i.category)).length, 3);
-  assert.deepEqual(state.rumors, [{ name: rumor.名称, versions: [rumor.流传版本] }]);
+  assert.deepEqual(state.rumors, [], '已移除的传闻表不应静默写入');
 }
 
 async function reload(game) {
@@ -86,14 +90,15 @@ async function simulateLegacy(page) {
 }
 
 async function scenario(browser, mode) {
-  const legacy = mode === 'legacy', calls = [];
+  const legacy = mode === 'legacy', removed = mode === 'removed', calls = [];
+  const reply = removed ? withRumor : original;
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-npc', 'drpg-items'], models: ['text'], progress,
-    settings: { mvuSeparate: true, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
+    settings: { mvuContext: { tieredNpcs: false }, mvuSeparate: true, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
     respond({ prompt }) {
       const update = prompt.includes('【MVU 独立更新');
       calls.push(update ? 'update' : 'story');
-      return update ? (legacy ? truncated : original) : story;
+      return update ? (legacy ? truncated : reply) : story;
     },
   });
   const { page, button } = game;
@@ -101,9 +106,14 @@ async function scenario(browser, mode) {
   async function checkCode(applied) {
     await openSettlement(page);
     const code = page.getByRole('button', { name: /MVU 代码/ }).last();
-    assert.match(await code.innerText(), applied ? /已应用/ : /未应用/);
+    assert.match(await code.innerText(), removed ? /部分应用/ : applied ? /已应用/ : /未应用/);
+    if (removed) {
+      const reasons = await page.getByLabel('MVU 校验结果').innerText();
+      assert.match(reasons, /传闻/);
+      assert.match(reasons, /移除/);
+    }
     if (await code.getAttribute('aria-expanded') !== 'true') await code.click();
-    assert.equal(await page.locator('pre[aria-label="MVU 原始代码"]').last().textContent(), original);
+    assert.equal(await page.locator('pre[aria-label="MVU 原始代码"]').last().textContent(), reply);
     await code.click();
     if (applied) {
       const receipt = await page.locator('[data-mvu-receipt]').last().textContent();
@@ -134,7 +144,7 @@ async function scenario(browser, mode) {
       for (const decision of ['取消', '确认应用']) {
         await repair.click();
         const text = await preview.textContent();
-        for (const label of ['曹坤', '止血散', '消耗品', '防具', rumor.名称]) assert.ok(text.includes(label), label);
+        for (const label of ['曹坤', '止血散', '消耗品', '防具']) assert.ok(text.includes(label), label);
         assert.deepEqual((await game.current()).live, first.live);
         assert.deepEqual(calls, ['story', 'update']);
         await preview.getByRole('button', { name: decision, exact: true }).click();
@@ -142,7 +152,7 @@ async function scenario(browser, mode) {
         if (decision === '取消') assert.deepEqual((await game.current()).live, first.live);
       }
       await repair.waitFor({ state: 'detached' });
-      settled = await game.until(s => s.live.ids.length === 1 && s.live.rumors.length === 1);
+      settled = await game.until(s => s.live.ids.length === 1 && s.live.rumors.length === 0);
       assert.deepEqual(settled.live.player, first.live.player);
       assert.deepEqual(settled.chat, first.chat);
     } else {
@@ -157,11 +167,11 @@ async function scenario(browser, mode) {
     assert.deepEqual(restored.live, settled.live);
     assert.deepEqual(restored.chat, first.chat);
     assert.deepEqual(game.errors, []);
-    console.log('PASS', mode, 'NPC medicine and armor, one rumor, original response and reload', calls);
+    console.log('PASS', mode, 'NPC medicine and armor, retired rumor field, original response and reload', calls);
   } catch (error) {
     console.error(mode, calls, (await page.locator('body').innerText()).split('\n')
       .filter(line => /未更新|未应用|未完成|修复|失败|传闻|类型/.test(line)).slice(-8));
     throw error;
   } finally { await game.close(); }
 }
-run(scenario, ['split', 'legacy']).catch(error => { console.error(error); process.exitCode = 1; });
+run(scenario, ['split', 'legacy', 'removed']).catch(error => { console.error(error); process.exitCode = 1; });

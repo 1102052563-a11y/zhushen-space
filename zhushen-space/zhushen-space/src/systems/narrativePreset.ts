@@ -12,14 +12,17 @@ import { usePlayer } from '../store/playerStore';
 import { getPrompt, usePromptOverride } from '../store/promptOverrideStore';
 import { useSettings, type TextGenPreset } from '../store/settingsStore';
 import { useVariables } from '../store/variableStore';
+import { settlementPool } from './partyRoster';
 import { MAX_SETTLE_COMPANIONS, selectSettlingCompanions } from './companionSettlement';
 import {
   effectiveResource, isAbyssLocked, normalizeTier, realAttrMult,
 } from './derivedStats';
 import { npcCombatStats } from './combatStats';
-import { isCompanionTag, ownerOf } from './petEvolution';
+import { isCompanionTag, isPetLike, ownerOf } from './petEvolution';
 import { assemblePresetMessages, type PresetBudget, type PresetMessages } from './presetMessages';
 import { settlementRating, settlementTasks } from './presetSettlement';
+import { requestsSettlement } from './settlementIntent';
+import { settlementReturnPrompt } from './settlementReturns';
 import { expandPromptText, makePromptExpandCtx } from './promptExpand';
 import { getSettlementWhitelist } from './settlementSelection';
 import { useNpcEvo } from '../store/npcEvoStore';
@@ -115,7 +118,7 @@ function addNarrativeRules({ budget, userInput, questKillTierRule, mvu }: Narrat
 - **★阶位相称铁则（本世界锁定难度：${worldTier}）**：能在本世界"活着执行任务"的其他契约者，其阶位应与本世界难度**大致相称（约 ${worldTier} 上下）**——本世界的凶险本身就是筛子，远低于本世界难度者根本活不下来。**绝不能乱入远低于本世界阶位的契约者**（如本世界 ${worldTier}、却冒出个一阶契约者在旁悠闲围观 / 吐槽 / 挑衅主角——既违背轮回乐园设定、又极度出戏、破坏沉浸）。
 - **万一确需写低阶契约者，必须交代合理性且态度自洽**：要么是刚被投放就濒死 / 仓皇逃命 / 躲藏苟活的倒霉蛋，要么已是尸体 / 残躯 / 前人遗骸；面对**明显强于自己**的主角，低阶者只会**恐惧、逃避、噤声、谄媚或求饶**，**绝不会像没事人一样窥视、嘲讽、点评一个远比自己强大的存在**——那是找死。（此为「弱者对强者」态度，与「强者对弱者不屑」互为镜像。）` : ''}`);
   }
-  if (/【结算任务】/.test(userInput)) addSettlementRules(addRule);
+  if (requestsSettlement(userInput)) addSettlementRules(addRule);
   if (/装备|武器|防具|饰品|法宝|宝石|掉落|战利品|宝箱|开箱|打造|锻造|锻冶|合成|缴获|搜刮|结算任务/.test(userInput)) {
     addRule('装备生成总纲', '装备世界书 · 生成总纲（本回合触发）', EQUIP_CODEX, 'EQUIP_CODEX');
   }
@@ -144,7 +147,8 @@ function addNarrativeRules({ budget, userInput, questKillTierRule, mvu }: Narrat
 // 总结和扩展档案统一由剧情索引选择。结算另需在场角色的编号与实时 HP/EP，不传离场角色详情。
 function addSceneData(addRule: AddRule, mvu = false) {
   const known = Object.values(useNpc.getState().npcs).filter(r =>
-    !r.isDead && !r.archived && !r.frozenAt && r.name && r.name !== r.id);
+    !r.isDead && !r.archived && !r.frozenAt && r.name && r.name !== r.id &&
+    (!mvu || r.onScene || !isPetLike(r)));
   const present = known.filter(r => r.onScene);
   // 与战斗及浮窗保持一致，按当前装备、技能、天赋和阶位重算上限，旧档没有六维时才用缓存。
   try {
@@ -192,24 +196,36 @@ function addSceneData(addRule: AddRule, mvu = false) {
 function addSettlementRules(addRule: AddRule) {
   addRule('任务世界结算', '前端规则 · 任务世界结算（本回合触发）', WORLD_SETTLEMENT_RULE, 'WORLD_SETTLEMENT_RULE');
   addRule('世界结算思维链', '前端规则 · 世界结算思维链（本回合触发）', WORLD_SETTLEMENT_COT_RULE, 'WORLD_SETTLEMENT_COT_RULE');
-  const { worldTier } = useMisc.getState();
+  const world = useMisc.getState();
+  const { worldName, worldTier } = world;
+  const { worldSource } = usePlayer.getState().profile;
   if (worldTier) {
     addRule('本世界锁定难度', '前端数据 · 本世界锁定难度（进世界即定）', `【本世界难度·已锁定】：${worldTier}（进入本世界时即固定的难度/阶位）。结算面板【世界难度】一栏必须填这个锁定难度，奖励档位与难度评估也一律按它来，**不要**按主角结算时的实时阶位另算——主角在世界内变强也不改变本世界的锁定难度。`);
   }
   try {
-    const comps = selectSettlingCompanions(Object.values(useNpc.getState().npcs), getSettlementWhitelist()).slice(0, MAX_SETTLE_COMPANIONS);   // 玩家弹窗勾选优先，否则自动判定
+    const comps = selectSettlingCompanions(settlementPool(), getSettlementWhitelist()).slice(0, MAX_SETTLE_COMPANIONS);   // 玩家弹窗勾选优先，否则自动判定
     if (comps.length) {
       const lines = comps.map((c) => `- ${c.name}（${normalizeTier(c.realm) || c.realm || '阶位未定'}${c.npcTag ? '·' + c.npcTag : ''}）`).join('\n');
       addRule('随从队友结算名单', '前端数据 · 随行随从/队友名单（结算卡逐个点名）',
-        `【本世界随行的随从/契约者队友（结算卡「随从/契约者队友结算」一栏须逐个点名、各给一段定性结算）】\n${lines}\n— 这些随从/队友的**属性点·技能点由系统按主角结算档位自动折算入账**（约主角一半、已记入各自档案）；你只需在结算卡里定性交代其成长，**不要写具体点数、不要写 character.C*.* 之类发点指令**（会重复发放）。`);
+        `【本世界随行的随从/契约者队友（结算卡「随从/契约者队友结算」一栏须逐个点名、各给一段定性结算）】\n${lines}\n— 仅写以上人员的实际经历，不推断已发点。点数由前端按实收核算。不得点名名单外人员、写具体点数或写 character.C*.* 发点指令。`);
+    } else {
+      addRule('随从队友结算名单','前端数据 · 本次结算名单为空','本次随行结算名单为空。队友结算一栏只填无，不写同行者获得点数。');
     }
   } catch { /* 无可用的随从名单 */ }
   try {
-    const result = settlementTasks(useMisc.getState());
+    const result = settlementTasks(world);
     if (result) {
       addRule('本世界结算统计', '前端数据 · 本世界任务完成统计（结算对账·必须照抄）', result.summary);
       addRule('本世界综合评级建议', '前端数据 · 综合评级建议（环均分×0.75 + 世界之源×0.25·环评分主导）',
-        settlementRating(result.done, usePlayer.getState().profile.worldSource || 0));
+        settlementRating(result.done, worldSource || 0));
     }
   } catch { /* 旧任务记录不完整时仍可执行其他结算项 */ }
+  // 在构造正文请求时固定回归前的数据。没有已归档的任务、重试或换线路时也使用同一份事实。
+  addRule('本世界结算快照', '前端数据 · 回归前存档',
+    `衍生世界「${worldName || '未记录'}」，锁定难度「${worldTier || '未记录'}」，回归前已入账世界之源 ${Number.isFinite(worldSource) ? worldSource + '%' : '未记录'}。\n` +
+    '正文和面板中的累计值照抄这份记录。0% 也有效，不能根据剧情、评价或奖励倒推、补加世界之源。仅在回归后的入账指令中归零。\n' +
+    '主线是否完成以本世界任务完成统计、任务记录和必选环进度为准，不能仅凭世界之源或评级认定失败。\n' +
+    '获得货币和加点指令只列本次净增，已发放的任务报酬另列。货币用“乐园币 += 整数”，技能点用“技能点 += 整数”。' +
+    '没有实际扣费和治疗指令时不宣布伤势已恢复。同行者成长以同行名单和本地记录为准，未确认入账不写已发放。\n' +
+    settlementReturnPrompt());
 }

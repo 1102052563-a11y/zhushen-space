@@ -27,7 +27,6 @@ export interface AlmanacItem {
 /* 月长表：固定含闰日（2月29），使 (月,日) → 序号 的映射对 2/29 也成立。总长 366。 */
 export const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 export const DAYS_IN_YEAR = 366;
-export const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 export const TYPE_META: Record<AlmanacType, { label: string; glyph: string }> = {
   festival:    { label: '节日',   glyph: '🎊' },

@@ -90,7 +90,10 @@ function checkRequest(body, mode, turn, previews) {
     assert.ok(prompt.includes('<state>') && prompt.includes('<upstore>'), label + ' 结算协议缺失');
   }
   if (model === summary) {
-    const rows = JSON.parse(prompt.split('【待总结的回合原文】').at(-1).split('\n\n<task>')[0]);
+    const material = prompt.split('【待总结的回合原文】').at(-1).split('\n\n<task>')[0].trimEnd();
+    const boundary = material.lastIndexOf('\n【归档要求】');
+    assert.ok(boundary > 0, '总结材料后缺少归档要求');
+    const rows = JSON.parse(material.slice(0, boundary));
     assert.deepEqual(rows.map(r => r.turn), [turn - 1, turn]);
   }
 }

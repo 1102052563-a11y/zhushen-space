@@ -5,8 +5,9 @@ import { pushSceneNotice } from './allocNotice';
 import { recordPanelFact } from './panelHistory';
 import { runStateTransaction } from './stateTransaction';
 import { addProduct, payManufacturing } from './manufacturingCommon';
-import { OUTCOME_TEXT } from './enhanceAttempt';
-import { resolveEnhance, enhanceCost, isEnhanceable, bumpScore, withEnhanceNote, SCORE_PER_LEVEL, MAX_ENHANCE } from './enhanceEngine';
+import { OUTCOME_TEXT, applyEnhancementResult, canSelectEquipment, enhancementBaseScore } from './enhanceAttempt';
+import { resolveEnhance, enhanceCost, MAX_ENHANCE } from './enhanceEngine';
+import { SOUL_TO_PARK } from './itemPricing';
 
 type Report = (id: string, amount: number, currency: string) => void;
 export function industryCurrency(c?: string) {
@@ -61,28 +62,23 @@ export function purchaseGoods(shop: ShopEntity, good: ShopGood, recruit: ((info:
   }, report);
 }
 
-export function smithPrice(smith: ShopSmith, item: InventoryItem) {
-  return Math.round(enhanceCost(item.enhanceLevel ?? 0, smith.boss, item.gradeDesc, item.score) * (smith.feeMul ?? 1));
+export function smithPrice(smith: ShopSmith, item: InventoryItem, currency?: string) {
+  const park = Math.round(enhanceCost(item.enhanceLevel ?? 0, smith.boss, item.gradeDesc, enhancementBaseScore(item)) * (smith.feeMul ?? 1));
+  // 价表以乐园币计价。整枚结算的店铺先折算，不能把乐园币数字直接当成魂币扣。
+  return industryCurrency(currency) === '灵魂钱币' ? Math.ceil(park / SOUL_TO_PARK) : park;
 }
 
 export function enhanceAtSmithy(shop: ShopEntity, item: InventoryItem, pity: number, report: Report) {
   const level = item.enhanceLevel ?? 0;
   const { smith } = shop;
-  if (!smith || shop.type !== 'smithy' || !isEnhanceable(item.category) || item.locked || item.archived ||
-      !useItems.getState().items.includes(item) || !Number.isSafeInteger(level) || level < 0 || level >= MAX_ENHANCE)
+  if (!smith || shop.type !== 'smithy' || !canSelectEquipment(item) ||
+      !useItems.getState().items.includes(item) || level >= MAX_ENHANCE)
     throw Error('强化状态已变化，请重新选择装备。');
-  return charge(shop, '铁匠铺强化', smithPrice(smith, item), '强化 ' + item.name, () => {
+  return charge(shop, '铁匠铺强化', smithPrice(smith, item, shop.currency), '强化 ' + item.name, () => {
     const result = resolveEnhance(level, smith.boss, { useProtect: false, useAmulet: false, pity });
-    const to = result.toLevel;
-    if (result.destroyed) useItems.getState().removeItem(item.id);
-    else if (level !== to) useItems.getState().updateItem(item.id, {
-      enhanceLevel: to, maxEnhanceLevel: Math.max(item.maxEnhanceLevel ?? level, to),
-      score: bumpScore(item.score, SCORE_PER_LEVEL * (to - level)),
-      appearance: withEnhanceNote(item.appearance, to, 'appearance'),
-    });
-    const after = useItems.getState().items.find(it => it.id === item.id);
-    if (result.destroyed ? !!after : !after || (after.enhanceLevel ?? 0) !== to) throw Error('装备强化未能生效。');
-    const fact = '「' + item.name + '」' + OUTCOME_TEXT[result.outcome] + (result.destroyed ? '，装备已损毁' : '，现为 +' + to);
+    applyEnhancementResult(item, result);
+    const refund = item.gems?.length ? '，返还镶嵌宝石 ×' + item.gems.length : '';
+    const fact = '「' + item.name + '」' + OUTCOME_TEXT[result.outcome] + (result.destroyed ? '，装备已损毁' + refund : '，现为 +' + result.toLevel);
     recordPanelFact('铁匠铺强化', fact);
     pushSceneNotice('【场外·产业】在「' + shop.name + '」' + fact + '。费用及强化结果已结算。');
     return result;

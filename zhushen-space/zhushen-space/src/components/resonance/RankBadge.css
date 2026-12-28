@@ -1,0 +1,88 @@
+.rank-mark {
+  --rank-ink: var(--rank-tone);
+  --rank-soft: color-mix(in srgb, var(--rank-ink) 32%, white);
+  --rank-glint: #fff;
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  gap: 5px;
+  color: var(--rank-soft);
+  font: 700 13px/1.45 var(--app-font, sans-serif);
+  white-space: nowrap;
+}
+.rank-mark .rank-glyph { color: var(--rank-ink); width: 24px; height: 24px; flex: none; }
+.rank-mark .rank-letter { color: var(--rank-soft); letter-spacing: .04em; }
+.rank-bio .rank-letter { white-space: normal; overflow-wrap: anywhere; }
+.rank-mark[data-compact=true] { font-size: inherit; gap: 3px; }
+.rank-mark[data-compact=true] .rank-glyph { width: 16px; height: 16px; }
+.rank-bio.bio-chip {
+  --bc: var(--rank-tone);
+  max-width: 100%;
+  min-width: 0;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--rank-ink) 55%, transparent);
+  background: linear-gradient(110deg, color-mix(in srgb, var(--rank-tone) 21%, #101421), #101421 80%);
+  padding: 2px 7px 2px 5px;
+}
+.rank-bio .rank-glyph { width: 19px; height: 19px; color: var(--rank-soft); }
+.rank-bio .bio-chip-k, .rank-bio .bio-chip-t { color: var(--rank-soft); font-size: .89em; }
+.rank-bio .bio-chip-t { color: color-mix(in srgb, var(--rank-ink) 80%, var(--rank-soft)); }
+.rank-bio.bio-chip[data-compact=true] { font-size: 11px; padding: 1px 5px; }
+.rank-bio[data-compact=true] .rank-glyph { width: 14px; height: 14px; }
+.rank-mark[data-fx=true]:not([data-compact=true]) .rank-glyph {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--rank-ink) 48%, transparent));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rank-mark[data-fx=true]:is([data-compact=false],:hover) .rank-letter {
+    background: linear-gradient(112deg, var(--rank-soft) 23%, var(--rank-ink) 35%, var(--rank-glint) 47%, var(--rank-soft) 60%) 0 0/290% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: rank-glint 5s linear infinite;
+  }
+  .rank-mark[data-fx=true][data-compact=false] .rank-glyph { animation: rank-breathe 2.4s ease-in-out infinite alternate; }
+}
+@keyframes rank-glint { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes rank-breathe { from { opacity: .76; } to { opacity: 1; } }
+html[data-ui-light="1"] .rank-mark {
+  --rank-ink: color-mix(in srgb, var(--rank-tone) 46%, #12172b);
+  --rank-soft: color-mix(in srgb, var(--rank-tone) 28%, #0d1020);
+  --rank-glint: var(--rank-ink);
+}
+html[data-ui-light="1"] .rank-bio.bio-chip { background: color-mix(in srgb, var(--rank-tone) 11%, #fff); }
+.rank-fields, .rank-field { display: flex; align-items: center; gap: 5px 12px; }
+.rank-fields { flex-wrap: wrap; column-gap: 22px; }
+.rank-field { min-width: 0; font-size: 13px; }
+.rank-field > span:first-child { flex: none; color: rgb(var(--c-dim)); }
+.rank-field small { display: block; color: rgb(var(--c-god)); }
+.dossier-info .rank-field { width: 100%; gap: 8px; }
+.dossier-info .rank-field > span:first-child { width: 5rem; }
+.dossier-identity .dossier-level { flex-wrap: wrap; }
+.dossier-level .rank-tier { font-size: 12px; gap: 3px; }
+.dossier-level > .rank-trigger, .dossier-level > .rank-tier { margin-right: 4px; }
+.dossier-level .rank-tier .rank-glyph { width: 21px; height: 21px; }
+.rank-trigger {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 100%;
+  min-height: 28px;
+  gap: 6px;
+  color: rgb(var(--c-dim));
+  border-radius: 4px;
+}
+.rank-trigger::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  margin: -2px 3px 0 0;
+  transform: rotate(45deg);
+}
+.rank-trigger:hover, .rank-trigger[aria-expanded=true] { color: rgb(var(--c-god)); }
+.rank-trigger[aria-expanded=true]::after { transform: rotate(225deg); margin-top: 3px; }
+.rank-illustration { margin: 9px auto 0; width: min(100%, 340px); }
+.rank-illustration-actions { display: flex; justify-content: center; align-items: center; gap: 16px; margin-top: 4px; }
+.rank-illustration-actions > button:last-child { min-height: 28px; font-size: 12px; color: rgb(var(--c-dim)); }
+.rank-illustration-actions > button:last-child:hover { color: rgb(var(--c-god)); }

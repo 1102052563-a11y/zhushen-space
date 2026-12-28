@@ -1,19 +1,26 @@
 import { closeStoryWorld } from './storyMemory/actions';
+import { entryCorrections, revisedCardFields, snapshotWorldCard } from './worldCardSnapshot';
+import { bindPreparedParty, preparedTeammates } from './partyRoster';
 import { captureBackground } from './backgroundTasks';
 import { bumpEvoEpoch } from './evoGuard';
 import { isHomeWorld } from './playerVitals';
+import { expireStatuses } from './statusCommands';
+import { statusClockMinutes } from './gameClock';
+import { clearDepartureStatus, departureTimer } from './statusText';
 import { freezeWorld, thawWorld, reconcileWorldScope as reconcileWorldScopeCore, sameWorld } from './worldScope';
 import { seedRumorsFromWorldCard } from './rumor';
 import { summarizeRepute } from './reputation';
 import { parseLegacyRelations, formatEdges, forceSettle } from './diplomacy';
 import { seedEconomy } from './economy';
-import { runStateTransaction, onStateRollback } from './stateTransaction';
+import { runStateTransaction, onStateCommit, onStateRollback } from './stateTransaction';
 import { usePlayer } from '../store/playerStore';
 import { useWorldRecord, formatWorldviewForInjection, formatInheritAnchors, normWorldName } from '../store/worldRecordStore';
 import { useFaction } from '../store/factionStore';
 import { useMisc } from '../store/miscStore';
 import { useMp } from '../store/multiplayerStore';
 import { mpClient } from './mpClient';
+import type { RoomLock } from './mpReceipts';
+import { sameRoomTurn } from './mpSession';
 import { buildWorldSnapshot } from './mpSnapshot';
 import { TurnManager } from './turnManager';
 import type { WorldOption } from '../components/WorldSelector';
@@ -33,6 +40,8 @@ export function buildWorldviewInjection(): { role: 'system'; content: string }[]
     const parts: string[] = [];
     const wvText = rec.worldviewText ?? (rec.worldview ? formatWorldviewForInjection(rec.worldview) : '');   // 手动编辑覆盖优先
     if (wvText.trim()) parts.push('<本世界·世界观骨架（就近·最高优先·据此演绎本世界的剧情走向/势力/人物；剧情走向是骨架非剧本，勿替玩家决定）>\n' + wvText);
+    const correction = entryCorrections(rec.cardSnapshot, rec.entryChanges);
+    if (wvText.trim() && correction && rec.worldviewText == null) parts.push(correction);
     const anchorText = rec.inheritAnchorsText ?? (rec.inheritAnchors ? formatInheritAnchors(rec.inheritAnchors) : '');
     if (anchorText.trim()) parts.push('<本世界·上次进度（继承·主角曾来过此世界！据此续写，勿当作首次进入、勿推翻这些既成事实）>\n' + anchorText);
     if (!parts.length) return [];
@@ -47,9 +56,24 @@ export function reconcileWorldScope(): void {
   } catch (e) { console.warn('[worldScope] 兜底失败（跳过）:', e); }
 }
 
+// 完成结算后没有活动副本，仍允许下一次选卡时生成刚离开那一趟的总结。
+function previousVisit() {
+  const records = useWorldRecord.getState();
+  const current = records.getActive();
+  if (current || !isHomeWorld(useMisc.getState().worldName)) return current;
+  return records.records.filter(r => r.status === 'left' && r.departureMessageId != null)
+    .sort((a, b) => (b.departureTimestamp ?? 0) - (a.departureTimestamp ?? 0))[0];
+}
+
 export function worldEntryText(world: WorldOption, opts?: EntryQuests): string {
   const lines: string[] = [`【进入世界：${world.name}】`];
+  lines.push('【入场范围】按本次世界卡确定身份、地点和主线。旧世界的临时职业、伪装和已结束的主线只作经历，不延续、不再发奖。仅续接本次明确继承的未完任务。保留正式职业和实际持有的装备、补给及奖励。旧世界的过期凭证与当地钥匙在此无通行或开锁效力，不据此删除背包实物。');
   if (world.worldType)   lines.push(`类型：${world.worldType}`);
+  if (!isHomeWorld(world.name)) {
+    const prepared = preparedTeammates(world.name)
+      .map(n => n.name + '（' + n.id + '）');
+    if (prepared.length) lines.push('已在乐园约定同行的临时队友：' + prepared.join('、') + '。沿用原档，与主角同批入场，不重复扣已支付的组队费。');
+  }
   if (world.tier)        lines.push(`阶位：${world.tier}`);
   if (world.dangerLevel) lines.push(`难度：${world.dangerLevel}`);
   if (world.desc)        lines.push(`\n世界简介：\n${world.desc}`);
@@ -69,7 +93,7 @@ export function worldEntryText(world: WorldOption, opts?: EntryQuests): string {
 
   // 在切换世界前读取上一份离世总结，避免沿用当前世界的记录。
   try {
-    const prev = useWorldRecord.getState().getActive();
+    const prev = previousVisit();
     const summary = prev?.summary;
     if (prev && summary && normWorldName(prev.name) !== normWorldName(world.name || '')) {
       const details = [
@@ -122,6 +146,39 @@ function leaveWorld(prevWorldForScope: string, turnNow: number) {
   useMisc.getState().freezeTasksOfWorld(prevWorldForScope, turnNow, recordId);
 }
 
+// 大档案平时合并写入。世界边界需在发表前发现写入失败，回滚时也要将补偿值刷回。
+function flushWorldBoundary() {
+  for (const key of ['drpg-misc', 'drpg-npc', 'drpg-faction', 'drpg-player-evo']) {
+    let attempted = false;
+    onStateRollback(() => { if (attempted) flushKey(key); });
+    stageStateWrite('world-entry:' + key, () => { attempted = true; flushKey(key); });
+  }
+}
+
+/** 清算卡的奖励先按原世界入账。离场与奖励共用同一次正文事务，不依赖额外的杂项请求。 */
+export function returnFromWorld(turn: number, messageId: number) {
+  const m = useMisc.getState();
+  const oldClock = statusClockMinutes(m.worldTime, m.paradiseTime);
+  const records = useWorldRecord.getState();
+  const visit = records.getActive();
+  leaveWorld(m.worldName, turn);
+  if (visit) {
+    records.updateRecord(visit.id, { departureMessageId: messageId });
+    records.leaveActive({ turn, worldTime: m.worldTime });
+  }
+  m.setTime({ worldName: '轮回乐园', worldTime: m.paradiseTime });
+  m.setWeather('');
+  m.setWeatherFx('', '');
+  m.setEconomy(null);
+  const p = usePlayer.getState().profile;
+  usePlayer.getState().setProfile({ identity: '', location: '轮回乐园·专属房间', worldSource: 0,
+    status: clearDepartureStatus(p.status || ''), statusEffects: (p.statusEffects ?? []).filter(e => !departureTimer(e.name)) });
+  const newClock = statusClockMinutes(m.paradiseTime);
+  expireStatuses(undefined, oldClock, oldClock != null && newClock != null ? newClock - oldClock : 0, true);
+  flushWorldBoundary();
+  onStateCommit(() => bumpEvoEpoch('世界结算回归'));
+}
+
 function applyWorldScope(world: WorldOption, inheritFrom: string | undefined, turnNow: number) {
   const economy = inheritFrom ? useWorldRecord.getState().getById(inheritFrom)?.departureEconomy : undefined;
   useMisc.getState().setEconomy(economy ?? seedEconomy({
@@ -163,18 +220,27 @@ export function activateWorldCard(world: WorldOption, messageId: number, opts?: 
       throw Error('选中的历史记录已改变，请重新选择世界。');
     }
     const id = inheritFrom ? WR.inheritWorld({ ...info, fromId: inheritFrom }) : WR.activateWorld(info);
-    WR.updateRecord(id, { entryMessageId: messageId });
+    const cardSnapshot = snapshotWorldCard(world);
+    const oldCard = source ? source.cardSnapshot : WR.getById(id)?.cardSnapshot;
+    const changes = revisedCardFields(oldCard, cardSnapshot);
+    WR.updateRecord(id, {
+      entryMessageId: messageId, cardSnapshot, entrySnapshot: true,
+      entryChanges: changes.length ? changes : undefined,
+      name: world.name, ...(info.tier ? { tier: info.tier } : {}),
+    });
     previous.setTime({ worldName: world.name, worldTime: '' }, true);
     if (world.tier) previous.setWorldTier(String(world.tier));
-    if (!isHomeWorld(world.name)) usePlayer.getState().setProfile({ identity: (world.identity || '').trim() });
+    // 卡片的切入点可能是一整段故事。首楼只使用已确定的世界名，具体落点和天气由入场正文给出。
+    previous.setWeather('');
+    previous.setWeatherFx('', '');
+    usePlayer.getState().setProfile({
+      identity: isHomeWorld(world.name) ? '' : (world.identity || '').trim(),
+      location: world.name.trim(),
+    });
+    bindPreparedParty(world.name);
     applyWorldScope(world, inheritFrom, turn);
     if (opts?.profTasks?.length) useMisc.getState().addProfQuests(opts.profTasks);
-    // 大档案平时合并写入。入场边界要能在发送之前发现写入失败，并把补偿值也写回。
-    for (const key of ['drpg-misc', 'drpg-npc', 'drpg-faction', 'drpg-player-evo']) {
-      let attempted = false;
-      onStateRollback(() => { if (attempted) flushKey(key); });
-      stageStateWrite('world-entry:' + key, () => { attempted = true; flushKey(key); });
-    }
+    flushWorldBoundary();
     return id;
   });
 }
@@ -196,7 +262,7 @@ export interface EntrySession {
 export async function enterWorld(ctx: EntrySession, world: WorldOption, opts: EntryQuests | undefined,
   afterEntry: () => void, summarize: (id: string, departure: Departure) => Promise<boolean>) {
   const { turns } = ctx;
-  if (turns.busy) return;
+  if (turns.busy) { ctx.error('正在处理本回合，请稍后再进入世界。'); return; }
   if (!world.name.trim()) { ctx.error('请先填写世界名称。'); return; }
   if (ctx.pending() || (turns.snapshot().unfinished && !turns.isSettling())) {
     ctx.error('请先处理未完成的回合，再进入新世界。');
@@ -204,14 +270,24 @@ export async function enterWorld(ctx: EntrySession, world: WorldOption, opts: En
   }
   await turns.run('world', async () => {
     const live = captureBackground();
+    const room = useMp.getState();
+    let lock: RoomLock | undefined;
     try {
       ctx.error('');
       if (!await ctx.ready() || !live() || !await ctx.beforeTurn(live)) return;
+      if (!sameRoomTurn(room) || room.status === 'connecting') { ctx.error('房间状态已变，请稍后重试。'); return; }
+      if (room.status === 'connected') {
+        if (room.role !== 'host') { ctx.error('请由房主带队进入世界。'); return; }
+        if (room.turn?.check) { ctx.error('本轮有联合检定，请先完成回合或取消未掷骰的检定。'); return; }
+        if (Object.keys(room.turn?.inputs ?? {}).length) { ctx.error('已有队友提交行动，请先完成当前回合。'); return; }
+        lock = await mpClient.lockTurn(room);
+        if (!lock || !live()) { ctx.error('当前回合未能锁定，请核对房间进度。'); return; }
+      }
       if (!sameWorld(useMisc.getState().worldName || '轮回乐园', world.name)) {
         await closeStoryWorld();
         if (!live()) return;
       }
-      const prevActive = useWorldRecord.getState().getActive();
+      const prevActive = previousVisit();
       const previousMessages = ctx.rows();
       const departure = { history: previousMessages, misc: useMisc.getState(), profile: usePlayer.getState().profile };
       const doSummary = prevActive && !prevActive.summary && normWorldName(prevActive.name) !== normWorldName(world.name)
@@ -222,6 +298,7 @@ export async function enterWorld(ctx: EntrySession, world: WorldOption, opts: En
         const evalStr = last.summary?.综合评价 ? `·上次评价 ${last.summary.综合评价}` : '';
         if (confirm(`【${world.name}】检测到历史记录（第 ${last.instanceId} 次${evalStr}）。\n\n确定 = 继承上次的任务、人物和势力，有总结时一并续写。\n取消 = 从新世界开始，旧记录保留在档案中。`)) inheritFrom = last.id;
       }
+      if (!sameRoomTurn(room)) { ctx.error('连接已变化，请重新选择世界。'); return; }
       const contextText = worldEntryText(world, opts);
       const id = ctx.nextId();
       activateWorldCard(world, id, opts, inheritFrom);
@@ -237,13 +314,12 @@ export async function enterWorld(ctx: EntrySession, world: WorldOption, opts: En
       // 联机·房主进世界 = 共享回合：把入场正文 + 世界态广播给全房（含 povMode——进世界是大家一起进的共享事件，不走分头三段式，跟结算一样）。否则来宾那边没正文、世界也不同步。
       const mpNow = useMp.getState();
       if (mpNow.status === 'connected' && mpNow.role === 'host' && worldNarrative) {
-        try {
-          mpClient.publishWorld({ narrative: worldNarrative, turnUser: contextText, turnId: mpNow.turn?.turnId || 0, world: buildWorldSnapshot() });
-          if (mpNow.seats.length > 0) mpClient.startTurn();
-        } catch (e) { console.warn('[MP] 进世界广播失败', e); }
+        if (!await lock?.publish({ narrative: worldNarrative, turnUser: contextText, world: buildWorldSnapshot() }))
+          ctx.error('入场正文已生成，但房间未确认发布。请核对房间状态。');
+        else if (lock) void mpClient.refreshAfterSettlement(lock.requestId, () => turns.waitForSettlement(null));
       }
     } catch (error) {
       ctx.error('进入世界失败。' + (error instanceof Error ? error.message : String(error)));
-    }
+    } finally { lock?.release(); }
   });
 }

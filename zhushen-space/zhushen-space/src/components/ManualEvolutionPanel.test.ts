@@ -17,13 +17,13 @@ it('正文阶段只显示一次楼层入口，保留全部变量、记录、记�
   const html = render();
   expect(html.match(/按楼层 ›/g)).toHaveLength(manualPhases.length);
   for (const phase of manualPhases) expect(html).toContain(phase.label);
-  for (const label of ['变量记录', '全部变量', '记忆整理', '生图（肖像 + 装备）', '选项 / 同人 / 事实 / 小剧场']) {
+  for (const label of ['变量记录', '全部变量', '记忆整理', '生图（肖像 + 装备）', '同人 / 事实 / 小剧场']) {
     expect(html).toContain(label);
   }
 });
 
 function disabledLabels(html: string) {
-  const labels = ['全部变量', ...manualPhases.map(p => p.label), '记忆整理', '生图（肖像 + 装备）', '选项 / 同人 / 事实 / 小剧场'];
+  const labels = ['全部变量', ...manualPhases.map(p => p.label), '记忆整理', '生图（肖像 + 装备）', '同人 / 事实 / 小剧场'];
   const buttons = html.match(/<button\b[^>]* disabled=""[^>]*>[\s\S]*?<\/button>/g) ?? [];
   return buttons.map(button => labels.find(label => button.includes(label)));
 }
@@ -35,7 +35,7 @@ it('同时显示独立批量进度，禁用冲突的全部变量重算和正在�
   });
   expect(html).toContain('批量 2/7');
   expect(html).toContain('批量 3/6');
-  expect(disabledLabels(html)).toEqual(['全部变量', '物品 / 背包', 'NPC', '生图（肖像 + 装备）', '选项 / 同人 / 事实 / 小剧场']);
+  expect(disabledLabels(html)).toEqual(['全部变量', '物品 / 背包', 'NPC', '生图（肖像 + 装备）', '同人 / 事实 / 小剧场']);
   expect(html.match(/正在重 ROLL/g)).toHaveLength(2);
   expect(html.match(/更新失败/g)).toHaveLength(1);
 });

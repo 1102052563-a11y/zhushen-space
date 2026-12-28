@@ -100,8 +100,8 @@ it('原卡编号冲突、伪造只读属性、越权路径和持有者不符均�
 
 it('常规 MVU 建档逐行隔离错误，整轮重 Roll 仍需整份通过', () => {
   const bad = { ...oldCard, value: { ...person,
-    技能: { 拦截: { 效果: '挡路', 等级: -1 }, 追踪: '循足迹寻找目标' },
-    装备: { ...person.装备, 副武器: ['短弓', { 名称: '木盔', 类型: '防具' }, '袖箭'] },
+    技能: { 拦截: { 效果: '挡路', 等级: -1 }, 追踪: '循足迹寻找目标', 闪避: { 等级: '未知', 效果: '退开' } },
+    装备: { ...person.装备, 副武器: ['短弓', { 名称: '木盔', 类型: '防具' }, '袖箭', { 名称: '铁针', 数量: '未知' }] },
     新增物品: [{ 名称: '空瓶', 类型: '工具', 效果: '盛水' }],
   } };
   const code = story + block([bad]);
@@ -112,13 +112,15 @@ it('常规 MVU 建档逐行隔离错误，整轮重 Roll 仍需整份通过', ()
   expect(result.plan.pending).toBeUndefined();
   expect(npc()).toBeUndefined();
   const notes = JSON.stringify(result.issues);
-  expect(notes).toMatch(/林川.*跳过技能第1项/);
-  expect(notes).toContain('跳过装备第4项');
-  expect(notes).toContain('跳过新增物品第1项');
+  expect(notes).toMatch(/林川.*跳过技能第3项/);
+  expect(notes).toContain('跳过装备第6项');
+  expect(notes).toContain('跳过物品第1项');
+  expect(result.repairs?.join('')).toContain('技能等级 -1 → 1');
+  expect(result.repairs?.join('')).toContain('木盔无可用槽位，已放入背包');
   runStateTransaction('部分有效的初次档案', result.apply!);
-  expect(useCharacters.getState().characters.C1.skills.map(s => s.name)).toEqual(['追踪']);
-  expect(npc().items.map(it => it.name)).toEqual(['短枪', '铜盔', '短弓', '袖箭', '夜巡灯']);
-  expect(npc().items.map(it => it.equipSlot)).toEqual(['weapon:main', 'armor:head', 'weapon:off1', 'weapon:off2', undefined]);
+  expect(useCharacters.getState().characters.C1.skills).toMatchObject([{ name: '拦截', level: 'Lv.1' }, { name: '追踪' }]);
+  expect(npc().items.map(it => it.name)).toEqual(['短枪', '铜盔', '短弓', '木盔', '袖箭', '夜巡灯']);
+  expect(npc().items.map(it => it.equipSlot)).toEqual(['weapon:main', 'armor:head', 'weapon:off1', undefined, 'weapon:off2', undefined]);
 });
 
 it('新人物与宠物的同名类别、数量与技能等级按字段纠正，其他独立项保留', () => {
@@ -171,9 +173,9 @@ it('首次建档缺维不阻断其余资料，不能把旧物品消耗与失败�
   };
   const result = prepareMvuSettlement(story + block([{ op: 'insert', path: '/NPC/林川', value: raw }]), {});
   expect(result.plan.pending).toBeUndefined();
-  expect(result.issues?.[0].reason).toContain('基础属性缺少');
+  expect(result.issues ?? []).toEqual([]);
   runStateTransaction('缺维资料', result.apply!);
-  expect(npc()).toMatchObject({ gender: '男', favor: 7, attrs: { int: expect.any(Number) },
+  expect(npc()).toMatchObject({ gender: '男', favor: 7, attrs: { str: 6, agi: 5, con: 5, int: 5, cha: 5 },
     items: [{ category: '武器', subType: '战矛', gradeDesc: '白色', score: '22' }] });
   expect(useCharacters.getState().characters.C1.skills[0].level).toBe('Lv.2');
   const mixed = prepareMvuSettlement(story + block([

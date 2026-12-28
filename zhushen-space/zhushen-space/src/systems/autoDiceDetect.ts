@@ -39,10 +39,7 @@ export function detectAutoAction(text: string): { attrKey: AttrKey } | null {
   return detectAutoActions(text)[0] ?? null;
 }
 
-/* ── 剧情选项·检定标记（借鉴V3.2检定建议表）：选项末尾的 🎲[属性·难度] ──
-   由 PLOT_CHOICES_RULE 让选项 AI 给「成败有悬念」的选项声明判定属性与难度；
-   runAutoDice 认到标记＝声明优先（跳过关键词猜测与 AI 分类·零API）。
-   可多选叠加＝一条输入可含多个标记（调用方自行截断条数）。 */
+/** 支持输入中的检定标记，如 🎲[敏捷·困难]，兼容旧行动记录。 */
 const TAG_ATTR: Record<string, AttrKey> = { 力量: 'str', 敏捷: 'agi', 体质: 'con', 智力: 'int', 魅力: 'cha', 幸运: 'luck' };
 const TAG_DIFF: Record<string, Difficulty> = {
   简单: '简单', 容易: '简单', 轻松: '简单',

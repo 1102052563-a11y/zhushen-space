@@ -1,204 +1,12 @@
 import { useRef, useState } from 'react';
-import { useNpcEvo, extractNpcPresetFromJson, type NpcPresetEntry } from '../store/npcEvoStore';
+import { useNpcEvo, extractNpcPresetFromJson } from '../store/npcEvoStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { useSettings } from '../store/settingsStore';
+import { variableTiming } from '../systems/completionStatus';
 import ApiRoutePicker from './ApiRoutePicker';
-
-/* ── 开关 ── */
-function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
-  return (
-    <button
-      onClick={onChange}
-      className={`shrink-0 w-9 h-5 rounded-full border transition-colors ${
-        checked ? 'bg-god/30 border-god/50' : 'bg-void border-edge'
-      }`}
-    >
-      <div
-        className="w-3 h-3 rounded-full bg-white mx-1 transition-all"
-        style={{ transform: checked ? 'translateX(16px)' : 'none' }}
-      />
-    </button>
-  );
-}
-
-/* ── 条目行 ── */
-function EntryRow({ entry, onToggle }: { entry: NpcPresetEntry; onToggle: () => void }) {
-  const [open, setOpen] = useState(false);
-  const updateEntry = useNpcEvo((s) => s.updatePresetEntry);
-  const [editName, setEditName] = useState(entry.name);
-  const [editContent, setEditContent] = useState(entry.content);
-
-  function saveEdit() {
-    updateEntry(entry.identifier, { name: editName, content: editContent });
-    setOpen(false);
-  }
-
-  return (
-    <div className={`px-3 py-2 ${!entry.enabled ? 'opacity-40' : ''}`}>
-      <div className="flex items-center gap-2">
-        <Toggle checked={entry.enabled} onChange={onToggle} />
-        <span className="flex-1 text-sm text-slate-300 truncate font-mono">{entry.name}</span>
-        {entry.source && (
-          <span className="text-[11px] font-mono text-dim/40 shrink-0 hidden sm:inline">
-            {entry.source.replace('prompts.', '')}
-          </span>
-        )}
-        <span className="text-[11px] font-mono text-dim/40 shrink-0 w-12 text-right">
-          {Math.round(entry.content.length / 3.5)}t
-        </span>
-        <button
-          onClick={() => { setOpen(!open); setEditName(entry.name); setEditContent(entry.content); }}
-          className="text-[12px] font-mono text-dim/50 hover:text-god transition-colors shrink-0"
-        >
-          {open ? '收起' : '编辑'}
-        </button>
-      </div>
-
-      {open && (
-        <div className="mt-2 space-y-2">
-          <input
-            value={editName}
-            onChange={(e) => setEditName(e.target.value)}
-            className="w-full bg-void border border-edge rounded px-2 py-1 text-sm font-mono text-slate-200 outline-none focus:border-god"
-            placeholder="条目名称"
-          />
-          <textarea
-            value={editContent}
-            onChange={(e) => setEditContent(e.target.value)}
-            rows={6}
-            className="w-full bg-void border border-edge rounded px-2 py-1 text-sm font-mono text-slate-200 outline-none focus:border-god resize-y"
-          />
-          <div className="flex justify-end gap-2">
-            <button
-              onClick={() => setOpen(false)}
-              className="px-4 py-1.5 text-sm border border-edge text-dim rounded-lg hover:border-blood/40 hover:text-blood transition-colors font-mono"
-            >
-              取消
-            </button>
-            <button
-              onClick={saveEdit}
-              className="px-5 py-1.5 text-sm border border-god/50 text-god rounded-lg hover:bg-god/10 transition-colors font-mono"
-            >
-              保存
-            </button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ── 条目列表（带搜索 / 只看已启用 / 分页） ── */
-const PAGE_SIZE = 10;
-
-function EntryList() {
-  const entries     = useNpcEvo((s) => s.settings.entries ?? []);
-  const toggleEntry = useNpcEvo((s) => s.togglePresetEntry);
-
-  const [page,        setPage]        = useState(0);
-  const [searchQ,     setSearchQ]     = useState('');
-  const [enabledOnly, setEnabledOnly] = useState(false);
-
-  const filtered = entries.filter((e) => {
-    if (enabledOnly && !e.enabled) return false;
-    if (!searchQ) return true;
-    const q = searchQ.toLowerCase();
-    return e.name.toLowerCase().includes(q) || e.content.toLowerCase().includes(q);
-  });
-
-  const enabledCount = entries.filter((e) => e.enabled).length;
-  const totalPages   = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage     = Math.min(page, totalPages - 1);
-  const paged        = filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
-
-  function handleSearch(v: string) { setSearchQ(v); setPage(0); }
-  function handleEnabledOnly()     { setEnabledOnly((p) => !p); setPage(0); }
-
-  return (
-    <div className="border border-edge rounded-xl overflow-hidden">
-      <div className="flex items-center gap-2 px-3 py-2 bg-panel2 border-b border-edge">
-        <input
-          value={searchQ}
-          onChange={(e) => handleSearch(e.target.value)}
-          placeholder="搜索条目名称或内容…"
-          className="flex-1 bg-void border border-edge rounded px-2 py-1 text-sm font-mono text-slate-200 outline-none focus:border-god placeholder:text-dim/30"
-        />
-        <button
-          onClick={handleEnabledOnly}
-          className={`shrink-0 px-2 py-1 rounded border text-[12px] font-mono transition-colors ${
-            enabledOnly
-              ? 'border-god/50 text-god bg-god/10'
-              : 'border-edge text-dim hover:border-god/40 hover:text-god'
-          }`}
-        >
-          {enabledOnly ? '✓ 仅启用' : '全部'}
-        </button>
-      </div>
-
-      <div className="flex items-center gap-4 px-3 py-2 bg-panel2 border-b border-edge text-[12px] font-mono text-dim">
-        <span className="flex-1">条目名称</span>
-        <span>来源</span>
-        <span className="w-12 text-right">词符</span>
-        <span className="w-10" />
-      </div>
-
-      <div className="divide-y divide-edge/30 bg-panel">
-        {paged.length === 0 ? (
-          <div className="py-8 text-center text-dim/30 text-sm font-mono">无匹配条目</div>
-        ) : (
-          paged.map((entry) => (
-            <EntryRow
-              key={entry.identifier}
-              entry={entry}
-              onToggle={() => toggleEntry(entry.identifier)}
-            />
-          ))
-        )}
-      </div>
-
-      <div className="flex items-center justify-between px-3 py-2 bg-panel2 border-t border-edge text-[12px] font-mono text-dim">
-        <span className="text-dim/60">
-          {searchQ || enabledOnly
-            ? `${filtered.length} / ${entries.length} 条`
-            : `共 ${entries.length} 条`}
-          {' · '}已启用 {enabledCount} 条
-          {enabledCount > 0 && (
-            <span className={`ml-2 ${
-              entries.filter((e) => e.enabled).reduce((s, e) => s + e.content.length, 0) > 8000
-                ? 'text-blood/70'
-                : 'text-god/50'
-            }`}>
-              · 约 {Math.round(
-                entries.filter((e) => e.enabled).reduce((s, e) => s + e.content.length, 0) / 3.5
-              )} tokens
-              {entries.filter((e) => e.enabled).reduce((s, e) => s + e.content.length, 0) > 8000 && ' ⚠ 过长'}
-            </span>
-          )}
-        </span>
-        {totalPages > 1 && (
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
-              disabled={safePage === 0}
-              className="px-2 py-0.5 border border-edge rounded hover:border-god/40 hover:text-god disabled:opacity-30 transition-colors"
-            >
-              ←
-            </button>
-            <span className="text-dim/70">{safePage + 1} / {totalPages}</span>
-            <button
-              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-              disabled={safePage >= totalPages - 1}
-              className="px-2 py-0.5 border border-edge rounded hover:border-god/40 hover:text-god disabled:opacity-30 transition-colors"
-            >
-              →
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
+import Toggle from './Toggle';
+import PresetEntryList from './PresetEntryList';
 
 /* ── NPC 图鉴面板 ── */
 function NpcRoster() {
@@ -353,6 +161,8 @@ function NpcRow({ npc, onRemove, onRestore, danger }: { npc: import('../store/np
 
 /* ── 预设设置面板 ── */
 function PresetSettings() {
+  const toggleEntry = useNpcEvo((s) => s.togglePresetEntry);
+  const updateEntry = useNpcEvo((s) => s.updatePresetEntry);
   const settings       = useNpcEvo((s) => s.settings);
   const setSettings    = useNpcEvo((s) => s.setSettings);
   const setEntries     = useNpcEvo((s) => s.setPresetEntries);
@@ -536,7 +346,9 @@ function PresetSettings() {
       </div>
 
       {/* 条目列表 */}
-      {(settings.entries ?? []).length > 0 && <EntryList />}
+      {(settings.entries ?? []).length > 0 && (
+        <PresetEntryList entries={settings.entries} toggleEntry={toggleEntry} updateEntry={updateEntry} />
+      )}
 
       {/* NPC 档案 */}
       <NpcRoster />
@@ -603,7 +415,7 @@ function Scheduling() {
     <div className="space-y-5">
       {strategy === 'A' && (
         <div className="text-sm font-mono px-3 py-2 rounded border border-amber-600/40 text-amber-400/90 bg-amber-900/10">
-          ⚠ 当前为「策略A：单次合并调用」，调度设置仅在「策略B」下生效。可在顶部切换策略。
+          当前为「策略A：单次合并调用」。首包等待和重试次数仍生效，分人调度需切换到策略 B。
         </div>
       )}
 
@@ -727,14 +539,14 @@ function Scheduling() {
 
       {/* 并发与超时 */}
       <div className="p-4 bg-panel border border-edge rounded-xl space-y-3">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">并发与超时（策略B）</div>
+        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">并发与超时</div>
         <p className="text-[13px] text-dim">
-          并发越大越快，也越容易限流/524（表现为 CORS 报错）；超时秒数控制单条请求最长等待。
+          每次演化请求发出后开始计时，排队时间另计。切换备用接口或重试时重新计时。
         </p>
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm text-slate-200">最大并发</div>
-            <div className="text-[13px] text-dim mt-0.5">同时发起的请求数，范围 1–30。降低并发只能减缓请求速度。</div>
+            <div className="text-[13px] text-dim mt-0.5">策略 B 同时发起的请求数，范围 1–30。并发越高，越容易触发限流。</div>
           </div>
           <input
             type="number" min={1} max={30}
@@ -745,8 +557,10 @@ function Scheduling() {
         </div>
         <div className="flex items-center justify-between gap-4">
           <div>
-            <div className="text-sm text-slate-200">请求超时（秒）</div>
-            <div className="text-[13px] text-dim mt-0.5">单条请求最长等待，超时后按重试次数处理。范围 ≥60。</div>
+            <div className="text-sm text-slate-200">演化首包等待（秒）</div>
+            <div className="text-[13px] text-dim mt-0.5">
+              范围 60–600 秒。收到首段内容或推理后，连续 {Math.min(scheduling.requestTimeout || 90, variableTiming.timeoutMs / 1000)} 秒无新增内容或推理即超时。心跳和空包不延长等待。
+            </div>
           </div>
           <input
             type="number" min={60} max={600}
@@ -758,7 +572,7 @@ function Scheduling() {
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-sm text-slate-200">重试次数</div>
-            <div className="text-[13px] text-dim mt-0.5">单条请求失败后的额外重试次数；范围 0–5。</div>
+            <div className="text-[13px] text-dim mt-0.5">演化因超时等临时错误失败后，最多额外重试 0–5 次。初始装备不额外重试。</div>
           </div>
           <input
             type="number" min={0} max={5}

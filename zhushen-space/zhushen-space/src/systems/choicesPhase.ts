@@ -7,7 +7,7 @@ import { apiChatFallback } from './apiChat';
 import { captureBackground } from './backgroundTasks';
 import type { ChatMessage } from './chatMessage';
 import { choicesLabels, parseChoicesOutput } from './choicesOutput';
-import { choicesMessages, rerollDirection } from './choicesPrompt';
+import { choicesMessages } from './choicesPrompt';
 import { evolutionReply } from './evolutionRequest';
 import { lastRow } from './recentNarrative';
 
@@ -69,7 +69,7 @@ export function createChoicesPhase(ctx: Context, ui: Status) {
     try {
       const chain = resolveApiChain('plot', ss.textUseSharedApi ? ss.api : ss.textApi);
       if (!chain.some(a => a?.baseUrl && a.apiKey)) {
-        report('请先配置剧情选项或正文接口，再重算。', true);
+        report('请先配置同人、事实、小剧场共用的接口或正文接口，再重算。', true);
         return;
       }
       const messages = await choicesMessages(ss, ctx.rows(), text, id, direction, current);
@@ -85,7 +85,7 @@ export function createChoicesPhase(ctx: Context, ui: Status) {
         report('正文已修改，本次结果已忽略。可对新正文重算。', false);
         return;
       }
-      const reply = evolutionReply(content, '剧情选项、同人、事实或小剧场', false);
+      const reply = evolutionReply(content, '同人、事实或小剧场', false);
       const { patch, entries, anchors, missing } = parseChoicesOutput(reply, ss);
       const changed = Object.keys(patch).length > 0;
       if (changed) {
@@ -123,7 +123,7 @@ export function createChoicesPhase(ctx: Context, ui: Status) {
       responseCheck.fail(error);
       if (current()) {
         if (token === latest) publish = undefined;
-        console.warn('[选项/同人/事实/小剧场] 生成失败', error);
+        console.warn('[同人/事实/小剧场] 生成失败', error);
         report('生成失败，已保留原结果。可从重算菜单重试。', true);
       }
     } finally {
@@ -137,8 +137,7 @@ export function createChoicesPhase(ctx: Context, ui: Status) {
   function rerunChoices(direction: string) {
     const row = latestChoicesRow(ctx.rows());
     if (!row || running.size) return;
-    const prev = useSettings.getState().plotChoices ? row.choices ?? [] : [];
-    return runChoicesPhase(row.content, row.id, row.content, rerollDirection(direction, prev));
+    return runChoicesPhase(row.content, row.id, row.content, direction);
   }
 
   return { runChoicesPhase, rerunChoices, resetChoicesPhase, sync: () => publish?.() };

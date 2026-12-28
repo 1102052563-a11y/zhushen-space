@@ -5,9 +5,12 @@ import { useItems, gradeBadgeClass, gradeNameClass, isResourcePseudoItem, type I
 import { useSettings } from '../store/settingsStore';
 import { CAT_CFG } from './ItemVisuals';
 import { ItemDetailModal } from './ItemDetailModal';
+import { useItemDetail } from './useItemDetail';
 import { usePlayer } from '../store/playerStore';
 import { EquipmentFigure } from './EquipmentFigure';
 import { ItemIcon } from './itemEffects/ItemIcon';
+import { AtlasButton } from './resonance/AtlasButton';
+import { ForgeMark } from './resonance/ForgeMark';
 import { SLOT_DEFS, type SlotDef } from '../systems/equipSlots';
 import { playerUnmetRequirements } from '../systems/playerAttrs';
 
@@ -31,7 +34,7 @@ function SlotPicker({
       className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div role="dialog" aria-modal="true" aria-label="选择装备" data-sheet="Equipment" className="w-full max-w-lg bg-void border border-edge rounded-2xl max-h-[65dvh] overflow-hidden flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.8)]">
+      <div role="dialog" aria-modal="true" aria-label="选择装备" data-escape-layer="" data-sheet="Equipment" className="w-full max-w-lg bg-void border border-edge rounded-2xl max-h-[65dvh] overflow-hidden flex flex-col shadow-[0_0_40px_rgba(0,0,0,0.8)]">
         {/* 标题栏 */}
         <div data-sheet-head="" className="shrink-0 flex items-center gap-3 px-4 py-3 border-b border-edge bg-panel">
           <ForgeIcon slot={slotDef.key} size={30} />
@@ -65,7 +68,10 @@ function SlotPicker({
                 >
                   <ItemIcon item={it}/>
                   <div className="flex-1 min-w-0">
-                    <div className={`text-sm font-semibold truncate ${gradeNameClass(it.gradeDesc)}`}>{it.name}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`text-sm font-semibold truncate ${gradeNameClass(it.gradeDesc)}`}>{it.name}</span>
+                      <ForgeMark item={it} compact/>
+                    </div>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <span className={`text-[11px] font-mono px-1 py-0.5 rounded border ${cfg.cls}`}>{it.category}</span>
                       {it.gradeDesc && (
@@ -110,7 +116,7 @@ export default function EquipmentPanel(_props: {
   }, [items]);
 
   const [pickingSlotDef, setPickingSlotDef] = useState<SlotDef | null>(null);
-  const [detailItem,     setDetailItem]     = useState<InventoryItem | null>(null);
+  const [detailItem, setDetailItem] = useItemDetail();
 
   const candidates = pickingSlotDef
     ? items.filter((it) => !it.equipped && (pickingSlotDef.allowedCats as string[]).includes(it.category) && !isResourcePseudoItem(it))
@@ -121,6 +127,7 @@ export default function EquipmentPanel(_props: {
     <div className="forge-desk forge-gear flex-1 overflow-y-auto">
       <div className="forge-gear-overview">
         <div><span>已穿戴</span><strong>{worn}</strong><span>/ {SLOT_DEFS.length}</span></div>
+        <AtlasButton/>
         <label title="关闭后拾取的装备只放入背包">
           允许自动装备物品
           <input type="checkbox" role="switch" checked={allowAutoEquip} onChange={e => setAllowAutoEquip(e.target.checked)} />
@@ -146,7 +153,7 @@ export default function EquipmentPanel(_props: {
       {/* 物品详情 */}
       {detailItem && (
         <ItemDetailModal
-          item={items.find(it=>it.id===detailItem.id) ?? detailItem}
+          item={detailItem}
           onClose={() => setDetailItem(null)}
         />
       )}

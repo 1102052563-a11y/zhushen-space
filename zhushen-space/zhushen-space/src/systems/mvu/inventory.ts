@@ -1,16 +1,18 @@
 import { loadoutDetailRules } from './loadoutDetails';
 import * as z from 'zod/mini';
 import { boundedNumber, mvuNumericInput } from './limits';
+import { usePlayer } from '../../store/playerStore';
 import { itemEffectWithBonus } from '../loadoutItemDetails';
 import { useGemSets } from '../../store/gemSetStore';
-import { ITEM_GRADES, isResourcePseudoItem, isStackableCat, socketsOf, useItems, type InventoryItem } from '../../store/itemStore';
+import { ITEM_GRADES, isResourcePseudoItem, isStackableCat, scoreToGradeNum, socketsOf, useItems, type InventoryItem } from '../../store/itemStore';
 import { isLockedKey, lkItemField, useLocks } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
 import { isEquippableCategory, normalizeEquipSlot } from '../equipSlots';
 import { itemCreate, itemConsume } from '../ledger/itemCore';
 import { MvuValidationError } from './validation';
+import { isRelaxedMvu } from './relaxed';
 import { castFieldLabel, fieldIssues } from './castFields';
-import { isBrokenDurability, itemRemoval, type Removal } from './itemLifecycle';
+import { confirmConsumption, checkDose, isBrokenDurability, itemRemoval, type Removal } from './itemLifecycle';
 
 type Data = Record<string, unknown>;
 type Row = { id: string; name: string };
@@ -219,6 +221,32 @@ const ordinaryAdd = z.strictObject({
   ...itemFields, ...gemFields, 名称: line(64), 类型: z.enum(ordinaryTypes), 属性加成: optional(512),
   数量: numericField('物品初始数量', 1, 9999), 效果: z.union([z.literal(''), line(4096)]),
 });
+
+// 只在宽松模式处理本轮新增的主角物品。没有评分时，重要物品这个分类本身不能证明它是普通物品。
+const plainFields = new Set(['名称', '类型', '细分类型', '效果', '数量', '标签', '备注', '外观', '简介', '产地', '获得途径', '条件加成', '数值']);
+function plainItem(item: z.infer<typeof ordinaryAdd>) {
+  const labels = [item.名称, item.细分类型 ?? '', ...(item.标签 ?? [])].join(' ');
+  const permit = item.类型 === '重要物品' && /凭证|通行证|回执|工作证|出入证|登记证|(?:检疫|通行)[铜木铁]?牌/.test(labels) &&
+    /通行|登记|核验|查验|验牌|证明|凭证|核发|领取|抵扣/.test(item.效果);
+  const supply = item.类型 === '消耗品' && /^(?:普通|日常|常规|医用)?(?:纱布|绷带|药棉|止血棉|饮用水|干粮)$/.test(item.名称);
+  if (!permit && !supply) return false;
+  if (item.条件加成 || Object.keys(item.数值 ?? {}).length) return false;
+  if (Object.keys(item).some(key => !plainFields.has(key))) return false;
+  const details = [labels, item.效果, item.备注, item.简介].join(' ');
+  return !/未知|不明|不详|未鉴定|未说明|神秘|稀有|特殊|传说|史诗|超凡|附魔|封印|强化|加成|激活|免疫|[+＋]\d/.test(details);
+}
+
+function completeGrade(item: z.infer<typeof ordinaryAdd>, repairs?: string[]) {
+  if (item.品级 || !item.效果 || item.数值?.grade || item.数值?.rarityTier) return;
+  const score = item.评分;
+  if (score && !/^(?:评分[：: ]*)?\d+(?:\.\d+)?分?(?:[（(].*[）)])?$/.test(score)) return;
+  const grade = ITEM_GRADES[scoreToGradeNum(score) - 1];
+  if (!grade && !plainItem(item)) return;
+  item.品级 = grade || '白色';
+  repairs?.push('主角新增物品「' + castFieldLabel(item.名称) + '」未填品级，' +
+    (grade ? '按评分补为' + grade : '按普通物品补为白色'));
+}
+
 const ordinaryEdit = z.strictObject({
   ...itemFields, ...gemFields, 名称: optional(64), 类型: z.optional(z.enum(ordinaryTypes)), 数量: z.optional(count),
 });
@@ -303,33 +331,50 @@ export function buildInventory(input = ''): { data: Data; rules: string } {
     '    type: object',
     '    check:',
     '      - 按编号扣减实际服用的药剂、用掉的材料等。消耗 1 份对 /物品/编号/数量 用 delta -1，用尽 replace 为 0，不移除键。数量是非负整数，不超库存。只有可堆叠物品能增量。',
-    '      - 仅计划、报价、展示、试用未消耗时不扣。成交物品按交易规则记一次，不能又卖又耗。整件移除不得改写详情或绕过锁定字段。',
+    '      - 仅计划、报价、展示、试用未消耗时不扣。面板已结算只叙述后果，随后真实消耗另扣。定量回复药只报用量，程序按最终上限结算。成交按交易事件记一次，勿重复改余额和库存。整件移除不得改写详情或绕过锁定字段。',
     '      - 物品和装备共用详情字段 ' + itemLabels + '。按实际变化更新名称、品级、评分、分类和需求，分类变更不能跨背包与装备。',
     '      - 标签是字符串数组，条件加成是布尔值（true 表示发动才生效），其余详情用单行字符串。耐久写当前/上限，沿用原上限，当前值为 0 至上限的整数。攻防含数字，杀敌数写累计数字串。已锁定、已装备、锁定字段和所有下划线字段只读，锁定物品不可改。',
     '      - 数值为对象，可更新 grade（1 到 15 的整数）和 rarityTier（品阶字符串），可更新 statLines（属性词条字符串数组）。未出现的键用 insert，已有键用 replace，保留其他键。只改本轮发生变化的数值。',
     '      - 强化、觉醒、进阶、工艺、套装、镶嵌和底层配置由游戏系统维护。宝石可填宝石部位（武器、防具、饰品、通用）、宝石属性、宝石套装（已存在的套装键）。',
     '      - ' + loadoutDetailRules('item').replaceAll('\n', '\n      - '),
-    '      - 实际收到时 insert /物品/-。必填名称、类型、数量（1 至 9999 的整数）、效果。类型限' + ordinaryTypes.join('、') + '。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。装备另走 /装备/-，这里不写货币、点数或已有同名物品。',
+    '      - 实际收到时 insert /物品/-。必填名称、类型、数量（1 至 9999 的整数）、效果。类型限' + ordinaryTypes.join('、') + '。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。已知品级写品级，获得途径写实际来源。明确普通的通行凭证和日用耗材可填白色，特殊品级不明时不要猜。新增物品不照抄旧物的编号、已装备、已锁定、下划线字段或空数值对象。借用品注明出借人和归还条件，交还时按原编号扣减。装备另走 /装备/-，这里不写货币、点数或已有同名物品。',
   ].join('\n');
   return { data, rules };
 }
 
 export function planInventory(before: Data, after: Data, narrative = '', soldIds: ReadonlySet<string> = new Set(),
-  _input = ''): () => void {
+  input = '', repairs?: string[], onDose?: (item: InventoryItem, qty: number) => void): () => void {
   record(before, roots);
   record(after, roots);
   additions(before.新增物品, 0);
+  const relaxed = isRelaxedMvu();
   const items = useItems.getState().items;
   const names = new Set(items.map(it => itemKey(it.name)));
   const edits = changes(ordinaryRows(), itemView, before.背包, after.背包).map(({ source, patch }) => {
     check(!source.equipped, '已装备物品只读');
+    if (onDose && patch.数量 != null) {
+      const amount = mvuNumericInput(patch.数量);
+      check(amount !== undefined && Number.isSafeInteger(amount) && amount >= 0, '扣除数量越界或超出库存');
+    }
     const parsed = ordinaryEdit.safeParse(patch);
     if (!parsed.success) check(false, '背包「' + castFieldLabel(source.name) + '」' + fieldIssues(patch, parsed.error.issues, '物品'));
     if (parsed.data.名称) reserveName(parsed.data.名称, names);
     const quantity = parsed.data.数量;
     const removal = quantity != null && quantity < source.quantity
-      ? itemRemoval(source, quantity, narrative, soldIds.has(source.id))
+      ? itemRemoval(source, quantity, narrative, soldIds.has(source.id), false, parsed.data.耐久)
       : undefined;
+    if (removal === 'used' && quantity != null && (onDose || !relaxed && narrative.trim())) {
+      check(!source.archived, '已收纳物品不可直接消耗');
+      checkDose(source, items, narrative, input);
+      const qty = source.quantity - quantity;
+      if (confirmConsumption(source, items, narrative, input, qty, usePlayer.getState().profile.name)) onDose?.(source, qty);
+    }
+    // 归零时回收站保留原条目。只允许忽略附带的说明，不能在移除时改写属性或绕过成交校验。
+    if (quantity === 0 && removal === 'used' && parsed.data.备注 !== undefined &&
+        Object.keys(parsed.data).length === 2 && (relaxed || repairs && narrative.includes(source.name))) {
+      delete parsed.data.备注;
+      repairs?.push('「' + castFieldLabel(source.name) + '」数量归零，附带备注仅保留在原始代码中');
+    }
     return { source, patch: itemPatch(parsed.data, source, removal), removal };
   });
   const added: NewItem[] = additions(after.新增物品).map((row, index) => {
@@ -337,6 +382,7 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     if (!result.success) check(false, '物品第' + (index + 1) + '件，' + fieldIssues(row, result.error.issues, '物品'));
     const p = result.data;
     reserveName(p.名称, names);
+    if (relaxed) completeGrade(p, repairs);
     return { name: p.名称, category: p.类型, gradeDesc: p.品级 ?? '', effect: p.效果, quantity: p.数量,
       equipped: false, tags: [], ...itemPatch(p) };
   });

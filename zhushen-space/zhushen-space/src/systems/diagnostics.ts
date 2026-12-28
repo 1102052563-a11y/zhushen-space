@@ -254,7 +254,7 @@ function dependencyImpactRows(): string[] {
     const c: any = (useCharacters.getState().characters ?? {})['B1'];
     const n = (c?.skills ?? []).length + (c?.traits ?? []).length + (c?.titles ?? []).length;
     return { status: `技能${(c?.skills ?? []).length} 天赋${(c?.traits ?? []).length} 称号${(c?.titles ?? []).length}`, empty: n === 0 };
-  }, '战斗标签VM无技可用/骰子技能天赋修正归零/剧情选项「能力运用」无从点名/收集类成就无法计');
+  }, '战斗标签VM无技可用/骰子技能天赋修正归零/收集类成就无法计');
   item('NPC 名册', () => {
     const npcs = Object.values(useNpc.getState().npcs ?? {}).filter((r: any) => r?.name && r.name !== r.id);
     return { status: `${npcs.length} 人在档`, empty: npcs.length === 0 };
@@ -270,6 +270,6 @@ function dependencyImpactRows(): string[] {
   item('自动检定 dice', () => {
     const s: any = (useDice.getState() as any).settings ?? {};
     return { status: `enabled=${!!s.enabled} autoMode=${!!s.autoMode} judge=${s.judgeMode || '?'}`, empty: !s.enabled || !s.autoMode };
-  }, '发送不再自动掷骰；剧情选项 🎲徽章隐藏、检定标记被剥除（这是开关状态而非故障）');
+  }, '发送时不再自动掷骰（已在设置中关闭）');
   return out;
 }

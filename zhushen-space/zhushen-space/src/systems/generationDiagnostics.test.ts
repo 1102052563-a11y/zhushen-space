@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettings } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
-import { generationLog, generationScope, receivedGeneration, reportGenerationFailure, validateGeneration } from './generationDiagnostics';
+import { generationLog, generationProblem, generationScope, receivedGeneration, reportGenerationFailure, validateGeneration } from './generationDiagnostics';
 
 const api = { baseUrl: 'https://mock.test/v1', apiKey: 'test-long-credential', modelId: 'local', temperature: .5, maxTokens: 400, topP: 1 };
 const messages = [{ role: 'user', content: '不可入日志的玩家输入' }];
@@ -14,6 +14,29 @@ beforeEach(() => {
 afterEach(() => { generationLog.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('本次运行的生成记录', () => {
+  it.each([
+    [502, '{"choices":[{"message":"upstream reset"}]}', '上游服务'],
+    [503, '<!doctype html><title>Service unavailable</title>', '服务端'],
+    [504, 'Gateway timeout', '超时'], [403, 'Forbidden', '拒绝'],
+    [401, 'Unauthorized', '身份验证'], [402, 'account', '余额'],
+    [429, 'insufficient_quota', '额度不足'], [429, 'too many requests', '请求频率'],
+    [404, 'not found', '未找到'], [400, 'context_length_exceeded', '长度限制'],
+    [400, 'bad request', '生成记录'],
+  ] as const)('错误 %i 的提示与细节分开，保留诊断信息 %s', (status, reply, expected) => {
+    const error = new Error('HTTP ' + status + ' · ' + reply);
+    reportGenerationFailure({ error, status, reply, stage: '接口' });
+    const event = generationLog.snapshot()[0];
+    const text = generationProblem(event.problem);
+    expect(text).toContain('HTTP ' + status);
+    expect(text).toContain(expected);
+    expect(text).not.toContain(reply);
+    expect(event.reply).toBe(reply);
+  });
+  it('保留本地操作与非接口类错误，隐藏可能夹带的认证信息', () => {
+    const failure = '当前对话已变化，已停止自动恢复。';
+    expect(generationProblem(failure)).toBe(failure);
+    expect(generationProblem('本次失败 Bearer mock-credential')).not.toContain('mock-credential');
+  });
   it('并发相同文本按请求号归属，校验或写入错误替换原记录，异常上传不重复计数', () => {
     const a = generationScope(), b = generationScope();
     const result = (label: string) => ({ content: '相同', api, traceId: receivedGeneration({ label, reply: '相同' }) });
@@ -69,6 +92,18 @@ describe('本次运行的生成记录', () => {
     const reply = generationLog.snapshot()[0].reply;
     expect(reply).toMatch(/^开头[\s\S]+结尾$/);
     expect(reply).not.toMatch(/草稿|base64|aaaa/);
+  });
+  it('桌面端区分首包前断连与接收中断，提示只核对受影响的一楼', () => {
+    const error = '模型请求失败或响应中断';
+    reportGenerationFailure({ error, label: '物品演化', stage: '接口' });
+    const before = generationLog.snapshot()[0];
+    expect(before.hint).toMatch(/未收到 HTTP 状态码.*重算变量.*再次请求/);
+    expect(before.reply).toBe('');
+    reportGenerationFailure({ error, label: 'MVU · 独立更新', status: 200, reply: '一部分', stage: '接口' });
+    const partial = generationLog.snapshot()[0];
+    expect(partial.hint).toMatch(/收到响应后.*MVU 结算/);
+    expect(partial.reply).toBe('一部分');
+    expect(partial.hint).not.toContain('未收到');
   });
   it('高频成功记录不会挤掉最近的失败，清空后监听器可读到空列表', () => {
     for (let i=0;i<75;i++) reportGenerationFailure({error:'失败'+i});

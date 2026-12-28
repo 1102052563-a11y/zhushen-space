@@ -1,0 +1,353 @@
+/* 聊天室。登录窗口按内容定高，进入后将剩余高度全部留给聊天记录。 */
+.venue-chat {
+  --cr-wash: rgb(var(--c-god) / .075);
+  --cr-edge: rgb(var(--c-god) / .32);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.venue-chat.cr-entry { width: min(850px, 100%); max-height: 94dvh; }
+.venue-chat.cr-room { width: min(1000px, 100%); height: min(90dvh, 860px); }
+.venue-chat :where(button) { transition: background-color .16s, color .16s, border-color .16s; }
+.venue-chat :where(button):disabled { opacity: .48; cursor: not-allowed; }
+.venue-chat :where(input,select,textarea) { min-width: 0; }
+.venue-chat :where(svg:not(.venue-mark)) { flex: none; }
+.venue-chat :where([role=alert]) { color: var(--venue-accent); font-size: 13px; }
+.venue-chat :where(.cr-nav,.cr-login button,.cr-primary,.cr-back,.cr-channels button,.cr-tools button,.cr-meta button,.cr-roster h3) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+.venue-chat :is(.cr-nav,.cr-back,.cr-channels,.cr-tools,.cr-roster h3) svg { font-size: 17px; }
+.venue-chat .cr-nav {
+  color: #e5f6fa;
+  font-size: 13px;
+  padding: 0 12px;
+  height: 36px;
+  background: rgb(5 20 28 / .78);
+  border: 1px solid #9fdee650;
+  border-radius: 8px;
+}
+.venue-chat .cr-nav:is(:hover,[aria-pressed=true]) { color: rgb(var(--venue-dye)); border-color: currentColor; }
+.venue-chat .cr-exit:hover { color: #ff9b99; }
+.cr-back { flex: none; align-self: flex-start; color: var(--venue-accent); padding: 10px 20px; font-size: 13px; }
+.cr-back:hover { text-decoration: underline; }
+.cr-primary {
+  color: var(--venue-ink);
+  background: var(--venue-accent);
+  border-radius: 8px;
+  font-weight: 700;
+}
+.cr-primary:not(:disabled):hover { background: color-mix(in srgb, var(--venue-accent) 83%, var(--venue-text)); }
+.cr-gate {
+  display: grid;
+  grid-template-columns: 47% minmax(0, 1fr);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.cr-station {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  isolation: isolate;
+  gap: 28px;
+  min-width: 0;
+  padding: 32px 20px;
+  border-right: 1px solid var(--venue-line);
+  background: radial-gradient(ellipse at 50% 40%, rgb(var(--c-god) / .115), transparent 74%);
+}
+.cr-station::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image: linear-gradient(transparent 97%, var(--cr-wash) 0),linear-gradient(90deg, transparent 97%, var(--cr-wash) 0);
+  background-size: 26px 26px;
+  mask-image: radial-gradient(ellipse at 50% 40%,black 12%,transparent 80%);
+}
+.cr-map { width: 100%; max-height: 202px; color: var(--venue-accent); filter: drop-shadow(0 0 5px rgb(var(--c-god) / .3)); }
+.cr-station-caption { display: flex; align-items: center; gap: 9px; color: var(--venue-accent); letter-spacing: .14em; }
+.cr-presence { min-width: 0; max-width: 100%; color: var(--venue-muted); font-size: 12px; }
+.cr-counts, .cr-counts span, .cr-regions { display: flex; align-items: center; }
+.cr-counts { justify-content: center; gap: 8px 20px; flex-wrap: wrap; }
+.cr-counts span { gap: 6px; }
+.cr-presence b { color: var(--venue-text); white-space: nowrap; }
+.cr-counts b { font-size: 15px; }
+.cr-presence svg { font-size: 15px; color: var(--venue-accent); }
+.cr-regions {
+  max-width: 100%;
+  gap: 13px;
+  margin-top: 10px;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: thin;
+  justify-content: safe center;
+}
+.cr-login {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  padding: 44px clamp(26px, 4vw, 58px);
+  background: linear-gradient(145deg, var(--venue-pane),transparent);
+}
+.cr-login h3 { font-size: 23px; font-weight: 700; letter-spacing: .06em; }
+.cr-login h3 b { color: var(--venue-accent); }
+.cr-login p, .cr-login label { line-height: 1.85; color: var(--venue-muted); margin-bottom: 10px; }
+.cr-login button { width: 100%; min-height: 46px; border-radius: 8px; font-size: 15px; gap: 10px; }
+.cr-login button svg { font-size: 19px; }
+.cr-login .cr-local, .venue-chat .cr-login input {
+  color: var(--venue-text);
+  border: 1px solid var(--cr-edge);
+  background: var(--cr-wash);
+}
+.cr-login .cr-local:hover { color: var(--venue-accent); border-color: currentColor; }
+.cr-login .cr-logout { font-size: 13px; color: var(--venue-muted); min-height: 32px; }
+.cr-login .cr-logout:hover { color: var(--venue-text); }
+.venue-chat .cr-login input { border-radius: 8px; padding: 10px 12px; }
+.cr-login label { margin: 8px 0 -5px; }
+.cr-backup { display: flex; align-items: start; gap: 8px; font-size: 12px; color: var(--venue-muted); margin-top: 7px; line-height: 1.8; }
+.cr-backup svg { margin-top: 2px; color: var(--venue-accent); font-size: 16px; }
+
+/* 公共频道与成员栏 */
+.cr-live {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+}
+.cr-channels {
+  grid-column: 1;
+  display: flex;
+  gap: 20px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--venue-line);
+}
+.cr-channels button {
+  min-height: 49px;
+  color: var(--venue-muted);
+  padding: 0 6px;
+  position: relative;
+}
+.cr-channels button:hover, .cr-channels button[aria-pressed=true] { color: var(--venue-accent); }
+.cr-channels button[aria-pressed=true]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: currentColor;
+  box-shadow: 0 -3px 12px rgb(var(--c-god) / .32);
+}
+.cr-channels button[aria-expanded] { margin-left: auto; font-size: 12px; }
+.cr-channels .cr-roster-mobile { display: none; }
+.cr-roster {
+  grid-area: 1 / 2 / 3 / 3;
+  display: flex;
+  flex-direction: column;
+  width: clamp(205px, 24vw, 246px);
+  background: var(--venue-pane);
+  border-left: 1px solid var(--venue-line);
+  min-height: 0;
+}
+.cr-roster[data-visible=false] { display: none; }
+.cr-roster h3 {
+  min-height: 50px;
+  padding: 0 18px;
+  border-bottom: 1px solid var(--venue-line);
+  justify-content: start;
+  font-weight: 600;
+}
+.cr-roster h3 svg, .cr-roster h3 span { color: var(--venue-accent); }
+.cr-roster h3 span { margin-left: auto; }
+.cr-members { flex: 1; padding: 7px 16px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.cr-members > div { display: flex; align-items: center; min-height: 46px; gap: 10px; }
+.cr-members strong, .cr-meta strong, .cr-author span { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-ui-light="1"] :is(.cr-members,.cr-meta) strong { filter: brightness(.55) saturate(1.65); }
+.cr-members span { font-size: 12px; color: var(--venue-muted); margin-left: auto; }
+.cr-roster .cr-presence { border-top: 1px solid var(--venue-line); padding: 13px 17px; }
+.cr-roster .cr-counts { display: grid; justify-content: stretch; }
+.cr-roster .cr-counts b { margin-left: auto; font-size: 13px; }
+.cr-roster .cr-regions { flex-wrap: wrap; gap: 5px 10px; justify-content: start; max-height: 56px; overflow-y: auto; }
+
+/* 所有消息类型共享发送者信息，保留玩家选定的名牌颜色与气泡皮肤。 */
+.cr-conversation { display: flex; grid-area: 2 / 1; flex-direction: column; min-width: 0; min-height: 0; }
+.cr-notice, .cr-system { padding: 6px; text-align: center; color: var(--venue-muted); font-size: 12px; }
+.cr-notice { background: var(--cr-wash); }
+.cr-feed { flex: 1; padding: 17px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.cr-quiet {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--venue-muted);
+}
+.cr-quiet svg { color: var(--cr-edge); font-size: 40px; }
+.cr-message { display: flex; align-items: start; gap: 12px; }
+.cr-message + .cr-message { margin-top: 15px; }
+.cr-message > img { margin-top: 4px; }
+.cr-payload { min-width: 0; max-width: 82%; display: flex; flex-direction: column; align-items: start; }
+.cr-message[data-mine=true], .cr-message[data-mine=true] .cr-meta { flex-direction: row-reverse; }
+.cr-message[data-mine=true] .cr-payload { align-items: end; }
+.cr-meta { display: flex; align-items: center; max-width: 100%; gap: 7px; color: var(--venue-muted); font-size: 12px; padding-bottom: 3px; }
+.cr-meta strong { font-size: 13px; font-weight: 650; }
+.cr-meta > :not(strong) { flex: none; }
+.cr-meta button { width: 25px; height: 23px; font-size: 15px; }
+@media (hover: hover) {
+  .cr-message:not(:hover) .cr-meta button:not(:focus-visible,[aria-expanded=true]) { opacity: 0; }
+}
+.cr-meta button:is(:hover,[aria-expanded=true]) { color: var(--venue-accent); }
+.cr-text { max-width: 100%; line-height: 1.68; font-size: 15px; white-space: pre-wrap; }
+.cr-default { padding: 8px 13px; background: var(--venue-pane); border-radius: 2px 12px 12px; border: 1px solid var(--venue-line); }
+.cr-message[data-mine=true] .cr-default {
+  border-radius: 12px 2px 12px 12px;
+  background: rgb(var(--c-god) / .125);
+  border-color: var(--cr-edge);
+}
+.cr-payload figure { max-width: min(100%, 280px); }
+.cr-payload figure button { display: block; cursor: zoom-in; }
+.cr-payload figure img { object-fit: contain; max-height: 265px; border-radius: 9px; }
+.cr-payload figcaption { font-size: 13px; margin-top: 4px; }
+.cr-sticker { width: 116px; height: 116px; object-fit: contain; }
+.cr-card { width: 390px; max-width: 100%; }
+.cr-reactions, .cr-reactions > div { display: flex; flex-wrap: wrap; gap: 4px; }
+.cr-reactions { margin-top: 5px; max-width: 100%; font-size: 12px; }
+.cr-reactions > div { background: var(--venue-pane); border-radius: 8px; }
+.cr-reactions button { padding: 2px 8px; border-radius: 10px; border: 1px solid var(--venue-line); }
+.cr-reactions > div button { font-size: 16px; padding: 4px 6px; border: none; }
+.cr-reactions button:hover, .cr-reactions button[aria-pressed=true] { border-color: var(--cr-edge); background: var(--cr-wash); color: var(--venue-accent); }
+
+/* 输入工具与文本分行，保证图片频道和最小屏幕也能完整输入。 */
+.cr-compose {
+  flex: none;
+  position: relative;
+  padding: 5px 18px 15px;
+  border-top: 1px solid var(--venue-line);
+  background: var(--venue-pane);
+}
+.cr-compose > .bottom-full, .cr-compose > .cr-drawer {
+  position: absolute;
+  bottom: 100%;
+  max-height: min(45dvh, 320px);
+  max-width: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 -8px 30px #0002;
+}
+.cr-drawer { left: 0; width: 100%; padding: 12px; background: var(--venue-pane); border-top: 1px solid var(--cr-edge); z-index: 1; }
+.cr-tools { display: flex; align-items: center; gap: 4px; margin: 0 -5px 4px; min-height: 38px; }
+.cr-tools button { min-width: 34px; min-height: 34px; padding: 0 7px; border-radius: 7px; color: var(--venue-muted); font-size: 12px; }
+.cr-tools button:is(:hover,[aria-pressed=true]) { background: var(--cr-wash); color: var(--venue-accent); }
+.cr-author { margin-left: auto; display: flex; justify-content: end; min-width: 0; }
+.cr-author button { max-width: 100%; }
+.venue-chat .cr-tools .cr-author svg { font-size: 14px; }
+.cr-author input { width: 130px; padding-inline: 6px; border-radius: 6px; }
+.cr-input { display: flex; align-items: end; gap: 9px; position: relative; }
+.venue-chat .cr-input textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 65px 10px 13px;
+  min-height: 44px;
+  field-sizing: content;
+  max-height: min(20dvh, 125px);
+  resize: none;
+  line-height: 22px;
+  color: var(--venue-text);
+  border-radius: 8px;
+  border: 1px solid var(--venue-line);
+  background: var(--venue-bg);
+}
+.cr-input > span { position: absolute; right: 113px; bottom: 12px; font-size: 12px; pointer-events: none; color: var(--venue-muted); }
+.cr-input .cr-primary { flex: none; width: 88px; height: 44px; }
+.cr-input .cr-primary svg { font-size: 17px; }
+
+/* 身份、头像、显示偏好 */
+.cr-profile {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 20px 20px;
+  align-content: start;
+}
+.cr-profile > div:not(.cr-license) {
+  background: var(--venue-pane);
+  border: 1px solid var(--venue-line);
+  padding: 16px;
+  border-radius: 10px;
+}
+.cr-profile .cr-profile-id { display: flex; align-items: center; gap: 14px; }
+.cr-profile .cr-profile-id, .cr-profile .cr-field, .cr-profile [role=status], .cr-license { grid-column: 1 / -1; }
+.cr-profile [role=status] { position: sticky; bottom: 0; color: var(--venue-accent); }
+.cr-profile > div > div.font-semibold { font-size: 14px; }
+.cr-license { font-size: 12px; color: var(--venue-muted); }
+
+@media (max-width: 820px) {
+  .venue-chat .cr-nav { width: 36px; padding: 0; }
+  .venue-chat .cr-nav span, .cr-tools > button span { display: none; }
+  .cr-station { padding-inline: 12px; }
+  .cr-counts { column-gap: 10px; }
+  .cr-feed { padding: 15px; }
+}
+@media (max-width: 700px) {
+  html [data-sheet-veil] > .venue-chat.cr-room { height: 100dvh; max-height: 100%; overflow: hidden; }
+  .venue-chat .venue-head .venue-mark { display: none; }
+  .venue-chat.cr-entry .venue-head .venue-mark { display: block; }
+  .cr-gate { grid-template-columns: 100%; }
+  .cr-station { padding: 16px; gap: 14px; border: 0; border-bottom: 1px solid var(--venue-line); }
+  .cr-map { height: clamp(92px, 19dvh, 156px); }
+  .cr-login { padding: 24px clamp(20px, 7vw, 54px); }
+  .cr-login h3 { font-size: 20px; }
+  .cr-login p { margin-bottom: 4px; }
+  .cr-profile { grid-template-columns: minmax(0, 1fr); padding: 0 12px 16px; gap: 10px; }
+  .cr-live { grid-template-columns: minmax(0, 1fr); }
+  .cr-channels { padding: 0 10px; gap: 11px; }
+  .cr-channels button { min-height: 45px; font-size: 13px; gap: 5px; }
+  .cr-channels .cr-roster-mobile { display: inline-flex; }
+  .cr-channels .cr-roster-toggle, .cr-roster, .cr-live[data-mobile-roster=true] .cr-conversation { display: none; }
+  .cr-live[data-mobile-roster=true] .cr-roster { display: flex; grid-area: 2 / 1; width: 100%; border: 0; }
+  .cr-roster .cr-counts { display: flex; justify-content: space-between; }
+  .cr-roster h3 { min-height: 42px; }
+  .cr-feed { padding: 12px; }
+  .cr-message { gap: 9px; }
+  .cr-message + .cr-message { margin-top: 11px; }
+  .cr-payload { max-width: calc(100% - 48px); }
+  .cr-meta { gap: 5px; }
+  .cr-compose { padding: 3px 10px max(10px,env(safe-area-inset-bottom)); }
+  .cr-tools { gap: 1px; }
+  .cr-tools > button { padding: 0 6px; min-width: 34px; }
+  .cr-tools .cr-author button { padding-inline: 4px; }
+  .cr-input { gap: 6px; }
+  .cr-input > span { font-size: 11px; right: 90px; }
+  .venue-chat .cr-input textarea { padding-inline: 9px 53px; }
+  .cr-input .cr-primary { width: 72px; gap: 4px; }
+}
+@media (max-width: 370px) {
+  .cr-counts b { font-size: 13px; }
+  .cr-counts span { gap: 4px; }
+  .cr-channels { gap: 5px; }
+  .cr-channels button { padding: 0 4px; }
+}
+@media (max-height: 600px) {
+  .cr-station { padding-block: 12px; gap: 6px; }
+  .cr-login { padding-block: 16px; gap: 8px; }
+  .cr-map { max-height: 105px; }
+  .cr-channels button, .cr-roster h3 { min-height: 36px; }
+  .cr-tools { min-height: 34px; margin-bottom: 1px; }
+  .cr-compose { padding-block: 0 5px; }
+  .cr-roster .cr-presence { max-height: 32%; overflow-y: auto; padding-block: 5px; }
+}
+@media (max-height: 440px) {
+  .cr-station { display: none; }
+  .cr-gate { grid-template-columns: 100%; }
+  .cr-notice { padding: 2px; }
+}

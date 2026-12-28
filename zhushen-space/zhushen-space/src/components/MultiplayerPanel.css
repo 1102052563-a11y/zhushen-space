@@ -1,0 +1,110 @@
+.atlas-mp .mp-server {
+  display: inline-block; margin-left: 6px; padding: 2px 7px;
+  font: 600 11px/1.55 var(--app-font); letter-spacing: .06em;
+  color: var(--atlas-accent); background: rgb(var(--c-god) / .08);
+  border: 1px solid rgb(var(--c-god) / .35); border-radius: 4px; vertical-align: middle;
+}
+.atlas-mp .mp-guide, .atlas-mp .mp-note {
+  color: var(--atlas-muted); font-size: 12px; line-height: 1.65;
+}
+.atlas-mp .atlas-create-room input[type="checkbox"] { min-height: 0; }
+.atlas-mp .atlas-lobby { grid-template-rows: auto auto minmax(min-content, 1fr); }
+.atlas-mp .atlas-lobby .atlas-create-room { min-height: max-content; }
+.atlas-mp .atlas-lobby .mp-invitation { align-self: start; }
+@media (max-width: 739px) {
+  .atlas-mp .atlas-lobby { grid-template-rows: auto; }
+}
+.atlas-mp .mp-room { font-variant-numeric: tabular-nums; }
+.atlas-mp .mp-room > .mp-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain;
+}
+.atlas-mp .mp-bar, .atlas-mp .mp-actions, .atlas-mp .mp-head, .atlas-mp .mp-member,
+.atlas-mp .mp-notice, .atlas-mp .mp-confirmations {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.atlas-mp .mp-bar, .atlas-mp .mp-head, .atlas-mp .mp-notice {
+  justify-content: space-between; padding: 10px 18px; border-bottom: 1px solid var(--atlas-line);
+}
+.atlas-mp .mp-bar {
+  background: rgb(var(--c-panel) / .56); font-size: 13px;
+}
+.atlas-mp .mp-actions { gap: 6px; }
+.atlas-mp .mp-actions button, .atlas-mp .mp-light {
+  padding: 6px 10px; font-size: 12px; border-radius: 7px;
+  color: var(--atlas-muted); border: 1px solid var(--atlas-line); min-height: 32px;
+}
+.atlas-mp .mp-actions button:is([aria-pressed=true],:hover:enabled), .atlas-mp button.mp-light {
+  color: var(--atlas-accent); background: rgb(var(--c-god) / .08); border-color: rgb(var(--c-god) / .32);
+}
+.atlas-mp .mp-actions button.mp-leave { color: rgb(var(--c-blood)); }
+.atlas-mp .mp-room button:disabled { opacity: .52; cursor: not-allowed; }
+.atlas-mp .mp-tick { color: var(--atlas-accent); font-weight: 600; }
+.atlas-mp .mp-notice {
+  color: var(--atlas-accent); font-size: 12px; line-height: 1.65; background: rgb(var(--c-god) / .05);
+}
+.atlas-mp .mp-notice.mp-warning { background: rgb(214 155 43 / .08); }
+.atlas-mp .mp-warning { color: #f7c575; }
+html[data-ui-light="1"] .atlas-mp .mp-warning { color: #8c4d07; }
+.atlas-mp .mp-head {
+  font-size: 13px; border: 0; padding-bottom: 6px;
+  background: linear-gradient(105deg, rgb(var(--c-god) / .08), transparent 70%);
+}
+.atlas-mp .mp-head strong { font: 600 16px/1.6 var(--atlas-title); color: var(--atlas-text); }
+.atlas-mp .mp-confirmations { gap: 4px; color: var(--atlas-muted); font-size: 12px; }
+.atlas-mp .mp-confirmations > i {
+  width: 12px; height: 4px; border-radius: 1px; background-color: var(--atlas-line);
+}
+.atlas-mp .mp-confirmations > i[data-ready=true] { background-color: var(--atlas-accent); }
+.atlas-mp .mp-team { padding: 4px 18px 8px; border-bottom: 1px solid var(--atlas-line); }
+.atlas-mp .mp-member {
+  display: grid; grid-template-columns: 11px minmax(64px, 1fr) auto auto;
+  min-height: 38px; padding-block: 6px; font-size: 13px;
+}
+.atlas-mp .mp-member + .mp-member { border-top: 1px solid rgb(var(--c-edge) / .58); }
+.atlas-mp .mp-member > i { width: 7px; height: 7px; border-radius: 50%; background: #43b995; }
+.atlas-mp .mp-member > i[data-away=true] { background: currentColor; }
+.atlas-mp .mp-member .mp-state { min-width: 78px; text-align: right; font-size: 12px; }
+.atlas-mp .mp-member .mp-note { display: block; }
+.atlas-mp .mp-note.mp-self { display: inline; margin-left: 5px; color: var(--atlas-accent); }
+.atlas-mp .mp-member b { font-weight: 550; }
+.atlas-mp .mp-chat { min-height: 76px; }
+.atlas-mp .mp-room fieldset { margin: 0; padding: 0; border: 0; }
+.atlas-mp .mp-room fieldset:disabled { opacity: .72; }
+.atlas-mp .mp-room select { max-width: 100%; }
+.atlas-mp .mp-adventure { border-bottom: 1px solid var(--atlas-line); font-size: 13px; overflow-wrap: anywhere; }
+.atlas-mp .mp-decision, .atlas-mp .mp-check-history { padding: 6px 18px 12px; }
+.atlas-mp .mp-decision { display: grid; gap: 8px; grid-template-columns: minmax(0,1fr); }
+.atlas-mp .mp-check-history summary { cursor: pointer; }
+.atlas-mp .mp-check-fields {
+  display: grid; gap: 8px; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) 84px;
+}
+.atlas-mp .mp-check-fields label { min-width: 0; color: var(--atlas-muted); font-size: 12px; }
+.atlas-mp .mp-decision :is(input,select) {
+  display: block; width: 100%; min-width: 0; padding: 6px 9px; min-height: 36px;
+  border: 1px solid var(--atlas-line); border-radius: 7px; background-color: rgb(var(--c-panel));
+  color: var(--atlas-text); font-size: 13px;
+}
+.atlas-mp .mp-check-fields :is(input,select) { margin-top: 4px; }
+.atlas-mp .mp-check-result {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-block: 4px;
+  padding: 8px 12px; border-radius: 7px; background: rgb(var(--c-god) / .07);
+}
+.atlas-mp .mp-check-result b { font-size: 15px; }
+.atlas-mp .mp-clues { border-top: 1px solid var(--atlas-line); padding-top: 12px; }
+.atlas-mp .mp-clues input { flex: 1; }
+.atlas-mp .mp-save { padding: 7px 16px; border-bottom: 1px solid var(--atlas-line); }
+.atlas-mp .mp-bookmarks { font-size:13px; margin:12px 0 0; padding:10px 12px; border:1px solid var(--atlas-line); border-radius:10px; }
+.atlas-mp .mp-bookmarks .mp-actions { padding-block:6px; overflow-wrap:anywhere; }
+.atlas-mp .mp-bookmarks .mp-actions + .mp-actions { border-top:1px solid var(--atlas-line); }
+@media (max-width: 639px) {
+  .atlas-mp .mp-check-fields { grid-template-columns: repeat(2, minmax(0,1fr)) 70px; }
+  .atlas-mp .mp-check-fields label:first-child { grid-column: 1 / -1; }
+  .atlas-mp .mp-decision, .atlas-mp .mp-check-history { padding-inline: 12px; }
+  .atlas-mp .mp-room .px-5, .atlas-mp .mp-head, .atlas-mp .mp-bar, .atlas-mp .mp-notice, .atlas-mp .mp-team { padding-inline: 12px; }
+  .atlas-mp .mp-actions button, .atlas-mp .mp-light { min-height: 38px; padding-inline: 8px; }
+  .atlas-mp .mp-member { grid-template-columns: 8px minmax(0, 1fr) auto; gap: 3px 6px; }
+  .atlas-mp .mp-member .mp-state { grid-column: 3; }
+  .atlas-mp .mp-member > :nth-child(2) { grid-row: span 2; }
+  .atlas-mp .mp-member > i { grid-row: span 2; }
+  .atlas-mp .mp-room .mp-compose { padding-block: 8px; }
+}

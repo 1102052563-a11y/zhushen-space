@@ -32,6 +32,7 @@ export function buildPlayerSnapshot() {
     const head = [p.tier, p.profession].filter(Boolean).join('·');
     return {
       name: p.name || '',
+      level: p.level,
       tier: p.tier || '',
       profession: p.profession || '',
       race: p.race || '',
@@ -76,11 +77,24 @@ export function buildCardProfile(s: any): string {
   return lines.join('\n');
 }
 
+// 座位和卡片分两条消息到达。以仍在册的席位为准，防止离房后残留的卡片参与下一轮。
+export function partyRoster() {
+  const { room, seats, cards } = useMp.getState();
+  const now = Date.now();
+  return seats
+    .filter(s => s.playerId && s.playerId !== room?.hostId && (!s.offlineUntil || s.offlineUntil > now))
+    .map(seat => {
+      const snapshot = seat.hasCard === false ? null : cards.find(c => c.seatId === seat.seatId)?.snapshot;
+      const name = typeof snapshot?.name === 'string' ? snapshot.name.trim() : '';
+      return { seatId: seat.seatId, name: name || seat.name || '队友', snapshot };
+    });
+}
+
 export function buildPartyProfiles(): string {
   try {
     const mp = useMp.getState();
     if (mp.status !== 'connected' || mp.role !== 'host') return '';
-    const cards = (mp.cards || []).map((c) => c.snapshot).filter(Boolean) as any[];
+    const cards = partyRoster().map(c => c.snapshot).filter(Boolean);
     if (!cards.length) return '';
     const blocks = cards.map((s) => buildCardProfile(s));
     return `【联机·同行队友档案（以下角色由真人玩家操控，请严格按其设定准确刻画其言行/能力/外观/种族，勿张冠李戴、勿替他们擅自决策）】\n${blocks.join('\n\n')}`;
@@ -107,6 +121,8 @@ export function mpNarrativeRule(): string {
 // 房主回合提示：指引 AI 处理多人同回合
 export const MP_PARTY_HINT =
   '（请把以上视为同处一地的同伴各自的行动，统一推进本回合剧情，并分别回应每个人的行动与结果，不要替某人编造他未声明的行动。）';
+const MP_SPLIT_HINT =
+  '（在同一时间线分别推进主队与分头行动者的剧情，按各自所在地点和所知情报回应每个人的行动与结果。不要强制汇合，也不要替玩家编造未声明的行动。）';
 
 // 房主：把「房主本回合行动」+「队友已提交的行动」拼成一条多人回合输入。
 // 无队友行动时原样返回房主输入 → 单人时行为与原来完全一致（零副作用）。
@@ -117,19 +133,20 @@ export function buildPartyTurnText(
 ): string {
   // 行动署名一律用「真实角色名」(座位卡 snapshot.name，按 seatId 反查)，而非开房/进房时填的花名。
   // 否则花名(如默认「道友」)会被 AI 当成一个谁都不认识的新角色塞进正文 → 幻影队友 bug。
-  const cards = useMp.getState().cards || [];
-  const realBySeat = (seatId: string, fallback: string) =>
-    cards.find((c) => c.seatId === seatId)?.snapshot?.name || fallback;
-
+  const roster = partyRoster();
   const lines: string[] = [];
   const ht = (hostText || '').trim();
   if (ht) lines.push(`- ${hostName || '房主'}（房主）：${ht}`);
+  let split = false;
   for (const [seatId, v] of Object.entries(inputs || {})) {
     const t = (v?.text || '').trim();
-    if (t) lines.push(`- ${realBySeat(seatId, v?.name || '队友')}：${t}`);
+    const guest = roster.find(s => s.seatId === seatId);
+    if (!t || !guest) continue;
+    if (t.startsWith('【分头行动·脱离主队独自行动】')) split = true;
+    lines.push(`- ${guest.name}：${t}`);
   }
-  if (lines.length <= 1) return hostText; // 没有队友行动 → 退化为普通单人输入
-  return `【多人组队·本回合全队行动】\n${lines.join('\n')}\n\n${MP_PARTY_HINT}`;
+  if (lines.length === (ht ? 1 : 0)) return hostText;
+  return `【多人组队·本回合全队行动】\n${lines.join('\n')}\n\n${split ? MP_SPLIT_HINT : MP_PARTY_HINT}`;
 }
 
 // ───────────────────────────────────────────────────────────

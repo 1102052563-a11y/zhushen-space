@@ -1,23 +1,39 @@
 import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
+import { usePlayer, type PlayerAttrs } from '../store/playerStore';
+import { ATTR_LABEL } from './attrBonus';
 import {
   applyCharacterCommands, applyItemCommands, deferredCreateSkipReason, parseAllCharCommands,
   parseAllStateUpdates,
 } from './stateParser';
 import { runStateTransaction, onStateRollback } from './stateTransaction';
-import { captureTurnValues, recordTurnChanges } from './turnChanges';
+import { captureTurnValues, recordTurnChanges, recordTurnNotice } from './turnChanges';
 import type { TurnSettlement } from './turnSettlement';
 
-export function settlePlayerReply(book: TurnSettlement, reply: string, narrative: string, evidence: string) {
+export function settlePlayerReply(book: TurnSettlement, reply: string, narrative: string, evidence: string, latestNarrative?: string) {
   return runStateTransaction('主角演化', () => {
     const turn = book.turn;
-    book.apply(reply, 'player-phase', { narrative });
     const guard = book.panelGuard(narrative);
+    // 正文发布后面板凭据已从待处理列表移除，本轮主角演化仅使用该回合登记的凭据。
+    const latest = book.rawNarrative && book.rawNarrative !== narrative ? book.panelGuard() : undefined;
+    if (!book.mvuMode) reply = reply.replace(/(^|[>\n;；])([ \t]*)character\.B1\.attrs\.(str|agi|con|int|cha)\s*(\+=|=)\s*(\d+)(?=\s*(?:$|[<\n;；]|#|\/\/))/g,
+      (line, start: string, _space: string, field: keyof PlayerAttrs, op: string, value: string) => {
+        const current = usePlayer.getState().profile.attrs[field];
+        const proposed = Number(value) + (op === '+=' ? current : 0);
+        if (!guard.allocation(turn, ATTR_LABEL[field], current, proposed) ||
+            (latest && !latest.allocation(turn, ATTR_LABEL[field], current, proposed))) return line;
+        recordTurnNotice({ turn, source: 'player-phase', status: 'skipped', eventId: 'allocation:' + turn + ':' + field,
+          reason: '面板已结算，跳过重复加点 · ' + ATTR_LABEL[field] });
+        return start;
+      });
+    book.apply(reply, 'player-phase', { narrative, latest: latestNarrative });
     const commands = parseAllCharCommands(reply).filter(c => c.charId === 'B1' && !guard.character(c));
     const before = captureTurnValues();
     applyCharacterCommands(commands, evidence, { source: 'player-phase', turn });
-    recordTurnChanges(before, { turn, source: 'player-phase', eventId: 'player-skills:' + turn, reason: '主角技能和天赋' });
-    return { attributes: parseAllStateUpdates(reply).length, skills: commands.length };
+    recordTurnChanges(before, { turn, source: 'player-phase', eventId: 'player-skills:' + turn, reason: '主角演化 · 角色指令' });
+    // 沿用原统计字段。attributes 包括赋值、旧列、限时状态和声誉，skills 也包括记忆、事迹等角色指令。均为解析数。
+    const profileCalls = reply.match(/(?:<upstore>|^)\s*(?:add|addStatus|deStatus|repute)\(/gm)?.length ?? 0;
+    return { attributes: parseAllStateUpdates(reply).length + profileCalls, skills: commands.length };
   });
 }
 

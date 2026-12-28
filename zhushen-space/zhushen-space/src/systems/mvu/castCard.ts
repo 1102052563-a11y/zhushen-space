@@ -1,6 +1,7 @@
 import { realmFromLevel, TIER_LEVEL_RANGE, TIERS } from '../derivedStats';
 import { PRIVATE_KEYS } from '../privateCols';
 import { castFieldLabel, check, dimensions, fields, line, numeric, record, type Data } from './castFields';
+import { mvuNumericInput } from './limits';
 
 // 原卡编号只用于关联，不能覆盖本机编号或通过普通档案字段写入。
 export const isCardUid = (value: unknown): value is string =>
@@ -121,12 +122,11 @@ export function normalizeNpcCard(value: Data): Data {
     check(row.是否已离场 === '否' || row.是否已离场 === false, '不为已离场的人物建档');
     delete row.是否已离场;
   }
-  if ('人物移除倒计时' in row) {
-    integer(row.人物移除倒计时, '初始移除倒计时', 10, 10);
-    delete row.人物移除倒计时;
-  }
-  for (const key of balances) if (key in row) {
-    integer(row[key], key, 0, 0);
+  // 只读占位不是可写的数值。不能把越权写入先夹成占位再当作合法原卡。
+  for (const key of [...balances, '人物移除倒计时']) if (key in row) {
+    const raw = row[key];
+    const literal = typeof raw === 'string' ? line(raw, key, 40) : raw;
+    check(mvuNumericInput(literal) === (key === '人物移除倒计时' ? 10 : 0), key + '只接受原卡默认占位');
     delete row[key];
   }
   if ('名称' in row) {

@@ -5,6 +5,9 @@ import { useMemo, useState } from 'react';
 import { useMisc, isMainQuest, type MiscTask, type QuestRing } from '../store/miscStore';
 import { useLocations, splitLocPath } from '../store/locationStore';
 import { usePlayer } from '../store/playerStore';
+import { deliveryDraft, deliveryLines } from '../systems/taskDelivery';
+import { useComposer } from '../store/composerStore';
+import { currentQuestRing, questDeadlineText, questRings, ringLabel } from '../systems/questRings';
 import { useCharacters } from '../store/characterStore';
 import { useCalendar } from '../store/calendarStore';
 import { extractMonthDay, visibleIn, sortByDate, dateLabel, upcoming, TYPE_META, type AlmanacItem, type AlmanacType } from '../systems/calendar';
@@ -24,7 +27,7 @@ const VIS_META: Record<EventVisibility, { label: string; cls: string }> = {
   direct: { label: '🎯 涉主角', cls: 'text-emerald-300/80' },
 };
 
-export default function MiscPanel({ onClose, onGenerate }: { onClose: () => void; onGenerate?: (tendency: string) => Promise<{ ok: boolean; msg: string }> }) {
+export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onClose: () => void; onSelectWorld?: () => void; onGenerate?: (tendency: string) => Promise<{ ok: boolean; msg: string }> }) {
   const tasks = useMisc((s) => s.tasks);
   const archivedTasks = useMisc((s) => s.archivedTasks);
   const frozenTasks = useMisc((s) => s.frozenTasks) ?? [];   // 🌍 离世封存（老存档无此字段 → 兜底空数组）
@@ -86,7 +89,7 @@ export default function MiscPanel({ onClose, onGenerate }: { onClose: () => void
   return (
     <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div data-sheet="Misc" className="atlas-view atlas-misc w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+      <div data-sheet="Misc" data-escape-layer="" role="dialog" aria-label="任务与世界" aria-modal="true" className="atlas-view atlas-misc w-full max-w-2xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
 
         <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
           <PanelMark id="misc" />
@@ -140,9 +143,16 @@ export default function MiscPanel({ onClose, onGenerate }: { onClose: () => void
 
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
           {tab === 'tasks' && (
-            tasks.length === 0 && archivedTasks.length === 0 && frozenTasks.length === 0 ? <Empty text="暂无任务" /> : (
+            tasks.length === 0 && archivedTasks.length === 0 && frozenTasks.length === 0 ? (
+              <AtlasEmpty id="misc" title="暂无任务" action={onSelectWorld &&
+                <button type="button" onClick={onSelectWorld}>选择世界</button>}>
+                {onSelectWorld ? '选择世界并入场后，主线会显示在这里。手动生成用于重新规划当前世界的主线。' : '进入任务世界后可在这里跟踪目标和期限。'}
+              </AtlasEmpty>
+            ) : (
             <>
-              {tasks.length === 0 && <div className="text-[12px] font-mono text-dim/40 text-center py-3">暂无进行中任务</div>}
+              {tasks.length === 0 && <div className="text-sm text-dim text-center py-3">暂无进行中任务
+                {onSelectWorld && <button type="button" className="ml-3 text-god underline" onClick={onSelectWorld}>选择世界</button>}
+              </div>}
               {mainTasks.map((t) => (
                 <TaskCard key={t.id} t={t} main onRemove={() => removeTask(t.id)} onEdit={() => setEditing(t)} onToggleLock={() => toggleTaskLock(t.id)} />
               ))}
@@ -188,7 +198,10 @@ export default function MiscPanel({ onClose, onGenerate }: { onClose: () => void
                   {/* 已结束任务不再折叠成一行：复用完整任务卡（archived 模式），保留原有环数/进度条/每环奖励，只是整体淡化 */}
                   <div className="space-y-1">
                     {archivedTasks.map((t) => (
-                      <TaskCard key={t.id} t={t} main={isMainQuest(t)} archived />
+                      <TaskCard key={t.id} t={t} main={isMainQuest(t)} archived onCheck={() => {
+                        useComposer.getState().appendOnce(deliveryDraft(t));
+                        onClose();
+                      }} />
                     ))}
                   </div>
                 </div>
@@ -480,13 +493,25 @@ function ringMark(s: QuestRing['status']): string {
 
 /* 任务卡片：主线置顶高亮 + 环进度条/环列表/终局；无 rings 时退回扁平显示。
    archived=已结束任务：整体淡化 + 头部显示评分/结束状态 + 展开每个达成环的奖励（不再折叠成一行），不显示进行中才有的贪婪抉择/未解锁环提示。 */
-function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived }: { t: MiscTask; main: boolean; onRemove?: () => void; onEdit?: () => void; onToggleLock?: () => void; archived?: boolean }) {
-  const rings = Array.isArray(t.rings) ? [...t.rings].sort((a, b) => a.idx - b.idx) : [];
+function DeliveryList({task}:{task:MiscTask}) {
+  const items=deliveryLines(task);
+  if (!items.length) return null;
+  return <div className="basis-full min-w-0 space-y-1.5 rounded-lg border border-edge/70 bg-void/30 px-3 py-2">
+    <p className="text-dim">实物交接 · 已核实 / 约定</p>
+    {items.map(row=><div key={row.name} className="flex flex-wrap items-center gap-2">
+      <span className="min-w-0 flex-1 break-words text-slate-200">{row.name}</span>
+      <span className="font-mono text-slate-300">{row.received} / {row.expected}</span>
+      <span className={row.left?'text-amber-300':'text-emerald-300'}>{row.left?'待核实 '+row.left:'已收齐'}</span>
+    </div>)}
+    {items.some(row=>row.left>0) && <p className="text-dim leading-relaxed">仅统计交付时同名物品的实际增加。旧档或更名物品可能已领取。</p>}
+  </div>;
+}
+
+function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, onCheck }: { t: MiscTask; main: boolean; onRemove?: () => void; onEdit?: () => void; onToggleLock?: () => void; archived?: boolean; onCheck?: () => void }) {
+  const time = useMisc(s => s.worldTime || s.paradiseTime);
+  const rings = questRings(t).sort((a, b) => a.idx - b.idx);
   const hasRings = rings.length > 0;
-  const active = rings.find((r) => r.status === 'active');
-  const pos = active ? active.idx : rings.filter((r) => r.status === 'done').length;
-  // 容错：旧档若曾丢环，total 取「环数 vs 最大 idx」更大者，避免显示「第3/共2环」这种矛盾计数
-  const total = rings.length ? Math.max(rings.length, ...rings.map((r) => r.idx)) : 0;
+  const active = currentQuestRing(t);
   const failed = /失败|放弃|作废|取消/.test(t.status);
   return (
     <div className={`atlas-task rounded-lg px-3 py-2 space-y-1 border ${archived ? 'border-edge/50 bg-panel/30 opacity-80' : main ? 'border-god/50 bg-god/10' : 'border-edge bg-panel/60'}`}>
@@ -520,8 +545,9 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived }: { t: Mi
                 <div key={r.idx} className={`h-1.5 flex-1 rounded-full ${ringBarTone(r.status)}`} title={`环${r.idx} ${r.goal}`} />
               ))}
             </div>
-            <span className="text-[11px] font-mono text-dim/50 shrink-0">第{pos}/共{total}环</span>
+            <span className="text-[11px] font-mono text-dim/75 shrink-0">{ringLabel(rings, archived ? undefined : active?.idx)}</span>
           </div>
+          {!archived && active?.endTime && <div className="font-mono text-[13px] text-amber-300">本环截止 {questDeadlineText(time, active.endTime)}</div>}
           {/* 环列表：已达成/当前环逐条显示；未来(planned)环只提示"还剩N环"、不剧透 */}
           <div className="atlas-task-steps space-y-0.5">
             {rings.filter((r) => r.status !== 'planned').map((r) => (
@@ -543,7 +569,7 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived }: { t: Mi
                   <div className="pl-4 font-mono text-[11px] text-god/70">🎁 奖励：{r.reward}</div>
                 )}
                 {r.status === 'done' && r.reward && (
-                  <div className="pl-4 font-mono text-[11px] text-god/50">🎁 奖励（待结算兑现）：{r.reward}</div>
+                  <div className="pl-4 font-mono text-[11px] text-god/70">🎁 约定奖励　{r.reward}</div>
                 )}
                 {r.status === 'active' && r.penalty && (
                   <div className="pl-4 font-mono text-[11px] text-blood/55">⚠ 惩罚：{r.penalty}</div>
@@ -567,18 +593,30 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived }: { t: Mi
         t.desc && <div className="text-[13px] text-dim/80 leading-relaxed">{t.desc}</div>
       )}
 
-      {!archived && t.progress && (
+      {t.progress && (
         <div className="text-[12px] leading-relaxed text-sky-300/75">
-          <span className="font-mono text-dim/45">📈 进度·上回合：</span>{t.progress}
+          <span className="font-mono text-dim/65">{archived ? '交接记录　' : '最新进度　'}</span>{t.progress}
         </div>
       )}
 
       <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] font-mono text-dim/60">
         {/* 多环任务的奖惩按"每环"显示（见上方当前环 🎁 奖励），此处不再重复任务级奖惩，避免冗余；仅无环的扁平任务才显示 */}
-        {!hasRings && t.reward && <span className="text-god/60">奖励：{t.reward}</span>}
+        {t.reward && !rings.some(r => r.reward === t.reward) && <span className="text-god/75">约定奖励　{t.reward}</span>}
         {!hasRings && t.penalty && <span className="text-blood/60">{archived ? '惩罚' : '失败'}：{t.penalty}</span>}
-        {(t.startTime || t.endTime) && <span>⏳ {t.startTime || '—'} ~ {t.endTime || '—'}</span>}
+        {(t.startTime || t.endTime) && <span>任务期限　{t.startTime || '—'} ~ {t.endTime || '—'}</span>}
       </div>
+      {archived && !failed && onCheck && /完成|达成|成功/.test(t.status) && (
+        <div className="flex items-center flex-wrap gap-2 pt-1 text-[12px]">
+          <DeliveryList task={t}/>
+          <button type="button" onClick={onCheck} title="追加到行动草稿，核对后自行发送"
+            className="px-2 py-1.5 rounded border border-god/40 text-god hover:bg-god/10">核对报酬 · 填入草稿</button>
+          <label className="flex items-center gap-1 cursor-pointer">
+            <input type="checkbox" checked={!!t.rewardChecked} onChange={e => useMisc.getState().markRewardChecked(t.id, e.target.checked)} />
+            我已核对
+          </label>
+          {!t.rewardChecked && <span className="text-dim/75">标记仅供自己查看，不会发放奖励。</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -676,7 +714,7 @@ function TaskEditModal({ task, onSave, onClose }: { task: MiscTask; onSave: (pat
   const [rating, setRating] = useState(task.rating || '');
   const [reward, setReward] = useState(task.reward || '');
   const [penalty, setPenalty] = useState(task.penalty || '');
-  const [rings, setRings] = useState<QuestRing[]>(Array.isArray(task.rings) ? task.rings.map((r) => ({ ...r })) : []);
+  const [rings, setRings] = useState<QuestRing[]>(() => questRings(task).map(r => ({ ...r })));
 
   const upd = (i: number, p: Partial<QuestRing>) => setRings((rs) => rs.map((r, idx) => (idx === i ? { ...r, ...p } : r)));
   const addRing = () => setRings((rs) => [...rs, { idx: (rs.length ? Math.max(...rs.map((r) => r.idx)) : 0) + 1, goal: '', status: 'planned' }]);
@@ -790,11 +828,11 @@ function GenerateTaskModal({ onGenerate, onClose }: { onGenerate: (tendency: str
   return (
     <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
-      <div data-sheet="Misc" className="w-full max-w-md flex flex-col rounded-2xl border border-god/40 bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
+      <div data-sheet="Misc" data-escape-layer="" role="dialog" aria-label="手动生成主线" aria-modal="true" className="w-full max-w-md flex flex-col rounded-2xl border border-god/40 bg-void shadow-[0_0_60px_rgba(0,0,0,0.85)] overflow-hidden">
         <header data-sheet-head="" className="shrink-0 flex items-center gap-2 px-4 py-2.5 border-b border-edge bg-panel">
           <span data-sheet-title="" className="text-sm font-bold text-god">🎲 手动生成主线</span>
           <span className="flex-1" />
-          <button data-sheet-close="" title="关闭" onClick={() => !busy && onClose()} className="text-dim/50 hover:text-blood text-lg">✕</button>
+          <button data-sheet-close="" disabled={busy} title="关闭" onClick={() => !busy && onClose()} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
         <div className="p-4 space-y-3">
           <div className="text-[12px] text-dim/70 leading-relaxed">按你的<span className="text-god/80">任务倾向</span>为当前世界重规划一条主线并<span className="text-amber-300/80">覆盖原有主线</span>；不填就按世界核心目标常规生成。</div>

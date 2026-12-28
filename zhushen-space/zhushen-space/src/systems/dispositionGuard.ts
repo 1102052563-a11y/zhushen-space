@@ -1,7 +1,7 @@
 /* 四轴对主角态度·限速护栏（代码增量封顶 + 沉沦棘轮 + 阶段映射）——治"性爱速堕 / 关系速升 / 无剧情就沦陷"。
  *
  * 设计对齐 driftGuard 的"就近关键词判定放行"思路：AI 每回合提议的态度增量**默认被封顶**（普通调情/示好只准小涨），
- * 只有正文在该 NPC 名附近出现【强事件关键词】（媚药/洗脑/救命之恩/生死与共/背叛…）时才准大跳；
+ * 只有正文能把强事件归到该 NPC 时才准大跳；
  * 沉沦(corruption)是**只增难减的棘轮**——除非就近出现救赎/决裂类事件，否则不许下降。
  *
  * 全部纯函数、无副作用：供 App.tsx applyNpcShortCommands 汇总每 NPC+轴 的提议增量后夹逼一次，再落 store.applyDisposition；亦供单测。
@@ -42,9 +42,43 @@ export function nearName(name: string, narrative: string, re: RegExp, win = 40):
   return false;
 }
 
+// 关键词只用来找候选分句。拒绝引语、间接陈述和假设，再确认事件指向本人。
+const indirect = /不曾|没有|没能|并非|并没|并未|未能|从未|未曾|尚未|还没|未必|不是|不会|差点|险些|如果|假如|假设|倘若|要是|也许|可能|即将|准备|打算|明天|明日|回忆|回想|记得|想起|曾经|当年|昨天|昨日|过去|转述|听说|听闻|传闻|据说|声称|说过|提到|谈起|梦见|录像|战报|摘要/;
+const observer = /旁观|围观|目睹|目送|看见|看到|看着|望着|盯着|见证|听见|听到|转告|讲述|得知|听人|说起|传达|通知|告诉|报道|指着|知道|提起|的(?:朋友|兄弟|妹妹|同伴|队友)/;
+function personalEvent(name: string, narrative: string, pattern: RegExp): boolean {
+  const who = name.split('|')[0].trim();
+  if (!who || !narrative || !narrative.includes(who)) return false;
+  const prose = narrative.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/g, ' ');
+  for (const sentence of prose.split(/[。！？；;!\n?]/)) {
+    if (!sentence.includes(who) || indirect.test(sentence)) continue;
+    for (const part of sentence.split(/[，,：:]/)) {
+      const at = part.indexOf(who);
+      if (at < 0) continue;
+      const left = part.slice(0, at).trimEnd();
+      const right = part.slice(at + who.length).trimStart();
+      const prior = pattern.exec(left);
+      if (prior) {
+        const gap = left.slice(prior.index + prior[0].length);
+        if (/^(?:了|的|了受伤的|受伤的|了重伤的|重伤的)?$/.test(gap) &&
+          !/未|没|不|否认|试图|阻止|声称/.test(left.slice(Math.max(0, prior.index - 4), prior.index)) &&
+          !/^(?:的|身旁|旁边|目睹|看着|旁观)/.test(right)) return true;
+      }
+      const next = pattern.exec(right);
+      if (!next || next.index > 20) continue;
+      const middle = right.slice(0, next.index);
+      if (observer.test(middle) || /未|没|不|试图|阻止|否认|说|讲|问|想象|希望|的/.test(middle)) continue;
+      // “甲救下乙”放宽乙的额度，不能因甲也在同一个分句就当成获救者。
+      if (/救[了下]|背叛|出卖|欺骗|胁迫|要挟|逼迫|下药|洗脑|摄魂|催眠|夺舍/.test(next[0]) &&
+          !/被|遭|受到|得到/.test(middle) && !/(?:把|将)$/.test(left)) continue;
+      return true;
+    }
+  }
+  return false;
+}
+
 /** 本轮该 NPC 是否发生了"强事件"（决定增量上限用 STRONG 还是常规）。*/
 export function hasStrongEvent(name: string, narrative: string): boolean {
-  return nearName(name, narrative, STRONG_EVENT_KW);
+  return personalEvent(name, narrative, STRONG_EVENT_KW);
 }
 
 /** 把 AI 提议的某轴【净增量】按护栏夹逼成"实际可落地的增量"。
@@ -61,7 +95,7 @@ export function clampDispositionDelta(
   if (!Number.isFinite(desiredDelta) || desiredDelta === 0) return 0;
 
   // 沉沦棘轮：无救赎事件不许降
-  if (axis === 'corruption' && desiredDelta < 0 && !nearName(name, narrative, REDEMPTION_KW)) return 0;
+  if (axis === 'corruption' && desiredDelta < 0 && !personalEvent(name, narrative, REDEMPTION_KW)) return 0;
 
   const isStrong = strong ?? hasStrongEvent(name, narrative);
   const cap = (isStrong ? DISP_TURN_CAP_STRONG : DISP_TURN_CAP)[axis];

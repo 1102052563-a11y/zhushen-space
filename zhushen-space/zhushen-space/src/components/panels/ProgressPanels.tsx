@@ -29,9 +29,13 @@ const CharacterPanel = lazy(() => import('../CharacterPanel'));
 const EquipmentPanel = lazy(() => import('../EquipmentPanel'));
 
 export function MemoryPanels({ nav: { panels, closePanel } }: { nav: PanelControls }) {
+  const tab = panels.storyThreads ? 'threads' : panels.memoryItems ? 'items' : 'archive';
   return (
     <>
-      {panels.summary && <SummaryPanel onClose={() => closePanel('summary')} />}
+      {(panels.summary || panels.memoryItems || panels.storyThreads) &&
+        <SummaryPanel key={tab} initialTab={tab} onClose={() => {
+          closePanel('summary'); closePanel('memoryItems'); closePanel('storyThreads');
+        }} />}
       {panels.audit && <AuditPanel onClose={() => closePanel('audit')} />}
     </>
   );
@@ -91,7 +95,7 @@ export function CharacterPanels({ nav: { panels, closePanel } }: { nav: PanelCon
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={(e) => { if (e.target === e.currentTarget) closePanel('equip'); }}
         >
-          <div data-sheet="ProgressPanels" role="dialog" aria-label="装备栏" aria-modal="true" className="w-full max-w-3xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
+          <div data-sheet="ProgressPanels" data-escape-layer="" role="dialog" aria-label="装备栏" aria-modal="true" className="w-full max-w-3xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
             {/* 标题栏 */}
             <header data-sheet-head="" className="shrink-0 flex items-center gap-3 px-5 py-3 border-b border-edge bg-panel">
               <PanelMark id="equip" />

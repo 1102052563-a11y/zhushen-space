@@ -2,9 +2,12 @@ import { usePlayer, type PlayerAttrs, type PlayerProfile } from '../../store/pla
 import { useItems } from '../../store/itemStore';
 import { useGame } from '../../store/gameStore';
 import { useMisc } from '../../store/miscStore';
+import { useResource } from '../../store/resourceStore';
+import { onlinePowerBlocked } from '../powerSystem';
+import { isRelaxedMvu } from './relaxed';
 import { isLockedKey, lkPlayerAttr, lkPlayerField } from '../../store/lockStore';
 import { attrCapForTier, realmFromLevel } from '../derivedStats';
-import { defaultRepute, DIM_LABEL, REPUTE_DIMS } from '../reputation';
+import { deedKey, importantDeeds, isImportantDeed } from './heroDeeds';
 import { playerBioStrength } from '../playerVitals';
 import { availablePP } from '../skillTree';
 import { additions, check, diff, line, number, same, type Data } from './heroFields';
@@ -40,34 +43,82 @@ function profileView(p: PlayerProfile) {
 }
 export function buildHero() {
   const p = usePlayer.getState().profile;
-  const repute = p.repute ?? defaultRepute();
   const data = {
     主角档案: profileView(p),
     基础属性: { ...attrsView(p.attrs), _单项上限: attrCapForTier(p.tier, p.level),
       _锁定: Object.entries(dimensions).filter(([, field]) => isLockedKey(lkPlayerAttr(field))).map(([k]) => k) },
-    世界声誉: { ...Object.fromEntries(REPUTE_DIMS.map(k => [DIM_LABEL[k], repute[k]])), 传播方式: '' },
-    主角经历: (p.deedLog ?? []).map(d => ({ 时间: d.time, 地点: d.location, 描述: d.description, _加入时间: d.addedAt ?? 0 })),
+    主角经历: importantDeeds(p.deedLog ?? []).map(d => ({ 时间: d.time, 地点: d.location, 描述: d.description, _加入时间: d.addedAt ?? 0 })),
     新增经历: [],
   };
   const rules = [
     '  主角档案:', '    type: object', '    check:',
-    '      - 技能点、黄金技能点和潜能点为前端实付后的只读余额。技能树、洗点、技能升级和副职业进修已结算，禁止重复扣费、学习或返还。',
+    '      - 技能点、黄金技能点和潜能点为前端实付后的只读余额。技能树、洗点和技能升级已结算，禁止重复扣费、学习或返还。',
     '      - 开局先核对玩家创建的档案、正文和乐园提示。身份写契约者等身份，职业写已获得的职业，原职业写入园前的工作，三者不能混填。所属乐园、烙印等级、契约者编号逐项核对，编号保留前导零。未知留空，禁止自行选号或写待定。字段用 replace 补入 /主角档案/字段名。',
+    '      - 任务世界的临时岗位和伪装随任务记录，不覆盖契约者身份、长期职业或原职业。只有正式获得职业或转职时才变更职业。',
     '      - 外貌基底记稳定特征，动作、衣着、伤痕写 /主角/外观。生图提示词用与基底一致的英文外观标签。性格和种族用短名，性格详情写行为倾向，种族详情写已知特征和限制。背景若只有创角摘要，补写有依据的来历即可，原设定由系统保留。主角生物强度由前端按基础与有效六维计算资质和战力，只读，禁止提交。',
     '      - 后续只记变化和首次披露的缺项。开局已入库的属性、天赋和背包不可再发。长期状态写 /主角/状态，有期限的效果向 /限时状态/- 插入，重要个人转折向 /经历/- 插入，同一效果不重复计入状态与属性。',
     '      - 只写首次确认或确有变化的事实，不从单次行为推定永久特征。字段用单行文本，体型限人形、兽形、非人形。头衔是身份文字，称号佩戴在称号表处理。已确定的外貌基底、契约者编号、锁定及下划线字段只读。',
     '  基础属性:', '    type: object', '    check:',
     '      - 力量、敏捷、体质、智力、魅力、幸运为永久基础值。仅按本轮主角明确的永久成长或损失修改对应未锁定维度，非负整数，不能超过阶位上限。',
     '      - 装备、技能、天赋、形态、药效与团队加成不得写入基础属性。普通限时增益用 /限时状态/- 的属性加成填写六维增量（如体质 2），到期由前端还原。点数分配由玩家操作，绝不重复发点。',
-    '  世界声誉:', '    type: object', '    check:',
-    '      - 仅任务世界可变。官方评价、民间口碑、暗域地位、业界声望为 0 至 5 的整数。按实际影响写最终档位，通常每次一档，并说明传播方式（目击、证据或传闻），无人知晓不变。',
-    '  经历:', '    type: array', '    check:', '      - 历史经历只读。仅记下本轮重要的个人经历，不重复旧事。',
-    '      - 向 /经历/- 插入含时间、地点、描述的对象，描述必填。时间及地点省略时使用当前值。',
+    '  经历:', '    type: array', '    check:',
+    '      - 历史只读，最多显示最近三条重要经历。每轮最多记录一条已发生的重大转折，如主线完成、觉醒、结盟、生死抉择或真相揭露。日常行动、普通战斗和重复经过省略。',
+    '      - 向 /经历/- 插入含时间、地点、描述的对象，描述必填。其他确有长期影响的转折可在描述开头标注【重要】。时间及地点省略时使用当前值。',
   ].join('\n');
   return { data, rules };
 }
 
-export function planHero(before: Data, after: Data, _narrative: string, level: number) {
+// 只有当正文明确给主角安排了同一项临时工作时才忽略误填。保留其他字段，不能把工作转写成契约者身份。
+function temporaryAssignment(value: string, narrative: string, name: string) {
+  const clean = (s: string) => s.replace(/[\s*「」『』“”【】]/g, '').replace(/的(?=临时)/g, '');
+  const job = clean(value);
+  if (job.length < 2 || job.length > 80) return false;
+  const subjects = ['你', '主角', clean(name || '')].filter(Boolean);
+  const clauses = narrative.split(/[。！？；\n]/).map(clean);
+  // 同一楼从临时工作转为正式职业时，以明确的职业授予为准。
+  if (clauses.some(c => c.includes(job) && /正式转职|(?:获得|解锁)(?:了)?(?:永久|正式)?职业/.test(c))) return false;
+  return clauses.some(clause => {
+    if (!/临时|暂代|假扮|伪装/.test(clause)) return false;
+    const at = clause.indexOf(job);
+    if (at < 0) return false;
+    const lead = clause.slice(0, at);
+    const tail = clause.slice(at + job.length);
+    if (tail && !/^[，,、：:（(]/.test(tail)) return false;
+    if (/(?:本世界|任务世界|你|主角)临时身份[：:为是]$/.test(lead)) return true;
+    if (/临时/.test(job) && lead.endsWith('作为') && /^[，,]你/.test(tail)) return true;
+    const action = /(?:将|被安排)?(?:作为|担任|临时担任|暂代|假扮成?|伪装成)$/.exec(lead);
+    if (!action || !/临时|暂代|假扮|伪装/.test(action[0] + job)) return false;
+    return subjects.some(s => lead.slice(0, action.index).endsWith(s));
+  });
+}
+
+// 兼容旧档误填的临时岗位。仅在同一段明确注销该标识且职业栏实际恢复未转职时允许清空。
+function revokedTemporaryJob(job: string, narrative: string) {
+  if (!job?.includes('临时') || /正式|永久/.test(job)) return false;
+  const at = narrative.indexOf(job);
+  if (at < 0 || !/职业一?栏[^。！？]{0,60}$/.test(narrative.slice(Math.max(0, at - 64), at))) return false;
+  const after = narrative.slice(at + job.length, at + job.length + 240);
+  const revoked = /注销(?:了)?(?:该|这一|这项)?(?:衍生)?临时(?:雇工)?(?:身份|岗位|职务|标识)/.exec(after);
+  if (!revoked || /未|没|不|拒绝|取消|打算|准备|如果|若|尚待/.test(after.slice(0, revoked.index).split(/[。！？；，]/).at(-1)!)) return false;
+  return /^.{0,50}职业一?栏(?:已)?(?:恢复|回到)(?:成|为|到)?未转职的?空白/s.test(after.slice(revoked.index + revoked[0].length));
+}
+
+// 只拦截明确把临时效果当成永久属性的写入，允许同轮独立的永久成长和普通叙述。
+export function checkPermanentStat(narrative: string, field: string) {
+  if (isRelaxedMvu()) return;
+  const power = useResource.getState().power;
+  const active = power?.enabled && !onlinePowerBlocked() && power.forms.find(f => f.id === power.activeId)?.name;
+  const sentences = narrative.split(/[。！？；\n]/u);
+  const changes = sentences.filter(s => s.includes(field) && /提升|降低|减少|增加|[+＋-]\s*\d/.test(s));
+  if (changes.length && changes.every(s => !/永久|永久性|基础值/.test(s) &&
+    (/临时|暂时|持续\s*\d+\s*(?:回合|分钟|小时)/.test(s) ||
+      active && s.includes(active) && /变身|形态/.test(s)))) {
+    check(false, field + '属于临时加成，不写入永久属性');
+  }
+}
+
+export function planHero(before: Data, after: Data, narrative: string, level: number) {
+  const relaxed = isRelaxedMvu();
   const p = usePlayer.getState().profile;
   const patch: Partial<PlayerProfile> = {};
   const changedFields: (keyof PlayerProfile)[] = [];
@@ -77,8 +128,11 @@ export function planHero(before: Data, after: Data, _narrative: string, level: n
     check(!isLockedKey(lkPlayerField(field)), k + '已锁定');
     if (field === 'baseAppearance' || field === 'contractorId') check(!p[field]?.trim(), k + '已经确定');
     const numbered = field === 'brandLevel' || field === 'contractorId' || field === 'arenaRank';
-    const v = line(numbered && typeof value === 'number' ? String(number(value, k)) : value, k, true).trim();
+    const clearJob = field === 'profession' && value === '' && (relaxed || revokedTemporaryJob(p.profession, narrative));
+    const v = line(numbered && typeof value === 'number' ? String(number(value, k)) : value, k, !clearJob).trim();
     check(v.length <= 2048 && !/[\p{Cf}]|[A-Za-z_]\w*\s*\(|^(?:未知|待定|暂无|未设定|待补充|不详|[?？-]+)$/u.test(v), k + '不能写入指令或占位符');
+    if (!relaxed && (field === 'profession' || (field === 'identity' && p.identity?.includes('契约者'))) &&
+        temporaryAssignment(v, narrative, p.name)) continue;
     if (field === 'bodyType') check(['人形','兽形','非人形'].includes(v), '体型不合法');
     let text = v;
     if (field === 'background' && p.background.startsWith('【开局设定】')) {
@@ -97,26 +151,26 @@ export function planHero(before: Data, after: Data, _narrative: string, level: n
     check(Object.hasOwn(dimensions, k), '属性上限与锁定只读');
     const field = dimensions[k as keyof typeof dimensions];
     check(!isLockedKey(lkPlayerAttr(field)), k + '已锁定');
+    checkPermanentStat(narrative, k);
+    if (!relaxed && !narrative.includes(k) && /(?:力量|敏捷|体质|智力|魅力|幸运)永久(?:提升|降低|增加|减少)/.test(narrative) &&
+      !/全属性|六维|所有基础属性/.test(narrative)) check(false, '永久成长与提交的属性维度不一致');
     attrs[field] = number(value, '主角 · ' + k, 0, cap);
   }
-  const { 传播方式, ...repute } = diff(before.世界声誉, after.世界声誉);
-  if (传播方式 !== undefined) line(传播方式, '声誉传播方式');
-  if (Object.keys(repute).length) {
-    const rep = { ...(p.repute ?? defaultRepute()) };
-    for (const dim of REPUTE_DIMS) {
-      const key = DIM_LABEL[dim];
-      if (Object.hasOwn(repute, key)) rep[dim] = number(repute[key], '世界声誉 · ' + key, 0, 5);
-    }
-    patch.repute = rep;
-  }
   check(same(before.主角经历, after.主角经历), '历史经历只读');
-  const descriptions = new Set((p.deedLog ?? []).map(d => d.description));
   const deeds = additions(after.新增经历, ['描述','时间','地点']).map(data => {
-    const description = line(data.描述, '经历描述', true);
-    check(!descriptions.has(description), '经历重复');
-    descriptions.add(description);
+    const description = line(data.描述, '经历描述', true).trim();
     return { description, time: line(data.时间 ?? '', '经历时间'), location: line(data.地点 ?? '', '经历地点') };
   });
+  // 角色面板保留明确追加的经历，提示词仍只展示最近三条重要经历。
+  const seen = new Set((p.deedLog ?? []).flatMap(old => typeof old?.description === 'string' ? [deedKey(old.description)] : []));
+  const additionsToLog: typeof deeds = [];
+  for (const deed of deeds) {
+    const key = deedKey(deed.description);
+    if (seen.has(key) || !relaxed && !isImportantDeed(deed.description)) continue;
+    additionsToLog.push(deed);
+    if (!relaxed) break;
+    seen.add(key);
+  }
   return () => {
     const player = usePlayer.getState();
     for (const field of changedFields) {
@@ -128,7 +182,7 @@ export function planHero(before: Data, after: Data, _narrative: string, level: n
       check(!isLockedKey(lkPlayerAttr(key)) && player.profile.attrs[key] === p.attrs[key], '属性已锁定或已改变');
       player.setAttr(key, v);
     }
-    for (const d of deeds) player.appendPlayerDeed({ description: d.description,
-      time: d.time || useMisc.getState().worldTime, location: d.location || player.profile.location });
+    for (const deed of additionsToLog) player.appendPlayerDeed({ description: deed.description,
+      time: deed.time || useMisc.getState().worldTime, location: deed.location || player.profile.location });
   };
 }

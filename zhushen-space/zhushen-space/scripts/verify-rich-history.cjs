@@ -106,6 +106,8 @@ async function exercise(baseline) {
   const old = process.argv.find(s => s.startsWith('--baseline='));
   const src = old ? resolve(old.slice(11)) : resolve(__dirname, '../src');
   const bundle = await build({
+    // 此处绕过 Vite 直接打包，存档模块所依赖的平台检测仍需网页构建环境。
+    define: { 'import.meta.env': JSON.stringify({ MODE: 'production', PROD: true, DEV: false, BASE_URL: '/' }) },
     stdin: { resolveDir: resolve(src, 'systems'), contents: [
       'export { db } from "./webChatStorage";',
       'export { readWebWindow, webReplaceMessages } from "./webMessageWindow";',

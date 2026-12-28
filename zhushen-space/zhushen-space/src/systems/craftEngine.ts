@@ -1,4 +1,4 @@
-import { ITEM_GRADES } from '../store/itemStore';
+import { ITEM_GRADES, equipmentGradeNumber, normalizeGradeLabel } from '../store/itemStore';
 import type { ItemCategory } from '../store/itemStore';
 import { gradeMidPark } from './itemPricing';
 
@@ -132,12 +132,9 @@ export function craftMode(id: string): CraftMode {
   return CRAFT_MODES.find((m) => m.id === id) ?? CRAFT_MODES[0];
 }
 
-/* ── 品级 ↔ 序号（1..15）。取"命中的最高档"，天然处理 暗紫色>紫色 这类子串包含 ── */
+/* 只按物品当前品级估值，不能把可成长上限或介绍中的高级材料算成当前档。 */
 export function gradeToNum(gradeDesc?: string): number {
-  const g = String(gradeDesc ?? '');
-  let best = 0;
-  ITEM_GRADES.forEach((name, i) => { if (g.includes(name)) best = Math.max(best, i + 1); });
-  return best;   // 0 = 未标注品级（材料/消耗品常见）
+  return equipmentGradeNumber({ gradeDesc: normalizeGradeLabel(gradeDesc).grade });
 }
 export function gradeName(num: number): string {
   const i = Math.min(ITEM_GRADES.length, Math.max(1, Math.round(num))) - 1;
@@ -149,7 +146,8 @@ export type CraftTier = 'perfect' | 'success' | 'flawed' | 'fail';
 export interface CraftQuality {
   tier: CraftTier;
   roll: number;
-  baseGrade: number;     // 投入材料最高品级序号（未知→1 白色）
+  baseGrade: number;     // 以投入价值和件数结算的单件基础档
+  outputCount?: number;  // 锁定本炉的件数，分解完美时已含额外材料
   ceilingGrade: number;  // 产出品级上限序号
   ceilingName: string;   // 产出品级上限名
   affixBudget: number;   // 词缀预算条数
@@ -158,17 +156,54 @@ export interface CraftQuality {
 }
 
 export function inputMaxGrade(inputs: CraftInput[]): number {
-  return inputs.reduce((m, x) => Math.max(m, gradeToNum(x.gradeDesc)), 0);
+  return inputs.reduce((m, x) => Math.max(m, Number.isSafeInteger(x.qty) && x.qty > 0 ? gradeToNum(x.gradeDesc) : 0), 0);
 }
 export function inputTotalQty(inputs: CraftInput[]): number {
-  return inputs.reduce((a, x) => a + Math.max(0, Math.floor(x.qty) || 0), 0);
+  return inputs.reduce((a, x) => a + (Number.isSafeInteger(x.qty) && x.qty > 0 ? x.qty : 0), 0);
 }
 
-/** 校验能否开合（只查数量/份数；分类只做软提示，不硬拦——全世界可用、材料本就模糊）*/
-export function validateInputs(mode: CraftMode, inputs: CraftInput[]): { ok: boolean; why?: string } {
-  const stacks = inputs.filter((x) => (Math.floor(x.qty) || 0) > 0);
-  if (stacks.length < mode.minInputs) return { ok: false, why: `至少放入 ${mode.minInputs} 种材料` };
-  if (inputTotalQty(stacks) <= 0) return { ok: false, why: '请设置材料数量' };
+// 同一堆拆成多行仍只算一种，门槛与契合度使用同一口径。
+function inputVariety(inputs: CraftInput[]): number {
+  return new Set(inputs.filter(x => Math.floor(x.qty) > 0).map(x => x.itemId)).size;
+}
+
+export const isCraftEquipment = (x: CraftInput) => ['武器', '防具', '饰品'].includes(x.category ?? '');
+const unitValue = (x: CraftInput) => gradeMidPark(gradeToNum(x.gradeDesc) || 1, x.category);
+const suitSize = (pieces = 3) => Math.max(2, Math.min(6, Math.round(pieces) || 3));
+
+/** 价表按每件计算。套装共享总材料，分解预留完美时的额外一份，不得复制原物价值。 */
+function craftPlan(inputs: CraftInput[], mode: CraftMode, pieces?: number) {
+  const peak = inputMaxGrade(inputs) || 1;
+  const value = inputs.reduce((sum, x) => sum + unitValue(x) * x.qty, 0);
+  const salvage = mode.id === 'salvage';
+  const suit = mode.id === 'suit';
+  const maxParts = Math.floor(value / gradeMidPark(1, '材料'));
+  const count = suit ? suitSize(pieces) : salvage ? Math.max(1, Math.min(maxParts, peak >= 8 ? 4 : peak >= 4 ? 3 : 2)) : 1;
+  const extra = salvage && maxParts > count && peak < 9;
+  const baseItem = mode.id === 'inscribe' ? inputs.find(isCraftEquipment) : undefined;
+  let baseGrade = baseItem ? gradeToNum(baseItem.gradeDesc) || 1 : peak;
+  const category = baseItem?.category ?? mode.outCategory;
+  const share = value / (count + Number(extra));
+  // 主料决定上限，低档辅料可以补足每件预算，不能靠堆量突破最高档。
+  while (baseGrade > 1 && gradeMidPark(baseGrade, category) > share) baseGrade--;
+  return { peak, baseGrade, count, extra, value };
+}
+
+export function validateInputs(mode: CraftMode, inputs: CraftInput[], pieces = 3): { ok: boolean; why?: string } {
+  if (inputs.some(x => !x.itemId || !Number.isSafeInteger(x.qty) || x.qty < 1) || !Number.isSafeInteger(inputTotalQty(inputs))) {
+    return { ok: false, why: '材料数量须为有效正整数' };
+  }
+  if (inputVariety(inputs) < mode.minInputs) return { ok: false, why: `至少放入 ${mode.minInputs} 种材料` };
+  if (mode.id === 'salvage' && inputTotalQty(inputs) !== 1) return { ok: false, why: '每次只分解 1 件物品' };
+  if (mode.id === 'inscribe' && inputTotalQty(inputs.filter(isCraftEquipment)) !== 1) {
+    return { ok: false, why: '请选择 1 件装备作为本体，再放入附魔材料' };
+  }
+  const { value, count } = craftPlan(inputs, mode, pieces);
+  if (!Number.isSafeInteger(value)) return { ok: false, why: '本炉材料总值过高，请分批投入' };
+  if (mode.id === 'suit') {
+    if (count !== pieces) return { ok: false, why: '套装件数须为 2 至 6 的整数' };
+    if (value < count * gradeMidPark(1)) return { ok: false, why: `材料不足以铸成 ${count} 件白色装备，请补料或减少件数` };
+  }
   return { ok: true };
 }
 
@@ -201,30 +236,52 @@ export function perfectChance(base: number, bonus: number): number {
   return (PERFECT_BY_BASE[base - 1] ?? 0.02) + bonus * perfectBonusScale(base);
 }
 
+// 预览和掷骰共用原始分界，避免由四档概率反算分界时产生浮点偏差。
+function craftThresholds(inputs: CraftInput[], mode: CraftMode, pieces?: number) {
+  const plan = craftPlan(inputs, mode, pieces);
+  const weights = new Map<string, number>();
+  let quantityBonus = 0;
+  for (const x of inputs) {
+    const weight = Math.min(1, unitValue(x) / gradeMidPark(plan.peak, x.category));
+    const first = !weights.has(x.itemId);
+    if (first) weights.set(x.itemId, weight);
+    quantityBonus += Math.max(0, x.qty - Number(first)) * weight * 0.015;
+  }
+  // 最重要的主料先满足门槛。白料占暗金价值的千分之一不到，不能按同档数量加成。
+  const varietyBonus = [...weights.values()].sort((a, b) => b - a).slice(mode.minInputs)
+    .reduce((sum, weight) => sum + weight * 0.05, 0);
+  const bonus = Math.min(0.22, varietyBonus + quantityBonus);
+  const successEnd = 0.72 + bonus;
+  const perfect = mode.id === 'salvage' && !plan.extra ? 0 : perfectChance(plan.peak, bonus);
+  return { ...plan, perfect, successEnd, flawedEnd: Math.max(0.92, successEnd) };
+}
+
+/** 开炉前各档独立占比（0～1），不消耗随机数。 */
+export function craftOdds(inputs: CraftInput[], mode: CraftMode, pieces?: number) {
+  const { baseGrade, count, value, perfect, successEnd, flawedEnd } = craftThresholds(inputs, mode, pieces);
+  return { baseGrade, count, value, perfect, success: successEnd - perfect, flawed: flawedEnd - successEnd, fail: 1 - flawedEnd };
+}
+
 /**
  * 掷合成品质（开合时掷一次、锁进 session）。
- * 产出品级上限 = 投入最高品级 ±（成功度带来的至多一档）；绝不凭空越级。
+ * 产出品级上限 = 单件预算档 ±（成功度带来的至多一档），失败降为白色。
  * 完美(+1档)概率随投入档递减、传说级+ 为 0（见 perfectChance）；
  * 材料越多、种类越丰富 → 仍降低瑕疵/失败概率，但高档不再助长上档。
  * 重新生成沿用此结果、只重掷 AI 风味。rng 可注入（测试用），默认 Math.random。
  */
-export function rollCraftQuality(inputs: CraftInput[], mode: CraftMode, rng: () => number = Math.random): CraftQuality {
-  const base = inputMaxGrade(inputs) || 1;                 // 未标品级按白色
-  const total = inputTotalQty(inputs);
-  const variety = inputs.filter((x) => (Math.floor(x.qty) || 0) > 0).length;
-  // 契合度加成：种类多 + 用料足 → 降低瑕疵/失败概率（封顶 0.22）；对完美档按 perfectBonusScale 打折
-  const bonus = Math.min(0.22, Math.max(0, variety - mode.minInputs) * 0.05 + Math.max(0, total - variety) * 0.015);
-  const pPerfect = perfectChance(base, bonus);
+export function rollCraftQuality(inputs: CraftInput[], mode: CraftMode, rng: () => number = Math.random, pieces?: number): CraftQuality {
+  const { baseGrade: base, count, perfect, successEnd, flawedEnd } = craftThresholds(inputs, mode, pieces);
   const roll = rng();
   let tier: CraftTier;
-  if (roll < pPerfect) tier = 'perfect';
-  else if (roll < 0.72 + bonus) tier = 'success';
-  else if (roll < 0.92) tier = 'flawed';
+  if (roll < perfect) tier = 'perfect';
+  else if (roll < successEnd) tier = 'success';
+  else if (roll < flawedEnd) tier = 'flawed';
   else tier = 'fail';
 
+  const extraRecovery = mode.id === 'salvage' && tier === 'perfect';
   let ceil: number;
-  if (tier === 'perfect') ceil = Math.min(ITEM_GRADES.length, base + 1);
-  else if (tier === 'success') ceil = base;
+  if (tier === 'success' || extraRecovery) ceil = base;
+  else if (tier === 'perfect') ceil = Math.min(ITEM_GRADES.length, base + 1);
   else if (tier === 'flawed') ceil = Math.max(1, base - 1);
   else ceil = 1;   // 失败 → 白色废料 / 黑暗产物
 
@@ -232,7 +289,11 @@ export function rollCraftQuality(inputs: CraftInput[], mode: CraftMode, rng: () 
 
   return {
     tier, roll, baseGrade: base, ceilingGrade: ceil, ceilingName: gradeName(ceil),
-    affixBudget, label: TIER_LABEL[tier], note: TIER_NOTE[tier],
+    outputCount: mode.id === 'salvage' && tier === 'fail' ? 1 : count + Number(extraRecovery),
+    affixBudget,
+    label: extraRecovery ? '✦ 完美（多回收一份）' : tier === 'flawed' && base === 1 ? '△ 瑕疵（白色保底）' : TIER_LABEL[tier],
+    note: extraRecovery ? '回收材料的品级保持不变，额外获得一份材料。'
+      : tier === 'flawed' && base === 1 ? '工艺有瑕疵，已是最低品级。' : TIER_NOTE[tier],
   };
 }
 
@@ -246,7 +307,8 @@ const CRAFT_FEE_RATIO = 0.015;
  *  堵「合成把暗金抬进传说只要 8 千、强化所进阶同一步要 360 万」的套利黑洞。
  *  手工费**开炉即收、撤销不退**（CraftPanel 扣款）；config.costMul 可调，设 0 则免费。 */
 export function craftCost(inputs: CraftInput[], mul = 1): number {
-  if (mul <= 0) return 0;
+  if (!Number.isFinite(mul) || mul < 0) mul = 1;
+  if (mul === 0) return 0;
   const base = inputMaxGrade(inputs) || 1;
   const curve = 200 * Math.pow(1.7, base - 1);
   const anchored = gradeMidPark(base) * CRAFT_FEE_RATIO;
@@ -258,12 +320,12 @@ export interface CraftSlot { category: string; gradeDesc: string; note: string }
 export function craftOutputSlots(mode: CraftMode, q: CraftQuality, pieces?: number): CraftSlot[] {
   if (mode.id === 'suit') {
     // 套装锻造：件数由玩家自选（2~6），全套锁同一品级档（ceilingName）；category 留空由 AI 在武器/防具/饰品里搭配
-    const n = Math.max(2, Math.min(6, Math.round(pieces ?? 0) || 3));
+    const n = q.outputCount ?? suitSize(pieces);
     return Array.from({ length: n }, (_, i) => ({ category: '', gradeDesc: q.ceilingName, note: `套装部件 ${i + 1}/${n}` }));
   }
   if (mode.multiOut) {
     // 分解绝不越级（守 outHint「品级不超过被拆物」）：完美档不再拆出更高档材料，改为多回收一份
-    const n = (q.tier === 'fail' ? 1 : q.baseGrade >= 8 ? 4 : q.baseGrade >= 4 ? 3 : 2) + (q.tier === 'perfect' ? 1 : 0);
+    const n = q.outputCount ?? 1;
     const g = gradeName(Math.max(1, Math.min(q.ceilingGrade, q.baseGrade)));
     return Array.from({ length: n }, () => ({ category: mode.outCategory || '材料', gradeDesc: g, note: '分解回收的材料' }));
   }

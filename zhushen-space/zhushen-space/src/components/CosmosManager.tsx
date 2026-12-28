@@ -4,14 +4,8 @@ import { useCosmos, extractCosmosPresetFromJson, type CosmosPresetEntry } from '
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from '../systems/apiChat';
 import ApiRoutePicker from './ApiRoutePicker';
+import Toggle from './Toggle';
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
-  return (
-    <button onClick={onChange} className={`shrink-0 w-9 h-5 rounded-full border transition-colors ${checked ? 'bg-god/30 border-god/50' : 'bg-void border-edge'}`}>
-      <div className="w-3 h-3 rounded-full bg-white mx-1 transition-all" style={{ transform: checked ? 'translateX(16px)' : 'none' }} />
-    </button>
-  );
-}
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return <div className="space-y-1.5"><label className="text-sm text-dim font-mono">{label}</label>{children}</div>;
 }

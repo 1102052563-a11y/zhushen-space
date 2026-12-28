@@ -41,19 +41,3 @@ export function clearSave() {
     /* noop */
   }
 }
-
-// 导出为可复制的字符串（base64），方便玩家备份或跨设备转移。
-export function encodeSave(data: SaveData): string {
-  return btoa(unescape(encodeURIComponent(JSON.stringify(data))));
-}
-
-export function decodeSave(text: string): SaveData | null {
-  try {
-    const json = decodeURIComponent(escape(atob(text.trim())));
-    const data = JSON.parse(json) as SaveData;
-    if (typeof data.version !== 'number' || !data.player) return null;
-    return data;
-  } catch {
-    return null;
-  }
-}

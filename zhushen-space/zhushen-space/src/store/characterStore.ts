@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { lzStorage } from '../systems/compressedStorage';   // lz 压缩
 import { refreshSkill, refreshTalent, type MvuNumbers } from '../systems/mvu/abilityNumbers';
+import { noteNpcLoadoutLoss } from '../systems/mvu/npcLoss';
 import type { CombatSpec } from '../systems/combatTags';
 import type { Rule } from '../systems/combatRuleParser';
 export type AbilityCombat = CombatSpec | { rules: Rule[]; cost?: number };
@@ -138,6 +139,7 @@ export interface Title {
 export const SUBPROF_TIERS = ['新手', '熟练', '专家', '大师', '宗师'] as const;
 
 export interface Recipe {
+  mvuEvoTier?: number;  // MVU 分轮质变已完成的职业档序，旧存档缺省为尚未处理
   id: string;          // 唯一编号（按 id/name upsert）
   name: string;        // 自定义配方名（自动手枪图纸 / 治疗药剂药方）
   tier?: string;       // 配方档位（生疏/熟练/精通…，可选）
@@ -269,7 +271,7 @@ export function sameProf(a?: string, b?: string): boolean { return nameEq(canonP
 /* 配方名归一化：AI 常给配方名加「配方：/图纸：/药方：…」标签前缀，导致同一配方两条（带/不带前缀）。
    存储与匹配前统一剥掉前缀，杜绝重复。 */
 const RECIPE_LABEL_RE = /^\s*(配方|图纸|药方|食谱|菜谱|丹方|锻造图|图鉴|图谱|蓝图|设计图|方子|秘方|制法|做法)\s*[:：]\s*/;
-function stripRecipeLabel(name?: string): string {
+export function stripRecipeLabel(name?: string): string {
   let s = (name ?? '').trim();
   let prev = '';
   while (s && s !== prev) { prev = s; s = s.replace(RECIPE_LABEL_RE, '').trim(); }   // 可能套多层，循环剥到干净
@@ -379,14 +381,18 @@ export const useCharacters = create<CharacterState>()(
           return { characters: { ...s.characters, [charId]: { ...char, skills: next } } };
         }),
 
-      removeSkill: (charId, idOrName) =>
+      removeSkill: (charId, idOrName) => {
+        let removed = false;
         set((s) => {
           const char = ensureChar(s.characters, charId);
           const next = char.skills.filter(
             (sk) => sk.id !== idOrName && !nameEq(sk.name, idOrName),
           );
+          removed = next.length < char.skills.length;
           return { characters: { ...s.characters, [charId]: { ...char, skills: next } } };
-        }),
+        });
+        if (removed) noteNpcLoadoutLoss(charId, 'skills');
+      },
 
       // 手动编辑技能（按 id 定位，patch 可含新名称；id 不变避免漂移）
       updateSkill: (charId, skillId, patch) =>
@@ -415,12 +421,16 @@ export const useCharacters = create<CharacterState>()(
           return { characters: { ...s.characters, [charId]: { ...char, traits: next } } };
         }),
 
-      removeTrait: (charId, traitName) =>
+      removeTrait: (charId, traitName) => {
+        let removed = false;
         set((s) => {
           const char = ensureChar(s.characters, charId);
           const next = char.traits.filter((t) => !nameEq(t.name, traitName));
+          removed = next.length < char.traits.length;
           return { characters: { ...s.characters, [charId]: { ...char, traits: next } } };
-        }),
+        });
+        if (removed) noteNpcLoadoutLoss(charId, 'traits');
+      },
 
       // 手动编辑天赋（按原名定位，patch 可含新名称）
       updateTrait: (charId, traitName, patch) =>
@@ -754,11 +764,6 @@ export const ELEMENT_CLS: Record<string, string> = {
   shadow:    'text-gray-400',
   light:     'text-white',
   none:      'text-dim',
-};
-
-/* ── rarityTier → 层数显示 ── */
-export const RARITY_TIER_LABEL: Record<string, string> = {
-  ren: '一层', xuan: '二层', di: '三层', tian: '四层',
 };
 
 /* ════════════ 技能品级（轮回乐园·7 档：普通→极境）+ 配色/特效 ════════════ */

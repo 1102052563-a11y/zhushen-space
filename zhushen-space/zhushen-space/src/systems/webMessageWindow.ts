@@ -1,4 +1,5 @@
 import type { ChatMessage } from './chatMessage';
+import { replaceFloorText } from './chatFloors';
 import { finishHistoryPreparation, scheduleHistoryPreparation } from './webHistoryPreparation';
 import { noteHistoryEdit } from './webHistoryEdits';
 import type { MessageWindow, WindowQuery } from './messageWindow';
@@ -256,8 +257,7 @@ export async function webEditMessage(expected: string, id: number, content: stri
       if (following.length < WEB_TAIL_SIZE) break;
       after = following[following.length - 1].id;
     }
-    row.content = content;
-    delete row.raw;
+    replaceFloorText(row, content);
     await hydrateWebMessages(store, [row]);
     const following = await read(store.count(IDBKeyRange.lowerBound(id)));
     const tailOnly = following <= WEB_TAIL_SIZE;

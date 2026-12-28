@@ -3,6 +3,8 @@
    富文本演出走轻量标记（⚠与 NPC_DIARY_RULE 同口径，别单改一边）：
    ~~划掉~~ / ██涂黑██（点开显形·2~5字） / 【【着重】】；稀缺配额在提示词侧约束（合计≤3处·每种≤1次——借鉴其"频次配额"设计）。
    存 npc.extra['日记']（单一真相源·cap 3 篇）。 */
+import { hasRealNpcName, useNpc, type NpcRecord } from '../store/npcStore';
+import { isPetLike } from './petEvolution';
 
 export interface NpcDiaryEntry {
   date: string;       // 世界时间写法
@@ -13,7 +15,6 @@ export interface NpcDiaryEntry {
 }
 
 export const NPC_DIARY_CAP = 3;
-export const DIARY_FAVOR_GATE = 50;   // 好感 ≥50 才偷看得到（关系不到位连日记本都摸不着）
 
 /* 解析：行协议头（日期/天气/纪念品·全半角冒号）+ 其余行=正文；没有头也认（整段当正文，日期由调用方补）*/
 export function parseDiary(raw: string): { date?: string; weather?: string; collection?: string; content: string } {
@@ -64,11 +65,22 @@ export function pushDiary(extra: Record<string, unknown> | undefined, entry: Npc
   return { ...(extra ?? {}), 日记: [entry, ...prev].slice(0, NPC_DIARY_CAP) };
 }
 
+function canWriteDiary(npc: NpcRecord): boolean {
+  return hasRealNpcName(npc) && !npc.isDead && !isPetLike(npc) && npc.npcTag !== '竞技对手';
+}
+
+// 角色去世或身份改变后，旧日记在名册和角色档案中仍可查阅。
+export type NpcDiaryBook = { npc: NpcRecord; entries: NpcDiaryEntry[]; writable: boolean };
+export function npcDiaryBook(npc: NpcRecord): NpcDiaryBook | null {
+  const entries = diariesOf(npc.extra);
+  const writable = canWriteDiary(npc);
+  return writable || entries.length ? { npc, entries, writable } : null;
+}
+
 /* ── 生成（内聚在本模块·NpcDetail 零 props 穿线，所有渲染点自动获得）──
    走 npcChatCompletion('diary') 路由（featureKey npcObserve 回退 NPC 演化接口）；
    认知边界=eventsKnownTo；污染检测拒收不落盘。 */
 export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; msg: string }> {
-  const { useNpc } = await import('../store/npcStore');
   const { useMisc } = await import('../store/miscStore');
   const { usePlayer } = await import('../store/playerStore');
   const { npcChatCompletion, npcObservationText, npcReplyCheck } = await import('./npcEvolutionHelpers');
@@ -81,8 +93,7 @@ export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; ms
 
   const rec = useNpc.getState().npcs[npcId];
   if (!rec) return { ok: false, msg: '找不到该角色' };
-  if (rec.isDead) return { ok: false, msg: '逝者的日记已随他去了' };
-  if ((rec.favor ?? 0) < DIARY_FAVOR_GATE) return { ok: false, msg: `关系还不够（好感 ${rec.favor ?? 0} / 需 ≥${DIARY_FAVOR_GATE}）——连TA的日记本放哪都不知道` };
+  if (!canWriteDiary(rec)) return { ok: false, msg: '该角色无法生成新日记。' };
   const M = useMisc.getState();
   const wn = M.worldName || '';
   const known = eventsKnownTo(M.worldEvents ?? [], rec.name || '', wn, sameWorld);
@@ -94,14 +105,14 @@ export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; ms
     rec.motiveNow && `当前动机：${String(rec.motiveNow).slice(0, 60)}`,
     rec.status && `近况：${String(rec.status).slice(0, 60)}`,
     rec.innerVoice && `此刻心绪：${String(rec.innerVoice).slice(0, 80)}`,
-    `与${playerName}（主角）的关系：好感 ${rec.favor}${rec.callPlayer ? `，你称呼TA「${rec.callPlayer}」` : ''}`,
+    `与${playerName}（主角）的关系：好感 ${rec.favor ?? 0}${rec.callPlayer ? `，你称呼TA「${rec.callPlayer}」` : ''}`,
     deeds && `你最近的经历：${deeds}`,
     known.length && `你知道的时事：${known.slice(0, 3).join('；')}`,
     `【今天】世界：${wn || '轮回乐园'}；时间：${M.worldTime || M.paradiseTime || '（未设定）'}${M.weather ? `；天气：${M.weather}` : ''}`,
   ].filter(Boolean).join('\n');
   const request = socialRequest(() => {
     const live = useNpc.getState().npcs[npcId];
-    return !!live && !live.isDead && live.name === rec.name && live.archived === rec.archived && live.frozenAt === rec.frozenAt;
+    return !!live && canWriteDiary(live) && live.name === rec.name && live.archived === rec.archived && live.frozenAt === rec.frozenAt;
   });
   const check = npcReplyCheck('NPC 日记');
   let writing = false;

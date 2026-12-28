@@ -10,7 +10,7 @@ import StatusEffectChips from './StatusEffectChips';
 import { realmFromLevel, effectiveResource } from '../systems/derivedStats';
 import { playerCombatStats } from '../systems/combatStats';
 import { useResource } from '../store/resourceStore';
-import { refillAllVitals } from '../systems/playerVitals';
+import VitalsRefill from './VitalsRefill';
 import { useCharacters } from '../store/characterStore';
 import { clampedBonus, ATTR_LABEL, ATTR_KEYS, type AttrBreak } from '../systems/attrBonus';
 import { activeGemSets } from '../systems/gemSets';
@@ -18,7 +18,7 @@ import { useGemSets } from '../store/gemSetStore';
 import { activeEquipSets } from '../systems/equipSets';
 import { useEquipSets } from '../store/equipSetStore';
 import { bioInnate, bioPower, bioStrengthLabel, nominalTierNum } from '../systems/bioStrength';
-import BioBadge from './BioBadge';
+import { RankDetails, RankPreview, TierTrigger } from './resonance/RankBadge';
 import HoloCard from './HoloCard';
 import HoloInspector from './HoloInspector';
 import { useImageGen } from '../store/imageGenStore';
@@ -32,8 +32,7 @@ import { genPortraitTags, isTagService } from '../systems/imageTags';
 import { portraitDnaLocks } from '../systems/imageDnaProfile';
 import PowerPanel, { PowerStrip, VitalGauge } from './power/PowerPanel';
 import AttrTalentPicker from './AttrTalentPicker';
-import { milestonesCrossed } from '../systems/attrTalent';
-import { pushAllocNotice } from '../systems/allocNotice';
+import { confirmPlayerAllocation } from '../systems/playerAllocation';
 import { DossierIcon, WandererEmblem } from './DossierIcon';
 import './PlayerSidebar.css';
 
@@ -172,9 +171,7 @@ export function IdentityDossier({ profile, setProfile, effAttrs }: {
         <Row label="竞技场排名"><EditText value={profile.arenaRank} onSave={(v) => setProfile({ arenaRank: v })} placeholder="（未上榜）" /></Row>
         <Row label="烙印等级"><EditText value={profile.brandLevel} onSave={(v) => setProfile({ brandLevel: v })} placeholder="（无）" /></Row>
         <Row label="契约者ID"><EditText value={profile.contractorId} onSave={(v) => setProfile({ contractorId: v })} placeholder="（未分配）" /></Row>
-        <Row label={<>生物强度<small className="block text-god">自动计算</small></>} wrap>
-          <BioBadge text={strength} fallback="（六维待定）" title="资质按基础六维计算，战力计入装备、技能和天赋加成" />
-        </Row>
+        <RankDetails tier={realmFromLevel(profile.level)} strength={strength} player />
         <Row label="世界之源"><EditNum value={Math.round((profile.worldSource ?? 0) * 10) / 10} onSave={(v) => setProfile({ worldSource: Math.round(v * 10) / 10 })} /></Row>
       </div>
     </details>
@@ -192,6 +189,7 @@ function PlayerAvatar() {
   const [gening, setGening] = useState(false);
   const [err, setErr] = useState('');
   const [libOpen, setLibOpen] = useState(false);
+  const [rankOpen, setRankOpen] = useState(false);
   const [inspectOpen, setInspectOpen] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);   // 「编辑提示词」框
   const [wardrobeOpen, setWardrobeOpen] = useState(false);   // 👗 衣柜（钦定穿搭）
@@ -260,7 +258,7 @@ function PlayerAvatar() {
             </button>}
         <div className="min-w-0">
           <div className="dossier-level">
-            <span className="dossier-rank" title="阶位由等级自动对应">{pTier}</span>
+            <TierTrigger tier={pTier} open={rankOpen} onToggle={() => setRankOpen(open => !open)} title="阶位由等级自动对应，点击查看阶位特效" />
             <span>LV.</span><EditNum value={profile.level} onSave={(v) => setProfile({ level: v })} />
           </div>
           <EditText value={profile.name} onSave={(v) => setProfile({ name: v })}
@@ -271,6 +269,7 @@ function PlayerAvatar() {
           </div>
         </div>
       </div>
+      {rankOpen && <RankPreview tier={pTier} onClose={() => setRankOpen(false)} />}
       <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
       <PortraitLibraryModal open={libOpen} onClose={() => setLibOpen(false)} onPick={(url) => setProfile({ avatar: url })} />
       <div className="dossier-tools" aria-label="立绘管理" role="group">
@@ -315,6 +314,7 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
   const [editStatus, setEditStatus] = useState(false);
   const statusInput = useRef<HTMLTextAreaElement>(null);
   const [powerOpen, setPowerOpen] = useState(false);
+  const [refillOpen, setRefillOpen] = useState(false);
   const [refillMsg, setRefillMsg] = useState('');          // 一键回满 HP/EP 的瞬时反馈
   const manyGauges = useResource(s=>s.resources.length>1 || !!(s.power?.enabled&&s.power.forms.length));
   const [showTrueAttr, setShowTrueAttr] = useState(nominalTierNum(profile.tier, profile.level) >= 4);   // 四阶起默认显示真实属性（六维即真实属性）
@@ -388,31 +388,9 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
   });
   const cancelAlloc = () => setPending({});
   const confirmAlloc = () => {
-    const cur = usePlayer.getState().profile;
-    const newAttrs = { ...cur.attrs };
-    const newReal: Partial<PlayerAttrs> = { ...(cur.realAttrs ?? {}) };
-    const queue: { key: keyof PlayerAttrs; label: string; milestone: number }[] = [];
-    const changes: string[] = [];   // 人类可读加点明细 → 注入正文事件，让 AI 知道这次淬炼
-    let useAp = 0, useRap = 0;
-    for (const def of ATTR_DEFS) {
-      const pd = pending[def.key]; if (!pd || (!pd.ap && !pd.rap)) continue;
-      const oldBase = cur.attrs[def.key] ?? 0;
-      const oldAlloc = (cur.realAttrs?.[def.key]) ?? 0;
-      const newBase = oldBase + pd.ap;            // 属性点 → +1 基础
-      const newAlloc = oldAlloc + pd.rap;         // 真实属性点 → +1 真实·直加（不动基础）
-      newAttrs[def.key] = newBase; newReal[def.key] = newAlloc; useAp += pd.ap; useRap += pd.rap;
-      if (pd.ap) changes.push(`${def.label} ${oldBase}→${newBase}（消耗${pd.ap}属性点）`);
-      if (pd.rap) changes.push(`真实${def.label}·直加 ${oldAlloc}→${newAlloc}（消耗${pd.rap}真实属性点）`);
-      // 里程碑按「真实属性 = 基础六维 + 真实属性点直加」计算（2026-06-24 起不再 ÷80；四阶起六维即真实属性）
-      for (const m of milestonesCrossed(oldBase + oldAlloc, newBase + newAlloc)) queue.push({ key: def.key, label: def.label, milestone: m });
-    }
-    if (!useAp && !useRap) return;
-    const remainAp = Math.max(0, (cur.attrPoints ?? 0) - useAp);
-    const remainRap = Math.max(0, (cur.realAttrPoints ?? 0) - useRap);
-    setProfile({ attrs: newAttrs, realAttrs: newReal, attrPoints: remainAp, realAttrPoints: remainRap });
-    // 一次性事件：让下一次主线叙事"知道"这次主动加点（点数已前端结算，余额为最新值）
-    pushAllocNotice(`【主角属性分配】${cur.name || '主角'}在属性面板自行加点：${changes.join('；')}。分配后余额——属性点${remainAp}、真实属性点${remainRap}。请在正文中将这次主动淬炼/强化自然带过（可简略），并以此余额为准；点数已由前端确定性结算，勿再提示"有未用点数"或重发点数。`);
+    const queue = confirmPlayerAllocation(pending);
     setPending({});
+    if (!queue) return window.alert('可用属性点已变化，请重新选择加点数量。');
     if (queue.length) setPickerQueue(queue);
   };
 
@@ -469,12 +447,17 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
           })()}
           <div className="dossier-vital-tools">
             <button
-              onClick={(e) => { e.stopPropagation(); const r = refillAllVitals(); setRefillMsg(`已回满 · 主角${r.team ? ` + ${r.team} 名队友` : ''}`); setTimeout(() => setRefillMsg(''), 2500); }}
-              title="把主角和在场/常驻队友的 HP/EP 一键回满到各自上限（手动，不影响正文驱动）"
-            >全队回满</button>
+              type="button" aria-haspopup="dialog" disabled={powerBlocked}
+              onClick={e => { e.stopPropagation(); setRefillOpen(true); }}
+              title={powerBlocked ? '请先完成当前操作' : '查看全队手动回满预览，确认后修改生命和能量，保留伤势'}
+            >手动回满</button>
             <button type="button" aria-haspopup="dialog" aria-expanded={powerOpen} onClick={()=>setPowerOpen(true)}>力量体系</button>
           </div>
           {refillMsg && <div role="status" className="text-xs text-god text-center">{refillMsg}</div>}
+          {refillOpen && <VitalsRefill blocked={powerBlocked} close={message => {
+            setRefillOpen(false);
+            if (message) { setRefillMsg(message); setTimeout(() => setRefillMsg(''), 2500); }
+          }} />}
           {powerOpen && <PowerPanel blocked={powerBlocked} close={()=>setPowerOpen(false)} />}
         </div>
 

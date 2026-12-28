@@ -1,16 +1,19 @@
 import { isMainQuest, type MiscTask } from '../store/miscStore';
 import type { StoryThread } from '../store/miscStore';
 import { activeThreads, DUN_AGE, threadAge } from './plotThreads';
+import { currentQuestRing, questRings, ringLabel } from './questRings';
+import { withoutWorldPrefix } from './displayClock';
 
-export function pickThreads(threads: StoryThread[] | undefined, turn: number, cap = 6, currentWorld?: string) {
+export function pickThreads(threads: StoryThread[] | undefined, turn: number, cap = 6, currentWorld?: string,
+  reminderAge = DUN_AGE, reminderLimit = cap) {
   return activeThreads(threads ?? [], currentWorld).map(t => {
     const age = threadAge(t, turn);
-    const stale = age == null || age >= DUN_AGE;
+    const stale = age == null || age >= reminderAge;
     return { ...t, stale, age: stale ? age : null };
   }).sort((a,b) => {
     const rank = (t: typeof a) => t.stale ? t.age ?? Infinity : -1;
     return rank(b) - rank(a);
-  }).slice(0, cap);
+  }).slice(0, cap).map((t, i) => i < reminderLimit ? t : { ...t, stale: false, age: null });
 }
 
 // ─── 任务（读 miscStore.tasks）───────────────────────────────────────────────
@@ -24,23 +27,22 @@ export interface QuestBrief {
   ringGoal: string;    // 当前 active 环的目标；单环任务为 ''
   ringIdx: number;     // 当前环序号（1-based）；0=无环路线图
   ringTotal: number;   // 总环数；0=无环路线图
+  ringEnd: string;
+  ringLabel: string;
   progress: string;    // 上回合实质推进（杂项演化每轮更新）
   endTime: string;     // 截止（绝对游戏时间）
 }
 
-/** 当前正在执行的环：优先按 currentRing 对齐 idx，否则取第一个 status==='active'。 */
-function activeRing(t: MiscTask) {
-  const rings = t.rings;
-  if (!Array.isArray(rings) || !rings.length) return null;
-  const byIdx = typeof t.currentRing === 'number' ? rings.find((r) => r?.idx === t.currentRing) : undefined;
-  return byIdx ?? rings.find((r) => r?.status === 'active') ?? null;
+export function stripTime(world: string, time: string, weather: string) {
+  const clock = world && world === time ? '' : withoutWorldPrefix(world, time);
+  return [clock, world, weather].filter(Boolean).join(' · ');
 }
 
 /** 进行中任务（miscStore.tasks 本身就只存未结算的）；主线排最前，其余保持既有顺序。 */
-export function pickQuests(tasks: MiscTask[] | undefined, cap = 6): QuestBrief[] {
+export function pickQuests(tasks: MiscTask[] | undefined, cap = Infinity): QuestBrief[] {
   const list = Array.isArray(tasks) ? tasks : [];
   const out: QuestBrief[] = list.map((t) => {
-    const ring = activeRing(t);
+    const ring = t ? currentQuestRing(t) : null;
     return {
       id: String(t?.id ?? ''),
       name: String(t?.name ?? '').trim(),
@@ -50,6 +52,8 @@ export function pickQuests(tasks: MiscTask[] | undefined, cap = 6): QuestBrief[]
       ringGoal: String(ring?.goal ?? '').trim(),
       ringIdx: Number(ring?.idx ?? 0) || 0,
       ringTotal: Array.isArray(t?.rings) ? t.rings.length : 0,
+      ringEnd: String(ring?.endTime ?? '').trim(),
+      ringLabel: t ? ringLabel(questRings(t), ring?.idx) : '',
       progress: String(t?.progress ?? '').trim(),
       endTime: String(t?.endTime ?? '').trim(),
     };

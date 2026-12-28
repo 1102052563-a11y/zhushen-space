@@ -100,6 +100,13 @@ export const useApiDebugLog = create<ApiDebugState>((set, get) => ({
 
 /** 非 hook 访问（apiChatFallback 等在非组件环境调用） */
 export const apiDebugLog = {
+  markSettlement(id: number, marks: Pick<NarrativeTiming, 'variablesMs' | 'readyMs'>) {
+    useApiDebugLog.setState(s => {
+      const call = s.calls.find(c => c.id === id);
+      if (!call?.ok || !call.timing || call.timing.aborted) return s;
+      return { calls: s.calls.map(c => c !== call ? c : { ...c, timing: { ...call.timing!, ...marks } }) };
+    });
+  },
   // 每个候选接口都可能使用不同的提示词。保留最后一次尝试的实际文本输入和用量。
   replaceInput(id: number, messages: { role: string; content: string }[]) {
     if (id < 0 || !useApiDebugLog.getState().calls.some(c => c.id === id)) return;

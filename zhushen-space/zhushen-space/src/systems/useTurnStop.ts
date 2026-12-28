@@ -2,16 +2,13 @@ import { useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction }
 import { abortAllApiCalls } from './apiChat';
 import { onCancelBackground } from './backgroundTasks';
 import { abortAllImageGen } from './imageGen';
-import type { NarrativePlanning } from './narrativePlanning';
 import type { TurnManager } from './turnManager';
 import type { useTurnReviews } from './useTurnReviews';
 
 interface Session {
   turns: TurnManager;
   saves: { isSavingPoint(): boolean };
-  planning: Pick<NarrativePlanning, 'clearDraft' | 'resolveReview'>;
   reviews: Pick<ReturnType<typeof useTurnReviews>, 'cancel'>;
-  reviewLoading: boolean;
   stopAutoAdvance(): void;
   setGenError: Dispatch<SetStateAction<string>>;
   resetImagePhases(): void;
@@ -30,10 +27,7 @@ export function createTurnStop(current: () => Session) {
   }
 
   function cancelReviews() {
-    const { reviewLoading, reviews, planning } = current();
-    if (reviewLoading) stopGeneration();
-    reviews.cancel();
-    planning.resolveReview(null);
+    current().reviews.cancel();
   }
 
   function stopAllPhases() {
@@ -49,9 +43,7 @@ export function createTurnStop(current: () => Session) {
   function bind() {
     const release = onCancelBackground(() => {
       const s = current();
-      if (s.reviewLoading) stopGeneration();
       s.reviews.cancel();
-      s.planning.clearDraft();
       abortAllApiCalls();
       abortAllImageGen();
       s.resetImagePhases();

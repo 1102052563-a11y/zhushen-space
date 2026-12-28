@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { lastRow, recentNarrative } from './recentNarrative';
+import { lastRow, pendingNarratives, recentNarrative } from './recentNarrative';
 import type { ChatMessage } from './chatMessage';
 
 const row = (id: number, role: ChatMessage['role'] = 'assistant'): ChatMessage => ({ id, role, content: '楼' + id });
@@ -25,4 +25,11 @@ it('万楼历史只向前找所需正文，不复制整个数组', () => {
   expect(recentNarrative(rows, '本轮', 3, 10001)).toContain('楼9999');
   expect(lastRow(rows, m => m.id < 10000)?.id).toBe(9999);
   expect(lastRow([], () => true)).toBeUndefined();
+});
+
+it('参考和追补共用正式楼编号，跳过草稿、空楼和未来楼，追补不跨越 MVU', () => {
+  const rows = [row(1), { ...row(2), mvu: { code: '已结算' } }, row(3), { ...row(4), narrativeDraft: 'run' },
+    { ...row(5), content: ' ' }, row(6, 'user'), row(7), row(8)];
+  expect(recentNarrative(rows, '当前', 4, 7)).toBe('【前3回合正文】\n楼1\n\n【前2回合正文】\n楼2\n\n【前1回合正文】\n楼3\n\n【本回合正文】\n当前');
+  expect(pendingNarratives(rows, '当前', 7, 4, 4, 4)).toEqual([{ turn: 4, content: '当前' }, { turn: 3, content: '楼3' }]);
 });

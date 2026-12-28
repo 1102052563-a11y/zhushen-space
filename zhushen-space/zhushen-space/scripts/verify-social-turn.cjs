@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
 const merchant = '雾港哨兵';
 const token = '拂晓徽记';
-const chest = '雾港宝箱';
-const replacement = '潮汐印记的新箱子';
+const chest = '雾港补给';
+const replacement = '带潮汐印记的新补给';
 const oldMessage = '昨天的口令还在吗';
 const oldResponse = '旧口令是潮汐';
 const newMessage = '今天的口令是什么';
@@ -36,24 +36,27 @@ async function scenario(browser, mode) {
     models: sell ? ['text', 'npc', 'channel', 'enhance'] : ['text', 'npc', 'channel'], progress,
     delayed: mode === 'reopen' ? oldMessage : late ? bargain : undefined,
     onDialog(dialog) {
-      if (mode === 'reopen' && dialog.type() === 'confirm' && dialog.message().includes('删除与 ' + merchant)) return true;
+      if (mode === 'reopen' && dialog.type() === 'confirm' && dialog.message().includes('删除私信「' + merchant)) return true;
     },
     async respond({ model, prompt, gate }) {
       if (model === 'text') {
         requests.push(prompt);
         if (requests.length > 1) return '哨兵转身离去。';
         return '雾港哨兵推开了仓库的门。\n<state>\ncurrency.乐园币 += 500\n</state>' +
-          (sell ? '\n<upstore>\ncreateItem({"name":"雾港宝箱","category":"消耗品","quantity":1,"gradeDesc":"白色"})\n</upstore>' : '');
+          (sell ? '\n<upstore>\ncreateItem({"name":"雾港补给","category":"消耗品","subType":"宝箱","quantity":1,"gradeDesc":"白色"})\ncreateItem({"name":"雾港宝箱","category":"消耗品","quantity":1,"gradeDesc":"白色"})\n</upstore>' : '');
       }
       if (model === 'npc') {
-        if (prompt.includes('NPC 初始物资')) return '{"kits":[]}';
+        // 重开场景保留一次失败的提示，验证它不挡住会话控制。
+        if (prompt.includes('NPC 初始物资')) return mode === 'reopen'
+          ? '{"kits":[]}' : '{"kits":[{"npcId":"C1","storage":[{"name":"水壶"}]}]}';
         if (requests.length === 1) return '<upstore>\nadd("C1",{"1":"雾港哨兵|男","2":"一阶","npcTag":"契约者"})\n</upstore>';
       }
       if (model === 'enhance' && sell) {
         calls.push('open');
         const count = Number(prompt.match(/输出长度为 (\d+) 的 JSON 数组/)?.[1]);
         return JSON.stringify(Array.from({ length: count }, (_, i) => ({
-          slot: i + 1, name: i ? '附赠品' + i : chest, category: '消耗品', effect: replacement,
+          slot: i + 1, name: i ? '附赠品' + i : calls.filter(k => k === 'open').length === 1 ? '雾港干粮' : chest,
+          effect: replacement, // 随机产出可能锁定为材料等类别，沿用槽位类型。
         })));
       }
       if (model === 'channel') {
@@ -81,7 +84,7 @@ async function scenario(browser, mode) {
       return '[]';
     },
   });
-  const panel = page.locator('header').filter({ hasText: '一对一私聊' }).locator('..');
+  const panel = page.locator('[data-sheet="Dm"]');
   const button = name => panel.getByRole('button', { name, exact: true });
   const send = async text => {
     const input = panel.getByPlaceholder('私信 ' + merchant);
@@ -101,9 +104,9 @@ async function scenario(browser, mode) {
     if (mode === 'reopen') {
       await send(oldMessage);
       await until(() => calls.includes('old'));
-      await button('🗑').click();
-      await panel.getByText(/还没有私信/).waitFor();
-      await button('✕').click();
+      await button('删除会话').click();
+      await panel.getByRole('heading', { name: '发起私信' }).waitFor();
+      await panel.locator('[data-sheet-close]').click();
       await open();
       await send(newMessage);
       await until(s => s.live.messages.some(m => m[1] === newResponse));
@@ -116,15 +119,15 @@ async function scenario(browser, mode) {
     }
     if (sell) {
       assert.equal(first.live.boxes.length, 1);
-      await button('🤲 给予/出售').click();
-      const option = panel.getByRole('option', { name: /雾港宝箱/ });
+      await button('给予/出售').click();
+      const option = panel.getByRole('option', { name: /雾港补给/ });
       await panel.getByRole('combobox').selectOption(await option.getAttribute('value'));
       await panel.getByPlaceholder(/^期望售价/).fill('25');
     } else if (transfer) {
-      await button('💸 转账').click();
+      await button('转账').click();
       await panel.getByPlaceholder('转账金额').fill('17');
     } else {
-      await button('💰 购买').click();
+      await button('购买').click();
       await panel.getByPlaceholder('想要的物品名').fill(token);
     }
     await button('发起').click();
@@ -138,15 +141,19 @@ async function scenario(browser, mode) {
     if (transfer) assert.equal(await button('讨价还价').count(), 0, '转账不能由 NPC 改价');
     let boxes = pending.boxes;
     if (sell) {
-      // 挂单后开启原物，特意开出同名同品级物品。旧报价不能把新货当作原件。
-      await button('✕').click();
+      // 挂单后开掉原物，再从另一个箱子中得到与原物同名的新物品。禁止宝箱开出自身。
+      await panel.locator('[data-sheet-close]').click();
       await page.getByText('开箱', { exact: true }).first().click();
       const dialog = page.getByRole('heading', { name: /开启宝箱/ }).locator('..').locator('..');
       const action = name => dialog.getByRole('button', { name });
+      await action(/雾港补给/).click();
+      await action(/开启（共 1 只/).click();
+      await action(/全部收入/).click();
+      await until(s => !s.live.boxes.length);
       await action(/雾港宝箱/).click();
       await action(/开启（共 1 只/).click();
       await action(/全部收入/).click();
-      await action(/雾港宝箱/).waitFor();
+      await until(s => s.live.boxes[0]?.[3] === replacement);
       await action('✕').click();
       boxes = (await until(s => s.live.boxes[0]?.[3] === replacement)).live.boxes;
       assert.equal(boxes.length, 1);
@@ -187,14 +194,14 @@ async function scenario(browser, mode) {
     else await accept.evaluate(el => { el.click(); el.click(); });
     await panel.getByText(cancelled ? '已取消' : '✓ 已成交', { exact: true }).waitFor();
     if (late) await deliver();
-    assert.deepEqual(calls, late ? ['buy', 'haggle'] : sell ? ['sell', 'open'] : [kind]);
+    assert.deepEqual(calls, late ? ['buy', 'haggle'] : sell ? ['sell', 'open', 'open'] : [kind]);
     const { live } = await until(s => cancelled || s.live.coin !== first.live.coin);
     assert.deepEqual(live.deals, [[kind, cancelled ? 'cancelled' : 'done', amount]], '迟到议价不能覆盖原卡或补发新卡');
     assert.equal(live.coin, first.live.coin - (cancelled ? 0 : amount));
     assert.deepEqual(live.boxes, boxes, '已失效的旧报价不得消耗同名新物品');
     assert.equal(live.tokens, transfer || cancelled ? 0 : 1);
     assert.equal(live.messages.filter(m => m[0] === 'system' && m[1].includes('已与')).length, cancelled ? 0 : 1);
-    await button('✕').click();
+    await panel.locator('[data-sheet-close]').click();
     await composer.fill('继续巡逻。');
     await composer.press('Enter');
     const second = await settled(2);

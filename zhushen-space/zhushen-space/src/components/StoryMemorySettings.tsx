@@ -55,12 +55,14 @@ function Models() {
   const fetchModels = useSettings(s => s.fetchNmModels);
   const route = useSettings(s => s.apiRoutes?.nm);
   const first = route?.map(id => library.find(x => x.id === id)).find(x => x?.enabled && x.apiKey && x.baseUrl);
-  const base = first || (shared ? textApi : api);
+  const textRoute = useSettings(s => s.apiRoutes?.text);
+  const textFirst = shared && textRoute?.map(id => library.find(x => x.id === id)).find(x => x?.enabled && x.apiKey && x.baseUrl);
+  const base = first || textFirst || (shared ? textApi : api);
   const options = [...new Set([base.modelId, ...nmModels, ...models, ...library.map(x => x.modelId)].filter(Boolean))];
   const list = useId();
   return <section className="sm-card">
     <h3><Icon name="api"/>模型配置</h3>
-    <p>留空时使用{first ? '剧情记忆路由' : shared ? '正文接口' : '独立接口'}的默认模型{base.modelId && ' · ' + base.modelId}。</p>
+    <p>留空时使用{first ? '剧情记忆路由' : textFirst ? '正文路由' : shared ? '正文接口' : '独立接口'}的默认模型{base.modelId && ' · ' + base.modelId}。</p>
     <div className="sm-grid">
       <label className="sm-field">索引模型<input list={list} value={cfg.indexModel}
         placeholder="跟随默认" onChange={e => set({ indexModel: e.target.value })}/></label>
@@ -74,7 +76,7 @@ function Models() {
     <details className="sm-more">
       <summary>接口与路由</summary>
       <div className="sm-stack">
-        <p>有可用路由时，索引只使用首个接口，独立总结可依次尝试。未指定路由时使用下方配置。</p>
+        <p>有可用路由时，索引只使用首个接口，独立总结可依次尝试。未指定记忆路由时，开启共用将跟随当前正文路由。</p>
         {library.length > 0 && <ApiRoutePicker routeKey="nm"/>}
         <label className="sm-toggle"><span>共用正文接口</span>
           <input type="checkbox" role="switch" checked={shared} onChange={e => setShared(e.target.checked)}/>
@@ -102,6 +104,37 @@ function Models() {
   </section>;
 }
 
+export function ThreadSettings({ expanded = false }: { expanded?: boolean }) {
+  const cfg = useSettings(s => s.storyConfig);
+  const set = useSettings(s => s.setStoryConfig);
+  const strip = useSettings(s => s.storyStrip);
+  const setStrip = useSettings(s => s.setStoryStrip);
+  return <details className="sm-card sm-more sm-thread-options" open={expanded || undefined}>
+    <summary><Icon name="general" size={17}/>伏笔设置</summary>
+    <div className="sm-stack">
+      <label className="sm-toggle">
+        <span>小总结自动跟踪伏笔<small>提取新线索，并根据剧情更新状态。关闭后保留已有记录。</small></span>
+        <input type="checkbox" role="switch" aria-label="小总结自动跟踪伏笔" checked={cfg.trackThreads}
+          onChange={e => set({ trackThreads: e.target.checked })}/>
+      </label>
+      <label className="sm-toggle">
+        <span>正文下方显示伏笔<small>在楼层信息条展示当前世界的未了线索，最多 6 条。</small></span>
+        <input type="checkbox" role="switch" aria-label="正文下方显示伏笔" checked={strip.on && strip.thread}
+          onChange={e => setStrip(e.target.checked ? { on: true, thread: true } : { thread: false })}/>
+      </label>
+      <label className="sm-toggle">
+        <span>提醒 AI 跟进久未推进的线索<small>适用于手动添加、参谋写入和旧档中的线索。小总结里的伏笔随相关记忆调用。</small></span>
+        <input type="checkbox" role="switch" aria-label="提醒 AI 跟进久未推进的线索" checked={cfg.remindThreads}
+          onChange={e => set({ remindThreads: e.target.checked })}/>
+      </label>
+      {cfg.remindThreads && <div className="sm-grid">
+        <Amount field="reminderAge" label="无进展满" unit="回合"/>
+        <Amount field="reminderLimit" label="每回合最多提醒" unit="条"/>
+      </div>}
+    </div>
+  </details>;
+}
+
 export default function StoryMemorySettings() {
   const cfg = useSettings(s => s.storyConfig);
   const set = useSettings(s => s.setStoryConfig);
@@ -124,6 +157,7 @@ export default function StoryMemorySettings() {
         <Amount field="largeLength" label="大总结目标" unit="字"/>
       </div>
     </section>
+    <ThreadSettings/>
     <section className="sm-card">
       <h3><Icon name="search"/>回合前索引</h3>
       <div className="sm-modes" role="group" aria-label="索引模式">
@@ -148,8 +182,11 @@ export default function StoryMemorySettings() {
       <div className="sm-stack">
         <div className="sm-grid">
           <Amount field="budget" label="资料总预算" unit="字符"/>
-          <Amount field="requestTimeout" label="请求超时" unit="秒"/>
+          <Amount field="indexWait" label="索引最多等待" unit="秒"/>
+          <Amount field="requestTimeout" label="接口空闲超时" unit="秒"/>
+          <Amount field="summaryFirstByteTimeout" label="总结首包等待" unit="秒"/>
         </div>
+        <p>剧情索引超过等待时间会自动改用本地匹配，直接继续生成正文。此限制不影响剧情总结。空闲超时按连续未收到新数据的时间计算。</p>
         <label className="sm-field">索引附加提示词<textarea rows={3} value={cfg.indexPrompt}
           placeholder="例如，优先选择与当前约定相关的资料" onChange={e => set({ indexPrompt: e.target.value })}/></label>
         <label className="sm-field">总结附加提示词<textarea rows={3} value={cfg.summaryPrompt}

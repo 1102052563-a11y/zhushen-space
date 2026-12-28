@@ -3,7 +3,7 @@ import { IdleHistory } from './idleHistory';
 import type { ChatMessage } from './chatMessage';
 
 function rows(id: number, extra: object = {}): ChatMessage[] {
-  return [{ id, role: 'user', content: '风 🌙\n过门廊', raw: undefined, choices: ['左边', '右边'], ...extra }];
+  return [{ id, role: 'user', content: '风 🌙\n过门廊', raw: undefined, inputImages: ['图片一', '图片二'], ...extra }];
 }
 
 it('按需恢复可序列化的私有副本，包括空值、非连续主键和可选字段', async () => {

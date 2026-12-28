@@ -1,0 +1,21 @@
+.rs-mark {
+  --rs-soft: color-mix(in srgb,var(--rs-color) 44%,#fff);
+  isolation:isolate;display:inline-flex;align-items:center;justify-content:center;
+  vertical-align:middle;position:relative;white-space:nowrap;flex:none;max-width:100%;
+  font:700 italic 17px/1 "Times New Roman",serif;letter-spacing:0;
+  color:var(--rs-color);background:#0a0f1b;border-radius:4px;min-height:1.55em;
+}
+.rs-mark[data-compact=true]{font-size:12px;min-height:17px}
+.rs-mark b{display:inline-block;position:relative;line-height:1.28;min-width:1.45em;text-align:center;color:var(--rs-soft);padding-inline:.08em}
+.rs-mark svg{display:block;color:var(--rs-color);width:1.22em;height:1.52em;flex:none}
+.rs-mark[data-compact=true] svg{width:.86em;height:1.15em}
+.rs-mark svg:last-child{transform:scaleX(-1)}
+.rs-mark[data-lit=true] b::after{content:"";position:absolute;left:0;right:0;height:1.5px;bottom:0;background:linear-gradient(90deg,transparent,var(--rs-color),var(--rs-soft),var(--rs-color),transparent);background-size:155%}
+.rs-mark b i{position:absolute;bottom:-1px;inset-inline:0;font:normal 4px/1 sans-serif;letter-spacing:1px;text-align:center}
+.rs-mark[data-lit=true][data-max=true] b::before{content:"";position:absolute;top:-.14em;left:14%;right:14%;height:.2em;background:var(--rs-color);clip-path:polygon(0 100%,26% 0,39% 55%,50% 0,60% 55%,74% 0,100% 100%,50% 73%)}
+@media(prefers-reduced-motion:no-preference){
+ .rs-mark[data-lit=true] b::after{animation:rs-glide 2.3s ease-in-out infinite alternate}
+ .rs-mark[data-lit=true][data-max=true] svg g{animation:rs-spark 1.4s ease-in-out infinite alternate}
+}
+@keyframes rs-glide{from{background-position:0 0}to{background-position:100% 0}}
+@keyframes rs-spark{from{opacity:.65}to{opacity:1}}

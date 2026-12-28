@@ -1,5 +1,6 @@
 import { generationScope } from './generationDiagnostics';
-import { resolveApiChain, useSettings } from '../store/settingsStore';
+import { useSettings } from '../store/settingsStore';
+import { teamApiChain } from './teamApi';
 import { apiChatFallback } from './apiChat';
 import { lenientJsonParse } from './stateParser';
 import { usePlayer } from '../store/playerStore';
@@ -9,7 +10,7 @@ import { useTeam, TEAM_RANKS, buildTeamSystemPrompt, type TeamRank, type TeamMem
 /* ════════════════════════════════════════════
    加入他人冒险团·全量生成（systems/adventureTeamGen.ts）
    - 触发：私聊中 NPC 同意接纳主角 → 弹窗确认 → 调用本模块
-   - 用「冒险团演化」的 API（resolveApiChain('team', 正文API兜底)），一次性产出整支冒险团信息
+   - 复用「冒险团演化」的路由，一次性产出整支冒险团信息
    - 主角【不是】领导人；按冒险团固定格式给"所有信息"（团名/阶位/团长/全部成员/团队效果/大事记）
    - 解析 <冒险团>{JSON}</冒险团> → useTeam.joinTeam(...)（全量写入，B1 作为普通成员）
 ════════════════════════════════════════════ */
@@ -124,11 +125,9 @@ export interface JoinGenResult { ok: boolean; teamName?: string; error?: string 
 /** 主流程：调团队 API 全量生成冒险团 → 写入 useTeam（主角作为非团长成员加入）。*/
 export async function generateJoinedTeam(npc: NpcRecord): Promise<JoinGenResult> {
   const T = useTeam.getState();
-  const ss = useSettings.getState();
-  const legacy = T.teamUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : T.teamApi;
-  const chain = resolveApiChain('team', legacy);
-  if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
-    return { ok: false, error: '冒险团 API 未配置（设置→变量管理→🛡 冒险团演化→API；或复用正文接口）' };
+  const chain = teamApiChain(T, useSettings.getState());
+  if (!chain.length) {
+    return { ok: false, error: '没有可用的冒险团接口。请在「变量管理 → 冒险团演化 → API 设置」核对接口地址、密钥和模型。' };
   }
 
   const messages = [
@@ -138,7 +137,7 @@ export async function generateJoinedTeam(npc: NpcRecord): Promise<JoinGenResult>
 
   const responseCheck = generationScope();
   try {
-    const { content } = responseCheck.watch(await apiChatFallback(chain, messages, { promptTask: 'teamJoin', timeoutMs: 120000 }));
+    const { content } = responseCheck.watch(await apiChatFallback(chain, messages, { promptTask: 'teamJoin', timeoutMs: 120000, requireContent: true }));
     const blockM = content.match(/<冒险团>([\s\S]*?)<\/冒险团>/);
     const jsonStr = blockM ? blockM[1].trim() : content.trim();
     const data = lenientJsonParse(jsonStr);

@@ -3,13 +3,15 @@ import { useMisc } from '../../store/miscStore';
 import { type NpcRecord } from '../../store/npcStore';
 import { BIO_TIER_NAMES, clampToTierWindow, nominalTierNum, peakCapForTier, tierWindow } from '../bioStrength';
 import { attrCapForTier, lvFromRealm, TIERS, TIER_LEVEL_RANGE } from '../derivedStats';
-import { DISP_AXES, DISP_DEFAULT, DISP_TURN_CAP, DISP_TURN_CAP_STRONG, DISP_ZH, hasStrongEvent, nearName } from '../dispositionGuard';
+import { DISP_AXES, DISP_DEFAULT, DISP_ZH, nearName } from '../dispositionGuard';
+import { planRelationship, relationshipName, type RelationAxis } from '../npcRelationship';
 import { currentWorldPeakTier } from '../evolutionWorldLore';
 import { ATTR_STEP_BASE, ATTR_STEP_PCT, ATTR_STEP_STRONG_BASE, ATTR_STEP_STRONG_PCT, BREAKTHROUGH_KW,
   EVIDENCE_WIN, LV_STEP_MAX, parseRealmParts, TIER_STEP_MAX, tierIdxOf } from '../npcGrowthGuard';
 import { npcLuckBase } from '../narrativeVitals';
 import { isCompanionTag, isPetLike } from '../petEvolution';
 import { PRIVATE_KEYS } from '../privateCols';
+import { isRelaxedMvu } from './relaxed';
 import { type Data, bool, check, dimensions, dimKeys, fields, line, numeric, plain, record, snapshot, strings, textPatch } from './castFields';
 
 const text = {
@@ -20,7 +22,8 @@ const text = {
   自述: 'selfNarration', 范例台词: 'sampleLines', 原则底线: 'principles', 生图标签: 'imageTags',
   新增小传: 'lifeStory', 新增心声: 'innerVoice',
 } as const;
-const frozen = ['contractorId'];
+// 小传只向模型公开是否已有内容。改写已有小传由玩家在详情页单独发起。
+const frozen = ['contractorId', 'lifeStory'];
 const extraNames = ['化名', '伪装境界', '驻颜理由', '外貌年龄', '额外寿元', '位置', '种族', '所属势力', '立场'];
 const axes = Object.fromEntries(DISP_AXES.map(k => [DISP_ZH[k], k]));
 export const profileFields = new Map<string, string>(Object.entries({
@@ -43,10 +46,10 @@ export function profileView(n: NpcRecord): Data & { _锁定: string[] } {
     _真实属性: snapshot(n.realAttrs ?? {}), _属性点: n.attrPoints ?? 0, _真实属性点: n.realAttrPoints ?? 0, _技能点: n.skillPoints ?? 0,
     _HP系数: snapshot(n.hpRatio ?? {}), _EP系数: snapshot(n.epRatio ?? {}),
     _已有小传: !!n.lifeStory, 新增小传: '', _心声回合: n.innerVoiceAt ?? null, 新增心声: '',
-    _归属世界: plain(n.worldName), _队友: !!n.partyMember, _队伍世界: plain(n.partyWorld), _队伍职责: plain(n.partyRole),
+    _归属世界: plain(n.worldName), _队伍职责: plain(n.partyRole),
     退出队伍: false, _好友: !!n.isFriend, _羁绊: !!n.isBond, _长期保留: !!n.keepForever,
     _有头像: !!n.avatar, _头像标签: plain(n.avatarTags), _头像提示词: snapshot(n.avatarPrompt ?? ''),
-    _形象特征: snapshot(n.imageDna ?? null), _助战: !!n.assistCardId, _纪念英灵: !!n.monumentId,
+    _形象特征: snapshot(n.imageDna ?? null), _助战: !!n.assistCardId,
     _自主行动: snapshot(n.auto ?? null), _已发初始装备: !!n.kitDone, _最近在场回合: n.lastSeenTurn ?? null,
     _锁定: [...Array.from(profileFields).filter(([_label, field]) =>
       isLockedKey(lkNpcField(n.id, field)) || (frozen.includes(field) && n[field as keyof NpcRecord]))
@@ -55,7 +58,7 @@ export function profileView(n: NpcRecord): Data & { _锁定: string[] } {
   };
 }
 
-export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh = false) {
+export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh = false, eventId?: string) {
   // 年龄、烙印、排名和编号在档案内都是字符串。模型可能返回整数，带前导零的字符串按原样保留。
   const values = { ...diff };
   for (const key of ['年龄', '烙印等级', '竞技场排名', '契约者编号']) {
@@ -97,16 +100,32 @@ export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh 
     }
     patch.extra = patchExtra;
   }
-  // 剧情只用于放宽变动幅度，不能以缺少关键词为由取消本轮写入。
-  const rates = !fresh && hasStrongEvent(name, narrative) ? DISP_TURN_CAP_STRONG : DISP_TURN_CAP;
-  for (const key of DISP_AXES) {
-    const label = DISP_ZH[key];
+  // 正式 JSONPatch 先按协议求出目标值，再与常规演化共用本轮基准。
+  // 兼容没有行动批次的旧版宽松档案校正。新建档仍按明确的初始设定处理。
+  const relaxed = isRelaxedMvu();
+  const valuesByAxis: Partial<Record<RelationAxis, number>> = {};
+  for (const key of [...DISP_AXES, 'favor'] as const) {
+    const label = key === 'favor' ? '好感度' : DISP_ZH[key];
     if (!(label in diff)) continue;
-    const prev = Math.max(0, Math.min(100, n[key] ?? DISP_DEFAULT[key]));
-    const step = fresh ? 100 : rates[key];
-    patch[key] = numeric(diff[label], label, Math.max(0, prev - step), Math.min(100, prev + step));
+    if (fresh) {
+      if (key !== 'favor') patch[key] = numeric(diff[label], label, 0, 100);
+    } else valuesByAxis[key] = numeric(diff[label], label, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, false);
   }
-  const strong = !fresh && '基础属性' in diff && nearName(name, narrative, BREAKTHROUGH_KW, EVIDENCE_WIN);
+  if (Object.keys(valuesByAxis).length) {
+    const { turnCount: turn, worldName: world } = useMisc.getState();
+    const result = planRelationship(n, valuesByAxis, {
+      turn, world, narrative, name: relationshipName(n, narrative),
+      eventId, legacyRelaxed: !eventId && relaxed,
+    });
+    for (const key of Object.keys(valuesByAxis) as RelationAxis[]) {
+      const actual = result[key] ?? n[key];
+      if (actual != null && actual !== valuesByAxis[key]) {
+        numeric(valuesByAxis[key], key === 'favor' ? '好感度' : DISP_ZH[key], actual, actual);
+      }
+    }
+    Object.assign(patch, result);
+  }
+  const strong = !fresh && '基础属性' in diff && (relaxed || nearName(name, narrative, BREAKTHROUGH_KW, EVIDENCE_WIN));
   if ('阶位' in diff) {
     const input = line(diff.阶位, '阶位', 120);
     const target = parseRealmParts(input);

@@ -1,10 +1,13 @@
 import { useMisc, isMainQuest, mergeRings, type MiscTask, type ArchivedTask, type WorldEvent, type QuestRing } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
+import { currentQuestRing, questRings, ringLabel } from './questRings';
 import { isHomeWorld } from './playerVitals';
-import { guardTimeAdvance } from './evoGuard';
+import { reportConsistency } from './evoGuard';
+import { planClocks, type ActionClock, type Clocks } from './worldClock';
 import { normVisibility } from './worldEvent';
 import { sameWorld } from './worldScope';
 import { miscCommandLines, parseQuestCommand } from './questCommands';
+import { appendPublishedRing, publishedContinuation } from './questContinuation';
 import { evidenceAnchored, filterAiTaskPatch, gateNewAiTask, gateRingAdvance, gateRingsPatch, gateTaskSettle, isTerminalTaskStatus } from './questGuard';
 import { logArbitration } from './npcGrowthGuard';
 import { useCanonRoute } from '../store/canonRouteStore';
@@ -119,7 +122,7 @@ function patchFromCols(o: Record<string, any>): Partial<MiscTask> {
   return p;
 }
 
-export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; domain?: 'all' | 'tasks' | 'world'; narrative?: string; derivations?: Set<string>; consumed?: Set<string> } = {}): number {
+export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; domain?: 'all' | 'tasks' | 'world'; narrative?: string; derivations?: Set<string>; consumed?: Set<string>; preserveTaskId?: string; allowContinuation?: boolean; actionClock?: ActionClock; clockNotes?: string[] } = {}): number {
   // 同一次模型返回分域落库。MVU 的世界操作仍仅允许 world，任务不能借此进入任务面板。
   const dom = opts.domain ?? 'all';
   const doTasks = dom !== 'world';
@@ -177,7 +180,29 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
     return !!mm && mm[1].trim() !== (M.worldName || '').trim();
   })();
   let n = 0;
-  for (const raw of (doTasks ? miscCommandLines(reply) : block.split('\n'))) {
+  const lines = doTasks ? miscCommandLines(reply) : block.split('\n');
+  if (doWorld) {
+    const proposed: Partial<Clocks> = {};
+    for (const line of lines) {
+      const match = /^timeLocation\.(paradiseTime|worldTime)\s*=\s*"([^"]*)"$/.exec(line.trim());
+      if (match) proposed[match[1] as keyof Clocks] = match[2];
+    }
+    if (Object.keys(proposed).length) {
+      const fixed = opts.actionClock;
+      const next = planClocks({ worldTime: M.worldTime, paradiseTime: M.paradiseTime }, proposed, {
+        entering: blockSwitchesWorld, home: isHomeWorld(M.worldName), narrative: opts.narrative,
+        fixed: fixed?.worldName === M.worldName && fixed.end === M.worldTime ? fixed : undefined,
+        reject(reason) { reportConsistency('time-regression', reason); opts.clockNotes?.push(reason); },
+        note(reason) { opts.clockNotes?.push(reason); },
+      });
+      if (next.worldTime !== M.worldTime || next.paradiseTime !== M.paradiseTime) {
+        M.setTime(next);
+        n++;
+      }
+    }
+  }
+  const continuation = dom === 'tasks' && guardOn ? publishedContinuation(M, lines, opts.narrative) : undefined;
+  for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
     let m: RegExpExecArray | null;
@@ -265,18 +290,7 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
       continue;
     }
 
-    // 世界钟只进不退（P0·evoGuard.guardTimeAdvance）：确定倒退的 AI 写入丢弃（保留原值+记一致性日志），认不出格式=放行。
-    //   跳过比对的两种情况：① 本块同时切了 worldName（换世界，新旧时间不可比）；② 身处乐园（worldTime 由「回归乐园·时间一致」同步治理）。
-    //   手动改时间走 MiscManager 面板，不经解析器、不受此闸。
-    if (doWorld && (m = /^timeLocation\.paradiseTime\s*=\s*"([^"]*)"$/.exec(line))) {
-      if (!guardTimeAdvance('轮回历', M.paradiseTime, m[1])) { M.setTime({ paradiseTime: m[1] }); n++; }
-      continue;
-    }
-    if (doWorld && (m = /^timeLocation\.worldTime\s*=\s*"([^"]*)"$/.exec(line))) {
-      const skipClamp = blockSwitchesWorld || isHomeWorld(M.worldName || '');
-      if (skipClamp || !guardTimeAdvance('世界时间', M.worldTime, m[1])) { M.setTime({ worldTime: m[1] }); n++; }
-      continue;
-    }
+    // 两个时刻在解析前一起核准，不能按返回顺序分别覆盖。
     if (doWorld && (m = /^timeLocation\.worldName\s*=\s*"([^"]*)"$/.exec(line)))    {
       const prevWorld = M.worldName;   // 本次解析前的世界名（M 为快照，setTime 后仍是旧值）
       M.setTime({ worldName: m[1] });
@@ -454,6 +468,8 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
       continue;
     }
     const { id, op, data } = command;
+    // 同楼手动复核只补漏建的环。已执行的主线绝不再验收、修改进度或归档。
+    if (id === opts.preserveTaskId) continue;
     const live = useMisc.getState();
     const existing = live.tasks.find(t => t.id === id);
     const reject = (reason: string) => logArbitration('任务 ' + id, reason);
@@ -463,7 +479,11 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
     }
     const evidence = String(data.evidence ?? '');
     const proof = !advOn || !opts.narrative || evidenceAnchored(evidence, opts.narrative);
+    const published = continuation?.id === id ? continuation : undefined;
+    // 重算旧楼或多楼时仍须识别旧公告，不能让其中的 ringAdvance 落到当前活动环。
+    if (published && (published.duplicate || opts.allowContinuation === false)) continue;
     if (op === 'ringAdvance') {
+      if (published?.replay) continue;
       if (!existing?.rings?.some(r => r.status === 'active')) { reject('缺少可推进的当前环'); continue; }
       const summary = String(data.summary ?? '').trim();
       if (advOn) {
@@ -482,6 +502,7 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
       continue;
     }
     if (op === 'de') {
+      if (published) { reject('本轮已发布下一环，保留进行中的主线'); continue; }
       if (existing) {
         M.settleTask(id, '已作废');
         reject('删除指令已转为「作废」归档留底');
@@ -491,6 +512,11 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
     }
     if (existing) {
       let patch = patchFromCols(data);
+      if (published) {
+        // 只剩最后一个强制环时，一般结算允许直接收尾。刚发布的新环不能同时验收或被原环的状态覆盖。
+        if (isTerminalTaskStatus(patch.status)) reject('本轮已发布下一环，不能同时结算整条主线');
+        patch = patch.progress ? { progress: patch.progress } : {};
+      }
       if (lockOn) {
         const filtered = filterAiTaskPatch(existing, patch);
         if (filtered.dropped.length) reject('结构锁驳回改写：' + filtered.dropped.join('；'));
@@ -510,6 +536,11 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
         }
       }
       patch = applyAdvanceGates(existing, patch);
+      // 终态已通过本轮验收，但只写了状态、评级。保留已提交的事实，去掉上一楼的待验收尾句。
+      if (patch.status === '已完成' && patch.progress === undefined && existing.progress &&
+          /(?:^|[，,；;。\s])(?:等待|待)验收[。！!\s]*$/.test(existing.progress)) {
+        patch.progress = existing.progress.replace(/(?:等待|待)验收[。！!\s]*$/, '已完成');
+      }
       if (!Object.keys(patch).length) continue;
       M.updateTask(id, patch);
       if (patch.rings && roundRingOps.has(id) && M.turnCount > 0) M.editTask(id, { miscAdvanceTurn: M.turnCount });
@@ -551,6 +582,8 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
     tasksCreated++;
     n++;
   }
+  if (continuation && opts.allowContinuation !== false && continuation.id !== opts.preserveTaskId &&
+      appendPublishedRing(useMisc.getState(), continuation)) n++;
   return n;
 }
 
@@ -558,7 +591,7 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
 /* 当前目标：多环取 active 环 goal，否则退回 desc/name */
 function activeGoal(t: MiscTask): string {
   if (Array.isArray(t.rings) && t.rings.length) {
-    const a = t.rings.find((r) => r.status === 'active');
+    const a = currentQuestRing(t);
     if (a) return a.goal;
   }
   return t.desc || t.name;
@@ -566,21 +599,18 @@ function activeGoal(t: MiscTask): string {
 /* 下一环提示（最小 idx 的 planned 环；优先 hint，退回 goal）*/
 function nextRingHint(t: MiscTask): string {
   if (!Array.isArray(t.rings)) return '';
-  const p = t.rings.filter((r) => r.status === 'planned').sort((a, b) => a.idx - b.idx)[0];
+  const p = questRings(t).filter((r) => r.status === 'planned').sort((a, b) => a.idx - b.idx)[0];
   return p ? (p.hint || p.goal || '') : '';
 }
 /* 环进度 "第N/共M环"（无 rings 返回空）*/
 function ringProgress(t: MiscTask): string {
   if (!Array.isArray(t.rings) || !t.rings.length) return '';
-  const total = Math.max(t.rings.length, ...t.rings.map((r) => r.idx));
-  const cur = t.rings.find((r) => r.status === 'active');
-  const pos = cur ? cur.idx : t.rings.filter((r) => r.status === 'done').length;
-  return `第${pos}/共${total}环`;
+  return ringLabel(questRings(t), currentQuestRing(t)?.idx);
 }
 /* 当前 active 环对象（取本环 reward/penalty 等；无环则 null）*/
 function activeRing(t: MiscTask): QuestRing | null {
   if (!Array.isArray(t.rings) || !t.rings.length) return null;
-  return t.rings.find((r) => r.status === 'active') ?? null;
+  return currentQuestRing(t);
 }
 
 /* ── 上下文序列化（注入杂项/结算阶段提示词）：多环任务展开完整路线图供对账 ── */
@@ -595,7 +625,7 @@ export function serializeTasks(tasks: MiscTask[]): string {
       (t.startTime || t.endTime ? `｜${t.startTime || '—'}~${t.endTime || '—'}` : '') +
       (t.progress ? `｜近况:${t.progress}` : '');
     if (!Array.isArray(t.rings) || !t.rings.length) return head;
-    const ringsStr = t.rings
+    const ringsStr = questRings(t)
       .slice()
       .sort((a, b) => a.idx - b.idx)
       .map((r) => `  环${r.idx}[${r.status}] ${r.goal}${r.hint ? `（提示:${r.hint}）` : ''}`)
@@ -611,7 +641,7 @@ export function serializeTasks(tasks: MiscTask[]): string {
 export function serializeSettledTasks(tasks: (MiscTask | ArchivedTask)[]): string {
   if (!tasks.length) return '（无）';
   return tasks.map((t) => {
-    const rings = Array.isArray(t.rings) ? [...t.rings].sort((a, b) => a.idx - b.idx) : [];
+    const rings = questRings(t).sort((a, b) => a.idx - b.idx);
     const doneCnt = rings.filter((r) => r.status === 'done').length;
     const head = `${t.id}｜[${t.kind ?? '支线'}]${t.name}｜${t.status}` +
       (t.rating ? `｜整体评${t.rating}` : '') +

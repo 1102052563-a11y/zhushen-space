@@ -16,7 +16,6 @@ import { useFaction } from '../store/factionStore';
 import { useTerritory } from '../store/territoryStore';
 import { useCosmos } from '../store/cosmosStore';
 import { useSubProfTree } from '../store/subProfTreeStore';
-import { useArc } from '../store/arcStore';
 import { useCalendar } from '../store/calendarStore';
 import { useCanonRoute } from '../store/canonRouteStore';
 import { useCharacters } from '../store/characterStore';
@@ -28,6 +27,7 @@ import { useOutfits } from '../store/outfitStore';
 import { usePlayer } from '../store/playerStore';
 import { useResource } from '../store/resourceStore';
 import { useSkillTree } from '../store/skillTreeStore';
+import { captureTurnValues, recordTurnChanges } from './turnChanges';
 import { useTurnChanges } from '../store/turnChangesStore';
 import { useTurnInsight } from '../store/turnInsightStore';
 import { useTurnReport } from '../store/turnReportStore';
@@ -50,7 +50,7 @@ interface Participant {
 function participants(): Participant[] {
   return [
     useLedger, useTurnChanges, useTurnReport, useTurnInsight,
-    useArc, useCalendar, useCanonRoute, useOutfits, useSkillTree,
+    useCalendar, useCanonRoute, useOutfits, useSkillTree,
     useResource, useVariables, useCharacters, useSubProfTree, useTeam, useTerritory, useFaction, useCosmos,
     useMisc, usePlayer, useGame, useNpc, useItems, useArena, useCombat,
     useCraft, useChest, useEquipSets, useEquipCraft, useEnhance, useDm, useJoy, useChannel, useShop, useWorldRecord,
@@ -94,9 +94,15 @@ export function runStateTransaction<T>(label: string, write: () => T & (T extend
   if (!panelSources.has(label)) return commitStateBatch(label, write, prepare);
   return commitStateBatch(label, () => {
     const before = useItems.getState();
+    const snapshot = captureTurnValues();
     return capturePanelFacts<T>(label, before, write, facts => {
       const entry = panelDelta(label, before, useItems.getState(), facts);
-      if (entry) useItems.setState(s => ({ panelEvents: [...(s.panelEvents ?? []).slice(-127), entry] }));
+      if (entry) {
+        useItems.setState(s => ({ panelEvents: [...(s.panelEvents ?? []).slice(-127), entry] }));
+        if (entry.coins.length || entry.items.length || snapshot.localCurrency !== useMisc.getState().localCurrency) {
+          recordTurnChanges(snapshot, { turn: snapshot.world.turnCount, source: 'panel', eventId: entry.id, reason: label + ' · 面板已入账' });
+        }
+      }
     });
   }, prepare);
 }

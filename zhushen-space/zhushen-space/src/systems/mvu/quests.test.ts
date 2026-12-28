@@ -7,6 +7,9 @@ import { runStateTransaction } from '../stateTransaction';
 import { parseMvuReply } from './protocol';
 import { buildQuests, planQuests } from './quests';
 import { replayRules } from './replayRules';
+import { withRelaxedMvu } from './relaxed';
+import { applyNativeWorld } from './nativeWorld';
+import { nativePatch } from './nativePatch';
 
 type Row = Record<string, unknown>;
 type Snapshot = { 任务: Record<string, Row>; 新增任务: Row[] };
@@ -61,19 +64,158 @@ beforeEach(() => {
 afterEach(() => useMisc.setState(initial, true));
 
 describe('任务变量', () => {
-  it('连续跨环遵守原任务演化限幅，各环有独立证据，锁定结构不受影响', () => {
+  const order = {
+    名称: '港道图补描单', 类型: '支线', 描述: '两晚完成，不得外带', 开始时间: '轮回乐园适应期 第四日 08:20',
+    截止时间: '轮回乐园适应期 第五日 21:30', 状态: '进行中', 奖励: '一百四十乐园币，交齐当日结',
+    进度: '第一环点收通过，进第二环',
+    分环: [{ 序号: 1, 目标: '补完两处测线', 进度: '已完成，十八页点收通过无扣项' },
+      { 序号: 2, 目标: '全稿交验', 截止时间: '轮回乐园适应期 第五日 21:30' }],
+  };
+  it.each(['原生', '宽松', '严格'])('%s模式允许乐园委托在接取日完成第一环，保留期限和待付报酬', mode => {
+    useMisc.setState({ worldName: '轮回乐园', worldTime: order.开始时间 });
+    const wallet = useItems.getState().currency;
+    if (mode === '原生') applyNativeWorld({ 任务: {} }, { 任务: {}, 新增任务: [order] });
+    else withRelaxedMvu(mode === '宽松', () => add(order, '你接下港道图补描单，第一晚点收通过。')());
+    expect(useMisc.getState().tasks).toMatchObject([{ name: order.名称, status: '进行中', currentRing: 2, reward: order.奖励,
+      rings: [{ status: 'done', summary: order.分环[0].进度 }, { status: 'active', endTime: order.截止时间 }] }]);
+    expect(useMisc.getState().tasks[0].worldName).toBeUndefined();
+    expect(useItems.getState().currency).toEqual(wallet);
+  });
+
+  it.each([['第一环尚未完成，进第二环', '已完成'], ['第一环已完成，进入第二环', '已完成一半'],
+    ['第一环完成，进第三环', '已完成'], ['第一环完成，进第二环', '尚未完成']])('不凭矛盾或跳环文字推断完成 %s / %s', (progress, note) => {
+    add({ ...order, 进度: progress, 分环: [{ ...order.分环[0], 进度: note }, order.分环[1]] })();
+    expect(useMisc.getState().tasks[0].rings?.map(r => r.status)).toEqual(['active', 'planned']);
+  });
+
+  it('未开放字段指出具体名称，分环进度同样执行安全和长度检查', () => {
+    expect(() => add({ ...order, 分环: [{ 目标: '核对', 已解锁: true }] })).toThrow('已解锁');
+    for (const 进度 of ['<tag>', '过'.repeat(4097), { status: true }, '前\n后']) {
+      expect(() => add({ ...order, 分环: [{ 目标: '核对', 进度 }] })).toThrow('分环进度');
+    }
+  });
+
+  it('宽松模式只合并同一环的冗余完成标记与唯一衔接的下环，新期限不改原任务总时限', () => {
+    useMisc.setState({ tasks: [{ ...chain, rings: chain.rings!.slice(0,1) }] });
+    const edit = (s: Snapshot) => {
+      const row = s.任务.T_1;
+      Object.assign(row, { 完成本环: true, 进度: '第一环已完成，转入第二环，须拆阱取证。' });
+      (row.分环 as Row[])[0].状态 = 'completed';
+      s.新增任务.push({ 名称: '拆阱取证', 描述: '取出齿盘', 类型: '主线',
+        分环: [{ 序号: 1, 目标: '取出齿盘', 状态: 'active', 截止时间: '第1天 10:20' }] });
+    };
+    expect(() => plan(edit, '')).toThrow();
+    withRelaxedMvu(true, () => {
+      expect(() => plan(s => { edit(s); (s.任务.T_1.分环 as Row[])[0].目标 = '替换旧目标'; }, '')).toThrow('只读');
+      plan(edit, '')();
+    });
+    expect(useMisc.getState().tasks).toMatchObject([{ currentRing: 2, endTime: '', rings: [
+      { idx: 1, status: 'done', goal: '取回铜质徽章' },
+      { idx: 2, status: 'active', goal: '取出齿盘', endTime: '第1天 10:20' }] }]);
+  });
+
+  it.each(['原生', '宽松'])('%s模式推进已有环并公开新环时，完成、总结、评级都指向旧环', (mode) => {
+    useMisc.setState({ tasks: [{ ...chain, rings: chain.rings!.slice(0,1) }] });
+    const before = buildQuests('').data as Snapshot;
+    const after = structuredClone(before);
+    const row = after.任务.T_1;
+    Object.assign(row, { 完成本环: true, 当前环: 2, 本环评级: 'A', 本环总结: '上交徽章' });
+    const rings = row.分环 as Row[];
+    rings[0].状态 = '已完成';
+    rings.push({ 序号: 2, 状态: '进行中', 目标: '拆阱取证' });
+    if (mode === '原生') applyNativeWorld(before, after);
+    else withRelaxedMvu(true, () => planQuests(before, after, '')());
+    expect(useMisc.getState().tasks[0]).toMatchObject({ currentRing: 2, rings: [
+      { idx: 1, status: 'done', summary: '上交徽章', rating: 'A' }, { idx: 2, status: 'active' }] });
+  });
+
+  it('原生模式只将本次同世界、确指已归档主线的核销回执附在原任务上', () => {
+    const prior = { ...chain, name: '风筝邮路·断桥救援', status: '已完成', settledAt: 99 };
+    useMisc.setState({ archivedTasks: [prior] });
+    const receipt = { 名称: '断桥救援与邮路复通', 描述: '按原委托完成核账，领取补给', 状态: '已完成', 类型: '主线' };
+    const run = (data: Row) => applyNativeWorld({ 任务: {} }, { 任务: {}, 新增任务: [data] });
+    run(receipt);
+    run(receipt);
+    expect(useMisc.getState().archivedTasks).toMatchObject([{ id: 'T_1', progress: expect.stringContaining('核账') }]);
+    run({ ...receipt, 名称: '另一件任务' });
+    expect(useMisc.getState().archivedTasks).toHaveLength(2);
+    useMisc.setState({ lastWorldSettleAt: 101 });
+    run(receipt);
+    expect(useMisc.getState().archivedTasks).toHaveLength(3);
+  });
+
+  it('主角经历追加路径同时接受带主角前缀的返回', () => {
+    const deed = { 描述: '交付回执' };
+    const { after } = nativePatch({ 主角经历: [], 新增经历: [], 主角: {} }, [{ op:'insert', path:'/主角/经历/-', value: deed }]);
+    expect(after.新增经历).toEqual([deed]);
+  });
+  it('新建分环序号不能错位、重复、跳号或用非整数，不能同时写状态等只读字段', () => {
+    const first = { 目标: '取回徽章', 序号: 1 };
+    for (const 序号 of [0, 1, 3, 2.5, '2', true, null]) {
+      expect(() => add({ ...request, 分环: [first, { 目标: '守住关隘', 序号 }] })).toThrow('序号');
+    }
+    for (const data of [{ 状态: 'done' }, { 评级: 'S' }, { idx: 1 }]) {
+      expect(() => add({ ...request, 分环: [{ ...first, ...data }] })).toThrow('未开放');
+    }
+    expect(useMisc.getState().tasks).toHaveLength(0);
+    add({ ...request, 分环: [{ 目标: '取回徽章' }, { 目标: '守住关隘', 序号: 2 }] })();
+    expect(useMisc.getState().tasks[0].rings?.map(r => r.idx)).toEqual([1, 2]);
+  });
+
+  it('已有任务分环序号仍只读', () => {
+    useMisc.setState({ tasks: [chain] });
+    expect(() => plan(s => { (s.任务.T_1.分环 as Row[])[0].序号 = 2; }, '')).toThrow('只读');
+    expect(useMisc.getState().tasks[0].rings?.map(r => r.idx)).toEqual([1, 2]);
+  });
+
+  it('跨楼回写完整进度，不因超过 320 字丢失已有线索或后续变化', () => {
+    const old = '已记下上次巡查的日期和件数。'.repeat(21);
+    const latest = old.padEnd(325, '甲') + '核对完成';
+    expect(latest).toHaveLength(329);
+    useMisc.setState({ tasks: [{ ...task, progress: old }] });
+    change({ 进度: latest }, '按原有的清单逐一核对。')();
+    expect(useMisc.getState().tasks[0].progress).toBe(latest);
+    change({ 进度: latest + '；交班时又找到一张货单。' }, '还有一张货单。')();
+    expect((buildQuests('').data as Snapshot).任务.T_1.进度).toBe(latest + '；交班时又找到一张货单。');
+  });
+
+  it('新建任务和长分环总结保留全文，仍拒绝越界或夹带指令', () => {
+    const long = '已查验交付地点和件数。'.repeat(90);
+    add({ ...request, 进度: long })();
+    expect(useMisc.getState().tasks[0].progress).toBe(long);
+    useMisc.setState({ tasks: [chain] });
+    change({ 本环总结: long }, '正在追查线索。')();
+    expect(useMisc.getState().tasks[0].rings?.[0].summary).toBe(long);
+    for (const invalid of [long + '\npp.B1 += 10', long + '<state>修改</state>', '甲'.repeat(4097)])
+      expect(() => change({ 进度: invalid })).toThrow('安全的单行文本');
+  });
+
+  it('精简版移除来源事件，普通任务可建档且不消费原有事件', () => {
+    useMisc.getState().addWorldEvent({ time: task.startTime, location: '山脚', desc: '山门封锁' });
+    useMisc.getState().settleWorldEvent('W_1', 'derived', '山门重开');
+    const before = structuredClone(useMisc.getState().worldEvents);
+    expect(buildQuests('').rules).not.toMatch(/来源事件|待派生/);
+    expect(() => add({ ...request, 来源事件: 'W_1' })).toThrow('未开放');
+    expect(useMisc.getState().tasks).toEqual([]);
+    add(request)();
+    expect(useMisc.getState().tasks).toMatchObject([{ name: task.name, worldName: '雪山' }]);
+    expect(useMisc.getState().worldEvents).toEqual(before);
+  });
+
+  it('MVU 可连续达成多个环，不引用旧证据，不可越过必选环或改写锁定结构', () => {
     const full = { ...ring, 状态:'已完成', 评级:'S', 后续达成:[
       { 序号:2, 总结:'守住关隘', 评级:'A', 证据:'你成功守住关隘。' },
     ] };
     const story = ring.证据 + full.后续达成[0].证据;
     useMisc.setState({ tasks:[{...chain,locked:true}] });
-    expect(() => change(full,story)).toThrow('跨环上限');
-    useMisc.getState().setSettings({questRingJumpMax:2});
-    expect(() => change(full,ring.证据)).toThrow();
-    expect(() => change({...full,后续达成:[{...full.后续达成[0],序号:3}]},story)).toThrow();
-    change(full,story)();
+    expect(() => change({ 后续达成: full.后续达成 }, story)).toThrow('不可跨过');
+    expect(() => change({...full,后续达成:[{...full.后续达成[0],序号:3}]},story)).toThrow('必选环');
+    expect(useMisc.getState().tasks[0].rings).toEqual(chain.rings);
+    change({ ...full, 后续达成: [full.后续达成[0], { 序号:2, 总结:'重复改写' }] },'你取回徽章，又守住了关隘。')();
+    expect(useMisc.getState().archivedTasks[0]).toMatchObject({locked:true, reward:task.reward, status:'已完成', rating:'S'});
     expect(useMisc.getState().archivedTasks[0].rings).toMatchObject([
-      {status:'done',rating:'B',summary:ring.进度}, {status:'done',rating:'A',summary:'守住关隘'},
+      {...chain.rings![0],status:'done',rating:'B',summary:ring.进度},
+      {...chain.rings![1],status:'done',rating:'A',summary:'守住关隘'},
     ]);
   });
 
@@ -111,7 +253,8 @@ describe('任务变量', () => {
     expect(useMisc.getState().tasks[0]).toMatchObject({reward:'乐园币+800',penalty:'扣除乐园币50',endTime:'第9天 10:00'});
     for (const flag of [{locked:true},{prof:true}]) {
       useMisc.setState({tasks:[{...task,...flag}]});
-      expect(() => change(revision)).toThrow();
+      change({...revision, 进度:'查到新线索'})();
+      expect(useMisc.getState().tasks).toEqual([{...task,...flag,progress:'查到新线索'}]);
     }
   });
 
@@ -163,28 +306,40 @@ describe('任务变量', () => {
     expect(() => add({...main,名称:'夺回矿井',描述:'夺回矿井入口',证据:'公会委托你夺回矿井入口。'})).toThrow();
   });
 
-  it('任务世界首次正式公告按主线建档，不把同一句的传闻、预告或拒绝当成已接取', () => {
+  it('任务世界首次正式公告按指定主线建档，不把同一句的传闻、预告或拒绝当成已接取', () => {
     const quote = '【主线任务：取回铜质徽章】';
-    const main = { ...request, 证据: quote, 终局: '守住关隘', 分环: [
+    const main = { ...request, 类型:'主线', 证据: quote, 终局: '守住关隘', 分环: [
       { 目标: '取回徽章' }, { 目标: '击败首领' }, { 目标: '守住关隘' },
     ] };
-    expect(buildQuests('').rules).toContain('目前没有主线');
+    expect(buildQuests('').rules).toContain('若已发布主线');
     for (const story of ['你听说' + quote, '回忆中的' + quote, quote + '（预告）', quote + '已撤销']) {
       expect(() => add(main, story)).toThrow();
     }
-    expect(() => add({ ...main, 类型: '支线' })).toThrow();
-    expect(() => add({ ...main, 分环: [] })).toThrow();
+    expect(() => add({ ...main, 类型: '职业' })).toThrow('类型');
+    expect(() => add({ ...main, 分环: [{}] })).toThrow('字段');
     add(main, '你进入了雪山。\n> ' + quote + '。')();
     expect(useMisc.getState().tasks[0]).toMatchObject({ kind: '主线', currentRing: 1, status: '进行中' });
-    expect(buildQuests('').rules).not.toContain('目前没有主线');
+    expect(buildQuests('').rules).not.toContain('若已发布主线');
   });
 
-  it('支线公告允许在任务世界立档，仍不允许在乐园开局生成', () => {
+  it('名称和目标含传闻、拒绝等字样不影响实名任务，旧证据不能阻止正式归档', () => {
+    add({名称:'调查传闻',描述:'拒绝招募并查清传闻源头'}, '【支线任务】调查传闻：拒绝招募并查清传闻源头。')();
+    change({状态:'支线任务已完成',证据:'传闻调查尚未完成。'}, '调查传闻任务已完成。')();
+    expect(useMisc.getState().archivedTasks).toMatchObject([{name:'调查传闻',status:'支线任务已完成'}]);
+    expect(useMisc.getState().tasks).toHaveLength(0);
+  });
+
+  it('普通支线在任务世界按本地任务立档，乐园任务跨世界保存，不带入副本主线', () => {
     const row = { ...request, 证据: '【支线任务】取回铜质徽章。' };
-    expect(() => add(row)).not.toThrow();
-    useMisc.setState({ worldName: '轮回乐园' });
-    expect(() => add(row)).toThrow('不可新建');
-    expect(buildQuests('').rules).not.toContain('目前没有主线');
+    add(row)();
+    expect(useMisc.getState().tasks[0]).toMatchObject({kind:'支线',worldName:'雪山'});
+    useMisc.setState({ worldName: '轮回乐园', tasks: [] });
+    add(row)();
+    expect(useMisc.getState().tasks[0]).toMatchObject({kind:'支线',worldName:undefined});
+    expect(buildQuests('').rules).not.toContain('若已发布主线');
+    useMisc.setState({ worldName:'山城' });
+    expect((buildQuests('').data as Snapshot).任务.T_1.名称).toBe(task.name);
+    expect(buildQuests('').rules).toContain('若已发布主线');
   });
 
   it.each(['', '轮回乐园'])('经确认从“%s”进入新世界后，分阶段主线按实名公告的两个目标和命名月份时限落库', oldWorld => {
@@ -194,10 +349,12 @@ describe('任务变量', () => {
     const before = buildQuests('').data as Snapshot;
     const after = structuredClone(before);
     after.新增任务.push(phase);
-    expect(() => planQuests(before, after, bulletin)).toThrow('不可新建');
+    // 缺入场计划时只能得到跨世界任务，旧计划不能跟着世界切换自动改归属。
+    const crossWorld = planQuests(before, after, bulletin);
     const apply = planQuests(before, after, bulletin, entry);
     expect(apply).toThrow('所在世界已变化');
     useMisc.getState().setTime(entry, true);
+    expect(crossWorld).toThrow('所在世界已变化');
     apply();
     const m = useMisc.getState();
     expect(m.worldTier).toBe(usePlayer.getState().profile.tier);
@@ -208,21 +365,26 @@ describe('任务变量', () => {
     expect(apply).toThrow();
   });
 
-  it('二目标例外仅限本人本轮正式公告，不能错引任务、编造目标、缺终局或倒填截止时间', () => {
+  it('按公开环数建档，终局和旧证据可省，禁止把预告当接取或倒填截止时间', () => {
     useMisc.setState(entry);
-    for (const story of ['你听说' + bulletin, '回忆中' + bulletin, bulletin + '（预告）', bulletin + '已撤销',
-      bulletin.replace(phase.名称, '主线·第一环：幽谷来客'), bulletin.replace('第一环', '第二环')])
+    for (const story of ['你听说' + bulletin, '回忆中' + bulletin, bulletin + '（预告）', bulletin + '已撤销'])
       expect(() => add(phase, story)).toThrow();
-    for (const patch of [{ 证据: phase.证据.slice(0, 12) }, { 类型: '支线' }, { 终局: '' },
-      { 分环: phase.分环.slice(0, 1) }, { 分环: [phase.分环[0], { 目标: '找到猫咪' }] },
-      { 分环: [phase.分环[0], { ...phase.分环[1], 可选:true }] }, { 截止时间: '雪原·霜羽月12日 08:34' },
-      { 截止时间: '雪原·霜羽月19日 25:35' }, { 截止时间: '雪原·寒冰月19日 08:35' },
+    for (const patch of [{ 分环: [{ 目标:'取回徽章', 截止时间:'雪原·霜羽月12日 08:34' }] },
+      { 分环: [phase.分环[0], { 目标:'', 可选:true }] }, { 截止时间: '雪原·霜羽月12日 08:34' },
+      { 截止时间: '雪原·寒冰月19日 08:35' },
       { 截止时间: '海岛·霜羽月19日 08:35' }])
       expect(() => add({ ...phase, ...patch }, bulletin)).toThrow();
-    expect(() => add({ ...phase, 证据: '公会委托你领取巡逻徽章并交付冰晶。' })).toThrow('3 至 12 环');
-    expect(() => add(phase, bulletin + '。')).not.toThrow();
-    expect(() => add({ ...phase, 证据: bulletin.slice(2) }, bulletin)).not.toThrow();
-    expect(() => add({ ...phase, 截止时间:'雪原·霜羽月12日 08:36' }, bulletin)).not.toThrow();
+    const minimal = { 名称:phase.名称, 描述:phase.描述, 类型:'主线', 分环:phase.分环.slice(0,1) };
+    add({ ...minimal, 截止时间:'雪原·霜羽月12日 08:36' },bulletin)();
+    const current = useMisc.getState().tasks[0];
+    expect(current).toMatchObject({kind:'主线', endTime:'雪原·霜羽月12日 08:36', rings:[{idx:1,status:'active'}]});
+    expect(current.finale).toBeUndefined();
+    expect(current).not.toHaveProperty('证据');
+    useMisc.setState({tasks:[]});
+    add({ ...phase, 证据: phase.证据.slice(0, 12), 终局: '', 截止时间:'雪原·霜羽月19日 25:35',
+      分环: [phase.分环[0], { ...phase.分环[1], 可选:true }] }, bulletin)();
+    expect(useMisc.getState().tasks[0]).toMatchObject({ endTime:'雪原·霜羽月19日 23:35',
+      rings:[{status:'active'}, {status:'planned', optional:true}] });
   });
 
   it('入场时仍核对现役主线、世界切换和实际落库时刻', () => {
@@ -250,22 +412,33 @@ describe('任务变量', () => {
     expect(current.rings?.[0]).toMatchObject({status:'done',summary:ring.进度,rating:'B'});
     expect(current.rings?.[1].status).toBe('active');
     expect(current.reward).toBe(locked ? task.reward : '技能点+2');
-    expect(() => change({...win,...ring,进度:'又完成了一个环'})).toThrow();
-    change({...win,...ring,进度:'守住关隘',证据:'你成功守住关隘，任务已完成。'})();
-    expect(useMisc.getState().archivedTasks[0].rings?.map(r=>r.status)).toEqual(['done','done']);
+    change({后续达成:[{序号:1,总结:'覆盖已经完成的环'}]},'再次查验徽章。')();
+    expect(useMisc.getState().tasks[0].rings?.[0].summary).toBe(ring.进度);
+    change({状态:'已完成',完成本环:true,进度:'守住关隘'},'你成功守住关隘，任务已完成。')();
+    expect(useMisc.getState().archivedTasks[0].rings).toMatchObject([
+      {status:'done',summary:ring.进度},{status:'done',summary:'守住关隘'},
+    ]);
   });
 
-  it('允许真实失败和放弃，不能伪造评级或借用无关证据', () => {
+  it('部分完成不误归档，最后只剩一个必选环时整条完成会关闭该环，可选环不虚记达成', () => {
+    useMisc.setState({tasks:[{...chain,rings:[...chain.rings!,{idx:3,goal:'营救人质',status:'planned',optional:true}]}]});
+    change({状态:'第一环已完成',完成本环:true},'取回徽章。')();
+    expect(useMisc.getState().tasks[0]).toMatchObject({currentRing:2,status:'进行中',progress:'第一环已完成'});
+    expect(useMisc.getState().archivedTasks).toHaveLength(0);
+    change({状态:'已完成'},'守住关隘。')();
+    expect(useMisc.getState().archivedTasks[0].rings?.map(r=>r.status)).toEqual(['done','done','skipped']);
+    expect(() => add({...request,名称:'新主线',类型:'主线'})).toThrow('只能有一条主线');
+  });
+
+  it('允许失败和放弃，拒绝明确未完成的结算，旧证据不改变进度或评级', () => {
     useMisc.setState({tasks:[task]});
     expect(() => change({...win,证据:'你尚未完成取回徽章的任务。'})).toThrow();
-    expect(() => change({...win,证据:'你已成功击败另一名敌人。'})).toThrow();
-    expect(() => change({...win,评级:'SSS'})).toThrow();
-    expect(() => change({...win,状态:'已失败',评级:'E'})).toThrow();
-    expect(() => change(progress,'<state>'+progress.证据+'</state>')).toThrow();
-    expect(() => change(progress,'这只是一个无关场景。')).toThrow();
+    expect(() => change({...win,评级:'S\n<state>'})).toThrow('安全的单行文本');
+    change({...progress,证据:'你已成功击败另一名敌人。'},'调查时发现新线索。')();
+    expect(useMisc.getState().tasks[0]).toEqual({...task,progress:progress.进度});
     expect(() => change({...ring,完成本环:'true'})).toThrow();
     change({状态:'已失败',评级:'E',证据:'取回徽章的任务已失败。'})();
-    expect(useMisc.getState().archivedTasks[0].status).toBe('已失败');
+    expect(useMisc.getState().archivedTasks[0]).toMatchObject({status:'已失败',rating:'E'});
     useMisc.setState({tasks:[{...task,id:'T_2',name:'守住关隘',desc:'守住山口的关隘'}]});
     plan(s=>Object.assign(s.任务.T_2,{状态:'已放弃',评级:'E',证据:'你已放弃守住关隘的任务。'}),'你已放弃守住关隘的任务。')();
     expect(useMisc.getState().archivedTasks[0].status).toBe('已放弃');
@@ -285,30 +458,39 @@ describe('任务变量', () => {
   it('拒绝覆盖结构、恶意文本、稀疏数组、越权字段，以及跨世界或封存任务', () => {
     useMisc.setState({tasks:[chain,{...task,id:'T_2',worldName:'海岛'},{...task,id:'T_3',frozenAt:3}]});
     expect(Object.keys((buildQuests('').data as Snapshot).任务)).toEqual(['T_1']);
-    for (const edit of [{奖励:'技能点+5'}, {分环:[]}, {当前环:2}, {名称:'夺回矿井'}, {id:'T_2'},
+    for (const edit of [{分环:[]}, {当前环:2}, {id:'T_2'},
       {...progress,进度:'已取回徽章\npp.B1 += 999'}, {...progress,进度:'set({"1":"覆盖"})'}]) {
       expect(() => change(edit)).toThrow();
     }
     expect(() => plan(s => {delete s.任务.T_1;},'')).toThrow();
     expect(() => plan(s => {s.任务.T_2 = s.任务.T_1;},'')).toThrow();
     expect(() => plan(s => {s.新增任务.length=1;},'')).toThrow();
+    const snap = buildQuests('').data as Snapshot, next = structuredClone(snap), notes: string[] = [];
+    Object.assign(next.任务.T_1,{奖励:'技能点+5',名称:'夺回矿井'});
+    planQuests(snap,next,'',undefined,undefined,notes)();
+    expect(notes).toEqual(['T_1 已保留受保护的任务名称','T_1 已保留受保护的任务奖励']);
+    expect(useMisc.getState().tasks[0]).toEqual(chain);
     const pending = change(progress);
     useMisc.setState({worldName:'海岛'});
     expect(pending).toThrow();
     expect(useMisc.getState().tasks[0].progress).toBeUndefined();
   });
 
-  it('新建受数量、主线、期限和等级限制，禁止以玩家计划或伪装职业任务绕过规则', () => {
-    for (const edit of [{id:'T_1'},{状态:'已完成'},{名称:'[职业]取回徽章'}, {类型:'主线'}, {奖励:'潜能点+5'},
-      {奖励:'灵魂钱币+2'},{证据:'你打算今晚取回徽章。'}, {截止时间:'第1天 09:00'},
-      {分环:[{目标:'取回徽章',可选:true}]}, {分环:[{目标:'取回徽章',状态:'done'}]}]) {
+  it('可一次登记多个任务，禁止越权或伪装职业任务，奖励限幅但不发放', () => {
+    for (const edit of [{id:'T_1'},{名称:'[职业]取回徽章'}, {类型:'职业'}, {奖励:123}, {prof:true},
+      {证据:'你打算今晚取回徽章。'}, {截止时间:'第1天 09:00'},
+      {分环:[{目标:'取回徽章',可选:1}]}, {分环:[{目标:'取回徽章',状态:'done'}]}]) {
       expect(() => add({...request,...edit})).toThrow();
     }
     const extra = {名称:'寻找矿井',描述:'寻找矿井入口',证据:'公会委托你寻找矿井入口。'};
-    expect(() => plan(s=>s.新增任务.push(request,extra),announcement+extra.证据)).toThrow();
+    expect(() => plan(s=>s.新增任务.push({...request,类型:'主线'},{...extra,类型:'主线'}),announcement+extra.证据)).toThrow('只能有一条主线');
     expect(useMisc.getState().tasks).toHaveLength(0);
-    useMisc.setState({worldName:'轮回乐园'});
-    expect(() => add(request)).toThrow();
+    const wallet = useItems.getState().currency;
+    plan(s=>s.新增任务.push({...request,类型:'主线',奖励:'潜能点+5'},{...extra,奖励:'灵魂钱币+2'},
+      {名称:'报到',描述:'完成报到',状态:'已完成',评级:'SSS',分环:[{目标:'登记'}]}),announcement+extra.证据+'登记报到完成。')();
+    expect(useMisc.getState().tasks).toMatchObject([{kind:'主线',reward:'潜能点+4'},{kind:'支线',reward:'灵魂钱币+2'}]);
+    expect(useMisc.getState().archivedTasks).toMatchObject([{name:'报到',status:'已完成',rating:'SSS',rings:[{status:'done'}]}]);
+    expect(useItems.getState().currency).toBe(wallet);
   });
 
   it.each([
@@ -352,13 +534,19 @@ describe('任务变量', () => {
     expect(replayRules('若给截止时间，须为至少七天后的绝对世界时间。')).toContain('30分钟');
   });
 
-  it('不可用零时长、伪造日期、跨世界或提前结束，改约也检查时限', () => {
-    for (const end of ['0分钟','-30分钟','第1天 10:00','第2天 24:00','第2天 09:61','第2天 99:99']) {
+  it('拒绝零时长、跨世界或提前结束，日期时分按上限校正后再核对，改约也检查时限', () => {
+    for (const end of ['0分钟','-30分钟','第1天 10:00','第1天 09:61']) {
       expect(() => add({...request,截止时间:end})).toThrow();
     }
+    for (const [end,expected] of [['第2天 24:00','第2天 23:00'],['第2天 09:61','第2天 09:59'],['第2天 99:99','第2天 23:59']]) {
+      add({...request,截止时间:end})();
+      expect(useMisc.getState().tasks[0].endTime).toBe(expected);
+      useMisc.setState({tasks:[]});
+    }
     useMisc.setState({worldTime:'2024-02-28 08:00'});
-    expect(() => add({...request,截止时间:'2024-02-31 12:00'})).toThrow();
-    useMisc.setState({worldTime:'雪山·第1天 10:00'});
+    add({...request,截止时间:'2024-02-31 12:00'})();
+    expect(useMisc.getState().tasks[0].endTime).toBe('2024-02-29 12:00');
+    useMisc.setState({worldTime:'雪山·第1天 10:00',tasks:[]});
     expect(() => add({...request,截止时间:'海岛·第2天 08:00'})).toThrow();
     useMisc.setState({tasks:[task],settings:{...initial.settings,questGuardLock:false}});
     const revision = {证据:'公会调整取回徽章委托的期限。'};

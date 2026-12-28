@@ -102,7 +102,7 @@ async function scenario(browser, mode) {
   let phase = 'opening';
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-npc', 'drpg-characters', 'drpg-items'], models: ['text'], progress,
-    settings: { mvuSeparate: split, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
+    settings: { mvuContext: { tieredNpcs: false }, mvuSeparate: split, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
     respond({ prompt }) {
       if (phase !== 'opening') {
         calls.push(phase);

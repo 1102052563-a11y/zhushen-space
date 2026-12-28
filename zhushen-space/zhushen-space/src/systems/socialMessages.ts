@@ -1,7 +1,7 @@
 import { generationScope } from './generationDiagnostics';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
-import { DM_REPLY_PROTOCOL_RULE, GROUP_CHAT_RULE } from '../promptRules';
+import { DM_INITIATE_RULE, DM_REPLY_PROTOCOL_RULE, GROUP_CHAT_RULE } from '../promptRules';
 import { npcChatCompletion, npcObservationText, npcReplyCheck } from './npcEvolutionHelpers';
 import { eventsKnownTo } from './npcObserve';
 import { sameWorld } from './worldScope';
@@ -14,9 +14,10 @@ import { useCharacters } from '../store/characterStore';
 import { useMisc } from '../store/miscStore';
 import { pushSceneNotice } from './allocNotice';
 import { getPrompt } from '../store/promptOverrideStore';
-import { useDm, isDmableTag } from '../store/dmStore';
+import { useDm, type DmOpenInfo } from '../store/dmStore';
 import { parseDmReply, dmMsgToHistoryText } from './dmProtocol';
 import { parseCommIntents, noteInlineCommFired } from './inlineComm';
+import { incomingStillCurrent, planIncoming } from './dmIncoming';
 import { parseGroupReply, groupMsgToHistoryText } from './groupChat';
 import { buildStickerInjection, stickerNameSet } from '../store/stickerStore';
 import { buildEavesdropSys, rollDiscovered, eavesdropNotice, EAVESDROP_COST, EAVESDROP_FAVOR_HIT } from './eavesdrop';
@@ -37,14 +38,22 @@ export function dmPlayerCard(): string {
   ].filter(Boolean).join('，');
 }
 
-/* 对方人设 prompt：已建档 NPC 用其档案；频道未建档 NPC 用其发言/已知信息 */
-export function dmPersonaPrompt(th: import('../store/dmStore').DmThread): string {
+function dmPublicProfile() {
+  const p = usePlayer.getState().profile;
+  const clock = useMisc.getState().paradiseTime;
+  return '【对方公开资料】' + [p.name || '主角', p.tier, p.homeParadise].filter(Boolean).join('，') +
+    (clock ? '\n【乐园终端时间】' + clock : '');
+}
+
+/* 对方人设 prompt：已建档 NPC 用其档案，临时联系人用职业、性格与发言。 */
+export function dmPersonaPrompt(th: DmOpenInfo): string {
   const rec = th.targetId ? useNpc.getState().npcs[th.targetId] : undefined;
   if (rec) {
     const cdata = useCharacters.getState().characters[rec.id];
     const skills = cdata?.skills ?? [];
     const talents = cdata?.traits ?? [];
     const bag = (rec.items ?? []).filter((it) => !it.equipped);
+    const recentDeed = rec.deedLog?.at(-1)?.description;
     const lines = [
       `姓名：${rec.name || '（未命名）'}${rec.gender ? `（${rec.gender}）` : ''}`,
       rec.realm && `阶位/身份：${rec.realm}`,
@@ -52,9 +61,13 @@ export function dmPersonaPrompt(th: import('../store/dmStore').DmThread): string
       rec.profession && `职业：${rec.profession}`,
       rec.bioStrength && `生物强度：${rec.bioStrength}`,
       rec.personality && `性格：${rec.personality}`,
+      rec.sampleLines && `口吻参考（不要复述）：${rec.sampleLines.slice(0, 140)}`,
+      rec.principles && `你的底线：${rec.principles}`,
       rec.background && `背景：${rec.background}`,
       (rec.appearance5 || rec.appearanceDetail) && `外观：${rec.appearance5 || rec.appearanceDetail}`,
       rec.motiveNow && `当前动机/目的：${rec.motiveNow}`,
+      rec.shortGoal && `近期目标：${rec.shortGoal}`,
+      recentDeed && `最近经历：${recentDeed.slice(0, 180)}`,
       rec.innerThought && `内心想法：${rec.innerThought}`,
       rec.relations && `人际关系：${rec.relations}`,
       `对主角的好感：${rec.favor}（>30 亲近、<-30 敌视）`,
@@ -66,7 +79,7 @@ export function dmPersonaPrompt(th: import('../store/dmStore').DmThread): string
       // 🧠 三层记忆：**只给核心 + 最近 3 条**（沉淀层只在演化阶段用）——私聊最需要的就是"他记得什么"
       usesTieredMemory(rec.npcTag) && buildMemoryInjection(toTiered(cdata?.memory), rec.name || rec.id),
     ].filter(Boolean);
-    return `你正在以【${rec.name}】本人的身份，私下回复主角发来的私信。你就是这个角色，请严格依照你的记忆、性格、目的与你和主角的关系来回应，不要跳脱人设、不要扮演旁白。\n${lines.join('\n')}`;
+    return `你是【${rec.name}】本人，正通过乐园终端和主角私下联系。依照自己的记忆、性格、目的和你们的关系说话，不要扮演旁白。\n${lines.join('\n')}`;
   }
   const lines = [
     `名号：${th.targetName}`,
@@ -77,7 +90,7 @@ export function dmPersonaPrompt(th: import('../store/dmStore').DmThread): string
     th.targetTag && `身份标签：${th.targetTag}`,
     th.sourceContent && `你之前在公共频道发过言：「${th.sourceContent}」`,
   ].filter(Boolean);
-  return `你是公共频道里的契约者【${th.targetName}】，主角私信了你。你和主角还没深入接触，请基于你已经展现出的信息（发言、职业、性格）即兴、自洽地回应，保持一致的人设，不要扮演旁白。\n${lines.join('\n')}`;
+  return `你是【${th.targetName}】本人，正通过乐园终端和主角私下联系。按职业、性格和已有往来保持口吻一致，没有交情就别假装熟识。不要扮演旁白。\n${lines.join('\n')}`;
 }
 
 /* 取对话历史（喂给 AI，过滤系统消息；带花样的消息压成方括号标记行——借鉴外置手机的历史压缩）。
@@ -98,12 +111,12 @@ export function dmHistory(th: import('../store/dmStore').DmThread, limit = 12): 
 export async function dmReply(threadId: string, playerText: string, opts?: { kind?: 'sticker' }) {
   const dm = useDm.getState();
   const th = dm.threads[threadId]; if (!th) return;
-  dm.addMsg(threadId, { from: 'player', text: playerText, kind: opts?.kind });
+  const replyTo = dm.addMsg(threadId, { from: 'player', text: playerText, kind: opts?.kind, turn: useMisc.getState().turnCount });
   const request = threadRequest(useDm.getState().threads[threadId]);
   if (!request.current()) return;
   const chain = dmChain();
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { dm.addMsg(threadId, { from: 'system', text: '（私信 API 未配置：在「设置→变量管理→📡 公共频道」或接口路由 channel 配置）' }); return; }
-  const sys = dmPersonaPrompt(th) + `\n\n【主角面板】${dmPlayerCard()}\n\n请以你本人的口吻回复主角这条私信，贴合你的性格与你和主角的关系。` + getPrompt('DM_REPLY_PROTOCOL_RULE', DM_REPLY_PROTOCOL_RULE) + buildStickerInjection();
+  const sys = dmPersonaPrompt(th) + `\n\n${dmPublicProfile()}\n\n请接着已有对话，回复主角刚发来的私信。` + getPrompt('DM_REPLY_PROTOCOL_RULE', DM_REPLY_PROTOCOL_RULE) + buildStickerInjection();
   const responseCheck = generationScope();
   try {
     const { content } = responseCheck.watch(await apiChatFallback(chain, [{ role: 'system', content: sys }, ...dmHistory(useDm.getState().threads[threadId]!)], { promptTask: 'dmReply', timeoutMs: 60000, signal: request.signal }));
@@ -116,7 +129,7 @@ export async function dmReply(threadId: string, playerText: string, opts?: { kin
     if (!msgs.length) { dm.addMsg(threadId, { from: 'npc', text: '……' }); return; }
     msgs.forEach((m, i) => {
       dm.addMsg(threadId, {
-        from: 'npc', text: m.text, kind: m.kind === 'text' ? undefined : m.kind,
+        from: 'npc', replyTo, text: m.text, kind: m.kind === 'text' ? undefined : m.kind,
         orig: m.orig, quote: m.quote,
         meta: i === 0 ? parsed.meta : undefined,   // 状态头只挂本轮第一条
       });
@@ -125,48 +138,65 @@ export async function dmReply(threadId: string, playerText: string, opts?: { kin
     responseCheck.fail(e); if (!request.current()) return; dm.addMsg(threadId, { from: 'system', text: `（对方没有回应：${(e?.message ?? '').slice(0, 40)}）` }); }
 }
 
-/* 📨 NPC主动来讯（inlineComm 演化阶段·借鉴Abstract外置手机意图两阶段）：
-   消费本回合正文尾的 <通讯> 意图块（意图由 buildInlineCommInjection 注入的白名单规则引出）→
-   白名单复核（防 AI 点名单外/在场/已死的人）→ 走私信链路二次生成具体讯息 → 落 dmStore 线程 + 未读红点。
-   并发挂 runPostNarrativePhases（不占正文前串行链）；冷却在意图消费时立记（生成失败也占窗口，防重试刷屏）。 */
+/* 正文指定的来讯与随机邀约共用一次生成。请求期间不建空会话，收到有效消息后再一起写入。 */
 export async function runInlineCommPhase(lastRawNarrativeRef: { current: string }) {
   const cfg = useSettings.getState().inlineComm;
   if (!cfg?.on) return;
-  const intents = parseCommIntents(lastRawNarrativeRef.current || '');
-  if (!intents.length) return;
-  const intent = intents[0];   // 每回合至多 1 条
-  const eq = (a: string, b: string) => a.replace(/\s+/g, '') === b.replace(/\s+/g, '');
-  const rec = Object.values(useNpc.getState().npcs).find((n) => eq(String(n.name || ''), intent.sender));
-  if (!rec || !isDmableTag(rec.npcTag) || rec.onScene || rec.isDead || rec.archived) {
-    console.warn('[来讯] 📨 意图发送人未过白名单复核，丢弃：', intent.sender);
-    return;
-  }
   const chain = dmChain();
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) return;
-  noteInlineCommFired(useMisc.getState().turnCount);
-  const dm = useDm.getState();
-  const tid = dm.openThread({ targetId: rec.id, targetName: rec.name || intent.sender, targetTag: rec.npcTag });
-  const th = useDm.getState().threads[tid]; if (!th) return;
-  const request = threadRequest(th);
-  const sys = dmPersonaPrompt(th) + `\n\n【主角面板】${dmPlayerCard()}\n\n【本次场景】这不是回复——是你**主动**给主角发来私讯。你的动机：${intent.reason || '（见大意）'}；要说的大意：${intent.gist}。据此自然开场，贴合你的性格与你和主角的关系。` + getPrompt('DM_REPLY_PROTOCOL_RULE', DM_REPLY_PROTOCOL_RULE) + buildStickerInjection();
+  const turn = useMisc.getState().turnCount;
+  const plan = planIncoming(turn, cfg.everyN ?? 3, parseCommIntents(lastRawNarrativeRef.current || '')[0]);
+  if (!plan) return;
+  const request = socialRequest(() => useSettings.getState().inlineComm === cfg &&
+    useDm.getState().lastIncomingTurn === turn && incomingStillCurrent(plan));
+  noteInlineCommFired(turn);
+  if (!request.current()) return;
+
+  const sys = [
+    dmPersonaPrompt(plan.info), dmPublicProfile(),
+    getPrompt('DM_INITIATE_RULE', DM_INITIATE_RULE),
+    getPrompt('DM_REPLY_PROTOCOL_RULE', DM_REPLY_PROTOCOL_RULE), buildStickerInjection(),
+  ].filter(Boolean).join('\n');
+  const task = [
+    '【本次主动来讯】主角没有发新消息。由你先开口，以下是场景资料，别把这些说明发出去。',
+    '关系：' + plan.relation, '话题：' + plan.topic, '缘由：' + plan.reason,
+    plan.post && plan.npc && '你的公开原帖：' + plan.info.sourceContent,
+    plan.relation === '初次联系' && '第一次私信，不要编造共同经历，别声称知道对方的背包或行程。',
+  ].filter(Boolean).join('\n');
+  const history = plan.thread ? dmHistory(plan.thread, 8) : [];
   const responseCheck = generationScope();
   try {
-    const { content } = responseCheck.watch(await apiChatFallback(chain, [{ role: 'system', content: sys }, ...dmHistory(th, 8)], { promptTask: 'dmInitiate', timeoutMs: 60000, signal: request.signal }));
+    const { content } = responseCheck.watch(await apiChatFallback(chain, [
+      { role: 'system', content: sys }, ...history, { role: 'user', content: task },
+    ], { promptTask: 'dmInitiate', timeoutMs: 60000, signal: request.signal }));
     if (!request.current()) return;
-    const live = useNpc.getState().npcs[rec.id];
-    if (!live || live.onScene || !isDmableTag(live.npcTag)) return;
     const parsed = parseDmReply(content || '');
-    const stSet = stickerNameSet();
-    const msgs = parsed.msgs.filter((m) => m.kind !== 'sticker' || stSet.has(m.text));   // 😊 无效表情包名丢弃
-    if (!msgs.length) return;
-    msgs.forEach((m, i) => dm.addMsg(tid, {
-      from: 'npc', text: m.text, kind: m.kind === 'text' ? undefined : m.kind,
-      orig: m.orig, quote: m.quote, meta: i === 0 ? parsed.meta : undefined,
-    }));
-    useDm.getState().bumpUnread(tid, msgs.length);
-    console.log(`[来讯] 📨 ${rec.name} 主动来讯 ${parsed.msgs.length} 条（动机：${intent.reason || intent.gist}）`);
+    const stickers = stickerNameSet();
+    const recent = new Set(history.filter(m => m.role === 'assistant').map(m => m.content.trim()));
+    const msgs = parsed.msgs.filter(m => {
+      if (m.kind === 'sticker') return stickers.has(m.text);
+      if (m.kind !== 'text' && m.kind !== 'quote') return true;
+      // 普通回复解析器保留整段原文作兜底。主动来讯不能把孤立的心声、指令或旧话推给玩家。
+      if (/^(?:[<{\[]|(?:状态|心声|说)\s*[:：])/.test(m.text) || recent.has(m.text)) return false;
+      recent.add(m.text);
+      return true;
+    });
+    if (!msgs.some(m => m.kind === 'text' || m.kind === 'quote')) return;
+    runStateTransaction('主动来讯', () => {
+      const dm = useDm.getState();
+      const tid = dm.openThread(plan.info);
+      msgs.forEach((m, i) => dm.addMsg(tid, {
+        from: 'npc', replyTo: null, turn, incoming: plan.topic, text: m.text,
+        kind: m.kind === 'text' ? undefined : m.kind, orig: m.orig, quote: m.quote,
+        meta: i === 0 ? parsed.meta : undefined,
+      }));
+      dm.bumpUnread(tid, msgs.length);
+    });
   } catch (e) {
-    responseCheck.fail(e); if (!request.current()) return; console.warn('[来讯] 📨 生成失败（本窗口冷却已占用）', e); }
+    if (!request.current()) return;
+    responseCheck.fail(e);
+    console.warn('[来讯] 生成失败，本次不重试', e);
+  }
 }
 
 /* 👥 群聊回合（借鉴Abstract外置手机 group_message·代码全自写）：
@@ -180,7 +210,9 @@ export async function groupChatReply(threadId: string, playerText?: string, opts
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { dm.addMsg(threadId, { from: 'system', text: '（群聊 API 未配置：接口路由 groupChat 或频道接口）' }); return; }
   const prof = usePlayer.getState().profile;
   const playerName = prof.name || '主角';
-  if (playerText && playerText.trim()) dm.addMsg(threadId, { from: 'player', text: playerText.trim(), kind: opts?.kind });
+  const replyTo = playerText?.trim() ? dm.addMsg(threadId, {
+    from: 'player', text: playerText.trim(), kind: opts?.kind, turn: useMisc.getState().turnCount,
+  }) : null;
   const request = threadRequest(useDm.getState().threads[threadId]);
   // 成员紧凑卡：已建档→档案关键项；未建档→只有名字
   const npcs = useNpc.getState().npcs;
@@ -214,7 +246,7 @@ export async function groupChatReply(threadId: string, playerText?: string, opts
     for (const m of msgs) {
       await waitForReply(request.signal, 350 + Math.random() * 550);
       if (!request.current()) return;   // 错峰上屏，像陆续有人说话
-      useDm.getState().addMsg(threadId, { from: 'npc', senderName: m.sender, text: m.text, kind: m.kind });
+      useDm.getState().addMsg(threadId, { from: 'npc', replyTo, senderName: m.sender, text: m.text, kind: m.kind });
     }
   } catch (e: any) {
     responseCheck.fail(e); if (!request.current()) return; dm.addMsg(threadId, { from: 'system', text: `（群消息没发出去：${(e?.message ?? '').slice(0, 40)}）` }); }

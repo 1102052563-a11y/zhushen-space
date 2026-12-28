@@ -2,6 +2,7 @@ import { readTurnPoint, TURN_POINT_KEY } from './turnRecovery';
 import { migrateOldStory } from './oldStory';
 import { compressWithMark, decompressMaybe, isCompressed } from './compressedStorage';
 import { currentStore } from './retiredConfig';
+import { isPluginChatId, PLUGIN_CHAT_KEY } from './pluginChatIdentity';
 import type { SaveSlot } from './saveManager';
 
 // 只识别凭据字段。世界书关键词、变量名、物品等使用的 key / *Key 要原样保留。
@@ -47,6 +48,11 @@ function cleanEndpoint(value: string, depth = 0): string {
 // 兼容未压缩旧档和带 LZ 标记的新版存储。出错时中止，绝不回退为写出原串。
 function cleanStore(raw: string, key: string): string {
   try {
+    // 插件对话标识是定长的纯文本，普通读档后也会写入旧档的回退点。
+    if (key === PLUGIN_CHAT_KEY) {
+      if (!isPluginChatId(raw)) throw new Error();
+      return raw;
+    }
     const plain = decompressMaybe(raw);
     if (!plain) throw new Error();
     const parsed = JSON.parse(plain);

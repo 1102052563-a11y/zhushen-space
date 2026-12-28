@@ -5,7 +5,7 @@ import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { buildTreePlan, treePlanRequest, treeDetailRequest, type TreeRequest } from '../systems/treePlan';
 import { apiChatFallback } from '../systems/apiChat';
 import { generationScope, reportGenerationFailure } from '../systems/generationDiagnostics';
-import { lenientJsonParse } from '../systems/stateParser';
+import { parseLastObjectReply } from '../systems/modelJson';
 import { SUBPROFTREE_STRUCT_PROMPT, SUBPROFTREE_RECIPE_PROMPT, SUBPROFTREE_NODES_PROMPT } from '../promptRules';
 import ApiRoutePicker from './ApiRoutePicker';
 import TreeCanvas from './TreeCanvas';
@@ -23,25 +23,6 @@ function download(name: string, data: string) {
   const a = document.createElement('a');
   a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-/* 抠 JSON 本体：优先代码块 → 从末尾配平括号取最后一个完整对象(绕开思维链零碎{}) → 兜底首{到末} */
-function extractJson(text: string): string {
-  let s = String(text ?? '');
-  const fences = [...s.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
-  for (let k = fences.length - 1; k >= 0; k--) { const blk = fences[k][1].trim(); if (blk.includes('{')) { s = blk; break; } }
-  s = s.replace(/```json/gi, '').replace(/```/g, '').trim();
-  const end = s.lastIndexOf('}');
-  if (end >= 0) {
-    let depth = 0;
-    for (let k = end; k >= 0; k--) {
-      const c = s[k];
-      if (c === '}') depth++;
-      else if (c === '{') { depth--; if (depth === 0) return s.slice(k, end + 1); }
-    }
-  }
-  const i = s.indexOf('{'), j = s.lastIndexOf('}');
-  return (i >= 0 && j > i) ? s.slice(i, j + 1) : s;
 }
 
 export default function SubProfTreeManager() {
@@ -163,7 +144,7 @@ export default function SubProfTreeManager() {
       flash('① 正在规划专精与配方路线…');
       const request: TreeRequest = { type: 'recipe', profession: prof, count: nBr, ref, desc };
       const { content: c1 } = planTrace.watch(await call('recipeTreePlan', SUBPROFTREE_STRUCT_PROMPT, treePlanRequest(request), !!webSearch));
-      const structure = lenientJsonParse(extractJson(c1));
+      const structure = parseLastObjectReply(c1);
       if (structure === undefined) throw Error('未能解析结构 JSON，请检查返回是否完整');
       const raw1 = buildTreePlan(structure, request);
       const rawNodes = raw1.nodes;
@@ -179,7 +160,7 @@ export default function SubProfTreeManager() {
         const batchTrace = generationScope('副职业 · 详写配方 ' + (bi + 1) + '/' + batches.length);
         try {
           const { content: c2 } = batchTrace.watch(await call('recipeTreeFill', SUBPROFTREE_RECIPE_PROMPT, recipeMsg, !!webSearch));
-          const raw2: any = lenientJsonParse(extractJson(c2));
+          const raw2: any = parseLastObjectReply(c2);
           if (raw2 === undefined) throw Error('未能解析配方详写 JSON，请检查返回是否完整');
           const arr = Array.isArray(raw2?.recipes) ? raw2.recipes : (Array.isArray(raw2) ? raw2 : []);
           if (!arr.length) throw Error('未返回有效的 recipes 数组');
@@ -273,7 +254,7 @@ export default function SubProfTreeManager() {
       const ctx = JSON.stringify({ 副职业: tree.profession, 配方叫法: tree.recipeLabel || '配方', 流派: tree.branches.map((b) => ({ id: b.id, name: b.name })) });
       const userMsg = `副职业上下文：${ctx}\n\n主角的要求：${req}\n\n请【只重写】以下 ${picked.length} 个配方节点（按 id 一一对应、覆盖全部）：\n${JSON.stringify(payload)}`;
       const { content: c } = rewriteTrace.watch(await callSubproftree(SUBPROFTREE_NODES_PROMPT, userMsg));
-      const raw: any = lenientJsonParse(extractJson(c));
+      const raw: any = parseLastObjectReply(c);
       const arr: any[] = Array.isArray(raw?.nodes) ? raw.nodes : (Array.isArray(raw) ? raw : (Array.isArray(raw?.recipes) ? raw.recipes : []));
       if (!arr.length) {
         rewriteTrace.fail(raw === undefined ? '未能解析节点重写 JSON，请检查返回是否完整' : '未返回有效的 nodes 数组');

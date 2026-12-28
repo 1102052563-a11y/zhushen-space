@@ -82,17 +82,20 @@ export function prepareEvolution({ narrative, combat, book: { turn, mvu, powerVi
   const baseline = captureEvoSnapshot(turn);
   return runStateTransaction('正文人物和世界状态', () => {
     if (!mvu) applyNarrativeAttrs(narrative);
-    ensureNpcLuck();
+    if (!mvu?.native) ensureNpcLuck();
     // MVU 已按装备和技能加成计算上限，新建人物也已初始化。基础六维上限会截掉加成。
     if (!mvu) ensureNpcVitalsCap(undefined, false);
     if (combat) applyCombatVitals(combat);
     else if (!mvu) { applyNarrativeVitals(narrative, powerVitals); applyNarrativeNpcVitals(narrative); }
     if (!mvu) reconcileScenePresence(narrative, turn, presence);
-    pruneGhostNpcs();
-    healWatchdog();
-    const removed = pruneBlankTerritoryDupes();
+    if (!mvu?.native) {
+      pruneGhostNpcs();
+      healWatchdog();
+    }
+    const removed = mvu?.native ? 0 : pruneBlankTerritoryDupes();
     if (removed) onStateCommit(() => onTerritoryNotice(`🧹 已清理 ${removed} 件领地白板重复条目`));
-    reconcileReveals(narrative);
+    // MVU 正文没有收到待显露事件，不能消耗它们的尝试次数。
+    if (!mvu) reconcileReveals(narrative);
     recordTurnChanges(before, { turn, source: 'settlement', eventId: 'vitals:' + turn, reason: '人物面板与正文状态结算' });
     return { bag: snapshotPlayerBag(), report, baseline };
   });
@@ -103,10 +106,10 @@ export function finishEvolution(ctx: NarrativeState, prepared: ReturnType<typeof
   const { book, combat, narrative, onItemNotice } = ctx;
   const turn = book.turn;
   runStateTransaction('回合收尾', () => {
-    const made = settleDeferredItems(book, ctx.facilityGranted);
+    const made = book.mvu?.native ? [] : settleDeferredItems(book, ctx.facilityGranted);
     const before = captureTurnValues();
-    const rec = reconcilePlayerBag(prepared.bag);
-    const pb = pruneBlankDupItems();
+    const rec = book.mvu?.native ? { restored: 0, names: [] } : reconcilePlayerBag(prepared.bag);
+    const pb = book.mvu?.native ? { removed: 0, names: [] } : pruneBlankDupItems();
     onStateCommit(() => {
       if (made.length) onItemNotice(`🛟 物品守护：正文给的 ${made.length} 件物品没被物品阶段接住，已按正文补进背包 —— ${made.map(r => r.ref).filter(Boolean).slice(0, 6).join('、')}`);
       if (rec.restored > 0) onItemNotice(`🛟 物品守护：本回合演化中有 ${rec.restored} 件物品异常消失（未进「最近删除」），已自动找回 —— ${rec.names.join('、')}`);
@@ -114,7 +117,7 @@ export function finishEvolution(ctx: NarrativeState, prepared: ReturnType<typeof
     });
     if (combat) applyCombatVitals(combat);
     else if (!book.mvu) { applyNarrativeVitals(narrative, book.powerVitals); applyNarrativeNpcVitals(narrative); }
-    enforceTurnConsistency(narrative, prepared.baseline, !!book.mvu);
+    if (!book.mvu?.native) enforceTurnConsistency(narrative, prepared.baseline, !!book.mvu);
     recordTurnChanges(before, { turn, source: 'settlement', eventId: 'check:' + turn, reason: '最终状态和防漂校验' });
   });
   if (prepared.baseline) recordTurnDiff(prepared.baseline);

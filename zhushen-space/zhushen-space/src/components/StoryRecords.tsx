@@ -4,9 +4,9 @@ import Icon from './SettingsIcon';
 
 export type SearchProps = { query: string; search(text: string): void; jump?(id: string): void };
 
-export function Search({ query, search, label }: SearchProps & { label: string }) {
+export function Search({ query, search, label, hint }: SearchProps & { label: string; hint?: string }) {
   return <label className="sm-search"><Icon name="search"/>
-    <input type="search" value={query} onChange={e => search(e.target.value)} aria-label={label} placeholder={label}/>
+    <input type="search" value={query} onChange={e => search(e.target.value)} aria-label={label} placeholder={hint ?? label} title={label}/>
   </label>;
 }
 

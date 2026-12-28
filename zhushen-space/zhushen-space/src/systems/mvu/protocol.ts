@@ -1,10 +1,17 @@
 import { dump } from 'js-yaml';
 import * as z from 'zod/mini';
+import { readableNumbers } from './readableNumbers';
+import { beforeFields, explicitField } from './fieldView';
+import { compactOutputRules, factionRegistration } from './protocolGuide';
 import { profileReview } from './profileReview';
 import { mvuTail, readMvuEnvelope } from './envelope';
 import { repairPatch } from './repair';
+import { isRelaxedMvu, withRelaxedMvu } from './relaxed';
+import { withoutItemDefaults } from './npcItemTypes';
 import { npcPathResolver } from './npcPaths';
+import { joinNpcContinuations } from './npcContinuation';
 import { entityPathResolver } from './entityPaths';
+import { retiredPath } from './retiredFields';
 import { internalMvuOperation, publicMvuData, publicMvuPath, publicMvuText } from './publicPaths';
 export { publicMvuData } from './publicPaths';
 
@@ -57,34 +64,79 @@ const genericExamples = [
   { op: 'move', from: '/对象/原键', to: '/对象/目标键' },
 ];
 
-function outputFormat(data: Data): string {
-  const full = fullSnapshot(data);
+interface PromptOptions {
+  brief?: boolean;
+  json?: boolean;
+  current?: string;
+  lightIds?: ReadonlySet<string>;
+  compact?: boolean;
+  compactProtocol?: boolean;
+  quiet?: boolean;
+}
+
+function originalOutputRules(data: Data, full: boolean, { json, brief }: PromptOptions) {
   const rules = [
-    '回复末尾只给一个完整更新块，不加代码围栏。Analysis 仅用不超过 80 个英文单词记录经过时间、允许的变化和可核实事实。无变更写 No changes. 且 JSONPatch 填 []。',
+    json ? '只给一个 JSON 对象，唯一字段“更新”填写 JSONPatch 数组。逐项核对经过时间、允许的变化和可核实事实。无变更写 {"更新":[]}。' :
+      '回复末尾只给一个完整更新块，不加代码围栏。Analysis 只用一句话记录已发生的结果，不超过 80 个英文单词。紧接着输出完整 JSONPatch 数组，不能停在摘要处。无变更写 No changes. 且 JSONPatch 填 []。',
     'JSONPatch 是按执行顺序排列的严格 JSON 数组。每条只允许一种结构，insert、replace、delta 仅有 op、path、value 三键，remove 仅有 op、path，move 仅有 op、from、to。不加多余键、注释、重复字段或尾逗号。',
     '只写当前变量表允许的差异。路径按 JSON Pointer 以 / 分段，键名中的 ~ 转为 ~0，/ 转为 ~1。父路径必须存在，以下划线开头、已锁定和注明只读的字段一律不提交。',
     'replace 修改已有值，delta 对已有数字加有符号的数值，insert 插入一项，表名后接 /- 表示提交一条完整记录，编号由系统分配。remove 删除已有项，move 从 from 移到 to，仅在对应规则允许时使用。',
     '遵守快照字段类型。按人物、物品和资源各自的范围给出最终值，越界会按实际上下限修正，delta 填有符号的变化量。数字字段用 JSON 数字，布尔值用 true 或 false，文本用单行字符串。示例只示范结构，不照抄人物、数值或路径。',
   ];
   if (full) {
+    if (!data.势力) rules.push(factionRegistration);
     rules.push(
-      '本轮首次确认的人物、宠物、物品、装备、技能、天赋、称号、状态、任务、配方、势力及世界记录，按各组模板一次写全适用字段和有依据的子条目。已结算的奖励、收支和设施操作不重复登记，未知秘密与未获资产不编造。每项变化只写一次，交易和转交按整笔填写，别另写一次收支。',
-      '创建和更新共用同一变量。主角获得物品用 insert /物品/-，装备用 /装备/-，技能用 /技能/-，每次一个完整对象。已有条目按原编号或表中原键逐字段修改，如 delta /物品/I_B1_01/数量。主角身份写 /主角档案/身份。人物只用 NPC 字典。更新已有成员用 /NPC/表中原编号/字段，例如 /NPC/C1/好感度。正式返场按 /返场NPC/- 插入原编号。不要自造编号或重复建档。',
-      '首次在场的具名人物逐人 insert 到 /NPC/中文姓名，value 是一个对象。姓名与路径一致，身份为单一称谓，动作、穿着、位置、身段、样貌五段合写到“外观”，阶位末尾的身份必须一致。技能、天赋、物品都是 value 内部的数组，绝不能和 op 并列或拆到主角根级。等级用 Lv.1 等字符串，物品数量用正整数。装备、技能、天赋的消耗、冷却、伤害、属性加成、攻防、耐久和评分按模板写成字符串。',
+      '本轮首次确认的人物、宠物、物品、装备、技能、天赋、称号、状态、任务、配方及势力，按各组模板一次写全适用字段和有依据的子条目。已结算的奖励、收支和设施操作不重复登记，未知秘密与未获资产不编造。每项变化只写一次，交易和转交按整笔填写，别另写一次收支。',
+      '创建和更新共用同一变量。主角获得物品用 insert /物品/-，装备用 /装备/-，技能用 /技能/-，每次一个完整对象。已有条目按原编号或表中原键逐字段修改，如 delta /物品/I_B1_01/数量。主角身份写 /主角档案/身份。人物只用 NPC 字典。更新已有成员用 /NPC/表中原编号/字段，例如 /NPC/C1/好感度。离场人物返场用 replace /NPC/原编号/在场 写 true。不要自造编号或重复建档。',
+      brief ? '意外出场的具名新人用 insert /NPC/中文姓名。姓名和路径一致，身份用单一称谓。技能、天赋、物品的数组都写在同一人物的 value 内。'
+        : '首次在场的具名人物逐人 insert 到 /NPC/中文姓名，value 是一个对象。姓名与路径一致，身份为单一称谓，动作、穿着、位置、身段、样貌五段合写到“外观”，阶位末尾的身份必须一致。技能、天赋、物品都是 value 内部的数组，绝不能和 op 并列或拆到主角根级。等级用 Lv.1 等字符串，物品数量用正整数。装备、技能、天赋的消耗、冷却、伤害、属性加成、攻防、耐久和评分按模板写成字符串。',
       '禁止写入 /世界/名称（即使为空或仍在乐园，场景移动只写 /世界/地点）、/主角档案/生物强度（自动计算）、/杂项/_世界阶位、主角阶位、生命与法力上限。只在时间推进时写 /世界/时间，沿用原历法和日期，时刻用有效的 HH:mm；乐园中 /杂项/轮回历 与世界时间一致。不可倒退或用相对时长代替时间。',
     );
-    const review = profileReview(data);
+  }
+  return rules;
+}
+
+function outputFormat(data: Data, options: PromptOptions): string {
+  const { json, brief, lightIds, compact } = options;
+  const full = fullSnapshot(data);
+  const away = full && isObject(data.在场NPC) && Object.values(data.在场NPC).some(row => isObject(row) && row.在场 === false);
+  const rules = full && options.compactProtocol
+    ? compactOutputRules(!!json, !!brief, !!data.势力) : originalOutputRules(data, full, options);
+  if (full) {
+    if (compact || lightIds?.size) rules.push('人物档案、物品与能力可能只列摘要。未展开的细节仍在原档，不可视为缺失、补发或覆盖。');
+    const previous = beforeFields(data);
+    const hero = previous.主角档案 !== data.主角档案 || previous.背包 !== data.背包 || previous.装备 !== data.装备 || previous.技能 !== data.技能;
+    const npc = previous.在场NPC !== data.在场NPC || previous.宠物 !== data.宠物;
+    if (hero || npc) {
+      const who = hero ? (npc ? '主角、人物与宠物' : '主角档案、物品、装备与技能') : '表中人物与宠物';
+      rules.push(who + (hero ? '略去空白文字、重复的详情与数值。' : '略去空白文字和与效果相同的描述、简介。') +
+        '规则允许的空栏已存在，有新事实时按原路径逐项 replace，锁定项不改。');
+    }
+    if (isObject(data.背包) && Object.keys(data.背包).length)
+      rules.push('逐项核对主角本轮实际消耗，非交易用尽时 replace /物品/原编号/数量 为 0。只写外观、状态或任务进度不会扣库存。');
+    if (away)
+      rules.push('先逐人核对 NPC 表中在场为 false 的人物。主角回来见他也算返场。若结尾仍当面互动，须另写 replace /NPC/原编号/在场 为 true，只改外观、状态或记忆不会返场。传闻、回忆或远程联系不算返场。');
+    if (isObject(data.在场NPC) && Object.keys(data.在场NPC).length)
+      rules.push('新增人物记忆用 insert /NPC/原编号/记忆/-，value 写 {"时间":"本轮时间","地点":"现场","内容":"记忆内容"}，不复制只读记忆表的路径或内部键。');
+    const review = profileReview(data, lightIds);
     if (review) rules.push(review);
   }
-  const examples = full ? [npcExample] : genericExamples;
+  // 日常示例用占位符，避免提供可直接误写某位真实角色的编号。
+  const examples = !full ? genericExamples : brief
+    ? [{ op: 'replace', path: '/NPC/原编号/在场', value: away }] : [npcExample];
   return [
     '变量输出格式:', '  rule:',
     ...rules.map(line => '    - ' + JSON.stringify(line)),
-    '  format: |-', '    <UpdateVariable>', '    <Analysis>',
-    full ? '    Lin Chuan appeared at the gate to check documents.' : '    Record only confirmed changes.',
-    '    </Analysis>', '    <JSONPatch>', '    [',
+    '  format: |-',
+    ...(json ? ['    {"更新":['] : [
+      '    <UpdateVariable>', '    <Analysis>',
+      !full ? '    Record only confirmed changes.' : brief
+        ? (away ? '    An existing character is back in the scene.' : '    An existing character left the scene.')
+        : '    Lin Chuan appeared at the gate to check documents.',
+      '    </Analysis>', '    <JSONPatch>', '    [',
+    ]),
     examples.map(op => '      ' + JSON.stringify(op)).join(',\n'),
-    '    ]', '    </JSONPatch>', '    </UpdateVariable>',
+    ...(json ? ['    ]}'] : ['    ]', '    </JSONPatch>', '    </UpdateVariable>']),
   ].join('\n');
 }
 
@@ -92,27 +144,8 @@ function outputFormat(data: Data): string {
 // 行动前快照仍保存完整战斗数据。正文、独立更新和变量宏只看同一份可读数值，
 // 避免把战斗脚本、推算依据与多份重复公式塞进提示词，或误导模型回写内部对象。
 function visibleValue(this: unknown, key: string, value: unknown): unknown {
-  if (key !== '_数值' || !isObject(this) || !isObject(value) || !isObject(value.mvu)) return value;
-  const row = this, view: Data = {};
-  const metrics = Array.isArray(value.mvu.metrics) ? value.mvu.metrics : [];
-  const lines = new Set<string>();
-  for (const metric of metrics) {
-    if (!isObject(metric) || typeof metric.label !== 'string' || typeof metric.value !== 'string') continue;
-    const { label, value: amount } = metric;
-    if (!label.trim() || label.length > 20 || !amount.trim() || amount.length > 96) continue;
-    if (typeof row[label] === 'string' && row[label]) continue;
-    if (label === '每段伤害' && row.伤害) continue;
-    if (typeof row.属性加成 === 'string' && row.属性加成.includes(label + amount)) continue;
-    lines.add(label + ' ' + amount);
-    if (lines.size >= 10) break;
-  }
-  if (lines.size) view.机制 = [...lines].join('，');
-  for (const field of ['resCost', 'resGate']) {
-    const binding = value[field];
-    if (isObject(binding) && typeof binding.id === 'string' && typeof binding.amount === 'number')
-      view[field] = { id: binding.id, amount: binding.amount };
-  }
-  return Object.keys(view).length ? view : undefined;
+  if (key !== '_数值' || !isObject(this) || !isObject(value)) return value;
+  return readableNumbers(this, value);
 }
 
 export function formatMvuVariable(data: Data, path: string): string {
@@ -123,7 +156,7 @@ export function formatMvuVariable(data: Data, path: string): string {
   if (keys[0] === '主角经历') keys[0] = '经历';
   if (keys[0] === '背包') keys[0] = '物品';
   if ((keys[0] === 'NPC' || keys[0] === '宠物') && keys[2] === '背包') keys[2] = '物品';
-  let current: unknown = publicMvuData(data);
+  let current: unknown = publicMvuData(explicitField(keys) ? beforeFields(data) : data);
   for (const key of keys) {
     if (!isObject(current) || !Object.hasOwn(current, key)) return '';
     current = visibleValue.call(current, key, current[key]);
@@ -134,13 +167,21 @@ export function formatMvuVariable(data: Data, path: string): string {
 
 export function formatMvuMacro(data: Data, path: string): string {
   const key = path.trim();
-  if (data._精简说明 && /^stat_data(?:\.(?:NPC|在场NPC|宠物|_离场NPC|背包|物品|装备|技能|天赋|副职业|主角经历|经历|称号|成就|任务|势力|传闻|世界事件|万族))?$/.test(key))
+  if (data._精简说明 && /^stat_data(?:\.(?:NPC|在场NPC|宠物|_离场NPC|背包|物品|装备|技能|天赋|副职业|主角经历|经历|称号|任务|势力))?$/.test(key))
     return '（见本轮变量表）';
   return formatMvuVariable(data, key);
 }
 
-export function buildMvuPrompt(data: Data, rules: string): string {
-  const current = formatMvuVariable(data, 'stat_data');
+// 普通的三层 YAML 规则可以按每层一格缩进。含自定义指令、块文本或旧结构时不调整。
+export function compactRuleIndent(text: string): string {
+  const lines = text.split('\n');
+  if (lines[0] !== '变量更新规则:' || lines.slice(1).some(line =>
+    !/^(?:  [^\s:]+:|    (?:type: (?:object|array|任务字典。.*)|check:|\{\})|      - (?![|>]).+)$/.test(line))) return text;
+  return lines.map(line => line.replace(/^ {2}(?: {2}){0,2}/, spaces => spaces.slice(spaces.length / 2))).join('\n');
+}
+
+export function buildMvuPrompt(data: Data, rules: string, options: PromptOptions = {}) {
+  const current = options.current ?? formatMvuVariable(data, 'stat_data');
   // 旧回合重算也只显示一组变量。移除过去独立的空数组声明，保留其下的写入条件。
   const checks = rules.replace(/^  新增[^:\n]+:\r?\n    type: array\r?\n    check:\r?\n/gm, '')
     .replace(/^  背包:$/gm, '  物品:').replace(/^  主角经历:$/gm, '  经历:')
@@ -151,9 +192,9 @@ export function buildMvuPrompt(data: Data, rules: string): string {
 ${current}
 </status_current_variable>
 ---
-${checks}
+${options.quiet ? compactRuleIndent(checks) : checks}
 ---
-${outputFormat(data)}`;
+${outputFormat(data, options)}`;
 }
 
 function check(ok: unknown, reason: string): asserts ok {
@@ -196,7 +237,7 @@ function checkValue(value: unknown) {
   }
 }
 
-function pointer(path: unknown): string[] {
+export function pointer(path: unknown): string[] {
   check(typeof path === 'string' && path.startsWith('/') && !/~(?![01])/.test(path), 'JSON Pointer 路径无效');
   return path.slice(1).split('/').map(token => {
     const key = token.replace(/~1/g, '/').replace(/~0/g, '~');
@@ -264,9 +305,22 @@ function resolveOperations(patch: unknown, data: Data, notes?: string[], positio
   return patch.map((op, position) => {
     const index = positions?.[position] ?? position;
     if (!isObject(op)) return op;
+    // 旧卡常回填阶位。仅让这条原样进入 repairPatch 判断是否可忽略，剩余操作仍须经过只读校验。
+    if (fullSnapshot(data) && op.op === 'replace' && op.path === '/杂项/_世界阶位') return op;
     try {
+      // 一些模型把快照的短期记忆列表当成追加入口。只转换原编号下的一条新增记录，
+      // 不开放 _记忆 本身，不允许索引、覆盖、删除或向其他记忆层写入。
+      if (resolve && fullSnapshot(data) && op.op === 'insert' && isObject(op.value) &&
+          typeof op.path === 'string' && /^\/(?:stat_data\/)?(?:NPC\/C\d{1,12}|宠物\/G\d{1,12})\/_记忆\/shortTerm\/-$/.test(op.path))
+        op = { ...op, path: op.path.replace('/_记忆/', '/记忆/') };
       if (typeof op.path === 'string' && /^\/(?:stat_data\/)?(?:NPC|人物档案库)\//.test(op.path)) {
         pointer(op.path);
+        // 公共 NPC 入口必须先检查原始值，再解析具名条目。这里只放行追加物品的精确空默认列。
+        if (resolve && fullSnapshot(data) && op.op === 'insert' && isObject(op.value) &&
+            /^\/(?:stat_data\/)?NPC\/C\d{1,12}\/(?:新增)?物品\/-$/.test(op.path)) {
+          const value = withoutItemDefaults(op.value, true, msg => notes?.push('第' + (index + 1) + '条：' + msg));
+          if (value !== op.value) op = { ...op, value };
+        }
         if (Object.hasOwn(op, 'value')) checkValue(op.value);
       }
       const entry = entity?.(op) ?? op;
@@ -328,6 +382,9 @@ function operation(data: Data, item: z.infer<typeof patchSchema>[number]) {
 
 export type VerifiedPatch = { operations: z.infer<typeof patchSchema>; indices?: number[] };
 export type PatchContext = {
+  native?: boolean;
+  /** 原生宽松只改变剧情判断，不放开锁定和事务校验。 */
+  relaxed?: boolean;
   strict?: boolean;
   /** 自动放行：校验无法自动修正时跳过出错部分，不把整批更新挂起。 */
   lenient?: boolean;
@@ -345,28 +402,93 @@ export function parseMvuReply(text: string, data: Data,
   return result;
 }
 
+// 计时及最近在场回合由客户端维护。仅在同一条目有唯一的可写操作时忽略回填，
+// 不允许单独改时钟、按名称匹配或跨角色借用依据。模型给出的数字从不写入。
+function omitClockEchoes(ops: unknown[], data: Data, notes: string[], positions?: number[]) {
+  const changed = new Map<string, boolean>();
+  const echoes = new Map<number, string>();
+  for (const [i, op] of ops.entries()) {
+    if (!isObject(op) || typeof op.path !== 'string') continue;
+    const path = op.path.replace(/^\/stat_data\//, '/');
+    const exact = op.op === 'replace' && Object.hasOwn(op, 'value') && Object.keys(op).length === 3;
+    const seen = /^\/NPC\/(C\d{1,12})\/(在场|_最近在场回合)$/.exec(path);
+    if (seen) {
+      const [, id, field] = seen;
+      const row = isObject(data.在场NPC) && Object.hasOwn(data.在场NPC, id) && data.在场NPC[id];
+      if (!isObject(row) || typeof row.在场 !== 'boolean' || !Object.hasOwn(row, '_最近在场回合')) continue;
+      if (field === '在场') changed.set(id, !changed.has(id) && exact && typeof op.value === 'boolean');
+      else if (exact && typeof op.value === 'number' && Number.isSafeInteger(op.value) && op.value >= 0) echoes.set(i, id);
+      continue;
+    }
+    const match = /^\/(?:(NPC|宠物)\/(C\d{1,12}|G\d{1,12})\/)?限时状态\/(ST_(?:B1|[CG]\d{1,12})_\d{1,12})\/(时长|_起始分钟|_到期分钟|_开始回合|_持续回合)$/.exec(path);
+    if (!match) continue;
+    const [, root, id, key, field] = match;
+    const cast = root === 'NPC' ? data.在场NPC : data.宠物;
+    const owner = !root ? data : isObject(cast) && Object.hasOwn(cast, id) && cast[id];
+    const table = isObject(owner) && owner.限时状态;
+    const row = isObject(table) && Object.hasOwn(table, key) && table[key];
+    if (!isObject(row) || row._编号 !== key || !Object.hasOwn(row, field)) continue;
+    const target = path.slice(0, path.lastIndexOf('/'));
+    if (field === '时长') {
+      changed.set(target, !changed.has(target) && exact && typeof op.value === 'string' &&
+        !!op.value.trim() && op.value.trim() !== row.时长);
+    } else if (exact && (Number.isSafeInteger(op.value) || op.value === null)) echoes.set(i, target);
+  }
+  if (!echoes.size) return;
+  const retained: number[] = [];
+  const patch = ops.filter((op, i) => {
+    const index = positions?.[i] ?? i;
+    const target = echoes.get(i);
+    if (target && changed.get(target) && isObject(op)) {
+      notes.push('第' + (index + 1) + '条：忽略只读计时字段 ' + op.path +
+        (target.startsWith('C') ? '，最近在场回合由本地按实际见面记录' : '，客户端按本轮时钟和新时长重新计时'));
+      return false;
+    }
+    retained.push(index);
+    return true;
+  });
+  return { patch, positions: retained };
+}
+
 // 已经通过唯一更新块校验。拆分校验时，始终用原始 JSONPatch 序号定位问题。
 export function applyMvuPatch(raw: unknown, data: Data,
   validate?: (operations: readonly VerifiedPatch['operations'][number][]) => void, notes?: string[],
   context?: PatchContext, positions?: number[]): Data {
   // 新插入对象可能被后续操作继续修改，每次预检独占一份值，禁止污染原始补丁或下一次预检。
   let patch: unknown = structuredClone(raw);
-  let fixes: ReturnType<typeof repairPatch> | undefined;
-  if (!validate) {
-    patch = resolveOperations(patch, data, notes, positions);
-    if (fullSnapshot(data)) {
-      fixes = repairPatch(patch, data);
-      patch = fixes.patch;
+  const resolvedNotes: string[] = [];
+  const fixes = validate ? undefined : withRelaxedMvu(context?.relaxed ?? isRelaxedMvu(), () => {
+    if (fullSnapshot(data) && Array.isArray(patch)) {
+      if (isRelaxedMvu()) patch.forEach((op, i) => {
+        if (isObject(op) && op.op_note === 'omit' && Object.hasOwn(op, 'op_note')) {
+          delete op.op_note;
+          resolvedNotes.push('第' + ((positions?.[i] ?? i) + 1) + '条：忽略格式备注 op_note，仍逐项校验原操作');
+        }
+      });
+      const joined = joinNpcContinuations(patch, data, resolvedNotes, positions);
+      const timers = isRelaxedMvu() && omitClockEchoes(joined?.patch ?? patch, data, resolvedNotes, joined?.positions ?? positions);
+      const filtered = timers || joined;
+      if (filtered) ({ patch, positions } = filtered);
     }
-  }
-  const indices = positions ? (fixes?.indices ?? positions.map((_, i) => i)).map(i => positions[i]) : fixes?.indices;
+    patch = resolveOperations(patch, data, resolvedNotes, positions);
+    if (fullSnapshot(data)) return repairPatch(patch, data);
+  });
+  if (fixes) patch = fixes.patch;
+  const original = positions;
+  const indices = original && fixes?.indices ? fixes.indices.map(i => original[i]) : original ?? fixes?.indices;
   const validated = patchSchema.safeParse(patch);
   if (!validated.success) check(false, structureProblem(patch, validated.error.issues[0], indices));
   validate?.(validated.data);
   const preview = context?.preview && structuredClone(validated.data);
   const result = structuredClone(data);
   validated.data.forEach((item, index) => {
-    try { operation(result, item); }
+    try {
+      if (fullSnapshot(data)) {
+        const paths = item.op === 'move' ? [item.from, item.to] : [item.path];
+        check(!paths.some(retiredPath), '精简版已移除此变量，未写入存档');
+      }
+      operation(result, item);
+    }
     catch (error) {
       const reason = error instanceof Error && error.message.startsWith('MVU 变量更新失败：')
         ? error.message.slice('MVU 变量更新失败：'.length) : '操作失败，请检查路径或字段嵌套';
@@ -374,8 +496,9 @@ export function applyMvuPatch(raw: unknown, data: Data,
     }
   });
   if (preview) context?.preview?.({ operations: preview, indices });
-  if (fixes && notes) for (const note of fixes.notes) notes.push(positions
-    ? note.replace(/^第(\d+)条/, (_, n) => '第' + (positions[Number(n) - 1] + 1) + '条') : note);
+  if (resolvedNotes.length) notes?.push(...resolvedNotes);
+  if (fixes && notes) for (const note of fixes.notes) notes.push(original
+    ? note.replace(/^第(\d+)条/, (_, n) => '第' + (original[Number(n) - 1] + 1) + '条') : note);
   return result;
 }
 
@@ -387,7 +510,7 @@ export function mvuCode(text: string): string {
 /** 正文、流式预览与重放共用。隐藏尚未闭合的块以及刚收到一部分的起始标签。 */
 export function stripMvuUpdates(text: string): string {
   const tail = mvuTail(text);
-  if (tail.startsWith('```')) return text.slice(0, -tail.length).trimEnd();
+  if (tail.startsWith('\x60\x60\x60') || tail.startsWith('\\<')) return text.slice(0, -tail.length).trimEnd();
   const cleaned = text.replace(/<UpdateVariable(?=[\s>]|$)[\s\S]*?(?:<\/UpdateVariable\s*>|$)/gi, '')
     .replace(/(?:<Analysis\s*>[\s\S]*?<\/Analysis\s*>\s*)?<JSONPatch(?=[\s>]|$)[\s\S]*$/i, '');
   const partial = cleaned.match(/<[a-z]+$/i)?.[0];

@@ -1,172 +1,136 @@
-import { useState } from 'react';
+import DualLab from '../dualLab';
+import DiceReviewModal from './DiceReviewModal';
+import { createPortal } from 'react-dom';
+import { mountCraftTable } from '../craftTable';
+import { useEffect, useRef, useState } from 'react';
+import { mountFateTable } from '../fateTable';
+import { ReceiptView } from './TablePanel';
+import { TABLE_ABILITIES, TABLE_SKILLS, previewTable } from '../systems/tableRules';
 import { useDice } from '../store/diceStore';
-import { DIFFICULTIES, DIFFICULTY_BASE, DEFAULT_TUNING } from '../systems/diceEngine';
+import { DIFFICULTIES, DIFFICULTY_BASE } from '../systems/diceEngine';
+import { readStoryActor, runAutoDice, type AutoDiceOut } from '../systems/autoDice';
 import ApiRoutePicker from './ApiRoutePicker';
+import DiceCard from './DiceCard';
 
-function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
-  return (
-    <button onClick={onChange}
-      className={`shrink-0 w-9 h-5 rounded-full border transition-colors ${checked ? 'bg-god/30 border-god/50' : 'bg-void border-edge'}`}>
-      <div className="w-3 h-3 rounded-full bg-white mx-1 transition-all" style={{ transform: checked ? 'translateX(16px)' : 'none' }} />
-    </button>
-  );
+const ghost = 'px-3 py-2 rounded-lg border border-edge text-sm text-slate-200 hover:text-god';
+const active = 'px-3 py-2 rounded-lg border border-god/60 text-sm text-god bg-god/10';
+const field = 'bg-panel border border-edge rounded-lg px-2 py-2 min-w-0 text-slate-100';
+function Options<T extends string>({items,value,change}:{items:readonly (readonly [T,string])[]; value:T; change:(item:T)=>void}){
+  return <div className="flex flex-wrap gap-2">{items.map(([key,label])=>
+    <button type="button" key={key} aria-pressed={value===key} className={value===key?active:ghost} onClick={()=>change(key)}>{label}</button>)}</div>;
 }
-function Seg<T extends string>({ value, options, onChange }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void }) {
-  return (
-    <div className="flex gap-1">
-      {options.map((o) => (
-        <button key={o.v} onClick={() => onChange(o.v)}
-          className={`px-3 py-1 rounded-lg border text-sm font-mono transition-colors ${value === o.v ? 'bg-god/10 border-god/50 text-god' : 'border-edge text-dim hover:text-slate-200'}`}>
-          {o.label}
-        </button>
-      ))}
+function LabLauncher(){
+  const ref=useRef<HTMLDialogElement>(null);
+  const [open,setOpen]=useState(false);
+  return <>
+    <button type="button" className={ghost} onClick={()=>{setOpen(true);ref.current?.showModal();}}>打开演练场</button>
+    {createPortal(<dialog className="d20-lab" aria-label="双卡检定演练场" ref={ref} onClose={()=>setOpen(false)}
+      onKeyDown={e=>{if(e.key==='Escape')e.stopPropagation();}}>
+      {open&&<><div className="dl-exit"><button type="button" onClick={()=>ref.current?.close()}>返回检定设置</button></div><DualLab/></>}
+    </dialog>,document.body)}
+  </>;
+}
+function Trial(){
+  const [text,setText]=useState('我向商人砍价');
+  const [context,setContext]=useState('掌柜有权决定售价，你有一张同行的低价单。');
+  const [out,setOut]=useState<AutoDiceOut|null>();
+  const [busy,setBusy]=useState(false);
+  const [err,setErr]=useState('');
+  const manual=useDice(v=>v.settings.tabletop&&v.settings.mode==='d20'&&v.settings.tableManual);
+  async function test(asTurn=false){
+    setErr('');setBusy(true);setOut(undefined);
+    try {setOut(await runAutoDice(text,()=>true,context,asTurn?[]:undefined));}
+    catch {setErr('无法读取面板或完成本次试算。');}
+    finally {setBusy(false);}
+  }
+  return <div className="grid gap-3">
+    <p>使用当前角色和已选规则试掷。智能识别会请求检定接口，试掷不写入对话、历史或角色数值。</p>
+    <label className="grid gap-1">场景<input className={field} value={context} maxLength={800} disabled={busy} onChange={e=>{setContext(e.target.value);setOut(undefined);}}/></label>
+    <label className="grid gap-1">行动<input className={field} value={text} maxLength={300} disabled={busy} onChange={e=>{setText(e.target.value);setOut(undefined);}}/></label>
+    <div className="flex flex-wrap gap-2"><button className={active} disabled={busy||!text.trim()} onClick={()=>test()}>{busy?'识别中…':'试掷一次'}</button>
+      {manual&&<button className={ghost} disabled={busy||!text.trim()} onClick={()=>test(true)}>手动演练</button>}</div>
+    {out?.plans&&createPortal(<DiceReviewModal trial initial={out} onReroll={async()=>null} onConfirm={setOut} onCancel={()=>setOut(undefined)}/>,document.body)}
+    <div aria-live="polite">{err || (out===null?'本次无需剧情检定，或已交给专属系统。':out?.cards.map((data,i)=><DiceCard key={i} data={data}/>))}</div>
+  </div>;
+}
+function TrainingSheet(){
+  const actor=readStoryActor();
+  const get=(skill:string)=>previewTable({action:'',kind:'check',attr:'int',difficulty:'普通',skill,reason:'',good:'',bad:''},actor);
+  const base=get('察觉');
+  const skillNames=[...Object.keys(TABLE_SKILLS),...Object.values(TABLE_ABILITIES).slice(0,6).map(v=>v+'豁免')];
+  const trained=skillNames.map(skill=>skill.endsWith('豁免')?previewTable({...base.intent,skill,kind:'save'},actor):get(skill))
+    .filter(r=>r.proficiency>0).map(r=>r.skill+' +'+r.proficiency);
+  return <details className="rounded-lg border border-edge p-3">
+    <summary className="text-god cursor-pointer">当前角色　Lv.{base.level}　熟练加值 +{base.proficiencyBonus}</summary>
+    <div className="grid grid-cols-3 gap-2 my-3">{Object.values(TABLE_ABILITIES).slice(0,6).map(key=>{
+      const r=get(key);
+      return <div key={key}>{key} {r.score}（{r.modifier>=0?'+':''}{r.modifier}）</div>;
+    })}</div>
+    <p>已识别的训练　{trained.join('、')||'暂无'}</p>
+    <p className="mt-2">感知默认沿用智力，可在技能或天赋效果中单列「感知值：14」。技能名称或效果可写「游说专精」「敏捷豁免熟练」。</p>
+  </details>;
+}
+function TableFight({craft=false}:{craft?:boolean}){
+  const ref=useRef<HTMLDivElement>(null);
+  useEffect(()=>{if(ref.current)return (craft?mountCraftTable:mountFateTable)(ref.current,readStoryActor());},[craft]);
+  return <div><p className="mb-2">{craft?'制作工坊':'战术桌'}读取当前角色面板。演练不写入角色存档，切换标签页会重置。</p><div ref={ref}/></div>;
+}
+export default function DiceManager(){
+  const s=useDice(v=>v.settings);
+  const history=useDice(v=>v.history);
+  const update=useDice(v=>v.setSettings);
+  const difficulty=useDice(v=>v.setDiffOverride);
+  const [tab,setTab]=useState<'rules'|'trial'|'fight'|'craft'|'log'|'api'>('rules');
+  const tabletop=s.tabletop&&s.mode==='d20';
+  const enabled=s.enabled && s.autoMode;
+  return <section className="space-y-4 text-sm text-slate-300 leading-relaxed">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="font-semibold text-slate-100 text-base">剧情检定 · 双卡 D20</h2>
+      <LabLauncher/>
     </div>
-  );
-}
-function Row({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-2.5 border-b border-edge/40">
-      <div className="min-w-0">
-        <div className="text-sm text-slate-200">{label}</div>
-        {hint && <div className="text-[12px] font-mono text-dim/50 mt-0.5">{hint}</div>}
-      </div>
-      <div className="shrink-0">{children}</div>
-    </div>
-  );
-}
-const numInput = 'w-20 bg-panel border border-edge rounded px-2 py-1 text-sm text-slate-200 font-mono text-center outline-none focus:border-god/50';
-
-function TuneSlider({ label, hint, min, max, step, value, onChange }:
-  { label: string; hint: string; min: number; max: number; step: number; value: number; onChange: (v: number) => void }) {
-  return (
-    <div className="flex items-center gap-3 py-1.5 border-b border-edge/40">
-      <span className="w-24 shrink-0 text-sm text-slate-300">{label}</span>
-      <input type="range" min={min} max={max} step={step} value={value}
-        onChange={(e) => onChange(Number(e.target.value))} className="flex-1 accent-god" />
-      <span className="w-28 shrink-0 text-right text-[12px] font-mono text-dim/60">{hint}</span>
-    </div>
-  );
-}
-
-export default function DiceManager() {
-  const settings = useDice((s) => s.settings);
-  const setSettings = useDice((s) => s.setSettings);
-  const setDiffOverride = useDice((s) => s.setDiffOverride);
-
-  const [tab, setTab] = useState<'check' | 'api'>('check');
-
-  return (
-    <div className="space-y-4">
-      <div className="border-b border-edge pb-3">
-        <h2 className="text-base font-bold text-slate-100">🎲 ROLL 点设置</h2>
-        <p className="text-sm text-dim mt-0.5">自定义摇骰检定的规则、数值与判定方式。掷骰纯前端计算；API 仅 AI 裁判用。</p>
-      </div>
-
-      <div className="flex gap-1">
-        {([['check', '检定设置'], ['api', 'API 设置']] as const).map(([k, lbl]) => (
-          <button key={k} onClick={() => setTab(k)}
-            className={`px-3 py-1 rounded text-sm font-mono border transition-colors ${tab === k ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-200'}`}>
-            {lbl}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'check' && (
-        <div className="space-y-1">
-          <Row label="🎯 自动检定（发送即判定）" hint={settings.autoMode ? '发送消息时自动判断是否需要 ROLL：关键词命中才掷骰，结果只喂正文AI（读者不可见）+ 气泡下弹骰子卡；判定方式沿用下方设置' : '关闭：仅在手动打开骰子面板、点摇骰后注入'}>
-            <Toggle checked={settings.autoMode} onChange={() => setSettings({ autoMode: !settings.autoMode })} />
-          </Row>
-          <Row label="检定审核窗（正文前弹窗确认）" hint={settings.diceReview ? '自动检定出结果后先弹窗：可反复重掷 / 直接编辑要注入的检定块，确认才写正文；取消=作废本回合，清空文本框=本回合不检定' : '关闭：掷完直接注入正文（不弹窗）'}>
-            <Toggle checked={settings.diceReview} onChange={() => setSettings({ diceReview: !settings.diceReview })} />
-          </Row>
-          <Row label="判定方式" hint={
-            settings.judgeMode === 'ai-full' ? 'AI 全包：数值+成败全交 AI 估算（仿插件·放弃代码确定性·失败回退前端）'
-              : settings.judgeMode === 'ai' ? '骰子锚定 + AI 裁判（前端算数值·AI 只裁定·失败回退前端）'
-                : '纯前端确定性计算，零调用'}>
-            <Seg value={settings.judgeMode} onChange={(v) => setSettings({ judgeMode: v })}
-              options={[{ v: 'frontend', label: '前端确定性' }, { v: 'ai', label: 'AI 裁判' }, { v: 'ai-full', label: 'AI 全包' }]} />
-          </Row>
-          <Row label="失败自动重掷" hint={settings.rerollOnFail > 0
-            ? `自动检定失败后最多再掷 ${settings.rerollOnFail} 次，一成功即停、全失败取最好一次（仍可能失败，只降低倒霉概率）。AI 全包模式改为「掷 ${settings.rerollOnFail + 1} 颗取最有利」免多次调 API`
-            : '关闭：失败即失败，不重掷'}>
-            <Seg value={String(settings.rerollOnFail)} onChange={(v) => setSettings({ rerollOnFail: Number(v) })}
-              options={[{ v: '0', label: '关' }, { v: '1', label: '1 次' }, { v: '2', label: '2 次' }]} />
-          </Row>
-          <Row label="骰子模式" hint={settings.mode === 'd20' ? '1d20 + 修正 ≥ DC' : '1d100 ≤ 成功率'}>
-            <Seg value={settings.mode} onChange={(v) => setSettings({ mode: v })}
-              options={[{ v: 'd20', label: 'DND d20' }, { v: 'd100', label: 'CoC 百分骰' }]} />
-          </Row>
-          <Row label="幸运修正计入" hint="六维的幸运是否参与检定修正">
-            <Toggle checked={settings.includeLuck} onChange={() => setSettings({ includeLuck: !settings.includeLuck })} />
-          </Row>
-          <Row label="摇骰动画时长" hint="毫秒；常驻无跳过开关">
-            <input type="number" min={0} max={3000} step={20} value={settings.animMs}
-              onChange={(e) => setSettings({ animMs: Math.max(0, Math.min(3000, Number(e.target.value) || 0)) })} className={numInput} />
-          </Row>
-
-          <div className="pt-4">
-            <div className="flex items-center justify-between mb-2">
-              <div className="text-sm font-semibold text-slate-200">难度基础值</div>
-              <div className="text-[12px] font-mono text-dim/50">百分骰成功率 / d20 目标 DC（留空恢复默认）</div>
-            </div>
-            <div className="space-y-1.5">
-              {DIFFICULTIES.map((d) => {
-                const ov = settings.diffOverride[d];
-                const eff = ov ?? DIFFICULTY_BASE[d];
-                const isOv = !!ov;
-                return (
-                  <div key={d} className="flex items-center gap-3 text-sm">
-                    <span className="w-24 text-slate-300">{d}</span>
-                    <label className="flex items-center gap-1 text-[12px] font-mono text-dim/60">
-                      率
-                      <input type="number" value={eff.rate}
-                        onChange={(e) => setDiffOverride(d, { rate: Number(e.target.value) || 0, dc: eff.dc })} className={numInput} />
-                    </label>
-                    <label className="flex items-center gap-1 text-[12px] font-mono text-dim/60">
-                      DC
-                      <input type="number" value={eff.dc}
-                        onChange={(e) => setDiffOverride(d, { rate: eff.rate, dc: Number(e.target.value) || 0 })} className={numInput} />
-                    </label>
-                    {isOv && (
-                      <button onClick={() => setDiffOverride(d, null)}
-                        className="text-[12px] font-mono text-dim hover:text-blood border border-edge rounded px-2 py-0.5 transition-colors">恢复默认</button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="pt-4">
-            <div className="flex items-center justify-between mb-2">
-              <div className="text-sm font-semibold text-slate-200">加成调参 · 防碾压</div>
-              <button onClick={() => setSettings({ tuning: { ...DEFAULT_TUNING } })}
-                className="text-[12px] font-mono text-dim hover:text-blood border border-edge rounded px-2 py-0.5 transition-colors">恢复默认</button>
-            </div>
-            <p className="text-[12px] font-mono text-dim/50 mb-2">
-              技能/天赋/装备走「递减收益 + 封顶」：最强几项有用、堆数量无效。封顶越低、递减越狠 → 越难被装备池碾压（d20 尺度；百分骰自动 ×4）。
-            </p>
-            <div className="space-y-1">
-              <TuneSlider label="技能封顶" hint={`+${settings.tuning.skillCap}　默认 +${DEFAULT_TUNING.skillCap}`} min={1} max={12} step={1}
-                value={settings.tuning.skillCap} onChange={(v) => setSettings({ tuning: { ...settings.tuning, skillCap: v } })} />
-              <TuneSlider label="天赋封顶" hint={`+${settings.tuning.talentCap}　默认 +${DEFAULT_TUNING.talentCap}`} min={1} max={12} step={1}
-                value={settings.tuning.talentCap} onChange={(v) => setSettings({ tuning: { ...settings.tuning, talentCap: v } })} />
-              <TuneSlider label="装备封顶" hint={`+${settings.tuning.equipCap}　默认 +${DEFAULT_TUNING.equipCap}`} min={1} max={10} step={1}
-                value={settings.tuning.equipCap} onChange={(v) => setSettings({ tuning: { ...settings.tuning, equipCap: v } })} />
-              <TuneSlider label="递减强度" hint={`${settings.tuning.decay.toFixed(2)}　越小越狠`} min={0.3} max={0.9} step={0.05}
-                value={settings.tuning.decay} onChange={(v) => setSettings({ tuning: { ...settings.tuning, decay: v } })} />
-            </div>
-          </div>
+    <Options value={tab} items={[['rules','规则'],['trial','角色试掷'],['fight','战术桌'],['craft','制作工坊'],['log','记录'],['api','接口']]} change={setTab}/>
+    {tab==='trial' && (enabled?<Trial/>:<p>当前为纯剧情模式。开启剧情检定后可用当前角色试掷。</p>)}
+    {tab==='craft'&&<TableFight craft/>}
+    {tab==='fight'&&<TableFight/>}
+    {tab==='log' && <div>{!history.length&&'尚无已提交的检定。'}{history.map(h=>h.table?<ReceiptView key={h.id} receipt={h.table}/>:
+      <div className="py-2 border-b border-edge break-words" key={h.id}>
+        <div className="text-god">{h.story?.outcome??h.level}　{h.dice.length?h.mode.toUpperCase()+' '+h.dice.join(' / '):'免掷'}　{h.actorName}</div>
+        <p>{h.actionText}</p><p>{h.story?.consequence}</p>
+      </div>)}</div>}
+    {tab==='api'&&<><ApiRoutePicker routeKey="dice"/><p>智能识别可以指定单独的检定接口，未指定时沿用正文接口。识别不可用时改用本地规则，骰点和成败一律本地计算。</p></>}
+    {tab==='rules'&&<>
+      <Options items={[['table','双卡 D20'],['off','纯剧情'],['standard','智能检定'],['strict','严格跑团']] as const} value={!enabled?'off':tabletop?'table':s.strict?'strict':'standard'} change={v=>update({enabled:v!=='off',autoMode:v!=='off',strict:v==='strict',tabletop:v==='table',mode:v==='table'?'d20':s.mode})}/>
+      <p>{!enabled?'当前不插入系统检定。要启用新规则，请点「双卡 D20」。':tabletop?'模型可提出行动与难度。选定行动后，前端掷骰并锁定结果。自然 20 大成功，自然 1 大失败，其余按总值达标判断。':s.strict?'未达标即失败。普通检定不把自然 1 和 20 视为必败或必成。':'提前约定了代价时，D20 差 1 至 3 点或百分骰差 1 至 15 点仍可达成目标，同时付出代价。'}</p>
+      {enabled&&<>
+        <div className="pt-3 border-t border-edge"><h3 className="mb-2 text-slate-100">如何识别事件</h3>
+          <Options items={[['ai','AI 识别'],['frontend','本地识别']] as const} value={s.judgeMode==='frontend'?'frontend':'ai'} change={v=>update({judgeMode:v})}/>
+          <p className="mt-2">{s.judgeMode==='frontend'?'按常见动作和情境词判断，不调用检定接口。':'结合最近剧情、角色面板及在场人物提出建议。每次普通发送可能增加一次模型请求。'}</p>
         </div>
-      )}
-
-      {tab === 'api' && (
-        <div className="space-y-3">
-          <ApiRoutePicker routeKey="dice" />
-          <p className="text-[12px] font-mono text-dim/50">↑ 直接选用「API 接口库」里集中管理的接口（多选·按优先级轮流调用，失败自动切下一条）。留空则回退正文 API。仅 AI 裁判用，前端确定性判定不耗 API。</p>
-        </div>
-      )}
-    </div>
-  );
+        {tabletop?<div className="grid gap-3 border-t border-edge pt-3">
+          <Options items={[['manual','手动掷骰'],['auto','自动掷骰']] as const} value={s.tableManual?'manual':'auto'} change={v=>update({tableManual:v==='manual'})}/>
+          <p>{s.tableManual?'先看 DC、成败后果和修正。可主动请求熟练协助或神导术，英雄激励只能替换一枚 D20。':'直接采用面板与情境修正，不自动花费激励或使用协助。'} 自动推进时直接结算。</p>
+          <TrainingSheet/>
+          <p>常规 DC 为 10 / 15 / 20 / 25 / 30。被动检定以 10 为基础，优劣势修正 ±5。长交涉每次只结算一个论点。</p>
+          <p>战斗中的攻击和伤害由整卡战斗处理。想体验七档命中和层级压制，可打开战术桌。</p>
+        </div>:<>
+        <Options items={[['d20','D20 · 加值达标'],['d100','D100 · 低点通过']] as const} value={s.mode} change={v=>update({mode:v})}/>
+        <p>只使用相关专长。优势和劣势互相抵消，纯力量对抗相差三阶可免掷。幸运只用于机遇类事件。</p>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={s.diceReview} onChange={e=>update({diceReview:e.target.checked})}/>写正文前确认判定结果</label>
+        <label className="flex flex-wrap items-center gap-2">骰子动画<input type="range" min={0} max={2400} step={40} value={s.animMs} onChange={e=>update({animMs:Number(e.target.value)})}/>{s.animMs} ms</label>
+        <details className="border-t border-edge pt-3">
+          <summary className="cursor-pointer text-god">自定义难度</summary>
+          <p className="my-2">每档可分别设置 D20 难度和 D100 基础成功率。</p>
+          {DIFFICULTIES.map(d=>{
+            const v=s.diffOverride?.[d]??DIFFICULTY_BASE[d];
+            return <div key={d} className="flex flex-wrap items-center gap-2 py-1">
+              <span className="w-20">{d}</span>
+              <label>DC <input aria-label={d+' DC'} type="number" className={field+' w-16'} value={v.dc} min="1" max="50" onChange={e=>difficulty(d,{...v,dc:Math.max(1,Math.min(50,Math.round(+e.target.value)))})}/></label>
+              <label><input aria-label={d+' 百分率'} type="number" className={field+' w-16'} value={v.rate} min="0" max="100" onChange={e=>difficulty(d,{...v,rate:Math.max(0,Math.min(100,Math.round(+e.target.value)))})}/> %</label>
+              {s.diffOverride?.[d]&&<button className={ghost} onClick={()=>difficulty(d,null)}>恢复</button>}
+            </div>;
+          })}
+        </details></> }
+      </>}
+    </>}
+  </section>;
 }
-

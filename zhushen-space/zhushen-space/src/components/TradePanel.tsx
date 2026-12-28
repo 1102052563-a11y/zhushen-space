@@ -1,4 +1,6 @@
+import StatusDot from './StatusDot';
 import './AtlasViews.css';
+import { isLoanItem } from '../systems/mpExchangeGuard';
 import { PanelMark } from './PanelChrome';
 import { AtlasSigil } from './AtlasViews';
 import { useEffect, useMemo, useState } from 'react';
@@ -45,10 +47,6 @@ function fmtTime(at: number) {
 function nameColor(hue?: number) { return typeof hue === 'number' ? `hsl(${hue} 70% 72%)` : '#cbd5e1'; }
 function parseUid(pid?: string): number { return pid && pid.startsWith('chat:') ? (parseInt(pid.slice(5), 10) || 0) : 0; }
 function uidTag(pid?: string, du?: number): string { const n = du || parseUid(pid); return n ? '#' + n : ''; }   // du=自定义靓号优先，回退内部 uid
-function StatusDot({ status }: { status: string }) {
-  const c = status === 'connected' ? 'bg-emerald-400' : status === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-dim/40';
-  return <span className={`inline-block w-2 h-2 rounded-full ${c}`} />;
-}
 
 export default function TradePanel({ onClose }: { onClose: () => void }) {
   const st = useTrade();
@@ -97,7 +95,7 @@ export default function TradePanel({ onClose }: { onClose: () => void }) {
     setBusy(false);
   };
 
-  const sellable = useMemo(() => (items || []).filter((it: any) => !isResourcePseudoItem(it)), [items]);
+  const sellable = useMemo(() => (items || []).filter((it: any) => !isLoanItem(it) && !isResourcePseudoItem(it)), [items]);
   const connected = st.status === 'connected';
   const selItem = sellable.find((it: any) => it.id === selId) || null;
   const selMax = Math.max(1, Number(selItem?.quantity) || 1);

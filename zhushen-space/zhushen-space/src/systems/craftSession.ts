@@ -1,24 +1,26 @@
 import { validateGeneration } from './generationDiagnostics';
 import { SKILL_TALENT_GUIDE, CRAFT_RULE, EQUIP_SET_RULE } from '../promptRules';
 import { apiChatFallback } from './apiChat';
+import { keysOf } from './apiUrl';
 import { flattenAiText } from './flattenAiText';
 import { captureBackground } from './backgroundTasks';
 import { realmFromLevel, normalizeTier, lvFromRealm } from './derivedStats';
 import { nominalTierNum, tierWindow, BIO_TIER_NAMES } from './bioStrength';
 import { generateNpcAttrs } from './npcAttrGen';
-import { ITEM_GRADES, clampAffixEntries } from '../store/itemStore';
+import { ITEM_GRADES, clampAffixEntries, splitAffixEntries, useItems, maxAffixEntriesFor, equipmentGradeNumber, isResourcePseudoItem, type InventoryItem } from '../store/itemStore';
 import { usePlayer } from '../store/playerStore';
 import { useNpc } from '../store/npcStore';
 import { useCharacters } from '../store/characterStore';
 import { pushSceneNotice, pushFacilityGranted } from './allocNotice';
 import { getPrompt } from '../store/promptOverrideStore';
 import { useCraft, ensureCraftWbDefaults, type CraftProduct, type CraftPetSkill, type CraftPetTalent } from '../store/craftStore';
-import { craftMode, craftOutputSlots, type CraftQuality } from './craftEngine';
+import { craftMode, craftOutputSlots, isCraftEquipment, type CraftQuality } from './craftEngine';
 import { tiersForPieces, parsePendingSuit } from './equipSets';
 import { useEquipSets } from '../store/equipSetStore';
 import { targetScoreFor } from './equipAscend';
 import { buildCraftWbInjection } from './craftWorldBook';
-import { generateGem } from './gemEngine';
+import { generatedCombatStat } from './combatEquipment';
+import { generateGem, itemFromGem } from './gemEngine';
 import { manufacturingChain, addProduct, commitProduction, consumeMaterials, isCategory, manufacturingError, parseProductSlots, productScore, payManufacturing, productReply, productSlots, validateMaterials, type Receipt } from './manufacturingCommon';
 import type { CraftSession } from '../store/craftStore';
 import type { GemSlotKind } from '../store/itemStore';
@@ -92,23 +94,36 @@ function parsePetTalents(raw: unknown): CraftPetTalent[] {
 function openWorkshop(regen: boolean) {
   const C = useCraft.getState();
   if (C.session.phase === 'generating') throw Error('本次合成还在生成中。');
-  validateMaterials(C.session.inputs, true);
+  const stock = validateMaterials(C.session.inputs, false);
+  if (C.session.modeId === 'inscribe' && [...stock.keys()].some(it =>
+    ['武器', '防具', '饰品'].includes(it.category) && it.quantity !== 1)) {
+    throw Error('附魔本体必须是单件装备，请先整理背包。');
+  }
   if (regen) {
     if (!C.session.quality || !['preview', 'error'].includes(C.session.phase)) throw Error('请重新开炉。');
-    C.resetResult();
-    return;
+  } else {
+    if (C.session.phase !== 'idle') throw Error('请先确认或撤销当前产物。');
+    if (C.config.enabledModes[C.session.modeId] === false) throw Error('该合成门类已关闭，请选择其他门类。');
   }
-  if (C.session.phase !== 'idle') throw Error('请先确认或撤销当前产物。');
+  // 先确认本炉的可用路由，避免扣费或清掉仍能确认的预览。炼晶完全在本地完成。
+  const local = C.session.modeId === 'crystal';
+  const chain = local ? [] : manufacturingChain('craft').filter(api => api.baseUrl?.trim() && keysOf(api).length);
+  if (!local && !chain.length) throw Error('合成 AI 接口未配置，请在合成工坊设置中选择接口，或配置正文 API。');
+  if (regen) {
+    C.resetResult();
+    return chain;
+  }
   const start = C.startCraft();
   if (!start.ok) throw Error(start.why || '无法合成。');
   const fee = useCraft.getState().session.cost;
   if (fee > 0) payManufacturing('乐园币', -fee, '合成工坊·开炉手工费');
+  return chain;
 }
 
-async function generateProducts(sess: CraftSession, signal: AbortSignal): Promise<{ products: CraftProduct[]; suit?: CraftSession['pendingSet'] }> {
+async function generateProducts(sess: CraftSession, signal: AbortSignal, chain: ReturnType<typeof manufacturingChain>): Promise<{ products: CraftProduct[]; suit?: CraftSession['pendingSet'] }> {
   const mode = craftMode(sess.modeId);
   if (!sess.quality) throw Error('本次合成未掷定品质。');
-  // 炼晶：确定性走 gemEngine 生成真·可镶嵌宝石（不需 API、不吃倾向；产物带 gemSlot/gemAttr 可镶嵌）
+  // 炼晶在本地生成可镶嵌宝石，倾向可指定属性或部位。
   if (mode.id === 'crystal') {
     const gem = generateGem(sess.quality.ceilingName, Math.random, craftGemWant(sess.tendency)).item;   // 倾向可指定属性/部位
     return { products: [{
@@ -119,9 +134,9 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal): Promis
   }
   ensureCraftWbDefaults();
   const C = useCraft.getState();
-  const chain = manufacturingChain('craft');
-  if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw Error('合成 AI 接口未配置：设置→变量管理→合成工坊→API，或勾「复用正文生成 API」');
   const q = sess.quality;
+  const foundation = mode.id === 'inscribe' ? sess.inputs.find(isCraftEquipment) : undefined;
+  const body = foundation && useItems.getState().items.find(it => it.id === foundation.itemId);
   const slots = craftOutputSlots(mode, q, sess.suitPieces);
   const inputsText = sess.inputs.map((x, i) => `${i + 1}. ${x.name} ×${x.qty}｜品级 ${x.gradeDesc || '—'}｜类别 ${x.category || '—'}${x.subType ? '/' + x.subType : ''}`).join('\n');
   const slotsText = slots.map((s, i) => `槽${i + 1}：category=${s.category || `（由你判定：${mode.outHint}）`}｜gradeDesc上限=${s.gradeDesc}（不得越级）｜${s.note}`).join('\n');
@@ -142,7 +157,7 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal): Promis
       `【玩家倾向提示】${sess.tendency || '（未填，由你按材料判定主题方向）'}`,
       `【合成品质档（系统已掷定，全套品级据此锁定）】${q.label}——${q.note}`,
       `【产出槽】\n${suitSlotsText}`,
-      `【词缀预算】全套合计最多 ${q.affixBudget} 条词缀（按整套摊薄，每件至多 1~2 条）${q.affixBudget === 0 ? '（本次为失败档，可不写词缀）' : ''}`,
+      `【词缀预算】全套合计最多 ${q.affixBudget} 条词缀，每件至多 2 条。${q.affixBudget === 0 ? '本次不写词缀。' : ''}`,
       ``,
       `请先在 <套装推演> 里按六步推演（≥200字），再紧接着输出**单个 JSON object**（set + pieces；pieces 长度=${n}、slot 从 1 起一一对应；tiers 恰好 ${needs.length} 档、need 照抄档位表）。`,
     ].join('\n');
@@ -154,6 +169,15 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal): Promis
       const parsed = parsePendingSuit(productReply(content, '套装'));
       if (!parsed) throw Error('未返回有效套装，请重新生成。');
       const pieces = productSlots(parsed.pieces, slots.length);
+      // 所有部件共享本炉预算。先各留一条，再按槽位顺序分配第二条。
+      const affixes = pieces.map(piece => splitAffixEntries(splitAffixEntries(piece.affix).join('\n')).slice(0, 2));
+      const keep = pieces.map(() => 0);
+      let remaining = q.affixBudget;
+      for (let pass = 0; pass < 2 && remaining > 0; pass++) {
+        for (let i = 0; i < pieces.length && remaining > 0; i++) {
+          if (affixes[i][pass]) { keep[i]++; remaining--; }
+        }
+      }
       const EQUIP = ['武器', '防具', '饰品'];
       const lockedScore = String(targetScoreFor(q.ceilingGrade));   // 评分前端写死在锁定档区间（防 addItem 的 normalizeGradeLabel 按 AI 低分把品级钳降）
       const products: CraftProduct[] = slots.map((slot, i) => {
@@ -168,7 +192,7 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal): Promis
           combatStat: flattenAiText(j.combatStat).slice(0, 50) || undefined,
           attrBonus: flattenAiText(j.attrBonus).slice(0, 120) || undefined,
           score: lockedScore,
-          affix: clampAffixEntries(flattenAiText(j.affix).slice(0, 200), 2),   // 套装单件至多 2 条（整套预算摊薄铁则的代码护栏）
+          affix: affixes[i].slice(0, keep[i]).join('\n').slice(0, 200) || undefined,
           effect: flattenAiText(j.effect).slice(0, 400) || undefined,
           intro: flattenAiText(j.intro).slice(0, 200) || undefined,
           appearance: flattenAiText(j.appearance).slice(0, 300) || undefined,
@@ -193,6 +217,8 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal): Promis
   const user = [
     `【合成门类】${mode.icon} ${mode.name}——${mode.blurb}`,
     `【本门类工艺要点】${mode.cotFocus}`,
+    `【单件预算】常规基础档为${q.baseGrade}，系统已按投料总值及件数折算，最终品级必须严格使用产出槽的品级，不自行推高或降低。`,
+    ...(body ? [`【铭刻本体】${body.name}，保留原类型${body.category}/${body.subType || ''}，原词缀${body.affix || '无'}。仅写新增的词缀，不重复既有词缀。`] : []),
     `【投入材料】\n${inputsText}`,
     `【玩家倾向提示】${sess.tendency || '（未填，由你按材料判定方向）'}`,
     `【合成品质档（系统已掷定，据此定档、不得突破）】${q.label}——${q.note}`,
@@ -223,7 +249,10 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal): Promis
       const j = arr[n];
       // 锁类别：槽指定则强制；槽为空(锻造/融合)则取 AI 的合法类别、否则回退特殊物品
       let cat = slot.category || flattenAiText(j.category).trim();
-      if (!isCategory(cat)) cat = slot.category || '特殊物品';
+      if (body) cat = body.category;
+      else if (mode.id === 'forge' && !EQUIP.includes(cat)) cat = '武器';
+      else if (mode.id === 'fuse' && !EQUIP.includes(cat)) cat = '特殊物品';
+      else if (!isCategory(cat)) cat = slot.category || '特殊物品';
       const isEquip = EQUIP.includes(cat);
       // 御兽产物类别是「特殊物品」，但它是活物：combatStat/affix 得跟装备一样留着（提示词点名要它们填），
       // 否则生成完就被丢掉；而 attrBonus 反过来要丢——六维归前端机械生成，AI 写的六维一律不认。
@@ -245,6 +274,17 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal): Promis
         talents: isTameGen ? parsePetTalents(j.talents ?? j.traits) : undefined,
       };
     });
+    if (body && q.tier !== 'fail') {
+      const product = products[0];
+      const prior = splitAffixEntries(body.affix);
+      const free = Math.max(0, maxAffixEntriesFor(q.ceilingGrade) - prior.length);
+      const additions = splitAffixEntries(product.affix).filter(x => !prior.includes(x)).slice(0, free);
+      Object.assign(product, {
+        subType: body.subType, killCount: body.killCount, affix: [...prior, ...additions].join('\n') || undefined,
+        combatStat: body.combatStat || product.combatStat, effect: body.effect || product.effect,
+        attrBonus: body.effect ? undefined : product.attrBonus,
+      });
+    }
     return { products };
   });
 }
@@ -260,7 +300,22 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
     }
   }
   if (sess.modeId === 'suit' && !sess.pendingSet) throw Error('套装定义缺失，请重新生成。');
-  consumeMaterials(sess.inputs, true);
+  if (!sess.quality || sess.pending.length !== sess.quality.outputCount) throw Error('产物数量不符，请重新生成。');
+  const base = sess.modeId === 'inscribe' && sess.quality.tier !== 'fail' ? sess.inputs.find(isCraftEquipment) : undefined;
+  if (base) {
+    validateMaterials(sess.inputs, false);
+    const original = useItems.getState().items.find(it => it.id === base.itemId);
+    if (original?.quantity !== 1 || original.subType !== base.subType) throw Error('附魔本体已变化，请重新选取。');
+  }
+  const consumed = sess.inputs.filter(x => x !== base);
+  const stock = validateMaterials(consumed, false);
+  consumeMaterials(consumed, false);
+  // 镶嵌只属于原件。旧档堆叠还有剩余时，宝石仍留在原编号上，不能重复返还。
+  for (const [it, count] of stock) {
+    if (count === it.quantity) for (const gem of it.gems ?? []) {
+      addProduct({ ...itemFromGem(gem), acquisition: '合成消耗装备返还' });
+    }
+  }
   // 套装锻造：先把套装定义入 equipSetStore 拿稳定 key，部件入库时烘焙 equipSet 字段（按已装备同套件数递进激活）
   const suitKey = craftMode(sess.modeId).id === 'suit' && sess.pendingSet ? useEquipSets.getState().addSet(sess.pendingSet) : '';
   if (sess.modeId === 'suit' && !suitKey) throw Error('套装写入失败。');
@@ -290,6 +345,19 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
     }
     const effect = [p.effect, p.attrBonus].filter(Boolean).join('；') || '';   // 六维/上限数值折进 effect，供 effectiveAttrs 读取
     if (!isCategory(p.category)) throw Error('产物分类无效。');
+    if (base) {
+      // 成功铭刻直接改本体，强化等级、镶嵌、套装归属和自定义图保持原样。
+      const items = useItems.getState();
+      const original = items.items.find(it => it.id === base.itemId)!;
+      items.updateItem(base.itemId, { name: p.name, gradeDesc: p.gradeDesc, combatStat: p.combatStat,
+        numeric: { ...original.numeric, grade: sess.quality.ceilingGrade },
+        score: p.score || String(targetScoreFor(sess.quality.ceilingGrade)), affix: p.affix, effect, intro: p.intro ?? original.intro });
+      const updated = useItems.getState().items.find(it => it.id === base.itemId);
+      if (!updated || updated.name !== p.name || updated.gradeDesc !== p.gradeDesc || updated.affix !== p.affix) {
+        throw Error('附魔写入失败。');
+      }
+      continue;
+    }
     addProduct({
       name: p.name, category: p.category, gradeDesc: p.gradeDesc,
       subType: p.subType, combatStat: p.combatStat, score: p.score,
@@ -312,41 +380,97 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
   C.endSession();
 }
 
+// 网络层按空闲时间超时。这里另设整炉时限，接口不响应取消时也能立刻解除面板等待。
+async function requestPreview(session: CraftSession, live: ReturnType<typeof captureBackground>, chain: ReturnType<typeof manufacturingChain>) {
+  const request = new AbortController();
+  const stop = () => request.abort(Error('本次合成已停止，可重新生成。'));
+  live.signal.addEventListener('abort', stop, { once: true });
+  const unsubscribe = useCraft.subscribe(s => { if (s.session !== session) stop(); });
+  const deadline = setTimeout(() => request.abort(Error('本次合成超时，可免费重新生成。')), 300_000);
+  try {
+    const stopped = new Promise<never>((_, reject) => {
+      request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true });
+    });
+    if (!live()) stop();
+    return await Promise.race([stopped, generateProducts(session, request.signal, chain)]);
+  } finally {
+    clearTimeout(deadline);
+    unsubscribe();
+    live.signal.removeEventListener('abort', stop);
+  }
+}
+
 export function createWorkshop() {
-  let approved: { session: CraftSession; live: ReturnType<typeof captureBackground>; pet: ReturnType<typeof petSpecOf> | null } | undefined;
+  let approved: { session: CraftSession; live: ReturnType<typeof captureBackground>; pet: ReturnType<typeof petSpecOf> | null; body?: InventoryItem } | undefined;
   async function runCraftPhase(regen = false): Promise<Receipt> {
     const live = captureBackground();
     if (!live()) return { ok: false, error: '请等待载入完成。' };
-    const opening = commitProduction('合成开炉', () => openWorkshop(regen));
+    let chain: ReturnType<typeof manufacturingChain> = [];
+    const previous = regen && approved?.session === useCraft.getState().session ? approved : undefined;
+    const opening = commitProduction('合成开炉', () => { chain = openWorkshop(regen); });
     if (!opening.ok) return opening;
     approved = undefined;
     // 手工费开炉即收，撤销不退。重新生成沿用本炉品质，不再扣费。
     const { session } = useCraft.getState();
     const pet = session.modeId === 'tame' ? petSpecOf(session.quality) : null;
-    const cancelled = () => {
-      if (session === useCraft.getState().session) useCraft.getState().setError('本次合成已停止，可重新生成。');
-    };
-    live.signal.addEventListener('abort', cancelled, { once: true });
+    const bodyId = session.modeId === 'inscribe' ? session.inputs.find(isCraftEquipment)?.itemId : undefined;
+    const body = bodyId ? useItems.getState().items.find(it => it.id === bodyId) : undefined;
     try {
-      const result = await generateProducts(session, live.signal);
+      const result = await requestPreview(session, live, chain);
       if (!live() || useCraft.getState().session !== session) return { ok: false, error: '本次合成已结束。' };
-      useCraft.setState({ session: {
+      if (body && !useItems.getState().items.includes(body)) throw Error('附魔本体已变更，请重新生成。');
+      const profile = usePlayer.getState().profile;
+      for (const p of result.products) {
+        if (!pet && isResourcePseudoItem(p)) throw Error('合成结果不能是货币或技能点，请重新生成。');
+        // 同档铭刻仅改词缀，不按角色当前阶位重铸原有攻防、强化评分。
+        if (body && session.quality?.tier !== 'fail' && equipmentGradeNumber(body) === session.quality?.ceilingGrade) {
+          p.score = body.score || p.score;
+          if (body.combatStat) { p.combatStat = body.combatStat; continue; }
+        }
+        if (p.category !== '武器' && p.category !== '防具') continue;
+        p.score ??= String(targetScoreFor(session.quality!.ceilingGrade));
+        p.combatStat = generatedCombatStat(profile.tier || realmFromLevel(profile.level), p.category,
+          p.gradeDesc, [p.name, p.subType, p.combatStat].join(' '), p.score);
+      }
+      // 炸炉的白色产物保留名称与外观，不能被模型写入高额属性、套装加成或高阶技能。
+      if (session.quality?.tier === 'fail' && session.modeId !== 'crystal') {
+        for (const p of result.products) {
+          p.affix = p.attrBonus = p.combatStat = undefined;
+          p.effect = pet ? '契约紊乱，暂时只会跟随主人。' : '炉火失控，未能保留原料特性。';
+          if (pet) {
+            p.skills = [{ name: '蹒跚跟随', effect: '紧跟主人，偶尔会绊倒。' }];
+            p.talents = [];
+          }
+        }
+        if (result.suit) result.suit.tiers.forEach(t => { t.bonus = '锻造失败，套装未能共鸣。'; });
+      }
+      const preview: CraftSession = {
         ...session, pendingSet: result.suit ?? null, pending: result.products, phase: 'preview', error: undefined,
-      } });
-      approved = { session: useCraft.getState().session, live, pet };
+      };
+      useCraft.setState({ session: preview });
+      approved = { session: preview, live, pet, body };
       return { ok: true };
     } catch (cause) {
       const error = manufacturingError(cause);
-      if (live() && useCraft.getState().session === session) useCraft.getState().setError(error);
+      if (useCraft.getState().session === session) {
+        if (previous?.live() && live()) {
+          useCraft.setState({ session: previous.session });
+          approved = previous;
+          return { ok: false, error: error + '（已保留上次预览）' };
+        }
+        useCraft.getState().setError(error);
+      }
       return { ok: false, error };
-    } finally { live.signal.removeEventListener('abort', cancelled); }
+    }
   }
 
   function confirmCraft(): Receipt {
     const current = approved;
     if (!current?.live()) return { ok: false, error: '合成预览已失效，请重新生成。' };
+    if (current.body && !useItems.getState().items.includes(current.body)) return { ok: false, error: '附魔本体已变更，请重新生成。' };
+    approved = undefined;
     const result = commitProduction('合成入库', () => acceptProducts(current.session, current.pet));
-    if (result.ok) approved = undefined;
+    if (!result.ok && current.live() && useCraft.getState().session === current.session) approved = current;
     return result;
   }
   return { runCraftPhase, confirmCraft };

@@ -16,15 +16,14 @@ interface RecallRequest {
   promptHistory: ReturnType<PromptHistoryCache['open']>;
   budget?: NarrativeBudget;
   signal: AbortSignal;
-  localOnly?: boolean;
   notice(text: string, duration?: number): void;
   recalling(value: boolean): void;
 }
 const names: Record<Route, string> = { local: '本地索引', fallback: '索引失败，已改用本地匹配', ai: 'AI 索引', off: '未检索' };
 
-/** 目录只做选择，注入前重新读取当前存档中的真实条目。一次正文最多一轮辅助请求，细纲不重复消耗。 */
+/** 目录只做选择，注入前重新读取当前存档中的真实条目。一次正文最多一轮辅助请求。 */
 export async function recallNarrative({ userText, historyLimit, allHistory, promptHistory,
-    budget, signal, localOnly, notice, recalling }: RecallRequest) {
+    budget, signal, notice, recalling }: RecallRequest) {
   const current = captureBackground(signal);
   if (!current()) return;
   const cfg = useSettings.getState().storyConfig;
@@ -45,7 +44,7 @@ export async function recallNarrative({ userText, historyLimit, allHistory, prom
     const query = { input: userText.slice(-1800), scene: lastAssistantText(allHistory).slice(-800),
       world: useMisc.getState().worldName, location: usePlayer.getState().profile.location };
     const catalog = storyCatalog(cfg);
-    const { selected, route } = await selectStory(catalog, query, localOnly ? { ...cfg, mode: 'local' } : cfg, current.signal);
+    const { selected, route, localReason } = await selectStory(catalog, query, cfg, current.signal);
     if (!current()) return;
     const liveConfig = useSettings.getState().storyConfig;
     if (liveConfig.mode === 'off' || useMisc.getState().worldName !== query.world) return off();
@@ -56,7 +55,7 @@ export async function recallNarrative({ userText, historyLimit, allHistory, prom
       selected[g] = selected[g].filter(id => stillValid.has(id));
     }
     const { count, ...context } = buildStoryContext(live, selected, liveConfig, visible, budget);
-    notice(`剧情记忆 · ${names[route]} · ${count ? '选入 ' + count + ' 条资料' : '无相关条目'}`, route === 'fallback' ? 12000 : undefined);
+    notice(`剧情记忆 · ${localReason ?? names[route]} · ${count ? '选入 ' + count + ' 条资料' : '无相关条目'}`, route === 'fallback' ? 12000 : undefined);
     return { ...context, recent, route };
   } catch (error) {
     if (!current()) return;

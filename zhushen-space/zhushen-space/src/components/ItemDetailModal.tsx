@@ -1,9 +1,10 @@
 import { runStateTransaction } from '../systems/stateTransaction';
+import { isLoanItem } from '../systems/mpExchangeGuard';
+import { canDiscard, discardInventoryItem } from '../systems/inventoryActions';
 import { isBrokenDurability } from '../systems/mvu/itemLifecycle';
 import './ForgeKit.css';
 import { useState, useRef } from 'react';
 import { useItems, ITEM_CATEGORIES, ITEM_GRADES, equipmentGradeNumber, gradeColorClass, gradeNameClass, socketsOf, splitAffixEntries, isResourcePseudoItem, asText, type InventoryItem, type ItemCategory } from '../store/itemStore';
-import { enhanceColorClass } from '../systems/enhanceEngine';
 import { isEquippableCategory } from '../systems/equipSlots';   // 可装备分类单一来源（与槽位定义同源）
 import { applyItemActiveBuff } from '../systems/statusAttrs';
 import { useTerritory } from '../store/territoryStore';
@@ -12,7 +13,7 @@ import { generateImage, buildEquipPrompt, shrinkDataUrl } from '../systems/image
 import { manualImageTask, uploadManualImage } from '../systems/manualImages';
 import { useComposer } from '../store/composerStore';
 import { genEquipTags, isTagService } from '../systems/imageTags';
-import { ItemShowcase } from './itemEffects/ItemShowcase';
+import { ItemForgeLabel, ItemShowcase } from './itemEffects/ItemShowcase';
 import { ItemField as Field, ItemSeal, ItemSurface } from './itemEffects/ItemSurface';
 import { ItemStats, DetailGlyph, EffectLine } from './itemEffects/ItemDossier';
 import { Ico, ICO_LOCK_CLOSED, ICO_LOCK_OPEN, ICO_EDIT, ICO_TRASH, ICO_SAVE } from './ItemVisuals';
@@ -94,8 +95,10 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
   const updateItem  = useItems((s) => s.updateItem);
   const territoryUnlocked = useTerritory((s) => s.unlocked);
   const storeToTerritory  = useTerritory((s) => s.storeItem);
+  const current = () => useItems.getState().items.find(it => it.id === item.id);
   // 背包 → 领地仓库：整件存入（携带完整快照，取出无损），再从背包移除
   const depositToTerritory = () => {
+    if (current() !== item || item.equipped || isLoanItem(item)) return;
     storeToTerritory(toStashPayload(item));
     removeItem(item.id);
     onClose();
@@ -154,7 +157,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
             ) : (
               <div data-sheet-title="" className="truncate">{item.name}</div>
             )}
-            <div className="item-meta">
+            <div className="item-meta items-center">
               {editing ? (
                 <select
                   value={draft.category}
@@ -170,11 +173,9 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
               {item.equipped && (
                 <span>装备中</span>
               )}
-              {(item.enhanceLevel ?? 0) > 0 && (
-                <span className={`text-[12px] font-mono px-1.5 py-0.5 rounded border border-amber-400/40 bg-amber-400/5 ${enhanceColorClass(item.enhanceLevel!)}`}>强化 +{item.enhanceLevel}</span>
-              )}
+              <ItemForgeLabel item={item}/>
               {item.locked && (
-                <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-blue-500/40 text-blue-400">锁定</span>
+                <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-blue-500/40 text-blue-400">{isLoanItem(item) ? '本局借入 · 离线归还' : '锁定'}</span>
               )}
             </div>
           </div>
@@ -380,11 +381,12 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
         {/* ── 底部操作栏 ── */}
         <footer className="forge-item-actions item-tools">
           {/* 使用：把「使用此物品」填入输入框，发送后由 AI 结算效果（如增加属性）；旁边「−1」仅直接减数量不走 AI */}
-          {canConsume && item.quantity > 0 && (
+          {canConsume && item.quantity > 0 && canDiscard(item) && (
             <>
               <button
                 onClick={() => {
-                  const eff = item.effect?.trim();
+                  if (current() !== item || !canDiscard(item)) return;
+                  const eff = asText(item.effect).trim();
                   useComposer.getState().fill(eff ? `使用【${item.name}】（效果：${eff}）` : `使用【${item.name}】`);
                   onClose();
                 }}
@@ -394,7 +396,11 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
                 使用
               </button>
               <button
-                onClick={() => { runStateTransaction('背包使用', () => consumeItem(item.id, 1)); if (item.quantity <= 1) onClose(); }}
+                onClick={() => {
+                  if (current() !== item || !canDiscard(item)) return;
+                  runStateTransaction('背包使用', () => consumeItem(item.id, 1));
+                  if (!current()) onClose();
+                }}
                 title="直接消耗 1 个（仅减少数量，不触发 AI 结算）"
                 className="px-2 py-1.5 border border-edge text-dim/70 hover:text-emerald-400 hover:border-emerald-700/50 rounded-lg text-sm font-mono transition-colors"
               >
@@ -430,6 +436,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
 
           <div className="flex-1"/>
 
+          {!isLoanItem(item) && <>
           {/* 锁定 */}
           <button
             aria-label={item.locked ? '解锁' : '锁定'} aria-pressed={!!item.locked} onClick={() => updateItem(item.id, { locked: !item.locked })}
@@ -476,10 +483,11 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
             {editing ? '保存' : '编辑物品'}
           </button>
 
+          </>}
           {/* 删除（装备中不可删除，需先卸下）*/}
-          {!item.locked && !item.equipped && (
+          {canDiscard(item) && (
             <button
-              onClick={() => { if (confirm(`确认丢弃「${item.name}」？`)) { removeItem(item.id); onClose(); } }}
+              onClick={() => { if (discardInventoryItem(item)) onClose(); }}
               className="p-1.5 rounded-lg text-dim/40 hover:text-blood transition-colors"
               data-item-action="danger" title="丢弃"
             >

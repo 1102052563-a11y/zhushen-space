@@ -1,5 +1,5 @@
 import { ItemField, ItemSeal, ItemStats, ItemSurface } from './itemEffects/ItemSurface';
-import { ItemShowcase } from './itemEffects/ItemShowcase';
+import { ItemForgeLabel, ItemShowcase } from './itemEffects/ItemShowcase';
 import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
@@ -59,9 +59,10 @@ function ChannelItemDetail({ p, onClose }: { p: DetailPayload; onClose: () => vo
           <ItemSeal category={item.category}/>
           <div className="flex-1 min-w-0">
             <div data-sheet-title="" className="truncate">{item.name || '物品'}</div>
-            <div className="item-meta">
+            <div className="item-meta items-center">
               {item.category && <span>{item.category}{s.subType ? '·' + asText(s.subType) : ''}</span>}
               {item.gradeDesc && <span>{item.gradeDesc}</span>}
+              <ItemForgeLabel item={item}/>
               {s.qty > 1 && <span>×{s.qty}</span>}
             </div>
           </div>

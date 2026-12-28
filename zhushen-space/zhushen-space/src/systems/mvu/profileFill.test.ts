@@ -129,7 +129,7 @@ it('批量单操作缺数组时自动拒绝，本地预览不写入，确认只�
   expect(useCharacters.getState()).toBe(characters);
   expect(transaction).not.toHaveBeenCalled();
   expect(action.commit()).toMatchObject({ code: raw, localRepair: true, count: 9,
-    repairedCode: expect.stringContaining('[' + raw + ']'), loadout: { local: 8, completed: 1 } });
+    repairedCode: expect.stringContaining(JSON.stringify([job])), loadout: { local: 8, completed: 1 } });
   expect(usePlayer.getState().profile.profession).toBe('游侠');
   expect(useNpc.getState().npcs.C1.items).toHaveLength(3);
   expect(() => action.commit()).toThrow();
@@ -287,7 +287,7 @@ it('有效空数组也能补齐未锁定部分，解锁后只补剩余差额，�
 
 it('后一个人物带非法装备时，已补好的前一人、新人、文字与主角档案整组撤回，保留原返回', async () => {
   const { code } = reply([job, personality, append('新增技能', scout), add('林川', { 新增物品: [{ ...shield, 类型: '材料' }] })]);
-  await expect(fill()).rejects.toThrow('只能添加一件装备');
+  await expect(fill()).rejects.toThrow(/第4条.*仅接受装备/);
   expect(usePlayer.getState().profile.profession).toBe('');
   expect(useNpc.getState().npcs.C1.items).toHaveLength(0);
   expect(useNpc.getState().npcs.C1.personality).toBe('');
@@ -367,11 +367,11 @@ it('批量修复精确标记原序号和路径，排除经历、收支、已锁�
   ];
   const { code, send } = reply([job, ...invalid, personality, append('新增技能', scout)]);
   const before = useNpc.getState(), items = useItems.getState();
-  await expect(fill()).rejects.toThrow(/第2条.*C1.*新增经历/);
+  await expect(fill()).rejects.toThrow(/第2条.*\/NPC\/C1\/经历\/-/);
   const action = localBatch(code);
   expect(action.preview.skipped).toHaveLength(4);
-  for (const op of invalid) expect(action.preview.skipped!.join()).toContain(op.path);
-  expect(action.preview.updates.join()).not.toContain('新增经历');
+  for (const op of invalid) expect(action.preview.skipped!.join()).toContain(op.path.replace('/在场NPC/', '/NPC/').replace('/新增', '/'));
+  expect(action.preview.updates.join()).not.toContain('/经历/');
   expect(useNpc.getState()).toBe(before);
   expect(usePlayer.getState().profile.profession).toBe('');
   const receipt = action.commit();
@@ -393,8 +393,8 @@ it('按本次实际目标生成提示，自动兼容整组新增、stat_data、a
   ]);
   const result = await fill();
   expect(result).toMatchObject({ code, count: 9, loadout: { generated: 2, local: 6 } });
-  expect(result.repairedCode).toContain('/在场NPC/C1/新增物品/-');
-  expect(send.mock.calls[0][1][0].content).toContain('/NPC/C1/新增技能/-');
+  expect(result.repairedCode).toContain('/NPC/C1/物品/-');
+  expect(send.mock.calls[0][1][0].content).toContain('/NPC/C1/技能/-');
   expect(send.mock.calls[0][1][0].content).not.toMatch(/\/(在场NPC|新增NPC)\//);
   expect(usePlayer.getState().profile.profession).toBe('游侠');
   expect(useCharacters.getState().characters.C1.skills[0].name).toBe(scout.名称);
@@ -463,7 +463,7 @@ it('新人物只跳过坏装备和非法字段，保留同批合法装备与文�
   })]);
   await expect(fill()).rejects.toThrow(/第1条/);
   const action = localBatch(code);
-  expect(action.preview.skipped?.join()).toMatch(/新增物品\/0.*HP/);
+  expect(action.preview.skipped?.join()).toMatch(/\/NPC\/-\/物品\/0.*HP/);
   expect(useNpc.getState().npcs.C3).toBeUndefined();
   const receipt = action.commit();
   if (!('repairedCode' in receipt)) throw Error('未生成修复代码');

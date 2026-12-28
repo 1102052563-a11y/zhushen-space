@@ -188,7 +188,7 @@ export function migrateCompressLegacy(keys: string[]): void {
 /** 仍存 localStorage 的压缩 store 的 key（migrateCompressLegacy 用；新增压缩 store 记得加进来）。
     注：事件核心 npc-core/items-core/wallet 已搬 IndexedDB（阶段1），其旧 localStorage 值由 preloadEventCores 迁移，故不在此列。 */
 export const COMPRESSED_KEYS = [
-  'drpg-misc', 'drpg-turn-insight',
+  'drpg-misc', 'drpg-turn-insight', 'drpg-advisor',
   'drpg-npc', 'drpg-faction', 'drpg-characters', 'drpg-fanfic', 'drpg-ledger', 'drpg-channel',
   'drpg-worldedit',   // 世界资料库·本地修订（每世界 ~1万字文本）
 ];

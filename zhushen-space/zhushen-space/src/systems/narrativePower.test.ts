@@ -99,7 +99,8 @@ it('MVU 跳过本地能量改值并回执，正文仍能更新其他条目，控
   expect(energy()).toEqual([33, 5, 5, 6, 4]);
   expect(mvu.receipt?.checks.filter(s => s.includes('本地规则'))).toHaveLength(3);
   expect(mvu.receipt?.changes.join('')).toMatch(/砂砾 -1/);
-  const { data } = buildResources({ 在场NPC: {}, 宠物: {} });
+  const { data } = buildResources();
+  expect(data._力量体系).toContain('烛影');
   const next = structuredClone(data);
   next.能量条.dust.当前值 = 2;
   const apply = planResources(data, next);
@@ -109,14 +110,22 @@ it('MVU 跳过本地能量改值并回执，正文仍能更新其他条目，控
 });
 
 it('更改定义、改隐藏条、伪造力量体系或非法值时整批待核对，不扣维持费', () => {
-  for (const bad of [set('ice', 99, '上限'), set('hidden', 0), set('fire', '错误'), set('dust', 99),
+  for (const bad of [set('ice', 99, '上限'), set('hidden', 0), set('fire', '错误'), set('dust', '无效'),
     { op: 'replace', path: '/_力量体系', value: '失效' }]) {
-    const mvu = prepareMvuSettlement('抬手。', { update: reply([set('fire', 1), set('dust', 1), bad]) });
+    const mvu = prepareMvuSettlement('抬手。', { update: reply([set('fire', 1), set('dust', 1), bad]) }, '', [], { strict: true });
     expect(mvu.plan.pending).toBeTruthy();
     new TurnSettlement(5).apply('抬手。', 'narrative', { mvu, storyAction: true });
     expect(energy()).toEqual([40, 5, 3, 7, 4]);
     expect(power().elapsed).toBe(0);
   }
+});
+
+it('明确的能量数值越界时限至上限，保留回执，维持费只扣一次', () => {
+  const mvu = prepareMvuSettlement('抬手。', { update: reply([set('fire', 1), set('dust', 1), set('dust', 99)]) });
+  expect(mvu.plan.pending).toBeUndefined();
+  expect(mvu.repairs?.join()).toMatch(/99 → 10.*上限/);
+  new TurnSettlement(5).apply('抬手。', 'narrative', { mvu, storyAction: true });
+  expect(energy()).toEqual([33, 5, 5, 10, 4]);
 });
 
 it('补档和战斗不计剧情回合。外层事务失败完整回滚，正式重算按恢复后的回合记一次', () => {

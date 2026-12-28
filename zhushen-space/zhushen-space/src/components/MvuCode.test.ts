@@ -52,7 +52,7 @@ it('旧楼正文明确拒答时优先引导重写正文，原样显示独立返�
   const raw = '请提供角色资料 <角色表>。';
   const html = pendingFloor(refusal, raw);
   expect(html).toContain(storyRefusalReason);
-  expect(html).toContain('「重新生成」');
+  expect(html).toContain('「重新生成正文」');
   expect(html).toContain('「本回合操作」');
   expect(html).toContain('请提供角色资料 &lt;角色表&gt;。');
   expect(html).toContain('复制代码');
@@ -138,7 +138,7 @@ it('补全回执可独立展开并保留初次生成的原始代码，零项时�
   expect(html).toContain('&lt;补全代码&gt;');
   expect(render({ code }, false)).not.toContain('已写入本局');
   state.fill.count = 0;
-  expect(render({ code })).toContain('没有新增内容');
+  expect(render({ code })).toContain('本次没有补入内容，原档案未变');
   expect(render({ code })).not.toContain('已写入本局');
   state.fill.id = 11;
   expect(render({ code })).not.toContain('查看本次补全代码');
@@ -194,6 +194,25 @@ it('仅同楼展示补档失败，重 Roll、空返回、其他楼层及拒答�
     state.failure = item;
     expect(pendingFloor(story, code)).not.toMatch(/本地修复补全档案|编辑补全副本/);
   }
+});
+
+it('独立变量请求中断可从折叠卡直接重试，旧楼、无快照、已有代码和拒答不显示快捷操作', () => {
+  const interrupted = { code: '', separate: true, pending: '独立 MVU 接口未返回有效内容',
+    issues: [{ code: 'MVU-101', module: '变量接口', reason: '未返回有效内容', level: '拦截' as const }] };
+  const testCard = (props: Partial<ComponentProps<typeof MvuCode>>) =>
+    renderToStaticMarkup(createElement(MvuCode, { id: 10, story, result: interrupted,
+      latest: true, canUndo: true, onReRoll: vi.fn(), ...props })).split('<div hidden=""')[0];
+  expect(testCard({})).toContain('只重试变量');
+  expect(testCard({})).toContain('重试会再次请求模型');
+  const joint = { ...interrupted, separate:false, pending:'没有收到 JSONPatch 操作数组',
+    issues:[{...interrupted.issues[0], code:'MVU-100'}] };
+  expect(testCard({result:joint})).toContain('只重试变量');
+  expect(testCard({result:joint, latest:false})).not.toContain('只重试变量');
+  expect(testCard({result:{...joint,code}})).not.toContain('只重试变量');
+  expect(testCard({ canUndo: false })).not.toContain('只重试变量');
+  expect(testCard({ latest: false })).not.toContain('只重试变量');
+  expect(testCard({ story: '抱歉，我无法回应这个请求。' })).not.toContain('只重试变量');
+  expect(testCard({ result: { ...interrupted, code } })).not.toContain('只重试变量');
 });
 
 it('结算区默认整体收起，待处理状态可见，代码及操作位于收起区域内', () => {
@@ -294,6 +313,15 @@ it.each([undefined, 'C1'])('本地补齐完成时保留上次补录返回供复�
   expect(html).not.toMatch(/原始代码仅含模型返回|文字与新人物|本地修复完成|本地修复补全档案|编辑补全副本|查看本次补全代码/);
 });
 
+it('已有校验行的拒答或截断一次播报原因，不留下空白提醒', () => {
+  const reason = '更新块不完整或标签错位，未执行任何操作。';
+  const html = render({ code: '<UpdateVariable>', pending: reason, separate: true,
+    issues: [{ code: 'MVU-101', module: '变量接口', reason, level: '拦截' }] });
+  expect(html.match(/role="alert"/g)).toHaveLength(1);
+  expect(html).not.toMatch(/role="alert"[^>]*>\s*<\/div>/);
+  expect(html).toContain(reason);
+});
+
 it('确认框和回执逐项展示未应用原因，长路径可换行，只有预览提醒确认范围', () => {
   const long = '/在场NPC/C1/' + '补充说明'.repeat(30);
   const skipped = [long + ' · 缺少权限', '第 6 条 · <人物> 已锁定'];
@@ -309,7 +337,7 @@ it('确认框和回执逐项展示未应用原因，长路径可换行，只有�
   for (const html of [receipt, preview]) {
     expect(html).toMatch(/<details open=""><summary[^>]*>已跳过 · 2 项<\/summary>/);
     expect(html).toContain('overflow-wrap:anywhere');
-    expect(html).toContain(long + ' · 缺少权限');
+    expect(html).toContain(long.replace('/在场NPC/', '/NPC/') + ' · 缺少权限');
     expect(html).toContain('&lt;人物&gt; 已锁定');
     expect(html).not.toContain('<人物>');
   }

@@ -68,7 +68,7 @@ async function scenario(browser, mode) {
     await button('系统设置').click();
     await menu.waitFor();
     await fit('总览');
-    assert.equal(await menu.locator('section button').count(), 11);
+    assert.equal(await menu.locator('section button').count(), 13);
     assert.equal(await menu.getByText('剧情记忆', {exact:true}).count(), 1);
     assert.equal(await menu.getByText(/向量记忆|叙事记忆/).count(), 0);
     await menu.getByText('预设中心', { exact: true }).click();
@@ -89,8 +89,8 @@ async function scenario(browser, mode) {
     assert.notEqual(words[0], words[1]);
     const selector = page.getByLabel('预览功能', { exact: true });
     assert.equal(await selector.inputValue(), 'narrative');
-    await page.getByLabel('筛选功能', { exact: true }).fill('细纲');
-    assert.equal(await selector.inputValue(), 'outline');
+    await page.getByLabel('筛选功能', { exact: true }).fill('剧情资料索引');
+    assert.equal(await selector.inputValue(), 'storyIndex');
     assert.notDeepEqual(await preview.allInnerTexts(), words);
     assert.equal(await current.locator('strong').innerText(), manual);
     assert.equal(await current.locator('code').innerText(), storyModel);

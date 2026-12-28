@@ -1,24 +1,9 @@
 import { useRef, useState } from 'react';
 import { usePetEvo } from '../store/petEvoStore';
 import { extractNpcPresetFromJson } from '../store/npcEvoStore';
+import { variableTiming } from '../systems/completionStatus';
 import ApiRoutePicker from './ApiRoutePicker';
-
-/* ── 开关 ── */
-function Toggle({ checked, onChange }: { checked: boolean; onChange: () => void }) {
-  return (
-    <button
-      onClick={onChange}
-      className={`shrink-0 w-9 h-5 rounded-full border transition-colors ${
-        checked ? 'bg-god/30 border-god/50' : 'bg-void border-edge'
-      }`}
-    >
-      <div
-        className="w-3 h-3 rounded-full bg-white mx-1 transition-all"
-        style={{ transform: checked ? 'translateX(16px)' : 'none' }}
-      />
-    </button>
-  );
-}
+import Toggle from './Toggle';
 
 /* ════════════════════════════════════════════
    宠物 / 召唤物演化管理器（精简合并版）
@@ -33,6 +18,7 @@ export default function PetManager() {
   const [msg, setMsg] = useState('');
 
   const entries = settings.entries ?? [];
+  const firstSeconds = Math.max(10, settings.scheduling.requestTimeout || 90);
   const enabledCount = entries.filter((e) => e.enabled).length;
 
   function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -152,6 +138,9 @@ export default function PetManager() {
         <div className="text-sm font-mono text-god/70 uppercase tracking-widest">API 设置（独立路由）</div>
         <p className="text-xs text-dim leading-snug">
           宠物 / 召唤物演化走<b className="text-slate-200">独立的接口路由</b>——从下方勾选（在「综合设置 → API 接口库」新增 / 编辑接口）。<b className="text-slate-200">留空则回退到正文共享接口</b>。
+        </p>
+        <p className="text-xs text-dim leading-snug">
+          每次演化请求发出后等待首包 {firstSeconds} 秒，排队时间另计。收到首段内容或推理后，连续 {Math.min(firstSeconds, variableTiming.timeoutMs / 1000)} 秒无新增内容或推理即超时。心跳和空包不延长等待。
         </p>
         <ApiRoutePicker routeKey="pet" />
       </div>

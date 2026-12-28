@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { MAX_SETTLE_COMPANIONS } from '../systems/companionSettlement';
 
 /* 「结算任务」随从勾选弹窗：点【结算任务】时弹出，让玩家勾选本次给哪些随从/队友同步发放属性点/技能点。
    - 默认勾选「本会自动结算」的随从（在场/羁绊/队友）；離場的旧随从默认不勾、但可手动勾上。
@@ -26,7 +27,7 @@ export default function SettlementCompanionModal({ open, companions, ratioPct, o
 
   // 打开时按 defaultChecked 初始化勾选集合
   useEffect(() => {
-    if (open) setSelected(new Set(companions.filter((c) => c.defaultChecked).map((c) => c.id)));
+    if (open) setSelected(new Set(companions.filter((c) => c.defaultChecked).slice(0,MAX_SETTLE_COMPANIONS).map((c) => c.id)));
   }, [open, companions]);
 
   // Esc = 取消
@@ -37,11 +38,11 @@ export default function SettlementCompanionModal({ open, companions, ratioPct, o
     return () => window.removeEventListener('keydown', onKey);
   }, [open, onCancel]);
 
-  const allChecked = useMemo(() => companions.length > 0 && companions.every((c) => selected.has(c.id)), [companions, selected]);
+  const allChecked = useMemo(() => companions.length > 0 && selected.size === Math.min(companions.length,MAX_SETTLE_COMPANIONS), [companions, selected]);
 
   if (!open) return null;
-  const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const toggleAll = () => setSelected(allChecked ? new Set() : new Set(companions.map((c) => c.id)));
+  const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else if (n.size<MAX_SETTLE_COMPANIONS) n.add(id); return n; });
+  const toggleAll = () => setSelected(allChecked ? new Set() : new Set(companions.slice(0,MAX_SETTLE_COMPANIONS).map((c) => c.id)));
 
   return (
     <div data-sheet-veil="" className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-6">
@@ -50,7 +51,7 @@ export default function SettlementCompanionModal({ open, companions, ratioPct, o
         <div data-sheet-head="" className="flex items-center justify-between px-4 py-3 border-b border-edge">
           <div>
             <div data-sheet-title="" className="text-base font-semibold text-slate-100">🎖️ 结算随从选择</div>
-            <div className="text-xs text-dim mt-0.5">勾选本次世界结算要一并发放成长的随从/队友——每人获得约主角的 {ratioPct}%（属性点/技能点，四阶+随从发真实属性点）。</div>
+            <div className="text-xs text-dim mt-0.5">按主角本次结算奖励的 {ratioPct}% 分别折算属性点和技能点，向下取整。升级附加点不参与折算。</div>
           </div>
           <button data-sheet-close="" onClick={onCancel} className="text-dim hover:text-slate-200 text-xl leading-none px-2" title="取消（Esc）">×</button>
         </div>
@@ -73,19 +74,19 @@ export default function SettlementCompanionModal({ open, companions, ratioPct, o
                       key={c.id}
                       className={`flex items-center gap-2.5 px-3 py-2 rounded-md border cursor-pointer transition ${on ? 'border-god/50 bg-god/5' : 'border-edge hover:border-slate-500'}`}
                     >
-                      <input type="checkbox" checked={on} onChange={() => toggle(c.id)} className="accent-god w-4 h-4 shrink-0" />
+                      <input type="checkbox" checked={on} disabled={!on && selected.size>=MAX_SETTLE_COMPANIONS} onChange={() => toggle(c.id)} className="accent-god w-4 h-4 shrink-0" />
                       <span className="flex-1 min-w-0">
                         <span className="text-sm text-slate-100">{c.name}</span>
                         <span className="ml-2 text-[11px] text-dim">
                           {c.tier || '阶位未定'}{c.tag ? ` · ${c.tag}` : ''}
-                          <span className={c.onScene ? 'text-emerald-400/70' : 'text-amber-400/60'}> · {c.onScene ? '在场' : '離場'}</span>
+                          <span className={c.onScene ? 'text-emerald-400/70' : 'text-amber-400/60'}> · {c.onScene ? '在场' : '离场'}</span>
                         </span>
                       </span>
                     </label>
                   );
                 })}
               </div>
-              <div className="mt-2 text-[11px] text-dim/70 leading-relaxed">未勾选的随从本次不发放点数。離場的旧随从默认不勾，可手动勾选。</div>
+              <div className="mt-2 text-[11px] text-dim/70 leading-relaxed">在场的契约者好友可手动勾选。未选者不发点，结算不会改变队伍归属。最多 {MAX_SETTLE_COMPANIONS} 人。</div>
             </>
           )}
         </div>

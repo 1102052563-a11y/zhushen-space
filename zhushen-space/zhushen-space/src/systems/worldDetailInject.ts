@@ -7,7 +7,7 @@
  *      做本地词条打分（专有名词命中），预算内取 top——零 API、确定性（同 rankNpcsLocal 哲学）；
  *   ③ 进度门控：「世界剧情线/故事主线」的 ①②③ 条目（全库通用结构；金标准批次另有 **卷N 细目一并识别）
  *      只放出 1..当前阶段+1，未来阶段与【隐藏剧情】对正文不可见——模型不知道的未来才真正剧透不了；
- *   ④ 规划层（细纲等）mode='full' 拿完整档案：规划者知全局、叙事者只知眼前。
+ *   ④ mode='full' 注入完整档案，仅在玩家选择全量时使用。
  * 阶段推断：对各阶段条目的专有名词与近期正文做同款打分取 argmax（置信不足回退 1）；调用方持「只进不退」记忆。
  * 解析不出节结构（玩家自由文本修订）→ 整段注入并按上限截断，行为可预期。
  */
@@ -19,7 +19,7 @@ export interface ParsedWorldDoc {
   core: WdChunk[];                 // ①常驻核心节（已去重）
   stages: WdStage[];               // ③剧情线条目（①..⑳ / **卷N），按 idx 升序
   pool: WdChunk[];                 // ②相关性候选块（各节已切 ≤POOL_CHUNK 字小块）
-  hidden: WdChunk[];               // 隐藏剧情：仅 full 模式（规划层）可见
+  hidden: WdChunk[];               // 隐藏剧情：仅 full 模式可见
 }
 
 /* ── 预算（字符）──调这里即可整体控注入体量；玩家可在 变量管理→世界详情注入 选档位（成套缩放） */
@@ -153,7 +153,7 @@ export function inferStage(doc: ParsedWorldDoc, ctxLower: string): number {
 
 export interface AssembleResult { content: string; stage: number; mode: 'layered' | 'full' | 'raw' }
 
-/** 组装注入正文。mode='full'（规划层）=整份档案；layered=①核心+③门控剧情线+②相关块；无节结构=整段截断。 */
+/** 组装注入正文。mode='full'=整份档案；layered=①核心+③门控剧情线+②相关块；无节结构=整段截断。 */
 export function assembleInjection(
   name: string,
   plot: string,
@@ -231,7 +231,7 @@ function layeredHeader(name: string): string {
     '剧情推进以正文实际进度为准，**严禁抢进度、预告或直奔档案未给出的后续阶段/结局**。它是骨架非剧本，主角的介入可改变走向。\n\n';
 }
 function fullHeader(name: string): string {
-  return `<本世界·世界详情（正典档案·完整版·规划参考·世界「${name}」）>\n` +
-    '以下是本世界完整正典档案（含全部剧情阶段与隐藏剧情，仅供规划参考）。规划时可用全局视野，' +
-    '但产出的计划/细纲只应推进当前阶段，不得把未来阶段直接剧透进正文。\n\n';
+  return `<本世界·世界详情（正典档案·完整版·世界「${name}」）>\n` +
+    '以下是本世界完整正典档案，含全部剧情阶段与隐藏剧情。' +
+    '正文只推进当前阶段，严禁提前透露后续剧情。\n\n';
 }

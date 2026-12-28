@@ -1,6 +1,6 @@
 import { generationScope } from './generationDiagnostics';
 import { EQUIP_CODEX, ARENA_REWARD_RULE } from '../promptRules';
-import { useSettings, resolveApiChain } from '../store/settingsStore';
+import { useSettings, resolveFeatureApiChain } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
 import { lenientJsonParse } from './stateParser';
 import { flattenAiText } from './flattenAiText';
@@ -33,8 +33,7 @@ type Challenge = NonNullable<ReturnType<typeof useArena.getState>['pendingChalle
 export function arenaChain() {
   const ss = useSettings.getState();
   const A = useArena.getState();
-  const legacy = A.arenaUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : A.arenaApi;
-  return resolveApiChain('arena', legacy);
+  return resolveFeatureApiChain('arena', A.arenaUseSharedApi, A.arenaApi, ss);
 }
 
 async function generateReward(pending: Challenge, rank: number, signal: AbortSignal) {

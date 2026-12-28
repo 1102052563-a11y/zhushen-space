@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCharacters } from '../store/characterStore';
+import { useArena } from '../store/arenaStore';
+import { usePlayer } from '../store/playerStore';
+import { useMisc } from '../store/miscStore';
+import { combatFinalVitals, buildCombatResultFallback } from './combatHelpers';
 import { useCombat, type BattleState } from '../store/combatStore';
 import { useItems } from '../store/itemStore';
 import { useMp } from '../store/multiplayerStore';
@@ -7,6 +11,8 @@ import { useSettings } from '../store/settingsStore';
 import { useSkillTree } from '../store/skillTreeStore';
 import * as api from './apiChat';
 import { checkEnd, settleAction, tickRoundStart } from './combatEngine';
+import { applyCombatHand } from './combatTurns';
+import { battleExcerpt, buildBattleRecord } from './battleRecord';
 import { settleRaid } from './combatSettlement';
 import { mpClient } from './mpClient';
 import * as pending from './mpPendingRewards';
@@ -23,6 +29,10 @@ const characters = useCharacters.getState();
 const battle = () => useCombat.getState().battle;
 const host = { roomId: 'abc', name: '队伍', hostId: 'P1', hostName: '队长', maxSeats: 4, status: 'playing' };
 const guest = { seatId: 'seat2', playerId: 'P2', name: '队友' };
+const guestCard = {
+  name: '剑士', attrs: { str: 6, agi: 8, con: 9, int: 4, cha: 4, luck: 3 }, maxHp: 400,
+  skills: [], traits: [], items: [],
+};
 function boss(extra: Partial<RaidBoss> = {}): RaidBoss {
   return { ...generateRaidBoss('normal', { name: '试炼', affixes: ['tough'] }), ...extra };
 }
@@ -65,8 +75,79 @@ afterEach(() => {
 });
 
 describe('开战和回合归属', () => {
+  it.each([true, false])('只在对上本次排名挑战时隔离场地并提供离场救护，匹配=%s', ranked => {
+    const arena = useArena.getState(), player = usePlayer.getState(), misc = useMisc.getState();
+    try {
+      useMp.getState().reset();
+      player.setProfile({ location: '十七号摊' });
+      useMisc.setState({ weather: '暴雨' });
+      arena.setPendingChallenge({ arenaId: 'n0', arenaName: '一阶竞技场', opponentCid: ranked ? 'C1' : 'C2',
+        targetRank: 1551, opponent: { name: '铁铲', tier: '一阶', job: '战士', strength: 'T1', rank: 1551 } });
+      runtime().startCombatWithSelection({ enemyIds: ['C1'], allyIds: [] });
+      const state = battle();
+      expect(state.active).toBe(true);
+      expect(state.context.location).toBe(ranked ? '一阶竞技场' : '十七号摊');
+      expect(usePlayer.getState().profile.location).toBe('十七号摊');
+      if (ranked) {
+        expect(state.battlefieldAffixes).toBeUndefined();
+        expect(buildBattleRecord(state, 'enemy')).not.toContain('十七号摊');
+        expect(buildCombatResultFallback(state, 'enemy')).toContain('一阶竞技场');
+      }
+      update(b => { b.participants.B1.curHp = 0; b.participants.B1.curEp = 14; });
+      expect(combatFinalVitals(battle())).toMatchObject({ hp: { B1: ranked ? 1 : 0 }, ep: { B1: 14 } });
+      expect(battle().participants.B1.curHp).toBe(0);
+      update(b => { b.participants.B1.curHp = 23; });
+      expect(combatFinalVitals(battle()).hp.B1).toBe(23);
+    } finally {
+      usePlayer.setState(player, true); useArena.setState(arena, true); useMisc.setState(misc, true);
+    }
+  });
+
+  it('来宾入房跳过剧情直开讨伐，未同步时等待，收到完整卡后带着技能入战', () => {
+    vi.useFakeTimers();
+    useMp.setState({ seats: [guest] });
+    const r = runtime();
+    const target = boss();
+    r.startRaidCombat(target);
+    expect(battle().active).toBe(false);
+    expect(useCharacters.getState().characters.BOSS).toBeUndefined();
+    expect(r.ctx.setGenError).toHaveBeenCalledWith(expect.stringContaining('队友 同步角色卡'));
+    useMp.setState({ cards: [{ ...guest, snapshot: {
+      ...guestCard, skills: [{ name: '穿甲', combat: { passive: { pierce: 0.35 } } }],
+    } }] });
+    r.startRaidCombat(target);
+    expect(battle().active).toBe(true);
+    expect(battle().initialState.MP_seat2.name).toBe('剑士');
+    expect(battle().initialState.MP_seat2.passive?.pierce).toBeCloseTo(0.35);
+  });
+
+  it('离席保护中不带着旧卡开战，重连后恢复普通战斗', () => {
+    vi.useFakeTimers();
+    const r = runtime();
+    useMp.setState({ seats: [{ ...guest, offlineUntil: Date.now() + 90000 }], cards: [{ ...guest, snapshot: guestCard }] });
+    r.startRaidDungeon('normal');
+    r.startDungeonEncounter('ice');
+    r.startCombatWithSelection({ enemyIds: ['C1'], allyIds: [] });
+    expect(battle().active).toBe(false);
+    expect(r.ctx.setGenError).toHaveBeenCalledWith(expect.stringContaining('队友 重新连接'));
+    useMp.setState({ seats: [guest] });
+    r.startCombatWithSelection({ enemyIds: ['C1'], allyIds: [] });
+    expect(battle().initialState.MP_seat2.name).toBe('剑士');
+  });
+
+  it.each([{ attrs: {} }, { maxHp: 0 }, { name: '  ' }, { skills: null }, { traits: undefined }, { items: [null] }])(
+    '普通战斗拒绝残缺角色卡 %j', invalid => {
+      vi.useFakeTimers();
+      useMp.setState({ seats: [guest], cards: [{ ...guest, snapshot: { ...guestCard, ...invalid } }] });
+      const r = runtime();
+      r.startCombatWithSelection({ enemyIds: ['C1'], allyIds: [] });
+      expect(battle().active).toBe(false);
+      expect(r.ctx.setGenError).toHaveBeenCalledWith(expect.stringContaining('队友 同步角色卡'));
+    });
+
   it('普通联机战也先注入来宾技能，开战清理上一局的撤销和副本标记', () => {
     useMp.setState({ seats: [guest], cards: [{ ...guest, snapshot: {
+      ...guestCard,
       skills: [{ name: '穿甲', combat: { passive: { pierce: 0.35 } } }],
     } }] });
     const raid = runtime();
@@ -134,7 +215,7 @@ describe('开战和回合归属', () => {
   });
 
   it('回合首位被燃域击倒时跳过，同时存储回合进度以防重复扣血', () => {
-    useMp.setState({ seats: [guest], cards: [{ ...guest, snapshot: { maxHp: 400 } }] });
+    useMp.setState({ seats: [guest], cards: [{ ...guest, snapshot: guestCard }] });
     const r = runtime();
     r.startRaidCombat(boss({ affixes: ['burn'] }));
     update(b => { b.participants.B1.curHp = 1; b.order = ['B1', 'BOSS', 'MP_seat2']; });
@@ -158,6 +239,100 @@ describe('开战和回合归属', () => {
     r.raidRoundTick();
     expect(battle().participants.B1.curHp).toBe(hp);
     expect(battle().raid?.progress.marked).toBeUndefined();
+  });
+});
+
+describe('点名救援', () => {
+  function markedRound(target: 'B1' | 'MP_seat2' = 'B1') {
+    const r = runtime();
+    const shield = { id: 'S_block', name: '铁壁', numeric: { combat: { cost: 0, target: 'self', effects: [{ tag: 'block', flat: 80 }] } } };
+    useMp.setState({ seats: [guest], cards: [{ ...guest, snapshot: { ...guestCard, skills: [shield] } }] });
+    const enemy = boss();
+    enemy.attrs.str = 40;
+    enemy.attrs.int = 10;
+    r.startRaidCombat(enemy, { encId: 'stun', kind: 'dragon' });
+    update(b => {
+      b.order = ['B1', 'BOSS', 'MP_seat2'];
+      b.turn = 2;
+      b.stage = 'awaiting_player';
+      b.initialState.B1.name = '队长';
+      b.participants.B1.curHp = b.initialState.B1.maxHp = 200;
+      b.raid!.progress.marked = { id: target, round: b.round };
+      b.raid!.progress.lastRound = b.round;
+    });
+    return r;
+  }
+
+  it('最后一手保护跨轮有效，按代挡者剩余盾和生命计伤，麻痹、战报和刷新都认实际受击者', () => {
+    const r = markedRound();
+    update(b => {
+      b.participants.MP_seat2.curShield = 12;
+      b.participants.MP_seat2.maxShield = 110;
+      b.participants.B1.curShield = 70;
+    });
+    const before = battle();
+    applyCombatHand(before, 'MP_seat2', { kind: 'protect', targetIds: ['B1'] });
+    expect(battle().round).toBe(2);
+    expect(battle().participants.MP_seat2.defending).toBe(false);
+    expect(battle().participants.B1.guardedBy).toBeUndefined();
+    useCombat.getState().setBattle(JSON.parse(JSON.stringify(battle())));
+    expect(r.raidRoundTick()).toBe(true);
+    const after = battle();
+    expect(after.participants.B1.curHp).toBe(200);
+    expect(after.participants.B1.status.some(s => s.combat?.cannotAct)).toBe(false);
+    expect(after.participants.MP_seat2.curHp).toBe(372);
+    expect(after.participants.MP_seat2.status.some(s => s.combat?.cannotAct)).toBe(true);
+    expect(after.participants.MP_seat2.stats?.taken).toBe(40);
+    expect(after.participants.BOSS.stats?.dealt).toBe(40);
+    expect(after.raid?.progress.marked).toBeUndefined();
+    expect(before.participants.MP_seat2.curHp).toBe(400);
+    expect(before.raid?.progress.marked).toEqual({ id: 'B1', round: 1 });
+    const log = battleExcerpt(after).find(e => e.text.includes('点名重击'))?.text;
+    expect(log).toMatch(/剑士 替 队长.*防御减半.*护盾吸收 12.*实际损失 28.*剑士 麻痹/);
+    expect(buildBattleRecord(after, 'player')).toContain(log);
+    useCombat.getState().setBattle(JSON.parse(JSON.stringify(after)));
+    expect(runtime().raidRoundTick()).toBe(false);
+    expect(battle()).toEqual(after);
+  });
+
+  it('主动护盾技能完全挡下点名，不麻痹，不把剩余盾带入普通攻击', () => {
+    const r = markedRound('MP_seat2');
+    applyCombatHand(battle(), 'MP_seat2', { kind: 'skill', skillId: 'S_block', targetIds: [] });
+    expect(r.raidRoundTick()).toBe(true);
+    const p = battle().participants.MP_seat2;
+    expect(p.curHp).toBe(400);
+    expect(p.curShield).toBe(0);
+    expect(p.status.some(s => s.combat?.cannotAct)).toBe(false);
+    expect(battle().log.at(-1)?.text).toContain('护盾吸收 80 点，实际损失 0 点生命');
+  });
+
+  it('防御减半，旧盾与本轮领域盾取高，不重复抵扣或延长防御', () => {
+    const r = markedRound('MP_seat2');
+    update(b => {
+      b.participants.MP_seat2.curShield = 20;
+      b.activeArrays.push({ id: 'shield', ownerId: 'B1', ownerName: '队长', name: '结界', emoji: '', side: 'player',
+        affects: 'ally', profile: 'shield', amountPerRound: 50, roundsLeft: 1, effectDesc: '护盾' });
+    });
+    applyCombatHand(battle(), 'MP_seat2', { kind: 'defend', targetIds: [] });
+    r.raidRoundTick();
+    expect(battle().participants.MP_seat2).toMatchObject({ curHp: 400, curShield: 10, defending: false });
+    expect(battle().participants.B1.curShield).toBe(50);
+  });
+
+  it('代挡者先被燃域击倒，点名回到原目标，沿用原目标的护盾和保命效果', () => {
+    const r = markedRound();
+    update(b => {
+      b.raid!.progress.boss.affixes = ['burn'];
+      b.participants.MP_seat2.curHp = 1;
+      b.participants.B1.curHp = 25;
+      b.participants.B1.curShield = 16;
+      b.participants.B1.status.push({ id: 'survive', name: '不死', startTurn: b.round, addedAt: 0, combat: { undying: true } });
+    });
+    applyCombatHand(battle(), 'MP_seat2', { kind: 'protect', targetIds: ['B1'] });
+    r.raidRoundTick();
+    expect(battle().participants.MP_seat2.curHp).toBe(0);
+    expect(battle().participants.B1.curHp).toBe(1);
+    expect(battle().log.at(-1)?.text).toMatch(/队长 承受点名重击.*护盾吸收 16.*实际损失 12.*不死.*队长 麻痹/);
   });
 });
 

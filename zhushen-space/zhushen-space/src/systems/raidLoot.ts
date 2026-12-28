@@ -162,8 +162,3 @@ export function generateRaidReward(kind: string, difficulty: string, dreadRemain
     items, title,
   };
 }
-
-/* 兼容旧调用：巴卡尔奖励 = 主题 'bakal'。 */
-export function generateBakalReward(difficulty: string, dreadRemainPct: number, difficultyLabel = ''): BakalReward {
-  return generateRaidReward('bakal', difficulty, dreadRemainPct, difficultyLabel);
-}

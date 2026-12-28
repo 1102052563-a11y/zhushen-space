@@ -23,7 +23,7 @@ const KEY_RE = /斩杀|眩晕|中毒|燃烧|易伤|虚弱|碎甲|沉默|嘲讽|�
 const SURVIVAL = /免死|复活|重生|不死生效|锁血生效|不死·残血不灭|锁血·伤害被冻结/;
 const STATE_CHANGE = /腐败|抵抗|免疫|未生效|减疗|治疗减|少回复|净化|驱散|流血|叠至|层数|已有更强效果/;
 const BURST = /腐败[^。！？]*(?:引爆并清空|满层爆发)|引爆并清空[^。！？]*腐败/;
-const TURNING_POINT = /【阶段】|被打断|韧性崩溃|反击命中|暴击|引爆|感电反应|蒸汽反应|斩杀|撤退|撤离|脱离/;
+const TURNING_POINT = /【阶段】|点名重击|被打断|韧性崩溃|反击命中|暴击|引爆|感电反应|蒸汽反应|斩杀|撤退|撤离|脱离/;
 
 // 脱离后会从行动队列移除。保留开战阵容和后入场的援兵。
 export function battleRoster(state: BattleState, side: Side): string[] {
@@ -51,7 +51,7 @@ export function briefExchange(text: string, max: number) {
 
 // 必留开局和收尾，中段优先保留反击、破韧、阶段变化等转折，最后恢复时间顺序。
 export function battleExcerpt(state: BattleState, limit = 6): CombatLogEntry[] {
-  const actions = state.log.filter(e => e.type === 'action' || (e.type === 'system' && (/持续效果|【阶段】|破韧|领域.*(?:灼烧|滋养)/.test(e.text) || SURVIVAL.test(e.text) || STATE_CHANGE.test(e.text))));
+  const actions = state.log.filter(e => e.type === 'action' || (e.type === 'system' && (/持续效果|【阶段】|点名重击|破韧|领域.*(?:灼烧|滋养)/.test(e.text) || SURVIVAL.test(e.text) || STATE_CHANGE.test(e.text))));
   if (actions.length <= limit) return actions;
   const ranked = actions.map((e, index) => ({
     e, index, priority: index === 0 || index >= actions.length - 2 ? 5 : SURVIVAL.test(e.text) || BURST.test(e.text) ? 4

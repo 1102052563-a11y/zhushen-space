@@ -48,12 +48,16 @@ export interface DmDeal {
 export type DmMsgKind = 'text' | 'recalled' | 'poke' | 'quote' | 'sticker';   // sticker=😊表情包（text 存名称，渲染时按名查 stickerStore 解析 URL，查不到降级文字）
 /* NPC 回复自带的状态头（借鉴外置手机 <message> 头·纯展示，不回喂 AI）*/
 export interface DmMsgMeta { emotion?: string; location?: string; state?: string; thought?: string }
+export type IncomingTopic = '交易' | '组队' | '熟人闲聊' | '剧情来讯';
 
 export interface DmMessage {
   id: string;
   from: 'player' | 'npc' | 'system';
   text: string;
   ts: number;
+  turn?: number;     // 玩家发消息或收到主动来讯时的剧情回合
+  incoming?: IncomingTopic; // 主动来讯的缘由，供后续接话和话题轮换
+  replyTo?: string | null;  // 对应的玩家消息。null 表示主动来讯或潜水，旧记录无此字段
   deal?: DmDeal;     // 该条消息附带的交易提案
   kind?: DmMsgKind;  // 缺省 'text'
   orig?: string;     // kind='recalled'：被撤回的原文（UI 点开偷看）
@@ -63,7 +67,11 @@ export interface DmMessage {
 }
 
 /* 👥 群聊成员（借鉴Abstract外置手机群聊·代码全自写）：id=已建档 NPC 的 C-id（可据此拉人设卡），name 冗余存显示名 */
-export interface DmGroupMember { id?: string; name: string }
+export interface DmGroupMember {
+  id?: string;
+  name: string;
+  joinedAtIndex?: number;  // 合并同名群时，后来加入的人只知道入群后的对话
+}
 
 export interface DmThread {
   id: string;
@@ -81,6 +89,7 @@ export interface DmThread {
   createdAt: number;
   updatedAt: number;
   unread?: number;          // 未读条数（NPC主动来讯时+N；打开该会话清零；导航「私信」红点=各线程之和）
+  storyLinked?: boolean;    // 本会话的对话可影响正文，旧存档默认关闭
   kind?: 'dm' | 'group';    // 缺省 'dm'（老档无字段=单聊）；group=👥群聊（targetName 存群名）
   members?: DmGroupMember[];   // 仅 group：成员名单（不含主角；主角天然在群）
 }
@@ -94,7 +103,7 @@ export function isDmableTag(tag?: string): boolean {
 let _seq = 0;
 function uid(prefix: string): string { _seq = (_seq + 1) % 1e6; return `${prefix}${Date.now().toString(36)}${_seq.toString(36)}`; }
 
-interface DmOpenInfo {
+export interface DmOpenInfo {
   id?: string; targetId?: string; targetName: string;
   targetTier?: string; targetJob?: string; targetPersona?: string; targetStrength?: string; targetTag?: string;
   sourceContent?: string;
@@ -102,6 +111,7 @@ interface DmOpenInfo {
 
 interface DmState {
   threads: Record<string, DmThread>;
+  lastIncomingTurn: number;  // 主动来讯共用冷却，随当前进度保存及回退
   order: string[];   // 线程 id，最近活跃在前
   openThread: (t: DmOpenInfo) => string;
   addMsg: (threadId: string, msg: Omit<DmMessage, 'id' | 'ts'> & { id?: string; ts?: number }) => string;
@@ -124,6 +134,7 @@ export const useDm = create<DmState>()(
   persist(
     (set) => ({
       threads: {},
+      lastIncomingTurn: 0,
       order: [],
 
       openThread: (t) => {
@@ -176,7 +187,8 @@ export const useDm = create<DmState>()(
           const now = Date.now();
           const prev = s.threads[id];
           const seen = new Set((prev?.members ?? []).map((m) => m.name));
-          const mergedMembers = [...(prev?.members ?? []), ...members.filter((m) => m.name && !seen.has(m.name))];
+          const mergedMembers = [...(prev?.members ?? []), ...members.filter((m) => m.name && !seen.has(m.name))
+            .map(m => ({ ...m, joinedAtIndex: prev?.messages.length ?? 0 }))];
           const merged: DmThread = prev
             ? { ...prev, members: mergedMembers, updatedAt: now }
             : { id, instanceId: uid('T'), kind: 'group', targetName: nm, members: members.filter((m) => !!m.name), archived: true, messages: [], createdAt: now, updatedAt: now };
@@ -209,7 +221,7 @@ export const useDm = create<DmState>()(
           return { threads, order: s.order.filter((x) => x !== threadId) };
         }),
 
-      clearAll: () => set({ threads: {}, order: [] }),
+      clearAll: () => set({ threads: {}, order: [], lastIncomingTurn: 0 }),
     }),
     { name: 'drpg-dm', version: 1 },
   ),

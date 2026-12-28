@@ -14,6 +14,7 @@ export interface NarrativeSnapshot extends Anchor {
   schema: 1;
   userText: string;
   anchorHash: string;
+  settlementParty?: string[];
   messages: { role: string; content: string }[];
   stream: boolean;
   prefilledOpenThink: boolean;
@@ -45,7 +46,7 @@ export function isNarrativeDraft(row: Floor | undefined, job: Anchor) {
   return row?.id === job.floorId && row.role === 'assistant' && !!job.draftKey && row.narrativeDraft === job.draftKey;
 }
 
-// 仅同一末楼的未结算草稿允许重写。重试沿用已组装的文本，不重做掷骰、细纲、计回合及一次性提示词消费。
+// 仅同一末楼的未结算草稿允许重写。重试沿用已组装的文本，不重做掷骰、计回合及一次性提示词消费。
 export function validateNarrative<T extends Floor>({ meta, snapshot: s }: NarrativeClaim,
   rows: readonly T[], turn: number, preset: string): T {
   if (s.schema !== 1 || !s.draftKey || s.floorId <= s.anchorId || meta.floorId !== s.floorId ||

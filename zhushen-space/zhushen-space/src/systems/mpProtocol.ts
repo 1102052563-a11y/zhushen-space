@@ -4,32 +4,49 @@
 // 重型负载（world/combat 快照、relay payload、角色 snapshot）天然是大块游戏态，保持 any/unknown 不强行建模。
 // **改协议时同步比对 multiplayer-worker/src/RoomDO.js 的 webSocketMessage / 广播**（服务端权威 + 校验仍在 RoomDO）。
 import type { MpRole, MpSeat, MpSeatCard, MpComment, MpTurn, MpRoom } from '../store/multiplayerStore';
+import type { MpCheckSpec } from './mpCheck';
+import type { RaidReadyPayload } from './mpDungeonReady';
+import type { ExchangeCommand, ExchangeEvent } from './mpExchange';
+import type { RoomSaved } from './mpRoomSave';
 
 // ── 服务端 → 客户端（dispatch 的入参联合）──────────────────────────
 // 注：心跳 "pong" 是裸字符串、在 JSON.parse 之前被吃掉，不属于本联合。
 export type MpInbound =
+  | { type: 'exchange_state'; payload: ExchangeEvent }
+  | ({ type: 'room_saved' } & RoomSaved)
   | { type: 'room_state'; room?: MpRoom & { seats?: MpSeat[]; turn?: MpTurn | null }; you?: { role?: MpRole; seatId?: string | null } }
   | { type: 'seats_updated'; seats?: MpSeat[] }
   | { type: 'player_snapshots'; seats?: MpSeatCard[] }
   | { type: 'turn_started'; turn?: MpTurn | null }
   | { type: 'turn_updated'; turn?: MpTurn | null }
   | { type: 'turn_resolved'; turn?: MpTurn | null }
-  | { type: 'world_snapshot'; payload: any; replay?: boolean }
+  | { type: 'world_snapshot'; payload: any; replay?: boolean; requestId?: string }
+  | { type: 'host_presence'; hostOfflineUntil: number | null }
+  | { type: 'pov_delivery'; payload: PovFinalPayload; requestId: string; replay?: boolean }
   | { type: 'narrative_log'; entries?: { role: string; content: string }[] }
   | { type: 'combat_snapshot'; payload: any }
   | { type: 'combat_action_updated'; seatId?: string; payload?: any; skip?: boolean }
   | ({ type: 'relayed' } & RelayedInbound)
   | { type: 'room_comment'; backlog?: MpComment[]; comment?: MpComment }
   | { type: 'room_closed' }
-  | { type: 'error'; reason?: string; error?: string };
+  | { type: 'error'; reason?: string; error?: string; actionId?: string; requestId?: string; saveId?: string };
 
 // ── 客户端 → 服务端（sendRaw 的入参联合）──────────────────────────
 // 注：心跳 "ping" 同样是裸字符串、不走 JSON，不属于本联合。
 export type MpOutbound =
+  | ExchangeCommand
+  | { type: 'save_room'; saveId: string; turnId: number; revision: number }
   | { type: 'leave_room' }
   | { type: 'start_turn' }
-  | { type: 'submit_input'; text: string; snapshot?: unknown }
-  | { type: 'publish_world_snapshot'; payload: unknown }
+  | { type: 'open_check'; turnId: number; check: MpCheckSpec }
+  | { type: 'choose_check'; turnId: number; checkId: string; choice: 'lead' | 'help' | 'solo' }
+  | { type: 'roll_check' | 'cancel_check'; turnId: number; checkId: string }
+  | { type: 'sync_card'; snapshot: unknown }
+  | { type: 'submit_input'; turnId: number; actionId: string; text: string; snapshot?: unknown }
+  | { type: 'lock_turn'; turnId: number; revision: number; requestId: string }
+  | { type: 'unlock_turn'; turnId: number; requestId: string }
+  | { type: 'publish_world_snapshot'; payload: unknown; requestId: string; startNext: boolean; finals?: PovFinalPayload[] }
+  | { type: 'refresh_world'; requestId: string; world: object }
   | { type: 'publish_combat_snapshot'; payload: unknown }
   | { type: 'submit_combat_action'; payload: unknown }
   | { type: 'relay'; event: string; payload: unknown }
@@ -57,6 +74,8 @@ export interface SoloTogglePayload { seatId: string; solo: boolean }            
 export interface HiddenSyncPayload { conditions: { id: string; title: string; requiredItems: string[]; reward: string; met?: boolean }[] } // 隐藏结局：房主广播跨玩家条件库（目标显示+解锁状态）
 
 export interface RelayPayloads {
+  raid_ready: RaidReadyPayload;
+  room_save_ack: { saveId: string; ok: boolean };
   gift_offer: GiftOfferPayload;
   gift_response: GiftResponsePayload;
   share: ShareRelayPayload;

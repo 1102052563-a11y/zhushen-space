@@ -12,6 +12,7 @@ import { createNpcEvolution } from './npcEvolution';
 import * as helpers from './npcEvolutionHelpers';
 import { computeFocusList, gateFocusIds, maybeAskCleanup, maybePurgeDead } from './npcEvolutionRoster';
 import { createNpcShortCommands } from './npcShortCommands';
+import { readNpcReply } from './npcReply';
 import { requestObservation } from './useNpcActions';
 import * as gate from './rosterGate';
 import * as audit from './evoGuard';
@@ -19,7 +20,8 @@ import * as audit from './evoGuard';
 import { generationLog } from './generationDiagnostics';
 import { migrateOldStory } from './oldStory';
 import { currentSettings, currentPrompts } from './retiredConfig';
-import { extractItemPresetFromJson } from '../store/itemStore';
+import { extractItemPresetFromJson, useItems } from '../store/itemStore';
+import { transferOwnedItem } from './ownedTransfer';
 
 const settings = useSettings.getState(), pets = usePetEvo.getState(), phase = useNpcEvo.getState();
 const npc = (id: string, extra: Partial<NpcRecord> = {}) =>
@@ -101,6 +103,45 @@ it.each([{ archived: true }, { frozenAt: 0 }, { name: '另一名守卫' }, { isD
     expect(live().C1.status).toBe('正常');
   });
 
+it('指定已死亡角色默认不发请求，遗物仍可正常转移，显式复活后能继续更新', async () => {
+  const before = useItems.getState();
+  const key = { id: 'I_C9_01', name: '柜门钥匙', category: '重要物品', gradeDesc: '白色', effect: '', quantity: 1, equipped: false, addedAt: 0 };
+  useNpc.setState({ npcs: { C9: npc('C9', { isDead: true, status: '已死亡', onScene: true, items: [key] }) } });
+  const run = () => runtime().runNpcEvolutionForTarget('C9', '检查门锁。', new Set());
+  await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(helpers.npcChatCompletion).not.toHaveBeenCalled();
+  try {
+    transferOwnedItem({ from: 'C9', to: 'B1', itemId: key.id, name: key.name, quantity: 1 });
+    expect(live().C9.items).toHaveLength(0);
+    expect(useItems.getState().items.some(i => i.name === key.name)).toBe(true);
+  } finally { useItems.setState(before, true); }
+  useNpc.getState().upsertNpc('C9', { isDead: false, deadTurn: undefined });
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce('<upstore>add("C9",{"4":"开锁完毕"})</upstore>');
+  await run();
+  expect(live().C9).toMatchObject({ status: '开锁完毕', isDead: false });
+});
+
+it('允许调度已死亡角色时，普通状态和短指令不能覆盖死亡文本，明确死亡描述及其他列可更新', async () => {
+  schedule({ skipDead: false });
+  const run = () => runtime().runNpcEvolutionForTarget('C1', '守卫已经阵亡，确认身份。', new Set());
+  const respond = (reply: string) => vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(reply);
+  respond('<upstore>add("C1",{"4":"已死亡"})</upstore>');
+  await run();
+  expect(live().C1).toMatchObject({ isDead: true, status: '已死亡' });
+  respond('<upstore>add("C1",{"4":"开锁完毕","15":12})</upstore><state>character.C1.status = "正常"</state>');
+  await run();
+  expect(live().C1).toMatchObject({ isDead: true, status: '已死亡', favor: 12 });
+  const merge = useNpc.persist.getOptions().merge!;
+  expect(merge({ npcs: live() }, useNpc.getState()).npcs.C1.isDead).toBe(true);
+  respond('<state>character.C1.status = "确认阵亡，遗物已交还"</state>');
+  await run();
+  expect(live().C1).toMatchObject({ isDead: true, status: '确认阵亡，遗物已交还' });
+  const stale = run();
+  useNpc.getState().upsertNpc('C1', { isDead: false, status: '已复活' });
+  await expect(stale).rejects.toMatchObject({ name: 'AbortError' });
+  expect(live().C1).toMatchObject({ isDead: false, status: '已复活' });
+});
+
 it('逐人演化忽略思考示例，只有推演或截断时不登记演化回合', async () => {
   const run = () => runtime().runNpcEvolutionForTarget('C1', '守卫赶路。', new Set());
   vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce('<npc_cot>' + reply);
@@ -110,6 +151,64 @@ it('逐人演化忽略思考示例，只有推演或截断时不登记演化回�
   await run();
   expect(live().C1.status).toBe('正常');
   expect(live().C1.lastEvolvedTurn).toBe(7);
+});
+
+it('C9 唯一状态行是副职业，保留后续天赋和技能，下一轮能看到原进度', async () => {
+  useNpc.setState({ npcs: { C9: npc('C9', { name: '安娜', onScene: true }) } });
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
+    '<state>\nca.C9.lockcraft = 新手/15\n</state>\n<upstore>\n' +
+    'addTalent("C9",{"name":"天生敏锐","rarity":"D"})\naddSkill("C9",{"name":"快速拆卸"})\n</upstore>');
+  const run = () => runtime().runNpcEvolutionForTarget('C9', '安娜拆下锁芯。', new Set());
+  expect(await run()).toBe(3);
+  expect(helpers.npcChatCompletion).toHaveBeenCalledTimes(1);
+  expect(useCharacters.getState().characters.C9).toMatchObject({
+    subProfessions: [{ name: '巧手', tier: '新手', progress: 15 }],
+    traits: [{ name: '天生敏锐' }], skills: [{ name: '快速拆卸' }],
+  });
+  expect(helpers.serializeNpcSnapshot(live().C9)).toContain('巧手 新手/15');
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce('<state>ca.C9.巧手.p += 90</state>');
+  expect(await run()).toBe(1);
+  expect(useCharacters.getState().characters.C9.subProfessions).toMatchObject([{ name: '巧手', tier: '新手', progress: 99 }]);
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce('<state>ca.C9.lockcraft.t = 熟练\nca.C9.lockcraft.p = 12\nca.C9.巧手.p -= 5</state>');
+  expect(await run()).toBe(3);
+  expect(useCharacters.getState().characters.C9.subProfessions).toMatchObject([{ name: '巧手', tier: '熟练', progress: 7 }]);
+});
+
+it('NPC 只为同轮实际建档的新角色记副职业，未知编号不能生成空档', async () => {
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
+    '<state>ca.C9.appraisal = 新手/12\nca.C10.stealth = 大师/90</state><upstore>add("C9",{"1":"安娜|女"})</upstore>');
+  await runtime().runNpcEvolutionForTarget('', '安娜走来鉴定了短剑。', new Set(), undefined, undefined, true);
+  expect(useCharacters.getState().characters.C9.subProfessions).toMatchObject([{ name: '鉴定', tier: '新手', progress: 12 }]);
+  expect(useCharacters.getState().characters.C10).toBeUndefined();
+  expect(live().C10).toBeUndefined();
+});
+
+it('不合规副职业会说明原因，只有无效行不登记成功，后面有合法技能则保留', () => {
+  const report = vi.fn();
+  const read = (text: string) => readNpcReply(text, 'NPC C1 重点演化', { before: live(), target: 'C1', narrative: '' }, report);
+  const invalid = '<state>ca.C1.lockcraft = 新手/100</state>';
+  expect(() => read(invalid)).toThrow(/副职业/);
+  const valid = '<upstore>addSkill("C1",{"name":"拆卸"})</upstore>';
+  const repaired = read(invalid + valid);
+  expect(repaired).toContain(valid);
+  expect(repaired).not.toContain('lockcraft');
+  expect(report).toHaveBeenCalledWith([expect.stringContaining('副职业')]);
+  expect(() => read('<state>ca.C1.lockcraft = 新手/12; ca.C1.cooking = 大师/15</state>' + valid)).toThrow(/混入/);
+});
+
+it('同场副职业只写对应角色，不执行越权、思考或档案字符串中的指令', async () => {
+  const { run } = smartB();
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
+    '<think><state>ca.C1.stealth = 专家/39</state></think>' +
+    '<npc id="C1"><state>ca.B1.cooking = 大师/80\nca.C2.oratory = 新手/12\nca.C1.firstaid = 新手/8</state></npc>' +
+    '<npc id="C2"><upstore>add("C2",{"4":"笔记 ca.C2.cooking = 专家/80"})</upstore></npc>');
+  await run();
+  expect(helpers.npcChatCompletion).toHaveBeenCalledTimes(1);
+  const chars = useCharacters.getState().characters;
+  expect(chars.C1.subProfessions).toMatchObject([{ name: '急救', tier: '新手', progress: 8 }]);
+  expect(chars.B1).toBeUndefined();
+  expect(chars.C2?.subProfessions).toBeUndefined();
+  expect(live().C2.status).toContain('笔记');
 });
 
 it('合并演化期间同编号角色被替换，旧回复不写入新人档案', async () => {
@@ -139,6 +238,68 @@ it('离开回合后返回的即时观测不得写到本轮面板', async () => {
   expect(await pending).toBeUndefined();
 });
 
+
+const summary = '左小腿划伤已感染（灰紫肿胀、黄黑脓血），低烧虚弱；态度由敌对转为戒备性求助';
+const compact = '- 马洛｜Lv.2｜一阶｜灰石村巡路民兵：' + summary;
+
+it.each(['A', 'B'] as const)('NPC %s 可按中文人物简表建档，不代执行主角和背包说明', async strategy => {
+  const { run, report } = smartB('巡路民兵马洛拖着伤腿赶到。', '待判', 1);
+  useNpcEvo.getState().setSettings({ strategy });
+  useNpc.setState({ npcs: {} });
+  const mixed = '<state>\n时间结算：+170分钟｜任务世界时间：四方世界·第一日 16:05\n当前位置：四方世界·边境林道\n' +
+    '天赋·复制：唯一槽位空置（0/1）\n世界之源：0%（本回合+0%）\n</state>\n' +
+    '<upstore>\n【获得】\n- 铁短剑\n【转移】\n- 羊皮水囊 → 已抛予马洛\n【情报】\n- 车夫已死亡\n【人物】\n' + compact + '\n</upstore>';
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(strategy === 'A' ? mixed : '以下是本轮变动\n【人物】\n' + compact + '\n以上。');
+  await run();
+  expect(helpers.npcChatCompletion).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(helpers.npcChatCompletion).mock.calls[0][5]).toBe(strategy === 'A' ? 'NPC 整体演化' : 'NPC 新人物演化');
+  expect(report.lastAppliedTurn.npc).toBe(7);
+  expect(Object.keys(live())).toEqual(['C1']);
+  expect(live().C1).toMatchObject({ name: '马洛', status: summary, onScene: true, lastEvolvedTurn: 7 });
+  expect(live().C1.realm).toContain('灰石村巡路民兵');
+});
+
+it.each([
+  '<state>add("C1",{"4":"失眠"})</state>',
+  '本轮只有一项变化。\n<upstore>character.C1.status = "失眠"</upstore>\n更新完毕。',
+  '<upstore>add("C1",{"4":"失眠"})</state>',
+  'C1｜状态｜失眠',
+  'C1.状态 = 失眠',
+  '<state>character.C1.status = “失眠”</state>',
+  '<upstore>add("C1",{"状态":"失眠"})</upstore>',
+  '【人物】\n- C1 状态：失眠',
+  '<state>状态：失眠</state><upstore>无变化</upstore>',
+])('NPC 单人兼容指令块错位、首尾说明或中文状态行 %s', async raw => {
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(raw);
+  await runtime().runNpcEvolutionForTarget('C1', '守卫一夜没有合眼。', new Set());
+  expect(live().C1.status).toBe('失眠');
+  expect(helpers.npcChatCompletion).toHaveBeenCalledTimes(1);
+});
+
+it('NPC 简表只跟唯一姓名，不将旧等级说明覆盖当前档案', async () => {
+  useNpc.setState({ npcs: { C1: npc('C1', { name: '马洛', realm: '二阶·Lv.15|医师' }) } });
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce('【人物】\n' + compact);
+  await runtime().runNpcEvolutionForTarget('C1', '马洛受伤了。', new Set());
+  expect(live().C1).toMatchObject({ name: '马洛', realm: '二阶·Lv.15|医师', status: summary });
+});
+
+it('NPC 简表不会把名字不符、示例和指令文本当角色资料', async () => {
+  for (const input of ['C2 状态：失眠', '例如\n' + compact, compact, 'C1 状态：轻伤，de("C2")',
+    'C1 状态：周围安静，character.C1.stats.favor = 88', '<npc_cot>' + compact + '</npc_cot>']) {
+    vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(input);
+    await expect(runtime().runNpcEvolutionForTarget('C1', '守卫赶路。', new Set())).rejects.toThrow();
+    expect(live().C1.status).toBe('正常');
+    expect(live().C1.lastEvolvedTurn).not.toBe(7);
+  }
+});
+
+it('NPC 简表与既有完整指令并列时，不以不明对象覆写目标', async () => {
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce('<upstore>add("C1",{"4":"照常巡逻"})\n【人物】\n' + compact + '</upstore>');
+  await runtime().runNpcEvolutionForTarget('C1', '守卫赶路。', new Set());
+  expect(live().C1.status).toBe('照常巡逻');
+  expect(live().C2).toBeUndefined();
+});
+
 const gathering = '青衣点了点头。白露应了一声。';
 const people = 'C1:stay,C2:stay';
 const packed = '<npc id="C1">' + reply + '</npc>\n<npc id="C2"><state/></npc>';
@@ -154,6 +315,50 @@ function smartB(narrative = gathering, presence = people, limit = 0) {
   const rt = runtime();
   return { report, context, rt, run: () => rt.runNpcEvolutionPhase(narrative, false, context) };
 }
+
+const handoff = '青衣把羊皮水囊递给白露，白露接过收好。';
+const longStory = handoff + '雾气笼住林道，马蹄声越来越远。'.repeat(450) + '黄昏时，驿站的灯亮了。';
+
+it.each(['整体', '单人', '同场分段'])('NPC %s演化能读到长文开头的物品交接和结尾', async mode => {
+  const { run, rt } = smartB(longStory);
+  if (mode === '整体') useNpcEvo.getState().setSettings({ strategy: 'A' });
+  useNpcEvo.getState().updatePresetEntry('demo', { content: '本轮记录：${story_text}' });
+  for (const id of ['C1', 'C2']) useNpc.getState().upsertNpc(id, { kitDone: true });
+  const send = vi.mocked(helpers.npcChatCompletion);
+  send.mockImplementationOnce(async (_, user, feature) => {
+    const change = user.includes(handoff) ? '<upstore>add("C1",{"4":"已把水囊交给白露"})</upstore>' : '<state/>';
+    return feature === 'group' ? '<npc id="C1">' + change + '</npc><npc id="C2"><state/></npc>' : change;
+  });
+  if (mode === '单人') await rt.runNpcEvolutionForTarget('C1', longStory, new Set());
+  else await run();
+  expect(send).toHaveBeenCalledTimes(1);
+  const [system, user, feature] = send.mock.calls[0];
+  expect(feature).toBe(mode === '同场分段' ? 'group' : 'npc');
+  expect(send.mock.calls[0][5]).toBe(mode === '同场分段' ? 'NPC 合并演化' : mode === '单人' ? 'NPC C1 重点演化' : 'NPC 整体演化');
+  expect(user.includes(longStory)).toBe(true);
+  expect(system.includes(longStory)).toBe(true);
+  expect(live().C1.status).toBe('已把水囊交给白露');
+  expect(live().C2.status).toBe('正常');
+});
+
+it('可选的 NPC 轻量预筛仍只发送末尾 6000 字', async () => {
+  schedule({ evoGateMode: 'ai', evoGateForceFullEvery: 0 });
+  const prefilter = vi.spyOn(gate, 'runRosterGate').mockResolvedValue({
+    ok: true, selected: new Set(['C1']), rawNames: ['守卫C1'], raw: '守卫C1',
+  });
+  await gateFocusIds(['C1'], longStory, new Set(), 7, () => true);
+  expect(prefilter.mock.calls[0][0].narrative).toBe(longStory.slice(-6000));
+});
+
+it('带前后说明的批量 NPC 简表仍按编号逐段处理', async () => {
+  const { run } = smartB();
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce('本轮变更如下。\n<npc id="C1">状态：疲倦</npc>\n' +
+    '<npc id="C2"><upstore>白露｜状态：警觉</upstore></npc>\n已整理。');
+  await run();
+  expect(live().C1.status).toBe('疲倦');
+  expect(live().C2.status).toBe('警觉');
+  expect(helpers.npcChatCompletion).toHaveBeenCalledTimes(1);
+});
 
 it('已知两名角色同场只请求一次，逐段结算，不向模型发送其他档案或追加家当请求', async () => {
   const { run, report } = smartB();
@@ -222,9 +427,10 @@ it('手动执行只让首个演化任务核对场景，保留逐人路径，不�
   schedule({ evoGateMode: 'off' });
   vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(reply).mockResolvedValueOnce('<state/>')
     .mockResolvedValueOnce('{"kits":[{"npcId":"C1","storage":[{"name":"水壶"}]}]}');
-  await rt.runNpcEvolutionPhase(gathering, true, context);
+  expect(await rt.runNpcEvolutionPhase(gathering, true, context)).toBe(true);
   const calls = vi.mocked(helpers.npcChatCompletion).mock.calls;
   expect(calls.map(c => c[2])).toEqual(['npc', 'npc', 'gear']);
+  expect(calls[2][5]).toBe('NPC 初始装备');
   expect(calls[0][0]).toContain('本次 NPC 演化同时核对场景');
   expect(calls[1][0]).not.toContain('本次 NPC 演化同时核对场景');
   expect(report.used).toBe(0);
@@ -285,6 +491,25 @@ it('只有建档资格的任务不能重写旧档，已归档同名人物不会�
   expect(live().C3.onScene).toBe(false);
   expect(live().C4).toBeUndefined();
   expect(live().C5.name).toBe('旅人');
+});
+
+it.each([0, 1, 2])('重点演化超时仅按配置额外重试 %i 次，不更新失败目标', async retryCount => {
+  schedule({ retryCount });
+  const send = vi.mocked(helpers.npcChatCompletion).mockRejectedValue(new DOMException('等待首包超时', 'TimeoutError'));
+  await expect(runtime().runNpcEvolutionForTarget('C1', gathering, new Set())).rejects.toMatchObject({ name: 'TimeoutError' });
+  expect(send).toHaveBeenCalledTimes(1 + retryCount);
+  expect(live().C1.lastEvolvedTurn).not.toBe(7);
+});
+
+it('初始物资超时不触发演化重试，不重发已结算的 NPC 更新', async () => {
+  schedule({ retryCount: 2 });
+  useNpc.getState().upsertNpc('C1', { kitDone: false });
+  const send = vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(reply)
+    .mockRejectedValue(new DOMException('接收中断超时', 'TimeoutError'));
+  await runtime().runNpcEvolutionPhase(gathering);
+  expect(send.mock.calls.map(call => call[2])).toEqual(['npc', 'gear']);
+  expect(live().C1.status).toBe('疲倦');
+  expect(live().C1.kitDone).toBe(false);
 });
 
 it('无效指令与物资错误分别关联自己的回复', async () => {

@@ -29,7 +29,8 @@ async function scenario(browser, mode) {
   const requests = [];
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-npc', 'drpg-characters', 'drpg-items'], models: ['text'],
-    settings: { mvuSeparate: separate, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
+    // 全面建档模式独立验证。分级建档由 npcTier 和上下文界面用例覆盖。
+    settings: { mvuContext: { tieredNpcs: false, compactProtocol: false, dynamicRules: false, sceneRules: false }, mvuSeparate: separate, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
     progress: s => {
       const people = read(s, 'drpg-npc').npcs ?? {};
       const ch = read(s, 'drpg-characters').characters ?? {};
@@ -45,8 +46,8 @@ async function scenario(browser, mode) {
     respond: ({ prompt }) => {
       if (prompt.includes('单人能力与装备补录')) {
         requests.push('fill');
-        assert.match(prompt, /\/NPC\/C1\/新增技能\/-/);
-        assert.doesNotMatch(prompt, /\/NPC\/C2\/新增技能\/-/);
+        assert.match(prompt, /\/NPC\/C1\/技能\/-/);
+        assert.doesNotMatch(prompt, /\/NPC\/C2\/技能\/-/);
         return code(fill);
       }
       const update = prompt.includes('【MVU 独立更新');

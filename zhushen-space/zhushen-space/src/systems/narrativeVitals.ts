@@ -49,12 +49,62 @@ export function applyNarrativeAttrs(narrative: string) {
 // 敌怪 / 死亡 词：正文血量兜底用来识别「这行 HP 属于被击杀的对手，不是主角/友方」（主角与NPC共用）
 const OTHER_VITAL_WORDS = '敌|怪|魔物|魔兽|妖兽|对手|尸体|死亡|阵亡|殒命|陨落|被击败|被击杀|被斩杀|被斩|被杀|斩杀|击杀|灰飞烟灭|化作飞灰|消散|湮灭|Boss|BOSS';
 
+type VitalDetail = { end: number; before: number; value: [number, number] };
+
+/** 例：状态与收益：主角轮休调息恢复HP 6点（186/200 -> 192/200）、净恢复EP 16点（118/150 -> 134/150）。
+ *  只读主角开头的已发生明细。变化量仅用来验算，准备和收尾都直接取终值，避免重复加减。 */
+function playerVitalDetails(narrative: string, maxHp: number, maxEp: number) {
+  const latest: { hp?: VitalDetail; mp?: VitalDetail } = {};
+  const peers: [number, number][] = [];
+  const rows = /^[ \t>*]*状态与收益[ \t*]*[:：]([^\r\n<]*)/gm;
+  const player = /(?:^|[；;])[ \t*]*主角([^；;。！？]*)([；;](?![ \t*]*(?:主角|当前|HP|EP|MP)).*)?/i;
+  const action = /^(?:轮休|调息|休整|休息|冥想|睡眠|进食|饮水|自然|战后|赛后|治疗|疗伤|救护|后|并|已|累计|实际|共|净)+/;
+  const change = /^(恢复|回复|消耗|损失|扣除)(HP|EP|MP)(\d{1,7})点?[（(](\d{1,7})\/(\d{1,7})(?:->|→|=>|➜|⟶)(\d{1,7})\/(\d{1,7})[）)]$/i;
+  for (const row of narrative.matchAll(rows)) {
+    // 同一行可能先写物品或同伴，再写主角。只从分句开头认主语，排除前后同伴的数值。
+    const self = player.exec(row[1]);
+    if (!self) continue;
+    const start = row.index + row[0].length - row[1].length + self.index;
+    const end = start + self[0].length;
+    if (self.index) peers.push([row.index, start]);
+    if (self[2]) peers.push([end - self[2].length, end]);
+    for (const part of self[1].replace(/[ \t*]/g, '').split(/[、，,]/)) {
+      const m = change.exec(part.replace(action, ''));
+      if (!m) break;
+      const key = m[2].toUpperCase() === 'HP' ? 'hp' : 'mp';
+      const max = key === 'hp' ? maxHp : maxEp;
+      const [amount, before, oldMax, after, newMax] = m.slice(3).map(Number);
+      const delta = /恢复|回复/.test(m[1]) ? amount : -amount;
+      if (!amount || before > max || after > max || oldMax !== max || newMax !== max || after - before !== delta) continue;
+      latest[key] = { end, before, value: [after, max] };
+    }
+  }
+  return { ...latest, belongsToPeer: (at: number) => peers.some(([start, end]) => at >= start && at < end) };
+}
+
+type CombatValues = { hp: Record<string, number>; ep: Record<string, number> };
+
+// 战报重复讲述的伤害不能再扣一次。若同一回合还去治疗，后续各阶段须共用治疗后的终值。
+export function combatAftercare(combat: CombatValues | null, narrative: string, mvu?: { pending?: string }) {
+  if (!combat || mvu?.pending || !/战后|赛后|离场后|恢复点|治疗|疗伤|救护|诊疗/.test(narrative)) return combat;
+  const current = useGame.getState().player;
+  const maxHp = playerMaxHp(), maxEp = playerMaxEp();
+  const details = playerVitalDetails(narrative, maxHp, maxEp);
+  function retain(values: Record<string, number>, limit: number, applied: number | undefined, detail?: VitalDetail) {
+    // MVU 只保留已实际提交的增加，不能凭叙述补一条未批准的更新。常规模式核对主角、起值、上限和差额。
+    const end = mvu ? applied : detail?.before === values.B1 ? detail.value[0] : undefined;
+    return end != null && Number.isFinite(end) && end > values.B1 && end <= limit ? { ...values, B1: end } : values;
+  }
+  return { hp: retain(combat.hp, maxHp, current.hp, details.hp), ep: retain(combat.ep, maxEp, current.mp, details.mp) };
+}
+
 /* 从正文抽取主角「当前HP：X/Y」「当前EP/MP：X/Y」并写入 gameStore（取最后一次=最新状态）。
    解决"正文说 HP 恢复到 145/160、侧栏 HP 却没变"——AI 漏输出 hp.B1 时用正文显式数值兜底。仅认带"当前"的状态行，避免误抓 NPC 卡。
    防误抓：HP/EP 行的直接主语若是别的角色/敌怪（如战死敌人「当前HP：0」），或归零行没有「主角/你/我」主语，就不当作主角 → 修复"敌人死亡 HP=0 被写成主角 HP=0"。 */
 export function applyNarrativeVitals(narrative: string, settled: readonly ('hp'|'mp')[] = []) {
   const g = useGame.getState();
   const dmh = playerMaxHp(), dme = playerMaxEp();   // 真实上限：六维 + 装备 + 被动/天赋上限加成
+  const details = playerVitalDetails(narrative, dmh, dme);
   // 别的角色名（含敌怪死亡词）：HP 行紧前若出现，说明那行 HP 不是主角的
   const otherNames = Object.values(useNpc.getState().npcs)
     .map((r) => (r.name || '').split('|')[0].trim())
@@ -63,16 +113,19 @@ export function applyNarrativeVitals(narrative: string, settled: readonly ('hp'|
   const OTHER_RE = new RegExp([...otherNames, OTHER_VITAL_WORDS].join('|'));
   const SELF_RE = /(?:主角|你|我)的?$/;   // 直接主语是「主角/你/我」才算主角自己
   // 取「与主角关联」的最后一个 X/Y：直接主语是别人→跳过；主语空缺但同句前文有敌怪→跳过；HP 归零须有主角主语
-  const grabLast = (src: string, guardZero: boolean): [number, number] | null => {
+  const grabLast = (src: string, field: 'hp' | 'mp'): [number, number] | null => {
     const r = new RegExp(src, 'gi'); let m: RegExpExecArray | null, last: [number, number] | null = null;
+    // 已核实明细之前的伤害或消耗只是中间值。仍需检查后续的战斗和正式状态结算。
+    r.lastIndex = details[field]?.end ?? 0;
     while ((m = r.exec(narrative)) !== null) {
+      if (details.belongsToPeer(m.index)) continue;
       const before = narrative.slice(Math.max(0, m.index - 30), m.index);
       const seg = (before.split(/[。！？!?\n，,、；;]/).pop() || '').trim();   // 紧贴 HP 的那一小句（直接主语）
       const self = SELF_RE.test(seg);
       if (OTHER_RE.test(seg)) continue;               // 直接主语是别的角色/敌怪
       if (!self && OTHER_RE.test(before)) continue;   // 主语空缺，但同句前文提到敌怪（如「斩杀X，当前HP：0」）
       const cur = Number(m[1]);
-      if (guardZero && cur === 0 && !self) continue;  // HP 归零须有「主角/你/我」直接主语（防战死敌人误判）
+      if (field === 'hp' && cur === 0 && !self) continue;  // HP 归零须有「主角/你/我」直接主语（防战死敌人误判）
       last = [cur, Number(m[2])];
     }
     return last;
@@ -89,18 +142,20 @@ export function applyNarrativeVitals(narrative: string, settled: readonly ('hp'|
     const line = lm[0];
     const h = line.match(/当前\s*(?:HP|血量|生命值?)\s*[:：]\s*(\d{1,7})\s*\/\s*(\d{1,7})/i);
     const e = line.match(/当前\s*(?:EP|MP|蓝量|法力|能量|精力)\s*[:：]\s*(\d{1,7})\s*\/\s*(\d{1,7})/i);
-    if (h) selfHp = [Number(h[1]), Number(h[2])];
-    if (e) selfEp = [Number(e[1]), Number(e[2])];
+    if (h && lm.index >= (details.hp?.end ?? 0)) selfHp = [Number(h[1]), Number(h[2])];
+    if (e && lm.index >= (details.mp?.end ?? 0)) selfEp = [Number(e[1]), Number(e[2])];
   }
   // 先认「当前HP：X/Y」（主角行优先，否则 grabLast 兜底）；没有则认成长块箭头「HP: 180/180 -> 400/400」取箭头后的最终值
-  let hp = selfHp ?? grabLast('当前\\s*(?:HP|血量|生命值?)\\s*[:：]\\s*(\\d{1,7})\\s*/\\s*(\\d{1,7})', true);
-  if (!hp) hp = grabLast('(?:HP|血量|生命值?)\\s*[:：]?\\s*\\d{1,7}\\s*/\\s*\\d{1,7}\\s*(?:->|→|=>|➜|⟶)\\s*(\\d{1,7})\\s*/\\s*(\\d{1,7})', true);
+  const hp = selfHp ?? grabLast('当前\\s*(?:HP|血量|生命值?)\\s*[:：]\\s*(\\d{1,7})\\s*/\\s*(\\d{1,7})', 'hp')
+    ?? grabLast('(?:HP|血量|生命值?)\\s*[:：]?\\s*\\d{1,7}\\s*/\\s*\\d{1,7}\\s*(?:->|→|=>|➜|⟶)\\s*(\\d{1,7})\\s*/\\s*(\\d{1,7})', 'hp')
+    ?? details.hp?.value;
   // 采信条件：① 受伤值（当前<上限）→ 直接采信（正文报的上限哪怕和前端算的略有出入，当前血量仍是真实的，钳到前端上限即可）；
   //          ② 满血值（当前=上限）→ 仍要求上限相符，防开局 AI 瞎写「100/100」把刚拉满的主角写回默认。
   const hpOk = !settled.includes('hp') && !!hp && hp[0] >= 0 && hp[1] > 0 && (hp[0] < hp[1] || within(hp[1], dmh));
   if (hpOk) g.setPlayerField('hp', Math.min(hp![0], dmh));
-  let ep = selfEp ?? grabLast('当前\\s*(?:EP|MP|蓝量|法力|能量|精力)\\s*[:：]\\s*(\\d{1,7})\\s*/\\s*(\\d{1,7})', false);
-  if (!ep) ep = grabLast('(?:EP|MP|蓝量|法力|能量|精力)\\s*[:：]?\\s*\\d{1,7}\\s*/\\s*\\d{1,7}\\s*(?:->|→|=>|➜|⟶)\\s*(\\d{1,7})\\s*/\\s*(\\d{1,7})', false);
+  const ep = selfEp ?? grabLast('当前\\s*(?:EP|MP|蓝量|法力|能量|精力)\\s*[:：]\\s*(\\d{1,7})\\s*/\\s*(\\d{1,7})', 'mp')
+    ?? grabLast('(?:EP|MP|蓝量|法力|能量|精力)\\s*[:：]?\\s*\\d{1,7}\\s*/\\s*\\d{1,7}\\s*(?:->|→|=>|➜|⟶)\\s*(\\d{1,7})\\s*/\\s*(\\d{1,7})', 'mp')
+    ?? details.mp?.value;
   const epOk = !settled.includes('mp') && !!ep && ep[0] >= 0 && ep[1] > 0 && (ep[0] < ep[1] || within(ep[1], dme));
   if (epOk) g.setPlayerField('mp', Math.min(ep![0], dme));
   if (hpOk || epOk) console.log(`[Vitals] 正文照抄主角 ${hpOk ? `HP ${hp![0]}/${dmh}` : ''} ${epOk ? `EP ${ep![0]}/${dme}` : ''}`);

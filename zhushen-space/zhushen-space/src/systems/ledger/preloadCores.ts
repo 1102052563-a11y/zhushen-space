@@ -6,7 +6,8 @@
    （= 旧核心 vs 新 store 假数量漂移的根因）。 */
 import { preloadNpcCore } from './npcCore';
 import { preloadItemCore } from './itemCore';
-import { preloadWalletCore } from './walletCore';
+import { commitRestoredWallet, preloadWalletCore, restoreWalletTrail, seedWalletIfEmpty } from './walletCore';
+import { useItems } from '../../store/itemStore';
 import { resetEventCoresIdb } from './coreKv';
 import { getResumeFlag, clearResumeFlag } from '../resumeFlag';
 
@@ -33,8 +34,13 @@ export async function preloadEventCores(): Promise<void> {
       token = getResumeFlag(RESEED_FLAG);
     }
     await resetEventCoresIdb();
+    const { savedWalletTrail, currency } = useItems.getState();
+    if (restoreWalletTrail(savedWalletTrail, { ...currency })) await commitRestoredWallet();
+    else seedWalletIfEmpty({ ...currency });
+    if (savedWalletTrail) useItems.setState({ savedWalletTrail: undefined });
     if (getResumeFlag(RESEED_FLAG) === token) clearResumeFlag(RESEED_FLAG);
-    return;   // 三核心留空 → seedIfEmpty 从现场 store 重播基线
+    return;   // 物品与 NPC 下回合再播种；钱包立即可查。
   }
-  try { await Promise.all([preloadNpcCore(), preloadItemCore(), preloadWalletCore()]); } catch { /* */ }
+  await Promise.all([preloadNpcCore(), preloadItemCore(), preloadWalletCore()]);
+  seedWalletIfEmpty({ ...useItems.getState().currency });
 }

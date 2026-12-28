@@ -45,9 +45,9 @@ it('合并更新与独立更新同一套数值要求，完整人物示例逐条�
     for (const hint of ['主角、NPC、宠物、召唤物', '升级按原编号', '治疗生命上限', '护盾', '概率眩晕',
       '最多叠加', '继承30%', '位移5米', '暴击率+5%', '临时', '负面']) expect(text).toContain(hint);
     const example = JSON.parse(text.match(/<JSONPatch>([\s\S]+?)<\/JSONPatch>/)![1])[0].value;
-    expect(example.新增技能).toHaveLength(3);
-    expect(example.新增天赋).toHaveLength(2);
-    for (const row of example.新增技能) {
+    expect(example.技能).toHaveLength(3);
+    expect(example.天赋).toHaveLength(2);
+    for (const row of example.技能) {
       if (row.类型 === '主动') {
         expect(row.目标).toBeTruthy();
         expect(row.消耗).toMatch(/^\d+ EP$/);
@@ -55,8 +55,8 @@ it('合并更新与独立更新同一套数值要求，完整人物示例逐条�
       }
       expect(row.伤害 || row.效果).toMatch(/\d/);
     }
-    for (const row of example.新增天赋) expect(row.属性加成 || row.效果).toMatch(/\d/);
-    for (const row of example.新增物品) {
+    for (const row of example.天赋) expect(row.属性加成 || row.效果).toMatch(/\d/);
+    for (const row of example.物品) {
       if (!['武器', '防具', '饰品'].includes(row.类型)) continue;
       expect(row.攻防).toMatch(/\d/);
       expect(row.耐久).toMatch(/^\d+\/\d+$/);
@@ -170,7 +170,7 @@ it('人物已初始化后手动清空不再提示首建缺口，补录仍可按�
   const content = send.mock.calls[0][1][0].content;
   expect(content).toContain(npcNumberRule);
   const data = load(content.split(/<\/?status_current_variable>/)[1]);
-  expect(data).toMatchObject({ NPC: { C1: { _尚缺: { 新增技能: 0, 新增天赋: 0, 新增物品: 0 } } } });
+  expect(data).toMatchObject({ NPC: { C1: { _尚缺: { 技能: 0, 天赋: 0, 物品: 0 } } } });
   expect(useCharacters.getState().characters.C1).toBeUndefined();
   expect(send).toHaveBeenCalledOnce();
 });

@@ -1,8 +1,9 @@
 import * as z from 'zod/mini';
-import { sameProf, useCharacters, type Recipe, type SubProfession } from '../../store/characterStore';
+import { sameProf, stripRecipeLabel, useCharacters, type Recipe, type SubProfession } from '../../store/characterStore';
 import { subProfMastery, useSubProfTree } from '../../store/subProfTreeStore';
 import { boundedNumber } from './limits';
 import { MvuValidationError } from './validation';
+import { isRelaxedMvu } from './relaxed';
 
 type Data = Record<string, unknown>;
 const fail = (reason: string) => new MvuValidationError('MVU 副职业更新失败：' + reason);
@@ -50,7 +51,9 @@ function professionView(sp: SubProfession, tree: Set<string>) {
     _配方称呼: show(sp.recipeLabel), _描述: show(sp.desc), _效果: show(sp.effect), _加入时间: sp.addedAt,
     _当前档: m.tier, _本档进度: m.pct, _累计投入: m.spent, _下档所需: m.nextMin ?? null,
     _成长倍率: m.growthMul, _待全配方质变: m.idx > seen,
-    配方: Object.fromEntries(named(sp.recipes ?? []).map(([name, recipe]) => [name, recipeView(recipe, tree)])),
+    配方: Object.fromEntries(named(sp.recipes ?? []).map(([name, recipe]) => [name, {
+      ...recipeView(recipe, tree), ...(m.idx > seen && recipe.mvuEvoTier === m.idx ? { _本档已质变: true } : {}),
+    }])),
     新增配方: [] as Data[],
   };
 }
@@ -61,7 +64,7 @@ const rules = [
   '    check:',
   '      - 沿用已解锁副职业名和配方名，职业、配方树和总熟练度只读。只在本轮实际练习、制作、使用或钻研配方后修改 /副职业/职业名/配方/配方名/基础增量。',
   '      - 基础增量写 3 至 20 的整数，随手使用 3 至 8，反复制作钻研 10 至 20。前端自动乘成长倍率，配方熟练度最高 100，不手动加倍。',
-  '      - 只有正文明确改良或突破，才改配方的产物、材料、档位和描述，产物写清增强效果。_待全配方质变 为 true 时优先一次更新全部配方产物，部分更新会保留，全部更新后自动记档。',
+  '      - 只有正文明确改良或突破，才改配方的产物、材料、档位和描述，产物写清增强效果。_待全配方质变 为 true 时更新未标记 _本档已质变 的配方产物，部分更新会保留，全部更新后自动记档。',
   '      - 已解锁职业的配方若只登记了名称，可在正文明确说出该配方和具体内容时，用 replace 逐项补录空白材料、产物或描述，照录原文。补录不升档、不重复学习、不增加熟练度。首次学会树外配方时按下条登记，不要把同一配方重复登记成技能或物品。',
   '      - 仅当正文明确写出主角学会了某一树外配方，才向 /副职业/职业名/配方/- 插入名称、材料、产物，可附档位和描述。获得图纸不等于学会。配方树已有的节点只能由玩家点亮，禁止代学。所有文本使用单行字符串。',
 ].join('\n');
@@ -81,7 +84,8 @@ function record(row: unknown, ref: Data) {
 }
 
 /** 只接收角色已解锁的副职业。配方树节点、主角潜能点和职业总进度永远由原系统结算。 */
-export function planProfessions(before: Data, after: Data, _narrative = ''): () => void {
+export function planProfessions(before: Data, after: Data, narrative = ''): () => void {
+  const relaxed = isRelaxedMvu();
   const subs = current();
   const state = useSubProfTree.getState();
   const data = buildProfessions().data;
@@ -104,9 +108,9 @@ export function planProfessions(before: Data, after: Data, _narrative = ''): () 
     const names = new Set(list.map(r => key(r.name)));
     const m = subProfMastery(sp.name);
     const start = steps.length;
-    let upgraded = 0;
+    const upgraded = new Set(list.filter(r => r.mvuEvoTier === m.idx).map(r => r.id));
     for (const [name, r] of named(list)) {
-      const old = base.配方[name];
+      const old: Data = base.配方[name];
       const value = record(recipes[name], old);
       const changes = Object.fromEntries(Object.entries(old).filter(([k, v]) => v !== value[k]).map(([k]) => [k, value[k]]));
       if (!Object.keys(changes).length) continue;
@@ -115,31 +119,48 @@ export function planProfessions(before: Data, after: Data, _narrative = ''): () 
       check(names.size === list.length && !list.some(other => other !== r && (other.id === r.id || other.id === r.name)),
         '配方编号或名称重复，无法安全更新');
       const p = parsed.data;
+      const mentions = relaxed ? [] : narrative.split(/[。！？；\n]/).filter(s => s.includes(r.name));
       if (p.基础增量 !== undefined) {
+        check(!mentions.length || !mentions.every(s => /(?:没有|并未|尚未|不曾|未能)(?:实际)?(?:制作|练习|使用|钻研|冲泡|试制|调制|炼制|锻造)/.test(s)),
+          '正文明确没有练习该配方，不能增加熟练度');
         const delta = boundedNumber(p.基础增量, r.name + '基础增量', 3, 20);
         steps.push(() => chars.bumpRecipe('B1', sp.name, r.name, Math.round(delta * m.growthMul)));
       }
       if (p.产物 || p.材料 || p.档位 || p.描述) {
+        const fill = !p.档位 && !(p.材料 && r.materials || p.产物 && r.output || p.描述 && r.desc);
+        const evolve = base._待全配方质变 && !!p.产物;
+        if (!relaxed && fill && !evolve) {
+          const facts = mentions.filter(s => !/听说|谣传|据说|计划|如果|尚未/.test(s));
+          check([p.材料, p.产物, p.描述].every(v => !v || facts.some(s => s.includes(v))), '首次补录须有配方和具体内容');
+        } else if (!relaxed) {
+          check(evolve || p.产物 && mentions.length, '改良已有配方须提供对应产物');
+        }
         const patch = { id: r.id, name: r.name, tier: p.档位 ?? r.tier, materials: p.材料 ?? r.materials,
-          output: p.产物 ?? r.output, desc: p.描述 ?? r.desc };
+          output: p.产物 ?? r.output, desc: p.描述 ?? r.desc, mvuEvoTier: evolve ? m.idx : r.mvuEvoTier };
         steps.push(() => chars.addRecipe('B1', sp.name, patch));
-        if (p.产物) upgraded++;
+        if (evolve) upgraded.add(r.id);
       }
     }
-    if (base._待全配方质变 && upgraded && upgraded === list.length) {
+    if (base._待全配方质变 && list.length && upgraded.size === list.length && steps.length > start) {
       steps.push(() => state.setEvoSeenTier('B1', sp.name, m.idx));
     }
     check(Array.isArray(row.新增配方), '新增配方必须是数组');
     for (const value of row.新增配方) {
       const parsed = add.safeParse(value);
       check(parsed.success, '新增配方字段不正确');
-      const p = parsed.data, k = key(p.名称);
+      // 与 addRecipe 的入库名称对齐，防止「配方：已有名称」绕过重名和树节点检查。
+      const p = parsed.data, name = stripRecipeLabel(p.名称), k = key(name);
       check(k && !names.has(k) && !tree.has(k), '配方已存在或需要在配方树点亮');
+      if (!relaxed) {
+        const mentions = narrative.split(/[。！？；\n]/).filter(s => s.includes(name));
+        check(mentions.some(s => !/尚未|还没|听说|预计|打算|准备|即将/.test(s) &&
+          /学会|习得|掌握|领悟|悟出|学成|学得|解锁|学到|参透|自创|研发成功/.test(s)), '获得图纸不等于学会配方');
+      }
       let id: string;
       do { id = 'R_B1_' + ++counter; } while (ids.has(id));
       ids.add(id);
       names.add(k);
-      steps.push(() => chars.addRecipe('B1', sp.name, { id, name: p.名称, tier: p.档位,
+      steps.push(() => chars.addRecipe('B1', sp.name, { id, name, tier: p.档位,
         materials: p.材料, output: p.产物, desc: p.描述, progress: 0 }));
     }
     if (steps.length > start) check(subs?.filter(x => sameProf(x.name, sp.name)).length === 1, '职业重名或名称不合法');

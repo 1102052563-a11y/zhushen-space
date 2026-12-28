@@ -6,7 +6,7 @@ const { resolve, sep } = require('node:path');
 const { statSync } = require('node:fs');
 const { chromium } = require('playwright-core');
 const { decompressFromUTF16 } = require('lz-string');
-const dist = resolve(__dirname, '../dist');
+const dist = process.env.ZS_TEST_BUNDLE ? resolve(process.env.ZS_TEST_BUNDLE) : resolve(__dirname, '../dist');
 const origin = 'https://local.test';
 const summary = '训练结束，哨兵松开握剑的手。';
 const draft = '我收剑回营。';
@@ -60,13 +60,14 @@ async function scenario(browser, mode) {
   await ctx.addInitScript(({ origin, fault }) => {
     if (window !== top || location.origin !== origin) return;
     if (!localStorage.getItem('drpg-settings')) {
+      localStorage.setItem('drpg-dice', JSON.stringify({ version: 0, state: { settings: { autoMode: false } } }));
       const models = ['text', 'npc', 'combat'];
       const apiLibrary = models.map(id => ({ id, name: id, modelId: id, enabled: true,
         baseUrl: origin + '/offline/v1', apiKey: 'local-test', temperature: 0.2, topP: 1, maxTokens: 4096 }));
       const apiRoutes = Object.fromEntries(models.map(id => [id, [id]]));
       localStorage.setItem('drpg-settings', JSON.stringify({ version: 2, state: {
         apiLibrary, apiRoutes, autoSaveEnabled: true, autoSaveEvery: 1, navGrouped: false,
-        textStream: false, forceNarrativeThinking: false, smartEvolution: false, plotGuidance: false,
+        textStream: false, forceNarrativeThinking: false, smartEvolution: false,
       } }));
       localStorage.setItem('drpg-npc-evo', JSON.stringify({ version: 0, state: { settings: {
         enabled: true, frequency: 1, strategy: 'A', entries: [{ identifier: 'npc', name: 'npc', enabled: true, content: '安排切磋对手' }],

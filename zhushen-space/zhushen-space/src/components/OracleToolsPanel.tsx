@@ -1,26 +1,8 @@
 import { PanelMark } from './PanelChrome';
-import { useState } from 'react';
 import ApiRoutePicker from './ApiRoutePicker';
-import StoryArcPanel from './StoryArcPanel';
 import StateDoctorPanel from './StateDoctorPanel';
-import { POLISH_GOALS, loadPolishPrefs, savePolishPrefs, type PolishStrength } from '../systems/polish';
 
-/* 🔮 剧情工具 · 集中设置页（从变量管理的「剧情工具」打开）：
-   - 🧭 故事弧线 / 🩺 状态诊断：整个功能面板就在页内（复用组件·默认展开）；
-   - ✨ 正文校正：这里管默认偏好（五目标+力度·与弹窗共用 drpg-polish-prefs）+ 接口路由；入口仍在楼层操作行；
-   - 四条提示词在「预设中心」可改（页脚指路）。
-   零 App 布线：由 VariableManager 本地 state 打开，overlay 渲染在其子树内。 */
 export default function OracleToolsPanel({ onClose }: { onClose: () => void }) {
-  const [prefs, setPrefs] = useState(loadPolishPrefs);
-
-  const toggleGoal = (id: string) => setPrefs((p) => {
-    const goals = p.goals.includes(id) ? p.goals.filter((g) => g !== id) : [...p.goals, id];
-    const next = { ...p, goals };
-    savePolishPrefs(next);
-    return next;
-  });
-  const pickStrength = (s: PolishStrength) => setPrefs((p) => { const next = { ...p, strength: s }; savePolishPrefs(next); return next; });
-
   return (
     <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -29,46 +11,21 @@ export default function OracleToolsPanel({ onClose }: { onClose: () => void }) {
           <PanelMark id="summary" />
           <div className="flex-1 min-w-0">
             <div data-sheet-title="" className="text-sm font-bold text-slate-100">剧情工具</div>
-            <div className="text-[12px] font-mono text-dim/60">故事弧线 · 状态诊断 · 正文校正</div>
+            <div className="text-[12px] font-mono text-dim/60">状态诊断 · 参谋</div>
           </div>
           <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
         <div className="flex-1 overflow-y-auto px-4 pb-6">
-          {/* 🧭 故事弧线（完整功能面板·默认展开） */}
-          <StoryArcPanel defaultOpen />
-
-          {/* 🩺 状态诊断（完整功能面板·默认展开） */}
           <StateDoctorPanel defaultOpen />
 
-          {/* ✨ 正文校正 · 默认偏好 */}
-          <div className="mt-6 rounded-xl border border-edge/50 bg-black/20 p-4 space-y-3">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm font-semibold text-slate-200">✨ 正文校正 · 默认偏好</span>
-              <span className="text-[11px] text-dim/60">入口在楼层操作行「✨ 正文校正」；这里改默认勾选与力度，弹窗里也能临时调（同一份偏好）</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
-              {POLISH_GOALS.map((g) => (
-                <label key={g.id} className="flex items-center gap-1.5 cursor-pointer select-none" title={g.directive}>
-                  <input type="checkbox" checked={prefs.goals.includes(g.id)} onChange={() => toggleGoal(g.id)} className="accent-god" />
-                  <span className={prefs.goals.includes(g.id) ? 'text-slate-200' : 'text-dim/60'}>{g.label}</span>
-                </label>
-              ))}
-              <span className="ml-auto flex items-center gap-1 text-[12px] font-mono">
-                <button onClick={() => pickStrength('light')}
-                  className={`px-2 py-0.5 rounded border transition ${prefs.strength === 'light' ? 'border-god/60 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-300'}`}>轻校</button>
-                <button onClick={() => pickStrength('deep')}
-                  className={`px-2 py-0.5 rounded border transition ${prefs.strength === 'deep' ? 'border-god/60 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-300'}`}>精校</button>
-              </span>
-            </div>
-            <details>
-              <summary className="cursor-pointer select-none text-[12px] font-mono text-dim/60 hover:text-dim">⚡ 校正接口路由（可空=用正文 API）</summary>
-              <div className="mt-2"><ApiRoutePicker routeKey="polish" /></div>
-            </details>
-          </div>
-
+          <details className="mt-6 rounded-xl border border-edge p-4">
+            <summary className="cursor-pointer text-sm font-semibold">参谋 · 接口路由</summary>
+            <p className="my-2 text-[13px] text-dim">游戏内打开「世界 → 参谋」即可商量下一步，或起草任务、伏笔和世界历。提案经你确认后才生效。</p>
+            <ApiRoutePicker routeKey="advisor" />
+          </details>
           <div className="mt-6 text-[11px] text-dim/50 leading-snug">
-            📝 四条提示词（校正规则 / 军医规则 / 分拍规划 / 每拍导演指令）在 设置 → <b className="text-dim/70">预设中心</b> 的「正文前置 / 规划」组可改、可恢复默认，随提示词包导出导入。
+            在「设置 → <b className="text-dim/70">预设中心</b>」可修改以上工具的提示词、恢复默认或随提示词包导入导出。
           </div>
         </div>
       </div>

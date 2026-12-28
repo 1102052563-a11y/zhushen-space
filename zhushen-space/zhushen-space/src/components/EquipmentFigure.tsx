@@ -6,6 +6,7 @@ import { SLOT_DEFS, type SlotDef } from '../systems/equipSlots';
 import { useHoloViewer } from '../store/holoViewerStore';
 import { ForgeIcon } from './ForgeKit';
 import { ItemIcon } from './itemEffects/ItemIcon';
+import { ForgeMark } from './resonance/ForgeMark';
 import { AppearanceStage } from './equipmentLooks/AppearanceStage';
 import { FigureArt } from './equipmentLooks/FigureArt';
 import './EquipmentFigure.css';
@@ -56,6 +57,7 @@ export function EquipmentFigure<T extends Gear>({ owner, items, onInspect, onPic
     const grade = quality(item);
     const level = item?.enhanceLevel ?? 0;
     const name = item && item.name + (level ? ' +' + level : '');
+    const mark = item && level > 0 && <small className="eq-boost"><ForgeMark item={item} compact/></small>;
     const label = item ? slot.label + ' · ' + name + ' · ' + (item.gradeDesc || gradeName(grade)) : slot.label + ' · 空位';
     return <div className="eq-pin" key={key} data-grade={grade} data-cut={ranks[grade].cut} data-on={active === key} data-worn={!!item} style={tone(item)}
       onPointerEnter={() => hover(key)} onPointerLeave={() => hover(undefined)} onFocus={() => hover(key)} onBlur={() => hover(undefined)}>
@@ -68,12 +70,17 @@ export function EquipmentFigure<T extends Gear>({ owner, items, onInspect, onPic
             {slot.label}
           </span>
           {item ? <>
-            <strong>{name}</strong>
+            <strong>{item.name}</strong>
             <small className="eq-slot-quality"><RankGem grade={grade}/>{gradeName(grade)}</small>
+            {mark}
           </> : <small className="eq-slot-empty">{readOnly ? '空位' : '＋ 装备'}</small>}
         </span> : <>
           {!item ? <ForgeIcon slot={key} size={18}/> : !item.image && <ItemIcon item={item} size={36}/>}
-          <span className="eq-caption"><span>{key === 'weapon:off1' ? '副手 1' : slot.label}</span>{item && <strong>{name}</strong>}</span>
+          <span className="eq-caption">
+            <span>{key === 'weapon:off1' ? '副手 1' : slot.label}</span>
+            {item && <strong>{item.name}</strong>}
+            {mark}
+          </span>
           <RankGem grade={grade}/>
         </>}
       </button>

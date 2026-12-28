@@ -1,5 +1,5 @@
 'use strict';
-// node scripts/verify-manufacturing.cjs [forge|invalid|ascend]。隔离 Chrome 内走正式开局、物品指令和面板。
+// node scripts/verify-manufacturing.cjs [forge|invalid|recipe|ascend]。隔离 Chrome 内走正式开局、物品指令和面板。
 const assert = require('node:assert/strict');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
 
@@ -59,7 +59,7 @@ async function scenario(browser, mode) {
       await button(/品级进阶$/).click();
       await page.locator('header').filter({ hasText: '装备强化所' }).locator('..')
         .getByRole('button', { name: /雾港短剑/ }).click();
-      const generate = button(/品级进阶.*白色.*绿色/);
+      const generate = button(/预览进阶.*白色.*绿色/);
       const confirm = button(/确认进阶/);
       await generate.click();
       await confirm.waitFor();
@@ -70,7 +70,7 @@ async function scenario(browser, mode) {
       assert.match(await confirm.innerText(), /834/);
       await confirm.evaluate(el => { el.click(); el.click(); });
       await page.getByText(/雾港短剑.*已进阶至/).waitFor();
-      await page.locator('header').filter({ hasText: '装备强化所' }).getByRole('button', { name: '✕' }).click();
+      await page.locator('header').filter({ hasText: '装备强化所' }).getByRole('button', { name: '关闭装备强化所' }).click();
       final = await until(s => lookup(s.live, blade)?.level === 1);
       assert.deepEqual(final.live, {
         ...first.live, coin: coin - 834,
@@ -85,6 +85,41 @@ async function scenario(browser, mode) {
       const action = name => panel.getByRole('button', { name });
       const generate = action(/合成.*手工费 200/);
       const confirm = action(/确认入库/);
+      if (mode === 'recipe') {
+        await action(/魂铸融合/).click();
+        await action(/雾港铁矿/).click();
+        assert.ok(await generate.isDisabled());
+        await panel.getByText('至少放入 2 种材料').waitFor();
+        await action(/炼晶/).click();
+        await action(/雾港铁矿/).click();
+        const tendency = panel.getByLabel('合成倾向');
+        await tendency.fill('力量');
+        await panel.getByLabel('品质概率').getByText('10%', { exact: true }).waitFor();
+        await generate.click();
+        await panel.getByText(/已付手工费 200/).waitFor();
+        await confirm.click();
+        const made = await until(s => lookup(s.live, ore).count === 2);
+        assert.equal(made.live.coin, coin - 200);
+        await action(/锻造$/).first().click();
+        await action(/雾港短剑/).click();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await action('配方簿').click();
+        await panel.getByLabel('搜索产物、材料或门类').fill(ore);
+        await action('替换当前投料').click();
+        assert.equal(await tendency.inputValue(), '力量');
+        const qty = panel.getByLabel(ore + ' 投入数量');
+        assert.equal(await qty.inputValue(), '1');
+        assert.ok(await action(/炼晶/).getAttribute('aria-pressed') === 'true');
+        await qty.fill('20');
+        await qty.press('Enter');
+        assert.equal(await qty.inputValue(), '2');
+        await panel.getByLabel('品质概率').getByText('11.5%').waitFor();
+        assert.deepEqual(await current(), made, '配方只填入投料台，不自动开炉或扣料');
+        assert.equal(requests.length, 0);
+        assert.deepEqual(errors, []);
+        console.log('MANUFACTURE recipe OK 手机套用、炼晶、用量与品质预估');
+        return;
+      }
       await action(/雾港铁矿/).click();
       await action(/^＋$/).click();
       await generate.click();
@@ -108,6 +143,10 @@ async function scenario(browser, mode) {
       assert.deepEqual(preview.live, { ...first.live, coin: coin - fee }, '同炉重试不重复收费');
       await confirm.evaluate(el => { el.click(); el.click(); });
       await action(/雾港铁矿/).waitFor();
+      await action('配方簿').click();
+      await panel.getByText(/雾港铁矿 还缺 1 件/).waitFor();
+      assert.ok(await action('套用配方').isDisabled());
+      await action('返回投料').click();
       await action('✕').click();
       final = await until(s => s.live.inventory.length === 3);
       assert.equal(final.live.coin, coin - fee);
@@ -144,4 +183,4 @@ async function scenario(browser, mode) {
   } finally { await close(); }
 }
 
-run(scenario, ['forge', 'invalid', 'ascend']).catch(error => { console.error(error); process.exitCode = 1; });
+run(scenario, ['forge', 'invalid', 'recipe', 'ascend']).catch(error => { console.error(error); process.exitCode = 1; });

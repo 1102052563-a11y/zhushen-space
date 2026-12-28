@@ -88,7 +88,6 @@ describe('回合管理', () => {
     const prepare = deferred(), tail = deferred(), generated = deferred();
     const run = manager.run('send', async () => {
       await prepare.promise;
-      await manager.generate(async () => '细纲');
       await manager.generate(async () => '正文');
       generated.resolve();
       await tail.promise;

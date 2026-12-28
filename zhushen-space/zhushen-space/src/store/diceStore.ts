@@ -5,17 +5,15 @@ import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
 import type { DiceMode, Difficulty, OutcomeLevel, AttrKey, Advantage, ResolveResult, DiceTuning } from '../systems/diceEngine';
 import { DEFAULT_TUNING } from '../systems/diceEngine';
-import type { JudgeOutcome } from '../systems/diceJudge';
+import type { StoryResult } from '../systems/storyTypes';
 
-/* ════════════════════════════════════════════
-   ROLL 点 / 摇骰子判定 —— 设置 + 历史 + 独立 API（drpg-dice）
-   - 掷骰是纯前端确定性计算（systems/diceEngine.ts），不花 API
-   - API 仅供骰子页可选的「✨AI建议属性/难度」按钮（featureKey:'dice'）
-   - 设计见仓库根 `摇骰子判定-集成指导.md`
-════════════════════════════════════════════ */
+/* 剧情检定的设置与记录。AI 只识别行动，storyEngine 负责计算、免检和掷骰。
+   保留旧档中的骰制、难度、草稿和历史字段，旧版调参与失败重掷不参与新规则。 */
 
 /** 一次检定的历史记录 */
 export interface DiceCheckRecord {
+  story?: StoryResult;
+  table?: import('../systems/tableDesk').Receipt;
   id: number;
   ts: number;
   actorName: string;
@@ -38,11 +36,14 @@ export interface DiceCheckRecord {
 
 export interface DiceSettings {
   enabled: boolean;
-  autoMode: boolean;          // 自动检定：发送消息即判定（关键词命中才 roll，结果只喂正文API+弹骰子卡）；关=走手动骰子面板
-  diceReview: boolean;        // 检定审核窗：自动检定出结果后先弹窗给玩家（可重掷/编辑检定块），确认才进正文
+  autoMode: boolean;
+  diceReview: boolean;
+  strict?: boolean;
+  tabletop: boolean;
+  tableManual: boolean;
   mode: DiceMode;             // 'd20'（默认）/ 'd100'
-  judgeMode: 'frontend' | 'ai' | 'ai-full';  // frontend=纯前端确定性 / ai=骰子锚定+AI裁判(前端算数值·AI只裁定) / ai-full=AI全包(数值+成败全交AI·仿插件·放弃确定性·失败回退前端)
-  rerollOnFail: number;       // 自动检定·失败自动重掷次数(0=关/1/2)：失败后最多再掷 N 次，一成功即停，全失败取最好一次（保留失败可能）
+  judgeMode: 'frontend' | 'ai' | 'ai-full'; // 兼容旧档，后两项统一为 AI 识别、程序裁定。
+  rerollOnFail: number; // 仅为迁移旧配置保留，剧情骰禁用自动重掷。
   animMs: number;            // 摇骰动画时长（常驻，不做跳过开关）
   includeLuck: boolean;      // 幸运修正是否计入
   /** 难度基础率/DC 覆盖（留空用引擎默认 DIFFICULTY_BASE） */
@@ -53,16 +54,29 @@ export interface DiceSettings {
 
 const DEFAULT_SETTINGS: DiceSettings = {
   enabled: true,
-  autoMode: false,
+  autoMode: true,
+  strict: false,
+  tabletop: true,
+  tableManual: true,
   diceReview: false,
   rerollOnFail: 0,
   mode: 'd20',
-  judgeMode: 'frontend',
+  judgeMode: 'ai',
   animMs: 760,
-  includeLuck: true,
+  includeLuck: false,
   diffOverride: {},
   tuning: { ...DEFAULT_TUNING },
 };
+
+// 兼容已保存的旧版 AI 骰子草稿。
+interface JudgeOutcome {
+  success: boolean;
+  level: OutcomeLevel;
+  reasoning: string;
+  consequences: string[];
+  usedAI: boolean;           // false = 回退到了前端结果
+  error?: string;
+}
 
 /** 骰子页草稿：关闭面板后保留，再次打开恢复上次/进行中的检定（含结果） */
 export interface DiceDraft {

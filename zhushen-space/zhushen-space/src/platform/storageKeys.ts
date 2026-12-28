@@ -9,7 +9,7 @@ export const gameStorageKeys: readonly string[] = [
   'drpg-characters',
   'drpg-memory', 'drpg-misc', 'drpg-calendar', 'drpg-locations',
   'drpg-biocycle', 'drpg-training',
-  'drpg-arc', 'drpg-theater',
+  'drpg-theater', 'drpg-advisor',
   'drpg-stickers', 'drpg-channel', 'drpg-cosmos',
   'drpg-world-codex', 'drpg-dm', 'drpg-fanfic', 'drpg-fact',
   'drpg-combat', 'drpg-arena', 'drpg-resource', 'drpg-variables', 'drpg-variable-mode', 'drpg-plugin-chat',

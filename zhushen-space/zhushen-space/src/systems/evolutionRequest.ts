@@ -1,10 +1,13 @@
-import { resolveApiChain, useSettings } from '../store/settingsStore';
+import { resolveFeatureApiChain, useSettings } from '../store/settingsStore';
 import { useItems } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
 import { stripLeakedThinking } from './stateApply';
-import { parseAllCharCommands, parseAllItemCommands } from './stateParser';
+import { validateActorCommands } from './validateActorCommands';
+import { playerSummary } from './playerSummary';
 import { hasEvolutionOutput } from './evolutionSafety';
+import { isModelServiceError, serviceErrorReason } from './completionStatus';
+import { isVariableRefusal, variableRefusalReason } from './mvu/refusal';
 import { evolutionObject, repairEvolutionText, type RepairReporter } from './standardRepair';
 import { sameWorld } from './worldScope';
 
@@ -35,28 +38,27 @@ export function bindEvolutionWorld(guard: EvolutionGuard): EvolutionGuard {
 /** 正文决定是否延后发放物品时，与实际执行选用同一条路由。 */
 export function evolutionRoute(target: 'item' | 'player') {
   const settings = useSettings.getState();
-  const shared = settings.textUseSharedApi ? settings.api : settings.textApi;
   if (target === 'item') {
     const state = useItems.getState();
-    return resolveApiChain(target, state.itemUseSharedApi ? shared : state.itemApi);
+    return resolveFeatureApiChain(target, state.itemUseSharedApi, state.itemApi, settings);
   }
   const state = usePlayer.getState();
-  return resolveApiChain(target, state.playerUseSharedApi ? shared : state.playerApi);
+  return resolveFeatureApiChain(target, state.playerUseSharedApi, state.playerApi, settings);
 }
 
-/** 沿用正文预设中明确指定的采样参数，其余由接口自行决定。 */
+/** 变量独立采样，只沿用正文的输出上限。 */
 export function evolutionSampling() {
   const settings = useSettings.getState();
   const preset = settings.textPresets.find(p => p.id === settings.activeTextPresetId) ?? settings.textPresets[0];
-  const extra: Record<string, unknown> = {};
-  if (preset?.temperature != null) extra.temperature = preset.temperature;
+  const extra: Record<string, unknown> = { temperature: settings.variableTemperature };
   if (preset?.max_tokens != null) extra.max_tokens = preset.max_tokens;
-  if (preset?.top_p != null && preset.top_p > 0 && preset.top_p <= 1) extra.top_p = preset.top_p;
   return extra;
 }
 
 /** 先去掉模型推演，避免其中的示例抢占正式指令或 JSON。未闭合的推演不能作为结算依据。 */
 function formalReply(reply: string) {
+  if (isModelServiceError(reply)) throw Error(serviceErrorReason.variable);
+  if (isVariableRefusal(reply)) throw Error(variableRefusalReason);
   const text = stripLeakedThinking(reply)
     .replace(/<([a-z]+_cot|reasoning|analysis)\b[^>]*>[\s\S]*?<\/\1>/gi, '').trim();
   return /<\/?(?:think|thinking|thought|[a-z]+_cot|reasoning|analysis)\b/i.test(text) ? '' : text;
@@ -78,7 +80,8 @@ export function evolutionReply(reply: string, label: string, requireCommands = t
 }
 
 /** 多块回复只有整批闭合才可结算。首块完整、末块截断时同样不能只执行前半批。 */
-export function completeEvolutionCommands(reply: string, label: string, allowBare = false, repair?: RepairReporter) {
+export function completeEvolutionCommands(reply: string, label: string, allowBare = false, repair?: RepairReporter,
+  onPartial?: (note: string) => void) {
   if (/<\/?(?:UpdateVariable|JSONPatch)\b/i.test(formalReply(reply))) throw Error(label + '返回了 MVU 指令，常规模式不能混用');
   const text = allowBare ? repairEvolutionText(evolutionReply(reply, label, false), label, repair)
     : evolutionReply(reply, label, true, repair);
@@ -101,12 +104,13 @@ export function completeEvolutionCommands(reply: string, label: string, allowBar
   }
   if (!hasBlock && allowBare && outside && !/^无变化[。.]?$/.test(outside)) throw Error(label + '缺少完整、可识别的更新指令');
   if (/物品|主角/.test(label)) {
-    for (const [block, tag, inner] of text.matchAll(/<(state|upstore|edit)\b(?![^>]*\/\s*>)[^<>]*>([\s\S]*?)<\/\1>/gi)) {
-      if (!inner.trim()) continue;
-      const valid = tag.toLowerCase() === 'state' ? /^\s*[\w.\u4e00-\u9fff:-]+\s*[-+]?=\s*\S/m.test(inner)
-        : /物品/.test(label) ? parseAllItemCommands(block).length : parseAllCharCommands(block).length;
-      if (!valid) throw Error(label + ' 的 <' + tag + '> 中没有可解析的更新指令');
+    const summary = /主角/.test(label) ? playerSummary(text) : undefined;
+    const commands = validateActorCommands(summary?.text ?? text, label, repair);
+    if (summary) {
+      repair?.([summary.note]);
+      onPartial?.(summary.note);
     }
+    return commands;
   }
   if (label === '杂项') {
     const blocks = [...text.matchAll(/<upstore\s*>([\s\S]*?)<\/upstore>/gi)];

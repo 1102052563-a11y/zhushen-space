@@ -15,6 +15,7 @@ import { PROFESSION_QUEST_PROMPT } from '../worldGenPrompt';
 import type { WorldRequest } from './worldRequests';
 import { evolutionReply } from './evolutionRequest';
 import type { EntryQuests } from './worldEntry';
+import { snapshotWorldCard } from './worldCardSnapshot';
 
 export function readProfessionQuests(raw: string): EntryQuests {
   const match = /<职业任务>\s*([\s\S]*?)\s*<\/职业任务>/.exec(raw);
@@ -146,12 +147,7 @@ export function createWorldCards(setRawResponse: (raw: string) => void) {
     const prof = usePlayer.getState().profile;
     useWorldRecord.getState().upsertDraft({
       name: world.name, tier: String(world.tier || ''), worldview: wv,
-      cardSnapshot: {
-        name: world.name, tier: String(world.tier || ''), worldType: world.worldType, dangerLevel: world.dangerLevel,
-        peakPower: world.peakPower, contractorDist: world.contractorDist, region: world.region, desc: world.desc,
-        entryPoint: world.entryPoint, identity: world.identity || '', mainMission: world.mainMission,
-        sideMission: world.sideMission, warning: world.warning, reward: world.reward,
-      },
+      cardSnapshot: snapshotWorldCard(world),
       playerTier: prof.tier || realmFromLevel(prof.level ?? 1), playerLevel: prof.level ?? 1,
     });
   }

@@ -22,9 +22,14 @@ function mergedRoute(value: Fields, retiredKeys: string[]) {
   if (value?.quest && (!result.misc || (Array.isArray(result.misc) && !result.misc.length))) result.misc = value.quest;
   return result;
 }
-const routes = (value: Fields) => mergedRoute(value, ['agent', 'agentReview', 'npcEntry', 'advisor', 'table', 'dbadvance', 'dbAdvance']);
+const routes = (value: Fields) => mergedRoute(value, ['agent', 'agentReview', 'npcEntry', 'table', 'dbadvance', 'dbAdvance',
+  'guidance', 'outline', 'npcMindflow', 'polish', 'storyArc']);
 export function currentSettings(value: Fields) {
-  const result = without(value, ['agentApi', 'agentNarrative', 'agentProfiles', 'tableFill', 'dbAdvance', 'dbadvance', 'vectorMemory', 'narrativeMemory']);
+  const result = without(value, ['agentApi', 'agentNarrative', 'agentProfiles', 'tableFill', 'dbAdvance', 'dbadvance', 'vectorMemory', 'narrativeMemory',
+    'plotGuidance', 'guidancePrompt', 'planningReview', 'plotChoices', 'choicesPrompt',
+    'outlineEnabled', 'outlinePrompt', 'outlineBias', 'outlineWordTarget', 'outlineApi', 'outlineUseSharedApi',
+    'castBrief', 'castBriefMax', 'mindflowEnabled', 'mindflowMax']);
+  if (result.worldDetailInject) result.worldDetailInject = without(result.worldDetailInject, ['outlineFull']);
   if (result.phaseSched) result.phaseSched = mergedRoute(result.phaseSched, ['table', 'dbadvance','nm']);
   if (value.storyConfig || value.narrativeMemory || value.vectorMemory) result.storyConfig = migrateStorySettings(value);
   if (result.apiRoutes) result.apiRoutes = routes(result.apiRoutes);
@@ -47,7 +52,9 @@ export function currentPrompts(value: Fields) {
   const result = { ...value };
   for (const key of ['overrides', 'sigs']) {
     if (result[key]) result[key] = without(result[key], ['AGENT_NARRATIVE_CONTRACT_RULE', 'AGENT_FLOW_RULE', 'AGENT_REVIEWER_RULE', 'NM_STRUCT_SELECT_PROMPT', 'NM_COMPILE_PROMPT', 'NM_INGEST_PROMPT', 'TABLE_FILL_RULE', 'TABLE_FILL_MANUAL_RULE',
-      'MERGED_AUDIT_SYSTEM', 'MERGED_AUDIT_PROMPT', 'ENTRY_COT_RULE', 'ADVISOR_SYSTEM_RULE', 'ARENA_MANUAL_NARRATE_RULE', 'ARENA_AUTO_NARRATE_RULE', 'ARENA_DUEL_JUDGE_RULE']);
+      'MERGED_AUDIT_SYSTEM', 'MERGED_AUDIT_PROMPT', 'ENTRY_COT_RULE', 'ARENA_MANUAL_NARRATE_RULE', 'ARENA_AUTO_NARRATE_RULE', 'ARENA_DUEL_JUDGE_RULE',
+      'guidancePrompt', 'choicesPrompt', 'outlinePrompt', 'CAST_BRIEF_RULE', 'CAST_BRIEF_FOLLOW_RULE',
+      'NPC_MINDFLOW_RULE', 'POLISH_RULE', 'ARC_PLAN_RULE', 'ARC_BEAT_RULE']);
   }
   return result;
 }

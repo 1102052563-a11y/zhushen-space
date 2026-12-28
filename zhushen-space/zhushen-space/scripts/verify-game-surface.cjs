@@ -27,12 +27,21 @@ async function verify(browser, theme) {
   try {
     await start('雾港旅人');
     await composer.fill(draft);
-    await page.getByTitle(items[0].name, { exact: true }).waitFor();
-    const shelf = page.getByRole('button', { name: /物品栏/ }).first();
-    await shelf.click();
-    await page.locator('.shelf-popover select').first().selectOption('工具');
+    const shelf = page.locator('.quick-shelf').filter({ hasText: '物品栏' });
+    const toggle = shelf.locator(':scope > button');
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await shelf.locator('[data-open-detail]').count(), 0);
+    await toggle.click();
+    await shelf.getByTitle(items[0].name, { exact: true }).waitFor();
+    const category = shelf.locator('select').first();
+    await category.selectOption('工具');
     await page.keyboard.press('Escape');
-    await page.locator('.shelf-popover').waitFor({ state: 'hidden' });
+    await shelf.locator('.shelf-popover').waitFor({ state: 'detached' });
+    await toggle.click();
+    assert.equal(await category.inputValue(), '工具');
+    await page.keyboard.press('Escape');
+    await shelf.locator('.shelf-popover').waitFor({ state: 'detached' });
     await chat.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await page.waitForTimeout(200);
     for (const [width, height] of [[1024, 720], [390, 844], [320, 568]]) {

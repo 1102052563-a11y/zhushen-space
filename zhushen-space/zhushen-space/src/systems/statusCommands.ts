@@ -5,9 +5,12 @@ import { useMisc } from '../store/miscStore';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
 import { normalizeTier, realmFromLevel, attrCapForTier } from './derivedStats';
-import { ATTR_GROWTH_RE } from './stateApply';
-import { parseGameMinutes, parseDurationMinutes, parseDurationTurns } from './gameClock';
-import { parseAttrBonus, ATTR_KEYS } from './attrBonus';
+import { ATTR_GROWTH_RE, stripWorldSourceBlocks } from './stateApply';
+import { statusClockMinutes, parseDurationMinutes, parseDurationTurns } from './gameClock';
+import { parseAttrBonus, ATTR_KEYS, ATTR_LABEL } from './attrBonus';
+import { replayedAllocation } from './panelHistory';
+import { isMvuMode } from '../store/variableMode';
+import { settlementPool } from './partyRoster';
 import { computeCompanionAwards, COMPANION_SETTLE_RATIO } from './companionSettlement';   // 随从·队友世界结算同步发点
 import { getSettlementWhitelist, clearSettlementWhitelist } from './settlementSelection';   // 玩家弹窗勾选的随从白名单
 import { pushSceneNotice } from './allocNotice';
@@ -17,6 +20,7 @@ import {
   type ReputeDim, type Visibility,
 } from './reputation';
 import type { PlayerAttrs } from '../store/playerStore';
+import { identityFields, profileStrings } from './playerCommandFields';
 
 /* 限时状态的六维加成解析：显式 attrs 对象优先（{con:15,agi:10}），其次 attrBonus/attr 字符串走 parseAttrBonus（"体质+15、敏捷+10"）。
    仅取明确给出的六维，不从 effect 文本瞎猜——存续期间折进有效六维、到期自动撤销。 */
@@ -66,25 +70,42 @@ export function clampTurnsInText(text: string, maxTurns: number): string {
   return text.replace(/(\d{1,3})(\s*个?回合)/g, (full, n: string, unit: string) =>
     Number(n) > maxTurns ? `${maxTurns}${unit}` : full);
 }
+/** 显示层的明确总量优先。隐藏块由主角演化转成绝对指令，不再扫描其验算式里的上回合累计。
+ *  同楼可能先报任务、再报击杀，取末次当前累计。明细和本回合小计均不能当成累计或另行相加。 */
+function visibleWorldSource(narrative: string): number | undefined {
+  if (!narrative.includes('世界之源')) return;
+  const visible = stripWorldSourceBlocks(narrative).replace(/\*+/g, '');
+  const total = /(当前世界之源|累计|总计|合计|已达|共计)[ \t]*[:：]?[ \t]*(\d+(?:\.\d+)?)[ \t]*[%％]/g;
+  let result: number | undefined;
+  for (const match of visible.matchAll(total)) {
+    const prefix = visible.slice(Math.max(0, match.index - 48), match.index);
+    // 兼容「世界之源累计」和「世界之源 +3.5%（当前总计 …）」，不跨行搜索其他数值。
+    const label = match[1] === '当前世界之源' ? '' :
+      prefix.match(/世界之源(?:[^\r\n。！？；;<>]{0,32}?(?:当前|本世界)|[ \t:：】]*(?:[+＋]?[ \t]*\d+(?:\.\d+)?[ \t]*[%％][ \t]*[（(，,｜|]?[ \t]*)?)$/)?.[0];
+    if (label == null) continue;
+    const context = prefix.slice(0, prefix.length - label.length);
+    if (/(?:上(?:一|个)?(?:回合|世界)|此前|先前|回顾|预计|预估|预告|假设|如果|若|目标)[^\r\n。，！；？]{0,10}$/.test(context)) continue;
+    const value = Number(match[2]);
+    if (Number.isFinite(value)) result = value;
+  }
+  return result;
+}
+
 /* 主角档案短指令（character.B1.* / 仅主角演化阶段）→ playerStore
    narrative=本轮正文（用于「基础六维只在正文写明成长时才许上调」的防乱加校验；缺省回退用 reply 自身查信号） */
-export function applyPlayerProfileCommands(reply: string, narrative: string, turn: number): number {
+export function applyPlayerProfileCommands(reply: string, narrative: string, turn: number, latest = narrative): number {
   const sp = usePlayer.getState().setProfile;
   const sa = usePlayer.getState().setAttr;
   let n = 0; let m: RegExpExecArray | null;
 
-  const strMap: Record<string, string> = {
-    title: 'title', profession: 'profession', arenaRank: 'arenaRank',
-    role: 'identity', identity: 'identity', brandLevel: 'brandLevel', contractorId: 'contractorId',
-  };
-  for (const [field, key] of Object.entries(strMap)) {
+  for (const [field, key] of Object.entries(identityFields)) {
     const re = new RegExp(`\\bcharacter\\.B\\d+\\.identity\\.${field}\\s*=\\s*"([^"]*)"`, 'g');
     while ((m = re.exec(reply))) { sp({ [key]: m[1] } as any); n++; }
   }
   // 阶位：只接受合法阶位名（一阶~无上之境）；非法则按当前等级推导，绝不写入"结丹/三阶中期"等
   const tierRe = /\bcharacter\.B\d+\.identity\.tier\s*=\s*"([^"]*)"/g;
   while ((m = tierRe.exec(reply))) { sp({ tier: normalizeTier(m[1]) || realmFromLevel(usePlayer.getState().profile.level) }); n++; }
-  for (const field of ['appearance', 'baseAppearance', 'location', 'bioStrength', 'homeParadise', 'preParadiseJob', 'imageTags', 'gender', 'race', 'raceDetail'] as const) {
+  for (const field of profileStrings) {
     const re = new RegExp(`\\bcharacter\\.B\\d+\\.${field}\\s*=\\s*"([^"]*)"`, 'g');
     while ((m = re.exec(reply))) {
       // 护栏：基底外观=常驻长相基准（身高/发色/瞳色/体型/骨相），一旦已有非空值就锁定、忽略 AI 覆盖
@@ -136,6 +157,8 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
     const cur = a[m[1]] ?? 5;
     const v = Number(m[3]);
     const next0 = m[2] === '=' ? v : m[2] === '+=' ? cur + v : cur - v;
+    if (!narrative && !isMvuMode() && replayedAllocation(useItems.getState().panelEvents, turn,
+      ATTR_LABEL[m[1] as keyof PlayerAttrs], cur, next0, reply)) continue;
     // 忠于原文·防乱加：正文毫无「属性/实力成长」描写时，拒绝任何让基础六维「上调」的指令（下调/受损不挡）
     if (next0 > cur && !hasGrowth) { console.warn(`[Player] 拒绝无正文依据的基础属性上调 ${m[1]} ${cur}→${next0}（本轮正文无成长描写）`); continue; }
     const cap = attrCapForTier(prof.tier, prof.level);   // 基础属性夹到本阶上限（装备/技能/天赋加成另算，不受限）
@@ -167,12 +190,7 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
     const tags19 = payload['19'] ?? payload.imageTags ?? payload['生图提示词'];
     if (typeof tags19 === 'string' && tags19.trim()) { sp({ imageTags: tags19.trim() }); n++; }
   }
-  // 世界之源：character.B1.worldSource += N（正文获取）/ = 0（回归乐园归零，支持小数百分比）
-  // ★忠于正文可见值（治"正文说总计6.3%、侧栏世界之源却显示4"的对不上）：正文里明确写出的
-  //   「世界之源…累计/总计/合计 X%」是玩家亲眼所见的当前总量。世界之源由主角演化阶段读隐藏块 <世界之源>
-  //   的绝对总量落库，而它与主叙事(另一次 AI 调用)可见的"当前总计"可能因基数看法不一致而分叉——
-  //   本阶段能拿到主叙事 narrative，故非归零回合**以玩家可见的总量为准**覆盖块值/指令算出的值。
-  //   只认带"累计/总计/合计/已达/共计"关键词、且紧邻"世界之源"的百分比，避开"获得3.5%"这类单回合明细增量。
+  // 跨楼核对时，历史楼只提供成长等事实，不能覆盖本楼的世界之源。
   {
     const dirs: { op: string; v: number }[] = [];
     const wsRe = /\bcharacter\.B\d+\.worldSource\s*(=|-=|\+=)\s*([\d.]+)/g;
@@ -184,11 +202,7 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
       if ((usePlayer.getState().profile.worldSource ?? 0) !== 0) { sp({ worldSource: 0 }); n++; }
     } else {
       const hasReset = dirs.some((d) => d.op === '=' && d.v === 0);   // 显式归零：最高优先，绝不被可见总量覆盖
-      let visTotal: number | null = null;
-      if (!hasReset && narrative) {
-        const mv = /世界之源[\s\S]{0,24}?(?:累计|总计|合计|已达|共计)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*%/.exec(narrative);
-        if (mv) { const t = Number(mv[1]); if (Number.isFinite(t)) visTotal = t; }
-      }
+      const visTotal = hasReset ? undefined : visibleWorldSource(latest);
       if (visTotal != null) {
         sp({ worldSource: Math.round(visTotal * 10) / 10 });   // 忠于玩家可见的"当前总计 X%"（含小数），侧栏与正文一致
         n++;
@@ -257,7 +271,7 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
       const pAttr = sumPt(/\bcharacter\.B\d+\.attrPoints\s*\+=\s*(\d+)/g);
       const pReal = sumPt(/\bcharacter\.B\d+\.realAttrPoints\s*\+=\s*(\d+)/g);
       let pSkill = 0; { const re = /(黄金技能点|技能点)\s*\+=\s*(\d+)/g; let mm: RegExpExecArray | null; const seen = new Set<string>(); while ((mm = re.exec(reply))) { if (mm[1] !== '技能点') continue; const k = mm[0].replace(/\s+/g, ''); if (seen.has(k)) continue; seen.add(k); pSkill += Number(mm[2]) || 0; } }
-      const awards = computeCompanionAwards({ attrPoints: pAttr, realAttrPoints: pReal, skillPoints: pSkill }, Object.values(useNpc.getState().npcs), { whitelist: getSettlementWhitelist() });
+      const awards = computeCompanionAwards({ attrPoints: pAttr, realAttrPoints: pReal, skillPoints: pSkill }, settlementPool(), { whitelist: getSettlementWhitelist() });
       if (awards.length) {
         const NP = useNpc.getState();
         for (const a of awards) {
@@ -285,7 +299,7 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
 export function applyTimedStatusCommands(reply: string, turn: number, onlyId?: string | ((id: string) => boolean)) {
   const allowed = typeof onlyId === 'function' ? onlyId : (id: string) => !onlyId || id === onlyId;
   const M = useMisc.getState();
-  const nowGameMin = parseGameMinutes(M.worldTime || M.paradiseTime);
+  const nowGameMin = statusClockMinutes(M.worldTime, M.paradiseTime);
   let m: RegExpExecArray | null;
   // 新增/更新
   const addRe = /\baddStatus\s*\(\s*"([A-Za-z]\w*)"\s*,\s*(\{[\s\S]*?\})\s*\)/g;
@@ -342,34 +356,65 @@ export function applyTimedStatusCommands(reply: string, turn: number, onlyId?: s
   }
 }
 
-/* 限时状态过期清理：按回合数或游戏时间判定，移除已过期项。每回合发请求前调用。 */
-export function expireStatuses(turn: number) {
+/* 发请求前按回合和时间清理。MVU 提交完当轮时钟后只同步分钟计时，不多扣一回合。 */
+export function expireStatuses(turn?: number, previousClock?: number | null, clockShift = 0, crossingWorld = false) {
   const M = useMisc.getState();
-  const nowMin = parseGameMinutes(M.worldTime || M.paradiseTime);
+  const nowMin = statusClockMinutes(M.worldTime, M.paradiseTime);
   const isExpired = (e: StatusEffect): boolean => {
     // ★存量救援（治「永续状态过几个回合消失不见」）：durationDesc 为空 = 这条时长不是 AI 明写的、
     //   而是前端 DEFAULT_STATUS_TURNS 兜底塞进去的；此时状态自身文本若自称永续/永久，说明它本就不该有时限 → 绝不清。
     //   （AI 明写过时长的 durationDesc 非空，照常按时限过期，不被 effect 里一句"永久疤痕"绑架。）
     //   宁可留着让玩家自己删，也不静默删掉玩家挣来的东西——同 db-as-library 铁则。
     if (!String(e.durationDesc ?? '').trim() && isIndefiniteStatus(e)) return false;
-    if (e.durationTurns != null && turn - e.startTurn >= e.durationTurns) return true;
+    if (turn !== undefined && e.durationTurns != null && turn - e.startTurn >= e.durationTurns) return true;
     if (e.expireAtMin != null && nowMin != null && nowMin >= e.expireAtMin) return true;
     // 兜底：旧存档里既无回合上限也无时间上限、且未标注永久/长期的限时状态，超过 STALE 回合强制清理
-    if (e.durationTurns == null && e.expireAtMin == null
+    if (turn !== undefined && e.durationTurns == null && e.expireAtMin == null
+        && parseDurationMinutes(e.durationDesc) === null
         && !isIndefiniteStatus(e)
         && typeof e.startTurn === 'number' && turn - e.startTurn >= STALE_STATUS_TURNS) return true;
     return false;
   };
+  function reconcile(list: StatusEffect[]) {
+    let changed = false;
+    const kept: StatusEffect[] = [];
+    for (let effect of list) {
+      // 本轮新建或续期的状态已按新时钟起算。旧 ISO 存档跨午夜后起点可能早于
+      // 当日零点，只保留非负起点，到期点按实际剩余时间计算。
+      if (clockShift && (crossingWorld || effect.startTurn < M.turnCount) && effect.durationTurns == null && effect.expireAtMin != null) {
+        effect = { ...effect,
+          startGameMin: effect.startGameMin == null ? effect.startGameMin : Math.max(0, effect.startGameMin + clockShift),
+          expireAtMin: Math.max(0, effect.expireAtMin + clockShift),
+        };
+        changed = true;
+      }
+      // 同轮只更新轮回历时，MVU 可能先登记状态再写入轮回历。只校正本轮刚开始的倒计时。
+      const lateClock = !crossingWorld && previousClock !== undefined && previousClock !== nowMin &&
+        effect.startTurn === M.turnCount && effect.startGameMin === previousClock;
+      if (effect.durationTurns == null && nowMin != null && (effect.expireAtMin == null || lateClock)) {
+        const minutes = parseDurationMinutes(effect.durationDesc);
+        if (minutes !== null && minutes > 0) {
+          const start = lateClock ? nowMin : effect.startGameMin ?? nowMin;
+          effect = { ...effect, startGameMin: start, expireAtMin: start + minutes };
+          changed = true;
+        }
+      }
+      if (isExpired(effect)) changed = true;
+      else kept.push(effect);
+    }
+    return changed ? kept : list;
+  }
   // 主角
   const pe = usePlayer.getState().profile.statusEffects ?? [];
-  const peKept = pe.filter((e) => !isExpired(e));
-  if (peKept.length !== pe.length) usePlayer.getState().setStatusEffects(peKept);
+  const peKept = reconcile(pe);
+  if (peKept !== pe) usePlayer.getState().setStatusEffects(peKept);
   // NPC
   const npcs = useNpc.getState().npcs;
   for (const id of Object.keys(npcs)) {
+    if (crossingWorld && npcs[id].frozenAt) continue;
     const list = npcs[id].statusEffects ?? [];
     if (list.length === 0) continue;
-    const kept = list.filter((e) => !isExpired(e));
-    if (kept.length !== list.length) useNpc.getState().setNpcStatuses(id, kept);
+    const kept = reconcile(list);
+    if (kept !== list) useNpc.getState().setNpcStatuses(id, kept);
   }
 }

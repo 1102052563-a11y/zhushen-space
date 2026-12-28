@@ -8,7 +8,7 @@ import { useMisc } from '../store/miscStore';
 import { useJoy, hydrateJoyWorldBooks } from '../store/joyStore';
 import { runTrainingTurn } from '../systems/training';
 import { PRIVATE_COLS } from '../systems/privateCols';
-import { worldDayIndex, cycleStateOf, pregnancyStateOf } from '../systems/bioCycle';
+import { worldDayIndex, cycleStateOf, pregnancyStateOf, dailyMood } from '../systems/bioCycle';
 import { loadJoyPlays, MAX_SELECTED_PLAYS, type JoyPlayLib } from '../systems/joyPlays';
 import { findJoyBook, quickInsertTitles } from '../systems/joyWorldBook';
 import { generateTrainingShot, removeTrainingShot } from '../systems/trainingImage';
@@ -543,6 +543,7 @@ function BioCard({ npcId }: { npcId: string }) {
   const prof = useBioCycle((s) => s.chars[npcId]);
   const setEnabled = useBioCycle((s) => s.setEnabled);
   const upsertChar = useBioCycle((s) => s.upsertChar);
+  const removeChar = useBioCycle(s => s.removeChar);
   const setPregnant = useBioCycle((s) => s.setPregnant);
   const worldTime = useMisc((s) => s.worldTime);
   const day = worldDayIndex(worldTime);
@@ -555,6 +556,7 @@ function BioCard({ npcId }: { npcId: string }) {
   }
   const preg = day != null ? pregnancyStateOf(prof, day) : null;
   const cyc = day != null && !preg ? cycleStateOf(prof, day) : null;
+  const mood = cyc && day != null ? dailyMood(npcId, day, cyc.phase) : null;
   return (
     <div className="rounded-lg border border-pink-500/25 bg-pink-500/5 p-2 space-y-1.5">
       <div className="flex items-center gap-1 text-[11px] font-mono text-pink-300/80">
@@ -574,6 +576,29 @@ function BioCard({ npcId }: { npcId: string }) {
           <button onClick={() => { if (window.confirm('清除孕期状态？')) setPregnant(npcId, null); }} className="px-1.5 py-0.5 rounded border border-blood/40 text-blood/80 hover:bg-blood/10">清孕期</button>
         )}
       </div>
+      <details className="text-[11px] text-dim/80">
+        <summary className="cursor-pointer">周期设置</summary>
+        <div className="flex flex-wrap items-center gap-2 pt-1.5">
+          <label className="flex items-center gap-1">
+            <input type="checkbox" checked={enabled} onChange={e => setEnabled(e.target.checked)} />
+            启用生理周期系统（全局）
+          </label>
+          <label>周期
+            <input type="number" min={21} max={45} value={prof.cycleLen}
+              onChange={e => upsertChar(npcId, { cycleLen: Number(e.target.value) })}
+              className="w-12 mx-1 rounded bg-void px-1" />天
+          </label>
+          <label>经期
+            <input type="number" min={2} max={10} value={prof.periodLen}
+              onChange={e => upsertChar(npcId, { periodLen: Number(e.target.value) })}
+              className="w-12 mx-1 rounded bg-void px-1" />天
+          </label>
+          {cyc && mood && <span>距下次约 {cyc.nextPeriodInDays} 天 · 今日基调「{mood.base}{mood.extra && '·' + mood.extra}」</span>}
+          <button type="button" className="text-blood" onClick={() => {
+            if (window.confirm('将当前角色移出生理周期系统？该角色的周期参数将清除。')) removeChar(npcId);
+          }}>移出</button>
+        </div>
+      </details>
     </div>
   );
 }

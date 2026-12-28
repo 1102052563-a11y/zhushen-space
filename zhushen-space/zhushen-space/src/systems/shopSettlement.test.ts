@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useItems, type InventoryItem } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
+import { useLocks, lkItemField } from '../store/lockStore';
+import { LOAN_MARK } from './mpExchangeGuard';
 import { reportFacilityOutcome } from './facilityBridge';
 import { cancelBackground } from './backgroundTasks';
 import { buyShopItems, sellShopItems, shopScope, validSaleQuote } from './shopSettlement';
 
 vi.mock('./facilityBridge', () => ({ reportFacilityOutcome: vi.fn() }));
 
-const restore = [useItems, useMisc].map(store => {
+const restore = [useItems, useMisc, useLocks].map(store => {
   const snapshot = store.getState();
   return () => store.setState(snapshot as never, true);
 });
@@ -41,6 +43,27 @@ it.each([{ quantity: 3 }, { name: '另一件物品' }, { locked: true }, { equip
     expect(useItems.getState().items).toEqual([next]);
     expect(useMisc.getState().localCurrency).toBe(50);
   });
+
+it.each(['quantity', 'effect'])('报价后锁定物品字段 %s，拒绝整叠出售', field => {
+  const old = quote();
+  expect(validSaleQuote(old)).toBe(true);
+  useLocks.getState().lock(lkItemField(item.id, field));
+  expect(validSaleQuote(old)).toBe(false);
+  expect(() => sellShopItems([old])).toThrow();
+  expect(useItems.getState().items).toEqual([item]);
+  expect(useMisc.getState().localCurrency).toBe(50);
+  expect(reportFacilityOutcome).not.toHaveBeenCalled();
+});
+
+it.each([{ archived: true }, { id: LOAN_MARK + 'potion' }])('归档或借用物品不能在商店变现 %o', patch => {
+  const held = { ...item, ...patch };
+  useItems.setState({ items: [held] });
+  const offer = { ...quote(), item: held };
+  expect(validSaleQuote(offer)).toBe(false);
+  expect(() => sellShopItems([offer])).toThrow();
+  expect(useItems.getState().items).toEqual([held]);
+  expect(useMisc.getState().localCurrency).toBe(50);
+});
 
 it('批量购物后一个商品入库失败，两种货币和先前入库的物品都回滚', () => {
   const add = useItems.getState().addItem;

@@ -2,6 +2,8 @@
 @tailwind components;
 @tailwind utilities;
 
+::highlight(story-search) { color: #111827; background: #fde68a; }
+
 /* 微软vista黑体（文件：public/fonts/msvista.woff2，由 ttf 压缩而来，~3.8MB） */
 @font-face {
   font-family: 'MSVistaHei';

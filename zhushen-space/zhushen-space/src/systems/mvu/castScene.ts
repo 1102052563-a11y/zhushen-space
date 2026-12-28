@@ -1,7 +1,8 @@
 import type { NpcRecord } from '../../store/npcStore';
 import { check, keyOf, type Data } from './castFields';
+import { isRelaxedMvu } from './relaxed';
 
-// 同一套标记用于新档、原卡路径和已有角色。显式在场结果不再经过正文关键词复判。
+// 同一套标记用于新档、原卡路径和已有角色。明确标记不要求命中特定进出场动词。
 export const sceneKeys = ['在场', '是否已离场', '离场'] as const;
 export function scenePresence(key: string, value: unknown): boolean {
   const flag = typeof value === 'string' ? value.trim().toLowerCase() : value;
@@ -23,7 +24,7 @@ export function splitScene(row: Data) {
   return { card, left: present === false };
 }
 
-export const presenceRule = '按本轮结束时是否仍与主角同处现场判断。结合行动、转场和人物去向，离场用 replace /NPC/C1/在场 写 false，返场写 true，C1 换为原编号。未提及不代表离场，回忆、传闻、预告和远程通信不算返场。不变时省略。';
+export const presenceRule = '按本轮结束时是否仍与主角同处现场判断。转场时分别核对留在原地的人和一起抵达的人，即使前者刚说过话、后者上一轮已离场。离场用 replace /NPC/C1/在场 写 false，返场写 true，C1 换为原编号。当面相见后又离开也写 false，勿写 _最近在场回合。未提及不代表离场，回忆、传闻、预告和远程通信不算返场。不变时省略。';
 export const partyRule = '队友可以暂时离场，保留队伍关系。只有明确退队才把退出队伍设为 true，退队与离场分别记录。';
 
 export const castName = (n: NpcRecord) => n.name.split('|')[0].trim();
@@ -61,6 +62,46 @@ const quit = /退出(?:了)?队伍|退队|离队|离开(?:了)?队伍|脱离(?:�
 const death = /(?:已(?:经)?|确认|当场|彻底)?(?:亡故|死亡|身亡|阵亡|战死|殒命|毙命|丧命|气绝|暴毙)|被(?:当场)?(?:击杀|杀死|击毙)|断了气|咽下了?最后一口气/;
 const enter = /推门(?:而入|进来|走进)|走(?:了)?(?:进|来|入|近)|进(?:了)?门|进(?:入|来)|赶(?:来|到)|跑(?:进|来)|抵达|现身|出现|回(?:到|来|归)|踏入|到场|来到|露面|步入|靠近|重返|返场|归来|站在(?:你|我|众人|门口|面前|身旁)|来到眼前|迎面而来|当面|挡在你|拦住你|拍了拍你/;
 const exit = /离(?:开|去|场)|走(?:出|远|开|了出去)|退出(?:了)?(?:房间|大厅|现场)|退(?:下|场)|远去|消失在|离席|出门/;
+const speech = /“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/g;
+const sentenceBreak = /[。！？\n；;]|但是|然而|下一刻|就在这时/;
+
+// 人物本轮临时出现又离开。只记录最近见面，不召回本人，不据此改队伍归属。
+export function metAndLeft(name: string, narrative: string, status: string, appearance: string) {
+  const departure = status.split(/[，,；;]/).find(line => /散去|离场|离开|告辞|走远|离去|走出/.test(line));
+  const pose = appearance.split('|')[0];
+  if (name.length < 2 || !narrative.includes(name) || !departure ||
+      !/转身|背影|走远|离开|告辞|迈步|离场/.test(pose)) return false;
+  const indirect = (text: string) => memory.test(text) || remote.test(text) || uncertain.test(text) ||
+    /回想|另一边|脑海|闪回|异地|远在|想象|明日|目送|旁观|尚未|并没|仍未|没有/.test(text);
+  if (indirect(departure) || indirect(pose)) return false;
+  return narrative.replace(speech, ' ').split(/\n+/).some((paragraph, index, lines) => {
+    if (!paragraph.includes(name) || indirect(paragraph) || indirect((lines[index - 1] ?? '').slice(-100))) return false;
+    return paragraph.split(sentenceBreak).some(line => {
+      const subject = line.trimStart();
+      return subject.startsWith(name) &&
+        /^(?:本人(?:就|正)?(?:蹲|站|坐|守)在|当面(?:拿|把|递|接|与|说|拒)|迎面走来|走到(?:我|你)面前)/.test(subject.slice(name.length));
+    });
+  });
+}
+
+// 状态须明确写出与主角的当面接触，正文最后一句须以本人作主语且仍在近处。
+// 只看最后一段的现场叙述，提到名字、到过现场或更新好感都不足以判断此刻去留。
+export function stillFaceToFace(name: string, player: string, status: string, narrative: string) {
+  const contact = /^(?:已经?|正在?|刚刚?)?当面(?:接待|收到?|接过|会见|与|向|同|听)/.exec(status);
+  if (name.length < 2 || player.length < 2 || !contact || !status.startsWith(player, contact[0].length)) return false;
+  const paragraphs = narrative.trim().split(/\n+/);
+  const paragraph = paragraphs.at(-1) ?? '';
+  const lead = (paragraphs.at(-2) ?? '').slice(-120);
+  const last = paragraph.replace(/[。！？]+$/, '').split(/[。！？；;]/).at(-1)?.trim() ?? '';
+  if (!last.startsWith(name) || !last.includes(player) || last.length > 180 ||
+      /[“”「」『』"]|目送|散去|走向|离别|告别|转身|消失|不在/.test(paragraph) ||
+      /回想|脑海|闪回|往昔|旧事|过去|想象|画面|异地|远在|另一边/.test(lead + paragraph) ||
+      memory.test(lead + paragraph) || remote.test(lead + paragraph) || uncertain.test(last) ||
+      [memory, remote, death, exit].some(re => re.test(status) || re.test(last))) return false;
+  return last.includes(player + '面前') || last.includes(player + '身旁') || last.includes('与' + player + '面对面') ||
+    /(?:双眼|视线|目光)(?:紧锁|锁定|盯|注视|凝视)(?:着|在)?[一二两三四五1-5]步(?:外|前)的/.test(last);
+}
+
 const otherSubject = /的|让|命令|目送|看着|望着|看见|见到|听见|通知|希望|[你我他她它]|另一|有人|对方|未|没|不|拒绝|否认|要求|声称|说|问|想|怕|担心|试图|阻止/;
 const farewell = /^(?:(?:向|朝|对|与|跟)(?:你们?|我|众人|大家|同伴))?(?:挥手|点头|微笑)?(?:道别|告别|告辞|辞行|挥手致意|摆了摆手|挥了挥手|点了点头|转身)$/;
 
@@ -111,9 +152,9 @@ export function sceneFacts(names: string[], narrative: string, gender?: unknown)
   let leftParty = false, local = false;
   if (mentioned.length) {
     // 自报姓名可支持首次建档，不能据对白召回旧人。保留外部叙述以排除远程自报。
-    const prose = narrative.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/g, quote =>
+    const prose = narrative.replace(speech, quote =>
       quote.match(/(?:我叫|我的名字是|在下名叫)([\p{Script=Han}·]{2,12})(?=[，。！？、\s”」』"])/u)?.[1] ?? ' ');
-    const sentences = prose.split(/[。！？\n；;]|但是|然而|下一刻|就在这时/);
+    const sentences = prose.split(sentenceBreak);
     const pronoun = gender === '女' ? '她' : gender === '男' ? '他' : '';
     for (const [index, sentence] of sentences.entries()) {
       if (memory.test(sentence) || remote.test(sentence) || uncertain.test(sentence)) continue;
@@ -143,4 +184,57 @@ export function sceneFacts(names: string[], narrative: string, gender?: unknown)
 
 export function castSceneEvidence(n: NpcRecord, narrative: string): Evidence {
   return sceneFacts(castNames(n), narrative, n.gender).kind;
+}
+
+// 遗忘和撤销会删除原条目。角色、条目及实际损失须在同一句中，不能借同伴或转述的遭遇删除。
+export function checkCastLoss(n: NpcRecord, entry: string, narrative: string) {
+  if (isRelaxedMvu()) return;
+  const names = castNames(n);
+  const loss = /遗忘|忘却|失去|丧失|(?:被|遭)[^，,：:]{0,12}(?:剥夺|废除|废去|撤销|撤去|抹去|抹除|移除|收回)/;
+  const ok = narrative.replace(speech, ' ').split(sentenceBreak).some(sentence => {
+    if (!sentence.includes(entry) || !loss.test(sentence) || memory.test(sentence) ||
+        uncertain.test(sentence) || /并未|未被|没有|不可|不再|拒绝|不会|暂时|短暂|封印|目送|看见|看着/.test(sentence)) return false;
+    // 角色必须在条目名之前，避免“向导大师”被当成角色“向导”。
+    const before = sentence.slice(0, sentence.indexOf(entry));
+    return names.some(name => {
+      const index = before.lastIndexOf(name);
+      if (index < 0) return false;
+      const tail = sentence.slice(index + name.length);
+      const [first, next] = tail.split(/[，,：:]/);
+      if (first.includes(entry)) return loss.test(first);
+      return loss.test(first) && !!next?.startsWith(entry) && loss.test(next);
+    });
+  });
+  check(ok, '永久移除需明确本人失去该条目');
+}
+
+// 只拦截明确的矛盾。正文没有点名、动作词表未覆盖或本轮发生转场时，仍以明确的在场标记为准。
+// 只要另有本人现场活动，就不能因为同一轮也有传闻或回忆否决整条更新。
+export function checkCastScene(names: string[], narrative: string, change: '返场' | '离场' | '死亡' | '退出队伍') {
+  if (isRelaxedMvu()) return;
+  const mentioned = names.filter(name => name && narrative.includes(name));
+  if (!mentioned.length) return;
+  const event = change === '死亡' ? death : change === '退出队伍' ? quit : change === '返场' ? enter : exit;
+  const sentences = narrative.replace(speech, ' ').split(sentenceBreak);
+  const plausible = sentences.some(sentence => {
+    return mentioned.some(name => {
+      const at = sentence.indexOf(name);
+      if (at < 0) return false;
+      const tail = sentence.slice(at + name.length).trim();
+      const verb = tail.search(event);
+      // “推门进来，提起昨日的事”不因后半句出现回忆词变成传闻。
+      const context = sentence.slice(0, at + name.length) + (verb < 0 ? tail : tail.slice(0, verb));
+      if (memory.test(context) || /电话|通讯|通话|频道|视频|屏幕|传音|耳机|对讲机|连线|远程|消息|信中|信上|投影/.test(context)) return false;
+      if (verb >= 0) {
+        const prefix = tail.slice(0, verb);
+        if (uncertain.test(prefix.split(/[，,]/).at(-1) ?? '') || /如果|假如|万一|要是/.test(sentence.slice(0, at)) ||
+            /目送|看着|望着|命令|要求|等待|阻止|没$|未$|不$/.test(prefix)) return false;
+        const [first] = prefix.split(/[，,]/);
+        if (change === '离场' && farewell.test(first) && !followsWithExit(tail.slice(first.length))) return false;
+      }
+      if (change === '离场' && quit.test(tail) && !exit.test(tail.replace(quit, ''))) return false;
+      return change !== '死亡' || !/濒死|濒临死亡|生死未卜|假死|失联/.test(tail);
+    });
+  });
+  check(plausible, change + '依据与正文冲突，请核对人物和实际发生的动作');
 }

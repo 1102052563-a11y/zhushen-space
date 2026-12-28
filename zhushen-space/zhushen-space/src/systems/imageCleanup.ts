@@ -62,12 +62,6 @@ export async function stripSaveImages(mode: 'story' | 'all', onlyId?: string): P
   return { slots, freedBytes: freed };
 }
 
-/** 剥离当前对话(live messages)的正文配图：返回新数组交给 setMessages。
-    剥完 chatDb 会随消息变化自动 putChanged 缩小，下次存档也不再带这些图。 */
-export function stripLiveStoryImages<T extends { images?: unknown[] }>(messages: T[]): T[] {
-  return messages.map((m) => (m.images && (m.images as unknown[]).length ? { ...m, images: [] } : m));
-}
-
 /** 人类可读体积 */
 export function fmtBytes(b: number): string {
   if (b < 1024) return `${b} B`;

@@ -4,7 +4,7 @@ import { usePlayer } from '../../store/playerStore';
 import { loadoutDetailRules, turnNumberRule } from './loadoutDetails';
 import * as z from 'zod/mini';
 import { ITEM_GRADES, isResourcePseudoItem, useItems, type InventoryItem, type ItemCategory } from '../../store/itemStore';
-import { isQuestName, SKILL_TIER_ORDER, useCharacters, type Skill } from '../../store/characterStore';
+import { isQuestName, normSkillTier, SKILL_TIER_ORDER, useCharacters, type Skill } from '../../store/characterStore';
 import { useSettings } from '../../store/settingsStore';
 import { isLockedKey, lkCharSkill, lkItemField, useLocks } from '../../store/lockStore';
 import {
@@ -12,12 +12,15 @@ import {
   line, numericField, numericView, optional, pins, record, reserveName, select, show, skillNumeric, slotOf, tags, uniqueRows, writeItem,
 } from './inventory';
 import { isEquippableCategory, SLOT_DEFS } from '../equipSlots';
+import { playerUnmetRequirements } from '../playerAttrs';
+import { itemGrantTexts, narrativeShowsAcquisition, skillNameIsItemGranted } from '../itemGrantedSkill';
 import { syncPlayerVitalsMax } from '../playerVitals';
 import { normalizeSkillLevel } from '../skillLevelNorm';
 import { MvuValidationError } from './validation';
+import { isRelaxedMvu } from './relaxed';
 import { boundedNumber, mvuNumericInput } from './limits';
 import { castFieldLabel, fieldIssues } from './castFields';
-import { isBrokenDurability, itemRemoval, type Removal } from './itemLifecycle';
+import { checkRepair, isBrokenDurability, itemRemoval, type Removal } from './itemLifecycle';
 
 type Data = Record<string, unknown>;
 const roots = ['装备', '新增装备', '技能', '新增技能'];
@@ -102,6 +105,10 @@ export const skillUpdate = z.strictObject({ ...skillFields, 等级: z.optional(s
 function skillKey(s: string) {
   return s.replace(/[\s·•・\-—_,，.。、|｜()（）【】\[\]:：]/g, '').toLowerCase();
 }
+function rankLevel(value?: string) {
+  const level = /Lv\.?\s*(EX|\d+)/i.exec(value ?? '')?.[1];
+  return level?.toUpperCase() === 'EX' ? Infinity : Number(level ?? 0);
+}
 export function skillPatch(p: z.infer<typeof skillUpdate>, old?: Skill): Partial<Skill> {
   const { level: rawLevel, rarity } = normalizeSkillLevel(p.等级, p.品级);
   let level = rawLevel;
@@ -129,27 +136,30 @@ function checkSlot(category: ItemCategory, target: string) {
   check(SLOT_DEFS.some(d => d.key === target && d.allowedCats.includes(category)), '装备槽位无效或与类型不符');
 }
 /** 纯规划。已验证的值与输入补丁分离，应用时由正文事务统一回滚。 */
-export function planGear(before: Data, after: Data, narrative = '', _addedEffects: string[] = [],
+export function planGear(before: Data, after: Data, narrative = '', addedEffects: string[] = [],
   soldIds: ReadonlySet<string> = new Set(), repairs?: string[]): () => void {
   record(before, roots);
   record(after, roots);
   additions(before.新增装备, 0);
   additions(before.新增技能, 0);
+  const relaxed = isRelaxedMvu();
   const items = useItems.getState().items;
   const itemEdits: { source: InventoryItem; patch: Partial<InventoryItem>; removal?: Removal }[] = [];
   const skillEdits: { source: Skill; patch: Partial<Skill> }[] = [];
   const newItems: NewItem[] = [], newSkills: NewSkill[] = [], forgotten: Skill[] = [];
   const equipment = availableGear();
-  const equip = new Map<InventoryItem | NewItem, string>();
+  const equip = new Map<InventoryItem | NewItem, { target: string; requirement?: string }>();
   const takeOff = new Set<InventoryItem>();
   const slotTargets = new Set<string>();
-  const schedule = (it: InventoryItem | NewItem, target: string, durability = it.durability, category = it.category) => {
+  const schedule = (it: InventoryItem | NewItem, target: string, durability = it.durability, category = it.category,
+    requirement = it.requirement) => {
     if (!target) {
       if ('id' in it && it.equipped) takeOff.add(it);
       return;
     }
     check(!isBrokenDurability(durability), '破损装备须修复后才能穿戴');
     checkSlot(category, target);
+    check(!playerUnmetRequirements(requirement).length, '未满足装备需求');
     check(!slotTargets.has(target), '多件装备占用同一槽位');
     const occupants = items.filter(old => slotOf(old) === target);
     for (const old of occupants) {
@@ -160,7 +170,7 @@ export function planGear(before: Data, after: Data, narrative = '', _addedEffect
     if ('id' in it && it.equipped) takeOff.add(it);
     slotTargets.add(target);
     for (const old of occupants) takeOff.add(old);
-    equip.set(it, target);
+    equip.set(it, { target, requirement });
   };
 
   const itemNames = new Set(items.map(it => itemKey(it.name)));
@@ -171,18 +181,21 @@ export function planGear(before: Data, after: Data, narrative = '', _addedEffect
     const { 槽位: target, ...fields } = p.data;
     const quantity = fields.数量;
     const removal = quantity != null && quantity < source.quantity
-      ? itemRemoval(source, quantity, narrative, soldIds.has(source.id)) : undefined;
+      ? itemRemoval(source, quantity, narrative, soldIds.has(source.id), true, fields.耐久) : undefined;
+    check(removal !== 'used' || !isBrokenDurability(fields.耐久), '耐久归零只卸装，不能同时当作用尽移除');
+    if (!relaxed && fields.耐久 && !isBrokenDurability(fields.耐久)) checkRepair(source, narrative);
     if (target !== undefined) {
       try {
-        check(!target || quantity !== 0, '已移除装备不能同时穿戴');
-        schedule(source, target, fields.耐久, fields.类型);
+        check(!target || quantity !== 0, '已移除装备不能同时换装');
+        schedule(source, target, fields.耐久, fields.类型, fields.需求);
       } catch (error) {
         if (!repairs || !(error instanceof MvuValidationError)) throw error;
         repairs.push('已跳过「' + castFieldLabel(source.name) + '」的换装。' +
           error.message.replace(/^MVU 主角装备或技能更新失败：/, ''));
       }
     }
-    if (source.equipped && (removal || fields.类型 || isBrokenDurability(fields.耐久 ?? source.durability))) {
+    if (source.equipped && (removal || fields.类型 || isBrokenDurability(fields.耐久 ?? source.durability) ||
+        fields.需求 && playerUnmetRequirements(fields.需求).length)) {
       takeOff.add(source);
     }
     if (fields.名称) reserveName(fields.名称, itemNames);
@@ -213,19 +226,45 @@ export function planGear(before: Data, after: Data, narrative = '', _addedEffect
   for (const { source, patch } of changes(uniqueRows(skills()), skillView, before.技能, after.技能)) {
     if (patch.遗忘 === true) {
       check(Object.keys(patch).length === 1, '遗忘技能与同轮改写冲突');
+      check(relaxed || narrative.split(/[。！？；\n]/).some(line => line.includes(source.name) &&
+        /遗忘|忘却|失去|剥夺|移除|废除|抹去|消除|忘记/.test(line) &&
+        !/没有|不会|未曾|并未|假如|如果|将会|可能|尚未|打算|准备|未能/.test(line)), '永久移除技能须有同一技能的遗忘依据');
       forgotten.push(source);
       continue;
     }
     const p = skillUpdate.safeParse(patch);
     if (!p.success) check(false, '技能「' + castFieldLabel(source.name) + '」' + fieldIssues(patch, p.error.issues));
-    skillEdits.push({ source, patch: refreshSkill(source, skillPatch(p.data, source), abilityBasis(usePlayer.getState().profile)) });
+    const update = skillPatch(p.data, source);
+    if (!relaxed && update.level && rankLevel(update.level) < rankLevel(source.level)) {
+      check(narrative.split(/[。！？；\n]/u).some(s => s.includes(source.name) &&
+        /降级|降至|降为|跌至|退回|倒退|等级降低/.test(s) && !/没有|并未|尚未|如果|可能/.test(s)),
+      '不能在技能成长时误降原等级');
+    }
+    // 与角色库对同名技能的品级保护一致，自动量化不能借由数值品级绕过。
+    const order: readonly string[] = SKILL_TIER_ORDER;
+    if (!relaxed && update.rarity) check(order.indexOf(update.rarity) >= order.indexOf(normSkillTier(source.rarity)), '技能品级不可降低');
+    if (!relaxed && update.numeric?.grade !== undefined && typeof source.numeric?.grade === 'number') {
+      check(update.numeric.grade >= source.numeric.grade, '技能数值品级不可降低');
+    }
+    skillEdits.push({ source, patch: refreshSkill(source, update, abilityBasis(usePlayer.getState().profile)) });
   }
   const skillNames = new Set(skills().map(sk => skillKey(sk.name)));
-  for (const row of additions(after.新增技能)) {
+  const additionsList = additions(after.新增技能);
+  // 仅在已有或本轮物品明确授予同名招式时，区分附带能力与永久习得。
+  const grants = !relaxed && additionsList.length ? [...itemGrantTexts(), ...addedEffects,
+    ...[...newItems, ...itemEdits.map(e => e.patch)].flatMap(it =>
+      [it.effect, it.affix, it.activeEffect, it.intro, it.appearance].filter((s): s is string => !!s))] : [];
+  for (const row of additionsList) {
     const parsed = skillAdd.safeParse(row);
     if (!parsed.success) check(false, '新增技能第' + (newSkills.length + 1) + '项，' + fieldIssues(row, parsed.error.issues));
     const p = parsed.data, key = skillKey(p.名称);
     check(key && !skillNames.has(key) && !isQuestName(p.名称) && !/^配方\s*[:：]/.test(p.名称), '技能重复或名称属于任务、配方');
+    if (!relaxed && skillNameIsItemGranted(p.名称, grants)) {
+      const learned = narrative.split(/[。！？；\n]/u).some(s => s.includes(p.名称) &&
+        !/尚未|并未|没有|如果|即将|将会|准备|使用后可|使用后将/.test(s) &&
+        (narrativeShowsAcquisition(p.名称, s) || /(?:已经|终于|永久|成功)(?:学会|掌握|习得|领悟)|(?:学会|习得|领悟)了/.test(s)));
+      check(learned, '装备附带或尚未使用的卷轴技能不能直接习得');
+    }
     skillNames.add(key);
     newSkills.push(quantifySkill({ name: p.名称, skillType: p.类型, level: p.等级, desc: p.描述 ?? '', effect: p.效果,
       rarity: '普通', ...skillPatch(p) }, abilityBasis(usePlayer.getState().profile)));
@@ -243,7 +282,8 @@ export function planGear(before: Data, after: Data, narrative = '', _addedEffect
     }
     for (const source of forgotten) {
       check(!useLocks.getState().locksWithPrefix(lkCharSkill('B1', source.name, '')).length, '技能字段已锁定');
-      check(skills().filter(s => s.id === source.id || s.name === source.id).length === 1, '要遗忘的技能编号不唯一');
+      check(skills().filter(s => s.id === source.id || skillKey(s.name) === skillKey(source.id)).length === 1,
+        '要遗忘的技能编号不唯一');
     }
     for (const { source, patch } of skillEdits) {
       check(Object.keys(patch).every(field => !isLockedKey(lkCharSkill('B1', source.name, field))), '技能字段已锁定');
@@ -272,7 +312,11 @@ export function planGear(before: Data, after: Data, narrative = '', _addedEffect
       bag.addItem({ ...it, id });
       ids.set(it, id);
     }
-    for (const [it, target] of equip) bag.equipItem('id' in it ? it.id : ids.get(it)!, target);
+    // 同槽旧装备的加成已经移除，按实际穿戴前的属性再次核对。
+    for (const [it, { target, requirement }] of equip) {
+      check(!playerUnmetRequirements(requirement).length, '卸下旧装备后未满足装备需求');
+      bag.equipItem('id' in it ? it.id : ids.get(it)!, target);
+    }
     for (const { source, patch } of skillEdits) characters.updateSkill('B1', source.id, patch);
     for (const sk of newSkills) characters.addSkill('B1', { ...sk, id: freshId('S_B1_', skills()) });
     for (const sk of forgotten) characters.removeSkill('B1', sk.id);

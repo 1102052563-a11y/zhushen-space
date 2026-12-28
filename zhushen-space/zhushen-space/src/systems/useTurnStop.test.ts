@@ -20,8 +20,7 @@ function setup() {
   const session = {
     turns: new TurnManager(),
     saves: { isSavingPoint: vi.fn(() => false) },
-    planning: { resolveReview: vi.fn(), clearDraft: vi.fn() },
-    reviews: { cancel: vi.fn() }, reviewLoading: false,
+    reviews: { cancel: vi.fn() },
     stopAutoAdvance: vi.fn(), setGenError(value: string | ((old: string) => string)) {
       error = typeof value === 'function' ? value(error) : value;
     },
@@ -45,29 +44,20 @@ it('仅暂停正文会停止自动推进，保留原暂停原因，不清理后�
   });
 });
 
-it('关闭面板只取消审核所占用的请求，不误停普通正文', async () => {
+it('关闭面板只取消检定审核，不误停普通正文', async () => {
   const { session, control } = setup();
   await session.turns.generate(async ac => {
     control.cancelReviews();
     expect(ac.signal.aborted).toBe(false);
-    session.reviewLoading = true;
-    control.cancelReviews();
-    expect(ac.signal.aborted).toBe(true);
     expect(session.reviews.cancel).toHaveBeenCalled();
-    expect(session.planning.resolveReview).toHaveBeenCalledWith(null);
   });
 });
 
-it('切换世界同步释放旧审核和规划请求，不影响之后的正文', async () => {
+it('切换世界同步释放旧审核，不影响之后的正文', async () => {
   const { session, error } = setup();
-  await session.turns.generate(async ac => {
-    session.reviewLoading = true;
-    cancelBackground();
-    expect(session.reviews.cancel).toHaveBeenCalledOnce();
-    expect(session.planning.clearDraft).toHaveBeenCalledOnce();
-    expect(ac.signal.aborted).toBe(true);
-    expect(error()).toBe('');
-  });
+  cancelBackground();
+  expect(session.reviews.cancel).toHaveBeenCalledOnce();
+  expect(error()).toBe('');
   await session.turns.generate(async ac => {
     expect(ac.signal.aborted).toBe(false);
   });
@@ -89,7 +79,6 @@ it('全部停止保护写入中的回退点，正常停止后新请求不沿用�
     expect(session.resetEvolution).toHaveBeenCalledOnce();
     expect(session.clearPhaseStatus).toHaveBeenCalledOnce();
     expect(session.reviews.cancel).toHaveBeenCalledOnce();
-    expect(session.planning.clearDraft).toHaveBeenCalledOnce();
   });
   await session.turns.generate(async ac => {
     expect(session.turns.allStopped).toBe(false);

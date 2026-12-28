@@ -58,6 +58,20 @@ it('离线查找可以直接定位归档内小总结和旧档关键词，不虚�
   expect(html).not.toContain('第 0 回合');
 });
 
+it('记忆小项平铺归档内外的小总结，保留旧笔记和待总结原文', () => {
+  useMisc.setState({ storyMemory: { ...memory, pending: [
+    { rowId: 22, turn: 11, input: '再问一次', text: '闸门终于打开了', world: '雾港' },
+  ] } });
+  const html = render(createElement(SummaryPanel, { onClose: vi.fn(), initialTab: 'items' }));
+  for (const label of ['S0001', '已归档 · L0001', 'S0002', '旧档笔记', '闸门终于打开了']) expect(html).toContain(label);
+  expect(html).not.toContain('远航');
+});
+
+it('伏笔设置直达跟踪、信息条和跟进开关，搜索与手工添加都可用', () => {
+  const html = render(createElement(SummaryPanel, { onClose: vi.fn(), initialTab: 'threads' }));
+  for (const label of ['伏笔设置', '小总结自动跟踪伏笔', '正文下方显示伏笔', '提醒 AI 跟进', '新建伏笔', '归还信物', '搜索伏笔']) expect(html).toContain(label);
+});
+
 it('自动伏笔和存档线索都可以找回，用户输入只作为纯文本展示', () => {
   useMisc.setState({ storyThreads: [{ id: 'old-1', title: '<script>旧线索</script>', state: '已回收' }] });
   const html = render(createElement(StoryThreads, { threads: memory.threads, query: '', search: vi.fn() }));

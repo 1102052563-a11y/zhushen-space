@@ -1,0 +1,48 @@
+import type { MvuBaseline, MvuSettlement } from './narrative';
+import type { PatchContext } from './protocol';
+import { checkAction } from './actionBoundary';
+import { nativePatch, readNativePatch } from './nativePatch';
+import { applyNativeHero, nativeEntry } from './nativeHero';
+import { applyNativeAssets, previewTradeAssets } from './nativeAssets';
+import { applyNativeCast, nativeCastData } from './nativeCast';
+import { applyNativeWorld } from './nativeWorld';
+import { addNativeFields, saveNativeFields } from './nativeFields';
+import { useMisc } from '../../store/miscStore';
+import { syncDerivedVitals, vitalsBaseline } from '../playerVitals';
+import { statusClockMinutes, statusClockShift } from '../gameClock';
+import { expireStatuses } from '../statusCommands';
+
+// 不调用业务规划器。私有工作副本可按编号寻址未出场的对象，不把隐藏档案放回模型请求或回放锚点。
+export function nativeSettlement(before: MvuBaseline, code: string, separate: boolean,
+  preview: PatchContext['preview'], facts?: {input:string;story:string}): MvuSettlement {
+  const raw = readNativePatch(code, separate);
+  const data = structuredClone(before.data);
+  nativeCastData(data);
+  addNativeFields(data);
+  const { after, patch, errors } = nativePatch(data, raw);
+  const paths = patch.operations.flatMap(op => op.op === 'move' ? [op.from, op.to] : [op.path]);
+  if (facts) checkAction(facts.input, facts.story, data, previewTradeAssets(data, after, paths), patch);
+  const entryWorld = nativeEntry(data, after, paths);
+  preview?.(patch);
+  return {
+    native: true, before, commands: '', plan: { native: true }, entryWorld, energyWritten: paths.includes('/主角/法力值'), sourceWritten: paths.includes('/主角/世界之源'),
+    receipt: { changes: ['原生模式 · ' + patch.operations.length + ' 条变量指令'], checks: errors, gaps: [] },
+    apply() {
+      const old = useMisc.getState();
+      const stats = vitalsBaseline();
+      applyNativeHero(data, after, paths, entryWorld);
+      applyNativeWorld(data, after);
+      applyNativeAssets(data, after, paths);
+      applyNativeCast(data, after);
+      saveNativeFields(data, after);
+      const live = useMisc.getState();
+      if (old.worldTime !== live.worldTime || old.paradiseTime !== live.paradiseTime) {
+        const start = statusClockMinutes(old.worldTime, old.paradiseTime);
+        const end = statusClockMinutes(live.worldTime, live.paradiseTime);
+        // 原生写入顺序是时钟在前、状态在后，无需再把旧状态改成本轮重新计时。
+        expireStatuses(undefined, undefined, entryWorld && start != null && end != null ? end - start : statusClockShift(old, live));
+      }
+      syncDerivedVitals(stats, paths);
+    },
+  };
+}

@@ -6,6 +6,8 @@ import { useNpc, type NpcRecord } from '../store/npcStore';
 import { useMisc } from '../store/miscStore';
 import { useCharacters } from '../store/characterStore';
 import { apiChatFallback } from './apiChat';
+import { variableTiming } from './completionStatus';
+import { socialPrompts } from './modelPrompts/social';
 import { reportGenerationFailure, reportGenerationRepair } from './generationDiagnostics';
 import { evolutionReply } from './evolutionRequest';
 import { observeContaminated } from './npcObserve';
@@ -32,7 +34,7 @@ export function getPetApi() {
     : st.petApi;
 }
 
-// NPC / 势力演化仍用此截断控 token（可能逐目标并发多次调用）；杂项/领地/冒险团已改发全文
+// 仅供 NPC 预筛、宠物和势力使用，正式 NPC 演化需要完整正文。
 const MAX_NARRATIVE = 6000;
 export function trimNarrative(narrative: string) {
   return narrative.length > MAX_NARRATIVE
@@ -70,22 +72,37 @@ export function npcObservationText(reply: string, label: string) {
   return text;
 }
 
+// 仅档案、初始物资和回合演化使用变量温度。观测、日记、旁听及主动培养沿用正文预设。
+function socialSampling(useVariableTemperature: boolean) {
+  const settings = useSettings.getState();
+  const preset = settings.textPresets.find(p => p.id === settings.activeTextPresetId) ?? settings.textPresets[0];
+  const temperature = useVariableTemperature ? settings.variableTemperature : preset?.temperature;
+  const extra: Record<string, unknown> = {};
+  if (temperature != null) extra.temperature = temperature;
+  if (preset?.max_tokens != null) extra.max_tokens = preset.max_tokens;
+  if (preset?.top_p != null && preset.top_p > 0 && preset.top_p <= 1) extra.top_p = preset.top_p;
+  return extra;
+}
+
+// 演化与主角、物品使用同一有效增量计时。观测、日记、窃听和主动培养沿用原分片超时。
+function socialTiming(seconds: number, evolution: boolean) {
+  const ms = Math.max(10, seconds || 90) * 1000;
+  return evolution ? { firstByteTimeoutMs: ms, timeoutMs: Math.min(ms, variableTiming.timeoutMs) } : { timeoutMs: ms };
+}
+
 /* 统一的一次 chat/completions 调用，返回正文字符串（接口路由多选→轮流+fallback）*/
-export async function npcChatCompletion(systemPrompt: string, userContent: string, feature: keyof typeof npcTasks = 'npc', signal?: AbortSignal, onTrace?: (id?: number) => void): Promise<string> {
+export async function npcChatCompletion(systemPrompt: string, userContent: string, feature: keyof typeof npcTasks = 'npc',
+  signal?: AbortSignal, onTrace?: (id?: number) => void, label?: string): Promise<string> {
   const isObservation = feature === 'observe' || feature === 'diary' || feature === 'eavesdrop';
   // 即时观测(observe·P2「看看TA」)走 npcObserve 路由，未配则回退 NPC 演化接口。
   const chain = resolveApiChain(isObservation ? 'npcObserve' : 'npc', getNpcApi());
-  const ss2 = useSettings.getState();
-  const activePreset = ss2.textPresets.find((p) => p.id === ss2.activeTextPresetId) ?? ss2.textPresets[0];
-  const extra: Record<string, unknown> = {};
-  if (activePreset?.temperature != null) extra.temperature = activePreset.temperature;
-  if (activePreset?.max_tokens != null) extra.max_tokens = activePreset.max_tokens;
-  if (activePreset?.top_p != null && activePreset.top_p > 0 && activePreset.top_p <= 1) extra.top_p = activePreset.top_p;
-  const timeoutSec = Math.max(10, useNpcEvo.getState().settings.scheduling.requestTimeout || 90);
+  const promptTask = npcTasks[feature];
+  const extra = socialSampling(!isObservation);
+  const timing = socialTiming(useNpcEvo.getState().settings.scheduling.requestTimeout, !isObservation);
   const { content, traceId } = await apiChatFallback(
     chain,
     [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }],
-    { promptTask: npcTasks[feature], timeoutMs: timeoutSec * 1000, extra, requireContent: !isObservation, signal },
+    { label: label || socialPrompts[promptTask].title, promptTask, timeoutMs: timing.timeoutMs, firstByteTimeoutMs: timing.firstByteTimeoutMs, extra, requireContent: !isObservation, signal },
   );
   onTrace?.(traceId);
   return content;
@@ -93,19 +110,14 @@ export async function npcChatCompletion(systemPrompt: string, userContent: strin
 
 /* 宠物/召唤物演化的一次 chat/completions 调用（接口路由 'pet'→轮流+fallback）。与 npcChatCompletion 同构，只是走独立路由与超时。 */
 export async function petChatCompletion(systemPrompt: string, userContent: string, promptTask: 'petEvolution' | 'petCultivation' = 'petEvolution',
-  signal?: AbortSignal, onTrace?: (id?: number) => void): Promise<string> {
+  signal?: AbortSignal, onTrace?: (id?: number) => void, label?: string): Promise<string> {
   const chain = resolveApiChain('pet', getPetApi());
-  const ss2 = useSettings.getState();
-  const activePreset = ss2.textPresets.find((p) => p.id === ss2.activeTextPresetId) ?? ss2.textPresets[0];
-  const extra: Record<string, unknown> = {};
-  if (activePreset?.temperature != null) extra.temperature = activePreset.temperature;
-  if (activePreset?.max_tokens != null) extra.max_tokens = activePreset.max_tokens;
-  if (activePreset?.top_p != null && activePreset.top_p > 0 && activePreset.top_p <= 1) extra.top_p = activePreset.top_p;
-  const timeoutSec = Math.max(10, usePetEvo.getState().settings.scheduling.requestTimeout || 90);
+  const extra = socialSampling(promptTask === 'petEvolution');
+  const timing = socialTiming(usePetEvo.getState().settings.scheduling.requestTimeout, promptTask === 'petEvolution');
   const { content, traceId } = await apiChatFallback(
     chain,
     [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }],
-    { promptTask, timeoutMs: timeoutSec * 1000, extra, requireContent: true, signal },
+    { label: label || socialPrompts[promptTask].title, promptTask, timeoutMs: timing.timeoutMs, firstByteTimeoutMs: timing.firstByteTimeoutMs, extra, requireContent: true, signal },
   );
   onTrace?.(traceId);
   return content;
@@ -192,6 +204,7 @@ export function serializeNpcSnapshot(r: NpcRecord): string {
     r.bioStrength && `生物强度档(首次建档确定·生成/校准六维以此为准): ${r.bioStrength}（当前锚·默认照抄勿改；升降档同样须正文证据，且不越出本阶位窗口）`,
     r.title && `称号: ${r.title}`,
     r.profession && `职业: ${r.profession}`,
+    cdata?.subProfessions?.length && '已有副职业（无变化不重写）' + cdata.subProfessions.map(p => p.name + ' ' + p.tier + '/' + (p.progress ?? 0)).join('；'),
     r.arenaRank && `竞技场排名: ${r.arenaRank}`,
     r.brandLevel && `烙印等级: ${r.brandLevel}`,
     r.contractorId && `契约者ID: ${r.contractorId}`,

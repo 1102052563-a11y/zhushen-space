@@ -8,26 +8,34 @@ import {
 import { useGame } from '../store/gameStore';
 import { useSettings } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
+import { requestEvolutionCommands } from './requestEvolutionCommands';
 import {
-  parseAllStateUpdates, parseAllItemCommands, buildItemFeedback, detectUnregisteredCurrencyGains,
+  parseAllStateUpdates, buildItemFeedback, detectUnregisteredCurrencyGains,
 } from './stateParser';
+import { scanCjkCurrencyUpdates } from './stateApply';
 import { useTerritory } from '../store/territoryStore';
 import { useAccountVault } from '../store/accountVaultStore';
 import { effectiveResource } from './derivedStats';
 import { playerMaxHp, playerMaxEp } from './playerVitals';
 import { StateTransactionError } from './stateTransaction';
 import { settleItemReply } from './evolutionSettlement';
+import { withoutReviewedGrant } from './settlementReplay';
 import { recordTurnNotice } from './turnChanges';
+import { useTurnChanges } from '../store/turnChangesStore';
+import { useTurnInsight } from '../store/turnInsightStore';
 import { useItems, formatItemLine } from '../store/itemStore';
 import type { ItemPresetEntry } from '../store/itemStore';
 import { usePlayer } from '../store/playerStore';
 import { isCompanionTag, ownerOf } from './petEvolution';
 import { useNpc } from '../store/npcStore';
 import { useMisc } from '../store/miscStore';
+import { isHomeWorld } from './worldScope';
 import { getPrompt } from '../store/promptOverrideStore';
-import { evolutionDue, type EvolutionContext as Schedule } from './evolutionSchedule';
+import { evolutionDue, evolutionHeading, type EvolutionContext as Schedule } from './evolutionSchedule';
 import { settledLocally } from './settledEvolution';
 import type { TurnSettlement } from './turnSettlement';
+import { blockedOutput, lengthLimit, variableTiming } from './completionStatus';
+import { standardBatch } from './variableBatch';
 import { completeEvolutionCommands, evolutionRoute, evolutionSampling, type EvolutionContext } from './evolutionRequest';
 
 /* ─── 物品管理阶段：构建注入 system prompt（替换模板变量）─── */
@@ -149,6 +157,18 @@ const ITEM_FALLBACK_PROMPT: ItemPresetEntry = {
   ].join('\n'),
 };
 
+// 间隔内的旧楼可能已由正文 state 或上一次未全部成功的物品阶段入账。读档后短流水为空，再核对相邻快照。
+function previouslyCredited(turn: number, currency: string) {
+  if (useTurnChanges.getState().records.some(r => r.turn === turn && r.status === 'applied' &&
+    r.changes.some(c => c.target?.kind === 'wallet' && c.target.key === currency &&
+      typeof c.after === 'number' && typeof c.before === 'number' && c.after > c.before))) return true;
+  const key = currency === '乐园币' ? 'parkCoin' : 'soulCoin';
+  const snapshots = useTurnInsight.getState().snapshots;
+  const after = snapshots.find(s => s.turn === turn)?.player?.[key];
+  const before = snapshots.find(s => s.turn === turn - 1)?.player?.[key];
+  return after != null && before != null && after > before;
+}
+
 interface InventoryContext extends EvolutionContext {
   granted(): string[];
   eventBook(turn?: number): TurnSettlement;
@@ -199,7 +219,7 @@ export function createInventoryEvolution(ctx: InventoryContext) {
 
     // ── 本回合快照 / 回退 ──
     // 已确认的货币与消耗保留凭据。手动补跑不可先回滚整包，否则接口失败会丢失当前回合的变化。
-    const { turn, current, latest } = evolutionTurn(currentTurn(), 'item');
+    const { turn, current, latest, signal } = evolutionTurn(currentTurn(), 'item');
     if (schedule && !schedule.take('item', '物品演化')) return false;
     setItemPhaseRunning(true);
     setItemPhaseLog('物品管理阶段处理中…');
@@ -216,7 +236,7 @@ export function createInventoryEvolution(ctx: InventoryContext) {
       const focus = schedule?.smart && schedule.plan && !book.needsReview && !book.deferred.length &&
         !/装备|升级|强化|词缀|耐久|修理|修复|改造|镶嵌|损毁|替换|鉴定|合成|所有|全部|整包|updateItem|equipItem|destroyItem/i.test(schedule.raw)
         ? schedule.raw : undefined;
-      const { allowAutoEquip, allowAutoEquipNpc } = useSettings.getState();
+      const { allowAutoEquip, allowAutoEquipNpc, variableJson } = useSettings.getState();
       const systemPrompt = buildItemPhaseSystemPrompt(usingFallback ? [ITEM_FALLBACK_PROMPT] : enabledEntries, '', focus)
         + '\n当前自动穿戴开关：主角' + (allowAutoEquip ? '开启' : '关闭') + '，NPC ' + (allowAutoEquipNpc ? '开启' : '关闭') +
           '。关闭的一方新物品只入包，不为其输出穿戴命令。'
@@ -242,77 +262,97 @@ export function createInventoryEvolution(ctx: InventoryContext) {
           : '');
 
       // 正文和本轮已结算流水只放在用户消息中，模型只返回尚未落地的变化。
-      const userContent = `# 本轮正文\n${trimmedNarrative}${book.brief()}\n\n---\n请核对持有人、库存、正文与已结算流水。首次入库时填齐该类物品的适用词条；已入账或仅被提及的物品、钱款和 NPC 初始装备不得重复发放。仅在一个 <upstore> 中逐行写尚未结算的调用。参数用双引号 JSON。消耗用 consumeItem 的 quantity，变更总量用 updateItemQuantity 的 newQuantity。转账 transferCurrency 给出 from、to、type、amount，玩家固定 B1，金额为正整数。无变化返回 <upstore></upstore>，不要输出分析过程。`;
+      const { localCurrencyName, localCurrency, worldName } = useMisc.getState();
+      const localNote = localCurrencyName && !isHomeWorld(worldName)
+        ? '\n本世界当地货币为' + JSON.stringify(localCurrencyName) + '，B1 当前余额为 ' + localCurrency +
+          '。本楼实际交付且未入账的当地款项用 transferCurrency，type 写“当地货币”。已登记的同笔款项不要再写，不能换算成乐园币。'
+        : '';
+      const userContent = `${evolutionHeading(schedule)}\n${trimmedNarrative}${book.brief()}${localNote}\n\n---\n请核对持有人、库存、正文与已结算流水。首次入库时填齐该类物品的适用词条；已入账或仅被提及的物品、钱款和 NPC 初始装备不得重复发放。${variableJson ? '仅提交尚未结算的调用。' : '仅在一个 <upstore> 中逐行写尚未结算的调用。'}参数用双引号 JSON。实际使用才消耗，用 consumeItem 的 quantity，定量药效由程序结算，勿重复报回复。变更总量用 updateItemQuantity 的 newQuantity。转账 transferCurrency 给出 from、to、type、amount，玩家固定 B1，金额为正整数。${variableJson ? '' : '无变化返回 <upstore></upstore>。'}不要输出分析过程。`;
 
       console.log('[Item] system prompt 长度:', systemPrompt.length,
         '| 前200字:', systemPrompt.slice(0, 200).replace(/\n/g, '↵'));
       console.log('[Item] user 消息长度:', userContent.length);
 
-      // 参数优先使用 preset（覆盖接口默认）；多接口轮流 + 失败 fallback
-      const extra = evolutionSampling();
+      const response = await requestEvolutionCommands('物品', chain, systemPrompt, userContent, { current, signal }, responseCheck, schedule);
+      if (!response || !current() || signal?.aborted) return false;
+      const { cleanReply, reply, corrected } = response;
+      // 手动重算只在有写入时刷新自动档。分别检查两次同步事务，排除等待补漏期间的无关改动。
+      let written = false, itemCount = 0, stateCount = 0;
+      const settle = (commands: string, retry = false) => {
+        const { items, currency } = useItems.getState();
+        const beforeLocal = useMisc.getState().localCurrency;
+        const { npcs } = useNpc.getState();
+        const result = settleItemReply(book, commands, facilityGranted, retry);
+        const after = useItems.getState();
+        const changed = items !== after.items || npcs !== useNpc.getState().npcs || beforeLocal !== useMisc.getState().localCurrency ||
+          currency.乐园币 !== after.currency.乐园币 || currency.灵魂钱币 !== after.currency.灵魂钱币;
+        if (changed) {
+          written = true;
+          itemCount += result.itemResults.filter(entry => entry.ok && !entry.skipped).length;
+          stateCount += parseAllStateUpdates(commands).length + scanCjkCurrencyUpdates(commands).length;
+        }
+        return { itemResults: result.itemResults, changed };
+      };
+      const pending = () => {
+        const reason = written ? '物品补漏失败，已保留生效的指令，请复核库存和余额' : '物品补漏失败，请复核库存和余额';
+        recordTurnNotice({ turn, eventId: 'item-retry:' + turn, source: 'item-phase-retry', status: 'pending', reason });
+        setItemPhaseLog('⚠ ' + reason);
+        return !schedule && written;
+      };
 
-      const { content: reply } = responseCheck.watch(await apiChatFallback(chain, [
-        { role: 'system', content: systemPrompt },
-        { role: 'user',   content: userContent },
-      ], { promptTask: 'itemEvolution', extra, timeoutMs: 120000, requireContent: true, label: '物品演化' }));
-      if (!current()) return false;
-      const cleanReply = completeEvolutionCommands(reply, '物品', false, responseCheck.repairs);
-      const { itemResults } = settleItemReply(book, cleanReply, facilityGranted);
-      // 未生效的物品指令 + 漏登的货币所得 → 回喂自纠一次
-      let retryPending = false;
-      const feedback = [
-        buildItemFeedback(itemResults),                                                        // 定位失败的物品指令
-        detectUnregisteredCurrencyGains(trimmedNarrative, turn, (k) => book.paid(k)),               // 正文获得了货币却没入账 → 让 AI 补登
-      ].filter(Boolean).join('\n\n');
+      const { itemResults } = settle(cleanReply);
+      const itemFeedback = buildItemFeedback(itemResults);
+      // 手动批量的完整选区仍是核对范围。自动跨楼时，按每楼原回合查账，不能把参考历史当成本楼的漏登。
+      const pendingFloors = schedule?.pending ?? [{ turn, content: schedule?.latest ?? narrative }];
+      const missingCurrency = () => pendingFloors.map(floor => {
+        const story = !book.mvuMode && !book.mvu && floor.turn === turn ? withoutReviewedGrant(floor.content, turn) : floor.content;
+        const feedback = detectUnregisteredCurrencyGains(story, floor.turn, k =>
+          book.paid(k) || (floor.turn < turn && previouslyCredited(floor.turn, k)));
+        return feedback && floor.turn < turn ? '【前' + (turn - floor.turn) + '回合正文】' + feedback : feedback;
+      }).filter(Boolean).join('\n');
+      const feedback = [itemFeedback, missingCurrency()].filter(Boolean).join('\n\n');
       if (feedback) {
         const firstFailure = responseCheck.fail('部分物品更新未生效。' + feedback);
-        if (schedule && !schedule.take('item', '物品补漏')) {
-          setItemPhaseLog('物品已部分结算，补漏待核对');
-          return false;
-        }
+        if (corrected || (schedule && !schedule.take('item', '物品补漏'))) return pending();
         console.log('[Item] 检测到未生效指令，回喂自纠：\n' + feedback);
         setItemPhaseLog('物品阶段：修正未生效指令中…');
         const repairCheck = generationScope();
         try {
-          const { content: retry } = repairCheck.watch(await apiChatFallback(chain, [
+          const { content: retry, finish } = repairCheck.watch(await apiChatFallback(chain, [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userContent },
             { role: 'assistant', content: reply },
             { role: 'user', content: feedback + '\n\n只输出修正后的 <upstore>/<state> 指令块，不要任何其它文字。' },
-          ], { promptTask: 'itemRepair', extra, timeoutMs: 120000, requireContent: true, label: '物品补漏' }));
-          if (!current()) return false;
-          if (retry) {
-            const cleanRetry = completeEvolutionCommands(retry, '物品补漏', false, repairCheck.repairs);
-            const result = settleItemReply(book, cleanRetry, facilityGranted, true);
-            retryPending = result.itemResults.some(r => !r.ok) ||
-              !!detectUnregisteredCurrencyGains(trimmedNarrative, turn, k => book.paid(k));
-            if (retryPending) repairCheck.fail(buildItemFeedback(result.itemResults) || '物品补漏后仍未登记正文中的货币所得');
-            else if (firstFailure) generationLog.recovered([firstFailure]);
-          } else retryPending = true;
+          ], { promptTask: 'itemRepair', extra: evolutionSampling(), signal, timeoutMs: variableTiming.timeoutMs, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs, requireContent: true, label: '物品补漏' }));
+          if (!current() || signal?.aborted) return false;
+          if (blockedOutput(finish)) throw Error('接口未提供可执行的物品补漏结果');
+          if (lengthLimit(finish)) throw Error('物品补漏达到输出上限，未执行可能截断的指令');
+          const cleanRetry = completeEvolutionCommands(standardBatch(retry, '物品'), '物品补漏', false, repairCheck.repairs);
+          const result = settle(cleanRetry, true);
+          const remaining = buildItemFeedback(result.itemResults) ||
+            (missingCurrency() && '物品补漏后仍未登记正文中的货币所得') ||
+            (itemFeedback && !result.changed && '物品补漏未产生可核对的变更');
+          if (remaining) {
+            repairCheck.fail(remaining);
+            return pending();
+          }
+          if (firstFailure) generationLog.recovered([firstFailure]);
         } catch (e: any) {
-          repairCheck.fail(e);
           if (e instanceof StateTransactionError) throw e;
-          retryPending = true;
+          if (!current() || signal?.aborted) return false;
+          repairCheck.fail(e);
           console.warn('[Item] 回喂自纠失败:', e?.message ?? e);
+          return pending();
         }
       }
       if (!current()) return false;
-      if (schedule && retryPending) {
-        recordTurnNotice({ turn, eventId: 'item-retry:' + turn, source: 'item-phase-retry', status: 'pending',
-          reason: '物品补漏未完成，已保留本轮生效的指令，请复核库存和余额' });
-        setItemPhaseLog('⚠ 物品补漏未完成，请复核库存和余额');
-        return true; // 部分已入账，未完成的阶段不登记成功回合。
-      }
       schedule?.applied('item');
-      const itemCmds = parseAllItemCommands(cleanReply);
-      const stateUpds = parseAllStateUpdates(cleanReply);
-      const total = itemCmds.length + stateUpds.length;
       setItemPhaseLog(
-        total > 0
-          ? `✓ 物品阶段完成：${itemCmds.length} 条物品指令，${stateUpds.length} 条变量更新`
+        written
+          ? `✓ 物品阶段完成：${itemCount} 条物品指令，${stateCount} 条变量更新`
           : '✓ 物品阶段完成：本轮无变化'
       );
-      return true;
+      return !!schedule || written;
     } catch (e: any) {
       responseCheck.fail(e);
       const msg = e?.message ?? '未知错误';

@@ -2,7 +2,8 @@ import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
 import { useState } from 'react';
-import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
+import { openSettingsPage } from '../systems/navBus';
+import { useTeamEvolutionStatus } from './useTeamEvolutionStatus';
 import { useTeam, memberCap, ACTIVITY_GATE, type TeamRank } from '../store/adventureTeamStore';
 import { useNpc } from '../store/npcStore';
 import NpcDetail from './NpcDetail';
@@ -31,6 +32,8 @@ function Bar({ value, max = 100, cls, label }: { value: number; max?: number; cl
 
 export default function AdventureTeamPanel({ onClose }: { onClose: () => void }) {
   const T = useTeam();
+  const evolution = useTeamEvolutionStatus();
+  const openEvolution = () => { onClose(); openSettingsPage('team-manager'); };
   const npcs = useNpc((s) => s.npcs);
   const [npcDetailId, setNpcDetailId] = useState<string | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);   // 退出冒险团二次确认
@@ -56,11 +59,12 @@ export default function AdventureTeamPanel({ onClose }: { onClose: () => void })
     <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
       <div data-sheet="AdventureTeam" className="atlas-view atlas-team bg-void border border-edge rounded-2xl w-full max-w-2xl max-h-[88dvh] flex flex-col shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden" onClick={(e) => e.stopPropagation()}>
         <header data-sheet-head="" className="flex items-center justify-between p-4 border-b border-edge shrink-0">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <PanelMark id="team" />
-            <h2 className="text-base font-bold text-slate-100">冒险团</h2>
-            {T.established && <span className="text-[13px] font-mono text-dim/50">{T.name || '（未命名）'}</span>}
+            <h2 className="shrink-0 text-base font-bold text-slate-100">冒险团</h2>
+            {T.established && <span className="truncate text-[13px] font-mono text-dim/50">{T.name || '（未命名）'}</span>}
           </div>
+          {T.established && <button type="button" onClick={openEvolution} className="ml-auto shrink-0 rounded-lg border border-god/40 text-god px-2 py-2 text-xs hover:bg-god/10">演化设置</button>}
           <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
         </header>
 
@@ -80,7 +84,16 @@ export default function AdventureTeamPanel({ onClose }: { onClose: () => void })
 
         {!T.established ? (
           <div className="flex-1 overflow-y-auto p-4">
-            <AtlasEmpty id="team" title={T.disbanded ? '冒险团已解散' : '尚未建立冒险团'} action={<button onClick={() => openSettingsPage('team-manager')}>设置冒险团演化</button>}>开启演化后，剧情中明确建立永久冒险团时会自动建团，进入建团试炼。</AtlasEmpty>
+            <AtlasEmpty id="team" title={T.disbanded ? '冒险团已解散' : '尚未建立冒险团'}
+              action={<button type="button" onClick={openEvolution}>设置冒险团演化</button>}>
+              <p className={evolution.active ? 'text-god' : 'text-amber-300'}>{evolution.mode} · {evolution.status}</p>
+              <p className="mt-2">{evolution.active
+                ? '剧情中明确组建永久冒险团后，演化会根据正文开启建团试炼。'
+                : evolution.mvu && evolution.shared
+                  ? '选择「独立 API」，配置接口并开启演化，即可在单机 MVU 剧情中建团。'
+                  : '配置接口并开启自动演化后，可在剧情中组建永久冒险团，参加建团试炼。'}</p>
+              <p>也可以私聊已有冒险团的 NPC，争取入团邀请。</p>
+            </AtlasEmpty>
           </div>
         ) : tab === 'dispatch' ? (
           <div className="flex-1 overflow-y-auto p-4"><DispatchPanel /></div>
@@ -93,6 +106,7 @@ export default function AdventureTeamPanel({ onClose }: { onClose: () => void })
                 <div className="text-sm font-bold text-slate-100">{T.name || '（未命名）'}{joined && <span className="text-amber-300/80 text-[11px] ml-2 font-mono">已加入·非团长</span>}{T.disbanded && <span className="text-blood/80 text-[12px] ml-2">已解散</span>}</div>
                 <div className={`text-base font-bold font-mono px-2.5 py-0.5 rounded-lg border ${RANK_CLS[T.rank]}`}>{T.rank} 阶</div>
               </div>
+              <p className={`text-[13px] ${evolution.active ? 'text-dim' : 'text-amber-300'}`}>{evolution.mode} · {evolution.status}</p>
               <Bar value={T.teamExp} cls="bg-gradient-to-r from-cyan-600/70 to-cyan-400/80" label="团队经验" />
               <Bar value={T.activity} cls={T.activity >= ACTIVITY_GATE ? 'bg-gradient-to-r from-emerald-600/70 to-emerald-400/80' : 'bg-gradient-to-r from-amber-700/70 to-amber-500/70'} label={`活跃度（晋级需 ≥${ACTIVITY_GATE}）`} />
               {joined && (

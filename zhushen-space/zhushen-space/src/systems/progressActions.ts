@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
+import { restoreDndChoices } from './dndChoices';
 import { useNpc } from '../store/npcStore';
 import { useMp } from '../store/multiplayerStore';
 import { useMvuRollFailure } from '../store/mvuRollFailure';
@@ -6,7 +7,9 @@ import { isMvuMode } from '../store/variableMode';
 import { isMvuStoryRefusal, storyRefusalReason } from './mvu/refusal';
 import { retrySelection } from './mvu/moduleRetry';
 import { rerollMvuUpdate } from './mvu/request';
-import { mvuGuardMode } from './mvu/guardMode';
+import { saveBeforeReroll } from './mvu/rerollRecovery';
+import { saveMvuReplay } from './mvu/replayStore';
+import { mvuGuardOptions, mvuGuardMode } from './mvu/guardMode';
 import type { MvuIssue } from './mvu/settlementGroups';
 import { StateTransactionError } from './stateTransaction';
 import type { MvuReroll } from './mvu/narrative';
@@ -16,7 +19,8 @@ import type { NarrativeState } from './narrativeState';
 import { lastRow } from './recentNarrative';
 import { clearReplay } from './resumeFlag';
 import { loadSlot, UNDO_ID } from './saveManager';
-import type { TurnManager } from './turnManager';
+import type { TurnActivity, TurnManager } from './turnManager';
+import { publishedReply } from './turnSaves';
 import { stageRecalculation, stageRegeneration } from './turnReplay';
 import { captureTurnTarget, confirmTurn, type ConfirmAction, type TurnConfirmation } from './turnTarget';
 import type { useTurnSaves } from './useTurnSaves';
@@ -24,7 +28,7 @@ import type { useTurnSaves } from './useTurnSaves';
 interface Session {
   state: NarrativeState;
   turns: TurnManager;
-  saves: Pick<ReturnType<typeof useTurnSaves>, 'beforeChange' | 'beforeManual' | 'beforeUndo' | 'turnPoint' | 'manualPoint'>;
+  saves: Pick<ReturnType<typeof useTurnSaves>, 'beforeChange' | 'beforeManual' | 'beforeUndo' | 'refreshCurrent' | 'turnPoint' | 'manualPoint'>;
   messagesRef: { current: ChatMessage[] };
   updateFloor?(id: number, change: (rows: ChatMessage[]) => ChatMessage[]): void;
   ready(): boolean;
@@ -73,6 +77,35 @@ export function createProgressActions(ctx: Session) {
     if (!ran) throw Error('当前操作尚未结束，请稍后重试。');
   }
 
+  // 停止结算不等于接受部分结果。只有点击保留才给本轮已发表的正文补登记自动档。
+  async function keepInterrupted(record: NonNullable<TurnActivity['unfinished']>) {
+    if (record !== turns.snapshot().unfinished || turns.busy || turns.isSettling()) return;
+    if (!ctx.ready()) return setGenError('正在同步对话，请稍后再确认保留。');
+    await turns.run('recover', async () => {
+      const matches = target();
+      const current = () => record === turns.snapshot().unfinished && record.turn === turnCountRef.current && matches();
+      if (!current()) return setGenError(changed);
+      const reply = record.phase === 'settlement' ? publishedReply(messagesRef.current) : undefined;
+      if (reply?.content.trim()) {
+        // 超长正文可能独占桌面末页。先找回对应的玩家行动，不能误用其他分支的自动档。
+        if (ctx.paged() && !lastRow(messagesRef.current, row => row.role === 'user') && !await ctx.ensureFull())
+          return setGenError('未能读取本轮行动，请稍后再确认保留。');
+        if (!current() || !await saves.beforeChange()) return;
+        if (!current() || lastRow(messagesRef.current, row => row.role === 'user')?.id !== record.inputId ||
+            publishedReply(messagesRef.current)?.id !== reply.id) return setGenError(changed);
+        // refreshCurrent 在首次等待前登记失败恢复信息。之后写盘失败可单独重试，不能重跑结算。
+        const saving = saves.refreshCurrent(record.turn, reply.id);
+        turns.acknowledge();
+        setGenError('');
+        await saving;
+        return;
+      }
+      // 正文未生成完、草稿或未成功发表的回合沿用原来的确认语义，不覆盖上一份完整自动档。
+      turns.acknowledge();
+      setGenError('');
+    });
+  }
+
   // 三个操作共用同一次验证。读档成功前，刷新页面也不会误执行重发或重复结算。
   const rollbackTurn = () => restorePreviousTurn('rollback');
   const regenerateTurn = () => restorePreviousTurn('regen');
@@ -81,7 +114,7 @@ export function createProgressActions(ctx: Session) {
   function reRollMvu(id: number, issueIndex?: number) {
     if (busy()) return;
     const last = messagesRef.current.at(-1);
-    if (last?.mvu?.pending && isMvuStoryRefusal(last.content)) return setGenError(storyRefusalReason);
+    if (last?.mvu?.pending && mvuGuardMode() !== 'native' && isMvuStoryRefusal(last.content)) return setGenError(storyRefusalReason);
     const anchor = replayAnchor.current;
     if (!isMvuMode()) return setGenError('请先在单机的「演化调度」中启用「MVU 同步更新」。');
     if (turns.snapshot().unfinished || last?.id !== id || !last.mvu || anchor?.id !== id || !anchor.mvuBefore) {
@@ -92,10 +125,44 @@ export function createProgressActions(ctx: Session) {
     setConfirmAction({
       title: targetIssue ? '只重算「' + targetIssue.module + '」' : '重 Roll MVU',
       desc: targetIssue ? '只请求一次，修正第 ' + targetIssue.indices!.map(i => i + 1).join('、') +
-        ' 条操作。其他模块沿用原代码。将恢复行动前的进度并重放本轮，本轮之后的面板交易和手动修改会回退。是否继续？'
-        : '保留正文、选项和已有配图，用当前 MVU 接口重新生成一次变量。新代码通过格式检查后会回到行动前重放本轮。本轮之后的手动修改会回退，包含面板消费和获得的物品。继续吗？',
+        ' 条操作。其余模块沿用原代码。重算会从行动开始时重放，期间及之后的交易和手动改动可能回退。会先备份当前进度，失败时自动恢复。继续吗？'
+        : '保留正文、选项和配图，重新请求一次变量，可能产生接口费用。从行动开始时重放，期间及之后的消费、物品和手动改动可能回退。会先备份当前进度，失败时自动恢复。继续吗？',
       run: () => { void restorePreviousTurn('mvu', id, issueIndex); },
     });
+  }
+
+  // 此时变量事务已经提交。存档失败只能重试写盘，不能再次执行操作或重新请求模型。
+  async function saveMvuChanges(turn: number, id: number, record?: ChatMessage['mvu']) {
+    try {
+      if (await saves.refreshCurrent(turn, id, record)) return;
+    } catch (error) { console.warn('[Save] MVU 更新后刷新自动存档失败', error); }
+    setGenError('MVU 更新已生效，自动存档未完成。请重试保存或另存手动档，无需再次结算。');
+  }
+
+  async function commitRepair(id: number, turn: number,
+    action: ReturnType<typeof import('./mvu/localRepair').previewLocalRepair>) {
+    const live = messagesRef.current.at(-1);
+    if (!live || live.id !== id || turnCountRef.current !== turn || !ctx.updateFloor) throw Error(changed);
+    const { book, record } = action.commit(live);
+    state.eventBookRef.current = book;
+    const anchor = replayAnchor.current;
+    let replaySaved = true;
+    if (anchor?.id === id && anchor.turn === turn && anchor.mvu) {
+      anchor.mvu.pending = undefined;
+      if (record.edited && record.appliedCode) {
+        // 楼层保留原始回复。以后重算必须沿用已确认的修正版，包括原接口未返回任何代码的情形。
+        anchor.mvu.update = record.appliedCode;
+        const before = anchor.mvuBefore;
+        if (before?.context?.storyIndices) anchor.mvuBefore = { ...before, context: { ...before.context, storyIndices: [] } };
+        if (record.replayId && (anchor.point || anchor.opening))
+          replaySaved = saveMvuReplay(state, lastRow(messagesRef.current, m => m.role === 'user'), record);
+      }
+    }
+    ctx.updateFloor(id, rows => rows.map(m => m.id === id && m.content === live.content && m.mvu?.replayId === live.mvu?.replayId
+      && m.mvu?.pending === live.mvu?.pending && m.mvu?.code === live.mvu?.code ? { ...m, mvu: record } : m));
+    useMvuRollFailure.setState({ failure: undefined, fill: undefined });
+    setGenError(replaySaved ? '' : 'MVU 更新已生效，但重算快照未能保存。重新读档后可能无法重 Roll。');
+    await saveMvuChanges(turn, id, record);
   }
 
   function repairMvu(id: number) {
@@ -106,11 +173,11 @@ export function createProgressActions(ctx: Session) {
     const input = lastRow(messagesRef.current, m => m.role === 'user');
     const turn = turnCountRef.current;
     if (!input && (turn !== 1 || ctx.paged())) return setGenError('未找到本轮玩家输入，请先展开历史。');
-    if (isMvuStoryRefusal(row.content)) return setGenError(storyRefusalReason);
+    if (mvuGuardMode() !== 'native' && isMvuStoryRefusal(row.content)) return setGenError(storyRefusalReason);
     const matches = target();
     const current = () => matches() && isMvuMode() && !turns.snapshot().unfinished && !turns.isSettling();
     const anchor = replayAnchor.current;
-    if (anchor?.id === id && anchor.displayed !== row.content) return setGenError('最新正文已编辑，不能应用旧更新。');
+    if (mvuGuardMode() !== 'native' && anchor?.id === id && anchor.displayed !== row.content) return setGenError('最新正文已编辑，不能应用旧更新。');
     const report = (error: unknown) => {
       if (current()) setGenError('MVU 本地修复未完成。' + (error instanceof Error ? error.message : '请检查原始代码。'));
     };
@@ -119,25 +186,17 @@ export function createProgressActions(ctx: Session) {
       if (!current() || busy()) return;
       const matched = anchor?.id === id && anchor.turn === turn ? anchor : undefined;
       const action = previewLocalRepair({ row, input: matched?.input ?? input?.content ?? '', turn,
-        anchor: matched?.mvuBefore, strict: mvuGuardMode() === 'manual' });
+        anchor: matched?.mvuBefore, ...mvuGuardOptions() });
       setConfirmAction({
         title: '修复并重新应用 MVU',
-        desc: '仅对本楼原始回复进行本地校验，保留正文、选项、配图和原代码。' +
+        desc: mvuGuardMode() === 'native' ? '原生模式将直接执行本楼操作。确认后写入当前进度，不核对旧快照，不再请求模型。' : '仅对本楼原始回复进行本地校验，保留正文、选项、配图和原代码。' +
           (action.sameBaseline ? '已匹配本轮行动前的变量。' : '没有匹配的行动前快照，仅允许档案和场景修复，不能重放收支。') +
           '请查看待写入的内容。确认后更新当前进度，不增加回合或请求次数。',
         preview: action.preview,
         run() {
           void turns.run('profiles', async () => {
             if (!current() || !await saves.beforeChange() || !current()) throw Error(changed);
-            const live = messagesRef.current.at(-1);
-            if (!live || !ctx.updateFloor) throw Error(changed);
-            const { book, record } = action.commit(live);
-            state.eventBookRef.current = book;
-            if (anchor?.id === id && anchor.mvu) anchor.mvu.pending = undefined;
-            ctx.updateFloor(id, rows => rows.map(m => m.id === id && m.mvu?.pending === live.mvu?.pending
-              && m.mvu?.code === live.mvu?.code ? { ...m, mvu: record } : m));
-            useMvuRollFailure.setState({ failure: undefined, fill: undefined });
-            setGenError('');
+            await commitRepair(id, turn, action);
           }).catch(report);
         },
       });
@@ -147,22 +206,44 @@ export function createProgressActions(ctx: Session) {
   type MvuEditResult = { ok: true } | { ok: false; message: string; issues?: MvuIssue[] };
 
   /** 人工修正：先严格验证修改后的代码，通过后显示待写预览，再由确认框一次性应用。 */
-  async function applyEditedMvu(id: number, code: string): Promise<MvuEditResult> {
+  async function applyEditedMvu(id: number, code: string, issueIndex?: number): Promise<MvuEditResult> {
     if (!code.trim()) return { ok: false, message: 'MVU 代码不能为空。' };
     if (busy() || !isMvuMode() || turns.snapshot().unfinished)
       return { ok: false, message: '请等当前操作完成后再人工修正 MVU。' };
     const row = messagesRef.current.at(-1);
-    if (!row?.mvu?.pending || row.id !== id || !ctx.updateFloor)
+    if (issueIndex !== undefined && row?.id === id && row.mvu && !row.mvu.pending) {
+      // 已部分写入时绝不在当前余额上再执行一遍。只允许替换未写入组，沿用单组重放的校验与备份。
+      const anchor = replayAnchor.current;
+      if (anchor?.id !== id || !anchor.mvuBefore || !anchor.mvu || anchor.displayed !== row.content ||
+          anchor.turn !== turnCountRef.current || !(anchor.point || saves.turnPoint.current || anchor.opening || saves.manualPoint.current))
+        return { ok: false, message: '缺少与本轮匹配的回退点，未执行修改。' };
+      if (mvuGuardMode() === 'native') return { ok: false, message: '请先切回本轮原用的校验模式再修改未写入组。' };
+      try {
+        const retry = retrySelection(row.mvu, issueIndex);
+        const { selection } = retry.combine(code, anchor.mvuBefore.data, mvuGuardOptions(true));
+        const manual = { code, original: row.mvu.code, guard: mvuGuardMode() };
+        setConfirmAction({
+          title: '应用「' + selection.target.module + '」的人工修正',
+          desc: '本地校验通过，只替换第 ' + selection.indices.map(i => i + 1).join('、') +
+            ' 条操作，其余沿用原代码。无需重新请求变量。将从本次行动开始时重放，之后的交易和面板修改可能回退。会先备份当前进度，失败时自动恢复。继续吗？',
+          run: () => { void restorePreviousTurn('mvu', id, issueIndex, manual); },
+        });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, message: error instanceof Error ? error.message : '未通过分组校验。' };
+      }
+    }
+    if (!row?.mvu?.pending || row.id !== id || !ctx.updateFloor || issueIndex !== undefined)
       return { ok: false, message: '只能人工修正最新一条尚未应用的 MVU 回复。' };
     const input = lastRow(messagesRef.current, m => m.role === 'user');
     const turn = turnCountRef.current;
     if (!input && (turn !== 1 || ctx.paged()))
       return { ok: false, message: '未找到本轮玩家输入，请先展开历史。' };
-    if (isMvuStoryRefusal(row.content)) return { ok: false, message: storyRefusalReason };
+    if (mvuGuardMode() !== 'native' && isMvuStoryRefusal(row.content)) return { ok: false, message: storyRefusalReason };
     const matches = target();
     const current = () => matches() && isMvuMode() && !turns.snapshot().unfinished && !turns.isSettling();
     const anchor = replayAnchor.current;
-    if (anchor?.id === id && anchor.displayed !== row.content)
+    if (mvuGuardMode() !== 'native' && anchor?.id === id && anchor.displayed !== row.content)
       return { ok: false, message: '最新正文已编辑，不能应用旧更新。' };
     let previewLocalRepair: typeof import('./mvu/localRepair').previewLocalRepair;
     let MvuEditError: typeof import('./mvu/localRepair').MvuEditError;
@@ -176,7 +257,7 @@ export function createProgressActions(ctx: Session) {
     let action: ReturnType<typeof previewLocalRepair>;
     try {
       action = previewLocalRepair({ row, input: matched?.input ?? input?.content ?? '', turn,
-        anchor: matched?.mvuBefore, code, strict: mvuGuardMode() === 'manual' });
+        anchor: matched?.mvuBefore, code, ...mvuGuardOptions() });
     } catch (error) {
       return { ok: false, message: error instanceof Error ? error.message : '修改后的代码仍未通过校验。',
         issues: error instanceof MvuEditError ? error.issues : undefined };
@@ -186,21 +267,13 @@ export function createProgressActions(ctx: Session) {
     };
     setConfirmAction({
       title: '应用人工修正的 MVU',
-      desc: '已按人工修改后的代码重新校验；原始回复仍保留。确认后更新当前进度，不增加回合，也不再请求模型。',
+      desc: mvuGuardMode() === 'native' ? '原生模式按修改后的指令直接写入。原始回复仍保留，不再请求模型。' : '已按人工修改后的代码重新校验；原始回复仍保留。确认后更新当前进度，不增加回合，也不再请求模型。',
       preview: action.preview,
       run() {
         void turns.run('profiles', async () => {
           if (!current() || !await saves.beforeChange() || !current()) throw Error(changed);
-          const live = messagesRef.current.at(-1);
-          if (!live || !ctx.updateFloor) throw Error(changed);
-          const { book, record } = action.commit(live);
-          state.eventBookRef.current = book;
-          if (anchor?.id === id && anchor.mvu) anchor.mvu.pending = undefined;
-          ctx.updateFloor(id, rows => rows.map(m => m.id === id && m.mvu?.pending === live.mvu?.pending
-            && m.mvu?.code === live.mvu?.code ? { ...m, mvu: record } : m));
+          await commitRepair(id, turn, action);
           setConfirmAction(null);
-          useMvuRollFailure.setState({ failure: undefined, fill: undefined });
-          setGenError('');
         }).catch(report);
       },
     });
@@ -215,7 +288,7 @@ export function createProgressActions(ctx: Session) {
     }
     const matches = target();
     const current = () => matches() && isMvuMode() && !turns.snapshot().unfinished && !turns.isSettling();
-    if (isMvuStoryRefusal(row.content)) return setGenError(storyRefusalReason);
+    if (mvuGuardMode() !== 'native' && isMvuStoryRefusal(row.content)) return setGenError(storyRefusalReason);
     const actor = npcId ? useNpc.getState().npcs[npcId] : undefined;
     if (npcId && !actor?.onScene) return setGenError('所选人物已不在场，请重新选择。');
     setConfirmAction({
@@ -242,7 +315,10 @@ export function createProgressActions(ctx: Session) {
             if (ac.signal.aborted || !current()) return;
             return fillMvuProfiles(input.content, row.content, id, ac.signal, current, 'automatic');
           });
-          if (result && current()) useMvuRollFailure.setState({ fill: { id, ...result }, failure: undefined });
+          if (result && current()) {
+            useMvuRollFailure.setState({ fill: { id, ...result }, failure: undefined });
+            if (result.count > 0) await saveMvuChanges(turnCountRef.current, id);
+          }
         }).catch(e => {
           if (!current()) return;
           const reason = e instanceof Error ? e.message : '请检查 MVU 接口和预设。';
@@ -256,7 +332,8 @@ export function createProgressActions(ctx: Session) {
     });
   }
 
-  async function restorePreviousTurn(mode: 'rollback' | 'regen' | 'revar' | 'mvu', rollId?: number, issueIndex?: number) {
+  async function restorePreviousTurn(mode: 'rollback' | 'regen' | 'revar' | 'mvu', rollId?: number, issueIndex?: number,
+    manual?: { code: string; original: string; guard: string }) {
     if (busy()) return;
     if (useMp.getState().status === 'connected') {
       setGenError('请先离开联机房间，再回退、重新生成或重算变量。');
@@ -297,11 +374,11 @@ export function createProgressActions(ctx: Session) {
           const anchor = replayAnchor.current;
           if (!anchor || anchor.turn !== turnCountRef.current || last?.role !== 'assistant' ||
               anchor.id !== last.id || lastUserInputRef.current !== anchor.input || !lastRawNarrativeRef.current) {
-            setGenError('缺少与本回合匹配的正文原文，无法重算变量。可以使用「重新生成」。');
+            setGenError('缺少与本回合匹配的正文原文，无法重算变量。可以使用「重新生成正文」。');
             return;
           }
           if (mode === 'revar' && !!anchor.mvu !== isMvuMode() && !anchor.input.includes('【结算任务】')) {
-            setGenError('变量模式已经切换。请切回本回合原用的模式再重算变量，或使用「重新生成」开始新结算。');
+            setGenError('变量模式已经切换。请切回本回合原用的模式再重算变量，或使用「重新生成正文」开始新结算。');
             return;
           }
           if (last.content !== anchor.displayed) {
@@ -317,7 +394,8 @@ export function createProgressActions(ctx: Session) {
             if (!before || !anchor.mvu || !last.mvu || !user || !valid()) throw Error(changed);
             setGenError('');
             const retry = issueIndex === undefined ? undefined : retrySelection(last.mvu, issueIndex);
-            const code = await turns.generate(async ac => {
+            if (manual && (!retry || last.mvu.code !== manual.original || last.mvu.pending || manual.guard !== mvuGuardMode())) throw Error(changed);
+            const code = manual && retry ? retry.combine(manual.code, before.data, mvuGuardOptions(true)) : await turns.generate(async ac => {
               try {
                 return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid, retry);
               } catch (error) {
@@ -326,12 +404,18 @@ export function createProgressActions(ctx: Session) {
             });
             if (!code) return;
             if (!valid()) throw Error(changed);
-            const { content, raw, think, images, choices } = messagesRef.current.at(-1)!;
-            reroll = { ...code, content, raw, think, images, choices };
+            const { content, raw, think, images } = messagesRef.current.at(-1)!;
+            const checkpoint = await saveBeforeReroll(messagesRef.current, turn);
+            if (!valid()) throw Error(changed);
+            reroll = { ...code, content, raw, think, images, checkpoint };
+            if (manual && reroll.selection) reroll.selection.manual = true;
           }
           activate = stageRecalculation(anchor.turn, user, {
-            input: anchor.input, narrative: lastRawNarrativeRef.current, drops: savedDrops.current, point: point ?? undefined,
-            mvu: reroll ? { ...anchor.mvu, reroll } : anchor.mvu,
+            input: anchor.input, narrative: restoreDndChoices(lastRawNarrativeRef.current, last.dndChoices),
+            drops: savedDrops.current, point: point ?? undefined,
+            // 回退标志只记录近况和操作序号，旧设置和索引从重算前的快照核验后读取。
+            mvu: anchor.mvu && { ...anchor.mvu, reroll, replayRecent: anchor.mvuBefore?.context?.recent.slice(-5000) ?? '',
+              storyIndices: anchor.mvuBefore?.context?.storyIndices },
           });
         } else if (mode === 'regen') {
           activate = stageRegeneration(turnCountRef.current, user);
@@ -346,7 +430,7 @@ export function createProgressActions(ctx: Session) {
           }
         };
         const restored = opening ? await opening.restore(matchesOpening, onRestored)
-          : await loadSlot(UNDO_ID, onRestored, { turn, point, current });
+          : await loadSlot(UNDO_ID, onRestored, { turn, point, current, ...(mode === 'mvu' && { keepContacts: true }) });
         if (!restored) throw new Error('没有可用的回退点。');
       } catch (error) {
         clearReplay();
@@ -355,5 +439,5 @@ export function createProgressActions(ctx: Session) {
     });
   }
 
-  return { setConfirmAction, runSaveAction, rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu, completeMvuProfiles };
+  return { setConfirmAction, runSaveAction, keepInterrupted, rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu, completeMvuProfiles };
 }

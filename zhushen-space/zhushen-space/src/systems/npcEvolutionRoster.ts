@@ -2,7 +2,7 @@ import { isPetLike } from './petEvolution';
 import { usePetEvo } from '../store/petEvoStore';
 import { type DriveCtx, driveOf } from './npcDrive';
 import { useMisc } from '../store/miscStore';
-import { sameWorld } from './worldScope';
+import { sameWorld, scopeOfNpc } from './worldScope';
 import { useNpc, type NpcRecord } from '../store/npcStore';
 import { useNpcEvo, type NpcScheduling } from '../store/npcEvoStore';
 import { type RosterGateItem, localNameScan, runRosterGate } from './rosterGate';
@@ -18,7 +18,8 @@ const petRoutedAway = (n: NpcRecord) => isPetLike(n) && usePetEvo.getState().set
 
 // 筛选必须早于好友和离场名额分配。回包时也要重查，玩家可能已归档或切换世界。
 export function availableNpc(n: NpcRecord | undefined): n is NpcRecord {
-  return !!n && !n.archived && n.frozenAt == null && !petRoutedAway(n);
+  return !!n && !n.archived && !n.isCanonLocked && n.frozenAt == null && !petRoutedAway(n) &&
+    (scopeOfNpc(n) !== 'world' || !n.worldName || sameWorld(n.worldName, useMisc.getState().worldName));
 }
 
 /* 驱动力上下文：任务面板 + 当前世界的近期大事 + 最近正文。名字命中即算有关联（见 systems/npcDrive）。 */

@@ -1,7 +1,7 @@
 import { useCharacters } from '../store/characterStore';
 import { newLogId, useCombat, type BattleState, type CombatStatBlock, type Combatant } from '../store/combatStore';
 import { useMp } from '../store/multiplayerStore';
-import { advanceTurn, buildCombatant, checkEnd, rollInitiative } from './combatEngine';
+import { advanceTurn, applyRaidStrike, buildCombatant, checkEnd, rollInitiative } from './combatEngine';
 import { mpClient } from './mpClient';
 import type { RaidBoss, RaidDungeon } from './raidBoss';
 import type { RaidCombatContext } from './raidCombat';
@@ -220,21 +220,33 @@ export function createRaidRounds({ raidRef, currentEncounterRef, finishBattle }:
     }
     // 点名：先结算上回合标记的重击，再每 2 回合标记新目标（下回合落下）
     if (raid.marked && b.round > raid.marked.round) {
-      const x = ensure(); const p = x.participants[raid.marked.id];
-      if (p && !p.left && p.curHp > 0) {
-        const dmg = Math.max(1, Math.round((raid.boss.attrs.str || 20) * 2)); p.curHp = Math.max(0, p.curHp - dmg);
-        let extra = '';
-        if (currentEncounterRef.current?.encId === 'stun' && !p.status?.some((s) => s.combat?.cannotAct)) {   // 眩龙·麻痹点名：点名重击附带眩晕
-          p.status = [...(p.status || []), { id: `cs_stun_${Date.now()}`, name: '麻痹', emoji: '⚡', tone: 'debuff', type: '减益', effect: '麻痹·无法行动', startTurn: x.round, durationTurns: 1, addedAt: Date.now(), combat: { cannotAct: true } }];
-          extra = ' 并被麻痹（1 回合无法行动）';
+      const x = ensure();
+      const hit = applyRaidStrike(x, Math.max(1, Math.round((raid.boss.attrs.str || 20) * 2)));
+      if (hit) {
+        const p = x.participants[hit.id];
+        const name = x.initialState[hit.id].name;
+        const target = x.initialState[raid.marked.id].name;
+        const intercept = hit.id === raid.marked.id ? `${name} 承受点名重击` : `${name} 替 ${target} 挡下点名重击`;
+        const details = [intercept, hit.defending && '防御减半', `护盾吸收 ${hit.absorbed} 点`, `实际损失 ${hit.lost} 点生命${hit.note}`];
+        if (currentEncounterRef.current?.encId === 'stun' && p.curHp > 0) {
+          if (hit.lost === 0) details.push('未受伤，免于麻痹');
+          else if (!p.status.some(s => s.combat?.cannotAct)) {
+            p.status.push({ id: newLogId(), name: '麻痹', emoji: '⚡', tone: 'debuff', type: '减益', effect: '麻痹·无法行动', startTurn: x.round, durationTurns: 1, addedAt: Date.now(), combat: { cannotAct: true } });
+            details.push(`${name} 麻痹 1 回合`);
+          }
         }
-        x.log = [...x.log, raidLog(x.round, `🎯 点名重击落在 ${x.initialState[raid.marked.id]?.name} 身上，重创 ${dmg}${extra}！`)];
+        const text = details.filter(Boolean).join('，') + '。';
+        x.log.push({ ...raidLog(x.round, '🎯 ' + text), text });
       }
       raid.marked = undefined;
     }
     if (!raid.marked && b.round % 2 === 1) {
       const x = ensure(); const ps = alivePlayers(x);
-      if (ps.length) { const tid = ps[Math.floor(Math.random() * ps.length)]; raid.marked = { id: tid, round: x.round }; x.log = [...x.log, raidLog(x.round, `🎯 ${raid.boss.name} 锁定了 ${x.initialState[tid]?.name}——下回合将重击，速作防护！`)]; }
+      if (ps.length) {
+        const tid = ps[Math.floor(Math.random() * ps.length)];
+        raid.marked = { id: tid, round: x.round };
+        x.log.push(raidLog(x.round, `🎯 ${raid.boss.name} 锁定了 ${x.initialState[tid].name}，下轮重击。防御可减半，队友可用保护代挡，承伤者的剩余护盾生效。`));
+      }
     }
     // 三龙差异化机制 + 龙王军团（副本专属·按当前 encounter 区分）
     const encId = currentEncounterRef.current?.encId;

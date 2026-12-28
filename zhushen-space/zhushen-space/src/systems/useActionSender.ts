@@ -2,10 +2,11 @@ import { flushSync } from 'react-dom';
 import type { Dispatch, SetStateAction } from 'react';
 import { isDesktop } from '../platform';
 import { useComposer } from '../store/composerStore';
+import { useDice } from '../store/diceStore';
 import { useMp } from '../store/multiplayerStore';
-import { setLastUserMessage } from '../store/promptOverrideStore';
 import { useSettings } from '../store/settingsStore';
-import { runAutoDice } from './autoDice';
+import { commitStoryHistory, runAutoDice, storyActorKey, type AutoDiceOut } from './autoDice';
+import { repeatsFailedCheck, storyContext } from './storyTurn';
 import { captureBackground } from './backgroundTasks';
 import { ensureBuiltins } from './builtinPresets';
 import type { ImageQueue } from './inputImages';
@@ -15,7 +16,6 @@ import { prepareRoomAction, useHostWait, type QueuedInput } from './mpActions';
 import type { useMpEvents } from './mpEvents';
 import { sameRoomTurn } from './mpSession';
 import type { createNarrativePipeline } from './narrativePipeline';
-import type { NarrativePlanning } from './narrativePlanning';
 import type { NarrativeState } from './narrativeState';
 import type { createNarrativeViews } from './narrativeViews';
 import { resolveActivePreset } from './presetStartup';
@@ -26,7 +26,7 @@ import type { useConversation } from './useConversation';
 import type { useTurnReviews } from './useTurnReviews';
 import type { useTurnSaves } from './useTurnSaves';
 
-type SendOptions = { auto?: () => boolean; queued?: QueuedInput; forceMpSend?: boolean; replay?: { images?: string[]; submitted(): void } };
+type SendOptions = { auto?: () => boolean; queued?: QueuedInput; forceMpSend?: boolean; replay?: { images?: string[]; decision?: AutoDiceOut; submitted(): void } };
 
 interface Session {
   turns: TurnManager;
@@ -40,19 +40,17 @@ interface Session {
   pending(): boolean;
   editing: boolean;
   reviewing: boolean;
-  planning: NarrativePlanning;
   reviews: ReturnType<typeof useTurnReviews>;
   views: Pick<ReturnType<typeof createNarrativeViews>, 'renderInput'>;
   callApi: ReturnType<typeof createNarrativePipeline>['callApi'];
   runPovTurn: ReturnType<typeof useMpEvents>['runPovTurn'];
-  stopGeneration(): void;
   stopAutoAdvance(): void;
 }
 
 /** 联机等待、手动发送、循环推进与回退重发只在这里申请发送锁。 */
 export function useActionSender(session: Session) {
   const { turns, state, saves, messagesRef, msgId, attachments, setGenError,
-    callApi, planning, reviews, runPovTurn, stopGeneration, stopAutoAdvance } = session;
+    callApi, reviews, runPovTurn, stopAutoAdvance } = session;
   const { pageRef, hydrated, turn: tailTurn, beginTail, endTail, ensureFull, setMessages } = session.conversation;
   const { lastUserInputRef, invalidateReplay } = state;
   const { renderInput } = session.views;
@@ -100,7 +98,6 @@ export function useActionSender(session: Session) {
         stopAutoAdvance();
         if (current()) setGenError('本次行动未完成。' + (error instanceof Error ? error.message : String(error)));
       } finally {
-        planning.clearDraft();
         if (tailTurn.current) endTail();
         if (turns.snapshot().unfinished && !turns.isSettling()) stopAutoAdvance();
       }
@@ -131,80 +128,89 @@ export function useActionSender(session: Session) {
       sendOpts.queued?.sent();
     }
     const route = await prepareRoomAction({
+      settled: () => turns.waitForSettlement(null),
       text, images: turnImages, current, canCommit, error: setGenError, force: sendOpts.forceMpSend,
       hold, saves, consume: submitted, pov: runPovTurn, invalidate: invalidateReplay, stop: stopAutoAdvance,
       append(content) {
+        const mp = useMp.getState();
+        const mpActionKey = mp.role === 'player' && mp.room && mp.mySeatId && mp.turn
+          ? [mp.room.roomId, mp.mySeatId, mp.turn.turnId].join('/') : undefined;
         const id = ++msgId.current;
-        setMessages(rows => [...rows, { id, role: 'user', content }]);
+        setMessages(rows => {
+          if (mpActionKey && rows.some(row => row.mpActionKey === mpActionKey))
+            return rows.map(row => row.mpActionKey === mpActionKey ? { ...row, content } : row);
+          return [...rows, { id, role: 'user', content, mpActionKey }];
+        });
       },
       remember(input) { lastUserInputRef.current = input; },
     });
-    if (!route || !current()) return;
-    const { connected, effectiveText } = route;
+    if (!route) return;
+    try {
+      if (!current()) return;
+      const { connected, effectiveText } = route;
 
-    const history = messagesRef.current;
-    const matching = captureTurnTarget(() => messagesRef.current, state.capturePublication());
-    const valid = () => current() && matching();
-    // 检定和审核期间允许取消，但不能把旧历史的决定提交到编辑后的新对话。
-    try { planning.startMindflowForTurn(text, history); }
-    catch (error) { console.warn('[心流] 本回合跳过', error); }
-    const { userDisplayText, userPromptText } = renderInput(effectiveText, resolveActivePreset(useSettings.getState()));
-    const narrative = await submitTurn({
-      text, prompt: userPromptText, history, images: turnImages, startedAt,
-      connected, auto: !!sendOpts.auto, skipOutline: !!sendOpts.replay,
-      current: valid, roll: input => runAutoDice(input, valid), generate: callApi,
-      settings() {
-        const s = useSettings.getState();
-        return { outline: s.outlineEnabled, planningReview: s.planningReview,
-          guidance: s.plotGuidance };
-      },
-      reviewDice: result => reviews.reviewDice(text, result, valid),
-      review: (mode, apiText, dice) => mode === 'outline'
-        ? reviews.reviewOutline(apiText, history, dice, turnImages, callApi, stopGeneration)
-        : planning.runPlanReview(apiText, history),
-      async checkpoint() {
-        if (turns.snapshot().generating) {
-          setGenError('上一份审核稿正在停止，请稍后重新发送。');
-          return false;
-        }
-        if (!await saves.beforeTurn(() => {
-          if (!canCommit() || !matching()) return false;
-          reserved = true;
+      const history = messagesRef.current;
+      const diceSettings = useDice.getState().settings;
+      if (!connected && !sendOpts.replay && diceSettings.enabled && diceSettings.autoMode &&
+          repeatsFailedCheck(history, text, turnImages, diceSettings.mode, storyActorKey)) {
+        stopAutoAdvance();
+        setGenError('这次行动已检定失败。请换一种做法，或写明新的条件再尝试。');
+        return;
+      }
+      const context = !connected && !sendOpts.replay?.decision ? storyContext(history) : '';
+      const matching = captureTurnTarget(() => messagesRef.current, state.capturePublication());
+      const valid = () => current() && matching();
+      // 检定和审核期间允许取消，但不能把旧历史的决定提交到编辑后的新对话。
+      const { userDisplayText, userPromptText } = renderInput(effectiveText, resolveActivePreset(useSettings.getState()));
+      const narrative = await submitTurn({
+        text, prompt: userPromptText, history, images: turnImages, startedAt,
+        connected,
+        decision: sendOpts.replay?.decision,
+        current: valid, roll: input => runAutoDice(input, valid, context, history, !!sendOpts.auto), generate: callApi,
+        reviewDice: result => reviews.reviewDice(text, result, valid, context),
+        async checkpoint() {
+          if (turns.snapshot().generating) {
+            setGenError('上一轮正文正在停止，请稍后重新发送。');
+            return false;
+          }
+          if (!await saves.beforeTurn(() => {
+            if (!canCommit() || !matching()) return false;
+            reserved = true;
+            return true;
+          })) {
+            stopAutoAdvance();
+            return false;
+          }
           return true;
-        })) {
-          stopAutoAdvance();
-          return false;
-        }
-        return true;
-      },
-      append(cards) {
-        const userMsg: ChatMessage = {
-          id: ++msgId.current, role: 'user', content: userDisplayText,
-          ...(userDisplayText !== effectiveText && { raw: effectiveText }),
-          ...(turnImages.length && { inputImages: turnImages }),
-          ...(cards.length && { dice: cards }),
-        };
-        const add = () => setMessages(prev => [...prev, userMsg]);
-        submitted();
-        sendOpts.replay?.submitted();
-        if (isDesktop() && !connected) {
-          flushSync(add);
-          return userMsg.id;
-        }
-        add();
-      },
-      withdraw() {
-        if (!live()) return;
-        if (!matching()) {
-          setGenError('对话在审核期间已改变，本次行动未发送。请检查后重新发送。');
-          return;
-        }
-        // 细纲和规划暂借提示词里的玩家输入。审核取消后，手动重算仍使用上次已提交的行动。
-        setLastUserMessage(lastUserInputRef.current);
-        if (draft && useComposer.getState() !== draft) useComposer.getState().update(value => returnTurnDraft(value, text));
-      },
-    });
-    route.publish(narrative);
+        },
+        append(cards, block) {
+          const userMsg: ChatMessage = {
+            id: ++msgId.current, role: 'user', content: userDisplayText,
+            ...(userDisplayText !== effectiveText && { raw: effectiveText }),
+            ...(turnImages.length && { inputImages: turnImages }),
+            ...(cards.length && { dice: cards }),
+            ...(!connected && { diceBlock: block }),
+          };
+          const add = () => setMessages(prev => [...prev, userMsg]);
+          submitted();
+          sendOpts.replay?.submitted();
+          const anchor = isDesktop() && !connected;
+          if (anchor) flushSync(add);
+          else add();
+          if (!sendOpts.replay?.decision && cards.length) commitStoryHistory(cards);
+          if (anchor) return userMsg.id;
+        },
+        withdraw() {
+          if (!live()) return;
+          if (!matching()) {
+            setGenError('对话在审核期间已改变，本次行动未发送。请检查后重新发送。');
+            return;
+          }
+          if (draft && useComposer.getState() !== draft) useComposer.getState().update(value => returnTurnDraft(value, text));
+        },
+      });
+      await route.publish(narrative);
+    } finally { route.release?.(); }
   }
 
   return { sendMessage, waitingSubmit, forceHostSend, cancelHostSend };

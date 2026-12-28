@@ -1,6 +1,7 @@
 'use strict';
 // 将完整窗口缩到两回合，用相同库存比较相邻两轮的真实请求。只连接本地夹具。
 const assert = require('node:assert/strict');
+const { load } = require('js-yaml');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
 const names = ['赤铜砂','霜石粉','风铃木','云纹布','白骨片','银月花','琥珀粉','明光石'];
 const goods = names.map((name, i) => ({ op: 'insert', path: '/新增物品/-',
@@ -20,7 +21,7 @@ async function scenario(browser, mode) {
     respond({ prompt }) {
       const update = prompt.includes('【MVU 独立更新');
       const yaml = prompt.match(/<status_current_variable>\n([\s\S]*?)\n<\/status_current_variable>/)?.[1] ?? '';
-      requests.push({ turn, update, yaml });
+      requests.push({ turn, update, yaml, prompt });
       const story = turn === 1 ? '你领到' + names.join('、') + '各三份。' :
         turn === 2 ? '你停下来歇了一会儿。' : '你仔细查看了赤铜砂，确认仍有三份。';
       if (separate && !update) return story;
@@ -43,6 +44,18 @@ async function scenario(browser, mode) {
       assert.deepEqual(result.live.items, initial);
     }
     assert.equal(requests.length, separate ? 6 : 3);
+    for (const { yaml, prompt, update } of requests) {
+      const table = load(yaml);
+      for (const name of ['万族','领地','冒险团','剧情弧','原著路线','经济','传闻','世界事件','世界历','穿搭','世界声誉','成就','返场NPC','副职业','势力','_势力归档']) {
+        assert.ok(!Object.hasOwn(table, name), name);
+        assert.ok(!prompt.includes('\n  ' + name + ':\n    type:'), name);
+      }
+      assert.deepEqual(table.交易事件, []);
+      assert.ok(!prompt.includes('/返场NPC/-'));
+      if (update || !separate) assert.ok(prompt.includes('/NPC/原编号/在场'));
+      assert.ok(table.物品 && table.任务 && table.能量条 && table.NPC);
+      if (update || !separate) assert.ok(prompt.includes('/交易事件/-'));
+    }
     for (const update of separate ? [true, false] : [false]) {
       const get = n => requests.find(r => r.turn === n && r.update === update).yaml;
       assert.match(get(2), /特有用途7/);

@@ -1,7 +1,7 @@
 import { cancelBackground } from './backgroundTasks';
 import { beginBackgroundGeneration } from '../platform/backgroundGeneration';
 
-/** 所有可能替换当前对话的入口共用一个操作锁。一次发送可先生成细纲，再生成正文。 */
+/** 所有可能替换当前对话的入口共用一个操作锁。 */
 export type TurnOperation = 'send' | 'world' | 'create' | 'recover' | 'restore' | 'save' | 'clear' | 'profiles';
 type TurnRecord = { turn: number; inputId: number; phase: 'generation' | 'settlement' };
 const RECORD_KEY = 'drpg-unfinished-turn-v1';

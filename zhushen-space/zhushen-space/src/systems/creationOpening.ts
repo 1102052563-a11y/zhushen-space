@@ -1,4 +1,4 @@
-import type { CreationData } from './characterCreation';
+import { displayAge, type CreationData } from './characterCreation';
 import { formatCreationTalent } from './creationTalent';
 
 /* 角色创建·开场白：用创建数据填充模板（设置里有自定义则用自定义） */
@@ -39,8 +39,9 @@ export function buildOpening(d: CreationData, customOpening?: string): string {
       cha: String(A.cha), 魅: String(A.cha),
       luck: String(A.luck), 幸: String(A.luck),
     };
-    return custom.replace(/\$\{([^}]+)\}/g, (m, key) => {
+    return custom.replace(/\$\{([^}]+)\}/g, (m, key, offset) => {
       const k = String(key).trim();
+      if ((k === '年龄' || k === 'age') && /^\s*岁/.test(custom.slice(offset + m.length))) return vars[k].replace(/\s*岁$/, '');
       return Object.prototype.hasOwnProperty.call(vars, k) ? vars[k] : m;
     });
   }
@@ -49,7 +50,7 @@ export function buildOpening(d: CreationData, customOpening?: string): string {
   const talent = d.talentName || '（未觉醒）';
   const talentFmt = talentFull || '（未觉醒）';   // 天赋·正文固定格式整行
   const talentDesc = [d.talentEffect, d.talentDesc].filter(Boolean).join('；') || '（尚无明确说明，等待在试炼中显现）';
-  const pastLife = `${d.age || '未知'}岁 · ${d.prevProfession || '普通人'}${d.personality ? `（${d.personality}）` : ''}`;
+  const pastLife = `${displayAge(d.age)} · ${d.prevProfession || '普通人'}${d.personality ? `（${d.personality}）` : ''}`;
   const persona = d.personalityDetail?.trim() || d.personality?.trim() || '';   // 性格：优先用详细描述，回退到简短特质
   const contractNo = d.contractId || '随机分配中';
   return [

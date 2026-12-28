@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import { rollChestPlan, type ChestLootPlan } from '../systems/chestEngine';
+import { chestRoller, isChest, rollChestPlan, type ChestLootPlan } from '../systems/chestEngine';
 import type { InventoryItem } from './itemStore';
+import { isLoanItem } from '../systems/mpExchangeGuard';
 
 /* ════════════════════════════════════════════
    开箱 store（瞬时会话·不持久化）— 批量版
@@ -37,6 +38,7 @@ export interface ChestJob {
   chestId: string;
   chestName: string;
   gradeDesc: string;
+  source: string;
   plan: ChestLootPlan;
   loot: ChestProduct[] | null;
   status: ChestJobStatus;
@@ -56,6 +58,24 @@ export interface ChestSession {
 /** 单次批量开箱上限（防 API 轰炸 / 预览过长）。*/
 export const CHEST_BATCH_MAX = 10;
 
+// 保留旧档中漏标的物品手动开启入口，但不能把刚领到的奖励当作新宝箱反复开启。
+export function canSelectChest(it: InventoryItem, manual: boolean) {
+  if (isLoanItem(it) || it.equipped || it.locked || it.archived ||
+      !Number.isSafeInteger(it.quantity) || it.quantity <= 0) return false;
+  if (isChest(it)) return true;
+  // 旧存档允许补选漏标的战利品容器，避免把普通装备、钥匙或一堆矿石当作奖励箱。
+  if (!manual || it.gems?.length || it.enhanceLevel || ['武器', '防具', '饰品', '宝石', '法宝', '载具'].includes(it.category) ||
+      (it.tags ?? []).includes('开箱') || /钥匙|钥$|碎片|图纸|残片|兑换券|弹匣|工具箱|背包/.test(it.name)) return false;
+  return /箱|匣|礼物|盒|礼包|包裹|密袋|钱袋|福袋|礼袋|锦囊|封印罐|宝罐|补给包|奖励包/.test(it.name + ' ' + (it.subType ?? '')) ||
+    /(?:开启|打开|拆开|解封|开封)(?:后|可|有机会|获得|随机|时|即可)/.test((it.effect ?? '') + ' ' + (it.intro ?? ''));
+}
+
+// 只记录开箱会读到的来源字段。换装、锁定、归档另由 validateMaterials 检查。
+export function chestSource(it: InventoryItem) {
+  return JSON.stringify([it.id, it.addedAt, it.quantity, it.name, it.gradeDesc, it.category, it.subType,
+    it.intro, it.origin, it.effect, it.appearance, it.acquisition, it.tags, it.numeric?.grade, it.score]);
+}
+
 function freshSession(): ChestSession {
   return { selection: {}, tendency: '', jobs: [], phase: 'select' };
 }
@@ -68,12 +88,12 @@ interface ChestState {
   setTendency: (t: string) => void;
 
   /** 展开 selection → jobs（每只掷一次 plan·计入开启者幸运）+ 进入 generating。chests=当前背包快照，luck=开启者有效幸运。 */
-  startBatch: (chests: InventoryItem[], luck?: number) => { ok: boolean; why?: string };
+  startBatch: (chests: InventoryItem[], luck?: number, manual?: boolean) => { ok: boolean; why?: string };
   setJobLoot: (jobId: string, loot: ChestProduct[]) => void;
   setJobError: (jobId: string, msg: string) => void;
   toPreview: () => void;
   setError: (msg: string) => void;
-  resetResults: () => void;     // 重新生成：清所有 job loot（plan 保留·同批品级）→ generating
+  resetResults: (failedOnly?: boolean) => void;
   backToSelect: () => void;     // 放弃预览：清 jobs 回选箱台（保留 selection/tendency·未消耗任何东西）
   endSession: () => void;       // 关面板/确认后：整会话清空
 }
@@ -83,16 +103,18 @@ export const useChest = create<ChestState>((set, get) => ({
 
   setSelectQty: (chestId, qty, maxQty) =>
     set((s) => {
-      const n = Math.max(0, Math.min(Math.floor(qty) || 0, Math.max(1, Math.floor(maxQty) || 1)));
+      if (s.session.phase !== 'select' || !chestId || !Number.isFinite(qty) || !Number.isFinite(maxQty)) return s;
+      const n = Math.max(0, Math.min(Math.floor(qty), Math.floor(maxQty)));
       const selection = { ...s.session.selection };
       if (n <= 0) delete selection[chestId]; else selection[chestId] = n;
       return { session: { ...s.session, selection } };
     }),
 
-  clearSelection: () => set((s) => ({ session: { ...s.session, selection: {} } })),
-  setTendency: (t) => set((s) => ({ session: { ...s.session, tendency: t } })),
+  clearSelection: () => set((s) => s.session.phase === 'select' ? { session: { ...s.session, selection: {}, error: undefined } } : s),
+  setTendency: (t) => set((s) => s.session.phase === 'select' ? { session: { ...s.session, tendency: t } } : s),
 
-  startBatch: (chests, luck = 0) => {
+  startBatch: (chests, luck = 0, manual = false) => {
+    if (get().session.phase !== 'select') return { ok: false, why: '当前批次尚未结束' };
     const sel = get().session.selection;
     const total = Object.values(sel).reduce((a, b) => a + b, 0);
     if (total <= 0) return { ok: false, why: '请先勾选要开启的宝箱' };
@@ -101,18 +123,20 @@ export const useChest = create<ChestState>((set, get) => ({
     const stamp = Date.now();
     for (const [chestId, count] of Object.entries(sel)) {
       const chest = chests.find((x) => x.id === chestId);
-      if (!chest) continue;
-      const n = Math.min(count, Math.max(1, Math.floor(chest.quantity) || 1));
-      for (let i = 0; i < n; i++) {
+      if (!chest || !canSelectChest(chest, manual) || !Number.isSafeInteger(count) || count < 1 || count > chest.quantity) {
+        return { ok: false, why: '所选宝箱数量不足或已不可用，请重新选择。' };
+      }
+      const source = chestSource(chest);
+      for (let i = 0; i < count; i++) {
         jobs.push({
           jobId: `${chestId}#${i}#${stamp}${Math.random().toString(36).slice(2, 6)}`,
           chestId, chestName: chest.name, gradeDesc: chest.gradeDesc,
-          plan: rollChestPlan(chest, luck), loot: null, status: 'pending',
+          source, plan: rollChestPlan(chest, luck, chestRoller(chest, i)), loot: null, status: 'pending',
         });
       }
     }
     if (!jobs.length) return { ok: false, why: '所选宝箱已不在储存空间' };
-    set((s) => ({ session: { ...s.session, jobs, phase: 'generating', error: undefined } }));
+    set((s) => ({ session: { ...s.session, selection: { ...sel }, jobs, phase: 'generating', error: undefined } }));
     return { ok: true };
   },
 
@@ -123,7 +147,12 @@ export const useChest = create<ChestState>((set, get) => ({
 
   toPreview: () => set((s) => ({ session: { ...s.session, phase: 'preview' } })),
   setError: (msg) => set((s) => ({ session: { ...s.session, error: msg, phase: s.session.phase === 'generating' ? 'select' : s.session.phase } })),
-  resetResults: () => set((s) => ({ session: { ...s.session, phase: 'generating', error: undefined, jobs: s.session.jobs.map((j) => ({ ...j, loot: null, status: 'pending', error: undefined })) } })),
+  resetResults: (failedOnly = false) => set((s) => {
+    if (s.session.phase !== 'preview' || (failedOnly && !s.session.jobs.some(j => j.status === 'error'))) return s;
+    const jobs = s.session.jobs.map((j): ChestJob => failedOnly && j.status === 'done'
+      ? j : { ...j, loot: null, status: 'pending', error: undefined });
+    return { session: { ...s.session, phase: 'generating', error: undefined, jobs } };
+  }),
   backToSelect: () => set((s) => ({ session: { ...s.session, jobs: [], phase: 'select', error: undefined } })),
 
   endSession: () => set({ session: freshSession() }),

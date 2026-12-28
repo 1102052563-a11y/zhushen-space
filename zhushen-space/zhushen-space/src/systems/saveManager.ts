@@ -1,4 +1,6 @@
 import { saveDb } from './saveDb';
+import { latestStoryExcerpt, importedExcerpt } from './storyExcerpt';
+import { keepContacts } from './mvu/keepContacts';
 import { downloadFile } from '../platform/downloadFile';
 import { PLUGIN_CHAT_KEY, restoredPluginChatId } from './pluginChatIdentity';
 import { assertCompleteChat, readMessageWindow } from './messageWindow';
@@ -34,7 +36,7 @@ import { usePlayer, DEFAULT_PLAYER_PROFILE } from '../store/playerStore';
 import { useResource } from '../store/resourceStore';
 import { useVariables } from '../store/variableStore';
 import { beginGameVariableMode, useVariableMode, VARIABLE_MODE_KEY } from '../store/variableMode';
-import { walletReset } from './ledger/walletCore';   // Step 10 货币事件核心（drpg-wallet·自管 localStorage）
+import { walletReset, walletTrail } from './ledger/walletCore';
 import { itemCoreReset } from './ledger/itemCore';   // Step 10 物品事件核心（drpg-items-core·现搬 IndexedDB）
 import { npcCoreReset } from './ledger/npcCore';   // Step 10 NPC 事件核心（drpg-npc-core·现搬 IndexedDB）
 import { flagCoresReseed } from './ledger/preloadCores';   // 阶段1：读档/新游戏 reload 前标记事件核心重播
@@ -56,6 +58,7 @@ import { useCharacters } from '../store/characterStore';
 import { useMemory } from '../store/memoryStore';
 import { useMisc } from '../store/miscStore';
 import { useCalendar } from '../store/calendarStore';
+import { ADVISOR_KEY, useAdvisor } from '../store/advisorStore';
 import { useLocations } from '../store/locationStore';
 import { useBioCycle } from '../store/bioCycleStore';
 import { useTraining } from '../store/trainingStore';
@@ -81,7 +84,6 @@ import { useFieldHistory } from '../store/fieldHistoryStore';
 import { useLoadout } from '../store/loadoutStore';
 import { useShop } from '../store/shopStore';
 import { useCanonRoute } from '../store/canonRouteStore';
-import { useArc } from '../store/arcStore';   // 🧭 故事弧线（借鉴story-oracle）：长线引导进度
 import { clearJoySessions } from '../store/joyStore';
 import { logWarn } from '../utils/log';
 import { writeB1Mirror, clearB1Mirror } from './b1Mirror';
@@ -125,10 +127,10 @@ const STORES: { key: string; api: any; clear?: () => void }[] = [
   { key: 'drpg-memory',     api: useMemory },      // 保留
   { key: 'drpg-misc',       api: useMisc, clear: () => { const m = useMisc.getState(); m.clearMisc(); m.setTime({ paradiseTime: '', worldTime: '', worldName: '' }); m.setWeather(''); } },
   { key: 'drpg-calendar',   api: useCalendar, clear: () => useCalendar.getState().clearAll() },   // 世界历(节日/生日/纪念日)：进度数据,随存档快照、新游戏清空
+  { key: ADVISOR_KEY,       api: useAdvisor, clear: () => useAdvisor.getState().clear() },
   { key: 'drpg-locations',  api: useLocations, clear: () => useLocations.getState().clearAll() }, // 🗺 已探索地点树(足迹+纪要·借鉴V3.2)：进度数据,随存档快照、新游戏清空
   { key: 'drpg-biocycle',   api: useBioCycle, clear: () => useBioCycle.getState().clearAll() },     // 🌸 生理周期(锚点绑本档时间线·借鉴V3.2)：进度数据,随存档快照、新游戏清空
   { key: 'drpg-training',   api: useTraining, clear: () => useTraining.getState().clearAll() },     // 🔗 调教系统(名册+对话·聊的是本档人物)：进度数据,随存档快照、新游戏清空
-  { key: 'drpg-arc',        api: useArc, clear: () => useArc.getState().clearAll() },             // 🧭 故事弧线（长线引导进度·借鉴story-oracle）：随存档快照、新游戏清空；并进 ROLLBACK_KEYS（判定挂杂项阶段会漂移）
   { key: 'drpg-theater',    api: useTheater },   // 🎭 小剧场·花样模板：玩家资产(非本档进度)→**不给 clear**,随新游戏保留
   { key: 'drpg-stickers',   api: useStickers },  // 😊 表情包库(名称→URL·借鉴Abstract外置手机)：玩家资产→**不给 clear**,随新游戏保留
   { key: 'drpg-channel',    api: useChannel, clear: () => useChannel.getState().clearChannel() },
@@ -169,7 +171,6 @@ const ROLLBACK_KEYS = new Set([
   'drpg-variables',
   'drpg-items', 'drpg-player-evo', 'drpg-npc', 'drpg-faction', 'drpg-territory',
   'drpg-team', 'drpg-characters', 'drpg-misc', 'drpg-cosmos', 'drpg-loadout',   // loadout 必须跟 drpg-characters 一起回滚，否则「出战∪替补」不变量错位
-  'drpg-arc',   // 🧭 故事弧线：过拍判定挂杂项阶段（随演化漂移），必须跟 drpg-misc 一起回卷，否则「正文回退了、拍却过了」
 ]);
 export function rollbackEvoDomains(snap: { turn: number; stores: Record<string, string> }): string[] {
   const restored: string[] = [];
@@ -220,14 +221,22 @@ function snapshotStores(): Record<string, string> {
     const v = gameStorage.getItem(key);
     if (v != null) out[key] = v;
   }
+  // 网页与桌面均保存钱包的展示流水，不向 localStorage 塞入整个事件账本。
+  try {
+    const raw = out['drpg-items'];
+    const trail = raw && walletTrail({ ...useItems.getState().currency });
+    if (trail) {
+      const items = JSON.parse(decompressMaybe(raw) || 'null');
+      if (isRecord(items?.state)) {
+        items.state.savedWalletTrail = trail;
+        out['drpg-items'] = isCompressed(raw) ? compressWithMark(JSON.stringify(items)) : JSON.stringify(items);
+      }
+    }
+  } catch (error) { logWarn('saveManager.walletTrail', error); }
   return out;
 }
 
 function buildPreview(messages: any[], fromLive: boolean): SlotPreview {
-  let last = '';
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'assistant') { last = messages[i].content ?? ''; break; }
-  }
   return {
     // 回合数 = 本存档**累计总回合数**（持久化 miscStore.turnCount，跨任务世界不归零，与状态栏 turnCountRef 同源）；
     // 旧档无此值则回退"对话用户消息数"。不能只用对话里的用户消息数——进入世界会清空对话，会把回合数重置成新世界局部数。
@@ -235,7 +244,7 @@ function buildPreview(messages: any[], fromLive: boolean): SlotPreview {
     turn: useMisc.getState().turnCount || (fromLive ? 0 : messages.reduce((n, m) => n + Number(m.role === 'user'), 0)),
     playerName: usePlayer.getState().profile.name || '主角',
     location: useMisc.getState().worldName || '',
-    lastText: String(last).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().slice(0, 90),
+    lastText: latestStoryExcerpt(messages),
   };
 }
 
@@ -612,6 +621,12 @@ async function readRestoreSource(id: string): Promise<RestoreSource | undefined>
   if (slot) return { slot, history };
 }
 
+/** 仅取重算前滚动档中的原楼回放记录。只读，不恢复存档或访问当前状态中的回放数据。 */
+export async function readMvuReplayFromSlot(id: string) {
+  const source = await readRestoreSource(id);
+  return (source?.head?.stores ?? source?.slot?.data.stores)?.[MVU_REPLAY_KEY];
+}
+
 /* 桌面端在同一笔 SQLite 事务中切换游戏状态、图片引用、当前对话、随档归档与回退点。
    网页端保留原有储存位置。两端都在完成后重载，重新初始化各 store。 */
 export async function loadSlot(id: string, onRestored?: () => void, check?: TurnRollback | ManualUndo): Promise<boolean> {
@@ -634,6 +649,11 @@ export function captureMvuOpening(input: string) {
 }
 
 export function reviveMvuOpening(input: string, source: Record<string, string>) {
+  // 旧版首轮快照可能带有已移除的进度。只在副本上剔除该项，其他未知字段仍需拦截。
+  if (isRecord(source) && Object.hasOwn(source, 'drpg-arc')) {
+    source = { ...source };
+    delete source['drpg-arc'];
+  }
   if (!input.trim() || !isRecord(source) || Object.entries(source).some(([key, value]) =>
     typeof value !== 'string' || key === MVU_REPLAY_KEY || key === PLUGIN_CHAT_KEY ||
     key === 'drpg-settings' || key === 'drpg-image-gen' || (key !== TURN_POINT_KEY && !SAVED_KEYS.has(key))))
@@ -693,11 +713,8 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
   // - 快照里没有 → **只清【较新功能的进度缓存】**（防上一局的 潜能点/装备套装 等泄漏进读入的旧档）；
   //   **核心存档（主角技能/天赋/副职业·背包·NPC·主角档案·HP/EP 等）绝不因快照缺失而清空**——
   //   否则读个缺这些键的旧档/回退点就会把当前的技能天赋副职业全抹掉（"读档后技能丢失"的根因，已修）。
-  const CLEAR_ON_MISSING = new Set([MVU_REPLAY_KEY, 'drpg-skilltree', 'drpg-subproftree', 'drpg-world-codex', 'drpg-wallet', 'drpg-items-core', 'drpg-npc-core', 'drpg-trade-escrow', 'drpg-trade-coin-escrow', 'drpg-equipsets']);
-  // 设备级全局配置：读档一律保留【当前】值、绝不回滚到存档快照。否则读个旧档/回退点，就会把
-  // 「剧情指导」等功能开关、人称、记忆/向量配置等全冲回存档当时的旧值——这正是「开启剧情指导后
-  // 一刷新/读档又关闭」的根因（2026-06-20 修）。API 字段原本已由 mergeKeepApi 保当前，这里把整个
-  // settings store 统一归为全局配置，不随存档回滚（配置与具体存档解绑，全局一致）。
+  const CLEAR_ON_MISSING = new Set([MVU_REPLAY_KEY, ADVISOR_KEY, 'drpg-skilltree', 'drpg-subproftree', 'drpg-world-codex', 'drpg-wallet', 'drpg-items-core', 'drpg-npc-core', 'drpg-trade-escrow', 'drpg-trade-coin-escrow', 'drpg-equipsets']);
+  // 人称、记忆和向量等全局设置沿用当前设备的值，避免读档或回退覆盖玩家最近的调整。
   // 生图服务含独立的密钥与代理地址，读入无密钥的备份也要保留设备当前的连接配置。
   const KEEP_CURRENT = new Set(['drpg-settings', 'drpg-image-gen']);
   // 回退、重新生成和重算共用 UNDO_ID。保留本局刚选的模式，普通读档则按档恢复，旧档走默认模式。
@@ -731,6 +748,7 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
         }
       } else if (CLEAR_ON_MISSING.has(key) || point?.missing.has(key)) changes[key] = null;
     }
+    if (check && 'turn' in check && check.keepContacts) keepContacts(changes, useNpc.getState().npcs, useDm.getState());
     return changes;
   };
   if (isDesktop()) {
@@ -1035,7 +1053,7 @@ export async function importSlots(input: SaveSlot[], migration = false): Promise
       turn: Number.isFinite(preview?.turn) ? preview.turn : 0,
       playerName: typeof preview?.playerName === 'string' ? preview.playerName : '主角',
       location: typeof preview?.location === 'string' ? preview.location : '',
-      lastText: typeof preview?.lastText === 'string' ? preview.lastText : '',
+      lastText: importedExcerpt(preview?.lastText, data.messages),
     };
     return slot;
   });

@@ -1,6 +1,6 @@
 import { ITEM_GRADES, gradeToNum, splitAffixEntries, type InventoryItem } from '../store/itemStore';
 import { isEnhanceable } from './enhanceEngine';
-import { gradeMidPark, SOUL_TO_PARK } from './itemPricing';
+import { gradeMidPark } from './itemPricing';
 import { targetScoreFor } from './equipAscend';
 
 /* ════════════════════════════════════════════
@@ -247,17 +247,8 @@ export function craftCost(p: CraftProcessDef, item: Pick<InventoryItem, 'gradeDe
   return Math.max(50, Math.round(gradeMidPark(g, item.category) * p.costRatio));
 }
 
-/** 付款方案：优先乐园币，缺口按 1:SOUL_TO_PARK 用魂币补，找零退回。钱不够返回 null。（同 equipAscend.planAscendPayment 口径）*/
-export function planCraftPayment(cost: number, wallet: { park: number; soul: number }): { parkDelta: number; soulDelta: number } | null {
-  const need = Math.max(0, Math.round(cost));
-  const park = Math.max(0, Math.floor(wallet.park || 0));
-  const soul = Math.max(0, Math.floor(wallet.soul || 0));
-  if (park >= need) return { parkDelta: -need, soulDelta: 0 };
-  const soulNeed = Math.ceil((need - park) / SOUL_TO_PARK);
-  if (soulNeed > soul) return null;
-  const change = soulNeed * SOUL_TO_PARK - (need - park);
-  return { parkDelta: change - park, soulDelta: -soulNeed };
-}
+// 工艺与进阶独立计价，共用同一套付款和找零规则。
+export { planAscendPayment as planCraftPayment } from './equipAscend';
 
 /* ── 七、可行性判定 ─────────────────────────── */
 

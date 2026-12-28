@@ -377,8 +377,3 @@ export function dismissMonument(npcId: string): void {
   if (rec?.name) reportFacilityOutcome({ source: '纪念丰碑', summary: `英灵「${rec.name}」的残影已归还丰碑、消散离场`, guard: '该人物已不在场，正文中不再出现' });
   void bumpAutoSave();   // 遣散也刷新自动档，否则刷新读旧自动档会让已遣散的又回来
 }
-
-/** 当前存档里所有「已召唤的纪念英灵」（供面板列出 + 遣散）。 */
-export function listSummonedMonuments(): NpcRecord[] {
-  return Object.values(useNpc.getState().npcs).filter((r) => !!r.monumentId);
-}

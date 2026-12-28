@@ -161,11 +161,6 @@ export function dismissAssist(npcId: string): void {
   void bumpAutoSave();   // 遣散也刷新自动档，否则刷新读旧自动档会让已遣散的又回来
 }
 
-/** 当前世界里所有「被邀请的助战 NPC」（供面板「我的助战」列出 + 遣散）。 */
-export function listActiveAssists(): NpcRecord[] {
-  return Object.values(useNpc.getState().npcs).filter((r) => !!r.assistOwnerId);
-}
-
 /** 把本玩家的一名 NPC 序列化成助战卡快照（NPC 助战上传用；materializeAssist 的逆操作）。
  *  现委托 buildNpcCardSnapshot 产出**完整面板**快照（六维/技能/天赋/称号/副职业/装备/储存/经历），
  *  让助战卡详情能显示"和平时一样的大面板"。avatar 为原始串，由 assistClient 上传前压缩。失败返回 null。 */

@@ -2,14 +2,18 @@
 // node scripts/verify-world-turn.cjs。在独立 Chrome 上下文中，从本地 dist 发起世界选择、预览、进入与回退。
 const assert = require('node:assert/strict');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
-const card = { name: '雾港浮桥', desc: '海港浮桥上的灯塔已经熄灭。', identity: '巡灯见习生',
+const common = { type: '衍生世界', dangerLevel: 'LV.3', entryPoint: '守卫交班前',
+  peakPower: '卫队长 LV.10', contractorDist: '天启乐园 3 人，轮回乐园 1 人',
+  sideMission: '检查值守名册', warning: '注意交班时间', reward: '世界之源 1%' };
+const card = { ...common, name: '雾港浮桥', desc: '海港浮桥上的灯塔已经熄灭。', identity: '巡灯见习生',
   mainMission: '重燃北塔', tier: '一阶', region: '旧港' };
 const staleName = '封冻的旧航道';
 const anchor = '每座灯塔只能用潮汐晶石点亮';
 const quest = { name: '修复雾角', desc: '检查发声铜管', reward: '潮汐沙漏' };
 const edited = '沿旧城墙绘制港口地图，完成后领取火种。';
 const custom = { name: '绘制港口地图', desc: '沿旧城墙测绘', reward: '火种' };
-const ridge = { name: '南岭哨所', identity: '哨所司号员', tier: '一阶', desc: '尖峰之上的小小哨所。' };
+const ridge = { ...common, name: '南岭哨所', identity: '哨所司号员', tier: '一阶', desc: '尖峰之上的小小哨所。',
+  mainMission: '点亮烽火', region: '南岭' };
 const legacy = '留在浮桥上的三枚铜灯罩';
 
 function progress(stores) {
@@ -30,6 +34,8 @@ function progress(stores) {
 async function scenario(browser, mode) {
   const requests = [], calls = [];
   const { page, current, start, button, until, settled, rollback, deliver, errors, close } = await openGame(browser, {
+    // 将跨世界自动归档与世界选择、入场的调用次数分开验证。
+    settings: { storyConfig: { mode: 'local', autoSummary: false } },
     keys: ['drpg-misc', 'drpg-items', 'drpg-player-evo', 'drpg-worldrecord'], progress,
     models: mode === 'inherit' ? ['text', 'world', 'misc'] : ['text', 'world'],
     delayed: mode === 'close' ? '世界观骨架 JSON' : mode === 'cancel' ? staleName : undefined,
@@ -183,7 +189,8 @@ async function scenario(browser, mode) {
     let destination = before;
     if (mode === 'inherit') {
       const travel = async name => {
-        await page.getByTitle('收起世界选择').click();
+        // 入场后世界卡自动收起，下一次旅行应直接回到“选择世界”入口。
+        await button(/^🌍 选择世界$/).waitFor();
         await select(name);
         await page.getByRole('heading', { name, exact: true }).waitFor();
         await button('进入此世界').click();

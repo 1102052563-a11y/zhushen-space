@@ -5,6 +5,8 @@ import { useLocks, lkItemField } from '../../store/lockStore';
 import { itemCoreReset, reconcileItems, seedItemsIfEmpty } from '../ledger/itemCore';
 import { runStateTransaction } from '../stateTransaction';
 import { buildInventory, planInventory } from './inventory';
+import { withMvuBounds } from './limits';
+import { prepareMvuSettlement } from './narrative';
 import { parseMvuReply } from './protocol';
 
 type Row = Record<string, unknown>;
@@ -34,6 +36,76 @@ afterEach(() => {
 });
 
 describe('MVU 完整背包', () => {
+  it('宽松模式只给新领普通凭证补白色，保留模型原文、来源和只读列修正记录', () => {
+    const badge = {
+      名称: '第三检疫区·临时检疫铜牌', 类型: '重要物品', 细分类型: '临时检疫铜牌', 数量: 1,
+      效果: '港务督查署核发的铜牌，供客栈验牌和哨卡核验编号', 外观: '黄铜钢印', 简介: '仅限本人随身携带',
+      获得途径: '苦水巷检疫分站文书核发', 标签: ['铜牌', '检疫', '宵禁', '凭证'],
+      已装备: false, 已锁定: false, _已收纳: false, 条件加成: false, _镶嵌孔: 0, _有图片: false, 数值: {},
+    };
+    const source = { update: reply([{ op: 'insert', path: '/物品/-', value: badge }]) };
+    const text = '文书把第三检疫区·临时检疫铜牌递给你。';
+    const result = prepareMvuSettlement(text, source, '', [], { relaxed: true });
+    expect(result.issues).toBeUndefined();
+    expect(result.repairs?.join('')).toMatch(/略过重复字段.*临时检疫铜牌.*白色/);
+    expect(items()).toEqual([pill]);
+    runStateTransaction('领取凭证', result.apply!);
+    expect(source.update).toBe(reply([{ op: 'insert', path: '/物品/-', value: badge }]));
+    expect(items()[1]).toMatchObject({ name: badge.名称, gradeDesc: '白色', quantity: 1, acquisition: badge.获得途径,
+      effect: badge.效果, tags: badge.标签, numeric: {} });
+    expect(reconcileItems(items())).toEqual([]);
+  });
+
+  it('宽松模式按有效评分补品级，保留显式品级，不推断特殊物品和旧物', () => {
+    const stock = { 名称: '绷带', 类型: '消耗品', 数量: 1, 效果: '包扎' };
+    const permit = { 名称: '通行证', 类型: '重要物品', 数量: 1, 效果: '核验身份' };
+    const added = [stock, { ...stock, 名称: '药棉', 评分: 25 }, { ...stock, 名称: '纱布', 品级: '蓝色' },
+      { ...permit, 名称: '神秘通行证', 效果: '核验身份，其他作用不明' },
+      { ...permit, 名称: '出入证', 数值: { grade: 3 } }, { ...permit, 主动效果: '传送' },
+      { ...stock, 名称: '奇特药水', 评分: '未鉴定(估值300)' }, { ...stock, 名称: '干粮', 效果: '' },
+      { 名称: '晶核', 类型: '重要物品', 数量: 1, 效果: '引导能量' }];
+    const update = reply(added.map(value => ({ op: 'insert', path: '/物品/-', value })));
+    const result = prepareMvuSettlement('你领到了物资。', { update }, '', [], { relaxed: true });
+    expect(result.issues).toBeUndefined();
+    expect(result.repairs?.filter(note => note.includes('未填品级'))).toEqual([
+      expect.stringMatching(/绷带.*白色/), expect.stringMatching(/药棉.*评分.*绿色/),
+    ]);
+    runStateTransaction('确认物资', result.apply!);
+    expect(items().map(it => it.gradeDesc)).toEqual(['绿色', '白色', '绿色', '蓝色', '', '', '', '', '', '']);
+    expect(items()[0]).toEqual(pill);
+    expect(reconcileItems(items())).toEqual([]);
+  });
+
+  it('严格审核仍允许普通凭证保留未说明的品级', () => {
+    const value = { 名称: '港口通行证', 类型: '重要物品', 数量: 1, 效果: '核验身份' };
+    const update = reply([{ op: 'insert', path: '/物品/-', value }]);
+    const result = prepareMvuSettlement('你领到港口通行证。', { update }, '', [], { strict: true });
+    expect(result.issues).toBeUndefined();
+    runStateTransaction('保留原品级', result.apply!);
+    expect(items()[1].gradeDesc).toBe('');
+    const adjust = reply([{ op: 'replace', path: '/物品/' + items()[1].id + '/备注', value: '收好' }]);
+    const revised = prepareMvuSettlement('你收好通行证。', { update: adjust }, '', [], { relaxed: true });
+    runStateTransaction('只补备注', revised.apply!);
+    expect(items()[1]).toMatchObject({ gradeDesc: '', notes: '收好' });
+  });
+
+  it('非交易扣至零的说明性备注不写回，锁定、成交、改属性仍拦截', () => {
+    const before = snapshot(), next = structuredClone(before), fixes: string[] = [];
+    Object.assign(next.背包[pill.id], { 数量: 0, 备注: '已全部用尽' });
+    const plan = (sold = new Set<string>()) => planInventory(before, next, '已用尽最后三份止血药。', sold, '', fixes);
+    const apply = plan();
+    expect(fixes.join('')).toContain('备注');
+    expect(() => plan(new Set([pill.id]))).toThrow('成交');
+    next.背包[pill.id].效果 = '改写原词条';
+    expect(() => plan()).toThrow('详情');
+    next.背包[pill.id].效果 = before.背包[pill.id].效果;
+    useLocks.getState().lock(lkItemField(pill.id, 'notes'), '备用');
+    expect(apply).toThrow('锁定');
+    useLocks.getState().clearLocks();
+    apply();
+    expect(items()).toEqual([]);
+    expect(useItems.getState().recentlyDeleted[0]).toMatchObject({ notes: '备用' });
+  });
   it('正文用药剂泛称时，库存唯一或输入明确指定才按编号扣一份', () => {
     const before = snapshot(), next = structuredClone(before);
     next.背包[pill.id].数量 = 2;
@@ -81,6 +153,15 @@ describe('MVU 完整背包', () => {
     expect(items()).toEqual([pill]);
   });
 
+  it('同一楼多次服药按明确用量合计，忽略最初未执行的计划，整组用尽只入一次回收站', () => {
+    const before = snapshot(), next = structuredClone(before);
+    next.背包[pill.id].数量 = 0;
+    planInventory(before, next, '你准备服下一瓶止血药。你先喝下一瓶止血药。夜里又服用了两瓶止血药。')();
+    expect(items()).toEqual([]);
+    expect(useItems.getState().recentlyDeleted).toMatchObject([{ id: pill.id, quantity: 3, deleteKind: 'used' }]);
+    expect(reconcileItems(items())).toEqual([]);
+  });
+
   it('成交按核准编号部分交付或全部转出，账本不重复记账，不能借交易改写词条', () => {
     const before = snapshot(), next = structuredClone(before);
     next.背包[pill.id].数量 = 1;
@@ -104,7 +185,9 @@ describe('MVU 完整背包', () => {
   });
 
   it('原始词条完整读出，原数值对象只读，上传的图像不发送', () => {
-    expect(load('变量更新规则:\n' + buildInventory().rules)).toHaveProperty('变量更新规则.新增物品');
+    expect(load('变量更新规则:\n' + buildInventory().rules)).toMatchObject({ 变量更新规则: {
+      物品: { type: 'object', check: expect.arrayContaining([expect.stringContaining('/物品/-')]) },
+    } });
     const before = snapshot();
     expect(before.背包[pill.id]).toMatchObject({ 名称: pill.name, 数量: 3, 效果: pill.effect, 备注: '备用',
       获得途径: '初始', 标签: ['止血'], 品级: '绿色', _有图片: true, _数值: pill.numeric });
@@ -162,10 +245,12 @@ describe('MVU 完整背包', () => {
     expect(items()[115].origin).toBe('北方');
   });
 
-  it('根据重铸证据更新名称与分类，同步账本', () => {
+  it('按编号更新名称与分类，同步账本，不能跨背包与装备', () => {
     const before = snapshot(), next = structuredClone(before);
     Object.assign(next.背包[pill.id], { 名称: '红晶', 类型: '材料' });
-    expect(() => planInventory(before, next)).toThrow();
+    const invalid = structuredClone(next);
+    invalid.背包[pill.id].类型 = '武器';
+    expect(() => planInventory(before, invalid)).toThrow();
     planInventory(before, next, '将止血药转化为红晶。')();
     expect(items()[0]).toMatchObject({ name: '红晶', category: '材料', quantity: 3 });
     expect(reconcileItems(items())).toEqual([]);
@@ -190,14 +275,33 @@ describe('MVU 完整背包', () => {
     planInventory(before, next)();
     expect(items()[0].numeric).toEqual({ grade: 2, rarityTier: 'green', statLines: ['止血+1', '镇痛5分钟'], extra: { mode: 7 } });
     expect(items()[1].numeric).toEqual({ grade: 3, statLines: ['力量+2'] });
-    for (const invalid of [{ grade: 9 }, { statLines: [{}] }, { extra: 7 }, { combat: {} }]) {
+    const changed = snapshot(), updated = structuredClone(changed);
+    Object.assign(updated.背包[pill.id].数值 as Row, { grade: 9 });
+    planInventory(changed, updated)();
+    expect(items()[0].numeric).toEqual({ grade: 9, rarityTier: 'green', statLines: ['止血+1', '镇痛5分钟'], extra: { mode: 7 } });
+    for (const invalid of [{ grade: '白色' }, { statLines: [{}] }, { extra: 7 }, { combat: {} }]) {
       const prev = snapshot(), after = structuredClone(prev);
       Object.assign(after.背包[pill.id].数值 as Row, invalid);
       expect(() => planInventory(prev, after)).toThrow();
     }
   });
 
-  it.each([{ 数量: -1 }, { 数量: 1.5 }, { 已锁定: true }, { 品级: '白色' }, { _强化等级: 8 },
+  it('数量取整和归零后回收站、品级与账本保持一致', () => {
+    const before = snapshot(), next = structuredClone(before), notes: string[] = [];
+    Object.assign(next.背包[pill.id], { 数量: 1.5, 品级: '白色' });
+    withMvuBounds(notes, () => planInventory(before, next)());
+    expect(items()).toEqual([{ ...pill, quantity: 2, gradeDesc: '白色' }]);
+    expect(reconcileItems(items())).toEqual([]);
+    const current = snapshot(), exhausted = structuredClone(current);
+    exhausted.背包[pill.id].数量 = -1;
+    withMvuBounds(notes, () => planInventory(current, exhausted)());
+    expect(notes).toEqual(['物品数量 1.5 → 2（取整）', '物品数量 -1 → 0（下限）']);
+    expect(items()).toEqual([]);
+    expect(useItems.getState().recentlyDeleted).toMatchObject([{ id: pill.id, quantity: 2, gradeDesc: '白色' }]);
+    expect(reconcileItems(items())).toEqual([]);
+  });
+
+  it.each([{ 数量: '三' }, { 数量: '1瓶' }, { 已锁定: true }, { 品级: '无效' }, { _强化等级: 8 },
     { _嵌入宝石: ['假'] }, { 宝石属性: '力量' }, { 标签: [7] }, { 攻防: '伪造' }, { 条件加成: 1 },
     { 备注: '<upstore>' }])('无效变更拒绝整批 %#', row => {
     const before = snapshot(), after = structuredClone(before);

@@ -1,0 +1,163 @@
+import { readMvuEnvelope } from './envelope';
+import { publicMvuPath } from './publicPaths';
+import type { VerifiedPatch } from './protocol';
+
+export type Data = Record<string, unknown>;
+type Operation = VerifiedPatch['operations'][number];
+export const record = (v: unknown): v is Data => !!v && typeof v === 'object' && !Array.isArray(v);
+export const row = (v: unknown): Data => record(v) ? v : {};
+export const list = (v: unknown): Data[] => Array.isArray(v) ? v.filter(record) : [];
+export const different = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
+const reserved = (key: string) => ['__proto__', 'constructor', 'prototype'].includes(key);
+const pointer = (keys: string[]) => '/' + keys.map(k => k.replace(/~/g, '~0').replace(/\//g, '~1')).join('/');
+
+// 这里只读取数据。不把更新块作为指令脚本求值，也不把模型提供的键交给 store.setState。
+function decode(body: string) {
+  const parsed: unknown = JSON.parse(body.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
+  const data = row(parsed);
+  return Array.isArray(parsed) ? parsed : data.更新 ?? data.JSONPatch ?? data.patch ?? (data.op ? [data] : undefined);
+}
+export function readNativePatch(text: string, separate: boolean): unknown[] {
+  const blocks = [...text.matchAll(/<JSONPatch\s*>([\s\S]*?)(?=<\/(?:JSONPatch|UpdateVariable)\s*>|$)/gi)];
+  try {
+    const parts = blocks.length ? blocks.map(m => decode(m[1])) : [decode(text)];
+    if (parts.every(Array.isArray)) return parts.flat();
+  } catch { /* 兼容复制出来的转义标签、尾逗号和无 JSONPatch 标签的旧回复。 */ }
+  const patch = readMvuEnvelope(text, separate ? 'separate' : 'joint').patch;
+  if (!Array.isArray(patch)) throw Error('未找到可读取的 MVU 操作数组。');
+  return patch;
+}
+
+function jsonCopy(value: unknown): unknown {
+  if (typeof value === 'number' && !Number.isFinite(value)) throw Error('数值无法存储为 JSON');
+  if (Array.isArray(value)) return value.map(jsonCopy);
+  if (!record(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, v]) => {
+    if (reserved(key)) throw Error('无法作为数据键存储');
+    return [key, jsonCopy(v)];
+  }));
+}
+
+function locate(root: Data, source: unknown, append: boolean, value?: unknown) {
+  if (typeof source !== 'string' || !source.startsWith('/')) throw Error('缺少变量路径');
+  const path = append && (source === '/主角/经历/-' || source === '/stat_data/主角/经历/-') ? '/经历/-' : source;
+  const parts = publicMvuPath(path).slice(1).split('/').map(k => k.replace(/~1/g, '/').replace(/~0/g, '~'));
+  if (parts.some(reserved)) throw Error('无法寻址该数据键');
+  const literal = path.replace(/^\/stat_data\//, '/').slice(1).split('/');
+  let parent: unknown = root;
+  for (let i = 0; i < parts.length; i++) {
+    const scope = i === 0 || i === 2 && ['在场NPC','新增NPC','宠物','新增宠物','副职业','势力','新增势力'].includes(parts[0]);
+    if (scope) {
+      const name = parts[i] === '人物档案库' ? 'NPC'
+        : i === 2 && parts[i] === '记忆' && ['shortTerm','longTerm','core'].includes(parts[i + 1]) ? '_记忆' : parts[i];
+      const table = name === 'NPC' ? '在场NPC' : name === '物品' ? '背包'
+        : name === '经历' ? (i === 0 ? '主角经历' : '_经历') : name;
+      const queue = '新增' + name, next = parts[i + 1], obj = row(parent);
+      // 同一份回复新建的人物还没有正式档案的空表。只为实际寻址的追加项建立容器。
+      if (i === 2 && (parts[0] === '新增NPC' || parts[0] === '新增宠物') && record(parent)) {
+        if (append && parts.length === 4 && next === '-' && !Object.hasOwn(obj, queue) &&
+            ['物品', '技能', '称号', '天赋', '限时状态', '记忆', '经历'].includes(name)) obj[queue] = [];
+        if (append && name === '_记忆' && parts.length === 5 && parts[4] === '-' &&
+            ['shortTerm', 'longTerm', 'core'].includes(next) && !Object.hasOwn(obj, name))
+          obj[name] = { shortTerm: [], longTerm: [], core: [] };
+      }
+      const rows = row(obj[table]);
+      const label = name === 'NPC' || name === '宠物' ? '姓名' : '名称';
+      const known = next && (Object.hasOwn(rows, next) ? next : Object.keys(rows).find(id => {
+        const data = row(rows[id]);
+        return data[label] === next || data._原卡编号 === next || data._名称 === next;
+      }));
+      const queued = list(obj[queue]);
+      const position = next === undefined ? -1 : queued.findIndex(r => r[label] === next);
+      if (i === 0 && name === 'NPC' && parts.length > 2 && position >= 0 &&
+          (known || queued.slice(position + 1).some(r => r[label] === next)))
+        throw Error('同名人物无法唯一寻址');
+      if (known && !(append && i + 2 === parts.length && known !== next && Array.isArray(obj[queue]))) {
+        parts[i] = table;
+        parts[i + 1] = known;
+      } else if (literal[i] === queue && Array.isArray(obj[queue])) {
+        parts[i] = queue;
+      } else if (position >= 0 && (!append || i + 2 < parts.length)) {
+        parts[i] = queue;
+        parts[i + 1] = String(position);
+      } else if (append && i + 2 === parts.length && Array.isArray(obj[queue])) {
+        parts[i] = queue;
+        parts[i + 1] = '-';
+        if (next !== '-' && record(value) && !Object.hasOwn(value, label)) value = { ...value, [label]: next };
+      } else if (Object.hasOwn(obj, table)) parts[i] = table;
+      else if (Array.isArray(obj[queue])) parts[i] = queue;
+    }
+    if (i === 2 && ['在场NPC','宠物','新增NPC','新增宠物'].includes(parts[0]) &&
+        (parts[i] === '离场' || parts[i] === '是否已离场')) {
+      parts[i] = '在场';
+      if (typeof value === 'boolean') value = !value;
+    }
+    parent = child(parent, parts[i]);
+  }
+  if (parts[0] === '交易事件' && record(value)) {
+    for (const key of ['收到', '交出']) for (const entry of list(value[key]))
+      if (typeof entry.编号 === 'string') entry.编号 = entry.编号.replace(/^\/(物品|装备)\/(\d+)$/, '/新增$1/$2');
+  }
+  return { parts, value, path: pointer(parts) };
+}
+function child(parent: unknown, k: string): unknown {
+  return parent && typeof parent === 'object' && Object.hasOwn(parent, k) ? Reflect.get(parent, k) : undefined;
+}
+
+function write(root: Data, keys: string[], op: string, value?: unknown) {
+  let node: unknown = root;
+  for (const key of keys.slice(0, -1)) node = child(node, key);
+  const last = keys[keys.length - 1];
+  const old = child(node, last);
+  if (op === 'delta') {
+    value = Number(old ?? 0) + Number(value);
+    if (!Number.isFinite(value)) throw Error('增量不能转换为数字');
+  }
+  if (Array.isArray(node)) {
+    const index = last === '-' ? node.length : Number(last);
+    if (!Number.isInteger(index) || index < 0 || index > node.length) throw Error('无法定位数组元素');
+    if (op === 'remove') return node.splice(index, 1)[0] as unknown;
+    if (op === 'insert') node.splice(index, 0, value);
+    else node[index] = value;
+  } else if (record(node)) {
+    if (op === 'remove') delete node[last];
+    else node[last] = value;
+  } else throw Error('找不到目标的父路径');
+  return old;
+}
+
+// 与受审核的协议执行器分开。操作依次读取刚刚写入的结果，不预检快照、划分依赖组或修正值。
+export function nativePatch(data: Data, raw: unknown[]) {
+  let after = structuredClone(data);
+  const operations: Operation[] = [], indices: number[] = [], errors: string[] = [];
+  raw.forEach((entry, i) => {
+    try {
+      const item = row(entry);
+      const verb = String(item.op).toLowerCase();
+      const op = verb === 'add' ? 'insert' : verb;
+      if (op === 'move') {
+        const draft = structuredClone(after);
+        const from = locate(draft, item.from, false);
+        const moved = write(draft, from.parts, 'remove');
+        if (moved === undefined) throw Error('找不到移动来源');
+        const to = locate(draft, item.to ?? item.path, true, moved);
+        write(draft, to.parts, 'insert', to.value);
+        after = draft;
+        operations.push({ op, from: from.path, to: to.path });
+      } else {
+        if (op !== 'replace' && op !== 'delta' && op !== 'insert' && op !== 'remove') throw Error('无法识别操作名');
+        if (op !== 'remove' && !Object.hasOwn(item, 'value')) throw Error('缺少操作值');
+        const target = locate(after, item.path, op === 'insert', jsonCopy(item.value));
+        const { path, value } = target;
+        write(after, target.parts, op, value);
+        operations.push(op === 'remove' ? { op, path } : op === 'delta' ? { op, path, value: Number(value) }
+          : { op, path, value: structuredClone(value) });
+      }
+      indices.push(i);
+    } catch (e) {
+      errors.push('第 ' + (i + 1) + ' 条' + (e instanceof Error ? e.message : '无法解析'));
+    }
+  });
+  if (errors.length && !operations.length) throw Error(errors[0]);
+  return { after, patch: { operations, indices }, errors };
+}

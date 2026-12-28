@@ -1,0 +1,28 @@
+.atlas-mp .mp-dungeon {
+  margin: 8px 0 12px; padding: 10px 12px;
+  background: linear-gradient(112deg, rgb(var(--c-god) / .08), rgb(var(--c-panel) / .5));
+  border: 1px solid rgb(var(--c-god) / .35); border-radius: 9px;
+  font-size: 12px; color: var(--atlas-muted); line-height: 1.65; overflow-wrap: anywhere;
+}
+.atlas-mp .mp-dungeon header, .atlas-mp .mp-dungeon li {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px 10px;
+}
+.atlas-mp .mp-dungeon header { flex-wrap: wrap; margin-bottom: 4px; }
+.atlas-mp .mp-dungeon header strong { font: 600 15px/1.55 var(--atlas-title); color: var(--atlas-text); }
+.atlas-mp .mp-dungeon p { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
+.atlas-mp .mp-dungeon p b { color: var(--atlas-text); }
+.atlas-mp .mp-dungeon ul {
+  margin: 8px 0; padding-block: 6px; display: grid; gap: 2px 24px;
+  grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr));
+  border-block: 1px solid var(--atlas-line); list-style: none;
+}
+.atlas-mp .mp-dungeon li span:last-child { flex-shrink: 0; }
+.atlas-mp .mp-dungeon .mp-actions { margin-top: 8px; }
+.atlas-mp .mp-dungeon .mp-actions button:first-child:enabled {
+  color: var(--atlas-accent); border-color: rgb(var(--c-god) / .54); background: rgb(var(--c-god) / .14);
+}
+.atlas-mp button.mp-dungeon-pick { flex-shrink: 0; }
+@media (max-width: 550px) {
+  .atlas-mp .mp-dungeon .mp-actions button { flex-grow: 1; min-height: 38px; }
+  .atlas-mp .mp-dungeon .mp-actions .mp-note { width: 100%; text-align: center; }
+}

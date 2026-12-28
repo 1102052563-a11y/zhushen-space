@@ -65,27 +65,43 @@ it('新人本轮离开仍保留完整档案与子表，下一回合用原编号�
 });
 
 it.each(['旁人提到叶青已经离开。', '叶青在电话里说要离开。', '叶青目送林川走出酒馆。',
-  '叶青并未离开。', '叶青递来信件。', '林川离开酒馆。', ''])('不能凭此将新人标成离场：%s', prose => {
+  '叶青并未离开。'])('不能凭此将新人标成离场：%s', prose => {
   expect(() => plan({ ...person, 在场: false }, prose)).toThrow();
   expect(npcs()).toEqual({});
 });
 
-it.each([{ 在场: 'false' }, { 在场: 0 }, { 在场: null }, { 附加信息: { 在场: false } },
+it.each(['叶青递来信件。', '林川离开酒馆。', ''])('没有明确矛盾时采用本轮结束标记，省略则默认在场 %s', prose => {
+  plan({ ...person, 在场: false }, prose)();
+  plan({ ...person, 姓名: '秋雨' }, prose)();
+  expect(npcs().C1).toMatchObject({ name: '叶青', onScene: false, lastSeenTurn: 4 });
+  expect(npcs().C2).toMatchObject({ name: '秋雨', onScene: true });
+});
+
+it('原卡布尔文本与在场标记统一，冲突时不写档', () => {
+  expect(() => plan({ ...person, 在场: 'false', 是否已离场: '否' }, leave)).toThrow('冲突');
+  expect(npcs()).toEqual({});
+  plan({ ...person, 在场: 'false' }, leave)();
+  expect(npcs().C1).toMatchObject({ name: '叶青', onScene: false });
+});
+
+it.each([{ 在场: 0 }, { 在场: null }, { 附加信息: { 在场: false } },
   { 在场: false, 退出队伍: true }, { 在场: false, 已死亡: true }, { 在场: false, 编号: 'C9' }])(
   '仍拒绝伪造状态、嵌套字段与受保护字段 %j', fields => {
     expect(() => plan({ ...person, ...fields }, leave)).toThrow();
     expect(npcs()).toEqual({});
   });
 
-it.each([true, false])('新增宠物不开放在场字段 %s', value => {
-  expect(() => plan({ 姓名: '雪团', 主人: 'B1', 种类: '白狐', 在场: value },
-    '雪团离开酒馆。', '/新增宠物/-')).toThrow();
-  expect(npcs()).toEqual({});
+it.each([true, false])('新增宠物按在场字段保存，不能绕过主人检查 %s', value => {
+  const pet = { 姓名: '雪团', 主人: 'B1', 种类: '白狐', 在场: value };
+  const story = value ? '雪团走进酒馆。' : '雪团离开酒馆。';
+  expect(() => plan({ ...pet, 主人: 'C9' }, story, '/新增宠物/-')).toThrow('冒领');
+  plan(pet, story, '/新增宠物/-')();
+  expect(npcs().G1).toMatchObject({ name: '雪团', onScene: value, ownerId: 'B1', profession: '白狐' });
 });
 
 it('离场的旧人不能通过同名新增和离开动作冒领返场', () => {
   useNpc.getState().upsertNpc('C9', { name: '叶青', onScene: false, background: '原档案' });
   const before = npcs();
-  expect(() => plan({ ...person, 在场: false, 背景: '改写' }, leave)).toThrow();
+  plan({ ...person, 在场: false, 背景: '改写' }, leave)();
   expect(npcs()).toBe(before);
 });

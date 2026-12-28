@@ -422,7 +422,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive, runSav
 
   const query = search.trim().toLowerCase();
   const visible = query ? slots.filter(({ name, preview }) =>
-    [name, preview?.playerName, preview?.location, '回合 ' + (preview?.turn ?? 0)].some(item => String(item || '').toLowerCase().includes(query))) : slots;
+    [name, preview?.playerName, preview?.location, preview?.lastText, '回合 ' + (preview?.turn ?? 0)].some(item => String(item || '').toLowerCase().includes(query))) : slots;
   const snapshotName = desktop ? '库内自动快照' : '自动备份';
   const saveEvery = autoSaveEvery || 1;
   const persistWarning = !desktop && persist?.supported && !persist.persisted;
@@ -486,7 +486,7 @@ export default function SaveLoadPanel({ messages, onClose, onCleanupLive, runSav
                 <h3>本机存档{!slotsLoading && !listErr && <small>{visible.length}{query && ' / ' + slots.length}</small>}</h3>
                 {(slots.length > 0 || query) && <div className="sv-search">
                   <Icon name="search" size={16}/>
-                  <input aria-label="搜索本机存档" type="search" placeholder="名称、主角、地点、回合" title="按存档名、主角、地点或回合搜索"
+                  <input aria-label="搜索本机存档" type="search" placeholder="名称、主角、地点、回合、剧情" title="按存档名、主角、地点、回合或剧情摘要搜索"
                     value={search} onChange={e => setSearch(e.target.value)}/>
                 </div>}
               </div>

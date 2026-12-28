@@ -28,7 +28,7 @@ afterEach(async () => {
 type TestState = { turn: number; temporary: boolean };
 const makeStore = () => createStore<TestState>()(
   persist((): TestState => ({ turn: 0, temporary: false }), {
-    name: 'drpg-arc',
+    name: 'drpg-calendar',
     version: 2,
     partialize: ({ turn }) => ({ turn }),
   }),
@@ -37,15 +37,15 @@ const makeStore = () => createStore<TestState>()(
 describe('游戏状态持久化', () => {
   it('桌面启动优先加载游戏存储，保留版本与 partialize 规则', () => {
     const old = '{"state":{"turn":1},"version":2}';
-    localStorage.setItem('drpg-arc', old);
-    gameStorage.setItem('drpg-arc', '{"state":{"turn":3},"version":2}');
+    localStorage.setItem('drpg-calendar', old);
+    gameStorage.setItem('drpg-calendar', '{"state":{"turn":3},"version":2}');
     const store = makeStore();
     expect(store.getState().turn).toBe(3);
     store.setState({ turn: 4, temporary: true });
-    expect(JSON.parse(gameStorage.getItem('drpg-arc')!)).toEqual({ state: { turn: 4 }, version: 2 });
+    expect(JSON.parse(gameStorage.getItem('drpg-calendar')!)).toEqual({ state: { turn: 4 }, version: 2 });
     store.persist.clearStorage();
-    expect(gameStorage.getItem('drpg-arc')).toBeNull();
-    expect(localStorage.getItem('drpg-arc')).toBe(old);
+    expect(gameStorage.getItem('drpg-calendar')).toBeNull();
+    expect(localStorage.getItem('drpg-calendar')).toBe(old);
   });
 
   it('快照先合并压缩和普通写入，仅收入游戏白名单', async () => {
@@ -95,8 +95,8 @@ describe('游戏状态持久化', () => {
     vi.mocked(isDesktop).mockReturnValue(false);
     makeStore().setState({ turn: 7 });
     expect(makeStore().getState().turn).toBe(7);
-    expect(activeStorageKeys()).toContain('drpg-arc');
-    expect(localStorage.getItem('drpg-arc')).toContain('"turn":7');
+    expect(activeStorageKeys()).toContain('drpg-calendar');
+    expect(localStorage.getItem('drpg-calendar')).toContain('"turn":7');
     expect(invoke).not.toHaveBeenCalled();
   });
 

@@ -21,7 +21,7 @@ describe('创角开场白', () => {
   it('空白模板沿用内置开场，优先描述详细性格并保留天赋固定格式', () => {
     const opening = buildOpening(hero, '  \n ');
     expect(opening).toBe(buildOpening(hero));
-    expect(opening).toContain('> 主角背景：未知岁 · 普通人（沉着）\n> 性格：先观察再行动');
+    expect(opening).toContain('> 主角背景：未知 · 普通人（沉着）\n> 性格：先观察再行动');
     expect(opening).toContain('> 初始天赋：' + talent + '\n> 契约者编号：K-8');
     expect(opening).toContain('契约者编号：K-8 已写入。');
   });

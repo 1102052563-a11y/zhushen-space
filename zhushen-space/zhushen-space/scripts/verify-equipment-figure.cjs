@@ -64,6 +64,8 @@ async function scenario(browser, width) {
     assert.ok(!await page.getByText('黑曜石碎片 30', { exact: true }).isVisible());
     await capture('items-closed');
     await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await items.first().waitFor();
     assert.equal(await items.count(), total);
     await capture('items-open');
     const filters = shelf.locator('select');

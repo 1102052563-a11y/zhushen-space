@@ -5,7 +5,9 @@ import { ensureBuiltins } from './builtinPresets';
 import { startGame, type StartupContext } from './gameStartup';
 import type { StartupStep } from './startupSteps';
 import type { ImageQueue } from './inputImages';
-import { requestPersistentStorage } from './saveManager';
+import { readMvuReplayFromSlot, requestPersistentStorage } from './saveManager';
+import { rerollPolicy } from './mvu/replayStore';
+import { readRerollNotice, recoverRejectedReroll } from './mvu/rerollRecovery';
 import type { readRecalculation } from './turnReplay';
 import type { useActionSender } from './useActionSender';
 
@@ -30,6 +32,8 @@ export function useGameStartup(ctx: Context) {
       ...initial,
       ready() {
         setReady(true);
+        const recovered = readRerollNotice(initial.turnCountRef.current, initial.msgId.current);
+        if (recovered) initial.error(recovered);
         try {
           const seen = localStorage.getItem('zs-seen-version');
           if (seen && seen !== APP_VERSION) current.current.showVersion();
@@ -45,7 +49,7 @@ export function useGameStartup(ctx: Context) {
         return true;
       },
       send: (action, submitted) => current.current.sendMessage(action.input, {
-        replay: { images: action.images, submitted },
+        replay: { images: action.images, decision: action.decision, submitted },
       }),
       async recalculate(data, started) {
         const valid = initial.turns.phaseGuard();
@@ -53,7 +57,18 @@ export function useGameStartup(ctx: Context) {
         const ran = await initial.turns.run('recover', async () => {
           await ensureBuiltins();
           if (active && valid() && turn === initial.turnCountRef.current && last === initial.msgId.current) {
-            current.current.reprocessVars(data, started);
+            try {
+              if (data.mvu?.reroll?.checkpoint) {
+                const raw = await readMvuReplayFromSlot(data.mvu.reroll.checkpoint);
+                if (!active || !valid() || turn !== initial.turnCountRef.current || last !== initial.msgId.current) return;
+                data.mvu.context = rerollPolicy(raw, data, turn + 1);
+              }
+              current.current.reprocessVars(data, started);
+            } catch (error) {
+              const reroll = data.mvu?.reroll;
+              if (!reroll?.checkpoint || !active || !valid()) throw error;
+              await recoverRejectedReroll(reroll, turn + 1, last + 2, error, () => initial.turns.restored());
+            }
           }
         });
         if (!ran) throw Error('当前还有未完成的操作。');

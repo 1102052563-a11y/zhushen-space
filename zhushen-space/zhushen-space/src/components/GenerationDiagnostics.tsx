@@ -1,14 +1,23 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { generationLog, type GenerationEvent } from '../systems/generationDiagnostics';
+import { createContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
+import { finishLabel } from '../systems/completionStatus';
+import { generationLog, generationProblem, needsGenerationAttention, type GenerationEvent } from '../systems/generationDiagnostics';
 import './GenerationDiagnostics.css';
 
 const open = 'lunhui:generation-log';
 const clock = (e: GenerationEvent) => new Date(e.at).toLocaleTimeString('zh-CN', { hour12: false });
-const state = (e: GenerationEvent) => e.recovered ? '重试已恢复' : e.problem ? e.stage + '失败' : e.repairs?.length ? '已本地修复' : '收到回复';
+function state(e: GenerationEvent, short = false) {
+  if (e.localFallback === 'applied') return '已退回本地';
+  if (e.localFallback === 'pending') return '等待判定';
+  if (e.recovered) return short ? '已恢复' : '重试已恢复';
+  if (e.problem) return short ? '失败' : e.stage + '失败';
+  if (e.repairs?.length) return short ? '已修复' : '已本地修复';
+  return short ? '收到' : '收到回复';
+}
 const useLog = () => useSyncExternalStore(generationLog.subscribe, generationLog.snapshot, generationLog.snapshot);
 
 export function GenerationLogButton() {
-  const failures = useLog().filter(e => e.problem && !e.recovered).length;
+  const failures = useLog().filter(needsGenerationAttention).length;
   return <button type="button" title="查看本次运行的失败原因与模型返回" className="gen-open"
     onClick={() => window.dispatchEvent(new CustomEvent(open))}>
     <svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.6" fill="none" strokeLinecap="round">
@@ -20,13 +29,15 @@ export function GenerationLogButton() {
 function LogDetail({ event }: { event: GenerationEvent }) {
   const [copy, setCopy] = useState('');
   const meta = [clock(event), event.model, event.status && 'HTTP ' + event.status, event.attempt && '第 ' + event.attempt + ' 次',
-    event.ms != null ? (event.ms/1000).toFixed(2)+' 秒' : ''].filter(Boolean).join('  ·  ');
+    finishLabel(event.finish), event.ms != null ? (event.ms/1000).toFixed(2)+' 秒' : ''].filter(Boolean).join('  ·  ');
   const summary = [event.label,meta,state(event),event.problem,event.repairs?.join('、'),event.reply].filter(Boolean).join('\n');
   return <article className="gen-detail">
     <div className="gen-name"><strong>{event.label}</strong><span>{state(event)}</span></div>
     <div className="gen-meta">{meta}</div>
     {event.problem && <div className="gen-error"><h3>失败原因</h3>
-      <p>{event.problem}</p><small>{event.recovered ? '同一请求后续已收到回复。' : event.hint}</small>
+      <p>{event.problem}</p><small>{event.localFallback === 'applied'
+        ? '本次行动已按本地规则判定。' + event.hint
+        : event.recovered ? '同一请求后续已收到回复。' : event.hint}</small>
     </div>}
     {!!event.repairs?.length && <section className="gen-error gen-repairs">
       <h3>{event.problem ? '失败前已尝试的本地修复' : '本地自动修复'}</h3>
@@ -56,7 +67,7 @@ function History({ initial, close }: { initial: number; close(): void }) {
     return () => dialog.close();
   }, []);
   const entries = logs.filter(e => (filter === 'all' || (filter === 'fixed' ? !e.problem && e.repairs?.length : e.problem))
-    && [e.label,e.model,e.status,e.problem,e.repairs].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
+    && [e.label,e.model,e.status,state(e),e.problem,e.repairs].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
   const current = entries.find(e => e.id === selected) ?? entries[0];
   return <dialog className="gen-dialog" aria-label="生成记录" ref={ref} onCancel={close}
     onClick={e => { if (e.target === ref.current) close(); }} onKeyDown={e => e.stopPropagation()}>
@@ -74,7 +85,7 @@ function History({ initial, close }: { initial: number; close(): void }) {
       {current ? <div className="gen-split">
         <div className="gen-list" role="group" aria-label="生成请求">
           {entries.map(e => <button key={e.id} aria-pressed={current.id===e.id} onClick={()=>select(e.id)}>
-            <strong>{e.label}</strong><small>{clock(e)} · {e.status || e.stage} · {e.recovered ? '已恢复' : e.problem ? '失败' : e.repairs?.length ? '已修复' : '收到'}</small>
+            <strong>{e.label}</strong><small>{clock(e)} · {e.status || e.stage} · {state(e, true)}</small>
           </button>)}
         </div>
         <LogDetail event={current} key={current.id}/>
@@ -84,11 +95,14 @@ function History({ initial, close }: { initial: number; close(): void }) {
   </dialog>;
 }
 
-export function GenerationDiagnostics() {
+// 模态面板可为失败提示预留位置，避免浮层遮住面板的关闭和切换按钮。
+export const GenerationNoticeTarget = createContext<(node: HTMLDivElement | null) => void>(() => {});
+
+export function GenerationDiagnostics({ target }: { target?: HTMLDivElement | null }) {
   const logs = useLog();
   const [active, setActive] = useState<number>();
   const [dismissed, dismiss] = useState(0);
-  const latest = logs.find(e=>e.problem && !e.recovered);
+  const latest = logs.find(needsGenerationAttention);
   const id = latest?.id;
   useEffect(() => {
     const show = () => setActive(0);
@@ -102,13 +116,18 @@ export function GenerationDiagnostics() {
   }, [id,active]);
   if (active !== undefined) return <History initial={active} close={()=>{dismiss(id ?? 0);setActive(undefined);}} />;
   if (!latest || latest.id===dismissed) return null;
-  return <div className="gen-toast" role="status">
+  const problem = generationProblem(latest.problem);
+  const showStatus = latest.status && latest.status >= 400 && !problem.includes('HTTP ' + latest.status);
+  // 正文接口错误在本轮下方持续显示，浮窗只补处理建议。
+  const inline = latest.label === '正文生成' && /^HTTP [45]\d{2}\b/.test(problem) && !!latest.hint;
+  const toast = <div className="gen-toast" role="status">
     <button onClick={()=>setActive(latest.id)}>
-      <strong>{latest.label} · {state(latest)}{latest.status ? ' · '+latest.status : ''}</strong>
-      <span>{latest.problem}</span>
-      <small>{latest.reply ? '返回「'+latest.reply.trim().slice(0,100)+'」' : '无可展示的返回文本'}</small>
+      <strong>{latest.label} · {state(latest)}{showStatus ? ' · '+latest.status : ''}</strong>
+      {!inline && <span>{problem}</span>}
+      {latest.hint && <small>{latest.hint}</small>}
       <b>查看生成记录 ›</b>
     </button>
     <button aria-label="收起生成失败提示" onClick={()=>dismiss(latest.id)}>✕</button>
   </div>;
+  return target ? createPortal(toast, target) : toast;
 }

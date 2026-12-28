@@ -68,10 +68,11 @@ async function checkSkipped(container) {
   assert.equal(rows.length, 3);
   const reasons = [/经历和记忆.*不在补档范围/, /不能扣除.*结算/, /在场 NPC 中没有该编号/];
   for (const [i, op] of invalid.entries()) {
-    const row = rows.find(text => text.includes(op.path));
+    const path = op.path.replace('/在场NPC/', '/NPC/').replace('/新增经历/', '/经历/');
+    const row = rows.find(text => text.includes(path));
     assert.ok(row, '回执缺少被跳过的路径 ' + op.path);
     assert.ok(row.includes('第' + [2, 4, 5][i] + '条'), '应按原回复位置定位错误 ' + row);
-    assert.match(row.replace(op.path, ''), reasons[i],
+    assert.match(row.replace(path, ''), reasons[i],
       '跳过项目应说明原因 ' + op.path);
   }
 }
@@ -82,7 +83,7 @@ async function scenario(browser, mode) {
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-player-evo', 'drpg-items', 'drpg-npc', 'drpg-characters'],
     models: ['text'], progress,
-    settings: { mvuSeparate: false, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
+    settings: { mvuContext: { tieredNpcs: false }, mvuSeparate: false, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
     respond({ prompt }) {
       const fill = prompt.includes('仅补全当前人物档案');
       calls.push(fill ? 'fill' : 'opening');
@@ -125,7 +126,7 @@ async function scenario(browser, mode) {
       const repaired = await page.locator('pre[aria-label="修复后的补全档案代码"]').textContent();
       const body = repaired.match(/<JSONPatch>([\s\S]*?)<\/JSONPatch>/);
       assert.ok(body, '应保留修复后的完整更新块');
-      assert.deepEqual(JSON.parse(body[1]), valid);
+      assert.deepEqual(JSON.parse(body[1]), valid.map(op => ({ ...op, path: op.path.replace('/在场NPC/', '/NPC/') })));
       await checkSkipped(page);
     }
     const after = local ? await game.current() : await game.until(s => s.live.job === '巡林人' && s.live.doctor === valid[2].value);

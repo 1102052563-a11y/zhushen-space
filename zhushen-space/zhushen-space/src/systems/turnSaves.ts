@@ -11,7 +11,7 @@ interface TurnSaveServices {
   settings: () => AutoSaveSettings;
   failures: FailureStore;
   readPrevious: (query: { expected: string; end: number; limit: number }) => Promise<Pick<MessageWindow, 'rows'>>;
-  waitForReply: (id: number) => Promise<void>;
+  waitForReply: (id: number, matches?: (row: ChatMessage) => boolean) => Promise<void>;
   waitForSettlement: () => Promise<boolean>;
   isSettling: () => boolean;
   flushChat: () => Promise<void>;
@@ -24,10 +24,12 @@ interface TurnSaveServices {
   setGenError: (error: string) => void;
 }
 
-// 流式预览也会占用正式楼号，单靠 id 和草稿标记不能判定已经发表。
+// 首个流式占位已占用正式楼号，但首段文本到达前还没有预览标记。
 export function publishedReply(rows: ChatMessage[]) {
   const last = rows.at(-1);
-  if (last?.role === 'assistant' && !last.narrativeDraft && !previewStamp(rows).previous) return last;
+  if (last?.role !== 'assistant' || last.narrativeDraft || previewStamp(rows).previous) return;
+  // 显示正则可隐藏完整正文。保留原文或结算记录的正式楼层仍可存档。
+  if (last.content.trim() || last.raw?.trim() || last.mvu) return last;
 }
 
 /** 一局共用一个调度器。每次异步操作结束后从当前对话取值，避免使用发起时的旧分页。 */
@@ -41,6 +43,8 @@ export function createTurnSaves(services: TurnSaveServices) {
   let revision = 0;
   let savingPoint = false;
   let recovery: string | undefined;
+  let lastSaved: AutoSaveJob | undefined;
+  let amended: { job: AutoSaveJob; matches: (row: ChatMessage) => boolean } | undefined;
 
   function setUndo(turn?: number) {
     revision++;
@@ -131,6 +135,7 @@ export function createTurnSaves(services: TurnSaveServices) {
   function discard() {
     auto.discard();
     if (auto.job) return;
+    amended = undefined;
     clearRecovery();
     services.setFailedSaveTurn(undefined);
   }
@@ -150,11 +155,14 @@ export function createTurnSaves(services: TurnSaveServices) {
     if (!job.failed && !joined && services.settings().autoSaveEnabled === false) { discard(); return true; }
     // 下一次发送或手动另存可能先于 React 的对话 effect 到达。两次写入尝试共用一次发表等待。
     let publication: Promise<void> | undefined;
+    const matches = amended?.job === job ? amended.matches : undefined;
     const ok = await auto.flush(async ({ turn, messageId, snapshotId }) => {
-      if (awaitingReply(job)) await (publication ??= services.waitForReply(messageId));
+      if (matches) await (publication ??= services.waitForReply(messageId, matches));
+      else if (awaitingReply(job)) await (publication ??= services.waitForReply(messageId));
       await services.flushChat();
       const rows = messagesRef.current;
-      if (turn !== turnCountRef.current || publishedReply(rows)?.id !== messageId) {
+      const reply = publishedReply(rows);
+      if (turn !== turnCountRef.current || reply?.id !== messageId || (matches && !matches(reply))) {
         throw new Error('回合正文已经变化，请检查当前对话。');
       }
       // 兼容没有快照编号的旧失败记录，也核对来宾视角改写后的正式楼层。
@@ -163,8 +171,11 @@ export function createTurnSaves(services: TurnSaveServices) {
     });
     // 发送屏障和写盘 effect 可以同时等待同一笔写入，只由发起者更新恢复标记。
     if (joined || (auto.job && auto.job !== job)) return ok;
-    if (ok) clearRecovery();
-    else remember(job);
+    if (ok) {
+      lastSaved = job;
+      amended = undefined;
+      clearRecovery();
+    } else remember(job);
     services.setFailedSaveTurn(ok ? undefined : job.turn);
     return ok;
   }
@@ -173,6 +184,20 @@ export function createTurnSaves(services: TurnSaveServices) {
     if (turn !== turnCountRef.current) return;
     const job = auto.arm(turn, messageId, services.settings());
     if (job) remember(job, displayed);
+  }
+
+  // 在同一操作锁内、beforeChange 后刷新已结算的回合。既不回放正文，也不改动行动前回退点。
+  // 只复用本次会话中已确认的同一楼快照，不按回合号寻找其他分支的存档。
+  async function refreshCurrent(turn: number, messageId: number, record?: ChatMessage['mvu']) {
+    if (turn !== turnCountRef.current || publishedReply(messagesRef.current)?.id !== messageId ||
+        auto.job || services.isSettling()) return false;
+    const job = auto.arm(turn, messageId, services.settings());
+    if (!job) return true;
+    if (lastSaved?.turn === turn && lastSaved.messageId === messageId) job.snapshotId = lastSaved.snapshotId;
+    if (record) amended = { job, matches: row => !!row.mvu && row.mvu.pending === record.pending &&
+      row.mvu.replayId === record.replayId && row.mvu.code === record.code && row.mvu.appliedCode === record.appliedCode };
+    remember(job);
+    return flush();
   }
 
   function flushReady(lastId: number | undefined) {
@@ -248,15 +273,16 @@ export function createTurnSaves(services: TurnSaveServices) {
   }
 
   return {
-    undoTurn, turnPoint, manualPoint, arm, armGuest, flushReady, refreshUndo, restoreFailure, beforeChange, beforeTurn, beforeUndo, discard,
+    undoTurn, turnPoint, manualPoint, arm, armGuest, refreshCurrent, flushReady, refreshUndo, restoreFailure, beforeChange, beforeTurn, beforeUndo, discard,
     isSavingPoint: () => savingPoint,
     beforeManual: () => settleWrites('manual'),
     retry: () => settleWrites('retry'),
     // 仅重算变量时已恢复到上一回合，接下来复用这份回退点重放正文。
     resumeReplay(point?: TurnPoint) {
+      lastSaved = undefined;
       setUndo(turnCountRef.current + 1);
       if (point?.before === turnCountRef.current) turnPoint.current = point;
     },
-    reset: () => { setUndo(); discard(); },
+    reset: () => { lastSaved = undefined; setUndo(); discard(); },
   };
 }

@@ -58,6 +58,14 @@ function summary(text, title, threads = []) {
   return JSON.stringify({ title, text, characters: ['白枫'], items: ['青铜叶片'], threads });
 }
 
+function summaryMaterial(input, tag) {
+  const lines = input.split('\n');
+  const material = lines.find(line => line.startsWith(tag));
+  assert.ok(material, '应有独立的总结素材行');
+  assert.match(lines.at(-1), /^【归档要求】/);
+  return JSON.parse(material.slice(tag.length));
+}
+
 async function scenario(browser, mode) {
   const texts = [], indexes = [], small = [], large = [], unexpected = [];
   const game = await openGame(browser, {
@@ -88,7 +96,7 @@ async function scenario(browser, mode) {
         });
       }
       if (model === summaryModel && prompt.includes('【待总结的回合原文】')) {
-        const source = JSON.parse(prompt.split('【待总结的回合原文】').at(-1));
+        const source = summaryMaterial(messages.at(-1).content, '【待总结的回合原文】');
         small.push(source);
         if (mode === 'retry' && small.length === 1) return '{"title":"未完整输出"';
         return source[0].turn === 1
@@ -96,7 +104,7 @@ async function scenario(browser, mode) {
           : summary(second, '北门换防');
       }
       if (model === summaryModel && prompt.includes('【待归档小总结】')) {
-        large.push(JSON.parse(prompt.split('【待归档小总结】').at(-1)));
+        large.push(summaryMaterial(messages.at(-1).content, '【待归档小总结】'));
         return summary(long, '雾港篇');
       }
       unexpected.push(model);

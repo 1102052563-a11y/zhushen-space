@@ -9,7 +9,8 @@ const preview = resolve(__dirname, '../../预览');
 const endpoint = 'https://local.test/offline/v1';
 const keys = ['offline-sample-01', 'offline-sample-02'];
 const narrative = '雾港的钟声渐远。哨兵扶住门框，低声向你询问来意。';
-const update = '<upstore>\nadd("C1", {\n  "1": "雾港哨兵|男",\n  "2": "一阶",\n  "4": "警惕"\n})';
+// 只缺结束标签时前端能够补齐。截断到对象内部，测试不能安全修复的响应。
+const update = '<upstore>\nadd("C1", {\n  "1": "雾港哨兵|男",\n  "2": "一阶",\n  "4": "警惕';
 const reason = '短时请求过多，请在 30 秒后重试。';
 const hidden = /offline-sample|private-signature|private-thought|private-token|local-test/;
 const failure = { reasoning_content: 'private-thought', error: { message: reason, type: 'rate_limit_exceeded', details: keys[0] },
@@ -60,7 +61,8 @@ async function scenario(browser, width) {
     assert.equal(await entry.locator('b').textContent(), '1', '已恢复的尝试不应计入未解决问题');
     assert.doesNotMatch(await page.locator('body').innerText(), hidden);
     assert.match(await toast.innerText(), /NPC.*校验失败/);
-    assert.ok((await toast.innerText()).includes('雾港哨兵'));
+    assert.match(await toast.innerText(), /缺少闭合标签/);
+    assert.doesNotMatch(await toast.innerText(), /雾港哨兵/, '摘要不能泄露原始人物数据，原文仅在记录中查看');
     assert.doesNotMatch(await toast.textContent(), hidden);
     await toast.locator('button').first().click();
     await dialog.waitFor();

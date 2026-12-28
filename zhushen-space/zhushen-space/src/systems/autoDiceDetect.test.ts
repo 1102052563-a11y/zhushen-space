@@ -45,7 +45,7 @@ describe('detectDifficulty 措辞粗判', () => {
   });
 });
 
-describe('parseCheckTags 剧情选项·检定标记（借鉴V3.2检定建议表）', () => {
+describe('parseCheckTags 行动中的检定标记', () => {
   it('基本形：🎲[属性·难度]', () => {
     const t = parseCheckTags('趁夜翻墙潜入库房 🎲[敏捷·困难]');
     expect(t).toHaveLength(1);

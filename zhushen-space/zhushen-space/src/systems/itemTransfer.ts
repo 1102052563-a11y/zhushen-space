@@ -1,5 +1,6 @@
 import { useItems, ITEM_CATEGORIES, type ItemCategory } from '../store/itemStore';
 import { useNpc, type NpcOwnedItem } from '../store/npcStore';
+import { isLoanItem } from './mpExchangeGuard';
 
 /* 主角 ⇄ NPC 储存空间·手动物品转移（确定性，AI 不参与）。
    - 整件（整堆）转移：扣源、入目标；目标侧同名可堆叠类自动累加（addItem/addNpcItem 内已处理）。
@@ -26,6 +27,7 @@ export function movePlayerItemToNpc(npcId: string, playerItemId: string): Transf
   if (!rec) return { ok: false, error: '目标角色不存在' };
   const src = items.items.find((it) => it.id === playerItemId);
   if (!src) return { ok: false, error: '在你的储存空间里找不到该物品' };
+  if (isLoanItem(src)) return { ok: false, error: '借入装备仅供本局穿戴，无法转交。' };
   if (src.equipped) return { ok: false, error: `「${src.name}」正装备中，请先到「⚔ 装备」卸下再转移` };
   const qty = Math.max(1, src.quantity || 1);
 

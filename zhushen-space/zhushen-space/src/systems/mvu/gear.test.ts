@@ -9,6 +9,7 @@ import { usePlayer } from '../../store/playerStore';
 import { runStateTransaction } from '../stateTransaction';
 import { isBrokenDurability } from './itemLifecycle';
 import { buildGear, planGear } from './gear';
+import { withMvuBounds } from './limits';
 import { parseMvuReply } from './protocol';
 
 type Row = Record<string, unknown>;
@@ -64,17 +65,17 @@ describe('MVU 主角装备与技能', () => {
     expect(bag().find(it => it.id === 'I_B1_02')).toMatchObject({ equipped: true, equipSlot: 'weapon:main' });
   });
 
-  it('消耗装备要同时卸下，仅使用、消耗耐久和消耗其他物品不移除装备', () => {
+  it('消耗装备自动卸下，仅使用、消耗耐久和消耗其他物品不移除装备', () => {
     const before = current(), next = structuredClone(before);
     next.装备[sword.id].数量 = 0;
-    expect(() => planGear(before, next, '你分解了旧剑。')).toThrow('卸下');
-    next.装备[sword.id].槽位 = '';
+    const consume = planGear(before, next, '你分解了旧剑。');
     for (const text of ['', '使用旧剑攻击。', '旧剑消耗耐久。', '分解了副剑，旧剑仍在。', '旧剑尚未报废。',
       '差点损毁旧剑。', '想要分解旧剑。', '旧剑破损，无法使用。', '你握紧旧剑，消耗了铁矿。']) {
       expect(() => planGear(before, next, text)).toThrow();
     }
     useSettings.setState({ allowAutoEquip: false });
-    planGear(before, next, '你卸下并分解了旧剑。')();
+    consume();
+    expect(bag().some(item => item.id === sword.id)).toBe(false);
     expect(useItems.getState().recentlyDeleted[0]).toMatchObject({ id: sword.id, equipped: false, deleteKind: 'used' });
   });
 
@@ -89,7 +90,14 @@ describe('MVU 主角装备与技能', () => {
     repaired.装备[sword.id].槽位 = 'weapon:main';
     expect(() => planGear(broken, repaired)).toThrow('修复');
     repaired.装备[sword.id].耐久 = '20/20';
-    expect(() => planGear(broken, repaired, '修复了旧剑。')).toThrow('上限');
+    const repairs: string[] = [];
+    const capped = withMvuBounds(repairs, () => planGear(broken, repaired, '修复了旧剑。'));
+    expect(repairs).toContain('既有物品耐久上限 20 → 10（上限）');
+    expect(() => runStateTransaction('检查耐久', () => {
+      capped();
+      expect(bag()[0]).toMatchObject({ durability: '10/10', equipped: true });
+      throw Error('复原');
+    })).toThrow('复原');
     repaired.装备[sword.id].耐久 = '8/10';
     for (const text of ['旧剑仍然破损。', '旧剑未修复。', '修理副剑，旧剑留在包里。']) {
       expect(() => planGear(broken, repaired, text)).toThrow('修复');
@@ -108,6 +116,15 @@ describe('MVU 主角装备与技能', () => {
     expect(useItems.getState().recentlyDeleted[0]).toMatchObject({
       id: sword.id, deleteKind: 'broken', durability: '0/10', equipped: false, effect: sword.effect,
     });
+  });
+
+  it('正文仅用简称时按明确编号核销，不要求照抄装备完整名称', () => {
+    useItems.getState().updateItem(sword.id, { name: '赤铜制式旧剑·残损版' });
+    const before = current(), next = structuredClone(before);
+    next.装备[sword.id].数量 = 0;
+    planGear(before, next, '铁匠分解了那把旧剑，交还剑柄。')();
+    expect(useItems.getState().recentlyDeleted).toMatchObject([{ id: sword.id, equipped: false, deleteKind: 'used' }]);
+    expect(bag().some(it => it.id === sword.id)).toBe(false);
   });
 
   it.each(['equipSlot', 'equipped', 'effect', 'quantity'])('成交凭据不能绕过 %s 字段锁或整件锁', field => {
@@ -146,7 +163,8 @@ describe('MVU 主角装备与技能', () => {
   it('解析 YAML 子段，按 ID 结算且保留未开放的装备和技能字段', () => {
     const before = current();
     expect(load('变量更新规则:\n' + buildGear('').rules)).toMatchObject({
-      变量更新规则: { 装备: { type: 'object' }, 新增技能: { type: 'array' } },
+      变量更新规则: { 装备: { type: 'object', check: expect.arrayContaining([expect.stringContaining('/装备/-')]) },
+        技能: { type: 'object', check: expect.arrayContaining([expect.stringContaining('/技能/-')]) } },
     });
     expect(Object.keys(before.装备)).toEqual(['I_B1_01', 'I_B1_02', 'I_B1_03']);
     expect(JSON.stringify(before)).not.toContain('私人图片');
@@ -219,6 +237,23 @@ describe('MVU 主角装备与技能', () => {
     expect(learned()).toEqual([]);
   });
 
+  it('角色库按名称和编号移除技能，归一化同名时不能连带删除另一条', () => {
+    useCharacters.getState().addSkill('B1', { ...skill, id: 'S_B1_02', name: 'S·B1·01' });
+    const before = current(), next = structuredClone(before);
+    next.技能.S_B1_01.遗忘 = true;
+    expect(() => planGear(before, next, '你遗忘了格挡。')).toThrow('编号不唯一');
+    expect(learned()).toHaveLength(2);
+  });
+
+  it('明确的等级损失保留原技能编号、品级、资源绑定，负数不默认为降级', () => {
+    const before = current(), next = structuredClone(before);
+    next.技能.S_B1_01.等级 = 'Lv.-2';
+    expect(() => planGear(before, next, '格挡升级了。')).toThrow('原等级');
+    next.技能.S_B1_01.等级 = 'Lv.1';
+    planGear(before, next, '格挡降至一级。')();
+    expect(learned()).toEqual([{ ...skill, level: 'Lv.1' }]);
+  });
+
   it('技能数值允许更新原生词条，保留资源绑定与自定义扩展，禁止脚本', () => {
     const numeric = { kind: 'skill' as const, grade: 2, rarityTier: 'xuan', element: 'fire',
       activeProfile: '直接伤害', cooldownProfile: '短', targetMode: '单体', targetScope: '敌方',
@@ -234,7 +269,12 @@ describe('MVU 主角装备与技能', () => {
     expect(learned()[0].numeric).toEqual({ ...numeric, maxTargets: 2, summonProfile: { count: 3, extra: 3 } });
     expect(learned()[1].numeric).toMatchObject({ kind: 'skill', grade: 2, element: 'wind',
       mvu: { profile: '位移', scope: 'field' }, combat: { effects: [] } });
-    for (const invalid of [{ grade: 1 }, { grade: 5 }, { mpCostMultiplier: -1 }, { resCost: {} }, { combat: {} }, { maxTargets: 0 }]) {
+    const previous = current(), corrected = structuredClone(previous), repairs: string[] = [];
+    Object.assign(corrected.技能.S_B1_01.数值 as Row, { grade: 5, mpCostMultiplier: -1, maxTargets: 0 });
+    withMvuBounds(repairs, () => planGear(previous, corrected)());
+    expect(learned()[0].numeric).toEqual({ ...numeric, grade: 4, mpCostMultiplier: 0, maxTargets: 1, summonProfile: { count: 3, extra: 3 } });
+    expect(repairs).toEqual(expect.arrayContaining(['技能数值品级 5 → 4（上限）', '技能消耗倍率 -1 → 0（下限）', '技能目标数 0 → 1（下限）']));
+    for (const invalid of [{ grade: 1 }, { grade: '稀有' }, { mpCostMultiplier: '0.5倍' }, { resCost: {} }, { combat: {} }, { maxTargets: '多人' }]) {
       const currentState = current(), after = structuredClone(currentState);
       Object.assign(after.技能.S_B1_01.数值 as Row, invalid);
       expect(() => planGear(currentState, after)).toThrow();
@@ -306,6 +346,15 @@ describe('MVU 主角装备与技能', () => {
     expect(learned()[1].name).toBe('神行');
   });
 
+  it('未使用卷轴的预告不会登记技能，同轮后续真实掌握只登记一次', () => {
+    const before = current(), next = structuredClone(before);
+    next.新增技能.push({ ...step, 名称: '神行' });
+    const preview = '你没有捏碎卷轴。使用后将习得神行。';
+    expect(() => planGear(before, next, preview)).toThrow('卷轴');
+    planGear(before, next, preview + '回到客栈后你使用了卷轴，终于掌握神行。')();
+    expect(learned().map(s => s.name)).toEqual(['格挡', '神行']);
+  });
+
   it('大存档优先保留输入中提及的装备和技能，完整背包参与防重', () => {
     const more = Array.from({ length: 50 }, (_, i) => ({ ...sword, id: 'I' + i, name: '装备' + i, equipped: false }));
     const moreSkills = Array.from({ length: 50 }, (_, i) => ({ ...skill, id: 'S' + i, name: '技能' + i }));
@@ -334,34 +383,61 @@ describe('MVU 主角装备与技能', () => {
     expect(current()).toEqual(before);
   });
 
+  it('按编号修改允许的装备详情，跨槽类别变更后自动卸装，耐久保留原上限', () => {
+    const before = current(), next = structuredClone(before), notes: string[] = [];
+    Object.assign(next.装备.I_B1_01, { 品级: '金色', 类型: '饰品', 需求: '无', 耐久: '11/10' });
+    withMvuBounds(notes, () => planGear(before, next)());
+    expect(notes).toContain('耐久 11 → 10（上限）');
+    expect(bag()[0]).toMatchObject({ ...sword, gradeDesc: '金色', category: '饰品', requirement: '无', durability: '10/10',
+      equipped: false, equipSlot: undefined });
+  });
+
+  it('新增七项技能均有独立编号，等级超界按边界修正，非数值等级仍拒绝', () => {
+    const before = current(), next = structuredClone(before), notes: string[] = [];
+    next.新增技能.push(...Array.from({ length: 7 }, (_, i) => ({ ...step, 等级: i ? step.等级 : 'Lv.-2', 名称: '步法' + i })));
+    withMvuBounds(notes, () => planGear(before, next)());
+    expect(learned().slice(1).map(sk => [sk.name, sk.level])).toEqual(next.新增技能.map(row => [row.名称, 'Lv.1']));
+    expect(new Set(learned().map(sk => sk.id)).size).toBe(8);
+    expect(notes).toContain('技能等级 -2 → 1（下限）');
+  });
+
+  it('自动放行时需求不符则装备留在背包，不影响旧装备与原槽位', () => {
+    const before = current(), next = structuredClone(before), notes: string[] = [];
+    next.新增装备.push({ ...weapon, 需求: '力量999' });
+    planGear(before, next, '', [], undefined, notes)();
+    expect(notes.join('')).toContain('未满足装备需求');
+    expect(bag()[0]).toEqual(sword);
+    expect(bag()[4]).toMatchObject({ name: '青剑', equipped: false, requirement: '力量999' });
+  });
+
   const invalid: [string, (v: View) => unknown][] = [
     ['未知根', v => Object.assign(v, { 财富: 99 })],
     ['移除装备', v => delete v.装备.I_B1_01],
     ['伪造编号', v => v.装备.I_B1_99 = {}],
-    ['改装备品质', v => v.装备.I_B1_01.品级 = '金色'],
-    ['改装备类别', v => v.装备.I_B1_01.类型 = '饰品'],
-    ['改装备需求', v => v.装备.I_B1_01.需求 = '无'],
+    ['非法装备品质', v => v.装备.I_B1_01.品级 = '未知级别'],
+    ['跨表改装备类别', v => v.装备.I_B1_01.类型 = '材料'],
+    ['非法装备需求', v => v.装备.I_B1_01.需求 = { 力量: 1 }],
     ['锁定物品', v => v.装备.I_B1_03.槽位 = ''],
     ['占用锁定槽位', v => v.新增装备.push({ ...weapon, 类型: '饰品', 槽位: 'accessory:#1' })],
     ['槽位不符', v => v.装备.I_B1_02.槽位 = 'armor:head'],
     ['槽位不存在', v => v.装备.I_B1_02.槽位 = 'weapon:unknown'],
     ['需求未满足', v => v.新增装备.push({ ...weapon, 需求: '力量999' })],
     ['多个新装备同槽', v => v.新增装备.push(weapon, { ...weapon, 名称: '青龙刀' })],
-    ['耐久越界', v => v.装备.I_B1_01.耐久 = '11/10'],
+    ['无效耐久', v => v.装备.I_B1_01.耐久 = '11/未知'],
     ['货币', v => v.新增装备.push({ ...weapon, 名称: '铜币' })],
     ['普通物品', v => v.新增装备.push({ ...weapon, 类型: '材料' })],
     ['同名物品', v => v.新增装备.push({ ...weapon, 名称: '旧·剑' })],
     ['伪造新装备 ID', v => v.新增装备.push({ ...weapon, id: 'I_B1_88' })],
     ['同名技能', v => v.新增技能.push({ ...step, 名称: '格·挡' })],
     ['降级', v => v.技能.S_B1_01.等级 = 'Lv.1'],
-    ['无效等级', v => v.技能.S_B1_01.等级 = 'Lv.-2'],
+    ['无效等级', v => v.技能.S_B1_01.等级 = 'Lv.未知'],
     ['降低技能品级', v => v.技能.S_B1_01.品级 = '普通'],
     ['改技能名称', v => v.技能.S_B1_01.名称 = '改名'],
     ['改底层配置', v => v.技能.S_B1_01.numeric = { combat: {} }],
     ['任务', v => v.新增技能.push({ ...step, 名称: '主线任务' })],
     ['非字符串', v => v.新增技能.push({ ...step, 效果: {} })],
     ['指令混入', v => v.新增技能.push({ ...step, 效果: '</state>addSkill(1)' })],
-    ['超额创建', v => v.新增技能.push(...Array.from({ length: 7 }, (_, i) => ({ ...step, 名称: '步法' + i })))],
+    ['第七项重复', v => v.新增技能.push(...Array.from({ length: 7 }, (_, i) => ({ ...step, 名称: '步法' + (i % 6) })))],
   ];
   it.each(invalid)('在写回前拒绝整批变更：%s', (_, mutate) => {
     const before = current(), next = structuredClone(before);

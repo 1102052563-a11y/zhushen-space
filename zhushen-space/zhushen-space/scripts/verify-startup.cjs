@@ -144,7 +144,18 @@ async function scenario(browser, mode) {
       await button('重试读取').evaluate(el => { el.click(); el.click(); });
     }
     await composer.waitFor();
-    if (mode === 'ledger') assert.deepEqual(await ledger(page), { rows: [null, null, null], flag: null });
+    if (mode === 'ledger') {
+      const { rows, flag } = await ledger(page);
+      assert.equal(flag, null);
+      assert.deepEqual(rows.slice(0, 2), [null, null]);
+      // 恢复时钱包立即按已读余额建账。不能保留旧流水，也不能跳过首次建账。
+      const data = rows[2];
+      assert.ok(data, '重置成功后应建立钱包初始流水');
+      const snap = JSON.parse(data.startsWith('LZ') ? require('lz-string').decompressFromUTF16(data.slice(2)) : data);
+      assert.deepEqual(snap.log.map(e => [e.op, e.payload.balances]), [
+        ['seed', { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }],
+      ]);
+    }
     assert.equal(await composer.inputValue(), draft);
     if (failing || mode === 'interrupted') {
       await page.getByText('查看已撤销的行动', { exact: true }).click();

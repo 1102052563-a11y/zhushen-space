@@ -67,7 +67,7 @@ async function scenario(browser, mode) {
     await doubleClick(generate);
     await until(() => prompts.length > 0);
     if (mode === 'cancel') {
-      await button(/⛔ 停止生成/).click();
+      await button('停止后台更新').click();
       await generate.waitFor();
       await generate.click();
       await verifyPicture(page, promptText);

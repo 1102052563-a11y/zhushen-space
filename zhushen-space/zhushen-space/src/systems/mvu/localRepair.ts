@@ -5,11 +5,13 @@ import type { ChatMessage } from '../chatMessage';
 import { runStateTransaction } from '../stateTransaction';
 import { TurnSettlement } from '../turnSettlement';
 import { prepareMvuSettlement, type MvuBaseline } from './narrative';
+import { captureContext } from './context';
 import { envelopeProblem } from './envelope';
 import type { VerifiedPatch } from './protocol';
 import { legacySceneFailure, publicMvuOperation, publicMvuPath, publicMvuText } from './publicPaths';
 import { isMvuStoryRefusal, storyRefusalReason } from './refusal';
 import type { MvuIssue } from './settlementGroups';
+import { changedTag, inspectMvuData, snapshotConflict } from './snapshotGuard';
 
 type Attempt = {
   turn: number;
@@ -19,6 +21,8 @@ type Attempt = {
   /** 人工修改后的完整 MVU 代码。未提供时沿用原回复。 */
   code?: string;
   /** 人工修正要求整批通过；自动放行走正常的局部容错。 */
+  native?: boolean;
+  relaxed?: boolean;
   strict?: boolean;
   lenient?: boolean;
 };
@@ -43,13 +47,12 @@ function sceneOperation(item: Operation) {
 }
 
 // 没有行动前快照时只允许明确的档案、场景与中性计时写入，不允许回放任何经济、进度、交易或消耗指令。
-// 仅经入场核验的首批任务可随世界一起补登记，不能结算旧任务或消费旧世界事件。
+// 仅经入场核验的首批任务可随世界一起补登记，不能结算旧任务。
 function safeWithoutAnchor(item: Operation, data: MvuBaseline['data'], entryWorld?: string) {
   if (sceneOperation(item)) return true;
   const path = item.path ?? '';
-  // 只补新传闻，仍须通过 worldLife 的字段、世界范围和重名校验，不可编辑、移除旧传闻。
-  if (item.op === 'insert') return path === '/新增NPC/-' || path === '/新增经历/-' || path === '/新增传闻/-'
-    || (!!entryWorld && path === '/新增任务/-' && !!item.value && typeof item.value === 'object' && !('来源事件' in item.value))
+  if (item.op === 'insert') return path === '/新增NPC/-' || path === '/新增经历/-'
+    || (!!entryWorld && path === '/新增任务/-' && !!item.value && typeof item.value === 'object')
     || (path === '/新增限时状态/-' && neutralTimer(item.value));
   if (item.op !== 'replace') return false;
   // 无快照只补经入场证据确认的币名。余额变动和交易仍在下方逐条拒绝。
@@ -72,31 +75,38 @@ function preview(item: Operation, index: number, data: MvuBaseline['data']) {
   }, data);
   // 保留原路径查找行动前的值，交给玩家核对时再将路径与内嵌子表转换为公开名称。
   const visible = publicMvuOperation(item);
-  const label = number + item.op + ' ' + publicMvuPath(path);
+  const label = number + visible.op + ' ' + visible.path;
   if (item.op === 'move') return number + '移动 ' + publicMvuPath(item.from ?? '') + ' → ' + publicMvuPath(path);
   if (item.op === 'remove') return label;
-  const previous = item.op === 'replace' || item.op === 'delta' ? JSON.stringify(old) + ' → ' : '';
-  return label + '\n' + previous + (item.op === 'delta' ? '增量 ' : '') + JSON.stringify(visible.value);
+  const previous = visible.op === 'replace' || visible.op === 'delta'
+    ? JSON.stringify(path === '/返场NPC/-' ? false : old) + ' → ' : '';
+  return label + '\n' + previous + (visible.op === 'delta' ? '增量 ' : '') + JSON.stringify(visible.value);
 }
 
-function inspect({ turn, row, input, anchor, code: editedCode, strict, lenient }: Attempt) {
+function inspect({ turn, row, input, anchor, code: editedCode, native, relaxed, strict, lenient }: Attempt) {
   const saved = row.mvu;
   const misc = useMisc.getState();
+  // 独立变量请求断开时没有原始块。仅允许对尚未应用且可核对来源的这一楼手工提供完整回复。
+  const supplied = !!saved?.separate && !!editedCode?.trim() && !saved.code?.trim() &&
+    saved.issues?.some(issue => issue.code === 'MVU-101');
   if (!isMvuMode() || !turn || turn !== misc.turnCount || row.role !== 'assistant' || row.narrativeDraft ||
-      !row.content.trim() || !saved?.pending || !saved.code?.trim() || saved.receipt)
+      !row.content.trim() || !saved?.pending || (!saved.code?.trim() && !supplied) || saved.receipt)
     throw Error('只能修复当前单机存档中最新一条尚未应用的 MVU 回复。');
   if (misc.mvuRepaired?.turn === turn && misc.mvuRepaired.id === row.id)
     throw Error('本回合已在本地修复，已阻止重复写入。');
-  if (/生成期间变量|更新规则已改变|请求期间游戏变量/.test(saved.pending))
+  if (!native && (saved.issues?.some(item => item.code === 'MVU-120') || /生成期间变量|更新规则已改变|请求期间游戏变量/.test(saved.pending)))
     throw Error('生成期间变量已有变化，不能把旧更新套用到当前存档。');
-  if (isMvuStoryRefusal(row.content)) throw Error(storyRefusalReason);
+  if (!native && isMvuStoryRefusal(row.content)) throw Error(storyRefusalReason);
   const code = editedCode ?? saved.code;
   const edited = editedCode !== undefined && editedCode !== saved.code;
-  const problem = edited ? undefined : envelopeProblem(code, !!saved.separate, saved.pending);
+  const problem = native || edited ? undefined : envelopeProblem(code, !!saved.separate, saved.pending);
   if (problem) throw new MvuEditError(problem);
   let patch: VerifiedPatch | undefined;
-  const prepared = prepareMvuSettlement(row.content, { update: code }, input, anchor?.facilityGranted ?? [], {
-    separate: !!saved.separate, strict: !!strict, lenient: !!lenient, preview(value) { patch = value; },
+  // 原回复和人工编辑都沿用本楼的可见范围。不能把旧快照当成当前值重放，漂移仍由下方单独核对。
+  const context = edited && anchor?.context?.storyIndices ? { ...anchor.context, storyIndices: [] }
+    : anchor && (anchor.context ?? captureContext(anchor.data));
+  const prepared = prepareMvuSettlement(row.content, { update: code, context }, input, anchor?.facilityGranted ?? [], {
+    separate: !!saved.separate, native, relaxed, strict: !!strict, lenient: !!lenient, preview(value) { patch = value; },
   });
   if (prepared.plan.pending || !prepared.before || !prepared.apply)
     throw new MvuEditError(prepared.plan.pending || '更新块不完整。', prepared.issues);
@@ -107,6 +117,11 @@ function inspect({ turn, row, input, anchor, code: editedCode, strict, lenient }
   // 直接使用正式解析器校验过的操作与原序号，不再从返回文本另行截取和修复。
   if (!patch) throw Error('没有通过校验的 JSONPatch。');
   const { operations: items, indices } = patch;
+  if (native) {
+    return { prepared, fixes: ['原生模式直接写入，不核对正文、字段锁、数值上下限或旧快照。', ...prepared.receipt?.checks ?? []],
+      updates: items.map((op, i) => preview(op, indices?.[i] ?? i, data)), sameBaseline: false, edited,
+      snapshot: { data, rules: prepared.before.rules, entry: prepared.entryWorld } };
+  }
   if (!edited && legacySceneFailure(saved.pending) &&
       items.some(item => sceneOperation(item) || (item.op === 'insert' && item.path === '/新增NPC/-')))
     fixes.push('按原 MVU 回复中的在场标记结算离场或返场，保留人物档案');
@@ -116,10 +131,21 @@ function inspect({ turn, row, input, anchor, code: editedCode, strict, lenient }
   if (!edited && !fixes.length && items.length) fixes.push('原回复已按当前规则通过核对，无需重新生成');
   if (!edited && !items.length && !fixes.some(f => /币名|当地货币|已离场/.test(f)))
     throw new MvuEditError('只包含只读操作，没有可写入的变量。');
-  const sameBaseline = !!anchor && JSON.stringify(anchor.data) === JSON.stringify(data);
+  const drift = anchor && inspectMvuData(anchor.data, data);
+  const tag = drift && changedTag(drift.tags, patch);
+  if (tag) throw Error('生成期间变量已改变，保留最新的 ' + tag);
+  // 跨版本粘贴的是尚未执行的新指令。宽松档按最新规则完整校验，不能只因内置提示词更新拒绝未变的存档。
+  // 下方提交仍严格比对预览时的快照及规则。
+  const sameBaseline = !!anchor && !drift?.conflict &&
+    (anchor.rules === prepared.before.rules || !!(supplied && relaxed));
+  if (supplied && !sameBaseline) throw Error('缺少与本楼一致的行动前快照，无法安全补录变量。');
   if (!sameBaseline) {
     if (useItems.getState().panelEvents.length)
       throw Error('检测到未确认的面板收支，无法安全重放旧更新。');
+    // 缺少行动前快照时，无法判断剩余人物、时地是否还属于同一场景。
+    // 若入场、世界或人物建档整组失败，不能把剩余记录套到旧场景。
+    const uncertain = prepared.issues?.find(item => ['MVU-400', 'MVU-410', 'MVU-510', 'MVU-540'].includes(item.code));
+    if (uncertain) throw new MvuEditError(uncertain.reason, prepared.issues);
     const unsafe = items.findIndex(op => !safeWithoutAnchor(op, data, prepared.entryWorld));
     if (unsafe >= 0) throw Error('缺少匹配的行动前快照，第' + ((indices?.[unsafe] ?? unsafe) + 1) +
       '条超出档案修复范围。为防止覆盖进度或重复结算，未应用整批更新。');
@@ -128,22 +154,28 @@ function inspect({ turn, row, input, anchor, code: editedCode, strict, lenient }
   if (!updates.length) updates.push(fixes.some(f => f.includes('已离场'))
     ? '人物已在场外，保留当前记录。' : '仅跳过多余的货币字段，原币名和余额不变。');
   if (prepared.entryWorld) updates.unshift('进入任务世界「' + prepared.entryWorld + '」并登记首批任务，奖励仅作记录。');
-  return { prepared, fixes, updates, sameBaseline, edited, snapshot: JSON.stringify([data, prepared.before.rules, prepared.entryWorld]) };
+  return { prepared, fixes, updates, sameBaseline, edited,
+    snapshot: { data: structuredClone(data), rules: prepared.before.rules, entry: prepared.entryWorld } };
 }
 
 /** 仅预览。确认后重新核对整个快照和原始回复，使用原事务写入，不发送请求、不重演正文、不再发放掉落。 */
 export function previewLocalRepair(attempt: Attempt) {
   const { row, turn, input } = attempt;
   const { fixes, updates, sameBaseline, edited, snapshot } = inspect(attempt);
+  const { id, content } = row;
+  const original = { code: row.mvu?.code, pending: row.mvu?.pending, separate: row.mvu?.separate };
+  const approved = JSON.stringify([fixes, updates]);
   let consumed = false;
   return {
     preview: { fixes, updates }, sameBaseline,
     commit(live: ChatMessage) {
-      if (consumed || live.id !== row.id || live.content !== row.content || live.mvu?.code !== row.mvu?.code ||
-          live.mvu?.pending !== row.mvu?.pending) throw Error('本楼已更新，请重新核对。');
+      if (consumed || live.id !== id || live.content !== content || live.mvu?.code !== original.code ||
+          live.mvu?.pending !== original.pending || live.mvu?.separate !== original.separate) throw Error('本楼已更新，请重新核对。');
       const current = inspect({ ...attempt, row: live });
-      if (current.snapshot !== snapshot || current.sameBaseline !== sameBaseline)
-        throw Error('预览后变量发生变化，已取消本次修复，请重新核对。');
+      const conflict = snapshotConflict(snapshot, current.snapshot);
+      if (!attempt.native && (conflict || current.snapshot.entry !== snapshot.entry || current.sameBaseline !== sameBaseline))
+        throw Error('预览后变量发生变化' + (conflict ? '，涉及 ' + conflict : '') + '。已取消本次修复，请重新核对。');
+      if (!attempt.native && approved !== JSON.stringify([current.fixes, current.updates])) throw Error('预览内容已变化，请重新核对。');
       const mvu = current.prepared;
       const book = new TurnSettlement(turn);
       book.stagePanelHistory(input);

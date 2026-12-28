@@ -10,6 +10,8 @@ import { useTerritory } from '../store/territoryStore';
 import { useTurnInsight } from '../store/turnInsightStore';
 import { useVariables } from '../store/variableStore';
 import { createEvolutionBudget, evolutionInterval, evolutionNames, type EvolutionContext, type EvolutionKey } from './evolutionSchedule';
+import type { ChatMessage } from './chatMessage';
+import { pendingNarratives } from './recentNarrative';
 import type { EvolutionRunners, PostNarrativeInput } from './postNarrativePhases';
 import { recordTurnNotice } from './turnChanges';
 import { presenceSignal } from './turnPlan';
@@ -17,11 +19,13 @@ import type { TurnSettlement } from './turnSettlement';
 
 /** 只给自动流程提供本轮上下文。保留手动、重算和访客入口原有的调用契约。 */
 export function prepareAutomaticEvolution(book: TurnSettlement, narrative: string, run: EvolutionRunners,
-  current: () => boolean, inCombat: boolean, connected: boolean, assistantMsgId?: number) {
+  current: () => boolean, inCombat: boolean, connected: boolean, assistantMsgId?: number,
+  rows?: () => readonly ChatMessage[]) {
   const { phaseSched, smartEvolution, evolutionCallLimit } = useSettings.getState();
   const { variables } = useVariables.getState();
   const npc = useNpcEvo.getState().settings;
   const faction = useFactionEvo.getState().settings;
+  const team = useTeam.getState();
   const turn = book.turn;
   const previous = useTurnInsight.getState().snapshots.at(-1);
   const { controls, report } = createEvolutionBudget(turn, evolutionCallLimit, (key, reason, status) => {
@@ -34,7 +38,7 @@ export function prepareAutomaticEvolution(book: TurnSettlement, narrative: strin
     item: useItems.getState().settings.frequency, player: usePlayer.getState().settings.frequency,
     pet: usePetEvo.getState().settings.frequency, npc: npc.strategy === 'B' ? 1 : npc.frequency,
     faction: faction.strategy === 'A' ? faction.frequency : 1, territory: useTerritory.getState().settings.frequency,
-    team: useTeam.getState().settings.frequency, cosmos: useCosmos.getState().settings.frequency || 3,
+    team: team.settings.frequency, cosmos: useCosmos.getState().settings.frequency || 3,
   };
   const schedule: NonNullable<PostNarrativeInput['phaseSched']> = { ...phaseSched };
   for (const key of Object.keys(frequencies) as (keyof typeof frequencies)[]) {
@@ -51,7 +55,11 @@ export function prepareAutomaticEvolution(book: TurnSettlement, narrative: strin
     ? presenceSignal(raw) : undefined;
   function context(key: EvolutionKey): EvolutionContext {
     const smart = single(key);
-    return { ...controls, raw, latest: narrative, smart, plan: smart ? book.plan : undefined, presence };
+    const read = schedule[key]?.read ?? 1;
+    const pending = read > 1 && (key === 'item' || key === 'player')
+      ? pendingNarratives(rows?.() ?? [], narrative, assistantMsgId, turn, read, schedule[key]?.every ?? 1, report.lastAppliedTurn[key])
+      : undefined;
+    return { ...controls, raw, latest: narrative, smart, plan: smart ? book.plan : undefined, presence, pending };
   }
   const runners: EvolutionRunners = {
     ...run,
@@ -63,6 +71,7 @@ export function prepareAutomaticEvolution(book: TurnSettlement, narrative: strin
     faction: text => run.faction(text, true), territory: text => run.territory(text, true),
     team: text => run.team(text, true), cosmos: text => run.cosmos(text, true),
   };
+  const independentTeam = team.settings.enabled && !team.teamUseSharedApi && !book.replayTeam;
   return { runners, report, controls, presence,
-    routing: { phaseSched: schedule, variables, smartEvolution, inCombat, connected } };
+    routing: { phaseSched: schedule, variables, smartEvolution, inCombat, connected, independentTeam } };
 }

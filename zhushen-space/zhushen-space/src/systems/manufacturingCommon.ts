@@ -3,20 +3,20 @@ import { targetScoreFor } from './equipAscend';
 import { evolutionReply } from './evolutionRequest';
 import { lenientJsonParse } from './stateParser';
 import { runStateTransaction } from './stateTransaction';
+import { isLoanItem } from './mpExchangeGuard';
 import { useEnhance } from '../store/enhanceStore';
 import { useCraft } from '../store/craftStore';
-import { resolveApiChain, useSettings } from '../store/settingsStore';
+import { resolveFeatureApiChain, useSettings } from '../store/settingsStore';
 
 /** 工艺、进阶、开箱和强化共用强化所接口，合成工坊保留独立配置。 */
 export function manufacturingChain(feature: 'craft' | 'enhance') {
   const settings = useSettings.getState();
-  const shared = settings.textUseSharedApi ? settings.api : settings.textApi;
   if (feature === 'craft') {
     const { craftUseSharedApi, craftApi } = useCraft.getState();
-    return resolveApiChain(feature, craftUseSharedApi ? shared : craftApi);
+    return resolveFeatureApiChain(feature, craftUseSharedApi, craftApi, settings);
   }
   const { enhanceUseSharedApi, enhanceApi } = useEnhance.getState();
-  return resolveApiChain(feature, enhanceUseSharedApi ? shared : enhanceApi);
+  return resolveFeatureApiChain(feature, enhanceUseSharedApi, enhanceApi, settings);
 }
 
 export type Receipt = { ok: true } | { ok: false; error: string };
@@ -32,7 +32,8 @@ export function commitProduction(label: string, change: () => void): Receipt {
 export function payManufacturing(type: '乐园币' | '灵魂钱币', delta: number, reason: string) {
   const { currency, adjustCurrency } = useItems.getState();
   const balance = currency[type] + delta;
-  if (!Number.isFinite(balance) || balance < 0) throw Error(type + '不足，请重新检查。');
+  if (!Number.isSafeInteger(delta) || !Number.isFinite(balance) || balance > Number.MAX_SAFE_INTEGER) throw Error(type + '结算金额无效，请重新检查。');
+  if (balance < 0) throw Error(type + '不足，请重新检查。');
   adjustCurrency(type, delta, reason);
   if (useItems.getState().currency[type] !== balance) throw Error(type + '扣费未生效。');
 }
@@ -44,6 +45,8 @@ export function validateMaterials(inputs: Material[], allowEquipped: boolean) {
   if (!inputs.length) throw Error('尚未选择要消耗的物品。');
   for (const input of inputs) {
     const it = inventory.find(i => i.id === input.itemId);
+    if (it && isLoanItem(it)) throw Error('「' + it.name + '」是借入物品，不能消耗。');
+    if (it && inventory.some(i => i !== it && i.id === it.id)) throw Error('「' + it.name + '」编号重复，无法安全扣除。');
     if (!it || it.name !== input.name || (it.gradeDesc || '') !== (input.gradeDesc || '') ||
         (input.category && it.category !== input.category) || it.locked || it.archived || (!allowEquipped && it.equipped)) {
       throw Error('「' + input.name + '」已变化或不可用，请重新选择。');
@@ -69,12 +72,13 @@ export function consumeMaterials(inputs: Material[], allowEquipped: boolean) {
 }
 
 export function addProduct(item: Parameters<ReturnType<typeof useItems.getState>['addItem']>[0]) {
+  if (!Number.isSafeInteger(item.quantity) || item.quantity <= 0) throw Error('「' + item.name + '」产出数量无效。');
   const before = useItems.getState().items;
-  useItems.getState().addItem(item);
+  useItems.getState().addItem(item, 'production');
   const after = useItems.getState().items;
   // addItem 允许新增一行或堆叠到同名同品级的原条目。
   const changed = after.find((it, i) => before[i] !== it);
-  if (!changed || changed.quantity !== (before.find(x => x.id === changed.id)?.quantity ?? 0) + item.quantity) {
+  if (!changed || !Number.isSafeInteger(changed.quantity) || changed.quantity !== (before.find(x => x.id === changed.id)?.quantity ?? 0) + item.quantity) {
     throw Error('「' + item.name + '」未能入库。');
   }
 }

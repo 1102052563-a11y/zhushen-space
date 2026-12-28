@@ -1,5 +1,5 @@
 import { validateGeneration } from './generationDiagnostics';
-import { resolveApiChain, useSettings } from '../store/settingsStore';
+import { resolveFeatureApiChain, useSettings } from '../store/settingsStore';
 import { useEnhance } from '../store/enhanceStore';
 import { usePlayer } from '../store/playerStore';
 import { apiChatFallback } from './apiChat';
@@ -121,8 +121,7 @@ export interface SkillUpgradeResult {
 export async function generateSkillUpgrade(o: SkillUpgradeOpts): Promise<SkillUpgradeResult> {
   const ss = useSettings.getState();
   const E = useEnhance.getState();
-  const legacy = E.enhanceUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : E.enhanceApi;
-  const chain = resolveApiChain('enhance', legacy);
+  const chain = resolveFeatureApiChain('enhance', E.enhanceUseSharedApi, E.enhanceApi, ss);
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
     throw new Error('未配置 AI 接口（设置→变量管理→装备强化→API；或勾「复用正文生成 API」——技能升级与装备强化共用此接口）');
   }
@@ -231,8 +230,7 @@ export interface SkillFusionResult {
 export async function generateSkillFusion(o: SkillFusionOpts): Promise<SkillFusionResult> {
   const ss = useSettings.getState();
   const E = useEnhance.getState();
-  const legacy = E.enhanceUseSharedApi ? (ss.textUseSharedApi ? ss.api : ss.textApi) : E.enhanceApi;
-  const chain = resolveApiChain('enhance', legacy);
+  const chain = resolveFeatureApiChain('enhance', E.enhanceUseSharedApi, E.enhanceApi, ss);
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
     throw new Error('未配置 AI 接口（设置→变量管理→装备强化→API；或勾「复用正文生成 API」——技能融合与装备强化共用此接口）');
   }

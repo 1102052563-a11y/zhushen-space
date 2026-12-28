@@ -7,8 +7,8 @@ import { useSettings } from '../../store/settingsStore';
 import { useMvuContextStats } from '../../store/mvuContextStats';
 import * as api from '../apiChat';
 import { buildMvuSnapshot } from './snapshot';
-import { findMvuPrompt, insertMvuPrompt, prepareMvuSettlement } from './narrative';
-import { buildMvuPrompt, formatMvuMacro } from './protocol';
+import { findMvuPrompt, insertMvuPrompt, prepareMvuSettlement, renderMvu } from './narrative';
+import { formatMvuMacro } from './protocol';
 import { requestMvuUpdate, splitMvuRequest } from './request';
 import { captureContext, previewMvuContext, projectMvuContext } from './context';
 import { readMvuContext } from './contextOptions';
@@ -47,16 +47,22 @@ afterEach(() => {
   useMvuContextStats.setState({ latest: undefined });
 });
 
-it('第100回合逐字全量，预览按下一回合，101开始缩减，完整模式、关闭和改阈值可逆', () => {
-  useMisc.setState({ turnCount: 100 });
+it('第5回合保留完整变量，预览按下一回合，第6回合开始缩减，完整模式、关闭和改阈值可逆', () => {
+  // 隔离旧预算行为。主角空白字段筛选从第 1 回合起独立生效。
+  settings.setMvuContext({ compactHeroFields: false });
+  useMisc.setState({ turnCount: 5 });
   const full = buildMvuSnapshot(action);
   const exact = projectMvuContext(full, action, '', '随正文');
-  expect(exact.prompt).toBe(buildMvuPrompt(full.data, full.rules));
-  expect(exact.stats).toMatchObject({ full: true, budget: 0, turn: 100 });
-  expect(previewMvuContext(action).stats).toMatchObject({ full: false, turn: 101, budget: 42000 });
-  expect(useMisc.getState().turnCount).toBe(100);
+  expect(exact.data.背包).toEqual(full.data.背包);
+  expect(exact.prompt).toContain('药性0专属效果');
+  expect(exact.prompt).not.toContain('出售示例');
+  expect(projectMvuContext(full, action, '卖给商人一瓶药。', '独立更新').prompt).toContain('出售示例');
+  expect(exact.prompt).not.toMatch(/^(?:副职业|势力|_势力归档):/m);
+  expect(exact.stats).toMatchObject({ full: true, budget: 0, turn: 5 });
+  expect(previewMvuContext(action).stats).toMatchObject({ full: false, turn: 6, budget: 42000 });
+  expect(useMisc.getState().turnCount).toBe(5);
   expect(useMvuContextStats.getState().latest).toBeUndefined();
-  useMisc.setState({ turnCount: 101 });
+  useMisc.setState({ turnCount: 6 });
   const base = buildMvuSnapshot(action);
   const saved = structuredClone(base.data);
   const view = projectMvuContext(base, action, '', '随正文');
@@ -65,15 +71,52 @@ it('第100回合逐字全量，预览按下一回合，101开始缩减，完整�
   expect(formatMvuMacro(view.data, 'stat_data.背包.I_B1_100.效果')).toBe('');
   expect(formatMvuMacro(view.data, 'stat_data.背包.I_B1_100.数量')).toBe('2');
   expect(Object.values(view.stats.sections).reduce((a, b) => a + b, 0)).toBe(view.prompt.length);
-  expect(view.stats.sections['背包']).toBeGreaterThan(0);
+  expect(view.stats.sections['物品']).toBeGreaterThan(0);
   expect(view.prompt).not.toContain('药性0专属效果');
   expect(load(view.prompt.split('<status_current_variable>\n')[1].split('</status_current_variable>')[0]))
-    .toMatchObject({ 背包: { I_B1_100: { 名称: '雪药100', 数量: 2 } }, NPC: { C1: { 在场: true } } });
+    .toMatchObject({ 物品: { I_B1_100: { 名称: '雪药100', 数量: 2 } }, NPC: { C1: { 在场: true } } });
   expect(base.data).toEqual(saved);
-  for (const v of [{ mode: 'full' }, { enabled: false }, { fullTurns: 150 }]) {
-    useSettings.setState({ mvuContext: readMvuContext(v) });
-    expect(projectMvuContext(base, action, '', '随正文').data).toBe(base.data);
+  for (const v of [{ mode: 'full' }, { enabled: false }, { fullTurns: 100 }]) {
+    useSettings.setState({ mvuContext: readMvuContext({ ...v, compactHeroFields: false }) });
+    const guided = projectMvuContext(base, action, '', '随正文');
+    expect(guided.data.背包).toEqual(base.data.背包);
+    expect(guided.prompt).not.toContain('出售示例');
+    settings.setMvuContext({ dynamicRules: false, tieredNpcs: false, compactNpcLoadout: false, compactNpcFields: false, compactProtocol: false });
+    const restored = projectMvuContext(base, action, '', '随正文');
+    expect(renderMvu(base).endsWith(restored.prompt)).toBe(true);
+    expect(restored.data.背包).toEqual(base.data.背包);
   }
+});
+
+it('压缩时默认优先发送三人在场详情，点名者优先，旧偏好仍可增加人数', () => {
+  for (const id of ['C2', 'C3', 'C4']) add(id, { name: '守卫' + id, onScene: true });
+  const base = buildMvuSnapshot(action);
+  settings.setMvuContext({ maxChars: 1000000 });
+  const detailed = () => Object.entries(object(projectMvuContext(base, '与 C4 说话', '', '随正文').data.在场NPC))
+    .filter(([, row]) => Object.hasOwn(object(row), '_记忆')).map(([id]) => id);
+  expect(detailed()).toHaveLength(3);
+  expect(detailed()).toContain('C4');
+  settings.setMvuContext({ npcDetail: 8 });
+  expect(detailed()).toHaveLength(4);
+});
+
+it('预算只差一份人物详情时保留两份，仍优先点名者，不删其他人物编号', () => {
+  useItems.setState({ items: [] });
+  for (const id of ['C2', 'C3']) add(id, { name: '守卫' + id, onScene: true, background: '常年巡守'.repeat(100) });
+  const base = buildMvuSnapshot(action);
+  const view = () => projectMvuContext(base, '与 C3 说话', '', '独立更新');
+  settings.setMvuContext({ npcDetail: 2, maxChars: 1000000 });
+  const budget = view().stats.sent;
+  settings.setMvuContext({ npcDetail: 3, maxChars: 1000000 });
+  expect(view().stats.sent).toBeGreaterThan(budget);
+  settings.setMvuContext({ maxChars: budget });
+  const actual = view();
+  expect(actual.stats.sent).toBeLessThanOrEqual(budget);
+  const people = object(actual.data.在场NPC);
+  expect(Object.keys(people)).toEqual(Object.keys(object(base.data.在场NPC)));
+  const detail = Object.keys(people).filter(id => Object.hasOwn(object(people[id]), '_记忆'));
+  expect(detail).toHaveLength(2);
+  expect(detail).toContain('C3');
 });
 
 it('休眠、羁绊保护、别名唤醒、编号边界、归档屏蔽均不修改角色或泄露离场资料', () => {
@@ -114,7 +157,8 @@ it('极低预算优先保留核心、在用装备、任务当前环、刚结算�
   expect(view.prompt).toContain('</UpdateVariable>');
   expect(view.stats.sent).toBeGreaterThan(view.stats.budget);
   expect(view.prompt).not.toContain('  万族:\n    type:');
-  expect(projectMvuContext(base, '查看万族棋盘', '', '随正文').prompt).toContain('  万族:\n    type:');
+  expect(projectMvuContext(base, '查看万族棋盘', '', '随正文').prompt).not.toContain('  万族:\n    type:');
+  expect(projectMvuContext(base, '查看副职业', '', '随正文').prompt).not.toContain('  副职业:\n    type:');
 });
 
 it('独立世界书只读宏与自定义变量宏不能重新填回整张精简表', () => {

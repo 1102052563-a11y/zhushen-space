@@ -8,7 +8,7 @@
 // 让副职业或宇宙最后返回可选 --evolution-subprof或 --evolution-cosmos。
 // --long 单独运行 200 回合连续发送和最旧滚动备份回退测试。
 // --reprocess 单独验证按楼层重算的取消、全部变量更新及回退。
-// --review 单独验证细纲取消、回退点写入失败、再次确认和回退。
+// --review 单独验证回退点写入失败、再次提交和回退。
 // --replay 核对带图片、正则和检定的行动在重算、重新生成和回退时的内容。
 // --interrupt-save 在固定档、滚动档事务提交前分别刷新，检查补存和回退。
 // --actors 验证 NPC 与势力两种调度策略、两类自动档和回退，以及停止后才返回的旧回复。
@@ -151,7 +151,7 @@ async function main(browser, { opening = false, stream = false, manual = false, 
   const ctx = await browser.newContext({ locale: 'zh-CN', serviceWorkers: 'block', viewport: { width: 1440, height: 960 }, reducedMotion: 'reduce' });
   let step = 1, replies = 0, blocked = 0;
   const calls = { item: 0, player: 0 };
-  const outlines = [], accepted = [];
+  const accepted = [];
   let releasePlayer;
   const playerGate = new Promise(resolve => { releasePlayer = resolve; });
   const lastPhase = slowPhases[evolution];
@@ -184,7 +184,7 @@ async function main(browser, { opening = false, stream = false, manual = false, 
   await ctx.addInitScript(() => {
     if (window === top) window.addEventListener('vite:preloadError', () => sessionStorage.setItem('test-preload-failure', '1'));
   });
-  await ctx.addInitScript(({ origin, stream, evolution, records, stopImages, review, replay, actors }) => {
+  await ctx.addInitScript(({ origin, stream, evolution, records, stopImages, replay, actors }) => {
     if (location.origin !== origin || window.top !== window.self)
       return;
     if (!localStorage.getItem('drpg-settings')) {
@@ -198,10 +198,6 @@ async function main(browser, { opening = false, stream = false, manual = false, 
           const settings = { enabled: true, frequency: 2, strategy: actors === 'B' ? 'B' : 'A', entries };
           localStorage.setItem('drpg-' + id + '-evo', JSON.stringify({ version: 0, state: { settings } }));
         }
-      }
-      if (review) {
-        apiLibrary.push({ ...ep, id: 'outline', modelId: 'txn-outline' });
-        apiRoutes.outline = ['outline'];
       }
       if (stopImages) {
         apiLibrary.push({ ...ep, id: 'story', modelId: 'txn-story' });
@@ -224,17 +220,18 @@ async function main(browser, { opening = false, stream = false, manual = false, 
         }
       }
       const globalRegexScripts = [];
+      const dice = replay ? { enabled: true, autoMode: true, diceReview: false, mode: 'd20',
+        tabletop: true, tableManual: false, judgeMode: 'frontend' } : { autoMode: false };
+      localStorage.setItem('drpg-dice', JSON.stringify({ version: 0, state: { settings: dice } }));
       if (replay) {
-        localStorage.setItem('drpg-dice', JSON.stringify({ version: 0, state: {
-          settings: { enabled: true, autoMode: true, diceReview: false },
-        } }));
         for (const stage of ['markdownOnly', 'promptOnly']) {
           globalRegexScripts.push({ id: stage, scriptName: stage, findRegex: '探查山门', flags: 'g',
             replaceString: stage === 'promptOnly' ? '探查山门【提示】' : '探查山门【显示】',
             trimStrings: [], placement: [0], disabled: false, [stage]: true });
         }
       }
-      localStorage.setItem('drpg-settings', JSON.stringify({ version: 2, state: { apiLibrary, apiRoutes, textStream: stream, forceNarrativeThinking: false, autoSaveEnabled: true, autoSaveEvery: 1, plotGuidance: false, outlineEnabled: review, smartEvolution: false, ...(replay && { globalRegexScripts }) } }));
+      // 这里按正文调用数验证重发与回退，自动索引与小总结另由 verify-memory-turn 计数。
+      localStorage.setItem('drpg-settings', JSON.stringify({ version: 2, state: { apiLibrary, apiRoutes, storyConfig: { mode: 'local', autoSummary: false }, textStream: stream, forceNarrativeThinking: false, autoSaveEnabled: true, autoSaveEvery: 1, smartEvolution: false, ...(replay && { globalRegexScripts }) } }));
       localStorage.setItem('drpg-variables', JSON.stringify({ version: 0, state: { variables: [{ key: 'txnProbe', label: '测试探针', type: 'number', value: 0, min: 0, max: 100, showInStatusBar: true }] } }));
     }
     // 仅在指定数值第一次写入时失败，后续允许正常补偿与重试。
@@ -312,7 +309,7 @@ async function main(browser, { opening = false, stream = false, manual = false, 
       }
       return set.call(this, k, value);
     };
-  }, { origin, stream, evolution, records: !!lastPhase, stopImages, review, replay, actors });
+  }, { origin, stream, evolution, records: !!lastPhase, stopImages, replay, actors });
   await ctx.routeWebSocket(/.*/, socket => socket.close());
   await ctx.route('**/*', async (route) => {
     const req = route.request(), u = new URL(req.url());
@@ -348,10 +345,6 @@ async function main(browser, { opening = false, stream = false, manual = false, 
         } else {
           content = '<upstore>\naddFaction("F1",{"name":"白崖哨团","goal":"守住山口"})\n</upstore>';
         }
-      }
-      if (review && reqBody.model === 'txn-outline') {
-        outlines.push(n);
-        content = '侦察队先观察风向，再在山脚寻找可以扎营的地点。';
       }
       if ((review || replay) && main) accepted.push(reqBody.messages);
       if (main && restart && n === 2) content = reply(1, false, evolution).replace('积雪岗哨', '新局雪山');
@@ -677,19 +670,26 @@ async function main(browser, { opening = false, stream = false, manual = false, 
           const user = rows.filter(row => row.role === 'user').at(-1);
           const files = await read(tx.objectStore('messageImages').get(user.id));
           // 重放经 JSON 暂存，可选属性中的 undefined 不属于持久化内容。
-          return JSON.parse(JSON.stringify({ content: user.content, raw: user.raw, dice: user.dice, files }));
+          return JSON.parse(JSON.stringify({ content: user.content, raw: user.raw, dice: user.dice, diceBlock: user.diceBlock, files }));
         } finally { db.close(); }
       });
       const checkRequest = row => {
         assert.equal(row.raw, text);
         assert.equal(row.content, text.replace('山门', '山门【显示】'));
         assert.equal(row.dice?.length, 1, '本轮应有一张检定卡');
+        const { result, draws } = row.dice[0].table;
+        assert.equal(result.skill, '调查');
+        assert.equal(draws.length, 1);
+        assert.equal(draws[0].sides, 20);
+        assert.deepEqual(result.dice, [draws[0].value]);
+        assert.ok(row.diceBlock.includes(draws[0].label + '=' + draws[0].value + '\n'));
         const parts = accepted.at(-1).findLast(m => m.role === 'user').content;
         assert.ok(Array.isArray(parts), '模型应收到图片');
         const prompt = parts.find(p => p.type === 'text').text;
         assert.ok(prompt.includes('探查山门【提示】'));
         assert.ok(!prompt.includes('【显示】') && !prompt.includes('【提示】【提示】'));
         assert.equal(prompt.split('<检定结果>').length - 1, 1);
+        assert.ok(prompt.includes(row.diceBlock), '注入内容与楼层保存的判定一致');
         const images = parts.filter(p => p.type === 'image_url');
         assert.equal(images.length, 1);
         assert.deepEqual(row.files, [['inputImages', 0, images[0].image_url.url]]);
@@ -706,12 +706,12 @@ async function main(browser, { opening = false, stream = false, manual = false, 
       await until(page, s => s.turn === 2 && s.chat.length === 4 && !s.pending && s.auto?.turn === 2);
       assert.equal(replies, 2, '仅重算变量不能重新生成正文');
       assert.deepEqual(await player(), original, '仅重算变量应原样保留展示、原文、检定和附件');
-      await button(/⟳ 重新生成$/).click();
+      await button('⟳ 重新生成正文').click();
       await restore();
       await until(page, s => replies === 3 && s.turn === 2 && !s.pending && s.chat.length === 4 && s.auto?.turn === 2);
       const replayed = await player();
       checkRequest(replayed);
-      assert.deepEqual(replayed.files, original.files);
+      assert.deepEqual(replayed, original, '重新生成正文复用原检定、骰点、显示、原文和附件');
       const point = await replaceUndoId(page);
       await button(/回退上一回合/).click();
       await button('确定').click();
@@ -730,16 +730,12 @@ async function main(browser, { opening = false, stream = false, manual = false, 
       return;
     }
     if (review) {
-      const confirm = button(/确认并生成正文/);
       const submit = async text => {
         await composer.fill(text);
         await composer.press('Enter');
-        await confirm.waitFor();
-        await confirm.click({ trial: true });
       };
       step = 2;
       await submit(action);
-      await confirm.click();
       const second = await settled(2);
       assert.equal(second.undo?.turn, 1);
       assert.equal(second.undo.n, 2);
@@ -754,16 +750,7 @@ async function main(browser, { opening = false, stream = false, manual = false, 
         assert.equal(replies, 2);
       };
       step = 3;
-      await submit(nextDraft);
-      assert.equal(await page.evaluate(() => localStorage.getItem('drpg-chat-draft')), nextDraft);
-      await unchanged();
-      await button('取消').click();
-      await confirm.waitFor({ state: 'hidden' });
-      await page.waitForFunction(text => [...document.querySelectorAll('textarea')].some(el => el.value === text), nextDraft);
-      assert.equal(await composer.inputValue(), nextDraft);
-      await unchanged();
-
-      // 仅让隔离测试档里下一次保存回退点失败，验证审核已通过也不会丢失草稿或误发正文。
+      // 仅让隔离测试档里下一次保存回退点失败，验证提交失败不会丢失草稿或误发正文。
       await page.evaluate(() => {
         const put = IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put = function (value, ...args) {
@@ -775,14 +762,15 @@ async function main(browser, { opening = false, stream = false, manual = false, 
         };
       });
       await submit(nextDraft);
-      await confirm.click();
       await page.getByText(/未能保存回退点/).first().waitFor();
       assert.equal(await composer.inputValue(), nextDraft);
       await unchanged();
 
       // 在真实 IndexedDB 事务中重复排队只读请求，直到测试放行，确保检查的是实际写入窗口。
       const stopAll = page.locator('button[title^="停止正在进行的全部变量"]');
-      await stopAll.waitFor();
+      await button('⟳ 重新生成正文').waitFor();
+      await stopAll.waitFor({ state: 'detached' });
+      assert.equal(await stopAll.count(), 0, '闲置时不提供停止后台更新按钮');
       await page.evaluate(() => {
         const put = IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put = function (value, ...args) {
@@ -800,7 +788,6 @@ async function main(browser, { opening = false, stream = false, manual = false, 
         };
       });
       await submit(nextDraft);
-      await confirm.click();
       try {
         await page.waitForFunction(() => !!window.__releasePoint);
         await page.getByText('保存回退点中…', { exact: true }).waitFor();
@@ -810,8 +797,9 @@ async function main(browser, { opening = false, stream = false, manual = false, 
         await page.evaluate(() => window.__releasePoint?.());
       }
       const third = await settled(3);
-      await stopAll.waitFor();
-      assert.deepEqual(outlines, [2, 3, 3, 3]);
+      await button('⟳ 重新生成正文').waitFor();
+      await stopAll.waitFor({ state: 'detached' });
+      assert.equal(await stopAll.count(), 0, '闲置时不提供停止后台更新按钮');
       assert.equal(replies, 3);
       assert.equal(JSON.stringify(accepted.at(-1)).split(nextDraft).length - 1, 1, '本轮输入只出现一次');
       assert.deepEqual(third.chat.slice(0, 4), second.chat);
@@ -826,7 +814,7 @@ async function main(browser, { opening = false, stream = false, manual = false, 
       assert.deepEqual(condensed(back), condensed(second));
       assert.equal(replies, 3);
       assert.deepEqual(errors, []);
-      console.log('REVIEW', JSON.stringify({ outlines, replies, before: second.undo.turn, after: third.undo.turn }), '3 → 2');
+      console.log('REVIEW', JSON.stringify({ replies, before: second.undo.turn, after: third.undo.turn }), '3 → 2');
       return;
     }
     if (stopImages) {

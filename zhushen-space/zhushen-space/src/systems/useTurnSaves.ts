@@ -31,18 +31,20 @@ export function useTurnSaves(options: TurnSaveOptions) {
   // 同步面板写入也可能失败，此时正文还在 React 的提交队列里。等前面的对话 effect
   // 登记最终楼层后再让读档逻辑 flush，不能用流式预览或尚未入库的正文做核验。
   const [publication] = useState(() => {
-    let published: number | undefined;
+    let published: ChatMessage | undefined;
     const listeners = new Set<() => void>();
     return {
-      update(id?: number) {
-        published = id;
+      update(row?: ChatMessage) {
+        published = row;
         listeners.forEach(check => check());
       },
-      wait(id: number) {
-        if (published === id) return Promise.resolve();
+      wait(id: number, matches?: (row: ChatMessage) => boolean) {
+        // 人工修正沿用原楼号，必须等对话 effect 已登记修正后的楼层。
+        const ready = () => published?.id === id && (!matches || matches(published));
+        if (ready()) return Promise.resolve();
         return new Promise<void>((resolve, reject) => {
           const check = () => {
-            if (published !== id) return;
+            if (!ready()) return;
             clearTimeout(timer);
             listeners.delete(check);
             resolve();
@@ -75,7 +77,7 @@ export function useTurnSaves(options: TurnSaveOptions) {
 
   useEffect(() => {
     const last = publishedReply(messages);
-    publication.update((settling || (!generating && !tailSending)) && historyReady ? last?.id : undefined);
+    publication.update((settling || (!generating && !tailSending)) && historyReady ? last : undefined);
     if (generating || settling || tailSending || !historyReady) return;
     void saves.flushReady(last?.id);
   }, [messages, generating, settling, tailSending, historyReady, saves, publication]);

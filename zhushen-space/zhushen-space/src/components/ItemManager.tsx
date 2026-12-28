@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { runStateTransaction } from '../systems/stateTransaction';
+import { isLoanItem } from '../systems/mpExchangeGuard';
 import { isBrokenDurability } from '../systems/mvu/itemLifecycle';
 import { isEquippableCategory, pickEquipSlot, SLOT_DEFS, slotAcceptsCategory } from '../systems/equipSlots';
 import { evolutionInterval } from '../systems/evolutionSchedule';
@@ -67,15 +68,17 @@ function ItemCard({ item, onEdit, onDelete }: { item: InventoryItem; onEdit(): v
         <button className="ie-btn" onClick={() => setDeleting(false)}>取消</button>
         <button className="ie-btn ie-remove" onClick={onDelete}>确认删除</button>
       </> : <>
-        {item.quantity > 0 && <button className="ie-btn"
+        {item.quantity > 0 && !isLoanItem(item) && <button className="ie-btn"
           onClick={() => runStateTransaction('背包使用', () => useItems.getState().consumeItem(item.id, 1))}>使用 ×1</button>}
         {item.equipped ? <button className="ie-btn ie-accent" onClick={() => useItems.getState().unequipItem(item.id)}>卸下</button> :
           isEquippableCategory(item.category) && <button className="ie-btn ie-accent" disabled={broken}
             onClick={() => useItems.getState().equipItem(item.id, pickEquipSlot(item, useItems.getState().items))}>
             {broken ? '待修复' : '装备'}
           </button>}
+        {isLoanItem(item) ? <span>本局借入</span> : <>
         <button className="ie-btn ie-push" onClick={onEdit}>编辑</button>
         <button className="ie-btn ie-delete" title="删除" aria-label={'删除' + item.name} onClick={() => setDeleting(true)}><GameGlyph name="trash" /></button>
+        </>}
       </>}
     </div>
   </article>;
@@ -253,7 +256,7 @@ function useItemRoute() {
   const share = useItems(s => s.itemUseSharedApi);
   const own = useItems(s => s.itemApi);
   const route = activeApiRoute({ apiLibrary, apiRoutes }, 'item');
-  const fallback = share ? shared : own;
+  const fallback = share ? activeApiRoute({ apiLibrary, apiRoutes }, 'text')[0] ?? shared : own;
   const primary = route[0];
   if (primary) return {
     name: primary.name, model: primary.modelId, ready: true,

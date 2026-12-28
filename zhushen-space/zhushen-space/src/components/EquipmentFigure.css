@@ -160,6 +160,12 @@
   color:var(--eq-text); border-color:var(--eq-tone); border-style:solid;
 }
 .eq-caption { flex:1; min-width:0; display:grid; font-size:13px; gap:2px; }
+.eq-boost { grid-column:1/-1; display:flex; align-items:center; justify-content:center; }
+/* 强化徽记独占一行。窄屏与满装时让侧槽按内容撑开，避免挤掉物品名和品阶。 */
+.eq-stage:has(.eq-side .eq-boost) { height:auto; min-height:clamp(338px,calc(34cqi + 208px),490px); }
+@container armor (min-width:561px) {
+  .eq-side .eq-boost { justify-content:flex-start; }
+}
 .eq-caption > span { letter-spacing:.06em; }
 .eq-caption strong { font-weight:600; font-size:14px; min-width:0; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
 .eq-pin[data-worn=true] .eq-caption > span { color:var(--eq-tone); font-size:12px; }

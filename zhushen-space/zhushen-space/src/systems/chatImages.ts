@@ -80,13 +80,6 @@ export async function listPublicChatImages(): Promise<{ hash: string; name?: str
   } catch { return []; }
 }
 
-/** 从「我的」删除一张（只删自己的索引；R2 对象留作他人共用）。 */
-export async function deleteMyChatImage(hash: string): Promise<void> {
-  const tok = chatToken();
-  if (!tok) return;
-  try { await fetchT(`${mpBase()}/api/chat/image/${hash}`, { method: 'DELETE', headers: { Authorization: 'Bearer ' + tok } }, 15000); } catch { /* */ }
-}
-
 function waitFor(cond: () => boolean, timeoutMs: number): Promise<void> {
   return new Promise((res, rej) => {
     const t0 = Date.now();

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { StatusEffect } from '../store/playerStore';
 import { useMisc } from '../store/miscStore';
 import { ATTR_KEYS, ATTR_LABEL } from '../systems/attrBonus';
+import { parseDurationMinutes, statusClockMinutes } from '../systems/gameClock';
 
 /* 限时状态的六维加成 → "体质+15 敏捷+10" 展示文本（正=增益、负=减益）。*/
 function fmtStatusAttrs(attrs?: Record<string, number>): string {
@@ -27,26 +28,17 @@ function toneOf(e: StatusEffect): string {
   if (/增|强化|加速|护盾|回复|提升|狂暴|祝福|再生/.test(t)) return 'buff';
   return 'neutral';
 }
-/* 回合制限时状态的「实时剩余回合」：startTurn + durationTurns 对照当前累计回合数 curTurn 实算，
-   与战斗面板 / expireStatuses 同口径（durationTurns − 已过回合），随回合推进自动倒数。
-   非回合制（时间制/条件制）durationTurns 为空 → 返回 null，仍按 durationDesc 展示。 */
-function remainTurns(e: StatusEffect, curTurn: number): number | null {
-  if (e.durationTurns == null) return null;
-  return Math.max(0, e.durationTurns - (curTurn - (e.startTurn ?? curTurn)));
-}
-function durLabel(e: StatusEffect, curTurn: number): string {
-  const rem = remainTurns(e, curTurn);
-  if (rem != null) return `剩${rem}回合`;
-  if (e.durationDesc) return e.durationDesc;
-  return '';
-}
-/* 仅「数字+单位」的短时长才进胶囊（3回合/5分钟…）；条件式解除（"重新接战后解除"等长文本）不塞进胶囊，
-   否则会把小圆胶囊撑爆、文字挤成一团，改放到展开区显示。 */
-function durShort(e: StatusEffect, curTurn: number): string {
-  const rem = remainTurns(e, curTurn);
-  if (rem != null) return `剩${rem}回合`;
-  const d = (e.durationDesc ?? '').trim();
-  return /^\d+\s*(回合|分钟|小时|天|秒|分|时)$/.test(d) ? d : '';
+// 与 expireStatuses 共用时钟。未取得第一个有效时刻前显示原时长，不把分钟猜成回合。
+function countdown(e: StatusEffect, turn: number, now: number | null) {
+  if (e.durationTurns != null) return '剩' + Math.max(0, e.durationTurns - (turn - (e.startTurn ?? turn))) + '回合';
+  if (e.expireAtMin == null || now == null) {
+    const raw = (e.durationDesc ?? '').trim();
+    return raw.length <= 18 && (/^\d+\s*秒$/.test(raw) || parseDurationMinutes(raw) !== null) ? raw : '';
+  }
+  const remaining = Math.max(0, Math.ceil(e.expireAtMin - now));
+  if (!remaining) return '即将结束';
+  const days = Math.floor(remaining / 1440), hours = Math.floor(remaining % 1440 / 60), minutes = remaining % 60;
+  return '剩' + (days ? days + '天' : '') + (hours ? hours + '小时' : '') + (minutes ? minutes + '分钟' : '');
 }
 
 /* ── 超长/永久时效：纯显示层折叠（不改底层数据，到点照常过期）──
@@ -70,6 +62,7 @@ function permWord(e: StatusEffect): string {
 export default function StatusEffectChips({ effects, onRemove }: { effects: StatusEffect[]; onRemove?: (name: string) => void }) {
   const [open, setOpen] = useState<string | null>(null);
   const curTurn = useMisc((s) => s.turnCount ?? 0);   // 订阅累计回合数：回合推进时自动重渲染→倒计时跟着减
+  const now = useMisc(s => statusClockMinutes(s.worldTime, s.paradiseTime));
   if (!effects || effects.length === 0) return <span className="text-[12px] text-dim/40">（无限时状态）</span>;
   // 最多显示约 4 个，超过则用滑窗（限高 + 纵向滚动）
   const scroll = effects.length > 4;
@@ -77,8 +70,8 @@ export default function StatusEffectChips({ effects, onRemove }: { effects: Stat
     <div className={`flex flex-wrap gap-1.5 ${scroll ? 'max-h-[4.75rem] overflow-y-auto onscene-scroll pr-1' : ''}`}>
       {effects.map((e) => {
         const cls = TONE_CLS[toneOf(e)] ?? TONE_CLS.neutral;
-        const d = durLabel(e, curTurn);
-        const ds = durShort(e, curTurn);   // 进胶囊的短时长（无则不显示长条件，避免挤）
+        const ds = countdown(e, curTurn, now);
+        const d = ds || e.durationDesc || '';
         const perm = isLongPerm(e);   // 超长/永久 → 显示「♾ 长期」而非倒计时大数字
         const expanded = open === e.id;
         return (

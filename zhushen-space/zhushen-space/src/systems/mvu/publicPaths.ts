@@ -1,3 +1,7 @@
+import { retiredActorField, retiredRoot } from './retiredFields';
+import { restingPet } from './castPet';
+import { importantDeeds } from './heroDeeds';
+
 type Data = Record<string, unknown>;
 const object = (v: unknown): v is Data => !!v && typeof v === 'object' && !Array.isArray(v);
 const own = (v: Data, k: string) => Object.hasOwn(v, k);
@@ -6,20 +10,14 @@ const field = (key: string) => key === '在场NPC' ? 'NPC' : key === '背包' ? 
 
 // 字典是唯一公开入口。只对协议定义的容器作转换，名称、自由文本、额外资料和自定义变量原样保留。
 // 结算时仍用独立缓冲区校验新行，避免把新条目当成既有 ID 或绕过写锁。
-const root = ['物品', '装备', '技能', '天赋', '称号', '成就', '限时状态', '经历', 'NPC', '宠物', '任务', '势力', '世界事件', '传闻', '世界历'];
+const root = ['物品', '装备', '技能', '天赋', '称号', '限时状态', '经历', 'NPC', '宠物', '任务', '势力'];
 const actor = ['物品', '技能', '天赋', '称号', '限时状态', '经历', '记忆', '小传', '心声'];
-const groups: Record<string, string[]> = {
-  领地: ['建筑', '成员', '效果'], 冒险团: ['成员', '效果', '大事'], 万族: ['实体'],
-};
 const children: Record<string, string[]> = {
-  NPC: actor, 在场NPC: actor, 宠物: actor, 势力: ['大事'], 传闻: ['节点'], 副职业: ['配方'],
+  NPC: actor, 在场NPC: actor, 宠物: actor, 势力: ['大事'], 副职业: ['配方'],
 };
-const cosmos = ['大事', '关系'];
 function fields(parts: string[]) {
   if (!parts.length) return root;
-  if (parts.length === 1 && own(groups, parts[0])) return groups[parts[0]];
   if (parts.length === 2 && own(children, parts[0])) return children[parts[0]];
-  if (parts.length === 3 && parts[0] === '万族' && parts[1] === '实体') return cosmos;
 }
 
 function publicKey(key: string, keys: string[]) {
@@ -32,19 +30,34 @@ function publicKey(key: string, keys: string[]) {
 function publicRow(row: Data, keys: string[]) {
   const out: Data = {};
   for (const [k, v] of Object.entries(row)) {
-    if (keys === root && k === '_离场原卡编号') continue;
+    if (keys === root && (k === '_离场原卡编号' || k === '返场NPC' || retiredRoot(k))) continue;
+    if (keys === actor && retiredActorField(k)) continue;
     const key = publicKey(k, keys);
     // 新行队列为空时也不要覆盖存量表，含空的对象、缩减快照和只写的小传、心声。
     if (key !== k && k.startsWith('新增') && (own(row, key) || (key === '物品' && own(row, '背包')) ||
       (key === '经历' && keys === root && own(row, '主角经历')) || (key === 'NPC' && own(row, '在场NPC')))) continue;
     let value = v;
     if (object(v)) {
-      const nested = keys === root && own(children, key) ? children[key] :
-        keys === groups.万族 && key === '实体' ? cosmos : undefined;
-      if (nested) value = Object.fromEntries(Object.entries(v).map(([id, entry]) =>
-        [id, object(entry) ? publicRow(entry, nested) : entry]));
-      else if (keys === root && own(groups, key)) value = publicRow(v, groups[key]);
+      const nested = keys === root && own(children, key) ? children[key] : undefined;
+      if (nested) value = Object.fromEntries(Object.entries(v).map(([id, entry]) => {
+        if (!object(entry)) return [id, entry];
+        return [id, publicRow(key === '宠物' && entry.在场 === false ? restingPet(entry) : entry, nested)];
+      }));
+      else if (keys === actor && key === '_记忆') {
+        // 仅隐藏客户端写入时间，保留剧情时间、地点、正文及原存档。
+        value = Object.fromEntries(Object.entries(v).map(([layer, rows]) => {
+          if (!['shortTerm', 'longTerm', 'core'].includes(layer) || !Array.isArray(rows)) return [layer, rows];
+          return [layer, rows.map(entry => {
+            if (!object(entry) || !own(entry, 'addedAt')) return entry;
+            const copy = { ...entry };
+            delete copy.addedAt;
+            return copy;
+          })];
+        }));
+      }
       else if (key === '_尚缺') value = Object.fromEntries(Object.entries(v).map(([name, count]) => [publicKey(name, actor), count]));
+    } else if (Array.isArray(v) && (keys === actor && k === '_经历' || keys === root && key === '经历' && !k.startsWith('新增'))) {
+      value = importantDeeds(v);
     } else if (Array.isArray(v) && ['_锁定', '_锁定字段', '_已初始化空栏', '锁定字段'].includes(k)) {
       value = [...new Set(v.map(t => typeof t === 'string' ? publicKey(t, keys) : t))];
     }
@@ -81,7 +94,7 @@ export const legacySceneFailure = (reason: string) =>
 export function publicMvuText(text: string) {
   return text.replace(/\/在场NPC(?=\/|$)/g, '/NPC').replace(/\/背包(?=\/|$)/g, '/物品')
     .replace(/\/主角经历(?=\/|$)/g, '/经历')
-    .replace(/新增(?=NPC|装备|物品|宠物|天赋|技能|成就|称号|限时状态|经历|记忆|小传|心声|任务|势力|传闻|世界事件|世界历|配方|节点|关系|大事|实体|建筑|成员|效果)/g, '');
+    .replace(/新增(?=NPC|装备|物品|宠物|天赋|技能|称号|限时状态|经历|记忆|小传|心声|任务|势力|配方|大事)/g, '');
 }
 
 function tradeValue(v: unknown, external: boolean) {
@@ -100,7 +113,6 @@ function tradeValue(v: unknown, external: boolean) {
 function rowKeys(path: string) {
   if (/^\/(?:NPC|宠物)\/[^/]+$/.test(path)) return actor;
   if (/^\/势力\/[^/]+$/.test(path)) return children.势力;
-  if (/^\/万族\/实体\/[^/]+$/.test(path)) return cosmos;
 }
 
 export function publicMvuOperation(item: Data): Data {
@@ -108,6 +120,9 @@ export function publicMvuOperation(item: Data): Data {
   for (const k of ['path', 'from', 'to']) {
     const path = op[k];
     if (typeof path === 'string') op[k] = publicMvuPath(path);
+  }
+  if (op.op === 'insert' && op.path === '/返场NPC/-' && typeof op.value === 'string' && /^[CG]\d{1,12}$/.test(op.value)) {
+    return { ...op, op: 'replace', path: '/NPC/' + op.value + '/在场', value: true };
   }
   if (typeof op.path === 'string' && object(op.value)) {
     const keys = rowKeys(op.path);
@@ -139,7 +154,8 @@ function childKey(scope: string[], key: string) {
 // NPC 姓名和原卡 UID 必须先由 npcPathResolver 解析，不能越过在场、归属与唯一性检查。
 export function internalMvuOperation(item: Data, data: Data, pointer: (s: string) => string[]): Data {
   if (typeof item.path !== 'string') return item;
-  const source = item.path.replace(/^\/stat_data\//, '/');
+  const rawPath = item.path.replace(/^\/stat_data\//, '/');
+  const source = (item.op === 'insert' || item.op === 'add') && rawPath === '/主角/经历/-' ? '/经历/-' : rawPath;
   const path = object(data.世界) && own(data.世界, '当地货币') ? walletAlias(source) : source;
   const parts = pointer(path);
   const encoded = path.slice(1).split('/');
@@ -163,7 +179,7 @@ export function internalMvuOperation(item: Data, data: Data, pointer: (s: string
     const last = parts[i + 1];
     const direct = parts.length === i + 2;
     const named = !!last && last !== '-' && !/^\d+$/.test(last) &&
-      ['物品','装备','技能','天赋','称号','成就','限时状态','宠物','世界事件','传闻','世界历','配方','建筑','实体','效果'].includes(key);
+      ['物品','装备','技能','天赋','称号','限时状态','宠物','配方'].includes(key);
     if (insert && direct && Array.isArray(parent[queue]) && (last === '-' || named && raw !== queue)) {
       if (last !== '-') {
         if (!object(value)) throw Error(key + '须逐条提交完整对象');

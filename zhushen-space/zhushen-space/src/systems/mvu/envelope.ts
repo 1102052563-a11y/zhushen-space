@@ -1,3 +1,7 @@
+import { splitSourceFooter } from './sourceFooter';
+import { readVariableBatch } from '../variableBatch';
+import { isVariableRefusal, mvuVariableRefusalReason } from './refusal';
+
 // 只恢复能确定边界的传输格式，不补写 JSON、变量值或被截断的操作。
 export type EnvelopeMode = 'strict' | 'joint' | 'separate';
 const fail = (reason: string): never => { throw Error('MVU 变量更新失败：' + reason); };
@@ -8,8 +12,9 @@ const tagged = /^(<UpdateVariable\s*>)?\s*(?:<Analysis\s*>([\s\S]*?)<\/Analysis\
 
 // 失败时也保留首个疑似块到末尾的完整片段，不能将多块或带尾文的回复裁成可执行单块。
 export function mvuTail(text: string) {
-  const pos = text.search(/<UpdateVariable(?=[\s>]|$)|<JSONPatch(?=[\s>]|$)|<Analysis\s*>[\s\S]*?<\/Analysis\s*>\s*<JSONPatch(?=[\s>]|$)/i);
+  let pos = text.search(/<UpdateVariable(?=[\s>]|$)|<JSONPatch(?=[\s>]|$)|<Analysis\s*>[\s\S]*?<\/Analysis\s*>\s*<JSONPatch(?=[\s>]|$)/i);
   if (pos < 0) return '';
+  if (text[pos - 1] === '\\' && text[pos - 2] !== '\\') pos--;
   const fence = text.slice(0, pos).match(/```(?:xml|json|mvu)?[ \t]*\r?\n\s*$/i);
   return text.slice(pos - (fence?.[0].length ?? 0));
 }
@@ -76,7 +81,49 @@ function readArray(body: string, mode: EnvelopeMode, note = ''): { patch: unknow
   }
 }
 
+// 仅恢复明确的 Markdown 复制转义。行尾反斜线、缩进实体须在字符串之外。
+// 不重写物品描述、JSON 转义、正文或存档内保留的原始代码。
+function restoreCopiedBlock(raw: string, mode: EnvelopeMode) {
+  const tail = mode === 'separate' ? raw : mvuTail(raw);
+  if (!/^\\?<(?:UpdateVariable|JSONPatch)\s*>/i.test(tail) || !/\\<|\\\r?\n|^(&#(?:x20|32);)/im.test(tail)) return raw;
+  const lines = tail.split(/\r?\n/);
+  if (lines.some(line => /\\{2,}$/.test(line))) return raw;
+  const cleaned = lines.map(line => line
+    .replace(/^(?:[ \t]|&#(?:x20|32);)+/i, spaces => spaces.replace(/&#(?:x20|32);/gi, ' '))
+    .replace(/\\$/, '')
+    .replace(/^(\s*)\\(<\/?(?:UpdateVariable|Analysis|JSONPatch)\s*>\s*)$/i, '$1$2')
+  ).join('\n');
+  if (!/^<UpdateVariable\s*>[\s\S]*<\/UpdateVariable\s*>$/i.test(cleaned) &&
+      !/^<JSONPatch\s*>[\s\S]*<\/JSONPatch\s*>$/i.test(cleaned)) return raw;
+  return raw.slice(0, -tail.length) + cleaned;
+}
+
 export function readMvuEnvelope(text: string, mode: EnvelopeMode) {
+  const original = text.trim();
+  const footer = mode === 'joint' ? splitSourceFooter(original) : undefined;
+  const clean = footer?.code ?? original;
+  const normalized = mode === 'strict' ? clean : restoreCopiedBlock(clean, mode);
+  const result = readEnvelope(normalized, mode);
+  if (normalized === original) return result;
+  const note = (clean === original ? '' : footer?.zero ? '识别到更新块之后的世界之源零增量说明，未据此增减。' :
+    '已识别更新块后的世界之源分项，单独核对实际入账。') +
+    (normalized === clean ? '' : '已还原复制产生的标签、换行或缩进转义。');
+  return { ...result, note: note + (result.note ?? '') };
+}
+
+// 部分独立接口将 Analysis 和 JSONPatch 的标签剥掉。仅接受单行时长结算＋明确的已更新说明，
+// 后接独立一段完整数组。示例、拒绝、指令、含有其他结构片段的前言均不作为执行依据。
+function untaggedSettlement(code: string) {
+  const summary = /^([^\r\n]{1,768})\r?\n[ \t]*\r?\n[ \t]*(?=\[)/.exec(code);
+  if (!summary) return;
+  const line = summary[1];
+  if (!/^(?:\d{1,6} (?:seconds?|minutes?|hours?|days?) elapsed\b|(?:本轮)?(?:时间推进|时间流逝|经过)\s*\d{1,6}\s*(?:秒|分钟|小时|天))/i.test(line) ||
+      !/(?:[.。;；]\s*updated\s+(?:time|location|weather|inventory|items?|status|player|profile|world|quest|NPCs?|transactions?)\b|已更新(?:世界|时间|天气|地点|主角|状态|物品|任务|背包|交易|NPC))/i.test(line)) return;
+  if (/[\[\]{}<>`"=\\?？]|\b(?:if|not|never|cannot|can't|would|could|should|example|sample|template|hypothetical|draft|test|format|ignore|fake|demonstration|proposal|unable|instead|invalid|do not|refusal|preview|only|pending|possible)\b|示例|范例|样例|假设|例如|如果|不能|拒绝更新|尚未|没有|未更新|预览|草稿|仅供|不要|格式|无法|禁止/i.test(line)) return;
+  return code.slice(summary[0].length);
+}
+
+function readEnvelope(text: string, mode: EnvelopeMode) {
   const raw = text.trim(), tail = mvuTail(raw);
   const found = raw.match(tags)?.map(t => t.toLowerCase()) ?? [];
   const count = (tag: string) => found.filter(t => t === tag).length;
@@ -102,9 +149,21 @@ export function readMvuEnvelope(text: string, mode: EnvelopeMode) {
     return fail('更新块应以 Analysis 和 JSONPatch 顺序完整收尾。');
   }
   if (!found.length) {
-    // 只有整条来自独立变量接口的 JSON 才有明确的执行意图，不从剧情或自然语言中捞取数组。
-    if (!separate || !code.startsWith('[')) return noPatch(raw);
-    const result = readArray(code, mode, '独立接口只返回操作数组，已按原顺序校验。');
+    // 不从剧情中查找对象或数组，也不裁掉操作后的任何内容。
+    if (separate && code.startsWith('{')) {
+      try {
+        return { patch: readVariableBatch(code), note: '独立接口返回结构化变量，已按原顺序校验。' };
+      } catch (error) {
+        if (error instanceof Error && /字段重复/.test(error.message)) return fail('结构化变量含重复字段或受保护的键。');
+        return fail('结构化变量需要唯一、完整的「更新」数组。');
+      }
+    }
+    if (!separate) return noPatch(raw);
+    if (isVariableRefusal(code)) throw Error(mvuVariableRefusalReason);
+    const array = code.startsWith('[') ? code : untaggedSettlement(code);
+    if (!array) return noPatch(raw);
+    const result = readArray(array, mode, array === code ? '独立接口只返回操作数组，已按原顺序校验。'
+      : '独立接口返回时间结算和完整操作数组，已按原顺序校验。');
     if (!Array.isArray(result.patch) || !result.patch.length) return noPatch(raw);
     return result;
   }
@@ -112,6 +171,13 @@ export function readMvuEnvelope(text: string, mode: EnvelopeMode) {
   const match = code.match(tagged);
   if (!match) return fail('更新块不完整、标签顺序有误或含额外文字。请核对原始返回。');
   const [, open, analysis, body, endPatch, endBlock] = match;
+  // 独立更新有时直接在完整数组后关闭外层。只接受这一处漏标，不让二次生成改写已给出的数值。
+  if (separate && found.length === 5 && open && endBlock && !endPatch && analysis?.trim() &&
+      !/(?:示例|范例|样例|拒绝更新|不要执行|\b(?:sample|example|template|draft|do not apply)\b)/i.test(analysis)) {
+    const result = readArray(body.trim(), 'strict', '缺少 JSONPatch 结束标签，已按外层结束位置校验完整数组，原操作未改写。');
+    if (Array.isArray(result.patch) && result.patch.length) return result;
+    return fail('缺少结束标签时须提供完整的非空 JSONPatch 操作数组。');
+  }
   if (found.length !== Number(!!open) + (analysis !== undefined ? 2 : 0) + 1 + Number(!!endPatch) + Number(!!endBlock) ||
     (endBlock && (!open || !endPatch)) || (!endPatch && !open))
     return fail('更新块不完整或标签错位，未执行任何操作。');

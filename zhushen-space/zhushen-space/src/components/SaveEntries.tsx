@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AUTOSAVE_ID, type SlotMeta } from '../systems/saveManager';
 import Icon from './SettingsIcon';
+import { saveExcerpt } from '../systems/storyExcerpt';
 
 interface EntryProps {
   slots: SlotMeta[];
@@ -56,7 +57,7 @@ export function SaveEntries(props: EntryProps) {
           {preview?.playerName && <span>主角 {preview.playerName}</span>}
           {preview?.location && <span>{preview.location}</span>}
         </div>
-        {preview?.lastText && <p className="sv-excerpt">{preview.lastText}</p>}
+        {preview?.lastText && <p className="sv-excerpt">{saveExcerpt(preview.lastText) || '旧档未保存剧情摘要'}</p>}
         <fieldset disabled={disabled} className={prompt ? 'sv-confirm' : 'sv-actions'}>
           {prompt ? <>
             <span>{prompt}</span>

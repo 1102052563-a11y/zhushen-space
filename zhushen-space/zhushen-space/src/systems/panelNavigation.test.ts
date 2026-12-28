@@ -1,13 +1,24 @@
 import { expect, it } from 'vitest';
 import { buildNavigation, initialPanels, navTarget, paletteShortcut, panelReducer, settingsPage, type PanelId } from './panelNavigation';
 
+it.each([true, false])('常用动作不依赖右栏布局，Ctrl+K 可打开实际页面 %s', grouped => {
+  const entries = buildNavigation(grouped, false).palette;
+  for (const [label, panel] of [['选择世界', 'selectWorld'], ['变量模式', 'settings'], ['钱包流水', 'wallet']]) {
+    expect(navTarget(label)).toBe(panel);
+    expect(entries.filter(x => x.label === label && x.panel === panel)).toHaveLength(1);
+  }
+});
+
 it('分组、平铺、命令菜单都能按显示名打开相同目标，分组没有遗漏或重复', () => {
   const grouped = buildNavigation(true, true);
   const flat = buildNavigation(false, false);
   const labels = grouped.sections.flatMap(s => s.items.map(item => item.label));
   expect(labels.sort()).toEqual(flat.sections[0].items.map(i => i.label).sort());
   expect(new Set(labels).size).toBe(labels.length);
-  for (const label of ['分支树', '坐标', '公会', '采访', '直播', '幽冥', '深渊', '赌场', '地图', '编年史', '参谋', '世界竞技场']) {
+  expect(navTarget('参谋')).toBe('advisor');
+  expect(grouped.sections.find(s => s.name === '世界')?.items).toContainEqual(expect.objectContaining({ panel: 'advisor' }));
+  expect(flat.palette.filter(i => i.panel === 'advisor')).toHaveLength(1);
+  for (const label of ['分支树', '坐标', '公会', '采访', '直播', '幽冥', '深渊', '赌场', '地图', '编年史', '世界竞技场']) {
     expect(navTarget(label)).toBeUndefined();
     expect(labels).not.toContain(label);
   }
@@ -17,6 +28,19 @@ it('分组、平铺、命令菜单都能按显示名打开相同目标，分组�
   expect(navTarget('竞技场')).toBe('arena');
   expect(navTarget('生理周期')).toBe(navTarget('调教'));
   expect(navTarget('toString')).toBeUndefined();
+});
+
+it.each([true, false])('记忆和社交入口排在首屏，命令菜单路由一致，分组 %s', grouped => {
+  const { sections, palette } = buildNavigation(grouped, false);
+  const entries = [
+    ['剧情记忆','summary'], ['记忆小项','memoryItems'], ['伏笔设置','storyThreads'],
+    ['NPC日记','npcDiary'], ['私信','dm'], ['群聊','groupChat'],
+  ];
+  expect(sections[0].items.slice(0, 6).map(x => [x.label, x.panel])).toEqual(entries);
+  for (const [label, panel] of entries) {
+    expect(navTarget(label)).toBe(panel);
+    expect(palette.filter(x => x.label === label)).toHaveLength(1);
+  }
 });
 
 it.each([true, false])('仅启用插件时显示一个插件入口和一条查找命令，分组 %s', grouped => {

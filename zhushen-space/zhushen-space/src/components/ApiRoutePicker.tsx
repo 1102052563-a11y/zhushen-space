@@ -1,9 +1,17 @@
 import { useSettings } from '../store/settingsStore';
+import { teamApiReady } from '../systems/teamApi';
 
 /* 接口路由选择：从「综合设置 → API 接口库」勾选多条接口，按优先级（上=先调用）轮流调用、
    失败自动 fallback。留空则回退到该功能下方的「单独配置 / 共用 API」。
    routeKey 为功能键（text/world/item/player/npc/faction/territory/team/dispatch/misc/memory/nm）。 */
-export default function ApiRoutePicker({ routeKey, className = '' }: { routeKey: string; className?: string }) {
+interface ApiRoutePickerProps {
+  routeKey: string;
+  className?: string;
+  independentTeam?: boolean;
+  fallbackHint?: string;
+}
+
+export default function ApiRoutePicker({ routeKey, className = '', independentTeam, fallbackHint }: ApiRoutePickerProps) {
   const library = useSettings((s) => s.apiLibrary);
   const routes = useSettings((s) => s.apiRoutes);
   const setApiRoute = useSettings((s) => s.setApiRoute);
@@ -12,9 +20,11 @@ export default function ApiRoutePicker({ routeKey, className = '' }: { routeKey:
   const route = routes?.[routeKey] ?? [];
   const inRoute = route.map((id) => lib.find((e) => e.id === id)).filter(Boolean) as typeof lib;
   const available = lib.filter((e) => !route.includes(e.id));
-  // 与 resolveApiChain 的过滤口径一致：必须 启用 + 有 baseUrl + 有 apiKey 才会被真正调用
-  const usable = (e: typeof lib[number]) => !!e.enabled && !!e.baseUrl && !!e.apiKey;
-  const reason = (e: typeof lib[number]) => !e.enabled ? '已禁用·不生效' : !e.baseUrl ? '缺 接口地址·不生效' : !e.apiKey ? '缺 密钥·不生效' : '';
+  const team = routeKey === 'team';
+  const usable = (e: typeof lib[number]) => e.enabled && (team ? teamApiReady(e) : !!e.baseUrl && !!e.apiKey);
+  const reason = (e: typeof lib[number]) => !e.enabled ? '已禁用'
+    : !(team ? e.baseUrl?.trim() : e.baseUrl) ? '缺接口地址'
+    : !(team ? e.apiKey?.trim() : e.apiKey) ? '缺密钥' : '缺模型 ID';
   const staleIds = route.filter((id) => !lib.some((e) => e.id === id));   // 路由里指向已删除接口的 id
 
   const move = (i: number, dir: -1 | 1) => {
@@ -32,8 +42,8 @@ export default function ApiRoutePicker({ routeKey, className = '' }: { routeKey:
   const remove = (id: string) => setApiRoute(routeKey, route.filter((x) => x !== id));
   const add = (id: string) => { if (id) setApiRoute(routeKey, [...route, id]); };
 
-  if (lib.length === 0) {
-    return <div className={`text-[12px] font-mono text-dim/40 ${className}`}>接口库为空 —— 在「综合设置 → API 接口库」添加后，可在此勾选多条接口轮流调用。</div>;
+  if (lib.length === 0 && !(team && route.length)) {
+    return <div className={`text-[12px] font-mono text-dim/40 ${className}`}>{routeKey === 'advisor' && '参谋默认跟随杂项演化接口。'}接口库为空 —— 在「综合设置 → API 接口库」添加后，可在此勾选多条接口轮流调用。</div>;
   }
 
   return (
@@ -41,13 +51,13 @@ export default function ApiRoutePicker({ routeKey, className = '' }: { routeKey:
       <div className="text-[12px] font-mono text-god/70">{routeKey === 'nm' ? '剧情记忆路由 · 从上到下依次排序' : '⚡ 接口路由（多选·按优先级轮流调用，上面的先调用，失败自动切下一条）'}</div>
 
       {inRoute.length === 0 ? (
-        <div className="text-[12px] text-dim/45 font-mono">未选接口 —— 当前用下方「单独配置 / 共用 API」。从下拉添加可启用多接口轮流。</div>
+        !(team && route.length) && <div className="text-[12px] text-dim/60 font-mono">{fallbackHint ?? (routeKey === 'advisor' ? '默认跟随杂项演化接口。如需单独指定，请在下方添加。' : '未选接口 —— 当前用下方「单独配置 / 共用 API」。从下拉添加可启用多接口轮流。')}</div>
       ) : (
         <div className="space-y-1">
           {inRoute.map((ep, i) => (
             <div key={ep.id} className={`flex items-center gap-1.5 px-2 py-1 rounded border bg-void/60 ${usable(ep) ? 'border-edge' : 'border-blood/40'}`}>
               <span className="text-[11px] font-mono text-amber-300/70 w-5 shrink-0">#{i + 1}</span>
-              <span className="flex-1 min-w-0 truncate text-[12px] text-slate-200">{ep.name} <span className="text-dim/50">· {ep.modelId || '未设模型'}</span>{!usable(ep) && <span className="text-blood/80 ml-1">（{reason(ep)}）</span>}</span>
+              <span className={`flex-1 min-w-0 text-[12px] text-slate-200 ${team ? 'break-all' : 'truncate'}`}>{ep.name} <span className="text-dim/50">· {ep.modelId || '未设模型'}</span>{!usable(ep) && <span className="text-blood/80 ml-1">（{reason(ep)}）</span>}</span>
               <button onClick={() => move(i, -1)} disabled={i === 0} className="text-dim/50 hover:text-god disabled:opacity-20 px-0.5 shrink-0">↑</button>
               <button onClick={() => move(i, 1)} disabled={i === inRoute.length - 1} className="text-dim/50 hover:text-god disabled:opacity-20 px-0.5 shrink-0">↓</button>
               <button onClick={() => remove(ep.id)} className="text-dim/40 hover:text-blood px-0.5 shrink-0">✕</button>
@@ -57,7 +67,13 @@ export default function ApiRoutePicker({ routeKey, className = '' }: { routeKey:
       )}
 
       {/* 校验：路由里没有一条真正可用 → 解释为何仍报"未配置"，并指向去补全 */}
-      {inRoute.length > 0 && !inRoute.some(usable) && (
+      {team && route.length > 0 && !inRoute.some(usable) && (
+        <div className="text-[12px] text-amber-300 leading-relaxed" role="status">
+          {independentTeam ? '没有可用路由，暂停请求。请在接口库启用并补全接口，或移除全部路由后单独填写。'
+            : '请在接口库启用并补全接口。没有启用且已填地址和密钥的路由时，沿用正文接口。'}
+        </div>
+      )}
+      {!team && inRoute.length > 0 && !inRoute.some(usable) && (
         <div className="text-[11px] text-blood/85 leading-snug">⚠ 此路由勾的接口都<b>不可用</b>（禁用 / 缺接口地址 / 缺密钥）→ 实际仍会回退、并提示「未配置接口」。请到「综合设置 → API 接口库」把它<b>启用</b>并填好 接口地址 + 密钥。</div>
       )}
       {staleIds.length > 0 && (
@@ -65,7 +81,7 @@ export default function ApiRoutePicker({ routeKey, className = '' }: { routeKey:
       )}
 
       {available.length > 0 && (
-        <select value="" onChange={(e) => { add(e.target.value); e.target.value = ''; }}
+        <select aria-label="添加接口到路由" value="" onChange={(e) => { add(e.target.value); e.target.value = ''; }}
           className="w-full bg-void border border-edge rounded px-2 py-1 text-[12px] font-mono text-slate-300 outline-none focus:border-god">
           <option value="">+ 添加接口到路由…</option>
           {available.map((ep) => <option key={ep.id} value={ep.id}>{ep.name} · {ep.modelId || '未设模型'}{ep.enabled ? '' : '（已禁用）'}</option>)}

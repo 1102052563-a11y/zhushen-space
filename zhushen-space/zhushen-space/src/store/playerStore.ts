@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { requestModels } from '../systems/requestModels';
+import { playerRuleContent } from '../systems/playerPresetRules';
 import { persist } from '../platform/persist';
 import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
@@ -516,6 +517,6 @@ export function extractPlayerPresetFromJson(
 export function buildPlayerSystemPrompt(entries: PlayerPresetEntry[]): string {
   return entries
     .filter((e) => e.enabled)
-    .map((e) => e.content)
+    .map(playerRuleContent)
     .join('\n\n');
 }

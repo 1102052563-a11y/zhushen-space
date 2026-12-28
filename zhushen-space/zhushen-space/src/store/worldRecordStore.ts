@@ -88,13 +88,16 @@ export interface WorldRecord {
   tier: string;                 // 卡片阶位
   instanceId: number;          // 第几次进这个同名世界（1,2,3…）
   fromInstance?: string;        // 若继承，指向上一实例 id
-  cardSnapshot?: Record<string, string>;   // 生成时卡片的原始信息（enterWorld 拼装用/一致性核对）
+  cardSnapshot?: Record<string, string>;   // 草稿为生成时的卡片，进入后为本次实际采用的最终版本
+  entrySnapshot?: boolean; // 旧存档未必同步了入场编辑，不能当作最终版本展示
+  entryChanges?: string[]; // 和既有世界观不一致的入场字段，重生成世界观后清除
   worldview?: Worldview;
   status: WorldRecordStatus;
   entryTimestamp?: number;
   departureTimestamp?: number;
   enteredAt?: { worldTime?: string; turn?: number };
   entryMessageId?: number;  // 对应本次进入世界的玩家消息，区分同名世界多次进入
+  departureMessageId?: number;  // 结算回复所在楼，离世总结不能读到此后的乐园生活
   leftAt?: { worldTime?: string; turn?: number };
   summary?: WorldSummary;
   playerTierAtGen?: string;     // 生成世界观时主角阶位/等级（调试/一致性参考）
@@ -224,7 +227,7 @@ export const useWorldRecord = create<WorldRecordState>()(
         activeId: null,
       })),
 
-      setWorldview: (id, worldview) => set((s) => ({ records: s.records.map((r) => r.id === id ? { ...r, worldview, updatedAt: Date.now() } : r) })),
+      setWorldview: (id, worldview) => set((s) => ({ records: s.records.map((r) => r.id === id ? { ...r, worldview, entryChanges: undefined, updatedAt: Date.now() } : r) })),
       setSummary: (id, summary) => set((s) => ({ records: s.records.map((r) => r.id === id ? { ...r, summary, updatedAt: Date.now() } : r) })),
       updateRecord: (id, patch) => set((s) => ({ records: s.records.map((r) => r.id === id ? { ...r, ...patch, updatedAt: Date.now() } : r) })),
       removeRecord: (id) => set((s) => ({ records: s.records.filter((r) => r.id !== id), activeId: s.activeId === id ? null : s.activeId })),

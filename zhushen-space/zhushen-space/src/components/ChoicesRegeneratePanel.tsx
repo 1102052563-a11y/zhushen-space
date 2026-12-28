@@ -18,11 +18,11 @@ export default function ChoicesRegeneratePanel({ available, busy, onClose, onRun
   return (
     <div data-sheet-veil="" className="fixed inset-0 z-[130] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={(ev) => { if (ev.target === ev.currentTarget) onClose(); }}>
-      <div data-sheet="ChoicesRegenerate" role="dialog" aria-label="重新生成剧情选项等" aria-modal="true"
+      <div data-sheet="ChoicesRegenerate" role="dialog" aria-label="重新生成同人、事实与小剧场" aria-modal="true"
         className="w-full max-w-md max-h-[calc(100dvh-2rem)] flex flex-col rounded-2xl border border-fuchsia-500/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
         <div data-sheet-head="" className="shrink-0 px-5 py-3 border-b border-edge bg-panel flex items-center gap-2">
           <PanelMark id="choicesRevar" />
-          <div data-sheet-title="" className="text-sm font-bold text-slate-100">重新生成 选项 / 同人 / 事实 / 小剧场</div>
+          <div data-sheet-title="" className="text-sm font-bold text-slate-100">重新生成 同人 / 事实 / 小剧场</div>
         </div>
         <div className="overflow-y-auto px-5 py-4 space-y-3 text-[13px] text-slate-300">
           <div className="text-dim leading-relaxed">基于<b className="text-slate-200">最新一条正文</b>，对当前已开启的项重新生成一遍。只替换成功生成的内容。</div>
@@ -33,7 +33,7 @@ export default function ChoicesRegeneratePanel({ available, busy, onClose, onRun
           <div className="space-y-1">
             <div className="text-dim/70 font-mono text-[12px]">方向提示词（可留空）</div>
             <textarea aria-label="方向提示词" value={choicesDir} onChange={(ev) => setChoicesDir(ev.target.value)} rows={3}
-              placeholder="可以写「围绕逃离展开，选项更激进」或「小剧场走治愈风」。"
+              placeholder="可以写「核对渡口的位置」或「小剧场走治愈风」。"
               className="w-full bg-void border border-edge rounded px-2 py-1.5 text-[13px] text-slate-200 outline-none focus:border-fuchsia-500/50 resize-y leading-relaxed" />
           </div>
           <div className="text-[11px] text-dim/70 leading-relaxed">所有开启的项目共用一次生成请求，可在底部状态栏查看进度。</div>

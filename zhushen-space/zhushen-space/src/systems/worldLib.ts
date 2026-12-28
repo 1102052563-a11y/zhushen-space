@@ -11,14 +11,19 @@ export interface WorldLib { ids: number[]; nameById: Map<number, string>; count:
 //   ② 带引号 "id|name"、③ 九阶 bold **id|name**、④ 裸行 id|name、⑤ 休闲 YAML id:/name:。
 //   ①置首：四~八阶主世界库以此格式承载数百个世界(旧解析器认不出→roll编号对不上世界)，让规范编号(1=我欲封天…与一~三阶一致)胜出；
 //   一~三/九阶无此格式故①命中0、行为不变；同编号撞重保留首个 → 主库编号压过误编号为1的「原生世界」小表。
-export function parseWorldLib(content: string): WorldLib {
+export function parseWorldLib(content: string, onCollision?: (name: string) => void): WorldLib {
   const nameById = new Map<number, string>();
   const ids: number[] = [];
-  const add = (idStr: string, name: string) => {
-    const nm = String(name).replace(/\*+/g, '').replace(/^["「\s]+|["」\s]+$/g, '').trim();
+  const add = (idStr: string, name: string, quoted: boolean) => {
+    // "id|name" 的引号已由正则剥离。书名中的 *、日文括号等是原名的一部分。
+    const nm = quoted ? name.trim() : name.replace(/\*+/g, '').replace(/^["「\s]+|["」\s]+$/g, '').trim();
     if (!nm) return;
     const id = parseInt(idStr, 10);
-    if (!Number.isFinite(id) || nameById.has(id)) return;   // 同编号撞重时保留首个，保证编号唯一
+    if (!Number.isSafeInteger(id)) return;
+    if (nameById.has(id)) {
+      if (nameById.get(id) !== nm) onCollision?.(nm);
+      return;
+    }
     nameById.set(id, nm);
     ids.push(id);
   };
@@ -29,7 +34,10 @@ export function parseWorldLib(content: string): WorldLib {
     /(?:^|[\r\n])[ \t>*-]*(\d+)\|([^"\n\r*|]+)/g,
     /id:\s*(\d+)\s*[\r\n]+\s*name:\s*"?([^"\n\r]+?)"?\s*(?=[\r\n]|$)/g,
   ];
-  for (const re of patterns) { let m: RegExpExecArray | null; while ((m = re.exec(content)) !== null) add(m[1], m[2]); }
+  for (const re of patterns) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(content)) !== null) add(m[1], m[2], re === patterns[1]);
+  }
   ids.sort((a, b) => a - b);
   return { ids, nameById, count: ids.length };
 }
@@ -42,7 +50,7 @@ export interface WorldPoolBook {
   entries: { enabled: boolean; key?: string[]; content?: string }[];
 }
 
-// Fisher-Yates 前 n 个（世界数不足 n 时全取），与 WorldSelector 的 rollPickIds 同算法
+// Fisher-Yates 前 n 个（世界数不足 n 时全取）
 function pickN<T>(pool: T[], n: number): T[] {
   const arr = [...pool];
   const take = Math.min(n, arr.length);
@@ -53,7 +61,55 @@ function pickN<T>(pool: T[], n: number): T[] {
   return arr.slice(0, take);
 }
 
-const TIER_CNS = ['一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
+export const TIER_CNS = ['一', '二', '三', '四', '五', '六', '七', '八', '九'] as const;
+export const WORLD_PICK_COUNT = 10;
+export const isLeisureBook = (b: WorldPoolBook) => b.builtinKey === 'wb-leisure' || b.name === '休闲世界';
+
+// 只替换旧版内置条目的已知段落，保留玩家在后面追加的文字。构建副本和旧存档的发送副本共用。
+export function selectionRuleText(content: string) {
+  return content
+    .replace(/^切入点·googlesearch生成·最高铁则:[\s\S]*?仍禁止虚构。/,
+      '优先用对应阶位的档案。简述当地人物、地点、正在发生的事和可介入的事件。资料不全时用可信背景设计任务，不能声称查证过未知情节。')
+    .replace(/^休闲世界人数·最高铁则:[\s\S]*?出现在休闲世界。/,
+      '仅主角一名契约者，计入主角所属乐园。其他乐园无人派驻。');
+}
+
+export function selectionLibrary(books: WorldPoolBook[], tier: string, leisure: boolean): WorldLib {
+  const nameById = new Map<number, string>();
+  const collisions = new Set<string>();
+  for (const book of books) {
+    if (!book.enabled || leisure !== isLeisureBook(book)) continue;
+    for (const e of book.entries) {
+      if (!e.enabled || (!leisure && (!tier || !e.key?.some(k => k.includes(`选择${tier}阶世界`))))) continue;
+      const lib = parseWorldLib(e.content || '', name => collisions.add(name));
+      for (const [id, name] of lib.nameById) {
+        if (!nameById.has(id)) nameById.set(id, name);
+        else if (nameById.get(id) !== name) collisions.add(name);
+      }
+    }
+  }
+  // 玩家导入的多本书也可能都从 1 开始。先留足所有实际编号，再为被遮住的名称分配临时编号，不改个人书。
+  if (collisions.size) {
+    const known = new Set(nameById.values());
+    let next = 10001;
+    for (const name of collisions) {
+      if (known.has(name)) continue;
+      while (nameById.has(next)) next++;
+      nameById.set(next++, name);
+    }
+  }
+  // 多个旧编号可指向同一世界，手动点名仍支持全部旧号。随机池按世界名去重，避免抽十张只出九张。
+  const first = new Map<string, number>();
+  for (const id of [...nameById.keys()].sort((a, b) => a - b)) {
+    const name = nameById.get(id)!;
+    if (!first.has(name)) first.set(name, id);
+  }
+  return { nameById, ids: [...first.values()], count: first.size };
+}
+
+export function rollPickIds(ids: number[], n = WORLD_PICK_COUNT) {
+  return pickN(ids, n);
+}
 
 // 合并多条目世界名（同名去重保首个）
 function namesOf(entries: { content?: string }[]): string[] {
@@ -82,7 +138,7 @@ export function sampleWorldPoolText(books: WorldPoolBook[], perTier = 8): string
   }
   const leisure = namesOf(
     enabled
-      .filter((b) => b.builtinKey === 'wb-leisure' || b.name === '休闲世界')
+      .filter(isLeisureBook)
       .flatMap((b) => b.entries.filter((e) => e.enabled)),
   );
   if (leisure.length) lines.push(`休闲（恋爱/日常向）：${pickN(leisure, Math.max(3, Math.floor(perTier / 2))).join('、')}`);

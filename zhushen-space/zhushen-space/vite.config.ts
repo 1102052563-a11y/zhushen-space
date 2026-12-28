@@ -8,6 +8,7 @@ import { createHash } from 'crypto'
 import { buildResourcePacks, reuseResourcePacks } from './scripts/resource-packs.mjs'
 import { appVersion } from './scripts/app-version.mjs'
 import { webClient } from './scripts/web-client.mjs'
+import { compileSelectionBook } from './scripts/world-selection-presets'
 
 // 内置 WIKI：每次 vite build（含 Cloudflare）自动用 mkdocs 重建静态站到 public/ 下。
 // 好处：你只改 <wiki>/docs/*.md，build 时自动重建 → 无需手动 mkdocs、无需提交几百个构建产物（产物已 gitignore）。
@@ -123,8 +124,6 @@ function copyBuiltinPresets(): Plugin {
     // 正文世界书 + 模块化铁律（轮回乐园 ______.json 按要求不内置）。路径对应用户的文件夹结构：世界书/ 正文预设/ 演化预设/
     ['../../正文预设/ST_WI_Modular_Output_v11_orange_quote_fix_only.json', 'modular-output.json'],
     ['../../世界书/轮回乐园小说.json', 'novel.json'],
-    // 世界选择世界书（仅「选择世界」功能用）
-    ['../../世界书/世界选择.json', 'worldgen.json'],
     // 正文文本预设
     // （曾有 双人成行 V5.2 → textpreset.json：2026-06-18「双人成行内置已移除」后就没有任何代码 fetch 它了，
     //   映射却留着，每次部署白塞 1.18MB 死文件。2026-07-25 摘除；public/presets/textpreset.json 可一并删。）
@@ -141,6 +140,17 @@ function copyBuiltinPresets(): Plugin {
     try { mkdirSync('public/presets', { recursive: true }) } catch { /* */ }
     for (const [src, name] of map) {
       try { if (existsSync(src)) copyFileSync(src, 'public/presets/' + name) } catch { /* 源缺失则保留已提交副本 */ }
+    }
+    // 抽取目录使用工坊的阶位表，不依赖可选的详情分片。缺少源文件的独立构建沿用已提交副本。
+    const catalog = '../../世界详情工坊/清单/manifest.json'
+    if (existsSync(catalog)) {
+      const index = JSON.parse(readFileSync(catalog, 'utf8'))
+      for (const [name, out] of [['世界选择', 'worldgen'], ['休闲世界', 'leisure']]) {
+        const path = '../../世界书/' + name + '.json'
+        if (!existsSync(path)) continue
+        const book = compileSelectionBook(JSON.parse(readFileSync(path, 'utf8')), index, out === 'leisure')
+        writeFileSync('public/presets/' + out + '.json', JSON.stringify(book, null, 4))
+      }
     }
     // 内容指纹清单：前端启动先取这一个几百字节的文件，指纹与上次落地的一致就跳过对应大文件的重拉+重解析+重写盘。
     // ⚠ 用内容哈希而不是预设 JSON 里的 version 字段——手改 演化预设/*.json 却忘了加版本号是常事，哈希不会漏。
@@ -431,12 +441,17 @@ function cleanDist(): Plugin {
       if (existsSync('dist')) console.warn(`[cleanDist] ⚠ dist/ 未能完全清空（已删 ${n} 个文件）`)
       else console.log(`[cleanDist] 已清空 dist/（删除 ${n} 个文件，耗时 ${Date.now() - t0}ms）`)
     },
+    writeBundle({ dir }) {
+      if (!dir) throw Error('缺少网页构建输出目录')
+      for (const name of readdirSync('public')) copyBuiltinAsset(dir, name)
+    },
   }
 }
 
-// 手机包和复用离线包的桌面补丁都只复制选中的内置资源。
+// 各端统一过滤备份、临时文件和 Wiki 调试映射，保留所有旧头像 URL。
 function copyBuiltinAsset(dir: string, relative: string) {
   if (/\.bak|^\.|[\\/]\./.test(relative)) return
+  if (/^wiki(?:-shenmi)?[\\/]assets[\\/].*\.map$/i.test(relative)) return
   const path = join('public', relative)
   const stat = lstatSync(path)
   if (stat.isFile()) copyFileSync(path, join(dir, relative))
@@ -449,6 +464,17 @@ function copyBuiltinAsset(dir: string, relative: string) {
 // 仅桌面正式构建可显式复用旧版资源。开发服务、网页和手机包不受影响。
 function reuseVersion(mode: string, command: string) {
   return mode === 'desktop' && command === 'build' ? process.env.LUNHUI_REUSE_PACKS : undefined
+}
+
+// 桌面插件通过原生接口读取 static/plugins，网页和手机仍从各自的内置目录读取。
+function copyDesktopAssets(dir: string, packs: Set<string>) {
+  for (const name of readdirSync('public')) {
+    if (name !== 'bgm' && name !== 'plugins' && !packs.has(name)) copyBuiltinAsset(dir, name)
+  }
+  if (!packs.has('bgm')) {
+    mkdirSync(join(dir, 'bgm'), { recursive: true })
+    writeFileSync(join(dir, 'bgm/manifest.json'), '[]')
+  }
 }
 
 // 仅构建内容更新时不改动已打包的安装目录、插件和离线包。
@@ -472,9 +498,9 @@ function contentOutput(mobile: boolean): Plugin {
     writeBundle() {
       if (mobile) return
       const packs = new Set(readFileSync('src-tauri/resources.txt', 'utf8').trim().split(/\s+/))
-      for (const name of readdirSync('public')) if (!packs.has(name)) copyBuiltinAsset(dir, name)
-      mkdirSync(join(dir, 'bgm'), { recursive: true })
-      writeFileSync(join(dir, 'bgm/manifest.json'), '[]')
+      // 增量包延续空清单，用户已安装的可选音乐包仍由原生端管理。
+      packs.delete('bgm')
+      copyDesktopAssets(dir, packs)
     },
   }
 }
@@ -502,26 +528,9 @@ function desktopOutput(release?: string): Plugin {
       mkdirSync(resources, { recursive: true })
     },
     writeBundle() {
-      if (release) {
-        const { packs } = reuseResourcePacks({ root, release })
-        const excluded = new Set(packs.map(({ id }: { id: string }) => id))
-        for (const name of readdirSync('public')) {
-          if (name !== 'bgm' && !excluded.has(name)) copyBuiltinAsset(outDir, name)
-        }
-        if (!excluded.has('bgm')) {
-          mkdirSync(join(outDir, 'bgm'), { recursive: true })
-          writeFileSync(join(outDir, 'bgm/manifest.json'), '[]')
-        }
-        console.log(`[desktop] 复用 desktop-v${release} 的 ${packs.length} 个资源包`)
-      } else {
-        const { packs } = buildResourcePacks({ root })
-        for (const { id } of packs) {
-          const copy = join(outDir, id)
-          rmrfManual(copy)
-          if (existsSync(copy)) throw new Error(`无法移除桌面资源副本 ${copy}`)
-        }
-        console.log(`[desktop] dist-packs/ 独立资源包 ${packs.length} 个`)
-      }
+      const { packs } = release ? reuseResourcePacks({ root, release }) : buildResourcePacks({ root })
+      copyDesktopAssets(outDir, new Set<string>(packs.map(({ id }: { id: string }) => id)))
+      console.log('[desktop]', release ? '复用 desktop-v' + release : 'dist-packs/', '独立资源包', packs.length, '个')
       // WiX 需要一个非空的资源目录。安装包里只保留说明，空的背景音乐清单仍内置。
       writeFileSync(join(resources, 'packs.txt'), '可选资源请在「系统设置」中安装。\n')
     },
@@ -586,10 +595,17 @@ function runtimeChunks(desktop: boolean): GetManualChunk {
     // 同一界面的小组件合并请求。角色抽屉与宽屏浮窗各自按需加载，创角提交仍单独加载。
     const file = id.split('/src/').pop()
     if (!file) return
-    if (/^components\/(CharacterStatus|BioBadge|StatusEffectChips|AttrTalentPicker)\.tsx$/.test(file) || file === 'systems/attrTalent.ts') return 'CharacterStatus'
-    if (/^components\/(PortraitPicker|ImagePromptEditModal)\.tsx$/.test(file) || file === 'systems/manualImages.ts') return 'PortraitTools'
+    if (/^components\/(CharacterStatus|BioBadge|StatusEffectChips|AttrTalentPicker)\.tsx$/.test(file) || file === 'systems/attrTalent.ts' ||
+        file === 'components/useItemDetail.ts') return 'CharacterStatus'
+    if (/^components\/(PortraitPicker|ImagePromptEditModal)\.tsx$/.test(file) || file === 'systems/manualImages.ts') return 'CharacterStatus'
     if (/^components\/(CharacterCreation|creation\/[^/]+)\.tsx$/.test(file) || /^systems\/(characterCreation|creationTalent)\.ts$/.test(file)) return 'CharacterCreation'
-    if (/^components\/(MessageRow|DiceCard|DiceRoller|HtmlSandbox)\.tsx$/.test(file) || file === 'components/timelineChoices.ts' || file === 'systems/renderVars.ts') return 'MessageRow'
+    // 这些组件在同一阶段静态互引。保留侧栏、快捷栏、装备图案、物品详情各自的按需入口。
+    if (/^components\/resonance\/(RankBadge|AtlasButton|Resonance|palette|bioIcon)\.tsx?$/.test(file)) return 'CharacterStatus'
+    if (/^components\/(MessageRow|DiceCard|DiceRoller|HtmlSandbox|MvuCode|TablePanel|StoryImageActions)\.tsx$/.test(file) ||
+        /^systems\/(settlementView|renderVars|mvu\/locate)\.ts$/.test(file) || file === 'components/timelineChoices.ts') return 'MessageRow'
+    if (file === 'platform/backgroundGeneration.ts' || id.includes('/node_modules/@capacitor/core/')) return 'backgroundGeneration'
+    if (/^components\/(GameGlyph|BgmPlayer)\.tsx$/.test(file) || file === 'systems/navBus.ts' ||
+        /^i18n\/(DomI18n|translate|seen|autoTranslate|opencc|en)\.tsx?$/.test(file)) return 'runtimeUi'
   }
 }
 
@@ -631,7 +647,7 @@ export default defineConfig(({ mode, command }) => {
   ],
   build: {
     outDir: mode === 'mobile' ? 'dist-mobile' : mode === 'desktop' ? DESKTOP_DIST : 'dist',
-    copyPublicDir: mode !== 'mobile' && !reuseVersion(mode, command),
+    copyPublicDir: false,
     emptyOutDir: true,   // 防历史残留（实测不总生效，另有上方 cleanDist 插件兜底强删）
     rollupOptions: {
       output: {

@@ -1,6 +1,7 @@
 import { isHomeWorld } from '../worldScope';
 import type { VerifiedPatch } from './protocol';
 import { currencyOf, tradeEvidence } from './tradeEvidence';
+import { paymentDirection } from './tradePayment';
 import { MvuValidationError } from './validation';
 import { boundedNumber } from './limits';
 
@@ -76,7 +77,7 @@ export function prepareLocalCurrency(before: Data, next: Data, entering: boolean
   let unit = name, balance = base.当地货币 as number;
   // 任务世界首笔交易有时只在交易事件写出了具体币名。采用本轮交易唯一明确的币种。
   if (!hub && !name && !wrongCoin && !localNames.length) {
-    const currencies = new Set<string>(trades.flatMap(e => e && ['购买', '出售'].includes(e.类型) &&
+    const currencies = new Set<string>(trades.flatMap(e => e && (['购买', '出售'].includes(e.类型) || paymentDirection(e.类型)) &&
       typeof e.货币 === 'string' && e.货币.trim() === e.货币 && concrete(e.货币) ? [e.货币] : []));
     const [candidate] = currencies;
     if (currencies.size === 1) {

@@ -51,6 +51,8 @@ export interface MiscTask {
   kind?: '主线' | '支线';   // 任务线类型；缺省/未标=支线。主线每世界通常仅一条 active
   rings?: QuestRing[];      // 环路线图（多环任务才有；单环任务可不设）
   currentRing?: number;     // 当前 active 环的 idx（非数组下标）
+  receivedGoods?: { name:string; qty:number }[]; // 归档后经背包变动核实的实物交付
+  rewardChecked?: boolean;  // 归档后由玩家标记，不代表发奖或授权
   finale?: string;          // 终局目标——定义这条线的"尽头"，最后一环达成即整条完成
   rating?: string;          // 任务评分（S/A/B/C/D/E，完成/失败时由 AI 给定；显示在已结束列表 + 供世界结算参考）
   progress?: string;        // 当前任务进度：上回合主角对该任务的实质推进（1~2句·杂项AI每轮更新·纯展示+续作连贯，不参与结算判定）
@@ -137,13 +139,14 @@ function applyLockedPatch(x: MiscTask, patch: Partial<MiscTask>): MiscTask {
       return nr;   // goal/reward/penalty/optional/hint/时限 一律冻结
     });
     const active = out.rings.find((r) => r.status === 'active');
-    if (active) out.currentRing = active.idx;
+    out.currentRing = active?.idx;
   }
   return out;
 }
 
 /* 已结算（完成/失败/放弃）的任务：移出"进行中"列表，留档供面板查看，不再注入提示词 */
 export interface ArchivedTask extends MiscTask {
+  received?: Partial<Record<'乐园币' | '普通属性点' | '技能点', number>>;
   settledAt: number;
   worldName?: string;   // 结算入档时主角所处世界；供【结算任务】按世界筛出"本世界已完成任务"喂给结算 AI 对账
 }
@@ -353,6 +356,8 @@ interface MiscState {
   storyMemory: StoryMemory;
   worldRevision: number;
   mvuRepaired?: { turn: number; id: number };
+  /** 原生模式下没有对应游戏面板的额外 JSON 字段，随进度保存。 */
+  nativeMvuFields?: { keys: string[]; value: unknown }[];
   turnCount: number;      // 本存档**累计总回合数**（持久化）：每次玩家发送 +1，跨任务世界/刷新/读档都不归零（进入世界会清空对话，故不能再用"对话里的用户消息数"当回合数）
   weather: string;
   weatherFxCss: string;   // AI 为奇异天气生成的纯 CSS 顶栏特效（已 sanitize）
@@ -382,6 +387,7 @@ interface MiscState {
   settleTask: (id: string, status: string) => void;   // 结算：移出进行中→归档
   advanceRing: (id: string, done?: { summary?: string; rating?: string }) => void;   // 推进：当前 active 环→done（并记下该环行为总结/评级）、下一 planned 环→active，同步顶层快照
   clearArchivedTasks: () => void;
+  markRewardChecked: (id: string, checked: boolean) => void;
   /** 🌍 离开任务世界：把属于它的未结算任务挪进 frozenTasks。返回封存条数。 */
   freezeTasksOfWorld: (worldName: string, turn: number, recordId?: string) => number;
   /** 同名世界再入选「继承」：把封存的挪回进行中。返回解封条数。 */
@@ -573,6 +579,8 @@ export const useMisc = create<MiscState>()(
           }),
         })),
       clearArchivedTasks: () => set({ archivedTasks: [] }),
+      markRewardChecked: (id, checked) => set(s => ({ archivedTasks:
+        s.archivedTasks.map(t => t.id === id ? { ...t, rewardChecked: checked } : t) })),
 
       /* 🌍 离开任务世界：把属于它的**未结算**任务整体挪进 frozenTasks（= 退出所有读取点，但数据仍在）。
          乐园接的任务（worldName 空）与老存档任务一律不动——宁可多留，绝不把玩家的任务弄没。 */
@@ -718,12 +726,15 @@ export const useMisc = create<MiscState>()(
         const oldIsHubOrEmpty = !s.worldName || /轮回乐园|专属房间|主神空间/.test(s.worldName);
         // 玩家选卡明确入场时，即使从另一个任务世界直接来，也要建立新的结算边界。
         const changedToNew = explicitEntry || (newIsWorld && oldIsHubOrEmpty);
+        const returnedHome = !oldIsHubOrEmpty && isHomeWorld(patch.worldName);
         return {
           paradiseTime: patch.paradiseTime ?? s.paradiseTime,
           worldTime: patch.worldTime ?? s.worldTime,
           worldName: patch.worldName ?? s.worldName,
           // 切到新任务世界：清空旧世界难度戳（由 App 的 enteredNewWorld 钩子按进入时主角阶位重新锁定）+ 清空旧世界契约者人口（进新世界由杂项演化按世界观重设）
-          ...(changedToNew ? { lastWorldSettleAt: Date.now(), worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0 } : {}),
+          ...(changedToNew ? { lastWorldSettleAt: Date.now() } : {}),
+          // 回归时旧世界钱包即失效，不等下一次入场，也不把当地货币换成乐园币。
+          ...(changedToNew || returnedHome ? { worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0 } : {}),
         };
       }),
       setWorldTier: (tier) => set({ worldTier: tier || '' }),
@@ -735,7 +746,7 @@ export const useMisc = create<MiscState>()(
       setLocalCurrencyName: (name) => set({ localCurrencyName: (name ?? '').trim().slice(0, 16) }),
       adjustLocalCurrency: (delta) => set((s) => ({ localCurrency: Math.max(0, s.localCurrency + (Number(delta) || 0)) })),
       setLocalCurrency: (n) => set({ localCurrency: Math.max(0, Number(n) || 0) }),
-      clearMisc: () => set({ mvuRepaired: undefined, storyThreads: [], archivedNotes: [], truths: [], storyMemory: emptyStory(), tasks: [], archivedTasks: [], frozenTasks: [], lastWorldSettleAt: 0, worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0, worldEvents: [], rumors: [], economy: null, worldRevision: 0, turnCount: 0 }),
+      clearMisc: () => set({ nativeMvuFields: undefined, mvuRepaired: undefined, storyThreads: [], archivedNotes: [], truths: [], storyMemory: emptyStory(), tasks: [], archivedTasks: [], frozenTasks: [], lastWorldSettleAt: 0, worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0, worldEvents: [], rumors: [], economy: null, worldRevision: 0, turnCount: 0 }),
 
       setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
       setPresetEntries: (entries, name, version) =>

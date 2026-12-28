@@ -36,3 +36,13 @@ awesome-design-md-main/
 # ───── 系统垃圾 ─────
 .DS_Store
 Thumbs.db
+
+# 主版本地房间存档及浏览器验证输出
+/联机工具/房间数据/
+/联机工具/验证记录/
+/联机工具/.wrangler/
+/multiplayer-worker/.room-restart-test-*/
+
+# 本地服务账号凭证与未使用的开场原片
+/multiplayer-worker/bamboo-*.json
+/zhushen-space/zhushen-space/src/assets/opening/paradise-menu.mp4

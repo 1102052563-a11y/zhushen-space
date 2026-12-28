@@ -84,9 +84,6 @@ export const DEFAULT_GEM_SETS: GemSetDef[] = [
 export function gemSetName(key: string | undefined, sets: GemSetDef[]): string {
   return key ? (sets.find((s) => s.key === key)?.name ?? '') : '';
 }
-export function gemSetMeta(key: string | undefined, sets: GemSetDef[]): GemSetDef | undefined {
-  return key ? sets.find((s) => s.key === key) : undefined;
-}
 
 /** 宝石属性 → 所属套装 key：先精确命中 members，再按关键词包含（长度≥2）匹配；都不中返回 ''（不归任何套装）。 */
 export function setForGem(attr: string | undefined, sets: GemSetDef[]): string {

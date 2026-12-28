@@ -1,7 +1,9 @@
 import { initialItemDetails } from './loadoutItemDetails';
 import { generatedCombatStat } from './combatEquipment';
 import { normalizeTier, realmFromLevel } from './derivedStats';
-import type { ItemCategory, CurrencyWallet } from '../store/itemStore';
+import type { ItemCategory } from '../store/itemStore';
+import { useMisc } from '../store/miscStore';
+import { transferCurrencyType } from './transferCurrency';
 import { useItems, normalizeGradeLabel, isResourcePseudoItem } from '../store/itemStore';
 import { useCharacters } from '../store/characterStore';
 import { useNpc, defaultNpcRecord, isNpcId } from '../store/npcStore';
@@ -225,15 +227,6 @@ function resolveOwner(owner: string): string {
   try { return npcOwnerResolver(owner) || owner; } catch { return owner; }
 }
 
-/** 把 AI 给的货币种类字符串（grade/type，含旧灵石别名）归一化到 CurrencyWallet 键 */
-function normalizeCurrencyType(raw: unknown): keyof CurrencyWallet {
-  const s = String(raw ?? '').trim();
-  if (s.includes('黄金') && s.includes('技能')) return '黄金技能点';
-  if (s.includes('技能点') || s === '技能点') return '技能点';
-  if (s.includes('魂') || s.includes('灵魂') || s.includes('上品') || s.includes('极品')) return '灵魂钱币';
-  return '乐园币'; // 缺省 / 乐园币 / 下品 / 中品
-}
-
 /* 角色成长「点数」（属性点 / 真实属性点 / 技能点 / 黄金技能点 / 潜能点）只能在「世界结算」(玩家输入【结算任务】)
    由结算路径发放：属性点·真实属性点 → 主角演化 applyPlayerProfileCommands；技能点·黄金技能点·潜能点 → <state> 结算门控。
    物品演化阶段的 transferSpiritStones 绝不发放它们——AI 若在此误发，一律忽略（防越过结算门槛、防被错塞进乐园币）。*/
@@ -285,12 +278,12 @@ export function normalizeWalletItem(cmd: ItemCommand): ItemCommand {
   if (!isResourcePseudoItem({ name }) || /技能点|潜能点|进阶点|属性点/.test(name) ||
       resolveOwner(data.owner ?? item.owner ?? 'B1') !== 'B1') return cmd;
   return { ...cmd, type: 'transferCurrency', data: {
-    to: 'B1', type: normalizeCurrencyType(name), amount: parseStateNumber(item['5'] ?? item.quantity),
+    to: 'B1', type: transferCurrencyType(name) ?? name, amount: parseStateNumber(item['5'] ?? item.quantity),
     reason: data.reason ?? data.note ?? item.reason ?? item.note, eventId: data.eventId ?? item.eventId,
   } };
 }
 /** 缺省为入账。仅明确从 B1 转出才支出，自己转给自己或他人间往来不影响玩家。 */
-function playerCurrencyDirection(d: { from?: unknown; to?: unknown }) {
+export function playerCurrencyDirection(d: { from?: unknown; to?: unknown }) {
   if (d.from == null && d.to == null) return 1;
   return Number(d.to === 'B1') - Number(d.from === 'B1');
 }
@@ -318,6 +311,7 @@ export function stripPreviewRewardCurrency(raw: string, cmds: ItemCommand[]): { 
   if (blockable.size === 0) return { cmds, blocked: 0 };
   let blocked = 0;
   const kept = cmds.filter((cmd) => {
+    if (transferCurrencyType(cmd.data?.type, cmd.data?.grade) === '当地货币') return true;
     const amt = playerCurrencyGrantAmount(cmd);
     if (amt != null && blockable.has(amt)) {
       blocked++;
@@ -523,7 +517,14 @@ function preflightItemEdit(cmd: ItemCommand, op: ItemOp, ctx?: LedgerCtx): Prefl
       if (isProgressionPointGrade(d.type ?? d.grade)) return { decision: 'fail', detail: '成长点数只在结算发放' };
       const direction = playerCurrencyDirection(d);
       if (!direction) return { decision: 'fail', detail: '转账未涉及玩家或收付双方相同' };
-      const key = direction > 0 ? currencyDupKey(normalizeCurrencyType(d.type ?? d.grade), amount, d.reason) : null;
+      const currency = transferCurrencyType(d.type, d.grade);
+      if (!currency) return { decision: 'fail', detail: '币种未知或冲突，请写明正确的币种' };
+      if (currency === '当地货币') {
+        if (d.to !== 'B1' && d.from !== 'B1') return { decision: 'fail', detail: '当地货币需明确主角收付方向' };
+        const next = useMisc.getState().localCurrency + direction * amount;
+        if (next < 0 || !Number.isSafeInteger(next)) return { decision: 'fail', detail: '当地货币余额不足或金额越界' };
+      }
+      const key = direction > 0 ? currencyDupKey(currency, amount, d.reason) : null;
       if (key && ctx && isCurrencyApplied(ctx.turn, key)) {
         return { decision: 'skip', uid: key, detail: '本回合已发放同款货币（防跨阶段双计）' };
       }
@@ -817,9 +818,14 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
         console.warn(`[Item] 忽略物品阶段发放点数「${String(data.type ?? data.grade)}」：属性点/技能点/黄金技能点/潜能点只在【结算任务】世界结算时发放`);
         break;
       }
-      const type = normalizeCurrencyType(data.type ?? data.grade);
+      const type = transferCurrencyType(data.type, data.grade);
+      if (!type) break;
       const rsn = String(data.reason ?? data.note ?? '').trim();   // AI 可在指令里带 reason → 进货币流水
       const direction = playerCurrencyDirection(data);
+      if (type === '当地货币') {
+        useMisc.getState().adjustLocalCurrency(direction * amount);
+        break;
+      }
       if (direction > 0) {
         store.adjustCurrency(type, amount, rsn || '正文入账（奖励/交易/掉落）');
         console.log(`[Item] 获得 +${amount} ${type}`);
@@ -1512,7 +1518,13 @@ export function applyTeamCommands(text: string): number {
     for (const mm of idArgCall('removeTeamMember')) { store.removeMember(mm[1]); n++; }
     for (const mm of objCall('addTeamPerk')) { const d = pj(mm[1]); if (d?.name) { store.upsertPerk({ name: String(d.name), desc: d.desc ?? d.effect ?? '', source: d.source }); n++; } }
     for (const mm of idArgCall('deTeamPerk')) { store.removePerk(mm[1]); n++; }
-    for (const mm of objCall('startAssessment')) { const d = pj(mm[1]); const tr = String(d?.targetRank ?? '').toUpperCase(); if (TEAM_RANK_SET.has(tr)) { store.startAssessment(tr as TeamRank, !!d?.isEstablish); n++; } }
+    for (const mm of objCall('startAssessment')) {
+      const d = pj(mm[1]);
+      const tr = String(d?.targetRank ?? '').toUpperCase();
+      if (!TEAM_RANK_SET.has(tr)) continue;
+      store.startAssessment(tr as TeamRank, typeof d.isEstablish === 'boolean' ? d.isEstablish : undefined);
+      n++;
+    }
     for (const mm of objCall('resolveAssessment')) { const d = pj(mm[1]); const r = String(d?.result ?? '').toLowerCase(); if (r === 'pass' || r === 'fail' || r === 'disband') { store.resolveAssessment(r); n++; } }
     for (const mm of objCall('addTeamDeed')) {
       const d = pj(mm[1]); if (!d) continue;
@@ -1523,10 +1535,19 @@ export function applyTeamCommands(text: string): number {
 
   // ── <state> 短指令 ──
   const stateText = extractStateBlocks(text).join('\n') || text;
-  const expRe = /\bteam\.exp\s*(=|\+=|-=)\s*(-?\d+(?:\.\d+)?)/g;
-  while ((m = expRe.exec(stateText))) { const v = Number(m[2]); if (m[1] === '=') store.setExp(v); else store.addExp(m[1] === '+=' ? v : -v); n++; }
-  const actRe = /\bteam\.activity\s*(=|\+=|-=)\s*(-?\d+(?:\.\d+)?)/g;
-  while ((m = actRe.exec(stateText))) { const v = Number(m[2]); store.addActivity(m[1] === '=' ? (v - useTeam.getState().activity) : m[1] === '+=' ? v : -v); n++; }
+  // 先读取本批建团或考核后的进度，合并所有数值指令后只判定一次晋级。
+  const { teamExp, activity } = useTeam.getState();
+  const progress = { exp: teamExp, activity };
+  const progressRe = /\bteam\.(exp|activity)\s*(=|\+=|-=)\s*(-?\d+(?:\.\d+)?)/g;
+  let progressCount = 0;
+  while ((m = progressRe.exec(stateText))) {
+    const key = m[1] as keyof typeof progress;
+    const v = Number(m[3]);
+    progress[key] = m[2] === '=' ? v : progress[key] + (m[2] === '+=' ? v : -v);
+    progressCount++;
+  }
+  if (progressCount) store.setProgress(progress.exp, progress.activity);
+  n += progressCount;
   const rankRe = /\bteam\.rank\s*=\s*"?(SSS|SS|S|A|B|C|D|E)"?/g;
   while ((m = rankRe.exec(stateText))) { store.setRank(m[1] as TeamRank); n++; }
   const nmRe = /\bteam\.name\s*=\s*"([^"]*)"/g;

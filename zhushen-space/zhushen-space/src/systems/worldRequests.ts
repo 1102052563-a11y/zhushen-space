@@ -39,7 +39,7 @@ export function createWorldRequests(changed: (active: Active) => void = () => {}
       if (jobs.get(key) === job) { jobs.delete(key); notify(); }
     }
   }
-  return { run, cancel, reset };
+  return { run, cancel, reset, running: (key: WorldJob, owner: number | string) => jobs.get(key)?.owner === owner };
 }
 export type WorldRequests = ReturnType<typeof createWorldRequests>;
 

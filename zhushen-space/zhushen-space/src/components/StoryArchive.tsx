@@ -7,7 +7,7 @@ import { matches, Notes, SaveButtons, Search, type SearchProps } from './StoryRe
 import Icon from './SettingsIcon';
 
 type Controls = { busy: boolean; generate(id?: string): void; jump?: SearchProps['jump'] };
-type Archive = Controls & SearchProps & { memory: StoryMemory };
+type Archive = Controls & SearchProps & { memory: StoryMemory; itemsOnly?: boolean };
 
 function periods(summary: StorySummary) {
   if (!summary.from) return summary.legacyFact ? '旧档事实' : '旧档记录';
@@ -49,7 +49,7 @@ function SummaryEdit({ row, finish }: { row: StorySummary; finish(): void }) {
   </form>;
 }
 
-function SummaryRow({ row, busy, generate, children, jump, selected }: Controls & { row: StorySummary; children?: ReactNode; selected?: boolean }) {
+function SummaryRow({ row, busy, generate, children, jump, selected, parent }: Controls & { row: StorySummary; children?: ReactNode; selected?: boolean; parent?: string }) {
   const [open, setOpen] = useState(!!selected);
   const [action, setAction] = useState<'edit' | 'confirm'>();
   const [data, setData] = useState<{ row: StorySummary; text: string }>();
@@ -70,6 +70,7 @@ function SummaryRow({ row, busy, generate, children, jump, selected }: Controls 
         <strong data-no-i18n>{row.title}</strong>
         <span className="sm-meta">{periods(row)}{row.world && ' · ' + row.world}
           {!!row.children?.length && ' · ' + row.children.length + ' 条小总结'}
+          {parent && <span className="sm-parent">已归档 · {parent}</span>}
           {row.stale && <em>待更新</em>}
         </span>
       </span>
@@ -112,44 +113,80 @@ function Progress({ label, current, max, unit }: { label: string; current: numbe
   </div>;
 }
 
-export default function StoryArchive({ memory, generate, busy, query, search, jump }: Archive) {
+export default function StoryArchive({ memory, generate, busy, query, search, jump, itemsOnly }: Archive) {
   const cfg = useSettings(s => s.storyConfig);
   const [limit, setLimit] = useState(30);
+  const [filter, setFilter] = useState('all');
   const small = useMemo(() => new Map(memory.small.map(s => [s.id, s])), [memory.small]);
+  const parents = useMemo(() => new Map(memory.large.flatMap(row =>
+    (row.children ?? []).map(id => [id, row.id] as const))), [memory.large]);
   const active = useMemo(() => unarchivedSmall(memory).reverse(), [memory]);
   const searching = !!query.trim();
-  const rows = useMemo(() => searching ? matchingSummaries(memory, query)
-    : [...active, ...[...memory.large].reverse(), ...memory.small.filter(s => s.legacy).reverse()],
-    [active, searching, query, memory]);
+  const rows = useMemo(() => {
+    if (itemsOnly) {
+      const list = searching ? matchingSummaries(memory, query).filter(s => small.has(s.id)) : [...memory.small].reverse();
+      if (filter === 'active') return list.filter(s => !parents.has(s.id) && !s.legacy);
+      if (filter === 'archived') return list.filter(s => parents.has(s.id));
+      if (filter === 'legacy') return list.filter(s => s.legacy);
+      return list;
+    }
+    return searching ? matchingSummaries(memory, query)
+      : [...active, ...[...memory.large].reverse(), ...memory.small.filter(s => s.legacy).reverse()];
+  }, [active, searching, query, memory, itemsOnly, filter, parents, small]);
   const controls = { generate, busy, jump };
   const target = query.trim().toUpperCase();
   const canGenerate = !!memory.pending.length || active.length >= cfg.largeEvery;
   return <>
     <section className="sm-card sm-overview">
       <div className="sm-row">
-        <h3>小总结 <b>{memory.small.length}</b><span>·</span>大总结 <b>{memory.large.length}</b></h3>
+        {itemsOnly
+          ? <h3>小总结 <b>{memory.small.length}</b><span>·</span>已归档 <b>{parents.size}</b></h3>
+          : <h3>小总结 <b>{memory.small.length}</b><span>·</span>大总结 <b>{memory.large.length}</b></h3>}
         <button type="button" className="sm-btn sm-primary" disabled={!canGenerate || busy} onClick={() => generate()}>
           {busy ? '总结中…' : memory.error ? '补生成' : '立即总结'}
         </button>
       </div>
-      <div className="sm-grid">
+      {itemsOnly ? <>
+        <p>按回合查看每条小总结，归入大总结后仍可单独编辑。</p>
+        {memory.pending.length > 0 && <details className="sm-more sm-pending">
+          <summary>待总结原文 · {memory.pending.length} 回合</summary>
+          {[...memory.pending].reverse().map(row => <details key={row.rowId}>
+            <summary>第 {row.turn} 回合 · {row.world}</summary>
+            {row.input && <p data-no-i18n>{row.input}</p>}
+            <div className="sm-text" data-no-i18n>{row.text}</div>
+          </details>)}
+        </details>}
+      </> : <div className="sm-grid">
         <Progress label="待总结" current={memory.pending.length} max={cfg.smallEvery} unit="回合"/>
         <Progress label="待归档" current={active.length} max={cfg.largeEvery} unit="条"/>
-      </div>
+      </div>}
       {!cfg.autoSummary && <p>自动总结已暂停，仍可手动整理最近的剧情。</p>}
       {memory.pending.length > 0 && active.length + 1 >= cfg.largeEvery &&
         <p>本次手动总结也会生成大总结，预计需要两次 AI 请求。</p>}
       {memory.error && <p className="sm-warning" role="alert">{memory.error}</p>}
     </section>
-    <Search label="搜索编号、剧情、人物或物品" query={query} search={v => { search(v); setLimit(30); }}/>
+    <div className="sm-filters">
+      <Search label={itemsOnly ? '搜索小总结、人物或物品' : '搜索编号、剧情、人物或物品'} hint={itemsOnly ? '搜索记忆小项' : undefined}
+        query={query} search={v => { search(v); setLimit(30); }}/>
+      {itemsOnly && <select aria-label="筛选记忆小项" className="sm-choice" value={filter}
+        onChange={e => { setFilter(e.target.value); setLimit(30); }}>
+        <option value="all">全部小项</option><option value="active">未归档</option>
+        <option value="archived">已归档</option><option value="legacy">旧档记录</option>
+      </select>}
+    </div>
     {searching && <span role="status" className="sm-meta">匹配 {rows.length} 条总结</span>}
+    {itemsOnly && (filter === 'all' || filter === 'legacy') && <>
+      <Notes field="truths" query={query}/>
+      <Notes field="archivedNotes" query={query}/>
+    </>}
     {!searching && !rows.length && <div className="sm-empty">
       <Icon name="book" size={32}/>
-      <strong>还没有剧情总结</strong>
-      <p>{cfg.autoSummary ? '每完成 ' + cfg.smallEvery + ' 个回合生成一条小总结。' : '可手动总结已结算的回合。'}</p>
+      <strong>{filter !== 'all' ? '这个分类下还没有小总结' : itemsOnly ? '还没有小总结' : '还没有剧情总结'}</strong>
+      {filter === 'all' && <p>{cfg.autoSummary ? '每完成 ' + cfg.smallEvery + ' 个回合生成一条小总结。' : '可手动总结已结算的回合。'}</p>}
     </div>}
     {rows.length > 0 && <div className="sm-list">
-      {rows.slice(0, limit).map(row => <SummaryRow key={target === row.id ? row.id + "-match" : row.id} selected={target === row.id} row={row} {...controls}>
+      {rows.slice(0, limit).map(row => <SummaryRow key={target === row.id ? row.id + "-match" : row.id}
+        selected={target === row.id} row={row} parent={itemsOnly ? parents.get(row.id) : undefined} {...controls}>
         {!searching && !!row.children?.length && <div className="sm-nested">
           {row.children.map(id => {
             const child = small.get(id);
@@ -161,7 +198,9 @@ export default function StoryArchive({ memory, generate, busy, query, search, ju
         继续查看（还剩 {rows.length - limit} 条）
       </button>}
     </div>}
-    <Notes field="truths" query={query}/>
-    <Notes field="archivedNotes" query={query}/>
+    {!itemsOnly && <>
+      <Notes field="truths" query={query}/>
+      <Notes field="archivedNotes" query={query}/>
+    </>}
   </>;
 }

@@ -63,14 +63,27 @@ async function clearAndRestore(game, original) {
 
 async function scenario(browser, mode) {
   let calls = 0;
+  const summaries = [];
   const enabled = mode !== 'disabled';
   const every = mode === 'interval' ? 2 : 1;
   const count = every === 2 ? 5 : 4;
   const game = await openGame(browser, {
     keys: ['drpg-misc'], models: ['text'],
     settings: { autoSaveEvery: every, autoSaveEnabled: enabled },
-    progress: stores => ({ turn: read(stores, 'drpg-misc').turnCount }),
-    respond: () => '雪地里留下了第' + ++calls + '串脚印。你在风雪中辨认出前进的方向。',
+    progress: stores => {
+      const state = read(stores, 'drpg-misc');
+      return { turn: state.turnCount, small: state.storyMemory?.small?.map(s => s.title) ?? [] };
+    },
+    respond: ({ model, messages }) => {
+      // 第五回合使用共享的正文接口写第一份小总结，核对素材和请求次数。
+      const input = messages.at(-1).content;
+      const material = input.split('\n').find(line => line.startsWith('【待总结的回合原文】'));
+      if (material) {
+        summaries.push({ model, turns: JSON.parse(material.slice('【待总结的回合原文】'.length)).map(row => row.turn) });
+        return JSON.stringify({ title: '五段雪线', text: '在雪地里认清方向，继续前进。', characters: [], items: [], threads: [] });
+      }
+      return '雪地里留下了第' + ++calls + '串脚印。你在风雪中辨认出前进的方向。';
+    },
   });
   const { page, button, composer, current, until, settled, rollback, errors } = game;
   try {
@@ -94,7 +107,8 @@ async function scenario(browser, mode) {
       assert.equal(state.undo.turn, turn - 1);
       assert.ok(state.chat.at(-1)[1].includes('第' + turn + '串脚印'));
     }
-    const final = await current();
+    const final = count === 5 ? await until(s => s.live.small.length === 1) : await current();
+    assert.deepEqual(final.live.small, count === 5 ? ['五段雪线'] : []);
     const expected = !enabled ? [] : every === 2 ? [2, 4] : [1, 2, 3, 4];
     assert.equal(final.auto?.turn, expected.at(-1));
     assert.deepEqual(final.rolls.map(r => r.turn), expected);
@@ -117,6 +131,8 @@ async function scenario(browser, mode) {
     assert.deepEqual(previous.rolls.map(r => r.turn), expected);
     assert.equal(previous.auto?.turn, final.auto?.turn);
     assert.equal(calls, count);
+    assert.deepEqual(summaries, count === 5 ? [{ model: 'text', turns: [1, 2, 3, 4, 5] }] : []);
+    assert.deepEqual(previous.live.small, [], '读回早期回合后不能保留第五回合的总结');
     assert.deepEqual(errors, []);
     console.log('SAVE', mode, 'OK', expected, from, '→', from - 1);
   } finally { await game.close(); }

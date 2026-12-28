@@ -30,6 +30,28 @@ const request = (extra: object[] = []) => {
   return { turn: 1, row, input: '' };
 };
 
+it('独立变量断开后可手工补录本楼更新，必须先核对快照并确认，只能写一次', () => {
+  const { row, turn, input } = request();
+  const code = row.mvu!.code;
+  row.mvu = { code: '', pending: '独立 MVU 接口未返回有效内容', separate: true,
+    issues: [{ code: 'MVU-101', level: '拦截', module: '变量接口', reason: '接口中断' }] };
+  const anchor = buildMvuSnapshot();
+  const args = { row, turn, input, anchor, code };
+  const prior = { ...anchor, rules: anchor.rules + '\n旧版提示词' };
+  expect(() => previewLocalRepair({ ...args, anchor: prior })).toThrow(/快照/);
+  expect(previewLocalRepair({ ...args, relaxed: true, anchor: prior }).sameBaseline).toBe(true);
+  expect(() => previewLocalRepair({ ...args, relaxed: true, anchor: { ...prior, data: { ...prior.data, 世界: {} } } })).toThrow(/快照/);
+  expect(() => previewLocalRepair({ ...args, code: '' })).toThrow();
+  expect(() => previewLocalRepair({ ...args, anchor: undefined })).toThrow(/快照/);
+  expect(() => previewLocalRepair({ ...args, row: { ...row, mvu: { ...row.mvu!, separate: false } } })).toThrow();
+  expect(() => previewLocalRepair({ ...args, row: { ...row, mvu: { ...row.mvu!, issues: [] } } })).toThrow();
+  const plan = previewLocalRepair(args);
+  expect(useMisc.getState().contractors.count).toBe(0);
+  expect(plan.commit(row).record).toMatchObject({ code: '', appliedCode: code, edited: true, pending: undefined });
+  expect(useMisc.getState().contractors.count).toBe(2);
+  expect(() => plan.commit(row)).toThrow();
+});
+
 it('旧开局无锚点可以预览，确认后只写一次，原始代码保留，刷新后不能重放', () => {
   const attempt = request(), action = previewLocalRepair(attempt);
   expect(action.sameBaseline).toBe(false);
@@ -66,7 +88,7 @@ it.each(['', '轮回乐园·专属房间'])('旧楼层重启后可恢复中性�
   const action = previewLocalRepair(a);
   expect(action.sameBaseline).toBe(false);
   expect(action.preview.fixes).toEqual([expect.stringMatching(/第1条.*生物强度/), expect.stringMatching(/第2条.*世界名称/)]);
-  expect(action.preview.updates[2]).toContain('第5条 insert /新增限时状态/-');
+  expect(action.preview.updates[2]).toContain('第5条 insert /限时状态/-');
   expect(useMisc.getState().worldTime).toBe('');
   const { record } = action.commit(a.row);
   expect(record.code).toBe(a.row.mvu!.code);
@@ -113,9 +135,20 @@ it('换模式、预览后改动、楼层修改、回合推进都不写入', () =
   expect(useMisc.getState().contractors.count).toBe(0);
 });
 
+it('预览后就地编辑原楼代码也不能套用已确认的旧预览', () => {
+  const a = request();
+  const action = previewLocalRepair(a);
+  a.row.mvu!.code = a.row.mvu!.code!.replace('"2"', '"99"');
+  expect(() => action.commit(a.row)).toThrow(/本楼已更新/);
+  expect(useMisc.getState().contractors.count).toBe(0);
+});
+
 it('新增人物子表冲突保留拒绝原因，已应用、空块或无可修复字段不能重放', () => {
   const a = request([{ op: 'insert', path: '/新增NPC/-', value: { 姓名: '守门人', 新增技能: [] }, 新增技能: [] }]);
-  expect(() => previewLocalRepair(a)).toThrow(/第3条.*新增技能/);
+  expect(() => previewLocalRepair(a)).toThrow(/第3条.*多余字段 技能/);
+  const anchored = previewLocalRepair({ ...a, anchor: buildMvuSnapshot() });
+  expect(anchored.preview.fixes.join()).toMatch(/跳过.*第3条.*多余字段 技能/);
+  expect(anchored.preview.updates).toEqual([expect.stringContaining('契约者人数')]);
   const good = request();
   for (const mvu of [{ code: good.row.mvu!.code }, { code: '', pending: '无输出' },
     { code: good.row.mvu!.code.replace(/<JSONPatch>.*<\/JSONPatch>/, '<JSONPatch>[]</JSONPatch>'), pending: '未完成' }]) {
@@ -158,11 +191,13 @@ function oldTurn(value: object, extra: object[] = []) {
   return a;
 }
 
-it.each([{ 新增物品: [medicine] }, { 物品栏: { 止血散: medicine } }])('无快照能恢复带灵药和传闻的旧楼，原文和细分类型保留', value => {
+it.each([{ 新增物品: [medicine] }, { 物品栏: { 止血散: medicine } }])('旧楼恢复灵药且跳过已移除的传闻，原文和细分类型保留', value => {
   const a = oldTurn(value);
   const action = previewLocalRepair(a);
   expect(action.sameBaseline).toBe(false);
-  expect(action.preview.fixes).toEqual([expect.stringMatching(/止血散.*灵药.*消耗品/)]);
+  expect(action.preview.fixes).toEqual(expect.arrayContaining([
+    expect.stringMatching(/止血散.*灵药.*消耗品/), expect.stringMatching(/跳过.*传闻/),
+  ]));
   expect(Object.keys(useNpc.getState().npcs)).toHaveLength(0);
   expect(useMisc.getState().rumors).toHaveLength(0);
   const { record } = action.commit(a.row);
@@ -171,19 +206,28 @@ it.each([{ 新增物品: [medicine] }, { 物品栏: { 止血散: medicine } }])(
     name: '止血散', category: '消耗品', subType: '灵药', quantity: 1, gradeDesc: '绿色', effect: medicine.效果, equipped: false,
   }));
   expect(() => action.commit(a.row)).toThrow();
-  expect(useMisc.getState().rumors).toHaveLength(1);
-});
-
-it('未识别的类型给出具体条目，不猜装备、不落地传闻或部分人物', () => {
-  const a = oldTurn({ 新增物品: [medicine, { ...medicine, 名称: '冰晶', 类型: '不明确' }] });
-  expect(() => previewLocalRepair(a)).toThrow(/第2件.*冰晶.*类型未知.*不明确/);
-  expect(Object.keys(useNpc.getState().npcs)).toHaveLength(0);
   expect(useMisc.getState().rumors).toHaveLength(0);
 });
 
-it('修正灵药不绕过传闻重复校验，也不能带入面板收支', () => {
+it('旧楼未识别的物品按凡物收纳，预览说明具体条目，不猜装备、不落地传闻', () => {
+  const a = oldTurn({ 新增物品: [medicine, { ...medicine, 名称: '冰晶', 类型: '不明确' }] });
+  const action = previewLocalRepair(a);
+  expect(action.preview.fixes.join()).toMatch(/第2项.*冰晶.*不明确.*凡物/);
+  expect(action.preview.updates.join()).toContain('"类型":"凡物"');
+  expect(Object.keys(useNpc.getState().npcs)).toHaveLength(0);
+  const { record } = action.commit(a.row);
+  expect(record.code).toBe(a.row.mvu!.code);
+  const carried = useNpc.getState().npcs.C1.items!.filter(it => ['止血散', '冰晶'].includes(it.name));
+  expect(carried).toMatchObject([
+    { name: '止血散', category: '消耗品', quantity: 1 },
+    { name: '冰晶', category: '凡物', subType: '不明确', quantity: 1, equipped: false },
+  ]);
+  expect(useMisc.getState().rumors).toHaveLength(0);
+});
+
+it('严格模式拒绝已移除的传闻，普通修复也不能带入面板收支', () => {
   const value = { 新增物品: [medicine] };
-  expect(() => previewLocalRepair(oldTurn(value, [rumor]))).toThrow(/传闻/);
+  expect(() => previewLocalRepair({ ...oldTurn(value, [rumor]), strict: true })).toThrow(/传闻/);
   useItems.setState({ panelEvents: [{ id: 'P1', source: '装备强化', items: [], coins: [{ name: '乐园币', delta: -10, left: 0 }] }] });
   expect(() => previewLocalRepair(oldTurn(value))).toThrow(/面板收支/);
   expect(Object.keys(useNpc.getState().npcs)).toHaveLength(0);

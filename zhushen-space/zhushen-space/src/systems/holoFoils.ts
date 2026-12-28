@@ -90,14 +90,6 @@ export function foilForTier(tier?: string): HoloFoil {
   const t = normalizeTier(tier) as TierName;
   return TIER_FOILS[t] ?? TIER_FOILS['一阶'];
 }
-export function foilFor(opts: { grade?: string; tier?: string }): HoloFoil {
-  if (opts.grade) {
-    const f = foilForGrade(opts.grade);
-    if (f.itemGrade || !opts.tier) return f;
-  }
-  if (opts.tier) return foilForTier(opts.tier);
-  return GRADE_FOILS['白色'];
-}
 
 /* ── 纯样式构造器（供 HoloCard 渲染） ── */
 

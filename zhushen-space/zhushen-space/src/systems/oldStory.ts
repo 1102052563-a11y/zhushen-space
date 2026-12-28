@@ -2,7 +2,7 @@ import type { StoryThread } from '../store/miscStore';
 import { compressWithMark, decompressMaybe, isCompressed } from './compressedStorage';
 
 // 仅旧档入口认识这些键。存档原件保持不变，正文与回退点各自转换，不能互相借用进度。
-export const obsoleteStoryKeys = ['drpg-tables', 'drpg-row-scope', 'drpg-table-journal', 'drpg-dbadvance', 'drpg-entry-judge', 'drpg-advisor'] as const;
+export const obsoleteStoryKeys = ['drpg-tables', 'drpg-row-scope', 'drpg-table-journal', 'drpg-dbadvance', 'drpg-entry-judge'] as const;
 
 type Raw = Record<string, string>;
 type Fields = Record<string, unknown>;

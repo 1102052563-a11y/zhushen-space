@@ -134,6 +134,19 @@ describe('便携存档', () => {
     expect((await externalSlot(data)).data.stores).toEqual(stores);
   });
 
+  it.each(['legacy-48e5efac', 'game-00112233445566778899aabbccddeeff'])('对话标识 %s 可以随本楼和回退点导出，其他存储仍要脱敏', async id => {
+    const source = sample();
+    source.data.stores['drpg-plugin-chat'] = id;
+    source.data.undo!.stores['drpg-plugin-chat'] = id;
+    const { data } = await externalSlot(source);
+    for (const stores of [data.stores, data.undo!.stores]) {
+      expect(stores['drpg-plugin-chat']).toBe(id);
+      expect(decompressMaybe(stores['drpg-misc'])).not.toContain('secret-main');
+    }
+    source.data.undo!.stores['drpg-plugin-chat'] = 'game-invalid';
+    await expect(externalSlot(source)).rejects.toThrow('脱敏');
+  });
+
   it('单档和 undo 都按白名单过滤、解压脱敏、恢复原格式，原槽仍可用', async () => {
     const source = sample();
     const safe = await externalSlot(source);

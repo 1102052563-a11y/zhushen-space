@@ -1,5 +1,4 @@
 import type { NpcRecord, NpcOwnedItem } from '../store/npcStore';
-import type { FactionRecord } from '../store/factionStore';
 import type { Skill, Talent, Title, SubProfession } from '../store/characterStore';
 import { gradeToNum, type InventoryItem, type CurrencyWallet } from '../store/itemStore';
 import type { PlayerProfile, PlayerAttrs } from '../store/playerStore';
@@ -47,7 +46,7 @@ function equippedTitleLine(titles: Title[] | undefined): string | undefined {
 }
 
 /* ════════════════════════════════════════════
-   人物、能力与物品的序列化工具。剧情选项可读取完整主角卡。
+   人物、能力与物品的序列化工具。
    正文只用单行序列化函数，名单和数量由 storyMemory/storyIndex 统一决定。
 ════════════════════════════════════════════ */
 
@@ -59,31 +58,6 @@ export interface RecallLimits {
   maxNpcSkills?: number;  // 每个 NPC 注入的技能上限（0/缺省=全量，旧行为）——治"NPC 几十个技能满装备撑爆上下文·AI 流口水"
   maxNpcTalents?: number; // 每个 NPC 注入的天赋上限（0/缺省=全量）
   maxNpcItems?: number;   // 每个 NPC 注入的物品/装备上限（0/缺省=全量）
-}
-
-/* 当前世界势力召回块（限量）——注入全量信息（含所处世界/地盘/资源/成员/资产/背景） */
-export function serializeFactionsSection(factions: FactionRecord[], max: number): string {
-  if (!factions.length || max <= 0) return '';
-  const lines = factions.slice(0, max).map((f) => {
-    const head = `  [${f.id}] ${f.name}${f.type ? `(${f.type})` : ''}`;
-    const fields = [
-      f.worldName && `所处世界:${f.worldName}`,
-      f.scale && `规模:${f.scale}`,
-      f.powerLevel && `实力:${f.powerLevel}`,
-      f.status && `状态:${f.status}`,
-      `对主角:${f.favorToPlayer}`,
-      f.goal && `目标:${f.goal}`,
-      f.leader && `首领:${f.leader}`,
-      f.members && `核心成员:${f.members}`,
-      f.territory && `地盘:${f.territory}`,
-      f.resources && `资源:${f.resources}`,
-      f.assets && `资产:${f.assets}`,
-      f.relations && `关系:${f.relations}`,
-      f.background && `背景:${f.background}`,
-    ].filter(Boolean).join('；');
-    return `${head} ${fields}`;
-  });
-  return '# 当前世界势力（全量档案，保持设定一致）\n' + lines.join('\n');
 }
 
 /* ── 通用：按打分取前 N（高分优先），保持稳定 ── */
@@ -302,7 +276,7 @@ export function serializePlayerCard(
   context?: string,   // 当前情境（用户输入+最近正文）：字面喊到的技能/装备强制注入（护栏，不受 API/上限约束）
   userInput?: string,   // 仅本轮「用户输入」原文：精简物品栏模式下据此判定「提到的物品」（缺省回退 context）
   leanItems?: boolean,  // true=叙事回忆「精简物品栏」：用户输入提到的 + 当前已装备 → 全量信息，其余整背包 → 仅名称
-  allItems?: boolean,   // true=「全部物品栏」：所有类别（装备/材料/消耗品/法宝/杂物/任务…）全量注入（含效果），供「剧情选项」据此设计用物的行动
+  allItems?: boolean,   // true=「全部物品栏」：所有类别（装备/材料/消耗品/法宝/杂物/任务…）全量注入（含效果）
   scene?: LeanScene,
 ): string {
   const id = ['姓名:' + (profile.name || '主角'),
@@ -391,7 +365,7 @@ export function serializePlayerCard(
       if (tail.length) nameOnlyItems.push(shortList(tail, itemName, budget.names * 2, '物品'));
     } else nameOnlyItems = rest.map(nameOnlyItemLine);
   } else if (allItems) {
-    // 全部物品栏：所有类别全量（含效果），不设上限——供「剧情选项」据手中物品/装备设计行动
+    // 全部物品栏：所有类别全量（含效果），不设上限
     const EQUIP_CATS = new Set<string>(['武器', '防具', '饰品']);
     const sorted = items.slice().sort((x, y) => itemScore(y) - itemScore(x));
     equipItems = sorted.filter((it) => it.equipped || EQUIP_CATS.has(it.category)).map(playerItemLine);

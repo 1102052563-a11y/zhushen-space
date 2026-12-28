@@ -21,6 +21,7 @@ import {
 import { settleTerritoryEvolution, settleTeamEvolution } from './groupEvolutionSettlement';
 import { LEDGER_GUARD_HINT } from './ledgerCheck';
 import { StateTransactionError } from './stateTransaction';
+import { teamApiChain } from './teamApi';
 import { prepareSubProfEvolution, settleSubProfEvolution } from './subProfEvolution';
 
 type Notify = (message: string) => void;
@@ -99,9 +100,11 @@ function serializeTeamSnapshot(): string {
     leaderLine,
     `阶位：${T.rank}　团队经验：${T.teamExp}/100　活跃度：${T.activity}/100（晋级需活跃度≥${60}）`,
     `成员：${T.members.length}/${cap}${T.members.length ? '——' + T.members.map((m) => `${m.id || m.name}${m.role ? '(' + m.role + ')' : ''}`).join('、') : (joined ? '（无）' : '（仅团长主角）')}`,
-    `团队效果：${T.perks.length ? T.perks.map((p) => p.name).join('、') : '（无）'}`,
+    `团队效果：${T.perks.length ? T.perks.map((p) => p.name + (p.desc ? '（' + String(p.desc).slice(0, 120) + '）' : '')).join('、') : '（无）'}`,
     `考核：${asLine}`,
-  ].join('\n');
+    T.dispatchActive && `外派成员：${T.dispatchActive.memberIds.join('、')}（执行委托中，结果由前端结算）`,
+    T.deeds.length && '近期已入档事件：' + T.deeds.slice(-4).map(d => String(d.description ?? '').slice(0, 120)).join('；'),
+  ].filter(Boolean).join('\n');
 }
 
 function teamPrompt(narrative: string, snapshot: string) {
@@ -135,19 +138,16 @@ function clearLater(guard: EvolutionGuard, notify: Notify) {
 const groups = {
   territory: {
     label: '领地', store: useTerritory, snapshot: serializeTerritorySnapshot,
-    api() {
+    chain() {
       const state = useTerritory.getState();
-      return state.territoryUseSharedApi ? sharedApi() : state.territoryApi;
+      return resolveApiChain('territory', state.territoryUseSharedApi ? sharedApi() : state.territoryApi);
     },
     prompt: territoryPrompt, settle: settleTerritoryEvolution,
     instruction: '**先输出一个 <think>…</think> 思考块**，按「领地演化思维链」逐项自检（尤其：本轮没明确建立领地就绝不凭空造领地/建筑）；**随后**按【输出格式铁律】输出 <upstore> 指令块（必要时附 <state> 块），无变化输出空块。',
   },
   team: {
     label: '冒险团', store: useTeam, snapshot: serializeTeamSnapshot,
-    api() {
-      const state = useTeam.getState();
-      return state.teamUseSharedApi ? sharedApi() : state.teamApi;
-    },
+    chain: () => teamApiChain(useTeam.getState(), useSettings.getState()),
     prompt: teamPrompt, settle: settleTeamEvolution,
     instruction: '**先输出一个 <think>…</think> 思考块**，按「冒险团演化思维链」逐项自检（尤其：团队未建立且本轮未明确建团就绝不凭空建团）；**随后**按【输出格式铁律】输出 <upstore> 指令块（必要时附 <state> 块），无变化输出空块。',
   },
@@ -163,9 +163,18 @@ export function createGroupEvolution(ctx: GroupContext) {
       notify('');
       const { settings } = group.store.getState();
       if (!settings.enabled || (!force && guard.turn % (settings.frequency || 1) !== 0)) return;
-      const chain = resolveApiChain(key, group.api());
-      if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { reportGenerationFailure({ label: group.label + '演化', stage: '配置', error: '启用的演化没有可用的接口或密钥，本次没有发出请求。' }); console.warn(group.label + '演化 API 未配置，跳过'); return; }
-      if (!settings.entries?.some(e => e.enabled)) { console.warn(group.label + '无启用预设条目，跳过'); return; }
+      const teamBook = key === 'team' ? ctx.eventBook?.(guard.turn) : undefined;
+      if (teamBook?.mvu && (teamBook.replayTeam || teamBook.mvu.reroll || useTeam.getState().teamUseSharedApi)) return;
+      const chain = group.chain();
+      const configurationError = !chain[0]?.baseUrl || !chain[0]?.apiKey
+        ? '请在 API 设置中核对接口地址、密钥和模型。'
+        : !settings.entries?.some(e => e.enabled) ? '请至少启用一条演化预设。' : '';
+      if (configurationError) {
+        reportGenerationFailure({ label: group.label + '演化', stage: '配置', error: configurationError });
+        notify('⚠ ' + group.label + '更新失败：' + configurationError);
+        clearLater(guard, notify);
+        return;
+      }
       notify(group.label + '演化中…');
       const responseCheck = generationScope();
       try {
@@ -178,6 +187,8 @@ export function createGroupEvolution(ctx: GroupContext) {
         if (snapshot !== group.snapshot()) throw Error('等待期间档案已变化，请重新演化');
         const reply = completeEvolutionCommands(content, group.label, false, responseCheck.repairs);
         const applied = group.settle(guard, reply);
+        // 重 Roll 从行动前快照恢复，只重放已提交的团队指令，不存接口配置或推理过程。
+        if (teamBook?.mvu && applied) teamBook.teamReply = reply;
         if (applied != null && guard.current()) notify('✓ ' + group.label + '演化完成');
       } catch (error) {
         responseCheck.fail(error);

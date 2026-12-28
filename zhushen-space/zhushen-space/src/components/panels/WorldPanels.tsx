@@ -10,7 +10,7 @@ const WorkshopPanel = lazy(() => import('../WorkshopPanel'));
 const WorldDetailLibPanel = lazy(() => import('../WorldDetailLibPanel'));
 const SystemShop = lazy(() => import('../SystemShop'));
 const MiscPanel = lazy(() => import('../MiscPanel'));
-const BioCyclePanel = lazy(() => import('../BioCyclePanel'));
+const AdvisorPanel = lazy(() => import('../AdvisorPanel'));
 const TrainingPanel = lazy(() => import('../TrainingPanel'));
 const WorldRecordPanel = lazy(() => import('../WorldRecordPanel'));
 const ChaosWorldPanel = lazy(() => import('../ChaosWorldPanel'));
@@ -21,10 +21,14 @@ type Props = {
   nav: PanelControls;
   world: ReturnType<typeof useWorldManagement>;
   manualGenTask: ComponentProps<typeof MiscPanel>['onGenerate'];
+  selectWorld?: () => void;
+  messages: ComponentProps<typeof AdvisorPanel>['messages'];
+  advisorBlocked: boolean;
+  guest: boolean;
 };
 
 export function WorldPanels({
-  nav: { panels, closePanel }, world, manualGenTask,
+  nav: { panels, closePanel }, world, manualGenTask, selectWorld, messages, advisorBlocked, guest,
 }: Props) {
   const {
     runWorldSummaryPhase, summaryBusyId, regenWorldviewForRecord, worldviewBusyId,
@@ -37,9 +41,12 @@ export function WorldPanels({
       {panels.worldLib && <WorldDetailLibPanel onClose={() => closePanel('worldLib')} />}
       {panels.shop && <SystemShop onGenShop={genShopItems} onQuoteSell={genSellQuotes} onClose={() => closePanel('shop')} />}
       {panels.misc && (
-        <MiscPanel onClose={() => closePanel('misc')} onGenerate={manualGenTask} />
+        <MiscPanel onClose={() => closePanel('misc')} onGenerate={manualGenTask}
+          onSelectWorld={!guest && selectWorld ? () => { closePanel('misc'); selectWorld(); } : undefined} />
       )}
-      {panels.bioCycle && <BioCyclePanel onClose={() => closePanel('bioCycle')} />}
+      {panels.advisor && (
+        <AdvisorPanel messages={messages} blocked={advisorBlocked} guest={guest} onClose={() => closePanel('advisor')} />
+      )}
       {panels.training && <TrainingPanel onClose={() => closePanel('training')} />}
 
       {panels.worldRecord && (

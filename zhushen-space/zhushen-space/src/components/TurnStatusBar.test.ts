@@ -119,6 +119,13 @@ describe('回合恢复提示', () => {
     expect(html).toContain('撤销本次行动');
     expect(html).toContain('保留现状并继续');
   });
+  it('生成中断时可以按原行动重试，结算阶段不重复请求', () => {
+    const view = (phase: 'generation' | 'settlement') => renderToStaticMarkup(createElement(InterruptedTurnNotice, {
+      record: { turn: 11, inputId: 21, phase }, keep: vi.fn(), retryOpening: vi.fn(), undo: vi.fn(), retry: vi.fn(),
+    }));
+    expect(view('generation')).toContain('用原行动重试正文');
+    expect(view('settlement')).not.toContain('用原行动重试正文');
+  });
 
   it('存档失败和恢复横幅不混用操作', () => {
     const failed = renderToStaticMarkup(createElement(FailedSaveNotice, { turn: 4, retry: vi.fn(), discard: vi.fn() }));

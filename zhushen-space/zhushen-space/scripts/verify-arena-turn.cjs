@@ -51,8 +51,8 @@ async function scenario(browser, mode) {
       await panel.getByRole('button', { name: '跳转' }).click();
     };
     const show = name => panel.getByText(name, { exact: true }).click();
-    const detail = page.getByRole('button', { name: /⚔ 挑战/ }).locator('../..');
-    const dismiss = () => detail.getByRole('button', { name: '✕', exact: true }).click();
+    const detail = page.getByRole('dialog', { name: '竞技对手', exact: true });
+    const dismiss = () => detail.getByRole('button', { name: '关闭对手详情', exact: true }).click();
     const waitBlocked = async () => {
       await Promise.race([blocked, page.waitForTimeout(6500).then(() => { throw Error('未收到预期竞技请求'); })]);
     };
@@ -95,7 +95,7 @@ async function scenario(browser, mode) {
     await dismiss();
     const clean = await until(s => !s.live.opponents.length && !s.live.skills.length);
     assert.equal(clean.live.pending, '');
-    await panel.getByRole('button', { name: '✕', exact: true }).click();
+    await panel.getByRole('button', { name: '关闭竞技场', exact: true }).click();
     await composer.fill('结束训练。');
     await composer.press('Enter');
     const second = await settled(2);

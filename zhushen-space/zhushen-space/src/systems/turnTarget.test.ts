@@ -21,10 +21,10 @@ it('连续点击同一确认只受理一次，包括同时发生的同步回调'
   expect(run).toHaveBeenCalledOnce();
 });
 
-it('补齐分页和本楼的选项不会取消合法请求', () => {
+it('补齐分页和本楼的小剧场不会取消合法请求', () => {
   const { live, confirmation, run } = setup();
   live.rows = [{ id: 1, role: 'assistant', content: '上一轮' }, ...structuredClone(live.rows)];
-  live.rows[2].choices = ['继续'];
+  live.rows[2].theaterHtml = '<p>番外</p>';
   confirmation.run();
   expect(run).toHaveBeenCalledOnce();
 });

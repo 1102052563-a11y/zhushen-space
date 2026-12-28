@@ -81,7 +81,7 @@ vi.mock('./webChatStorage', async importOriginal => ({
 function history() {
   return [
     { id: 1, role: 'user' as const, content: '检查装备', inputImages: ['最初的装备图'] },
-    { id: 2, role: 'assistant' as const, content: '河谷', images: [{ url: '原图', anchor: '河谷' }], choices: ['出发', '等候'] },
+    { id: 2, role: 'assistant' as const, content: '河谷', images: [{ url: '原图', anchor: '河谷' }], dndChoices: ['出发', '等候'] },
   ];
 }
 
@@ -104,7 +104,7 @@ describe('网页对话增量校对', () => {
   it('从库中读入长对话后追加一楼，不逐条重新序列化历史或重复写入', async () => {
     const long = '旧正文'.repeat(200);
     for (let id = 1; id <= 1000; id++) {
-      const row = { id, role: 'assistant' as const, content: long + id, choices: ['向东', '向西'] };
+      const row = { id, role: 'assistant' as const, content: long + id, dndChoices: ['向东', '向西'] };
       storage.rows.set(id, row);
     }
     const rows = await loadForDisplay();
@@ -122,14 +122,14 @@ describe('网页对话增量校对', () => {
     expect(storage.deletes).not.toHaveBeenCalled();
   });
 
-  it('识别同一引用下的配图、选项和普通字段变更，深拷贝但等值时不重写', async () => {
+  it('识别同一引用下的配图、候选行动和普通字段变更，深拷贝但等值时不重写', async () => {
     const rows = history();
     await replaceAll(rows);
     storage.puts.mockClear();
     await putChanged(structuredClone(rows));
     expect(storage.puts).not.toHaveBeenCalled();
     rows[1].images![0].url = '更新的图';
-    rows[1].choices!.pop();
+    rows[1].dndChoices!.pop();
     await putChanged(rows);
     expect(storage.puts.mock.calls).toEqual([[2]]);
     expect(storage.rows.get(2)).toEqual(rows[1]);
@@ -160,7 +160,7 @@ describe('网页对话增量校对', () => {
     storage.fail = true;
     await expect(putChanged([rows[1]])).rejects.toThrow('写入失败');
     expect([...storage.rows.values()]).toEqual(history());
-    rows[1].choices!.push('扎营');
+    rows[1].dndChoices!.push('扎营');
     storage.fail = false;
     await flushChatWrites();
     expect(storage.puts.mock.calls).toEqual([[2], [2]]);

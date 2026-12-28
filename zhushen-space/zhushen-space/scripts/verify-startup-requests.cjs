@@ -29,7 +29,10 @@ async function measure(browser, width) {
     if (width === '1280') {
       // 确认两组组件真的完成渲染，避免只测到拆分后的主入口。
       await page.getByTitle(/^衣柜·/).waitFor();
-      await page.getByTitle(item.name, { exact: true }).waitFor();
+      const shelf = page.getByRole('button', { name: /物品栏/ });
+      await shelf.waitFor();
+      assert.equal(await shelf.getAttribute('aria-expanded'), 'false');
+      assert.equal(await page.getByTitle(item.name, { exact: true }).count(), 0);
     }
     await page.waitForTimeout(1200); // 计入首轮结束后自动发起的空闲加载
     const files = new Set(requests);
@@ -49,7 +52,7 @@ async function measure(browser, width) {
       assert.equal(names.includes(name), width === '1280', name + ' 加载时机不符');
     }
     for (const name of ['NpcDetail', 'BackpackModal', 'SettingsPanel', 'ItemDetailModal', 'ApiPromptPanel',
-      'TtsSettings', 'OutfitPanel', 'WorldSelector', 'WorldCardView']) {
+      'TtsSettings', 'OutfitPanel', 'WorldSelector', 'WorldCardView', 'ShelfItems', 'ShelfEquipment', 'catalog']) {
       assert.ok(!names.includes(name), name + ' 不应随开局加载');
     }
     assert.ok(requests.length <= 20, '开局 JS 请求超过 20 个，请检查分块和自动预载');

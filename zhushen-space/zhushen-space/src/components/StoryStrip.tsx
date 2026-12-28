@@ -3,7 +3,10 @@ import { useShallow } from 'zustand/react/shallow';
 import { useMisc } from '../store/miscStore';
 import { useSettings } from '../store/settingsStore';
 import { useCalendar } from '../store/calendarStore';
-import { pickThreads, pickQuests, weatherGlyph } from '../systems/storyStrip';
+import { pickThreads, pickQuests, stripTime, weatherGlyph } from '../systems/storyStrip';
+import { compactClock, withoutWorldPrefix } from '../systems/displayClock';
+import { questDeadlineText } from '../systems/questRings';
+import { threadCandidates } from '../systems/storyMemory/plotThreads';
 import { extractMonthDay, visibleIn, daysFrom, sortByDate, dateLabel, TYPE_META, type AlmanacItem } from '../systems/calendar';
 
 /* ══════════ 楼层信息条（贴在最新正文末尾的一条扁条）══════════
@@ -16,7 +19,7 @@ import { extractMonthDay, visibleIn, daysFrom, sortByDate, dateLabel, TYPE_META,
    ⚠ 纯只读展示：不调 API、不写 store、不参与注入。伏笔的 ⚠ 与正文里 <伏笔催收> 是同一口径，
      玩家看到的「久无进展」正是这一轮 AI 收到的催收清单；历的七天格与 <当前时空> 的「临近的日子」同源。 */
 
-type Seg = 'quest' | 'thread' | 'almanac' | null;
+type Seg = 'quest' | 'thread' | 'almanac' | 'clock' | null;
 
 const REL_LABEL = ['今天', '明天', '后天'];
 
@@ -45,15 +48,25 @@ const StoryStrip = memo(function StoryStrip() {
   const turn = useMisc((s) => s.turnCount);
   const tasks = useMisc(useShallow((s) => s.tasks));
   const storyThreads = useMisc(s => s.storyThreads);
+  const memory = useMisc(s => s.storyMemory);
+  const { remindThreads, reminderAge, reminderLimit } = useSettings(s => s.storyConfig);
   const almItems = useCalendar(useShallow((s) => s.items));
   const [open, setOpen] = useState<Seg>(null);
   const [openDay, setOpenDay] = useState<number | null>(null);   // 七天格里展开的那一格（doy）
 
   // ⚠ 传 worldName：别的任务世界埋的伏笔不在本世界显示（口径同 <伏笔催收>，见 plotThreads.threadInCurrentWorld）
-  const threads = useMemo(
-    () => (cfg.thread ? pickThreads(storyThreads, turn, 6, time.worldName) : []),
-    [cfg.thread, storyThreads, turn, time.worldName],
-  );
+  const threads = useMemo(() => {
+    if (!cfg.thread || !cfg.on) return [];
+    const saved = pickThreads(storyThreads, turn, 6, time.worldName, reminderAge, remindThreads ? reminderLimit : 0);
+    if (saved.length === 6) return saved;
+    const seen = new Set(saved.map(t => t.title.trim()));
+    const recent = threadCandidates(memory, time.worldName || '轮回乐园').reverse()
+      .filter(t => !seen.has(t.text.trim())).slice(0, 6 - saved.length);
+    return [...saved, ...recent.map(t => ({
+      id: 'summary-' + t.id, title: t.text, state: t.status === 'uncertain' ? '待确认' : '小总结',
+      expect: '', stale: false, age: null,
+    }))];
+  }, [cfg.on, cfg.thread, storyThreads, turn, time.worldName, memory, reminderAge, remindThreads, reminderLimit]);
   const quests = useMemo(() => (cfg.quest ? pickQuests(tasks) : []), [cfg.quest, tasks]);
 
   // 历：先按世界过滤（本世界专属 + 跨世界），再从 worldTime 抠「今天」定位七天窗口。
@@ -83,10 +96,13 @@ const StoryStrip = memo(function StoryStrip() {
     <div className="rounded-lg border border-edge bg-panel/30 text-[12px] font-mono text-dim select-none">
       <div className="flex items-stretch flex-wrap">
         {showTime && (
-          <div className="px-3 py-1.5 flex items-center gap-1.5 min-w-0 flex-1">
+          <button type="button" aria-label="时间与天气" aria-expanded={open === 'clock'} onClick={() => toggle('clock')}
+            className="px-3 py-1.5 flex items-center gap-1.5 min-w-0 flex-[1_0_6rem] hover:bg-god/5">
             {time.weather && <span title={`天气：${time.weather}`}>{weatherGlyph(time.weather)}</span>}
-            <span className="truncate text-dim/80">{[time.worldName, timeText, time.weather].filter(Boolean).join(' · ')}</span>
-          </div>
+            <span className="truncate text-dim/80 max-sm:hidden" title={stripTime(time.worldName, timeText, time.weather)}>{stripTime(time.worldName, timeText, time.weather)}</span>
+            <span className="truncate sm:hidden">{compactClock(withoutWorldPrefix(time.worldName, timeText)) || time.weather}</span>
+            <span aria-hidden="true" className="text-dim/70">{open === 'clock' ? '▴' : '▾'}</span>
+          </button>
         )}
         {quests.length > 0 && (
           <button onClick={() => toggle('quest')} className={segBtn} title="点击展开进行中的任务">
@@ -96,10 +112,10 @@ const StoryStrip = memo(function StoryStrip() {
           </button>
         )}
         {threads.length > 0 && (
-          <button onClick={() => toggle('thread')} className={segBtn} title="点击展开未回收的伏笔（⚠=久无进展，本回合已催收 AI）">
+          <button onClick={() => toggle('thread')} className={segBtn} title="展开未回收的伏笔，最多展示 6 条。警示标记表示达到跟进提醒条件。">
             <span className="text-god/70">伏笔</span>
             <span className="px-1 rounded bg-void/60 text-dim/80">{threads.length}</span>
-            {staleN > 0 && <span className="text-amber-400/90" title={`${staleN} 条久无进展，已在本回合催收`}>⚠{staleN}</span>}
+            {staleN > 0 && <span className="text-amber-400/90" title={`${staleN} 条达到跟进提醒条件`}>⚠{staleN}</span>}
             <span className={`transition-transform ${open === 'thread' ? 'rotate-180' : ''}`}>▾</span>
           </button>
         )}
@@ -114,15 +130,22 @@ const StoryStrip = memo(function StoryStrip() {
         )}
       </div>
 
+      {open === 'clock' && <div className="border-t border-edge px-3 py-2 space-y-1 text-slate-300 break-words max-h-[32dvh] overflow-auto">
+        <div className="text-god">{time.worldName}</div>
+        {time.worldTime && <p>当地　{withoutWorldPrefix(time.worldName, time.worldTime)}</p>}
+        {time.paradiseTime && <p>轮回历　{time.paradiseTime.replace(/^轮回历[\s·：:]*/, '')}</p>}
+        {time.weather && <p>天气　{time.weather}</p>}
+      </div>}
       {open === 'quest' && (
-        <div className="border-t border-edge px-3 py-2 space-y-2">
+        <div className="border-t border-edge px-3 py-2 space-y-2 max-h-[46dvh] overflow-y-auto overscroll-contain break-words">
           {quests.map((q) => (
             <div key={q.id} className="leading-relaxed">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <span className={q.main ? 'text-god/90' : 'text-slate-300'}>{q.main ? '【主线】' : q.prof ? '【职业】' : '【支线】'}{q.name}</span>
-                {q.ringTotal > 0 && <span className="text-dim/50">环 {q.ringIdx}/{q.ringTotal}</span>}
+                {q.ringLabel && <span className="text-dim/75">{q.ringLabel}</span>}
                 {q.locked && <span className="text-dim/50" title="任务链已锁定，AI 只推进进度、不改结构">🔒</span>}
-                {q.endTime && <span className="text-dim/45">截止 {q.endTime}</span>}
+                {q.ringEnd && <span className="text-amber-300">本环截止 {questDeadlineText(timeText, q.ringEnd)}</span>}
+                {q.endTime && q.endTime !== q.ringEnd && <span className="text-dim/70">任务截止 {q.endTime}</span>}
               </div>
               {q.ringGoal && <div className="text-dim/75 pl-1">◦ {q.ringGoal}</div>}
               {q.progress && <div className="text-dim/50 pl-1">进度：{q.progress}</div>}

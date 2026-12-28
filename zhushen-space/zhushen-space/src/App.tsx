@@ -26,7 +26,7 @@ import { prepareStoryTurn } from './systems/storyMemory/actions';
 import { useStoryNotice } from './systems/storyMemory/useStoryNotice';
 import TurnControls from './components/TurnControls';
 import ClearConversationControl from './components/ClearConversationControl';
-import ConversationInput, { PreludeEditor } from './components/ConversationInput';
+import ConversationInput, { ChoiceDraftHint, PreludeEditor, RoomProgress } from './components/ConversationInput';
 import { GameHeader } from './components/GameHeader';
 import { ChatRoomBubble } from './components/ChatRoomBubble';
 import { useAutoAdvance } from './systems/useAutoAdvance';
@@ -53,13 +53,12 @@ import { useWorldManagement } from './systems/worldManagement';
 import { useCombatTurns } from './systems/combatTurns';
 import type { RaidProgress, RaidEncounter } from './systems/raidCombat';
 import type { RaidVotes } from './systems/raidCombatRewards';
-import { useNarrativePlanning } from './systems/narrativePlanning';
 import { createNarrativePipeline } from './systems/narrativePipeline';
-import { lastRow } from './systems/recentNarrative';
 import ConversationStatus from './components/ConversationStatus';
 import { useConversation } from './systems/useConversation';
 import { useConversationFloors } from './systems/useConversationFloors';
 import { flushSync } from 'react-dom';
+import { apiDebugLog } from './systems/apiDebugLog';
 import { runNarrativeGeneration, type NarrativeRequest } from './systems/narrativeGeneration';
 import { watchIdleMemory } from './platform/idleMemory';
 import { BackgroundGenerationWarning } from './components/BackgroundGeneration';
@@ -79,10 +78,10 @@ import { reportConsistency } from './systems/evoGuard';
 import { ttsSupported } from './systems/tts';
 import { activateOnlineFonts, ApiPromptPanel, TtsSettings, WorldCardView, WorldSelector } from './platform/afterMenu';
 import { useAppEnvironment } from './systems/useAppEnvironment';
-const PolishModal = lazy(() => import('./components/PolishModal'));   // ✨ 正文校正（借鉴 story-oracle·楼层操作行入口）
 import type { SettleCompanion } from './components/SettlementCompanionModal';
 import BgmPlayer from './components/BgmPlayer';
 import { normalizeTier } from './systems/derivedStats';
+import { settlementPool } from './systems/partyRoster';
 import { isSettlingCompanion, isCandidateCompanion } from './systems/companionSettlement';   // 随从/队友世界结算判定（结算卡点名 + 前端折算发点同源）
 import { setSettlementWhitelist } from './systems/settlementSelection';   // 结算随从弹窗勾选缓冲
 import { createConversationPreview } from './systems/conversationPreview';
@@ -94,6 +93,7 @@ import CodexHover from './components/CodexHover';   // 正文关键词悬浮图�
 import CustomCssStyle from './components/CustomCssStyle';   // 全局自定义 CSS 注入（酒馆美化包·自订阅零 App 订阅）
 import { useComposer } from './store/composerStore';
 import { usePlayer } from './store/playerStore';
+import { followPlayerVitals } from './systems/playerVitals';
 import { createPetEvolution } from './systems/petEvolutionPhase';
 import { usePetCultivation } from './systems/petCultivation';
 import { useNpc } from './store/npcStore';
@@ -104,7 +104,8 @@ import { useChest } from './store/chestStore';
 import { useMp } from './store/multiplayerStore';
 import { useChatRoom } from './store/chatRoomStore';
 const SaveLoadPanel = lazy(() => import('./components/SaveLoadPanel'));
-import { bindBackgroundSave } from './systems/saveManager';
+const WalletPanel = lazy(() => import('./components/BackpackModal').then(m => ({ default: m.CurrencyLedgerModal })));
+import { bindBackgroundSave, bumpAutoSave } from './systems/saveManager';
 import { TurnManager } from './systems/turnManager';
 import { useTurnSaves } from './systems/useTurnSaves';
 import { resumingGame, setGameActive } from './systems/resumeFlag';
@@ -118,6 +119,8 @@ import { createConversationClear } from './systems/clearConversation';
 import { isDesktop } from './platform';
 const CheckpointRecovery = lazy(() => import('./components/CheckpointRecovery'));
 import LaunchMenu, { type RuntimeAction } from './components/LaunchMenu';
+import ContinueGame from './components/opening/ContinueGame';
+import { latestSave } from './components/opening/latest';
 const DesktopUpdateNotice = lazy(() => import('./components/DesktopUpdatePanel').then(m => ({ default: m.DesktopUpdateNotice })));
 import { ConversationHistory, ReturnedAction, WaitingForParty } from './components/ConversationHistory';
 import { FailedSaveNotice, GameNotice, InterruptedTurnNotice } from './components/TurnNotices';
@@ -174,7 +177,11 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const [onSceneDetailId,    setOnSceneDetailId]    = useState<string | null>(null);  // 在场人物浮窗 → NPC 详情
   const social = createSocialActions({
     turnCountRef, lastRawNarrativeRef, setPromoteCandidates, setDmFocusThread,
-    setDmPanelOpen: open => open ? openPanel('dm') : closePanel('dm'), setOnSceneDetailId, solicitQuotes,
+    setDmPanelOpen: open => {
+      closePanel('groupChat');
+      if (open) openPanel('dm');
+      else closePanel('dm');
+    }, setOnSceneDetailId, solicitQuotes,
   });
   const { refreshChannel, reconcilePartyLifecycle, openDmFor, runInlineCommPhase } = social;
   const [cleanupNpcs,        setCleanupNpcs]        = useState<{ id: string; name: string }[]>([]);  // NPC 定期清理提醒弹窗
@@ -201,9 +208,11 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   // 标志仍由挂载 effect 正常读取并消费，这里只提前决定初始画面。
   const [started, setStarted] = useState(() => initialAction === 'return' || resumingGame());
   useEffect(() => { setGameActive(started); }, [started]);
+  useEffect(() => started ? followPlayerVitals() : undefined, [started]);
   useAppEnvironment(started);
   const chatUnread = useChatRoom(s => started && !panels.settings ? s.unread : 0);
   const [creating, setCreating] = useState(initialAction === 'start');
+  const [continuing, setContinuing] = useState(initialAction === 'continue');
   const [b1Notice, setB1Notice] = useState('');       // 主角自检兜底：自动恢复后的提示横幅
   const [itemRecoverNotice, setItemRecoverNotice] = useState('');   // 物品守护看门狗：自动捞回静默丢失后的提示横幅
   // 内置补种的触发点：封面上任何一条"往里走"的路都算（进游戏/开设置/建角色/开存档）。
@@ -219,7 +228,6 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   // 输入框内容已迁 composerStore（真相源）：⚠App 绝不订阅它的 value（每键重渲整树=打字卡顿根源），
   // 读写一律 useComposer.getState().value / setValue / update / fill / clear；草稿持久化也在 store 内。
   const attachments = useInputImages();
-  const [openChoiceIds, setOpenChoiceIds] = useState<Set<number>>(new Set());   // 剧情选项：按楼层展开（附在正文末尾，点击查看；默认收起）
   // null 表示尚未打开。首次展开后保留世界选择器，收起时不取消请求或清空配置。
   const [worldBarOpen, setWorldBarOpen] = useState<boolean | null>(null);
   const canonEnabled = useCanonRoute((s) => s.enabled);          // 原著路线激活时世界栏替换为路线栏
@@ -243,7 +251,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     if (chatPage && needFull) void ensureFull();
   }, [chatPage, needFull, ensureFull]);
   const checkpoints = useCheckpointRecovery();
-  const { pendingTurn, setPendingTurn, narrativePending, controls: { narrativePhase } } = checkpoints;
+  const { pendingTurn, setPendingTurn, narrativePending } = checkpoints;
   const [genError, setGenError] = useState('');
   const combat = useCombatTurns({
     raidRef, currentEncounterRef, combatDrivingRef, combatFinishingRef, raidRollsRef, appliedRewardRef, raidGenerationRef,
@@ -255,8 +263,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const [returnedDraft, setReturnedDraft] = useState<ReturnType<typeof takeReturnedAction>>();
   const [restoreIncomplete, setRestoreIncomplete] = useState<{ reason?: string }>();
   const reviews = useTurnReviews();
-  const { outlineModal, diceReviewModal } = reviews.panelProps;
-  const { planning, planModal, guidanceRunning } = useNarrativePlanning();
+  const { diceReviewModal } = reviews.panelProps;
   const msgId = useRef(0);
   const {
     imagePhaseLog, storyImgBusyId, busyStoryIds, storyPromptBusy, storyPromptEdit,
@@ -275,7 +282,6 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     ? { speakable: true, npcNames: [...Object.values(npcsForTts).filter((r) => r.name && r.name !== r.id && !r.isDead).map((r) => r.name), playerNameForTts].filter(Boolean) as string[] }
     : undefined, [npcsForTts, playerNameForTts]);
   const [confirmAction, showConfirmation] = useState<TurnConfirmation | null>(null);
-  const [polishTarget, setPolishTarget] = useState<null | { id: number; text: string }>(null);   // ✨ 正文校正弹窗：目标楼层（最新正文楼的 id+content 快照）
 
   // 输入框填入通道（fill()）：值与聚焦由 ChatComposer 响应 fillSeq 自理；App 只负责关掉背包弹窗露出输入框
   const composerFillSeq = useComposer((s) => s.fillSeq);
@@ -300,7 +306,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   // 玩家关闭游戏界面后，空闲三秒再释放本次回合用过的完整数组。切回对话或有后台写入时取消。
   const keepFullChat = Boolean(started || generating || !fullChat || needFull || panels.save || panels.settings ||
     creating || mpStatus === 'connected' || narrativePending || storyImgBusyId != null || editingMsgId != null ||
-    expanding || outlineModal.open || planModal?.open || diceReviewModal || operation || settling);
+    expanding || diceReviewModal || operation || settling);
   useEffect(() => {
     if (!keepFullChat) return release(messages);
   }, [keepFullChat, messages, release]);
@@ -331,7 +337,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
       clearNarrativeHtmlCache();
     }
   }, [started, messages.length, promptHistoryCache]);
-  const idleMenu = !started && !creating && !panels.settings && !panels.save;
+  const idleMenu = !started && !continuing && !creating && !panels.settings && !panels.save;
   useEffect(() => {
     if (!isDesktop() || !historyReady) return;
     return watchIdleMemory(idleMenu,
@@ -348,7 +354,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   });
   const runPlayerEvolutionPhase = createPlayerEvolution({ ...evolution, eventBook, setPlayerPhaseRunning, setPlayerPhaseLog });
   const { runMiscEvolutionPhase } = createWorldEvolution({
-    ...evolution, rows: () => messagesRef.current, updateFloor, setMiscPhaseLog, prevWorldNameRef, worldLoreTaskInjection,
+    ...evolution, eventBook, rows: () => messagesRef.current, updateFloor, setMiscPhaseLog, prevWorldNameRef, worldLoreTaskInjection,
   });
 
   const { applyNpcShortCommands, applyNpcShortCommandsImpl } = createNpcShortCommands(evolution.currentTurn);
@@ -361,6 +367,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   });
   const npcActions = useNpcActions({
     ...evolution, narrative: revarNarr, runNpcEvolutionForTarget, runPetEvolutionPhaseCore,
+    saveChanges: async () => { if (useMp.getState().status !== 'connected') await bumpAutoSave(); },
     busy: () => turns.busy || turns.isSettling() || !!turns.snapshot().unfinished || npcPhaseRunning || petPhaseRunning,
   });
   const { notify: notifyNpc, resetObservations } = npcActions;
@@ -374,6 +381,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
 
   // NPC 演化和物品管理并发执行，人物落档后刷新物品归属候选。
   const { guestCombat, runPovTurn } = useMpEvents({
+    historyReady, enterRoom: () => setStarted(true),
     messagesRef, msgId, setMessages, turns, beforeChange, setGenError,
     ready: async () => chatHydrated.current && (!pageRef.current || await ensureFull()),
     startRaidCombat, startRaidDungeon, startDungeonEncounter, genRaidBossAI,
@@ -405,8 +413,8 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
 
   const { autoAdvActive, toggleAutoAdvance, stopAutoAdvance } = useAutoAdvance({
     turns, beforeChange, waitForReply: saves.waitForReply, error: setGenError,
-    enabled: started && !restoreIncomplete && !creating && !panels.settings && !panels.save &&
-      !confirmAction && !polishTarget && !panels.revar && editingMsgId == null && failedSaveTurn == null,
+    enabled: started && !restoreIncomplete && !creating && !panels.settings && !panels.save && !panels.advisor &&
+      !confirmAction && !panels.revar && editingMsgId == null && failedSaveTurn == null,
     turn: () => turnCountRef.current,
     send: (text, auto) => sendMessage(text, { auto }),
     reply: () => eventBookRef.current?.narrativeCommitted ? msgId.current : undefined,
@@ -434,10 +442,11 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
       const story = prepareStoryTurn(turnCountRef.current, assistantMsgId, memoryInput, displayed, setNmPhaseLog);
       return {
       item: runItemManagementPhase, player: runPlayerEvolutionPhase,
-      npc: runNpcEvolutionPhase, pet: runPetEvolutionPhase, faction: runFactionEvolutionPhase,
+      npc: async (...args) => { await runNpcEvolutionPhase(...args); },
+      pet: async (...args) => { await runPetEvolutionPhase(...args); }, faction: runFactionEvolutionPhase,
       territory: runTerritoryEvolutionPhase, subprof: runSubProfEvolutionPhase,
       team: runTeamEvolutionPhase, cosmos: runCosmosEvolutionPhase, memory: runMemoryCompressionPhase,
-      misc: text => runMiscEvolutionPhase(text, assistantMsgId, story?.shared),
+      misc: async text => { await runMiscEvolutionPhase(text, assistantMsgId, story?.shared); },
       settleStory: story?.settle,
       choices: (text, id) => runChoicesPhase(text, id, displayed), inlineComm: runInlineCommPhase,
       portrait: runPortraitPhase, equipImg: runEquipImagePhase, storyImg: runStoryImagePhase,
@@ -446,7 +455,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   });
 
   const { callApi } = createNarrativePipeline({
-    planning, turns, msgId, turnCountRef, messagesRef, lastNarrativeRef, lastUserInputRef, facilityGrantedRef,
+    turns, msgId, turnCountRef, messagesRef, lastNarrativeRef, lastUserInputRef, facilityGrantedRef,
     stagePanelHistory: input => eventBook().stagePanelHistory(input),
     paged: () => !!pageRef.current, tail: () => !!tailTurn.current, ensureFull, ensureBuiltins, invalidateReplay,
     advanceTurnCount, prepareTurnState, capturePublication, stopAutoAdvance, resolveActivePreset, historyView, buildPresetMessages,
@@ -459,7 +468,8 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   }
 
   function requestNarrative(request: NarrativeRequest) {
-    return runNarrativeGeneration({ ...request, current: request.current ?? capturePublication() }, {
+    const current = request.current ?? capturePublication();
+    return runNarrativeGeneration({ ...request, current }, {
       rows: () => messagesRef.current, turn: () => turnCountRef.current, nextId: () => ++msgId.current,
       ...checkpoints.generationControls(request.checkpoint?.meta),
       pause: () => turns.stop('narrative-pause', request.ac), beginCommit: () => turns.beginCommit(),
@@ -467,7 +477,13 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
       resetImages: resetProgressiveImages,
       queueImages: maybeDispatchProgressiveImages,
       filter: narrativeFilter(request.preset),
-      publish: (parsed, target, onPublished) => publishNarrative(parsed, request.preset, target, onPublished, undefined, request.ac.signal),
+      publish: (parsed, target, onPublished) => {
+        const result = publishNarrative(parsed, request.preset, target, onPublished, undefined, request.ac.signal);
+        if (request.narrLogId >= 0 && !messagesRef.current.at(-1)?.mvu?.pending) {
+          request.timing.observeSettlement(turns, current, marks => apiDebugLog.markSettlement(request.narrLogId, marks));
+        }
+        return result;
+      },
     });
   }
 
@@ -475,7 +491,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const { clearBlocked, handleClearConversation } = createConversationClear({
     turns, saves, conversation, turn: turnCountRef.current, currentTurn: () => turnCountRef.current,
     blocked: editingMsgId != null || !!narrativePending || mpStatus === 'connected' || autoAdvActive ||
-      guidanceRunning || outlineModal.open || !!planModal?.open || !!diceReviewModal || !!confirmAction || !!polishTarget,
+      !!diceReviewModal || !!confirmAction,
     pending: () => !!pendingTurn.current || useMp.getState().status === 'connected',
     reset() {
       invalidateReplay();
@@ -488,7 +504,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   });
 
   const { stopGeneration, stopAllPhases, cancelReviews } = useTurnStop({
-    turns, saves, planning, reviews, reviewLoading: outlineModal.loading || !!planModal?.loading,
+    turns, saves, reviews,
     stopAutoAdvance, setGenError, resetImagePhases, resetChoicesPhase, resetEvolution,
     clearPhaseStatus() {
       setNmPhaseLog('');
@@ -499,6 +515,8 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   });
 
   const manualBlocked = !!operation || generating || settling || !!unfinished;
+  const rosterBlocked = mpGuest ? '由房主调整队伍和在场名单。'
+    : manualBlocked || restoreIncomplete || narrativePending || combat.combatActive ? '请先完成当前回合或战斗。' : undefined;
   const phaseRunning: Record<string, boolean> = {
     item: itemPhaseRunning, player: playerPhaseRunning, npc: npcPhaseRunning, pet: petPhaseRunning,
   };
@@ -522,22 +540,29 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     : turnCountRef.current === 1 ? '开局快照缺失或与当前对话不符，无法重 Roll。可使用补全档案。'
     : '重算快照缺失，或与当前行动、正文或回退点不符，无法整轮重算。');
   const { runFloorBatches, triggerItemPhaseManually, recalculate } = createManualEvolution({
-    turns, evolution, jobs: floorJobs, rows: () => messagesRef.current, narrative: revarNarr,
+    turns, evolution, jobs: floorJobs, saveChanges: bumpAutoSave, rows: () => messagesRef.current, narrative: revarNarr,
     online: () => useMp.getState().status === 'connected',
     blocked: key => !!phaseRunning[key],
     setFailure: setPhaseFail, setItemLog: setItemPhaseLog, error: setGenError,
     runners: {
       item: runItemManagementPhaseCore, player: runPlayerEvolutionPhase, npc: runNpcEvolutionPhase, pet: runPetEvolutionPhase,
       faction: runFactionEvolutionPhase, territory: runTerritoryEvolutionPhase, team: runTeamEvolutionPhase,
-      cosmos: runCosmosEvolutionPhase, misc: (text, id) => runMiscEvolutionPhase(text, id, undefined, true),
+      cosmos: runCosmosEvolutionPhase, misc: (text, id, evidence) => runMiscEvolutionPhase(text, id, undefined, true, evidence),
     },
   });
   /* 右侧导航·标签 → 打开对应面板（命令面板与导航按钮共用同一份开法，保证一致） */
+  function selectWorld() {
+    if (canonEnabled) { openPanel('canonRoute'); return; }
+    setWorldBarOpen(true);
+    if (!worlds.length) openPanel('selectWorld');
+  }
   function runNavAction(label: string) {
     const id = navTarget(label);
     if (!id) return;
     closePanel('cmdk');
     setMobileDrawer(null);
+    if (id === 'selectWorld') return selectWorld();
+    if (label === '变量模式') return openSettings('mvu');
     if (id === 'pluginTools') {
       if (pluginTools) void showPlugin().catch(error =>
         setGenError('打开插件失败。' + (error instanceof Error ? error.message : String(error))));
@@ -550,7 +575,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
       return;
     }
     if (id === 'settleModal') return openSettleFlow();
-    if (id === 'dm') setDmFocusThread(undefined);
+    if (id === 'dm' || id === 'groupChat') setDmFocusThread(undefined);
     if (id === 'arena') sweepArenaOpponents();
     openPanel(id);
   }
@@ -563,11 +588,6 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
      入口三条：悬浮卡底栏「完整档案 →」、长按、右键。同样必须是稳定引用（memo 的 CodexHover）。 */
   const openCodexDoc = useCallback((ek: string) => setCodexDocEk(ek), []);
   // MessageRow（memo 行组件）的稳定回调组：引用恒定 → 打字/流式等无关重渲不击穿行级缓存。
-  const toggleChoicesCb = useCallback((id: number) => setOpenChoiceIds((prev) => {
-    const n = new Set(prev);
-    if (n.has(id)) n.delete(id); else n.add(id);
-    return n;
-  }), []);
   const editImagePromptCb = useCallback((msgId: number, idx: number, prompt: string) =>
     expandAt(msgId, () => openStoryPromptEdit(msgId, idx, prompt)), [expandAt, openStoryPromptEdit]);
   const regenImageCb = useCallback((msgId: number, idx: number) =>
@@ -575,7 +595,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const manualImagesCb = useCallback((id: number, action?: StoryImageAction) =>
     expandAt(id, () => { void manualStoryImagesForMsg(id, action); }),
     [expandAt, manualStoryImagesForMsg]);
-  const { setConfirmAction, runSaveAction,
+  const { setConfirmAction, runSaveAction, keepInterrupted,
     rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu, completeMvuProfiles } = createProgressActions({
     state: narrativeState, turns, saves, messagesRef, setGenError, stopAutoAdvance, showConfirmation, updateFloor,
     ready: () => chatHydrated.current && !expanding && !dirtyTail && !tailSending,
@@ -597,10 +617,10 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
 
   const { sendMessage, waitingSubmit, forceHostSend, cancelHostSend } = useActionSender({
     turns, saves, state: narrativeState, conversation, messagesRef, msgId, attachments: attachments.queue,
-    views, reviews, planning, callApi, runPovTurn, setGenError, stopAutoAdvance, stopGeneration,
+    views, reviews, callApi, runPovTurn, setGenError, stopAutoAdvance,
     pending: () => !!pendingTurn.current,
     editing: editingMsgId != null,
-    reviewing: guidanceRunning || outlineModal.open || !!planModal?.open || !!diceReviewModal,
+    reviewing: !!diceReviewModal,
   });
 
   const { ready: recoveryReady, failure: startupFailure, retryReading } = useGameStartup({
@@ -652,8 +672,8 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
 
   // 点【结算任务】（世界栏 / 原著路线栏共用）：先弹窗勾选给哪些随从发点；无候选随从则直接塞关键词结算
   function openSettleFlow() {
-    const cands = Object.values(useNpc.getState().npcs).filter(isCandidateCompanion);
-    if (!cands.length) { setSettlementWhitelist(null); useComposer.getState().update((prev) => (prev && prev.trim() ? `${prev}\n【结算任务】` : '【结算任务】')); return; }
+    const cands = settlementPool().filter(isCandidateCompanion);
+    if (!cands.length) { setSettlementWhitelist(null); useComposer.getState().appendOnce('【结算任务】'); return; }
     setSettleCands(cands.map((c) => ({ id: c.id, name: c.name || c.id, tier: normalizeTier(c.realm) || c.realm || '', tag: c.npcTag, onScene: c.onScene, defaultChecked: isSettlingCompanion(c) })));
     openPanel('settleModal');
   }
@@ -685,7 +705,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
       jumpAfterRead.current = undefined;
       closePanel('save'); closePanel('revar'); closePanel('mp');
     }} />;
-  const recovery = !generating && !creating && !panels.save && checkpoints.pending && (
+  const recovery = !generating && !creating && !continuing && !panels.save && checkpoints.pending && (
     <Suspense fallback={null}>
       <CheckpointRecovery checkpoints={checkpoints} turns={turns} state={narrativeState} conversation={conversation}
         messagesRef={messagesRef} msgId={msgId} requestNarrative={requestNarrative}
@@ -733,13 +753,23 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     return (
       <Suspense fallback={<PanelLoading />}>
         {chatStatus}
-        <LaunchMenu hideTools={creating || panels.save} onReturn={recoveryReady && messages.length ? () => setStarted(true) : undefined}
+        <LaunchMenu hideTools={creating || panels.save || continuing} onReturn={recoveryReady && messages.length ? () => setStarted(true) : undefined}
           onChoose={action => {
             if (action === 'start') setCreating(true);
             else if (action === 'load') openPanel('save');
+            else if (action === 'continue') setContinuing(true);
             else openSettings(action === 'settings' ? undefined : action);
           }} />
-        {isDesktop() && !creating && !panels.save && <Suspense fallback={null}><DesktopUpdateNotice /></Suspense>}
+        {continuing && <ContinueGame ready={historyReady} hasChat={messages.length > 0}
+          onClose={() => setContinuing(false)}
+          restore={slot => runSaveAction(async () => {
+            const { loadSlot } = await import('./systems/saveManager');
+            const latest = await latestSave();
+            if (!latest || latest.id !== slot.id || latest.updatedAt !== slot.updatedAt)
+              throw Error('最近存档已变更，请返回菜单重新确认。');
+            if (!await loadSlot(slot.id)) throw Error('这份存档已不存在。');
+          }, true)} />}
+        {isDesktop() && !continuing && !creating && !panels.save && <Suspense fallback={null}><DesktopUpdateNotice /></Suspense>}
         {recovery}
         {creating && (
           <CharacterCreation onConfirm={confirmCreation} onCancel={() => setCreating(false)} onGenItems={genCreationItems} onGenCompanions={genCreationCompanions} />
@@ -770,7 +800,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
         {/* 手机端抽屉遮罩（点击关闭）*/}
         {mobileDrawer && (
           <div
-            className="lg:hidden fixed inset-x-0 top-[calc(3.5rem+env(safe-area-inset-top))] bottom-0 z-40 bg-black/50"
+            className="lg:hidden fixed inset-x-0 top-[var(--game-mast-bottom)] bottom-0 z-40 bg-black/50"
             onClick={() => setMobileDrawer(null)}
           />
         )}
@@ -778,11 +808,11 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
         {/* ── 左侧角色面板（桌面常驻列 / 手机左侧抽屉）── */}
         <aside id="player-panel" aria-label="角色信息"
           className={`shrink-0 w-72 border-r border-edge bg-panel flex flex-col overflow-y-auto overflow-x-hidden lg:overflow-hidden
-            max-lg:fixed max-lg:top-[calc(3.5rem+env(safe-area-inset-top))] max-lg:bottom-0 max-lg:left-0 max-lg:z-50 max-lg:max-w-[82vw]
+            max-lg:fixed max-lg:top-[var(--game-mast-bottom)] max-lg:bottom-0 max-lg:left-0 max-lg:z-50 max-lg:max-w-[82vw]
             max-lg:shadow-[8px_0_40px_rgba(0,0,0,0.7)] max-lg:transition-transform max-lg:duration-300
             ${mobileDrawer === 'player' ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full max-lg:invisible'}`}
         >
-          <PlayerSidebarSlot opened={mobileDrawer === 'player'} blocked={manualBlocked || Object.values(phaseRunning).some(Boolean)} />
+          <PlayerSidebarSlot opened={mobileDrawer === 'player'} blocked={!!rosterBlocked || Object.values(phaseRunning).some(Boolean)} />
         </aside>
 
         {/* ── 中间主内容区 ── */}
@@ -790,14 +820,17 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
           {worlds.length === 0 && started && <DesktopWidgets onOpenNpc={setOnSceneDetailId} />}
           <div className="game-pages flex-1 min-h-0 overflow-hidden relative">
             {worlds.length > 0 ? (
-              <WorldCardView {...worldCards} error={genError} entering={operation === 'world'} />
+              <WorldCardView {...worldCards} error={genError} entering={operation === 'world'}
+                blockedReason={generating ? '本回合正文生成中，完成后可进入世界。'
+                  : settling || operation ? '正在处理本回合，请稍后再进入世界。'
+                  : unfinished || narrativePending ? '请先处理未完成的回合，再进入世界。' : undefined} />
             ) : (
               <ConversationHistory page={chatPage} onExpand={expandAt} messages={messages}
                 limit={historyLimit} editing={editingMsgId} navigation={chatNavigation}
-                busyStoryIds={busyStoryIds} openChoices={openChoiceIds}
-                generating={generating} phase={narrativePhase} error={genError}
+                busyStoryIds={busyStoryIds}
+                generating={generating} error={genError}
                 row={{
-                  reading, thinkDisplay, ttsDlgOpts, onToggleChoices: toggleChoicesCb,
+                  reading, thinkDisplay, ttsDlgOpts,
                   canUndoMvu, mvuBlockReason, onReRollMvu: mvuBlocked ? undefined : reRollMvuCb,
                   onRepairMvu: mvuBlocked ? undefined : repairMvuCb,
                   onApplyEditedMvu: mvuBlocked ? undefined : applyEditedMvuCb,
@@ -816,17 +849,27 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
 
           {unfinished && !generating && !settling && !operation && !narrativePending && (
             <InterruptedTurnNotice record={unfinished} retryOpening={() => void retryOpening()}
+              retry={canUndo && unfinished.phase === 'generation' && unfinished.turn > 1 && mpStatus !== 'connected'
+                ? () => setConfirmAction({
+                  title: '用原行动重试正文',
+                  desc: '恢复到本次行动前，保留原输入、附件与已掷出的结果，重新请求正文。未完成的草稿会被替换，服务商可能再次计费。',
+                  run: regenerateTurn,
+                }) : undefined}
               undo={canUndo ? () => setConfirmAction({
                 title: '恢复到本回合之前', desc: '将撤销本次行动和未完成的内容，恢复上一个回退点。', run: rollbackTurn,
               }) : undefined}
-              keep={() => { turns.acknowledge(); setGenError(''); }} />
+              keep={() => void keepInterrupted(unfinished)} />
           )}
           {failedSaveTurn != null && <FailedSaveNotice key={failedSaveTurn} turn={failedSaveTurn}
             retry={saves.retry} discard={saves.discard} />}
           <TurnStatusBar turn={turnCountRef.current} expanded={!!worldBarOpen} toggle={() => setWorldBarOpen(v => !v)}
+            onChanges={() => openPanel('history')}
+            progress={generating ? (/变量|提交/.test(checkpoints.controls.narrativePhase) ? '核对变量中' : '生成正文中')
+              : settling ? '结算中' : narrativePending ? '已暂停' : unfinished ? '尚未完成' : undefined}
+            unresolved={messages.at(-1)?.mvu?.issues?.length || (messages.at(-1)?.mvu?.pending ? 1 : 0)}
             review={worlds.length ? undefined : reviewCards}
             running={{
-              guidance: guidanceRunning, choices: choicesRunning, item: itemPhaseRunning,
+              choices: choicesRunning, item: itemPhaseRunning,
               player: playerPhaseRunning, npc: npcPhaseRunning, pet: petPhaseRunning, memory: nmRecalling,
             }}
             logs={{
@@ -846,6 +889,11 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
             </div>
           )) : (
           worldBarOpen !== null && <WorldSelector
+            key={worldManagement.selectorKey}
+            cardOpen={worlds.length > 0}
+            reopenCards={reviewCards}
+            configure={panels.selectWorld}
+            onConfigured={() => closePanel('selectWorld')}
             expanded={worldBarOpen}
             onSelect={(text) => useComposer.getState().setValue(text)}
             onSettle={openSettleFlow}
@@ -871,37 +919,15 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
             </Suspense>
           )}
 
-          {polishTarget && (
-            <Suspense fallback={null}>
-              <PolishModal
-                text={polishTarget.text}
-                onClose={() => setPolishTarget(null)}
-                onApply={async (t) => {
-                  if (pageRef.current && !await ensureFull()) return;
-                  const msgs = messagesRef.current || [];
-                  const idx = msgs.findIndex((m) => m.id === polishTarget.id);
-                  if (idx < 0) { setPolishTarget(null); return; }
-                  saveMessageEdit(polishTarget.id, t);
-                  setPolishTarget(null);
-                }}
-              />
-            </Suspense>
-          )}
-
           <div className="turn-tools">
             {messages.length > 0 && (
               <TurnControls activity={turns.snapshot()} {...checkpoints.controls}
-                guidanceRunning={guidanceRunning} canUndo={canUndo} savingPoint={saves.savingPoint}
+                recalling={nmRecalling}
+                backgroundBusy={choicesRunning || Object.values(phaseBusy).some(Boolean) || Object.values(phaseRunning).some(Boolean) ||
+                  Object.keys(floorProg).length > 0 || storyImgBusyId != null || storyPromptBusy}
+                canUndo={canUndo} savingPoint={saves.savingPoint}
                 stopGeneration={stopGeneration} stopAllPhases={stopAllPhases} setConfirmAction={setConfirmAction}
-                regenerateTurn={regenerateTurn} rollbackTurn={rollbackTurn} openPanel={openPanel} messagesRef={messagesRef}
-                onPolish={async () => {
-                  stopAutoAdvance();
-                  if (pageRef.current && !await ensureFull()) return;
-                  const msgs = messagesRef.current || [];
-                  const last = lastRow(msgs, (m) => m.role === 'assistant' && !String(m.content || '').startsWith('🎬'));
-                  if (!last) { setGenError('没有可校正的正文楼层'); setTimeout(() => setGenError(''), 4000); return; }
-                  setPolishTarget({ id: last.id, text: String(last.content || '') });
-                }} />
+                regenerateTurn={regenerateTurn} rollbackTurn={rollbackTurn} openPanel={openPanel} messagesRef={messagesRef} />
             )}
             <PreludeEditor />
             <ChatRoomBubble chatUnread={chatUnread} openPanel={openPanel} />
@@ -910,8 +936,11 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
               disabled={attachments.view.reading || clearBlocked} onConfirm={handleClearConversation}
               recoveryHint="清空前会在「存档」中创建「清空对话前」恢复档。保存失败时保留对话。" />
           </div>
+          <RoomProgress open={() => openPanel('mp')} />
+          {!generating && latest?.role === 'assistant' && !latest.narrativeDraft && latest.content.trim() &&
+            latest.dndChoices?.length ? <ChoiceDraftHint rows={latest.dndChoices} /> : null}
           <ConversationInput attachments={attachments}
-            generating={generating} guidanceRunning={guidanceRunning} sendMessage={sendMessage}
+            generating={generating} sendMessage={sendMessage}
             autoAdvActive={autoAdvActive} toggleAutoAdvance={toggleAutoAdvance} stopAutoAdvance={stopAutoAdvance}>
             {recovery}
           </ConversationInput>
@@ -953,6 +982,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
           「关闭弹窗继续游戏」= closeAllPanels（定义见 settingsOpen 分支上方），崩溃自动上报（crashReport） */}
       <PanelBoundary label="弹窗" onReset={closeAllPanels}>
       <Suspense fallback={<PanelLoading />}>
+        {panels.wallet && <WalletPanel type="乐园币" onClose={() => closePanel('wallet')} />}
         {panels.backpack && <BackpackModal onClose={() => closePanel('backpack')}
           onManualUpdate={triggerItemPhaseManually} manualBlocked={manualBlocked}
           itemPhaseRunning={phaseRunning.item || !!floorProg.item} itemPhaseLog={logs.item} />}
@@ -960,12 +990,14 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
           clearFocus={() => setNpcFocusId(undefined)} openDmFor={openDmFor}
           cleanupNpcs={cleanupNpcs} setCleanupNpcs={setCleanupNpcs} />
         <NetworkPanels nav={gamePanels} fullChat={fullChat} social={social} dmFocusThread={dmFocusThread} />
-        <ReviewPanels nav={gamePanels} planModal={planModal} planning={planning} settleCands={settleCands}
-          {...reviews.panelProps} stopGeneration={stopGeneration} />
-        <ContactPanels nav={gamePanels} turn={turnCountRef.current} openDetail={setOnSceneDetailId}
+        <ReviewPanels nav={gamePanels} settleCands={settleCands}
+          {...reviews.panelProps} />
+        <ContactPanels nav={gamePanels} turn={turnCountRef.current} openDetail={setOnSceneDetailId} partyBlocked={rosterBlocked}
           openDmFor={openDmFor} promoteCandidates={promoteCandidates} clearCandidates={() => setPromoteCandidates([])} />
-        <WorldPanels nav={gamePanels} world={worldManagement} manualGenTask={manualGenTask} />
-        <BattlePanels nav={gamePanels} combat={combat} guestCombat={guestCombat} />
+        <WorldPanels nav={gamePanels} world={worldManagement} manualGenTask={manualGenTask} selectWorld={selectWorld}
+          messages={messages} advisorBlocked={manualBlocked || !!restoreIncomplete || !!narrativePending} guest={mpGuest} />
+        <BattlePanels nav={gamePanels} combat={combat} guestCombat={guestCombat} rosterBlocked={rosterBlocked}
+          sceneText={panels.combatSetup && messages.at(-1)?.role === 'assistant' ? messages.at(-1)?.content : undefined} />
         <FacilityPanels nav={gamePanels} joyEnabled={joyEnabled} startArenaBattleWith={arena.startArenaBattleWith}
           social={social} manufacturing={manufacturing}>
           {storyPromptEdit && <ImagePromptEditModal title="正文配图 · 编辑提示词" initialPrompt={storyPromptEdit.prompt}

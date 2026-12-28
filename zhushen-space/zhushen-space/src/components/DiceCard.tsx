@@ -1,3 +1,4 @@
+import { ReceiptView } from './TablePanel';
 import { useEffect, useState } from 'react';
 import DiceRoller, { type RollOutcome } from './DiceRoller';
 import { useDice } from '../store/diceStore';
@@ -21,6 +22,7 @@ export default function DiceCard({ data }: { data: DiceCardData }) {
   const [token, setToken] = useState(0);
   useEffect(() => { setToken(1); }, []);   // 挂载即播一次
 
+  if(data.table)return <ReceiptView receipt={data.table}/>;
   const outcome: RollOutcome =
     data.level === '大成功' ? 'crit' : data.level === '大失败' ? 'fumble' : data.success ? 'success' : 'fail';
   const cls = LEVEL_CLS[data.level] ?? LEVEL_CLS['成功'];
@@ -31,6 +33,35 @@ export default function DiceCard({ data }: { data: DiceCardData }) {
       : `d100:${data.chosen} / 成功率${data.P}%`;
   const mult = data.level === '大失败' ? '· 反噬' : data.multiplier !== 1 ? `· 后果×${data.multiplier}` : '';
 
+  const r=data.story;
+  if (r) {
+    const edge = r.edge==='adv' ? '优势' : r.edge==='dis' ? '劣势' : r.intent.advantage && r.intent.disadvantage ? '优劣抵消' : '普通掷骰';
+    const source=data.source==='ai'?'AI 识别':data.source==='fallback'?'已回退本地':'本地识别';
+    const tint=r.outcome==='有代价的成功' ? LEVEL_CLS.大成功 : cls;
+    return <div className={`mt-2 w-full max-w-md rounded-xl border p-3 text-[13px] leading-relaxed break-words ${tint}`}>
+      <div className="flex gap-3 items-center">
+        {r.dice.length>0 && <div className="shrink-0"><DiceRoller mode={r.mode} finalValue={r.chosen} outcome={outcome} rollToken={token} animMs={animMs} size={56} /></div>}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 flex-wrap"><strong className="text-base">{r.outcome}</strong>
+            <span>{r.dice.length ? data.attrLabel+(r.intent.kind==='save'?'豁免':'检定')+' · '+edge : '免掷'}</span>
+          </div>
+          <div className="text-slate-200">{data.action}</div>
+          {!!r.dice.length && <div className="font-mono">{calc}</div>}
+        </div>
+      </div>
+      <div className="mt-1">{r.consequence}</div>
+      <details className="mt-1 text-slate-300">
+        <summary className="cursor-pointer text-xs py-1">{source} · 判定依据{r.dice.length?' · 总通过率 '+r.chance+'%':''}</summary>
+        {r.reason && <p>{r.reason}</p>}
+        {!!r.dice.length && <>
+          <p>{r.intent.difficulty} · {r.breakdown.map(b=>b.label+' '+(b.value>=0?'+':'')+b.value).join('　')}</p>
+          {r.intent.advantage && <p>优势　{r.intent.advantage}</p>}
+          {r.intent.disadvantage && <p>劣势　{r.intent.disadvantage}</p>}
+          <p>无代价 {r.cleanChance}%　带代价 {Number((r.chance-r.cleanChance).toFixed(2))}%</p>
+        </>}
+      </details>
+    </div>;
+  }
   return (
     <div className={`mt-1 w-full max-w-sm rounded-xl border px-3 py-2 ${cls}`}>
       <div className="flex items-center gap-3">

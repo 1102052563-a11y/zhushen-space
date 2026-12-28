@@ -7,7 +7,7 @@ import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { usePlayer } from '../store/playerStore';
 import { useMisc } from '../store/miscStore';
 import { apiChatFallback } from '../systems/apiChat';
-import { lenientJsonParse } from '../systems/stateParser';
+import { parseSingleObjectReply } from '../systems/modelJson';
 import { TITLE_FUSION_RULE, TITLE_GEN_RULE } from '../promptRules';
 import { getPrompt } from '../store/promptOverrideStore';   // 预设中心：主提示词 override
 import { buildPlayerGenContext } from '../systems/playerGenContext';
@@ -15,13 +15,6 @@ import { buildPlayerGenContext } from '../systems/playerGenContext';
 /* 称号库（主角 B1）：展示已获得称号，最多佩戴 1 个；
    称号库与当前佩戴状态。
    + 称号合成（二合一/三合一）：选 2~3 个称号 → 调 AI 熔铸成一个更强称号，旧的被消耗。 */
-
-function extractJson(text: string): string {
-  let s = String(text ?? '').replace(/```json/gi, '').replace(/```/g, '').trim();
-  const i = s.indexOf('{'), j = s.lastIndexOf('}');
-  if (i >= 0 && j > i) s = s.slice(i, j + 1);
-  return s;
-}
 
 /* 调 AI 把 2~3 个称号熔铸成一个更强称号（走主角演化路由，回退正文/共享 API）。 */
 async function fuseTitles(sources: Title[]): Promise<Omit<Title, 'addedAt'> | null> {
@@ -38,7 +31,7 @@ async function fuseTitles(sources: Title[]): Promise<Omit<Title, 'addedAt'> | nu
     { role: 'system', content: getPrompt('TITLE_FUSION_RULE', TITLE_FUSION_RULE) },
     { role: 'user', content: userMsg },
   ], { promptTask: 'titleFusion', timeoutMs: 120000 });
-  const raw: any = lenientJsonParse(extractJson(content ?? ''));
+  const raw: any = parseSingleObjectReply(content);
   if (!raw || typeof raw !== 'object' || !raw.name) {
     reportGenerationFailure({ traceId, reply: content, error: '回复缺少有效的名称字段' });
     return null;
@@ -69,7 +62,7 @@ async function genTitle(existing: Title[]): Promise<Omit<Title, 'addedAt'> | nul
     { role: 'system', content: getPrompt('TITLE_GEN_RULE', TITLE_GEN_RULE) },
     { role: 'user', content: userMsg },
   ], { promptTask: 'titleNew', timeoutMs: 120000 });
-  const raw: any = lenientJsonParse(extractJson(content ?? ''));
+  const raw: any = parseSingleObjectReply(content);
   if (!raw || typeof raw !== 'object' || !raw.name) {
     reportGenerationFailure({ traceId, reply: content, error: '回复缺少有效的名称字段' });
     return null;

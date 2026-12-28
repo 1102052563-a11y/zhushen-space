@@ -1,4 +1,6 @@
 import { runStateTransaction } from '../systems/stateTransaction';
+import { isLoanItem } from '../systems/mpExchangeGuard';
+import { discardInventoryItem } from '../systems/inventoryActions';
 import { SLOT_DEFS } from '../systems/equipSlots';
 import { useState } from 'react';
 import { useItems, ITEM_CATEGORIES, gradeBadgeClass, gradeNameClass, getItemLog, type InventoryItem, type ItemCategory, type CurrencyWallet } from '../store/itemStore';
@@ -11,6 +13,8 @@ import { availablePP } from '../systems/skillTree';
 import { Ico, ICO_LOCK_CLOSED, ICO_LOCK_OPEN, ICO_EDIT, ICO_TRASH } from './ItemVisuals';
 import { ItemDetailModal, toStashPayload } from './ItemDetailModal';
 import { ItemIcon } from './itemEffects/ItemIcon';
+import { AtlasButton } from './resonance/AtlasButton';
+import { ForgeMark } from './resonance/ForgeMark';
 
 import './BackpackModal.css';
 
@@ -45,7 +49,6 @@ type SortKey = 'original' | 'category' | 'name';
 
 function ItemCard({ item, onOpen, selectable = false, selected = false, onToggleSelect }:
   { item: InventoryItem; onOpen: () => void; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void }) {
-  const removeItem = useItems((s) => s.removeItem);
   const updateItem = useItems((s) => s.updateItem);
   return (
     <div className="bp-tile" data-equipped={!!item.equipped} data-selected={selectable && selected}>
@@ -56,8 +59,9 @@ function ItemCard({ item, onOpen, selectable = false, selected = false, onToggle
           <ItemIcon item={item} size="100%" fallback={<Ico size={24} d={CATEGORY_MARKS[item.category] ?? BAG} />}/>
         </span>
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
+          <span className="flex items-center flex-wrap gap-x-1.5 gap-y-0.5">
             <span className={`text-sm font-semibold truncate ${gradeNameClass(item.gradeDesc)}`}>{item.name}</span>
+            <ForgeMark item={item} compact/>
             {item.quantity !== 1 && <span className="bp-qty truncate" title={String(item.quantity)}>×{item.quantity}</span>}
           </span>
           <span className="bp-meta">
@@ -69,14 +73,14 @@ function ItemCard({ item, onOpen, selectable = false, selected = false, onToggle
           {item.effect && <span className="bp-effect truncate">{item.effect}</span>}
         </span>
       </button>
-      {!selectable && <div className="bp-tools">
+      {!selectable && !isLoanItem(item) && <div className="bp-tools">
         <button onClick={() => updateItem(item.id, { locked: !item.locked })} aria-pressed={!!item.locked} title={item.locked ? '解锁' : '锁定'}>
           <Ico d={item.locked ? ICO_LOCK_CLOSED : ICO_LOCK_OPEN} size={16} />
         </button>
         <button onClick={onOpen} title="编辑"><Ico d={ICO_EDIT} size={16} /></button>
         {!item.locked && !item.equipped && (
           <button className="bp-danger" title="丢弃"
-            onClick={() => { if (confirm(`确认丢弃「${item.name}」？`)) removeItem(item.id); }}>
+            onClick={() => discardInventoryItem(item)}>
             <Ico d={ICO_TRASH} size={16} />
           </button>
         )}
@@ -180,14 +184,15 @@ function CurrencyBar({ wallet }: { wallet: CurrencyWallet }) {
 }
 
 /* ── 货币流水弹层（读 walletCore 事件日志·每笔增减 + 缘由 + 当时余额，最新在前；乐园币 / 灵魂钱币 可切换）── */
-function CurrencyLedgerModal({ type, onClose }: { type: string; onClose: () => void }) {
+export function CurrencyLedgerModal({ type, onClose }: { type: string; onClose: () => void }) {
+  const wallet = useItems(s => s.currency);
   const [cur, setCur] = useState<'乐园币' | '灵魂钱币'>(type === '灵魂钱币' ? '灵魂钱币' : '乐园币');
   const txns = walletLedger(cur, 300);
   const fmt = (n: number) => n.toLocaleString();
   const tabCls = (t: string) => `px-2 py-0.5 rounded text-[12px] font-mono transition-colors ${cur === t ? (t === '乐园币' ? 'bg-amber-400/20 text-amber-200' : 'bg-violet-400/20 text-violet-200') : 'text-dim hover:text-slate-300'}`;
   return (
     <div className="fixed inset-0 z-[85] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div data-sheet="Backpack" className="w-full max-w-md max-h-[80dvh] flex flex-col rounded-xl border border-god/30 bg-panel shadow-2xl overflow-hidden">
+      <div data-sheet="Backpack" data-escape-layer="" role="dialog" aria-modal="true" aria-label="钱包流水" className="w-full max-w-md max-h-[80dvh] flex flex-col rounded-xl border border-god/30 bg-panel shadow-2xl overflow-hidden">
         <div data-sheet-head="" className="flex items-center justify-between px-2 py-3 border-b border-edge bg-panel2">
           <div className="flex items-center gap-1.5">
             <span className="text-sm font-mono text-dim">流水</span>
@@ -196,10 +201,12 @@ function CurrencyLedgerModal({ type, onClose }: { type: string; onClose: () => v
           </div>
           <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim hover:text-blood text-lg leading-none">✕</button>
         </div>
+        <p className="px-4 py-3 text-sm text-god border-b border-edge">当前余额　{fmt(wallet[cur] ?? 0)} {cur}</p>
         {txns.length === 0 ? (
-          <div className="p-8 text-center text-dim text-[13px] font-mono">暂无{cur}流水记录<div className="text-[11px] mt-1 text-dim">此后每一笔 {cur} 增减都会带缘由记在这里</div></div>
+          <div className="p-8 text-center text-dim text-[13px] font-mono">暂无{cur}流水记录<div className="text-[11px] mt-1 text-dim">旧存档可能只保存了余额。新收支会从这里开始记录。</div></div>
         ) : (
           <div className="flex-1 overflow-y-auto divide-y divide-edge/25">
+            <div className="text-xs text-dim px-4 py-2">当前存档 · 最近 {txns.length} 笔 · 每种货币最多保留 300 笔</div>
             {txns.map((t: WalletTxn) => (
               <div key={t.seq} className="flex items-center gap-2 px-4 py-2">
                 <span className={`font-mono font-bold text-sm shrink-0 w-24 text-right ${t.delta >= 0 ? 'text-emerald-400' : 'text-blood'}`}>{t.delta >= 0 ? '+' : ''}{fmt(t.delta)}</span>
@@ -344,7 +351,7 @@ export default function BackpackModal({
   const inBag    = sorted.filter((it) => !it.equipped);
 
   /* 批量存入领地：未装备的物品均可存入，锁定只限制删除。 */
-  const eligibleInBag = inBag;   // 未装备的一切（含锁定物：仓库是安全存放不是删除，锁定的贵重物也该能存）
+  const eligibleInBag = inBag.filter(it => !isLoanItem(it));   // 自有锁定物仍可安全入库
   const selectedCount = eligibleInBag.filter((it) => selectedIds.has(it.id)).length;
   const toggleSelect = (id: string) => setSelectedIds((prev) => {
     const n = new Set(prev);
@@ -388,14 +395,16 @@ export default function BackpackModal({
   return (
     <div className="bp-overlay fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="bp-window" role="dialog" aria-modal="true" aria-label="储存空间">
+      <div className="bp-window" data-escape-layer="" role="dialog" aria-modal="true" aria-label="储存空间">
         <header className="bp-head">
           <div className="bp-title">
             <span className="bp-emblem"><Ico d={BAG} size={24} /></span>
             <div>
               <h2>储存空间</h2>
-              <small>{showArchived ? `已收纳 ${archivedCount} 件` : `共 ${visibleCount} 件 · 已装备 ${items.filter(i => i.equipped).length} 件`}</small>
+              <small>{showArchived ? '已收纳' : '共'} {visibleCount} 种 · {items.reduce((n, it) => inView(it) ? n + it.quantity : n, 0)} 件
+                {!showArchived && ` · 已装备 ${items.filter(i => i.equipped).length} 件`}</small>
             </div>
+            <AtlasButton/>
           </div>
           <div className="bp-tabs" role="group" aria-label="物品空间">
             <button aria-pressed={!showArchived} onClick={() => switchView(false)}>背包</button>
@@ -406,7 +415,7 @@ export default function BackpackModal({
               <Ico d={HISTORY} />最近删除{recentlyDeleted.length > 0 && <small>{recentlyDeleted.length}</small>}
             </button>
           </div>
-          <button onClick={onClose} className="bp-close" title="关闭储存空间">✕</button>
+          <button onClick={onClose} className="bp-close" data-escape-close="" title="关闭储存空间">✕</button>
           <div className="bp-filters">
             <div className="bp-find">
               <Ico d={SEARCH} size={16}/>
@@ -463,7 +472,7 @@ export default function BackpackModal({
                     <div className="bp-grid">
                       {inBag.map((it) => (
                         <ItemCard key={it.id} item={it} onOpen={() => setDetailItemId(it.id)}
-                          selectable={selectMode} selected={selectedIds.has(it.id)} onToggleSelect={() => toggleSelect(it.id)} />
+                          selectable={selectMode && !isLoanItem(it)} selected={selectedIds.has(it.id)} onToggleSelect={() => toggleSelect(it.id)} />
                       ))}
                     </div>
                   </section>
@@ -505,7 +514,7 @@ export default function BackpackModal({
         ) : (
           <footer className="bp-foot">
             <span className="bp-total">
-              {searchQ || filterCat !== 'all' ? `匹配 ${filtered.length} 件` : `物品总数 ${filtered.reduce((s, it) => s + it.quantity, 0)}`}
+              {searchQ || filterCat !== 'all' ? '匹配' : '合计'} {filtered.length} 种 · {filtered.reduce((s, it) => s + it.quantity, 0)} 件
             </span>
             {!showArchived && clearableCount > 0 && (
               <button className="bp-control bp-danger" data-confirm={confirmClear}

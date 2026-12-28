@@ -77,6 +77,7 @@ it('对手装备、技能、天赋一次建成。清理跳过本场对手，结�
   respond({ skills: [null], traits: [null] });
   const id = (await pending)!;
   expect(npcs()[id].items?.filter(item => item.equipped)).toHaveLength(6);
+  expect(npcs()[id].onScene).toBe(false);
   expect(chars()[id].skills).toHaveLength(4);
   expect(chars()[id].traits).toHaveLength(4);
   context().startArenaBattleWith(def, target, id);
@@ -145,6 +146,25 @@ it('榜单写回时角色档案异常，排名和前五十名缓存一并回滚'
   respond([{ rank: 1, name: '新手' }]);
   await expect(pending).rejects.toThrow();
   expect(A().ladders.local).toBe(ladder);
+});
+
+it('玩家资料缺项不借用模型生成的对手数据，榜单请求跳过本人', async () => {
+  usePlayer.getState().setProfile({ name: '江渡', tier: '一阶', level: 2, profession: '', bioStrength: '', personality: '守信' });
+  const pending = runArenaLadderPhase(def.id, def, [249,250,251], 'home');
+  expect(vi.mocked(api.apiChatFallback).mock.calls[0][1].at(-1)?.content).toContain('249、251');
+  respond([{ rank: 249, name: '阿掘' }, { rank: 250, name: '路人', job: '弓手', strength: 'T1', persona: '寡言' }]);
+  await pending;
+  const rows = A().ladders.local.entries;
+  expect(rows).toHaveLength(3);
+  expect(rows[0]).toMatchObject({ name: '阿掘' });
+  expect(rows[1]).toMatchObject({ isPlayer: true, name: '江渡', job: '', strength: '', persona: '守信' });
+});
+
+it('仅刷新本人行无需请求接口', async () => {
+  usePlayer.getState().setProfile({ name: '测绘员', profession: '夜航员', bioStrength: 'T2' });
+  await runArenaLadderPhase(def.id, def, [250], 'home');
+  expect(api.apiChatFallback).not.toHaveBeenCalled();
+  expect(A().ladders.local.entries[0]).toMatchObject({ name: '测绘员', job: '夜航员', strength: 'T2', isPlayer: true });
 });
 
 it('生成途中名次改变，拒绝旧榜覆盖', async () => {

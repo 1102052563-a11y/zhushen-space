@@ -12,23 +12,49 @@ const data = { input: '攀登提示词\n<检定结果>成功</检定结果>', na
 
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
 
-it('读档完成后才允许重发原行动与图，旧检定和展示文本都不进入输入', () => {
-  const activate = stageRegeneration(4, user);
+it('重放读取原行动、图片与独立保存的检定快照，旧展示文本不进入输入', () => {
+  const block = '<检定结果>攀登掷出 15，成功。</检定结果>';
+  const activate = stageRegeneration(4, { ...user, diceBlock: block });
   expect(getResumeFlag(PENDING_REGEN_KEY)).toBeNull();
   activate();
   const saved = getResumeFlag(PENDING_REGEN_KEY)!;
-  expect(readRegeneration(saved, 3)).toEqual({ input: user.raw, images: user.inputImages });
+  expect(readRegeneration(saved, 3)).toEqual({ input: user.raw, images: user.inputImages, decision: { block, cards: user.dice } });
   expect(() => readRegeneration(saved, 2)).toThrow(/回合/);
 });
 
+it('旧骰卡按原点数和成败补回说明，免骰行动重放仍保留免骰状态', () => {
+  stageRegeneration(4, user)();
+  const saved = readRegeneration(getResumeFlag(PENDING_REGEN_KEY)!, 3);
+  expect(saved.decision?.block).toContain('15，成功');
+  expect(saved.decision?.cards).toEqual(user.dice);
+  stageRegeneration(4, { ...user, dice: undefined, diceBlock: '' })();
+  expect(readRegeneration(getResumeFlag(PENDING_REGEN_KEY)!, 3).decision).toEqual({ block: '', cards: [] });
+  expect(() => stageRegeneration(4, { ...user, diceBlock: '' })).toThrow('检定');
+});
+
 it('重算还原原楼的展示、骰卡和附件，提示词单独保留，不能夹带旧楼编号或角色', () => {
-  stageRecalculation(4, user, data)();
+  const diceBlock = '<检定结果>成功</检定结果>';
+  stageRecalculation(4, { ...user, diceBlock }, data)();
   const value = getResumeFlag(PENDING_REVAR_KEY)!;
   const payload = JSON.parse(value);
   Object.assign(payload.user, { id: 50, role: 'assistant', narrativeDraft: 'stale' });
-  const fields = { raw: user.raw, content: user.content, dice: user.dice, inputImages: user.inputImages };
+  const fields = { raw: user.raw, content: user.content, dice: user.dice, inputImages: user.inputImages, diceBlock };
   expect(readRecalculation(JSON.stringify(payload), 3)).toEqual({ ...data, user: fields });
   expect(() => readRecalculation(value, 4)).toThrow(/回合/);
+});
+
+it('重算只携带原楼的完整冒险团指令，缺字段的旧档仍可重放', () => {
+  const teamReply = '<upstore>establishTeam({"name":"灰鹰"})</upstore>\n<state>team.exp += 5</state>';
+  stageRecalculation(4, user, { ...data, mvu: { teamReply } })();
+  const value = getResumeFlag(PENDING_REVAR_KEY)!;
+  expect(readRecalculation(value, 3).mvu?.teamReply).toBe(teamReply);
+  const saved = JSON.parse(value);
+  for (const bad of [17, '<state>team.exp += 5', '<UpdateVariable/>']) {
+    saved.mvu.teamReply = bad;
+    expect(() => readRecalculation(JSON.stringify(saved), 3)).toThrow(/冒险团/);
+  }
+  delete saved.mvu.teamReply;
+  expect(readRecalculation(JSON.stringify(saved), 3).mvu?.teamReply).toBeUndefined();
 });
 
 it('兼容旧版裸重发文本和无玩家楼的重算记录', () => {
@@ -50,6 +76,7 @@ it('损坏的附件、空输入或无效用户楼会在读档前阻止重放', (
   expect(() => stageRegeneration(4, { ...user, inputImages: [''] })).toThrow(/附件/);
   expect(() => stageRegeneration(4, { ...user, raw: '' })).toThrow(/输入/);
   expect(() => stageRecalculation(4, { ...user, role: 'assistant' }, data)).toThrow(/玩家/);
+  expect(() => stageRecalculation(4, user, { ...data, mvu: { teamReply: '<state>team.exp += 5' } })).toThrow(/冒险团/);
   expect(getResumeFlag(PENDING_REGEN_KEY)).toBeNull();
   expect(getResumeFlag(PENDING_REVAR_KEY)).toBeNull();
 });

@@ -21,7 +21,7 @@ import { reconcileWorldScope } from './worldEntry';
 export type TurnGemDrops = ReturnType<typeof rollGemDrops>;
 type Anchor = {
   id: number; turn: number; input: string; displayed: string; point?: TurnPoint;
-  mvu?: { pending?: string; update?: string; world?: string };
+  mvu?: { pending?: string; update?: string; world?: string; teamReply?: string };
   // 每个存档只关联最新回合的重算资料，聊天楼层仅留关联编号。
   mvuBefore?: MvuBaseline;
   opening?: ReturnType<typeof captureMvuOpening>;

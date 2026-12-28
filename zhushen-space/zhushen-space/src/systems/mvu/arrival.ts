@@ -10,6 +10,7 @@ import { sameWorld } from '../worldScope';
 import { MvuValidationError } from './validation';
 import { checkTime } from './game';
 import { isMvuHub as hub } from './localCurrency';
+import { isRelaxedMvu } from './relaxed';
 
 type Data = Record<string, unknown>;
 const field = (v: unknown, k: string) => {
@@ -17,9 +18,9 @@ const field = (v: unknown, k: string) => {
   return typeof text === 'string' ? text.trim() : '';
 };
 
-// 仅依据 MVU 中的世界名称或同时更新的时间与地点识别入场。
-// 乐园中的独立任务不触发切换，也不从正文措辞推断任务归属。
-export function planArrival(next: Data, _input: string, narrative: string, repairs: string[], patch?: VerifiedPatch) {
+// 仅由 MVU 中的世界名称或同时更新的时间、地点和任务识别入场。
+// 正文不用固定公告，只核对与入场直接冲突的提示，避免把预告或失败的传送当作换世界。
+export function planArrival(next: Data, input: string, narrative: string, repairs: string[], patch?: VerifiedPatch) {
   const origin = useMisc.getState();
   if (!hub(origin.worldName)) return;
   const worldTime = field(next.世界, '时间');
@@ -29,11 +30,28 @@ export function planArrival(next: Data, _input: string, narrative: string, repai
   const fromTime = /^([\p{Script=Han}A-Za-z0-9]{2,24})[·・]/u.exec(worldTime)?.[1];
   const worldName = explicit ? declared : fromTime;
   if (!worldName || hub(worldName) || !worldTime || worldTime === origin.worldTime) return;
+  // 乐园时钟也可能带“轮回历·”前缀。普通跨世界任务不能凭这个前缀触发入场。
+  if (!explicit && (/^轮回历/.test(worldName) || !place || hub(place.split(/[·・]/)[0]))) return;
   if (explicit) {
     if (!/^[\p{L}\p{N}·・—_ -]{1,64}$/u.test(worldName)) return;
-  } else if (!Array.isArray(next.新增任务) || !next.新增任务.length ||
-      !place.replace('・', '·').startsWith(worldName + '·') || !/\d{1,2}[:：]\d{2}/.test(worldTime)) return;
-  const destination = narrative.replace(/<(state|upstore|think|analysis|edit|updatevariable)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  } else if (!Array.isArray(next.新增任务) || !next.新增任务.length || !/\d{1,2}[:：]\d{2}/.test(worldTime)) return;
+  const relaxed = isRelaxedMvu();
+  const destination = relaxed ? '' : narrative.replace(/<(state|upstore|think|analysis|edit|updatevariable)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  const region = /任务区域\s*[：:]\s*([\p{L}\p{N}_ -]{1,64})[·・]/u.exec(destination)?.[1]?.trim();
+  // 宽松模式不读正文里的任务区域。补写世界名时仍核对同轮明确更新的地点前缀，不能混入另一世界。
+  const checkPlace = !explicit || (relaxed && /[·・]/.test(place) &&
+    patch?.operations.some(op => op.op === 'replace' && op.path === '/世界/地点'));
+  if ((checkPlace && !place.replace('・', '·').startsWith(worldName + '·')) || (region && !sameWorld(region, worldName)) ||
+      (explicit && fromTime && !sameWorld(fromTime, worldName)))
+    throw new MvuValidationError('MVU 入场失败：时间、地点和任务区域的世界名不一致。');
+  if (!relaxed) {
+    const travel = destination.match(/[「“『"]?(?:衍生世界|任务世界|世界)?(?:即将|尚未|未能|正在)?(?:锚定|传送)(?:完毕|完成|成功|失败|中断)[」”』"]?|(?:已经|已)(?:抵达|进入)[^。！\n]{0,40}世界/g);
+    const last = travel?.at(-1) ?? '';
+    if (/失败|中断|即将|尚未|未能|正在/.test(last) ||
+        /^[「“『"].*[」”』"]$/.test(last) ||
+        /(?:能否|是否可以|可不可以|暂不|取消)(?:直接)?(?:传送|进入)/.test(input))
+      throw new MvuValidationError('MVU 入场失败：本轮未确认进入任务世界，保留原世界。');
+  }
   const prior = useNpc.getState().npcs;
   const visible = next.在场NPC;
   // 仅在 MVU 没写在场状态时才推断跨世界是否同行。显式 true 即使与旧值相同也有意义。
@@ -42,7 +60,7 @@ export function planArrival(next: Data, _input: string, narrative: string, repai
   const leaving = Object.values(prior).filter(n => !specified.has('/在场NPC/' + n.id + '/在场') && n.onScene && !n.isDead && !n.archived && !n.partyMember &&
     !n.isCanonLocked && !isCompanionTag(n) && !isLockedKey(lkNpcField(n.id, 'onScene')) &&
     !!visible && typeof visible === 'object' && Object.hasOwn(visible, n.id) &&
-    Reflect.get(visible, n.id)?.在场 === true && !castNames(n).some(name => destination.includes(name)));
+    Reflect.get(visible, n.id)?.在场 === true && (relaxed || !castNames(n).some(name => destination.includes(name))));
   const wr = useWorldRecord.getState();
   const active = wr.getActive();
   if (active && !hub(active.name) && !sameWorld(active.name, worldName))

@@ -15,10 +15,12 @@ export const manualPhases = [
 
 export type ManualPhase = typeof manualPhases[number]['key'];
 export type BatchProgress = { cur: number; total: number; single?: boolean };
+export type ManualEvidence = { body: string; single: boolean };
+export const manualExtraPrefix = '\n\n【本次手动更新·玩家额外要求（请在更新该变量时优先遵循）】：';
 export type ManualRunners = Record<Exclude<ManualPhase, 'misc' | 'item'>,
     (text: string, force: true) => Promise<unknown>>
   & Record<'item', (text: string) => Promise<unknown>>
-  & { misc: (text: string, messageId?: number) => Promise<unknown> };
+  & { misc: (text: string, messageId?: number, evidence?: ManualEvidence) => Promise<unknown> };
 
 // 记录面板的单次重算和按楼层更新共用调用规则。杂项总结归到每批最后一楼。
 export function runManualPhase(runners: ManualRunners, key: ManualPhase, text: string, messageId?: number) {
@@ -114,7 +116,7 @@ export class ManualBatches {
     const owns = () => this.running.get(key) === status;
     this.running.set(key, status);
     try {
-      await runSelected(selectNarrativeFloors(rows, range), batch, () => owns() && batch.current(), cur => {
+      return await runSelected(selectNarrativeFloors(rows, range), batch, () => owns() && batch.current(), cur => {
         status = { cur, total: range.times };
         this.running.set(key, status);
         this.publish(Object.fromEntries(this.running));
@@ -132,20 +134,27 @@ export class ManualBatches {
 async function runSelected(selected: ReturnType<typeof selectNarrativeFloors>, batch: Batch, current: () => boolean, progress: (cur: number) => void) {
   const { key, range, runners } = batch;
   const extra = batch.extra.trim();
+  let applied = false;
   for (let i = 0; i < selected.length; i += range.step) {
     if (!current()) break;
     progress(i / range.step + 1);
     const end = Math.min(i + range.step, selected.length);
     const parts: string[] = [];
     for (let j = i; j < end; j++) parts.push(selected[j].content);
-    if (extra) parts.push('【本次手动更新·玩家额外要求（请在更新该变量时优先遵循）】：' + extra);
-    const text = parts.join('\n\n');
+    const body = parts.join('\n\n');
+    const text = extra ? body + manualExtraPrefix + extra : body;
     if (!text.trim()) continue;
-    try { await runManualPhase(runners, key, text, selected[end - 1].id); }
+    try {
+      const id = selected[end - 1].id;
+      const result = key === 'misc' ? await runners.misc(text, id, { body, single: range.span === 1 && selected.length === 1 })
+        : await runManualPhase(runners, key, text, id);
+      if (result === true) applied = true;
+    }
     catch (error) {
       if (!current()) break;
       if (error instanceof StateTransactionError) throw error;
       console.warn('[按楼层更新] 批次失败', error);
     }
   }
+  return applied && current();
 }

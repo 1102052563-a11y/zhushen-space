@@ -219,9 +219,3 @@ export async function saveWb(data: WbBlob): Promise<void> {
   pending = personalLibrary(data);
   return flushLibrary();
 }
-
-export async function clearWb(): Promise<void> {
-  if (isDesktop()) return saveWb(personalLibrary({}));
-  await flushLibrary();
-  await webRequest('readwrite', store => store.delete(KEY));
-}

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { resolveCreation, type CreationData } from '../../systems/characterCreation';
+import { resolveCreation, startingQuantity, type CreationData } from '../../systems/characterCreation';
 import { accent, action, Field, Heading, hint, input, panel, type DraftFields } from './controls';
 
-export type PreviewGenerator = (prompt: string, context: CreationData) => Promise<unknown[]>;
+export type PreviewGenerator = (prompt: string, context: CreationData, signal?: AbortSignal) => Promise<unknown[]>;
+type AssetKind = 'startItems' | 'companions';
 
 function Preview({ value, item }: { value: unknown; item: boolean }) {
   const row = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
@@ -12,14 +13,16 @@ function Preview({ value, item }: { value: unknown; item: boolean }) {
     : [text('personality').slice(0, 60), text('background').slice(0, 100)];
   return <div className="min-w-0 flex-1 space-y-0.5 [overflow-wrap:anywhere]">
     <div className="text-sm text-slate-100">{text('name') || (item ? '物品' : '随从')}
+      {item && <span className="ml-1 font-mono text-sm">×{startingQuantity(row.quantity)}</span>}
       <span className="ml-2 text-xs text-god">{tags.map(text).filter(Boolean).join(' · ')}</span>
     </div>
     {details.map((line, i) => line && <p key={i} className={hint}>{line}</p>)}
   </div>;
 }
 
-export default function StartingAssets({ draft, patch, kind, generate }: DraftFields & {
-  kind: 'startItems' | 'companions';
+export default function StartingAssets({ draft, patch, kind, generate, onBusy }: DraftFields & {
+  kind: AssetKind;
+  onBusy?(kind: AssetKind, pending: boolean): void;
   generate?: PreviewGenerator;
 }) {
   const item = kind === 'startItems';
@@ -29,24 +32,39 @@ export default function StartingAssets({ draft, patch, kind, generate }: DraftFi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const request = useRef(0);
+  const controller = useRef<AbortController | undefined>(undefined);
   // 换模板、切换至确认页或取消创建时，旧请求不得改写另一份角色草稿。
-  useEffect(() => () => { request.current++; }, []);
+  useEffect(() => () => { request.current++; controller.current?.abort(); }, []);
+
+  function stop() {
+    request.current++;
+    controller.current?.abort();
+    controller.current = undefined;
+    setBusy(false);
+    onBusy?.(kind, false);
+  }
 
   async function run() {
     const prompt = draft[promptKey].trim();
-    if (!generate || !prompt || busy) return;
+    if (!generate || !prompt || busy || controller.current) return;
     const id = ++request.current;
+    const ac = controller.current = new AbortController();
     setBusy(true);
+    onBusy?.(kind, true);
     setError('');
     try {
-      const result = await generate(prompt, resolveCreation(draft));
+      const result = await generate(prompt, resolveCreation(draft), ac.signal);
       if (id !== request.current) return;
-      patch({ [kind]: result });
+      if (result.length) patch({ [kind]: result });
       if (!result.length) setError('未生成' + label + '，请调整提示词后重试。');
     } catch (e) {
       if (id === request.current) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      if (id === request.current) setBusy(false);
+      if (id === request.current) {
+        controller.current = undefined;
+        setBusy(false);
+        onBusy?.(kind, false);
+      }
     }
   }
 
@@ -61,6 +79,7 @@ export default function StartingAssets({ draft, patch, kind, generate }: DraftFi
       <button type="button" className={accent} onClick={run} disabled={busy || !generate || !draft[promptKey].trim()}>
         {busy ? '生成中…' : entries.length ? '重新生成' : '生成' + label}
       </button>
+      {busy && <button className={action} type="button" onClick={stop}>取消生成{label}</button>}
       {entries.length > 0 && <button type="button" className={action} disabled={busy} onClick={() => patch({ [kind]: [] })}>清空</button>}
       <span className={hint}>{item ? '使用物品演化 API，开局放入背包' : '使用 NPC 演化 API，开局加入队伍'}</span>
     </div>

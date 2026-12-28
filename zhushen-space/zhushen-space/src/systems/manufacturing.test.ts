@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { useItems, type InventoryItem } from '../store/itemStore';
+import { useItems, splitAffixEntries, type InventoryItem } from '../store/itemStore';
 import { useEnhance } from '../store/enhanceStore';
 import { useEquipCraft } from '../store/equipCraftStore';
 import { useEquipSets } from '../store/equipSetStore';
@@ -17,7 +17,7 @@ import { createEquipmentCraft } from './equipmentCraft';
 import { createEquipmentUpgrade } from './equipmentUpgrade';
 import { performEnhancement } from './enhanceAttempt';
 import { PITY_THRESHOLD } from './enhanceEngine';
-import { parseProductSlots, productScore } from './manufacturingCommon';
+import { addProduct, consumeMaterials, parseProductSlots, productScore } from './manufacturingCommon';
 import { resetManufacturingSessions } from './manufacturing';
 
 const coins = () => useItems.getState().currency.乐园币;
@@ -129,15 +129,156 @@ describe('开箱作业', () => {
 });
 
 describe('合成与御兽', () => {
+  it('同名同档入库只叠到可用的同类物品，借用物品不能作耗材', () => {
+    const item = make({ name: '晶粉', category: '材料' });
+    const loan = { ...item, id: 'a__mp_loan_1' };
+    useItems.setState({ items: [{ ...item, locked: true }, { ...item, category:'消耗品', id:'b' },
+      { ...item, id:'c', archived:true }, loan] });
+    const reward = { ...item, id:undefined };
+    addProduct(reward);
+    addProduct(reward);
+    expect(inventory().map(i=>i.quantity)).toEqual([1,1,1,1,2]);
+    expect(()=>consumeMaterials([{ itemId:loan.id, name:loan.name, gradeDesc:loan.gradeDesc, qty:1 }],false)).toThrow('借入');
+  });
+  it('同档铭刻保留强化后评分与原攻防，预览后更改原装备则需要重生成', async () => {
+    const sword = make({score:'59', combatStat:'攻击力 +23', enhanceLevel:3, gems:[], numeric:{grade:3}});
+    const rune = make({id:'b', name:'火纹', category:'材料'});
+    useItems.setState({items:[sword, rune]});
+    const C = useCraft.getState();
+    C.setMode('inscribe');
+    for (const it of [sword,rune]) C.addInput({itemId:it.id, name:it.name, category:it.category, gradeDesc:it.gradeDesc, maxQty:1, qty:1});
+    vi.spyOn(Math,'random').mockReturnValue(.55);
+    vi.spyOn(api,'apiChatFallback').mockResolvedValue(reply('[{"name":"烙印剑","category":"武器","affix":"【引火】：破甲时点燃目标。","combatStat":"攻击力 +999999"}]'));
+    const actions=createWorkshop();
+    expect(await actions.runCraftPhase()).toEqual({ok:true});
+    const balance=coins();
+    useItems.getState().updateItem(sword.id,{affix:'【破阵】：破甲。'});
+    expect(actions.confirmCraft().ok).toBe(false);
+    expect(inventory()).toHaveLength(2);
+    expect(await actions.runCraftPhase(true)).toEqual({ok:true});
+    expect(actions.confirmCraft()).toEqual({ok:true});
+    expect(coins()).toBe(balance);
+    expect(inventory()).toHaveLength(1);
+    expect(inventory()[0]).toMatchObject({id:sword.id,score:'59',combatStat:'攻击力 +23',enhanceLevel:3});
+    expect(splitAffixEntries(inventory()[0].affix)).toEqual(['【破阵】：破甲。','【引火】：破甲时点燃目标。']);
+  });
+  it('分解耗尽带孔装备后，嵌入的宝石只返还一颗', async () => {
+    const sword=make({gems:[{name:'星辉石',tier:'传说级',gemId:'gem',slot:'通用',attr:'力量',statText:'力量+9',high:true}]});
+    useItems.setState({items:[sword]});
+    const C=useCraft.getState();
+    C.setMode('salvage');
+    C.addInput({itemId:'a', name:sword.name, category:sword.category, gradeDesc:sword.gradeDesc, maxQty:1, qty:1});
+    answerSlots();
+    const actions=createWorkshop();
+    expect(await actions.runCraftPhase()).toEqual({ok:true});
+    expect(actions.confirmCraft()).toEqual({ok:true});
+    expect(actions.confirmCraft().ok).toBe(false);
+    expect(inventory().filter(i=>i.category==='宝石')).toMatchObject([{name:'星辉石',quantity:1}]);
+  });
+  it('接口缺失时不扣费、不掷品质，重新生成也保留可确认的原预览', async () => {
+    stage('forge');
+    const request = answerSlots();
+    const workshop = createWorkshop();
+    const before = coins();
+    const idle = useCraft.getState().session;
+    useCraft.getState().setCraftApi({ apiKey: '  ' });
+    expect(await workshop.runCraftPhase()).toMatchObject({ ok: false, error: expect.stringContaining('接口未配置') });
+    expect(request).not.toHaveBeenCalled();
+    expect(useCraft.getState().session).toBe(idle);
+    expect(coins()).toBe(before);
+    expect(useItems.getState().panelEvents).toEqual([]);
+
+    useCraft.getState().setCraftApi(apiConfig);
+    expect(await workshop.runCraftPhase()).toEqual({ ok: true });
+    const preview = useCraft.getState().session;
+    useCraft.getState().setCraftApi({ baseUrl: '' });
+    expect((await workshop.runCraftPhase(true)).ok).toBe(false);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(useCraft.getState().session).toBe(preview);
+    expect(workshop.confirmCraft()).toEqual({ ok: true });
+    expect(coins()).toBe(before - preview.cost);
+    expect(inventory()[0].quantity).toBe(1);
+  });
+  it('炼晶离线可用，关闭门类只拦截新开炉', async () => {
+    stage();
+    const request = answerSlots();
+    const workshop = createWorkshop();
+    const before = coins();
+    const C = useCraft.getState();
+    C.setCraftApi({ apiKey: '' });
+    C.toggleMode('crystal');
+    try {
+      expect((await workshop.runCraftPhase()).ok).toBe(false);
+      expect(coins()).toBe(before);
+      C.toggleMode('crystal');
+      expect(await workshop.runCraftPhase()).toEqual({ ok: true });
+      const { cost } = useCraft.getState().session;
+      C.toggleMode('crystal');
+      expect(await workshop.runCraftPhase(true)).toEqual({ ok: true });
+      expect(workshop.confirmCraft()).toEqual({ ok: true });
+      expect(coins()).toBe(before - cost);
+      expect(inventory().some(item => item.category === '宝石')).toBe(true);
+      expect(request).not.toHaveBeenCalled();
+    } finally { C.setConfig(C.config); }
+  });
+  it('已穿戴装备不能开炉、重生成或结算，卸下后仍可确认原预览', async () => {
+    const weapon = inventory()[0];
+    const C = useCraft.getState();
+    C.setMode('forge');
+    C.addInput({ itemId: weapon.id, name: weapon.name, category: weapon.category, gradeDesc: weapon.gradeDesc, maxQty: 1 });
+    const request = answerSlots();
+    const workshop = createWorkshop();
+    const before = coins();
+    useItems.getState().updateItem(weapon.id, { equipped: true });
+    expect((await workshop.runCraftPhase()).ok).toBe(false);
+    expect(request).not.toHaveBeenCalled();
+    expect(coins()).toBe(before);
+
+    useItems.getState().unequipItem(weapon.id);
+    expect(await workshop.runCraftPhase()).toEqual({ ok: true });
+    const preview = useCraft.getState().session;
+    useItems.getState().updateItem(weapon.id, { equipped: true });
+    expect((await workshop.runCraftPhase(true)).ok).toBe(false);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(workshop.confirmCraft().ok).toBe(false);
+    expect(inventory()).toMatchObject([{ id: weapon.id, equipped: true, quantity: 1 }]);
+    expect(useCraft.getState().session).toBe(preview);
+    useItems.getState().unequipItem(weapon.id);
+    expect(workshop.confirmCraft()).toEqual({ ok: true });
+    expect(inventory().some(item => item.id === weapon.id)).toBe(false);
+    expect(coins()).toBe(before - preview.cost);
+  });
+  it('请求发出后失败只付一次手工费，沿用原品质免费重试', async () => {
+    stage('forge');
+    const request = answerSlots().mockRejectedValueOnce(Error('接口超时'));
+    const workshop = createWorkshop();
+    const before = coins();
+    expect((await workshop.runCraftPhase()).ok).toBe(false);
+    const failed = useCraft.getState().session;
+    expect(failed.phase).toBe('error');
+    expect(failed.cost).toBeGreaterThan(0);
+    expect(coins()).toBe(before - failed.cost);
+    expect(inventory()[0].quantity).toBe(2);
+    expect(await workshop.runCraftPhase(true)).toEqual({ ok: true });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(useCraft.getState().session.quality).toBe(failed.quality);
+    expect(workshop.confirmCraft()).toEqual({ ok: true });
+    expect(coins()).toBe(before - failed.cost);
+    expect(inventory()[0].quantity).toBe(1);
+  });
   it('套装最后一件写入失败，撤回整套、套装定义和消耗，重试沿用相同预览', async () => {
     stage('suit');
     vi.spyOn(api, 'apiChatFallback').mockResolvedValue(reply(JSON.stringify({
       set: { name: '静谧', tiers: [{ need: 5, bonus: '敏捷+1' }, { need: 6, bonus: '敏捷+2' }] },
-      pieces: [{ name: '护盾', slot: 2 }, { name: '长剑', slot: 1 }, { name: '吊坠', slot: 3 }],
+      pieces: [{ name: '护盾', slot: 2 }, { name: '长剑', slot: 1 }, { name: '吊坠', slot: 3 }]
+        .map(p => ({ ...p, affix: '【坚固】耐久+1\n【精准】命中+1\n【轻灵】敏捷+1' })),
     })));
     const workshop = createWorkshop();
     expect(await workshop.runCraftPhase()).toEqual({ ok: true });
     const preview = useCraft.getState().session;
+    const budget = preview.quality!.affixBudget;
+    expect(preview.pending!.flatMap(p => splitAffixEntries(p.affix))).toHaveLength(budget);
+    expect(preview.pending!.filter(p => p.affix)).toHaveLength(Math.min(3, budget));
     const before = useEquipSets.getState().sets;
     const saved = useItems.getState().addItem;
     useItems.setState({ addItem: item => {
@@ -153,6 +294,7 @@ describe('合成与御兽', () => {
     const suit = useEquipSets.getState().sets.find(s => s.name === '静谧');
     expect(suit?.tiers.map(t => t.need)).toEqual([2, 3]);
     expect(inventory().filter(i => i.equipSet === suit?.key).map(i => i.name)).toEqual(['长剑', '护盾', '吊坠']);
+    expect(inventory().filter(i => i.equipSet === suit?.key).flatMap(i => splitAffixEntries(i.affix))).toHaveLength(budget);
   });
   it('停止后重生成免手工费，新局清除预览、选箱和进行中的强化', async () => {
     const workshop = createWorkshop();
@@ -264,10 +406,10 @@ describe('强化与工艺', () => {
     expect(inventory()[0].enhanceLevel).toBe(1);
     expect(() => performEnhancement(it, false, false)).toThrow();
   });
-  it('强化收尾只改目标装备效果，不采纳等级、改名、额外货币等指令', async () => {
+  it('强化收尾仅接受目标装备应得的词缀与效果，不采纳等级、改名、额外货币等指令', async () => {
     useItems.setState({ items: [make({ enhanceLevel: 2, maxEnhanceLevel: 3, affixLevel: 0 }), make({ id: 'b', name: '铜剑' })] });
     vi.spyOn(api, 'apiChatFallback').mockResolvedValue(reply(`<upstore>
-updateItem({"itemId":"a","patch":{"effect":"静音","enhanceLevel":8,"name":"改名"}})
+updateItem({"itemId":"a","patch":{"affix":"【消音】：挥击时压低声响。【消音】：重复。【越额】：不应出现。","effect":"静音","enhanceLevel":8,"name":"改名"}})
 updateItem({"itemId":"b","patch":{"effect":"失效"}})
 adjustCurrency({"type":"乐园币","amount":800})
 </upstore>`));
@@ -276,9 +418,39 @@ adjustCurrency({"type":"乐园币","amount":800})
     const args = { itemId: 'a', startLevel: 0, newLevel: 3 };
     expect(await upgrade.runEnhanceFinalizePhase(args)).toMatchObject({ ok: true, changed: true });
     expect(inventory()[0]).toMatchObject({ name: '铁剑', enhanceLevel: 2, affixLevel: 3, effect: '静音' });
+    expect(splitAffixEntries(inventory()[0].affix)).toEqual(['【锋锐】：锋利。', '【消音】：挥击时压低声响。']);
     expect(inventory()[1].effect).toBe('');
     expect(coins()).toBe(before);
     expect((await upgrade.runEnhanceFinalizePhase(args)).ok).toBe(false);
+  });
+  it('收尾只返回描述、重复词缀或空壳时不吞档，补齐后一次领取跨过的两档', async () => {
+    const equipment = make({ enhanceLevel: 5, maxEnhanceLevel: 6, affixLevel: 0, effect: '原效果' });
+    useItems.setState({ items: [equipment] });
+    const actions = createEquipmentUpgrade(vi.fn());
+    const args = { itemId: 'a', startLevel: 0, newLevel: 6 };
+    const answer = vi.spyOn(api, 'apiChatFallback');
+    for (const affix of ['', '【锋锐】：强化。【回风】：【回风】：', '【回风】：卸力。【回风】：重复。']) {
+      answer.mockResolvedValueOnce(reply('<upstore>updateItem(' + JSON.stringify({ itemId: 'a', patch: { affix, effect: '仅改了描述' } }) + ')</upstore>'));
+      expect((await actions.runEnhanceFinalizePhase(args)).ok).toBe(false);
+      expect(inventory()[0]).toBe(equipment);
+    }
+    answer.mockResolvedValueOnce(reply('<upstore>updateItem({"itemId":"a","patch":{"affix":"【锋锐】：更锋利。【回风】：卸力。【反震】：反击。"}})</upstore>'));
+    expect((await actions.runEnhanceFinalizePhase(args)).ok).toBe(true);
+    expect(inventory()[0]).toMatchObject({ affixLevel: 6, enhanceLevel: 5, effect: '原效果' });
+    expect(splitAffixEntries(inventory()[0].affix)).toEqual(['【锋锐】：更锋利。','【回风】：卸力。','【反震】：反击。']);
+  });
+  it('借入或锁定的物品不允许进阶、工艺或拆解', async () => {
+    const request = vi.spyOn(api, 'apiChatFallback');
+    const actions = createEquipmentCraft();
+    for (const target of [make({id:'a__mp_loan_1'}), make({locked:true}), make({quantity:2})]) {
+      useItems.setState({items:[target]});
+      const itemId = target.id;
+      expect((await actions.runEquipAscendPhase({itemId})).ok).toBe(false);
+      expect((await actions.runEquipCraftPhase({itemId,processId:useEquipCraft.getState().settings.processes[0].id})).ok).toBe(false);
+      expect(actions.extractEssence(itemId,0).ok).toBe(false);
+      expect(inventory()[0]).toBe(target);
+    }
+    expect(request).not.toHaveBeenCalled();
   });
   it('进阶预览只可确认一次，旧物件作废，落库失败退费', async () => {
     vi.spyOn(api, 'apiChatFallback').mockResolvedValue(reply('{"name":"乱改","effect":"静音","gradeDesc":"创世"}'));

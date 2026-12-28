@@ -11,6 +11,8 @@ vi.mock('../promptRules', () => ({ ITEM_FIXED_FORMAT_RULE: '物品格式', AFFIX
 vi.mock('../store/itemStore', () => ({ useItems: { getState: () => api.items } }));
 vi.mock('../store/settingsStore', () => ({
   useSettings: { getState: () => api.settings }, resolveApiChain: api.route,
+  resolveFeatureApiChain: (key: string, shared: boolean, own: string, settings: typeof api.settings) =>
+    api.route(key, shared ? (settings.textUseSharedApi ? settings.api : settings.textApi) : own),
 }));
 vi.mock('./npcEvolutionHelpers', () => ({ getNpcApi: () => 'npc' }));
 vi.mock('./apiChat', () => ({ apiChatFallback: api.send }));
@@ -27,6 +29,17 @@ describe('开局物品和随从预览', () => {
     vi.clearAllMocks();
     api.route.mockReturnValue(chain);
     api.send.mockResolvedValue({ content: '模型原始内容' });
+  });
+
+  it('物资和随从各自接收取消信号，取消一个不影响另一个', async () => {
+    const items = new AbortController();
+    const allies = new AbortController();
+    await genCreationItems('普通干粮', hero, parse, items.signal);
+    await genCreationCompanions('小满', hero, parse, allies.signal);
+    items.abort();
+    expect(api.send.mock.calls[0][2].signal.aborted).toBe(true);
+    expect(api.send.mock.calls[1][2].signal).toBe(allies.signal);
+    expect(allies.signal.aborted).toBe(false);
   });
 
   it.each([

@@ -284,10 +284,11 @@ export default {
       // 大厅列表
       if (p === "/api/multiplayer/rooms" && request.method === "GET") {
         const r = await lobbyStub(env).fetch("https://do/list");
-        return new Response(await r.text(), {
-          status: r.status,
-          headers: { ...ch, "Content-Type": "application/json" },
-        });
+        const data = await r.json();
+        if (!r.ok) return json(data, { status: r.status }, ch);
+        // 大厅版本表示服务能力。升级前已经登记的房间仍按旧协议交互。
+        const rooms = data.rooms.map(room => ({ protocolVersion: 1, ...room }));
+        return json({ protocolVersion: 2, rooms }, {}, ch);
       }
 
       // 建房
@@ -305,9 +306,12 @@ export default {
             maxSeats: b.maxSeats,
             visibility: b.visibility,
             mode: b.mode,
+            privatePov: b.privatePov === true,
+            clientKey: b.clientKey,
           }),
         });
         const data = await init.json();
+        if (!init.ok) return json(data, { status: init.status }, ch);
         // 注册进大厅
         await lobbyStub(env).fetch("https://do/register", {
           method: "POST",
@@ -320,6 +324,8 @@ export default {
             status: "open",
             visibility: b.visibility || "public",
             mode: b.mode === "raid" ? "raid" : "adventure",
+            privatePov: data.room.privatePov === true,
+            protocolVersion: data.room.protocolVersion,
             updatedAt: Date.now(),
           }),
         });
@@ -329,7 +335,7 @@ export default {
       // /api/multiplayer/rooms/:id        (GET 信息)
       // /api/multiplayer/rooms/:id/ws     (WebSocket 升级)
       // /api/multiplayer/rooms/:id/close  (POST 关房，房主限定)
-      const m = p.match(/^\/api\/multiplayer\/rooms\/([A-Za-z0-9]+)(\/ws|\/close)?$/);
+      const m = p.match(/^\/api\/multiplayer\/rooms\/([A-Za-z0-9]+)(\/ws|\/close|\/delete-save)?$/);
       if (m) {
         const id = m[1];
         const sub = m[2];
@@ -343,8 +349,8 @@ export default {
           return stub.fetch(request);
         }
 
-        if (sub === "/close" && request.method === "POST") {
-          const r = await stub.fetch("https://do/close", {
+        if ((sub === "/close" || sub === "/delete-save") && request.method === "POST") {
+          const r = await stub.fetch("https://do" + sub, {
             method: "POST",
             body: await request.text(),
           });

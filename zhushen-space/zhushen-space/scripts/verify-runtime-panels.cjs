@@ -75,7 +75,19 @@ async function scenario(browser) {
 
     await page.setViewportSize({ width: 1280, height: 820 });
     const row = page.getByTitle(item.name, { exact: true });
+    const shelf = button(/物品栏/);
+    await shelf.waitFor();
+    unloaded('ShelfItems', 'ShelfEquipment', 'catalog');
+    await online(false);
+    await shelf.click();
+    const retryList = page.getByRole('alert').filter({ hasText: '物品栏加载失败' });
+    await retryList.waitFor();
+    unloaded('ShelfItems', 'ItemDetailModal');
+    await online(true);
+    await retryList.getByRole('button', { name: '重试' }).click();
     await row.waitFor();
+    loaded('ShelfItems');
+    await page.locator('.shelf-popover select').first().selectOption('工具');
     loaded('ConversationWidgets');
     unloaded('ItemDetailModal');
     await row.click();
@@ -84,10 +96,12 @@ async function scenario(browser) {
     await page.setViewportSize({ width: 320, height: 720 });
     await row.waitFor({ state: 'hidden' });
     await page.setViewportSize({ width: 1280, height: 820 });
+    await button(/物品栏/).click();
     await row.waitFor();
     loaded('ConversationWidgets');
     loaded('PlayerSidebar');
-    unloaded('TtsSettings');
+    loaded('ShelfItems');
+    unloaded('ShelfEquipment', 'TtsSettings');
     await page.getByRole('navigation', { name: '游戏功能' }).getByText('语音', { exact: true }).click();
     const speech = page.getByRole('heading', { name: /语音朗读设置/ });
     await speech.locator('..').getByRole('button', { name: '✕' }).click();

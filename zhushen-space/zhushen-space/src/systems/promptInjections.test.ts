@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { buildWorldTimeInjection, buildFacilityInjection } from './promptInjections';
 import { useMisc } from '../store/miscStore';
 import { useShop } from '../store/shopStore';
+import { useCalendar } from '../store/calendarStore';
 
 /* P2 叙事读回：<当前时空> 补天气/世界大事（治"misc 每回合生成天气、正文永远读不回"），
    有产业时附上设施近况。 */
@@ -14,6 +15,28 @@ beforeEach(() => {
 });
 
 describe('buildWorldTimeInjection（天气+世界大事读回）', () => {
+  it('精简 MVU 只保留世界、双时钟、天气和地点，常规仍附带事件、显露候选与节日', () => {
+    useMisc.setState({
+      worldName: '河港', paradiseTime: '轮回历3年', worldTime: '7月1日', weather: '海雾',
+      worldEvents: [
+        { id: 'W_1', time: '6月30日', location: '码头', desc: '货船搁浅' },
+        { id: 'W_2', time: '', location: '', desc: '旧街失火', name: '旧街大火', settledAt: 100,
+          reveal: { state: 'pending', attempts: 0 } },
+      ],
+    });
+    const { items } = useCalendar.getState();
+    try {
+      useCalendar.setState({ items: [{ id: 'A1', type: 'festival', month: 7, day: 2, days: 1, name: '港口庆典' }] });
+      const compact = text(buildWorldTimeInjection(true));
+      const ordinary = text(buildWorldTimeInjection());
+      for (const name of ['河港', '轮回历3年', '7月1日', '海雾']) expect(compact).toContain(name);
+      for (const name of ['货船搁浅', '旧街大火', '港口庆典']) {
+        expect(compact).not.toContain(name);
+        expect(ordinary).toContain(name);
+      }
+    } finally { useCalendar.setState({ items }); }
+  });
+
   it('★天气闭环：misc 写的天气进 <当前时空>', () => {
     useMisc.setState({ paradiseTime: '轮回历3年', weather: '血色暴雨' } as never);
     const out = text(buildWorldTimeInjection());

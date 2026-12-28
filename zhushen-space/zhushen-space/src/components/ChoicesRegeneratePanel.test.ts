@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import ChoicesRegeneratePanel from './ChoicesRegeneratePanel';
 
-const settings = { plotChoices: false, fanficMode: true, factCheck: true, miniTheater: false };
+const settings = { fanficMode: true, factCheck: true, miniTheater: false };
 
 vi.mock('../store/settingsStore', () => ({
   useSettings: (select: (value: typeof settings) => unknown) => select(settings),

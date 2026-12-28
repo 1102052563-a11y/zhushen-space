@@ -32,7 +32,7 @@ describe('普通正文按场景精简', () => {
         expect(new NarrativeBudget(scene).active).toBe(true);
       }
     }
-    const scene = classifyScene('balanced', '跟上去', '', false, '接取委托');
+    const scene = classifyScene('balanced', '跟上去接取委托');
     expect(scene.quest).toBe(true);
     expect(new NarrativeBudget(scene).rule('击杀阶位上限', '本世界任务限制')).toBe('本世界任务限制');
   });
@@ -55,10 +55,10 @@ describe('普通正文按场景精简', () => {
     expect(report).toContain('4602 / 4000');
     expect(report).toContain('超出目标');
   });
-  it('战斗状态、上一段危险或本回合规划都能保护人物资料，忽略旧的机器字段', () => {
+  it('战斗状态、上一段危险或本回合遇袭都能保护人物资料，忽略旧的机器字段', () => {
     expect(canLean(classifyScene('fast', daily, '', true))).toBe(false);
     expect(canLean(classifyScene('balanced', daily, '敌人突然扑向你。'))).toBe(false);
-    expect(canLean(classifyScene('balanced', daily, '', false, '先聊两句，随后敌袭'))).toBe(false);
+    expect(canLean(classifyScene('balanced', daily + '，随后敌袭'))).toBe(false);
     expect(canLean(classifyScene('balanced', daily, '老板放下茶杯。<state>hp.B1 = 100</state>'))).toBe(true);
   });
   it('不修改自定义规则、正文字数、状态、结算与其他协议', () => {

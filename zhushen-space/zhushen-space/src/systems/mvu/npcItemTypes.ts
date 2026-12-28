@@ -1,4 +1,5 @@
-import { ITEM_CATEGORIES, type ItemCategory } from '../../store/itemStore';
+import { isRelaxedMvu } from './relaxed';
+import { ITEM_CATEGORIES, ITEM_GRADES, scoreToGradeNum, type ItemCategory } from '../../store/itemStore';
 import { castFieldLabel, dimensions, type Data } from './castFields';
 import { integerAlias, itemGradeAlias, skillLevelAlias, slotAlias } from './rowAliases';
 
@@ -48,8 +49,37 @@ export function normalizeNpcItem(row: Data, note?: (message: string) => void): D
     ...(!Object.hasOwn(row, '细分类型') || row.细分类型 === '' ? { 细分类型: original } : {}) };
 }
 
+// 模型有时照抄快照的只读列。仅限新增物品，并且只略过与新建默认值完全一致的列。
+// 不过滤未知键、非默认值或嵌套对象，交给原有权限和字段校验处理。
+export function withoutItemDefaults(value: Data, npc: boolean, note: (message: string) => void): Data {
+  const defaults: Data = { _已收纳: false, _镶嵌孔: 0, _有图片: false, 已锁定: false };
+  if (!value.槽位 && !value.装备槽 && !value.部位) defaults.已装备 = false;
+  // 新增普通背包物品没有装备槽。仅兼容明确的空串，保留装备路径上的空串卸装语义。
+  if (!npc && (value.已装备 === false || !Object.hasOwn(value, '已装备')) &&
+      !Object.hasOwn(value, '装备槽') && !Object.hasOwn(value, '部位')) defaults.槽位 = '';
+  if (npc) defaults.条件加成 = false;
+  const skip = Object.keys(defaults).filter(k => Object.hasOwn(value, k) && value[k] === defaults[k]);
+  if (!skip.length) return value;
+  const result = { ...value };
+  for (const field of skip) delete result[field];
+  note('新增物品沿用默认值，略过重复字段 ' + skip.join('、'));
+  return result;
+}
+
+// 仅为 NPC 确认持有的实物补展示占位，不推算用途。装备、能力、数值或归属字段不在白名单内。
+const plainFields = new Set(['名称', '类型', '品级', '数量', '效果', '细分类型', '外观', '获得途径', '产地', '备注', '简介', '标签']);
+function plainPossession(row: Data, original: Data) {
+  const kind = original.类型 ?? original.分类;
+  return (row.类型 === '材料' || (row.类型 === '重要物品' && typeof kind === 'string' &&
+    ['重要物品', '任务物品', '任务道具', '通行凭证'].includes(kind))) &&
+    typeof row.名称 === 'string' && !!row.名称.trim() && !/^(?:无|未知|暂无|不详|未命名|空|[-—？?]+)$/.test(row.名称.trim()) &&
+    typeof row.数量 === 'number' && Number.isSafeInteger(row.数量) && row.数量 > 0 && row.数量 <= 999999 &&
+    typeof row.品级 === 'string' && !!row.品级.trim() && (!Object.hasOwn(row, '效果') || row.效果 === '') &&
+    Object.keys(row).every(key => plainFields.has(key));
+}
+
 // 只转换能无损确定的值，不把带单位的数量、模糊等级或已有条目的文字说明当成数字。
-function addedRow(group: string, value: Data, note: (message: string) => void) {
+function addedRow(group: string, value: Data, note: (message: string) => void, npc: boolean) {
   let row = value;
   function rename(key: string, target: string) {
     if (!Object.hasOwn(row, key) || Object.hasOwn(row, target)) return;
@@ -64,12 +94,33 @@ function addedRow(group: string, value: Data, note: (message: string) => void) {
     row = { ...row, [key]: next };
   }
   if (group === '新增物品') {
+    row = withoutItemDefaults(row, true, note);
     rename('分类', '类型');
     rename('装备槽', '槽位');
     row = normalizeNpcItem(row, note);
+    // 与落库时的物品分类保持一致，预览时就让玩家看到无法归类的条目。
+    const kind = row.类型;
+    if (typeof kind === 'string' && kind.trim() && !npcItemTypes.some(c => c === kind)) {
+      const name = typeof row.名称 === 'string' ? '「' + castFieldLabel(row.名称) + '」' : '';
+      note('物品' + name + '类型「' + castFieldLabel(kind) + '」按凡物收纳，不自动穿戴');
+      row = { ...row, 类型: '凡物', 细分类型: row.细分类型 || kind };
+    }
     set('数量', integerAlias(row.数量));
     set('槽位', slotAlias(row.槽位));
+    // 宽松模式只填新增物品缺失的品级。已有物品、明确指定的品级和缺少用途的条目不推断。
+    if (isRelaxedMvu() && !Object.hasOwn(row, '品级') &&
+        [row.名称, row.类型, row.效果].every(v => typeof v === 'string' && v.trim())) {
+      const score = typeof row.评分 === 'string' || typeof row.评分 === 'number' ? row.评分 : undefined;
+      const grade = ITEM_GRADES[scoreToGradeNum(score) - 1] || '白色';
+      note('新增物品「' + castFieldLabel(String(row.名称)) + '」未填品级，' +
+        (grade === '白色' ? '按白色收纳' : '按评分补为' + grade));
+      row = { ...row, 品级: grade };
+    }
     set('品级', itemGradeAlias(row.品级));
+    if (npc && isRelaxedMvu() && plainPossession(row, value)) {
+      note('新增物品「' + castFieldLabel(String(row.名称)) + '」效果缺失，按「未说明」收纳，不添加功能或加成');
+      row = { ...row, 效果: '未说明' };
+    }
     for (const key of ['评分', '杀敌数']) {
       const val = row[key];
       if (typeof val === 'number' && Number.isSafeInteger(val) && val >= 0) set(key, String(val));
@@ -117,9 +168,21 @@ export function repairNpcItems(op: unknown, note: (message: string) => void): un
     return { ...op, value: category };
   }
   if (op.op !== 'insert' || !object(value)) return op;
+  // 新增短期记忆的公开路径有时混入快照里的英文层级。限定一次追加，不接受覆盖或其他记忆层。
+  const memory = /^(\/(?:在场NPC\/C\d+|宠物\/G\d+))\/记忆\/shortTerm\/-$/.exec(path);
+  // 记忆写入时间由客户端生成。忽略旧快照里抄来的毫秒时间戳或零占位，不允许指定实际写入时间。
+  if (memory && Object.hasOwn(value, 'content') && Object.keys(value).every(k =>
+    ['time', 'location', 'content'].includes(k) || (k === 'addedAt' && (value[k] === 0 ||
+      (typeof value[k] === 'number' && Number.isSafeInteger(value[k]) && value[k] >= 1e12 && value[k] < 1e13))))) {
+    const entry: Data = { 内容: value.content };
+    if (Object.hasOwn(value, 'time')) entry.时间 = value.time;
+    if (Object.hasOwn(value, 'location')) entry.地点 = value.location;
+    note('将 shortTerm 追加记录映射为新增记忆' + (Object.hasOwn(value, 'addedAt') ? '，忽略 addedAt，使用本机写入时间' : ''));
+    return { ...op, path: memory[1] + '/新增记忆/-', value: entry };
+  }
   const child = /^\/(?:在场NPC\/C\d+|宠物\/G\d+)\/(新增物品|新增技能|新增天赋)\/-$/.exec(path);
   if (child) {
-    const item = addedRow(child[1], value, note);
+    const item = addedRow(child[1], value, note, path.startsWith('/在场NPC/'));
     return item === value ? op : { ...op, value: item };
   }
   if (path === '/新增NPC/-' || path === '/新增宠物/-') {
@@ -128,7 +191,7 @@ export function repairNpcItems(op: unknown, note: (message: string) => void): un
       const items = value[group];
       if (!Array.isArray(items)) continue;
       const fixed = items.map((item, i) => object(item)
-        ? addedRow(group, item, text => note('第' + (i + 1) + '项' + text)) : item);
+        ? addedRow(group, item, text => note('第' + (i + 1) + '项' + text), path === '/新增NPC/-') : item);
       if (fixed.some((row, i) => row !== items[i])) result = { ...result, [group]: fixed };
     }
     if (result !== value) return { ...op, value: result };

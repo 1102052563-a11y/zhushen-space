@@ -91,7 +91,8 @@ describe('手动演化', () => {
     first.resume();
     await finished;
     const suffix = '\n\n【本次手动更新·玩家额外要求（请在更新该变量时优先遵循）】：留意天气';
-    expect(run.mock.calls).toEqual([['甲\n\n乙' + suffix, 8], ['丙' + suffix, 9]]);
+    expect(run.mock.calls).toEqual([['甲\n\n乙' + suffix, 8, { body: '甲\n\n乙', single: false }],
+      ['丙' + suffix, 9, { body: '丙', single: false }]]);
     expect(progress).toEqual([{ misc: { cur: 1, total: 2 } }, { misc: { cur: 2, total: 2 } }, {}]);
   });
 

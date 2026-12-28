@@ -254,7 +254,8 @@ interface TeamState {
   establish: (patch?: { name?: string }) => void;
   joinTeam: (payload: JoinTeamPayload) => void;   // 加入他人冒险团（主角非团长），全量写入团队信息
   setTeam: (patch: Partial<Pick<TeamState, 'name' | 'disbanded' | 'established'>>) => void;
-  addExp: (n: number) => void;          // 累积经验，满则自动晋级(小阶位)或触发考核(大阶位/需活跃度)
+  setProgress: (teamExp: number, activity: number) => void; // 同批结算的最终值，晋级判定前允许经验溢出
+  addExp: (n: number) => void;
   setExp: (v: number) => void;
   addActivity: (n: number) => void;
   setRank: (r: TeamRank) => void;
@@ -368,31 +369,30 @@ export const useTeam = create<TeamState>()(
           ...(patch.established != null ? { established: patch.established } : {}),
         })),
 
-      addExp: (n) =>
+      setProgress: (exp, activity) =>
         set((s) => {
           if (!s.established || s.disbanded) return s;
-          let exp = s.teamExp + (n || 0);
-          if (exp < 100) return { teamExp: clamp(exp) };
-          // 经验满：判断晋级路径
+          const progress = { teamExp: clamp(exp), activity: clamp(activity) };
+          if (progress.teamExp < 100 || s.assessment.pending) return progress;
           const target = nextRank(s.rank);
-          if (!target) return { teamExp: 100 };          // 已满阶 SSS
-          // 建团考核未过：不晋级
-          if (s.assessment.pending) return { teamExp: 100 };
-          const major = MAJOR_TARGETS.includes(target);
-          if (major) {
+          if (!target) return progress;                  // 已满阶 SSS
+          if (MAJOR_TARGETS.includes(target)) {
             // 大阶位：触发考核，不自动晋级
-            return { teamExp: 100, assessment: { pending: true, targetRank: target, isEstablish: false, status: 'required', note: `${s.rank}→${target} 晋阶考核` } };
+            return { ...progress, assessment: { pending: true, targetRank: target, isEstablish: false, status: 'required', note: `${s.rank}→${target} 晋阶考核` } };
           }
-          // 小阶位：需活跃度达标才自动晋级
-          if (s.activity >= ACTIVITY_GATE) return { rank: target, teamExp: clamp(exp - 100) };
-          return { teamExp: 100 };                        // 活跃度不足，卡在满经验
+          if (progress.activity < ACTIVITY_GATE) return progress;
+          return { ...progress, rank: target, teamExp: clamp(exp - 100) };
         }),
-      setExp: (v) => set({ teamExp: clamp(v) }),
-      addActivity: (n) => set((s) => ({ activity: clamp(s.activity + (n || 0)) })),
+      addExp: (n) => get().setProgress(get().teamExp + (n || 0), get().activity),
+      setExp: (v) => get().setProgress(v, get().activity),
+      addActivity: (n) => get().setProgress(get().teamExp, get().activity + (n || 0)),
       setRank: (r) => set({ rank: r, teamExp: 0 }),
 
       startAssessment: (targetRank, isEstablish) =>
-        set({ assessment: { pending: true, targetRank, isEstablish: !!isEstablish, status: 'in_progress', note: isEstablish ? '建团试炼' : `晋阶考核 →${targetRank}` } }),
+        set(({ assessment }) => {
+          const founding = isEstablish ?? (assessment.pending && assessment.targetRank === targetRank && !!assessment.isEstablish);
+          return { assessment: { pending: true, targetRank, isEstablish: founding, status: 'in_progress', note: founding ? '建团试炼' : `晋阶考核 →${targetRank}` } };
+        }),
       resolveAssessment: (result) =>
         set((s) => {
           const a = s.assessment;

@@ -1,8 +1,6 @@
 import { useAssist } from '../store/assistStore';
 import { usePlayer } from '../store/playerStore';
-import { mpWsBase } from './mpConfig';
-import { chatAvatarVer, chatDicebearSeed } from './chatIdentity';
-import { chatNameColor } from './chatCosmetics';
+import { createLobbySocket } from './lobbySocket';
 import { buildPlayerSnapshot } from './mpSnapshot';
 import { shrinkDataUrl } from './imageGen';
 import { npcToSnapshotRaw } from './assistApply';
@@ -15,12 +13,9 @@ import type { AssistCard, AssistInbound, AssistKind, AssistOutbound, AssistSnaps
 
 const RATE_MSG = '操作太快了，稍等一下';
 
-let ws: WebSocket | null = null;
-let hbTimer: any = null;
-let reconnectTimer: any = null;
-let manualClose = false;
-let curName = '道友';
-let curToken = '';
+const { connect, leave, sendRaw, isOpen } = createLobbySocket<AssistInbound, AssistOutbound>(
+  'assist', set, dispatch, () => useAssist.getState().reset(),
+);
 
 function set(p: Partial<ReturnType<typeof useAssist.getState>>) { useAssist.getState()._set(p as any); }
 
@@ -48,33 +43,6 @@ async function buildSnapshotForKind(kind: AssistKind, npcId?: string): Promise<A
   }
   const snap = buildPlayerSnapshot() as AssistSnapshot;
   return { ...snap, avatar: await shrinkAvatar(usePlayer.getState().profile?.avatar || '') };
-}
-
-function connect(name: string, token: string) {
-  cleanup();
-  manualClose = false;
-  curName = (name || '').trim() || '道友';
-  if (token) curToken = token;
-  set({ status: 'connecting', error: null });
-  const url = `${mpWsBase()}/api/assist/ws`
-    + `?token=${encodeURIComponent(curToken)}`
-    + `&name=${encodeURIComponent(curName)}`
-    + `&avv=${chatAvatarVer()}`
-    + `&ds=${encodeURIComponent(chatDicebearSeed())}`
-    + `&nc=${encodeURIComponent(chatNameColor())}`;
-  ws = new WebSocket(url);
-  ws.onopen = () => { set({ status: 'connected', error: null }); startHb(); };
-  ws.onmessage = (ev) => {
-    if (ev.data === 'pong') return;
-    let m: any; try { m = JSON.parse(ev.data); } catch { return; }
-    dispatch(m);
-  };
-  ws.onclose = () => {
-    stopHb();
-    if (manualClose) { set({ status: 'closed' }); }
-    else { set({ status: 'connecting' }); scheduleReconnect(); }
-  };
-  ws.onerror = () => { set({ error: '连接错误' }); };
 }
 
 function dispatch(m: AssistInbound) {
@@ -118,32 +86,11 @@ async function publishCard(kind: AssistKind, category: string, npcId?: string): 
   return sendRaw({ type: 'publish_card', kind, category, snapshot, srcKey: kind === 'npc' ? (npcId || '') : '' });
 }
 
-function sendRaw(obj: AssistOutbound) {
-  if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
-  return false;
-}
-function startHb() { stopHb(); hbTimer = setInterval(() => { try { ws?.send('ping'); } catch {} }, 25000); }
-function stopHb() { if (hbTimer) { clearInterval(hbTimer); hbTimer = null; } }
-function scheduleReconnect() {
-  if (reconnectTimer || manualClose) return;
-  reconnectTimer = setTimeout(() => { reconnectTimer = null; if (!manualClose) connect(curName, curToken); }, 2000);
-}
-function cleanup() {
-  stopHb();
-  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-  if (ws) { try { ws.onclose = null; ws.close(); } catch {} ws = null; }
-}
-function leave() {
-  manualClose = true;
-  cleanup();
-  useAssist.getState().reset();
-}
-
 export const assistClient = {
   connect,
   leave,
   publishCard,
   removeCard: (cardId: string) => sendRaw({ type: 'remove_card', cardId }),
   invite: (cardId: string) => sendRaw({ type: 'invite', cardId }),
-  isOpen: () => !!ws && ws.readyState === 1,
+  isOpen,
 };

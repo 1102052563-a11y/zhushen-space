@@ -1,6 +1,7 @@
 interface StreamCallbacks {
   /** 收到完整非空行时执行，保留原有 data: 前缀，协议字段由调用方处理。 */
   onLine: (line: string) => void;
+  onDone?: () => void;
   /** 该块的所有完整行处理后执行。末行无换行符时，结束阶段会额外回调一次。 */
   onChunk?: (decoded: string) => void;
   signal?: AbortSignal;
@@ -8,7 +9,7 @@ interface StreamCallbacks {
 
 /** SSE 与逐行 JSON 共用读取器，只缓存未完成的行。结束标记后立即释放连接。 */
 export async function readStreamLines(
-  body: ReadableStream<Uint8Array>, { onLine, onChunk, signal }: StreamCallbacks,
+  body: ReadableStream<Uint8Array>, { onLine, onChunk, onDone, signal }: StreamCallbacks,
 ): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -26,7 +27,7 @@ export async function readStreamLines(
   };
   function emit(line: string): boolean {
     if (!line) return true;
-    if (line.includes('[DONE]') && /^\s*(?:data:\s*)?\[DONE\]\s*$/.test(line)) return false;
+    if (line.includes('[DONE]') && /^\s*(?:data:\s*)?\[DONE\]\s*$/.test(line)) { onDone?.(); return false; }
     onLine(line);
     check();
     return true;

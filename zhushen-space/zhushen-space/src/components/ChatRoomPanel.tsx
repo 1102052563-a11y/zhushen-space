@@ -1,8 +1,15 @@
-import './AtlasViews.css';
-import { PanelMark } from './PanelChrome';
-import { AtlasSigil } from './AtlasViews';
+import StatusDot from './StatusDot';
+import { VenueHeader } from './VenueHeader';
+import { ServerPresence, SignalMap } from './ChatRoomSignal';
+import {
+  LuTrophy, LuSettings, LuLogOut, LuArrowLeft, LuMessageSquareText, LuImage, LuUsers,
+  LuSend, LuSmile, LuSticker, LuShare2, LuImagePlus, LuImages, LuPencil, LuCheck,
+  LuKeyRound, LuShieldCheck, LuMessageCirclePlus, LuRadio, LuArrowRight, LuX,
+} from 'react-icons/lu';
+import { FaDiscord } from 'react-icons/fa6';
+import './ChatRoomPanel.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useChatRoom, type ChatMsg } from '../store/chatRoomStore';
+import { useChatRoom } from '../store/chatRoomStore';
 import { chatClient } from '../systems/chatClient';
 import { REACTION_EMOJIS } from '../systems/chatEmoji';
 import { setMpName } from '../systems/mpConfig';
@@ -50,40 +57,6 @@ function parseUid(playerId?: string): number { return playerId && playerId.start
 function fmtTime(at: number) {
   const d = new Date(at);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
-function StatusDot({ status }: { status: string }) {
-  const c = status === 'connected' ? 'bg-emerald-400' : status === 'connecting' ? 'bg-amber-400 animate-pulse' : 'bg-dim/40';
-  return <span className={`inline-block w-2 h-2 rounded-full ${c}`} />;
-}
-
-/** 累计在线时长的紧凑格式（天/时/分）。 */
-function fmtShort(sec: number): string {
-  const s = Math.max(0, Math.floor(sec));
-  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-  if (d > 0) return `${d}天${h}时`;
-  if (h > 0) return `${h}时${m}分`;
-  return `${m}分`;
-}
-/** 2 位国家码 → 旗帜 emoji（区域指示符）。非法/未知 → 🌐。 */
-function countryFlag(code: string): string {
-  const cc = (code || '').toUpperCase();
-  if (!/^[A-Z]{2}$/.test(cc)) return '🌐';
-  return String.fromCodePoint(...[...cc].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
-}
-const CN_NAME: Record<string, string> = {
-  CN: '中国', JP: '日本', US: '美国', HK: '香港', TW: '台湾', KR: '韩国', SG: '新加坡', MO: '澳门',
-  GB: '英国', DE: '德国', FR: '法国', CA: '加拿大', AU: '澳大利亚', RU: '俄罗斯', NL: '荷兰',
-  MY: '马来西亚', TH: '泰国', VN: '越南', ID: '印尼', PH: '菲律宾', IN: '印度', BR: '巴西',
-  IT: '意大利', ES: '西班牙', PT: '葡萄牙', PL: '波兰', SE: '瑞典', NO: '挪威', FI: '芬兰', DK: '丹麦',
-  CH: '瑞士', AT: '奥地利', BE: '比利时', IE: '爱尔兰', NZ: '新西兰', MX: '墨西哥', AR: '阿根廷',
-  TR: '土耳其', SA: '沙特', AE: '阿联酋', IL: '以色列', UA: '乌克兰', KZ: '哈萨克', MN: '蒙古',
-  PK: '巴基斯坦', BD: '孟加拉', LK: '斯里兰卡', MM: '缅甸', KH: '柬埔寨', LA: '老挝', NP: '尼泊尔',
-  ZA: '南非', CZ: '捷克', HU: '匈牙利', RO: '罗马尼亚', GR: '希腊',
-};
-/** 2 位国家码 → 中文名（缺省回退码本身；空/XX → 未知）。 */
-function countryName(code: string): string {
-  const cc = (code || '').toUpperCase();
-  return CN_NAME[cc] || (cc && cc !== 'XX' ? cc : '未知');
 }
 
 export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
@@ -133,7 +106,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
   const pickNameColor = (c: string) => {
     setChatNameColor(c);
     setProfMsg(c ? '✓ 名牌颜色已更新' : '✓ 已恢复默认颜色');
-    chatClient.connect(chatName() || name, chatToken());   // 重连把新名牌色广播给在场所有人
+    chatClient.connect(chatName() || name, chatToken(), chan);   // 重连把新名牌色广播给在场所有人
   };
   const pickBubble = (id: string) => { setChatBubble(id); setBubble(id); };
   // 头像来源：DiceBear 种子（他人可见，随 roster 广播）
@@ -156,6 +129,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
   const [editingName, setEditingName] = useState(false);
   const [draft, setDraft] = useState('');
   const [showRoster, setShowRoster] = useState(true);
+  const [mobileRoster, setMobileRoster] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const atBottomRef = useRef(true);
 
@@ -166,26 +140,24 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
   const npcRecords = useNpc((s) => s.npcs);
   const equips = useMemo(() => (allItems || []).filter((it: any) => EQUIP_CATS.has(String(it.category || ''))), [allItems]);
   const npcs = useMemo(() => Object.values(npcRecords || {}).filter((n: any) => hasRealNpcName(n)), [npcRecords]);
-  const [sharePick, setSharePick] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
-  const [stickerOpen, setStickerOpen] = useState(false);
+  const [tray, setTray] = useState<'share' | 'emoji' | 'sticker' | 'pool' | null>(null);
   // ── 图片分享频道（🖼·公共图片区）──
   const [chan, setChan] = useState(() => chatClient.channel());
-  const [poolOpen, setPoolOpen] = useState(false);
   const [pool, setPool] = useState<{ hash: string; name?: string }[]>([]);
   const [imgBusy, setImgBusy] = useState(false);
   const [imgLightbox, setImgLightbox] = useState<{ src: string; caption?: string } | null>(null);
   const imgFileRef = useRef<HTMLInputElement>(null);
   const switchChannel = (ch: string) => {
+    setMobileRoster(false);
     if (ch === chan) return;
-    setChan(ch); setPoolOpen(false); setStickerOpen(false); setEmojiOpen(false); setSharePick(false);
+    setChan(ch); setTray(null); setReactingId(null);
     chatClient.connect(chatName() || name, chatToken(), ch);   // 重连该频道；hello 会整体换成频道自己的 backlog
     atBottomRef.current = true;
   };
   const togglePool = async () => {
-    const next = !poolOpen;
-    setPoolOpen(next); setEmojiOpen(false); setStickerOpen(false); setSharePick(false);
-    if (next) setPool(await listPublicChatImages());
+    if (tray === 'pool') { setTray(null); return; }
+    setTray('pool');
+    setPool(await listPublicChatImages());
   };
   const flashChatError = (msg: string) => {
     useChatRoom.getState()._set({ error: msg });
@@ -208,7 +180,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
   const [, setStickersV] = useState(0);   // 文件夹直投的表情包 manifest 异步加载完后，bump 一下让消息流里的贴纸重新解析
   const sendSticker = (ref: StickerRef) => {
     chatClient.sticker(ref);   // 内置/文件={pack,id}；云端上传={hash}。sendRaw 自身在未连接时是 no-op
-    setStickerOpen(false);
+    setTray(null);
     atBottomRef.current = true;
   };
   const [shareTab, setShareTab] = useState<EntityKind>('skill');
@@ -221,7 +193,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
   const doShare = () => {
     if (!shareData) return;
     chatClient.share(shareTab, shareTab === 'npc' ? leanNpc(shareData) : shareData);
-    setSharePick(false); setShareSel('');
+    setTray(null); setShareSel('');
     atBottomRef.current = true;
   };
 
@@ -240,14 +212,14 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
       fetchChatIdentity().then((id) => { setUid(id.uid); setDispUid(id.displayUid ?? id.uid); setCustomUidInput(String(id.displayUid ?? id.uid)); }).catch(() => {});
     }
     return () => { useChatRoom.getState()._set({ open: false }); };
-     
+
   }, []);
 
   // 新消息自动滚到底（仅当本来贴底）
   useEffect(() => {
     const el = listRef.current;
     if (el && atBottomRef.current) el.scrollTop = el.scrollHeight;
-  }, [st.messages]);
+  }, [st.messages, view, mobileRoster]);
 
   const onScroll = () => {
     const el = listRef.current;
@@ -283,6 +255,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
     try {
       const id = await fetchChatIdentity(n);
       setUid(id.uid); setDispUid(id.displayUid ?? id.uid); setCustomUidInput(String(id.displayUid ?? id.uid)); setMpName(n);
+      setChan('lobby');
       chatClient.connect(n, id.chatToken);   // entered 由 hello 置真 → 面板转聊天
       if (!chatBound() && !bindAskedRef.current) { bindAskedRef.current = true; setBindConfirm(true); }   // 进入后弹一次绑定确认
     } catch (e: any) { setGateErr(e?.message || '进入失败'); }
@@ -290,7 +263,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
   };
   const confirmBind = (yes: boolean) => { if (yes) setChatBound(true); setBindConfirm(false); };
   const doLogout = () => { chatClient.leave(); fullLogout(); setLoggedIn(false); setUid(0); setDispUid(0); setCustomUidInput(''); setGateErr(''); };
-  const doExit = () => { chatClient.leave(); setChatBound(false); };   // 退出：断开+解绑→回门禁（保留 Discord 登录）
+  const doExit = () => { chatClient.leave(); setChatBound(false); setView('chat'); setTray(null); setMobileRoster(false); };   // 退出：断开+解绑→回门禁（保留 Discord 登录）
 
   // ── 聊天动作 ──
   const send = () => {
@@ -298,7 +271,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
     if (!t || !connected) return;
     if (chatClient.send(t)) { setDraft(''); atBottomRef.current = true; }
   };
-  const onKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+  const onKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } };
   const applyName = () => {
     const n = (name || '').trim() || '道友';
     setName(n); setMpName(n); chatClient.rename(n); setEditingName(false);
@@ -312,7 +285,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
     try {
       const dataUrl = await fileToScaledDataUrl(f, 96);
       const id = await updateChatProfile({ avatar: dataUrl });
-      chatClient.connect(chatName() || name, id.chatToken);   // 重连把新头像版本广播给在场所有人（自己也即时更新）
+      chatClient.connect(chatName() || name, id.chatToken, chan);   // 重连把新头像版本广播给在场所有人（自己也即时更新）
       setProfMsg('✓ 头像已更新');
     } catch (err: any) { setProfMsg(err?.message || '头像上传失败'); }
     setProfBusy(false);
@@ -341,7 +314,7 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
       } else {
         const du = id.displayUid ?? id.uid;
         setDispUid(du); setCustomUidInput(String(du));
-        chatClient.connect(chatName() || name, id.chatToken);   // 重连：把新显示号(令牌里的 du)广播给在场所有人
+        chatClient.connect(chatName() || name, id.chatToken, chan);   // 重连：把新显示号(令牌里的 du)广播给在场所有人
         setProfMsg('✓ 编号已更新为 #' + du);
       }
     } catch (err: any) { setProfMsg(err?.message || '更改失败'); }
@@ -350,313 +323,261 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
   // 头像来源切换（DiceBear / 像素动物），切完重连广播给在场所有人
   const applyDicebear = async (seed: string) => {
     setProfBusy(true); setProfMsg('');
-    try { const id = await updateChatProfile({ dicebearSeed: seed }); chatClient.connect(chatName() || name, id.chatToken); setProfMsg('✓ 已用 DiceBear 头像'); }
+    try { const id = await updateChatProfile({ dicebearSeed: seed }); chatClient.connect(chatName() || name, id.chatToken, chan); setProfMsg('✓ 已用 DiceBear 头像'); }
     catch (err: any) { setProfMsg(err?.message || '切换失败'); }
     setProfBusy(false);
   };
   const rerollDicebear = () => setDbSeed('p' + (uid || 1) + '-' + Math.random().toString(36).slice(2, 7));
   const usesPixelPal = async () => {
     setProfBusy(true); setProfMsg('');
-    try { const id = await updateChatProfile({ avatarMode: 'pal' }); chatClient.connect(chatName() || name, id.chatToken); setProfMsg('✓ 已切回像素动物'); }
+    try { const id = await updateChatProfile({ avatarMode: 'pal' }); chatClient.connect(chatName() || name, id.chatToken, chan); setProfMsg('✓ 已切回像素动物'); }
     catch (err: any) { setProfMsg(err?.message || '切换失败'); }
     setProfBusy(false);
   };
 
-  // 消息表情回应行（聚合计数·自己点过高亮·再点取消；＋ 展开快捷表情条）
-  const reactionsRow = (m: ChatMsg) => {
-    const rx = m.reactions || {};
-    const entries = Object.entries(rx).filter(([, arr]) => arr.length);
-    const myPid = st.me?.playerId;
-    const picking = reactingId === m.id;
-    if (!entries.length && !picking) {
-      return <button onClick={() => setReactingId(m.id)} className="opacity-0 group-hover:opacity-100 text-[10px] text-dim/35 hover:text-god transition-opacity">＋表情</button>;
-    }
-    return (
-      <div className="flex items-center gap-1 flex-wrap mt-0.5">
-        {entries.map(([emoji, arr]) => {
-          const mine = !!myPid && arr.includes(myPid);
-          return <button key={emoji} onClick={() => chatClient.react(m.id, emoji)} className={`text-[11px] px-1.5 py-0.5 rounded-full border transition-colors ${mine ? 'border-god/50 bg-god/15 text-god' : 'border-edge text-dim/70 hover:bg-panel2'}`}>{emoji} {arr.length}</button>;
-        })}
-        <button onClick={() => setReactingId(picking ? null : m.id)} className="text-[12px] px-1 text-dim/40 hover:text-god transition-colors">＋</button>
-        {picking && (
-          <span className="flex items-center gap-0.5 ml-0.5 rounded-lg border border-edge bg-void/80 px-1 py-0.5">
-            {REACTION_EMOJIS.map((e) => <button key={e} onClick={() => { chatClient.react(m.id, e); setReactingId(null); }} className="text-base leading-none p-0.5 rounded hover:bg-panel2">{e}</button>)}
-          </span>
-        )}
-      </div>
-    );
-  };
-
-  const visible = st.messages;   // 屏蔽功能已移除（点名字误屏蔽的坑），全部显示
+  const connectedName = st.me?.name || name.trim() || '道友';
+  const statusText = st.status === 'connecting' ? '连接中…' : !entered ? '未进入'
+    : connected ? `${st.roster.length} 人在线` : st.status === 'closed' ? '已断开' : '未连接';
+  const gate = !entered && view !== 'playtime';
+  const pictures = chan === IMAGE_CHANNEL;
+  const returning = () => setView('chat');
+  const identityNumber = dispUid || uid || duOf(st.me?.playerId);
 
   return (
-    <div data-sheet-veil="" className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div data-sheet="ChatRoom" className="atlas-view atlas-chatRoom w-full max-w-3xl h-[88dvh] flex flex-col rounded-2xl border border-edge bg-void shadow-[0_0_60px_rgba(0,0,0,0.8)] overflow-hidden">
-        {/* 顶栏：手机端把「统计/在玩分布」从被按钮挤窄的标题列里拆出来、各占整行横向 wrap，避免被挤成一长条竖列 */}
-        <header data-sheet-head="" className="shrink-0 flex flex-col gap-1.5 px-4 py-2.5 sm:px-5 sm:py-3 border-b border-edge bg-panel">
-          {/* 第 1 行：图标 · 标题 · 操作按钮 */}
-          <div className="flex items-center gap-2 sm:gap-3">
-            <PanelMark id="chatRoom" />
-            <div data-sheet-title="" className="flex-1 min-w-0 text-base font-bold text-slate-100 truncate">聊天室 · 实时 {entered && uid > 0 && <span className="text-[12px] font-mono text-god/60">#{dispUid || uid}</span>}</div>
-            <button onClick={() => setView((v) => (v === 'playtime' ? 'chat' : 'playtime'))} title="游玩时长 · 排行榜（全服）" className={`shrink-0 text-[13px] px-2 py-1 rounded border border-edge transition-colors ${view === 'playtime' ? 'text-god border-god/40' : 'text-dim/60 hover:text-slate-200'}`}>🏆</button>
-            {entered && <button onClick={() => setView((v) => (v === 'settings' ? 'chat' : 'settings'))} title="个人设置" className={`shrink-0 text-[13px] px-2 py-1 rounded border border-edge transition-colors ${view === 'settings' ? 'text-god border-god/40' : 'text-dim/60 hover:text-slate-200'}`}>⚙</button>}
-            {entered && view === 'chat' && <button onClick={() => setShowRoster((v) => !v)} className="hidden sm:inline-block shrink-0 text-dim/60 hover:text-slate-200 text-[11px] font-mono px-2 py-1 rounded border border-edge transition-colors">{showRoster ? '隐藏在线' : '在线名单'}</button>}
-            {entered && <button onClick={doExit} title="断开连接并停止自动进入（保留 Discord 登录）" className="shrink-0 text-dim/50 hover:text-blood text-[11px] font-mono px-2 py-1 rounded border border-edge transition-colors">退出</button>}
-            <button data-sheet-close="" title="关闭" onClick={onClose} className="shrink-0 text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
-          </div>
-          {/* 第 2 行：在聊天室 · 在玩 · 累计在线（整行横向 wrap） */}
-          <div className="text-[11px] font-mono text-dim/60 flex items-center gap-x-2 gap-y-0.5 flex-wrap">
-            <StatusDot status={entered ? st.status : 'idle'} />
-            <span title="当前在「聊天室」里的人（进了聊天室的连接数）——与「在玩」不是一回事，两者都不是累计总数（累计看 🏆 时长榜）">{!entered ? '未进入' : connected ? `${st.roster.length} 在聊天室` : st.status === 'connecting' ? '连接中…' : st.status === 'closed' ? '已断开' : '未连接'}</span>
-            {pres && (
-              <>
-                <span className="text-dim/25">·</span>
-                <span className="text-emerald-300/80" title="当前在玩人数：按 IP 去重的当前在玩者，含没登录 Discord 的人（约每分钟刷新）">🟢 {pres.online} 在玩</span>
-                <span className="text-dim/25">·</span>
-                <span className="text-god/70" title="全服累计在线时长（所有登录者的游玩时长之和）">⏱ 累计在线 {fmtShort(pres.total)}</span>
-              </>
-            )}
-          </div>
-          {/* 第 3 行：在玩分布（整行横向 wrap 成小圆牌） */}
-          {pres?.byCountry && pres.byCountry.length > 0 && (
-            <div className="atlas-online flex items-center gap-x-1.5 gap-y-1 flex-wrap">
-              <span className="text-[10px] font-mono text-dim/40 shrink-0">🌍 在玩分布</span>
-              {pres.byCountry.map((c) => (
-                <span key={c.country} title={`${countryName(c.country)}：${c.n} 人在玩`}
-                  className="inline-flex items-center gap-1 pl-1.5 pr-1 py-0.5 rounded-full border border-god/20 bg-god/[0.06] text-[10.5px] font-mono leading-none">
-                  <span className="text-[11px]">{countryFlag(c.country)}</span>
-                  <span className="text-slate-300/85">{countryName(c.country)}</span>
-                  <span className="min-w-[15px] text-center rounded-full bg-emerald-400/15 text-emerald-300/90 font-bold px-1 py-px">{c.n}</span>
-                </span>
-              ))}
-            </div>
-          )}
-        </header>
+    <div data-sheet-veil="" className="fixed inset-0 z-50 flex items-center justify-center" onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div data-sheet="ChatRoom" role="dialog" aria-modal="true" aria-label="聊天室"
+        className={`venue venue-chat flex flex-col overflow-hidden ${gate ? 'cr-entry' : 'cr-room'}`}>
+        <VenueHeader id="chatRoom" title="聊天室" onClose={onClose} subtitle={
+          <><StatusDot status={st.status} /> {statusText}{entered && !!identityNumber && ` · #${identityNumber}`}</>
+        }>
+          <button className="cr-nav" aria-label="游玩时长榜" title="游玩时长榜" aria-pressed={view === 'playtime'}
+            onClick={() => setView(v => v === 'playtime' ? 'chat' : 'playtime')}>
+            <LuTrophy/><span>时长榜</span>
+          </button>
+          {entered && <>
+            <button className="cr-nav" aria-label="个人设置" title="个人设置" aria-pressed={view === 'settings'}
+              onClick={() => setView(v => v === 'settings' ? 'chat' : 'settings')}>
+              <LuSettings/><span>个人设置</span>
+            </button>
+            <button className="cr-nav cr-exit" aria-label="退出聊天室" title="断开连接并停止自动进入，保留登录状态" onClick={doExit}>
+              <LuLogOut/><span>退出</span>
+            </button>
+          </>}
+        </VenueHeader>
 
-        {/* 🏆 时长榜（并入聊天室·公开榜·进不进聊天室都能看）→ 门禁 / 聊天 / 设置 */}
         {view === 'playtime' ? (
           <div className="flex-1 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-4 py-2 border-b border-edge/60">
-              <button onClick={() => setView('chat')} className="text-[12px] text-god/70 hover:text-god font-mono">← 返回聊天</button>
-            </div>
+            <button className="cr-back" onClick={returning}><LuArrowLeft/> 返回聊天室</button>
             <PlaytimeBoard />
           </div>
         ) : !entered ? (
-          <div className="atlas-gate flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center">
-            {!loggedIn ? (
-              <>
-            <AtlasSigil id="chatRoom" />
-                <div className="text-base font-bold text-slate-100">进入聊天室</div>
-                <div className="text-[12px] text-dim/60 max-w-xs leading-relaxed">需要登录以获取你的<span className="text-god">专属编号</span>（从 #1 开始，同一账号永久不变）。</div>
-                <button onClick={doLogin} disabled={busy} className="px-5 py-2.5 rounded-lg text-sm font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-50 transition-colors">{busy ? '登录中…' : '用 Discord 登录'}</button>
-                <button onClick={doLocalLogin} disabled={busy} className="px-4 py-2 rounded-lg text-[13px] font-semibold bg-slate-500/10 border border-edge text-slate-300 hover:bg-slate-500/20 disabled:opacity-50 transition-colors">{busy ? '登录中…' : '本地登录（免 Discord）'}</button>
-                <div className="text-[11px] text-dim/45 max-w-xs leading-relaxed">连不上 Discord？用本地身份码进入，功能一致。身份码请到<span className="text-dim/70">「存档」页</span>备份——丢失即丢号。</div>
-                {gateErr && <div className="text-[11px] text-amber-400/80 max-w-xs leading-relaxed">{gateErr}</div>}
-              </>
-            ) : (
-              <>
-                <AtlasSigil id="chatRoom" />
-                {uid > 0
-                  ? <div className="text-sm text-slate-200">你的专属编号 <span className="text-god font-bold text-lg font-mono">#{dispUid || uid}</span></div>
-                  : <div className="text-[12px] text-dim/50">正在分配编号…</div>}
-                <div className="text-[12px] text-dim/60">起个名字，进入聊天室</div>
-                <input value={name} onChange={(e) => setName(e.target.value.slice(0, 24))} onKeyDown={(e) => { if (e.key === 'Enter') doEnter(); }} placeholder="你的昵称" autoFocus
-                  className="w-48 text-center bg-void border border-edge rounded-lg px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-god/40" />
-                <div className="flex items-center gap-2">
-                  <button onClick={doEnter} disabled={busy || !name.trim()} className="px-5 py-2 rounded-lg text-sm font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-40 transition-colors">{busy ? '进入中…' : '进入聊天室'}</button>
-                  <button onClick={doLogout} className="px-3 py-2 rounded-lg text-[12px] border border-edge text-dim/60 hover:text-slate-200 transition-colors">退出登录</button>
-                </div>
-                {gateErr && <div className="text-[11px] text-amber-400/80 max-w-xs leading-relaxed">{gateErr}</div>}
-              </>
-            )}
+          <div className="cr-gate">
+            <section className="cr-station">
+              <SignalMap/>
+              {pres ? <ServerPresence stats={pres}/> : (
+                <div className="cr-station-caption"><LuRadio/> 全服公共频道</div>
+              )}
+            </section>
+            <section className="cr-login">
+              {!loggedIn ? <>
+                <h3>进入聊天室</h3>
+                <p>登录后获取专属编号，与其他契约者实时交流，分享装备和图片。</p>
+                <button className="cr-primary" onClick={doLogin} disabled={busy}>
+                  <FaDiscord/> 用 Discord 登录
+                </button>
+                <button className="cr-local" onClick={doLocalLogin} disabled={busy}>
+                  <LuKeyRound/> 本地登录（免 Discord）
+                </button>
+                <div className="cr-backup"><LuShieldCheck/><span>使用本地登录后，请到「存档」页备份身份码。丢失后无法找回账号。</span></div>
+              </> : <>
+                <h3>{uid > 0 ? <>专属编号 <b>#{dispUid || uid}</b></> : '正在分配编号…'}</h3>
+                <label htmlFor="cr-nickname">聊天昵称</label>
+                <input id="cr-nickname" value={name} onChange={e => setName(e.target.value.slice(0, 24))}
+                  onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && !busy && name.trim()) void doEnter(); }}
+                  placeholder="输入昵称" autoFocus/>
+                <button className="cr-primary" onClick={doEnter} disabled={busy || !name.trim()}>
+                  {busy ? '进入中…' : '进入聊天室'} <LuArrowRight/>
+                </button>
+                <button className="cr-logout" onClick={doLogout} disabled={busy}>退出登录</button>
+              </>}
+              {!loggedIn && busy && <div role="status">登录中…</div>}
+              {(gateErr || st.error) && <div role="alert">{gateErr || st.error}</div>}
+            </section>
           </div>
         ) : view === 'settings' ? (
-          /* ── 个人设置 ── */
-          <div className="atlas-chat-profile flex-1 overflow-y-auto px-6 py-5 space-y-5">
-            <div className="flex items-center gap-3">
-              <ChatAvatar uid={uid} avv={myAvv} ds={myDs} size={56} ring="#5fd3bc" />
-              <div>
-                <div className="text-sm font-bold text-slate-100">{(name || '道友').trim() || '道友'} <span className="font-mono text-god/60 text-xs">#{dispUid || uid}</span></div>
-                <div className="text-[11px] text-dim/50">你的专属编号永久不变</div>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="text-[12px] font-semibold text-slate-200">头像来源 <span className="text-[10px] text-dim/40 font-normal">· 聊天里其他人也能看到</span></div>
-              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onAvatarFile} />
-              <div className="flex flex-wrap gap-1.5">
-                <button onClick={usesPixelPal} disabled={profBusy} className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${avatarMode === 'pal' ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>🐾 像素动物</button>
-                <button onClick={() => { if (avatarMode !== 'dicebear') applyDicebear(`${dbStyle}~${dbSeed}`); }} disabled={profBusy} className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${avatarMode === 'dicebear' ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>🎲 DiceBear</button>
-                <button onClick={() => fileRef.current?.click()} disabled={profBusy} className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${avatarMode === 'upload' ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>📷 上传</button>
-              </div>
-              {avatarMode === 'dicebear' && (
-                <div className="space-y-2 pt-0.5">
-                  <div className="flex flex-wrap gap-1.5">
-                    {DICEBEAR_STYLES.map((s) => (
-                      <button key={s.id} onClick={() => setDbStyle(s.id)} title={s.label}
-                        className={`flex flex-col items-center gap-0.5 p-1 rounded-lg border transition-colors ${dbStyle === s.id ? 'border-god/50 bg-god/10' : 'border-edge hover:bg-panel2'}`}>
-                        <ChatAvatar uid={uid} avv={0} ds={`${s.id}~${dbSeed}`} size={28} />
-                        <span className="text-[9px] text-dim/55">{s.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <ChatAvatar uid={uid} avv={0} ds={`${dbStyle}~${dbSeed}`} size={40} ring="#5fd3bc" />
-                    <button onClick={rerollDicebear} className="px-2.5 py-1 rounded-lg text-[12px] border border-edge text-dim/70 hover:text-slate-200 transition-colors">🎲 换一个</button>
-                    <button onClick={() => applyDicebear(`${dbStyle}~${dbSeed}`)} disabled={profBusy} className="px-2.5 py-1 rounded-lg text-[12px] bg-god/15 border border-god/40 text-god/90 hover:bg-god/25 disabled:opacity-40 transition-colors">用这个</button>
-                  </div>
+          <>
+            <button className="cr-back" onClick={returning}><LuArrowLeft/> 返回聊天</button>
+            <div className="cr-profile">
+              <div className="cr-profile-id">
+                <ChatAvatar uid={uid} avv={myAvv} ds={myDs} size={56} ring="#5fd3bc" />
+                <div>
+                  <div className="text-sm font-bold text-slate-100">{connectedName} <span className="font-mono text-god text-xs">#{identityNumber}</span></div>
+                  <div className="text-[11px] text-dim/50">个人设置 · 头像与显示身份</div>
                 </div>
-              )}
-              <div className="text-[11px] text-dim/40 leading-relaxed">DiceBear 开源头像：多数 CC0；fun-emoji 为 CC-BY（作者 Davis Uche）。按样式+种子在本地生成、无外部请求。</div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[12px] font-semibold text-slate-200">昵称 <span className="text-[10px] text-amber-400/70 font-normal">· 改一次后 2 天内不能再改</span></div>
-              <div className="flex items-center gap-2 max-w-sm">
-                <input value={name} onChange={(e) => setName(e.target.value.slice(0, 24))} className="flex-1 bg-void border border-edge rounded-lg px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-god/40" />
-                <button onClick={onChangeName} disabled={profBusy} className="px-3 py-1.5 rounded-lg text-[13px] bg-god/15 border border-god/40 text-god/90 hover:bg-god/25 disabled:opacity-40 transition-colors">{profBusy ? '…' : '更改'}</button>
               </div>
-            </div>
 
-            {/* 自定义编号（靓号·全局唯一·2 天冷却）*/}
-            <div className="space-y-1.5">
-              <div className="text-[12px] font-semibold text-slate-200">自定义编号 <span className="text-[10px] text-amber-400/70 font-normal">· 靓号·全局唯一·改一次后 2 天内不能再改</span></div>
-              <div className="flex items-center gap-2 max-w-sm">
-                <span className="text-god font-mono text-sm">#</span>
-                <input value={customUidInput} onChange={(e) => setCustomUidInput(e.target.value.replace(/\D/g, '').slice(0, 7))} inputMode="numeric" placeholder="纯数字编号" className="flex-1 bg-void border border-edge rounded-lg px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-god/40" />
-                <button onClick={onChangeUid} disabled={profBusy} className="px-3 py-1.5 rounded-lg text-[13px] bg-god/15 border border-god/40 text-god/90 hover:bg-god/25 disabled:opacity-40 transition-colors">{profBusy ? '…' : '更改'}</button>
-              </div>
-              <div className="text-[10px] text-dim/40">只能改成没被占用的编号；改后聊天里别人看到的就是这个号（身份不变）。</div>
-            </div>
-
-            {/* 名牌颜色（他人可见）*/}
-            <div className="space-y-1.5">
-              <div className="text-[12px] font-semibold text-slate-200">名牌颜色 <span className="text-[10px] text-dim/40 font-normal">· 你名字的颜色，聊天里其他人也能看到</span></div>
-              <div className="flex flex-wrap gap-1.5">
-                <button onClick={() => pickNameColor('')} title="默认（按编号配色）" className={`w-6 h-6 rounded-md border text-[10px] flex items-center justify-center ${!(st.me?.nc || chatNameColor()) ? 'border-god text-god' : 'border-edge text-dim/50'}`}>默</button>
-                {NAME_COLORS.map((c) => {
-                  const cur = (st.me?.nc || chatNameColor()) === c;
-                  return <button key={c} onClick={() => pickNameColor(c)} title={c} className={`w-6 h-6 rounded-md border-2 transition-transform hover:scale-110 ${cur ? 'border-white' : 'border-transparent'}`} style={{ background: c }} />;
-                })}
-              </div>
-            </div>
-
-            {/* 气泡皮肤（本地视图）*/}
-            <div className="space-y-1.5">
-              <div className="text-[12px] font-semibold text-slate-200">气泡皮肤 <span className="text-[10px] text-dim/40 font-normal">· 你看到的消息气泡样式（仅本地）</span></div>
-              <div className="flex flex-wrap gap-1.5">
-                {BUBBLE_SKINS.map((b) => (
-                  <button key={b.id} onClick={() => pickBubble(b.id)} className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${bubble === b.id ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>{b.label}</button>
-                ))}
-              </div>
-            </div>
-
-            {profMsg && <div className="text-[12px] text-amber-300/80">{profMsg}</div>}
-
-            <div className="pt-3 border-t border-edge/60 text-[11px] text-dim/40 leading-relaxed">更多个性化（专属称号 / 入场特效…）陆续加入。名牌配色取自开源 Open Color（MIT）。</div>
-
-            <button onClick={() => setView('chat')} className="text-[12px] text-god/70 hover:text-god">← 返回聊天</button>
-          </div>
-        ) : (
-          /* ── 聊天主体 ── */
-          <div className="flex-1 flex min-h-0">
-            <div className="flex-1 flex flex-col min-w-0">
-              {/* 频道页签：💬闲聊(lobby) / 🖼图片分享(images·公共图片区) */}
-              <div className="shrink-0 flex items-center gap-1 px-3 pt-2">
-                <button onClick={() => switchChannel('lobby')}
-                  className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${chan !== IMAGE_CHANNEL ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>💬 闲聊</button>
-                <button onClick={() => switchChannel(IMAGE_CHANNEL)}
-                  className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${chan === IMAGE_CHANNEL ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>🖼 图片分享</button>
-                {chan === IMAGE_CHANNEL && <span className="text-[10px] font-mono text-dim/40 ml-1 hidden sm:inline">公共图片区 · 上传后所有人可见 · 版权自负</span>}
-              </div>
-              <div ref={listRef} onScroll={onScroll} className="flex-1 overflow-y-auto px-4 py-3 space-y-1.5">
-                {visible.length === 0 && (
-                  <div className="text-center text-dim/40 text-xs font-mono py-10">{connected ? '— 还没有消息，打个招呼吧 —' : '— 连接中… —'}</div>
+              <div className="cr-field space-y-2">
+                <div className="text-[12px] font-semibold text-slate-200">头像来源 <span className="text-[10px] text-dim/40 font-normal">· 聊天里其他人也能看到</span></div>
+                <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onAvatarFile} />
+                <div className="flex flex-wrap gap-1.5">
+                  <button onClick={usesPixelPal} disabled={profBusy} className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${avatarMode === 'pal' ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>像素动物</button>
+                  <button onClick={() => { if (avatarMode !== 'dicebear') applyDicebear(`${dbStyle}~${dbSeed}`); }} disabled={profBusy} className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${avatarMode === 'dicebear' ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>DiceBear</button>
+                  <button onClick={() => fileRef.current?.click()} disabled={profBusy} className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${avatarMode === 'upload' ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>上传</button>
+                </div>
+                {avatarMode === 'dicebear' && (
+                  <div className="space-y-2 pt-0.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      {DICEBEAR_STYLES.map((s) => (
+                        <button key={s.id} onClick={() => setDbStyle(s.id)} title={s.label}
+                          className={`flex flex-col items-center gap-0.5 p-1 rounded-lg border transition-colors ${dbStyle === s.id ? 'border-god/50 bg-god/10' : 'border-edge hover:bg-panel2'}`}>
+                          <ChatAvatar uid={uid} avv={0} ds={`${s.id}~${dbSeed}`} size={28} />
+                          <span className="text-[9px] text-dim/55">{s.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <ChatAvatar uid={uid} avv={0} ds={`${dbStyle}~${dbSeed}`} size={40} ring="#5fd3bc" />
+                      <button onClick={rerollDicebear} className="px-2.5 py-1 rounded-lg text-[12px] border border-edge text-dim/70 hover:text-slate-200 transition-colors">换一个</button>
+                      <button onClick={() => applyDicebear(`${dbStyle}~${dbSeed}`)} disabled={profBusy} className="px-2.5 py-1 rounded-lg text-[12px] bg-god/15 border border-god/40 text-god/90 hover:bg-god/25 disabled:opacity-40 transition-colors">用这个</button>
+                    </div>
+                  </div>
                 )}
-                {visible.map((m) => {
-                  if (m.system) return <div key={m.id} className="text-center text-[10px] font-mono text-dim/40 py-0.5">— {m.system} —</div>;
-                  const isMe = m.playerId && m.playerId === st.me?.playerId;
-                  const uidTag = duTag(m.playerId);   // 显示号优先用自定义靓号(名单 du)，回退内部 uid
-                  const nc = ncOf(m.playerId) || nameColor(m.hue);   // 名牌颜色：自定义优先，否则按编号确定性配色
-                  if (m.image) {
-                    const src = chatImageUrl(m.image.hash);
-                    const cap = m.image.caption || '';
-                    return (
-                      <div key={m.id} className="group flex gap-2 items-start text-sm break-words">
-                        <span className="shrink-0 mt-0.5"><ChatAvatar uid={parseUid(m.playerId)} avv={avvOf(m.playerId)} ds={dsOf(m.playerId)} size={24} ring={nc} /></span>
-                        <div className="min-w-0 flex-1">
-                          <span className="font-mono text-[11px] text-dim/35 mr-1.5">{fmtTime(m.at)}</span>
-                          {uidTag && <span className="font-mono text-[10px] text-god/45 mr-1">{uidTag}</span>}
-                          <span className="font-semibold" style={{ color: nc }}>{m.name}{isMe ? ' (你)' : ''}</span>
-                          <div className="mt-1">
-                            <img src={src} alt={cap || '分享图片'} loading="lazy" onClick={() => setImgLightbox({ src, caption: cap })}
-                              className="max-w-[260px] max-h-64 rounded-xl object-contain bg-panel/40 border border-edge cursor-zoom-in" draggable={false} />
-                            {cap && <div className="text-[12px] text-dim/70 mt-0.5 max-w-[260px]">{cap}</div>}
-                          </div>
-                          {reactionsRow(m)}
-                        </div>
-                      </div>
-                    );
-                  }
-                  if (m.sticker) {
-                    const src = stickerSrc(m.sticker);
-                    return (
-                      <div key={m.id} className="group flex gap-2 items-start text-sm break-words">
-                        <span className="shrink-0 mt-0.5"><ChatAvatar uid={parseUid(m.playerId)} avv={avvOf(m.playerId)} ds={dsOf(m.playerId)} size={24} ring={nc} /></span>
-                        <div className="min-w-0 flex-1">
-                          <span className="font-mono text-[11px] text-dim/35 mr-1.5">{fmtTime(m.at)}</span>
-                          {uidTag && <span className="font-mono text-[10px] text-god/45 mr-1">{uidTag}</span>}
-                          <span className="font-semibold" style={{ color: nc }}>{m.name}{isMe ? ' (你)' : ''}</span>
-                          <div className="mt-1">
-                            {src
-                              ? <img src={src} alt="贴纸" loading="lazy" className="w-[116px] h-[116px] rounded-xl object-contain bg-panel/40 border border-edge" draggable={false} />
-                              : <span className="text-dim/40 text-[12px]">[表情包]</span>}
-                          </div>
-                          {reactionsRow(m)}
-                        </div>
-                      </div>
-                    );
-                  }
-                  if (m.share) return (
-                    <div key={m.id} className="group flex gap-2 items-start text-sm break-words">
-                      <span className="shrink-0 mt-0.5"><ChatAvatar uid={parseUid(m.playerId)} avv={avvOf(m.playerId)} ds={dsOf(m.playerId)} size={24} ring={nc} /></span>
-                      <div className="min-w-0 flex-1">
-                        <span className="font-mono text-[11px] text-dim/35 mr-1.5">{fmtTime(m.at)}</span>
-                        {uidTag && <span className="font-mono text-[10px] text-god/45 mr-1">{uidTag}</span>}
-                        <span className="font-semibold" style={{ color: nc }}>{m.name}{isMe ? ' (你)' : ''}</span>
-                        <span className="text-dim/50"> 分享了{m.share.kind === 'skill' ? '技能' : m.share.kind === 'talent' ? '天赋' : m.share.kind === 'npc' ? 'NPC' : '装备'}</span>
-                        <div className="mt-1"><EntityCard kind={m.share.kind as EntityKind} data={m.share.data} onOpen={() => setDetail({ kind: m.share!.kind as EntityKind, data: m.share!.data })} mt /></div>
-                        {reactionsRow(m)}
-                      </div>
-                    </div>
-                  );
+                <div className="text-[11px] text-dim/40 leading-relaxed">DiceBear 开源头像：多数 CC0；fun-emoji 为 CC-BY（作者 Davis Uche）。按样式+种子在本地生成、无外部请求。</div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[12px] font-semibold text-slate-200">昵称 <span className="text-[10px] text-amber-400/70 font-normal">· 每 2 天可修改一次</span></div>
+                <div className="flex items-center gap-2 max-w-sm">
+                  <input aria-label="昵称" value={name} onChange={(e) => setName(e.target.value.slice(0, 24))} className="flex-1 bg-void border border-edge rounded-lg px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-god/40" />
+                  <button onClick={onChangeName} disabled={profBusy} className="px-3 py-1.5 rounded-lg text-[13px] bg-god/15 border border-god/40 text-god/90 hover:bg-god/25 disabled:opacity-40 transition-colors">{profBusy ? '…' : '更改'}</button>
+                </div>
+              </div>
+
+              {/* 自定义编号（靓号·全局唯一·2 天冷却）*/}
+              <div className="space-y-1.5">
+                <div className="text-[12px] font-semibold text-slate-200">自定义编号 <span className="text-[10px] text-amber-400/70 font-normal">· 每 2 天可修改一次</span></div>
+                <div className="flex items-center gap-2 max-w-sm">
+                  <span className="text-god font-mono text-sm">#</span>
+                  <input aria-label="自定义编号" value={customUidInput} onChange={(e) => setCustomUidInput(e.target.value.replace(/\D/g, '').slice(0, 7))} inputMode="numeric" placeholder="纯数字编号" className="flex-1 bg-void border border-edge rounded-lg px-3 py-1.5 text-sm text-slate-100 focus:outline-none focus:border-god/40" />
+                  <button onClick={onChangeUid} disabled={profBusy} className="px-3 py-1.5 rounded-lg text-[13px] bg-god/15 border border-god/40 text-god/90 hover:bg-god/25 disabled:opacity-40 transition-colors">{profBusy ? '…' : '更改'}</button>
+                </div>
+                <div className="text-[10px] text-dim/40">选择未被占用的编号。更改仅影响显示，不影响账号身份。</div>
+              </div>
+
+              {/* 名牌颜色（他人可见）*/}
+              <div className="space-y-1.5">
+                <div className="text-[12px] font-semibold text-slate-200">名牌颜色 <span className="text-[10px] text-dim/40 font-normal">· 你名字的颜色，聊天里其他人也能看到</span></div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button onClick={() => pickNameColor('')} title="默认（按编号配色）" className={`w-8 h-8 rounded-md border text-[10px] flex items-center justify-center ${!(st.me?.nc || chatNameColor()) ? 'border-god text-god' : 'border-edge text-dim/50'}`}>默</button>
+                  {NAME_COLORS.map((c) => {
+                    const cur = (st.me?.nc || chatNameColor()) === c;
+                    return <button key={c} onClick={() => pickNameColor(c)} title={c} className={`w-8 h-8 rounded-md border-2 transition-transform hover:scale-110 ${cur ? 'border-white' : 'border-transparent'}`} style={{ background: c }} />;
+                  })}
+                </div>
+              </div>
+
+              {/* 气泡皮肤（本地视图）*/}
+              <div className="space-y-1.5">
+                <div className="text-[12px] font-semibold text-slate-200">气泡皮肤 <span className="text-[10px] text-dim/40 font-normal">· 你看到的消息气泡样式（仅本地）</span></div>
+                <div className="flex flex-wrap gap-1.5">
+                  {BUBBLE_SKINS.map((b) => (
+                    <button key={b.id} onClick={() => pickBubble(b.id)} className={`px-2.5 py-1 rounded-lg text-[12px] border transition-colors ${bubble === b.id ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>{b.label}</button>
+                  ))}
+                </div>
+              </div>
+
+              {profMsg && <div role="status">{profMsg}</div>}
+
+              <div className="cr-license">名牌配色取自开源 Open Color（MIT）。</div>
+            </div>
+          </>
+        ) : (
+          <div className="cr-live" data-mobile-roster={mobileRoster}>
+            <nav className="cr-channels" aria-label="聊天频道">
+              <button aria-pressed={!pictures} onClick={() => switchChannel('lobby')}><LuMessageSquareText/>闲聊</button>
+              <button aria-pressed={pictures} onClick={() => switchChannel(IMAGE_CHANNEL)}><LuImage/>图片分享</button>
+              <button className="cr-roster-toggle" onClick={() => setShowRoster(v => !v)} aria-expanded={showRoster} aria-controls="cr-roster">
+                <LuUsers/>{showRoster ? '隐藏名单' : '在线名单'}
+              </button>
+              <button className="cr-roster-mobile" onClick={() => setMobileRoster(v => !v)} aria-expanded={mobileRoster} aria-controls="cr-roster">
+                {mobileRoster ? <><LuArrowLeft/>返回</> : <><LuUsers/>在线 {st.roster.length}</>}
+              </button>
+            </nav>
+            <div className="cr-conversation">
+              {pictures && <div className="cr-notice">图片公开可见，请仅上传有权分享的内容。</div>}
+              <div ref={listRef} onScroll={onScroll} className="cr-feed" role="log" aria-label="聊天消息">
+                {!st.messages.length && (
+                  <div className="cr-quiet">
+                    {pictures ? <LuImages/> : <LuMessageSquareText/>}
+                    {connected ? pictures ? '还没有图片，分享第一张吧' : '还没有消息，打个招呼吧' : statusText}
+                  </div>
+                )}
+                {st.messages.map(m => {
+                  if (m.system) return <div key={m.id} className="cr-system">{m.system}</div>;
+                  const mine = m.playerId === st.me?.playerId && !!m.playerId;
+                  const nc = ncOf(m.playerId) || nameColor(m.hue);
+                  const reactions = Object.entries(m.reactions || {}).filter(([, people]) => people.length);
+                  const picking = reactingId === m.id;
+                  const imageSrc = m.image ? chatImageUrl(m.image.hash) : '';
+                  const sticker = m.sticker && stickerSrc(m.sticker);
                   return (
-                    <div key={m.id} className="group flex gap-2 items-start text-sm break-words">
-                      <span className="shrink-0 mt-0.5"><ChatAvatar uid={parseUid(m.playerId)} avv={avvOf(m.playerId)} ds={dsOf(m.playerId)} size={24} ring={nc} /></span>
-                      <div className="min-w-0 flex-1 leading-relaxed">
-                        <span className="font-mono text-[11px] text-dim/35 mr-1.5">{fmtTime(m.at)}</span>
-                        {uidTag && <span className="font-mono text-[10px] text-god/45 mr-1">{uidTag}</span>}
-                        <span className="font-semibold mr-1.5" style={{ color: nc }}>{m.name}{isMe ? ' (你)' : ''}</span>
-                        <span className={`text-slate-200 ${bubbleCls(bubble)}`}><AutoMessageText text={m.text} /></span>
-                        {reactionsRow(m)}
+                    <article key={m.id} className="cr-message" data-mine={mine}>
+                      <ChatAvatar uid={parseUid(m.playerId)} avv={avvOf(m.playerId)} ds={dsOf(m.playerId)} size={34} ring={nc} />
+                      <div className="cr-payload">
+                        <div className="cr-meta">
+                          <strong style={{ color: nc }}>{m.name}{mine && ' (你)'}</strong>
+                          <span>{duTag(m.playerId)}</span>
+                          <time>{fmtTime(m.at)}</time>
+                          <button title="添加表情回应" aria-label="添加表情回应" aria-expanded={picking}
+                            onClick={() => setReactingId(picking ? null : m.id)}><LuMessageCirclePlus/></button>
+                        </div>
+                        {m.image ? (
+                          <figure>
+                            <button onClick={() => setImgLightbox({ src: imageSrc, caption: m.image?.caption })}>
+                              <img src={imageSrc} alt={m.image.caption || '分享图片'} loading="lazy" draggable={false} />
+                            </button>
+                            {m.image.caption && <figcaption>{m.image.caption}</figcaption>}
+                          </figure>
+                        ) : m.sticker ? (
+                          sticker ? <img src={sticker} alt="贴纸" loading="lazy" className="cr-sticker" draggable={false} /> : '[表情包]'
+                        ) : m.share ? (
+                          <div className="cr-card">
+                            <EntityCard kind={m.share.kind as EntityKind} data={m.share.data}
+                              onOpen={() => setDetail({ kind: m.share!.kind as EntityKind, data: m.share!.data })} mt />
+                          </div>
+                        ) : (
+                          <div className={`cr-text ${bubbleCls(bubble) || 'cr-default'}`}><AutoMessageText text={m.text} /></div>
+                        )}
+                        {(reactions.length > 0 || picking) && (
+                          <div className="cr-reactions">
+                            {reactions.map(([emoji, people]) => (
+                              <button key={emoji} aria-pressed={!!st.me && people.includes(st.me.playerId)}
+                                onClick={() => chatClient.react(m.id, emoji)}>{emoji} {people.length}</button>
+                            ))}
+                            {picking && <div>
+                              {REACTION_EMOJIS.map(emoji =>
+                                <button key={emoji} onClick={() => { chatClient.react(m.id, emoji); setReactingId(null); }}>{emoji}</button>
+                              )}
+                            </div>}
+                          </div>
+                        )}
                       </div>
-                    </div>
+                    </article>
                   );
                 })}
               </div>
 
-              {/* 输入区 */}
-              <div className="shrink-0 border-t border-edge bg-panel/60 p-3 relative">
-                {emojiOpen && <EmojiPicker onPick={(e) => setDraft((d) => (d + e).slice(0, 500))} onClose={() => setEmojiOpen(false)} />}
-                {stickerOpen && <StickerPicker onPick={sendSticker} onClose={() => setStickerOpen(false)} />}
-                {poolOpen && (
-                  <div className="mb-2 rounded-lg border border-edge bg-void/60 p-2 space-y-1.5 max-h-64 overflow-y-auto">
-                    <div className="text-[11px] font-mono text-dim/50">🗂 公共图池 · 大家上传过的图（{pool.length}）· 点一张直接发到频道</div>
-                    {pool.length === 0 && <div className="text-[11px] text-dim/40 py-2 text-center">还没有图——点 📷 上传第一张</div>}
+              <div className="cr-compose">
+                {tray === 'emoji' && <EmojiPicker onPick={(e) => setDraft((d) => (d + e).slice(0, 500))} onClose={() => setTray(null)} />}
+                {tray === 'sticker' && <StickerPicker onPick={sendSticker} onClose={() => setTray(null)} />}
+                {tray === 'pool' && (
+                  <div className="cr-drawer space-y-1.5">
+                    <div className="text-[11px] font-mono text-dim/50">公共图池 · 大家上传过的图（{pool.length}）· 点一张直接发到频道</div>
+                    {pool.length === 0 && <div className="text-[11px] text-dim/40 py-2 text-center">还没有图片，点「上传图片」分享第一张</div>}
                     <div className="grid grid-cols-4 sm:grid-cols-6 gap-1.5">
                       {pool.map((it) => (
-                        <button key={it.hash} onClick={() => { chatClient.image({ hash: it.hash, ...(it.name ? { caption: it.name } : {}) }); setPoolOpen(false); atBottomRef.current = true; }}
-                          title={it.name || ''} className="h-16 rounded-lg overflow-hidden border border-edge hover:border-god/40 bg-panel/40 transition-colors">
+                        <button key={it.hash} onClick={() => { chatClient.image({ hash: it.hash, ...(it.name ? { caption: it.name } : {}) }); setTray(null); atBottomRef.current = true; }}
+                          title={it.name || '发送这张图片'} className="h-16 rounded-lg overflow-hidden border border-edge hover:border-god/40 bg-panel/40 transition-colors">
                           <img src={chatImageUrl(it.hash)} alt={it.name || ''} loading="lazy" className="w-full h-full object-cover" />
                         </button>
                       ))}
@@ -665,83 +586,84 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
                 )}
                 {imgLightbox && (
                   <div data-sheet-veil="" className="fixed inset-0 z-[80] bg-black/85 flex items-center justify-center p-4 cursor-zoom-out" onClick={() => setImgLightbox(null)}>
-                    <div data-sheet="ChatRoom" className="max-w-4xl max-h-full flex flex-col items-center gap-2">
+                    <div data-sheet="ChatRoom" className="max-w-4xl max-h-full flex flex-col items-center gap-2" role="dialog" aria-label="查看图片">
+                      <button className="absolute top-4 right-4" data-sheet-close="" aria-label="关闭图片"><LuX/></button>
                       <img src={imgLightbox.src} alt="" className="max-h-[82vh] max-w-full object-contain rounded" />
                       {imgLightbox.caption && <div className="text-[13px] text-slate-200">{imgLightbox.caption}</div>}
                     </div>
                   </div>
                 )}
-                {sharePick && (
-                  <div className="mb-2 rounded-lg border border-edge bg-void/60 p-2 space-y-2">
+                {tray === 'share' && (
+                  <div className="cr-drawer space-y-2">
                     <div className="flex gap-1 flex-wrap">
                       {SHARE_TABS.map((t) => (
                         <button key={t.k} onClick={() => { setShareTab(t.k); setShareSel(''); }}
                           className={`px-2.5 py-1 rounded-md text-[12px] border ${shareTab === t.k ? 'bg-god/15 border-god/40 text-god/90' : 'border-edge text-dim/70 hover:text-slate-200'}`}>{t.label}</button>
                       ))}
                     </div>
-                    <select value={shareSel} onChange={(e) => setShareSel(e.target.value)} className="w-full px-2 py-1.5 rounded-lg bg-panel border border-edge text-sm text-slate-100 outline-none focus:border-god/40">
+                    <select aria-label="分享内容" value={shareSel} onChange={(e) => setShareSel(e.target.value)} className="w-full px-2 py-1.5 rounded-lg bg-panel border border-edge text-sm text-slate-100 outline-none focus:border-god/40">
                       <option value="">— 选择{SHARE_TABS.find((t) => t.k === shareTab)?.label} —</option>
                       {shareList.map((x, i) => <option key={x.id || i} value={x.id || x.name}>{x.name}{x.gradeDesc ? ` · ${x.gradeDesc}` : x.rarity ? ` · ${x.rarity}` : x.bioStrength ? ` · ${x.bioStrength}` : x.realm ? ` · ${String(x.realm).split(/[|｜]/)[0]}` : x.level ? ` · ${x.level}` : ''}</option>)}
                     </select>
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[10px] text-dim/40">{shareList.length === 0 ? `你还没有可分享的${SHARE_TABS.find((t) => t.k === shareTab)?.label}` : ''}</span>
-                      <button onClick={doShare} disabled={!shareData} className="shrink-0 px-3 py-1.5 rounded-lg bg-god/15 border border-god/40 text-god/90 text-[13px] hover:bg-god/25 disabled:opacity-40 transition-colors">📢 分享到聊天室</button>
+                      <button onClick={doShare} disabled={!shareData} className="shrink-0 px-3 py-1.5 rounded-lg bg-god/15 border border-god/40 text-god/90 text-[13px] hover:bg-god/25 disabled:opacity-40 transition-colors">分享到聊天室</button>
                     </div>
                   </div>
                 )}
-                {st.error && <div className="text-[11px] font-mono text-amber-400/80 mb-1.5">{st.error}</div>}
-                <div className="flex items-end gap-2">
-                  {chan === IMAGE_CHANNEL && (
-                    <>
-                      <button onClick={() => imgFileRef.current?.click()} disabled={!connected || imgBusy} title="上传图片并发送（输入框文字＝图片说明）" className="shrink-0 px-2.5 py-2 rounded-lg text-sm border border-edge text-dim/70 hover:text-god hover:border-god/40 disabled:opacity-40 transition-colors">{imgBusy ? '⏳' : '📷'}</button>
-                      <button onClick={() => { void togglePool(); }} disabled={!connected} title="公共图池（大家上传过的图·点选直接发送）" className="shrink-0 px-2.5 py-2 rounded-lg text-sm border border-edge text-dim/70 hover:text-god hover:border-god/40 disabled:opacity-40 transition-colors">🗂</button>
-                      <input ref={imgFileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { void onImageFile(e); }} />
-                    </>
-                  )}
-                  <button onClick={() => { setSharePick((v) => !v); setEmojiOpen(false); setStickerOpen(false); }} disabled={!connected} title="分享 技能 / 天赋 / 装备 / NPC" className="shrink-0 px-2.5 py-2 rounded-lg text-sm border border-edge text-dim/70 hover:text-god hover:border-god/40 disabled:opacity-40 transition-colors">📢</button>
-                  <button onClick={() => { setStickerOpen((v) => !v); setEmojiOpen(false); setSharePick(false); }} disabled={!connected} title="表情包（大贴纸）" className="shrink-0 px-2.5 py-2 rounded-lg text-sm border border-edge text-dim/70 hover:text-god hover:border-god/40 disabled:opacity-40 transition-colors">🖼</button>
-                  <button onClick={() => { setEmojiOpen((v) => !v); setSharePick(false); setStickerOpen(false); }} disabled={!connected} title="表情" className="shrink-0 px-2.5 py-2 rounded-lg text-sm border border-edge text-dim/70 hover:text-god hover:border-god/40 disabled:opacity-40 transition-colors">😀</button>
-                  <textarea value={draft} onChange={(e) => setDraft(e.target.value.slice(0, 500))} onKeyDown={onKey} rows={1}
-                    placeholder={connected ? (chan === IMAGE_CHANNEL ? '说点什么，或点 📷 上传图片（输入框文字＝图片说明）' : '说点什么…（Enter 发送，Shift+Enter 换行）') : '连接中…'} disabled={!connected}
-                    className="flex-1 resize-none rounded-lg bg-void border border-edge px-3 py-2 text-sm text-slate-100 placeholder:text-dim/40 focus:outline-none focus:border-god/40 max-h-32 disabled:opacity-50" />
-                  <button onClick={send} disabled={!connected || !draft.trim()} className="shrink-0 px-4 py-2 rounded-lg text-sm font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">发送</button>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-dim/40">
-                  <span>{draft.length}/500</span>
-                  <span className="flex items-center gap-1">
-                    {uid > 0 && <span className="text-god/50">#{dispUid || uid}</span>}
-                    以
-                    {editingName ? (
-                      <>
-                        <input value={name} onChange={(e) => setName(e.target.value.slice(0, 24))} onKeyDown={(e) => { if (e.key === 'Enter') applyName(); }} autoFocus
-                          className="w-24 bg-void border border-edge rounded px-1.5 py-0.5 text-slate-100 focus:outline-none focus:border-god/40" />
-                        <button onClick={applyName} className="text-god/80 hover:text-god">✓</button>
-                      </>
-                    ) : (
-                      <button onClick={() => setEditingName(true)} className="text-god/70 hover:text-god underline">{(name || '道友').trim() || '道友'}</button>
+                {st.error && <div role="alert">{st.error}</div>}
+                <div className="cr-tools">
+                  <button onClick={() => setTray(tray === 'emoji' ? null : 'emoji')}
+                    disabled={!connected} aria-pressed={tray === 'emoji'} aria-label="表情" title="表情"><LuSmile/></button>
+                  <button onClick={() => setTray(tray === 'sticker' ? null : 'sticker')}
+                    disabled={!connected} aria-pressed={tray === 'sticker'} aria-label="表情包" title="表情包"><LuSticker/></button>
+                  <button onClick={() => setTray(tray === 'share' ? null : 'share')}
+                    disabled={!connected} aria-pressed={tray === 'share'} aria-label="分享卡片" title="分享技能、天赋、装备或 NPC"><LuShare2/><span>分享卡片</span></button>
+                  {pictures && <>
+                    <button onClick={() => imgFileRef.current?.click()} disabled={!connected || imgBusy}
+                      title="上传图片并发送，输入框文字作为图片说明" aria-label="上传图片"><LuImagePlus/><span>{imgBusy ? '上传中' : '上传图片'}</span></button>
+                    <button onClick={() => void togglePool()} disabled={!connected} aria-pressed={tray === 'pool'}
+                      title="公共图池" aria-label="公共图池"><LuImages/><span>公共图池</span></button>
+                    <input ref={imgFileRef} type="file" accept="image/*" hidden onChange={e => void onImageFile(e)}/>
+                  </>}
+                  <div className="cr-author">
+                    {editingName ? <>
+                      <input value={name} onChange={e => setName(e.target.value.slice(0, 24))}
+                        onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) applyName(); }}
+                        aria-label="发言昵称" autoFocus />
+                      <button onClick={applyName} aria-label="确认昵称"><LuCheck/></button>
+                    </> : (
+                      <button onClick={() => setEditingName(true)} aria-label="编辑发言昵称" title="编辑发言昵称">
+                        <span>{connectedName}</span><LuPencil/>
+                      </button>
                     )}
-                    发言
-                  </span>
+                  </div>
+                </div>
+                <div className="cr-input">
+                  <textarea value={draft} onChange={e => setDraft(e.target.value.slice(0, 500))} onKeyDown={onKey} rows={1}
+                    aria-label="聊天消息" title="Enter 发送，Shift+Enter 换行"
+                    placeholder={connected ? (pictures ? imgBusy ? '图片上传中…' : '消息或图片说明…' : '说点什么…') : statusText}
+                    disabled={!connected}/>
+                  <span>{draft.length}/500</span>
+                  <button className="cr-primary" onClick={send} disabled={!connected || !draft.trim()}><LuSend/>发送</button>
                 </div>
               </div>
             </div>
 
-            {/* 在线名单 */}
-            {showRoster && (
-              <aside className="shrink-0 w-40 border-l border-edge bg-panel/40 overflow-y-auto py-2 hidden sm:block">
-                <div className="px-3 pb-1 text-[10px] font-mono text-dim/40 uppercase tracking-wide">在线 {st.roster.length}</div>
-                {st.roster.length === 0 && <div className="px-3 py-1 text-[11px] text-dim/30">—</div>}
-                {st.roster.map((p) => (
-                  <div key={p.playerId} className="w-full flex items-center gap-1.5 px-3 py-1 text-xs">
-                    <ChatAvatar uid={parseUid(p.playerId)} avv={p.avv ?? 0} ds={p.ds ?? ''} size={18} />
-                    <span className="flex items-center gap-1 min-w-0" style={{ color: ncOf(p.playerId) || nameColor(p.hue) }}>
-                      {duTag(p.playerId) && <span className="font-mono text-[10px] text-god/40 shrink-0">{duTag(p.playerId)}</span>}
-                      <span className="truncate">{p.name}{p.playerId === st.me?.playerId ? ' (你)' : ''}</span>
-                    </span>
+            <aside id="cr-roster" className="cr-roster" data-visible={showRoster} aria-label="在线名单">
+              <h3><LuUsers/> 在线成员 <span>{st.roster.length}</span></h3>
+              <div className="cr-members">
+                {!st.roster.length && <p>暂无在线成员</p>}
+                {st.roster.map(p => (
+                  <div key={p.playerId}>
+                    <ChatAvatar uid={parseUid(p.playerId)} avv={p.avv} ds={p.ds} size={28}/>
+                    <strong style={{ color: ncOf(p.playerId) || nameColor(p.hue) }}>{p.name}{p.playerId === st.me?.playerId && ' (你)'}</strong>
+                    <span>{duTag(p.playerId)}</span>
                   </div>
                 ))}
-              </aside>
-            )}
+              </div>
+              <ServerPresence stats={pres}/>
+            </aside>
           </div>
         )}
       </div>
@@ -753,8 +675,8 @@ export default function ChatRoomPanel({ onClose }: { onClose: () => void }) {
       {/* 绑定确认（进入后弹一次）*/}
       {bindConfirm && (
         <div data-sheet-veil="" className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) confirmBind(false); }}>
-          <div data-sheet="ChatRoom" className="w-full max-w-sm rounded-2xl border border-god/40 bg-void p-5 shadow-[0_0_60px_rgba(0,0,0,0.85)] text-center space-y-3">
-            <div className="text-2xl">🔗</div>
+          <div role="dialog" aria-label="绑定聊天身份" data-sheet="ChatRoom" className="venue venue-chat w-full max-w-sm rounded-2xl border border-god/40 bg-void p-5 shadow-[0_0_60px_rgba(0,0,0,0.85)] text-center space-y-3">
+            <LuShieldCheck className="mx-auto text-god text-3xl"/>
             <div className="text-sm font-bold text-slate-100">绑定到此存档？</div>
             <div className="text-[12px] text-dim/60 leading-relaxed">把聊天身份 <span className="text-god font-mono">#{dispUid || uid}</span>「{(name || '道友').trim() || '道友'}」绑定到此存档。<br />以后进聊天室<span className="text-god">免登录直接进</span>，不用每次重来。</div>
             <div className="flex gap-2 pt-1">

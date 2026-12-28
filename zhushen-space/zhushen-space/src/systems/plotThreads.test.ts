@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useMisc } from '../store/miscStore';
+import { useSettings } from '../store/settingsStore';
+import { readStoryConfig } from './storyMemory/migration';
+import { pickThreads } from './storyStrip';
 import { applyMiscCommands } from './miscParser';
 import {
   collectStaleThreads, buildForeshadowDunning, buildTruthReinforcement, buildPlotGuardInjection, buildPlotStateBrief,
@@ -23,6 +26,23 @@ beforeEach(() => {
 });
 
 describe('伏笔催收 collectStaleThreads / buildForeshadowDunning', () => {
+  it('独立配置跟进回合和上限，信息条与正文提醒使用相同规则', () => {
+    const { storyConfig, setStoryConfig } = useSettings.getState();
+    try {
+      setStoryConfig({ reminderAge: 3, reminderLimit: 1 });
+      seedForeshadow([row('1', '旧约', '埋下'), row('2', '钥匙', '推进中')]);
+      markChanges([{ id: '1', turn: 6 }, { id: '2', turn: 7 }]);
+      expect(buildForeshadowDunning(8)).toBe('');
+      expect(buildForeshadowDunning(9)).toContain('旧约');
+      expect(buildForeshadowDunning(10)).not.toContain('钥匙');
+      expect(pickThreads(useMisc.getState().storyThreads, 10, 6, '', 3, 1).map(t => t.stale)).toEqual([true, false]);
+      setStoryConfig({ remindThreads: false, trackThreads: false });
+      expect(buildForeshadowDunning(20)).toBe('');
+      expect(readStoryConfig(JSON.parse(JSON.stringify(useSettings.getState().storyConfig)))).toMatchObject({
+        remindThreads: false, trackThreads: false, reminderAge: 3, reminderLimit: 1,
+      });
+    } finally { useSettings.setState({ storyConfig }); }
+  });
   it('新鲜线头（账龄 < DUN_AGE）不催；无陈旧则整块为空串', () => {
     seedForeshadow([row('1', '黑袍人不摘兜帽', '埋下', '真身是未来主角')]);
     markChanges([{ id: '1', turn: 20 }]);
@@ -106,7 +126,7 @@ describe('组装 buildPlotGuardInjection', () => {
   });
 });
 
-/* <剧情坐标>：约定表(进行中)+进程表 的正文级小摘要——此前四表只喂剧情指导，不开导演=白填（P2 读回）。 */
+/* <剧情坐标>：约定表(进行中)+进程表 的正文级小摘要。 */
 describe('本轮相关伏笔只出现一次', () => {
   it('保留新线索，剔除已结事项和其他世界的线索', () => {
     useMisc.setState({ worldName: '旧城', turnCount: 40, storyThreads: [

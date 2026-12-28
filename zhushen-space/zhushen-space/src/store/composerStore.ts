@@ -15,6 +15,7 @@ interface ComposerState {
   update: (fn: (prev: string) => string) => void;
   /** 覆盖填入 + 请求聚焦（背包「使用物品」、世界卡填入等用户可见的填入动作）。 */
   fill: (text: string) => void;
+  appendOnce: (text: string) => void;
   clear: () => void;
 }
 
@@ -26,6 +27,10 @@ export const useComposer = create<ComposerState>((set) => ({
   setValue: (v) => set({ value: v }),
   update: (fn) => set((s) => ({ value: fn(s.value) })),
   fill: (text) => set((s) => ({ value: text, fillSeq: s.fillSeq + 1 })),
+  appendOnce: (text) => set((s) => ({
+    value: s.value.includes(text) ? s.value : [s.value.trimEnd(), text].filter(Boolean).join('\n'),
+    fillSeq: s.fillSeq + 1,
+  })),
   clear: () => set({ value: '' }),
 }));
 

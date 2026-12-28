@@ -1,5 +1,7 @@
 import { create } from 'zustand';
-import type { RelayedInbound } from '../systems/mpProtocol';
+import type { MpCheck } from '../systems/mpCheck';
+import type { RoomSaved, RoomBookmark } from '../systems/mpRoomSave';
+import type { RelayedInbound, PovFinalPayload } from '../systems/mpProtocol';
 
 // 联机实时会话态。【不持久化】——和 imageViewerStore 一样是 live 状态，刷新即断开重来。
 // 由 systems/mpClient.ts 在收到 WS 事件时写入；UI 订阅它。
@@ -7,19 +9,24 @@ import type { RelayedInbound } from '../systems/mpProtocol';
 export type MpRole = 'host' | 'player' | 'spectator' | null;
 export type MpStatus = 'idle' | 'connecting' | 'connected' | 'closed' | 'error';
 
-export interface MpSeat { seatId: string; name: string; playerId: string; hasCard?: boolean }
+export interface MpSeat { seatId: string; name: string; playerId: string; hasCard?: boolean; offlineUntil?: number }
 export interface MpSeatCard { seatId: string; name: string; snapshot: any | null }
 export interface MpComment { id: string; name: string; role: string; text?: string; at: number; share?: { kind: string; data: any } }
-export interface MpTurn { turnId: number; phase: string; inputs: Record<string, { name: string; text: string; at: number }> }
-export interface MpRoom { roomId: string; name: string; hostId: string; hostName: string; maxSeats: number; status: string; mode?: string }
+export interface MpTurn { turnId: number; phase: string; revision?: number; requestId?: string; check?: MpCheck; inputs: Record<string, { name: string; text: string; at: number; actionId?: string; hidden?: boolean }> }
+export interface MpRoom { protocolVersion?: 1 | 2; roomId: string; name: string; hostId: string; hostName: string; maxSeats: number; status: string; mode?: string; visibility?: string; privatePov?: boolean; lastCheck?: MpCheck; hostOfflineUntil?: number | null; lastRequestId?: string; resumedFrom?: string; resumedAt?: number }
+export interface MpSubmission { text: string; actionId: string; turnId: number; status: 'sending'|'confirmed'|'failed'; error?: string }
 // 分头行动·隐藏结局：集齐特定剧情道具（鼓励分头去支线搜集）才触发的跨玩家隐藏条件
 export interface HiddenCondition { id: string; title: string; requiredItems: string[]; reward: string; met?: boolean }
 
 // 深度接入回调槽：App.tsx 在 effect 里注册，把联机事件接进主聊天/AI 循环（Phase 1 第二步用）。
 export interface MpHandlers {
+  onSaveRoom?: () => void;
+  onResumeRoom?: (entry: RoomBookmark) => void;
+  onRoomSaved?: (entry: RoomSaved) => void;
+  onRoomSaveFailed?: (saveId: string, reason: string) => void;
   onWorld?: (payload: any, isReplay?: boolean) => void;   // 来宾：世界快照 → 同步世界态(+非replay时渲染本回合正文)
   onNarrativeLog?: (entries: { role: string; content: string }[]) => void;  // 中途加入：补看房主正文进度
-  onGuestJoin?: () => Promise<void>;     // 来宾进房：先完成单机备份，再接收房主状态
+  onGuestJoin?: (savedGuestId?: string) => Promise<void>;     // 来宾进房：先完成单机备份，再接收房主状态
   onGuestRestore?: () => Promise<void>;  // 来宾离开/关房：还原单机存档
   onStartRaid?: (boss: any) => void;  // 房主：开战组队讨伐 BOSS
   onRaidTally?: () => void;           // 房主：结算讨伐战利 ROLL 分配
@@ -31,10 +38,13 @@ export interface MpHandlers {
   onRelay?: (m: RelayedInbound) => void;  // 通用透传(赠予/分享/副本中继)——payload 按 event 收窄，见 mpProtocol RelayPayloads
   onGenHidden?: () => void;    // 隐藏结局：房主用 AI 编织跨玩家隐藏条件
   onTurnStarted?: (turn: MpTurn | null) => void;
+  onPovDelivery?: (payload: PovFinalPayload, replay: boolean) => void;
   onTurnResolved?: (turn: MpTurn | null) => void;
 }
 
 interface MpState {
+  saveBusy: boolean;
+  saveNotice: string;
   connectionId: number;   // 每次连接重新分配，同房重连也不复用旧请求
   status: MpStatus;
   role: MpRole;
@@ -43,6 +53,7 @@ interface MpState {
   seats: MpSeat[];
   cards: MpSeatCard[];
   turn: MpTurn | null;
+  submission: MpSubmission | null;
   comments: MpComment[];
   worldSnapshot: any | null;
   combatSnapshot: any | null;
@@ -71,6 +82,8 @@ interface MpState {
 }
 
 const INIT = {
+  saveBusy: false,
+  saveNotice: '',
   connectionId: 0,
   status: 'idle' as MpStatus,
   role: null as MpRole,
@@ -79,6 +92,7 @@ const INIT = {
   seats: [] as MpSeat[],
   cards: [] as MpSeatCard[],
   turn: null as MpTurn | null,
+  submission: null as MpSubmission | null,
   comments: [] as MpComment[],
   worldSnapshot: null as any,
   combatSnapshot: null as any,

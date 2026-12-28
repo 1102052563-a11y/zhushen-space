@@ -53,6 +53,19 @@ describe('正文预设接入本轮状态', () => {
     expect(buildNarrativePreset({ ...input, preset, mvu: true }).sysSegments[0].content).toBe('主角 阿木');
   });
 
+  it('精简 MVU 的正文编号表保留在场伙伴，未召唤宠物只读变量表中的简档', () => {
+    useNpc.setState({ npcs: {
+      G1: { ...defaultNpcRecord('G1'), name: '月犬', npcTag: '宠物', ownerId: 'B1', onScene: false },
+      G2: { ...defaultNpcRecord('G2'), name: '山狼', npcTag: '召唤物', ownerId: 'B1', onScene: true },
+      C1: { ...defaultNpcRecord('C1'), name: '石匠', npcTag: '随从', ownerId: 'B1', onScene: true },
+    } });
+    const prompt = buildNarrativePreset({ ...input, mvu: true }).sysPrompt;
+    expect(prompt).toContain('G2=山狼');
+    expect(prompt).toContain('C1=石匠');
+    expect(prompt).not.toContain('G1=月犬');
+    expect(buildNarrativePreset(input).sysPrompt).toContain('G1=月犬');
+  });
+
   it('登场名单只随按剧情演化的 NPC 重点策略启用，自定义同名变量优先', () => {
     const { settings } = useNpcEvo.getState();
     const prompt = () => buildNarrativePreset({ ...input, budget: new NarrativeBudget(classifyScene('balanced', '问路')) }).sysPrompt;
@@ -113,18 +126,55 @@ describe('正文预设接入本轮状态', () => {
     setSettlementWhitelist(['C1']);
     const ordinary = buildNarrativePreset(input);
     expect(ordinary.sysPrompt).not.toContain('<任务世界结算>');
+    expect(ordinary.sysPrompt).not.toContain('<本世界结算快照>');
     expect(ordinary.sysPrompt).not.toContain('<本世界结算统计>');
     expect(ordinary.sysPrompt).not.toContain('<演化检查>');
     const { sysSegments } = buildNarrativePreset({ ...input, userInput: '【结算任务】' });
     const tags = sysSegments.map(s => s.content.split('\n')[0]);
     const start = tags.indexOf('<任务世界结算>');
-    expect(tags.slice(start, start + 7)).toEqual([
+    expect(tags.slice(start, start + 8)).toEqual([
       '<任务世界结算>', '<世界结算思维链>', '<本世界锁定难度>', '<随从队友结算名单>',
-      '<本世界结算统计>', '<本世界综合评级建议>', '<装备生成总纲>',
+      '<本世界结算统计>', '<本世界综合评级建议>', '<本世界结算快照>', '<装备生成总纲>',
     ]);
     expect(sysSegments[start + 3].content).toContain('- 白松');
     expect(sysSegments[start + 3].content).not.toContain('- 蓝雪');
     expect(getSettlementWhitelist()).toEqual(['C1']);
+  });
+
+  it('结算前的世界之源为零时保留 0% 和已经完成的主线', () => {
+    useMisc.setState({ worldName:'白雾峡湾', worldTier:'一阶', tasks:[{ ...task, rings:[], status:'已完成' }] });
+    usePlayer.getState().setProfile({ worldSource:0 });
+    const userInput = '【结算任务】';
+    const { sysPrompt } = buildNarrativePreset({ ...input, userInput, budget:new NarrativeBudget(classifyScene('fast', userInput)) });
+    expect(sysPrompt).toContain('完成主线：1 条');
+    expect(sysPrompt).toContain('衍生世界「白雾峡湾」，锁定难度「一阶」，回归前已入账世界之源 0%');
+    expect(sysPrompt).toContain('不能仅凭世界之源或评级认定失败');
+  });
+
+  it('没有已完成任务且结算模板被替换时仍固定小数累计值', () => {
+    usePromptOverride.getState().setOverride('WORLD_SETTLEMENT_RULE', '沿用自定义结算模板');
+    useMisc.setState({ worldName:'雨港', worldTier:'二阶', tasks:[], archivedTasks:[] });
+    usePlayer.getState().setProfile({ worldSource:17.5 });
+    const { sysPrompt } = buildNarrativePreset({ ...input, userInput:'确认回归' });
+    usePlayer.getState().setProfile({ worldSource:0 });
+    expect(sysPrompt).toContain('沿用自定义结算模板');
+    expect(sysPrompt).not.toContain('<本世界结算统计>');
+    expect(sysPrompt).toContain('回归前已入账世界之源 17.5%');
+  });
+
+  it('沉浸档只省去明确否定的装备操作，保留交战、正向操作、原始档和自定义总纲', () => {
+    const social = '我不买装备，先向老板问路。';
+    const assemble = (userInput: string, previous = '', original = false) => {
+      const budget = new NarrativeBudget(classifyScene(original ? 'original' : 'immersive', userInput, previous));
+      return buildNarrativePreset({ ...input, userInput, mvu: true, budget }).sysPrompt;
+    };
+    expect(assemble(social)).not.toContain('<装备生成总纲>');
+    for (const action of ['我不买装备，改为修理装备。', '我不买装备，先开箱。', '【结算任务】', '查看装备', '我不买装备，先问问价格。'])
+      expect(assemble(action)).toContain('<装备生成总纲>');
+    expect(assemble(social, '敌人正在围攻。')).toContain('<装备生成总纲>');
+    expect(assemble(social, '', true)).toContain('<装备生成总纲>');
+    usePromptOverride.getState().setOverride('EQUIP_CODEX', '手写装备规则');
+    expect(assemble(social)).toContain('手写装备规则');
   });
 
   it('乐园与高阶角色不附加任务世界和低阶限制', () => {

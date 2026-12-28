@@ -5,8 +5,8 @@ import { useGame } from '../store/gameStore';
 import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
-import { createDraft, resolveCreation } from './characterCreation';
-import { initializeCreation } from './creationSession';
+import { createDraft, displayAge, resolveCreation, startingQuantity } from './characterCreation';
+import { buildOpening, initializeCreation } from './creationSession';
 import { computeMaxEp, computeMaxHp } from './derivedStats';
 
 const hero = resolveCreation({
@@ -22,6 +22,21 @@ describe('新角色建档', () => {
     useCharacters.setState({ characters: {} });
     useItems.setState({ items: [] });
     useNpc.setState({ npcs: {} });
+  });
+
+  it('年龄与开场一致，不重复单位，保留非数字描述和自定义模板的原值', () => {
+    const data = { ...hero, age: '28 岁' };
+    expect(['28 岁', '28', '28岁', undefined, '外观十八岁'].map(displayAge))
+      .toEqual(['28岁', '28岁', '28岁', '未知', '外观十八岁']);
+    expect(buildOpening(data)).toContain('28岁 · 木匠');
+    expect(buildOpening(data)).toContain('三小时');
+    expect(buildOpening(data, '${age}岁 / ${年龄}岁 / ${age}')).toBe('28岁 / 28岁 / 28 岁');
+  });
+
+  it('携带数量从预览到入包保持一致，错误值只给一件', () => {
+    expect([2, '2', -3, 0, 1.1, NaN, [], true, {}].map(startingQuantity)).toEqual([2, 2, 1, 1, 1, 1, 1, 1, 1]);
+    initializeCreation({ ...hero, startItems: [{ name: '普通干粮', quantity: '2' }] }, vi.fn());
+    expect(useItems.getState().items).toMatchObject([{ name: '普通干粮', quantity: 2 }]);
   });
 
   it('先写主角、路线、血蓝、天赋与背包，全部随从入队后再补全数值', () => {

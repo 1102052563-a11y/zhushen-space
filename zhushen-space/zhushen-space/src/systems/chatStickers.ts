@@ -77,7 +77,6 @@ export function stickerPacks(): StickerPack[] {
   if (cloudPack && cloudPack.stickers.length) out.unshift(cloudPack);      // 「⭐我的」最前，常用
   return out;
 }
-export function stickerPacksLoaded(): boolean { return _loaded; }
 
 /** 拉取 /stickers/manifest.json 合并文件包。幂等；失败(无 manifest/离线)则只用内置。 */
 export function loadStickerPacks(): Promise<void> {

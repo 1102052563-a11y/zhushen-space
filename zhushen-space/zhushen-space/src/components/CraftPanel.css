@@ -1,0 +1,59 @@
+.craft-book-button {
+  min-height: 34px;
+  padding: 5px 12px;
+  flex: none;
+  border: 1px solid rgb(var(--c-god) / .45);
+  border-radius: var(--realm-radius, 7px);
+  background: rgb(var(--c-god) / .07);
+  color: rgb(var(--c-god));
+  font-size: 13px;
+}
+.craft-book-button:enabled:hover, .craft-book-button[aria-pressed=true] { background: rgb(var(--c-god) / .17); }
+.craft-book-button:disabled { opacity: .45; cursor: not-allowed; }
+.craft-recipe {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  background: rgb(var(--c-panel));
+  border: 1px solid rgb(var(--c-edge));
+  border-radius: var(--realm-radius, 8px);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.craft-recipe > div { flex: 1 1 18rem; }
+.forge-craft .craft-qty {
+  width: 4.6em;
+  min-height: 34px;
+  appearance: textfield;
+  border: 1px solid rgb(var(--c-edge));
+  border-radius: 6px;
+  background: rgb(var(--c-void) / .7);
+  font-size: 13px;
+  text-align: center;
+  color: rgb(var(--c-ink));
+}
+.craft-qty::-webkit-inner-spin-button, .craft-qty::-webkit-outer-spin-button { appearance: none; }
+.craft-forecast, .craft-bill { color: rgb(var(--c-dim)); font-size: 12px; line-height: 1.6; }
+.craft-forecast strong, .craft-bill strong { color: rgb(var(--c-ink)); }
+.craft-bar { display: flex; height: 5px; border-radius: 4px; overflow: hidden; margin-block: 6px; }
+.craft-bar > i { background: currentColor; }
+.craft-chances { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 3px 7px; font-variant-numeric: tabular-nums; }
+.craft-bill {
+  padding: 10px 12px;
+  background: rgb(var(--c-god) / .06);
+  border-left: 2px solid rgb(var(--c-god) / .75);
+  font-size: 13px;
+}
+.craft-bill strong { display: inline-block; margin-right: 12px; }
+.craft-bill summary { cursor: pointer; color: rgb(var(--c-god)); margin-top: 4px; }
+.craft-bill p { margin-top: 4px; color: rgb(var(--c-ink)); }
+@media (max-width: 480px) {
+  .forge-craft [data-sheet-head] { padding: 8px 10px; }
+  .forge-craft .craft-book-button { padding-inline: 8px; }
+  .forge-craft .forge-stepper { flex-wrap: wrap; }
+  .forge-craft .craft-qty { min-height: 40px; font-size: 16px; width: 3.6em; }
+  .craft-chances span { display: grid; }
+}

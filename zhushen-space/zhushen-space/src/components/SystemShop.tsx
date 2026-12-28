@@ -1,6 +1,6 @@
 import { PanelMark } from './PanelChrome';
 import { ForgeEmpty } from './ForgeKit';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useItems, gradeNameClass, gradeBadgeClass } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
 import { buyShopItems, curKind, sellShopItems, shopScope, validSaleQuote, type SaleQuote, type ShopItem } from '../systems/shopSettlement';
@@ -55,7 +55,7 @@ export default function SystemShop({ onGenShop, onQuoteSell, onClose }: {
   function switchTab(t: 'buy' | 'sell') { setTab(t); setSel(new Set()); }
 
   const selected = [...sel];
-  const order = selected.flatMap(i => typeof i === 'number' && shop[i] ? [shop[i]] : []);
+  const order = useMemo(() => [...sel].flatMap(i => typeof i === 'number' && shop[i] ? [shop[i]] : []), [sel, shop]);
   const sales = selected.flatMap(id => typeof id === 'string' && validSaleQuote(quotes[id]) ? [quotes[id]] : []);
   const canSell = sales.length > 0 && sales.length === sel.size;
 

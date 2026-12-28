@@ -106,6 +106,8 @@ async function exercise(compare) {
   const baseline = process.argv.find(v => v.startsWith('--baseline='));
   const source = baseline ? resolve(baseline.slice(11)) : resolve(__dirname, '../src');
   const output = await build({
+    // 此处绕过 Vite 直接打包，存档模块所依赖的平台检测仍需网页构建环境。
+    define: { 'import.meta.env': JSON.stringify({ MODE: 'production', PROD: true, DEV: false, BASE_URL: '/' }) },
     stdin: { resolveDir: resolve(source, 'systems'), contents:
       'export { saveDb } from "./saveDb"; export { webReplaceMessages, webEditMessage, readWebWindow, webPatchMessages } from "./webMessageWindow";' },
     write: false, bundle: true, format: 'iife', platform: 'browser', globalName: 'storageTest',

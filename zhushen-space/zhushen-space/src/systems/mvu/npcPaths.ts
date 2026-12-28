@@ -1,5 +1,7 @@
 import { scenePresence } from './castScene';
 import { normalizeNpcLoadout } from './castLoadout';
+import { check, line, record } from './castFields';
+import { isRelaxedMvu } from './relaxed';
 
 type Data = Record<string, unknown>;
 const object = (v: unknown): v is Data => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -23,6 +25,35 @@ const legacyText = new Map([
   ['位置', '附加信息/位置'], ['种族', '附加信息/种族'], ['立场', '附加信息/立场'],
   ['所属势力', '附加信息/所属势力'], ['势力', '附加信息/所属势力'],
 ]);
+
+// 胸牌须有明确的中文前缀和分段数字，不能用它定位人物或绑定 UID。
+// 纯数字、C/G 编号、char_ 键和其他不明编号仍交给原来的保护字段校验。
+export function isNpcBadge(value: unknown): value is string {
+  return typeof value === 'string' && /^[\p{Script=Han}]{2,12}[·•]\d{1,6}(?:-\d{1,8}){1,2}$/u.test(value);
+}
+
+function newNpcDetails(raw: Data, note?: (message: string) => void): Data {
+  if (!isRelaxedMvu()) return raw;
+  const badge = isNpcBadge(raw.编号);
+  if (!badge && !Object.hasOwn(raw, '阵营') && !Object.hasOwn(raw, '动机')) return raw;
+  const row = { ...raw };
+  function move(key: string, target: Data, field: string) {
+    const label = (target === row ? '' : '附加信息/') + field;
+    const text = line(row[key], key);
+    check(!Object.hasOwn(target, field) || target[field] === text, '新人物的' + key + '与' + label + '冲突，请核对');
+    target[field] = text;
+    delete row[key];
+    note?.('新人物的' + key + '按' + label + '保存' + (key === '编号' ? '，人物编号由客户端分配' : ''));
+  }
+  if (Object.hasOwn(row, '动机')) move('动机', row, '当前动机');
+  if (badge || Object.hasOwn(row, '阵营')) {
+    const extra = Object.hasOwn(row, '附加信息') ? { ...record(row.附加信息, '附加信息') } : {};
+    if (Object.hasOwn(row, '阵营')) move('阵营', extra, '所属势力');
+    if (badge) move('编号', extra, '胸牌');
+    row.附加信息 = extra;
+  }
+  return row;
+}
 // 原卡允许用技能名、天赋名或装备部位作为键，内部新增仍走条目验证和槽位保护。
 function namedEntry(item: Data, field: string, actor: Data, base: string, note?: (message: string) => void) {
   const group = /^(技能|天赋|装备|物品栏|称号)\/([\p{Script=Han}\w·•-]{1,80})$/u.exec(field);
@@ -79,7 +110,9 @@ export function npcPathResolver(data: Data) {
     const [, root, key, suffix = ''] = match;
     if (root === '新增NPC') {
       if (key !== '-' || suffix) return item;
-      return { ...item, op: item.op === 'add' ? 'insert' : item.op, path: '/新增NPC/-' };
+      const op = item.op === 'add' ? 'insert' : item.op;
+      return { ...item, op, path: '/新增NPC/-',
+        ...(op === 'insert' && object(item.value) ? { value: newNpcDetails(item.value, note) } : {}) };
     }
     // 旧前端的在场表始终只允许使用原编号。
     if (root === '在场NPC') {
@@ -109,7 +142,7 @@ export function npcPathResolver(data: Data) {
         if (created.has(key)) throw Error(uid ? '同一原卡人物编号不能重复创建' : '同名 NPC 不能重复创建');
         created.add(key);
       }
-      return { ...item, op: 'insert', path: '/新增NPC/-', value };
+      return { ...item, op: 'insert', path: '/新增NPC/-', value: uid ? value : newNpcDetails(value, note) };
     }
     const field = legacyText.get(suffix.slice(1)) ?? suffix.slice(1);
     if (field === '在场' && item.op !== 'replace') throw Error('在场只能用 replace');

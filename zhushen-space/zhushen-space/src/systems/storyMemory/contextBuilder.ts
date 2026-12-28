@@ -43,9 +43,13 @@ export function buildStoryContext(catalog: Catalog, selected: Selection, cfg: St
   for (const g of groups) {
     for (const e of chosen.get(g) ?? []) {
       const body = g === 'largeSummaries' ? omitRepeated(e.detail(), details) : e.detail();
-      const key = body.split('｜').slice(1).join('｜') || body;
-      if (!body || seen.has(key)) continue;
-      seen.add(key);
+      if (!body) continue;
+      // 档案已按组内编号去重。人物、物品有相同备注或结尾，不代表同一条记录。
+      if (g === 'largeSummaries' || g === 'smallSummaries') {
+        const key = body.split('｜').slice(1).join('｜') || body;
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
       const lane = g === 'player' ? 'player' : g === 'characters' || g === 'items' ? 'actors' : 'history';
       lines.push({ lane, group: g, character: g === 'characters' ? e.id : undefined, content: `[${labels[g]} ${e.id}] ${body}` });
     }

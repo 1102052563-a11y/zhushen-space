@@ -14,6 +14,7 @@ export interface CompanionLike {
   realm?: string;
   onScene?: boolean;
   isDead?: boolean;
+  isFriend?: boolean;
   isBond?: boolean;       // 羁绊/开局随行（createCompanion）——主角核心随从
   partyMember?: boolean;  // 当前临时队友
   npcTag?: string;        // 标签：契约者/土著/随从/宠物/召唤物
@@ -50,11 +51,12 @@ export function isSettlingCompanion(n: CompanionLike): boolean {
 }
 
 /** 结算弹窗「候选随从」判据：比 isSettlingCompanion 宽——**不要求在场**（让玩家能手选離场的旧随从）。
- *  未死+有真名+(羁绊||临时队友||随从/宠物/召唤/眷属/伙伴标签)。契约者路人/土著仍不入选。 */
+ *  在场的契约者好友可手选，但不默认获得奖励。 */
 export function isCandidateCompanion(n: CompanionLike): boolean {
   if (!n || n.isDead) return false;
   if (!n.name || n.name === n.id) return false;
-  return !!(n.isBond || n.partyMember || /随从|宠物|召唤|眷属|伙伴/.test(n.npcTag || ''));
+  return !!(n.isBond || n.partyMember || /随从|宠物|召唤|眷属|伙伴/.test(n.npcTag || '') ||
+    (n.isFriend && n.onScene && /契约者/.test(n.npcTag || '')));
 }
 
 /** 本次真正参与结算的随从集合·单一来源（发点 + 结算卡点名共用，杜绝两处判据分叉）：

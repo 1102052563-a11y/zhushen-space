@@ -35,7 +35,7 @@ const NATIVE_ENTER = [
 ] as const;
 
 const CONTRACTOR_ENTER = [
-  '委托刚结了，来核对分成',
+  '委托刚结了，来归还借走的工具',
   '按先前约好的时辰来交货',
   '手头东西要出，正找买家',
   '路过此地，顺道歇脚',

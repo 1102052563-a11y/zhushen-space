@@ -1,9 +1,44 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { walletReset, walletAdjust, walletSeed, walletLedger } from './walletCore';
+import { walletReset, walletAdjust, walletSeed, walletLedger, walletTrail, restoreWalletTrail, walletSet, walletBalances } from './walletCore';
 
 // 乐园币流水：每笔增减 + 缘由 + 当时余额，折叠事件溯源日志算 running balance，最新在前。
 describe('walletLedger（货币流水·带缘由）', () => {
   beforeEach(() => walletReset());
+  it('导入后按原余额继续记账，历史和两个币种互不混淆', async () => {
+    walletSeed({ 乐园币: 12, 灵魂钱币: 5 });
+    walletSet({ 乐园币: 612 }, { reason: '剧情收支 · 完成任务 T_2', source: 'narrative', turn: 26 });
+    walletAdjust('乐园币', -20, { reason: '进货' });
+    walletAdjust('灵魂钱币', -1, { reason: '锻造' });
+    const live = { 乐园币: 592, 灵魂钱币: 4 };
+    const saved = walletTrail(live);
+    walletReset();
+    expect(await restoreWalletTrail(saved, live)).toBe(true);
+    expect(walletBalances()).toEqual(live);
+    expect(walletLedger('乐园币')[1]).toMatchObject({ balance: 612, delta: 600, turn: 26, reason: '剧情收支 · 完成任务 T_2' });
+    expect(walletLedger('灵魂钱币')[0]).toMatchObject({ balance: 4, delta: -1, reason: '锻造' });
+    walletAdjust('乐园币', -1);
+    expect(walletLedger('乐园币')[0].balance).toBe(591);
+    expect(walletTrail({ ...live, 乐园币: 590 })).toBeUndefined();
+    expect(walletTrail({ ...live, 乐园币: 591 })).toBeTruthy();
+  });
+  it('历史缺失、移植、前后不连续或伪造字段时不更改钱包', async () => {
+    walletSeed({ 乐园币: 12 });
+    const fake = [5, 26, '乐园币', 6, 12, '剧情', '回铃'];
+    for (const input of [undefined, 'xxx', [], [fake, fake], [[1, 2, '乐园币', 1, 13, '', '']], [[1, 2, '__proto__', 1, 12, '', '']]]) {
+      expect(await restoreWalletTrail(JSON.stringify(input), { 乐园币: 12 })).toBe(false);
+    }
+    expect(walletLedger()).toEqual([]);
+    expect(walletBalances()).toEqual({ 乐园币: 12 });
+  });
+  it('截取最新 300 笔时没有把起始余额算作额外收入', async () => {
+    walletSeed({ 乐园币: 70 });
+    for (let i = 0; i < 302; i++) walletAdjust('乐园币', 1);
+    const saved = walletTrail({ 乐园币: 372 });
+    walletReset();
+    expect(await restoreWalletTrail(saved, { 乐园币: 372 })).toBe(true);
+    expect(walletLedger()).toHaveLength(300);
+    expect(walletLedger().at(-1)).toMatchObject({ delta: 1, balance: 73 });
+  });
 
   it('★每笔增减带缘由 + running balance，最新在前；seed 基线不列', () => {
     walletSeed({ 乐园币: 100 });                          // 基线 100（不算流水）

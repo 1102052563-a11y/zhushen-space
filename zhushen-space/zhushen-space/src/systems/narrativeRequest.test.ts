@@ -1,7 +1,26 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiConfig } from '../store/settingsStore';
-import { attachImagesToLastUser, readNarrativeReply, sendNarrativeRequest } from './narrativeRequest';
+import { directScene, attachImagesToLastUser, readNarrativeReply, sendNarrativeRequest } from './narrativeRequest';
 import { NarrativeTimer } from './narrativeTiming';
+
+it('把控制权留在玩家手中，只在发给模型的最后一条输入后说明，保留多模态与原行动',()=>{
+  const marker={role:'system',content:'【行动边界】玩家作主'};
+  const old={role:'user',content:'买一枚硬币'};
+  const player={role:'user',content:'# 轮回乐园·开局\n天赋：辨弦'};
+  const messages=[marker,old,{role:'system',content:'【MVU 随正文更新 · 当前回合】'},player];
+  const direct=directScene(messages);
+  expect(direct[1]).toBe(old);
+  expect(direct.at(-1)?.content).toContain('第一步由我');
+  expect(direct.at(-1)?.content).toContain('不要额外的结算标签');
+  expect(player.content).not.toContain('旁白要求');
+  const img=attachImagesToLastUser([marker,old],['a.png']);
+  const parts=directScene(img).at(-1)?.content;
+  expect(parts).toHaveLength(3);
+  expect(parts?.[1]).toEqual({type:'image_url',image_url:{url:'a.png'}});
+  expect(img.at(-1)?.content).toHaveLength(2);
+  const ordinary=[old,player];
+  expect(directScene(ordinary)).toBe(ordinary);
+});
 
 const endpoint: ApiConfig = {
   baseUrl: 'https://example.invalid/v1', apiKey: 'mock', modelId: 'first',
@@ -14,6 +33,27 @@ const options = (controller = new AbortController()) => ({
 const reply = { choices: [{ message: { content: '门开了' } }], usage: { prompt_tokens: 3, completion_tokens: 7 } };
 
 describe('正文请求与读取', () => {
+  it.each([true, false])('分离推理和元数据，记录只接收正式文本，流式=%s', async useStream => {
+    const capture = vi.fn();
+    const raw = JSON.stringify({ choices: [{ message: { reasoning_content: '隐藏草稿', content: '门开了' } }] });
+    const response = new Response(useStream ? 'data: ' + raw + '\ndata: [DONE]\n' : raw);
+    const result = await readNarrativeReply({ response, model: 'test', protocol: 'openai' }, { ...options(), useStream, capture });
+    expect(result).toMatchObject({ reply: '门开了', raw: useStream ? '门开了' : raw });
+    expect(capture.mock.calls).toEqual([['门开了']]);
+  });
+
+  it.each([
+    ['{"choices":[{"message":{"reasoning_content":"隐藏草稿","content":null}}]}', '仅返回推理'],
+    ['{"error":{"message":"服务故障"},"thinking":"隐藏草稿"}', '服务故障'],
+    ['{"reasoning_content":"隐藏草稿"', '完整的 JSON'],
+  ])('非流式失败时不记录响应封装，分类为 %s', async (raw, problem) => {
+    const capture = vi.fn();
+    const response = new Response(raw);
+    await expect(readNarrativeReply({ response, model: 'test', protocol: 'openai' }, { ...options(), capture }))
+      .rejects.toThrow(problem);
+    expect(capture).not.toHaveBeenCalled();
+  });
+
   it('图片只挂到最后一条 user，保留原始历史和 assistant 预填', () => {
     const history = [
       { role: 'user', content: '前一轮' }, { role: 'user', content: '当前行动' },
@@ -46,6 +86,18 @@ describe('正文请求与读取', () => {
     expect(await readNarrativeReply(result, opts)).toMatchObject({
       reply: '门开了', aborted: false, usage: { prompt: 3, completion: 7, total: 10 },
     });
+  });
+
+  it('兼容接口的正文尊重显式思考档位，未选时保持原参数和输出长度', async () => {
+    for (const effort of [undefined, 'low'] as const) {
+      const send = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(reply));
+      await sendNarrativeRequest({
+        ...options(), apiChain: [{ ...endpoint, modelId: 'gemini-4-carbon', reasoningEffort: effort }],
+      }, send);
+      const body = JSON.parse(String(send.mock.calls[0][1]?.body));
+      expect(body.reasoning_effort).toBe(effort);
+      expect(body.max_tokens).toBe(60000);
+    }
   });
 
   it('限流时在同接口重试，普通错误切备用接口，用成功接口的协议解析响应', async () => {

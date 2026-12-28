@@ -1,3 +1,4 @@
+import { presetForPace } from './narrativePace';
 import { checkNarrativeSignal } from './narrativeRequest';
 import { useCombat } from '../store/combatStore';
 import { useMp } from '../store/multiplayerStore';
@@ -69,45 +70,25 @@ export async function loadNarrativeSources(userText: string, rows: readonly Hist
 
 interface PlanRequest {
   sources: Awaited<ReturnType<typeof loadNarrativeSources>>;
-  settings: Pick<ReturnType<typeof useSettings.getState>, 'narrativePromptMode' | 'plotGuidance'>;
+  settings: Pick<ReturnType<typeof useSettings.getState>, 'narrativePromptMode'> & { compactNarrative?: boolean };
   userText: string;
   preset?: TextGenPreset;
   opts: NarrativeOptions;
   narrateOnly: boolean;
-  isOutline: boolean;
   signal: AbortSignal;
   buildPresetMessages(preset: TextGenPreset | undefined, ctx: string, user: string, budget?: NarrativeBudget, mvu?: boolean): PresetMessages;
-  runPlotGuidance(text: string): Promise<string>;
-  guidanceLooksLikeNarrative(text: string): boolean;
 }
 
-/** 规划读完整的命中列表，正文预算由规划结果决定。原始模式保留原有的宏求值顺序。 */
-export async function planNarrative(request: PlanRequest) {
-  const { userText, preset, opts, narrateOnly, isOutline, signal, settings, buildPresetMessages,
-    runPlotGuidance, guidanceLooksLikeNarrative } = request;
+/* 按当前行动和场景分配正文预算，先筛选世界书，再展开预设。 */
+export function planNarrative(request: PlanRequest) {
+  const { userText, preset, opts, narrateOnly, signal, settings, buildPresetMessages } = request;
   const { wbHits, novelVecText, textWorldBooks, homeBare, lastAssistant, matchCtx } = request.sources;
   checkNarrativeSignal(signal);
   let { wbKeywordText, worldInfoText } = request.sources;
-  const measure = opts.ordinary && !narrateOnly && !opts.task
+  const measure = opts.ordinary && !narrateOnly
     && useMp.getState().status !== 'connected' && !opts.images?.length;
-  let planEvidence = '';
-  // 原始模式及特殊流程维持原有宏求值顺序。普通正文只构建一次预设。
-  const originalPreset = !measure || settings.narrativePromptMode === 'original'
-    ? buildPresetMessages(preset, worldInfoText, userText) : undefined;
-  // 剧情指导（开启时）：正文生成【前】先跑一次，产出剧情优化建议 → 像叙事回忆一样注入主正文，由主正文据此写（仅一次正文生成）
-  let guidanceBlock: { role: 'system'; content: string }[] = [];
-  if (settings.plotGuidance && !isOutline) {
-    let g = opts.guidance !== undefined ? opts.guidance : await runPlotGuidance(userText);   // 审核窗已确认则用玩家编辑版，否则现生成
-    if (opts.guidance === undefined && guidanceLooksLikeNarrative(g)) {   // 现生成的指导跑偏成正文→丢弃不注入（防"正文里再嵌一篇正文"串味）；玩家审核过的编辑版不拦
-      console.warn('[剧情指导] 产出疑似正文而非建议，已丢弃本回合注入（请检查 设置→正文生成→剧情指导 的自定义提示词是否误填了正文预设）');
-      g = '';
-    }
-    checkNarrativeSignal(signal);
-    planEvidence = g;
-    if (g) guidanceBlock = [{ role: 'system', content: `<剧情指导>\n（本回合写作建议·仅"剧情方向"参考）\n${g}\n\n（以上仅为剧情方向建议：把方向自然融入正文即可，勿照抄成对白/旁白/标题。⚠️正文的输出格式与一切结构模块——状态栏／时间结算／【主角资源】等世界书与预设规定的模块——一律照常严格输出，不得因本建议而省略、简化或改变格式。本建议只影响"写什么剧情"，不影响"怎么排版输出"。）\n</剧情指导>` }];
-  }
   const budget = measure ? new NarrativeBudget(classifyScene(settings.narrativePromptMode, userText,
-    lastAssistant, useCombat.getState().battle.active, planEvidence)) : undefined;
+    lastAssistant, useCombat.getState().battle.active)) : undefined;
   const wbEntries = budget?.active
     ? selectWorldEntries(textWorldBooks, wbHits, budget.scene, userText, budget.bookLimit, homeBare)
     : wbHits;
@@ -126,9 +107,10 @@ export async function planNarrative(request: PlanRequest) {
       content: bookRow(e),
       depth: typeof e.depth === 'number' ? e.depth : 4,
     }));
-  const blocks = originalPreset ?? buildPresetMessages(preset, worldInfoText, userText, budget);
-  return { blocks, budget, guidanceBlock, wbDepthInjections, wbEntries, matchCtx,
+  const compact = !narrateOnly && settings.compactNarrative === true;
+  const blocks = buildPresetMessages(presetForPace(preset, compact), worldInfoText, userText, budget);
+  return { blocks, compact, budget, wbDepthInjections, wbEntries, matchCtx,
     worldInfoText, wbKeywordText, novelVecText, wbHits, textWorldBooks };
 }
 
-export type NarrativePlan = Awaited<ReturnType<typeof planNarrative>>;
+export type NarrativePlan = ReturnType<typeof planNarrative>;

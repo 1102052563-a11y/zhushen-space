@@ -3,6 +3,7 @@ import type { PovDraftPayload, PovOutlinePayload, PovFinalPayload, RelayedInboun
 
 export interface PovAction { id: string; name: string; text: string }
 type Branches = Record<string, string>;
+export type PublishBranches = (finals: PovFinalPayload[]) => Promise<boolean>;
 type PovEvent = 'pov_outline' | 'pov_draft' | 'pov_final';
 type Room = Pick<ReturnType<typeof useMp.getState>, 'status' | 'role' | 'room' | 'turn' | 'cards' | 'seats' | 'mySeatId'>;
 export interface PovRuntime {
@@ -16,7 +17,7 @@ export interface PovRuntime {
   derive(roster: PovAction[], signal: AbortSignal): Promise<Branches>;
   narrate(outline: string, signal: AbortSignal): Promise<string | undefined>;
   render(outline: string, guest: PovAction, others: string[], signal: AbortSignal): Promise<string>;
-  align(drafts: Branches, roster: PovAction[], signal: AbortSignal): Promise<Branches>;
+  align(drafts: Branches, roster: PovAction[], signal: AbortSignal, privateOutlines?: Branches): Promise<Branches>;
   commit(text: string, id: number, turnId: number, startNext: boolean): void;
   evolve(text: string, id: number): void;
 }
@@ -30,6 +31,7 @@ type TurnIdentity = {
   role: 'player' | 'host';
 };
 type Round = TurnIdentity & {
+  locked?: boolean;
   roundId?: string;
   messageId: number;
   controller: AbortController;
@@ -98,7 +100,7 @@ export function createPovRounds(io: PovRuntime) {
   function sync() {
     const room = io.state();
     if (completed && !sameTurn(room, completed)) completed = undefined;
-    if (active && !sameTurn(room, active)) close(active, true);
+    if (active && (!sameTurn(room, active) || (active.locked && room.turn?.phase === 'collecting'))) close(active, true);
   }
 
   async function hostStages(round: Round, roster: PovAction[]) {
@@ -124,30 +126,27 @@ export function createPovRounds(io: PovRuntime) {
     if (signal.aborted) return;
     drafts.HOST = mine || hostOutline;
     io.busy('🧭 主控对齐冲突…');
-    const finals = await io.align(drafts, roster, signal);
+    const finals = await io.align(drafts, roster, signal, io.state().room?.privatePov ? outlines : undefined);
     if (signal.aborted) return;
 
-    // 每人可读队友的经历，来宾只按自己的支线演化，房主按全队合并稿演化共享世界。
+    // 独立见闻只投递本人正文。来宾按自己的支线演化，房主按合并稿演化共享世界。
     const finalOf = (id: string) => finals[id] || drafts[id] || outlines[id] || '';
     function viewFor(selfId: string) {
       const mine = finalOf(selfId);
+      if (io.state().room?.privatePov) return mine;
       const others = roster.filter(y => y.id !== selfId).map(y => {
         const text = finalOf(y.id);
         return text ? `◆ ${y.name}\n${text}` : '';
       }).filter(Boolean).join('\n\n');
       return others ? `${mine}\n\n──────────\n【其他队友·本回合分头见闻】\n\n${others}` : mine;
     }
-    for (const g of guests) {
-      if (signal.aborted) return;
-      io.relay('pov_final', { roundId, toSeatId: g.id, text: viewFor(g.id) || '（生成失败）', evoText: finalOf(g.id) });
-    }
+    const deliveries = guests.map(g => ({ roundId, toSeatId: g.id, text: viewFor(g.id) || '（生成失败）', evoText: finalOf(g.id) }));
     if (signal.aborted) return;
     const combined = roster.map(x => `【${x.name}】\n${finals[x.id] || drafts[x.id] || ''}`).join('\n\n');
-    io.replace(messageId, viewFor('HOST') || hostOutline);
-    return combined;
+    return { combined, deliveries, view: viewFor('HOST') || hostOutline };
   }
 
-  async function runPovTurn(hostText: string, inputsSnapshot?: MpTurn['inputs']) {
+  async function runPovTurn(hostText: string, inputsSnapshot: MpTurn['inputs'] | undefined, publish: PublishBranches) {
     const room = io.state();
     if (active || room.status !== 'connected' || room.role !== 'host' || !room.room) return;
     // 房主点击发送时的输入优先，开启下一轮可能已清空 store 里的输入。
@@ -170,9 +169,9 @@ export function createPovRounds(io: PovRuntime) {
     const interrupted = new Promise<undefined>(resolve => {
       round.controller.signal.addEventListener('abort', () => resolve(undefined), { once: true });
     });
-    let combined: string | undefined;
+    let result: Awaited<ReturnType<typeof hostStages>>;
     try {
-      combined = await Promise.race([hostStages(round, roster), interrupted]);
+      result = await Promise.race([hostStages(round, roster), interrupted]);
       if (active !== round) return;
     } catch (e) {
       if (active !== round) return;
@@ -181,14 +180,19 @@ export function createPovRounds(io: PovRuntime) {
     } finally {
       close(round);
     }
-    if (combined != null) io.commit(combined, messageId, turnId, room.seats.length > 0);
+    if (!result) return;
+    // 服务器一次接收全部终稿和世界快照。确认前不写回本地演化。
+    const accepted = await publish(result.deliveries);
+    if (io.state().room?.roomId !== room.room.roomId || io.state().role !== 'host') return;
+    io.replace(messageId, accepted ? result.view : '（分头正文尚未取得房间确认，请核对回合后再继续。）');
+    if (accepted) io.commit(result.combined, messageId, turnId, room.seats.length > 0);
   }
 
   async function onOutline(p: PovOutlinePayload, room: Room) {
     if (!room.room || active || completed) return;
     const round: Round = {
       roomId: room.room.roomId, role: 'player', turnId: room.turn?.turnId ?? 0,
-      seatId: p.toSeatId, roundId: p.roundId, controller: new AbortController(),
+      seatId: p.toSeatId, roundId: p.roundId, controller: new AbortController(), locked: room.turn?.phase === 'generating',
       messageId: io.append('🎬 你的分头正文推演中……'),
     };
     active = round;
@@ -235,5 +239,19 @@ export function createPovRounds(io: PovRuntime) {
     else onFinal(m.payload, room);
   }
 
-  return { runPovTurn, onRelay, sync, dispose };
+  function deliver(p: PovFinalPayload, replay: boolean) {
+    const room = io.state();
+    if (room.status !== 'connected' || room.role !== 'player' || room.mySeatId !== p.toSeatId || !p.text) return;
+    if (replay) {
+      // 与共享正文回放一致，仅恢复阅读记录，避免将旧回合物品演化到当前进度。
+      io.append('【断线补回 · 分头见闻】仅补回正文，请核对角色与物品变化。\n' + p.text);
+      return;
+    }
+    if (active) onFinal(p, room);
+    else {
+      const id = io.append(p.text);
+      io.evolve(p.evoText || p.text, id);
+    }
+  }
+  return { runPovTurn, onRelay, deliver, sync, dispose };
 }

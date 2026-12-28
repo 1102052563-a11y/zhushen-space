@@ -4,6 +4,7 @@ import * as api from '../apiChat';
 import { loadNarrativeSources } from '../narrativeSources';
 import { insertMvuPrompt, mvuWorldHeader } from './narrative';
 import { requestMvuUpdate, splitMvuRequest } from './request';
+import { failureIssue } from './settlementGroups';
 
 vi.mock('../novelVec', () => ({ retrieveNovel: vi.fn(async () => []) }));
 const settings = useSettings.getState();
@@ -14,6 +15,17 @@ const signal = new AbortController().signal;
 afterEach(() => {
   vi.restoreAllMocks();
   useSettings.setState(settings, true);
+});
+
+it('整轮重算沿用独立接口的 JSON 选项，仍保留完整正文', async () => {
+  useSettings.setState({ variableJson: true });
+  const prompt = insertMvuPrompt([{ role: 'system', content: '规则' }, { role: 'user', content: input }], input, true);
+  const request = splitMvuRequest(prompt, input, [ep]).mvuUpdate!;
+  const call = vi.spyOn(api, 'apiChatFallback').mockResolvedValueOnce({ api: ep, content: '{"更新":[]}' });
+  await requestMvuUpdate({ ...request, reroll: true }, '穿过山谷。', signal);
+  const [, messages, opts] = call.mock.calls[0];
+  expect(opts?.extraForApi?.(ep)).toMatchObject({ response_format: { type: 'json_object' } });
+  expect(messages.some(row => row.content.includes('穿过山谷。'))).toBe(true);
 });
 
 it.each([true, false])('检查点恢复后按原命中条目分配世界书，独立生成=%s', async separate => {
@@ -58,6 +70,23 @@ it('正文生成后若所选预设缺失，保留剧情，提示重新选择且�
   const result = await requestMvuUpdate({ prompt: '协议', input, world: '规则', apiChain: [ep] }, '到达', signal);
   expect(result).toMatchObject({ world: '规则', update: '', pending: expect.stringContaining('预设') });
   expect(send).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['等待模型首包超时（300 秒）', '等待首包超时'],
+  ['模型返回中断，已连续 120 秒未收到数据', '接收数据中断超时'],
+  ['模型请求达到总时限', '达到请求总时限'],
+  ['模型返回中断，已连续 120 秒无有效增量', '接收数据中断超时'],
+  ['模型请求达到总时限（仅收到推理，未收到正式内容）', '仅收到推理，没有正式更新'],
+])('变量接口 %s 单列接口原因，不当作格式错误，也不回显异常或追加请求', async (reason, expectText) => {
+  const send = vi.spyOn(api, 'apiChatFallback').mockRejectedValue(new DOMException(reason + ' 禁止回显', 'TimeoutError'));
+  const result = await requestMvuUpdate({ prompt: '协议', input, apiChain: [ep] }, '到达', signal);
+  expect(result.pending).toContain(expectText);
+  expect(result.pending).not.toContain('禁止回显');
+  expect(result.update).toBe('');
+  expect(failureIssue(result.pending!)).toMatchObject({ code: 'MVU-101', module: '变量接口' });
+  expect(failureIssue('标签错位').code).toBe('MVU-100');
+  expect(send).toHaveBeenCalledOnce();
 });
 
 it('已保存的正文只有模型拒答时不为补录或重算额外请求变量', async () => {

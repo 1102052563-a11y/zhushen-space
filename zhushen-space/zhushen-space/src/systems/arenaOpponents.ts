@@ -6,7 +6,7 @@ import { useCanonRoute } from '../store/canonRouteStore';
 import { useCharacters } from '../store/characterStore';
 import { getPrompt } from '../store/promptOverrideStore';
 import { ARENA_LADDER_RULE, ARENA_OPPONENT_RULE, EQUIP_CODEX } from '../promptRules';
-import { ladderBadge, effectiveTier as arenaEffectiveTier, type ArenaDef as ArenaDefType, type LadderEntry as ArenaLadderEntry } from './arena';
+import { ladderBadge, playerLadderEntry, effectiveTier as arenaEffectiveTier, type ArenaDef as ArenaDefType, type LadderEntry as ArenaLadderEntry } from './arena';
 import { apiChatFallback } from './apiChat';
 import { arenaChain } from './arenaSettlement';
 import { normalizeTier, lvFromRealm } from './derivedStats';
@@ -123,12 +123,13 @@ export async function runArenaLadderPhase(arenaId: string, def: ArenaDefType, ra
   const prof = usePlayer.getState().profile;
   const pTier = arenaEffectiveTier(prof.tier, prof.level);
   const playerRank = seeded.playerRank;
+  const opponentRanks = ranks.filter(r => r !== playerRank);
   const kindText = def.kind === 'tree' ? '树之竞技场(跨乐园/虚空/超脱·七阶+)' : def.kind === 'championship' ? '强者争霸战(跨乐园顶级赛事)' : '乐园内部竞技场';
-  const user = `# 竞技场信息\n名称：${def.name}\n类型：${kindText}\n主角阶位：${pTier}\n\n# 待生成名次列表\n${ranks.join('、')}`;
+  const user = `# 竞技场信息\n名称：${def.name}\n类型：${kindText}\n主角阶位：${pTier}\n\n# 待生成名次列表\n${opponentRanks.join('、')}`;
   let entries: ArenaLadderEntry[] = [];
   const responseCheck = generationScope();
   try {
-    const { content } = responseCheck.watch(await apiChatFallback(arenaChain(), [{ role: 'system', content: ARENA_LADDER_RULE }, { role: 'user', content: user }], { promptTask: 'arenaLadder', timeoutMs: 60000, signal: live.signal }));
+    const { content } = !opponentRanks.length ? { content: '[]' } : responseCheck.watch(await apiChatFallback(arenaChain(), [{ role: 'system', content: ARENA_LADDER_RULE }, { role: 'user', content: user }], { promptTask: 'arenaLadder', timeoutMs: 60000, signal: live.signal }));
     const arr = parseArenaArray(content);
     if (arr.length) {
       const byRank = new Map<number, any>();
@@ -147,9 +148,7 @@ export async function runArenaLadderPhase(arenaId: string, def: ArenaDefType, ra
   // 挑战结算或切换角色后，不能用旧窗口覆盖刚取得的新名次。
   if (!live() || useArena.getState().ladders[arenaId] !== seeded || !useArena.getState().config.enabled) return;
   if (entries.length === 0) entries = ranks.map((r) => ({ rank: r, name: `契约者#${r}`, tier: prof.tier || '', job: '', strength: '', badge: ladderBadge(def.kind, r) }));
-  for (const e of entries) {
-    if (e.rank === playerRank) { e.isPlayer = true; e.name = prof.name || '我'; e.tier = pTier; e.job = prof.profession || e.job; e.strength = prof.bioStrength || e.strength; e.badge = ladderBadge(def.kind, e.rank); }
-  }
+  entries = entries.map(e => e.rank === playerRank ? playerLadderEntry(e.rank, def.kind, usePlayer.getState().profile) : e);
   // 🛤 原著路线：白夜挂榜（同阶·乐园内部竞技场）——占最靠前的非主角名次，实力随站点查表；"他在你前头"的压迫感零成本常驻
   try {
     const CR = useCanonRoute.getState();
@@ -196,7 +195,7 @@ export async function scoutArenaOpponent(def: ArenaDefType, entry: ArenaLadderEn
     const npc = useNpc.getState();
     const cid = npc.createArchivedContractor({ name: entry.name, tier: entry.tier, job: entry.job, persona: entry.persona, strength: entry.strength, tag: '竞技对手' });
     const a = (v: any, d = 30) => Math.max(1, Math.min(99, parseInt(String(v), 10) || d));
-    const patch: any = { isDead: false, onScene: true, archived: false, npcTag: '竞技对手', arenaRank: `${def.name}·第${entry.rank}名` };
+    const patch: any = { isDead: false, onScene: false, archived: false, npcTag: '竞技对手', arenaRank: `${def.name}·第${entry.rank}名` };
     patch.realm = stripDeadWords(flattenAiText(j.realm)).slice(0, 60) || `${entry.tier}|${entry.job || '竞技强者'}`;
     if (j.personality) patch.personality = flattenAiText(j.personality).slice(0, 300);
     if (j.appearance) patch.appearance5 = flattenAiText(j.appearance).slice(0, 300);

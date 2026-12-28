@@ -8,7 +8,7 @@ import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { buildTreePlan, treePlanRequest, treeDetailRequest, type TreeRequest } from '../systems/treePlan';
 import { apiChatFallback } from '../systems/apiChat';
 import { generationScope, reportGenerationFailure } from '../systems/generationDiagnostics';
-import { lenientJsonParse } from '../systems/stateParser';
+import { parseLastObjectReply } from '../systems/modelJson';
 import { SKILLTREE_STRUCT_PROMPT, SKILLTREE_SKILLS_PROMPT, SKILLTREE_NODES_PROMPT } from '../promptRules';
 import { SkillEditForm, TraitEditForm } from './CharEditForms';
 import ApiRoutePicker from './ApiRoutePicker';
@@ -29,29 +29,6 @@ function download(name: string, data: string) {
   const a = document.createElement('a');
   a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-/* 从 AI 回复里抠出 JSON 本体（容忍 markdown 代码块/前后废话/思考模型的整段思维链）。
-   思维链里常有零碎 {…}，故优先取代码块、再用「从末尾配平括号」抓最后一个完整 JSON 对象，最后才退首{到末}。 */
-function extractJson(text: string): string {
-  let s = String(text ?? '');
-  // 1) 优先取最后一个 ```json … ``` / ``` … ``` 代码块（模型常把最终答案放代码块）
-  const fences = [...s.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)];
-  for (let k = fences.length - 1; k >= 0; k--) { const blk = fences[k][1].trim(); if (blk.includes('{')) { s = blk; break; } }
-  s = s.replace(/```json/gi, '').replace(/```/g, '').trim();
-  // 2) 从最后一个 } 往回配平括号，取最后一个完整 JSON 对象（绕开思维链里的零碎 {}）
-  const end = s.lastIndexOf('}');
-  if (end >= 0) {
-    let depth = 0;
-    for (let k = end; k >= 0; k--) {
-      const c = s[k];
-      if (c === '}') depth++;
-      else if (c === '{') { depth--; if (depth === 0) return s.slice(k, end + 1); }
-    }
-  }
-  // 3) 兜底：首 { 到末 }
-  const i = s.indexOf('{'), j = s.lastIndexOf('}');
-  return (i >= 0 && j > i) ? s.slice(i, j + 1) : s;
 }
 
 export default function SkillTreeManager() {
@@ -204,7 +181,7 @@ export default function SkillTreeManager() {
       flash('① 生成结构骨架中…（约 10~30 秒）');
       const request: TreeRequest = { type: 'skill', profession: prof, count: nBr, trunk: genTrunk, ref, desc };
       const { content: c1 } = planTrace.watch(await call('skillTreePlan', SKILLTREE_STRUCT_PROMPT, treePlanRequest(request), !!webSearch));
-      const structure = lenientJsonParse(extractJson(c1));
+      const structure = parseLastObjectReply(c1);
       if (structure === undefined) throw Error('未能解析结构 JSON，请检查返回是否完整');
       const raw1 = buildTreePlan(structure, request);
       const rawNodes = raw1.nodes;
@@ -222,7 +199,7 @@ export default function SkillTreeManager() {
         const batchTrace = generationScope('技能树 · 详写技能 ' + (bi + 1) + '/' + batches.length);
         try {
           const { content: c2 } = batchTrace.watch(await call('skillTreeFill', SKILLTREE_SKILLS_PROMPT, skillMsg, !!webSearch));   // 详写也走联网搜索(还原真实技能)
-          const raw2: any = lenientJsonParse(extractJson(c2));
+          const raw2: any = parseLastObjectReply(c2);
           if (raw2 === undefined) throw Error('未能解析技能详写 JSON，请检查返回是否完整');
           // 兼容 {skills:[...]} 或直接 [...] 或 {nodeId:{skill}} 等形态
           const arr = Array.isArray(raw2?.skills) ? raw2.skills : (Array.isArray(raw2) ? raw2 : []);
@@ -319,7 +296,7 @@ export default function SkillTreeManager() {
       const ctx = JSON.stringify({ 职业: tree.profession, 标题: tree.title, 流派: tree.branches.map((b) => ({ id: b.id, name: b.name })) });
       const userMsg = `职业上下文：${ctx}\n\n主角的要求：${req}\n\n请【只重写】以下 ${picked.length} 个节点（按 id 一一对应、覆盖全部）：\n${JSON.stringify(payload)}`;
       const { content: c } = rewriteTrace.watch(await callSkilltree(SKILLTREE_NODES_PROMPT, userMsg));
-      const raw: any = lenientJsonParse(extractJson(c));
+      const raw: any = parseLastObjectReply(c);
       const arr: any[] = Array.isArray(raw?.nodes) ? raw.nodes : (Array.isArray(raw) ? raw : (Array.isArray(raw?.skills) ? raw.skills : []));
       if (!arr.length) {
         rewriteTrace.fail(raw === undefined ? '未能解析节点重写 JSON，请检查返回是否完整' : '未返回有效的 nodes 数组');

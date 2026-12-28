@@ -9,6 +9,7 @@ export interface TurnPoint { id: string; before: number }
 export interface ManualUndo {
   turn: number;
   point?: TurnPoint | null;
+  keepContacts?: boolean;
   /** 仅持久化已挂起的本次恢复可传入 suspended，回合及楼层身份仍须一致。 */
   current?(phase?: 'suspended'): boolean;
 }
@@ -29,7 +30,7 @@ export function newTurnPoint(before: number): TurnPoint {
 const progress = new Set([
   'zhushen-save-v1', 'drpg-items', 'drpg-ledger', 'drpg-characters', 'drpg-npc', 'drpg-player-evo',
   'drpg-faction', 'drpg-team', 'drpg-territory', 'drpg-cosmos', 'drpg-variables',
-  'drpg-calendar', 'drpg-arc', 'drpg-canon-route', 'drpg-locations', 'drpg-resource', 'drpg-loadout',
+  'drpg-calendar', 'drpg-canon-route', 'drpg-locations', 'drpg-resource', 'drpg-loadout',
   'drpg-turn-insight', 'drpg-field-history', 'drpg-outfit', 'drpg-memory',
 ]);
 

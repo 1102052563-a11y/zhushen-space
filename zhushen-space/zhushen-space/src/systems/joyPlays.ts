@@ -29,9 +29,6 @@ export async function loadJoyPlays(): Promise<JoyPlayLib> {
   return _loading;
 }
 
-/** 同步取已加载的库（未加载=null；UI 打开选择器时先 await loadJoyPlays） */
-export function getLoadedPlays(): JoyPlayLib | null { return _lib; }
-
 /** 展开 ST 变体宏 {{random::A::B::C}} → 随机取一支。
     内层优先（正文体内不含 `{{` 才匹配）+ 多遍处理嵌套；收尾清理源数据里个别未闭合的残破标记。 */
 export function expandStMacros(text: string, rand: () => number = Math.random): string {

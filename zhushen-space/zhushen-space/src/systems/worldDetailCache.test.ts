@@ -46,7 +46,7 @@ describe('世界详情缓存', () => {
     const other = await getWorldDetail('海岛1');
     expect((await getWorldDetail('海岛2'))?.plot).toBe('玩家在本机修订');
     trimIdleCaches();
-    expect(buildWorldDetailInjection({ mode: 'full' })[0].content).toContain('剧情0');
+    expect(buildWorldDetailInjection()[0].content).toContain('剧情0');
     expect(await getWorldDetail('海岛0')).toBe(first);
     expect(await getWorldDetail('海岛1')).toEqual(other);
     expect((await getWorldDetail('海岛2'))?.plot).toBe('玩家在本机修订');

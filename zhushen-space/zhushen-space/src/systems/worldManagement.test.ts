@@ -11,6 +11,7 @@ import { activateWorldCard, worldEntryText, buildWorldviewInjection } from './wo
 import { readProfessionQuests } from './worldCards';
 import { worldNarrative, generateWorldSummary } from './worldSummaries';
 import { createWorldRequests } from './worldRequests';
+import { snapshotWorldCard } from './worldCardSnapshot';
 import { cancelBackground, captureBackground } from './backgroundTasks';
 import * as api from './apiChat';
 
@@ -33,6 +34,38 @@ afterEach(() => {
   restore.forEach(fn => fn());
 });
 
+it('生成世界观后再改名单和落点：记录、入场消息和提示词一致，忽略旧名单', () => {
+  const initial = { ...world('云苔荒原'), contractorDist: '轮回1人（主角）', entryPoint: '夜间入场' };
+  const draft = record().upsertDraft({ name: initial.name, tier: initial.tier,
+    cardSnapshot: snapshotWorldCard(initial), worldview: { 世界名: initial.name } });
+  const updated = { ...initial, tier: '一阶', contractorDist: '轮回2人（江渡、陆小满）', entryPoint: '08:20 到西侧哨站' };
+  const id = activateWorldCard(updated, 73);
+  expect(id).toBe(draft);
+  expect(record().getById(id)).toMatchObject({ entryMessageId: 73, entrySnapshot: true,
+    cardSnapshot: snapshotWorldCard(updated), tier: '一阶', status: 'active' });
+  for (const text of [worldEntryText(updated), buildWorldviewInjection()[0].content]) {
+    expect(text).toContain(updated.entryPoint);
+    expect(text).toContain(updated.contractorDist);
+    expect(text).not.toContain(initial.contractorDist);
+  }
+  record().updateRecord(id, { worldviewText: '只用玩家手改的世界观' });
+  expect(buildWorldviewInjection()[0].content).not.toContain('本次入场修订');
+  record().setWorldview(id, { 世界名: initial.name });
+  expect(record().getById(id)?.entryChanges).toBeUndefined();
+});
+
+it('无预生成世界观也保存最终卡片，继承同名世界不修改上次入场卡', () => {
+  const first = { ...world('灯塔'), entryPoint: '南岸', priorLegacy: '旧灯', entryContent: '未展示的原文' };
+  const old = activateWorldCard(first, 1);
+  activateWorldCard(world('港口'), 3);
+  const second = activateWorldCard({ ...first, entryPoint: '北岸' }, 5, undefined, old);
+  expect(second).not.toBe(old);
+  expect(record().getById(old)?.cardSnapshot).toMatchObject({ entryPoint: '南岸', priorLegacy: '旧灯' });
+  expect(record().getById(second)?.cardSnapshot?.entryPoint).toBe('北岸');
+  expect(record().getById(second)?.cardSnapshot).not.toHaveProperty('entryContent');
+  expect(buildWorldviewInjection()).toEqual([]);
+});
+
 it('职业任务先切世界再入库，直接切换也重设结算、货币和难度，回去不串编号', () => {
   const a = activateWorldCard(world('天城'), 11, quest('采矿'));
   const economy = misc().economy;
@@ -47,6 +80,14 @@ it('职业任务先切世界再入库，直接切换也重设结算、货币和�
   expect(misc().tasks.map(t => t.id)).toEqual(['T_1', 'T_3']);
   expect(misc().economy).toEqual(economy);
   expect(record().getActive()).toMatchObject({ fromInstance: a, entryMessageId: 27 });
+});
+
+it.each(['轮回乐园', '海港'])('从%s进新世界时，第一楼只带新世界的地点和身份', prior => {
+  useMisc.setState({ worldName:prior, weather:'浓雾', weatherFxKey:'浓雾', weatherFxCss:'fog' });
+  usePlayer.getState().setProfile({ location:prior + '·专属房间' });
+  activateWorldCard({ ...world('沙漠'), entryPoint:'列车抵达前，商队打算前往绿洲。' }, 4);
+  expect(useMisc.getState()).toMatchObject({ worldName:'沙漠', weather:'', weatherFxKey:'', weatherFxCss:'' });
+  expect(usePlayer.getState().profile).toMatchObject({ location:'沙漠', identity:'侦察员' });
 });
 
 it('同名重置后继承第二趟，只恢复第二趟的任务、土著与势力，沿用手改世界观与新总结', () => {
@@ -91,6 +132,17 @@ it('跨世界过场取上一世界的离世总结，同世界重入或尚无总�
   expect(next).toContain('【海港】已通关。评价 A。抵达码头；修复航标；护送商队');
   expect(next).not.toContain('返回灯塔');
   expect(worldEntryText(world('海港'))).not.toContain('前尘提要');
+});
+
+it('新世界入场明确旧主线、临时职业和凭证的作用范围，保留角色已获得的物品', () => {
+  const text = worldEntryText({ ...world('灯塔'), identity: '船医', mainMission: '修复航标' });
+  expect(text.startsWith('【进入世界：灯塔】')).toBe(true);
+  expect(text).toContain('旧世界的临时职业、伪装和已结束的主线只作经历');
+  expect(text).toContain('仅续接本次明确继承的未完任务');
+  expect(text).toContain('保留正式职业和实际持有的装备、补给及奖励');
+  expect(text).toContain('过期凭证与当地钥匙在此无通行或开锁效力');
+  expect(text).toContain('主角身份：船医');
+  expect(text).toContain('主线任务：\n修复航标');
 });
 
 it('过期的继承选择不回写，空名称不能落档', () => {
@@ -152,11 +204,14 @@ it('替换、取消和换档都使迟到返回失效，前一次 finally 不得�
   });
   let next!: () => void;
   const second = jobs.run('card', 1, () => new Promise<void>(resolve => { next = resolve; }));
+  expect(jobs.running('card', 1)).toBe(true);
+  expect(jobs.running('card', 0)).toBe(false);
   jobs.cancel('card', 0);
   finish();
   expect(await first).toBeUndefined();
   expect(changed).toHaveBeenLastCalledWith({ card: 1 });
   jobs.cancel('card', 1);
+  expect(jobs.running('card', 1)).toBe(false);
   next();
   await second;
   const value = await jobs.run('summary', '1', async () => { cancelBackground(); return 'late'; });

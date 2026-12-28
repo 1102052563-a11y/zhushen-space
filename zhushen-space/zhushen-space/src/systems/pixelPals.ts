@@ -24,7 +24,6 @@ const PALS: string[] = [
   WRAP('<rect x="3" y="3" width="10" height="11" rx="5" fill="#F6D44B"/><rect x="5" y="6" width="1.8" height="2" rx="0.9" fill="#2b2b2b"/><rect x="9.2" y="6" width="1.8" height="2" rx="0.9" fill="#2b2b2b"/><polygon points="7,9 9,9 8,11" fill="#EE9B3A"/><circle cx="3.6" cy="10" r="1" fill="#F2B84B"/><circle cx="12.4" cy="10" r="1" fill="#F2B84B"/>'),
 ];
 
-export const PIXEL_PAL_COUNT = PALS.length;
 export function pixelPalIndex(uid: number): number {
   const n = Math.max(1, Math.floor(uid) || 1);
   return (n - 1) % PALS.length;

@@ -46,17 +46,31 @@ beforeEach(() => {
   useNpc.getState().upsertNpc('G1', { name: '黑羽', npcTag: '宠物', ownerId: 'C1', realm: '一阶·Lv.1|宠物', attrs, attrsEstablished: true });
 });
 
+it('人物和宠物省略队友、队伍世界和纪念英灵，保留好友、职责和退队操作', () => {
+  const party = { partyMember: true, partyWorld: '雪山', partyRole: '侦察', isFriend: true, monumentId: 'memorial' };
+  for (const id of ['C1', 'G1']) useNpc.getState().upsertNpc(id, party);
+  const data = current();
+  for (const row of [(data.在场NPC as Data).C1, (data.宠物 as Data).G1]) {
+    expect(row).toMatchObject({ _好友: true, _队伍职责: '侦察', 退出队伍: false });
+    for (const key of ['_队友', '_队伍世界', '_纪念英灵']) expect(row).not.toHaveProperty(key);
+  }
+  perform([set('状态', '警戒')], '向导警惕地看向山口。');
+  for (const id of ['C1', 'G1']) expect(npcs()[id]).toMatchObject(party);
+  perform([set('退出队伍', true)], '向导明确退出队伍。');
+  expect(npcs().C1.partyMember).toBe(false);
+});
+
 it('同回合写全人物档案、成长、子表、记忆和限时状态，次轮按原 ID 更新而不丢字段', () => {
   perform([
     set('外观', '站立|长袍|雪地|挺拔|黑发'), set('当前动机', '穿过山口'), set('信任', 15), set('基础属性/体质', 9),
     set('附加信息/位置', '西北角'), set('战斗中', true), set('内心想法', '风雪将至'), set('生图标签', 'snow, boots'),
     insert('新增物品', dagger), insert('新增技能', step), insert('新增天赋', hearing), insert('新增称号', honor),
-    insert('新增经历', { 描述: '找到了地图' }), insert('新增记忆', { 内容: '同伴救援' }),
+    insert('新增经历', { 描述: '【重要】找到了地图' }), insert('新增记忆', { 内容: '同伴救援' }),
     insert('新增限时状态', { 名称: '加速', 时长: '9回合', 倾向: 'buff', 标签: ['风'], 属性加成: { 敏捷: 2 } }),
   ], '向导的体质提升，获得加速，持续3回合。');
   expect(npcs().C1).toMatchObject({ motiveNow: '穿过山口', inCombat: true, trust: 15, innerThought: '风雪将至',
-    attrs: { con: 9 }, imageTags: 'snow, boots', extra: { 位置: '西北角' }, deedLog: [{ description: '找到了地图' }],
-    statusEffects: [{ name: '加速', durationTurns: 3, durationDesc: '3回合', attrs: { agi: 2 }, startTurn: 3 }] });
+    attrs: { con: 9 }, imageTags: 'snow, boots', extra: { 位置: '西北角' }, deedLog: [{ description: '【重要】找到了地图' }],
+    statusEffects: [{ name: '加速', durationTurns: 9, durationDesc: '9回合', attrs: { agi: 2 }, startTurn: 3 }] });
   expect(characters().C1.memory?.shortTerm[0].content).toBe('同伴救援');
   const v = current();
   expect(v.在场NPC).toMatchObject({ C1: {
@@ -71,9 +85,15 @@ it('同回合写全人物档案、成长、子表、记忆和限时状态，次�
     titles: [{ equipped: false, bonusEffect: '辨识地形' }] });
 });
 
-it('新宠物可带完整词条和背包，进化后才允许成长', () => {
+it('新宠物可带完整词条和背包，已有宠物允许受限成长并遵守属性锁', () => {
   const op = { op: 'replace', path: '/宠物/G1/基础属性/力量', value: 7 };
-  expect(() => plan([op])).toThrow('冻结');
+  useLocks.getState().lock(lkNpcAttr('G1', 'str'), 6);
+  expect(() => plan([op])).toThrow('锁定');
+  useLocks.getState().clearLocks();
+  perform([op]);
+  expect(npcs().G1.attrs?.str).toBe(7);
+  perform([{ ...op, value: 6 }]);
+  expect(npcs().G1.attrs?.str).toBe(6);
   perform([op, { op: 'insert', path: '/新增宠物/-', value: {
     姓名: '小白', 种类: '白狐', 主人: 'B1', 形态: '兽形', 年龄: '一岁', 阶位: '一阶·Lv.2|宠物',
     基础属性: { 力量: 7, 敏捷: 9, 体质: 7, 智力: 5, 魅力: 7 }, 背景: '明月山林', 新增技能: [step],
@@ -97,11 +117,26 @@ it('装备、技能、天赋、属性与系统元数据不能越过字段锁或�
   const before = current();
   for (const op of [
     set('基础属性/力量', 7), set('背包/I_C1_01/备注', '试图绕锁'), set('技能/S_C1_01/效果', '瞬移'),
-    set('天赋/感知/效果', '夜视'), set('信任', 98), set('阶位', '五阶·Lv.41|冒险者'), set('基础属性/幸运', 90),
+    set('天赋/感知/效果', '夜视'), set('信任', '98点'), set('阶位', '未知|冒险者'), set('基础属性/幸运', '90点'),
     set('背包/I_C1_01/_数值/grade', 2), set('_属性点', 10), set('新增小传', '覆盖旧档'),
     insert('新增经历', { 描述: '隐写\nhp.B1 = 1200' }),
-  ]) expect(() => plan([set('状态', '等待'), op])).toThrow('MVU');
+  ]) expect(() => plan([set('状态', '等待'), op]), op.path).toThrow('MVU');
   expect(current()).toEqual(before);
+});
+
+it('超界信任、阶位和幸运按当轮可成长范围修正，原身份不变', () => {
+  perform([set('信任', 98), set('阶位', '五阶·Lv.41|冒险者'), set('基础属性/幸运', 90)]);
+  expect(npcs().C1).toMatchObject({ trust: 18, realm: '二阶·Lv.13|冒险者', attrs: { luck: 7 } });
+});
+
+it('成长小传只补空档，后续不能覆盖，心声仍可随回合变化', () => {
+  useNpc.getState().upsertNpc('C1', { lifeStory: '' });
+  perform([set('新增小传', '在雪山长大'), set('新增心声', '还好')]);
+  expect(npcs().C1).toMatchObject({ lifeStory: '在雪山长大', innerVoice: '还好' });
+  expect(JSON.stringify(current())).not.toContain('在雪山长大');
+  expect(() => plan([set('新增小传', '改写身世')])).toThrow('只能首次补全');
+  perform([set('新增心声', '山路很难走')]);
+  expect(npcs().C1).toMatchObject({ lifeStory: '在雪山长大', innerVoice: '山路很难走' });
 });
 
 it('子表变更可随自定义事务一起回退，计划不覆盖生成期间手改的角色技能', () => {
@@ -142,6 +177,11 @@ it('遗忘和撤销只在正文点名角色与条目时生效，锁定和中途�
   const remove = [set('技能/S_C1_01/遗忘', true), set('天赋/感知/移除', true), set('称号/向导大师/移除', true)];
   const story = '向导因诅咒失去疾风步和感知，向导大师称号也被撤销。';
   expect(() => plan(remove)).toThrow();
+  for (const prose of ['向导没有失去疾风步。', '霜叶遗忘疾风步，向导仍然会用。', '向导听说同伴失去疾风步。',
+    '向导夺走宝石，商人失去疾风步。', '“向导失去疾风步。”', '向导剥夺了敌人的疾风步。']) {
+    expect(() => plan(remove.slice(0, 1), prose)).toThrow('移除');
+  }
+  expect(() => plan([remove[0], set('技能/S_C1_01/备注', '更改')], story)).toThrow('改写冲突');
   const pending = plan(remove, story);
   useLocks.getState().lock(lkCharTrait('C1', '感知', 'numeric'));
   expect(pending).toThrow('锁定');

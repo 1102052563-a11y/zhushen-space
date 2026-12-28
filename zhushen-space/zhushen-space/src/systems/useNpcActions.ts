@@ -17,6 +17,7 @@ type Toast = { kind: 'info' | 'ok' | 'err'; text: string };
 interface Actions extends EvolutionContext {
   narrative(): string;
   busy(): boolean;
+  saveChanges(): Promise<void>;
   runNpcEvolutionForTarget(id: string, text: string, created: Set<string>, guard: EvolutionGuard): Promise<number>;
   runPetEvolutionPhaseCore(text: string, id: string): Promise<boolean | undefined>;
 }
@@ -83,6 +84,7 @@ export function useNpcActions(ctx: Actions) {
     const pet = rec && isPetLike(rec);
     if (isMvuMode()) { notify('err', '当前使用 MVU，请在最新回复下补录或重 Roll，常规人物演化已暂停。'); return; }
     if (!rec || rec.archived || rec.frozenAt != null) { notify('err', '该角色已不在当前演化范围内。'); return; }
+    if (rec.isDead) { notify('err', '该角色已死亡。若状态有误，请先在档案中复活。'); return; }
     if (ctx.busy()) { notify('err', '请等当前回合和演化结束后再更新。'); return; }
     if (!narrative.trim()) { notify('err', '暂无正文内容，请先发送一条行动。'); return; }
     if (pet) {
@@ -110,9 +112,11 @@ export function useNpcActions(ctx: Actions) {
     try {
       if (pet) {
         const result = await ctx.runPetEvolutionPhaseCore(narrative, id);
+        if (result && guard.current() && !ctx.busy()) await ctx.saveChanges();
         if (guard.current()) notify(result ? 'ok' : 'err', '宠物「' + name + '」' + (result ? '更新完成' : '未更新，请检查演化状态。'));
       } else {
         const changes = await ctx.runNpcEvolutionForTarget(id, narrative, new Set(), guard);
+        if (guard.current() && !ctx.busy() && (changes > 0 || useNpc.getState().npcs[id] !== rec)) await ctx.saveChanges();
         if (guard.current()) notify('ok', '「' + name + '」更新完成，' + (changes ? changes + ' 项变化' : '本轮无需改动'));
       }
     } catch (error) {

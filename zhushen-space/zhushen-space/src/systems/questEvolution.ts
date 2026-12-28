@@ -63,7 +63,7 @@ export function questPrompt(request: ReturnType<typeof prepareQuestEvolution>, w
   const M = useMisc.getState();
   const p = usePlayer.getState().profile;
   const ch = useCharacters.getState().characters.B1;
-  const active = M.tasks.filter(t => !t.worldName || sameWorld(t.worldName, M.worldName));
+  const active = request.promptTasks.filter(t => !t.worldName || sameWorld(t.worldName, M.worldName));
   const archived = M.archivedTasks.filter(t => t.settledAt > M.lastWorldSettleAt && (!t.worldName || sameWorld(t.worldName, M.worldName)));
   const hasMain = active.some(isMainQuest) || archived.some(isMainQuest);
   const hub = !M.worldName || isHomeWorld(M.worldName);
@@ -81,6 +81,7 @@ export function questPrompt(request: ReturnType<typeof prepareQuestEvolution>, w
     '新任务用 set({"0":"' + M.nextTaskId() + '","1":"任务名","2":"当前目标与核验条件","3":"奖励","4":"失败惩罚","5":"进行中","kind":"主线","startTime":"","endTime":"","finale":"终局","rings":[{"idx":1,"goal":"当前目标","status":"active"},{"idx":2,"goal":"后续目标","status":"planned"}]})。',
     '主线各环写清对象、地点、完成条件和奖惩。任务和分环有时限才写起止时间。沿用当前历法，紧急任务可精确到分钟。计划只列确定内容，不擅自跨环或补发奖励。支线用 kind 为支线，单目标可省略 rings。职业任务只更新已有编号，进阶通告须有明确突破。任务奖励只登记，绝不发放货币或物品。',
     '进展用 add("T_编号",{"progress":"本轮具体进展"})。目标未全部满足只记进度。推进当前环用 ringAdvance("T_编号",{"summary":"完成了什么","rating":"B","evidence":"逐字摘录本轮正文原句，至少10字"})。每轮每任务一次，不能把下一环当作另一条任务。',
+    '若正文任务公告明确验收旧环并正式发布下一环，在 ringAdvance 后使用同一编号 add("T_编号",{"progress":"主线第N环「公告原名」已发布：原文目标；期限原文绝对时刻"})。环号、标题和期限照抄公告。只登记新目标，不结算整条主线，不重复推进或发奖。预告和奖励中的下一环不算发布。',
     '完成或失败用 add("T_编号",{"5":"已完成或已失败","rating":"B","evidence":"本轮证明全部条件的原句"})。任务变更须与正文一致，不改写已有任务的名称、条件或奖惩。仅明确作废才用 de("T_编号")。没有变化省略任务指令。',
     request.derivations.length ? '待派生事件仅在确实产生委托时转为支线，在新任务对象内填 sourceEvent 为原 W_ 编号。\n' +
       request.derivations.map(e => [e.id, e.name, e.location, e.desc].filter(Boolean).join('｜')).join('\n') : '',

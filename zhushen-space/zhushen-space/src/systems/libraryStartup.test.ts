@@ -64,6 +64,62 @@ it('旧版自动升级、无关设置写入和迁移失败不清空原件，重�
   expect(persisted().worldBooks).toEqual([]);
 });
 
+it('同一毫秒补种六本正文世界书，关闭第三本只保存一份用户副本，重新载入后仍指向该书', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(1700000000000);
+  vi.spyOn(db, 'loadWb').mockResolvedValue(library);
+  const mirror = vi.spyOn(db, 'scheduleWb').mockImplementation(() => {});
+  dispose = await hydrateLibrary(live);
+  const keys = ['twb-modular', 'twb-novel', 'twb-pose', 'twb-bdsm', 'twb-power', 'twb-misc'];
+  const seed = () => keys.forEach(key => useSettings.getState().reconcileBuiltinTextWorldBook(
+    JSON.stringify({ entries: [{ uid: 1, content: key }] }), key, key));
+  seed();
+  expect(mirror).not.toHaveBeenCalled();
+  const books = () => useSettings.getState().textWorldBooks;
+  const third = books()[2];
+  useSettings.getState().toggleTextWorldBook(third.id);
+  expect(books().filter(b => !b.enabled).map(b => b.builtinKey)).toEqual([keys[2]]);
+  expect(new Set(books().map(b => b.id)).size).toBe(6);
+  expect(mirror).toHaveBeenCalledExactlyOnceWith({ ...library, textWorldBooks: [{ ...third, enabled: false, builtin: false }] });
+  restoreSettingsLibrary(mirror.mock.calls[0][0]);
+  seed();
+  expect(books()).toHaveLength(6);
+  expect(books().filter(b => !b.enabled)).toEqual([{ ...third, enabled: false, builtin: false }]);
+});
+
+it('内置书与个人资料冲突时只为新书换号，同来源副本不互相覆盖', () => {
+  const key = 'twb-pose';
+  const personal = { ...book, id: 'builtin:' + key, name: '用户自建' };
+  const seed = () => useSettings.getState().reconcileBuiltinTextWorldBook(
+    JSON.stringify({ entries: [{ uid: 3, content: '内置正文' }] }), '资料三', key);
+  useSettings.setState({ textWorldBooks: [personal] });
+  seed();
+  const builtin = useSettings.getState().textWorldBooks[1];
+  expect(builtin.id).not.toBe(personal.id);
+  const fork = { ...builtin, builtin: false, enabled: false };
+  const copy = { ...fork, id: 'copy', name: '单独修改的副本', entries: [{ ...fork.entries[0], content: '保留修改', userEdited: true }] };
+  useSettings.setState({ textWorldBooks: [personal, fork, copy] });
+  seed();
+  expect(useSettings.getState().textWorldBooks).toEqual([personal, fork, copy]);
+});
+
+it('同毫秒批量导入自建世界书或正文预设时，新资料不占用已有 id', () => {
+  vi.spyOn(Date, 'now').mockReturnValue(123);
+  useSettings.setState({ worldBooks: [], textWorldBooks: [], textPresets: [] });
+  for (const name of ['甲', '乙', '丙']) {
+    const state = useSettings.getState();
+    const raw = JSON.stringify({ name, entries: [{ uid: 1, content: name }] });
+    expect(state.importWorldBook(raw, name).ok).toBe(true);
+    expect(state.importTextWorldBook(raw, name).ok).toBe(true);
+    expect(state.importTextPreset(JSON.stringify({ name, prompts: [{ name, content: name }] }), name).ok).toBe(true);
+  }
+  const state = useSettings.getState();
+  for (const group of [state.worldBooks, state.textWorldBooks, state.textPresets]) {
+    expect(new Set(group.map(item => item.id)).size).toBe(3);
+    expect(group.map(item => item.name)).toEqual(['甲', '乙', '丙']);
+  }
+  expect(state.activeTextPresetId).toBe(state.textPresets[2].id);
+});
+
 it('仅镜像个人条目内容或顺序变化，内置补种、复制数组、首个无关设置及退订后的编辑不写盘', async () => {
   const builtin = { ...book, id: 'b', builtin: true };
   vi.spyOn(db, 'loadWb').mockResolvedValue(library);
@@ -115,8 +171,8 @@ it('旧设备升级仅清除下线模式的配置及内置副本，保留同名�
   dispose = await hydrateLibrary(live);
   const clean = persisted();
   expect(clean).toMatchObject({ historyLimit: 23, activeTextPresetId: null, globalRegexScripts: [] });
-  expect(clean.apiRoutes).toEqual({ text: ['A'] });
-  expect(clean.apiRouteProfiles).toEqual([{ id: 'first', routes: { text: ['A'] } }]);
+  expect(clean.apiRoutes).toEqual({ text: ['A'], advisor: ['D'] });
+  expect(clean.apiRouteProfiles).toEqual([{ id: 'first', routes: { text: ['A'], advisor: ['D'] } }]);
   expect(Object.keys(clean).filter(key => key.startsWith('agent'))).toEqual([]);
   expect(localStorage.getItem('drpg-agentskills')).toBeNull();
   expect(useSettings.getState().textPresets).toEqual([sameName]);

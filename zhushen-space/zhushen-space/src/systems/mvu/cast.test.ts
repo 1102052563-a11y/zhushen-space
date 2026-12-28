@@ -13,6 +13,7 @@ import { pruneGhostNpcs } from '../narrativeVitals';
 import { runStateTransaction } from '../stateTransaction';
 import { TurnSettlement } from '../turnSettlement';
 import { buildCast, planCast } from './cast';
+import { withMvuBounds } from './limits';
 import { parseMvuReply } from './protocol';
 
 type Row = Record<string, unknown>;
@@ -43,6 +44,26 @@ beforeEach(() => {
 });
 
 describe('MVU 角色与宠物', () => {
+  it('结薪时的长状态按原文入档，仍限制长度、换行和字段锁', () => {
+    const before = current();
+    const plan = (状态: string) => {
+      const after = structuredClone(before);
+      after.在场NPC.C1.状态 = 状态;
+      return planCast(before, after);
+    };
+    const status = '已验收并结清当日工钱，'.repeat(11) + '回前仓巡火';
+    expect(status.length).toBeGreaterThan(120);
+    expect(buildCast('').rules).toContain('状态限 512 字符');
+    expect(() => plan('甲'.repeat(512))).not.toThrow();
+    expect(() => plan('甲'.repeat(513))).toThrow();
+    expect(() => plan('已结薪\n回前仓')).toThrow();
+    useLocks.getState().lock(lkNpcField('C1', 'status'), '锁定');
+    expect(() => plan(status)).toThrow('锁定');
+    useLocks.getState().clearLocks();
+    plan(status)();
+    expect(npcs().C1.status).toBe(status);
+  });
+
   it('按档案标签分组，屏蔽死亡、手动归档、冻结、占位和锁定角色，只召回点名的离场角色', () => {
     add('C2', { name: '金铃', npcTag: '召唤物' });
     add('G2', { name: '猎人', npcTag: '土著' });
@@ -52,10 +73,11 @@ describe('MVU 角色与宠物', () => {
     add('C6', { name: '白夜', isCanonLocked: true });
     add('C7', { name: 'C7' });
     const { rules } = buildCast('');
-    expect(load('变量更新规则:\n' + rules)).toMatchObject({ 变量更新规则: { NPC: { type: 'object' }, 新增宠物: { type: 'array' } } });
+    expect(load('变量更新规则:\n' + rules)).toMatchObject({ 变量更新规则: { NPC: { type: 'object' }, 宠物: { type: 'object' } } });
     expect(rules).toContain('insert /NPC/林川');
     expect(rules).toContain('replace /NPC/C1/好感度');
-    expect(rules).toContain('/返场NPC/-');
+    expect(rules).toContain('/NPC/C8/在场');
+    expect(rules).not.toContain('返场NPC');
     expect(rules).not.toMatch(/新增NPC|在场NPC/);
     expect(Object.keys(current().在场NPC).sort()).toEqual(['C1', 'G2']);
     expect(current().宠物).toMatchObject({ G1: { 主人: 'C1' }, C2: { 主人: 'B1' } });
@@ -126,16 +148,16 @@ describe('MVU 角色与宠物', () => {
     const before = current();
     const fail = (row: Row) => () => planCast(before, { ...before, 新增NPC: [person, { 姓名: '叶青', ...row }] });
     expect(fail({ 外貌: '未映射的内容' })).toThrow(/第2人（叶青）.*无效字段：外貌.*缺少字段：身份/);
-    expect(fail({ 身份: '弓手', 技能: { 速射: { 命中倍率: '秘密值' } } })).toThrow(/第2人（叶青）.*新增技能.*命中倍率/);
-    expect(fail({ 身份: '弓手', 基础属性: { 力量: 8 } })).toThrow(/第2人（叶青）.*基础属性.*缺少字段：敏捷、体质、智力、魅力/);
-    expect(fail({ 身份: '弓手', 新增物品: [{ 名称: '短弓', 类型: '武器' }] })).toThrow(/第2人（叶青）.*新增物品.*缺少字段：品级、效果/);
+    expect(fail({ 身份: '弓手', 技能: { 速射: { 命中倍率: '秘密值' } } })).toThrow(/第2人（叶青）.*技能（速射）.*命中倍率/);
+    expect(fail({ 身份: '弓手', 基础属性: { 力量: 8, 速度: 9 } })).toThrow(/第2人（叶青）.*基础属性.*无效字段：速度/);
+    expect(fail({ 身份: '弓手', 新增物品: [{ 名称: '短弓', 类型: '武器' }] })).toThrow(/第2人（叶青）.*物品.*缺少字段：品级、效果/);
     expect(fail({ 身份: '弓手', 新增技能: [{ 名称: '速射', 类型: '主动', 等级: 1, 命中倍率: '敏感信息' }] }))
-      .toThrow(/第2人（叶青）.*新增技能字段无效（速射）.*等级须为文本.*缺少字段：效果.*无效字段：命中倍率/);
+      .toThrow(/第2人（叶青）.*技能字段无效（速射）.*缺少字段：效果.*无效字段：命中倍率/);
     for (const row of [{ 'sk_不应出现在错误': 1 }, { '异常\n不应出现在错误': 2 }, { 私密档案: '不应出现在错误' },
       { 技能: { 'sk_不应出现在错误': { 等级: 1 } } }, { 装备: { '副武器\n不应出现在错误': '弯弓' } },
       { 新增技能: [{ 名称: '速射', 'sk_不应出现在错误': true, 等级: 'Lv.1', 类型: '主动', 效果: '连发' }] },
       { 年龄: { 备注: '不应出现在错误' } }]) {
-      expect(fail({ 身份: '弓手', ...row })).toThrow(/^MVU 人物更新失败：新增NPC 第2人（叶青），(?!.*不应出现在错误).+$/);
+      expect(fail({ 身份: '弓手', ...row })).toThrow(/^MVU 人物更新失败：NPC 第2人（叶青），(?!.*不应出现在错误).+$/);
     }
   });
 
@@ -250,17 +272,12 @@ describe('MVU 角色与宠物', () => {
     ['改姓名', after => after.在场NPC.C1.姓名 = '主角'],
     ['改身份', after => after.在场NPC.C1.身份 = '主人'],
     ['改主人', after => after.宠物.G1.主人 = 'B1'],
-    ['满血误判死亡', after => after.宠物.G1.状态 = '已死亡'],
     ['无效类别', after => after.新增宠物.push({ ...fox, 类别: null })],
     ['无效性别', after => after.新增宠物.push({ ...fox, 性别: null })],
     ['宠物冒领人物档案', after => after.宠物.C1 = after.在场NPC.C1],
-    ['超出好感度', after => after.在场NPC.C1.好感度 = 101],
-    ['血量超出派生上限', after => after.在场NPC.C1.HP = 201],
-    ['能量超出上限', after => after.宠物.G1.EP = 21],
     ['修改上限', after => after.宠物.G1._HP上限 = 300],
     ['非法布尔', after => after.宠物.G1.在场 = 'true'],
     ['移除旧角色', after => delete after.在场NPC.C1],
-    ['改未重返的人物', after => after.在场NPC.C8.好感度 = 50],
     ['注入指令', after => after.在场NPC.C1.状态 = '休整\nhp.B1 = 500'],
     ['虚假编号', after => after.新增NPC.push({ ...person, 姓名: 'C20' })],
     ['冒领主角', after => after.新增NPC.push({ ...person, 姓名: '阿明' })],
@@ -284,12 +301,50 @@ describe('MVU 角色与宠物', () => {
     expect(npcs()).toBe(original);
   });
 
-  it('队友不能直接离场，字段锁和过时档案不可绕过', () => {
+  it('好感、血量和能量超界按各自上限修正，提交前不写档', () => {
+    const before = current('晚秋');
+    const after = structuredClone(before);
+    after.在场NPC.C1.好感度 = 101;
+    after.在场NPC.C1.HP = 201;
+    after.宠物.G1.EP = 21;
+    const notes: string[] = [];
+    const apply = withMvuBounds(notes, () => planCast(before, after));
+    expect(current('晚秋')).toEqual(before);
+    apply();
+    expect(npcs().C1).toMatchObject({ favor: 100, hp: before.在场NPC.C1._HP上限 });
+    expect(npcs().G1.mp).toBe(before.宠物.G1._EP上限);
+    for (const label of ['好感度 101', 'HP 201', 'EP 21']) expect(notes.join('')).toContain(label);
+  });
+
+  it('已点名的离场 NPC 可更新好感，但不能顺带返场或刷新最后见面回合', () => {
+    add('C8', { lastSeenTurn: 2 });
+    const before = current('晚秋');
+    const after = structuredClone(before);
+    after.在场NPC.C8.好感度 = 50;
+    planCast(before, after, '晚秋发来感谢信。')();
+    expect(npcs().C8).toMatchObject({ favor: 50, onScene: false, lastSeenTurn: 2 });
+  });
+
+  it('宠物仅声明确认死亡时自动归零并离场，保留原归属和档案', () => {
+    const before = current();
+    const after = structuredClone(before);
+    after.宠物.G1.状态 = '已死亡';
+    expect(() => planCast(before, after, '黑羽尚未死亡。')).toThrow('死亡');
+    expect(npcs().G1.hp).toBe(32);
+    planCast(before, after, '黑羽当场身亡。')();
+    expect(npcs().G1).toMatchObject({ hp: 0, isDead: true, onScene: false, ownerId: 'C1' });
+  });
+
+  it('队友可以暂时离场，字段锁和过时档案不可绕过', () => {
     add('C1', { partyMember: true });
     const before = current();
     const after = structuredClone(before);
     after.在场NPC.C1.在场 = false;
-    expect(() => planCast(before, after)).toThrow('队友');
+    useLocks.getState().lock(lkNpcField('C1', 'onScene'));
+    expect(() => planCast(before, after)).toThrow('锁定');
+    useLocks.getState().clearLocks();
+    const leave = planCast(before, after);
+    expect(npcs().C1).toMatchObject({ partyMember: true, onScene: true });
     after.在场NPC.C1.在场 = true;
     after.宠物.G1.好感度 = 23;
     useLocks.getState().lock(lkNpcField('G1', 'favor'), 0);
@@ -299,6 +354,7 @@ describe('MVU 角色与宠物', () => {
     add('G1', { ownerId: 'B1' });
     expect(() => planCast(before, after)).toThrow('档案');
     expect(apply).toThrow('档案');
+    expect(leave).toThrow('锁定设置已变化');
     expect(npcs().G1.favor).toBe(0);
   });
 

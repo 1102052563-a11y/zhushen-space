@@ -311,6 +311,14 @@ describe('结算账本', () => {
 
 /* ══════════ 落库副作用 ══════════ */
 describe('封存时真落库', () => {
+  it('同一笔派遣奖励使经验与活跃度同时达标，晋级并保留剩余经验', () => {
+    seedTeam(['C1', 'C2'], { dispatchActive: rec(), activity: 50, teamExp: 99 });
+    const ledger = runDispatchTick(14).sealed!.ledger!;
+    expect(useTeam.getState()).toMatchObject({
+      rank: 'B', activity: 50 + ledger.activity, teamExp: 99 + ledger.teamExp - 100,
+    });
+  });
+
   it('团队经验/活跃度上涨，团队大事记多一条', () => {
     seedTeam(['C1', 'C2'], { dispatchActive: rec(), activity: 30, teamExp: 0 });
     runDispatchTick(14);

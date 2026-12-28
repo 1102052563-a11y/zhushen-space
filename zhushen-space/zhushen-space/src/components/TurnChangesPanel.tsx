@@ -11,7 +11,7 @@ interface Props {
 }
 
 const sources: Record<string, string> = {
-  narrative: '正文', 'item-phase': '物品演化', 'item-phase-retry': '物品重试', 'player-phase': '主角演化',
+  panel: '面板操作', narrative: '正文', 'item-phase': '物品演化', 'item-phase-retry': '物品重试', 'player-phase': '主角演化',
   'npc-phase': '人物演化', quest: '任务推进', misc: '杂项演化', settlement: '结算',
   manual: '手动调整', player: '主角', item: '物品', npc: '人物', vitals: '生命与能量',
   'npc-entry': '人物出入场', 'misc-phase': '杂项演化', 'quest-phase': '任务推进',
@@ -56,11 +56,14 @@ function Row({ row, id, index, busy }: { row: TurnChange; id: number; index: num
       {!target && <span className="text-xs text-dim/80" title={row.readOnly}>仅查看</span>}
     </div>
     <div className="flex flex-wrap items-center gap-2 font-mono text-[13px] break-all">
+      {row.proposal != null && <span className="text-sky-300">AI 提议 {display(row.proposal)}</span>}
+      <span className="text-dim">实际</span>
       <span className="text-dim" aria-label="原值">{display(row.before)}</span>
       <FiArrowRight className="shrink-0 text-dim/60" />
       <span className="text-slate-100" aria-label="新值">{display(row.after)}</span>
       {delta != null && <span className={delta < 0 ? 'text-amber-300' : 'text-emerald-300'}>{delta > 0 ? '+' : ''}{Number(delta.toPrecision(8))}</span>}
     </div>
+    {row.rule && <p className="text-xs leading-relaxed text-god/90 break-words">程序核对 · {row.rule}</p>}
     {target && action && <form className="flex items-center flex-wrap gap-2 bg-void/70 p-2.5 rounded-lg text-xs" onSubmit={e => { e.preventDefault(); commit(); }}>
       {action === 'undo' ? <span className="break-all">将这项恢复为「{display(row.before)}」</span>
         : typeof row.after === 'boolean'

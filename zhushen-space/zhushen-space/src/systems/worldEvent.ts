@@ -22,7 +22,7 @@
   老数据兼容：全部新字段可选；没有 chain/scope 的旧条目 = 单节点扁平事件，照常显示与注入。
 */
 import type { WorldEvent } from '../store/miscStore';
-import { parseGameMinutes } from './gameClock';
+import { datedMinutes, statusClockMinutes } from './gameClock';
 
 export type EventScope = 'background' | 'region';
 export type EventOutcome = 'historic' | 'derived' | 'faded';
@@ -86,8 +86,10 @@ export function narrativeEventView(e: WorldEvent): { text: string; secret: strin
 /** 事件是否到期该结算：due 与当前世界时间都解析得出且 now≥due。解析不出=不催（settleCond 继续兜着）。 */
 export function isEventDue(e: WorldEvent, worldTime: string): boolean {
   if (!e.due || isSettled(e)) return false;
-  const now = parseGameMinutes(worldTime);
-  const due = parseGameMinutes(e.due);
+  const elapsed = datedMinutes(e.due, worldTime);
+  if (elapsed != null) return elapsed >= 0;
+  const now = statusClockMinutes(worldTime);
+  const due = statusClockMinutes(e.due);
   return now != null && due != null && now >= due;
 }
 

@@ -52,24 +52,37 @@ async function transaction(mode: IDBTransactionMode, run: (store: IDBObjectStore
 export async function coreKvGet(key: string): Promise<string | null> {
   let legacy: string | null = null, result: string | null = null;
   try { legacy = localStorage.getItem(key); } catch { /* 仍可读取数据库 */ }
-  await transaction(legacy ? 'readwrite' : 'readonly', store => {
-    const read = store.get(key);
-    read.onsuccess = () => {
-      if (typeof read.result === 'string') result = read.result;
-      else if (read.result === undefined && legacy) {
-        store.put(legacy, key);
-        result = legacy;
-      }
-    };
-  });
+  let migrating = false;
+  try {
+    await transaction(legacy ? 'readwrite' : 'readonly', store => {
+      const read = store.get(key);
+      read.onsuccess = () => {
+        if (typeof read.result === 'string') result = read.result;
+        else if (read.result === undefined && legacy) {
+          // 已确认新库为空。若迁移中断，本次只读旧副本，下次启动仍会尝试迁移。
+          migrating = true;
+          result = legacy;
+          store.put(legacy, key);
+        }
+      };
+    });
+  } catch (error) {
+    if (migrating && legacy) return legacy;
+    throw error;
+  }
   if (legacy && result) {
     try { if (localStorage.getItem(key) === legacy) localStorage.removeItem(key); } catch { /* 保留副本 */ }
   }
   return result;
 }
 
+/** 读档时必须等事务提交以后才能移除恢复标记。 */
+export function commitCoreValue(key: string, val: string): Promise<void> {
+  return transaction('readwrite', store => store.put(val, key));
+}
+
 export async function coreKvPut(key: string, val: string): Promise<void> {
-  try { await transaction('readwrite', store => store.put(val, key)); }
+  try { await commitCoreValue(key, val); }
   catch { /* 影子账本下次提交会再写 */ }
 }
 

@@ -1,10 +1,12 @@
 import { PanelMark } from './PanelChrome';
+import ApiRoutePicker from './ApiRoutePicker';
 import { ForgeEmpty, ForgeIcon, ForgeSearch } from './ForgeKit';
 import type { Receipt } from '../systems/manufacturingCommon';
 import { useMemo, useState } from 'react';
-import { useChest, CHEST_BATCH_MAX, type ChestProduct } from '../store/chestStore';
+import { useChest, CHEST_BATCH_MAX, canSelectChest, type ChestProduct } from '../store/chestStore';
 import { useItems, gradeColorClass, splitAffixEntries } from '../store/itemStore';
-import { isChest, chestGradeNum, luckBonus, luckTierLabel, chestCategoryLock } from '../systems/chestEngine';
+import { isChest, chestGradeNum, luckBonus, luckTierLabel, chestCategoryLock, chestOdds } from '../systems/chestEngine';
+import { gradeMidPark, formatPark } from '../systems/itemPricing';
 import { gradeName } from '../systems/craftEngine';
 import { playerLuck } from '../systems/playerVitals';
 
@@ -27,7 +29,7 @@ function LootCard({ p }: { p: ChestProduct }) {
         <span className="text-[11px] text-dim/60">{p.category}{p.subType ? '·' + p.subType : ''}</span>
         {p.score && <span className="text-[11px] text-dim/45">评分 {p.score}</span>}
       </div>
-      {p.combatStat && <div className="mt-1 text-[12px] text-amber-200/80">{p.combatStat}{p.attrBonus ? ' · ' + p.attrBonus : ''}</div>}
+      {(p.combatStat || p.attrBonus) && <div className="mt-1 text-[12px] text-amber-200/80">{[p.combatStat, p.attrBonus].filter(Boolean).join(' · ')}</div>}
       {(p.origin || p.durability || p.requirement) && (
         <div className="mt-0.5 text-[11px] text-dim/55 flex flex-wrap gap-x-2.5 gap-y-0.5">
           {p.origin && <span>产地：{p.origin}</span>}
@@ -55,8 +57,7 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
 
   const chests = useMemo(
     () => items.filter((it) =>
-      !it.locked && !it.archived && !it.equipped && it.quantity > 0 &&
-      (showAll || isChest(it)) &&
+      canSelectChest(it, showAll) &&
       (!q || it.name.includes(q) || (it.subType ?? '').includes(q))
     ),
     [items, showAll, q],
@@ -68,19 +69,24 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
   const totalSel = Object.values(selection).reduce((a, b) => a + b, 0);
   const overCap = totalSel > CHEST_BATCH_MAX;
   const doneCount = jobs.filter((j) => j.status === 'done').length;
+  const failed = jobs.filter(j => j.status === 'error').length;
+  const value = jobs.reduce((sum, job) => sum + (job.loot ?? []).reduce((v, item, i) =>
+    v + gradeMidPark(job.plan.slots[i].gradeNum, item.category), 0), 0);
+  const manual = items.filter(it => selection[it.id] > 0 && !isChest(it));
   const settled = jobs.filter((j) => j.status !== 'pending').length;
   const totalLoot = jobs.reduce((a, j) => a + (j.loot?.length || 0), 0);
   const generating = busy || phase === 'generating';
 
   const setQty = (id: string, qty: number, max: number) => useChest.getState().setSelectQty(id, qty, max);
 
-  async function doOpen(regen = false) {
+  async function doOpen(regen = false, failedOnly = false) {
     if (busy) return;
+    if (!regen && manual.length && !window.confirm(`以下物品未识别为宝箱：${manual.map(it => it.name + ' ×' + selection[it.id]).join('、')}。确认领取后将消耗原物品，仍要手动开启吗？`)) return;
     setBusy(true);
     try {
-      if (regen) useChest.getState().resetResults();
+      if (regen) useChest.getState().resetResults(failedOnly);
       else {
-        const r = useChest.getState().startBatch(items, playerLuck());
+        const r = useChest.getState().startBatch(items, playerLuck(), manual.length > 0);
         if (!r.ok) { flash(r.why || '无法开启'); return; }
       }
       await onOpen();
@@ -103,7 +109,13 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
         </div>
 
         {toast && <div className="px-5 py-1.5 text-[12px] text-god border-b border-edge bg-god/5">{toast}</div>}
-        {session.error && <div className="px-5 py-1.5 text-[12px] text-rose-300 border-b border-edge bg-blood/5">{session.error}</div>}
+        {session.error && <div role="alert" className="px-5 py-1.5 text-[12px] text-rose-300 border-b border-edge bg-blood/5">
+          {session.error}
+          {/未配置|没有可用接口/.test(session.error) && <details className="max-h-[26dvh] overflow-y-auto" open>
+            <summary className="cursor-pointer text-god">设置开箱与装备强化接口</summary>
+            <ApiRoutePicker routeKey="enhance" fallbackHint="留空时使用强化所的接口配置。宝箱会保留到确认入库。"/>
+          </details>}
+        </div>}
 
         <div className="forge-chest-body flex-1 overflow-y-auto">
           {/* ── 选箱阶段 ── */}
@@ -113,24 +125,27 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
                 <ForgeSearch label="搜索宝箱名…" value={q} onChange={setQ} />
                 <label className="flex items-center gap-1.5 text-[12px] text-dim/70 shrink-0 cursor-pointer select-none">
                   <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="accent-god" />
-                  显示全部物品
+                  兼容旧宝箱
                 </label>
               </div>
               <div className="forge-luck">
                 <div>开启者幸运 <strong>{luck}</strong></div>
-                <div>开箱加成 <strong>+{Math.round(lb * 100)}%</strong></div>
+                <div>幸运系数 <strong>{Math.round(lb * 100)}%</strong></div>
                 <span>{luckTierLabel(luck)}</span>
               </div>
               <div className="forge-caption"><h3>选择宝箱</h3><span>每批最多 {CHEST_BATCH_MAX} 只</span></div>
-              <p className="forge-note">每只宝箱独立调用 AI 生成奖励。幸运加成不突破品级上限。</p>
+              <p className="forge-note">每箱独立生成，领取才消耗原箱，不扣乐园币。主奖最多低一档，附奖不超过主奖。
+                {lb > 0 && <> 每箱额外判定两次，各有 {Math.round(lb * 100)}% 和 {Number((lb * 40).toFixed(1))}% 的概率多得一件，已计入件数范围。</>}
+                {showAll && ' 可补选漏标的箱匣、包裹和带开启说明的物品，领取时消耗。'}</p>
               {chests.length === 0 ? (
                 <ForgeEmpty id="chest" heading={q ? '没有匹配的物品' : showAll ? '暂无可选物品' : '储存空间里没有可开启的宝箱。'}>
-                  {!showAll && '宝箱由同名标签识别。若有遗漏，可勾选「显示全部物品」手动选择。'}
+                  {!showAll && '若旧存档中的宝箱缺少标签，可勾选「兼容旧宝箱」手动选择。'}
                 </ForgeEmpty>
               ) : (
                 <div className="space-y-1.5">
                   {chests.map((it) => {
                     const cap = chestGradeNum(it);
+                    const odds = chestOdds(cap, luck);
                     const lock = chestCategoryLock(it);
                     const stackQty = Math.max(1, Math.floor(it.quantity) || 1);
                     const count = selection[it.id] || 0;
@@ -144,6 +159,7 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
                               <span className={gradeColorClass(it.gradeDesc)}>{it.gradeDesc || '未标品级'}</span>
                               <span>·</span>
                               <span>最高可开：<span className={gradeColorClass(gradeName(cap))}>{gradeName(cap)}</span></span>
+                              <span>每箱 {odds.min === odds.max ? odds.min : `${odds.min}–${odds.max}`} 件 · 主奖同档 {Number((100 * odds.peak).toFixed(1))}%</span>
                               {lock && <><span>·</span><span className="text-god/70">内含：{lock.join('/')}</span></>}
                             </div>
                           </div>
@@ -182,7 +198,8 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
           {/* ── 预览 ── */}
           {phase === 'preview' && (
             <div className="space-y-3">
-              <div className="text-[12px] text-god">✨ {doneCount} 只宝箱开出 {totalLoot} 件（确认后收入储存空间、消耗对应宝箱）：</div>
+              <div className="text-[12px] text-god">领取 {totalLoot} 件将消耗 {doneCount} 只原箱{failed > 0 && `，失败的 ${failed} 只不扣除`}。</div>
+              {doneCount > 0 && <div className="text-[12px] text-dim">按品级与类别估值约 {formatPark(value)}，仅供参考。重新生成保留件数和品级。</div>}
               {jobs.map((job, gi) => (
                 <div key={job.jobId} className="rounded-xl border border-edge/70 bg-panel/40 p-2.5">
                   <div className="text-[12px] mb-1.5 flex items-center gap-2 flex-wrap">
@@ -194,7 +211,10 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
                   </div>
                   {job.status !== 'error' && (
                     <div className="space-y-1.5">
-                      {(job.loot || []).map((p, i) => <LootCard key={i} p={p} />)}
+                      {(job.loot || []).map((p, i) => <div key={i}>
+                        <div className="text-[11px] text-dim mb-1">{job.plan.slots[i].note}</div>
+                        <LootCard p={p} />
+                      </div>)}
                     </div>
                   )}
                 </div>
@@ -221,8 +241,10 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
           <div className="forge-chest-actions">
             <button onClick={() => useChest.getState().backToSelect()} disabled={busy}
               className="px-3 py-1.5 rounded-lg border border-edge text-slate-300 hover:bg-panel2 text-sm disabled:opacity-40">放弃</button>
-            <button onClick={() => doOpen(true)} disabled={busy}
-              className="px-3 py-1.5 rounded-lg border border-edge text-slate-300 hover:bg-panel2 text-sm disabled:opacity-40">🔄 重新生成</button>
+            {failed > 0 && <button onClick={() => doOpen(true, true)} disabled={busy}
+              className="px-2 py-1.5 rounded-lg border border-edge text-god text-sm disabled:opacity-40">重试失败箱（{failed}）</button>}
+            {doneCount > 0 && <button onClick={() => doOpen(true)} disabled={busy}
+              className="px-2 py-1.5 rounded-lg border border-edge text-slate-300 hover:bg-panel2 text-sm disabled:opacity-40">全部重生成</button>}
             <div className="flex-1" />
             <button onClick={doConfirm} disabled={busy || totalLoot === 0}
               className="px-5 py-1.5 rounded-lg border border-god/50 bg-god/10 text-god font-semibold hover:bg-god/20 text-sm disabled:opacity-40">✓ 全部收入（{totalLoot} 件）</button>

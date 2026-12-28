@@ -117,6 +117,8 @@ async function exercise() {
 
 (async () => {
   const bundle = await build({
+    // 此处绕过 Vite 直接打包，存档模块所依赖的平台检测仍需网页构建环境。
+    define: { 'import.meta.env': JSON.stringify({ MODE: 'production', PROD: true, DEV: false, BASE_URL: '/' }) },
     stdin: { resolveDir: resolve(__dirname, '../src/systems'), contents: [
       'export { db, beginRestore, pendingRestore, cancelRestore, finishRestore } from "./webChatStorage";',
       'export { readWebWindow, readWebSpan, webPatchMessages, webEditMessage, webReplaceMessages } from "./webMessageWindow";',

@@ -37,6 +37,7 @@ export interface PostNarrativeInput {
   smartEvolution: boolean;
   inCombat: boolean;
   connected: boolean;
+  independentTeam?: boolean;
   variables: readonly { key: string }[];
   book: Pick<TurnSettlement, 'plan' | 'needsReview' | 'deferred' | 'mvu'> & { mvuMode?: boolean };
   hostExcludeRule: string;
@@ -59,6 +60,8 @@ export function planPostNarrativePhases(input: PostNarrativeInput, run: Evolutio
     !input.variables.some(variable => variable.key === 'evolve') && !book.needsReview;
   const plan = smart ? book.plan : undefined;
   const mvu = !!book.mvu || !!book.mvuMode;
+  // 冒险团不在 MVU 变量表内。仅独立配置可随正式剧情运行，清算卡和重放不发请求。
+  const runTeamInMvu = !!input.independentTeam && !!book.mvu && !book.mvu.reroll && !input.connected;
   const skipped: ReadPhase[] = [];
   const requested = (key: ManagedPhase, frequency = 1) => {
     if (!due(key, frequency)) return false;
@@ -77,7 +80,9 @@ export function planPostNarrativePhases(input: PostNarrativeInput, run: Evolutio
     if (due('pet')) skipped.push('pet');
     if (due('misc')) skipped.push('misc');
     if (due('subprof')) skipped.push('subprof');
-    for (const key of ['faction', 'territory', 'team', 'cosmos'] as const) if (due(key)) skipped.push(key);
+    for (const key of ['faction', 'territory', 'team', 'cosmos'] as const) {
+      if (due(key) && !(key === 'team' && runTeamInMvu)) skipped.push(key);
+    }
   }
 
   // 两项并行更新完成后再统一校正战斗数值，避免较慢的回复覆盖已校正的结果。
@@ -86,7 +91,7 @@ export function planPostNarrativePhases(input: PostNarrativeInput, run: Evolutio
   const snapshot = { awaitForSnapshot: true, barrier: true };
   const textPhase = (key: TextPhase, flags: Pick<Phase, 'barrier' | 'awaitForSnapshot' | 'onDone'> = {}): EvolutionPhase => ({
     key, ...flags,
-    enabled: !mvu && due(key),
+    enabled: (!mvu || (key === 'team' && runTeamInMvu)) && due(key),
     run: () => run[key](recent(key)),
   });
   const phases: EvolutionPhase[] = [

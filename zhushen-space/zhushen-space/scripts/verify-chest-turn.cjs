@@ -26,7 +26,7 @@ async function scenario(browser, mode) {
         if (!count || !prompt.includes(chest)) errors.push('开箱请求未包含槽数或宝箱名');
         const products = Array.from({ length: count }, (_, i) => ({
           name: '雾港奖励' + (batches.length + 1) + '-' + (i + 1), slot: i + 1,
-          category: '消耗品', effect: '恢复生命 20 点',
+          effect: '恢复生命 20 点', // 让随机锁定的槽位决定类别，避免碰巧抽到材料而误报失败。
         }));
         if (mode === 'invalid' && !batches.length && products[0]) delete products[0].name;
         batches.push(products);
@@ -58,7 +58,7 @@ async function scenario(browser, mode) {
     await action('+').click();
     await action(/开启（共 2 只/).click();
     await panel.getByText('雾港奖励3-1', { exact: true }).waitFor();
-    await action(/重新生成/).click();
+    await action(/全部重生成/).click();
     await panel.getByText('雾港奖励5-1', { exact: true }).waitFor();
     assert.equal(batches.length, 5);
     assert.deepEqual(await current(), first, '预览和重新生成不应改变库存或存档');

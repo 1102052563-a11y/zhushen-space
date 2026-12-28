@@ -113,7 +113,7 @@ function CombatFigure({ item, level }: { item: ItemFacts; level: number }) {
     <div className="item-combat-data">
       {single ? <div className="item-combat-main"><span>{single[1]}</span>{' '}<strong>{single[2]}</strong></div>
         : <div className="item-combat-text"><EffectLine text={text}/></div>}
-      {upgraded && <small>基础 {upgraded.base}　强化 +{level} · +{upgraded.pct}%</small>}
+      {upgraded && <small>基础 {upgraded.base}　强化增幅 +{upgraded.pct}%</small>}
     </div>
   </div>;
 }

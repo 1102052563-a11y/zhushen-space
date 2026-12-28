@@ -1,25 +1,34 @@
 import * as z from 'zod/mini';
 import { isStackableCat, useItems } from '../../store/itemStore';
 import { useMisc } from '../../store/miscStore';
-import { itemKey, line, numericField } from './inventory';
+import { replayedSettlementGrant } from '../settlementReplay';
+import { panelGuard } from '../panelGuard';
+import { itemKey, line } from './inventory';
+import { isRelaxedMvu } from './relaxed';
 import { boundedNumber } from './limits';
-import { currencyOf, ensureTrade as check, tradeEvidence, type Coin, type DealType } from './tradeEvidence';
+import { currencyOf, ensureTrade as check, goodsEvidence, type Coin } from './tradeEvidence';
+import { reviewDeals, reviewDirect, type CashDeal } from './tradeReview';
 import { mirrorTransfer } from './tradeTransfer';
+import { deniedExpense, paymentDirection, paymentPurpose, paymentRules, paymentTypes } from './tradePayment';
+import type { VerifiedPatch } from './protocol';
 
 type Data = Record<string, unknown>;
 type Bag = Record<string, Data>;
 type Entry = { id: string; name: string; old?: Data; row: Data; previous: number; quantity: number };
-const goods = z.optional(z.array(z.strictObject({ 编号: line(128), 数量: numericField('交易数量', 1) })));
+// 协议层已经转正了纯整数文本。成交总价、交割数量不能靠四舍五入或把负值改成 1 来扣款。
+const positive = z.number().check(z.int(), z.minimum(1));
+const goods = z.optional(z.array(z.strictObject({ 编号: line(128), 数量: positive })));
 const events = z.array(z.strictObject({
-  类型: z.enum(['出售', '购买', '交换', '赠送', '转移']),
-  交出: goods, 收到: goods, 金额: z.optional(numericField('成交总价', 1)), 货币: z.optional(line(24)), 对方: z.optional(line(64)),
+  类型: z.enum(['出售', '购买', '交换', '赠送', '转移', ...paymentTypes]),
+  交出: goods, 收到: goods, 金额: z.optional(positive), 货币: z.optional(line(24)), 对方: z.optional(line(64)), 用途: z.optional(line(128)),
 }));
 
 export function buildTrades() {
   const rules = [
     '  交易事件:', '    type: array', '    check:',
     '      - 只为本轮正文中主角已实际完成的交易 insert /交易事件/-。询价、挂单、口头承诺、任务预告和已由交易行或频道结算的交易不写。禁止重复增减同一笔钱和物品。',
-    '      - 出售示例 {"类型":"出售","交出":[{"编号":"物品原编号","数量":1}],"金额":100,"货币":"乐园币"}。购买改为类型购买并用收到替代交出。金额是整笔成交总价的正整数。货币为乐园币、灵魂钱币或当地货币。',
+    '      - 出售示例 {"类型":"出售","交出":[{"编号":"物品原编号","数量":1}],"金额":100,"货币":"乐园币"}。金额是整笔成交总价的正整数。货币为乐园币、灵魂钱币或当地货币。',
+    paymentRules,
     '      - 已有物品与装备使用原编号。新买或换得的物品先 insert 到 /物品/- 或 /装备/-，再在收到中用 /物品/0 或 /装备/0 引用本轮插入的条目，序号从 0 开始。每个编号只用一次。',
     '      - 交换须同时填交出与收到。赠送、转移只填一个方向，并填对方的档案编号或姓名。已建档人物的交接由系统同步，勿再修改对方背包。三种均不填金额和货币。',
   ].join('\n');
@@ -50,26 +59,60 @@ function goodsIndex(before: Data, after: Data) {
   return entries;
 }
 
-const cashKind = (type: DealType) => type === '出售' || type === '购买';
+const cashKind = (type: string) => type === '出售' || type === '购买';
+
+// 校验前可能已按面板收据过滤过事件，或组内做过数组编辑。只有一一对应时才展示原指令序号。
+function tradePositions(patch: VerifiedPatch | undefined, rows: unknown) {
+  if (!patch || !Array.isArray(rows) || !rows.length) return;
+  const positions: number[] = [];
+  for (const [i, op] of patch.operations.entries()) {
+    if (op.op === 'move') return;
+    if (!op.path.startsWith('/交易事件')) continue;
+    if (op.op !== 'insert' || op.path !== '/交易事件/-') return;
+    positions.push((patch.indices?.[i] ?? i) + 1);
+  }
+  if (positions.length === rows.length) return positions;
+}
 
 // 只修改解析后的本轮候选数据。原有背包、物品锁、装备、NPC 和钱包校验仍须全部通过。
-export function planTrades(before: Data, next: Data, narrative: string, facilityGranted: readonly string[] = []) {
+export function planTrades(before: Data, next: Data, narrative: string, facilityGranted: readonly string[] = [], patch?: VerifiedPatch) {
   const changes = new Map<Coin, bigint>();
   const summary: string[] = [];
   const soldIds = new Set<string>(), receivedIds = new Set<string>();
   const checks: (() => void)[] = [];
-  const result = { summary, soldIds, receivedIds, verify() { for (const test of checks) test(); } };
+  const skipped: string[] = [];
+  const reviewed = new Map<Coin, bigint>();
+  const recipients = new Set<string>();
+  const result = { summary, skipped, soldIds, receivedIds, recipients, verify() { for (const test of checks) test(); } };
+  const positions = tradePositions(patch, next.交易事件);
+  function location(indices: number[]) {
+    return positions ? 'JSONPatch 第' + indices.map(i => positions[i]).join('、') + '条' :
+      '第' + indices.map(i => i + 1).join('、') + '笔交易';
+  }
   const parsed = events.safeParse(next.交易事件);
-  check(parsed.success, '请按交易事件格式填写物品编号、数量和成交总价');
+  if (!parsed.success) {
+    const [index, ...fields] = parsed.error.issues[0]?.path ?? [];
+    const at = typeof index === 'number' ? location([index]) + fields.map(f => '/' + String(f)).join('') : '交易事件';
+    check(false, at + '格式不符。金额和数量须为正整数，物品写编号与数量，服务收支写用途、金额、货币');
+  }
+  const relaxed = isRelaxedMvu();
+  const missing = parsed.data.flatMap((event, i) => event.类型 === '购买' && !event.收到?.length ? [i] : []);
+  if (!relaxed) check(!missing.length, location(missing) + '（购买）缺少「收到」中的物品编号和数量。若实际为治疗、住宿等服务，改用「服务支出」并注明用途，不能关联免费物品');
   const local = String((next.世界 as Data).当地货币名 ?? '');
-  const hints = parsed.data.length ? [] : tradeEvidence(narrative, local);
-  if (!parsed.data.length && !hints.length) return result;
+  // 宽松档保留旧价款协议，同时识别已结算渠道和明确未成交的商品。
+  const facts = goodsEvidence(narrative, local);
+  const hints = facts.filter(h => !relaxed || h.channel);
+  if (!parsed.data.length && !hints.length && !facts.length) return result;
   const inventory = goodsIndex(before, next);
-  const all = [...inventory.values()];
+  const deals: CashDeal[] = [];
   const spent = new Set<string>();
   const coins: Coin[] = ['乐园币', '灵魂钱币', ...(local ? ['当地货币' as const] : [])];
   const wallet = (view: Data, key: Coin) => (key === '当地货币' ? view.世界 : view.主角) as Data;
   const delta = (key: Coin) => Number(wallet(next, key)[key]) - Number(wallet(before, key)[key]);
+  for (const key of coins) {
+    if (Number(wallet(next, key)[key]) < 0 && (parsed.data.length || facts.some(h => h.kind === '购买')))
+      check(false, key + '余额不足，无法完成交付');
+  }
   function cash(key: Coin, amount: number) {
     // 合计后再处理上限，避免多笔大额扣款分别截断、实际少付。
     changes.set(key, (changes.get(key) ?? BigInt(0)) + BigInt(amount));
@@ -103,17 +146,58 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
     });
   }
 
-  for (const event of parsed.data) {
+  const payments = new Set<string>();
+  const panel = useItems.getState().panelEvents;
+  const guard = panel?.length ? panelGuard(panel, '', narrative) : undefined;
+  for (const [i, event] of parsed.data.entries()) {
     const { 类型: type, 金额: total, 货币: unit, 对方: partner, 交出: pay = [], 收到: get = [] } = event;
+    const label = location([i]) + '（' + type + '）';
+    const currency = unit && currencyOf(unit, local);
+    // 旧卡会把住宿、诊金等写成只有金额的买卖。只记明确的一笔收支，
+    // 不猜商品、不补造交接对象，仍与同币种钱包净额、重复事件及面板收据核对。
+    const cashOnly = relaxed && cashKind(type) && !pay.length && !get.length;
+    const direction = cashOnly ? (type === '购买' ? '服务支出' : '非实物收入') : paymentDirection(type);
+    if (direction) {
+      const purpose = paymentPurpose(type, event.用途) || (relaxed ? type + '（仅记金额）' : undefined);
+      check(!pay.length && !get.length, label + '不能同时交割实物，请按买卖或转移填写');
+      check(purpose, label + '缺少用途，请注明实际支付或入账的原因');
+      check(currency && total, label + '必须填写正确的货币和整笔金额');
+      const key = JSON.stringify([direction, currency, partner ?? '', purpose, total]);
+      check(!payments.has(key), label + '疑似重复记账，请合并同一用途的款项或分别注明用途');
+      payments.add(key);
+      const expense = direction === '服务支出';
+      if (expense && !relaxed) {
+        const hero = String((before.主角 as Data)?.姓名 ?? '');
+        check(!deniedExpense(narrative, hero, local, { amount: total, currency, purpose, partner }),
+          '交易核对失败，' + label + '对应的费用在正文中明确未支付，请核对后再记账');
+      }
+      // 复述上次奖励时，模型可能同时写交易和钱包。用回归流水核对，保留同楼的新交易。
+      if (!expense && !partner && !cashOnly && currency !== '当地货币' && replayedSettlementGrant({
+        type: 'transferCurrency', data: { type: currency, amount: total, to: 'B1', reason: purpose }, raw: '',
+      }, narrative, useMisc.getState().turnCount)) {
+        reviewed.set(currency, (reviewed.get(currency) ?? BigInt(0)) + BigInt(total));
+        cash(currency, 0);
+        skipped.push('上次世界结算已到账，跳过重复更新 · ' + total + currency);
+        continue;
+      }
+      check(!guard?.state({ key: currency, op: expense ? '-=' : '+=', value: total, raw: '' }, 0),
+        label + '与面板已结算款项重合，请核对后再记账');
+      cash(currency, expense ? -total : total);
+      summary.push((cashOnly ? '仅记收支' : direction) + ' · ' + purpose + (partner ? '（' + partner + '）' : '') + ' · ' + total + unit);
+      continue;
+    }
     const money = cashKind(type);
     const gift = type === '赠送' || type === '转移';
-    check(money ? type === '出售' ? pay.length && !get.length : get.length && !pay.length :
-      gift ? partner && !!pay.length !== !!get.length : pay.length && get.length, type + '的交出、收到或对方不完整');
+    check(relaxed || !event.用途, label + '的用途字段仅用于服务支出或非实物收入');
+    if (type === '出售') check(pay.length && !get.length, label + '须填写「交出」的物品编号和数量，不填「收到」');
+    else if (type === '购买') check(!pay.length, label + '只填「收到」，不要填写「交出」');
+    else if (gift) check((relaxed || partner) && !!pay.length !== !!get.length,
+      label + (relaxed ? '只填「交出」或「收到」的一项' : '须指定对方并且只填「交出」或「收到」的一项'));
+    else check(pay.length && get.length, label + '须同时填写「交出」和「收到」');
     const lines = [...pay.map(r => ({ ...r, out: true })), ...get.map(r => ({ ...r, out: false }))];
     const details: string[] = [];
-    const currency = unit && currencyOf(unit, local);
-    if (money) check(currency && total, type + '必须填写正确的货币和整笔金额');
-    else check(!unit && !total, type + '不应附带货款');
+    if (money) check(currency && total, label + '必须填写正确的货币和整笔金额');
+    else check(!unit && !total, label + '不应附带货款');
     for (const { 编号: id, 数量, out } of lines) {
       const it = inventory.get(id);
       check(it && (!out || it.old), '交易编号或条目索引无效，' + id);
@@ -124,39 +208,44 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
         check(capacity > 0, it.name + '库存已满');
         n = boundedNumber(n, '接收物品数量', 1, capacity);
       }
-      if (gift) {
-        const transfer = mirrorTransfer(before, next, partner!, it.old ?? it.row, n, out);
+      if (gift && partner) {
+        const transfer = mirrorTransfer(before, next, partner, it.old ?? it.row, n, out);
         if (transfer) {
           n = transfer.amount;
+          if (out) recipients.add(transfer.id);
+          // 整件移交给已核实的在场对象后，背包不存在可写新备注的原件。保留移交前原始资料，
+          // 不会把新备注抄给对方。部分移交、买卖、其他字段及锁定状态仍按原条件校验。
+          if (relaxed && out && it.old && n === it.previous && it.quantity === 0 &&
+              Object.hasOwn(it.old, '备注') && typeof it.row.备注 === 'string' && it.row.备注 !== it.old.备注) {
+            it.row.备注 = it.old.备注;
+            summary.push(it.name + '已整件交出，沿用原资料，忽略对空库存的备注');
+          }
           checks.push(transfer.verify);
         }
       }
       move(it, out ? -n : n);
       details.push((out ? '交出' : '收到') + it.name + '×' + n);
     }
-    if (money && currency && total) cash(currency, type === '出售' ? total : -total);
+    if ((type === '出售' || type === '购买') && currency && total) {
+      deals.push({ kind: type, names: lines.map(r => inventory.get(r.编号)!.name), currency, amount: total });
+      cash(currency, type === '出售' ? total : -total);
+    }
     summary.push(type + ' · ' + details.join('、') + (money ? ' · ' + total + unit : ''));
   }
 
-  // 老补丁可能已直接写过库存和钱包。正文只补充成交摘要和转出标记，不产生任何扣款或发货。
-  for (const h of hints) {
-    if (h.blocked || !h.explicit) continue;
-    const touched = all.filter(it => it.name && h.text.includes(it.name) && it.quantity !== it.previous && !spent.has(it.id));
-    const kind = h.generic ? (touched.some(it => it.quantity > it.previous) ? '购买' : '出售') : h.kind;
-    if (!kind || !cashKind(kind)) continue;
-    const sale = kind === '出售', sign = sale ? 1 : -1;
-    const targets = touched.filter(it => (it.previous - it.quantity) * sign > 0);
-    if (!targets.length) continue;
-    const wallets = coins.filter(c => delta(c) * sign > 0);
-    const unit = h.money?.currency ?? (wallets.length === 1 ? wallets[0] : undefined);
-    if (!unit || !wallets.includes(unit)) continue;
-    const amount = Math.abs(delta(unit));
-    if (h.money && h.money.amount !== amount) continue;
-    for (const it of targets) {
-      spent.add(it.id);
-      if (it.old) (sale ? soldIds : receivedIds).add(it.id);
-    }
-    summary.push(kind + ' · ' + targets.map(it => it.name + '×' + Math.abs(it.quantity - it.previous)).join('、') + ' · ' + amount + unit);
+  // 宽松保留旧卡的成交价约定，但不能把明确未成交的同一件商品变成已成交。
+  if (relaxed) reviewDeals(facts.filter(h => !h.channel).map(h => ({ ...h, total: undefined })), deals);
+  reviewDeals(hints, deals);
+  // 同楼的住宿费、转交等事件不能替另一笔直写库存的买卖作证。显式交易已认领的
+  // 商品、钱包及对应成交句不再参与旧格式对账，重复声明统一由下方净额校验。
+  const remaining = [...inventory.values()].filter(it => !spent.has(it.id));
+  const registered = deals.flatMap(d => d.names);
+  const direct = hints.filter(h => !registered.some(name => h.text.includes(name)));
+  const freeCoins = coins.filter(c => !changes.has(c));
+  for (const { kind, items, amount, currency } of reviewDirect(direct, remaining, freeCoins,
+    c => changes.has(c) ? 0 : delta(c))) {
+    for (const it of items) if (it.previous > 0) (kind === '出售' ? soldIds : receivedIds).add(it.id);
+    summary.push(kind + ' · ' + items.map(it => it.name + '×' + Math.abs(it.quantity - it.previous)).join('、') + ' · ' + amount + currency);
   }
 
   for (const [key, diff] of changes) {
@@ -165,7 +254,14 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
     check(expected >= BigInt(0), key + '余额不足');
     const total = boundedNumber(Number(expected), key + '余额');
     const filled = boundedNumber(wallet(next, key)[key], key + '余额');
-    check(filled === initial || filled === total, key + '变化与成交总价不符');
+    const prior = reviewed.get(key);
+    const repeated = prior !== undefined && (BigInt(filled) === expected + prior || BigInt(filled) === BigInt(initial) + prior);
+    // 老卡可能只直写实物成交净额，独立服务费用仍由交易事件补齐。
+    const goods = deals.filter(d => d.currency === key);
+    const merchandise = goods.reduce((sum, d) => sum + BigInt(d.kind === '出售' ? d.amount : -d.amount), BigInt(0));
+    const oldGoods = payments.size > 0 && goods.length > 0 && BigInt(filled) === BigInt(initial) + merchandise;
+    check(filled === initial || filled === total || repeated || oldGoods, key + '变化与成交总价不符，事件净额为 ' + diff +
+      '，钱包变化为 ' + (filled - initial) + '。请补齐同币种的服务支出或收入事件，勿重复修改钱包');
     wallet(next, key)[key] = total;
     checks.push(() => {
       const actual = key === '当地货币' ? useMisc.getState().localCurrency : useItems.getState().currency[key];

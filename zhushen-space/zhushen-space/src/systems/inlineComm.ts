@@ -1,9 +1,9 @@
 /* 📨 NPC 主动来讯（借鉴 Abstract外置手机 <send_message> 意图两阶段思想·代码全自写）。
-   流程：正文 AI 在正文尾附 <通讯> 意图块（谁想发讯+动机+一句大意）→ inlineComm 演化阶段解析后，
-   走私信链路二次生成具体讯息落 DmPanel（红点提醒）。主模型只出意图不写讯息正文，格式可控且省 token。
-   护栏：白名单（isDmableTag：随从/契约者/宠物）+ 仅离场 + 每回合≤1 + 注入侧冷却（everyN 回合内不再注入规则，AI 拿不到规则就发不了）。
+   正文附带的 <通讯> 意图优先。没有意图时，由 dmIncoming 根据进度、公开帖子和关系随机选人。
+   两种来源共用私信生成、未读提醒和存档冷却。
    ⚠<通讯> 行格式与 promptRules.INLINE_COMM_RULE 同口径，别单改一边；块由 stateParser.stripStateBlocks 从展示/历史/演化文本剥离。 */
-import { isDmableTag } from '../store/dmStore';
+import { isDmableTag, useDm } from '../store/dmStore';
+import { getPrompt } from '../store/promptOverrideStore';
 import { useSettings } from '../store/settingsStore';
 import { useNpc } from '../store/npcStore';
 import { useMisc } from '../store/miscStore';
@@ -59,23 +59,30 @@ export function stripCommBlocks(text: string): string {
 
 /* 可来讯名单：白名单 tag（随从/契约者/宠物）+ 离场 + 活着 + 未归档。
    favor 降序取前 cap 个（关系近的优先拿到"发讯权"）。 */
-export interface CommNpcLite { id: string; name?: string; npcTag?: string; onScene?: boolean; isDead?: boolean; archived?: boolean; favor?: number }
+export interface CommNpcLite {
+  id: string; name?: string; npcTag?: string; onScene?: boolean; isDead?: boolean; archived?: boolean;
+  frozenAt?: number; assistOwnerId?: string; favor?: number;
+}
+export function canInitiateDm(n: CommNpcLite) {
+  const name = n.name?.trim();
+  return !!name && name !== n.id && !/^[CG]\d+$/i.test(name) && isDmableTag(n.npcTag)
+    && !n.onScene && !n.isDead && !n.archived && !n.frozenAt && !n.assistOwnerId;
+}
 export function eligibleCommNpcs<T extends CommNpcLite>(npcs: Record<string, T>, cap = 10): T[] {
   return Object.values(npcs)
-    .filter((n) => n && !!(n.name || '').trim() && isDmableTag(n.npcTag) && !n.onScene && !n.isDead && !n.archived)
+    .filter((n) => n && canInitiateDm(n))
     .sort((a, b) => (b.favor ?? 0) - (a.favor ?? 0))
     .slice(0, cap);
 }
 
-/* 注入侧冷却（模块级会话状态：刷新即重置——最多多来一条，可接受）。
-   规则不注入 → AI 压根写不出 <通讯> → 频控是确定性的，不靠模型自觉。 */
-let lastFiredTurn = -Infinity;
-export function noteInlineCommFired(turn: number): void { lastFiredTurn = turn; }
+// 在发起请求时占用本轮，避免重复结算或慢回包造成连发。新档与旧档的 0 表示从未来讯。
+export function noteInlineCommFired(turn: number): void { useDm.setState({ lastIncomingTurn: turn }); }
 export function inlineCommCooldownOk(turn: number, everyN: number): boolean {
-  return turn - lastFiredTurn >= Math.max(1, Math.floor(everyN || 1));
+  const last = useDm.getState().lastIncomingTurn;
+  return !last || turn - last >= Math.max(1, Math.floor(everyN || 1));
 }
 /* 测试用：重置冷却 */
-export function resetInlineCommCooldown(): void { lastFiredTurn = -Infinity; }
+export function resetInlineCommCooldown(): void { noteInlineCommFired(0); }
 
 /* 正文 sysPrompt 注入块：开关开 + 冷却过 + 白名单非空才出（否则零 token，AI 拿不到规则就不会写 <通讯>）*/
 export function buildInlineCommInjection(): { role: 'system'; content: string }[] {
@@ -86,5 +93,5 @@ export function buildInlineCommInjection(): { role: 'system'; content: string }[
   if (!roster.length) return [];
   const names = roster.map((n) => (n.name || '').trim()).filter(Boolean).join('、');
   if (!names) return [];
-  return [{ role: 'system', content: INLINE_COMM_RULE.replaceAll('${roster}', names) }];
+  return [{ role: 'system', content: getPrompt('INLINE_COMM_RULE', INLINE_COMM_RULE).replaceAll('${roster}', () => names) }];
 }

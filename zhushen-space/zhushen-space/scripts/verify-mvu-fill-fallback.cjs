@@ -77,7 +77,7 @@ async function scenario(browser, mode) {
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-player-evo', 'drpg-items', 'drpg-npc', 'drpg-characters'],
     progress, models: ['text'],
-    settings: { mvuSeparate: false, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
+    settings: { mvuContext: { tieredNpcs: false }, mvuSeparate: false, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
     respond({ prompt }) {
       const kind = prompt.includes('单人能力与装备补录') ? 'single'
         : prompt.includes('仅补全当前人物档案') ? 'batch' : 'opening';

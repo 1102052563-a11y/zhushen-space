@@ -12,9 +12,11 @@ type Props = {
   nav: PanelControls;
   combat: ReturnType<typeof useCombatTurns>;
   guestCombat: ReturnType<typeof useMpEvents>['guestCombat'];
+  rosterBlocked?: string;
+  sceneText?: string;
 };
 
-export function BattlePanels({ nav: { panels, closePanel }, combat, guestCombat }: Props) {
+export function BattlePanels({ nav: { panels, closePanel }, combat, guestCombat, rosterBlocked, sceneText }: Props) {
   const mpMySeatId = useMp(s => s.mySeatId);
   const mpMode = useMp(s => s.status === 'connected' ? (s.role === 'host' ? 'host' : 'guest') : null);
   const {
@@ -25,6 +27,7 @@ export function BattlePanels({ nav: { panels, closePanel }, combat, guestCombat 
     <>
       {panels.combatSetup && (
         <CombatSetup
+          sceneText={sceneText} blocked={rosterBlocked}
           onClose={() => closePanel('combatSetup')}
           onStart={(picks) => { closePanel('combatSetup'); startCombatWithSelection(picks); }}
         />

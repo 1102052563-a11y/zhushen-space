@@ -66,7 +66,8 @@ describe('剧情记忆迁移与回退', () => {
     const old = { NM_STRUCT_SELECT_PROMPT: 'old', ADVISOR_SYSTEM_RULE: 'old', ARENA_MANUAL_NARRATE_RULE: 'old',
       ARENA_AUTO_NARRATE_RULE: 'old', ARENA_DUEL_JUDGE_RULE: 'old', ARENA_LADDER_RULE: '保留' };
     expect(currentPrompts({ overrides: old, sigs: old })).toEqual({
-      overrides: { ARENA_LADDER_RULE: '保留' }, sigs: { ARENA_LADDER_RULE: '保留' },
+      overrides: { ADVISOR_SYSTEM_RULE: 'old', ARENA_LADDER_RULE: '保留' },
+      sigs: { ADVISOR_SYSTEM_RULE: 'old', ARENA_LADDER_RULE: '保留' },
     });
     expect(readStoryConfig({mode:'wrong', smallEvery:0,largeEvery:-1,maxNpcs:0,maxItems:18, budget:NaN}))
       .toMatchObject({mode:'auto',smallEvery:1,largeEvery:2,maxNpcs:0,maxItems:15,budget:6000});

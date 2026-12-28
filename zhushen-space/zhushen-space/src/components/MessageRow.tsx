@@ -1,6 +1,7 @@
 import { memo, useRef, useEffect, useMemo } from 'react';
 import type { ChatMessage } from '../systems/chatMessage';
 import { userToHtml, toHtmlWithImagesCached } from '../systems/narrativeHtml';
+import { settlementView } from '../systems/settlementView';
 import { isStoryImagePlaceholder, useStoryImages } from '../platform/storyImages';
 import { useSettings } from '../store/settingsStore';
 import { renderPhaseExpand } from '../systems/renderVars';
@@ -8,15 +9,13 @@ import { speakLine, resolveSpeakerVoice } from '../systems/tts';
 import { readingFontStack } from '../systems/readingFonts';
 import { extractHtmlFences, sanitizeHtmlBlock } from '../systems/htmlSanitize';
 import { useImageViewer } from '../store/imageViewerStore';
+import { useReadingChoices } from '../systems/readingChoices';
 import { useComposer } from '../store/composerStore';
-import { useShallow } from 'zustand/react/shallow';
 import { useDice } from '../store/diceStore';
-import { usePlayer } from '../store/playerStore';
-import { useItems } from '../store/itemStore';
-import { useCharacters } from '../store/characterStore';
-import { useSkillTree } from '../store/skillTreeStore';
-import { useTeam } from '../store/adventureTeamStore';
-import { prepareChoices, selectedChoices } from './timelineChoices';
+import { useCombat } from '../store/combatStore';
+import { useMp } from '../store/multiplayerStore';
+import { dndChoicesEnabled, matchDndChoice } from '../systems/dndChoices';
+import { prepareDndChoices, selectDndDraft } from './timelineChoices';
 import HtmlSandbox from './HtmlSandbox';
 import DiceCard from './DiceCard';
 import MessageEditor, { type EditProps } from './MessageEditor';
@@ -30,71 +29,74 @@ import MvuCode, { type FillMvuProfiles } from './MvuCode';
    ⚠向 MessageRow 传的回调必须是 App 侧 useCallback 的稳定引用；对象 prop（reading/ttsDlgOpts）必须 useMemo。
    编辑草稿是本组件局部 state：编辑键入只重渲本行，不再打扰 App。 */
 
-/** 胜率取决于角色面板和检定设置。只有展开的选项才订阅，普通打字不再重复遍历装备和技能。 */
-const ChoiceOptions = memo(function ChoiceOptions({ opts }: { opts: string[] }) {
-  return opts.some(opt => opt.includes('🎲'))
-    ? <CheckedChoices opts={opts} />
-    : <ChoiceGrid choices={prepareChoices(opts, false)} />;
-});
-
-function CheckedChoices({ opts }: { opts: string[] }) {
-  const settings = useDice(s => s.settings.enabled && s.settings.autoMode ? s.settings : null);
-  usePlayer(useShallow(({ profile: p }) => settings ? [p.attrs, p.tier, p.level, p.statusEffects, p.bioStrength] : null));
-  useItems(s => settings ? s.items : null);
-  useCharacters(s => settings ? s.characters.B1 : null);
-  useSkillTree(useShallow(s => {
-    const progress = settings && s.progress.B1;
-    return progress?.activeTreeId ? [progress, s.trees[progress.activeTreeId]] : null;
-  }));
-  useTeam(s => settings && s.established && !s.disbanded ? s.perks : null);
-  return <ChoiceGrid choices={prepareChoices(opts, !!settings)} />;
-}
-
-function ChoiceGrid({ choices }: { choices: ReturnType<typeof prepareChoices> }) {
-  const selected = useComposer(s => selectedChoices(choices, s.value));
-  return (
-    <div className="px-3 pb-2 grid grid-cols-1 sm:grid-cols-2 gap-2">
-      {choices.map(({ tag, odds, disp, ins }, i) => {
-        const letter = String.fromCharCode(65 + i);
-        const nsfw = i === choices.length - 1;   // 最后一个（H）= 限制级 18+
-        const picked = selected[i] === '1';
-        return (
-          <button key={i} title={tag && odds != null ? `带检定：发送时按 ${tag.attrLabel}·${tag.difficulty} 自动掷骰（当前胜算约 ${odds}%）` : '点选叠加进输入框，再点取消（可多选，编辑后发送）'}
-            onClick={() => useComposer.getState().update((prev) => {
-              const cur = prev ?? '';
-              const o = ins;
-              if (cur.includes(o)) {                                          // 再点已选项 → 取消：移除该项并规整逗号（保留手输文字）
-                return cur.replace(o, '').replace(/，\s*，/g, '，').replace(/^[，\s]+|[，\s]+$/g, '');
-              }
-              const base = cur.replace(/[，,\s]+$/, '');                       // 末尾已有分隔则复用，避免叠重
-              return base ? `${base}，${o}` : o;                              // 叠加而非覆盖；单行输入框用「，」分隔（换行会被 input 吞掉看不见）
-            })}
-            className={`text-left rounded-lg border px-3 py-2 text-sm leading-snug transition-colors ${nsfw ? 'border-rose-500/40 bg-rose-500/5 text-rose-200/90 hover:bg-rose-500/15' : 'border-edge bg-panel/40 text-slate-300 hover:border-god/40 hover:text-god'} ${picked ? 'ring-1 ring-god/50' : ''}`}>
-            <span className="font-mono text-[12px] text-dim/50 mr-1.5">{picked ? '✓' : letter}{nsfw ? '·18+' : ''}</span>{disp}
-            {tag && odds != null && (
-              <span className="ml-1.5 inline-flex items-center gap-0.5 align-middle text-[11px] font-mono px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-300/90 whitespace-nowrap">
-                🎲{tag.attrLabel}·{tag.difficulty} ~{odds}%
-              </span>
-            )}
-          </button>
-        );
+/** 生成中允许预填，正式发送时仍从成稿读取候选与检定。 */
+function DndOptions({ msg, latest }: { msg: ChatMessage; latest: boolean }) {
+  const active = useCombat(s => s.battle.active);
+  const connection = useMp(s => s.status);
+  const enabled = useDice(s => dndChoicesEnabled(s.settings, active, connection));
+  const preview = useReadingChoices(s => latest && !msg.dndChoices && s.current?.id===msg.id ? s.current.choices : undefined);
+  const options = useMemo(() => prepareDndChoices(msg.dndChoices ?? preview), [msg.dndChoices,preview]);
+  const selected = useComposer(s => {
+    if (!enabled || !latest) return -1;
+    const match = matchDndChoice(s.value, options);
+    return match ? options.findIndex(item => item === match) : -1;
+  });
+  const previous = useRef('');
+  if (!enabled || !options.length || (msg.narrativeDraft && !preview)) return null;
+  const buttons = (
+    <div className="grid gap-1.5" aria-label="候选行动">
+      {options.map((option, index) => {
+        const picked = selected === index;
+        const fight = option.kind === 'external';
+        const tone = fight ? 'text-rose-300' : option.kind === 'pass' ? 'text-emerald-300' : 'text-amber-200';
+        return <button key={option.ins} type="button" disabled={!latest} aria-pressed={picked}
+          onClick={() => {
+            const composer = useComposer.getState();
+            const draft = selectDndDraft(options, picked ? option.ins : composer.value, option.ins, previous.current);
+            previous.current = draft.saved;
+            composer.fill(draft.value);
+          }}
+          className={`group/action flex min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-75 focus-visible:outline focus-visible:outline-2 focus-visible:outline-god ${picked ? 'border-god/70 bg-god/10' : 'border-edge bg-panel/50 enabled:hover:border-god/50 enabled:hover:bg-god/5'}`}>
+          <span className="shrink-0 font-mono text-xs text-god/80" aria-hidden="true">{picked ? '✓' : String(index + 1).padStart(2, '0')}</span>
+          <span className="min-w-0 flex-1">
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium leading-5">
+              <span className="break-all text-slate-200">{option.actor}</span>
+              <span className={tone}>{option.label}</span>
+              {option.dc != null ? <>
+                <span className="font-mono text-amber-200">DC {option.dc}</span>
+                <span className={option.edge === '优势' ? 'text-emerald-300' : option.edge === '劣势' ? 'text-rose-300' : 'text-slate-400'}>{option.edge}</span>
+              </> : <span className="text-slate-400">{fight ? '转入战斗' : '免检定'}</span>}
+            </span>
+            <span className="mt-0.5 block break-words text-sm leading-relaxed text-slate-300">{option.action}</span>
+          </span>
+          {latest && <span className="shrink-0 text-god/60 group-hover/action:text-god" aria-hidden="true">{picked ? '撤回' : '›'}</span>}
+        </button>;
       })}
     </div>
   );
+  if (!latest) return <details className="mt-2 text-xs text-slate-400">
+    <summary className="mb-2 cursor-pointer">当时的行动选项 · {options.length} 项</summary>{buttons}
+  </details>;
+  return <section className="mt-3 border-t border-god/25 pt-3">
+    <div className="mb-2 flex flex-wrap items-baseline justify-between gap-1.5">
+      <h4 className="text-sm font-medium text-god">{preview?'下一步行动 · 可先写草稿':'选择下一步行动'}</h4>
+      <span className="text-xs text-slate-400">{preview?'本轮完成后再发送，未掷骰。':selected >= 0 ? '已选中，再点可撤回。更换动作后会重新判断。' : '点击填入草稿，发送时才检定。'}</span>
+    </div>
+    {buttons}
+  </section>;
 }
 
 interface MessageRowProps extends EditProps {
+  latestInput?: boolean;
   msg: ChatMessage;
   isLast: boolean;      // 末楼：挂 .last_mes 别名类（ST 美化 CSS 常用锚点）；只在追加新楼时翻转，最多重渲 2 行
   reading: ReturnType<typeof useSettings.getState>['reading'];
   thinkDisplay: 'hidden' | 'fold' | 'open';
   ttsDlgOpts: { speakable: boolean; npcNames: string[] } | undefined;
   storyImgBusy: boolean;
-  choicesOpen: boolean;
-  onToggleChoices: (id: number) => void;
   onReRollMvu?: (id: number, issueIndex?: number) => void;
   onRepairMvu?: (id: number) => void;
-  onApplyEditedMvu?: (id: number, code: string) => Promise<{ ok: boolean; message?: string; issues?: import('../systems/mvu/settlementGroups').MvuIssue[] }>;
+  onApplyEditedMvu?: (id: number, code: string, issueIndex?: number) => Promise<{ ok: boolean; message?: string; issues?: import('../systems/mvu/settlementGroups').MvuIssue[] }>;
   canUndoMvu?: boolean;
   mvuBlockReason?: string;
   onFillMvuProfiles?: FillMvuProfiles;
@@ -104,8 +106,8 @@ interface MessageRowProps extends EditProps {
   onManualImages: StoryImageHandler;
 }
 
-const MessageRow = memo(function MessageRow({ msg, isLast, draft, reading, thinkDisplay, ttsDlgOpts, storyImgBusy, choicesOpen,
-  onToggleChoices, onReRollMvu, onRepairMvu, onApplyEditedMvu, canUndoMvu, mvuBlockReason, onFillMvuProfiles, onStartEdit, onSaveEdit, onCancelEdit,
+const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, reading, thinkDisplay, ttsDlgOpts, storyImgBusy,
+  onReRollMvu, onRepairMvu, onApplyEditedMvu, canUndoMvu, mvuBlockReason, onFillMvuProfiles, onStartEdit, onSaveEdit, onCancelEdit,
   onRegenImage, onEditImagePrompt, onManualImages }: MessageRowProps) {
   const illustClickTimer = useRef<number | null>(null);          // 正文配图单击/双击消歧：单击延时开灯箱，双击则取消并重生成
   const media = useStoryImages(msg);
@@ -131,18 +133,18 @@ const MessageRow = memo(function MessageRow({ msg, isLast, draft, reading, think
     // ST 兼容别名：.mes / .last_mes / is_user 属性（+内部 .mes_block/.mes_text）——纯挂名零样式，让酒馆美化包选择器直接命中
     <div data-msg-id={msg.id} {...({ is_user: msg.role === 'user' ? 'true' : 'false' } as any)} className={`mes${isLast ? ' last_mes' : ''}${msg.role === 'user' ? ' flex justify-end' : ''}`}>
       {draft ? (
-        <MessageEditor msg={msg} draft={draft} onSaveEdit={onSaveEdit} onCancelEdit={onCancelEdit} />
+        <MessageEditor msg={msg} current={msg.role === 'user' ? latestInput : isLast} draft={draft} onSaveEdit={onSaveEdit} onCancelEdit={onCancelEdit} />
       ) : msg.role === 'user' ? (
-        <div className="group flex items-start justify-end gap-1.5">
+        <div className={`group flex items-start justify-end gap-1.5 min-w-0 max-w-full${msg.dice?.some(d=>d.table) ? ' w-full' : ''}`}>
           {onStartEdit && <button
             onClick={() => onStartEdit(msg.id)}
-            title="编辑这条你发送的内容（只改本楼文本，不会重新发送/触发演化；想按新内容重写正文，改完点「⟳ 重新生成」）"
+            title="编辑这条你发送的内容。保存只修改本楼，不会自动重发。"
             className="mt-1 shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 max-lg:opacity-60 transition-opacity w-7 h-7 flex items-center justify-center rounded-md border border-edge bg-void/85 text-dim/60 hover:text-god hover:border-god/40"
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
           </button>}
           <div className="flex flex-col items-end min-w-0 mes_block">
-            <div className="max-w-sm px-4 py-2 rounded-xl bg-god/10 border border-god/20 text-sm text-god/90 font-mono mes_text"
+            <div className="max-w-sm max-sm:max-w-full [overflow-wrap:anywhere] px-4 py-2 rounded-xl bg-god/10 border border-god/20 text-sm text-god/90 font-mono mes_text"
               dangerouslySetInnerHTML={{ __html: userToHtml(msg.content) }} />
             {media.inputImages && media.inputImages.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1.5 justify-end max-w-sm">
@@ -219,8 +221,26 @@ const MessageRow = memo(function MessageRow({ msg, isLast, draft, reading, think
               if (illustClickTimer.current) { clearTimeout(illustClickTimer.current); illustClickTimer.current = null; }   // 取消单击开灯箱
               onRegenImage(msg.id, Number(el.dataset.imgIdx));
             }}
-            dangerouslySetInnerHTML={{ __html: toHtmlWithImagesCached(msg.id, renderPhaseExpand(msg.id, fenceSplit && fenceSplit.fences.length ? fenceSplit.text : msg.content), media.images, ttsDlgOpts) }}
+            dangerouslySetInnerHTML={{ __html: toHtmlWithImagesCached(msg.id, renderPhaseExpand(msg.id,
+              settlementView(fenceSplit && fenceSplit.fences.length ? fenceSplit.text : msg.content, msg.settlementReceipt)), media.images, ttsDlgOpts) }}
           />
+          {msg.role === 'assistant' && msg.settlementReceipt && Array.isArray(msg.settlementReceipt.actual) &&
+            Array.isArray(msg.settlementReceipt.notes) && (
+            <section className="my-3 p-3 rounded-lg border border-emerald-400/35 bg-emerald-900/10 text-[13px] leading-relaxed break-words" aria-label="本次清算实收">
+              <h4 className="font-semibold text-emerald-300 mb-2">清算实收　{String(msg.settlementReceipt.world)}</h4>
+              <ul className="grid gap-1 sm:grid-cols-2 font-mono text-slate-200">
+                {msg.settlementReceipt.actual.map((line, i) => <li key={i}>{String(line)}</li>)}
+              </ul>
+              {isLast && msg.settlementReceipt.careNeeded===true && <button type="button"
+                className="my-2 rounded-md border border-god/40 px-3 py-2 text-god hover:bg-god/10"
+                onClick={()=>useComposer.getState().appendOnce('我检查当前伤势、生命和能量，只询问治疗方案、需要的时间及费用，暂不治疗，不付款，等我决定。')}>
+                询问治疗方案 · 填入草稿
+              </button>}
+              {msg.settlementReceipt.notes.length > 0 && <div className="mt-2 pt-2 border-t border-edge space-y-1 text-amber-200/90">
+                {msg.settlementReceipt.notes.map((note, i) => <p key={i}>{String(note)}</p>)}
+              </div>}
+            </section>
+          )}
           {retryImages}
           {/* 前端卡沙箱：抽出的 ```html 围栏按序渲染在正文之后（正文里留【🧩 前端卡 n】占位行对应） */}
           {fenceSplit && fenceSplit.fences.map((f, fi) => <HtmlSandbox key={fi} html={f} />)}
@@ -240,20 +260,7 @@ const MessageRow = memo(function MessageRow({ msg, isLast, draft, reading, think
               <div className="mt-2 text-slate-300 whitespace-pre-wrap leading-relaxed">{msg.factNote}</div>
             </details>
           )}
-          {/* 剧情选项：附在本楼正文末尾，点击展开查看（点选叠加进输入框）*/}
-          {msg.choices && msg.choices.length > 0 && (
-            <div className="mt-2 rounded-lg border border-fuchsia-500/25 bg-fuchsia-500/5">
-              <button
-                onClick={() => onToggleChoices(msg.id)}
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-[12px] font-mono text-fuchsia-300/80 hover:text-fuchsia-200 transition-colors">
-                <span>🎭 剧情选项</span>
-                <span className="px-1 rounded bg-void/60 text-dim/70">{msg.choices.length}</span>
-                <span className="flex-1 text-left text-dim/40 truncate">{choicesOpen ? '可多选 · 点选叠加，再点取消' : '点击展开 · 可多选叠加'}</span>
-                <span className={`transition-transform ${choicesOpen ? 'rotate-180' : ''}`}>▾</span>
-              </button>
-              {choicesOpen && <ChoiceOptions opts={msg.choices} />}
-            </div>
-          )}
+          {msg.dndChoices?.length || isLast ? <DndOptions msg={msg} latest={isLast} /> : null}
           {/* 小剧场沿用正文的 HTML 过滤，兼容读档时已有的旧内容。 */}
           {msg.theaterHtml && (
             <div className="mt-2 rounded-lg border border-amber-400/25 bg-amber-400/[0.04] px-3 py-2">

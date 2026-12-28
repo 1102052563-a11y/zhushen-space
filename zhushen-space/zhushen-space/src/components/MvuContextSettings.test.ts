@@ -1,15 +1,28 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { useSettings } from '../store/settingsStore';
 import { recordMvuContext, useMvuContextStats, type MvuContextStats } from '../store/mvuContextStats';
 import MvuContextSettings, { ContextUsage } from './MvuContextSettings';
 import { searchSettings } from './settingsCatalog';
 
+// 让服务端渲染读到修改后的实际偏好，验证完整模式和关闭压缩时仍可单独切换规则。
+vi.mock('../store/settingsStore', async importOriginal => {
+  const actual = await importOriginal<typeof import('../store/settingsStore')>();
+  type Settings = ReturnType<typeof actual.useSettings.getState>;
+  const read = (selector: (s: Settings) => unknown) => selector(actual.useSettings.getState());
+  return { ...actual, useSettings: Object.assign(read, actual.useSettings) };
+});
+
+const initial = useSettings.getState();
 const stats: MvuContextStats = {
   turn: 101, phase: '独立更新', full: false, original: 50000, sent: 43001, budget: 42000,
   sections: { 主角: 4301, 人物: 36500, 规则: 2200 }, sleeping: 6, awakened: 1,
 };
-afterEach(() => useMvuContextStats.setState({ latest: undefined }));
+afterEach(() => {
+  useSettings.setState(initial, true);
+  useMvuContextStats.setState({ latest: undefined });
+});
 
 it('最近一次实际请求仅记录统计值，预览不会覆盖；超出软上限时注明保护原因', () => {
   const request = { ...stats, prompt: '不应进入统计的数据' };
@@ -34,9 +47,84 @@ it('封面可配置但不读取存档；忙时禁用编辑，设置搜索能定�
   expect(html).not.toContain('生成预览');
   expect(html).not.toMatch(/<fieldset[^>]+disabled/);
   expect(render(true)).toMatch(/<fieldset[^>]+disabled/);
-  for (const word of ['智能压缩', '经济', '均衡', '精细', '完整', '第 101 回合', '自定义软上限',
-    'NPC 详情', '主角近期经历', '物品与装备详情', '技能详情', '支线任务', '保留存档原文']) expect(html).toContain(word);
-  for (const query of ['MVU 上下文', '智能压缩', '变量预算']) {
+  for (const word of ['智能压缩', '经济', '均衡', '精细', '完整', '第 6 回合', '自定义软上限',
+    'NPC 详情', '重要经历与近期记忆', '副职业和势力按本轮剧情发送', '未召唤宠物只显示基本资料', '物品与装备详情', '技能详情', '支线任务', '保留完整存档']) expect(html).toContain(word);
+  expect(html).toMatch(/aria-label="开局完整发送变量"[^>]*value="5"/);
+  expect(html).toMatch(/aria-label="NPC 详情"[^>]*value="3"/);
+  expect(html).toContain('aria-label="按需发送更新规则" aria-checked="true"');
+  expect(html).toContain('aria-label="按场景调整规则详略" aria-checked="true"');
+  expect(html).toContain('aria-label="NPC 分级建档" aria-checked="true"');
+  expect(html).toContain('aria-label="非战斗精简 NPC 装备与技能" aria-checked="true"');
+  expect(html).toContain('aria-label="精简 NPC 空字段与重复内容" aria-checked="true"');
+  expect(html).toContain('aria-label="精简主角档案与物品字段" aria-checked="true"');
+  expect(html).toContain('aria-label="精简 MVU 更新协议" aria-checked="true"');
+  for (const query of ['MVU 上下文', '智能压缩', '变量预算', '动态规则', '按需发送更新规则',
+    '按场景调整规则详略', '场景规则', '精简主角档案与物品字段', '主角装备', '精简 MVU 更新协议', '路径说明',
+    'NPC 分级建档', '非战斗精简 NPC 装备与技能', 'NPC 技能', '精简 NPC 空字段与重复内容', '重复内容', '在场宠物']) {
     expect(searchSettings(query)[0]).toMatchObject({ page: 'general', tab: 'schedule' });
   }
+});
+
+it.each([{ enabled: false }, { mode: 'full' as const }])('不限预算时仍可切换规则，保留原偏好 %j', options => {
+  const render = () => renderToStaticMarkup(createElement(MvuContextSettings, { disabled: false, forNewGame: false }));
+  const saved = { ...options, fullTurns: 100, npcDetail: 8 };
+  initial.setMvuContext({ ...saved, dynamicRules: false });
+  const fixed = render();
+  expect(fixed).toContain('aria-label="按需发送更新规则" aria-checked="false"');
+  expect(fixed).not.toContain('按场景调整规则详略');
+  expect(fixed).not.toContain('自定义软上限');
+  for (const word of ['第 1 回合', '建档示例', '独立于智能压缩', '关闭后恢复固定规则']) expect(fixed).toContain(word);
+  for (const word of ['无需凑齐装备和技能', '核心人物和主要战斗人员', '战斗或明确查看', '恢复详情',
+    '以上三项 NPC 设置不影响主角', 'NPC 和在场宠物', '省略空白字段',
+    '保留 0、false、锁定信息和可用的更新入口', '其他设置不变']) expect(fixed).toContain(word);
+  initial.setMvuContext({ tieredNpcs: false });
+  const compact = render();
+  expect(compact).toContain('aria-label="NPC 分级建档" aria-checked="false"');
+  expect(compact).toContain('aria-label="非战斗精简 NPC 装备与技能" aria-checked="true"');
+  initial.setMvuContext({ tieredNpcs: true, compactNpcLoadout: false });
+  const detailed = render();
+  expect(detailed).toContain('aria-label="NPC 分级建档" aria-checked="true"');
+  expect(detailed).toContain('aria-label="非战斗精简 NPC 装备与技能" aria-checked="false"');
+  expect(detailed).toContain('aria-label="按需发送更新规则" aria-checked="false"');
+  expect(detailed).toContain('aria-label="精简 NPC 空字段与重复内容" aria-checked="true"');
+  initial.setMvuContext({ compactNpcFields: false });
+  const untrimmed = render();
+  expect(untrimmed).toContain('aria-label="精简 NPC 空字段与重复内容" aria-checked="false"');
+  expect(untrimmed).toContain('aria-label="NPC 分级建档" aria-checked="true"');
+  expect(untrimmed).toContain('aria-label="非战斗精简 NPC 装备与技能" aria-checked="false"');
+  expect(untrimmed).toContain('aria-label="按需发送更新规则" aria-checked="false"');
+  initial.setMvuContext({ dynamicRules: true });
+  expect(render()).toContain('aria-label="按需发送更新规则" aria-checked="true"');
+  expect(render()).toContain('aria-label="按场景调整规则详略" aria-checked="true"');
+  expect(useSettings.getState().mvuContext).toMatchObject({ ...saved, compactNpcFields: false });
+});
+
+it('按需发送开启才展示场景子项，隐藏后保留上次选择', () => {
+  const render = () => renderToStaticMarkup(createElement(MvuContextSettings, { disabled: false, forNewGame: false }));
+  initial.setMvuContext({ sceneRules: false });
+  const html = render();
+  expect(html.indexOf('按场景调整规则详略')).toBeGreaterThan(html.indexOf('按需发送更新规则'));
+  expect(html.indexOf('按场景调整规则详略')).toBeLessThan(html.indexOf('精简 MVU 更新协议'));
+  for (const word of ['明确的日常场景', '战斗、任务、交易', '第六轮精简版', '不改变变量或字符预算']) expect(html).toContain(word);
+  initial.setMvuContext({ dynamicRules: false });
+  expect(render()).not.toContain('按场景调整规则详略');
+  initial.setMvuContext({ dynamicRules: true });
+  expect(render()).toContain('aria-label="按场景调整规则详略" aria-checked="false"');
+});
+
+it.each([{ enabled: false }, { mode: 'full' as const }])('不限预算时仍可分别切换主角字段和更新协议 %j', options => {
+  const render = () => renderToStaticMarkup(createElement(MvuContextSettings, { disabled: false, forNewGame: false }));
+  const saved = { ...options, fullTurns: 99, dynamicRules: false, tieredNpcs: false, compactNpcFields: false };
+  initial.setMvuContext({ ...saved, compactHeroFields: false });
+  const protocolOnly = render();
+  expect(protocolOnly).toContain('aria-label="精简主角档案与物品字段" aria-checked="false"');
+  expect(protocolOnly).toContain('aria-label="精简 MVU 更新协议" aria-checked="true"');
+  for (const word of ['第 1 回合起分别生效', '独立于智能压缩、字符预算', '主角档案、装备、背包和技能',
+    '重复的数值与描述', '保留 0、false、锁定信息和资源条件', '不改动存档', '结构和路径说明',
+    '保留约束与更新示例', '不改变校验', '自动纠错和分组重试仍使用完整协议']) expect(protocolOnly).toContain(word);
+  initial.setMvuContext({ compactHeroFields: true, compactProtocol: false });
+  const heroOnly = render();
+  expect(heroOnly).toContain('aria-label="精简主角档案与物品字段" aria-checked="true"');
+  expect(heroOnly).toContain('aria-label="精简 MVU 更新协议" aria-checked="false"');
+  expect(useSettings.getState().mvuContext).toMatchObject(saved);
 });

@@ -1,7 +1,7 @@
 /* API 槽位排查 / 清除工具。
  *
  * 背景：一个 AI 接口（如某 vertex 逆向网关）可能**同时**存在于多个独立槽位——
- *   ① 公共槽：全局 API / 正文 API / 细纲 API / 取名 API（settingsStore）；
+ *   ① 公共槽：全局 API / 正文 API / 取名 API（settingsStore）；
  *   ② 各功能「独立接口」：物品 / 主角 / NPC / 势力 / 领地 / 冒险团 / 万族 / 杂项 / 频道 / 记忆 /
  *      骰子 / 强化 / 合成 / 欢愉宫 / 战斗 / 竞技场（各自 store 的 `xApi` 字段）；
  *   ③ 接口库路由条目（settingsStore.apiLibrary）。
@@ -55,7 +55,7 @@ const STORES: { name: string; label: string; store: ZStore }[] = [
 
 // settingsStore 里的公共槽字段友好名（缺省用「<功能>·独立接口」）
 const PUBLIC_FIELD_LABEL: Record<string, string> = {
-  api: '全局 API', textApi: '正文 API', outlineApi: '细纲 API', nmApi: '剧情记忆 API',
+  api: '全局 API', textApi: '正文 API', nmApi: '剧情记忆 API',
   mvuApi: 'MVU API',
 };
 

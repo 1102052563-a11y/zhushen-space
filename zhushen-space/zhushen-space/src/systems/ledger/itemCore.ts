@@ -91,7 +91,6 @@ export function itemSeed(sigs: ItemQ, meta?: { turn?: number; source?: string })
 }
 export function itemCoreQ(): ItemQ { hydrate(); return core.getState().q; }
 export function itemCoreWatchdog(): string[] { hydrate(); return core.watchdog(); }
-export function itemCoreLog() { hydrate(); return core.log(); }
 export function itemCoreReset(): void { core.reset(); _collapseLog = []; void coreKvDel(KEY); try { localStorage.removeItem(KEY); } catch { /* */ } }
 
 /** ── 物品 facade 闸门（唯一规范化 chokepoint）──
@@ -120,6 +119,8 @@ export function commitItems(arr: any[], source = 'commit'): { items: any[]; coll
 }
 /** dup-id 塌缩审计日志（供诊断查"背包重复 id 是哪个源造的"）。 */
 export function itemCollapseLog(): CollapseRec[] { hydrate(); return _collapseLog; }
+/** 与入库同一份可回滚的去重窗口，不依赖面板摘要。 */
+export const receivedItemEvent = (id: string) => core.hasEvent(id);
 export function itemCoreSnapshot() { hydrate(); return core.snapshot(); }
 export function itemCoreRestore(s: Parameters<typeof core.restore>[0]): void { core.restore(s); }
 

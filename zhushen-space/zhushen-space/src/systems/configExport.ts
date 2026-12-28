@@ -23,7 +23,7 @@ import { APP_VERSION } from '../version';
 import { hasCredentials, isRecord, stripKeys } from './portableSecrets';
 import { saveWb } from './wbDb';
 import { flushPersistWrites } from './compressedStorage';
-import { readMvuGuardMode, readPromptProfile, useSettings } from '../store/settingsStore';
+import { variableTemperatureOf, readMvuGuardMode, readPromptProfile, useSettings } from '../store/settingsStore';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useNpcEvo } from '../store/npcEvoStore';
@@ -168,7 +168,6 @@ function settingsExtract(s: any): any {
     allowAutoEquip: s.allowAutoEquip,
     allowAutoEquipNpc: s.allowAutoEquipNpc,
     customOpening: s.customOpening,
-    plotChoices: s.plotChoices,
     fanficMode: s.fanficMode,
     factCheck: s.factCheck,
     npcAutonomyOn: s.npcAutonomyOn,
@@ -193,20 +192,15 @@ function settingsExtract(s: any): any {
     mvuUseSharedApi: s.mvuUseSharedApi,
     mvuSeparate: s.mvuSeparate,
     mvuContext: readMvuContext(s.mvuContext),
+    variableTemperature: variableTemperatureOf(s.variableTemperature),
+    variableAutoRepair: s.variableAutoRepair === true,
+    variableJson: s.variableJson === true,
+    variableRepairEndpoint: s.variableRepairEndpoint,
     mvuGuardMode: readMvuGuardMode(s.mvuGuardMode),
     textStream: s.textStream,
     narrativePromptMode: s.narrativePromptMode,
     skipNarrativeThinking: s.skipNarrativeThinking,
     forceNarrativeThinking: s.forceNarrativeThinking,
-    plotGuidance: s.plotGuidance,
-    guidancePrompt: s.guidancePrompt,
-    choicesPrompt: s.choicesPrompt,
-    outlineEnabled: s.outlineEnabled,
-    outlinePrompt: s.outlinePrompt,
-    outlineBias: s.outlineBias,
-    outlineWordTarget: s.outlineWordTarget,
-    outlineApi: s.outlineApi,
-    outlineUseSharedApi: s.outlineUseSharedApi,
     activeTextPresetId: s.activeTextPresetId,
     globalRegexScripts: s.globalRegexScripts,
     worldBooks: (s.worldBooks ?? []).filter((b: any) => !b?.builtin),
@@ -223,6 +217,9 @@ function settingsApply(cur: any, cfg: any): any {
   if ('promptProfile' in cfg) cfg.promptProfile = readPromptProfile(cfg.promptProfile);
   if ('evolutionCallLimit' in cfg) cfg.evolutionCallLimit = evolutionLimit(cfg.evolutionCallLimit);
   if ('mvuContext' in cfg) cfg.mvuContext = readMvuContext(cfg.mvuContext);
+  if ('variableTemperature' in cfg) cfg.variableTemperature = variableTemperatureOf(cfg.variableTemperature);
+  for (const key of ['variableAutoRepair', 'variableJson']) if (key in cfg) cfg[key] = cfg[key] === true;
+  if ('variableRepairEndpoint' in cfg && typeof cfg.variableRepairEndpoint !== 'string') delete cfg.variableRepairEndpoint;
   if ('mvuGuardMode' in cfg) cfg.mvuGuardMode = readMvuGuardMode(cfg.mvuGuardMode);
   const keepBuiltin = (arr: any[], imported: any[]) =>
     imported == null ? arr : [...(arr ?? []).filter((x: any) => x?.builtin), ...imported];
@@ -271,7 +268,12 @@ const SPECS: StoreSpec[] = [
       settings: { ...cur.settings, ...(cfg.settings ? migrateMiscSettings(cleanMiscSettings(cfg.settings)) : {}) } }) },
   { key: 'drpg-channel',            label: '公共频道',     api: useChannel as any,           extract: evoExtract },
   { key: 'drpg-memory',             label: '生平压缩',     api: useMemory as any,            extract: evoExtract },
-  { key: 'drpg-dice',               label: 'ROLL 点设置',  api: useDice as any,              extract: evoExtract },
+  { key: 'drpg-dice',               label: 'ROLL 点设置',  api: useDice as any,              extract: evoExtract,
+    apply: (cur, cfg) => ({
+      ...evoExtract(cfg),
+      settings: { ...cur.settings, ...cfg.settings, tuning: { ...cur.settings.tuning, ...cfg.settings?.tuning } },
+      diceApi: { ...cur.diceApi, ...cfg.diceApi },
+    }) },
   { key: 'drpg-combat',             label: '战斗系统',     api: useCombat as any,            extract: combatExtract },
   { key: 'drpg-enhance',            label: '装备强化',     api: useEnhance as any,           extract: enhanceExtract },
   { key: 'drpg-craft',              label: '合成工坊',     api: useCraft as any,             extract: craftExtract },

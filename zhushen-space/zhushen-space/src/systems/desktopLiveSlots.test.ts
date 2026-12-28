@@ -41,6 +41,7 @@ beforeEach(async () => {
           version: state === 'stale' ? 'b' : 'a', total: history.length,
         });
       case 'messages': return reply({ rows: history, next: null });
+      case 'messagesPatchTail': return reply({ version: 'repaired' });
       case 'archive': return reply({ rows: [], next: null });
       case 'images': return reply(req.action === 'meta' ? [] : null);
       case 'slotMeta': return reply([{ id: 'autosave', createdAt: 123 }]);
@@ -121,7 +122,7 @@ async function actionsForTurn(opening = false, reloaded = false) {
   const actions = createProgressActions({
     state: session, turns, messagesRef, ready: () => true, paged: () => false, ensureFull: async () => true,
     stopAutoAdvance: vi.fn(), setGenError: error, showConfirmation: show,
-    saves: { beforeChange: async () => true, beforeManual: async () => true, beforeUndo: async () => true,
+    saves: { refreshCurrent: vi.fn(async () => true), beforeChange: async () => true, beforeManual: async () => true, beforeUndo: async () => true,
       turnPoint: { current: point }, manualPoint: { current: point } },
   });
   return { actions, session, turns, request, messagesRef, error, code, turn, roll() {
@@ -250,6 +251,126 @@ it('桌面回退仍拦截写入中发生的换轮、同轮换代、正文修改�
   expect(reload).toHaveBeenCalledOnce();
 }, 30000);
 
+it('主角按楼层重算后，桌面自动档包含新位置且不创建其他存档', async () => {
+  const { messages } = await chat.openConversation(true);
+  const { usePlayer } = await import('../store/playerStore');
+  const { useVariableMode } = await import('../store/variableMode');
+  const { createEvolutionContext } = await import('./useEvolutionStatus');
+  const { ManualBatches, floorRange } = await import('./manualEvolution');
+  const { createManualEvolution } = await import('./manualEvolutionActions');
+  const { TurnManager } = await import('./turnManager');
+  const { decompressMaybe } = await import('./compressedStorage');
+  useVariableMode.getState().setMode('standard');
+  const turns = new TurnManager();
+  const evolution = createEvolutionContext({ generationEpoch: { current: 0 }, turnCountRef: { current: 5000 } });
+  const player = async () => {
+    usePlayer.getState().setProfile({ location: '轮回乐园·专属房间' });
+    return true;
+  };
+  const skip = async () => false;
+  const error = vi.fn();
+  const actions = createManualEvolution({
+    jobs: new ManualBatches(vi.fn()), turns, evolution, saveChanges: save.bumpAutoSave,
+    rows: () => messages, narrative: () => '', blocked: () => false, online: () => false,
+    setFailure: vi.fn(), setItemLog: vi.fn(), error,
+    runners: { player, item: skip, npc: skip, pet: skip, faction: skip, territory: skip, team: skip, cosmos: skip, misc: skip },
+  });
+  const unbind = save.bindBackgroundSave(write => turns.run('save', write));
+  try {
+    await actions.runFloorBatches('player', floorRange(1, '1', '1', '1'), '');
+    expect(error).not.toHaveBeenCalled();
+    const slots = calls.flatMap(req => req.op === 'slotPutLive' ? [req.slot as SaveSlot] : []);
+    expect(slots.map(slot => slot.id)).toEqual(['autosave']);
+    const data = JSON.parse(decompressMaybe(slots[0].data.stores['drpg-player-evo']) ?? '{}');
+    expect(data.state.profile.location).toBe('轮回乐园·专属房间');
+  } finally { unbind(); }
+}, 30000);
+
+it.each(['A', 'B'] as const)('桌面 NPC 策略 %s 单项重算后把离场状态同步写入固定自动档', async strategy => {
+  const { messages } = await chat.openConversation(true);
+  const { useNpc } = await import('../store/npcStore');
+  const { useNpcEvo } = await import('../store/npcEvoStore');
+  const { useSettings } = await import('../store/settingsStore');
+  const { useVariableMode } = await import('../store/variableMode');
+  const { createNpcEvolution } = await import('./npcEvolution');
+  const { createNpcShortCommands } = await import('./npcShortCommands');
+  const { createEvolutionContext } = await import('./useEvolutionStatus');
+  const { ManualBatches } = await import('./manualEvolution');
+  const { createManualEvolution } = await import('./manualEvolutionActions');
+  const { TurnManager } = await import('./turnManager');
+  const { decompressMaybe } = await import('./compressedStorage');
+  useVariableMode.getState().setMode('standard');
+  useSettings.setState({ textUseSharedApi: true, apiRoutes: {},
+    api: { ...useSettings.getState().api, apiKey: 'mock', baseUrl: 'https://local.test' } });
+  const settings = useNpcEvo.getState().settings;
+  useNpcEvo.setState({ npcUseSharedApi: true, settings: { ...settings, enabled: true, strategy,
+    entries: [{ identifier: 'demo', enabled: true, role: 'system', name: '测试', content: '核对人物' }],
+    scheduling: { ...settings.scheduling, evoGateMode: 'off', offSceneQuota: 0, retryCount: 0 } } });
+  useNpc.getState().upsertNpc('C1', { name: '周横', onScene: false, kitDone: true });
+  useNpc.getState().upsertNpc('C2', { name: '梁铎', onScene: true, kitDone: true });
+  const reply = vi.spyOn(await import('./npcEvolutionHelpers'), 'npcChatCompletion')
+    .mockResolvedValue('<state>scene.C2 = exit</state><upstore></upstore>');
+  const turns = new TurnManager();
+  const evolution = createEvolutionContext({ generationEpoch: { current: 0 }, turnCountRef: { current: 5000 } });
+  const { runNpcEvolutionPhase } = createNpcEvolution({
+    ...evolution, ...createNpcShortCommands(evolution.currentTurn),
+    setNpcPhaseLog: vi.fn(), setNpcPhaseRunning: vi.fn(), setCleanupNpcs: vi.fn(),
+  });
+  const skip = async () => false;
+  const error = vi.fn();
+  const actions = createManualEvolution({
+    jobs: new ManualBatches(vi.fn()), turns, evolution, saveChanges: save.bumpAutoSave,
+    rows: () => messages, narrative: () => '周横已走，梁铎也走出大厅。', blocked: () => false, online: () => false,
+    setFailure: vi.fn(), setItemLog: vi.fn(), error,
+    runners: { npc: runNpcEvolutionPhase, item: skip, player: skip, pet: skip, faction: skip, territory: skip,
+      team: skip, cosmos: skip, misc: skip },
+  });
+  const unbind = save.bindBackgroundSave(write => turns.run('save', write));
+  try {
+    await actions.recalculate('npc');
+    expect(error).not.toHaveBeenCalled();
+    expect(reply).toHaveBeenCalledOnce();
+    expect(useNpc.getState().npcs.C2.onScene).toBe(false);
+    const slots = calls.flatMap(req => req.op === 'slotPutLive' ? [req.slot as SaveSlot] : []);
+    expect(slots.map(slot => slot.id)).toEqual(['autosave']);
+    const data = JSON.parse(decompressMaybe(slots[0].data.stores['drpg-npc']) ?? '{}');
+    expect(data.state.npcs).toMatchObject({ C1: { onScene: false }, C2: { onScene: false } });
+  } finally { unbind(); }
+}, 30000);
+
+it('桌面分页修正 MVU 后，两个自动档绑定新对话版本，写入修正后的时间和在场 NPC', async () => {
+  const { createTurnSaves } = await import('./turnSaves');
+  const { useMisc } = await import('../store/miscStore');
+  const { useNpc } = await import('../store/npcStore');
+  const { decompressMaybe } = await import('./compressedStorage');
+  const { messages, page } = await chat.openConversation(true);
+  const messagesRef = { current: messages };
+  const saves = createTurnSaves({
+    messagesRef, turnCountRef: { current: 5000 }, settings: () => ({}), failures: { read: () => null, write: vi.fn() },
+    isSettling: () => false, waitForSettlement: async () => true, waitForReply: async () => {},
+    readPrevious: async () => ({ rows: [] }), flushChat: chat.flushChatWrites, saveAuto: save.autoSaveSlot,
+    saveUndo: vi.fn(), checkUndo: vi.fn(), setFailedSaveTurn: vi.fn(), setCanUndo: vi.fn(),
+    setSavingPoint: vi.fn(), setGenError: vi.fn(),
+  });
+  useMisc.setState({ turnCount: 5000, worldTime: '00:15' });
+  saves.arm(5000, 10000);
+  expect(await saves.flushReady(10000)).toBe(true);
+  const mvu = { code: '', edited: true, appliedCode: '已修正' };
+  useMisc.setState({ worldTime: '01:00' });
+  useNpc.getState().upsertNpc('C1', { name: '周恪', onScene: true });
+  messagesRef.current = messages.map(row => row.id === 10000 ? { ...row, mvu } : row);
+  void chat.putTailChanged(page!, messagesRef.current);
+  expect(await saves.refreshCurrent(5000, 10000, mvu)).toBe(true);
+  const writes = calls.flatMap(req => req.op === 'slotPutLive' ? [{ version: req.expected, slot: req.slot as SaveSlot }] : []);
+  expect(writes.map(w => w.version)).toEqual(['a', 'a', 'repaired', 'repaired']);
+  expect(writes.map(w => w.slot.id)).toEqual(['autosave', expect.stringMatching(/^autosnap_/), 'autosave', writes[1].slot.id]);
+  for (const { slot } of writes.slice(2)) {
+    const read = (name: string) => JSON.parse(decompressMaybe(slot.data.stores[name]) ?? '{}').state;
+    expect(read('drpg-misc').worldTime).toBe('01:00');
+    expect(read('drpg-npc').npcs.C1).toMatchObject({ name: '周恪', onScene: true });
+  }
+}, 30000);
+
 it('一万楼手动档、回退点和自动快照只传状态与预览，回退点按槽类型嵌入', async () => {
   const { messages } = await chat.openConversation(true);
   const manual = await save.saveSlot(null, '当前', messages);
@@ -337,6 +458,18 @@ it('桌面端从不带重算记录的旧档恢复时明确清空上一局记录'
   await chat.openConversation(true);
   expect(await save.loadSlot('slot_old')).toBe(true);
   expect(calls.find(r => r.op === 'restoreSlot')).toMatchObject({ changes: { 'drpg-mvu-replay': null } });
+});
+
+it('开始新局后，参谋消息和未发送的草稿均清空', async () => {
+  vi.spyOn(await import('./ledger/coreKv'), 'resetEventCoresIdb').mockResolvedValue(undefined);
+  const { useAdvisor } = await import('../store/advisorStore');
+  useAdvisor.getState().push('user', '上一局的消息', '水城');
+  useAdvisor.getState().setDraft('想继续问');
+  const stale = useAdvisor.getState().msgs;
+  await save.clearProgress();
+  expect(useAdvisor.getState().msgs).not.toBe(stale);
+  await useAdvisor.persist.rehydrate();
+  expect(useAdvisor.getState()).toMatchObject({ msgs: [], draft: '' });
 });
 
 it('桌面端开始新局删除实时重算记录并提交 SQLite，不使用网页本地存储兜底', async () => {

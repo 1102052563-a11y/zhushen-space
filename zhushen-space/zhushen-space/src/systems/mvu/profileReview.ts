@@ -1,9 +1,10 @@
 import type { profileFields } from './hero';
+import { beforeFields } from './fieldView';
 
 // 从本轮行动前的快照提取缺项。重 Roll 复用这份快照，不能读取已经结算的角色。
 type Row = Record<string, unknown>;
 // 与可写档案一一对应。头衔、排名只在明确授予时记录，不当作必缺资料。
-const heroFields = {
+export const heroFields = {
   身份: true, 职业: true, 原职业: true, 所属乐园: true, 契约者编号: true, 烙印等级: true,
   性别: true, 种族: true, 外貌基底: true, 体型: true, 性格: true, 背景: true,
   种族详情: true, 性格详情: true, 生图提示词: true, 头衔: false, 竞技场排名: false,
@@ -34,11 +35,13 @@ export function heroReviewGaps(data: Row) {
 }
 
 /** 仅列字段名与可信路径，避免把姓名、台词等自由文本再拼成指令。只限制提示长度，不截断变量表。 */
-export function profileReview(data: Row): string {
+export function profileReview(view: Row, lightIds?: ReadonlySet<string>): string {
+  const data = beforeFields(view);
   const { missing, actor, summary } = heroReviewGaps(data);
   let list = missing.length ? '/主角档案 缺' + missing.join('、') : '';
   const append = (entry: string) => { list += (list ? '。' : '') + entry; };
   for (const key of actor) append('/主角/' + key + ' 未填');
+  if (missing.length || actor.length) append('主角空栏已有键，首次填写也用 replace，不用 insert');
   const turn = isRow(data.杂项) ? data.杂项._累计回合 : undefined;
   const opening = (turn === 0 || turn === 1) && isRow(data.主角档案);
   if (opening) append('开局沿用创角资料和随行者编号，逐项核对，勿重发物品、天赋或属性');
@@ -53,6 +56,7 @@ export function profileReview(data: Row): string {
     // buildCast 已将点名人物排在前面。离场待召回的人物不参与当场补档。
     for (const [id, row] of Object.entries(roster)) {
       if (!/^[CG]\d{1,12}$/.test(id) || !isRow(row) || row.在场 !== true) continue;
+      if (group === '在场NPC' && lightIds?.has(id)) continue;
       const keys = group === '宠物' ? common : [...npcFields];
       if (group === '在场NPC' && typeof row.背景 === 'string' && row.背景.trim()) {
         keys.push(...anchors);
@@ -62,7 +66,8 @@ export function profileReview(data: Row): string {
       const extra = row.附加信息;
       const positions = !isRow(extra) || locked.includes('附加信息') ? [] :
         ['位置', '种族', '所属势力'].filter(key => extra[key] === '' && !locked.includes('附加信息/' + key));
-      const missing = [missingFields(row, keys).map(k => k === '新增小传' ? '小传' : k).join('、'), ...positions.map(key => '附加信息/' + key)].filter(Boolean).join('、');
+      const blanks = missingFields(row, keys);
+      const missing = [blanks.map(k => k === '新增小传' ? '小传' : k).join('、'), ...positions.map(key => '附加信息/' + key)].filter(Boolean).join('、');
       const initialized = Array.isArray(row._已初始化空栏) ? row._已初始化空栏 : [];
       const tables = ['技能', '天赋', '背包'].filter(key => !initialized.includes(key) &&
         isRow(row[key]) && !Object.keys(row[key]).length && !locked.includes(key) &&
@@ -75,6 +80,10 @@ export function profileReview(data: Row): string {
         break groups;
       }
       append(entry);
+      // 精简视图省略空字符串，显式给出可写路径，避免模型只更新动机和记忆，漏掉已有的空栏。
+      if (group === '在场NPC' && blanks.includes('性格') && list.length < 350) {
+        append('若本轮直接互动体现稳定行事特点，单独 replace /NPC/' + id + '/性格，用简短词语概括，勿以一时情绪代替');
+      }
     }
   }
   return list ? '行动前档案缺项，优先核对本轮互动者。' + list + '。只补本轮已知项，文字逐项 replace，技能、天赋、物品分别在本人路径下用 insert 追加，例如 /NPC/C1/技能/- 或 /宠物/G1/物品/-。未知留空。' : '';

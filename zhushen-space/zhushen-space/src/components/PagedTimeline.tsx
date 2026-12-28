@@ -8,6 +8,7 @@ import { prepareVisibleHistory } from '../systems/webHistoryPreparation';
 import { adjacentPage, findPage, joinPage, type PageRequest } from '../systems/pagedTimeline';
 import type { ChatNavigation } from './ChatTimeline';
 import { loadedJump, visiblePageRows } from './timelineWindow';
+import { TimelineHit, type TextHit } from './TimelineHit';
 
 interface Props {
   tail: MessageWindow;
@@ -44,6 +45,7 @@ function Reader({ tail, limit, editing, navigation, renderRow, children, onExpan
   const [notice, setNotice] = useState('');
   const [browsing, setBrowsing] = useState(false);
   const [term, setTerm] = useState('');
+  const [hit, setHit] = useState<TextHit>();
   const found = useRef<number>();
   const [destination, setDestination] = useState<{ floor: number | null } | undefined>({ floor: null });
   const [highlight, setHighlight] = useState<number | null>(null);
@@ -78,6 +80,7 @@ function Reader({ tail, limit, editing, navigation, renderRow, children, onExpan
   }, [pages, first, last, minimum]);
 
   const request = useCallback((job?: PageRequest) => {
+    setHit(undefined);
     setPending(job);
     setFailed(undefined);
     setNotice('');
@@ -117,7 +120,12 @@ function Reader({ tail, limit, editing, navigation, renderRow, children, onExpan
       } else {
         const next = joinPage(pages, page, kind);
         if (kind === 'jump') {
-          if (query.query) found.current = page.match ?? undefined;
+          if (query.query) {
+            found.current = page.match ?? undefined;
+            const floor = page.match ?? page.start;
+            const row = page.rows[floor - page.start];
+            if (row) setHit({ floor: floor + 1, term: query.query, content: row.content });
+          }
           setBrowsing(true);
           setDestination({ floor: target ?? page.match ?? page.start });
         }
@@ -211,6 +219,7 @@ function Reader({ tail, limit, editing, navigation, renderRow, children, onExpan
           <input type="search" aria-label="搜索正文或跳到楼层" placeholder="搜索正文或楼层号" value={term}
             onChange={e => {
               setTerm(e.target.value);
+              setHit(undefined);
               found.current = undefined;
               if (pending?.kind === 'jump' || failed?.kind === 'jump') request();
               if (!failed) setNotice('');
@@ -233,6 +242,7 @@ function Reader({ tail, limit, editing, navigation, renderRow, children, onExpan
         {notice}
         {failed && <button type="button" className={button + ' ml-2'} onClick={() => request(failed)}>重试</button>}
       </div>}
+      <TimelineHit hit={hit} viewport={viewport} />
       <div id="chat" ref={viewport} className="flex-1 min-h-0 overflow-y-auto px-6 max-lg:px-3 border-x border-edge"
         style={{ overflowAnchor: 'none', scrollBehavior: 'auto' }}>
         <div className="relative w-full" ref={list.containerRef}>

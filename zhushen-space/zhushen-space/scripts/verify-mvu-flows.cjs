@@ -14,7 +14,8 @@ const doctor = { 姓名:'叶青', 身份:'医师' };
 const potion = { 名称:'止血药', 类型:'消耗品', 数量:2, 品级:'白色', 效果:'止血' };
 
 async function scenario(browser, mode) {
-  const separate = mode === 'split';
+  const separate = mode === 'split' || mode === 'relaxed-split';
+  const relaxed = mode.startsWith('relaxed-');
   let step = 0, calls = 0, first, second, med;
   const moves = () => [
     ['出发', '蓝衣医师叶青亲手把蚀刻短刀和雪纹长剑交给你，两把武器均收入背包。',
@@ -38,7 +39,7 @@ async function scenario(browser, mode) {
   ];
   const game = await openGame(browser, {
     keys:['drpg-misc','drpg-items','drpg-npc'],models:['text'],
-    settings:{mvuSeparate:separate,mvuBreak:{strategy:'off',randomHeader:false}},
+    settings:{storyConfig:{mode:'local',autoSummary:false},mvuGuardMode:relaxed?'relaxed':'manual',mvuSeparate:separate,mvuBreak:{strategy:'off',randomHeader:false}},
     progress:s=>{
       const items=read(s,'drpg-items');
       return {turn:read(s,'drpg-misc').turnCount,coins:items.currency?.乐园币,
@@ -79,6 +80,22 @@ async function scenario(browser, mode) {
         assert.ok(first&&second);
       }
       console.log(mode,step+1,status.includes('未应用')?'rejected':'settled',s.coins,s.people,s.bag.map(it=>it.name+'×'+it.qty));
+      if (step===4 && relaxed) {
+        assert.match(status,/已应用/);
+        assert.equal(s.coins,0);
+        assert.equal(item('蚀刻短刀'),undefined);
+        assert.ok(item('雪纹长剑'));
+        const summary=report().locator('summary');
+        assert.match(await summary.innerText(),/蚀刻短刀.*减少 1 件.*货款 100 乐园币.*余额未变/);
+        await page.setViewportSize({width:320,height:740});
+        assert.ok(await summary.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await summary.click();
+        assert.equal(await report().getByText(/请核对收支/).filter({ visible: true }).count(),1);
+        assert.equal(calls,5*(separate?2:1));
+        assert.deepEqual(game.errors,[]);
+        console.log('PASS',mode,calls,'requests, sale amount visible, no invented payment');
+        return;
+      }
       if (step===4) {
         assert.match(status,/未应用/);
         assert.match(await page.locator('body').innerText(),/缺少到账|货款|未到账/);
@@ -100,12 +117,12 @@ async function scenario(browser, mode) {
     await report().locator('summary').click();
     const text=await report().innerText();
     assert.match(text,/未变/);
-    assert.match(text,/仍标为在场/);
+    assert.match(text,/仍为在场/);
     assert.ok(await report().evaluate(el=>el.scrollWidth<=el.clientWidth+1));
     await page.evaluate(()=>localStorage.setItem('drpg-pending-started',JSON.stringify({__rf:1,v:'1',t:Date.now()})));
     await page.reload(); await composer.waitFor();
     await openSettlement(page);
-    assert.match(await report().textContent(),/仍标为在场/);
+    assert.match(await report().textContent(),/仍为在场/);
     assert.deepEqual(game.errors,[]);
     console.log('PASS',mode,calls,'requests, 12 turns, report restored');
   } catch(e) {
@@ -113,4 +130,4 @@ async function scenario(browser, mode) {
     throw e;
   } finally { await game.close(); }
 }
-run(scenario,['joint','split']).catch(e=>{console.error(e.stack.slice(0,600));process.exitCode=1;});
+run(scenario,['joint','split','relaxed-joint','relaxed-split']).catch(e=>{console.error(e.stack.slice(0,600));process.exitCode=1;});

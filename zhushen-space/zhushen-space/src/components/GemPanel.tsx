@@ -1,7 +1,9 @@
 import { runStateTransaction } from '../systems/stateTransaction';
+import { isLoanItem } from '../systems/mpExchangeGuard';
 import { generationScope } from '../systems/generationDiagnostics';
 import { PanelMark } from './PanelChrome';
 import { ForgeEmpty } from './ForgeKit';
+import { ForgeMark } from './resonance/ForgeMark';
 import { useState, useEffect } from 'react';
 import {
   useItems, gradeNameClass, gradeBadgeClass, socketsOf, gradeToNum, MAX_SOCKETS, ITEM_GRADES,
@@ -79,7 +81,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
 
   const flash = (m: string) => { setToast(m); window.setTimeout(() => setToast((t) => (t === m ? '' : t)), 1900); };
 
-  const equips  = items.filter((it) => EQUIP_CATS.includes(it.category));
+  const equips  = items.filter((it) => EQUIP_CATS.includes(it.category) && !isLoanItem(it));
   const bagGems = items.filter((it) => it.category === '宝石');
   const activeSets = activeGemSets(items.filter((it) => it.equipped), gemSetDefs);   // 已装备装备上激活的套装（跨装备统计）
   // 套装编辑助手（inline·避免定义子组件破坏输入法）
@@ -116,7 +118,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
       responseCheck.fail(e); setGemGenErr(e?.message ?? '生成失败'); }
     finally { setGemGening(false); }
   };
-  const sel = selId ? items.find((it) => it.id === selId) ?? null : null;
+  const sel = selId ? equips.find((it) => it.id === selId) ?? null : null;
   useEffect(() => { if ((!selId || !equips.some((e) => e.id === selId)) && equips[0]) setSelId(equips[0].id); }, [equips, selId]);
 
   const buy = (g: GeneratedGem, idx: number) => runStateTransaction('宝石购买', () => {
@@ -333,9 +335,10 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
                     className={`w-full text-left rounded-lg px-2.5 py-2 mb-1 border flex items-center gap-2 ${selId === it.id ? 'border-god/50 bg-god/10' : 'border-edge hover:border-edge/80 hover:bg-panel/50'}`}>
                     <span className="text-lg shrink-0">{CAT_ICON[it.category] ?? '◆'}</span>
                     <div className="min-w-0 flex-1">
-                      <div className={`text-[13px] font-bold truncate ${gradeNameClass(it.gradeDesc)}`}>{it.name}{(it.enhanceLevel ?? 0) > 0 ? ` +${it.enhanceLevel}` : ''}</div>
+                      <div className={`text-[13px] font-bold truncate ${gradeNameClass(it.gradeDesc)}`}>{it.name}</div>
                       <div className="text-[11px] font-mono text-dim/45">{it.category} · {max > 0 ? '●'.repeat(used) + '○'.repeat(Math.max(0, max - used)) : '无孔'}</div>
                     </div>
+                    <ForgeMark item={it} compact/>
                   </button>
                 );
               })}
@@ -348,7 +351,10 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
                   <div className="shrink-0 px-3 py-2 border-b border-edge">
                     <div className="flex items-center gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className={`text-[14px] font-bold truncate ${gradeNameClass(sel.gradeDesc)}`}>{sel.name}{(sel.enhanceLevel ?? 0) > 0 ? ` +${sel.enhanceLevel}` : ''}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span className={`text-[14px] font-bold truncate ${gradeNameClass(sel.gradeDesc)}`}>{sel.name}</span>
+                          <ForgeMark item={sel} compact/>
+                        </div>
                         <div className="text-[11px] font-mono text-dim/45">{sel.gradeDesc} · {sel.category} · 孔位 {(sel.gems ?? []).length}/{socketsOf(sel)}</div>
                       </div>
                       {socketsOf(sel) < MAX_SOCKETS ? (

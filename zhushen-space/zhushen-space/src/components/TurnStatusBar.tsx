@@ -1,10 +1,10 @@
+import { useTurnChanges } from '../store/turnChangesStore';
 import { GenerationLogButton } from './GenerationDiagnostics';
 import GameGlyph from './GameGlyph';
 import { PreviewContent, PreviewControls, type PreviewProps } from './ConversationPreview';
 
 const activity = {
-  guidance: ['💡 剧情提示生成中…', 'text-indigo-300/90'],
-  choices: ['🎭 选项/同人/事实/小剧场生成中…', 'text-fuchsia-300/90'],
+  choices: ['🎭 同人/事实/小剧场生成中…', 'text-fuchsia-300/90'],
   item: ['物品管理处理中…', 'text-amber-400'],
   player: ['主角演化处理中…', 'text-sky-400'],
   npc: ['NPC 演化处理中…', 'text-violet-400'],
@@ -27,6 +27,9 @@ const noticeKeys = Object.keys(notices) as Notice[];
 
 interface Props extends PreviewProps {
   turn: number;
+  onChanges?: () => void;
+  progress?: string;
+  unresolved?: number;
   expanded: boolean;
   toggle(): void;
   review?: () => void;
@@ -35,7 +38,12 @@ interface Props extends PreviewProps {
 }
 
 /** 限制多阶段同时更新时占用的高度，状态消息可独立滚动，保留正文和输入区。 */
-export default function TurnStatusBar({ turn, expanded, toggle, review, running, logs, preview, DebugPanel }: Props) {
+export default function TurnStatusBar({ turn, onChanges, progress, unresolved = 0, expanded, toggle, review, running, logs, preview, DebugPanel }: Props) {
+  const records = useTurnChanges(s => s.records);
+  const here = records.filter(r => r.turn === turn);
+  const pending = Math.max(unresolved, here.filter(r => r.status === 'pending').length);
+  const summary = progress || (pending ? pending + ' 项待核对' :
+    here.some(r => r.status === 'applied' || r.status === 'corrected') ? '已结算' : '');
   const busy = activityKeys.filter(key => running[key]);
   const visible = noticeKeys.filter(key => logs[key] && (key === 'choices' || !busy.some(name => name === key)));
 
@@ -46,9 +54,14 @@ export default function TurnStatusBar({ turn, expanded, toggle, review, running,
         className="flex items-center gap-1.5 hover:text-god transition-colors">
         <GameGlyph name="turn" size={16} />
         <span>第 {turn} 回合</span>
-        <span className="max-lg:hidden">世界与任务</span>
+        <span>世界与任务</span>
         <GameGlyph name="down" size={14} />
       </button>
+      {onChanges && <button type="button" onClick={onChanges} aria-haspopup="dialog"
+        className="flex items-center gap-1.5 rounded border border-edge px-2 py-0.5 hover:border-god/60 hover:text-god">
+        <span className="text-slate-200">变量变化</span>
+        {summary && <span className={pending ? 'text-amber-300' : 'text-god/90'}>{summary}</span>}
+      </button>}
       {review && <button type="button" onClick={review}
         className="px-2 py-0.5 border border-amber-500/40 text-amber-400 rounded hover:bg-amber-900/20 font-mono text-[10px] transition-colors">
         ↺ 重看世界卡

@@ -1,9 +1,16 @@
 import { partyRule, presenceRule } from './castScene';
 import { currencyRule } from './localCurrency';
 import { questTimeRule } from './questTime';
+import { paymentRules } from './tradePayment';
+import { trimReplayRules } from './retiredFields';
 
 // 仅转换旧存档自带的规则文本，保留当时的任务上限、锁定策略、世界状态和变量快照。
 export function replayRules(rules: string) {
+  rules = trimReplayRules(rules);
+  // 旧回合按原路径重算时，也能把错误的实物购买改为有用途的服务支出。
+  if (!rules.includes('{"类型":"服务支出"')) {
+    rules = rules.replace(/(^  交易事件:\r?\n    type: array\r?\n    check:)(?=\r?$)/m, '$1\n' + paymentRules);
+  }
   rules = rules.replace('若给截止时间，须为至少七天后的绝对世界时间。', questTimeRule)
     .replace(/在场用布尔值。正文明确本人离场[^\n]*?(?=确认死亡须正文点名)/, presenceRule)
     .replace(/队友不可直接离场。[^\n]*/, partyRule)

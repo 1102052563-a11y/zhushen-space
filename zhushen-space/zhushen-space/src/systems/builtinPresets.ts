@@ -5,6 +5,7 @@ import { useNpcEvo, extractNpcPresetFromJson } from '../store/npcEvoStore';
 import { usePetEvo } from '../store/petEvoStore';
 import { useFactionEvo, extractFactionPresetFromJson } from '../store/factionEvoStore';
 import { createPresetLoader, installWorldBook } from './presetStartup';
+import { playerRuleContent } from './playerPresetRules';
 
 export const { ensureBuiltins, markWbRestored } = createPresetLoader(loadBuiltinDefaults);
 
@@ -131,7 +132,19 @@ async function loadEvolution(grab: Grab, manifestP: Promise<string | null>) {
   // ⚠ stamp 只在真的 apply 成功后打：t 为 null 既可能是「跳过」也可能是「fetch 失败」，
   //   后者绝不能记指纹，否则一次断网就把旧指纹坐实、之后永远不再重拉。
   { const t = tPlayer; const p = t ? extractPlayerPresetFromJson(t) : null;
-    if (p) { usePlayer.getState().setPresetEntries(p.entries, p.name, p.version); stamp('player.json'); } }
+    if (p) {
+      const store = usePlayer.getState();
+      const { entries, presetName, presetVersion } = store.settings;
+      if (!entries.length) store.setPresetEntries(p.entries, p.name, p.version);
+      else if (presetName === p.name && presetVersion === 145 && p.version === 146) {
+        const next = entries.map(e => {
+          const content = playerRuleContent(e);
+          return e.content === content ? e : { ...e, content };
+        });
+        store.setPresetEntries(next, p.name, p.version);
+      }
+      stamp('player.json');
+    } }
   { const t = tItem; const p = t ? extractItemPresetFromJson(t) : null;
     if (p) {
       const store = useItems.getState();

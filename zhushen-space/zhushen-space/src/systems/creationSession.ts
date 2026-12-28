@@ -4,7 +4,7 @@ import { useGame } from '../store/gameStore';
 import { asText, useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
-import { ATTR_MAX, ATTRS, type CreationData } from './characterCreation';
+import { ATTR_MAX, ATTRS, startingQuantity, type CreationData } from './characterCreation';
 import { buildOpening } from './creationOpening';
 import { computeMaxEp, computeMaxHp, realAttrMult } from './derivedStats';
 
@@ -88,7 +88,7 @@ function addStartingItems(d: CreationData) {
       requirement: raw.requirement, affix: raw.affix, score: raw.score != null ? String(raw.score) : undefined,
       effect: raw.effect || '', intro: raw.intro, appearance: raw.appearance,
       killCount: raw.killCount != null ? String(raw.killCount) : undefined,
-      quantity: Math.max(1, Number(raw.quantity) || 1), equipped: false, tags: ['开局携带'], acquisition: '开局携带',
+      quantity: startingQuantity(raw.quantity), equipped: false, tags: ['开局携带'], acquisition: '开局携带',
     });
   }
 }

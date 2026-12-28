@@ -32,14 +32,14 @@ interface CreationContext {
   callApi(text: string, history: ChatMessage[], options: { anchorId: number; retryOpening?: boolean }): Promise<unknown>;
 }
 
-async function genCreationItems(prompt: string, ctx: CreationData) {
+async function genCreationItems(prompt: string, ctx: CreationData, signal?: AbortSignal) {
   const generation = await import('./creationGeneration');
-  return generation.genCreationItems(prompt, ctx, parseArenaArray);
+  return generation.genCreationItems(prompt, ctx, parseArenaArray, signal);
 }
 
-async function genCreationCompanions(prompt: string, ctx: CreationData) {
+async function genCreationCompanions(prompt: string, ctx: CreationData, signal?: AbortSignal) {
   const generation = await import('./creationGeneration');
-  return generation.genCreationCompanions(prompt, ctx, parseArenaArray);
+  return generation.genCreationCompanions(prompt, ctx, parseArenaArray, signal);
 }
 
 async function prepare(data: CreationData) {

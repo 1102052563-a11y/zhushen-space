@@ -1,15 +1,21 @@
+import { applyDoses, checkDoseLock, configuredDose, unpairedDose, type Dose } from '../doseEffect';
 import { useGame } from '../../store/gameStore';
 import { usePlayer } from '../../store/playerStore';
 import { useItems } from '../../store/itemStore';
 import { useMisc } from '../../store/miscStore';
 import { buildInventory, planInventory } from './inventory';
+import { checkPermanentStat } from './hero';
+import { isRelaxedMvu } from './relaxed';
 import { currencyRule, invalidCurrency, isMvuHub } from './localCurrency';
 import { isLockedKey, lkPlayerField } from '../../store/lockStore';
 import { DEFAULT_VARIABLES, useVariables, type GameVariable } from '../../store/variableStore';
 import { parseWorldTime } from '../evoGuard';
+import { clockFormat, validClockParts } from '../gameClock';
+import { clockIssue, fixedActionClock, planClocks } from '../worldClock';
+import type { VerifiedPatch } from './protocol';
 import { boundedNumber } from './limits';
 import { MvuValidationError } from './validation';
-import { playerMaxHp, playerMaxEp } from '../playerVitals';
+import { isHomeWorld, playerMaxHp, playerMaxEp } from '../playerVitals';
 
 type Data = Record<string, unknown>;
 const reserved = new Set(['constructor', 'prototype', ...DEFAULT_VARIABLES.map(v => v.key)]);
@@ -85,7 +91,7 @@ export function buildMvuGameData(input = ''): { data: Data; rules: string } {
     '      - 姓名、阶位、生命与法力上限只读。等级仅在主角明确升级时改，阶位和升级奖励由系统结算。血蓝即使改名仍写生命值、法力值，与理智值均为 0 至对应上限的整数。临时增益不回满，不重复结算形态维持费。',
     '      - 仅正文明确永久变化时改基础攻击、防御或理智上限。主神奖励点按实际收支变动，不能代替其他货币或成长点数。均为非负整数。',
     '      - 乐园币和灵魂钱币只按实际收支更新为非负整数，不提前发预告奖励。世界之源非负，至多一位小数，回归乐园归零。',
-    '      - 每回合核对外观和状态。外观限 512 字符，写当前动作、穿着和伤痕等变化。',
+    '      - 每回合核对外观和状态。外观限 512 字符，只写当前可见的动作、穿着、携带物与伤痕。不列口袋清单或余额。旧外观与钱物表冲突时以本轮实际收支后的钱包、物品和装备为准，不照抄已用尽的物品，不凭旧描述补发。',
     '      - 状态限 512 字符。每项写为「状态名:Emoji(效果|激活条件|结束条件|来源)」，使用真实表情，空段保留 |，多项用中文分号连接，无状态写「一切正常」。',
     '  世界:',
     '    type: object',
@@ -134,23 +140,45 @@ function changed<T extends Data>(previous: T, value: unknown, path: string, writ
   }
 }
 
-export function checkTime(_previous: string, value: unknown): asserts value is string {
+export function checkTime(previous: string, value: unknown): asserts value is string {
   text(value, '世界时间', 64);
-  const parsed = parseWorldTime(value);
-  const clocks = [...value.matchAll(/(\d+)\s*[:：]\s*(\d+)/g)];
-  check(Object.values(parsed).some(part => part != null) &&
-    clocks.every(([, h, m]) => h.length <= 2 && m.length === 2 && +h < 24 && +m < 60) &&
-    !/(?:2[4-9]|[3-9]\d|\d{3,})\s*点/.test(value) &&
-    (parsed.md || !/\d+\s*(?:月\s*\d+\s*[日号]|[-/]\s*\d+\s*[-/]\s*\d+)/.test(value)), '世界时间格式不正确');
+  const time = clockFormat(value);
+  check(validClockParts(time) && Object.values(parseWorldTime(time)).some(part => part != null), '世界时间格式不正确');
+  const issue = clockIssue(previous, time);
+  check(!issue, '世界时间' + issue + '，请沿用原日期并填写向前推进的时刻');
 }
 
-export function planMvuGameChanges(before: Data, after: Data, input = '', narrative = '', soldIds?: ReadonlySet<string>, entryWorld?: string) {
+// 在任务、限时状态读取候选时间前统一处理。显式写回旧值也算一侧声明。
+export function repairMvuClocks(before: Data, after: Data, entering: boolean, repairs: string[],
+  patch: VerifiedPatch, strict: boolean, input: string, narrative: string) {
+  const world = after.世界 as Data, misc = after.杂项 as Data;
+  if (typeof world?.时间 !== 'string' || typeof misc?.轮回历 !== 'string') return;
+  const worldTime = (before.世界 as Data).时间 as string;
+  const paradiseTime = (before.杂项 as Data).轮回历 as string;
+  const worldName = (before.世界 as Data).名称 as string;
+  const touched = (path: string) => patch.operations.some(op =>
+    op.op === 'move' ? op.to === path || op.from === path : op.path === path);
+  const proposal = {
+    worldTime: world.时间 !== worldTime || touched('/世界/时间') ? world.时间 : undefined,
+    paradiseTime: misc.轮回历 !== paradiseTime || touched('/杂项/轮回历') ? misc.轮回历 : undefined,
+  };
+  const fixed = !entering && input ? fixedActionClock({ worldName, worldTime, paradiseTime }, input, narrative) : undefined;
+  const next = planClocks({ worldTime, paradiseTime }, proposal, {
+    home: isHomeWorld(worldName), entering, fixed, narrative,
+    reject(reason) { check(!strict, reason); repairs.push(reason); },
+    note(reason) { repairs.push(reason); },
+  });
+  world.时间 = next.worldTime;
+  misc.轮回历 = next.paradiseTime;
+}
+
+export function planMvuGameChanges(before: Data, after: Data, input = '', narrative = '', soldIds?: ReadonlySet<string>, entryWorld?: string, repairs?: string[]) {
   const entering = !!entryWorld;
   const { data, defs, inventory } = gameView(input);
   same(data, before, '游戏进度');
   const next = fields(after, Object.keys(data), '游戏进度');
   const state: string[] = [];
-  const updates: { worldTime?: string; weather?: string; status?: string } = {};
+  const updates: { worldTime?: string; weather?: string; status?: string; entrySource?: number } = {};
   const vitals: { hp?: number; mp?: number } = {};
   const current = useMisc.getState();
   const custom: [string, GameVariable['value']][] = [];
@@ -163,12 +191,19 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
     switch (key) {
       case '等级': {
         check(!isLockedKey(lkPlayerField('level')) && !isLockedKey(lkPlayerField('tier')), '主角等级或阶位已锁定');
+        // 主角按等级差发属性点与技能点，不能降级后重复领取。
         const level = boundedNumber(value, label, Math.max(1, hero.等级), Math.floor(Number.MAX_SAFE_INTEGER / 4));
+        if (!isRelaxedMvu() && level !== hero.等级) {
+          const upgrades = narrative.split(/[。！？；\n]/u).filter(s => /升级|等级.{0,6}(?:升|提|增)|升至.{0,8}级/.test(s));
+          check(!upgrades.length || !upgrades.every(s => /(?:技能|天赋|装备)(?:等级)?(?:已|成功)?(?:升级|提升|升至)/.test(s) &&
+            !/(?:你的?|主角|角色|契约者)(?:等级)?(?:已|成功)?(?:升级|提升|升至)/.test(s)), '技能或装备升级不提升主角等级');
+        }
         actor.等级 = level;
         if (level !== hero.等级) state.push('character.B1.level = ' + level);
         break;
       }
       case '攻击': case '防御': case '理智上限': case '主神奖励点': {
+        if (key !== '主神奖励点') checkPermanentStat(narrative, key);
         const field = { 攻击: 'atk', 防御: 'def', 理智上限: 'maxSan', 主神奖励点: 'points' }[key];
         state.push(field + ' = ' + boundedNumber(value, label));
         break;
@@ -182,7 +217,10 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
         break;
       case '世界之源': {
         const max = !entering && isMvuHub(data.世界.名称) ? 0 : Number.MAX_SAFE_INTEGER / 10;
-        state.push('character.B1.worldSource = ' + boundedNumber(value, label, 0, max, false, 1));
+        const source = boundedNumber(value, label, 0, max, false, 1);
+        // 常规档案指令运行时仍在乐园，世界之源会被归零。入场奖励随本轮入场事务写入。
+        if (entering) updates.entrySource = source;
+        else state.push('character.B1.worldSource = ' + source);
         break;
       }
       case '乐园币': case '灵魂钱币': {
@@ -231,7 +269,26 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
     custom.push([key, value as GameVariable['value']]);
   });
   const part = (source: Data) => Object.fromEntries(Object.keys(inventory.data).map(k => [k, source[k]]));
-  const writeInventory = planInventory(part(before), part(next), narrative, soldIds, input);
+  const doses: Dose[] = [];
+  const writeInventory = planInventory(part(before), part(next), narrative, soldIds, input, repairs, !narrative.trim() && !repairs ? undefined : (item, qty) => {
+    const dose = configuredDose(item, qty);
+    if (!dose) return;
+    checkDoseLock(dose.key);
+    if (vitals[dose.key] !== undefined) {
+      repairs?.push(item.name + ' · ' + dose.key.toUpperCase() + ' 提议 ' + vitals[dose.key] + '，按原药效结算一次');
+      delete vitals[dose.key];
+    }
+    doses.push(dose);
+  });
+  if (repairs && !entering) for (const key of ['hp', 'mp'] as const) {
+    const value = vitals[key];
+    if (value === undefined || value <= (key === 'hp' ? hero.生命值 : hero.法力值)) continue;
+    const item = unpairedDose(useItems.getState().items, key, input, narrative);
+    if (item) {
+      repairs.push(item.name + ' · ' + key.toUpperCase() + ' 未核实消耗，未单独回复');
+      delete vitals[key];
+    }
+  }
   function writeCurrency() {
     const live = useMisc.getState();
     if (!entering && world.当地货币名 === origin.当地货币名 && world.当地货币 === origin.当地货币) return;
@@ -241,7 +298,9 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
     if (world.当地货币 !== origin.当地货币) live.setLocalCurrency(world.当地货币 as number);
   }
   return {
+    doses,
     applyVitals() {
+      applyDoses(doses, repairs);
       const game = useGame.getState();
       if (vitals.hp !== undefined) game.setPlayerField('hp', boundedNumber(vitals.hp, '主角 · 生命值', 0, playerMaxHp()));
       if (vitals.mp !== undefined) game.setPlayerField('mp', boundedNumber(vitals.mp, '主角 · 法力值', 0, playerMaxEp()));
@@ -255,6 +314,7 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
         check(live.localCurrencyName === current.localCurrencyName && live.localCurrency === current.localCurrency,
           '入场前的当地货币已改变');
         current.setTime({ worldTime: world.时间 as string });
+        if (updates.entrySource !== undefined) usePlayer.getState().setProfile({ worldSource: updates.entrySource });
       }
       if (updates.status !== undefined) usePlayer.getState().setProfile({ status: updates.status });
       if (updates.worldTime !== undefined || updates.weather !== undefined) {

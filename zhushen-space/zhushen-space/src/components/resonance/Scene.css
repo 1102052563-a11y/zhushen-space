@@ -1,0 +1,22 @@
+.rs-stage {
+  display:grid;isolation:isolate;overflow:hidden;position:relative;place-items:center;min-width:0;width:100%;
+  container:rs-stage/inline-size;line-height:1.2;border-radius:6px;border:1px solid color-mix(in srgb,var(--rs-color) 42%,#151826);
+  background:radial-gradient(ellipse at 50% 46%,color-mix(in srgb,var(--rs-color) 18%,#0b0e17),#070910 71%);
+  color:color-mix(in srgb,var(--rs-color) 30%,#fff);
+}
+.rs-stage .rs-visual{width:min(100%,210px);aspect-ratio:360/376;position:relative;isolation:isolate;margin:auto}
+.rs-stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent),linear-gradient(transparent,#000 12%,#000 75%,transparent 94%);mask-composite:intersect}
+.rs-stage .rs-focus{position:absolute;top:45%;left:50%;transform:translate(-50%,-50%);filter:drop-shadow(0 3px 4px #010213) drop-shadow(0 0 10px color-mix(in srgb,var(--rs-color) 55%,transparent))}
+.rs-stage .rs-focus .relic-art{display:block;width:100%;height:auto}
+.rs-stage .rs-caption{position:absolute;bottom:3%;display:flex;align-items:center;justify-content:center;gap:9px;white-space:nowrap;font:700 16px/1.35 STKaiti,KaiTi,serif;text-shadow:0 1px 3px #040712}
+.rs-stage .rs-caption b{color:color-mix(in srgb,var(--rs-color) 55%,#fff);font-size:18px}
+.rs-stage[data-kind=gear] .rs-caption b{font:italic bold 22px/1 Georgia,serif}
+.rs-stage[data-preview=true] .rs-visual{width:min(100%,360px)}
+.rs-stage[data-preview=true] .rs-caption{bottom:1.8%;flex-direction:column;gap:0;font-size:clamp(14px,5.3cqi,20px);letter-spacing:.13em}
+.rs-stage[data-preview=true] .rs-caption b{font-size:clamp(22px,9.4cqi,35px);letter-spacing:.04em}
+.rs-stage[data-preview=true][data-kind=gear] .rs-caption b{font-size:clamp(26px,11cqi,43px)}
+@container rs-stage (max-width:190px){.rs-stage .rs-caption{font-size:13px;gap:4px}.rs-stage .rs-caption b{font-size:14px}}
+@media(prefers-reduced-motion:no-preference){
+  .rs-stage[data-paused=false] .rs-focus{animation:rs-hover 4.5s ease-in-out infinite alternate}
+}
+@keyframes rs-hover{from{transform:translate(-50%,-49%)}to{transform:translate(-50%,-51%)}}

@@ -101,7 +101,7 @@ export async function resumeCheckpoint(ctx: Recovery, pending: NarrativeMeta) {
       const narrLogId = apiDebugLog.push('📖 正文 · 中断重试', story);
       try {
         await ctx.request({ ac, apiChain, preset, outMessages, useStream: s.stream, mvu: !!prompt, mvuUpdate, mvuWorld, mvuOriginal,
-          prefilledOpenThink: s.prefilledOpenThink, isOutline: false, narrateOnly: false, narrLogId, checkpoint, timing });
+          prefilledOpenThink: s.prefilledOpenThink, narrateOnly: false, narrLogId, checkpoint, timing });
       } catch (error) {
         const message = error instanceof Error ? error.message : '正文重试失败';
         apiDebugLog.finish(narrLogId, message, false, undefined, { timing: timing.finish(ac.signal.aborted) });

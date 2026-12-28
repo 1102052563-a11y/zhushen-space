@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>轮回乐园 · 局域网联机</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 20%,#12313d,#070c14 70%);color:#e5f4fa;font:15px/1.7 system-ui,sans-serif;display:grid;min-height:100dvh;place-items:center;padding:24px}
+main{max-width:400px;width:100%;padding:32px 26px;border:1px solid #27424d;background:#0c161ee8;border-radius:16px;box-shadow:0 24px 80px #0005}
+small{color:#57e3d3;letter-spacing:3px}h1{font:600 26px/1.5 serif;letter-spacing:2px;margin:10px 0}
+p{color:#a1b6c4;margin:8px 0 22px}input,button{width:100%;padding:12px;border-radius:8px;margin-top:8px}
+input{color:inherit;background:#080f17;border:1px solid #3c5b69;font:22px monospace;letter-spacing:.24em;text-align:center}
+button{border:0;background:#5ce3d4;color:#042020;font-weight:700;font-size:16px;cursor:pointer}
+footer{font-size:12px;color:#93aab8;margin-top:14px}#msg{color:#ffcb7b;font-size:13px}
+</style>
+<main>
+<small>轮回乐园　 /　联机增强版</small>
+<h1>接入局域网</h1>
+<p>输入房主启动窗口里的 8 位访问码。进入游戏后，再用 6 位邀请码加入队伍。</p>
+<form>
+<label>本次访问码<input aria-label="访问码" name="code" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" required></label>
+<div id="msg" role="status"></div>
+<button>进入游戏</button>
+</form>
+<footer>仅在可信网络中使用。此连接为明文 HTTP，请勿填写敏感资料。重启服务后需要新的访问码。</footer>
+</main>
+<script>
+document.querySelector('form').onsubmit=async e=>{
+ e.preventDefault();
+ const msg=document.getElementById('msg');
+ try{
+   const res=await fetch('/lan-entry',{method:'POST',body:e.target.code.value});
+   if(res.ok)location.replace('/');
+   else msg.textContent=res.status===429?'尝试过多，请一分钟后重试。':'访问码不正确，请核对本次启动窗口。';
+ }catch{msg.textContent='无法连接，请确认房主仍在运行服务。'}
+};
+</script>
+</html>

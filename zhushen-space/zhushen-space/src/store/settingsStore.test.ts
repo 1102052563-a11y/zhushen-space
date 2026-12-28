@@ -11,7 +11,56 @@ afterEach(() => {
   localStorage.removeItem(key);
 });
 
+it.each([
+  [4, 'lenient', 'relaxed'], [4, 'manual', 'manual'], [5, 'lenient', 'lenient'],
+  [5, 'native', 'native'], [5, 'relaxed', 'relaxed'], [5, 'manual', 'manual'],
+] as const)('MVU 校验策略仅迁移一次 · v%s %s', async (version, mvuGuardMode, expected) => {
+  localStorage.setItem(key, JSON.stringify({ version, state: { mvuGuardMode, systemPrompt: '保留原设置' } }));
+  await useSettings.persist.rehydrate();
+  expect(useSettings.getState()).toMatchObject({ mvuGuardMode: expected, systemPrompt: '保留原设置' });
+  useSettings.getState().setMvuGuardMode('lenient');
+  flushPersistWrites();
+  await useSettings.persist.rehydrate();
+  expect(useSettings.getState().mvuGuardMode).toBe('lenient');
+});
+
+it('紧凑叙事默认关闭，开关持久化并保留玩家前置提示词', async () => {
+  expect(initial.compactNarrative).toBe(false);
+  initial.setPreludePrompt('保留原文');
+  useSettings.getState().setCompactNarrative(true);
+  flushPersistWrites();
+  await useSettings.persist.rehydrate();
+  expect(useSettings.getState()).toMatchObject({ compactNarrative: true, preludePrompt: '保留原文' });
+  useSettings.getState().setCompactNarrative(false);
+  expect(useSettings.getState().preludePrompt).toBe('保留原文');
+});
+
 describe('全局模型提示词', () => {
+
+  it('旧配置只移除废弃的规划和工具，保留正文、参谋与共用的番外接口', async () => {
+    const routes = {
+      text: ['main'], advisor: ['notes'], stateDoctor: ['check'], plot: ['extras'],
+      guidance: ['a'], outline: ['b'], npcMindflow: ['c'], storyArc: ['d'], polish: ['e'],
+    };
+    const state = {
+      apiRoutes: routes, apiRouteProfiles: [{ id: 'saved', name: '本地方案', routes }],
+      plotGuidance: true, outlineEnabled: true, plotChoices: true, mindflowEnabled: true,
+      planningReview: true, castBrief: true, fanficMode: true, preludePrompt: '沿着河岸走',
+      worldDetailInject: { mode: 'layered', budget: 'standard', outlineFull: true },
+    };
+    localStorage.setItem(key, JSON.stringify({ version: 4, state }));
+    await useSettings.persist.rehydrate();
+    const restored = useSettings.getState();
+    const kept = { text: ['main'], advisor: ['notes'], stateDoctor: ['check'], plot: ['extras'] };
+    expect(restored.apiRoutes).toEqual(kept);
+    expect(restored.apiRouteProfiles[0].routes).toEqual(kept);
+    expect(restored.worldDetailInject).toEqual({ mode: 'layered', budget: 'standard' });
+    expect(restored).toMatchObject({ fanficMode: true, preludePrompt: state.preludePrompt });
+    for (const field of ['plotGuidance', 'outlineEnabled', 'plotChoices', 'mindflowEnabled', 'planningReview', 'castBrief']) {
+      expect(restored).not.toHaveProperty(field);
+    }
+  });
+
   it.each(['auto', 'gemini', 'deepseek', 'off'] as const)('切换并恢复 %s 时保留原接口与自定义提示词', async profile => {
     expect(initial.promptProfile).toBe('auto');
     useSettings.setState({ systemPrompt: '玩家模板', textApi: { ...initial.textApi, modelId: 'custom-relay' } });
@@ -63,11 +112,11 @@ describe('普通正文输入档位', () => {
   ] as const)('旧配置或未知档位回到均衡，保留玩家的生成设置（v%i）', async (version, extra) => {
     useSettings.getState().setNarrativePromptMode('fast');
     flushPersistWrites();
-    const state = { ...extra, textApi: { ...initial.textApi, maxTokens: 3720 }, textStream: false, outlineWordTarget: 1150 };
+    const state = { ...extra, textApi: { ...initial.textApi, maxTokens: 3720 }, textStream: false, preludePrompt: '保留我的前置提示' };
     localStorage.setItem(key, JSON.stringify({ version, state }));
     await useSettings.persist.rehydrate();
     expect(useSettings.getState()).toMatchObject({
-      narrativePromptMode: 'balanced', textApi: state.textApi, textStream: false, outlineWordTarget: 1150,
+      narrativePromptMode: 'balanced', textApi: state.textApi, textStream: false, preludePrompt: '保留我的前置提示',
     });
   });
 });

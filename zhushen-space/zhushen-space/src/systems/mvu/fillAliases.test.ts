@@ -28,7 +28,9 @@ it.each([
 ])('显式追加保留对象、人物和原有字段 %#', (source, expected) => {
   for (const result of [batch(source), single(source)]) {
     expect(result.operations).toEqual([expected]);
-    expect(result.notes.join()).toContain(source.path);
+    const label = source.path.replace('/stat_data', '').replace('/在场NPC/', '/NPC/').replace('/新增', '/');
+    expect(result.notes.join()).toContain(label);
+    expect(result.notes.join()).not.toMatch(/在场NPC|新增|stat_data/);
     expect((result.operations[0] as typeof expected).value).toBe(expected.value);
   }
 });

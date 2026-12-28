@@ -17,19 +17,18 @@ export interface LeanScene {
   uncertain: boolean;
 }
 
-export function classifyScene(mode: PromptMode, input: string, previous = '', inBattle = false, plan = ''): LeanScene {
+export function classifyScene(mode: PromptMode, input: string, previous = '', inBattle = false): LeanScene {
   // 只排除完整的否定短语。后面的“改为修理装备”等独立意图仍参与判断。
   const action = input.replace(/(?:暂时|暂|先)?(?:不想|不打算|不用|不需要|不|没打算)(?:购买|买|卖|出售|换|更换|打造|锻造|查看)(?:任何|这件|新)?(?:装备|武器|防具|饰品|宝石)(?=[\s，,。！？、；;]|$)/g, '');
-  const current = action + '\n' + plan;
   const last = previous.replace(/<(state|edit|upstore|状态结算)>[\s\S]*?<\/\1>/gi, '');
   // 上一段可以延续交战状态，但路牌、任务栏等字眼不能替玩家发起新的任务或交易。
-  const context = current + '\n' + last.slice(-550);
+  const context = action + '\n' + last.slice(-550);
   const combat = inBattle || /战斗|交战|对战|对决|打斗|格斗|切磋|敌人|敌袭|迎敌|围攻|攻击|反击|偷袭|袭击|迎战|开打|动手|交手|杀|挥刀|拔刀|斩|捅|刺向|拔剑|挥剑|决斗|战场|搏斗|拳头|开枪|出拳|挥拳|扑向|砍|射击|闪避|躲避|格挡|防御|逃跑|逃离|追击|伤害|受伤|重伤|流血|中毒|濒死|死亡|疗伤|治疗|施法|使用能力|发动|施展|施放|动用|释放|技能|天赋|能力值|战力|六维|面板|属性|升级|加点|竞技场|突袭|陷阱|危机|危险|爆炸|boss\b|\b(?:hp|ep|mp)\b/i.test(context);
   const loot = /掉落|战利品|宝箱|开箱|搜刮|缴获|拾取|捡起|奖励|收获|抽奖|爆出/.test(context);
   const equipment = loot || /装备|武器|防具|饰品|法宝|宝石|打造|锻造|锻冶|合成|背包|仓库|物品|道具|穿戴|换装|附魔|强化|镶嵌|洗练|修理|维修|耐久|鉴定|药剂|盘点/.test(context);
-  const quest = /任务|委托|悬赏|主线|支线|通关|副本|接取|通缉|讨伐|交付/.test(current);
-  const trade = /商店|交易|买|售卖|出售|卖掉|兑换|拍卖|报价|价格|付钱|付款|消费|支付|还价|砍价|花费|转账/.test(current);
-  const settlement = /结算|回归乐园|返回乐园|脱离世界|切换世界|进入任务世界|世界传送|世界结束/.test(current);
+  const quest = /任务|委托|悬赏|主线|支线|通关|副本|接取|通缉|讨伐|交付/.test(action);
+  const trade = /商店|交易|买|售卖|出售|卖掉|兑换|拍卖|报价|价格|付钱|付款|消费|支付|还价|砍价|花费|转账/.test(action);
+  const settlement = /结算|回归乐园|返回乐园|脱离世界|切换世界|进入任务世界|世界传送|世界结束/.test(action);
   const social = /聊|问|交谈|对话|回应|回答|答道|回复|说|交涉|打听|寒暄|打招呼|搭话|交流|安慰|点头|微笑|招手|拜访|道谢|告别|请教|告诉|商量|谈谈|邀请|约会|关系|好感|拥抱|牵手|亲吻|陪伴|讨论|解释|感谢|道歉|你好|早安|晚安/.test(action);
   const everyday = /散步|走向|走进|前往|出门|出发|路过|赶路|逛|看向|看看|查看|观察|环顾|打量|眺望|探索|调查|找找|阅读|翻阅|读书|吃饭|吃点|喝茶|喝水|用餐|休息|睡觉|入睡|睡醒|起床|坐下|等候|等待|欣赏|听听|倾听|风景|洗漱|换衣|洗澡|回房|日常|闲暇|放松/.test(action);
   // 未能判断意图时保留人物细节，仍对规则和世界书分配预算。
@@ -157,7 +156,13 @@ export class NarrativeBudget {
     return false;
   }
   rule(tag: string, body: string, custom = false) {
-    if (!this.active || custom || this.scene.mode === 'immersive') return body;
+    if (!this.active || custom) return body;
+    // 生成总纲仍按原始输入触发。沉浸档只撤回已被场景识别排除的否定动作，交战、接续或复合行动保留全文。
+    if (this.scene.mode === 'immersive') {
+      if (tag !== '装备生成总纲' || !canLean(this.scene)) return body;
+      this.record('前端规则', body.length);
+      return '';
+    }
     if (this.scene.mode === 'balanced' && this.scene.social && tag === '对主角态度四轴渐进') return body;
     if (this.scene.combat && (tag === '战斗技能与数值' || tag === '属性战力量化表')) return body;
     if (this.scene.quest && tag === '击杀阶位上限') return body;

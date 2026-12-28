@@ -17,6 +17,29 @@ function setup() {
 
 afterEach(() => vi.useRealTimers());
 
+it('长时间无有效内容只更新状态，心跳不解除，恢复与关闭清理定时器', async()=>{
+  vi.useFakeTimers();
+  const abort = new AbortController(), onQuiet = vi.fn();
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({start(c){stream=c;}});
+  const data = readNarrativeStream(body,'openai',abort.signal,undefined,undefined,{onQuiet});
+  await vi.advanceTimersByTimeAsync(30000);
+  stream.enqueue(encode('data: {"choices":[{"delta":{"reasoning_content":"."}}]}\n'));
+  await vi.advanceTimersByTimeAsync(30000);
+  stream.enqueue(encode(': ping\n\ndata: {"usage":{"total_tokens":1234}}\n'));
+  await vi.advanceTimersByTimeAsync(14990);
+  expect(onQuiet).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(20);
+  expect(onQuiet.mock.calls).toEqual([[true]]);
+  stream.enqueue(encode(frame('风停了。')));
+  await vi.advanceTimersByTimeAsync(20);
+  expect(onQuiet.mock.calls).toEqual([[true],[false]]);
+  stream.close();
+  expect(await data).toMatchObject({accumulated:'风停了。',aborted:false});
+  await vi.advanceTimersByTimeAsync(120000);
+  expect(onQuiet).toHaveBeenCalledTimes(2);
+});
+
 describe('正文输入用量', () => {
   it('兼容单次 JSON 及多事件累计用量，输出片段计数按更新值覆盖', () => {
     expect(narrativeUsage({})).toBeUndefined();

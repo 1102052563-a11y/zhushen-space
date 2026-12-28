@@ -79,6 +79,3 @@ export async function localDepth(imgSrc: string, onProgress?: DepthProgress): Pr
     return null;
   }
 }
-
-/** 库是否已加载过（供 UI 判断"是否要下载"） */
-export function localModelLoaded(): boolean { return pipeP != null; }

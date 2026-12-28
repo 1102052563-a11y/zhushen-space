@@ -143,6 +143,15 @@
 }
 .cb-console[data-ended] { max-height: max(245px, 42dvh); overflow-y: auto; }
 .cb-tools button { min-height: 30px; }
+.cb-raid-warning {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 7px; padding: 5px 9px; font-size: 12px; color: var(--metal);
+  background: rgb(var(--pc-metal) / .08); border-left: 2px solid var(--metal); overflow-wrap: anywhere;
+}
+.cb-raid-warning button {
+  flex: none; min-height: 34px; border: 1px solid rgb(var(--pc-metal) / .45);
+  border-radius: 5px; padding: 4px 9px; background: var(--inset);
+}
 .cb-actor { margin-right: auto; color: var(--metal); font-size: 13px; max-width: 43%; }
 .cb-commands { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
 .cb-actions { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 5px; }

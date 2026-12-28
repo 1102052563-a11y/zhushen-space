@@ -21,8 +21,6 @@ export const useVaultCloud = create<VaultCloudState>((set): VaultCloudState => (
 }));
 const set = (p: Partial<VaultCloudState>) => useVaultCloud.getState()._set(p);
 
-export function vaultCloudReady(): boolean { return chatReady(); }
-
 /** 拉取云端账户仓库并入本地（union·新者胜）。返回云端条目数；失败返回 -1。 */
 export async function pullVaultCloud(): Promise<number> {
   if (!chatReady()) { set({ status: 'offline', msg: '未登录' }); return -1; }

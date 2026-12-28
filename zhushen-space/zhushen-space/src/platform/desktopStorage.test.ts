@@ -501,7 +501,7 @@ describe('同步镜像、写入与读档', () => {
 
   it('失败重试保留整批未写入的数据，后来的改动优先', async () => {
     const { gameStorage, hydrateGameStorage, flushGameStorage } = await import('./gameStorage');
-    hydrateGameStorage({ 'drpg-arc': '旧章节' });
+    hydrateGameStorage({ 'drpg-calendar': '旧日历' });
     const started = signal(), finish = signal();
     const requests = useHost(async () => {
       if (requests.length === 1) {
@@ -512,7 +512,7 @@ describe('同步镜像、写入与读档', () => {
     });
     gameStorage.setItem('drpg-misc', '旧');
     gameStorage.setItem('drpg-items', '背包');
-    gameStorage.removeItem('drpg-arc');
+    gameStorage.removeItem('drpg-calendar');
     const pending = flushGameStorage();
     await started.promise;
     gameStorage.setItem('drpg-misc', '新');
@@ -522,7 +522,7 @@ describe('同步镜像、写入与读档', () => {
     await flushGameStorage();
     expect(requests).toHaveLength(2);
     expect(requests[1]).toEqual({ op: 'statePatch', changes: {
-      'drpg-misc': '新', 'drpg-items': '背包', 'drpg-arc': null,
+      'drpg-misc': '新', 'drpg-items': '背包', 'drpg-calendar': null,
     } });
   });
 

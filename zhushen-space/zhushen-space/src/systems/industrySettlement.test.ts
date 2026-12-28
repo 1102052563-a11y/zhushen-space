@@ -32,6 +32,27 @@ it('铁匠铺强化以实际等级和价格入账，拒绝同一件旧装备再�
   expect(report).not.toHaveBeenCalled();
 });
 
+it('魂币铁匠铺使用折算报价，堆叠只强化一件且保留本次新跨的词缀档', () => {
+  const soulShop = { ...smith, currency: '魂币' };
+  const stack = { ...sword, quantity: 2, enhanceLevel: 2, score: undefined };
+  useItems.setState({items:[stack]});
+  useShop.setState({shops:[soulShop]});
+  const price = smithPrice(smith.smith!, stack, '魂币');
+  expect(price).toBe(Math.ceil(smithPrice(smith.smith!, stack) / 150000));
+  expect(price).toBe(1);
+  expect(enhanceAtSmithy(soulShop, stack, 0, report).toLevel).toBe(3);
+  expect(bag().currency).toMatchObject({ 灵魂钱币: 49, 乐园币: 1000000 });
+  expect(bag().items.find(i => i.id === stack.id)).toMatchObject({quantity:1, enhanceLevel:3, maxEnhanceLevel:3, affixLevel:2, score:'59'});
+  expect(bag().items.find(i => i.id !== stack.id)).toMatchObject({quantity:1, enhanceLevel:2});
+});
+
+it('铁匠铺禁止加工借来的物品', () => {
+  const loan = { ...sword, id: 'a__mp_loan_1' };
+  useItems.setState({items:[loan]});
+  expect(()=>enhanceAtSmithy(smith,loan,0,report)).toThrow();
+  expect(bag().currency.乐园币).toBe(1000000);
+});
+
 it('装备写入失败时回滚扣款和收据，不发送云端营收通知', () => {
   const remote = { ...smith, remote: true, marketId: 'remote' };
   useShop.setState({ shops: [remote] });

@@ -2,6 +2,9 @@ import { useCharacters } from '../../store/characterStore';
 import { useItems } from '../../store/itemStore';
 import { useMisc } from '../../store/miscStore';
 import { usePlayer } from '../../store/playerStore';
+import { isMvuMode } from '../../store/variableMode';
+import { importantDeeds } from '../mvu/heroDeeds';
+import { isPetLike } from '../petEvolution';
 import { playerItemFullLine, skillLine, subProfLines, talentLine } from '../structuredRecall';
 import { textHash } from '../turnFingerprint';
 import { activeNpcs } from '../worldScope';
@@ -26,7 +29,7 @@ function summaryEntry(record: StorySummary, threads: Map<string, PlotThread>, pa
 }
 
 /** 角色、物品和主角资料直接读取游戏状态。无编号的天赋等按种类和唯一名称定位，避免顺序变化指向另一条资料。 */
-function playerEntries(): Entry[] {
+function playerEntries(mvu: boolean): Entry[] {
   const b1 = useCharacters.getState().characters.B1;
   const p = usePlayer.getState().profile;
   const records: Entry[] = [];
@@ -42,8 +45,11 @@ function playerEntries(): Entry[] {
   for (const t of b1?.traits ?? []) append('天赋', t.name, join(t.category, t.effect, t.desc), () => talentLine(t));
   for (const t of b1?.titles ?? []) append('称号', t.name, join(t.equipped ? '已佩戴' : '未佩戴', t.effect, t.bonusEffect, t.desc));
   if (!b1?.titles?.some(t => t.name === p.title)) append('称号', p.title, '当前称号');
-  for (const s of b1?.subProfessions ?? []) append('副职业', s.name, join(s.category, s.effect, s.desc),
-    () => join(subProfLines([s])[0], s.effect, s.desc));
+  // MVU 在本轮实际用到时读取已解锁的副职业，索引不再把整份职业目录重复发给模型。
+  if (!mvu) {
+    for (const s of b1?.subProfessions ?? []) append('副职业', s.name, join(s.category, s.effect, s.desc),
+      () => join(subProfLines([s])[0], s.effect, s.desc));
+  }
   append('职业', p.profession, undefined);
   if (p.raceDetail) append('种族与血统', p.race || '种族', p.raceDetail);
   append('入园前职业', p.preParadiseJob, undefined);
@@ -53,6 +59,7 @@ function playerEntries(): Entry[] {
 }
 
 export function storyCatalog(cfg: StoryConfig): Catalog {
+  const mvu = isMvuMode();
   const { storyMemory } = useMisc.getState();
   const result: Catalog = { largeSummaries: [], smallSummaries: [], characters: [], items: [], player: [] };
   if (cfg.maxLarge || cfg.maxSmall) {
@@ -68,14 +75,16 @@ export function storyCatalog(cfg: StoryConfig): Catalog {
     }
   }
   if (cfg.maxNpcs) {
-    result.characters = activeNpcs().filter(n => !n.archived && !n.isDead).map(n => ({
+    // 未召唤宠物在 MVU 表中已有简档，不再从剧情记忆补回完整资料。
+    result.characters = activeNpcs().filter(n => !n.archived && !n.isDead && (!mvu || n.onScene || !isPetLike(n))).map(n => ({
       id: n.id, name: n.name || n.id, world: n.worldName, onScene: n.onScene,
       hint: join(n.onScene ? '在场' : '离场', n.worldName, n.gender, n.npcTag, n.profession, n.relations?.slice(0, 26)),
       search: join(n.title, n.background, n.motiveNow, n.callPlayer, n.realm),
       detail: () => join(n.name, n.onScene ? '在场' : '离场', n.npcTag, n.worldName, n.gender, n.realm, n.profession, n.title,
         n.status, n.partyMember && '队员', n.callPlayer && '称呼主角为' + n.callPlayer,
         '好感' + n.favor, n.relations, n.personality, n.principles, n.motiveNow, n.shortGoal,
-        n.baseAppearance || n.appearanceDetail || n.appearance5, n.deedLog?.at(-1)?.description, n.background),
+        n.baseAppearance || n.appearanceDetail || n.appearance5,
+        (mvu ? importantDeeds(n.deedLog ?? [], 1) : n.deedLog)?.at(-1)?.description, n.background),
     }));
   }
   if (cfg.maxItems) {
@@ -85,6 +94,6 @@ export function storyCatalog(cfg: StoryConfig): Catalog {
       detail: () => join('主角持有', playerItemFullLine(it).trim().replace(/^·\s*/, ''), it.activeEffect, it.durability, it.origin),
     }));
   }
-  if (cfg.maxPlayer) result.player = playerEntries();
+  if (cfg.maxPlayer) result.player = playerEntries(mvu);
   return result;
 }

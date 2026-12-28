@@ -1,5 +1,5 @@
 // 把一名 NPC 序列化成「完整面板快照」——供 聊天室分享 / 助战 NPC 卡 共用，
-// 让只读详情页（components/NpcCardDetail.tsx）能展示"和平时 NpcDetail 一样的大面板"（六维/技能/天赋/称号/副职业/装备/储存/经历…）。
+// 让只读详情页（components/NpcCardPreview.tsx）能展示"和平时 NpcDetail 一样的大面板"（六维/技能/天赋/称号/副职业/装备/储存/经历…）。
 // 自包含（不连 store，可上传/广播给他端渲染）。avatar 为原始串，调用方按需压缩/剥离。
 import { useNpc } from '../store/npcStore';
 import { useCharacters } from '../store/characterStore';

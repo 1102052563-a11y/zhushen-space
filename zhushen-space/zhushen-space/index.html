@@ -4,6 +4,16 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <title>轮回乐园</title>
+    <link rel="preload" as="image" href="/src/assets/opening/opening-01-poster.webp" />
+    <script>
+      // 局域网 HTTP 下部分浏览器只提供 getRandomValues。
+      if (!crypto.randomUUID) crypto.randomUUID = function () {
+        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        bytes[6] = (bytes[6] & 15) | 64;
+        bytes[8] = (bytes[8] & 63) | 128;
+        return Array.from(bytes, (b, i) => ([4, 6, 8, 10].includes(i) ? '-' : '') + b.toString(16).padStart(2, '0')).join('');
+      };
+    </script>
 
     <!-- PWA：让"添加到主屏幕"以独立 App 窗口启动（隐藏地址栏） -->
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -23,6 +33,15 @@
       #zs-boot .t { font-size: 22px; letter-spacing: .35em; text-indent: .35em; color: #e2e8f0; }
       #zs-boot .ring { width: 34px; height: 34px; border-radius: 50%; border: 2px solid #1e293b; border-top-color: #22d3ee; animation: zs-spin .9s linear infinite; }
       #zs-boot .tip { font-size: 11px; color: #475569; letter-spacing: .1em; }
+      #zs-boot, #root:has(>section[role="status"]), #root>.op-loading {
+        background: linear-gradient(90deg, #07080dc7, #07080d72 40%, #03030722 73%), #070a10 url("/src/assets/opening/opening-01-poster.webp") 50% 50%/cover no-repeat;
+        height: 100dvh; text-shadow: 0 2px 6px #000; display: flex; flex-direction: column;
+        align-items: flex-start; justify-content: center; padding-left: 7vw; box-sizing: border-box;
+      }
+      #root>section[role="status"] { margin: 0 !important; padding: 1rem 0 !important; font-size: 14px; }
+      #zs-boot .ring { border-color: #4b363a; border-top-color: #e97a68; }
+      #zs-boot .tip { color: #ede0d4; }
+      @media (prefers-reduced-motion: reduce) { #zs-boot .ring { animation: none; display: none } }
       @keyframes zs-spin { to { transform: rotate(360deg); } }
     </style>
   </head>

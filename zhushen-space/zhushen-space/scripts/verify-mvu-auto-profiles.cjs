@@ -90,7 +90,7 @@ async function scenario(browser, mode) {
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-player-evo', 'drpg-npc', 'drpg-characters', 'drpg-items', 'zhushen-save-v1'],
     models: ['text'], progress,
-    settings: { mvuSeparate: split, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
+    settings: { mvuContext: { tieredNpcs: false }, mvuSeparate: split, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
     respond({ prompt }) {
       if (prompt.includes('仅补全当前人物档案')) {
         calls.push('fill');
@@ -159,7 +159,7 @@ async function scenario(browser, mode) {
     assert.equal(await button('本地修复补全档案').count(), 0);
     const reasons = await skipped.locator('li').allTextContents();
     for (const operation of denied)
-      assert.ok(reasons.some(text => text.includes(operation.path)), '缺少跳过原因 ' + operation.path);
+      assert.ok(reasons.some(text => text.includes(operation.path.replace('/在场NPC/', '/NPC/').replace('/新增经历/', '/经历/'))), '缺少跳过原因 ' + operation.path);
     const filled = await game.until(s => s.live.job === '巡林人');
     assert.deepEqual(filled.live, { ...first.live, job: '巡林人' });
     assert.deepEqual(filled.chat, first.chat);

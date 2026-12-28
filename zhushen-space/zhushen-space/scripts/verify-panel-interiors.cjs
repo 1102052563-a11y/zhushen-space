@@ -154,7 +154,8 @@ async function scenario(browser, width) {
           await picker.locator('[data-sheet-close]').click();
         }
         if(id==='skillTree' || id==='subProf'){
-          const choices = view.locator('.forge-tree-view');
+          assert.equal(await view.getByRole('button',{name:/^(列表|全景)$/}).count(),0,'仍有列表或全景入口');
+          assert.equal(await view.locator('.forge-node-browser, .path-original').count(),0,'仍渲染旧视图');
           const nodes = view.locator('.path-node');
           await nodes.first().waitFor({timeout:2300});
           const visible = await nodes.count();
@@ -174,18 +175,6 @@ async function scenario(browser, width) {
           await capture(id+'Branch');
           await view.locator('.path-tabs button').first().click();
           assert.ok(await nodes.count()>=visible);
-          await choices.getByText('全景',{exact:true}).click();
-          await view.getByLabel('放大',{exact:true}).click();
-          await view.getByLabel('重置缩放').click();
-          await choices.getByText('列表',{exact:true}).click();
-          const search=view.getByLabel('搜索节点');
-          await search.fill('不存在的测试节点');
-          await view.getByText('没有匹配的节点').waitFor({timeout:2000});
-          await search.fill('');
-          await view.locator('.forge-node-entry').first().click();
-          await capture(id+'List');
-          await choices.getByText('星图',{exact:true}).click({timeout:1800});
-          await view.getByLabel('收起节点详情').click();
           await view.getByText('管理',{exact:true}).click();
           await view.locator('.path-settings').waitFor({timeout:2000});
           await capture(id+'Manage');
@@ -193,7 +182,8 @@ async function scenario(browser, width) {
           if(id==='subProf'){
             await view.getByText(/已学配方/).first().click();
             await view.locator('.path-book').waitFor();
-            await choices.getByText('星图',{exact:true}).click();
+            await view.getByRole('button',{name:'返回星图'}).click();
+            await nodes.first().waitFor({timeout:2000});
           } else {
             await view.getByText('星座奖励',{exact:true}).click();
             await view.locator('.path-rewards button').first().click();

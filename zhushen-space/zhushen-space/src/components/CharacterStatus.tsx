@@ -1,5 +1,6 @@
 import './ForgeKit.css';
 import { useState } from 'react';
+import { statusFields, statusParts } from '../systems/statusText';
 
 /* ── 当前状态/Buff 解析为状态胶囊（参考 fanren-remake 的状态栏样式）──
    格式：`状态名:Emoji(效果|激活条件|结束条件|来源)`，多个用 ；分隔；也兼容无括号简写 */
@@ -7,17 +8,7 @@ interface ParsedBuff { name: string; emoji: string; effect?: string; activate?: 
 function parseBuffs(status?: string): ParsedBuff[] {
   const s = (status ?? '').trim();
   if (!s || s === '一切正常') return [];
-  const parsed = s.split(/[；;]\s*|\n+/).map((x) => x.trim()).filter(Boolean).map((seg) => {
-    const m = /^(.+?)\s*[:：]?\s*([^\s:：(（]*?)\s*[（(]([\s\S]*)[)）]\s*$/.exec(seg);
-    if (m) {
-      const [effect, activate, end, source] = m[3].split(/\s*\|\s*/).map((p) => p && p.trim());
-      // emoji 段若混入了名字（无 : 分隔时），尽量回退
-      return { name: m[1].trim(), emoji: /[A-Za-z0-9一-龥]/.test(m[2]) ? '' : m[2], effect, activate, end, source };
-    }
-    const m2 = /^(.+?)\s*[:：]\s*(\S*)$/.exec(seg);
-    if (m2) return { name: m2[1].trim(), emoji: /[A-Za-z0-9一-龥]/.test(m2[2]) ? '' : m2[2] };
-    return { name: seg, emoji: '' };
-  });
+  const parsed = statusParts(s).map(statusFields);
   // 防御：AI/旧档偶发把"当前状态"写成一串无结构单字（如 "矩；协；宁；霜…"，或被换行/分号炸开），
   // 会在状态栏渲染成一排单字垃圾胶囊。多分段时剔除"纯单字、无表情/无任何效果结构"的分段，
   // 只保留真实状态（真名≥2字，或带表情/效果/激活/结束/来源结构）。剔除条件只命中"长度1且无结构"的纯垃圾，
@@ -74,9 +65,7 @@ export function SegmentedText({ text, fallback = '—', accent = false }: { text
   if (!t) return <div className="text-sm text-dim/40">{fallback}</div>;
   // 按 ；; 、被空格包围的竖线 | 、句号+空格（AI 常用作视觉分段，保留句号）、或换行切分；
   // buff 内部 (效果|激活|...) 无空格竖线不受影响
-  const segs = t
-    .replace(/。[ \t　]+/g, '。\n')
-    .split(/[；;]\s*|\s+\|\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+  const segs = statusParts(t.replace(/。[ \t　]+/g, '。\n'), 'prose');
   const tone = accent ? 'text-amber-300' : 'text-slate-200';
   if (segs.length <= 1) return <div className={`text-sm leading-relaxed whitespace-pre-wrap ${tone}`}>{t}</div>;
   return (

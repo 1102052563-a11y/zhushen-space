@@ -33,6 +33,8 @@ it('只提示行动前已存在、未锁定、确实为空的档案字段，不�
   const review = profileReview(data);
   expect(review).toContain('/主角档案 缺职业。');
   expect(review).toContain('/NPC/C7 缺性格。');
+  expect(review).toContain('replace /NPC/C7/性格');
+  expect(profileReview(data, new Set(['C7']))).not.toContain('/NPC/C7');
   expect(review).not.toMatch(/身份|旅店老板|外观|背景|C8|C9|无效/);
   expect(profileReview({ 主角档案: { 职业: '剑士' }, 在场NPC: {} })).toBe('');
 });

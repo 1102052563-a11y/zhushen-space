@@ -113,14 +113,6 @@ export async function generateTryOnImage(charId: string, outfit: OutfitRecord, p
   return await shrinkDataUrl(url, 768, 0.85);
 }
 
-/* ── 立绘提示词（avatarPrompt）读改——与 PlayerSidebar/NpcDetail 同一字段 ── */
-
-/** 该角色是否已自定义立绘提示词（存过 avatarPrompt）。 */
-export function hasCustomAvatarPrompt(charId: string): boolean {
-  if (charId === 'B1') return !!(usePlayer.getState().profile.avatarPrompt || '').trim();
-  return !!(useNpc.getState().npcs[charId]?.avatarPrompt || '').trim();
-}
-
 /** 当前生效的立绘提示词：已存的 avatarPrompt 优先，否则按档案字段实时重建（用现有 imageTags，不重译）。 */
 export function currentPortraitPromptFor(charId: string): string {
   if (charId === 'B1') {

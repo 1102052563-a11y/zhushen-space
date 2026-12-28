@@ -14,7 +14,7 @@ import { resolveCraft, canCraft, craftCost, craftPatch, planCraftPayment, isPrev
 import { formatPark } from './itemPricing';
 import { manufacturingChain, commitProduction, manufacturingError, payManufacturing, productObject, type Receipt } from './manufacturingCommon';
 import { applyGemsToEffect } from './gemEngine';
-import { isEnhanceable } from './enhanceEngine';
+import { canSelectEquipment } from './enhanceAttempt';
 
 type Pending<T> = { preview: T; current: () => boolean };
 const expired = { ok: false, error: '装备、配方或进度已变化，请重新生成预览。' } as const;
@@ -34,7 +34,7 @@ export function createEquipmentCraft() {
     ascend = undefined;
     const live = captureBackground();
     const current = () => live() && ascendSerial === serial && useItems.getState().items.find(x => x.id === it.id) === it;
-    if (!current() || !isEnhanceable(it.category)) return expired;
+    if (!current() || !canSelectEquipment(it) || it.quantity !== 1) return expired;
     const step = nextGradeOf(it.gradeDesc);
     if (!step) return { ok: false, error: '该装备已是最高品级（创世），无法再进阶' };
     const chain = manufacturingChain('enhance');
@@ -183,7 +183,7 @@ export function createEquipmentCraft() {
     const it = useItems.getState().items.find((x) => x.id === args.itemId);
     if (!it) return { ok: false, error: '物品不存在' };
     const live = captureBackground();
-    if (!live()) return expired;
+    if (!live() || !canSelectEquipment(it) || it.quantity !== 1) return expired;
     const serial = ++craftSerial;
     craft = undefined;
     const C = useEquipCraft.getState();
@@ -291,10 +291,10 @@ export function createEquipmentCraft() {
     const it = items.items.find((x) => x.id === itemId);
     if (!it) return { ok: false, error: '物品不存在' };
     const live = captureBackground();
-    if (!live() || !isEnhanceable(it.category) || it.archived || it.quantity !== 1) {
+    if (it.locked) return { ok: false, error: '该装备已锁定，请先在背包解锁再拆解' };
+    if (!live() || !canSelectEquipment(it) || it.quantity !== 1) {
       return { ok: false, error: '请选择一件可拆解的独立装备。' };
     }
-    if (it.locked) return { ok: false, error: '该装备已锁定，请先在背包解锁再拆解' };
     if (it.equipped) return { ok: false, error: '请先脱下这件装备再拆解' };
     const list = splitAffixEntries(it.affix);
     const text = list[affixIndex];

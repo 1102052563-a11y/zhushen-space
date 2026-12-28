@@ -74,10 +74,6 @@ export async function pubList(params: PubListParams = {}): Promise<PubIndexMeta[
   return ((await res.json()).items ?? []) as PubIndexMeta[];
 }
 
-export async function pubListMine(): Promise<PubIndexMeta[]> {
-  return pubList({ owner: myPlayerId() });
-}
-
 export async function pubPublish(meta: UserIndexMeta, extra: { author?: string; summary?: string; tags?: string[] } = {}): Promise<string> {
   const bytes = await exportUserIndexBytes(meta);
   const mp = metaParam(meta, { owner: myPlayerId(), author: extra.author?.trim() || undefined, summary: extra.summary?.trim() || undefined, tags: (extra.tags ?? []).filter(Boolean) });

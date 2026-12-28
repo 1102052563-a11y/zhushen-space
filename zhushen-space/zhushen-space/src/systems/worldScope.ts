@@ -24,7 +24,7 @@
 */
 import { useNpc, type NpcRecord } from '../store/npcStore';
 import { useFaction } from '../store/factionStore';
-import { normWorldName } from '../store/worldRecordStore';
+import { normWorldName, useWorldRecord } from '../store/worldRecordStore';
 import { rethrowInStateTransaction } from './stateTransactionCore';
 /* ⚠ 本文件**不 import miscStore**：miscStore 已经 import 了这里的 isHomeWorld/sameWorld，
    反向再引就成 ESM 循环。任务的封存/解封因此由调用点（App.enterWorld）紧挨着 freezeWorld/thawWorld 调，
@@ -52,7 +52,7 @@ export function sameWorld(a?: string, b?: string): boolean {
 
 /** NPC 的作用域：土著绑世界，其余（契约者/随从/宠物/召唤物）跟着主角走 */
 export function scopeOfNpc(n: Pick<NpcRecord, 'npcTag'>): Scope {
-  return n.npcTag === '土著' ? 'world' : 'paradise';
+  return /^(?:土著|原住民|本地人|当地人|世界原住民)$/.test(n.npcTag ?? '') ? 'world' : 'paradise';
 }
 
 /** 该条记录此刻是否活跃（未冻结 且 属于当前世界）。worldName 为空 = 未归属，视为活跃。 */
@@ -101,11 +101,16 @@ export function freezeWorld(worldName: string, turn: number, recordId?: string):
 
   try {
     const N = useNpc.getState();
+    const visit = recordId && useWorldRecord.getState().getById(recordId);
     for (const n of Object.values(N.npcs)) {
       if (n.frozenAt) continue;
       if (scopeOfNpc(n) !== 'world') continue;   // 契约者/随从/宠物 跟着主角走
       let belongs = sameWorld(n.worldName, worldName);
-      if (!belongs && !n.worldName && n.onScene) { belongs = true; report.npcBackfilled.push(n.id); }
+      if (!belongs && !n.worldName && (n.onScene || (visit && visit.enteredAt?.turn != null &&
+          n.lastSeenTurn != null && n.lastSeenTurn >= visit.enteredAt.turn && n.lastSeenTurn <= turn))) {
+        belongs = true;
+        report.npcBackfilled.push(n.id);
+      }
       if (!belongs) continue;
       if (isProtectedFromFreeze(n)) { report.npcKept.push(n.id); continue; }
       N.upsertNpc(n.id, { worldName, frozenAt: Math.max(1, turn), frozenByRecord: recordId, onScene: false });

@@ -33,7 +33,10 @@ function setup(role: 'host' | 'player' = 'host') {
     align: vi.fn<PovRuntime['align']>(async drafts => drafts),
     commit: vi.fn(), evolve: vi.fn(),
   } satisfies PovRuntime;
-  const rounds = createPovRounds(io);
+  const runtime = createPovRounds(io);
+  const publish = vi.fn(async (_finals: PovFinalPayload[]) => true);
+  const rounds = { ...runtime, publish,
+    runPovTurn: (text: string, actions?: typeof inputs) => runtime.runPovTurn(text, actions, publish) };
   const draft = (extra: Partial<PovDraftPayload> = {}, seatId = 'A') => rounds.onRelay({
     event: 'pov_draft', from: { role: 'player', seatId }, payload: { seatId: 'A', draft: '本人来稿', ...extra },
   });
@@ -49,6 +52,17 @@ function setup(role: 'host' | 'player' = 'host') {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('分头行动 · 房主', () => {
+  it('独立见闻只投递本人正文，公用世界仍由房主汇总结算', async () => {
+    const { io, room, rounds, draft } = setup();
+    room.room!.privatePov = true;
+    io.relay.mockImplementation(event => { if (event === 'pov_outline') draft(); });
+    await rounds.runPovTurn('看山', inputs);
+    expect(io.replace).toHaveBeenCalledWith(1, '本人初稿');
+    expect(rounds.publish.mock.calls[0][0]).toEqual([
+      expect.objectContaining({ toSeatId: 'A', text: '本人来稿', evoText: '本人来稿' }),
+    ]);
+    expect(io.commit).toHaveBeenCalledWith('【房主】\n本人初稿\n\n【来宾】\n本人来稿', 1, 7, true);
+  });
   it('按发送时的输入和角色卡分配支线，合并正文只结算一次，旧来宾可不带轮次号', async () => {
     vi.useFakeTimers();
     const { io, rounds, draft } = setup();
@@ -64,7 +78,9 @@ describe('分头行动 · 房主', () => {
     expect(roundId).toBeTruthy();
     expect(io.relay.mock.calls).toEqual([
       ['pov_outline', { roundId, toSeatId: 'A', outline: '去码头' }],
-      ['pov_final', { roundId, toSeatId: 'A', text: '本人来稿\n\n──────────\n【其他队友·本回合分头见闻】\n\n◆ 房主\n本人初稿', evoText: '本人来稿' }],
+    ]);
+    expect(rounds.publish).toHaveBeenCalledExactlyOnceWith([
+      { roundId, toSeatId: 'A', text: '本人来稿\n\n──────────\n【其他队友·本回合分头见闻】\n\n◆ 房主\n本人初稿', evoText: '本人来稿' },
     ]);
     expect(io.replace).toHaveBeenCalledWith(1, expect.stringContaining('◆ 来宾\n本人来稿'));
     expect(io.commit).toHaveBeenCalledExactlyOnceWith('【房主】\n本人初稿\n\n【来宾】\n本人来稿', 1, 7, true);
@@ -154,7 +170,7 @@ describe('分头行动 · 房主', () => {
     room.turn!.turnId++;
     const second = rounds.runPovTurn('第二轮', inputs);
     await vi.advanceTimersByTimeAsync(0);
-    const fresh = io.relay.mock.calls[2][1].roundId;
+    const fresh = io.relay.mock.calls[1][1].roundId;
     expect(fresh).not.toBe(stale);
     draft({ roundId: stale, draft: '旧稿' });
     draft({ roundId: fresh, draft: '新稿' });
@@ -166,6 +182,16 @@ describe('分头行动 · 房主', () => {
 });
 
 describe('分头行动 · 来宾', () => {
+  it('回放仅供补看，不重复演化，未收到大纲也能收取房间确认的本人终稿', () => {
+    const { rounds, io } = setup('player');
+    const payload = { toSeatId: 'A', text: '补回的正文', evoText: '个人演化' };
+    rounds.deliver({ ...payload, toSeatId: 'B' }, true);
+    rounds.deliver(payload, true);
+    expect(io.append).toHaveBeenCalledTimes(1);
+    expect(io.evolve).not.toHaveBeenCalled();
+    rounds.deliver(payload, false);
+    expect(io.evolve).toHaveBeenCalledExactlyOnceWith('个人演化', 2);
+  });
   it('不接受前一轮的大纲，旧客户端只发终稿时仍只结算一次', () => {
     const { io, outline, final } = setup('player');
     outline({ roundId: 'pov:6:22:1' });
