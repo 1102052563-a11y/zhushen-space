@@ -29,6 +29,14 @@ export function attachImagesToLastUser(messages: { role: string; content: string
   return messages;
 }
 
+function appendToUser(messages: NarrativeMessage[], index: number, text: string): NarrativeMessage[] {
+  const last = messages[index];
+  const result = messages.slice();
+  result[index] = { ...last, content: typeof last.content === 'string'
+    ? last.content + text : [...last.content, { type: 'text', text }] };
+  return result;
+}
+
 /** 仅随单机正文请求发送。最后的提醒与用户行动明确分隔，不改楼层、存档、骰点或变量输入。 */
 export function directScene(messages: NarrativeMessage[]): NarrativeMessage[] {
   if (!messages.some(m => m.role === 'system' && typeof m.content === 'string' && m.content.startsWith('【行动边界】'))) return messages;
@@ -40,7 +48,6 @@ export function directScene(messages: NarrativeMessage[]): NarrativeMessage[] {
     last.content.map(p => p.type === 'text' ? p.text : '').join('\n');
   if (!action || /【(?:结算任务|回归乐园)|已结算并写入面板/.test(action)) return messages;
   const opening = /^#\s*轮回乐园[·・]开局/.test(action);
-  const joint = messages.some(m=>m.role==='system' && typeof m.content==='string' && m.content.startsWith('【MVU 随正文更新'));
   const rules = [
     '\n\n【旁白要求，以下不是玩家行动】我控制主角，你扮演环境和其他人。',
     opening
@@ -48,11 +55,21 @@ export function directScene(messages: NarrativeMessage[]): NarrativeMessage[] {
       : '只结清上文我已选择的动作。我的决定到此为止。接下来可以写他人的原话、场景变化、行动代价和结果。未给出的台词、发动能力、同意条件与下一步行动留给我。即便差几个字也停在需要我表态之前，不靠替我演戏凑字数。',
     '可选做法只放入候选栏，省去组队手续与利益磋商。',
   ];
-  if (joint) rules.push('回复格式按此顺序完成。先写正文，若有世界之源明细，紧跟正文。再写候选。最后必须有且仅有一份 <UpdateVariable>，内含 Analysis 和 JSONPatch 数组，哪怕只有时间改变也要写。/世界/名称 只读，位置写 /世界/地点。以 </UpdateVariable> 结束，后面不要额外的结算标签。');
-  const text = rules.join('');
-  const result = messages.slice();
-  result[i] = { ...last, content: typeof last.content === 'string' ? last.content + text : [...last.content,{type:'text',text}] };
-  return result;
+  return appendToUser(messages, i, rules.join(''));
+}
+
+// Gemini 等适配器会在末尾追加任务，部分协议还会把变量表提到历史之前。
+// 联合输出约定跟随本轮请求，在模型适配后写入最后一条 user，与旁白开关、预填和存档设置无关。
+function requireJointUpdate(messages: NarrativeMessage[]) {
+  let index = messages.length - 1;
+  while (index >= 0 && messages[index].role !== 'user') index--;
+  if (index < 0) throw Error('MVU 未找到本轮玩家输入，已停止发送。');
+  return appendToUser(messages, index, '\n\n【本轮输出要求 · 正文与 MVU 一次生成】同一条正式回复必须写完正文和变量。预设中的停笔、篇幅限制只约束剧情。' +
+    '正文和触发模块写完后，按需附世界之源明细和候选栏。如有候选，先闭合 </dnd-check>，未选行动不入账。\n' +
+    '最后另起一行，按变量输出格式追加唯一的 <UpdateVariable> 块，放在正文和思考标签之外，不加代码围栏。' +
+    '先用 <Analysis> 和 </Analysis> 包住一句结果摘要，再用 <JSONPatch> 和 </JSONPatch> 包住完整的 JSON 操作数组。' +
+    '对照行动前变量表，只写已发生的变化。仅时间推进也要写操作，/世界/名称 只读，位置写 /世界/地点。' +
+    '确无变化时摘要写 No changes.，数组写 []，保留全部标签。全文以 </UpdateVariable> 结束，后面不要额外的结算标签或文字。');
 }
 
 interface RequestOptions {
@@ -64,6 +81,7 @@ interface RequestOptions {
   timing: NarrativeTimer;
   task?: ModelTask;
   promptTask?: 'narrative' | 'branchNarrative' | 'settlement';
+  jointMvu?: boolean;
   promptProfile?: PromptProfile;
   onInput?(messages: { role: string; content: string }[]): void;
 }
@@ -72,7 +90,8 @@ function requestBody(ep: ApiConfig, options: RequestOptions) {
   const { outMessages, preset, useStream } = options;
   const profile = resolvePromptProfile(options.promptProfile, ep.modelId);
   const task = options.promptTask ?? 'narrative';
-  const messages = profileMessages(task, profile, task === 'narrative' ? directScene(outMessages) : outMessages);
+  const profiled = profileMessages(task, profile, task === 'narrative' ? directScene(outMessages) : outMessages);
+  const messages = options.jointMvu && task === 'narrative' ? requireJointUpdate(profiled) : profiled;
   if (options.onInput) options.onInput(messages.map(({ role, content }) => ({
     role, content: typeof content === 'string' ? content : content.map(p => p.type === 'text' ? p.text : '').join('\n'),
   })));

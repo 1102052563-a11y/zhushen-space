@@ -11,7 +11,7 @@ it('把控制权留在玩家手中，只在发给模型的最后一条输入后�
   const direct=directScene(messages);
   expect(direct[1]).toBe(old);
   expect(direct.at(-1)?.content).toContain('第一步由我');
-  expect(direct.at(-1)?.content).toContain('不要额外的结算标签');
+  expect(direct.at(-1)?.content).not.toContain('<UpdateVariable>');
   expect(player.content).not.toContain('旁白要求');
   const img=attachImagesToLastUser([marker,old],['a.png']);
   const parts=directScene(img).at(-1)?.content;
@@ -33,6 +33,34 @@ const options = (controller = new AbortController()) => ({
 const reply = { choices: [{ message: { content: '门开了' } }], usage: { prompt_tokens: 3, completion_tokens: 7 } };
 
 describe('正文请求与读取', () => {
+  it('变量要求只发给联合正文，跟随模型适配后的末条用户消息，图片、预填和历史原样保留', async () => {
+    const source = attachImagesToLastUser([
+      { role: 'system', content: '【行动边界】玩家作主' },
+      { role: 'user', content: '上一轮' }, { role: 'assistant', content: '推开门。' },
+      { role: 'user', content: '看看门外' }, { role: 'assistant', content: '门外' },
+    ], ['data:image/png;base64,AA']);
+    const original = JSON.stringify(source);
+    for (const promptProfile of ['gemini', 'deepseek', 'off'] as const) {
+      for (const jointMvu of [true, false]) {
+        const send = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(reply));
+        await sendNarrativeRequest({ ...options(), outMessages: source, promptProfile, jointMvu }, send);
+        const { messages } = JSON.parse(String(send.mock.calls[0][1]?.body));
+        const last = messages.filter((m: { role: string }) => m.role === 'user').at(-1);
+        const tail = typeof last.content === 'string' ? last.content : last.content.at(-1).text;
+        expect(messages[1]).toEqual(source[1]);
+        expect(messages[3].content[1]).toEqual(source[3].content[1]);
+        expect(messages[4]).toEqual(source[4]);
+        expect(JSON.stringify(messages).match(/<UpdateVariable>/g) ?? []).toHaveLength(jointMvu ? 1 : 0);
+        if (jointMvu) {
+          expect(tail).toContain('<JSONPatch>');
+          expect(tail).toContain('[]');
+          expect(tail).toContain('不要额外的结算标签');
+        }
+        expect(JSON.stringify(source)).toBe(original);
+      }
+    }
+  });
+
   it.each([true, false])('分离推理和元数据，记录只接收正式文本，流式=%s', async useStream => {
     const capture = vi.fn();
     const raw = JSON.stringify({ choices: [{ message: { reasoning_content: '隐藏草稿', content: '门开了' } }] });

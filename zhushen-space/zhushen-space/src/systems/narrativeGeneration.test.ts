@@ -118,6 +118,40 @@ function setup(retry = false) {
   return { request, session, flush, finish, discard, read, run: () => runNarrativeGeneration(request, session) };
 }
 
+it.each([false, true])('联合回合只发一次，正文请求带完整收尾要求，回包中的变化可结算，流式=%s', async useStream => {
+  const { prepareMvuSettlement } = await import('./mvu/narrative');
+  const { session, request, read, run } = setup();
+  vi.mocked(transport.sendNarrativeRequest).mockRestore();
+  read.mockRestore();
+  const input = '走到北门';
+  const story = '你走到了北门。';
+  const code = '<UpdateVariable><Analysis>抵达北门。</Analysis><JSONPatch>' +
+    '[{"op":"replace","path":"/世界/地点","value":"北门"}]</JSONPatch></UpdateVariable>';
+  const messages = insertMvuPrompt([{ role: 'system', content: '按场景写作' }, { role: 'user', content: input }], input);
+  const split = splitMvuRequest(messages, input);
+  const ep = { ...useSettings.getState().api, baseUrl: 'https://example.invalid/v1', apiKey: 'mock', modelId: 'gemini-test' };
+  Object.assign(request, { apiChain: [ep], mvu: true, mvuOriginal: split.mvuOriginal, mvuInput: input, outMessages: split.story, useStream });
+  const send = vi.spyOn(api, 'fetchWithProxy').mockImplementation(async () => {
+    if (!useStream) return Response.json({ choices: [{ message: { content: story + code } }] });
+    const frames = [story, code.slice(0, 6), code.slice(6)].map(content =>
+      'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n');
+    return new Response(frames.join('') + 'data: [DONE]\n\n');
+  });
+  const update = vi.spyOn(api, 'apiChatFallback').mockRejectedValue(new Error('不能另发变量请求'));
+  await run();
+  expect(send).toHaveBeenCalledOnce();
+  expect(update).not.toHaveBeenCalled();
+  const sent = JSON.parse(String(send.mock.calls[0][1]?.body)).messages;
+  expect(sent.some((m: { content: string }) => m.content.includes('<status_current_variable>'))).toBe(true);
+  expect(sent.at(-1).content).toMatch(/<\/task>[\s\S]*<UpdateVariable>[\s\S]*<Analysis>[\s\S]*<JSONPatch>[\s\S]*<\/JSONPatch>[\s\S]*<\/UpdateVariable>/);
+  expect(split.story.at(-1)?.content).toBe(input);
+  const parsed = session.publish.mock.calls[0][0];
+  expect(parsed.text).toBe(story + code);
+  const result = prepareMvuSettlement(parsed.text, parsed.mvu!, input);
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.apply).toBeTypeOf('function');
+});
+
 it.each([
   ['推理期间断流', '', '', '', '仅收到推理'],
   ['正文期间断流', '山路尽头，', '', '山路尽头，', '连接中断'],

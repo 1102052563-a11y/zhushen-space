@@ -41,6 +41,18 @@ it('仅替换内置系统说明里的旧指令，不能改写用户输入与历�
   expect(messages.at(-1)?.content).toBe(old);
 });
 
+it('只有联合生成调整旧世界书的全文末尾和掉落指令，独立生成及原文不变', () => {
+  const content = '[mvu_plot]模块-任务推进\n计入全文末尾隐藏 <世界之源> 块的累计\n' +
+    '总量以全文末尾隐藏的 <世界之源> 块为准\n[mvu_plot]规则：击杀掉落\n掉落一律用 <upstore> 的 createItem 写进背包(装备/材料)';
+  const original = [{ role: 'system', content }, ...inputs.slice(1)];
+  const sent = insertMvuPrompt(original)[0].content;
+  expect(sent).not.toMatch(/全文末尾|<upstore>/);
+  expect(sent.match(/<世界之源>/g)).toHaveLength(2);
+  expect(sent).toContain('/物品/-');
+  expect(insertMvuPrompt(original, '', true)[0].content).toBe(content);
+  expect(original[0].content).toBe(content);
+});
+
 it('模型不能自行开补充请求、篡改变量分组或跨组重复发放同一物品', () => {
   const prompt = insertMvuPrompt(inputs)[2].content;
   for (const ops of [

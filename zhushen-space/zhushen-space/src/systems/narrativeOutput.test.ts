@@ -82,6 +82,36 @@ describe('MVU 正文拒答', () => {
 describe('正文提交', () => {
   const rows = ['主角 | 巧手 | DC 13 | 普通 | 撬开舱门'];
   const panel = '<dnd-check>\n' + rows[0] + '\n</dnd-check>';
+  const openPanel = '<dnd-check>\n' + rows[0];
+  const patch = '<UpdateVariable>\n<Analysis>抵达码头</Analysis>\n<JSONPatch>[{"op":"replace","path":"/世界/地点","value":"码头"}]</JSONPatch>\n</UpdateVariable>';
+
+  it('联合 MVU 缺少候选闭标签时保留完整变量原文，普通、独立和预览路径不变', () => {
+    const story = '抵达码头\n<世界之源>0%</世界之源>';
+    const reply = [story, openPanel, patch].join('\n');
+    const parsed = parseNarrativeReply(reply, {}, true);
+    expect(parsed.text).toBe(story + '\n\n' + patch);
+    expect(parsed.dndChoices).toEqual(rows);
+    const commit = vi.fn(() => '');
+    expect(finalizeNarrative(parsed, filter, commit).content.trim()).toBe('抵达码头');
+    expect(commit).toHaveBeenCalledExactlyOnceWith(parsed.text);
+    for (const mode of [undefined, { prompt: '【MVU 独立更新 · 当前回合】' }, { update: '' }])
+      expect(parseNarrativeReply(reply, mode).text).toBe(story);
+    expect(displayNarrative(reply, filter).trim()).toBe('抵达码头');
+  });
+
+  it('残行、重复候选、嵌套、示例或不唯一的尾块不能从未闭合的候选栏提取操作', () => {
+    const tail = openPanel + '\n' + patch;
+    for (const invalid of [
+      '示例：\n' + tail, '\x60\x60\x60xml\n' + tail, '<options>\n' + tail, '<dnd-check>\n' + tail,
+      openPanel + '\n未完成\n' + patch, openPanel + '\n' + rows[0] + '\n' + patch,
+      openPanel + patch, tail + '\n' + patch, tail + '\n附注', tail.slice(0, -1),
+      tail.replace('抵达码头', '操作示例'), tail.replace('<JSONPatch>', '<JSONPatch>错误'),
+    ]) {
+      const parsed = parseNarrativeReply('抵达码头\n' + invalid, {}, true);
+      expect(parsed.text).not.toContain('UpdateVariable');
+      expect(parsed.dndChoices).toBeUndefined();
+    }
+  });
 
   it('检定栏单独存档，不破坏前面的真实账本和后面的 4c 状态围栏', () => {
     const ledger = '抵达码头\n```text\n船费 30\n```';

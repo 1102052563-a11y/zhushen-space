@@ -3,6 +3,7 @@ import type { ChatMessage } from './chatMessage';
 import type { AttrKey, Difficulty } from './diceEngine';
 import type { StoryIntent } from './storyTypes';
 import { detectStoryIntents } from './storyIntent';
+import { readMvuEnvelope } from './mvu/envelope';
 import { TABLE_SKILLS, TABLE_ABILITIES, type Ability } from './tableRules';
 
 type Switches = Pick<DiceSettings, 'enabled' | 'tabletop' | 'autoMode' | 'mode'>;
@@ -147,9 +148,29 @@ function trailingChoices(raw: string): { text: string; dndChoices?: string[] } {
   return { text: before + (after ? '\n\n' + after : ''), dndChoices: choices.map(canonicalRow) };
 }
 
-/** 有外层标签时，只接纳已闭合且至少有一个有效检定的候选栏。 */
-export function extractDndChoices(raw: string): { text: string; dndChoices?: string[] } {
-  if (!/<dnd-check\b/i.test(raw)) return trailingChoices(raw);
+/** 联合回复偶尔漏写候选结束标签。仅保留有效候选之后独占末段的原始更新块。 */
+function jointChoiceTail(raw: string, start: number) {
+  const before = raw.slice(0, start);
+  if (!/\n[ \t]*$/.test(before) || /[<>]/.test(before.replace(/<世界之源>[^<>]*<\/世界之源>\s*$/, '')) ||
+      /\x60{3}|~~~|示例|范例|举例|例如|样例|模板|不要执行|\b(?:example|sample|template|do not apply)\b/i.test(raw)) return;
+  const tail = /^<dnd-check>[ \t]*\r?\n([^<>]{1,6000}?)\n[ \t]*(<UpdateVariable>[\s\S]*<\/UpdateVariable>)\s*$/i.exec(raw.slice(start));
+  if (!tail) return;
+  const rows = tail[1].trim().split(/\r?\n/).map(s => s.trim());
+  const choices = readDndChoices(rows);
+  if (choices.length !== rows.length) return;
+  try {
+    if (!Array.isArray(readMvuEnvelope(tail[2], 'strict').patch)) return;
+  } catch { return; }
+  return { text: before + '\n' + tail[2], dndChoices: choices.map(canonicalRow) };
+}
+
+export function extractDndChoices(raw: string, jointMvu = false): { text: string; dndChoices?: string[] } {
+  const start = raw.search(/<dnd-check\b/i);
+  if (start < 0) return trailingChoices(raw);
+  if (jointMvu && !/<\/dnd-check\b/i.test(raw)) {
+    const recovered = jointChoiceTail(raw, start);
+    if (recovered) return recovered;
+  }
   let choices: DndChoice[] = [];
   // 只去掉成对包住行动栏的围栏。相邻账本的结束符和下一段 MVU、状态块的起始符必须原样保留。
   const unwrapped = raw.replace(/^[ \t]{0,3}\x60{3}(?:xml|text|html)?\s*(<dnd-check\s*>[\s\S]*?<\/dnd-check\s*>)\s*\x60{3}[ \t]*\r?$/gim, '$1');

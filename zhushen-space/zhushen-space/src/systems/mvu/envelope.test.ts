@@ -196,6 +196,8 @@ it('恢复外层后，仍逐条进行原有路径、类型和权限校验', () =
 });
 
 it('区分模型无操作、缺资料、拒答、截断和旧记录不一致', () => {
+  expect(envelopeProblem('守卫说：“请提供通行证。”', false)).toMatch(/正文回复.*没有收到 JSONPatch.*重 Roll MVU/);
+  expect(envelopeProblem('正文\n<UpdateVariable><Analysis>到达</Analysis>', false)).toMatch(/更新块不完整/);
   expect(envelopeProblem('没有发生变化。', true)).toMatch(/没有收到 JSONPatch/);
   expect(envelopeProblem('请提供状态表。', true)).toMatch(/补充资料/);
   expect(envelopeProblem('上一轮的正文本身是拒答，没有产生任何可记账的事实变更。', true)).toMatch(/拒答/);

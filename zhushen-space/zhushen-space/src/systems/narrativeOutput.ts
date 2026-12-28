@@ -18,9 +18,9 @@ export interface NarrativeTarget {
 }
 
 /** 在消费恢复检查点前校验回复。纯空白或只有已闭合的思考块都不能产生一轮结算。 */
-export function parseNarrativeReply(reply: string, mvu?: MvuSource) {
+export function parseNarrativeReply(reply: string, mvu?: MvuSource, jointMvu = false) {
   if ((!mvu || mvuGuardMode() !== 'native') && isModelServiceError(reply)) throw Error(serviceErrorReason.story);
-  const { text, dndChoices } = extractDndChoices(stripLeakedThinking(reply));
+  const { text, dndChoices } = extractDndChoices(stripLeakedThinking(reply), jointMvu);
   const story = mvu ? stripKillBlocks(stripPrivateBlocks(stripMvuUpdates(text))) : text;
   if (!story?.trim()) throw new Error('模型未返回正文内容，请重试。');
   if (mvu ? mvuGuardMode() !== 'native' && isMvuStoryRefusal(story) : isModelDisclaimer(story)) {

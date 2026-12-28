@@ -138,12 +138,14 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     const mvu = typeof mvuPrompt === 'string' ? { ...request.mvuOriginal, prompt: mvuPrompt, world: request.mvuWorld } : undefined;
     if (request.mvu && !mvu) throw Error('MVU 变量列表缺失，已停止本次请求。');
     if (mvu && isSeparateMvuPrompt(mvu.prompt) !== !!request.mvuUpdate) throw Error('MVU 请求方式与变量列表不符。');
+    const jointMvu = !!mvu && !request.mvuUpdate;
     const forDisplay = (text: string) => mvu ? stripMvuUpdates(text) : text;
     const allowImages = captureBackground(signal);
     const action = request.mvuInput ?? checkpoint?.snapshot.userText ?? '';
     const transport = await sendNarrativeRequest({
       apiChain, preset, outMessages, useStream, signal, timing, task,
       promptProfile: useSettings.getState().promptProfile,
+      jointMvu,
       promptTask: narrateOnly ? 'branchNarrative' : requestsSettlement(action) ? 'settlement' : 'narrative',
       onInput(messages) {
         const last = messages.at(-1);
@@ -232,7 +234,7 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
       throw Error('模型仅返回推理，未收到正文。');
     }
     if (!narrateOnly) timing.storyComplete();
-    const parsed = parseNarrativeReply(reply, mvu);
+    const parsed = parseNarrativeReply(reply, mvu, jointMvu);
     details.reply = parsed.text;
     traceId = receivedGeneration({ ...details, finish, ms: Date.now()-started });
     if (narrateOnly) {

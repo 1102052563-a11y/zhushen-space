@@ -158,7 +158,9 @@ function readEnvelope(text: string, mode: EnvelopeMode) {
         return fail('结构化变量需要唯一、完整的「更新」数组。');
       }
     }
-    if (!separate) return noPatch(raw);
+    if (!separate) return raw
+      ? fail('正文回复中没有收到 JSONPatch 操作数组，本轮变量未更新。可在最新楼层点「重 Roll MVU」保留正文，单独请求一次变量更新。')
+      : noPatch(raw);
     if (isVariableRefusal(code)) throw Error(mvuVariableRefusalReason);
     const array = code.startsWith('[') ? code : untaggedSettlement(code);
     if (!array) return noPatch(raw);

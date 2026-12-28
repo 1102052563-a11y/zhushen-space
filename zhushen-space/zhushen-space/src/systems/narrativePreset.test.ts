@@ -53,6 +53,19 @@ describe('正文预设接入本轮状态', () => {
     expect(buildNarrativePreset({ ...input, preset, mvu: true }).sysSegments[0].content).toBe('主角 阿木');
   });
 
+  it('联合生成消除内置的纯正文限制，自定义内容和预设原件不受影响', () => {
+    const content = '你的全部输出都是这部小说的正文。\n你的全部输出都是这部小说的正文本身，绝不在正文之外解释、道歉或请示。';
+    const preset: TextGenPreset = {
+      id: 'builtin:claude', name: '内置', regexScripts: [],
+      entries: [{ identifier: 'core_persona', name: '', content, role: 'system', system_prompt: true, marker: false, enabled: true }],
+    };
+    const joint = buildNarrativePreset({ ...input, mvu: true, preset }).sysPrompt;
+    expect(joint).not.toContain('你的全部输出都是');
+    expect(joint).toContain('MVU 更新块');
+    expect(buildNarrativePreset({ ...input, preset }).sysPrompt).toContain(content);
+    expect(buildNarrativePreset({ ...input, mvu: true, preset: { ...preset, id: 'custom' } }).sysPrompt).toContain(content);
+  });
+
   it('精简 MVU 的正文编号表保留在场伙伴，未召唤宠物只读变量表中的简档', () => {
     useNpc.setState({ npcs: {
       G1: { ...defaultNpcRecord('G1'), name: '月犬', npcTag: '宠物', ownerId: 'B1', onScene: false },

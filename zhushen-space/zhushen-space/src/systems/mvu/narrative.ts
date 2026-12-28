@@ -109,11 +109,13 @@ export function originalMvuBase(messages: PromptMessage[], prompt: string, input
   return { base, prompt: refreshed, macro: undefined };
 }
 
-/** 旧版剧情世界书把“正文末尾”写成了“全文末尾”。只修正已知的内置模块位置，
- * 不编辑世界书、玩家输入、历史、独立更新或世界之源的数值口径。 */
+/** 联合请求只改内置剧情世界书中与 MVU 冲突的收尾位置和掉落指令，保留原书及数值规则。 */
 export function jointStoryOrder(text: string) {
-  if (!text.includes('世界之源') || !/\[mvu[_-]plot\]/i.test(text)) return text;
+  if (!/\[mvu[_-]plot\]/i.test(text)) return text;
   return text
+    .replace(/掉落一律用 <upstore> 的 createItem 写进背包[^\n]*/g,
+      '实际获得的掉落按 MVU 规则写入 /物品/- 或 /装备/-，同一掉落只记一次。')
+    .replace(/全文末尾隐藏的? <世界之源>/g, '候选和变量更新之前的 <世界之源>')
     .replace('全文最末尾另追加隐藏块 `<世界之源>', '在正文末尾、候选和变量更新之前追加隐藏块 `<世界之源>')
     .replace('每回合正文**最末尾**（全文最后、所有可见模块之后）必须追加下面这一隐藏块',
       '每回合在所有正文模块之后、候选与变量更新之前追加下面这一隐藏块');
@@ -150,8 +152,9 @@ export function insertMvuPrompt(messages: PromptMessage[], input = '', separate 
   const info = world && mvuExpander({ data: macro?.view.data ?? base.data, input }, true)(world);
   // 检查点只保存文本。紧接变量表的资料在 splitMvuRequest 中取出，不重复发送给正文。
   prepared.set(result, { prompt, base, macro });
+  const boundary = separate ? plotRule : plotRule + '\n【联合生成】本轮由正文接口同时完成变量更新。历史楼层只展示剧情，本轮仍须在正文及所有附加模块之后输出一份完整的 UpdateVariable，包含 Analysis 和 JSONPatch 数组。';
   result.splice(index, 0, { role: 'system', content: prompt },
-    ...(info ? [{ role: 'system', content: mvuWorldHeader + info }] : []), { role: 'system', content: plotRule });
+    ...(info ? [{ role: 'system', content: mvuWorldHeader + info }] : []), { role: 'system', content: boundary });
   return result;
 }
 
