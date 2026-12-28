@@ -9,6 +9,8 @@ import { applyMiscCommands } from '../miscParser';
 import { sanitizeWeatherCss } from '../weatherFx';
 import { reconcileWorldEvents } from '../worldEvolutionSettlement';
 import { isHomeWorld, sameWorld } from '../worldScope';
+import { statusClockMinutes, statusClockShift } from '../gameClock';
+import { captureStatusTimers, expireStatuses } from '../statusCommands';
 import { checkTime } from './game';
 import type { planArrival } from './arrival';
 import { lifeRules, lifeView, planLife } from './worldLife';
@@ -129,6 +131,7 @@ function planMisc(prev: View['杂项'], value: unknown, steps: Apply[], worldTim
   const clock = worldTime ?? m.worldTime;
   const home = !entering && isHomeWorld(m.worldName);
   if ('轮回历' in patch || (home && clock !== m.worldTime)) {
+    if (home && clock !== m.worldTime && '轮回历' in patch) check(clock === patch.轮回历, '乐园时钟冲突');
     const time = home && clock !== m.worldTime ? clock : patch.轮回历;
     checkTime(m.paradiseTime, time);
     steps.push(() => m.setTime({ paradiseTime: time, ...(home ? { worldTime: time } : {}) }));
@@ -276,6 +279,7 @@ function planArc(prev: View['剧情弧'], next: unknown, steps: Apply[]) {
 export function planWorld(before: Data, after: Data, _narrative: string, worldTime?: string,
   arrival?: ReturnType<typeof planArrival>): Apply {
   const m = useMisc.getState();
+  const originalTimers = arrival || worldTime != null && worldTime !== m.worldTime ? captureStatusTimers() : undefined;
   const current = worldView();
   same(current, before);
   const origin = before.杂项 && typeof before.杂项 === 'object' ? origins.get(before.杂项) : undefined;
@@ -292,7 +296,8 @@ export function planWorld(before: Data, after: Data, _narrative: string, worldTi
   const calendar = useCalendar.getState().items;
   return () => {
     const now = useMisc.getState();
-    check(now.worldName === m.worldName && now.worldRevision === m.worldRevision && now.turnCount === m.turnCount &&
+    check(now.worldTime === (worldTime ?? m.worldTime) && now.worldName === m.worldName &&
+      now.worldRevision === m.worldRevision && now.turnCount === m.turnCount &&
       now.lastWorldSettleAt === m.lastWorldSettleAt && now.paradiseTime === m.paradiseTime &&
       now.contractors === m.contractors && now.truths === m.truths && now.economy === m.economy &&
       now.rumors === m.rumors && useCalendar.getState().items === calendar,
@@ -314,5 +319,10 @@ export function planWorld(before: Data, after: Data, _narrative: string, worldTi
     if (!arrival && now.worldName && !isHomeWorld(now.worldName) && !now.worldTier && tier) now.setWorldTier(tier);
     for (const apply of steps) apply();
     reconcileWorldEvents();
+    const live = useMisc.getState();
+    if (arrival || live.worldTime !== m.worldTime || live.paradiseTime !== m.paradiseTime) {
+      const shift = statusClockShift(m, live, !!arrival);
+      expireStatuses(undefined, statusClockMinutes(m.worldTime, m.paradiseTime), shift, originalTimers);
+    }
   };
 }

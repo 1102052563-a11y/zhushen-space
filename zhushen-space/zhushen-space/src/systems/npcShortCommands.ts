@@ -1,6 +1,6 @@
 import { withGrowthGuardCtx, guardBioStrength, logArbitration, guardAttrValue } from './npcGrowthGuard';
-import { useNpc, DISPOSITION_COLS, looksDead } from '../store/npcStore';
-import { type DispAxis, DISP_DEFAULT, clampDispositionDelta } from './dispositionGuard';
+import { useNpc, looksDead } from '../store/npcStore';
+import { applyShortRelationships, type RelationshipBatch } from './npcRelationship';
 import {
   normalizeTier, realmFromLevel, lvFromRealm, effectiveResource,
   attrCapForTier,
@@ -17,40 +17,14 @@ import { buildGrowthGuardCtx } from './npcEvolutionPrompts';
 export function createNpcShortCommands(currentTurn: () => number) {
   /* 解析 NPC <state> 短指令（favor/title/realm/hp），可按 charId 过滤。
      解析期间挂成长闸门上下文（npcGrowthGuard）：内部 cr.<id>、列2、bs、attrs 的变更全部经证据+步长裁决。 */
-  function applyNpcShortCommands(reply: string, onlyId?: string | ((id: string) => boolean), narrative?: string): number {
-    return withGrowthGuardCtx(buildGrowthGuardCtx(reply, narrative), () => applyNpcShortCommandsImpl(reply, onlyId, narrative));
+  function applyNpcShortCommands(reply: string, onlyId?: string | ((id: string) => boolean), narrative?: string, batch?: RelationshipBatch): number {
+    return withGrowthGuardCtx(buildGrowthGuardCtx(reply, narrative), () => applyNpcShortCommandsImpl(reply, onlyId, narrative, batch));
   }
-  function applyNpcShortCommandsImpl(reply: string, onlyId?: string | ((id: string) => boolean), narrative?: string): number {
-    const npc = useNpc.getState();
-    let n = 0;
+  function applyNpcShortCommandsImpl(reply: string, onlyId?: string | ((id: string) => boolean), narrative?: string, batch?: RelationshipBatch): number {
     const ok = typeof onlyId === 'function' ? onlyId : (id: string) => !onlyId || id === onlyId;
+    let n = applyShortRelationships(reply, ok, narrative ?? '', currentTurn(), batch);
+    const npc = useNpc.getState();
     let m: RegExpExecArray | null;
-
-    const favorRe = /\bcharacter\.([CG]\d+)\.stats\.favor\s*=\s*(-?\d+)/g;
-    while ((m = favorRe.exec(reply))) { if (ok(m[1])) { npc.applyColumns(m[1], { '15': Number(m[2]) }); n++; } }
-
-    // 四轴 disposition 增量（走 dispositionGuard 限速 + 沉沦棘轮）：character.C1.disp.信任 += N / -= N / = N（中/英轴名皆可）
-    {
-      const dispRe = /\bcharacter\.([CG]\d+)\.disp\.(信任|尊重|情欲|沉沦|trust|respect|lust|corruption)\s*(\+=|-=|=)\s*(-?\d+)/g;
-      const want: Record<string, number> = {};   // key=`${id}|${axis}`；先汇总每轴净增量(相对当前值)，最后按护栏夹逼一次
-      while ((m = dispRe.exec(reply))) {
-        const id = m[1]; if (!ok(id)) continue;
-        const axis = DISPOSITION_COLS[m[2]] as DispAxis | undefined;
-        const rec0 = npc.npcs[id];
-        if (!axis || !rec0) continue;             // 未建档不凭空建(防幽灵)
-        const v = Number(m[4]); if (!Number.isFinite(v)) continue;
-        const cur = (rec0[axis] as number | undefined) ?? DISP_DEFAULT[axis];
-        const net = m[3] === '=' ? (v - cur) : m[3] === '-=' ? -v : v;
-        const key = `${id}|${axis}`;
-        want[key] = (want[key] ?? 0) + net;
-      }
-      const narr = narrative ?? reply;            // 就近强事件判定用真正的正文；缺省回退 reply
-      for (const [key, net] of Object.entries(want)) {
-        const [id, axis] = key.split('|') as [string, DispAxis];
-        const capped = clampDispositionDelta(axis, net, npc.npcs[id]?.name || id, narr);
-        if (capped !== 0) { const patch: any = {}; patch[`${axis}Delta`] = capped; npc.applyDisposition(id, patch); n++; }
-      }
-    }
 
     const titleRe = /\bcharacter\.([CG]\d+)\.identity\.title\s*=\s*"([^"]*)"/g;
     while ((m = titleRe.exec(reply))) { if (ok(m[1])) { npc.upsertNpc(m[1], { title: m[2] }); n++; } }

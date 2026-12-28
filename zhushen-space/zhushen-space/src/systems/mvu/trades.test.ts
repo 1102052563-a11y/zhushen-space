@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { useItems, type InventoryItem } from '../../store/itemStore';
-import { useLocks, lkItemField } from '../../store/lockStore';
+import { useLocks, lkItemField, lkNpcField } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
 import { useNpc } from '../../store/npcStore';
 import { useLedger } from '../ledger/ledgerStore';
@@ -60,6 +60,59 @@ afterEach(() => {
   useMisc.setState(useMisc.getInitialState(), true);
   useNpc.setState(useNpc.getInitialState(), true);
   localStorage.clear();
+});
+
+it('E6 交易事件兼容同笔旧钱货和额外服务费，拒绝尚未成交的实物', () => {
+  const fee = event({ 类型: '服务支出', 货币: '乐园币', 金额: 5, 用途: '登记费' });
+  const no = '你询问蚀刻短刀的价格，并没有卖出。';
+  expect(prepare(no, [event(sale)]).plan.pending).toBeTruthy();
+  expect(prepare(no, [sold, coin(100)]).plan.pending).toBeTruthy();
+  settle(merchant + '你另付5乐园币登记费。', [event(sale), sold, coin(100), fee]);
+  expect(bag().currency.乐园币).toBe(145);
+  expect(count(blade.id)).toBeUndefined();
+});
+
+it.each([-10, -15])('E6 旧钱包补丁 %i 与实付服务费只结算一次', deltaCoins => {
+  const fee = event({ 类型: '服务支出', 货币: '乐园币', 金额: 5, 用途: '登记费' });
+  const ops = [create, coin(deltaCoins), fee];
+  expect(prepare('你买下两株雪莲。你支付5乐园币登记费。', ops).plan.pending).toBeTruthy();
+  expect(prepare('你买下两株雪莲。我支付5乐园币登记费。', ops).plan.pending).toBeTruthy();
+  settle('你支付10乐园币买下两株雪莲，另付5乐园币登记费。', ops);
+  expect(bag().currency.乐园币).toBe(35);
+  expect(bag().items.find(i => i.name === '雪莲')?.quantity).toBe(2);
+});
+
+it('E6 服务费必须独立实付，简称不能复用同一笔钱', () => {
+  const fee = (用途: string, 金额 = 5) => event({ 类型: '服务支出', 货币: '乐园币', 金额, 用途 });
+  for (const story of ['你需要支付5乐园币登记费。', '你支付5乐园币登记费？', '你未支付5乐园币登记费。'])
+    expect(prepare(story, [fee('登记费')]).plan.pending).toBeTruthy();
+  expect(prepare('你支付5乐园币公会登记费。', [fee('登记费'), fee('公会登记费')]).plan.pending).toBeTruthy();
+  expect(prepare('你支付20乐园币买下止血药，另付5乐园币登记费。', [fee('登记费', 20)]).plan.pending).toBeTruthy();
+  expect(prepare('你以100乐园币买下蚀刻短刀。', [event(sale)]).plan.pending).toBeTruthy();
+  expect(bag().currency.乐园币).toBe(50);
+});
+
+it('E7 转移拒绝同名与锁定，接收中断撤回双方', () => {
+  for (const id of ['C1','C2']) useNpc.getState().upsertNpc(id, { name: '林川', onScene: true, mvuUid: 'char_00' + id.slice(1) });
+  expect(Object.keys(useNpc.getState().npcs)).toHaveLength(2);
+  const story = '你将两瓶止血药交给林川。';
+  const give = (对方: string) => event({ 类型: '转移', 对方, 交出: [ref(pill.id, 2)] });
+  const ambiguous = prepare(story, [give('林川')]);
+  expect(ambiguous.plan.pending).toBeTruthy();
+  useLocks.getState().lock(lkNpcField('C1', 'items'));
+  expect(prepare(story, [give('C1')]).plan.pending).toBeTruthy();
+  useLocks.getState().clearLocks();
+  const plan = prepare(story, [give('C1')]);
+  expect(plan.plan.pending).toBeUndefined();
+  let thrown = false;
+  const stop = useNpc.subscribe(s => {
+    if (!thrown && s.npcs.C1.items.length) { thrown = true; throw Error('模拟接收失败'); }
+  });
+  try { expect(() => new TurnSettlement(7).apply(story, 'narrative', { mvu: plan })).toThrow(); }
+  finally { stop(); }
+  expect(thrown).toBe(true);
+  expect(count(pill.id)).toBe(5);
+  expect(Object.values(useNpc.getState().npcs).map(n => n.items.length)).toEqual([0, 0]);
 });
 
 it('支付入城费并喝下药剂，服务费不应被识别为需要商品交付的购买', () => {

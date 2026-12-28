@@ -196,7 +196,7 @@ function checkValue(value: unknown) {
   }
 }
 
-function pointer(path: unknown): string[] {
+export function pointer(path: unknown): string[] {
   check(typeof path === 'string' && path.startsWith('/') && !/~(?![01])/.test(path), 'JSON Pointer 路径无效');
   return path.slice(1).split('/').map(token => {
     const key = token.replace(/~1/g, '/').replace(/~0/g, '~');

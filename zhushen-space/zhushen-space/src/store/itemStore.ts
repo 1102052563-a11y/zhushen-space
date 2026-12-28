@@ -8,6 +8,7 @@ import { debouncedStorage } from '../systems/compressedStorage';   // 合并写�
 import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
 import { normalizeEquipSlot, releaseRetiredSlots } from '../systems/equipSlots';
+import { isLockedKey, lkItemField } from './lockStore';
 import { walletAdjust, walletSet } from '../systems/ledger/walletCore';   // Step 10 事件核心·货币影子记账
 import { noteCurrencyChange } from '../systems/allocNotice';   // 场外货币变动 → 正文一次性通报（防"花到5000正文却记10000"OOC）
 import { itemCreate, itemConsume, commitItems } from '../systems/ledger/itemCore';   // Step 10 事件核心·物品影子记账 + facade 规范化闸门
@@ -394,6 +395,7 @@ export type DeletedItem = InventoryItem & {
 };
 
 interface ItemState {
+  shopOrders: string[]; // 随库存写入检查点，不依赖易清理的面板摘要或内存影子账本
   panelEvents: import('../systems/panelHistory').PanelEntry[];
   items: InventoryItem[];
   currency: CurrencyWallet;
@@ -408,7 +410,7 @@ interface ItemState {
   itemModelsLoading: boolean;
   itemModelsError: string;
 
-  addItem: (item: Omit<InventoryItem, 'id' | 'addedAt'> & { id?: string }) => void;
+  addItem: (item: Omit<InventoryItem, 'id' | 'addedAt'> & { id?: string }, source?: 'shop', eventId?: string) => void;
   normalizeGrades: () => number;   // 一次性迁移：把已存背包物品的复合品级收敛为单一档，返回收敛件数
   updateItem: (id: string, patch: Partial<InventoryItem>) => void;
   removeItem: (id: string) => void;
@@ -514,6 +516,7 @@ export const useItems = create<ItemState>()(
       items: [],
       currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 },
       recentlyDeleted: [],
+      shopOrders: [],
       panelEvents: [],
       itemTurn: 0,
       settings: {
@@ -536,7 +539,7 @@ export const useItems = create<ItemState>()(
       itemModelsLoading: false,
       itemModelsError: '',
 
-      addItem: (item) =>
+      addItem: (item, source, eventId) =>
         set((s) => {
           if (isBrokenDurability(item.durability)) item = { ...item, equipped: false, equipSlot: undefined };
           // 防御网：任何入库路径(开箱/赠予/导入)都把复合品级收敛为单一档（与 stateParser 同护栏）
@@ -544,7 +547,10 @@ export const useItems = create<ItemState>()(
             const ng = normalizeGradeLabel(item.gradeDesc, { score: (item as any).score, grade: (item as any).numeric?.grade });
             if (ng.changed) item = { ...item, gradeDesc: ng.grade };
           }
-          try { itemCreate(item.name, item.gradeDesc, Number(item.quantity ?? 1) || 1); } catch { /* 物品影子记账失败绝不阻断主流程 */ }
+          if (eventId) {
+            const posted = itemCreate(item.name, item.gradeDesc, Number(item.quantity ?? 1), { id: eventId, source });
+            if (posted.applied !== 1) throw Error('入库流水重复或未通过核对');
+          } else try { itemCreate(item.name, item.gradeDesc, Number(item.quantity ?? 1) || 1); } catch { /* 物品影子记账失败绝不阻断主流程 */ }
           const wantId = (item as { id?: string }).id;
           const wantEquipped = !!(item as { equipped?: boolean }).equipped;
           // ① 指定 id 且该 id 已存在：同名→原地更新（防重复生成、保留装备/锁定）；异名→落到堆叠/新增
@@ -564,6 +570,9 @@ export const useItems = create<ItemState>()(
               !it.equipped && isStackableCat(it.category) &&
               stackNorm(it.name) === stackNorm(item.name) && stackNorm(it.gradeDesc) === stackNorm(item.gradeDesc));
             if (stack) {
+              if (source === 'shop' && (stack.locked || stack.archived || stack.category !== item.category ||
+                  stack.id.startsWith('__mp_loan_') || isLockedKey(lkItemField(stack.id, 'quantity')) ||
+                  !Number.isSafeInteger(stack.quantity + item.quantity))) throw Error('已有物品被锁定、不可合并或数量越界');
               return { items: s.items.map((it) => it.id === stack.id ? { ...it, quantity: (it.quantity || 1) + (item.quantity || 1) } : it) };
             }
           }
@@ -733,7 +742,7 @@ export const useItems = create<ItemState>()(
         return removed;
       },
 
-      clearAll: () => set({ panelEvents: [], items: [], currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }, recentlyDeleted: [], itemTurn: 0 }),
+      clearAll: () => set({ shopOrders: [], panelEvents: [], items: [], currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }, recentlyDeleted: [], itemTurn: 0 }),
 
       adjustCurrency: (type, delta, reason, silent) => {
         try { walletAdjust(String(type), delta, reason ? { reason } : undefined); } catch { /* 影子记账失败绝不阻断主流程 */ }
@@ -899,6 +908,8 @@ export const useItems = create<ItemState>()(
         const m: any = {
           ...current,
           ...persisted,
+          shopOrders: Array.isArray(persisted?.shopOrders)
+            ? persisted.shopOrders.slice(-500).filter((v: unknown) => typeof v === 'string' && v.length <= 128) : [],
           panelEvents: panelEntries(persisted?.panelEvents),
           settings: {
             ...current.settings,

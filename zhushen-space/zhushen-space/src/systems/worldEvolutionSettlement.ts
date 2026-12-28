@@ -9,7 +9,10 @@ import { checkCombos } from './reputation';
 import { compressRumor, latestNode, needsCompress, pruneRumors, shouldPromote } from './rumor';
 import { runStateTransaction } from './stateTransaction';
 import { applyArcJudgment } from './storyArc';
-import { captureTurnValues, recordTurnChanges } from './turnChanges';
+import { captureTurnValues, recordTurnChanges, recordTurnNotice } from './turnChanges';
+import type { ActionClock, Clocks } from './worldClock';
+import { statusClockMinutes, statusClockShift } from './gameClock';
+import { expireStatuses } from './statusCommands';
 import { extractWeatherFxCss, sanitizeWeatherCss } from './weatherFx';
 import { activeEvents, overflowIds } from './worldEvent';
 import { isHomeWorld, sameWorld } from './worldScope';
@@ -22,6 +25,8 @@ interface WorldRequest {
   worldEnabled?: boolean;
   quest?: ReturnType<typeof prepareQuestEvolution>;
   narrative?: string;
+  actionClock?: ActionClock;
+  clockBefore?: Clocks & { lastWorldSettleAt: number };
 }
 
 // 升格后的传闻从列表移出，超出维护上限的世界事件只标记为湮灭。
@@ -75,6 +80,9 @@ export function settleWorldEvolution(request: WorldRequest, reply: string) {
   const { guard, round, worldName, playerTier } = request;
   const M = useMisc.getState();
   if (!guard.current() || M.worldRevision + 1 !== round || M.worldName !== worldName) return;
+  const anchor = request.clockBefore;
+  if (anchor && (anchor.lastWorldSettleAt !== M.lastWorldSettleAt || anchor.worldTime !== M.worldTime ||
+      anchor.paradiseTime !== M.paradiseTime)) return;
 
   if (request.quest && !request.quest.current()) return;
   return runStateTransaction('杂项演化', () => {
@@ -93,14 +101,21 @@ export function settleWorldEvolution(request: WorldRequest, reply: string) {
   });
 }
 
-function settleWorld({ guard, worldName, playerTier }: WorldRequest, reply: string) {
+function settleWorld({ guard, worldName, playerTier, narrative, actionClock }: WorldRequest, reply: string) {
   const M = useMisc.getState();
   const before = captureTurnValues();
   if (!isHomeWorld(worldName) && !M.worldTier && playerTier) M.setWorldTier(playerTier);
-  const applied = applyMiscCommands(reply, { domain: 'world' });
+  const notes: string[] = [];
+  const applied = applyMiscCommands(reply, { domain: 'world', narrative, actionClock, clockNotes: notes });
+  for (const reason of notes) recordTurnNotice({ source: 'misc', turn: guard.turn,
+    status: 'skipped', eventId: 'world:' + guard.turn, reason });
   applyArcJudgment(reply, { current: guard.current });
   reconcileWorldEvents();
   const now = useMisc.getState();
+  if (now.worldTime !== M.worldTime || now.paradiseTime !== M.paradiseTime) {
+    const entering = M.worldName !== now.worldName && !sameWorld(M.worldName, now.worldName);
+    expireStatuses(undefined, statusClockMinutes(M.worldTime, M.paradiseTime), statusClockShift(M, now, entering));
+  }
   const ec = now.economy;
   if (ec && ec.updatedTurn !== guard.turn) {
     now.patchEconomy({ index: stepIndex(ec.index, ec.phase, guard.turn, ec.worldName || 'w'), updatedTurn: guard.turn });

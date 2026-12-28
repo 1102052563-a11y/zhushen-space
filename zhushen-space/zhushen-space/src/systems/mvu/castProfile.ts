@@ -3,7 +3,8 @@ import { useMisc } from '../../store/miscStore';
 import { type NpcRecord } from '../../store/npcStore';
 import { BIO_TIER_NAMES, clampToTierWindow, nominalTierNum, peakCapForTier, tierWindow } from '../bioStrength';
 import { attrCapForTier, lvFromRealm, TIERS, TIER_LEVEL_RANGE } from '../derivedStats';
-import { DISP_AXES, DISP_DEFAULT, DISP_TURN_CAP, DISP_TURN_CAP_STRONG, DISP_ZH, hasStrongEvent, nearName } from '../dispositionGuard';
+import { DISP_AXES, DISP_DEFAULT, DISP_ZH, nearName } from '../dispositionGuard';
+import { planRelationship, relationshipName, type RelationAxis } from '../npcRelationship';
 import { currentWorldPeakTier } from '../evolutionWorldLore';
 import { ATTR_STEP_BASE, ATTR_STEP_PCT, ATTR_STEP_STRONG_BASE, ATTR_STEP_STRONG_PCT, BREAKTHROUGH_KW,
   EVIDENCE_WIN, LV_STEP_MAX, parseRealmParts, TIER_STEP_MAX, tierIdxOf } from '../npcGrowthGuard';
@@ -55,7 +56,7 @@ export function profileView(n: NpcRecord): Data & { _锁定: string[] } {
   };
 }
 
-export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh = false) {
+export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh = false, eventId?: string) {
   // 年龄、烙印、排名和编号在档案内都是字符串。模型可能返回整数，带前导零的字符串按原样保留。
   const values = { ...diff };
   for (const key of ['年龄', '烙印等级', '竞技场排名', '契约者编号']) {
@@ -97,14 +98,28 @@ export function profilePatch(n: NpcRecord, diff: Data, narrative: string, fresh 
     }
     patch.extra = patchExtra;
   }
-  // 剧情只用于放宽变动幅度，不能以缺少关键词为由取消本轮写入。
-  const rates = !fresh && hasStrongEvent(name, narrative) ? DISP_TURN_CAP_STRONG : DISP_TURN_CAP;
-  for (const key of DISP_AXES) {
-    const label = DISP_ZH[key];
+  // 正式 JSONPatch 先按协议求出目标值，再与常规演化共用本轮基准。
+  const valuesByAxis: Partial<Record<RelationAxis, number>> = {};
+  for (const key of [...DISP_AXES, 'favor'] as const) {
+    const label = key === 'favor' ? '好感度' : DISP_ZH[key];
     if (!(label in diff)) continue;
-    const prev = Math.max(0, Math.min(100, n[key] ?? DISP_DEFAULT[key]));
-    const step = fresh ? 100 : rates[key];
-    patch[key] = numeric(diff[label], label, Math.max(0, prev - step), Math.min(100, prev + step));
+    if (fresh) {
+      if (key !== 'favor') patch[key] = numeric(diff[label], label, 0, 100);
+    } else valuesByAxis[key] = numeric(diff[label], label, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, false);
+  }
+  if (Object.keys(valuesByAxis).length) {
+    const { turnCount: turn, worldName: world } = useMisc.getState();
+    const result = planRelationship(n, valuesByAxis, {
+      turn, world, narrative, name: relationshipName(n, narrative),
+      eventId,
+    });
+    for (const key of Object.keys(valuesByAxis) as RelationAxis[]) {
+      const actual = result[key] ?? n[key];
+      if (actual != null && actual !== valuesByAxis[key]) {
+        numeric(valuesByAxis[key], key === 'favor' ? '好感度' : DISP_ZH[key], actual, actual);
+      }
+    }
+    Object.assign(patch, result);
   }
   const strong = !fresh && '基础属性' in diff && nearName(name, narrative, BREAKTHROUGH_KW, EVIDENCE_WIN);
   if ('阶位' in diff) {

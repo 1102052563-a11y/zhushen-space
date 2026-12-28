@@ -48,11 +48,13 @@ function planOldNumbers(n: NpcRecord, before: Snapshot, ready: Ready, story: str
 }
 
 // 只在已通过验证的正文事务内执行。库存下降不是初始化缺口，尤其是旧档首次迁移的同一回合。
-export function autoCompleteMvuProfiles(before: Snapshot, story: string) {
+export function autoCompleteMvuProfiles(before: Snapshot, story: string, recipients?: ReadonlySet<string>) {
   const changes: string[] = [], checks: string[] = [];
   for (const [id, n] of Object.entries(useNpc.getState().npcs)) {
     if (id !== n.id || !id.startsWith('C') || !n.onScene || !availableMvuNpc(n) || isPetLike(n) ||
       isLockedKey(lkNpcField(id, 'mvuLoadoutReady'))) continue;
+    // 已有人物本轮发生实物交接时不夹带初始化发放。下次普通建档仍可补齐。
+    if (recipients?.has(id)) continue;
     const ready = { ...n.mvuLoadoutReady };
     if (ready.gear && ready.skills && ready.traits) continue;
     const { old } = loadoutContext(id, {});

@@ -12,6 +12,10 @@ import { sanitizeEntryName } from './stateApply';
 import { parseAllCharCommands, applyCharacterCommands, parseAllNpcCommands, applyNpcCommands } from './stateParser';
 import { runStateTransaction } from './stateTransaction';
 import { captureTurnValues, recordTurnChanges } from './turnChanges';
+import { takeRelationshipColumns, unawareOfPrivateEvent, type RelationshipBatch } from './npcRelationship';
+import { castNames, sceneFacts } from './mvu/castScene';
+import { isLockedKey, lkNpcField } from '../store/lockStore';
+import { scopeOfNpc, sameWorld } from './worldScope';
 
 // 解析 npc.<id> = {n:"..",r:"..",..} 短键骨架
 export function parseSkeleton(stateCommands: string): { id: string; short: Record<string, unknown> } | null {
@@ -149,6 +153,13 @@ function applyEntryResult(result: EntryResult, turn: number, entryGuardCtx: Grow
         console.warn(`[NPC] 跳过臆造的重入空壳 ${rid}（无既有档案且无真实姓名）`);
         continue;
       }
+      const previous = useNpc.getState().npcs[rid];
+      if (previous) {
+        const fact = sceneFacts(castNames(previous), narrativeNow, previous.gender);
+        if (previous.archived || previous.frozenAt != null || previous.isCanonLocked || isLockedKey(lkNpcField(rid, 'onScene')) ||
+          (scopeOfNpc(previous) === 'world' && previous.worldName && !sameWorld(previous.worldName, useMisc.getState().worldName)) ||
+          (fact.kind === 'mention' && !fact.local)) continue;
+      }
       npc.setScene(rid, true, turn);
       if (typeof e.name === 'string' && e.name) npc.upsertNpc(rid, { name: e.name });
       // 补标签（旧档 / 早期无 npcTag 的 NPC 重新登场时纠正）：只在缺标签时按当前世界补，绝不覆盖已有标签——任务世界=土著、乐园/枢纽=契约者
@@ -165,13 +176,14 @@ function applyEntryResult(result: EntryResult, turn: number, entryGuardCtx: Grow
   // 离场：顺手记一句"去向"（systems/castHint.ts），下一轮注入 <角色动向提示> 的「刚刚离场」段——
   // 治"人说走就走、正文里再无交代"。确定性取词，不花 API。
   for (const x of Array.isArray(result.exits) ? result.exits : []) {
-    if (!x?.id || !useNpc.getState().npcs[x.id]) continue;   // 不为不存在的ID凭空建离场空壳
+    if (!x?.id || !useNpc.getState().npcs[x.id] || isLockedKey(lkNpcField(x.id, 'onScene'))) continue;
     npc.setScene(x.id, false);
     const rec = useNpc.getState().npcs[x.id];
     if (rec) npc.upsertNpc(x.id, { auto: { ...(rec.auto ?? { phase: 'hub', turns: 0 }), exitReason: pickExitReason(rec, turn), readyToEnter: false, enterReason: undefined } });
   }
   for (const [id, deed] of Object.entries(result.deedsUpdates ?? {})) {
-    if (!useNpc.getState().npcs[id]) continue;
+    const n = useNpc.getState().npcs[id];
+    if (!n || isLockedKey(lkNpcField(id, 'deedLog')) || unawareOfPrivateEvent(n, narrativeNow)) continue;
     if (typeof deed === 'string') npc.appendDeed(id, deed);
     else if (deed && typeof deed === 'object') npc.appendDeed(id, deed); // {time,location,description}
   }
@@ -221,9 +233,10 @@ type NpcReply = {
   turn: number;
   reply: string;
   growth: GrowthGuardCtx;
+  observed?: Readonly<Record<string, NpcRecord>>;
   panel?: ReturnType<typeof import('./panelGuard').panelGuard>;
   scene?: EntryResult;
-  shortCommands: (reply: string, scope: Scope, narrative: string) => number;
+  shortCommands: (reply: string, scope: Scope, narrative: string, batch: RelationshipBatch) => number;
 } & ({ kind: 'focus'; id: string } | { kind: 'pet' | 'all'; inScope: Scope; refresh: () => void });
 
 /** 每份模型回复独立结算。焦点队列的其他网络请求不在事务中等待。 */
@@ -238,11 +251,23 @@ export function settleNpcReply(opts: NpcReply) {
     const inScope: Scope = id => created.has(id) || (kind === 'focus' ? id === opts.id : opts.inScope(id));
     const sceneChanges = created.size + (opts.scene?.entries?.filter(e => e.type === 'reentry').length ?? 0) +
       (opts.scene?.exits?.length ?? 0) + Object.keys(opts.scene?.deedsUpdates ?? {}).length;
-    const npcCmds = parseAllNpcCommands(reply).filter(c => inScope(c.id));
+    const batch: RelationshipBatch = { turn, eventId, columns: new Map(), observed: opts.observed };
+    const npcCmds = parseAllNpcCommands(reply).filter(c => inScope(c.id) &&
+      !(c.type === 'de' && isLockedKey(lkNpcField(c.id, 'onScene')))).map(c => {
+      const n = useNpc.getState().npcs[c.id];
+      return n && c.type === 'add' && c.payload && !created.has(c.id)
+        ? { ...c, payload: takeRelationshipColumns(n, c.payload, batch, growth.narrative) } : c;
+    });
     withGrowthGuardCtx(growth, () => applyNpcCommands(npcCmds, ctx));
-    const charCmds = parseAllCharCommands(reply).filter(c => inScope(c.charId) && !opts.panel?.character(c));
+    const charCmds = parseAllCharCommands(reply).filter(c => {
+      if (!inScope(c.charId) || opts.panel?.character(c)) return false;
+      if (c.type !== 'addMemory' && c.type !== 'addDeed') return true;
+      const n = useNpc.getState().npcs[c.charId];
+      return !!n && !isLockedKey(lkNpcField(c.charId, c.type === 'addMemory' ? 'memory' : 'deedLog')) &&
+        !unawareOfPrivateEvent(n, growth.narrative);
+    });
     applyCharacterCommands(charCmds, undefined, ctx);
-    const shorts = opts.shortCommands(reply, inScope, growth.narrative);
+    const shorts = opts.shortCommands(reply, inScope, growth.narrative, batch);
     for (const id of created) useNpc.getState().markEvolved(id, turn);
     if (kind === 'focus') applyFocusDetails(reply, opts.id, turn);
     else {

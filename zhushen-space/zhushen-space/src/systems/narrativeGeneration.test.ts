@@ -17,6 +17,66 @@ import * as api from './apiChat';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
+// 固定本地回放。只记录发往传输层的消息长度和耗时，不输出正文或配置。
+it('同档回放 · 随正文和独立更新各自的请求与可读时刻', async () => {
+  const { useItems } = await import('../store/itemStore');
+  const { useMisc } = await import('../store/miscStore');
+  const { prepareMvuSettlement } = await import('./mvu/narrative');
+  const { TurnSettlement } = await import('./turnSettlement');
+  const original = [useItems, useMisc, useSettings].map(store => {
+    const state = store.getState();
+    return () => store.setState(state as never, true);
+  });
+  const input = '向守卫问路', text = '守卫指了指北面的山路。';
+  const code = '<UpdateVariable><Analysis>OK</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+  try {
+    useItems.setState({ items: Array.from({ length: 60 }, (_, i) => ({ id: 'I_B1_' + (i + 1), name: '旧材料' + i,
+      gradeDesc: '白色', category: '材料', addedAt: i, equipped: false, effect: '从北港带回的锻造原料。'.repeat(22), quantity: 3, tags: [] })) });
+    useMisc.setState({ worldName: '北港', turnCount: 4 });
+    for (const fullTurns of [100, 3, 0, 5]) for (const separate of [false, true]) {
+      useSettings.setState({ mvuContext: { ...useSettings.getState().mvuContext, fullTurns } });
+      const { session, request, read, run } = setup();
+      const ep = { ...useSettings.getState().api, baseUrl: 'variable', apiKey: 'mock' };
+      const start = performance.now();
+      const clock = () => +(performance.now() - start).toFixed(2);
+      let ready: number | undefined, first: number | undefined, complete = 0, variable = 0, sent = 0;
+      const chars: number[] = [];
+      const messages = insertMvuPrompt([{ role: 'system', content: '规则' }, { role: 'user', content: input }], input, separate);
+      const split = splitMvuRequest(messages, input, separate ? [ep] : undefined);
+      Object.assign(request, { mvu: true, mvuOriginal: split.mvuOriginal, mvuInput: input, outMessages: split.story, mvuUpdate: split.mvuUpdate, useStream: false });
+      vi.mocked(transport.sendNarrativeRequest).mockImplementationOnce(async opts => {
+        sent = clock(); opts.timing.request(); chars.push(JSON.stringify(opts.outMessages).length);
+        return { response: new Response('data'), protocol: 'openai', model: 'test' };
+      });
+      read.mockImplementationOnce(async () => {
+        complete = clock();
+        const reply = text + (separate ? '' : code);
+        return { raw: reply, reply, aborted: false, usage: undefined };
+      });
+      vi.spyOn(api, 'apiChatFallback').mockImplementationOnce(async (_, rows) => {
+        chars.push(JSON.stringify(rows).length);
+        expect(session.rows().at(-1)?.content).toBe(text);
+        return { content: code, api: ep };
+      });
+      const update = session.setMessages;
+      session.setMessages = fn => { update(fn); if (session.rows().at(-1)?.content === text) first ??= clock(); };
+      session.publish.mockImplementationOnce((parsed, _target, done) => {
+        const mvu = prepareMvuSettlement(parsed.text, parsed.mvu!, input);
+        expect(mvu.plan.pending).toBeUndefined();
+        new TurnSettlement(4).apply(text, 'narrative', { mvu });
+        variable = clock(); first ??= clock(); done(text);
+        return text;
+      });
+      await run();
+      ready = clock();
+      expect(chars).toHaveLength(separate ? 2 : 1);
+      expect(useItems.getState().items).toHaveLength(60);
+      console.info('REPLAY', JSON.stringify({ fullTurns, separate, chars, sent, first, complete, variable, ready }));
+      vi.restoreAllMocks();
+    }
+  } finally { original.forEach(restore => restore()); }
+}, 30000);
+
 function setup(retry = false) {
   let rows: ChatMessage[] = [{ id: 3, role: 'user', content: '向北' }];
   const anchor = { anchorId: 3, floorId: 4, turnCount: 2, presetName: '', draftKey: 'draft' };
@@ -143,6 +203,41 @@ it.each(['success', 'failed', 'cancel'] as const)('独立 MVU 等正文完成才
   const { mvu } = session.publish.mock.calls[0][0];
   expect(mvu?.update).toBe(outcome === 'failed' ? '' : code);
   expect(mvu?.pending).toBe(outcome === 'failed' ? '独立 MVU 接口未返回有效内容（HTTP 401）' : undefined);
+});
+
+it('C5 迟到的旧回复不能释放新任务的阶段和暂停锁', async () => {
+  const { request, session, run, read } = setup(true);
+  let active = true;
+  request.current = () => active;
+  read.mockImplementationOnce(async () => {
+    active = false;
+    session.setCanPauseNarrative.mockClear();
+    session.setNarrativePhase.mockClear();
+    return { raw: '旧行动结束。', reply: '旧行动结束。', aborted: false, usage: undefined };
+  });
+  await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(session.setCanPauseNarrative).not.toHaveBeenCalled();
+  expect(session.setNarrativePhase).not.toHaveBeenCalled();
+  expect(session.publish).not.toHaveBeenCalled();
+});
+
+it('C5 非流式独立更新在正文可读后取消，丢弃未提交临时楼层', async () => {
+  const { request, session, read, run } = setup();
+  const ep = { ...useSettings.getState().api, baseUrl: 'variable', apiKey: 'mock' };
+  const split = splitMvuRequest(insertMvuPrompt([{ role: 'system', content: '冒险' }, { role: 'user', content: '向北' }], '向北', true), '向北', [ep]);
+  Object.assign(request, { mvu: true, mvuOriginal: split.mvuOriginal, outMessages: split.story, mvuUpdate: split.mvuUpdate, useStream: false });
+  const raw = '<think>不显示</think>山脚下是村庄。<UpdateVariable>误出</UpdateVariable>';
+  read.mockResolvedValueOnce({ raw, reply: raw, aborted: false, usage: undefined });
+  const rows = session.rows();
+  const variable = vi.spyOn(api, 'apiChatFallback').mockImplementationOnce(async () => {
+    expect(session.rows().map(m => m.content)).toEqual(['向北', '山脚下是村庄。']);
+    request.ac.abort();
+    throw new DOMException('已停止', 'AbortError');
+  });
+  await expect(run()).rejects.toMatchObject({ name: 'AbortError' });
+  expect(variable).toHaveBeenCalledOnce();
+  expect(session.publish).not.toHaveBeenCalled();
+  expect(session.rows()).toEqual(rows);
 });
 
 it('同号回退后迟到的流式预览和正式结果均失效', async () => {

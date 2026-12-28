@@ -1,4 +1,7 @@
 import type { NpcRecord } from '../store/npcStore';
+import { usePlayer } from '../store/playerStore';
+import { keyOf } from './mvu/castFields';
+import { castIdentities } from './mvu/castScene';
 import { availableNpc } from './npcEvolutionRoster';
 import { parseSkeleton, type EntryResult } from './npcSettlement';
 import { sanitizeEntryName } from './stateApply';
@@ -47,6 +50,7 @@ export function parseNpcScene(reply: string, before: Roster, live: Roster): Entr
     if (moves.has(id) && moves.get(id) !== action) throw Error(id + ' 的进场和离场指令互相矛盾');
     moves.set(id, action);
   };
+  let identities: ReturnType<typeof castIdentities> | undefined;
   function add(id: string, raw: string, stateCommands?: string) {
     if (before[id] || live[id] || !/^[CG]\d+$/.test(id)) return;
     const name = sanitizeEntryName(raw.split('|')[0]);
@@ -55,8 +59,10 @@ export function parseNpcScene(reply: string, before: Roster, live: Roster): Entr
       if (newcomers.get(id) !== name) throw Error(id + ' 被分配给多个人物');
       return;
     }
-    const same = Object.values(live).find(r => r.name === name);
-    if (same) { move(same.id, 'enter'); return; }
+    identities ??= castIdentities(Object.values(live), usePlayer.getState().profile.name);
+    const same = identities.get(keyOf(name));
+    if (same === null) throw Error('同名人物有歧义，须用原编号返场');
+    if (same) { move(same, 'enter'); return; }
     newcomers.set(id, name);
     entries.push({ id, type: 'new', name: raw, stateCommands });
   }

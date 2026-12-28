@@ -1,6 +1,7 @@
 import { loadoutDetailRules } from './loadoutDetails';
 import * as z from 'zod/mini';
 import { boundedNumber, mvuNumericInput } from './limits';
+import { usePlayer } from '../../store/playerStore';
 import { itemEffectWithBonus } from '../loadoutItemDetails';
 import { useGemSets } from '../../store/gemSetStore';
 import { ITEM_GRADES, isResourcePseudoItem, isStackableCat, socketsOf, useItems, type InventoryItem } from '../../store/itemStore';
@@ -10,7 +11,7 @@ import { isEquippableCategory, normalizeEquipSlot } from '../equipSlots';
 import { itemCreate, itemConsume } from '../ledger/itemCore';
 import { MvuValidationError } from './validation';
 import { castFieldLabel, fieldIssues } from './castFields';
-import { isBrokenDurability, itemRemoval, type Removal } from './itemLifecycle';
+import { confirmConsumption, isBrokenDurability, itemRemoval, type Removal } from './itemLifecycle';
 
 type Data = Record<string, unknown>;
 type Row = { id: string; name: string };
@@ -303,7 +304,7 @@ export function buildInventory(input = ''): { data: Data; rules: string } {
     '    type: object',
     '    check:',
     '      - 按编号扣减实际服用的药剂、用掉的材料等。消耗 1 份对 /物品/编号/数量 用 delta -1，用尽 replace 为 0，不移除键。数量是非负整数，不超库存。只有可堆叠物品能增量。',
-    '      - 仅计划、报价、展示、试用未消耗时不扣。成交物品按交易规则记一次，不能又卖又耗。整件移除不得改写详情或绕过锁定字段。',
+    '      - 仅计划、报价、展示、试用未消耗时不扣。面板已结算只叙述后果，随后真实消耗另扣。定量回复药只报用量，程序按最终上限结算。成交按交易事件记一次，勿重复改余额和库存。整件移除不得改写详情或绕过锁定字段。',
     '      - 物品和装备共用详情字段 ' + itemLabels + '。按实际变化更新名称、品级、评分、分类和需求，分类变更不能跨背包与装备。',
     '      - 标签是字符串数组，条件加成是布尔值（true 表示发动才生效），其余详情用单行字符串。耐久写当前/上限，沿用原上限，当前值为 0 至上限的整数。攻防含数字，杀敌数写累计数字串。已锁定、已装备、锁定字段和所有下划线字段只读，锁定物品不可改。',
     '      - 数值为对象，可更新 grade（1 到 15 的整数）和 rarityTier（品阶字符串），可更新 statLines（属性词条字符串数组）。未出现的键用 insert，已有键用 replace，保留其他键。只改本轮发生变化的数值。',
@@ -315,7 +316,7 @@ export function buildInventory(input = ''): { data: Data; rules: string } {
 }
 
 export function planInventory(before: Data, after: Data, narrative = '', soldIds: ReadonlySet<string> = new Set(),
-  _input = ''): () => void {
+  input = '', repairs?: string[], onDose?: (item: InventoryItem, qty: number) => void): () => void {
   record(before, roots);
   record(after, roots);
   additions(before.新增物品, 0);
@@ -323,6 +324,10 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
   const names = new Set(items.map(it => itemKey(it.name)));
   const edits = changes(ordinaryRows(), itemView, before.背包, after.背包).map(({ source, patch }) => {
     check(!source.equipped, '已装备物品只读');
+    if (patch.数量 != null) {
+      const amount = mvuNumericInput(patch.数量);
+      check(amount !== undefined && Number.isSafeInteger(amount) && amount >= 0, '扣除数量越界或超出库存');
+    }
     const parsed = ordinaryEdit.safeParse(patch);
     if (!parsed.success) check(false, '背包「' + castFieldLabel(source.name) + '」' + fieldIssues(patch, parsed.error.issues, '物品'));
     if (parsed.data.名称) reserveName(parsed.data.名称, names);
@@ -330,6 +335,17 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     const removal = quantity != null && quantity < source.quantity
       ? itemRemoval(source, quantity, narrative, soldIds.has(source.id))
       : undefined;
+    if (removal === 'used' && quantity != null && (onDose || narrative.trim())) {
+      check(!source.archived, '已收纳物品不可直接消耗');
+      if (confirmConsumption(source, items, narrative, input, source.quantity - quantity, usePlayer.getState().profile.name)) {
+        onDose?.(source, source.quantity - quantity);
+      }
+    }
+    if (quantity === 0 && parsed.data.备注 !== undefined && Object.keys(parsed.data).length === 2 &&
+        (removal === 'transferred' || repairs && narrative.includes(source.name))) {
+      delete parsed.data.备注;
+      repairs?.push('物品已移出背包，保留原有资料');
+    }
     return { source, patch: itemPatch(parsed.data, source, removal), removal };
   });
   const added: NewItem[] = additions(after.新增物品).map((row, index) => {

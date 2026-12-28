@@ -242,7 +242,7 @@ export function createInventoryEvolution(ctx: InventoryContext) {
           : '');
 
       // 正文和本轮已结算流水只放在用户消息中，模型只返回尚未落地的变化。
-      const userContent = `# 本轮正文\n${trimmedNarrative}${book.brief()}\n\n---\n请核对持有人、库存、正文与已结算流水。首次入库时填齐该类物品的适用词条；已入账或仅被提及的物品、钱款和 NPC 初始装备不得重复发放。仅在一个 <upstore> 中逐行写尚未结算的调用。参数用双引号 JSON。消耗用 consumeItem 的 quantity，变更总量用 updateItemQuantity 的 newQuantity。转账 transferCurrency 给出 from、to、type、amount，玩家固定 B1，金额为正整数。无变化返回 <upstore></upstore>，不要输出分析过程。`;
+      const userContent = `# 本轮正文\n${trimmedNarrative}${book.brief()}\n\n---\n实际使用才扣减明确数量，固定药效由程序计算，不重复提交回血或回蓝。请核对持有人、库存、正文与已结算流水。首次入库时填齐该类物品的适用词条；已入账或仅被提及的物品、钱款和 NPC 初始装备不得重复发放。仅在一个 <upstore> 中逐行写尚未结算的调用。参数用双引号 JSON。消耗用 consumeItem 的 quantity，变更总量用 updateItemQuantity 的 newQuantity。转账 transferCurrency 给出 from、to、type、amount，玩家固定 B1，金额为正整数。无变化返回 <upstore></upstore>，不要输出分析过程。`;
 
       console.log('[Item] system prompt 长度:', systemPrompt.length,
         '| 前200字:', systemPrompt.slice(0, 200).replace(/\n/g, '↵'));

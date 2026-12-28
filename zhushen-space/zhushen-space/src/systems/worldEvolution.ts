@@ -117,6 +117,7 @@ export function causalWeightInjection(): string {
 }
 
 interface WorldContext extends EvolutionContext {
+  eventBook?(): Pick<import('./turnSettlement').TurnSettlement, 'actionClock' | 'turn'>;
   rows(): ChatMessage[];
   updateFloor(id: number, change: (rows: ChatMessage[]) => ChatMessage[]): void;
   setMiscPhaseLog(log: string): void;
@@ -135,6 +136,8 @@ export function createWorldEvolution(ctx: WorldContext) {
     setMiscPhaseLog('');
     const M = useMisc.getState();
     if (!manual && !M.settings.enabled) return;
+    const book = !manual ? ctx.eventBook?.() : undefined;
+    const actionClock = book?.turn === guard.turn ? book.actionClock : undefined;
     const worldEnabled = M.settings.worldEnabled !== false;
     const quest = M.settings.questEnabled !== false ? prepareQuestEvolution(phaseGuard, previous) : undefined;
     if (!worldEnabled && !quest) {
@@ -219,6 +222,7 @@ export function createWorldEvolution(ctx: WorldContext) {
       + arcJudgeInjection();
     const systemPrompt = [
       worldPrompt, miscCodexInjection,
+      worldEnabled && actionClock ? '本轮已按' + actionClock.reason + '推进至 ' + actionClock.end + '，无需再次推进世界时间。' : '',
       quest ? questPrompt(quest, ctx.worldLoreTaskInjection?.() ?? '') : '已关闭任务维护，本次仅更新世界。',
       !worldPrompt.includes(narrative) ? '【本回合正文】\n' + narrative : '',
       '只返回一个完整 <upstore> 指令块，每条指令单独一行。无更新时返回 <upstore></upstore>。' +
@@ -244,6 +248,7 @@ export function createWorldEvolution(ctx: WorldContext) {
       const worldReply = weather ? commands + '\n' + weather : commands;
       const applied = settleWorldEvolution({
         guard: phaseGuard, worldName: M.worldName, playerTier, round, worldEnabled, quest, narrative,
+        actionClock, clockBefore: M,
       }, worldReply);
       if (applied != null && shared) { shared.reply = formal; shared.traceId = traceId; }
     } catch (error) {

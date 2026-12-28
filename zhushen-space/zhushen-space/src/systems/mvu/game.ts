@@ -1,3 +1,4 @@
+import { applyDoses, checkDoseLock, configuredDose, unpairedDose, type Dose } from '../doseEffect';
 import { useGame } from '../../store/gameStore';
 import { usePlayer } from '../../store/playerStore';
 import { useItems } from '../../store/itemStore';
@@ -7,8 +8,12 @@ import { currencyRule, invalidCurrency, isMvuHub } from './localCurrency';
 import { isLockedKey, lkPlayerField } from '../../store/lockStore';
 import { DEFAULT_VARIABLES, useVariables, type GameVariable } from '../../store/variableStore';
 import { parseWorldTime } from '../evoGuard';
+import { clockFormat, validClockParts } from '../gameClock';
+import { clockIssue, fixedActionClock, planClocks } from '../worldClock';
+import type { VerifiedPatch } from './protocol';
 import { boundedNumber } from './limits';
 import { MvuValidationError } from './validation';
+import { isHomeWorld } from '../worldScope';
 import { playerMaxHp, playerMaxEp } from '../playerVitals';
 
 type Data = Record<string, unknown>;
@@ -134,17 +139,39 @@ function changed<T extends Data>(previous: T, value: unknown, path: string, writ
   }
 }
 
-export function checkTime(_previous: string, value: unknown): asserts value is string {
+export function checkTime(previous: string, value: unknown): asserts value is string {
   text(value, '世界时间', 64);
-  const parsed = parseWorldTime(value);
-  const clocks = [...value.matchAll(/(\d+)\s*[:：]\s*(\d+)/g)];
-  check(Object.values(parsed).some(part => part != null) &&
-    clocks.every(([, h, m]) => h.length <= 2 && m.length === 2 && +h < 24 && +m < 60) &&
-    !/(?:2[4-9]|[3-9]\d|\d{3,})\s*点/.test(value) &&
-    (parsed.md || !/\d+\s*(?:月\s*\d+\s*[日号]|[-/]\s*\d+\s*[-/]\s*\d+)/.test(value)), '世界时间格式不正确');
+  const time = clockFormat(value);
+  check(validClockParts(time) && Object.values(parseWorldTime(time)).some(part => part != null), '世界时间格式不正确');
+  const issue = clockIssue(previous, time);
+  check(!issue, '世界时间' + issue + '，请沿用原日期并填写向前推进的时刻');
 }
 
-export function planMvuGameChanges(before: Data, after: Data, input = '', narrative = '', soldIds?: ReadonlySet<string>, entryWorld?: string) {
+// 在任务、限时状态读取候选时间前统一处理。显式写回旧值也算一侧声明。
+export function repairMvuClocks(before: Data, after: Data, entering: boolean, repairs: string[],
+  patch: VerifiedPatch, strict: boolean, input: string, narrative: string) {
+  const world = after.世界 as Data, misc = after.杂项 as Data;
+  if (typeof world?.时间 !== 'string' || typeof misc?.轮回历 !== 'string') return;
+  const worldTime = (before.世界 as Data).时间 as string;
+  const paradiseTime = (before.杂项 as Data).轮回历 as string;
+  const worldName = (before.世界 as Data).名称 as string;
+  const touched = (path: string) => patch.operations.some(op =>
+    op.op === 'move' ? op.to === path || op.from === path : op.path === path);
+  const proposal = {
+    worldTime: world.时间 !== worldTime || touched('/世界/时间') ? world.时间 : undefined,
+    paradiseTime: misc.轮回历 !== paradiseTime || touched('/杂项/轮回历') ? misc.轮回历 : undefined,
+  };
+  const fixed = !entering && input ? fixedActionClock({ worldName, worldTime, paradiseTime }, input, narrative) : undefined;
+  const next = planClocks({ worldTime, paradiseTime }, proposal, {
+    home: isHomeWorld(worldName), entering, fixed, narrative,
+    reject(reason) { check(!strict, reason); repairs.push(reason); },
+    note(reason) { repairs.push(reason); },
+  });
+  world.时间 = next.worldTime;
+  misc.轮回历 = next.paradiseTime;
+}
+
+export function planMvuGameChanges(before: Data, after: Data, input = '', narrative = '', soldIds?: ReadonlySet<string>, entryWorld?: string, repairs?: string[]) {
   const entering = !!entryWorld;
   const { data, defs, inventory } = gameView(input);
   same(data, before, '游戏进度');
@@ -231,7 +258,26 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
     custom.push([key, value as GameVariable['value']]);
   });
   const part = (source: Data) => Object.fromEntries(Object.keys(inventory.data).map(k => [k, source[k]]));
-  const writeInventory = planInventory(part(before), part(next), narrative, soldIds, input);
+  const doses: Dose[] = [];
+  const writeInventory = planInventory(part(before), part(next), narrative, soldIds, input, repairs, !narrative.trim() && !repairs ? undefined : (item, qty) => {
+    const dose = configuredDose(item, qty);
+    if (!dose) return;
+    checkDoseLock(dose.key);
+    if (vitals[dose.key] !== undefined) {
+      repairs?.push(item.name + ' · ' + dose.key.toUpperCase() + ' 提议 ' + vitals[dose.key] + '，按原药效结算一次');
+      delete vitals[dose.key];
+    }
+    doses.push(dose);
+  });
+  if (repairs && !entering) for (const key of ['hp', 'mp'] as const) {
+    const value = vitals[key];
+    if (value === undefined || value <= (key === 'hp' ? hero.生命值 : hero.法力值)) continue;
+    const item = unpairedDose(useItems.getState().items, key, input, narrative);
+    if (item) {
+      repairs.push(item.name + ' · ' + key.toUpperCase() + ' 未核实消耗，未单独回复');
+      delete vitals[key];
+    }
+  }
   function writeCurrency() {
     const live = useMisc.getState();
     if (!entering && world.当地货币名 === origin.当地货币名 && world.当地货币 === origin.当地货币) return;
@@ -241,7 +287,9 @@ export function planMvuGameChanges(before: Data, after: Data, input = '', narrat
     if (world.当地货币 !== origin.当地货币) live.setLocalCurrency(world.当地货币 as number);
   }
   return {
+    doses,
     applyVitals() {
+      applyDoses(doses, repairs);
       const game = useGame.getState();
       if (vitals.hp !== undefined) game.setPlayerField('hp', boundedNumber(vitals.hp, '主角 · 生命值', 0, playerMaxHp()));
       if (vitals.mp !== undefined) game.setPlayerField('mp', boundedNumber(vitals.mp, '主角 · 法力值', 0, playerMaxEp()));

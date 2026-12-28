@@ -331,7 +331,12 @@ export function createProgressActions(ctx: Session) {
           }
           activate = stageRecalculation(anchor.turn, user, {
             input: anchor.input, narrative: lastRawNarrativeRef.current, drops: savedDrops.current, point: point ?? undefined,
-            mvu: reroll ? { ...anchor.mvu, reroll } : anchor.mvu,
+            mvu: anchor.mvu && {
+              ...anchor.mvu, reroll,
+              replayOptions: anchor.mvuBefore?.context?.options,
+              replayRecent: anchor.mvuBefore?.context?.recent ?? '',
+              storyIndices: anchor.mvuBefore?.context?.storyIndices,
+            },
           });
         } else if (mode === 'regen') {
           activate = stageRegeneration(turnCountRef.current, user);

@@ -2,13 +2,17 @@ import { compactMap, entries, matcher, object, relevance, selectKeys, tail, type
 import type { ContextSelection } from './contextTypes';
 
 /** 道具与技能保留原索引和可用数量。优先给出穿戴、点名、刚在面板操作过的物品。 */
-export function selectLoadout(data: Row, c: ContextSelection): Row {
+export function selectLoadout(data: Row, c: ContextSelection, retained: Record<string, number> = {}): Row {
   const { direct, prior, limit } = relevance(c);
   const settled = matcher(JSON.stringify(data._面板已结算 ?? ''));
+  const note = (reason: string) => { retained[reason] = (retained[reason] ?? 0) + 1; };
   function detail(groups: string[], size: number) {
     const ids = new Set<string>();
     const pool = groups.flatMap(k => entries(data[k])).filter(([id, r]) => {
-      if (r.已装备 || r.已佩戴 || direct(id, r.名称) || settled(id, r.名称)) {
+      const reason = r.已装备 || r.已佩戴 ? '正在穿戴' : direct(id, r.名称) ? '本轮点名' :
+        settled(id, r.名称) ? '面板已结算' : '';
+      if (reason) {
+        note(reason);
         ids.add(id);
         return false;
       }
@@ -16,7 +20,10 @@ export function selectLoadout(data: Row, c: ContextSelection): Row {
     });
     const rank = ([id, r]: readonly [string, Row]) => prior(id, r.名称) ? 2 : r._已收纳 ? 0 : 1;
     pool.sort((a, b) => rank(b) - rank(a) || Number(b[1]._加入时间 || 0) - Number(a[1]._加入时间 || 0));
-    for (const [id] of pool.slice(0, limit(size))) ids.add(id);
+    for (const [id, r] of pool.slice(0, limit(size))) {
+      ids.add(id);
+      note(prior(id, r.名称) ? '近期提及' : '按详情名额');
+    }
     return ids;
   }
   const itemIds = detail(['背包', '装备'], c.options.itemDetail);

@@ -113,6 +113,7 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
   };
   const started = Date.now();
   let traceId: number | undefined;
+  let provisionalId: number | undefined;
   try {
     const signal = ac.signal;
     checkCancelled();
@@ -198,6 +199,7 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     }
 
     if (reply.trim()) details.reply = reply;
+    if (!narrateOnly) timing.storyComplete();
     const parsed = parseNarrativeReply(reply, mvu);
     details.reply = parsed.text;
     traceId = receivedGeneration({ ...details, ms: Date.now()-started });
@@ -213,7 +215,23 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     }
     if (request.mvuUpdate && mvu) {
       checkCancelled();
-      setNarrativePhase('正文已生成，正在更新 MVU 变量…');
+      const id = streamId ?? checkpoint?.meta.floorId ?? session.nextId();
+      const content = displayNarrative(forDisplay(parsed.text), session.filter);
+      if (content.trim()) {
+        const existing = streamId !== undefined;
+        streamId = provisionalId = id;
+        const row: ChatMessage = { id, role: 'assistant', content };
+        setMessages(prev => {
+          if (!current()) return prev;
+          if (existing) {
+            if (checkpoint && !isNarrativeDraft(prev.at(-1), checkpoint.meta)) return prev;
+            return markStreamPreview(prev, updatePreview(prev, id, content, undefined));
+          }
+          return checkpoint ? narrativeDraft(prev, checkpoint.meta, { ...row, narrativeDraft: checkpoint.meta.draftKey }) : [...prev, row];
+        });
+        markVisible(content);
+      }
+      setNarrativePhase(hasVisible ? '正文已显示，正在核对变量…' : '正在核对变量…');
       parsed.mvu = await requestMvuUpdate(request.mvuUpdate, parsed.text, signal);
       checkCancelled();
     }
@@ -223,6 +241,7 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     const ownsPreview = streamId == null ? undefined : (row: ChatMessage) => checkpoint
       ? isNarrativeDraft(row, checkpoint.meta) : row.id === id && row.role === 'assistant' && !row.narrativeDraft;
     return session.publish(parsed, { id, ownsPreview }, content => {
+      provisionalId = undefined;
       setRawResponse(raw);
       markVisible(content);
       apiDebugLog.finish(narrLogId, reply, true, undefined, { model: transport.model, usage, timing: timing.finish() });
@@ -236,8 +255,16 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     throw error;
   } finally {
     task?.finish(outcome);
-    if (!narrateOnly) setNarrativePhase('');
-    setCanPauseNarrative(false);
+    if (!narrateOnly && current() && (!checkpoint || !session.pendingId() || session.pendingId() === checkpoint.meta.id)) {
+      setNarrativePhase('');
+      setCanPauseNarrative(false);
+      // 无桌面检查点的独立更新也可能被取消。只撤销本次尚未提交的临时楼层。
+      if (!checkpoint && provisionalId != null && outcome !== 'completed') {
+        const id = provisionalId;
+        setMessages(prev => current() && prev.at(-1)?.id === id && prev.at(-1)?.role === 'assistant'
+          && !prev.at(-1)?.narrativeDraft ? prev.slice(0, -1) : prev);
+      }
+    }
     if (checkpoint && current() && session.pendingId() === checkpoint.meta.id) {
       stopAutoAdvance();
       if (ac.signal.aborted && ac.signal.reason !== 'narrative-pause') {

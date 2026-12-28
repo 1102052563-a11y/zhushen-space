@@ -93,7 +93,7 @@ export function createPetEvolution(ctx: PetPhaseContext) {
       if (!petIds.size) return false;
       const inScope = (id: string) => petIds.has(id);
       const { total, profiles, skills, shorts } = settleNpcReply({
-        kind: 'pet', turn: guard.turn, reply, inScope,
+        kind: 'pet', turn: guard.turn, reply, inScope, observed: Object.fromEntries(petRecs.map(n => [n.id, n])),
         growth: buildGrowthGuardCtx(reply, narrative), shortCommands: applyNpcShortCommands,
         refresh: () => { autoGenMissingAttrs(inScope); ensureNpcLuck(inScope); ensureNpcVitalsCap(inScope); },
       });

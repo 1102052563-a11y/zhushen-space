@@ -1,7 +1,8 @@
 import { useMisc, isMainQuest, mergeRings, type MiscTask, type ArchivedTask, type WorldEvent, type QuestRing } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
 import { isHomeWorld } from './playerVitals';
-import { guardTimeAdvance } from './evoGuard';
+import { reportConsistency } from './evoGuard';
+import { planClocks, type ActionClock, type Clocks } from './worldClock';
 import { normVisibility } from './worldEvent';
 import { sameWorld } from './worldScope';
 import { miscCommandLines, parseQuestCommand } from './questCommands';
@@ -119,7 +120,7 @@ function patchFromCols(o: Record<string, any>): Partial<MiscTask> {
   return p;
 }
 
-export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; domain?: 'all' | 'tasks' | 'world'; narrative?: string; derivations?: Set<string>; consumed?: Set<string> } = {}): number {
+export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; domain?: 'all' | 'tasks' | 'world'; narrative?: string; derivations?: Set<string>; consumed?: Set<string>; actionClock?: ActionClock; clockNotes?: string[] } = {}): number {
   // 同一次模型返回分域落库。MVU 的世界操作仍仅允许 world，任务不能借此进入任务面板。
   const dom = opts.domain ?? 'all';
   const doTasks = dom !== 'world';
@@ -177,7 +178,28 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
     return !!mm && mm[1].trim() !== (M.worldName || '').trim();
   })();
   let n = 0;
-  for (const raw of (doTasks ? miscCommandLines(reply) : block.split('\n'))) {
+  const lines = doTasks ? miscCommandLines(reply) : block.split('\n');
+  if (doWorld) {
+    const proposed: Partial<Clocks> = {};
+    for (const line of lines) {
+      const match = /^timeLocation\.(paradiseTime|worldTime)\s*=\s*"([^"]*)"$/.exec(line.trim());
+      if (match) proposed[match[1] as keyof Clocks] = match[2];
+    }
+    if (Object.keys(proposed).length) {
+      const fixed = opts.actionClock;
+      const next = planClocks({ worldTime: M.worldTime, paradiseTime: M.paradiseTime }, proposed, {
+        entering: blockSwitchesWorld, home: isHomeWorld(M.worldName), narrative: opts.narrative,
+        fixed: fixed?.worldName === M.worldName && fixed.end === M.worldTime ? fixed : undefined,
+        reject(reason) { reportConsistency('time-regression', reason); opts.clockNotes?.push(reason); },
+        note(reason) { opts.clockNotes?.push(reason); },
+      });
+      if (next.worldTime !== M.worldTime || next.paradiseTime !== M.paradiseTime) {
+        M.setTime(next);
+        n++;
+      }
+    }
+  }
+  for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
     let m: RegExpExecArray | null;
@@ -265,18 +287,7 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
       continue;
     }
 
-    // 世界钟只进不退（P0·evoGuard.guardTimeAdvance）：确定倒退的 AI 写入丢弃（保留原值+记一致性日志），认不出格式=放行。
-    //   跳过比对的两种情况：① 本块同时切了 worldName（换世界，新旧时间不可比）；② 身处乐园（worldTime 由「回归乐园·时间一致」同步治理）。
-    //   手动改时间走 MiscManager 面板，不经解析器、不受此闸。
-    if (doWorld && (m = /^timeLocation\.paradiseTime\s*=\s*"([^"]*)"$/.exec(line))) {
-      if (!guardTimeAdvance('轮回历', M.paradiseTime, m[1])) { M.setTime({ paradiseTime: m[1] }); n++; }
-      continue;
-    }
-    if (doWorld && (m = /^timeLocation\.worldTime\s*=\s*"([^"]*)"$/.exec(line))) {
-      const skipClamp = blockSwitchesWorld || isHomeWorld(M.worldName || '');
-      if (skipClamp || !guardTimeAdvance('世界时间', M.worldTime, m[1])) { M.setTime({ worldTime: m[1] }); n++; }
-      continue;
-    }
+    // 两个时刻在解析前一起核准，不能按返回顺序分别覆盖。
     if (doWorld && (m = /^timeLocation\.worldName\s*=\s*"([^"]*)"$/.exec(line)))    {
       const prevWorld = M.worldName;   // 本次解析前的世界名（M 为快照，setTime 后仍是旧值）
       M.setTime({ worldName: m[1] });

@@ -40,13 +40,32 @@ function price(text: string, local: string): Payment | undefined {
   if (currency && Number.isSafeInteger(total) && total > 0) return { currency, amount: total };
 }
 
-// 仅供旧版直接记账的摘要和误填币种的纠正参考。MVU 显式交易不依赖正文匹配。
+// 费用必须已实付，不能从报价、待付或已由界面处理的记录重复记账。
+export function paidService(text: string, local: string, purpose: string, currency: Coin, amount: number) {
+  // 一次实付分句只能被使用一次，同一费用的简称和全名不能分别入账。
+  const sentences = text.split(/(?<=[。！？!?；;\n])/u);
+  for (const [i, sentence] of sentences.entries()) {
+    if (!sentence.includes(purpose) || external.test(sentence) || pending.test(sentence) ||
+        bargaining.test(sentence) || /未支?付|不必|无需|需要|须付|应付|将付|得付|需(?:要)?(?:支|另)?付|已含|包含|含在/.test(sentence)) continue;
+    let self = false;
+    const clauses = sentence.split(/，|,(?!\d{3})/u);
+    for (const [j, line] of clauses.entries()) {
+      if (/你|我|主角|契约者/.test(line)) self = true;
+      if (!self || !line.includes(purpose) || /买|购|卖|售|货款|他付|她付|替你|帮你/.test(line) ||
+          !/(?:你|我|主角|契约者|^)(?:又|已|随后|再|另外|并|还|已经|额外)*(?:支付|付清|另付|付了|缴纳|交了|花费)/.test(line)) continue;
+      const payment = price(line, local);
+      if (payment?.currency === currency && payment.amount === amount) return i + '/' + j;
+    }
+  }
+}
+
+// 只用明确的成交事实核对补丁，不从正文直接增减钱货。
 export function tradeEvidence(text: string, local: string) {
   const sentences = text.split(/(?<=[。！？!?；;\n])/u).map(s => s.trim()).filter(Boolean);
   return sentences.flatMap((line, i) => {
     const selfBuy = /(?:你|我|主角).{0,16}(?:买下|购得|购买了|买走)|卖给(?:了)?(?:你|我|主角)/.test(line);
     // 纯服务付费没有实物交割，不能要求新增一件商品。
-    if (!selfBuy && !/买|购|售|卖|交换|成交|货款/.test(line) && /车费|过路费|入城费|入场费|服务费|住宿费|诊金|路费|手续费/.test(line)) return [];
+    if (!selfBuy && !/买|购|售|卖|交换|成交|货款/.test(line) && /登记费|车费|过路费|入城费|入场费|服务费|住宿费|诊金|路费|手续费/.test(line)) return [];
     const generic = /完成了?交易|交易完成|交易成功|成交价|成交[了。，！]|已成交/.test(line);
     const kind: DealType | undefined = exchange.test(line) ? '交换' : selfBuy ? '购买' : sale.test(line) ? '出售'
       : buy.test(line) ? '购买' : gift.test(line) ? '赠送' : undefined;
@@ -56,7 +75,7 @@ export function tradeEvidence(text: string, local: string) {
     let money = price(line, local);
     const following = sentences[i + 1] ?? '';
     if (!money && paid.test(following) && !sale.test(following) && !buy.test(following) &&
-        !pending.test(following) && !external.test(following) && !bargaining.test(following)) money = price(following, local);
+        !/费|诊金/.test(following) && !pending.test(following) && !external.test(following) && !bargaining.test(following)) money = price(following, local);
     return [{ kind, generic: !kind && generic, text: line, blocked, money, explicit: confirmed.test(line) || paid.test(line) ||
       /卖了|卖掉|卖出|售出|卖给|售给|购得|买入|买下|买到|买了|购买了|出售了/.test(line) || !!money }];
   });

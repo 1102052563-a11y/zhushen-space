@@ -59,6 +59,7 @@ export interface EventCoreConfig<State, Op extends string, P> {
 export interface EventCore<State, Op extends string, P> {
   /** 唯一写入口：提交一批事件（幂等去重→reduce→折叠→看门狗）。返回统计+违规。 */
   commit: (pending: PendingEvent<Op, P>[], meta: { turn: number; source: string }) => CommitResult;
+  hasEvent: (id: string) => boolean;
   /** 当前状态（深拷贝·外部只读，杜绝就地改）。 */
   getState: () => State;
   /** 从 checkpoint + 日志确定性重建（应恒等于 getState；用于回滚/校验/读档）。 */
@@ -154,6 +155,7 @@ export function createEventCore<State, Op extends string = string, P = unknown>(
       }
       return { applied, deduped, rejected, violations: runInvariants(state), seqStart, seqEnd: seq };
     },
+    hasEvent: id => seen.has(id),
     getState: () => clone(state),
     rebuild: () => {
       let s = clone(checkpoint);

@@ -16,11 +16,13 @@ export interface MvuContext {
   budget: number;
   recent: string;
   index: CastIndex;
+  /** 分组重算时，仅这些操作使用看过本轮正文的视图。 */
+  storyIndices?: readonly number[];
 }
 
 // 此处只读取行动前的索引。独立更新的二次筛选不能借用结算后的背包或事后状态。
-export function captureContext(data: Row, recent = '', preview = false): MvuContext {
-  const options = readMvuContext(useSettings.getState().mvuContext);
+export function captureContext(data: Row, recent = '', preview = false, replayOptions?: MvuContextOptions): MvuContext {
+  const options = readMvuContext(replayOptions ?? useSettings.getState().mvuContext);
   const turn = Number(object(data.杂项)._累计回合 ?? 0) + Number(preview);
   const budget = turn > options.fullTurns ? contextBudget(options) : 0;
   return { options, turn, budget, recent: budget ? recent.slice(-5000) : '', index: budget ? indexCast(data) : {} };
@@ -51,19 +53,22 @@ export function projectMvuContext(base: Base, input: string, story: string, phas
   const { budget, turn } = policy;
   const original = portion(originalBody, phase).length;
   let data = base.data, prompt = originalBody, sleeping = 0, awakened = 0;
+  let retained: Record<string, number> | undefined;
   if (budget) {
     // 以整条记录降级。不得截断 YAML、协议、已结算凭据或正在使用的核心资料。
     for (const scale of [1, 0.35, 0]) {
       const selection = { ...policy, input, story, scale };
       const cast = selectCast(base.data, selection, policy.index);
       const world = selectWorld(base.data, base.rules, selection);
-      const view = { ...base.data, ...cast.view, ...selectLoadout(base.data, selection), ...world.view, _精简说明: notice };
+      const counts: Record<string, number> = {};
+      const view = { ...base.data, ...cast.view, ...selectLoadout(base.data, selection, counts), ...world.view, _精简说明: notice };
       const candidate = buildMvuPrompt(view, world.rules);
       const size = portion(candidate, phase).length;
       if (scale === 1 || size < portion(prompt, phase).length) {
         data = view;
         prompt = candidate;
         sleeping = cast.sleeping;
+        retained = counts;
         awakened = cast.awakened;
       }
       if (size <= budget) break;
@@ -72,6 +77,7 @@ export function projectMvuContext(base: Base, input: string, story: string, phas
   const sent = portion(prompt, phase);
   const stats: MvuContextStats = {
     turn, phase, full: !budget, budget, original, sent: sent.length, sleeping, awakened, sections: breakdown(sent),
+    ...(retained ? { retained } : {}),
   };
   return { prompt, data, stats };
 }

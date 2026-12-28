@@ -104,7 +104,7 @@ export function createNarrativePublication(ctx: Publication) {
     // 仅正式发表推进形态。战斗已逐次结算，任务清算和补档也不额外占用剧情回合。
     const storyAction = !combatSettledRef.current && !useCombat.getState().battle.active &&
       !lastUserInputRef.current.includes('【结算任务】') && !text.includes('<世界结算>');
-    book.apply(text, 'narrative', { mvu, storyAction, deferItemCreate: !mvu && !book.mvuMode && itemPhaseWillRunThisTurn(),
+    book.apply(text, 'narrative', { mvu, storyAction, playerAction: lastUserInputRef.current, deferItemCreate: !mvu && !book.mvuMode && itemPhaseWillRunThisTurn(),
       suppressCreateNames: facilityGrantedRef.current });
     const beforeDrop = captureTurnValues();
     const line = rollAndApplyGemDrops(text, savedDrops, replay);
@@ -199,7 +199,7 @@ export function createNarrativePublication(ctx: Publication) {
     const reroll = parsed.mvu?.reroll;
     const plan = (source: MvuSource, strict = false) => {
       const mode = mvuGuardMode();
-      const settlement = prepareMvuSettlement(parsed.text, source, lastUserInputRef.current, facilityGrantedRef.current, {
+      const settlement = prepareMvuSettlement(parsed.text, { ...source, actionId: turns.snapshot().unfinished?.inputId ?? target.id }, lastUserInputRef.current, facilityGrantedRef.current, {
         strict: mode === 'manual' || strict,
         lenient: mode === 'lenient' && !strict,
       });
@@ -207,7 +207,9 @@ export function createNarrativePublication(ctx: Publication) {
       return settlement;
     };
     let rejected = '';
-    let mvu = parsed.mvu && plan(reroll ? { update: reroll.code, world: parsed.mvu.world } : parsed.mvu, !!reroll && !reroll.selection && !parsed.mvu.pending);
+    const fromStory = parsed.mvu?.storyIndices ?? (parsed.mvu?.update === undefined ? [] : undefined);
+    const storyIndices = fromStory && reroll?.selection ? Array.from(new Set([...fromStory, ...reroll.selection.indices])) : undefined;
+    let mvu = parsed.mvu && plan(reroll ? { update: reroll.code, world: parsed.mvu.world, replayRecent: parsed.mvu.replayRecent, replayOptions: parsed.mvu.replayOptions, storyIndices } : parsed.mvu, !!reroll && !reroll.selection && !parsed.mvu.pending);
     // 保留原补丁直至候选通过业务校验及事务。失败时仍然只结算一次。
     if (reroll && mvu) {
       rejected = mvu.plan.pending || (reroll.selection && changedOutcome(reroll.selection, mvu.issues)) || '';

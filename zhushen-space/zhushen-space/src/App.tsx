@@ -60,6 +60,7 @@ import ConversationStatus from './components/ConversationStatus';
 import { useConversation } from './systems/useConversation';
 import { useConversationFloors } from './systems/useConversationFloors';
 import { flushSync } from 'react-dom';
+import { apiDebugLog } from './systems/apiDebugLog';
 import { runNarrativeGeneration, type NarrativeRequest } from './systems/narrativeGeneration';
 import { watchIdleMemory } from './platform/idleMemory';
 import { BackgroundGenerationWarning } from './components/BackgroundGeneration';
@@ -348,7 +349,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   });
   const runPlayerEvolutionPhase = createPlayerEvolution({ ...evolution, eventBook, setPlayerPhaseRunning, setPlayerPhaseLog });
   const { runMiscEvolutionPhase } = createWorldEvolution({
-    ...evolution, rows: () => messagesRef.current, updateFloor, setMiscPhaseLog, prevWorldNameRef, worldLoreTaskInjection,
+    ...evolution, eventBook, rows: () => messagesRef.current, updateFloor, setMiscPhaseLog, prevWorldNameRef, worldLoreTaskInjection,
   });
 
   const { applyNpcShortCommands, applyNpcShortCommandsImpl } = createNpcShortCommands(evolution.currentTurn);
@@ -459,7 +460,8 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   }
 
   function requestNarrative(request: NarrativeRequest) {
-    return runNarrativeGeneration({ ...request, current: request.current ?? capturePublication() }, {
+    const current = request.current ?? capturePublication();
+    return runNarrativeGeneration({ ...request, current }, {
       rows: () => messagesRef.current, turn: () => turnCountRef.current, nextId: () => ++msgId.current,
       ...checkpoints.generationControls(request.checkpoint?.meta),
       pause: () => turns.stop('narrative-pause', request.ac), beginCommit: () => turns.beginCommit(),
@@ -467,7 +469,13 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
       resetImages: resetProgressiveImages,
       queueImages: maybeDispatchProgressiveImages,
       filter: narrativeFilter(request.preset),
-      publish: (parsed, target, onPublished) => publishNarrative(parsed, request.preset, target, onPublished, undefined, request.ac.signal),
+      publish: (parsed, target, onPublished) => {
+        const result = publishNarrative(parsed, request.preset, target, onPublished, undefined, request.ac.signal);
+        if (request.narrLogId >= 0 && !messagesRef.current.at(-1)?.mvu?.pending) {
+          request.timing.observeSettlement(turns, current, marks => apiDebugLog.markSettlement(request.narrLogId, marks));
+        }
+        return result;
+      },
     });
   }
 
@@ -824,6 +832,10 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
           {failedSaveTurn != null && <FailedSaveNotice key={failedSaveTurn} turn={failedSaveTurn}
             retry={saves.retry} discard={saves.discard} />}
           <TurnStatusBar turn={turnCountRef.current} expanded={!!worldBarOpen} toggle={() => setWorldBarOpen(v => !v)}
+            onChanges={() => openPanel('history')}
+            progress={generating ? (/变量|提交/.test(checkpoints.controls.narrativePhase) ? '核对变量中' : '生成正文中')
+              : settling ? '结算中' : narrativePending ? '已暂停' : unfinished ? '尚未完成' : undefined}
+            unresolved={messages.at(-1)?.mvu?.issues?.length || (messages.at(-1)?.mvu?.pending ? 1 : 0)}
             review={worlds.length ? undefined : reviewCards}
             running={{
               guidance: guidanceRunning, choices: choicesRunning, item: itemPhaseRunning,

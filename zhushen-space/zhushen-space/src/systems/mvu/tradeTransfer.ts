@@ -1,4 +1,5 @@
 import { isStackableCat } from '../../store/itemStore';
+import { isLockedKey, lkNpcField } from '../../store/lockStore';
 import { useNpc } from '../../store/npcStore';
 import { itemFields, itemKey } from './inventory';
 import { ensureTrade } from './tradeEvidence';
@@ -18,6 +19,9 @@ function actor(state: Data, target: string) {
 
 export function mirrorTransfer(before: Data, after: Data, target: string, item: Data, requested: number, outgoing: boolean) {
   const name = String(item.名称);
+  const visibleNames = Object.values(useNpc.getState().npcs)
+    .filter(n => n.onScene && n.name.split('|')[0].trim() === target);
+  ensureTrade(visibleNames.length < 2, '对方姓名有歧义，请使用人物编号');
   const match = actor(before, target);
   if (!match) {
     ensureTrade(!/^[BCG]\d+$/i.test(target) &&
@@ -25,8 +29,9 @@ export function mirrorTransfer(before: Data, after: Data, target: string, item: 
     return;
   }
   const [id, old] = match;
+  ensureTrade(!isLockedKey(lkNpcField(id, 'items')), '对方背包已锁定');
   const next = actor(after, id)?.[1];
-  ensureTrade(next, '交接对象已变化');
+  ensureTrade(next && old.在场 !== false, '交接对象已变化');
   const found = Object.entries(old.背包).filter(([, row]) => itemKey(String(row.名称)) === itemKey(name));
   ensureTrade(found.length < 2 && !next.新增物品.some(row => itemKey(String(row.名称)) === itemKey(name)), '人物背包同名冲突或重复交付');
   const previous = found.length ? Number(found[0][1].数量) : 0;
@@ -53,7 +58,8 @@ export function mirrorTransfer(before: Data, after: Data, target: string, item: 
     }
     next.新增物品.push(row);
   }
-  return { amount, verify() {
+  return { id, amount, verify() {
+    ensureTrade(!isLockedKey(lkNpcField(id, 'items')), '对方背包在交接前已锁定');
     const rows = useNpc.getState().npcs[id]?.items.filter(row => itemKey(row.name) === itemKey(name)) ?? [];
     ensureTrade(expected === 0 ? rows.length === 0 : rows.length === 1 && rows[0].quantity === expected, '人物背包实际交接数量不符');
   } };

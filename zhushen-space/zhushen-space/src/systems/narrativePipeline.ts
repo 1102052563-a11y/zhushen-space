@@ -186,9 +186,9 @@ export function createNarrativePipeline<View extends { promptHistory: Recall['pr
     try {
       // 预设与历史只在首次组装时过插件。接口切换与中断重试复用同一份处理结果。
       const processed = await pluginNarrativeMessages(original, opts, signal);
-      const prepared = mvu ? insertMvuPrompt(processed, userText, !!routes?.update, sources.mvuWorld) : processed;
-      const { story, mvuUpdate, mvuWorld, mvuOriginal } = splitMvuRequest(prepared, userText, routes?.update,
-        mvu ? (lastNarrativeRef.current ?? '').slice(-3500) + ' ' + Array.from(recall.npcIds ?? []).join(' ') : '');
+      const recent = mvu ? (lastNarrativeRef.current ?? '').slice(-3500) + ' ' + Array.from(recall.npcIds ?? []).join(' ') : '';
+      const prepared = mvu ? insertMvuPrompt(processed, userText, !!routes?.update, sources.mvuWorld, recent) : processed;
+      const { story, mvuUpdate, mvuWorld, mvuOriginal } = splitMvuRequest(prepared, userText, routes?.update, recent);
       if (signal.aborted || !currentPublication()) throw new DOMException('已取消', 'AbortError');
       if (story !== original) apiDebugLog.replaceInput(narrLogId, story);
       setNarrativePreview(story, previewRecall(recall));

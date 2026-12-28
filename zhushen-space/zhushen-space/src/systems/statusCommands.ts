@@ -4,9 +4,10 @@ import { usePlayer, type StatusEffect } from '../store/playerStore';
 import { useMisc } from '../store/miscStore';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
+import { isLockedKey, lkNpcField, lkPlayerField } from '../store/lockStore';
 import { normalizeTier, realmFromLevel, attrCapForTier } from './derivedStats';
 import { ATTR_GROWTH_RE } from './stateApply';
-import { parseGameMinutes, parseDurationMinutes, parseDurationTurns } from './gameClock';
+import { statusClockMinutes, parseDurationMinutes, parseDurationTurns } from './gameClock';
 import { parseAttrBonus, ATTR_KEYS } from './attrBonus';
 import { computeCompanionAwards, COMPANION_SETTLE_RATIO } from './companionSettlement';   // 随从·队友世界结算同步发点
 import { getSettlementWhitelist, clearSettlementWhitelist } from './settlementSelection';   // 玩家弹窗勾选的随从白名单
@@ -285,7 +286,7 @@ export function applyPlayerProfileCommands(reply: string, narrative: string, tur
 export function applyTimedStatusCommands(reply: string, turn: number, onlyId?: string | ((id: string) => boolean)) {
   const allowed = typeof onlyId === 'function' ? onlyId : (id: string) => !onlyId || id === onlyId;
   const M = useMisc.getState();
-  const nowGameMin = parseGameMinutes(M.worldTime || M.paradiseTime);
+  const nowGameMin = statusClockMinutes(M.worldTime, M.paradiseTime);
   let m: RegExpExecArray | null;
   // 新增/更新
   const addRe = /\baddStatus\s*\(\s*"([A-Za-z]\w*)"\s*,\s*(\{[\s\S]*?\})\s*\)/g;
@@ -342,34 +343,59 @@ export function applyTimedStatusCommands(reply: string, turn: number, onlyId?: s
   }
 }
 
-/* 限时状态过期清理：按回合数或游戏时间判定，移除已过期项。每回合发请求前调用。 */
-export function expireStatuses(turn: number) {
+// MVU 在修改时钟后还可能新增或刷新状态，这些状态已经使用新起点。
+export function captureStatusTimers() {
+  const timers = new Set(usePlayer.getState().profile.statusEffects ?? []);
+  for (const npc of Object.values(useNpc.getState().npcs))
+    for (const effect of npc.statusEffects ?? []) timers.add(effect);
+  return timers;
+}
+
+/* 每回合发请求前检查回合时限。时钟正式落库时只处理游戏时间。 */
+export function expireStatuses(turn?: number, previous?: number | null, shift = 0, original?: ReadonlySet<StatusEffect>) {
   const M = useMisc.getState();
-  const nowMin = parseGameMinutes(M.worldTime || M.paradiseTime);
+  const nowMin = statusClockMinutes(M.worldTime, M.paradiseTime);
   const isExpired = (e: StatusEffect): boolean => {
     // ★存量救援（治「永续状态过几个回合消失不见」）：durationDesc 为空 = 这条时长不是 AI 明写的、
     //   而是前端 DEFAULT_STATUS_TURNS 兜底塞进去的；此时状态自身文本若自称永续/永久，说明它本就不该有时限 → 绝不清。
     //   （AI 明写过时长的 durationDesc 非空，照常按时限过期，不被 effect 里一句"永久疤痕"绑架。）
     //   宁可留着让玩家自己删，也不静默删掉玩家挣来的东西——同 db-as-library 铁则。
     if (!String(e.durationDesc ?? '').trim() && isIndefiniteStatus(e)) return false;
-    if (e.durationTurns != null && turn - e.startTurn >= e.durationTurns) return true;
+    if (turn != null && e.durationTurns != null && turn - e.startTurn >= e.durationTurns) return true;
     if (e.expireAtMin != null && nowMin != null && nowMin >= e.expireAtMin) return true;
     // 兜底：旧存档里既无回合上限也无时间上限、且未标注永久/长期的限时状态，超过 STALE 回合强制清理
-    if (e.durationTurns == null && e.expireAtMin == null
+    if (turn != null && e.durationTurns == null && e.expireAtMin == null
         && !isIndefiniteStatus(e)
         && typeof e.startTurn === 'number' && turn - e.startTurn >= STALE_STATUS_TURNS) return true;
     return false;
   };
+  function advance(e: StatusEffect): StatusEffect {
+    if (nowMin == null || original && !original.has(e)) return e;
+    if (e.expireAtMin != null) {
+      if (!shift) return e;
+      return { ...e, startGameMin: e.startGameMin == null ? e.startGameMin : e.startGameMin + shift,
+        expireAtMin: e.expireAtMin + shift };
+    }
+    if (e.durationTurns != null || e.startGameMin != null || isIndefiniteStatus(e)) return e;
+    const duration = parseDurationMinutes(e.durationDesc);
+    if (duration == null || duration <= 0) return e;
+    const start = previous ?? nowMin;
+    return { ...e, startGameMin: start, expireAtMin: start + duration };
+  }
+  function settle(list: StatusEffect[], write: (next: StatusEffect[]) => void) {
+    if (!list.length) return;
+    const kept = list.map(advance).filter(e => !isExpired(e));
+    if (kept.length !== list.length || kept.some((e, i) => e !== list[i])) write(kept);
+  }
   // 主角
-  const pe = usePlayer.getState().profile.statusEffects ?? [];
-  const peKept = pe.filter((e) => !isExpired(e));
-  if (peKept.length !== pe.length) usePlayer.getState().setStatusEffects(peKept);
+  const player = usePlayer.getState();
+  if (!isLockedKey(lkPlayerField('statusEffects')))
+    settle(player.profile.statusEffects ?? [], player.setStatusEffects);
   // NPC
   const npcs = useNpc.getState().npcs;
   for (const id of Object.keys(npcs)) {
-    const list = npcs[id].statusEffects ?? [];
-    if (list.length === 0) continue;
-    const kept = list.filter((e) => !isExpired(e));
-    if (kept.length !== list.length) useNpc.getState().setNpcStatuses(id, kept);
+    const list = npcs[id].statusEffects;
+    if (list?.length && !isLockedKey(lkNpcField(id, 'statusEffects')))
+      settle(list, kept => useNpc.getState().setNpcStatuses(id, kept));
   }
 }

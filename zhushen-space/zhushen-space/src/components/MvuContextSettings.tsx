@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMvuContextStats, type MvuContextStats } from '../store/mvuContextStats';
+import { trialMvuFullTurns, useMvuContextStats, type MvuContextStats } from '../store/mvuContextStats';
 import { useSettings } from '../store/settingsStore';
 import { useVariableMode } from '../store/variableMode';
 import { contextBudget, contextBudgets, contextLimits, readMvuContext, type MvuContextOptions } from '../systems/mvu/contextOptions';
@@ -65,6 +65,9 @@ export function ContextUsage({ stats, preview = false }: { stats: MvuContextStat
       <span>完整 {count(original)} 字符{difference > 0 && ' · 节省 ' + count(difference)}</span>
       <span>NPC 休眠 {sleeping} 人 · 唤醒 {awakened} 人</span>
     </div>
+    {stats.retained && Object.keys(stats.retained).length > 0 &&
+      <p className="mvc-note">物品、装备与技能的详情保留原因<br />
+        {Object.entries(stats.retained).map(([why, n]) => why + ' ' + count(n) + ' 项').join(' · ')}</p>}
     {over && <p role="status">超出 {count(sent - budget)} 字符。关键资料优先保留，软上限不会强行截断内容。</p>}
     {!!parts.length && <details>
       <summary>各项占用（字符）</summary>
@@ -123,6 +126,7 @@ export default function MvuContextSettings({ disabled, forNewGame }: { disabled:
   const update = useSettings(s => s.setMvuContext);
   const mvu = useVariableMode(s => s.mode === 'mvu');
   const latest = useMvuContextStats(s => s.latest);
+  const previous = useMvuContextStats(s => s.previous);
   const { enabled, mode, fullTurns, maxChars } = options;
   const budget = contextBudget(options);
   const canInspect = mvu && !forNewGame;
@@ -140,6 +144,13 @@ export default function MvuContextSettings({ disabled, forNewGame }: { disabled:
         </button>)}
     </div>}
     {budget > 0 && <>
+      <div className="mvc-modes" role="group" aria-label="试用开局完整发送回合数">
+        {([100, 3, 0] as const).map(n => <button key={n} type="button" aria-pressed={n === fullTurns}
+          onClick={() => trialMvuFullTurns(n)}><b>{n} 回合</b><small>{n ? '第 ' + (n + 1) + ' 回合起压缩' : '开局即压缩'}</small></button>)}
+        <button type="button" disabled={previous === undefined} onClick={() => trialMvuFullTurns()}>
+          <b>恢复原值</b><small>{previous === undefined ? '本次会话' : previous + ' 回合'}</small>
+        </button>
+      </div>
       <div className="mvc-range">
         <NumberField field="fullTurns" label="开局完整发送" unit="回合" />
         <NumberField field="maxChars" label="自定义软上限" unit="字符" />
@@ -159,7 +170,10 @@ export default function MvuContextSettings({ disabled, forNewGame }: { disabled:
     {!budget && <p className="mvc-note">每回合都发送完整变量与规则。已有压缩参数仍会保留。</p>}
     <div className="mvc-line mvc-info">
       <span>按变量与规则的字符数统计，不含正文或世界书。</span>
-      <button type="button" onClick={() => update(readMvuContext())}>恢复默认值</button>
+      <button type="button" onClick={() => {
+        update(readMvuContext());
+        useMvuContextStats.setState({ previous: undefined });
+      }}>恢复默认值</button>
     </div>
     {canInspect && (latest ? <ContextUsage stats={latest} /> : <p>本次会话还没有 MVU 请求记录。</p>)}
     {canInspect && !disabled && <Preview options={options} />}

@@ -1,6 +1,7 @@
 import type { ChatMessage } from './chatMessage';
 import { readRetry } from './mvu/moduleRetry';
 import type { MvuReroll } from './mvu/narrative';
+import { readMvuContext, type MvuContextOptions } from './mvu/contextOptions';
 import type { rollGemDrops } from './gemDrop';
 import type { TurnPoint } from './turnRecovery';
 import { PENDING_REGEN_KEY, PENDING_REVAR_KEY, stageReplay } from './resumeFlag';
@@ -12,7 +13,8 @@ type PlayerRow = Pick<ChatMessage, 'content' | 'raw' | 'inputImages' | 'dice'>;
 type Recalculation = {
   input: string; // 当时传给模型的文本，供变量和记忆系统使用
   narrative: string;
-  mvu?: { pending?: string; update?: string; world?: string; reroll?: MvuReroll };
+  mvu?: { pending?: string; update?: string; world?: string; reroll?: MvuReroll;
+    replayOptions?: MvuContextOptions; replayRecent?: string; storyIndices?: readonly number[] };
   drops: ReturnType<typeof rollGemDrops>;
   user?: PlayerRow;
   point?: TurnPoint;
@@ -88,12 +90,23 @@ export function readRecalculation(value: string, before: number): Recalculation 
   if (point !== undefined && (point?.before !== before || typeof point.id !== 'string' || !point.id)) {
     throw Error('重算记录与回退点不符。');
   }
+  if (mvu?.storyIndices !== undefined && (!Array.isArray(mvu.storyIndices) ||
+      !mvu.storyIndices.every((n: number) => Number.isSafeInteger(n) && n >= 0))) {
+    throw Error('重算记录的分组序号无效。');
+  }
+  // 残缺的临时重算记录不能套用开局全量默认值来扩大可写范围。
+  const options = readMvuContext(mvu?.replayOptions);
+  const complete = mvu?.replayOptions && Object.entries(options).every(([key, value]) =>
+    Object.hasOwn(mvu.replayOptions, key) && mvu.replayOptions[key] === value);
   return { input: input ?? '', narrative, drops: Array.isArray(drops) ? drops : [], point,
     ...(mvu && typeof mvu === 'object' ? { mvu: {
       pending: typeof mvu.pending === 'string' ? mvu.pending : undefined,
       update: typeof mvu.update === 'string' ? mvu.update : undefined,
       world: typeof mvu.world === 'string' ? mvu.world : undefined,
       reroll: readReroll(mvu.reroll),
+      ...(complete ? { replayOptions: options } : {}),
+      replayRecent: typeof mvu.replayRecent === 'string' ? mvu.replayRecent.slice(-5000) : '',
+      storyIndices: mvu.storyIndices,
     } } : {}),
     user: user === undefined ? undefined : playerRow(user) };
 }

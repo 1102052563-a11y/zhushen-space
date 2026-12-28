@@ -1,3 +1,7 @@
+import { reviewEffects, type Reviews } from './settlementReview';
+import { applyDoses, checkDoseLock, configuredDose, unpairedDose, type Dose } from './doseEffect';
+import { isLockedKey, lkItemField, useLocks } from '../store/lockStore';
+import { confirmConsumption } from './mvu/itemLifecycle';
 import { repairEvolutionText } from './standardRepair';
 import { isMvuMode } from '../store/variableMode';
 import { finishPowerAction, onlinePowerBlocked, powerProtectedResource } from './powerSystem';
@@ -12,7 +16,7 @@ import { useItems } from '../store/itemStore';
 import { useResource } from '../store/resourceStore';
 import { useNpc } from '../store/npcStore';
 import { useVariables } from '../store/variableStore';
-import { applyAllUpdates } from './stateApply';
+import { applyAllUpdates, scanCjkCurrencyUpdates } from './stateApply';
 import { normalizeWalletItem, playerCurrencyGrantAmount, stripPreviewRewardCurrency, type ItemCommand, type StateUpdate } from './stateParser';
 import { applyPlayerProfileCommands } from './statusCommands';
 import { digestOf, refOf } from './ledger/itemLedger';
@@ -22,9 +26,15 @@ import { turnPlan } from './turnPlan';
 import type { MvuPlan, MvuSettlement } from './mvu/narrative';
 import { MvuValidationError } from './mvu/validation';
 import { onStateRollback, runStateTransaction } from './stateTransaction';
+import { useMisc } from '../store/miscStore';
+import { isHomeWorld } from './worldScope';
+import { fixedActionClock, type ActionClock } from './worldClock';
+import { statusClockMinutes, statusClockShift } from './gameClock';
+import { expireStatuses } from './statusCommands';
+import { displayNarrative } from './narrativeOutput';
 
 type Source = 'narrative' | 'player-phase' | 'item-phase' | 'item-phase-retry';
-type Options = { storyAction?: boolean; narrative?: string; deferItemCreate?: boolean; suppressCreateNames?: string[]; mvu?: MvuSettlement };
+type Options = { storyAction?: boolean; playerAction?: string; narrative?: string; deferItemCreate?: boolean; suppressCreateNames?: string[]; mvu?: MvuSettlement };
 type Claim = { key: string; reason: string; label: string; source: Source; id: string; external?: string };
 const isWallet = (k: string) => /^(乐园币|灵魂钱币)$/.test(k);
 const itemPhase = (s: Source) => s === 'item-phase' || s === 'item-phase-retry';
@@ -82,6 +92,7 @@ export class TurnSettlement {
   panelGuard(story = this.preview) { return panelGuard(this.panel, this.input, story); }
   private panelPaid = false;
   private narrativeDone = false;
+  actionClock?: ActionClock;
   private powerResult = '';
   powerVitals: readonly ('hp'|'mp')[] = [];
   plan?: ReturnType<typeof turnPlan>;
@@ -125,7 +136,7 @@ export class TurnSettlement {
   apply(text: string, source: Source, opts: Options = {}): ReturnType<typeof applyAllUpdates> {
     return runStateTransaction(`第${this.turn}回合 · ${source}`, () => {
       // 收据只追加，计划和延后清单整份替换。外层结算失败时也要还原本阶段的去重依据。
-      const { next, preview, panelPaid, powerResult, powerVitals, narrativeDone, plan, deferred, mvu } = this;
+      const { next, preview, panelPaid, powerResult, powerVitals, narrativeDone, plan, deferred, mvu, actionClock } = this;
       const count = this.receipts.length;
       const appliedFields = new Set(this.appliedFields);
       const rejected = new Set(this.rejected);
@@ -139,6 +150,7 @@ export class TurnSettlement {
         this.powerResult = powerResult;
         this.powerVitals = powerVitals;
         this.narrativeDone = narrativeDone;
+        this.actionClock = actionClock;
         this.plan = plan;
         this.mvu = mvu;
         this.deferred = deferred;
@@ -188,6 +200,13 @@ export class TurnSettlement {
     }
     const guard = this.panel.length && !this.mvu ? this.panelGuard() : undefined;
     const pending = new Map<ItemCommand, Claim>();
+    const story = this.preview.replace(/<(think|state|upstore|edit|analysis|UpdateVariable)\b[^>]*>[\s\S]*?<\/\1>/gi, '').trim();
+    const medicines = new Map<ItemCommand, Dose>();
+    const lockedEffects = new Set<Dose['key']>();
+    const doses: Dose[] = [];
+    const reviews: Reviews = new Map();
+    const missingItems: import('./ledger/itemLedger').ItemEditResult[] = [];
+    const reserved = new Map<string, number>();
     const seenEventIds = new Set<string>();
     const pendingState: Claim[] = [];
     const successful: string[] = [];
@@ -201,6 +220,18 @@ export class TurnSettlement {
       report('已处理同一事件，未重复执行 · ' + c.label, 'skipped', other.id);
       return false;
     };
+    // 常规旧卡先执行背包、后执行 state。先排除无法支付的购买，关联商品不能提前入库。
+    const unavailable = new Set<string>();
+    if (!opts.mvu && !player && /买|购|支付|交费|付款|交易/.test(story)) {
+      const balances = { ...before.currency };
+      for (const row of scanCjkCurrencyUpdates(raw)) {
+        const key = row.key as keyof typeof balances;
+        if (guard?.state(row, balances[key])) continue;
+        const amount = Number(row.value);
+        balances[key] = row.op === '=' ? amount : balances[key] + (row.op === '+=' ? amount : -amount);
+        if (balances[key] < 0 || !Number.isSafeInteger(balances[key])) unavailable.add(key);
+      }
+    }
     const result = applyAllUpdates(raw, { source, turn }, {
       deferItemCreate: opts.deferItemCreate, suppressCreateNames: opts.suppressCreateNames,
       allowSpecial: main,
@@ -214,6 +245,10 @@ export class TurnSettlement {
         const grants: Claim[] = [];
         return candidates.map(normalizeWalletItem).filter(cmd => {
           const c = { ...itemClaim(cmd), source, id: this.id() };
+          if (unavailable.size && (cmd.type === 'createItem' || cmd.type === 'updateItemQuantity')) {
+            report('付款余额不足，关联物品待核对 · ' + c.label, 'pending', c.id);
+            return false;
+          }
           if (guard?.blocked(cmd)) { report('面板已结算，跳过重复指令 · ' + c.label); return false; }
           if (c.key.startsWith('money|') && this.panelPaid && Number(c.key.split('|')[2]) > 0) {
             report('结算货币由最终清算面板统一发放');
@@ -237,6 +272,40 @@ export class TurnSettlement {
             const bag = owner === 'B1' ? useItems.getState().items : useNpc.getState().npcs[owner]?.items ?? [];
             const row = exactSource<{id: string; name: string; quantity: number; locked?: boolean}>(bag, d);
             const qty = Number(d.quantity ?? 1);
+            if (owner === 'B1' && !this.mvu) {
+              const items = useItems.getState().items;
+              const item = exactSource(items, d);
+              const dose = item && configuredDose(item, qty);
+              if (dose) lockedEffects.add(dose.key);
+              if (!item && (source === 'item-phase' || source === 'item-phase-retry')) {
+                // 严格匹配在执行器之前拦截，仍须把原有的找不到物品结果交还给补漏流程。
+                missingItems.push({ op: 'consume', ok: false, reason: 'not_found', ref: String(d.name || d.itemId || '').slice(0, 96) });
+              }
+              if (!item || item.equipped || item.locked || item.archived ||
+                  d.itemId && d.itemId !== item.id && d.itemId !== item.name ||
+                  isLockedKey(lkItemField(item.id, 'quantity')) ||
+                  (qty === item.quantity && useLocks.getState().locksWithPrefix(lkItemField(item.id, '')).length)) {
+                report('消耗目标不明确、不可用或已锁定 · ' + c.label, 'rejected', c.id);
+                return false;
+              }
+              const total = (reserved.get(item.id) ?? 0) + qty;
+              if (!Number.isSafeInteger(qty) || qty <= 0 || total > item.quantity) {
+                report('消耗数量非法、超出库存或已锁定 · ' + c.label, 'rejected', c.id);
+                return false;
+              }
+              try {
+                if (story && (dose || opts.storyAction || this.input) &&
+                    confirmConsumption(item, items, story, opts.playerAction ?? this.input, total, before.profile.name) && dose) {
+                  checkDoseLock(dose.key);
+                  medicines.set(cmd, dose);
+                }
+              } catch (error) {
+                report(error instanceof Error ? error.message : '消耗待核对', 'pending', c.id);
+                return false;
+              }
+              reserved.set(item.id, total);
+              reviews.set('item:' + item.id, { proposal: item.quantity - total });
+            }
             if (!Number.isSafeInteger(qty) || qty <= 0 || (row && (row.locked || qty > row.quantity))) {
               report('消耗数量非法、超出库存或已锁定 · ' + c.label, 'rejected', c.id);
               return false;
@@ -250,7 +319,11 @@ export class TurnSettlement {
       onItemResult: (cmd, outcome) => {
         const claim = pending.get(cmd);
         if (!claim) return;
-        if (outcome.ok && !outcome.skipped) accept(claim);
+        if (outcome.ok && !outcome.skipped) {
+          accept(claim);
+          const dose = medicines.get(cmd);
+          if (dose) doses.push(dose);
+        }
         else report(claim.label + ' · ' + (outcome.detail ?? outcome.reason ?? '未写入'), outcome.ok ? 'skipped' : 'rejected', claim.id);
       },
       filterStateUpdates: updates => {
@@ -276,10 +349,28 @@ export class TurnSettlement {
             report('面板已结算，跳过重复收支 · ' + u.key);
             return false;
           }
+          if (unavailable.has(u.key.replace(/^currency\./, ''))) {
+            report('购买余额不足，未结算 · ' + u.key, 'pending');
+            return false;
+          }
           const key = stateKey(u);
           const id = this.id();
           const c = { key, source, id, reason: '', label: u.key + ' ' + u.op + (typeof u.value === 'number' ? ' ' + u.value : '') };
           const canonical = canonicalKey(u.key);
+          if (!opts.mvu && !this.mvu && (canonical === 'hp' || canonical === 'mp') && !lockedEffects.has(canonical) &&
+              u.op !== '-=' && (u.op === '+=' ? Number(u.value) > 0 : Number(u.value) > before.player[canonical]) &&
+              unpairedDose(before.items, canonical, opts.playerAction ?? this.input, story)) {
+            const reason = '未核实药剂消耗，未单独回复';
+            reviews.set(canonical, { proposal: u.op === '+=' ? before.player[canonical] + Number(u.value) : Number(u.value), rule: reason });
+            report(reason, 'pending');
+            return false;
+          }
+          if ((canonical === 'hp' || canonical === 'mp') && lockedEffects.has(canonical) && u.op !== '-=' &&
+              (u.op === '+=' ? Number(u.value) > 0 : Number(u.value) > before.player[canonical])) {
+            if (typeof u.value === 'number') reviews.set(canonical, { proposal: u.op === '+=' ? before.player[canonical] + u.value : u.value });
+            report('药效与实际消耗一同核对，忽略重复回复 · ' + c.label);
+            return false;
+          }
           if (player && this.appliedFields.has(canonical) && /^(?:hp|mp|san|res\.)/.test(canonical)) {
             report('正文已结算 ' + canonical + '，跳过重复处理');
             return false;
@@ -288,6 +379,15 @@ export class TurnSettlement {
           if (pendingState.some(prev => prev.key === key)) {
             report('同一批变量里出现了重复指令 · ' + c.label);
             return false;
+          }
+          if (!opts.mvu && !this.panelPaid && typeof u.value === 'number' && Number.isFinite(u.value)) {
+            const base = canonical === 'hp' || canonical === 'mp' ? before.player[canonical]
+              : isWallet(canonical) ? before.currency[canonical as keyof typeof before.currency] : undefined;
+            if (base !== undefined && (u.op === '+=' || u.op === '-=' || u.op === '=')) {
+              const previous = reviews.get(canonical)?.proposal;
+              const start = typeof previous === 'number' ? previous : base;
+              reviews.set(canonical, { proposal: u.op === '=' ? u.value : start + (u.op === '+=' ? u.value : -u.value) });
+            }
           }
           pendingState.push(c);
           return true;
@@ -316,10 +416,27 @@ export class TurnSettlement {
       });
       applyPlayerProfileCommands(profile, opts.narrative || '', turn);
     }
+    result.itemResults.push(...missingItems);
+    const pendingDoses = doses.filter(dose => main || !this.appliedFields.has(dose.key));
+    if (pendingDoses.length) {
+      applyDoses(pendingDoses, successful);
+      for (const dose of pendingDoses) this.appliedFields.add(dose.key);
+    }
     if (rejectedMvu) throw new MvuValidationError(rejectedMvu);
     if (main) opts.mvu?.apply?.();
     // 把维持消耗、冷却和自动切换放在与正文相同的事务，回滚时恢复进度和去重依据。
     if (main && opts.storyAction && !this.mvu?.pending) {
+      // 常规路径即使本轮不调杂项演化，也在同一个正文事务中核算明确执行的时长。
+      if (!opts.mvu && !this.mvuMode && opts.playerAction) {
+        const m = useMisc.getState();
+        this.actionClock = fixedActionClock(m, opts.playerAction, displayNarrative(text, t => t));
+        if (this.actionClock) {
+          const { end, reason } = this.actionClock;
+          m.setTime({ worldTime: end, ...(isHomeWorld(m.worldName) ? { paradiseTime: end } : {}) });
+          expireStatuses(undefined, statusClockMinutes(m.worldTime, m.paradiseTime), statusClockShift(m, useMisc.getState()));
+          successful.unshift(reason + '，终点 ' + end);
+        }
+      }
       // 本次扣完维持费可能刚好解除形态。即使此后不再只读，主角演化也不能重扣。
       for (const resource of before.resources) {
         if (powerProtectedResource(resource.id)) this.appliedFields.add('res.' + resource.id);
@@ -339,7 +456,7 @@ export class TurnSettlement {
       if (this.powerResult) successful.unshift(this.powerResult);
     }
     if (main && opts.mvu?.before && !opts.mvu.plan.pending) {
-      const local = opts.mvu.apply && autoCompleteMvuProfiles(before, text);
+      const local = opts.mvu.apply && autoCompleteMvuProfiles(before, text, opts.mvu.recipients);
       // 回执只反映成功提交的变更，不记录原始档案。展示异常不能影响已通过的结算。
       try {
         opts.mvu.receipt = mvuReceipt(before, captureTurnValues(), opts.mvu.before.data, text, opts.mvu.trades);
@@ -372,9 +489,12 @@ export class TurnSettlement {
         receipt.checks = [...opts.mvu.panelSkips, ...receipt.checks].slice(0, 8);
       }
     }
-    recordTurnChanges(before, { turn, source, eventId, reason: main && opts.mvu ? 'MVU 随正文更新' : this.panelPaid ? '世界结算' :
+    if (main && opts.mvu?.reviews && !this.mvu?.pending) {
+      for (const [key, decision] of opts.mvu.reviews) reviews.set(key, decision);
+    } else reviewEffects(reviews, pendingDoses, successful, main ? this.actionClock?.reason : undefined);
+    recordTurnChanges(before, { turn, source, eventId, reason: main && opts.mvu ? (opts.mvu.separate ? 'MVU 独立更新' : 'MVU 随正文更新') : this.panelPaid ? '世界结算' :
       /transferItem\(|item\.(move|give)|交易|购买|出售|赠送/.test(raw) ? '交易或移交' : '本轮指令',
-      evidence: successful.slice(0, 10).join('，') });
+      evidence: successful.slice(0, 10).join('，') }, reviews);
     return result;
   }
 }

@@ -151,7 +151,10 @@ function NarrativeTimingPanel({ timing }: { timing: NonNullable<ApiCallLog['timi
         <span className="w-full sm:w-24 whitespace-nowrap text-slate-300">从发起生成算起</span>
         <span>发出请求 <b className="text-slate-200">{elapsed(prepareMs)}</b></span>
         <span>正文首字 <b className="text-god">{elapsed(startToText)}</b></span>
-        <span>总计 <b className="text-slate-200">{elapsed(totalMs)}</b></span>
+        <span>收完回复 <b className="text-slate-200">{elapsed(timing.storyCompleteMs)}</b></span>
+        <span>正文请求总计 <b className="text-slate-200">{elapsed(totalMs)}</b></span>
+        <span>结算完成 <b className="text-slate-200">{elapsed(timing.variablesMs)}</b></span>
+        <span>操作解锁 <b className="text-slate-200">{elapsed(timing.readyMs)}</b></span>
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
         <span className="w-full sm:w-24 whitespace-nowrap text-slate-300">从首次请求算起</span>

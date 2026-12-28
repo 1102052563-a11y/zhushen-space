@@ -8,7 +8,7 @@ import { useMisc } from '../../store/miscStore';
 import { useNpc, type NpcOwnedItem, type NpcRecord } from '../../store/npcStore';
 import { usePlayer, type StatusEffect, type PlayerAttrs } from '../../store/playerStore';
 import { normalizeEquipSlot, slotAcceptsCategory } from '../equipSlots';
-import { parseDurationMinutes, parseDurationTurns, parseGameMinutes } from '../gameClock';
+import { parseDurationMinutes, parseDurationTurns, statusClockMinutes } from '../gameClock';
 import { loadoutRanks } from './castLoadout';
 import { mvuNumericInput } from './limits';
 import { itemEffectWithBonus } from '../loadoutItemDetails';
@@ -362,8 +362,8 @@ function planStatuses(id: string, list: StatusEffect[], before: Data, change: Da
     if (!old) item.name = line(row.名称, '状态名', 80);
     write.push(() => {
       if (patch.durationDesc) {
-        const { turnCount, worldTime } = useMisc.getState();
-        const start = parseGameMinutes(worldTime);
+        const { turnCount, worldTime, paradiseTime } = useMisc.getState();
+        const start = statusClockMinutes(worldTime, paradiseTime);
         // 世界时钟尚未初始化时按回合计时，避免限时状态永久驻留。
         if (minutes !== null && start === null) {
           item.durationTurns = 1;

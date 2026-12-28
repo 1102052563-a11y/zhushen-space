@@ -16,6 +16,7 @@ import { useTurnInsight } from '../store/turnInsightStore';
 import { cancelBackground } from './backgroundTasks';
 import { useMisc } from '../store/miscStore';
 import { extractMonthDay, dayOfYear, DAYS_IN_YEAR, cnNum } from './calendar';
+import { clockFormat } from './gameClock';
 
 // ── ① 世界纪元 ───────────────────────────────────────────────────────────────
 let evoEpoch = 0;
@@ -67,12 +68,12 @@ function extractCalendarYear(s: string): number | null {
 }
 
 export function parseWorldTime(text: string | undefined): WorldTimeParts {
-  const s = String(text || '').trim();
+  const s = clockFormat(String(text || ''));
   const out: WorldTimeParts = { year: null, md: null, seq: null, clockMin: null };
   if (!s) return out;
   out.year = extractCalendarYear(s);
   if (out.year == null) {   // 「2024-03-15」式：开头的 4 位数字当年份
-    const ym = /^(\d{3,4})\s*[-/]/.exec(s);
+    const ym = /(?:^|\D)(\d{3,4})\s*[-/]\s*\d{1,2}\s*[-/]/.exec(s);
     if (ym) out.year = Number(ym[1]);
   }
   out.md = extractMonthDay(s);
@@ -81,8 +82,11 @@ export function parseWorldTime(text: string | undefined): WorldTimeParts {
     const v = /^\d+$/.test(m[1]) ? Number(m[1]) : cnNum(m[1]);
     if (Number.isFinite(v)) out.seq = v;
   }
-  if ((m = /(\d{1,2})\s*[:：]\s*(\d{2})/.exec(s))) out.clockMin = Math.min(23, +m[1]) * 60 + Math.min(59, +m[2]);
-  else if ((m = /(\d{1,2})\s*点/.exec(s))) out.clockMin = Math.min(23, +m[1]) * 60;
+  if ((m = /(\d+):(\d+)/.exec(s))) {
+    if (+m[1] < 24 && +m[2] < 60) out.clockMin = +m[1] * 60 + +m[2];
+  } else if ((m = /(\d+)\s*点(?:\s*(\d+)\s*分)?/.exec(s))) {
+    if (+m[1] < 24 && Number(m[2] ?? 0) < 60) out.clockMin = +m[1] * 60 + Number(m[2] ?? 0);
+  }
   else if ((m = /([子丑寅卯辰巳午未申酉戌亥])\s*时/.exec(s))) out.clockMin = SHICHEN[m[1]] * 60;
   return out;
 }
@@ -124,6 +128,9 @@ export function compareWorldTimes(prevText: string, nextText: string): TimeOrder
   // 只剩年份可比（轮回历3年 → 轮回历2年）
   if (p.year != null && n.year != null && p.year !== n.year) return n.year > p.year ? 'forward' : 'backward';
 
+  // 只报钟点没有跨日证据。两侧使用不同历法时不能只比时分。
+  if (p.clockMin != null && n.clockMin != null && /^\d\d:\d\d(?::\d\d)?$/.test(clockFormat(nextText)))
+    return clockOrder(p, n);
   return 'unknown';
 }
 

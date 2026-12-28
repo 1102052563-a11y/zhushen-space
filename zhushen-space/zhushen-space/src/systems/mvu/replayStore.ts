@@ -103,6 +103,8 @@ export function resumeMvuReplay(state: NarrativeState, rows: ChatMessage[], poin
     const context = s.before.context;
     if (context) {
       if (context.turn !== turn || typeof context.recent !== 'string' || !isRecord(context.index) ||
+          (context.storyIndices !== undefined && (!Array.isArray(context.storyIndices) ||
+            !context.storyIndices.every(n => Number.isSafeInteger(n) && n >= 0))) ||
           !Number.isSafeInteger(context.budget) || context.budget < 0 ||
           !Object.values(context.index).every(p => Array.isArray(p?.names) && p.names.every(n => typeof n === 'string'))) return false;
       context.options = readMvuContext(context.options);

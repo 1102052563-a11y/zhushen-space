@@ -318,6 +318,7 @@ function applyOneUpdate(u: StateUpdate): Omit<StateResult, 'key'> | void {
     const itemStore = useItems.getState();
     const cur = itemStore.currency[type];
     const next = op === '+=' ? cur + value : op === '-=' ? cur - value : value;
+    if (!Number.isSafeInteger(next) || next < 0) return reject(type + '余额不足或数值越界');
     itemStore.adjustCurrency(type, next - cur, ccRsn, true);   // silent：正文<state>驱动，AI 自知，不生成场外通报
     return;
   }
@@ -327,6 +328,7 @@ function applyOneUpdate(u: StateUpdate): Omit<StateResult, 'key'> | void {
     const itemStore = useItems.getState();
     const cur = itemStore.currency[ck];
     const next = op === '+=' ? cur + value : op === '-=' ? cur - value : value;
+    if (!Number.isSafeInteger(next) || next < 0) return reject(ck + '余额不足或数值越界');
     itemStore.adjustCurrency(ck, next - cur, ccRsn, true);   // silent：正文<state>驱动，不生成场外通报
     return;
   }

@@ -1,4 +1,6 @@
 import { releaseRetiredSlots, isRetiredSlot } from '../systems/equipSlots';
+import type { RelationshipTurn } from '../systems/npcRelationship';
+import { sameWorld } from '../systems/worldScope';
 import { isRestoringState, onStateCommit, rethrowInStateTransaction } from '../systems/stateTransactionCore';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
@@ -143,6 +145,7 @@ export interface NpcRecord {
   principles?: string;    // 原则底线（独立于主角的立场红线/绝不做的事·反谄媚锚点；建档生成，冻结防漂）
   // 四轴对主角态度(disposition)·各 0-100；每回合增量走 applyDisposition + dispositionGuard 限速，禁跳级
   trust?: number;         // 信任（默认10·可回落）
+  relationshipTurn?: RelationshipTurn; // 本地本轮数值基准与回执，随角色快照还原
   respect?: number;       // 尊重（默认10·可回落）
   lust?: number;          // 情欲：对主角的即时性欲火（默认0·即时可回落）
   corruption?: number;    // 沉沦：为主角弃守原则/越界的累计（默认0·棘轮·只增难减）
@@ -487,7 +490,7 @@ export const useNpc = create<NpcState>()(
             // 列15：favor（数字）
             if (col === '15') {
               const n = Number(rawVal);
-              if (Number.isFinite(n)) rec.favor = n;
+              if (Number.isFinite(n)) rec.favor = Math.max(-100, Math.min(100, Math.round(n)));
               continue;
             }
             // 四轴 disposition（信任/尊重/情欲/沉沦）：建档/校准的绝对赋值(clamp 0-100)；
@@ -963,7 +966,9 @@ export const useNpc = create<NpcState>()(
           for (const group of groups.values()) {
             if (group.length < 2) continue;
             // 原卡不同编号不得靠同名合并，也不能把已有绑定转移到一份无编号的档案。
-            if (group.some(r => r.mvuUid !== group[0].mvuUid)) continue;
+            if (group.some(r => r.mvuUid !== group[0].mvuUid || r.frozenAt != null)) continue;
+            const world = group.find(r => r.worldName)?.worldName;
+            if (world && group.some(r => r.worldName && !sameWorld(r.worldName, world))) continue;
             // 数据分决定留谁；仅在数据分完全持平时才用「在场」当决胜项，最后按 id 稳定排序
             const keeper = group.slice().sort((a, b) =>
               score(b) - score(a) ||

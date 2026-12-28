@@ -6,7 +6,7 @@ import { displayNarrative } from '../narrativeOutput';
 import { equal } from './castFields';
 import { resolveMvuApiChain } from './api';
 import { recordMvuContext } from '../../store/mvuContextStats';
-import { captureContext, projectMvuContext } from './context';
+import { captureContext, contextForMacros, projectMvuContext } from './context';
 import { replayRules } from './replayRules';
 import { originalMvuBase, findMvuPrompt, isSeparateMvuPrompt, mvuStoryMessages, mvuWorldHeader, renderMvu, type MvuBaseline, type MvuSource } from './narrative';
 import { useSettings } from '../../store/settingsStore';
@@ -49,25 +49,32 @@ export function splitMvuRequest(messages: PromptMessage[], input: string, apiCha
   const clean = mvuWorld !== undefined ? messages.filter((_, i) => i !== index) : messages;
   if (apiChain && (!prompt || !isSeparateMvuPrompt(prompt))) throw Error('缺少独立 MVU 提示词，已停止生成。');
   if (!prompt) return { story: clean, mvuUpdate: undefined, mvuWorld, mvuOriginal: undefined };
-  const base = originalMvuBase(messages, prompt, input);
-  const context = base && captureContext(base.data, recent);
-  const baseline = base && { data: base.data, rules: base.rules, context };
-  const visible = baseline ? forModel(prompt, baseline, input, '', apiChain ? '正文参考' : '随正文').prompt : prompt;
+  const prepared = originalMvuBase(messages, prompt, input);
+  if (!prepared) throw Error('行动前的变量或规则已改变，请重新生成。');
+  const { base, macro } = prepared;
+  const phase = apiChain ? '正文参考' : '随正文';
+  const cached = macro?.input === input && macro.view.stats.phase === phase &&
+    (!macro.policy.budget || macro.policy.recent === recent.slice(-5000)) ? macro : undefined;
+  const context = cached?.policy ?? captureContext(base.data, recent);
+  const baseline = { data: base.data, rules: base.rules, context };
+  const projected = forModel(prompt, baseline, input, '', phase, cached?.view);
+  recordMvuContext(projected.stats);
+  const visible = projected.prompt;
   const sent = visible === prompt ? clean : clean.map(m =>
     m.role === 'system' && m.content === prompt ? { ...m, content: visible } : m);
   return {
     story: apiChain ? mvuStoryMessages(sent, visible) : sent,
     mvuUpdate: apiChain ? { apiChain, input, prompt, world: mvuWorld, baseline } : undefined,
-    mvuWorld, mvuOriginal: { prompt, context, actionData: baseline?.data },
+    mvuWorld, mvuOriginal: { prompt, context, actionData: baseline.data,
+      ...(!apiChain ? { sentView: { data: projected.data, separate: false } } : {}) },
   };
 }
 
 function forModel(original: string, base: MvuBaseline, input: string, story: string,
-  phase: Parameters<typeof projectMvuContext>[3]) {
+  phase: Parameters<typeof projectMvuContext>[3], cached?: ReturnType<typeof projectMvuContext>) {
   const offset = original.indexOf('---\n<status_current_variable>');
-  const view = projectMvuContext(base, input, story, phase, base.context, original.slice(offset));
-  recordMvuContext(view.stats);
-  return { prompt: original.slice(0, offset) + view.prompt, data: view.data };
+  const view = cached ?? projectMvuContext(base, input, story, phase, base.context, original.slice(offset));
+  return { prompt: original.slice(0, offset) + view.prompt, data: view.data, stats: view.stats };
 }
 
 /** 玩家输入和正文只作为事实交给变量接口，不包含旧回合、附件、思考草稿或正文接口误出的补丁。 */
@@ -78,9 +85,9 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
   const world = request.world ?? '';
   const source = { prompt: request.prompt, world, ...(baseline ? { actionData: baseline.data } : {}),
     ...(baseline?.context ? { context: baseline.context } : {}) };
-  const { prompt, data } = baseline
+  const { prompt, data, stats } = baseline
     ? forModel(request.prompt, baseline, input, story, request.reroll ? '重算' : '独立更新')
-    : request;
+    : { ...request, stats: undefined };
   const settings = useSettings.getState();
   const { strategy, randomHeader } = settings.mvuBreak;
   // 本轮只计算一次宏和随机头，接口失败切换时复用。预设不携带 API、脚本或正则。
@@ -91,7 +98,7 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
   try {
     const preset = resolveMvuBreakPreset(settings);
     messages = preparedForApi ? preparedForApi(apiChain[0]) : preset
-      ? mvuPresetMessages(preset, { prompt, input, story, world, data: data ?? buildMvuSnapshot(input).data })
+      ? mvuPresetMessages(preset, { prompt, input, story, world, data: data ?? contextForMacros(buildMvuSnapshot(input), input) })
       : [
         ...(world ? [{ role: 'system', content: world }] : []),
         { role: 'system', content: prompt },
@@ -102,12 +109,13 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
     return { ...source, update: '', pending: 'MVU 提示词组装失败，请检查预设条目和宏后重 Roll。' };
   }
   try {
+    if (stats && !signal.aborted) recordMvuContext(stats);
     const { content } = await apiChatFallback(apiChain, messages, {
       label: 'MVU · 独立更新', foreground: true, signal, requireContent: true,
       preExpanded: true, preparedForApi, rawLang: true, timeoutMs: 120000,
       extraForApi: api => ({ temperature: api.temperature, top_p: api.topP }),
     });
-    return { ...source, update: content };
+    return { ...source, update: content, ...(data ? { sentView: { data, separate: true } } : {}) };
   } catch (error) {
     if (signal.aborted) throw error;
     // 提供方的响应和异常可能含有认证信息，不能记录到楼层和存档。

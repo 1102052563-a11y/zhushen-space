@@ -113,7 +113,7 @@ export function createNpcEvolution(ctx: NpcContext) {
       }
       const result = settleNpcReply({
         ...(charId ? { kind: 'focus' as const, id: charId } : { kind: 'all' as const, inScope: () => false, refresh: () => {} }),
-        turn: guard.turn, reply, scene: withScene ? parseNpcScene(reply, before, records) : undefined,
+        turn: guard.turn, reply, observed: before, scene: withScene ? parseNpcScene(reply, before, records) : undefined,
         growth: buildGrowthGuardCtx(reply, narrative), shortCommands: applyNpcShortCommands, panel: ctx.eventBook?.(guard.turn).panelGuard(narrative),
       });
       if (withScene) refreshNpcPreferredOwners(result.created);
@@ -123,7 +123,8 @@ export function createNpcEvolution(ctx: NpcContext) {
 
   async function runNpcBatch(ids: string[], narrative: string, guard: EvolutionGuard, schedule?: AutoSchedule) {
     const { settings } = useNpcEvo.getState();
-    const targets = ids.map(id => useNpc.getState().npcs[id]);
+    const before = useNpc.getState().npcs;
+    const targets = ids.map(id => before[id]);
     const trimmed = trimNarrative(narrative);
     const entries = settings.entries.filter(e => !NPC_SINGLE_TARGET_RULES.has(e.name));
     const system = buildNpcPhaseSystemPrompt(entries, trimmed, undefined, undefined, undefined, targets)
@@ -138,8 +139,10 @@ export function createNpcEvolution(ctx: NpcContext) {
       runStateTransaction('NPC 同场演化', () => {
         for (const id of ids) {
           const block = blocks.get(id)!;
+          const live = useNpc.getState().npcs[id];
+          if (!availableNpc(live) || live.name !== before[id].name || (live.isDead && !before[id].isDead)) continue;
           settleNpcReply({
-            kind: 'focus', turn: guard.turn, id, reply: block,
+            kind: 'focus', turn: guard.turn, id, reply: block, observed: before,
             growth: buildGrowthGuardCtx(block, narrative), shortCommands: applyNpcShortCommands, panel: ctx.eventBook?.(guard.turn).panelGuard(narrative),
           });
         }
@@ -352,7 +355,7 @@ ${AFFIX_EFFECT_RULE}`;
         'NPC 整体演化', 'npc', guard, schedule, reply => {
           const records = useNpc.getState().npcs;
           return settleNpcReply({
-            kind: 'all', turn: guard.turn, reply, scene: parseNpcScene(reply, before, records),
+            kind: 'all', turn: guard.turn, reply, observed: before, scene: parseNpcScene(reply, before, records),
             growth: buildGrowthGuardCtx(reply, narrative), shortCommands: applyNpcShortCommands, panel: ctx.eventBook?.(guard.turn).panelGuard(narrative),
             inScope: id => {
               if (!/^[CG]\d+$/.test(id)) return false;
