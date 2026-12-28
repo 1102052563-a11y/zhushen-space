@@ -1,4 +1,3 @@
-import { completePrivateArchives } from './mvu/privateCompletion';
 import { receivedGeneration, reportGenerationFailure } from './generationDiagnostics';
 import { isDesktop } from '../platform';
 import { beginModelTask } from '../platform/modelTasks';
@@ -24,7 +23,7 @@ import { isSettlementCard } from './settlementCard';
 import { setSettlementWhitelist } from './settlementSelection';
 import { requestsSettlement } from './settlementIntent';
 import { repairMvuTurn } from './mvu/automaticRepair';
-import { requestMvuUpdate, responseEndpoint, type MvuRequest } from './mvu/request';
+import { requestMvuUpdate, type MvuRequest } from './mvu/request';
 
 export interface NarrativeRequest {
   ac: AbortController;
@@ -279,8 +278,6 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
         if (lengthLimit(finish)) parsed.mvu.pending = '接口达到输出上限，未执行可能截断的变量更新。';
         else if (blockedOutput(finish)) parsed.mvu.pending = '接口未返回可执行的正式更新。';
       }
-      const archiveApi = request.mvuUpdate ? responseEndpoint.get(parsed.mvu) ?? request.mvuUpdate.apiChain[0]
-        : apiChain[transport.routeIndex ?? 0];
       if (useSettings.getState().mvuGuardMode !== 'native' && useSettings.getState().variableAutoRepair) {
         const input = request.mvuInput ?? request.mvuUpdate?.input ?? checkpoint?.snapshot.userText ?? '';
         const endpoint = apiChain[transport.routeIndex ?? 0];
@@ -288,14 +285,6 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
         checkCancelled();
         parsed.text = repaired.text;
         parsed.mvu = repaired.source;
-      }
-      if (!parsed.mvu.pending && !parsed.mvu.reroll) {
-        const separate = parsed.mvu.update !== undefined;
-        const completed = await completePrivateArchives(parsed.mvu.update ?? parsed.text, separate,
-          archiveApi, signal, parsed.mvu.sentView?.data, setNarrativePhase);
-        checkCancelled();
-        if (separate) parsed.mvu.update = completed;
-        else parsed.text = completed;
       }
     }
     if (!parsed.mvu && isSettlementCard(action, parsed.text)

@@ -10,7 +10,7 @@ import { ATTR_STEP_BASE, ATTR_STEP_PCT, ATTR_STEP_STRONG_BASE, ATTR_STEP_STRONG_
   EVIDENCE_WIN, LV_STEP_MAX, parseRealmParts, TIER_STEP_MAX, tierIdxOf } from '../npcGrowthGuard';
 import { npcLuckBase } from '../narrativeVitals';
 import { isCompanionTag, isPetLike } from '../petEvolution';
-import { canUsePrivateArchive, readPrivateArchive } from '../privateArchive';
+import { canUsePrivateArchive, PRIVATE_ARCHIVE_CONTAINERS, readPrivateArchive } from '../privateArchive';
 import { privateColumn, privatePatch } from './privateCast';
 import { isRelaxedMvu } from './relaxed';
 import { type Data, bool, check, dimensions, dimKeys, fields, line, numeric, plain, record, snapshot, strings, textPatch } from './castFields';
@@ -27,6 +27,8 @@ const text = {
 const frozen = ['contractorId', 'lifeStory'];
 const extraNames = ['化名', '伪装境界', '驻颜理由', '外貌年龄', '额外寿元', '位置', '种族', '所属势力', '立场'];
 const axes = Object.fromEntries(DISP_AXES.map(k => [DISP_ZH[k], k]));
+// 自动恢复可选字段时，必须把首建资格与完整档案视作不可拆分的一组。
+export const initialArchiveFields = new Set(['性别', '年龄', '形态', '类别', '人物类型', ...PRIVATE_ARCHIVE_CONTAINERS]);
 export const profileFields = new Map<string, string>(Object.entries({
   ...text, ...axes, 性别: 'gender', 形态: 'bodyType', 战斗中: 'inCombat', 附加信息: 'extra', 私密档案: 'privateArchive',
   阶位: 'realm', 生物强度: 'bioStrength', 基础属性: 'attrs', 幸运增量: 'luckDelta', 退出队伍: 'partyMember',

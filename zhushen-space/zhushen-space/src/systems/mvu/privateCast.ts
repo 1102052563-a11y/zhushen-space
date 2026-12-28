@@ -39,7 +39,7 @@ export function hiddenArchivePath(parts: string[]) {
   return privateColumn(parts[2]) || (parts[2] === '附加信息' && !!parts[3] && privateColumn(parts[3]));
 }
 
-// 同一批里可能先写心绪，随后写补录或经历。只在私密对象这一层合并，保留其余 JSONPatch 语义。
+// 同一批里可能先写心绪，随后写经历。只在私密对象这一层合并，保留其余 JSONPatch 语义。
 export function archiveReplacement(parts: string[], old: unknown, value: unknown) {
   if (parts.length !== 3 || parts[2] !== '私密档案' || !['在场NPC', '新增NPC'].includes(parts[0])) return value;
   const base = record(old, '已有私密档案');

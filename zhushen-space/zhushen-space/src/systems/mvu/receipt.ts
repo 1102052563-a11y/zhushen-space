@@ -213,10 +213,9 @@ export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
     if (!name) continue;
     const dead = n.isDead || looksDead(n.status);
     const full = isPetLike(n) || fullNpcTier(tier(n));
-    if (canUsePrivateArchive(n) && (n.onScene || !old) && !isLockedKey(lkNpcField(n.id, 'privateArchive'))) {
+    if (!old && canUsePrivateArchive(n) && !isLockedKey(lkNpcField(n.id, 'privateArchive'))) {
       const missing = missingArchiveFields(readPrivateArchive(n)).length;
-      if (missing) checks.push(name + ' · 私密档案有 ' + missing + ' 项待补录，下轮继续核对');
-      else if (!old) changes.push(name + ' · 已建立完整私密档案（' + PRIVATE_ARCHIVE_FIELDS.length + ' 项）');
+      if (!missing) changes.push(name + ' · 已建立完整私密档案（' + PRIVATE_ARCHIVE_FIELDS.length + ' 项）');
     }
     if (!old && !isPetLike(n)) {
       const ch = after.characters[n.id], items = n.items ?? [];

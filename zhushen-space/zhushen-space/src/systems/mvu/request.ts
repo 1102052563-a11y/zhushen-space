@@ -1,4 +1,3 @@
-import { completePrivateArchives } from './privateCompletion';
 import type { retrySelection } from './moduleRetry';
 import type { ApiConfig } from '../../store/settingsStore';
 import { jsonMode, variableFormat } from '../variableBatch';
@@ -181,9 +180,7 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
     prompt: renderMvu({ ...baseline, input }, true), apiChain, input, world: before.worldBookText, baseline, reroll: true, retry,
   }, narrative, signal);
   if (signal.aborted || !current()) return;
-  const code = response.pending || retry ? response.update ?? ''
-    : await completePrivateArchives(response.update ?? '', true, responseEndpoint.get(response), signal, response.sentView?.data);
-  if (signal.aborted || !current()) return;
+  const code = response.update ?? '';
   try {
     if (response.pending) throw Error(response.pending);
     const policy = mvuGuardOptions(true);

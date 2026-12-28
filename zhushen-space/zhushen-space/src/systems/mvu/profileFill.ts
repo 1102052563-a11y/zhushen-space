@@ -1,4 +1,3 @@
-import { completePrivateArchives } from './privateCompletion';
 import { privateArchiveRule } from '../privateArchive';
 import { fillScope, reconcileFill, finishAutomaticFill } from './automaticFill';
 import { npcNumberRule } from './loadoutDetails';
@@ -23,7 +22,7 @@ import { labels, loadoutKey, loadoutTarget, minimumGroups, targets } from './loa
 import { planMinimum, minimumPrompt, minimumReport, reportMinimum } from './profileLoadout';
 import { publicMvuPath, publicMvuText } from './publicPaths';
 import { formatMvuVariable, parseMvuReply, stripMvuUpdates, type PatchContext } from './protocol';
-import { mvuRoutes, requestMvuUpdate, responseEndpoint } from './request';
+import { mvuRoutes, requestMvuUpdate } from './request';
 
 const heroFields = ['身份', '职业', '原职业', '头衔', '外貌基底', '体型', '性别', '种族', '种族详情', '性格', '性格详情', '背景'];
 const required = ['姓名', '身份'];
@@ -271,8 +270,7 @@ export async function fillMvuProfiles(input: string, narrative: string, id: numb
     const story = displayNarrative(stripMvuUpdates(narrative), t => t);
     const reply = await requestMvuUpdate({ apiChain, input, data: state.data, prompt: prompt(state) }, story, signal);
     active();
-    code = reply.pending ? reply.update ?? '' : await completePrivateArchives(reply.update ?? '', true, responseEndpoint.get(reply) ?? apiChain[0], signal);
-    active();
+    code = reply.update ?? '';
     if (strategy === 'automatic') {
       const now = snapshot();
       const scope = reconcileFill(start, now.data.在场NPC);

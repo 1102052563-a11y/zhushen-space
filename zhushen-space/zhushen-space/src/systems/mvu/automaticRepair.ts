@@ -100,6 +100,8 @@ export async function repairMvuTurn(text: string, source: MvuSource, input: stri
     const first = prepareMvuSettlement(text, source, input, grants, policy);
     const issues = first.issues ?? [];
     const reason = first.plan.pending ?? issues[0]?.reason;
+    // 首建资料必须来自本轮原始回复，不能由自动纠错再请求一次生成。
+    if (reason?.includes('私密档案首建') || issues.some(e => e.reason.includes('私密档案首建'))) return original;
     if (reason?.includes('行动核对未通过') || issues.some(e => e.reason.includes('行动核对未通过'))) return original;
     if (reason?.includes('交易核对失败') || issues.some(e => e.reason.includes('交易核对失败'))) return original;
     if (!reason || !first.before || issues.some(e => /MVU-(120|130|610)/.test(e.code) ||

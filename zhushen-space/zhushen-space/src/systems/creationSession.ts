@@ -1,3 +1,4 @@
+import { companionProfile } from './privateArchive';
 import { useCanonRoute } from '../store/canonRouteStore';
 import { useCharacters } from '../store/characterStore';
 import { useGame } from '../store/gameStore';
@@ -22,7 +23,9 @@ export function prepareCreation(data: CreationData, customOpening?: string) {
     return (input ?? []).map((raw, i) => {
       if (!raw || typeof raw !== 'object' || !('name' in raw) || typeof raw.name !== 'string' || !raw.name.trim())
         throw Error(label + '第 ' + (i + 1) + ' 项名称无效，请返回修改并移除或重新生成。');
-      return Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, asText(value)]));
+      const entry = label === '随行人物' ? companionProfile(raw as Record<string, unknown>, false) : raw;
+      return Object.fromEntries(Object.entries(entry).map(([key, value]) =>
+        [key, label === '随行人物' && key === 'privateArchive' ? value : asText(value)]));
     });
   }
   const prepared = {
@@ -99,6 +102,7 @@ function addCompanions(d: CreationData, completeCompanions: () => void) {
   for (const c of d.companions) {
     if (!c?.name) continue;
     npc.createCompanion({
+      bodyType: c.bodyType, privateArchive: c.privateArchive,
       name: c.name, tag: c.tag || c.npcTag || '随从', realm: c.realm, profession: c.profession,
       gender: c.gender, age: c.age != null ? String(c.age) : undefined, personality: c.personality,
       background: c.background, appearance: c.appearance, strength: c.strength || c.bioStrength, selfNarration: c.selfNarration,

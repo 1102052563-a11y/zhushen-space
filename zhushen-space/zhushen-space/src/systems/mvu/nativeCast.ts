@@ -1,4 +1,4 @@
-import { canUsePrivateArchive, ensurePrivateArchive } from '../privateArchive';
+import { canUsePrivateArchive, ensurePrivateArchive, requireInitialPrivateArchive } from '../privateArchive';
 import { privateColumn, privatePatch } from './privateCast';
 import { useCharacters, type CharacterData, type Title, type Trait } from '../../store/characterStore';
 import { useMisc } from '../../store/miscStore';
@@ -262,38 +262,21 @@ function notes(n: NpcRecord, ch: CharacterData, diff: Data) {
   }
 }
 
-// 原生模式直接把结构化数据映射到两个存储。按角色复制更新，保留其他角色原有对象和本地私有字段。
-// 原生模式也在写入主角、财物之前检查私密对象，不能利用同一批改年龄或换编号绕过原档限制。
+// 在主角和财物写入前预检。与实际写入共用编号分配和最终人物映射，避免缺少整项时绕过校验。
 export function validateNativeArchives(before: Data, after: Data) {
-  function validate(value: unknown, old: Data, key: string, pet: boolean) {
-    const r = object(value);
-    if (equal(old.私密档案, r.私密档案)) return;
-    const id = string(r.编号 ?? r._编号 ?? key);
-    const prior = useNpc.getState().npcs[id];
-    if (pet || (prior && (!canUsePrivateArchive(prior) || key !== id || !prior.onScene)))
-      throw Error('当前人物不可写入私密档案');
-    const n = { ...(prior ?? defaultNpcRecord(id)) };
-    if ('性别' in r) n.gender = r.性别 === '女' || r.性别 === '女性' ? '女' : '';
-    if ('年龄' in r) n.age = string(r.年龄);
-    if (r.形态 === '兽形' || r.形态 === '非人形' || r.形态 === '人形') n.bodyType = r.形态;
-    if ('类别' in r || '人物类型' in r) n.npcTag = string(r.类别 ?? r.人物类型);
-    privatePatch(n, r.私密档案);
-  }
-  for (const group of ['在场NPC', '宠物']) {
-    const old = object(before[group]);
-    for (const [id, r] of Object.entries(object(after[group]))) validate(r, object(old[id]), id, group === '宠物');
-  }
-  for (const group of ['新增NPC', '新增宠物']) {
-    const rows = after[group];
-    if (Array.isArray(rows)) for (const r of rows) validate(r, {}, '', group === '新增宠物');
-  }
+  processNativeCast(before, after, true);
 }
 
 export function applyNativeCast(before: Data, after: Data) {
+  processNativeCast(before, after, false);
+}
+
+function processNativeCast(before: Data, after: Data, validateOnly: boolean) {
   const npcs = { ...useNpc.getState().npcs };
   const characters = { ...useCharacters.getState().characters };
   const world = string(object(after.世界).名称 ?? useMisc.getState().worldName);
   const used = new Set([...Object.keys(npcs), ...Object.keys(characters)]);
+  const created = new Set<string>();
   let changed = false;
   function write(pet: boolean, key: string, old: Data, row: Data) {
     const prefix = pet ? 'G' : 'C';
@@ -304,9 +287,18 @@ export function applyNativeCast(before: Data, after: Data) {
       id = prefix + seq;
     }
     used.add(id);
-    const n = { ...(npcs[id] ?? defaultNpcRecord(id)) };
-    if (key && key !== id && !npcs[id]) n.name = key;
-    profile(n, old, row, !npcs[id], pet, world);
+    const prior = npcs[id];
+    const privateChange = !equal(old.私密档案, row.私密档案);
+    if (privateChange && (pet || (prior && (!canUsePrivateArchive(prior) || key !== id || !prior.onScene))))
+      throw Error('当前人物不可写入私密档案');
+    const n = { ...(prior ?? defaultNpcRecord(id)) };
+    if (key && key !== id && !prior) n.name = key;
+    profile(n, old, row, !prior, pet, world);
+    if (!prior) created.add(id);
+    if (validateOnly) {
+      npcs[id] = n;
+      return;
+    }
     const ch: CharacterData = { ...(characters[id] ?? { id, skills: [], traits: [] }) };
     const honors = nativeHonors(old, row, {
       traits: ch.traits, titles: ch.titles ?? [], statusEffects: n.statusEffects ?? [],
@@ -337,6 +329,8 @@ export function applyNativeCast(before: Data, after: Data) {
     const add = after[pet ? '新增宠物' : '新增NPC'];
     if (Array.isArray(add)) for (const row of add) write(pet, '', {}, object(row));
   }
+  for (const id of created) if (npcs[id]) requireInitialPrivateArchive(npcs[id]);
+  if (validateOnly) return;
   if (Array.isArray(after.返场NPC)) {
     for (const id of after.返场NPC) {
       if (typeof id !== 'string' || !Object.hasOwn(npcs, id)) continue;

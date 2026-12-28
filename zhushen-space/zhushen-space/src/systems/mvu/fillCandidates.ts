@@ -1,4 +1,5 @@
 import { readMvuEnvelope } from './envelope';
+import { initialArchiveFields } from './castProfile';
 import { expandFillOperation } from './fillAliases';
 import { repairNpcItems } from './npcItemTypes';
 import { publicMvuOperation, publicMvuText } from './publicPaths';
@@ -17,9 +18,14 @@ function salvageNewcomer(entry: Candidate, verify: (candidate: Candidate) => voi
   const { 姓名, 身份, ...optional } = op.value;
   if (!姓名 || !身份 || Object.keys(optional).some(key => /^(?:_|id$|uid$|编号|主人|人物编号|在场|状态|死亡|归属)/i.test(key) ||
     ['constructor', 'prototype'].includes(key))) return;
+  // 不可先用姓名、身份建出空壳，再以“可选字段无效”为由丢弃首建资格或私密档案。
+  const value: Row = { 姓名, 身份 };
+  for (const key of initialArchiveFields) if (Object.hasOwn(optional, key)) {
+    value[key] = optional[key];
+    delete optional[key];
+  }
   const keys = Object.entries(optional);
   if (!keys.length || keys.reduce((n, [, v]) => n + (Array.isArray(v) ? v.length + 1 : 1), 0) > 80) return;
-  const value: Row = { 姓名, 身份 };
   const candidate = { index, op: { ...op, value } };
   try { verify(candidate); } catch { return; }
   const rejected: string[] = [];

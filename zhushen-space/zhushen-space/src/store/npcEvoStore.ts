@@ -290,6 +290,7 @@ export const useNpcEvo = create<NpcEvoState>()(
 
 // 已导入的旧预设也可能带着“仅在相关剧情时首次建档”的限制。保留字段说明及第 19 列画像规则。
 export function currentNpcPrivacyRule(content: string) {
+  content = content.replaceAll('新建时一次填全，旧档补缺，后续只更新变化。', '新建时一次填全，后续只更新变化。');
   if (!/性经验|性相关列|女性私密补充字段|随机的敏感部位/.test(content)) return content;
   return content
     .replace(/^\| 8 \| 性经验 \| (?:根据性别使用不同格式|按当前目标性别读取对应性别专属规则).*$/gm,
@@ -301,7 +302,7 @@ export function currentNpcPrivacyRule(content: string) {
       '已确认成年的女性 NPC 初次建档即填写以下各项，写入同一「私密档案」对象。')
     .replace('①只对女性 NPC、且正文有相应剧情才写；②累积式更新', '①首次完整填写；②后续累积式更新')
     .replace(/^\| 性相关列 \| 性相关列是否初始化 \|.*$/m,
-      '| 私密档案 | 仅已确认成年的女性 NPC | 新建时一次填全，旧档补缺，后续只更新变化。 |')
+      '| 私密档案 | 仅已确认成年的女性 NPC | 新建时一次填全，后续只更新变化。 |')
     .replace(/^\| 1\.8 \| 性经验完整性 \| 第8列为空.*$/m,
       '| 1.8 | 性经验完整性 | 已确认成年的女性 NPC | 核查私密档案各项及第 8 列格式，其他角色不填。 |')
     .replace('输出一个随机的敏感部位及当前的身体状态', '输出当前的身体状态');

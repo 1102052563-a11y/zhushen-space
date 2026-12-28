@@ -103,9 +103,9 @@ export function npcPrivateArchivePrompt(targets: readonly NpcRecord[], narrative
   const rows = targets.filter(canUsePrivateArchive).map(n => {
     if (isLockedKey(lkNpcField(n.id, 'privateArchive'))) return n.id + ' 私密档案已锁定，不输出。';
     const archive = readPrivateArchive(n);
-    const missing = missingArchiveFields(archive);
-    return n.id + ' 私密档案 ' + JSON.stringify(archive) +
-      (missing.length ? ' 本轮核对并补足缺项和待补录项，无法确认的填未知。' : '');
+    const missing = new Set(missingArchiveFields(archive));
+    const existing = Object.fromEntries(Object.entries(archive).filter(([key]) => !missing.has(key)));
+    return n.id + ' 已有私密档案 ' + JSON.stringify(existing) + ' 仅更新本轮有事实依据的变化。';
   });
   if (!allowNew && !rows.length) return '';
   const rule = privateArchiveRule('regular', [useMisc.getState().worldName, narrative].join('\n'));

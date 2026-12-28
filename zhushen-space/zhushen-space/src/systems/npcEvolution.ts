@@ -2,6 +2,7 @@ import type { EvolutionContext as AutoSchedule } from './evolutionSchedule';
 import { activeNpcFocus, npcBatchBlocks, npcFocusJobs } from './npcBatch';
 import { resolveNpcPresence, type Presence } from './npcPresence';
 import { useNpc } from '../store/npcStore';
+import { PRIVATE_ARCHIVE_FIELDS } from './privateArchive';
 import { setNpcPreferredOwners, isRealNpc } from './stateApply';
 import { npcChatCompletion, serializeNpcSnapshot, getNpcApi } from './npcEvolutionHelpers';
 import { settleNpcEntry, settleNpcReply, settleNpcRefresh, settleNpcKits } from './npcSettlement';
@@ -22,6 +23,9 @@ import { currentWorldPeakTier } from './evolutionWorldLore';
 import { sceneRules, buildGrowthGuardCtx, buildNpcPhaseSystemPrompt, npcPrivateArchivePrompt } from './npcEvolutionPrompts';
 import { availableNpc, computeFocusList, gateFocusIds, maybeAskCleanup, maybePurgeDead } from './npcEvolutionRoster';
 import type { createNpcShortCommands } from './npcShortCommands';
+
+const firstArchive = '新建已确认成年的女性人形 NPC 时，在本次 <upstore> 的同一编号下填写全部 ' +
+  PRIVATE_ARCHIVE_FIELDS.length + ' 项私密档案。逐人核对后再结束回复，缺项会使本次建档失败。';
 
 /* 刷新物品 owner 重定向优先目标：本轮新建 + 在场真实 NPC（最近优先）*/
 export function refreshNpcPreferredOwners(created?: Set<string>) {
@@ -101,10 +105,10 @@ export function createNpcEvolution(ctx: NpcContext) {
     if (needSample) extraGen.push(`<范例台词 id="${charId}">`);
     if (needLife) extraGen.push(`<小传 id="${charId}">`);
     const genInstr = extraGen.length ? `，并按系统提示为该角色生成 ${extraGen.join('、')} 块` : '';
-    const scope = withScene ? '同时核对进出并补齐新人物档案' : '禁止更新其他角色';
+    const scope = withScene ? '同时核对进出并建立完整的新人物档案' : '禁止更新其他角色';
     const userContent = '# 本轮正文\n' + narrative + '\n\n---\n' +
       (charId ? '为角色 ' + charId + ' 输出变化，' : '') + scope + genInstr +
-      '。只输出 <state> 与 <upstore> 指令及点名的附加块。无变化输出空标签。';
+      '。只输出 <state> 与 <upstore> 指令及点名的附加块。无变化输出空标签。' + (withScene ? firstArchive : '');
     const label = charId ? 'NPC ' + charId + ' 重点演化' : 'NPC 新人物演化';
     return requestNpc(systemPrompt, userContent, label, 'npc', guard, schedule, reply => {
       const records = useNpc.getState().npcs;
@@ -347,11 +351,11 @@ ${AFFIX_EFFECT_RULE}`;
       const beforeNpcIds = new Set(Object.keys(before));
       const snapBlock = snapNpcs.length
         ? `# 当前在场 NPC 的完整现有档案（据此**查漏补缺 / 修正错误 / 去重 / 别搞混 C 编号**；只更新真有变化的字段，其余原样保留·勿凭空重建）\n`
-          + `⚠**骨架补全铁则**：旧档可能仅有"骨架"（姓名/阶位/性格/背景/外观/生物强度）。下面档案里凡**缺 技能 / 天赋 / 生图提示词(19) / 基底外观 / 目标 等核心字段**的 NPC，本轮一律**视同首次建档、按其「阶位×生物强度档」一次性全量补全**这些缺失字段（技能/天赋的数量与品级照【档位强制表】配齐）；已确认成年的女性 NPC 初次建档必须填全私密档案，旧档补缺。已完整的 NPC 只按正文增量更新、别重复堆叠。\n`
+          + `⚠**骨架补全铁则**：旧档可能仅有"骨架"（姓名/阶位/性格/背景/外观/生物强度）。下面档案里凡**缺 技能 / 天赋 / 生图提示词(19) / 基底外观 / 目标 等核心字段**的 NPC，本轮一律**按其「阶位×生物强度档」一次性全量补全**这些公开字段（技能/天赋的数量与品级照【档位强制表】配齐）。已有角色的私密档案只按本轮实际变化更新。已完整的 NPC 只按正文增量更新、别重复堆叠。\n`
           + `${snapNpcs.map(serializeNpcSnapshot).join('\n\n')}\n\n`
         : '';
       const userContent = snapBlock + '# 本轮正文\n' + narrative +
-        '\n\n---\n在同一份 <state> 和 <upstore> 中更新本轮人物、登记进出、建立新档。无变化时保留空标签。';
+        '\n\n---\n在同一份 <state> 和 <upstore> 中更新本轮人物、登记进出、建立新档。无变化时保留空标签。' + firstArchive;
       const { total, profiles, skills, sceneChanges, created } = await requestNpc(systemPrompt, userContent,
         'NPC 整体演化', 'npc', guard, schedule, reply => {
           const records = useNpc.getState().npcs;

@@ -1,8 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import type { ApiConfig } from '../../store/settingsStore';
 import * as apiChat from '../apiChat';
-import { completePrivateArchives } from './privateCompletion';
-import { readMvuEnvelope } from './envelope';
 import { useCharacters } from '../../store/characterStore';
 import { useLocks, lkNpcField } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
@@ -101,7 +98,8 @@ it.each([false, true])('完整新建、原卡编号、局部绝对值和时间�
   act([change('/人物档案库/char_031/私密档案/交合次数', 1)], native);
   act([change('/NPC/C1/私密档案', { 私密记录: '在码头相遇\n一起返航' })], native);
   act([change('/NPC/C1/私密档案', { 私密记录: '一起返航' })], native);
-  expect(Object.keys(npc().privateArchive!)).toHaveLength(96);
+  expect(npc().privateArchive).not.toHaveProperty('身高');
+  expect(JSON.stringify(npc().privateArchive)).not.toContain('待补录');
   expect(npc().privateArchive).toMatchObject({ 关系定位: '同伴', 私密记录: '在码头相遇\n一起返航', 亲密次数: 1 });
   expect(npc().extra).toMatchObject({ 性爱次数: '1' });
   expect(JSON.stringify(useMisc.getState().nativeMvuFields)).not.toContain('私密');
@@ -171,27 +169,13 @@ it('可选外观字段不合法时，只跳过出错项，保留新人物及完�
   expect(all().C2.privateArchive).toEqual(complete);
 });
 
-it.each([false, true])('精简快照到实际写入，首建与在场旧档一次补齐，下一轮不再请求，原生 %s', async native => {
-  const snapshot = buildMvuSnapshot();
-  const ctx = captureContext(snapshot.data);
-  ctx.options.dynamicRules = ctx.options.tieredNpcs = true;
-  ctx.budget = 3000;
-  const sent = projectMvuContext(snapshot, '出海', '林溪与颜青前来送行。', '独立更新', ctx).data;
-  const chat = vi.spyOn(apiChat, 'apiChatFallback').mockResolvedValue({
-    content: JSON.stringify({ 1: complete, 2: complete }),
-  } as Awaited<ReturnType<typeof apiChat.apiChatFallback>>);
-  const api = {} as ApiConfig;
-  const signal = new AbortController().signal;
+it.each([false, true])('完整档案来自首次回复，不额外调用模型，旧档仅写剧情变化，原生 %s', native => {
+  const chat = vi.spyOn(apiChat, 'apiChatFallback');
   try {
-    const ops = [change('/NPC/颜青', { 性别: '女', 年龄: '26岁', 身份: '水手', 私密档案: { 关系定位: '初识' } }, 'insert'),
-      change('/NPC/C1/私密档案', { 关系定位: '同伴', 亲密次数: 0 })];
-    const code = await completePrivateArchives(JSON.stringify(ops), true, api, signal, sent, undefined, native);
-    expect(chat).toHaveBeenCalledTimes(1);
-    act(readMvuEnvelope(code, 'separate').patch as unknown[], native);
-    expect(all().C2.privateArchive).toEqual({ ...complete, 关系定位: '初识' });
-    expect(npc().privateArchive).toEqual({ ...complete, 关系定位: '同伴' });
-    const next = JSON.stringify([change('/NPC/C1/私密档案', { 当前心事: '返航' })]);
-    await completePrivateArchives(next, true, api, signal, buildCast('').data, undefined, native);
-    expect(chat).toHaveBeenCalledTimes(1);
+    act([change('/NPC/颜青', { 姓名: '颜青', 性别: '女', 年龄: '26岁', 身份: '水手', 私密档案: complete }, 'insert'),
+      change('/NPC/C1/私密档案', { 关系定位: '同伴', 亲密次数: 0 })], native);
+    expect(all().C2.privateArchive).toEqual(complete);
+    expect(npc().privateArchive).toEqual({ 关系定位: '同伴', 亲密次数: 0 });
+    expect(chat).not.toHaveBeenCalled();
   } finally { chat.mockRestore(); }
 });

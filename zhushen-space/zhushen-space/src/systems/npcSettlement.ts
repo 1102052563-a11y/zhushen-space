@@ -18,7 +18,7 @@ import { isLockedKey, lkNpcField } from '../store/lockStore';
 import { scopeOfNpc, sameWorld } from './worldScope';
 import {
   archiveField, canUsePrivateArchive, ensurePrivateArchive, isPrivateArchiveKey, mergePrivateArchive,
-  PRIVATE_ARCHIVE_CONTAINERS, readPrivateArchive,
+  PRIVATE_ARCHIVE_CONTAINERS, readPrivateArchive, requireInitialPrivateArchive,
 } from './privateArchive';
 import { PRIVATE_KEYS } from './privateCols';
 
@@ -236,6 +236,21 @@ function applyFocusDetails(reply: string, id: string, turn: number) {
 type Scope = (id: string) => boolean;
 type ArchiveInput = { columns: Record<string, unknown>; objects: unknown[] };
 
+// 部分旧预设把性别与姓名拆开，或在骨架里用 age。只读取新人物本轮明确提交的资料。
+function initialProfile(n: NpcRecord) {
+  const extra = n.extra;
+  const patch: Partial<NpcRecord> = {};
+  const gender = extra.性别 || extra.gender || extra.name?.split('|')[1];
+  if (!n.gender && /^(?:男|女)性?$/.test(gender ?? '')) patch.gender = gender === '男' || gender === '男性' ? '男' : '女';
+  if (!n.age && extra.age) patch.age = extra.age;
+  const shape = extra.bodyType || extra.形态;
+  if (!n.bodyType && (shape === '人形' || shape === '兽形' || shape === '非人形')) patch.bodyType = shape;
+  if (extra.类别 === '宠物' || extra.类别 === '召唤物') patch.npcTag = extra.类别;
+  // 年龄可能先于最终的宠物标签或非人形声明写入，清除中间骨架暂存的空对象。
+  if (n.privateArchive && !canUsePrivateArchive({ ...n, ...patch })) patch.privateArchive = undefined;
+  if (Object.keys(patch).length) useNpc.getState().upsertNpc(n.id, patch);
+}
+
 // 旧数字列、命名列和整份档案可能分在不同的 add 中。先收齐，再按统一名称排重。
 function takeArchiveColumns(payload: Record<string, unknown>, input: ArchiveInput) {
   for (const [key, value] of Object.entries(payload)) {
@@ -312,6 +327,10 @@ export function settleNpcReply(opts: NpcReply) {
     });
     applyCharacterCommands(charCmds, undefined, ctx);
     const shorts = opts.shortCommands(reply, inScope, growth.narrative, batch);
+    for (const id of created) {
+      const n = useNpc.getState().npcs[id];
+      if (n && kind !== 'pet') initialProfile(n);
+    }
     for (const [id, input] of archives) {
       const n = useNpc.getState().npcs[id];
       const observed = opts.observed?.[id];
@@ -324,7 +343,12 @@ export function settleNpcReply(opts: NpcReply) {
         JSON.stringify(readPrivateArchive(observed)) !== JSON.stringify(readPrivateArchive(previous))) continue;
       saveArchive(n, input);
     }
-    for (const id of created) useNpc.getState().markEvolved(id, turn);
+    // 骨架、年龄短指令和档案可分处同一回复的不同位置。只在全部合并后校验本次新人物。
+    for (const id of created) {
+      const n = useNpc.getState().npcs[id];
+      if (n && kind !== 'pet') requireInitialPrivateArchive(n);
+      useNpc.getState().markEvolved(id, turn);
+    }
     if (kind === 'focus') applyFocusDetails(reply, opts.id, turn);
     else {
       if (kind === 'all') useNpc.getState().dedupeByName();

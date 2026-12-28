@@ -1,3 +1,4 @@
+import { PRIVATE_ARCHIVE_FIELDS } from './privateArchive';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanonRoute } from '../store/canonRouteStore';
 import { useCharacters } from '../store/characterStore';
@@ -6,7 +7,7 @@ import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { createDraft, displayAge, resolveCreation, startingQuantity } from './characterCreation';
-import { buildOpening, initializeCreation } from './creationSession';
+import { buildOpening, initializeCreation, prepareCreation } from './creationSession';
 import { computeMaxEp, computeMaxHp } from './derivedStats';
 
 const hero = resolveCreation({
@@ -22,6 +23,14 @@ describe('新角色建档', () => {
     useCharacters.setState({ characters: {} });
     useItems.setState({ items: [] });
     useNpc.setState({ npcs: {} });
+  });
+
+  it('随从在预览确认到正式入队后仍有完整的原始档案，不把对象转成字符串', () => {
+    const privateArchive = Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k, k === '处女' ? '未知' : 0]));
+    const ally = { name: '春晓', gender: '女', age: 25, privateArchive };
+    const prepared = prepareCreation({ ...hero, companions: [ally] });
+    prepared.initialize(() => {});
+    expect(useNpc.getState().npcs.C1.privateArchive).toEqual(privateArchive);
   });
 
   it('年龄与开场一致，不重复单位，保留非数字描述和自定义模板的原值', () => {

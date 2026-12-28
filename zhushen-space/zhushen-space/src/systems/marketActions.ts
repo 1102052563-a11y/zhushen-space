@@ -1,3 +1,4 @@
+import { companionProfile, privateArchiveRule } from './privateArchive';
 import { ITEM_FIXED_FORMAT_RULE, ITEM_GRADE_TABLE_RULE, EQUIP_CODEX, CHANNEL_PRICE_CODEX } from '../promptRules';
 import { resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
@@ -43,7 +44,8 @@ export async function genShopGoods(shopId: string, tendency: string) {
 
 **只输出 JSON**（无多余文字/markdown）：{"items":[…],"companions":[…]}，两类合计约 6~12 件。
 - items：每件严格按【物品固定格式】给**全部字段、一个都不能省略**：{name, category(武器/防具/饰品/消耗品/材料/工具/技能书/特殊物品等), subType, gradeDesc(下表15档色名恰好一个), combatStat(装备机器可读如"攻击力 80"/"防御力 8-12"·非装备留空), durability, requirement, affix, score, effect, intro, appearance(逐部件·必填), origin, killCount(仅武器), quantity(默认1), price(数字)}。
-- companions：每人严格按【随从固定模板】给字段（**不要写六维数值**，前端按 阶位×生物强度 机械补）：{name, gender, realm("一阶|剑客"·阶位|职业), profession, age, personality, background(来历+可与主角的关系), appearance(逐部件), strength(生物强度档 T0~T9), selfNarration(一句第一人称自述), price(数字)}。
+- companions：每人严格按【随从固定模板】给字段（**不要写六维数值**，前端按 阶位×生物强度 机械补）：{name, gender, realm("一阶|剑客"·阶位|职业), profession, age, personality, background(来历+可与主角的关系), appearance(逐部件), strength(生物强度档 T0~T9), selfNarration(一句第一人称自述), price(数字), bodyType, privateArchive(仅符合条件者)}。
+${privateArchiveRule('companion', shop.world)}
 
 ${ITEM_FIXED_FORMAT_RULE}
 ${ITEM_GRADE_TABLE_RULE}
@@ -59,7 +61,7 @@ ${getPrompt('EQUIP_CODEX', EQUIP_CODEX)}`;
     }
     for (const c of (Array.isArray(j.companions) ? j.companions : []).slice(0, 12)) {
       if (!validProduct(c)) continue;
-      goods.push({ id: '', kind: 'npc', category: '随从', name: String(c.name).slice(0, 40), price: Math.max(0, Math.round(Number(c.price) || 0)), desc: String(c.selfNarration || c.profession || c.realm || '').slice(0, 200), aiGen: true, payload: c });
+      goods.push({ id: '', kind: 'npc', category: '随从', name: String(c.name).slice(0, 40), price: Math.max(0, Math.round(Number(c.price) || 0)), desc: String(c.selfNarration || c.profession || c.realm || '').slice(0, 200), aiGen: true, payload: companionProfile(c, true) });
     }
     if (goods.length) useShop.getState().addGoods(shopId, goods);
     else pushSceneNotice('【产业】AI 未生成有效货品，换个倾向再试。');
@@ -71,6 +73,7 @@ export function buyShopCompanion(info: any): void {
   if (!info?.name) return;
   try {
     useNpc.getState().createCompanion({
+      bodyType: info.bodyType, privateArchive: info.privateArchive,
       name: String(info.name), tag: info.tag || '随从', realm: info.realm, profession: info.profession,
       gender: info.gender, age: info.age != null ? String(info.age) : undefined, personality: info.personality,
       background: info.background, appearance: info.appearance, strength: info.strength || info.bioStrength, selfNarration: info.selfNarration,

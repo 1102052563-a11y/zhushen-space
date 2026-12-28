@@ -333,7 +333,7 @@ interface NpcState {
   createPartyMember: (info: { name: string; tier?: string; job?: string; persona?: string; strength?: string; role?: string; world?: string }) => string;  // 从频道发帖人建临时队友 NPC，返回 C-id
   createArchivedContractor: (info: { name: string; tier?: string; job?: string; persona?: string; strength?: string; tag?: string }) => string;  // 建一个离场契约者档案（私信/交易/好友用），返回 C-id
   createPet: (info: { name: string; species?: string; persona?: string; appearance?: string; ability?: string; tier?: string; level?: number; strength?: string; attrs?: PlayerAttrs }) => string;  // 御兽合成：建一只宠物随从 NPC（在场+入队+好友，unitType=凶兽魔兽，可带六维），返回 C-id
-  createCompanion: (info: { name: string; tag?: string; realm?: string; profession?: string; gender?: string; age?: string; personality?: string; background?: string; appearance?: string; strength?: string; selfNarration?: string; attrs?: PlayerAttrs }) => string;  // 开局随行人物：建一个在场+入队+好友+长期保留(isBond)的随从 NPC，返回 C-id
+  createCompanion: (info: { name: string; bodyType?: NpcRecord['bodyType']; privateArchive?: NpcRecord['privateArchive']; tag?: string; realm?: string; profession?: string; gender?: string; age?: string; personality?: string; background?: string; appearance?: string; strength?: string; selfNarration?: string; attrs?: PlayerAttrs }) => string;  // 开局随行人物：建一个在场+入队+好友+长期保留(isBond)的随从 NPC，返回 C-id
   setFriend: (id: string, on: boolean) => void;   // 加入/移出好友栏
   leaveParty: (id: string) => void;       // 退出临时队伍（partyMember=false，仍在场，等剧情/手动归档）
   disbandPartyForWorld: (currentWorld: string) => string[];  // 世界切换：解散非当前世界的临时队友(离队 + 离场归档)，返回被解散的 id 列表
@@ -678,6 +678,7 @@ export const useNpc = create<NpcState>()(
             realm: info.realm || '',
             profession: info.profession || '',
             age: info.age || '',
+            bodyType: info.bodyType, privateArchive: info.privateArchive,
             personality: info.personality || '',
             background: info.background || '',
             appearance5: app, baseAppearance: app,

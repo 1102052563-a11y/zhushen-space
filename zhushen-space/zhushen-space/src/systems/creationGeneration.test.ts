@@ -1,3 +1,4 @@
+import { PRIVATE_ARCHIVE_FIELDS } from './privateArchive';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDraft, resolveCreation } from './characterCreation';
 import { genCreationCompanions, genCreationItems } from './creationGeneration';
@@ -85,4 +86,24 @@ describe('开局物品和随从预览', () => {
     await expect(genCreationItems('木工工具', hero, parse)).rejects.toThrow('请求超时');
     expect(parse).not.toHaveBeenCalled();
   });
+});
+
+it('开局随从首次调用必须提交完整私密档案，漏项直接报错，零值保留，非适用角色不接收', async () => {
+  const profile = Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k, k === '处女' ? '未知' : 0]));
+  const ally = { name: '春晓', gender: '女性', age: 25 };
+  api.route.mockReturnValue(chain);
+  api.send.mockReset().mockResolvedValue({ content: '数据' });
+  const result = await genCreationCompanions('随从', hero, () => [
+    { ...ally, privateArchive: profile }, { ...ally, name: '阿明', gender: '男', privateArchive: profile },
+  ]);
+  expect(api.send).toHaveBeenCalledTimes(1);
+  expect(api.send.mock.calls[0][1][0].content).toContain(JSON.stringify(PRIVATE_ARCHIVE_FIELDS));
+  expect(result[0]).toMatchObject({ gender: '女', privateArchive: profile });
+  expect(result[1]).not.toHaveProperty('privateArchive');
+  for (const privateArchive of [undefined, { ...profile, 关系定位: '待补录' }, { ...profile, 关系定位: '' },
+    Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k,'未知']))]) {
+    api.send.mockClear();
+    await expect(genCreationCompanions('随从', hero, () => [{ ...ally, privateArchive }])).rejects.toThrow(/私密档案首建/);
+    expect(api.send).toHaveBeenCalledTimes(1);
+  }
 });

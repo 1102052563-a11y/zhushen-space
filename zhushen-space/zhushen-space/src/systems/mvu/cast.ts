@@ -11,6 +11,7 @@ import { effectiveResource } from '../derivedStats';
 import { autoGenMissingAttrs, ensureNpcLuck, ensureNpcVitalsCap, npcPanelLimits } from '../narrativeVitals';
 import { contractorBaseline } from '../paradiseFame';
 import { isCompanionTag, isPetLike, ownerOf } from '../petEvolution';
+import { requireInitialPrivateArchive } from '../privateArchive';
 import { isHomeWorld } from '../playerVitals';
 import { reputeSeenBy } from '../reputation';
 import { sameWorld } from '../worldScope';
@@ -337,14 +338,18 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
   };
   const n = { ...defaultNpcRecord(id), ...patch };
   const extra = profilePatch(n, row, narrative, true);
+  // 使用同一轮操作合并后的最终档案，先校验再规划子表和写入。普通批量建档也走此处。
+  const initial = { ...n, ...extra };
+  try { requireInitialPrivateArchive(initial); }
+  catch (error) { check(false, error instanceof Error ? error.message : '首次建档缺少完整私密档案'); }
   // 批量补档需要在写入前按实际分配的编号校验新人物装备和能力。
-  if (profilesOnly) staged?.push({ ...n, ...extra });
+  if (profilesOnly) staged?.push(initial);
   if (profilesOnly) return () => {
     useNpc.getState().upsertNpc(id, { ...patch, ...extra });
     check(useNpc.getState().npcs[id]?.name === name, '新档案未能写入');
   };
   const children: Write[] = [];
-  planCastRows({ ...n, ...extra }, {}, row, children, narrative);
+  planCastRows(initial, {}, row, children, narrative);
   const hp = 'HP' in row ? numeric(row.HP, 'HP', 0, Number.MAX_SAFE_INTEGER) : undefined;
   const mp = 'EP' in row ? numeric(row.EP, 'EP', 0, Number.MAX_SAFE_INTEGER) : undefined;
   return () => {
