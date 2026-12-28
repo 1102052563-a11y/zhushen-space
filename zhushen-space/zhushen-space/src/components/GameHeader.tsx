@@ -8,7 +8,6 @@ import { useMisc } from '../store/miscStore';
 import { useSettings } from '../store/settingsStore';
 import type { PanelId } from '../systems/panelNavigation';
 import { isHomeWorld } from '../systems/playerVitals';
-import { isLightSky, parseWeather } from '../systems/weatherFx';
 import { TaskShortcut } from './TaskShortcut';
 import { compactClock, withoutWorldPrefix } from '../systems/displayClock';
 import GameGlyph from './GameGlyph';
@@ -62,7 +61,7 @@ export const GameHeader = memo(function GameHeader({
     return () => observer.disconnect();
   }, []);
   return (
-    <header ref={mast} className={`game-mast shrink-0 min-h-14 flex items-center justify-between px-3 border-b border-edge bg-panel z-10 relative overflow-hidden ${(weatherActive && isLightSky(parseWeather(miscWeather).kind)) ? 'wfx-lt' : ''}`}>
+    <header ref={mast} className="game-mast shrink-0 min-h-14 flex items-center justify-between px-3 border-b border-edge bg-panel z-10 relative overflow-hidden">
       <WeatherFx weather={miscWeather} active={weatherActive} aiCss={miscWeatherFxKey === miscWeather ? miscWeatherFxCss : ''} />
       <div className="flex-1 flex items-center gap-2 text-xs font-mono min-w-0 relative z-10">
         <button
@@ -92,7 +91,7 @@ export const GameHeader = memo(function GameHeader({
         <span className="min-w-0">
           <span className="flex items-center justify-center gap-2">
             <span className="hdr-time truncate">{worldName}</span>
-            {miscWeather && <span className="hdr-sub truncate max-sm:hidden">{miscWeather}</span>}
+            {miscWeather && <span className="hdr-sub hdr-weather truncate max-sm:hidden">{miscWeather}</span>}
           </span>
           {(paradise || showLocal) && <span className="hdr-sub hdr-clocks">
             {paradise && <span><b>轮回历</b><span className="max-sm:hidden">{withoutWorldPrefix('轮回乐园', paradiseValue)}</span>

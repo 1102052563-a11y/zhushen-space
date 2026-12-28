@@ -109,8 +109,8 @@ export const corePrompts = {
   },
   worldWithSummary: {
     title: '杂项结算与小总结合并',
-    gemini: '用同一个 <upstore> 逐行提交本轮已开启的任务和杂项变化，沿用原任务编号，目标未达成仅记进度。总结材料只用于归档。把总结对象置于独立的 <storySummary> 中，放在指令块之后。',
-    deepseek: '同次返回两部分。<upstore> 只写本轮已开启的杂项与任务。达成目标才推进，历史材料不得重复结算。闭合指令块后追加唯一 <storySummary>，内部仅放给定格式的 json 对象。',
+    gemini: '用同一个 <upstore> 逐行提交本轮已开启的任务和杂项变化，沿用原任务编号，目标未达成仅记进度。天气附件按规则选填。总结材料只用于归档。把总结对象置于末尾独立的 <storySummary> 中。',
+    deepseek: '<upstore> 只写本轮已开启的杂项与任务。达成目标才推进，历史材料不得重复结算。天气附件按规则选填。最后追加唯一 <storySummary>，内部仅放给定格式的 json 对象。',
   },
   alias: {
     title: '别名核对',

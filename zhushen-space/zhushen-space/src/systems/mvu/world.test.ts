@@ -62,6 +62,22 @@ describe('杂项按 MVU 更新', () => {
     expect(apply).toThrow();
   });
 
+  it('任务世界的 CSS 随当轮天气写入，子选择器在下轮快照中保持原样', () => {
+    const css = '.wfx-ai>span:nth-child(2){background:linear-gradient(#123,#456)}';
+    const { data } = buildMvuGameData();
+    const next = structuredClone(data);
+    next.世界 = { ...data.世界 as object, 天气: '大雪' };
+    const game = planMvuGameChanges(data, next);
+    const world = plan([set('/杂项/天气特效', css)]);
+    runStateTransaction('正文', () => { game.apply(); world(); });
+    expect(useMisc.getState()).toMatchObject({ weather: '大雪', weatherFxKey: '大雪', weatherFxCss: css });
+    expect(buildWorld().data.杂项).toMatchObject({ 天气特效: css });
+    expect(buildWorld().rules).toContain('/世界/天气');
+    expect(buildWorld().rules).toContain('/杂项/天气特效');
+    useMisc.getState().setWeather('风沙');
+    expect(useMisc.getState()).toMatchObject({ weather: '风沙', weatherFxKey: '', weatherFxCss: '' });
+  });
+
   it('乐园内双时钟同步，不允许两个时刻冲突或倒退', () => {
     useMisc.setState({worldName:'轮回乐园'});
     expect(() => plan([set('/杂项/轮回历', future)], '第1天 11:00')).toThrow();

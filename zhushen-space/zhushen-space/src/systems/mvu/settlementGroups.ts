@@ -5,6 +5,7 @@ import { itemKey } from './inventory';
 import { publicMvuPath, publicMvuText } from './publicPaths';
 import { paymentDirection } from './tradePayment';
 import { looksDead } from '../../store/npcStore';
+import { generatedWeatherCss } from '../weatherEvolution';
 
 type Snapshot = ReturnType<typeof buildMvuSnapshot>;
 export const modules = {
@@ -278,6 +279,8 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
     else if (id === 300 && !trade && !inventory && !reward && !transfer && !castDebit &&
       /^\/主角\/(?:世界之源|主神奖励点)$/.test(p)) key += ':' + p;
     else if (id === 510 && !fromWorld && /^\/世界\/(?:地点|天气|时间|名称)$/.test(p)) key += ':' + p;
+    // 有效样式和天气一起提交或跳过，不能在天气失败时把代码写到旧天气上。非法样式独立拦截。
+    else if (id === 510 && !fromWorld && p === '/杂项/天气特效') key += generatedWeatherCss(field(row, 'value')) ? ':/世界/天气' : ':' + p;
     else if ([200, 210, 220, 240].includes(id)) {
       if (/^\/主角\/理智(?:值|上限)$/.test(p)) key += ':理智';
       else if (!/^\/(?:主角)?经历\//.test(p)) key += ':' + p;

@@ -47,14 +47,10 @@
 }
 .hdr-clocks > span { display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; text-wrap: balance; }
 .hdr-clocks b { flex: none; color: rgb(var(--c-god)); font-weight: 500; }
-header.wfx-lt .hdr-clocks b { color: #15354e; }
 @media (max-width:639px) {
   .hdr-clocks { gap: 0 9px; }
   .hdr-clocks > span { gap: 3px; white-space: nowrap; min-width: 0; }
   .game-clock .hdr-clocks { line-height: 1.65; font-weight: 500; }
-  .game-mast.wfx-lt .game-clock { border-radius: 8px; background: rgb(232 244 255 / .48); backdrop-filter: blur(4px); }
-  .game-mast.wfx-lt .game-clock .hdr-time { color: #10263b; }
-  .game-mast.wfx-lt .game-clock .hdr-sub { color: #10334b; }
 }
 @media (max-width:1023px) {
   .game-shell:has(.atlas-world-card) .chat-trigger { visibility: hidden; pointer-events: none; }

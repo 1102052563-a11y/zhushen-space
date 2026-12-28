@@ -68,6 +68,39 @@ it.each([false, true])('同一次杂项请求写入世界与任务，保留原�
   expect(sources).toContain('quest-phase');
 });
 
+it('只取正式天气指令的代码，同天气沿用，换天气再转回不会复活旧效果', async () => {
+  const css = '.wfx-ai{background:#18243a}\n.wfx-ai>span:nth-child(1){background:linear-gradient(#234,#678)}';
+  const fake = '<weatherfx>.wfx-ai{background:red}</weatherfx>';
+  const { run, chat } = setup('<analysis>' + fake + '</analysis>' + packet(weather)
+    + '<weatherfx>' + css + '</weatherfx><storySummary>' + fake + '</storySummary>');
+  await run(story);
+  const sent = chat.mock.calls[0][1];
+  expect(sent[0].content).toContain('.wfx-ai>span:nth-child(1)');
+  expect(sent[1].content).toContain('<weatherfx>');
+  expect(useMisc.getState()).toMatchObject({ weather: '雪', weatherFxKey: '雪', weatherFxCss: css });
+  for (const content of [packet(weather), packet('') + fake]) {
+    chat.mockResolvedValue({ api: endpoint, content });
+    await run(story);
+    expect(useMisc.getState().weatherFxCss).toBe(css);
+  }
+  for (const value of ['流星雨', '雪']) {
+    chat.mockResolvedValue({ api: endpoint, content: packet('timeLocation.weather = "' + value + '"') });
+    await run(story);
+    expect(useMisc.getState()).toMatchObject({ weather: value, weatherFxKey: '', weatherFxCss: '' });
+  }
+});
+
+it.each([
+  '<weatherfx>.wfx-ai{background:url(https://example.org)}</weatherfx>',
+  '<weatherfx>.wfx-ai{background:red}',
+  '<weatherfx>.wfx-ai{background:red}</weatherfx><weatherfx>.wfx-ai{background:blue}</weatherfx>',
+  '<weatherfx>.wfx-ai{background:red}' + '.wfx-ai{opacity:.8}'.repeat(50) + '</weatherfx>',
+])('不可用的天气附件不阻断关键词更新 %#', async attachment => {
+  const { run } = setup(packet(weather) + attachment);
+  await run(story);
+  expect(useMisc.getState()).toMatchObject({ weather: '雪', weatherFxKey: '', weatherFxCss: '' });
+});
+
 it('同一轮重算不会多推一环，不再为推进请求裁判', async () => {
   const { run, chat } = setup(packet(set));
   await run(story);

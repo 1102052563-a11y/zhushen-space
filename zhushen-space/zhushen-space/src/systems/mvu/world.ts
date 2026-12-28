@@ -1,6 +1,7 @@
 import { useMisc } from '../../store/miscStore';
 import { usePlayer } from '../../store/playerStore';
 import { sanitizeWeatherCss } from '../weatherFx';
+import { generatedWeatherCss, weatherCssRule, weatherRule } from '../weatherEvolution';
 import { statusClockMinutes, statusClockShift } from '../gameClock';
 import { expireStatuses } from '../statusCommands';
 import { isHomeWorld } from '../worldScope';
@@ -14,7 +15,8 @@ function worldView() {
     杂项: {
       轮回历: show(m.paradiseTime), _世界阶位: show(m.worldTier), _累计回合: m.turnCount,
       契约者人数: m.contractors.count, 契约者动向: show(m.contractors.note), 真相: m.truths.map(show),
-      天气特效: m.weatherFxKey && m.weatherFxKey === m.weather ? show(m.weatherFxCss) : '',
+      // 普通文本的 show 会抹掉子选择器中的 >。样式按自己的过滤规则读取。
+      天气特效: m.weatherFxKey && m.weatherFxKey === m.weather ? sanitizeWeatherCss(m.weatherFxCss).replace(/[\r\n\t]+/g, ' ') : '',
     },
   };
 }
@@ -29,7 +31,9 @@ export function buildWorld(_input = ''): { data: Data; rules: string } {
     '    type: object',
     '    check:',
     '      - 轮回历按剧情推进且不倒退，保留日期和原历法。身处乐园时轮回历和世界时间一致。契约者人数为本世界其余契约者的非负整数，动向简述相应变化。世界阶位与回合只读。',
-    '      - 真相只记录已确认的硬事实，数组最多 12 条。仅奇异天气可选填天气特效，限 4000 字符的单行纯 CSS，禁止外链或脚本。',
+    '      - 真相只记录已确认的硬事实，数组最多 12 条。',
+    '      - /世界/天气 用 replace。' + weatherRule,
+    '      - 需要自定义画面时可随天气 replace /杂项/天气特效，单行值如 .wfx-ai{background:linear-gradient(#14283a,#19485a)}。' + weatherCssRule,
   ].join('\n');
   return { data, rules };
 }
@@ -57,10 +61,13 @@ function planMisc(prev: View['杂项'], value: unknown, steps: Apply[], worldTim
     steps.push(() => m.setTruths(truths));
   }
   if ('天气特效' in patch) {
-    const css = patch.天气特效;
-    check(typeof css === 'string' && css === sanitizeWeatherCss(css) &&
-      !/[\p{Cc}\p{Cf}<>\\]|(?:url|image-set|expression)\s*\(|@import|\/\*/iu.test(css), '天气特效只允许安全的纯 CSS');
-    steps.push(() => m.setWeatherFx(useMisc.getState().weather, css));
+    const css = generatedWeatherCss(patch.天气特效);
+    check(css || patch.天气特效 === '', '天气特效只允许 800 字符以内的安全单行纯 CSS');
+    steps.push(() => {
+      const live = useMisc.getState();
+      if (!css) live.setWeatherFx('', '');
+      else if (live.weather.trim() && live.worldName && !isHomeWorld(live.worldName)) live.setWeatherFx(live.weather, css);
+    });
   }
 }
 

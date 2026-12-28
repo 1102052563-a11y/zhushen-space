@@ -2195,7 +2195,7 @@ function ChatPreferences() {
     </section>
     <section className="pref-card">
       <h3>界面显示</h3>
-      <PreferenceSwitch title="顶栏天气特效（天启）" desc="按任务世界的天气显示雨雪、日光或雾气。关闭可减少动画。"
+      <PreferenceSwitch title="顶栏天气特效" desc="优先显示杂项演化生成的天气特效。没有可用代码时，按天气关键词匹配动画。"
         checked={weatherFx} onChange={() => setWeatherFx(!weatherFx)}/>
     </section>
   </div>;

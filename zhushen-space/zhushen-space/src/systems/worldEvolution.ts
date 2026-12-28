@@ -32,6 +32,7 @@ import { isMvuMode } from '../store/variableMode';
 import { prepareQuestEvolution } from './questSettlement';
 import { questPrompt } from './questEvolution';
 import { completeEvolutionCommands, evolutionReply, type EvolutionContext } from './evolutionRequest';
+import { weatherCssRule, weatherRule } from './weatherEvolution';
 
 const MISC_HOME_TIME_RULE = `
 【回归乐园·时间一致】当主角身处轮回乐园/专属房间（任务间歇或已回归）时，**世界时间(worldTime / current_world_time) 必须与轮回历(paradiseTime) 完全一致**，并把 worldName 设为「轮回乐园」或「轮回乐园·专属房间」。绝不要把上一个任务世界的时间（如 1943 年）继续留在世界时间里。
@@ -43,24 +44,12 @@ const WORLD_EVENT_LOCATION_RULE = `
 - 反例（禁止）：只写「二楼回廊」「警察局」这种缺了所处世界与上级、孤零零的地点。
 - 当前所处世界见【当前世界】；身处轮回乐园/专属房间时，世界就写「轮回乐园」。`;
 
-const WEATHER_FX_GEN_RULE = `
-【顶栏天气特效·CSS 生成（仅奇异天气·可选）】前端对【晴/雨/雪/雾/阴/雷/风】等常规天气已内置精致动画——这些天气**不要**输出任何特效代码。仅当本回合天气是**特殊/奇异**天气（前端没有的，如 血雨 / 灵雾 / 沙暴 / 星陨 / 瘴气 / 雷劫 / 黑雾 / 灵气风暴 等），且**天气本回合刚发生变化**时，才追加一个 <weatherfx> 块，为它生成一层**自包含的纯 CSS 动画**做顶栏背景：
-- 作用域：只针对容器 .wfx-ai（已绝对定位铺满顶栏）及其内部 3 个 .wfx-ai>span（三层可各做一种效果：底色 / 飘动物 / 光罩）；**不要写其它选择器**。
-- **只允许 CSS**（含 @keyframes、渐变、transform、animation、opacity）；**严禁** <script>/JS、on事件、外部 url()/@import/expression/behavior。
-- 低透明度、别盖住文字；深浅底都能看清；总长 ≤ 800 字符。
-- 天气没变、或是常规天气、**或身处枢纽/乐园（非任务世界）** → **整个 <weatherfx> 块都不要输出**（特效只在任务世界顶栏渲染；常规天气前端自带预设，重复输出浪费且抖动）。
-示例（血雨）：
-<weatherfx>
-.wfx-ai{background:linear-gradient(180deg,#3a0d12,#190406)}
-.wfx-ai span:nth-child(1){background:repeating-linear-gradient(78deg,transparent 0 6px,rgba(200,45,55,.5) 6px 7px);animation:bloodrain .5s linear infinite}
-@keyframes bloodrain{to{background-position:0 13px}}
-</weatherfx>`;
-
 const MISC_WEATHER_RULE = `
-【天气·每回合必更新铁则】每回合杂项输出里**必须**给出当前任务世界的天气，用指令一行：timeLocation.weather = "天气词"。
-- 天气词按本回合正文场景/世界设定/时间写，可含特殊异象（如 晴空万里 / 阴冷微雨 / 浓烈腐臭·火花闪烁 / 大雾弥漫 / 血雨 / 瘴气弥漫 / 雷暴交加 等）；顶栏靠它显示环境特效，**绝不能留空或不输出本行**。
-- 随剧情/时间/地点变化即时更新；本回合没明显变化也**照抄当前天气重新输出一遍**（始终保持非空）。
-- 仅写自然/环境天气（含异象）；室内场景可写当前室内氛围或"室内·<外面天气>"。`;
+【天气】${weatherRule}
+更新时在 <upstore> 内独占一行 timeLocation.weather = "天气词"。天气未变时无需重复指令或代码。
+【顶栏特效·可选】${weatherCssRule}
+只有本轮给出天气指令、且需要自定义画面时，才在 </upstore> 之后另附一个 <weatherfx> 块。
+例如“磷火浮动”可附 <weatherfx>.wfx-ai{background:linear-gradient(#0b1226,#184447)}.wfx-ai>span:nth-child(1){background:radial-gradient(ellipse at 75% 70%,#48ffb955,transparent 30%);animation:glow 5s ease-in-out infinite alternate}@keyframes glow{to{opacity:.25;transform:translateX(8%)}}</weatherfx>`;
 
 const CONTRACTOR_EVOLUTION_RULE = `
 【本世界·其他契约者人口·时间演化铁则（让任务世界不是"单机"，随时间活起来）】本世界除主角外还有**其他契约者**（被各乐园投放进本世界执行任务的存在）；其数量与分布**随世界时间推移而变化**。用指令一行维护人口数：\`contractors(数量)\` 或 \`contractors(数量, "分布/本轮变动一句话")\`。
@@ -208,7 +197,6 @@ export function createWorldEvolution(ctx: WorldContext) {
       .replaceAll('${player_traits}', '（略）')
       + '\n\n' + NARRATIVE_FIRST_RULE + '\n' + MISC_HOME_TIME_RULE + '\n' + TIME_ANCHOR_RULE
       + '\n\n' + WORLD_EVENT_LOCATION_RULE
-      + '\n\n' + WEATHER_FX_GEN_RULE
       + '\n\n' + MISC_WEATHER_RULE
       + '\n\n' + CONTRACTOR_EVOLUTION_RULE
       + '\n\n' + getPrompt('RUMOR_EVOLUTION_RULE', RUMOR_EVOLUTION_RULE)
@@ -244,16 +232,17 @@ export function createWorldEvolution(ctx: WorldContext) {
       worldEnabled && actionClock ? '本轮已按' + actionClock.reason + '推进至 ' + actionClock.end + '，无需再次推进世界时间。' : '',
       quest ? questPrompt(quest, ctx.worldLoreTaskInjection?.() ?? '') : '已关闭任务维护，本次仅更新世界。',
       !worldPrompt.includes(narrative) ? '【本回合正文】\n' + narrative : '',
-      '只返回一个完整 <upstore> 指令块，每条指令单独一行。无更新时返回 <upstore></upstore>。' +
-        (worldEnabled ? '特殊天气可另附 weatherfx。' : '只允许主角任务指令，不改其他世界数据。'),
+      '返回一个完整 <upstore> 指令块，每条指令单独一行。无更新时返回 <upstore></upstore>。' +
+        (worldEnabled ? '本轮有天气指令时可按需另附 <weatherfx>。' : '只允许主角任务指令，不改其他世界数据。'),
     ].filter(Boolean).join('\n\n');
 
     const responseCheck = generationScope();
     try {
       if (shared) shared.sent = true;
       const { content: reply, traceId } = responseCheck.watch(await apiChatFallback(chain, [
-        { role: 'system', content: shared ? systemPrompt + '\n【输出补充】本回合仅剧情总结例外，允许在 </upstore> 之后追加独立总结块。\n' + shared.system : systemPrompt },
-        { role: 'user', content: shared ? '请按要求先输出本轮 <upstore> 指令，另附剧情总结。以下素材仅用于总结，禁止据此更新本轮变量。\n' + shared.user : '请按【输出格式铁律】只输出 <upstore> 指令块。' },
+        { role: 'system', content: shared ? systemPrompt + '\n【输出补充】本回合还须在末尾追加独立总结块。\n' + shared.system : systemPrompt },
+        { role: 'user', content: '请按要求输出本轮 <upstore> 指令块。' + (worldEnabled ? '需要自定义天气时可另附 <weatherfx>。' : '')
+          + (shared ? '最后另附剧情总结。以下素材仅用于总结，禁止据此更新本轮变量。\n' + shared.user : '') },
       ], { promptTask: shared ? 'worldWithSummary' : 'worldEvolution', label: '世界与杂项演化',
         timeoutMs: variableTiming.timeoutMs, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs,
         signal: phaseGuard.signal, requireContent: true }));
@@ -262,8 +251,10 @@ export function createWorldEvolution(ctx: WorldContext) {
       const formal = evolutionReply(reply, '杂项', false);
       const body = formal.replace(/<storySummary>[\s\S]*?(?:<\/storySummary>|$)/gi, '').trim();
       // 天气附件不参与指令修复。裸指令只接受通用修复器认定整段合法的返回，避免执行解释文字里的例子。
-      const weather = body.match(/<weatherfx>[\s\S]*?<\/weatherfx>/i)?.[0] ?? '';
-      const commands = completeEvolutionCommands(body.replace(weather, '').trim(), '杂项', true, responseCheck.repairs)
+      const attachment = /<weatherfx\s*>[\s\S]*?(?:<\/weatherfx\s*>|$)/gi;
+      const attachments = body.match(attachment) ?? [];
+      const weather = attachments.length === 1 && body.endsWith(attachments[0]) ? attachments[0] : '';
+      const commands = completeEvolutionCommands(body.replace(attachment, '').trim(), '杂项', true, responseCheck.repairs)
         .replace(/<upstore\s*\/>/gi, '<upstore></upstore>');
       if (!/<upstore\s*>/i.test(commands)) throw Error('未收到杂项或任务更新指令');
       const worldReply = weather ? commands + '\n' + weather : commands;

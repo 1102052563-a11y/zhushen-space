@@ -4,7 +4,7 @@ import { usePlayer } from '../../store/playerStore';
 import { useWorldRecord } from '../../store/worldRecordStore';
 import { isTerminalTaskStatus } from '../questGuard';
 import { alignNewQuestRings, currentQuestRing, ringState } from '../questRings';
-import { sanitizeWeatherCss } from '../weatherFx';
+import { generatedWeatherCss } from '../weatherEvolution';
 import { sameWorld } from '../worldScope';
 import { mvuNumericInput } from './limits';
 import { isMvuHub } from './localCurrency';
@@ -36,11 +36,12 @@ function writeMisc(before: Data, after: Data) {
     };
   }
   if (different(prev.真相, next.真相)) update.truths = list(next.真相).map(str);
-  if (prev.天气特效 !== next.天气特效) {
-    // 特效是浏览器样式，不能加载外链。它不参与游戏数据的判定。
-    const css = sanitizeWeatherCss(str(next.天气特效));
-    update.weatherFxKey = live.weather;
-    update.weatherFxCss = /[\\<>]|(?:url|image-set|expression)\s*\(|@import|\/\*/iu.test(css) ? '' : css;
+  // 原生模式直接写入世界字段，不经过 setWeather。未更新样式时不要把旧代码移给新天气。
+  const supplied = prev.天气特效 !== next.天气特效;
+  if (supplied || live.weatherFxKey && live.weatherFxKey !== live.weather) {
+    const css = supplied && live.weather.trim() && !isMvuHub(live.worldName) ? generatedWeatherCss(next.天气特效) : '';
+    update.weatherFxKey = css ? live.weather : '';
+    update.weatherFxCss = css;
   }
 
   // 世界基础字段和新世界钱包已由调用方写入。这里同步记录，不再重置钱包或推断人物离场。

@@ -80,6 +80,7 @@ function related([group, id, field]: string[], [root, key, child]: string[]) {
   if (old === '主角档案' && id === '_锁定') return target === '主角档案' ||
     (target === '世界' && key === '地点') || (target === '主角' && ['等级','阶位'].includes(key)) || target === '限时状态';
   if (old === '基础属性' && id === '_锁定') return target === '基础属性';
+  if (old === '世界' && id === '天气' && target === '杂项' && key === '天气特效') return true;
   if (actor(old) && actor(target) && id === key && field?.endsWith('锁定')) return true;
   if (target === '交易事件') return bag(old) || wallet(old, id) ||
     (actor(old) && (!field || /^(姓名|在场|背包|装备)$/.test(field)));

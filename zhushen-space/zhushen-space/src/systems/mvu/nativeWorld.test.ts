@@ -99,6 +99,19 @@ describe('原生模式直接写入任务、势力和世界', () => {
     expect(Object.keys(useFaction.getState().factions)).toEqual(['F4']);
   });
 
+  it('原生世界先写天气，再将子层动画绑到新天气，下次只改天气则清除旧代码', () => {
+    const css = '.wfx-ai>span:nth-child(3){background:linear-gradient(#234,#678)}';
+    const first = setup();
+    useMisc.setState({ weather: '流星雨' });
+    first.misc.天气特效 = css;
+    first.apply();
+    expect(useMisc.getState()).toMatchObject({ weatherFxKey: '流星雨', weatherFxCss: css });
+    const next = setup();
+    useMisc.setState({ weather: '雷暴' });
+    next.apply();
+    expect(useMisc.getState()).toMatchObject({ weather: '雷暴', weatherFxKey: '', weatherFxCss: '' });
+  });
+
   it('杂项只写变动列，保留负数及超过 12 条的真相，不让天气样式加载外部资源', () => {
     useMisc.setState({ contractors: { count: 2, note: '旧\n消息' } });
     const { misc, apply } = setup();

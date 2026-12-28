@@ -12,7 +12,6 @@ import { captureTurnValues, recordTurnChanges, recordTurnNotice } from './turnCh
 import type { ActionClock, Clocks } from './worldClock';
 import { statusClockMinutes, statusClockShift } from './gameClock';
 import { expireStatuses } from './statusCommands';
-import { extractWeatherFxCss, sanitizeWeatherCss } from './weatherFx';
 import { activeEvents, overflowIds } from './worldEvent';
 import { isHomeWorld, sameWorld } from './worldScope';
 import { recordFirstWorldVisit } from './standardWorldVisit';
@@ -123,8 +122,6 @@ function settleWorld({ guard, worldName, playerTier, narrative, actionClock }: W
   if (ec && ec.updatedTurn !== guard.turn) {
     now.patchEconomy({ index: stepIndex(ec.index, ec.phase, guard.turn, ec.worldName || 'w'), updatedTurn: guard.turn });
   }
-  const css = sanitizeWeatherCss(extractWeatherFxCss(reply));
-  if (css) now.setWeatherFx(now.weather, css);
   recordTurnChanges(before, { source: 'misc', turn: guard.turn, eventId: 'world:' + guard.turn, reason: '世界与时间演化' });
   if (applied > 0) useLedger.getState().append({
     turn: guard.turn, source: 'misc-phase', entity: 'misc', op: 'apply', ref: '杂项', outcome: 'applied', detail: `${applied} 项`,

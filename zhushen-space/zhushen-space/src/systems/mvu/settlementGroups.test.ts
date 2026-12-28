@@ -39,6 +39,22 @@ afterEach(() => {
   useGame.setState(useGame.getInitialState());
 });
 
+it('天气与样式同步结算，坏代码可单独跳过，坏天气不会把新样式写给上一轮', () => {
+  const css = '.wfx-ai>span:nth-child(2){background:linear-gradient(#234,#456)}';
+  const fx = op('/杂项/天气特效', css);
+  const valid = plan([fx, weather]);
+  expect(valid.plan.pending).toBeFalsy();
+  runStateTransaction('天气更新', valid.apply!);
+  expect(useMisc.getState()).toMatchObject({ weather: '雨', weatherFxKey: '雨', weatherFxCss: css });
+  const invalidCss = plan([op('/世界/天气', '星夜'), op('/杂项/天气特效', '.wfx-ai{background:url(http://example.org)}')]);
+  expect(invalidCss.issues?.map(i => i.indices)).toEqual([[1]]);
+  runStateTransaction('保留天气', invalidCss.apply!);
+  expect(useMisc.getState()).toMatchObject({ weather: '星夜', weatherFxKey: '', weatherFxCss: '' });
+  const invalidWeather = plan([op('/世界/天气', 42), fx, op('/世界/地点', '雪山·谷底')]);
+  expect(invalidWeather.issues?.map(i => i.indices)).toEqual([[0, 1]]);
+  expect(useMisc.getState()).toMatchObject({ weather: '星夜', weatherFxKey: '', weatherFxCss: '' });
+});
+
 it('任务和时钟仍然联动，旧经济操作被单独拦截且不写入行情', () => {
   const market = op('/经济/大宗/能源/行情', '外港柴煤供应吃紧');
   const time = op('/世界/时间', '第1天 11:00');

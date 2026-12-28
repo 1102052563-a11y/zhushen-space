@@ -17,6 +17,8 @@ import { normPhase, normSupply, normTrend, normCommodityKey, ECON_EVENT_CAP, typ
 import { CANON_STATIONS } from '../data/canonRoute';
 import { grantCanonAchievement } from './canonRoute';
 import { rethrowInStateTransaction } from './stateTransactionCore';
+import { extractWeatherFxCss } from './weatherFx';
+import { generatedWeatherCss } from './weatherEvolution';
 
 /* 杂项演化指令解析
    只认 timeLocation.* / addSmall|LargeSummary / addWorldEvent.. / T_ 任务 / ringAdvance
@@ -181,6 +183,7 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
   })();
   let n = 0;
   const lines = doTasks ? miscCommandLines(reply) : block.split('\n');
+  let weather: string | undefined;
   if (doWorld) {
     const proposed: Partial<Clocks> = {};
     for (const line of lines) {
@@ -300,7 +303,7 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
       }
       n++; continue;
     }
-    if (doWorld && (m = /^timeLocation\.weather\s*=\s*"([^"]*)"$/.exec(line)))      { M.setWeather(m[1]); n++; continue; }
+    if (doWorld && (m = /^timeLocation\.weather\s*=\s*"([^"]*)"$/.exec(line)))      { weather = m[1]; n++; continue; }
     // 本世界其他契约者人口：contractors(数量) 或 contractors(数量, "分布/变动说明")
     if (doWorld && (m = /^contractors\(\s*(\d+)\s*(?:,\s*"([\s\S]*?)"\s*)?\)$/.exec(line))) { M.setContractors(Number(m[1]), m[2] != null ? unquote(m[2]) : undefined); n++; continue; }
 
@@ -581,6 +584,13 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
     if (typeof event === 'string') opts.consumed?.add(event);
     tasksCreated++;
     n++;
+  }
+  // 等本块的世界名也落库后再绑定，避免孤立的附件写到上轮天气或乐园。
+  if (weather !== undefined) {
+    M.setWeather(weather);
+    const now = useMisc.getState();
+    const css = generatedWeatherCss(extractWeatherFxCss(reply), 'attachment');
+    if (css && weather.trim() && now.worldName && !isHomeWorld(now.worldName)) now.setWeatherFx(weather, css);
   }
   if (continuation && opts.allowContinuation !== false && continuation.id !== opts.preserveTaskId &&
       appendPublishedRing(useMisc.getState(), continuation)) n++;

@@ -16,9 +16,10 @@ const SFX: Record<string, string> = {
   dice: 'dice', hit: 'hit', crit: 'crit', block: 'block', heal: 'heal', msg: 'msg',
   fanfare: 'fanfare', levelup: 'levelup', coin: 'coin', slot: 'slot', win: 'win', open: 'open',
 };
-/* 环境循环音：weatherFx 的 kind → <file> 名（sun/overcast/none 无环境音） */
+/* 只使用已有的环境音文件。晴夜、极光、普通云层等默认静音。 */
 const AMBIENT: Record<string, string> = {
-  rain: 'amb-rain', thunder: 'amb-thunder', snow: 'amb-snow', wind: 'amb-wind', fog: 'amb-fog',
+  shower: 'amb-rain', blood: 'amb-rain', tempest: 'amb-thunder', frost: 'amb-snow', sand: 'amb-wind', mist: 'amb-fog',
+  wind: 'amb-wind',
 };
 const EXTS = ['mp3', 'wav', 'ogg'];   // 加载优先级：用户 mp3 > 自带 wav 占位 > ogg
 
@@ -90,7 +91,7 @@ export function setAmbient(kind: string): void {
   if (!settings.enabled || !settings.ambient) { stopAmbient(); return; }
   const file = AMBIENT[kind];
   if (!file) { stopAmbient(); return; }
-  if (ambientKey === kind && ambient) return;   // 已在放同一种
+  if (ambientKey === file && ambient) return;   // 相同音源无需重新播放
   // 天气会在 Howler 或音频文件加载期间切换。立即停旧天气，迟到的文件只留在缓存中。
   stopAmbient();
   const request = ambientRequest;
@@ -98,7 +99,7 @@ export function setAmbient(kind: string): void {
     .then((m) => request === ambientRequest ? load(m, file, true) : null)
     .then((h) => {
       if (!h || request !== ambientRequest || !settings.enabled || !settings.ambient) return;
-      ambient = h; ambientKey = kind;
+      ambient = h; ambientKey = file;
       const vol = clamp(settings.ambientVolume);
       try { h.volume(0); h.play(); h.fade(0, vol, 800); } catch { /* */ }
     })

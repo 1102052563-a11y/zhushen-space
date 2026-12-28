@@ -27,8 +27,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function loading(kind: string) {
-  const file = '/audio/amb-' + kind + '.mp3';
+async function loading(kind: string, sound = kind) {
+  const file = '/audio/amb-' + sound + '.mp3';
   setAmbient(kind);
   await vi.waitFor(() => expect(sounds.ready.has(file)).toBe(true));
   return async () => {
@@ -38,11 +38,11 @@ async function loading(kind: string) {
 }
 
 it('切换天气后先收到雪声，再收到雨声，迟到的雨声不能打断新天气', async () => {
-  const rain = await loading('rain');
-  const snow = await loading('snow');
+  const rain = await loading('shower', 'rain');
+  const snow = await loading('frost', 'snow');
   await snow();
   await rain();
-  setAmbient('snow');
+  setAmbient('frost');
   expect(sounds.play).toHaveBeenCalledExactlyOnceWith('/audio/amb-snow.mp3');
   expect(sounds.stop).not.toHaveBeenCalled();
   setAmbient('none');
@@ -50,19 +50,19 @@ it('切换天气后先收到雪声，再收到雨声，迟到的雨声不能打�
 });
 
 it('已经离开任务世界时，未完成的天气加载不能恢复播放', async () => {
-  const wind = await loading('wind');
+  const wind = await loading('sand', 'wind');
   setAmbient('none');
   await wind();
   expect(sounds.play).not.toHaveBeenCalled();
 });
 
 it('加载中关掉音效又重新开启，原请求失效；缓存可按新音量复用', async () => {
-  const fog = await loading('fog');
+  const fog = await loading('mist', 'fog');
   setAudioSettings({ enabled: false });
   setAudioSettings({ enabled: true, ambientVolume: 0.25 });
   await fog();
   expect(sounds.play).not.toHaveBeenCalled();
-  setAmbient('fog');
+  setAmbient('mist');
   await vi.dynamicImportSettled();
   expect(sounds.play).toHaveBeenCalledExactlyOnceWith('/audio/amb-fog.mp3');
   expect(sounds.fade).toHaveBeenCalledExactlyOnceWith(0, 0.25);

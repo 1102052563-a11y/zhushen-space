@@ -360,7 +360,7 @@ interface MiscState {
   nativeMvuFields?: { keys: string[]; value: unknown }[];
   turnCount: number;      // 本存档**累计总回合数**（持久化）：每次玩家发送 +1，跨任务世界/刷新/读档都不归零（进入世界会清空对话，故不能再用"对话里的用户消息数"当回合数）
   weather: string;
-  weatherFxCss: string;   // AI 为奇异天气生成的纯 CSS 顶栏特效（已 sanitize）
+  weatherFxCss: string;   // 杂项演化为当前天气生成的纯 CSS 顶栏特效（已 sanitize）
   weatherFxKey: string;   // 该 CSS 对应的天气串（按天气缓存；与当前天气失配则不用）
   paradiseTime: string;
   worldTime: string;
@@ -716,7 +716,8 @@ export const useMisc = create<MiscState>()(
       setStoryMemory: (storyMemory) => set({ storyMemory }),
       bumpWorldRevision: () => set(s => ({ worldRevision:s.worldRevision + 1 })),
       setTurnCount: (n) => set({ turnCount: Math.max(0, Math.floor(n) || 0) }),
-      setWeather: (w) => set({ weather: w }),
+      setWeather: (weather) => set(s => weather === s.weather && (!s.weatherFxKey || s.weatherFxKey === weather)
+        ? s : { weather, weatherFxKey: '', weatherFxCss: '' }),
       setWeatherFx: (key, css) => set({ weatherFxKey: key, weatherFxCss: css }),
       setTime: (patch, explicitEntry = false) => set((s) => {
         // 真·进入新任务世界 → 打结算边界戳（比 App 的 enteredNewWorld 更早、同回合生效）：此后完成的任务才算"本世界"。
@@ -731,6 +732,7 @@ export const useMisc = create<MiscState>()(
           paradiseTime: patch.paradiseTime ?? s.paradiseTime,
           worldTime: patch.worldTime ?? s.worldTime,
           worldName: patch.worldName ?? s.worldName,
+          ...(changedToNew || returnedHome ? { weatherFxKey: '', weatherFxCss: '' } : {}),
           // 切到新任务世界：清空旧世界难度戳（由 App 的 enteredNewWorld 钩子按进入时主角阶位重新锁定）+ 清空旧世界契约者人口（进新世界由杂项演化按世界观重设）
           ...(changedToNew ? { lastWorldSettleAt: Date.now() } : {}),
           // 回归时旧世界钱包即失效，不等下一次入场，也不把当地货币换成乐园币。

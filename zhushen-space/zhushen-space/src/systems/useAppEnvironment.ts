@@ -34,7 +34,8 @@ function updateDisplay(next: Settings, previous?: Settings) {
 
 function syncAmbient() {
   const { worldName, weather } = useMisc.getState();
-  setAmbient(weather && !isHomeWorld(worldName) ? parseWeather(weather).kind : 'none');
+  const kind = weather && !isHomeWorld(worldName) ? parseWeather(weather).kind : 'none';
+  setAmbient(kind === 'cloud' && /[风風飓]/.test(weather) ? 'wind' : kind);
 }
 
 // 只改根元素和声音引擎。设置变动不需要重绘游戏界面，也不需要反复挂载 BGM 播放器。
