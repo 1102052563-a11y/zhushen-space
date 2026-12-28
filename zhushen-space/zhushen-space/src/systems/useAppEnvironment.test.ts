@@ -72,20 +72,24 @@ it('挂载时应用现有设置，切换配色、护眼与字体后不重复注�
 it('同一天气下重开环境音、主开关均恢复当前天气，调音量不重播，回归乐园后停止', async () => {
   cleanups.push(bindPresentation());
   const audio = useSettings.getState().audio;
-  expect(setAmbient).toHaveBeenCalledExactlyOnceWith('rain');
+  expect(setAmbient).toHaveBeenCalledExactlyOnceWith('shower');
   for (const field of ['ambient', 'enabled'] as const) {
     useSettings.setState({ audio: { ...audio, [field]: false } });
     await Promise.resolve();
     vi.mocked(setAmbient).mockClear();
     useSettings.setState({ audio });
     await Promise.resolve();
-    expect(setAmbient).toHaveBeenCalledExactlyOnceWith('rain');
+    expect(setAmbient).toHaveBeenCalledExactlyOnceWith('shower');
   }
   useSettings.setState({ audio: { ...audio, ambientVolume: 0.2 } });
   await Promise.resolve();
   expect(setAmbient).toHaveBeenCalledTimes(1);
   useMisc.setState({ weather: '大雪' });
-  expect(setAmbient).toHaveBeenLastCalledWith('snow');
+  expect(setAmbient).toHaveBeenLastCalledWith('frost');
+  useMisc.setState({ weather: '流星雨' });
+  expect(setAmbient).toHaveBeenLastCalledWith('meteor');
+  useMisc.setState({ weather: '雷雨' });
+  expect(setAmbient).toHaveBeenLastCalledWith('tempest');
   useMisc.setState({ worldName: '轮回乐园' });
   expect(setAmbient).toHaveBeenLastCalledWith('none');
 });
