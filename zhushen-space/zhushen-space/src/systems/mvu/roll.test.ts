@@ -224,6 +224,42 @@ it.each(['off', 'builtin'] as const)('本楼报错重 Roll 只追加定位及修
   }
 });
 
+it.each(['off', 'builtin'] as const)('首轮重算同时发送天赋等级修正方式和本次玩家提醒 · %s', async strategy => {
+  useSettings.getState().setMvuBreak({ strategy, randomHeader: false });
+  const { confirm, row, send, restoreOpening } = setup('same');
+  row.mvu!.pending = 'MVU 首轮建档不完整，主角天赋第1项缺等级。请重 Roll 本楼 MVU。私密占位';
+  const reminder = '请核对创角天赋';
+  confirm.run(reminder);
+  await vi.waitFor(() => expect(restoreOpening).toHaveBeenCalledOnce());
+  expect(send).toHaveBeenCalledOnce();
+  const [, messages, opts] = send.mock.calls[0];
+  for (const rows of [messages, opts?.preparedForApi?.(ep) ?? messages]) {
+    const feedback = rows.find(m => m.role === 'user' && m.content.includes('【本楼 MVU 重算纠错】'))!.content;
+    expect(feedback).toContain('主角天赋第1项');
+    expect(feedback).toContain('不能填“无”');
+    expect(feedback).toContain('觉醒·Lv.1');
+    expect(feedback).toContain('replace /天赋/原名/等级');
+    expect(feedback).toContain('【玩家提醒】' + JSON.stringify(reminder));
+    expect(feedback).not.toMatch(/私密占位|第1条|请重 Roll/);
+  }
+});
+
+it('首轮天赋序号仅来自主角等级诊断，读回旧提示并拦截伪造序号', () => {
+  const floor = { pending: 'MVU 首轮建档不完整，主角天赋第2项缺名称、品级、类型、等级、备注；/主角档案 缺背景。' };
+  const first = rerollFeedback(7, floor);
+  expect(first.feedback).toContain('主角天赋第2项');
+  const failed = failedRoll(first.history, '主角天赋第3项应保留创角等级。私密占位');
+  const history = readRollHistory(JSON.parse(JSON.stringify(failed)))!;
+  const next = rerollFeedback(7, floor, history).feedback!;
+  expect(next).toMatch(/第1次重算.*主角天赋第3项.*原样保留/);
+  expect(next).not.toContain('私密占位');
+  expect(rerollFeedback(7, { pending: 'NPC 天赋第1项缺等级' }).feedback).not.toContain('主角天赋');
+  const legacy = readRollHistory({ id: 7, count: 0, problems: [{ attempt: 0, section: '', position: '', path: '', hint: 14 }] });
+  expect(rerollFeedback(7, {}, legacy).feedback).toContain('字段缺失或名称不合法');
+  Object.assign(history.problems[0], { talentLevelIndex: '私密占位' });
+  expect(readRollHistory(history)).toBeUndefined();
+});
+
 it.each(['无错误', '其他楼失败', '补档失败', '原错误已纠正'] as const)('无需纠错时重 Roll 仍使用原请求 · %s', async kind => {
   useSettings.getState().setMvuBreak({ strategy: 'off' });
   const { confirm, row, send, restore } = setup();

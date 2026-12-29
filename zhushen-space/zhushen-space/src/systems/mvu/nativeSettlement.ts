@@ -16,7 +16,7 @@ import type { PanelEntry } from '../panelHistory';
 import { syncDerivedVitals, vitalsBaseline } from '../playerVitals';
 import { statusClockMinutes, statusClockShift } from '../gameClock';
 import { expireStatuses } from '../statusCommands';
-import { isMvuOpening, validateOpeningProfile } from './openingProfile';
+import { isMvuOpening, prepareOpeningProfile } from './openingProfile';
 import { repairOpeningClock } from './openingClock';
 import { validateInitialNpcs } from './npcInitial';
 import { prepareCompanions } from './companionIntake';
@@ -44,7 +44,7 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   if (!opening && facts) preserveInquiryJob(facts.input, facts.story, data, after, repairs);
   if (opening) {
     repairOpeningClock(before.data, after, patch, repairs);
-    validateOpeningProfile(before.data, after);
+    prepareOpeningProfile(before.data, after, patch, repairs);
     validateInitialNpcs(data, after, before.data);
     const previous = row(data.主角档案).背景, profile = row(after.主角档案);
     if (typeof previous === 'string' && typeof profile.背景 === 'string' && previous !== profile.背景)

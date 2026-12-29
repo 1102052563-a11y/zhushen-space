@@ -43,7 +43,7 @@ import { planArrival } from './arrival';
 import { planQuests } from './quests';
 import { clockFormat } from '../gameClock';
 import { buildMvuSnapshot } from './snapshot';
-import { isMvuOpening, validateOpeningProfile } from './openingProfile';
+import { isMvuOpening, prepareOpeningProfile } from './openingProfile';
 import { repairOpeningClock } from './openingClock';
 import { validateInitialNpcs } from './npcInitial';
 
@@ -360,7 +360,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       checkAction(input, narrative, tradeBase, next, patch);
       filterQuestReceipts(current.data, next, input, narrative, repairs);
       if (opening) {
-        validateOpeningProfile(current.data, next);
+        prepareOpeningProfile(current.data, next, patch, repairs);
         validateInitialNpcs(current.data, next);
       }
       panelSkips.push(...trades.skipped);

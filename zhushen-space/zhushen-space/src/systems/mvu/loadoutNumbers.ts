@@ -1,7 +1,7 @@
 import { ITEM_GRADES } from '../../store/itemStore';
 import { targetScoreFor } from '../equipAscend';
 import { parseRealmParts } from '../npcGrowthGuard';
-import { normalizeSkillLevel, SKILL_RARITIES, TALENT_RARITIES } from '../skillLevelNorm';
+import { INITIAL_TALENT_LEVEL, normalizeSkillLevel, SKILL_RARITIES, TALENT_RARITIES } from '../skillLevelNorm';
 import type { AbilityBasis } from './abilityNumbers';
 import type { Data } from './castFields';
 
@@ -80,7 +80,7 @@ function talent(row: Data, numbers: Data, source: string, npc?: Npc) {
   if (rank < 0 && row.品级 !== '负面') return row;
   const attr = rank < 0 ? row.属性加成 : bonus(row, source, [1, 1, 2, 2, 3, 4, 5][rank], npc);
   const profile = text(row.类型) || (/能量|魔力|法力/.test(text(row.名称)) ? '能量类' : '技巧类');
-  return { ...fill(row, { 类型: profile, 等级: '觉醒·Lv.1', 属性加成: attr }),
+  return { ...fill(row, { 类型: profile, 等级: INITIAL_TALENT_LEVEL, 属性加成: attr }),
     数值: fill(numbers, { rarity: text(row.品级).toLowerCase(), profile, intensity: text(attr) || text(row.品级) + '级' }) };
 }
 

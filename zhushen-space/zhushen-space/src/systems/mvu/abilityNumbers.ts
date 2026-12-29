@@ -1,6 +1,6 @@
 import type { Skill, Talent } from '../../store/characterStore';
 import type { CombatEffect, CombatSpec, CombatTrigger, PassiveMod, TargetMode } from '../combatTags';
-import { SKILL_RARITIES, TALENT_RARITIES } from '../skillLevelNorm';
+import { INITIAL_TALENT_LEVEL, SKILL_RARITIES, TALENT_RARITIES } from '../skillLevelNorm';
 
 export interface AbilityBasis {
   tier: number;
@@ -298,7 +298,7 @@ export function quantifyTalent<T extends Trait>(t: T, basis = base): T {
   f.combat.channel = magic(s, basis) ? 'magic' : 'physical';
   const { numbers, attrBonus } = passiveAbility(f, t, s);
   const category = t.category || (/能量|魔力|法力/.test(t.name) ? '能量类' : '技巧类');
-  return { ...t, category, level: t.level || '觉醒·Lv.1', attrBonus,
+  return { ...t, category, level: t.level || INITIAL_TALENT_LEVEL, attrBonus,
     numeric: { ...t.numeric, kind: 'talent', rarity: t.rarity.toLowerCase(), profile: t.numeric?.profile || category,
       intensity: (!t.numeric?.mvu && t.numeric?.intensity) || numbers.metrics.map(m => m.label + m.value).join('、'), combat: f.combat, mvu: numbers } };
 }

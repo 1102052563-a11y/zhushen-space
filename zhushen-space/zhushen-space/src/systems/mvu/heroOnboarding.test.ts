@@ -250,6 +250,63 @@ it('首轮原始背景锁仍有效，补齐背景不代填其他缺项', () => {
   expect(hero().background).toBe(summary);
 });
 
+const talentPath = '/天赋/听潮/等级';
+function selectTalent(level?: string) {
+  enter();
+  useCharacters.getState().addTrait('B1', { name: '听潮', rarity: 'C', category: '技巧类', level,
+    effect: '听出三十米内船声', desc: '分辨船声', source: '开局自带' });
+}
+const talentInfo = [replace('/天赋/听潮/属性加成', '无'), replace('/天赋/听潮/备注', '无')];
+
+it.each([{ native: true, separate: true }, { strict: true, separate: true }, { relaxed: true, strict: true, separate: true },
+  { relaxed: true, separate: false }])('首轮已有天赋误填无等级时修正预览和落库，原回复不变 %o', policy => {
+  selectTalent();
+  const ops = [...complete, replace(talentPath, '无'), ...talentInfo];
+  const raw = code(ops), story = '你在大厅看到自己的天赋。';
+  let preview: VerifiedPatch | undefined;
+  const ready = prepareMvuSettlement(policy.separate ? story : story + raw, policy.separate ? { update: raw } : {},
+    opening, [], { ...policy, preview: patch => { preview = patch; } });
+  expect(ready.plan.pending).toBeUndefined();
+  expect(ready.issues ?? []).toEqual([]);
+  expect(preview?.operations[complete.length]).toMatchObject({ path: talentPath, op: 'replace', value: '觉醒·Lv.1' });
+  expect((ready.repairs ?? ready.receipt?.checks)?.join()).toContain('首轮天赋等级');
+  expect(useCharacters.getState().characters.B1.traits[0].level).toBeFalsy();
+  ready.apply!();
+  expect(code(ops)).toBe(raw);
+  expect(useCharacters.getState().characters.B1.traits).toMatchObject([
+    { name: '听潮', level: '觉醒·Lv.1', rarity: 'C', effect: '听出三十米内船声', attrBonus: '无', note: '无' },
+  ]);
+});
+
+it('开局重算遇到“无”保留创角等级，不放过擅改、重复写入和字段锁', () => {
+  selectTalent('觉醒·Lv.3');
+  const run = (...ops: object[]) => prepareMvuSettlement('在大厅。', { update: code([...complete, ...talentInfo, ...ops]) },
+    opening, [], { relaxed: true, strict: true });
+  const none = replace(talentPath, '无');
+  expect(run(replace(talentPath, '觉醒·Lv.1')).plan.pending).toContain('应保留创角等级');
+  expect(run(replace(talentPath, '觉醒·Lv.2'), none).plan.pending).toContain('等级');
+  useLocks.getState().lock(lkCharTrait('B1', '听潮', 'level'));
+  expect(run(none).plan.pending).toBeTruthy();
+  useLocks.getState().clearLocks();
+  const result = run(none);
+  expect(result.plan.pending).toBeUndefined();
+  result.apply!();
+  expect(useCharacters.getState().characters.B1.traits[0].level).toBe('觉醒·Lv.3');
+});
+
+it('首轮新天赋只修正明确填无的等级，其他必填项仍然校验', () => {
+  enter();
+  const run = (row: object) => prepareMvuSettlement('在大厅。', { update: code([...complete, insert('/天赋/-', row)]) },
+    opening, [], { relaxed: true });
+  const talent = { ...detailSamples.天赋, 等级: '无' };
+  expect(run({ ...talent, 等级: '待定' }).plan.pending).toContain('缺等级');
+  expect(run({ ...talent, 品级: '无' }).plan.pending).toContain('缺品级');
+  const result = run(talent);
+  expect(result.plan.pending).toBeUndefined();
+  result.apply!();
+  expect(useCharacters.getState().characters.B1.traits[0].level).toBe('觉醒·Lv.1');
+});
+
 it.each(['名称', ...Object.keys(talentFields)])('首轮天赋逐项拒绝缺少%s和占位符', key => {
   enter();
   const before = buildMvuSnapshot(opening).data;
@@ -299,6 +356,7 @@ it.each(['随正文', '独立更新', '重算', '正文参考'] as const)('首�
   expect(view.stats.full).toBe(true);
   expect(view.prompt).toContain('【首轮强制建档】');
   expect(view.prompt).toContain('主角缺初始天赋');
+  expect(view.prompt).toContain('未指定等级写“觉醒·Lv.1”');
   expect(view.prompt).toContain('首轮 NPC 必填清单');
   expect(view.prompt).not.toContain('未知留空');
   expect(view.data.主角档案).toMatchObject({ 身份: '', 职业: '', 外貌基底: '', 种族详情: '' });

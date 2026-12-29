@@ -40,6 +40,7 @@ function publicLocation(reason: string) {
 type Floor = Pick<NonNullable<ChatMessage['mvu']>, 'pending' | 'issues' | 'replayId'>;
 type Problem = {
   attempt: number; group?: string; section: string; position: string; path: string; hint: number;
+  talentLevelIndex?: number;
 };
 export type RollHistory = { id: number; replayId?: string; count: number; problems: Problem[] };
 const initialLimit = 6, retryLimit = 8;
@@ -51,14 +52,19 @@ function diagnostic(attempt: number, reason: string, group?: string, issue?: Mvu
   const number = reason.match(/第\s*([1-9]\d{0,5})\s*条/)?.[1];
   const indices = Array.isArray(issue?.indices) ? issue.indices.filter(i => Number.isSafeInteger(i) && i >= 0 && i < 999999).slice(0, 6) : [];
   const position = number || indices.map(i => i + 1).join('、');
+  // “第 N 项”是创角天赋序号，并非操作序号。单独保存数字，旧档的 advice 下标保持不变。
+  const talent = reason.match(/主角天赋第([1-9]\d{0,5})项(?:应保留创角等级|缺(?:(?:名称|品级|类型)、)*等级)/);
   return { attempt, group, section: section ? code + ' ' + section : /NPC|新人物/.test(reason) ? 'NPC' : '',
+    ...(talent && { talentLevelIndex: Number(talent[1]) }),
     position, path: publicLocation(reason), hint: advice.findIndex(([pattern]) => pattern.test(reason)) };
 }
 
 function describe(p: Problem) {
   const where = [p.section, p.position ? '第' + p.position + '条' : '', p.path].filter(Boolean).join(' ');
   const hint = advice[p.hint]?.[1] ?? '未通过校验。按变量表和正文核对操作对象、路径、字段与取值。';
-  return where ? where + ' · ' + hint : hint;
+  const level = p.talentLevelIndex ? '主角天赋第' + p.talentLevelIndex + '项的等级不能填“无”。已有有效创角等级须原样保留。' +
+    '创角等级缺失时按设定补齐，例如“觉醒·Lv.1”。补写已有天赋用 replace /天赋/原名/等级，不重复新增。' : '';
+  return (where ? where + ' · ' : '') + level + hint;
 }
 
 // 重放/恢复会经过本地存储。可选的诊断损坏时直接舍弃，不向模型转发任意文本。
@@ -71,6 +77,7 @@ export function readRollHistory(h?: RollHistory) {
         (p.group === undefined || typeof p.group === 'string' && /^\d+(,\d+)*$/.test(p.group)) &&
         sections.has(p.section) && typeof p.position === 'string' && /^(?:\d{1,6}(?:、\d{1,6}){0,5})?$/.test(p.position) &&
         typeof p.path === 'string' && publicLocation(p.path) === p.path &&
+        (p.talentLevelIndex === undefined || Number.isInteger(p.talentLevelIndex) && p.talentLevelIndex > 0 && p.talentLevelIndex < 1e6) &&
         Number.isInteger(p.hint) && p.hint >= -1 && p.hint < advice.length)) return h;
 }
 

@@ -6,6 +6,7 @@
 // 技能品级 7 档 / 天赋评级 D~SSS（与世界书一致）
 export const SKILL_RARITIES = ['普通', '精良', '稀有', '史诗', '传说', '奥义', '极境'];
 export const TALENT_RARITIES = ['D', 'C', 'B', 'A', 'S', 'SS', 'SSS'];
+export const INITIAL_TALENT_LEVEL = '觉醒·Lv.1';
 
 const SEP = '·・･•\\s|/,，、';   // level 串里常见的分隔符
 
