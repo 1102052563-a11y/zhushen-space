@@ -66,6 +66,11 @@ it.each(['配方更新', '升档标记'])('%s 写入后失败，配方和已处�
   expect(useCharacters.getState().characters.B1.subProfessions?.[0].recipes[0].progress).toBe(17);
 });
 
+it('未升档时，回顾成品和讨论制作不会请求配方演化', () => {
+  for (const story of ['你提到了雪茶。', '你请教如何制作雪茶。', '将制作的雪茶交给了队友。', '你收起刚在工坊冲泡的雪茶。'])
+    expect(prepareSubProfEvolution(story)).toBeUndefined();
+});
+
 it('升档与买成品相遇只改良，不给练习熟练度', () => {
   tree.addSubProfMastery('B1', '制茶师', 50);
   const plan = prepareSubProfEvolution('你买了雪茶成品。')!;

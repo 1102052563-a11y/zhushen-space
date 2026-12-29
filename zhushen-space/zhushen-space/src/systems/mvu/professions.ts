@@ -126,8 +126,6 @@ export function planProfessions(before: Data, after: Data, narrative = ''): () =
       if (p.基础增量 !== undefined) {
         if (!relaxed && narrative.trim()) check(practicedRecipe(narrative, r.name, sp.name, ids.size === 1),
           '本轮没有实际练习该配方，不能增加熟练度');
-        check(!mentions.length || !mentions.every(s => /(?:没有|并未|尚未|不曾|未能)(?:实际)?(?:制作|练习|使用|钻研|冲泡|试制|调制|炼制|锻造)/.test(s)),
-          '正文明确没有练习该配方，不能增加熟练度');
         const delta = boundedNumber(p.基础增量, r.name + '基础增量', 3, 20);
         steps.push(() => chars.bumpRecipe('B1', sp.name, r.name, Math.round(delta * m.growthMul)));
       }

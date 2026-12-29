@@ -49,6 +49,15 @@ const patch = (before: Row, ops: object[]) => parseMvuReply('<UpdateVariable><An
   JSON.stringify(ops) + '</JSONPatch></UpdateVariable>', before);
 
 describe('按剧情发送副职业与势力', () => {
+  it('点名施展技法即可发送副职业，使用成品不会带出制作规则', () => {
+    setup();
+    chars.addRecipe('B1', '鉴定', { name: '材质辨识', id: 'R21', progress: 30 });
+    chars.addRecipe('B1', '侦查', { name: '足迹追踪', id: 'R22', progress: 30 });
+    const { send } = snapshot();
+    expect(keys(send('使用材质辨识').data.副职业)).toEqual(['鉴定']);
+    expect(keys(send('', '你发动「足迹追踪」。').data.副职业)).toEqual(['侦查']);
+    expect(keys(send('我使用一瓶初级治疗药剂').data.副职业)).toEqual([]);
+  });
   it('没有已解锁职业时，提及制作也不发送空组或其规则', () => {
     const { data, rules } = snapshot().send('炼金并学习锻造配方');
     expect(publicMvuData(data)).toEqual({});

@@ -135,10 +135,7 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
     } else {
       check(amount > 0 && quantity === amount, name + '新物品与成交数量不符');
       const key = itemKey(name);
-      check(!facilityGranted.some(g => {
-        const known = itemKey(g);
-        return known === key || (known.length >= 2 && key.length >= 2 && (known.includes(key) || key.includes(known)));
-      }), name + '已由设施发放，不能重复购买');
+      check(!facilityGranted.some(g => itemKey(g) === key), name + '已由设施发放，不能重复购买');
     }
     checks.push(() => {
       const found = useItems.getState().items.filter(it => old ? it.id === id : itemKey(it.name) === itemKey(name));

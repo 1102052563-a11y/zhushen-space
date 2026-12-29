@@ -2,6 +2,7 @@ import { useItems } from '../store/itemStore';
 import { pickTargetItem } from './stateParser';
 import type { CharCommand, ItemCommand, StateUpdate } from './stateParser';
 import { replayedAllocation, type PanelEntry, type PanelTarget } from './panelHistory';
+import { practicedRecipe } from './recipePractice';
 
 type Row = Record<string, unknown>;
 const key = (s: unknown) => String(s ?? '').normalize('NFKC').replace(/[\s·•・\-—_,，.。、|｜【】〔〕「」『』〈〉（）()]/g, '').toLowerCase();
@@ -11,31 +12,69 @@ const fresh = /重新|(?<!不)再(?:次|用|吃|喝|花|买|付|卖|消耗|获�
 const spending = /交给|交付|出售|卖出|交易|喝下|服下|服用|吞下|使用|用掉|消耗|丢弃|分解|销毁|赠送|吃掉/;
 const receiving = /买下|购买|再买|购得|捡到|拾取|获得|掉落|领取|交给你|送给你|奖励/;
 const cleanStory = (s: string) => s.replace(/<(?:state|edit|upstore|think|UpdateVariable)\b[^>]*>[\s\S]*?<\/(?:state|edit|upstore|think|UpdateVariable)>/gi, '');
+const past = /回顾|回忆|回想|复述|此前|之前|先前|上次|上回|方才|刚才|刚刚|已结算/;
+const again = /又|另|再|新一|本次|本轮|重新|继续/;
+const noFee = /(?:无需|不用|不必|免于|没有|并未|尚未|不|未|拒绝)(?:需要|用)?(?:再(?:次)?|另行|额外|继续)?(?:支付|缴纳|付|花费|扣除|扣款|收费)|免费|免单/;
+
+// “回顾上次入库，支付100，随后又调制一瓶”中的100仍属上次。新动作只能引用自己的金额。
+function currentActions(text: string) {
+  return text.replace(/(?<=\d)[,，](?=\d{3}(?!\d))/g, '').split(/[。！？\n；;]/).flatMap(sentence => {
+    let history = false;
+    return sentence.split(/[，,]|(?:但|随后|接着|然后|转而)(?=又|再|我|你|重新)/).filter(part => {
+      if (past.test(part)) history = true;
+      else if (again.test(part)) history = false;
+      return part && !history;
+    });
+  });
+}
 
 // 只保护已经执行的同向变动。获得药剂后在剧情中服用、卖出刚合成的剑等反向动作仍可正常结算。
 export function panelGuard(events: readonly PanelEntry[] = [], input = '', story = '') {
   const items = events.flatMap(e => e.items);
   const learned = events.flatMap(e => e.facts ?? []).flatMap(f => f.target ? [f.target] : []);
   const coins = events.flatMap(e => e.coins);
-  const clauses = cleanStory(story).split(/[。！？\n；]/);
+  const prose = cleanStory(story);
+  const clauses = prose.split(/[。！？\n；]/);
+  const orders = currentActions(input), actions = currentActions(prose);
+  // 一炉的产物、扣料和熟练度共用同一份“再次制作”证据，不靠“获得”“使用”猜两次。
+  // 回顾旧批次、交付成品或仅喝药都不是开新炉。配方名本身也可能包含“制作”。
+  const workshop = events.filter(e => e.source === '合成入库');
+  const repeated = workshop.filter(e => {
+    const names = new Set(e.items.filter(i => i.delta > 0).map(i => i.name));
+    for (const fact of e.facts ?? []) if (fact.target?.kind === '配方') names.add(fact.target.name);
+    return [...names].some(name => {
+      const making = (s: string) => {
+        if (!name || !s.includes(name)) return false;
+        const action = s.replaceAll(name, '◆');
+        return /制作|制造|制成|制出|合成|调配|调制|炼制|炼成|锻造|打造|烹饪|再做|再炼|再制|重做|做好|做了/.test(action)
+          && !/回顾|回忆|刚[刚才]?|此前|之前|先前|上次|方才|已经|已在|尚未|没有|并未|并不|不再|打听|询问|(?:制作|制造|合成|制成|炼制|调配|打造)的[「【]?◆/.test(action)
+          && practicedRecipe(s, name, '');
+      };
+      if (actions.some(s => again.test(s) && making(s))) return true;
+      return orders.some(making) && !actions.some(s => s.includes(name) &&
+        /(?:不再|没有|并未|尚未|拒绝)(?:再次)?(?:做|制|合成|调制|调配|炼制|打造)/.test(s));
+    });
+  });
   const action = (name: string, gain: boolean) => {
+    if (repeated.some(e => e.items.some(i => key(i.name) === key(name) && (gain ? i.delta > 0 : i.delta < 0)))) return true;
     const matches = gain ? receiving : spending;
-    const direct = (s: string) => s.includes(name) && matches.test(s);
-    if (direct(input) && (!sourceWord.test(input) || fresh.test(input))) return true;
-    return clauses.some(s => direct(s) && (fresh.test(s) || (!sourceWord.test(s) && (gain
+    const direct = (s: string) => s.includes(name) && matches.test(s) && !/不再|并未|尚未|没有/.test(s);
+    if (orders.some(s => direct(s) && (!sourceWord.test(s) || fresh.test(s)))) return true;
+    return actions.some(s => direct(s) && (fresh.test(s) || (!sourceWord.test(s) && (gain
       ? /买下|购得|捡到|拾取|掉落|交给你|送给你|任务奖励|战利品/.test(s)
       : /喝下|吞下|服下|服用|吃掉|交付|转交|丢弃|销毁|卖出|赠送|出售/.test(s)))));
   };
   function learnedBefore(kind: PanelTarget['kind'], name: unknown, profession?: unknown, owner = 'B1') {
     if (typeof name !== 'string' || !name || !learned.some(t => t.kind === kind && (t.owner ?? 'B1') === owner &&
       key(t.name) === key(name) && (kind !== '配方' || key(t.profession) === key(profession)))) return false;
-    const byWorkshop = kind === '配方' && events.some(event => event.source === '合成入库' &&
-      event.facts?.some(f => f.target?.kind === '配方' && key(f.target.name) === key(name) && key(f.target.profession) === key(profession)));
-    if (byWorkshop) {
-      const practice = /(?:尝试|继续|重新|再次|再做|再来|再炼|再制|练习|研究|改良|制造|钻研|制作|调配|炼制|锻造|打造|烹饪)/;
-      const newBatch = (s: string) => s.includes(name) && practice.test(s) &&
-        !/回顾|回忆|刚[刚才]?|此前|之前|先前|上次|方才|已经|已在|尚未|没有|并未|并不|不再|打听|询问/.test(s);
-      if (!newBatch(input) && !clauses.some(s => newBatch(s) && /又|另|再|新一|本次/.test(s))) return true;
+    if (kind === '配方') {
+      const batches = workshop.filter(e => e.facts?.some(f => f.target?.kind === '配方' &&
+        (f.target.owner ?? 'B1') === owner && key(f.target.name) === key(name) && key(f.target.profession) === key(profession)));
+      if (batches.some(e => repeated.includes(e))) return false;
+      const practice = (s: string) => (!sourceWord.test(s) || fresh.test(s)) &&
+        (!batches.length || /练习|钻研|研究|改良/.test(s.replaceAll(name, ''))) &&
+        practicedRecipe(s, name, String(profession ?? ''));
+      return !practice(input) && !clauses.some(practice);
     }
     const newPractice = (s: string) => s.includes(name) && (!sourceWord.test(s) || fresh.test(s)) &&
       /制作|研制|制成|练习|实战|钻研|研究|突破|再(?:次)?(?:学习|升级|提升|进阶|领悟)|晋升|进化|再做|再炼|调配|炼制|改良/.test(s);
@@ -58,16 +97,23 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     values.length > 1 && values.reduce((n, x) => n + x, 0) === delta);
   function currency(name: string, delta: number, reason = '') {
     if (!same(coins.filter(c => c.name === name).map(c => c.delta), delta)) return false;
-    if (sourceWord.test(reason) && !fresh.test(reason)) return true;
     const independent = (s: string) => {
-      if (!s || sourceWord.test(s) && !fresh.test(s)) return false;
-      const amounts = [...s.replace(/(?<=\d)[,，](?=\d{3}(?!\d))/g, '').matchAll(/(\d+)\s*(乐园币|灵魂钱币|魂币)?/g)];
-      if (!amounts.some(m => Number(m[1]) === Math.abs(delta) && (!m[2] || m[2] === name ||
-        m[2] === '魂币' && name === '灵魂钱币'))) return false;
-      return (delta < 0 ? /购买|买下|再买|再付|支付|付给|花费|门票|车费|路费|服务费|住宿费|入场费|打赏|扣除/
+      if (!s || delta < 0 && noFee.test(s)) return false;
+      if (sourceWord.test(s) && !fresh.test(s) && !/又(?:在|到|去|回到)?工坊|又(?:支付|调制|调配|制作|合成)/.test(s)) return false;
+      const amounts = [...s.matchAll(/(\d+)\s*(乐园币|灵魂钱币|魂币)?/g)];
+      if (!amounts.some(m => {
+        if (Number(m[1]) !== Math.abs(delta)) return false;
+        if (m[2]) return m[2] === name || m[2] === '魂币' && name === '灵魂钱币';
+        // 支付未标币种时金额必须紧跟付款动作或费用名称，不能拿“调制100瓶”里的数量当费用。
+        return delta > 0 || /(?:支付|付|付费|付款|缴纳|花费|门票|车费|路费|服务费|住宿费|入场费|打赏|扣除)(?:了)?\s*$/.test(s.slice(0, m.index));
+      })) return false;
+      return (delta < 0 ? /购买|买下|再买|再付|支付|付给|付费|付款|缴纳|花费|门票|车费|路费|服务费|住宿费|入场费|打赏|扣除/
         : /出售|卖出|报酬|任务奖励|奖励金|战利品|收取|收款|赏金|收入/).test(s);
     };
-    return !(independent(input) || clauses.some(independent) || independent(reason));
+    if (actions.some(independent)) return false;
+    if (delta < 0 && actions.some(s => noFee.test(s))) return true;
+    if (sourceWord.test(reason) && !fresh.test(reason)) return true;
+    return !(orders.some(independent) || currentActions(reason).some(independent));
   }
 
   function blocked(cmd: ItemCommand) {
@@ -184,7 +230,7 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
   const allocation = (turn: number, label: string, current: number, proposed: number) =>
     replayedAllocation(events, turn, label, current, proposed, story, input);
 
-  function stripMvu(before: Row, next: Row, matchedTrades?: PanelEntry[]) {
+  function stripMvu(before: Row, next: Row, matchedTrades?: PanelEntry[], native = false) {
     const skipped = new Set<string>();
     const base = before.基础属性, attrs = next.基础属性;
     const turn = object(before.杂项) && before.杂项._累计回合;
@@ -218,16 +264,25 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
       if (!object(prev) || !object(now)) continue;
       for (const id of new Set(items.map(i => i.id))) {
         const old = prev[id], row = now[id];
-        if (!object(row) || !object(old)) continue;
+        if (!object(old)) continue;
         const matches = items.filter(i => i.id === id);
         const last = matches.at(-1)!;
         if (old.名称 !== last.name || traded.has(id)) continue;
+        const amounts = matches.map(i => i.delta);
+        if (!object(row)) {
+          if (!Object.hasOwn(now, id) && old.数量 === last.left && same(amounts, -last.left) && !action(last.name, false)) {
+            now[id] = old;
+            skipped.add(last.name + '数量');
+          }
+          continue;
+        }
         if (old.数量 === last.left && typeof row.数量 === 'number' &&
+            (!native || same(amounts, row.数量 - last.left)) &&
             matches.some(i => i.delta * (Number(row.数量) - last.left) > 0) && !action(last.name, row.数量 > last.left)) {
           row.数量 = old.数量;
           skipped.add(last.name + '数量');
         }
-        if (matches.some(i => i.changed || i.delta > 0)) {
+        if (matches.some(i => i.changed || !native && i.delta > 0)) {
           for (const k of ['评分', '效果', '词缀', '攻防', '外观', '简介', '品级']) {
             if (typeof row[k] === 'string' && typeof old[k] === 'string' && row[k] !== old[k] &&
                 !clauses.some(s => s.includes(last.name) && /进化|觉醒|附魔|蜕变|淬炼|受损|破损|磨损|损坏|修复|耐久下降/.test(s))) {
@@ -253,6 +308,7 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         next[k] = list.filter((row, i) => {
           if (traded.has('/' + k + '/' + i)) return true;
           if (!object(row) || !blocked({ type: 'createItem', data: { name: row.名称 }, raw: '' })) return true;
+          if (native && (indexed || !same(items.filter(t => key(t.name) === key(row.名称)).map(t => t.delta), Number(row.数量 ?? 1)))) return true;
           if (indexed) throw Error('交易引用与面板重复入库冲突，请核对新增行编号');
           skipped.add(String(row.名称));
           return false;
@@ -261,5 +317,6 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     }
     return [...skipped].map(s => '面板已结算，跳过重复更新 · ' + s);
   }
-  return { blocked, state, stripMvu, character, allocation };
+  const freshGrant = (name: string) => items.some(i => i.delta > 0 && key(i.name) === key(name) && action(i.name, true));
+  return { blocked, state, stripMvu, character, allocation, freshGrant };
 }

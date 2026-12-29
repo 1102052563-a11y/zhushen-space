@@ -4,6 +4,7 @@ import { skillTreeProgress, useSkillTree } from '../store/skillTreeStore';
 import type { InventoryItem } from '../store/itemStore';
 import { inspectLearnedRecipe, learnedMode } from './craftLearned';
 import { isUnlocked } from './skillTree';
+import { usesTechnique } from './recipePractice';
 
 const lesson = /练习|训练|传承|请教|导师|师傅|拜师|修行|修炼|指导|指点|研习|领悟|教学|学习|传授/;
 const work = /制作|炼制|调配|调制|打造|锻造|烹饪|尝试|鉴定|医治|诊断|侦查|侦察|检定|施展|练习|施救|钻研|研究|改良|使用技法/;
@@ -27,7 +28,7 @@ export function playerProfessionLines(jobs: SubProfession[], limit: number, inpu
     const recipes = [...(sp.recipes ?? [])].sort((a,b) => Number(matches(b)) - Number(matches(a)));
     const list = recipes.slice(0,6).map(r => safe(r.name) + '(' + (r.progress ?? 0) + '%' +
       (label(r) ? '·' + label(r) : '') + ')').join('、');
-    const detail = !work.test(input) ? [] : recipes.filter(matches).slice(0,2).map(r => {
+    const detail = recipes.filter(r => matches(r) && (work.test(input) || usesTechnique(input, r.name, sp.name))).slice(0,2).map(r => {
       if (!learnedMode(sp.name)) return '技法「' + safe(r.name) + '」' + safe(r.output || r.desc, 120) +
         '。随行动检定，按现有能力与情境判结果，不生成工坊物品或重复叠加属性。';
       const check = inspectLearnedRecipe(sp.name,r,inventory);
@@ -77,7 +78,8 @@ export function currentGrowthContext(input: string, inventory: InventoryItem[]) 
   const owner = useCharacters.getState().characters.B1;
   const jobs = owner?.subProfessions ?? [], skills = owner?.skills ?? [];
   const lines = [growthDirection(input, inventory, jobs, skills)];
-  const action = work.test(input) || lesson.test(input) || task.test(input);
+  const action = work.test(input) || lesson.test(input) || task.test(input) ||
+    jobs.some(sp => sp.recipes?.some(r => usesTechnique(input, r.name, sp.name)));
   if (action && !/买下|购买|出售|卖掉|售出|交易成品/.test(input)) {
     const relevant = jobs.flatMap(job => {
       const recipes = (job.recipes ?? []).filter(r => r.name && input.includes(r.name));

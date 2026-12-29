@@ -222,7 +222,7 @@ function reconcileGrants(next: Data, granted: readonly string[]) {
     next[key] = rows.filter(row => {
       const name = itemKey(field(row, '名称'));
       if (!name) return true;
-      if (known.some(k => k === name || (k.length >= 2 && name.length >= 2 && (k.includes(name) || name.includes(k))))) return false;
+      if (known.includes(name)) return false;
       if (key === '新增物品') ordinary.add(name);
       else if (ordinary.has(name)) throw Error('同一物品不能同时加入普通背包和装备');
       return true;
@@ -342,15 +342,17 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
         repairCastReturn(next, verified, narrative, repairs);
       const { tradeBase, patch } = prepareLocalCurrency(current.data, next, !!arrival, verified, repairs, narrative);
       const panelTrades: PanelEntry[] = [];
-      const panelSkips = panelGuard(useItems.getState().panelEvents, input, narrative).stripMvu(current.data, next, panelTrades);
-      const trades = planTrades(tradeBase, next, narrative, facilityGranted, patch);
+      const guard = panelGuard(useItems.getState().panelEvents, input, narrative);
+      const panelSkips = guard.stripMvu(current.data, next, panelTrades);
+      const priorGrants = facilityGranted.filter(name => !guard.freshGrant(name));
+      const trades = planTrades(tradeBase, next, narrative, priorGrants, patch);
       checkAction(input, narrative, tradeBase, next, patch);
       if (opening) {
         validateOpeningProfile(current.data, next);
         validateInitialNpcs(current.data, next);
       }
       panelSkips.push(...trades.skipped);
-      reconcileGrants(next, facilityGranted);
+      reconcileGrants(next, priorGrants);
       const part = (before: Data) => Object.fromEntries(Object.keys(before).map(key => [key, next[key]]));
       const game = planMvuGameChanges(current.base, part(current.base), input, narrative, trades.soldIds, entryWorld, repairs);
       const local = itemKey(field(next.世界, '当地货币名'));

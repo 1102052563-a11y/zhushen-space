@@ -55,6 +55,10 @@ it.each([false,true])('正式正文入口按行动提供目标、缺料和技法
   expect(send('购买试制药水')).not.toContain('本次相关手艺');
   chars.addRecipe('B1','医术',{name:'战地包扎',id:'med',output:'尝试止血'});
   expect(send('使用技法战地包扎')).toContain('尝试止血');
+  expect(send('我使用战地包扎给伤者止血')).toContain('尝试止血');
+  chars.addRecipe('B1','鉴定',{name:'材质辨识',id:'app',output:'辨认材质'});
+  expect(send('我对戒指使用材质辨识')).toContain('辨认材质');
+  expect(send('我使用试制药水')).not.toContain('还缺');
   expect(send('普通休息')).toBe('');
 });
 

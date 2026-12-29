@@ -1,4 +1,5 @@
 import { selectFactions } from './contextFactions';
+import { usesTechnique } from '../recipePractice';
 import { compactMap, entries, matcher, object, relevance, selectKeys, type Row } from './contextRows';
 import type { ContextSelection } from './contextTypes';
 
@@ -56,6 +57,7 @@ function professionMatches(text: string) {
     if (known(name) || known(p._配方称呼 ?? p.recipeLabel)) return true;
     if (known(name.replace(/(?:术士|师|术)$/, ''), inWork)) return true;
     if (specialties.some(([job, action]) => job.test(name) && action.test(text))) return true;
+    if (entries(p.配方).some(([id, r]) => usesTechnique(text, String(r._名称 ?? id), name))) return true;
     // 商品名和配方常同名。仅购买、出售或携带成品不启用制作规则。
     if (!making) return false;
     if (Array.isArray(p.recipes)) return p.recipes.some(r => known(object(r).name, inWork) || known(object(r).id, inWork));

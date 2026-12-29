@@ -9,6 +9,9 @@ import { applyNativeCast, nativeCastData, validateNativeArchives } from './nativ
 import { applyNativeWorld } from './nativeWorld';
 import { addNativeFields, saveNativeFields } from './nativeFields';
 import { useMisc } from '../../store/miscStore';
+import { useItems } from '../../store/itemStore';
+import { panelGuard } from '../panelGuard';
+import type { PanelEntry } from '../panelHistory';
 import { syncDerivedVitals, vitalsBaseline } from '../playerVitals';
 import { statusClockMinutes, statusClockShift } from '../gameClock';
 import { expireStatuses } from '../statusCommands';
@@ -25,6 +28,11 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   nativeCastData(data);
   addNativeFields(data);
   const { after, patch, errors } = nativePatch(data, raw);
+  // 原生仍直接落盘。仅对能对应到本次行动前真实面板收据的重复记账做去重。
+  const events = useItems.getState().panelEvents;
+  const panelTrades: PanelEntry[] = [];
+  const panelSkips = events.length
+    ? panelGuard(events, facts?.input, facts?.story).stripMvu(data, after, panelTrades, true) : [];
   const capture = prepareCompanions(data, after, facts?.story ?? '', errors, true);
   validateNativeArchives(data, after);
   const paths = patch.operations.flatMap(op => op.op === 'move' ? [op.from, op.to] : [op.path]);
@@ -43,6 +51,7 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   preview?.(patch);
   return {
     native: true, opening, before, commands: '', plan: { native: true }, entryWorld, energyWritten: paths.includes('/主角/法力值'), sourceWritten: paths.includes('/主角/世界之源'),
+    panelSkips, panelTrades,
     receipt: { changes: ['原生模式 · ' + patch.operations.length + ' 条变量指令'], checks: [...errors, ...repairs], gaps: [] },
     apply() {
       const old = useMisc.getState();
