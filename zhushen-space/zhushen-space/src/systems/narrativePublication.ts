@@ -5,6 +5,7 @@ import { useItems } from '../store/itemStore';
 import { useMp } from '../store/multiplayerStore';
 import { usePlayer } from '../store/playerStore';
 import { useMisc } from '../store/miscStore';
+import { failedRoll, publishedRoll } from './mvu/rerollFeedback';
 import { useMvuRollFailure } from '../store/mvuRollFailure';
 import type { TextGenPreset } from '../store/settingsStore';
 import { pushSceneNotice } from './allocNotice';
@@ -318,6 +319,12 @@ export function createNarrativePublication(ctx: Publication) {
       ...(!rejected && reroll?.selection ? { retry: { original: reroll.selection.original, response: reroll.selection.response,
         indices: reroll.selection.indices, ...(reroll.selection.manual && { manual: true }) } } : {}),
       ...(!mvu.plan.pending && mvu.receipt ? { receipt: mvu.receipt } : {}) };
+    if (reroll?.history && record) {
+      const history = rejected
+        ? failedRoll({ ...reroll.history, id: target.id, replayId: record.replayId }, rejected, reroll.selection?.indices.join())
+        : publishedRoll(reroll.history, target.id, record, !!reroll.selection);
+      useMvuRollFailure.setState({ history });
+    }
     setMessages(rows => placeNarrative(rows, target, result, record, reroll, settlementReceipt));
     lastNarrativeRef.current = result.evolution;
     if (parsed.mvu && mvu) reportMvuSettlement(parsed.mvu, mvu, rolledBack);

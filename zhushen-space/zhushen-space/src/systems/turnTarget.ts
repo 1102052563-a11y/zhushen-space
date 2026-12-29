@@ -1,7 +1,8 @@
 import type { ChatMessage } from './chatMessage';
 import { lastRow } from './recentNarrative';
 
-export type ConfirmAction = { title: string; desc: string; run(): void;
+export type ConfirmAction = { title: string; desc: string; run(reminder?: string): void;
+  mvuReroll?: 'whole' | 'module';
   preview?: { fixes: string[]; updates: string[]; skipped?: string[]; refinement?: boolean };
 };
 export type TurnConfirmation = ConfirmAction & { turn: number; current(): boolean };
@@ -31,11 +32,12 @@ export function confirmTurn(action: ConfirmAction, turn: number, current: () => 
   let consumed = false;
   return {
     ...action, turn, current,
-    run() {
+    run(reminder) {
       if (consumed) return;
       consumed = true;
       if (!current()) return changed();
-      action.run();
+      if (action.mvuReroll) action.run(reminder?.trim() || undefined);
+      else action.run();
     },
   };
 }

@@ -72,7 +72,8 @@ export type MvuBaseline = Pick<ReturnType<typeof buildMvuSnapshot>, 'data' | 'ru
   // 独立更新失败时已由正文写入的敌人。仅本地修复对账时使用，重算仍读行动前原始数据。
   pendingEnemies?: Record<string, unknown>;
 };
-export type MvuReroll = { code: string; selection?: ModuleRetry; checkpoint?: string } & Pick<ChatMessage, 'content' | 'raw' | 'think' | 'images'>;
+export type MvuReroll = { code: string; selection?: ModuleRetry; checkpoint?: string;
+  history?: import('./rerollFeedback').RollHistory } & Pick<ChatMessage, 'content' | 'raw' | 'think' | 'images'>;
 export interface MvuSettlement {
   separate?: boolean;
   opening?: boolean;

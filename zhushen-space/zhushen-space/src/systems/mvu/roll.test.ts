@@ -13,6 +13,8 @@ import { extractDndChoices } from '../dndChoices';
 import { readRecalculation } from '../turnReplay';
 import { getResumeFlag, PENDING_REVAR_KEY } from '../resumeFlag';
 import { buildMvuSnapshot } from './snapshot';
+import { failedRoll, publishedRoll, readRollHistory, rerollFeedback } from './rerollFeedback';
+import { issue } from './settlementGroups';
 import { captureContext } from './context';
 
 const defaults = useSettings.getState();
@@ -23,7 +25,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   useSettings.setState(defaults, true);
   useVariableMode.getState().setMode('standard');
-  useMvuRollFailure.setState({ failure: undefined });
+  useMvuRollFailure.setState({ failure: undefined, history: undefined });
   localStorage.clear();
   sessionStorage.clear();
 });
@@ -71,7 +73,8 @@ function setup(opening?: 'same' | 'edited', selected?: string) {
   actions.reRollMvu(6, selected ? 0 : undefined);
   expect(send).not.toHaveBeenCalled();
   const confirm = show.mock.calls[0][0]!;
-  return { state, turns, row, send, restore, error, confirm, restoreOpening, protect };
+  const again = () => { actions.reRollMvu(6); return show.mock.calls.at(-1)![0]!; };
+  return { state, turns, row, send, restore, error, confirm, restoreOpening, protect, again };
 }
 
 it('备份写入失败时不动现场，也不激活回退', async () => {
@@ -183,11 +186,12 @@ it.each([true, false])('单组重算仅修正指定路径，回退前拒绝越�
   send.mockImplementationOnce(async () => ({ content, api: ep }));
   useMvuRollFailure.setState({ failure: { id: 6, code: '旧候选', reason: '无效字段：已装备', group: accepted ? '1' : '0' } });
   expect(confirm.title).toContain('只重算');
-  confirm.run();
+  expect(confirm.mvuReroll).toBe('module');
+  confirm.run('只核对用药量');
   await vi.waitFor(() => accepted ? expect(restore).toHaveBeenCalledOnce() :
     expect(error).toHaveBeenCalledWith(expect.stringContaining('超出所选范围')));
   expect(send).toHaveBeenCalledOnce();
-  expect(send.mock.calls[0][1].some(row => row.content.includes('只重算失败模块') && row.content.includes('生命值越界'))).toBe(true);
+  expect(send.mock.calls[0][1].some(row => row.content.includes('只核对用药量') && row.content.includes('只重算失败模块') && row.content.includes('生命值越界'))).toBe(true);
   expect(send.mock.calls[0][1].some(row => row.content.includes('物品误填已装备'))).toBe(accepted);
   if (!accepted) {
     expect(useMvuRollFailure.getState().failure?.group).toBe('1');
@@ -245,4 +249,68 @@ it('同楼重算失败后即使原楼没有错误，下次也提示上一次失�
   const prompt = send.mock.calls[0][1].map(m => m.content).join('');
   expect(prompt).toContain('第15条 /NPC · 性格详情出现冲突');
   expect(prompt).not.toContain('/NPC/某人');
+});
+
+it('连续重算保留首次错误和不同阶段失败，关闭提示不丢失，玩家提醒只发一次', async () => {
+  useSettings.getState().setMvuBreak({ strategy: 'off' });
+  const { confirm, row, send, turns, again, restore } = setup();
+  row.mvu!.replayId = 'scenario-a';
+  row.mvu!.pending = '新人物性格详情冲突，隐私内容';
+  const note = '漏了药剂\n请核对数量';
+  send.mockResolvedValueOnce({ api: ep, content: '<UpdateVariable>半截' })
+    .mockRejectedValueOnce(Error('HTTP 502 ' + ep.apiKey));
+  expect(confirm.mvuReroll).toBe('whole');
+  confirm.run('  ' + note + '  ');
+  await vi.waitFor(() => expect(turns.busy).toBe(false));
+  useMvuRollFailure.setState({ failure: undefined });
+  again().run('   ');
+  await vi.waitFor(() => expect(turns.busy).toBe(false));
+  again().run();
+  await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce());
+  const prompts = send.mock.calls.map(([, messages]) => messages.map(m => m.content).join('\n'));
+  expect(prompts).toHaveLength(3);
+  expect(prompts[0]).toContain('【玩家提醒】' + JSON.stringify(note));
+  expect(prompts[1]).toContain('第1次重算');
+  expect(prompts[2]).toMatch(/首次生成.*性格详情出现冲突[\s\S]*第1次重算[\s\S]*第2次重算.*没有收到完整/);
+  expect(prompts.slice(1).join('')).not.toMatch(/漏了药剂|玩家提醒|隐私内容|半截|mock-secret/);
+  const raw = getResumeFlag(PENDING_REVAR_KEY)!;
+  expect(raw).not.toMatch(/漏了药剂|半截|mock-secret/);
+  expect(readRecalculation(raw, 2).mvu?.reroll?.history?.count).toBe(2);
+});
+
+it('模块间隔离错误，完整重算带上所有原因，跨楼与切档不复用', () => {
+  const floor = { replayId: 'A', issues: [
+    issue(300, '物品已装备', '跳过', [2]), issue(400, '误填 _EP上限', '跳过', [3]),
+  ] };
+  const first = rerollFeedback(7, floor);
+  const one = failedRoll(first.history, '槽位已锁定，槽位错误', '2');
+  const two = failedRoll(one, '性格详情冲突', '3');
+  const only = rerollFeedback(7, floor, two, undefined, floor.issues[1]).feedback!;
+  expect(only).toContain('第2次重算');
+  expect(only).toContain('_EP上限');
+  expect(only).not.toMatch(/第1次重算|物品误填/);
+  expect(rerollFeedback(7, floor, two).feedback).toMatch(/第1次重算[\s\S]*第2次重算/);
+  expect(rerollFeedback(7, { replayId: 'B' }, two, { reason: '物品已装备' }).feedback).toBeUndefined();
+  const changed = { replayId: 'C', issues: [issue(500, '截止时间有误', '跳过', [3])] };
+  const next = publishedRoll(two, 7, changed);
+  const sameIndex = rerollFeedback(7, changed, next, undefined, changed.issues[0]).feedback!;
+  expect(sameIndex).toContain('截止时间');
+  expect(sameIndex).not.toMatch(/性格详情|_EP上限/);
+  expect(rerollFeedback(9, { replayId: 'A' }, two).feedback).toBeUndefined();
+});
+
+it('部分写入后沿用首次诊断，列出新增项，限制重复和过长历史，拒绝被改写的提示', () => {
+  const floor = { replayId: 'A', pending: '缺初始天赋' };
+  const partial = { replayId: 'B', issues: [issue(500, '截止时间不合理', '跳过', [1])] };
+  let history = publishedRoll(rerollFeedback(7, floor).history, 7, partial)!;
+  expect(rerollFeedback(7, partial, history).feedback).toMatch(/首次生成.*初始天赋[\s\S]*第1次重算.*截止时间/);
+  for (let i = 1; i <= 12; i++) history = failedRoll(history, '第' + i + '条 /主角/背包/私密内容 数值越界');
+  history = failedRoll(history, '第12条 /主角/背包/私密内容 数值越界');
+  const feedback = rerollFeedback(7, partial, history).feedback!;
+  expect(feedback).toContain('首次生成');
+  expect(feedback.match(/数值或类型/g)).toHaveLength(8);
+  expect(feedback).not.toContain('私密内容');
+  expect(readRollHistory(history)).toBeTruthy();
+  history.problems[0].path = '/NPC/无关指令';
+  expect(readRollHistory(history)).toBeUndefined();
 });

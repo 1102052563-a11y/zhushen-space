@@ -1,4 +1,4 @@
-import { rerollFeedback } from './rerollFeedback';
+import { failedRoll, rerollFeedback } from './rerollFeedback';
 import type { retrySelection } from './moduleRetry';
 import type { ApiConfig } from '../../store/settingsStore';
 import { jsonMode, variableFormat } from '../variableBatch';
@@ -197,7 +197,7 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
 // 取上一份行动前变量求解，严禁拿已扣过药/已发过奖励的当前状态二次计算。
 export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrative: string, id: number,
   signal: AbortSignal, current: () => boolean, retry?: ReturnType<typeof retrySelection>,
-  floor?: Parameters<typeof rerollFeedback>[0]) {
+  floor?: Parameters<typeof rerollFeedback>[1], reminder?: string) {
   const apiChain = mvuRoutes(true, []).update!;
   // 发送的数值已精简，等待期间还须核对被隐藏的战斗配置。
   const state = () => {
@@ -205,10 +205,10 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
     return { data, rules };
   };
   const live = state();
-  const failed = useMvuRollFailure.getState().failure;
+  const { failure, history: saved } = useMvuRollFailure.getState();
   const group = retry?.target.indices?.join();
-  const previous = failed?.id === id && !failed.action && (!retry || failed.group === group) ? failed.reason : undefined;
-  const feedback = rerollFeedback(floor, previous, retry?.target);
+  const previous = failure?.id === id && !failure.action ? failure : undefined;
+  const { history, feedback } = rerollFeedback(id, floor, saved, previous, retry?.target, reminder);
   useMvuRollFailure.setState({ failure: undefined });
   const baseline = { ...before, rules: replayRules(before.rules) };
   const response = await requestMvuUpdate({
@@ -216,7 +216,10 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
   }, narrative, signal);
   if (signal.aborted || !current()) return;
   const code = response.update ?? '';
-  const verified = <T>(result: T) => { confirmMvuRecovery(response); return result; };
+  const verified = <T>(result: T) => {
+    confirmMvuRecovery(response);
+    return floor ? { ...result, history } : result;
+  };
   try {
     if (response.pending) throw Error(response.pending);
     const policy = mvuGuardOptions(true);
@@ -234,7 +237,7 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
     const reason = error instanceof Error ? error.message : '更新块无法解析';
     noteMvuFailure(response.traceId, reason === mvuVariableRefusalReason || reason === serviceErrorReason.mvu ? reason
       : 'MVU 重算未通过校验，已保留原结果。请展开「MVU 结算」核对。');
-    useMvuRollFailure.setState({ failure: { id, code, reason, group } });
+    useMvuRollFailure.setState({ failure: { id, code, reason, group }, history: failedRoll(history, reason, group) });
     throw Error(reason);
   }
 }

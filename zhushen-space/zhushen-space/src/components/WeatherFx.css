@@ -1,27 +1,8 @@
-/* 只在实际画出天气时压暗文字下方。按钮、时钟和跑马灯始终位于天气层之上。 */
-.wfx-bg { position:absolute; inset:0; z-index:0; overflow:hidden; pointer-events:none; }
-.game-mast > .wfx-bg ~ .game-clock {
-  color:#ffe1a5;
-  text-shadow:0 1px 3px #030815;
-  position:relative;
-  isolation:isolate;
+/* 在深色顶栏上保留可选的天气动效，避免改写按钮、时钟和世界名的配色。 */
+.wfx-bg {
+  position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  opacity: .18; mask-image: linear-gradient(90deg, #000, transparent 40% 60%, #000);
 }
-.game-mast > .wfx-bg ~ .game-clock > .min-w-0::before {
-  content:""; position:absolute; z-index:-1; inset:-30px -4%;
-  background:linear-gradient(90deg,transparent,#071021ba 19% 81%,transparent);
-}
-.game-mast > .wfx-bg ~ .game-clock .hdr-time { color:#fff; }
-.game-mast > .wfx-bg ~ .game-clock .hdr-sub { color:#e7f2ff; }
-.game-mast > .wfx-bg ~ .game-clock .hdr-clocks b { color:#ffdfa9; }
-.game-mast > .wfx-bg ~ div .hdr-ticker { color:#fff; text-shadow:0 1px 2px #060817,0 0 5px #060817; }
-.game-mast > .wfx-bg ~ div > button {
-  background-color:#071222b8;
-  color:#f1f6ff;
-  border-color:#d5e7ff55;
-}
-.game-mast > .wfx-bg ~ div > button kbd { color:#e2eeff; }
-.game-mast > .wfx-bg ~ div > button:is(:hover,[aria-expanded=true]) { color:white; background-color:#071222ed; }
 @media(max-width:1023px) {
-  .game-mast > .wfx-bg ~ .game-clock > .min-w-0::before { inset:-30px -10%; }
   .game-mast > .wfx-bg ~ .game-clock .hdr-weather { display:block; max-width:42%; }
 }

@@ -20,10 +20,12 @@ export function SkippedUpdates({ rows, warningId }: { rows?: string[]; warningId
 export default function TurnConfirmationDialog({ action, onClose }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const reminder = useRef<HTMLTextAreaElement>(null);
   const label = useId();
   const warningId = action.preview?.skipped?.length ? label + '-skipped' : undefined;
   useLayoutEffect(() => {
     const dialog = ref.current!;
+    if (reminder.current) reminder.current.value = '';
     dialog.showModal();
     cancel.current?.focus({ preventScroll: true });
     return () => dialog.close();
@@ -40,6 +42,16 @@ export default function TurnConfirmationDialog({ action, onClose }: Props) {
         <p className="text-xs text-amber-300/90 mt-1">当前为第 {action.turn} 回合</p>
       </div>
       <div id={label + '-scope'} className="px-5 py-4 text-sm text-slate-300 leading-relaxed">{action.desc}</div>
+      {action.mvuReroll && <div className="mx-5 mb-4">
+        <label htmlFor={label + '-reminder'} className="block text-sm font-medium text-god">提醒 AI（可选）</label>
+        <textarea ref={reminder} id={label + '-reminder'} aria-describedby={label + '-hint'} rows={3} maxLength={500}
+          placeholder={action.mvuReroll === 'module' ? '例如，药剂只用了一瓶，请核对数量。' : '例如，正文里捡到的两瓶药剂漏记了，请核对背包。'}
+          className="mt-2 block w-full resize-y rounded-lg border border-edge bg-panel px-3 py-2 text-base leading-relaxed text-slate-100 placeholder:text-dim focus:border-god focus:outline-none" />
+        <p id={label + '-hint'} className="mt-1.5 text-xs leading-relaxed text-slate-400">
+          限 500 字，仅本次发送。自动附上本回合报错。
+          {action.mvuReroll === 'module' && '这里只能修正所选操作。补漏掉的物品请用整轮重算。'}
+        </p>
+      </div>}
       {action.preview && <div className="mx-5 mb-4 min-w-0 space-y-3 text-xs leading-relaxed [overflow-wrap:anywhere]">
         <SkippedUpdates rows={action.preview.skipped} warningId={warningId} />
         {!!action.preview.fixes.length && <div className="rounded-lg border border-god/25 bg-god/5 px-3 py-2">
@@ -55,7 +67,12 @@ export default function TurnConfirmationDialog({ action, onClose }: Props) {
       <div className="sticky bottom-0 px-5 py-3 border-t border-edge bg-panel grid grid-cols-2 gap-3">
         <button type="button" ref={cancel} onClick={onClose}
           className="min-h-11 rounded border border-god/50 bg-god/10 text-sm text-god focus-visible:outline-god">取消</button>
-        <button type="button" aria-describedby={warningId} onClick={() => { onClose(); action.run(); }}
+        <button type="button" aria-describedby={warningId} onClick={() => {
+          const note = reminder.current?.value;
+          onClose();
+          if (action.mvuReroll) action.run(note);
+          else action.run();
+        }}
           className="min-h-11 rounded border border-amber-500/40 text-amber-300 text-sm hover:bg-amber-500/10">{action.preview ? '确认应用' : '确定'}</button>
       </div>
     </dialog>

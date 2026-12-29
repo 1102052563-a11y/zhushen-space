@@ -1,6 +1,4 @@
 import { RealmSwitch } from './RealmSwitch';
-import { useParadiseSkin } from './ParadiseDesign';
-import ParadiseSeal from './ParadiseSeal';
 import { usePlayer } from '../store/playerStore';
 import { memo, useLayoutEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { isDesktop } from '../platform';
@@ -36,16 +34,18 @@ export const GameHeader = memo(function GameHeader({
   const miscWeatherFxKey = useMisc((s) => s.weatherFxKey);
   const weatherFxOn      = useSettings((s) => s.weatherFx);
   const home = isHomeWorld(miscWorldName);
-  const skin = useParadiseSkin();
   const homeName = usePlayer(s => s.profile.homeParadise);
+  const worldSource = usePlayer(s => s.profile.worldSource);
   const worldName = miscWorldName || homeName || '轮回乐园';
+  // 世界之源按任务世界累计，存档已是百分数，超过 100% 仍显示实际值。
+  const source = !home && miscWorldName?.trim() ? `${Math.round((Number(worldSource) || 0) * 10) / 10}%` : '';
   const paradise = miscParadiseTime.trim();
   const local = home && paradise ? '' : miscWorldTime.trim();
   const showLocal = local && local !== paradise;
   // 存档中的时间可能已经带有历法、世界名前缀，标题和标签已展示这部分。
   const paradiseValue = paradise.replace(/^轮回历[\s·：:]*/, '') || paradise;
   const localValue = withoutWorldPrefix(worldName, local);
-  const title = [worldName, paradise && '轮回历 ' + paradiseValue, showLocal && '当地 ' + local, miscWeather]
+  const title = [worldName, source && '世界之源 ' + source, paradise && '轮回历 ' + paradiseValue, showLocal && '当地 ' + local, miscWeather]
     .filter(Boolean).join(' · ');
   const weatherActive = weatherFxOn && !!miscWeather && !home;
   const mast = useRef<HTMLElement>(null);
@@ -61,7 +61,7 @@ export const GameHeader = memo(function GameHeader({
     return () => observer.disconnect();
   }, []);
   return (
-    <header ref={mast} className="game-mast shrink-0 min-h-14 flex items-center justify-between px-3 border-b border-edge bg-panel z-10 relative overflow-hidden">
+    <header ref={mast} className="game-mast world-mast shrink-0 flex items-center justify-between z-10 relative overflow-hidden">
       <WeatherFx weather={miscWeather} active={weatherActive} aiCss={miscWeatherFxKey === miscWeather ? miscWeatherFxCss : ''} />
       <div className="flex-1 flex items-center gap-2 text-xs font-mono min-w-0 relative z-10">
         <button
@@ -81,17 +81,15 @@ export const GameHeader = memo(function GameHeader({
         {isDesktop() && <TaskShortcut compact onOpen={() => openSettings('model-tasks')} />}
       </div>
       <RealmSwitch title={title}>
-        {skin ? <ParadiseSeal id={skin.id} className="realm-clock-seal" /> : <svg aria-hidden="true" viewBox="0 0 42 42" width="38" height="38" fill="none" stroke="currentColor">
-          <circle cx="21" cy="21" r="15" strokeOpacity=".6"/>
-          <path d="M3 21h36M21 3v36M9 9l24 24M9 33 33 9" strokeOpacity=".42"/>
-          <path d="m21 2 4 15 13 4-13 4-4 15-4-15-13-4 13-4z" fill="rgb(var(--c-panel))" />
-          <path d="m21 8 2.5 10.5L34 21l-10.5 2.5L21 34l-2.5-10.5L8 21l10.5-2.5z" fill="currentColor" stroke="none"/>
-          <circle cx="21" cy="21" r="2.5" fill="rgb(var(--c-god))" stroke="rgb(var(--c-void))"/>
-        </svg>}
         <span className="min-w-0">
-          <span className="flex items-center justify-center gap-2">
-            <span className="hdr-time truncate">{worldName}</span>
-            {miscWeather && <span className="hdr-sub hdr-weather truncate max-sm:hidden">{miscWeather}</span>}
+          <span className="hdr-world flex flex-wrap items-center justify-center gap-x-2">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="hdr-time truncate">{worldName}</span>
+              {miscWeather && <span className="hdr-sub hdr-weather truncate max-sm:hidden">{miscWeather}</span>}
+            </span>
+            {source && <span className="hdr-source whitespace-nowrap text-xs tabular-nums">
+              <span className="hdr-sub">世界之源</span> <b>{source}</b>
+            </span>}
           </span>
           {(paradise || showLocal) && <span className="hdr-sub hdr-clocks">
             {paradise && <span><b>轮回历</b><span className="max-sm:hidden">{withoutWorldPrefix('轮回乐园', paradiseValue)}</span>

@@ -3,84 +3,106 @@
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   --game-mast-bottom: calc(var(--game-mast-height, 3.5rem) + env(safe-area-inset-top));
 }
-.game-mast {
-  padding-block: 5px;
-  padding-inline: 18px;
-  background: radial-gradient(ellipse 46% 95px at 50% -35%, rgb(var(--c-god) / .08), transparent),
-              rgb(var(--c-panel));
-  box-shadow: inset 0 -1px rgb(var(--c-god) / .04);
-}
-.game-mast > div > button {
-  height: 34px;
-  min-width: 34px;
-  padding-inline: 9px;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  border-radius: 7px;
+/* 仅在游戏顶栏使用固定的深色底、浅金标题与蓝色数值。 */
+.game-shell .game-mast.world-mast {
+  --app-font: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  --mast-digits: "Bahnschrift", "Segoe UI", sans-serif;
+  --c-ink: 226 230 233;
+  --c-dim: 157 168 182;
+  --c-god: 154 208 238;
+  --c-gold: 218 190 148;
+  min-height: 68px;
+  padding: 5px 22px;
+  background: #13181e;
+  border-bottom: 1px solid #ffffff18;
+  box-shadow: none;
   color: rgb(var(--c-ink));
-  font: 13px var(--app-font);
-  background-color: rgb(var(--c-panel2) / .56);
+  font-family: var(--app-font);
+  font-variant-numeric: tabular-nums;
 }
-.game-mast > div > button:is([aria-expanded=true],:hover) {
-  border-color: rgb(var(--c-god) / .46);
-  background-color: rgb(var(--c-god) / .07);
-  color: rgb(var(--c-god));
+.game-shell .game-mast.world-mast > div > button {
+  height: 40px; min-width: 34px; padding-inline: 9px;
+  align-items: center; justify-content: center; gap: 7px;
+  border: 0; border-radius: 2px;
+  color: rgb(var(--c-dim)); background: none;
+  font: 13px var(--app-font); letter-spacing: .05em;
 }
-.game-mast button[aria-label="返回主界面"], .game-mast button[aria-label="命令面板"] { display: inline-flex; }
+.game-shell .game-mast.world-mast button[aria-label="返回主界面"] {
+  display: inline-flex; padding-inline: 0 14px; color: rgb(var(--c-ink));
+}
+.game-shell .game-mast.world-mast button[aria-label="返回主界面"] svg { color: rgb(var(--c-gold)); }
+.game-shell .game-mast.world-mast button.mast-save { color: rgb(var(--c-god)); }
+.game-shell .game-mast.world-mast button[aria-label="命令面板"] {
+  display: inline-flex; border-inline-start: 1px solid #ffffff29; height: 28px; padding-left: 18px;
+}
+.game-shell .game-mast.world-mast > div > button:is([aria-expanded=true],:hover) {
+  background: #b2d7fc0b; color: rgb(var(--c-god));
+}
 .game-mast kbd { color: rgb(var(--c-dim)); font-size: 11px; white-space: nowrap; }
-.game-clock {
-  max-width: 54%; display: flex; align-items: center; gap: 10px;
+.game-mast .game-clock {
+  max-width: 54%; display: flex; align-items: center; gap: 18px;
   color: rgb(var(--c-gold));
 }
-.game-clock::before, .game-clock::after {
-  content: ''; flex-shrink: 0; width: clamp(32px,5vw,105px); height: 1px;
-  background: linear-gradient(90deg,transparent,rgb(var(--c-gold) / .46));
+.game-mast.world-mast .game-clock::before, .game-mast.world-mast .game-clock::after {
+  content: ''; flex-shrink: 0; width: clamp(50px,7vw,116px); height: 8px;
+  background: linear-gradient(90deg,transparent,currentColor) 0 50% / calc(100% - 14px) 1px no-repeat,
+    linear-gradient(120deg,transparent 21%,currentColor 21% 36%,transparent 36% 54%,currentColor 54% 68%,transparent 68%) 100% 50% / 11px 8px no-repeat;
+  color: inherit; mask-image: none; opacity: .8;
 }
 .game-clock::after { transform: scaleX(-1); }
-.game-clock > svg { flex: none; }
-.game-clock .hdr-time { font: 600 17px/1.32 var(--app-font); letter-spacing: .14em; color: rgb(var(--c-ink)); }
+.game-mast.world-mast .game-clock .hdr-time {
+  font: 500 23px/1.42 "STZhongsong", "Songti SC", "SimSun", serif;
+  letter-spacing: .17em; color: #e6d4b6;
+}
+.game-mast.world-mast .game-clock:hover .hdr-time { color: rgb(var(--c-god)); }
 .game-clock .hdr-sub { color: rgb(var(--c-dim)); font-size: 12px; line-height: 1.4; }
+.game-clock :is(.hdr-weather,.hdr-clocks) { font: 12px/1.5 var(--mast-digits),var(--app-font); }
+.game-clock .hdr-source {
+  display: inline-flex; align-items: baseline; gap: 6px; padding-left: 12px; margin-left: 4px;
+  border-left: 1px solid #ffffff29; line-height: 1.2;
+}
+.hdr-source b { font: 500 15px var(--mast-digits); color: rgb(var(--c-god)); letter-spacing: .02em; }
 .hdr-clocks {
   display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 22px;
   font-variant-numeric: tabular-nums;
 }
 .hdr-clocks > span { display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; text-wrap: balance; }
-.hdr-clocks b { flex: none; color: rgb(var(--c-god)); font-weight: 500; }
-@media (max-width:639px) {
-  .hdr-clocks { gap: 0 9px; }
-  .hdr-clocks > span { gap: 3px; white-space: nowrap; min-width: 0; }
-  .game-clock .hdr-clocks { line-height: 1.65; font-weight: 500; }
-}
+.hdr-clocks b { flex: none; color: rgb(var(--c-dim)); font: 12px/1.5 var(--app-font); }
+.hdr-clocks > span > span { font: 13px/1.5 "Segoe UI",var(--app-font); color: rgb(var(--c-ink)); }
 @media (max-width:1023px) {
   .game-shell:has(.atlas-world-card) .chat-trigger { visibility: hidden; pointer-events: none; }
-}
-@media (min-width:1024px) {
-  .game-mast .mast-save { color: rgb(var(--c-god)); }
-}
-@media (max-width:1023px) {
   .game-shell #player-panel { padding-left: env(safe-area-inset-left); padding-bottom: env(safe-area-inset-bottom); }
   .game-shell .gn-rail { padding-right: env(safe-area-inset-right); }
-  .game-mast { padding-inline: 8px; }
-  .game-mast > div.flex { gap: 4px; }
-  .game-mast > div > button { width: 36px; height: 36px; padding: 0; }
-  .game-clock { max-width: calc(100% - 162px); gap: 5px; }
-  .game-clock .hdr-time { font-size: 15px; letter-spacing: .08em; }
-  .game-clock .hdr-sub { font-size: 11px; }
+  .game-shell .game-mast.world-mast { padding: 3px 6px; min-height: 60px; }
+  .game-mast > div.flex { gap: 0; }
+  .game-shell .game-mast.world-mast > div.flex > button { width: 44px; height: 44px; padding: 0; border: 0; }
+  .game-mast .game-clock { max-width: calc(100% - 176px); gap: 3px; }
+  .game-mast.world-mast .game-clock .hdr-time { font-size: 18px; }
   .game-clock::before, .game-clock::after { display: none; }
-  .game-clock > svg { width: 29px; }
+  .hdr-clocks { gap: 2px 8px; }
+  .hdr-clocks b { font-size: 11px; }
+  .hdr-clocks > span > span { font-size: 12px; }
 }
-@media (max-width: 420px) {
-  .game-clock > svg { display: none; }
+@media (max-width:639px) {
+  .hdr-clocks > span { gap: 3px; white-space: nowrap; min-width: 0; }
+  .hdr-clocks > span > span { font-size: 11px; }
 }
-/* 单时间与开场保留一行，双时钟才给中间让出空间。 */
-@media (max-width: 369px) {
-  .game-mast:has(.hdr-clocks > span + span) > div.flex { flex-direction: column; flex: none; }
-  .game-mast:has(.hdr-clocks > span + span) .game-clock { max-width: calc(100% - 88px); }
+@media (max-width:460px) {
+  .game-mast.world-mast .game-clock .hdr-time { font-size: 16px; letter-spacing: .04em; }
+  .game-clock .hdr-world { column-gap: 6px; }
+  .game-clock .hdr-source { gap: 4px; padding: 0; border: 0; margin: 0; }
+  .hdr-source .hdr-sub { font-size: 11px; }
+  .hdr-source b { font-size: 13px; }
+  .world-mast .game-clock .realm-caret { display: none; }
+  .hdr-clocks { padding-top: 2px; }
 }
-@media (max-width: 307px) {
+@media (max-width:369px) {
+  .game-shell .game-mast.world-mast > div.flex > button { width: 40px; }
+  .game-mast .game-clock { max-width: calc(100% - 160px); }
+}
+@media (max-width:307px) {
   .game-mast > div.flex { flex-direction: column; flex: none; }
-  .game-clock { max-width: calc(100% - 88px); }
+  .game-mast .game-clock { max-width: calc(100% - 88px); }
 }
 .game-reading { background: rgb(var(--c-void)); }
 .game-pages {

@@ -92,8 +92,8 @@ export function createNarrativeState() {
     return turn;
   }
   function invalidateReplay() {
-    const { failure, fill } = useMvuRollFailure.getState();
-    if (failure || fill) useMvuRollFailure.setState({ failure: undefined, fill: undefined });
+    const { failure, fill, history } = useMvuRollFailure.getState();
+    if (failure || fill || history) useMvuRollFailure.setState({ failure: undefined, fill: undefined, history: undefined });
     generationEpoch.current++;
     savedDrops.current = [];
     lastRawNarrativeRef.current = '';

@@ -204,7 +204,8 @@ export function createProgressActions(ctx: Session) {
       desc: targetIssue ? '只请求一次，修正第 ' + targetIssue.indices!.map(i => i + 1).join('、') +
         ' 条操作。其余模块沿用原代码。重算会从行动开始时重放，期间及之后的交易和手动改动可能回退。会先备份当前进度，失败时自动恢复。继续吗？'
         : '保留正文、选项和配图，重新请求一次变量，可能产生接口费用。从行动开始时重放，期间及之后的消费、物品和手动改动可能回退。会先备份当前进度，失败时自动恢复。继续吗？',
-      run: () => { void restorePreviousTurn('mvu', id, issueIndex); },
+      mvuReroll: targetIssue ? 'module' : 'whole',
+      run: reminder => { void restorePreviousTurn('mvu', id, issueIndex, undefined, reminder); },
     });
   }
 
@@ -237,7 +238,7 @@ export function createProgressActions(ctx: Session) {
     }
     ctx.updateFloor(id, rows => rows.map(m => m.id === id && m.content === live.content && m.mvu?.replayId === live.mvu?.replayId
       && m.mvu?.pending === live.mvu?.pending && m.mvu?.code === live.mvu?.code ? { ...m, mvu: record } : m));
-    useMvuRollFailure.setState({ failure: undefined, fill: undefined });
+    useMvuRollFailure.setState({ failure: undefined, fill: undefined, history: undefined });
     setGenError(replaySaved ? '' : 'MVU 更新已生效，但重算快照未能保存。重新读档后可能无法重 Roll。');
     await saveMvuChanges(turn, id, record);
   }
@@ -385,7 +386,7 @@ export function createProgressActions(ctx: Session) {
   }
 
   async function restorePreviousTurn(mode: 'rollback' | 'regen' | 'revar' | 'mvu', rollId?: number, issueIndex?: number,
-    manual?: { code: string; original: string; guard: string; whole: boolean }) {
+    manual?: { code: string; original: string; guard: string; whole: boolean }, reminder?: string) {
     if (busy()) return;
     if (mode !== 'rollback' && ctx.replay?.editing) return setGenError('请先保存或取消当前楼层的编辑。');
     if (useMp.getState().status === 'connected') {
@@ -458,7 +459,7 @@ export function createProgressActions(ctx: Session) {
             const code = manual ? retry ? retry.combine(manual.code, before.data, mvuGuardOptions(true))
               : { code: manual.code } : await turns.generate(async ac => {
               try {
-                return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid, retry, last.mvu);
+                return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid, retry, last.mvu, reminder);
               } catch (error) {
                 if (!ac.signal.aborted) throw error;
               }

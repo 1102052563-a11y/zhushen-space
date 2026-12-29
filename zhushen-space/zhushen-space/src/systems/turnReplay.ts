@@ -1,4 +1,5 @@
 import type { ChatMessage } from './chatMessage';
+import { readRollHistory } from './mvu/rerollFeedback';
 import { readRetry } from './mvu/moduleRetry';
 import { validRerollSlot } from './mvu/rerollRecovery';
 import { completeEvolutionCommands } from './evolutionRequest';
@@ -100,7 +101,8 @@ function readReroll(value: MvuReroll | undefined): MvuReroll | undefined {
     throw Error('MVU 重 Roll 的原楼记录不完整。');
   }
   if (value.checkpoint !== undefined && !validRerollSlot(value.checkpoint)) throw Error('MVU 重算前的备份编号无效。');
-  return { code, content, raw, think, images, selection: readRetry(value.selection), checkpoint: value.checkpoint };
+  return { code, content, raw, think, images, selection: readRetry(value.selection), checkpoint: value.checkpoint,
+    history: readRollHistory(value.history) };
 }
 
 // 指令在原回合已完成修复和校验。读取时不把截断或改写过的记录当作新回复再修一次。
