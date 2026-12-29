@@ -32,7 +32,7 @@ beforeEach(() => {
   useNpc.setState({ npcs: {
     C1: { ...defaultNpcRecord('C1'), name: '赤牙', onScene: true, npcTag: '土著', bodyType: '兽形', favor: 20,
       profession: '狼王', background: '雪岭狼族', items: [{ id: 'I_C1_01', name: '护符', quantity: 1,
-        category: '饰品', gradeDesc: '白色', effect: '守护', equipped: false }] },
+        category: '饰品', gradeDesc: '白色', effect: '守护', equipped: false, addedAt: 1 }] },
     G1: { ...defaultNpcRecord('G1'), name: '阿雪', onScene: true, npcTag: '宠物', ownerId: 'B1',
       profession: '白狐', extra: { 化名: '雪柔' } },
   } });
