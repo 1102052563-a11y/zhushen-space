@@ -128,6 +128,7 @@ function outputFormat(data: Data, options: PromptOptions): string {
     ? compactOutputRules(!!json, !!brief, !!data.势力) : originalOutputRules(data, full, options);
   if (full) {
     rules.push('确认的世界真相逐条用 insert /杂项/真相/- 追加，每条 value 为一段单行文本。');
+    rules.push('新 NPC 的性格详情和能力说明分别写在附加信息的「性格详情」「能力」中，技能另列。记忆用含「内容」的对象数组。');
     if (compact || lightIds?.size) rules.push('人物档案、物品与能力可能只列摘要。未展开的细节仍在原档，不可视为缺失、补发或覆盖。');
     const previous = beforeFields(data);
     const hero = previous.主角档案 !== data.主角档案 || previous.背包 !== data.背包 || previous.装备 !== data.装备 || previous.技能 !== data.技能;

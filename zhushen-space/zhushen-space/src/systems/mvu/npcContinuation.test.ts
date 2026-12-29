@@ -101,6 +101,44 @@ it('手动严格模式不转写编号，宽松模式拒绝内部编号、伪造�
   expect(useNpc.getState().npcs).toEqual({});
 });
 
+it.each(['/NPC/马洛', '/新增NPC/-'])('宽松模式首建 %s 保留描述和一条文字记忆，不据此增加技能', path => {
+  const card = { 姓名: '马洛', 身份: '巡路民兵', 位置: '车旁', 性格: '谨慎',
+    性格详情: '遇到陌生人先观察。', 能力: '会辨认方向。', 记忆: '与守卫在车旁初次见面。',
+    附加信息: { 所属势力: '村卫队', 能力: '会辨认方向。' } };
+  const update = block([weather, add(path, card)]);
+  const result = prepareMvuSettlement(story, { update }, '', [], { relaxed: true, strict: true });
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.issues).toBeUndefined();
+  expect(result.repairs?.join()).toMatch(/第2条.*文字记忆.*附加信息\/性格详情.*附加信息\/能力/);
+  expect(useNpc.getState().npcs).toEqual({});
+  result.apply!();
+  const actor = useNpc.getState().npcs.C1;
+  expect(actor).toMatchObject({ personality: card.性格, extra: {
+    位置: card.位置, 所属势力: '村卫队', 性格详情: card.性格详情, 能力: card.能力,
+  } });
+  const sheet = useCharacters.getState().characters.C1;
+  expect(sheet.memory?.shortTerm.map(entry => entry.content)).toEqual([card.记忆]);
+  expect(sheet.skills ?? []).toHaveLength(0);
+  expect(block([weather, add(path, card)])).toBe(update);
+});
+
+it('人物描述只兼容首建且受文本、重复字段和冲突检查约束', () => {
+  const run = (extra: object, relaxed = true) => prepareMvuSettlement(story,
+    { update: block([newcomer({ 姓名: '马洛', 身份: '巡路民兵', ...extra })]) }, '', [], { relaxed, strict: true });
+  expect(run({ 能力: '熟悉草药' }, false).plan.pending).toContain('能力');
+  for (const key of ['能力', '性格详情', '记忆']) {
+    expect(run({ [key]: '两行\n文字' }).apply).toBeUndefined();
+    expect(run({ [key]: '   ' }).apply).toBeUndefined();
+  }
+  for (const key of ['能力', '性格详情']) {
+    expect(run({ [key]: { 名称: '越权' } }).apply).toBeUndefined();
+    expect(run({ [key]: '不同文字', 附加信息: { [key]: '原文' } }).plan.pending).toContain('冲突');
+  }
+  expect(run({ 记忆: '重复', 新增记忆: [{ 内容: '原文' }] }).plan.pending).toContain('重复');
+  expect(run({ 记忆: [{ 内容: '普通数组' }] }).plan.pending).toBeUndefined();
+  expect(useNpc.getState().npcs).toEqual({});
+});
+
 const badge = { 名称: '六角形旧铜牌', 类型: '重要物品', 品级: '白色', 数量: 1, 已装备: false };
 const toby = (item: object) => add('/NPC/托比·维恩', { 姓名: '托比·维恩', 身份: '搬运工', 物品: [item] });
 

@@ -36,7 +36,9 @@ export function isNpcBadge(value: unknown): value is string {
 function newNpcDetails(raw: Data, note?: (message: string) => void): Data {
   if (!isRelaxedMvu()) return raw;
   const badge = isNpcBadge(raw.编号);
-  if (!badge && !Object.hasOwn(raw, '阵营') && !Object.hasOwn(raw, '动机')) return raw;
+  const descriptions = ['性格详情', '能力'].filter(key => Object.hasOwn(raw, key));
+  const memory = typeof raw.记忆 === 'string';
+  if (!badge && !descriptions.length && !memory && !Object.hasOwn(raw, '阵营') && !Object.hasOwn(raw, '动机')) return raw;
   const row = { ...raw };
   function move(key: string, target: Data, field: string) {
     const label = (target === row ? '' : '附加信息/') + field;
@@ -47,10 +49,17 @@ function newNpcDetails(raw: Data, note?: (message: string) => void): Data {
     note?.('新人物的' + key + '按' + label + '保存' + (key === '编号' ? '，人物编号由客户端分配' : ''));
   }
   if (Object.hasOwn(row, '动机')) move('动机', row, '当前动机');
-  if (badge || Object.hasOwn(row, '阵营')) {
+  if (memory) {
+    check(!Object.hasOwn(row, '新增记忆'), '新人物的记忆与新增记忆重复，请核对');
+    row.记忆 = [{ 内容: line(row.记忆, '记忆') }];
+    note?.('新人物的单条文字记忆按一条记忆保存');
+  }
+  if (badge || descriptions.length || Object.hasOwn(row, '阵营')) {
     const extra = Object.hasOwn(row, '附加信息') ? { ...record(row.附加信息, '附加信息') } : {};
     if (Object.hasOwn(row, '阵营')) move('阵营', extra, '所属势力');
     if (badge) move('编号', extra, '胸牌');
+    // 保留短性格和实际技能表。说明文字不能作为授予技能、天赋或属性的依据。
+    for (const key of descriptions) move(key, extra, key);
     row.附加信息 = extra;
   }
   return row;
