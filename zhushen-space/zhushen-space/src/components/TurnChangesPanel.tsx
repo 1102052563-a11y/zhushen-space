@@ -2,10 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { FiArrowRight, FiClock, FiEdit2, FiRotateCcw, FiX } from 'react-icons/fi';
 import { TURN_CHANGE_CAP, useTurnChanges, type TurnChange, type TurnChangeRecord } from '../store/turnChangesStore';
 import { correctTurnChange } from '../systems/turnChanges';
+import FieldTrend from './FieldTrend';
 
 interface Props {
   onClose: () => void;
   busy?: boolean;
+  mvuMode?: boolean;
   currentTurn?: number;
   onRecalculate?: (phase: string) => void;
 }
@@ -102,8 +104,11 @@ export default function TurnChangesPanel(props: Props) {
   return <TurnChangesView records={records} {...props} />;
 }
 
-export function TurnChangesView({ records, onClose, ...props }: Props & { records: TurnChangeRecord[] }) {
+export function TurnChangesView({ records, onClose, mvuMode, ...props }: Props & { records: TurnChangeRecord[] }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [view, setView] = useState<'changes' | 'trend'>('changes');
+  const showTrend = mvuMode && view === 'trend';
+  const title = mvuMode ? '变量变化' : '回合变更记录';
   const [eventId, setEventId] = useState('');
   const [status, setStatus] = useState('');
   const [count, setCount] = useState(12);
@@ -120,24 +125,33 @@ export function TurnChangesView({ records, onClose, ...props }: Props & { record
     <section className="flex flex-col max-h-[88dvh]">
       <header data-sheet-head="" className="border-b border-edge bg-panel2/30 p-4 sm:px-6">
         <div className="flex items-center justify-between">
-          <h2 className="flex items-center gap-2 font-semibold text-base" id="turn-changes-title"><FiClock className="text-god" /> 回合变更记录</h2>
-          <button type="button" data-sheet-close="" aria-label="关闭回合变更记录" className={button} onClick={onClose}><FiX className="text-base" /></button>
+          <h2 className="flex items-center gap-2 font-semibold text-base" id="turn-changes-title"><FiClock className="text-god" /> {title}</h2>
+          <button type="button" data-sheet-close="" aria-label={'关闭' + title} className={button} onClick={onClose}><FiX className="text-base" /></button>
         </div>
-        <p className="my-2 text-xs leading-relaxed text-dim">仅保留本次游戏最近 {TURN_CHANGE_CAP} 条记录。可单项调整生命、能量、货币、已有物品数量和自定义变量。交易、联动修改、人物与任务档案仅供查看。</p>
-        <div className="flex flex-wrap gap-2 items-center">
-          <select className={input + ' flex-1 min-w-0'} value={eventId} aria-label="按事件筛选" onChange={e => { setEventId(e.target.value); setCount(12); }}>
-            <option value="">全部事件</option>
-            {eventIds.map(id => <option key={id} value={id}>{id}</option>)}
-          </select>
-          <select className={input} value={status} aria-label="按状态筛选" onChange={e => { setStatus(e.target.value); setCount(12); }}>
-            <option value="">全部状态</option>
-            {Object.entries(statuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select>
-          <span className="text-xs text-dim">{filtered.length} 条</span>
+        {mvuMode && <div className="pc-segments mt-3" role="group" aria-label="变量变化视图">
+          <button type="button" aria-pressed={!showTrend} onClick={() => setView('changes')}>变更记录</button>
+          <button type="button" aria-pressed={showTrend} onClick={() => setView('trend')}>字段趋势</button>
+        </div>}
+        <div hidden={showTrend}>
+          <p className="my-2 text-xs leading-relaxed text-dim">仅保留本次游戏最近 {TURN_CHANGE_CAP} 条记录。可单项调整生命、能量、货币、已有物品数量和自定义变量。交易、联动修改、人物与任务档案仅供查看。</p>
+          <div className="flex flex-wrap gap-2 items-center">
+            <select className={input + ' flex-1 min-w-0'} value={eventId} aria-label="按事件筛选" onChange={e => { setEventId(e.target.value); setCount(12); }}>
+              <option value="">全部事件</option>
+              {eventIds.map(id => <option key={id} value={id}>{id}</option>)}
+            </select>
+            <select className={input} value={status} aria-label="按状态筛选" onChange={e => { setStatus(e.target.value); setCount(12); }}>
+              <option value="">全部状态</option>
+              {Object.entries(statuses).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </select>
+            <span className="text-xs text-dim">{filtered.length} 条</span>
+          </div>
+          {props.busy && <p role="status" className="text-xs text-amber-200 mt-2">生成或演化进行中，结束后可修正或重算。</p>}
         </div>
-        {props.busy && <p role="status" className="text-xs text-amber-200 mt-2">生成或演化进行中，结束后可修正或重算。</p>}
       </header>
-      <div className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-3">
+      {mvuMode && <div hidden={!showTrend} className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5">
+        <FieldTrend />
+      </div>}
+      <div hidden={showTrend} className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-3">
         {!filtered.length && <p className="text-center py-10 text-sm text-dim">{records.length ? '没有符合筛选条件的记录。' : '本次游戏尚无记录。发生变更后，这里会显示来源和前后数值。'}</p>}
         {filtered.slice(0, count).map(record => <article key={record.id} className="rounded-lg border border-edge bg-void/30 overflow-hidden">
           <div className="px-4 py-3 bg-panel2/50 text-xs space-y-1.5">

@@ -43,6 +43,23 @@ it.each([true, false])('记忆和社交入口排在首屏，命令菜单路由�
   }
 });
 
+it.each([true, false])('MVU 只移除审计，切回常规演化后恢复导航和查找命令，分组 %s', grouped => {
+  const menus = (mvu: boolean) => {
+    const { sections, palette } = buildNavigation(grouped, true, true, mvu);
+    return [sections.flatMap(group => group.items), palette];
+  };
+  const regular = menus(false);
+  const mvu = menus(true);
+  regular.forEach((items, i) => {
+    expect(items.filter(item => item.panel === 'audit')).toHaveLength(1);
+    expect(mvu[i]).toEqual(items.filter(item => item.panel !== 'audit'));
+  });
+  expect(navTarget('审计', true)).toBeUndefined();
+  expect(navTarget('回合洞察', true)).toBe('insight');
+  expect(navTarget('审计', false)).toBe('audit');
+  expect(menus(false)).toEqual(regular);
+});
+
 it.each([true, false])('仅启用插件时显示一个插件入口和一条查找命令，分组 %s', grouped => {
   for (const enabled of [true, false]) {
     const { sections, palette } = buildNavigation(grouped, false, enabled);

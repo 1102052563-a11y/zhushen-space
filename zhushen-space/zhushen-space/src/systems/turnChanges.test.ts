@@ -34,6 +34,23 @@ beforeEach(() => {
 });
 
 describe('回合变更记录', () => {
+  it('MVU 在变量变化中保留记录和字段趋势，常规演化仍用原面板', () => {
+    const render = (mvuMode: boolean) => renderToStaticMarkup(createElement(TurnChangesView, {
+      records: records(), mvuMode, onClose() {},
+    }));
+    const standard = render(false);
+    expect(standard).toContain('回合变更记录');
+    expect(standard).not.toContain('字段趋势');
+    const mvu = render(true);
+    expect(mvu).toContain('变量变化视图');
+    expect(mvu).toContain('aria-pressed="true">变更记录');
+    expect(mvu).toContain('aria-pressed="false">字段趋势');
+    expect(mvu).toContain('本次游戏尚无记录');
+    expect(mvu).toContain('趋势角色');
+    expect(mvu).toContain('趋势字段');
+    expect(mvu).not.toMatch(/变量回滚|改动账本/);
+  });
+
   it('跳过空调用，保留拒绝、重复和同一事件的操作理由', () => {
     track(() => {});
     expect(records()).toHaveLength(0);
