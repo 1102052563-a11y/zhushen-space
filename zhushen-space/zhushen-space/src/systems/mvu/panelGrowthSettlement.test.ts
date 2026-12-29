@@ -76,6 +76,23 @@ function settle(mode: MvuGuardMode, input: string, story: string, ops: object[],
   return mvu;
 }
 
+const total = { op: 'replace', path: '/副职业/医术/配方/战地包扎/_熟练度', value: 40 };
+const increment = { op: 'replace', path: medicine.path, value: 10 };
+it.each(['联合', '独立', '重算'])('%s 同一技法的只读熟练度和基础增量同时返回，只结算增量', route => {
+  const mvu = settle('relaxed', '使用战地包扎', '你使用战地包扎救治伤员。', [total, increment], route);
+  expect(progress('医术')).toBe(40);
+  expect(mvu.receipt?.repairs?.join()).toContain('第1条：忽略只读熟练度');
+});
+
+it.each([[total], [total, { ...increment, value: 7 }], [total, recipe], [total, increment, increment]])
+('不从孤立、矛盾、跨配方或重复指令推算增量 %#', (...ops) => {
+  useSettings.setState({ mvuGuardMode: 'relaxed' });
+  const update = '<UpdateVariable><Analysis>Check.</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
+  const mvu = prepareMvuSettlement('你使用战地包扎。', { update }, '使用战地包扎', [], mvuGuardOptions());
+  expect(mvu.issues?.some(issue => issue.reason.includes('_熟练度'))).toBe(true);
+  expect(progress('医术')).toBe(30);
+});
+
 for (const mode of ['manual', 'lenient', 'relaxed', 'native'] as const) {
   it.each(['联合', '独立', '重算'])(mode + ' %s 不重复结算本楼行动前的技能、技法和工坊收据', route => {
     const skill = hero().skills[0];

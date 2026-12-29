@@ -459,9 +459,44 @@ export function parseMvuReply(text: string, data: Data,
   return result;
 }
 
+// 模型有时同时回填只读总值和基础增量。仅在同一已学配方、唯一增量、计算完全相符时
+// 忽略总值。增量仍须通过视图权限、面板收据和副职业校验，不从总值反推收益。
+function recipeEchoes(ops: unknown[], data: Data) {
+  const entries = new Map<string, { total?: number; index?: number; expected?: number; ambiguous?: boolean }>();
+  for (const [i, op] of ops.entries()) {
+    if (!isObject(op) || typeof op.path !== 'string') continue;
+    const path = op.path.replace(/^\/stat_data\//, '/');
+    const match = /^\/副职业\/([^/~]+)\/配方\/([^/~]+)\/(_熟练度|基础增量)$/.exec(path);
+    if (!match) continue;
+    const [, job, name, field] = match;
+    const prof = isObject(data.副职业) && Object.hasOwn(data.副职业, job) && data.副职业[job];
+    if (!isObject(prof) || !isObject(prof.配方) || !Object.hasOwn(prof.配方, name)) continue;
+    const recipe = prof.配方[name];
+    if (!isObject(recipe) || recipe.基础增量 !== 0 || typeof recipe._熟练度 !== 'number' ||
+        typeof prof._成长倍率 !== 'number' || !(prof._成长倍率 > 0)) continue;
+    const key = path.slice(0, path.lastIndexOf('/'));
+    if (!entries.has(key)) entries.set(key, {});
+    const row = entries.get(key)!;
+    if (op.op !== 'replace' || Object.keys(op).length !== 3 || typeof op.value !== 'number' || !Number.isSafeInteger(op.value)) {
+      row.ambiguous = true;
+    } else if (field === '基础增量' && row.expected === undefined && op.value >= 3 && op.value <= 20) {
+      row.expected = Math.min(100, recipe._熟练度 + Math.round(op.value * prof._成长倍率));
+    } else if (field === '_熟练度' && row.index === undefined) {
+      row.total = op.value;
+      row.index = i;
+    } else row.ambiguous = true;
+  }
+  const omit = new Set<number>();
+  for (const row of entries.values()) {
+    if (!row.ambiguous && row.index !== undefined && row.total === row.expected) omit.add(row.index);
+  }
+  return omit;
+}
+
 // 计时及最近在场回合由客户端维护。仅在同一条目有唯一的可写操作时忽略回填，
 // 不允许单独改时钟、按名称匹配或跨角色借用依据。模型给出的数字从不写入。
-function omitClockEchoes(ops: unknown[], data: Data, notes: string[], positions?: number[]) {
+function omitDerivedEchoes(ops: unknown[], data: Data, notes: string[], positions?: number[]) {
+  const recipeTotals = recipeEchoes(ops, data);
   const changed = new Map<string, boolean>();
   const echoes = new Map<number, string>();
   for (const [i, op] of ops.entries()) {
@@ -491,11 +526,15 @@ function omitClockEchoes(ops: unknown[], data: Data, notes: string[], positions?
         !!op.value.trim() && op.value.trim() !== row.时长);
     } else if (exact && (Number.isSafeInteger(op.value) || op.value === null)) echoes.set(i, target);
   }
-  if (!echoes.size) return;
+  if (!echoes.size && !recipeTotals.size) return;
   const retained: number[] = [];
   const patch = ops.filter((op, i) => {
     const index = positions?.[i] ?? i;
     const target = echoes.get(i);
+    if (recipeTotals.has(i) && isObject(op)) {
+      notes.push('第' + (index + 1) + '条：忽略只读熟练度 ' + op.path + '，仅按同一配方的基础增量结算');
+      return false;
+    }
     if (target && changed.get(target) && isObject(op)) {
       notes.push('第' + (index + 1) + '条：忽略只读计时字段 ' + op.path +
         (target.startsWith('C') ? '，最近在场回合由本地按实际见面记录' : '，客户端按本轮时钟和新时长重新计时'));
@@ -523,8 +562,8 @@ export function applyMvuPatch(raw: unknown, data: Data,
         }
       });
       const joined = joinNpcContinuations(patch, data, resolvedNotes, positions);
-      const timers = isRelaxedMvu() && omitClockEchoes(joined?.patch ?? patch, data, resolvedNotes, joined?.positions ?? positions);
-      const filtered = timers || joined;
+      const derived = isRelaxedMvu() && omitDerivedEchoes(joined?.patch ?? patch, data, resolvedNotes, joined?.positions ?? positions);
+      const filtered = derived || joined;
       if (filtered) ({ patch, positions } = filtered);
     }
     patch = resolveOperations(patch, data, resolvedNotes, positions);
