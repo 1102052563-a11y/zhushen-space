@@ -106,14 +106,15 @@ function simulate() {
   };
 }
 
-it.each([['relaxed',0],['manual',0],['relaxed',300],['manual',300]] as const)(
-  '离线模拟 · 锈潮港后半程 · 受审 MVU %s 同一局连续回合和旧账复核（首环另约 %i 币）', async (mode, bonus) => {
+it.each([['relaxed',0,false],['manual',0,false],['relaxed',300,false],['manual',300,false],['relaxed',0,true],['manual',300,true]] as const)(
+  '离线模拟 · 锈潮港后半程 · 受审 MVU %s 同一局连续回合和旧账复核（首环另约 %i 币，旧档 %s）', async (mode, bonus, legacy) => {
   const fetch = vi.fn(() => { throw Error('离线模拟不允许联网'); });
   vi.stubGlobal('fetch', fetch);
   useVariableMode.getState().setMode('mvu');
   useSettings.setState({ mvuGuardMode:mode, mvuSeparate:true });
   useNpcEvo.getState().setSettings({ enabled:true });
   const id = activateWorldCard({ name:world, tier:'一阶', identity:'夜役短工' } as WorldOption, 0);
+  if (legacy) useMisc.setState({sourceRulesAt:undefined});
   usePlayer.getState().setProfile({ name:'林远', tier:'一阶', level:1, worldSource:12, attrPoints:0,
     attrs:{ ...usePlayer.getState().profile.attrs, str:5 }, location:'锈潮港·鲸油巷' });
   const start = '锈潮港·第一日 05:00';
@@ -178,11 +179,14 @@ it.each([['relaxed',0],['manual',0],['relaxed',300],['manual',300]] as const)(
   expect(sysPrompt).toContain('完成主线：1 条');
   expect(sysPrompt).toContain('"原名":"' + badge + '"');
   const plan = buildSettlementPlan();
-  expect(plan).toMatchObject({ grade:'A', score:75.7, worldSource:102, amount:1600, attrPoints:13, levels:2, skillPoints:13, goldSkillPoints:2,
+  expect(plan).toMatchObject(legacy
+    ? { grade:'S', score:95, worldSource:102, amount:26000, attrPoints:20, levels:3, skillPoints:8 }
+    : { grade:'A+', score:80, worldSource:32, amount:12000, attrPoints:12, levels:2, skillPoints:5 });
+  expect(plan).toMatchObject({ effectiveCount:2, goldSkillPoints:0,
     encounterAmount:0, chest:'稀有级', crystal:{ size:'小', qty:1 } });
-  // 保留旧卡的 1900 币和 3 点。未约定额外报酬时只发评级金额，另有首环约定时才实发 1900。
+  // 保留旧卡的 1900 币和 3 点。通关按新档位，独立承诺的首环报酬按原值另外发放。
   const paid = plan.amount + bonus;
-  const totalPoints = plan.attrPoints + plan.levels * 3;
+  const totalPoints = plan.attrPoints;
   const standardGoods = ['灵魂结晶（小）','稀有级·锈潮港专属宝箱'];
   await next(userInput, '<世界结算>【最终清算】\n综合评价：B\n获得货币：1900 乐园币\n获得物品：净化鲸油结晶×1\n' +
     '回收物品：第三检疫区·临时检疫铜牌×1，禁止带回乐园\n传送完成，已回归轮回乐园。</世界结算>\n' +
@@ -191,7 +195,7 @@ it.each([['relaxed',0],['manual',0],['relaxed',300],['manual',300]] as const)(
     'createItem({"name":"净化鲸油结晶","category":"材料","quantity":1,"effect":"炼金原料"})\n</upstore>');
   expect(useWorldRecord.getState().getById(id)).toMatchObject({ status:'left', departureMessageId:8 });
   expect(misc()).toMatchObject({ worldName:'轮回乐园', localCurrency:0, localCurrencyName:'' });
-  expect(usePlayer.getState().profile).toMatchObject({ worldSource:0, level:3, attrPoints:totalPoints, attrs:{ str:5 } });
+  expect(usePlayer.getState().profile).toMatchObject({ worldSource:0, level:1+plan.levels, attrPoints:totalPoints, attrs:{ str:5 } });
   expect(names()).toEqual(['鲸油密封箱',material,...standardGoods]);
   expect(bag().items.map(it => it.quantity)).toEqual([1,1,1,1]);
   expect(bag().currency).toMatchObject({ 乐园币:paid, 灵魂钱币:0, 技能点:plan.skillPoints + plan.levels, 黄金技能点:plan.goldSkillPoints });

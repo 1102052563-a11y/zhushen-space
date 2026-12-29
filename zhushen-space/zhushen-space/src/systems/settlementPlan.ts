@@ -1,5 +1,9 @@
 import { useMisc, type ArchivedTask, type MiscTask } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
+import { useCharacters } from '../store/characterStore';
+import { useItems } from '../store/itemStore';
+import { playerTeamPerkAbilities } from '../store/adventureTeamStore';
+import { acceptedTask, creditedTask, countStages, gradeRewards, worldRating, settlementPerks, type Grade } from './settlementGrade';
 import { useWorldRecord } from '../store/worldRecordStore';
 import { normalizeTier, realmFromLevel, TIERS } from './derivedStats';
 import { questRings } from './questRings';
@@ -61,7 +65,7 @@ export function visitTasks({ worldName, lastWorldSettleAt, archivedTasks, tasks 
 
 export const settlementFailed = (t: MiscTask) => /失败|放弃|作废|取消/.test(t.status ?? '');
 export function settlementComplete(task: MiscTask) {
-  if (task.awaitingNextRing || settlementFailed(task)) return false;
+  if (!acceptedTask(task) || task.awaitingNextRing || settlementFailed(task)) return false;
   const finished = isSuccessSettleStatus(task.status) && !/未达成|未成功/.test(task.status);
   const required = questRings(task).filter(r => !r.optional);
   if (!required.length) return finished;
@@ -70,8 +74,6 @@ export function settlementComplete(task: MiscTask) {
   return required.some(r => r.status === 'done') && required.every(r => r.status === 'done' || r.status === 'skipped');
 }
 
-const grades = ['E','D','C','B','A','S','SS','SSS'] as const;
-type Grade = typeof grades[number];
 type Currency = '乐园币' | '灵魂钱币';
 export type TaskReward = { taskId: string; taskName: string; ring?: number; reward: string };
 export interface SettlementPlan {
@@ -88,7 +90,18 @@ export interface SettlementPlan {
   tasks: MiscTask[];
   scores: { main: number | null; source: number; side: number | null; special: number | null };
   score: number;
-  grade: Grade;
+  grade: Grade | 'SS' | 'SSS';
+  // R42 及更早的历史收据没有下列字段，按原面板读取，不重评或补发。
+  effectiveCount?: number;
+  mainStages?: number;
+  mainStagesTotal?: number;
+  greedDone?: number;
+  baseGrade?: Grade;
+  gradeReasons?: string[];
+  worldChest?: boolean;
+  materials?: {name:string;quantity:number}[];
+  // 超脱世界独立结算通道预留。常规计划永不从模型文字填入。
+  exclusiveGrade?: '轮回级' | '毁灭级';
   base: number;
   multiplier: number;
   currency: Currency;
@@ -107,30 +120,6 @@ export interface SettlementPlan {
   promises: TaskReward[];
 }
 
-const gradeScores: Record<Grade, number> = { E:0, D:30, C:50, B:65, A:80, S:88, SS:94, SSS:100 };
-const bases = [1000, 3500, 10000, 20000, 40000, 100, 500, 2000, 10000, 25000, 60000, 150000, 400000, 1000000];
-const multipliers = [0, 0.5, 1, 1.3, 1.6, 2, 2.5, 3];
-// 原奖励区间取中值，半点进一。升级附加点、任务约定和已领抵扣均由各自的入账逻辑处理。
-const growth = [0, 2, 4, 8, 13, 18, 23, 28];
-const gold = [0, 0, 0, 0, 2, 3, 4, 7];
-const potential = [0, 2, 3, 5, 9, 13, 17, 23];
-const levels = [0, 1, 1, 2, 2, 3, 3, 3];
-const chests = ['', '残缺级','寻常级','精良级','稀有级','史诗级','史诗级','传说级'];
-const tenth = (value: number) => Math.round(value * 10) / 10;
-const average = (values: number[]) => values.length ? tenth(values.reduce((n,v) => n + v, 0) / values.length) : null;
-function scoreOf(rating?: string) {
-  const value = String(rating ?? '').trim().toUpperCase().replace(/级$/, '');
-  return Object.hasOwn(gradeScores, value) ? gradeScores[value as Grade] : undefined;
-}
-
-function taskScore(task: MiscTask) {
-  const required = questRings(task).filter(r => !r.optional && r.status !== 'skipped');
-  const fallback = scoreOf(task.rating) ?? gradeScores.B;
-  if (!required.length) return settlementComplete(task) ? fallback : 0;
-  const cleared = settlementComplete(task);
-  return average(required.map(r => r.status === 'done' ? scoreOf(r.rating) ?? fallback : cleared ? fallback : 0))!;
-}
-
 export function taskPromises(task: MiscTask): TaskReward[] {
   const rings = questRings(task);
   const id = { taskId: task.id, taskName: task.name };
@@ -138,7 +127,12 @@ export function taskPromises(task: MiscTask): TaskReward[] {
   const complete = settlementComplete(task);
   // 兼容旧版已归档的单环任务，只有整条明确完成时才可兑现仍显示 active 的唯一必选环。
   const legacySingle = complete && !task.mvuChain && rings.length === 1 && !rings[0].optional;
-  const rewards = rings.filter(r => (r.status === 'done' || legacySingle && r.status === 'active') && valid(r.reward))
+  const seen = new Set<number>();
+  const rewards = rings.filter(r => {
+    if (seen.has(r.idx) || !(r.status === 'done' || legacySingle && r.status === 'active') || !valid(r.reward)) return false;
+    seen.add(r.idx);
+    return true;
+  })
     .map(r => ({ ...id, ring:r.idx, reward:r.reward!.trim() }));
   // 旧版把活动环奖励同步到任务顶层。只去掉镜像，两个独立环约定同额奖励仍分别保留。
   const key = (s?: string) => String(s ?? '').normalize('NFKC').replace(/\s+/g, '').replace(/[。；;，,]+$/, '');
@@ -156,71 +150,103 @@ export interface PlanFacts {
   tasks: MiscTask[];
   journal?: readonly WorldSourceEntry[];
   forced?: boolean;
+  activeEffects?: readonly string[];
 }
 
-export function calculateSettlementPlan(facts: PlanFacts): SettlementPlan {
-  const { tasks, worldName, worldTier, playerTier } = facts;
+// 旧档混入重复提交时以已结案和已实领记录优先。结案前改写的临时描述不另计。
+function distinctTasks(tasks:MiscTask[]) {
+  const normalize = (s:string) => String(s ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+  const byId = new Map<string,MiscTask>();
+  for (const task of tasks) {
+    if (!acceptedTask(task)) continue;
+    const id = task.id + ':' + normalize(task.name);
+    const prior = byId.get(id);
+    if (!prior || (!settlementComplete(prior) && settlementComplete(task)) ||
+        (settlementComplete(prior) && settlementComplete(task) && !(prior.received || prior.receivedGoods) &&
+          (task.received || task.receivedGoods))) byId.set(id, task);
+  }
+  const unique = new Map<string,MiscTask>();
+  for (const task of byId.values()) {
+    const label = normalize(task.name);
+    // 新编号复制同一委托不能刷项。另一个未清目标也不能被同名已结案记录遮住。
+    const route = task.kind === '主线' ? questRings(task).map(r => normalize(r.goal)).join('/') : '';
+    const state = settlementComplete(task) ? '完成' : settlementFailed(task) ? '失败' : '进行';
+    const key = [task.kind === '主线' ? '主线' : task.hiddenQuest ? '隐藏' : '支线', !!task.prof, label || task.id, route, state].join(':');
+    const prior = unique.get(key);
+    if (!prior || (!(prior.received || prior.receivedGoods) && (task.received || task.receivedGoods))) unique.set(key, task);
+  }
+  return [...unique.values()];
+}
+
+export function calculateSettlementPlan(facts: PlanFacts) {
+  const { worldName, worldTier, playerTier } = facts;
+  const tasks = distinctTasks(facts.tasks);
   const worldSource = Number.isFinite(facts.worldSource) ? Math.max(0, facts.worldSource) : 0;
-  const mains = tasks.filter(t => t.kind === '主线');
-  const extras = tasks.filter(t => t.kind !== '主线');
+  const included = tasks.filter(creditedTask);
+  const mains = included.filter(t => t.kind === '主线' && !t.prof);
+  const extras = included.filter(t => t.kind !== '主线' || t.prof);
   const completed = extras.filter(settlementComplete);
   const mainDone = mains.filter(settlementComplete).length;
   const hiddenDone = completed.filter(t => t.hiddenQuest).length;
   const sideDone = completed.length - hiddenDone;
   const complete = mainDone > 0 && mainDone === mains.length;
   const forced = !complete && facts.forced === true;
-  const failed = tasks.filter(settlementFailed).length;
-  const paid = !forced && complete;
+  const failed = included.filter(settlementFailed).length;
   const tier = (s: string) => Math.max(1, TIERS.findIndex(name => name === normalizeTier(s)) + 1);
-  const player = tier(playerTier);
+  const player = tier(playerTier), world = normalizeTier(worldTier) ? tier(worldTier) : player;
   const currency: Currency = player >= 6 ? '灵魂钱币' : '乐园币';
-  const source = worldSource <= 0 ? 0 : worldSource < 30 ? 30 : worldSource < 55 ? 50 :
-    worldSource < 80 ? 65 : worldSource < 100 ? 80 : worldSource < 120 ? 88 : worldSource < 145 ? 94 : 100;
-  const specials = tasks.flatMap(t => questRings(t).filter(r => r.optional && r.status === 'done')
-    .map(r => scoreOf(r.rating) ?? gradeScores.S));
   let encounterAmount = 0;
   const seen = new Set<string>();
+  const journal:WorldSourceEntry[] = [];
   for (const event of facts.journal ?? []) {
     if (!event.key || seen.has(event.key)) continue;
     seen.add(event.key);
-    if (event.kind === '战斗') {
-      if (event.rank === '头目' && event.amount > 0) specials.push(gradeScores.S);
-      const unpaid = event.unpaidCurrency;
-      if (paid && event.currency === currency && unpaid && Number.isSafeInteger(unpaid) && unpaid > 0 &&
-          Number.isSafeInteger(encounterAmount + unpaid)) encounterAmount += unpaid;
-    }
-    if (event.kind === '探索' && event.amount >= 3) specials.push(event.amount >= 10 ? gradeScores.SSS : gradeScores.A);
+    journal.push(event);
+    if (event.kind !== '战斗') continue;
+    const unpaid = event.unpaidCurrency;
+    if (complete && event.currency === currency && unpaid && Number.isSafeInteger(unpaid) && unpaid > 0 &&
+        Number.isSafeInteger(encounterAmount + unpaid)) encounterAmount += unpaid;
   }
-  const scores = { main: average(mains.map(taskScore)), source, side: average(extras.map(taskScore)), special: average(specials) };
-  const weights = { main: 40, source: 35, side: 15, special: 10 };
-  let total = 0, weight = 0;
-  for (const key of Object.keys(weights) as (keyof typeof weights)[]) {
-    const value = scores[key];
-    if (value == null) continue;
-    total += value * weights[key];
-    weight += weights[key];
-  }
-  const score = tenth(total / weight);
-  const index = !paid ? 0 : score < 45 ? 1 : score < 60 ? 2 : score < 75 ? 3 : score < 85 ? 4 : score < 92 ? 5 : score < 97 ? 6 : 7;
-  const base = bases[player - 1], multiplier = multipliers[index];
-  const cap = Math.min(player, normalizeTier(worldTier) ? tier(worldTier) : player);
-  const chest = chests[Math.min(index, cap === 1 ? 4 : cap <= 3 ? 5 : 7)];
-  const crystal: SettlementPlan['crystal'] = index < 4 ? null : {
-    size: index === 7 ? '大' : index === 6 ? '中' : '小', qty: index === 5 ? 2 : 1,
-  };
-  return { worldName, worldTier, playerTier, worldSource, mainDone, sideDone, hiddenDone, failed, complete, forced,
-    tasks, scores, score, grade: grades[index], base, multiplier, currency, amount: Math.round(base * multiplier),
-    encounterAmount, attrPoints: player < 4 ? growth[index] : 0, realAttrPoints: player >= 4 ? growth[index] : 0,
-    skillPoints: growth[index], goldSkillPoints: gold[index], potential: potential[index], levels: levels[index],
-    brandLevels: index >= 5 ? 2 : index >= 3 ? 1 : 0, chest, crystal, medal: index === 7,
-    promises: forced ? [] : tasks.flatMap(taskPromises) };
+  const stages = countStages(mains,settlementComplete,journal);
+  const effectiveCount = stages.mainStages + stages.greedDone + completed.length;
+  const perfect = hiddenDone > 0 && failed === 0 && extras.length === completed.length &&
+    stages.mainStages === stages.mainStagesTotal && mains.every(t => questRings(t).every(r => r.optional || r.status !== 'skipped'));
+  const specialChallenge = journal.some(e =>
+    (e.kind === '隐藏' && (e.distinction === '重大隐藏' || e.amount === 20) &&
+      completed.some(t => t.hiddenQuest && t.id === e.taskId)) ||
+    (e.kind === '贪婪' && mains.some(t => t.id === e.taskId &&
+      questRings(t).some(r => r.idx === e.ring && r.status === 'done' && r.optional &&
+        (e.distinction === '高难贪婪' || e.amount === 20 && /^(?:【)?(?:高危|高难度?|重大|史诗|世界级)(?:贪婪|任务|[·：:】\s])/.test(r.goal))))));
+  const worldImpact = journal.some(e => e.kind === '探索' && e.distinction === '改变世界命运' && e.amount > 0);
+  const higherTier = world > player && !!normalizeTier(playerTier) && (specialChallenge || worldImpact ||
+    journal.some(e => e.kind === '战斗' && e.rank === '头目' && e.amount > 0));
+  const { gradeUp, gold } = settlementPerks(facts.activeEffects ?? []);
+  const rating = worldRating({worldSource,complete,forced,effectiveCount,perfect,specialChallenge,worldImpact,higherTier,gradeUp});
+  const rewards = gradeRewards(rating.grade,player,world);
+  const goldSkillPoints = rating.grade === 'S' || rating.grade === 'S+' ? gold : 0;
+  if (goldSkillPoints) rating.gradeReasons.push('已生效的结算条款奖励黄金技能点 +' + goldSkillPoints);
+  // 对旧展示保留完成率和档位序位。这些数值不再做任何加权。
+  const scores = { main: mains.length ? Math.round(100*mainDone/mains.length) : null, source:Math.min(worldSource,100),
+    side:extras.length ? Math.round(100*completed.length/extras.length) : null,
+    special:rating.grade === 'S+' ? 100 : null };
+  return {worldName,worldTier,playerTier,worldSource,mainDone,sideDone,hiddenDone,failed,complete,forced,
+    tasks,scores, ...stages, effectiveCount,...rating,...rewards,currency,encounterAmount,goldSkillPoints,
+    promises:complete ? tasks.flatMap(taskPromises) : []} satisfies SettlementPlan;
 }
 
-export function buildSettlementPlan(forced = false): SettlementPlan {
+export function buildSettlementPlan(forced = false) {
   const world = useMisc.getState(), profile = usePlayer.getState().profile;
+  const actor = useCharacters.getState().characters.B1;
+  const activeEffects = [
+    ...(actor?.titles ?? []).filter(t=>t.equipped).flatMap(t=>[t.effect,t.bonusEffect]),
+    ...(actor?.traits ?? []).map(t=>t.effect),
+    ...(actor?.skills ?? []).filter(s=>s.skillType === '被动').map(s=>s.effect),
+    ...useItems.getState().items.filter(i=>i.equipped && i.quantity > 0 && !i.condBonus).map(i=>i.effect),
+    ...playerTeamPerkAbilities().map(p=>p.effect),
+  ].filter((s):s is string => typeof s === 'string');
   return calculateSettlementPlan({
     worldName: world.worldName, worldTier: world.worldTier, worldSource: profile.worldSource ?? 0,
     playerTier: normalizeTier(profile.tier) || realmFromLevel(profile.level), tasks: visitTasks(world),
-    journal: currentSourceJournal(), forced,
+    journal: currentSourceJournal(), forced, activeEffects,
   });
 }

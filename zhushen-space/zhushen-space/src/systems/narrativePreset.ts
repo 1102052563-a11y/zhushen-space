@@ -22,6 +22,7 @@ import { isCompanionTag, isPetLike, ownerOf } from './petEvolution';
 import { assemblePresetMessages, type PresetBudget, type PresetMessages } from './presetMessages';
 import { settlementRating, settlementTasks } from './presetSettlement';
 import { buildSettlementPlan } from './settlementPlan';
+import { settlementChoice, settlementQuote } from './settlementQuote';
 import { requestsSettlement } from './settlementIntent';
 import { settlementReturnPrompt } from './settlementReturns';
 import { expandPromptText, makePromptExpandCtx } from './promptExpand';
@@ -215,10 +216,14 @@ function addSettlementRules(addRule: AddRule, userInput: string) {
       addRule('随从队友结算名单','前端数据 · 本次结算名单为空','本次随行结算名单为空。队友结算一栏只填无，不写同行者获得点数。');
     }
   } catch { /* 无可用的随从名单 */ }
-  const plan = buildSettlementPlan(/^(?:确认|强行)回归[。！!]?$/u.test(userInput.trim()));
+  const plan = settlementChoice(buildSettlementPlan(/^(?:确认|强行)回归[。！!]?$/u.test(userInput.trim())),userInput);
   const result = settlementTasks(world, plan.tasks);
   if (result) addRule('本世界结算统计', '前端数据 · 本世界任务完成统计', result.summary);
-  addRule('本世界综合评级建议', '前端数据 · 本次评级和标准奖励', settlementRating(plan));
+  const quote = settlementQuote(plan,usePlayer.getState().profile);
+  const net = Object.entries(quote.amounts).map(([k,v])=>k+' +'+v).join('、');
+  addRule('本世界综合评级建议', '前端数据 · 本次评级和标准奖励', settlementRating(plan) +
+    (plan.complete ? '\n【本次实际指令净额】' + net + '。已包含待付的任务契约，严禁再加一次。属性点已抵扣途中所得 ' +
+      quote.attrPaid + ' 与升级赠点 ' + quote.attrFromLevel + '，升级自动附带的技能和潜能也不手写。' : ''));
   // 在构造正文请求时固定回归前的数据。没有已归档的任务、重试或换线路时也使用同一份事实。
   addRule('本世界结算快照', '前端数据 · 回归前存档',
     `衍生世界「${worldName || '未记录'}」，锁定难度「${worldTier || '未记录'}」，回归前已入账世界之源 ${Number.isFinite(worldSource) ? worldSource + '%' : '未记录'}。\n` +

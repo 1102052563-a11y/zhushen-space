@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { SourceLedger, WorldSettlement } from '../components/WorldSettlement';
-import { actualLines, settlementPresentation, settlementView, type PostedSettlement } from './settlementView';
+import { actualLines, rewardDetails, settlementPresentation, settlementView, type PostedSettlement } from './settlementView';
 
 function sample(): PostedSettlement {
   return {
@@ -77,4 +77,56 @@ it('无流水保留实际总额，不构造空明细', () => {
   const html = renderToStaticMarkup(createElement(SourceLedger, { total: 146.5 }));
   expect(html).toContain('146.5%');
   expect(html).not.toContain('<details');
+});
+
+function rated(): PostedSettlement {
+  const receipt = sample();
+  receipt.source = 107;
+  receipt.actual = ['乐园币 +35,900（现有 36,225）','普通属性点 +20（现有 28）','技能点 +14'];
+  receipt.plan = {...receipt.plan, grade:'S+',baseGrade:'S',worldSource:107,amount:35000,encounterAmount:0,
+    mainStages:4,mainStagesTotal:4,hiddenDone:1,effectiveCount:6,gradeReasons:['完美攻略，晋升 S+'],
+    attrPoints:25,attrPaid:5,attrFromLevel:9,attrDue:11,skillPoints:10,levels:3,
+    milestones:['首次获得 S+'],paidLines:['三夜日志 · 乐园币 ×200'],dueLines:['隐秘委托 · 技能点 ×1']};
+  return receipt;
+}
+
+it('新版收据按当次评级过程显示，不使用旧百分制，展示有效项、里程碑和实收分解', () => {
+  const receipt = rated();
+  const shown = settlementPresentation('<世界结算>原清单</世界结算>', receipt);
+  expect(shown.receipt).toBe(receipt);
+  const html = renderToStaticMarkup(createElement(WorldSettlement, { receipt, latest: false, record: '' }));
+  for (const word of ['主线任务链', '主线环节','4 / 4', '有效任务', '6 项', '综合评级 S+', '基础 S → 综合 S+',
+    '完美攻略', '还需 43% 世界之源','首次获得 S+','现有 36,225','属性点核定总额 25','已领 5 · 升级附加 9 · 本次补发 11'])
+    expect(html).toContain(word);
+  expect(html).not.toContain('71.3');
+  expect(html).not.toContain('确认转化');
+  expect(rewardDetails(receipt.plan,'乐园币')).toEqual(['通关奖励 +35,000','此前已领　三夜日志 · 乐园币 ×200']);
+  expect(rewardDetails(receipt.plan,'技能点')).toEqual(['通关奖励 +10','升级附加 +3','任务补发　隐秘委托 · 技能点 ×1']);
+});
+
+it('旧收据保留原有高档，新收据支持正负档，损坏的计数或等级回退为纯文字', () => {
+  for (const grade of ['SS','SSS'] as const) {
+    const receipt = sample();
+    receipt.plan.grade = grade;
+    expect(settlementPresentation('',receipt).receipt).toBe(receipt);
+  }
+  for (const grade of ['S-','A+','E-','D+'] as const) {
+    const receipt = rated();
+    receipt.plan.grade = grade;
+    expect(settlementPresentation('',receipt).receipt).toBe(receipt);
+  }
+  const receipt = rated();
+  receipt.plan.mainStages = NaN;
+  expect(settlementPresentation('',receipt).receipt).toBeUndefined();
+});
+
+it('改领钥匙和转化世界之种的收据不宣称收到额外世界级宝箱', () => {
+  const receipt = rated();
+  Object.assign(receipt.plan,{worldSource:154,worldKeys:true,worldChest:false,gradeReasons:['已选择世界钥匙 ×3，替代世界级宝箱']});
+  const render = () => renderToStaticMarkup(createElement(WorldSettlement, { receipt, latest: true, record: '' }));
+  expect(render()).toContain('已改领世界钥匙 ×3');
+  expect(render()).not.toContain('世界级宝箱');
+  Object.assign(receipt.plan, {worldKeys:false,seedExchange:true,amount:0});
+  expect(render()).toContain('已转化世界之种');
+  expect(render()).not.toContain('世界级宝箱');
 });

@@ -245,8 +245,9 @@ describe('结算资料', () => {
     const rating = settlementRating(plan);
     expect(rating).toContain('已达成 1 环');
     expect(rating).toContain('贪婪 1 环');
-    expect(rating).toContain('综合评价 B');
-    expect(plan.scores.special).toBe(80);
+    expect(rating).toContain('综合评价 S-');
+    expect(rating).not.toContain('以 B 为基准');
+    expect(plan.greedDone).toBe(1);
     expect(plan.promises).toEqual([]);
   });
 });

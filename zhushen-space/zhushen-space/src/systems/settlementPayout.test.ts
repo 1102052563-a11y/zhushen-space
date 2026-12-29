@@ -15,6 +15,8 @@ import { paymentTerms, rememberTaskPayments, taskDues } from './settlementDues';
 import { prepareSettlementAccount } from './settlementAccounting';
 import { isSettlementCard } from './settlementCard';
 import { buildSettlementPlan } from './settlementPlan';
+import { seedExchangeInput, worldKeysInput } from './settlementIntent';
+import { currentVisit } from './settlementHonors';
 import { returnFromWorld } from './worldEntry';
 
 const worldName = '夜港';
@@ -58,9 +60,24 @@ it('两份任务同楼到账，分开记账，保留主线活动环的实领', (
   useMisc.setState({tasks:[], archivedTasks:[{...cleared,received:useMisc.getState().tasks[0].received},useMisc.getState().archivedTasks[0]]});
   expect(taskDues(buildSettlementPlan(),new Map(),false).due).toEqual({乐园币:400,技能点:2});
 });
-function depart(simulateFailure = false) {
+it.each([undefined,'乐园币 ×100'])('同楼主线推进、支线另行核销时，回归只补未付的主线和技能点（分环 %s）', reward => {
+  const start = { ...first, reward:'600乐园币，回归时发放',rings:first.rings!.map(r=>({...r,reward:undefined})) };
+  const ring = { idx:1,goal:'切换照明电源',reward,status:'done' as const };
+  useMisc.setState({tasks:[start,{...side,status:'进行中',rings:[{...ring,status:'active'}]}],archivedTasks:[]});
+  const before = captureTurnValues();
+  useMisc.setState({tasks:[{...start,rings:start.rings.map(r=>({...r,status:r.idx===1?'done':'active'}))}],
+    archivedTasks:[{...side,rings:[ring]}]});
+  useItems.getState().adjustCurrency('乐园币',100);
+  const after = captureTurnValues();
+  for (let i=0;i<2;i++) rememberTaskPayments(before,after,'【支线·抄录：验收通过。】\n【报酬100乐园币，当轮核销，已入账。】\n护航第1环已完成。');
+  expect(useMisc.getState().tasks[0].received).toBeUndefined();
+  const paid = useMisc.getState().archivedTasks[0];
+  expect(paid.received).toEqual({乐园币:100});
+  useMisc.setState({tasks:[],archivedTasks:[cleared,paid]});
+  expect(taskDues(buildSettlementPlan(),new Map(),false).due).toEqual({乐园币:600,技能点:2});
+});
+function depart(simulateFailure = false, input = '【结算任务】') {
   return runStateTransaction('回归验收', () => {
-    const input = '【结算任务】';
     expect(isSettlementCard(input,card)).toBe(true);
     const account = prepareSettlementAccount(card,[],captureTurnValues(),input);
     useMisc.getState().markWorldSettled();
@@ -71,6 +88,49 @@ function depart(simulateFailure = false) {
     return account.receipt(captureTurnValues());
   });
 }
+it('转化种子只给一枚，保留单独的任务欠款，不发世界奖或里程碑', () => {
+  useMisc.setState({archivedTasks:[{...cleared,received:{乐园币:200}}]});
+  usePlayer.getState().setProfile({worldSource:99});
+  expect(()=>depart(false,seedExchangeInput)).toThrow('不足');
+  usePlayer.getState().setProfile({worldSource:108});
+  const receipt = depart(false,seedExchangeInput);
+  expect(receipt.plan).toMatchObject({seedExchange:true,amount:0,levels:0,attrPoints:0,skillPoints:0});
+  expect(useItems.getState().currency).toMatchObject({乐园币:500,技能点:5,黄金技能点:1});
+  expect(usePlayer.getState().profile).toMatchObject({level:3,brandLevel:'2',attrPoints:4,worldSource:0,worldHonors:{earned:[]}});
+  expect(useItems.getState().items.map(t=>[t.name,t.quantity])).toEqual([['世界之种',1]]);
+  expect(()=>depart(false,seedExchangeInput)).toThrow();
+});
+it('150% 首次突破只发一个世界级宝箱和一枚徽章，低阶不能替换钥匙，不重复兑现成就', () => {
+  usePlayer.getState().setProfile({worldSource:150});
+  expect(()=>depart(false,worldKeysInput)).toThrow('资格');
+  expect(depart().plan).toMatchObject({grade:'S+',worldChest:true});
+  for (const name of ['世界级宝箱','完美攻略者纪念徽章']) {
+    expect(useItems.getState().items.filter(t=>t.name===name).map(t=>t.quantity)).toEqual([1]);
+  }
+  expect(usePlayer.getState().profile.worldHonors).toMatchObject({sCount:1,perfectCount:1,earned:['rank-s','perfect','source-150']});
+  expect(()=>depart()).toThrow('没有待结算');
+  expect(usePlayer.getState().profile.worldHonors?.perfectCount).toBe(1);
+});
+it('八阶改领三枚钥匙，保留常规奖和新增第五次完美攻略权限，不重复颁发首通或扩容', () => {
+  usePlayer.getState().setProfile({worldSource:152,level:72,tier:'八阶',worldHonors:{sCount:4,perfectCount:4,
+    earned:['rank-s','perfect','triple-s','source-150'],lastVisit:'prior',storageM3:15,privileges:['储蓄空间扩容 15 m³']}});
+  useMisc.setState({worldTier:'八阶'});
+  const plan = depart(false,worldKeysInput).plan;
+  expect(plan).toMatchObject({grade:'S+',worldChest:false,worldKeys:true});
+  expect(useItems.getState().items.find(t=>t.name==='世界钥匙')?.quantity).toBe(3);
+  expect(useItems.getState().items.some(t=>/世界级宝箱|完美攻略者/.test(t.name))).toBe(false);
+  expect(useItems.getState().currency.灵魂钱币).toBe(plan!.amount);
+  expect(usePlayer.getState().profile.worldHonors).toMatchObject({perfectCount:5,storageM3:15,privileges:['储蓄空间扩容 15 m³','高级结算权限']});
+});
+it('世界总额含已分配的途中所得和升级点，另奖单算，第三次卓越扩容只记一次', () => {
+  usePlayer.getState().setProfile({worldSource:150,visitAttributes:{visit:currentVisit(),normal:5,real:0},
+    worldHonors:{sCount:2,perfectCount:0,earned:['rank-s'],lastVisit:'prior',storageM3:0,privileges:[]}});
+  useMisc.setState({archivedTasks:[cleared,{...side,reward:'额外普通属性点 +2'}]});
+  const receipt=depart();
+  expect(receipt.plan).toMatchObject({attrPoints:25,attrPaid:5,attrFromLevel:9,attrDue:11});
+  expect(usePlayer.getState().profile).toMatchObject({attrPoints:4+25-5+2,worldHonors:{sCount:3,perfectCount:1,storageM3:15}});
+  expect(usePlayer.getState().profile.visitAttributes).toBeUndefined();
+});
 it('旧档重复编号以结案为准，同楼另有非任务收入时只扣已实领任务款', () => {
   useMisc.setState({ tasks:[first,{ ...side,status:'进行中' }],archivedTasks:[cleared] });
   const before = captureTurnValues();
@@ -123,7 +183,7 @@ it('六阶同时入账灵魂钱币和旧任务乐园币，成长、烙印及结�
   const receipt = depart();
   expect(plan.currency).toBe('灵魂钱币');
   expect(useItems.getState().currency).toMatchObject({乐园币:700,灵魂钱币:plan.amount});
-  expect(usePlayer.getState().profile).toMatchObject({brandLevel:String(53+plan.brandLevels), realAttrPoints:plan.realAttrPoints + 3*plan.levels});
+  expect(usePlayer.getState().profile).toMatchObject({brandLevel:String(53+plan.brandLevels), realAttrPoints:plan.realAttrPoints});
   expect(receipt.plan?.crystal).toBeTruthy();
   expect(useItems.getState().items.filter(it=>it.name.includes('灵魂结晶')).map(it=>it.quantity)).toEqual([plan.crystal!.qty]);
 });

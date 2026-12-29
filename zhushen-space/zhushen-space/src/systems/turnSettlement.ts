@@ -17,6 +17,7 @@ import { mvuReceipt } from './mvu/receipt';
 import { reconcileScene } from './sceneReview';
 import { applyActionCost, checkSource } from './mvu/actionAudit';
 import { settleWorldSource } from './worldSource';
+import { recordVisitAttributes } from './settlementHonors';
 import { useTurnChanges } from '../store/turnChangesStore';
 import { useItems } from '../store/itemStore';
 import { useResource } from '../store/resourceStore';
@@ -584,6 +585,7 @@ export class TurnSettlement {
     if (main && opts.mvu?.reviews && !this.mvu?.pending) {
       for (const [key, decision] of opts.mvu.reviews) reviews.set(key, decision);
     } else reviewEffects(reviews, pendingDoses, successful, main ? this.actionClock?.reason : undefined);
+    if (!opts.returning && !this.panelPaid && !this.mvu?.pending) recordVisitAttributes(before, captureTurnValues());
     recordTurnChanges(before, { turn, source, eventId, reason: main && opts.mvu ? (opts.mvu.separate ? 'MVU 独立更新' : 'MVU 随正文更新') : this.panelPaid ? '世界结算' :
       /transferItem\(|item\.(move|give)|交易|购买|出售|赠送/.test(raw) ? '交易或移交' : '本轮指令',
       evidence: successful.slice(0, 10).join('，') }, reviews);

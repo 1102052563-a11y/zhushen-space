@@ -1,5 +1,5 @@
 import { useComposer } from '../store/composerStore';
-import { actualLines, type PostedSettlement } from '../systems/settlementView';
+import { actualLines, hasGradeDetails, rewardDetails, type PostedSettlement } from '../systems/settlementView';
 import type { WorldSourceEntry } from '../systems/worldSource';
 import './WorldSettlement.css';
 
@@ -40,31 +40,59 @@ function Grade({ grade }: { grade: string }) {
   </div>;
 }
 
-function Calculation({ plan: p }: { plan: PostedSettlement['plan'] }) {
-  const scores = [['主线', p.scores.main], ['世界之源', p.scores.source], ['支线', p.scores.side],
-    ['特殊表现', p.scores.special]] as const;
+type Plan = PostedSettlement['plan'];
+
+function GradeDetails({ plan: p }: { plan: Plan }) {
+  const gap = Math.max(0, 150 - p.worldSource);
+  return <div className="ws-grading">
+    <div className="ws-equation">
+      <span>世界之源 {percent(p.worldSource)} · 有效任务 {p.effectiveCount} 项</span>
+      <b>基础 {p.baseGrade} → 综合 {p.grade}</b>
+    </div>
+    {p.greedDone != null && p.greedDone > 0 && <p>有效任务中含贪婪环 {p.greedDone} 项</p>}
+    {p.gradeReasons?.filter(v => !v.includes('世界级宝箱') && !(p.seedExchange && /黄金技能点|世界之种/.test(v)))
+      .map((v,i) => <p key={i}>{v}</p>)}
+    {p.complete && !p.forced && !p.seedExchange && <p className="ws-world-chest">
+      {p.worldKeys ? '已改领世界钥匙 ×3' : p.worldChest ? '世界级宝箱 ×1' :
+        ['世界级宝箱', ...(gap > 0 ? ['还需 ' + percent(gap) + ' 世界之源'] : []),
+          ...(p.grade !== 'S+' ? ['需 S+ 评价'] : [])].join(' · ')}
+    </p>}
+  </div>;
+}
+
+function Calculation({ plan: p }: { plan: Plan }) {
+  const modern = hasGradeDetails(p);
+  const scores = [['主线', p.scores?.main], ['世界之源', p.scores?.source], ['支线', p.scores?.side],
+    ['特殊表现', p.scores?.special]] as const;
   const grants = [['普通属性点', p.attrPoints], ['真实属性点', p.realAttrPoints], ['技能点', p.skillPoints],
     ['黄金技能点', p.goldSkillPoints], ['潜能点', p.potential], ['等级', p.levels], ['烙印等级', p.brandLevels]] as const;
   const extras = [
-    ...grants.filter(([, n]) => n > 0).map(([label, n]) => label + ' +' + number(n)),
+    ...grants.filter(([, n]) => n > 0).map(([label, n]) =>
+      label + (modern && label.endsWith('属性点') ? '总额 ' : ' +') + number(n)),
     p.chest && String(p.chest) + '宝箱', p.crystal && '灵魂结晶（' + p.crystal.size + '）×' + p.crystal.qty,
     p.medal && '通关勋章 ×1',
+    ...(Array.isArray(p.materials) ? p.materials
+      .filter(x => typeof x?.name === 'string' && x.name.trim() && Number.isSafeInteger(x.quantity) && x.quantity > 0)
+      .map(x => x.name + ' ×' + number(x.quantity)) : []),
   ].filter(Boolean);
   const promises = Array.isArray(p.promises) ? p.promises.filter(Boolean) : [];
   return <details className="ws-fold">
     <summary>评分与奖励明细</summary>
     <div className="ws-inset">
-      <div className="ws-scores">
+      {modern ? <GradeDetails plan={p} /> : <div className="ws-scores">
         {scores.map(([label, value]) => <div key={label}>
           <span>{label}</span>
           <i aria-hidden="true"><i style={{ width: Math.max(0, Math.min(100, value || 0)) + '%' }} /></i>
           <strong>{value == null ? '未计入' : number(value)}</strong>
         </div>)}
-      </div>
-      <div className="ws-equation"><span>基础奖励 × 倍率</span>
-        <b>{number(p.base)} × {number(p.multiplier)} = {number(p.amount)} {p.currency}</b></div>
-      {p.encounterAmount > 0 && <div className="ws-equation"><span>战斗折算</span><b>{number(p.encounterAmount)} {p.currency}</b></div>}
-      {extras.length > 0 && <p>核定奖励　{extras.join('、')}</p>}
+      </div>}
+      {p.seedExchange ? <p>已转化世界之种，放弃本次通关奖励。</p> :
+        modern ? <div className="ws-equation"><span>通关奖励</span>
+          <b>{number(p.amount)} {p.currency}</b></div> :
+          <div className="ws-equation"><span>基础奖励 × 倍率</span>
+            <b>{number(p.base)} × {number(p.multiplier)} = {number(p.amount)} {p.currency}</b></div>}
+      {!p.seedExchange && p.encounterAmount > 0 && <div className="ws-equation"><span>战斗折算</span><b>{number(p.encounterAmount)} {p.currency}</b></div>}
+      {!p.seedExchange && extras.length > 0 && <p>核定奖励　{extras.join('、')}</p>}
       {Array.isArray(p.paidLines) && p.paidLines.map((v, i) => <p key={i}>此前已领　{String(v)}</p>)}
       {Array.isArray(p.dueLines) && p.dueLines.map((v, i) => <p key={i}>本次应付　{String(v)}</p>)}
       {promises.length > 0 && <details className="ws-terms">
@@ -82,7 +110,10 @@ export function WorldSettlement({ receipt, record, latest }: {
 }) {
   const p = receipt.plan;
   const { balances, other } = actualLines(receipt.actual);
-  const counts = [['主线', p.mainDone], ['支线', p.sideDone], ['隐藏', p.hiddenDone], ['失败', p.failed]] as const;
+  const modern = hasGradeDetails(p);
+  const counts = modern ? [['主线任务链', p.mainDone], ['主线环节', p.mainStages + ' / ' + p.mainStagesTotal],
+    ['支线', p.sideDone], ['隐藏', p.hiddenDone], ['失败', p.failed], ['有效任务', p.effectiveCount]] as const :
+    [['主线', p.mainDone], ['支线', p.sideDone], ['隐藏', p.hiddenDone], ['失败', p.failed]] as const;
   return <section className="ws-report" aria-label="本次清算实收">
     <header className="ws-head">
       <div>
@@ -90,24 +121,36 @@ export function WorldSettlement({ receipt, record, latest }: {
         <h3>{String(receipt.world || p.worldName)}</h3>
         <p className="ws-status">
           <span>{String(p.worldTier || p.playerTier)}</span>
-          <span>{p.forced ? '强制回归' : p.complete ? '主线达成' : '主线未达成'}</span>
+          <span>{p.seedExchange ? '已转化世界之种' : p.forced ? '强制回归' : p.complete ? '主线达成' : '主线未达成'}</span>
         </p>
       </div>
-      <div className="ws-rank"><Grade grade={p.grade} /><div>综合评分 <strong>{number(p.score)}</strong></div></div>
+      <div className="ws-rank"><Grade grade={p.grade} />
+        {modern ? <div>综合评价</div> : <div>综合评分 <strong>{number(p.score)}</strong></div>}
+      </div>
     </header>
-    <dl className="ws-counts">
+    <dl className={modern ? 'ws-counts ws-stages' : 'ws-counts'}>
       {counts.map(([name, n]) => <div key={name}><dt>{name}</dt><dd>{n}</dd></div>)}
     </dl>
     <SourceLedger entries={receipt.sourceJournal} total={Number.isFinite(receipt.source) ? receipt.source! : p.worldSource} />
     <div className="ws-actual">
       <h4>清算实收</h4>
-      {balances.length > 0 && <dl className="ws-balances">
-        {balances.map((v, i) => <div key={i}>
-          <dt>{v.name}{v.balance && <small>现有 {v.balance}</small>}</dt>
-          <dd className={/^[−-]/.test(v.change) ? 'ws-debit' : ''}>{v.change}</dd>
-        </div>)}
-      </dl>}
+      {balances.length > 0 && <div className="ws-balances">
+        {balances.map((v, i) => {
+          const details = rewardDetails(p, v.name);
+          const row = <>
+            <span>{v.name}{v.balance && <small>现有 {v.balance}</small>}</span>
+            <span className={/^[−-]/.test(v.change) ? 'ws-value ws-debit' : 'ws-value'}>{v.change}</span>
+          </>;
+          return details.length ? <details key={i}>
+            <summary>{row}</summary>
+            {details.map((line, k) => <p key={k}>{line}</p>)}
+          </details> : <div key={i}>{row}</div>;
+        })}
+      </div>}
       {other.length > 0 && <ul>{other.map((line, i) => <li key={i}>{line}</li>)}</ul>}
+      {Array.isArray(p.milestones) && p.milestones.length > 0 && <div className="ws-milestones">
+        {p.milestones.map((line,i) => <p key={i}>达成里程碑　{String(line)}</p>)}
+      </div>}
       {!receipt.actual.length && <p>本次没有实收记录。</p>}
       {latest && receipt.careNeeded === true && <button type="button"
         onClick={() => useComposer.getState().appendOnce('我检查当前伤势、生命和能量，只询问治疗方案、需要的时间及费用，暂不治疗，不付款，等我决定。')}>

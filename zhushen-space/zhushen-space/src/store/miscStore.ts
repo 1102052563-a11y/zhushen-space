@@ -357,6 +357,7 @@ interface MiscState {
      ⚠ 封存 ≠ 删除（铁律「库房只存不删」）：同名世界再入并选「继承」即 thaw 回 tasks；面板也能翻到。 */
   frozenTasks: MiscTask[];
   lastWorldSettleAt: number;       // 上次「世界结算/进入新任务世界」的时间戳；只结算 settledAt 晚于它的任务=本世界的，杜绝把之前世界重复结算
+  sourceRulesAt?: number;          // 仅新版正式入场时与结算边界一起生成，旧档未写时沿用原获取规则
   worldEvents: WorldEvent[];
   rumors: Rumor[];        // 📢 传闻流变（真相/流传/偏差三分·world 作用域·见 systems/rumor.ts）
   economy: Economy | null;  // 💰 本世界经济气候（world 作用域·物价指数由前端按公式推进·见 systems/economy.ts）
@@ -732,18 +733,21 @@ export const useMisc = create<MiscState>()(
         // 真·进入新任务世界 → 打结算边界戳（比 App 的 enteredNewWorld 更早、同回合生效）：此后完成的任务才算"本世界"。
         // ⚠只在"从乐园/枢纽(或空态) 切到 任务世界"时才算进新世界；**任务世界内部子地点漂移（甲铁城→甲铁城·金刚郭）不重置边界**——
         // 否则会把边界推到已完成主线之后，导致结算漏掉已完成主线（用户实测："结算不识别已完成主线"）。
-        const newIsWorld = patch.worldName != null && patch.worldName !== s.worldName && !/轮回乐园|专属房间|主神空间/.test(patch.worldName);
-        const oldIsHubOrEmpty = !s.worldName || /轮回乐园|专属房间|主神空间/.test(s.worldName);
+        const hub = (name?: string) => !name?.trim() || isHomeWorld(name) || /乐园$/.test(name.trim());
+        const newIsWorld = patch.worldName != null && patch.worldName !== s.worldName && !hub(patch.worldName);
+        const oldIsHubOrEmpty = hub(s.worldName);
         // 玩家选卡明确入场时，即使从另一个任务世界直接来，也要建立新的结算边界。
-        const changedToNew = explicitEntry || (newIsWorld && oldIsHubOrEmpty);
-        const returnedHome = !oldIsHubOrEmpty && isHomeWorld(patch.worldName);
+        const changedToNew = (explicitEntry && patch.worldName != null && !hub(patch.worldName)) || (newIsWorld && oldIsHubOrEmpty);
+        const returnedHome = !oldIsHubOrEmpty && patch.worldName != null && hub(patch.worldName);
+        const boundary = changedToNew ? Date.now() : undefined;
         return {
           paradiseTime: patch.paradiseTime ?? s.paradiseTime,
           worldTime: patch.worldTime ?? s.worldTime,
           worldName: patch.worldName ?? s.worldName,
           ...(changedToNew || returnedHome ? { weatherFxKey: '', weatherFxCss: '' } : {}),
           // 切到新任务世界：清空旧世界难度戳（由 App 的 enteredNewWorld 钩子按进入时主角阶位重新锁定）+ 清空旧世界契约者人口（进新世界由杂项演化按世界观重设）
-          ...(changedToNew ? { lastWorldSettleAt: Date.now() } : {}),
+          ...(boundary !== undefined ? { lastWorldSettleAt: boundary, sourceRulesAt: boundary }
+            : returnedHome || patch.worldName === '' ? { sourceRulesAt: undefined } : {}),
           // 回归时旧世界钱包即失效，不等下一次入场，也不把当地货币换成乐园币。
           ...(changedToNew || returnedHome ? { worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0 } : {}),
         };
@@ -757,7 +761,7 @@ export const useMisc = create<MiscState>()(
       setLocalCurrencyName: (name) => set({ localCurrencyName: (name ?? '').trim().slice(0, 16) }),
       adjustLocalCurrency: (delta) => set((s) => ({ localCurrency: Math.max(0, s.localCurrency + (Number(delta) || 0)) })),
       setLocalCurrency: (n) => set({ localCurrency: Math.max(0, Number(n) || 0) }),
-      clearMisc: () => set({ nativeMvuFields: undefined, mvuRepaired: undefined, storyThreads: [], archivedNotes: [], truths: [], storyMemory: emptyStory(), tasks: [], archivedTasks: [], frozenTasks: [], lastWorldSettleAt: 0, worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0, worldEvents: [], rumors: [], economy: null, worldRevision: 0, turnCount: 0 }),
+      clearMisc: () => set({ nativeMvuFields: undefined, mvuRepaired: undefined, sourceRulesAt: undefined, storyThreads: [], archivedNotes: [], truths: [], storyMemory: emptyStory(), tasks: [], archivedTasks: [], frozenTasks: [], lastWorldSettleAt: 0, worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0, worldEvents: [], rumors: [], economy: null, worldRevision: 0, turnCount: 0 }),
 
       setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
       setPresetEntries: (entries, name, version) =>
@@ -790,6 +794,7 @@ export const useMisc = create<MiscState>()(
       storage: lzStorage(),   // ★压缩存：长期事实可累积数千条，裸 JSON 会把 localStorage 整域配额顶满（改API/存记忆/读档回退全报 quota）
       merge: (persisted: any, current) => ({
         ...current,
+        sourceRulesAt: undefined,
         ...migrateMiscState(persisted),
         settings: {
           ...DEFAULT_SETTINGS,

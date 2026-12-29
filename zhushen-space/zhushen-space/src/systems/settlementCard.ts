@@ -3,7 +3,7 @@ import { usePlayer } from '../store/playerStore';
 import { extractStateBlocks, normalizeWalletItem, parseAllItemCommands, parseStateNumber, playerCurrencyDirection, playerCurrencyGrantAmount } from './stateParser';
 import { scanCjkCurrencyUpdates } from './stateApply';
 import { isHomeWorld } from './worldScope';
-import { requestsSettlement } from './settlementIntent';
+import { requestsSettlement, validateSettlementChoice } from './settlementIntent';
 import { normalizeSettlementItems } from './settlementItems';
 import { normalizeSettlementState } from './settlementState';
 import { noSettlementRewards, settlementRewards } from './settlementRewards';
@@ -49,6 +49,7 @@ function checkOutcome(card: string, text: string) {
 // 正文请求在消费桌面检查点前校验一次。重算与正式写入还要按当时的世界重验。
 export function isSettlementCard(input: string, text: string) {
   const requested = requestsSettlement(input);
+  if (requested) validateSettlementChoice(input);
   const tags = text.match(/<\/?世界结算>/g);
   if (!tags && !requested) return false;
   // 只有明确的主线未完成警告可以不带结算卡。普通叙事和 Markdown 奖励列表不能作为已完成的回合发布。

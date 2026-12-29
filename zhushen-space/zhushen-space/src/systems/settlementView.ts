@@ -4,14 +4,54 @@ export type PostedSettlement = SettlementReceipt & {
   plan: NonNullable<SettlementReceipt['plan']>;
 };
 
+type Plan = PostedSettlement['plan'];
+const knownGrade = /^(?:[A-ES][+＋\-－]?|SS|SSS|SSSS|轮回级|毁灭级)$/;
+export function hasGradeDetails(p: Plan) {
+  return typeof p.baseGrade === 'string' && knownGrade.test(p.baseGrade) &&
+    [p.mainStages, p.mainStagesTotal, p.effectiveCount].every(n => Number.isSafeInteger(n) && Number(n) >= 0) &&
+    Array.isArray(p.gradeReasons) && p.gradeReasons.every(reason => typeof reason === 'string');
+}
+
 /** 只依赖该楼结算时保留的快照。旧档和不完整的导入档继续走原来的文字面板。 */
 function hasPlan(receipt?: SettlementReceipt): receipt is PostedSettlement {
   const p = receipt?.plan;
-  return !!receipt && Array.isArray(receipt.actual) && Array.isArray(receipt.notes) && !!p &&
-    typeof p.grade === 'string' && /^(?:S{1,3}|[A-E])$/.test(p.grade) && !!p.scores &&
-    (p.currency === '乐园币' || p.currency === '灵魂钱币') &&
+  if (!receipt || !Array.isArray(receipt.actual) || !Array.isArray(receipt.notes) || !p ||
+      typeof p.grade !== 'string' || !knownGrade.test(p.grade) ||
+      (p.currency !== '乐园币' && p.currency !== '灵魂钱币') ||
+      ![p.amount, p.worldSource, p.mainDone, p.sideDone, p.hiddenDone, p.failed].every(Number.isFinite)) return false;
+  if (p.baseGrade !== undefined || p.effectiveCount !== undefined) return hasGradeDetails(p);
+  return /^(?:S{1,3}|[A-E])$/.test(p.grade) && !!p.scores &&
     [p.scores.source, p.scores.main, p.scores.side, p.scores.special].every(n => n === null || Number.isFinite(n)) &&
-    [p.score, p.base, p.multiplier, p.amount, p.worldSource, p.mainDone, p.sideDone, p.hiddenDone, p.failed].every(Number.isFinite);
+    [p.score, p.base, p.multiplier].every(Number.isFinite);
+}
+
+/** 明细只解释账单中已经核定的记录。余额和增量始终由 actualLines 提供。 */
+export function rewardDetails(plan: Plan, name: string) {
+  if (!hasGradeDetails(plan)) return [];
+  const lines: string[] = [];
+  const positive = (label:string, n:number) => { if (n > 0) lines.push(label + ' +' + n.toLocaleString('zh-CN')); };
+  if (name === plan.currency) {
+    positive('通关奖励', plan.amount);
+    positive('战斗折算', plan.encounterAmount);
+  }
+  if (name === '技能点') {
+    positive('通关奖励', plan.skillPoints);
+    positive('升级附加', plan.levels);
+  }
+  if (name === '黄金技能点') positive('特殊奖励', plan.goldSkillPoints);
+  if (name === '潜能点') positive('通关奖励', plan.potential);
+  if (name === '普通属性点' || name === '真实属性点') {
+    const amount = name === '普通属性点' ? plan.attrPoints : plan.realAttrPoints;
+    if (amount > 0) lines.push('属性点核定总额 ' + amount.toLocaleString('zh-CN'));
+    if (amount > 0 && [plan.attrPaid, plan.attrFromLevel, plan.attrDue].every(Number.isFinite)) {
+      lines.push('已领 ' + plan.attrPaid + ' · 升级附加 ' + plan.attrFromLevel + ' · 本次补发 ' + plan.attrDue);
+    }
+  }
+  for (const [label, values] of [['此前已领', plan.paidLines], ['任务补发', plan.dueLines]] as const) {
+    if (!Array.isArray(values)) continue;
+    for (const v of values) if (typeof v === 'string' && v.includes(' · ' + name + ' ×')) lines.push(label + '　' + v);
+  }
+  return lines;
 }
 
 export function settlementPresentation(text: string, receipt?: SettlementReceipt) {

@@ -190,15 +190,15 @@ it.each([0, 25])('离线模拟常规后半程：续第三环、撤离验收、�
   expect(settlementTasks(misc())?.summary).toContain('完成主线：1 条');
 
   const plan = buildSettlementPlan();
-  expect(plan).toMatchObject({ complete: true, grade: 'A', score: 77.3, amount: 1600, encounterAmount: 0,
-    attrPoints: 13, levels: 2, skillPoints: 13, goldSkillPoints: 2, chest: '稀有级', crystal: { size: '小', qty: 1 } });
+  expect(plan).toMatchObject({ complete: true, grade: 'S', score: 95, effectiveCount: 3, amount: 26000, encounterAmount: 0,
+    attrPoints: 20, levels: 3, skillPoints: 8, goldSkillPoints: 0, chest: '稀有级', crystal: { size: '小', qty: 1 } });
   const before = { level: profile().level, currency: bag().currency };
-  const totalPoints = plan.attrPoints + plan.levels * 3;
+  const totalPoints = plan.attrPoints;
   const coins = before.currency.乐园币 + plan.amount;
   const rewards = [{ name: '守城纪念章', quantity: 1 }, { name: '灵魂结晶（小）', quantity: 1 },
     { name: '稀有级·浣熊市专属宝箱', quantity: 1 }];
   // 旧卡仍会报 6000 币和 3 点，实际入账由已验收主线的计划决定。演化同时复述计划点数及旧卡货币。
-  const repeated = stateBlock('character.B1.attrPoints += ' + plan.attrPoints, 'character.B1.appearance = "换上干净的短衣"');
+  const repeated = stateBlock('character.B1.attrPoints += ' + (plan.attrPoints - plan.levels * 3), 'character.B1.appearance = "换上干净的短衣"');
   await send('【结算任务】', reward, {
     player: repeated,
     item: commands('transferCurrency({"type":"乐园币","amount":6000,"to":"B1","reason":"世界结算"})', rewardItem,
@@ -237,13 +237,13 @@ it.each([0, 25])('离线模拟常规后半程：续第三环、撤离验收、�
   expect(profile()).toMatchObject({ attrs: { str: 7 }, attrPoints: totalPoints - 2, location: '轮回乐园·交易大厅' });
   expect(bag().panelEvents).toEqual([]);
   // 再隔一轮只查阅上次清算，不得把已有奖励作为新收入。
-  await send('只查阅上次结算的已有记录。', '你查看了上次世界结算记录，1600乐园币和守城纪念章早已到账，本次没有新奖励。', {
-    item: commands('transferCurrency({"type":"乐园币","amount":1600,"to":"B1","reason":"上次世界结算奖励（已发放）"})', rewardItem),
+  await send('只查阅上次结算的已有记录。', '你查看了上次世界结算记录，26000乐园币和守城纪念章早已到账，本次没有新奖励。', {
+    item: commands('transferCurrency({"type":"乐园币","amount":26000,"to":"B1","reason":"上次世界结算奖励（已发放）"})', rewardItem),
   });
   expect({ coins: bag().currency.乐园币, rewards: bag().items.map(i => [i.name, i.quantity]) })
     .toEqual({ coins: afterSale, rewards: rewards.map(i => [i.name, i.quantity]) });
-  await send('另行交付一份独立委托。', '委托人确认交付，本次新任务报酬1600乐园币当场到账。', {
-    item: commands('transferCurrency({"type":"乐园币","amount":1600,"to":"B1","reason":"新委托报酬"})'),
+  await send('另行交付一份独立委托。', '委托人确认交付，本次新任务报酬26000乐园币当场到账。', {
+    item: commands('transferCurrency({"type":"乐园币","amount":26000,"to":"B1","reason":"新委托报酬"})'),
   });
   expect(bag().currency.乐园币).toBe(afterSale + plan.amount);
 });

@@ -113,7 +113,8 @@ export function netSettlement(text: string, tasks: ArchivedTask[], notes: string
 
 const pp = () => useSkillTree.getState().progress.B1?.aiBonusPP ?? 0;
 export type SettlementReceipt = { world: string; actual: string[]; notes: string[];
-  plan?: SettlementPlan & { paidLines?: string[]; dueLines?: string[] }; sourceJournal?: WorldSourceEntry[];
+  plan?: SettlementPlan & { paidLines?: string[]; dueLines?: string[]; milestones?:string[]; seedExchange?:boolean;
+    worldKeys?:boolean; attrPaid?:number; attrFromLevel?:number; attrDue?:number }; sourceJournal?: WorldSourceEntry[];
   source?: number; careNeeded?: boolean; recoveryUnconfirmed?: boolean; companionUnconfirmed?: boolean };
 
 
@@ -189,7 +190,8 @@ export function prepareSettlementAccount(text: string, history: ChatMessage[], b
     if (payout && a.brandLevel !== b.brandLevel) actual.push('烙印等级 ' + a.brandLevel + ' → ' + b.brandLevel);
     for (const k of ['attrPoints','realAttrPoints'] as const) {
       const delta = (b[k] ?? 0) - (a[k] ?? 0);
-      if (delta) actual.push((k === 'attrPoints' ? '普通属性点 ' : '真实属性点 ') + signed(delta));
+      if (delta) actual.push((k === 'attrPoints' ? '普通属性点 ' : '真实属性点 ') + signed(delta) +
+        (payout ? '（现有 ' + b[k] + '）' : ''));
     }
     const budget = potentialBudget(b.level, b.tier) - potentialBudget(a.level, a.tier);
     const points = pp() - originalPP + budget;

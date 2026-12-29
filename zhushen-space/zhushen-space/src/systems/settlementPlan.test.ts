@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MiscTask } from '../store/miscStore';
 import { WORLD_SETTLEMENT_RULE } from '../promptRules';
 import { calculateSettlementPlan, settlementComplete, taskPromises, type PlanFacts } from './settlementPlan';
-import { settlementRating } from './presetSettlement';
+import { baseRating, gradeRewards, worldRating } from './settlementGrade';
 import type { WorldSourceEntry } from './worldSource';
 
 const main: MiscTask = { id:'T_1', name:'点亮信标', kind:'主线', status:'已完成', desc:'守住岸台',
@@ -10,25 +10,103 @@ const main: MiscTask = { id:'T_1', name:'点亮信标', kind:'主线', status:'�
 const facts: PlanFacts = { worldName:'夜航湾', worldTier:'五阶', playerTier:'五阶', worldSource:100, tasks:[main] };
 const evaluate = (more: Partial<PlanFacts> = {}) => calculateSettlementPlan({ ...facts, ...more });
 const event: WorldSourceEntry = { key:'watch', visit:'bay', turn:5, kind:'战斗', label:'岸台守卫', amount:8, total:108, rank:'头目' };
+const chain: MiscTask = { ...main, mvuChain:true,
+  rings:['取得航图','修复引航灯','撤离居民','封闭裂隙'].map((goal,i) => ({goal,idx:i+1,status:'done'})) };
+const side: MiscTask = { ...main, id:'T_2', name:'转交日志', kind:'支线' };
+const hidden: MiscTask = { ...side, id:'T_3', name:'还原真相', hiddenQuest:true };
+
+describe('从世界之源到最终档位', () => {
+  it('世界之源按下限取档，保留小数，不跨界四舍五入', () => {
+    const cuts = [0,5,10,15,20,25,30,40,55,100];
+    const grades = ['D','C','B-','B','B+','A-','A','A+','S-','S'];
+    expect(cuts.map(baseRating)).toEqual(grades);
+    expect(cuts.slice(1).map(n=>baseRating(n-0.1))).toEqual(grades.slice(0,-1));
+  });
+  it.each([
+    [38.9,2,'A+'], [39.3,5,'S-'], [41.3,7,'S'], [55,2,'S'],
+    [30,1,'A'], [30,4,'A+'], [30,6,'S-'], [30,9,'S'], [25,10,'S'], [100,40,'S'],
+  ] as const)('%s%% 加 %s 项为 %s，单靠数量最高到 S', (worldSource,effectiveCount,grade)=>{
+    expect(worldRating({worldSource,effectiveCount,complete:true,forced:false,perfect:false,
+      higherTier:false,worldImpact:false,specialChallenge:false,gradeUp:false}).grade).toBe(grade);
+  });
+  it('白塔群岛 107% 四环、一支、一隐藏，旧档缺失评分及环流水也能按六项取得 S+', () => {
+    const facts = {worldName:'白塔群岛', worldTier:'一阶', playerTier:'一阶', worldSource:107};
+    const tasks = [chain,side,hidden].map(t=>({...t,rating:undefined}));
+    const plan = evaluate({...facts,tasks});
+    expect(plan).toMatchObject({complete:true,worldSource:107,mainDone:1,mainStages:4,mainStagesTotal:4,
+      sideDone:1,hiddenDone:1,effectiveCount:6,baseGrade:'S',grade:'S+',worldChest:false,
+      amount:35000,attrPoints:25,realAttrPoints:0,skillPoints:10,goldSkillPoints:0,potential:15,levels:3,brandLevels:4});
+    expect(plan.gradeReasons.join()).toContain('完美攻略');
+    expect(evaluate({...facts,tasks:[chain,side]})).toMatchObject({effectiveCount:5,grade:'S',amount:26000,
+      attrPoints:20,skillPoints:8,potential:10,levels:3,brandLevels:3});
+    expect(evaluate({...facts,tasks:[main,side,hidden]}).grade).toBe('S');
+    for (const status of ['进行中','已失败']) {
+      expect(evaluate({...facts,tasks:[...tasks,{...side,id:'T_4',name:'击退劫匪',status}]}).grade).toBe('S');
+    }
+    expect(evaluate({...facts,worldSource:149.9,tasks}).worldChest).toBe(false);
+    expect(evaluate({...facts,worldSource:150,tasks:[main]})).toMatchObject({grade:'S+',worldChest:true});
+  });
+  it('同轮一次性勾完且缺少独立总结的主线仅计一项，包含终局与贪婪环', () => {
+    const rings = [...chain.rings!,{goal:'排除隐患',idx:5,status:'done' as const,optional:true}];
+    const journal = rings.map(({idx}):WorldSourceEntry => ({...event,key:'ring:'+idx,taskId:chain.id,
+      kind:idx===5?'贪婪':idx===4?'终局':'主线',ring:idx}));
+    expect(evaluate({tasks:[{...chain,rings}],journal})).toMatchObject({mainStages:1,greedDone:0,effectiveCount:1});
+    const separate = rings.map(r=>({...r,summary:'已成功'+r.goal}));
+    expect(evaluate({tasks:[{...chain,rings:separate}],journal})).toMatchObject({mainStages:4,greedDone:1,effectiveCount:5});
+    const duplicates = [...rings,{...rings[0],idx:6,goal:'第六环：取得航图'},{...rings[1],goal:'混入的同环'}];
+    expect(evaluate({tasks:[{...chain,rings:duplicates}]})).toMatchObject({mainStages:4,greedDone:1,effectiveCount:5});
+  });
+  it('未接、重复、默认职业任务不占数量，职业任务原始承诺仍可兑现', ()=>{
+    const jobs = [
+      {...side,id:'T_4',name:'转交 日志。'}, {...side,id:'T_5',name:'未启委托',status:'未接取'},
+      {...side,id:'T_6',name:'铁匠学徒',prof:true,reward:'乐园币 +100'},
+      {...side,id:'T_7',name:'水手考核',prof:true,reward:'计入世界任务数量'},
+    ];
+    const plan = evaluate({tasks:[chain,side,hidden,...jobs]});
+    expect(plan).toMatchObject({sideDone:2,hiddenDone:1,effectiveCount:7,grade:'S+'});
+    expect(plan.promises).toContainEqual({taskId:'T_6',taskName:'铁匠学徒',reward:'乐园币 +100'});
+  });
+  it('额外晋档需要真实流水或已生效的固定条款，忽略自报评级、预告与概率词', ()=>{
+    const major: WorldSourceEntry = {...event,kind:'隐藏',distinction:'重大隐藏',taskId:hidden.id,amount:20};
+    const facts = {tasks:[main,hidden],worldSource:80};
+    expect(evaluate({...facts,journal:[major]}).grade).toBe('S+');
+    expect(evaluate({...facts,worldSource:79.9,journal:[major]}).grade).toBe('S');
+    expect(evaluate({...facts,journal:[{...major,taskId:'T_999'}]}).grade).toBe('S');
+    expect(evaluate({...facts,journal:[{...event,kind:'探索',distinction:'改变世界命运'}]}).grade).toBe('S+');
+    expect(evaluate({...facts,worldTier:'六阶',journal:[event]}).grade).toBe('S+');
+    expect(evaluate({...facts,activeEffects:['有概率综合评价+1','未生效世界结算黄金技能点+9']}))
+      .toMatchObject({grade:'S',goldSkillPoints:0});
+    expect(evaluate({...facts,activeEffects:['综合评价+1','世界结算时，额外获得黄金技能点+1']}))
+      .toMatchObject({grade:'S+',goldSkillPoints:1});
+  });
+  it('普通和真实属性点、结算币种及高阶材料按阶位分离', ()=>{
+    expect(gradeRewards('S+',3,3)).toMatchObject({attrPoints:35,realAttrPoints:0});
+    expect(gradeRewards('S+',4,4)).toMatchObject({attrPoints:0,realAttrPoints:14});
+    expect(evaluate({worldTier:'五阶',playerTier:'五阶'})).toMatchObject({currency:'乐园币',materials:[]});
+    expect(evaluate({worldTier:'六阶',playerTier:'六阶'})).toMatchObject({currency:'灵魂钱币',
+      materials:[{name:'圣灵级强化石',quantity:3}]});
+    expect(gradeRewards('S+',9,9).materials).toEqual([{name:'灵魂晶魄',quantity:4},{name:'起源石',quantity:1}]);
+  });
+});
 
 describe('本次行程的评分与应发计划', () => {
-  it('40/35/15/10 分别来自主线、源、支隐藏和特别表现，已付总额不混入标准币', () => {
+  it('按实际完成项和世界之源定档，任务原始评级与已付总额不混入标准币', () => {
     const side = { ...main, id:'T_2', kind:'支线' as const, rating:'B', reward:'金币 20' };
     const hidden = { ...side, id:'T_3', hiddenQuest:true, rating:'S' };
     const result = evaluate({ tasks: [main, side, hidden], journal:[event] });
     expect(result).toMatchObject({ mainDone:1, sideDone:1, hiddenDone:1, failed:0, complete:true,
-      scores:{ main:80, source:88, side:76.5, special:88 }, score:83.1, grade:'A', multiplier:1.6,
-      currency:'乐园币', base:40000, amount:64000, encounterAmount:0, attrPoints:0, realAttrPoints:13,
-      skillPoints:13, goldSkillPoints:2, potential:9, levels:2, brandLevels:1, chest:'稀有级', crystal:{ size:'小', qty:1 } });
+      scores:{ main:100, source:100, side:100, special:null }, effectiveCount:3, baseGrade:'S', grade:'S', multiplier:2.6,
+      currency:'乐园币', base:30000, amount:78000, encounterAmount:0, attrPoints:0, realAttrPoints:14,
+      skillPoints:8, goldSkillPoints:0, potential:10, levels:3, brandLevels:3, chest:'传说级', crystal:{ size:'大', qty:2 } });
   });
-  it('缺项按剩余权重同比分配，主线已达成且源为零时仍有正常通关奖励', () => {
+  it('主线已达成且源为零时仍有正常通关奖励，未填评级与中文评级不回落到 B', () => {
     const plan = evaluate({ worldSource:0, tasks:[{ ...main, rating:undefined }] });
-    expect(plan).toMatchObject({ scores:{ main:65, source:0, side:null, special:null },
-      score:34.7, complete:true, grade:'D', multiplier:0.5, amount:20000 });
-    expect(settlementRating(plan)).toContain('未记录');
+    expect(plan).toMatchObject({ scores:{ main:100, source:0, side:null, special:null },
+      complete:true, grade:'D', multiplier:0.2, amount:6000 });
+    expect(evaluate({ worldSource:0, tasks:[{...main,rating:'甲等'}] }).grade).toBe(plan.grade);
     expect(evaluate({ forced:true }).forced).toBe(false);
   });
-  it('档位按已验收必选环，跳过环不计入平均分，不覆盖同额但不同环的承诺', () => {
+  it('档位按已验收必选环，跳过环不计入有效项，不覆盖同额但不同环的承诺', () => {
     const task: MiscTask = { ...main, status:'进行中', reward:'乐园币 +100', rings:[
       { idx:1, status:'done', goal:'寻找燃料', rating:'S', reward:'乐园币 +100' },
       { idx:2, status:'done', goal:'启动灯塔', rating:'A', reward:'乐园币 +100' },
@@ -36,7 +114,7 @@ describe('本次行程的评分与应发计划', () => {
     ] };
     const result = evaluate({ tasks:[task] });
     expect(result.complete).toBe(true);
-    expect(result.scores).toEqual({ main:84, source:88, side:null, special:null });
+    expect(result).toMatchObject({mainStages:2, mainStagesTotal:2, effectiveCount:2, grade:'S'});
     expect(result.promises).toEqual([1,2].map(ring => ({ taskId:task.id, taskName:task.name, ring, reward:task.reward })));
     expect(taskPromises({ ...task, reward:'物品「旧图」' })).toHaveLength(2);
     expect(taskPromises({ ...task, reward:'额外技能点 +1' }).at(-1)).toMatchObject({ reward:'额外技能点 +1' });
@@ -69,19 +147,138 @@ describe('本次行程的评分与应发计划', () => {
   it('更高阶主角在低阶世界的宝箱仍受来源世界上限约束', () => {
     const tasks = [{ ...main, rating:'SSS' }];
     const result = evaluate({ tasks, worldSource:155.8, worldTier:'一阶', playerTier:'六阶' });
-    expect(result).toMatchObject({ grade:'SSS', multiplier:3, currency:'灵魂钱币', base:100, amount:300, chest:'稀有级',
-      medal:true, crystal:{size:'大',qty:1}, attrPoints:0, realAttrPoints:28 });
+    expect(result).toMatchObject({ grade:'S+', multiplier:3.5, currency:'灵魂钱币', base:100, amount:350, chest:'稀有级',
+      medal:true, crystal:{size:'小',qty:1}, materials:[], attrPoints:0, realAttrPoints:24, worldChest:true });
     expect(evaluate({ tasks, worldSource:145, worldTier:'四阶', playerTier:'二阶' })).toMatchObject({
-      chest:'史诗级', attrPoints:28, realAttrPoints:0, amount:10500 });
+      grade:'S', chest:'史诗级', attrPoints:24, realAttrPoints:0, amount:31200 });
     expect(evaluate({ tasks, worldSource:180, playerTier:'无上之境' })).toMatchObject({
-      grade:'SSS', amount:3000000, chest:'传说级' });
+      grade:'S+', amount:3500000, chest:'传说级' });
   });
   it('超过四十条的支线全部评分，最晚加入的任务及其奖励不被截断', () => {
     const extras = Array.from({length:46}, (_,i): MiscTask => ({ ...main, kind:'支线', id:'T_' + (i+2),
-      rating: i < 40 ? 'A' : 'D', reward:'物品「回执」' }));
+      name:'第'+i+'号委托',rating: i < 40 ? 'A' : 'D', reward:'物品「回执」' }));
     const plan = evaluate({ tasks:[main, ...extras] });
-    expect(plan).toMatchObject({ mainDone:1, sideDone:46, scores:{side:73.5} });
+    expect(plan).toMatchObject({ mainDone:1, sideDone:46, effectiveCount:47, scores:{side:100} });
     expect(plan.promises).toHaveLength(46);
     expect(plan.promises.at(-1)?.taskId).toBe('T_47');
+  });
+});
+
+describe('世界之源基础评价、任务升档与特殊条件', () => {
+  const route: MiscTask = { ...main, rating:undefined, mvuChain:true,
+    rings:['查清海图','夺回灯芯','守住栈桥','重启灯塔'].map((goal,i) => ({ idx:i+1, goal, status:'done' })) };
+  const side: MiscTask = { ...main, kind:'支线', id:'T_2', name:'救援船员', rating:'良' };
+  const hidden: MiscTask = { ...side, id:'T_3', name:'密室档案', hiddenQuest:true, rating:'甲等' };
+  const perfect: Partial<PlanFacts> = { worldTier:'一阶', playerTier:'一阶', worldSource:107, tasks:[route, side, hidden] };
+  it('基础档取真实来源值，下界计入下一档；升档最多常规 S', () => {
+    const cuts = [0,5,10,15,20,25,30,40,55,100];
+    const grades = ['D','C','B-','B','B+','A-','A','A+','S-','S'];
+    cuts.forEach((cut,i) => {
+      expect(baseRating(cut)).toBe(grades[i]);
+      if (i) expect(baseRating(cut - 0.01)).toBe(grades[i-1]);
+    });
+    for (const [worldSource,effectiveCount,grade] of [
+      [38.9,2,'A+'],[39.3,5,'S-'],[41.3,7,'S'],[106.76,6,'S'],[30,1,'A'],[15,10,'A+'],
+    ] as const) {
+      expect(worldRating({ worldSource,effectiveCount,complete:true,forced:false,perfect:false,
+        specialChallenge:false,worldImpact:false,higherTier:false,gradeUp:false }).grade).toBe(grade);
+    }
+  });
+  it('107% + 四个独立主线环 + 支线 + 隐藏 = 6 项 S+，不依赖世界名、任务评级或新流水', () => {
+    const plan = evaluate(perfect);
+    expect(plan).toMatchObject({ mainDone:1,mainStages:4,mainStagesTotal:4,sideDone:1,hiddenDone:1,effectiveCount:6,
+      baseGrade:'S',grade:'S+',worldSource:107,worldChest:false,amount:35000,attrPoints:25,realAttrPoints:0,
+      skillPoints:10,potential:15,goldSkillPoints:0,levels:3,brandLevels:4 });
+    expect(plan.gradeReasons.join(' ')).toContain('完美攻略');
+    expect(evaluate({...perfect,worldSource:99.99}).grade).toBe('S');
+    expect(evaluate({...perfect,tasks:[route,side]}).grade).toBe('S');
+    expect(evaluate({...perfect,tasks:[route,hidden]}).grade).toBe('S+');
+    expect(evaluate({...perfect,tasks:[main,side,hidden]}).grade).toBe('S');
+    expect(evaluate({...perfect,worldSource:149.9}).worldChest).toBe(false);
+    expect(evaluate({worldSource:150})).toMatchObject({grade:'S+',worldChest:true});
+    expect(evaluate({worldSource:150,forced:true,tasks:[]})).toMatchObject({grade:'E',worldChest:false,materials:[]});
+  });
+  it('终局是末环，补发差额不增加项数；已丢失路线的旧档按原始逐环流水恢复', () => {
+    const journal: WorldSourceEntry[] = route.rings!.map(r => ({ ...event,kind:r.idx===4?'终局':'主线',
+      taskId:route.id, ring:r.idx, key:r.idx===4?'finale':'ring:'+route.id+':'+r.idx, turn:r.idx }));
+    const expected = {mainStages:4,mainStagesTotal:4,effectiveCount:6,grade:'S+'};
+    expect(evaluate({...perfect,journal})).toMatchObject(expected);
+    const tasks = [main,side,hidden];
+    expect(evaluate({...perfect,tasks,journal})).toMatchObject(expected);
+    const last: WorldSourceEntry = {...journal[3],kind:'主线',key:'ring:T_1:4'};
+    const prepaid = [...journal.slice(0,3),last,{...journal[3],turn:5}];
+    expect(evaluate({...perfect,tasks,journal:prepaid})).toMatchObject(expected);
+    const legacy = [...prepaid.slice(0,4),{...journal[3],ring:undefined}];
+    expect(evaluate({...perfect,tasks,journal:legacy})).toMatchObject(expected);
+    expect(evaluate({...perfect,tasks,journal:legacy.map(e=>({...e,taskId:'T_99'}))})).toMatchObject({
+      mainStages:1,effectiveCount:3,grade:'S' });
+    expect(evaluate({...perfect,tasks:[{...main,status:'进行中'},side,hidden],journal})).toMatchObject({
+      complete:false,mainStages:0,grade:'E',promises:[] });
+    expect(main.rings).toBeUndefined();
+  });
+  it('未接、拒绝及普通职业不扣分，已接未完成或失败会阻止完美攻略', () => {
+    const extra = {...side,name:'额外委托',id:'T_4'};
+    for (const status of ['未接取','拒绝','已拒绝','尚未接受','可接取']) {
+      expect(evaluate({...perfect,tasks:[route,side,hidden,{...extra,status}]})).toMatchObject({
+        grade:'S+',effectiveCount:6,failed:0 });
+    }
+    for (const status of ['进行中','已失败','已放弃']) {
+      expect(evaluate({...perfect,tasks:[route,side,hidden,{...extra,status}]})).toMatchObject({
+        grade:'S',effectiveCount:6,failed:status==='进行中'?0:1 });
+    }
+    expect(evaluate({...perfect,tasks:[route,side,hidden,{...extra,prof:true,status:'进行中'}]}).grade).toBe('S+');
+    expect(evaluate({tasks:[main,{...extra,prof:true,reward:'计入世界综合评价'}]}).effectiveCount).toBe(2);
+    expect(evaluate({tasks:[main,{...main,id:'T_4',status:'进行中'}]}).complete).toBe(false);
+  });
+  it('复制目标、改序号、同一回合无独立回执关单、同名委托不增加计分项', () => {
+    const cloned: MiscTask = { ...route,rings:[
+      {idx:1,status:'done',goal:'第一环：开门',reward:'乐园币+10'},
+      {idx:1,status:'done',goal:'第一环：开门',reward:'乐园币+10'},
+      {idx:2,status:'done',goal:'第2环 开门！'},
+      {idx:3,status:'done',goal:'待揭晓'},
+    ] };
+    const copied = {...side,id:'T_5',name:'救援 船员。'};
+    expect(evaluate({tasks:[cloned,side,copied,side]})).toMatchObject({mainStages:1,effectiveCount:2,sideDone:1});
+    expect(taskPromises(cloned)).toHaveLength(1);
+    const journal: WorldSourceEntry[] = route.rings!.map(r => ({ ...event,kind:'主线',taskId:route.id,ring:r.idx,key:'ring:'+r.idx }));
+    expect(evaluate({...perfect,journal})).toMatchObject({effectiveCount:3,grade:'S'});
+    expect(evaluate({...perfect,journal:journal.map((e,turn)=>({...e,turn}))})).toMatchObject({effectiveCount:6,grade:'S+'});
+    const skipped = { ...route,rings:route.rings!.map((r,i)=>i===1?{...r,status:'skipped' as const}:r) };
+    expect(evaluate({...perfect,tasks:[skipped,side,hidden]})).toMatchObject({mainStages:3,effectiveCount:5,grade:'S'});
+  });
+  it('重大挑战、跨阶头目、世界级事件与固定加成各有可验证依据；模型自述无效', () => {
+    const special: WorldSourceEntry = {...event,kind:'隐藏',taskId:hidden.id,amount:20,distinction:'重大隐藏'};
+    const mission = {tasks:[main,hidden],worldSource:80};
+    expect(evaluate({...mission,journal:[special]}).grade).toBe('S+');
+    expect(evaluate({...mission,worldSource:79.9,journal:[special]}).grade).toBe('S');
+    expect(evaluate({...mission,journal:[{...special,taskId:'T_99'}]}).grade).toBe('S');
+    const greed: MiscTask = {...route,rings:[...route.rings!,{idx:5,status:'done',goal:'封印风暴',optional:true}]};
+    const extra: WorldSourceEntry = {...event,kind:'贪婪',taskId:greed.id,ring:5,amount:20};
+    expect(evaluate({tasks:[greed],worldSource:80,journal:[extra]})).toMatchObject({effectiveCount:5,greedDone:1,grade:'S'});
+    expect(evaluate({tasks:[greed],worldSource:80,journal:[{...extra,distinction:'高难贪婪'}]}).grade).toBe('S+');
+    expect(evaluate({worldTier:'六阶',journal:[event]}).grade).toBe('S+');
+    expect(evaluate({worldTier:'六阶',journal:[{...event,rank:'精英'}]}).grade).toBe('S');
+    expect(evaluate({journal:[{...event,kind:'探索',distinction:'改变世界命运',amount:25}]}).grade).toBe('S+');
+    expect(evaluate({worldName:'超脱世界',tasks:[{...main,name:'轮回级·重大隐藏',desc:'改变世界命运，综合评价+1'}],
+      activeEffects:['若拯救世界则综合评价+1','综合评价+1%','黄金技能点+1']})).toMatchObject({grade:'S',goldSkillPoints:0});
+    expect(evaluate({activeEffects:['世界结算时，综合评价提升一档','世界结算时，额外获得1点黄金技能点']}))
+      .toMatchObject({grade:'S+',goldSkillPoints:1});
+  });
+  it('按档位统一币值与成长表，高阶实物受世界阶位限制', () => {
+    for (const [grade,amount,attrPoints,skillPoints,potential] of [
+      ['D',2000,2,0,1],['C',4000,4,1,2],['B',6000,6,2,3],['A-',8000,8,3,4],['A',10000,10,4,5],
+      ['A+',12000,12,5,6],['S-',19000,15,6,8],['S',26000,20,8,10],['S+',35000,25,10,15],
+    ] as const) {
+      const reward = gradeRewards(grade,1,1);
+      expect(reward).toMatchObject({amount,attrPoints,skillPoints,potential,realAttrPoints:0});
+      expect(Math.round(reward.base*reward.multiplier)).toBe(amount);
+    }
+    for (let tier=6;tier<=14;tier++) {
+      const reward = gradeRewards('S+',tier,tier);
+      expect(reward.materials.length).toBeGreaterThan(0);
+      expect(reward.materials.every(m=>m.quantity>0 && !m.name.includes('灵魂结晶'))).toBe(true);
+      expect(gradeRewards('E',tier,tier).materials).toEqual([]);
+      expect(gradeRewards('S+',tier,5).materials).toEqual([]);
+    }
   });
 });

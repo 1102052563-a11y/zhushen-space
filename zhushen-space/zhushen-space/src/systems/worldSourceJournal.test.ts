@@ -9,7 +9,8 @@ import { useItems } from '../store/itemStore';
 import { settleNpcEntry, settleNpcReply } from './npcSettlement';
 import { prepareMvuSettlement } from './mvu/narrative';
 import { buildMvuSnapshot } from './mvu/snapshot';
-import { currentSourceJournal, settleWorldSource } from './worldSource';
+import { currentSourceJournal, settleWorldSource, usesNewSourceRules } from './worldSource';
+import { activateWorldCard } from './worldEntry';
 import { captureTurnValues } from './turnChanges';
 import { TurnSettlement } from './turnSettlement';
 import { runStateTransaction } from './stateTransaction';
@@ -57,6 +58,170 @@ beforeEach(() => {
   useVariableMode.setState({ mode: 'mvu' });
 });
 afterEach(() => initial.forEach(reset => reset()));
+
+function enterFresh(count: number) {
+  const misc = useMisc.getState();
+  useMisc.setState({worldName:'轮回乐园'});
+  misc.setTime({worldName, worldTime:'第1日 12:00'});
+  useMisc.setState({tasks:[quest(1,count)]});
+  expect(usesNewSourceRules()).toBe(true);
+}
+
+it.each([[0,12],[1,12],[2,20],[3,25],[4,30],[5,35],[7,45],[8,45],[12,45]])(
+  '新世界 %s 个必选环按独立验收给源，终局仅发一笔', (count,expected) => {
+    enterFresh(count);
+    for (let i = 1; i < count; i++) commit(i+1,[ring]);
+    commit(count+2, count ? [ring,finish(1)] : [finish(1)]);
+    expect(source()).toBe(expected);
+    const journal = currentSourceJournal();
+    expect(journal.filter(e=>e.kind === '主线')).toHaveLength(Math.max(0,count-1));
+    expect(journal.filter(e=>e.kind === '终局')).toHaveLength(1);
+    expect(journal.at(-1)?.amount).toBe(12);
+    expect(journal.at(-1)?.ring).toBe(count || undefined);
+    expect(journal.every(e=>e.amount >= 3)).toBe(true);
+  });
+
+it('新版逐环揭晓按阶段发放，交接与普通验收的总量一致', () => {
+  enterFresh(1);
+  commit(2,[ring,replace('/任务/T_1/下一环',{目标:'清点灯具'})]);
+  expect(source()).toBe(5);
+  commit(3,[ring,replace('/任务/T_1/下一环',{目标:'提交清单'})]);
+  expect(source()).toBe(10);
+  commit(4,[ring,finish(1)]);
+  expect(source()).toBe(25);
+  expect(currentSourceJournal().map(e=>e.kind)).toEqual(['主线','主线','终局']);
+});
+
+it('先验收单环再确认整条完成只补足终局余款', () => {
+  enterFresh(1);
+  commit(2,[ring]);
+  expect(source()).toBe(5);
+  commit(3,[finish(1)]);
+  expect(source()).toBe(12);
+  expect(currentSourceJournal().map(e=>e.amount)).toEqual([5,7]);
+});
+
+it('逐环揭晓后延迟确认终局，只抵扣已预付末环一次', () => {
+  enterFresh(3);
+  const task = quest(1,3);
+  for (let i=0; i<3; i++) {
+    const before = captureTurnValues();
+    useMisc.setState({tasks:[{...task, awaitingNextRing:true,
+      rings:task.rings!.slice(0,i+1).map(r=>({...r,status:'done'}))}]});
+    settleWorldSource(before,i+2,'','quest');
+  }
+  expect(source()).toBe(15);
+  const before = captureTurnValues();
+  useMisc.setState({tasks:[], archivedTasks:[{...task,status:'已完成',settledAt:Date.now(),
+    rings:task.rings!.map(r=>({...r,status:'done'}))}]});
+  settleWorldSource(before,5,'','quest');
+  settleWorldSource(before,5,'','quest');
+  expect(source()).toBe(25);
+  expect(currentSourceJournal().map(e=>e.amount)).toEqual([5,5,5,10]);
+});
+
+it.each(['严格','宽松','原生'])('%s 新入场只在验收时给支线和重大隐藏的世界之源', mode => {
+  enterFresh(3);
+  useMisc.setState({tasks:[quest(1,3),quest(2),{ ...quest(3),name:'重大隐藏·遗迹旧约' }]});
+  commit(2,[ring,finish(2),finish(3),total(100)],mode,'你完成首环，救出商贩和重大隐藏·遗迹旧约已验收完成。');
+  expect(source()).toBe(28);
+  expect(currentSourceJournal().find(e=>e.kind === '隐藏')).toMatchObject({amount:20,distinction:'重大隐藏'});
+  expect(currentSourceJournal().find(e=>e.kind === '支线')?.amount).toBe(3);
+});
+
+it('旧在途读档不换规则，选卡后同名新世界清空旧余额及流水', () => {
+  expect(usesNewSourceRules()).toBe(false);
+  commit(2,[ring]);
+  expect(source()).toBe(11.7);
+  useMisc.getState().setTime({worldName:'雾岸·泊位'});
+  expect(usesNewSourceRules()).toBe(false);
+  activateWorldCard({name:worldName,tier:'一阶'} as Parameters<typeof activateWorldCard>[0],9);
+  expect(usesNewSourceRules()).toBe(true);
+  expect(source()).toBe(0);
+  expect(currentSourceJournal()).toEqual([]);
+  useMisc.getState().setTime({worldName:'雾岸·东港'});
+  expect(usesNewSourceRules()).toBe(true);
+  useMisc.getState().setTime({worldName:'轮回乐园'});
+  expect(usesNewSourceRules()).toBe(false);
+});
+
+it('同一旧旅程中模型将地点写入原生世界名时仍沿用原边界和来源版本', () => {
+  useWorldRecord.getState().activateWorld({name:worldName,turn:1});
+  const active=useWorldRecord.getState().activeId;
+  commit(2,[replace('/世界/名称',worldName+'·钟塔'),replace('/世界/地点',worldName+'·钟塔'),ring],'原生');
+  expect(useMisc.getState().worldName).toBe(worldName);
+  expect(useMisc.getState().lastWorldSettleAt).toBe(10);
+  expect(useWorldRecord.getState().activeId).toBe(active);
+  expect(usesNewSourceRules()).toBe(false);
+  expect(source()).toBe(11.7);
+});
+
+it('从其他乐园普通入场也建立新规则，返回与回档不沿用标记', () => {
+  useMisc.setState({worldName:'天启乐园'});
+  useMisc.getState().setTime({worldName});
+  expect(usesNewSourceRules()).toBe(true);
+  const restored=JSON.parse(JSON.stringify({lastWorldSettleAt:useMisc.getState().lastWorldSettleAt,
+    sourceRulesAt:useMisc.getState().sourceRulesAt,worldName}));
+  useMisc.getState().setTime({worldName:'圣域乐园'});
+  expect(usesNewSourceRules()).toBe(false);
+  useMisc.setState(restored);
+  expect(usesNewSourceRules()).toBe(true);
+  useMisc.setState({sourceRulesAt:undefined});
+  expect(usesNewSourceRules()).toBe(false);
+});
+
+it('新世界贪婪环未接取不加分，接受并验收高难环才单记20%', () => {
+  enterFresh(4);
+  const task = quest(1,4);
+  task.rings![3].optional=true;
+  task.rings![3].goal='高难贪婪·解锁海底的暗门';
+  useMisc.setState({tasks:[task]});
+  for(let i=2;i<=4;i++)commit(i,[ring]);
+  expect(source()).toBe(25);
+  commit(5,[replace('/任务/T_1/接取可选环',true)]);
+  expect(source()).toBe(25);
+  commit(6,[ring,finish(1)]);
+  expect(source()).toBe(45);
+  expect(currentSourceJournal().at(-1)).toMatchObject({kind:'贪婪',amount:20, distinction:'高难贪婪'});
+  expect(currentSourceJournal().filter(e=>e.kind==='终局')).toHaveLength(1);
+});
+
+it('普通敌人按回合与旅程双重限额，精英、头目和世界首领分别取档', () => {
+  enterFresh(3);
+  const npc=useNpc.getState();
+  function slay(turn:number,id:string,name:string,count=1){
+    npc.upsertNpc(id,{name,worldName,enemyCount:count});
+    const before=captureTurnValues();
+    npc.upsertNpc(id,{isDead:true});
+    settleWorldSource(before,turn,'你击杀了'+name+'。','npc');
+  }
+  slay(2,'C0','苍狼',9);
+  slay(2,'C1','雾狼',9);
+  expect(source()).toBe(1);
+  for(let i=3;i<=8;i++) slay(i,'C'+i,'狼群'+i,30);
+  expect(source()).toBe(5);
+  slay(8,'C9','精英哨卫');
+  slay(8,'C10','首领黑礁');
+  slay(8,'C11','世界首领灰骨');
+  expect(source()).toBe(20.5);
+  expect(currentSourceJournal().slice(-3).map(e=>e.amount)).toEqual([1.5,4,10]);
+});
+
+it('改变世界命运需真实入档，沿用同一事实不重复触发', () => {
+  enterFresh(3);
+  const fact='你阻止了世界毁灭的终焉潮汐';
+  const before=captureTurnValues();
+  settleWorldSource(before,2,fact+'。','world');
+  expect(source()).toBe(0);
+  useMisc.getState().setTruths([fact]);
+  settleWorldSource(before,2,fact+'。','world');
+  expect(source()).toBe(25);
+  expect(currentSourceJournal()[0].distinction).toBe('改变世界命运');
+  const prior=captureTurnValues();
+  useMisc.getState().setTruths([fact+'。']);
+  settleWorldSource(prior,3,fact+'。','world');
+  expect(source()).toBe(25);
+});
 
 for (const mode of ['严格', '宽松', '原生']) describe(mode, () => {
   it('实际任务变更为准，主线、支线、隐藏同楼达成不叠加模型总量，不泄露流水', () => {

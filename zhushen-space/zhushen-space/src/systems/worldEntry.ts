@@ -245,6 +245,7 @@ export function activateWorldCard(world: WorldOption, messageId: number, opts?: 
     usePlayer.getState().setProfile({
       identity: isHomeWorld(world.name) ? '' : (world.identity || '').trim(),
       location: world.name.trim(),
+      worldSource: 0, sourceJournal: undefined,
     });
     bindPreparedParty(world.name);
     applyWorldScope(world, inheritFrom, turn);

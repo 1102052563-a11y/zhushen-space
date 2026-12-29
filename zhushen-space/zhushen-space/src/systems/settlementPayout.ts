@@ -3,9 +3,11 @@ import { useItems } from '../store/itemStore';
 import { isLockedKey, lkPlayerField } from '../store/lockStore';
 import { parseAllItemCommands, normalizeWalletItem } from './stateParser';
 import { buildSettlementPlan, settlementComplete } from './settlementPlan';
-import { taskDues, payoutKinds, type Payment } from './settlementDues';
+import { payoutKinds, type Payment } from './settlementDues';
 import type { captureTurnValues } from './turnChanges';
 import { currentSourceJournal } from './worldSource';
+import { planHonors } from './settlementHonors';
+import { settlementChoice, settlementQuote } from './settlementQuote';
 
 type Snapshot = ReturnType<typeof captureTurnValues>;
 type Grant = { name:string; quantity:number; category:string; gradeDesc?:string; effect?:string; desc?:string; tags?:string[] };
@@ -22,27 +24,17 @@ function activePenalty(t: MiscTask) {
 export function preparePayout(text:string, input:string, before:Snapshot, legacy: Map<string, Payment>, notes:string[]) {
   const base = buildSettlementPlan();
   const main = base.tasks.filter(t => t.kind === '主线' && !t.prof);
-  if (!main.length) return;
+  if (!main.length) { settlementChoice(base,input); return; }
   const forced = !base.complete && /^(?:确认|强行)回归[。！!]?$/.test(input.trim());
   if (!base.complete && !forced) {
     throw Error('当前主线尚未验收，请先完成必选环，或明确确认强行回归。未发奖。');
   }
-  const plan = forced ? buildSettlementPlan(true) : base;
+  const plan = settlementChoice(forced ? buildSettlementPlan(true) : base,input);
+  const honors = planHonors(plan,before.profile,plan.seedExchange);
   const journal = currentSourceJournal().map(row => ({ ...row }));
-  const { due, goodsDue, tracked, paidLines, dueLines, unknown } = taskDues(plan, legacy, before.profile.level >= 31);
-  for (const line of unknown) notes.push('未定量的任务约定，按剧情核对：' + line);
-  const amounts: Required<Payment> = {
-    乐园币: due.乐园币 ?? 0, 灵魂钱币: due.灵魂钱币 ?? 0,
-    普通属性点: plan.attrPoints + (due.普通属性点 ?? 0), 真实属性点: plan.realAttrPoints + (due.真实属性点 ?? 0),
-    技能点: plan.skillPoints + (due.技能点 ?? 0), 黄金技能点: plan.goldSkillPoints + (due.黄金技能点 ?? 0),
-    潜能点: plan.potential + (due.潜能点 ?? 0),
-  };
-  amounts[plan.currency] += plan.amount + plan.encounterAmount;
   const profile = before.profile;
-  if (profile.level + plan.levels < 31 && amounts.真实属性点) {
-    amounts.普通属性点 += amounts.真实属性点;
-    amounts.真实属性点 = 0;
-  }
+  const { amounts, goodsDue, tracked, paidLines, dueLines, unknown, attrPaid, attrFromLevel, attrDue } = settlementQuote(plan,profile,legacy);
+  for (const line of unknown) notes.push('未定量的任务约定，按剧情核对：' + line);
   if (Object.values(amounts).some(n => !Number.isSafeInteger(n) || n < 0)) throw Error('结算数量超出有效范围。');
   const brand = /^(?:Lv\.?\s*)?(\d+)(?:级)?$/i.exec(String(profile.brandLevel || '1').trim());
   const brandLevel = brand && plan.brandLevels ? Number(brand[1]) + plan.brandLevels : undefined;
@@ -86,13 +78,13 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
     // 只信任独立实物指令。去掉代币替身、重复结晶、重复宝箱和已在任务账上出现的同名物。
     const named = new Map<string,Grant>();
     const announcedChest = clean(/(?:世界专属宝箱|通关宝箱)\s*[:：]\s*([^\n]+)/.exec(text.replaceAll('**',''))?.[1]);
-    let chestText = '';
     for (const cmd of parseAllItemCommands(text).map(normalizeWalletItem)) {
       if (cmd.type !== 'createItem' || !cmd.data) continue;
       const obj = cmd.data.item ?? cmd.data;
       const name = clean(obj.name ?? obj['1']);
       const qty = Number(obj.quantity ?? obj['5'] ?? 1);
-      if (!safe(name) || !Number.isSafeInteger(qty) || qty < 1 || qty > 9999 ||
+      if (plan.seedExchange || !safe(name) || !Number.isSafeInteger(qty) || qty < 1 || qty > 9999 ||
+          /世界之种|世界钥匙|世界之钥|完美攻略者|储蓄空间扩容|高级结算权限|(?:精炼)?不朽石|圣灵级强化石|灵魂晶魄|起源石|力量源质/.test(name) ||
           /^(?:乐园币|灵魂钱币|魂币|技能点|黄金技能点|普通属性点|属性点|潜能点|真实属性点|灵魂结晶|通关勋章)/.test(name)) continue;
       const effect = clean(obj.effect || obj.desc || obj['3']).slice(0, 120);
       const category = clean(obj.category || obj['2']);
@@ -101,16 +93,23 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
         ...(safe(effect) ? {effect} : {}), ...(safe(grade) ? {gradeDesc:grade} : {}) };
       if (tracked.has(name)) { named.set(name,entry); continue; }
       if (/宝箱|奖励箱|宝匣/.test(name) || announcedChest.includes(name) || /秘匣/.test(name) && /开启|宝箱/.test(effect)) {
-        if (safe(effect)) chestText = effect;
         continue;
       }
       if (!named.has(name)) { grant(entry); named.set(name, entry); }
     }
     for (const [name,quantity] of goodsDue) grant({ ...(named.get(name) ?? {name,category:'重要物品'}), quantity });
+    if (plan.seedExchange) {
+      grant({name:'世界之种',quantity:1,category:'重要物品',effect:'由100%世界之源转化的交易资源，已放弃本次世界通关奖。'});
+      notes.push('已主动转化世界之种。已领取的报酬保留，未付任务契约另行结清。');
+    }
+    if (plan.worldChest) grant({name:'世界级宝箱',quantity:1,category:'重要物品',tags:['宝箱'],effect:'未开启。世界之源达150%且综合评价S+。'});
+    if (plan.worldKeys) grant({name:'世界钥匙',quantity:3,category:'重要物品',effect:'用于开启世界级宝箱，替代本次世界级宝箱。'});
+    if (honors.badge) grant({name:'完美攻略者纪念徽章',quantity:1,category:'重要物品',effect:'首次取得S+评价的纪念。'});
+    for (const material of plan.materials ?? []) grant({...material,category:'材料'});
     if (plan.crystal) grant({name:'灵魂结晶（' + plan.crystal.size + '）', category:'材料', quantity:plan.crystal.qty});
     if (plan.medal) grant({name:'通关勋章', category:'重要物品', quantity:1});
     if (plan.chest) grant({name:plan.chest + '·' + plan.worldName + '专属宝箱', category:'重要物品',
-      quantity:1, tags:['宝箱'], effect: '未开启。' + (chestText || plan.worldName + '的通关奖励。')});
+      quantity:1, tags:['宝箱'], effect: '未开启。' + plan.worldName + '的' + plan.chest + '通关奖励。'});
   }
   // 单一总额，原有货币解析器按该值校正。分币种的任务余额另按同一事务入账。
   const panel = '<世界结算>【最终清算】\n综合评价：' + plan.grade + '\n获得货币：' + amounts[plan.currency] + ' ' + plan.currency + '\n</世界结算>';
@@ -120,7 +119,8 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
     (amounts.普通属性点 && isLockedKey(lkPlayerField('attrPoints'))) ||
     (amounts.真实属性点 && isLockedKey(lkPlayerField('realAttrPoints'))) ||
     (brandLevel && isLockedKey(lkPlayerField('brandLevel'))))) throw Error('结算所需的成长字段已锁定，奖励和世界进度未变。');
-  const actualPlan = { ...plan, paidLines, dueLines };
+  const actualPlan = { ...plan, paidLines, dueLines, milestones:honors.labels, attrPaid, attrFromLevel,
+    attrDue };
   const verify = (after: Snapshot) => {
     const p = after.profile;
     const actual: Required<Payment> = {
@@ -138,6 +138,7 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
     if (brandLevel && Number(p.brandLevel) !== brandLevel) issues.push('烙印等级');
     for (const item of grants.values()) if (qtyOf(after,item.name) - qtyOf(before,item.name) !== item.quantity) issues.push(item.name);
     if (issues.length) throw Error('结算核账未通过（' + issues.join('、') + '），未离场，奖励已回滚。');
+    honors.commit();
   };
   return { commands, plan: actualPlan, journal, verify, supplement() {
     if (amounts[other]) useItems.getState().adjustCurrency(other,amounts[other],'世界结算发放',true);

@@ -10,6 +10,7 @@ import { importantDeeds } from './heroDeeds';
 import { nativeHonors } from './nativeCast';
 import { type Data, different, row, list } from './nativePatch';
 import { isMvuHub } from './localCurrency';
+import { sameSourceWorld } from '../worldSource';
 
 const str = (v: unknown) => typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v ?? '');
 const num = (v: unknown) => Number.isFinite(Number(v)) ? Number(v) : 0;
@@ -96,6 +97,10 @@ export function nativeEntry(before: Data, after: Data, paths: string[]) {
     const prefix = str(next.时间).split(/[·・]/)[0];
     if (prefix && prefix === str(next.地点).split(/[·・]/)[0] && !isMvuHub(prefix)) next.名称 = prefix;
   }
+  // 原生回复偶尔把当前地点附到世界名。只让地点变化，保留原旅程边界、流水和已领任务。
+  if (next.名称 !== prev.名称 && !isMvuHub(str(prev.名称)) && !isMvuHub(str(next.名称)) &&
+      /[·/、]/.test(str(prev.名称) + str(next.名称)) &&
+      sameSourceWorld(str(prev.名称), str(next.名称))) next.名称 = prev.名称;
   return next.名称 !== prev.名称 ? str(next.名称) : undefined;
 }
 

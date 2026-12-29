@@ -75,7 +75,8 @@ export function rememberTaskPayments(before: Snapshot, after: Snapshot, text: st
       (/^T_\d+$/.test(t.id) && new RegExp('\\b' + t.id + '(?!\\d)').test(s));
     const relevant = lines.filter(mentions);
     const proof = relevant.length || mentions(input);
-    const rewards = [...delta.rings.map(r => r.reward ?? ''), ...(delta.done || proof ? [t.contractReward || t.reward] : [])].filter(Boolean);
+    // 进行中的主线常和支线同时验收。提及主线名不能把终局总价算成当前环的应收款。
+    const rewards = [...delta.rings.map(r => r.reward ?? ''), ...(isSuccessSettleStatus(t.status) ? [t.contractReward || t.reward] : [])].filter(Boolean);
     return { t, prior, ...delta, relevant, proof, rewards, mentions };
   }).filter(c => c.fresh || (c.proof && isSuccessSettleStatus(c.t.status)));
   if (!candidates.length) return;
@@ -87,6 +88,14 @@ export function rememberTaskPayments(before: Snapshot, after: Snapshot, text: st
     const evidence = unique && c.proof ? lines.filter(eligible) : cited;
     const declared = paymentTerms(evidence.join('。'), real);
     const terms = paymentTerms([...new Set(c.rewards)].join('。'), real);
+    // 刚结案时，任务总价和分环合计可能用不同文字复述同一笔报酬。
+    if (c.done && c.rings.length) {
+      const full = paymentTerms(c.t.contractReward || c.t.reward, real);
+      const rings = paymentTerms(questRings(c.t).filter(r => r.status === 'done').map(r => r.reward).join('。'), real);
+      for (const k of payoutKinds) if (full[k] && full[k] === rings[k]) {
+        terms[k] = Math.max(0, full[k]! - (c.prior?.received?.[k] ?? 0));
+      }
+    }
     return { ...c, declared, terms, evidence };
   });
   for (const k of payoutKinds) {
@@ -142,6 +151,7 @@ export function rememberTaskPayments(before: Snapshot, after: Snapshot, text: st
 type Terms = SettlementPlan['promises'];
 export function taskDues(plan: SettlementPlan, legacy: Map<string, Payment>, real: boolean) {
   const due: Payment = {}, goodsDue = new Map<string, number>(), tracked = new Set<string>();
+  const attributes = { paid:0, extraPaid:0, includedDue:0 };
   const paidLines: string[] = [], dueLines: string[] = [], unknown: string[] = [];
   const byTask = new Map<string, Terms>();
   for (const p of plan.promises) {
@@ -153,7 +163,7 @@ export function taskDues(plan: SettlementPlan, legacy: Map<string, Payment>, rea
   for (const t of plan.tasks) {
     const parts = byTask.get(t.id + '\n' + t.name) ?? [];
     const paid = t.received ?? legacy.get(t.id) ?? {};
-    const rings: Payment = {}, total: Payment = {};
+    const rings: Payment = {}, total: Payment = {}, additional:Payment = {};
     const ringItems = new Map<string, number>(), totalItems = new Map<string, number>();
     for (const part of parts) {
       const p = paymentTerms(part.reward, real);
@@ -161,7 +171,11 @@ export function taskDues(plan: SettlementPlan, legacy: Map<string, Payment>, rea
       if (!Object.keys(p).length && !g.length && part.reward && !/^(无|无奖励|待定|未定|暂无)$/.test(part.reward))
         unknown.push(t.id + ' ' + part.reward.slice(0, 120));
       const sums = part.ring ? rings : total, items = part.ring ? ringItems : totalItems;
-      for (const k of payoutKinds) if (p[k]) sums[k] = (sums[k] ?? 0) + p[k]!;
+      for (const k of payoutKinds) if (p[k]) {
+        if (k.endsWith('属性点') && /另奖|单独发放|额外|另加|独立发放/.test(part.reward))
+          additional[k] = (additional[k] ?? 0) + p[k]!;
+        else sums[k] = (sums[k] ?? 0) + p[k]!;
+      }
       for (const { name, expected } of g) items.set(name, (items.get(name) ?? 0) + expected);
     }
     const extra = parts.some(p => !p.ring && /另奖|单独发放|额外|另加/.test(p.reward));
@@ -174,7 +188,15 @@ export function taskDues(plan: SettlementPlan, legacy: Map<string, Payment>, rea
       return left;
     };
     for (const k of payoutKinds) {
-      const left = line(k, combine(total[k], rings[k]), paid[k]);
+      const isAttr = k === '普通属性点' || k === '真实属性点';
+      const ordinary = isAttr ? Math.max(total[k] ?? 0,rings[k] ?? 0) : combine(total[k], rings[k]);
+      const left = line(k, ordinary + (additional[k] ?? 0), paid[k]);
+      if (isAttr && !plan.forced) {
+        const got = Math.max(0,paid[k] ?? 0);
+        attributes.paid += got;
+        attributes.extraPaid += Math.min(additional[k] ?? 0,Math.max(0,got-ordinary));
+        attributes.includedDue += Math.max(0,ordinary-got);
+      }
       if (left) due[k] = (due[k] ?? 0) + left;
     }
     for (const name of new Set([...ringItems.keys(), ...totalItems.keys()])) {
@@ -183,5 +205,5 @@ export function taskDues(plan: SettlementPlan, legacy: Map<string, Payment>, rea
       if (left) goodsDue.set(name, (goodsDue.get(name) ?? 0) + left);
     }
   }
-  return { due, goodsDue, tracked, paidLines, dueLines, unknown };
+  return { due, goodsDue, tracked, paidLines, dueLines, unknown, attributes };
 }

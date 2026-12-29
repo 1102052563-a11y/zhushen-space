@@ -83,7 +83,7 @@ import BgmPlayer from './components/BgmPlayer';
 import { normalizeTier } from './systems/derivedStats';
 import { settlementPool } from './systems/partyRoster';
 import { isSettlingCompanion, isCandidateCompanion } from './systems/companionSettlement';   // 随从/队友世界结算判定（结算卡点名 + 前端折算发点同源）
-import { setSettlementWhitelist } from './systems/settlementSelection';   // 结算随从弹窗勾选缓冲
+import { prepareSettlementDraft, seedOffer } from './systems/settlementDraft';
 import { createConversationPreview } from './systems/conversationPreview';
 import { takeReturnedAction } from './systems/turnRecovery';
 const TurnChangesPanel = lazy(() => import('./components/TurnChangesPanel'));
@@ -714,10 +714,10 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const { worldCards, showCards, chooseWorld, resetWorldPanels, reviewCards, closeChaos, setChaosPending } = worldManagement;
   const { worlds } = worldCards;
 
-  // 点【结算任务】（世界栏 / 原著路线栏共用）：先弹窗勾选给哪些随从发点；无候选随从则直接塞关键词结算
+  // 世界栏、原著路线与命令面板共用。仅有随从或世界之种选项时显示选择框。
   function openSettleFlow() {
     const cands = settlementPool().filter(isCandidateCompanion);
-    if (!cands.length) { setSettlementWhitelist(null); useComposer.getState().appendOnce('【结算任务】'); return; }
+    if (!cands.length && !seedOffer()) { prepareSettlementDraft(null); return; }
     setSettleCands(cands.map((c) => ({ id: c.id, name: c.name || c.id, tier: normalizeTier(c.realm) || c.realm || '', tag: c.npcTag, onScene: c.onScene, defaultChecked: isSettlingCompanion(c) })));
     openPanel('settleModal');
   }

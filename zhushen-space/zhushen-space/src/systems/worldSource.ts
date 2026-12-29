@@ -19,6 +19,7 @@ export interface WorldSourceEntry {
   taskId?: string;
   ring?: number;
   rank?: '普通' | '精英' | '头目';
+  distinction?: '重大隐藏' | '高难贪婪' | '改变世界命运';
   count?: number;
   unpaidCurrency?: number;
   currency?: '乐园币' | '灵魂钱币';
@@ -45,6 +46,12 @@ export function sourceVisit(world: string, boundary: number, record?: { id: stri
 function visitKey() {
   const m = useMisc.getState();
   return sourceVisit(m.worldName, m.lastWorldSettleAt, useWorldRecord.getState().getActive());
+}
+
+/** 旧存档、重算和读档只看入场时已落盘的版本，不能按当前日期或已获得的数量推断。 */
+export function usesNewSourceRules(): boolean {
+  const m = useMisc.getState();
+  return m.sourceRulesAt != null && m.sourceRulesAt === m.lastWorldSettleAt && !!visitKey();
 }
 
 export function currentSourceJournal(): WorldSourceEntry[] {
@@ -75,12 +82,25 @@ function mainShare(position: number, count: number, partial: boolean) {
   return through(position + 1) - through(position);
 }
 
-function questChanges(before: Snapshot, after: Snapshot, history: WorldSourceEntry[]) {
+const exceptional = /(?:重大|重要|高危|高难(?:度)?|史诗|传奇|世界级|传说)(?:[·：:】\s]|支线|隐藏|任务|委托|贪婪)/;
+
+// 新行程按十分之一百分点结算。3～7 环的普通环 5%、关键环 8%、终局 12%。
+// 长线压缩普通环，给终局保留独立额度。仅按真实验收付费，追加新环不追改旧流水。
+function stageShare(position: number, count: number, partial: boolean, goal: string) {
+  if (partial) return 50;
+  if (count <= 7) return position === count - 2 || exceptional.test(goal) ? 80 : 50;
+  const important = Math.max(30, Math.min(80, 330 - (count - 2) * 30));
+  if (position === count - 2) return important;
+  const through = (n: number) => Math.round(n * (330 - important) / (count - 2));
+  return through(position + 1) - through(position);
+}
+
+function questChanges(before: Snapshot, after: Snapshot, history: WorldSourceEntry[], modern: boolean) {
   const changes: SourceChange[] = [];
   const archived = new Set(before.archivedTasks.map(t => t.id));
   const tasks = new Map(before.tasks.map(t => [t.id, t]));
   const world = after.worldName;
-  let remaining = 700 - history.reduce((n, e) => n + (e.kind === '主线' ? tenth(e.amount) : 0), 0);
+  let remaining = (modern ? 330 : 700) - history.reduce((n, e) => n + (e.kind === '主线' ? tenth(e.amount) : 0), 0);
   for (const t of [...after.archivedTasks, ...after.tasks]) {
     const prior = tasks.get(t.id);
     const local = t.worldName ? sameSourceWorld(t.worldName, world)
@@ -91,16 +111,20 @@ function questChanges(before: Snapshot, after: Snapshot, history: WorldSourceEnt
     const base = { taskId: t.id, label: name };
     if (t.kind !== '主线') {
       if (!ended(t) || (prior && ended(prior))) continue;
-      const special = /(?:重大|重要|高危|史诗|传奇|世界级|传说)[·：:】\s]|(?:重大|重要)(?:支线|隐藏|任务|委托)/.test(t.name + ' ' + (t.finale ?? ''));
+      const subject = modern ? prior ?? t : t;
+      const rule = modern ? exceptional : /(?:重大|重要|高危|史诗|传奇|世界级|传说)[·：:】\s]|(?:重大|重要)(?:支线|隐藏|任务|委托)/;
+      const special = rule.test(subject.name + ' ' + (subject.finale ?? ''));
       const hidden = !!t.hiddenQuest;
       changes.push({ ...base, key: 'quest:' + t.id, kind: hidden ? '隐藏' : '支线',
-        amount: hidden ? (special ? 20 : 12) : (special ? 10 : 5) });
+        ...(modern && hidden && special && { distinction: '重大隐藏' as const }),
+        amount: hidden ? (special ? 20 : 12) : modern ? (special ? 8 : 3) : (special ? 10 : 5) });
       continue;
     }
     const rings = questRings(t);
     const required = rings.filter(r => !r.optional);
     const old = questRings(prior ?? {});
     const partial = !!t.awaitingNextRing || !!prior?.awaitingNextRing || !!prior && old.length < rings.length;
+    const terminal = modern && ended(t) && (required.length > 1 || complete(t));
     // 路线逐环公开后，最后一环只可结清本次从第一环就有流水的路线。旧档不追发之前的环。
     const canClosePool = !partial && required.length > 1 && ended(t) && old.every(r =>
       r.optional || r.status !== 'done' || history.some(e => e.key === 'ring:' + t.id + ':' + r.idx));
@@ -110,7 +134,17 @@ function questChanges(before: Snapshot, after: Snapshot, history: WorldSourceEnt
       if (history.some(e => e.key === key)) continue;
       const label = name + ' · 第' + r.idx + '环';
       if (r.optional) {
-        changes.push({ ...base, key, kind: '贪婪', label, ring: r.idx, amount: 20 });
+        const challenge = old.find(p => p.idx === r.idx && p.optional) ?? r;
+        const high = modern && exceptional.test(challenge.goal + ' ' + (challenge.hint ?? ''));
+        changes.push({ ...base, key, kind: '贪婪', label, ring: r.idx, amount: modern && !high ? 15 : 20,
+          ...(high && { distinction: '高难贪婪' as const }) });
+      } else if (modern) {
+        // 最后一环自身就是终局，不重复发一笔普通环。尚未揭晓终局时只给验收的阶段奖励。
+        if (terminal && r === required.at(-1)) continue;
+        const amount = Math.min(remaining, stageShare(required.indexOf(r), required.length, partial, r.goal));
+        if (amount <= 0) continue;
+        remaining -= amount;
+        changes.push({ ...base, key, kind: '主线', label, ring: r.idx, amount: amount / 10 });
       } else {
         const share = mainShare(required.indexOf(r), required.length, partial);
         const amount = canClosePool && r === required.at(-1) ? remaining
@@ -119,6 +153,20 @@ function questChanges(before: Snapshot, after: Snapshot, history: WorldSourceEnt
         remaining -= amount;
         changes.push({ ...base, key, kind: '主线', label, ring: r.idx, amount: amount / 10 });
       }
+    }
+    if (modern) {
+      if (terminal && !(prior && ended(prior) && (complete(prior) || old.filter(r => !r.optional).length > 1))) {
+        const last = required.at(-1);
+        // 同一环先验收后才确认是终局时，只结余款。逐环揭晓最多补齐 3%，防止反复追加套取整池。
+        const prepaid = last && history.find(e => e.key === 'ring:' + t.id + ':' + last.idx);
+        const target = required.length < 2 ? 120 : Math.min(450, 100 + required.length * 50);
+        const paid = prepaid ? tenth(prepaid.amount) : 0;
+        const previousStages = 330 - remaining - paid;
+        const amount = Math.min(150, Math.max(120, target - previousStages)) - paid;
+        if (amount > 0) changes.push({ ...base, key: 'finale', kind: '终局', ring: last?.idx,
+          label: last ? name + ' · 第' + last.idx + '环' : name, amount: amount / 10 });
+      }
+      continue;
     }
     // 已完成的旧档不追发。仅完成最后公开的一环时，若仍在等待续环，不把它当作终局。
     const closed = complete(t) || (required.length > 1 && !partial);
@@ -159,15 +207,21 @@ export function settleWorldSource(before: Snapshot, turn: number, story: string,
   const opening = entered || stale ? 0 : before.profile.worldSource || 0;
   let total = Math.max(0, tenth(opening));
   const keys = new Set(history.map(e => e.key));
-  const changes = phase === 'quest' || phase === 'mvu' ? questChanges(before, after, history) : [];
-  if (phase !== 'quest') changes.push(...worldSourceEvents(before, after, story, phase === 'npc'));
-  let mobs = history.reduce((n, e) => n + (e.turn === turn && e.rank === '普通' ? tenth(e.amount) : 0), 0);
+  const modern = usesNewSourceRules();
+  const changes = phase === 'quest' || phase === 'mvu' ? questChanges(before, after, history, modern) : [];
+  if (phase !== 'quest') changes.push(...worldSourceEvents(before, after, story, phase === 'npc', modern));
+  let mobs = 0, visitMobs = 0;
+  for (const e of history) if (e.rank === '普通') {
+    visitMobs += tenth(e.amount);
+    if (e.turn === turn) mobs += tenth(e.amount);
+  }
   for (const change of changes) {
     if (keys.has(change.key)) continue;
     let amount = tenth(change.amount);
     if (change.rank === '普通') {
-      amount = Math.min(20 - mobs, amount);
+      amount = Math.max(0, modern ? Math.min(10 - mobs, 50 - visitMobs, amount) : Math.min(20 - mobs, amount));
       mobs += amount;
+      visitMobs += amount;
     }
     if (amount <= 0 || !Number.isSafeInteger(total + amount)) continue;
     keys.add(change.key);

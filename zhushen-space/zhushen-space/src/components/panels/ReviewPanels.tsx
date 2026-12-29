@@ -1,8 +1,7 @@
 import { lazy } from 'react';
-import { useComposer } from '../../store/composerStore';
 import type { TurnReviewProps } from '../../systems/useTurnReviews';
 import { COMPANION_SETTLE_RATIO } from '../../systems/companionSettlement';
-import { setSettlementWhitelist } from '../../systems/settlementSelection';
+import { prepareSettlementDraft } from '../../systems/settlementDraft';
 import type { PanelControls } from '../../systems/useGamePanels';
 import type { SettleCompanion } from '../SettlementCompanionModal';
 import RaidDungeonReward from '../RaidDungeonReward';
@@ -35,10 +34,10 @@ export function ReviewPanels({
           open={panels.settleModal}
           companions={settleCands}
           ratioPct={Math.round(COMPANION_SETTLE_RATIO * 100)}
-          onConfirm={(ids) => {
-            setSettlementWhitelist(ids);   // 记下本次结算给哪些随从发点（供正文结算落地读取）
+          onConfirm={(ids, choice) => {
+            const warning = prepareSettlementDraft(settleCands.length ? ids : null, choice);
+            if (warning) return warning;
             closePanel('settleModal');
-            useComposer.getState().appendOnce('【结算任务】');
           }}
           onCancel={() => closePanel('settleModal')}
         />
