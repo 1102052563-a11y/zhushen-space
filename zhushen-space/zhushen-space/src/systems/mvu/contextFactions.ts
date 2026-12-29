@@ -15,6 +15,14 @@ export function indexFactionAliases(live: Row, rows: [string, { extra?: Record<s
 const generic = /^(?:无|未知|暂无|不明|未公开|不详|未命名|势力|组织|公会|工会|商会|军队|帮派|王国|帝国|学院|首领|会长|团长|队长|守卫|士兵|成员|城门|城内|市区|城区|主城|全城|总部|据点|当地|本地|附近|主角|玩家|B1)$/;
 const words = (v: unknown) => typeof v === 'string' ? v.split(/[\s、，,；;|/（）()：:]+/) : [];
 
+// 仅对势力名和别名合并逐字母缩写，保留英文词界，不跨场景字段拼接。
+export function factionWords(text: string) {
+  return text.normalize('NFKC').toLowerCase()
+    .replace(/(?<![\w-])[a-z](?:[.· \t]+[a-z])+(?![\w-])/g, token => token.replace(/[.· \t]/g, ''))
+    .replace(/([a-z])[.· \t]+(?=\p{Script=Han}|$)/gmu, '$1')
+    .replace(/[\w-]+/g, ' $& ');
+}
+
 function currentTasks(tasks: unknown) {
   const parts: unknown[] = [];
   // 快照本身只含本世界未结束的任务。分环的远期目标和已完成环不唤醒势力。
@@ -41,7 +49,13 @@ export function selectFactions(base: Row, view: Row, c: Pick<ContextSelection, '
     scene.push(info.所属势力, info.势力, actor.所属势力);
     actors.push(id, actor.姓名);
   }
-  const inScene = matcher(scene.join('\n'));
+  const text = scene.join('\n');
+  const inScene = matcher(text);
+  const folded = factionWords(text);
+  const organization = (name: unknown) => {
+    const s = typeof name === 'string' ? name.trim() : '';
+    return s.length >= 2 && !generic.test(s) && folded.includes(factionWords(s));
+  };
   const member = matcher(actors.join('\n'));
   const named = (name: unknown, inPerson = false) => {
     const s = typeof name === 'string' ? name.trim() : '';
@@ -49,7 +63,7 @@ export function selectFactions(base: Row, view: Row, c: Pick<ContextSelection, '
   };
   function involved(id: string) {
     const row = object(live[id]);
-    if (inScene(id) || named(row.名称 ?? archive[id]) || index?.get(id)?.some(name => named(name))) return true;
+    if (inScene(id) || organization(row.名称 ?? archive[id]) || index?.get(id)?.some(organization)) return true;
     if (words(row.地盘).some(name => name.length >= 3 && name !== row._世界 && named(name))) return true;
     return [...words(row.首领), ...words(row.核心成员)].some(name => named(name, true));
   }

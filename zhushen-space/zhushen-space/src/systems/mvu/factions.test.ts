@@ -6,6 +6,7 @@ import { useMisc } from '../../store/miscStore';
 import { runStateTransaction } from '../stateTransaction';
 import { buildFactions, planFactions } from './factions';
 import { applyMvuPatch, parseMvuReply } from './protocol';
+import { withRelaxedMvu } from './relaxed';
 
 const original = [useFaction, useMisc, useLocks].map(store => {
   const state = store.getState();
@@ -32,6 +33,52 @@ function plan(ops: object[], narrative = '白塔会在城门集结。') {
     '</JSONPatch></UpdateVariable>', data);
   return planFactions(data, next, narrative);
 }
+
+function member(姓名: string, 所属势力: string, extra = {}) {
+  return { 姓名, 类别: '土著', 在场: true, _归属世界: '白城', 附加信息: { 所属势力 }, ...extra };
+}
+function fromScene(people: object[], narrative: string, additions: object[] = [], relaxed = true) {
+  const { data } = buildFactions();
+  const repairs: string[] = [];
+  const cast = { 在场NPC: Object.fromEntries(people.map((row, i) => ['C' + i, row])) };
+  const write = withRelaxedMvu(relaxed, () => planFactions(data, { ...data, 新增势力: additions }, narrative, undefined, { cast, repairs }));
+  runStateTransaction('核实归属', write);
+  return repairs;
+}
+
+it('旧档同场两名土著可印证组织，单人、同人重复及异世界人员不作证，后续回合不重复补建', () => {
+  const a = member('林枫', '白塔公司');
+  const b = member('叶青', '白塔公司');
+  const story = '守卫继续沿站台前进。';
+  expect(fromScene([a, a, { ...b, 类别: '契约者' }, { ...b, _归属世界: '边城' }, { ...b, 在场: false }], story)).toEqual([]);
+  expect(fromScene([a, b], story, [], false)).toEqual([]);
+  expect(live()).toEqual({});
+  expect(fromScene([a, b], story)).toHaveLength(1);
+  expect(live().F1).toMatchObject({ name: '白塔公司', worldName: '白城', leader: '', members: '' });
+  expect(fromScene([a, b], story)).toEqual([]);
+  expect(Object.keys(live())).toEqual(['F1']);
+});
+
+it('具名小队从明确归属补建，保留英文词界，不把未确认的组织、泛称或队长身份当势力', () => {
+  const guard = member('叶青', 'S.T.A.R.S. 小队');
+  const generic = ['无', '不明', '未知公司', '小队', '突击小队', '民间调查团体', '队长', 'F22', '疑似白塔公司', '无组织'];
+  const scene = generic.flatMap(s => [member('甲', s), member('乙', s)]);
+  expect(fromScene([...scene, guard], 'allstars小队在门外。' + generic.join('、'))).toEqual([]);
+  expect(fromScene([guard], '你在车站遇到 stars小队。', [], false)).toHaveLength(1);
+  expect(live().F1.name).toBe('S.T.A.R.S. 小队');
+});
+
+it('优先保留模型明确写入的档案，同世界归档和别名不重建，其他世界的同名组织互不影响', () => {
+  useFaction.getState().upsertFaction('F1', { name: '雾城集团', worldName: '白城', inCurrentWorld: false, extra: { 别名: '白塔公司' } });
+  useFaction.getState().upsertFaction('F2', { name: '青石公司', worldName: '边城' });
+  const repairs = fromScene([member('林枫', 'STARS小队'), member('叶青', '白塔公司'), member('青禾', '青石公司')],
+    'STARS小队与白塔公司、青石公司会面。', [{ 名称: 'S.T.A.R.S.', 首领: '林枫' }]);
+  expect(repairs).toHaveLength(1);
+  expect(Object.keys(live())).toHaveLength(4);
+  expect(live().F1.inCurrentWorld).toBe(false);
+  expect(live().F3).toMatchObject({ name: 'S.T.A.R.S.', leader: '林枫' });
+  expect(live().F4).toMatchObject({ name: '青石公司', worldName: '白城' });
+});
 
 it('锈潮港入场时只在宽松档将新势力的简介归入背景，歧义和未知字段仍交业务校验', () => {
   const { data } = buildFactions();

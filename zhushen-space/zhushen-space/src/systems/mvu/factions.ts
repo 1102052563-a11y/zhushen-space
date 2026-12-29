@@ -4,7 +4,9 @@ import { useMisc } from '../../store/miscStore';
 import { useNpc } from '../../store/npcStore';
 import { DIPLO_LEVELS, parseLegacyRelations } from '../diplomacy';
 import { sameWorld, scopeOfNpc } from '../worldScope';
-import { indexFactionAliases } from './contextFactions';
+import { factionWords, indexFactionAliases } from './contextFactions';
+import { entries, object } from './contextRows';
+import { factionRegistration } from './protocolGuide';
 import { isRelaxedMvu } from './relaxed';
 import { MvuValidationError } from './validation';
 import { change, int, list, record, same, show, text, type Apply, type Data } from './worldValidation';
@@ -20,7 +22,7 @@ const rules = [
   '      - 按本轮正文点名的组织逐一核对，含旗号、据点、成员报出的归属。已有档案按编号仅改变化和已查明的缺项，例如 replace /势力/编号/目标。未涉及则不动。名称、世界、旧大事、锁定项和归档只读。不可改名重建或跨世界调用。',
   '      - 可 insert /势力/编号/大事/-，必填描述，可填时间、地点。重大变动才记，勿复述旧记录。状态仅在正文明确该组织已覆灭或正式解散时写已覆灭或已解散，传闻、危机、宣战都不算。',
   '      - 对主角态度为 -100 到 100 整数。势力关系可按目标名称加冒号和档位，多个用中文分号隔开。按实际变化直接写最终档位。档位依次为' + DIPLO_LEVELS.join('、') + '。',
-  '      - 仅为本世界本轮正文首次点名的真实组织 insert /势力/势力名 一次。value 为单个对象，名称与路径一致。先核对全称、别名、首领和地盘。未展示的旧档、归档禁止重建，编号和世界由前端填。',
+  '      - ' + factionRegistration + '先核对全称、别名、首领和地盘。编号和世界由前端填。',
   '      - 建档必填名称，按已知信息填写' + labels.join('、') + '。未接触时态度为 0，禁止编造、占位或猜编号。',
   '  _势力归档:', '    type: object', '    check:', '      - 同世界已移出、冻结或覆灭的势力仅供查重，禁止重新建档、召回或改写。',
 ].join('\n');
@@ -107,7 +109,43 @@ function confirmedEnd(story: string, names: string[]) {
 
 const placeholder = /^(?:未知|暂无|不明|未公开|不详|未命名|待定|[-—]+)$/;
 
-function plan(before: Data, after: Data, narrative: string, targetWorld?: string): Apply {
+type AffiliationCheck = { cast: Data; repairs: string[] };
+
+// 只认人物档案里的明确归属。正文中的「小队」或人物职业本身不足以确定组织名。
+function namedAffiliation(value: unknown) {
+  if (typeof value !== 'string') return;
+  const name = value.trim();
+  if (!/^[\p{L}\p{N}][\p{L}\p{N}·.．• -]{1,47}$/u.test(name) ||
+      /^(?:无所属|不明|未知|不详|未公开|疑似|可能|暂时|某|当地|敌方|我方|友方|普通|临时|安保小队|调查小队|作战小队|突击小队|特种小队|雇佣兵小队)/.test(name)) return;
+  const compact = name.normalize('NFKC').replace(/[·.• ]/g, '');
+  if (/^[A-Z]{3,12}$/.test(compact) && !/^(?:NONE|NULL|UNKNOWN|NPC|NIL|UNAFFILIATED|NAN)$/.test(compact)) return name;
+  if (/^.{2,}(?:公司|集团|小队|支队|分队|战队|部队|军团|公会|工会|协会|商会|教会|帮派|联盟|学院|警局|研究所|事务所|王国|帝国|骑士团|佣兵团|宗门|家族|财团|基金会)$/u.test(compact)) return name;
+}
+
+// 与显式补丁共用同世界查重和编号分配。宽松档还允许同场两人相互印证，供旧存档后续回合补建。
+const affiliationKey = (name: string) => key(name).replace(/^([a-z]{3,12})小队$/, '$1');
+function missingAffiliations(cast: Data, targetWorld: string | undefined, story: string, relaxed: boolean) {
+  const groups = new Map<string, { name: string; people: Set<string> }>();
+  function collect(row: Data) {
+    if (row.类别 !== '土著' || row.在场 === false || row.离场 === true || typeof row.姓名 !== 'string') return;
+    const name = namedAffiliation(object(row.附加信息).所属势力);
+    if (!name) return;
+    const id = affiliationKey(name);
+    const group = groups.get(id) ?? { name, people: new Set<string>() };
+    group.people.add(key(row.姓名));
+    groups.set(id, group);
+  }
+  if (!targetWorld) for (const [, row] of entries(cast.在场NPC)) {
+    if (row.在场 === true && typeof row._归属世界 === 'string' && sameWorld(row._归属世界, currentWorld())) collect(row);
+  }
+  if (Array.isArray(cast.新增NPC)) for (const row of cast.新增NPC) collect(object(row));
+  if (!groups.size) return [];
+  const scene = factionWords(story);
+  return [...groups.values()].filter(group => scene.includes(factionWords(group.name)) || (relaxed && group.people.size >= 2))
+    .map(group => group.name);
+}
+
+function plan(before: Data, after: Data, narrative: string, targetWorld?: string, support?: AffiliationCheck): Apply {
   const m = useMisc.getState();
   const world = currentWorld();
   const origin = before.势力 && typeof before.势力 === 'object' ? origins.get(before.势力) : undefined;
@@ -120,7 +158,7 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
   const api = useFaction.getState();
   const all = Object.values(api.factions);
   const relaxed = isRelaxedMvu();
-  const story = relaxed ? '' : narrative.replace(/<(state|upstore|think|analysis|edit|updatevariable)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  const story = narrative.replace(/<(state|upstore|think|analysis|edit|updatevariable)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
   const mentioned = key(story);
   const visible = targetWorld && !sameWorld(targetWorld, world) ? {} : current.势力;
   const names = new Set(all.filter(f => belongs(f, targetWorld ?? world)).flatMap(f => [f.name, ...(f.extra?.别名 ?? '').split(/[、，,|]/)]).map(key));
@@ -173,16 +211,28 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
     check(!targetWorld || sameWorld(targetWorld, world), '入场回合不能修改原世界的势力档案');
     prepare(id, entry.名称, diff, api.factions[id]);
   }
+  function register(name: string, value: Data) {
+    names.add(key(name));
+    do { seq++; check(Number.isSafeInteger(seq), '势力编号超出范围'); }
+    while (useLocks.getState().locksWithPrefix(lkFactionField('F' + seq, '')).length);
+    prepare('F' + seq, name, value);
+  }
   for (const row of list(next.新增势力)) {
     const value = record(row, ['名称'], writable);
     const name = text(value.名称, 64);
     check(!names.has(key(name)), name + ' 已有同名势力，请复用原编号');
     check(key(name) && !placeholder.test(name) && !/^[FCG]\d+$/i.test(name) && (relaxed || mentioned.includes(key(name))),
       relaxed ? '势力名称不能是编号或占位词' : '正文未点名该势力或名称为占位词');
-    names.add(key(name));
-    do { seq++; check(Number.isSafeInteger(seq), '势力编号超出范围'); }
-    while (useLocks.getState().locksWithPrefix(lkFactionField('F' + seq, '')).length);
-    prepare('F' + seq, name, value);
+    register(name, value);
+  }
+  if (support) {
+    const candidates = missingAffiliations(support.cast, targetWorld, story, relaxed);
+    const known = candidates.length ? new Set([...names].map(affiliationKey)) : undefined;
+    for (const name of candidates) {
+      if (known?.has(affiliationKey(name))) continue;
+      register(name, {});
+      support.repairs.push('按在场人物的所属势力补建档案 · ' + name);
+    }
   }
   return () => {
     if (!steps.length) return;
@@ -195,9 +245,9 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
 }
 
 /** 复用世界字段的严格校验，提示定位到势力模块。由 MVU 正文事务统一执行，不发起请求。 */
-export function planFactions(before: Data, after: Data, narrative: string, targetWorld?: string): Apply {
+export function planFactions(before: Data, after: Data, narrative: string, targetWorld?: string, support?: AffiliationCheck): Apply {
   try {
-    return plan(before, after, narrative, targetWorld);
+    return plan(before, after, narrative, targetWorld, support);
   } catch (error) {
     if (error instanceof MvuValidationError && error.message.startsWith('MVU 杂项更新失败')) {
       throw new MvuValidationError(error.message.replace('MVU 杂项更新失败', 'MVU 势力更新失败'));

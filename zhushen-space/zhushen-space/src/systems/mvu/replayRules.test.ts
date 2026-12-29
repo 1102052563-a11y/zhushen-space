@@ -33,10 +33,14 @@ it('新回合及长档精简模式即使尚无势力也保留建档模板和货�
   expect(replayRules(base.rules)).toBe(base.rules);
   const policy = captureContext(base.data);
   const compact = projectMvuContext(base, '向前走', '', '重算',
-    { ...policy, budget: 4000, options: { ...policy.options, dynamicRules: true } });
-  for (const prompt of [renderMvu(base), compact.prompt]) {
+    { ...policy, budget: 4000, options: { ...policy.options, dynamicRules: true, compactProtocol: true } });
+  const separate = projectMvuContext(base, '上前交谈', '两名队员都隶属白塔小队。', '独立更新', policy, { json: true });
+  expect(separate.data.势力).toBeUndefined();
+  for (const prompt of [renderMvu(base), compact.prompt, separate.prompt]) {
     expect(prompt).toContain('/任务/任务名');
-    expect(prompt).toContain('/势力/势力名');
+    expect(prompt).toContain('势力表虽已省略，仍可按名称建档');
+    expect(prompt).toMatch(/NPC 的所属势力.*另写 insert \/势力\/势力名.*同一组织只建一次/);
+    expect(prompt).toContain('旧档和归档禁止重建');
     expect(prompt).toContain('已有币名');
     expect(prompt).not.toMatch(/新增任务|新增势力/);
   }

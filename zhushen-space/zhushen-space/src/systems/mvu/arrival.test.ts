@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { useMisc } from '../../store/miscStore';
 import { useNpc } from '../../store/npcStore';
+import { useFaction } from '../../store/factionStore';
 import { useVariableMode } from '../../store/variableMode';
 import { useItems } from '../../store/itemStore';
 import { useWorldRecord } from '../../store/worldRecordStore';
@@ -12,7 +13,7 @@ import { runStateTransaction } from '../stateTransaction';
 import { previewLocalRepair } from './localRepair';
 import { prepareMvuSettlement } from './narrative';
 
-const restores = [useMisc, useNpc, useVariableMode, useItems, useWorldRecord, usePlayer, useCharacters].map(api => {
+const restores = [useMisc, useNpc, useFaction, useVariableMode, useItems, useWorldRecord, usePlayer, useCharacters].map(api => {
   const old = api.getState();
   return () => api.setState(old as never, true);
 });
@@ -46,6 +47,25 @@ const row = { id: 6, role: 'assistant' as const, content: story,
   mvu: { pending: 'MVU 任务更新失败：乐园或无世界时不可新建任务', code: code(ops), separate: true } };
 const attempt = { row, turn: 2, input };
 const plan = (prose = story, action = input, list: object[] = ops) => prepareMvuSettlement(prose, { update: code(list) }, action);
+
+it.each([true, false])('入场时仅写了 NPC 归属，补建当前世界势力且随同一事务回滚，独立更新 %s', separate => {
+  const line = story + '。白塔公司派来的两名守卫叶青和林枫走上前来。';
+  const list = [...ops.slice(0, -1), ...['叶青', '林枫'].map(姓名 => ({
+    op: 'insert', path: '/NPC/' + 姓名, value: { 姓名, 身份: '守卫', 类别: '土著', 附加信息: { 所属势力: '白塔公司' } },
+  }))];
+  const prepare = () => separate ? plan(line, input, list) : prepareMvuSettlement(line + code(list), {}, input);
+  const first = prepare();
+  expect(first.plan.pending).toBeUndefined();
+  expect(first.repairs?.join()).toContain('所属势力补建档案');
+  expect(useFaction.getState().factions).toEqual({});
+  expect(() => runStateTransaction('中断', () => { first.apply!(); throw Error('中断'); })).toThrow('中断');
+  expect(useFaction.getState().factions).toEqual({});
+  const retry = prepare();
+  runStateTransaction('抵达', retry.apply!);
+  expect(Object.values(useFaction.getState().factions)).toMatchObject([
+    { name: '白塔公司', worldName: '雾海世界', inCurrentWorld: true, leader: '', members: '', favorToPlayer: 0 },
+  ]);
+});
 
 const landingTime = '雾海1·港城郊外车站 19:03';
 const localPlace = '港城郊外·西站（一楼储藏室）';

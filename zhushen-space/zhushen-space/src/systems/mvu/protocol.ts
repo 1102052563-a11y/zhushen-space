@@ -98,7 +98,7 @@ interface PromptOptions {
   quiet?: boolean;
 }
 
-function originalOutputRules(data: Data, full: boolean, { json, brief }: PromptOptions) {
+function originalOutputRules(full: boolean, { json, brief }: PromptOptions) {
   const rules = [
     json ? '只给一个 JSON 对象，唯一字段“更新”填写 JSONPatch 数组。逐项核对经过时间、允许的变化和可核实事实。无变更写 {"更新":[]}。' :
       '回复末尾只给一个完整更新块，不加代码围栏。Analysis 只用一句话记录已发生的结果，不超过 80 个英文单词。紧接着输出完整 JSONPatch 数组，不能停在摘要处。无变更写 No changes. 且 JSONPatch 填 []。',
@@ -108,7 +108,6 @@ function originalOutputRules(data: Data, full: boolean, { json, brief }: PromptO
     '遵守快照字段类型。按人物、物品和资源各自的范围给出最终值，越界会按实际上下限修正，delta 填有符号的变化量。数字字段用 JSON 数字，布尔值用 true 或 false，文本用单行字符串。示例只示范结构，不照抄人物、数值或路径。',
   ];
   if (full) {
-    if (!data.势力) rules.push(factionRegistration);
     rules.push(
       '本轮首次确认的人物、宠物、物品、装备、技能、天赋、称号、状态、任务、配方及势力，按各组模板一次写全适用字段和有依据的子条目。已结算的奖励、收支和设施操作不重复登记，未知秘密与未获资产不编造。每项变化只写一次，交易和转交按整笔填写，别另写一次收支。',
       '创建和更新共用同一变量。主角获得物品用 insert /物品/-，装备用 /装备/-，技能用 /技能/-，每次一个完整对象。已有条目按原编号或表中原键逐字段修改，如 delta /物品/I_B1_01/数量。主角身份写 /主角档案/身份。人物用 NPC 字典，宠物和长期召唤物只用宠物表。已有 NPC 用 /NPC/表中原编号/字段，例如 /NPC/C1/好感度。离场人物返场用 replace /NPC/原编号/在场 写 true。不要自造编号或重复建档。',
@@ -125,8 +124,9 @@ function outputFormat(data: Data, options: PromptOptions): string {
   const full = fullSnapshot(data);
   const away = full && isObject(data.在场NPC) && Object.values(data.在场NPC).some(row => isObject(row) && row.在场 === false);
   const rules = full && options.compactProtocol
-    ? compactOutputRules(!!json, !!brief, !!data.势力) : originalOutputRules(data, full, options);
+    ? compactOutputRules(!!json, !!brief) : originalOutputRules(full, options);
   if (full) {
+    if (!data.势力) rules.push('势力表虽已省略，仍可按名称建档。' + factionRegistration + '可按已知信息填类型、地盘、首领、目标，不自创键。');
     rules.push('确认的世界真相逐条用 insert /杂项/真相/- 追加，每条 value 为一段单行文本。');
     rules.push('新 NPC 的性格详情和能力说明分别写在附加信息的「性格详情」「能力」中，技能另列。记忆用含「内容」的对象数组。');
     if (compact || lightIds?.size) rules.push('人物档案、物品与能力可能只列摘要。未展开的细节仍在原档，不可视为缺失、补发或覆盖。');

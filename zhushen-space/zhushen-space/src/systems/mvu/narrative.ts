@@ -374,7 +374,8 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const resources = planResources(current.resources, part(current.resources), powerSkips);
       const quests = planQuests(current.quests, part(current.quests), narrative, arrival?.entry, field(next.世界, '时间'), repairs);
       const world = planWorld(current.world, part(current.world), narrative, field(next.世界, '时间'), arrival);
-      const factions = planFactions(current.factions, part(current.factions), narrative, entryWorld);
+      const factions = planFactions(current.factions, part(current.factions), narrative, entryWorld,
+        !indices && !context?.preview && !skipped.length ? { cast: part(current.cast), repairs } : undefined);
       const issues = skipped.map(reason => issue(420, reason, '保留'));
       const notes = repairs.map(publicMvuText);
       // 预检仅生成计划。最后一次成功的预检才是本地修复预览的来源。

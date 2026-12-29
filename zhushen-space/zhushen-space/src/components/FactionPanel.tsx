@@ -4,6 +4,8 @@ import { AtlasEmpty } from './AtlasViews';
 import { useState } from 'react';
 import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { useFaction, type FactionRecord } from '../store/factionStore';
+import { useMp } from '../store/multiplayerStore';
+import { supportsVariableMode, useVariableMode } from '../store/variableMode';
 import { useNpc, type NpcRecord } from '../store/npcStore';
 import NpcDetail from './NpcDetail';
 
@@ -17,6 +19,8 @@ function LinkedText({ text, npcs, onOpenNpc }: { text: string; npcs: Record<stri
 
 /* 势力看板：当前世界 / 非当前世界 两区，点击展开档案。 */
 export default function FactionPanel({ onClose }: { onClose: () => void }) {
+  const singlePlayer = useMp(s => supportsVariableMode(s.status));
+  const mvu = useVariableMode(s => s.mode === 'mvu') && singlePlayer;
   const factions = useFaction((s) => s.factions);
   const setWorld = useFaction((s) => s.setWorld);
   const hardRemove = useFaction((s) => s.hardRemoveFaction);
@@ -39,7 +43,10 @@ export default function FactionPanel({ onClose }: { onClose: () => void }) {
           <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
         </header>
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {list.length === 0 && <AtlasEmpty id="faction" title="暂无势力" action={<button onClick={() => openSettingsPage('faction-manager')}>设置势力演化</button>}>启用势力演化后，剧情中出现的势力会自动建档。</AtlasEmpty>}
+          {list.length === 0 && <AtlasEmpty id="faction" title="暂无势力"
+            action={!mvu && <button onClick={() => openSettingsPage('faction-manager')}>设置势力演化</button>}>
+            {mvu ? 'MVU 会根据本轮剧情更新势力档案，无需另行启用势力演化。' : '启用势力演化后，剧情中出现的势力会自动建档。'}
+          </AtlasEmpty>}
           <FactionGroup title="当前世界" tone="text-emerald-300" list={cur} onMove={(id) => setWorld(id, false)} moveLabel="移出本世界" onDelete={hardRemove} npcs={npcs} onOpenNpc={setNpcDetailId} />
           <FactionGroup title="非当前世界" tone="text-dim/70" list={off} onMove={(id) => setWorld(id, true)} moveLabel="拉入本世界" onDelete={hardRemove} npcs={npcs} onOpenNpc={setNpcDetailId} />
           {dead.length > 0 && <FactionGroup title="已覆灭" tone="text-blood/70" list={dead} onDelete={hardRemove} npcs={npcs} onOpenNpc={setNpcDetailId} />}

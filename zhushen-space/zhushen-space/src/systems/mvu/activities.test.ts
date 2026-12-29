@@ -108,6 +108,21 @@ describe('按剧情发送副职业与势力', () => {
     expect(send('找法师盟').rules).toContain('insert /势力/势力名');
     expect(send('找法师盟').rules).not.toContain('_势力归档');
   });
+  it('具名势力和别名兼容缩写写法，保留英文词界、世界和归档边界', () => {
+    organizations.upsertFaction('F1', { name: 'S.T.A.R.S. 小队', extra: { 别名: 'S.T.A.R.S.' } });
+    organizations.upsertFaction('F10', { name: 'star' });
+    organizations.upsertFaction('F2', { name: 'stars小队', worldName: '另一个世界' });
+    organizations.upsertFaction('F3', { name: 'RPD警局', inCurrentWorld: false, goal: '密令' });
+    const { send } = snapshot();
+    for (const story of ['联系stars小队', '见到S·T·A·R·S 小队', '联络 S T A R S', '联系 F1']) {
+      expect(keys(send('', story).data.势力)).toEqual(['F1']);
+    }
+    expect(keys(send('找 F10 谈判').data.势力)).toEqual(['F10']);
+    expect(keys(send('allstars小队、S.T.A.R.S.X 和 starship').data.势力)).toEqual([]);
+    expect(publicMvuData(send('去 r.p.d. 警局').data)).toEqual({ _势力归档: { F3: 'RPD警局' } });
+    const 在场NPC = { C1: { 在场: true, 附加信息: { 所属势力: 'STARS小队' } } };
+    expect(keys(snapshot({ 在场NPC }).send().data.势力)).toEqual(['F1']);
+  });
   it('仅考虑当前任务环、所在地点、实际在场角色及归属', () => {
     setup();
     const 任务 = { T_1: { 当前环: 2, 分环: [
