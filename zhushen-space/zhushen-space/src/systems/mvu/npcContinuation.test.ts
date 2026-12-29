@@ -4,6 +4,7 @@ import { useItems } from '../../store/itemStore';
 import { lkNpcField, useLocks } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
 import { useNpc } from '../../store/npcStore';
+import { useSettings } from '../../store/settingsStore';
 import { useVariableMode } from '../../store/variableMode';
 import { previewLocalRepair } from './localRepair';
 import { retrySelection } from './moduleRetry';
@@ -134,8 +135,9 @@ it('人物描述只兼容首建且受文本、重复字段和冲突检查约束'
   }
   for (const key of ['能力', '性格详情']) {
     expect(run({ [key]: { 名称: '越权' } }).apply).toBeUndefined();
-    expect(run({ [key]: '不同文字', 附加信息: { [key]: '原文' } }).plan.pending).toContain('冲突');
   }
+  expect(run({ 能力: '不同文字', 附加信息: { 能力: '原文' } }).plan.pending).toContain('冲突');
+  expect(run({ 性格详情: '不同文字', 附加信息: { 性格详情: '原文', 性格补充: '已有' } }).plan.pending).toContain('冲突');
   expect(run({ 记忆: '重复', 新增记忆: [{ 内容: '原文' }] }).plan.pending).toContain('重复');
   expect(run({ 记忆: [{ 内容: '普通数组' }] }).plan.pending).toBeUndefined();
   expect(useNpc.getState().npcs).toEqual({});
@@ -293,4 +295,52 @@ it('冲突、抢占编号、歧义或跨人物时不合并，已有角色锁不�
   const plan = prepareMvuSettlement(story, { update: block([person, status]) }, '', [], { relaxed: true, strict: true });
   expect(plan.apply).toBeUndefined();
   expect(useNpc.getState().npcs.C1.status).toBe('旧状态');
+});
+
+const patrolBlade = { 名称: '巡路短刀', 类型: '武器', 品级: '白色', 数量: 1, 效果: '近战', 已装备: true, 槽位: 'weapon:main' };
+const fullCard = {
+  姓名: '马洛', 身份: '巡路民兵', 类别: '土著', 形态: '人形', HP: 260, _HP上限: 260, EP: 150, _EP上限: 160,
+  基础属性: { 力量: 14, 敏捷: 13, 体质: 15, 智力: 16, 魅力: 12, 幸运: 3 }, 物品: [patrolBlade],
+  _已建档属性: true, _属性锁定: false, _属性点: 0, _真实属性点: 0, _技能点: 0, _已有小传: false,
+  小传: '', 心声: '', _归属世界: '灰石村', 退出队伍: false, _好友: false, _羁绊: false,
+  _长期保留: false, _有头像: false, _助战: false, _已发初始装备: true, _锁定: [],
+  性格: '谨慎', 性格详情: '先确认环境。', 附加信息: { 性格详情: '说话简短。', 能力: '识路。' },
+};
+
+it.each([true, false])('新档能量按本地上限折算，两段性格均保存，穿戴遵守开关 %s', wear => {
+  const before = useSettings.getState().allowAutoEquipNpc;
+  useSettings.setState({ allowAutoEquipNpc: wear });
+  try {
+    const update = block([weather, newcomer(fullCard)]);
+    const result = prepareMvuSettlement(story, { update }, '', [], { relaxed: true, strict: true, separate: true });
+    expect(result.plan.pending).toBeUndefined();
+    expect(result.issues).toBeUndefined();
+    expect(result.repairs?.join()).toContain('按 EP 与上限的比例');
+    expect(useNpc.getState().npcs).toEqual({});
+    result.apply!();
+    const actor = useNpc.getState().npcs.C1;
+    expect(actor.hp).toBe(actor.maxHp);
+    expect(actor.mp).toBe(Math.round(actor.maxMp! * 150 / 160));
+    expect(actor.extra).toMatchObject({ ...fullCard.附加信息, 性格补充: fullCard.性格详情 });
+    expect(actor.items?.find(x => x.name === patrolBlade.名称)?.equipped).toBe(wear);
+    expect(actor.isFriend).toBeFalsy();
+    expect(block([weather, newcomer(fullCard)])).toBe(update);
+  } finally {
+    useSettings.setState({ allowAutoEquipNpc: before });
+  }
+});
+
+it('仅宽松新建接受一致的显示列，越界能量、锁、积分、空槽矛盾不得静默通过', () => {
+  const run = (extra: object, relaxed = true) => prepareMvuSettlement(story,
+    { update: block([newcomer({ ...fullCard, ...extra })]) }, '', [], { relaxed, strict: true });
+  expect(run({}, false).apply).toBeUndefined();
+  expect(run({ EP: 0 }).plan.pending).toBeUndefined();
+  expect(run({ 物品: { I_1: patrolBlade } }).plan.pending).toBeUndefined();
+  for (const patch of [{ EP: -1 }, { EP: 161 }, { EP: '150' }, { _EP上限: '160' }, { EP_Max: 160 },
+    { _技能点: 3 }, { _属性锁定: true }, { _助战: true }, { _好友: true }, { _归属世界: '远方' },
+    { _其他: false }, { _锁定: ['姓名'] }, { 退出队伍: true }, { 附加信息: { _属性点: 0 } }])
+    expect(run(patch).apply, JSON.stringify(patch)).toBeUndefined();
+  for (const change of [{ 槽位: '' }, { 槽位: 'armor:upper' }, { 槽位: '不明' }, { 已装备: false }, { 已装备: 'true' }])
+    expect(run({ 物品: [{ ...patrolBlade, ...change }] }).apply, JSON.stringify(change)).toBeUndefined();
+  expect(useNpc.getState().npcs).toEqual({});
 });

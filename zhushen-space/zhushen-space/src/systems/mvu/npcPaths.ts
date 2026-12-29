@@ -69,7 +69,12 @@ function newNpcDetails(raw: Data, note?: (message: string) => void): Data {
     if (Object.hasOwn(row, '阵营')) move('阵营', extra, '所属势力');
     if (badge) move('编号', extra, '胸牌');
     // 保留短性格和实际技能表。说明文字不能作为授予技能、天赋或属性的依据。
-    for (const key of descriptions) move(key, extra, key);
+    for (const key of descriptions) {
+      // 两段性格描写均为说明文字，保留原附加信息，另一段独立保存，不覆盖已有补充。
+      if (key === '性格详情' && Object.hasOwn(extra, key)) extra[key] = line(extra[key], key);
+      const supplement = key === '性格详情' && Object.hasOwn(extra, key) && extra[key] !== line(row[key], key);
+      move(key, extra, supplement ? '性格补充' : key);
+    }
     row.附加信息 = extra;
   }
   return row;

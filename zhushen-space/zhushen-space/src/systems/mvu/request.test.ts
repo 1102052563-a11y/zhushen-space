@@ -28,6 +28,20 @@ it('整轮重算沿用独立接口的 JSON 选项，仍保留完整正文', asyn
   expect(messages.some(row => row.content.includes('穿过山谷。'))).toBe(true);
 });
 
+it.each([true, false])('JSON 模式只在重算时附上一次报错提示，保留末尾格式要求 · %s', async reroll => {
+  useSettings.setState({ variableJson: true });
+  const prompt = insertMvuPrompt([{ role: 'system', content: '规则' }, { role: 'user', content: input }], input, true);
+  const request = splitMvuRequest(prompt, input, [ep]).mvuUpdate!;
+  const call = vi.spyOn(api, 'apiChatFallback').mockResolvedValueOnce({ api: ep, content: '{"更新":[]}' });
+  const feedback = '上次操作填错了只读字段';
+  await requestMvuUpdate({ ...request, reroll, feedback }, '穿过山谷。', signal);
+  expect(call).toHaveBeenCalledOnce();
+  const [, rows, opts] = call.mock.calls[0];
+  expect(opts?.extraForApi?.(ep)).toMatchObject({ response_format: { type: 'json_object' } });
+  expect(rows.map(m => m.content).join('').split(feedback)).toHaveLength(reroll ? 2 : 1);
+  expect(rows.at(-1)?.content).not.toContain(feedback);
+});
+
 it.each([true, false])('检查点恢复后按原命中条目分配世界书，独立生成=%s', async separate => {
   const entry: WorldBookEntry = { uid: 1, key: [], keysecondary: [], enabled: true, order: 1, position: 0,
     comment: '[MVU-plot]登山', content: '@山道剧情', constant: true, selective: false };

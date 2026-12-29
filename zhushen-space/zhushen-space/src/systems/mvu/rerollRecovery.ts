@@ -26,7 +26,7 @@ export async function recoverRejectedReroll(reroll: MvuReroll, turn: number, id:
   try {
     const ok = await loadSlot(reroll.checkpoint, () => {
       restored();
-      setResumeFlag(noticeKey, JSON.stringify({ turn, id, reason, code: reroll.selection?.response ?? reroll.code }));
+      setResumeFlag(noticeKey, JSON.stringify({ turn, id, reason, group: reroll.selection?.indices.join(), code: reroll.selection?.response ?? reroll.code }));
     }, undefined, install);
     if (!ok) throw Error('未找到重算前的备份');
   } catch (error) {
@@ -45,7 +45,8 @@ export function readRerollNotice(turn: number, id: number) {
   try {
     const data = JSON.parse(raw);
     if (data?.turn !== turn || data.id !== id || typeof data.code !== 'string' || typeof data.reason !== 'string') return;
-    useMvuRollFailure.setState({ failure: { id, code: data.code, reason: data.reason } });
+    useMvuRollFailure.setState({ failure: { id, code: data.code, reason: data.reason,
+      group: typeof data.group === 'string' ? data.group : undefined } });
     return 'MVU 重算未通过，已恢复重算前的存档，包含私信和手动操作。' + data.reason;
   } catch { return; }
 }
