@@ -133,22 +133,27 @@ type TextSource = RouteSource & Pick<SettingsState, 'textUseSharedApi' | 'api' |
 
 export const sharedRoutes = {
   trees: ['skilltree', 'subproftree'],
-  forge: ['enhance', 'craft'],
+  forge: ['enhance', 'craft', 'arena', 'chest'],
 } as const;
 
-function sharedPair(key: string) {
-  return Object.values(sharedRoutes).find(pair => pair.some(name => name === key));
+function sharedGroup(key: string) {
+  return Object.values(sharedRoutes).find(group => group.some(name => name === key));
 }
 
 export function sharedApiReady(e: ApiEndpoint) {
   return e.enabled && !!e.baseUrl?.trim() && !!e.apiKey?.replace(/[,\s]/g, '') && !!e.modelId?.trim();
 }
 
-// 旧方案可能只有副职业或合成工坊填过接口。选择一整条可用的链，不擅自把另一条加为备用。
+// R31 主动选择“跟随正文”会保存 enhance: []。此时不能让旧竞技场设置接管整组。
+export function canInheritArena(routes: RouteSource['apiRoutes']) {
+  return routes?.enhance?.length !== 0;
+}
+
+// 旧方案按优先级选择一整条可用的链，不擅自把另一条加为备用。
 export function routeIds(s: RouteSource, key: string): string[] {
-  const pair = sharedPair(key);
-  if (!pair) return s.apiRoutes?.[key] ?? [];
-  const choices = pair.map(k => s.apiRoutes?.[k] ?? []);
+  const group = sharedGroup(key);
+  if (!group) return s.apiRoutes?.[key] ?? [];
+  const choices = group.map(k => k === 'arena' && !canInheritArena(s.apiRoutes) ? [] : s.apiRoutes?.[k] ?? []);
   return choices.find(ids => ids.some(id => s.apiLibrary.some(e => e.id === id && sharedApiReady(e))))
     ?? choices.find(ids => ids.length) ?? [];
 }
@@ -156,7 +161,7 @@ export function routeIds(s: RouteSource, key: string): string[] {
 /** 设置页与实际请求共用同一套优先级和启用条件。 */
 export function activeApiRoute(s: RouteSource, key: string): ApiEndpoint[] {
   const ids = routeIds(s, key);
-  const shared = sharedPair(key);
+  const shared = sharedGroup(key);
   return ids
     .map((id) => s.apiLibrary.find((e) => e.id === id))
     .filter((e): e is ApiEndpoint => !!e && (shared ? sharedApiReady(e) : e.enabled && !!e.baseUrl && !!e.apiKey));
@@ -1086,10 +1091,10 @@ export const useSettings = create<SettingsState>()(
         return { apiLibrary: next };
       }),
       setApiRoute: (key, ids) => set((s) => {
-        const pair = sharedPair(key);
-        const apiRoutes = { ...s.apiRoutes, [pair?.[0] ?? key]: ids };
-        // 选择或清空任一入口都替换全组，避免旧方案中的另一条在删除接口后重新生效。
-        if (pair) delete apiRoutes[pair[1]];
+        const group = sharedGroup(key);
+        const apiRoutes = { ...s.apiRoutes, [group?.[0] ?? key]: ids };
+        // 选择或清空任一入口都替换全组，避免旧方案在删除接口后重新生效。
+        if (group) for (const alias of group.slice(1)) delete apiRoutes[alias];
         return { apiRoutes };
       }),
       saveApiRouteProfile: (name, withPreset) => set((s) => ({

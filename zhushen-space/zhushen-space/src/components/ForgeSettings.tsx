@@ -3,7 +3,7 @@ import { PanelMark } from './PanelChrome';
 import './ForgeSettings.css';
 
 export function ForgeHead({ id, title, children, action }: {
-  id: 'craft' | 'skillUp' | 'enhance'; title: string; children: ReactNode; action?: ReactNode;
+  id: 'craft' | 'skillUp' | 'enhance' | 'arena' | 'chest'; title: string; children: ReactNode; action?: ReactNode;
 }) {
   return <header className="fs-head">
     <PanelMark id={id} />

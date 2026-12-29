@@ -18,6 +18,7 @@ export const managerPages = {
   'dice-manager': { title: '剧情检定 · ROLL 点', load: () => import('./DiceManager') },
   'combat-manager': { title: '战斗系统', load: () => import('./CombatManager') },
   'arena-manager': { title: '竞技场', load: () => import('./ArenaManager') },
+  'chest-manager': { title: '开启宝箱', load: () => import('./ChestManager') },
   'enhance-manager': { title: '装备强化', load: () => import('./EnhanceManager') },
   'skill-upgrade-manager': { title: '技能强化', load: () => import('./SkillUpgradeManager') },
   'craft-manager': { title: '合成工坊', load: () => import('./CraftManager') },
@@ -30,6 +31,8 @@ export const managerPages = {
 
 export type ManagerPage = keyof typeof managerPages;
 export const managerKeywords: Partial<Record<ManagerPage, string>> = {
+  'arena-manager': '竞技场设置 竞技场API 榜单 对手 奖励 共用API 共享接口 强化接口',
+  'chest-manager': '开启宝箱设置 开箱设置 开启箱子 开宝箱 开箱API 共用API 共享接口 强化接口',
   'skilltree-manager': '技能树设置 共用API 共享接口 成长接口',
   'subprof-manager': '副职业设置 共用API 共享接口 成长接口',
   'enhance-manager': '装备强化设置 共用API 共享接口 强化接口',

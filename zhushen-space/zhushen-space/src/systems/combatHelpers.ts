@@ -2,6 +2,7 @@ import { generationScope } from './generationDiagnostics';
 // 战斗·纯助手（战斗系统重置后）：API 链/预设、HP/EP 结算写回、战斗结束据 BATTLE_RECORD 一次润色、离线兜底文本。
 // 战斗中 0 次 API（敌人本地 AI=systems/enemyAI，逐动作不再调 AI）；applyCombatVitals 同时被演化管线复用，故抽成共享模块。
 import { resolveFeatureApiChain } from '../store/settingsStore';
+import { resolveForgeApiChain } from './forgeApi';
 import { useCombat } from '../store/combatStore';
 import { useGame } from '../store/gameStore';
 import { useNpc } from '../store/npcStore';
@@ -83,7 +84,8 @@ export async function runBattleSummaryPhase(state: BattleState, victor: Side | n
       + (state.context?.arena ? '这是竞技场排名挑战。只描写擂台，倒下即由工作人员救护离场，不得写成死亡或处决。' : '')
       + '不得编造战果、死亡、断肢、掉落或奖励。不要替玩家决定下一步。仅输出正文。';
     const record = buildBattleRecord(state, victor);
-    const { content } = responseCheck.watch(await apiChatFallback(combatChain(), [{ role: 'system', content: sys }, { role: 'user', content: record }], { promptTask: 'combatSummary', timeoutMs: 60000, signal }));
+    const chain = state.context?.arena ? resolveForgeApiChain() : combatChain();
+    const { content } = responseCheck.watch(await apiChatFallback(chain, [{ role: 'system', content: sys }, { role: 'user', content: record }], { promptTask: 'combatSummary', timeoutMs: 60000, signal }));
     return cleanCombatSummary(content || '');
   } catch (error) {
     responseCheck.fail(error); return ''; }
