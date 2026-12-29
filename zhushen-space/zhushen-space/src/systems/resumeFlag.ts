@@ -1,6 +1,6 @@
 /* 续玩标志（跨 location.reload 传递「重启后回到游戏」的信号）
    ─────────────────────────────────────────────────────────────
-   读档 / 重新生成 / 仅重算变量 / 崩溃自愈，都是「写标志 → location.reload() → 重启读标志 setStarted(true)」。
+   普通读档和异常恢复跨页传递。原页重放只登记互斥凭据，正文与附件不进 Web Storage。
 
    【为何从 sessionStorage 改用 localStorage】
    原实现把标志写进 sessionStorage，但在部分手机环境——微信/QQ 内置浏览器、iOS 隐私模式、
@@ -63,9 +63,22 @@ export function clearReplay() {
   clearResumeFlag(PENDING_ROLLBACK_KEY);
 }
 
-// 在回退前预留重发/重算载荷所需空间。未提交的标志在异常关页后无效，避免原进度再次执行同一回合。
-export function stageReplay(key: typeof PENDING_REGEN_KEY | typeof PENDING_REVAR_KEY | typeof PENDING_ROLLBACK_KEY, value: string) {
+// 页内重放直接交接，避免大附件超出配额，或被另一个正在启动的标签页领走。
+export type ReplayReceiver = (intent: StartupIntent) => void;
+export function stageReplay(key: typeof PENDING_REGEN_KEY | typeof PENDING_REVAR_KEY | typeof PENDING_ROLLBACK_KEY,
+  value: string, receive?: ReplayReceiver) {
   clearReplay();
+  if (receive) {
+    const confirm = claimReplay();
+    if (!confirm) throw Error('无法登记重放凭据，已取消回退。请检查存储权限。');
+    return () => receive({
+      started: true, blocked: false, confirm,
+      regen: key === PENDING_REGEN_KEY ? value : null,
+      revar: key === PENDING_REVAR_KEY ? value : null,
+      returned: key === PENDING_ROLLBACK_KEY ? value : null,
+    });
+  }
+  // 跨页恢复先预留空间。未提交的标志在异常关页后无效，避免重复执行同一回合。
   const payload: Wrapped = { __rf: 1, t: Date.now(), v: value, ready: 0,
     id: newId() };
   const staged = JSON.stringify(payload);

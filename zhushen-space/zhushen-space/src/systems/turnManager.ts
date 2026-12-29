@@ -73,9 +73,10 @@ export class TurnManager {
     if (unfinished?.phase === 'generation') this.record({ ...unfinished, phase: 'settlement' });
   }
   acknowledge() { this.record(); }
-  restored() {
-    // 读档已提交，重载前仍可能有按键或等待结算的发送回调。
-    this.reloading = true;
+  restored(mode: 'reload' | 'in-place' = 'reload') {
+    // 原页重放仍持有 restore/recover 操作锁。只让旧请求失效，下次发送不再等整页重载。
+    this.reloading = mode === 'reload';
+    this.stopped = false;
     this.stopVersion++;
     this.barrier?.finish(false);
     this.acknowledge();

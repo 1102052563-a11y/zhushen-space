@@ -74,7 +74,8 @@ export function npcSeed(roster: RosterEntry[], meta?: { turn?: number; source?: 
   return npcCommit([{ op: 'seed', payload: { roster } }], { source: 'migrate', ...meta });
 }
 export function npcCoreRoster(): Record<string, RosterEntry> { hydrate(); return core.getState().roster; }
-export function npcCoreReset(): void { core.reset(); void coreKvDel(KEY); try { localStorage.removeItem(KEY); } catch { /* */ } }
+export function resetNpcMemory(): void { core.reset(); }
+export function npcCoreReset(): void { resetNpcMemory(); void coreKvDel(KEY); try { localStorage.removeItem(KEY); } catch { /* */ } }
 export function npcCoreSnapshot() { hydrate(); return core.snapshot(); }
 export function npcCoreRestore(s: Parameters<typeof core.restore>[0]): void { core.restore(s); }
 

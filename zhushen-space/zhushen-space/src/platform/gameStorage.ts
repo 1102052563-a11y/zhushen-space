@@ -89,7 +89,7 @@ export function suspendWebGameWrites(suspended: boolean) {
   webSuspended = suspended;
 }
 
-/** 读档用独立事务提交快照。成功后直接重载，旧页面不再接受任何实时状态写入。 */
+/** 读档用独立事务提交快照。提交后继续冻结，原页重放时由调用方显式恢复写入。 */
 export async function commitGameRestore(changes: Changes, commit: (filtered: Changes) => Promise<void>) {
   if (frozen) throw new Error('正在读档，请稍候');
   frozen = true;
@@ -97,10 +97,18 @@ export async function commitGameRestore(changes: Changes, commit: (filtered: Cha
     await flushGameStorage();
     const filtered = Object.fromEntries(Object.entries(changes).filter(([key]) => managed.has(key)));
     await commit(filtered);
+    for (const [key, value] of Object.entries(filtered)) {
+      if (value === null) values.delete(key);
+      else values.set(key, value);
+    }
   } catch (error) {
     frozen = false;
     throw error;
   }
+}
+
+export function resumeGameStorage() {
+  frozen = false;
 }
 
 function keys() {

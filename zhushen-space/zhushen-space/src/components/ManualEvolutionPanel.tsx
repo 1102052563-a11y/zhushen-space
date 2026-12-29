@@ -38,7 +38,7 @@ export default function ManualEvolutionPanel(props: Props) {
   const { onClose, onHistory, confirm, onAll, onChoices, onMemory, onImages } = props;
   const entries: Entry[] = [
     { icon: '♻', label: '全部变量', all: true, run: () => confirm({
-      title: '重算全部变量', desc: '撤销并重跑本回合全部演化，完成后会刷新页面。确定继续？',
+      title: '重算全部变量', desc: '保留本回合正文，在当前页撤销并重跑全部演化。确定继续？',
       run: () => { onClose(); onAll(); },
     }) },
     ...manualPhases.map(p => ({ ...p, phase: p, fk: p.key, run: () => setPhase(p) })),
@@ -79,7 +79,7 @@ export default function ManualEvolutionPanel(props: Props) {
                 <span className="w-5 text-center text-xs opacity-80">{x.icon}</span>
                 <span className="flex-1">{x.label}</span>
                 {x.all
-                  ? <span className="text-[10px] font-mono text-amber-300/70 border border-amber-600/40 rounded px-1.5 py-0.5 shrink-0">刷新页面</span>
+                  ? <span className="text-[10px] font-mono text-amber-300/70 border border-amber-600/40 rounded px-1.5 py-0.5 shrink-0">保留正文</span>
                   : <span className="flex items-center gap-1.5 shrink-0">
                       {prog
                         ? <span className="text-[10px] font-mono text-god border border-god/50 bg-god/10 rounded px-1.5 py-0.5 flex items-center gap-1"><span className="inline-block animate-spin">⟳</span>批量 {prog.cur}/{prog.total}</span>

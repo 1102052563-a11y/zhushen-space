@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { load } = require('js-yaml');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
 const { openSettlement } = require('./verify-mvu-ui.cjs');
+const { rerollInPlace } = require('./verify-reroll-ui.cjs');
 
 const goods = { 名称: '红玉散', 类型: '消耗品', 数量: 5, 品级: '白色', 效果: '止血' };
 const turns = {
@@ -112,11 +113,16 @@ async function scenario(browser, mode) {
     const dialog = page.getByRole('dialog', { name: '重 Roll MVU' });
     await dialog.waitFor();
     assert.equal(calls.length, from);
-    await reloadAfter(dialog.getByRole('button', { name: '确定', exact: true }));
-    assert.deepEqual(calls.slice(from).map(c => c.kind), ['update'], '只请求一次 MVU，不再生成正文');
-    const req = calls[from], data = load(req.yaml);
     const before = original[turn - 1]?.live;
     const coins = (before?.coins ?? 0) + value;
+    const now = await rerollInPlace(composer, dialog.getByRole('button', { name: '确定', exact: true }), async () => {
+      const result = await game.until(s => s.live.coins === coins && s.live.turn === turn &&
+        s.chat.length === turn * 2 && s.auto?.coins === coins && s.rolls.some(r => r.turn === turn && r.coins === coins));
+      await check(result, coins);
+      return result;
+    });
+    assert.deepEqual(calls.slice(from).map(c => c.kind), ['update'], '只请求一次 MVU，不再生成正文');
+    const req = calls[from], data = load(req.yaml);
     assert.equal(data.主角.乐园币, before?.coins ?? 0, '模型看见的必须是本轮行动之前的余额');
     const input = JSON.parse(req.user);
     assert.ok(input.本轮正文.includes(turns[turn].story));
@@ -125,10 +131,7 @@ async function scenario(browser, mode) {
       assert.ok(input.玩家行动.includes(turns[turn].action));
       assert.equal(data.物品[id].数量, before.potion[0].quantity);
     }
-    const now = await game.until(s => s.live.coins === coins && s.live.turn === turn &&
-      s.chat.length === turn * 2 && s.auto?.coins === coins && s.rolls.some(r => r.turn === turn && r.coins === coins));
     assert.deepEqual(now.auto, now.live);
-    await check(now, coins);
     assert.equal(calls.length, from + 1);
   }
   try {

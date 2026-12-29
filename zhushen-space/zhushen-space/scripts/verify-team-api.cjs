@@ -3,12 +3,14 @@
 const assert = require('node:assert/strict');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
 const { openSettlement } = require('./verify-mvu-ui.cjs');
+const { openingHero } = require('./verify-mvu-opening.cjs');
+const { rerollInPlace } = require('./verify-reroll-ui.cjs');
 
 async function scenario(browser, mode) {
   const mvu = mode !== 'standard', separate = mode === 'split';
   const calls = [];
   const story = '我在公会大厅正式建立永久冒险团「潮汐」。';
-  const patch = '<UpdateVariable><Analysis>Offline.</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+  let opening = true;
   const game = await openGame(browser, {
     keys: ['drpg-team', 'drpg-misc'], models: ['text', 'team', 'mvu'],
     settings: { apiRoutes: { text: ['text'], mvu: ['mvu'] },
@@ -23,6 +25,8 @@ async function scenario(browser, mode) {
       if (model === 'team' || model === 'team-direct') return '<upstore>establishTeam({"name":"潮汐"})\n' +
         'addTeamDeed({"description":"在公会大厅建团"})</upstore><state>team.exp += 7</state>';
       // 一起生成时，独立 MVU 路由同时负责正文。单独重 Roll 只返回更新。
+      const changes = opening ? openingHero() : [];
+      const patch = '<UpdateVariable><Analysis>Offline.</Analysis><JSONPatch>' + JSON.stringify(changes) + '</JSONPatch></UpdateVariable>';
       if (prompt.includes('【MVU 独立更新')) return patch;
       const text = calls.length > 1 ? story : '我抵达公会大厅。';
       return text + (mvu && !separate ? patch : '');
@@ -45,6 +49,7 @@ async function scenario(browser, mode) {
         localStorage.setItem('lunhui-next-game-variable-mode', JSON.stringify({ version: 0, state: { mode: 'mvu' } }));
     });
     const first = await game.start('鹭青');
+    opening = false;
     assert.equal(first.live.name, '');
     assert.ok(!calls.some(c => c.model === 'team'));
     const panel = await settings();
@@ -82,10 +87,13 @@ async function scenario(browser, mode) {
       const before = calls.length;
       await button('重 Roll MVU').click();
       const dialog = page.getByRole('dialog', { name: '重 Roll MVU' });
-      await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
-        dialog.getByRole('button', { name: '确定', exact: true }).click()]);
-      await composer.waitFor();
-      const after = await game.until(s => s.live.turn === 2 && s.live.name === '潮汐' && s.auto?.turn === 2);
+      const after = await rerollInPlace(composer, dialog.getByRole('button', { name: '确定', exact: true }), async () => {
+        const state = await game.until(s => calls.length > before && s.rolls.length > second.rolls.length &&
+          s.live.turn === 2 && s.live.name === '潮汐' && s.auto?.turn === 2);
+        await openSettlement(page);
+        await page.getByRole('button', { name: '重 Roll MVU', exact: true, disabled: false }).waitFor();
+        return state;
+      });
       assert.deepEqual(after.live, expected);
       assert.deepEqual(after.auto, expected);
       assert.deepEqual(calls.slice(before).map(c => c.model), ['mvu']);

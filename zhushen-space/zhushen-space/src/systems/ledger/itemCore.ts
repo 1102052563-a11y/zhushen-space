@@ -91,7 +91,8 @@ export function itemSeed(sigs: ItemQ, meta?: { turn?: number; source?: string })
 }
 export function itemCoreQ(): ItemQ { hydrate(); return core.getState().q; }
 export function itemCoreWatchdog(): string[] { hydrate(); return core.watchdog(); }
-export function itemCoreReset(): void { core.reset(); _collapseLog = []; void coreKvDel(KEY); try { localStorage.removeItem(KEY); } catch { /* */ } }
+export function resetItemMemory(): void { core.reset(); _collapseLog = []; }
+export function itemCoreReset(): void { resetItemMemory(); void coreKvDel(KEY); try { localStorage.removeItem(KEY); } catch { /* */ } }
 
 /** ── 物品 facade 闸门（唯一规范化 chokepoint）──
    把一份 items 数组按 **id 键去重**（同 id 只留首条·结构上根除"重复 id 双计"），返回规范数组 + 塌缩条数。

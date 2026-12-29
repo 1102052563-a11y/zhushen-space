@@ -15,8 +15,9 @@ import { captureBackground } from './backgroundTasks';
 import type { ChatMessage } from './chatMessage';
 import type { NarrativeState } from './narrativeState';
 import { lastRow } from './recentNarrative';
-import { clearReplay } from './resumeFlag';
-import { loadSlot, UNDO_ID } from './saveManager';
+import { clearReplay, type ReplayReceiver } from './resumeFlag';
+import { startupRecovery } from './startupRecovery';
+import { loadSlot, UNDO_ID, type InstallTurn } from './saveManager';
 import type { TurnActivity, TurnManager } from './turnManager';
 import { publishedReply } from './turnSaves';
 import { stageRecalculation, stageRegeneration } from './turnReplay';
@@ -28,6 +29,12 @@ interface Session {
   turns: TurnManager;
   saves: Pick<ReturnType<typeof useTurnSaves>, 'beforeChange' | 'beforeManual' | 'beforeUndo' | 'refreshCurrent' | 'turnPoint' | 'manualPoint'>;
   messagesRef: { current: ChatMessage[] };
+  // 挂载中的游戏可直接接管已恢复的回合。无活动视图时仍由下次启动领取。
+  replay?: {
+    editing?: boolean;
+    install: InstallTurn;
+    run(action: ReturnType<typeof startupRecovery>, before: number): Promise<void>;
+  };
   updateFloor?(id: number, change: (rows: ChatMessage[]) => ChatMessage[]): void;
   ready(): boolean;
   ensureFull(): Promise<boolean>;
@@ -281,6 +288,7 @@ export function createProgressActions(ctx: Session) {
   async function restorePreviousTurn(mode: 'rollback' | 'regen' | 'revar' | 'mvu', rollId?: number, issueIndex?: number,
     manual?: { code: string; original: string; guard: string }) {
     if (busy()) return;
+    if (mode !== 'rollback' && ctx.replay?.editing) return setGenError('请先保存或取消当前楼层的编辑。');
     if (useMp.getState().status === 'connected') {
       setGenError('请先离开联机房间，再回退、重新生成或重算变量。');
       return;
@@ -302,6 +310,11 @@ export function createProgressActions(ctx: Session) {
         reply?.role === 'assistant' && reply.id === rollId && reply.content === replayAnchor.current.displayed;
     };
     const original = saves.turnPoint.current ?? (replayAnchor.current?.turn === turn ? replayAnchor.current.point : undefined);
+    const replay = mode === 'rollback' ? undefined : ctx.replay;
+    let pending: ReturnType<typeof startupRecovery> | undefined;
+    const receive: ReplayReceiver | undefined = replay && (intent => {
+      pending = startupRecovery(intent, turnCountRef.current, !turns.snapshot().unfinished);
+    });
     await turns.run('restore', async () => {
       stopAutoAdvance();
       clearReplay();
@@ -362,27 +375,30 @@ export function createProgressActions(ctx: Session) {
             // 回退标志只记录近况和操作序号，旧设置和索引从重算前的快照核验后读取。
             mvu: anchor.mvu && { ...anchor.mvu, reroll, replayRecent: anchor.mvuBefore?.context?.recent.slice(-5000) ?? '',
               storyIndices: anchor.mvuBefore?.context?.storyIndices },
-          });
+          }, receive);
         } else if (mode === 'regen') {
-          activate = stageRegeneration(turnCountRef.current, user);
+          activate = stageRegeneration(turnCountRef.current, user, receive);
         }
         if (!current()) throw Error(changed);
         const onRestored = () => {
-          turns.restored();
+          turns.restored(replay ? 'in-place' : 'reload');
+          if (replay) pending = { kind: 'error', message: '已恢复上一回合，但未能重放本次行动。' };
           try { activate?.(); }
           catch {
             clearReplay();
-            window.alert('已恢复上一回合，但无法自动重放。请重新输入本次行动。');
+            if (!replay) window.alert('已恢复上一回合，但无法自动重放。请重新输入本次行动。');
           }
         };
-        const restored = opening ? await opening.restore(matchesOpening, onRestored)
-          : await loadSlot(UNDO_ID, onRestored, { turn, point, current, ...(mode === 'mvu' && { keepContacts: true }) });
+        const restored = opening ? await opening.restore(matchesOpening, onRestored, replay?.install)
+          : await loadSlot(UNDO_ID, onRestored, { turn, point, current, ...(mode === 'mvu' && { keepContacts: true }) }, replay?.install);
         if (!restored) throw new Error('没有可用的回退点。');
       } catch (error) {
         clearReplay();
         setGenError((mode === 'mvu' ? 'MVU 重 Roll 未完成，已保留原结果。' : '回退未完成。') + String(error instanceof Error ? error.message : error));
       }
     });
+    // send 和 recover 各自申请操作锁，必须在 restore 释放后再调用。
+    if (replay && pending) await replay.run(pending, turn - 1);
   }
 
   return { setConfirmAction, runSaveAction, keepInterrupted, rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu };

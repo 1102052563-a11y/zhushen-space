@@ -10,7 +10,7 @@ import { editFloor } from './chatFloors';
 
 import { ARCHIVE, DB_NAME, STORE, db, txDone } from './webChatStorage';
 import { CHAT_IMAGES, IMAGE_DB_VERSION, hydrateWebMessages } from './webChatImages';
-import { webEditMessage, webPatchMessages, webReplaceMessages } from './webMessageWindow';
+import { readWebSpan, webEditMessage, webPatchMessages, webReplaceMessages } from './webMessageWindow';
 
 export interface StoredMsg { id: number; role: 'user' | 'assistant'; content: string; think?: string }
 export interface ArchivedMsg { seq?: number; role: 'user' | 'assistant'; content: string; world?: string }
@@ -302,6 +302,24 @@ export async function releaseConversation(rows: ChatMessage[], stillIdle: () => 
         page.rows.some((m, i) => m.id !== rows[page.start + i].id)) return;
     startReading(page);
     apply(page);
+  });
+}
+
+// 读档事务已成功，仍阻止旧视图写入。网页与桌面均重新取出已还原附件的完整对话，
+// 不能把旧分页、压缩图片占位或上一轮的流式增量缓存交给新一轮。
+export async function resumeRestoredChat(install: (rows: ChatMessage[]) => void) {
+  await enqueue(async () => {
+    if (!awaitingReload) throw Error('没有待接管的回合。');
+    const page = isDesktop() ? undefined : await readMessageWindow({ countUsers: false });
+    const rows = page
+      ? page.start ? await readWebSpan(page.version, 0, page.total) : page.rows
+      : await sqlite<StoredMsg[]>({ op: 'messages', deferImages: true });
+    setBaseline(rows as StoredMsg[]);
+    completeWebVersion = page?.version;
+    displayBaseline = true;
+    finishedDraft = undefined;
+    install(rows);
+    awaitingReload = false;
   });
 }
 

@@ -33,12 +33,17 @@ const clampPlayer = (p: Player): Player => {
   };
 };
 
-const saved = loadSave();
+export function readGameProgress(): Pick<GameState, 'player' | 'enhanceLevels' | 'inventory'> {
+  const saved = loadSave();
+  return {
+    player: saved ? clampPlayer(saved.player) : { ...BASE_PLAYER },
+    enhanceLevels: saved?.enhanceLevels ?? {},
+    inventory: [],
+  };
+}
 
 export const useGame = create<GameState>((set) => ({
-  player: saved ? clampPlayer(saved.player) : { ...BASE_PLAYER },
-  enhanceLevels: saved?.enhanceLevels ?? {},
-  inventory: [],
+  ...readGameProgress(),
 
   hardReset: () => {
     clearSave();

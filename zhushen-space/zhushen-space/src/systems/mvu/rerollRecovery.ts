@@ -1,7 +1,7 @@
 import type { ChatMessage } from '../chatMessage';
 import { isDesktop } from '../../platform';
 import { clearResumeFlag, getResumeFlag, setResumeFlag } from '../resumeFlag';
-import { loadSlot, saveSlot } from '../saveManager';
+import { loadSlot, saveSlot, type InstallTurn } from '../saveManager';
 import { AUTOSNAP_PREFIX } from '../turnAutoSave';
 import { useMvuRollFailure } from '../../store/mvuRollFailure';
 import type { MvuReroll } from './narrative';
@@ -19,14 +19,15 @@ export function saveBeforeReroll(rows: ChatMessage[], turn: number) {
   return saveSlot(id, '重算前 · 第 ' + turn + ' 回合', rows, false);
 }
 
-export async function recoverRejectedReroll(reroll: MvuReroll, turn: number, id: number, cause: unknown, restored: () => void) {
+export async function recoverRejectedReroll(reroll: MvuReroll, turn: number, id: number, cause: unknown, restored: () => void,
+  install?: InstallTurn) {
   if (!validRerollSlot(reroll.checkpoint)) throw cause;
   const reason = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '更新未能提交。';
   try {
     const ok = await loadSlot(reroll.checkpoint, () => {
       restored();
       setResumeFlag(noticeKey, JSON.stringify({ turn, id, reason, code: reroll.selection?.response ?? reroll.code }));
-    });
+    }, undefined, install);
     if (!ok) throw Error('未找到重算前的备份');
   } catch (error) {
     // 备份恢复失败也要保留重算失败的原因。不能重新取令牌覆盖此时发生的真实进度变化。

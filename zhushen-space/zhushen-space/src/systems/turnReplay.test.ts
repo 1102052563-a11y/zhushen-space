@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { ChatMessage } from './chatMessage';
-import { getResumeFlag, PENDING_REGEN_KEY, PENDING_REVAR_KEY } from './resumeFlag';
+import { clearReplay, getResumeFlag, PENDING_REGEN_KEY, PENDING_REVAR_KEY, type StartupIntent } from './resumeFlag';
+import { startupRecovery } from './startupRecovery';
 import { readRecalculation, readRegeneration, stageRecalculation, stageRegeneration } from './turnReplay';
 
 const user: ChatMessage = {
@@ -11,6 +12,23 @@ const user: ChatMessage = {
 const data = { input: '攀登提示词\n<检定结果>成功</检定结果>', narrative: '抵达平台。', drops: [] };
 
 beforeEach(() => { localStorage.clear(); sessionStorage.clear(); });
+
+it('原页回退提交后才交接附件，重复领取或切换分支后不可重放', () => {
+  const receive = vi.fn<(intent: StartupIntent) => void>();
+  const activate = stageRegeneration(4, user, receive);
+  expect(receive).not.toHaveBeenCalled();
+  activate();
+  expect(localStorage.getItem(PENDING_REGEN_KEY)).toBeNull();
+  expect(sessionStorage.getItem(PENDING_REGEN_KEY)).toBeNull();
+  const intent = receive.mock.calls[0][0];
+  expect(startupRecovery(intent, 3, true)).toMatchObject({ kind: 'regen', action: { input: user.raw, images: user.inputImages } });
+  expect(startupRecovery(intent, 3, true).kind).toBe('error');
+
+  const restore = stageRecalculation(4, user, data, receive);
+  clearReplay();
+  restore();
+  expect(startupRecovery(receive.mock.calls[1][0], 3, true).kind).toBe('error');
+});
 
 it('重放读取原行动、图片与独立保存的检定快照，旧展示文本不进入输入', () => {
   const block = '<检定结果>攀登掷出 15，成功。</检定结果>';

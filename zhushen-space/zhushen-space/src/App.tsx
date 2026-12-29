@@ -111,6 +111,8 @@ import { useTurnSaves } from './systems/useTurnSaves';
 import { resumingGame, setGameActive } from './systems/resumeFlag';
 import { replayNarrative } from './systems/replayNarrative';
 import { setLastUserMessage } from './store/promptOverrideStore';
+import { useTurnReport } from './store/turnReportStore';
+import { clearTurnChanges } from './systems/turnChanges';
 import { worldLoreTaskInjection } from './systems/evolutionWorldLore';
 import { useNpcActions } from './systems/useNpcActions';
 import { createNpcShortCommands } from './systems/npcShortCommands';
@@ -203,9 +205,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   // 跳过正文 HP 抽取，并在演化完成后把战斗结算值压回，免得 AI 复盘把已扣的血再扣一遍。
   const combatSettledRef = useRef<{ hp: Record<string, number>; ep: Record<string, number> } | null>(null);
 
-  // reload 恢复（回退/重新生成/仅重算变量/读档 都靠 loadSlot→reload）时，同步读 resume 标志（localStorage+TTL，见 resumeFlag.ts）
-  // → started 从首帧就是 true，不再先闪一下主菜单再切回游戏（用户报"重新生成/回退总会回到主界面再回来"）。
-  // 标志仍由挂载 effect 正常读取并消费，这里只提前决定初始画面。
+  // 普通读档和手动回退重启时跳过主菜单。重新生成和重算直接留在当前会话。
   const [started, setStarted] = useState(() => initialAction === 'return' || resumingGame());
   useEffect(() => { setGameActive(started); }, [started]);
   useEffect(() => started ? followPlayerVitals() : undefined, [started]);
@@ -239,6 +239,8 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
 
   const messagesRef = useRef<ChatMessage[]>([]);
   const conversation = useConversation(messagesRef);
+  // 旧楼只供阅读。模型上下文、存档与楼号始终取恢复后的真实对话。
+  const [replayView, setReplayView] = useState<{ rows: ChatMessage[]; beforeId: number }>();
   const { messages, setMessages, page: chatPage, pageRef, hydrated: chatHydrated, ready: historyReady,
     expanding, failure: chatFailure, clearFailure, open: openChat, ensureFull, release,
     turn: tailTurn, dirtyTail, sending: tailSending } = conversation;
@@ -533,6 +535,8 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     : confirmAction ? '请先完成当前确认。' : undefined);
   const anchor = narrativeState.replayAnchor.current;
   const latest = messages.at(-1);
+  const heldRows = replayView && !(latest?.role === 'assistant' && latest.id > replayView.beforeId && latest.content.trim())
+    ? replayView.rows : undefined;
   const canUndoMvu = (canUndo || !!anchor?.opening) && !!anchor?.mvuBefore && anchor.id === latest?.id && anchor.displayed === latest.content;
   const mvuBlockReason = mvuBlocked || (canUndoMvu ? undefined
     : anchor?.mvuBefore && anchor.id === latest?.id && anchor.displayed !== latest.content ? '正文已编辑，无法按旧正文重算。'
@@ -588,16 +592,32 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
      入口三条：悬浮卡底栏「完整档案 →」、长按、右键。同样必须是稳定引用（memo 的 CodexHover）。 */
   const openCodexDoc = useCallback((ek: string) => setCodexDocEk(ek), []);
   // MessageRow（memo 行组件）的稳定回调组：引用恒定 → 打字/流式等无关重渲不击穿行级缓存。
+  // 重放期间旧楼仍可阅读，但不能对已撤销的同号楼层发起配图操作。
+  const readOnlyReply = !!heldRows || operation === 'restore';
   const editImagePromptCb = useCallback((msgId: number, idx: number, prompt: string) =>
-    expandAt(msgId, () => openStoryPromptEdit(msgId, idx, prompt)), [expandAt, openStoryPromptEdit]);
+    !readOnlyReply && expandAt(msgId, () => openStoryPromptEdit(msgId, idx, prompt)), [readOnlyReply, expandAt, openStoryPromptEdit]);
   const regenImageCb = useCallback((msgId: number, idx: number) =>
-    expandAt(msgId, () => { void regenerateStoryImage(msgId, idx); }), [expandAt, regenerateStoryImage]);
+    !readOnlyReply && expandAt(msgId, () => { void regenerateStoryImage(msgId, idx); }), [readOnlyReply, expandAt, regenerateStoryImage]);
   const manualImagesCb = useCallback((id: number, action?: StoryImageAction) =>
-    expandAt(id, () => { void manualStoryImagesForMsg(id, action); }),
-    [expandAt, manualStoryImagesForMsg]);
+    !readOnlyReply && expandAt(id, () => { void manualStoryImagesForMsg(id, action); }),
+    [readOnlyReply, expandAt, manualStoryImagesForMsg]);
   const { setConfirmAction, runSaveAction, keepInterrupted,
     rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu } = createProgressActions({
     state: narrativeState, turns, saves, messagesRef, setGenError, stopAutoAdvance, showConfirmation, updateFloor,
+    replay: {
+      editing: editingMsgId != null,
+      install(rows) {
+        const previous = messagesRef.current;
+        flushSync(() => {
+          setReplayView({ rows: previous, beforeId: rows.at(-1)?.id ?? 0 });
+          replay.install(rows);
+        });
+      },
+      async run(action, before) {
+        try { await replay.run(action, before); }
+        finally { setReplayView(undefined); }
+      },
+    },
     ready: () => chatHydrated.current && !expanding && !dirtyTail && !tailSending,
     paged: () => !!pageRef.current, ensureFull,
   });
@@ -620,8 +640,27 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     reviewing: !!diceReviewModal,
   });
 
-  const { ready: recoveryReady, failure: startupFailure, retryReading } = useGameStartup({
+  const { ready: recoveryReady, failure: startupFailure, retryReading, replay } = useGameStartup({
     turns, saves, open: openChat, msgId, turnCountRef,
+    installTurn(rows) {
+      invalidateReplay();
+      saves.reset();
+      clearTurnChanges();
+      useTurnReport.getState().clear();
+      resetObservations();
+      resetManufacturingSessions();
+      narrativeState.opening.current = undefined;
+      lastUserInputRef.current = '';
+      setLastUserMessage('');
+      resetConversationPreview();
+      promptHistoryCache.clear();
+      setPendingTurn();
+      combatSettledRef.current = null;
+      facilityGrantedRef.current = [];
+      prevWorldNameRef.current = '';
+      setGenError('');
+      conversation.installRestored(rows);
+    },
     restoreMvuReplay: rows => { resumeMvuReplay(narrativeState, rows, saves.manualPoint.current); },
     setNarrative: setPendingTurn,
     recoveryPending: () => !!pendingTurn.current,
@@ -822,7 +861,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
                   : settling || operation ? '正在处理本回合，请稍后再进入世界。'
                   : unfinished || narrativePending ? '请先处理未完成的回合，再进入世界。' : undefined} />
             ) : (
-              <ConversationHistory page={chatPage} onExpand={expandAt} messages={messages}
+              <ConversationHistory page={chatPage} onExpand={expandAt} messages={heldRows ?? messages}
                 limit={historyLimit} editing={editingMsgId} navigation={chatNavigation}
                 busyStoryIds={busyStoryIds}
                 generating={generating} error={genError}
@@ -831,7 +870,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
                   canUndoMvu, mvuBlockReason, onReRollMvu: mvuBlocked ? undefined : reRollMvuCb,
                   onRepairMvu: mvuBlocked ? undefined : repairMvuCb,
                   onApplyEditedMvu: mvuBlocked ? undefined : applyEditedMvuCb,
-                  onStartEdit: tailSending || dirtyTail || (chatPage && editingMsgId != null) ? undefined : startEditCb,
+                  onStartEdit: readOnlyReply || tailSending || dirtyTail || (chatPage && editingMsgId != null) ? undefined : startEditCb,
                   onSaveEdit: saveMessageEdit, onCancelEdit: cancelEditCb, onRegenImage: regenImageCb,
                   onEditImagePrompt: editImagePromptCb, onManualImages: manualImagesCb,
                 }}>

@@ -1,6 +1,7 @@
 'use strict';
 const { openSettlement } = require('./verify-mvu-ui.cjs');
 const { openingHero, physician } = require('./verify-mvu-opening.cjs');
+const { rerollInPlace } = require('./verify-reroll-ui.cjs');
 // node scripts/verify-mvu-opening-reroll.cjs [joint|split]
 // 仅用 local.test 的离线上下文。通过创角页面建立第一回合，不注入对话、回退点或快照。
 const assert = require('node:assert/strict');
@@ -81,14 +82,9 @@ async function scenario(browser, mode) {
     reply = award(amount);
     await ask();
     expected.push('update');
-    // 正常重放通过现有回退点整页重载，必须等新页面和新数值，不能误读上一版首轮存档。
-    await Promise.all([
-      page.waitForNavigation({ waitUntil: 'domcontentloaded' }),
-      confirm.getByRole('button', { name: '确定', exact: true }).click(),
-    ]);
-    await composer.waitFor();
-    const next = await game.until(s => s.chat.length === 2 && s.live.coins === amount &&
-      s.auto?.coins === amount && s.rolls.at(-1)?.coins === amount);
+    const next = await rerollInPlace(composer, confirm.getByRole('button', { name: '确定', exact: true }),
+      () => game.until(s => s.chat.length === 2 && s.live.coins === amount &&
+        s.auto?.coins === amount && s.rolls.at(-1)?.coins === amount));
     await checkCode(amount);
     await available.waitFor();
     checkState(next, original, amount);
@@ -119,15 +115,30 @@ async function scenario(browser, mode) {
     reply = broken;
     await ask();
     expected.push('update');
-    await confirm.getByRole('button', { name: '确定', exact: true }).click();
-    await openSettlement(page);
-    const failed = page.locator('pre[aria-label="重 Roll 未应用的 MVU 代码"]');
-    assert.equal(await failed.textContent(), broken);
-    await available.waitFor();
+    await rerollInPlace(composer, confirm.getByRole('button', { name: '确定', exact: true }), async () => {
+      await openSettlement(page);
+      const failed = page.locator('pre[aria-label="重 Roll 未应用的 MVU 代码"]');
+      assert.equal(await failed.textContent(), broken);
+      await available.waitFor();
+    });
     await checkCode(41);
     const rejected = await game.current();
     checkState(rejected, first, 41);
     assert.deepEqual(rejected, accepted, '截断更新不能改变上一版开局与存档');
+
+    // 语法正确但缺天赋，进入首轮结算后才会被拒绝。必须原地恢复备份和再次重算的能力。
+    phase = 'recover';
+    reply = award(101, openingHero().filter(op => op.path !== '/天赋/-'));
+    await ask();
+    expected.push('update');
+    await rerollInPlace(composer, confirm.getByRole('button', { name: '确定', exact: true }), async () => {
+      await game.until(s => s.rolls.length > accepted.rolls.length && s.live.coins === 41);
+      await openSettlement(page);
+      await page.getByRole('status').filter({ hasText: /缺初始天赋/ }).first().waitFor();
+      await available.waitFor();
+      await checkCode(41);
+    });
+    checkState(await game.current(), first, 41);
 
     phase = 'manual-reload';
     await page.reload();
@@ -138,7 +149,7 @@ async function scenario(browser, mode) {
     checkState(await game.current(), first, 41);
     await rerun(53, first);
     assert.deepEqual(game.errors, []);
-    console.log('PASS', mode, 'creation, cancellation, opening reroll 13 → 29 → 41, malformed reply, reload → 53', calls);
+    console.log('PASS', mode, 'creation, cancellation, opening reroll 13 → 29 → 41, malformed reply, rejected opening recovery, reload → 53', calls);
   } catch (error) {
     console.error(mode, phase, calls, (await page.locator('body').innerText()).split('\n')
       .filter(line => /重 Roll|回退点|重算|失败|未应用|未完成|无法/.test(line)).slice(-9));

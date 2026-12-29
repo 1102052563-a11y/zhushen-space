@@ -11,6 +11,7 @@ import { allTrainImgs, hydrateTrainImgs, clearTrainImgCache, trainImageKey } fro
 import { useTraining } from '../store/trainingStore';
 import { logWarn } from '../utils/log';
 import { isDesktop } from '../platform';
+import type { Changes } from '../platform/sqlite';
 import { portableResourceUrl, resourceUrl } from '../platform/resourceUrl';
 import { editImages, registerImageFlush, suspendImageWrites } from '../platform/images';
 
@@ -102,7 +103,7 @@ function scheduleSync(): void {
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => {
     if (isDesktop()) void flushImageSync().catch(e => logWarn('imageSync.flush', e));
-    else syncNow();
+    else if (!suspended) syncNow();
   }, 800);
 }
 
@@ -143,7 +144,7 @@ export async function hydrateImages(): Promise<void> {
     if (k.startsWith('item:')) { const id = k.slice(5); if (items.items.some((it) => it.id === id)) try { items.updateItem(id, { image: v }); } catch { /* */ } }
   }
   // 回填后再全量推一次：把 store 里有、但 IndexedDB 还没有的图（旧 localStorage 残留）一并迁入
-  if (isDesktop()) {
+  if (isDesktop() || suspended) {
     // 不回写刚从磁盘读出的相同图片，也不清除尚未绑定到角色的映射。
     last = new Map([...collect()].filter(([key, value]) => all[key] === value));
     hydrated = true;
@@ -154,11 +155,7 @@ export async function hydrateImages(): Promise<void> {
   }
 }
 
-/** 现存实体的图片 key 全集（**只要实体存在就算 live**，不管这次 store 有没有回填到 avatar 字段）。
-    孤儿判定/清理都用它：比 collect()(仅含"当前有图的") 更保守，绝不误删"NPC 还在、只是这次没回填到头像"的角色的图。
-    key 规则须与各写入方一致——文件头注释的**两域清单全都要列**（快照域＋全局配置域），
-    缺谁谁被「清理孤儿图」误删（outfit/joy/enhance/shop 此前全漏，2026-08-11 修）。 */
-export function liveEntityImageKeys(): Set<string> {
+function characterImageKeys() {
   const s = new Set<string>(['player']);   // 主角恒存在
   for (const r of Object.values(useNpc.getState().npcs)) {
     if (!r?.id) continue;
@@ -166,6 +163,53 @@ export function liveEntityImageKeys(): Set<string> {
     for (const it of r.items ?? []) if ((it as any)?.id) s.add('npcitem:' + r.id + ':' + (it as any).id);
   }
   for (const it of useItems.getState().items) if (it?.id) s.add('item:' + it.id);
+  return s;
+}
+
+/** 回退点通常不带图库。沿用已有图，仅为重新出现的角色和物品读取本机缓存。
+ *  绑定图片不应触发角色更新、改变时间戳，或将暂时离开背包的图当作删除。 */
+export function captureTurnImages(changes: Changes, replaced: boolean) {
+  if (replaced) return () => {
+    clearOutfitImgCache();
+    clearTrainImgCache();
+    return hydrateImages();
+  };
+  const before = characterImageKeys();
+  const images = collect();
+  return async () => {
+    const after = characterImageKeys();
+    const missing = [...after].filter(key => !before.has(key));
+    if (missing.length) await Promise.all(missing.map(async key => {
+      const image = last.get(key) ?? await imageDb.getImg(key);
+      if (image) images.set(key, image);
+    }));
+    const player = images.get('player');
+    if (player && 'drpg-player-evo' in changes) usePlayer.getState().setProfile({ avatar: resourceUrl(player) });
+    function bind<T extends { id: string; image?: string }>(items: T[], prefix: string) {
+      return items.map(it => {
+        const image = images.get(prefix + it.id);
+        return image ? { ...it, image } : it;
+      });
+    }
+    if ('drpg-npc' in changes && images.size) {
+      const { npcs } = useNpc.getState();
+      useNpc.setState({ npcs: Object.fromEntries(Object.entries(npcs).map(([id, npc]) => {
+        const avatar = images.get('npc:' + id);
+        return [id, { ...npc, ...(avatar && { avatar: resourceUrl(avatar) }),
+          ...(npc.items && { items: bind(npc.items, 'npcitem:' + id + ':') }) }];
+      })) });
+    }
+    if ('drpg-items' in changes && images.size) useItems.setState({ items: bind(useItems.getState().items, 'item:') });
+    for (const key of before) if (!after.has(key)) last.delete(key);
+  };
+}
+
+/** 现存实体的图片 key 全集（**只要实体存在就算 live**，不管这次 store 有没有回填到 avatar 字段）。
+    孤儿判定/清理都用它：比 collect()(仅含"当前有图的") 更保守，绝不误删"NPC 还在、只是这次没回填到头像"的角色的图。
+    key 规则须与各写入方一致——文件头注释的**两域清单全都要列**（快照域＋全局配置域），
+    缺谁谁被「清理孤儿图」误删（outfit/joy/enhance/shop 此前全漏，2026-08-11 修）。 */
+export function liveEntityImageKeys(): Set<string> {
+  const s = characterImageKeys();
   // 👗 穿搭参考图：衣柜里穿搭还在就算 live（刻意不看 hasImage——标记漂了也不误删）
   try {
     for (const [charId, w] of Object.entries(useOutfits.getState().byChar)) {

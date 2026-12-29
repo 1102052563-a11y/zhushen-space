@@ -16,6 +16,7 @@ const { resolve, sep } = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright-core');
+const { rerollInPlace } = require('./verify-reroll-ui.cjs');
 const { decompressFromUTF16 } = require('lz-string');
 const dist = resolve(__dirname, '../dist');
 const bundle = process.env.ZS_TEST_BUNDLE ? resolve(process.env.ZS_TEST_BUNDLE) : dist;
@@ -109,6 +110,7 @@ async function until(page, test, ms = 18000) {
 const debit = 'currency.乐园币 -= 37\nhp.B1 -= 13\ntxnProbe = 73';
 const action = '穿越积雪岗哨';
 const nextDraft = '等队友回来再检查补给';
+const newStory = '晨雾岗哨';
 
 // 只替换隔离测试库里的回退点编号。对话、楼层和回合号仍完全匹配，用以验证跨分支保护。
 async function replaceUndoId(page, restoreId) {
@@ -326,6 +328,10 @@ async function main(browser, { opening = false, stream = false, manual = false, 
           errors.push('stream mismatch');
       }
       let content = main ? reply(n, opening, evolution) : '[]';
+      if (replay && main && replies === 3) {
+        content = content.replace('积雪岗哨', newStory);
+        await lastGate;
+      }
       if (actors && main && n === 2) content = '霜谷斥候林榆浑身疲倦，带着雪地水壶赶到岗哨。白崖哨团下令守住山口。' + content;
       if (actors && ['txn-npc', 'txn-faction'].includes(reqBody.model)) {
         const prompt = reqBody.messages.map(m => m.content).join('\n');
@@ -642,10 +648,6 @@ async function main(browser, { opening = false, stream = false, manual = false, 
     }
     if (replay) {
       const text = '探查山门 🎲[力量:普通]';
-      const restore = async () => {
-        await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), button('确定').click()]);
-        await composer.waitFor();
-      };
       // 通过输入框实际粘贴图片，检查压缩后的附件在对话和请求中保持一致。
       await composer.evaluate(async el => {
         const canvas = document.createElement('canvas');
@@ -697,20 +699,31 @@ async function main(browser, { opening = false, stream = false, manual = false, 
       step = 2;
       await composer.fill(text);
       await composer.press('Enter');
-      await settled(2);
+      const second = await settled(2);
       const original = await player();
       checkRequest(original);
+      await composer.fill(nextDraft);
       await button(/重算变量$/).click();
       await button(/全部变量/).click();
-      await restore();
-      await until(page, s => s.turn === 2 && s.chat.length === 4 && !s.pending && s.auto?.turn === 2);
+      await rerollInPlace(composer, button('确定'), () => until(page, s => s.rolls.length > second.rolls.length &&
+        s.turn === 2 && s.chat.length === 4 && !s.pending && s.auto?.turn === 2));
       assert.equal(replies, 2, '仅重算变量不能重新生成正文');
+      assert.equal(await composer.inputValue(), nextDraft, '重算变量时保留未发送的草稿');
       assert.deepEqual(await player(), original, '仅重算变量应原样保留展示、原文、检定和附件');
       await button('⟳ 重新生成正文').click();
-      await restore();
-      await until(page, s => replies === 3 && s.turn === 2 && !s.pending && s.chat.length === 4 && s.auto?.turn === 2);
+      const request = page.waitForRequest(r => r.method() === 'POST' && r.postDataJSON().model === 'txn-offline');
+      await rerollInPlace(composer, button('确定'), async () => {
+        await request;
+        const latest = page.locator('.last_mes .narrative-content');
+        assert.match(await latest.innerText(), /积雪岗哨测试第2轮/, '等待新回复时应保留原正文');
+        releaseLast();
+        await until(page, s => replies === 3 && s.turn === 2 && !s.pending && s.chat.length === 4 &&
+          s.chat[3][1].includes(newStory) && s.auto?.turn === 2);
+        assert.ok((await latest.innerText()).includes(newStory), '末楼应原位显示新正文');
+      }, newStory);
       const replayed = await player();
       checkRequest(replayed);
+      assert.equal(await composer.inputValue(), nextDraft, '重新生成正文时保留未发送的草稿');
       assert.deepEqual(replayed, original, '重新生成正文复用原检定、骰点、显示、原文和附件');
       const point = await replaceUndoId(page);
       await button(/回退上一回合/).click();
@@ -720,7 +733,8 @@ async function main(browser, { opening = false, stream = false, manual = false, 
       assert.equal((await snapshot(page)).turn, 2);
       await replaceUndoId(page, point);
       await button(/回退上一回合/).click();
-      await restore();
+      await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), button('确定').click()]);
+      await composer.waitFor();
       const back = await until(page, s => s.turn === 1 && s.chat.length === 2);
       assert.deepEqual(back.chat, first.chat);
       assert.deepEqual(condensed(back), condensed(first));
@@ -910,8 +924,8 @@ async function main(browser, { opening = false, stream = false, manual = false, 
         assert.deepEqual(cancelled.rolls, final.rolls);
         assert.deepEqual(cancelled.chat, final.chat);
         await button(/全部变量/).click();
-        await restore('确定');
-        const updated = await until(page, s => s.turn === 4 && s.rolls.length === 5 && !s.pending);
+        const updated = await rerollInPlace(composer, button('确定'),
+          () => until(page, s => s.turn === 4 && s.rolls.length === 5 && !s.pending));
         assert.deepEqual(updated.chat, final.chat);
         assert.equal(updated.undo?.turn, 3);
         assert.equal(updated.undo.n, 6);

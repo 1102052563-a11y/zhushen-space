@@ -4,6 +4,7 @@
 const assert = require('node:assert/strict');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
 const { openingHero, physician } = require('./verify-mvu-opening.cjs');
+const { rerollInPlace } = require('./verify-reroll-ui.cjs');
 const story = '你觉醒了天赋「回声」。医师叶青走进大厅，手握银针，向你演示针刺的手法。你亮出巡林人徽记，向他介绍自己。';
 const block = operations => '<UpdateVariable><Analysis>Local fixture.</Analysis><JSONPatch>\n' +
   JSON.stringify(operations, null, 2) + '\n</JSONPatch></UpdateVariable>';
@@ -137,9 +138,8 @@ async function scenario(browser, mode) {
       assert.deepEqual((await game.current()).chat, first.chat);
       await reroll.click();
       const confirm = page.getByRole('dialog', { name: '重 Roll MVU' }).getByRole('button', { name: '确定', exact: true });
-      await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), confirm.click()]);
-      await composer.waitFor();
-      const fixed = await game.until(s => s.live.job === '巡林人' && s.auto?.heroTalents.length === 1);
+      const fixed = await rerollInPlace(composer, confirm,
+        () => game.until(s => s.live.job === '巡林人' && s.auto?.heroTalents.length === 1));
       assert.deepEqual(fixed.chat, first.chat);
       assert.equal(fixed.live.turn, 1);
       checkLoadout(fixed.live);

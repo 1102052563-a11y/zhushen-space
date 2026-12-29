@@ -101,7 +101,8 @@ export function walletLedger(type = '乐园币', limit = 300): WalletTxn[] {
   }
   return txns.slice(-limit).reverse();   // 最新在前
 }
-export function walletReset(): void { core.reset(); void coreKvDel(KEY); try { localStorage.removeItem(KEY); } catch { /* */ } }
+export function resetWalletMemory(): void { core.reset(); }
+export function walletReset(): void { resetWalletMemory(); void coreKvDel(KEY); try { localStorage.removeItem(KEY); } catch { /* */ } }
 export function walletSnapshot() { hydrate(); return core.snapshot(); }
 export function walletRestore(s: Parameters<typeof core.restore>[0]): void { core.restore(s); }
 

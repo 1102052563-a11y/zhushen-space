@@ -15,6 +15,7 @@ import { bioInnate, bioPower, bioStrengthLabel } from './bioStrength';
 import { playerCombatStats, npcCombatStats } from './combatStats';
 import { useResource } from '../store/resourceStore';
 import { isHomeWorld } from './worldScope';
+import { persistWritesSuspended } from './compressedStorage';
 
 /* isHomeWorld 的**单一真相已迁到 systems/worldScope.ts**（那里是世界身份判定的家，且 worldScope
    零重依赖、可被 npcAutonomy 等底层模块安全 import）。此处 re-export 保持全仓 ~20 处
@@ -111,7 +112,8 @@ export function followPlayerVitals() {
     queueMicrotask(() => {
       if (stopped) return;
       queued = false;
-      syncDerivedVitals(previous);
+      // 页内读档一次替换多个域。新档已有生命和法力，不能按旧回合的装备差额再改一遍。
+      if (!persistWritesSuspended()) syncDerivedVitals(previous);
       previous = vitalsBaseline();
     });
   }

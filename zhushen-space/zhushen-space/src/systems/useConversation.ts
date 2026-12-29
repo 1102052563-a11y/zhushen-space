@@ -76,6 +76,14 @@ export function useConversation(messagesRef: MutableRefObject<ChatMessage[]>) {
     return initial;
   }, [install]);
 
+  // 读档事务已替换聊天库。同步交接引用和 React 视图，后续重放才能沿用原楼号。
+  const installRestored = useCallback((messages: ChatMessage[]) => {
+    if (!alive.current || !hydrated.current) throw Error('对话已关闭。');
+    revision.current++;
+    setFailure('');
+    install({ messages });
+  }, [install]);
+
   const ensureFull = useCallback((): Promise<boolean> => {
     revision.current++;
     if (expandingRef.current) return expandingRef.current;
@@ -231,7 +239,7 @@ export function useConversation(messagesRef: MutableRefObject<ChatMessage[]>) {
     };
   }, [install, messagesRef]);
 
-  return { ...view, ready, expanding, failure, open, setMessages, ensureFull, withFull, updateRecent, captureClear,
+  return { ...view, ready, expanding, failure, open, installRestored, setMessages, ensureFull, withFull, updateRecent, captureClear,
     edit, beginTail, endTail, turn, dirtyTail, sending,
     pageRef, hydrated, release, clearFailure: () => setFailure('') };
 }

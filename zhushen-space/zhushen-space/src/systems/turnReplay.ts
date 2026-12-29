@@ -6,7 +6,7 @@ import type { AutoDiceOut } from './autoDice';
 import type { MvuBaseline, MvuReroll } from './mvu/narrative';
 import type { rollGemDrops } from './gemDrop';
 import type { TurnPoint } from './turnRecovery';
-import { PENDING_REGEN_KEY, PENDING_REVAR_KEY, stageReplay } from './resumeFlag';
+import { PENDING_REGEN_KEY, PENDING_REVAR_KEY, stageReplay, type ReplayReceiver } from './resumeFlag';
 
 // 旧版重发记录就是玩家输入，可能恰好是一段 JSON。用独立前缀识别新记录。
 const REGEN_TAG = '\0turn-regen:1\n';
@@ -59,10 +59,10 @@ function frozenDecision(user: ChatMessage): AutoDiceOut | undefined {
 }
 
 /** 重新生成沿用检定。仅将原行动重新应用展示和提示词正则，分开传递骰卡和原始检定块。 */
-export function stageRegeneration(turn: number, user: ChatMessage | undefined) {
+export function stageRegeneration(turn: number, user: ChatMessage | undefined, receive?: ReplayReceiver) {
   if (user?.role !== 'user') throw Error('找不到可重新生成的上一条输入。');
   const action = checkAction({ input: user.raw ?? user.content, images: user.inputImages, decision: frozenDecision(user) });
-  return stageReplay(PENDING_REGEN_KEY, REGEN_TAG + JSON.stringify({ turn, ...action }));
+  return stageReplay(PENDING_REGEN_KEY, REGEN_TAG + JSON.stringify({ turn, ...action }), receive);
 }
 
 export function readRegeneration(value: string, before: number): Action {
@@ -84,10 +84,11 @@ function playerRow(user: PlayerRow): PlayerRow {
   return { content, raw, inputImages, dice, diceBlock };
 }
 
-export function stageRecalculation(turn: number, user: ChatMessage | undefined, data: Omit<Recalculation, 'user'>) {
+export function stageRecalculation(turn: number, user: ChatMessage | undefined, data: Omit<Recalculation, 'user'>,
+  receive?: ReplayReceiver) {
   if (user?.role !== 'user') throw Error('无法匹配本回合的玩家行动。');
   readTeamReply(data.mvu?.teamReply);
-  return stageReplay(PENDING_REVAR_KEY, JSON.stringify({ ...data, turn, user: playerRow(user) }));
+  return stageReplay(PENDING_REVAR_KEY, JSON.stringify({ ...data, turn, user: playerRow(user) }), receive);
 }
 
 function readReroll(value: MvuReroll | undefined): MvuReroll | undefined {

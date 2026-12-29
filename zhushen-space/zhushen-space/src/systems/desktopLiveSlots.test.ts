@@ -3,6 +3,7 @@ import type { SqlRequest } from '../platform/sqlite';
 import type { SaveSlot } from './saveManager';
 import type { ChatMessage } from './chatMessage';
 import type { TurnConfirmation } from './turnTarget';
+import type { startupRecovery } from './startupRecovery';
 import type { TurnRollback } from './turnRecovery';
 
 const send = vi.hoisted(() => vi.fn());
@@ -72,7 +73,7 @@ afterEach(async () => {
 });
 
 // 走真实的操作锁、回合身份、写入屏障和恢复。只替换模型接口及桌面 IPC。
-async function actionsForTurn(opening = false, reloaded = false) {
+async function actionsForTurn(opening = false, reloaded = false, inPlace = false) {
   const { useMisc } = await import('../store/miscStore');
   const { useSettings } = await import('../store/settingsStore');
   const { useVariableMode } = await import('../store/variableMode');
@@ -119,20 +120,40 @@ async function actionsForTurn(opening = false, reloaded = false) {
   }
   const show = vi.fn<(action: TurnConfirmation | null) => void>();
   const error = vi.fn();
+  const run = vi.fn<(action: ReturnType<typeof startupRecovery>, before: number) => Promise<void>>(async () => {});
+  if (inPlace) {
+    vi.spyOn(await import('./ledger/coreKv'), 'resetEventCoresIdb').mockResolvedValue();
+    const host = send.getMockImplementation()!;
+    send.mockImplementation(async (command, bytes) => {
+      const result = await host(command, bytes);
+      const req: SqlRequest = JSON.parse(new TextDecoder().decode(bytes));
+      if (req.op === 'restoreUndo') history = history.slice(0, -2);
+      if (req.op === 'restore') history = [];
+      return result;
+    });
+  }
   const actions = createProgressActions({
+    replay: inPlace ? {
+      install(rows) {
+        messagesRef.current = rows;
+        session.turnCountRef.current = useMisc.getState().turnCount;
+        session.invalidateReplay();
+      },
+      run,
+    } : undefined,
     state: session, turns, messagesRef, ready: () => true, paged: () => false, ensureFull: async () => true,
     stopAutoAdvance: vi.fn(), setGenError: error, showConfirmation: show,
     saves: { refreshCurrent: vi.fn(async () => true), beforeChange: async () => true, beforeManual: async () => true, beforeUndo: async () => true,
       turnPoint: { current: point }, manualPoint: { current: point } },
   });
-  return { actions, session, turns, request, messagesRef, error, code, turn, roll() {
+  return { actions, session, turns, request, messagesRef, error, code, turn, run, roll() {
     actions.reRollMvu(id);
     show.mock.calls[0][0]!.run();
   } };
 }
 
-it.each([true, false])('桌面 MVU 重算暂停后台任务后仍能恢复并激活重放，开局 %s', async opening => {
-  const { request, session, code, turn, roll, turns, error } = await actionsForTurn(opening);
+it.each([true, false])('桌面 MVU 重算原页接管已提交的进度，解除写锁后可继续发送，开局 %s', async opening => {
+  const { request, session, code, turn, roll, turns, error, run, messagesRef } = await actionsForTurn(opening, false, true);
   const oldPublication = session.capturePublication();
   roll();
   await vi.waitFor(() => expect(turns.snapshot().operation).toBeUndefined(), { timeout: 5000 });
@@ -140,13 +161,30 @@ it.each([true, false])('桌面 MVU 重算暂停后台任务后仍能恢复并激
   expect(request).toHaveBeenCalledOnce();
   expect(oldPublication()).toBe(false);
   expect(calls.filter(r => r.op === (opening ? 'restore' : 'restoreUndo'))).toHaveLength(1);
-  expect(reload).toHaveBeenCalledOnce();
-  const { getResumeFlag, PENDING_REVAR_KEY } = await import('./resumeFlag');
-  const { readRecalculation } = await import('./turnReplay');
-  expect(readRecalculation(getResumeFlag(PENDING_REVAR_KEY)!, turn - 1)).toMatchObject({
-    input: '登山', mvu: { reroll: { code, content: '抵达山顶。' } },
-  });
-}, 30000);
+  expect(reload).not.toHaveBeenCalled();
+  const { resumingGame } = await import('./resumeFlag');
+  expect(resumingGame()).toBe(false);
+  expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    kind: 'revar', data: expect.objectContaining({
+      input: '登山', mvu: expect.objectContaining({ reroll: expect.objectContaining({ code, content: '抵达山顶。' }) }),
+    }),
+  }), turn - 1);
+  expect(messagesRef.current).toHaveLength((turn - 1) * 2);
+  expect(session.turnCountRef.current).toBe(turn - 1);
+  const { useMisc } = await import('../store/miscStore');
+  const { flushGameStorage } = await import('../platform/gameStorage');
+  const { flushPersistWrites } = await import('./compressedStorage');
+  calls.length = 0;
+  expect(await turns.run('send', async () => {
+    const next: ChatMessage = { id: turn * 2 - 1, role: 'user', content: '继续登山' };
+    await chat.putChanged([...messagesRef.current, next] as import('./chatDb').StoredMsg[]);
+    useMisc.getState().setTurnCount(turn);
+    flushPersistWrites();
+    await flushGameStorage();
+  })).toBe(true);
+  expect(calls.find(r => r.op === 'messagesPatch')).toMatchObject({ put: [{ content: '继续登山' }], remove: [] });
+  expect(calls.some(r => r.op === 'statePatch' && r.changes['drpg-misc'])).toBe(true);
+}, 90000);
 
 it.each(['ready', 'stale', 'empty'] as const)('重 Roll 拒绝后只恢复一次重算前快照，保留原始失败原因 %s', async status => {
   const { recoverRejectedReroll, readRerollNotice } = await import('./mvu/rerollRecovery');

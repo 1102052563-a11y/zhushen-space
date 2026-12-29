@@ -7,7 +7,7 @@ import { assertCompleteChat, readMessageWindow } from './messageWindow';
 import type { ChatMessage } from './chatMessage';
 import { isDesktop } from '../platform';
 import { isStoryImagePlaceholder, isStoryImageToken, materializeStoryImages } from '../platform/storyImages';
-import { gameStorage, commitGameRestore } from '../platform/gameStorage';
+import { gameStorage, commitGameRestore, resumeGameStorage } from '../platform/gameStorage';
 import { sqlite, type Changes } from '../platform/sqlite';
 import { flushDesktopWrites } from '../platform/storageLifecycle';
 import { restoreWebSlot, WebRestoreIncomplete } from './webRestore';
@@ -16,7 +16,7 @@ import { readWebSpan, webHistoryState } from './webMessageWindow';
 import { rejectInternalHistory, type RestoredHistory, type WebArchivePlan } from './webHistoryParts';
 import {
   commitChatRestore, commitNativeRestore, currentChatRows, liveChatVersion, replaceAll as replaceChat,
-  loadAll as loadChat, loadForDisplay, loadArchive, clearArchive, flushChatWrites, suspendChatUntilReload, type ArchivedMsg,
+  loadAll as loadChat, loadForDisplay, loadArchive, clearArchive, flushChatWrites, resumeRestoredChat, suspendChatUntilReload, type ArchivedMsg,
 } from './chatDb';
 import { clearMissingStory, migrateOldStory } from './oldStory';
 import { isRecord, portableSlot, stripKeys } from './portableSecrets';
@@ -29,6 +29,7 @@ import {
 } from './compressedStorage';
 import { snapshotImages, isSnapshotImageKey, clearSnapshotDomainImages, flushImageSync, suspendImageSync, resumeImageSync } from './imageSync';
 import { flushLibrary } from './wbDb';
+import { rehydrateTurn } from './rehydrateTurn';
 import { useGame } from '../store/gameStore';
 import { useSettings } from '../store/settingsStore';
 import { useItems } from '../store/itemStore';
@@ -627,13 +628,16 @@ export async function readMvuReplayFromSlot(id: string) {
   return (source?.head?.stores ?? source?.slot?.data.stores)?.[MVU_REPLAY_KEY];
 }
 
+export type InstallTurn = (rows: ChatMessage[]) => void;
+
 /* 桌面端在同一笔 SQLite 事务中切换游戏状态、图片引用、当前对话、随档归档与回退点。
-   网页端保留原有储存位置。两端都在完成后重载，重新初始化各 store。 */
-export async function loadSlot(id: string, onRestored?: () => void, check?: TurnRollback | ManualUndo): Promise<boolean> {
+   网页端保留原有储存位置。原页重放用 install 接管新进度，其余读档仍重载。 */
+export async function loadSlot(id: string, onRestored?: () => void, check?: TurnRollback | ManualUndo,
+  install?: InstallTurn): Promise<boolean> {
   if (persistWritesSuspended()) throw new Error('进度正在切换，请等待重新载入。');
   const source = await readRestoreSource(id);
   if (!source) return false;
-  return restoreSource(id, source, onRestored, check);
+  return restoreSource(id, source, onRestored, check, install);
 }
 
 // 首轮没有上一楼。开局进度随重算资料保存，不占用正常回退槽，也不递归包含上一次重算。
@@ -667,14 +671,15 @@ export function reviveMvuOpening(input: string, source: Record<string, string>) 
     id: UNDO_ID, name: 'MVU 开局', appVersion: APP_VERSION, createdAt: now, updatedAt: now,
     preview: buildPreview([], false), data: { stores, messages: [] },
   };
-  return { input, slot, restore(current: NonNullable<ManualUndo['current']>, onRestored: () => void) {
+  return { input, slot, restore(current: NonNullable<ManualUndo['current']>, onRestored: () => void, install?: InstallTurn) {
     if (persistWritesSuspended() || !current() || useMisc.getState().turnCount !== 1)
       throw Error('当前进度已不属于这次开局。');
-    return restoreSource(UNDO_ID, { slot }, onRestored, { turn: 1, point, current });
+    return restoreSource(UNDO_ID, { slot }, onRestored, { turn: 1, point, current }, install);
   } };
 }
 
-async function restoreSource(id: string, source: RestoreSource, onRestored?: () => void, check?: TurnRollback | ManualUndo) {
+async function restoreSource(id: string, source: RestoreSource, onRestored?: () => void, check?: TurnRollback | ManualUndo,
+  install?: InstallTurn) {
   const { slot, head } = source;
   const stores = migrateOldStory(slot ? slot.data.stores : head.stores);
   const point = id === UNDO_ID ? readTurnPoint(stores) : undefined;
@@ -707,7 +712,7 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
     checkTurnRollback(rollback, stores);
   }
   if (check?.current?.() === false) throw Error('确认后当前回合已变化，已取消回退。');
-  suspendPersistWrites(isDesktop() ? 20000 : 0);
+  suspendPersistWrites(isDesktop() && !install ? 20000 : 0);
   // 读档时 store 写回策略：
   // - 快照里有 → 写回（API 字段保当前）。
   // - 快照里没有 → **只清【较新功能的进度缓存】**（防上一局的 潜能点/装备套装 等泄漏进读入的旧档）；
@@ -720,8 +725,8 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
   // 回退、重新生成和重算共用 UNDO_ID。保留本局刚选的模式，普通读档则按档恢复，旧档走默认模式。
   if (id === UNDO_ID) KEEP_CURRENT.add(VARIABLE_MODE_KEY);
   else CLEAR_ON_MISSING.add(VARIABLE_MODE_KEY);
+  const changes: Changes = {};
   const restoredStates = (): Changes => {
-    const changes: Changes = {};
     for (const { key } of STORES) {
       if (KEEP_CURRENT.has(key)) continue;   // 全局配置：保留当前，不被存档快照覆盖
       if (key === PLUGIN_CHAT_KEY) {
@@ -799,7 +804,26 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
       throw error;
     }
   }
-  flagCoresReseed();   // 阶段1：reload 后清空事件核心 IDB、从恢复后的 store 重播影子基线（避读档/回退后旧核心 vs 新 store 假漂移·race-free）
+  flagCoresReseed();
+  if (install) {
+    try {
+      // 此时事务已经提交。先替换内存中的进度与对话，再开放写入，不能让旧界面覆盖回退点。
+      await rehydrateTurn(STORES, changes, !!slot?.data.images);
+      await resumeRestoredChat(install);
+      if (isDesktop()) resumeGameStorage();
+      resumeImageSync();
+      resumePersistWrites();
+    } catch (error) {
+      // 不能在部分恢复的内存上继续游戏，也不能再次调用模型。
+      suspendChatUntilReload();
+      setResumeFlag(PENDING_STARTED_KEY);
+      const detail = '进度已写入，但当前页面未能恢复。' + (error instanceof Error ? error.message : String(error));
+      if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('lunhui:restore-incomplete', { detail }));
+      throw error;
+    }
+    onRestored?.();
+    return true;
+  }
   setResumeFlag(PENDING_STARTED_KEY);   // localStorage+TTL：跨 reload 稳定存活（手机/PWA 下 sessionStorage 会丢→读档弹回主界面）
   try { onRestored?.(); } catch (error) { logWarn('saveManager.loadSlot.onRestored', error); }
   location.reload();
