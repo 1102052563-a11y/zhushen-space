@@ -458,7 +458,7 @@ export function createProgressActions(ctx: Session) {
             const code = manual ? retry ? retry.combine(manual.code, before.data, mvuGuardOptions(true))
               : { code: manual.code } : await turns.generate(async ac => {
               try {
-                return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid, retry);
+                return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid, retry, last.mvu);
               } catch (error) {
                 if (!ac.signal.aborted) throw error;
               }

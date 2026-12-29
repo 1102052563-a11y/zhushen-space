@@ -1,6 +1,7 @@
 import { mvuNumericInput } from './limits';
 import { integerAlias } from './rowAliases';
 import { repairNpcItems, withoutItemDefaults } from './npcItemTypes';
+import { slotAcceptsCategory } from '../equipSlots';
 import { keyOf } from './castFields';
 import { isRelaxedMvu } from './relaxed';
 import { heroRepairer } from './heroRepair';
@@ -30,13 +31,37 @@ function fullVitals(value: Row, note: (text: string) => void) {
   }
 }
 
+// 只忽略与新档初值一致的显示列；属性和装备是否已建档仍由客户端决定。
+function newCardState(row: Row, note: (text: string) => void) {
+  const defaults: Row = {
+    _属性锁定: false, _属性点: 0, _真实属性点: 0, _技能点: 0, _已有小传: false,
+    _好友: false, _羁绊: false, _长期保留: false, _有头像: false, _助战: false,
+    退出队伍: false, 小传: '', 心声: '',
+  };
+  if (object(row.基础属性) && Object.keys(row.基础属性).length) defaults._已建档属性 = true;
+  const items = row.物品 ?? row.新增物品;
+  if (Array.isArray(items) ? items.some(object) : object(items) && Object.values(items).some(object)) defaults._已发初始装备 = true;
+  const keys = Object.keys(defaults).filter(k => Object.hasOwn(row, k) && row[k] === defaults[k]);
+  for (const key of keys) delete row[key];
+  if (keys.length) note('新人物略过 ' + keys.length + ' 个重复的初始状态字段，点数和锁定由客户端管理');
+  // 非满能量按原卡的相对值换算，绝不以回显上限覆盖本地面板。
+  const ep = row.EP, max = row._EP上限;
+  if (typeof ep === 'number' && Number.isSafeInteger(ep) && typeof max === 'number' &&
+      Number.isSafeInteger(max) && ep >= 0 && ep < max && !('EP_Cur' in row || 'EP_Max' in row || '能量比例' in row)) {
+    row.EP_Cur = ep;
+    row.EP_Max = max;
+    delete row.EP;
+    delete row._EP上限;
+    note('新人物按 EP 与上限的比例换算初始能量，保留本地上限');
+  }
+}
+
 // 公开路径在翻译前就会校验保留键。只接受首次建档时与本地规则一致的顶层回显。
 export function omitNewNpcEchoes(op: Row, data: Row, note: (text: string) => void) {
   if (!isRelaxedMvu() || (op.op !== 'insert' && op.op !== 'add') || typeof op.path !== 'string' ||
       !object(op.value) || !/^\/(?:stat_data\/)?(?:NPC\/[^/]+|新增NPC\/-)$/.test(op.path)) return;
   const row = op.value;
   if (Object.hasOwn(row, 'UID') || /\/char_/.test(op.path)) return;
-  if (!['_HP上限', '_EP上限', '_锁定', '_归属世界'].some(key => Object.hasOwn(row, key))) return;
   const name = row.姓名 ?? row.名称 ?? op.path.split('/').at(-1);
   if (typeof name !== 'string' || name === '-') return;
   const id = keyOf(name);
@@ -47,6 +72,7 @@ export function omitNewNpcEchoes(op: Row, data: Row, note: (text: string) => voi
     })) return;
   }
   fullVitals(row, note);
+  newCardState(row, note);
   if (Array.isArray(row._锁定) && !row._锁定.length) {
     delete row._锁定;
     note('新人物未指定锁定项，略过空锁定列表');
@@ -69,9 +95,23 @@ function normalizeFreshCard(value: Row, note: (text: string) => void) {
     value.新增限时状态 = [];
     note('新人物空限时状态表按空列表读取');
   }
+  // 只处理新档中已带正确槽位的物品。实际穿戴仍由槽位、开关和锁定校验决定。
+  function initialItem(item: unknown, i: number) {
+    if (!object(item) || item.已装备 !== true || typeof item.槽位 !== 'string' ||
+        typeof item.类型 !== 'string' || !slotAcceptsCategory(item.槽位, item.类型) ||
+        '装备槽' in item || '部位' in item) return item;
+    const copy = { ...item };
+    delete copy.已装备;
+    note('新人物第' + (i + 1) + '件物品按槽位校验穿戴，忽略已装备标记');
+    return copy;
+  }
+  for (const key of ['物品', '新增物品']) {
+    const items = value[key];
+    if (Array.isArray(items)) value[key] = items.map(initialItem);
+  }
   if (object(value.物品) && !Object.hasOwn(value.物品, '名称')) {
-    value.物品 = Object.fromEntries(Object.entries(value.物品).map(([key, row]) =>
-      [key, object(row) ? withoutItemDefaults(row, true, note) : row]));
+    value.物品 = Object.fromEntries(Object.entries(value.物品).map(([key, row], i) =>
+      [key, object(row) ? initialItem(withoutItemDefaults(row, true, note), i) : row]));
   }
   for (const key of ['技能', '新增技能', '天赋', '新增天赋']) {
     const rows = value[key];

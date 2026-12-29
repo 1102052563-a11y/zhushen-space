@@ -302,7 +302,8 @@ export function createNarrativePublication(ctx: Publication) {
     if (reroll) {
       result = { ...result, content: reroll.content, raw: reroll.raw, think: reroll.think };
       if (rejected) {
-        useMvuRollFailure.setState({ failure: { id: target.id, code: reroll.selection?.response ?? reroll.code, reason: rejected } });
+        useMvuRollFailure.setState({ failure: { id: target.id, code: reroll.selection?.response ?? reroll.code,
+          reason: rejected, group: reroll.selection?.indices.join() } });
         setGenError('MVU 重 Roll 未通过校验，已沿用原更新。' + rejected);
       }
     }
