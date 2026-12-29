@@ -6,6 +6,7 @@ import { isMvuMode } from '../store/variableMode';
 import { isMvuStoryRefusal, storyRefusalReason } from './mvu/refusal';
 import { retrySelection } from './mvu/moduleRetry';
 import { rerollMvuUpdate } from './mvu/request';
+import { parseMvuReply } from './mvu/protocol';
 import { saveBeforeReroll } from './mvu/rerollRecovery';
 import { saveMvuReplay } from './mvu/replayStore';
 import { mvuGuardOptions, mvuGuardMode } from './mvu/guardMode';
@@ -281,23 +282,50 @@ export function createProgressActions(ctx: Session) {
 
   type MvuEditResult = { ok: true } | { ok: false; message: string; issues?: MvuIssue[] };
 
-  /** 人工修正：先严格验证修改后的代码，通过后显示待写预览，再由确认框一次性应用。 */
-  async function applyEditedMvu(id: number, code: string, issueIndex?: number): Promise<MvuEditResult> {
+  // 完整重算沿用独立回复的预检，只在行动前快照上解析。正式写入由重放事务完成。
+  function checkReplayCode(code: string, data: Record<string, unknown>) {
+    if (!/^\s*<UpdateVariable>\s*<Analysis>[\s\S]*?<\/Analysis>\s*<JSONPatch>[\s\S]*?<\/JSONPatch>\s*<\/UpdateVariable>\s*$/i.test(code))
+      throw Error('请粘贴本楼完整的 UpdateVariable 更新块，包含 Analysis 和 JSONPatch。');
+    let count = 0;
+    parseMvuReply(code, data, undefined, undefined, {
+      ...mvuGuardOptions(true), separate: true, preview: patch => { count = patch.operations.length; },
+    });
+    if (!count) throw Error('重算代码没有可写入的操作，已保留原结果。');
+    return count;
+  }
+
+  /** 人工修正：先验证修改后的代码，再由确认框一次性应用。 */
+  async function applyEditedMvu(id: number, code: string, issueIndex?: number, replayOriginal?: string): Promise<MvuEditResult> {
     if (!code.trim()) return { ok: false, message: 'MVU 代码不能为空。' };
     if (busy() || !isMvuMode() || turns.snapshot().unfinished)
       return { ok: false, message: '请等当前操作完成后再人工修正 MVU。' };
     const row = messagesRef.current.at(-1);
-    if (issueIndex !== undefined && row?.id === id && row.mvu && !row.mvu.pending) {
-      // 已部分写入时绝不在当前余额上再执行一遍。只允许替换未写入组，沿用单组重放的校验与备份。
+    if (replayOriginal !== undefined && (issueIndex !== undefined || row?.id !== id || !row.mvu ||
+        row.mvu.pending || row.mvu.issues?.length || row.mvu.code !== replayOriginal ||
+        !replayOriginal.trim() && !row.mvu.appliedCode?.trim() || isMvuStoryRefusal(row.content) ||
+        useMp.getState().status === 'connected' || ctx.replay?.editing || useMvuRollFailure.getState().failure?.recoveryIncomplete))
+      return { ok: false, message: '只能对最新一条完整结算且正文未改的单机回复粘贴重算代码。' };
+    if ((issueIndex !== undefined || replayOriginal !== undefined) && row?.id === id && row.mvu && !row.mvu.pending) {
+      // 已部分写入时只允许替换未写入组。两种重放均不可直接叠加在当前余额上。
       const anchor = replayAnchor.current;
       if (anchor?.id !== id || !anchor.mvuBefore || !anchor.mvu || anchor.displayed !== row.content ||
           anchor.turn !== turnCountRef.current || !(anchor.point || saves.turnPoint.current || anchor.opening || saves.manualPoint.current))
         return { ok: false, message: '缺少与本轮匹配的回退点，未执行修改。' };
-      if (mvuGuardMode() === 'native') return { ok: false, message: '请先切回本轮原用的校验模式再修改未写入组。' };
+      if (mvuGuardMode() === 'native') return { ok: false, message: '请先切回本轮原用的校验模式再修改。' };
       try {
+        const manual = { code, original: row.mvu.code, guard: mvuGuardMode(), whole: replayOriginal !== undefined };
+        if (issueIndex === undefined) {
+          const count = checkReplayCode(code, anchor.mvuBefore.data);
+          setConfirmAction({
+            title: '本地重放 MVU',
+            desc: '将用粘贴的 ' + count + ' 条操作替换本楼全部变量结算，保留正文，不请求 AI。' +
+              '从本轮行动前重放，之后的私信、交易和手动改动可能回退。会先备份当前进度，失败时自动恢复。继续吗？',
+            run: () => { void restorePreviousTurn('mvu', id, undefined, manual); },
+          });
+          return { ok: true };
+        }
         const retry = retrySelection(row.mvu, issueIndex);
         const { selection } = retry.combine(code, anchor.mvuBefore.data, mvuGuardOptions(true));
-        const manual = { code, original: row.mvu.code, guard: mvuGuardMode() };
         setConfirmAction({
           title: '应用「' + selection.target.module + '」的人工修正',
           desc: '本地校验通过，只替换第 ' + selection.indices.map(i => i + 1).join('、') +
@@ -357,7 +385,7 @@ export function createProgressActions(ctx: Session) {
   }
 
   async function restorePreviousTurn(mode: 'rollback' | 'regen' | 'revar' | 'mvu', rollId?: number, issueIndex?: number,
-    manual?: { code: string; original: string; guard: string }) {
+    manual?: { code: string; original: string; guard: string; whole: boolean }) {
     if (busy()) return;
     if (mode !== 'rollback' && ctx.replay?.editing) return setGenError('请先保存或取消当前楼层的编辑。');
     if (useMp.getState().status === 'connected') {
@@ -424,8 +452,11 @@ export function createProgressActions(ctx: Session) {
             if (!before || !anchor.mvu || !last.mvu || !user || !valid()) throw Error(changed);
             setGenError('');
             const retry = issueIndex === undefined ? undefined : retrySelection(last.mvu, issueIndex);
-            if (manual && (!retry || last.mvu.code !== manual.original || last.mvu.pending || manual.guard !== mvuGuardMode())) throw Error(changed);
-            const code = manual && retry ? retry.combine(manual.code, before.data, mvuGuardOptions(true)) : await turns.generate(async ac => {
+            if (manual && (manual.whole === !!retry || last.mvu.code !== manual.original || last.mvu.pending ||
+                manual.guard !== mvuGuardMode() || manual.whole && (last.mvu.issues?.length || isMvuStoryRefusal(last.content)))) throw Error(changed);
+            if (manual?.whole) checkReplayCode(manual.code, before.data);
+            const code = manual ? retry ? retry.combine(manual.code, before.data, mvuGuardOptions(true))
+              : { code: manual.code } : await turns.generate(async ac => {
               try {
                 return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid, retry);
               } catch (error) {
@@ -436,7 +467,8 @@ export function createProgressActions(ctx: Session) {
             if (!valid()) throw Error(changed);
             const { content, raw, think, images } = messagesRef.current.at(-1)!;
             const checkpoint = await saveBeforeReroll(messagesRef.current, turn);
-            if (!valid()) throw Error(changed);
+            if (!valid() || manual && manual.guard !== mvuGuardMode()) throw Error(changed);
+            if (manual?.whole) useMvuRollFailure.setState({ failure: undefined });
             reroll = { ...code, content, raw, think, images, checkpoint };
             if (manual && reroll.selection) reroll.selection.manual = true;
           }

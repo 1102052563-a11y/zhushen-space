@@ -2,7 +2,7 @@ import { splitSourceFooter } from './sourceFooter';
 import { readVariableBatch } from '../variableBatch';
 import { isVariableRefusal, mvuVariableRefusalReason } from './refusal';
 
-// 只恢复能确定边界的传输格式，不补写 JSON、变量值或被截断的操作。
+// 只恢复能确定边界的传输格式，不补写变量值或被截断的操作。
 export type EnvelopeMode = 'strict' | 'joint' | 'separate';
 const fail = (reason: string): never => { throw Error('MVU 变量更新失败：' + reason); };
 const tags = /<\/?(?:UpdateVariable|Analysis|JSONPatch)(?=[\s>]|$)/gi;
@@ -29,8 +29,23 @@ function noPatch(text: string): never {
   return fail('没有收到 JSONPatch 操作数组，本地无法凭正文推算变量。请核对模型返回。');
 }
 
+// 只恢复两个完整操作之间缺少的外层右括号。嵌套数组、残缺的 value 和末项截断不推断。
+function recoverOperation(body: string, comma: number, index: number, note: string) {
+  const fixed = body.slice(0, comma) + '}' + body.slice(comma);
+  // 先重新检查整个数组，保留转义键的重复检测。严格模式不会再次尝试修复。
+  const { patch } = readArray(fixed, 'strict');
+  if (!Array.isArray(patch)) return;
+  const row = patch[index], next = patch[index + 1];
+  if (!row || !['insert', 'replace'].includes(row.op) || typeof row.path !== 'string' ||
+      !row.path.startsWith('/') || Object.keys(row).length !== 3 ||
+      !row.value || typeof row.value !== 'object' || Array.isArray(row.value)) return;
+  if (!next || !['insert', 'replace', 'delta', 'remove', 'move'].includes(next.op) ||
+      (next.op === 'move' ? typeof next.from !== 'string' || typeof next.to !== 'string' : typeof next.path !== 'string')) return;
+  return { patch, note: note + '已补全 JSONPatch 第' + (index + 1) + '条操作末尾缺少的右花括号，未更改字段或值。' };
+}
+
 // JSON.parse 会把同一对象中靠前的重名字段静默覆盖。先按字符串边界扫描，
-// 解码键名后逐对象检查。补档等严格模式不改写输入，正式回合也只允许删除尾逗号。
+// 解码键名后逐对象检查。补档等严格模式不改写输入。
 function readArray(body: string, mode: EnvelopeMode, note = ''): { patch: unknown; note?: string } {
   const repair = mode !== 'strict' && body.startsWith('[') && body.endsWith(']');
   const keys: Set<string>[] = [];
@@ -40,6 +55,7 @@ function readArray(body: string, mode: EnvelopeMode, note = ''): { patch: unknow
     return pos;
   };
   let previous = '', start = 0;
+  let arrays = 0, index = 0, missing = -1;
   try {
     for (let i = 0; i < body.length; i++) {
       const c = body[i];
@@ -56,10 +72,16 @@ function readArray(body: string, mode: EnvelopeMode, note = ''): { patch: unknow
           if (scope.has(key)) return fail('JSONPatch 同一对象内有重复字段，无法确定应保留的值，未执行任何操作。');
           scope.add(key);
         }
-      } else if (c === '{') keys.push(new Set());
+      } else if (c === '[') arrays++;
+      else if (c === ']') arrays--;
+      else if (c === '{') keys.push(new Set());
       else if (c === '}') keys.pop();
       else if (repair && c === ',' && /["0-9el}\]]/.test(previous)) {
         const next = body[skipSpaces(i + 1)];
+        if (arrays === 1 && !keys.length) index++;
+        // 只有操作对象仍打开，且对象值已完整结束。对象的下一个键不可能以 { 开头。
+        if (missing < 0 && arrays === 1 && keys.length === 1 && previous === '}' && next === '{' &&
+            keys[0].size === 3 && ['op', 'path', 'value'].every(k => keys[0].has(k))) missing = i;
         if (next === '}' || next === ']') {
           chunks.push(body.slice(start, i));
           start = i + 1;
@@ -75,6 +97,10 @@ function readArray(body: string, mode: EnvelopeMode, note = ''): { patch: unknow
     return note ? { patch, note } : { patch };
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
+    if (repair && missing >= 0 && !chunks.length && arrays === 0 && keys.length === 1) {
+      const result = recoverOperation(body, missing, index, note);
+      if (result) return result;
+    }
     if (body.startsWith('[') && !body.endsWith(']'))
       return fail('JSONPatch 数组不完整，可能在生成时截断。请检查输出长度，未执行任何操作。');
     return fail('JSONPatch 不是合法 JSON，未执行任何操作。');

@@ -76,6 +76,39 @@ it('缺少内层结束标签时不接纳截断、重复、空块、尾逗号、�
   }
 });
 
+it.each(['joint', 'separate'] as const)('完整对象值后的操作边界可补一个右花括号，原文和序号不变 %s', mode => {
+  const op = { op: 'insert', path: '/NPC/渡口守卫', value: { 姓名: '渡口守卫',
+    技能: [{ 名称: '眺望' }, { 名称: '辨风' }], 附加信息: { 备注: '原文 }, {"op":"insert"} 及括号 [ ] 与斜杠 \\' } } };
+  const next = { ...op, path: '/NPC/摆渡人', value: { 姓名: '摆渡人' } };
+  const ops = [delta, op, next, delta];
+  const broken = '[' + JSON.stringify(delta) + ',' + JSON.stringify(op).slice(0, -1) + ' ,\r\n' +
+    JSON.stringify(next) + ',' + JSON.stringify(delta) + ']';
+  const raw = full.replace(json, () => broken);
+  const result = readMvuEnvelope(raw, mode);
+  expect(result.patch).toEqual(ops);
+  expect(result.note).toContain('第2条操作末尾缺少的右花括号');
+  expect(mvuCode(raw)).toBe(raw);
+  expect(readMvuEnvelope(full.replace(json, () => JSON.stringify(ops)), mode)).toEqual({ patch: ops });
+  expect(() => readMvuEnvelope(raw, 'strict')).toThrow(/合法 JSON/);
+  expect(() => parseMvuReply(raw, data, () => {}, [], { separate: true })).toThrow(/合法 JSON/);
+  expect(() => readMvuEnvelope(raw.replace('{"姓名":', '{"\\u59d3名":1,"姓名":'), mode)).toThrow(/重复字段/);
+});
+
+it('不推断结尾截断、缺失值、嵌套边界或多处语法错误，保留权限与路径校验', () => {
+  const row = '{"op":"insert","path":"/不存在/-","value":{"内容":"好"}';
+  const last = JSON.stringify(delta);
+  const missing = '[' + row + ',' + last + ']';
+  expect(() => parseMvuReply(full.replace(json, missing), data)).toThrow(/父路径不存在/);
+  for (const body of [
+    '[' + row + ']', '[' + row + ',' + last, '[' + row + ',' + row + ',' + last + ']',
+    '[' + row.slice(0, -1) + ',' + last + ']', '[' + row + ',{}]', '[' + row + ',' + last + ',]',
+    '[[' + row + ',' + last + ']]', '[{"op":"insert","path":"/a/-","value":[' + row + ',' + last + ']}]',
+    '[{"op":"insert","path":"/a/-","value":"文字",' + last + ']',
+    '[{"op":"insert","path":"/a/-","value":,' + last + ']',
+    '[' + row + ',"多余":1,' + last + ']', '[' + row + ',/*备注*/' + last + ']',
+  ]) expect(() => readMvuEnvelope(full.replace(json, body), 'separate')).toThrow();
+});
+
 it('仅在正式回合纠正完整数组及对象尾逗号，原始代码仍可复查，严格补录不修复', () => {
   const extra = json.slice(0, -2) + ', \r\n},\t]';
   const body = full.replace(json, extra);

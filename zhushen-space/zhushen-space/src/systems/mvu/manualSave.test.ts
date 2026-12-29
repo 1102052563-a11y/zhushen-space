@@ -116,6 +116,29 @@ async function setup(edited = true, options: AutoSaveSettings = {}) {
   return { actions, show, confirm, saves, saveAuto, slots, point, messagesRef, state, waitForReply, saveUndo, failures, error };
 }
 
+it('已结算楼粘贴重算只预检，必须确认，不能叠加写入或代替单组修复', async () => {
+  const s = await setup(false);
+  const last = s.messagesRef.current.at(-1)!;
+  const paste = (draft: string, original = code) => s.actions.applyEditedMvu(4, draft, undefined, original);
+  expect((await paste(code)).ok).toBe(false);
+  last.mvu = { code, separate: true, issues: [{ code: 'MVU-110', reason: '待核对', level: '跳过', module: '路径', indices: [1] }] };
+  expect((await paste(code)).ok).toBe(false);
+  last.mvu = { code, separate: true };
+  expect((await s.actions.applyEditedMvu(4, code)).ok).toBe(false);
+  expect((await paste(code, code + ' ')).ok).toBe(false);
+  expect((await paste(code.slice(0, -3))).ok).toBe(false);
+  expect((await paste(code.replace(/\[.*\]/, '[]'))).ok).toBe(false);
+  expect((await paste(code.replace('/世界/时间', '/不存在/时间'))).ok).toBe(false);
+  useSettings.setState({ mvuGuardMode: 'native' });
+  expect((await paste(code)).ok).toBe(false);
+  useSettings.setState({ mvuGuardMode: 'relaxed' });
+  expect(s.show).not.toHaveBeenCalled();
+  expect(await paste(code)).toEqual({ ok: true });
+  expect(s.show.mock.calls[0][0]).toMatchObject({ title: '本地重放 MVU', desc: expect.stringContaining('3 条操作') });
+  expect(useMisc.getState().localCurrency).toBe(20);
+  expect(s.saveAuto).toHaveBeenCalledOnce();
+});
+
 it.each([true, false])('确认后覆盖本回合自动档和同一快照，先等修正楼发布，人工粘贴=%s', async edited => {
   const s = await setup(edited);
   const ids = [...s.slots.keys()];

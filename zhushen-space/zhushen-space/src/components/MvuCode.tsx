@@ -123,7 +123,7 @@ interface Props {
   onReRoll?: (id: number, issueIndex?: number) => void;
   onRefine?: (id: number) => void;
   onRepairMvu?: (id: number) => void;
-  onApplyEditedMvu?: (id: number, code: string, issueIndex?: number) => Promise<{ ok: boolean; message?: string; issues?: MvuIssue[] }>;
+  onApplyEditedMvu?: (id: number, code: string, issueIndex?: number, replayOriginal?: string) => Promise<{ ok: boolean; message?: string; issues?: MvuIssue[] }>;
   mvuBlockReason?: string;
 }
 
@@ -144,6 +144,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const [open, setOpen] = useState(automatic || (latest && refused));
   const [saveFailed, setSaveFailed] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [replayDraft, setReplayDraft] = useState<{ original: string; source: string }>();
   const [draftCode, setDraftCode] = useState('');
   const [editGroup, setEditGroup] = useState<{ index: number; source: string; label: string }>();
   const [editError, setEditError] = useState('');
@@ -191,6 +192,8 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const source = result.separate ? '独立请求' : '随正文生成';
   const blockReason = mvuBlockReason?.trim() || (!canUndo ? '没有与本楼匹配的重算快照或回退点，无法重 Roll MVU。'
     : !onReRoll ? '当前操作结束后可重 Roll MVU。' : '');
+  const canPaste = canOperate && !native && !blockReason && !pending && !result.issues?.length &&
+    (hasCode || hasApplied) && !!onApplyEditedMvu && !failure?.recoveryIncomplete;
 
   const firstIssue = result.issues?.find(issue => issue?.level === '拦截') ?? result.issues?.[0] ?? issues[0];
 
@@ -198,8 +201,9 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     return locateMvuIssue(next, !!result.separate, issue, operation);
   }
 
-  function openEditor(issue?: Partial<MvuIssue>, operation?: number) {
-    const next = editorSource;
+  function openEditor(issue?: Partial<MvuIssue>, operation?: number, replay = false) {
+    const next = replay ? failure?.code ?? '' : editorSource;
+    setReplayDraft(replay ? { original: code, source: next } : undefined);
     setEditGroup(undefined);
     setDraftCode(next);
     setEditError('');
@@ -209,6 +213,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   }
 
   function editSkipped(item: typeof issues[number]) {
+    setReplayDraft(undefined);
     setEditIssues([]);
     setEditError('');
     try {
@@ -254,7 +259,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     if (!onApplyEditedMvu || editBusy) return;
     setEditBusy(true);
     try {
-      const result = await onApplyEditedMvu(id, draftCode, editGroup?.index);
+      const result = await onApplyEditedMvu(id, draftCode, editGroup?.index, replayDraft?.original);
       if (result.ok) {
         setEditError('');
         setEditIssues([]);
@@ -274,10 +279,10 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   }
 
   function reloadEditor() {
-    setDraftCode(editGroup?.source ?? editorSource);
+    setDraftCode(replayDraft?.source ?? editGroup?.source ?? editorSource);
     setEditError('');
     setEditIssues([]);
-    setLocation(editGroup ? locateMvuGroupDraft(editGroup.source, result.issues?.[editGroup.index])
+    setLocation(replayDraft ? undefined : editGroup ? locateMvuGroupDraft(editGroup.source, result.issues?.[editGroup.index])
       : locateIn(editorSource, firstIssue, firstIssue?.indices?.[0]));
   }
 
@@ -426,12 +431,21 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         </button>}
       </span>
     </div>}
+    {canPaste && !editing && <div className="flex flex-wrap items-center gap-2 border-t border-edge px-3 py-2">
+      <p className="flex-[1_1_10rem] text-dim">可用本楼完整的重算回复替换原结算，无需请求 AI。</p>
+      <button type="button" onClick={() => openEditor({ reason: failure?.reason }, undefined, true)}
+        className="min-h-10 rounded-md border border-gold/40 bg-gold/5 px-3 py-2 font-medium text-gold hover:bg-gold/10">
+        粘贴重算代码
+      </button>
+    </div>}
     {editing && canOperate && onApplyEditedMvu && <section aria-label="人工修正 MVU" className="space-y-2 border-t border-gold/25 bg-gold/5 px-3 py-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <strong className="text-gold">人工修正 MVU 代码</strong>
         <span className="text-dim" role="status">{location ? '已定位：' + locationText(location) : '未定位到具体字段，可从原文修改。'}</span>
       </div>
-      <p className="leading-relaxed text-dim">{partial ? editGroup && editGroup.label + '。仅列出待核对操作，请保留原顺序、路径和对象。其他组沿用原代码。' : '数值越界仍会先自动夹取。请修正仍无法通过校验的字段、条目或格式。原始返回不会被覆盖。'}</p>
+      <p className="leading-relaxed text-dim">{replayDraft
+        ? '请粘贴本楼完整的 UpdateVariable 更新块。确认后将从本轮行动前重放，之后的手动改动可能回退，请先另存进度。'
+        : partial ? editGroup && editGroup.label + '。仅列出待核对操作，请保留原顺序、路径和对象。其他组沿用原代码。' : '数值越界仍会先自动夹取。请修正仍无法通过校验的字段、条目或格式。原始返回不会被覆盖。'}</p>
       {!!editError && <div role="alert" className="space-y-1 rounded border border-red-400/25 bg-red-400/5 px-2.5 py-2 leading-relaxed text-red-300 [overflow-wrap:anywhere]">
         <p>{publicMvuText(editError)}</p>
         {!!editIssues.length && <ul className="m-0 grid list-none gap-1 p-0">
@@ -447,7 +461,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         className="h-64 w-full resize-y rounded border border-edge bg-void p-3 font-mono text-[13px] leading-relaxed text-slate-200 outline-none focus:border-gold/60" />
       <div className="flex flex-wrap items-center justify-end gap-2">
         <button type="button" onClick={reloadEditor} disabled={editBusy}
-          className="mr-auto min-h-10 rounded border border-edge px-3 py-2 text-dim hover:border-gold/40 hover:text-gold disabled:opacity-50">{editorSource ? '还原原文' : '清空草稿'}</button>
+          className="mr-auto min-h-10 rounded border border-edge px-3 py-2 text-dim hover:border-gold/40 hover:text-gold disabled:opacity-50">{(replayDraft?.source ?? editorSource) ? '还原原文' : '清空草稿'}</button>
         <button type="button" onClick={() => { setEditing(false); setEditError(''); setEditIssues([]); }} disabled={editBusy}
           className="min-h-10 rounded border border-edge px-3 py-2 text-dim hover:border-gold/40 hover:text-gold disabled:opacity-50">取消</button>
         <button type="button" onClick={() => { void submitEdit(); }} disabled={editBusy || (partial && !editGroup)}
