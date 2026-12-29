@@ -29,6 +29,8 @@ import { digestOf, refOf } from './ledger/itemLedger';
 import { captureTurnValues, recordTurnChanges, recordTurnNotice } from './turnChanges';
 import { exactSource } from './ownedTransfer';
 import { turnPlan } from './turnPlan';
+import { useCharacters } from '../store/characterStore';
+import { incompleteOpeningTalent } from './playerTalentReview';
 import type { MvuPlan, MvuSettlement } from './mvu/narrative';
 import { MvuValidationError } from './mvu/validation';
 import { onStateRollback, runStateTransaction } from './stateTransaction';
@@ -210,6 +212,9 @@ export class TurnSettlement {
       if (!this.mvu?.pending) for (const entry of opts.mvu?.issues ?? [])
         report(entry.code + ' · ' + entry.module + ' · ' + entry.reason, 'pending');
       this.plan = this.mvu ? undefined : turnPlan(raw);
+      // 创角时已选定名称、但缺效果的天赋需要首轮登记，即使正文未复述创角面板。
+      if (this.turn === 1 && this.plan && useCharacters.getState().characters.B1?.traits?.some(incompleteOpeningTalent))
+        this.plan.add('player');
       this.panelPaid = !this.mvu && /<世界结算>/.test(text) && /获得货币\s*\**\s*[:：]\s*\**\s*[\d,]+\s*\**\s*(乐园币|灵魂钱币|魂币)/.test(text);
     } else {
       raw = raw.replace(/<\/?世界结算>/g, '');

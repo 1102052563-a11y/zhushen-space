@@ -1,4 +1,4 @@
-import { revertSetWithLocks as dgRevertSetWithLocks, attrChangeJustified, attrsDiffer, STABLE_DIMS, profileChangeJustified, NPC_PROFILE_GUARD_FIELDS, pickFields, PLAYER_PROFILE_GUARD_FIELDS, sameName, SKILL_GUARD_FIELDS, entityChangeJustified, TRAIT_GUARD_FIELDS, ITEM_ID_FIELDS, ITEM_COMBAT_FIELDS, itemChangeJustified, FACTION_GUARD_FIELDS } from './driftGuard';
+import { revertSetWithLocks as dgRevertSetWithLocks, attrChangeJustified, attrsDiffer, STABLE_DIMS, profileChangeJustified, NPC_PROFILE_GUARD_FIELDS, pickFields, PLAYER_PROFILE_GUARD_FIELDS, sameName, SKILL_GUARD_FIELDS, entityChangeJustified, playerTalentChangeJustified, TRAIT_GUARD_FIELDS, ITEM_ID_FIELDS, ITEM_COMBAT_FIELDS, itemChangeJustified, FACTION_GUARD_FIELDS } from './driftGuard';
 import { isLockedKey, useLocks, lockedValueOf, lkNpcAttr, lkNpcField, lkPlayerField, lkPlayerAttr, lkCharSkill, lkCharTrait, lkItemField, lkFactionField } from '../store/lockStore';
 import { usePlayer } from '../store/playerStore';
 import { sanitizeSixAttrs, sanitizeItemNumbers } from './numericGate';
@@ -225,7 +225,9 @@ function guardCharDrift(narrative: string, snap: EvoSnapshot): void {
     for (const bt of (baseC.traits ?? [])) {
       const ct = (curC.traits ?? []).find((x: any) => sameName(x.name, bt.name));
       if (!ct) continue;
-      const revertSet = revertSetWithLocks(bt, ct, TRAIT_GUARD_FIELDS, entityChangeJustified(ct.name || bt.name, narrative), (f) => lkCharTrait(charId, ct.name || bt.name, f));
+      const name = ct.name || bt.name;
+      const justified = charId === 'B1' ? playerTalentChangeJustified(name, narrative) : entityChangeJustified(name, narrative);
+      const revertSet = revertSetWithLocks(bt, ct, TRAIT_GUARD_FIELDS, justified, (f) => lkCharTrait(charId, name, f));
       if (revertSet.length === 0) continue;
       store.updateTrait(charId, ct.name, pickFields(bt, revertSet));
       reverted++;

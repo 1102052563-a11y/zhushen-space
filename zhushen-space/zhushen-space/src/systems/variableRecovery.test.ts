@@ -350,3 +350,23 @@ it.each(['length', 'done', 'no_marker'])('正文、独立 API 都保留流终止
   expect(result.finish).toBe(value);
   expect(generationLog.snapshot()[0].finish).toBe(value);
 });
+
+it.each([null, '  \n', '<think>私有推理草稿</think>'])('物品接口正常结束但正式输出缺失，按开关重试一次 %j', async content => {
+  const ok = '<upstore>createItem({"owner":"B1","item":{"name":"石片","quantity":2}})</upstore>';
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }] }))
+    .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: ok }, finish_reason: 'stop' }] }));
+  vi.stubGlobal('fetch', send);
+  const r = await requestEvolutionCommands('物品', [ep], '物品清单', '你捡到两枚石片。', { current }, generationScope());
+  expect(r).toMatchObject({ corrected: true, cleanReply: ok });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls[1][1].body).not.toContain('私有推理草稿');
+});
+
+it('物品接口空值并带有拒答标识时不重试', async () => {
+  const send = vi.fn().mockResolvedValueOnce(Response.json({
+    choices: [{ message: { refusal: '拒绝', content: null }, finish_reason: 'stop' }],
+  }));
+  vi.stubGlobal('fetch', send);
+  await expect(requestEvolutionCommands('物品', [ep], '库存', '本轮正文', { current }, generationScope())).rejects.toThrow();
+  expect(send).toHaveBeenCalledOnce();
+});

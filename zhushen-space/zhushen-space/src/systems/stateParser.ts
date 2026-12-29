@@ -5,7 +5,7 @@ import type { ItemCategory } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
 import { transferCurrencyType } from './transferCurrency';
 import { useItems, normalizeGradeLabel, isResourcePseudoItem } from '../store/itemStore';
-import { useCharacters } from '../store/characterStore';
+import { nameEq, useCharacters } from '../store/characterStore';
 import { useNpc, defaultNpcRecord, isNpcId } from '../store/npcStore';
 import { useFaction } from '../store/factionStore';
 import { useTerritory } from '../store/territoryStore';
@@ -1679,13 +1679,15 @@ function applyCharacterCommandsRaw(commands: CharCommand[], _narrative?: string)
       // addTalent 为天赋首选指令；addTrait 为向后兼容别名，二者同通道
       else if (type === 'addTrait' || type === 'addTalent') {
         const d: any = payload;
-        // NPC 天赋是否新增/更新交由 AI（演化预设）判断，不再机械拦截
+        // 主角同名更新可能只给成长等级。仅新天赋回退 C，不能让缺省值把原来的 D 或负面变成 C。
+        const name = d.name ?? d['0'] ?? '未知天赋';
+        const previous = charId === 'B1' ? useCharacters.getState().characters.B1?.traits?.find(t => nameEq(t.name, name)) : undefined;
         store.addTrait(charId, {
-          name:     d.name ?? d['0'] ?? '未知天赋',
+          name:     previous?.name ?? name,
           desc:     d.desc ?? d.description ?? d['1'] ?? '',
           source:   d.source,
           effect:   d.effect ?? d['2'] ?? '',
-          rarity:   d.rarity ?? d.tier ?? d.grade ?? 'C',
+          rarity:   d.rarity ?? d.tier ?? d.grade ?? previous?.rarity ?? 'C',
           category: d.category ?? d.type,
           level:    d.level,
           attrBonus: d.attrBonus ?? d.attr,

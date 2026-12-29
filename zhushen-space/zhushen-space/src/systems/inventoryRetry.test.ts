@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useSettings } from '../store/settingsStore';
-import { useItems } from '../store/itemStore';
+import { extractItemPresetFromJson, useItems } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
 import { useLedger } from './ledger/ledgerStore';
 import { itemCoreReset } from './ledger/itemCore';
@@ -45,12 +46,12 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function setup(first = nothing, narrative = story) {
+function setup(first = nothing, narrative = story, granted: string[] = []) {
   const book = new TurnSettlement(4), current = vi.fn(() => true);
   const evolution = { currentTurn: () => 4, evolutionTurn: () => ({ turn: 4, latest: current, current }) };
   let status = initialStatus();
   const { runItemManagementPhaseCore: item } = createInventoryEvolution({
-    ...evolution, granted: () => [], eventBook: () => book, setItemPhaseRunning: vi.fn(),
+    ...evolution, granted: () => granted, eventBook: () => book, setItemPhaseRunning: vi.fn(),
     setItemPhaseLog(update) { status = updatePhaseLog(status, 'item', update); },
   });
   const saveChanges = vi.fn(async () => {});
@@ -68,6 +69,103 @@ function setup(first = nothing, narrative = story) {
     .mockImplementation(async () => { throw Error('补漏请求失败'); });
   return { request, item, current, reply, run: manual.triggerItemPhaseManually, saveChanges, status: () => status };
 }
+
+it('智能筛选保留随包物品规则和旧版规则，停用不相关的导入内容', () => {
+  const preset = extractItemPresetFromJson(readFileSync('public/presets/item.json', 'utf8'))!;
+  const old = { ...preset.entries[0], identifier: 'legacy', name: '在场人物与物品清单' };
+  const unrelated = { ...old, identifier: 'other', name: '天气' };
+  useItems.getState().setPresetEntries([...preset.entries, old, unrelated], preset.name, preset.version);
+  expect(useItems.getState().smartFilterEntries()).toBe(preset.entries.length + 1);
+  expect(useItems.getState().settings.entries.filter(e => e.enabled)).toEqual([...preset.entries, old]);
+});
+
+it('旧档已删除库存规则时仍可读取实时背包和钱包，并保留玩家自订内容', async () => {
+  const entries = [{ identifier: 'im-scene', role: 'system' as const, name: '场景信息', content: '保留此自订场景', enabled: true }];
+  useItems.getState().setPresetEntries(entries, '旧预设');
+  const r = setup(create, '你捡到了两枚石片。');
+  await r.run();
+  r.request.mockImplementationOnce(async () => r.reply(nothing));
+  await r.run();
+  expect(r.request).toHaveBeenCalledTimes(2);
+  const prompt = r.request.mock.calls[1][1][0].content;
+  expect(prompt).toContain('石片');
+  expect(prompt).toContain('乐园币:100');
+  expect(prompt).toContain('保留此自订场景');
+  expect(useItems.getState().settings.entries).toEqual(entries);
+  expect(useItems.getState().items).toMatchObject([{ name: '石片', quantity: 2 }]);
+});
+
+it.each([false, true])('获得实物却返回空结果时沿用同一协议补漏，入库一次（JSON %s）', async variableJson => {
+  useSettings.setState({ variableJson });
+  const r = setup(variableJson ? '{"更新":[]}' : nothing, '你获得了【石片】×2。');
+  const fixed = variableJson ? JSON.stringify({ 更新: [{ op: 'call', name: 'createItem',
+    args: [{ owner: 'B1', item: { name: '石片', category: '材料', quantity: 2 } }] }] }) : create;
+  r.request.mockImplementationOnce(async () => r.reply(fixed));
+  await r.run();
+  expect(r.request).toHaveBeenCalledTimes(2);
+  const [, messages, options] = r.request.mock.calls[1];
+  expect(messages.at(-1)?.content).toContain('「石片」');
+  if (variableJson) {
+    expect(messages.at(-1)?.content).not.toContain('<upstore>');
+    expect(options?.extraForApi?.(endpoint)).toEqual({ response_format: { type: 'json_object' } });
+  } else expect(messages.at(-1)?.content).toContain('<upstore>');
+  expect(useItems.getState().items).toMatchObject([{ name: '石片', quantity: 2 }]);
+  expect(r.saveChanges).toHaveBeenCalledOnce();
+  expect(generationLog.snapshot().some(e => e.recovered)).toBe(true);
+});
+
+it('自动物品补漏仍返回空块时，不猜测发放也不记作已完成', async () => {
+  const text = '你捡到了两枚石片。';
+  const r = setup(nothing, text);
+  r.request.mockImplementationOnce(async () => r.reply(nothing));
+  const budget = createEvolutionBudget(4, 2, vi.fn(), r.current);
+  expect(await r.item(text, { ...budget.controls, raw: text, latest: text, smart: false })).toBe(false);
+  expect(budget.report.lastAppliedTurn.item).toBeUndefined();
+  expect(r.request).toHaveBeenCalledTimes(2);
+  expect(r.status().failures.item).toBe(true);
+  expect(useItems.getState().items).toHaveLength(0);
+});
+
+it.each(['你获得了「石片」×2。你接过了【铜钥匙】。', '你获得了【石片】和【铜钥匙】。'])('只追补缺少的物品，保留已经生效的第一条 %s', async text => {
+  const r = setup(create, text);
+  r.request.mockImplementationOnce(async () => r.reply('<upstore>createItem({"name":"铜钥匙","category":"重要物品"})</upstore>'));
+  await r.run();
+  const feedback = r.request.mock.calls[1][1].at(-1)?.content;
+  expect(feedback).toContain('铜钥匙');
+  expect(feedback).not.toContain('石片');
+  expect(useItems.getState().items).toMatchObject([{ name: '石片', quantity: 2 }, { name: '铜钥匙' }]);
+  expect(r.saveChanges).toHaveBeenCalledOnce();
+});
+
+it.each(['你捡起了【铁片】。', '你拾得铁片。', '你领用了一枚铁片。'])('复核明确拾取和领用的物品 %s', async text => {
+  const r = setup(nothing, text);
+  r.request.mockImplementationOnce(async () => r.reply('<upstore>createItem({"name":"铁片","category":"材料"})</upstore>'));
+  await r.run();
+  expect(r.request).toHaveBeenCalledTimes(2);
+  expect(useItems.getState().items).toMatchObject([{ name: '铁片', quantity: 1 }]);
+});
+
+it.each(['<state>乐园币 -= 20</state>', '<upstore>transferCurrency({"from":"B1","type":"乐园币","amount":20})</upstore>',
+  '<upstore>createItem({"name":"金块"})</upstore>', '<upstore>createItem({"owner":"C1","name":"石片"})</upstore>'])(
+  '只复核到手实物时拒绝混入的其他操作并保留原库存 %s', async extra => {
+    const r = setup(nothing, '你捡起了【石片】。');
+    r.request.mockImplementationOnce(async () => r.reply(create + extra));
+    await r.run();
+    expect(r.request).toHaveBeenCalledTimes(2);
+    expect(r.status().failures.item).toBe(true);
+    expect(useItems.getState().items).toHaveLength(0);
+    expect(useItems.getState().currency.乐园币).toBe(100);
+    expect(r.saveChanges).not.toHaveBeenCalled();
+  });
+
+it.each(['任务完成后可获得【铜钥匙】。', '你获得了【铜钥匙】的线索。', '你获得了天赋「寻宝」。', '卫兵获得了【铜钥匙】。', '你获得了【石片】×2。'])(
+  '预告、能力、他人物品和已发放的设施产物不会引发补漏 %s', async text => {
+    const r = setup(nothing, text, ['石片']);
+    await r.run();
+    expect(r.request).toHaveBeenCalledOnce();
+    expect(r.status().logs.item).toContain('本轮无变化');
+    expect(r.saveChanges).not.toHaveBeenCalled();
+  });
 
 it.each(['身为一个语言模型，我没办法提供这方面的帮助。', '由于程序代码的局限，我没法办到。'])(
   '物品首答明确拒答时保留回包，不请求纠错或补漏 %s', async first => {

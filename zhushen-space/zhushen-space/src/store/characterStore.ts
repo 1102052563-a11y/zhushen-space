@@ -231,7 +231,7 @@ function ensureChar(chars: Record<string, CharacterData>, id: string): Character
 function normNm(s?: string): string {
   return (s ?? '').replace(/[\s·•・\-—_,，.。、|｜()（）【】\[\]:：]/g, '').trim().toLowerCase();
 }
-function nameEq(a?: string, b?: string): boolean {
+export function nameEq(a?: string, b?: string): boolean {
   const x = normNm(a), y = normNm(b);
   return !!x && !!y && x === y;
 }

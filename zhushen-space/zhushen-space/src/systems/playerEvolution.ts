@@ -1,4 +1,4 @@
-import { generationScope, reportGenerationFailure } from './generationDiagnostics';
+import { generationLog, generationScope, reportGenerationFailure } from './generationDiagnostics';
 import {
   NARRATIVE_FIRST_RULE, EVO_VERIFY_RULE, BUFF_AS_STATUS_RULE, STATUS_COUNTDOWN_TURN_RULE, PLAYER_COT_RULE,
   PARADISE_RULES_RULE, REPUTATION_RULE, EVO_EXACT_REF_RULE, SUBPROF_RULE, PLAYER_SKILL_KEEP_RULE,
@@ -7,7 +7,9 @@ import {
   WORLDSOURCE_RULE, POINTS_NARRATIVE_RULE, ATTR_SANITY_RULE, ATTR_CAP_RULE, PLAYER_ATTR_LOCK_RULE,
   APPEARANCE_UPDATE_RULE,
 } from '../promptRules';
-import { requestEvolutionCommands } from './requestEvolutionCommands';
+import { requestEvolutionCommands, requestTalentSupplement } from './requestEvolutionCommands';
+import { incompleteOpeningTalent, missingTalents, talentHints } from './playerTalentReview';
+import { recordTurnNotice } from './turnChanges';
 import { isHomeWorld, playerMaxHp, playerMaxEp } from './playerVitals';
 import { defaultRepute, formatRepute } from './reputation';
 import { bioInnate } from './bioStrength';
@@ -41,7 +43,8 @@ export function createPlayerEvolution(ctx: PlayerContext) {
     const { settings } = playerState;
 
     const book = eventBook(currentTurn());
-    if (schedule && settledLocally(book, schedule)) {
+    const opening = book.turn === 1 && useCharacters.getState().characters.B1?.traits?.some(incompleteOpeningTalent);
+    if (schedule && !opening && settledLocally(book, schedule)) {
       schedule.skip('player', '本轮数值与已提交的正文变更一致，省去主角演化请求');
       return false;
     }
@@ -58,11 +61,6 @@ export function createPlayerEvolution(ctx: PlayerContext) {
 
     const allEntries     = settings.entries ?? [];
     const enabledEntries = allEntries.filter((e) => e.enabled);
-
-    if (enabledEntries.length === 0) {
-      console.log('[Player] 无已启用的预设条目，跳过');
-      return false;
-    }
 
     console.log('[Player] ========= 主角演化阶段诊断 =========');
     console.log('[Player] 预设名称:', settings.presetName || '（无）');
@@ -95,7 +93,8 @@ export function createPlayerEvolution(ctx: PlayerContext) {
       // 只有单轮智能调度且无成长、改造信号时才简写无关条目。已点名的技能与天赋始终保留完整效果。
       const compact = schedule?.smart && schedule.plan && !book.needsReview && currentTurn() > 1 &&
         (schedule.pending?.length ?? 1) <= 1 &&
-        !/技能|天赋|称号|领悟|学会|习得|掌握|传承|进阶|升级|强化|加点|变异|觉醒|突破|改造|新增|重置|遗忘|attribute|skill|trait|talent|title/i.test(schedule.raw);
+        !/技能|天赋|称号|领悟|学会|习得|掌握|传承|进阶|升级|强化|加点|变异|觉醒|突破|改造|新增|重置|遗忘|attribute|skill|trait|talent|title/i.test(schedule.raw) &&
+        !pTalents.some(t => t.name && schedule.raw.includes(t.name));
       const indexNote = compact ? '未列效果的条目仅作索引。本楼没有明确的能力变更，不得因使用、装备或提及而补全、重写或删改技能、天赋和称号。' : '';
       const pSkillsLine = clampLines(pSkills.length ? pSkills.map((s) => {
         const info = `· ${s.id}「${s.name}」${s.level ?? ''}${s.skillType ? `[${s.skillType}]` : ''}${s.rarity ? `·${s.rarity}` : ''}`;
@@ -103,10 +102,12 @@ export function createPlayerEvolution(ctx: PlayerContext) {
         return info + `｜效果:${(s.effect || '（无）').trim()}${s.attrBonus ? `｜加成:${s.attrBonus}` : ''}`;
       }).join('\n') : '（无）', 60000, '技能');
       const pTalentsLine = clampLines(pTalents.length ? pTalents.map((t) => {
-        const info = `· 「${t.name}」${t.category ?? ''}·${t.rarity}级`;
-        if (compact && !schedule.raw.includes(t.name)) return info;
-        return info + `｜效果:${(t.effect || '（无）').trim()}${t.attrBonus ? `｜加成:${t.attrBonus}` : ''}`;
+        const info = `· 「${t.name}」${t.category ?? ''}｜评级:${t.rarity}｜等级:${t.level || '（未填）'}`;
+        if (compact) return info;
+        return [info, t.source && '来源:' + t.source, '效果:' + (t.effect || '（未填）'),
+          t.attrBonus && '加成:' + t.attrBonus, t.desc && '描述:' + t.desc, t.note && '备注:' + t.note].filter(Boolean).join('｜');
       }).join('\n') : '（无）', 45000, '天赋');
+      const talentSnapshot = `已有天赋(${pTalents.length})【${compact ? '索引' : '当前档案'}】同名 addTalent 可补齐首次登记的缺项或更新本轮明确成长。等级、效果和评级分别核对，单纯使用不算成长。\n${pTalentsLine}`;
       const a = prof.attrs;
       const playerProfileSnapshot = [
         `姓名:${prof.name || '主角'} | 阶位:${prof.tier} Lv.${prof.level} | 世界之源:${prof.worldSource ?? 0} | 属性点:${prof.attrPoints ?? 0} | 真实属性点:${prof.realAttrPoints ?? 0}`,
@@ -128,13 +129,18 @@ export function createPlayerEvolution(ctx: PlayerContext) {
         `当前位置: ${prof.location || '（未填写）'}`,
         `当前生图提示词(列19,有则沿用/仅长期外观变化时更新·须忠实反映上方基底外观,不得编出与之冲突的体型/瞳色/身高): ${prof.imageTags || '（未生成,请生成英文NAI tags）'}`,
         `已有技能(${pSkills.length})【${compact ? '本轮相关档案' : '完整档案'}·本轮正文没有"这一个技能明确升级/突破"就整条原样冻结、绝不重发 addSkill】:\n${pSkillsLine}`,
-        `已有天赋(${pTalents.length})【${compact ? '本轮相关档案' : '完整档案'}·本轮正文没有"这一个天赋明确觉醒/进阶"就整条原样冻结、绝不重发 addTalent；万一确有升级，务必把下面这条的"效果/加成"原样保留后再往上叠，绝不可重写成更短/更弱或改掉评级】:\n${pTalentsLine}`,
+        talentSnapshot,
         (b1?.subProfessions?.length ?? 0) > 0 && `副职业(勿重复add,按需累加进度): ${b1!.subProfessions!.map((p) => `${p.name}[${p.tier} ${p.progress ?? 0}%]${p.recipes?.length ? `(${p.recipeLabel || '配方'}:${p.recipes.map((r) => r.name).join('、')})` : ''}`).join('；')}`,
       ].filter(Boolean).join('\n');
-      const preset = buildPlayerSystemPrompt(compact ? withoutAbilityRules(enabledEntries) : enabledEntries)
-        .replaceAll('${character_snapshot}', playerProfileSnapshot)
-        .replaceAll('${player_skills}', pSkillsLine)
-        .replaceAll('${player_traits}', pTalentsLine);
+      const template = buildPlayerSystemPrompt(compact ? withoutAbilityRules(enabledEntries) : enabledEntries)
+        || '只核对主角 B1 的档案、状态、技能与天赋。当前档案如下。\n${character_snapshot}';
+      // 旧版或自定义预设未启用档案占位符时，也要给出当前天赋，避免将升级误当成初次获取。
+      const hasTalents = template.includes('${character_snapshot}') || template.includes('${player_traits}');
+      const preset = template
+        .replaceAll('${character_snapshot}', () => playerProfileSnapshot)
+        .replaceAll('${player_skills}', () => pSkillsLine)
+        .replaceAll('${player_traits}', () => pTalentsLine)
+        + (hasTalents ? '' : '\n' + talentSnapshot);
       const systemPrompt = [
         preset + '\n', getPrompt('PARADISE_RULES_RULE', PARADISE_RULES_RULE) + '\n',
         NARRATIVE_FIRST_RULE, EVO_VERIFY_RULE, BUFF_AS_STATUS_RULE, SUBPROF_RULE,
@@ -147,16 +153,38 @@ export function createPlayerEvolution(ctx: PlayerContext) {
       ].join('\n')
         + (isHomeWorld(useMisc.getState().worldName || '') ? '' : '\n' + getPrompt('REPUTATION_RULE', REPUTATION_RULE)   // 四维声誉是 world 作用域：人在乐园不注入
           + `\n【当前四维声誉】${formatRepute(usePlayer.getState().profile.repute ?? defaultRepute())}`);
-      const userContent  = `${evolutionHeading(schedule)}\n${trimmedNarrative}${book.brief()}\n\n---\n请根据以上正文处理本轮主角属性与状态的变化。核对本轮变化与已处理流水，按下方提交格式生成完整结果。`;
+      const userContent  = `${evolutionHeading(schedule)}\n${trimmedNarrative}${book.brief()}${schedule ? talentHints(schedule.raw) : ''}\n\n---\n请根据以上正文处理本轮主角属性、状态和能力的变化。逐项核对已处理流水及天赋的首次登记、觉醒与成长，按下方提交格式生成完整结果。`;
 
       console.log('[Player] 📏 输入体量(字符·若超模型上限，从这几项找膨胀源):', { 系统提示总: systemPrompt.length, 用户内容: userContent.length, 其中正文: trimmedNarrative.length, 技能清单: pSkillsLine.length, 天赋清单: pTalentsLine.length, 档案快照: playerProfileSnapshot.length });
       const result = await requestEvolutionCommands('主角', chain, systemPrompt, userContent,
         { current, signal, settledPoints: book.settledPoints }, responseCheck, schedule);
       if (!result || !current() || signal?.aborted) return false;
-      const { cleanReply } = result;
+      let { cleanReply } = result;
       // 旧楼只作背景，不能借用其中的成长描写。多楼待核对时先读最新楼，避免较早的累计值覆盖当前值。
       const evidence = schedule?.pending?.map(floor => floor.content).join('\n\n');
+      const missing = missingTalents(evidence ?? schedule?.latest ?? trimmedNarrative, cleanReply, pTalents, prof.name, book.turn === 1);
+      let pending = '';
+      if (missing.length) {
+        pending = '天赋未核实 · ' + missing.join('、');
+        const failure = responseCheck.fail(pending);
+        if (!result.corrected && (!schedule || schedule.take('player', '天赋补漏'))) {
+          setPlayerPhaseLog('正在核对天赋 · ' + missing.join('、'));
+          const extra = await requestTalentSupplement(chain, systemPrompt, userContent, missing, signal);
+          if (!current() || signal?.aborted) return false;
+          if (extra) {
+            cleanReply += '\n' + extra;
+            pending = '';
+            if (failure) generationLog.recovered([failure]);
+          }
+        }
+      }
       const { attributes: profileCount, skills: commandCount } = settlePlayerReply(book, cleanReply, evidence ?? narrative, evidence ?? trimmedNarrative, schedule?.latest);
+      if (pending) {
+        recordTurnNotice({ turn: book.turn, source: 'player-phase', eventId: 'talent:' + book.turn,
+          status: 'pending', reason: pending + '，可手动重算主角' });
+        setPlayerPhaseLog('⚠ ' + pending + '，可手动重算主角');
+        return !schedule && !!(profileCount || commandCount);
+      }
       schedule?.applied('player');
       const counts = [profileCount && `${profileCount} 条档案指令`, commandCount && `${commandCount} 条角色指令`]
         .filter(Boolean).join('、');
@@ -185,7 +213,7 @@ export function createPlayerEvolution(ctx: PlayerContext) {
   /* ─── 主角演化独立阶段（自动，含启用和频率检查）─── */
   async function runPlayerEvolutionPhase(narrative: string, force = false, schedule?: Schedule): Promise<boolean> {
     const { settings } = usePlayer.getState();
-    if (!settings.enabled) {
+    if (!settings.enabled && !force) {
       console.log('[Player] 主角演化阶段未启用');
       return false;
     }

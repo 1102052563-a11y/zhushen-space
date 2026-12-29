@@ -432,3 +432,105 @@ it('主角演化不借用已结算楼的成长证据，不把本楼的累计世�
   expect(r.request.mock.calls[0][1][1].content).toContain(r.text);
   expect(usePlayer.getState().profile).toMatchObject({ worldSource: 6, attrs: { str: 5 } });
 });
+
+it.each([false, true])('天赋漏项只复核一次，保留首答并隔离补漏混入的其它档案变化（JSON %s）', async variableJson => {
+  useSettings.setState({ variableJson });
+  const r = runDelta('你觉醒了新天赋「听潮」。');
+  const data = { name: '听潮', rarity: 'B', effect: '辨认潮声' };
+  r.request.mockResolvedValueOnce({ api: endpoint, content: '<state>hp.B1 -= 3</state>' })
+    .mockResolvedValueOnce({ api: endpoint, content: variableJson
+      ? JSON.stringify({ 更新: [{ op: 'call', name: 'addTalent', args: ['B1', data] }] })
+      : '<state>hp.B1 -= 3</state><upstore>addTalent("B1",' + JSON.stringify(data) + ')</upstore>' });
+  expect(await r.player(r.auto.latest, false, r.auto)).toBe(true);
+  expect(useGame.getState().player.hp).toBe(57);
+  expect(useCharacters.getState().characters.B1.traits).toMatchObject([data]);
+  expect(r.report).toMatchObject({ calls: { player: 2 }, lastAppliedTurn: { player: 4 } });
+  expect(r.request).toHaveBeenCalledTimes(2);
+});
+
+it('只在正式主角请求中核对正文隐藏的天赋指令，不直写、不带出其它角色和推理', async () => {
+  const r = runDelta('印记发光。', '<upstore>addTalent("B1",{"name":"听潮"})\naddTalent("C1",{"name":"潜行"})</upstore>');
+  await r.player(r.auto.latest, false, r.auto);
+  const sent = r.request.mock.calls[0][1][1].content;
+  expect(sent).toContain('听潮');
+  expect(sent).not.toContain('潜行');
+  expect(useCharacters.getState().characters.B1?.traits ?? []).toHaveLength(0);
+  await r.player(r.auto.latest, false, { ...r.auto, raw: '<think>' + r.auto.raw + '</think>印记发光。' });
+  expect(r.request.mock.calls[1][1][1].content).not.toContain('听潮');
+});
+
+it('自动关闭时仍可手动更新天赋，缺少预设也带上原档案', async () => {
+  usePlayer.setState(s => ({ settings: { ...s.settings, enabled: false, entries: [] } }));
+  const r = runDelta('你的「听潮」升至 Lv.2。');
+  useCharacters.getState().addTrait('B1', { name: '听潮', level: 'Lv.1', effect: '听清脚步', desc: '', rarity: 'B' });
+  expect(await r.player(r.auto.latest, false, r.auto)).toBe(false);
+  r.request.mockResolvedValueOnce({ api: endpoint, content: '<upstore>addTalent("B1",{"name":"听潮","level":"Lv.2"})</upstore>' });
+  expect(await r.player(r.auto.latest, true)).toBe(true);
+  expect(r.request).toHaveBeenCalledOnce();
+  expect(r.request.mock.calls[0][1][0].content).toContain('听清脚步');
+  expect(useCharacters.getState().characters.B1.traits).toMatchObject([{ name: '听潮', level: 'Lv.2', rarity: 'B' }]);
+});
+
+it.each(['额度用尽', '重复空块', '错误天赋'])('主角天赋漏登时不标记成功也不发放错误对象 %s', async mode => {
+  const r = runDelta('你已觉醒天赋【听潮】。', '', mode === '额度用尽' ? 1 : 0);
+  if (mode === '错误天赋') r.request.mockResolvedValueOnce({ api: endpoint, content: '<upstore/>' })
+    .mockResolvedValueOnce({ api: endpoint, content: '<upstore>addTalent("B1",{"name":"错名","effect":"伪造效果"})</upstore>' });
+  expect(await r.player(r.auto.latest, false, r.auto)).toBe(false);
+  expect(r.request).toHaveBeenCalledTimes(mode === '额度用尽' ? 1 : 2);
+  expect(r.report.lastAppliedTurn.player).toBeUndefined();
+  expect(useCharacters.getState().characters.B1?.traits ?? []).toHaveLength(0);
+  expect(useTurnChanges.getState().records.some(r => r.status === 'pending' && r.reason?.includes('听潮'))).toBe(true);
+});
+
+it('补漏途中切换回合时，首答和迟到天赋都不写入', async () => {
+  const ctx = context();
+  const call = vi.spyOn(api, 'apiChatFallback')
+    .mockResolvedValueOnce({ api: endpoint, content: '<state>character.B1.location = "渡口"</state>' })
+    .mockImplementationOnce(async () => {
+      ctx.current.mockReturnValue(false);
+      return { api: endpoint, content: '<upstore>addTalent("B1",{"name":"听潮","effect":"听清脚步"})</upstore>' };
+    });
+  const apply = vi.spyOn(ctx.book, 'apply');
+  expect(await createPlayerEvolution(ctx)('你觉醒了天赋「听潮」。')).toBe(false);
+  expect(call).toHaveBeenCalledTimes(2);
+  expect(apply).not.toHaveBeenCalled();
+  expect(useCharacters.getState().characters.B1?.traits ?? []).toHaveLength(0);
+});
+
+it.each(['队友觉醒了天赋「听潮」。', '你用天赋「听潮」听见脚步。', '你即将觉醒天赋「听潮」。', '你获得了天赋「听潮」的线索。'])(
+  '预告、线索和他人天赋不会误发起补漏 %s', async story => {
+    const r = runDelta(story);
+    expect(await r.player(story, false, r.auto)).toBe(true);
+    expect(r.request).toHaveBeenCalledOnce();
+  });
+
+it('开局有名称但没有效果时，即使正文只报告已扣血，也要核对选定的天赋且不重复扣血', async () => {
+  useGame.setState({ player: { ...game.player, hp: 60, maxHp: 100 } });
+  const ctx = context();
+  const book = new TurnSettlement(1);
+  const latest = 'HP-5。';
+  const raw = latest + '\n<state>\nevolve = 无\nhp -= 5\n</state>';
+  useCharacters.getState().addTrait('B1', { name: '听潮', rarity: 'D', source: '开局自带', desc: '', effect: '' });
+  book.apply(raw, 'narrative');
+  expect(book.plan?.has('player')).toBe(true);
+  const { controls } = createEvolutionBudget(1, 2, vi.fn(), ctx.current);
+  const phase = createPlayerEvolution({ ...ctx, eventBook: () => book, currentTurn: () => 1,
+    evolutionTurn: () => ({ turn: 1, current: ctx.current, latest: ctx.current }) });
+  const request = vi.spyOn(api, 'apiChatFallback')
+    .mockResolvedValueOnce({ api: endpoint, content: '<upstore></upstore>' })
+    .mockResolvedValueOnce({ api: endpoint, content: '<upstore>addTalent("B1",{"name":"听潮","effect":"辨认潮声"})</upstore>' });
+  expect(await phase(latest, false, { ...controls, raw, latest, smart: true, plan: book.plan })).toBe(true);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(useCharacters.getState().characters.B1.traits).toMatchObject([{ name: '听潮', rarity: 'D', effect: '辨认潮声' }]);
+  expect(useGame.getState().player.hp).toBe(55);
+});
+
+it('开局未选择天赋或效果已填写时不因创角额外发起请求', () => {
+  const raw = '晨光亮起。\n<state>\nevolve = 无\n</state>';
+  for (const filled of [false, true]) {
+    if (filled) useCharacters.getState().addTrait('B1', { name: '听潮', rarity: 'D', source: '开局自带', desc: '', effect: '辨认潮声' });
+    const book = new TurnSettlement(1);
+    book.apply(raw, 'narrative');
+    expect(book.plan?.has('player')).toBe(false);
+  }
+});

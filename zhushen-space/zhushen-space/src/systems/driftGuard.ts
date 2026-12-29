@@ -71,6 +71,37 @@ export function entityChangeJustified(name: string, narrative: string): boolean 
   return ENTITY_CHANGE_KW.test(narrative);
 }
 
+// 常规主角天赋既会写“升级”，也会直接报“听潮由 Lv.1 升至 Lv.2”。
+// 只认该名称所在短句的实际成长，不能借别的技能升级、未来条件或装备强化来改天赋。
+export function playerTalentGrowth(name: string, story: string): boolean {
+  return talentChange(name, story, true);
+}
+
+/** 收尾还需保留有依据的封印、削弱等变化，这类事件不应触发成长补漏。 */
+export function playerTalentChangeJustified(name: string, story: string): boolean {
+  return talentChange(name, story, false);
+}
+
+function talentChange(name: string, story: string, growthOnly: boolean): boolean {
+  const nm = name?.trim();
+  if (!nm || !story.includes(nm)) return false;
+  for (const part of story.split(/[。！？!?；;，,\n]/)) {
+    const i = part.indexOf(nm);
+    if (i < 0) continue;
+    const left = part.slice(Math.max(0, i - 30), i).replace(/[\s「『【《“*]/g, '');
+    const right = part.slice(i + nm.length, i + nm.length + 36).replace(/[\s」』】》”*：:]/g, '');
+    if (/NPC|队友|敌人|对方|他的|她的|回忆|曾经|上次|此前|打算|准备|计划|想要|如果|假如|若能|只要|能否|是否|尝试/i.test(left)) continue;
+    if (/未|没有|没能|不会|无法|不再|失败|条件|要求|进度|材料|费用|有望|即将|预计|需要|可能|或许|将会|有机会|可(?:以)?(?:升|进|觉)|才能/.test(left + right)) continue;
+    if (!growthOnly && /削弱|遗忘|残缺|封印|损坏|被夺|失传|废[了掉]|受创|融合/.test(left + right)) return true;
+    if (/(?:升级|晋升|进阶|进化|强化|突破|升华|(?:再次|二次|三次)觉醒)(?:了|成功|你的|主角的|自身的|天赋|能力)*$/.test(left)) return true;
+    // 先剥掉紧接名称的属性和原等级，再判断动词，避免把另一件物品的变化算到天赋头上。
+    const change = right.replace(/^(?:的|天赋|等级|品级|评级|效果|被动|能力|加成|现已|已经|已|了|完成|达成|成功|获得|得到|发生|迎来|再次|二次|三次|第[一二三四五六七八九十\d]次|正式|永久|终于|进一步)*/, '')
+      .replace(/^(?:从|由)?(?:Lv\.?\d+|(?:[A-D]|S{1,3})级?|[一二三四五六七八九十\d]+[阶级层])/i, '');
+    if (/^(?:升级|晋升|进阶|晋级|升阶|升[至为到]|提高[至到]|提升|增强|觉醒|进化|演化|强化|突破|升华|蜕变|精进|(?:→|->|⇒|➡)(?:Lv\.?\d+|[A-D]|S{1,3}))/i.test(change)) return true;
+  }
+  return false;
+}
+
 /* 物品变动的正文关键词（比技能更贴物品：强化/开锋/淬炼/铭刻/词缀/镶嵌/受损/断裂/腐蚀/净化…）。*/
 const ITEM_CHANGE_KW = /强化|开锋|淬[炼火]|重铸|回炉|锻造|改造|镶嵌|附魔|铭[刻文]|符文|词缀|纹路|觉醒|进化|升级|进阶|升阶|注入|灌注|开光|认主|吞噬|成长|蜕变|升华|变强|增幅|受损|磨损|开裂|裂[口纹缝痕]|崩[口裂]|腐蚀|熔[毁化]|烧[毁焦]|断裂|折断|破损|损[坏毁]|报废|污染|诅咒|净化|解除|失去|剥落|黯淡|锈蚀|削弱|削减/;
 

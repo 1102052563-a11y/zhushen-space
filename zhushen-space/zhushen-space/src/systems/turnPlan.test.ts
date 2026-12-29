@@ -7,6 +7,15 @@ describe('混合剧情按需演化', () => {
     const plan = turnPlan(story('我向她问好，又递给她一瓶药剂。她交给我圣殿钥匙，突然一支箭划伤肩膀，我发动龙影闪。', '无'));
     for (const k of ['player', 'item'] as const) expect(allowSkip(k, plan)).toBe(false);
   });
+  it.each(['你捡起一枚铜哨。', '你领用两卷绷带。', '你买下一柄短刀。', '你缴获了铁锤。', '你用掉两根火柴。'])(
+    '交付或消耗未标记时仍核对物品 %s', text => {
+      expect(allowSkip('item', turnPlan(story(text, '无')))).toBe(false);
+    });
+  it.each(['「听潮」进阶。', '「夜视」升至 Lv.2。', '【听潮】A→S。', '「听潮」Lv.1 → Lv.2。', '「听潮」Lv.2 -> Lv.3。',
+    '<upstore>addTalent("B1",{"name":"夜视"})</upstore>'])(
+    '主角能力有明确变化时不能因未标记而跳过 %s', text => {
+      expect(allowSkip('player', turnPlan(story(text, '无')))).toBe(false);
+    });
   it('标记只缩减单回合的额外调用', () => {
     const plan = turnPlan(story('她承诺明天去。', '主角'));
     expect(allowSkip('item', plan)).toBe(true);

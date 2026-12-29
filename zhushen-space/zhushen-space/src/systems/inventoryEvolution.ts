@@ -3,15 +3,18 @@ import {
   NARRATIVE_FIRST_RULE, ITEM_FIXED_FORMAT_RULE, ITEM_GRADE_TABLE_RULE, EQUIP_CODEX,
   ITEM_ACQUIRE_RULE, ITEM_DESTROY_GUARD_RULE, ITEM_COT_RULE, ITEM_EVOLUTION_CODEX, ITEM_EXACT_REF_RULE,
   ITEM_UPDATE_RULE, ITEM_STABLE_ON_MENTION_RULE,
-  EDIT_LANGUAGE_RULE, EDIT_BY_ID_RULE, EVO_REGISTER_GAINS_RULE,
+  EVO_REGISTER_GAINS_RULE,
 } from '../promptRules';
 import { useGame } from '../store/gameStore';
 import { useSettings } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
 import { requestEvolutionCommands } from './requestEvolutionCommands';
 import {
-  parseAllStateUpdates, buildItemFeedback, detectUnregisteredCurrencyGains,
+  parseAllStateUpdates, parseAllItemCommands, buildItemFeedback, detectUnregisteredCurrencyGains, stripStateBlocks,
 } from './stateParser';
+import { exactSource } from './ownedTransfer';
+import { refOf } from './ledger/itemLedger';
+import { useLedger } from './ledger/ledgerStore';
 import { scanCjkCurrencyUpdates } from './stateApply';
 import { useTerritory } from '../store/territoryStore';
 import { useAccountVault } from '../store/accountVaultStore';
@@ -23,7 +26,7 @@ import { withoutReviewedGrant } from './settlementReplay';
 import { recordTurnNotice } from './turnChanges';
 import { useTurnChanges } from '../store/turnChangesStore';
 import { useTurnInsight } from '../store/turnInsightStore';
-import { useItems, formatItemLine } from '../store/itemStore';
+import { useItems, formatItemLine, isResourcePseudoItem } from '../store/itemStore';
 import type { ItemPresetEntry } from '../store/itemStore';
 import { usePlayer } from '../store/playerStore';
 import { isCompanionTag, ownerOf } from './petEvolution';
@@ -35,7 +38,7 @@ import { evolutionDue, evolutionHeading, type EvolutionContext as Schedule } fro
 import { settledLocally } from './settledEvolution';
 import type { TurnSettlement } from './turnSettlement';
 import { blockedOutput, lengthLimit, variableTiming } from './completionStatus';
-import { standardBatch } from './variableBatch';
+import { jsonMode, standardBatch, variableFormat } from './variableBatch';
 import { completeEvolutionCommands, evolutionRoute, evolutionSampling, type EvolutionContext } from './evolutionRequest';
 
 /* ─── 物品管理阶段：构建注入 system prompt（替换模板变量）─── */
@@ -151,9 +154,9 @@ const ITEM_FALLBACK_PROMPT: ItemPresetEntry = {
   identifier: 'builtin-item-fallback', name: '物品管理', enabled: true, role: 'system',
   content: [
     '只记录本轮已经发生、尚未入账的物品和钱款。不因清单空缺补发装备。已有物品只按编号修改实际变化的字段。',
-    'B1 背包\n${player_items}\n钱包\n${spirit_stones}\n在场人物\n${onscreen_characters}\n持有物\n${npc_items}',
-    '输出 <upstore>...</upstore>，每行一个指令。新物品用 createItem，参数为 owner、完整 item 对象、acquisition。',
-    '已有物品修改用 updateItem；使用、销毁、转交、穿脱分别用 consumeItem、destroyItem、transferItem、equipItem、unequipItem，货币用 transferSpiritStones。无变化时输出空块。',
+    'B1 背包\n${player_items}\n已穿戴\n${player_equipment}\n钱包\n${spirit_stones}\n在场人物\n${onscreen_characters}\n持有物\n${npc_items}',
+    '新物品用 createItem，参数为 owner、完整 item 对象、acquisition。',
+    '已有物品修改用 updateItem；使用、销毁、转交、穿脱分别用 consumeItem、destroyItem、transferItem、equipItem、unequipItem，货币用 transferCurrency。',
   ].join('\n'),
 };
 
@@ -167,6 +170,60 @@ function previouslyCredited(turn: number, currency: string) {
   const after = snapshots.find(s => s.turn === turn)?.player?.[key];
   const before = snapshots.find(s => s.turn === turn - 1)?.player?.[key];
   return after != null && before != null && after > before;
+}
+
+// 仅把明确到手的具名实物交给模型复核。名字不能代替物品指令，更不能据此猜数量或创建背包条目。
+function gainedItems(story: string): string[] {
+  const names = new Set<string>();
+  const prose = stripStateBlocks(story).replace(/<(think|thinking|analysis|世界结算)>[\s\S]*?<\/\1>/gi, '');
+  for (const sentence of prose.split(/[。；;！!\n]/)) {
+    const text = sentence.replace(/[\s*]/g, '');
+    if (/预告|预览|假如|如果|假设|回忆|上次|尚未|未到账|未交付|取消|[？?]/.test(text)) continue;
+    const gain = /^【?(?:你|玩家|主角|B1)?(?:已经?)?(?:获得|得到|拿到|捡[到起]|拾[取得]|收下|领[到取用]|买下|购得|缴获|收到|接过)了?(物品|道具|装备|材料)?[：:】]*(.+)$/.exec(text);
+    if (!gain) continue;
+    const [, kind, body] = gain;
+    // 只认完整名词，避免把「获得【铜钥匙】的线索」解释为获得钥匙。
+    const goods = body.split(/[，,]/, 1)[0];
+    if (/线索|机会|资格|消息|许可|情报|承诺|使用权|所有权|制作方法|(?:并|随后|然后|之后)/.test(goods)) continue;
+    for (const part of goods.split(/、|[和与及](?=[「【『])/)) {
+      const match = /^([一二三四五六七八九十两\d]+[个把件枚瓶支块份卷张盒袋柄本颗根包])?(?:[「【『]([^「【『」】』<>]{2,30})[」】』]|([^「【『」】』×<>：:]{2,24}?))(?:[×xX]\d+)?】?$/.exec(part);
+      if (!match) continue;
+      const [, unit, quoted, plain] = match;
+      const name = quoted || plain;
+      if (!kind && !unit && !quoted && !/(?:钥匙|凭证|药剂|药水|绷带|卷轴|宝箱|宝石|矿石|碎片|铁片|石片|[刀剑枪盾弓弩甲盔杖斧锤矛刃])$/.test(name)) continue;
+      if (/天赋|称号|技能(?!书|卷轴)|状态|成就|经验|声望|好感|属性点|货币|钱币|乐园币|魂币|金币|银币|铜币|世界之源/.test(name)
+        || isResourcePseudoItem({ name }) || name === useMisc.getState().localCurrencyName) continue;
+      names.add(name);
+    }
+  }
+  return [...names];
+}
+
+// 已保管、同楼已处理（包括随后消耗或转出）、设施发放及待本地补建的物品均不能再次索取。
+function missingGains(names: string[], turn: number, book: TurnSettlement, granted: string[]) {
+  if (!names.length) return [];
+  const handled = new Set([
+    ...granted, ...book.deferred.map(refOf),
+    ...useItems.getState().items.map(it => it.name),
+    ...(useTerritory.getState().storageItems ?? []).map(it => it.name),
+    ...Object.values(useAccountVault.getState().entries ?? {}).map(entry => entry.item?.name),
+    ...useLedger.getState().eventsOfTurn(turn).filter(e => e.entity === 'item' && e.outcome === 'applied').map(e => e.ref),
+  ]);
+  return names.filter(name => !handled.has(name));
+}
+
+// 单为漏掉的实物发起的复核没有改动其他库存或钱包的权限。整批预检通过后才交给原结算器。
+function checkGainReply(text: string, names: string[]) {
+  const allowed = new Set(names);
+  if (/<(?:state|edit)\b/i.test(text)) throw Error('实物补漏只接受物品调用');
+  for (const { type, data } of parseAllItemCommands(text)) {
+    const item = data.item ?? data;
+    let name: string | undefined;
+    if (type === 'createItem' && (data.owner ?? item.owner ?? 'B1') === 'B1') name = item['1'] ?? item.name;
+    if (type === 'transferItem' && data.to === 'B1' && data.from !== 'B1')
+      name = exactSource(useNpc.getState().npcs[data.from]?.items ?? [], data)?.name;
+    if (!name || !allowed.delete(name)) throw Error('实物补漏含未请求的操作或物品，请核对返回内容');
+  }
 }
 
 interface InventoryContext extends EvolutionContext {
@@ -203,10 +260,10 @@ export function createInventoryEvolution(ctx: InventoryContext) {
       return;
     }
 
-    // 预设条目：有则用，无则用内置兜底
+    // 旧版智能筛选可能只留下场景和原著边界，甚至已经删除停用条目。补齐库存与基本调用说明，不修改存档中的规则。
     const allEntries     = settings.entries ?? [];
     const enabledEntries = allEntries.filter((e) => e.enabled);
-    const usingFallback  = enabledEntries.length === 0;
+    const usingFallback  = !enabledEntries.some(e => /(?:\$\{|\{\{)(?:player|owner|character)_items\}/.test(e.content));
 
     // ── 诊断日志 ──
     console.log('[Item] ========= 物品阶段诊断 =========');
@@ -237,7 +294,8 @@ export function createInventoryEvolution(ctx: InventoryContext) {
         !/装备|升级|强化|词缀|耐久|修理|修复|改造|镶嵌|损毁|替换|鉴定|合成|所有|全部|整包|updateItem|equipItem|destroyItem/i.test(schedule.raw)
         ? schedule.raw : undefined;
       const { allowAutoEquip, allowAutoEquipNpc, variableJson } = useSettings.getState();
-      const systemPrompt = buildItemPhaseSystemPrompt(usingFallback ? [ITEM_FALLBACK_PROMPT] : enabledEntries, '', focus)
+      const rules = usingFallback ? [...enabledEntries, ITEM_FALLBACK_PROMPT] : enabledEntries;
+      const systemPrompt = buildItemPhaseSystemPrompt(rules, '', focus)
         + '\n当前自动穿戴开关：主角' + (allowAutoEquip ? '开启' : '关闭') + '，NPC ' + (allowAutoEquipNpc ? '开启' : '关闭') +
           '。关闭的一方新物品只入包，不为其输出穿戴命令。'
         + (focus ? '\n标记「索引」的条目仅用于核对归属、数量和去重，未列出的效果、词缀和评分均须保留，不可补写。' : '')
@@ -247,14 +305,13 @@ export function createInventoryEvolution(ctx: InventoryContext) {
         + '\n' + ITEM_ACQUIRE_RULE
         + '\n' + ITEM_DESTROY_GUARD_RULE
         + '\n【勿重复生成·读已有清单】生成前先核对两份"已有清单"：主角背包(player_items) 与 在场NPC持有物(npc_items)。'
-        + '凡清单里**已存在**的物品（哪怕只是名称相近、明显是同一件，如"止血喷雾"vs"次级止血喷雾"）**一律不要再 createItem**——要改就用 updateItem(同 itemId)，数量增减用 updateItemQuantity。'
-        + '只有正文里**确实新入手**、且清单里确实没有的物品才 createItem。重复消耗品（如又捡到一瓶同款药剂）也别新建条目，用 updateItemQuantity 给已有条目加数量。'
+        + '只有确认是清单里的同一件物品时才沿用已有 itemId，用 updateItem 修改。清单里已有的实物换了持有人只写 transferItem。'
+        + '正文明确新入手的不同物品要逐件 createItem，名称或部位相近不能证明是同一件。同一持有人又获得同名、同品质、同用途的可堆叠物时，用 updateItemQuantity 写入增加后的总量。'
         + '\n【物品归属·唯一持有者铁则（防串包）】每件物品**只属于一个持有者**：createItem 的 owner 必须是该物品**真正拥有者**的确切编号（玩家=B1；某 NPC=其真实 C 编号，见「NPC 角色注册表」），不要用名字或编错的 ID。'
         + '**玩家给某一个队友买的/某个角色获得的装备，就只进那一个角色的包**——严禁因为"队伍/在场多人"就把同一件（或同名同款）装备复制分发给其他 NPC；正文里属于 A 的东西绝不写到 B 名下。'
         + '一件具体装备只 createItem 一次、owner 只填一个；归属拿不准时，宁可只发给最明确的那一个，也不要复制成多份分给多人。'
         + '\n' + ITEM_UPDATE_RULE + '\n' + ITEM_STABLE_ON_MENTION_RULE + '\n' + ITEM_EXACT_REF_RULE
         + '\n' + getPrompt('ITEM_COT_RULE', ITEM_COT_RULE) + '\n' + getPrompt('ITEM_EVOLUTION_CODEX', ITEM_EVOLUTION_CODEX)
-        + '\n' + EDIT_LANGUAGE_RULE + '\n' + EDIT_BY_ID_RULE   // #uid 编辑台：教会本阶段用 <edit> + 强制"改已有按ID、只新建全新"，根治重复条目
         + '\n' + EVO_REGISTER_GAINS_RULE   // 差分对账：所得必登(防漏)、失才删(防误删)、没变就别碰(防漂移)
         + stowedItemsRule()   // 已收纳(领地仓库/账户仓库)清单+勿补回背包铁则：根治"存进仓库又被补回背包"
         + (facilityGranted.length
@@ -304,13 +361,19 @@ export function createInventoryEvolution(ctx: InventoryContext) {
       const itemFeedback = buildItemFeedback(itemResults);
       // 手动批量的完整选区仍是核对范围。自动跨楼时，按每楼原回合查账，不能把参考历史当成本楼的漏登。
       const pendingFloors = schedule?.pending ?? [{ turn, content: schedule?.latest ?? narrative }];
+      const gains = pendingFloors.map(floor => ({ turn: floor.turn, names: gainedItems(floor.content) }));
+      const missingItems = () => gains.flatMap(floor => missingGains(floor.names, floor.turn, book, facilityGranted));
       const missingCurrency = () => pendingFloors.map(floor => {
         const story = !book.mvuMode && !book.mvu && floor.turn === turn ? withoutReviewedGrant(floor.content, turn) : floor.content;
         const feedback = detectUnregisteredCurrencyGains(story, floor.turn, k =>
           book.paid(k) || (floor.turn < turn && previouslyCredited(floor.turn, k)));
         return feedback && floor.turn < turn ? '【前' + (turn - floor.turn) + '回合正文】' + feedback : feedback;
       }).filter(Boolean).join('\n');
-      const feedback = [itemFeedback, missingCurrency()].filter(Boolean).join('\n\n');
+      const uncredited = missingItems(), currencyFeedback = missingCurrency();
+      const gainsOnly = uncredited.length && !itemFeedback && !currencyFeedback;
+      const gainFeedback = uncredited.length ? '本次核对范围内有到手记录，但未查到对应实物：' + uncredited.map(n => '「' + n + '」').join('、')
+        + '。核对原句和持有人，只补主角实际收到且未登记的物品，名称照抄。新增用 createItem，清单中已有实物的交接用 transferItem。不要为预告、回忆或重复提及补发。' : '';
+      const feedback = [itemFeedback, gainFeedback, currencyFeedback].filter(Boolean).join('\n\n');
       if (feedback) {
         const firstFailure = responseCheck.fail('部分物品更新未生效。' + feedback);
         if (corrected || (schedule && !schedule.take('item', '物品补漏'))) return pending();
@@ -318,18 +381,23 @@ export function createInventoryEvolution(ctx: InventoryContext) {
         setItemPhaseLog('物品阶段：修正未生效指令中…');
         const repairCheck = generationScope();
         try {
+          const repairFormat = variableJson ? variableFormat('物品') : '只输出修正后的 <upstore> 指令块，不要任何其它文字。';
           const { content: retry, finish } = repairCheck.watch(await apiChatFallback(chain, [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userContent },
             { role: 'assistant', content: reply },
-            { role: 'user', content: feedback + '\n\n只输出修正后的 <upstore>/<state> 指令块，不要任何其它文字。' },
-          ], { promptTask: 'itemRepair', extra: evolutionSampling(), signal, timeoutMs: variableTiming.timeoutMs, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs, requireContent: true, label: '物品补漏' }));
+            { role: 'user', content: feedback + '\n\n仅补未生效的变化，不重复上次成功的操作。' + repairFormat
+              + (gainsOnly ? '本次只允许补上述实物到 B1，禁止扣款、改动其他库存或重复发放。' : '') },
+          ], { ...(variableJson ? { extraForApi: jsonMode } : { promptTask: 'itemRepair' as const }),
+            extra: evolutionSampling(), signal, timeoutMs: variableTiming.timeoutMs, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs, requireContent: true, label: '物品补漏' }));
           if (!current() || signal?.aborted) return false;
           if (blockedOutput(finish)) throw Error('接口未提供可执行的物品补漏结果');
           if (lengthLimit(finish)) throw Error('物品补漏达到输出上限，未执行可能截断的指令');
           const cleanRetry = completeEvolutionCommands(standardBatch(retry, '物品'), '物品补漏', false, repairCheck.repairs);
+          if (gainsOnly) checkGainReply(cleanRetry, missingItems().filter(name => uncredited.includes(name)));
           const result = settle(cleanRetry, true);
           const remaining = buildItemFeedback(result.itemResults) ||
+            (missingItems().length && '物品补漏后仍未登记正文中的实物所得') ||
             (missingCurrency() && '物品补漏后仍未登记正文中的货币所得') ||
             (itemFeedback && !result.changed && '物品补漏未产生可核对的变更');
           if (remaining) {

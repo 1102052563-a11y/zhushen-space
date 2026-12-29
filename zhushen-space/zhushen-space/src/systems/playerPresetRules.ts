@@ -19,11 +19,16 @@ export function withoutAbilityRules(entries: PlayerPresetEntry[]) {
 }
 
 // 只替换已知原版条目。用户导入旧版时仅在发送副本上适配，保留用户修改、开关和顺序。
-const original145: Record<string, string> = {
+const original: Record<string, string> = {
   'player-equipment': 'da1a5b',
   'player-items': '3qifnp',
   'player-supreme-rules': 'at988u',
   'player-commands': 'jmesk8',
+  'player-trait-definition': '10y832j',
+  'player-cot-phase1': '15uamew',
+  'player-cot-phase1-male': '1b5jcmu',
+  'player-cot-phase3': 'fffrj2',
+  'standalone-player-trait-write-guard': '15bc361',
   'player-concurrent-guard': '161ur22',
   'player-output': '1a692bs',
   'player-columns': 'iwrkp3',
@@ -33,7 +38,9 @@ const original145: Record<string, string> = {
 };
 
 export function playerRuleContent({ identifier, content }: Pick<PlayerPresetEntry, 'identifier' | 'content'>) {
-  if (!Object.hasOwn(original145, identifier) || promptSig(content) !== original145[identifier]) return content;
+  if (!Object.hasOwn(original, identifier)) return content;
+  const signature = promptSig(content);
+  if (signature !== original[identifier] && !(identifier === 'player-commands' && signature === '18milye')) return content;
   switch (identifier) {
     case 'player-columns':
     case 'player-columns-male':
@@ -60,7 +67,29 @@ export function playerRuleContent({ identifier, content }: Pick<PlayerPresetEntr
       ].join('\n'));
     case 'player-commands':
       return content.replace('指令1 指令2 ...', 'deStatus("B1","已解除的状态名")')
-        .replace('- add("ID", {...})', '- add("B1", {...}) 仅用于旧版状态、背景、外观和生图标签\n- addStatus("B1", {...}) 或 deStatus("B1", "状态名")');
+        .replace('- add("ID", {...})', '- add("B1", {...}) 仅用于旧版状态、背景、外观和生图标签\n- addStatus("B1", {...}) 或 deStatus("B1", "状态名")')
+        .replace(/## addTalent\/deTalent 指令说明[\s\S]*?(?=## 技能书说明)/, [
+          '## addTalent/deTalent 指令说明（天赋）',
+          '新增或同名更新使用 addTalent("B1", {...})，名称用 name，成长等级用 level，评级用 rarity。只有正文确认永久失去、剥夺或融合消失才用 deTalent("B1","原名")。',
+          '按现有档案保留来源 source、类型 category、效果 effect、属性加成 attrBonus、描述 desc 和备注 note。本轮实际变化的字段按正文更新。',
+          '', '',
+        ].join('\n'));
+    case 'player-trait-definition':
+      return content.replace('，用于「不可重复类型」约束', '')
+        .replace(/## 硬性限制[\s\S]*$/, '## 新增依据\n只有正文明确激活、觉醒、获得或传承的天赋才可新增。普通训练、临时状态、装备加成不计入天赋。');
+    case 'player-cot-phase1':
+    case 'player-cot-phase1-male':
+    case 'player-cot-phase3':
+      return content.replace('且未达3个上限、无同类型冲突、有激活证据', '有明确激活证据')
+        .replace('评级提升（D→C→…）', '等级、效果、加成或评级明确成长')
+        .replace('最多3个、不可重复类型', '数量和类型不限')
+        .replace('先校验3个上限+不可重复category+激活证据', '先校验本轮觉醒或成长证据');
+    case 'standalone-player-trait-write-guard':
+      return [
+        '【主角天赋写入硬边界】只允许增量维护 B1 天赋，禁止整表替换。',
+        '新增需有本轮获得证据。已有天赋在首次登记时可补齐缺失字段，后续仅凭明确成长更新，按原名 addTalent，无需先删除。等级或效果成长不要求评级同时提高。',
+        '评级为 D/C/B/A/S/SS/SSS 或负面。普通使用、临时状态、训练和装备效果都不构成天赋变化。',
+      ].join('\n');
     case 'player-concurrent-guard':
       return [
         '# 主角演化输出约束',

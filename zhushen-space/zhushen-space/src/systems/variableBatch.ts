@@ -23,7 +23,7 @@ export function variableFormat(stage: VariableStage) {
   return standard + (stage === '主角'
     ? '逐项核对本楼结尾实际所在地点、外观、状态与档案。明确移动到新地点时，即使属性未变也要更新位置。不要把计划、回忆或他人的位置写入主角档案。主角赋值使用 {"op":"replace","path":"/世界/地点","value":"正文确认的地点"}。支持 ' + [...paths.keys()].join('、') +
       ' 或原有 B1 赋值键。数值增减用 delta 和有符号数字。角色函数首个参数固定 B1，repute 沿用维度、档名或变化量、依据三个参数。'
-    : '仅提交物品函数。按持有人和已有编号逐项核对实物的获得、吃掉、用尽或交接。已结清的往事、他人收支、未支付的报价和约定工钱不能重新记账。') +
+    : '仅提交物品函数。新物用 createItem，args 只放一个含 owner、acquisition 和 item 的对象，name、category、quantity 等写在 item 内。按持有人和已有编号逐项核对实物的获得、吃掉、用尽或交接。已结清的往事、他人收支、未支付的报价和约定工钱不能重新记账。') +
     '函数按原参数顺序和类型填写。仅示范结构，勿照抄示例值。' + (stage === '主角'
       ? '{"op":"call","name":"addStatus","args":["B1",{"name":"轻伤","duration":"1小时"}]}'
       : '{"op":"call","name":"consumeItem","args":[{"name":"止血药","quantity":1,"reason":"敷药"}]}') +

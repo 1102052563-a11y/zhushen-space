@@ -84,6 +84,27 @@ function names(label: string) {
   return new Map(verbs.split(' ').filter(Boolean).map(v => [v.toLowerCase(), v]));
 }
 
+// 常规主角预设有中英文两套字段说明。无名对象不能当成“未知天赋”写入，更不能让两条不同天赋合并。
+function playerTalentFields(args: unknown[], notes: Set<string>) {
+  const data = args[1];
+  if (args.length !== 2 || args[0] !== 'B1' || !plain(data)) throw Error('主角天赋需要 B1 和一个天赋对象');
+  const aliases: Record<string, string> = {
+    名称: 'name', 天赋名: 'name', 天赋名称: 'name', 等级: 'level', 品级: 'rarity', 评级: 'rarity',
+    类型: 'category', 类别: 'category', 来源: 'source', 效果: 'effect', 属性加成: 'attrBonus',
+    描述: 'desc', 简描: 'desc', 备注: 'note',
+  };
+  for (const [key, field] of Object.entries(aliases)) {
+    if (!Object.hasOwn(data, key)) continue;
+    if (Object.hasOwn(data, field) && data[field] !== data[key]) throw Error('天赋字段冲突 ' + field);
+    data[field] = data[key];
+    delete data[key];
+    notes.add('规范主角天赋字段 ' + field);
+  }
+  const name = data.name ?? data['0'];
+  if (typeof name !== 'string' || !name.trim()) throw Error('缺少主角天赋名称 name');
+  if (typeof data.level === 'number') data.level = String(data.level);
+}
+
 function itemFields(op: string, args: unknown[], notes: Set<string>) {
   const root = args[0];
   if (!plain(root) || args.length !== 1) throw Error('物品参数必须是单个对象');
@@ -269,6 +290,7 @@ function commands(body: string, label: string, tag: string, notes: Set<string>, 
       try {
         args = readArgument('[' + stmt.slice(start, close) + ']', op, first);
         if (!Array.isArray(args) || !args.length) throw Error('缺少参数');
+        if (/主角/.test(label) && (op === 'addTalent' || op === 'addTrait')) playerTalentFields(args, notes);
         if (items.split(' ').includes(op)) {
           // 正文旧协议允许省略入账方向。原本合法的英文 JSON 交还既有账本处理，修复不重新解释它。
           const legacy = /正文/.test(label) && (op === 'transferCurrency' || op === 'transferSpiritStones')

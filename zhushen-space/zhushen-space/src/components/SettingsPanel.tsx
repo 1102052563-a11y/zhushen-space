@@ -2109,7 +2109,7 @@ function PhaseSchedSection(variableMode: VariableModeSettingsProps) {
       </section>
       <section className="pref-card pref-history">
         <h3>每回合自动演化上限</h3>
-        <p>主角、物品、NPC 和宠物共用额度。每发起一个模型任务用一次。</p>
+        <p>主角、物品、NPC 和宠物共用额度。每发起一个模型任务用一次。正文明确写了获得物品或天赋成长，但返回缺项时，对应阶段最多再核对一次，也计入额度。</p>
         <div className="pref-history-controls">
           <div role="group" aria-label="自动演化常用上限">
             {[2, 4, 6, 0].map(n => <button key={n} type="button" aria-pressed={limit === n}

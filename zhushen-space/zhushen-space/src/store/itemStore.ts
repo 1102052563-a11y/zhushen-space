@@ -787,7 +787,14 @@ export const useItems = create<ItemState>()(
         })),
 
       smartFilterEntries: () => {
-        // 精确匹配名称：只保留以下条目，其余全部禁用
+        // 内置条目按稳定 ID 识别。新版调整了名称，旧版和第三方预设仍保留名称匹配。
+        const KEEP_IDS = new Set([
+          'im-identity', 'im-scene', 'standalone-original-canon-guidance-boundary', 'im-characters',
+          'standalone-item-fixed-template', 'im-item-rules', 'standalone-item-learned-ability-boundary',
+          'standalone-item-stack-unit-boundary', 'im-operation-rules', 'standalone-container-consume-selfcheck',
+          'im-lightweight-multi-slot-mandatory', 'im-existing-character-completion-boundary',
+          'player-pricing-system', 'standalone-item-spirit-stone-currency', 'im-output',
+        ]);
         const KEEP_NAMES = new Set([
           '身份定义',
           'Standalone 物品装备固定条目模板',
@@ -837,7 +844,7 @@ export const useItems = create<ItemState>()(
           settings: {
             ...s.settings,
             entries: s.settings.entries.map((e) => {
-              const isKeep = KEEP_NAMES.has(e.name);
+              const isKeep = KEEP_IDS.has(e.identifier) || KEEP_NAMES.has(e.name);
               if (isKeep) kept++;
               return { ...e, enabled: isKeep };
             }),

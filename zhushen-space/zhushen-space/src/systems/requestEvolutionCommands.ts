@@ -1,10 +1,11 @@
 import type { ApiConfig } from '../store/settingsStore';
+import { talentSupplement } from './playerTalentReview';
 import { useSettings } from '../store/settingsStore';
 import { apiChatFallback, currentApiSignal } from './apiChat';
 import { blockedOutput, isModelServiceError, lengthLimit, serviceErrorReason, variableTiming } from './completionStatus';
 import { completeEvolutionCommands, evolutionReply, evolutionSampling, type EvolutionGuard } from './evolutionRequest';
 import type { EvolutionContext } from './evolutionSchedule';
-import { generationLog, type generationScope } from './generationDiagnostics';
+import { generationLog, generationScope } from './generationDiagnostics';
 import { emptyVariableResponse, repairEndpoint, repairVariableOutput } from './variableRepair';
 import { jsonMode, standardBatch, variableFormat } from './variableBatch';
 import { isVariableRefusal, variableRefusalReason } from './mvu/refusal';
@@ -18,10 +19,10 @@ export async function requestEvolutionCommands(stage: '主角' | '物品', chain
   const json = useSettings.getState().variableJson;
   const extra = evolutionSampling();
   const label = stage + '演化';
-  const fields = '档案变更请直接对 character.B1 的字段赋值。身份用 identity.role，外观用 appearance，生图标签用 imageTags。不要把阶位、等级和身份拼在 add 的数字列 2 里。主角没有战斗开关，勿写第 31 列、battleState 或 inCombat。地点只写一次。';
+  const fields = '档案变更请直接对 character.B1 的字段赋值。身份用 identity.role，外观用 appearance，生图标签用 imageTags。不要把阶位、等级和身份拼在 add 的数字列 2 里。主角没有战斗开关，勿写第 31 列、battleState 或 inCombat。地点只写一次。主角天赋的首次登记和已确认的同名成长分别用 addTalent，首个参数为 "B1"，第二个参数为含 name、level、rarity、source、effect 的对象。只使用技能或天赋不算升级。';
   const contract = json ? variableFormat(stage) + (player ? fields : '') : player
     ? '按原协议逐行输出主角指令。位置赋值格式为 character.B1.location = "正文已确认的具体地点"。赋值写入 <state>，角色函数写入 <upstore>。禁止用冒号摘要和物品清单代替指令。没有变化时交空块。' + fields
-    : '只在 <upstore> 内逐行输出合法物品函数，参数使用双引号 JSON。无变化时交空块。';
+    : '只在 <upstore> 内逐行输出合法物品函数，参数使用双引号 JSON。逐件检查新到手的实物、已有库存数量增减、消耗和转交。确认全部已入账或没有变化时才交空块。';
   let sent = [{ role: 'system', content: system }, { role: 'user', content: user + '\n' + contract }];
   const first = scope.watch(await apiChatFallback(chain, sent, {
     label, promptTask: json ? undefined : player ? 'playerEvolution' : 'itemEvolution',
@@ -77,5 +78,28 @@ export async function requestEvolutionCommands(stage: '主角' | '物品', chain
     const parsed = parse(fixed.content);
     if (failed) generationLog.recovered([failed]);
     return { ...parsed, reply: fixed.content, corrected: true };
+  }
+}
+
+/** 首答已经通过校验。补漏只接受点名的天赋，不能让补漏失败撤销首答或重放其它变化。 */
+export async function requestTalentSupplement(chain: ApiConfig[], system: string, user: string, names: string[],
+  signal?: AbortSignal) {
+  const json = useSettings.getState().variableJson;
+  const scope = generationScope('主角天赋补漏');
+  const format = json ? variableFormat('主角') : '只在一个 <upstore> 块内逐行写函数，参数用双引号 JSON。';
+  const review = '本次只复核主角天赋 ' + JSON.stringify(names) +
+    '。仅对正文已确认的觉醒、进阶或开局选定天赋的缺项提交同名 addTalent("B1", {...})。' +
+    '保留原有效果和加成，分别写清 level、rarity、effect 和 source。无依据时交空结果。不得提交其它变化。';
+  try {
+    const reply = scope.watch(await apiChatFallback(chain, [
+      { role: 'system', content: system }, { role: 'user', content: user + '\n' + format + '\n' + review },
+    ], { label: '主角天赋补漏', singleAttempt: true, requireContent: true, extra: evolutionSampling(), signal,
+      firstByteTimeoutMs: variableTiming.firstByteTimeoutMs, timeoutMs: variableTiming.timeoutMs, ...(json ? { extraForApi: jsonMode } : {}) }));
+    if (signal?.aborted) return;
+    if (blockedOutput(reply.finish) || lengthLimit(reply.finish)) throw Error('未收到完整的天赋补漏结果');
+    const valid = completeEvolutionCommands(standardBatch(reply.content, '主角'), '主角天赋补漏', false, scope.repairs);
+    return talentSupplement(valid, names);
+  } catch (error) {
+    if (!signal?.aborted) scope.fail(error);
   }
 }
