@@ -1,0 +1,139 @@
+html {
+  --feedback-ease:cubic-bezier(.18,.8,.22,1);
+  --feedback-snap:cubic-bezier(.18,.88,.36,1);
+  --feedback-accent:rgb(var(--c-god));
+}
+html :is(.gn-item,.quick-shelf>button,.turn-strip>button,.turn-tools button,.action-composer>button,.shelf-popover button,[data-sheet=history] button):focus-visible {
+  outline: 2px solid rgb(var(--c-god)/.86);outline-offset:-2px
+}
+
+html .turn-strip button[aria-haspopup=dialog]:has(.text-amber-300) {border-color:rgb(var(--c-gold)/.34);background-color:rgb(var(--c-gold)/.045)}
+html .turn-strip button[aria-haspopup=dialog]:has(.text-amber-300):is(:hover,:focus-visible) {border-color:rgb(var(--c-gold)/.72);background-color:rgb(var(--c-gold)/.09)}
+html .turn-strip button[aria-haspopup=dialog] {position:relative}
+html .turn-strip button[aria-haspopup=dialog]::after {
+  content:"";pointer-events:none;position:absolute;left:8%;right:8%;bottom:-1px;height:1px;
+  background:linear-gradient(to right,transparent,rgb(var(--c-gold)),transparent);opacity:0;transform:scaleX(0)
+}
+html .quick-shelf>button {position:relative}
+html .quick-shelf>button::after {
+  content:"";position:absolute;left:9px;right:9px;bottom:0;background:var(--feedback-accent);
+  opacity:0;transform-origin:left;transform:scaleX(.06);height:1px;pointer-events:none
+}
+html .quick-shelf>button[aria-expanded=true]::after {transform:scaleX(1);opacity:.75}
+html .shelf-popover input:focus-visible,
+html .shelf-popover select:focus-visible {outline:1px solid rgb(var(--c-god)/.75);outline-offset:0}
+html dialog[data-sheet=history] li span[aria-label=新值] {color:rgb(var(--c-gold))}
+html dialog[data-sheet=history] article:has(>div .text-amber-300) {border-color:rgb(var(--c-gold)/.35)}
+html .action-composer:focus-within {border-color:rgb(var(--c-god)/.62);box-shadow:0 0 0 2px rgb(var(--c-god)/.09)}
+
+html .action-composer textarea {caret-color:rgb(var(--c-god))}
+
+@media(hover:hover) {
+  html .gn-item:hover .nav-ico {transform:translateX(1px);color:var(--feedback-accent)}
+  html .gn-item:hover .gn-label {color:var(--feedback-accent)}
+  html .action-composer>button[data-action=send]:enabled:hover>svg {transform:translate(1.5px,-1.5px)}
+  html .shelf-popover [data-open-detail]:hover {background-color:rgb(var(--c-god)/.08)}
+  html dialog[data-sheet=history] article li:hover {background-color:rgb(var(--c-god)/.035)}
+}
+@keyframes shelf-open {
+ from{opacity:0;transform:translateY(-6px) scale(.985)}
+ to{opacity:1;transform:none}
+}
+@keyframes receipt-open {
+ from{opacity:0;transform:translateY(14px) scale(.975)}
+ to{opacity:1;transform:none}
+}
+@keyframes veil-open {from{opacity:0}to{opacity:1}}
+@keyframes signal-line {
+ 0%{transform:scaleX(.03);opacity:0} 18%{opacity:.95} 55%{transform:scaleX(1);opacity:1} 100%{opacity:0;transform:scaleX(1)}
+}
+@media(prefers-reduced-motion:no-preference) {
+ html .game-shell :is(.gn-heading,.gn-item,.quick-shelf>button,.turn-strip>button,.turn-tools button,.action-composer>button,.shelf-popover button,.dossier-tools button,.dossier-stat button,.dossier-vital-tools button,.game-mast>div>button),
+ html dialog[data-sheet=history] :is(button,select) {
+  transition:background-color .13s,border-color .14s,color .13s,box-shadow .14s,scale .1s var(--feedback-snap),opacity .14s,filter .12s
+ }
+ html .game-shell :is(.gn-heading,.gn-item,.quick-shelf>button,.turn-strip>button,.turn-tools button,.action-composer>button,.shelf-popover button,.dossier-tools button,.dossier-stat button,.dossier-vital-tools button,.game-mast>div>button):enabled:active,
+ html dialog[data-sheet=history] button:enabled:active {scale:.965;transition-duration:80ms}
+ html :is(.gn-heading>svg,.quick-shelf>button>svg:last-child,.turn-strip>button[aria-expanded]>svg:last-child,.nav-ico,.action-composer>button[data-action=send]>svg) {transition:transform .2s var(--feedback-ease),color .13s}
+ html .quick-shelf>button::after {transition:opacity .15s,transform .22s var(--feedback-ease)}
+ html .quick-shelf .shelf-popover {transform-origin:top left;animation:shelf-open .19s var(--feedback-ease) both}
+ html .turn-strip button[aria-haspopup=dialog].turn-confirmed::after {animation:signal-line .76s var(--feedback-ease)}
+ html dialog[data-sheet=history][open] {transform-origin:50% 75%;animation:receipt-open .24s var(--feedback-ease)}
+ html dialog[data-sheet=history][open]::backdrop {animation:veil-open .17s ease-out}
+ html .gn-item .gn-label,html dialog[data-sheet=history] li {transition:color .13s,background-color .14s}
+ html .action-composer {transition:box-shadow .18s,border-color .14s}
+ html .dossier-gauges .barfill {transition:width .32s var(--feedback-ease)}
+}
+
+/* 只对当前操作的前景元素做反馈，乐园图层、品级底纹及布局沿用各面板。 */
+html :is(.eq-board,.bp-window,[data-sheet=Character],.atlas-world-card,.atlas-world-config,[data-sheet=ItemDetail]) :is(button,input,select):focus-visible{
+  outline:2px solid rgb(var(--c-gold)/.88);outline-offset:-3px
+}
+html [data-sheet=Character] .forge-ability-head[aria-expanded=true]>svg{color:rgb(var(--c-gold))}
+html [data-sheet=Character] .forge-ability:has(>.forge-ability-head[aria-expanded=true]){
+  border-color:color-mix(in srgb,rgb(var(--c-gold)) 58%,rgb(var(--c-edge)))
+}
+html [data-sheet=Character] .forge-ability:has(>.forge-ability-head[aria-expanded=true]) .ability-values-preview dd,
+html [data-sheet=Character] .forge-ability:has(>.forge-ability-head[aria-expanded=true]) [aria-label="条件触发数值"] .ability-values-grid dd{color:rgb(var(--c-gold))}
+html [data-sheet=Character] .forge-ability .forge-blurb{color:color-mix(in srgb,rgb(var(--c-dim)) 74%,rgb(var(--c-ink)))}
+html .bp-window .bp-tile[data-selected=true]{outline:1px solid rgb(var(--c-god)/.73);outline-offset:-2px}
+html .bp-window .bp-batch .bp-line>span:first-child{color:rgb(var(--c-gold))}
+html .bp-find:focus-within{border-color:rgb(var(--c-gold)/.78)}
+html .atlas-world-config button[aria-pressed=true]{border-color:rgb(var(--c-god)/.85)}
+html .atlas-world-card button[aria-label^="查看第 "]{position:relative}
+html .atlas-world-card button[aria-label^="查看第 "]::before{
+ content:"";position:absolute;inset:-7px -2px
+}
+html .atlas-world-card button[aria-label^="查看第 "].bg-god{outline:1px solid rgb(var(--c-god)/.48);outline-offset:3px}
+html .atlas-world-card button[aria-label^="查看第 "]:focus-visible{outline-offset:2px}
+html .atlas-world-card .atlas-world-title :where(.tracking-widest){color:color-mix(in srgb,rgb(var(--c-god)) 72%,rgb(var(--c-ink)))}
+html .atlas-world-card .atlas-reader>div:focus-within{border-top-color:rgb(var(--c-god)/.45)}
+html .atlas-world-config button[aria-label^="移除第 "]{position:relative}
+html .atlas-world-config button[aria-label^="移除第 "]::before{content:"";position:absolute;inset:0 -4px}
+@media(hover:hover) and (pointer:fine){
+ html .bp-open:hover .bp-glyph{scale:1.07}
+ html .bp-window .bp-tile:has(.bp-open:hover){border-color:rgb(var(--c-gold)/.68)}
+ html [data-sheet=Character] .forge-ability-head:hover>svg{color:rgb(var(--c-gold))}
+ html [data-sheet=Character] .forge-ability:has(>.forge-ability-head:hover){border-color:rgb(var(--c-gold)/.68)}
+ html .atlas-world-card button.rounded-full:hover{color:rgb(var(--c-gold));border-color:rgb(var(--c-gold)/.72)}
+}
+@media(prefers-reduced-motion:no-preference){
+ html :is(.bp-window button,.eq-board button,[data-sheet=Character] .forge-ability-head,[data-sheet=Character] .forge-strip button,.atlas-world-config button,.atlas-world-card button,[data-sheet=Character] .forge-ability,.bp-tile,.bp-find,[data-sheet=Character] .forge-ability-head>svg){
+  transition-property:scale,border-color,outline-color,color,box-shadow,background-color,opacity;
+  transition-duration:140ms;transition-timing-function:var(--feedback-ease)
+ }
+ html [data-sheet=Character] .forge-ability-head>svg{transition:transform 220ms var(--feedback-ease),color 160ms}
+ html :is(.eq-slot,.eq-styles button,.bp-tabs button,.bp-categories button,.bp-open,.bp-control,[data-sheet=Character] .forge-strip button,[data-sheet=Character] .forge-ability-head,.atlas-world-card button:not([aria-label^="查看第 "]),.atlas-world-config button):active:not(:disabled){scale:.975;transition-duration:65ms}
+ html .eq-look:not([data-motion=false]) .eq-side .eq-pin::before{transform-origin:left center;transition:scale .18s var(--feedback-ease),opacity .18s}
+ html .eq-look:not([data-motion=false]) .eq-side.eq-right .eq-pin::before{transform-origin:right center}
+ html .eq-look:not([data-motion=false]) .eq-side .eq-pin[data-on=true]::before{animation:point-seam .26s var(--feedback-ease)}
+ html .eq-look:not([data-motion=false]) .eq-side .eq-pin[data-on=true]::after{animation:point-contact .3s 65ms var(--feedback-ease)}
+ html .eq-board:not(:has([data-motion=false])) .eq-reading{animation:read-slot .18s var(--feedback-ease)}
+ html .eq-board:not(:has([data-motion=false])) .eq-pin[data-on=true] .eq-slot .item-icon,html .bp-open:focus-visible .bp-glyph{scale:1.07}
+ html :is(.eq-slot .item-icon,.bp-glyph){transition:scale 220ms var(--feedback-ease)}
+ html .bp-tile[data-selected=true] .bp-check{animation:tick-settle .27s var(--feedback-snap)}
+ html .bp-window .bp-batch{animation:read-slot .19s var(--feedback-ease)}
+ html .atlas-world-config button[aria-pressed=true]{animation:tick-settle .23s var(--feedback-ease)}
+ html .atlas-world-card button[aria-label^="查看第 "].bg-god{animation:tick-settle .26s var(--feedback-ease)}
+ html [data-sheet=Character] .forge-ability:has(.forge-ability-detail) .ability-values-head strong::before{animation:point-contact .3s .06s var(--feedback-ease)}
+}
+@keyframes point-seam{from{scale:.18 1;opacity:.2}to{scale:1 1;opacity:1}}
+@keyframes point-contact{0%{scale:.74}45%{scale:1.36}100%{scale:1}}
+@keyframes read-slot{from{translate:0 4px;opacity:.25}to{translate:0 0;opacity:1}}
+@keyframes tick-settle{0%{scale:.91}52%{scale:1.037}100%{scale:1}}
+
+/* 临时标线与数字覆盖层不参与排版和点击。 */
+.feedback-mark { position:fixed; pointer-events:none; z-index:61; background-color:rgb(var(--c-gold)); border-radius:2px }
+.dossier-gauges > button > div:has(>div>.barfill) > div:last-child,
+.dossier-gauges > button > div:has(>div>.barfill) > div:first-child > span:last-child { position:relative }
+.dossier-gauges .feedback-counting { color:transparent; text-shadow:none }
+.feedback-reel,.feedback-delta,.feedback-loss { position:absolute; pointer-events:none; user-select:none }
+.feedback-reel { inset:0; display:flex; justify-content:flex-end; white-space:pre; overflow:hidden; font:inherit }
+.feedback-reel > i { font:inherit; position:relative; flex:none }
+.feedback-reel > i > i { position:absolute; left:0; font:inherit }
+.feedback-loss { top:0; bottom:0; background-color:rgb(252 192 133); border-radius:0 7px 7px 0; transform-origin:0 50% }
+.feedback-delta { white-space:nowrap; top:0; right:calc(100% + 12px); font:600 13px/1.2 var(--app-font); color:#ff9b8e }
+@media(prefers-reduced-motion:reduce) {
+ html :is(.nav-ico,.action-composer>button[data-action=send] svg,.bp-open .bp-glyph,.eq-slot .item-icon) { translate:none;scale:none }
+ html .gn-item:hover .nav-ico,html .action-composer>button[data-action=send]:enabled:hover>svg { transform:none }
+}

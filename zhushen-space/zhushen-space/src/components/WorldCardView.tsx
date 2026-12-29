@@ -1,4 +1,5 @@
 import './AtlasViews.css';
+import { useWorldReader } from './interactionFeedback';
 import { useState } from 'react';
 import { type WorldOption } from './WorldSelector';
 
@@ -46,6 +47,7 @@ export default function WorldCardView({ error, entering, blockedReason, cancelGe
   onProfQuestsChange?: (index: number, world: WorldOption, text: string) => void;   // ✎ 手动编辑职业任务文本（写回上层 profQuests 状态·带入时即用改后内容）
 }) {
   const world = worlds[index];
+  const reader = useWorldReader(index, world.name);
   const waitingFor = [genBusy && '世界观', profBusy && '职业任务'].filter(Boolean).join('和');
   const reason = waitingFor ? waitingFor + '生成中，完成后可进入世界。' : blockedReason;
   const [editing, setEditing] = useState(false);
@@ -165,7 +167,7 @@ export default function WorldCardView({ error, entering, blockedReason, cancelGe
           </div>
 
           {/* ── 可滚动正文 ── 编辑模式下展示全部字段（含空字段，便于补写）；浏览模式只显示非空字段 */}
-          <div className="atlas-reader flex-1 overflow-y-auto min-h-0 divide-y divide-edge/40">
+          <div ref={reader} className="atlas-reader flex-1 overflow-y-auto min-h-0 divide-y divide-edge/40">
             {SECTIONS.filter((s) => s.contentOnly ? world[s.key] : (editing || world[s.key])).map((s) => (
               <CardSection
                 key={s.key}
