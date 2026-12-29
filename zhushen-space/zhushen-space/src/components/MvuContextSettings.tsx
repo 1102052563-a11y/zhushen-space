@@ -139,7 +139,7 @@ export default function MvuContextSettings({ disabled, forNewGame }: { disabled:
       <h3><GameGlyph name="book" size={19} />MVU 上下文管理</h3>
       <Switch field="enabled" label="智能压缩" />
     </div>
-    <p>以下各项从第 1 回合起分别生效，独立于智能压缩、字符预算和开局完整回合数。</p>
+    <p>第 1 回合完整发送主角和 NPC 档案、装备与更新规则，不受字符预算限制。以下选项从第 2 回合起生效，独立于智能压缩、字符预算和开局完整回合数。</p>
     <Switch field="dynamicRules" label="按需发送更新规则"
       hint="按本轮行动和剧情选择建档示例与更新规则。关闭后恢复固定规则。" />
     {options.dynamicRules && <Switch field="sceneRules" label="按场景调整规则详略"
@@ -166,7 +166,7 @@ export default function MvuContextSettings({ disabled, forNewGame }: { disabled:
     {budget > 0 && <>
       <div className="mvc-modes" role="group" aria-label="试用开局完整发送回合数">
         {([100, 3, 0] as const).map(n => <button key={n} type="button" aria-pressed={n === fullTurns}
-          onClick={() => trialMvuFullTurns(n)}><b>{n} 回合</b><small>{n ? '第 ' + (n + 1) + ' 回合起压缩' : '开局即压缩'}</small></button>)}
+          onClick={() => trialMvuFullTurns(n)}><b>{n} 回合</b><small>第 {Math.max(2, n + 1)} 回合起压缩</small></button>)}
         <button type="button" disabled={previous === undefined} onClick={() => trialMvuFullTurns()}>
           <b>恢复原值</b><small>{previous === undefined ? '本次会话' : previous + ' 回合'}</small>
         </button>
@@ -175,7 +175,7 @@ export default function MvuContextSettings({ disabled, forNewGame }: { disabled:
         <NumberField field="fullTurns" label="开局完整发送变量" unit="回合" />
         <NumberField field="maxChars" label="自定义软上限" unit="字符" />
       </div>
-      <p className="mvc-note">从第 {count(fullTurns + 1)} 回合起压缩变量，目标 {count(budget)} 字符。
+      <p className="mvc-note">从第 {count(Math.max(2, fullTurns + 1))} 回合起压缩变量，目标 {count(budget)} 字符。
         {maxChars ? '自定义值优先，填 0 恢复所选模式的推荐值。' : '软上限填 0 时采用模式推荐值。'}</p>
       <details className="mvc-advanced">
         <summary>调整各类资料与唤醒规则</summary>

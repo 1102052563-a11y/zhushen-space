@@ -5,6 +5,7 @@ import { useComposer } from '../store/composerStore';
 import { useDice } from '../store/diceStore';
 import { useMp } from '../store/multiplayerStore';
 import { useSettings } from '../store/settingsStore';
+import { isMvuMode } from '../store/variableMode';
 import { commitStoryHistory, runAutoDice, storyActorKey, type AutoDiceOut } from './autoDice';
 import { repeatsFailedCheck, storyContext } from './storyTurn';
 import { captureBackground } from './backgroundTasks';
@@ -150,6 +151,18 @@ export function useActionSender(session: Session) {
       const { connected, effectiveText } = route;
 
       const history = messagesRef.current;
+      // 继续发送会替换首轮重算快照。保留草稿和快照，先让玩家修正这次建档。
+      // 没有匹配快照的旧档无法重算，不能把玩家困在旧楼。
+      const latest = history.at(-1);
+      if (!connected && !sendOpts.replay && latest?.role === 'assistant' && latest.mvu?.pending &&
+          isMvuMode() && state.turnCountRef.current === 1) {
+        const anchor = state.replayAnchor.current;
+        if (anchor?.opening && anchor.mvuBefore && anchor.id === latest.id && anchor.displayed === latest.content) {
+          stopAutoAdvance();
+          setGenError('首轮 MVU 建档尚未完成。请先展开「MVU 结算」，重 Roll MVU 或修正本楼变量，再发送下一轮行动。');
+          return;
+        }
+      }
       const diceSettings = useDice.getState().settings;
       if (!connected && !sendOpts.replay && diceSettings.enabled && diceSettings.autoMode &&
           repeatsFailedCheck(history, text, turnImages, diceSettings.mode, storyActorKey)) {

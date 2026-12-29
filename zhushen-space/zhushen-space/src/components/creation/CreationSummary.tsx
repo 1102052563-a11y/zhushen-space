@@ -9,14 +9,6 @@ function names(entries: unknown[] | undefined, fallback: string) {
     ? entry.name + (fallback === '物品' ? ' ×' + startingQuantity('quantity' in entry ? entry.quantity : 1) : '') : fallback).join('、') || '（无）';
 }
 
-// 与封面共用“下次新游戏”。返回修改时保留，确认开始时由 beginGameVariableMode 消耗。
-function NewGameMode({ busy }: { busy: boolean }) {
-  const single = useMp(s => supportsVariableMode(s.status));
-  const separate = useSettings(s => s.mvuSeparate);
-  const { mode, setMode } = useNextGameVariableMode();
-  return <CreationModeSelector {...{ busy, single, separate, mode, setMode }} />;
-}
-
 type CreationModeProps = ReturnType<typeof useNextGameVariableMode.getState> & {
   busy: boolean; single: boolean; separate: boolean;
 };
@@ -46,6 +38,11 @@ export function CreationModeSelector({ busy, single, separate, mode, setMode }: 
 }
 
 export default function CreationSummary({ data, used, busy = false }: { data: CreationData; used: number; busy?: boolean }) {
+  // 与封面共用“下次新游戏”。返回修改时保留，确认开始时由 beginGameVariableMode 消耗。
+  const single = useMp(s => supportsVariableMode(s.status));
+  const separate = useSettings(s => s.mvuSeparate);
+  const { mode, setMode } = useNextGameVariableMode();
+  const assignTalent = single && mode === 'mvu';
   const rows: [string, string][] = [
     ['游戏难度', data.difficulty + '（' + data.points + ' 属性点）'],
     ['所属乐园', data.paradise],
@@ -61,12 +58,12 @@ export default function CreationSummary({ data, used, busy = false }: { data: Cr
     ['基底外观', data.appearance],
     ['契约者ID', data.contractId || '随机分配'],
     ['六维属性', ATTRS.map(a => a.label + data.attrs[a.key]).join(' / ') + '（已用 ' + used + '/' + data.points + '）'],
-    ['天赋', formatCreationTalent(data) || '（无）'],
+    ['天赋', formatCreationTalent(data) || (assignTalent ? '入园时由乐园分配' : '（无）')],
     ['携带物品', names(data.startItems, '物品')],
     ['随行人物', names(data.companions, '随从')],
   ];
   return <div className="mx-auto max-w-2xl space-y-4">
-    <NewGameMode busy={busy} />
+    <CreationModeSelector {...{ busy, single, separate, mode, setMode }} />
     {used < data.points && <p className="rounded-lg border border-gold/30 bg-gold/5 px-3 py-2.5 text-sm text-gold">
       还有 {data.points - used} 点未分配。可返回修改，也可按当前属性进入乐园。
     </p>}

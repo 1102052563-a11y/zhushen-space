@@ -20,7 +20,7 @@ it('演化调度可切换四套本地校验模式，忙时禁用，设置搜索�
   }));
   useSettings.getState().setMvuGuardMode('native');
   expect(renderCurrent()).toMatch(/<button[^>]*aria-pressed="true"[^>]*data-mvu-guard="native"/);
-  expect(renderCurrent()).toContain('无本地审核与拦截');
+  expect(renderCurrent()).toContain('除首轮建档完整性检查外');
   useSettings.setState({ mvuGuardMode: 'lenient' });
   const lenient = renderCurrent();
   expect(lenient).toContain('MVU 本地校验模式');

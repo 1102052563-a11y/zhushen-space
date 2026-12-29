@@ -36,7 +36,6 @@ export function ConversationHistory({
           mvuBlockReason={last && msg.mvu ? row.mvuBlockReason : undefined}
           onRepairMvu={last && msg.mvu?.pending ? row.onRepairMvu : undefined}
           onApplyEditedMvu={last && (msg.mvu?.pending || msg.mvu?.issues?.length) ? row.onApplyEditedMvu : undefined}
-          onFillMvuProfiles={last && msg.mvu ? row.onFillMvuProfiles : undefined}
           storyImgBusy={busyStoryIds.has(msg.id)} />
       )}>
         {empty && !generating && !error && (

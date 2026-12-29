@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { useNextGameVariableMode, useVariableMode } from '../store/variableMode';
 import { createDraft, resolveCreation } from './characterCreation';
 import { buildOpening } from './creationOpening';
+import { prepareCreation } from './creationSession';
 
 const hero = resolveCreation({
   ...createDraft(), name: '林$&', personality: '沉着', personalityDetail: '先观察再行动',
@@ -30,5 +32,52 @@ describe('创角开场白', () => {
     const empty = resolveCreation(createDraft());
     expect(buildOpening(empty, '${talentFull} ${contractId}')).toBe('（无） 随机分配中');
     expect(buildOpening(empty)).toContain('> 初始天赋：（未觉醒）\n> 契约者编号：随机分配中');
+  });
+
+  it('MVU 内置开场在入园当轮分配初始天赋，沿用未命名的天赋设定', () => {
+    const draft = { ...createDraft(), prevProfession: '木匠', talentEffect: '辨别木材的纹理', talentRarity: 'B' };
+    const opening = buildOpening(resolveCreation(draft), '  ', true);
+    expect(opening).toContain('由乐园根据你的来历、性格和六维属性，在本次入园时分配一项');
+    expect(opening).toContain('木匠');
+    expect(opening).toContain('品级：B');
+    expect(opening).toContain('辨别木材的纹理');
+    expect(opening).toContain('印记显示乐园刚刚分配的契约者编号');
+    expect(opening).toContain('名称、品级、类型、等级、来源、效果、属性加成、描述和备注');
+    expect(opening).not.toMatch(/未觉醒|等待在试炼中显现|随机分配中|待你在后续描写中确立/);
+  });
+
+  it('MVU 保留自选天赋和编号，只展示完整档案，不要求再分配或发动天赋', () => {
+    const opening = buildOpening(hero, undefined, true);
+    expect(opening).toContain(talent);
+    expect(opening).toContain('「夜视」已登记');
+    expect(opening).toContain('契约者编号：K-8 已写入');
+    expect(opening).toContain('查看档案不会发动天赋');
+    expect(opening).not.toContain('分配一项');
+    expect(buildOpening({ ...hero, talentEffect: '', talentDesc: '' }, undefined, true))
+      .not.toContain('等待在试炼中显现');
+  });
+
+  it('MVU 自定义开场仍仅替换原有占位符', () => {
+    const template = '${主角名} 的天赋尚未觉醒。${天赋全文}';
+    const data = { ...hero, talentName: '' };
+    expect(buildOpening(data, template, true)).toBe('林$& 的天赋尚未觉醒。（无）');
+  });
+
+  it('准备开局遵循下一局的变量模式，不消费选择，也不受旧档影响', () => {
+    const empty = resolveCreation(createDraft());
+    const previous = useVariableMode.getState();
+    const next = useNextGameVariableMode.getState();
+    try {
+      previous.setMode('standard');
+      next.setMode('mvu');
+      expect(prepareCreation(empty).opening).toContain('乐园已为你分配一项初始天赋');
+      expect(useNextGameVariableMode.getState().mode).toBe('mvu');
+      previous.setMode('mvu');
+      next.setMode('standard');
+      expect(prepareCreation(empty).opening).toBe(buildOpening(empty));
+    } finally {
+      previous.setMode(previous.mode);
+      next.setMode(next.mode);
+    }
   });
 });

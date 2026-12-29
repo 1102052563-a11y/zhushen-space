@@ -4,25 +4,18 @@ const { openSettlement } = require('./verify-mvu-ui.cjs');
 const assert=require('node:assert/strict');
 const {openGame,read,run}=require('./verify-domain-common.cjs');
 const marker='drpg-unfinished-turn-v1';
-const look='抬手推了推滑下鼻梁的眼镜|蓝布医袍外系着浅色束带|诊室门边|身材清瘦，站得笔直|圆框眼镜下眉眼清秀';
-const personality='看诊时耐心听人把话说完，再逐条追问不清楚的地方。碰到旁人催促，她会先安抚病人。';
-const motive='她想先弄清眼前侦察兵的伤处，再决定该取哪种敷料。';
+const {openingHero,physician}=require('./verify-mvu-opening.cjs');
 async function scenario(browser,mode){
   let calls=0;
   const game=await openGame(browser,{
     keys:['drpg-misc','drpg-player-evo','drpg-npc'],models:['text'],
     progress:s=>({turn:read(s,'drpg-misc').turnCount, job:read(s,'drpg-player-evo').profile?.profession,
       npc:Object.values(read(s,'drpg-npc').npcs??{}).find(n=>n.name==='叶青')}),
-    respond:({prompt})=>{
+    respond:()=>{
       calls++;
-      const first=calls===1;
-      const patch= first ? [{op:'insert',path:'/新增NPC/-',value:{姓名:'叶青',身份:'医师'}}]
-        :[{op:'replace',path:'/主角档案/职业',value:'侦察兵'},
-          {op:'replace',path:'/在场NPC/C1/外观',value:look},
-          {op:'replace',path:'/在场NPC/C1/性格',value:personality},
-          {op:'replace',path:'/在场NPC/C1/当前动机',value:motive}];
+      const patch=[...openingHero({职业:'侦察兵'}),{op:'insert',path:'/NPC/叶青',value:physician}];
       const code='<UpdateVariable><Analysis>Current profile.</Analysis><JSONPatch>'+JSON.stringify(patch)+'</JSONPatch></UpdateVariable>';
-      return first?'蓝衣医师叶青清瘦挺拔，站在诊室门边推了推圆框眼镜。我自我介绍说自己是侦察兵。旁人催她快些，她先安抚我，等我说完才逐一追问伤处，以便选用合适的敷料。'+code:code;
+      return '我刚觉醒了天赋「回声」。蓝衣医师叶青清瘦挺拔，站在诊室门边推了推圆框眼镜。我自我介绍说自己是侦察兵。'+code;
     }
   });
   const {page,button,composer}=game;
@@ -39,6 +32,9 @@ async function scenario(browser,mode){
     }
     await page.locator('.pref-links').getByText('演化调度').click();
     await modes.waitFor();
+    const help=await page.locator('.pref-mvu-api').innerText();
+    assert.match(help,/首轮.*主角.*天赋详情/);
+    assert.doesNotMatch(help,/补全档案|补录 NPC/);
   }
   try {
     await page.addInitScript(()=>{
@@ -82,24 +78,19 @@ async function scenario(browser,mode){
     assert.equal(await page.evaluate(k=>localStorage.getItem(k),marker),null);
     assert.ok(await button('重 Roll MVU').isDisabled());
     assert.equal(calls,1);
-    const before=await game.current();
-    assert.equal(before.live.npc.appearance5,'');
-    assert.equal(before.live.job,'');
     await page.setViewportSize({width:390,height:844});
-    await button('补全档案').click();
-    await button('确定').click();
-    await page.getByText(/已补全.*项/).first().waitFor();
-    const after=await game.until(s=>s.live.npc?.appearance5 && s.live.job);
-    assert.deepEqual(after.chat,before.chat);
+    assert.equal(await button('补全档案').count(),0);
+    assert.equal(await button('补录 NPC 技能与装备').count(),0);
+    const after=await game.current();
     assert.equal(after.live.job,'侦察兵');
-    assert.equal(after.live.npc.appearance5,look);
-    assert.equal(after.live.npc.personality,personality);
-    assert.equal(after.live.npc.motiveNow,motive);
+    assert.equal(after.live.npc.appearance5,physician.外观);
+    assert.equal(after.live.npc.personality,physician.性格);
+    assert.equal(after.live.npc.motiveNow,physician.当前动机);
     assert.equal(after.live.turn,1);
-    assert.equal(calls,2);
+    assert.equal(calls,1);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     assert.deepEqual(game.errors,[]);
-    console.log('PASS: interrupted → switch, recovery retained, independent next game, single profile update, no additional turn');
+    console.log('PASS: interrupted → switch, recovery retained, independent next game, full profiles on first turn, no additional turn');
   }catch(e){
     console.log((await page.locator('body').innerText()).split('\n').filter(l=>/中断|补全|MVU|设置|失败|调度/.test(l)).slice(-12).join(' ').slice(0,430));
     throw e;

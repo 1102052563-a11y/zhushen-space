@@ -43,7 +43,7 @@ const writable = new Map([
   ['在场', 'onScene'], ['好感度', 'favor'], ['关系', 'relations'], ['状态', 'status'], ['HP', 'hp'], ['EP', 'mp'],
 ]);
 export const tierRule = '类别只填土著、契约者或随从，不填人物重要性。核心人物（随从、好友、羁绊、队友）保留完整档案、关系和记忆。主要人物（当前任务关键者、战斗人员等）补身份、外观、性格、当前动机、能力和关系。普通居民只记已知身份、外貌、状态、关系与目标，商人、店员等只记姓名、职业、外貌、位置与态度。后两类只录实际展露的物品和能力，不凑数量。身份升级沿用原编号。';
-export const npcDetailRule = '在场核心、主要人物首建及互动时逐人核对「外观」「性格」「当前动机」。只补言行已体现的空项，未知不猜。阵营和工牌号分别填「附加信息」内的「所属势力」和「胸牌」。人物编号由客户端分配，不写「编号」。私密档案仅按专用规则更新。';
+export const npcDetailRule = '在场核心、主要人物首建及互动时逐人核对「外观」「性格」「当前动机」。开局按首轮清单一次建档，后续互动只补言行已体现的空项，未知不猜。阵营和工牌号分别填「附加信息」内的「所属势力」和「胸牌」。人物编号由客户端分配，不写「编号」。私密档案仅按专用规则更新。';
 export function castRules(wear = useSettings.getState().allowAutoEquipNpc, tiered = false) {
   return [
   '  NPC:',
@@ -69,7 +69,7 @@ export function castRules(wear = useSettings.getState().allowAutoEquipNpc, tiere
   '      - ' + loadoutLengthRule,
   ...(tiered ? ['      - ' + tierRule] : []),
   '      - ' + (tiered ? '以下完整面板与数量要求仅用于核心及主要人物。' : '每位具名剧情人物首次建档都要初始化完整面板。') + '先核对正文和世界设定，再按其身份、阶位与已展露的能力设计合理初始配置。不要只填姓名身份或把技能装备塞进背景。新人物初始持有不等于主角获得、交易或掉落。禁止从主角复制装备、虚增战利品或写未来剧情。',
-  '      - 同一对象填写类别（土著、契约者、随从，随从另填主人）、职业、性别、年龄、阶位、单位类型、生物强度、形态、状态、常驻外貌、外观、性格、背景、对主角称呼、当前动机、短期目标、长期目标、好感度与关系。附加信息内写位置、种族与所属势力。依据具体言行写动机与立场，未知项省略。位置和穿着不能写成永久外貌。',
+  '      - 同一对象填写类别（土著、契约者、随从，随从另填主人）、职业、性别、年龄、阶位、单位类型、生物强度、形态、状态、常驻外貌、外观、性格、背景、对主角称呼、当前动机、短期目标、长期目标、好感度与关系。附加信息内写位置、种族与所属势力。依据具体言行写动机与立场，开局必填项不可省略。位置和穿着不能写成永久外貌。',
   '      - 初始阶位写阶位·Lv.等级|身份，等级与世界上限吻合。生物强度按战力定位，例如 T1·兵卒、T2·精英。基础属性如填写须含力量、敏捷、体质、智力、魅力五个整数。缺省由前端计算，勿写幸运和血蓝上限，满状态不写 HP 和 EP。已有伤病写状态，限时效果写限时状态。',
   '      - 同一对象内逐项填写技能、天赋、物品数组。' + (tiered ? '新核心及主要人物' : '每名新 NPC') + ' 至少 3 件不同装备、3 项不同技能、2 项不同天赋。武器、防具、饰品与法宝逐件记录，材料和药剂不计入装备。' + (tiered ? '' : '普通人优先职业技能、日用穿戴和生活特长，') + '称号与限时状态有依据时才写。',
   '      - 技能逐条写名称、类型、等级（Lv.1 等）、品级（普通、精良、稀有、史诗、传说、奥义、极境）、效果。主动必填消耗、冷却、目标，攻击技必填伤害。装备与随身物品统一写在这个人的物品，逐件写名称、类型、品级、效果，装备必填攻防、耐久和评分。数量用正整数，上述数值详情写单行字符串。' +
@@ -126,7 +126,8 @@ function view(n: NpcRecord, bindings: ReadonlyMap<string, string | null>): Data 
     在场: n.onScene, 好感度: n.favor, 关系: plain(n.relations), 状态: plain(n.status),
     HP: effectiveResource(n.hp, n.maxHp, hp), EP: effectiveResource(n.mp, n.maxMp, ep), _HP上限: hp, _EP上限: ep,
     ...profile, ...castRows(n, ch), ...(empty.length ? { _已初始化空栏: empty } : {}),
-    _锁定: [...profile._锁定, ...Array.from(editableRows).filter(([, field]) => isLockedKey(lkNpcField(n.id, field))).map(([label]) => label)],
+    _锁定: [...profile._锁定, ...Array.from(writable).filter(([label, field]) =>
+      !profileFields.has(label) && isLockedKey(lkNpcField(n.id, field))).map(([label]) => label)],
   };
 }
 
@@ -479,6 +480,7 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
       const original = view(n, bindings);
       const keys = Object.keys(original);
       const expected = fields(previous, keys, id);
+      check(equal(original._锁定, expected._锁定), id + ' 的档案锁定设置已变化');
       check(keys.every(k => equal(original[k], expected[k])), id + ' 的档案已改变');
       const row = fields(entries[id], keys, id);
       if (group === '宠物' && !n.onScene) {

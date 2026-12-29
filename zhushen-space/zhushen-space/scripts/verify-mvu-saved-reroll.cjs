@@ -1,4 +1,5 @@
 'use strict';
+const { openingHero } = require('./verify-mvu-opening.cjs');
 // node scripts/verify-mvu-saved-reroll.cjs [joint|split]
 // 新建浏览器隔离环境，手动、固定自动和滚动存档只通过界面创建和读取。
 // 每个模型响应来自本地夹具。回读的不只是显示值，还要核实下一次请求的行动前状态。
@@ -9,7 +10,7 @@ const { openSettlement } = require('./verify-mvu-ui.cjs');
 
 const goods = { 名称: '红玉散', 类型: '消耗品', 数量: 5, 品级: '白色', 效果: '止血' };
 const turns = {
-  1: { story: '你收到了乐园币和五瓶红玉散。', delta: 100 },
+  1: { story: '你觉醒了天赋「回声」，收到了乐园币和五瓶红玉散。', delta: 100 },
   2: { action: '支付渡船费，用一瓶红玉散。', story: '你付了船费，喝下一瓶红玉散。', delta: -9 },
   3: { action: '支付入城费，再用一瓶红玉散。', story: '你支付入城费，又喝下一瓶红玉散。', delta: -11 },
 };
@@ -28,7 +29,7 @@ async function scenario(browser, mode) {
   let turn = 1, delta = turns[turn].delta, id, phase = 'creation';
   const calls = [];
   function patch() {
-    const change = [{ op: 'delta', path: '/主角/乐园币', value: delta },
+    const change = [...(turn === 1 ? openingHero() : []), { op: 'delta', path: '/主角/乐园币', value: delta },
       turn === 1 ? { op: 'insert', path: '/新增物品/-', value: goods }
         : { op: 'delta', path: '/背包/' + id + '/数量', value: -1 }];
     return '<UpdateVariable><Analysis>Saved state test.</Analysis><JSONPatch>' +

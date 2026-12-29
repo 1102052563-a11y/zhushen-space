@@ -1,6 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
 import { restoreDndChoices } from './dndChoices';
-import { useNpc } from '../store/npcStore';
 import { useMp } from '../store/multiplayerStore';
 import { useMvuRollFailure } from '../store/mvuRollFailure';
 import { isMvuMode } from '../store/variableMode';
@@ -11,7 +10,6 @@ import { saveBeforeReroll } from './mvu/rerollRecovery';
 import { saveMvuReplay } from './mvu/replayStore';
 import { mvuGuardOptions, mvuGuardMode } from './mvu/guardMode';
 import type { MvuIssue } from './mvu/settlementGroups';
-import { StateTransactionError } from './stateTransaction';
 import type { MvuReroll } from './mvu/narrative';
 import { captureBackground } from './backgroundTasks';
 import type { ChatMessage } from './chatMessage';
@@ -132,7 +130,7 @@ export function createProgressActions(ctx: Session) {
   }
 
   // 此时变量事务已经提交。存档失败只能重试写盘，不能再次执行操作或重新请求模型。
-  async function saveMvuChanges(turn: number, id: number, record?: ChatMessage['mvu']) {
+  async function saveMvuChanges(turn: number, id: number, record: NonNullable<ChatMessage['mvu']>) {
     try {
       if (await saves.refreshCurrent(turn, id, record)) return;
     } catch (error) { console.warn('[Save] MVU 更新后刷新自动存档失败', error); }
@@ -189,7 +187,7 @@ export function createProgressActions(ctx: Session) {
         anchor: matched?.mvuBefore, ...mvuGuardOptions() });
       setConfirmAction({
         title: '修复并重新应用 MVU',
-        desc: mvuGuardMode() === 'native' ? '原生模式将直接执行本楼操作。确认后写入当前进度，不核对旧快照，不再请求模型。' : '仅对本楼原始回复进行本地校验，保留正文、选项、配图和原代码。' +
+        desc: mvuGuardMode() === 'native' ? '原生模式仍要求首轮档案完整。确认后将本楼操作写入当前进度，不核对旧快照，不再请求模型。' : '仅对本楼原始回复进行本地校验，保留正文、选项、配图和原代码。' +
           (action.sameBaseline ? '已匹配本轮行动前的变量。' : '没有匹配的行动前快照，仅允许档案和场景修复，不能重放收支。') +
           '请查看待写入的内容。确认后更新当前进度，不增加回合或请求次数。',
         preview: action.preview,
@@ -267,7 +265,7 @@ export function createProgressActions(ctx: Session) {
     };
     setConfirmAction({
       title: '应用人工修正的 MVU',
-      desc: mvuGuardMode() === 'native' ? '原生模式按修改后的指令直接写入。原始回复仍保留，不再请求模型。' : '已按人工修改后的代码重新校验；原始回复仍保留。确认后更新当前进度，不增加回合，也不再请求模型。',
+      desc: mvuGuardMode() === 'native' ? '原生模式仍要求首轮档案完整。按修改后的指令写入，保留原始回复，不再请求模型。' : '已按人工修改后的代码重新校验；原始回复仍保留。确认后更新当前进度，不增加回合，也不再请求模型。',
       preview: action.preview,
       run() {
         void turns.run('profiles', async () => {
@@ -278,58 +276,6 @@ export function createProgressActions(ctx: Session) {
       },
     });
     return { ok: true };
-  }
-
-  function completeMvuProfiles(id: number, npcId?: string) {
-    if (busy() || !isMvuMode() || turns.snapshot().unfinished) return;
-    const row = messagesRef.current.at(-1);
-    if (!row?.mvu || row.id !== id || row.role !== 'assistant' || !row.content.trim()) {
-      return setGenError('只能对最新的 MVU 正文补全档案。');
-    }
-    const matches = target();
-    const current = () => matches() && isMvuMode() && !turns.snapshot().unfinished && !turns.isSettling();
-    if (mvuGuardMode() !== 'native' && isMvuStoryRefusal(row.content)) return setGenError(storyRefusalReason);
-    const actor = npcId ? useNpc.getState().npcs[npcId] : undefined;
-    if (npcId && !actor?.onScene) return setGenError('所选人物已不在场，请重新选择。');
-    setConfirmAction({
-      title: actor ? '补录 NPC 技能与装备' : '补全人物档案',
-      desc: actor ? '为「' + actor.name.split('|')[0] + '」单独请求一次。根据本轮行动、正文和档案补齐符合身份与阶位的技能、天赋、装备、物品和称号。只追加缺项，不重算剧情或主角收益。若返回不可用，只在本地检查该人物的基础装备和能力缺口。'
-        : '一次请求补全空白文字和明确登场的新人物，为每名可补的在场 NPC 补至至少 3 件装备、3 个技能、2 个天赋。只补差额，已有短效果可追加独立说明，保留原文与锁定项。装备、技能、天赋效果分别至少 30、40、30 字，过短的会跳过。回复有误会自动逐项修复。无法采用时，只按职业补已有在场 NPC 的基础装备和能力缺口，不追加请求，不给主角发放奖励。',
-      run() {
-        void turns.run('profiles', async () => {
-          if (!current() || !await saves.beforeChange() || !current()) return;
-          const input = lastRow(messagesRef.current, m => m.role === 'user');
-          if (!input) throw Error('缺少本轮玩家行动，请先展开历史。');
-          setGenError('');
-          useMvuRollFailure.setState({ failure: undefined, fill: undefined });
-          const result = await turns.generate(async ac => {
-            if (npcId) {
-              const { fillMvuLoadout } = await import('./mvu/loadoutFill');
-              if (ac.signal.aborted || !current()) return;
-              const live = useNpc.getState().npcs[npcId];
-              if (!live?.onScene || live.name !== actor?.name || live.mvuUid !== actor?.mvuUid)
-                throw Error('所选人物已变化，请重新选择。');
-              return fillMvuLoadout(input.content, row.content, id, ac.signal, current, npcId, 'automatic');
-            }
-            const { fillMvuProfiles } = await import('./mvu/profileFill');
-            if (ac.signal.aborted || !current()) return;
-            return fillMvuProfiles(input.content, row.content, id, ac.signal, current, 'automatic');
-          });
-          if (result && current()) {
-            useMvuRollFailure.setState({ fill: { id, ...result }, failure: undefined });
-            if (result.count > 0) await saveMvuChanges(turnCountRef.current, id);
-          }
-        }).catch(e => {
-          if (!current()) return;
-          const reason = e instanceof Error ? e.message : '请检查 MVU 接口和预设。';
-          const previous = useMvuRollFailure.getState().failure;
-          const code = previous?.action === 'fill' && previous.id === id && previous.npcId === npcId ? previous.code : '';
-          useMvuRollFailure.setState({ failure: { id, code, reason, action: 'fill', npcId,
-            recoveryIncomplete: e instanceof StateTransactionError && e.rollbackErrors.length > 0 } });
-          setGenError('档案补全未完成。' + reason);
-        });
-      },
-    });
   }
 
   async function restorePreviousTurn(mode: 'rollback' | 'regen' | 'revar' | 'mvu', rollId?: number, issueIndex?: number,
@@ -439,5 +385,5 @@ export function createProgressActions(ctx: Session) {
     });
   }
 
-  return { setConfirmAction, runSaveAction, keepInterrupted, rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu, completeMvuProfiles };
+  return { setConfirmAction, runSaveAction, keepInterrupted, rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu };
 }

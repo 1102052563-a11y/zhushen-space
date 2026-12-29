@@ -50,6 +50,8 @@ it('封面可配置但不读取存档；忙时禁用编辑，设置搜索能定�
   for (const word of ['智能压缩', '经济', '均衡', '精细', '完整', '第 6 回合', '自定义软上限',
     'NPC 详情', '重要经历与近期记忆', '副职业和势力按本轮剧情发送', '未召唤宠物只显示基本资料', '物品与装备详情', '技能详情', '支线任务', '保留完整存档']) expect(html).toContain(word);
   expect(html).toMatch(/aria-label="开局完整发送变量"[^>]*value="5"/);
+  initial.setMvuContext({ fullTurns: 0 });
+  expect(render(false)).toContain('从第 2 回合起压缩变量');
   expect(html).toMatch(/aria-label="NPC 详情"[^>]*value="3"/);
   expect(html).toContain('aria-label="按需发送更新规则" aria-checked="true"');
   expect(html).toContain('aria-label="按场景调整规则详略" aria-checked="true"');
@@ -119,7 +121,7 @@ it.each([{ enabled: false }, { mode: 'full' as const }])('不限预算时仍可�
   const protocolOnly = render();
   expect(protocolOnly).toContain('aria-label="精简主角档案与物品字段" aria-checked="false"');
   expect(protocolOnly).toContain('aria-label="精简 MVU 更新协议" aria-checked="true"');
-  for (const word of ['第 1 回合起分别生效', '独立于智能压缩、字符预算', '主角档案、装备、背包和技能',
+  for (const word of ['第 1 回合完整发送主角和 NPC 档案', '从第 2 回合起生效', '独立于智能压缩、字符预算', '主角档案、装备、背包和技能',
     '重复的数值与描述', '保留 0、false、锁定信息和资源条件', '不改动存档', '结构和路径说明',
     '保留约束与更新示例', '不改变校验', '自动纠错和分组重试仍使用完整协议']) expect(protocolOnly).toContain(word);
   initial.setMvuContext({ compactHeroFields: true, compactProtocol: false });

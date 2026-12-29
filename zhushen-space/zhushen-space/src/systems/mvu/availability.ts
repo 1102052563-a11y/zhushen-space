@@ -9,7 +9,7 @@ type Context = TurnActivity & {
 };
 
 const operations = {
-  profiles: '正在补全人物档案', create: '正在创建角色', send: '本轮行动正在处理', world: '正在进入世界',
+  profiles: '正在核对 MVU 变量', create: '正在创建角色', send: '本轮行动正在处理', world: '正在进入世界',
   recover: '正在恢复正文', restore: '正在恢复进度', save: '正在保存进度', clear: '正在清理对话',
 } as const;
 

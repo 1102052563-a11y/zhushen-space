@@ -537,7 +537,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const mvuBlockReason = mvuBlocked || (canUndoMvu ? undefined
     : anchor?.mvuBefore && anchor.id === latest?.id && anchor.displayed !== latest.content ? '正文已编辑，无法按旧正文重算。'
     : latest?.mvu && !latest.mvu.replayId ? '这条回复没有保存行动前快照，无法安全重 Roll。下一次正常生成后会自动保存。'
-    : turnCountRef.current === 1 ? '开局快照缺失或与当前对话不符，无法重 Roll。可使用补全档案。'
+    : turnCountRef.current === 1 ? '开局快照缺失或与当前对话不符，无法重 Roll。'
     : '重算快照缺失，或与当前行动、正文或回退点不符，无法整轮重算。');
   const { runFloorBatches, triggerItemPhaseManually, recalculate } = createManualEvolution({
     turns, evolution, jobs: floorJobs, saveChanges: bumpAutoSave, rows: () => messagesRef.current, narrative: revarNarr,
@@ -596,7 +596,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     expandAt(id, () => { void manualStoryImagesForMsg(id, action); }),
     [expandAt, manualStoryImagesForMsg]);
   const { setConfirmAction, runSaveAction, keepInterrupted,
-    rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu, completeMvuProfiles } = createProgressActions({
+    rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu } = createProgressActions({
     state: narrativeState, turns, saves, messagesRef, setGenError, stopAutoAdvance, showConfirmation, updateFloor,
     ready: () => chatHydrated.current && !expanding && !dirtyTail && !tailSending,
     paged: () => !!pageRef.current, ensureFull,
@@ -609,9 +609,6 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const editAction = useRef(applyEditedMvu);
   useLayoutEffect(() => { editAction.current = applyEditedMvu; }, [applyEditedMvu]);
   const applyEditedMvuCb = useCallback((...args: Parameters<typeof applyEditedMvu>) => editAction.current(...args), []);
-  const fillAction = useRef(completeMvuProfiles);
-  useLayoutEffect(() => { fillAction.current = completeMvuProfiles; }, [completeMvuProfiles]);
-  const fillMvuCb = useCallback((...args: Parameters<typeof completeMvuProfiles>) => fillAction.current(...args), []);
   useLayoutEffect(() => { mvuAction.current = reRollMvu; }, [reRollMvu]);
   const reRollMvuCb = useCallback((id: number, issueIndex?: number) => mvuAction.current(id, issueIndex), []);
 
@@ -834,7 +831,6 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
                   canUndoMvu, mvuBlockReason, onReRollMvu: mvuBlocked ? undefined : reRollMvuCb,
                   onRepairMvu: mvuBlocked ? undefined : repairMvuCb,
                   onApplyEditedMvu: mvuBlocked ? undefined : applyEditedMvuCb,
-                  onFillMvuProfiles: mvuBlocked ? undefined : fillMvuCb,
                   onStartEdit: tailSending || dirtyTail || (chatPage && editingMsgId != null) ? undefined : startEditCb,
                   onSaveEdit: saveMessageEdit, onCancelEdit: cancelEditCb, onRegenImage: regenImageCb,
                   onEditImagePrompt: editImagePromptCb, onManualImages: manualImagesCb,

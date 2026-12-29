@@ -10,6 +10,7 @@ import { equal } from './castFields';
 import { castName, castNames, castSceneEvidence } from './castScene';
 import { isBrokenDurability } from './itemLifecycle';
 import { dimensions, profileFields } from './hero';
+import { talentFields } from './heroFields';
 import { deficits, isGearPiece, loadoutCounts } from './loadoutMinimum';
 import { fullNpcTier, tierForCast } from './npcTier';
 import { heroReviewGaps } from './profileReview';
@@ -209,6 +210,12 @@ export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
   }
   const profile = after.profile;
   heroChanges(before.profile, profile, changes);
+  for (const talent of after.characters.B1?.traits ?? []) {
+    const old = before.characters.B1?.traits.find(row => row.name === talent.name);
+    if (!old) changes.push('主角获得天赋 · ' + short(talent.name));
+    else labelled(changes, '主角天赋「' + short(talent.name) + '」更新 · ',
+      Object.entries(talentFields).filter(([, key]) => old[key] !== talent[key]).map(([label]) => label));
+  }
   worldChanges(before, after, changes);
   taskChanges(before, after, changes);
   statusChanges(before.profile, profile, changes);
@@ -248,7 +255,7 @@ export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
       gap('traits', '天赋', talents, need.新增天赋);
       gap('items', '装备', counts.gear, need.新增物品);
       if (missing.length) short.unshift('未记录' + missing.join('、'));
-      if (short.length) gaps.push(name + ' · ' + short.join('、') + (n.onScene && !dead ? '，可点「补全档案」' : ''));
+      if (short.length) gaps.push(name + ' · ' + short.join('、'));
     } else if (!old) changes.push('新建档案 · ' + name);
     else {
       if (dead && !old.isDead && !looksDead(old.status)) changes.push('确认死亡 · ' + name);

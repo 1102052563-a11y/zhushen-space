@@ -1,27 +1,14 @@
 'use strict';
-// node scripts/verify-mvu-auto-profiles.cjs [joint|split]
+// node scripts/verify-mvu-auto-profiles.cjs [joint|split|retry]
 // 公共创角流程在隔离的 local.test 上开局。所有模型请求均由本文件的固定回复处理。
 const assert = require('node:assert/strict');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
-
-const story = '医师叶青走进大厅，手握银针，向你演示针刺的手法。你亮出巡林人徽记，向她介绍自己。';
-const skill = { 名称: '银针速刺', 类型: '主动', 等级: 'Lv.1', 品级: '普通',
-  效果: '近身时反手用银针刺向对方手腕，造成物理伤害，迫使对手松开手中的兵器。隔着坚硬的护腕时难以刺入。' };
-const talent = { 名称: '灵巧手指', 品级: 'D',
-  效果: '双手灵活而稳定，能够准确拿起细小的银针，从容完成需要手指精细配合的动作。' };
+const { openingHero, physician } = require('./verify-mvu-opening.cjs');
+const story = '你觉醒了天赋「回声」。医师叶青走进大厅，手握银针，向你演示针刺的手法。你亮出巡林人徽记，向他介绍自己。';
 const block = operations => '<UpdateVariable><Analysis>Local fixture.</Analysis><JSONPatch>\n' +
   JSON.stringify(operations, null, 2) + '\n</JSONPatch></UpdateVariable>';
-const arrival = partial => block([{ op: 'insert', path: '/新增NPC/-', value: {
-  姓名: '叶青', 身份: '医师', 类别: '契约者', 阶位: '一阶·Lv.2|医师',
-  ...(partial ? { 新增技能: [skill], 新增天赋: [talent] } : {}),
-} }]);
-const denied = [
-  { op: 'insert', path: '/在场NPC/C1/新增经历/-', value: { 描述: '不应被补录的经历' } },
-  { op: 'delta', path: '/主角/乐园币', value: 999 },
-  { op: 'replace', path: '/主角/生命值', value: 1 },
-  { op: 'replace', path: '/主角/HR', value: 88 },
-];
-const fill = block([denied[0], { op: 'replace', path: '/主角档案/职业', value: '巡林人' }, ...denied.slice(1)]);
+const operations = [...openingHero({ 职业: '巡林人' }), { op: 'insert', path: '/NPC/叶青', value: physician }];
+const opening = block(operations);
 
 function progress(stores) {
   const cast = read(stores, 'drpg-npc').npcs ?? {};
@@ -29,6 +16,7 @@ function progress(stores) {
   const items = read(stores, 'drpg-items');
   return {
     turn: read(stores, 'drpg-misc').turnCount,
+    heroTalents: read(stores, 'drpg-characters').characters?.B1?.traits ?? [],
     job: read(stores, 'drpg-player-evo').profile?.profession ?? '',
     hp: read(stores, 'zhushen-save-v1').player?.hp,
     coins: items.currency?.乐园币, bag: items.items ?? [],
@@ -38,7 +26,11 @@ function progress(stores) {
   };
 }
 
-function checkLoadout(state, partial) {
+function checkLoadout(state) {
+  assert.equal(state.heroTalents.length, 1);
+  const { name, rarity, category, level, source, effect, attrBonus, desc, note } = state.heroTalents[0];
+  assert.deepEqual([name, rarity, category, level, source, effect, attrBonus, desc, note],
+    ['回声', 'C', '特殊异能类', '觉醒·Lv.1', '入园觉醒', '静止时能听清10米内的脚步声。', '无', '分辨周围脚步声', '喧闹时失效']);
   assert.deepEqual(state.ids, ['C1']);
   assert.equal(state.name, '叶青');
   assert.equal(state.onScene, true);
@@ -66,12 +58,10 @@ function checkLoadout(state, partial) {
     assert.match(String(row.attrBonus), /\d/, row.name + ' 缺少常驻加成');
     assert.ok(row.numeric?.rarity && row.numeric.profile && row.numeric.intensity, row.name + ' 缺少天赋数值');
   }
-  if (partial) {
-    const authored = state.skills.find(row => row.name === skill.名称);
-    assert.equal(authored?.effect, skill.效果);
-    assert.match(String(authored.damage), /\d/, '主动攻击技能需要明确威力');
-    assert.equal(state.talents.find(row => row.name === talent.名称)?.effect, talent.效果);
-  }
+  const authored = state.skills.find(row => row.name === physician.技能[0].名称);
+  assert.equal(authored?.effect, physician.技能[0].效果);
+  assert.match(String(authored.damage), /\d/, '主动攻击技能需要明确威力');
+  assert.equal(state.talents.find(row => row.name === physician.天赋[0].名称)?.effect, physician.天赋[0].效果);
 }
 
 async function reload({ page, composer }) {
@@ -84,41 +74,37 @@ async function reload({ page, composer }) {
 }
 
 async function scenario(browser, mode) {
-  const split = mode === 'split', opening = arrival(split);
+  const split = mode === 'split', retry = mode === 'retry';
   const calls = [], perTurn = split ? ['story', 'update'] : ['story'];
   let turn = 1;
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-player-evo', 'drpg-npc', 'drpg-characters', 'drpg-items', 'zhushen-save-v1'],
     models: ['text'], progress,
-    settings: { mvuContext: { tieredNpcs: false }, mvuSeparate: split, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
+    settings: { mvuContext: { fullTurns: 0, tieredNpcs: true }, mvuSeparate: split, allowAutoEquipNpc: true, mvuBreak: { strategy: 'off', randomHeader: false } },
     respond({ prompt }) {
-      if (prompt.includes('仅补全当前人物档案')) {
-        calls.push('fill');
-        return fill;
-      }
       const update = prompt.includes('【MVU 独立更新');
       calls.push(update ? 'update' : 'story');
+      if (retry && !update) return story + '\n' + block(operations.filter(op => op.path !== '/天赋/-'));
       const text = turn === 1 ? story : '叶青站在原处，等你看完手里的登记册。';
       const code = turn === 1 ? opening : block([]);
-      return split ? (update ? code : text) : text + '\n' + code;
+      return update ? code : split ? text : text + '\n' + code;
     },
   });
   const { page, button, composer } = game;
   const toggle = page.getByRole('button', { name: /^(展开|收起) MVU 结算$/ }).last();
   const code = page.getByRole('button', { name: /MVU 代码/ }).last();
   const reroll = button('重 Roll MVU');
-  const complete = button('补全档案');
   async function checkPanel(raw) {
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
     assert.equal(await toggle.getAttribute('aria-label'), '展开 MVU 结算');
     assert.equal(await code.isVisible(), false);
     assert.equal(await reroll.isVisible(), false);
-    assert.equal(await complete.isVisible(), false);
     await toggle.click();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
     assert.equal(await toggle.getAttribute('aria-label'), '收起 MVU 结算');
     await reroll.waitFor();
-    await complete.waitFor();
+    assert.equal(await button('补全档案').count(), 0);
+    assert.equal(await button('补录 NPC 技能与装备').count(), 0);
     assert.equal(await button('仅本地补齐装备和能力').count(), 0);
     assert.match(await code.innerText(), /已应用/);
     if (await code.getAttribute('aria-expanded') !== 'true') await code.click();
@@ -131,9 +117,39 @@ async function scenario(browser, mode) {
         localStorage.setItem('lunhui-next-game-variable-mode', JSON.stringify({ version: 0, state: { mode: 'mvu' } }));
     });
     const first = await game.start('秋林');
-    assert.deepEqual(calls, perTurn, '首遇自动补齐不能追加模型请求');
-    assert.equal(first.live.job, '');
-    checkLoadout(first.live, split);
+    assert.deepEqual(calls, perTurn, '主角和人物必须在首轮一次生成');
+    if (retry) {
+      assert.deepEqual(first.live.heroTalents, []);
+      assert.deepEqual(first.live.ids, [], '缺天赋时不得写入部分 NPC 档案');
+      assert.equal(first.live.job, '');
+      assert.ok(first.chat[1][1].includes(story));
+      await toggle.click();
+      await reroll.waitFor();
+      assert.match(await code.innerText(), /未应用/);
+      assert.match(await page.locator('body').innerText(), /缺初始天赋/);
+      assert.equal(await button('补全档案').count(), 0);
+      const draft = '我翻看登记册，准备离开大厅。';
+      await composer.fill(draft);
+      await composer.press('Enter');
+      await page.getByText(/首轮 MVU 建档尚未完成/).first().waitFor();
+      assert.equal(await composer.inputValue(), draft, '拦截第二轮时保留草稿');
+      assert.deepEqual(calls, perTurn, '首轮档案有缺项时不得发送第二轮');
+      assert.deepEqual((await game.current()).chat, first.chat);
+      await reroll.click();
+      const confirm = page.getByRole('dialog', { name: '重 Roll MVU' }).getByRole('button', { name: '确定', exact: true });
+      await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), confirm.click()]);
+      await composer.waitFor();
+      const fixed = await game.until(s => s.live.job === '巡林人' && s.auto?.heroTalents.length === 1);
+      assert.deepEqual(fixed.chat, first.chat);
+      assert.equal(fixed.live.turn, 1);
+      checkLoadout(fixed.live);
+      assert.deepEqual(calls, ['story', 'update']);
+      assert.deepEqual(game.errors, []);
+      console.log('PASS', mode, 'missing talent holds the entire opening, reroll restores it without rewriting the story', calls);
+      return;
+    }
+    assert.equal(first.live.job, '巡林人');
+    checkLoadout(first.live);
     assert.deepEqual(first.auto, first.live);
     assert.deepEqual(first.rolls.at(-1), first.live);
     if (split) await page.setViewportSize({ width: 390, height: 844 });
@@ -147,30 +163,13 @@ async function scenario(browser, mode) {
     assert.deepEqual(restored.chat, first.chat);
     assert.deepEqual(calls, perTurn);
     await checkPanel(opening);
-
-    await complete.click();
-    const dialog = page.getByRole('dialog', { name: /补全.*档案/ });
-    await dialog.waitFor();
-    assert.deepEqual(calls, perTurn);
-    await dialog.getByRole('button', { name: '确定', exact: true }).click();
-    await dialog.waitFor({ state: 'hidden' });
-    const skipped = page.locator('[data-mvu-skipped]').last();
-    await skipped.waitFor();
-    assert.equal(await button('本地修复补全档案').count(), 0);
-    const reasons = await skipped.locator('li').allTextContents();
-    for (const operation of denied)
-      assert.ok(reasons.some(text => text.includes(operation.path.replace('/在场NPC/', '/NPC/').replace('/新增经历/', '/经历/'))), '缺少跳过原因 ' + operation.path);
-    const filled = await game.until(s => s.live.job === '巡林人');
-    assert.deepEqual(filled.live, { ...first.live, job: '巡林人' });
-    assert.deepEqual(filled.chat, first.chat);
-    assert.deepEqual(calls, [...perTurn, 'fill'], '主动补录只能发一次，不重试、不重算收支');
     await toggle.click();
 
     turn = 2;
     await composer.fill('我留在原地翻看登记册。');
     await composer.press('Enter');
     const second = await game.settled(2);
-    assert.deepEqual(second.live, { ...filled.live, turn: 2 }, '后续回合应保留原条目和编号');
+    assert.deepEqual(second.live, { ...first.live, turn: 2 }, '后续回合应保留原条目和编号');
     assert.deepEqual(second.auto, second.live);
     assert.deepEqual(second.rolls.at(-1), second.live);
     assert.deepEqual(second.chat.slice(0, 2), first.chat);
@@ -180,13 +179,13 @@ async function scenario(browser, mode) {
     assert.deepEqual(final.live, second.live);
     assert.deepEqual(final.auto, second.auto);
     assert.deepEqual(final.chat, second.chat);
-    assert.deepEqual(calls, [...perTurn, 'fill', ...perTurn]);
+    assert.deepEqual(calls, [...perTurn, ...perTurn]);
     assert.deepEqual(game.errors, []);
-    console.log('PASS', mode, 'automatic 3/3/2, numeric fields, disclosure, partial fill, 2 turns and reloads', calls);
+    console.log('PASS', mode, 'full hero talent and NPC on turn 1, 2 turns and reloads', calls);
   } catch (error) {
     console.error(mode, turn, calls, (await page.locator('body').innerText()).split('\n')
       .filter(line => /结算|档案|失败|未应用|跳过|补全/.test(line)).slice(-10));
     throw error;
   } finally { await game.close(); }
 }
-run(scenario, ['joint', 'split']).catch(error => { console.error(error); process.exitCode = 1; });
+run(scenario, ['joint', 'split', 'retry']).catch(error => { console.error(error); process.exitCode = 1; });

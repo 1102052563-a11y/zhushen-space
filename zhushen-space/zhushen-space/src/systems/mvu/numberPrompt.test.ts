@@ -55,7 +55,10 @@ it('合并更新与独立更新同一套数值要求，完整人物示例逐条�
       }
       expect(row.伤害 || row.效果).toMatch(/\d/);
     }
-    for (const row of example.天赋) expect(row.属性加成 || row.效果).toMatch(/\d/);
+    for (const row of example.天赋) {
+      expect(row.属性加成).toBeTruthy();
+      expect(row.属性加成 === '无' ? row.效果 : row.属性加成).toMatch(/\d/);
+    }
     for (const row of example.物品) {
       if (!['武器', '防具', '饰品'].includes(row.类型)) continue;
       expect(row.攻防).toMatch(/\d/);

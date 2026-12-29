@@ -20,7 +20,7 @@ import HtmlSandbox from './HtmlSandbox';
 import DiceCard from './DiceCard';
 import MessageEditor, { type EditProps } from './MessageEditor';
 import StoryImageActions, { type StoryImageHandler } from './StoryImageActions';
-import MvuCode, { type FillMvuProfiles } from './MvuCode';
+import MvuCode from './MvuCode';
 
 /* ══════════ 聊天楼层（模块级 memo 组件·2026-07-23 从 App 内联 JSX 拆出） ══════════
    旧形态：每条消息的整套 JSX 内联在 App 的 map 里、无行级 memo → 每次 App 重渲（打字/流式 100ms flush/
@@ -99,7 +99,6 @@ interface MessageRowProps extends EditProps {
   onApplyEditedMvu?: (id: number, code: string, issueIndex?: number) => Promise<{ ok: boolean; message?: string; issues?: import('../systems/mvu/settlementGroups').MvuIssue[] }>;
   canUndoMvu?: boolean;
   mvuBlockReason?: string;
-  onFillMvuProfiles?: FillMvuProfiles;
   onStartEdit?: (id: number) => void;
   onRegenImage: (msgId: number, idx: number) => void;
   onEditImagePrompt: (msgId: number, idx: number, prompt: string) => void;
@@ -107,7 +106,7 @@ interface MessageRowProps extends EditProps {
 }
 
 const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, reading, thinkDisplay, ttsDlgOpts, storyImgBusy,
-  onReRollMvu, onRepairMvu, onApplyEditedMvu, canUndoMvu, mvuBlockReason, onFillMvuProfiles, onStartEdit, onSaveEdit, onCancelEdit,
+  onReRollMvu, onRepairMvu, onApplyEditedMvu, canUndoMvu, mvuBlockReason, onStartEdit, onSaveEdit, onCancelEdit,
   onRegenImage, onEditImagePrompt, onManualImages }: MessageRowProps) {
   const illustClickTimer = useRef<number | null>(null);          // 正文配图单击/双击消歧：单击延时开灯箱，双击则取消并重生成
   const media = useStoryImages(msg);
@@ -246,7 +245,7 @@ const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, r
           {fenceSplit && fenceSplit.fences.map((f, fi) => <HtmlSandbox key={fi} html={f} />)}
           {msg.role === 'assistant' && msg.mvu && <MvuCode result={msg.mvu} story={msg.content} latest={isLast}
             id={msg.id} canUndo={canUndoMvu} onReRoll={onReRollMvu} onRepairMvu={onRepairMvu} onApplyEditedMvu={onApplyEditedMvu}
-            mvuBlockReason={mvuBlockReason} onFillMvuProfiles={onFillMvuProfiles} />}
+            mvuBlockReason={mvuBlockReason} />}
           {msg.role === 'assistant' && <StoryImageActions msg={msg} busy={storyImgBusy} onAction={onManualImages} />}
           {msg.fanficNote && (
             <details className="mt-2 rounded-lg border border-fuchsia-500/25 bg-fuchsia-500/5 px-3 py-2 text-[13px]">

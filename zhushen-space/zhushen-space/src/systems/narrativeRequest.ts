@@ -10,6 +10,7 @@ import type { ApiUsage } from './apiDebugLog';
 import { hasNarrativeReasoning, narrativeUsage, readNarrativeStream, readNarrativeText } from './narrativeStream';
 import type { NarrativeTimer } from './narrativeTiming';
 import { jointReview } from './mvu/jointReview';
+import { isMvuOpening } from './mvu/openingProfile';
 
 type VisionPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 export type NarrativeMessage = { role: string; content: string | VisionPart[] };
@@ -65,12 +66,15 @@ function requireJointUpdate(messages: NarrativeMessage[], view?: Record<string, 
   let index = messages.length - 1;
   while (index >= 0 && messages[index].role !== 'user') index--;
   if (index < 0) throw Error('MVU 未找到本轮玩家输入，已停止发送。');
+  const content = messages[index].content;
+  const opening = isMvuOpening(view ?? {}, typeof content === 'string' ? content : content.find(p => p.type === 'text')?.text);
   return appendToUser(messages, index, '\n\n【本轮输出要求 · 正文与 MVU 一次生成】同一条正式回复必须写完正文和变量。预设中的停笔、篇幅限制只约束剧情。' +
     '正文和触发模块写完后，按需附世界之源明细和候选栏。如有候选，先闭合 </dnd-check>，未选行动不入账。\n' +
-    jointReview(view) + '\n' +
+    jointReview(view, opening) + '\n' +
     '为完整结算预留篇幅，必要时缩短剧情描写。最后另起一行，按变量输出格式追加唯一的 <UpdateVariable> 块，放在正文和思考标签之外，不加代码围栏。' +
     '先用 <Analysis> 和 </Analysis> 包住一句结果摘要，再用 <JSONPatch> 和 </JSONPatch> 包住完整的 JSON 操作数组。' +
-    '确无变化时摘要写 No changes.，数组写 []，保留全部标签。全文以 </UpdateVariable> 结束，后面不要额外的结算标签或文字。');
+    (opening ? '首轮必须完成建档，禁止空数组。' : '确无变化时摘要写 No changes.，数组写 []，保留全部标签。') +
+    '全文以 </UpdateVariable> 结束，后面不要额外的结算标签或文字。');
 }
 
 interface RequestOptions {

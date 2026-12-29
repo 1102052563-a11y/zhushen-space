@@ -1,7 +1,8 @@
 import type { MvuBaseline, MvuSettlement } from './narrative';
 import type { PatchContext } from './protocol';
 import { checkAction } from './actionBoundary';
-import { nativePatch, readNativePatch } from './nativePatch';
+import { nativePatch, readNativePatch, row } from './nativePatch';
+import { mergeCreationBackground } from './hero';
 import { applyNativeHero, nativeEntry } from './nativeHero';
 import { applyNativeAssets, previewTradeAssets } from './nativeAssets';
 import { applyNativeCast, nativeCastData, validateNativeArchives } from './nativeCast';
@@ -11,6 +12,8 @@ import { useMisc } from '../../store/miscStore';
 import { syncDerivedVitals, vitalsBaseline } from '../playerVitals';
 import { statusClockMinutes, statusClockShift } from '../gameClock';
 import { expireStatuses } from '../statusCommands';
+import { isMvuOpening, validateOpeningProfile } from './openingProfile';
+import { validateInitialNpcs } from './npcInitial';
 
 // 不调用业务规划器。私有工作副本可按编号寻址未出场的对象，不把隐藏档案放回模型请求或回放锚点。
 export function nativeSettlement(before: MvuBaseline, code: string, separate: boolean,
@@ -23,6 +26,13 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   validateNativeArchives(data, after);
   const paths = patch.operations.flatMap(op => op.op === 'move' ? [op.from, op.to] : [op.path]);
   if (facts) checkAction(facts.input, facts.story, data, previewTradeAssets(data, after, paths), patch);
+  if (isMvuOpening(before.data, facts?.input)) {
+    validateOpeningProfile(before.data, after);
+    validateInitialNpcs(data, after, before.data);
+    const previous = row(data.主角档案).背景, profile = row(after.主角档案);
+    if (typeof previous === 'string' && typeof profile.背景 === 'string' && previous !== profile.背景)
+      profile.背景 = mergeCreationBackground(previous, profile.背景.trim());
+  }
   const entryWorld = nativeEntry(data, after, paths);
   preview?.(patch);
   return {

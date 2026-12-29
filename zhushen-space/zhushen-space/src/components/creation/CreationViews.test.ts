@@ -2,6 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { createDraft, creationBudget, resolveCreation } from '../../systems/characterCreation';
+import * as variables from '../../store/variableMode';
 import AttributePanel from './AttributePanel';
 import CreationSummary, { CreationModeSelector } from './CreationSummary';
 
@@ -32,6 +33,20 @@ it('确认页显示解析后的自定义名称、未分配点数、物品与随�
   for (const text of ['林溪', '群星之城', '保密', '异乡人', '望远镜', '向导', '40 点未分配', '本局变量模式', '按演化调度']) {
     expect(html).toContain(text);
   }
+});
+
+it('仅单机 MVU 在未指定天赋时提示入园分配，已有名称照常显示', () => {
+  const draft = createDraft();
+  const render = (talentName: string) => renderToStaticMarkup(createElement(CreationSummary, {
+    data: resolveCreation({ ...draft, talentName }), used: 0,
+  }));
+  expect(render('')).not.toContain('入园时由乐园分配');
+  const mode = vi.spyOn(variables, 'useNextGameVariableMode').mockReturnValue({ mode: 'mvu', setMode: vi.fn() });
+  try {
+    expect(render('')).toContain('入园时由乐园分配');
+    expect(render('回声')).toContain('「回声」');
+    expect(render('回声')).not.toContain('入园时由乐园分配');
+  } finally { mode.mockRestore(); }
 });
 
 it('创角可预览两种 MVU 请求方式，提交中和联机时不能切换，预览本身不切换选择', () => {

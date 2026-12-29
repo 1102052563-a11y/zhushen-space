@@ -281,7 +281,8 @@ function passive(f: Formula, s: string, name: string, negative: boolean, equipme
 
 function passiveAbility(f: Formula, ability: Ability | Trait, s: string) {
   const negative = ability.rarity === '负面';
-  const attr = passive(f, s, ability.name, negative);
+  // 明示无常驻属性时，不能再依据“敏锐”等名称推定额外六维。
+  const attr = passive(f, s, ability.attrBonus?.trim() === '无' ? '' : ability.name, negative);
   if (attr && !ability.attrBonus) f.auto.push('attrBonus');
   const numbers = f.combat.triggers ? f.finish('条件触发', 'combat')
     : f.combat.passive ? f.finish('战斗被动', 'combat')

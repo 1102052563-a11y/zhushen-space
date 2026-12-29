@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMvuRollFailure } from '../store/mvuRollFailure';
 import { useSettings } from '../store/settingsStore';
 import type { ChatMessage } from '../systems/chatMessage';
@@ -8,9 +8,6 @@ import { legacySceneFailure, publicMvuOperation, publicMvuText } from '../system
 import { isMvuStoryRefusal, storyRefusalReason } from '../systems/mvu/refusal';
 import type { MvuIssue } from '../systems/mvu/settlementGroups';
 import { retrySelection } from '../systems/mvu/moduleRetry';
-import { SkippedUpdates } from './TurnConfirmationDialog';
-
-const MvuLoadoutAction = lazy(() => import('./MvuLoadoutAction'));
 
 const autoOpenKey = 'lunhui-mvu-code-open';
 function autoOpen() {
@@ -57,96 +54,21 @@ function mergedPreview(code: string) {
   } catch { return code; }
 }
 
-export type FillMvuProfiles = (id: number, npcId?: string) => void;
-
-function RejectedUpdate({ id }: { id: number }) {
-  const failure = useMvuRollFailure(s => s.failure);
-  const minimumDone = useMvuRollFailure(s => s.fill?.id === id && s.fill.minimumOnly);
-  if (failure?.id !== id) return null;
-  const { code, reason } = failure;
-  const filling = failure.action === 'fill';
+function RejectedUpdate({ code, reason }: { code: string; reason: string }) {
   return <div className="space-y-2 border-t border-amber-300/25 bg-amber-400/5 px-3 py-2">
     <div className="flex items-center gap-2">
-      <strong className="text-amber-300">{failure.recoveryIncomplete ? '档案恢复不完整，请读取可靠存档' : filling && minimumDone ? '上次补录失败，已保留原始返回'
-        : filling ? '补全档案失败，已保留原资料' : '重 Roll 失败，已保留原结果'}</strong>
+      <strong className="text-amber-300">重 Roll 失败，已保留原结果</strong>
       <button type="button" className="ml-auto shrink-0 px-2 py-1.5 text-dim hover:text-god"
         onClick={() => useMvuRollFailure.setState({ failure: undefined })}>关闭提示</button>
     </div>
-    <p role="status" className="leading-relaxed text-amber-200 [overflow-wrap:anywhere]">{failure.npcId && <span>人物 {failure.npcId} · </span>}{publicMvuText(reason)}</p>
+    <p role="status" className="leading-relaxed text-amber-200 [overflow-wrap:anywhere]">{publicMvuText(reason)}</p>
     {!!code.trim() && <>
-      <CodeText code={code} label={filling ? '补全档案未应用的 MVU 代码' : '重 Roll 未应用的 MVU 代码'} />
+      <CodeText code={code} label="重 Roll 未应用的 MVU 代码" />
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {!failure.recoveryIncomplete && <span className="mr-auto text-dim">本次代码未写入存档</span>}
+        <span className="mr-auto text-dim">本次代码未写入存档</span>
         <CopyCode code={code} />
       </div>
     </>}
-  </div>;
-}
-
-function ProfileResult({ id }: { id: number }) {
-  const fill = useMvuRollFailure(s => s.fill);
-  if (fill?.id !== id) return null;
-  const { loadout, detail, repairs, repairedCode, minimumOnly } = fill;
-  return <div className="space-y-1 border-t border-edge bg-god/5 px-3 py-2">
-    <p role="status" className="leading-relaxed">
-      {(minimumOnly || fill.localRepair) && <span className="mr-2 inline-block text-god">
-        {minimumOnly ? '本地补齐完成 · 未调用 AI' : fill.fallbackReason || !fill.count
-          ? '已自动检查 · 未追加 AI 请求' : '自动修复完成 · 未追加 AI 请求'}
-      </span>}
-      {fill.count > 0 ? <>已补全 <strong className="text-god">{fill.count}</strong> 项，已写入本局。建议另存一份存档。</>
-        : '本次没有补入内容，原档案未变。'}
-    </p>
-    {fill.fallbackReason && <div className="rounded border border-amber-300/20 bg-amber-300/5 px-2 py-1.5 leading-relaxed text-amber-200 [overflow-wrap:anywhere]">
-      <p>模型返回未采纳。{publicMvuText(fill.fallbackReason)}</p>
-      <p>{loadout?.local ? '已按职业在本地补齐 ' + loadout.local + ' 项基础装备与能力。' :
-        loadout?.completed && !loadout.missing.length && !fill.skipped?.length ? '基础装备、技能和天赋均已达标，无需补发。' : '已核对可补齐的基础装备与能力。'}
-        人物文字、主角资料及原有条目未变。</p>
-      {!fill.code.trim() && <p>本次没有收到可显示的模型正文。</p>}
-    </div>}
-    <SkippedUpdates rows={fill.skipped} />
-    {!!repairs?.length && <details open>
-      <summary className="cursor-pointer py-1 text-god">修复记录 · {repairs.length} 项</summary>
-      <ul className="max-h-40 space-y-1 overflow-y-auto border-l border-god/30 pl-3 leading-relaxed text-dim [overflow-wrap:anywhere]">
-        {repairs.map((line, i) => <li key={i}>{publicMvuText(line)}</li>)}
-      </ul>
-    </details>}
-    {!minimumOnly && !!repairedCode?.trim() && <details>
-      <summary className="cursor-pointer py-1.5 text-god">查看修复后代码</summary>
-      <CodeText code={repairedCode} label="修复后的补全档案代码" />
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-2"><CopyCode code={repairedCode} /></div>
-    </details>}
-    {loadout && <div className="space-y-1 leading-relaxed">
-      {fill.fallbackReason ? null : minimumOnly ? <p>按职业补齐装备、技能与天赋 {loadout.local} 项。人物文字和玩家资料未变。</p> : <>
-        <p>文字与新人物 {fill.count - loadout.generated - loadout.local - (detail?.expanded ?? 0)} 项</p>
-        <p>装备、技能与天赋 · {fill.localRepair ? '返回中采纳' : 'AI 补录'} {loadout.generated} 项 · 本地补齐 {loadout.local} 项</p>
-      </>}
-      <p className="text-god">三类均达标的在场 NPC {loadout.completed} 人</p>
-      {!minimumOnly && !fill.fallbackReason && !!loadout.local && <p className="text-dim">本地条目按职业补齐，未额外请求 AI，原始代码仅含模型返回。</p>}
-      {!!loadout.missing.length && <details open>
-        <summary className="cursor-pointer py-1 text-gold">仍有缺口</summary>
-        <ul className="space-y-1 text-dim [overflow-wrap:anywhere]">
-          {loadout.missing.map((line, i) => <li key={i}>{publicMvuText(line)}</li>)}
-        </ul>
-      </details>}
-    </div>}
-    {!!detail?.expanded && <p className="text-god">为已有条目补充说明 {detail.expanded} 项，保留原效果。</p>}
-    {!!detail?.skipped.length && <details open className="text-amber-300">
-      <summary className="cursor-pointer py-1">字数不足，已跳过 {detail.skipped.length} 项（实际 / 最少）</summary>
-      <ul className="max-h-40 overflow-y-auto text-dim [overflow-wrap:anywhere]">
-        {detail.skipped.map((line, i) => <li key={i}>{publicMvuText(line)}</li>)}
-      </ul>
-    </details>}
-    {!!detail?.pending.length && <details>
-      <summary className="cursor-pointer py-1 text-gold">模型未补充的旧条目 {detail.pending.length} 项</summary>
-      <ul className="max-h-40 overflow-y-auto text-dim [overflow-wrap:anywhere]">
-        {detail.pending.map((line, i) => <li key={i}>{publicMvuText(line)}</li>)}
-      </ul>
-    </details>}
-    {!minimumOnly && !!fill.code.trim() && <details>
-      <summary className="cursor-pointer py-1.5 text-god">查看本次补全代码</summary>
-      <CodeText code={fill.code} label="本次补全档案的 MVU 代码" />
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-2"><CopyCode code={fill.code} /></div>
-    </details>}
   </div>;
 }
 
@@ -167,7 +89,7 @@ function ReceiptDetails({ receipt }: { receipt: Receipt }) {
     { title: '本地修复与处理 · 原始代码已保留', rows: repairs.filter(row => !numericCorrection(row)), color: 'text-god' },
     { title: '本轮已写入', rows: changes, color: 'text-god' },
     { title: '待核对 · 仅提示，未自动修改', rows: checks, color: 'text-gold' },
-    { title: '结算时的档案空缺 · 未知信息可以留空', rows: gaps, color: 'text-dim' },
+    { title: '结算时的档案空缺', rows: gaps, color: 'text-dim' },
   ];
   return <details className="group border-t border-edge bg-void/25" data-mvu-receipt="">
     <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 px-3 py-2.5 hover:bg-god/5">
@@ -202,21 +124,18 @@ interface Props {
   onRepairMvu?: (id: number) => void;
   onApplyEditedMvu?: (id: number, code: string, issueIndex?: number) => Promise<{ ok: boolean; message?: string; issues?: MvuIssue[] }>;
   mvuBlockReason?: string;
-  onFillMvuProfiles?: FillMvuProfiles;
 }
 
 // 只把自动展开偏好应用到末楼。翻阅历史时不挂载长代码，也不让旧楼随新回复开合。
-export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, onRepairMvu, onApplyEditedMvu, mvuBlockReason, onFillMvuProfiles }: Props) {
+export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, onRepairMvu, onApplyEditedMvu, mvuBlockReason }: Props) {
   const hintId = useId();
   const guardMode = useSettings(s => s.mvuGuardMode);
   const [expandedId, setExpandedId] = useState<number>();
   const expanded = expandedId === id;
-  const failure = useMvuRollFailure(s => latest && s.failure?.id === id ? s.failure : undefined);
-  const fill = useMvuRollFailure(s => latest && s.fill?.id === id ? s.fill : undefined);
+  const failure = useMvuRollFailure(s => latest && s.failure?.id === id && !s.failure.action ? s.failure : undefined);
   const native = guardMode === 'native';
   const refused = !native && isMvuStoryRefusal(story);
   const canOperate = latest && !refused;
-  const [showLoadout, toggleLoadout] = useState(false);
   const [automatic, setAutomatic] = useState(() => latest && autoOpen());
   const [open, setOpen] = useState(automatic || (latest && refused));
   const [saveFailed, setSaveFailed] = useState(false);
@@ -236,11 +155,10 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const hasApplied = edited && !!result.appliedCode?.trim();
   const canSupply = !hasCode && !!result.separate && !!result.pending && !result.receipt &&
     result.issues?.some(item => item?.code === 'MVU-101');
-  // 一起生成也可能只回正文。与独立更新共用已有的变量重算，不开放原本没有的补录路径。
+  // 一起生成也可能只回正文，与独立更新共用变量重算。
   const canRetryMissing = canSupply || (!result.separate && !hasCode && !!result.pending && !result.receipt &&
     result.issues?.some(item => item?.code === 'MVU-100'));
-  const candidate = canSupply && failure && failure.action !== 'fill' && !failure.recoveryIncomplete
-    ? failure.code : '';
+  const candidate = canSupply && failure ? failure.code : '';
   const editorSource = code || candidate;
   const pending = typeof result.pending === 'string' ? publicMvuText(result.pending) : '';
   const problem = useMemo(() => pending && !native && !refused ? envelopeProblem(code, !!result.separate, pending) : undefined,
@@ -258,12 +176,10 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const oldNpcFailure = canOperate && !!onRepairMvu && hasCode && !problem &&
     (pending.includes('NPC的字段或编号不正确') || legacySceneFailure(pending));
   const corrected = Array.isArray(result.receipt?.repairs) ? result.receipt.repairs.filter(numericCorrection).length : 0;
-  const warning = !!(issues.length || failure || fill?.fallbackReason || pending || refused || (!hasCode && !hasApplied) || fill?.skipped?.length || result.receipt?.checks?.length || result.receipt?.gaps?.length);
-  const summary = failure ? (failure.action === 'fill' ? '补档失败' : '重 Roll 失败')
+  const warning = !!(issues.length || failure || pending || refused || (!hasCode && !hasApplied) || result.receipt?.checks?.length || result.receipt?.gaps?.length);
+  const summary = failure ? '重 Roll 失败'
     : issues.length ? (pending ? '未应用' : '部分应用') + ' · ' + issues.length + ' 项待核对'
-    : fill?.fallbackReason ? (fill.count ? '已自动补齐 ' + fill.count + ' 项' : '已自动检查 · 无变更')
-    : oldNpcFailure ? '未应用 · 可本地核对' : pending ? '未应用 · 待核对' : refused ? '正文拒答' : fill?.skipped?.length ? '已补档 · 部分跳过'
-    : fill ? '已补档 ' + fill.count + ' 项'
+    : oldNpcFailure ? '未应用 · 可本地核对' : pending ? '未应用 · 待核对' : refused ? '正文拒答'
     : result.receipt?.checks?.length ? '已应用 · 待核对' : result.receipt?.gaps?.length ? '已应用 · 有缺项'
     : corrected ? '已应用 · 数值修正 ' + corrected + ' 项'
     : edited || result.retry?.manual ? '已应用 · 人工修正'
@@ -474,7 +390,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
       </button>
     </div>}
     {canOperate && pending && hasCode && (onRepairMvu || onApplyEditedMvu) && <div className="flex flex-wrap items-center gap-2 border-t border-edge px-3 py-2">
-      <p className="flex-[1_1_10rem] text-dim">{native ? '当前为原生模式，按指令直接写入，不对照正文、校验字段锁或修正数值。' : guardMode === 'manual'
+      <p className="flex-[1_1_10rem] text-dim">{native ? '原生模式仍会检查首轮档案是否完整，不对照正文、校验字段锁或修正数值。' : guardMode === 'manual'
         ? '自动夹取后仍有错误。已按当前模式定位到原始代码；可修改后重新校验，也可以只修本地可确定的格式/数值问题。'
         : oldNpcFailure
           ? '这是旧版的人物校验记录。可按原 MVU 回复预览并修复，离场和返场以回复中的标记为准，无需再次生成。'
@@ -546,34 +462,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         {hasCode && <CopyCode code={shownCode} />}
       </div>
     </div>}
-    {canOperate && onFillMvuProfiles && <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-edge px-3 py-2">
-      <p id={hintId + '-fill'} className="min-w-0 flex-[1_1_15rem] leading-relaxed text-dim">
-        首次结算时自动为在场 NPC 补至 3 件装备、3 个技能、2 个天赋，跳过锁定项，不额外请求 AI。
-        需要补充人物文字或遗漏角色时，可另行请求一次。返回有误会自动在本地校验并保留可用项。无法采用时，只补已有在场人物缺少的基础装备和能力。
-      </p>
-      <details className="w-full text-dim">
-        <summary className="cursor-pointer py-1 text-god">NPC 字数要求与旧档补充</summary>
-        <p className="py-1 leading-relaxed">每条装备效果至少 30 字、技能 40 字、天赋 30 字。已有短效果可追加独立说明，原始效果与数值不变。</p>
-        <p className="leading-relaxed">背景至少 60 字，常驻外貌、外貌详情、自述至少 40 字，性格、外观、原则底线至少 30 字，动机、目标、范例台词至少 20 字。只计汉字、字母和数字，短句会列在回执中。</p>
-      </details>
-      <div className="flex w-full min-w-0 flex-wrap gap-2">
-        <button type="button" aria-describedby={hintId + '-fill'} onClick={() => onFillMvuProfiles(id)}
-          className="min-h-10 flex-[1_1_6rem] rounded-md border border-god/40 bg-god/5 px-3 py-2 text-god hover:bg-god/10">
-          补全档案
-        </button>
-      </div>
-      <div className="w-full min-w-0 border-t border-edge pt-1">
-        <button type="button" aria-expanded={showLoadout} onClick={() => toggleLoadout(v => !v)}
-          className="flex min-h-10 w-full items-center justify-between gap-2 text-god hover:bg-god/5">
-          <span>补录 NPC 技能与装备</span><span aria-hidden="true">{showLoadout ? '▴' : '▾'}</span>
-        </button>
-        {showLoadout && <Suspense fallback={<p className="text-dim">正在读取在场人物…</p>}>
-          <MvuLoadoutAction onFill={npcId => onFillMvuProfiles(id, npcId)} />
-        </Suspense>}
-      </div>
-    </div>}
-    {latest && <ProfileResult id={id} />}
-    {latest && <RejectedUpdate id={id} />}
+    {failure && <RejectedUpdate code={failure.code} reason={failure.reason} />}
     </div>
   </div>;
 }

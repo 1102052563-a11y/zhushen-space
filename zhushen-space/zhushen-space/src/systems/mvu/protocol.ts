@@ -6,6 +6,8 @@ import { readableNumbers } from './readableNumbers';
 import { beforeFields, explicitField } from './fieldView';
 import { compactOutputRules, factionRegistration } from './protocolGuide';
 import { profileReview } from './profileReview';
+import { openingProfileRule } from './openingProfile';
+import { initialNpcRule } from './npcInitial';
 import { mvuTail, readMvuEnvelope } from './envelope';
 import { repairPatch } from './repair';
 import { isRelaxedMvu, withRelaxedMvu } from './relaxed';
@@ -35,7 +37,14 @@ const npcExample = {
     职业: '守卫', 背景: '林川曾在城门税房替人誊抄货单，熟悉本地商行的印模。有回夜班，他认出车夫是熟人，没翻看路引背面的旧章，险些放过冒名的货队。调入夜巡队后，他把验印放在了每次放行之前。',
     单位类型: '个体', 生物强度: 'T1·普通', 短期目标: '在下一班岗哨接手前核验证件，把印鉴存疑的路引交给值守官复查。',
     外观: '横起短枪拦路，另一手提灯照向路引|磨旧的褐色皮甲，左臂系着守卫臂章|城门口内侧的石阶旁|精瘦长臂，重心压在前脚|左眉断处的浅疤映着灯光',
-    当前动机: '路引上的印泥盖住了旧章边缘，他担心再放过一支冒用商号的车队。', 附加信息: { 位置: '城门口' },
+    当前动机: '路引上的印泥盖住了旧章边缘，他担心再放过一支冒用商号的车队。',
+    年龄: '29', 对主角称呼: '客人', 好感度: 0, 关系: 'B1:初识', 基础属性: { 力量: 6, 敏捷: 6, 体质: 5, 智力: 5, 魅力: 4 },
+    生图标签: '短黑发，断眉，褐色皮甲，岗哨短枪', 附加信息: { 位置: '城门口', 种族: '人类', 所属势力: '夜巡队' },
+    外貌详情: '左眉旧疤斜挑向额角，眼窝深，鼻梁平直，唇线紧抿。右手虎口磨着一层浅黄的厚茧，掌心留着常年使枪的粗纹。',
+    长期目标: '编出一套夜巡验印手册，让新上岗的守卫也能看清旧印的破绽。',
+    自述: '我从前在税房抄单子，吃过一次认人不认印的亏。如今轮到我看守城门，谁的车都得停下来让我照一照路引。',
+    范例台词: '客人，把路引翻过来给我瞧瞧。灯下看清这枚印，你就能进城了。',
+    原则底线: '熟客也得验过路引再放行。碰到印章不清的，交给值守官核查，绝不收钱通融。',
     技能: [
       { 名称: '拦截', 类型: '主动', 等级: 'Lv.2', 品级: '普通', 目标: '敌方单体', 消耗: '5 EP', 冷却: '2回合', 伤害: '物理攻击105%',
         效果: '目标从正面抢过关口时，横起短枪击打其膝弯，命中后20%概率眩晕1回合。目标已越过枪杆或从身后接近时无法拦截。' },
@@ -45,8 +54,10 @@ const npcExample = {
         效果: '查验路引时，熟悉的印模使核对效率+10%，辨认字口缺损和边框错位。印迹模糊或未见过原印时，无法据此断定真伪。' },
     ],
     天赋: [{ 名称: '夜视', 品级: 'D', 类型: '感知类', 等级: '觉醒·Lv.1',
+        描述: '双眼能很快适应昏暗环境', 来源: '长期巡夜时觉醒', 属性加成: '无', 备注: '需要微弱光源',
         效果: '夜巡时借月光或灯火余晖，能分辨10米内行人的手势和衣襟轮廓。完全无光时无法视物。' },
       { 名称: '沉着', 品级: 'D', 类型: '精神类', 等级: '觉醒·Lv.1', 属性加成: '智力+1',
+        描述: '嘈杂环境中也能集中注意力', 来源: '在城门税房当值时觉醒', 备注: '无',
         效果: '平日习惯按顺序核查手中凭证，突遇争执或人群惊叫也能稳住呼吸。镇静并不能弥补缺失的线索。' }],
     物品: [{ 名称: '岗哨短枪', 类型: '武器', 品级: '白色', 攻防: '攻击力+5', 耐久: '12/15', 评分: '9',
       效果: '短枪便于在狭窄门洞内横握，能以枪杆抵住迎面挤来的行人。枪身较短，够不到退至门外的目标。' },
@@ -67,6 +78,7 @@ const genericExamples = [
 ];
 
 interface PromptOptions {
+  opening?: boolean;
   brief?: boolean;
   json?: boolean;
   current?: string;
@@ -120,8 +132,13 @@ function outputFormat(data: Data, options: PromptOptions): string {
       rules.push('先逐人核对 NPC 表中在场为 false 的人物。主角回来见他也算返场。若结尾仍当面互动，须另写 replace /NPC/原编号/在场 为 true，只改外观、状态或记忆不会返场。传闻、回忆或远程联系不算返场。');
     if (isObject(data.在场NPC) && Object.keys(data.在场NPC).length)
       rules.push('新增人物记忆用 insert /NPC/原编号/记忆/-，value 写 {"时间":"本轮时间","地点":"现场","内容":"记忆内容"}，不复制只读记忆表的路径或内部键。');
-    const review = profileReview(data, lightIds);
-    if (review) rules.push(review);
+    if (options.opening) {
+      rules[0] = rules[0].replace(/无变更写.*$/, '首轮禁止提交空数组。');
+      rules.push(openingProfileRule(data), initialNpcRule);
+    } else {
+      const review = profileReview(data, lightIds);
+      if (review) rules.push(review);
+    }
   }
   // 日常示例用占位符，避免提供可直接误写某位真实角色的编号。
   const examples = !full ? genericExamples : brief

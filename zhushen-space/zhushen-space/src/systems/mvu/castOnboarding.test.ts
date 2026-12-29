@@ -67,7 +67,8 @@ it.each([true, false])('原卡整条新增与本机同一结算链相接，独�
   const r = mvuReceipt(before, after, snap.data, story);
   expect(r?.changes.join('')).toContain('技能 2 · 天赋 1 · 装备 2（穿戴 2） · 其他物品 1');
   expect(r?.gaps.join('')).not.toContain('未记录');
-  expect(r?.gaps.join('')).toContain('技能缺1、天赋缺1、装备缺1，可点「补全档案」');
+  expect(r?.gaps.join('')).toContain('技能缺1、天赋缺1、装备缺1');
+  expect(r?.gaps.join('')).not.toContain('补全档案');
   expect(buildCast('').data.在场NPC).toMatchObject({ C1: { _原卡编号: 'char_008', 技能: { S_C1_01: { 名称: '拦截' } },
     背包: { I_C1_01: { 槽位: 'weapon:main' } } } });
 });

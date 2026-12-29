@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { mkdirSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
+const { openingHero, physician } = require('./verify-mvu-opening.cjs');
 const output = resolve(process.env.ZS_MVU_SHOTS || '../预览/MVU上下文');
 const sizes = {
   desktop: [1366, 900, 'default'],
@@ -13,8 +14,8 @@ const sizes = {
 };
 const block = ops => '<UpdateVariable><Analysis>Offline fixture.</Analysis><JSONPatch>' +
   JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
-const arrival = '医师叶青走进大厅，摊开登记册，向你点了点头。' +
-  block([{ op: 'insert', path: '/NPC/叶青', value: { 姓名: '叶青', 身份: '医师' } }]);
+const arrival = '你在乐园觉醒了初始天赋「回声」。医师叶青走进大厅，摊开登记册，向你点了点头。' +
+  block([...openingHero(), { op: 'insert', path: '/NPC/叶青', value: physician }]);
 const follow = '叶青留在桌旁，耐心地等你看完登记册。' + block([]);
 
 async function scenario(browser, mode) {
@@ -111,6 +112,7 @@ async function scenario(browser, mode) {
     const latest = await last.innerText();
     await modeButton('经济').click();
     await opening.fill('0');
+    assert.match(await panel.innerText(), /从第 2 回合起压缩变量/);
     await input('自定义软上限').fill('3000');
     const limits = panel.locator('.mvc-advanced summary');
     await limits.click();

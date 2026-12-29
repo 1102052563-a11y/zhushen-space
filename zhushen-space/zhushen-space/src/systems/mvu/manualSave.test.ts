@@ -14,8 +14,6 @@ import type { AutoSaveSettings } from '../turnAutoSave';
 import { TurnManager } from '../turnManager';
 import { createTurnSaves } from '../turnSaves';
 import type { TurnConfirmation } from '../turnTarget';
-import * as loadout from './loadoutFill';
-import * as profiles from './profileFill';
 import { clearMvuReplay, resumeMvuReplay, saveMvuReplay } from './replayStore';
 import { buildMvuSnapshot } from './snapshot';
 
@@ -191,16 +189,9 @@ it('写入失败只重试存档，避免修复重复扣款或回到原空代码'
   expect(s.failures.read()).toBeNull();
 });
 
-it.each(['profile', 'npc', 'empty'])('补录仅在有实际写入时刷新自动档，无需等待另一楼 %s', async kind => {
-  const s = await setup(false);
-  useNpc.getState().upsertNpc('C1', { name: '周恪', onScene: true });
-  const answer = async () => ({ code: '', count: kind === 'empty' ? 0 : 1 });
-  const batch = vi.spyOn(profiles, 'fillMvuProfiles').mockImplementation(answer);
-  const single = vi.spyOn(loadout, 'fillMvuLoadout').mockImplementation(answer);
-  s.actions.completeMvuProfiles(4, kind === 'npc' ? 'C1' : undefined);
-  await s.confirm();
-  expect(kind === 'npc' ? single : batch).toHaveBeenCalledOnce();
-  expect(s.saveAuto).toHaveBeenCalledTimes(kind === 'empty' ? 1 : 2);
-  expect(s.waitForReply).not.toHaveBeenCalled();
-  expect(s.slots.size).toBe(2);
+it('读档重算只提供原变量的修正和重 Roll，不再单独请求人物档案', async () => {
+  const { actions } = await setup(false);
+  expect(actions).toHaveProperty('reRollMvu');
+  expect(actions).toHaveProperty('repairMvu');
+  expect(actions).not.toHaveProperty('completeMvuProfiles');
 });

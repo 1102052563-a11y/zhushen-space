@@ -34,7 +34,7 @@ export function createManualEvolution(ctx: ManualContext) {
 
   function claim(key: ManualPhase) {
     if (isMvuMode()) {
-      ctx.error('当前使用 MVU，请在最新回复下重 Roll 或补录。需要常规演化时可先切换变量模式。');
+      ctx.error('当前使用 MVU，请在最新回复下重 Roll MVU。需要常规演化时可先切换变量模式。');
       return;
     }
     if (jobs.busy(key) || ctx.blocked(key) || turns.busy || turns.isSettling() || turns.snapshot().unfinished) return;

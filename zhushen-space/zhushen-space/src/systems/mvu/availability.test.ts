@@ -28,7 +28,7 @@ it('正在生成、结算、等待检查点、演化和推进时均不能切换�
     expect(gate.modeBlock).toBeTruthy();
     expect(gate.replayBlock).toBeTruthy();
   }
-  expect(mvuAvailability({ ...idle, operation: 'profiles' }).modeBlock).toContain('档案');
+  expect(mvuAvailability({ ...idle, operation: 'profiles' }).modeBlock).toContain('核对 MVU 变量');
   expect(mvuAvailability({ ...idle, forNewGame: true, operation: 'create' }).modeBlock).toContain('创建');
 });
 

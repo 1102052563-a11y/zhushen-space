@@ -5,11 +5,8 @@ import { isRelaxedMvu } from './relaxed';
 import { useCharacters, type Trait, type Title } from '../../store/characterStore';
 import { usePlayer } from '../../store/playerStore';
 import { isLockedKey, lkCharTrait } from '../../store/lockStore';
-import { additions, check, edits, keyed, line, record, same, type Data } from './heroFields';
+import { additions, check, edits, keyed, line, record, same, talentFields as talents, type Data } from './heroFields';
 
-const talents = {
-  品级: 'rarity', 类型: 'category', 等级: 'level', 效果: 'effect', 描述: 'desc', 来源: 'source', 属性加成: 'attrBonus', 备注: 'note',
-} as const;
 const titles = {
   获得时间: 'obtainedTime', 品级: 'rarity', 来源: 'source', 效果: 'effect', 额外效果: 'bonusEffect', 描述: 'desc', 已佩戴: 'equipped',
 } as const;
@@ -55,7 +52,7 @@ export function buildHonors() {
     '  天赋:','    type: object','    check:',
     '      - 按名称修改已觉醒天赋，品级推荐 D、C、B、A、S、SS、SSS。诅咒类可填负面。名称、锁定词条和下划线字段只读。永久失去时才把移除改为 true。',
     '      - 天赋必须给出具体收益或惩罚，常驻加成写属性加成，触发型在效果内写条件、幅度、时限与触发上限。内部配置由前端维护。',
-    '      - 本轮觉醒或获得时 insert /天赋/- 。必填名称、品级、类型、等级、效果，按事实补全描述、来源、属性加成、备注。不能将装备效果当作天赋。',
+    '      - 本轮觉醒或获得时 insert /天赋/- 。必填名称、品级、类型、等级、效果，按事实补全描述、来源、属性加成、备注。开局全部九项必填，已有天赋用 replace /天赋/原名/字段。不能将装备效果当作天赋。',
     '  称号:','    type: object','    check:',
     '      - 按名更新称号；已佩戴为布尔值，换装只需把新称号设为 true，旧称号自动卸下。卸下不等于移除。明确失去时才把移除设为 true。',
     '      - 确实获得才 insert /称号/- 。必填名称和品级，补全获得时间、来源、效果、额外效果、描述、已佩戴。',

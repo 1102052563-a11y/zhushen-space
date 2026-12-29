@@ -1,5 +1,6 @@
 'use strict';
 const { openSettlement } = require('./verify-mvu-ui.cjs');
+const { openingHero, physician } = require('./verify-mvu-opening.cjs');
 // node scripts/verify-mvu-opening-reroll.cjs [joint|split]
 // 仅用 local.test 的离线上下文。通过创角页面建立第一回合，不注入对话、回退点或快照。
 const assert = require('node:assert/strict');
@@ -7,8 +8,8 @@ const { openGame, read, run } = require('./verify-domain-common.cjs');
 
 const story = '医师叶青走进大厅。开局酬金已经打到了你的乐园币账户。';
 const delta = value => ({ op: 'delta', path: '/主角/乐园币', value });
-const award = amount => '<UpdateVariable><Analysis>Opening pay.</Analysis><JSONPatch>' +
-  JSON.stringify([delta(amount), { op: 'insert', path: '/新增NPC/-', value: { 姓名: '叶青', 身份: '医师' } }]) +
+const award = (amount, hero = openingHero()) => '<UpdateVariable><Analysis>Opening pay.</Analysis><JSONPatch>' +
+  JSON.stringify([...hero, delta(amount), { op: 'insert', path: '/新增NPC/-', value: physician }]) +
   '</JSONPatch></UpdateVariable>';
 const broken = '<UpdateVariable><Analysis>Incomplete.</Analysis><JSONPatch>[' + JSON.stringify(delta(999)) + ',{"op":';
 

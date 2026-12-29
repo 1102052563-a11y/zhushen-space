@@ -56,10 +56,10 @@ export function planMinimum(id: string, row: Data, story: string, report: Return
       const name = line(entry.名称, loadoutKey(k) + '名称', 80), key = keyOf(name);
       if (used.has(key)) continue;
       if (k === '新增物品') {
-        check(isGear(entry.类型), '补全档案仅接受装备');
+        check(isGear(entry.类型), '基础配置仅接受装备');
         // 补档每个条目对应一件装备，不能把多件静默折成一件。
         if (entry.数量 !== undefined) {
-          check(mvuNumericInput(entry.数量) === 1, '补全档案每条只能添加一件装备');
+          check(mvuNumericInput(entry.数量) === 1, '每条只能添加一件装备');
           entry.数量 = 1;
         }
         if (gearNames.has(itemKey(name))) continue;

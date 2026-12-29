@@ -1,4 +1,5 @@
 'use strict';
+const { openingHero } = require('./verify-mvu-opening.cjs');
 const { openSettlement } = require('./verify-mvu-ui.cjs');
 // node scripts/verify-mvu-arrival.cjs [joint|split|legacy]
 // 仅在 verify-domain-common 的全新 local.test 上下文里模拟玩家、模型和待修复楼层。
@@ -133,8 +134,8 @@ async function scenario(browser, mode) {
       const update = prompt.includes('【MVU 独立更新');
       calls.push([turn, update ? 'update' : 'story']);
       if (turn === 3) snapshots.push(prompt.match(/<status_current_variable>\n([\s\S]*?)\n<\/status_current_variable>/)?.[1]);
-      const prose = turn === 1 ? '你在乐园大厅等待传送。' : turn === 2 ? story : '你又看了一眼大厅里的告示。';
-      const reply = turn !== 2 ? block([]) : legacy ? invalid : current;
+      const prose = turn === 1 ? '你在乐园大厅觉醒了天赋「回声」，等待传送。' : turn === 2 ? story : '你又看了一眼大厅里的告示。';
+      const reply = turn === 1 ? block(openingHero()) : turn === 2 ? (legacy ? invalid : current) : block([]);
       return split ? (update ? reply : prose) : prose + reply;
     },
   });

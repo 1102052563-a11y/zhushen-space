@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
 const text = '女医师叶青迎面走来。巡逻员林川站在你面前，举起短枪检查路引。';
 const code = ops => '<UpdateVariable><Analysis>Local facts.</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
-const add = (group, value) => ({ op: 'insert', path: '/在场NPC/C1/' + group + '/-', value });
+const { openingHero } = require('./verify-mvu-opening.cjs');
 const arrival = [
   { op: 'insert', path: '/新增NPC/-', value: { 姓名: '叶青', 身份: '医师' } },
   { op: 'add', path: '/人物档案库/char_009', value: {
@@ -15,18 +15,10 @@ const arrival = [
     天赋: { 夜视: { 品级: 'D', 描述: '看清暗处' } }, 物品栏: { 夜巡灯: { 数量: 2, 类型: '工具', 描述: '照亮证件' } },
   } },
 ];
-const fill = [
-  add('新增技能', { 名称: '林地加压包扎', 等级: 'Lv.2', 类型: '主动',
-    效果: '同伴受伤时，检查伤口并用干净的敷料加压包扎，暂时控制浅表出血。缺少敷料时无法施展，也不能治疗内伤。' }),
-  add('新增物品', { 名称: '雾林医用手套', 品级: '白色', 类型: '防具',
-    效果: '处理伤口时，手套能隔开皮肤和沾血的敷料。指尖磨破或手套被刺穿后，破口处失去保护。' }),
-  add('新增天赋', { 名称: '山野辨药', 品级: 'D',
-    效果: '辨认常见药草时，可根据叶脉、气味和根茎区分相似品种。药材已被磨粉混合时难以辨别。' }),
-];
-
 async function scenario(browser, mode) {
   const separate = mode === 'split';
   const requests = [];
+  let turn = 1;
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-npc', 'drpg-characters', 'drpg-items'], models: ['text'],
     // 全面建档模式独立验证。分级建档由 npcTier 和上下文界面用例覆盖。
@@ -37,21 +29,14 @@ async function scenario(browser, mode) {
       const person = id => ({
         skills: ch[id]?.skills?.map(t => t.name) ?? [], talents: ch[id]?.traits?.map(t => t.name) ?? [],
         bag: people[id]?.items?.map(i => [i.name, i.quantity, i.equipped ? i.equipSlot : '']) ?? [],
-        effects: [ch[id]?.skills, people[id]?.items, ch[id]?.traits].map((rows, i) =>
-          rows?.find(row => row.name === fill[i].value.名称)?.effect),
       });
       return { turn: read(s, 'drpg-misc').turnCount, hero: read(s, 'drpg-items').items ?? [],
         first: person('C1'), second: person('C2'), player: person('B1') };
     },
     respond: ({ prompt }) => {
-      if (prompt.includes('单人能力与装备补录')) {
-        requests.push('fill');
-        assert.match(prompt, /\/NPC\/C1\/技能\/-/);
-        assert.doesNotMatch(prompt, /\/NPC\/C2\/技能\/-/);
-        return code(fill);
-      }
       const update = prompt.includes('【MVU 独立更新');
       requests.push(update ? 'update' : 'story');
+      if (turn === 1) return (update ? '' : '你在乐园大厅觉醒了初始天赋「回声」。') + (separate && !update ? '' : code(openingHero()));
       if (separate && !update) return text;
       assert.match(prompt, /首次建档都要初始化完整面板/);
       return (separate ? '' : text) + code(arrival);
@@ -63,8 +48,17 @@ async function scenario(browser, mode) {
       if (location.origin === 'https://local.test')
         localStorage.setItem('lunhui-next-game-variable-mode', JSON.stringify({ version: 0, state: { mode: 'mvu' } }));
     });
-    const before = await game.start('霜序');
-    assert.deepEqual(requests, separate ? ['story', 'update'] : ['story']);
+    const first = await game.start('霜序');
+    const perTurn = separate ? ['story', 'update'] : ['story'];
+    assert.deepEqual(requests, perTurn);
+    assert.deepEqual(first.live.player.talents, ['回声']);
+    // 旧格式的部分人物资料只用于开局完成后的增量更新。
+    turn = 2;
+    await game.composer.fill('我往前走，看看门边的人。');
+    await game.composer.press('Enter');
+    const before = await game.settled(turn);
+    assert.deepEqual(requests, [...perTurn, ...perTurn]);
+    assert.deepEqual(before.live.player, first.live.player);
     for (const person of [before.live.first, before.live.second]) {
       assert.equal(person.skills.length, 3);
       assert.equal(person.talents.length, 2);
@@ -79,31 +73,15 @@ async function scenario(browser, mode) {
     assert.match(report, /林川 · 技能 3 · 天赋 2 · 装备 3/);
     assert.match(report, /叶青 · 技能 3 · 天赋 2 · 装备 3/);
     await page.setViewportSize({ width: 320, height: 740 });
-    await button('补录 NPC 技能与装备').click();
-    const select = page.getByLabel('选择补录人物');
-    await select.selectOption('C1');
-    await button('补录所选人物').click();
-    assert.equal(requests.includes('fill'), false);
-    await button('确定').click();
-    await page.getByText(/已补全.*项|补全档案失败/).first().waitFor();
-    const after = await game.until(s => s.live.first.skills.includes(fill[0].value.名称));
-    assert.deepEqual(after.chat, before.chat);
-    assert.equal(after.live.turn, 1);
-    assert.deepEqual(after.live.second, before.live.second);
-    assert.deepEqual(after.live.player, before.live.player);
-    assert.deepEqual(after.live.hero, before.live.hero);
-    assert.deepEqual(after.live.first.skills, [...before.live.first.skills, fill[0].value.名称]);
-    assert.deepEqual(after.live.first.talents, [...before.live.first.talents, fill[2].value.名称]);
-    assert.deepEqual(after.live.first.bag, [...before.live.first.bag, [fill[1].value.名称, 1, '']]);
-    assert.deepEqual(after.live.first.effects, fill.map(row => row.value.效果));
+    assert.equal(await button('补录 NPC 技能与装备').count(), 0);
+    assert.equal(await button('补全档案').count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await page.evaluate(() => localStorage.setItem('drpg-pending-started', JSON.stringify({ __rf: 1, v: '1', t: Date.now() })));
     await page.reload();
     await game.composer.waitFor();
     await openSettlement(page);
-    await button('补录 NPC 技能与装备').click();
-    await select.selectOption('C1');
-    assert.deepEqual((await game.current()).live.first, after.live.first);
+    assert.equal(await button('补录 NPC 技能与装备').count(), 0);
+    assert.deepEqual((await game.current()).live.first, before.live.first);
     // 同一存档在两种调度间切换。共用的角色状态必须保留，旧模式不可触发 MVU 补录。
     await page.setViewportSize({ width: 1280, height: 820 });
     for (const label of ['常规演化', 'MVU 同步更新']) {
@@ -120,14 +98,14 @@ async function scenario(browser, mode) {
       await modes.waitFor({ state: 'detached' });
       await game.composer.waitFor();
       if (label === 'MVU 同步更新') await openSettlement(page);
-      await button('补录 NPC 技能与装备').waitFor({ state: label === '常规演化' ? 'detached' : 'attached' });
+      assert.equal(await button('补录 NPC 技能与装备').count(), 0);
       const switched = await game.current();
-      assert.deepEqual(switched.live, after.live);
-      assert.deepEqual(switched.chat, after.chat);
+      assert.deepEqual(switched.live, before.live);
+      assert.deepEqual(switched.chat, before.chat);
     }
-    assert.equal(requests.length, separate ? 3 : 2);
+    assert.deepEqual(requests, [...perTurn, ...perTurn]);
     assert.deepEqual(game.errors, []);
-    console.log('PASS', mode, '2 NPCs, slots, receipt, selected-only fill, 320px, reload, standard mode and back', requests);
+    console.log('PASS', mode, '2 NPCs, slots, receipt, no manual profile requests, 320px, reload, standard mode and back', requests);
   } catch (error) {
     console.log('requests', requests, (await page.locator('body').innerText()).split('\n').filter(l => /未应用|档案|失败|补录|物品|装备|技能|无效/.test(l)).slice(-12));
     throw error;

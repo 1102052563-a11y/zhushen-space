@@ -31,7 +31,8 @@ function profileView(p: PlayerProfile) {
     生物强度: playerBioStrength(),
     _锁定: ['生物强度', ...fields.filter(([, field]) => isLockedKey(lkPlayerField(field)) ||
       ((field === 'baseAppearance' || field === 'contractorId') && !!p[field]?.trim())).map(([k]) => k)],
-    _主角锁定: ['appearance', 'status'].filter(field => isLockedKey(lkPlayerField(field))).map(field => field === 'appearance' ? '外观' : '状态'),
+    _主角锁定: Object.entries({ appearance: '外观', status: '状态', location: '地点' })
+      .filter(([field]) => isLockedKey(lkPlayerField(field))).map(([, label]) => label),
     _属性点: p.attrPoints, _真实属性点: p.realAttrPoints, _技能点: wallet.技能点, _黄金技能点: wallet.黄金技能点,
     _潜能点: availablePP(undefined, { charId: 'B1', level: p.level, tier: p.tier }),
     _真实属性: attrsView(p.realAttrs), _已通关: [...(stats.cleared ?? [])],
@@ -53,7 +54,7 @@ export function buildHero() {
   const rules = [
     '  主角档案:', '    type: object', '    check:',
     '      - 技能点、黄金技能点和潜能点为前端实付后的只读余额。技能树、洗点和技能升级已结算，禁止重复扣费、学习或返还。',
-    '      - 开局先核对玩家创建的档案、正文和乐园提示。身份写契约者等身份，职业写已获得的职业，原职业写入园前的工作，三者不能混填。所属乐园、烙印等级、契约者编号逐项核对，编号保留前导零。未知留空，禁止自行选号或写待定。字段用 replace 补入 /主角档案/字段名。',
+    '      - 开局先核对玩家创建的档案、正文和乐园提示。身份写契约者等身份，职业写已获得的职业，原职业写入园前的工作，三者不能混填。所属乐园、烙印等级、契约者编号逐项核对，编号保留前导零。开局未指定编号由乐园当场分配，确定后不得改号。字段用 replace 补入 /主角档案/字段名。',
     '      - 任务世界的临时岗位和伪装随任务记录，不覆盖契约者身份、长期职业或原职业。只有正式获得职业或转职时才变更职业。',
     '      - 外貌基底记稳定特征，动作、衣着、伤痕写 /主角/外观。生图提示词用与基底一致的英文外观标签。性格和种族用短名，性格详情写行为倾向，种族详情写已知特征和限制。背景若只有创角摘要，补写有依据的来历即可，原设定由系统保留。主角生物强度由前端按基础与有效六维计算资质和战力，只读，禁止提交。',
     '      - 后续只记变化和首次披露的缺项。开局已入库的属性、天赋和背包不可再发。长期状态写 /主角/状态，有期限的效果向 /限时状态/- 插入，重要个人转折向 /经历/- 插入，同一效果不重复计入状态与属性。',
@@ -117,6 +118,15 @@ export function checkPermanentStat(narrative: string, field: string) {
   }
 }
 
+// 创角摘要含年龄、难度等没有单独字段的数据，首轮填写来历时要保留。
+export function mergeCreationBackground(previous: string, value: string) {
+  if (!previous.startsWith('【开局设定】')) return value;
+  const original = previous.split('【补充背景】')[0].trimEnd();
+  const detail = value.startsWith(original) ? value.slice(original.length).replace(/^\s*(?:【补充背景】)?\s*/, '') : value;
+  check(detail && !detail.includes('【开局设定】') && !detail.includes('【补充背景】'), '背景不可覆盖创角设定');
+  return original + '【补充背景】' + detail;
+}
+
 export function planHero(before: Data, after: Data, narrative: string, level: number) {
   const relaxed = isRelaxedMvu();
   const p = usePlayer.getState().profile;
@@ -134,14 +144,7 @@ export function planHero(before: Data, after: Data, narrative: string, level: nu
     if (!relaxed && (field === 'profession' || (field === 'identity' && p.identity?.includes('契约者'))) &&
         temporaryAssignment(v, narrative, p.name)) continue;
     if (field === 'bodyType') check(['人形','兽形','非人形'].includes(v), '体型不合法');
-    let text = v;
-    if (field === 'background' && p.background.startsWith('【开局设定】')) {
-      // 创角摘要中含年龄、难度等没有单独字段的数据，补全来历时不能把这部分抹掉。
-      const original = p.background.split('【补充背景】')[0].trimEnd();
-      const detail = v.startsWith(original) ? v.slice(original.length).replace(/^\s*(?:【补充背景】)?\s*/, '') : v;
-      check(detail && !detail.includes('【开局设定】') && !detail.includes('【补充背景】'), '背景不可覆盖创角设定');
-      text = original + '【补充背景】' + detail;
-    }
+    const text = field === 'background' ? mergeCreationBackground(p.background, v) : v;
     changedFields.push(field);
     Object.assign(patch, { [field]: text });
   }

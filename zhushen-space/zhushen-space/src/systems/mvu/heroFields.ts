@@ -1,6 +1,9 @@
 import { MvuValidationError } from './validation';
 
 export type Data = Record<string, unknown>;
+export const talentFields = {
+  品级: 'rarity', 类型: 'category', 等级: 'level', 效果: 'effect', 描述: 'desc', 来源: 'source', 属性加成: 'attrBonus', 备注: 'note',
+} as const;
 export function check(ok: unknown, detail: string): asserts ok {
   if (!ok) throw new MvuValidationError('主角变量更新失败，' + detail);
 }

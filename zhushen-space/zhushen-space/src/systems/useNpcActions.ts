@@ -82,7 +82,7 @@ export function useNpcActions(ctx: Actions) {
     const rec = useNpc.getState().npcs[id];
     const narrative = ctx.narrative();
     const pet = rec && isPetLike(rec);
-    if (isMvuMode()) { notify('err', '当前使用 MVU，请在最新回复下补录或重 Roll，常规人物演化已暂停。'); return; }
+    if (isMvuMode()) { notify('err', '当前使用 MVU，请在最新回复下重 Roll MVU，常规人物演化已暂停。'); return; }
     if (!rec || rec.archived || rec.frozenAt != null) { notify('err', '该角色已不在当前演化范围内。'); return; }
     if (rec.isDead) { notify('err', '该角色已死亡。若状态有误，请先在档案中复活。'); return; }
     if (ctx.busy()) { notify('err', '请等当前回合和演化结束后再更新。'); return; }

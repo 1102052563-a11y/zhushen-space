@@ -5,7 +5,7 @@ const modes: { key: MvuGuardMode; title: string; detail: string }[] = [
   {
     key: 'native',
     title: '原生',
-    detail: '无本地审核与拦截。直接写入模型给出的变量，忽略字段锁、数值上下限和剧情冲突，不自动纠错。可能覆盖手动修改、重复扣款或删除记录，建议先另存。无法解析的指令会保留原文。',
+    detail: '除首轮建档完整性检查外，不审核模型给出的变量，忽略字段锁、数值上下限和剧情冲突，不自动纠错。可能覆盖手动修改、重复扣款或删除记录，建议先另存。无法解析的指令会保留原文。',
   },
   {
     key: 'relaxed',
@@ -35,7 +35,7 @@ export function MvuGuardControls({ mode, update, disabled }: {
 }) {
   return <fieldset className="pref-card mvc-panel" disabled={disabled} aria-label="MVU 本地校验模式">
     <h3>MVU 本地校验模式</h3>
-    <p>默认使用原生宽松。选择「原生」会关闭本地审核，其他三档保留字段权限和数值检查。</p>
+    <p>默认使用原生宽松。所有模式都会检查首轮档案是否完整。除「原生」外，其他三档还会检查字段权限和数值。</p>
     <div role="group" aria-label="MVU 本地校验模式" className="pref-history-controls">
       {modes.map(item => <button key={item.key} type="button" aria-pressed={mode === item.key}
         data-mvu-guard={item.key} onClick={() => update(item.key)}>{item.title}</button>)}

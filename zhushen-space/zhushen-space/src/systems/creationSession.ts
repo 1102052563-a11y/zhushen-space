@@ -3,8 +3,10 @@ import { useCanonRoute } from '../store/canonRouteStore';
 import { useCharacters } from '../store/characterStore';
 import { useGame } from '../store/gameStore';
 import { asText, useItems } from '../store/itemStore';
+import { useMp } from '../store/multiplayerStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
+import { supportsVariableMode, useNextGameVariableMode } from '../store/variableMode';
 import { ATTR_MAX, ATTRS, startingQuantity, type CreationData } from './characterCreation';
 import { buildOpening } from './creationOpening';
 import { computeMaxEp, computeMaxHp, realAttrMult } from './derivedStats';
@@ -16,7 +18,9 @@ export function prepareCreation(data: CreationData, customOpening?: string) {
   const points = ATTRS.map(({ key }) => data.attrs[key]);
   if (points.some(n => !Number.isInteger(n) || n < 0 || n > ATTR_MAX) || points.reduce((a, b) => a + b, 0) > data.points)
     throw Error('属性点无效，请返回修改。');
-  const opening = buildOpening(data, customOpening);
+  // 旧档还未清理，当前存档的变量模式可能与下一局不同。
+  const mvu = useNextGameVariableMode.getState().mode === 'mvu' && supportsVariableMode(useMp.getState().status);
+  const opening = buildOpening(data, customOpening, mvu);
   if (!opening.trim()) throw Error('开场白替换后为空，请填写对应的角色资料，或修改自定义开场白。');
 
   function entries(input: unknown[] | undefined, label: string) {

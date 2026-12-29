@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { lkNpcField, lkPlayerField, useLocks } from '../../store/lockStore';
+import { lkCharTrait, lkNpcField, lkPlayerField, useLocks } from '../../store/lockStore';
 import { usePlayer } from '../../store/playerStore';
 import { useCharacters } from '../../store/characterStore';
 import { useNpc } from '../../store/npcStore';
@@ -14,6 +14,10 @@ import { buildResources, planResources } from './resources';
 import { parseMvuReply } from './protocol';
 import { prepareMvuSettlement } from './narrative';
 import { buildMvuSnapshot } from './snapshot';
+import { detailSamples } from './loadoutDetails';
+import { captureContext, projectMvuContext } from './context';
+import { isMvuOpening, validateOpeningProfile } from './openingProfile';
+import { talentFields } from './heroFields';
 
 const summary = '【开局设定】所属乐园：轮回乐园｜年龄：十九｜主角背景：学生';
 const hero = () => usePlayer.getState().profile;
@@ -44,12 +48,28 @@ const identity = insert('/主角档案/身份', '契约者');
 const bodyType = insert('/主角档案/体型', '人形');
 const code = (ops: object[]) => '<UpdateVariable><Analysis>Opening.</Analysis><JSONPatch>' +
   JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
+const replace = (path: string, value: unknown) => ({ op: 'replace', path, value });
+const openingFields = [
+  ...Object.entries({
+    职业: '未转职', 头衔: '无', 竞技场排名: '未上榜', 契约者编号: '000071', 所属乐园: '轮回乐园',
+    性别: '男', 种族: '人类', 种族详情: '普通人类，无特殊血统。', 外貌基底: '黑发灰眼，体格清瘦',
+    性格: '沉稳', 性格详情: '习惯先观察再做决定。', 生图提示词: 'black hair, grey eyes', 背景: '自幼跟着祖父在港口读书。',
+  }).map(([k, v]) => replace('/主角档案/' + k, v)),
+  replace('/主角/状态', '一切正常'), replace('/世界/地点', '轮回乐园·大厅'), replace('/世界/时间', '轮回乐园·适应期 00:15'),
+  replace('/杂项/轮回历', '轮回乐园·适应期 00:15'),
+];
+const opening = '# 轮回乐园·开局';
+const enter = () => useMisc.setState({ worldName: '', worldTime: '', paradiseTime: '' });
+const complete = [replace('/主角/外观', '深灰粗麻布长衫'), replace(identity.path, identity.value),
+  replace(bodyType.path, bodyType.value), ...openingFields];
 
 it.each([true, false])('原生宽松首楼按空栏补入身份和体型，保留原文、序号和预检结果，独立=%s', separate => {
-  useMisc.setState({ worldName: '', worldTime: '', paradiseTime: '' });
+  enter();
+  useCharacters.getState().addTrait('B1', { name: '听潮', effect: '听出30米内船声', desc: '听出30米内船声', rarity: 'C' });
   const text = '沈砚以契约者身份站在长廊边。';
   const ops = [{ op: 'replace', path: '/主角/外观', value: '深灰粗麻布长衫' }, identity, bodyType,
-    { op: 'replace', path: '/世界/时间', value: '轮回乐园·适应期 00:15' }];
+    ...openingFields, ...['类型', '等级', '描述', '来源', '属性加成', '备注'].map(k =>
+      replace('/天赋/听潮/' + k, detailSamples.天赋[k as keyof typeof detailSamples.天赋]))];
   const raw = code(ops);
   const result = prepareMvuSettlement(separate ? text : text + raw, separate ? { update: raw } : {}, '', [], {
     separate, relaxed: true, preview: patch => expect(patch.operations).toEqual(ops.map(op => ({ ...op, op: 'replace' }))),
@@ -62,7 +82,96 @@ it.each([true, false])('原生宽松首楼按空栏补入身份和体型，保�
   expect(hero()).toMatchObject({ identity: '契约者', bodyType: '人形', appearance: '深灰粗麻布长衫' });
   expect(useMisc.getState().worldTime).toBe('轮回乐园·适应期 00:15');
   expect(code(ops)).toBe(raw);
-  expect(profileReview(buildHero().data)).toContain('replace');
+  expect(profileReview(buildHero().data)).toBe('');
+  expect(useCharacters.getState().characters.B1.traits).toMatchObject([{
+    name: '听潮', effect: '听出30米内船声', level: '觉醒·Lv.1', source: '守夜时觉醒', note: '暴雨会干扰判断',
+  }]);
+  expect(result.receipt?.changes.join()).toContain('主角天赋「听潮」更新');
+});
+
+it.each([{ native: true }, { relaxed: true, lenient: true }, { strict: true }, { lenient: true }])(
+  '首轮不接受空数组、档案漏项、缺天赋或残缺新人，完整后一次写入 %o', policy => {
+    enter();
+    const run = (ops: object[]) => prepareMvuSettlement('你进入大厅，乐园显示天赋听潮。', { update: code(ops) }, opening, [], policy);
+    const all = [...complete, insert('/天赋/-', detailSamples.天赋)];
+    for (const [ops, reason] of [
+      [[], '初始天赋'], [complete, '初始天赋'],
+      [all.filter(op => op.path !== '/主角档案/背景'), '背景'],
+      [[...all, insert('/NPC/江遥', { 姓名: '江遥', 身份: '商人' })], '首轮人物档案'],
+    ] as const) {
+      const failure = run([...ops]);
+      expect(failure.plan.pending).toContain(reason);
+      expect(failure.apply).toBeUndefined();
+    }
+    expect(hero().identity).toBeFalsy();
+    const ready = run(all);
+    expect(ready.plan.pending).toBeUndefined();
+    ready.apply!();
+    expect(hero().contractorId).toBe('000071');
+    expect(hero().background).toBe(summary + '【补充背景】自幼跟着祖父在港口读书。');
+    expect(useCharacters.getState().characters.B1.traits).toMatchObject([{
+      name: '听潮', rarity: 'C', category: '技巧类', effect: detailSamples.天赋.效果, level: '觉醒·Lv.1',
+      desc: detailSamples.天赋.描述, source: '守夜时觉醒', attrBonus: '智力+1', note: '暴雨会干扰判断',
+    }]);
+  });
+
+it.each(['名称', ...Object.keys(talentFields)])('首轮天赋逐项拒绝缺少%s和占位符', key => {
+  enter();
+  const before = buildMvuSnapshot(opening).data;
+  for (const value of [undefined, '  ', '待定']) {
+    expect(() => validateOpeningProfile(before, { ...before, 新增天赋: [{ ...detailSamples.天赋, [key]: value }] })).toThrow(key);
+  }
+});
+
+it('首轮继承已有条目和原锁，不允许重复发放、删掉天赋或用效果充当描述', () => {
+  enter();
+  useCharacters.getState().addTrait('B1', { name: '听潮', rarity: 'A', effect: '听出30米内船声', desc: '听出30米内船声' });
+  useLocks.getState().lock(lkCharTrait('B1', '听潮', 'note'));
+  useLocks.getState().lock(lkPlayerField('gender'));
+  const ops = [...complete.filter(op => op.path !== '/主角档案/性别'),
+    replace('/天赋/听潮/等级', '觉醒·Lv.1'), replace('/天赋/听潮/类型', '感知类'),
+    replace('/天赋/听潮/属性加成', '无'), replace('/天赋/听潮/来源', '开局自带')];
+  const run = (...more: object[]) => prepareMvuSettlement('你站在大厅。', { update: code([...ops, ...more]) }, opening, [], { relaxed: true });
+  expect(run().plan.pending).toContain('描述');
+  expect(run(insert('/天赋/-', detailSamples.天赋)).plan.pending).toContain('重复');
+  expect(run(replace('/天赋/听潮/移除', true)).plan.pending).toContain('移除');
+  expect(run(replace('/天赋/听潮/品级', 'D')).plan.pending).toContain('保留创角品级');
+  const ready = run(replace('/天赋/听潮/描述', '从浪声分辨来船'));
+  expect(ready.plan.pending).toBeUndefined();
+  ready.apply!();
+  expect(useCharacters.getState().characters.B1.traits).toMatchObject([{ name: '听潮', rarity: 'A', attrBonus: '无' }]);
+});
+
+it('原生开局不能混用整表和新增队列漏过残缺天赋，无加成天赋不按名称发放属性', () => {
+  enter();
+  const talent = { ...detailSamples.天赋, 名称: '敏锐听觉', 效果: '可听清30米内脚步声', 描述: '听声辨位', 属性加成: '无' };
+  const add = insert('/天赋/-', talent);
+  const bad = prepareMvuSettlement('抵达大厅。', { update: code([...complete, replace('/天赋', [{ 名称: '缺项' }]), add]) },
+    opening, [], { native: true });
+  expect(bad.plan.pending).toContain('主角天赋第1项缺品级');
+  const ready = prepareMvuSettlement('抵达大厅。', { update: code([...complete, add]) }, opening);
+  expect(ready.plan.pending).toBeUndefined();
+  ready.apply!();
+  expect(useCharacters.getState().characters.B1.traits).toMatchObject([{ name: '敏锐听觉', attrBonus: '无' }]);
+});
+
+it.each(['随正文', '独立更新', '重算', '正文参考'] as const)('首轮%s保留空栏、完整规则和天赋，第二轮恢复精简', phase => {
+  enter();
+  const base = buildMvuSnapshot();
+  const input = '自定义入园对白';
+  const policy = { ...captureContext(base.data), budget: 1 };
+  const view = projectMvuContext(base, input, '', phase, policy, { json: phase === '独立更新' });
+  expect(view.stats.full).toBe(true);
+  expect(view.prompt).toContain('【首轮强制建档】');
+  expect(view.prompt).toContain('主角缺初始天赋');
+  expect(view.prompt).toContain('首轮 NPC 必填清单');
+  expect(view.prompt).not.toContain('未知留空');
+  expect(view.data.主角档案).toMatchObject({ 身份: '', 职业: '', 外貌基底: '', 种族详情: '' });
+  useMisc.setState({ turnCount: 2 });
+  const next = buildMvuSnapshot();
+  expect(isMvuOpening(next.data, opening)).toBe(false);
+  expect(projectMvuContext(next, input, '', phase).prompt).not.toContain('【首轮强制建档】');
+  expect(prepareMvuSettlement('原地休息。', { update: code([]) }, input).plan.pending).toBeUndefined();
 });
 
 it('仅修复唯一、可写、空白或完全等值的本轮字段，拒绝跨字段替换和非法体型', () => {

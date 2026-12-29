@@ -40,6 +40,8 @@ import { planArrival } from './arrival';
 import { planQuests } from './quests';
 import { clockFormat } from '../gameClock';
 import { buildMvuSnapshot } from './snapshot';
+import { isMvuOpening, validateOpeningProfile } from './openingProfile';
+import { validateInitialNpcs } from './npcInitial';
 
 // 使用独立的 system 楼层。桌面版中断后重试也能从原始消息恢复当时的协议与变量。
 const header = '【MVU 随正文更新 · 当前回合】以下是行动前的最新变量。只按下方规则结算一次，替代预设中的 state、edit、upstore、状态结算和世界之源指令。正文不要复述变量表。\n';
@@ -88,7 +90,7 @@ export interface MvuSettlement {
 
 export function renderMvu(base: MvuBaseline & { input?: string }, separate = false) {
   const { data, rules } = activityView(base, base.input ?? '');
-  return (separate ? separateHeader : header) + buildMvuPrompt(data, rules);
+  return (separate ? separateHeader : header) + buildMvuPrompt(data, rules, { opening: isMvuOpening(data, base.input) });
 }
 
 export const mvuWorldHeader = '【MVU · 回合世界书快照】\n';
@@ -292,7 +294,8 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
     }
     const split = partition(ops, current, relaxed ? '' : input, relaxed ? '' : narrative);
     // 已成功结算的整轮重算不可用残缺结果替换。未应用的旧楼可按原序号预览局部修复。
-    const strict = !!context?.strict;
+    const opening = isMvuOpening(source.actionData ?? current.data, input);
+    const strict = opening || !!context?.strict;
     const lenient = !strict && (relaxed || !!context?.lenient);
     function attempt(indices?: number[]): MvuSettlement {
       const repairs: string[] = envelope.note ? [envelope.note] : [];
@@ -335,6 +338,10 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const panelSkips = panelGuard(useItems.getState().panelEvents, input, narrative).stripMvu(current.data, next, panelTrades);
       const trades = planTrades(tradeBase, next, narrative, facilityGranted, patch);
       checkAction(input, narrative, tradeBase, next, patch);
+      if (opening) {
+        validateOpeningProfile(current.data, next);
+        validateInitialNpcs(current.data, next);
+      }
       panelSkips.push(...trades.skipped);
       reconcileGrants(next, facilityGranted);
       const part = (before: Data) => Object.fromEntries(Object.keys(before).map(key => [key, next[key]]));
@@ -427,6 +434,8 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
     try { return attempt(); }
     catch (error) {
       const first = messageOf(error);
+      // 分组隔离会把缺失整张表的首轮误判为无变化，也可能丢弃整个不合格的新人。
+      if (opening) return fail(first, [issue(600, first)]);
       const { result, issues } = isolate(split, first, attempt, strict);
       if (result) {
         result.issues = [...issues, ...(result.issues ?? [])];

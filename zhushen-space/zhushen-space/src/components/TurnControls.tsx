@@ -48,7 +48,7 @@ export default function TurnControls({
       {generating ? (
         <>
           <Progress step={recalling ? '正在检索剧情记忆…' : narrativePhase || (operation === 'restore'
-            ? '正在重新请求变量…' : operation === 'profiles' ? '正在核对档案…' : '正在准备正文…')} />
+            ? '正在重新请求变量…' : operation === 'profiles' ? '正在核对 MVU 变量…' : '正在准备正文…')} />
           {canPauseNarrative && <button type="button" onClick={() => stopGeneration('narrative-pause')}
             title="保留本回合输入，稍后可确认重新请求正文"
             className="px-2.5 py-1 rounded border border-god/40 text-god hover:bg-god/10">暂停并保留</button>}

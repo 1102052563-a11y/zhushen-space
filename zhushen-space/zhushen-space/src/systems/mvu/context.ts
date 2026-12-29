@@ -3,7 +3,7 @@ import type { MvuContextStats } from '../../store/mvuContextStats';
 import { buildMvuSnapshot } from './snapshot';
 import { buildMvuPrompt, formatMvuVariable } from './protocol';
 import { selectRuleGuide } from './ruleGuide';
-import { jointOpening } from './jointReview';
+import { isMvuOpening } from './openingProfile';
 import { contextBudget, readMvuContext, type MvuContextOptions } from './contextOptions';
 import { indexCast, selectCast, type CastIndex } from './contextCast';
 import { selectCastLoadout } from './castLoadoutView';
@@ -73,23 +73,25 @@ function fieldView(base: Row, policy: MvuContext, input: string, story: string) 
 
 export function projectMvuContext(base: Base, input: string, story: string, phase: Phase,
   policy = captureContext(base.data), { json = false, restoreRules = false, preparedBody = '' } = {}) {
-  const { budget, turn } = policy;
+  const opening = isMvuOpening(base.data, input);
+  const { turn } = policy;
+  const budget = opening ? 0 : policy.budget;
   const explanation = policy.options.compactNpcFields !== false || policy.options.compactHeroFields !== false
     ? notice.replace('可见编号和字段', '可见编号和字段及规则允许补写的空栏') : notice;
   const active = activityView(base, input, story, policy.recent);
   // 保留完整的行动前规则用于重算和结算核对。正文参考只发送变量，无须筛选输出示例。
   // 开局的玩家输入只提供创角资料。根据它精简会漏掉正文才出现的建档、物品和交易模板。
-  const opening = phase === '随正文' && jointOpening(base.data, input);
   const dynamic = policy.options.dynamicRules && !restoreRules && phase !== '正文参考' && !opening;
-  const { apply, lightIds } = fieldView(active.data, policy, input, story);
+  const { apply, lightIds } = opening ? { apply: (data: Row) => data, lightIds: undefined }
+    : fieldView(active.data, policy, input, story);
   const guide = selectRuleGuide(active.data, active.rules, input, story, policy.recent, dynamic, !!lightIds, policy.options.sceneRules);
   // 首次发送的完整检查点已生成同一份 YAML 和协议。近况可能额外唤醒势力或副职业，届时重新计量。
   const originalBody = preparedBody && !story && !json && (!policy.recent || !hasActivities(base.data))
-    ? preparedBody : buildMvuPrompt(active.data, active.rules, { json });
+    ? preparedBody : buildMvuPrompt(active.data, active.rules, { json, opening });
   const original = portion(originalBody, phase).length;
   const options = {
-    json, brief: guide.brief, lightIds, compact: policy.options.compactNpcLoadout !== false,
-    compactProtocol: policy.options.compactProtocol !== false && !restoreRules && phase !== '正文参考',
+    json, opening, brief: guide.brief, lightIds, compact: !opening && policy.options.compactNpcLoadout !== false,
+    compactProtocol: !opening && policy.options.compactProtocol !== false && !restoreRules && phase !== '正文参考',
   };
   const output = guide.sceneMode === '日常简写' ? { ...options, quiet: true } : options;
   let data = active.data, sleeping = 0, awakened = 0, prompt = originalBody;
@@ -140,7 +142,7 @@ function hasActivities(data: Row) {
 /** 仅自定义预设实际使用变量宏时才生成。防止宏把刚省略的旧档重新展开。 */
 export function contextForMacros(base: Base, input: string) {
   const policy = captureContext(base.data);
-  if (policy.budget) return projectMvuContext(base, input, '', '随正文', policy).data;
+  if (policy.budget || isMvuOpening(base.data, input)) return projectMvuContext(base, input, '', '随正文', policy).data;
   const active = activityView(base, input).data;
   return fieldView(active, policy, input, '').apply(active);
 }
