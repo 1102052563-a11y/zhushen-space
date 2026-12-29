@@ -103,6 +103,10 @@ export function normalizeEquipSlot(raw?: string, category?: string): string {
 /* 防具子槽：按物品名推断 头/上/下/鞋/手/肩/腰（同子槽替换是正确语义——一个部位只能穿一件）*/
 export function inferArmorSlot(name: string): string | null {
   const n = name || '';
+  if (/袖套/.test(n)) return 'armor:arms';
+  if (/药带/.test(n)) return 'armor:belt';
+  if (/护膝/.test(n)) return 'armor:lower';
+  if (/围裙|短褂/.test(n)) return 'armor:upper';
   if (/(头盔|头部|帽|盔|面罩|面具|头巾|发带|发冠|王冠|护目|眼罩|兜帽|斗笠|头环)/.test(n)) return 'armor:head';
   if (/(鞋|靴|履|足具|脚)/.test(n)) return 'armor:feet';
   if (/(臂铠|护臂|臂甲|臂带|护腕|腕甲|腕轮|臂环|套袖|护袖|臂鞲|手臂)/.test(n)) return 'armor:arms';   // 仅明确的护臂/腕件；bare「袖」太宽会误吞长袖袍故不收
@@ -125,14 +129,16 @@ const NATURAL_GROUP: Partial<Record<string, SlotDef['group']>> = {
    - 其余：自然主组第一个空槽 → 任意兼容空槽 → 兜底替换第一个兼容槽
    修复旧版把整个分类塞进同一个固定槽、导致不同部位互相覆盖的问题。*/
 export function pickEquipSlot(item: InventoryItem, items: InventoryItem[]): string {
-  const cat = item.category as string;
   const occupied = new Set(
     items.filter((i) => i.equipped && i.equipSlot && i.id !== item.id).map((i) => i.equipSlot as string),
   );
+  return preferredEquipSlot(item.name, item.category, occupied);
+}
 
+export function preferredEquipSlot(name: string, cat: string, occupied: ReadonlySet<string>): string {
   // 防具：按名称推断子槽（推断不出再取第一个空防具槽）
   if (cat === '防具') {
-    const inferred = inferArmorSlot(item.name);
+    const inferred = inferArmorSlot(name);
     if (inferred) return inferred;
     const free = SLOT_DEFS.find((s) => s.group === 'armor' && !occupied.has(s.key));
     return free?.key ?? 'armor:upper';

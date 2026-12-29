@@ -11,7 +11,7 @@ import { buildHero, planHero } from './hero';
 import { buildCast, planCast } from './cast';
 import { profileReview } from './profileReview';
 import { buildResources, planResources } from './resources';
-import { parseMvuReply } from './protocol';
+import { buildMvuPrompt, parseMvuReply } from './protocol';
 import { prepareMvuSettlement } from './narrative';
 import { buildMvuSnapshot } from './snapshot';
 import { detailSamples } from './loadoutDetails';
@@ -62,6 +62,23 @@ const opening = '# 轮回乐园·开局';
 const enter = () => useMisc.setState({ worldName: '', worldTime: '', paradiseTime: '' });
 const complete = [replace('/主角/外观', '深灰粗麻布长衫'), replace(identity.path, identity.value),
   replace(bodyType.path, bodyType.value), ...openingFields];
+
+it.each([{ native: true }, { strict: true }])('首轮新店员漏写装备时随主角同轮入档，按首轮标准补足三件 %o', policy => {
+  enter();
+  const prompt = buildMvuPrompt(buildMvuSnapshot(opening).data, '', { opening: true });
+  const example = JSON.parse(prompt.match(/<JSONPatch>([\s\S]*?)<\/JSONPatch>/)![1])[0].value;
+  const npc = { ...example, 身份: '店员', 职业: '店员', 阶位: '一阶·Lv.2|店员', 物品: [] };
+  const story = '你进入大厅，乐园显示天赋听潮。店员林川正在查验凭证。';
+  const update = code([...complete, insert('/天赋/-', detailSamples.天赋), insert('/NPC/林川', npc)]);
+  const mvu = prepareMvuSettlement(story, { update }, opening, [], policy);
+  expect(mvu.plan.pending).toBeUndefined();
+  expect(useNpc.getState().npcs).toEqual({});
+  new TurnSettlement(1).apply(story, 'narrative', { mvu });
+  const items = useNpc.getState().npcs.C1.items;
+  expect(new Set(items.map(it => it.name)).size).toBe(3);
+  expect(items.filter(it => it.equipped)).toHaveLength(3);
+  expect(hero().contractorId).toBe('000071');
+});
 
 it.each([true, false])('原生宽松首楼按空栏补入身份和体型，保留原文、序号和预检结果，独立=%s', separate => {
   enter();

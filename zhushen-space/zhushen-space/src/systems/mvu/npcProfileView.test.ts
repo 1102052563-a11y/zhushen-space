@@ -6,6 +6,7 @@ import { useSettings } from '../../store/settingsStore';
 import { captureContext, contextForMacros, projectMvuContext } from './context';
 import { readMvuContext } from './contextOptions';
 import { object, type Row } from './contextRows';
+import { isGearPiece } from './loadoutMinimum';
 import { formatMvuVariable } from './protocol';
 import { buildMvuSnapshot } from './snapshot';
 import { splitMvuRequest } from './request';
@@ -66,7 +67,8 @@ it('两项开关互相独立，正文和变量宏保持一致，原档仍在', (
   const legacy = projectMvuContext(base, speak, '', '随正文');
   expect(legacy.prompt).not.toContain('鉴别矿石纯度');
   expect(legacy.prompt).toContain('旧铺传承');
-  expect(legacy.prompt).not.toContain('不凑数量');
+  expect(legacy.prompt).not.toContain('至少2件不同名的可穿戴装备');
+  expect(legacy.prompt).toContain('每人至少3件装备、3个技能、2个天赋');
   expect(actor(base.data).背景).toBe('旧铺传承');
 });
 
@@ -89,12 +91,25 @@ it('新服务人员使用简短说明，主要人物和纠错保留分级完整�
   const project = (story: string, restoreRules = false) =>
     projectMvuContext(base, '等候', story, '独立更新', policy, { restoreRules }).prompt;
   const shop = '一名陌生店员走上前来，自称云禾。';
-  expect(project(shop)).toContain('不凑数量');
+  expect(project(shop)).toContain('每名新 NPC 至少2件不同名的可穿戴装备');
   expect(project(shop)).not.toContain(example);
   for (const prompt of [project(shop, true), project('新人物登场，自称楚山，是守卫。')]) {
-    expect(prompt).toContain('数量要求仅用于核心及主要人物');
+    expect(prompt).toContain('每名新 NPC 至少2件不同名的可穿戴装备');
+    expect(prompt).toContain('至少 3 件不同名的可穿戴装备、3 项不同技能、2 项不同天赋');
     expect(prompt).toContain(example);
-    expect(prompt).not.toContain('每名新 NPC 至少');
+  }
+});
+
+it.each([true, false])('原生模式 %s，联合及独立结算在完整和精简协议下都保留装备要求', native => {
+  const base = buildMvuSnapshot('', native);
+  const policy = captureContext(base.data);
+  for (const compactProtocol of [true, false]) {
+    const active = { ...policy, options: { ...policy.options, compactProtocol } };
+    for (const [phase, story] of [['随正文', ''], ['独立更新', '一名陌生店员自称云禾。']] as const) {
+      const { prompt } = projectMvuContext(base, '原地休息。', story, phase, active, { json: !!story });
+      expect(prompt).toContain('每名新 NPC 至少2件不同名的可穿戴装备');
+      expect(prompt).toContain('核心和主要人物至少3件装备、3个技能、2个天赋');
+    }
   }
 });
 
@@ -108,7 +123,7 @@ it('恢复旧技能详情也不向模型或宏暴露战斗脚本，保留资源�
   expect(numeric.combat.effects).toEqual(['保密脚本']);
 });
 
-it('实际回合提交只给店员一份材料，不虚构装备和技能，保留后续写入路径', () => {
+it('实际回合给新店员保留铁矿并补足两件穿戴，不额外生成技能和天赋，保留后续写入路径', () => {
   const input = '新店员自称云禾。';
   const story = '云禾在柜台展示一块铁矿。';
   const messages = insertMvuPrompt([{ role: 'system', content: '剧情' }, { role: 'user', content: input }], input);
@@ -120,7 +135,13 @@ it('实际回合提交只给店员一份材料，不虚构装备和技能，保�
   expect(result.plan.pending).toBeUndefined();
   new TurnSettlement(1).apply(story, 'narrative', { mvu: result });
   const person = Object.values(useNpc.getState().npcs).find(n => n.name === '云禾')!;
-  expect(person.items?.map(i => i.name)).toEqual(['铁矿']);
+  expect(person.items).toHaveLength(3);
+  expect(person.items).toContainEqual(expect.objectContaining({ name: '铁矿', category: '材料', effect: '可冶炼铁锭', equipped: false }));
+  const gear = person.items.filter(isGearPiece);
+  expect(gear).toHaveLength(2);
+  expect(new Set(gear.map(i => i.name)).size).toBe(2);
+  expect(gear.every(i => i.equipped && !!i.equipSlot)).toBe(true);
+  expect(new Set(gear.map(i => i.equipSlot)).size).toBe(2);
   expect(useCharacters.getState().characters[person.id]?.skills ?? []).toEqual([]);
   expect(useCharacters.getState().characters[person.id]?.traits ?? []).toEqual([]);
   const base = buildMvuSnapshot(speak);

@@ -13,6 +13,7 @@ import { detailReport } from './detailLength';
 import { loadoutContext } from './loadoutAdditions';
 import { isGearPiece, minimumGroups, targets } from './loadoutMinimum';
 import { withNpcLoadoutNumbers } from './loadoutNumbers';
+import { completeNewNpcGear } from './newNpcGear';
 import { fullNpcTier, tierForCast } from './npcTier';
 import { onNpcLoadoutLoss } from './npcLoss';
 import { minimumReport, planMinimum } from './profileLoadout';
@@ -61,14 +62,24 @@ function planOldNumbers(n: NpcRecord, before: Snapshot, ready: Ready, story: str
 }
 
 // 只在已通过验证的正文事务内执行。库存下降不是初始化缺口，尤其是旧档首次迁移的同一回合。
-export function autoCompleteMvuProfiles(before: Snapshot, story: string, recipients?: ReadonlySet<string>) {
+export function autoCompleteMvuProfiles(before: Snapshot, story: string,
+  { recipients, native, opening }: { recipients?: ReadonlySet<string>; native?: boolean; opening?: boolean } = {}) {
   const changes: string[] = [], checks: string[] = [];
   const tiered = useSettings.getState().mvuContext.tieredNpcs;
   const { tasks, worldName } = useMisc.getState();
   const tier = tierForCast(tiered, tasks, worldName);
-  for (const [id, n] of Object.entries(useNpc.getState().npcs)) {
-    if (id !== n.id || !id.startsWith('C') || (!n.onScene && !(tiered && before.npcs[id]?.onScene)) || !availableMvuNpc(n) || isPetLike(n) ||
-      isLockedKey(lkNpcField(id, 'mvuLoadoutReady'))) continue;
+  for (const [id, record] of Object.entries(useNpc.getState().npcs)) {
+    const fresh = !before.npcs[id];
+    if (id !== record.id || !id.startsWith('C') || (!fresh && (native || (!record.onScene && !(tiered && before.npcs[id]?.onScene)))) ||
+      !availableMvuNpc(record) || isPetLike(record)) continue;
+    if (fresh) {
+      const gear = completeNewNpcGear(record, !!opening || fullNpcTier(tier(record)), story);
+      if (gear.summary) changes.push(gear.summary);
+      if (gear.issue) checks.push(gear.issue);
+    }
+    // 原生模式只补新人的初始装备，其他档案和能力仍按模型原文写入。
+    if (native || isLockedKey(lkNpcField(id, 'mvuLoadoutReady'))) continue;
+    const n = useNpc.getState().npcs[id];
     // 已有人物本轮发生实物交接时不夹带初始化发放。下次普通建档仍可补齐。
     if (recipients?.has(id)) continue;
     const ready = { ...n.mvuLoadoutReady };

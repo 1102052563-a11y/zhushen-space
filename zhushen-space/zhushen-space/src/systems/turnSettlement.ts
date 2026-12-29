@@ -501,7 +501,7 @@ export class TurnSettlement {
         const sceneChanges=reconcileScene(text,before.worldName || '',this.turn,before.profile.name,before.npcs,opts.playerAction);
         if (sceneChanges.length) (opts.mvu.repairs??=[]).push(...sceneChanges);
       }
-      const local = !opts.mvu.native && opts.mvu.apply && autoCompleteMvuProfiles(before, text, opts.mvu.recipients);
+      const local = opts.mvu.apply && autoCompleteMvuProfiles(before, text, opts.mvu);
       if (opts.storyAction && opts.playerAction && opts.mvu.apply && !this.powerResult && !this.powerVitals?.includes('mp'))
         applyActionCost(before,captureTurnValues(),opts.playerAction,text,opts.mvu);
       const sourceCheck = opts.storyAction && opts.mvu.apply && checkSource(before, captureTurnValues(), text, opts.mvu);

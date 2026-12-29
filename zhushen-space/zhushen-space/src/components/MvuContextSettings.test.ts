@@ -76,7 +76,7 @@ it.each([{ enabled: false }, { mode: 'full' as const }])('不限预算时仍可�
   expect(fixed).not.toContain('按场景调整规则详略');
   expect(fixed).not.toContain('自定义软上限');
   for (const word of ['第 1 回合', '建档示例', '独立于智能压缩', '关闭后恢复固定规则']) expect(fixed).toContain(word);
-  for (const word of ['无需凑齐装备和技能', '核心人物和主要战斗人员', '战斗或明确查看', '恢复详情',
+  for (const word of ['至少有 2 件不同名的可穿戴装备', '至少 3 件装备、3 项技能和 2 项天赋', '宠物和召唤物按实际情况登记', '战斗或明确查看', '恢复详情',
     '以上三项 NPC 设置不影响主角', 'NPC 和在场宠物', '省略空白字段',
     '保留 0、false、锁定信息和可用的更新入口', '其他设置不变']) expect(fixed).toContain(word);
   initial.setMvuContext({ tieredNpcs: false });

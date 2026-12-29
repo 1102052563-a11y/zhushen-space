@@ -149,7 +149,7 @@ export default function MvuContextSettings({ disabled, forNewGame }: { disabled:
     <Switch field="compactHeroFields" label="精简主角档案与物品字段"
       hint="发送主角档案、装备、背包和技能时，省略空白字段和经核对确认重复的数值与描述。保留 0、false、锁定信息和资源条件，不改动存档。" />
     <Switch field="tieredNpcs" label="NPC 分级建档"
-      hint="普通人物和商贩、店员等服务人员按实际情况建档，无需凑齐装备和技能。核心人物和主要战斗人员沿用原建档规则。" />
+      hint="开启后，普通居民、商贩和店员可简写档案，建档时至少有 2 件不同名的可穿戴装备。核心及主要人物、首轮新建人物仍需至少 3 件装备、3 项技能和 2 项天赋。宠物和召唤物按实际情况登记。" />
     <Switch field="compactNpcLoadout" label="非战斗精简 NPC 装备与技能"
       hint="平时只发送 NPC 装备与技能摘要。进入战斗或明确查看人物装备、技能时恢复详情。" />
     <Switch field="compactNpcFields" label="精简 NPC 空字段与重复内容"

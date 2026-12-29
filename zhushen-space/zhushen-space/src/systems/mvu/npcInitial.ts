@@ -27,7 +27,7 @@ export const initialNpcRule = [
   '创角随行者沿用原编号和设定。空栏逐项 replace /NPC/C1/字段，附加信息如 /NPC/C1/附加信息/种族。已有条目计入数量，缺字段按原编号或天赋名 replace，只向 /NPC/C1/物品/-、/NPC/C1/技能/-、/NPC/C1/天赋/- 逐项 insert 差额。锁定项、已初始化空栏和已发初始装备不重发。不得写到主角表。',
 ].join('');
 
-function checkLoadout(old: Row, row: Row, locked: Set<string>, missing: string[]) {
+function checkLoadout(old: Row, row: Row, locked: Set<string>, missing: string[], fresh: boolean) {
   const empty = Array.isArray(old._已初始化空栏) ? old._已初始化空栏 : [];
   for (const group of minimumGroups) {
     const target = targets[group], gear = target === 'gear';
@@ -50,7 +50,8 @@ function checkLoadout(old: Row, row: Row, locked: Set<string>, missing: string[]
         if (absent.length) missing.push(labels[target] + '「' + castFieldLabel(String(entry.名称 || id)) + '」' + absent.join('、'));
       }
     }
-    if (names.size < MINIMUM[target]) missing.push(labels[target] + ' ' + names.size + '/' + MINIMUM[target]);
+    // 新建人物装备的数量缺口在同一事务中按职业补到三件，模型给出的条目仍逐项校验。
+    if (!(gear && fresh) && names.size < MINIMUM[target]) missing.push(labels[target] + ' ' + names.size + '/' + MINIMUM[target]);
   }
 }
 
@@ -72,7 +73,7 @@ export function validateInitialNpcs(before: Row, after: Row, visible = before) {
     if (!locked.has('基础属性') && !old._属性锁定) for (const key of attributes) {
       if (!locked.has(key) && !Number.isInteger(object(row.基础属性)[key])) missing.push('基础属性/' + key);
     }
-    checkLoadout(old, row, locked, missing);
+    checkLoadout(old, row, locked, missing, !prior);
     if (missing.length) issues.push('/NPC/' + castFieldLabel(id) + ' 缺少' + missing.join('、'));
   }
 

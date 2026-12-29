@@ -68,6 +68,7 @@ export type MvuBaseline = Pick<ReturnType<typeof buildMvuSnapshot>, 'data' | 'ru
 export type MvuReroll = { code: string; selection?: ModuleRetry; checkpoint?: string } & Pick<ChatMessage, 'content' | 'raw' | 'think' | 'images'>;
 export interface MvuSettlement {
   separate?: boolean;
+  opening?: boolean;
   reviews?: ReturnType<typeof reviewMvu>;
   native?: boolean;
   sourceWritten?: boolean;
@@ -378,7 +379,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
         writing = [];
       }
       const settlement: MvuSettlement = {
-        separate, reviews,
+        separate, reviews, opening,
         energyWritten: verified.operations.some(op => op.op !== 'move' && op.path === '/主角/法力值'),
         sourceWritten: verified.operations.some(op => op.op !== 'move' && op.path === '/主角/世界之源'),
         ...(issues.length ? { issues } : {}), commands: game.commands, plan: {}, before,

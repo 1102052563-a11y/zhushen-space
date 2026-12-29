@@ -1,6 +1,7 @@
 import { keyOf } from './castFields';
 
 export const MINIMUM = { gear: 3, skills: 3, traits: 2 } as const;
+export const NEW_NPC_GEAR_MIN = 2;
 export const isGear = (category: unknown) =>
   category === '武器' || category === '防具' || category === '饰品' || category === '法宝';
 

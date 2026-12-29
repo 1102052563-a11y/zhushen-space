@@ -26,7 +26,8 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   validateNativeArchives(data, after);
   const paths = patch.operations.flatMap(op => op.op === 'move' ? [op.from, op.to] : [op.path]);
   if (facts) checkAction(facts.input, facts.story, data, previewTradeAssets(data, after, paths), patch);
-  if (isMvuOpening(before.data, facts?.input)) {
+  const opening = isMvuOpening(before.data, facts?.input);
+  if (opening) {
     validateOpeningProfile(before.data, after);
     validateInitialNpcs(data, after, before.data);
     const previous = row(data.主角档案).背景, profile = row(after.主角档案);
@@ -36,7 +37,7 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   const entryWorld = nativeEntry(data, after, paths);
   preview?.(patch);
   return {
-    native: true, before, commands: '', plan: { native: true }, entryWorld, energyWritten: paths.includes('/主角/法力值'), sourceWritten: paths.includes('/主角/世界之源'),
+    native: true, opening, before, commands: '', plan: { native: true }, entryWorld, energyWritten: paths.includes('/主角/法力值'), sourceWritten: paths.includes('/主角/世界之源'),
     receipt: { changes: ['原生模式 · ' + patch.operations.length + ' 条变量指令'], checks: errors, gaps: [] },
     apply() {
       const old = useMisc.getState();

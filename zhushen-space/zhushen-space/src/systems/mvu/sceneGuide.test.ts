@@ -57,7 +57,7 @@ it.each([rest, '我安静地坐了一会儿。', '与云禾闲聊', '向C1问好
   for (const k of ['限时状态', '主角', '主角档案', '世界', '通用限制', '宠物', '_离场NPC', '杂项', '天赋', '称号'])
     expect(b[k]).toEqual(a[k]);
   for (const cue of [loadoutNumberCue, 'insert /装备/-', 'insert /技能/-', 'insert /物品/-', '/交易事件/-',
-    '非实物收入', '服务支出', '锁定', '任务名', '到账', '时长', '解除', '不凑数量', '_已初始化空栏',
+    '非实物收入', '服务支出', '锁定', '任务名', '到账', '时长', '解除', '至少2件不同名的可穿戴装备', '_已初始化空栏',
     'insert /NPC/中文姓名', '3件装备', '3个技能', '2个天赋', presenceRule, partyRule]) expect(next.prompt).toContain(cue);
 });
 

@@ -3,11 +3,12 @@
 const assert = require('node:assert/strict');
 const { load } = require('js-yaml');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
+const { openingHero } = require('./verify-mvu-opening.cjs');
 
 async function scenario(browser, mode) {
   const separate = mode === 'split';
   const actions = [
-    ['', '你走出房间。'],
+    ['', '你在乐园接引大厅觉醒了初始天赋「回声」，随后走出房间。'],
     ['原地休息。', '你安静地坐了一会儿。'],
     [separate ? '我环顾四周。' : '我遇到一名陌生守卫，他自称沈禾。', '一名陌生守卫走上前来，自称沈禾。'],
     [separate ? '我查看手中的卷轴。' : '我正式学会了技能飞雪术。', '你学会了技能飞雪术。'],
@@ -38,7 +39,7 @@ async function scenario(browser, mode) {
       sent.push({ turn, update, table, rules: prompt.slice(end) });
       const story = actions[turn - 1][1];
       if (separate && !update) return story;
-      const ops = turn === 7 ? [{ op: 'insert', path: '/NPC/云禾', value: { 姓名: '云禾', 身份: '店员',
+      const ops = turn === 1 ? openingHero() : turn === 7 ? [{ op: 'insert', path: '/NPC/云禾', value: { 姓名: '云禾', 身份: '店员',
         物品: [{ 名称: '铁矿', 类型: '材料', 品级: '白色', 效果: '可冶炼铁锭', 简介: '可冶炼铁锭' }] } }] : [];
       if (turn === 12) ops.push({ op: 'insert', path: '/物品/-', value: {
         名称: '薄荷', 类型: '材料', 品级: '白色', 数量: 2, 效果: '清凉提神', 简介: '清凉提神',
@@ -72,7 +73,7 @@ async function scenario(browser, mode) {
       assert.ok(data.NPC && data.物品 && data.技能 && data.交易事件);
       assert.ok(Object.hasOwn(data.主角, '外观') && Object.hasOwn(data.主角, '状态'));
       assert.ok(Array.isArray(data.主角档案._锁定));
-      assert.notEqual(data.主角档案.契约者编号, '');
+      assert.equal(data.主角档案.契约者编号, row.turn === 1 ? '' : '00123');
       if (row.turn === 13) {
         const mints = Object.values(data.物品).filter(item => item.名称 === '薄荷');
         assert.equal(mints.length, 1);
@@ -94,14 +95,22 @@ async function scenario(browser, mode) {
         assert.equal(Object.keys(npc.技能).length, 0);
         assert.equal(Object.keys(npc.天赋).length, 0);
         const items = Object.values(npc.物品);
-        assert.ok(!Object.hasOwn(items[0], '简介'));
-        assert.ok(!Object.hasOwn(items[0], '_编号'));
-        assert.ok(!Object.hasOwn(items[0], '备注'));
-        assert.equal(items[0].已装备, false);
-        assert.deepEqual(items.map(item => item.名称), ['铁矿']);
+        assert.equal(items.length, 3);
+        const ore = items.find(item => item.名称 === '铁矿');
+        assert.ok(ore);
+        assert.ok(!Object.hasOwn(ore, '简介'));
+        assert.ok(!Object.hasOwn(ore, '_编号'));
+        assert.ok(!Object.hasOwn(ore, '备注'));
+        assert.equal(ore.类型, '材料');
+        assert.equal(ore.已装备, false);
+        const gear = items.filter(item => ['武器', '防具', '饰品', '法宝'].includes(item.类型));
+        assert.equal(gear.length, 2);
+        assert.equal(new Set(gear.map(item => item.名称)).size, 2);
+        assert.ok(gear.every(item => item.已装备 && item.槽位));
+        assert.equal(new Set(gear.map(item => item.槽位)).size, 2);
         // 第 15 回合直接点名铁矿。第 16 回合只有看到正文后的独立接口知道遇袭。
         const rich = row.turn === 9 || row.turn === 15 || (row.turn === 10 && (!separate || row.update)) || (row.turn === 16 && row.update);
-        assert.equal(items[0].效果, rich ? '可冶炼铁锭' : undefined, mode + ' item detail ' + row.turn);
+        assert.equal(ore.效果, rich ? '可冶炼铁锭' : undefined, mode + ' item detail ' + row.turn);
         assert.ok(!row.rules.includes('/NPC/' + id + ' 尚无'));
       }
       if (separate && !row.update) {
@@ -110,11 +119,15 @@ async function scenario(browser, mode) {
       }
       const includes = text => row.rules.includes(text);
       assert.ok(includes('/交易事件/-'));
+      if (row.turn === 1) {
+        assert.ok(includes('创建和更新共用同一变量'));
+        assert.ok(includes('至少 3 件不同名的可穿戴装备'));
+        continue;
+      }
       assert.ok(includes('JSONPatch 按顺序执行'));
       assert.ok(!includes('创建和更新共用同一变量'));
       if (row.turn >= 8) assert.ok(includes('有新事实时按原路径逐项 replace'));
-      if (row.turn === 1) continue;
-      assert.ok(includes('不凑数量') || includes('数量要求仅用于核心及主要人物'));
+      assert.ok(includes('每名新 NPC 至少2件不同名的可穿戴装备'));
       assert.equal(includes('"path":"/NPC/林川"'), row.turn === 3, mode + ' NPC ' + row.turn);
       assert.equal(includes('技能示例 {'), row.turn === 4 || row.turn === 14, mode + ' skill ' + row.turn);
       // 分离更新第 7 回合的行动明确进入店铺，第三轮的交易模板也在该回合启用。

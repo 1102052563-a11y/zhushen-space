@@ -60,12 +60,14 @@ it('天赋完整保留九项，只有属性加成和备注允许填无', () => {
   expect(() => check({ 描述: traits[0].效果 })).toThrow('描述');
 });
 
-it('堆叠、同名、移除或仅有消耗品不能充作完整配置，禁止自行声明锁定以跳过首建', () => {
+it('新人物少给的装备可在同轮补齐，仍检查装备字段、技能与天赋，不能自报锁定绕过首建', () => {
   const invalid = {
     ...novice, _锁定: ['天赋'], 物品: [{ ...novice.物品[0], 数量: 3 }, detailSamples.物品],
     技能: novice.技能.map(s => ({ ...s, 遗忘: true })), 天赋: [novice.天赋[0], novice.天赋[0]],
   };
-  expect(() => validateInitialNpcs(before, { 新增NPC: [invalid] })).toThrow(/装备 1\/3.*技能 0\/3.*天赋 1\/2/);
+  expect(() => validateInitialNpcs(before, { 新增NPC: [invalid] })).toThrow(/技能 0\/3.*天赋 1\/2/);
+  expect(() => validateInitialNpcs(before, { 新增NPC: [{ ...novice, 物品: invalid.物品 }] })).not.toThrow();
+  expect(() => validateInitialNpcs(before, { 新增NPC: [{ ...novice, 物品: [{ ...novice.物品[0], 耐久: '' }] }] })).toThrow(/装备.*耐久/);
 });
 
 it('创角随行者按原编号核对，已有与本轮新增合并计算，尊重锁定及已初始化空栏', () => {

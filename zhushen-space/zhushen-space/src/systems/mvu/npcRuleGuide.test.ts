@@ -66,6 +66,20 @@ it('仅在续接上轮陌生来客时使用近期文本，不因已有编号和�
   expect(needsNpcGuide({ NPC: cast.在场NPC }, '', '林川推门而入。', '')).toBe(false);
 });
 
+it.each([true, false])('自动穿戴 %s 时各档 NPC 提示都要求两件装备，宠物与召唤物按实填写', wear => {
+  const [npc, , pet] = castRules(wear).split(/\n(?=  [^\s:]+:)/u);
+  for (const prompt of [npcGuide(npc, true, true), npcGuide(npc, false, true), npcGuide(npc, false, true, true)]) {
+    expect(prompt).toContain('每名新 NPC 至少2件不同名的可穿戴装备');
+    expect(prompt).toContain('逐件写入本人「物品」数组');
+    expect(prompt).toContain('按职业和世界设定');
+    expect(prompt).toContain(wear ? '外衣 armor:upper、鞋子 armor:feet' : '只入储存空间，省略槽位');
+  }
+  for (const prompt of [pet, npcGuide(pet, false, true)]) {
+    expect(prompt).not.toContain('至少2件');
+    expect(prompt).toContain('召唤物');
+  }
+});
+
 it('精简段与详版均为合法规则，保留现场、归属、锁、数量、数值与原回合装备限制', () => {
   const { data, rules } = buildCast('');
   expect(data).toHaveProperty('在场NPC');
