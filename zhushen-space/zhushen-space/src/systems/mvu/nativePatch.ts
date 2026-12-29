@@ -1,5 +1,5 @@
 import { archiveReplacement, hiddenArchivePath, privatePath, privateCard, privateColumn } from './privateCast';
-import { readMvuEnvelope } from './envelope';
+import { readMvuEnvelope, readNativeJson } from './envelope';
 import { publicMvuPath } from './publicPaths';
 import type { VerifiedPatch } from './protocol';
 
@@ -14,7 +14,7 @@ const pointer = (keys: string[]) => '/' + keys.map(k => k.replace(/~/g, '~0').re
 
 // 这里只读取数据。不把更新块作为指令脚本求值，也不把模型提供的键交给 store.setState。
 function decode(body: string) {
-  const parsed: unknown = JSON.parse(body.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
+  const parsed: unknown = readNativeJson(body.trim().replace(/^```(?:json)?\s*|\s*```$/gi, ''));
   const data = row(parsed);
   return Array.isArray(parsed) ? parsed : data.更新 ?? data.JSONPatch ?? data.patch ?? (data.op ? [data] : undefined);
 }
