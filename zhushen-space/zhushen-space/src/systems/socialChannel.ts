@@ -3,7 +3,7 @@ import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
 import { CHANNEL_WORLD_POOL_RULE, CHANNEL_ANTI_SLOP_RULE, SPECTATOR_CHATTER_RULE } from '../promptRules';
 import { sampleWorldPoolText } from './worldLib';
-import { buildMotiveDraw } from './channelFlavor';
+import { CHANNEL_JOB_RULE, buildFeedTopicRule } from './channelFlavor';
 import { formatBattleReportContent, reportBaseHeat } from './arenaReport';
 import { realmFromLevel } from './derivedStats';
 import { usePlayer } from '../store/playerStore';
@@ -19,11 +19,18 @@ import { sameWorld } from './worldScope';
 import { channelCast, channelContext, isPlayerAuthor as authorIsPlayer, readAuthorName, replyPause, offerDetails, rejectionSummary } from './channelDialogue';
 import { reportGenerationFailure } from './generationDiagnostics';
 
-/* 频道发帖人信息铁则（代码注入频道生成 + 发言回复）：每条帖子/回复都给发帖人补 性格/职业/生物强度，供后续生成临时队友 NPC */
+// 公开身份会沿用到私信和临时队友档案。四种频道请求共用，避免追评漏掉职业规则。
 const CHANNEL_AUTHOR_INFO_RULE = `【公开发言身份】
 玩家只由本人操作。author 禁用玩家姓名、“主角”“玩家”“我”。其他人按同频道的熟面孔或独立新昵称发言，承认公开战绩，不靠主角光环集体追捧。低阶无名新人通常无人认识。别让高阶向新人喊前辈。陌生人不知私信、内心和幕后真相。
-除系统公告外，每条帖子和回复给出同级 JSON 字段 tier（阶位·Lv）、persona（简短性格）、job（结合世界的具体职业）、strength（生物强度），不要念进 content。按阶位与经历配身份。等级表 ${tierLevelTable()}。强度名只用 T0杂鱼 / T1兵卒 / T2精英 / T3勇士 / T4英雄 / T5领主 / T6王者 / T7半神 / T8真神 / T9源初。
-heat 是 0~999 的整数，普通闲聊多是个位到两位数，罕见情报、争执或显眼装备才引来高热度。`;
+除系统公告外，每条发言都给出同级 JSON 字段 tier（阶位·Lv）、persona（简短的脾气和说话习惯）、job（符合所在世界的职业名）、strength（生物强度）。这些留给档案，content 不用展示人设。按阶位与经历配身份。等级表 ${tierLevelTable()}。强度名只用 T0杂鱼 / T1兵卒 / T2精英 / T3勇士 / T4英雄 / T5领主 / T6王者 / T7半神 / T8真神 / T9源初。
+需要 heat 时填 0~999 的整数，普通闲聊多是个位到两位数，罕见情报、争执或显眼装备才引来高热度。`;
+
+function channelSpeakerRules(...channels: ChannelKey[]) {
+  if (!channels.some(key => key !== 'system')) return '';
+  return [CHANNEL_AUTHOR_INFO_RULE, CHANNEL_JOB_RULE, CHANNEL_ANTI_SLOP_RULE].join('\n\n');
+}
+
+const CHANNEL_REPLY_FORMAT = '只输出 JSON 对象 {"replies":[{"author":"昵称","tier":"阶位·Lv","job":"职业名","persona":"性格","strength":"T档","content":"回复正文"}]}，按发言先后排列。';
 
 export function getChannelApi() {
   const cs = useChannel.getState();
@@ -75,7 +82,7 @@ async function solicitSpectatorChatter(report: ChannelBattleReport) {
   const chain = resolveApiChain('channel', getChannelApi());
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) return;
   try {
-    const sys = SPECTATOR_CHATTER_RULE + '\n\n【战报】\n' + formatBattleReportContent(report) + '\n\n' + CHANNEL_AUTHOR_INFO_RULE + '\n' + CHANNEL_ANTI_SLOP_RULE;
+    const sys = SPECTATOR_CHATTER_RULE + '\n\n【战报】\n' + formatBattleReportContent(report) + '\n\n' + channelSpeakerRules('battle');
     const { content, traceId } = await apiChatFallback(chain, [
       { role: 'system', content: sys },
       { role: 'user', content: '只输出 JSON {"posts":[...]}。' },
@@ -85,18 +92,18 @@ async function solicitSpectatorChatter(report: ChannelBattleReport) {
     const arr = Array.isArray(j?.posts) ? j.posts : [];
     const pn = (usePlayer.getState().profile.name || '主角').split('|')[0].trim();
     const M = useMisc.getState();
+    const cast = channelCast(useChannel.getState().messages);
     const items = arr
       .filter((x: any) => x && x.content && !authorIsPlayer(x.author ?? x.authorName, pn))
       .slice(0, 4)
       .map((x: any) => ({
         channel: 'battle' as const, kind: 'battle' as const,
-        authorName: String(x.author ?? x.authorName ?? '围观契约者').split('|')[0].trim(),
-        authorTier: x.tier, authorJob: x.job, authorPersona: x.persona, authorStrength: x.strength,
+        ...cast('battle', x),
         heat: Number.isFinite(Number(x.heat)) ? Math.max(0, Math.min(999, Math.round(Number(x.heat)))) : undefined,
         content: String(x.content),
         gameTime: M.worldTime || M.paradiseTime || '',
       }));
-    if (items.length) useChannel.getState().addMessages(items);
+    if (items.length) useChannel.getState().addMessages(items.reverse());
     else invalidBatch('频道 · 战报议论', 'posts', j, content, traceId, '议论缺少正文或冒用了玩家身份');
   } catch (e) { console.warn('[Channel] 战报围观议论生成失败:', e); }
 }
@@ -126,8 +133,10 @@ export async function refreshChannel(turnCountRef: { current: number }, solicitQ
   // 副本世界取材：每次刷新从世界库（世界书「选择N阶世界」+「休闲世界」条目）随机抽一批真实在册世界名注入，
   // 让帖子谈论的副本随刷新轮换、覆盖整个世界库；世界库为空则不注入（行为不变）
   const worldPool = sampleWorldPoolText(useSettings.getState().worldBooks);
-  const motiveDraw = buildMotiveDraw(keys, 2);   // 发帖动机抽签：每次刷新随机轮换，逼动机多样
-  const sys = channelRules(C.settings.entries, keys, true)
+  const topics = buildFeedTopicRule(keys, C.settings.genCount);
+  // 装备资料只供挂单使用。把本轮公开聊天和说话规则放在资料之后。
+  const equipment = enabledKeys.has('trade') ? '【仅供交易出售帖的 offer 使用】\n' + getPrompt('EQUIP_CODEX', EQUIP_CODEX) + '\n\n' : '';
+  const sys = equipment + channelRules(C.settings.entries, keys, true)
     .replaceAll('${player_name}', prof.name || '主角')
     .replaceAll('${player_tier}', `${prof.tier || realmFromLevel(prof.level)}·Lv.${prof.level}`)
     .replaceAll('${home_paradise}', homePara)
@@ -138,15 +147,13 @@ export async function refreshChannel(turnCountRef: { current: number }, solicitQ
     .replaceAll('${existing_messages}', existing)
     .replaceAll('${message_count}', String(C.settings.genCount))
     + (enabledKeys.has('trade') ? '\n\n【交易出售帖·固定格式铁则】交易频道里 kind="sell" 的出售帖，其 offer 必须按**物品固定格式给全所有属性**，供玩家查看与购买带入：offer={"itemName","category","subType","gradeDesc"(品质色),"origin"(产地),"combatStat"(攻防数值),"durability"(耐久),"requirement"(装备需求),"affix"(词缀),"score"(评分),"effect"(效果),"intro"(简介),"appearance"(逐部件外观),"killCount"(武器杀敌数),"qty","price","currency"}。装备类必给攻防/耐久/装备需求/词缀；消耗品必给效果；**技能书/技能卷轴/知识卷轴/图纸配方/天赋碎片类**必给 subType(类型，如「技能卷轴」「技能书」「知识卷轴」「图纸」「天赋碎片」) + effect(**明确写清学会/获得什么**——技能名及层阶(入门/精通/大师/宗师/极道)、或知识领域、或可制造产品、或天赋名及评级 D~SSS)；**外观一律必填、不准省略或偷懒**（与物品生成同标准）。' : '')
-    + '\n\n' + CHANNEL_AUTHOR_INFO_RULE
     + (worldPool ? '\n\n' + CHANNEL_WORLD_POOL_RULE.replaceAll('${world_pool}', worldPool) : '')
-    + '\n\n' + CHANNEL_ANTI_SLOP_RULE
-    + (motiveDraw ? '\n\n' + motiveDraw : '')
     // 🛤 原著路线：白夜偶尔在频道冒泡（高价倒卖·极简冷淡），保持场外存在感
     + (useCanonRoute.getState().enabled && useCanonRoute.getState().suxiao.state !== 'dead'
       ? '\n\n【🛤 原著路线·白夜在场】轮回乐园猎杀者「白夜」（真名苏晓）与主角同期活跃。每次刷新**可以（低频·约三成概率）**让他在交易/广场频道发一帖：高价倒卖战利品、言辞极简、贪财冷淡、绝不闲聊，也不回应别人的搭讪帖——他在忙自己的任务。'
       : '')
-    + (enabledKeys.has('trade') ? '\n\n' + getPrompt('EQUIP_CODEX', EQUIP_CODEX) : '');   // 交易频道 sell 帖会生成装备 → 全量注入装备世界书，品级/数值/词缀按体系来
+    + '\n\n' + channelSpeakerRules(...keys)
+    + (topics ? '\n\n' + topics : '');
 
   const request = beginChannel(C.setRefreshing, () => useChannel.getState().refreshing);
   try {
@@ -216,7 +223,8 @@ export async function replyToChannelPost(channel: string, content: string, reply
   // 先把主角发言立即上墙（回复随后逐条插到它上方，增加真实感）
   const chDef = CHANNEL_DEFS.find(d => d.key === channel);
   if (!chDef || !C.settings.channels[chDef.key]) return;
-  const postId = C.addPlayerSpeak(chDef.key, playerName, content.trim(), replyTo?.authorName);
+  const target = replyTo && C.messages.find(m => m.channel === channel && m.authorName === replyTo.authorName && m.content === replyTo.content);
+  const postId = C.addPlayerSpeak(chDef.key, playerName, content.trim(), replyTo?.authorName, target?.id);
   const post = useChannel.getState().messages.find(m => m.id === postId);
   const request = socialRequest(() => !!post && samePost(post));
   const M = useMisc.getState();
@@ -228,27 +236,25 @@ export async function replyToChannelPost(channel: string, content: string, reply
     .filter((m) => m.channel === channel && m.id !== postId)
     .slice(0, 20)
     .reverse();
-  const target = replyTo && C.messages.find(m => m.channel === channel && m.authorName === replyTo.authorName && m.content === replyTo.content);
   const histText = channelContext(C.messages, [chDef.key], 14);
   const cast = channelCast(C.messages);
   const seen = new Set([content.trim(), ...history.map(m => m.content.trim())]);
   let replies: { authorName: string; authorTier?: string; authorJob?: string; authorPersona?: string; authorStrength?: string; content: string }[] = [];
   const chain = resolveApiChain('channel', getChannelApi());
   if (chain[0]?.baseUrl && chain[0]?.apiKey) {
-    const otherN = 2 + Math.floor(Math.random() * 3);   // 回复某人时，其他人插嘴 2~4 条
-    const replyN = 2 + Math.floor(Math.random() * 5);   // 普通发言 2~6 条
+    const otherN = 2 + Math.floor(Math.random() * 3);   // 点名后允许插话的上限
+    const replyN = 2 + Math.floor(Math.random() * 5);   // 普通发言回复上限
     const worldPool = sampleWorldPoolText(useSettings.getState().worldBooks, 4);   // 回复较轻量 → 每阶只抽 4 个副本世界供取材
-    const common = `你是「${homePara}·公共频道」的回复生成器，模拟【${chDef?.label ?? channel}】频道里其他契约者/土著的真实回复。
-- 当前世界 ${M.worldName || homePara}。接住对方上句里一个具体词，让后一个人听见前面的人说了什么。别让所有人独立回答同一道题。
-- 交易时抓货况推销或压价，聊天里的议价不改变挂单。不能替玩家成交，不能说已经发货。
+    const common = `你在写「${homePara}·公共频道」里【${chDef.label}】频道的下一小段聊天。
+- 当前世界 ${M.worldName || homePara}。聊天里的议价不改变挂单。不能替玩家成交，不能说已经发货。
 ${responseStyle(chDef.key)}
 - **只做增量**：禁止重复或改写上文里已有的任何发言/回复——那些已经上墙了，你只输出新内容。
-- **只输出 JSON**：{"replies":[{"author":"网名","tier":"阶位·Lv","job":"职业(多样/隐藏职业)","persona":"性格","strength":"T档(如T3·勇士)","content":"回复正文"}]}，不要任何多余文字或 markdown。
+- ${CHANNEL_REPLY_FORMAT}
 
 【该频道近期对话（旧→新，供你延续）】
 ${histText}
-${CHANNEL_AUTHOR_INFO_RULE}${worldPool ? '\n' + CHANNEL_WORLD_POOL_RULE.replaceAll('${world_pool}', worldPool) : ''}
-${CHANNEL_ANTI_SLOP_RULE}`;
+${worldPool ? CHANNEL_WORLD_POOL_RULE.replaceAll('${world_pool}', worldPool) : ''}
+${channelSpeakerRules(chDef.key)}`;
 
     const sys = replyTo
       ? `${common}
@@ -259,16 +265,13 @@ ${CHANNEL_ANTI_SLOP_RULE}`;
 ${replyTo.authorName} 之前说：「${String(replyTo.content).slice(0, 200)}」
 主角(${playerName}·${prof.tier || '一阶'}Lv.${prof.level}) 回复 ${replyTo.authorName}：「${content.trim()}」
 
-要求：
-1. **第一条回复必须是「${replyTo.authorName}」本人**，直接回应主角（被当面回复自然要接话，可顺可怼，贴合其身份语气）。
-2. 随后 ${otherN} 条允许旁人插话，原作者也可回头回应新问题。
-3. 第一条的 author 字段必须正好是「${replyTo.authorName}」。`
+第一条必须由被点名者本人直接回应，author 逐字写「${replyTo.authorName}」。一句能说完就停。若有人真想插话或原作者要补充，随后最多再写 ${otherN} 条。`
       : `${common}
 
 【本次场景：主角发了一条新言】
 主角(${playerName}·${prof.tier || '一阶'}Lv.${prof.level}) 说：「${content.trim()}」
 
-要求：生成 ${replyN} 条回复，让人互相接话，留下没谈拢的分歧也行。`;
+写 1～${replyN} 条回复。简单的事一个人答就够，有人搭腔再接着聊。`;
 
     try {
       const { content: reply, traceId } = await apiChatFallback(chain, [
@@ -324,22 +327,23 @@ export async function moreChannelReplies(m: import('../store/channelStore').Chan
   const playerName = (prof.name || '主角').split('|')[0].trim();
   const homePara = prof.homeParadise || '轮回乐园';
   const chDef = CHANNEL_DEFS.find((d) => d.key === post.channel);
-  const existing = C.messages.filter(x => x.replyTo === post.id);
+  // 点名回复常省略话题。只引用仍在本频道的原帖，旧存档或帖子已清理时不按昵称猜。
+  const target = post.replyTo && C.messages.find(x => x.id === post.replyTo && x.channel === post.channel && x.authorName === post.replyToName);
+  const existing = C.messages.filter(x => x.replyTo === post.id && !x.byPlayer);
   const exText = channelContext(existing, [post.channel], 10);
   const cast = channelCast(C.messages);
   const n = 1 + Math.floor(Math.random() * 3);   // 1~3 条
-  const sys = `你是「${homePara}·公共频道」的回复生成器。主角(${playerName})之前在【${chDef?.label ?? post.channel}】频道发言：「${String(post.content).slice(0, 200)}」
+  const sys = `「${homePara}·公共频道」的【${chDef?.label ?? post.channel}】频道
+${target ? '【被回复的原帖】\n' + channelContext([target], [post.channel]) + '\n' : ''}主角(${playerName})${post.replyToName ? '回复「' + post.replyToName + '」' : '发言'}「${String(post.content).slice(0, 200)}」
 
 ${responseStyle(post.channel)}
 【已有回复（旧→新）】
 ${exText}
 
-【任务·只做增量】过了一会儿，又有人刷到这条发言。生成 ${n} 条**新增**回复：
-1. 只输出新增回复：禁止重复或改写任何已有回复，也禁止重复输出主角那条发言。
-2. 新回复可以是新面孔路过，也可以是已回复者接着聊（顺着已有对话续，别另起炉灶）。
-3. 禁止代替主角(${playerName})发言（author 不能是主角/我）。
-4. **只输出 JSON**：{"replies":[{"author":"网名","tier":"阶位·Lv","job":"职业","persona":"性格","strength":"T档(如T3·勇士)","content":"回复正文"}]}，不要任何多余文字。
-${CHANNEL_ANTI_SLOP_RULE}`;
+${channelSpeakerRules(post.channel)}
+
+过了一会儿，续写最多 ${n} 条新回复，至少一条。别重答已解决的问题、复述旧帖或代替主角(${playerName})发言。
+${CHANNEL_REPLY_FORMAT}`;
   try {
     const { content, traceId } = await apiChatFallback(chain, [{ role: 'system', content: sys }, { role: 'user', content: '只输出 JSON 对象 {"replies":[...]}。' }], { promptTask: 'channelFollowup', timeoutMs: 60000, signal: request.signal });
     if (!request.current()) return;

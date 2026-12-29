@@ -90,7 +90,7 @@ export interface ChannelMessage {
   traded?: boolean;          // 交易帖已成交（确定性结算后置 true，按钮变"已购买"）
   fulfilled?: boolean;       // 玩家求购/出售帖已成交（选定某条报价后置 true）
   speak?: boolean;           // 主角发言 / 其回复（发言功能产生：单独限 10 条、免于刷新清理）
-  replyTo?: string;          // 回复针对的主角发言帖 id
+  replyTo?: string;          // 玩家点名回复的原帖或他人回应的玩家帖 id
   replyToName?: string;      // 公开接话的对象，系统校验同频道已有昵称后显示
   postedAt: number;          // 落库时间戳（排序/过期用）
   gameTime?: string;         // 发帖时的游戏内时间（展示）
@@ -112,15 +112,16 @@ export const DEFAULT_CHANNEL_ENTRIES: ChannelPresetEntry[] =
 const DEFAULT_PRESET_NAME: string = (channelDefaultPreset as any).name ?? '内置·公共频道';
 const DEFAULT_PRESET_VERSION: number | undefined = (channelDefaultPreset as any).version;
 
-// v5 允许用户导入同名、同版本预设。只对原文未改的内置版升级，保留逐条开关。
+// 从 v5 起可以导入同名、同版本预设。原文签名不含 enabled，升级时按条目保留开关。
+const BUILTIN_SIGNATURES: Partial<Record<number, string>> = { 5: '17ai6pr', 6: 'uxulu3' };
 export function migrateChannelPreset(ps: Partial<ChannelSettings>) {
   const { entries, presetName, presetVersion } = ps;
   const defaults = { entries: DEFAULT_CHANNEL_ENTRIES, presetName: DEFAULT_PRESET_NAME, presetVersion: DEFAULT_PRESET_VERSION };
   if (!Array.isArray(entries) || !entries.length) return defaults;
   if (presetName === DEFAULT_PRESET_NAME && typeof presetVersion === 'number' && presetVersion < (DEFAULT_PRESET_VERSION ?? 0)) {
-    const original = presetVersion === 5
-      ? promptSig(JSON.stringify(entries.map(e => [e?.identifier, e?.name, e?.content, e?.role]))) === '17ai6pr'
-      : entries.every(e => DEFAULT_CHANNEL_ENTRIES.some(item => item.identifier === e?.identifier));
+    const original = presetVersion < 5
+      ? entries.every(e => DEFAULT_CHANNEL_ENTRIES.some(item => item.identifier === e?.identifier))
+      : promptSig(JSON.stringify(entries.map(e => [e?.identifier, e?.name, e?.content, e?.role]))) === BUILTIN_SIGNATURES[presetVersion];
     if (original) return {
       ...defaults,
       entries: DEFAULT_CHANNEL_ENTRIES.map(e => ({ ...e, enabled: entries.find(old => old.identifier === e.identifier)?.enabled ?? e.enabled })),
@@ -215,7 +216,7 @@ interface ChannelState {
 
   addMessages: (items: Omit<ChannelMessage, 'id' | 'postedAt'>[]) => void;
   addPlayerPost: (post: Omit<ChannelMessage, 'id' | 'postedAt'>) => string;   // 玩家发求购/出售帖，返回帖子 id
-  addPlayerSpeak: (channel: ChannelKey, playerName: string, playerContent: string, replyToName?: string) => string;  // 主角发言：立即上墙，返回帖 id；replyToName=主动回复的对象
+  addPlayerSpeak: (channel: ChannelKey, playerName: string, playerContent: string, replyToName?: string, replyTo?: string) => string;
   addPlayerImage: (channel: ChannelKey, playerName: string, content: string, image: string, authorTier?: string) => string;  // 🖼 主角晒图帖：带缩略图立即上墙（同 speak 免清理·限10），返回帖 id
   addOneSpeakReply: (channel: ChannelKey, reply: { authorName: string; authorTier?: string; authorJob?: string; authorPersona?: string; authorStrength?: string; content: string }, replyToId: string) => void;  // 一条回复，插到主角发言上方
   addQuotes: (postId: string, quotes: Omit<ChannelQuote, 'id'>[]) => void;    // 给玩家帖追加报价/出价
@@ -286,12 +287,12 @@ export const useChannel = create<ChannelState>()(
         });
         return newId;
       },
-      addPlayerSpeak: (channel, playerName, playerContent, replyToName) => {
+      addPlayerSpeak: (channel, playerName, playerContent, replyToName, replyTo) => {
         let id = '';
         set((s) => {
           const max = s.messages.reduce((m, x) => Math.max(m, Number(/^M_(\d+)$/.exec(x.id)?.[1]) || 0), 0);
           id = `M_${max + 1}`;
-          const post: ChannelMessage = { id, channel, authorName: playerName || '主角', content: playerContent, kind: 'chat', byPlayer: true, speak: true, postedAt: Date.now(), ...(replyToName ? { replyToName } : {}) };
+          const post: ChannelMessage = { id, channel, authorName: playerName || '主角', content: playerContent, kind: 'chat', byPlayer: true, speak: true, postedAt: Date.now(), replyToName, replyTo };
           let merged = [post, ...s.messages];
           const speakIds = merged.filter((m) => m.speak).map((m) => m.id);
           if (speakIds.length > 10) { const rm = new Set(speakIds.slice(10)); merged = merged.filter((m) => !rm.has(m.id)); }

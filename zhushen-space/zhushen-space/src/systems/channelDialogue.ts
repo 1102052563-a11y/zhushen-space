@@ -10,11 +10,19 @@ export function offerDetails(o: ChannelItemInfo | undefined) {
     .map(([title, value]) => clip(value, 42) && title + ' ' + clip(value, 42)).filter(Boolean).join('，').slice(0, 160);
 }
 
-export function channelContext(messages: ChannelMessage[], keys: ChannelKey[], each = 3) {
+export function channelContext(messages: ChannelMessage[], keys: ChannelKey[], each?: number) {
   return keys.map(key => {
-    const lines = messages.filter(m => m.channel === key).slice(0,each).reverse().map(m => {
-      const author = m.byPlayer ? '玩家' : [m.authorName,m.authorTier,m.authorJob,m.authorPersona,m.authorStrength]
-        .map(x => clip(x, 18)).filter(Boolean).join('·');
+    const recent = messages.filter(m => m.channel === key).slice(0, each ?? (key === 'general' ? 6 : 3));
+    if (!recent.length) return '';
+    // 身份只列一次，让同一人的几句原话能连着读，避免模型把职业和脾气写成台词。
+    const profiles = new Map<string, string>();
+    const lines = recent.map(m => {
+      const author = m.byPlayer ? '玩家' : clip(m.authorName, 20);
+      if (!m.byPlayer && m.authorTag !== '系统' && !profiles.has(author)) {
+        const profile = [m.authorTier, m.authorJob, m.authorPersona, m.authorStrength]
+          .map(x => clip(x, 30)).filter(Boolean).join('·');
+        if (profile) profiles.set(author, profile);
+      }
       const to = m.replyToName ? '→' + clip(m.replyToName, 20) : '';
       const goods = key === 'trade' && m.offer ? [
         clip(m.offer.itemName, 22), clip(m.offer.gradeDesc, 8), clip(m.offer.price, 12) + clip(m.offer.currency, 9),
@@ -22,7 +30,8 @@ export function channelContext(messages: ChannelMessage[], keys: ChannelKey[], e
       ].filter(Boolean).join(' ') : '';
       return author + to + '「' + clip(m.content, 108) + '」' + goods;
     });
-    return lines.length ? '[' + key + '] ' + lines.join('\n') : '';
+    const roster = Array.from(profiles, ([name, profile]) => name + '（' + profile + '）').join('、');
+    return '[' + key + ']' + (roster ? ' 身份备忘 ' + roster : '') + '\n' + lines.reverse().join('\n');
   }).filter(Boolean).join('\n') || '（暂无）';
 }
 
