@@ -10,7 +10,7 @@ import { attrCapForTier, realmFromLevel } from '../derivedStats';
 import { deedKey, importantDeeds, isImportantDeed } from './heroDeeds';
 import { playerBioStrength } from '../playerVitals';
 import { availablePP } from '../skillTree';
-import { additions, check, diff, line, number, same, type Data } from './heroFields';
+import { additions, check, creationBackgroundParts, diff, line, number, same, type Data } from './heroFields';
 
 export const dimensions = { 力量: 'str', 敏捷: 'agi', 体质: 'con', 智力: 'int', 魅力: 'cha', 幸运: 'luck' } as const;
 export const profileFields = {
@@ -120,11 +120,10 @@ export function checkPermanentStat(narrative: string, field: string) {
 
 // 创角摘要含年龄、难度等没有单独字段的数据，首轮填写来历时要保留。
 export function mergeCreationBackground(previous: string, value: string) {
-  if (!previous.startsWith('【开局设定】')) return value;
-  const original = previous.split('【补充背景】')[0].trimEnd();
-  const detail = value.startsWith(original) ? value.slice(original.length).replace(/^\s*(?:【补充背景】)?\s*/, '') : value;
+  const { summary, detail } = creationBackgroundParts(previous, value);
+  if (!summary) return value;
   check(detail && !detail.includes('【开局设定】') && !detail.includes('【补充背景】'), '背景不可覆盖创角设定');
-  return original + '【补充背景】' + detail;
+  return summary + '【补充背景】' + detail;
 }
 
 export function planHero(before: Data, after: Data, narrative: string, level: number) {

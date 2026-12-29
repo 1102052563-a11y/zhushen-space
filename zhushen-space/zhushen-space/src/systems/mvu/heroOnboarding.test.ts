@@ -115,6 +115,51 @@ it.each([{ native: true }, { relaxed: true, lenient: true }, { strict: true }, {
     }]);
   });
 
+it.each([{ native: true }, { relaxed: true, lenient: true }, { strict: true }, { lenient: true }])(
+  '首轮只提取原样创角摘要后的入园来历，拒绝空回显、占位及改写 %o', policy => {
+    enter();
+    const detail = '在渡船上醒来，跟随接引人进入乐园。';
+    const run = (background: string) => {
+      const ops = complete.map(op => op.path === '/主角档案/背景' ? replace(op.path, background) : op);
+      return prepareMvuSettlement('你进入大厅。', { update: code([...ops, insert('/天赋/-', detailSamples.天赋)]) },
+        opening, [], policy);
+    };
+    for (const value of [
+      summary, summary + '｜', summary + '｜入园来历：  ', summary + '｜入园来历：未知',
+      summary + '【补充背景】无', summary + '会主席｜入园来历：' + detail,
+      summary.replace('十九', '二十') + '｜入园来历：' + detail,
+      summary + '｜入园来历：' + summary, summary + '【补充背景】【补充背景】' + detail,
+    ]) {
+      const failure = run(value);
+      expect(failure.plan.pending).toContain('/主角档案 缺背景');
+      expect(failure.apply).toBeUndefined();
+    }
+    const merged = summary + '【补充背景】' + detail;
+    expect(run(merged).plan.pending).toBeUndefined();
+    expect(run(summary + '| 入园来历: ' + detail).plan.pending).toBeUndefined();
+    const ready = run(summary + '｜入园来历：' + detail);
+    expect(ready.plan.pending).toBeUndefined();
+    expect(hero().background).toBe(summary);
+    ready.apply!();
+    expect(hero().background).toBe(merged);
+    expect(profileReview(buildHero().data)).not.toContain('创角摘要');
+  });
+
+it('首轮原始背景锁仍有效，补齐背景不代填其他缺项', () => {
+  enter();
+  const before = buildMvuSnapshot(opening).data;
+  const profile = before.主角档案 as Record<string, unknown>;
+  const after = { ...before, 主角档案: { ...profile, 背景: summary + '｜入园来历：从渡口醒来。', 体型: '' } };
+  expect(() => validateOpeningProfile(before, after)).toThrow(/缺[^；]*体型/);
+  useLocks.getState().lock(lkPlayerField('background'));
+  const ops = [...complete.filter(op => op.path !== '/主角档案/背景'), insert('/天赋/-', detailSamples.天赋)];
+  const run = (...more: object[]) => prepareMvuSettlement('你进入大厅。', { update: code([...ops, ...more]) },
+    opening, [], { strict: true });
+  expect(run(replace('/主角档案/背景', after.主角档案.背景)).plan.pending).toContain('锁定');
+  expect(run().plan.pending).toBeUndefined();
+  expect(hero().background).toBe(summary);
+});
+
 it.each(['名称', ...Object.keys(talentFields)])('首轮天赋逐项拒绝缺少%s和占位符', key => {
   enter();
   const before = buildMvuSnapshot(opening).data;

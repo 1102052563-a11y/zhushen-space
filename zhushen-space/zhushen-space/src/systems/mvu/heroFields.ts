@@ -25,6 +25,17 @@ export function line(value: unknown, field: string, required = false) {
     !/[\p{Cc}\u2028\u2029<>]/u.test(value), field + '应为单行文本');
   return value;
 }
+
+// 校验和落库共用。只拆分与行动前摘要完全一致的回显，不从模型回复重建创角资料。
+export function creationBackgroundParts(previous: string, value: string) {
+  const summary = previous.startsWith('【开局设定】') ? previous.split('【补充背景】')[0].trimEnd() : '';
+  if (!summary || !value.startsWith(summary)) return { summary, detail: value, complete: true };
+  const suffix = value.slice(summary.length).trimStart();
+  const detail = suffix.replace(/^(?:【补充背景】|[｜|]\s*(?:入园来历|来历|补充背景)\s*[：:])\s*/u, '');
+  // 首轮需有明确分隔，避免把摘要末尾的改写误认成新来历。后续仍兼容旧档直接续写。
+  return { summary, detail, complete: detail !== suffix };
+}
+
 export { boundedNumber as number } from './limits';
 export function additions(value: unknown, fields: string[]) {
   check(Array.isArray(value), '新条目列表须为数组');

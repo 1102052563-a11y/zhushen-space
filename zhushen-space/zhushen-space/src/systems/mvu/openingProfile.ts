@@ -1,5 +1,5 @@
 import { entries, object, type Row } from './contextRows';
-import { talentFields } from './heroFields';
+import { creationBackgroundParts, talentFields } from './heroFields';
 import { heroFields } from './profileReview';
 import { MvuValidationError } from './validation';
 
@@ -32,6 +32,14 @@ function missing(row: Row, keys: string[], pins: unknown) {
 
 export { missing as missingOpeningFields };
 
+function openingBackground(previous: unknown, value: unknown) {
+  if (typeof previous !== 'string' || typeof value !== 'string') return value;
+  const { summary, detail, complete } = creationBackgroundParts(previous, value.trim());
+  if (!summary) return value;
+  if (!complete || detail.includes('【开局设定】') || detail.includes('【补充背景】')) return '';
+  return detail;
+}
+
 // 同一份字段清单既用于请求，也用于检验合并后的条目。锁只认行动前快照。
 function gaps(before: Row, after: Row) {
   const issues: string[] = [];
@@ -60,7 +68,9 @@ function gaps(before: Row, after: Row) {
   if (Array.isArray(after.天赋)) for (const row of after.天赋) checkTalent(object(row), {});
   for (const row of added) checkTalent(row, {});
   if (!names.size) issues.push('主角缺初始天赋');
-  add('/主角档案 ', missing(object(after.主角档案), profileKeys, profile._锁定));
+  const next = object(after.主角档案);
+  const 背景 = openingBackground(profile.背景, next.背景);
+  add('/主角档案 ', missing({ ...next, 背景 }, profileKeys, profile._锁定));
   add('/主角 ', missing(object(after.主角), ['外观', '状态'], profile._主角锁定));
   add('/世界 ', missing(object(after.世界), ['地点', '时间'], profile._主角锁定));
   add('/杂项 ', missing(object(after.杂项), ['轮回历'], undefined));
@@ -71,7 +81,7 @@ export function openingProfileRule(data: Row) {
   const todo = gaps(data, data);
   return [
     '【首轮强制建档】首次进入乐园，本次更新必须一次生成全部可写档案字段。创角资料原样沿用，缺项结合人设、世界观和阶位当场确定，正文没展开也要登记。不得留空、填未知、待定或推迟到下轮。锁定、只读和系统计算项除外。',
-    '逐项 replace /主角档案/字段名，核对' + profileKeys.join('、') + '。背景只写具体来历，系统保留创角摘要。编号缺失由乐园分配，保留前导零。尚无职业、头衔、排名分别写“未转职”“无”“未上榜”，不授予额外权益。同步写全 /主角/外观、/主角/状态、/世界/地点、/世界/时间 和 /杂项/轮回历。',
+    '逐项 replace /主角档案/字段名，核对' + profileKeys.join('、') + '。背景只写具体来历，不要复述开局设定或添加分隔符，系统保留创角摘要。编号缺失由乐园分配，保留前导零。尚无职业、头衔、排名分别写“未转职”“无”“未上榜”，不授予额外权益。同步写全 /主角/外观、/主角/状态、/世界/地点、/世界/时间 和 /杂项/轮回历。',
     '主角必须有初始天赋。每项写全' + talentKeys.join('、') + '。效果写触发条件、量化收益和限制，描述单独概括，不能照抄效果。无常驻属性加成或无备注时相应字段写“无”。登记不等于发动，不扣能量，不把加成写入基础属性。',
     Object.keys(object(data.天赋)).length
       ? '创角天赋已经入库，按原名逐项 replace /天赋/原名/字段，沿用玩家设定，禁止移除、改名或重复发放。'
