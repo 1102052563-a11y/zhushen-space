@@ -85,7 +85,7 @@ it('不同主修树的点数、微星实付、星核和门槛分离，档案职�
 it('同名外来技能保留原状态，进修及改名后按实体读取，失去后无法覆盖', () => {
   usePlayer.getState().setProfile({ level: 25, tier: '三阶' });
   s.setActiveTree('B1', sword.id);
-  useCharacters.getState().addSkill('B1', { id: 'S_B1_09', name: '剑气斩', level: 'Lv.7', rarity: '精良', effect: '原效果' });
+  useCharacters.getState().addSkill('B1', { id: 'S_B1_09', name: '剑气斩', level: 'Lv.7', rarity: '精良', desc: '外来技能', effect: '原效果' });
   for (const id of ['core','n1','n1','n1','n4']) expect(s.rankUpNode('B1',id)).toBe(true);
   const node = sword.nodes.find(n => n.id === 'n4')!;
   const live = () => nodeEffectiveGrant(skillTreeProgress(), node).skill;
