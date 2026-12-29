@@ -165,6 +165,23 @@ describe('正文预设接入本轮状态', () => {
     expect(sysPrompt).toContain('不能仅凭世界之源或评级认定失败');
   });
 
+  it.each([[125,'SS'], [150,'SSS']] as const)('结算提示采用 %i%% 对应的最终档 %s 和单份净额', (worldSource, grade) => {
+    const tasks: MiscTask[] = [
+      { ...task, status:'已完成', rings:Array.from({length:4}, (_,i)=>({idx:i+1,goal:'目标'+i,status:'done' as const})) },
+      { ...task, id:'T2', name:'旧档案', kind:'支线', hiddenQuest:true, status:'已完成', rings:[] },
+    ];
+    const world = { worldName:'白雾峡湾', worldTier:'一阶', tasks };
+    useMisc.setState(world);
+    usePlayer.getState().setProfile({ worldSource, tier:'一阶' });
+    const plan = calculateSettlementPlan({ ...world, worldSource, playerTier:'一阶' });
+    const { sysPrompt } = buildNarrativePreset({ ...input, userInput:'【结算任务】', mvu:true });
+    expect(sysPrompt).toContain('只发最终档的奖励');
+    expect(sysPrompt).toContain('综合评价 ' + grade + '，不再调整档位');
+    expect(sysPrompt).toContain('【本次实际指令净额】乐园币 +' + plan.amount);
+    expect(sysPrompt).toContain('通关勋章 ×1');
+    expect(sysPrompt.includes('另发世界级宝箱 ×1')).toBe(grade==='SSS');
+  });
+
   it('强制回归保留所属乐园、当前必选环失败条款和豁免，首次请求只出现未验收提示', () => {
     useMisc.setState({ worldName:'白沙港', tasks:[{ ...task, status:'进行中', penalty:'旧约',
       rings:[{ idx:1, goal:'找到铜矿', status:'active', penalty:'强制采矿两日，持通行证豁免' }] }] });

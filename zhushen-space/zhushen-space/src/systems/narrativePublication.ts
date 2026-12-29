@@ -106,7 +106,7 @@ export function createNarrativePublication(ctx: Publication) {
     const account = returning ? prepareSettlementAccount(text, messagesRef.current, opening, lastUserInputRef.current) : undefined;
     if (returning) {
       useMisc.getState().markWorldSettled();
-      const progress = captureCanonSettlement(text);
+      const progress = captureCanonSettlement(text, account?.plan);
       onStateCommit(() => {
         if (progress) setCanonSettleNotice(progress);
         playSfx('fanfare');

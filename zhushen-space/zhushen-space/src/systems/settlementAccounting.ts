@@ -168,7 +168,7 @@ export function prepareSettlementAccount(text: string, history: ChatMessage[], b
   const originalPP = pp();
   const party=selectSettlingCompanions(settlementPool(),getSettlementWhitelist()).slice(0,MAX_SETTLE_COMPANIONS).map(c=>c.id);
   const card = (/<世界结算>([\s\S]+?)<\/世界结算>/.exec(text)?.[1] ?? '').replace(/\*/g, '');
-  return { commands, verify(snapshot: () => Snapshot) {
+  return { commands, plan: payout?.plan, verify(snapshot: () => Snapshot) {
     if (!payout) return;
     const extra = payout.supplement();
     if (extra) useSkillTree.getState().grantBonusPP('B1',extra);

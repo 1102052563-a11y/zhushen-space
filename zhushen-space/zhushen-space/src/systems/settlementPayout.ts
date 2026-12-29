@@ -102,9 +102,9 @@ export function preparePayout(text:string, input:string, before:Snapshot, legacy
       grant({name:'世界之种',quantity:1,category:'重要物品',effect:'由100%世界之源转化的交易资源，已放弃本次世界通关奖。'});
       notes.push('已主动转化世界之种。已领取的报酬保留，未付任务契约另行结清。');
     }
-    if (plan.worldChest) grant({name:'世界级宝箱',quantity:1,category:'重要物品',tags:['宝箱'],effect:'未开启。世界之源达150%且综合评价S+。'});
+    if (plan.worldChest) grant({name:'世界级宝箱',quantity:1,category:'重要物品',tags:['宝箱'],effect:'未开启。世界之源达150%且综合评价为' + plan.grade + '。'});
     if (plan.worldKeys) grant({name:'世界钥匙',quantity:3,category:'重要物品',effect:'用于开启世界级宝箱，替代本次世界级宝箱。'});
-    if (honors.badge) grant({name:'完美攻略者纪念徽章',quantity:1,category:'重要物品',effect:'首次取得S+评价的纪念。'});
+    if (honors.badge) grant({name:'完美攻略者纪念徽章',quantity:1,category:'重要物品',effect:'首次达到S+或更高评价的纪念。本次综合评价为' + plan.grade + '。'});
     for (const material of plan.materials ?? []) grant({...material,category:'材料'});
     if (plan.crystal) grant({name:'灵魂结晶（' + plan.crystal.size + '）', category:'材料', quantity:plan.crystal.qty});
     if (plan.medal) grant({name:'通关勋章', category:'重要物品', quantity:1});

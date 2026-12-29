@@ -1,4 +1,5 @@
 import { useComposer } from '../store/composerStore';
+import { isAtLeast } from '../systems/settlementGrade';
 import { actualLines, hasGradeDetails, rewardDetails, type PostedSettlement } from '../systems/settlementView';
 import type { WorldSourceEntry } from '../systems/worldSource';
 import './WorldSettlement.css';
@@ -55,7 +56,7 @@ function GradeDetails({ plan: p }: { plan: Plan }) {
     {p.complete && !p.forced && !p.seedExchange && <p className="ws-world-chest">
       {p.worldKeys ? '已改领世界钥匙 ×3' : p.worldChest ? '世界级宝箱 ×1' :
         ['世界级宝箱', ...(gap > 0 ? ['还需 ' + percent(gap) + ' 世界之源'] : []),
-          ...(p.grade !== 'S+' ? ['需 S+ 评价'] : [])].join(' · ')}
+          ...(!isAtLeast(p.grade,'S+') ? ['需 S+ 及以上评价'] : [])].join(' · ')}
     </p>}
   </div>;
 }

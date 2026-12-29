@@ -3,7 +3,7 @@ import { usePlayer } from '../store/playerStore';
 import { useCharacters } from '../store/characterStore';
 import { useItems } from '../store/itemStore';
 import { playerTeamPerkAbilities } from '../store/adventureTeamStore';
-import { acceptedTask, creditedTask, countStages, gradeRewards, worldRating, settlementPerks, type Grade } from './settlementGrade';
+import { acceptedTask, creditedTask, countStages, gradeRewards, isAtLeast, worldRating, settlementPerks, type Grade } from './settlementGrade';
 import { useWorldRecord } from '../store/worldRecordStore';
 import { normalizeTier, realmFromLevel, TIERS } from './derivedStats';
 import { questRings } from './questRings';
@@ -90,7 +90,7 @@ export interface SettlementPlan {
   tasks: MiscTask[];
   scores: { main: number | null; source: number; side: number | null; special: number | null };
   score: number;
-  grade: Grade | 'SS' | 'SSS';
+  grade: Grade;
   // R42 及更早的历史收据没有下列字段，按原面板读取，不重评或补发。
   effectiveCount?: number;
   mainStages?: number;
@@ -223,12 +223,12 @@ export function calculateSettlementPlan(facts: PlanFacts) {
   const { gradeUp, gold } = settlementPerks(facts.activeEffects ?? []);
   const rating = worldRating({worldSource,complete,forced,effectiveCount,perfect,specialChallenge,worldImpact,higherTier,gradeUp});
   const rewards = gradeRewards(rating.grade,player,world);
-  const goldSkillPoints = rating.grade === 'S' || rating.grade === 'S+' ? gold : 0;
+  const goldSkillPoints = isAtLeast(rating.grade,'S') ? gold : 0;
   if (goldSkillPoints) rating.gradeReasons.push('已生效的结算条款奖励黄金技能点 +' + goldSkillPoints);
   // 对旧展示保留完成率和档位序位。这些数值不再做任何加权。
   const scores = { main: mains.length ? Math.round(100*mainDone/mains.length) : null, source:Math.min(worldSource,100),
     side:extras.length ? Math.round(100*completed.length/extras.length) : null,
-    special:rating.grade === 'S+' ? 100 : null };
+    special:isAtLeast(rating.grade,'S+') ? 100 : null };
   return {worldName,worldTier,playerTier,worldSource,mainDone,sideDone,hiddenDone,failed,complete,forced,
     tasks,scores, ...stages, effectiveCount,...rating,...rewards,currency,encounterAmount,goldSkillPoints,
     promises:complete ? tasks.flatMap(taskPromises) : []} satisfies SettlementPlan;

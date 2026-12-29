@@ -3,9 +3,12 @@ import type { WorldSourceEntry } from './worldSource';
 import { questRings } from './questRings';
 
 // 左边界依次为 0、5、10、15、20、25、30、40、55、100。
-// 旧 SS、SSS 仅用于读取历史收据，不加入本版常规评级。
-export const grades = ['E-','E','E+','D-','D','D+','C-','C','C+','B-','B','B+','A-','A','A+','S-','S','S+'] as const;
+// SS、SSS 只在原有评级完成后追加，不改变基础档、任务升档或原有的 S+ 条件。
+export const grades = ['E-','E','E+','D-','D','D+','C-','C','C+','B-','B','B+','A-','A','A+','S-','S','S+','SS','SSS'] as const;
 export type Grade = typeof grades[number];
+export function isAtLeast(grade:string, target:Grade) {
+  return grades.indexOf(grade as Grade) >= grades.indexOf(target);
+}
 const sourceSteps: [number, Grade][] = [
   [100,'S'],[55,'S-'],[40,'A+'],[30,'A'],[25,'A-'],[20,'B+'],[15,'B'],[10,'B-'],[5,'C'],[0,'D'],
 ];
@@ -21,6 +24,7 @@ const gradeTable: Record<Grade, [number, number, number, number, number, number,
   'B-':[45,0.5,5,2,3,1,1], B:[50,0.6,6,2,3,1,1], 'B+':[55,0.7,7,2,3,1,1],
   'A-':[60,0.8,8,3,4,2,2], A:[70,1,10,4,5,2,2], 'A+':[80,1.2,12,5,6,2,2],
   'S-':[90,1.9,15,6,8,2,2], S:[95,2.6,20,8,10,3,3], 'S+':[100,3.5,25,10,15,3,4],
+  SS:[105,4.6,30,13,19,4,5], SSS:[110,6,36,16,24,5,6],
 };
 // 四阶起切换真实属性点，六阶起常规结算切换灵魂钱币。任务原始契约另行清算。
 const bases = [10000,12000,15000,20000,30000,100,500,2000,10000,25000,60000,150000,400000,1000000];
@@ -33,11 +37,12 @@ export function gradeRewards(grade:Grade, player:number, world:number) {
   const chest = !score ? '' : score < 30 ? '残缺级' : score < 45 ? '寻常级' : score < 60 ? '精良级' :
     cap === 1 || score < 90 ? '稀有级' : cap <= 3 || grade === 'S-' ? '史诗级' : '传说级';
   const size = cap < 3 ? '小' : cap < 5 ? '中' : '大';
+  const abovePlus = Math.max(0, grades.indexOf(grade) - grades.indexOf('S+'));
   const crystal: {size:'小'|'中'|'大';qty:number} | null = score < 70 ? null :
-    { size, qty:cap <= 1 || score < 90 ? 1 : grade === 'S+' ? 3 : 2 };
+    { size, qty:cap <= 1 || score < 90 ? 1 : isAtLeast(grade,'S+') ? 3 + abovePlus : 2 };
   const materials: {name:string;quantity:number}[] = [];
   if (cap >= 6 && score > 0) {
-    const quantity = grade === 'S+' ? 4 : grade === 'S' ? 3 : grade === 'S-' ? 2 : 1;
+    const quantity = isAtLeast(grade,'S+') ? 4 + abovePlus : grade === 'S' ? 3 : grade === 'S-' ? 2 : 1;
     if (cap === 6) materials.push({name:'圣灵级强化石',quantity});
     else if (cap === 7) materials.push({name:'不朽石',quantity});
     else if (cap === 8) materials.push({name:'精炼不朽石',quantity:quantity*5});
@@ -48,7 +53,7 @@ export function gradeRewards(grade:Grade, player:number, world:number) {
   }
   return { score, base, multiplier, amount:Math.round(base*multiplier), attrPoints:player < 4 ? growth : 0,
     realAttrPoints:player >= 4 ? growth : 0, skillPoints, potential, levels, brandLevels,
-    chest, crystal, materials, medal:grade === 'S+' };
+    chest, crystal, materials, medal:isAtLeast(grade,'S+') };
 }
 
 // 只匹配已佩戴称号、装备、被动技能或有效团队效果中独立的固定条款。
@@ -168,7 +173,12 @@ export function worldRating(f: RatingFacts) {
     grade = grades[end+1];
     gradeReasons.push('已生效的综合评价提升条款，晋升 ' + grade);
   }
-  const worldChest = grade === 'S+' && f.worldSource >= 150;
-  if (worldChest) gradeReasons.push('达到 150% 世界之源且评价 S+，额外获得世界级宝箱');
+  if (grade === 'S+' && f.worldSource >= 125) {
+    const top = f.worldSource >= 150;
+    grade = top ? 'SSS' : 'SS';
+    gradeReasons.push('已达 S+ 且世界之源达到 ' + (top ? 150 : 125) + '%，晋升 ' + grade);
+  }
+  const worldChest = isAtLeast(grade,'S+') && f.worldSource >= 150;
+  if (worldChest) gradeReasons.push('达到 150% 世界之源且评价 ' + grade + '，额外获得世界级宝箱');
   return {baseGrade,grade,gradeReasons,worldChest};
 }

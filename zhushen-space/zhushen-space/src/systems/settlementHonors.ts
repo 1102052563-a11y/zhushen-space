@@ -2,6 +2,7 @@ import { usePlayer, type PlayerProfile } from '../store/playerStore';
 import { useMisc } from '../store/miscStore';
 import { useWorldRecord } from '../store/worldRecordStore';
 import { sourceVisit } from './worldSource';
+import { isAtLeast } from './settlementGrade';
 import type { SettlementPlan } from './settlementPlan';
 import type { captureTurnValues } from './turnChanges';
 
@@ -37,8 +38,8 @@ export function recordVisitAttributes(before: Snapshot, after: Snapshot) {
 const milestones = [
   ['rank-s', '初登巅峰', '首次获得 S 档评价', '蓝'],
   ['triple-s', '三次卓越', '累计三次 S 档评价，取得储蓄空间扩容权限 15 m³', '紫'],
-  ['perfect', '完美攻略者', '首次获得 S+ 评价，解锁完美攻略者纪念徽章', '金'],
-  ['five-perfect', '乐园的认可', '累计五次 S+，解锁高级结算权限', '传说级'],
+  ['perfect', '完美攻略者', '首次获得 S+ 或更高评价，解锁完美攻略者纪念徽章', '金'],
+  ['five-perfect', '乐园的认可', '累计五次 S+ 或更高评价，解锁高级结算权限', '传说级'],
   ['source-150', '超越世界', '单次收取至少 150% 世界之源', '史诗级'],
 ] as const;
 
@@ -47,8 +48,8 @@ export function planHonors(plan:SettlementPlan, profile:PlayerProfile, exchange:
   const visit = currentVisit();
   if (visit && prior?.lastVisit === visit) throw Error('本次旅程已完成清算，不能再次发放奖励。');
   const valid = plan.complete && !plan.forced && !exchange;
-  const s = valid && /^S[-+]?$/.test(plan.grade);
-  const plus = valid && plan.grade === 'S+';
+  const s = valid && isAtLeast(plan.grade,'S-');
+  const plus = valid && isAtLeast(plan.grade,'S+');
   const sCount = (prior?.sCount ?? 0) + Number(s);
   const perfectCount = (prior?.perfectCount ?? 0) + Number(plus);
   const earned = new Set(prior?.earned ?? []);

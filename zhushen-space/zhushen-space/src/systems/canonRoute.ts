@@ -5,6 +5,8 @@ import { useNpc } from '../store/npcStore';
 import { useMisc } from '../store/miscStore';
 import { usePlayer, type PlayerAttrs } from '../store/playerStore';
 import type { WorldOption } from '../components/WorldSelector';
+import { grades } from './settlementGrade';
+import type { SettlementPlan } from './settlementPlan';
 
 /* 原著路线：站点 → 世界卡/注入/苏晓建档 的纯逻辑助手（无 React）。 */
 
@@ -186,18 +188,16 @@ export function upsertSuxiaoNpc(idx: number): string | undefined {
 
 /* ── 世界结算捕获：盖章 + 你 vs 白夜 对比 ─────────────────── */
 
-const RATING_BASE: Record<string, number> = { E: 0, D: 1, C: 2, B: 3, A: 4, S: 5 };
-/** 评级 → 可比分数（E-…S+）；无法识别 → -1 */
+/** 同结算档位顺序比较。旧档中的全角符号、不同破折号和字母大小写一并兼容。 */
 export function ratingScore(r?: string): number {
-  const m = (r || '').trim().replace(/[−–—]/g, '-').match(/^([EDCBAS])\s*([+-])?$/i);
-  if (!m) return -1;
-  return RATING_BASE[m[1].toUpperCase()] * 3 + (m[2] === '+' ? 1 : m[2] === '-' ? -1 : 0);
+  const normalized = r?.normalize('NFKC').trim().replace(/[−–—]/g, '-').replace(/\s+([+-])$/, '$1').toUpperCase();
+  return grades.findIndex(grade => grade === normalized);
 }
 
 const settleNorm = (s: string) => s.replace(/[\s·•・\-—_,，。、|｜()（）【】：:]/g, '').toLowerCase();
 
 /** 正文出现 <世界结算> 时调用：属当前站则抽 评价/世界之源 盖章，并返回横幅文案（非原著路线/对不上世界 → null）。 */
-export function captureCanonSettlement(reply: string): string | null {
+export function captureCanonSettlement(reply: string, plan?: Pick<SettlementPlan, 'grade' | 'worldSource'>): string | null {
   const CR = useCanonRoute.getState();
   if (!CR.enabled) return null;
   const station = CANON_STATIONS[CR.stationIndex];
@@ -212,10 +212,12 @@ export function captureCanonSettlement(reply: string): string | null {
     const base = settleNorm(station.name.split(/[：:（(]/)[0] || '');
     if (cw && !(sn.includes(cw) || cw.includes(sn) || (base && (cw.includes(base) || base.includes(cw))))) return null;
   }
-  const src = block.match(/获得世界之源[^\d]{0,16}([\d.]+)\s*%/);
-  const rat = block.replace(/[−–—]/g, '-').match(/综合评价[^SABCDE]{0,24}([SABCDE][+-]?)/);
-  const sourcePct = src ? Number(src[1]) : undefined;
-  const rating = rat ? rat[1] : undefined;
+  // 与清算凭据共用核定值。没有计划的旧式结算才从卡面读取，长评级不可截断成 S。
+  const legacy = plan ? '' : block.normalize('NFKC').replace(/[−–—]/g, '-');
+  const src = legacy.match(/获得世界之源[^\d]{0,16}(\d+(?:\.\d+)?)\s*%/);
+  const rat = legacy.match(/综合评价[^SABCDE]{0,24}(SSS|SS|[SABCDE][+-]?)(?![A-Z+-])/i);
+  const sourcePct = plan?.worldSource ?? (src ? Number(src[1]) : undefined);
+  const rating = plan?.grade ?? rat?.[1].toUpperCase();
   const canon = station.suxiao.settle;
   const my = ratingScore(rating), his = ratingScore(canon?.rating);
   const beatCanon = (my >= 0 && his >= 0)

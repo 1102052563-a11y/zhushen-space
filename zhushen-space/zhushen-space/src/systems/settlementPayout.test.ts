@@ -100,10 +100,29 @@ it('转化种子只给一枚，保留单独的任务欠款，不发世界奖或�
   expect(useItems.getState().items.map(t=>[t.name,t.quantity])).toEqual([['世界之种',1]]);
   expect(()=>depart(false,seedExchangeInput)).toThrow();
 });
+it('125% 达到 SS 时只领一档奖励并继承 S+ 里程碑，已核销款不重发', () => {
+  usePlayer.getState().setProfile({worldSource:125});
+  const extra = {...side,id:'T_3',name:'封印密室',hiddenQuest:true,reward:'',receivedGoods:undefined};
+  const final = {...side,id:'T_4',name:'护送商队',reward:'',receivedGoods:undefined};
+  useMisc.setState({archivedTasks:[cleared,{...side,received:{乐园币:100}},extra,final]});
+  const receipt = depart();
+  expect(receipt.plan).toMatchObject({effectiveCount:5,grade:'SS',amount:46000,worldChest:false,levels:4,brandLevels:5});
+  expect(useItems.getState().currency).toMatchObject({乐园币:100+46000+600,技能点:5+13+4+2,黄金技能点:1});
+  expect(usePlayer.getState().profile).toMatchObject({attrPoints:34,level:7,brandLevel:'7',worldSource:0,
+    worldHonors:{sCount:1,perfectCount:1,earned:['rank-s','perfect']}});
+  expect(captureTurnValues().bonusPP).toBe(19);
+  expect(useItems.getState().items.some(t=>t.name==='世界级宝箱')).toBe(false);
+  const paid=captureTurnValues();
+  expect(()=>depart()).toThrow('没有待结算');
+  expect(captureTurnValues().currency).toEqual(paid.currency);
+});
 it('150% 首次突破只发一个世界级宝箱和一枚徽章，低阶不能替换钥匙，不重复兑现成就', () => {
   usePlayer.getState().setProfile({worldSource:150});
   expect(()=>depart(false,worldKeysInput)).toThrow('资格');
-  expect(depart().plan).toMatchObject({grade:'S+',worldChest:true});
+  expect(depart().plan).toMatchObject({grade:'SSS',worldChest:true,amount:60000});
+  expect(useItems.getState().currency).toMatchObject({乐园币:100+60000+600+100,技能点:5+16+5+2,黄金技能点:1});
+  expect(usePlayer.getState().profile).toMatchObject({attrPoints:40,level:8,brandLevel:'8',worldSource:0});
+  expect(captureTurnValues().bonusPP).toBe(24);
   for (const name of ['世界级宝箱','完美攻略者纪念徽章']) {
     expect(useItems.getState().items.filter(t=>t.name===name).map(t=>t.quantity)).toEqual([1]);
   }
@@ -116,7 +135,7 @@ it('八阶改领三枚钥匙，保留常规奖和新增第五次完美攻略权�
     earned:['rank-s','perfect','triple-s','source-150'],lastVisit:'prior',storageM3:15,privileges:['储蓄空间扩容 15 m³']}});
   useMisc.setState({worldTier:'八阶'});
   const plan = depart(false,worldKeysInput).plan;
-  expect(plan).toMatchObject({grade:'S+',worldChest:false,worldKeys:true});
+  expect(plan).toMatchObject({grade:'SSS',worldChest:false,worldKeys:true});
   expect(useItems.getState().items.find(t=>t.name==='世界钥匙')?.quantity).toBe(3);
   expect(useItems.getState().items.some(t=>/世界级宝箱|完美攻略者/.test(t.name))).toBe(false);
   expect(useItems.getState().currency.灵魂钱币).toBe(plan!.amount);
@@ -127,8 +146,8 @@ it('世界总额含已分配的途中所得和升级点，另奖单算，第三�
     worldHonors:{sCount:2,perfectCount:0,earned:['rank-s'],lastVisit:'prior',storageM3:0,privileges:[]}});
   useMisc.setState({archivedTasks:[cleared,{...side,reward:'额外普通属性点 +2'}]});
   const receipt=depart();
-  expect(receipt.plan).toMatchObject({attrPoints:25,attrPaid:5,attrFromLevel:9,attrDue:11});
-  expect(usePlayer.getState().profile).toMatchObject({attrPoints:4+25-5+2,worldHonors:{sCount:3,perfectCount:1,storageM3:15}});
+  expect(receipt.plan).toMatchObject({attrPoints:36,attrPaid:5,attrFromLevel:15,attrDue:16});
+  expect(usePlayer.getState().profile).toMatchObject({attrPoints:4+36-5+2,worldHonors:{sCount:3,perfectCount:1,storageM3:15}});
   expect(usePlayer.getState().profile.visitAttributes).toBeUndefined();
 });
 it('旧档重复编号以结案为准，同楼另有非任务收入时只扣已实领任务款', () => {

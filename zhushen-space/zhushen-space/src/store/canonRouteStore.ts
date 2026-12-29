@@ -10,7 +10,7 @@ export type SuxiaoTrackState = 'on-track' | 'derailed' | 'dead' | 'allied';
 export interface CanonStationProgress {
   cleared: boolean;
   clearedAt?: number;
-  rating?: string;       // 玩家该站评级（E-~S+）
+  rating?: string;       // 玩家该站评级（E-~SSS）
   sourcePct?: number;    // 玩家该站世界之源 %
   beatCanon?: boolean;   // 是否超越苏晓基准
   encounters: string[];  // 与苏晓的相遇/合作/对抗记录（短句）

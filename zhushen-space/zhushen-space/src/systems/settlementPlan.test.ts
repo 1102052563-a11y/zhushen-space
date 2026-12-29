@@ -44,7 +44,38 @@ describe('从世界之源到最终档位', () => {
       expect(evaluate({...facts,tasks:[...tasks,{...side,id:'T_4',name:'击退劫匪',status}]}).grade).toBe('S');
     }
     expect(evaluate({...facts,worldSource:149.9,tasks}).worldChest).toBe(false);
-    expect(evaluate({...facts,worldSource:150,tasks:[main]})).toMatchObject({grade:'S+',worldChest:true});
+    expect(evaluate({...facts,worldSource:150,tasks:[main]})).toMatchObject({grade:'SSS',worldChest:true});
+  });
+  it('青沙渡 40% 五项仍是 S，白塔 107% 六项仍是 S+，只在原 S+ 上继续晋升', () => {
+    const run = {playerTier:'一阶',worldTier:'一阶',tasks:[chain,side,hidden]};
+    const three = {...chain,rings:chain.rings!.slice(0,3)};
+    expect(evaluate({...run,worldSource:40,tasks:[three,side,hidden]})).toMatchObject({
+      effectiveCount:5,grade:'S',amount:26000,attrPoints:20,skillPoints:8,potential:10,levels:3,brandLevels:3});
+    for (const [worldSource,grade,amount] of [
+      [107,'S+',35000],[124.99,'S+',35000],[125,'SS',46000],[149.99,'SS',46000],
+      [150,'SSS',60000],[220,'SSS',60000],
+    ] as const) {
+      const plan = evaluate({...run,worldSource,activeEffects:['世界结算黄金技能点+1']});
+      expect(plan).toMatchObject({grade,amount,baseGrade:'S',effectiveCount:6,worldChest:worldSource>=150,
+        medal:true,goldSkillPoints:1,scores:{special:100}});
+      expect(plan.gradeReasons.join(' ')).toContain('晋升 '+grade);
+    }
+    expect(evaluate({...run,worldSource:125,tasks:[chain,side]})).toMatchObject({grade:'S',amount:26000});
+    expect(evaluate({...run,worldSource:125,tasks:[chain,side],activeEffects:['综合评价+1']})).toMatchObject({grade:'SS',amount:46000});
+    expect(evaluate({...run,worldSource:180,tasks:[],forced:true})).toMatchObject({grade:'E',amount:0,worldChest:false});
+  });
+  it('所有阶位的 SS、SSS 奖励逐档递增，跨阶物资仍按低阶限制', () => {
+    for (let tier=1;tier<=14;tier++) {
+      const rewards = (['S+','SS','SSS'] as const).map(g=>gradeRewards(g,tier,tier));
+      for (const key of ['amount',tier<4?'attrPoints':'realAttrPoints','skillPoints','potential','levels','brandLevels'] as const) {
+        expect(rewards[1][key]).toBeGreaterThan(rewards[0][key]);
+        expect(rewards[2][key]).toBeGreaterThan(rewards[1][key]);
+      }
+      expect(rewards.map(r=>r.crystal?.qty)).toEqual(tier===1?[1,1,1]:[3,4,5]);
+      expect(gradeRewards('SSS',tier,1).materials).toEqual([]);
+    }
+    expect(gradeRewards('SS',8,8).materials).toEqual([{name:'精炼不朽石',quantity:25}]);
+    expect(gradeRewards('SSS',8,8).materials).toEqual([{name:'精炼不朽石',quantity:30}]);
   });
   it('同轮一次性勾完且缺少独立总结的主线仅计一项，包含终局与贪婪环', () => {
     const rings = [...chain.rings!,{goal:'排除隐患',idx:5,status:'done' as const,optional:true}];
@@ -147,12 +178,12 @@ describe('本次行程的评分与应发计划', () => {
   it('更高阶主角在低阶世界的宝箱仍受来源世界上限约束', () => {
     const tasks = [{ ...main, rating:'SSS' }];
     const result = evaluate({ tasks, worldSource:155.8, worldTier:'一阶', playerTier:'六阶' });
-    expect(result).toMatchObject({ grade:'S+', multiplier:3.5, currency:'灵魂钱币', base:100, amount:350, chest:'稀有级',
-      medal:true, crystal:{size:'小',qty:1}, materials:[], attrPoints:0, realAttrPoints:24, worldChest:true });
+    expect(result).toMatchObject({ grade:'SSS', multiplier:6, currency:'灵魂钱币', base:100, amount:600, chest:'稀有级',
+      medal:true, crystal:{size:'小',qty:1}, materials:[], attrPoints:0, realAttrPoints:35, worldChest:true });
     expect(evaluate({ tasks, worldSource:145, worldTier:'四阶', playerTier:'二阶' })).toMatchObject({
       grade:'S', chest:'史诗级', attrPoints:24, realAttrPoints:0, amount:31200 });
     expect(evaluate({ tasks, worldSource:180, playerTier:'无上之境' })).toMatchObject({
-      grade:'S+', amount:3500000, chest:'传说级' });
+      grade:'SSS', amount:6000000, chest:'传说级' });
   });
   it('超过四十条的支线全部评分，最晚加入的任务及其奖励不被截断', () => {
     const extras = Array.from({length:46}, (_,i): MiscTask => ({ ...main, kind:'支线', id:'T_' + (i+2),
@@ -195,7 +226,7 @@ describe('世界之源基础评价、任务升档与特殊条件', () => {
     expect(evaluate({...perfect,tasks:[route,hidden]}).grade).toBe('S+');
     expect(evaluate({...perfect,tasks:[main,side,hidden]}).grade).toBe('S');
     expect(evaluate({...perfect,worldSource:149.9}).worldChest).toBe(false);
-    expect(evaluate({worldSource:150})).toMatchObject({grade:'S+',worldChest:true});
+    expect(evaluate({worldSource:150})).toMatchObject({grade:'SSS',worldChest:true});
     expect(evaluate({worldSource:150,forced:true,tasks:[]})).toMatchObject({grade:'E',worldChest:false,materials:[]});
   });
   it('终局是末环，补发差额不增加项数；已丢失路线的旧档按原始逐环流水恢复', () => {
@@ -268,6 +299,7 @@ describe('世界之源基础评价、任务升档与特殊条件', () => {
     for (const [grade,amount,attrPoints,skillPoints,potential] of [
       ['D',2000,2,0,1],['C',4000,4,1,2],['B',6000,6,2,3],['A-',8000,8,3,4],['A',10000,10,4,5],
       ['A+',12000,12,5,6],['S-',19000,15,6,8],['S',26000,20,8,10],['S+',35000,25,10,15],
+      ['SS',46000,30,13,19],['SSS',60000,36,16,24],
     ] as const) {
       const reward = gradeRewards(grade,1,1);
       expect(reward).toMatchObject({amount,attrPoints,skillPoints,potential,realAttrPoints:0});
