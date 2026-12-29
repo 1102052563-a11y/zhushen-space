@@ -13,6 +13,7 @@ import { syncDerivedVitals, vitalsBaseline } from '../playerVitals';
 import { statusClockMinutes, statusClockShift } from '../gameClock';
 import { expireStatuses } from '../statusCommands';
 import { isMvuOpening, validateOpeningProfile } from './openingProfile';
+import { repairOpeningClock } from './openingClock';
 import { validateInitialNpcs } from './npcInitial';
 
 // 不调用业务规划器。私有工作副本可按编号寻址未出场的对象，不把隐藏档案放回模型请求或回放锚点。
@@ -27,7 +28,9 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   const paths = patch.operations.flatMap(op => op.op === 'move' ? [op.from, op.to] : [op.path]);
   if (facts) checkAction(facts.input, facts.story, data, previewTradeAssets(data, after, paths), patch);
   const opening = isMvuOpening(before.data, facts?.input);
+  const repairs: string[] = [];
   if (opening) {
+    repairOpeningClock(before.data, after, patch, repairs);
     validateOpeningProfile(before.data, after);
     validateInitialNpcs(data, after, before.data);
     const previous = row(data.主角档案).背景, profile = row(after.主角档案);
@@ -38,7 +41,7 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   preview?.(patch);
   return {
     native: true, opening, before, commands: '', plan: { native: true }, entryWorld, energyWritten: paths.includes('/主角/法力值'), sourceWritten: paths.includes('/主角/世界之源'),
-    receipt: { changes: ['原生模式 · ' + patch.operations.length + ' 条变量指令'], checks: errors, gaps: [] },
+    receipt: { changes: ['原生模式 · ' + patch.operations.length + ' 条变量指令'], checks: [...errors, ...repairs], gaps: [] },
     apply() {
       const old = useMisc.getState();
       const stats = vitalsBaseline();

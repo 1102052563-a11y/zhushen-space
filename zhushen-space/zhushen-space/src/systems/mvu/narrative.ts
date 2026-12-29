@@ -41,6 +41,7 @@ import { planQuests } from './quests';
 import { clockFormat } from '../gameClock';
 import { buildMvuSnapshot } from './snapshot';
 import { isMvuOpening, validateOpeningProfile } from './openingProfile';
+import { repairOpeningClock } from './openingClock';
 import { validateInitialNpcs } from './npcInitial';
 
 // 使用独立的 system 楼层。桌面版中断后重试也能从原始消息恢复当时的协议与变量。
@@ -330,6 +331,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       }
       const arrival = planArrival(next, input, narrative, repairs, verified);
       const entryWorld = arrival?.entry.worldName;
+      if (opening && !arrival) repairOpeningClock(current.data, next, verified, repairs);
       // 宽松预检也不能把已走过的分钟再加到新时刻。重算已先还原本楼行动前检查点。
       const anchored = (source.actionData || source.replayRecent !== undefined) && !drift?.changes.some(([root, key]) =>
         (root === '世界' && key === '时间') || (root === '杂项' && key === '轮回历'));

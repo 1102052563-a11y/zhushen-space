@@ -18,6 +18,9 @@ import { detailSamples } from './loadoutDetails';
 import { captureContext, projectMvuContext } from './context';
 import { isMvuOpening, validateOpeningProfile } from './openingProfile';
 import { talentFields } from './heroFields';
+import { repairOpeningClock } from './openingClock';
+import { statusClockMinutes } from '../gameClock';
+import type { VerifiedPatch } from './protocol';
 
 const summary = '【开局设定】所属乐园：轮回乐园｜年龄：十九｜主角背景：学生';
 const hero = () => usePlayer.getState().profile;
@@ -62,6 +65,76 @@ const opening = '# 轮回乐园·开局';
 const enter = () => useMisc.setState({ worldName: '', worldTime: '', paradiseTime: '' });
 const complete = [replace('/主角/外观', '深灰粗麻布长衫'), replace(identity.path, identity.value),
   replace(bodyType.path, bodyType.value), ...openingFields];
+
+const initial = '轮回历·未知年份·入园日·初始时刻';
+const origin = '轮回乐园·适应期 第1日 00:00';
+it.each([
+  { native: true, separate: true }, { relaxed: true, separate: true },
+  { strict: true, separate: true }, { relaxed: true, separate: false },
+])('首轮入园时刻同步两钟、经历和修复预览，保留模型原文 %o', policy => {
+  enter();
+  usePlayer.getState().setProfile({ homeParadise: '轮回乐园', deedLog: [] });
+  const ops = complete.map(op => ['/世界/时间', '/杂项/轮回历'].includes(op.path) ? replace(op.path, initial) : op);
+  const deed = { 时间: initial, 地点: '轮回乐园·大厅', 描述: '与轮回乐园签订契约，成为一阶契约者。' };
+  ops.push(insert('/天赋/-', detailSamples.天赋), insert('/经历/-', deed));
+  const raw = code(ops), story = '你与轮回乐园签订契约，站在大厅中。';
+  let preview: VerifiedPatch | undefined;
+  const ready = prepareMvuSettlement(policy.separate ? story : story + raw, policy.separate ? { update: raw } : {},
+    opening, [], { ...policy, preview: patch => { preview = patch; } });
+  expect(ready.plan.pending).toBeUndefined();
+  expect(useMisc.getState().worldTime).toBe('');
+  expect(preview?.operations).toHaveLength(ops.length);
+  for (const path of ['/世界/时间', '/杂项/轮回历'])
+    expect(preview?.operations[ops.findIndex(op => op.path === path)]).toMatchObject({ path, value: origin });
+  expect(preview?.operations.at(-1)).toMatchObject({ value: { ...deed, 时间: origin } });
+  expect(code(ops)).toBe(raw);
+  ready.apply!();
+  expect(useMisc.getState()).toMatchObject({ worldTime: origin, paradiseTime: origin });
+  expect(hero().deedLog).toMatchObject([{ time: origin, description: deed.描述 }]);
+  expect(statusClockMinutes(origin, origin)).toBe(0);
+});
+
+it('开局时间不覆盖已有时钟、异地、冲突、非法时间或重复操作，后续回合继续拒绝初始时刻', () => {
+  enter();
+  const profile = { 所属乐园: '轮回乐园' };
+  const before = { 主角档案: profile, 世界: { 名称: '', 时间: '' }, 杂项: { 轮回历: '' } };
+  const after = { 主角档案: profile, 世界: { 名称: '', 时间: initial, 地点: '轮回乐园·大厅' }, 杂项: { 轮回历: initial } };
+  const patch: VerifiedPatch = { operations: [
+    { op: 'replace', path: '/世界/时间', value: initial }, { op: 'replace', path: '/杂项/轮回历', value: initial },
+  ], indices: [17, 19] };
+  for (const [old, next, ops] of [
+    [{ ...before, 世界: { 时间: origin, 名称: '' } }, after, patch],
+    [{ ...before, 杂项: { 轮回历: origin } }, after, patch],
+    [before, { ...after, 世界: { ...after.世界, 地点: '边城·大厅' } }, patch],
+    [before, { ...after, 杂项: { 轮回历: origin } }, patch],
+    [before, after, { operations: [...patch.operations, patch.operations[0]] }],
+    [before, after, { operations: patch.operations.slice(1) }],
+  ] satisfies [typeof before, typeof after, VerifiedPatch][]) {
+    const snapshot = structuredClone([next, ops]);
+    const notes: string[] = [];
+    repairOpeningClock(old, next, ops, notes);
+    expect(notes).toEqual([]);
+    expect([next, ops]).toEqual(snapshot);
+  }
+  for (const value of ['未知', '轮回乐园·适应期 25:99', '轮回历·入园日·时间不详']) {
+    const next = { ...after, 世界: { ...after.世界, 时间: value }, 杂项: { 轮回历: value } };
+    const ops: VerifiedPatch = { operations: [
+      { op: 'replace', path: '/世界/时间', value }, { op: 'replace', path: '/杂项/轮回历', value },
+    ] };
+    repairOpeningClock(before, next, ops, []);
+    expect(next.世界.时间).toBe(value);
+  }
+  const data = { ...after, 新增经历: [{ 时间: initial }, { 时间: '前一夜' }] };
+  repairOpeningClock(before, data, patch, []);
+  expect(data.新增经历).toEqual([{ 时间: origin }, { 时间: '前一夜' }]);
+  expect(patch.indices).toEqual([17, 19]);
+  useMisc.setState({ turnCount: 2 });
+  usePlayer.getState().setProfile({ homeParadise: '轮回乐园' });
+  const later = prepareMvuSettlement('在大厅等候。', { update: code([
+    replace('/世界/时间', initial), replace('/杂项/轮回历', initial), replace('/世界/地点', '轮回乐园·大厅'),
+  ]) }, opening, [], { strict: true });
+  expect(later.plan.pending).toContain('时间格式');
+});
 
 it.each([{ native: true }, { strict: true }])('首轮新店员漏写装备时随主角同轮入档，按首轮标准补足三件 %o', policy => {
   enter();
