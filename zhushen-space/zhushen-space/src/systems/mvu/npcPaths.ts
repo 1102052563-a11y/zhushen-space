@@ -33,6 +33,16 @@ export function isNpcBadge(value: unknown): value is string {
   return typeof value === 'string' && /^[\p{Script=Han}]{2,12}[·•]\d{1,6}(?:-\d{1,8}){1,2}$/u.test(value);
 }
 
+// 主角档案和 NPC 对同一组图像标签使用不同字段名。只归一化人物档案顶层，
+// 保留原操作和原值，让生图标签继续经过文本、锁定和自动提词冲突检查。
+function npcImageTags(raw: Data, note?: (message: string) => void): Data {
+  if (!Object.hasOwn(raw, '生图提示词')) return raw;
+  const { 生图提示词, ...row } = raw;
+  check(!Object.hasOwn(row, '生图标签') || row.生图标签 === 生图提示词, '生图提示词与生图标签冲突，请核对');
+  note?.('NPC 生图提示词按生图标签保存');
+  return { ...row, 生图标签: 生图提示词 };
+}
+
 function newNpcDetails(raw: Data, note?: (message: string) => void): Data {
   if (!isRelaxedMvu()) return raw;
   const badge = isNpcBadge(raw.编号);
@@ -104,6 +114,15 @@ export function npcPathResolver(data: Data) {
   }
   const allNames = { ...absent, ...names };
   const created = new Set<string>();
+  const imageFields = new Map<string, { field: string; value: unknown }>();
+  function imagePath(id: string, field: string, item: Data, note?: (message: string) => void) {
+    if ((field !== '生图提示词' && field !== '生图标签') || (item.op !== 'replace' && item.op !== 'insert')) return field;
+    const previous = imageFields.get(id);
+    check(!previous || previous.field === field || previous.value === item.value, '生图提示词与生图标签冲突，请核对');
+    imageFields.set(id, { field, value: item.value });
+    if (field === '生图提示词') note?.('NPC 生图提示词按生图标签保存');
+    return '生图标签';
+  }
   return (item: Data, note?: (message: string) => void): Data => {
     if (typeof item.path !== 'string') return item;
     // 先规范原卡的反向标记，后续仍按真实编号、档案绑定、可见范围和锁定状态写入。
@@ -122,13 +141,13 @@ export function npcPathResolver(data: Data) {
       if (key !== '-' || suffix) return item;
       const op = item.op === 'add' ? 'insert' : item.op;
       return { ...item, op, path: '/新增NPC/-',
-        ...(op === 'insert' && object(item.value) ? { value: newNpcDetails(item.value, note) } : {}) };
+        ...(op === 'insert' && object(item.value) ? { value: newNpcDetails(npcImageTags(item.value, note), note) } : {}) };
     }
     // 旧前端的在场表始终只允许使用原编号。
     if (root === '在场NPC') {
       if (!suffix || !idPattern.test(key)) return item;
-      const field = suffix === '/外貌' ? '/外观' : '/' + privatePath(suffix.slice(1));
-      return { ...item, path: '/在场NPC/' + key + field };
+      const field = suffix === '/外貌' ? '外观' : privatePath(suffix.slice(1));
+      return { ...item, path: '/在场NPC/' + key + '/' + imagePath(key, field, item, note) };
     }
     const uid = uidPattern.test(key);
     if (root === '人物档案库' && !uid) throw Error('原卡人物键须为 char_ 编号');
@@ -139,7 +158,7 @@ export function npcPathResolver(data: Data) {
       if (item.op !== 'add' && item.op !== 'insert') throw Error('不能整档覆盖或删除 NPC，修改字段请用 /NPC/原编号/字段');
       if (id) throw Error('此 NPC 已建档，请使用 /NPC/' + id + '/字段 更新');
       if (!object(item.value)) throw Error('新人物 value 须为单个人物对象');
-      const value = { ...item.value };
+      const value = npcImageTags({ ...item.value }, note);
       if (uid) {
         if (Object.hasOwn(value, 'UID') && value.UID !== key) throw Error('value.UID 原卡人物编号与路径不一致');
         value.UID = key;
@@ -168,6 +187,6 @@ export function npcPathResolver(data: Data) {
     const entry = namedEntry(item, field, people[id] as Data, base, note);
     if (entry) return entry;
     const op = item.op === 'add' && /^新增(?:技能|天赋|物品|称号|经历|限时状态|记忆)\/-$/.test(field) ? 'insert' : item.op;
-    return { ...item, op, path: base + field };
+    return { ...item, op, path: base + imagePath(id, field, item, note) };
   };
 }

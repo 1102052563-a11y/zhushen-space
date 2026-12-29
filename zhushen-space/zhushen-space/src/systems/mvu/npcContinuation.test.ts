@@ -6,8 +6,10 @@ import { useMisc } from '../../store/miscStore';
 import { useNpc } from '../../store/npcStore';
 import { useVariableMode } from '../../store/variableMode';
 import { previewLocalRepair } from './localRepair';
+import { retrySelection } from './moduleRetry';
 import { prepareMvuSettlement } from './narrative';
 import { applyMvuPatch, type VerifiedPatch } from './protocol';
+import { issue } from './settlementGroups';
 import { buildMvuSnapshot } from './snapshot';
 
 const story = '巡路民兵马洛在车旁包扎伤口，守卫叶青向他走来。';
@@ -220,6 +222,59 @@ it('隔离重算按原始序号定位，坏值不能吞掉其他字段或错指�
   expect(notes.join()).toMatch(/第6条.*第2条/);
   expect(person.value).not.toHaveProperty('状态');
   expect(() => applyMvuPatch([person, status, set('/世界/天气', 1, 'bad')], data, undefined, [], {}, [1, 5, 8])).toThrow(/第9条/);
+});
+
+it('已有 NPC 的生图提示词沿用生图标签，旧楼未写入组可保留原文校验并重放', () => {
+  useNpc.getState().upsertNpc('C3', { name: '马洛', onScene: true, imageTags: 'old' });
+  const tags = set('/NPC/C3/生图提示词', 'dark coat, standing guard');
+  const ops = [weather, status, tags, add('/NPC/C3/记忆/-', { 内容: '在车旁包扎伤口。' })];
+  const code = block(ops);
+  const retry = retrySelection({ code, separate: true, issues: [issue(400, '目标路径不存在', '跳过', [1, 2, 3])] }, 0);
+  const draft = retry.draft();
+  expect(draft).not.toContain('/世界/天气');
+  const data = buildMvuSnapshot().data;
+  const replay = retry.combine(draft, data);
+  expect(() => retry.combine(draft.replace('/NPC/C3/', '/NPC/C4/'), data)).toThrow(/超出所选范围/);
+  expect(replay.code).toContain(JSON.stringify(ops));
+  const result = prepareMvuSettlement(story, { update: replay.code }, '', [], { separate: true, strict: true });
+  expect(result.issues).toBeUndefined();
+  expect(result.repairs?.join()).toContain('第3条：NPC 生图提示词按生图标签保存');
+  expect(useNpc.getState().npcs.C3.imageTags).toBe('old');
+  result.apply!();
+  expect(useNpc.getState().npcs.C3).toMatchObject({ imageTags: tags.value, status: status.value });
+  expect(useCharacters.getState().characters.C3.memory?.shortTerm).toHaveLength(1);
+  expect(useMisc.getState().weather).toBe('薄雾');
+});
+
+it('生图别名仅处理人物顶层文本，拒绝锁定、未知路径、越权、冲突和非法值', () => {
+  useNpc.getState().upsertNpc('C3', { name: '马洛', onScene: true, imageTags: 'old' });
+  const tags = set('/NPC/C3/生图提示词', 'guard');
+  const verify = (...ops: object[]) => prepareMvuSettlement(story, { update: block(ops) }, '', [], { strict: true });
+  for (const path of ['/NPC/C4/生图提示词', '/NPC/C3/生图提示词/内容', '/NPC/C3/生图提示', '/NPC/C3/_头像提示词'])
+    expect(verify({ ...tags, path }).apply).toBeUndefined();
+  for (const value of [123, ['guard'], 'a\nb', 'a'.repeat(2049)])
+    expect(verify({ ...tags, value }).apply).toBeUndefined();
+  const canonical = set('/NPC/马洛/生图标签', 'other');
+  for (const rows of [[tags, canonical], [canonical, tags]]) expect(verify(...rows).apply).toBeUndefined();
+  expect(verify(tags, { ...canonical, value: tags.value }).apply).toBeDefined();
+  const data = buildMvuSnapshot().data;
+  expect(() => applyMvuPatch([tags], data, () => {})).toThrow();
+  useLocks.getState().lock(lkNpcField('C3', 'imageTags'), 'old');
+  for (const path of [tags.path, '/在场NPC/C3/生图提示词', '/stat_data/NPC/马洛/生图提示词'])
+    expect(verify(status, { ...tags, path }).plan.pending).toContain('锁定');
+  expect(useNpc.getState().npcs.C3.imageTags).toBe('old');
+});
+
+it('同批新人物的档案和续写支持生图提示词，拒绝冲突的两种拼写', () => {
+  const data = buildMvuSnapshot().data;
+  const create = (extra: object) => add('/NPC/马洛', { 身份: '民兵', ...extra });
+  const tags = set('/NPC/马洛/生图提示词', 'guard');
+  for (const ops of [[create({ 生图提示词: 'guard' })], [person, tags], [create({ 生图标签: 'guard' }), tags]]) {
+    const result = applyMvuPatch(ops, data);
+    expect(result.新增NPC).toMatchObject([{ 生图标签: 'guard' }]);
+    expect(result.新增NPC).not.toHaveProperty('0.生图提示词');
+  }
+  expect(() => applyMvuPatch([create({ 生图标签: 'old' }), tags], data)).toThrow(/冲突/);
 });
 
 it('冲突、抢占编号、歧义或跨人物时不合并，已有角色锁不得绕过', () => {

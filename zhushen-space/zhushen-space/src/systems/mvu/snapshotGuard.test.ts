@@ -167,12 +167,12 @@ it.each([true, false])('随正文、独立请求和已恢复的检查点允许�
   expect(useItems.getState().items[0]).toMatchObject({ image: 'image', quantity: 2 });
 });
 
-it('自动提词只保护发生冲突的写入，姓名和编号指向同一角色，严格模式仍整批拦截', () => {
+it.each(['生图标签', '生图提示词'])('自动提词只保护发生冲突的写入，姓名和编号指向同一角色，严格模式仍整批拦截（%s）', field => {
   const check = start(true);
   usePlayer.getState().setProfile({ imageTags: 'latest' });
   useNpc.getState().upsertNpc('C1', { imageTags: 'latest npc' });
   expect(check().plan.pending).toBeUndefined();
-  const ops = [{ ...weather, path: '/主角档案/生图提示词' }, weather, { ...weather, path: '/NPC/向导/生图标签' }];
+  const ops = [{ ...weather, path: '/主角档案/生图提示词' }, weather, { ...weather, path: '/NPC/向导/' + field }];
   expect(check(ops, true).apply).toBeUndefined();
   const result = check(ops);
   expect(result.issues).toMatchObject([{ indices: [0] }, { indices: [2] }]);
