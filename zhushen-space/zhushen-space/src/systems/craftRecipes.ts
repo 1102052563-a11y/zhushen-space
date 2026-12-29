@@ -11,6 +11,7 @@ export interface CraftRecipe {
 }
 
 export interface CraftDiscovery {
+  learned?: { signature: string; effect: string };
   name: string;
   at: number;
   recipe?: CraftRecipe; // 旧档只记录产物名与时间，不能从带加号的物品名反推数量。

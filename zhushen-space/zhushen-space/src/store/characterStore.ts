@@ -139,6 +139,8 @@ export interface Title {
 export const SUBPROF_TIERS = ['新手', '熟练', '专家', '大师', '宗师'] as const;
 
 export interface Recipe {
+  specialty?: 'potency' | 'economy' | 'stability';
+  craftSpec?: { inputs: { name: string; qty: number; category?: string; subType?: string; gradeDesc?: string }[] };
   mvuEvoTier?: number;  // MVU 分轮质变已完成的职业档序，旧存档缺省为尚未处理
   id: string;          // 唯一编号（按 id/name upsert）
   name: string;        // 自定义配方名（自动手枪图纸 / 治疗药剂药方）
@@ -542,7 +544,13 @@ export const useCharacters = create<CharacterState>()(
           }
           const recs = [...(list[pIdx].recipes ?? [])];
           const rIdx = recs.findIndex((r) => (recipe.id && r.id === recipe.id) || nameEq(r.name, recipe.name));
-          const entry: Recipe = { ...recipe, progress: Math.min(100, Math.max(0, recipe.progress ?? (rIdx >= 0 ? recs[rIdx].progress ?? 0 : 0))), addedAt: rIdx >= 0 ? recs[rIdx].addedAt : Date.now() };
+          const previous = recs[rIdx];
+          const entry: Recipe = { ...previous, ...recipe, id: previous?.id || recipe.id,
+            progress: Math.min(100, Math.max(0, recipe.progress ?? previous?.progress ?? 0)),
+            addedAt: previous?.addedAt ?? Date.now() };
+          // 已核对的投料规格只适用于当时的配方。改良与补录保留专精，材料或产物改变后重新核对。
+          if (previous && (previous.materials !== entry.materials || previous.output !== entry.output ||
+            previous.tier !== entry.tier || previous.name !== entry.name)) delete entry.craftSpec;
           if (rIdx >= 0) recs[rIdx] = entry; else recs.push(entry);
           list[pIdx] = { ...list[pIdx], recipes: recs };
           return { characters: { ...s.characters, [charId]: { ...char, subProfessions: list } } };

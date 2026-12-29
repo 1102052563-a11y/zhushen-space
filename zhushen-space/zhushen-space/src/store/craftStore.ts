@@ -6,7 +6,9 @@ import { useSettings, parseWorldBook } from './settingsStore';
 import { CRAFT_MODES, craftMode, rollCraftQuality, craftCost, validateInputs, type CraftQuality } from '../systems/craftEngine';
 import type { PendingEquipSetDef } from '../systems/equipSets';
 import { useItems } from './itemStore';
-import { craftRecipeOf, matchCraftRecipe, type CraftDiscovery } from '../systems/craftRecipes';
+import { availableForCraft, craftRecipeOf, matchCraftRecipe, type CraftDiscovery } from '../systems/craftRecipes';
+import { inspectLearnedRecipe, learnedEffectKey, learnedIssue, ownedRecipe, recipeParts, type LearnedTarget } from '../systems/craftLearned';
+import { useCharacters } from './characterStore';
 
 /* ════════════════════════════════════════════
    合成工坊 store（drpg-craft）
@@ -73,6 +75,7 @@ export interface CraftProduct {
 export type CraftPhase = 'idle' | 'generating' | 'preview' | 'error';
 
 export interface CraftSession {
+  learned?: LearnedTarget;
   modeId: string;
   inputs: CraftSessionInput[];
   tendency: string;
@@ -177,6 +180,9 @@ interface CraftState {
   backToStaging: () => void;    // 撤销：丢弃预览+品质，回到选料台（保留投料/倾向，材料未消耗、手工费不退）
   recordDiscovered: (names: string[]) => void;
   stageRecipe: (key: string) => string | undefined;
+  prepareLearned: (profession: string, recipeId: string) => string | undefined;
+  confirmLearnedInputs: () => string | undefined;
+  detachLearned: () => void;
   endSession: () => void;       // 关面板/确认后：整会话清空
 
   /* ── 配置 ── */
@@ -261,6 +267,8 @@ export const useCraft = create<CraftState>()(
         if (!s.config.enabled || mode.id !== s.session.modeId || s.config.enabledModes[mode.id] === false) {
           return { ok: false, why: '此门类未开启' };
         }
+        const issue = learnedIssue(s.session, useItems.getState().items);
+        if (issue) return { ok: false, why: issue };
         const v = validateInputs(mode, s.session.inputs, s.session.suitPieces);
         if (!v.ok) return v;
         const cost = craftCost(s.session.inputs, s.config.costMul);
@@ -282,9 +290,43 @@ export const useCraft = create<CraftState>()(
         set((s) => {
           const recipe = craftRecipeOf(s.session);
           // 配比、倾向和套装件数都参与区分；重复制作更新最近的一次产物。
-          const key = JSON.stringify(recipe);
-          return { discovered: { ...s.discovered, [key]: { name: names.join('、'), at: Date.now(), recipe } } };
+          const signature = learnedEffectKey(s.session);
+          const effect = s.session.pending?.[0]?.effect;
+          const key = signature ? JSON.stringify([recipe, s.session.learned?.profession, s.session.learned?.recipe.id,
+            s.session.quality?.tier, s.session.quality?.ceilingGrade]) : JSON.stringify(recipe);
+          const learned = signature && effect ? { signature, effect } : undefined;
+          return { discovered: { ...s.discovered, [key]: { name: names.join('、'), at: Date.now(), recipe, learned } } };
         }),
+
+      prepareLearned: (profession, recipeId) => {
+        const { session, config } = get();
+        if (session.phase !== 'idle') return '请先完成或撤销当前合成';
+        if (!config.enabled) return '合成工坊未开启';
+        const recipe = ownedRecipe(profession, recipeId);
+        if (!recipe) return '找不到唯一的已学配方，请重新选择';
+        const result = inspectLearnedRecipe(profession, recipe, useItems.getState().items, config.enabledModes);
+        if (!result.modeId || config.enabledModes[result.modeId] === false) return result.reason;
+        set({ session: { ...freshSession(result.modeId), learned: { profession, recipe }, inputs: result.inputs } });
+      },
+
+      // 旧文字配方缺少明确数量时，仅在玩家逐项核对后记录当前材料规格，不扣除材料。
+      confirmLearnedInputs: () => {
+        const { session } = get();
+        if (session.phase !== 'idle' || !session.learned || !session.inputs.length) return '请先选择配方所需的材料';
+        const { profession, recipe } = session.learned;
+        if (ownedRecipe(profession, recipe.id) !== recipe || recipeParts(recipe).length) return '配方已变化，请重新备料';
+        const inputs = craftRecipeOf(session).inputs;
+        const inventory = useItems.getState().items;
+        if (new Set(inputs.map(i => i.name)).size !== inputs.length || !session.inputs.every(p => inventory.some(it =>
+          it.id === p.itemId && it.name === p.name && it.quantity >= p.qty && it.category === p.category &&
+          it.subType === p.subType && it.gradeDesc === p.gradeDesc && availableForCraft(it))))
+          return '请检查同名或已失效的材料';
+        useCharacters.getState().addRecipe('B1', profession, { ...recipe, craftSpec: { inputs } });
+        return get().prepareLearned(profession, recipe.id);
+      },
+
+      detachLearned: () => set(s => s.session.phase === 'idle' ?
+        { session: { ...s.session, learned: undefined } } : s),
 
       stageRecipe: (key) => {
         const { session, discovered, config } = get();

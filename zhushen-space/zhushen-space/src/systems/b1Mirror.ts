@@ -1,5 +1,6 @@
 import { useCharacters } from '../store/characterStore';
-import { useSkillTree } from '../store/skillTreeStore';
+import { migrateSkillTreeProgress, useSkillTree, type TreeDef } from '../store/skillTreeStore';
+import { migrateSubProfTreeProgress, useSubProfTree } from '../store/subProfTreeStore';
 
 /* ── 主角(B1) 轻量镜像 + 启动自检兜底 ─────────────────────────────────────
    characterStore 里 B1 的 技能/天赋/副职业/称号/记忆 单独镜像到一个**独立 localStorage 键**，
@@ -13,7 +14,14 @@ const MIRROR_KEY = 'drpg-b1-mirror';
 interface B1Mirror {
   skills: any[]; traits: any[]; subProfessions: any[]; titles: any[]; memories: any[];
   tree?: { progress: any; treeId?: string; treeDef?: any };   // 技能树 progress.B1（整体拷贝）+ 当前激活树定义，随技能一起镜像/恢复，保持点位与技能一致
+  skillDefs?: Record<string, TreeDef>;
+  sub?: { progress: ReturnType<typeof useSubProfTree.getState>['progress'][string]; trees: Record<string, TreeDef> };
   updatedAt: number;
+}
+
+function usedTrees(trees: Record<string, TreeDef>, progress?: {activeTreeId?: string; byTree?: object}) {
+  const ids = new Set([progress?.activeTreeId, ...Object.keys(progress?.byTree ?? {})]);
+  return Object.fromEntries(Object.entries(trees).filter(([id]) => ids.has(id)));
 }
 
 /** 取 B1 当前技能树快照（progress.B1 整体 + 激活树定义），无则 undefined */
@@ -42,11 +50,22 @@ export function writeB1Mirror(): void {
   try {
     const b: any = useCharacters.getState().characters['B1'];
     if (!hasContent(b)) return;
+    const main = useSkillTree.getState(), side = useSubProfTree.getState();
     const m: B1Mirror = {
+      skillDefs: usedTrees(main.trees, main.progress.B1),
+      sub: side.progress.B1 ? { progress: side.progress.B1, trees: usedTrees(side.trees, side.progress.B1) } : undefined,
       skills: b.skills || [], traits: b.traits || [], subProfessions: b.subProfessions || [],
       titles: b.titles || [], memories: b.memories || [], tree: snapshotTree(), updatedAt: Date.now(),
     };
-    localStorage.setItem(MIRROR_KEY, JSON.stringify(m));
+    // 当前树定义由 skillDefs 持有，旧镜像中的 treeDef 仍兼容。
+    if (m.tree) delete m.tree.treeDef;
+    try { localStorage.setItem(MIRROR_KEY, JSON.stringify(m)); }
+    catch {
+      // 空间紧张时仍保住角色和进度。模板可从持久化存储恢复。
+      delete m.skillDefs;
+      if (m.sub) m.sub.trees = {};
+      localStorage.setItem(MIRROR_KEY, JSON.stringify(m));
+    }
   } catch { /* 兜底写失败忽略 */ }
 }
 
@@ -82,14 +101,19 @@ export function restoreB1IfWiped(): { counts: { skills: number; traits: number; 
     // 技能树一并恢复（与镜像里的技能同源同帧 → 点位和技能一致）：整体换回 progress.B1，树定义缺则补
     try {
       if (m.tree?.progress) {
-        useSkillTree.setState((s: any) => ({
-          progress: { ...s.progress, B1: m.tree!.progress },
-          trees: (m.tree!.treeId && m.tree!.treeDef && !s.trees?.[m.tree!.treeId])
-            ? { ...s.trees, [m.tree!.treeId]: m.tree!.treeDef }
-            : s.trees,
-        }));
+        useSkillTree.setState(s => {
+          const legacy = m.tree!.treeId && m.tree!.treeDef ? { [m.tree!.treeId]: m.tree!.treeDef } : {};
+          const trees = { ...legacy, ...m.skillDefs, ...s.trees };
+          return { progress: { ...s.progress, B1: migrateSkillTreeProgress(m.tree!.progress, trees) }, trees };
+        });
       }
     } catch { /* 技能树恢复失败不影响技能恢复 */ }
+    try {
+      if (m.sub?.progress) useSubProfTree.setState(s => {
+        const trees = { ...m.sub!.trees, ...s.trees };
+        return { progress: { ...s.progress, B1: migrateSubProfTreeProgress(m.sub!.progress, trees) }, trees };
+      });
+    } catch { /* 副职业条目已恢复 */ }
     return {
       counts: {
         skills: len(merged.skills), traits: len(merged.traits),

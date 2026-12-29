@@ -50,6 +50,11 @@
 .craft-bill strong { display: inline-block; margin-right: 12px; }
 .craft-bill summary { cursor: pointer; color: rgb(var(--c-god)); margin-top: 4px; }
 .craft-bill p { margin-top: 4px; color: rgb(var(--c-ink)); }
+@media (max-width: 767px) {
+  .forge-craft .forge-workspace[data-learned=true] .forge-staging { order: -1; }
+  .forge-craft .forge-workspace[data-learned=true] .forge-staging > .overflow-y-auto { max-height: none; }
+  .forge-craft .craft-recipe button { min-height: 44px; }
+}
 @media (max-width: 480px) {
   .forge-craft [data-sheet-head] { padding: 8px 10px; }
   .forge-craft .craft-book-button { padding-inline: 8px; }

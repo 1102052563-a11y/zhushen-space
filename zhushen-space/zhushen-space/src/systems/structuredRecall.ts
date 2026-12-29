@@ -5,6 +5,7 @@ import type { PlayerProfile, PlayerAttrs } from '../store/playerStore';
 import { effectiveResource, lvFromRealm, ratioOf, hpCoefOf, epCoefOf, vitalFormula, npcBaseAttrs } from './derivedStats';
 import { withAttrDelta } from './attrBonus';
 import { playerGrowthSummary } from '../store/skillTreeStore';
+import { growthDirection, playerProfessionLines } from './growthContext';
 import { playerCombatStats, npcCombatStats } from './combatStats';
 import { bioInnate, bioPower, bioStrengthLabel } from './bioStrength';
 import { dispositionLine } from './dispositionGuard';
@@ -385,7 +386,7 @@ export function serializePlayerCard(
     budget && { count: budget.player, chars: budget.names, keep: pinnedNames(talents, text) });
 
   const titleLine = equippedTitleLine(titles);
-  const spLines = subProfLines((subProfs ?? []).slice(0, limits.maxSubProfs ?? 4));
+  const spLines = playerProfessionLines(subProfs ?? [], limits.maxSubProfs ?? 4, text ?? '', items);
   // 套装加成（宝石套装 + 锻造装备套装）：已按件数**确定性激活**、六维/战斗被动前端已计入。
   // 空则整块不出（无套装的存档不吃这份 token）。
   const setLines = setDetailLines(pEqp);
@@ -395,6 +396,7 @@ export function serializePlayerCard(
     setLines.length ? `  套装加成（前端按已装备/已镶嵌件数**确定性激活**，上方六维与战斗结算已计入）：\n${setLines.join('\n')}\n    ⚠已激活档的效果是**真实生效**的常驻能力，战斗与日常描写都应体现（该暴击就暴击、该减伤就扛住、该寻宝就有收获）；勿当摆设、勿自行重算或改数值、勿宣布套装失效或多算未激活的档。`
       : '',
     block('技能', topSkills), block('天赋', talLines),
+    growthDirection(text ?? '', items, subProfs ?? [], skills),
     block(leanItems ? '物品·全量（已装备/本轮提到，其余见下）' : '装备', equipItems),
     leanItems ? block('其余物品栏（仅名称）', nameOnlyItems) : block(allItems ? '其余物品栏（材料/消耗品/法宝/杂物/任务物等·全部，含效果）' : '材料/消耗品', matConItems),
     spLines.length ? block('副职业', spLines) : '',

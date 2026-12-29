@@ -38,7 +38,7 @@ it('副职业和配方保留所有原始词条，同时读出实时配方树档�
   tree.addSubProfMastery('B1', '制茶师', 50);
   const { data, rules } = buildProfessions();
   expect(load('变量更新规则:\n' + rules)).toHaveProperty('变量更新规则.副职业');
-  expect(data).toMatchObject({ 副职业: { 制茶师: { _档位: '新手', _配方称呼: '茶谱', _效果: '制茶',
+  expect(data).toMatchObject({ 副职业: { 制茶师: { _档位: '熟练', _总熟练度: 0, _配方称呼: '茶谱', _效果: '制茶',
     _类别: '制造', _描述: '茶艺', _当前档: '熟练', _成长倍率: 1.4, _待全配方质变: true,
     配方: { 雪茶: { 档位: '熟练', _编号: 'R1', 产物: '微凉', 材料: '茶叶', 描述: '好喝', _熟练度: 10 } },
   } } });

@@ -1,0 +1,72 @@
+import { sameProf, type Recipe, type Skill, type SubProfession } from '../store/characterStore';
+import { subProfMastery, subProfTreeProgress, useSubProfTree } from '../store/subProfTreeStore';
+import { skillTreeProgress, useSkillTree } from '../store/skillTreeStore';
+import type { InventoryItem } from '../store/itemStore';
+import { inspectLearnedRecipe, learnedMode } from './craftLearned';
+import { isUnlocked } from './skillTree';
+
+const lesson = /练习|训练|传承|请教|导师|师傅|拜师|修行|修炼|指导|指点|研习|领悟|教学|学习|传授/;
+const work = /制作|炼制|调配|调制|打造|锻造|烹饪|尝试|鉴定|医治|诊断|侦查|侦察|检定|施展|练习|施救|钻研|研究|改良|使用技法/;
+const task = /委托|悬赏|接单|任务大厅|雇佣|求助|救助|订单|报酬|交付/;
+const market = /材料|采集|搜寻|购买|补给|摆摊|商店|交易|收集|收购|拾取|搜刮|货架|采购/;
+const safe = (s: unknown, len = 80) => String(s ?? '').replace(/[<>\r\n]/g,' ').slice(0,len);
+const label = (r: Recipe) => r.specialty === 'economy' ? '节材' : r.specialty === 'potency' ? '增效'
+  : r.specialty === 'stability' ? '稳定复现' : '';
+
+/** NPC 继续沿用自己的职业档案。仅主角读取角色当前存档的分树进度。 */
+export function playerProfessionLines(jobs: SubProfession[], limit: number, input: string, inventory: InventoryItem[]) {
+  if (limit <= 0) return [];
+  const target = useSkillTree.getState().progress.B1?.target;
+  const matches = (r: Recipe) => input.includes(r.name);
+  function score(sp: SubProfession) {
+    return (sp.recipes?.some(matches) ? 4 : 0) + (input.includes(sp.name) ? 2 : 0) +
+      (target?.kind === 'sub' && sameProf(target.profession, sp.name) ? 1 : 0);
+  }
+  return [...jobs].sort((a,b) => score(b) - score(a)).slice(0,limit).map(sp => {
+    const m = subProfMastery(sp.name);
+    const recipes = [...(sp.recipes ?? [])].sort((a,b) => Number(matches(b)) - Number(matches(a)));
+    const list = recipes.slice(0,6).map(r => safe(r.name) + '(' + (r.progress ?? 0) + '%' +
+      (label(r) ? '·' + label(r) : '') + ')').join('、');
+    const detail = !work.test(input) ? [] : recipes.filter(matches).slice(0,2).map(r => {
+      if (!learnedMode(sp.name)) return '技法「' + safe(r.name) + '」' + safe(r.output || r.desc, 120) +
+        '。随行动检定，按现有能力与情境判结果，不生成工坊物品或重复叠加属性。';
+      const check = inspectLearnedRecipe(sp.name,r,inventory);
+      const parts = check.materials.map(p => safe(p.name) + '×' + p.qty).join('、');
+      return '配方「' + safe(r.name) + '」' + safe(parts || r.materials,120) + '。' +
+        (check.ok ? '库存可供 ' + check.batches + ' 炉' : safe(check.reason,100)) +
+        '。目标为' + safe(r.output || r.name,120) + '。未付料不产出，面板已完成的炉次只作回顾。';
+    });
+    return '    · ' + safe(sp.name) + '[' + m.tier + ' · 本档' + m.pct + '% · 成长×' + m.growthMul + ']' +
+      (list ? ' ' + safe(sp.recipeLabel || '配方') + ' ' + list + (recipes.length > 6 ? '等' + recipes.length + '项' : '') : '') +
+      (detail.length ? ' ' + detail.join(' ') : '');
+  });
+}
+
+/** 只读提示。由玩家行动决定是否提供线索，未学目标永远不进入技能表。 */
+export function growthDirection(input: string, inventory: InventoryItem[], jobs: SubProfession[], skills: Skill[]) {
+  const lines: string[] = [];
+  const target = useSkillTree.getState().progress.B1?.target;
+  if (target?.kind === 'sub' && target.materials && target.recipeId) {
+    const job = jobs.find(sp => sameProf(sp.name, target.profession));
+    const recipe = job?.recipes?.find(r => r.id === target.recipeId);
+    if (recipe && job && (market.test(input) || input.includes(recipe.name))) {
+      const view = inspectLearnedRecipe(job.name,recipe,inventory);
+      const missing = view.materials.filter(p => p.qty > p.available).map(p => safe(p.name) + '×' + (p.qty-p.available));
+      if (missing.length) lines.push('正在为「' + safe(recipe.name) + '」寻找' + missing.join('、') +
+        '。只按当前商贩、环境和已有情报提供采集或交易线索，不能虚构库存、价格或自动购买。');
+    }
+  } else if (target && (lesson.test(input) || input.includes(target.name))) {
+    const main = target.kind === 'skill';
+    const tree = (main ? useSkillTree : useSubProfTree).getState().trees[target.treeId];
+    const node = tree?.nodes.find(n => n.id === target.nodeId);
+    const page = (main ? skillTreeProgress : subProfTreeProgress)('B1',target.treeId);
+    if (node && !isUnlocked(page,node.id) && !skills.some(s => s.name === node.grants.skill?.name)) {
+      lines.push('玩家追踪「' + safe(tree.profession) + ' · ' + safe(node.name) +
+        '」，节点未点亮。若有合适导师，可给训练、传承条件或试炼线索。不能代学、当作已会或擅自转职。');
+    }
+  }
+  if (jobs.length && task.test(input)) lines.push('可结合已学手艺和委托人实际需求提出合适委托。接单需玩家决定，交付成品只扣库存，报酬走任务结算。旁人只知道亲见或被告知的手艺。');
+  if (skills.length && /战斗|交战|迎击|施放|进攻|伏击|对决|突围/.test(input))
+    lines.push('结合已学技能的目标、距离、资源与冷却给出可行动作。检定沿用有效属性，已计入的星图和被动不再叠加。');
+  return lines.length ? '  【成长线索】' + lines.join(' ') : '';
+}

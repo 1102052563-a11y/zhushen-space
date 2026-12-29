@@ -14,6 +14,9 @@ interface DeskProps {
   potential: number;
   status: string;
   controls: ReactNode;
+  banner?: ReactNode;
+  initialBook?: boolean;
+  busy?: boolean;
   notice: string;
   rewards?: ReactNode;
   recipeBook?: ReactNode;
@@ -31,9 +34,9 @@ interface DeskProps {
 
 export function TreeWorkspace({
   craft = false, tree, trees, progress, potential, status, controls, notice, rewards, recipeBook, recipeCount,
-  selectedId, ranks, availableIds, highlightConstId, expressBranches, onTree, onSelect, onClose, children,
+  selectedId, ranks, availableIds, highlightConstId, expressBranches, onTree, onSelect, onClose, children, banner, initialBook, busy,
 }: DeskProps) {
-  const [book, setBook] = useState(false);
+  const [book, setBook] = useState(!!initialBook);
   const [extra, show] = useState<'controls' | 'rewards'>();
   const title = craft ? '副职业' : '技能树';
   const label = craft ? '副职业树' : '职业树';
@@ -53,7 +56,7 @@ export function TreeWorkspace({
       <header data-sheet-head="" className="path-head">
         <PanelMark id={icon} />
         <h2>{title}</h2>
-        <select aria-label={label} disabled={!trees.length || book} value={tree?.id ?? ''}
+        <select aria-label={label} disabled={!trees.length || book || busy} value={tree?.id ?? ''}
           onChange={e => { onTree(e.target.value); onSelect(); show(undefined); }}>
           {!trees.length && <option value="">暂无{label}</option>}
           {trees.map(t => <option key={t.id} value={t.id}>{t.title || t.profession}</option>)}
@@ -63,7 +66,8 @@ export function TreeWorkspace({
           <span>已点亮 <b>{progress.unlocked}</b> / {progress.total}</span>
           <i aria-hidden="true"><i style={{width: bounds*100+'%'}} /></i>
         </div>
-        <div className="path-budget">可用潜能 <b>{potential}</b></div>
+        <button type="button" className="path-budget" aria-label="可用潜能及收支明细"
+          aria-expanded={extra==='controls'} onClick={() => show(extra==='controls' ? undefined : 'controls')}>可用潜能 <b>{potential}</b></button>
         <button type="button" data-sheet-close="" title="关闭" aria-label="关闭" onClick={onClose}>✕</button>
       </header>
       {(tree || craft) && <div className="path-tools">
@@ -77,6 +81,7 @@ export function TreeWorkspace({
         </div>
       </div>}
       {extra === 'controls' && <div className="path-settings">{controls}</div>}
+      {!book && !extra && banner && <div className="path-banner">{banner}</div>}
       {extra === 'rewards' && rewards}
       {notice && !selected && <p className="path-notice" role="status">{notice}</p>}
       {book ? <div className="path-book">
@@ -87,7 +92,7 @@ export function TreeWorkspace({
           <button className="forge-link" onClick={() => openSettingsPage(craft ? 'subprof-manager' : 'skilltree-manager')}>打开{title}设置</button>
         </ForgeEmpty> : <div className="path-body">
         <TreePaths key={props.tree.id} {...props} craft={craft} />
-        {selected && <aside key={selected.id} className="forge-node path-detail" aria-label="节点详情">
+        {selected && <aside key={tree?.id + '/' + selected.id} className="forge-node path-detail" aria-label="节点详情">
           <div className="path-detail-head"><span>{selected.prereqs?.length ? tree?.branches.find(b => b.id === selected.branch)?.name : '起点'} · 节点详情</span>
             <button type="button" className="forge-node-back" aria-label="收起节点详情" onClick={() => onSelect()}>收起详情</button>
           </div>

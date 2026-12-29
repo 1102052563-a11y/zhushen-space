@@ -2,7 +2,9 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { debouncedStorage } from '../systems/compressedStorage';   // 合并写盘：trees 含整套内置星图定义，单次写不小
 import type { CharacterData, Skill, Trait } from './characterStore';
-import { useCharacters } from './characterStore';
+import { nameEq, useCharacters } from './characterStore';
+import type { GrowthTarget } from '../systems/growthLinks';
+import { indexProgress, migratePages, resolvePage, selectPage, type TreeAccount } from '../systems/treeProgress';
 import { usePlayer } from './playerStore';
 import { useItems } from './itemStore';
 import type { AttrDelta } from '../systems/attrBonus';
@@ -22,7 +24,9 @@ export function playerTreeAttrBonus(charId = 'B1'): AttrDelta {
   const s = useSkillTree.getState();
   const p = s.progress[charId];
   const tree = p?.activeTreeId ? s.trees[p.activeTreeId] : undefined;
-  return treeAttrDelta(tree, p);
+  // 存在未确认的重复旧编号时，仅原生效树保留其原有属性，不能跨树激活。
+  const legacy = tree && p.legacyTreeId === tree.id ? p.pendingLegacy : undefined;
+  return treeAttrDelta(tree, legacy ? { ...p, ranks: { ...legacy.ranks, ...p.ranks }, sockets: { ...legacy.sockets, ...p.sockets } } : p);
 }
 
 /* 主角技能树「成长方向」摘要（喂正文让剧情呼应；需 level/tier 判阶位 gate）。无树/无进度 → ''。 */
@@ -99,10 +103,11 @@ export interface TreeDef {
   userEdited?: boolean;    // 玩家改过这棵树（改名/改节点…）→ 内置树版本升级时的 re-seed 不再覆盖它（保住玩家对内置树的编辑，治"改完没保存/被还原"）
 }
 
-export interface GrantedRef { kind: 'skill' | 'trait'; name: string }
+export interface GrantedRef { kind: 'skill' | 'trait'; name: string; nodeId?: string; skillId?: string; traitAddedAt?: number }
 
-export interface CharTreeProgress {
+export interface CharTreeProgress extends TreeAccount {
   activeTreeId?: string;
+  target?: GrowthTarget;
   minorPaid?: Record<string, number[]>;   // 小节点每次实际支付的潜能点（传承/原价）
   ranks: Record<string, number>;  // 节点 id → 当前点数(0..maxRank)
   upgrades?: Record<string, NodeGrants>;  // 大节点 rank2/3 升级后的技能/天赋（覆盖 node.grants 显示，与技能栏一致）
@@ -115,9 +120,34 @@ export interface CharTreeProgress {
   grantedRefs: GrantedRef[];// 本树灌出的技能/天赋名（洗点反向移除用）
 }
 
-/* 节点「当前生效的技能/天赋」= 升级覆盖优先，否则模板原始 grants（技能栏与技能树一同变动的真相源）*/
-export function nodeEffectiveGrant(progress: CharTreeProgress | undefined, node: TreeNode): NodeGrants {
-  return progress?.upgrades?.[node.id] ?? node.grants ?? {};
+// 预览读取模板。学习以后仅认角色实体，避免用未强化的模板覆盖角色进修，也不复活已遗忘能力。
+export function nodeEffectiveGrant(progress: CharTreeProgress | undefined, node: TreeNode, charId = 'B1'): NodeGrants {
+  const base = progress?.upgrades?.[node.id] ?? node.grants ?? {};
+  if (!progress || !nodeRank(progress, node.id)) return base;
+  const c = useCharacters.getState().characters[charId];
+  const refs = progress.grantedRefs?.filter(r => r.nodeId === node.id) ?? [];
+  const sid = refs.find(r => r.kind === 'skill')?.skillId;
+  const tr = refs.find(r => r.kind === 'trait');
+  const skill = c?.skills.find(v => sid ? v.id === sid : nameEq(v.name, base.skill?.name));
+  const traits = c?.traits.filter(v => tr?.traitAddedAt && v.addedAt === tr.traitAddedAt);
+  const trait = c?.traits.find(v => nameEq(v.name, tr?.name ?? base.trait?.name)) ?? (traits?.length === 1 ? traits[0] : undefined);
+  return { ...base, skill, trait };
+}
+
+export function migrateSkillTreeProgress(raw: CharTreeProgress, trees: Record<string, TreeDef>, charId = 'B1'): CharTreeProgress {
+  return migratePages(raw, trees, useCharacters.getState().characters[charId]);
+}
+
+export function skillTreeProgress(charId = 'B1', treeId?: string) {
+  const { progress, trees } = useSkillTree.getState();
+  const current = progress[charId];
+  if (!current) return;
+  const p = migrateSkillTreeProgress(current, trees, charId);
+  return !treeId || p.activeTreeId === treeId ? p : selectPage(p, treeId);
+}
+
+export function setGrowthTarget(target?: GrowthTarget) {
+  useSkillTree.setState(s => ({ progress: { ...s.progress, B1: { ...(s.progress.B1 ?? newProgress()), target } } }));
 }
 
 // 只登记实际落库的技能和天赋，包括本次刚成型的星座奖励。
@@ -134,7 +164,7 @@ function recordGrants(source: string, owner: string, before: CharacterData | und
   }
 }
 
-const newProgress = (): CharTreeProgress => ({ ranks: {}, upgrades: {}, constellationsGranted: [], constellationUpgrades: {}, sockets: {}, aiBonusPP: 0, exchangedPP: 0, spent: 0, grantedRefs: [] });
+const newProgress = (): CharTreeProgress => ({ byTree: {}, treeSpent: 0, ranks: {}, upgrades: {}, constellationsGranted: [], constellationUpgrades: {}, sockets: {}, aiBonusPP: 0, exchangedPP: 0, spent: 0, grantedRefs: [] });
 
 /* ── 星图组装器：core 放射 + 每臂(起始星点→中间星点→显赫节点→侧分叉)→终点后「无尽」sink。
    每节点可点 3 次(豆子)，ptAttr 按层递增(越深每点普通属性加成越多)；
@@ -278,6 +308,7 @@ interface SkillTreeState {
   upsertTree: (tree: TreeDef) => void;
   removeTree: (id: string) => void;
   setActiveTree: (charId: string, treeId: string) => void;
+  resolveLegacy: (charId: string, treeId: string) => boolean;
 
   // 编辑器：节点/连线/分支/树信息
   addNode: (treeId: string, node: Partial<TreeNode> & { x: number; y: number }) => string | undefined;
@@ -330,7 +361,13 @@ function reaches(nodes: TreeNode[], from: string, target: string): boolean {
 
 export const useSkillTree = create<SkillTreeState>()(
   persist(
-    (set, get) => ({
+    (write, get): SkillTreeState => {
+      const set = (update: (s: SkillTreeState) => Partial<SkillTreeState>) => write(s => {
+        const next = update(s);
+        return next.progress && next.progress !== s.progress
+          ? { ...next, progress: indexProgress(s.progress, next.progress, next.trees ?? s.trees) } : next;
+      });
+      return {
       trees: Object.fromEntries(BUILTIN_TREES.map((t) => [t.id, t])),
       progress: {},
 
@@ -341,21 +378,22 @@ export const useSkillTree = create<SkillTreeState>()(
         // 谁在用这棵树就解绑
         const progress = { ...s.progress };
         for (const [cid, p] of Object.entries(progress)) {
-          if (p.activeTreeId === id) progress[cid] = { ...p, activeTreeId: undefined };
+          if (p.activeTreeId === id) progress[cid] = selectPage(p);
         }
         return { trees, progress };
       }),
 
-      setActiveTree: (charId, treeId) => {
-        set((s) => {
-          const p = s.progress[charId] ?? newProgress();
-          return { progress: { ...s.progress, [charId]: { ...p, activeTreeId: treeId } } };
-        });
-        // 以技能树的职业为准：把生效树的职业名同步到主角状态面板的职业（仅 B1·树有职业名时）
-        if (charId === 'B1') {
-          const prof = get().trees[treeId]?.profession?.trim();
-          if (prof) usePlayer.getState().setProfile({ profession: prof });
-        }
+      setActiveTree: (charId, treeId) => set(s => {
+        if (!Object.hasOwn(s.trees, treeId)) return s;
+        const p = migrateSkillTreeProgress(s.progress[charId] ?? newProgress(), s.trees, charId);
+        if (p.activeTreeId === treeId && p === s.progress[charId]) return s;
+        return { progress: { ...s.progress, [charId]: selectPage(p, treeId) } };
+      }),
+      resolveLegacy: (charId, treeId) => {
+        const s = get(), next = resolvePage(s.progress[charId], s.trees[treeId]);
+        if (!next) return false;
+        set(() => ({ progress: { ...s.progress, [charId]: next } }));
+        return true;
       },
 
       addNode: (treeId, node) => {
@@ -440,11 +478,6 @@ export const useSkillTree = create<SkillTreeState>()(
           const t = s.trees[treeId]; if (!t) return s;
           return { trees: { ...s.trees, [treeId]: { ...t, ...patch, userEdited: true } } };
         });
-        // 改的是主角当前生效树的职业名 → 同步到主角状态面板职业（以技能树为准）
-        if (patch.profession != null && get().progress['B1']?.activeTreeId === treeId) {
-          const prof = String(patch.profession).trim();
-          if (prof) usePlayer.getState().setProfile({ profession: prof });
-        }
       },
 
       // 「每个节点可点几次(豆子数)」：n≥1 统一生效；n≤0 恢复默认(按节点自带 maxRank/默认 3)。
@@ -457,13 +490,17 @@ export const useSkillTree = create<SkillTreeState>()(
           const t = s.trees[treeId]; if (!t) return s;
           const tree: TreeDef = { ...t, maxRankOverride: val, userEdited: true };
           const progress = { ...s.progress };
-          for (const [cid, p] of Object.entries(progress)) {
-            if (p.activeTreeId !== treeId) continue;
+          for (const [cid, account] of Object.entries(progress)) {
+            if (account.activeTreeId !== treeId && !account.byTree?.[treeId]) continue;
+            const p = selectPage(account, treeId);
             const r = clampRanksToMaxRank(tree, p.ranks, val, p);
             if (!r.clamped) continue;
             refund += r.refund; clamped += r.clamped;
             const minorPaid = Object.fromEntries(Object.entries(p.minorPaid ?? {}).map(([id, list]) => [id, list.slice(0, r.ranks[id] ?? 0)]));
-            progress[cid] = { ...p, minorPaid, ranks: r.ranks, spent: Math.max(0, (p.spent ?? 0) - r.refund) };
+            const paid = Object.fromEntries(Object.entries(p.paid ?? {}).map(([id, list]) => [id, list.slice(0, r.ranks[id] ?? 0)]));
+            const reduced = { ...p, minorPaid, paid, ranks: r.ranks, spent: Math.max(0, (p.spent ?? 0) - r.refund) };
+            const updated = indexProgress({ [cid]: p }, { [cid]: reduced }, s.trees)[cid];
+            progress[cid] = selectPage(updated, account.activeTreeId);
           }
           return { trees: { ...s.trees, [treeId]: tree }, progress };
         });
@@ -509,6 +546,7 @@ export const useSkillTree = create<SkillTreeState>()(
         if (!canRankUp(tree, nodeId, prog, ctx).ok) return false;
         const node = tree.nodes.find((n) => n.id === nodeId)!;
         const wasRank = nodeRank(prog, nodeId);
+        if (wasRank && isBigNode(node)) return false; // 已学大节点只能走精进事务
         const paid = nodeCostFor(node, ctx);   // express 路线全程 1 点
 
         if (!Number.isSafeInteger(paid) || paid < 0) return false;
@@ -522,15 +560,17 @@ export const useSkillTree = create<SkillTreeState>()(
         if (wasRank === 0) {
           if (node.grants?.skill) {
             const name = node.grants.skill.name || node.name;
-            useCharacters.getState().addSkill(charId, { ...node.grants.skill, id: '', name });
-            if (!useCharacters.getState().characters[charId]?.skills.some(r => r.name === name)) throw Error('技能未写入，未扣除潜能点');
-            refs.push({ kind: 'skill', name });
+            if (!ch?.skills.some(v => nameEq(v.name, name))) useCharacters.getState().addSkill(charId, { ...node.grants.skill, id: '', name });
+            const found = useCharacters.getState().characters[charId]?.skills.filter(v => nameEq(v.name, name));
+            if (found?.length !== 1) throw Error('技能未写入或同名冲突，未扣除潜能点');
+            refs.push({ kind: 'skill', name: found[0].name, nodeId, skillId: found[0].id });
           }
           if (node.grants?.trait) {
             const name = node.grants.trait.name || node.name;
-            useCharacters.getState().addTrait(charId, { ...node.grants.trait, name });
-            if (!useCharacters.getState().characters[charId]?.traits.some(r => r.name === name)) throw Error('天赋未写入，未扣除潜能点');
-            refs.push({ kind: 'trait', name });
+            if (!ch?.traits.some(v => nameEq(v.name, name))) useCharacters.getState().addTrait(charId, { ...node.grants.trait, name });
+            const found = useCharacters.getState().characters[charId]?.traits.filter(v => nameEq(v.name, name));
+            if (found?.length !== 1) throw Error('天赋未写入或同名冲突，未扣除潜能点');
+            refs.push({ kind: 'trait', name: found[0].name, nodeId, traitAddedAt: found[0].addedAt });
           }
         }
 
@@ -544,6 +584,7 @@ export const useSkillTree = create<SkillTreeState>()(
                 activeTreeId: prog.activeTreeId,
                 ranks: { ...cur.ranks, [nodeId]: nodeRank(cur, nodeId) + 1 },
                 spent: (cur.spent ?? 0) + paid,
+                paid: { ...cur.paid, [nodeId]: [...(cur.paid?.[nodeId] ?? []), paid] },
                 minorPaid,
                 grantedRefs: refs,
               },
@@ -567,18 +608,21 @@ export const useSkillTree = create<SkillTreeState>()(
         const ctx = { level: profile.level, tier: profile.tier, charId, expressBranches: expressBranchIds(tree, ownedNameSet(ch?.skills, ch?.traits)) };
         if (!canRankUp(tree, nodeId, prog, ctx).ok || !nodeRank(prog, nodeId)) return false;
         const node = tree.nodes.find((n) => n.id === nodeId); if (!node) return false;
-        const base = nodeEffectiveGrant(prog, node);
+        const base = nodeEffectiveGrant(prog, node, charId);
         if ((!upd.skill?.name && !upd.trait?.name) || (upd.skill && upd.skill.name !== base.skill?.name) ||
             (upd.trait && upd.trait.name !== base.trait?.name)) return false;
         const paid = nodeCostFor(node, ctx);
         if (!Number.isSafeInteger(paid) || paid < 0) return false;
         const refs: GrantedRef[] = [...prog.grantedRefs];
         if (upd.skill?.name) {
-          useCharacters.getState().addSkill(charId, { ...upd.skill, id: '' });   // 同名 upsert→更新技能栏
+          if (ch?.skills.filter(v => nameEq(v.name, upd.skill!.name)).length !== 1) return false;
+          useCharacters.getState().addSkill(charId, { ...upd.skill, id: '' });
+          if (useCharacters.getState().characters[charId]?.skills === ch.skills) throw Error('技能未更新，未扣除潜能点');
           if (!refs.some((r) => r.kind === 'skill' && r.name === upd.skill!.name)) refs.push({ kind: 'skill', name: upd.skill.name });
         }
         if (upd.trait?.name) {
           useCharacters.getState().addTrait(charId, { ...upd.trait });
+          if (useCharacters.getState().characters[charId]?.traits === ch?.traits) throw Error('天赋未更新，未扣除潜能点');
           if (!refs.some((r) => r.kind === 'trait' && r.name === upd.trait!.name)) refs.push({ kind: 'trait', name: upd.trait.name });
         }
         set((st) => {
@@ -591,6 +635,7 @@ export const useSkillTree = create<SkillTreeState>()(
                 activeTreeId: prog.activeTreeId,
                 ranks: { ...cur.ranks, [nodeId]: nodeRank(cur, nodeId) + 1 },
                 upgrades: { ...(cur.upgrades ?? {}), [nodeId]: upd },
+                paid: { ...cur.paid, [nodeId]: [...(cur.paid?.[nodeId] ?? []), paid] },
                 spent: (cur.spent ?? 0) + paid,
                 grantedRefs: refs,
               },
@@ -609,13 +654,20 @@ export const useSkillTree = create<SkillTreeState>()(
         const prog = s.progress[charId]; if (!prog) return;
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined; if (!tree) return;
         const granted = new Set(prog.constellationsGranted ?? []);
-        const newlyDone = constellationStatus(tree, prog).filter((c) => c.complete && !granted.has(c.id));
+        const newlyDone = constellationStatus(tree, prog).filter((c) => c.complete && !granted.has(c.id) && !prog.pendingLegacy?.constellationsGranted?.includes(c.id));
         if (!newlyDone.length) return;
         const refs: GrantedRef[] = [...prog.grantedRefs];
         for (const c of newlyDone) {
           const rw = c.reward ?? {};
-          if (rw.skill?.name) { useCharacters.getState().addSkill(charId, { ...rw.skill, id: '' }); if (!refs.some((r) => r.kind === 'skill' && r.name === rw.skill.name)) refs.push({ kind: 'skill', name: rw.skill.name }); }
-          if (rw.trait?.name) { useCharacters.getState().addTrait(charId, { ...rw.trait }); if (!refs.some((r) => r.kind === 'trait' && r.name === rw.trait.name)) refs.push({ kind: 'trait', name: rw.trait.name }); }
+          const owner = useCharacters.getState().characters[charId];
+          if (rw.skill?.name && !owner?.skills.some(v => nameEq(v.name, rw.skill.name))) {
+            useCharacters.getState().addSkill(charId, { ...rw.skill, id: '' });
+            refs.push({ kind: 'skill', name: rw.skill.name });
+          }
+          if (rw.trait?.name && !owner?.traits.some(v => nameEq(v.name, rw.trait.name))) {
+            useCharacters.getState().addTrait(charId, { ...rw.trait });
+            refs.push({ kind: 'trait', name: rw.trait.name });
+          }
           granted.add(c.id);
         }
         set((st) => {
@@ -736,13 +788,14 @@ export const useSkillTree = create<SkillTreeState>()(
         const have = useItems.getState().currency['乐园币'] || 0;
         if (cost > have) return -1;   // 乐园币不足（UI 也会拦）
         useItems.getState().adjustCurrency('乐园币', -cost, '技能树·洗点', true);
-        const ranks = { ...prog.ranks }, minorPaid = { ...prog.minorPaid };
+        const ranks = { ...prog.ranks }, minorPaid = { ...prog.minorPaid }, paid = { ...prog.paid };
         for (const n of tree.nodes) {
           if (isBigNode(n)) continue;
           delete ranks[n.id];
           delete minorPaid[n.id];
+          delete paid[n.id];
         }
-        set((st) => ({ progress: { ...st.progress, [charId]: { ...prog, ranks, minorPaid, spent: prog.spent - refund } } }));
+        set((st) => ({ progress: { ...st.progress, [charId]: { ...prog, ranks, minorPaid, paid, spent: prog.spent - refund } } }));
         recordPanelFact('技能树洗点', '返还 ' + refund + ' 潜能点，保留已学技能与天赋');
         return cost;
       }),
@@ -770,7 +823,8 @@ export const useSkillTree = create<SkillTreeState>()(
         recordPanelFact('潜能点兑换', '获得 ' + got + ' 潜能点');
         return got;
       }),
-    }),
+      };
+    },
     {
       name: 'drpg-skilltree',
       storage: debouncedStorage(),   // 合并写盘（300ms）：底层仍是裸 JSON 同一格式，切换零迁移
@@ -788,13 +842,7 @@ export const useSkillTree = create<SkillTreeState>()(
         // 进度迁移：旧档 progress.* 用 unlockedNodeIds[]，新模型用 ranks{}；把旧解锁记为 rank 1
         const progress: Record<string, CharTreeProgress> = {};
         for (const [cid, raw] of Object.entries((p.progress ?? {}) as Record<string, any>)) {
-          if (raw && !raw.ranks && Array.isArray(raw.unlockedNodeIds)) {
-            const ranks: Record<string, number> = {};
-            for (const id of raw.unlockedNodeIds) ranks[id] = 1;
-            progress[cid] = { activeTreeId: raw.activeTreeId, ranks, upgrades: {}, constellationsGranted: [], aiBonusPP: raw.aiBonusPP ?? 0, spent: raw.spent ?? 0, grantedRefs: raw.grantedRefs ?? [] };
-          } else {
-            progress[cid] = { activeTreeId: raw?.activeTreeId, ranks: raw?.ranks ?? {}, upgrades: raw?.upgrades ?? {}, constellationsGranted: raw?.constellationsGranted ?? [], constellationUpgrades: raw?.constellationUpgrades ?? {}, sockets: raw?.sockets ?? {}, aiBonusPP: raw?.aiBonusPP ?? 0, exchangedPP: raw?.exchangedPP ?? 0, minorPaid: raw?.minorPaid ?? {}, spent: raw?.spent ?? 0, grantedRefs: raw?.grantedRefs ?? [] };
-          }
+          if (raw) progress[cid] = migrateSkillTreeProgress(raw, trees, cid);
         }
         return { ...current, trees, progress };
       },
@@ -805,5 +853,5 @@ export const useSkillTree = create<SkillTreeState>()(
 // 共享潜能池：把「技能树已花/额外潜能点」登记进 treePool，与副职业树合并计算可用潜能（任一棵点点，另一棵同步减少）
 registerTreePool((charId) => {
   const p = useSkillTree.getState().progress[charId];
-  return { spent: p?.spent ?? 0, bonus: p?.aiBonusPP ?? 0 };
+  return { spent: p?.spent ?? 0, bonus: p?.aiBonusPP ?? 0, kind: 'skill' };
 });

@@ -512,6 +512,9 @@ export function formatItemLine(it: any): string {
 }
 // 归一化：去标点/空格，并去掉「的/之」等填充虚词——让"劣质餐刀"与"劣质的餐刀"视为同名
 const stackNorm = (x?: string) => (x ?? '').replace(/[\s·•・\-—_,，.。、|｜【】（）()的之]/g, '').toLowerCase();
+// 专精或改良前后可能出现同名同品级、实际效果不同的消耗品。入库和整理背包遵守同一规则。
+const recipeStack = (it: { tags?: string[]; effect?: string; category?: string }) =>
+  Array.isArray(it.tags) && it.tags.includes('按图制作') ? JSON.stringify([it.category, it.effect || '']) : '';
 
 export const useItems = create<ItemState>()(
   persist(
@@ -573,6 +576,7 @@ export const useItems = create<ItemState>()(
               !it.equipped && isStackableCat(it.category) &&
               // 产物不能被同名异类、锁定或隐藏的旧堆吸收，否则新拿到的物品会变类或无法使用。
               (source !== 'production' || (it.category === item.category && !it.locked && !it.archived && !isLoanItem(it))) &&
+              recipeStack(it) === recipeStack(item) &&
               stackNorm(it.name) === stackNorm(item.name) && stackNorm(it.gradeDesc) === stackNorm(item.gradeDesc));
             if (stack) {
               if (source === 'shop' && (stack.locked || stack.archived || stack.category !== item.category ||
@@ -730,7 +734,7 @@ export const useItems = create<ItemState>()(
             //  （用户报「经常丢装备、就是消失、最近删除不显示」的根因）。故装备/已装备/已锁定一律不参与合并、原样保留；
             //  只有「可堆叠类(消耗品/材料…) + 未装备 + 未锁定」且**同名同品质**的才视为同一种、累加数量。
             const mergeable = !it.equipped && !it.locked && isStackableCat(it.category);
-            const key = mergeable ? norm(it.name) + '|' + norm(it.gradeDesc) : '';
+            const key = mergeable ? JSON.stringify([norm(it.name), norm(it.gradeDesc), recipeStack(it)]) : '';
             const at = key ? idxByKey.get(key) : undefined;
             if (!key || at === undefined) {
               if (key) idxByKey.set(key, out.length);

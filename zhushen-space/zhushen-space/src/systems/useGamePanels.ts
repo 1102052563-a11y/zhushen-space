@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useReducer, useState } from 'react';
 import { OPEN_SETTINGS_EVENT } from './navBus';
+import { clearGrowthFocus, GROWTH_PANEL, growthPanelId } from './growthLinks';
 import { initialPanels, panelReducer, settingsPage, type PanelId } from './panelNavigation';
 
 export type PanelControls = Pick<ReturnType<typeof useGamePanels>, 'panels' | 'openPanel' | 'closePanel'>;
@@ -10,6 +11,7 @@ export function useGamePanels(initialAction?: string) {
   const api = useMemo(() => ({
     openPanel(id: PanelId) { dispatch({ type: 'show', id }); },
     closePanel(id: PanelId) {
+      clearGrowthFocus(id);
       if (id === 'settings') setSettingsDeepPage(undefined);
       dispatch({ type: 'hide', id });
     },
@@ -19,6 +21,7 @@ export function useGamePanels(initialAction?: string) {
     },
     toggleCommands() { dispatch({ type: 'toggle', id: 'cmdk' }); },
     resetPanels() {
+      clearGrowthFocus();
       setSettingsDeepPage(undefined);
       dispatch({ type: 'reset' });
     },
@@ -28,8 +31,16 @@ export function useGamePanels(initialAction?: string) {
       const page = (e as CustomEvent).detail;
       if (typeof page === 'string' && page) api.openSettings(page);
     };
+    const onGrowth = (event: Event) => {
+      const panel = growthPanelId(event);
+      if (panel) api.openPanel(panel);
+    };
+    window.addEventListener(GROWTH_PANEL, onGrowth);
     window.addEventListener(OPEN_SETTINGS_EVENT, onSettings);
-    return () => window.removeEventListener(OPEN_SETTINGS_EVENT, onSettings);
+    return () => {
+      window.removeEventListener(GROWTH_PANEL, onGrowth);
+      window.removeEventListener(OPEN_SETTINGS_EVENT, onSettings);
+    };
   }, [api]);
   return { panels, settingsDeepPage, ...api };
 }

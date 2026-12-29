@@ -6,6 +6,9 @@ import { useCraft, type CraftSession, type CraftSessionInput } from '../store/cr
 import { useItems, splitAffixEntries } from '../store/itemStore';
 import { CRAFT_MODES, craftMode, craftCost, craftOdds, gradeName, inputTotalQty, validateInputs } from '../systems/craftEngine';
 import { availableForCraft, craftInputOf } from '../systems/craftRecipes';
+import { inspectLearnedRecipe, learnedIssue, productOf } from '../systems/craftLearned';
+import { learnedPractice } from '../systems/craftSession';
+import { useCharacters } from '../store/characterStore';
 import { tiersForPieces } from '../systems/equipSets';
 import CraftRecipeBook from './CraftRecipeBook';
 import './CraftPanel.css';
@@ -77,10 +80,16 @@ function CraftForecast({ session }: { session: CraftSession }) {
 
 function CraftBill({ session }: { session: CraftSession }) {
   const inscribe = session.modeId === 'inscribe' && session.quality?.tier !== 'fail';
+  const practice = learnedPractice(session);
   return (
     <div className="craft-bill">
       <strong>{session.cost > 0 ? `已付手工费 ${session.cost.toLocaleString()} 乐园币` : '本炉免手工费'}</strong>
       <span>重新生成沿用本炉品质，免手工费。{session.cost > 0 && '撤销不退费。'}</span>
+      {session.learned && practice && <p>按图制作 · {session.learned.recipe.name}　
+        {practice.success ? '确认入库后熟练度 ' + practice.from + ' → ' + practice.to : '本炉不增加配方熟练度'}</p>}
+      {session.learned?.recipe.specialty && session.quality?.tier !== 'fail' && <p>专精 ·
+        {({ potency: '增效，成品效果已在下方标明', economy: '节材，实际消耗以本炉用量为准',
+          stability: '稳定复现，已有同档同品级记录时沿用其效果' })[session.learned.recipe.specialty]}</p>}
       <details open={session.inputs.length <= 4}>
         <summary>材料尚未扣除 · 确认后{inscribe ? '保留本体，消耗辅料' : '消耗材料'} {inputTotalQty(session.inputs) - Number(inscribe)} 件</summary>
         <p>{session.inputs.map(i => `${i.name}${i.gradeDesc ? '（' + i.gradeDesc + '）' : ''} ×${i.qty}`).join('、')}</p>
@@ -94,6 +103,12 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   const session = useCraft((s) => s.session);
   const items = useItems((s) => s.items);
   const coin = useItems((s) => s.currency.乐园币);
+  // 配方校验读取角色当前的熟练度与改良方向，变化时同步刷新。
+  useCharacters(s => s.characters.B1?.subProfessions);
+  const target = session.learned;
+  const view = useMemo(() => target && inspectLearnedRecipe(target.profession, target.recipe, items,
+    config.enabledModes), [target, items, config.enabledModes]);
+  const issue = learnedIssue(session, items);
 
   const [showAll, setShowAll] = useState(false);
   const [showBook, setShowBook] = useState(false);
@@ -145,6 +160,14 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
     flash('已填入配方，可调整后再开炉');
   }
 
+  function stageLearned(profession: string, id: string) {
+    const error = useCraft.getState().prepareLearned(profession, id);
+    if (error) return flash(error);
+    setQ('');
+    setShowBook(false);
+    setShowAll(true);
+  }
+
   async function doGenerate(regen = false) {
     if (busy) return;
     setBusy(true);
@@ -166,8 +189,8 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
   const generating = busy || session.phase === 'generating';
   const preview = session.phase === 'preview' && !!session.pending;
   const errored = session.phase === 'error';
-  const blocked = !validation.ok ? validation.why : coin < costPreview
-    ? `还缺 ${(costPreview - coin).toLocaleString()} 乐园币` : '';
+  const blocked = issue || (!validation.ok ? validation.why : coin < costPreview
+    ? `还缺 ${(costPreview - coin).toLocaleString()} 乐园币` : '');
 
   return (
     <div data-sheet-veil="" className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3" onClick={onClose}>
@@ -197,7 +220,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
         {/* 主体 */}
         <div className="flex-1 overflow-hidden relative">
           {/* 预览态：产物结果 */}
-          {showBook ? <CraftRecipeBook onStage={stageRecipe} /> : preview ? (
+          {showBook ? <CraftRecipeBook onStage={stageRecipe} onLearned={stageLearned} /> : preview ? (
             <div className="h-full overflow-y-auto p-4 space-y-3">
               <CraftBill session={session} />
               {session.quality && (
@@ -261,7 +284,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
             <ForgeEmpty id="craft" heading="所有合成门类都已关闭">在「设置 → 变量管理 → 合成工坊」中开启需要的门类。</ForgeEmpty>
           ) : (
             /* 选料台 */
-            <fieldset aria-label="投料与合成" disabled={generating} className="forge-workspace min-w-0 h-full flex flex-col md:flex-row overflow-hidden">
+            <fieldset aria-label="投料与合成" disabled={generating} data-learned={!!target} className="forge-workspace min-w-0 h-full flex flex-col md:flex-row overflow-hidden">
               {/* 左：背包选料 */}
               <div className="forge-materials md:w-1/2 flex flex-col border-b md:border-b-0 md:border-r border-edge overflow-hidden">
                 <div className="forge-caption"><h3>材料库</h3><span>{pickable.length} 种</span></div>
@@ -306,7 +329,23 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
                   {session.inputs.length > 0 && <button onClick={() => useCraft.getState().clearInputs()} className="text-[11px] text-dim/50 hover:text-blood">清空</button>}
                 </div>
                 <div className="flex-1 overflow-y-auto px-2 space-y-1 min-h-[80px]">
-                  {session.inputs.length === 0 && <ForgeEmpty compact id="craft" heading="从材料库选择材料">{mode.blurb}</ForgeEmpty>}
+                  {target && view && <section className="craft-bill" aria-label="按图制作">
+                    <strong>{target.profession} · {productOf(target.recipe)}</strong>
+                    <span>熟练度 {target.recipe.progress ?? 0}/100</span>
+                    <p>{view.materials.length ? view.materials.map(m => m.name + ' ' + m.available + '/' + m.qty).join('　') :
+                      '原用料 · ' + (target.recipe.materials || '无明确数量，请手动选料')}</p>
+                    {target.recipe.specialty && <p>专精 · {({ economy: '节材，首项原用量达到两件的材料少用一件', potency: '增效', stability: '稳定复现，沿用同档同品级成功品效果' })[target.recipe.specialty]}</p>}
+                    {issue && !!view.reason && <p className="text-amber-300">{view.reason}</p>}
+                    <div className="flex flex-wrap gap-2 mt-2">
+                      {view.materials.length ? <button className="craft-book-button" onClick={() => stageLearned(target.profession, target.recipe.id)}>重新备料</button> :
+                        <button className="craft-book-button" disabled={!session.inputs.length} onClick={() => {
+                          const error = useCraft.getState().confirmLearnedInputs();
+                          flash(error || '已将核对后的投料保存到当前配方');
+                        }}>确认并保存当前配比</button>}
+                      <button className="craft-book-button" onClick={() => useCraft.getState().detachLearned()}>改为自由合成</button>
+                    </div>
+                  </section>}
+                  {!target && session.inputs.length === 0 && <ForgeEmpty compact id="craft" heading="从材料库选择材料">{mode.blurb}</ForgeEmpty>}
                   {session.inputs.map((inp) => (
                     <div key={inp.itemId} className="forge-staged">
                       <span className="text-[13px] text-slate-200">{inp.name} <small className="text-god">{inp.gradeDesc}</small></span>
@@ -343,15 +382,15 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
                       <div>材料价值按套装件数平分，决定每件的基础品级。整套最多 4 条词缀，每件最多 2 条。</div>
                     </div>
                   )}
-                  <textarea value={session.tendency} onChange={(e) => useCraft.getState().setTendency(e.target.value)}
+                  {!target && <textarea value={session.tendency} onChange={(e) => useCraft.getState().setTendency(e.target.value)}
                     aria-label="合成倾向" placeholder="合成倾向（可选），如冰属性、隐匿或采集"
-                    rows={2} className="w-full bg-panel2 border border-edge rounded px-2 py-1.5 text-[12px] text-slate-200 outline-none focus:border-god/40 resize-none" />
-                  {validation.ok && <CraftForecast session={session} />}
+                    rows={2} className="w-full bg-panel2 border border-edge rounded px-2 py-1.5 text-[12px] text-slate-200 outline-none focus:border-god/40 resize-none" />}
+                  {validation.ok && !issue && <CraftForecast session={session} />}
                   {blocked && <div role="status">{blocked}</div>}
                   <button onClick={() => doGenerate(false)} disabled={!!blocked || disabledMode || generating}
                     title={blocked || undefined}
                     className="w-full py-2 rounded-lg border border-god/50 bg-god/10 text-god font-semibold text-[14px] hover:bg-god/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
-                    合成{costPreview > 0 ? `（手工费 ${costPreview.toLocaleString()} 乐园币）` : ''}
+                    {target ? '按图制作' : '合成'}{costPreview > 0 ? `（手工费 ${costPreview.toLocaleString()} 乐园币）` : ''}
                   </button>
                   <div>{config.costMul > 0 ? '开炉即收费，撤销不退。' : '免手工费。'}确认预览后才消耗材料，失败也会消耗。耗尽装备会返还镶嵌宝石。</div>
                 </div>

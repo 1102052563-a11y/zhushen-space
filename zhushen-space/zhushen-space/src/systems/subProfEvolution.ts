@@ -15,21 +15,28 @@ export function prepareSubProfEvolution(narrative: string) {
     const m = subProfMastery(sp.name, 'B1'); masteryOf[sp.name] = m;
     if (m.idx > (seen[sp.name] ?? 0)) tierUpProfs.push(sp.name);
   }
-  const qualiaList = tierUpProfs.flatMap((prof) => (subs.find((x) => x.name === prof)?.recipes ?? []).map((r) => `${prof}::${r.name}`));
+  const pending = tierUpProfs.flatMap(prof => (subs.find(x => x.name === prof)?.recipes ?? [])
+    .filter(r => r.mvuEvoTier !== masteryOf[prof].idx).map(r => ({ prof, id:r.id, name:r.name }))).slice(0,8);
+  const qualiaList = pending.map(r => r.prof + '::' + r.name);
 
   // 机械预筛：正文提到任一副职业名 / 任一配方名，或本轮有副职业升档 → 才调 API
   const text = narrative || '';
-  const mentioned = subs.some((sp) => (sp.name && text.includes(sp.name)) || (sp.recipes ?? []).some((r) => r.name && text.includes(r.name)));
+  const clauses = text.split(/[。！？；，\n]/).filter(s => !/买下|售出|卖掉|出售|购买|赠送|递给|交给|拿到图纸|回想|回忆|刚在工坊/.test(s) ||
+    /实际制作|练习|重新调制|新制|研制|钻研|改良/.test(s));
+  const relevant = (name: string) => name && clauses.some(c => c.includes(name));
+  const mentioned = subs.some(sp => relevant(sp.name) || sp.recipes?.some(r => relevant(r.name)));
   if (!mentioned && qualiaList.length === 0) return;
 
-  const ctxLines = subs.map((sp) => {
+  const ctxLines = subs.filter(sp => relevant(sp.name) || sp.recipes?.some(r => relevant(r.name)) ||
+    pending.some(r => r.prof === sp.name)).map((sp) => {
     const m = masteryOf[sp.name];
-    const recs = (sp.recipes ?? []).map((r) => `  · ${r.name}（${r.tier ?? ''}·熟练${r.progress ?? 0}%）产物:${r.output ?? r.desc ?? ''}`).join('\n') || '  （暂无配方）';
+    const recs = (sp.recipes ?? []).filter(r => relevant(r.name) || pending.some(x => x.prof === sp.name && x.id === r.id) ||
+      (relevant(sp.name) && !tierUpProfs.includes(sp.name))).map((r) => `  · ${r.name}（${r.tier ?? ''}·熟练${r.progress ?? 0}%）产物:${r.output ?? r.desc ?? ''}`).join('\n') || '  （本次没有指定配方）';
     return `【${sp.name}】副职业熟练度:${m.tier}（第${m.idx + 1}档·配方成长×${m.growthMul}）\n${recs}`;
   }).join('\n');
   const qualiaLine = qualiaList.length ? qualiaList.join('、') : '（本轮无副职业升档；除非正文明确写某配方"被改良/做得远胜从前"，否则一律别质变）';
   const userContent = `# 主角副职业与配方\n${ctxLines}\n\n# 待质变清单（这些配方所属副职业刚晋升，请逐张 addRecipe 质变）\n${qualiaLine}\n\n# 本轮正文\n${narrative}\n\n---\n据上面【铁则】只输出 <upstore> 指令块（无变化输出空 <upstore></upstore>）。`;
-  return { userContent, mentioned, masteryOf, tierUpProfs, subs };
+  return { userContent, mentioned, masteryOf, tierUpProfs, subs, pending };
 }
 
 type Plan = NonNullable<ReturnType<typeof prepareSubProfEvolution>>;
@@ -49,38 +56,46 @@ export function settleSubProfEvolution(guard: { current(): boolean }, plan: Plan
     const reply = (rawReply || '').replace(/<think[^>]*>[\s\S]*?<\/think>/gi, '').trim();
     const cmds = parseAllCharCommands(reply).filter((c) => c.charId === 'B1' && (c.type === 'bumpRecipe' || c.type === 'addRecipe'));
     let applied = 0;
-    const upgraded = new Map<string, Set<string>>();
+    const appliedSteps = new Set<string>();
     const chars = useCharacters.getState();
     for (const c of cmds) {
       if (panel?.character(c) || !c.payload || typeof c.payload !== 'object') continue;
       const d = c.payload as RecipeUpdate;
       const prof = d.prof ?? d.subProfession ?? d.profession;
       if (typeof prof !== 'string' || !prof) continue;
+      const requested = d.name ?? d.recipe;
+      const matches = subs.find(sp => sp.name === prof)?.recipes?.filter(r => r.name === requested);
+      if (matches?.length !== 1) continue;
+      const key = JSON.stringify([prof, matches[0].id, c.type]);
+      if (appliedSteps.has(key)) continue;
       if (c.type === 'bumpRecipe') {
         const name = d.name ?? d.recipe;
         const base = Number(d.delta ?? d.progress ?? d.amount);
         if (typeof name !== 'string' || !name || !Number.isFinite(base) || base <= 0) continue;
         const m = masteryOf[prof] ?? subProfMastery(prof, 'B1');
-        chars.bumpRecipe('B1', prof, name, Math.max(1, Math.round(base * m.growthMul)));
+        chars.bumpRecipe('B1', prof, name, Math.max(1, Math.round(Math.min(20,base) * m.growthMul)));
+        appliedSteps.add(key);
         applied++;
       } else if (c.type === 'addRecipe' && d.name) {
         // 质变只更新已学配方。保留原有编号、熟练度和本次未提供的字段。
         const old = useCharacters.getState().characters.B1?.subProfessions
           ?.find(sp => sp.name === prof)?.recipes?.find(r => r.name === d.name);
         if (!old) continue;
+        const promotion = tierUpProfs.includes(prof);
+        if (promotion && (!plan.pending.some(r => r.prof === prof && r.id === old.id) || !d.output?.trim())) continue;
         chars.addRecipe('B1', prof, {
           id: old.id, name: old.name, tier: d.tier ?? old.tier, materials: d.materials ?? old.materials,
           output: d.output ?? old.output, desc: d.desc ?? old.desc,
+          mvuEvoTier: promotion ? masteryOf[prof].idx : old.mvuEvoTier,
         });
-        if (!upgraded.has(prof)) upgraded.set(prof, new Set());
-        upgraded.get(prof)!.add(old.name);
+        appliedSteps.add(key);
         applied++;
       }
     }
     // 空指令或只提升熟练度不能消费升档。遗漏的质变让下一轮继续处理。
     for (const prof of tierUpProfs) {
-      const recipes = subs.find(sp => sp.name === prof)?.recipes ?? [];
-      if (recipes.length && recipes.every(recipe => upgraded.get(prof)?.has(recipe.name))) {
+      const recipes = useCharacters.getState().characters.B1?.subProfessions?.find(sp => sp.name === prof)?.recipes ?? [];
+      if (recipes.length && recipes.every(recipe => recipe.mvuEvoTier === masteryOf[prof].idx)) {
         useSubProfTree.getState().setEvoSeenTier('B1', prof, masteryOf[prof].idx);
       }
     }

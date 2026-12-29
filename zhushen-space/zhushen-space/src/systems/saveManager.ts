@@ -74,8 +74,8 @@ import { useFanfic } from '../store/fanficStore';
 import { useFact } from '../store/factStore';
 import { useCombat } from '../store/combatStore';
 import { useArena } from '../store/arenaStore';
-import { useSkillTree } from '../store/skillTreeStore';
-import { useSubProfTree } from '../store/subProfTreeStore';
+import { migrateSkillTreeProgress, useSkillTree } from '../store/skillTreeStore';
+import { migrateSubProfTreeProgress, useSubProfTree } from '../store/subProfTreeStore';
 import { useCraft } from '../store/craftStore';
 import { useEquipSets } from '../store/equipSetStore';
 import { useEquipCraft } from '../store/equipCraftStore';
@@ -875,17 +875,28 @@ export async function extractPlayerFromSlot(
   // 整体拷贝 progress.B1（不做字段级合并，零风险）；树定义并集（保留当前没有的，带回该档的）。
   let treeApplied = false;
   try {
-    const treeRaw = stores?.['drpg-skilltree'];
+    const treeRaw = decompressMaybe(stores?.['drpg-skilltree']);
     const ts = treeRaw ? JSON.parse(treeRaw)?.state : null;
     const savedProg = ts?.progress?.B1;
     if (savedProg) {
-      useSkillTree.setState((s: any) => ({
-        progress: { ...s.progress, B1: savedProg },
-        trees: { ...s.trees, ...(ts.trees || {}) },
-      }));
+      useSkillTree.setState(s => {
+        const trees = { ...s.trees, ...(ts.trees || {}) };
+        return { progress: { ...s.progress, B1: migrateSkillTreeProgress(savedProg, trees) }, trees };
+      });
       treeApplied = true;
     }
   } catch { /* 技能树非必需，失败不影响技能恢复 */ }
+  try {
+    const rawSub = decompressMaybe(stores?.['drpg-subproftree']);
+    const sub = rawSub ? JSON.parse(rawSub)?.state : null;
+    if (sub?.progress?.B1) {
+      useSubProfTree.setState(s => {
+        const trees = { ...s.trees, ...(sub.trees || {}) };
+        return { progress: { ...s.progress, B1: migrateSubProfTreeProgress(sub.progress.B1, trees) }, trees };
+      });
+      treeApplied = true;
+    }
+  } catch { /* 旧档可能只有职业和配方，保留原资料 */ }
 
   return {
     counts: {

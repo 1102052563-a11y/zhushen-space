@@ -123,11 +123,15 @@ export function clampRanksToMaxRank(
     clamped++;
     if (!isBigNode(n)) refund += minorRefund(n, cur, max, progress?.minorPaid?.[n.id]);
   }
-  return { ranks: out, refund: Math.min(refund, progress?.spent ?? refund), clamped };
+  return { ranks: out, refund: Math.min(refund, progress?.treeSpent ?? progress?.spent ?? refund), clamped };
 }
 
 export interface SocketCore { itemName?: string; name?: string; effect?: string; ptAttr?: AttrDelta; radius?: number; chainNodeIds?: string[]; active?: boolean }
-export interface ProgressLike { ranks?: Record<string, number>; aiBonusPP?: number; spent?: number; sockets?: Record<string, SocketCore>; minorPaid?: Record<string, number[]> }
+export interface ProgressLike {
+  ranks?: Record<string, number>; aiBonusPP?: number; spent?: number; treeSpent?: number;
+  pendingLegacy?: { ranks: Record<string, number> };
+  sockets?: Record<string, SocketCore>; minorPaid?: Record<string, number[]>;
+}
 
 export function nodeRank(progress: ProgressLike | undefined, id: string): number {
   return Math.max(0, Math.floor(progress?.ranks?.[id] ?? 0));
@@ -171,6 +175,7 @@ export function canRankUp(
   if (!tree) return { ok: false, reason: '无技能树' };
   const node = tree.nodes.find((n) => n.id === nodeId);
   if (!node) return { ok: false, reason: '节点不存在' };
+  if (progress?.pendingLegacy?.ranks[nodeId]) return { ok: false, reason: '请在管理中确认旧档节点归属' };
   const cur = nodeRank(progress, nodeId);
   if (cur >= nodeMaxRank(node, tree)) return { ok: false, reason: node.sink ? '已达上限' : '已点满' };
   const missing = (node.prereqs ?? []).filter((p) => !isUnlocked(progress, p));
@@ -192,7 +197,8 @@ export function canRankUp(
   }
   const express = !!(node.branch && ctx.expressBranches?.has(node.branch));
   if (!express && !gatePass(node, ctx)) return { ok: false, reason: `阶位不足：需 ${node.tierGate}（现 ${effectiveTierName(ctx.tier, ctx.level)}）` };
-  if (!express && node.spentGate && (progress?.spent ?? 0) < node.spentGate) return { ok: false, reason: `需累计投入 ${node.spentGate} 潜能点（现 ${progress?.spent ?? 0}）` };
+  const spent = progress?.treeSpent ?? progress?.spent ?? 0;
+  if (!express && node.spentGate && spent < node.spentGate) return { ok: false, reason: `本树需累计投入 ${node.spentGate} 潜能点（现 ${spent}）` };
   if (node.sink && !allNonSinkMaxed(tree, progress)) return { ok: false, reason: '需先点满其余全部节点' };
   const avail = availablePP(progress, ctx);
   const cost = nodeCostFor(node, ctx);
@@ -240,7 +246,10 @@ export function growthSummary(tree: TreeDef | undefined, progress: ProgressLike 
   if (!tree || !tree.nodes?.length) return '';
   const branchName = (id: string) => tree.branches.find((b) => b.id === id)?.name || id;
   const bp = new Map<string, number>();
-  for (const n of tree.nodes) { const r = nodeRank(progress, n.id); if (r > 0 && n.branch) bp.set(n.branch, (bp.get(n.branch) ?? 0) + r); }
+  for (const n of tree.nodes) {
+    const r = nodeRank(progress, n.id);
+    if (r > 0 && n.branch && (n.layer > 0 || n.prereqs.length > 0)) bp.set(n.branch, (bp.get(n.branch) ?? 0) + r);
+  }
   const topBranches = [...bp.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([id]) => branchName(id));
   const frontier: string[] = [];
   for (const n of tree.nodes) {
@@ -248,14 +257,16 @@ export function growthSummary(tree: TreeDef | undefined, progress: ProgressLike 
     const g = n.grants?.skill?.name || n.grants?.trait?.name;              // 只看带技能/天赋的招牌大节点
     if (!g) continue;
     if (!(n.prereqs ?? []).every((p) => isUnlocked(progress, p))) continue; // 直接前置都已解锁 → 临门一步
-    if (!gatePass(n, ctx)) continue;                                        // 阶位够(noTierGate 树恒过)
-    if (!frontier.includes(String(g))) frontier.push(String(g));
+    const check = canRankUp(tree, n.id, progress, ctx);
+    const state = check.ok ? '可学，尚未点亮' : check.reason;
+    const label = `${g}（${state}）`;
+    if (!frontier.includes(label)) frontier.push(label);
     if (frontier.length >= 5) break;
   }
   if (!topBranches.length && !frontier.length) return '';
   const treeName = tree.title || tree.profession;
   const dir = topBranches.length ? `已偏重「${topBranches.join('」「')}」方向` : '刚起步、方向未定';
-  const next = frontier.length ? `；正处解锁边缘、即将能习得：${frontier.join('、')}` : '';
+  const next = frontier.length ? `；后续目标（尚未通过星图学习）：${frontier.join('、')}` : '';
   return `修习「${treeName}」，${dir}${next}。`;
 }
 
@@ -270,7 +281,7 @@ export function respecMinorPoints(tree: TreeDef | undefined, progress: ProgressL
   for (const n of tree.nodes) {
     if (!isBigNode(n)) pts += minorRefund(n, nodeRank(progress, n.id), 0, progress?.minorPaid?.[n.id]);
   }
-  return Math.min(pts, progress?.spent ?? pts);
+  return Math.min(pts, progress?.treeSpent ?? progress?.spent ?? pts);
 }
 
 /* 六维增减 → 可读文本「力量+5、智力+3」（喂给合成被动天赋的 attrBonus）*/

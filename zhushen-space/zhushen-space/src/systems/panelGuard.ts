@@ -29,8 +29,16 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
   function learnedBefore(kind: PanelTarget['kind'], name: unknown, profession?: unknown, owner = 'B1') {
     if (typeof name !== 'string' || !name || !learned.some(t => t.kind === kind && (t.owner ?? 'B1') === owner &&
       key(t.name) === key(name) && (kind !== '配方' || key(t.profession) === key(profession)))) return false;
+    const byWorkshop = kind === '配方' && events.some(event => event.source === '合成入库' &&
+      event.facts?.some(f => f.target?.kind === '配方' && key(f.target.name) === key(name) && key(f.target.profession) === key(profession)));
+    if (byWorkshop) {
+      const practice = /(?:尝试|继续|重新|再次|再做|再来|再炼|再制|练习|研究|改良|制造|钻研|制作|调配|炼制|锻造|打造|烹饪)/;
+      const newBatch = (s: string) => s.includes(name) && practice.test(s) &&
+        !/回顾|回忆|刚[刚才]?|此前|之前|先前|上次|方才|已经|已在|尚未|没有|并未|并不|不再|打听|询问/.test(s);
+      if (!newBatch(input) && !clauses.some(s => newBatch(s) && /又|另|再|新一|本次/.test(s))) return true;
+    }
     const newPractice = (s: string) => s.includes(name) && (!sourceWord.test(s) || fresh.test(s)) &&
-      /实际制作|研制|制成|练习|实战|钻研|研究|突破|再(?:次)?(?:学习|升级|提升|进阶|领悟)|晋升|进化/.test(s);
+      /制作|研制|制成|练习|实战|钻研|研究|突破|再(?:次)?(?:学习|升级|提升|进阶|领悟)|晋升|进化|再做|再炼|调配|炼制|改良/.test(s);
     return !newPractice(input) && !clauses.some(newPractice);
   }
 

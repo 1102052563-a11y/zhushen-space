@@ -47,12 +47,13 @@ function professionView(sp: SubProfession, tree: Set<string>) {
   const m = subProfMastery(sp.name);
   const seen = useSubProfTree.getState().progress.B1?.evoSeenTier?.[sp.name] ?? 0;
   return {
-    _名称: show(sp.name), _类别: show(sp.category), _档位: show(sp.tier), _总熟练度: sp.progress ?? 0,
+    _名称: show(sp.name), _类别: show(sp.category), _档位: m.tier, _总熟练度: m.pct,
     _配方称呼: show(sp.recipeLabel), _描述: show(sp.desc), _效果: show(sp.effect), _加入时间: sp.addedAt,
     _当前档: m.tier, _本档进度: m.pct, _累计投入: m.spent, _下档所需: m.nextMin ?? null,
     _成长倍率: m.growthMul, _待全配方质变: m.idx > seen,
     配方: Object.fromEntries(named(sp.recipes ?? []).map(([name, recipe]) => [name, {
       ...recipeView(recipe, tree), ...(m.idx > seen && recipe.mvuEvoTier === m.idx ? { _本档已质变: true } : {}),
+      ...(recipe.specialty ? { _专精: ({ economy:'节材', potency:'增效', stability:'稳定复现' })[recipe.specialty] } : {}),
     }])),
     新增配方: [] as Data[],
   };
@@ -64,6 +65,7 @@ const rules = [
   '    check:',
   '      - 沿用已解锁副职业名和配方名，职业、配方树和总熟练度只读。只在本轮实际练习、制作、使用或钻研配方后修改 /副职业/职业名/配方/配方名/基础增量。',
   '      - 基础增量写 3 至 20 的整数，随手使用 3 至 8，反复制作钻研 10 至 20。前端自动乘成长倍率，配方熟练度最高 100，不手动加倍。',
+  '      - 工坊已经入库的制作不再扣款、耗材、发放、改良或加熟练。随后饮用、交付只处理本次新动作。买卖成品、持有图纸、回忆和计划不算练习。医术、鉴定、侦查等技法按实际行动记录，不生成无关产物。',
   '      - 只有正文明确改良或突破，才改配方的产物、材料、档位和描述，产物写清增强效果。_待全配方质变 为 true 时更新未标记 _本档已质变 的配方产物，部分更新会保留，全部更新后自动记档。',
   '      - 已解锁职业的配方若只登记了名称，可在正文明确说出该配方和具体内容时，用 replace 逐项补录空白材料、产物或描述，照录原文。补录不升档、不重复学习、不增加熟练度。首次学会树外配方时按下条登记，不要把同一配方重复登记成技能或物品。',
   '      - 仅当正文明确写出主角学会了某一树外配方，才向 /副职业/职业名/配方/- 插入名称、材料、产物，可附档位和描述。获得图纸不等于学会。配方树已有的节点只能由玩家点亮，禁止代学。所有文本使用单行字符串。',
@@ -128,7 +130,7 @@ export function planProfessions(before: Data, after: Data, narrative = ''): () =
       }
       if (p.产物 || p.材料 || p.档位 || p.描述) {
         const fill = !p.档位 && !(p.材料 && r.materials || p.产物 && r.output || p.描述 && r.desc);
-        const evolve = base._待全配方质变 && !!p.产物;
+        const evolve = base._待全配方质变 && !old._本档已质变 && !!p.产物;
         if (!relaxed && fill && !evolve) {
           const facts = mentions.filter(s => !/听说|谣传|据说|计划|如果|尚未/.test(s));
           check([p.材料, p.产物, p.描述].every(v => !v || facts.some(s => s.includes(v))), '首次补录须有配方和具体内容');

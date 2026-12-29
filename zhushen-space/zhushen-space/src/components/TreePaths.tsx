@@ -63,7 +63,7 @@ export default function TreePaths({ tree, ranks, selectedId, availableIds, expre
   useLayoutEffect(() => {
     const selected = selectedId ? refs.current.get(selectedId) : undefined;
     if (selected) selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    else viewport.current?.scrollTo(0, 0);
+    // 收起详情后保留分支滚动位置。切换分支由 choose 主动回到顶部。
     tabs.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [selectedId, branch]);
   const choose = (id: string) => {

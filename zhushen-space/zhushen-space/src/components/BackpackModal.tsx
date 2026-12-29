@@ -2,14 +2,17 @@ import { runStateTransaction } from '../systems/stateTransaction';
 import { isLoanItem } from '../systems/mpExchangeGuard';
 import { discardInventoryItem } from '../systems/inventoryActions';
 import { SLOT_DEFS } from '../systems/equipSlots';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useItems, ITEM_CATEGORIES, gradeBadgeClass, gradeNameClass, getItemLog, type InventoryItem, type ItemCategory, type CurrencyWallet } from '../store/itemStore';
 import { walletLedger, type WalletTxn } from '../systems/ledger/walletCore';
 import { usePlayer } from '../store/playerStore';
 import { useMisc } from '../store/miscStore';   // 当地货币（世界级·世界限定）
 import { useTerritory } from '../store/territoryStore';
 import { useSkillTree } from '../store/skillTreeStore';
-import { availablePP } from '../systems/skillTree';
+import { useTreeWallet } from './TreeGrowth';
+import { openGrowthPanel, useGrowthFocus } from '../systems/growthLinks';
+import { useCharacters } from '../store/characterStore';
+import { learnedMode, recipeParts } from '../systems/craftLearned';
 import { Ico, ICO_LOCK_CLOSED, ICO_LOCK_OPEN, ICO_EDIT, ICO_TRASH } from './ItemVisuals';
 import { ItemDetailModal, toStashPayload } from './ItemDetailModal';
 import { ItemIcon } from './itemEffects/ItemIcon';
@@ -117,10 +120,7 @@ function EditableNum({ value, onSave, className = '' }: { value: number; onSave:
 function CurrencyBar({ wallet }: { wallet: CurrencyWallet }) {
   const attrPoints = usePlayer((s) => s.profile.attrPoints ?? 0);
   const realAttrPoints = usePlayer((s) => s.profile.realAttrPoints ?? 0);
-  const level = usePlayer((s) => s.profile.level);
-  const tier = usePlayer((s) => s.profile.tier);
-  const treeProg = useSkillTree((s) => s.progress['B1']);
-  const potPoints = Math.max(0, availablePP(treeProg, { level, tier }));   // 技能树可用潜能点（预算+兑换−已花）
+  const { available: potPoints, detail } = useTreeWallet();
   const setCurrency = useItems((s) => s.setCurrency);
   const localCurrencyName = useMisc((s) => s.localCurrencyName);   // 当地货币（世界级·世界限定·离世归零）
   const localCurrency = useMisc((s) => s.localCurrency);
@@ -166,7 +166,7 @@ function CurrencyBar({ wallet }: { wallet: CurrencyWallet }) {
           <EditableNum value={showReal ? realAttrPoints : attrPoints}
             onSave={(v) => setProfile(showReal ? { realAttrPoints: v } : { attrPoints: v })} />
         </div>
-        <div className="bp-resource" title="技能树加点">
+        <div className="bp-resource" title={detail}>
           <Ico d={STAR} size={17} />
           <span>潜能点</span>
           <EditableNum value={potPoints} onSave={(v) => grantBonusPP('B1', v - potPoints)} />
@@ -307,7 +307,24 @@ export default function BackpackModal({
   const territoryUnlocked   = useTerritory((s) => s.unlocked);
   const storeToTerritory    = useTerritory((s) => s.storeItem);
 
-  const [searchQ,      setSearchQ]      = useState('');
+  const focus = useGrowthFocus('backpack');
+  const jobs = useCharacters(s => s.characters.B1?.subProfessions);
+  const materials = useMemo(() => {
+    type Reference = { profession: string; recipeId: string; label: string; qty: number; category?: string; subType?: string; gradeDesc?: string };
+    const links = new Map<string, Reference[]>();
+    for (const sp of jobs ?? []) {
+      if (!learnedMode(sp.name)) continue;
+      for (const r of sp.recipes ?? []) {
+        for (const part of recipeParts(r)) {
+          const entries = links.get(part.name) ?? [];
+          entries.push({ ...part, profession: sp.name, recipeId: r.id, label: r.name });
+          links.set(part.name, entries);
+        }
+      }
+    }
+    return links;
+  }, [jobs]);
+  const [searchQ,      setSearchQ]      = useState(focus?.itemName ?? '');
   const [filterCat,    setFilterCat]    = useState<ItemCategory | 'all'>('all');
   const [catOpen,      setCatOpen]      = useState(() => { try { return localStorage.getItem('drpg-bp-cat-open') !== '0'; } catch { return true; } });
   const [sortBy,       setSortBy]       = useState<SortKey>('original');
@@ -470,10 +487,23 @@ export default function BackpackModal({
                   <section>
                     <GroupHeader title={showArchived ? '不常用空间' : '背包'} count={inBag.length} />
                     <div className="bp-grid">
-                      {inBag.map((it) => (
-                        <ItemCard key={it.id} item={it} onOpen={() => setDetailItemId(it.id)}
-                          selectable={selectMode && !isLoanItem(it)} selected={selectedIds.has(it.id)} onToggleSelect={() => toggleSelect(it.id)} />
-                      ))}
+                      {inBag.map((it) => {
+                        const refs = !selectMode && !showArchived && materials.get(it.name)?.filter(m => !m.category ||
+                          m.category === it.category && (m.subType || '') === (it.subType || '') && (m.gradeDesc || '') === (it.gradeDesc || ''));
+                        const tile = <ItemCard key={it.id} item={it} onOpen={() => setDetailItemId(it.id)}
+                          selectable={selectMode && !isLoanItem(it)} selected={selectedIds.has(it.id)} onToggleSelect={() => toggleSelect(it.id)} />;
+                        if (!refs || !refs.length) return tile;
+                        return <div key={it.id} className="min-w-0">
+                          {tile}
+                          <details className="text-xs px-2 text-dim">
+                            <summary className="cursor-pointer py-2 text-god">用于 {refs.length} 项配方 · {refs[0].label}</summary>
+                            {refs.map(m => <button type="button" key={m.profession + '/' + m.recipeId}
+                              className="text-left block w-full py-2" onClick={() => {
+                                onClose(); openGrowthPanel('subProf', { profession: m.profession, recipeId: m.recipeId });
+                              }}>{m.profession} · {m.label} · 每炉需 {m.qty} 件 ›</button>)}
+                          </details>
+                        </div>;
+                      })}
                     </div>
                   </section>
                 )}

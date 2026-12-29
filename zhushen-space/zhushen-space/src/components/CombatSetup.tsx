@@ -8,6 +8,11 @@ import { deriveBattlefieldAffixes } from '../systems/battlefield';
 import { useTeam } from '../store/adventureTeamStore';
 import { correctScene, eligibleHere } from '../systems/partyRoster';
 import { sceneReview } from '../systems/sceneReview';
+import { useGrowthFocus } from '../systems/growthLinks';
+import { useCharacters } from '../store/characterStore';
+import { useSkillOwner, SkillNumbers } from './SkillNumbers';
+import { getMvuNumbers } from '../systems/mvu/abilityNumbers';
+import { asText } from '../store/itemStore';
 
 /* 外置发起战斗：从当前在场 NPC 里挑选编入战斗（敌方/我方），主角 B1 自动入我方。
    确认后回调 onStart，由 App 的 startCombatWithSelection 直接建战。 */
@@ -21,6 +26,10 @@ export default function CombatSetup({ onClose, onStart, sceneText, blocked }: {
   blocked?: string;
 }) {
   const npcs = useNpc((s) => s.npcs);
+  const focus = useGrowthFocus('combatSetup');
+  const skill = useCharacters(s => focus?.skillId ? s.characters.B1?.skills.find(k => k.id === focus.skillId) : undefined);
+  const owner = useSkillOwner('B1',skill ? [skill] : []);
+  const numbers = getMvuNumbers(skill?.numeric);
   const playerName = usePlayer((s) => s.profile.name);
   const turn = useMisc(s => s.turnCount);
   const world = useMisc(s => s.worldName || '');
@@ -56,6 +65,13 @@ export default function CombatSetup({ onClose, onStart, sceneText, blocked }: {
             <p>{enemyIds.map(id => npcs[id]?.name || id).join('、') || '待选择'}</p></div>
         </div>
         <div className="flex-1 overflow-y-auto px-4">
+          {skill && <section className="my-2 p-3 bg-panel rounded border border-edge text-[13px]" aria-label="主角参战技能">
+            <strong className="text-god">{skill.name}　{skill.level} · {skill.rarity || skill.skillType}</strong>
+            <p>{[skill.target,skill.cost && '消耗 ' + asText(skill.cost),skill.cooldown && '冷却 ' + asText(skill.cooldown)].filter(Boolean).join(' · ')}</p>
+            <p>{asText(skill.effect)}</p>
+            {numbers && <SkillNumbers skill={skill} owner={owner} data={numbers} expanded />}
+            <p className="opacity-75">使用当前已学版本，开战后选择技能与目标。</p>
+          </section>}
           {!!review.length && <div className="pc-scene-review">
             <button type="button" aria-expanded={reviewing} onClick={() => setReviewing(v => !v)}>
               {reviewing ? '▾' : '▸'} 核对在场名单{suggested ? ' · ' + suggested + ' 人请核对' : ''}

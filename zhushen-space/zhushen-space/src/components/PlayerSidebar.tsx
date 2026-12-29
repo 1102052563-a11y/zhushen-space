@@ -4,6 +4,9 @@ import { useState, useRef, useEffect, memo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePlayer, type PlayerAttrs, type PlayerProfile } from '../store/playerStore';
 import { useGame } from '../store/gameStore';
+import { useSkillTree } from '../store/skillTreeStore';
+import { useGrowthTarget, openGrowthPanel } from '../systems/growthLinks';
+import { useTreeWallet } from './TreeGrowth';
 import { useItems } from '../store/itemStore';
 import { StatusChips, SegmentedText } from './CharacterStatus';
 import StatusEffectChips from './StatusEffectChips';
@@ -304,6 +307,9 @@ const ATTR_DEFS: { key: keyof PlayerAttrs; label: string }[] = [
 
 function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; powerBlocked?:boolean }) {
   const profile = usePlayer((s) => s.profile);
+  const major = useSkillTree(s => s.trees[s.progress.B1?.activeTreeId ?? '']?.profession);
+  const target = useGrowthTarget();
+  const wallet = useTreeWallet();
   const setProfile = usePlayer((s) => s.setProfile);
   const setAttr = usePlayer((s) => s.setAttr);
   const removeStatusEffect = usePlayer((s) => s.removeStatusEffect);
@@ -402,6 +408,17 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
             className="absolute z-10 top-1 right-1 w-8 h-8 text-dim hover:text-god text-sm">✕</button>
         )}
         <PlayerAvatar />
+        <div className="mx-3 my-1 text-xs break-words">
+          <button type="button" className="flex justify-between items-center gap-2 text-god w-full min-h-9"
+            onClick={() => { onClose?.(); openGrowthPanel('skillTree'); }}>
+            <span className="truncate">{major ? '主修 · ' + major : '选择主修'}</span>
+            <span className="shrink-0" title={wallet.detail}>潜能 {wallet.available} ›</span>
+          </button>
+          {target && <button type="button" className="text-left min-h-9 text-gold w-full"
+            onClick={() => { onClose?.(); openGrowthPanel(target.kind === 'skill' ? 'skillTree' : 'subProf', target); }}>
+            {target.materials ? '备料' : '追踪'} · {target.name} ›
+          </button>}
+        </div>
 
         {/* 滚动时保留常用数值。展开配置后跟随整个侧栏滚动，避免小屏内容被挡。 */}
         <div ref={vitals} className={`dossier-vitals space-y-2${vitalPop || manyGauges ? '' : ' dossier-pinned'}`}>

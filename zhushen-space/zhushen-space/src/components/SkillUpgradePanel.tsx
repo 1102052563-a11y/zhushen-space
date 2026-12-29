@@ -12,6 +12,7 @@ import {
   levelUpCoinCost, rarityUpCoinCost, masteryCoinCost,
 } from '../systems/skillUpgrade';
 import { settleSkillUpgrade, settleSubProfTraining } from '../systems/skillTraining';
+import { useGrowthFocus } from '../systems/growthLinks';
 import { normalizeSkillLevel } from '../systems/skillLevelNorm';
 import { usePlayer } from '../store/playerStore';
 import { useNpc } from '../store/npcStore';
@@ -57,7 +58,13 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
   const traits: Trait[] = useMemo(() => target?.traits ?? [], [target]);
   const subprofs: SubProfession[] = isNpcTarget ? [] : (b1?.subProfessions ?? []);   // 副职业体系仅主角
 
-  const [sel, setSel] = useState<Sel>(null);
+  const focus = useGrowthFocus('skillUpgrade');
+  const [sel, setSel] = useState<Sel>(() => {
+    if (focus?.skillId && skills.some(x => x.id === focus.skillId)) return { kind: 'skill', key: focus.skillId };
+    if (focus?.traitName && traits.some(x => x.name === focus.traitName)) return { kind: 'talent', key: focus.traitName };
+    if (focus?.profession && subprofs.some(x => x.name === focus.profession)) return { kind: 'subprof', key: focus.profession };
+    return null;
+  });
   const [mode, setMode] = useState<Mode>('normal');
   const [pay, setPay] = useState<Pay>('points');
   const [points, setPoints] = useState(1);

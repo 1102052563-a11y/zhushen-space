@@ -7,6 +7,7 @@ import ImageViewer from '../ImageViewer';
 import HoloViewer from '../HoloViewer';
 import ImageBusyToast from '../ImageBusyToast';
 import GlobalToasts from '../GlobalToasts';
+import GrowthNotice from '../GrowthNotice';
 import CustomCssStyle from '../CustomCssStyle';
 import PanelLoading from '../PanelLoading';
 
@@ -77,6 +78,7 @@ export function ProgressPanels({
       )}
       <ImageBusyToast />
       <GlobalToasts />
+      <GrowthNotice />
     </>
   );
 }

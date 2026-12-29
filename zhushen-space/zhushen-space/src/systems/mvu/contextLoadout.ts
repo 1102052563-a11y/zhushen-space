@@ -43,10 +43,12 @@ export function selectLoadout(data: Row, c: ContextSelection, retained: Record<s
     技能: compactMap(data.技能, (r, id) => skillIds.has(id) ? r :
       selectKeys(r, '名称','类型','等级','品级','消耗','冷却','目标','_锁定','锁定字段')),
     称号: honors('称号'),
-    ...(data.副职业 ? { 副职业: compactMap(data.副职业, r => ({
-      ...r, 配方: compactMap(r.配方, (recipe, id) =>
-        r._待全配方质变 || direct(id, recipe._名称) || settled(id, recipe._名称) ? recipe :
-          selectKeys(recipe, '_名称','档位','_熟练度','_配方树节点','基础增量')),
-    })) } : {}),
+    ...(data.副职业 ? { 副职业: compactMap(data.副职业, r => {
+      let remaining = 8;
+      return { ...r, 配方: compactMap(r.配方, (recipe, id) =>
+        (r._待全配方质变 && !recipe._本档已质变 && remaining-- > 0) ||
+        direct(id, recipe._名称) || settled(id, recipe._名称) ? recipe :
+          selectKeys(recipe, '_名称','档位','_熟练度','_配方树节点','_本档已质变','_专精','基础增量')) };
+    }) } : {}),
   };
 }

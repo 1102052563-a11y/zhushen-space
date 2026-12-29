@@ -1,13 +1,16 @@
 import { reportGenerationFailure } from '../systems/generationDiagnostics';
 import { TreeWorkspace } from './TreeWorkspace';
-import { useEffect, useState } from 'react';
-import { useSkillTree, nodeEffectiveGrant, type NodeGrants } from '../store/skillTreeStore';
+import { useState } from 'react';
+import { useSkillTree, nodeEffectiveGrant, skillTreeProgress, type NodeGrants } from '../store/skillTreeStore';
+import { openGrowthPanel, useGrowthFocus } from '../systems/growthLinks';
+import { ATTR_KEYS, type AttrDelta } from '../systems/attrBonus';
+import { useTreeWallet, TreeGoal, TreeTargetLink, LegacyNodes } from './TreeGrowth';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { SKILL_TIER_CLS, RARITY_CLS, normSkillTier, useCharacters } from '../store/characterStore';
 import {
-  canRankUp, isUnlocked, availablePP, potentialBudget, attrDeltaText, treeProgressStats, effectiveTierName,
+  canRankUp, isUnlocked, attrDeltaText, treeProgressStats, effectiveTierName,
   nodeRank, nodeMaxRank, treeAttrDelta, SKILLTREE_TUNING, constellationStatus, coinPerPP,
   expressBranchIds, ownedNameSet, clampRanksToMaxRank,
 } from '../systems/skillTree';
@@ -40,11 +43,14 @@ async function aiJson(promptTask: 'starAwaken' | 'starCore', systemPrompt: strin
 
 export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const trees = useSkillTree((s) => s.trees);
-  const prog = useSkillTree((s) => s.progress['B1']);
+  const current = useSkillTree((s) => s.progress.B1);
+  const wallet = useTreeWallet();
+  const focus = useGrowthFocus('skillTree');
+  const [browse, setBrowse] = useState(focus?.treeId);
   const setActiveTree = useSkillTree((s) => s.setActiveTree);
   const profile = usePlayer((s) => s.profile);
   const parkCoin = useItems((s) => s.currency['乐园币'] ?? 0);
-  const [selId, setSelId] = useState<string | undefined>(undefined);
+  const [selId, setSelId] = useState(focus?.nodeId);
   const [, force] = useState(0);   // 兑换后强制刷新
   const [upgradingId, setUpgradingId] = useState<string | undefined>(undefined);
   const [upMsg, setUpMsg] = useState('');
@@ -56,16 +62,19 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const [socketPick, setSocketPick] = useState(false);   // 星核镶嵌的背包选物弹层
 
   const treeList = Object.values(trees);
-  const activeId = prog?.activeTreeId;
-  const tree = activeId ? trees[activeId] : undefined;
-
-  // 首次进入且未选树：自动挑一棵（职业匹配优先，否则第一棵）
-  useEffect(() => {
-    if (activeId && trees[activeId]) return;
-    if (!treeList.length) return;
-    const match = treeList.find((t) => t.profession && profile.profession && t.profession === profile.profession);
-    setActiveTree('B1', (match ?? treeList[0]).id);
-  }, [activeId, treeList.length]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const active = current?.activeTreeId ? trees[current.activeTreeId] : undefined;
+  const tree = (browse && trees[browse]) || active ||
+    treeList.find(t => t.profession && t.profession === profile.profession) || treeList[0];
+  const preview = !!tree && tree !== active;
+  const prog = skillTreeProgress('B1', tree?.id);
+  const busy = !!upgradingId || !!embeddingId || !!awakeningId;
+  const selectNode = (id?: string) => {
+    setSelId(id); setConfirmUpId(undefined); setUpReq(''); setSocketPick(false);
+  };
+  const browseTo = (id: string, nodeId?: string) => {
+    if (busy || !trees[id]) return;
+    setBrowse(id); setHlConst(undefined); setUpMsg(''); selectNode(nodeId);
+  };
 
   // 传承·提前解锁：主角已通过其它途径拥有某路终极技能/天赋 → 该路提前解锁、每节点 1 潜能点
   const b1 = useCharacters((s) => s.characters['B1']);
@@ -78,16 +87,26 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const availableIds = new Set(
     (tree?.nodes ?? []).filter((n) => canRankUp(tree, n.id, prog, ctx).ok).map((n) => n.id),
   );
-  const avail = availablePP(prog, ctx);
-  const budget = potentialBudget(profile.level, profile.tier);
+  const avail = wallet.available;
   const stats = treeProgressStats(tree, prog);
   const effTier = effectiveTierName(profile.tier, profile.level);
   const treeDelta = treeAttrDelta(tree, prog);   // 当前技能树六维总加成（普通等值）
   const constStats = constellationStatus(tree, prog);   // 星座成型进度
+  const prevDelta = treeAttrDelta(active, current);
+  const diff: AttrDelta = {};
+  for (const key of ATTR_KEYS) diff[key] = (treeDelta[key] ?? 0) - (prevDelta[key] ?? 0);
+  const deltaLabel = attrDeltaText(diff) || '六维不变';
+  const activate = () => {
+    if (!tree || !preview || busy || useSkillTree.getState().progress.B1 !== current) return;
+    if (active && !window.confirm('主修由「' + active.profession + '」切换到「' + tree.profession + '」？\n' +
+      deltaLabel + '。原树进度、已学技能和正式职业保留。星核与属性改按新主修生效。')) return;
+    setActiveTree('B1', tree.id);
+    setUpMsg('主修已设为「' + tree.profession + '」，正式职业不变。');
+  };
 
   // 乐园币兑换潜能点：阶位基础价 × 1.25^已兑换数（越买越贵，防囤点）
   const exBase = coinPerPP(profile.tier, profile.level);
-  const exBought = prog?.exchangedPP ?? 0;
+  const exBought = current?.exchangedPP ?? 0;
   const exPrice = Math.max(1, Math.round(exBase * Math.pow(SKILLTREE_TUNING.ppCoinStep, exBought)));   // 下一点价格
   let exAffordable = 0, _exAcc = 0;   // 按递增价能买几点
   while (exAffordable < 999) {
@@ -104,6 +123,10 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const selMaxR = selNode ? nodeMaxRank(selNode, tree) : 0;
   const selGrant = selNode ? nodeEffectiveGrant(prog, selNode) : {};   // 生效中的技能/天赋（升级后覆盖）
   const selIsBig = !!(selGrant.skill || selGrant.trait);
+  const missing = selRank > 0 && !!(selNode?.grants.skill || selNode?.grants.trait) && !selIsBig;
+  const ability = selGrant.skill;
+  const learnedSkill = selRank > 0 && ability ? b1?.skills?.find(s => s === ability || s.name === ability.name) : undefined;
+  const learnedTrait = selRank > 0 && selGrant.trait ? b1?.traits?.find(t => t.name === selGrant.trait?.name) : undefined;
   const selIsUpgrade = selIsBig && selRank >= 1 && selRank < selMaxR;   // 大节点 rank≥1 且还有豆子=AI 升级（1 豆的树点满即止，不再提示升级）
   const items = useItems((s) => s.items);
   const socketCore = selNode?.socket ? prog?.sockets?.[selNode.id] : undefined;
@@ -135,21 +158,24 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   };
 
   const doRankUp = async () => {
-    if (!selNode || upgradingId) return;
+    if (!selNode || preview || busy || missing || useSkillTree.getState().progress.B1 !== current) return;
     setConfirmUpId(undefined);
     if (!canRankUp(tree, selNode.id, prog, ctx).ok) return;
     if (selIsUpgrade) {
       setUpgradingId(selNode.id); setUpMsg('技能正在升级中…');
       try {
         const upd = await aiUpgrade(selGrant, upReq.trim() || undefined);
-        if (!tree || useSkillTree.getState().progress.B1 !== prog || useSkillTree.getState().trees[tree.id] !== tree ||
+        if (!tree || useSkillTree.getState().progress.B1 !== current || useSkillTree.getState().trees[tree.id] !== tree ||
             useCharacters.getState().characters.B1 !== b1) throw Error('角色或技能树已变更，未扣除潜能点');
         if (upd && useSkillTree.getState().applyNodeUpgrade('B1', selNode.id, upd)) setUpMsg('✓ 升级完成！技能栏已同步');
         else setUpMsg('升级失败（未返回有效内容）');
       } catch (e: any) { setUpMsg('升级失败：' + (e?.message || String(e))); }
       finally { setUpgradingId(undefined); setTimeout(() => setUpMsg(''), 3000); }
     } else {
-      try { useSkillTree.getState().rankUpNode('B1', selNode.id); }
+      try {
+        if (!useSkillTree.getState().rankUpNode('B1', selNode.id)) setUpMsg('未能点亮，请核对节点与潜能余额。');
+        else setUpMsg('已点亮「' + selNode.name + '」，消耗 ' + selCost + ' 潜能。');
+      }
       catch (error) { setUpMsg(error instanceof Error ? error.message : '技能树学习失败'); }
     }
     setSelId(selNode.id);
@@ -161,7 +187,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   // 「每节点可点次数(豆子数)」：n≥1 统一生效(1=点一次就点满)，0=默认(按节点自带)。
   // 调低会削平超上限的点数 → 先预演一遍给出确认；小节点退回潜能点，大节点同洗点规矩不退(技能/天赋保留)。
   const doSetMaxRank = (n: number) => {
-    if (!tree || n === (tree.maxRankOverride ?? 0)) return;
+    if (!tree || preview || busy || n === (tree.maxRankOverride ?? 0)) return;
     const label = n >= 1 ? `每个节点 ${n} 次` : `默认（${SKILLTREE_TUNING.maxRankDefault} 次·按节点自带）`;
     const pre = clampRanksToMaxRank(tree, prog?.ranks, n >= 1 ? n : undefined, prog);
     if (pre.clamped && !window.confirm(
@@ -173,6 +199,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
     force((x) => x + 1);
   };
   const doRespec = () => {
+    if (preview || busy) return;
     const cost = useSkillTree.getState().respecCoinCost('B1');
     if (cost <= 0) { setUpMsg('没有可洗的小节点（大节点不可洗）'); setTimeout(() => setUpMsg(''), 2500); return; }
     const have = useItems.getState().currency['乐园币'] || 0;
@@ -184,7 +211,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
 
   // 星座觉醒：AI 据星座炼成质变奖励（计费·二次确认）
   const doAwaken = async (cst: any) => {
-    if (awakeningId) return;
+    if (preview || busy) return;
     if (!window.confirm(`觉醒「${cst.name}」？将调用 AI（计费）炼成质变奖励，同步技能/天赋栏。`)) return;
     setAwakeningId(cst.id); setUpMsg(`「${cst.name}」觉醒中…`);
     try {
@@ -192,7 +219,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
         .map((n: any) => { const g = nodeEffectiveGrant(prog, n); return `${n.name}${g.skill ? `(技能:${g.skill.name})` : g.trait ? `(天赋:${g.trait.name})` : ''}`; }).join('、');
       const raw = await aiJson('starAwaken', CONSTELLATION_AWAKEN_PROMPT, `星座：${cst.name}\n组成节点：${members}\n当前模板奖励：${JSON.stringify(cst.reward ?? {})}\n请炼成更强的觉醒奖励 JSON。`);
       if (raw && typeof raw === 'object' && raw.name) {
-        if (!tree || useSkillTree.getState().progress.B1 !== prog || useSkillTree.getState().trees[tree.id] !== tree ||
+        if (!tree || useSkillTree.getState().progress.B1 !== current || useSkillTree.getState().trees[tree.id] !== tree ||
             useCharacters.getState().characters.B1 !== b1) throw Error('角色或星座状态已变更，未写入奖励');
         const reward = (raw.skillType || raw.damage || raw.cooldown || raw.target) ? { skill: raw } : { trait: raw };
         setUpMsg(useSkillTree.getState().applyConstellationReward('B1', cst.id, reward) ? '✓ 觉醒完成！已入技能/天赋栏' : '觉醒失败');
@@ -203,7 +230,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
 
   // 星核镶嵌：选背包物品 → AI 据物品炼成星核 + 终端大节点技能 → 嵌入并生成「脉络链」（计费）
   const doEmbed = async (item: any) => {
-    if (!selNode?.socket || embeddingId) return;
+    if (!selNode?.socket || preview || busy) return;
     // 同一件物品重新装回 → 复用原脉络链、免 API、不丢已点点数
     const prev = prog?.sockets?.[selNode.id];
     if (prev?.itemName && prev.itemName === item.name && prev.chainNodeIds?.length) {
@@ -215,6 +242,9 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
     setEmbeddingId(selNode.id); setSocketPick(false); setUpMsg('星核炼成 + 脉络生成中…');
     try {
       const raw = await aiJson('starCore', STARCORE_GEN_PROMPT, `物品信息（品级越高，星核与终端技能越强；越低则越弱）：\n${JSON.stringify({ name: item.name, category: item.category, grade: item.gradeDesc, effect: item.effect, affix: item.affix, combatStat: item.combatStat, intro: item.intro })}\n请据此炼成星核 + 终端大节点技能 JSON（效果强度随该物品品级递增）。`);
+      if (!tree || useSkillTree.getState().progress.B1 !== current || useSkillTree.getState().trees[tree.id] !== tree ||
+        useCharacters.getState().characters.B1 !== b1 || !useItems.getState().items.includes(item))
+        throw Error('角色、星图或物品已变化，未嵌入星核');
       const c = (raw && typeof raw === 'object') ? (raw.core ?? raw) : null;   // 新格式 raw.core / 兼容旧顶层
       const terminal: NodeGrants = {};
       if (raw?.skill && typeof raw.skill === 'object') terminal.skill = raw.skill;
@@ -236,20 +266,26 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   return (
     <TreeWorkspace trees={treeList} tree={tree} progress={stats}
       potential={avail} ranks={ranks} selectedId={selId} availableIds={availableIds} onClose={onClose}
-      onTree={id => { setActiveTree('B1', id); setHlConst(undefined); setUpMsg(''); }}
-      onSelect={id => { setSelId(id); setConfirmUpId(undefined); setUpReq(''); setSocketPick(false); }}
-      status={effTier} notice={upMsg} expressBranches={expressBranches} highlightConstId={hlConst}
+      onTree={browseTo} onSelect={selectNode} busy={busy}
+      status={(preview ? '预览' : '主修') + ' · ' + effTier} notice={upMsg} expressBranches={expressBranches} highlightConstId={hlConst}
+      banner={<>
+        {preview && <div className="path-current">
+          <span>预览 · {deltaLabel}，正式职业不变</span>
+          <button type="button" onClick={activate}>设为主修</button>
+        </div>}
+        <TreeTargetLink close={onClose} jump={browseTo} />
+      </>}
       controls={tree && <>
         <p>每升一级获得 {SKILLTREE_TUNING.ppPerLevel} 潜能点。核心和终极节点需点满直接前置。{tree.noTierGate && '本树不限阶位。'}
           {attrDeltaText(treeDelta) && '本树加成 · ' + attrDeltaText(treeDelta)}</p>
         <div className="path-action-row">
-          <span>升级 {budget} · 额外 {prog?.aiBonusPP ?? 0} · 已用 {prog?.spent ?? 0} · 节点等级 {stats.ranksOwned}/{stats.ranksMax}</span>
+          <span>{wallet.detail} · 本树投入 {prog?.treeSpent ?? 0} · 主树累计兑换 {exBought} 点</span>
           <button onClick={() => doExchange(1)} disabled={exAffordable < 1}
             title={'每次兑换后价格递增，当前可兑 ' + exAffordable + ' 点'}>兑换 1 潜能 · {exPrice.toLocaleString()} 乐园币</button>
           <label className="flex items-center gap-1 text-[12px] font-mono text-dim/60"
             title="调整每个节点的可点次数。无尽端点和免费节点不受影响。调低上限会退回小节点超出的潜能点。">
             <span>可点次数</span>
-            <select value={tree.maxRankOverride ?? 0} onChange={(e) => doSetMaxRank(Number(e.target.value))}
+            <select disabled={preview || busy} value={tree.maxRankOverride ?? 0} onChange={(e) => doSetMaxRank(Number(e.target.value))}
               className="bg-panel2 border border-edge rounded px-1.5 py-1 text-[12px] text-slate-200 outline-none focus:border-god/50">
               <option value={0}>默认（{SKILLTREE_TUNING.maxRankDefault} 次）</option>
               <option value={1}>1 次·一点点满</option>
@@ -259,8 +295,10 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
               <option value={10}>10 次</option>
             </select>
           </label>
-          <button onClick={doRespec}>洗点</button>
+          <button disabled={preview || busy} onClick={doRespec}>洗点</button>
         </div>
+        <LegacyNodes count={Object.keys(current?.pendingLegacy?.ranks ?? {}).length}
+          spent={current?.unassignedSpent ?? 0} tree={tree} resolve={() => useSkillTree.getState().resolveLegacy('B1', tree.id)} />
       </>}
       rewards={constStats.length > 0 ? <div className="path-rewards">
         {constStats.map(c => <div key={c.id}>
@@ -269,7 +307,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
             {c.complete ? '★' : '☆'} {c.name} · {c.lit}/{c.total}
             <small>{asText(c.reward?.skill?.name || c.reward?.trait?.name || c.desc)}</small>
           </button>
-          {c.complete && <button onClick={() => doAwaken(c)} disabled={!!awakeningId}>
+          {c.complete && <button onClick={() => doAwaken(c)} disabled={preview || busy}>
             {awakeningId === c.id ? '觉醒中…' : '觉醒'}</button>}
         </div>)}
       </div> : null}
@@ -295,14 +333,24 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
           {!selNode.socket && (
           <button
             onClick={() => { if (selIsUpgrade) setConfirmUpId(selNode.id); else doRankUp(); }}
-            disabled={!selChk?.ok || !!upgradingId}
+            disabled={!selChk?.ok || preview || busy || missing}
             className={`shrink-0 px-4 py-1.5 rounded text-[13px] font-mono transition-colors ${(selChk?.ok && !upgradingId)
               ? (selIsUpgrade ? 'border border-fuchsia-500/50 text-fuchsia-200 bg-fuchsia-500/10 hover:bg-fuchsia-500/20' : 'border border-lime-500/50 text-lime-300 bg-lime-500/10 hover:bg-lime-500/20')
               : 'border border-edge text-dim/40 cursor-not-allowed'}`}
           >{upgradingId === selNode.id ? '升级中…' : selRank === 0 ? '解锁' : selIsUpgrade ? '⬆ 升级技能' : '＋点一次'} <span className="text-[11px] opacity-70">潜能 {selCost}{selExpress ? '·传承' : ''}</span></button>)}
         </div>
+        <TreeGoal tree={tree} node={selNode} progress={prog} ctx={ctx} available={avail} select={selectNode} close={onClose} />
+        {missing && <p className="path-warning">已投入此节点，角色当前没有对应能力。请核对遗忘记录或旧档来源。</p>}
+        {(learnedSkill || learnedTrait) && <div className="path-action-row">
+          <button type="button" onClick={() => { onClose(); openGrowthPanel('skillUpgrade', { skillId: learnedSkill?.id, traitName: learnedTrait?.name }); }}>
+            {learnedSkill ? '技能升级' : '天赋升级'}
+          </button>
+          {learnedSkill && !/被动/.test(learnedSkill.skillType ?? '') && <button type="button" onClick={() => {
+            onClose(); openGrowthPanel('combatSetup', { skillId: learnedSkill.id });
+          }}>战斗配置</button>}
+        </div>}
         {/* 星核镶嵌位 */}
-        {selNode.socket && (
+        {selNode.socket && !preview && (
           <div className="mt-2 space-y-1.5">
             {!socketActive && <p className="text-[12px] text-amber-400/80">⚠ 需先点亮前置节点，星核位才可用。</p>}
             {socketCore ? (socketCore.active === false ? (
@@ -353,7 +401,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
           </div>
         )}
         {/* 本次强化的手动提示词（选填·最高优先）——治「重复强化 AI 滥强/堆特效」*/}
-        {selIsUpgrade && upgradingId !== selNode.id && (
+        {selIsUpgrade && !preview && upgradingId !== selNode.id && (
           <div className="mt-2">
             <textarea rows={2} value={upReq} onChange={(e) => setUpReq(e.target.value)}
               placeholder="本次强化要求（选填·最高优先）：如「精简成一条特效」「只提数值，别加新效果」「偏向控制/防御」…留空＝默认稳健强化（不堆特效、品级与阶位相称）"
@@ -368,7 +416,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
             <button onClick={() => setConfirmUpId(undefined)} className="px-2 py-1 rounded border border-edge text-dim text-[12px] font-mono">取消</button>
           </div>
         )}
-        {selIsUpgrade && upgradingId !== selNode.id && confirmUpId !== selNode.id && !upMsg && (
+        {selIsUpgrade && !preview && upgradingId !== selNode.id && confirmUpId !== selNode.id && !upMsg && (
           <p className="text-[12px] text-fuchsia-300/70 mt-1.5">再次升级需调用 AI。可填写强化要求，结果同步至技能栏。</p>
         )}
         {upgradingId === selNode.id && <p className="text-[12px] text-fuchsia-300 mt-1.5 animate-pulse">⚙ 技能正在升级中…（联网检索 + 据特性强化，约 10~40 秒）</p>}

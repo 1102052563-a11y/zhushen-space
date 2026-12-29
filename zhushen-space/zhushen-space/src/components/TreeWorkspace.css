@@ -134,6 +134,37 @@ html[data-ui-light="1"] .path-node strong { color: rgb(var(--c-ink)); }
 .path-prereq p { color: var(--pc-muted); font-size: 12px; }
 .path-prereq button { display:flex; justify-content:space-between; align-items:center; gap: 8px; padding: 5px 0; text-align:left; }
 .path-prereq span { flex:none; color:var(--path-accent); font-size:13px; }
+.path-desk .path-banner {
+  flex: none; display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center;
+  background: color-mix(in srgb,var(--path-accent) 6%,var(--path-panel));
+  color: var(--pc-muted); font-size: 13px; max-height: 15dvh; overflow-y: auto;
+}
+.path-banner:empty { display: none; }
+.path-current, .path-plan-title { display:flex; align-items:center; justify-content:space-between; gap: 6px; }
+.path-current { padding: 3px 18px; flex: 1 1 auto; min-width: 0; border-bottom: 1px solid var(--pc-line); }
+.path-current span,.path-current button:first-child { overflow-wrap: anywhere; text-align:left; }
+.path-current button:last-child { flex:none; }
+.path-desk .path-current button,.path-plan button {
+  color:var(--path-accent); min-height:36px; padding-inline:6px; font-size:13px;
+}
+.path-desk .path-current button:hover,.path-plan button:hover { text-decoration: underline; }
+.path-plan, .path-recipe-actions {
+  font-size:13px; padding:8px 0; margin:10px 0; border-block: 1px solid var(--pc-line);
+  overflow-wrap:anywhere; color:rgb(var(--c-ink));
+}
+.path-plan .path-step { text-align:left; padding-inline:0; }
+.path-plan-title button { flex:none; }
+.path-plan-gaps, .path-plan details { color:var(--pc-muted); }
+.path-plan details summary { padding-block:8px; cursor:pointer; }
+.path-plan details button { width:100%; display:flex; justify-content:space-between; text-align:left; gap:6px; }
+.path-plan details button span:last-child { flex:none; }
+.path-desk .path-action-row { font-size:13px; gap:6px; }
+.path-desk .path-action-row button { white-space:normal; overflow-wrap:anywhere; min-width:0; }
+.path-recipe-actions p,.path-warning { margin-top:7px; overflow-wrap:anywhere; }
+.path-desk .path-action-row button[data-short=true], .path-warning { color:var(--path-decor); }
+.path-desk .path-action-row button[data-short=false] { color:rgb(var(--c-god)); }
+.path-recipe-actions { margin-bottom:0; border-bottom:none; }
+.path-desk .path-detail,.path-book { overflow-wrap:anywhere; }
 @media (max-width: 1023px) {
   .path-desk .path-head { gap: 10px; padding: 10px 14px; }
   .path-desk .path-stats i { display: none; }
@@ -141,6 +172,11 @@ html[data-ui-light="1"] .path-node strong { color: rgb(var(--c-ink)); }
   .path-desk .path-tabs button { padding-inline: 12px; }
 }
 @media (max-width: 767px) {
+  .path-current { padding: 2px 10px; font-size:12px; }
+  .path-desk .path-action-row button,.path-plan button,.path-current button { min-height:40px; }
+  .path-desk .path-action-row button { padding-inline:9px; }
+  .path-detail-summary > button { min-width:0; white-space:normal; max-width:42vw; }
+  .path-desk .path-head .path-stats { flex-wrap:wrap; justify-content:flex-end; }
   .path-desk[data-sheet] { border-radius: 0; border-inline: none; width: 100%; height: 100%; max-height: 100dvh; }
   .path-desk[data-sheet] > .path-head { gap: 7px; padding: 10px 12px; display: grid; grid-template-columns: auto 1fr auto auto; min-height: auto; }
   .path-desk .path-head .pc-mark { width: 30px; height: 30px; }
@@ -167,6 +203,9 @@ html[data-ui-light="1"] .path-node strong { color: rgb(var(--c-ink)); }
 @media (max-width: 410px) {
   .path-desk .path-tools button { padding-inline: 6px; }
   .path-desk .path-stats span:first-child { display:none; }
+  .path-desk .path-tools h3 { font-size:13px; }
+  .path-desk .path-tools button { font-size:12px; }
+  .path-desk .path-head .path-stats { gap:2px; }
 }
 @media (max-height: 540px) {
   .path-desk .path-head .pc-mark, .path-desk .path-head .path-stats { display: none; }
