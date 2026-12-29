@@ -18,6 +18,8 @@ import { isHomeWorld } from '../playerVitals';
 import { reputeSeenBy } from '../reputation';
 import { sameWorld } from '../worldScope';
 import { mergeRelations, unawareOfPrivateEvent } from '../npcRelationship';
+import { npcRelationRule } from '../npcRelationRule';
+import { firstNpcRelations } from '../npcCanonRelations';
 import { withMvuScope } from './limits';
 import { isRelaxedMvu } from './relaxed';
 import { npcProfileFillFields } from './profileReview';
@@ -56,7 +58,7 @@ export function castRules(wear = useSettings.getState().allowAutoEquipNpc, tiere
   '      - 已有角色沿用表中原编号逐字段更新，例如 replace /NPC/C1/好感度，value 填变化后的整数。可改实际变化的档案、在场、好感度、关系、状态、HP、EP 与子表。姓名、身份、主人、类别、上限和原卡编号只读。好感度为 -100 至 100 的整数，HP、EP 为 0 到各自上限的整数。',
   '      - ' + presenceRule + '确认死亡时写状态为已死亡，系统将 HP 归零、保留档案并使其离场。濒死、失联、假死均不算死亡。',
   '      - ' + partyRule,
-  '      - 关系用 B1:关系;C2:关系 格式，保留未变化关系。状态限 ' + statusLimit + ' 字符，关系限 240 字符。只用单行文本，禁止指令。',
+  '      - ' + npcRelationRule + '状态限 ' + statusLimit + ' 字符。只用单行文本，禁止指令。',
   '      - 逐字段修改已有角色的性格、对主角称呼、背景、内心想法、外观（动作|穿着|位置|身段|样貌）、常驻外貌、当前动机、短期目标、长期目标、外貌详情、头衔、职业、年龄、评价、战斗中等。形态限人形、兽形、非人形。身份、姓名保持不变。性别、职业、性格、外貌详情已有值仅在明确变化时更新。',
   '      - 创角随行者已在表内，沿用原编号和归属，按创建时的职业、强度和本轮共同经历补空项。' + (tiered ? '核心人物中' : '') + '已有背景者先补第一人称自述、范例台词和原则底线，后续互动再用小传记录来历与性格成因。契约者编号只可首次补全，心声只记录当下独白。附加信息按键保存位置、所属势力、种族、化名等单行文本。退出队伍仅在正文写明退队时设为 true。',
   '      - 信任、尊重、情欲、沉沦为 0 到 100 整数，通常每轮变化至多 8 点，沉沦至多 5 点。阶位形如 一阶·Lv.2|守卫，生物强度形如 T1·兵卒。基础属性按阶位和生物强度填写，普通成长每轮每项至多 2 点或原值的 5%，幸运优先改幸运增量。超界数值自动调整到允许范围，锁定属性禁止修改。',
@@ -168,7 +170,7 @@ function columns(row: Data, existing?: NpcRecord) {
   if (!existing && Object.hasOwn(row, '好感度')) cols['15'] = numeric(row.好感度, '好感度', -100, 100);
   if (Object.hasOwn(row, '关系')) {
     const update = line(row.关系, '关系', 240, true);
-    cols['13'] = existing ? mergeRelations(existing.relations, update) : update;
+    cols['13'] = existing ? mergeRelations(existing.relations, update, existing) : update;
   }
   if (Object.hasOwn(row, '状态')) cols['4'] = line(row.状态, '状态', statusLimit);
   return cols;
@@ -314,7 +316,7 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
   if (profilesOnly) {
     check(!pet, '补档不能创建宠物');
     for (const key of Object.keys(row)) {
-      if (needed.includes(key) || key === '私密档案') continue;
+      if (needed.includes(key) || key === '私密档案' || key === '关系') continue;
       check(key !== '职业' && npcProfileFillFields.includes(key), '新档案不能填写' + key);
       line(row[key], key, 2048);
     }
@@ -334,11 +336,16 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
   const owner = companion ? line(row.主人, '主人', 16) : undefined;
   check(companion ? owner && owners.has(owner) : !('主人' in row), '必须明确指向主角或在场人物，不能冒领或转移宠物');
   const cols = columns(row);
+  if (npcTag === '土著') {
+    const relations = firstNpcRelations(world, name, String(cols['13'] ?? ''));
+    if (relations) cols['13'] = relations;
+  }
   const dead = looksDead(String(cols['4'] ?? ''));
   if (dead || left) checkCastScene([name], narrative, dead ? '死亡' : '离场');
   if (pet && '职业' in row) check(row.职业 === job, '宠物职业不能覆盖种类');
   const patch: Partial<NpcRecord> = {
     name, profession: job, npcTag, ...(owner ? { ownerId: owner } : {}),
+    ...(profilesOnly && typeof cols['13'] === 'string' ? { relations: cols['13'] } : {}),
     ...(mvuUid ? { mvuUid } : {}),
     ...(!profilesOnly ? { realm: '一阶·Lv.1|' + (pet ? npcTag : job) } : {}),
     ...(pet ? { unitType: '凶兽魔兽' } : npcTag === '土著' ? { worldName: world } : {}),

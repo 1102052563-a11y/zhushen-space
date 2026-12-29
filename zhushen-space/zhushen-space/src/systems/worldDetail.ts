@@ -219,7 +219,7 @@ export async function ensureWorldDetailFor(raw: string, timeoutMs = 5000): Promi
 }
 
 /** 同步读缓存（仅预取过才有）。 */
-function getCachedDetail(raw: string): WorldDetail | null {
+export function getCachedDetail(raw: string): WorldDetail | null {
   const name = resolveCache.get((raw || '').trim());
   if (!name) return null;
   return detailCache.get(name) ?? null;

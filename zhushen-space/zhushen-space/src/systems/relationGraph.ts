@@ -1,12 +1,14 @@
 import type { NpcRecord } from '../store/npcStore';
+import { normWorldName } from '../store/worldRecordStore';
 import { TIERS, normalizeTier } from './derivedStats';
+import { createRelationResolver, isRelationName, normalizeRelationName, PLAYER_NODE_ID } from './relationTargets';
+export { PLAYER_NODE_ID };
 
 /* 🕸 NPC 关系网图谱 —— 纯数据层（解析 + 确定性力导向布局），渲染在 components/RelationGraph.tsx。
    数据源：NpcRecord.relations 扁平串「目标:关系;目标:关系」。目标两种写法都存在：
    - ID 直指（C2:宿敌 / B1:旧识）—— AI 演化按列13格式写的；
    - 姓名直书（张三:盟友）—— 轨道A 的 addRelation 按姓名写（宿敌/盟友/联姻），dispatchEngine 也按姓名读。
-   两种都解析；解析不到的短名保留为「悬空 ghost 节点」（角色可能已死/被并档，仍是叙事线索），
-   像句子的长目标（>12 字）直接丢弃。纯函数无 store 依赖 → 可单测。 */
+   未建档的原作人物按所属世界和姓名保留为虚线节点，后续同世界建档可直接关联。 */
 
 export type RelKind = 'enemy' | 'ally' | 'love' | 'kin' | 'lord' | 'other' | 'favor';
 
@@ -34,8 +36,8 @@ export const REL_LEGEND: { kind: RelKind; label: string }[] = [
 const KIND_RULES: [RelKind, RegExp][] = [
   ['enemy', /宿敌|死敌|仇|敌|恨|对头|叛/],
   ['ally',  /师兄|师姐|师弟|师妹|同门/],
-  ['lord',  /师父|师尊|师傅|恩师|徒弟|弟子|爱徒|主人|主上|旧主|仆|侍|随从|部下|下属|上司|首领|老板|领主|君臣/],
-  ['kin',   /父|母|兄|弟|姐|妹|儿|女儿|孩子|家人|血亲|亲人|族|祖|叔|姑|舅|婶|甥|侄|堂|表/],
+  ['lord',  /师徒|师父|师尊|师傅|恩师|老师|徒弟|弟子|爱徒|主人|主上|旧主|仆|侍|随从|部下|下属|上司|首领|老板|领主|君臣/],
+  ['kin',   /父|母|兄|弟|姐|妹|儿|女儿|孩子|家人|血亲|亲人|亲子|手足|族|祖|叔|姑|舅|婶|甥|侄|堂|表/],
   ['love',  /联姻|道侣|夫|妻|恋|情人|情侣|爱|倾心|暧昧|伴侣|未婚/],
   ['ally',  /盟|友|同伴|伙伴|队友|同僚|战友|合作|恩人|信赖/],
 ];
@@ -51,15 +53,8 @@ function strongerKind(a: RelKind, b: RelKind): RelKind {
   return KIND_PRIORITY.indexOf(a) <= KIND_PRIORITY.indexOf(b) ? a : b;
 }
 
-/* 姓名归一（与 characterStore 的 normNm 同法）：去空白/标点/分隔符 + 小写，仅做相等匹配不做包含 */
-function norm(s?: string): string {
-  return (s ?? '').replace(/[\s·•・\-—_,，.。、|｜()（）【】\[\]:：]/g, '').trim().toLowerCase();
-}
-
-export const PLAYER_NODE_ID = 'B1';
-
 export interface RelNode {
-  id: string;            // B1 / C1 / ghost:<归一名>
+  id: string;            // B1 / C1 / ghost:<世界>:<归一名>
   name: string;
   tierIdx: number;       // TIERS 下标 0~13；认不出 = -1
   isPlayer?: boolean;
@@ -106,13 +101,9 @@ export function buildRelationGraph(
     isPlayer: true,
   });
 
-  const byId = new Map<string, NpcRecord>();
-  const byName = new Map<string, string>();   // 归一名 → npc id（首个同名者赢，与撞名合并语义一致）
+  const resolve = createRelationResolver(records, opts.playerName);
   for (const r of records) {
     if (!r || r.id === PLAYER_NODE_ID) continue;
-    byId.set(r.id, r);
-    const nm = norm(r.name);
-    if (nm && !byName.has(nm)) byName.set(nm, r.id);
     nodeMap.set(r.id, {
       id: r.id,
       name: r.name || r.id,
@@ -138,17 +129,12 @@ export function buildRelationGraph(
     e.kind = kinds.reduce(strongerKind);
   };
 
-  const playerNm = norm(opts.playerName);
-  const resolveTarget = (tid: string): string | null => {
-    if (tid === PLAYER_NODE_ID) return PLAYER_NODE_ID;
-    if (byId.has(tid)) return tid;
-    const nm = norm(tid);
-    if (!nm) return null;
-    if (playerNm && nm === playerNm) return PLAYER_NODE_ID;   // AI 偶尔直书主角名
-    const hit = byName.get(nm);
+  const resolveTarget = (tid: string, source: NpcRecord): string | null => {
+    const hit = resolve(tid, source);
     if (hit) return hit;
-    if (tid.length > 12) return null;   // 像句子的悬空目标 → 丢弃
-    const gid = `ghost:${nm}`;
+    if (!isRelationName(tid)) return null;
+    const world = normWorldName(source.worldName ?? '');
+    const gid = `ghost:${world ? world + ':' : ''}${normalizeRelationName(tid)}`;
     if (!nodeMap.has(gid)) nodeMap.set(gid, { id: gid, name: tid, tierIdx: -1, ghost: true });
     return gid;
   };
@@ -165,7 +151,7 @@ export function buildRelationGraph(
       const tid = p.slice(0, ci).trim();
       const label = p.slice(ci + 1).trim();
       if (!tid || !label) continue;
-      const to = resolveTarget(tid);
+      const to = resolveTarget(tid, r);
       if (!to) continue;
       putRel(r.id, to, label);
     }

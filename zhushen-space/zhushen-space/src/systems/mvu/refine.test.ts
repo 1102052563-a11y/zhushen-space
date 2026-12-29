@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useCharacters } from '../../store/characterStore';
+import { useMisc } from '../../store/miscStore';
+import { useNpc } from '../../store/npcStore';
 import { useSettings } from '../../store/settingsStore';
 import { usePlayer } from '../../store/playerStore';
 import * as api from '../apiChat';
@@ -7,6 +9,8 @@ import { prepareMvuRefinement, readRefinements } from './refine';
 
 const settings = useSettings.getState();
 const player = usePlayer.getState();
+const misc = useMisc.getState();
+const npc = useNpc.getState();
 const characters = useCharacters.getState();
 const ep = { ...settings.api, baseUrl: 'https://example.test/v1', apiKey: 'fictional-key', modelId: 'mvu' };
 const custom = '补写动作细节，切勿复述。';
@@ -28,6 +32,8 @@ afterEach(() => {
   useSettings.setState(settings, true);
   useCharacters.setState(characters, true);
   usePlayer.setState(player, true);
+  useMisc.setState(misc, true);
+  useNpc.setState(npc, true);
 });
 
 it('只接受本批编号和新增文字，防止路径越权、指令、重复键和重复提交', () => {
@@ -93,4 +99,47 @@ it('预览后变更角色或回合即失效，无法覆盖新存档', async () =
   usePlayer.getState().setProfile({ name: '新角色' });
   expect(() => result.commit()).toThrow('已变化');
   expect(useCharacters.getState().characters.B1.skills[0].effectDetail).toBeUndefined();
+});
+
+it('自定义预设下为旧档补原著关系，过滤别名、自指和伪编号，预览后只追加缺失目标', async () => {
+  useCharacters.setState({ characters: {} });
+  useMisc.setState({ worldName: '雾港', worldTime: '入港前夜' });
+  usePlayer.getState().setProfile({ name: '叶舟' });
+  const original = 'B1:初见；C2:已决裂;青·石:失联';
+  npc.upsertNpc('C1', { name: '罗青', npcTag: '土著', onScene: true, relations: original, background: '原著中的守灯人' });
+  npc.upsertNpc('C2', { name: '桐舟', onScene: false, extra: { 别名: '阿桐' }, relations: 'B1:熟人' });
+  npc.upsertNpc('C3', { name: '周平', onScene: false, relations: '' });
+  const before = useNpc.getState().npcs;
+  const proposals: Record<string, string> = {
+    'NPC「罗青」 · 关系图谱': '桐舟:好友;阿桐:好友;青石:同门;罗青:自己;叶舟:兄长;C999:学生;林烛：师父；林烛:仇人',
+    'NPC「桐舟」 · 关系图谱': '夏沐:同门',
+    'NPC「周平」 · 关系图谱': '许暮:宿敌',
+  };
+  const spy = vi.spyOn(api, 'apiChatFallback').mockImplementation(async (_chain, messages) => {
+    const batch = JSON.parse(messages[1].content).条目 as typeof entry[];
+    const rows = batch.filter(e => proposals[e.目标]);
+    return { api: ep, content: JSON.stringify({ 细化: rows.map(e => ({ 编号: e.编号, 补充: proposals[e.目标] })) }) };
+  });
+  const result = await prepareMvuRefinement().request(signal, current, vi.fn());
+  const messages = spy.mock.calls[0][1];
+  expect(messages[0].content).toContain(custom);
+  expect(messages[0].content).toMatch(/关系图谱.*姓名:关系.*原著.*从未登场.*未来/);
+  expect(messages[1].content).not.toContain('newRelations');
+  expect(JSON.parse(messages[1].content).条目).toContainEqual(expect.objectContaining({
+    目标: 'NPC「罗青」 · 关系图谱', 原文: original,
+    依据: expect.objectContaining({ 世界: '雾港', 当前时间: '入港前夜', 背景: '原著中的守灯人', 已有编号: 'C2=桐舟' }),
+  }));
+  expect(result.preview.updates).toEqual([
+    'NPC「罗青」 · 关系图谱\n＋林烛:师父', 'NPC「桐舟」 · 关系图谱\n＋夏沐:同门', 'NPC「周平」 · 关系图谱\n＋许暮:宿敌',
+  ]);
+  expect(useNpc.getState().npcs).toBe(before);
+  result.commit();
+  expect(useNpc.getState().npcs).toEqual({
+    C1: { ...before.C1, relations: original + ';林烛:师父' },
+    C2: { ...before.C2, relations: 'B1:熟人;夏沐:同门' },
+    C3: { ...before.C3, relations: '许暮:宿敌' },
+  });
+  const again = await prepareMvuRefinement().request(signal, current, vi.fn());
+  expect(again.preview.updates).toEqual([]);
+  expect(again.preview.skipped).toHaveLength(3);
 });

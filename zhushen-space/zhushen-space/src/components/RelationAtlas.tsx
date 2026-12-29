@@ -217,7 +217,7 @@ export default function RelationAtlas({ graph, focus, onSelect, locate }: Props)
             </g>)}
           {graph.nodes.map(node => {
             const p = chart.points.get(node.id)!;
-            const title = nameOf(node) + (node.isPlayer ? '（你）' : node.ghost ? '（仅被提及）'
+            const title = nameOf(node) + (node.isPlayer ? '（你）' : node.ghost ? '（未建档）'
               : (node.isDead ? ' · 已故' : node.onScene ? ' · 在场' : ' · 离场') + ' · 好感 ' + (node.favor ?? 0))
               + (node.record?.realm ? '\n' + node.record.realm : '');
             const open = !!node.record && !!onSelect;

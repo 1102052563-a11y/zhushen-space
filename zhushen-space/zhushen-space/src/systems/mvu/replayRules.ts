@@ -1,4 +1,5 @@
 import { partyRule, presenceRule } from './castScene';
+import { npcRelationRule } from '../npcRelationRule';
 import { currencyRule } from './localCurrency';
 import { questTimeRule } from './questTime';
 import { paymentRules } from './tradePayment';
@@ -12,6 +13,7 @@ export function replayRules(rules: string) {
     rules = rules.replace(/(^  交易事件:\r?\n    type: array\r?\n    check:)(?=\r?$)/m, '$1\n' + paymentRules);
   }
   rules = rules.replace('若给截止时间，须为至少七天后的绝对世界时间。', questTimeRule)
+    .replace('关系用 B1:关系;C2:关系 格式，保留未变化关系。状态限 512 字符，关系限 240 字符。', npcRelationRule + '状态限 512 字符。')
     .replace(/在场用布尔值。正文明确本人离场[^\n]*?(?=确认死亡须正文点名)/, presenceRule)
     .replace(/队友不可直接离场。[^\n]*/, partyRule)
     .replace('本轮正文明确写出 _离场NPC 中某人本人重返现场时', '判定 _离场NPC 中某人本轮回到现场时');

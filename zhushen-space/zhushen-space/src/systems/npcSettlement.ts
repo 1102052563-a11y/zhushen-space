@@ -13,6 +13,7 @@ import { parseAllCharCommands, applyCharacterCommands, parseAllNpcCommands, appl
 import { runStateTransaction } from './stateTransaction';
 import { captureTurnValues, recordTurnChanges } from './turnChanges';
 import { takeRelationshipColumns, unawareOfPrivateEvent, type RelationshipBatch } from './npcRelationship';
+import { firstNpcRelations } from './npcCanonRelations';
 import { castNames, sceneFacts } from './mvu/castScene';
 import { keyOf } from './mvu/castFields';
 import { isTransientSummon } from './summonIdentity';
@@ -240,6 +241,7 @@ export function settleNpcEntry(result: EntryResult, turn: number, growth: Growth
     useNpc.getState().dedupeByName();
     useNpc.getState().dedupeAliasNpcs();
     applyAttrs();
+    for (const id of created) completeEntryRelations(id);
     recordTurnChanges(before, { turn, source: 'npc-entry', eventId: 'npc-entry:' + turn, reason: 'NPC 登场与离场' });
     return new Set([...created].filter(id => useNpc.getState().npcs[id]));
   });
@@ -271,6 +273,14 @@ function applyFocusDetails(reply: string, id: string, turn: number) {
 
 type Scope = (id: string) => boolean;
 type ArchiveInput = { columns: Record<string, unknown>; objects: unknown[] };
+
+// 先让新档的全部指令落地，防止覆盖本轮明确给出的剧情关系或误处理宠物。
+function completeEntryRelations(id: string) {
+  const n = useNpc.getState().npcs[id];
+  if (n?.npcTag !== '土著' || !id.startsWith('C') || isLockedKey(lkNpcField(id, 'relations'))) return;
+  const relations = firstNpcRelations(n.worldName ?? '', n.name, n.relations);
+  if (relations !== n.relations) useNpc.getState().upsertNpc(id, { relations });
+}
 
 // 部分旧预设把性别与姓名拆开，或在骨架里用 age。只读取新人物本轮明确提交的资料。
 function initialProfile(n: NpcRecord) {
@@ -370,7 +380,10 @@ export function settleNpcReply(opts: NpcReply) {
     const shorts = opts.shortCommands(reply, inScope, growth.narrative, batch);
     for (const id of created) {
       const n = useNpc.getState().npcs[id];
-      if (n && kind !== 'pet') initialProfile(n);
+      if (n && kind !== 'pet') {
+        initialProfile(n);
+        completeEntryRelations(id);
+      }
     }
     for (const [id, input] of archives) {
       const n = useNpc.getState().npcs[id];

@@ -1,4 +1,5 @@
 import { privateArchiveRule } from '../privateArchive';
+import { npcRelationRule } from '../npcRelationRule';
 import { fillScope, reconcileFill, finishAutomaticFill } from './automaticFill';
 import { npcNumberRule } from './loadoutDetails';
 import { useTeam } from '../../store/adventureTeamStore';
@@ -26,7 +27,7 @@ import { mvuRoutes, requestMvuUpdate } from './request';
 
 const heroFields = ['身份', '职业', '原职业', '头衔', '外貌基底', '体型', '性别', '种族', '种族详情', '性格', '性格详情', '背景'];
 const required = ['姓名', '身份'];
-const newcomerFields = [...required, ...npcProfileFillFields.filter(k => k !== '职业')];
+const newcomerFields = [...required, '关系', ...npcProfileFillFields.filter(k => k !== '职业')];
 
 // 只外发档案空缺、识别信息和去重所需的名称，不发送完整人物快照。
 function snapshot() {
@@ -77,7 +78,8 @@ function prompt({ data, paths }: ReturnType<typeof snapshot>) {
     '逐一检查主角和每名在场 NPC。只对上表已有空字符串使用 replace，每个字段一次。姓名和现有 NPC 的身份只用于辨认。',
     '玩家用 /主角/外观 或 /主角档案/字段。已有 NPC 用 /NPC/原编号/字段，例如 /NPC/C1/性格。只用表内原编号。外观写当前动作穿着，常驻外貌写稳定特征。体型和形态限人形、兽形、非人形，性别限男或女。',
     '仅当正文明确写出中文姓名且人物本人在场、从未建档时，才可 insert 到 /NPC/中文姓名，例如 /NPC/叶青。每人一个对象，最多六人。不能把化名、称谓、回忆、远程联系或仅提及者当作新人。',
-    '新人物的姓名取自路径，value 必填身份，禁止自编编号。可选文字字段为' + newcomerFields.slice(2).join('、') + '。文字字段均为单行纯文字。',
+    '新人物的姓名取自路径，value 必填身份，禁止自编编号。可选文字字段为' + newcomerFields.slice(3).join('、') + '。文字字段均为单行纯文字。',
+    '仅本次新建人物可在同一 value 写「关系」。' + npcRelationRule,
     '以下私密档案规则仅对本次新建的 NPC 生效。' + privateArchiveRule('mvu', data._世界),
     profileLengthRule, loadoutLengthRule, publicMvuText(npcNumberRule),
     '对已有条目逐个核对 _待详述。只在有依据时用 replace 写 /NPC/原编号/补充说明/E编号，对应同一人的 E1、E2 等。每段补充说明单独达到所列最少字数，写实际用法和局限。原效果不动，不增减战力、数值、技能或物品，不要复读原句。',

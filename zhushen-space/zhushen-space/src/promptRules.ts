@@ -4,6 +4,7 @@
 import { tagPromptTable, triggerPromptText } from './systems/combatTags';
 import { TIER_LEVEL_RANGE } from './systems/derivedStats';
 import { TRAINING_FIELDS_RULE } from './systems/trainingFields';
+import { npcRelationRule } from './systems/npcRelationRule';
 
 /** 阶位↔等级表：从 derivedStats.TIER_LEVEL_RANGE 单源生成，与前端 realmFromLevel/lvFromRealm/clampLevelToTier 永不脱节
     （要改阶位区间只改 derivedStats 一处，本表自动跟随；derivedStats.test.ts 的双向一致性测试兜底）。
@@ -847,7 +848,7 @@ export const NPC_ID_RULE = `
 【NPC 编号铁则·绝对遵守】每个 NPC 的 ID **只能是系统分配的 C 编号**（C1、C2、C3…；召唤物/怪物可用 G 编号）。
 - 新建角色一律使用 next_available_npc_id 给出的空闲 C 编号；**严禁自创** P_xxx、角色名缩写、英文代号、带下划线的 ID（如 P_Aesc / HK416 / SABER_01）当作角色 ID。
 - 引用/更新已有角色：照抄其**已分配的 C 编号**（见在场列表 / character_snapshot），不要改写法、不要另起新 ID。
-- 人际关系(第13列)引用其他角色同样只能用对方的 C 编号（如 "C2:挚友;B1:契约御主"）；B1 固定指主角。
+- 人际关系(第13列)允许填写尚未建档的人名。${npcRelationRule}
 - 非 C/G 编号会导致该角色无法被识别、属性/技能更新被静默丢弃，且无法在面板里点开，务必严格遵守。`;
 
 export const NPC_ENTRY_BIO_RULE = `

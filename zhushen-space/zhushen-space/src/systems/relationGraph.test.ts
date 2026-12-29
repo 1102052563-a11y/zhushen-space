@@ -73,6 +73,37 @@ describe('buildRelationGraph', () => {
     expect(ghosts[0].name).toBe('张三');
   });
 
+  it('两份档案可共享原著关系人，建档后同世界姓名、别名与编号指向同一档案', () => {
+    const first = mk('C1', '青岚', '阿兰·德·帕斯卡尔·艾维拉:师父;余晖:师姐', { worldName: '星港' });
+    const other = mk('C2', '白鹭', '阿兰・德・帕斯卡尔・艾维拉:导师', { worldName: '星 港' });
+    const initial = buildRelationGraph([first, other], OPTS);
+    const ghosts = initial.nodes.filter(n => n.ghost);
+    expect(ghosts).toHaveLength(2);
+    expect(ghosts.every(n => !n.onScene && !n.record)).toBe(true);
+    expect(egoSubgraph(initial, 'C1', 2).nodes.some(n => n.id === 'C2')).toBe(true);
+
+    const mentor = mk('C3', '阿兰德帕斯卡尔艾维拉|男', 'C1:弟子', { worldName: '星港' });
+    const senior = mk('C4', '苏晓', '', { worldName: '星港', extra: { 别名: '余晖、晨光' } });
+    const later = buildRelationGraph([first, other, mentor, senior], OPTS);
+    expect(later.nodes.some(n => n.ghost)).toBe(false);
+    expect(later.edges).toHaveLength(3);
+    expect(later.edges).toContainEqual(expect.objectContaining({ a: 'C1', b: 'C3', ab: '师父', ba: '弟子' }));
+    expect(later.edges).toContainEqual(expect.objectContaining({ a: 'C1', b: 'C4', ab: '师姐' }));
+  });
+
+  it('不同世界的同名关系人保持独立，存在歧义时不猜测档案', () => {
+    const one = mk('C1', '青岚', '林秋:姐姐', { worldName: '星港' });
+    const two = mk('C2', '白鹭', '林秋:妹妹', { worldName: '云城' });
+    const third = mk('C3', '林秋', '', { worldName: '云城' });
+    expect(buildRelationGraph([one, two], OPTS).nodes.filter(n => n.ghost)).toHaveLength(2);
+    const graph = buildRelationGraph([one, two, third], OPTS);
+    expect(graph.nodes.filter(n => n.ghost)).toHaveLength(1);
+    expect(graph.edges).toContainEqual(expect.objectContaining({ a: 'C2', b: 'C3', ab: '妹妹' }));
+    const ambiguous = buildRelationGraph([two, third, { ...third, id: 'C4' }], OPTS);
+    expect(ambiguous.nodes.filter(n => n.ghost)).toHaveLength(1);
+    expect(ambiguous.edges).toHaveLength(1);
+  });
+
   it('AI 直书主角姓名时并到 B1，不另开 ghost', () => {
     const g = buildRelationGraph([mk('C1', '苏晓', '林越:契约同伴')], OPTS);
     expect(g.nodes.some((n) => n.ghost)).toBe(false);

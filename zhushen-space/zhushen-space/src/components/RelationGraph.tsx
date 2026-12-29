@@ -42,14 +42,14 @@ function Connections({ graph, focus, locate, onSelect }: {
   graph: Graph; focus: RelNode; locate(id: string): void; onSelect?: (id: string) => void;
 }) {
   const links = useMemo(() => linksOf(graph, focus), [graph, focus]);
-  const status = focus.isPlayer ? '主角' : focus.ghost ? '仅被提及' : focus.isDead ? '已故' : focus.onScene ? '在场' : '离场';
+  const status = focus.isPlayer ? '主角' : focus.ghost ? '未建档' : focus.isDead ? '已故' : focus.onScene ? '在场' : '离场';
   return <aside className="rg-inspector" aria-label="关系明细">
     <div className="rg-identity">
       <label>
         <NpcGlyph name="graph" size={16}/>
         <select aria-label="选择关系中心" value={focus.id} onChange={e => locate(e.target.value)}>
           {graph.nodes.map(n => <option key={n.id} value={n.id}>
-            {nameOf(n)}{n.isPlayer ? '（你）' : n.ghost ? '（仅提及）' : ''}
+            {nameOf(n)}{n.isPlayer ? '（你）' : n.ghost ? '（未建档）' : ''}
           </option>)}
         </select>
       </label>
@@ -66,6 +66,7 @@ function Connections({ graph, focus, locate, onSelect }: {
           <button type="button" onClick={() => locate(node.id)} aria-label={'聚焦' + nameOf(node)}>
             <i style={{ color: edgeColor((relation ?? favor)!) }} aria-hidden="true" />
             <span><b>{nameOf(node)}</b>
+              {node.ghost && <em>未建档</em>}
               {favor && <em style={{ color: edgeColor(favor) }}>好感 {value > 0 && '+'}{value}</em>}
               {out && <small>{out === back ? '彼此' : nameOf(focus) + '眼中'} · {out}</small>}
               {back && back !== out && <small>{nameOf(node)}眼中 · {back}</small>}
@@ -87,13 +88,13 @@ export function RelationGraphView({
   const [chosen, choose] = useState('');
   const graph = useMemo(() => {
     const records = Object.values(npcs).filter(r => r && hasRealNpcName(r));
-    // 筛选发生在建图之后，避免被隐藏的档案变成同名的“仅提及”节点。
+    // 先建图再筛选，避免把隐藏的档案误当成尚未建档的人物。
     const full = buildRelationGraph(records, { playerName, playerTier, favorEdges, showIsolated, centerId });
     const allowed = new Set(records.filter(r => r.id === centerId ||
       ((includePets || !isPetLike(r)) && (!onlyOnScene || (r.onScene && !r.archived)))).map(n => n.id));
     if (includePlayer) allowed.add(PLAYER_NODE_ID);
-    const edges = full.edges.filter(e => (allowed.has(e.a) || e.a.startsWith('ghost:')) &&
-      (allowed.has(e.b) || e.b.startsWith('ghost:')));
+    const visibleTarget = (id: string) => allowed.has(id) || (!onlyOnScene && id.startsWith('ghost:'));
+    const edges = full.edges.filter(e => visibleTarget(e.a) && visibleTarget(e.b));
     const linked = new Set(edges.flatMap(e => [e.a, e.b]));
     const nodes = full.nodes.filter(n => linked.has(n.id) || (allowed.has(n.id) &&
       (n.isPlayer || showIsolated || n.id === centerId)));
@@ -107,7 +108,7 @@ export function RelationGraphView({
       {lone ? <div className="rg-quiet">
         <NpcGlyph name="graph" size={38}/>
         <strong>{focus ? nameOf(focus) + ' · 暂无关系连线' : '暂无可绘制的关系连线'}</strong>
-        <span>{centerId ? '人物之间的关系会随剧情记录在这里。' : '可开启「含独立角色」查看没有连线的档案。'}</span>
+        <span>{centerId ? '这里会显示原著和当前剧情中的人物关系。' : onlyOnScene ? '关闭「只看在场」可查看其他人物的关系。' : '可开启「含独立角色」查看没有连线的档案。'}</span>
       </div> : <>
         <RelationAtlas key={focus.id + ':' + graph.nodes.length} graph={graph} focus={focus} onSelect={onSelect} locate={choose} />
         <Connections graph={graph} focus={focus} locate={choose} onSelect={onSelect} />
@@ -120,7 +121,7 @@ export function RelationLegend({ favorEdges }: { favorEdges?: boolean }) {
   return <div className="rg-key" aria-label="关系图例">
     {REL_LEGEND.map(l => <span key={l.kind}><i style={{ color: REL_COLOR[l.kind] }}/>{l.label}</span>)}
     {favorEdges && <span title="好感 ≥60 或 ≤-60"><i className="rg-dashed"/>|好感| ≥60</span>}
-    <span><i className="rg-ghost"/>仅被提及</span>
+    <span title="未建档的人物也可以有原著关系"><i className="rg-ghost"/>未建档</span>
   </div>;
 }
 

@@ -7,6 +7,7 @@ import { clampDispositionDelta, DISP_AXES, DISP_DEFAULT, DISP_TURN_CAP, DISP_TUR
 import { castNames } from './mvu/castScene';
 import { keyOf } from './mvu/castFields';
 import { scopeOfNpc, sameWorld } from './worldScope';
+import { createRelationResolver, normalizeRelationName } from './relationTargets';
 
 export type RelationAxis = DispAxis | 'favor';
 type Proposal = Partial<Record<RelationAxis, number>>;
@@ -89,9 +90,14 @@ export function unawareOfPrivateEvent(n: NpcRecord, narrative: string) {
 }
 
 // 旧档有姓名、编号或自由文字。只覆盖本次出现的分段，保留原有顺序和未涉及的关系。
-export function mergeRelations(old: string, update: string) {
-  const rows = (text: string) => (text ?? '').split(/[;；]/).map(s => s.trim()).filter(Boolean);
-  const id = (entry: string) => /^([^:：]+)[:：]/.exec(entry)?.[1].trim();
+export function mergeRelations(old: string, update: string, source?: NpcRecord) {
+  const rows = (text: string) => (text ?? '').split(/[;；\n]/).map(s => s.trim()).filter(Boolean);
+  // 未登场时按姓名记录，建档后模型会改用编号。两种写法指向同一人时就地更新。
+  const resolve = source && createRelationResolver(Object.values(useNpc.getState().npcs), usePlayer.getState().profile.name);
+  const id = (entry: string) => {
+    const target = /^([^:：]+)[:：]/.exec(entry)?.[1].trim();
+    return target && (resolve?.(target, source) ?? normalizeRelationName(target));
+  };
   const parts = rows(old);
   for (const entry of rows(update)) {
     const key = id(entry);
@@ -119,7 +125,7 @@ export function takeRelationshipColumns(n: NpcRecord, data: Record<string, unkno
       const original = batch.observed?.[n.id];
       if (isLockedKey(lkNpcField(n.id, 'relations')) || typeof raw !== 'string' || unawareOfPrivateEvent(n, narrative) ||
           (original && original.relations !== n.relations)) delete cols[col];
-      else cols[col] = mergeRelations(n.relations, raw);
+      else cols[col] = mergeRelations(n.relations, raw, n);
       continue;
     }
     const key = col === '15' ? 'favor' : Object.hasOwn(DISPOSITION_COLS, col) ? DISPOSITION_COLS[col] : undefined;

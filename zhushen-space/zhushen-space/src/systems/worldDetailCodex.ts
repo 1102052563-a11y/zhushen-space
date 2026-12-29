@@ -95,6 +95,15 @@ function bulletsOf(block: string): string[] {
   return out;
 }
 
+/** 保留人物描述的分栏，供关系图谱只取关系栏。 */
+export function mainCharacterRows(plot: string) {
+  return bulletsOf(sectionOf(plot, '主要人物')).map(line => {
+    const cut = line.search(/[｜|]/);
+    const names = splitName(cut < 0 ? line : line.slice(0, cut));
+    return { ...names, body: cut < 0 ? '' : line.slice(cut + 1) };
+  });
+}
+
 /**
  * 解析一个世界的 `·剧情` 全文 → 悬浮词条。
  * @param plot 世界详情 `·剧情` 正文
@@ -117,10 +126,7 @@ export function parseWorldDetailCodex(plot: string, worldName: string): WorldCod
   };
 
   // ① 主要人物：`- **名（别名）**｜描述`
-  for (const line of bulletsOf(sectionOf(plot, '主要人物'))) {
-    const cut = line.search(/[｜|]/);
-    const { name, aliases } = splitName(cut < 0 ? line : line.slice(0, cut));
-    const body = cut < 0 ? '' : line.slice(cut + 1);
+  for (const { name, aliases, body } of mainCharacterRows(plot)) {
     push('wchar', name, [...aliases, ...inlineAliases(body)], toLines(body));
   }
 

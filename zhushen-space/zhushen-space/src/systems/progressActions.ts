@@ -146,7 +146,7 @@ export function createProgressActions(ctx: Session) {
       setConfirmAction({
         title: '细化 MVU 变量',
         desc: '将用 MVU API 分 ' + plan.batches + ' 批检查当前存档的 ' + plan.count +
-          ' 项描述，包含早先回合的技能、装备和人物等。可能产生接口费用。只追加说明，保留原结算和数值。生成后可预览或取消。',
+          ' 项资料，包括技能、装备、人物描述和关系图谱。可补充未登场的原著人物关系，保留已有关系、结算和数值。可能产生接口费用。生成后可预览或取消。',
         run() {
           void turns.run('profiles', async () => {
             if (!current()) throw Error(changed);
@@ -163,14 +163,14 @@ export function createProgressActions(ctx: Session) {
             if (!result || !current()) return;
             const count = result.preview.updates.length;
             if (!count) {
-              setConfirmAction({ title: '未新增细化说明', desc: '已检查 ' + plan.count +
-                ' 项描述，模型未提供可追加的新内容。' + (result.preview.skipped.length
+              setConfirmAction({ title: '没有新增内容', desc: '已检查 ' + plan.count +
+                ' 项资料，模型未提供可追加的新内容。' + (result.preview.skipped.length
                   ? '已过滤 ' + result.preview.skipped.length + ' 项重复或不符合要求的内容。' : '') + '原存档保持不变。', run() {} });
               return;
             }
             setConfirmAction({
               title: '预览 MVU 细化', preview: result.preview,
-              desc: '已检查 ' + plan.count + ' 项，拟追加 ' + count + ' 条说明。确认后写入当前存档，不增加回合。重 Roll 本楼会回退这些说明。',
+              desc: '已检查 ' + plan.count + ' 项，拟补充 ' + count + ' 项。确认后写入当前存档，不增加回合。重 Roll 本楼会回退这些补充。',
               run() {
                 void turns.run('profiles', async () => {
                   if (!current() || !await saves.beforeChange() || !current()) throw Error(changed);

@@ -90,6 +90,15 @@ it('独立请求仅含档案空缺，主角与在场人物补全不重算数值�
   expect(Object.values(useNpc.getState().npcs).filter(n => n.name === '林川')).toHaveLength(1);
 });
 
+it('补档新建人物可写原著姓名关系，未登场的关系对象不另建档', async () => {
+  const 关系 = 'B1:初识;林秋:妹妹;周远:恩师';
+  const { send } = reply([add('林川', { 关系 })]);
+  await fill();
+  expect(send.mock.calls[0][1][0].content).toContain('未登场');
+  expect(useNpc.getState().npcs.C3.relations).toBe(关系);
+  expect(Object.values(useNpc.getState().npcs).map(n => n.name)).not.toContain('周远');
+});
+
 it('空补丁成功，不触发写入事务', async () => {
   useNpc.getState().upsertNpc('C1', { onScene: false });
   const transaction = vi.spyOn(tx, 'runStateTransaction');

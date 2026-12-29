@@ -1,4 +1,5 @@
 import { captureRule, castRules, companionRule, npcDetailRule, tierRule } from './cast';
+import { npcRelationRule } from '../npcRelationRule';
 import { fullNpcTier, npcTier } from './npcTier';
 import { partyRule, presenceRule } from './castScene';
 import { entries, object, type Row } from './contextRows';
@@ -25,7 +26,8 @@ export function npcGuide(part: string, detailed: boolean, tiered = false, quiet 
   if (lines[0] !== '  NPC:' || !wear) return part;
   if (detailed) return castRules(wear.includes('允许 NPC'), true).split(/\n(?=  [^\s:]+:)/u)[0];
   return section(
-    '核对姓名和原编号，只改本人知情且实际变化的字段，如 replace /NPC/C1/好感度。关系文字、好感、四轴独立判断，初印象缺省由本地声誉计算。锁定项、下划线字段、已有姓名、身份、主人、类别和上限只读。好感度 -100 至 100，HP、EP 为 0 至上限的整数。关系用 B1:关系;C2:关系，保留未变部分。',
+    '核对姓名和原编号，只改本人知情且实际变化的字段，如 replace /NPC/C1/好感度。关系文字、好感、四轴独立判断，初印象缺省由本地声誉计算。锁定项、下划线字段、已有姓名、身份、主人、类别和上限只读。好感度 -100 至 100，HP、EP 为 0 至上限的整数。',
+    npcRelationRule,
     presenceRule + partyRule + '确认死亡才写状态为已死亡，濒死和失联不算。',
     '互动时补已明确的档案，外观按动作|穿着|位置|身段|样貌，区别常驻外貌。核对位置、动机、目标、关系、状态与战斗中。契约者编号只补一次。信任、尊重、情欲、沉沦为 0 至 100，通常每轮至多变动 8 点，沉沦 5 点。临时加成不改基础属性。',
     '本人名下物品、技能、限时状态按编号，天赋、称号按名称。逐条 insert /NPC/C1/物品/- 等，禁止整表覆盖、同名重发和补发 _已初始化空栏。穿脱改槽位，用尽数量归零。明确失去才将技能遗忘、天赋或称号移除、状态解除设为 true。每人每轮至多一条不重复的重要经历，填描述，记忆填内容。',

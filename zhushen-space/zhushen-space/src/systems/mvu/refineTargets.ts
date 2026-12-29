@@ -7,7 +7,9 @@ import { useNpc, type NpcOwnedItem } from '../../store/npcStore';
 import { usePlayer, type StatusEffect } from '../../store/playerStore';
 import { useVariables } from '../../store/variableStore';
 import { isPetLike } from '../petEvolution';
+import { createRelationResolver, isRelationName, normalizeRelationName } from '../relationTargets';
 import { availableMvuNpc } from './cast';
+import { castName, castNames } from './castScene';
 import { object, type Row } from './contextRows';
 import { buildMvuSnapshot } from './snapshot';
 import { snapshotConflict } from './snapshotGuard';
@@ -18,6 +20,8 @@ export interface RefineEntry {
   原文: string;
   依据: Row;
   最多字数: number;
+  // 仅本地预览与提交时使用，序列化请求不会包含函数或人物表。
+  newRelations?: (text: string) => string;
 }
 
 function mapList<T>(rows: T[], update: (source: T) => T) {
@@ -36,13 +40,34 @@ function facts(data: Row): Row {
     typeof v === 'string' && !!v.trim() && !/^data:/i.test(v)).map(([k, v]) => [k, String(v).slice(0, 600)]));
 }
 
-// 只枚举明确允许追加的展示字段。编号由本地分配，返回值不能指定路径、属性名或存档 ID。
+// 只补完整的新分段。姓名、别名和档案编号使用图谱自身的匹配规则，保留剧情已改写的关系。
+function missingRelations(text: string, room: number, existing: string[], key: (name: string) => string) {
+  const seen = new Set(existing.map(key));
+  let result = '';
+  for (const part of text.split(/[;；]/)) {
+    const fields = part.split(/[:：]/).map(v => v.trim());
+    const [name, label] = fields;
+    if (fields.length !== 2 || !label || !isRelationName(name) ||
+        /^(?:[BCG]\d+|主角|玩家|本人|自己|未知|不详|姓名|某人|无)$/iu.test(name) ||
+        /^(?:未知|不详|关系|无)$|[\p{N}%％+＋]/u.test(label)) continue;
+    const target = key(name);
+    if (!target || seen.has(target)) continue;
+    const segment = (result ? ';' : '') + name + ':' + label;
+    if (result.length + segment.length > room) continue;
+    seen.add(target);
+    result += segment;
+  }
+  return result;
+}
+
+// 只枚举明确允许追加的字段。编号由本地分配，返回值不能指定路径、属性名或存档 ID。
 // 两遍遍历使用同一套映射。提交时从最新对象创建浅副本，等待期间补完的图片等不会丢失。
 export function refinementScope(additions = new Map<number, string>()) {
   const player = usePlayer.getState().profile;
   const world = useMisc.getState();
   const npcs = useNpc.getState().npcs;
   const cast = Object.entries(npcs).filter(([id, n]) => id === n.id && availableMvuNpc(n));
+  const resolve = createRelationResolver(Object.values(npcs), player.name);
   // 不使用正文的精简窗口。把本世界仍可寻址的角色一并纳入冲突检测，不发出整份快照。
   const snapshot = buildMvuSnapshot(cast.map(([id]) => id).join(' '));
   const { data } = snapshot;
@@ -136,6 +161,23 @@ export function refinementScope(additions = new Map<number, string>()) {
     loadout(id, owner);
     let next = n;
     const info = { 职业: n.profession, 阶位: n.realm, 性格: n.personality, 常驻外貌: n.baseAppearance, 背景: n.background };
+    const original = n.relations ?? '';
+    const separator = original && !/[;；]\s*$/.test(original) ? ';' : '';
+    const room = 240 - original.length - separator.length;
+    if (!isPetLike(n) && !pinned('relations') && room >= 3 && !/^data:/i.test(original)) {
+      const number = entries.length + 1;
+      const ids = original.split(/[;；\n]/).map(part => part.split(/[:：]/)[0].trim());
+      const known = ids.filter(target => /^[CG]\d+$/.test(target) && npcs[target] && availableMvuNpc(npcs[target]))
+        .map(target => target + '=' + castName(npcs[target])).join('、');
+      const key = (name: string) => resolve(name, n) || normalizeRelationName(name);
+      const newRelations = (text: string) => missingRelations(text, room, ['B1', id, ...castNames(n), ...ids], key);
+      entries.push({ 编号: number, 目标: owner + ' · 关系图谱', 原文: original, 最多字数: room, newRelations,
+        依据: facts({ 世界: n.worldName || world.worldName, 当前时间: world.worldTime, 身份: n.title,
+          背景: n.background, 职业: n.profession, 当前动机: n.motiveNow, 已有编号: known }) });
+      const update = additions.get(number);
+      const more = update && newRelations(update);
+      if (more) next = { ...next, relations: original + separator + more };
+    }
     for (const [key, label] of [
       ['personality', '性格'], ['background', '背景'], ['appearanceDetail', '外貌详情'], ['motiveNow', '当前动机'],
       ['shortGoal', '短期目标'], ['longGoal', '长期目标'], ['principles', '原则底线'], ['selfNarration', '自述'],

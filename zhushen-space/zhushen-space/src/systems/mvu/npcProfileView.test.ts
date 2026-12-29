@@ -107,6 +107,8 @@ it.each([true, false])('原生模式 %s，联合及独立结算在完整和精�
     const active = { ...policy, options: { ...policy.options, compactProtocol } };
     for (const [phase, story] of [['随正文', ''], ['独立更新', '一名陌生店员自称云禾。']] as const) {
       const { prompt } = projectMvuContext(base, '原地休息。', story, phase, active, { json: !!story });
+      expect(prompt).toContain('原著人物首次建档必须');
+      expect(prompt).toContain('未登场、正文未提及也要写');
       expect(prompt).toContain('每名新 NPC 至少2件不同名的可穿戴装备');
       expect(prompt).toContain('核心和主要人物至少3件装备、3个技能、2个天赋');
     }

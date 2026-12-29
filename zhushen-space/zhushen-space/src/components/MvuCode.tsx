@@ -316,7 +316,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
       onClick={refining.stop}>停止细化</button> :
       canOperate && !pending && (hasCode || hasApplied) && <button type="button"
         className="min-h-10 shrink-0 rounded-r-lg border-l border-edge bg-god/5 px-3 font-medium text-god hover:bg-god/10 disabled:cursor-not-allowed disabled:opacity-40"
-        title={onRefine ? '使用 MVU API 细化当前全部可补充的描述，预览后再应用' : '请先完成当前操作并启用单机 MVU'}
+        title={onRefine ? '使用 MVU API 细化描述、补充原著人物关系，预览后再应用' : '请先完成当前操作并启用单机 MVU'}
         disabled={!onRefine || editing || !!failure?.recoveryIncomplete} onClick={() => onRefine?.(id)}>细化</button>}
     </div>
     {!expanded && canOperate && canRetryMissing && !hasApplied && !blockReason && !failure?.recoveryIncomplete && (
@@ -328,7 +328,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     )}
     <div hidden={!expanded} id={hintId + '-body'} className="border-t border-edge">
     {!!refined.length && <details className="border-b border-edge px-3 py-2">
-      <summary className="cursor-pointer py-1 text-god">最近细化 · 已追加 {refined.length} 条说明</summary>
+      <summary className="cursor-pointer py-1 text-god">最近细化 · 已补充 {refined.length} 项</summary>
       <ul className="max-h-[40vh] divide-y divide-edge overflow-y-auto">
         {refined.map((text, i) => <li key={i} className="whitespace-pre-wrap py-2 leading-relaxed [overflow-wrap:anywhere]">{text}</li>)}
       </ul>

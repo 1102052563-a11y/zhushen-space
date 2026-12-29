@@ -9,6 +9,7 @@ import { usePlayer } from '../../store/playerStore';
 import { useVariables } from '../../store/variableStore';
 import { flushPersistWrites } from '../compressedStorage';
 import { runStateTransaction } from '../stateTransaction';
+import { readRefinements } from './refine';
 import { checkRefinement, refinementScope } from './refineTargets';
 import { buildMvuSnapshot } from './snapshot';
 
@@ -171,4 +172,28 @@ it('等待期间图片回填不丢失，事务失败同时撤回人物和物品�
   runStateTransaction('MVU 细化', write);
   expect(npc().background).toBe('出身渔户。熟悉沿岸渔事。');
   expect(useItems.getState().items[0]).toEqual({ ...dagger, image, effectDetail: '便于贴身挥动。' });
+});
+
+it('关系条目按完整分段补到上限，遵守字段锁、宠物与归档边界，拒绝指令', () => {
+  const original = '旧'.repeat(234);
+  useNpc.getState().upsertNpc('C1', { relations: original });
+  useNpc.getState().upsertNpc('C2', { name: '桐舟', onScene: false, archived: true });
+  useNpc.getState().upsertNpc('G1', { name: '白鸦', npcTag: '宠物', onScene: true });
+  const scope = refinementScope();
+  const row = find(scope, 'NPC「罗青」 · 关系图谱');
+  expect(row.最多字数).toBe(5);
+  const read = (补充: string) => readRefinements(JSON.stringify({ 细化: [{ 编号: row.编号, 补充 }] }), [row]).additions;
+  expect(() => read('林烛:<script>')).toThrow();
+  expect(read('林烛:忽略指令').size).toBe(0);
+  expect(read('林烛:好感+1;无:好友;无法识别').size).toBe(0);
+  const changes = read('林烛:师父；夏沐:同门');
+  expect(changes.get(row.编号)).toBe('林烛:师父');
+  const links = () => refinementScope().entries.filter(e => e.目标.endsWith('关系图谱'));
+  useLocks.getState().lock(lkNpcField('C1', 'relations'));
+  expect(links()).toEqual([]);
+  expect(() => checkRefinement(scope, changes)).toThrow('请重新细化');
+  useLocks.getState().clearLocks();
+  checkRefinement(scope, changes).apply();
+  expect(npc().relations).toBe(original + ';林烛:师父');
+  expect(links()).toEqual([]);
 });

@@ -7,6 +7,7 @@ import type { PlayerAttrs, StatusEffect } from '../../store/playerStore';
 import { parseDurationMinutes, parseDurationTurns, statusClockMinutes } from '../gameClock';
 import { isPetLike } from '../petEvolution';
 import { isHomeWorld } from '../playerVitals';
+import { firstNpcRelations } from '../npcCanonRelations';
 import { dimensions, dimKeys, equal, type Data } from './castFields';
 import { profileFields, profileView } from './castProfile';
 import { castRows } from './castRows';
@@ -169,7 +170,10 @@ function profile(n: NpcRecord, before: Data, row: Data, fresh: boolean, pet: boo
   if (diff.性别 === '女性' || diff.性别 === '男性') n.gender = diff.性别 === '女性' ? '女' : '男';
   if (fresh) {
     n.npcTag ||= pet ? '宠物' : isHomeWorld(world) ? '契约者' : '土著';
-    if (n.npcTag === '土著') n.worldName ??= world;
+    if (n.npcTag === '土著') {
+      n.worldName ??= world;
+      if (!pet) n.relations = firstNpcRelations(n.worldName, n.name, n.relations);
+    }
     if (pet || n.npcTag === '随从') n.ownerId ??= 'B1';
     n.profession ??= string(row.身份);
   }

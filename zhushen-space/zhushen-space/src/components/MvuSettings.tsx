@@ -23,7 +23,7 @@ function MvuRefineSettings({ disabled }: { disabled: boolean }) {
   const custom = !!mvuRefineOverride(prompt);
   return <fieldset className="pref-card pref-variable-mode" disabled={disabled}>
     <h3>MVU 细化预设</h3>
-    <p>在最新回复的「MVU 结算」中点「细化」，逐项丰富当前存档中已有的技能、装备、人物等描述。共用 MVU API，变量较多时会分批请求，可能产生额外费用。</p>
+    <p>在最新回复的「MVU 结算」中点「细化」，可丰富技能、装备、人物等描述，也可补充未登场的原著人物关系。已有关系会保留。共用 MVU API，变量较多时会分批请求，可能产生额外费用。</p>
     <details>
       <summary>编辑细化提示词 · {custom ? '已自定义' : '内置默认'}</summary>
       <p>修改后自动保存，仅用于细化。只需说明希望补充的细节，系统会保留原文并指定输出格式。留空恢复默认。</p>

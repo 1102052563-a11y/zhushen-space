@@ -122,7 +122,12 @@ function scopedNpcRule(entry: NpcPresetEntry, allowPrivate: boolean): string {
     // 原预设把画像提示也放在这组，所有角色都需要这条公开规则。
     if (identifier === 'npc-columns-nsfw') return content.match(/^\| 19 \| 画像提示 .*$/m)?.[0] ?? '';
   }
-  return currentNpcPrivacyRule(content);
+  // 兼容内置预设和已保存的旧副本，沿用原来的编号校验，只放开第 13 列的姓名目标。
+  return currentNpcPrivacyRule(content)
+    .replace('更新人物关系时，必须只使用「现有角色ID列表」中已存在的角色ID',
+      '第13列已建档者只用「现有角色ID列表」的原编号，未建档者只写姓名')
+    .replaceAll('格式"角色ID:关系"', '格式"角色ID:关系"或"未建档姓名:关系"')
+    .replace('"13":"B1:陌生人", "15":0', '"13":"B1:陌生人;林秋:妹妹;周远:师父", "15":0');
 }
 
 export function buildNpcPhaseSystemPrompt(
@@ -154,7 +159,7 @@ export function buildNpcPhaseSystemPrompt(
     .map((e) => fillVars(scopedNpcRule(e, allowPrivate), vars))
     .filter(Boolean)
     .join('\n\n')
-    + '\n只报本人知情且实际改变的关系或数值。关系文字、好感和四项态度分别判断，同一维度只报一次，初次印象缺省由本地声誉计算。'
+    + '\n首次建档在第13列写全已有主要关系，后续只报本人知情且实际改变的关系或数值。关系文字、好感和四项态度分别判断，同一维度只报一次，初次印象缺省由本地声誉计算。'
     + '\n\n' + NARRATIVE_FIRST_RULE + '\n' + BUFF_AS_STATUS_RULE + '\n' + NPC_AGE_RULE + '\n' + TALENT_NO_CAP_RULE + '\n' + TITLE_DIVERSITY_RULE + '\n' + NPC_DEAD_EXCLUDE_RULE + '\n' + NPC_ID_RULE + '\n' + SKILL_TALENT_NOTE_RULE + '\n' + NPC_SKILL_KEEP_RULE + '\n' + ITEM_GRANTED_SKILL_RULE + '\n' + SKILL_STABILITY_RULE + '\n' + SKILL_COMBAT_TAG_RULE + '\n' + NPC_REVIEW_TAG_RULE +'\n' + NPC_TEAM_AFFILIATION_RULE + '\n' + TIER_RULE + '\n' + IMAGE_TAGS_RULE + '\n' + HPEP_NARRATIVE_ONLY_RULE + '\n' + POINTS_NARRATIVE_RULE + '\n' + getPrompt('ATTR_POWER_CODEX', ATTR_POWER_CODEX) + '\n' + NPC_ATTR_GEN_RULE + '\n' + ATTR_SANITY_RULE + '\n' + ATTR_CAP_RULE + '\n' + STATUS_FORMAT_RULE + '\n' + STATUS_COUNTDOWN_TURN_RULE + '\n' + NPC_TIER_LOADOUT_RULE + '\n' + SKILL_TALENT_ATTR_CAP_RULE + '\n' + FIRST_UPDATE_COMPLETE_RULE + '\n' + EVO_EXACT_REF_RULE + '\n' + SKILL_TALENT_GUIDE + '\n' + getPrompt('NPC_COT_RULE', NPC_COT_RULE) + '\n' + ANTI_OMNISCIENCE_RULE + '\n' + getPrompt('NPC_DECENTER_RULE', NPC_DECENTER_RULE) + (targets ? (petTail ? '' : targets.map(r => infoReachInjection(r.id, targets)).join('')) : infoReachInjection(charId)) + '\n' + NATIVE_LIFE_LOCAL_RULE + '\n' + getPrompt('NPC_INDEPENDENCE_RULE', NPC_INDEPENDENCE_RULE) + '\n' + getPrompt('DISPOSITION_STAGE_RULE', DISPOSITION_STAGE_RULE) + '\n' + DISPOSITION_DELTA_RULE + '\n' + getPrompt('NPC_SHIFT_GUARD_RULE', NPC_SHIFT_GUARD_RULE) + '\n' + getPrompt('NPC_INNER_VOICE_RULE', NPC_INNER_VOICE_RULE) + causalWeightInjection() + worldLoreEvoInjection()
     // 门控：仅当该 NPC 已有背景、却还没第一人称自述时，才追加"生成自述"规则（一次性·省 token）
     + (rec && rec.background && !rec.selfNarration ? '\n' + getPrompt('NPC_SELF_NARRATION_RULE', NPC_SELF_NARRATION_RULE) : '')

@@ -86,6 +86,16 @@ describe('socialCircle · 跳数与信息传播（可判定的防超距）', () 
     expect(v.hops).toBeLessThanOrEqual(MAX_INFO_HOPS_SAME_CIRCLE);
   });
 
+  it('共用未建档的原著关系人不能形成社交圈或传递消息', () => {
+    const ns = [node('甲一'), node('乙二'), node('ghost:老师', '老师', { ghost: true })];
+    const es = [edge('甲一', 'ghost:老师'), edge('乙二', 'ghost:老师')];
+    const circles = detectCircles(ns, es);
+    expect(circles).toEqual([]);
+    expect(buildCircleInjection(circles, '甲一到了')).toEqual([]);
+    expect(hops(ns, es, '甲一', '乙二')).toBe(Infinity);
+    expect(canKnowAbout(ns, es, circles, '甲一', '乙二').ok).toBe(false);
+  });
+
   it('⚠ 无链路 → 拒绝，且措辞点明"对他而言根本不存在"', () => {
     const cs = detectCircles(NODES, EDGES);
     const v = canKnowAbout(NODES, EDGES, cs, '甲一', '丁四');

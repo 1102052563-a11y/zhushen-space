@@ -6,7 +6,8 @@ import { getMvuNumbers } from '../systems/mvu/abilityNumbers';
 import type { CombatStatBlock } from '../store/combatStore';
 import { NpcGlyph, NpcFace, NpcFavor } from './NpcVisuals';
 import { useState, useRef, useEffect, lazy, Suspense, createContext, useContext, type ReactNode } from 'react';
-import { useNpc, type NpcRecord } from '../store/npcStore';
+import { hasRealNpcName, useNpc, type NpcRecord } from '../store/npcStore';
+import { createRelationResolver, isRelationName, PLAYER_NODE_ID } from '../systems/relationTargets';
 import { PRIVATE_KEYS } from '../systems/privateCols';
 import { canUsePrivateArchive, isPrivateArchiveKey } from '../systems/privateArchive';
 import LitePrivateArchive from './LitePrivateArchive';
@@ -551,7 +552,7 @@ function NpcEditForm({ npc, onDone }: { npc: NpcRecord; onDone: () => void }) {
       </Section>
 
       <Section title="关系 · 背景">
-        <ERow label="人际关系（第13列）" hint="格式 B1:关系;C2:关系"><textarea rows={2} className={EDIT_INP} value={f.relations} onChange={(e) => set({ relations: e.target.value })} /></ERow>
+        <ERow label="人际关系（第13列）" hint="未建档人物直接写姓名，如 林青:师父;C2:同伴;B1:旧识"><textarea rows={2} className={EDIT_INP} value={f.relations} onChange={(e) => set({ relations: e.target.value })} /></ERow>
         <ERow label="背景 / 简介（第10列）"><textarea rows={4} className={EDIT_INP} value={f.background} onChange={(e) => set({ background: e.target.value })} /></ERow>
       </Section>
 
@@ -1769,6 +1770,10 @@ function TraitTab({ traits, charId, readOnly, fusion }: { traits: ReturnType<typ
 
 /* ────────── 关系 ────────── */
 function RelationTab({ npc, list, onSelect }: { npc: NpcRecord; list: NpcRecord[]; onSelect: (id: string) => void }) {
+  const playerName = usePlayer(s => s.profile.name);
+  const npcs = useNpc(s => s.npcs);
+  const records = useContext(NpcPreviewContext) ? list : Object.values(npcs).filter(hasRealNpcName);
+  const resolve = createRelationResolver(records, playerName);
   // 防御：relations 可能被 AI 误写成对象 → String 后是 "[object Object]"，过滤掉；支持半/全角分隔符
   const raw = typeof npc.relations === 'string' ? npc.relations : String(npc.relations ?? '');
   const rels = raw.split(/[;；\n]+/).map((s) => s.trim())
@@ -1777,15 +1782,13 @@ function RelationTab({ npc, list, onSelect }: { npc: NpcRecord; list: NpcRecord[
       const ci = pair.search(/[:：]/);
       const tid = ci >= 0 ? pair.slice(0, ci).trim() : '';
       const rel = ci >= 0 ? pair.slice(ci + 1).trim() : pair;
-      // 左侧能解析到真实角色（或主角 B1）才作结构化可跳转条目——不限于 C1/G2 形态，
-      // AI 自创的 P_Aesc 等只要档案里确有该 ID 也能点进去；解析不到的悬空引用按描述行显示。
-      const structured = tid === 'B1' || list.some((x) => x.id === tid);
-      return { tid, rel, structured, raw: pair };
+      const id = resolve(tid, npc);
+      const name = id === PLAYER_NODE_ID ? `${playerName || '主角'}（你）` : records.find(r => r.id === id)?.name ?? tid;
+      return { id, name, rel, structured: !!id || (!!rel && isRelationName(tid)), raw: pair };
     });
-  const nameOf = (id: string) => id === 'B1' ? `${usePlayer.getState().profile.name || '主角'}（你）` : (list.find((r) => r.id === id)?.name ?? id);
   return (
     <div>
-    <Section title="关系图谱" hint="以该角色为中心 · 点其他角色可跳转">
+    <Section title="关系图谱" hint="含原著关系 · 点已建档人物查看档案">
       <Suspense fallback={<div className="h-[300px] rounded-xl border border-edge bg-void/60 flex items-center justify-center text-[13px] font-mono text-dim/40">图谱加载中…</div>}>
         <RelationEgoGraph npc={npc} onSelect={onSelect} />
       </Suspense>
@@ -1795,17 +1798,17 @@ function RelationTab({ npc, list, onSelect }: { npc: NpcRecord; list: NpcRecord[
       <div className="space-y-2">
         {rels.map((r, i) => {
           if (!r.structured) {
-            // 自由文本关系（没有 C-id）→ 直接当描述行显示，避免把整句塞进 id 框
+            // 旧档中的自由文本保留为描述行。
             return <div key={i} className="rounded-lg bg-void/40 border border-edge/60 px-3 py-2 text-sm text-slate-200 leading-relaxed">{r.raw}</div>;
           }
-          const canJump = r.tid !== 'B1' && list.some((x) => x.id === r.tid);
+          const id = r.id;
           return (
             <div key={i} className="flex items-center gap-3 rounded-lg bg-void/40 border border-edge/60 px-3 py-2">
-              <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim/60">{r.tid}</span>
-              <span className="text-sm text-slate-200 flex-1">{nameOf(r.tid)}</span>
+              <span className="text-[12px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim/60">{id || '未建档'}</span>
+              <span className="text-sm text-slate-200 flex-1 min-w-0 break-words">{r.name}</span>
               <span className="text-sm font-mono text-god/70">{r.rel || '—'}</span>
-              {canJump && (
-                <button onClick={() => onSelect(r.tid)} className="text-[12px] font-mono text-dim/50 hover:text-god transition-colors">查看›</button>
+              {id && id !== PLAYER_NODE_ID && (
+                <button onClick={() => onSelect(id)} className="text-[12px] font-mono text-dim/50 hover:text-god transition-colors">查看›</button>
               )}
             </div>
           );

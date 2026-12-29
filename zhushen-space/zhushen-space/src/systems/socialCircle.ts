@@ -30,7 +30,8 @@ export const MIN_CIRCLE = 3;
 /* 邻接表（忽略好感虚拟边——那是"主角对某人"的私人关系，不代表两人同处一个社交圈） */
 function adjacency(nodes: RelNode[], edges: RelEdge[]): Map<string, Set<string>> {
   const adj = new Map<string, Set<string>>();
-  for (const n of nodes) adj.set(n.id, new Set());
+  // 未建档的原著关系人只供图谱展示，不据此认定他能给两位角色传话。
+  for (const n of nodes) if (!n.ghost) adj.set(n.id, new Set());
   for (const e of edges) {
     if (e.favorEdge) continue;
     if (!adj.has(e.a) || !adj.has(e.b)) continue;
@@ -42,10 +43,10 @@ function adjacency(nodes: RelNode[], edges: RelEdge[]): Map<string, Set<string>>
 
 /**
  * 社区检测（确定性标签传播）。同一份图必得同一组圈子。
- * 死亡节点不参与（死人不在任何社交圈里）；ghost 节点参与（他们是"听说过的人"，正是信息链的一环）。
+ * 死亡和未建档的人物不加入社交圈。
  */
 export function detectCircles(nodes: RelNode[], edges: RelEdge[], maxRounds = 8): Circle[] {
-  const live = nodes.filter((n) => !n.isDead);
+  const live = nodes.filter((n) => !n.isDead && !n.ghost);
   const adj = adjacency(live, edges);
   const label = new Map<string, string>();
   for (const n of live) label.set(n.id, n.id);
