@@ -2,7 +2,7 @@ import { splitSourceFooter } from './sourceFooter';
 import { readVariableBatch } from '../variableBatch';
 import { isVariableRefusal, mvuVariableRefusalReason } from './refusal';
 
-// 只恢复能确定边界的传输格式，不补写变量值或被截断的操作。
+// 只恢复能确定边界的传输格式，不补写 JSON、变量值或被截断的操作。
 export type EnvelopeMode = 'strict' | 'joint' | 'separate';
 const fail = (reason: string): never => { throw Error('MVU 变量更新失败：' + reason); };
 const tags = /<\/?(?:UpdateVariable|Analysis|JSONPatch)(?=[\s>]|$)/gi;
@@ -32,8 +32,8 @@ function noPatch(text: string): never {
 // 只恢复两个完整操作之间缺少的外层右括号。嵌套数组、残缺的 value 和末项截断不推断。
 function recoverOperation(body: string, comma: number, index: number, note: string) {
   const fixed = body.slice(0, comma) + '}' + body.slice(comma);
-  // 先重新检查整个数组，保留转义键的重复检测。严格模式不会再次尝试修复。
-  const { patch } = readArray(fixed, 'strict');
+  // 重新核对全部键。这里只允许等值文字，不能再补第二个括号或删除逗号。
+  const { patch, note: merged } = readArray(fixed, 'separate', '', 'recheck');
   if (!Array.isArray(patch)) return;
   const row = patch[index], next = patch[index + 1];
   if (!row || !['insert', 'replace'].includes(row.op) || typeof row.path !== 'string' ||
@@ -41,14 +41,33 @@ function recoverOperation(body: string, comma: number, index: number, note: stri
       !row.value || typeof row.value !== 'object' || Array.isArray(row.value)) return;
   if (!next || !['insert', 'replace', 'delta', 'remove', 'move'].includes(next.op) ||
       (next.op === 'move' ? typeof next.from !== 'string' || typeof next.to !== 'string' : typeof next.path !== 'string')) return;
-  return { patch, note: note + '已补全 JSONPatch 第' + (index + 1) + '条操作末尾缺少的右花括号，未更改字段或值。' };
+  return { patch, note: note + (merged ?? '') + '已补全 JSONPatch 第' + (index + 1) + '条操作末尾缺少的右花括号，未更改字段或值。' };
 }
 
-// JSON.parse 会把同一对象中靠前的重名字段静默覆盖。先按字符串边界扫描，
-// 解码键名后逐对象检查。补档等严格模式不改写输入。
-function readArray(body: string, mode: EnvelopeMode, note = ''): { patch: unknown; note?: string } {
-  const repair = mode !== 'strict' && body.startsWith('[') && body.endsWith(']');
-  const keys: Set<string>[] = [];
+// 完整操作的 value 中偶尔会重复输出同一项文字。比较解码后的字符串，
+// 不把数值、对象、数组或指令字段交给 JSON.parse 的重名覆盖规则。
+function sameText(body: string, a: number, b: number) {
+  if (body[a] !== '"' || body[b] !== '"') return false;
+  const read = (start: number) => {
+    for (let i = start + 1; i < body.length; i++) {
+      if (body[i] === '\\') i++;
+      else if (body[i] === '"') return JSON.parse(body.slice(start, i + 1)) as string;
+    }
+    throw new SyntaxError();
+  };
+  return read(a) === read(b);
+}
+
+function canMerge(key: string) {
+  return !!key && !key.startsWith('_') && !['constructor', 'prototype', 'op', 'path', 'from', 'to', 'value'].includes(key);
+}
+
+function readArray(body: string, mode: EnvelopeMode, note = '',
+  boundary: 'normal' | 'outer' | 'recheck' = 'normal'): { patch: unknown; note?: string } {
+  const complete = mode !== 'strict' && body.startsWith('[') && body.endsWith(']');
+  const repair = complete && boundary !== 'recheck';
+  const keys: Map<string, number>[] = [];
+  let rootKey = '', duplicates = 0;
   const chunks: string[] = [];
   const skipSpaces = (pos: number) => {
     while (pos < body.length && /[ \r\n\t]/.test(body[pos])) pos++;
@@ -69,20 +88,30 @@ function readArray(body: string, mode: EnvelopeMode, note = ''): { patch: unknow
         const scope = keys.at(-1);
         if (scope && body[skipSpaces(i + 1)] === ':') {
           const key: string = JSON.parse(body.slice(from, i + 1));
-          if (scope.has(key)) return fail('JSONPatch 同一对象内有重复字段，无法确定应保留的值，未执行任何操作。');
-          scope.add(key);
+          const value = skipSpaces(skipSpaces(i + 1) + 1);
+          if (keys.length === 1) rootKey = key;
+          // 缺失括号时先重新划分操作，避免将下一条字段误报在前一条。
+          const prior = missing < 0 ? scope.get(key) : undefined;
+          if (prior !== undefined) {
+            if (!complete || keys.length < 2 || rootKey !== 'value' || !canMerge(key) || !sameText(body, prior, value)) {
+              const label = /^[\p{Script=Han}a-zA-Z0-9_]{1,30}$/u.test(key) ? '「' + key + '」' : '';
+              return fail('JSONPatch 第' + (index + 1) + '条同一对象内有重复字段' + label + '，无法确定应保留的值，未执行任何操作。');
+            }
+            duplicates++;
+          }
+          scope.set(key, value);
         }
       } else if (c === '[') arrays++;
       else if (c === ']') arrays--;
-      else if (c === '{') keys.push(new Set());
+      else if (c === '{') keys.push(new Map());
       else if (c === '}') keys.pop();
-      else if (repair && c === ',' && /["0-9el}\]]/.test(previous)) {
+      else if (c === ',' && /["0-9el}\]]/.test(previous)) {
         const next = body[skipSpaces(i + 1)];
         if (arrays === 1 && !keys.length) index++;
         // 只有操作对象仍打开，且对象值已完整结束。对象的下一个键不可能以 { 开头。
-        if (missing < 0 && arrays === 1 && keys.length === 1 && previous === '}' && next === '{' &&
+        if (repair && missing < 0 && arrays === 1 && keys.length === 1 && previous === '}' && next === '{' &&
             keys[0].size === 3 && ['op', 'path', 'value'].every(k => keys[0].has(k))) missing = i;
-        if (next === '}' || next === ']') {
+        if (repair && boundary === 'normal' && (next === '}' || next === ']')) {
           chunks.push(body.slice(start, i));
           start = i + 1;
         }
@@ -94,6 +123,7 @@ function readArray(body: string, mode: EnvelopeMode, note = ''): { patch: unknow
       chunks.push(body.slice(start));
     }
     const patch: unknown = JSON.parse(chunks.length ? chunks.join('') : body);
+    if (duplicates) note += '已合并 JSONPatch 中 ' + duplicates + ' 处同名同值的重复文本字段。';
     return note ? { patch, note } : { patch };
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
@@ -105,6 +135,11 @@ function readArray(body: string, mode: EnvelopeMode, note = ''): { patch: unknow
       return fail('JSONPatch 数组不完整，可能在生成时截断。请检查输出长度，未执行任何操作。');
     return fail('JSONPatch 不是合法 JSON，未执行任何操作。');
   }
+}
+
+// 原生入口接受多块和对象封套，也不能让 JSON.parse 静默覆盖冲突值。
+export function readNativeJson(body: string) {
+  return readArray(body, 'separate', '', 'recheck').patch;
 }
 
 // 仅恢复明确的 Markdown 复制转义。行尾反斜线、缩进实体须在字符串之外。
@@ -199,10 +234,10 @@ function readEnvelope(text: string, mode: EnvelopeMode) {
   const match = code.match(tagged);
   if (!match) return fail('更新块不完整、标签顺序有误或含额外文字。请核对原始返回。');
   const [, open, analysis, body, endPatch, endBlock] = match;
-  // 独立更新有时直接在完整数组后关闭外层。只接受这一处漏标，不让二次生成改写已给出的数值。
+  // 独立更新有时直接在完整数组后关闭外层。仍须有明确外层结束位置，不放行尾逗号。
   if (separate && found.length === 5 && open && endBlock && !endPatch && analysis?.trim() &&
       !/(?:示例|范例|样例|拒绝更新|不要执行|\b(?:sample|example|template|draft|do not apply)\b)/i.test(analysis)) {
-    const result = readArray(body.trim(), 'strict', '缺少 JSONPatch 结束标签，已按外层结束位置校验完整数组，原操作未改写。');
+    const result = readArray(body.trim(), mode, '缺少 JSONPatch 结束标签，已按外层结束位置校验完整数组。', 'outer');
     if (Array.isArray(result.patch) && result.patch.length) return result;
     return fail('缺少结束标签时须提供完整的非空 JSONPatch 操作数组。');
   }

@@ -292,3 +292,37 @@ it('入场期间变动钱包不会被覆盖，事务失败也回滚新币种与�
   useMisc.setState({ localCurrency: 1 });
   expect(() => mvu.apply!()).toThrow('当地货币已改变');
 });
+
+it('旧版提示仅变动宠物段时，可核对非宠物入场的原文与真相，仍逐项核对快照', () => {
+  const prior = plan().before!;
+  const rules = prior.rules.replace(/  宠物:\n    type: object\n    check:\n(?:      - [^\n]+\n){5}      - [^\n]+/, [
+      '  宠物:',
+      '    type: object',
+      '    check:',
+      '      - 未在场的宠物和召唤物只列基本资料，提及不等于召唤。确实出场时仅用 replace /宠物/G1/在场 写 true，G1 换为原编号。下一轮读取原档，不补发技能或物品。收回时将同一字段改为 false。',
+      '      - 按原编号核对在场宠物与召唤物的行动、外观、状态、伤势、体力和消耗，沿用主人、身份、种类与类别。受伤不改基础属性，投喂不重复扣主人背包。',
+      '      - 只向 /宠物/- 插入确立归属的有名宠物。必填姓名、种类、主人，可选类别（宠物或召唤物）及新人物的可选字段。主人必为 B1 或本轮已知在场人物编号，不能认领旧宠物。',
+      '      - 第一次建档在同一对象写形态、阶位、生物强度、年龄、外观、常驻外貌、性格、背景、当前动机、状态和关系。物种特征、与主人的相处方式和召唤来源分别写清。技能、天赋、物品按实际能力与携带情况逐条填写，限时召唤写明持续时间，不凭空授予装备。',
+  ].join('\n'));
+  expect(rules).not.toBe(prior.rules);
+  const anchor = { ...prior, rules };
+  const rows = [...ops, { op: 'insert', path: '/杂项/真相/-', value: '巡逻徽章可在大厅领取。' }];
+  const failedBlock = (items: object[]) => ({ ...row, mvu: { ...row.mvu, pending: '同一对象内有重复字段',
+    code: code(items).replace('"身份":"守卫"', '"身份":"守卫","身份":"守卫"') } });
+  const args = { ...attempt, relaxed: true, row: failedBlock(rows), anchor };
+  const action = previewLocalRepair(args);
+  expect(action.sameBaseline).toBe(true);
+  expect(action.preview.fixes.join()).toContain('只有宠物提示文字更新');
+  expect(() => previewLocalRepair({ ...args, anchor: undefined })).toThrow(/超出档案修复范围/);
+  expect(() => previewLocalRepair({ ...args, anchor: { ...anchor, rules: rules + '改动' } })).toThrow(/超出档案修复范围/);
+  expect(() => previewLocalRepair({ ...args, anchor: { ...anchor, data: { ...anchor.data, 世界: {} } } })).toThrow();
+  expect(() => previewLocalRepair({ ...args, row: failedBlock([...rows, coinName('银铢'), funds(10)]) })).toThrow();
+  expect(() => previewLocalRepair({ ...args, row: failedBlock([...rows,
+    { op: 'delta', path: '/主角/乐园币', value: 20 }]) })).toThrow();
+  expect(() => previewLocalRepair({ ...args, code: code(rows) })).toThrow();
+  expect(() => previewLocalRepair({ ...args, relaxed: false })).toThrow();
+  expect(useMisc.getState().worldName).toBe('轮回乐园');
+  useMisc.setState({ weather: '风雪' });
+  expect(() => action.commit(args.row)).toThrow();
+  expect(useMisc.getState().worldName).toBe('轮回乐园');
+});
