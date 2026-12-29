@@ -10,14 +10,15 @@ import { outfitRefImages, OUTFIT_REF_HINT } from './outfit';
 import { useImageGen } from '../store/imageGenStore';
 import { useNpc } from '../store/npcStore';
 import { useTraining } from '../store/trainingStore';
+import { readPrivateArchive } from './privateArchive';
+import { trainingAppellation, trainingNumber } from './trainingFields';
 import { trainImageKey, trainImgSet, trainImgDel } from './trainImages';
 
-const num = (v: unknown): number => { const n = Number(String(v ?? '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : 0; };
 const short = (s: string): string => String(s ?? '').split('|')[0].trim();
 
 /** 情欲值 → 阶段 0~3（与档案页徽章同口径）。 */
 export function desireStage(v: unknown): number {
-  const d = num(v);
+  const d = trainingNumber(String(v ?? '').replace(/^情欲值\s*[:：]?\s*/, '')) ?? 0;
   return d >= 75 ? 3 : d >= 50 ? 2 : d >= 25 ? 1 : 0;
 }
 const STAGE_MOOD = ['神色矜持、隐忍克制', '面泛春潮、呼吸渐乱', '芳心暗涌、眼神迷离', '情动欲焚、浑身酥软'];
@@ -27,10 +28,11 @@ export function buildTrainingScene(npcId: string): string {
   const npc = useNpc.getState().npcs[npcId];
   const sess = useTraining.getState().sessions[npcId];
   if (!npc) return '';
-  const ex = (npc.extra ?? {}) as Record<string, string>;
+  const ex = readPrivateArchive(npc);
+  const appellation = trainingAppellation(npc, sess?.appellation);
   const bits: string[] = [];
   bits.push(`私密调教场景中，${STAGE_MOOD[desireStage(ex['情欲值'])]}`);
-  if (sess?.appellation) bits.push(`她唤主角作「${sess.appellation}」`);
+  if (appellation) bits.push(`她唤主角作「${appellation}」`);
   const plays = (sess?.selectedPlays ?? []).filter(Boolean);
   if (plays.length) bits.push(`情境涉及：${plays.join('、')}`);
   const bodyState = [ex['性器状态'], ex['敏感部位']].map((x) => String(x ?? '').trim()).filter(Boolean)[0];
@@ -46,7 +48,7 @@ export function buildTrainingScene(npcId: string): string {
 export function buildTrainingImagePrompt(npcId: string): string {
   const npc = useNpc.getState().npcs[npcId];
   if (!npc) return '';
-  const ex = (npc.extra ?? {}) as Record<string, string>;
+  const ex = readPrivateArchive(npc);
   const seg = String(npc.appearance5 ?? '').split('|');   // 动作|穿着|位置|身段|样貌
   const attire = String(ex['解锁服装'] ?? '').trim() || (seg[1] ?? '').trim();
   const figure = (seg[3] ?? '').trim();
@@ -74,7 +76,7 @@ export async function generateTrainingShot(npcId: string, promptOverride?: strin
   const dataUrl = await shrinkDataUrl(url);
   const shotId = 't_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   await trainImgSet(trainImageKey(npcId, shotId), dataUrl);
-  const ex = (npc.extra ?? {}) as Record<string, string>;
+  const ex = readPrivateArchive(npc);
   useTraining.getState().addShot(npcId, { id: shotId, caption: '', prompt, stage: desireStage(ex['情欲值']), at: Date.now() });
   return shotId;
 }

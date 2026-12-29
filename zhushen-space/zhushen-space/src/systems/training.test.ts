@@ -26,7 +26,7 @@ describe('parseTrainingBlock 字段白名单', () => {
   it('识别 = / += / -= / disp / 受孕；未知键忽略', () => {
     const p = parseTrainingBlock([
       '情欲值+=8', '快感值=30', '开发·下体+=5', '调教值+=2', '性经验=初次口部侍奉',
-      'disp.沉沦+=3', 'disp.情欲=5', '受孕提示=真', '身高=170', '乱写一行',
+      'disp.沉沦+=3', 'disp.情欲=5', '受孕提示=真', '身高=170', '战斗力=99', '乱写一行',
     ].join('\n'));
     expect(p.extra['情欲值']).toBe('+=8');
     expect(p.extra['快感值']).toBe('=30');
@@ -36,7 +36,8 @@ describe('parseTrainingBlock 字段白名单', () => {
     expect(p.disp.corruption).toBe(3);
     expect(p.disp.lust).toBe(5);
     expect(p.pregHint).toBe(true);
-    expect(p.extra['身高']).toBeUndefined();   // 非白名单键忽略
+    expect(p.extra['身高']).toBe('170');
+    expect(p.extra['战斗力']).toBeUndefined();   // 非白名单键忽略
   });
 });
 

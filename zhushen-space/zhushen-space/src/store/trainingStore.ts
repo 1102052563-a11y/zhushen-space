@@ -3,14 +3,14 @@ import { persist } from '../platform/persist';
 
 /* ════════════════════════════════════════════
    🔗 调教系统（对剧情 NPC 的长线私密养成）
-   - 隐私词条**不复制**：一切变化经 systems/training.ts 打在 `npc.extra`（NpcDetail「私密信息」同源），
+   - 隐私词条**不复制**：变化经 systems/training.ts 合并到角色已有的私密档案，
      本 store 只存 名册 / 每人对话与偏好 / 快捷短语 / 开关。永不出现双账本漂移。
    - 生理周期数据仍在 bioCycleStore（时间锚点非隐私文本），本系统只是把它的 UI 并进来。
    - 可选成人向模块：总开关默认关；对话永不进正文/叙事记忆上下文。
    - 进度类 store：进 saveManager STORES 带 clear。
 ════════════════════════════════════════════ */
 
-export interface TrainMsg { role: 'user' | 'npc'; text: string; scene?: string; ts: number }
+export interface TrainMsg { role: 'user' | 'npc'; text: string; scene?: string; notes?: string[]; ts: number }
 
 /* 🖼 调教场景图元数据（图本体在 imageDb·key=train:<npcId>:<id>，见 systems/trainImages）。 */
 export interface TrainShot { id: string; caption: string; prompt: string; stage?: number; at: number }
@@ -18,7 +18,7 @@ export interface TrainShot { id: string; caption: string; prompt: string; stage?
 export interface TrainSession {
   msgs: TrainMsg[];
   selectedPlays: string[];   // 按选注入的玩法名（≤3·复用 joy-plays.json + expandStMacros）
-  appellation: string;       // 她对主角的称呼（AI 可更新·也进注入）
+  appellation: string;       // 兼容老存档，优先读取档案的「对主角的称呼」
   pregConfirmPending?: boolean;   // AI 提示本轮可能受孕 → 等玩家确认才落 bioCycle
   gallery?: TrainShot[];     // 🖼 场景图库（元数据·CAP 30·仅存 key 引用不存 dataURL）
 }

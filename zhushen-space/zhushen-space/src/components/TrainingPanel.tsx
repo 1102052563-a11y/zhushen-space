@@ -3,11 +3,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useTraining } from '../store/trainingStore';
 import { useNpc } from '../store/npcStore';
+import { lkNpcField, useLocks } from '../store/lockStore';
 import { useBioCycle, DEFAULT_BIO } from '../store/bioCycleStore';
 import { useMisc } from '../store/miscStore';
 import { useJoy, hydrateJoyWorldBooks } from '../store/joyStore';
 import { runTrainingTurn } from '../systems/training';
-import { PRIVATE_COLS } from '../systems/privateCols';
+import { trainingAppellation, trainingNumber } from '../systems/trainingFields';
+import { canUsePrivateArchive, isArchiveUnknown, readPrivateArchive } from '../systems/privateArchive';
 import { worldDayIndex, cycleStateOf, pregnancyStateOf, dailyMood } from '../systems/bioCycle';
 import { loadJoyPlays, MAX_SELECTED_PLAYS, type JoyPlayLib } from '../systems/joyPlays';
 import { findJoyBook, quickInsertTitles } from '../systems/joyWorldBook';
@@ -18,13 +20,12 @@ import { shrinkDataUrl } from '../systems/imageGen';
 import { usePlayer } from '../store/playerStore';
 import { useChannel } from '../store/channelStore';
 import ApiRoutePicker from './ApiRoutePicker';
-import { PrivateFieldValue } from './PrivateFieldValue';   // 私密词条·复合值分段+高亮（与 NPC 详情共用）
+import LitePrivateArchive from './LitePrivateArchive';
 
 /* 🔗 调教系统（对剧情 NPC 的长线私密养成·可选成人向模块·默认关）：
    左=名册 / 中=对话+快捷动作条 / 右=隐私档案（与 NPC 详情页同源·含生理周期卡合并）。
-   隐私变化经 <调教> 块落 npc.extra；对话永不进正文/剧情记忆。 */
+   调教与角色详情读取同一份私密档案。对话不进正文或剧情记忆。 */
 
-const num = (v: unknown): number => { const n = Number(String(v ?? '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : 0; };
 const shortName = (s: string): string => String(s ?? '').split('|')[0].trim();
 
 export default function TrainingPanel({ onClose }: { onClose: () => void }) {
@@ -62,7 +63,7 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
   }
   const [pickerOpen, setPickerOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [showArchive, setShowArchive] = useState(false);   // 右侧档案抽屉（移动端叠下）
+  const [showArchive, setShowArchive] = useState(false);
   const [quickKind, setQuickKind] = useState<'plays' | 'pose' | 'bdsm' | 'phrase' | null>(null);
   const [phraseManage, setPhraseManage] = useState(false);
   const [newPhrase, setNewPhrase] = useState('');
@@ -72,8 +73,10 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
 
   const curNpc = currentId ? npcs[currentId] : null;
   const curSess = currentId ? sessions[currentId] : undefined;
+  const appellation = curNpc ? trainingAppellation(curNpc, curSess?.appellation) : '';
+  const archiveLocked = useLocks(s => !!currentId && s.isLocked(lkNpcField(currentId, 'privateArchive')));
   const msgs = curSess?.msgs ?? [];
-  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [msgs.length]);
+  useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [currentId, curSess?.msgs]);
 
   // 加人选择器候选：排除已死/归档/已在名册
   const candidates = useMemo(() => {
@@ -145,7 +148,7 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
             </div>
           </div>
         ) : (
-          <div className="pc-training flex-1 flex min-h-0">
+          <div className="pc-training relative flex-1 flex min-h-0">
             {/* 左·名册 */}
             <aside className="w-40 sm:w-48 shrink-0 border-r border-rose-500/15 flex flex-col min-h-0">
               <div className="p-2 shrink-0">
@@ -154,17 +157,17 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
               <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-1">
                 {roster.length === 0 && <div className="text-[12px] text-dim/40 text-center py-4">名册空<br />点上方加入</div>}
                 {roster.map((id) => {
-                  const n: any = npcs[id];
+                  const n = npcs[id];
                   if (!n) return null;
-                  const ex = (n.extra ?? {}) as Record<string, string>;
+                  const score = readPrivateArchive(n).调教值;
                   const on = id === currentId;
                   return (
                     <button key={id} aria-pressed={on} onClick={() => setCurrent(id)}
                       className={`w-full text-left rounded-lg border px-2 py-1.5 transition-colors ${on ? 'border-rose-400/60 bg-rose-500/10' : 'border-edge hover:border-rose-500/30'}`}>
                       <div className="text-[13px] text-slate-200 font-semibold truncate">{shortName(n.name)}</div>
                       <div className="flex flex-wrap gap-1 mt-0.5 text-[10px] font-mono">
-                        {num(ex['调教值']) > 0 && <span className="text-rose-300/80">🔗{num(ex['调教值'])}</span>}
-                        {num(n.corruption) > 0 && <span className="text-fuchsia-300/80">💜{num(n.corruption)}</span>}
+                        {!isArchiveUnknown(score) && <span className="truncate text-rose-300/80" title="调教值">🔗{score}</span>}
+                        {!!n.corruption && <span className="text-fuchsia-300/80">💜{n.corruption}</span>}
                         <BadgeBio id={id} />
                       </div>
                     </button>
@@ -184,12 +187,18 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
                 <>
                   <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-rose-500/10 shrink-0">
                     <span className="text-[13px] font-semibold text-slate-200">{shortName(curNpc.name)}</span>
-                    {curSess?.appellation && <span className="text-[11px] text-rose-300/70">称你：{curSess.appellation}</span>}
+                    {appellation && <span className="max-w-[40%] truncate text-[11px] text-rose-300/70" title={appellation}>称你：{appellation}</span>}
                     <span className="flex-1" />
-                    <button onClick={() => setShowArchive((v) => !v)} className="text-[12px] font-mono px-2 py-0.5 rounded border border-edge text-dim/70 hover:text-rose-200">{showArchive ? '收起档案' : '📋 档案'}</button>
+                    <button aria-expanded={showArchive} onClick={() => setShowArchive((v) => !v)} className="text-[12px] font-mono px-2 py-0.5 rounded border border-edge text-dim/70 hover:text-rose-200">{showArchive ? '收起档案' : '📋 档案'}</button>
                     <button onClick={() => { if (window.confirm('清空与该角色的对话记录？（档案数据保留）')) clearSession(curNpc.id); }} className="text-[12px] text-dim/50 hover:text-rose-300">清空</button>
                     <button onClick={() => { if (window.confirm(`把「${shortName(curNpc.name)}」移出调教名册？（档案数据保留）`)) removeFromRoster(curNpc.id); }} className="text-[12px] text-dim/50 hover:text-blood">移出</button>
                   </div>
+
+                  {!canUsePrivateArchive(curNpc) || archiveLocked ? (
+                    <div className="px-3 py-1 text-[12px] text-amber-200/90" role="status">
+                      {archiveLocked ? '私密档案已锁定，互动不会更新档案。' : '该角色不适用私密档案。'}
+                    </div>
+                  ) : null}
 
                   {/* 受孕确认 chip */}
                   {curSess?.pregConfirmPending && (
@@ -211,6 +220,14 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
                         <div key={i} className="flex justify-start"><div className="max-w-[85%] space-y-1">
                           <div className="rounded-2xl rounded-bl-sm bg-panel border border-edge px-3 py-1.5 text-[13px] text-slate-200 whitespace-pre-wrap">{m.text}</div>
                           {m.scene && <div className="text-[12px] text-dim/60 italic px-2 whitespace-pre-wrap leading-relaxed">{m.scene}</div>}
+                          {!!m.notes?.length && (
+                            <details key={m.ts} className="px-2 text-[12px] leading-relaxed text-rose-200/80">
+                              <summary className="cursor-pointer">本轮进展 · {m.notes.length} 项</summary>
+                              <ul className="list-disc pl-4 break-words">
+                                {m.notes.map((note, index) => <li key={index}>{note}</li>)}
+                              </ul>
+                            </details>
+                          )}
                         </div></div>
                       )
                     ))}
@@ -291,7 +308,7 @@ export default function TrainingPanel({ onClose }: { onClose: () => void }) {
             </section>
 
             {/* 右·隐私档案 */}
-            {curNpc && showArchive && <ArchivePane npcId={curNpc.id} />}
+            {curNpc && showArchive && <ArchivePane key={curNpc.id} npcId={curNpc.id} onClose={() => setShowArchive(false)} />}
           </div>
         )}
 
@@ -387,66 +404,30 @@ function PlaysPicker({ selected, onToggle, onQuickSend }: { selected: string[]; 
   );
 }
 
-/* 右·隐私档案（与 NPC 详情页同源·PRIVATE_COLS 渲染 + 开发度进度条 + 生理周期卡合并 + 手动编辑） */
-function ArchivePane({ npcId }: { npcId: string }) {
+/* 复用角色详情的档案、分组和编辑校验。仅在调教面板隐藏发送到主线的草稿入口。 */
+function ArchivePane({ npcId, onClose }: { npcId: string; onClose: () => void }) {
   const npc = useNpc((s) => s.npcs[npcId]);
-  const mergeExtra = useNpc((s) => s.mergeExtra);
-  const removeExtraKey = useNpc((s) => s.removeExtraKey);
-  const [editKey, setEditKey] = useState('');
-  const [editVal, setEditVal] = useState('');
   if (!npc) return null;
-  const ex = (npc.extra ?? {}) as Record<string, string>;
-  const rows = PRIVATE_COLS.map((c) => ({ ...c, value: ex[c.key] ?? ex[c.alias] })).filter((r) => r.value != null && String(r.value).trim());
-  const desire = num(ex['情欲值']);
-  const heatLabel = desire >= 75 ? '情动欲焚' : desire >= 50 ? '芳心暗涌' : desire >= 25 ? '面泛春潮' : '心如止水';
+  const desire = trainingNumber(readPrivateArchive(npc).情欲值);
+  const heatLabel = desire == null ? '' : desire >= 75 ? '情动欲焚' : desire >= 50 ? '芳心暗涌' : desire >= 25 ? '面泛春潮' : '心如止水';
 
   return (
-    <aside className="w-56 sm:w-64 shrink-0 border-l border-rose-500/15 overflow-y-auto p-3 space-y-3 hidden md:block">
-      {/* 立绘 + 情欲状态徽章（NPC 单张 avatar·与详情页同源；情欲阶段只叠徽章不换图，NPC 无多图库） */}
-      <div className="relative rounded-xl overflow-hidden border border-rose-500/20 bg-void aspect-[3/4] flex items-center justify-center">
-        {npc.avatar ? <img src={npc.avatar} alt={shortName(npc.name)} className="w-full h-full object-cover" />
-          : <span className="text-4xl opacity-30">👤</span>}
-        <div className="absolute left-0 right-0 bottom-0 px-2 py-1 bg-gradient-to-t from-black/80 to-transparent flex items-center gap-1.5">
-          <span className="text-[12px] font-semibold text-slate-100 truncate">{shortName(npc.name)}</span>
-          <span className="flex-1" />
-          {desire > 0 && <span className="text-[10px] font-mono text-rose-300/90" title={`情欲值 ${desire}`}>🔥{heatLabel}</span>}
-        </div>
+    <div role="complementary" aria-label="调教档案"
+      className="absolute inset-0 z-10 overflow-y-auto border-l border-rose-500/15 bg-panel lg:static lg:w-[340px] lg:shrink-0">
+      <div className="sticky top-0 z-10 flex items-center gap-2 bg-panel px-3 py-2">
+        {npc.avatar && <img src={npc.avatar} alt="" className="w-9 h-12 rounded object-cover" />}
+        <span className="flex-1 text-[13px] font-semibold text-slate-100 truncate">{shortName(npc.name)}</span>
+        {heatLabel && <span className="text-[11px] text-rose-300/90" title={`情欲值 ${desire}`}>🔥{heatLabel}</span>}
+        <button onClick={onClose} className="lg:hidden rounded border border-edge px-3 py-2 text-[12px] text-rose-200">返回对话</button>
       </div>
-      <div className="text-[10px] text-dim/45 leading-relaxed">与 NPC 详情页同源；调教对话产生的变化实时落在这里。点数值/文字可手动改，🗑 清空该条。</div>
-
-      <BioCard npcId={npcId} />
-
-      <GalleryCard npcId={npcId} />
-
-      {rows.length === 0 ? <div className="text-[12px] text-dim/40">尚无私密档案数据——开始调教后逐步积累</div> : (
-        <div className="space-y-2">
-          {rows.map((r) => (
-            <div key={r.key} className="rounded-lg border border-rose-500/12 bg-void/25 px-2.5 py-1.5">
-              <div className="flex items-center gap-1 mb-1 pb-1 border-b border-rose-500/10">
-                <div className="text-[11px] font-mono text-rose-300/60 flex-1">{r.label}</div>
-                <button onClick={() => { setEditKey(r.key); setEditVal(String(r.value)); }} className="text-[10px] text-dim/40 hover:text-rose-200">✎</button>
-                <button onClick={() => { if (window.confirm(`清空「${r.label}」？`)) { removeExtraKey(npcId, r.key); if (ex[r.alias] != null && r.alias !== r.key) removeExtraKey(npcId, r.alias); } }} className="text-[10px] text-dim/40 hover:text-blood">🗑</button>
-              </div>
-              {editKey === r.key ? (
-                <div className="flex items-center gap-1">
-                  <textarea value={editVal} onChange={(e) => setEditVal(e.target.value)} rows={2} className="flex-1 bg-void border border-edge rounded px-1.5 py-0.5 text-[12px] text-slate-200 outline-none focus:border-rose-400 resize-y leading-relaxed" />
-                  <button onClick={() => { if (editVal.trim()) mergeExtra(npcId, { [r.key]: editVal.trim() }); setEditKey(''); }} className="text-[11px] text-rose-300 hover:text-rose-200 shrink-0">存</button>
-                </div>
-              ) : r.num ? (
-                (() => { const n = num(r.value); return (
-                  <div className="flex items-center gap-1.5">
-                    <div className="flex-1 h-1.5 rounded bg-edge/50 overflow-hidden"><div className="h-full bg-rose-400/60" style={{ width: `${Math.max(0, Math.min(100, n))}%` }} /></div>
-                    <span className="text-[11px] font-mono text-rose-300/85">{r.label.startsWith('开发') || ['情欲值', '快感值'].includes(r.label) ? `${n}/100` : n}</span>
-                  </div>
-                ); })()
-              ) : (
-                <PrivateFieldValue value={String(r.value)} />
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-    </aside>
+      <div className="space-y-3 px-2 pb-3 [&_.lpa-actions]:hidden">
+        {canUsePrivateArchive(npc) ? <LitePrivateArchive npc={npc} /> : (
+          <p className="text-[12px] text-dim/70">该角色不适用私密档案。</p>
+        )}
+        <BioCard npcId={npcId} />
+        <GalleryCard npcId={npcId} />
+      </div>
+    </div>
   );
 }
 
