@@ -52,9 +52,10 @@ let disconnect: (() => void) | undefined;
 afterEach(() => {
   disconnect?.();
   disconnect = undefined;
+  // 先结束桌面检查点模拟，再把各 store 恢复到测试环境的内存存储。
+  vi.restoreAllMocks();
   original.forEach(restore => restore());
   localStorage.clear();
-  vi.restoreAllMocks();
   vi.clearAllMocks();
   host.hasEnabledPlugins.mockReturnValue(true);
 });
