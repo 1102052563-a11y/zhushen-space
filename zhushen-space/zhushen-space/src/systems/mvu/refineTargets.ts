@@ -11,6 +11,7 @@ import { createRelationResolver, isRelationName, normalizeRelationName } from '.
 import { availableMvuNpc } from './cast';
 import { castName, castNames } from './castScene';
 import { object, type Row } from './contextRows';
+import { factionFacts, factionIdentity } from './factionLore';
 import { buildMvuSnapshot } from './snapshot';
 import { snapshotConflict } from './snapshotGuard';
 
@@ -22,6 +23,16 @@ export interface RefineEntry {
   最多字数: number;
   // 仅本地预览与提交时使用，序列化请求不会包含函数或人物表。
   newRelations?: (text: string) => string;
+  factionValue?: (text: string) => string;
+}
+
+const factionFields = [
+  ['leader', '首领'], ['members', '核心成员'], ['type', '类型'], ['scale', '规模'], ['territory', '地盘'],
+  ['resources', '资源'], ['assets', '资产'], ['goal', '目标'], ['background', '背景'],
+] as const;
+
+function validFactionValue(value: string) {
+  return value && !/^(?:无|未知|不详|不明|暂缺|暂无|未公开|未透露|待定|没有|无资料|[-—?？]+)$|(?:^|[^\w])[BCGF]\d+(?![\w])|[\p{N}+＋%％]|可能是|疑似|推测|尚不明确/iu.test(value);
 }
 
 function mapList<T>(rows: T[], update: (source: T) => T) {
@@ -74,12 +85,13 @@ export function refinementScope(additions = new Map<number, string>()) {
   const entries: RefineEntry[] = [];
   const identity: string[] = [];
   const writes: (() => void)[] = [];
-  function append<T extends object>(row: T, key: keyof T, name: string, context: Row, limit = 512): T {
+  function append<T extends object>(row: T, key: keyof T, name: string, context: Row, limit = 512, factionValue?: RefineEntry['factionValue']): T {
     const value = row[key] ?? '';
     if (typeof value !== 'string' || limit - value.length < 15 || /^data:/i.test(value)) return row;
     const id = entries.length + 1;
-    entries.push({ 编号: id, 目标: name, 原文: value, 依据: facts(context), 最多字数: Math.min(200, limit - value.length - 1) });
-    const more = additions.get(id);
+    entries.push({ 编号: id, 目标: name, 原文: value, 依据: facts(context), 最多字数: Math.min(200, limit - value.length - 1), factionValue });
+    const update = additions.get(id);
+    const more = update && factionValue ? factionValue(update) : update;
     if (!more) return row;
     const separator = value && !/[。！？；.!?\s]$/u.test(value) ? '。' : '';
     return { ...row, [key]: value + separator + more };
@@ -200,10 +212,25 @@ export function refinementScope(additions = new Map<number, string>()) {
   for (const id of Object.keys(object(data.势力))) {
     const f = useFaction.getState().factions[id];
     let next = f;
-    for (const [key, label] of [['background', '背景'], ['goal', '目标']] as const) {
-      if (f[key] && !isLockedKey(lkFactionField(id, key)))
-        next = append(next, key, '势力「' + f.name + '」 · ' + label,
-          { 类型: f.type, 地盘: f.territory, 目标: f.goal, 背景: f.background }, key === 'background' ? 1024 : 512);
+    const scope = world.worldName || f.worldName;
+    const info = facts({ 世界: scope, 当前时间: world.worldTime, 地点: object(data.世界).地点, 名称: f.name,
+      ...Object.fromEntries(factionFields.map(([key, label]) => [label, f[key]])),
+      近期大事: f.deeds?.slice(-3).map(d => d.description).join('。') });
+    const reference = factionFacts(scope, Object.values(info).join('\n'), f.name);
+    const known = factionIdentity(scope, f.name);
+    for (const [key, label] of factionFields) {
+      if (isLockedKey(lkFactionField(id, key)) || (f[key]?.trim() && key !== 'background' && key !== 'goal')) continue;
+      const hint = object(reference)[label];
+      // 对版本或时点有歧义的组织，不能从现场人员反推总负责人。通用组织仍可由模型查证。
+      if (key === 'leader' && known && !hint) continue;
+      const factionValue = (value: string) => {
+        if (key === 'leader' && typeof hint === 'string') return hint;
+        if (!validFactionValue(value)) return '';
+        if (key === 'leader' && (!isRelationName(value) || /^(?:队长|首领|负责人|本人|主角|玩家|未登场|不确定)$/.test(value))) return '';
+        return value;
+      };
+      next = append(next, key, '势力「' + f.name + '」 · ' + label,
+        { ...info, 原作参考: hint }, key === 'background' ? 1024 : 512, factionValue);
     }
     if (next !== f) writes.push(() => useFaction.setState(s => ({ factions: { ...s.factions, [id]: next } })));
   }

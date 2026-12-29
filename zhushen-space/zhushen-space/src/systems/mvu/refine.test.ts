@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useCharacters } from '../../store/characterStore';
+import { useFaction } from '../../store/factionStore';
 import { useMisc } from '../../store/miscStore';
 import { useNpc } from '../../store/npcStore';
 import { useSettings } from '../../store/settingsStore';
@@ -12,6 +13,7 @@ const player = usePlayer.getState();
 const misc = useMisc.getState();
 const npc = useNpc.getState();
 const characters = useCharacters.getState();
+const factions = useFaction.getState();
 const ep = { ...settings.api, baseUrl: 'https://example.test/v1', apiKey: 'fictional-key', modelId: 'mvu' };
 const custom = '补写动作细节，切勿复述。';
 const text = '压低重心，借对方招架的空隙让过来势，顺势撤步。';
@@ -31,6 +33,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   useSettings.setState(settings, true);
   useCharacters.setState(characters, true);
+  useFaction.setState(factions, true);
   usePlayer.setState(player, true);
   useMisc.setState(misc, true);
   useNpc.setState(npc, true);
@@ -99,6 +102,41 @@ it('预览后变更角色或回合即失效，无法覆盖新存档', async () =
   usePlayer.getState().setProfile({ name: '新角色' });
   expect(() => result.commit()).toThrow('已变化');
   expect(useCharacters.getState().characters.B1.skills[0].effectDetail).toBeUndefined();
+});
+
+it('旧档空势力资料可查原作补齐，原作实权负责人优先于现场队长，预览确认后才写入', async () => {
+  useCharacters.setState({ characters: {} });
+  useMisc.setState({ worldName: '生化危机1', worldTime: '2002年9月26日 00:26' });
+  usePlayer.getState().setProfile({ location: '蜂巢地下站台' });
+  factions.upsertFaction('F1', { name: '保护伞公司', worldName: '生化危机1', relations: '警局：中立', favorToPlayer: -12 });
+  const original = useFaction.getState().factions.F1;
+  const before = useNpc.getState().npcs;
+  const spy = vi.spyOn(api, 'apiChatFallback').mockImplementation(async (_chain, messages) => {
+    const batch = JSON.parse(messages[1].content).条目 as typeof entry[];
+    const rows = batch.filter(e => e.目标.startsWith('势力「保护伞公司」'));
+    const values: Record<string, string> = { 首领: '詹姆斯·薛德', 资产: '蜂巢地下研究设施', 类型: '跨国制药企业', 地盘: '浣熊市' };
+    return { api: ep, content: JSON.stringify({ 细化: rows.flatMap(e => {
+      const value = values[e.目标.split(' · ')[1]];
+      return value ? [{ 编号: e.编号, 补充: value }] : [];
+    }) }) };
+  });
+  const result = await prepareMvuRefinement().request(signal, current, vi.fn());
+  const messages = spy.mock.calls.find(([, rows]) => rows[1].content.includes('保护伞公司'))![1];
+  expect(messages[0].content).toContain(custom);
+  expect(messages[0].content).toContain('可靠的原作设定');
+  expect(messages[0].content).toContain('整个组织');
+  expect(messages[1].content).not.toMatch(/factionValue|警局：中立|对主角态度/);
+  expect(JSON.parse(messages[1].content).条目).toContainEqual(expect.objectContaining({
+    目标: '势力「保护伞公司」 · 首领', 原文: '',
+    依据: expect.objectContaining({ 世界: '生化危机1', 地点: '蜂巢地下站台', 原作参考: '亚历山大·艾萨克斯' }),
+  }));
+  expect(result.preview.updates).toContain('势力「保护伞公司」 · 首领\n＋亚历山大·艾萨克斯');
+  expect(useFaction.getState().factions.F1).toBe(original);
+  result.commit();
+  expect(useFaction.getState().factions.F1).toEqual({ ...original, leader: '亚历山大·艾萨克斯', assets: '蜂巢地下研究设施',
+    type: '跨国制药企业', territory: '浣熊市' });
+  expect(useNpc.getState().npcs).toBe(before);
+  expect((await prepareMvuRefinement().request(signal, current, vi.fn())).preview.updates).toEqual([]);
 });
 
 it('自定义预设下为旧档补原著关系，过滤别名、自指和伪编号，预览后只追加缺失目标', async () => {

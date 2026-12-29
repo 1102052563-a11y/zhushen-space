@@ -7,6 +7,7 @@ import { sameWorld, scopeOfNpc } from '../worldScope';
 import { factionWords, indexFactionAliases } from './contextFactions';
 import { entries, object } from './contextRows';
 import { factionRegistration } from './protocolGuide';
+import { factionFacts, factionIdentity, mentionsFaction } from './factionLore';
 import { isRelaxedMvu } from './relaxed';
 import { MvuValidationError } from './validation';
 import { change, int, list, record, same, show, text, type Apply, type Data } from './worldValidation';
@@ -109,15 +110,17 @@ function confirmedEnd(story: string, names: string[]) {
 
 const placeholder = /^(?:未知|暂无|不明|未公开|不详|未命名|待定|[-—]+)$/;
 
-type AffiliationCheck = { cast: Data; repairs: string[] };
+type AffiliationCheck = { cast: Data; repairs: string[]; setting?: string; sent?: Data };
 
 // 只认人物档案里的明确归属。正文中的「小队」或人物职业本身不足以确定组织名。
-function namedAffiliation(value: unknown) {
+function namedAffiliation(value: unknown, world: string) {
   if (typeof value !== 'string') return;
   const name = value.trim();
+  if ((name === '晓' || name === '曉') && factionIdentity(world, name)) return name;
   if (!/^[\p{L}\p{N}][\p{L}\p{N}·.．• -]{1,47}$/u.test(name) ||
       /^(?:无所属|不明|未知|不详|未公开|疑似|可能|暂时|某|当地|敌方|我方|友方|普通|临时|安保小队|调查小队|作战小队|突击小队|特种小队|雇佣兵小队)/.test(name)) return;
   const compact = name.normalize('NFKC').replace(/[·.• ]/g, '');
+  if (factionIdentity(world, name)) return name;
   if (/^[A-Z]{3,12}$/.test(compact) && !/^(?:NONE|NULL|UNKNOWN|NPC|NIL|UNAFFILIATED|NAN)$/.test(compact)) return name;
   if (/^.{2,}(?:公司|集团|小队|支队|分队|战队|部队|军团|公会|工会|协会|商会|教会|帮派|联盟|学院|警局|研究所|事务所|王国|帝国|骑士团|佣兵团|宗门|家族|财团|基金会)$/u.test(compact)) return name;
 }
@@ -125,12 +128,13 @@ function namedAffiliation(value: unknown) {
 // 与显式补丁共用同世界查重和编号分配。宽松档还允许同场两人相互印证，供旧存档后续回合补建。
 const affiliationKey = (name: string) => key(name).replace(/^([a-z]{3,12})小队$/, '$1');
 function missingAffiliations(cast: Data, targetWorld: string | undefined, story: string, relaxed: boolean) {
+  const world = targetWorld ?? currentWorld();
   const groups = new Map<string, { name: string; people: Set<string> }>();
   function collect(row: Data) {
     if (row.类别 !== '土著' || row.在场 === false || row.离场 === true || typeof row.姓名 !== 'string') return;
-    const name = namedAffiliation(object(row.附加信息).所属势力);
+    const name = namedAffiliation(object(row.附加信息).所属势力, world);
     if (!name) return;
-    const id = affiliationKey(name);
+    const id = factionIdentity(world, name) ?? affiliationKey(name);
     const group = groups.get(id) ?? { name, people: new Set<string>() };
     group.people.add(key(row.姓名));
     groups.set(id, group);
@@ -141,7 +145,8 @@ function missingAffiliations(cast: Data, targetWorld: string | undefined, story:
   if (Array.isArray(cast.新增NPC)) for (const row of cast.新增NPC) collect(object(row));
   if (!groups.size) return [];
   const scene = factionWords(story);
-  return [...groups.values()].filter(group => scene.includes(factionWords(group.name)) || (relaxed && group.people.size >= 2))
+  return [...groups.values()].filter(group => (factionIdentity(world, group.name)
+    ? mentionsFaction(world, group.name, story) : scene.includes(factionWords(group.name))) || (relaxed && group.people.size >= 2))
     .map(group => group.name);
 }
 
@@ -161,7 +166,30 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
   const story = narrative.replace(/<(state|upstore|think|analysis|edit|updatevariable)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
   const mentioned = key(story);
   const visible = targetWorld && !sameWorld(targetWorld, world) ? {} : current.势力;
-  const names = new Set(all.filter(f => belongs(f, targetWorld ?? world)).flatMap(f => [f.name, ...(f.extra?.别名 ?? '').split(/[、，,|]/)]).map(key));
+  const scope = targetWorld ?? world;
+  const identity = (name: string) => factionIdentity(scope, name) ?? key(name);
+  const names = new Set(all.filter(f => belongs(f, scope)).flatMap(f => [f.name, ...(f.extra?.别名 ?? '').split(/[、，,|]/)]).map(identity));
+  const candidates = support ? missingAffiliations(support.cast, targetWorld, story, relaxed) : [];
+  const setting = [support?.setting ?? (targetWorld ? '' : m.worldTime), story].join('\n');
+  // 本地参考只能补静态空栏。保留本档的改写、玩家锁和模型有依据的更新，不产生新 NPC 或外交事件。
+  function supplement(name: string, diff: Data, old?: FactionRecord) {
+    if (!support || looksDestroyed(String(diff.状态 ?? ''))) return diff;
+    if (old && (targetWorld || (support.sent && !Object.hasOwn(object(support.sent.势力), old.id)) ||
+        (!mentionsFaction(scope, name, story) && !candidates.some(n => identity(n) === identity(name))))) return diff;
+    const facts = factionFacts(scope, setting, name);
+    const added: string[] = [];
+    const out = { ...diff };
+    for (const label of Object.keys(facts) as (keyof typeof facts)[]) {
+      const col = columns[label];
+      if (old && (old[col]?.trim() || locked(old.id, col))) continue;
+      if (Object.hasOwn(diff, label) && (old || typeof diff[label] !== 'string' ||
+          (diff[label].trim() && !placeholder.test(diff[label].trim())))) continue;
+      out[label] = facts[label];
+      added.push(label);
+    }
+    if (added.length) support.repairs.push('按本世界设定补全' + name + '的' + added.join('、'));
+    return out;
+  }
   let seq = Object.keys(api.factions).reduce((max, id) => /^F\d+$/.test(id) ? Math.max(max, Number(id.slice(1))) : max, 0);
   const steps: Apply[] = [];
   const checks: Apply[] = [];
@@ -206,30 +234,30 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
     });
   }
   for (const [id, entry] of Object.entries(current.势力)) {
-    const diff = change(entry, updated[id], writable);
+    const diff = supplement(entry.名称, change(entry, updated[id], writable), api.factions[id]);
     if (!Object.keys(diff).length) continue;
     check(!targetWorld || sameWorld(targetWorld, world), '入场回合不能修改原世界的势力档案');
     prepare(id, entry.名称, diff, api.factions[id]);
   }
   function register(name: string, value: Data) {
-    names.add(key(name));
+    names.add(identity(name));
     do { seq++; check(Number.isSafeInteger(seq), '势力编号超出范围'); }
     while (useLocks.getState().locksWithPrefix(lkFactionField('F' + seq, '')).length);
-    prepare('F' + seq, name, value);
+    prepare('F' + seq, name, supplement(name, value));
   }
   for (const row of list(next.新增势力)) {
     const value = record(row, ['名称'], writable);
     const name = text(value.名称, 64);
-    check(!names.has(key(name)), name + ' 已有同名势力，请复用原编号');
-    check(key(name) && !placeholder.test(name) && !/^[FCG]\d+$/i.test(name) && (relaxed || mentioned.includes(key(name))),
+    check(!names.has(identity(name)), name + ' 已有同名势力，请复用原编号');
+    check(key(name) && !placeholder.test(name) && !/^[FCG]\d+$/i.test(name) && (relaxed ||
+      (factionIdentity(scope, name) ? mentionsFaction(scope, name, story) : mentioned.includes(key(name)))),
       relaxed ? '势力名称不能是编号或占位词' : '正文未点名该势力或名称为占位词');
     register(name, value);
   }
   if (support) {
-    const candidates = missingAffiliations(support.cast, targetWorld, story, relaxed);
     const known = candidates.length ? new Set([...names].map(affiliationKey)) : undefined;
     for (const name of candidates) {
-      if (known?.has(affiliationKey(name))) continue;
+      if (names.has(identity(name)) || known?.has(affiliationKey(name))) continue;
       register(name, {});
       support.repairs.push('按在场人物的所属势力补建档案 · ' + name);
     }

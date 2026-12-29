@@ -360,3 +360,18 @@
 本功能由前端直接实现，不要求安装外部 MVU 脚本。任意酒馆角色卡的初始化脚本、自定义 Zod 结构及完整的第三方 Mvu 脚本接口不在此功能范围内。
 
 格式参考[络络的 MVU Zod 变量提示词教程](https://stagedog.github.io/络络/教程/手写mvu变量卡/变量提示词/)与 [MagVarUpdate 原作者教程](https://github.com/MagicalAstrogy/MagVarUpdate/blob/beta/doc/tutorial.md)。
+
+## 势力资料
+
+势力档案可以收录未到场的组织负责人和核心成员。模型会按当前作品、版本和时间点核对组织资料，档内剧情有明确改写时优先沿用本档。档案中列名不代表该人物已出场、认识主角或改变了双方关系。
+
+旧档可在遇到相关组织时补空栏，也可用「MVU 细化」预览后确认。细化保留已有首领、已锁定字段和势力关系，跳过归档及其他世界的记录。原生模式沿用模型直接写入的行为。原生宽松模式下，若同时返回简介和背景，保留正式背景。
+
+内置资料按场景匹配，无需额外联网请求。其他组织由模型结合世界书与原作知识核对。版本或时间点不明确时保留未确认的空栏。
+
+| 作品与阶段 | 组织及核对依据 |
+| --- | --- |
+| 生化危机游戏，洋馆事件 | [卡普空角色档案](https://game.capcom.com/residentevil/en/exfile-2-9.html)和[克里斯专栏](https://game.capcom.com/residentevil/en/umbrella-20230203110000.html)分别用于核对 S.T.A.R.S. 队长威斯克、游戏版保护伞负责人斯宾塞。 |
+| 生化危机真人电影，蜂巢事件 | [索尼电影首部资料](https://www.sonypictures.com/movies/residentevil)区分现场指挥与安保人员。[终章背景资料](https://www.sonypictures.com/movies/residentevilthefinalchapter)用于核对当时的公司掌控者艾萨克斯。 |
+| 火影忍者 | [晓组织初创](https://naruto-official.com/en/anime/naruto2/list/01_617)由弥彦领导。[入侵木叶时期](https://naruto-official.com/en/news/01_1321)首领为佩恩。 |
+| 咒术回战，姐妹校交流会至涩谷事变前 | [东京校](https://jujutsukaisen.jp/character/shibuyajihen.php)校长夜蛾正道，[京都校](https://jujutsukaisen.jp/character/category2.php)校长乐岩寺嘉伸。 |

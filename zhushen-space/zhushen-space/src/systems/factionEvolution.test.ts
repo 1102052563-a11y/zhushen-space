@@ -6,6 +6,7 @@ import { useSettings } from '../store/settingsStore';
 import { useVariableMode } from '../store/variableMode';
 import * as api from './apiChat';
 import { createFactionEvolution } from './factionEvolution';
+import { factionLoreRule } from './mvu/factionLore';
 import { StateTransactionError } from './stateTransaction';
 
 const settings = useSettings.getState();
@@ -82,6 +83,46 @@ it('阶段 B 先剔除推演里的退出示例，再处理正式空指令', asyn
   await run('城门洞开');
   expect(ask).toHaveBeenCalledTimes(2);
   expect(useFaction.getState().factions.F1).toMatchObject({ favorToPlayer: 0, inCurrentWorld: true, lastEvolvedTurn: 3 });
+});
+
+it.each(['A', 'B'] as const)('策略 %s 在场者没有报出首领时按作品与时间补旧档，不把其他世界的姓名当参考', async strategy => {
+  useFactionEvo.getState().setSettings({ strategy });
+  useMisc.setState({ worldName: '咒术回战', worldTime: '2018年9月' });
+  useFaction.getState().upsertFaction('F1', { name: '东京咒术高专', worldName: '咒术回战', goal: '既有约定' });
+  useFaction.getState().upsertFaction('F2', { name: '异界学院', leader: '异界校长', worldName: '他界', inCurrentWorld: false });
+  const { run, ask } = fixture();
+  if (strategy === 'B') ask.mockResolvedValueOnce(empty);
+  ask.mockResolvedValueOnce(response('<upstore>addFaction("F1",{"leader":"夜蛾正道","members":"五条悟（教师）","background":"培养咒术师"})</upstore>'));
+  await run('东京咒术高专的教师带你参观教室。', true);
+  expect(ask).toHaveBeenCalledTimes(strategy === 'B' ? 2 : 1);
+  for (const [, messages] of ask.mock.calls) {
+    const prompt = messages.map(row => row.content).join('\n');
+    expect(prompt).toContain(factionLoreRule);
+    expect(prompt).toContain('夜蛾正道');
+    expect(prompt).not.toMatch(/异界学院|异界校长|乐岩寺嘉伸/);
+  }
+  const last = ask.mock.calls.at(-1)![1].map(row => row.content).join('\n');
+  expect(last).toContain('资料补录用 <upstore>');
+  expect(useFaction.getState().factions.F1).toMatchObject({
+    name: '东京咒术高专', leader: '夜蛾正道', members: '五条悟（教师）', background: '培养咒术师', goal: '既有约定',
+  });
+});
+
+it('重点演化识别正式缩写。异界后台档不收到当前世界的剧情与资料', async () => {
+  useFactionEvo.getState().setScheduling({ offWorldQuota: 1 });
+  useMisc.setState({ worldName: '生化危机游戏版', worldTime: '1998年7月' });
+  useFaction.getState().upsertFaction('F1', { name: 'S.T.A.R.S.', worldName: '生化危机游戏版' });
+  useFaction.getState().upsertFaction('F2', { name: '云塔', worldName: '他界', inCurrentWorld: false });
+  const { run, ask } = fixture();
+  ask.mockResolvedValueOnce(empty).mockResolvedValue(response('<upstore></upstore>'));
+  await run('洋馆大门前出现新脚印。');
+  expect(ask).toHaveBeenCalledTimes(3);
+  const [, active, away] = ask.mock.calls.map(([, messages]) => messages.map(row => row.content).join('\n'));
+  expect(active).toContain('威斯克');
+  expect(active).toContain('保留正式名称和通用英文缩写');
+  expect(active).not.toContain('必须在本次演化中把它改成贴切的中文名');
+  expect(away).not.toMatch(/威斯克|洋馆大门|1998年7月|S\.T\.A\.R\.S\./);
+  expect(useFaction.getState().factions.F1.name).toBe('S.T.A.R.S.');
 });
 
 it.each(['<think>' + favor, '<faction_cot>' + favor + '</faction_cot>', '<state>' + favor])(

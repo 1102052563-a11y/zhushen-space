@@ -15,6 +15,7 @@ import { npcProfilePlan } from './npcProfileView';
 import { selectLoadout } from './contextLoadout';
 import { selectActivities, selectWorld } from './contextWorld';
 import { object, type Row } from './contextRows';
+import { mvuFactionHint } from './factionLore';
 
 type Base = { data: Row; rules: string };
 type Phase = MvuContextStats['phase'];
@@ -86,11 +87,12 @@ export function projectMvuContext(base: Base, input: string, story: string, phas
     : fieldView(active.data, policy, input, story);
   const guide = selectRuleGuide(active.data, active.rules, input, story, policy.recent, dynamic, !!lightIds, policy.options.sceneRules);
   // 首次发送的完整检查点已生成同一份 YAML 和协议。近况可能额外唤醒势力或副职业，届时重新计量。
-  const originalBody = preparedBody && !story && !json && (!policy.recent || !hasActivities(base.data))
-    ? preparedBody : buildMvuPrompt(active.data, active.rules, { json, opening });
+  const factionHint = phase === '正文参考' ? '' : mvuFactionHint(active.data, input, story);
+  const originalBody = preparedBody && !factionHint && !story && !json && (!policy.recent || !hasActivities(base.data))
+    ? preparedBody : buildMvuPrompt(active.data, active.rules, { json, opening, factionHint });
   const original = portion(originalBody, phase).length;
   const options = {
-    json, opening, brief: guide.brief, lightIds, compact: !opening && policy.options.compactNpcLoadout !== false,
+    json, opening, factionHint, brief: guide.brief, lightIds, compact: !opening && policy.options.compactNpcLoadout !== false,
     compactProtocol: !opening && policy.options.compactProtocol !== false && !restoreRules && phase !== '正文参考',
   };
   const output = guide.sceneMode === '日常简写' ? { ...options, quiet: true } : options;

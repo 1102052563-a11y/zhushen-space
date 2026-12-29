@@ -1,4 +1,4 @@
-export const factionRegistration = '逐一核对本轮正文点名的本世界组织（含公司、具名小队）。即使已写 NPC 的所属势力，未建档的组织仍须另写 insert /势力/势力名，同一组织只建一次。value 为单个对象，名称与路径一致，简介写入背景。未展示的旧档和归档禁止重建。';
+export const factionRegistration = '逐一核对本轮正文点名或本世界在场人物明确归属的组织（含公司、具名小队）。即使已写 NPC 的所属势力，未建档的组织仍须另写 insert /势力/势力名，同一组织只建一次。value 为单个对象，名称与路径一致。组织概述只写“背景”，禁用“简介”键。未展示的旧档和归档禁止重建。';
 
 // 仅替代完整回合中重复的输出说明。各组规则、缺项核对和可解析的格式示例仍用原件。
 export function compactOutputRules(json: boolean, brief: boolean): string[] {

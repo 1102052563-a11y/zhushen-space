@@ -258,14 +258,18 @@ function nativeField(item: Row, data: Row, note: (s: string) => void) {
     const value = object(raw) ? { ...raw } : raw;
     let fixed = false;
     let renamed = false;
-    // 新登场组织的摘要偶尔沿用其他档案模板。已有不同背景时不替模型选值。
+    // 宽松模式优先保留正式背景，不让冗余的非模板摘要阻断整份组织档案。
     if (isRelaxedMvu() && path === '/新增势力/-' && object(value) && Object.hasOwn(value, '简介') &&
         typeof value.简介 === 'string' && value.简介.trim() &&
-        (!Object.hasOwn(value, '背景') || value.背景 === value.简介)) {
-      value.背景 = value.简介;
+        (!Object.hasOwn(value, '背景') || typeof value.背景 === 'string')) {
+      if (typeof value.背景 === 'string' && value.背景.trim() && value.背景 !== value.简介) {
+        note('势力同时返回背景和简介，已保留正式背景，忽略额外简介');
+      } else {
+        value.背景 = value.简介;
+        note('按势力档案模板将简介写入背景');
+      }
       delete value.简介;
       renamed = true;
-      note('按势力档案模板将简介写入背景');
     }
     if (object(value)) for (const k of numericAdditions.get(keys.at(-2)!) ?? []) {
       const n = integerAlias(value[k]);

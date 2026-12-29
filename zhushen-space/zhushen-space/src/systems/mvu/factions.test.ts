@@ -80,7 +80,7 @@ it('优先保留模型明确写入的档案，同世界归档和别名不重建�
   expect(live().F4).toMatchObject({ name: '青石公司', worldName: '白城' });
 });
 
-it('锈潮港入场时只在宽松档将新势力的简介归入背景，歧义和未知字段仍交业务校验', () => {
+it('宽松档只在缺少正式背景时采用势力简介，严格档及未知字段仍交业务校验', () => {
   const { data } = buildFactions();
   const snapshot = { ...data, 主角: {}, 世界: {}, 杂项: {}, 新增NPC: [], 返场NPC: [] };
   const info = { 名称: '港务督查署', 简介: '负责检疫铜牌查验' };
@@ -94,7 +94,11 @@ it('锈潮港入场时只在宽松档将新势力的简介归入背景，歧义�
   expect(notes.join('')).toContain('简介写入背景');
   expect(info).toHaveProperty('简介');
   expect(patch({ ...info, 背景: info.简介 }).新增势力).toEqual(result.新增势力);
-  for (const next of [patch(info, false), patch({ ...info, 背景: '冲突' }), patch({ ...info, 其他列: 1 })])
+  const both = { ...info, 背景: '由港务议事厅设立。', 首领: '林岳' };
+  expect(patch(both).新增势力).toEqual([{ 名称: info.名称, 背景: both.背景, 首领: both.首领 }]);
+  expect(notes.join('')).toContain('已保留正式背景');
+  expect(both.简介).toBe(info.简介);
+  for (const next of [patch(info, false), patch(both, false), patch({ ...info, 背景: 1 }), patch({ ...info, 其他列: 1 })])
     expect(() => prepare(next)).toThrow(/未知字段/);
   runStateTransaction('新组织', prepare(result));
   expect(live().F1).toMatchObject({ name: info.名称, background: info.简介 });

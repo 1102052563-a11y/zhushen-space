@@ -1,11 +1,12 @@
 import { reportGenerationRepair, validateGeneration, reportGenerationFailure } from './generationDiagnostics';
 import {
-  NARRATIVE_FIRST_RULE, FIRST_UPDATE_COMPLETE_RULE, FACTION_WORLD_RULE, FACTION_DETECT_RULE,
+  NARRATIVE_FIRST_RULE, FACTION_WORLD_RULE, FACTION_DETECT_RULE,
   FACTION_FULL_FORMAT_RULE, DIPLOMACY_RULE, FACTION_COT_RULE,
 } from '../promptRules';
 import { useFaction, type FactionRecord } from '../store/factionStore';
 import { useFactionEvo, buildFactionSystemPrompt, buildFactionEntryPrompt } from '../store/factionEvoStore';
 import { useMisc } from '../store/miscStore';
+import { usePlayer } from '../store/playerStore';
 import { isMvuMode } from '../store/variableMode';
 import { getPrompt } from '../store/promptOverrideStore';
 import { resolveApiChain, useSettings } from '../store/settingsStore';
@@ -15,13 +16,15 @@ import { reconcileNewFactions } from './factionNameGuard';
 import { settleFactionEntries, settleFactionReplies } from './groupEvolutionSettlement';
 import { trimNarrative } from './npcEvolutionHelpers';
 import { StateTransactionError } from './stateTransaction';
+import { isHomeWorld, sameWorld } from './worldScope';
+import { factionLoreHint, factionLoreRule } from './mvu/factionLore';
 
 interface FactionContext extends EvolutionContext {
   setFactionPhaseLog(message: string): void;
 }
 
 const FACTION_NAME_RULE = `
-【势力命名·铁则】势力 name 必须是**符合当前世界观、有具体含义的中文名称**（如「青云宗」「黑鸦佣兵团」「哥布林巢穴·血牙部族」「圣盾骑士团」）。**严禁**用势力ID（F1/F2…）、英文代号、或「未命名/某势力/势力一」这类无意义占位文字当名字。正文已出现该势力名号则照用；未命名时按其类型/规模/首领/所处世界自拟一个贴切中文名。**若某势力当前的名字仍是 ID/英文/无意义占位（如 F1），必须在本次演化中把它改成贴切的中文名。**`;
+【势力命名】保留正式名称和通用英文缩写，大小写、空格、间点的差异不另建档。核对全称与所属层级，母组织和下属小队分别判断。不得用编号、泛称或自拟名字冒充正式名称。`;
 
 const FACTION_HOME_EXIT_RULE = `
 【势力随世界进出·铁则】势力是**世界绑定**的：只有 worldName 与「当前世界」一致的势力才算"当前世界(inCurrentWorld)"。
@@ -64,6 +67,22 @@ function serializeFactionSnapshot(r: FactionRecord): string {
   ].filter(Boolean).join('\n');
 }
 
+const currentWorld = () => useMisc.getState().worldName.trim() || '轮回乐园';
+const belongsHere = (f: FactionRecord) => f.worldName ? sameWorld(f.worldName, currentWorld()) : f.inCurrentWorld;
+
+// 资料仅帮助核实本轮相关组织的静态档案，不能独自触发出入场或把当前事件带进异界。
+function factionReference(story: string, target?: FactionRecord) {
+  if (target && (!target.inCurrentWorld || !belongsHere(target))) {
+    return '非当前世界的目标只按其原档核对。不得套用当前世界的剧情、资料或时间，不改变所属世界。';
+  }
+  const world = currentWorld();
+  const time = useMisc.getState().worldTime;
+  const location = usePlayer.getState().profile.location;
+  const hint = isHomeWorld(world) ? '' : factionLoreHint(world, [target?.name, time, location, story].filter(Boolean).join('\n'));
+  return [`当前世界: ${world}`, time && `世界时间: ${time}`, location && `当前位置: ${location}`,
+    factionLoreRule, hint].filter(Boolean).join('\n');
+}
+
 /* 当前世界势力 + 非当前世界配额，计算 focus 列表 */
 function computeFactionFocus(): FactionRecord[] {
   const { scheduling } = useFactionEvo.getState().settings;
@@ -85,18 +104,21 @@ function computeFactionFocus(): FactionRecord[] {
 /* 策略B 第一段：当前世界判断 */
 async function runFactionWorldJudgment(narrative: string, guard: EvolutionGuard) {
   const { entries } = useFactionEvo.getState().settings;
-  const sys = buildFactionEntryPrompt(entries) + '\n\n' + NARRATIVE_FIRST_RULE + '\n' + FACTION_DETECT_RULE + '\n' + FACTION_HOME_EXIT_RULE + '\n' + FACTION_WORLD_RULE + '\n' + FACTION_FULL_FORMAT_RULE + '\n' + FACTION_NAME_RULE;
+  const story = trimNarrative(narrative);
+  const sys = [buildFactionEntryPrompt(entries), NARRATIVE_FIRST_RULE, FACTION_DETECT_RULE, FACTION_HOME_EXIT_RULE,
+    FACTION_WORLD_RULE, FACTION_NAME_RULE, factionReference(story),
+    '本阶段只判定出入场。新组织可在 stateCommands 用 faction.编号.type、leader、territory 等短指令写入已核实的字段，成员与背景由后续重点演化补录。仅返回出入场 JSON。'].join('\n');
   const facStore = useFaction.getState();
   const list = Object.values(facStore.factions);
   // 已知势力清单带身份特征(类型/规模/首领/简介)，让登场判断按**特征**认出"换了名字的同一势力"，而非只比名字 → 防重复建档
   const known = list.map((f) => {
+    if (!belongsHere(f)) return `[${f.id}]异界组织，${f.inCurrentWorld ? '需移出' : '已移出'}`;
     const t = [f.type, f.scale, f.leader && '首领' + f.leader, (f.background || f.goal || '').replace(/\s+/g, '').slice(0, 12)].filter(Boolean).join('/');
     return `[${f.id}]${f.name}${t ? '(' + t + ')' : ''}${f.worldName ? '·' + f.worldName : ''}${f.inCurrentWorld ? '·当前世界' : '·非当前世界'}`;
   }).join('; ') || '（无）';
   const cNums = list.map((f) => f.id.match(/^F(\d+)$/)?.[1]).filter(Boolean).map(Number);
   const nextId = `F${cNums.length ? Math.max(...cNums) + 1 : 1}`;
-  const M = useMisc.getState();
-  const user = `# 本轮正文\n${trimNarrative(narrative)}\n\n当前世界: ${M.worldName || '轮回乐园'}\n已知势力: ${known}\n下一个可用势力ID: ${nextId}\n\n请把本轮正文里**出现、提到、暗示或主角遭遇的每一个势力都列出（宁多勿漏，可同时建/拉回多个）**：新势力建档(type:new)、已知势力重新活跃(type:reentry)、离开本世界(exits)。只输出 JSON：{"entries":[{"id":"F1","type":"new|reentry","name":"…","stateCommands":"faction.F1.type=\\"…\\""}],"exits":[{"id":"F2"}]}`;
+  const user = `# 本轮正文\n${story}\n\n已知势力: ${known}\n下一个可用势力ID: ${nextId}\n\n请逐一核对本轮正文中能确认身份的势力。新势力建档(type:new)、已知势力重新活跃(type:reentry)、离开本世界(exits)。只输出 JSON：{"entries":[{"id":"F1","type":"new|reentry","name":"…","stateCommands":"faction.F1.type=\\"…\\""}],"exits":[{"id":"F2"}]}`;
   const reply = await factionChatCompletion(sys || '你判断当前世界有哪些势力。', user, guard.signal, 'factionEntry');
   if (!guard.current()) return;
   if (useFaction.getState().factions !== facStore.factions) throw new Error('势力档案已变化，已忽略旧判断');
@@ -118,7 +140,8 @@ async function runFactionFocusEvolution(narrative: string, guard: EvolutionGuard
   const focus = computeFactionFocus();
   if (focus.length === 0) return;
   const { entries, scheduling } = useFactionEvo.getState().settings;
-  const sysBase = buildFactionSystemPrompt(entries) + '\n\n' + NARRATIVE_FIRST_RULE + '\n' + FACTION_WORLD_RULE + '\n' + FIRST_UPDATE_COMPLETE_RULE + '\n' + FACTION_FULL_FORMAT_RULE + '\n' + FACTION_NAME_RULE + '\n' + getPrompt('DIPLOMACY_RULE', DIPLOMACY_RULE) + '\n' + getPrompt('FACTION_COT_RULE', FACTION_COT_RULE);
+  const sysBase = [buildFactionSystemPrompt(entries), NARRATIVE_FIRST_RULE, FACTION_WORLD_RULE, FACTION_FULL_FORMAT_RULE,
+    FACTION_NAME_RULE, getPrompt('DIPLOMACY_RULE', DIPLOMACY_RULE), getPrompt('FACTION_COT_RULE', FACTION_COT_RULE)].join('\n');
   const trimmed = trimNarrative(narrative);
   const conc = Math.max(1, Math.floor(scheduling.concurrency || 2));
   const replies: Parameters<typeof settleFactionReplies>[1] = [];
@@ -130,13 +153,13 @@ async function runFactionFocusEvolution(narrative: string, guard: EvolutionGuard
       // 排队时就绑定原档案。前一批等待期间同编号可能已被替换。
       const { id } = rec;
       if (!guard.current() || useFaction.getState().factions[id] !== rec) return;
-      const sys = `${sysBase}\n\n【目标势力当前档案（只补全+增量更新，勿重造）】\n${serializeFactionSnapshot(rec)}`;
-      // 该势力名字仍是占位ID（如 F1）→ 本回合必须借正文/大事记把它正式命名，这不算"无变化"
+      const story = rec.inCurrentWorld && belongsHere(rec) ? trimmed : '';
+      const sys = `${sysBase}\n${factionReference(story, rec)}\n\n【目标势力当前档案（只补全+增量更新，勿重造）】\n${serializeFactionSnapshot(rec)}`;
       const unnamed = !rec.name || rec.name === rec.id || /^F\d+$/i.test(rec.name);
       const recoverHint = unnamed
-        ? `\n\n⚠【该势力尚未正式命名】当前名称仍是占位ID「${rec.id}」。请**务必**结合本轮正文${(rec.deeds?.length ?? 0) > 0 ? `及其大事记（${rec.deeds!.slice(-3).map((d) => d.description).join('；')}）` : ''}，本回合就用 addFaction("${id}",{name:"…",…}) 为它起一个符合世界观、有具体含义的中文名并补全其余字段——这**不算**"无变化"，必须输出。`
+        ? `\n当前名称为占位编号。仅当正文或本组织大事记可确认正式名时，沿用原编号补写 name。大事记：${(rec.deeds ?? []).slice(-3).map(d => d.description).join('；')}`
         : '';
-      const user = `# 本轮正文\n${trimmed}\n\n**先输出一个 <think>…</think> 思考块**，按「势力演化思维链」对势力 ${id}(${rec.name}) 逐项自检；**随后**只为势力 ${id} 输出 <upstore> 的 addFaction("${id}",{…}) 或 <state> 的 faction.${id}.* 短指令，无变化输出空。${recoverHint}`;
+      const user = `# 本轮正文\n${story}\n\n只为势力 ${id}（${rec.name}）补录缺项与本轮变化。资料补录用 <upstore> 内的 addFaction("${id}",{…})，仅提交补充或变动字段。无可补录和变动时输出 <upstore></upstore>。${recoverHint}`;
       const raw = await factionChatCompletion(sys, user, guard.signal);
       if (guard.current()) return { target: rec, raw: validateGeneration(raw, content => factionReply(content, raw.traceId)) };
     }));
@@ -157,19 +180,25 @@ async function runFactionStrategyA(narrative: string, guard: EvolutionGuard) {
   const { entries } = useFactionEvo.getState().settings;
   const sysBase = entries.filter((e) => e.enabled).map((e) => e.content).join('\n\n');
   if (!sysBase) return;
-  const sys = sysBase + '\n\n' + FACTION_DETECT_RULE + '\n' + FACTION_FULL_FORMAT_RULE + '\n' + FACTION_NAME_RULE + '\n' + getPrompt('FACTION_COT_RULE', FACTION_COT_RULE);
+  const story = trimNarrative(narrative);
+  const sys = [sysBase, FACTION_DETECT_RULE, FACTION_WORLD_RULE, FACTION_FULL_FORMAT_RULE, FACTION_NAME_RULE,
+    getPrompt('FACTION_COT_RULE', FACTION_COT_RULE), factionReference(story)].join('\n');
   const { factions } = useFaction.getState();
   const list = Object.values(factions);
   const beforeFactionIds = new Set(list.map((f) => f.id));   // 演化前已存在的势力 id（名字守卫据此识别本回合新建的）
-  const known = list.map((f) => `${f.id}(${f.name})${f.inCurrentWorld ? '·当前世界' : '·非'}`).join(', ') || '（无）';
-  const user = `# 本轮正文\n${trimNarrative(narrative)}\n已知势力: ${known}\n**先输出一个 <think>…</think> 思考块**，按「势力演化思维链」逐项自检；**随后**把本轮正文里**出现/提到/遭遇的每一个势力都处理（宁多勿漏）**：新势力 addFaction() 建档、已变化的势力 faction.* 增量更新、覆灭的 deFaction()。无任何相关势力才输出空。`;
+  const known = list.map(f => {
+    if (!belongsHere(f)) return `${f.id}·异界编号已占用`;
+    const missing = (['type', 'leader', 'members', 'territory', 'background', 'goal'] as const).filter(k => !f[k]?.trim());
+    return `${f.id}(${f.name})${f.inCurrentWorld ? '·当前世界' : '·离场'}${missing.length ? '·缺 ' + missing.join('/') : ''}`;
+  }).join(', ') || '（无）';
+  const user = `# 本轮正文\n${story}\n已知势力: ${known}\n逐个核对本轮涉及的组织。新建、补录和增量更新用 <upstore> 的 addFaction，明确覆灭才用 deFaction。无可补录和变动时输出 <upstore></upstore>。`;
   const rawReply = await factionChatCompletion(sys, user, guard.signal);
   if (!guard.current()) return;
   if (useFaction.getState().factions !== factions) throw new Error('势力档案已变化，已忽略旧回复');
   if (validateGeneration(rawReply, content => settleFactionReplies(guard, [{ raw: factionReply(content, rawReply.traceId) }]))) {
     // 名字守卫（约束生成·动态 enum）：本回合新冒出的势力裁决是否某现有势力的别名/错名，是则并入现有档
     try {
-      const known2 = list.filter((f) => f.name && f.name !== f.id && !/^F\d+$/i.test(f.name)).map((f) => f.name);
+      const known2 = list.filter((f) => belongsHere(f) && f.name && f.name !== f.id && !/^F\d+$/i.test(f.name)).map((f) => f.name);
       const merged = await reconcileNewFactions(resolveApiChain('faction', getFactionApi()), beforeFactionIds, known2, trimNarrative(narrative).slice(-800), guard.current);
       if (merged) console.log(`[势力名字守卫] 本回合并入 ${merged} 个别名/ghost`);
     } catch (error) {

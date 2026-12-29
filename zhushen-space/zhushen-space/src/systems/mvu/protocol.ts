@@ -5,6 +5,7 @@ import * as z from 'zod/mini';
 import { readableNumbers } from './readableNumbers';
 import { beforeFields, explicitField, locks } from './fieldView';
 import { compactOutputRules, factionRegistration } from './protocolGuide';
+import { factionLoreRule } from './factionLore';
 import { profileReview } from './profileReview';
 import { openingProfileRule } from './openingProfile';
 import { initialNpcRule } from './npcInitial';
@@ -88,6 +89,7 @@ const genericExamples = [
 ];
 
 interface PromptOptions {
+  factionHint?: string;
   opening?: boolean;
   brief?: boolean;
   json?: boolean;
@@ -126,7 +128,9 @@ function outputFormat(data: Data, options: PromptOptions): string {
   const rules = full && options.compactProtocol
     ? compactOutputRules(!!json, !!brief) : originalOutputRules(full, options);
   if (full) {
-    if (!data.势力) rules.push('势力表虽已省略，仍可按名称建档。' + factionRegistration + '可按已知信息填类型、地盘、首领、目标，不自创键。');
+    if (!data.势力) rules.push('势力表虽已省略，仍可按名称建档。' + factionRegistration);
+    rules.push(factionLoreRule + '已有档按原编号逐项 replace 空栏，如 /势力/F1/首领。只写表内字段，不添加来源或网址。');
+    if (options.factionHint) rules.push(options.factionHint);
     rules.push('确认的世界真相逐条用 insert /杂项/真相/- 追加，每条 value 为一段单行文本。');
     rules.push('新 NPC 的性格详情和能力说明分别写在附加信息的「性格详情」「能力」中，技能另列。记忆用含「内容」的对象数组。');
     if (compact || lightIds?.size) rules.push('人物档案、物品与能力可能只列摘要。未展开的细节仍在原档，不可视为缺失、补发或覆盖。');

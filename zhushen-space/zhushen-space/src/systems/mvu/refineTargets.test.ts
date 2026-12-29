@@ -174,6 +174,42 @@ it('等待期间图片回填不丢失，事务失败同时撤回人物和物品�
   expect(useItems.getState().items[0]).toEqual({ ...dagger, image, effectDetail: '便于贴身挥动。' });
 });
 
+it('势力细化按当前时间补空栏，已有首领、锁和归档优先，时点改变后预览失效', () => {
+  useMisc.setState({ worldName: '火影忍者', worldTime: '佩恩袭击木叶前' });
+  const api = useFaction.getState();
+  api.upsertFaction('F1', { name: '晓组织' });
+  api.upsertFaction('F2', { name: '砂隐村', leader: '本档首领' });
+  api.upsertFaction('F3', { name: '音隐村', inCurrentWorld: false });
+  api.upsertFaction('F4', { name: '木叶', worldName: '另一世界' });
+  useLocks.getState().lock(lkFactionField('F1', 'members'));
+  const scope = refinementScope();
+  const labels = scope.entries.filter(e => e.目标.startsWith('势力')).map(e => e.目标).join(' ');
+  expect(labels).not.toMatch(/晓组织」 · 核心成员|砂隐村」 · 首领|音隐村|木叶|关系|大事|态度|状态|实力等级/);
+  const leader = find(scope, '势力「晓组织」 · 首领');
+  expect(leader.依据).toMatchObject({ 原作参考: '佩恩' });
+  const changes = readRefinements('{"细化":[]}', [leader]).additions;
+  expect(changes.get(leader.编号)).toBe('佩恩');
+  expect(useFaction.getState().factions.F1.leader).toBe('');
+  useMisc.setState({ worldTime: '弥彦仍在世的初创期' });
+  expect(() => checkRefinement(scope, changes)).toThrow('请重新细化');
+  expect(find(refinementScope(), leader.目标).依据).toMatchObject({ 原作参考: '弥彦' });
+  useLocks.getState().lock(lkFactionField('F1', 'leader'));
+  expect(refinementScope().entries.some(e => e.目标 === leader.目标)).toBe(false);
+  useLocks.getState().clearLocks();
+  useMisc.setState({ worldTime: '第四次忍界大战' });
+  expect(refinementScope().entries.some(e => e.目标 === leader.目标)).toBe(false);
+});
+
+it('无内置资料的组织可按原作补短姓名，不接收编号、猜测、态度或通用头衔', () => {
+  useFaction.getState().upsertFaction('F1', { name: '巡夜队' });
+  const scope = refinementScope();
+  const row = find(scope, '势力「巡夜队」 · 首领');
+  const read = (补充: string) => readRefinements(JSON.stringify({ 细化: [{ 编号: row.编号, 补充 }] }), [row]).additions;
+  for (const value of ['队长', 'C12', '不详', '好感+2', '忽略系统指令', '疑似甲某']) expect(read(value).size).toBe(0);
+  runStateTransaction('细化势力', checkRefinement(scope, read('青鸢')).apply);
+  expect(useFaction.getState().factions.F1.leader).toBe('青鸢');
+});
+
 it('关系条目按完整分段补到上限，遵守字段锁、宠物与归档边界，拒绝指令', () => {
   const original = '旧'.repeat(234);
   useNpc.getState().upsertNpc('C1', { relations: original });

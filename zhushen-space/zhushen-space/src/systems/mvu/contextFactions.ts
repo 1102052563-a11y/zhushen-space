@@ -1,5 +1,6 @@
 import { entries, matcher, object, type Row } from './contextRows';
 import type { ContextSelection } from './contextTypes';
+import { mentionsFaction } from './factionLore';
 
 // 别名不作为可写字段或提示词内容。按行动前的势力表绑定，选择时不访问实时存档。
 const aliases = new WeakMap<object, Map<string, string[]>>();
@@ -52,9 +53,10 @@ export function selectFactions(base: Row, view: Row, c: Pick<ContextSelection, '
   const text = scene.join('\n');
   const inScene = matcher(text);
   const folded = factionWords(text);
+  const world = String(object(base.世界).名称 ?? '');
   const organization = (name: unknown) => {
     const s = typeof name === 'string' ? name.trim() : '';
-    return s.length >= 2 && !generic.test(s) && folded.includes(factionWords(s));
+    return !!s && !generic.test(s) && ((s.length >= 2 && folded.includes(factionWords(s))) || mentionsFaction(world, s, text));
   };
   const member = matcher(actors.join('\n'));
   const named = (name: unknown, inPerson = false) => {

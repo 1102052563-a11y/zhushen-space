@@ -7,6 +7,7 @@ import { jsonMode } from '../variableBatch';
 import { keyOf, line } from './castFields';
 import { object } from './contextRows';
 import { effectiveLength } from './detailLength';
+import { factionLoreRule } from './factionLore';
 import { readMvuRefinePrompt } from './refinePreset';
 import { checkRefinement, refinementScope, type RefineEntry } from './refineTargets';
 import { mvuRoutes } from './request';
@@ -21,6 +22,9 @@ const format = [
 const relationFormat = '仅「关系图谱」条目的补充用单行“姓名:关系;姓名:关系”，可只写一组，用准确全名，不填编号、主角、本人或泛称。' +
   '结合所属世界与人物背景，能确认原著身份时按当前时间补齐主要关系，即使原文为空、只有主角或对方从未登场。' +
   '只补原著或资料明确的已有关系，不改本档剧情和已记录的关系，不写未来发展，不让对方出场或建档。不确定就跳过。';
+
+const factionFormat = factionLoreRule + '仅细化本批列出的势力字段。空栏可直接填原作参考或查明的字段值，首领只填姓名，' +
+  '核心成员用顿号分隔。短姓名、地名和类型不用凑成句子。已有目标、背景只追加缺失资料。禁止更新关系、态度、状态或大事。';
 
 function batches(entries: RefineEntry[]) {
   const result: RefineEntry[][] = [];
@@ -59,6 +63,13 @@ export function readRefinements(content: string, batch: RefineEntry[]) {
     }
     const original = keyOf(entry.原文);
     const key = keyOf(text);
+    if (entry.factionValue) {
+      const value = !instruction && text.length <= entry.最多字数 && entry.factionValue(text);
+      if (value && !original.includes(keyOf(value)) && !(original.length >= 8 && keyOf(value).includes(original)))
+        additions.set(entry.编号, line(value, '势力档案', entry.最多字数));
+      else skipped.push(entry.目标 + ' · 资料不足、重复或内容不适用');
+      continue;
+    }
     const repeated = original.includes(key) || (original.length >= 8 && key.includes(original)) ||
       Object.values(entry.依据).some(value => keyOf(String(value)).includes(key));
     if (effectiveLength(text) < 8 || repeated || text.length > entry.最多字数 ||
@@ -67,6 +78,11 @@ export function readRefinements(content: string, batch: RefineEntry[]) {
       continue;
     }
     additions.set(entry.编号, line(text, '补充说明', entry.最多字数));
+  }
+  // 查证明确但被模型略过的首领也列入预览，确认后才随整批写入。
+  for (const entry of allowed.values()) {
+    const leader = entry.factionValue?.('');
+    if (leader) additions.set(entry.编号, line(leader, '首领', entry.最多字数));
   }
   return { additions, skipped };
 }
@@ -78,7 +94,7 @@ export function prepareMvuRefinement() {
   const prompt = readMvuRefinePrompt(settings.mvuRefinePrompt) + '\n\n' + format;
   const scope = refinementScope();
   const groups = batches(scope.entries);
-  if (!groups.length) throw Error('当前没有可细化的描述或人物关系，已锁定或只读的变量会保留。');
+  if (!groups.length) throw Error('当前没有可细化的描述、人物关系或势力资料，已锁定或只读的变量会保留。');
 
   async function request(signal: AbortSignal, current: () => boolean, progress: (part: number) => void) {
     function guard() {
@@ -91,8 +107,11 @@ export function prepareMvuRefinement() {
     guard();
     for (const [i, batch] of groups.entries()) {
       progress(i + 1);
+      const system = [prompt];
+      if (batch.some(entry => entry.newRelations)) system.push(relationFormat);
+      if (batch.some(entry => entry.factionValue)) system.push(factionFormat);
       const reply = await apiChatFallback(chain, [
-        { role: 'system', content: batch.some(entry => entry.newRelations) ? prompt + '\n' + relationFormat : prompt },
+        { role: 'system', content: system.join('\n') },
         { role: 'user', content: JSON.stringify({ 条目: batch }) },
       ], {
         label: 'MVU · 细化', foreground: true, preExpanded: true, rawLang: true, requireContent: true, signal,
