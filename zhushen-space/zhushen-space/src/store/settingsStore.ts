@@ -3,6 +3,7 @@ import { readStoryConfig } from '../systems/storyMemory/migration';
 import { create } from 'zustand';
 import { evolutionLimit } from '../systems/evolutionSchedule';
 import { readMvuContext, type MvuContextOptions } from '../systems/mvu/contextOptions';
+import { DEFAULT_MVU_REFINE_PROMPT, mvuRefineOverride, readMvuRefinePrompt } from '../systems/mvu/refinePreset';
 import { currentSettings } from '../systems/retiredConfig';
 import { persist } from 'zustand/middleware';
 import { debouncedStorage } from '../systems/compressedStorage';   // 合并写盘：settings 块大（正则库/预设/词典），改一个开关也全量 stringify+写盘
@@ -421,6 +422,7 @@ interface SettingsState {
   textUseSharedApi: boolean;
   mvuApi: ApiConfig;
   mvuBreak: MvuBreakOptions;
+  mvuRefinePrompt: string;
   mvuContext: MvuContextOptions;
   variableTemperature: number;
   variableAutoRepair: boolean;
@@ -474,6 +476,7 @@ interface SettingsState {
   setTextUseSharedApi: (v: boolean) => void;
   setMvuApi: (patch: Partial<ApiConfig>) => void;
   setMvuBreak: (patch: Partial<MvuBreakOptions>) => void;
+  setMvuRefinePrompt: (value: string) => void;
   setMvuContext: (patch: Partial<MvuContextOptions>) => void;
   setVariableOptions: (patch: Partial<Pick<SettingsState, 'variableTemperature' | 'variableAutoRepair' | 'variableJson' | 'variableRepairEndpoint'>>) => void;
   setMvuGuardMode: (mode: MvuGuardMode) => void;
@@ -922,6 +925,7 @@ export const useSettings = create<SettingsState>()(
       textUseSharedApi: true,
       mvuApi: { ...DEFAULT_API },
   mvuBreak: readMvuBreak(),
+  mvuRefinePrompt: DEFAULT_MVU_REFINE_PROMPT,
   mvuContext: readMvuContext(),
       variableTemperature: 0.2,
       variableAutoRepair: false,
@@ -1156,6 +1160,7 @@ export const useSettings = create<SettingsState>()(
       setTextUseSharedApi: (v) => set({ textUseSharedApi: v }),
       setMvuApi: (patch) => set(s => ({ mvuApi: { ...s.mvuApi, ...patch } })),
       setMvuBreak: patch => set(s => ({ mvuBreak: readMvuBreak({ ...s.mvuBreak, ...patch }) })),
+      setMvuRefinePrompt: mvuRefinePrompt => set({ mvuRefinePrompt }),
       setMvuContext: patch => set(s => ({ mvuContext: readMvuContext({ ...s.mvuContext, ...patch }) })),
       setVariableOptions: patch => set(patch),
       setMvuGuardMode: mvuGuardMode => set({ mvuGuardMode }),
@@ -1416,6 +1421,7 @@ export const useSettings = create<SettingsState>()(
       // 既容纳大世界书（IndexedDB 容量大），又避免撑爆 localStorage 5MB 配额。
       partialize: (s) => ({
         ...s,
+        mvuRefinePrompt: mvuRefineOverride(s.mvuRefinePrompt),
         worldBooks: legacyLibrary?.worldBooks ?? [],
         textWorldBooks: legacyLibrary?.textWorldBooks ?? [],
         worldbookConflicts: [],
@@ -1438,6 +1444,7 @@ export const useSettings = create<SettingsState>()(
           ...current,
           ...persisted,
           mvuBreak: readMvuBreak(persisted?.mvuBreak ?? current.mvuBreak),
+          mvuRefinePrompt: readMvuRefinePrompt(persisted?.mvuRefinePrompt ?? current.mvuRefinePrompt),
           mvuContext: readMvuContext(persisted?.mvuContext ?? current.mvuContext),
           variableTemperature: variableTemperatureOf(persisted?.variableTemperature ?? current.variableTemperature),
           variableAutoRepair: (persisted?.variableAutoRepair ?? current.variableAutoRepair) === true,

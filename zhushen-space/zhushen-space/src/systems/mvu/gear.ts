@@ -33,11 +33,12 @@ const skillKeys = {
   id: '_编号', name: '名称', skillType: '类型', level: '等级', rarity: '品级', effect: '效果', cooldown: '冷却',
   cost: '消耗', target: '目标', damage: '伤害', attrBonus: '属性加成', desc: '描述', layerProgress: '层级进度',
   layers: '总层数', layerEffects: '各层效果', tags: '标签', note: '备注', numeric: '_数值', addedAt: '_加入时间',
-} satisfies Record<Exclude<keyof Skill, 'effectDetail' | 'duelRules'>, string>; // 仅供展示的详情和本地确认的规则均不向模型开放。
+} satisfies Record<Exclude<keyof Skill, 'effectDetail' | 'duelRules'>, string>; // 细化说明只读，演练规则仅在本地使用。
 
 export function skillView(sk: Skill, owner = 'B1') {
   return {
     ...Object.fromEntries(Object.entries(skillKeys).map(([key, field]) => [field, detail(sk[key as keyof Skill]) ?? ''])),
+    ...(sk.effectDetail ? { _补充说明: show(sk.effectDetail) } : {}),
     标签: Array.isArray(sk.tags) ? sk.tags.map(show) : [],
     ...(owner === 'B1' ? { 遗忘: false } : {}),
     数值: numericView(sk.numeric, 'skill'), ...pins({ ...skillKeys, grade: '品级', numeric: '数值' }, f => lkCharSkill(owner, sk.name, f)),

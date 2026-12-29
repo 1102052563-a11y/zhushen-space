@@ -232,6 +232,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
             </Field>
           )}
 
+          {typeof item.effectDetail === 'string' && item.effectDetail && <Field label="补充说明">{item.effectDetail}</Field>}
           {/* 主动效果（需发动/使用才生效·天然不计入常驻六维）*/}
           {(item.activeEffect || editing) && (
             <Field label="主动效果 · 需发动" feature>

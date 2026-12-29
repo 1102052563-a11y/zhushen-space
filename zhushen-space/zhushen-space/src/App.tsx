@@ -603,7 +603,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     !readOnlyReply && expandAt(id, () => { void manualStoryImagesForMsg(id, action); }),
     [readOnlyReply, expandAt, manualStoryImagesForMsg]);
   const { setConfirmAction, runSaveAction, keepInterrupted,
-    rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu } = createProgressActions({
+    rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, refineMvu, repairMvu, applyEditedMvu } = createProgressActions({
     state: narrativeState, turns, saves, messagesRef, setGenError, stopAutoAdvance, showConfirmation, updateFloor,
     replay: {
       editing: editingMsgId != null,
@@ -624,6 +624,9 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   });
   // 仅在点击时读取本次渲染的操作与锁，保持末楼回调稳定。
   const mvuAction = useRef(reRollMvu);
+  const refineAction = useRef(refineMvu);
+  useLayoutEffect(() => { refineAction.current = refineMvu; }, [refineMvu]);
+  const refineMvuCb = useCallback((id: number) => refineAction.current(id), []);
   const repairAction = useRef(repairMvu);
   useLayoutEffect(() => { repairAction.current = repairMvu; }, [repairMvu]);
   const repairMvuCb = useCallback((id: number) => repairAction.current(id), []);
@@ -880,6 +883,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
                 row={{
                   reading, thinkDisplay, ttsDlgOpts,
                   canUndoMvu, mvuBlockReason, onReRollMvu: mvuBlocked ? undefined : reRollMvuCb,
+                  onRefineMvu: mvuBlocked || combat.combatActive ? undefined : refineMvuCb,
                   onRepairMvu: mvuBlocked ? undefined : repairMvuCb,
                   onApplyEditedMvu: mvuBlocked ? undefined : applyEditedMvuCb,
                   onStartEdit: readOnlyReply || tailSending || dirtyTail || (chatPage && editingMsgId != null) ? undefined : startEditCb,

@@ -95,6 +95,7 @@ interface MessageRowProps extends EditProps {
   ttsDlgOpts: { speakable: boolean; npcNames: string[] } | undefined;
   storyImgBusy: boolean;
   onReRollMvu?: (id: number, issueIndex?: number) => void;
+  onRefineMvu?: (id: number) => void;
   onRepairMvu?: (id: number) => void;
   onApplyEditedMvu?: (id: number, code: string, issueIndex?: number) => Promise<{ ok: boolean; message?: string; issues?: import('../systems/mvu/settlementGroups').MvuIssue[] }>;
   canUndoMvu?: boolean;
@@ -106,7 +107,7 @@ interface MessageRowProps extends EditProps {
 }
 
 const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, reading, thinkDisplay, ttsDlgOpts, storyImgBusy,
-  onReRollMvu, onRepairMvu, onApplyEditedMvu, canUndoMvu, mvuBlockReason, onStartEdit, onSaveEdit, onCancelEdit,
+  onReRollMvu, onRefineMvu, onRepairMvu, onApplyEditedMvu, canUndoMvu, mvuBlockReason, onStartEdit, onSaveEdit, onCancelEdit,
   onRegenImage, onEditImagePrompt, onManualImages }: MessageRowProps) {
   const illustClickTimer = useRef<number | null>(null);          // 正文配图单击/双击消歧：单击延时开灯箱，双击则取消并重生成
   const media = useStoryImages(msg);
@@ -245,7 +246,7 @@ const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, r
           {fenceSplit && fenceSplit.fences.map((f, fi) => <HtmlSandbox key={fi} html={f} />)}
           {msg.role === 'assistant' && msg.mvu && <MvuCode result={msg.mvu} story={msg.content} latest={isLast}
             id={msg.id} canUndo={canUndoMvu} onReRoll={onReRollMvu} onRepairMvu={onRepairMvu} onApplyEditedMvu={onApplyEditedMvu}
-            mvuBlockReason={mvuBlockReason} />}
+            mvuBlockReason={mvuBlockReason} onRefine={onRefineMvu} />}
           {msg.role === 'assistant' && <StoryImageActions msg={msg} busy={storyImgBusy} onAction={onManualImages} />}
           {msg.fanficNote && (
             <details className="mt-2 rounded-lg border border-fuchsia-500/25 bg-fuchsia-500/5 px-3 py-2 text-[13px]">

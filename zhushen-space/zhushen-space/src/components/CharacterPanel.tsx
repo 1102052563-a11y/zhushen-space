@@ -52,6 +52,7 @@ function SkillCard({ skill, charId, onDelete, owner }: { skill: Skill; owner?: C
       </button>
       {numbers && <SkillNumbers skill={skill} owner={owner} data={numbers} expanded={expand} />}
       {skill.desc && <p className="forge-blurb">{breakSentences(skill.desc)}</p>}
+      {typeof skill.effectDetail === 'string' && skill.effectDetail && <p className="forge-blurb"><span className="text-god">补充说明 · </span>{breakSentences(skill.effectDetail)}</p>}
 
       {/* 展开：当前效果 + 冷却 + 消耗 */}
       {expand && (
@@ -129,6 +130,7 @@ function TraitCard({ trait, charId, onDelete }: { trait: Trait; charId: string; 
       </button>
       {numbers && <TalentNumbers trait={trait} data={numbers} />}
       {trait.desc && <p className="forge-blurb">{breakSentences(trait.desc)}</p>}
+      {typeof trait.effectDetail === 'string' && trait.effectDetail && <p className="forge-blurb"><span className="text-god">补充说明 · </span>{breakSentences(trait.effectDetail)}</p>}
 
       {expand && (
         <div className="forge-ability-detail">

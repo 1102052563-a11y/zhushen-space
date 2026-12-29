@@ -68,6 +68,7 @@ function text(value: unknown, field: string, limit: number, optional = false): s
 
 function view(t: MiscTask) {
   return {
+    ...(t.refinement ? { _补充说明: visible(t.refinement) } : {}),
     名称: visible(t.name), 类型: t.kind || '支线', 描述: visible(t.desc),
     奖励: visible(t.reward), 惩罚: visible(t.penalty), 开始时间: visible(t.startTime), 截止时间: visible(t.endTime),
     终局: visible(t.finale), 当前环: currentQuestRing(t)?.idx ?? 0,

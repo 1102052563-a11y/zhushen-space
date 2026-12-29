@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 // 被拒绝的重算结果只用于当前回合的诊断，不能覆盖已保存的更新块。
 interface MvuRollFailureState {
+  refining?: { id: number; part: number; total: number; stop(): void };
   failure?: { id: number; code: string; reason: string; action?: 'fill'; npcId?: string; recoveryIncomplete?: boolean };
   fill?: {
     id: number;

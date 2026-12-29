@@ -121,18 +121,22 @@ interface Props {
   result: NonNullable<ChatMessage['mvu']>;
   canUndo?: boolean;
   onReRoll?: (id: number, issueIndex?: number) => void;
+  onRefine?: (id: number) => void;
   onRepairMvu?: (id: number) => void;
   onApplyEditedMvu?: (id: number, code: string, issueIndex?: number) => Promise<{ ok: boolean; message?: string; issues?: MvuIssue[] }>;
   mvuBlockReason?: string;
 }
 
 // 只把自动展开偏好应用到末楼。翻阅历史时不挂载长代码，也不让旧楼随新回复开合。
-export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, onRepairMvu, onApplyEditedMvu, mvuBlockReason }: Props) {
+export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, onRefine, onRepairMvu, onApplyEditedMvu, mvuBlockReason }: Props) {
   const hintId = useId();
   const guardMode = useSettings(s => s.mvuGuardMode);
   const [expandedId, setExpandedId] = useState<number>();
   const expanded = expandedId === id;
   const failure = useMvuRollFailure(s => latest && s.failure?.id === id && !s.failure.action ? s.failure : undefined);
+  const refining = useMvuRollFailure(s => latest && s.refining?.id === id ? s.refining : undefined);
+  const refined = Array.isArray(result.refinement?.updates)
+    ? result.refinement.updates.filter(v => typeof v === 'string') : [];
   const native = guardMode === 'native';
   const refused = !native && isMvuStoryRefusal(story);
   const canOperate = latest && !refused;
@@ -286,20 +290,30 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   }
 
   return <div className="mt-2 min-w-0 rounded-lg border border-edge bg-panel/40 text-xs">
+    <div className="flex items-center">
     <button type="button" aria-controls={hintId + '-body'} aria-expanded={expanded}
       aria-label={expanded ? '收起 MVU 结算' : '展开 MVU 结算'} aria-describedby={hintId + '-status'}
       onClick={() => setExpandedId(expanded ? undefined : id)}
-      className="flex min-h-10 w-full min-w-0 items-center gap-2 rounded-lg px-3 text-left hover:bg-god/5 focus-visible:ring-1 focus-visible:ring-god">
+      className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-lg px-3 text-left hover:bg-god/5 focus-visible:ring-1 focus-visible:ring-god">
       <svg width="15" height="15" viewBox="0 0 20 20" stroke="currentColor" strokeWidth="1.5" fill="none"
         className="shrink-0 text-god" aria-hidden="true"><path d="m10 2 8 4-8 4-8-4zM2 10l8 4 8-4M2 14l8 4 8-4" /></svg>
       <span className="shrink-0 font-medium text-god">MVU 结算</span>
-      <span id={hintId + '-status'} role="status" className={'truncate ' + (warning ? 'text-gold' : 'text-dim')}>{summary}</span>
+      <span id={hintId + '-status'} role="status" className={'truncate ' + (warning ? 'text-gold' : 'text-dim')}>
+        {refining ? '细化中 ' + refining.part + '/' + refining.total : summary + (refined.length ? ' · 已细化 ' + refined.length + ' 项' : '')}
+      </span>
       <span className="ml-auto shrink-0 text-dim">{expanded ? '收起' : '展开'}</span>
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
         aria-hidden="true" className={'shrink-0 text-god transition-transform ' + (expanded ? 'rotate-180' : '')}>
         <path d="m3 6 5 5 5-5" />
       </svg>
     </button>
+    {refining ? <button type="button" className="min-h-10 shrink-0 border-l border-edge px-3 text-gold hover:bg-gold/10"
+      onClick={refining.stop}>停止细化</button> :
+      canOperate && !pending && (hasCode || hasApplied) && <button type="button"
+        className="min-h-10 shrink-0 rounded-r-lg border-l border-edge bg-god/5 px-3 font-medium text-god hover:bg-god/10 disabled:cursor-not-allowed disabled:opacity-40"
+        title={onRefine ? '使用 MVU API 细化当前全部可补充的描述，预览后再应用' : '请先完成当前操作并启用单机 MVU'}
+        disabled={!onRefine || editing || !!failure?.recoveryIncomplete} onClick={() => onRefine?.(id)}>细化</button>}
+    </div>
     {!expanded && canOperate && canRetryMissing && !hasApplied && !blockReason && !failure?.recoveryIncomplete && (
       <div className="flex flex-wrap items-center gap-2 border-t border-edge px-3 py-1.5">
         <span className="flex-1 min-w-[8rem] leading-relaxed text-dim">正文已保留。变量尚未更新，重试会再次请求模型。</span>
@@ -308,6 +322,12 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
       </div>
     )}
     <div hidden={!expanded} id={hintId + '-body'} className="border-t border-edge">
+    {!!refined.length && <details className="border-b border-edge px-3 py-2">
+      <summary className="cursor-pointer py-1 text-god">最近细化 · 已追加 {refined.length} 条说明</summary>
+      <ul className="max-h-[40vh] divide-y divide-edge overflow-y-auto">
+        {refined.map((text, i) => <li key={i} className="whitespace-pre-wrap py-2 leading-relaxed [overflow-wrap:anywhere]">{text}</li>)}
+      </ul>
+    </details>}
     <div className="flex items-center">
       <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
         className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-3 py-2.5 text-left hover:bg-god/5">

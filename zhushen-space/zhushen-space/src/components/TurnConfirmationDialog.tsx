@@ -46,8 +46,8 @@ export default function TurnConfirmationDialog({ action, onClose }: Props) {
           <h3 className="mb-1 font-medium text-god">本地修复 · {action.preview.fixes.length} 处</h3>
           <ul>{action.preview.fixes.map((line, i) => <li key={i}>{line}</li>)}</ul>
         </div>}
-        <details className="rounded-lg border border-edge px-3 py-2">
-          <summary className="cursor-pointer py-1 text-god">查看待应用的操作 · {action.preview.updates.length} 条</summary>
+        <details open={action.preview.refinement} className="rounded-lg border border-edge px-3 py-2">
+          <summary className="cursor-pointer py-1 text-god">{action.preview.refinement ? '待追加的说明' : '查看待应用的操作'} · {action.preview.updates.length} 条</summary>
           <ol className="mt-1 divide-y divide-edge">{action.preview.updates.map((line, i) =>
             <li className="whitespace-pre-wrap py-1.5 font-mono" key={i}>{line}</li>)}</ol>
         </details>

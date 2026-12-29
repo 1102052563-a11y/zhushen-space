@@ -18,6 +18,7 @@ import { downloadFile } from '../platform/downloadFile';
  */
 import { evolutionLimit } from './evolutionSchedule';
 import { readMvuContext } from './mvu/contextOptions';
+import { mvuRefineOverride, readMvuRefinePrompt } from './mvu/refinePreset';
 import { currentPrompts, currentSettings } from './retiredConfig';
 import { APP_VERSION } from '../version';
 import { hasCredentials, isRecord, stripKeys } from './portableSecrets';
@@ -191,6 +192,7 @@ function settingsExtract(s: any): any {
     mvuApi: s.mvuApi,
     mvuUseSharedApi: s.mvuUseSharedApi,
     mvuSeparate: s.mvuSeparate,
+    mvuRefinePrompt: mvuRefineOverride(s.mvuRefinePrompt),
     mvuContext: readMvuContext(s.mvuContext),
     variableTemperature: variableTemperatureOf(s.variableTemperature),
     variableAutoRepair: s.variableAutoRepair === true,
@@ -217,6 +219,7 @@ function settingsApply(cur: any, cfg: any): any {
   if ('promptProfile' in cfg) cfg.promptProfile = readPromptProfile(cfg.promptProfile);
   if ('evolutionCallLimit' in cfg) cfg.evolutionCallLimit = evolutionLimit(cfg.evolutionCallLimit);
   if ('mvuContext' in cfg) cfg.mvuContext = readMvuContext(cfg.mvuContext);
+  if ('mvuRefinePrompt' in cfg) cfg.mvuRefinePrompt = readMvuRefinePrompt(cfg.mvuRefinePrompt);
   if ('variableTemperature' in cfg) cfg.variableTemperature = variableTemperatureOf(cfg.variableTemperature);
   for (const key of ['variableAutoRepair', 'variableJson']) if (key in cfg) cfg[key] = cfg[key] === true;
   if ('variableRepairEndpoint' in cfg && typeof cfg.variableRepairEndpoint !== 'string') delete cfg.variableRepairEndpoint;

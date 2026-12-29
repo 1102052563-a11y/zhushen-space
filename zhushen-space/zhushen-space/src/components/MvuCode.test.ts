@@ -34,6 +34,19 @@ afterEach(() => {
   state.failure = undefined;
 });
 
+it('仅结算后的末楼显示细化，支持无回退点、联合、独立与人工修正，细化记录可回看', () => {
+  const props = { id: 10, story, result: { code }, latest: true, onRefine: vi.fn() };
+  for (const result of [{ code }, { code, separate: true }, { code: '', appliedCode: code, edited: true }]) {
+    const html = renderToStaticMarkup(createElement(MvuCode, { ...props, result }));
+    expect(html).toMatch(/<button[^>]*title="使用 MVU API[^>]*>细化<\/button>/);
+  }
+  expect(render({ code, pending: '未应用' })).not.toContain('>细化</button>');
+  expect(render({ code: '' })).not.toContain('>细化</button>');
+  const old = render({ code, refinement: { checked: 2, revision: 1, updates: ['格挡补充说明'] } }, false);
+  expect(old).not.toContain('>细化</button>');
+  expect(old).toContain('格挡补充说明');
+});
+
 it('仅末楼可重 Roll，操作忙碌时禁用，缺少更新块也能发起重算', () => {
   const props = { id: 10, story, result: { code: '' }, latest: true, canUndo: true, onReRoll: vi.fn() };
   const html = renderToStaticMarkup(createElement(MvuCode, props));

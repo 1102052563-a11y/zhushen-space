@@ -34,6 +34,7 @@ export function ConversationHistory({
           latestInput={draft && timeline.editing === msg.id && latestInput != null ? msg.id === latestInput : undefined}
           canUndoMvu={last && !!msg.mvu && row.canUndoMvu} onReRollMvu={last && msg.mvu ? row.onReRollMvu : undefined}
           mvuBlockReason={last && msg.mvu ? row.mvuBlockReason : undefined}
+          onRefineMvu={last && msg.mvu ? row.onRefineMvu : undefined}
           onRepairMvu={last && msg.mvu?.pending ? row.onRepairMvu : undefined}
           onApplyEditedMvu={last && (msg.mvu?.pending || msg.mvu?.issues?.length) ? row.onApplyEditedMvu : undefined}
           storyImgBusy={busyStoryIds.has(msg.id)} />

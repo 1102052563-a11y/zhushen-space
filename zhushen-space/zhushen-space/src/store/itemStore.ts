@@ -329,6 +329,7 @@ export interface InventoryItem {
   category: ItemCategory;
   gradeDesc: string;
   effect: string;
+  effectDetail?: string; // 细化说明不参与装备、宝箱或授技判定
   quantity: number;
   equipped: boolean;
   equipSlot?: string;

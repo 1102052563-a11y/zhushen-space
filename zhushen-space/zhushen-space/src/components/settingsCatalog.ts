@@ -56,6 +56,7 @@ export const sections: Partial<Record<Page, TabItem[]>> = {
     { id: 'schedule', name: '演化调度', icon: 'time', keywords:
       '变量模式 变量系统 常规演化 频率 回合 读取 智能 按本轮剧情安排演化 每回合自动演化上限 预算 额度 调用次数 宠物 NPC 登退场 ' +
       'MVU设置与接口 MVU接口 MVUAPI接口 MVU模型 MVU代码 MVU变量 更新规则 MVU同步更新 独立接口 密钥 路由 单独更新 JSONPatch ' +
+      'MVU细化预设 MVU细化提示词 MVU变量细化 细化变量 丰富技能描述 ' +
       'MVU上下文 MVU动态上下文 智能压缩 动态规则 按需发送更新规则 建档示例 变量预算 字符上限 变量用量 休眠 唤醒 发送预览 ' +
       '按场景调整规则详略 场景规则 日常场景 ' +
       'NPC分级建档 非战斗精简NPC装备与技能 NPC装备 NPC技能 装备与技能摘要 ' +

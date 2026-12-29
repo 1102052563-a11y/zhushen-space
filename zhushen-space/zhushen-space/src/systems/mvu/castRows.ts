@@ -41,6 +41,7 @@ function itemView(it: NpcOwnedItem) {
     ...Object.fromEntries(Object.entries(itemLabels).map(([field, key]) =>
       [key, field === 'image' ? !!it.image : snapshot(it[field as keyof NpcOwnedItem]) ?? ''])),
     已锁定: !!it.locked, 已装备: !!it.equipped, 槽位: it.equipped ? plain(it.equipSlot) : '', 标签: snapshot(it.tags ?? []),
+    ...(it.effectDetail ? { _补充说明: plain(it.effectDetail) } : {}),
     _强化等级: it.enhanceLevel ?? 0, _镶嵌孔: it.sockets ?? null, _嵌入宝石: snapshot(it.gems ?? []),
     数值: numericView(it.numeric, 'item'), _数值: snapshot(it.numeric ?? {}), ...pins(itemLabels, field => lkItemField(it.id, field)),
   };
@@ -88,6 +89,7 @@ export function castRows(n: NpcRecord, ch?: CharacterData): Data {
     技能: table(ch?.skills ?? [], s => s.id, s => ({ ...skillView(s, n.id), 遗忘: false })),
     天赋: table(ch?.traits ?? [], t => t.name, t => ({
       名称: plain(t.name), ...strings(t, talentText), _数值: snapshot(t.numeric ?? {}), _获得时间: t.addedAt, 移除: false,
+      ...(t.effectDetail ? { _补充说明: plain(t.effectDetail) } : {}),
       数值: { kind: 'talent', rarity: plain(t.numeric?.rarity), profile: plain(t.numeric?.profile), intensity: plain(t.numeric?.intensity) },
       _锁定: Object.entries(talentText).filter(([, field]) => isLockedKey(lkCharTrait(n.id, t.name, field))).map(([k]) => k),
     })),

@@ -134,12 +134,13 @@ const itemKeys = {
   affixLevel: '_词缀结算等级', awakenLv: '_觉醒阶数', ascendLv: '_进阶次数', craft: '_工艺', equipSet: '_锻造套装',
   sockets: '_镶嵌孔', gems: '_嵌入宝石', gemSlot: '宝石部位', gemAttr: '宝石属性', gemSet: '宝石套装',
   image: '_有图片', numeric: '_数值', addedAt: '_加入时间',
-} satisfies Record<keyof InventoryItem, string>;
+} satisfies Record<Exclude<keyof InventoryItem, 'effectDetail'>, string>;
 
 function itemView(it: InventoryItem) {
   const values = Object.fromEntries(Object.entries(itemKeys).map(([key, name]) => [name, detail(it[key as keyof InventoryItem]) ?? '']));
   return {
-    ...values, 数量: it.quantity, 已锁定: !!it.locked, 已装备: !!it.equipped,
+    ...values, ...(it.effectDetail ? { _补充说明: show(it.effectDetail) } : {}),
+    数量: it.quantity, 已锁定: !!it.locked, 已装备: !!it.equipped,
     ...(isBrokenDurability(it.durability) ? { _破损: true } : {}),
     槽位: slotOf(it), 标签: Array.isArray(it.tags) ? it.tags.map(show) : [], 条件加成: !!it.condBonus, _有图片: !!it.image, _已收纳: !!it.archived,
     _镶嵌孔: isEquippableCategory(it.category) ? socketsOf(it) : it.sockets ?? 0, _嵌入宝石: detail(it.gems ?? []),

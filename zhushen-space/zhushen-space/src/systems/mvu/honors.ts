@@ -30,6 +30,8 @@ function view(kind: Kind, item: Trait | Title): Data {
   const row: Data = { 名称: item.name };
   for (const [k, f] of Object.entries(fields[kind])) row[k] = Reflect.get(item, f) ?? (k === '已佩戴' ? false : '');
   if (kind === '天赋') {
+    const detail = (item as Trait).effectDetail;
+    if (detail) row._补充说明 = detail;
     row._数值 = structuredClone((item as Trait).numeric ?? null);
     const n = (item as Trait).numeric;
     row.数值 = { kind: 'talent', rarity: n?.rarity ?? '', profile: n?.profile ?? '', intensity: n?.intensity ?? '' };

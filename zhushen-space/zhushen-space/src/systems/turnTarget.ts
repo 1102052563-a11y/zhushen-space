@@ -2,7 +2,7 @@ import type { ChatMessage } from './chatMessage';
 import { lastRow } from './recentNarrative';
 
 export type ConfirmAction = { title: string; desc: string; run(): void;
-  preview?: { fixes: string[]; updates: string[]; skipped?: string[] };
+  preview?: { fixes: string[]; updates: string[]; skipped?: string[]; refinement?: boolean };
 };
 export type TurnConfirmation = ConfirmAction & { turn: number; current(): boolean };
 

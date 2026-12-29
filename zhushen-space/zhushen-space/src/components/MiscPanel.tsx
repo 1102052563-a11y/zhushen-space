@@ -593,6 +593,9 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, onCheck }
         t.desc && <div className="text-[13px] text-dim/80 leading-relaxed">{t.desc}</div>
       )}
 
+      {typeof t.refinement === 'string' && t.refinement && <div className="text-[13px] text-dim/80 leading-relaxed">
+        <span className="text-god/80">补充说明 · </span>{t.refinement}
+      </div>}
       {t.progress && (
         <div className="text-[12px] leading-relaxed text-sky-300/75">
           <span className="font-mono text-dim/65">{archived ? '交接记录　' : '最新进度　'}</span>{t.progress}

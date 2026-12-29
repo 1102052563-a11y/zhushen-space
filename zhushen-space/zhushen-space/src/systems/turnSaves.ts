@@ -195,6 +195,7 @@ export function createTurnSaves(services: TurnSaveServices) {
     if (!job) return true;
     if (lastSaved?.turn === turn && lastSaved.messageId === messageId) job.snapshotId = lastSaved.snapshotId;
     if (record) amended = { job, matches: row => !!row.mvu && row.mvu.pending === record.pending &&
+      row.mvu.refinement?.revision === record.refinement?.revision &&
       row.mvu.replayId === record.replayId && row.mvu.code === record.code && row.mvu.appliedCode === record.appliedCode };
     remember(job);
     return flush();

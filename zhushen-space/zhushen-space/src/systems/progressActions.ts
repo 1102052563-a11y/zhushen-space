@@ -116,6 +116,77 @@ export function createProgressActions(ctx: Session) {
   const regenerateTurn = () => restorePreviousTurn('regen');
   const regenerateVarsOnly = () => restorePreviousTurn('revar');
 
+  // 细化以当前存档为准。没有回退点的旧档也可以用，不触发原回合的任何结算步骤。
+  function refineMvu(id: number) {
+    const last = messagesRef.current.at(-1);
+    const original = last?.mvu;
+    const update = ctx.updateFloor;
+    if (busy() || !isMvuMode() || !update || last?.role !== 'assistant' || last.id !== id ||
+      !original || original.pending || !(original.appliedCode || original.code)?.trim() || turns.snapshot().unfinished) return;
+    const turn = turnCountRef.current;
+    const matches = target();
+    const current = () => {
+      const live = messagesRef.current.at(-1)?.mvu;
+      return matches() && isMvuMode() && !turns.snapshot().unfinished && !turns.isSettling() &&
+        turn === turnCountRef.current && !!live && !live.pending && live.code === original.code &&
+        live.replayId === original.replayId && live.appliedCode === original.appliedCode &&
+        live.refinement?.revision === original.refinement?.revision;
+    };
+    const report = (error: unknown) => {
+      if (!current()) return;
+      const reason = error instanceof Error && error.name === 'AbortError' ? '已停止细化。'
+        : error instanceof Error ? error.message : '请稍后再试。';
+      setGenError('MVU 细化未写入。' + reason);
+    };
+    stopAutoAdvance();
+    void import('./mvu/refine').then(({ prepareMvuRefinement }) => {
+      if (!current() || busy()) return;
+      const plan = prepareMvuRefinement();
+      setConfirmAction({
+        title: '细化 MVU 变量',
+        desc: '将用 MVU API 分 ' + plan.batches + ' 批检查当前存档的 ' + plan.count +
+          ' 项描述，包含早先回合的技能、装备和人物等。可能产生接口费用。只追加说明，保留原结算和数值。生成后可预览或取消。',
+        run() {
+          void turns.run('profiles', async () => {
+            if (!current()) throw Error(changed);
+            setGenError('');
+            const result = await turns.generate(async ac => {
+              try {
+                return await plan.request(ac.signal, current, part => useMvuRollFailure.setState({
+                  refining: { id, part, total: plan.batches, stop: () => turns.stop(undefined, ac) },
+                }));
+              } catch (error) {
+                if (!ac.signal.aborted) throw error;
+              } finally { useMvuRollFailure.setState({ refining: undefined }); }
+            });
+            if (!result || !current()) return;
+            const count = result.preview.updates.length;
+            if (!count) {
+              setConfirmAction({ title: '未新增细化说明', desc: '已检查 ' + plan.count +
+                ' 项描述，模型未提供可追加的新内容。' + (result.preview.skipped.length
+                  ? '已过滤 ' + result.preview.skipped.length + ' 项重复或不符合要求的内容。' : '') + '原存档保持不变。', run() {} });
+              return;
+            }
+            setConfirmAction({
+              title: '预览 MVU 细化', preview: result.preview,
+              desc: '已检查 ' + plan.count + ' 项，拟追加 ' + count + ' 条说明。确认后写入当前存档，不增加回合。重 Roll 本楼会回退这些说明。',
+              run() {
+                void turns.run('profiles', async () => {
+                  if (!current() || !await saves.beforeChange() || !current()) throw Error(changed);
+                  const refinement = { ...result.commit(), revision: (original.refinement?.revision ?? 0) + 1 };
+                  const record = { ...messagesRef.current.at(-1)!.mvu!, refinement };
+                  update(id, rows => rows.map(m => m.id === id && m.mvu?.code === original.code && m.content === last.content
+                    ? { ...m, mvu: record } : m));
+                  await saveMvuChanges(turn, id, record);
+                }).catch(report);
+              },
+            });
+          }).catch(report);
+        },
+      });
+    }).catch(report);
+  }
+
   function reRollMvu(id: number, issueIndex?: number) {
     if (busy()) return;
     const last = messagesRef.current.at(-1);
@@ -401,5 +472,5 @@ export function createProgressActions(ctx: Session) {
     if (replay && pending) await replay.run(pending, turn - 1);
   }
 
-  return { setConfirmAction, runSaveAction, keepInterrupted, rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, repairMvu, applyEditedMvu };
+  return { setConfirmAction, runSaveAction, keepInterrupted, rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, refineMvu, repairMvu, applyEditedMvu };
 }

@@ -37,6 +37,7 @@ export interface QuestRing {
 
 export interface MiscTask {
   id: string;        // "T_17"
+  refinement?: string; // 已确认的任务说明，不参与进度、分环与奖惩判定
   name: string;      // 列1
   desc: string;      // 列2
   reward: string;    // 列3 成功奖励
