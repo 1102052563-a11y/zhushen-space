@@ -11,6 +11,7 @@ import type { PanelEntry } from '../panelHistory';
 import { panelGuard } from '../panelGuard';
 import { planFactions } from './factions';
 import { planTrades } from './trades';
+import { protectOutfit } from './outfitChanges';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import type { ChatMessage } from '../chatMessage';
 import { displayNarrative } from '../narrativeOutput';
@@ -358,6 +359,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const panelSkips = guard.stripMvu(current.data, next, panelTrades);
       const priorGrants = facilityGranted.filter(name => !guard.freshGrant(name));
       const trades = planTrades(tradeBase, next, narrative, priorGrants, patch);
+      protectOutfit(current.data, next, patch, trades.soldIds, input, narrative, repairs);
       checkAction(input, narrative, tradeBase, next, patch);
       filterQuestReceipts(current.data, next, input, narrative, repairs);
       if (opening) {

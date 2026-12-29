@@ -431,6 +431,7 @@ export function createProgressActions(ctx: Session) {
     let pending: ReturnType<typeof startupRecovery> | undefined;
     const receive: ReplayReceiver | undefined = replay && (intent => {
       pending = startupRecovery(intent, turnCountRef.current, !turns.snapshot().unfinished);
+      if (repair && pending.kind === 'revar' && pending.data.mvu?.reroll) repair.bind(pending.data.mvu.reroll);
     });
     await turns.run('restore', async () => {
       stopAutoAdvance();
@@ -517,12 +518,16 @@ export function createProgressActions(ctx: Session) {
         if (!restored) throw new Error('没有可用的回退点。');
       } catch (error) {
         clearReplay();
+        repair?.failed(error);
         setGenError((repair ? 'MVU AI 修复未完成，已保留原结果。'
           : mode === 'mvu' ? 'MVU 重 Roll 未完成，已保留原结果。' : '回退未完成。') + String(error instanceof Error ? error.message : error));
       }
     });
     // send 和 recover 各自申请操作锁，必须在 restore 释放后再调用。
-    if (replay && pending) await replay.run(pending, turn - 1);
+    if (replay && pending) {
+      if (pending.kind === 'error') repair?.failed(pending.message);
+      await replay.run(pending, turn - 1);
+    }
   }
 
   return { setConfirmAction, runSaveAction, keepInterrupted, rollbackTurn, regenerateTurn, regenerateVarsOnly, reRollMvu, refineMvu, repairMvu, applyEditedMvu };

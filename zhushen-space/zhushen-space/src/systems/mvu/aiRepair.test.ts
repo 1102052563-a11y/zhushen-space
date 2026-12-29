@@ -50,6 +50,8 @@ it('手动 AI 修复只请求一次，使用同次原代码、完整报错、行
   expect(all).toContain('行动前的原始值');
   expect(all).toContain('山顶的世界设定');
   expect(all).toContain('保留正确操作');
+  expect(all).toContain('换装、换包、脱下、收起不等于消耗');
+  expect(all).toContain('禁止改成 remove');
   expect(all).not.toMatch(/隐藏的|只用于本地对账|不发送的诊断字段|思考草稿|内部标记|另一份旧补丁|test-secret|mock.invalid|重算预设/);
   const [facts, correction] = messages.filter(m => m.role === 'user').map(m => m.content);
   expect(JSON.parse(facts)).toMatchObject({ 玩家行动: input, 本轮正文: story, 本次报错明细: [

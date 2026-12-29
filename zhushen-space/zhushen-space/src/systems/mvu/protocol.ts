@@ -144,7 +144,7 @@ function outputFormat(data: Data, options: PromptOptions): string {
         (npc ? '补齐已有 NPC 的性别、外貌详情、生图标签和原则底线时用 replace，追加记忆用 insert。' : ''));
     }
     if (isObject(data.背包) && Object.keys(data.背包).length)
-      rules.push('逐项核对主角本轮实际消耗，非交易用尽时 replace /物品/原编号/数量 为 0。只写外观、状态或任务进度不会扣库存。');
+      rules.push('逐项核对主角本轮实际消耗，非交易用尽时 replace /物品/原编号/数量 为 0。换装、换包、脱下或收起不扣库存，明确丢弃或交付才扣。一次性口罩本轮新取用一枚才扣一枚。只写外观、状态或任务进度不会扣库存。');
     if (away)
       rules.push('先逐人核对 NPC 表中在场为 false 的人物。主角回来见他也算返场。若结尾仍当面互动，须另写 replace /NPC/原编号/在场 为 true，只改外观、状态或记忆不会返场。传闻、回忆或远程联系不算返场。');
     if (isObject(data.在场NPC) && Object.keys(data.在场NPC).length)

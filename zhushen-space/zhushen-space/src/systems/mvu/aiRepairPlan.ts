@@ -9,7 +9,7 @@ import type { MvuBaseline, MvuReroll } from './narrative';
 import { nativePatch, readNativePatch } from './nativePatch';
 import { parseMvuReply } from './protocol';
 import { publicMvuPath } from './publicPaths';
-import { noteMvuFailure } from './settlementDiagnostics';
+import { bindMvuRepairTrace, noteMvuRepairFailure } from './settlementDiagnostics';
 import { pathOf } from './settlementGroups';
 import { buildMvuSnapshot } from './snapshot';
 import { snapshotConflict } from './snapshotGuard';
@@ -87,25 +87,30 @@ export function planAiRepair(id: number, floor: Floor, index?: number) {
   const desc = '将把' + (request.failedRoll ? '上次重算失败的' : '本楼的') +
     ' MVU 代码、对应报错、行动前变量和本轮剧情交给 MVU 接口修复一次，可能产生费用。' + scope +
     '通过校验后从行动前重放，后续私信、交易和手动改动可能回退。重放前会备份，失败时自动恢复。';
+  let acceptedTrace: number | undefined;
   async function run(before: MvuBaseline, input: string, narrative: string, signal: AbortSignal,
     valid: () => boolean): Promise<Candidate | undefined> {
     const live = buildMvuSnapshot(input);
-    const { code, traceId } = await requestAiRepair(before, input, narrative, request, signal);
+    const { code, traceId } = await requestAiRepair(before, input, narrative, request, signal, groups?.paths);
     if (signal.aborted) return;
-    if (!valid()) throw Error('回合或待修复的代码已变化，请重新确认。');
-    const conflict = snapshotConflict(live, buildMvuSnapshot(input));
-    if (conflict) throw Error('请求期间游戏状态发生变化，涉及 ' + conflict);
     try {
+      if (!valid()) throw Error('回合或待修复的代码已变化，请重新确认。');
+      const conflict = snapshotConflict(live, buildMvuSnapshot(input));
+      if (conflict) throw Error('请求期间游戏状态发生变化，涉及 ' + conflict);
       if (!groups) {
         checkWhole(code, before);
         checkCoverage(request, code, !!request.failedRoll || !!floor.separate);
       }
-      const result = groups ? groups.combine(code, before.data, mvuGuardOptions(true)) : { code };
+      const result = groups ? groups.combine(code, before.data, { ...mvuGuardOptions(true), aiRepair: true }) : { code };
+      acceptedTrace = traceId;
       return { ...result, repair: { original: request.code, reason: request.reason } };
     } catch (error) {
-      noteMvuFailure(traceId, 'MVU 修复结果未通过校验，已保留原结果。');
+      noteMvuRepairFailure(traceId, error);
       throw error;
     }
   }
-  return { current, desc, run };
+  return { current, desc, run,
+    bind(reroll: MvuReroll) { bindMvuRepairTrace(reroll, acceptedTrace, floor); },
+    failed(error: unknown) { noteMvuRepairFailure(acceptedTrace, error, '写入'); },
+  };
 }

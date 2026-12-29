@@ -5,6 +5,7 @@ import { isRelaxedMvu } from './relaxed';
 
 type Item = Pick<InventoryItem, 'id' | 'name' | 'quantity' | 'durability'>;
 export type Removal = 'used' | 'broken' | 'transferred';
+export class MissingConsumptionEvidence extends MvuValidationError {}
 
 function durability(value?: string) {
   const match = /^(\d{1,7})\s*[/／]\s*(\d{1,7})$/.exec(String(value ?? '').trim());
@@ -36,7 +37,7 @@ function evidence(item: Item, narrative: string) {
 }
 
 const destroyed = /销毁|报废|损毁|毁掉|摧毁|熔毁|彻底毁坏|彻底碎裂|化为(?:齑粉|灰烬|碎片)/;
-const dismantled = /分解|拆解|献祭|熔炼|消耗掉|耗尽|丢弃|丢掉|扔掉|舍弃|粉碎|碎成|断成|失去|遗失|被夺|被抢|赠给|赠予|交还/;
+const dismantled = /分解|拆解|献祭|熔炼|消耗掉|耗尽|丢弃|丢掉|扔掉|扔[进到入](?:了)?(?:垃圾桶|垃圾箱|废物桶)|舍弃|粉碎|碎成|断成|失去|遗失|被夺|被抢|赠给|赠予|交还/;
 const retained = /耐久|破损|磨损|充能|仍在|还在|握紧|攻击|挥动|使用|卖掉|出售|售出|待售|报价/;
 const dose = /服用|服下|吞下|吞服|喝下|喝掉|喝光|饮下|饮尽|饮用|注射/;
 
@@ -65,6 +66,49 @@ const otherUser = /(?:队友|同伴|对方|敌人|伤员|商人|守卫|他|她|�
 const consumed = /用掉|用去|用尽|用完|耗去|消耗|耗尽|耗掉|使用了?|捏碎|取用|炼制|注入|投入|投进|投掷|引爆|撕开|吃下|吃掉|用药|服药|吃药|包扎|敷上|涂抹|喝了|服了|吞了|饮了/;
 const depleted = /(?:所有|全部|剩余|余下|剩下)(?:的)?◆|◆(?:全都|全部|统统)?(?:用尽|用完|耗尽|喝光|饮尽)|(?:用尽|用完|耗尽|喝光|饮尽)(?:了)?◆/;
 
+const maskItem = (it: InventoryItem) => /口罩(?:$|[（(【])/.test(it.name);
+const maskOther = /队友|同伴|别人|敌人|她|他|巡警|对方/;
+
+// 只有本轮取用一次性口罩才算耗材。泛称“口罩”须在库存或玩家指定范围内唯一。
+function woreMask(item: InventoryItem, items: InventoryItem[], prose: string, input: string, playerName: string) {
+  const type = [item.name, item.subType, item.effect, item.tags].join(' ').replace(/不可(?:重复|反复)使用/g, '');
+  if (/复用|重复使用|反复使用|可清洗|水洗|非一次性|更换滤芯/.test(type) ||
+      item.category !== '消耗品' && !/一次性|无纺布|医用外科/.test(type)) return false;
+  const masks = items.filter(it => it.quantity > 0 && !it.archived && maskItem(it));
+  const requested = masks.filter(it => namesId(input, it.id) || input.includes(it.name));
+  for (const sentence of prose.match(/[^。！？!?；;\n]+[？?]?/gu) ?? []) {
+    if (/[？?]$/.test(sentence) || past.test(sentence) || hypothetical.test(sentence) || unused.test(sentence) ||
+        /重新戴|戴回|摘下|摘掉|放回|原来那|刚才那|口罩(?:了?吗|之?前)|(?:没|未|不|别|勿|想|要)(?:再|去)?(?:取用|戴|换|使用)/.test(sentence)) continue;
+    const parts = sentence.split(/[，,]/u).map(s => s.trim());
+    for (const [index, part] of parts.entries()) {
+      if (!part.includes('口罩') && !namesId(part, item.id)) continue;
+      const ids = masks.filter(it => namesId(part, it.id));
+      const named = masks.filter(it => part.includes(it.name));
+      const candidates = ids.length ? ids : named.length ? named : requested.length ? requested : masks;
+      if (candidates.length !== 1 || candidates[0] !== item) continue;
+      const actor = part.replace(/^(?:随后|接着|然后)/, '');
+      let text = playerName && actor.startsWith(playerName) ? actor.slice(playerName.length) : actor.replace(/^(?:你|我|主角|契约者)/, '');
+      if (text === actor && index && maskOther.test(parts[index - 1])) continue;
+      text = text.replace(/^(?:先|再|便|也|又|随手|顺手|迅速|伸手)/, '');
+      if (!/^(?:戴|佩戴|换上|把|将|从|拆|撕|抽|取|拿|摸|使用|用|拉|掏)/.test(text) ||
+          maskOther.test(text) || /给|替|帮|可复用|旧口罩|戴着|仍戴|仍然戴|继续戴/.test(text)) continue;
+      text = text.replace(item.id, '◆').replace(item.name, '◆').replace('口罩', '◆').replace(/\s/g, '')
+        .replace(/(?:一次性|无纺布|医用|外科|防尘|的)+◆/, '◆')
+        .replace(/◆盒(?:里|中|内)(抽出|取出|拿出|抽)了?(?:一|1)(?:枚|只|个|片|张)/, '$1◆')
+        .replace(/(?:(?:一|1)(?:枚|只|个|片|张))?[「【『]?◆[」】』]?/, '◆');
+      if (/口罩|◆.*◆|◆[×xX*]\d/.test(text)) continue;
+      if (/^(?:佩?戴(?:上|好|妥)?|换上)了?(?:[^◆]{0,10}(?:帽子?|手套)[、和])?◆/.test(text)) return true;
+      // “你取出口罩，戴上帽子”不能用后半句的动作核销口罩。
+      const take = /(?:取用|使用|拿出|抽出|取出|摸出|掏出|抽|把|将|用|拉起)了?◆/.exec(text);
+      if (!take) continue;
+      if (/^(?:取用|使用)/.test(take[0])) return true;
+      const rest = text.slice(take.index + take[0].length) || parts[index + 1] || '';
+      if (/^(?:再|然后|随即)?(?:(?:戴上|戴好|戴妥)(?:了|去|它)?$|戴(?:在|到)脸上|(?:遮|罩|掩|捂)住(?:了)?(?:口鼻|鼻口|下半张脸))/.test(rest)) return true;
+    }
+  }
+  return false;
+}
+
 /** 必须同时有编号补丁和发生在本轮的使用事实。单独的物品名、理由或输入不扣库存。 */
 export function confirmConsumption(item: InventoryItem, items: InventoryItem[], narrative: string, input: string, qty: number, playerName = '') {
   const drug = medicine(item);
@@ -73,6 +117,7 @@ export function confirmConsumption(item: InventoryItem, items: InventoryItem[], 
   const selected = candidates.filter(it => named(it, input));
   const uses: { amount?: number; drink: boolean; all: boolean }[] = [];
   const prose = narrative.replace(/[“‘"][^”’"\n]*[”’"]/gu, '');
+  const mask = maskItem(item);
   for (const sentence of prose.split(/[。！？!?；;\n]/u)) {
     let blocked = false;
     let target = false;
@@ -84,6 +129,7 @@ export function confirmConsumption(item: InventoryItem, items: InventoryItem[], 
       previousSelf = !!playerName && part.trim().startsWith(playerName);
       if (/^(?:随后|后来|最终|但(?:是)?|结果|接着|这次|这回)/.test(part.trim())) blocked = false;
       if (past.test(part) || hypothetical.test(part) || unused.test(part) || otherUser.test(part) ||
+        /(?:没|未|不|别|勿|想|要)(?:再|去)?(?:丢|扔|舍弃|交还|交给|送给)/.test(part) ||
         /^(?:队友|同伴|敌人|她|他|守卫|对方)/.test(part.trim())) blocked = true;
       if (blocked) continue;
       // 未指明主语的短句可沿用本轮动作。具名第三人的动作不能以玩家的输入替代。
@@ -103,11 +149,15 @@ export function confirmConsumption(item: InventoryItem, items: InventoryItem[], 
       if (/(?:用|拿|借助)[「【『]?◆[」】』]?(?:来|去)?(?:修|分解|拆解|摧毁|销毁|损毁|消耗)/.test(text)) continue;
       const drink = dose.test(text) || /吃下|喝了|服了|吞了|饮了|使用|涂抹|敷上/.test(text);
       const crafted = item.category === '材料' && /取出[^◆]{0,10}◆[」】』]?(?:用于|用来)?(?:制药|炼药|炼丹|煎药|锻造)/.test(text);
-      if (drink || crafted || consumed.test(text) || destroyed.test(text) || dismantled.test(text) || /转化为|归还|退还|交给|递给|送给/.test(text))
+      // 仅取用、试戴或撕开包装不代表用尽。一次性口罩在下方单独核对。
+      const used = mask ? /用掉|用去|用尽|用完|耗去|消耗|耗尽|耗掉/.test(text) : drink || crafted || consumed.test(text);
+      if (used || destroyed.test(text) || dismantled.test(text) || /转化为|归还|退还|交给|递给|送给/.test(text))
         uses.push({ amount: amount(text), drink, all: depleted.test(text) });
     }
   }
-  if (!uses.length) throw new MvuValidationError('扣除「' + item.name + '」缺少本轮实际消耗、归属或明确编号，请核对');
+  if (!uses.length && mask && woreMask(item, items, prose, input, playerName))
+    uses.push({ amount: 1, drink: false, all: false });
+  if (!uses.length) throw new MissingConsumptionEvidence('扣除「' + item.name + '」缺少本轮实际消耗、归属或明确编号，请核对');
   const known = uses.reduce((n, u) => n + (u.amount ?? 0), 0);
   // 一次未说明数量的操作至多支持一件，只有明确用尽整组才能突破这个上限。
   const unspecified = uses.filter(u => u.amount === undefined);

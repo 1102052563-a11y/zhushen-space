@@ -18,12 +18,14 @@ export interface GenerationEvent {
   recovered?: boolean;
   localFallback?: 'pending' | 'applied';
   repairs?: string[];
+  mvuResult?: '部分应用' | '已修复' | '已修复所选项' | '已由 AI 修复';
 }
 type Source = {
   finish?: string;
   label?: string; model?: string; status?: number; attempt?: number; ms?: number; traceId?: number;
   reply?: string; stage?: GenerationEvent['stage']; secrets?: readonly string[];
   localFallback?: number[];
+  partialMvu?: boolean;
 };
 type Failure = Source & { error: unknown };
 const LIMIT = 64000;
@@ -45,6 +47,15 @@ export const generationLog = {
   recovered(ids: number[]) {
     if (!ids.length) return;
     events = events.map(e => ids.includes(e.id) ? { ...e, recovered: true, localFallback: undefined } : e);
+    ping();
+  },
+  appliedMvuRepair(id: number, partial: boolean, original?: number) {
+    if (!events.some(e => e.id === id && !e.problem)) return;
+    events = events.map(e => {
+      if (e.id === id) return { ...e, mvuResult: partial ? '已修复所选项' : '已修复' };
+      if (!partial && e.id === original && e.problem) return { ...e, recovered: true, mvuResult: '已由 AI 修复' };
+      return e;
+    });
     ping();
   },
   settleLocal(ids: number[], applied: boolean) {
@@ -168,8 +179,10 @@ function store(info: Source, error?: unknown) {
   const event: GenerationEvent = {
     finish: info.finish ?? old?.finish,
     id, at: Date.now(), label, model, status, stage, problem, reply, shortened, repairs: old?.repairs,
+    ...(info.partialMvu && { mvuResult: '部分应用' }),
     attempt: info.attempt ?? old?.attempt, ms: info.ms ?? old?.ms,
-    hint: serviceError ? (problem === serviceErrorReason.story ? '请稍后重试正文，可在生成记录中核对原回复。' : '请稍后只重算失败的变量，原回复已保留。')
+    hint: info.partialMvu ? '可用操作已生效。请在「MVU 结算」中核对剩余问题。'
+      : serviceError ? (problem === serviceErrorReason.story ? '请稍后重试正文，可在生成记录中核对原回复。' : '请稍后只重算失败的变量，原回复已保留。')
       : problem && lengthLimit(info.finish ?? old?.finish) ? '接口已报告达到输出上限。请检查该模型的输出预算，或在演化调度中开启截断续写。'
       : problem ? advise(problem, status, stage, reply, label) : '',
   };

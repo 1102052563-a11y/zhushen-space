@@ -4,14 +4,18 @@ import { useSettings } from '../../store/settingsStore';
 import { useTurnChanges } from '../../store/turnChangesStore';
 import * as api from '../apiChat';
 import type { ChatMessage } from '../chatMessage';
-import { generationLog, receivedGeneration } from '../generationDiagnostics';
+import { generationLog, needsGenerationAttention, receivedGeneration } from '../generationDiagnostics';
+import * as save from '../saveManager';
 import { parseNarrativeReply } from '../narrativeOutput';
 import { createNarrativePublication } from '../narrativePublication';
 import { createNarrativeState } from '../narrativeState';
 import * as coordinator from '../turnCoordinator';
 import { TurnManager } from '../turnManager';
 import { repairMvuTurn } from './automaticRepair';
-import { insertMvuPrompt, type MvuSource } from './narrative';
+import { insertMvuPrompt, type MvuReroll, type MvuSource } from './narrative';
+import { bindMvuRepairTrace, noteMvuRepairFailure, reportMvuSettlement } from './settlementDiagnostics';
+import { recoverRejectedReroll } from './rerollRecovery';
+import { issue } from './settlementGroups';
 import { requestMvuUpdate, splitMvuRequest } from './request';
 import { MvuValidationError } from './validation';
 
@@ -57,6 +61,7 @@ afterEach(() => {
   useMisc.setState(misc, true);
   useTurnChanges.setState(useTurnChanges.getInitialState(), true);
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 it('独立更新的正式结算待核对只标记本次变量请求，保留响应且不泄露错误原文', () => {
@@ -89,8 +94,70 @@ it('随正文操作分组跳过时沿用正文请求，有效组仍生效，提�
   expect(row.mvu?.issues).toHaveLength(1);
   expect(generationLog.snapshot()).toHaveLength(1);
   expect(event(traceId)?.problem).toContain('1 项待核对');
+  expect(event(traceId)?.mvuResult).toBe('部分应用');
   expect(event(traceId)?.problem).toContain(row.mvu!.issues![0].code);
   expect(notice).toHaveBeenCalledOnce();
+});
+
+function repairAttempt() {
+  const code = update([weather]);
+  const reroll: MvuReroll = { code, content: story, checkpoint: 'autosnap_123_mvu_example',
+    repair: { original: '前一份代码', reason: '校验未通过' } };
+  const id = trace(code, 'MVU · AI 修复');
+  return { id, reroll };
+}
+
+it('AI 修复 HTTP 200 后回退，原记录给出安全的业务原因并保留同次响应', async () => {
+  const { id, reroll } = repairAttempt();
+  bindMvuRepairTrace(reroll, id, { code: '原操作' });
+  const other = trace('其他楼', 'MVU · AI 修复');
+  const load = vi.spyOn(save, 'loadSlot').mockImplementation(async (_, done) => { done?.(); return true; });
+  await recoverRejectedReroll(reroll, 2, 4, Error('扣除「privateValue」缺少本轮实际消耗、归属或明确编号，请核对。'), vi.fn());
+  expect(load).toHaveBeenCalledOnce();
+  expect(event(id)).toMatchObject({ status: 200, stage: '校验', label: 'MVU · AI 修复',
+    problem: expect.stringContaining('实际消耗'), reply: expect.stringContaining('山雾') });
+  expect(JSON.stringify(event(id))).not.toContain('privateValue');
+  expect(event(other)?.problem).toBe('');
+  expect(generationLog.snapshot()).toHaveLength(2);
+});
+
+it('AI 修复发布成功后只解除同一原始楼层提示，仍有其他待核对项时单独标记所选项', () => {
+  const before = { code: '原操作' }, partial = { code: '合并操作' };
+  const original = trace(before.code);
+  const issues = [issue(300, '测试', '跳过', [0])];
+  reportMvuSettlement({ traceId: original }, { plan: {}, commands: '', issues }, false, before);
+  const first = repairAttempt();
+  bindMvuRepairTrace(first.reroll, first.id, before);
+  reportMvuSettlement({ reroll: first.reroll }, { plan: {}, commands: '', issues }, false, partial);
+  expect(event(first.id)).toMatchObject({ mvuResult: '已修复所选项', problem: '' });
+  expect(needsGenerationAttention(event(original)!)).toBe(true);
+  const wrong = repairAttempt();
+  bindMvuRepairTrace(wrong.reroll, wrong.id, { ...partial });
+  reportMvuSettlement({ reroll: wrong.reroll }, { plan: {}, commands: '' });
+  expect(needsGenerationAttention(event(original)!)).toBe(true);
+  const last = repairAttempt();
+  bindMvuRepairTrace(last.reroll, last.id, partial);
+  const { publish } = session();
+  publish({ reroll: last.reroll });
+  expect(event(last.id)).toMatchObject({ status: 200, problem: '', mvuResult: '已修复' });
+  expect(event(original)).toMatchObject({ mvuResult: '已由 AI 修复', recovered: true });
+  expect(needsGenerationAttention(event(original)!)).toBe(false);
+});
+
+it('AI 预检越界只保留错误类别，重放副本或清空记录后不能复活日志', () => {
+  const { id, reroll } = repairAttempt();
+  bindMvuRepairTrace(reroll, id, { code: '原操作' });
+  const other = trace('其他楼');
+  reportMvuSettlement({ reroll: structuredClone(reroll) }, { plan: {}, commands: '' });
+  expect(event(id)?.mvuResult).toBeUndefined();
+  noteMvuRepairFailure(id, Error('操作数量、顺序、路径或对象超出所选范围，privateValue'));
+  expect(event(id)?.problem).toContain('修复范围');
+  expect(event(id)?.problem).not.toContain('privateValue');
+  expect(event(other)?.problem).toBe('');
+  generationLog.clear();
+  reportMvuSettlement({ reroll }, { plan: {}, commands: '' });
+  noteMvuRepairFailure(id, '无效');
+  expect(generationLog.snapshot()).toHaveLength(0);
 });
 
 it.each(['无编号', '记录已清空', '重算'])('%s时不生成记录或归咎其他请求', kind => {

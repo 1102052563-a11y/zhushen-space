@@ -6,6 +6,7 @@ import { AUTOSNAP_PREFIX } from '../turnAutoSave';
 import { useMvuRollFailure } from '../../store/mvuRollFailure';
 import { failedRoll, readRollHistory } from './rerollFeedback';
 import type { MvuReroll } from './narrative';
+import { rejectMvuRepair } from './settlementDiagnostics';
 
 // 回退点是行动前的进度，不能用它恢复重算前刚做的交易、私信和其他面板操作。
 // 独立的本地滚动档自带原回退点。跨页重放只带编号，不在会话标志里塞进度或配置。
@@ -23,6 +24,7 @@ export function saveBeforeReroll(rows: ChatMessage[], turn: number) {
 export async function recoverRejectedReroll(reroll: MvuReroll, turn: number, id: number, cause: unknown, restored: () => void,
   install?: InstallTurn) {
   if (!validRerollSlot(reroll.checkpoint)) throw cause;
+  rejectMvuRepair(reroll, cause);
   const reason = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '更新未能提交。';
   try {
     const ok = await loadSlot(reroll.checkpoint, () => {

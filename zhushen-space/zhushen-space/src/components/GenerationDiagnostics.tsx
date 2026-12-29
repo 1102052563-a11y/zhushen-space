@@ -7,6 +7,7 @@ import './GenerationDiagnostics.css';
 const open = 'lunhui:generation-log';
 const clock = (e: GenerationEvent) => new Date(e.at).toLocaleTimeString('zh-CN', { hour12: false });
 function state(e: GenerationEvent, short = false) {
+  if (e.mvuResult) return e.mvuResult;
   if (e.localFallback === 'applied') return '已退回本地';
   if (e.localFallback === 'pending') return '等待判定';
   if (e.recovered) return short ? '已恢复' : '重试已恢复';
@@ -34,9 +35,10 @@ function LogDetail({ event }: { event: GenerationEvent }) {
   return <article className="gen-detail">
     <div className="gen-name"><strong>{event.label}</strong><span>{state(event)}</span></div>
     <div className="gen-meta">{meta}</div>
-    {event.problem && <div className="gen-error"><h3>失败原因</h3>
+    {event.problem && <div className="gen-error"><h3>{event.mvuResult === '部分应用' ? '待核对项' : event.mvuResult === '已由 AI 修复' ? '原始报错' : '失败原因'}</h3>
       <p>{event.problem}</p><small>{event.localFallback === 'applied'
         ? '本次行动已按本地规则判定。' + event.hint
+        : event.mvuResult === '已由 AI 修复' ? '后续修复已通过校验并写入本楼。'
         : event.recovered ? '同一请求后续已收到回复。' : event.hint}</small>
     </div>}
     {!!event.repairs?.length && <section className="gen-error gen-repairs">
@@ -58,7 +60,7 @@ function History({ initial, close }: { initial: number; close(): void }) {
   const logs = useLog();
   const ref = useRef<HTMLDialogElement>(null);
   const [selected, select] = useState(initial);
-  const [filter, change] = useState<'failed'|'fixed'|'all'>(logs.some(e => e.problem) ? 'failed' : 'all');
+  const [filter, change] = useState<'failed'|'fixed'|'all'>(logs.some(needsGenerationAttention) && !logs[0]?.mvuResult ? 'failed' : 'all');
   const [query, search] = useState('');
   const [confirming, confirm] = useState(false);
   useEffect(() => {
@@ -66,7 +68,7 @@ function History({ initial, close }: { initial: number; close(): void }) {
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  const entries = logs.filter(e => (filter === 'all' || (filter === 'fixed' ? !e.problem && e.repairs?.length : e.problem))
+  const entries = logs.filter(e => (filter === 'all' || (filter === 'fixed' ? !e.problem && (e.repairs?.length || e.mvuResult) : e.problem))
     && [e.label,e.model,e.status,state(e),e.problem,e.repairs].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
   const current = entries.find(e => e.id === selected) ?? entries[0];
   return <dialog className="gen-dialog" aria-label="生成记录" ref={ref} onCancel={close}
@@ -77,7 +79,7 @@ function History({ initial, close }: { initial: number; close(): void }) {
           <button onClick={()=>confirm(false)}>取消</button></> : <button disabled={!logs.length} onClick={()=>confirm(true)}>清空记录</button>}
           <button aria-label="关闭生成记录" onClick={close}>✕</button></div></header>
       <div className="gen-filters">
-        <button aria-pressed={filter==='failed'} onClick={()=>change('failed')}>失败尝试 {logs.filter(e=>e.problem).length}</button>
+        <button aria-pressed={filter==='failed'} onClick={()=>change('failed')}>{logs.some(e => e.mvuResult) ? '待核对与失败' : '失败尝试'} {logs.filter(e=>e.problem).length}</button>
         <button aria-pressed={filter==='fixed'} onClick={()=>change('fixed')}>已修复</button>
         <button aria-pressed={filter==='all'} onClick={()=>change('all')}>全部</button>
         <input value={query} onChange={e=>search(e.target.value)} type="search" aria-label="搜索生成记录" placeholder="功能、模型或状态码" />
@@ -89,7 +91,7 @@ function History({ initial, close }: { initial: number; close(): void }) {
           </button>)}
         </div>
         <LogDetail event={current} key={current.id}/>
-      </div> : <p className="gen-none">{query ? '没有匹配的生成记录' : filter==='failed' ? '暂时没有失败记录' : filter==='fixed' ? '暂时没有本地修复记录' : '本次运行还没有生成记录'}</p>}
+      </div> : <p className="gen-none">{query ? '没有匹配的生成记录' : filter==='failed' ? '暂时没有失败记录' : filter==='fixed' ? '暂时没有修复记录' : '本次运行还没有生成记录'}</p>}
       <footer>仅在本次运行保留近期记录，刷新后清空。已过滤常见密钥、媒体和推理字段。分享前请检查剧情隐私。</footer>
     </div>
   </dialog>;

@@ -329,7 +329,7 @@ export function createNarrativePublication(ctx: Publication) {
     }
     setMessages(rows => placeNarrative(rows, target, result, record, reroll, settlementReceipt));
     lastNarrativeRef.current = result.evolution;
-    if (parsed.mvu && mvu) reportMvuSettlement(parsed.mvu, mvu, rolledBack);
+    if (parsed.mvu && mvu) reportMvuSettlement(parsed.mvu, mvu, rolledBack, record);
     if (mvu?.plan.pending) {
       stopAutoAdvance();
       const kept = mvu.before?.pendingEnemies ? 'MVU 未更新，已按正文同步敌方 NPC，其他变量保留原值。' : 'MVU 未更新，已保留正文和原变量。';
