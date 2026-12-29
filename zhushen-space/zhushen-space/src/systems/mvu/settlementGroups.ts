@@ -201,6 +201,9 @@ function tradeMetadata(ops: unknown[], paths: string[], snapshot: Snapshot) {
 }
 
 type Bundle = { id: Group; indices: number[] };
+const profileColumn = /^\/NPC\/C\d{1,12}\/(?:生物强度|私密档案(?:\/[^/]+)?)$/;
+const narrativeColumn = /^\/NPC\/C\d{1,12}\/(?:在场|记忆\/-|好感度|信任|尊重|关系|当前动机|内心想法|短期目标|长期目标|外观|外貌详情|生图标签|对主角称呼|自述|范例台词|原则底线|背景)$/;
+
 export function partition(ops: unknown[], snapshot: Snapshot, input: string, story: string) {
   // 对新旧路径使用相同的关联规则。保留原操作及其下标，实际写入仍须逐条通过协议校验。
   const paths = ops.map(op => publicMvuPath(pathOf(op)));
@@ -251,11 +254,21 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
   const groups = new Map<string, Bundle>();
   // 同一条目的关联写入、数组索引与同一路径上的多次增减必须一起保留。
   const linkedCast = new Set<string>();
+  const profileInserts = new Set<string>(), coupled = new Set<string>();
   for (const [i, row] of ops.entries()) {
     if (ids[i] !== 400 && ids[i] !== 410) continue;
     const op = field(row, 'op');
+    const who = personKey(row, i, bindings);
+    // 旧人在场、只有叙事字段变化时，错填的档案不能拖掉记忆、离场或另一栏。
+    // 新建、转移、身份变更、阶位与战斗数值等仍按同一人物整组校验。
+    if (ids[i] === 400) {
+      const profile = profileColumn.test(paths[i]);
+      if (op === 'move' || (!profile && !narrativeColumn.test(paths[i]))) coupled.add(who);
+      else if (profile && (op === 'insert' || op === 'add') &&
+        field(field(snapshot.data.在场NPC, who), '在场') === true) profileInserts.add(who);
+    }
     if (paths[i].split('/').length <= 3 || typeof op === 'string' && /^(?:insert|add|move|remove)$/.test(op))
-      linkedCast.add(personKey(row, i, bindings));
+      linkedCast.add(who);
   }
   for (const [i, row] of ops.entries()) {
     let id = ids[i];
@@ -277,7 +290,9 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
     else if (id === 400 || id === 410) {
       const who = personKey(row, i, bindings);
       key += ':' + who;
-      if (!linkedCast.has(who) && !/^\/[^/]+\/[^/]+\/(?:物品|天赋|技能|装备|阶位|生物强度|基础属性上限)(?:\/|$)/.test(p))
+      if (id === 400 && !entry && !coupled.has(who) && profileInserts.has(who) && profileColumn.test(p))
+        key += ':' + p.split('/')[3];
+      else if (!linkedCast.has(who) && !/^\/[^/]+\/[^/]+\/(?:物品|天赋|技能|装备|阶位|生物强度|基础属性上限)(?:\/|$)/.test(p))
         key += ':' + p.split('/').slice(3).join('/');
     } else if (id === 300 && (loot || freeDrops?.has(i))) key = 'loot:' + i;
     else if (id === 300 && metadata?.has(i)) key = 'kills:' + metadata.get(i);

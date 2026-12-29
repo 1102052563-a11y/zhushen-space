@@ -83,9 +83,9 @@ it('新任务分环序号与数组位置一致时本地接受，原始回复不�
   ] }]);
 });
 
-it('独立变量只返回推理时，按原正文重新生成一次，预检期间不写入', async () => {
+it.each([false, true])('独立变量只返回推理时，按原正文重新生成一次，预检期间不写入，有结束标记 %s', async ended => {
   const first = 'data: {"choices":[{"delta":{"reasoning_content":"内部草稿"}}]}\n\n' +
-    'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+    (ended ? 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n' : '');
   const fetch = vi.fn().mockResolvedValueOnce(new Response(first))
     .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: valid }, finish_reason: 'stop' }] }));
   vi.stubGlobal('fetch', fetch);
@@ -105,6 +105,30 @@ it('独立变量只返回推理时，按原正文重新生成一次，预检期�
     reportMvuSettlement(result.source, plan);
     expect(useMisc.getState().weather).toBe('大雾');
     expect(generationLog.snapshot().find(e => e.id === source.traceId)?.recovered).toBe(true);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it.each([true, false])('关闭纠错，补取的正式回复只有结算成功才算恢复，有效回复 %s', async validRetry => {
+  useSettings.setState({ variableAutoRepair: false, apiThrottle: { minGapMs: 0, maxConcurrent: 1 } });
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(null)).mockImplementationOnce(async () => {
+    // 用户中途开启纠错也不能为同一轮追加第二份请求。
+    useSettings.setState({ variableAutoRepair: true });
+    return Response.json({ choices: [{ message: { content: validRetry ? valid : '没有变量块' } }] });
+  });
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const source = await requestMvuUpdate(prepare(true).mvuUpdate!, story, ctrl.signal);
+    const result = await fix(story, source);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(result.text).toBe(story);
+    const recovered = () => !!generationLog.snapshot().find(row => row.label === 'MVU · 独立更新')?.recovered;
+    const plan = prepareMvuSettlement(result.text, result.source, input, []);
+    expect(recovered()).toBe(false);
+    expect(!!plan.plan.pending).toBe(!validRetry);
+    if (validRetry) runStateTransaction('独立更新', () => new TurnSettlement(5).apply(story, 'narrative', { mvu: plan }));
+    reportMvuSettlement(result.source, plan);
+    expect(recovered()).toBe(validRetry);
+    expect(useMisc.getState().weather === '大雾').toBe(validRetry);
   } finally { vi.unstubAllGlobals(); }
 });
 
@@ -150,6 +174,16 @@ it('独立变量正文后按原接口调用，修复保留原始返回与全部�
   expect(result.source.correction).toMatchObject({ original: raw, accepted: true, kind: '续写' });
   expect(result.text).toBe(story);
   expect(prepareMvuSettlement(story, result.source, input).plan.pending).toBeUndefined();
+  expect(useMisc.getState().weather).not.toBe('大雾');
+});
+
+it('联合楼只有正文时从原正文补一次变量，预检期间不重复生成、写入', async () => {
+  const call = vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ api: ep, content: valid });
+  const result = await fix(story, prepare().mvuOriginal!);
+  expect(call).toHaveBeenCalledOnce();
+  expect(call.mock.calls[0][2]).toMatchObject({ label: 'MVU · 空回复重试', singleAttempt: true });
+  expect(stripMvuUpdates(result.text)).toBe(story);
+  expect(mvuCode(result.text)).toBe(valid);
   expect(useMisc.getState().weather).not.toBe('大雾');
 });
 

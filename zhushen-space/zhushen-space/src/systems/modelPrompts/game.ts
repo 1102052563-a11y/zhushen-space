@@ -23,13 +23,13 @@ export const gamePrompts = {
   },
   skillTreePlan: {
     title: '技能树骨架',
-    gemini: '紧扣玩家最后给的职业和专精数。首招引出两条可连用的招式路线，招牌承接一线，终结技融合两线。按要求选择是否给共通主干，最后只交付路线名称 JSON。',
-    deepseek: '单个 JSON。branches 长度等于指定专精数，每项含 name、desc、attr、practice[6]、medium[5]、major、capstone。主干式另填 trunk 的 attr、practice[3] 和 medium[2]。省略 nodes。',
+    gemini: '按职业与专精数设计。让各支用不同手段解同一场危局，动作和行话藏进名字，首招分流，招牌承接一线，终结技收回两线的伏笔。按要求选择是否给共通主干，只交付路线规划 JSON。',
+    deepseek: '单个 JSON。branches 长度等于指定专精数，每项含 name、desc、attr、practice[6]、medium[5]、major、capstone。主干式另填 trunk 的 attr、practice[3] 和 medium[2]。省略 nodes。招名取自职业动作和行话，每支有独到的决胜方式。',
   },
   skillTreeFill: {
     title: '技能树详写',
-    gemini: '对照本批名单，用先修动作与专精方向衔接机制。每个名字对应一种独立用法，desc 写一句实用提示，effect 写触发、收益和限制。按原 id、原名给出本批结果。',
-    deepseek: 'skills 与输入 id 一一对应。每项只带 skill 或 trait 之一，name 不变，attrBonus 为空字符串。先修只作参照。主动技能 combat 与数值、冷却、消耗一致。',
+    gemini: '按原 id、原名详写本批。让训练动作在一次实战中显出巧处，desc 一句见出手时机，effect 说清触发和收益，主动技能以 combat 可实现的效果为准。',
+    deepseek: 'skills 与输入 id 一一对应。每项只带 skill 或 trait 之一，name 不变，attrBonus 为空字符串。desc 写出手的一瞬，effect 交代判定与上限。主动技能 combat 与数值、冷却、消耗一致。',
   },
   skillTreeRewrite: {
     title: '技能节点改写',
@@ -58,18 +58,18 @@ export const gamePrompts = {
   },
   recipeTreePlan: {
     title: '副职业星图骨架',
-    gemini: '沿用玩家给出的手艺，按成品用途区分专精。每支安排两种基础制品，第一种可升级成招牌，第二种给宗师制品提供材料或工艺。只交付专精与名称 JSON。',
-    deepseek: '只给 JSON。顶层 title、core、recipeLabel、category、branches。专精数与要求一致，每支含 name、desc、practice[4]、medium[2]、major、capstone。省略 nodes、材料数量和效果。',
+    gemini: '各支承接不同难题，命名带出独门工艺。两种基础制品或手法各有用处，宗师一项合用两者。现场操作型职业用“技法”。只交付专精与名称 JSON。',
+    deepseek: '只给 JSON。顶层 title、core、recipeLabel、category、branches。专精数与要求一致，每支含 name、desc、practice[4]、medium[2]、major、capstone。用不同委托区分手艺，现场操作型用“技法”。省略 nodes、材料数量和效果。',
   },
   recipeTreeFill: {
     title: '配方批量详写',
-    gemini: '本批每张配方沿用已有名称和编号。列清材料用量，让前一阶段产物能用于进阶制作，并写明成品的使用效果和限制。',
-    deepseek: 'recipes 中每个 id 恰好一次，配方放在 recipe 内。tier 与 kind 对齐，materials 有名称和数量，output 有成品名与用途，禁止低阶原料直接造顶级产物。',
+    gemini: '按原名和编号。desc 写行家看得懂的细节，实物写材料名和整数数量、成品用途与限制。技法写条件和操作，保留未知结果。',
+    deepseek: 'recipes 中每个 id 恰好一次，配方放在 recipe 内。tier 与 kind 对齐。实物写材料名 ×数量和成品用途，技法写现场条件与判断边界。desc 让人看见工艺。',
   },
   recipeTreeRewrite: {
     title: '配方节点改写',
     gemini: '只对所选节点落实玩家提出的修改。兼顾同流派材料来源和产物用途，保持其他路线、位置和编号不变。',
-    deepseek: 'nodes 仅含所选 id，逐项完整返回。minor 只写基本功，其他节点给 recipe。材料、档位、产物同阶，不能附送主职业技能或六维。',
+    deepseek: 'nodes 仅含所选 id，逐项完整返回。minor 只写基本功，其他节点给 recipe。实物材料与产物同阶，技法沿用条件和判断边界，不能附送主职业技能或六维。',
   },
   titleFusion: {
     title: '称号熔铸',

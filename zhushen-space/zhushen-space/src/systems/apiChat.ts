@@ -204,6 +204,8 @@ export async function apiChatFallback(
     label?: string; rawLang?: boolean; signal?: AbortSignal;
     /** 变量写入只能来自正式输出。禁止把上游的推理字段当成指令执行。 */
     requireContent?: boolean;
+    /** 独立 MVU 可在 HTTP 成功但没有正式输出、也没有结束标记时补取一次。 */
+    detectEmptyStream?: boolean;
     /** 已组装的变量表和模型正文是数据，不能再次展开其中的宏。 */
     preExpanded?: boolean;
     /** 路由切换到另一类模型时，按实际接口选择已组装的提示词。 */
@@ -301,7 +303,8 @@ export async function apiChatFallback(
         let started = Date.now();
         let status: number | undefined;
         // 剧情总结有自己的首包策略，其他普通调用仍按网络分片计时。
-        const uCol: UsageCollector = { modelClock: !!opts?.firstByteTimeoutMs && !!requireContent &&
+        const uCol: UsageCollector = { detectEmptyStream: !!opts?.detectEmptyStream && !!requireContent,
+          modelClock: !!opts?.firstByteTimeoutMs && !!requireContent &&
           opts.promptTask !== 'storySmall' && opts.promptTask !== 'storyLarge' };
         attempt++;
         const detail = () => ({ label, model: api.modelId, status, attempt, ms: Date.now()-started, secrets: keys });
@@ -393,7 +396,7 @@ export async function apiChatFallback(
           if (!opts?.firstByteTimeoutMs) bump();
           const rawContent = await readChatContent(res, api, bump, opts?.onDelta, uCol, ctrl.signal, requireContent);
           checkCancelled();
-          const content = requireContent ? checkedContent(rawContent, uCol.finish) : rawContent;
+          const content = requireContent ? checkedContent(rawContent, uCol.finish, uCol.detectEmptyStream) : rawContent;
           markKeyGood(api, key);   // 该接口下次从这个 Key 开始
           task?.finish('completed');
           apiDebugLog.finish(_logId, content, true, undefined, { model: api.modelId, host: apiLogHost(api.baseUrl), attempt: i + 1, usage: uCol.usage });
@@ -487,11 +490,18 @@ async function readChatContent(res: Response, api: ApiConfig, onProgress?: () =>
         onDelta?.(stream.content);
       }
     },
+  }).catch(error => {
+    // 只有空流或只有推理的中断可以补取。收到过正式增量时不能据此重做已生成的指令。
+    if (uCol?.detectEmptyStream && !signal?.aborted && error?.name !== 'AbortError' && error?.name !== 'TimeoutError' &&
+        !stream.failure && !stream.refusal && !stream.content.trim() &&
+        (stream.recognized || stream.emptyChoice || emptyFrames(raw)))
+      checkEmptyOutput(uCol.finish, stream.recognized, true);
+    throw error;
   });
   if (jsonBody && jsonHeader) return parseOnceOrSse(raw, res.status, api, uCol, requireContent);
   stream.check(res.status);
   if (requireContent && !stream.content.trim() && !stream.refusal && (stream.recognized || stream.emptyChoice))
-    checkEmptyOutput(uCol?.finish, stream.recognized);
+    checkEmptyOutput(uCol?.finish, stream.recognized, uCol?.detectEmptyStream);
   if (stream.recognized && uCol) uCol.finish ??= 'no_marker';
   if (stream.content.trim()) return stream.content;
   if (requireContent && stream.recognized) throw new Error('模型仅返回推理，未收到正式内容');
@@ -504,25 +514,35 @@ function explicitBlank(part?: { content?: unknown; tool_calls?: unknown; functio
   return part.content === null || (typeof part.content === 'string' && !part.content.trim());
 }
 
-function checkEmptyOutput(finish: string | undefined, reasoning: boolean) {
+function nonTextChoice(choice: any, data: any) {
+  return data?.promptFeedback?.blockReason || [choice?.delta, choice?.message].some(part =>
+    part?.refusal || part?.tool_calls || part?.function_call);
+}
+
+function emptyFrames(raw: string) {
+  return raw.split(/\r\n?|\n/).every(line => /^(?::.*|(?:data:\s*)?(?:\[DONE\])?)$/.test(line.trim()));
+}
+
+function checkEmptyOutput(finish: string | undefined, reasoning: boolean, detectEmptyStream = false) {
+  if (detectEmptyStream && (!finish || finish === 'no_marker')) throw new EmptyCompletionError('no_marker', reasoning);
   if (finish === 'stop' || finish === 'end_turn' || finish === 'stop_sequence' || finish === 'done')
     throw new EmptyCompletionError(finish, reasoning);
 }
 
-function checkedContent(text: string, finish?: string): string {
+function checkedContent(text: string, finish?: string, detectEmptyStream = false): string {
   // 兼容把推理拼进 content 的网关。未闭合的思考草稿不能当作已完成指令提交。
   const body = text.replace(/<(think|thinking|thought)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<(?:think|thinking|thought)\b[\s\S]*$/i, '')
     .replace(/^[\s\S]*?<\/(?:think|thinking|thought)>/i, '').trim();
   if (!body) {
     // 部分网关只将思考块放进 content。正常结束时与独立推理字段同样处理，拒绝或截断时不能重试。
-    if (text.trim()) checkEmptyOutput(finish, true);
+    if (text.trim()) checkEmptyOutput(finish, true, detectEmptyStream);
     throw new Error('模型未返回正式内容，请检查输出上限和推理设置');
   }
   return body;
 }
 
-type UsageCollector = { finish?: string; usage?: ApiUsage; raw?: string; reasonOnly?: boolean; modelClock?: boolean; thought?: boolean };
+type UsageCollector = { finish?: string; usage?: ApiUsage; raw?: string; reasonOnly?: boolean; modelClock?: boolean; thought?: boolean; detectEmptyStream?: boolean };
 
 /** 每行只解一次 JSON。拿到正文后无需再积累整份思维链。 */
 function collectStream(proto: ApiProtocol, collector?: UsageCollector, requireContent = false) {
@@ -557,16 +577,20 @@ function collectStream(proto: ApiProtocol, collector?: UsageCollector, requireCo
           if (usage) collector.usage = usage;
         }
         const choice = data?.choices?.[0];
-        if (explicitBlank(choice?.delta) || explicitBlank(choice?.message)) stream.emptyChoice = true;
-        if (choice?.delta?.refusal || choice?.message?.refusal || data?.promptFeedback?.blockReason) stream.refusal = true;
-        const delta = String(extractStreamDelta(proto, data) ?? '');
+        if (explicitBlank(choice?.delta) || explicitBlank(choice?.message) ||
+            (collector?.detectEmptyStream && (choice?.delta || choice?.message || data?.choices?.length === 0))) stream.emptyChoice = true;
+        if (nonTextChoice(choice, data)) stream.refusal = true;
+        let delta = String(extractStreamDelta(proto, data) ?? '');
+        // 有的转发器只在最后一帧给出 message，且同帧 delta.content 为空。
+        if (collector?.detectEmptyStream && !delta.trim() && !stream.content.trim() && typeof choice?.message?.content === 'string')
+          delta = choice.message.content;
         stream.content += delta;
         if (delta.trim()) {
           stream.recognized = true;
           stream.reasoning = '';
           return true;
         } else if (!stream.recognized || stream.reasoning || collector?.modelClock) {
-          const thought = String(extractStreamReasoning(proto, data) ?? '');
+          const thought = String(extractStreamReasoning(proto, data) || (collector?.detectEmptyStream && choice?.message?.reasoning) || '');
           if (!requireContent) stream.reasoning += thought;
           if (thought.trim()) {
             stream.recognized = true;
@@ -605,6 +629,7 @@ function throwUpstream(err: { code?: number; message?: string; type?: string }, 
 
 /* 一次性 JSON 优先；非 JSON 当 SSE 文本兜底；都拿不到 → 先看是不是上游错误，再清晰报错 */
 function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: UsageCollector, requireContent = false): string {
+  if (uCol?.detectEmptyStream && emptyFrames(raw)) checkEmptyOutput(uCol.finish, false, true);
   if (!raw || !raw.trim()) {
     console.warn('[API] 接口返回空响应体', { status, model: api.modelId });
     throw new Error(`HTTP ${status} 无响应体——接口既没回流式内容、也没回 JSON，请换接口或模型`);
@@ -616,12 +641,16 @@ function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: Usag
     if (uCol) uCol.finish = finishReason(data);
     if (uCol) { const u = normApiUsage(data.usage); if (u) uCol.usage = u; }
     if (data.error) throwUpstream(typeof data.error === 'string' ? { message: data.error } : data.error, status);
+    if (uCol?.detectEmptyStream && data.code && data.message) throwUpstream(data, status);
     const ch = data.choices?.[0] ?? {};
     const content: string = String(extractOnceContent(proto, data) ?? '');   // 按协议抽；openai 分支含 delta（假流式单 chunk 被当一次性 JSON 回来也能抠到）
     if (content && content.trim()) return content;
     const reasoning: string = ch.message?.reasoning_content ?? ch.delta?.reasoning_content ?? '';   // content 空 → 用思维链兜底
-    if (requireContent && !ch.message?.refusal && !ch.delta?.refusal && !data.promptFeedback?.blockReason &&
-        (reasoning || explicitBlank(ch.message) || explicitBlank(ch.delta))) checkEmptyOutput(uCol?.finish, !!reasoning);
+    const thought = reasoning || (uCol?.detectEmptyStream && (ch.message?.reasoning || extractStreamReasoning(proto, data) ||
+      (Array.isArray(data.content) && data.content.some((b: any) => b?.type === 'thinking'))));
+    if (requireContent && !nonTextChoice(ch, data) && (thought || explicitBlank(ch.message) || explicitBlank(ch.delta) ||
+        (uCol?.detectEmptyStream && (ch.message || ch.delta || data.choices?.length === 0))))
+      checkEmptyOutput(uCol?.finish, !!thought, uCol?.detectEmptyStream);
     if (!requireContent && reasoning && String(reasoning).trim()) { if (uCol) uCol.reasonOnly = true; console.warn('[API] content 空，回退使用 reasoning_content', { status, model: api.modelId, reasoningLen: String(reasoning).length }); return reasoning; }
     console.warn('[API] 返回内容为空', { status, model: api.modelId, finish_reason: ch.finish_reason, messageKeys: Object.keys(ch.message ?? {}) });
     return content;
@@ -630,7 +659,7 @@ function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: Usag
   for (const line of raw.split(/\r\n?|\n/)) stream.consume(line);
   stream.check(status);
   if (requireContent && !stream.content.trim() && !stream.refusal && (stream.recognized || stream.emptyChoice))
-    checkEmptyOutput(uCol?.finish, stream.recognized);
+    checkEmptyOutput(uCol?.finish, stream.recognized, uCol?.detectEmptyStream);
   if (stream.recognized && uCol) uCol.finish ??= 'no_marker';
   if (stream.content.trim()) return stream.content;
   if (requireContent && stream.recognized) throw new Error('模型仅返回推理，未收到正式内容');

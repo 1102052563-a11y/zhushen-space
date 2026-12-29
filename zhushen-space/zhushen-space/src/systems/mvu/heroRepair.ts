@@ -2,6 +2,7 @@ import { itemGradeAlias, skillLevelAlias, slotAlias, integerAlias } from './rowA
 import { itemCategoryAlias, withoutItemDefaults } from './npcItemTypes';
 import { heroFields, npcProfileFillFields } from './profileReview';
 import { isRelaxedMvu } from './relaxed';
+import { sceneFacts } from './castScene';
 
 type Row = Record<string, unknown>;
 const object = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v) &&
@@ -123,7 +124,7 @@ function unlockedText(row: Row, key: string, value: string, locks: unknown) {
 
 // 精简变量表会省略空栏，但完整快照中档案与物品说明字段已存在。只接收明确的文本栏，
 // 不将 0、false、未展示的记录、只读列以及自定义数据视为“空”。写入仍走 replace 的全部检查。
-function fillableText(data: Row, path: string, value: string, paths: Map<string, number>) {
+function fillableText(data: Row, path: string, value: string, paths: Map<string, number>, story: string) {
   if (!value.trim() || paths.get(path) !== 1) return false;
   // /物品/编号 已解析为内部背包路径。只补可见、未锁定物品的空说明，不转换数量或效果。
   const item = /^\/(背包|装备)\/(I_B1_\d+)\/(备注|外观|简介)$/.exec(path);
@@ -145,7 +146,15 @@ function fillableText(data: Row, path: string, value: string, paths: Map<string,
     if (paths.has('/在场NPC') || paths.has('/在场NPC/' + id) || !object(data.在场NPC) ||
         !Object.hasOwn(data.在场NPC, id)) return false;
     const row = data.在场NPC[id];
-    return object(row) && row.在场 === true && unlockedText(row, key, value, row._锁定);
+    if (!object(row) || !unlockedText(row, key, value, row._锁定)) return false;
+    if (row.在场 === true) return true;
+    // 上回合已离场，本轮正文又见面。只纠正公开的空文本栏，不能据此自动返场。
+    // 独立更新仍须逐条通过发送视图权限检查。单纯提及、远程通信和回忆不能触发。
+    const prefix = '/在场NPC/' + id;
+    return !!story && row.在场 === false && typeof row.姓名 === 'string' &&
+      ['外貌详情', '生图标签', '对主角称呼', '自述', '范例台词', '原则底线'].includes(key) &&
+      paths.has(prefix + '/外观') && paths.has(prefix + '/新增记忆/-') &&
+      sceneFacts([row.姓名], story, row.性别).local;
   }
   const parts = /^\/(主角档案|主角)\/([^/]+)$/.exec(path);
   if (!parts || paths.has('/' + parts[1])) return false;
@@ -158,7 +167,7 @@ function fillableText(data: Row, path: string, value: string, paths: Map<string,
 }
 
 /** 原样保留未识别的字段和操作，留给后续结构、锁、库存、交易及正文依据检查。 */
-export function heroRepairer(patch: unknown[], data: Row) {
+export function heroRepairer(patch: unknown[], data: Row, story = '') {
   const paths = new Map<string, number>();
   const relaxed = isRelaxedMvu();
   for (const entry of patch) if (object(entry)) {
@@ -172,7 +181,7 @@ export function heroRepairer(patch: unknown[], data: Row) {
     if (typeof row.path !== 'string') return row;
     let value = row.value;
     let path = row.path;
-    if (relaxed && row.op === 'insert' && typeof value === 'string' && fillableText(data, path, value, paths)) {
+    if (relaxed && row.op === 'insert' && typeof value === 'string' && fillableText(data, path, value, paths, story)) {
       note(path + ' 为已有文本栏，insert 改用 replace');
       row = { ...row, op: 'replace' };
     }

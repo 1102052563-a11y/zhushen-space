@@ -5,6 +5,16 @@ import { mvuVariableRefusalReason } from './refusal';
 
 // 仅在本次发布期间关联纠错请求，回放和存档都不携带当前窗口的日志编号。
 export const correctionTrace = new WeakMap<MvuSource, number>();
+export const emptyReplyTrace = new WeakMap<MvuSource, number>();
+
+export function confirmMvuRecovery(source: MvuSource) {
+  const id = source.correction?.accepted ? source.traceId : emptyReplyTrace.get(source);
+  if (!id) return;
+  try {
+    const original = generationLog.snapshot().find(row => row.id === id);
+    if (original?.problem && !original.recovered) generationLog.recovered([id]);
+  } catch { /* 恢复标记仅用于本地展示。 */ }
+}
 
 export function noteMvuFailure(traceId: number | undefined, problem: string, stage: '校验' | '写入' = '校验') {
   if (!traceId) return;
@@ -22,12 +32,7 @@ export function reportMvuSettlement(source: MvuSource, result: MvuSettlement, ro
   const issues = result.issues ?? [];
   const corrected = source.correction?.accepted;
   if (!pending && !issues.length) {
-    if (corrected && source.traceId) {
-      try {
-        const original = generationLog.snapshot().find(row => row.id === source.traceId);
-        if (original?.problem && !original.recovered) generationLog.recovered([original.id]);
-      } catch { /* 恢复标记仅用于本地展示。 */ }
-    }
+    if (!rolledBack) confirmMvuRecovery(source);
     return;
   }
   // 单组纠错成功后，未选中的旧问题仍归原始请求。预检通过后发生的新冲突归本次纠错请求。

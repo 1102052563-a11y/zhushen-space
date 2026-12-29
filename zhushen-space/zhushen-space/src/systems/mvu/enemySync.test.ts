@@ -105,6 +105,21 @@ it('同轮 MVU 显式新建和后续伤害优先，不重复建档或回满', ()
   expect(live().C1.hp).toBe(56);
 });
 
+it('同楼敌方播报不覆盖 MVU 刚补的强度和阶位，后续重遇按原有强度窗口更新', () => {
+  settle(story.replace('｜生物强度：T1·兵卒', ''));
+  const result = settle(story, [
+    { op: 'replace', path: '/NPC/C1/阶位', value: '一阶·Lv.6' },
+    { op: 'insert', path: '/NPC/C1/生物强度', value: 'T0·杂鱼' },
+  ], 4);
+  expect(result.issues ?? []).toEqual([]);
+  expect(live().C1).toMatchObject({ realm: '一阶·Lv.6|敌对生物', bioStrength: 'T0·杂鱼' });
+  settle(story.replace('T1·兵卒', 'T99·无上'), [], 5);
+  expect(live().C1).toMatchObject({ realm: '一阶·Lv.5|敌对生物', bioStrength: 'T1·兵卒' });
+  useLocks.getState().lock(lkNpcField('C1', 'bioStrength'));
+  settle(story.replace('T1·兵卒', 'T2·精英'), [], 6);
+  expect(live().C1.bioStrength).toBe('T1·兵卒');
+});
+
 it('普通正文一次处理多只，避开占用编号，事务失败时不留半份档案', () => {
   useLocks.getState().lock(lkNpcField('C1', 'name'), '保留');
   const book = new TurnSettlement(3);

@@ -15,11 +15,12 @@ export const serviceErrorReason = {
   mvu: '独立 MVU 接口报告模型服务错误，本次没有可执行的更新。',
 };
 
-// 只标记明确正常结束、却没有任何正式输出的回复。异常不携带密钥、原始流或推理文本。
+// 仅标记确实未收到正式输出的请求。独立 MVU 还可识别未获结束标记的空流。
 export class EmptyCompletionError extends Error {
   traceId?: number;
-  constructor(readonly finish: string, reasoningOnly: boolean) {
-    super(reasoningOnly ? '模型仅返回推理，未收到正式内容' : '模型正常结束但未返回正式内容（空回复）');
+  constructor(readonly finish: string, readonly reasoningOnly: boolean) {
+    super(reasoningOnly ? '模型仅返回推理，未收到正式内容'
+      : finish === 'no_marker' ? '接口未返回正式内容或结束标记（空回复）' : '模型正常结束但未返回正式内容（空回复）');
   }
 }
 

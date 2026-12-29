@@ -5,7 +5,7 @@ import { validateTree, autoLayout, defaultCost, attrDeltaText, treeBounds, SKILL
 import { TIERS } from '../systems/derivedStats';
 import { ATTR_KEYS, ATTR_LABEL } from '../systems/attrBonus';
 import { resolveTreeApiChain } from '../store/settingsStore';
-import { buildTreePlan, treePlanRequest, treeDetailRequest, type TreeRequest } from '../systems/treePlan';
+import { buildTreePlan, treePlanRequest, treeDetailRequest, treeRewriteRequest, type TreeRequest } from '../systems/treePlan';
 import { apiChatFallback } from '../systems/apiChat';
 import { generationScope, reportGenerationFailure } from '../systems/generationDiagnostics';
 import { parseLastObjectReply } from '../systems/modelJson';
@@ -263,15 +263,8 @@ export default function SkillTreeManager() {
     setNodeBusy(true);
     try {
       flash(`正在重写选中的 ${ids.length} 个节点…`);
-      const branchName = (bid: string) => tree.branches.find((b) => b.id === bid)?.name || bid;
       const picked = ids.map((id) => tree.nodes.find((n) => n.id === id)!);
-      const payload = picked.map((n) => ({
-        id: n.id, name: n.name, kind: n.kind, 流派: branchName(n.branch),
-        当前内容: n.grants?.skill ? { skill: n.grants.skill } : (n.grants?.trait ? { trait: n.grants.trait } : (n.ptAttr ? { ptAttr: n.ptAttr } : {})),
-        当前说明: n.desc,
-      }));
-      const ctx = JSON.stringify({ 职业: tree.profession, 标题: tree.title, 流派: tree.branches.map((b) => ({ id: b.id, name: b.name })) });
-      const userMsg = `职业上下文：${ctx}\n\n主角的要求：${req}\n\n请【只重写】以下 ${picked.length} 个节点（按 id 一一对应、覆盖全部）：\n${JSON.stringify(payload)}`;
+      const userMsg = treeRewriteRequest(tree, 'skill', picked, req);
       const { content: c } = rewriteTrace.watch(await callSkilltree(SKILLTREE_NODES_PROMPT, userMsg));
       const raw: any = parseLastObjectReply(c);
       const arr: any[] = Array.isArray(raw?.nodes) ? raw.nodes : (Array.isArray(raw) ? raw : (Array.isArray(raw?.skills) ? raw.skills : []));

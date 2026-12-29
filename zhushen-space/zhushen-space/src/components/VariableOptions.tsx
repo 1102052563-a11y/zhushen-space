@@ -23,7 +23,7 @@ export default function VariableOptions({ disabled, showMvu = false }: { disable
       : '用于主角和物品演化。兼容原有指令。接口不支持 JSON 模式时可关闭。'}</p>
     <label className="flex items-center gap-2"><input type="checkbox" checked={automatic}
       onChange={e => set({ variableAutoRepair: e.target.checked })}/>AI 自动纠错与截断续写</label>
-    <p>{showMvu ? '先在本地修复。格式错误、截断或接口正常结束却没有正式内容时，MVU、主角、物品每阶段最多追加一次请求，可能产生费用。常规自动演化计入回合调用上限。超时、拒答和回合冲突不补算。'
+    <p>{showMvu ? '独立 MVU 空回复或只收到推理时，主备接口用尽后最多重取一次变量，即使关闭纠错也生效。开启纠错后，MVU、主角、物品遇到格式错误、截断或空回复时每阶段合计最多追加一次请求，可能产生费用。常规自动演化计入回合调用上限。超时、拒答和回合冲突不补算。'
       : '先在本地修复。格式错误、截断或接口正常结束却没有正式内容时，主角和物品演化各可追加一次请求，可能产生费用。自动演化计入回合调用上限。超时、拒答和回合冲突不补算。'}</p>
     {automatic && <label className="api-field">纠错接口
       <select value={endpoint} onChange={e => set({ variableRepairEndpoint: e.target.value })}>

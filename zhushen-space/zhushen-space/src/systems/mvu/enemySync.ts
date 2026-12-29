@@ -1,15 +1,18 @@
 import { useCharacters } from '../../store/characterStore';
 import { isLockedKey, lkNpcField, useLocks } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
-import { looksDead, useNpc, type NpcRecord } from '../../store/npcStore';
+import { defaultNpcRecord, looksDead, useNpc, type NpcRecord } from '../../store/npcStore';
 import { usePlayer } from '../../store/playerStore';
 import { autoGenMissingAttrs, ensureNpcLuck, ensureNpcVitalsCap, npcPanelLimits } from '../narrativeVitals';
 import { isCompanionTag } from '../petEvolution';
 import { isTransientSummon } from '../summonIdentity';
 import { availableMvuNpc, buildCast } from './cast';
 import { keyOf } from './castFields';
+import { profilePatch } from './castProfile';
 import { castIdentities } from './castScene';
 import { parseEnemyInfo, type EnemyInfo } from './enemyInfo';
+import { withMvuBounds, withMvuScope } from './limits';
+import { MvuValidationError } from './validation';
 import type { MvuBaseline, MvuSettlement } from './narrative';
 
 export function enemyRepairBaseline(anchor: MvuBaseline) {
@@ -67,11 +70,22 @@ export function syncEnemyInfo(story: string, turn: number, before: Record<string
     // 同一行的状态只描述观察结果，死亡和离场仍由正式结算判定。
     if (row.status && !looksDead(row.status) && !locked('status') &&
         (!n || (old ? n.status === old.status : !n.status || n.status === '一切正常'))) patch.status = row.status;
-    if (row.tier && !locked('realm')) {
-      const role = n?.realm?.split('|').slice(1).join('|') || n?.profession || patch.profession;
-      patch.realm = row.tier + (role ? '|' + role : '');
+    // 同楼刚建档或已由 MVU 改动的栏优先。其余正文观测沿用正式档案的阶位、强度窗口和单次成长限制。
+    const tier = row.tier && !locked('realm') && (!n || (old ? n.realm === old.realm : !n.realm));
+    const strength = row.strength && !locked('bioStrength') && (!n || (old ? n.bioStrength === old.bioStrength : !n.bioStrength));
+    if (tier || strength) {
+      const change = { ...(tier && { 阶位: row.tier }), ...(strength && { 生物强度: row.strength }) };
+      try {
+        const result = withMvuBounds(notes, () => withMvuScope(id, () =>
+          profilePatch(n ?? defaultNpcRecord(id), change, story, !n)));
+        const role = n?.profession || patch.profession;
+        if (result.realm) patch.realm = result.realm + (role && !result.realm.includes('|') ? '|' + role : '');
+        if (result.bioStrength) patch.bioStrength = result.bioStrength;
+      } catch (error) {
+        if (!(error instanceof MvuValidationError)) throw error;
+        notes.push(id + ' 的敌方阶位或生物强度格式不正确，已保留原值');
+      }
     }
-    if (row.strength && !locked('bioStrength')) patch.bioStrength = row.strength;
     if ((row.traits || row.weakness) && !locked('extra')) {
       patch.extra = { ...n?.extra };
       if (row.traits) patch.extra.敌方特征 = row.traits;

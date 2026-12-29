@@ -315,7 +315,8 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const skipped: string[] = [];
       let verified: VerifiedPatch | undefined;
       const next = applyMvuPatch(indices ? indices.map(i => ops[i]) : ops, current.data, undefined, repairs,
-        { preview(patch) { verified = patch; } }, indices);
+        { separateStory: separate && source.sentView?.separate ? narrative : undefined,
+          preview(patch) { verified = patch; } }, indices);
       if (!verified) throw Error('没有通过校验的 JSONPatch。');
       if (source.prompt || source.actionData || policy || source.sentView) for (const [i, op] of verified.operations.entries()) {
         const withStory = retried ? retried.has(verified.indices?.[i] ?? i) : separate;

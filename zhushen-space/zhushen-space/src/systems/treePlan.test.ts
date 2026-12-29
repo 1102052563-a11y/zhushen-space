@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { allNonSinkMaxed, canRankUp, nodeMaxRank, refreshTrainingNames, treeProgressStats, validateTree } from './skillTree';
-import { buildTreePlan, treeDetailRequest, treePlanRequest, type TreeRequest } from './treePlan';
-import { SKILLTREE_STRUCT_PROMPT, SKILLTREE_SKILLS_PROMPT, SUBPROFTREE_STRUCT_PROMPT, SUBPROFTREE_RECIPE_PROMPT } from '../promptRules';
+import { buildTreePlan, treeDetailRequest, treePlanRequest, treeRewriteRequest, type TreeRequest } from './treePlan';
+import { SKILLTREE_STRUCT_PROMPT, SKILLTREE_SKILLS_PROMPT, SKILLTREE_NODES_PROMPT, SUBPROFTREE_STRUCT_PROMPT, SUBPROFTREE_RECIPE_PROMPT, SUBPROFTREE_NODES_PROMPT } from '../promptRules';
 import { gamePrompts } from './modelPrompts/game';
+import { profileMessages } from './modelPrompts';
 
 function example(type: TreeRequest['type'], count: number) {
   const skill = type === 'skill';
@@ -93,6 +94,55 @@ describe('职业与副职业路线编排', () => {
     const details = treeDetailRequest(tree, { ...request, ref: '远行', desc: '用弩' }, [peak]);
     for (const key of ['远行', '用弩', '方向0', '招牌0', '能力04', '终极0']) expect(details).toContain(key);
     expect(details).not.toContain('方向1');
+  });
+
+  it('光看一个节点也能分辨训练、先修与后续，不会给出星核位、无尽及其他专精', () => {
+    const tree = buildTreePlan(example('skill', 2), request);
+    const move = tree.nodes.find(n => n.name === '能力03')!;
+    const [context] = JSON.parse(treeDetailRequest(tree, request, [move]).split('\n').at(-1)!);
+    expect(context).toMatchObject({
+      id: move.id, 阶位: '三阶', 方向: '方向0', 先修: ['能力01'], 训练: ['训练01'], 后续: ['招牌0'],
+    });
+    const peak = tree.nodes.find(n => n.name === '终极0')!;
+    const text = treeRewriteRequest(tree, 'skill', [move, peak], '保留旧招名，改写意象');
+    expect(text).not.toMatch(/星核位|无尽|方向1/);
+    const selected = JSON.parse(text.split('\n').at(-1)!);
+    expect(selected.map((row: { id: string }) => row.id)).toEqual([move.id, peak.id]);
+    expect(selected[1].先修).toEqual(['招牌0', '能力04']);
+    expect(selected[1].后续).toBeUndefined();
+  });
+
+  it('技法改写保留当前条件，只附上同线名称，不展开邻居的详细配方或改动树', () => {
+    const tree = buildTreePlan({ ...example('recipe', 2), recipeLabel: '技法' },
+      { type: 'recipe', profession: '鉴定', count: 2 });
+    const base = tree.nodes.find(n => n.name === '能力00')!;
+    const next = tree.nodes.find(n => n.name === '招牌0')!;
+    base.grants = { recipe: { name: base.name, materials: '斜射光源', output: '辨别暗纹' } };
+    next.desc = '不在选择范围内的文字';
+    const old = structuredClone(tree);
+    const text = treeRewriteRequest(tree, 'recipe', [base], '改写现场判断');
+    expect(text).toContain('技法');
+    expect(text).toContain('斜射光源');
+    expect(text).toContain(next.name);
+    expect(text).not.toContain(next.desc);
+    expect(tree).toEqual(old);
+  });
+
+  it.each(['gemini', 'deepseek'] as const)('%s 的完整提示兼顾网文笔法、执行字段和局部改写边界', profile => {
+    for (const [task, rule] of [
+      ['skillTreePlan', SKILLTREE_STRUCT_PROMPT], ['skillTreeFill', SKILLTREE_SKILLS_PROMPT],
+      ['skillTreeRewrite', SKILLTREE_NODES_PROMPT], ['recipeTreePlan', SUBPROFTREE_STRUCT_PROMPT],
+      ['recipeTreeFill', SUBPROFTREE_RECIPE_PROMPT], ['recipeTreeRewrite', SUBPROFTREE_NODES_PROMPT],
+    ] as const) {
+      const text = profileMessages(task, profile, [{ role: 'system', content: rule }, { role: 'user', content: '潮水旧城' }])
+        .map(m => m.content).join('\n');
+      expect(text).toContain('无限流网文');
+      expect(text).toContain('潮水旧城');
+      if (task.startsWith('recipeTree')) expect(text).toContain('技法');
+      if (task.endsWith('Plan')) continue;
+      for (const field of task.startsWith('skill') ? ['combat', 'attrBonus', '出手'] : ['材料名 ×正整数', 'output', '现场条件'])
+        expect(text).toContain(field);
+    }
   });
 
   it('空星核位不锁死无尽，已嵌星核仅计激活数，无尽追加点数不突破有限总点数', () => {

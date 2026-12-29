@@ -42,6 +42,25 @@ const details = [
   insert('/NPC/C1/生图标签', 'guard, blue coat'), insert('/NPC/C1/原则底线', '不让无关人员通过'),
 ];
 
+it('旧人再次当面互动时仅补可见的公开空栏，不替模型返场或解锁', () => {
+  const data = buildMvuSnapshot(input).data;
+  Object.assign(actor(data), { 在场: false });
+  const ops = [replace('/NPC/C1/外观', '站立|蓝衣|门口|高挑|黑发'), details[1], details[2],
+    insert('/NPC/C1/记忆/-', { 内容: '看过新凭证' })];
+  const apply = (separateStory: string, rows: object[] = ops) =>
+    applyMvuPatch(rows, data, undefined, [], { relaxed: true, separateStory });
+  const story = '白榆走到我面前，接过凭证。';
+  expect(actor(apply(story))).toMatchObject({ 在场: false, 外貌详情: '左耳有旧伤', 生图标签: 'guard, blue coat' });
+  for (const text of ['', '我回忆白榆走到我面前的那一幕。', '白榆在电话里说话。', '其他人在门口。']) {
+    expect(() => apply(text)).toThrow(/insert/);
+  }
+  expect(() => apply(story, ops.slice(0, -1))).toThrow(/insert/);
+  Object.assign(actor(data), { _锁定: ['外貌详情'] });
+  expect(() => apply(story)).toThrow(/insert/);
+  Object.assign(actor(data), { _锁定: [], 外貌详情: '旧档' });
+  expect(() => apply(story)).toThrow(/insert/);
+});
+
 it.each([false, true])('宽松模式补齐精简视图中省略的档案栏，保留同组数值与记忆，独立更新 %s', separate => {
   useNpc.getState().upsertNpc('C1', { inCombat: true });
   const messages = insertMvuPrompt([{ role: 'system', content: '剧情' }, { role: 'user', content: input }], input, separate);

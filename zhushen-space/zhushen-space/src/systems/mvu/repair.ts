@@ -287,12 +287,12 @@ function nativeField(item: Row, data: Row, note: (s: string) => void) {
 }
 
 /** 仅修复完整回合快照中的确定性格式差异，修复后的每个写入仍走原协议、权限与业务校验。 */
-export function repairPatch(patch: unknown, data: Row): { patch: unknown; notes: string[]; indices?: number[] } {
+export function repairPatch(patch: unknown, data: Row, story = ''): { patch: unknown; notes: string[]; indices?: number[] } {
   const notes: string[] = [];
   if (!Array.isArray(patch) || !object(data.主角) || !object(data.世界) || !object(data.杂项) ||
       !Array.isArray(data.新增NPC) || !Array.isArray(data.返场NPC)) return { patch, notes };
   const aligned = calendarCorrection(patch, data.世界);
-  const fixHero = heroRepairer(patch, data);
+  const fixHero = heroRepairer(patch, data, story);
   const output: unknown[] = [];
   const indices: number[] = [];
   for (const [index, raw] of patch.entries()) {

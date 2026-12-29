@@ -1,4 +1,4 @@
-import { archiveReplacement, hiddenArchivePath, privatePath, privateCard, privateColumn } from './privateCast';
+import { archiveReplacement, hiddenArchivePath, npcProfileInsert, privatePath, privateCard, privateColumn } from './privateCast';
 import { readMvuEnvelope, readNativeJson } from './envelope';
 import { publicMvuPath } from './publicPaths';
 import type { VerifiedPatch } from './protocol';
@@ -146,8 +146,8 @@ export function nativePatch(data: Data, raw: unknown[]) {
     try {
       const item = row(entry);
       const verb = String(item.op).toLowerCase();
-      const op = verb === 'add' ? 'insert' : verb;
-      if (op === 'move') {
+      const action = verb === 'add' ? 'insert' : verb;
+      if (action === 'move') {
         const draft = structuredClone(after);
         const from = locate(draft, item.from, false);
         if (hiddenArchivePath(from.parts) || (['在场NPC','新增NPC'].includes(from.parts[0]) && from.parts.length <= 2))
@@ -158,12 +158,15 @@ export function nativePatch(data: Data, raw: unknown[]) {
         if (hiddenArchivePath(to.parts)) throw Error('不得移动到私密档案');
         write(draft, to.parts, 'insert', to.value);
         after = draft;
-        operations.push({ op, from: from.path, to: to.path });
+        operations.push({ op: action, from: from.path, to: to.path });
       } else {
-        if (op !== 'replace' && op !== 'delta' && op !== 'insert' && op !== 'remove') throw Error('无法识别操作名');
-        if (op !== 'remove' && !Object.hasOwn(item, 'value')) throw Error('缺少操作值');
-        const target = locate(after, item.path, op === 'insert', jsonCopy(item.value));
+        if (action !== 'replace' && action !== 'delta' && action !== 'insert' && action !== 'remove') throw Error('无法识别操作名');
+        if (action !== 'remove' && !Object.hasOwn(item, 'value')) throw Error('缺少操作值');
+        const target = locate(after, item.path, action === 'insert', jsonCopy(item.value));
         const { path, value } = target;
+        const resolved = action === 'insert' ? npcProfileInsert(data, after, path, value) : undefined;
+        if (resolved === 'blocked') throw Error('已有 NPC 档案的 insert 与原值或锁定状态冲突');
+        const op = resolved ?? action;
         if (op === 'remove' && hiddenArchivePath(target.parts)) throw Error('不得删除私密档案');
         write(after, target.parts, op, value);
         operations.push(op === 'remove' ? { op, path } : op === 'delta' ? { op, path, value: Number(value) }

@@ -1,5 +1,5 @@
 import { archiveGapPrompt, missingArchiveFields, privateArchiveRule } from '../privateArchive';
-import { archiveReplacement, hiddenArchivePath } from './privateCast';
+import { archiveReplacement, hiddenArchivePath, npcProfileInsert, recoverStaleArchive } from './privateCast';
 import { dump } from 'js-yaml';
 import * as z from 'zod/mini';
 import { readableNumbers } from './readableNumbers';
@@ -216,7 +216,7 @@ function privateArchiveRules(data: Data) {
   const rule = privateArchiveRule('mvu', isObject(data.世界) ? String(data.世界.名称 ?? '') : '');
   const roster = beforeFields(data).在场NPC;
   if (!isObject(roster)) return rule;
-  const lines = [rule];
+  const lines = [rule, '已有 NPC 的生物强度与私密档案都是预设栏，即使空串被省略或只显示 {}，也用 replace，不用 insert。私密档案只提交要补写的字段。'];
   for (const [id, row] of Object.entries(roster)) {
     if (!/^C\d+$/.test(id) || !isObject(row) || row.在场 !== true || !isObject(row.私密档案) || locks(row).has('私密档案')) continue;
     const gaps = archiveGapPrompt(missingArchiveFields(row.私密档案));
@@ -439,6 +439,7 @@ function operation(data: Data, item: z.infer<typeof patchSchema>[number]) {
 
 export type VerifiedPatch = { operations: z.infer<typeof patchSchema>; indices?: number[] };
 export type PatchContext = {
+  separateStory?: string;
   native?: boolean;
   /** 原生宽松只改变剧情判断，不放开锁定和事务校验。 */
   relaxed?: boolean;
@@ -567,7 +568,7 @@ export function applyMvuPatch(raw: unknown, data: Data,
       if (filtered) ({ patch, positions } = filtered);
     }
     patch = resolveOperations(patch, data, resolvedNotes, positions);
-    if (fullSnapshot(data)) return repairPatch(patch, data);
+    if (fullSnapshot(data)) return repairPatch(patch, data, context?.separateStory);
   });
   if (fixes) patch = fixes.patch;
   const original = positions;
@@ -582,6 +583,26 @@ export function applyMvuPatch(raw: unknown, data: Data,
       if (fullSnapshot(data)) {
         const paths = item.op === 'move' ? [item.from, item.to] : [item.path];
         check(!paths.some(retiredPath), '精简版已移除此变量，未写入存档');
+      }
+      if (!validate && (context?.relaxed ?? isRelaxedMvu()) && item.op === 'replace') {
+        const fill = recoverStaleArchive(result, item.path, item.value);
+        if (fill) {
+          item = { ...item, value: fill };
+          if (preview) preview[index] = { ...item, value: structuredClone(fill) };
+          resolvedNotes.push('第' + ((indices?.[index] ?? index) + 1) +
+            '条：整份档案与已记录的历史冲突，保留原值，仅补空栏 ' + Object.keys(fill).length + ' 项');
+        }
+      }
+      if (!validate && item.op === 'insert') {
+        const resolved = npcProfileInsert(data, result, item.path, item.value);
+        check(resolved !== 'blocked', '已有 NPC 档案的 insert 与原值或锁定状态冲突');
+        if (resolved === 'replace') {
+          // 修正动词之后仍走原有的字段、锁、强度范围和档案合并校验。保留模型原文与原下标。
+          item = { ...item, op: 'replace' };
+          if (preview) preview[index] = { ...item, value: structuredClone(item.value) };
+          resolvedNotes.push('第' + ((indices?.[index] ?? index) + 1) + '条：NPC 已有' +
+            (item.path.endsWith('/生物强度') ? '生物强度' : '私密档案') + '栏，按 replace 补空或保留相同值');
+        }
       }
       operation(result, item);
     }

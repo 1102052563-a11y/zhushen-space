@@ -47,6 +47,26 @@ beforeEach(() => {
   useNpc.setState({ npcs: { C1: actor() } });
 });
 
+it('宽松模式识别过时整档，保留历史、零值和同轮已填内容，只补空项，不阻塞关系更新', () => {
+  useNpc.getState().upsertNpc('C1', { onScene: true, privateArchive: {
+    初吻: '旧记录', 处女: '否', 亲密次数: 5, 经验人数: 0, 喜好: '听雨',
+  } });
+  const before = buildCast('').data;
+  const old = { ...complete, 初吻: '重写', 处女: '是', 亲密次数: 2, 经验人数: 4, 喜好: '旅行' };
+  const ops = [change('/NPC/C1/信任', 9), change('/NPC/C1/私密档案/当前心事', '等信', 'insert'),
+    change('/NPC/C1/私密档案', old)];
+  const notes: string[] = [];
+  const after = applyMvuPatch(ops, before, undefined, notes, { relaxed: true });
+  expect(notes.join()).toContain('保留原值，仅补空栏');
+  expect(notes.join()).not.toMatch(/听雨|等信|旧记录/);
+  planCast(before, after, '林溪收到凭证，决定多信任我一些。')();
+  expect(npc().trust).toBe(9);
+  expect(npc().privateArchive).toMatchObject({ 初吻: '旧记录', 处女: '否', 亲密次数: 5, 经验人数: 0, 喜好: '听雨', 当前心事: '等信' });
+  expect(Object.keys(npc().privateArchive!)).toHaveLength(PRIVATE_ARCHIVE_FIELDS.length);
+  expect(() => applyMvuPatch([change('/NPC/C1/私密档案', { ...old, 亲密次数: -1 })],
+    before, undefined, [], { relaxed: true })).toThrow();
+});
+
 it('逐一验证正名、零值、旧卡容器和 47 个别名', () => {
   expect(new Set(PRIVATE_ARCHIVE_FIELDS).size).toBe(96);
   expect(PRIVATE_COLS).toHaveLength(69);

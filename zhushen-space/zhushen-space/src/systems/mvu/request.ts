@@ -2,10 +2,10 @@ import { rerollFeedback } from './rerollFeedback';
 import type { retrySelection } from './moduleRetry';
 import type { ApiConfig } from '../../store/settingsStore';
 import { jsonMode, variableFormat } from '../variableBatch';
-import { blockedOutput, isModelServiceError, lengthLimit, serviceErrorReason, variableTiming } from '../completionStatus';
-import { apiChatFallback } from '../apiChat';
+import { blockedOutput, EmptyCompletionError, isModelServiceError, lengthLimit, serviceErrorReason, variableTiming } from '../completionStatus';
+import { apiChatFallback, currentApiSignal } from '../apiChat';
 import { emptyVariableResponse } from '../variableRepair';
-import { noteMvuFailure } from './settlementDiagnostics';
+import { confirmMvuRecovery, emptyReplyTrace, noteMvuFailure } from './settlementDiagnostics';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import { displayNarrative } from '../narrativeOutput';
 import { snapshotConflict } from './snapshotGuard';
@@ -135,18 +135,33 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
   } catch {
     return { ...source, update: '', pending: 'MVU 提示词组装失败，请检查预设条目和宏后重 Roll。' };
   }
+  const stop = currentApiSignal();
   try {
     if (stats && !signal.aborted) recordMvuContext(stats);
-    const { content, api, traceId, finish } = await apiChatFallback(apiChain, messages, {
+    const options: NonNullable<Parameters<typeof apiChatFallback>[2]> = {
       label: 'MVU · 独立更新', foreground: true, signal, requireContent: true,
-      preExpanded: true, preparedForApi, rawLang: true, timeoutMs: variableTiming.timeoutMs, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs,
+      detectEmptyStream: !request.data,
+      preExpanded: true, preparedForApi, rawLang: true, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs,
       extraForApi: api => ({
         ...(settings.mvuUseSharedApi ? { temperature: settings.variableTemperature } : { temperature: api.temperature, top_p: api.topP }),
         ...(json ? jsonMode(api) : {}),
       }),
+    };
+    let retried: EmptyCompletionError | undefined;
+    const { content, api, traceId, finish } = await apiChatFallback(apiChain, messages, {
+      ...options, timeoutMs: variableTiming.timeoutMs,
     }).catch(error => {
-      if (request.reroll || request.retry || signal.aborted) throw error;
-      return emptyVariableResponse(error, apiChain);
+      if (!(error instanceof EmptyCompletionError) || request.data || signal.aborted || stop.aborted) throw error;
+      // 自动纠错已含一次空答恢复，保留它的指定路由和事务预检，不叠加补取。
+      if (!request.reroll && !request.retry && settings.variableAutoRepair && settings.mvuGuardMode !== 'native')
+        return emptyVariableResponse(error, apiChain);
+      // 常规主备都已用尽。沿用最后实际请求的路由、原快照和约束，补取不轮换、不重写正文。
+      const last = apiChain.filter(a => a?.apiKey && a.baseUrl).at(-1);
+      if (!last) throw error;
+      retried = error;
+      return apiChatFallback([last], messages, {
+        ...options, timeoutMs: variableTiming.timeoutMs, label: 'MVU · 空回复重试', singleAttempt: true,
+      });
     });
     const pending = settings.mvuGuardMode === 'native' && content?.trim() ? undefined
       : isModelServiceError(content) ? serviceErrorReason.mvu
@@ -155,11 +170,18 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
       : lengthLimit(finish) ? '变量接口达到输出上限，未执行可能截断的指令。' : undefined;
     const result = { ...source, update: content, traceId, finish, pending,
       ...(data ? { sentView: { data, separate: true } } : {}) };
-    if (api) responseEndpoint.set(result, api);
+    // 补取期间即使打开了纠错开关，也不能为同一轮再发一次修复请求。
+    if (api && !retried) responseEndpoint.set(result, api);
+    if (retried?.traceId) emptyReplyTrace.set(result, retried.traceId);
     return result;
   } catch (error) {
-    if (signal.aborted) throw error;
+    if (signal.aborted || stop.aborted) throw error;
     // 提供方的响应和异常可能含有认证信息，不能记录到楼层和存档。
+    if (error instanceof EmptyCompletionError) {
+      const why = error.reasoningOnly ? '仅返回推理，未收到正式更新' : '未返回正式更新';
+      return { ...source, update: '', finish: error.finish, traceId: error.traceId,
+        pending: '独立 MVU 接口' + why + '。可保留正文单独重 Roll MVU' };
+    }
     if (error instanceof Error && error.name === 'TimeoutError') {
       const why = error.message.includes('首包') ? '等待首包超时'
         : /未收到数据|无有效增量/.test(error.message) ? '接收数据中断超时'
@@ -194,19 +216,20 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
   }, narrative, signal);
   if (signal.aborted || !current()) return;
   const code = response.update ?? '';
+  const verified = <T>(result: T) => { confirmMvuRecovery(response); return result; };
   try {
     if (response.pending) throw Error(response.pending);
     const policy = mvuGuardOptions(true);
     if (policy.native) {
-      if (retry) return retry.combine(code, before.data, policy);
+      if (retry) return verified(retry.combine(code, before.data, policy));
       readNativePatch(code, true);
-      return { code };
+      return verified({ code });
     }
     const conflict = snapshotConflict(live, state());
     if (conflict) throw Error(conflict === '更新规则' ? '请求期间更新规则已改变' : '请求期间游戏变量已改变，涉及 ' + conflict);
-    if (retry) return retry.combine(code, before.data, policy);
+    if (retry) return verified(retry.combine(code, before.data, policy));
     parseMvuReply(code, before.data, undefined, undefined, { ...policy, separate: true });
-    return { code };
+    return verified({ code });
   } catch (error) {
     const reason = error instanceof Error ? error.message : '更新块无法解析';
     noteMvuFailure(response.traceId, reason === mvuVariableRefusalReason || reason === serviceErrorReason.mvu ? reason

@@ -207,6 +207,31 @@ export function checkedArchiveValue(key: string, input: unknown): string | numbe
 }
 const known = (v: unknown) => !isArchiveUnknown(v) && storedValue(v) && !/^(?:无|否|未|尚未|保留|未知|暂无|不详|没有|待定|不明)/.test(String(v));
 
+function historyConflict(key: string, old: unknown, next: string | number) {
+  if (counts.has(key) && old != null && Number.isFinite(Number(old)) &&
+      (!Number.isFinite(Number(next)) || Number(next) < Number(old))) return '私密档案累计值不能倒退';
+  if (key === '处女' && old === '否' && next !== '否') return '私密档案不能重置已记录状态';
+  if (first.has(key) && known(old)) return '首次记录已有内容，不能覆盖';
+}
+
+// 完整旧快照若与不可回退的历史冲突，不能把整份重写当作本轮变化。只取缺项。
+// 非完整对象、局部更新、别名冲突和不合法的值仍交由原有校验处理。
+export function staleArchiveFill(prior: Row, incoming: Row): Row | undefined {
+  if (Object.keys(incoming).length !== PRIVATE_ARCHIVE_FIELDS.length ||
+      !PRIVATE_ARCHIVE_FIELDS.every(k => Object.hasOwn(incoming, k))) return;
+  let stale = false;
+  const fill: Row = {};
+  for (const key of PRIVATE_ARCHIVE_FIELDS) {
+    const old = prior[key];
+    if (old === incoming[key] && old != null) continue;
+    const next = checkedArchiveValue(key, incoming[key]);
+    if (next === '' || needsDetail(key, next) || String(old) === String(next)) continue;
+    if (historyConflict(key, old, next)) stale = true;
+    else if (isArchiveUnknown(old)) fill[key] = next;
+  }
+  if (stale) return fill;
+}
+
 // 整对象 replace 和逐项修改都按增量合并。先完整校验副本，任何错误都不写入原记录。
 export function mergePrivateArchive(n: ArchiveActor, patch: unknown, options: { manual?: boolean } = {}): Archive {
   if (!canUsePrivateArchive(n)) throw Error('私密档案只适用于女性人形 NPC');
@@ -229,10 +254,8 @@ export function mergePrivateArchive(n: ArchiveActor, patch: unknown, options: { 
     if (options.manual) { result[key] = value; continue; }
     if (needsDetail(key, value)) continue;
     if (String(old) === String(value) && old !== undefined) { result[key] = value; continue; }
-    if (counts.has(key) && old != null && Number.isFinite(Number(old)) &&
-        (!Number.isFinite(Number(value)) || Number(value) < Number(old))) throw Error('私密档案累计值不能倒退');
-    if (key === '处女' && old === '否' && value !== '否') throw Error('私密档案不能重置已记录状态');
-    if (first.has(key) && known(old)) throw Error('首次记录已有内容，不能覆盖');
+    const conflict = historyConflict(key, old, value);
+    if (conflict) throw Error(conflict);
     if (key === '私密记录' && !isArchiveUnknown(old)) {
       const entries = [String(old), String(value)].flatMap(text => text.split(/\r?\n/).map(line => line.trim()).filter(Boolean));
       value = checkedArchiveValue(key, [...new Set(entries)].join('\n'));

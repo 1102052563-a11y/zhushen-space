@@ -133,31 +133,77 @@ export function buildTreePlan(input: unknown, request: TreeRequest): TreeDef {
   };
 }
 
-// 跨批次也携带同一路线的先修能力，详写阶段无需再猜相邻节点或重发整棵树。
-export function treeDetailRequest(tree: TreeDef, request: TreeRequest, batch: TreeNode[]): string {
+// 让两个阶段与局部重写都认识同一路线。只带名字，避免跨批次重发整棵树及无关档案。
+function writingContext(tree: TreeDef, type: TreeRequest['type'], batch: TreeNode[]) {
   const byId = new Map(tree.nodes.map(n => [n.id, n]));
   const routes = new Map(tree.branches.map(b => [b.id, b]));
-  const list = batch.map(({ id, name, kind, branch, tierGate, prereqs }) => {
+  const children = new Map<string, TreeNode[]>();
+  for (const n of tree.nodes) {
+    if (n.sink || n.socket) continue;
+    for (const id of n.prereqs) {
+      const group = children.get(id) ?? [];
+      group.push(n);
+      children.set(id, group);
+    }
+  }
+  return batch.map(({ id, name, kind, branch, tierGate, prereqs }) => {
     const route = routes.get(branch);
     const prior = new Set<string>();
+    const training = new Set<string>();
     const queue = new Set(prereqs);
     for (const key of queue) {
       const n = byId.get(key);
-      if (!n) continue;
-      if (n.kind !== 'minor' && !n.sink) prior.add(n.name);
-      else n.prereqs.forEach(p => queue.add(p));
+      if (!n || n.id === id || n.socket || n.sink) continue;
+      if (n.kind !== 'minor') prior.add(n.name);
+      else {
+        training.add(n.name);
+        n.prereqs.forEach(p => queue.add(p));
+      }
+    }
+    const next = new Set<string>();
+    const ahead = new Set(children.get(id));
+    for (const n of ahead) {
+      if (n.branch !== branch || n.id === id) continue;
+      if (n.kind !== 'minor') next.add(n.name);
+      else children.get(n.id)?.forEach(child => ahead.add(child));
     }
     return {
       id, name, kind, 流派: route?.name || branch, 方向: route?.desc,
-      阶位: request.type === 'skill' && tierGate ? tierGate : undefined,
-      先修: [...prior],
+      阶位: type === 'skill' && tierGate ? tierGate : undefined,
+      先修: [...prior], 训练: training.size ? [...training] : undefined,
+      后续: next.size ? [...next] : undefined,
     };
   });
+}
+
+function subject(tree: TreeDef, type: TreeRequest['type']) {
+  const profession = type === 'skill' ? '职业「' + tree.profession + '」' :
+    '副职业「' + tree.profession + '」，配方称为「' + (tree.recipeLabel || '配方') + '」';
+  return profession + '。' + (tree.title ? '星图《' + tree.title + '》。' : '');
+}
+
+export function treeDetailRequest(tree: TreeDef, request: TreeRequest, batch: TreeNode[]): string {
+  const list = writingContext(tree, request.type, batch);
   return [
-    request.type === 'recipe' ? '副职业「' + request.profession + '」，配方称为「' + (tree.recipeLabel || '配方') + '」。' : '职业「' + request.profession + '」。',
+    subject(tree, request.type),
     request.ref && '参考风格或来源\n' + request.ref,
     request.desc && '玩家期望\n' + request.desc,
-    '按下面的 ' + list.length + ' 个 id 逐项详写。先修仅作衔接参考，保留每个 id 和 name。',
+    '按下面的 ' + list.length + ' 个 id 逐项详写，保留每个 id 和 name。把训练动作写进用法，先修可衔接，后续只作伏笔，不能提前授予或依赖。',
     JSON.stringify(list),
   ].filter(Boolean).join('\n');
+}
+
+export function treeRewriteRequest(tree: TreeDef, type: TreeRequest['type'], picked: TreeNode[], request: string) {
+  const list = writingContext(tree, type, picked).map((context, i) => {
+    const { grants, ptAttr, desc } = picked[i];
+    const current = type === 'recipe' ? { 当前配方: grants?.recipe } : {
+      当前内容: grants?.skill ? { skill: grants.skill } : grants?.trait ? { trait: grants.trait } : { ptAttr },
+    };
+    return { ...context, ...current, 当前说明: desc };
+  });
+  return [
+    subject(tree, type), '主角的要求：' + request,
+    '只重写下面的 ' + list.length + ' 个节点，按 id 一一对应。先修与后续只供衔接，不要替其他节点改名、发放或结算。',
+    JSON.stringify(list),
+  ].join('\n');
 }
