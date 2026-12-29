@@ -13,12 +13,14 @@ import { blankForm, emptyPower } from '../powerRules';
 import { planPlayerStatuses, playerStatusView } from './castRows';
 import { buildMvuGameData, planMvuGameChanges } from './game';
 import { buildGear, planGear } from './gear';
+import { projectMvuContext } from './context';
+import { buildMvuSnapshot } from './snapshot';
 import { buildHero, planHero } from './hero';
 import { buildHonors, planHonors } from './honors';
 import { buildInventory, planInventory } from './inventory';
 import { prepareMvuSettlement } from './narrative';
 import { buildProfessions, planProfessions } from './professions';
-import { parseMvuReply } from './protocol';
+import { applyMvuPatch, parseMvuReply } from './protocol';
 import { withRelaxedMvu } from './relaxed';
 
 const relax = <T>(run: () => T) => withRelaxedMvu(true, run);
@@ -71,6 +73,53 @@ it.each([false, true])('完整结算传递原生宽松策略，已发装备不�
   expect(character().skills).toEqual([]);
   expect(hero().profession).toBe('向导');
   expect(bag().items.map(it => it.name)).toEqual(['旧剑', '止血药', '解毒药']);
+});
+
+const potion = { ...pill, id: 'I_B1_42', name: '初级治疗药剂', quantity: 1 };
+const note = { op: 'insert', path: '/物品/I_B1_42/备注', value: '本瓶已在工坊核对。' };
+function seedPotion(patch: Partial<InventoryItem> = {}) {
+  useMisc.setState({ turnCount: 66 });
+  useItems.setState({ items: [{ ...potion, ...patch }] });
+  itemCoreReset();
+  seedItemsIfEmpty(bag().items);
+}
+
+it('宽松独立 MVU 为已入库药剂填入精简表省略的备注、外观和简介，不再新增物品', () => {
+  seedPotion();
+  const input = '核对初级治疗药剂。', story = '你核对刚在工坊入库的那瓶初级治疗药剂。';
+  const before = buildMvuSnapshot(input);
+  expect(before.data).toMatchObject({ 背包: { I_B1_42: { 备注: '', 外观: '', 简介: '' } } });
+  const visible = projectMvuContext(before, input, story, '独立更新').data;
+  expect(visible).toHaveProperty('背包.I_B1_42.名称', potion.name);
+  for (const key of ['备注', '外观', '简介']) expect(visible).not.toHaveProperty('背包.I_B1_42.' + key);
+  const ops = [note, { ...note, path: '/物品/I_B1_42/外观', value: '透明小瓶' },
+    { ...note, path: '/物品/I_B1_42/简介', value: '红草调制' }];
+  const update = code(...ops);
+  expect(() => applyMvuPatch(ops, before.data)).toThrow(/insert/);
+  const result = prepareMvuSettlement(story, { update, actionData: before.data, actionRules: before.rules },
+    input, [], { relaxed: true, lenient: true });
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.issues ?? []).toEqual([]);
+  expect(bag().items).toEqual([potion]);
+  result.apply!();
+  expect(bag().items).toMatchObject([{ ...potion, notes: note.value, appearance: '透明小瓶', intro: '红草调制' }]);
+  expect(reconcileItems(bag().items)).toEqual([]);
+  expect(code(...ops)).toBe(update);
+});
+
+it('物品空栏仅允许单次补录，冲突、重复指令和锁定时不覆盖原记录', () => {
+  const check = (...ops: object[]) => applyMvuPatch(ops, buildMvuSnapshot().data, undefined, [], { relaxed: true });
+  seedPotion({ notes: '玩家手写记录' });
+  expect(() => check(note)).toThrow(/insert/);
+  seedPotion();
+  expect(() => check(note, note)).toThrow(/insert/);
+  expect(() => check(note, edit(note.path, '再改一次'))).toThrow(/insert/);
+  useLocks.getState().lock(lkItemField(potion.id, 'notes'));
+  expect(() => check(note)).toThrow(/insert|锁定/);
+  useLocks.getState().clearLocks();
+  seedPotion({ locked: true });
+  expect(() => check(note)).toThrow(/insert|锁定/);
+  expect(bag().items).toEqual([{ ...potion, locked: true }]);
 });
 
 it('药品按明确编号核销，叙述中的泛称或用量不覆盖补丁，不重复扣除', () => {

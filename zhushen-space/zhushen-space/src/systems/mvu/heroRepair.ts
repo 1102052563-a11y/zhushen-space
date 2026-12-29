@@ -121,10 +121,22 @@ function unlockedText(row: Row, key: string, value: string, locks: unknown) {
   return typeof old === 'string' && (!old.trim() || old === value);
 }
 
-// 精简变量表会省略空栏，但完整快照中主角和在场人物的档案字段已存在。只接收明确的文本栏，
+// 精简变量表会省略空栏，但完整快照中档案与物品说明字段已存在。只接收明确的文本栏，
 // 不将 0、false、未展示的记录、只读列以及自定义数据视为“空”。写入仍走 replace 的全部检查。
 function fillableText(data: Row, path: string, value: string, paths: Map<string, number>) {
   if (!value.trim() || paths.get(path) !== 1) return false;
+  // /物品/编号 已解析为内部背包路径。只补可见、未锁定物品的空说明，不转换数量或效果。
+  const item = /^\/(背包|装备)\/(I_B1_\d+)\/(备注|外观|简介)$/.exec(path);
+  if (item) {
+    const [, group, id, key] = item;
+    const rows = data[group];
+    if (paths.has('/' + group) || paths.has('/' + group + '/' + id) ||
+        !object(rows) || !Object.hasOwn(rows, id)) return false;
+    const row = rows[id];
+    return object(row) && row.已锁定 === false && row._已收纳 === false &&
+      (row.锁定字段 === undefined || (typeof row.锁定字段 === 'string' && !row.锁定字段.split('、').includes(key))) &&
+      Object.hasOwn(row, key) && row[key] === '';
+  }
   const npc = /^\/在场NPC\/(C\d{1,12})\/([^/]+)$/.exec(path);
   if (npc) {
     const [, id, key] = npc;
