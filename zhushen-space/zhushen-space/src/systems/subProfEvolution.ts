@@ -73,7 +73,7 @@ export function settleSubProfEvolution(guard: { current(): boolean }, plan: Plan
         const name = d.name ?? d.recipe;
         const base = Number(d.delta ?? d.progress ?? d.amount);
         if (typeof name !== 'string' || !name || !Number.isFinite(base) || base <= 0) continue;
-        if (!practicedRecipe(plan.narrative, name, prof)) continue;
+        if (!practicedRecipe(plan.narrative, name, prof, subs.length === 1 && subs[0].recipes?.length === 1)) continue;
         const m = masteryOf[prof] ?? subProfMastery(prof, 'B1');
         chars.bumpRecipe('B1', prof, name, Math.max(1, Math.round(Math.min(20,base) * m.growthMul)));
         appliedSteps.add(key);

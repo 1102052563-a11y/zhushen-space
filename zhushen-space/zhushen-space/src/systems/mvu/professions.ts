@@ -124,7 +124,7 @@ export function planProfessions(before: Data, after: Data, narrative = ''): () =
       const p = parsed.data;
       const mentions = relaxed ? [] : narrative.split(/[。！？；\n]/).filter(s => s.includes(r.name));
       if (p.基础增量 !== undefined) {
-        if (!relaxed && narrative.trim()) check(practicedRecipe(narrative, r.name, sp.name),
+        if (!relaxed && narrative.trim()) check(practicedRecipe(narrative, r.name, sp.name, ids.size === 1),
           '本轮没有实际练习该配方，不能增加熟练度');
         check(!mentions.length || !mentions.every(s => /(?:没有|并未|尚未|不曾|未能)(?:实际)?(?:制作|练习|使用|钻研|冲泡|试制|调制|炼制|锻造)/.test(s)),
           '正文明确没有练习该配方，不能增加熟练度');
