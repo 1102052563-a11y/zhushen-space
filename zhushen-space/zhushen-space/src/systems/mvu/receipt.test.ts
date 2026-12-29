@@ -250,4 +250,7 @@ it('后续只提示正文涉及的主角缺项，其他人的职业和补丁文�
   expect(mvuReceipt(before, before, data, '如果你转职成功，才能得到称号。')).toBeUndefined();
   expect(mvuReceipt(before, before, data, '你正式获得了药师职业。')?.gaps).toEqual(['主角 · 职业']);
   expect(mvuReceipt(before, before, data, '你的主职业是剑士。')?.gaps).toEqual(['主角 · 职业']);
+  expect(mvuReceipt(before, before, data, '叫卖声闷成一片背景响动；风吹过你的手腕。')).toBeUndefined();
+  expect(mvuReceipt(before, before, data, '「可你肩膀薄，做精巧活计出身的？」你没有回答。')).toBeUndefined();
+  expect(mvuReceipt(before, before, data, '你是做精巧活计出身的。')?.gaps).toEqual(['主角 · 背景']);
 });

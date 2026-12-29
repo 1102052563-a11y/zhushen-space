@@ -159,8 +159,9 @@ function heroGaps(before: Snapshot, profile: Profile, data: Data, narrative: str
   const turn = (data.杂项 as Data | undefined)?._累计回合 ?? before.world.turnCount;
   const opening = turn === 0 || turn === 1;
   const prose = narrative.split(/<UpdateVariable\b/i, 1)[0];
-  const related = opening ? '' : prose.split(/[。！？\n]/).filter(line =>
-    /主角|你/.test(line) || (profile.name && line.includes(profile.name))).join(' ');
+  // 保留句尾标点。导师询问出身和职业时还没有得到答案，不足以要求补档。
+  const related = opening ? '' : prose.split(/(?<=[。！？?])|\n/).filter(line =>
+    !/[？?]$/.test(line) && (/主角|你/.test(line) || (profile.name && line.includes(profile.name)))).join(' ');
   if (!opening && !related) return;
   const available = (row: unknown, fields: Record<string, keyof Profile>) =>
     Object.fromEntries(Object.entries(fields).filter(([key, field]) =>
@@ -172,7 +173,7 @@ function heroGaps(before: Snapshot, profile: Profile, data: Data, narrative: str
   });
   const mentions: Record<string, RegExp> = {
     原职业: /原职业|入园前|进入乐园前|曾从事/, 身份: /身份|自我介绍/,
-    背景: /背景|出身|身世|来历/, 外观: /外观|外貌|容貌/, 外貌基底: /外貌|容貌/,
+    背景: /背景(?!响动|声|音|噪|光|画|色|板|里|中|下)|出身|身世|来历/, 外观: /外观|外貌|容貌/, 外貌基底: /外貌|容貌/,
     契约者编号: /契约者编号|烙印编号/, 烙印等级: /烙印等级/, 所属乐园: /所属乐园|归属乐园/,
   };
   const wanted = (key: string) => {
