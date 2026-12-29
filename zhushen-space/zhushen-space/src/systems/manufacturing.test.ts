@@ -181,6 +181,8 @@ describe('合成与御兽', () => {
     const workshop = createWorkshop();
     const before = coins();
     const idle = useCraft.getState().session;
+    // 旧强化和工坊接口已合并，此场景只保留工坊一份配置，再模拟密钥或地址缺失。
+    useEnhance.getState().setEnhanceUseSharedApi(true);
     useCraft.getState().setCraftApi({ apiKey: '  ' });
     expect(await workshop.runCraftPhase()).toMatchObject({ ok: false, error: expect.stringContaining('接口未配置') });
     expect(request).not.toHaveBeenCalled();
@@ -205,6 +207,7 @@ describe('合成与御兽', () => {
     const workshop = createWorkshop();
     const before = coins();
     const C = useCraft.getState();
+    useEnhance.getState().setEnhanceUseSharedApi(true);
     C.setCraftApi({ apiKey: '' });
     C.toggleMode('crystal');
     try {

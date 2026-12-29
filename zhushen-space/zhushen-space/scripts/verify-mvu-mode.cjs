@@ -32,6 +32,13 @@ async function scenario(browser,mode){
     }
     await page.locator('.pref-links').getByText('演化调度').click();
     await modes.waitFor();
+    assert.equal(await chip('MVU 同步更新').getAttribute('aria-expanded'),'false');
+    assert.equal(await page.locator('.pref-mvu-api, .evo-mvu, [data-mvu-guard]').count(),0);
+    assert.equal(await page.getByText('MVU 更新范围',{exact:true}).count(),0);
+    assert.equal(await page.getByRole('heading',{name:'变量生成与纠错'}).count(),1);
+  }
+  async function verifyExpanded(){
+    assert.equal(await chip('MVU 同步更新').getAttribute('aria-expanded'),'true');
     const help=await page.locator('.pref-mvu-api').innerText();
     assert.match(help,/首轮.*主角.*天赋详情/);
     assert.doesNotMatch(help,/补全档案|补录 NPC/);
@@ -52,21 +59,31 @@ async function scenario(browser,mode){
     await composer.waitFor();
     await button('保留现状并继续').waitFor();
     await openSchedule(false);
+    assert.equal(await chip('MVU 同步更新').getAttribute('aria-pressed'),'true');
+    await chip('MVU 同步更新').click();
+    await verifyExpanded();
+    await chip('MVU 同步更新').click();
+    assert.equal(await chip('MVU 同步更新').getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.evo-mvu').count(),0);
     console.log('in game',await chip('常规演化').isEnabled(),(await page.locator('.pref-variable-mode').first().innerText()).slice(-180));
     assert.ok(await chip('常规演化').isEnabled());
     await chip('常规演化').click();
     assert.equal(await chip('常规演化').getAttribute('aria-pressed'),'true');
     await chip('MVU 同步更新').click();
+    await verifyExpanded();
     await button('正文后单独更新').click();
     assert.equal(await button('正文后单独更新').getAttribute('aria-pressed'),'true');
     assert.ok(await page.evaluate(k=>localStorage.getItem(k),marker));
     assert.equal(calls,1);
     await page.reload();
     await openSchedule(true);
+    assert.equal(await chip('常规演化').getAttribute('aria-pressed'),'true');
     await chip('MVU 同步更新').click();
+    await verifyExpanded();
     assert.equal(await chip('MVU 同步更新').getAttribute('aria-pressed'),'true');
     await chip('常规演化').click();
     assert.equal(await chip('常规演化').getAttribute('aria-pressed'),'true');
+    assert.equal(await page.locator('.evo-mvu').count(),0);
     await page.evaluate(()=>localStorage.setItem('drpg-pending-started',JSON.stringify({__rf:1,v:'1',t:Date.now()})));
     await page.reload();
     await composer.waitFor();

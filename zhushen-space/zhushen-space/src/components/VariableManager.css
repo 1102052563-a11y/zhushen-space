@@ -80,6 +80,7 @@
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
+.vm-grid.vm-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .vm-entry, .vm-tools summary {
   display: flex;
   align-items: center;

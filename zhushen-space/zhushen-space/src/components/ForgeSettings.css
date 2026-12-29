@@ -1,0 +1,151 @@
+/* 三个强化与工坊设置页共用。取当前主题颜色，按设置栏实际宽度折行。 */
+.forge-settings {
+  --fs-gold: rgb(var(--c-gold, 225 184 112));
+  --fs-teal: rgb(var(--c-god, 89 199 193));
+  --fs-edge: rgb(var(--c-edge) / .85);
+  --fs-muted: rgb(var(--c-dim));
+  --fs-r: var(--realm-radius, 10px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  max-width: 820px;
+  margin-inline: auto;
+  color: rgb(var(--c-ink));
+  font: 13px/1.6 var(--app-font);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  container: forge-settings / inline-size;
+}
+.fs-head, .fs-body {
+  min-width: 0;
+  border: 1px solid var(--fs-edge);
+  border-radius: var(--fs-r);
+  background: rgb(var(--c-panel) / .86);
+  padding: clamp(14px, 3cqi, 22px);
+}
+.fs-head {
+  display: grid;
+  gap: 8px 13px;
+  grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center;
+  border-color: rgb(var(--c-god) / .28);
+  background: linear-gradient(108deg, rgb(var(--c-god)/.105), transparent 65%), rgb(var(--c-panel));
+}
+.fs-head h2, .fs-body h3 {
+  margin: 0;
+  color: rgb(var(--c-ink));
+  font: 650 16px/1.5 var(--realm-type, var(--app-font));
+  letter-spacing: .05em;
+}
+.fs-body h3 { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; font-size: 15px; }
+.fs-body h3::before { content: ''; width: 6px; height: 6px; background: var(--fs-gold); transform: rotate(45deg); }
+.fs-body h4 { font-size: 14px; font-weight: 600; }
+.fs-body small, .fs-line > span { color: var(--fs-muted); font: 12px/1.5 var(--app-font); letter-spacing: normal; }
+.fs-body p, .fs-head p { margin: 0; color: var(--fs-muted); font: 13px/1.7 var(--app-font); }
+.fs-head p { margin-top: 2px; }
+.fs-body, .fs-rule, .fs-stack, .fs-edit { display: grid; gap: 12px; grid-template-columns: minmax(0,1fr); }
+.fs-rule, .fs-body details { padding-top: 12px; border-top: 1px solid var(--fs-edge); }
+.fs-body summary { color: var(--fs-teal); padding: 3px 0; cursor: pointer; }
+.fs-body details[open] > * + * { margin-top: 10px; }
+.fs-actions, .fs-line, .fs-result { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fs-line, .fs-result { justify-content: space-between; column-gap: 14px; }
+.fs-line > div:not(.fs-actions), .fs-line > p { flex: 1 1 200px; min-width: 0; }
+.fs-line > .fs-field { flex: 0 1 122px; }
+.fs-btn, .fs-tabs button, .fs-modes button {
+  min-height: 36px; max-width: 100%; font-size: 13px;
+  padding: 5px 11px; border: 1px solid var(--fs-edge);
+  border-radius: 7px; color: rgb(var(--c-ink));
+  background: rgb(var(--c-panel2) / .52);
+}
+.fs-btn.fs-accent, .fs-btn[aria-pressed="true"], .fs-tabs [aria-pressed="true"] {
+  background: rgb(var(--c-god) / .1);
+  border-color: rgb(var(--c-god) / .44);
+  color: var(--fs-teal);
+}
+.fs-btn.fs-danger { color: rgb(var(--c-blood, 246 135 135)); }
+.fs-btn:disabled { opacity: .55; cursor: default; }
+.fs-btn:enabled:hover, .fs-modes button:hover, .fs-tabs button:hover { border-color: var(--fs-teal); }
+.fs-switch { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 38px; color: var(--fs-muted); }
+.fs-switch i { width: 34px; border: 1px solid currentColor; border-radius: 15px; padding: 3px; }
+.fs-switch i::after { content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: currentColor; }
+.fs-switch[aria-checked=true] { color: var(--fs-teal); }
+.fs-switch[aria-checked=true] i { background: rgb(var(--c-god) / .15); }
+.fs-switch[aria-checked=true] i::after { margin-left: auto; }
+.fs-fields, .fs-names, .fs-modes, .fs-tabs, .fs-stats { display: grid; gap: 10px; align-items: end; }
+.fs-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 156px), 1fr)); }
+.fs-fields.fs-pair { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.fs-fields.fs-four, .fs-modes { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.fs-fields.fs-three, .fs-tabs, .fs-stats { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.fs-names { grid-template-columns: minmax(0,1fr) minmax(72px,25%); }
+.fs-field { display: grid; min-width: 0; gap: 5px; color: var(--fs-muted); line-height: 1.5; }
+.fs-field :is(input, select, textarea) {
+  font: 14px/1.5 var(--app-font);
+  font-variant-numeric: tabular-nums;
+  padding: 7px 9px;
+  color: rgb(var(--c-ink));
+  border-radius: 7px;
+  background: rgb(var(--c-void) / .65);
+  border: 1px solid var(--fs-edge);
+  min-width: 0; width: 100%; min-height: 39px;
+}
+.fs-field textarea { resize: vertical; }
+.fs-value { display: flex; min-width: 0; gap: 6px; align-items: center; }
+.fs-value small { flex: none; }
+.forge-settings :is(button,input,select,textarea,summary):focus-visible { outline: 2px solid var(--fs-teal); outline-offset: 1px; }
+.fs-meter { display: grid; gap: 4px; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.fs-meter i { height: 6px; border-radius: 2px; background: var(--fs-edge); }
+.fs-meter i[data-on=true] { background: var(--fs-gold); }
+.fs-profile { display: grid; grid-template-columns: clamp(82px, 18cqi, 122px) minmax(0,1fr); gap: 14px; }
+.fs-portrait { display: flex; flex-direction: column; gap: 6px; align-self: start; }
+.fs-portrait > button:not(.fs-btn) {
+  display: grid; grid-template-rows: minmax(0,1fr) auto; aspect-ratio: 3/4;
+  border: 1px solid var(--fs-edge); border-radius: 8px; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 42%,rgb(var(--c-gold)/.15), transparent 82%);
+}
+.fs-portrait strong { align-self: center; color: var(--fs-gold); font: 500 32px var(--realm-type,var(--app-font)); }
+.fs-portrait img { object-fit: cover; width: 100%; height: 100%; }
+.fs-portrait span { padding: 5px 2px; font-size: 12px; background: rgb(var(--c-void) / .65); }
+.fs-stats, .fs-result {
+  padding: 12px; background: rgb(var(--c-god) / .055); border-radius: 8px;
+}
+.fs-stats span { display: block; color: var(--fs-muted); font-size: 12px; }
+.fs-stats strong, .fs-result strong { color: var(--fs-gold); font-weight: 600; font-size: 15px; }
+.fs-stats strong { font-size: 18px; }
+.fs-modes, .fs-tabs { align-items: stretch; gap: 7px; }
+.fs-modes button { display: flex; align-items: center; gap: 9px; min-height: 40px; text-align: start; }
+.fs-modes i { flex: none; width: 13px; height: 13px; border-radius: 3px; border: 1px solid var(--fs-muted); }
+.fs-modes [aria-pressed="true"] i { border-color: var(--fs-teal); background: rgb(var(--c-god) / .13); }
+.fs-modes [aria-pressed="true"] i::before {
+  content: ''; display: block; width: 5px; height: 8px; border: solid var(--fs-teal);
+  border-width: 0 1.5px 1.5px 0; transform: translate(3px,1px) rotate(45deg);
+}
+.fs-modes [aria-pressed="false"] { color: var(--fs-muted); }
+.fs-entry-row, .fs-entry-title { display: flex; gap: 10px; align-items: center; }
+.fs-entry-row .fs-btn { flex: none; min-width: 62px; font-size: 12px; }
+.fs-entry-row .fs-btn[data-kind=constant][aria-pressed=true] { color: var(--fs-gold); border-color: rgb(var(--c-gold) / .38); background: rgb(var(--c-gold) / .065); }
+.fs-entry-title { text-align: left; justify-content: space-between; flex: 1; min-height: 38px; }
+.fs-entry-title small { flex: none; }
+.fs-edit { padding: 10px 0 2px; }
+@container forge-settings (max-width: 570px) {
+  .fs-fields.fs-four { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .fs-modes { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .fs-head { grid-template-columns: auto minmax(0,1fr); }
+  .fs-head > .fs-switch { grid-column: 2; justify-self: start; }
+  .fs-btn, .fs-tabs button { min-height: 40px; }
+}
+@container forge-settings (max-width: 420px) {
+  .fs-profile { grid-template-columns: minmax(0,1fr); }
+  .fs-portrait { display: grid; grid-template-columns: 82px auto; align-items: center; justify-content: start; }
+  .fs-modes { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .fs-btn, .fs-tabs button, .fs-modes button { font-size: 12px; padding-inline: 6px; }
+  .fs-stats { grid-template-columns: minmax(0,1fr); gap: 4px; }
+  .fs-stats > div { display: flex; justify-content: space-between; align-items: baseline; gap: 5px; }
+  .fs-stats strong { font-size: 16px; }
+  .fs-field :is(select,input) { padding-inline: 6px; }
+}
+@container forge-settings (max-width: 300px) {
+  .fs-fields.fs-three, .fs-tabs, .fs-names { grid-template-columns: minmax(0,1fr); }
+  .fs-head > .pc-mark { display: none; }
+  .fs-head { grid-template-columns: minmax(0,1fr); }
+  .fs-head > .fs-switch { grid-column: auto; }
+}

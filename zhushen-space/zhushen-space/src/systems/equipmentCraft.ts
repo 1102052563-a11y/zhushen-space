@@ -38,7 +38,7 @@ export function createEquipmentCraft() {
     const step = nextGradeOf(it.gradeDesc);
     if (!step) return { ok: false, error: '该装备已是最高品级（创世），无法再进阶' };
     const chain = manufacturingChain('enhance');
-    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) return { ok: false, error: '未配置接口：设置→变量管理→装备强化→API（品级进阶与装备强化共用此接口），或勾「复用正文生成 API」' };
+    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) return { ok: false, error: '未配置接口。请在「变量管理 → 装备强化」选择共享接口，或配置正文接口。' };
 
     const card = [
       `名称: ${it.name}`,
@@ -143,7 +143,7 @@ export function createEquipmentCraft() {
   function getCraftChain(): { chain: ReturnType<typeof manufacturingChain>; error?: string } {
     const chain = manufacturingChain('enhance');
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
-      return { chain, error: '未配置接口：设置→变量管理→装备强化→API（工艺与装备强化共用此接口），或勾「复用正文生成 API」' };
+      return { chain, error: '未配置接口。请在「变量管理 → 装备强化」选择共享接口，或配置正文接口。' };
     }
     return { chain };
   }

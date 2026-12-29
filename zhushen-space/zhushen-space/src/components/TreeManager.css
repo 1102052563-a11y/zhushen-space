@@ -1,0 +1,173 @@
+/* 仅用于设置页的两种星图编辑器，尺寸跟随设置窗口。 */
+.tm-manager {
+  --tm-accent: var(--c-gold);
+  --tm-line: rgb(var(--c-dim) / .24);
+  --tm-text: rgb(var(--c-ink));
+  --tm-sub: color-mix(in srgb, var(--tm-text) 24%, rgb(var(--c-dim)));
+  --tm-tint: rgb(var(--tm-accent) / .075);
+  container: tree-manager / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 12px;
+  max-width: 1160px;
+  margin-inline: auto;
+  color: var(--tm-text);
+  font-size: 14px;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.tm-manager[data-craft=true] { --tm-accent: var(--c-god); }
+.tm-templates, .tm-generation, .tm-map, .tm-side > div, .tm-rewrite, .tm-issues {
+  min-width: 0;
+  border: 1px solid var(--tm-line);
+  border-radius: 12px;
+  background: rgb(var(--c-panel) / .65);
+  padding: 15px;
+}
+.tm-templates {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 14px;
+  padding: 16px 18px;
+  background: linear-gradient(105deg,var(--tm-tint),transparent 68%),rgb(var(--c-panel) / .65);
+  border-color: rgb(var(--tm-accent) / .3);
+}
+.tm-heading, .tm-tools, .tm-actions, .tm-zoom, .tm-picks, .tm-switches, .tm-run, .tm-generation summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tm-heading { gap: 12px; flex-wrap: nowrap; }
+.tm-heading svg, .tm-generation summary svg { flex: none; color: rgb(var(--tm-accent)); }
+.tm-heading h2 { font: 650 17px/1.5 var(--pc-title, var(--app-font)); letter-spacing: .05em; }
+.tm-heading p, .tm-run p, .tm-guide, .tm-rewrite p, .tm-empty, .tm-count {
+  color: var(--tm-sub);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.tm-count { margin-left: auto; flex-shrink: 0; font-size: 12px; }
+.tm-selector, .tm-fields { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,1fr) auto; gap: 12px; align-items: end; }
+.tm-fields { grid-template-columns: minmax(0,1fr) 130px minmax(0,1.25fr); }
+.tm-active { display: grid; align-items: center; color: rgb(var(--tm-accent)); font-size: 13px; min-height: 38px; }
+.tm-selector label, .tm-generation label, .tm-rewrite label {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  gap: 5px;
+  min-width: 0;
+  color: var(--tm-sub);
+  font-size: 13px;
+}
+.tm-manager :is(.tm-selector,.tm-generation,.tm-rewrite) :is(input:not([type=checkbox]),select,textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid var(--tm-line);
+  border-radius: 7px;
+  background: rgb(var(--c-void) / .7);
+  color: var(--tm-text);
+  font-size: 14px;
+}
+.tm-manager textarea { resize: vertical; }
+.tm-manager :is(.tm-templates,.tm-generation,.tm-map,.tm-rewrite) button, .tm-node .tm-danger {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 36px;
+  border: 1px solid var(--tm-line);
+  padding: 6px 13px;
+  border-radius: 7px;
+  background: rgb(var(--c-panel2) / .64);
+  font-size: 13px;
+  line-height: 1.4;
+  transition: background-color .16s, border-color .16s;
+}
+.tm-manager :is(.tm-tools,.tm-actions) button[aria-pressed=true],
+.tm-manager .tm-actions button[aria-expanded=true],
+.tm-manager :is(.tm-templates,.tm-generation,.tm-rewrite) button.tm-primary {
+  color: rgb(var(--tm-accent));
+  background-color: rgb(var(--tm-accent) / .14);
+  border-color: rgb(var(--tm-accent) / .55);
+  font-weight: 600;
+  min-height: 38px;
+}
+.tm-manager .tm-danger { margin-left: auto; color: var(--pc-alert); }
+.tm-manager :is(.tm-templates,.tm-map,.tm-side,.tm-generation) button:not(:disabled):hover {
+  border-color: rgb(var(--tm-accent) / .65);
+  background-color: rgb(var(--tm-accent) / .12);
+}
+.tm-manager :is(.tm-templates,.tm-map,.tm-side,.tm-generation) button:disabled { opacity: .45; cursor: not-allowed; }
+.tm-manager :is(button,summary,select,textarea,input):focus-visible { outline: 2px solid rgb(var(--tm-accent)); outline-offset: 2px; }
+.tm-generation { padding: 0; }
+.tm-generation summary { padding: 12px 16px; cursor: pointer; font-weight: 600; list-style: none; }
+.tm-generation summary::-webkit-details-marker { display: none; }
+.tm-generation summary svg:last-child { margin-left: auto; }
+.tm-generation[open] summary svg:last-child { transform: rotate(90deg); }
+.tm-generation form { display: grid; grid-template-columns: minmax(0,1fr); gap: 14px; padding: 2px 16px 16px; }
+.tm-switches { column-gap: 24px; }
+.tm-switches label { display: flex; gap: 9px; color: var(--tm-text); cursor: pointer; padding-block: 4px; }
+.tm-switches small { display: block; color: var(--tm-sub); font-size: 12px; }
+.tm-switches input { width: 16px; height: 16px; margin-top: 3px; flex: none; accent-color: rgb(var(--tm-accent)); }
+.tm-run { border-top: 1px solid var(--tm-line); padding-top: 12px; }
+.tm-run p { flex: 1 1 300px; }
+.tm-run button { flex: none; }
+.tm-message, .tm-issues { border-left: 3px solid rgb(var(--tm-accent)); padding: 9px 14px; background: var(--tm-tint); overflow-wrap: anywhere; font-size: 13px; }
+.tm-message[data-busy=true] { color: rgb(var(--tm-accent)); }
+.tm-issues summary { cursor: pointer; }
+.tm-issues p { margin-top: 6px; }
+.tm-error { color: var(--pc-alert); }
+.tm-empty { text-align: center; border: 1px dashed var(--tm-line); padding: 24px; border-radius: 9px; }
+.tm-editor { display: grid; grid-template-columns: minmax(0,1fr) minmax(315px,33%); align-items: start; gap: 14px; }
+.tm-map { position: sticky; top: 0; padding: 12px; }
+.tm-tools { gap: 6px; }
+.tm-manager .tm-tools button { padding-inline: 10px; }
+.tm-zoom { margin-left: auto; gap: 3px; }
+.tm-manager .tm-zoom button { padding-inline: 7px; min-width: 32px; }
+.tm-manager .tm-zoom button:nth-child(2) { min-width: 56px; }
+.tm-guide { margin: 10px 0; font-size: 12px; }
+.tm-guide[data-connect=true], .tm-title, .tm-side .text-god { color: rgb(var(--tm-accent)); }
+.tm-canvas { position: relative; overflow: auto; max-height: 55vh; background: #060a13; border: 1px solid var(--tm-line); border-radius: 8px; cursor: grab; }
+.tm-canvas[data-grabbing=true] { cursor: grabbing; }
+/* 让空白点击落到 SVG，背景和星点不截获点击。 */
+.tm-canvas > svg > :is(rect,circle,line) { pointer-events: none; }
+.tm-canvas [data-node] text { paint-order: stroke; stroke: #080d18; stroke-width: 4px; stroke-linejoin: round; }
+.tm-side, .tm-rewrite { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.tm-manager .tm-side > div { padding: 14px; }
+.tm-side :is(label,.flex > *,button,input,select,textarea) { min-width: 0; }
+.tm-side input[type=color] { width: 32px; height: 32px; }
+.tm-side button { min-height: 30px; }
+.tm-side .shrink-0 { min-width: 26px; }
+.tm-side .tm-title, .tm-side :is(.text-god,.text-amber-300).font-mono { font-size: 14px; font-weight: 600; }
+.tm-side .tm-node .tm-danger { min-height: 30px; padding: 4px 10px; }
+.tm-rewrite { background: var(--tm-tint); }
+.tm-rewrite .tm-actions { gap: 6px; }
+.tm-rewrite .tm-actions button { flex: 1 1 auto; padding-inline: 6px; }
+.tm-rewrite .tm-picks button { min-height: 32px; padding: 3px 7px; }
+@container tree-manager (max-width: 784px) {
+  .tm-editor { grid-template-columns: minmax(0,1fr); }
+  .tm-map { position: static; }
+  .tm-canvas { max-height: 44vh; }
+  .tm-count { display: none; }
+}
+@container tree-manager (max-width: 550px) {
+  .tm-templates, .tm-map, .tm-rewrite, .tm-manager .tm-side > div { padding: 12px; }
+  .tm-heading { gap: 9px; }
+  .tm-heading svg { width: 30px; }
+  .tm-heading h2 { font-size: 16px; }
+  .tm-templates { gap: 10px; }
+  .tm-selector { grid-template-columns: minmax(0,1fr); gap: 9px; }
+  .tm-active { min-height: auto; }
+  .tm-templates .tm-actions { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 5px; }
+  .tm-templates .tm-actions button { margin-left: 0; padding: 6px 1px; font-size: 13px; }
+  .tm-fields { grid-template-columns: minmax(0,1fr) 105px; gap: 9px; }
+  .tm-fields label:last-child { grid-column: 1 / -1; }
+  .tm-run button { width: 100%; }
+  .tm-tools { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .tm-manager .tm-tools > button { padding-inline: 2px; }
+  .tm-zoom { grid-column: 1 / -1; justify-self: center; margin: 0; }
+  .tm-manager .tm-zoom button { min-width: 42px; }
+  .tm-manager :is(.tm-templates,.tm-map,.tm-side,.tm-generation) button { min-height: 38px; }
+  .tm-generation form { padding-inline: 12px; }
+  .tm-side .flex.items-center.justify-between { flex-wrap: wrap; gap: 6px; }
+}

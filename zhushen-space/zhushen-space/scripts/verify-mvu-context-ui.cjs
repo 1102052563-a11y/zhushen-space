@@ -71,6 +71,10 @@ async function scenario(browser, mode) {
     await search.fill('设置');
     await search.press('Enter');
     await page.locator('.pref-links').getByText('演化调度', { exact: true }).click();
+    const mvu = page.getByRole('button', { name: 'MVU 同步更新', exact: true });
+    assert.equal(await mvu.getAttribute('aria-pressed'), 'true');
+    assert.equal(await panel.count(), 0);
+    await mvu.click();
     await panel.waitFor();
   }
   async function shot(name, focus = panel) {

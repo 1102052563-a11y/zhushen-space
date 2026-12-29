@@ -128,12 +128,38 @@ export function endpointToConfig(e: ApiEndpoint): ApiConfig {
     ...(e.protocol && e.protocol !== 'openai' ? { protocol: e.protocol } : {}),
   };
 }
+type RouteSource = Pick<SettingsState, 'apiLibrary' | 'apiRoutes'>;
+type TextSource = RouteSource & Pick<SettingsState, 'textUseSharedApi' | 'api' | 'textApi'>;
+
+export const sharedRoutes = {
+  trees: ['skilltree', 'subproftree'],
+  forge: ['enhance', 'craft'],
+} as const;
+
+function sharedPair(key: string) {
+  return Object.values(sharedRoutes).find(pair => pair.some(name => name === key));
+}
+
+export function sharedApiReady(e: ApiEndpoint) {
+  return e.enabled && !!e.baseUrl?.trim() && !!e.apiKey?.replace(/[,\s]/g, '') && !!e.modelId?.trim();
+}
+
+// 旧方案可能只有副职业或合成工坊填过接口。选择一整条可用的链，不擅自把另一条加为备用。
+export function routeIds(s: RouteSource, key: string): string[] {
+  const pair = sharedPair(key);
+  if (!pair) return s.apiRoutes?.[key] ?? [];
+  const choices = pair.map(k => s.apiRoutes?.[k] ?? []);
+  return choices.find(ids => ids.some(id => s.apiLibrary.some(e => e.id === id && sharedApiReady(e))))
+    ?? choices.find(ids => ids.length) ?? [];
+}
+
 /** 设置页与实际请求共用同一套优先级和启用条件。 */
-export function activeApiRoute(s: Pick<SettingsState, 'apiLibrary' | 'apiRoutes'>, key: string): ApiEndpoint[] {
-  const ids = s.apiRoutes?.[key] ?? [];
+export function activeApiRoute(s: RouteSource, key: string): ApiEndpoint[] {
+  const ids = routeIds(s, key);
+  const shared = sharedPair(key);
   return ids
     .map((id) => s.apiLibrary.find((e) => e.id === id))
-    .filter((e): e is ApiEndpoint => !!e && e.enabled && !!e.baseUrl && !!e.apiKey);
+    .filter((e): e is ApiEndpoint => !!e && (shared ? sharedApiReady(e) : e.enabled && !!e.baseUrl && !!e.apiKey));
 }
 /** 只在没有可用路由且调用方提供了备用配置时回退。设置预览可传入同一份快照。 */
 export function resolveApiChain(key: string, legacy: ApiConfig | undefined,
@@ -148,6 +174,10 @@ export function resolveFeatureApiChain(key: string, shareText: boolean, own: Api
   const direct = resolveApiChain(key, undefined, source);
   if (direct.length || !shareText) return direct.length ? direct : [own];
   return resolveApiChain('text', source.textUseSharedApi ? source.api : source.textApi, source);
+}
+
+export function resolveTreeApiChain(source: TextSource = useSettings.getState()) {
+  return resolveFeatureApiChain('skilltree', true, source.textApi, source);
 }
 
 // SillyTavern 正则脚本（兼容 ST 导出格式）
@@ -1055,7 +1085,13 @@ export const useSettings = create<SettingsState>()(
         [next[i], next[j]] = [next[j], next[i]];
         return { apiLibrary: next };
       }),
-      setApiRoute: (key, ids) => set((s) => ({ apiRoutes: { ...s.apiRoutes, [key]: ids } })),
+      setApiRoute: (key, ids) => set((s) => {
+        const pair = sharedPair(key);
+        const apiRoutes = { ...s.apiRoutes, [pair?.[0] ?? key]: ids };
+        // 选择或清空任一入口都替换全组，避免旧方案中的另一条在删除接口后重新生效。
+        if (pair) delete apiRoutes[pair[1]];
+        return { apiRoutes };
+      }),
       saveApiRouteProfile: (name, withPreset) => set((s) => ({
         apiRouteProfiles: [...(s.apiRouteProfiles ?? []), {
           id: `arp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,

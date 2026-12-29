@@ -112,7 +112,7 @@ function openWorkshop(regen: boolean) {
   // 先确认本炉的可用路由，避免扣费或清掉仍能确认的预览。炼晶完全在本地完成。
   const local = C.session.modeId === 'crystal';
   const chain = local ? [] : manufacturingChain('craft').filter(api => api.baseUrl?.trim() && keysOf(api).length);
-  if (!local && !chain.length) throw Error('合成 AI 接口未配置，请在合成工坊设置中选择接口，或配置正文 API。');
+  if (!local && !chain.length) throw Error('合成 AI 接口未配置，请在「变量管理 → 合成工坊」选择共享接口，或配置正文接口。');
   if (regen) {
     C.resetResult();
     return chain;

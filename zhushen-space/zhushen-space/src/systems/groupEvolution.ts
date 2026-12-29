@@ -9,7 +9,7 @@ import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { getPrompt } from '../store/promptOverrideStore';
-import { resolveApiChain, useSettings } from '../store/settingsStore';
+import { resolveApiChain, resolveTreeApiChain, useSettings } from '../store/settingsStore';
 import { useTerritory, buildTerritorySystemPrompt, buildingCap } from '../store/territoryStore';
 import { apiChatFallback } from './apiChat';
 import { apiLogFailure } from './apiLog';
@@ -204,7 +204,7 @@ export function createGroupEvolution(ctx: GroupContext) {
     const plan = prepareSubProfEvolution(narrative);
     const panel = ctx.eventBook?.(guard.turn).panelGuard(narrative);
     if (!plan) return;
-    const chain = resolveApiChain('subproftree', sharedApi());
+    const chain = resolveTreeApiChain();
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { reportGenerationFailure({ label: '副职业演化', stage: '配置', error: '启用的演化没有可用的接口或密钥，本次没有发出请求。' }); console.warn('[SubProf] API 未配置，跳过副职业演化'); return; }
 
     const responseCheck = generationScope();

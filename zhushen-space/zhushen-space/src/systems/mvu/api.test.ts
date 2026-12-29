@@ -6,6 +6,7 @@ import { flushPersistWrites } from '../compressedStorage';
 import { buildGlobalConfig, importGlobalConfig } from '../configExport';
 import { resolveRoute, searchSettings } from '../../components/settingsCatalog';
 import MvuSettings from '../../components/MvuSettings';
+import VariableModeSettings from '../../components/VariableModeSettings';
 import { resolveMvuApiChain } from './api';
 
 const initial = useSettings.getState();
@@ -61,14 +62,18 @@ describe('MVU 接口', () => {
     expect(useSettings.getState()).toMatchObject(current);
   });
 
-  it('搜索和原入口直达演化调度，变量模式、接口和破限同页显示，生成时禁止编辑', () => {
+  it('搜索和原入口直达调度页，MVU 专属设置初始收起，生成时禁止编辑', () => {
     const schedule = { page: 'general', tab: 'schedule' };
     for (const query of ['mvu', 'MVU API', 'MVU 接口', 'MVU 设置与接口', 'MVU 同步更新']) {
       expect(searchSettings(query)).toEqual([expect.objectContaining(schedule)]);
     }
     expect(resolveRoute('mvu')).toEqual(schedule);
     const page = (busy: boolean) => renderToStaticMarkup(createElement(MvuSettings, { busy, forNewGame: false }));
-    expect(page(false)).toMatch(/变量模式.*MVU API 接口.*MVU 破限方案/s);
+    const props = { busy: false, forNewGame: false };
+    const initialPage = renderToStaticMarkup(createElement(VariableModeSettings, props, createElement(MvuSettings, props)));
+    expect(initialPage).toMatch(/变量模式.*aria-expanded="false"/s);
+    expect(initialPage).not.toMatch(/MVU API 接口|MVU 破限方案/);
+    expect(page(false)).toMatch(/MVU API 接口.*MVU 破限方案/s);
     expect(page(false)).not.toContain('MVU 设置与接口 →');
     expect(page(false)).toContain('跟随正文接口');
     expect(page(false)).toContain('正文后单独更新');

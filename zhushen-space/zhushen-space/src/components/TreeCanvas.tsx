@@ -17,7 +17,7 @@ export interface TreeCanvasProps {
   onNodeClick?: (id: string) => void;
   onNodeMove?: (id: string, x: number, y: number) => void;   // 编辑器拖动
   onBlankClick?: (x: number, y: number) => void;             // 编辑器空白处加点
-  zoom?: number;                     // 缩放倍数（1=适配高度，>1 放大可滚动）
+  zoom?: number;                     // 1 = 玩家面板适配高度，编辑器使用实际像素
   heightVh?: number;                 // 基准高度(vh)，默认 70
   highlightConstId?: string;         // 高亮某星座（玩家面板悬停/点击）
   expressBranches?: Set<string>;     // 传承提前解锁的 branch（节点花费显 1·免阶位）
@@ -73,7 +73,8 @@ export default function TreeCanvas({
       ref={svgRef}
       viewBox={`0 0 ${w} ${h}`}
       className="select-none touch-none block mx-auto"
-      style={{ height: `${heightVh * zoom}vh`, width: 'auto', maxWidth: 'none' }}
+      style={mode === 'edit' ? { width: w * zoom, height: h * zoom, maxWidth: 'none' }
+        : { height: `${heightVh * zoom}vh`, width: 'auto', maxWidth: 'none' }}
       onPointerMove={onMove}
       onClick={(e) => {
         if (mode === 'edit' && onBlankClick && e.target === svgRef.current) {
@@ -124,7 +125,7 @@ export default function TreeCanvas({
             <line
               key={`${pid}-${n.id}`}
               x1={p.x ?? 0} y1={p.y ?? 0} x2={n.x ?? 0} y2={n.y ?? 0}
-              stroke={lit ? branchColor(n.branch) : '#2a3140'}
+              stroke={lit || mode === 'edit' ? branchColor(n.branch) : '#2a3140'}
               strokeWidth={lit ? 2.5 : 1.5}
               strokeOpacity={lit ? 0.9 : 0.6}
             />
@@ -145,8 +146,9 @@ export default function TreeCanvas({
         const isConnSrc = connectFrom === n.id;
         const fill = (unlocked || n.socket) ? col : '#12151d';
         const fillOpacity = n.socket ? 0.45 : (unlocked ? (maxed ? 0.95 : 0.7) : 1);
-        const stroke = (unlocked || avail || isConnSrc || n.socket) ? col : '#3a4150';
+        const stroke = (mode === 'edit' || unlocked || avail || isConnSrc || n.socket) ? col : '#3a4150';
         const cx = n.x ?? 0, cy = n.y ?? 0;
+        const shortLabel = mode === 'edit' && !n.socket && !n.sink && n.kind !== 'capstone' && n.name.length <= 4;
         return (
           <g
             key={n.id}
@@ -161,19 +163,29 @@ export default function TreeCanvas({
             {(selected || isConnSrc) && <circle r={r + 6} fill="none" stroke="#e2e8f0" strokeWidth={1.5} strokeDasharray="3 3" />}
             {avail && <circle r={r + 4} fill={col} fillOpacity={0.14} stroke={col} strokeOpacity={0.7} strokeWidth={1.5} />}
             <circle r={r} fill={fill} fillOpacity={fillOpacity} stroke={stroke} strokeWidth={unlocked ? 3 : 2} />
-            {n.socket
+            {mode === 'edit' && <>
+              <title>{n.name}</title>
+              <circle r={r - 2} fill={col} fillOpacity={selected ? .32 : .13} />
+            </>}
+            {shortLabel
+              ? <text textAnchor="middle" fill="#f1f5f9" fontSize={n.name.length > 2 ? 11 : 13}>
+                  <tspan x={0} y={n.name.length > 2 ? -2 : 5}>{n.name.slice(0, 2)}</tspan>
+                  {n.name.length > 2 && <tspan x={0} y={11}>{n.name.slice(2)}</tspan>}
+                </text>
+              : n.socket
               ? <text textAnchor="middle" dy={6} fontSize={18} fill="#fff">◆</text>
               : n.sink
                 ? <text textAnchor="middle" dy={6} fontSize={18} fill={unlocked ? '#fff' : col} opacity={unlocked ? 1 : 0.85}>∞</text>
                 : n.kind === 'capstone'
                   ? <text textAnchor="middle" dy={6} fontSize={20} fill={unlocked ? '#fff' : col} opacity={unlocked ? 1 : 0.8}>★</text>
+                  : mode === 'edit' ? <circle r={5} fill={col} />
                   : maxed && <text textAnchor="middle" dy={5} fontSize={14} fill="#fff">✓</text>}
             {/* 名称 */}
-            <text textAnchor="middle" y={r + 14} fontSize={12} fill={(unlocked || n.socket) ? '#e2e8f0' : (avail ? '#cbd5e1' : '#64748b')}>
+            {!shortLabel && <text textAnchor="middle" y={r + 14} fontSize={12} fill={(mode === 'edit' || unlocked || n.socket) ? '#e2e8f0' : (avail ? '#cbd5e1' : '#64748b')}>
               {n.name}
-            </text>
+            </text>}
             {/* 豆子：maxRank 个小圆，已点的填满；sink 显示 ∞；socket 无豆子 */}
-            {n.socket ? null : n.sink
+            {n.socket || mode === 'edit' ? null : n.sink
               ? <text textAnchor="middle" y={r + 28} fontSize={11} fill={rank > 0 ? col : '#64748b'}>∞ 已投 {rank}</text>
               : Array.from({ length: Math.min(maxR, 6) }, (_, i) => (
                   <circle key={'b' + i} cx={(i - (Math.min(maxR, 6) - 1) / 2) * 8} cy={r + 25} r={2.7}

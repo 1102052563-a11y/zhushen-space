@@ -1,6 +1,5 @@
 import { validateGeneration } from './generationDiagnostics';
-import { resolveFeatureApiChain, useSettings } from '../store/settingsStore';
-import { useEnhance } from '../store/enhanceStore';
+import { resolveForgeApiChain } from './forgeApi';
 import { usePlayer } from '../store/playerStore';
 import { apiChatFallback } from './apiChat';
 import { lenientJsonParse } from './stateParser';
@@ -119,11 +118,9 @@ export interface SkillUpgradeResult {
 
 /** 调「装备强化所」API 生成升级后的技能/天赋；前端强制点数↔等级/品级映射。 */
 export async function generateSkillUpgrade(o: SkillUpgradeOpts): Promise<SkillUpgradeResult> {
-  const ss = useSettings.getState();
-  const E = useEnhance.getState();
-  const chain = resolveFeatureApiChain('enhance', E.enhanceUseSharedApi, E.enhanceApi, ss);
+  const chain = resolveForgeApiChain();
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
-    throw new Error('未配置 AI 接口（设置→变量管理→装备强化→API；或勾「复用正文生成 API」——技能升级与装备强化共用此接口）');
+    throw new Error('请在「变量管理 → 技能强化」选择共用接口，或配置正文接口。');
   }
 
   const entry: any = o.entry;
@@ -228,11 +225,9 @@ export interface SkillFusionResult {
 
 /** 调「装备强化所」API 把 2+ 技能/天赋熔铸成 1 个新技能或天赋（产物类型由前端随机指定，AI 只生成内容）。 */
 export async function generateSkillFusion(o: SkillFusionOpts): Promise<SkillFusionResult> {
-  const ss = useSettings.getState();
-  const E = useEnhance.getState();
-  const chain = resolveFeatureApiChain('enhance', E.enhanceUseSharedApi, E.enhanceApi, ss);
+  const chain = resolveForgeApiChain();
   if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
-    throw new Error('未配置 AI 接口（设置→变量管理→装备强化→API；或勾「复用正文生成 API」——技能融合与装备强化共用此接口）');
+    throw new Error('请在「变量管理 → 技能强化」选择共用接口，或配置正文接口。');
   }
 
   const prof: any = usePlayer.getState().profile ?? {};

@@ -112,8 +112,9 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
         {session.error && <div role="alert" className="px-5 py-1.5 text-[12px] text-rose-300 border-b border-edge bg-blood/5">
           {session.error}
           {/未配置|没有可用接口/.test(session.error) && <details className="max-h-[26dvh] overflow-y-auto" open>
-            <summary className="cursor-pointer text-god">设置开箱与装备强化接口</summary>
-            <ApiRoutePicker routeKey="enhance" fallbackHint="留空时使用强化所的接口配置。宝箱会保留到确认入库。"/>
+            <summary className="cursor-pointer text-god">设置开箱与强化共用接口</summary>
+            <p>修改后也会用于装备强化、合成工坊和技能强化。</p>
+            <ApiRoutePicker routeKey="enhance" fallbackHint="留空时沿用强化设置。宝箱会保留到确认入库。"/>
           </details>}
         </div>}
 

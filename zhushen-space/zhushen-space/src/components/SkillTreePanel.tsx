@@ -7,7 +7,7 @@ import { ATTR_KEYS, type AttrDelta } from '../systems/attrBonus';
 import { useTreeWallet, TreeGoal, TreeTargetLink, LegacyNodes } from './TreeGrowth';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
-import { useSettings, resolveApiChain } from '../store/settingsStore';
+import { resolveTreeApiChain } from '../store/settingsStore';
 import { SKILL_TIER_CLS, RARITY_CLS, normSkillTier, useCharacters } from '../store/characterStore';
 import {
   canRankUp, isUnlocked, attrDeltaText, treeProgressStats, effectiveTierName,
@@ -20,10 +20,8 @@ import { SKILL_UPGRADE_PROMPT, STARCORE_GEN_PROMPT, CONSTELLATION_AWAKEN_PROMPT 
 
 /* 通用：调技能树路由的 AI，输入 system+user，回 JSON（联网搜索失败自动回退）*/
 async function aiJson(promptTask: 'starAwaken' | 'starCore', systemPrompt: string, userMsg: string): Promise<any> {
-  const ss = useSettings.getState();
-  const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
-  const chain = resolveApiChain('skilltree', legacy);
-  if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('未配置 AI 接口（设置→综合设置/正文生成）');
+  const chain = resolveTreeApiChain();
+  if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('请在「变量管理 → 技能树」选择共用接口，或配置正文接口。');
   const once = (extra: Record<string, unknown>) => apiChatFallback(chain, [
     { role: 'system', content: systemPrompt }, { role: 'user', content: userMsg },
   ], { promptTask, timeoutMs: 150000, extra });
@@ -134,10 +132,8 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
 
   // AI 升级当前技能/天赋（rank2/3）：输入当前信息 → 大幅强化版（联网搜索+特性，失败回退无搜索）
   const aiUpgrade = async (grant: NodeGrants, extraReq?: string): Promise<NodeGrants | null> => {
-    const ss = useSettings.getState();
-    const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
-    const chain = resolveApiChain('skilltree', legacy);
-    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('未配置 AI 接口（设置→综合设置/正文生成）');
+    const chain = resolveTreeApiChain();
+    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) throw new Error('请在「变量管理 → 技能树」选择共用接口，或配置正文接口。');
     const isSkill = !!grant.skill;
     const cur: any = grant.skill ?? grant.trait;
     const reqLine = extraReq ? `\n\n【本次强化的额外要求（最高优先，务必严格遵守，覆盖默认）】：${extraReq}` : '';

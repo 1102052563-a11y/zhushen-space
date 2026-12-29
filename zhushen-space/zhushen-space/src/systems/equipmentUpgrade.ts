@@ -53,12 +53,11 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
     if (!live() || !canSelectEquipment(it) || it.quantity !== 1 || args.startLevel !== base || args.newLevel !== peak ||
         Math.floor(peak / 3) <= Math.floor(base / 3)) return stale;
     const lockedLevel = it.enhanceLevel ?? 0;   // 收尾前的"当前实际等级"（可能因降级低于峰值）——词缀按峰值生成，但等级保持此值
-    const E = useEnhance.getState();
     const chain = manufacturingChain('enhance');
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
       const why = !chain[0]?.baseUrl ? '接口地址(baseUrl)为空' : 'API Key 为空';
-      console.warn(`[Enhance] 收尾跳过·未发请求：${why}（复用正文=${E.enhanceUseSharedApi}）→ 去 设置→变量管理→装备强化 把接口填全，或勾「复用正文生成 API」`);
-      return { ok: false, changed: false, error: `未发起调用：${why}（设置→变量管理→装备强化→API；或勾「复用正文生成 API」）` };
+      console.warn(`[Enhance] 收尾跳过·未发请求：${why}`);
+      return { ok: false, changed: false, error: '未配置接口。请在「变量管理 → 装备强化」选择共享接口，或配置正文接口。' };
     }
 
     const addAffix = Math.max(0, Math.floor(args.newLevel / 3) - Math.floor(Math.max(0, args.startLevel) / 3));
@@ -147,7 +146,7 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
     const boss = E.settings.bosses.find((b) => b.id === E.settings.selectedBossId) ?? E.settings.bosses[0];
     if (!boss) return '';
     const chain = manufacturingChain('enhance');
-    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) return '（强化所的 AI 接口还没配置呢…去 设置→变量管理→装备强化 设置吧）';
+    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) return '未配置接口。请在「变量管理 → 装备强化」选择共享接口，或配置正文接口。';
 
     const it = sess ? useItems.getState().items.find((x) => x.id === sess.itemId) : null;
     const lv = it?.enhanceLevel ?? sess?.curLevel ?? 0;

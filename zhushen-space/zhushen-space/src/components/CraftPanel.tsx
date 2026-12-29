@@ -402,7 +402,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
           {generating && (
             <div role="status" className="absolute inset-0 bg-void/80 backdrop-blur-sm flex flex-col items-center justify-center gap-3 z-10">
               <ForgeIcon id="craft" size={34} />
-              <div className="text-god/90 text-[14px]">工坊正在合成，已锁定投料…</div>
+              <div className="text-god/90 text-[14px]">{config.craftsmanName?.trim() || '工坊'}正在合成，已锁定投料…</div>
             </div>
           )}
         </div>

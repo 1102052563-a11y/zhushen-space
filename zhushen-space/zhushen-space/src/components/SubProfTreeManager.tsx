@@ -1,21 +1,22 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSubProfTree } from '../store/subProfTreeStore';
 import { validateTree, autoLayout, defaultCost, treeBounds } from '../systems/skillTree';
-import { useSettings, resolveApiChain } from '../store/settingsStore';
+import { resolveTreeApiChain } from '../store/settingsStore';
 import { buildTreePlan, treePlanRequest, treeDetailRequest, type TreeRequest } from '../systems/treePlan';
 import { apiChatFallback } from '../systems/apiChat';
 import { generationScope, reportGenerationFailure } from '../systems/generationDiagnostics';
 import { parseLastObjectReply } from '../systems/modelJson';
 import { SUBPROFTREE_STRUCT_PROMPT, SUBPROFTREE_RECIPE_PROMPT, SUBPROFTREE_NODES_PROMPT } from '../promptRules';
-import ApiRoutePicker from './ApiRoutePicker';
+import SharedFeatureApi from './SharedFeatureApi';
+import { useTreeViewport } from './useTreeViewport';
+import { TreeFeedback, TreeGeneration, TreeRewrite, TreeTemplates, TreeTools } from './TreeManagerControls';
 import TreeCanvas from './TreeCanvas';
 
 /* 副职业树编辑器（设置→变量管理→副职业设置）：可视化加点/连线/自定义配方 + AI 两阶段生成一棵「配方星图」。
-   与技能树编辑器同构，区别：节点解锁的是【配方】(图纸/药方…)、全程无六维属性、独立 API(subproftree)。 */
+   与技能树编辑器同构，区别：节点解锁的是【配方】(图纸/药方…)、全程无六维属性、与技能树共用生成接口。 */
 
 const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-god/50';
 const labelCls = 'text-[11px] font-mono text-dim/50';
-const btnCls = 'px-2.5 py-1 rounded border border-edge text-[12px] font-mono text-dim hover:text-slate-200 hover:border-god/40 transition-colors';
 
 function download(name: string, data: string) {
   const blob = new Blob([data], { type: 'application/json' });
@@ -27,10 +28,11 @@ function download(name: string, data: string) {
 
 export default function SubProfTreeManager() {
   const trees = useSubProfTree((s) => s.trees);
+  const activeId = useSubProfTree(s => s.progress.B1?.activeTreeId);
   const st = useSubProfTree.getState();
   const treeList = Object.values(trees);
 
-  const [editId, setEditId] = useState<string | undefined>(treeList[0]?.id);
+  const [editId, setEditId] = useState<string | undefined>(activeId && trees[activeId] ? activeId : treeList[0]?.id);
   const tree = editId ? trees[editId] : undefined;
   const [selId, setSelId] = useState<string | undefined>(undefined);
   const [connectMode, setConnectMode] = useState(false);
@@ -46,52 +48,35 @@ export default function SubProfTreeManager() {
   const [pickIds, setPickIds] = useState<Set<string>>(new Set());   // AI 单独/批量重写：选中的已生成配方节点 id
   const [nodeReq, setNodeReq] = useState('');                        // 对选中配方节点的重写要求
   const [nodeBusy, setNodeBusy] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const { scrollRef, zoom, zoomAt, fit } = useTreeViewport(tree, selId);
   const fileRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { setPickIds(new Set()); setNodeReq(''); }, [editId]);   // 切换/新建/导入/整树重生成 → 清空 AI 重写选择(防 id 失效)
 
-  const scrollRef = useRef<HTMLDivElement>(null);
   const panRef = useRef<{ cx: number; cy: number; sl: number; st: number; active: boolean } | null>(null);
   const didPanRef = useRef(false);
-  const zoomRef = useRef(zoom); zoomRef.current = zoom;
-  const zoomAnchor = useRef<{ sl: number; st: number; cx: number; cy: number; f: number } | null>(null);
   const [grabbing, setGrabbing] = useState(false);
 
   useEffect(() => { if ((!editId || !trees[editId]) && treeList.length) setEditId(treeList[0].id); }, [treeList.length]); // eslint-disable-line
 
+  // 生成过程中持续显示进度，完成后再计时，避免上一条提示提前清空新消息。
+  const flash = setMsg;
   useEffect(() => {
-    const el = scrollRef.current; if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const z = zoomRef.current;
-      const nz = Math.min(3, Math.max(0.5, +(z * (e.deltaY < 0 ? 1.12 : 1 / 1.12)).toFixed(3)));
-      if (nz === z) return;
-      const rect = el.getBoundingClientRect();
-      zoomAnchor.current = { sl: el.scrollLeft, st: el.scrollTop, cx: e.clientX - rect.left, cy: e.clientY - rect.top, f: nz / z };
-      zoomRef.current = nz; setZoom(nz);
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [tree?.id]);
-  useLayoutEffect(() => {
-    const el = scrollRef.current, a = zoomAnchor.current;
-    if (!el || !a) return;
-    el.scrollLeft = (a.sl + a.cx) * a.f - a.cx;
-    el.scrollTop = (a.st + a.cy) * a.f - a.cy;
-    zoomAnchor.current = null;
-  }, [zoom]);
-
-  const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(''), 2500); };
+    if (!msg || nodeBusy || genBusy) return;
+    const id = setTimeout(() => setMsg(''), 6000);
+    return () => clearTimeout(id);
+  }, [msg, nodeBusy, genBusy]);
+  useEffect(() => {
+    setPickIds(new Set()); setNodeReq(''); setConnectMode(false); setConnectFrom(undefined);
+  }, [editId]);
   const selNode = tree?.nodes.find((n) => n.id === selId);
 
   const newTree = () => {
     const t = autoLayout(validateTree({ profession: '新副职业', title: '新副职业·配方星图', recipeLabel: '配方', category: '制造', branches: [{ id: 'br_1', name: '流派一' }], nodes: [], source: 'manual' }).tree);
-    st.upsertTree(t); setEditId(t.id); setSelId(undefined); flash('已新建空白副职业树');
+    setValid(null); st.upsertTree(t); setEditId(t.id); setSelId(undefined); flash('已新建空白副职业树');
   };
   const delTree = () => {
     if (!tree) return;
     if (!window.confirm(`删除副职业树「${tree.title || tree.profession}」？`)) return;
-    st.removeTree(tree.id);
+    setValid(null); st.removeTree(tree.id);
     const rest = Object.values(useSubProfTree.getState().trees);
     setEditId(rest[0]?.id); setSelId(undefined);
   };
@@ -117,11 +102,9 @@ export default function SubProfTreeManager() {
   const aiGen = async () => {
     const prof = genProf.trim();
     if (!prof) { flash('先填一个副职业名'); return; }
-    const ss = useSettings.getState();
-    const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
-    const chain = resolveApiChain('subproftree', legacy);
+    const chain = resolveTreeApiChain();
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
-      const error = '未配置 AI 接口（下方接口路由 / 综合设置 / 正文生成）';
+      const error = '请先展开本页的共享接口设置，选择可用接口。';
       reportGenerationFailure({ label: '副职业 · 规划结构', stage: '配置', error });
       flash(error); return;
     }
@@ -217,14 +200,12 @@ export default function SubProfTreeManager() {
     } finally { setGenBusy(false); }
   };
 
-  // ── AI 单独/批量重写选中配方节点（与整树生成同 API 路由 subproftree，独立提示词，只改选中节点）──
+  // ── AI 单独/批量重写选中配方节点（与整树生成共用接口，独立提示词，只改选中节点）──
   const togglePick = (id: string) => setPickIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const callSubproftree = async (sys: string, user: string) => {
-    const ss = useSettings.getState();
-    const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
-    const chain = resolveApiChain('subproftree', legacy);
+    const chain = resolveTreeApiChain();
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
-      const error = new Error('未配置 AI 接口（下方接口路由 / 综合设置 / 正文生成）');
+      const error = new Error('请先展开本页的共享接口设置，选择可用接口。');
       reportGenerationFailure({ label: '副职业 · 重写节点', stage: '配置', error });
       throw error;
     }
@@ -237,7 +218,7 @@ export default function SubProfTreeManager() {
   const aiGenNodes = async () => {
     if (!tree) return;
     const ids = [...pickIds].filter((id) => tree.nodes.some((n) => n.id === id));
-    if (!ids.length) { flash('先选中要重写的节点（在画布点节点→「节点检视」里点 ＋AI重写）'); return; }
+    if (!ids.length) { flash('先选中要重写的节点，再点击「加入重写」'); return; }
     const req = nodeReq.trim();
     if (!req) { flash('先写一句对这些配方的要求'); return; }
     const rewriteTrace = generationScope('副职业 · 重写节点');
@@ -312,7 +293,7 @@ export default function SubProfTreeManager() {
   };
   const onBlankClick = (x: number, y: number) => {
     if (didPanRef.current) { didPanRef.current = false; return; }
-    if (!tree) return;
+    if (!tree || connectMode) return;
     const id = st.addNode(tree.id, { x, y, name: '新节点', branch: tree.branches[0]?.id ?? '' });
     if (id) setSelId(id);
   };
@@ -356,131 +337,47 @@ export default function SubProfTreeManager() {
   const clearRecipe = () => patchNode({ grants: {} });
 
   return (
-    <div className="max-w-6xl mx-auto">
-      <p className="text-[13px] text-dim/60 mb-3">
-        可视化编辑<b className="text-slate-300">副职业·配方星图</b>：节点解锁的是<b className="text-emerald-300">配方</b>（图纸/药方…），学到的配方只进副职业面板、<b className="text-slate-300">不进技能/天赋栏</b>；全程<b className="text-slate-300">不给六维属性</b>。点击空白建点、拖动移动、开「连线模式」点两个节点建前置。✨ AI 会先检查各流派的成长路线，再分批补全配方。做好的树可导出 <code className="text-dim">.subtree.json</code> 分享。
-      </p>
-
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        <select value={editId ?? ''} onChange={(e) => { setEditId(e.target.value); setSelId(undefined); }}
-          className="bg-panel2 border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-god/50">
-          {!treeList.length && <option value="">（无树，点新建）</option>}
-          {treeList.map((t) => <option key={t.id} value={t.id}>{t.title || t.profession}{t.source === 'builtin' ? '（内置）' : ''}</option>)}
-        </select>
-        <button onClick={newTree} className={btnCls}>＋ 新建</button>
-        <button onClick={() => fileRef.current?.click()} className={btnCls}>⭳ 导入</button>
-        <button onClick={exportTree} disabled={!tree} className={btnCls}>⭱ 导出</button>
-        <button onClick={delTree} disabled={!tree} className={btnCls + ' hover:!text-blood hover:!border-blood/40'}>🗑 删除</button>
-        <input ref={fileRef} type="file" accept=".json,.subtree.json" className="hidden" onChange={importTree} />
-        <div className="ml-auto"><button onClick={doValidate} disabled={!tree} className={btnCls}>✓ 校验</button></div>
-      </div>
-
-      {/* AI 生成副职业树 */}
-      <div className="flex flex-wrap items-center gap-2 mb-3 p-2 rounded-lg border border-emerald-600/30 bg-emerald-900/10">
-        <span className="text-[12px] font-mono text-emerald-300">✨ AI 生成配方星图</span>
-        <input value={genProf} onChange={(e) => setGenProf(e.target.value)} placeholder="副职业名，如：炼金术 / 锻造 / 制符 / 驯兽 / 烹饪"
-          onKeyDown={(e) => { if (e.key === 'Enter' && !genBusy) aiGen(); }}
-          className="flex-1 min-w-[160px] bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-emerald-500/50" />
-        <label className="flex items-center gap-1 text-[12px] text-dim/70 shrink-0" title="专精方向（流派）条数 2~10，每条 8~14 节点">
-          <span className="font-mono text-emerald-300/90">流派数</span>
-          <input type="number" min={2} max={10} value={genBranches} onChange={(e) => setGenBranches(e.target.value)}
-            onBlur={() => setGenBranches(String(Math.max(2, Math.min(10, parseInt(genBranches, 10) || 3))))}
-            className="w-14 bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-emerald-500/50" />
-          <span className="text-[10px] text-dim/40">条·每条≥4配方</span>
-        </label>
-        <input value={genRef} onChange={(e) => setGenRef(e.target.value)} placeholder="参考来源/风格（选填，如：怪物猎人炼金 / 某小说）"
-          onKeyDown={(e) => { if (e.key === 'Enter' && !genBusy) aiGen(); }}
-          className="flex-1 min-w-[160px] bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-emerald-500/50" />
-        <textarea value={genDesc} onChange={(e) => setGenDesc(e.target.value)} rows={3}
-          placeholder="副职业描述（选填，强烈建议填）：这门手艺的专精方向、招牌产物、材料体系、走向与气质……写得越具体，生成的配方星图越贴你的设想。"
-          className="w-full bg-void border border-edge rounded px-2 py-1.5 text-[13px] text-slate-200 outline-none focus:border-emerald-500/50 resize-y leading-relaxed" />
-        <label className="flex items-center gap-1 text-[12px] text-dim/70 cursor-pointer select-none">
-          <input type="checkbox" checked={webSearch} onChange={(e) => setWebSearch(e.target.checked)} className="accent-emerald-500" />
-          🌐 联网搜索<span className="text-[10px] text-dim/40">(Google·需接口支持)</span>
-        </label>
-        <button onClick={aiGen} disabled={genBusy}
-          className="px-3 py-1 rounded border border-emerald-500/50 text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20 text-[12px] font-mono disabled:opacity-50">
-          {genBusy ? '生成中…' : '生成一棵'}
-        </button>
-        <span className="text-[11px] text-dim/40 w-full sm:w-auto">两阶段：①推演合理性+搭结构 ②逐批详写配方（材料/产物/说明完整）。落为新模板可手动改 / 导出分享</span>
-        <div className="w-full mt-1">
-          <div className="text-[11px] font-mono text-dim/50 mb-1">AI 接口（独立路由：从「综合设置 → API 接口库」勾选，留空用正文/综合 API）</div>
-          <ApiRoutePicker routeKey="subproftree" />
-        </div>
-      </div>
-
-      {msg && <div className="mb-2 text-[12px] font-mono text-god">{msg}</div>}
-
-      {!tree ? (
-        <div className="text-center text-dim/40 text-sm py-16 border border-edge/40 rounded-xl">没有副职业树。点「新建」从空白开始，或「导入」一个 .subtree.json，或用上方 ✨ AI 生成。</div>
-      ) : (
-        <div className="flex gap-4 max-lg:flex-col">
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-2 flex-wrap">
-              <button onClick={addNodeCenter} className="px-2.5 py-1 rounded border border-emerald-500/50 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 text-[12px] font-mono">➕ 加节点</button>
-              <button onClick={() => { setConnectMode((v) => !v); setConnectFrom(undefined); }}
-                className={`px-2.5 py-1 rounded border text-[12px] font-mono transition-colors ${connectMode ? 'border-sky-500/60 text-sky-300 bg-sky-500/10' : 'border-edge text-dim hover:text-slate-200'}`}>
-                {connectMode ? '🔗 连线模式（点两个节点）' : '🔗 连线模式'}
-              </button>
-              <button onClick={() => st.relayout(tree.id)} className={btnCls}>⊞ 整理布局</button>
-              <div className="flex items-center gap-1 ml-auto">
-                <button onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.2).toFixed(2)))} className="w-7 h-7 rounded border border-edge text-dim hover:text-slate-200 font-mono">－</button>
-                <button onClick={() => setZoom(1)} className="px-2 h-7 rounded border border-edge text-[11px] font-mono text-dim hover:text-slate-200">{Math.round(zoom * 100)}%</button>
-                <button onClick={() => setZoom((z) => Math.min(3, +(z + 0.2).toFixed(2)))} className="w-7 h-7 rounded border border-edge text-dim hover:text-slate-200 font-mono">＋</button>
-                <span className="text-[11px] text-dim/40 ml-2">{tree.nodes.length} 节点</span>
-              </div>
-            </div>
+    <div className="tm-manager" data-craft={true}>
+      <TreeTemplates craft tree={tree} trees={treeList} active={activeId}
+        onSelect={id => { setEditId(id); setSelId(undefined); setValid(null); setMsg(''); }}
+        onTitle={title => tree && st.updateTreeMeta(tree.id, { title })}
+        onNew={newTree} onImport={() => fileRef.current?.click()} onExport={exportTree}
+        onDelete={delTree} onValidate={doValidate} />
+      <input ref={fileRef} type="file" accept=".json,.subtree.json" className="hidden" onChange={importTree} />
+      <SharedFeatureApi group="trees" />
+      <TreeGeneration craft empty={!tree} busy={genBusy} onGenerate={aiGen}
+        profession={genProf} setProfession={setGenProf} branches={genBranches} setBranches={setGenBranches}
+        source={genRef} setSource={setGenRef} description={genDesc} setDescription={setGenDesc}
+        web={webSearch} setWeb={setWebSearch} />
+      <TreeFeedback message={msg} valid={valid} busy={genBusy || nodeBusy} />
+      {!tree ? <p className="tm-empty">可新建空白模板，或导入 .subtree.json 文件。</p> : (
+        <div className="tm-editor">
+          <div className="tm-map">
+            <TreeTools tree={tree} onAdd={addNodeCenter} onLayout={() => st.relayout(tree.id)}
+              connect={connectMode} from={connectFrom} zoom={zoom} zoomAt={zoomAt} fit={fit}
+              onConnect={() => { setConnectMode(v => !v); setConnectFrom(undefined); }} />
             <div ref={scrollRef}
-              className={`border border-edge rounded-xl bg-void/50 overflow-auto p-2 ${grabbing ? 'cursor-grabbing' : 'cursor-grab'}`}
-              style={{ maxHeight: '72vh' }}
+              className="tm-canvas" data-grabbing={grabbing}
               onPointerDown={onCanvasPointerDown} onPointerMove={onCanvasPointerMove}
               onPointerUp={endCanvasPan} onPointerLeave={endCanvasPan} onPointerCancel={endCanvasPan}>
               <TreeCanvas tree={tree} ranks={EMPTY_RANKS} availableIds={EMPTY} mode="edit" selectedId={selId} connectFrom={connectFrom}
-                onNodeClick={onNodeClick} onNodeMove={(id, x, y) => st.moveNode(tree.id, id, x, y)} onBlankClick={onBlankClick} zoom={zoom} heightVh={66} />
+                onNodeClick={onNodeClick} onNodeMove={(id, x, y) => st.moveNode(tree.id, id, x, y)} onBlankClick={onBlankClick} zoom={zoom} />
             </div>
           </div>
-
-          <div className="w-80 max-lg:w-full shrink-0 space-y-4">
-            {/* ✨ AI 单独/批量重写配方节点 */}
-            <div className="border border-fuchsia-500/30 rounded-xl p-3 space-y-2 bg-fuchsia-500/[0.03]">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-mono text-fuchsia-300">✨ AI 重写配方节点 <span className="text-dim/50">（已选 {pickIds.size}）</span></span>
-                {pickIds.size > 0 && <button onClick={() => setPickIds(new Set())} className="text-[11px] font-mono text-dim/50 hover:text-blood">清空</button>}
-              </div>
-              {pickIds.size === 0 ? (
-                <p className="text-[11px] text-dim/45 leading-snug">在画布点已生成的节点，再到下方「节点检视」点 <b className="text-fuchsia-300/80">＋AI重写</b> 把它加进来（可多选）；然后写要求、一次生成。</p>
-              ) : (
-                <div className="flex flex-wrap gap-1">
-                  {[...pickIds].map((id) => {
-                    const nd = tree?.nodes.find((n) => n.id === id);
-                    return (
-                      <span key={id} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-void border border-edge text-[11px] text-slate-300">
-                        {nd?.name ?? id}
-                        <button onClick={() => togglePick(id)} className="text-dim/40 hover:text-blood">✕</button>
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-              <textarea rows={2} className={inputCls + ' resize-y'} placeholder="对选中配方的要求（如：把这张药剂改成群体回血、提高产物品质、换成毒系、改名为…）"
-                value={nodeReq} onChange={(e) => setNodeReq(e.target.value)} />
-              <button onClick={aiGenNodes} disabled={nodeBusy || pickIds.size === 0}
-                className="w-full px-3 py-1.5 rounded bg-fuchsia-600/80 hover:bg-fuchsia-600 disabled:opacity-40 disabled:cursor-not-allowed text-[12px] font-mono text-white transition-colors">
-                {nodeBusy ? '重写中…' : `✨ 重写选中的 ${pickIds.size} 个配方节点`}
-              </button>
-              <p className="text-[10px] text-dim/35 leading-snug">用与「生成配方树」相同的 API 路由（subproftree），独立提示词，只改这些节点、不动整棵树。</p>
-            </div>
-            {/* 节点检视 */}
-            {selNode ? (
-              <div className="border border-edge rounded-xl p-3 space-y-2">
+          <div className="tm-side">
+            <TreeRewrite craft key={tree.id} tree={tree} selected={selId} select={id => setSelId(id || undefined)}
+              picks={pickIds} toggle={togglePick} clear={() => setPickIds(new Set())}
+              request={nodeReq} setRequest={setNodeReq} busy={nodeBusy} onRewrite={aiGenNodes} />
+            {selNode && (
+              <div className="tm-node space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-mono text-god">节点检视</span>
-                  <div className="flex items-center gap-2.5">
-                    <button onClick={() => togglePick(selNode.id)}
-                      className={`text-[11px] font-mono transition-colors ${pickIds.has(selNode.id) ? 'text-fuchsia-300' : 'text-dim/50 hover:text-fuchsia-300'}`}>
-                      {pickIds.has(selNode.id) ? '✓ 已加入重写' : '＋AI重写'}</button>
-                    <button onClick={() => { if (tree) { st.removeNode(tree.id, selNode.id); setSelId(undefined); setPickIds((s) => { const n = new Set(s); n.delete(selNode.id); return n; }); } }} className="text-[11px] font-mono text-dim/50 hover:text-blood">🗑 删除</button>
-                  </div>
+                  <span className="tm-title">节点设置</span>
+                  <button className="tm-danger" onClick={() => {
+                    st.removeNode(tree.id, selNode.id);
+                    setSelId(undefined);
+                    if (pickIds.has(selNode.id)) togglePick(selNode.id);
+                    if (connectFrom === selNode.id) setConnectFrom(undefined);
+                  }}>删除节点</button>
                 </div>
                 <label className="block space-y-0.5"><span className={labelCls}>名称</span>
                   <input className={inputCls} value={selNode.name} onChange={(e) => patchNode({ name: e.target.value })} /></label>
@@ -491,13 +388,13 @@ export default function SubProfTreeManager() {
                     </select></label>
                   <label className="block space-y-0.5"><span className={labelCls}>类型</span>
                     <select className={inputCls} value={selNode.kind} onChange={(e) => { const kind = e.target.value as any; patchNode({ kind, cost: defaultCost(kind) }); }}>
-                      <option value="minor">微星(基本功)</option><option value="medium">配方·基础</option><option value="major">配方·招牌</option><option value="capstone">配方·宗师级</option>
+                      <option value="minor">微星（基本功）</option><option value="medium">配方·基础</option><option value="major">配方·招牌</option><option value="capstone">配方·宗师级</option>
                     </select></label>
                   <label className="block space-y-0.5"><span className={labelCls}>层</span>
                     <input type="number" min={1} className={inputCls} value={selNode.layer} onChange={(e) => patchNode({ layer: Math.max(1, Number(e.target.value) || 1) })} /></label>
                   <label className="block space-y-0.5"><span className={labelCls}>潜能点花费/点</span>
                     <input type="number" min={0} className={inputCls} value={selNode.cost} onChange={(e) => patchNode({ cost: Math.max(0, Number(e.target.value) || 0) })} /></label>
-                  <label className="block space-y-0.5 col-span-2"><span className={labelCls}>累计点数门槛(spentGate·0=无)</span>
+                  <label className="block space-y-0.5 col-span-2"><span className={labelCls}>累计点数门槛（0 表示不限）</span>
                     <input type="number" min={0} className={inputCls} value={selNode.spentGate ?? ''} placeholder="0=无" onChange={(e) => { const v = Math.max(0, Math.floor(Number(e.target.value) || 0)); patchNode({ spentGate: v || undefined }); }} /></label>
                   {/* 副职业树已取消阶位限制：不再有「阶位 gate」字段（任何阶位都可学配方） */}
                 </div>
@@ -518,7 +415,7 @@ export default function SubProfTreeManager() {
                 {/* 配方编辑（medium/major/capstone 节点解锁的配方）*/}
                 <div className="pt-1 border-t border-edge/50 space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className={labelCls}>📜 解锁配方（微星可留空）</span>
+                    <span className={labelCls}>解锁配方（微星可留空）</span>
                     {selNode.grants?.recipe && <button onClick={clearRecipe} className="text-[11px] text-dim/40 hover:text-blood">清除</button>}
                   </div>
                   <input className={inputCls} placeholder="配方名" value={selNode.grants?.recipe?.name ?? ''} onChange={(e) => setRecipe({ name: e.target.value })} />
@@ -530,17 +427,13 @@ export default function SubProfTreeManager() {
                   <input className={inputCls} placeholder="点评/背景（选填）" value={selNode.grants?.recipe?.desc ?? ''} onChange={(e) => setRecipe({ desc: e.target.value })} />
                 </div>
               </div>
-            ) : (
-              <div className="border border-edge/50 rounded-xl p-3 text-[12px] text-dim/50">点击画布空白处加节点，或点节点查看/编辑。</div>
             )}
 
             {/* 树信息 */}
             <div className="border border-edge rounded-xl p-3 space-y-2">
-              <span className="text-[12px] font-mono text-god">树信息</span>
-              <label className="block space-y-0.5"><span className={labelCls}>副职业名（= 配方挂靠的副职业）</span>
+              <span className="text-[12px] font-mono text-god">模板设置</span>
+              <label className="block space-y-0.5"><span className={labelCls}>副职业名（配方归属）</span>
                 <input className={inputCls} value={tree.profession} onChange={(e) => st.updateTreeMeta(tree.id, { profession: e.target.value })} /></label>
-              <label className="block space-y-0.5"><span className={labelCls}>显示标题</span>
-                <input className={inputCls} value={tree.title ?? ''} onChange={(e) => st.updateTreeMeta(tree.id, { title: e.target.value })} /></label>
               <div className="grid grid-cols-2 gap-2">
                 <label className="block space-y-0.5"><span className={labelCls}>配方叫法</span>
                   <input className={inputCls} placeholder="图纸/药方/锻造图…" value={tree.recipeLabel ?? ''} onChange={(e) => st.updateTreeMeta(tree.id, { recipeLabel: e.target.value })} /></label>
@@ -552,24 +445,17 @@ export default function SubProfTreeManager() {
             {/* 流派 */}
             <div className="border border-edge rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-mono text-god">流派支</span>
+                <span className="text-[12px] font-mono text-god">流派管理</span>
                 <button onClick={() => st.addBranch(tree.id, '')} className="text-[11px] text-god hover:underline">＋ 加流派</button>
               </div>
               {tree.branches.map((b) => (
                 <div key={b.id} className="flex items-center gap-2">
-                  <input type="color" value={b.color} onChange={(e) => st.updateBranch(tree.id, b.id, { color: e.target.value })} className="w-6 h-6 rounded bg-transparent border border-edge cursor-pointer shrink-0" />
-                  <input className={inputCls} value={b.name} onChange={(e) => st.updateBranch(tree.id, b.id, { name: e.target.value })} />
-                  <button onClick={() => st.removeBranch(tree.id, b.id)} disabled={tree.branches.length <= 1} className="text-dim/40 hover:text-blood disabled:opacity-30 shrink-0">✕</button>
+                  <input type="color" aria-label={b.name + '颜色'} value={b.color} onChange={(e) => st.updateBranch(tree.id, b.id, { color: e.target.value })} className="w-6 h-6 rounded bg-transparent border border-edge cursor-pointer shrink-0" />
+                  <input className={inputCls} aria-label="流派名称" value={b.name} onChange={(e) => st.updateBranch(tree.id, b.id, { name: e.target.value })} />
+                  <button aria-label={'删除流派' + b.name} onClick={() => st.removeBranch(tree.id, b.id)} disabled={tree.branches.length <= 1} className="text-dim/40 hover:text-blood disabled:opacity-30 shrink-0">✕</button>
                 </div>
               ))}
             </div>
-
-            {valid && (valid.errors.length > 0 || valid.warnings.length > 0) && (
-              <div className="border border-edge rounded-xl p-3 space-y-1">
-                {valid.errors.map((e, i) => <div key={'e' + i} className="text-[12px] text-blood">✕ {e}</div>)}
-                {valid.warnings.map((w, i) => <div key={'w' + i} className="text-[12px] text-amber-400/80">⚠ {w}</div>)}
-              </div>
-            )}
           </div>
         </div>
       )}

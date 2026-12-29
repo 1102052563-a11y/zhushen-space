@@ -1,6 +1,6 @@
 import { isDesktop } from '../platform';
 import { backgroundPlatform } from '../platform/backgroundGeneration';
-import { isManagerPage, managerPages, type ManagerPage } from './SettingsManagerPage';
+import { isManagerPage, managerKeywords, managerPages, type ManagerPage } from './SettingsManagerPage';
 import type { SettingsIconName } from './SettingsIcon';
 
 type Page = ManagerPage | 'home' | 'general' | 'appearance' | 'audio' | 'world-detail' | 'textgen-detail' |
@@ -110,7 +110,7 @@ export const searchLinks: SettingLink[] = [
       page: item.page, name: t.name, icon: t.icon, keywords: t.keywords, tab: t.id,
     }))),
   ...Object.entries(managerPages).flatMap(([page, entry]) =>
-    isManagerPage(page) && page !== 'image-gen' ? [{ page, name: entry.title, icon: 'vars' as const }] : []),
+    isManagerPage(page) && page !== 'image-gen' ? [{ page, name: entry.title, icon: 'vars' as const, keywords: managerKeywords[page] }] : []),
 ];
 export function searchSettings(query: string) {
   const norm = (s: string) => s.replace(/\s+/g, '').toLowerCase();

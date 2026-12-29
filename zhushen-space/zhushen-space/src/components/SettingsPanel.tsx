@@ -1,5 +1,4 @@
 import { generationScope } from '../systems/generationDiagnostics';
-import NarrativePaceOption from './NarrativePaceOption';
 import PromptPostProcessingField from './PromptPostProcessingField';
 import { lazy, Suspense, useRef, useState, useEffect, type ChangeEvent } from 'react';
 import { useSettings, endpointToConfig, type WorldBook, type WorldBookEntry, type TextGenPreset, type STPromptEntry, type RegexScript, type ApiEndpoint } from '../store/settingsStore';
@@ -25,10 +24,10 @@ import localGatewayBat from '../../tools/local-gateway/启动本地网关.bat?ra
 import { ADVANCE_PRESET_BUILTINS } from '../promptRules';
 import { useTheater } from '../store/theaterStore';   // 🎭 小剧场·花样模板库
 import PromptCenterPanel, { LintHints } from './PromptCenterPanel';   // 预设中心：各功能主提示词编辑页；LintHints=🩺 模板语法体检提示条
-import { seedInitialVars } from '../systems/initialVars';   // 🌱 [初始变量] 内容包种子（世界书区按钮）
 import SettingsFrame from './SettingsFrame';
 import { PreferenceSwitch } from './SettingsOverview';
-import type { VariableModeSettingsProps } from './VariableModeSettings';
+import VariableModeSettings, { type VariableModeSettingsProps } from './VariableModeSettings';
+import VariableOptions from './VariableOptions';
 import MvuSettings from './MvuSettings';
 import { resolveRoute, type GeneralTab, type SettingsRoute, type StyleTab } from './settingsCatalog';
 import './AppearanceSettings.css';
@@ -38,6 +37,7 @@ import ApiRoutePicker from './ApiRoutePicker';
 import ApiSlotAudit from './ApiSlotAudit';
 import { exportGlossary, parseGlossaryImport } from '../i18n/glossaryIO';
 import SettingsManagerPage, { isManagerPage } from './SettingsManagerPage';
+import { OpenApiLibrary } from './settingsNavigation';
 const StoryMemorySettings = lazy(() => import('./StoryMemorySettings'));
 
 const DesktopUpdatePanel = lazy(() => import('./DesktopUpdatePanel'));
@@ -59,7 +59,9 @@ export default function SettingsPanel({ onClose, onOpenSaveLoad, initialPage, va
   useEffect(() => { if (initialPage) setRoute(resolveRoute(initialPage)); }, [initialPage]);
   const { page, tab } = route;
   function content() {
-    if (isManagerPage(page)) return <SettingsManagerPage page={page} />;
+    if (isManagerPage(page)) return <OpenApiLibrary.Provider value={() => setRoute({ page: 'general', tab: 'api' })}>
+      <SettingsManagerPage page={page} />
+    </OpenApiLibrary.Provider>;
     switch (page) {
       case 'general': return <GeneralSettingsSection tab={(tab ?? 'chat') as GeneralTab} variableMode={variableMode} />;
       case 'audio': return <SoundSettings />;
@@ -712,13 +714,6 @@ function TextWorldSection() {
         >
           🧹 清理重复
         </button>
-        <button
-          onClick={() => { const r = seedInitialVars(textWorldBooks); setMsg(r.entryCount === 0 ? '没找到 [初始变量] 条目（条目标题写 [初始变量]，内容放 JSON）' : `🌱 种入 ${r.seeded.length} 个变量` + (r.skipped.length ? `，跳过已有 ${r.skipped.length} 个` : '') + (r.errors.length ? `；${r.errors.length} 条解析失败` : '')); setTimeout(() => setMsg(''), 6000); }}
-          className="px-3 py-2 border border-edge text-dim text-sm rounded hover:border-god/40 hover:text-god transition-colors font-mono"
-          title="扫描所有世界书里标题为 [初始变量] 的条目（内容=JSON 对象或数组），把变量定义种进「变量管理」；已存在的 key 一律跳过绝不覆盖"
-        >
-          🌱 提取初始变量
-        </button>
         <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={handleFile} />
         {msg && <span className={`text-sm font-mono ${msg.includes('失败') ? 'text-blood' : 'text-god'}`}>{msg}</span>}
       </div>
@@ -803,8 +798,6 @@ function TextApiSection() {
   const setFactCheck       = useSettings((s) => s.setFactCheck);
   const miniTheater        = useSettings((s) => s.miniTheater);
   const setMiniTheater     = useSettings((s) => s.setMiniTheater);
-  const narrativePov       = useSettings((s) => s.narrativePov);
-  const setNarrativePov    = useSettings((s) => s.setNarrativePov);
 
   return (
     <div className="space-y-6 max-w-xl">
@@ -868,24 +861,6 @@ function TextApiSection() {
           </div>
         </div>
         {miniTheater && <TheaterTemplateSection />}
-        <div className="p-3 bg-panel border border-edge rounded-lg">
-          <NarrativePaceOption />
-        </div>
-        <div className="p-3 bg-panel border border-edge rounded-lg">
-          <div className="text-sm text-slate-200">叙事人称</div>
-          <div className="text-sm text-dim mt-0.5 mb-2">强制正文以指定人称叙述主角，最高优先（压过预设文风块与历史惯性，无需依赖预设里的人称块）。「跟随预设」=不干预，由预设/模型决定。仅作用于主角，NPC 始终第三人称；对白不受影响。</div>
-          <div className="flex flex-wrap gap-1.5">
-            {([['off', '跟随预设'], ['first', '第一人称（我）'], ['second', '第二人称（你）'], ['third', '第三人称（他/她）']] as const).map(([val, label]) => (
-              <button
-                key={val}
-                onClick={() => setNarrativePov(val)}
-                className={`px-3 py-1.5 rounded-md text-sm border transition ${narrativePov === val ? 'bg-sky-900/40 text-sky-300 border-sky-600/50' : 'bg-black/20 text-dim border-edge hover:text-slate-200'}`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
 
       {(fanficMode || factCheck || miniTheater) && (
@@ -2104,15 +2079,16 @@ function PhaseSchedSection(variableMode: VariableModeSettingsProps) {
   const limit = useSettings(s => s.evolutionCallLimit);
   const setLimit = useSettings(s => s.setEvolutionCallLimit);
   return (
-    <div className="pref-stack">
-      <MvuSettings {...variableMode} />
-      <section className="pref-card">
+    <div className="pref-stack evo-schedule">
+      <VariableModeSettings {...variableMode} sharedOptions={options => <VariableOptions {...options} />}>
+        <MvuSettings {...variableMode} />
+      </VariableModeSettings>
+      <section className="pref-card pref-history evo-regular">
+        <h3>常规演化安排</h3>
         <PreferenceSwitch title="按本轮剧情安排演化" checked={smart} onChange={() => setSmart(!smart)}
-          desc="优先核对已有结算，按变化更新主角、物品、宠物和任务。NPC 演化同时核对登退场和人物变化。战斗、联机、跨轮读取或信号不明时按常规处理。"/>
-      </section>
-      <section className="pref-card pref-history">
+          desc="优先核对已有结算，按需更新主角、物品、宠物和任务。NPC 同时核对登退场和人物变化。战斗、联机、跨轮读取或变化不明确时按常规处理。"/>
         <h3>每回合自动演化上限</h3>
-        <p>主角、物品、NPC 和宠物共用额度。每发起一个模型任务用一次。正文明确写了获得物品或天赋成长，但返回缺项时，对应阶段最多再核对一次，也计入额度。</p>
+        <p>主角、物品、NPC 和宠物共用上限。每个模型任务计一次，正文、其他模块、接口重试和手动重算不计入。</p>
         <div className="pref-history-controls">
           <div role="group" aria-label="自动演化常用上限">
             {[2, 4, 6, 0].map(n => <button key={n} type="button" aria-pressed={limit === n}
@@ -2121,12 +2097,15 @@ function PhaseSchedSection(variableMode: VariableModeSettingsProps) {
           <label>自定义<input type="number" aria-label="自动演化调用上限" min={0} max={99} inputMode="numeric"
             value={limit} onFocus={e => e.target.select()} onChange={e => setLimit(Number(e.target.value))}/>次</label>
         </div>
-        <p role="status">{limit ? '达到上限后，剩余请求会跳过并提示核对。已结算的变化保留，手动重算不占额度。' : '当前不限次数。设为 0 可恢复不限。'}</p>
-        <p>正文、其他模块与接口重试不计入。可在「回合洞察」查看本轮用量。</p>
+        <p role="status">{limit ? '达到上限后保留已结算的变化，跳过剩余请求并提示核对。设为 0 可恢复不限。' : '当前不限次数。可在「回合洞察」查看本轮用量。'}</p>
+        <details>
+          <summary>哪些情况会多用一次额度？</summary>
+          <p>如果正文写明获得物品或天赋成长，模型却漏掉了这项变化，对应阶段最多再核对一次。可在「回合洞察」查看本轮用量。</p>
+        </details>
       </section>
       <section className="pref-card pref-schedule">
         <h3>调用频率与读取范围</h3>
-        <p>每隔几回合调用一次，单次读取多少回合的正文？两项都填 3，表示每 3 回合调用一次，读取最近 3 回合。</p>
+        <p>间隔越长，调用越少。读取的回合越多，消耗的上下文越多。两项都填 3，表示每 3 回合调用一次，读取最近 3 回合。</p>
         <div className="pref-frequencies">
           <div><span>演化阶段</span><span>每几回合</span><span>读几回合</span></div>
           {SCHED_PHASES.map(({ key, label }) => (
@@ -2141,7 +2120,7 @@ function PhaseSchedSection(variableMode: VariableModeSettingsProps) {
             </div>
           ))}
         </div>
-        <p>各演化页也设有频率时，按较长的间隔执行。例如 2 和 3 按 3 回合执行。增大间隔可以减少调用次数，增加读取回合数会消耗更多上下文。</p>
+        <p>各演化页也设有频率时，按较长的间隔执行。例如 2 和 3 按 3 回合执行。</p>
       </section>
     </div>
   );

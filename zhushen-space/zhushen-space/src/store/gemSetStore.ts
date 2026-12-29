@@ -1,18 +1,16 @@
 import { generationScope } from '../systems/generationDiagnostics';
 import { create } from 'zustand';
 import { persist } from '../platform/persist';
-import { resolveFeatureApiChain, useSettings, type ApiConfig } from './settingsStore';
+import type { ApiConfig } from './settingsStore';
 import { apiChatFallback } from '../systems/apiChat';
-import { useEnhance } from './enhanceStore';
+import { resolveForgeApiChain } from '../systems/forgeApi';
 import {
   DEFAULT_GEM_SETS, SET_GEN_PROMPT, parseGeneratedSets, type GemSetDef,
 } from '../systems/gemSets';
 
 /** 宝石相关 AI（套装 / 自定义宝石生成）复用「装备强化」的 API 路由，玩家无需另配接口。 */
 export function gemAiChain(): ApiConfig[] {
-  const en = useEnhance.getState();
-  const ss = useSettings.getState();
-  return resolveFeatureApiChain('enhance', en.enhanceUseSharedApi, en.enhanceApi, ss);
+  return resolveForgeApiChain();
 }
 
 /* ════════════════════════════════════════════

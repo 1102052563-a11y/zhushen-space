@@ -2,6 +2,7 @@ import { PanelMark } from './PanelChrome';
 import { ForgeEmpty } from './ForgeKit';
 import { useState, useMemo } from 'react';
 import { useItems } from '../store/itemStore';
+import { useEnhance } from '../store/enhanceStore';
 import { useCharacters, type Skill, type Trait, type SubProfession } from '../store/characterStore';
 import {
   useSubProfTree, subProfMastery, SUBPROF_MASTERY_LADDER, SUBPROF_MASTERY_PER_SKILLPOINT,
@@ -59,6 +60,9 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
   const subprofs: SubProfession[] = isNpcTarget ? [] : (b1?.subProfessions ?? []);   // 副职业体系仅主角
 
   const focus = useGrowthFocus('skillUpgrade');
+  const defaultPayment = useEnhance(s => s.settings.skillPayment === 'coin' ? 'coin' : 'points');
+  const openFusion = useEnhance(s => s.settings.skillStartTab === 'fuse');
+  const confirmCost = useEnhance(s => s.settings.skillConfirm === true);
   const [sel, setSel] = useState<Sel>(() => {
     if (focus?.skillId && skills.some(x => x.id === focus.skillId)) return { kind: 'skill', key: focus.skillId };
     if (focus?.traitName && traits.some(x => x.name === focus.traitName)) return { kind: 'talent', key: focus.traitName };
@@ -66,7 +70,7 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
     return null;
   });
   const [mode, setMode] = useState<Mode>('normal');
-  const [pay, setPay] = useState<Pay>('points');
+  const [pay, setPay] = useState<Pay>(defaultPayment);
   const [points, setPoints] = useState(1);
   const [custom, setCustom] = useState('');
   const [busy, setBusy] = useState(false);
@@ -74,7 +78,8 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
   const [done, setDone] = useState<null | { name: string; level?: string; rarity?: string; effect?: string }>(null);
 
   // ── 技能/天赋融合（技能熔炉）：UI 与逻辑全在 SkillFusionBox（NPC 详情共用），本页只切页签 ──
-  const [tab, setTab] = useState<'upgrade' | 'fuse'>('upgrade');
+  // 从技能树或副职业跳转时优先定位到待强化的条目。
+  const [tab, setTab] = useState<'upgrade' | 'fuse'>(!focus && openFusion ? 'fuse' : 'upgrade');
 
   // 老存档里 level 可能混着品级（"传说·Lv.1"，AI 写的）→ 直接渲染 `{rarity}·{level}` 会出现两次品级。
   // 写入边界已经在剥了（skillLevelNorm），这里再兜一层，让**已经存进去的**旧条目也显示正常。
@@ -128,12 +133,18 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
   const payOkSub = pay === 'coin' ? coin >= coinCostSub : sp >= points;
   const canSettleSub = !!subName && points >= 1 && payOkSub && !subMaxed;
 
-  function pick(s: Sel) { setSel(s); setDone(null); setErr(''); setPoints(1); setCustom(''); setMode('normal'); setPay('points'); }
-  function switchMode(m: Mode) { setMode(m); setPoints(1); setDone(null); setErr(''); setPay('points'); }
+  function pick(s: Sel) { setSel(s); setDone(null); setErr(''); setPoints(1); setCustom(''); setMode('normal'); setPay(defaultPayment); }
+  function switchMode(m: Mode) { setMode(m); setPoints(1); setDone(null); setErr(''); setPay(defaultPayment); }
   function switchTab(t: 'upgrade' | 'fuse') { setTab(t); setErr(''); setDone(null); }   // 保留 fuse 结果/撤回态，切回来还能撤回/重铸
 
   async function settle() {
     if (!entry || !canSettle) return;
+    if (confirmCost) {
+      const cost = pay === 'coin' ? fmt(coinCost) + ' 乐园币' : points + ' ' + ptName;
+      const targetName = isNpcTarget ? npcRec?.name || ownerId : '主角';
+      const result = mode === 'normal' ? 'Lv.' + newLv : newRarity;
+      if (!window.confirm(`花费 ${cost}，将${targetName}的「${entry.name}」提升至 ${result}？`)) return;
+    }
     setBusy(true); setErr(''); setDone(null);
     try {
       const owner = isNpcTarget && npcRec
@@ -151,6 +162,10 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
 
   function settleSubprof() {
     if (!subName || !canSettleSub) return;
+    if (confirmCost) {
+      const cost = pay === 'coin' ? fmt(coinCostSub) + ' 乐园币' : points + ' 技能点';
+      if (!window.confirm(`花费 ${cost}，为「${subName}」增加 ${subGain} 熟练度？`)) return;
+    }
     try {
       const after = settleSubProfTraining(subName, points, pay);
       setErr('');
@@ -201,7 +216,7 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
           <div className="flex items-center gap-2 text-[12px]">
             <span className="text-dim/50 shrink-0">升级对象</span>
             <select value={ownerId}
-              onChange={(e) => { setOwnerId(e.target.value); setSel(null); setDone(null); setErr(''); setMode('normal'); setPay('points'); setPoints(1); }}
+              onChange={(e) => { setOwnerId(e.target.value); setSel(null); setDone(null); setErr(''); setMode('normal'); setPay(defaultPayment); setPoints(1); }}
               className="flex-1 min-w-0 rounded-lg border border-edge bg-panel2/40 px-2 py-1 text-slate-200 outline-none focus:border-god/50">
               <option value="B1">主角（本人）</option>
               {npcCandidates.map((r) => (

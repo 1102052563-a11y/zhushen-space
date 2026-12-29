@@ -1,4 +1,4 @@
-import { useSettings } from '../store/settingsStore';
+import { routeIds, sharedApiReady, useSettings } from '../store/settingsStore';
 import { teamApiReady } from '../systems/teamApi';
 import { keysOf } from '../systems/apiUrl';
 
@@ -18,13 +18,13 @@ export default function ApiRoutePicker({ routeKey, className = '', independentTe
   const setApiRoute = useSettings((s) => s.setApiRoute);
 
   const lib = library ?? [];
-  const route = routes?.[routeKey] ?? [];
+  const route = routeIds({ apiRoutes: routes, apiLibrary: lib }, routeKey);
   const inRoute = route.map((id) => lib.find((e) => e.id === id)).filter(Boolean) as typeof lib;
   const available = lib.filter((e) => !route.includes(e.id));
   const team = routeKey === 'team';
   const preflight = routeKey === 'dice' || routeKey === 'nm';
   const indexModel = useSettings(s => routeKey === 'nm' ? s.storyConfig?.indexModel?.trim() : undefined);
-  const usable = (e: typeof lib[number]) => e.enabled && (team ? teamApiReady(e)
+  const usable = (e: typeof lib[number]) => e.enabled && (routeKey === 'enhance' ? sharedApiReady(e) : team ? teamApiReady(e)
     : preflight ? !!e.baseUrl?.trim() && keysOf(e).length > 0 && !!(indexModel || e.modelId?.trim())
     : !!e.baseUrl && !!e.apiKey);
   const reason = (e: typeof lib[number]) => !e.enabled ? '已禁用'
