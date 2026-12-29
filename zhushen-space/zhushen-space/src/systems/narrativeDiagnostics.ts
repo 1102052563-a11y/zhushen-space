@@ -8,6 +8,8 @@ export type PromptMessage = { role: string; content: string };
 /** 日志只持有文本消息，图像只挂在发给模型的副本上。查看输入、复制或展开时才拼接全文。 */
 export function formatPrompt(messages: readonly PromptMessage[], debug = false) {
   const divider = debug ? '\n\n' : '\n';
+  if (messages.length && messages[0].role !== 'system')
+    return messages.map(m => '[' + m.role + '] ' + m.content).join(divider);
   const rows: string[] = [];
   for (let i = 1; i < messages.length; i++) rows.push('[' + messages[i].role + '] ' + messages[i].content);
   return '=== SYSTEM ===\n' + (messages[0]?.content ?? '') +

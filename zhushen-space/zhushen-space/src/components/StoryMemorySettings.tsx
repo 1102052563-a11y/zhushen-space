@@ -3,6 +3,7 @@ import { useSettings, type ApiConfig } from '../store/settingsStore';
 import { resolveIndexApi } from '../systems/storyMemory/indexApi';
 import { storyLimits, type StoryConfig } from '../systems/storyMemory/types';
 import ApiQuickPick from './ApiQuickPick';
+import PromptPostProcessingField from './PromptPostProcessingField';
 import ApiRoutePicker from './ApiRoutePicker';
 import Icon from './SettingsIcon';
 import './StoryMemory.css';
@@ -98,6 +99,8 @@ function Models() {
               <option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic</option><option value="gemini">Gemini</option>
             </select></label>
           </div>
+          <PromptPostProcessingField className="sm-field" value={api.promptPostProcessing}
+            onChange={promptPostProcessing => setApi({ promptPostProcessing })} />
         </>}
         {!first && <><button type="button" className="sm-btn" disabled={loading} onClick={fetchModels}>
           {loading ? '正在读取模型…' : '读取可用模型'}

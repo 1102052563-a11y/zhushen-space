@@ -11,6 +11,7 @@ import { setUserDict } from '../i18n/userDict';
 import { requestModels } from '../systems/requestModels';
 import type { PromptMode } from '../systems/promptBudget';
 import type { PromptProfile } from '../systems/modelPrompts';
+import { readPromptPostProcessing, type PromptPostProcessing } from '../systems/promptPostProcessing';
 
 export function readPromptProfile(value: unknown): PromptProfile {
   return value === 'gemini' || value === 'deepseek' || value === 'off' ? value : 'auto';
@@ -96,6 +97,7 @@ export interface ApiConfig {
      'none' 关闭思考——演化/Gate 类调用配思考模型时，思考吃光输出预算会导致 content 为空（现兜底 reasoning_content），
      关闭思考才是断根。接口 400 点名该参数时 apiChatFallback 会去参对同一接口软重试一次。 */
   reasoningEffort?: '' | 'none' | 'low' | 'medium' | 'high' | 'max';
+  promptPostProcessing?: PromptPostProcessing;   // 旧配置缺省为 auto。按接口整理发送时的消息，工具由各功能决定。
   protocol?: 'openai' | 'anthropic' | 'gemini';   // 接口协议：缺省 openai 兼容；anthropic/gemini 走原生端点+头（构造见 systems/apiUrl buildProtocolRequest）
 }
 
@@ -116,7 +118,15 @@ export interface ApiRouteProfile {
 }
 /** 从接口库条目取出纯 ApiConfig 字段 */
 export function endpointToConfig(e: ApiEndpoint): ApiConfig {
-  return { baseUrl: e.baseUrl, apiKey: e.apiKey, modelId: e.modelId, temperature: e.temperature, maxTokens: e.maxTokens, topP: e.topP, ...(e.omitParams?.length ? { omitParams: e.omitParams } : {}), ...(e.reasoningEffort ? { reasoningEffort: e.reasoningEffort } : {}), ...(e.protocol && e.protocol !== 'openai' ? { protocol: e.protocol } : {}) };
+  return {
+    baseUrl: e.baseUrl, apiKey: e.apiKey, modelId: e.modelId,
+    temperature: e.temperature, maxTokens: e.maxTokens, topP: e.topP,
+    // 快捷填入会合并旧配置，切回旧版接口时也要重置上一个接口的模式。
+    promptPostProcessing: readPromptPostProcessing(e.promptPostProcessing),
+    ...(e.omitParams?.length ? { omitParams: e.omitParams } : {}),
+    ...(e.reasoningEffort ? { reasoningEffort: e.reasoningEffort } : {}),
+    ...(e.protocol && e.protocol !== 'openai' ? { protocol: e.protocol } : {}),
+  };
 }
 /** 设置页与实际请求共用同一套优先级和启用条件。 */
 export function activeApiRoute(s: Pick<SettingsState, 'apiLibrary' | 'apiRoutes'>, key: string): ApiEndpoint[] {
@@ -547,6 +557,7 @@ interface SettingsState {
 }
 
 const DEFAULT_API: ApiConfig = {
+  promptPostProcessing: 'auto',
   baseUrl: 'https://api.openai.com/v1',
   apiKey: '',
   modelId: 'gpt-4o',
@@ -1010,6 +1021,7 @@ export const useSettings = create<SettingsState>()(
         apiLibrary: [...s.apiLibrary, {
           id: `EP_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
           name: '新接口', enabled: true,
+          promptPostProcessing: 'auto',
           baseUrl: 'https://api.openai.com/v1', apiKey: '', modelId: 'gpt-4o', temperature: 0.6, maxTokens: 4096, topP: 1,
         }],
       })),
@@ -1019,6 +1031,7 @@ export const useSettings = create<SettingsState>()(
         const mk = (base: string, suffix: string, name: string, modelId: string): ApiEndpoint => ({
           id: `EP_gw_${suffix}_${Date.now()}`,
           name, enabled: true,
+          promptPostProcessing: 'auto',
           baseUrl: `${base}/api/gw/${suffix}`, apiKey: '', modelId,
           temperature: 0.6, maxTokens: 8192, topP: 1,
         });

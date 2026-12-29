@@ -1,5 +1,6 @@
 import { generationScope } from '../systems/generationDiagnostics';
 import NarrativePaceOption from './NarrativePaceOption';
+import PromptPostProcessingField from './PromptPostProcessingField';
 import { lazy, Suspense, useRef, useState, useEffect, type ChangeEvent } from 'react';
 import { useSettings, endpointToConfig, type WorldBook, type WorldBookEntry, type TextGenPreset, type STPromptEntry, type RegexScript, type ApiEndpoint } from '../store/settingsStore';
 import { apiChatFallback, fetchWithProxy, gwProxyBase } from '../systems/apiChat';
@@ -1925,6 +1926,8 @@ function ApiLibrarySection() {
                     </div>
                     {errById[ep.id] && <p className="api-result" data-ok="false" role="alert">{errById[ep.id]}</p>}
                   </div>
+                  <PromptPostProcessingField value={ep.promptPostProcessing}
+                    onChange={promptPostProcessing => update(ep.id, { promptPostProcessing })} />
                   <div className="api-params">
                     <label className="api-field">温度<input type="number" step={0.05} min={0} max={2} value={ep.temperature} onChange={(e) => update(ep.id, { temperature: parseFloat(e.target.value) || 0 })} /></label>
                     <label className="api-field">Top-P<input type="number" step={0.05} min={0} max={1} value={ep.topP} onChange={(e) => update(ep.id, { topP: parseFloat(e.target.value) || 0 })} /></label>

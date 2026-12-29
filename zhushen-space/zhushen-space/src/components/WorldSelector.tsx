@@ -193,7 +193,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
         const { content } = scope.watch(await apiChatFallback(chain, messages, {
           promptTask: 'worldSelection', firstByteTimeoutMs: 290000, timeoutMs: 180000,
           requireContent: true, signal: live.signal,
-          onPrepared(prepared) {
+          onInput(prepared) {
             if (!active()) return;
             // 接口回退时替换同一次的预览。分批和补卡均保留实际发出的请求。
             prompts[part] = prepared.map(m => '=== ' + m.role.toUpperCase() + ' ===\n' + m.content).join('\n\n');

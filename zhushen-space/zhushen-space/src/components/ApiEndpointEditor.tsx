@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { useSettings, type ApiConfig } from '../store/settingsStore';
 import { requestModels } from '../systems/requestModels';
 import ApiQuickPick from './ApiQuickPick';
+import PromptPostProcessingField from './PromptPostProcessingField';
 
 interface ApiEndpointEditorProps {
   api: ApiConfig;
@@ -53,9 +54,7 @@ export default function ApiEndpointEditor({ api, update, parameterNote }: ApiEnd
   }
   return <div className="api-library">
     <div className="api-editor">
-      {library.length > 0 && <ApiQuickPick onPick={cfg => update({
-        protocol: 'openai', reasoningEffort: '', omitParams: [], ...cfg,
-      })}/>}
+      {library.length > 0 && <ApiQuickPick onPick={update}/>}
       <div className="api-pair">
         <label className="api-field">接口地址<input type="url" placeholder="https://api.openai.com/v1"
           autoComplete="off" value={api.baseUrl} onChange={e => update({ baseUrl: e.target.value.trim() })}/></label>
@@ -83,6 +82,8 @@ export default function ApiEndpointEditor({ api, update, parameterNote }: ApiEnd
             : !!models.length && <p className="api-note" role="status">已读取 {models.length} 个模型，可清空输入框查看全部。</p>}
         </div>
       </div>
+      <PromptPostProcessingField value={api.promptPostProcessing}
+        onChange={promptPostProcessing => update({ promptPostProcessing })} />
       <details>
         <summary>生成参数</summary>
         <p className="api-note">{parameterNote}</p>

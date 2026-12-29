@@ -6,6 +6,21 @@
    未命中的中文自动保持原样（回退），不报错。扩充只需加条目。 */
 
 export const VI_EXACT: Record<string, string> = {
+  '提示词后处理': 'Hậu xử lý lời nhắc',
+  '自动适配（默认）': 'Tự động (mặc định)',
+  '原始格式': 'Định dạng gốc',
+  '合并连续消息': 'Gộp tin nhắn liên tiếp',
+  '半严格': 'Bán nghiêm ngặt',
+  '严格': 'Nghiêm ngặt',
+  '单条用户消息': 'Một tin nhắn người dùng',
+  '按模型和接口协议整理消息。': 'Định dạng tin nhắn theo mô hình và giao thức API.',
+  '不额外合并消息或转换角色，仍保留模型适配和协议要求。': 'Không gộp thêm tin nhắn hay đổi vai trò. Vẫn áp dụng các quy tắc của mô hình và giao thức.',
+  '将相邻的同角色消息合并为一条。': 'Gộp các tin nhắn liền nhau có cùng vai trò.',
+  '只在开头保留系统消息。中途的系统消息转为用户消息，再合并相邻的同角色消息。': 'Chỉ giữ tin nhắn hệ thống ở đầu. Chuyển các tin nhắn hệ thống còn lại thành tin nhắn người dùng rồi gộp các tin nhắn liền nhau có cùng vai trò.',
+  '采用半严格规则，并确保第一条对话消息来自用户。': 'Áp dụng quy tắc bán nghiêm ngặt và đảm bảo tin nhắn đầu tiên của cuộc trò chuyện đến từ người dùng.',
+  '将系统提示、对话历史和本轮输入合成一条用户消息。': 'Gộp chỉ dẫn hệ thống, lịch sử trò chuyện và nội dung nhập lượt này thành một tin nhắn người dùng.',
+  '前端按功能需要自动决定是否调用工具。': 'Ứng dụng tự động bật công cụ theo nhu cầu của từng tính năng.',
+
   '变量模式': 'Chế độ cập nhật biến',
   '变量模式 · 下次新游戏': 'Chế độ cập nhật biến cho ván mới tiếp theo',
   '此处的选择仅用于下一次新游戏，不影响已有存档。': 'Lựa chọn này chỉ áp dụng cho ván mới tiếp theo và không ảnh hưởng đến các bản lưu hiện có.',

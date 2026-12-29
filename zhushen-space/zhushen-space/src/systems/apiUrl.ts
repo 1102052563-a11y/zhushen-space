@@ -3,6 +3,8 @@
    只做三件保守事：剥尾斜杠、剥用户误粘的完整 chat 端点后缀、`#` 字面量转义。
    /api/gw/ 网关地址（proxy?url=… / aistudio / vertex）一律不动，保持与旧行为逐字节一致。 */
 
+import { postProcessPrompt, type PromptPostProcessing } from './promptPostProcessing';
+
 /** 归一化接口基址。返回 { base, literal }：
  *  - 结尾 `#` ＝字面量模式：剥掉 # 与尾斜杠后**完全按原样使用**（chatCompletionsUrl 不再拼 /chat/completions），
  *    给 Azure 式 deployments 路径、带 query 的奇葩网关留后门；
@@ -69,7 +71,10 @@ export function applyOmitParams<T extends Record<string, unknown>>(body: T, omit
 */
 
 export type ApiProtocol = 'openai' | 'anthropic' | 'gemini';
-export interface ProtocolApi { baseUrl: string; apiKey?: string; modelId?: string; maxTokens?: number; protocol?: string }
+export interface ProtocolApi {
+  baseUrl: string; apiKey?: string; modelId?: string; maxTokens?: number; protocol?: string;
+  promptPostProcessing?: PromptPostProcessing;
+}
 
 export function protocolOf(api: { protocol?: string } | null | undefined): ApiProtocol {
   const p = api?.protocol;
@@ -135,9 +140,12 @@ function anthropicBody(oaiBody: Record<string, unknown>, api: ProtocolApi): Reco
     if (m.role === 'system') { const t = partText(m.content); if (t) sys.push(t); continue; }
     const role: 'user' | 'assistant' = m.role === 'assistant' ? 'assistant' : 'user';
     const blocks: any[] = [];
-    const t = partText(m.content);
-    if (t) blocks.push({ type: 'text', text: t });
-    for (const img of partImages(m.content)) blocks.push({ type: 'image', source: { type: 'base64', media_type: img.mime, data: img.data } });
+    // 合并后的多模态消息可能在两段文字之间带图，逐段转换以保留顺序。
+    for (const part of Array.isArray(m.content) ? m.content : [{ type: 'text', text: partText(m.content) }]) {
+      if (part?.type === 'text' && part.text) blocks.push({ type: 'text', text: String(part.text) });
+      if (part?.type === 'image_url') for (const img of partImages([part]))
+        blocks.push({ type: 'image', source: { type: 'base64', media_type: img.mime, data: img.data } });
+    }
     if (!blocks.length) continue;
     const last = turns[turns.length - 1];
     if (last && last.role === role) last.content.push(...blocks);
@@ -208,7 +216,14 @@ function geminiBody(oaiBody: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** 按协议出最终请求（url/headers/body）。oaiBody 传入前应已过 applyOmitParams；key 由调用方从 keysOf 轮换选出。 */
-export function buildProtocolRequest(api: ProtocolApi, key: string, oaiBody: Record<string, unknown>): { url: string; headers: Record<string, string>; body: Record<string, unknown> } {
+export function buildProtocolRequest(api: ProtocolApi, key: string, source: Record<string, unknown>,
+  onInput?: (messages: { role: string; content: string }[]) => void,
+): { url: string; headers: Record<string, string>; body: Record<string, unknown> } {
+  const original = source.messages as OaiMsg[] | undefined;
+  const messages = original && postProcessPrompt(original, api.promptPostProcessing);
+  const oaiBody = messages === original ? source : { ...source, messages };
+  // 预览反映当前接口的消息角色，永远不把图片数据带入调试日志。
+  if (messages && onInput) onInput(messages.map(m => ({ role: m.role, content: partText(m.content) })));
   const proto = protocolOf(api);
   if (proto === 'anthropic') {
     return {

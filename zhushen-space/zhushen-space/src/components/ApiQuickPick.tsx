@@ -21,7 +21,8 @@ export default function ApiQuickPick({ onPick, className = '' }: { onPick: (cfg:
         value=""
         onChange={(e) => {
           const ep = (library ?? []).find((x) => x.id === e.target.value);
-          if (ep) onPick(endpointToConfig(ep));
+          // 快捷填入会合并原有设置。切回缺省协议的接口时，自动适配也要随之切回 OpenAI 兼容。
+          if (ep) onPick({ protocol: 'openai', reasoningEffort: '', omitParams: [], ...endpointToConfig(ep) });
           e.target.value = '';
         }}
         className="flex-1 min-w-0 bg-void border border-god/30 rounded px-2 py-1 text-[13px] font-mono text-slate-200 outline-none focus:border-god"

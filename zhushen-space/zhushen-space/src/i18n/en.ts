@@ -6,6 +6,21 @@
    注：纯 ASCII/数字/emoji 节点不会进来（translate.hasCJK 已过滤），故 "NPC"/"ROLL" 等无需登记。 */
 
 export const EN_EXACT: Record<string, string> = {
+  '提示词后处理': 'Prompt post-processing',
+  '自动适配（默认）': 'Automatic (default)',
+  '原始格式': 'Original format',
+  '合并连续消息': 'Merge consecutive messages',
+  '半严格': 'Semi-strict',
+  '严格': 'Strict',
+  '单条用户消息': 'Single user message',
+  '按模型和接口协议整理消息。': 'Format messages for the model and API protocol.',
+  '不额外合并消息或转换角色，仍保留模型适配和协议要求。': 'Skip extra merging and role changes. Model and protocol rules still apply.',
+  '将相邻的同角色消息合并为一条。': 'Combine adjacent messages with the same role.',
+  '只在开头保留系统消息。中途的系统消息转为用户消息，再合并相邻的同角色消息。': 'Keep system messages at the start. Treat later ones as user messages, then merge adjacent messages with the same role.',
+  '采用半严格规则，并确保第一条对话消息来自用户。': 'Apply semi-strict rules and ensure the conversation starts with a user message.',
+  '将系统提示、对话历史和本轮输入合成一条用户消息。': 'Combine system instructions, chat history and current input into one user message.',
+  '前端按功能需要自动决定是否调用工具。': 'The app enables tools as needed for each feature.',
+
   '变量模式': 'Variable updates',
   '变量模式 · 下次新游戏': 'Variable updates for the next new game',
   '此处的选择仅用于下一次新游戏，不影响已有存档。': 'This choice applies only to your next new game. Existing saves are unchanged.',

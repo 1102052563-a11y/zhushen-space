@@ -98,9 +98,6 @@ function requestBody(ep: ApiConfig, options: RequestOptions) {
   const task = options.promptTask ?? 'narrative';
   const profiled = profileMessages(task, profile, task === 'narrative' ? directScene(outMessages) : outMessages);
   const messages = options.jointMvu && task === 'narrative' ? requireJointUpdate(profiled, options.jointMvuView) : profiled;
-  if (options.onInput) options.onInput(messages.map(({ role, content }) => ({
-    role, content: typeof content === 'string' ? content : content.map(p => p.type === 'text' ? p.text : '').join('\n'),
-  })));
   const body: Record<string, unknown> = {
     model: ep.modelId,
     messages,
@@ -144,7 +141,7 @@ export async function sendNarrativeRequest(options: RequestOptions, send = fetch
         if (id) failures.push(id);
       };
       try {
-        const request = buildProtocolRequest(ep, key, body);
+        const request = buildProtocolRequest(ep, key, body, key === keys[0] ? options.onInput : undefined);
         const payload = JSON.stringify(request.body);
         timing.request();
         const response = await send(request.url, {

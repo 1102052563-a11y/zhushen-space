@@ -199,6 +199,8 @@ export async function apiChatFallback(
     promptTask?: PromptTask;
     extraForApi?: (api: ApiConfig) => Record<string, unknown>;
     onPrepared?: (messages: readonly { role: string; content: string }[]) => void;
+    /** 调试预览使用实际接口的后处理结果，不能把它作为下一次请求的源消息。 */
+    onInput?: (messages: readonly { role: string; content: string }[]) => void;
     label?: string; rawLang?: boolean; signal?: AbortSignal;
     /** 变量写入只能来自正式输出。禁止把上游的推理字段当成指令执行。 */
     requireContent?: boolean;
@@ -276,8 +278,13 @@ export async function apiChatFallback(
       const api = usable[i];
       const profile = opts?.promptTask ? resolvePromptProfile(promptProfile, api.modelId) : 'off';
       const adapted = profileMessages(opts?.promptTask, profile, opts?.preparedForApi?.(api) ?? procMessages);
+      // 纠错可能另走一个接口，只传入模型适配后的副本，保留原始角色供它重新整理。
       opts?.onPrepared?.(adapted);
-      if (adapted !== procMessages || i > 0) apiDebugLog.replaceInput(_logId, adapted);
+      const showInput = (messages: { role: string; content: string }[]) => {
+        opts?.onInput?.(messages);
+        if (adapted !== procMessages || i > 0 || (api.promptPostProcessing && api.promptPostProcessing !== 'auto' && api.promptPostProcessing !== 'none'))
+          apiDebugLog.replaceInput(_logId, messages);
+      };
       const body: Record<string, unknown> = { model: api.modelId, messages: adapted, stream: true, ...opts?.extraForApi?.(api), ...(opts?.extra ?? {}) };
       const requireContent = profile !== 'off' || opts?.requireContent;
       // 接口自带 temperature/max_tokens；若 extra 已指定（如收尾的 max_tokens）则尊重 extra，不覆盖
@@ -342,12 +349,12 @@ export async function apiChatFallback(
         startTimeout();
         try {
           // 按协议出最终请求（openai=Bearer+/chat/completions；anthropic/gemini=原生端点+头+body 变换）
-          const mkReq = (b: Record<string, unknown>) => {
-            const r = buildProtocolRequest(api, key, b);
+          const mkReq = (b: Record<string, unknown>, preview = false) => {
+            const r = buildProtocolRequest(api, key, b, preview ? showInput : undefined);
             return { url: r.url, init: { method: 'POST', headers: r.headers, body: JSON.stringify(r.body), signal: ctrl.signal } as RequestInit };
           };
           const sendBody = applyOmitParams(body, api.omitParams);
-          let rq = mkReq(sendBody);
+          let rq = mkReq(sendBody, ki === 0);
           let res = await fetchWithProxy(rq.url, rq.init, schedule);
           status = res.status;
           checkCancelled();
