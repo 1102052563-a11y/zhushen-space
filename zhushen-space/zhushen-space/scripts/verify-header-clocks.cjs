@@ -29,15 +29,42 @@ async function scenario(browser) {
     localStorage.setItem('drpg-player-evo', JSON.stringify(player));
     localStorage.setItem('drpg-pending-started', JSON.stringify({ __rf: 1, v: '1', t: Date.now() }));
   });
-  async function loadTime(patch, worldSource = 0) {
+  async function loadTime(patch, worldSource = 0, homeParadise = '轮回乐园') {
     const [misc, player] = await page.evaluate(() => ['drpg-misc', 'drpg-player-evo'].map(key => localStorage.getItem(key)))
       .then(rows => rows.map(raw => JSON.parse(raw.startsWith('LZ') ? decompressFromUTF16(raw.slice(2)) : raw)));
     Object.assign(misc.state, patch);
-    player.state.profile.worldSource = worldSource;
+    Object.assign(player.state.profile, { worldSource, homeParadise });
     await page.evaluate(value => sessionStorage.setItem('header-fixture', value), JSON.stringify({ misc, player }));
     await page.reload();
     await game.composer.waitFor();
     await page.evaluate(() => document.fonts.ready);
+  }
+  async function checkTheme(skin) {
+    const result = await header.evaluate(el => {
+      const root = getComputedStyle(document.documentElement);
+      const rgb = name => 'rgb(' + root.getPropertyValue('--c-' + name).trim().split(/\s+/).join(', ') + ')';
+      const style = getComputedStyle(el);
+      const color = selector => getComputedStyle(el.querySelector(selector)).color;
+      return {
+        skin: document.documentElement.dataset.paradise ?? '',
+        art: style.backgroundImage.includes('url('),
+        actual: [style.backgroundColor, style.color, color('.hdr-time'), color('.hdr-source b'), color('.mast-save')],
+        expected: ['panel', 'ink', 'gold', 'god', 'god'].map(rgb),
+      };
+    });
+    assert.equal(result.skin, skin);
+    assert.equal(result.art, !!skin && skin !== 'custom', '顶栏应随乐园加载和清除底图');
+    assert.deepEqual(result.actual, result.expected, '顶栏应使用当前主题的面板、正文、标题与强调色');
+  }
+  async function chooseTheme(selector, key, skin) {
+    await header.locator('.game-clock').click();
+    await page.locator('.realm-picker ' + selector).click();
+    await button('关闭主题选择').click();
+    await page.mouse.move(0, 0);
+    await page.locator('html[data-ui-theme="' + key + '"]').waitFor();
+    await header.evaluate(el => Promise.all(el.getAnimations({ subtree: true })
+      .filter(a => a instanceof CSSTransition).map(a => a.finished)));
+    await checkTheme(skin);
   }
   async function fit(width) {
     await page.setViewportSize({ width, height: width > 760 ? 850 : 680 });
@@ -67,14 +94,27 @@ async function scenario(browser) {
     await fit(1440);
     assert.deepEqual(await header.evaluate(el => {
       const css = sel => getComputedStyle(el.querySelector(sel));
-      return [el.offsetHeight, getComputedStyle(el).backgroundColor, css('.hdr-time').fontSize,
-        css('.hdr-source b').color, css('.mast-save').borderTopWidth];
-    }), [68, 'rgb(19, 24, 30)', '23px', 'rgb(154, 208, 238)', '0px']);
+      return [el.offsetHeight, css('.hdr-time').fontSize, css('.mast-save').borderTopWidth];
+    }), [68, '23px', '0px']);
+    await checkTheme('reincarnation');
     assert.equal(await source.textContent(), '世界之源 12.6%');
     if (process.env.ZS_CAPTURE) {
       mkdirSync(process.env.ZS_CAPTURE, { recursive: true });
       await header.screenshot({ path: resolve(process.env.ZS_CAPTURE, '顶栏-1440.png'), animations: 'disabled' });
     }
+    await fit(1280);
+    for (const skin of ['reincarnation', 'death', 'sanctuary', 'apocalypse', 'light', 'dawn', 'watch']) {
+      await chooseTheme('[data-skin="' + skin + '"]', 'paradise-' + skin, skin);
+      await fit(1280);
+    }
+    await chooseTheme('.realm-modes button:first-child', 'default', '');
+    if (process.env.ZS_CAPTURE)
+      await header.screenshot({ path: resolve(process.env.ZS_CAPTURE, '顶栏-默认.png'), animations: 'disabled' });
+    await chooseTheme('.realm-modes button:last-child', 'paradise', 'reincarnation');
+    if (process.env.ZS_CAPTURE)
+      await header.screenshot({ path: resolve(process.env.ZS_CAPTURE, '顶栏-轮回.png'), animations: 'disabled' });
+    await loadTime({ worldName: '黑王座大陆' }, 12.6, '无名乐园');
+    await checkTheme('custom');
     const paradiseTime = '轮回历0001年01月01日 08:00';
     await loadTime({ worldName: '白雾峡湾', paradiseTime, worldTime: '白雾峡湾·第3天 18:45', weather: '小雨' }, 112.3);
     assert.match(await header.locator('.game-clock').getAttribute('aria-label'), /世界之源 112\.3%/);
@@ -116,7 +156,7 @@ async function scenario(browser) {
     assert.doesNotMatch(await header.locator('.game-clock').getAttribute('title'), /世界之源/);
     assert.deepEqual(await shown(), ['轮回历08:00']);
     assert.deepEqual(game.errors, []);
-    console.log('PASS 聊天顶栏 320–1440px、世界之源百分比、双时间间距和紧凑显示、长历法、两侧抽屉、主题选择、相同时刻及回归乐园去重');
+    console.log('PASS 聊天顶栏 320–1440px、世界之源百分比、双时间间距和紧凑显示、长历法、两侧抽屉、默认与七个乐园切换、跟随自定义乐园、相同时刻及回归乐园去重');
   } finally { await game.close(); }
 }
 run(scenario, ['header']).catch(error => { console.error(error); process.exitCode = 1; });

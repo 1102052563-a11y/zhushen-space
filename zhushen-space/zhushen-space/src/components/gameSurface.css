@@ -3,71 +3,77 @@
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   --game-mast-bottom: calc(var(--game-mast-height, 3.5rem) + env(safe-area-inset-top));
 }
-/* 仅在游戏顶栏使用固定的深色底、浅金标题与蓝色数值。 */
-.game-shell .game-mast.world-mast {
+/* 顶栏继承当前主题，乐园的底图、纹饰和标题字体由对应皮肤提供。 */
+.game-shell .game-mast {
   --app-font: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
   --mast-digits: "Bahnschrift", "Segoe UI", sans-serif;
-  --c-ink: 226 230 233;
-  --c-dim: 157 168 182;
-  --c-god: 154 208 238;
-  --c-gold: 218 190 148;
+  --mast-title: rgb(var(--c-gold));
+  --mast-accent: rgb(var(--c-god));
+  --mast-muted: color-mix(in srgb, rgb(var(--c-dim)) 55%, rgb(var(--c-ink)));
+  --mast-rule: rgb(var(--c-ink) / .18);
   min-height: 68px;
   padding: 5px 22px;
-  background: #13181e;
-  border-bottom: 1px solid #ffffff18;
-  box-shadow: none;
+  background: rgb(var(--c-panel));
+  border-bottom: 1px solid rgb(var(--c-edge));
   color: rgb(var(--c-ink));
   font-family: var(--app-font);
   font-variant-numeric: tabular-nums;
 }
+/* 普通浅色及青墨主题的原色与面板接近，小字号需要更高对比度。 */
+html[data-ui-light="1"]:not([data-paradise]) .game-mast,
+html[data-ui-theme="solarized-dark"] .game-mast {
+  --mast-title: color-mix(in srgb, rgb(var(--c-gold)) var(--mast-tone, 42%), rgb(var(--c-ink)));
+  --mast-accent: color-mix(in srgb, rgb(var(--c-god)) var(--mast-tone, 42%), rgb(var(--c-ink)));
+}
+html[data-ui-theme="solarized-dark"] .game-mast { --mast-tone: 80%; }
 .game-shell .game-mast.world-mast > div > button {
   height: 40px; min-width: 34px; padding-inline: 9px;
   align-items: center; justify-content: center; gap: 7px;
   border: 0; border-radius: 2px;
-  color: rgb(var(--c-dim)); background: none;
+  color: var(--mast-muted); background: none;
   font: 13px var(--app-font); letter-spacing: .05em;
 }
 .game-shell .game-mast.world-mast button[aria-label="返回主界面"] {
   display: inline-flex; padding-inline: 0 14px; color: rgb(var(--c-ink));
 }
-.game-shell .game-mast.world-mast button[aria-label="返回主界面"] svg { color: rgb(var(--c-gold)); }
-.game-shell .game-mast.world-mast button.mast-save { color: rgb(var(--c-god)); }
+.game-shell .game-mast.world-mast button[aria-label="返回主界面"] svg { color: var(--mast-title); }
+.game-shell .game-mast.world-mast button.mast-save { color: var(--mast-accent); }
 .game-shell .game-mast.world-mast button[aria-label="命令面板"] {
-  display: inline-flex; border-inline-start: 1px solid #ffffff29; height: 28px; padding-left: 18px;
+  display: inline-flex; border-inline-start: 1px solid var(--mast-rule); height: 28px; padding-left: 18px;
 }
 .game-shell .game-mast.world-mast > div > button:is([aria-expanded=true],:hover) {
-  background: #b2d7fc0b; color: rgb(var(--c-god));
+  background: rgb(var(--c-god) / .09); color: var(--mast-accent);
 }
-.game-mast kbd { color: rgb(var(--c-dim)); font-size: 11px; white-space: nowrap; }
+.game-mast kbd { color: inherit; font-size: 11px; white-space: nowrap; }
 .game-mast .game-clock {
   max-width: 54%; display: flex; align-items: center; gap: 18px;
-  color: rgb(var(--c-gold));
+  color: var(--mast-title);
 }
-.game-mast.world-mast .game-clock::before, .game-mast.world-mast .game-clock::after {
+.game-mast .game-clock::before, .game-mast .game-clock::after {
   content: ''; flex-shrink: 0; width: clamp(50px,7vw,116px); height: 8px;
   background: linear-gradient(90deg,transparent,currentColor) 0 50% / calc(100% - 14px) 1px no-repeat,
     linear-gradient(120deg,transparent 21%,currentColor 21% 36%,transparent 36% 54%,currentColor 54% 68%,transparent 68%) 100% 50% / 11px 8px no-repeat;
   color: inherit; mask-image: none; opacity: .8;
 }
 .game-clock::after { transform: scaleX(-1); }
-.game-mast.world-mast .game-clock .hdr-time {
+.game-mast .game-clock .hdr-time {
   font: 500 23px/1.42 "STZhongsong", "Songti SC", "SimSun", serif;
-  letter-spacing: .17em; color: #e6d4b6;
+  letter-spacing: .17em; color: var(--mast-title);
 }
-.game-mast.world-mast .game-clock:hover .hdr-time { color: rgb(var(--c-god)); }
-.game-clock .hdr-sub { color: rgb(var(--c-dim)); font-size: 12px; line-height: 1.4; }
+.game-mast .game-clock:hover .hdr-time { color: var(--mast-accent); }
+.game-clock .hdr-sub { color: var(--mast-muted); font-size: 12px; line-height: 1.4; }
 .game-clock :is(.hdr-weather,.hdr-clocks) { font: 12px/1.5 var(--mast-digits),var(--app-font); }
 .game-clock .hdr-source {
   display: inline-flex; align-items: baseline; gap: 6px; padding-left: 12px; margin-left: 4px;
-  border-left: 1px solid #ffffff29; line-height: 1.2;
+  border-left: 1px solid var(--mast-rule); line-height: 1.2;
 }
-.hdr-source b { font: 500 15px var(--mast-digits); color: rgb(var(--c-god)); letter-spacing: .02em; }
+.hdr-source b { font: 500 15px var(--mast-digits); color: var(--mast-accent); letter-spacing: .02em; }
 .hdr-clocks {
   display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 22px;
   font-variant-numeric: tabular-nums;
 }
 .hdr-clocks > span { display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; text-wrap: balance; }
-.hdr-clocks b { flex: none; color: rgb(var(--c-dim)); font: 12px/1.5 var(--app-font); }
+.hdr-clocks b { flex: none; font: 12px/1.5 var(--app-font); }
 .hdr-clocks > span > span { font: 13px/1.5 "Segoe UI",var(--app-font); color: rgb(var(--c-ink)); }
 @media (max-width:1023px) {
   .game-shell:has(.atlas-world-card) .chat-trigger { visibility: hidden; pointer-events: none; }

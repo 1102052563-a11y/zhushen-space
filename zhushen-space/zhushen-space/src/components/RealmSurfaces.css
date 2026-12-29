@@ -72,7 +72,7 @@ html[data-paradise=watch] {
   --rs-pulse:rs-clock 120s steps(120,end) infinite;
 }
 /* 主画面：页眉、正文、角色档案、回合栏与两侧导航。 */
-html[data-paradise] .game-mast {
+html[data-paradise] .game-shell .game-mast {
   background:linear-gradient(90deg,rgb(var(--c-panel)/.98),rgb(var(--c-panel)/.72) 26%,rgb(var(--c-panel)/.94) 47% 53%,rgb(var(--c-panel)/.63) 74%,rgb(var(--c-panel)/.98)),
     var(--realm-art) var(--realm-focus)/cover no-repeat,rgb(var(--c-panel));
   border-bottom-color:var(--rs-edge); box-shadow:inset 0 -1px rgb(var(--realm-metal)/.12);

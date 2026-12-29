@@ -103,7 +103,7 @@ export const GameHeader = memo(function GameHeader({
         {cosmosTicker && (
           <div className="hidden lg:flex flex-1 min-w-0 items-center mx-2 h-7 overflow-hidden px-2" title={cosmosTicker}>
             <div className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">
-              <span className="hdr-ticker we-marquee inline-block text-[12px] font-mono text-slate-300/90">{cosmosTicker}</span>
+              <span className="hdr-ticker we-marquee inline-block text-[12px] font-mono">{cosmosTicker}</span>
             </div>
           </div>
         )}
