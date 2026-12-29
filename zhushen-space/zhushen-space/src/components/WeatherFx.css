@@ -3,6 +3,3 @@
   position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
   opacity: .18; mask-image: linear-gradient(90deg, #000, transparent 40% 60%, #000);
 }
-@media(max-width:1023px) {
-  .game-mast > .wfx-bg ~ .game-clock .hdr-weather { display:block; max-width:42%; }
-}

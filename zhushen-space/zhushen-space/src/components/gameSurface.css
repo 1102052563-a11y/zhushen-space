@@ -57,41 +57,53 @@ html[data-ui-theme="solarized-dark"] .game-mast { --mast-tone: 80%; }
 }
 .game-clock::after { transform: scaleX(-1); }
 .game-mast .game-clock .hdr-time {
+  flex: none; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-wrap: balance;
   font: 500 23px/1.42 "STZhongsong", "Songti SC", "SimSun", serif;
   letter-spacing: .17em; color: var(--mast-title);
 }
 .game-mast .game-clock:hover .hdr-time { color: var(--mast-accent); }
 .game-clock .hdr-sub { color: var(--mast-muted); font-size: 12px; line-height: 1.4; }
 .game-clock :is(.hdr-weather,.hdr-clocks) { font: 12px/1.5 var(--mast-digits),var(--app-font); }
+/* 世界名和世界之源优先占位。剩余空间不足时天气另起一行，长文本在各自的行内滚动。 */
+.game-clock .hdr-weather { flex: 1 1 8em; max-width: max-content; }
+.game-clock .hdr-scroll {
+  min-width: 0; white-space: nowrap; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+}
+.hdr-scroll::-webkit-scrollbar { height: 5px; }
+.hdr-scroll::-webkit-scrollbar-track { background: var(--mast-rule); border-radius: 4px; }
+.hdr-scroll::-webkit-scrollbar-thumb { background: var(--mast-muted); border-radius: 4px; }
+@supports not selector(::-webkit-scrollbar) {
+  .hdr-scroll { scrollbar-width: thin; scrollbar-color: var(--mast-muted) var(--mast-rule); }
+}
 .game-clock .hdr-source {
   display: inline-flex; align-items: baseline; gap: 6px; padding-left: 12px; margin-left: 4px;
   border-left: 1px solid var(--mast-rule); line-height: 1.2;
 }
 .hdr-source b { font: 500 15px var(--mast-digits); color: var(--mast-accent); letter-spacing: .02em; }
-.hdr-clocks {
-  display: flex; justify-content: center; flex-wrap: wrap; gap: 2px 22px;
-  font-variant-numeric: tabular-nums;
-}
-.hdr-clocks > span { display: flex; gap: 6px; align-items: baseline; overflow-wrap: anywhere; text-wrap: balance; }
+.hdr-clocks { display: flex; gap: 12px; font-variant-numeric: tabular-nums; }
+.hdr-pair { display: flex; flex: none; min-width: 100%; justify-content: center; gap: 22px; }
+.hdr-brief { display: none; }
+.hdr-pair > span { display: flex; flex: none; gap: 6px; align-items: baseline; }
 .hdr-clocks b { flex: none; font: 12px/1.5 var(--app-font); }
-.hdr-clocks > span > span { font: 13px/1.5 "Segoe UI",var(--app-font); color: rgb(var(--c-ink)); }
+.hdr-pair > span > span { font: 13px/1.5 "Segoe UI",var(--app-font); color: rgb(var(--c-ink)); }
 @media (max-width:1023px) {
   .game-shell:has(.atlas-world-card) .chat-trigger { visibility: hidden; pointer-events: none; }
   .game-shell #player-panel { padding-left: env(safe-area-inset-left); padding-bottom: env(safe-area-inset-bottom); }
   .game-shell .gn-rail { padding-right: env(safe-area-inset-right); }
   .game-shell .game-mast.world-mast { padding: 3px 6px; min-height: 60px; }
-  .game-mast > div.flex { gap: 0; }
+  /* 窄窗口的桌面端左侧还有任务按钮，保留所有按钮的实际宽度。 */
+  .game-mast > div.flex { gap: 0; min-width: max-content; }
   .game-shell .game-mast.world-mast > div.flex > button { width: 44px; height: 44px; padding: 0; border: 0; }
-  .game-mast .game-clock { max-width: calc(100% - 176px); gap: 3px; }
+  .game-mast .game-clock { min-width: 0; max-width: calc(100% - 176px); gap: 3px; }
   .game-mast.world-mast .game-clock .hdr-time { font-size: 18px; }
   .game-clock::before, .game-clock::after { display: none; }
-  .hdr-clocks { gap: 2px 8px; }
+  .hdr-pair { gap: 8px; }
   .hdr-clocks b { font-size: 11px; }
-  .hdr-clocks > span > span { font-size: 12px; }
+  .hdr-pair > span > span { font-size: 12px; }
 }
 @media (max-width:639px) {
-  .hdr-clocks > span { gap: 3px; white-space: nowrap; min-width: 0; }
-  .hdr-clocks > span > span { font-size: 11px; }
+  .hdr-pair > span { gap: 3px; }
+  .hdr-pair > span > span { font-size: 11px; }
 }
 @media (max-width:460px) {
   .game-mast.world-mast .game-clock .hdr-time { font-size: 16px; letter-spacing: .04em; }
@@ -100,6 +112,7 @@ html[data-ui-theme="solarized-dark"] .game-mast { --mast-tone: 80%; }
   .hdr-source .hdr-sub { font-size: 11px; }
   .hdr-source b { font-size: 13px; }
   .world-mast .game-clock .realm-caret { display: none; }
+  .hdr-brief { display: flex; }
   .hdr-clocks { padding-top: 2px; }
 }
 @media (max-width:369px) {

@@ -44,7 +44,10 @@ export const GameHeader = memo(function GameHeader({
   const showLocal = local && local !== paradise;
   // 存档中的时间可能已经带有历法、世界名前缀，标题和标签已展示这部分。
   const paradiseValue = paradise.replace(/^轮回历[\s·：:]*/, '') || paradise;
-  const localValue = withoutWorldPrefix(worldName, local);
+  const clocks = [
+    { label: '轮回历', value: withoutWorldPrefix('轮回乐园', paradiseValue) },
+    { label: '当地', value: showLocal ? withoutWorldPrefix(worldName, local) : '' },
+  ].filter(clock => clock.value).map(clock => ({ ...clock, brief: compactClock(clock.value) }));
   const title = [worldName, source && '世界之源 ' + source, paradise && '轮回历 ' + paradiseValue, showLocal && '当地 ' + local, miscWeather]
     .filter(Boolean).join(' · ');
   const weatherActive = weatherFxOn && !!miscWeather && !home;
@@ -83,19 +86,20 @@ export const GameHeader = memo(function GameHeader({
       <RealmSwitch title={title}>
         <span className="min-w-0">
           <span className="hdr-world flex flex-wrap items-center justify-center gap-x-2">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="hdr-time truncate">{worldName}</span>
-              {miscWeather && <span className="hdr-sub hdr-weather truncate max-sm:hidden">{miscWeather}</span>}
-            </span>
+            <span className="hdr-time">{worldName}</span>
             {source && <span className="hdr-source whitespace-nowrap text-xs tabular-nums">
               <span className="hdr-sub">世界之源</span> <b>{source}</b>
             </span>}
+            {miscWeather && <span className="hdr-sub hdr-weather hdr-scroll" key={miscWeather}>{miscWeather}</span>}
           </span>
-          {(paradise || showLocal) && <span className="hdr-sub hdr-clocks">
-            {paradise && <span><b>轮回历</b><span className="max-sm:hidden">{withoutWorldPrefix('轮回乐园', paradiseValue)}</span>
-              <span className="sm:hidden truncate">{compactClock(paradiseValue)}</span></span>}
-            {showLocal && <span><b>当地</b><span className="max-sm:hidden">{localValue}</span>
-              <span className="sm:hidden truncate">{compactClock(localValue)}</span></span>}
+          {clocks.length > 0 && <span className="hdr-sub hdr-clocks hdr-scroll" key={worldName}>
+            {/* 手机先显示两地时分，横滑后仍能阅读完整历法。 */}
+            {clocks.some(c => c.brief !== c.value) && <span className="hdr-pair hdr-brief" aria-hidden="true">
+              {clocks.map(c => <span key={c.label}><b>{c.label}</b><span>{c.brief}</span></span>)}
+            </span>}
+            <span className="hdr-pair">
+              {clocks.map(c => <span key={c.label}><b>{c.label}</b><span>{c.value}</span></span>)}
+            </span>
           </span>}
         </span>
       </RealmSwitch>

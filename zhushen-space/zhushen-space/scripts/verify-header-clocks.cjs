@@ -14,7 +14,7 @@ async function scenario(browser) {
   });
   const { page, button } = game;
   const header = page.locator('.game-mast');
-  const clocks = header.locator('.hdr-clocks > span');
+  const clocks = header.locator('.hdr-pair:visible').first().locator(':scope > span');
   const source = header.locator('.hdr-source');
   // 两套日期格式共用一份 DOM。只读屏幕上实际排版的文本，同时排除被截断的时分。
   const shown = () => clocks.evaluateAll(rows => rows.map(row => [...row.children]
@@ -69,13 +69,13 @@ async function scenario(browser) {
   async function fit(width) {
     await page.setViewportSize({ width, height: width > 760 ? 850 : 680 });
     const issues = await header.evaluate(el => {
-      const elements = [...el.querySelectorAll('button, .hdr-time, .hdr-source, .hdr-clocks > span')].filter(node => node.clientWidth);
+      const elements = [...el.querySelectorAll('button, .hdr-time, .hdr-source, .hdr-scroll')].filter(node => node.clientWidth);
       const box = el.getBoundingClientRect();
       const problems = [];
       for (const node of elements) {
         const r = node.getBoundingClientRect();
         if (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom ||
-          node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1)
+          (!node.matches('.hdr-scroll') && node.scrollWidth > node.clientWidth + 1) || node.scrollHeight > node.clientHeight + 1)
           problems.push(['溢出', node.outerHTML.slice(0, 100)]);
         for (const other of elements) {
           if (node.contains(other) || other.contains(node)) continue;
@@ -87,6 +87,21 @@ async function scenario(browser) {
       return problems;
     });
     assert.deepEqual(issues, [], width + 'px 顶栏溢出或重叠 ' + JSON.stringify(issues));
+  }
+  async function checkScroll(selector) {
+    const result = await header.locator(selector).evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const box = el.getBoundingClientRect();
+      el.scrollLeft = 0;
+      const start = range.getBoundingClientRect().left;
+      el.scrollLeft = el.scrollWidth;
+      const end = range.getBoundingClientRect().right;
+      const moved = el.scrollLeft > 0;
+      el.scrollLeft = 0;
+      return getComputedStyle(el).overflowX === 'auto' && moved && start >= box.left - 1 && end <= box.right + 1;
+    });
+    assert.ok(result, selector + ' 的长文本应可从首字滚到末字');
   }
   try {
     await game.start('旅人');
@@ -147,8 +162,30 @@ async function scenario(browser) {
     assert.equal(await source.textContent(), '世界之源 0.6%');
     await fit(320);
     assert.deepEqual(await shown(), ['轮回历08:00', '当地23:45']);
+    await checkScroll('.hdr-clocks');
+    assert.match(await header.locator('.hdr-pair').last().innerText(), /北风历第二百零一年霜雪月第十八日 23:45/);
     assert.match(await header.locator('.game-clock').getAttribute('title'), /北风历第二百零一年霜雪月第十八日 23:45/);
-    await loadTime({ worldTime: paradiseTime });
+    const weather = '清晨天色泛白，空气微凉略回暖，站前马路上还有昨夜的雨水，远处的高架桥笼罩在薄雾里。'.repeat(2);
+    await loadTime({ worldName: '亚人世界', paradiseTime: '适应期 第1日 00:03', worldTime: '第2日 06:45', weather });
+    for (const width of [1440, 1280, 1024, 768, 492, 390, 320]) {
+      await fit(width);
+      assert.equal(await header.locator('.hdr-time').innerText(), '亚人世界');
+      assert.equal(await header.locator('.hdr-weather').innerText(), weather);
+      await checkScroll('.hdr-weather');
+      if (process.env.ZS_CAPTURE)
+        await header.screenshot({ path: resolve(process.env.ZS_CAPTURE, '长天气-' + width + '.png'), animations: 'disabled' });
+    }
+    const longName = '北境群岛·TheForgottenKingdomBeyondTheWinterSea';
+    await loadTime({ worldName: longName, worldTime: '北风历第二百零一年霜雪月第十八日·黎明前'.repeat(4) });
+    for (const width of [1024, 390, 320]) {
+      await fit(width);
+      assert.equal(await header.locator('.hdr-time').textContent(), longName);
+      await checkScroll('.hdr-weather');
+      await checkScroll('.hdr-clocks');
+      if (process.env.ZS_CAPTURE)
+        await header.screenshot({ path: resolve(process.env.ZS_CAPTURE, '长世界名-' + width + '.png'), animations: 'disabled' });
+    }
+    await loadTime({ worldName: '白雾峡湾', paradiseTime, worldTime: paradiseTime, weather: '小雨' });
     assert.equal(await source.textContent(), '世界之源 0%');
     assert.deepEqual(await shown(), ['轮回历08:00']);
     await loadTime({ worldName: '轮回乐园', worldTime: '第4日 11:11' }, 8.5);
