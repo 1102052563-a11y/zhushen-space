@@ -32,6 +32,43 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it('宽松模式对两人逐条纠正放错层级的外貌和生图标签，保留原文和重算序号', () => {
+  useNpc.getState().upsertNpc('C20', { name: '叶青', onScene: true, extra: { 胸牌: '东门' } });
+  useNpc.getState().upsertNpc('C21', { name: '林川', onScene: true });
+  const ops = ['C20', 'C21'].flatMap(id => [
+    op('/NPC/' + id + '/附加信息/外貌详情', id + '短发'),
+    op('/NPC/' + id + '/附加信息/生图标签', id + ' short hair'),
+  ]);
+  const original = structuredClone(ops);
+  const before = buildMvuSnapshot().data;
+  expect(() => applyMvuPatch(ops, before)).toThrow(/目标路径不存在/);
+  withRelaxedMvu(true, () => {
+    const notes: string[] = [];
+    applyMvuPatch(ops, before, undefined, notes, undefined, [3, 7, 12, 17]);
+    expect(ops).toEqual(original);
+    expect(notes.map(n => n.split('：')[0])).toEqual(['第4条', '第8条', '第13条', '第18条']);
+    plan(ops)();
+  });
+  expect(useNpc.getState().npcs.C20).toMatchObject({ appearanceDetail: 'C20短发', imageTags: 'C20 short hair', extra: { 胸牌: '东门' } });
+  expect(useNpc.getState().npcs.C21).toMatchObject({ appearanceDetail: 'C21短发', imageTags: 'C21 short hair' });
+});
+
+it.each([['外貌详情', 'appearanceDetail'], ['生图标签', 'imageTags']])('纠正 %s 保留自定义字段并检查冲突和字段锁', (name, local) => {
+  useNpc.getState().upsertNpc('C20', { name: '叶青', onScene: true, extra: { [name]: '自定义' } });
+  useNpc.getState().upsertNpc('C21', { name: '林川', onScene: true });
+  const nested = op('/NPC/C21/附加信息/' + name, '补充资料');
+  const direct = op('/NPC/林川/' + name, '另一段');
+  withRelaxedMvu(true, () => {
+    plan([op('/NPC/C20/附加信息/' + name, '新内容')])();
+    expect(useNpc.getState().npcs.C20.extra?.[name]).toBe('新内容');
+    expect(useNpc.getState().npcs.C20).not.toMatchObject({ [local]: '新内容' });
+    for (const rows of [[direct, nested], [nested, direct]]) expect(() => plan(rows)).toThrow(/冲突/);
+    expect(() => plan([nested, { ...direct, value: nested.value }])).not.toThrow();
+    useLocks.getState().lock(lkNpcField('C21', local));
+    expect(() => plan([nested])).toThrow(/锁定/);
+  });
+});
+
 it.each(['insert', 'add'])('宽松模式按型号和全名建档，保留技能物品并由本机计算满值 %s', verb => {
   const name = 'K-027 巡逻机';
   useMisc.setState({ worldName: '废城' });

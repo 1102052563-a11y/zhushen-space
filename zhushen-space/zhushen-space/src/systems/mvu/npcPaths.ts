@@ -121,12 +121,23 @@ export function npcPathResolver(data: Data) {
   const created = new Set<string>();
   const imageFields = new Map<string, { field: string; value: unknown }>();
   function imagePath(id: string, field: string, item: Data, note?: (message: string) => void) {
-    if ((field !== '生图提示词' && field !== '生图标签') || (item.op !== 'replace' && item.op !== 'insert')) return field;
-    const previous = imageFields.get(id);
-    check(!previous || previous.field === field || previous.value === item.value, '生图提示词与生图标签冲突，请核对');
-    imageFields.set(id, { field, value: item.value });
-    if (field === '生图提示词') note?.('NPC 生图提示词按生图标签保存');
-    return '生图标签';
+    if (item.op !== 'replace' && item.op !== 'insert') return field;
+    let target = field === '生图提示词' ? '生图标签' : field;
+    // 仅纠正宽松模式下放错层级的两个内置字段。旧档已有同名自定义键时仍写原键。
+    if (isRelaxedMvu() && item.op === 'replace' && (field === '附加信息/外貌详情' || field === '附加信息/生图标签')) {
+      const actor = people[id], name = field.slice('附加信息/'.length);
+      if (!object(actor) || !Object.hasOwn(actor, name) || !object(actor.附加信息) || Object.hasOwn(actor.附加信息, name)) return field;
+      check(!Array.isArray(actor._锁定) || !actor._锁定.some(k => k === '附加信息' || k === field), '人物附加信息已锁定');
+      target = name;
+    }
+    if (target !== '生图标签' && target !== '外貌详情') return field;
+    const key = id + '/' + target;
+    const previous = imageFields.get(key);
+    check(!previous || previous.field === field || previous.value === item.value,
+      (previous?.field ?? '') + '与' + field + '冲突，请核对');
+    imageFields.set(key, { field, value: item.value });
+    if (field !== target) note?.('NPC ' + field + '按' + target + '保存');
+    return target;
   }
   return (item: Data, note?: (message: string) => void): Data => {
     if (typeof item.path !== 'string') return item;
