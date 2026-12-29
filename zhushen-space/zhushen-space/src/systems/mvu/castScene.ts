@@ -27,10 +27,10 @@ export function splitScene(row: Data) {
 export const presenceRule = '按本轮结束时是否仍与主角同处现场判断。转场时分别核对留在原地的人和一起抵达的人，即使前者刚说过话、后者上一轮已离场。离场用 replace /NPC/C1/在场 写 false，返场写 true，C1 换为原编号。当面相见后又离开也写 false，勿写 _最近在场回合。未提及不代表离场，回忆、传闻、预告和远程通信不算返场。不变时省略。';
 export const partyRule = '队友可以暂时离场，保留队伍关系。只有明确退队才把退出队伍设为 true，退队与离场分别记录。';
 
-export const castName = (n: NpcRecord) => n.name.split('|')[0].trim();
+export const castName = (n: Pick<NpcRecord, 'name'>) => n.name.split('|')[0].trim();
 
 // 化名只在本地比对，不能将离场人物的额外资料拼入模型上下文。
-export function castNames(n: NpcRecord): string[] {
+export function castNames(n: Pick<NpcRecord, 'name' | 'extra'>): string[] {
   const names = new Set([castName(n)]);
   for (const key of ['化名', '别名', '昵称']) {
     const value = n.extra?.[key];

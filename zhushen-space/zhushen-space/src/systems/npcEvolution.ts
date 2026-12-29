@@ -17,6 +17,7 @@ import { AFFIX_EFFECT_RULE } from '../promptRules';
 import { reconcileNewNpcNames } from './npcNameGuard';
 import { reportGenerationFailure, reportGenerationRepair } from './generationDiagnostics';
 import { parseNpcScene, sceneInstruction } from './npcScene';
+import { isPetLike } from './petEvolution';
 import { readNpcReply, type NpcReplyScope } from './npcReply';
 import { bindEvolutionWorld, parseEvolutionJson, type EvolutionContext, type EvolutionGuard } from './evolutionRequest';
 import { currentWorldPeakTier } from './evolutionWorldLore';
@@ -296,7 +297,7 @@ export function createNpcEvolution(ctx: NpcContext) {
     const needGear = /装备|交易|武器|护甲|武装|搜身|翻找|行囊|背包|出手|战斗|交手|拔[剑刀]|攻击|开战|交换|购买|出售|随身物品|查看.{0,6}(?:物品|物资)/;
     const relevant = !presence || needGear.test(schedule?.latest ?? '');
     const targets = Object.values(npc.npcs).filter((r) => {
-      if (!availableNpc(r) || r.isDead || !r.onScene || !r.name || r.name === r.id || r.kitDone || r.items?.length) return false;
+      if (!availableNpc(r) || isPetLike(r) || r.isDead || !r.onScene || !r.name || r.name === r.id || r.kitDone || r.items?.length) return false;
       if (!presence) return true;
       const kind = presence.get(r.id);
       return relevant && (kind === 'stay' || kind === 'enter');
@@ -351,7 +352,7 @@ ${AFFIX_EFFECT_RULE}`;
       const beforeNpcIds = new Set(Object.keys(before));
       const snapBlock = snapNpcs.length
         ? `# 当前在场 NPC 的完整现有档案（据此**查漏补缺 / 修正错误 / 去重 / 别搞混 C 编号**；只更新真有变化的字段，其余原样保留·勿凭空重建）\n`
-          + `⚠**骨架补全铁则**：旧档可能仅有"骨架"（姓名/阶位/性格/背景/外观/生物强度）。下面档案里凡**缺 技能 / 天赋 / 生图提示词(19) / 基底外观 / 目标 等核心字段**的 NPC，本轮一律**按其「阶位×生物强度档」一次性全量补全**这些公开字段（技能/天赋的数量与品级照【档位强制表】配齐）。已有角色的私密档案按专用规则补齐缺项并更新本轮变化。已完整的 NPC 只按正文增量更新、别重复堆叠。\n`
+          + `⚠**骨架补全铁则**：宠物、召唤物只按实际变化更新。其余 NPC 旧档可能仅有"骨架"（姓名/阶位/性格/背景/外观/生物强度）。凡**缺 技能 / 天赋 / 生图提示词(19) / 基底外观 / 目标 等核心字段**的 NPC，本轮一律**按其「阶位×生物强度档」一次性全量补全**这些公开字段（技能/天赋的数量与品级照【档位强制表】配齐）。已有角色的私密档案按专用规则补齐缺项并更新本轮变化。已完整的 NPC 只按正文增量更新、别重复堆叠。\n`
           + `${snapNpcs.map(serializeNpcSnapshot).join('\n\n')}\n\n`
         : '';
       const userContent = snapBlock + '# 本轮正文\n' + narrative +

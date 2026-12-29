@@ -13,6 +13,7 @@ import * as helpers from './npcEvolutionHelpers';
 import { computeFocusList, gateFocusIds, maybeAskCleanup, maybePurgeDead } from './npcEvolutionRoster';
 import { createNpcShortCommands } from './npcShortCommands';
 import { readNpcReply } from './npcReply';
+import { sceneInstruction } from './npcScene';
 import { requestObservation } from './useNpcActions';
 import * as gate from './rosterGate';
 import * as audit from './evoGuard';
@@ -82,6 +83,57 @@ it('已归档好友、冻结对象和独立演化的宠物不占用名额，宠�
   expect(computeFocusList(new Set(['C2']), 7, '')).toEqual(['C4']);
   usePetEvo.setState({ settings: { ...pets.settings, enabled: false } });
   expect(computeFocusList(new Set(), 7, '')).toEqual(['C3', 'C4']);
+});
+
+it('独立宠物只提供核对用的身份，沿用原编号及别名，不占用新人物编号', async () => {
+  const pet = npc('C9', { name: '雪团', extra: { 别名: '小白' }, npcTag: '宠物', ownerId: 'C1', background: '旧日身世' });
+  useNpc.getState().upsertNpc('C9', pet);
+  const vars = helpers.buildNpcVars('');
+  expect(vars.next_available_npc_id).toBe('C10');
+  expect(vars.offscreen_biographies).not.toContain('旧日身世');
+  expect(sceneInstruction(live())).toContain('C9 雪团/小白 宠物 主人C1');
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
+    '<state>npc.C10 = {n:"小白",r:"一阶|旅人",tag:"土著"}</state><upstore>add("C10",{"4":"化成人形"})</upstore>');
+  await runtime().runNpcEvolutionForTarget('', '雪团化形后自称小白。', new Set(), undefined, undefined, true);
+  expect(Object.keys(live())).toEqual(['C1', 'C9']);
+  expect(live().C9).toMatchObject({ name: '雪团', npcTag: '宠物', ownerId: 'C1', status: '正常' });
+  usePetEvo.setState({ settings: { ...pets.settings, enabled: false } });
+  expect(helpers.buildNpcVars('').offscreen_biographies).toContain('旧日身世');
+});
+
+it('同一回复重复建档只保留有明确主人的召唤物，已有角色被收服时保留原编号', async () => {
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
+    '<state>npc.C2 = {n:"金羽",r:"一阶|化形人"}\nnpc.G1 = {n:"金羽",tag:"召唤物",ow:"B1",bg:"长期契约"}\n' +
+    'character.C1.npcTag = "宠物"\ncharacter.C1.owner = "B1"</state>' +
+    '<upstore>add("C2",{"4":"重复档"})\nadd("G1",{"4":"警戒"})</upstore>');
+  await runtime().runNpcEvolutionForTarget('C1', '你收服守卫，长期契约的金羽化形。', new Set(), undefined, undefined, true);
+  expect(Object.keys(live())).toEqual(['C1', 'G1']);
+  expect(live().C1).toMatchObject({ name: '守卫C1', npcTag: '宠物', ownerId: 'B1', kitDone: true });
+  expect(live().G1).toMatchObject({ name: '金羽', npcTag: '召唤物', ownerId: 'B1', status: '警戒' });
+});
+
+it('旧演化合并骨架、短指令和编号列过滤临时召唤，不漏建召唤师和长期伙伴', async () => {
+  vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
+    '<state>npc.C2 = {n:"苏木",r:"一阶|召唤师"}\nnpc.G1 = {n:"骨兵",tag:"召唤物",ow:"C2"}\n' +
+    'npc.C3 = {n:"镜光",r:"一阶|临时召唤物"}\nnpc.G4 = {n:"墨羽",tag:"召唤物",ow:"C2",bg:"长期契约"}\n' +
+    'character.G1.status = "仅持续三回合"</state><upstore>add("G2",{"1":"幻狼","2":"一阶|召唤物","4":"两回合后消散"})\n' +
+    'add("G1",{"3":"听从命令"})\naddSkill("G1",{"name":"骨刺"})\nadd("C3",{"4":"警戒"})</upstore>');
+  await runtime().runNpcEvolutionForTarget('', '苏木召唤了骨兵和幻狼，身旁站着墨羽。', new Set(), undefined, undefined, true);
+  expect(Object.keys(live())).toEqual(['C1', 'C2', 'G4']);
+  expect(live().C2.name).toBe('苏木');
+  expect(live().G4).toMatchObject({ name: '墨羽', npcTag: '召唤物', ownerId: 'C2' });
+  expect(useCharacters.getState().characters.G1).toBeUndefined();
+});
+
+it('旧预设只用 add 也保留 NPC 的宠物归属，已建档单位的临时状态仍可更新', async () => {
+  usePetEvo.setState({ settings: { ...pets.settings, enabled: false } });
+  const send = vi.mocked(helpers.npcChatCompletion);
+  send.mockResolvedValueOnce('<upstore>add("G2",{"1":"夜羽","类别":"召唤物","主人":"C1"})</upstore>');
+  await runtime().runNpcEvolutionForTarget('', '守卫的召唤物夜羽飞来。', new Set(), undefined, undefined, true);
+  expect(live().G2).toMatchObject({ name: '夜羽', npcTag: '召唤物', ownerId: 'C1' });
+  send.mockResolvedValueOnce('<upstore>add("G2",{"4":"仅持续三回合"})</upstore>');
+  await runtime().runNpcEvolutionForTarget('G2', '夜羽这次仅持续三回合。', new Set(), undefined, undefined, true);
+  expect(live().G2).toMatchObject({ name: '夜羽', ownerId: 'C1', status: '仅持续三回合' });
 });
 
 it('自动清理不会删除冻结和已归档的记录，也不建议清理已离开的世界', () => {
@@ -782,6 +834,14 @@ it('独立宠物的名单不会触发额外的 NPC 登场、建档或装备请�
   await run();
   expect(helpers.npcChatCompletion).not.toHaveBeenCalled();
   expect(live().C2.lastEvolvedTurn).not.toBe(7);
+});
+
+it('关闭独立宠物演化后仍可更新状态，但不按 NPC 标准为其补发装备', async () => {
+  usePetEvo.setState({ settings: { ...pets.settings, enabled: false } });
+  useNpc.getState().upsertNpc('C1', { npcTag: '召唤物', kitDone: false });
+  await runtime().runNpcEvolutionPhase('守卫C1有些疲倦。');
+  expect(live().C1.status).toBe('疲倦');
+  expect(vi.mocked(helpers.npcChatCompletion).mock.calls.map(c => c[2])).toEqual(['npc']);
 });
 
 it('策略 A 由统一调度判定频率，预算不足不会推进时间，自动登记只在成功后产生', async () => {

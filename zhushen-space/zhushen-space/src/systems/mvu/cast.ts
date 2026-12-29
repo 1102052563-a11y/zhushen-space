@@ -12,6 +12,7 @@ import { effectiveResource } from '../derivedStats';
 import { autoGenMissingAttrs, ensureNpcLuck, ensureNpcVitalsCap, npcPanelLimits } from '../narrativeVitals';
 import { contractorBaseline } from '../paradiseFame';
 import { isCompanionTag, isPetLike, ownerOf } from '../petEvolution';
+import { isTransientSummon } from '../summonIdentity';
 import { requireInitialPrivateArchive } from '../privateArchive';
 import { isHomeWorld } from '../playerVitals';
 import { reputeSeenBy } from '../reputation';
@@ -35,6 +36,9 @@ const roster = ['在场NPC', '宠物'] as const;
 const statusLimit = 512;
 const roots = [...roster, '新增NPC', '新增宠物'];
 const indexedRoots = [...roots, '_离场NPC', '返场NPC'];
+export const companionRule = '同一对象只保留一份档案。先查 NPC、离场名单和宠物的原编号、姓名、别名与主人。召唤师是职业，独立随从归 NPC。有明确主人、具名且长期存在或能反复召回的宠物和召唤物只进宠物表。会说话、人形、化形或改名均沿用原编号，别名写附加信息的化名。' +
+  '临时召唤物不单独建档。一次性分身、无名骷髅群和短时技能造物只结算施术者消耗。持续效果在施术者的限时状态记录名称、时长和效果，瞬时效果只写正文。常驻伙伴短暂出场仍沿用原档。';
+export const captureRule = '收服在场的无主 NPC 时，正文须明确主人和收服结果。仅 insert /宠物/- 一次，value 只填原编号、姓名、种类、主人、类别，保留原档。例：你将赤牙收为宠物，填原编号 C3、姓名 赤牙、种类 狼、主人 B1、类别 宠物。收服失败、临时控制或仅结伴不转档。';
 export { npcProfileFillFields };
 const writable = new Map([
   ...profileFields, ...editableRows,
@@ -81,10 +85,12 @@ export function castRules(wear = useSettings.getState().allowAutoEquipNpc, tiere
   '  宠物:',
   '    type: object',
   '    check:',
+  '      - ' + companionRule,
+  '      - ' + captureRule,
   '      - 未在场的宠物和召唤物只列基本资料，提及不等于召唤。确实出场时仅用 replace /宠物/G1/在场 写 true，G1 换为原编号。下一轮读取原档，不补发技能或物品。收回时将同一字段改为 false。',
   '      - 按原编号核对在场宠物与召唤物的行动、外观、状态、伤势、体力和消耗，沿用主人、身份、种类与类别。受伤不改基础属性，投喂不重复扣主人背包。',
-  '      - 只向 /宠物/- 插入确立归属的有名宠物。必填姓名、种类、主人，可选类别（宠物或召唤物）及新人物的可选字段。主人必为 B1 或本轮已知在场人物编号，不能认领旧宠物。',
-  '      - 第一次建档在同一对象写形态、阶位、生物强度、年龄、外观、常驻外貌、性格、背景、当前动机、状态和关系。物种特征、与主人的相处方式和召唤来源分别写清。技能、天赋、物品按实际能力与携带情况逐条填写，限时召唤写明持续时间，不凭空授予装备。',
+  '      - 确认归属的有名新宠物或长期召唤物才 insert /宠物/-，必填姓名、种类、主人和类别（宠物或召唤物）。主人必为 B1 或本轮已知在场人物编号，不能认领旧宠物。新档不填原编号。',
+  '      - 第一次建档在同一对象写形态、阶位、生物强度、年龄、外观、常驻外貌、性格、背景、当前动机、状态和关系。物种特征、与主人的相处方式和召唤来源分别写清。技能、天赋、物品按实际能力与携带情况逐条填写，不套用 NPC 数量要求。',
   ].join('\n');
 }
 
@@ -524,6 +530,7 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
       const label = root + ' 第' + (index + 1) + (pet ? '只' : '人') + who;
       checkNewcomer(label, () => {
         const source = record(raw, label);
+        check(!isTransientSummon(source, narrative), '临时召唤物不单独建档，持续效果记录在施术者的限时状态');
         const { card, left } = profilesOnly ? { card: source, left: false } : splitScene(source);
         const uid = !pet && !profilesOnly && isCardUid(raw.UID) ? raw.UID : undefined;
         if (!pet && !profilesOnly && typeof name === 'string') {

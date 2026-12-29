@@ -16,7 +16,7 @@ import { effectiveResource, lvFromRealm } from './derivedStats';
 import { npcCombatStats } from './combatStats';
 import { bioInnate } from './bioStrength';
 import { dispositionLine } from './dispositionGuard';
-import { isCompanionTag, ownerOf } from './petEvolution';
+import { isCompanionTag, isPetLike, ownerOf } from './petEvolution';
 export function getNpcApi() {
   const npcEvoState = useNpcEvo.getState();
   const ss = useSettings.getState();
@@ -123,19 +123,25 @@ export async function petChatCompletion(systemPrompt: string, userContent: strin
   return content;
 }
 
+// 独立演化已开启时，场景规则只附宠物身份索引，避免在 NPC 名单中再展开整份档案。
+export function npcPromptRoster() {
+  const records = Object.values(useNpc.getState().npcs);
+  return usePetEvo.getState().settings.enabled ? records.filter(r => !isPetLike(r)) : records;
+}
+
 /* NPC 上下文变量 */
 export function buildNpcVars(narrative: string, targets?: readonly NpcRecord[]): Record<string, string> {
-  const records = targets ?? Object.values(useNpc.getState().npcs);
+  const records = targets ?? npcPromptRoster();
   const onScene  = records.filter((r) => r.onScene && !r.isDead);
   const offScene = records.filter((r) => !r.onScene && !r.isDead);
 
   // 已建档清单（供"防重复建档"扫描）：带身份特征(阶位/性别/职业身份/简介首词)，让 AI 能按**特征**认出"换了名字的重现角色"，而非只比对姓名——这是治"同一个体被重复建档"的关键。
   const existingIds = ['B1（玩家）', ...records.map((r) => {
-    const t = [r.realm, r.gender, r.profession || r.title, (r.background || r.personality || '').replace(/\s+/g, '').slice(0, 12)]
+    const t = [isPetLike(r) && r.npcTag + '·主人' + ownerOf(r), r.realm, r.gender, r.profession || r.title, (r.background || r.personality || '').replace(/\s+/g, '').slice(0, 12)]
       .filter(Boolean).join('/');
     return `[${r.id}]${r.name}${t ? '(' + t + ')' : ''}`;
   })].join('; ');
-  const cNums = records.map((r) => r.id.match(/^C(\d+)$/)?.[1]).filter(Boolean).map(Number);
+  const cNums = Object.keys(useNpc.getState().npcs).map(id => id.match(/^C(\d+)$/)?.[1]).filter(Boolean).map(Number);
   const nextNpcId = `C${cNums.length > 0 ? Math.max(...cNums) + 1 : 1}`;
 
   const onscreenText = onScene.length > 0

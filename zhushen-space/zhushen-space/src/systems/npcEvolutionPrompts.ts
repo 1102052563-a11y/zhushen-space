@@ -7,7 +7,7 @@ import { currentNpcPrivacyRule, type NpcPresetEntry } from '../store/npcEvoStore
 import { buildRelationGraph } from './relationGraph';
 import { usePlayer } from '../store/playerStore';
 import { detectCircles, canKnowAbout } from './socialCircle';
-import { buildNpcVars, serializeNpcSnapshot, fillVars } from './npcEvolutionHelpers';
+import { buildNpcVars, serializeNpcSnapshot, fillVars, npcPromptRoster } from './npcEvolutionHelpers';
 import {
   NARRATIVE_FIRST_RULE, BUFF_AS_STATUS_RULE, NPC_AGE_RULE, NPC_DEAD_EXCLUDE_RULE, NPC_ID_RULE,
   SKILL_TALENT_NOTE_RULE, NPC_SKILL_KEEP_RULE, ITEM_GRANTED_SKILL_RULE, SKILL_STABILITY_RULE, SKILL_COMBAT_TAG_RULE,
@@ -43,6 +43,7 @@ const NPC_PRIVATE_EXTRA_RULE = `
 首次完整填写，后续按实际进展更新。解锁服装、开发玩法、性爱姿势去重累积，参考清单禁止照抄。`;
 
 const NPC_TIER_LOADOUT_RULE = `
+以下配置表仅适用于人物和随从。宠物与召唤物按实际拥有的技能、天赋和物品记录，不按人物档位补发。
 【NPC 配置·档位强制表（生物强度档 T0~T9·建档基准）】给某 NPC 生成或补全「技能 / 天赋 / 储存空间物品」时，**数量与品级必须落在其档位区间内**。档位看该 NPC 的阶位＋战力定位：杂兵/平民≈T0–T1、精英/老兵≈T2、勇士/头目/小Boss≈T3、英雄/首领/主将≈T4、领主/魔将/Boss≈T5、王者/霸主/宗师≈T6、半神≈T7、真神≈T8、源初/神话/主神≈T9。
 | 档 | 技能数 | 天赋数 | 物品数 | 技能品级(封顶) | 天赋品级(封顶) | 物品品级(封顶) |
 |----|----|----|----|----|----|----|
@@ -135,7 +136,7 @@ export function buildNpcPhaseSystemPrompt(
 ): string {
   const vars = buildNpcVars(narrative, targets);
   const rec = charId ? useNpc.getState().npcs[charId] : undefined;
-  const onSceneIds = (targets ?? Object.values(useNpc.getState().npcs)).filter((r) => r.onScene && !r.isDead).map((r) => r.id);
+  const onSceneIds = (targets ?? npcPromptRoster()).filter((r) => r.onScene && !r.isDead).map((r) => r.id);
   const batch = targets && targets.length > 1 && !petTail;
   vars.character_id = charId ?? (batch ? '当前分段角色编号' : targets ? vars.focus_list : onSceneIds.join(', ') || vars.next_available_npc_id);
   // 注入目标角色当前档案，让重点演化"继续"既有角色而非重新生成（尤其是姓名），对齐原版 ${character_snapshot}

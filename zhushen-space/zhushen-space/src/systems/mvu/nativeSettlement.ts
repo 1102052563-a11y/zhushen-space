@@ -15,6 +15,7 @@ import { expireStatuses } from '../statusCommands';
 import { isMvuOpening, validateOpeningProfile } from './openingProfile';
 import { repairOpeningClock } from './openingClock';
 import { validateInitialNpcs } from './npcInitial';
+import { prepareCompanions } from './companionIntake';
 
 // 不调用业务规划器。私有工作副本可按编号寻址未出场的对象，不把隐藏档案放回模型请求或回放锚点。
 export function nativeSettlement(before: MvuBaseline, code: string, separate: boolean,
@@ -24,6 +25,7 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   nativeCastData(data);
   addNativeFields(data);
   const { after, patch, errors } = nativePatch(data, raw);
+  const capture = prepareCompanions(data, after, facts?.story ?? '', errors, true);
   validateNativeArchives(data, after);
   const paths = patch.operations.flatMap(op => op.op === 'move' ? [op.from, op.to] : [op.path]);
   if (facts) checkAction(facts.input, facts.story, data, previewTradeAssets(data, after, paths), patch);
@@ -49,6 +51,7 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
       applyNativeWorld(data, after);
       applyNativeAssets(data, after, paths);
       applyNativeCast(data, after);
+      capture();
       saveNativeFields(data, after);
       const live = useMisc.getState();
       if (old.worldTime !== live.worldTime || old.paradiseTime !== live.paradiseTime) {

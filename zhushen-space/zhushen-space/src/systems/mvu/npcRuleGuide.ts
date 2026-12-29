@@ -1,4 +1,4 @@
-import { castRules, npcDetailRule, tierRule } from './cast';
+import { captureRule, castRules, companionRule, npcDetailRule, tierRule } from './cast';
 import { fullNpcTier, npcTier } from './npcTier';
 import { partyRule, presenceRule } from './castScene';
 import { entries, object, type Row } from './contextRows';
@@ -16,8 +16,9 @@ export function npcGuide(part: string, detailed: boolean, tiered = false, quiet 
   if (lines[0] === '  宠物:') {
     if (detailed) return part;
     return section(
+      companionRule, captureRule,
       '未在场只列基本资料，实际召唤仅 replace /宠物/G1/在场 写 true，收回写 false。沿用原编号、主人、种类和类别，不重复建档。仅改在场宠物实际变化的档案、状态、HP、EP 和子表，受伤不改基础属性，投喂不重复扣账。',
-      '确认归属的有名新宠物或召唤物才 insert /宠物/-，同一对象必填姓名、种类、主人（B1 或本轮在场人物编号），按实填类别、外观、性格、阶位、状态、关系、限时和实际持有的技能、天赋、物品，不套用 NPC 数量要求。',
+      '新伙伴用 insert /宠物/-，填姓名、种类、主人（B1 或本轮在场人物编号）、类别（宠物或召唤物），按实填外观、性格、阶位、状态、关系、限时和实际持有的技能、天赋、物品，不套用 NPC 数量要求。',
     );
   }
   const wear = lines.find(line => /^      - (?:允许 NPC 和宠物穿戴|已关闭 NPC 自动装备)/.test(line));

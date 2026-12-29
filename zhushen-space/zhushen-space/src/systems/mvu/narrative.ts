@@ -14,6 +14,7 @@ import type { ChatMessage } from '../chatMessage';
 import { displayNarrative } from '../narrativeOutput';
 import { isModelServiceError, serviceErrorReason } from '../completionStatus';
 import { planCast, repairCastReturn } from './cast';
+import { prepareCompanions } from './companionIntake';
 import { boundaryChange, changedTarget, changedTag, inspectMvuData } from './snapshotGuard';
 import { planPlayerStatuses } from './castRows';
 import { reviewEffects, reviewMvu } from '../settlementReview';
@@ -323,6 +324,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       if (keys.length !== Object.keys(next).length || keys.some(key => !Object.hasOwn(next, key))) {
         throw Error('不能添加或删除变量分组');
       }
+      const capture = prepareCompanions(current.data, next, narrative, repairs);
       const reviews = reviewMvu(next, verified.operations);
       if (next._面板已结算 !== current.data._面板已结算) throw Error('面板结算记录只读');
       for (const [table, key] of [['世界', '时间'], ['杂项', '轮回历']] as const) {
@@ -393,7 +395,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
           write([230], statuses);
           write([300, 310], gear);
           write([330], professions);
-          write([400, 410], cast);
+          write([400, 410], () => { cast(); capture(); });
           if (arrival) {
             write([520], factions);
             write([510], world);

@@ -4,17 +4,26 @@ import { npcProfessionLine } from './npcProfession';
 import { parseSkeleton, type EntryResult } from './npcSettlement';
 import { sanitizeEntryName } from './stateApply';
 import { parseAllCharCommands, parseAllNpcCommands } from './stateParser';
+import { castNames } from './mvu/castScene';
+import { keyOf } from './mvu/castFields';
+import { isPetLike, ownerOf } from './petEvolution';
+import { usePetEvo } from '../store/petEvoStore';
 
 type Roster = Record<string, NpcRecord>;
 
 export function sceneInstruction(roster: Roster, focus?: string) {
   const names = Object.values(roster)
     .filter(r => availableNpc(r) && !r.isDead)
-    .map(r => [r.id, r.name, r.onScene ? '在场' : '场外'].join(' '));
+    .map(r => [r.id, r.name, ...(isPetLike(r) ? [r.npcTag, '主人' + ownerOf(r)] : []), r.onScene ? '在场' : '场外'].join(' '));
+  const separate = usePetEvo.getState().settings.enabled ? Object.values(roster)
+    .filter(r => isPetLike(r) && !r.archived && !r.isDead && r.frozenAt == null)
+    .map(r => [r.id, castNames(r).join('/'), r.npcTag, '主人' + ownerOf(r)].join(' ')) : [];
   const next = 1 + Object.keys(roster).reduce((n, id) => /^C\d+$/.test(id) ? Math.max(n, Number(id.slice(1))) : n, 0);
   return [
     '【本次 NPC 演化同时核对场景】只认最新一轮实际发生的事。提及、回忆、通信、假设、预告、路人群像不算登场，未写到不等于离场。别名、外号要复用原编号。',
     '名册：' + (names.join('；') || '暂无') + '。next_available_npc_id=C' + next + '，新人物按此递增。',
+    ...(separate.length ? ['独立演化的宠物和召唤物，只读核对，禁止重建或代写：' + separate.join('；') + '。'] : []),
+    '同一角色只用一个编号。召唤师是职业，随从归人物。已认主、有名且长期保留的宠物或召唤物按归属登记 tag 和 ow。化形、改名、收服都沿用原编号，收服已有角色用 character.原编号.npcTag 与 character.原编号.owner 更新。临时召唤、一次性分身和无名群体只算技能效果，不建档、不发装备。',
     '在同一个 <state> 内每行一条。已有角色明确返回用 scene.C1 = enter，离开用 scene.C1 = exit。无变动省略。重要事迹可用 deed.C1 = 简短事实。',
     '首次真实在场且值得跟踪者用 npc.C编号 = {n:"中文姓名|性别",r:"阶位·Lv.N|身份",bs:"生物强度档",ty:"类型",tag:"身份标签"}。每人只建一次，在同一回复的 <upstore> 用相同编号补齐档案、技能等。不要编造无名编号或主角。',
     (focus ? '除进出与事迹外，档案和技能仅更新' + (focus === 'new' ? '本轮新人物' : focus + ' 和本轮新人物') + '。' : '') +
@@ -41,7 +50,7 @@ export function verifyNpcBlocks(reply: string) {
 // 只接受正式指令块中的场景变化。回复期间新增的同号、新归档的角色和独立演化的宠物都不能被旧名单写回。
 export function parseNpcScene(reply: string, before: Roster, live: Roster): EntryResult {
   const entries: NonNullable<EntryResult['entries']> = [], exits: { id: string }[] = [];
-  const moves = new Map<string, string>(), deeds = new Map<string, string>(), newcomers = new Map<string, string>();
+  const moves = new Map<string, string>(), deeds = new Map<string, string>(), declared = new Map<string, string>();
   const known = (id: string) => availableNpc(before[id]) && availableNpc(live[id]) && !before[id].isDead && !live[id].isDead &&
     before[id].name === live[id].name && before[id].ownerId === live[id].ownerId;
   const move = (id: string, action: string) => {
@@ -53,15 +62,17 @@ export function parseNpcScene(reply: string, before: Roster, live: Roster): Entr
     if (before[id] || live[id] || !/^[CG]\d+$/.test(id)) return;
     const name = sanitizeEntryName(raw.split('|')[0]);
     if (!name || !/[一-鿿]/.test(name)) throw Error(id + ' 建档缺少有效中文姓名');
-    if (newcomers.has(id)) {
-      if (newcomers.get(id) !== name) throw Error(id + ' 被分配给多个人物');
+    if (declared.has(id)) {
+      if (declared.get(id) !== name) throw Error(id + ' 被分配给多个人物');
       return;
     }
-    const matches = Object.values(live).filter(r => r.name.split('|')[0].trim() === name);
+    // 重复骨架后面的 add 仍指向弃用编号，不能让这些补列误触发第二次建档或阻断其他角色。
+    declared.set(id, name);
+    const key = keyOf(name);
+    const matches = Object.values(live).filter(r => castNames(r).some(alias => keyOf(alias) === key));
     if (matches.length > 1) throw Error('同名人物有歧义，须用原编号返场');
     const same = matches[0];
     if (same) { move(same.id, 'enter'); return; }
-    newcomers.set(id, name);
     entries.push({ id, type: 'new', name: raw, stateCommands });
   }
   for (const [, block] of reply.matchAll(/<state\b(?![^>]*\/\s*>)[^>]*>([\s\S]*?)<\/state>/gi)) {
@@ -86,13 +97,13 @@ export function parseNpcScene(reply: string, before: Roster, live: Roster): Entr
     else {
       const name = cmd.payload?.['1'] ?? cmd.payload?.name;
       if (typeof name === 'string') add(cmd.id, name);
-      else if (!before[cmd.id] && !live[cmd.id] && !newcomers.has(cmd.id)) throw Error(cmd.id + ' 没有对应的 NPC 档案或建档姓名');
+      else if (!before[cmd.id] && !live[cmd.id] && !declared.has(cmd.id)) throw Error(cmd.id + ' 没有对应的 NPC 档案或建档姓名');
     }
   }
   for (const [id, action] of moves) {
     if (action === 'enter') entries.push({ id, type: 'reentry' });
     else exits.push({ id });
   }
-  const deedsUpdates = Object.fromEntries([...deeds].filter(([id]) => known(id) || newcomers.has(id)));
+  const deedsUpdates = Object.fromEntries([...deeds].filter(([id]) => known(id) || entries.some(e => e.id === id)));
   return { entries, exits, deedsUpdates };
 }

@@ -14,6 +14,9 @@ import { runStateTransaction } from './stateTransaction';
 import { captureTurnValues, recordTurnChanges } from './turnChanges';
 import { takeRelationshipColumns, unawareOfPrivateEvent, type RelationshipBatch } from './npcRelationship';
 import { castNames, sceneFacts } from './mvu/castScene';
+import { keyOf } from './mvu/castFields';
+import { isTransientSummon } from './summonIdentity';
+import { isPetLike } from './petEvolution';
 import { isLockedKey, lkNpcField } from '../store/lockStore';
 import { scopeOfNpc, sameWorld } from './worldScope';
 import {
@@ -39,7 +42,40 @@ export function parseSkeleton(stateCommands: string): { id: string; short: Recor
 type Entry = { id: string; name?: string; type?: string; stateCommands?: string; note?: string; status?: string };
 export type EntryResult = { entries?: Entry[]; exits?: { id: string }[]; deedsUpdates?: Record<string, string | Deed> };
 
-function applyEntryResult(result: EntryResult, turn: number, entryGuardCtx: GrowthGuardCtx): Set<string> {
+// 首建信息可能分散在骨架、编号列和短指令。先筛选再分配编号，避免随后的技能和装备给临时单位建壳。
+function selectEntries(entries: Entry[], narrative: string, commands: ReturnType<typeof parseAllNpcCommands>, reply: string) {
+  const details = new Map<string, Record<string, unknown>>();
+  for (const entry of entries) if (entry?.type === 'new') details.set(entry.id, {});
+  if (!details.size) return entries;
+  for (const cmd of commands) {
+    const fields = details.get(cmd.id);
+    if (fields && cmd.type === 'add') details.set(cmd.id, { ...fields, ...cmd.payload });
+  }
+  for (const [, id, field, value] of reply.matchAll(/\bcharacter\.([CG]\d+)\.(npcTag|owner|status)\s*=\s*"([^"]*)"/g)) {
+    const fields = details.get(id);
+    if (fields) fields[field] = value;
+  }
+  const chosen = new Map<string, { entry: Entry; owned: boolean }>();
+  for (const entry of entries) {
+    if (entry?.type !== 'new') continue;
+    const short = parseSkeleton(entry.stateCommands ?? '')?.short ?? {};
+    const fields = details.get(entry.id)!;
+    const name = sanitizeEntryName(String(entry.name ?? short.n ?? '').split('|')[0]);
+    const tag = fields.类别 ?? fields.npcTag ?? fields.tag ?? fields.标签 ?? short.tag;
+    const row = { ...short, ...fields, 姓名: name, 类别: tag, 身份: fields.身份 ?? fields['2'],
+      状态: fields.状态 ?? fields.status ?? fields['4'] ?? entry.status, 背景: fields.背景 ?? fields['10'] ?? short.bg ?? entry.note };
+    if (isTransientSummon(row, narrative)) continue;
+    const key = keyOf(name);
+    const owned = (tag === '宠物' || tag === '召唤物') && /^(B1|[CG]\d+)$/.test(String(fields.主人 ?? fields.owner ?? short.ow));
+    // 同批误建两档时保留明确的归属信息，不把另一编号的技能、状态拼进来。
+    if (!chosen.has(key) || (owned && !chosen.get(key)?.owned)) chosen.set(key, { entry, owned });
+  }
+  const keep = new Set([...chosen.values()].map(v => v.entry));
+  return entries.filter(entry => entry?.type !== 'new' || keep.has(entry));
+}
+
+function applyEntryResult(result: EntryResult, turn: number, entryGuardCtx: GrowthGuardCtx,
+  commands: ReturnType<typeof parseAllNpcCommands> = [], reply = ''): Set<string> {
   const npc = useNpc.getState();
   const createdIds = new Set<string>();
   if (!result) return createdIds;
@@ -58,7 +94,7 @@ function applyEntryResult(result: EntryResult, turn: number, entryGuardCtx: Grow
   // 本回合即死亡的角色不建档：登场条目里带死亡关键词的 new 直接跳过
   const DEATH_RE = /(死亡|死了|已死|身亡|毙命|丧命|气绝|阵亡|被杀|被击杀|被斩杀|被击毙|被秒杀|被消灭|被摧毁|灰飞烟灭|化为灰烬|当场死|一击毙命|尸体|尸首|断气)/;
   const narrativeNow = entryGuardCtx.narrative;
-  for (const e of Array.isArray(result.entries) ? result.entries : []) {
+  for (const e of selectEntries(Array.isArray(result.entries) ? result.entries : [], narrativeNow, commands, reply)) {
     if (typeof e?.id !== 'string' || !e.id) continue;
     if (e.type === 'new') {
       const skel = parseSkeleton(e.stateCommands ?? '');
@@ -246,6 +282,9 @@ function initialProfile(n: NpcRecord) {
   const shape = extra.bodyType || extra.形态;
   if (!n.bodyType && (shape === '人形' || shape === '兽形' || shape === '非人形')) patch.bodyType = shape;
   if (extra.类别 === '宠物' || extra.类别 === '召唤物') patch.npcTag = extra.类别;
+  const owner = extra.主人 || extra.owner;
+  if (!n.ownerId && owner && owner !== n.id && /^(B1|[CG]\d+)$/.test(owner) &&
+      /^(宠物|召唤物|随从)$/.test(patch.npcTag ?? n.npcTag ?? '')) patch.ownerId = owner;
   // 年龄可能先于最终的宠物标签或非人形声明写入，清除中间骨架暂存的空对象。
   if (n.privateArchive && !canUsePrivateArchive({ ...n, ...patch })) patch.privateArchive = undefined;
   if (Object.keys(patch).length) useNpc.getState().upsertNpc(n.id, patch);
@@ -298,15 +337,17 @@ export function settleNpcReply(opts: NpcReply) {
   return runStateTransaction(reason, () => {
     const before = captureTurnValues();
     const liveBeforeReply = useNpc.getState().npcs;
-    const created = opts.scene ? applyEntryResult(opts.scene, turn, growth) : new Set<string>();
-    const inScope: Scope = id => created.has(id) || (kind === 'focus' ? id === opts.id : opts.inScope(id));
+    const commands = parseAllNpcCommands(reply);
+    const created = opts.scene ? applyEntryResult(opts.scene, turn, growth, commands, reply) : new Set<string>();
+    const inScope: Scope = id => created.has(id) || ((!opts.scene || !!liveBeforeReply[id]) &&
+      (kind === 'focus' ? id === opts.id : opts.inScope(id)));
     const sceneChanges = created.size + (opts.scene?.entries?.filter(e => e.type === 'reentry').length ?? 0) +
       (opts.scene?.exits?.length ?? 0) + Object.keys(opts.scene?.deedsUpdates ?? {}).length;
     const batch: RelationshipBatch = { turn, eventId, columns: new Map(), observed: opts.observed };
     // add 的普通列会转成字符串。嵌套档案先分离，等姓名、性别、年龄和身份短指令落库后再核对。
     const archives = new Map<string, ArchiveInput>();
     for (const id of created) archives.set(id, { columns: {}, objects: [] });
-    const npcCmds = parseAllNpcCommands(reply).filter(c => inScope(c.id) &&
+    const npcCmds = commands.filter(c => inScope(c.id) &&
       !(c.type === 'de' && isLockedKey(lkNpcField(c.id, 'onScene')))).map(c => {
       if (c.type !== 'add' || !c.payload) return c;
       const n = useNpc.getState().npcs[c.id];
@@ -385,7 +426,7 @@ export function settleNpcKits(kits: Kit[], targets: ReadonlyMap<string, string>,
     for (const kit of kits) {
       const id = kit?.npcId;
       const live = useNpc.getState().npcs[id];
-      if (!live || !targets.has(id) || targets.get(id) !== live.name || live.isDead || !live.onScene || live.kitDone || live.items?.length) continue;
+      if (!live || isPetLike(live) || !targets.has(id) || targets.get(id) !== live.name || live.isDead || !live.onScene || live.kitDone || live.items?.length) continue;
       const contents = [kit.equip, kit.storage];
       for (const group of contents) {
         if (!Array.isArray(group)) continue;
