@@ -365,7 +365,7 @@ function resolveOperations(patch: unknown, data: Data, notes?: string[], positio
       // 一些模型把快照的短期记忆列表当成追加入口。只转换原编号下的一条新增记录，
       // 不开放 _记忆 本身，不允许索引、覆盖、删除或向其他记忆层写入。
       if (resolve && fullSnapshot(data) && op.op === 'insert' && isObject(op.value) &&
-          typeof op.path === 'string' && /^\/(?:stat_data\/)?(?:NPC\/C\d{1,12}|宠物\/G\d{1,12})\/_记忆\/shortTerm\/-$/.test(op.path))
+          typeof op.path === 'string' && /^\/(?:stat_data\/)?(?:NPC\/C\d{1,12}|宠物\/[CG]\d{1,12})\/_记忆\/shortTerm\/-$/.test(op.path))
         op = { ...op, path: op.path.replace('/_记忆/', '/记忆/') };
       if (resolve && fullSnapshot(data)) omitNewNpcEchoes(op, data, msg => notes?.push('第' + (index + 1) + '条：' + msg));
       if (typeof op.path === 'string' && /^\/(?:stat_data\/)?(?:NPC|人物档案库)\//.test(op.path)) {

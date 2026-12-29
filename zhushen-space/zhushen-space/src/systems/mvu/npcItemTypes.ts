@@ -161,7 +161,7 @@ function personFields(row: Data, note: (message: string) => void) {
 export function repairNpcItems(op: unknown, note: (message: string) => void): unknown {
   if (!object(op) || typeof op.path !== 'string' || !Object.hasOwn(op, 'value')) return op;
   const { path, value } = op;
-  if (op.op === 'replace' && /^\/(?:在场NPC\/C\d+|宠物\/G\d+)\/背包\/[^/]+\/类型$/.test(path)) {
+  if (op.op === 'replace' && /^\/(?:在场NPC\/C\d+|宠物\/[CG]\d+)\/背包\/[^/]+\/类型$/.test(path)) {
     const category = itemCategoryAlias(value);
     if (!category) return op;
     note('背包物品类型由' + String(value).trim() + '改为' + category);
@@ -169,7 +169,7 @@ export function repairNpcItems(op: unknown, note: (message: string) => void): un
   }
   if (op.op !== 'insert' || !object(value)) return op;
   // 新增短期记忆的公开路径有时混入快照里的英文层级。限定一次追加，不接受覆盖或其他记忆层。
-  const memory = /^(\/(?:在场NPC\/C\d+|宠物\/G\d+))\/记忆\/shortTerm\/-$/.exec(path);
+  const memory = /^(\/(?:在场NPC\/C\d+|宠物\/[CG]\d+))\/记忆\/shortTerm\/-$/.exec(path);
   // 记忆写入时间由客户端生成。忽略旧快照里抄来的毫秒时间戳或零占位，不允许指定实际写入时间。
   if (memory && Object.hasOwn(value, 'content') && Object.keys(value).every(k =>
     ['time', 'location', 'content'].includes(k) || (k === 'addedAt' && (value[k] === 0 ||
@@ -180,7 +180,7 @@ export function repairNpcItems(op: unknown, note: (message: string) => void): un
     note('将 shortTerm 追加记录映射为新增记忆' + (Object.hasOwn(value, 'addedAt') ? '，忽略 addedAt，使用本机写入时间' : ''));
     return { ...op, path: memory[1] + '/新增记忆/-', value: entry };
   }
-  const child = /^\/(?:在场NPC\/C\d+|宠物\/G\d+)\/(新增物品|新增技能|新增天赋)\/-$/.exec(path);
+  const child = /^\/(?:在场NPC\/C\d+|宠物\/[CG]\d+)\/(新增物品|新增技能|新增天赋)\/-$/.exec(path);
   if (child) {
     const item = addedRow(child[1], value, note, path.startsWith('/在场NPC/'));
     return item === value ? op : { ...op, value: item };
