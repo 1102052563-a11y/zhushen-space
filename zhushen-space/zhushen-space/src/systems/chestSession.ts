@@ -72,7 +72,7 @@ export function createChestSession() {
     const todo = C.session.jobs.filter((j) => j.status === 'pending' || j.status === 'error');   // 待生成 / 失败重试的作业
     const chain = manufacturingChain('enhance');
     if (!chain.some(api => api.baseUrl?.trim() && api.apiKey?.trim() && api.modelId?.trim())) {
-      const error = '开箱未配置可用的模型。可在下方选择接口，或在装备强化中开启复用正文。';
+      const error = '开箱未配置可用的模型。请在下方选择共享接口，或配置正文接口。';
       if (previousPreview?.live() && previousPreview.session.selection === batch) {
         const session = { ...previousPreview.session, error };
         preview = { session, live };

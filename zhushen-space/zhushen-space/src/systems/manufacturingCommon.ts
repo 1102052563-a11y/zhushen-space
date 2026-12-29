@@ -4,19 +4,11 @@ import { evolutionReply } from './evolutionRequest';
 import { lenientJsonParse } from './stateParser';
 import { runStateTransaction } from './stateTransaction';
 import { isLoanItem } from './mpExchangeGuard';
-import { useEnhance } from '../store/enhanceStore';
-import { useCraft } from '../store/craftStore';
-import { resolveFeatureApiChain, useSettings } from '../store/settingsStore';
+import { resolveForgeApiChain } from './forgeApi';
 
-/** 工艺、进阶、开箱和强化共用强化所接口，合成工坊保留独立配置。 */
-export function manufacturingChain(feature: 'craft' | 'enhance') {
-  const settings = useSettings.getState();
-  if (feature === 'craft') {
-    const { craftUseSharedApi, craftApi } = useCraft.getState();
-    return resolveFeatureApiChain(feature, craftUseSharedApi, craftApi, settings);
-  }
-  const { enhanceUseSharedApi, enhanceApi } = useEnhance.getState();
-  return resolveFeatureApiChain(feature, enhanceUseSharedApi, enhanceApi, settings);
+/** 工艺、进阶、开箱、强化和合成共用同一条接口链。 */
+export function manufacturingChain(_feature: 'craft' | 'enhance') {
+  return resolveForgeApiChain();
 }
 
 export type Receipt = { ok: true } | { ok: false; error: string };

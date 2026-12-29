@@ -2,6 +2,7 @@
 // node scripts/verify-mvu-guard-ui.cjs  使用本地构建和独立浏览器上下文，无外部 API 请求。
 const assert = require('node:assert/strict');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
+const { openingHero, physician } = require('./verify-mvu-opening.cjs');
 
 const block = op => '<UpdateVariable><Analysis>Offline.</Analysis><JSONPatch>' +
   JSON.stringify(Array.isArray(op) ? op : [op]) + '</JSONPatch></UpdateVariable>';
@@ -12,8 +13,8 @@ async function scenario(browser, mode) {
     models: ['text'],
     settings: { mvuSeparate: false, mvuGuardMode: mode, mvuBreak: { strategy: 'off', randomHeader: false } },
     respond() {
-      if (++calls === 1) return '医师叶青走进大厅，摊开登记册。' +
-        block({ op: 'insert', path: '/NPC/叶青', value: { 姓名: '叶青', 身份: '医师' } });
+      if (++calls === 1) return '你在乐园觉醒了初始天赋「回声」。医师叶青走进大厅，摊开登记册。' +
+        block([...openingHero(), { op: 'insert', path: '/NPC/叶青', value: physician }]);
       if (mode === 'native') {
         if (calls === 3) return '店主拿出账本。' + block({ op: 'delta', path: '/世界/当地货币', value: 2 });
         return '你只询价，没有买东西。' + block([
@@ -44,6 +45,10 @@ async function scenario(browser, mode) {
     await search.fill('设置');
     await page.locator('[data-sheet="CommandPalette"]').getByText('设置', { exact: true }).click();
     await page.locator('.pref-links').getByText('演化调度', { exact: true }).click();
+    const mvu = page.getByRole('button', { name: 'MVU 同步更新', exact: true });
+    assert.equal(await mvu.getAttribute('aria-pressed'), 'true');
+    assert.equal(await choice('relaxed').count(), 0);
+    await mvu.click();
     await choice('relaxed').waitFor();
   }
   async function verify(key) {

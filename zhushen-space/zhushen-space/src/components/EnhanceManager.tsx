@@ -1,100 +1,77 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEnhance, hydrateEnhancePortraits } from '../store/enhanceStore';
 import { shrinkDataUrl } from '../systems/imageGen';
-import { MAX_ENHANCE, DEFAULT_BOSSES, type BossDef } from '../systems/enhanceEngine';
-import ApiRoutePicker from './ApiRoutePicker';
-import { useSettings, resolveFeatureApiChain } from '../store/settingsStore';
+import {
+  MAX_ENHANCE, DEFAULT_BOSSES, PITY_THRESHOLD, type BossDef,
+  enhancementOdds, enhanceCost, protectCost, amuletCost,
+} from '../systems/enhanceEngine';
+import SharedFeatureApi from './SharedFeatureApi';
+import { coinText, ForgeHead, ForgeNumber, ForgeSwitch } from './ForgeSettings';
 
-/* 装备强化系统配置：老板名册（立绘/性格/加成）+ 率表/费用 + 独立 API。
-   挂在 设置→变量管理→装备强化。属全局配置（走 configExport，立绘存 IndexedDB）。 */
+const percent = (rate: number) => Math.round(rate * 1000) / 10;
 
-const inputCls = 'bg-void border border-edge rounded px-2 py-1 text-sm text-slate-200 focus:outline-none focus:border-god/40';
-
-function NumField({ label, value, onChange, step = 1, min, suffix }: { label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; suffix?: string }) {
-  return (
-    <label className="flex flex-col gap-0.5">
-      <span className="text-[11px] font-mono text-dim/50">{label}</span>
-      <div className="flex items-center gap-1">
-        <input type="number" value={value} step={step} min={min}
-          onChange={(e) => onChange(Number(e.target.value))}
-          className={`${inputCls} w-full font-mono`} />
-        {suffix && <span className="text-[11px] font-mono text-dim/40 shrink-0">{suffix}</span>}
-      </div>
-    </label>
-  );
-}
-
-function BossCard({ boss, onEditPreset }: { boss: BossDef; onEditPreset: () => void }) {
-  const upsertBoss = useEnhance((s) => s.upsertBoss);
-  const removeBoss = useEnhance((s) => s.removeBoss);
-  const setBossPortrait = useEnhance((s) => s.setBossPortrait);
-  const bossCount = useEnhance((s) => s.settings.bosses.length);
+function BossCard({ boss }: { boss: BossDef }) {
+  const { upsertBoss, removeBoss, setBossPortrait } = useEnhance.getState();
+  const bossCount = useEnhance(s => s.settings.bosses.length);
+  const [editing, setEditing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-
   const patch = (p: Partial<BossDef>) => upsertBoss({ ...boss, ...p });
 
-  const onFile = async (f: File | null) => {
-    if (!f) return;
+  function onFile(file?: File) {
+    if (!file) return;
     const reader = new FileReader();
     reader.onload = async () => {
-      try {
-        const shrunk = await shrinkDataUrl(String(reader.result), 768, 0.85);
-        setBossPortrait(boss.id, shrunk);
-      } catch { setBossPortrait(boss.id, String(reader.result)); }
+      const raw = String(reader.result);
+      const shrunk = await shrinkDataUrl(raw, 768, 0.85).catch(() => raw);
+      if (useEnhance.getState().settings.bosses.some(b => b.id === boss.id)) setBossPortrait(boss.id, shrunk);
     };
-    reader.readAsDataURL(f);
-  };
+    reader.readAsDataURL(file);
+  }
 
-  return (
-    <div className="rounded-xl border border-edge bg-panel p-3 flex max-lg:flex-col gap-3">
-      {/* 立绘 */}
-      <div className="shrink-0 w-24 flex flex-col gap-1.5">
-        <div className="w-24 h-32 rounded-lg border border-edge bg-void overflow-hidden flex items-center justify-center">
-          {boss.portrait
-            ? <img src={boss.portrait} alt={boss.name} className="w-full h-full object-cover" />
-            : <span className="text-4xl text-dim/30">{boss.gender === '女' ? '🙎‍♀️' : '🧔'}</span>}
-        </div>
-        <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
-        <button onClick={() => fileRef.current?.click()} className="text-[11px] font-mono py-1 rounded border border-edge text-dim hover:text-slate-100 hover:border-god/40">上传立绘</button>
-        {boss.portrait && <button onClick={() => setBossPortrait(boss.id, undefined)} className="text-[11px] font-mono py-0.5 rounded text-blood/60 hover:text-blood">清除</button>}
-      </div>
-
-      {/* 字段 */}
-      <div className="flex-1 min-w-0 space-y-2">
-        <div className="flex items-center gap-2">
-          <input value={boss.name} onChange={(e) => patch({ name: e.target.value })} placeholder="老板名" className={`${inputCls} flex-1 font-semibold`} />
-          <select value={boss.gender} onChange={(e) => patch({ gender: e.target.value as BossDef['gender'] })} className={inputCls}>
-            <option value="女">♀ 女</option>
-            <option value="男">♂ 男</option>
-            <option value="">其他</option>
-          </select>
-          {bossCount > 1 && <button onClick={() => removeBoss(boss.id)} className="text-blood/60 hover:text-blood text-sm px-1" title="删除该老板">✕</button>}
-        </div>
-        <textarea value={boss.persona} onChange={(e) => patch({ persona: e.target.value })} rows={2}
-          placeholder="性格短描述（卡片展示 + 吐槽兜底）"
-          className={`${inputCls} w-full resize-none leading-snug`} />
-        <button onClick={onEditPreset}
-          className="w-full text-left text-[12px] font-mono px-2 py-1.5 rounded-lg border border-god/30 text-god/90 bg-god/5 hover:bg-god/10 transition-colors">
-          ✎ 对话预设 {boss.banterPreset?.trim() ? '（已自定义 · 点击编辑）' : '（默认 / 未设 · 点击编辑）'}
+  return <div className="fs-rule">
+    <div className="fs-profile">
+      <div className="fs-portrait">
+        <input ref={fileRef} type="file" accept="image/*" hidden
+          onChange={event => { onFile(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} />
+        <button type="button" onClick={() => fileRef.current?.click()}>
+          {boss.portrait ? <img src={boss.portrait} alt={boss.name} /> : <strong>{boss.name?.trim().slice(0, 1) || '工'}</strong>}
+          <span>{boss.portrait ? '更换立绘' : '上传立绘'}</span>
         </button>
-        <input value={boss.portraitFolder ?? ''} onChange={(e) => patch({ portraitFolder: e.target.value.trim() || undefined })}
-          placeholder="分阶段立绘文件夹名（仓库根 图片/<此名>/阶段1..4/）— 留空则用上方上传的单张立绘"
-          className={`${inputCls} w-full font-mono text-[12px]`} />
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <NumField label="花费倍率" value={boss.costMul} step={0.05} min={0} onChange={(v) => patch({ costMul: v })} suffix="×" />
-          <NumField label="实际率加成" value={Math.round(boss.rateAdd * 100)} step={1} onChange={(v) => patch({ rateAdd: v / 100 })} suffix="%" />
-          <NumField label="明面虚标" value={Math.round(boss.displayLie * 100)} step={1} onChange={(v) => patch({ displayLie: v / 100 })} suffix="%" />
-          <NumField label="暴击跳级" value={Math.round(boss.critJump * 100)} step={1} min={0} onChange={(v) => patch({ critJump: v / 100 })} suffix="%" />
+        {boss.portrait && <button className="fs-btn fs-danger" type="button" onClick={() => setBossPortrait(boss.id, undefined)}>清除立绘</button>}
+      </div>
+      <div className="fs-stack">
+        <div className="fs-names">
+          <label className="fs-field">强化师姓名<input value={boss.name} onChange={e => patch({ name: e.target.value })} /></label>
+          <label className="fs-field">性别<select value={boss.gender} onChange={e => patch({ gender: e.target.value as BossDef['gender'] })}>
+            <option value="女">女</option><option value="男">男</option><option value="">其他</option>
+          </select></label>
         </div>
-        <div className="text-[10px] font-mono text-dim/35 leading-tight">
-          明面虚标&gt;0 = 显示率高于实际（凯莉型）；暴击跳级=成功时额外再 +1 的概率。失败分区（降级 / 归零 / 分解）为全局设置，见下方「费用与概率」。
-        </div>
+        <label className="fs-field">性格描述<textarea value={boss.persona} rows={3} onChange={e => patch({ persona: e.target.value })}/></label>
       </div>
     </div>
-  );
+    <div className="fs-line">
+      <button type="button" className="fs-btn fs-accent" onClick={() => setEditing(true)}>编辑对话预设</button>
+      {bossCount > 1 && <button type="button" className="fs-btn fs-danger" onClick={() => {
+        if (window.confirm(`删除强化师「${boss.name}」及已上传的立绘？`)) removeBoss(boss.id);
+      }}>删除强化师</button>}
+    </div>
+    <div className="fs-fields fs-four">
+      <ForgeNumber label="花费倍率" unit="×" value={boss.costMul} step={0.05} min={0} onChange={costMul => patch({ costMul })} />
+      <ForgeNumber label="成功率加成" unit="%" value={percent(boss.rateAdd)} min={-100} max={100} step={0.1} onChange={v => patch({ rateAdd: v / 100 })}/>
+      <ForgeNumber label="显示偏差" unit="%" value={percent(boss.displayLie)} min={-100} max={100} step={0.1} onChange={v => patch({ displayLie: v / 100 })}/>
+      <ForgeNumber label="暴击跳级率" unit="%" value={percent(boss.critJump)} min={0} max={100} step={0.1} onChange={v => patch({ critJump: v / 100 })}/>
+    </div>
+    <p>成功率加成直接影响判定。显示偏差仅改变报价时显示的成功率。暴击会在成功后额外提升 1 级。</p>
+    <details>
+      <summary>分阶段立绘</summary>
+      <label className="fs-field">立绘文件夹名<input value={boss.portraitFolder ?? ''}
+        onChange={e => patch({ portraitFolder: e.target.value.trim() || undefined })} placeholder="留空使用上传的立绘" /></label>
+      <p>本地构建时，将图片放入「图片 / 文件夹名 / 阶段1」至「阶段4」。强化等级每达到 +4、+7、+10，切换到下一阶段。</p>
+    </details>
+    {editing && <BanterPresetModal boss={boss} onClose={() => setEditing(false)} />}
+  </div>;
 }
 
-/* 老板对话预设·模态编辑器（不占卡片空间，点击弹出独立编辑界面）*/
 function BanterPresetModal({ boss, onClose }: { boss: BossDef; onClose: () => void }) {
   const upsertBoss = useEnhance((s) => s.upsertBoss);
   const [text, setText] = useState(boss.banterPreset ?? '');
@@ -108,14 +85,14 @@ function BanterPresetModal({ boss, onClose }: { boss: BossDef; onClose: () => vo
           <span className="text-base">✎</span>
           <div className="flex-1 min-w-0">
             <div data-sheet-title="" className="text-sm font-bold text-slate-100 truncate">{boss.name} · 对话预设</div>
-            <div className="text-[11px] font-mono text-dim/50">设计该强化师「点立绘吐槽」时的说话风格</div>
+            <div className="text-[11px] font-mono text-dim">点击立绘时，强化师会按此风格回应</div>
           </div>
           <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg">✕</button>
         </header>
         <div className="p-4 flex-1 overflow-y-auto space-y-2">
           <p className="text-[12px] text-dim/60 leading-relaxed">
-            写这个老板的说话风格 / 人设 / 语气。可写<strong>分阶段</strong>（强化 +0~3=阶段1 / +4~6=2 / +7~9=3 / +10+=4，系统每次会告诉它当前第几阶段）。
-            留空则回退「性格描述 + 内置默认阶段语气」。系统已自动注入当前强化实况（连败 / 成功 / 花费 / 垫子计数 / 装备），不必在预设里重复。
+            可按强化阶段分别设置语气。第 1 至 4 阶段依次对应 +0 至 +3、+4 至 +6、+7 至 +9、+10 及以上。
+            留空则沿用性格描述和默认语气。当前装备、花费和成败记录会自动提供。
           </p>
           <textarea value={text} onChange={(e) => setText(e.target.value)} rows={14}
             placeholder={'例：\n你是XX本人——（性格/口吻）。随强化进度：\n· 阶段1：…\n· 阶段2：…\n· 阶段3：…\n· 阶段4：…'}
@@ -132,150 +109,140 @@ function BanterPresetModal({ boss, onClose }: { boss: BossDef; onClose: () => vo
   );
 }
 
-export default function EnhanceManager() {
-  const settings   = useEnhance((s) => s.settings);
-  const setSettings = useEnhance((s) => s.setSettings);
-  const upsertBoss = useEnhance((s) => s.upsertBoss);
-  const resetBosses = useEnhance((s) => s.resetBosses);
-  const tables     = useEnhance((s) => s.settings.tables);
-  const setTables  = useEnhance((s) => s.setTables);
-  const resetTables = useEnhance((s) => s.resetTables);
-  const pity       = useEnhance((s) => s.pity);
-  const setPity    = useEnhance((s) => s.setPity);
-
-  const enhanceApi = useEnhance((s) => s.enhanceApi);
-  const useShared  = useEnhance((s) => s.enhanceUseSharedApi);
-
-  // 读数：吐槽/收尾**实际**会调用的接口（与 App 里收尾/吐槽 resolveApiChain('enhance', …) 完全一致）。
-  // 订阅 apiRoutes/apiLibrary，路由选择器一改就刷新——让你不用翻后台就能看到真正生效的模型。
-  const _routes = useSettings((s) => s.apiRoutes);
-  const _lib = useSettings((s) => s.apiLibrary);
-  const _textApi = useSettings((s) => s.textApi);
-  const _mainApi = useSettings((s) => s.api);
-  const _textShared = useSettings((s) => s.textUseSharedApi);
-  const effChain = resolveFeatureApiChain('enhance', useShared, enhanceApi, {
-    apiRoutes: _routes, apiLibrary: _lib, textUseSharedApi: _textShared, api: _mainApi, textApi: _textApi,
-  });
-  const effModel = effChain[0]?.modelId || '（未配置）';
-  const effHost = (() => { const u = effChain[0]?.baseUrl; if (!u) return ''; try { return new URL(u).host; } catch { return u; } })();
-
-  const [editId, setEditId] = useState<string | null>(null);
-
-  useEffect(() => { hydrateEnhancePortraits(); }, []);
-
-  const addBoss = () => {
-    const id = `boss_${Date.now()}`;
-    upsertBoss({ id, name: '新强化师', gender: '女', persona: '', costMul: 1, rateAdd: 0, displayLie: 0, critJump: 0 });
-  };
-
-  const setBaseAt = (i: number, v: number) => {
-    const base = [...tables.base];
-    base[i] = Math.max(0, Math.min(1, v / 100));
-    setTables({ base });
-  };
-
-  return (
-    <div className="max-w-3xl mx-auto space-y-5">
-      <div>
-        <h3 className="text-lg font-bold text-slate-100">装备强化系统</h3>
-        <p className="text-[13px] text-dim/60 mt-1 leading-relaxed">
-          仅乐园内（轮回乐园/专属房间）可用。强化等级 +0~+{MAX_ENHANCE}，越高成功率越低；+0~+6 失败概率降级，+7 起失败损毁装备。
-          垫子计数仅在<strong>爆装</strong>后累加，满 10 下次必成。在此配置强化师（看板娘）与费用率表。
-          <br />立绘可<strong>分阶段</strong>：把图放进仓库根 <code className="text-amber-300/80">图片/&lt;老板名&gt;/阶段1~4/</code>，强化 +1~3 用阶段1、+4~6 阶段2、+7~9 阶段3、+10 及以上阶段4，每次强化随机换一张（build/启动时自动同步，空阶段就近回退）。
-        </p>
+function OddsPreview({ boss }: { boss: BossDef }) {
+  const [level, setLevel] = useState(7);
+  const [amulet, setAmulet] = useState(false);
+  const [protect, setProtect] = useState(false);
+  const tables = useEnhance(s => s.settings.tables);
+  const pity = useEnhance(s => s.pity);
+  const odds = enhancementOdds(level, boss, { pity, useAmulet: amulet, useProtect: protect }, tables);
+  const price = enhanceCost(level, boss, '蓝', '30', tables)
+    + (odds.useAmulet ? amuletCost(level, tables) : 0) + (odds.useProtect ? protectCost(level, tables) : 0);
+  const failure = { fail: '保留等级', destroy: '装备分解', reset: '强化归零', downgrade: '降低一级' }[odds.failure];
+  return <section className="fs-body">
+    <div className="fs-line"><h3>强化试算</h3><span>蓝色装备 · 评分 30</span></div>
+    <p>使用上方所选强化师和当前保底计数。试算不扣费，也不会改变装备或保底进度。</p>
+    <div className="fs-line">
+      <label className="fs-field">当前等级
+        <select value={level} onChange={e => setLevel(Number(e.target.value))}>
+          {Array.from({ length: MAX_ENHANCE }, (_, n) => <option key={n} value={n}>+{n} → +{n + 1}</option>)}
+        </select>
+      </label>
+      <div className="fs-actions">
+        <button className="fs-btn" type="button" disabled={!odds.amuletGain}
+          aria-pressed={odds.useAmulet} onClick={() => setAmulet(!amulet)}>强化符</button>
+        <button className="fs-btn" type="button" disabled={!odds.canProtect}
+          aria-pressed={odds.useProtect} onClick={() => setProtect(!protect)}>保护石</button>
       </div>
-
-      {/* 启用 + 垫子计数 */}
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-edge bg-panel px-3 py-2.5">
-        <div>
-          <div className="text-sm text-slate-200">启用装备强化</div>
-          <div className="text-[12px] text-dim/55 mt-0.5">关闭后强化所只能查看、不能强化</div>
-        </div>
-        <button onClick={() => setSettings({ enabled: !settings.enabled })}
-          className={`shrink-0 w-9 h-5 rounded-full border transition-colors ${settings.enabled ? 'bg-god/30 border-god/50' : 'bg-void border-edge'}`}>
-          <div className="w-3 h-3 rounded-full bg-white mx-1 transition-all" style={{ transform: settings.enabled ? 'translateX(16px)' : 'none' }} />
-        </button>
-      </div>
-
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-edge bg-panel px-3 py-2.5">
-        <div>
-          <div className="text-sm text-slate-200">当前垫子计数（账号级）</div>
-          <div className="text-[12px] text-dim/55 mt-0.5">爆装攒满 10 触发保底；可手动校准</div>
-        </div>
-        <div className="flex items-center gap-2">
-          <input type="number" min={0} value={pity} onChange={(e) => setPity(Math.max(0, Math.floor(Number(e.target.value) || 0)))} className={`${inputCls} w-16 font-mono text-center`} />
-          <button onClick={() => setPity(0)} className="text-[12px] font-mono py-1 px-2 rounded border border-edge text-dim hover:text-slate-100">清零</button>
-        </div>
-      </div>
-
-      {/* 老板名册 */}
-      <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-sm font-semibold text-slate-200">强化师 / 看板娘（{settings.bosses.length}）</span>
-          <div className="flex items-center gap-2">
-            <button onClick={addBoss} className="text-[12px] font-mono py-1 px-2.5 rounded-lg border border-god/40 text-god hover:bg-god/10">+ 新增</button>
-            <button onClick={resetBosses} className="text-[12px] font-mono py-1 px-2.5 rounded-lg border border-edge text-dim hover:text-slate-100">恢复默认</button>
-          </div>
-        </div>
-        {settings.bosses.map((b) => <BossCard key={b.id} boss={b} onEditPreset={() => setEditId(b.id)} />)}
-      </div>
-
-      {/* 率表 / 费用 */}
-      <div className="space-y-3 rounded-xl border border-edge bg-panel p-3">
-        <div className="flex items-center justify-between">
-          <span className="text-sm font-semibold text-slate-200">费用与概率</span>
-          <button onClick={resetTables} className="text-[12px] font-mono py-1 px-2.5 rounded-lg border border-edge text-dim hover:text-slate-100">恢复默认率表</button>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-          <NumField label="降级下限" value={tables.downgradeFloor} step={1} min={1} onChange={(v) => setTables({ downgradeFloor: Math.max(1, Math.round(v)) })} suffix="+起降级" />
-          <NumField label="归零下限" value={tables.resetFloor} step={1} min={1} onChange={(v) => setTables({ resetFloor: Math.max(1, Math.round(v)) })} suffix="+起归零" />
-          <NumField label="分解下限" value={tables.destroyFloor} step={1} min={1} onChange={(v) => setTables({ destroyFloor: Math.max(1, Math.round(v)) })} suffix="+起爆" />
-          <NumField label="强化费基数" value={tables.costBase} step={50} min={0} onChange={(v) => setTables({ costBase: v })} suffix="🪙" />
-          <NumField label="强化费指数" value={tables.costPow} step={0.1} min={1} onChange={(v) => setTables({ costPow: v })} />
-          <NumField label="保护石基数" value={tables.protectBase} step={100} min={0} onChange={(v) => setTables({ protectBase: v })} suffix="🪙" />
-          <NumField label="保护石指数" value={tables.protectPow} step={0.1} min={1} onChange={(v) => setTables({ protectPow: v })} />
-          <NumField label="强化符基数" value={tables.amuletBase} step={100} min={0} onChange={(v) => setTables({ amuletBase: v })} suffix="🪙" />
-          <NumField label="强化符指数" value={tables.amuletPow} step={0.1} min={1} onChange={(v) => setTables({ amuletPow: v })} />
-          <NumField label="强化符加率" value={Math.round(tables.amuletRateAdd * 100)} step={1} min={0} onChange={(v) => setTables({ amuletRateAdd: Math.max(0, Math.min(1, v / 100)) })} suffix="%" />
-        </div>
-        <details>
-          <summary className="text-[12px] font-mono text-dim/50 cursor-pointer hover:text-slate-200">各等级基础成功率（高级，+L → +L+1，%）</summary>
-          <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5 mt-2">
-            {tables.base.map((r, i) => (
-              <label key={i} className="flex flex-col items-center gap-0.5">
-                <span className="text-[10px] font-mono text-dim/40">+{i}→{i + 1}</span>
-                <input type="number" min={0} max={100} value={Math.round(r * 100)} onChange={(e) => setBaseAt(i, Number(e.target.value))}
-                  className={`${inputCls} w-full text-center font-mono px-1 ${i >= tables.destroyFloor ? 'text-rose-400/90' : i >= tables.resetFloor ? 'text-orange-300/90' : i >= tables.downgradeFloor ? 'text-amber-300/80' : 'text-emerald-300/70'}`} />
-              </label>
-            ))}
-          </div>
-          <div className="text-[10px] font-mono text-dim/35 mt-1">绿=必成 · 琥珀=失败降级 · 橙=失败归零 · 红=失败分解(爆)。</div>
-        </details>
-      </div>
-
-      {/* API */}
-      <div className="space-y-2.5 rounded-xl border border-edge bg-panel p-3">
-        <div className="flex items-center justify-between">
-          <span className="text-sm font-semibold text-slate-200">吐槽 / 收尾 API</span>
-        </div>
-        <ApiRoutePicker routeKey="enhance" />
-        <p className="text-[11px] font-mono text-dim/50">↑ 选用「API 接口库」里集中管理的接口（多选·按优先级轮流调用·失败自动切下一条）。留空则用下方兜底配置。</p>
-        <div className="text-[11.5px] font-mono rounded-lg border border-god/25 bg-god/5 px-2.5 py-1.5 leading-snug">
-          <span className="text-dim/50">✦ 吐槽 / 收尾实际调用：</span>
-          <span className="text-god/90 font-bold">{effModel}</span>
-          {effHost && <span className="text-dim/40"> @ {effHost}</span>}
-          {effChain.length > 1 && <span className="text-dim/40"> (+{effChain.length - 1} 条备用)</span>}
-          <span className="block text-dim/35 mt-0.5">优先级：接口库路由 ＞ 正文 API 兜底（路由选了就以路由为准）</span>
-        </div>
-        <div className="text-[11px] font-mono text-dim/40 leading-snug">
-          用于「点立绘吐槽」和「停止强化后刷新装备词缀」。
-        </div>
-      </div>
-
-      {editId && (() => {
-        const b = settings.bosses.find((x) => x.id === editId);
-        return b ? <BanterPresetModal boss={b} onClose={() => setEditId(null)} /> : null;
-      })()}
     </div>
-  );
+    <div className="fs-stats">
+      <div><span>显示成功率</span><strong>{percent(odds.quotedRate)}%</strong></div>
+      <div><span>实际成功率</span><strong>{percent(odds.rate)}%</strong></div>
+      <div><span>总价 · 乐园币</span><strong>{coinText(price)}</strong></div>
+    </div>
+    <p>{odds.guaranteed ? '已触发保底，本次必成。' : odds.rate === 1 ? '本次必成。' : '失败后果为' + failure + '。'}
+      {!odds.guaranteed && '只有实际生效的强化符和保护石才计费。'}</p>
+  </section>;
+}
+
+function EnhancementTables() {
+  const tables = useEnhance(s => s.settings.tables);
+  const { resetTables, setTables } = useEnhance.getState();
+  return <section className="fs-body">
+    <div className="fs-line">
+      <h3>费用与概率</h3>
+      <button className="fs-btn" type="button" onClick={() => {
+        if (window.confirm('恢复默认费用、失败规则和各级成功率？')) resetTables();
+      }}>恢复默认率表</button>
+    </div>
+    <p>按强化前的等级判断失败后果。分解优先于归零，归零优先于降级。设为 +{MAX_ENHANCE} 即停用该后果。</p>
+    <div className="fs-fields fs-three">
+      <ForgeNumber label="降级起点" value={tables.downgradeFloor} min={1} max={MAX_ENHANCE} onChange={downgradeFloor => setTables({ downgradeFloor })} />
+      <ForgeNumber label="归零起点" value={tables.resetFloor} min={1} max={MAX_ENHANCE} onChange={resetFloor => setTables({ resetFloor })} />
+      <ForgeNumber label="分解起点" value={tables.destroyFloor} min={1} max={MAX_ENHANCE} onChange={destroyFloor => setTables({ destroyFloor })} />
+    </div>
+    <details>
+      <summary>各等级基础成功率</summary>
+      <p>强化师和强化符的加成会在此基础上叠加。</p>
+      <div className="fs-fields fs-four">
+        {tables.base.map((r, i) =>
+          <ForgeNumber key={i} label={`+${i} → +${i + 1}`} value={percent(r)} min={0} max={100} step={0.1} unit="%"
+            onChange={v => {
+              const base = tables.base.slice();
+              base[i] = v / 100;
+              setTables({ base });
+            }} />)}
+      </div>
+    </details>
+    <details>
+      <summary>费用与辅助道具</summary>
+      <p>基数决定初始价格，指数决定费用随等级增长的速度。强化费另受强化师、装备品级和评分影响。</p>
+      <div className="fs-fields fs-pair">
+        <ForgeNumber label="强化费基数" value={tables.costBase} step={50} min={0} onChange={costBase => setTables({ costBase })} />
+        <ForgeNumber label="强化费指数" value={tables.costPow} step={0.05} min={1} onChange={costPow => setTables({ costPow })} />
+        <ForgeNumber label="保护石基数" value={tables.protectBase} step={100} min={0} onChange={protectBase => setTables({ protectBase })} />
+        <ForgeNumber label="保护石指数" value={tables.protectPow} step={0.05} min={1} onChange={protectPow => setTables({ protectPow })} />
+        <ForgeNumber label="强化符基数" value={tables.amuletBase} step={100} min={0} onChange={amuletBase => setTables({ amuletBase })} />
+        <ForgeNumber label="强化符指数" value={tables.amuletPow} step={0.05} min={1} onChange={amuletPow => setTables({ amuletPow })} />
+        <ForgeNumber label="强化符成功率加成" value={percent(tables.amuletRateAdd)} unit="%" min={0} max={100} step={0.1}
+          onChange={v => setTables({ amuletRateAdd: v / 100 })} />
+      </div>
+    </details>
+  </section>;
+}
+
+export default function EnhanceManager() {
+  const settings = useEnhance(s => s.settings);
+  const { setSettings, upsertBoss, resetBosses, setPity } = useEnhance.getState();
+  const pity = useEnhance(s => s.pity);
+  const [editId, setEditId] = useState(settings.selectedBossId);
+  const boss = settings.bosses.find(b => b.id === editId) ?? settings.bosses[0];
+  useEffect(() => { void hydrateEnhancePortraits(); }, []);
+
+  function addBoss() {
+    const id = 'boss_' + Date.now();
+    upsertBoss({ id, name: '新强化师', gender: '', persona: '', costMul: 1, rateAdd: 0, displayLie: 0, critJump: 0 });
+    setEditId(id);
+  }
+
+  return <div className="forge-settings">
+    <ForgeHead id="enhance" title="装备强化" action={
+      <ForgeSwitch label="启用装备强化" checked={settings.enabled} onChange={() => setSettings({ enabled: !settings.enabled })} />
+    }>乐园内可用，最高强化至 +{MAX_ENHANCE}。关闭后仍可查看装备。</ForgeHead>
+    <SharedFeatureApi group="forge" />
+    <section className="fs-body">
+      <div className="fs-line">
+        <h3>强化保底 <small>{pity} / {PITY_THRESHOLD}</small></h3>
+        <button type="button" className="fs-btn" disabled={!pity} onClick={() => setPity(0)}>清零</button>
+      </div>
+      <div className="fs-meter" aria-hidden="true">
+        {Array.from({ length: PITY_THRESHOLD }, (_, i) => <i key={i} data-on={i < pity}/>)}
+      </div>
+      <div className="fs-line">
+        <p>每次强化失败并分解装备后增加 1 点。累计 {PITY_THRESHOLD} 点后，下次强化必成并清零。所有存档共用。</p>
+        <ForgeNumber label="校准计数" value={pity} min={0} max={PITY_THRESHOLD} onChange={setPity} />
+      </div>
+    </section>
+    <section className="fs-body">
+      <div className="fs-line">
+        <h3>强化师 <small>{settings.bosses.length} 位</small></h3>
+        <div className="fs-actions">
+          <button className="fs-btn fs-accent" type="button" onClick={addBoss}>新增强化师</button>
+          <button className="fs-btn" type="button" onClick={() => {
+            if (window.confirm('恢复默认强化师将移除自建强化师，并重置已有强化师的设置。继续吗？')) {
+              resetBosses(); setEditId(DEFAULT_BOSSES[0].id);
+            }
+          }}>恢复默认</button>
+        </div>
+      </div>
+      <label className="fs-field">选择要编辑和试算的强化师
+        <select value={boss?.id || ''} onChange={e => setEditId(e.target.value)}>
+          {settings.bosses.map(b => <option key={b.id} value={b.id}>{b.name || '未命名'}{settings.selectedBossId === b.id ? ' · 使用中' : ''}</option>)}
+        </select>
+      </label>
+      {boss && <BossCard key={boss.id} boss={boss} />}
+    </section>
+    {boss && <OddsPreview boss={boss} />}
+    <EnhancementTables />
+  </div>;
 }

@@ -1,24 +1,25 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSkillTree, type NodeGrants } from '../store/skillTreeStore';
 import { useCharacters } from '../store/characterStore';   // 读主角技能/天赋栏 → 挂到节点
 import { validateTree, autoLayout, defaultCost, attrDeltaText, treeBounds, SKILLTREE_TUNING, clampRanksToMaxRank } from '../systems/skillTree';
 import { TIERS } from '../systems/derivedStats';
 import { ATTR_KEYS, ATTR_LABEL } from '../systems/attrBonus';
-import { useSettings, resolveApiChain } from '../store/settingsStore';
+import { resolveTreeApiChain } from '../store/settingsStore';
 import { buildTreePlan, treePlanRequest, treeDetailRequest, type TreeRequest } from '../systems/treePlan';
 import { apiChatFallback } from '../systems/apiChat';
 import { generationScope, reportGenerationFailure } from '../systems/generationDiagnostics';
 import { parseLastObjectReply } from '../systems/modelJson';
 import { SKILLTREE_STRUCT_PROMPT, SKILLTREE_SKILLS_PROMPT, SKILLTREE_NODES_PROMPT } from '../promptRules';
 import { SkillEditForm, TraitEditForm } from './CharEditForms';
-import ApiRoutePicker from './ApiRoutePicker';
+import SharedFeatureApi from './SharedFeatureApi';
+import { useTreeViewport } from './useTreeViewport';
+import { TreeFeedback, TreeGeneration, TreeRewrite, TreeTemplates, TreeTools } from './TreeManagerControls';
 import TreeCanvas from './TreeCanvas';
 
 /* 技能树编辑器（设置→变量管理→技能树）：可视化加点/连线/自定义技能，单棵树可导出分享。 */
 
 const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-god/50';
 const labelCls = 'text-[11px] font-mono text-dim/50';
-const btnCls = 'px-2.5 py-1 rounded border border-edge text-[12px] font-mono text-dim hover:text-slate-200 hover:border-god/40 transition-colors';
 
 /* 从主角技能/天赋栏拷一条挂到节点：去掉实例字段(id/addedAt)，只留模板字段 */
 function stripInstance(o: any): any { if (!o || typeof o !== 'object') return o; const { id, addedAt, ...rest } = o; return rest; }
@@ -39,7 +40,7 @@ export default function SkillTreeManager() {
   const st = useSkillTree.getState();
   const treeList = Object.values(trees);
 
-  const [editId, setEditId] = useState<string | undefined>(treeList[0]?.id);
+  const [editId, setEditId] = useState<string | undefined>(activeId && trees[activeId] ? activeId : treeList[0]?.id);
   const tree = editId ? trees[editId] : undefined;
   const [selId, setSelId] = useState<string | undefined>(undefined);
   const [connectMode, setConnectMode] = useState(false);
@@ -59,47 +60,27 @@ export default function SkillTreeManager() {
   const [pickIds, setPickIds] = useState<Set<string>>(new Set());   // AI 单独/批量重写：选中的已生成节点 id
   const [nodeReq, setNodeReq] = useState('');                        // 对选中节点的重写要求
   const [nodeBusy, setNodeBusy] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const { scrollRef, zoom, zoomAt, fit } = useTreeViewport(tree, selId);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // 画布平移/缩放（同玩家面板）：拖空白处平移、滚轮以光标为锚缩放；编辑模式用阈值区分「拖动平移」与「空白点击加节点」
-  const scrollRef = useRef<HTMLDivElement>(null);
   const panRef = useRef<{ cx: number; cy: number; sl: number; st: number; active: boolean } | null>(null);
   const didPanRef = useRef(false);
-  const zoomRef = useRef(zoom);   zoomRef.current = zoom;
-  const zoomAnchor = useRef<{ sl: number; st: number; cx: number; cy: number; f: number } | null>(null);
   const [grabbing, setGrabbing] = useState(false);
 
   useEffect(() => { if ((!editId || !trees[editId]) && treeList.length) setEditId(treeList[0].id); }, [treeList.length]); // eslint-disable-line
 
-  // 滚轮缩放（光标锚定，非被动监听以 preventDefault；画布随选树挂载，故依赖 tree?.id 重挂）
+  // 生成过程中持续显示进度，完成后再计时，避免上一条提示提前清空新消息。
+  const flash = setMsg;
   useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const z = zoomRef.current;
-      const nz = Math.min(3, Math.max(0.5, +(z * (e.deltaY < 0 ? 1.12 : 1 / 1.12)).toFixed(3)));
-      if (nz === z) return;
-      const rect = el.getBoundingClientRect();
-      zoomAnchor.current = { sl: el.scrollLeft, st: el.scrollTop, cx: e.clientX - rect.left, cy: e.clientY - rect.top, f: nz / z };
-      zoomRef.current = nz;
-      setZoom(nz);
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [tree?.id]);
-
-  // 缩放后校正滚动位（DOM 已按新 zoom 重排），保持光标下内容点不动
-  useLayoutEffect(() => {
-    const el = scrollRef.current, a = zoomAnchor.current;
-    if (!el || !a) return;
-    el.scrollLeft = (a.sl + a.cx) * a.f - a.cx;
-    el.scrollTop = (a.st + a.cy) * a.f - a.cy;
-    zoomAnchor.current = null;
-  }, [zoom]);
-
-  const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(''), 2500); };
+    if (!msg || nodeBusy || genBusy) return;
+    const id = setTimeout(() => setMsg(''), 6000);
+    return () => clearTimeout(id);
+  }, [msg, nodeBusy, genBusy]);
+  useEffect(() => {
+    setPickIds(new Set()); setNodeReq(''); setConnectMode(false); setConnectFrom(undefined);
+    setGrantForm(null); setCstFormId(null);
+  }, [editId]);
 
   const selNode = tree?.nodes.find((n) => n.id === selId);
 
@@ -110,12 +91,12 @@ export default function SkillTreeManager() {
       branches: [{ id: 'br_1', name: '流派一' }],
       nodes: [], source: 'manual',
     }).tree);
-    st.upsertTree(t); setEditId(t.id); setSelId(undefined); flash('已新建空白树');
+    setValid(null); st.upsertTree(t); setEditId(t.id); setSelId(undefined); flash('已新建空白树');
   };
   const delTree = () => {
     if (!tree) return;
     if (!window.confirm(`删除技能树「${tree.title || tree.profession}」？`)) return;
-    st.removeTree(tree.id);
+    setValid(null); st.removeTree(tree.id);
     const rest = Object.values(useSkillTree.getState().trees);
     setEditId(rest[0]?.id); setSelId(undefined);
   };
@@ -150,11 +131,9 @@ export default function SkillTreeManager() {
   const aiGen = async () => {
     const prof = genProf.trim();
     if (!prof) { flash('先填一个职业名'); return; }
-    const ss = useSettings.getState();
-    const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
-    const chain = resolveApiChain('skilltree', legacy);
+    const chain = resolveTreeApiChain();
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
-      const error = '未配置 AI 接口（设置→综合设置 / 正文生成）';
+      const error = '请先展开本页的共享接口设置，选择可用接口。';
       reportGenerationFailure({ label: '技能树 · 规划结构', stage: '配置', error });
       flash(error); return;
     }
@@ -257,14 +236,12 @@ export default function SkillTreeManager() {
     } finally { setGenBusy(false); }
   };
 
-  // ── AI 单独/批量重写选中节点（与整树生成同 API 路由 skilltree，独立提示词，只改选中节点）──
+  // ── AI 单独/批量重写选中节点（与整树生成共用接口，独立提示词，只改选中节点）──
   const togglePick = (id: string) => setPickIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const callSkilltree = async (sys: string, user: string) => {
-    const ss = useSettings.getState();
-    const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
-    const chain = resolveApiChain('skilltree', legacy);
+    const chain = resolveTreeApiChain();
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) {
-      const error = new Error('未配置 AI 接口（设置→综合设置 / 正文生成）');
+      const error = new Error('请先展开本页的共享接口设置，选择可用接口。');
       reportGenerationFailure({ label: '技能树 · 重写节点', stage: '配置', error });
       throw error;
     }
@@ -279,7 +256,7 @@ export default function SkillTreeManager() {
   const aiGenNodes = async () => {
     if (!tree) return;
     const ids = [...pickIds].filter((id) => tree.nodes.some((n) => n.id === id));
-    if (!ids.length) { flash('先选中要重写的节点（在画布点节点→「节点检视」里点 ＋AI重写）'); return; }
+    if (!ids.length) { flash('先选中要重写的节点，再点击「加入重写」'); return; }
     const req = nodeReq.trim();
     if (!req) { flash('先写一句对这些节点的要求'); return; }
     const rewriteTrace = generationScope('技能树 · 重写节点');
@@ -353,7 +330,7 @@ export default function SkillTreeManager() {
   };
   const onBlankClick = (x: number, y: number) => {
     if (didPanRef.current) { didPanRef.current = false; return; }   // 刚才是拖动平移，不在空白加节点
-    if (!tree) return;
+    if (!tree || connectMode) return;
     const id = st.addNode(tree.id, { x, y, name: '新节点', branch: tree.branches[0]?.id ?? '' });
     if (id) setSelId(id);
   };
@@ -406,109 +383,35 @@ export default function SkillTreeManager() {
   };
 
   return (
-    <div className="max-w-6xl mx-auto">
-      <p className="text-[13px] text-dim/60 mb-3">
-        可视化编辑职业技能树：<b className="text-slate-300">➕ 加节点</b>或<b className="text-slate-300">点击空白处</b>建点，<b className="text-slate-300">拖动</b>移动，开「连线模式」<b className="text-slate-300">点两个节点</b>建前置依赖。节点可挂自定义技能/天赋/属性（技能走完整固定格式）。做好的树可导出 <code className="text-dim">.tree.json</code> 分享给别人。
-      </p>
-
-      {/* 树级控制 */}
-      <div className="flex flex-wrap items-center gap-2 mb-3">
-        <select value={editId ?? ''} onChange={(e) => { setEditId(e.target.value); setSelId(undefined); setPickIds(new Set()); setNodeReq(''); }}
-          className="bg-panel2 border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-god/50">
-          {!treeList.length && <option value="">（无树，点新建）</option>}
-          {treeList.map((t) => <option key={t.id} value={t.id}>{t.title || t.profession}{t.source === 'builtin' ? '（内置）' : ''}{t.id === activeId ? ' ✓生效中' : ''}</option>)}
-        </select>
-        {/* 树名（标题）就近可改——不用再翻到底部「树信息」*/}
-        {tree && <input value={tree.title ?? ''} onChange={(e) => st.updateTreeMeta(tree.id, { title: e.target.value })} placeholder="技能树名字（标题）"
-          className="w-44 bg-panel2 border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-god/50" title="给这棵技能树改名（标题）；下方「树信息」还可改职业名" />}
-        <button onClick={newTree} className={btnCls}>＋ 新建</button>
-        <button onClick={() => fileRef.current?.click()} className={btnCls}>⭳ 导入</button>
-        <button onClick={exportTree} disabled={!tree} className={btnCls}>⭱ 导出</button>
-        <button onClick={delTree} disabled={!tree} className={btnCls + ' hover:!text-blood hover:!border-blood/40'}>🗑 删除</button>
-        <input ref={fileRef} type="file" accept=".json,.tree.json" className="hidden" onChange={importTree} />
-        <div className="ml-auto flex items-center gap-2">
-          <button onClick={doValidate} disabled={!tree} className={btnCls}>✓ 校验</button>
-          {tree && editId === activeId
-            ? <span className="px-3 py-1 rounded border border-lime-500/40 text-lime-300/90 bg-lime-500/10 text-[12px] font-mono">✓ 游戏中生效</span>
-            : <button onClick={setActive} disabled={!tree} className="px-3 py-1 rounded border border-amber-400/70 text-amber-200 bg-amber-500/15 hover:bg-amber-500/25 text-[12px] font-mono animate-pulse" title="当前编辑的这棵还没在游戏里生效——点此让主角改用这棵">⚠ 设为当前树（点了才生效）</button>}
-        </div>
-      </div>
-
-      {/* AI 生成职业树 */}
-      <div className="flex flex-wrap items-center gap-2 mb-3 p-2 rounded-lg border border-fuchsia-600/30 bg-fuchsia-900/10">
-        <span className="text-[12px] font-mono text-fuchsia-300">✨ AI 生成</span>
-        <input value={genProf} onChange={(e) => setGenProf(e.target.value)} placeholder="职业名，如：枪械师 / 元素法师 / 死灵术士"
-          onKeyDown={(e) => { if (e.key === 'Enter' && !genBusy) aiGen(); }}
-          className="flex-1 min-w-[160px] bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-fuchsia-500/50" />
-        {/* 流派数量：= 从中心放射的初始线条数，每条 branch 12~16 节点 */}
-        <label className="flex items-center gap-1 text-[12px] text-dim/70 shrink-0" title="从中心原点放射的流派（初始线）条数（2~12）；每条流派 12~16 个节点">
-          <span className="font-mono text-fuchsia-300/90">流派数</span>
-          <input type="number" min={2} max={12} value={genBranches}
-            onChange={(e) => setGenBranches(e.target.value)}
-            onBlur={() => setGenBranches(String(Math.max(2, Math.min(12, parseInt(genBranches, 10) || 4))))}
-            className="w-14 bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-fuchsia-500/50" />
-          <span className="text-[10px] text-dim/40">条(2~12)·每条≥12节点</span>
+    <div className="tm-manager" data-craft={false}>
+      <TreeTemplates tree={tree} trees={treeList} active={activeId}
+        onSelect={id => { setEditId(id); setSelId(undefined); setValid(null); setMsg(''); }}
+        onTitle={title => tree && st.updateTreeMeta(tree.id, { title })}
+        onNew={newTree} onImport={() => fileRef.current?.click()} onExport={exportTree}
+        onDelete={delTree} onValidate={doValidate} onActivate={setActive} />
+      <input ref={fileRef} type="file" accept=".json,.tree.json" className="hidden" onChange={importTree} />
+      <SharedFeatureApi group="trees" />
+      <TreeGeneration empty={!tree} busy={genBusy} onGenerate={aiGen}
+        profession={genProf} setProfession={setGenProf} branches={genBranches} setBranches={setGenBranches}
+        source={genRef} setSource={setGenRef} description={genDesc} setDescription={setGenDesc}
+        web={webSearch} setWeb={setWebSearch}>
+        <label><input type="checkbox" checked={genTierGate} onChange={e => setGenTierGate(e.target.checked)} />
+          <span>阶位限制<small>越往后要求越高，最高七阶</small></span>
         </label>
-        <input value={genRef} onChange={(e) => setGenRef(e.target.value)} placeholder="参考来源/风格（选填，如：英雄联盟剑圣 / 某小说）"
-          onKeyDown={(e) => { if (e.key === 'Enter' && !genBusy) aiGen(); }}
-          className="flex-1 min-w-[160px] bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-fuchsia-500/50" />
-        {/* 职业描述：主角自述对该职业的理解 / 期望流派 / 气质 → 喂给 AI 定调 */}
-        <textarea value={genDesc} onChange={(e) => setGenDesc(e.target.value)} rows={3}
-          placeholder="职业描述（选填，但强烈建议填）：主角对这个职业的理解、想要的流派方向、招牌能力、气质与背景设定……写得越具体，AI 生成的星图越贴你的设想。"
-          className="w-full bg-void border border-edge rounded px-2 py-1.5 text-[13px] text-slate-200 outline-none focus:border-fuchsia-500/50 resize-y leading-relaxed" />
-        <label className="flex items-center gap-1 text-[12px] text-dim/70 cursor-pointer select-none" title="勾选=越往后的节点要求越高阶位才能点（封顶七阶）；取消=任意阶位都能点，无阶位限制（像副职业树）">
-          <input type="checkbox" checked={genTierGate} onChange={(e) => setGenTierGate(e.target.checked)} className="accent-fuchsia-500" />
-          🔒 阶位限制<span className="text-[10px] text-dim/40">(越后越高·封顶七阶；取消=不限阶位)</span>
+        <label><input type="checkbox" checked={genTrunk} onChange={e => setGenTrunk(e.target.checked)} />
+          <span>主干式<small>{genTrunk ? '先学通用技能，再分流派' : '当前从起点向各流派放射'}</small></span>
         </label>
-        <label className="flex items-center gap-1 text-[12px] text-dim/70 cursor-pointer select-none" title="勾选=树状主干式：先一条通用主干往上学基础/通用技能，再从主干顶端分出各专精流派；取消=四周放射式（默认）">
-          <input type="checkbox" checked={genTrunk} onChange={(e) => setGenTrunk(e.target.checked)} className="accent-fuchsia-500" />
-          🌳 主干式<span className="text-[10px] text-dim/40">(先通用主干再分流派；取消=放射式)</span>
-        </label>
-        <label className="flex items-center gap-1 text-[12px] text-dim/70 cursor-pointer select-none">
-          <input type="checkbox" checked={webSearch} onChange={(e) => setWebSearch(e.target.checked)} className="accent-fuchsia-500" />
-          🌐 联网搜索<span className="text-[10px] text-dim/40">(Google·需接口支持)</span>
-        </label>
-        <button onClick={aiGen} disabled={genBusy}
-          className="px-3 py-1 rounded border border-fuchsia-500/50 text-fuchsia-200 bg-fuchsia-500/10 hover:bg-fuchsia-500/20 text-[12px] font-mono disabled:opacity-50">
-          {genBusy ? '生成中…' : '生成一棵'}
-        </button>
-        <span className="text-[11px] text-dim/40 w-full sm:w-auto">两阶段生成：①先搭结构骨架 ②再逐批【详细】详写技能（每条流派 ≥5 小技能 + ≥2 大技能·全详写）。耗时较长(约 1~2 分钟)，落为新预设可手动改 / 导出分享</span>
-        {/* AI 生成用的接口路由（留空则回退到正文/综合 API）*/}
-        <div className="w-full mt-1">
-          <div className="text-[11px] font-mono text-dim/50 mb-1">AI 接口（从「综合设置 → API 接口库」勾选，留空用正文/综合 API）</div>
-          <ApiRoutePicker routeKey="skilltree" />
-        </div>
-      </div>
-
-      {msg && <div className="mb-2 text-[12px] font-mono text-god">{msg}</div>}
-
-      {!tree ? (
-        <div className="text-center text-dim/40 text-sm py-16 border border-edge/40 rounded-xl">没有技能树。点「新建」从空白开始，或「导入」一个 .tree.json。</div>
-      ) : (
-        <div className="flex gap-4 max-lg:flex-col">
-          {/* 画布 */}
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 mb-2 flex-wrap">
-              <button onClick={addNodeCenter}
-                className="px-2.5 py-1 rounded border border-emerald-500/50 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 text-[12px] font-mono">
-                ➕ 加节点
-              </button>
-              <button onClick={() => { setConnectMode((v) => !v); setConnectFrom(undefined); }}
-                className={`px-2.5 py-1 rounded border text-[12px] font-mono transition-colors ${connectMode ? 'border-sky-500/60 text-sky-300 bg-sky-500/10' : 'border-edge text-dim hover:text-slate-200'}`}>
-                {connectMode ? '🔗 连线模式（点两个节点）' : '🔗 连线模式'}
-              </button>
-              <button onClick={() => st.relayout(tree.id)} className={btnCls}>⊞ 整理布局</button>
-              <div className="flex items-center gap-1 ml-auto">
-                <button onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.2).toFixed(2)))} className="w-7 h-7 rounded border border-edge text-dim hover:text-slate-200 font-mono">－</button>
-                <button onClick={() => setZoom(1)} className="px-2 h-7 rounded border border-edge text-[11px] font-mono text-dim hover:text-slate-200" title="重置缩放">{Math.round(zoom * 100)}%</button>
-                <button onClick={() => setZoom((z) => Math.min(3, +(z + 0.2).toFixed(2)))} className="w-7 h-7 rounded border border-edge text-dim hover:text-slate-200 font-mono">＋</button>
-                <span className="text-[11px] text-dim/40 ml-2">{tree.nodes.length} 节点</span>
-              </div>
-            </div>
+      </TreeGeneration>
+      <TreeFeedback message={msg} valid={valid} busy={genBusy || nodeBusy} />
+      {!tree ? <p className="tm-empty">可新建空白模板，或导入 .tree.json 文件。</p> : (
+        <div className="tm-editor">
+          <div className="tm-map">
+            <TreeTools tree={tree} onAdd={addNodeCenter} onLayout={() => st.relayout(tree.id)}
+              connect={connectMode} from={connectFrom} zoom={zoom} zoomAt={zoomAt} fit={fit}
+              onConnect={() => { setConnectMode(v => !v); setConnectFrom(undefined); }} />
             <div
               ref={scrollRef}
-              className={`border border-edge rounded-xl bg-void/50 overflow-auto p-2 ${grabbing ? 'cursor-grabbing' : 'cursor-grab'}`}
-              style={{ maxHeight: '72vh' }}
+              className="tm-canvas" data-grabbing={grabbing}
               onPointerDown={onCanvasPointerDown}
               onPointerMove={onCanvasPointerMove}
               onPointerUp={endCanvasPan}
@@ -526,54 +429,23 @@ export default function SkillTreeManager() {
                 onNodeMove={(id, x, y) => st.moveNode(tree.id, id, x, y)}
                 onBlankClick={onBlankClick}
                 zoom={zoom}
-                heightVh={66}
               />
             </div>
           </div>
-
-          {/* 侧栏：节点检视 / 树信息 / 流派 */}
-          <div className="w-80 max-lg:w-full shrink-0 space-y-4">
-            {/* ✨ AI 单独/批量重写节点 */}
-            <div className="border border-fuchsia-500/30 rounded-xl p-3 space-y-2 bg-fuchsia-500/[0.03]">
-              <div className="flex items-center justify-between">
-                <span className="text-[12px] font-mono text-fuchsia-300">✨ AI 重写节点 <span className="text-dim/50">（已选 {pickIds.size}）</span></span>
-                {pickIds.size > 0 && <button onClick={() => setPickIds(new Set())} className="text-[11px] font-mono text-dim/50 hover:text-blood">清空</button>}
-              </div>
-              {pickIds.size === 0 ? (
-                <p className="text-[11px] text-dim/45 leading-snug">在画布点已生成的节点，再到下方「节点检视」点 <b className="text-fuchsia-300/80">＋AI重写</b> 把它加进来（可多选）；然后写要求、一次生成。</p>
-              ) : (
-                <div className="flex flex-wrap gap-1">
-                  {[...pickIds].map((id) => {
-                    const nd = tree?.nodes.find((n) => n.id === id);
-                    return (
-                      <span key={id} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-void border border-edge text-[11px] text-slate-300">
-                        {nd?.name ?? id}
-                        <button onClick={() => togglePick(id)} className="text-dim/40 hover:text-blood">✕</button>
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-              <textarea rows={2} className={inputCls + ' resize-y'} placeholder="对选中节点的要求（如：改成火属性爆发流、提高机制密度、把这两个小技能升成大招、改名为…）"
-                value={nodeReq} onChange={(e) => setNodeReq(e.target.value)} />
-              <button onClick={aiGenNodes} disabled={nodeBusy || pickIds.size === 0}
-                className="w-full px-3 py-1.5 rounded bg-fuchsia-600/80 hover:bg-fuchsia-600 disabled:opacity-40 disabled:cursor-not-allowed text-[12px] font-mono text-white transition-colors">
-                {nodeBusy ? '重写中…' : `✨ 重写选中的 ${pickIds.size} 个节点`}
-              </button>
-              <p className="text-[10px] text-dim/35 leading-snug">用与「生成技能树」相同的 API 路由（skilltree），独立提示词，只改这些节点、不动整棵树。</p>
-            </div>
-            {/* 节点检视 */}
-            {selNode ? (
-              <div className="border border-edge rounded-xl p-3 space-y-2">
+          <div className="tm-side">
+            <TreeRewrite key={tree.id} tree={tree} selected={selId} select={id => setSelId(id || undefined)}
+              picks={pickIds} toggle={togglePick} clear={() => setPickIds(new Set())}
+              request={nodeReq} setRequest={setNodeReq} busy={nodeBusy} onRewrite={aiGenNodes} />
+            {selNode && (
+              <div className="tm-node space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-mono text-god">节点检视</span>
-                  <div className="flex items-center gap-2.5">
-                    <button onClick={() => togglePick(selNode.id)}
-                      className={`text-[11px] font-mono transition-colors ${pickIds.has(selNode.id) ? 'text-fuchsia-300' : 'text-dim/50 hover:text-fuchsia-300'}`}>
-                      {pickIds.has(selNode.id) ? '✓ 已加入重写' : '＋AI重写'}</button>
-                    <button onClick={() => { if (tree) { st.removeNode(tree.id, selNode.id); setSelId(undefined); setPickIds((s) => { const n = new Set(s); n.delete(selNode.id); return n; }); } }}
-                      className="text-[11px] font-mono text-dim/50 hover:text-blood">🗑 删除</button>
-                  </div>
+                  <span className="tm-title">节点设置</span>
+                  <button className="tm-danger" onClick={() => {
+                    st.removeNode(tree.id, selNode.id);
+                    setSelId(undefined);
+                    if (pickIds.has(selNode.id)) togglePick(selNode.id);
+                    if (connectFrom === selNode.id) setConnectFrom(undefined);
+                  }}>删除节点</button>
                 </div>
                 <label className="block space-y-0.5"><span className={labelCls}>名称</span>
                   <input className={inputCls} value={selNode.name} onChange={(e) => patchNode({ name: e.target.value })} /></label>
@@ -585,19 +457,19 @@ export default function SkillTreeManager() {
                   <label className="block space-y-0.5"><span className={labelCls}>类型</span>
                     <select className={inputCls} value={selNode.kind}
                       onChange={(e) => { const kind = e.target.value as any; patchNode({ kind, cost: defaultCost(kind) }); }}>
-                      <option value="minor">微星(只属性)</option><option value="medium">中型(子技能)</option><option value="major">核心</option><option value="capstone">终极</option>
+                      <option value="minor">微星（属性）</option><option value="medium">中型（子技能）</option><option value="major">核心</option><option value="capstone">终极</option>
                     </select></label>
                   <label className="block space-y-0.5"><span className={labelCls}>层</span>
                     <input type="number" min={1} className={inputCls} value={selNode.layer} onChange={(e) => patchNode({ layer: Math.max(1, Number(e.target.value) || 1) })} /></label>
                   <label className="block space-y-0.5"><span className={labelCls}>潜能点花费/点</span>
                     <input type="number" min={0} className={inputCls} value={selNode.cost} onChange={(e) => patchNode({ cost: Math.max(0, Number(e.target.value) || 0) })} /></label>
-                  <label className="block space-y-0.5"><span className={labelCls}>可点次数(豆子)</span>
+                  <label className="block space-y-0.5"><span className={labelCls}>可点次数</span>
                     <input type="number" min={1} className={inputCls} value={selNode.maxRank ?? ''} placeholder={`默认${SKILLTREE_TUNING.maxRankDefault}`}
                       title={tree.maxRankOverride ? `本树已统一设为每节点 ${tree.maxRankOverride} 次，这里的单节点设置暂不生效` : '只改这一个节点的豆子数；留空=默认'}
                       onChange={(e) => { const v = Math.floor(Number(e.target.value) || 0); patchNode({ maxRank: v >= 1 ? v : undefined }); }} /></label>
-                  <label className="block space-y-0.5"><span className={labelCls}>累计点数门槛(spentGate)</span>
+                  <label className="block space-y-0.5"><span className={labelCls}>累计点数门槛</span>
                     <input type="number" min={0} className={inputCls} value={selNode.spentGate ?? ''} placeholder="0=无" onChange={(e) => { const v = Math.max(0, Math.floor(Number(e.target.value) || 0)); patchNode({ spentGate: v || undefined }); }} /></label>
-                  <label className="block space-y-0.5 col-span-2"><span className={labelCls}>阶位 gate（手动设该节点所需阶位；留「不限」则生成时按深度自动分配·封顶七阶。生成勾「不加阶位限制」的树则整树不看这里）</span>
+                  <label className="block space-y-0.5 col-span-2"><span className={labelCls}>所需阶位{tree.noTierGate ? '（本树已关闭限制）' : ''}</span>
                     <select className={inputCls} value={selNode.tierGate} onChange={(e) => patchNode({ tierGate: e.target.value })}>
                       <option value="">不限</option>
                       {TIERS.map((t) => <option key={t} value={t}>{t}</option>)}
@@ -623,7 +495,7 @@ export default function SkillTreeManager() {
                   <span className={labelCls}>解锁获得</span>
                   {/* 技能 */}
                   <div className="flex items-center gap-2 text-[12px]">
-                    <span className="text-dim/70">⚡ 技能：</span>
+                    <span className="text-dim/70">技能</span>
                     <span className="text-slate-300 truncate flex-1">{selNode.grants.skill?.name ?? '（无）'}</span>
                     <button onClick={() => setGrantForm(grantForm === 'skill' ? null : 'skill')} className="text-god hover:underline">{selNode.grants.skill ? '编辑' : '添加'}</button>
                     {selNode.grants.skill && <button onClick={() => setGrant({ skill: undefined })} className="text-dim/40 hover:text-blood">清除</button>}
@@ -657,7 +529,7 @@ export default function SkillTreeManager() {
                   )}
                   {/* 天赋 */}
                   <div className="flex items-center gap-2 text-[12px]">
-                    <span className="text-dim/70">✦ 天赋：</span>
+                    <span className="text-dim/70">天赋</span>
                     <span className="text-slate-300 truncate flex-1">{selNode.grants.trait?.name ?? '（无）'}</span>
                     <button onClick={() => setGrantForm(grantForm === 'trait' ? null : 'trait')} className="text-god hover:underline">{selNode.grants.trait ? '编辑' : '添加'}</button>
                     {selNode.grants.trait && <button onClick={() => setGrant({ trait: undefined })} className="text-dim/40 hover:text-blood">清除</button>}
@@ -683,13 +555,13 @@ export default function SkillTreeManager() {
                   )}
                   {/* 每点属性加成（ptAttr，线性等差；普通节点=普通点，sink=真实点） */}
                   <div>
-                    <div className="flex items-center gap-2 text-[12px] text-dim/70 mb-1">
-                      <span>📊 每点属性 {selNode.ptAttr ? <span className="text-sky-300">{attrDeltaText(selNode.ptAttr)}</span> : ''}</span>
+                    <div className="flex flex-wrap items-center gap-2 text-[12px] text-dim/70 mb-1">
+                      <span>每点属性 {selNode.ptAttr ? <span className="text-sky-300">{attrDeltaText(selNode.ptAttr)}</span> : ''}</span>
                       <label className="flex items-center gap-1 ml-auto text-[11px]">
                         <input type="checkbox" checked={!!selNode.realAttr} onChange={(e) => patchNode({ realAttr: e.target.checked })} className="accent-sky-500" />真实属性
                       </label>
                       <label className="flex items-center gap-1 text-[11px]">
-                        <input type="checkbox" checked={!!selNode.sink} onChange={(e) => patchNode({ sink: e.target.checked, maxRank: e.target.checked ? 999 : undefined })} className="accent-fuchsia-500" />无上限sink
+                        <input type="checkbox" checked={!!selNode.sink} onChange={(e) => patchNode({ sink: e.target.checked, maxRank: e.target.checked ? 999 : undefined })} className="accent-fuchsia-500" />无上限
                       </label>
                       <label className="flex items-center gap-1 text-[11px]">
                         <input type="checkbox" checked={!!selNode.socket} onChange={(e) => patchNode({ socket: e.target.checked || undefined })} className="accent-fuchsia-500" />星核位
@@ -707,19 +579,15 @@ export default function SkillTreeManager() {
                   </div>
                 </div>
               </div>
-            ) : (
-              <div className="border border-edge/50 rounded-xl p-3 text-[12px] text-dim/50">点击画布空白处加节点，或点节点查看/编辑。</div>
             )}
 
             {/* 树信息 */}
             <div className="border border-edge rounded-xl p-3 space-y-2">
-              <span className="text-[12px] font-mono text-god">树信息</span>
+              <span className="text-[12px] font-mono text-god">模板设置</span>
               <label className="block space-y-0.5"><span className={labelCls}>职业名（匹配主角职业）</span>
                 <input className={inputCls} value={tree.profession} onChange={(e) => st.updateTreeMeta(tree.id, { profession: e.target.value })} /></label>
-              <label className="block space-y-0.5"><span className={labelCls}>显示标题</span>
-                <input className={inputCls} value={tree.title ?? ''} onChange={(e) => st.updateTreeMeta(tree.id, { title: e.target.value })} /></label>
               {/* 每节点可点次数（豆子数）：统一覆盖各节点的 maxRank；1=点一次就点满 */}
-              <label className="block space-y-0.5"><span className={labelCls}>每节点可点次数（豆子数·统一）</span>
+              <label className="block space-y-0.5"><span className={labelCls}>统一可点次数</span>
                 <select className={inputCls} value={tree.maxRankOverride ?? 0}
                   onChange={(e) => {
                     const v = Number(e.target.value);
@@ -729,25 +597,25 @@ export default function SkillTreeManager() {
                     st.setMaxRankOverride(tree.id, v);
                   }}>
                   <option value={0}>默认（{SKILLTREE_TUNING.maxRankDefault} 次·按节点自带）</option>
-                  <option value={1}>1 次·一点点满（只有一个豆）</option>
+                  <option value={1}>1 次（点亮即满）</option>
                   <option value={2}>2 次</option><option value={3}>3 次</option>
                   <option value={5}>5 次</option><option value={10}>10 次</option>
                 </select></label>
-              <p className="text-[10px] text-dim/35 leading-snug">统一设置优先于下方单个节点的「可点次数」；无尽端点(∞)与免费的中心/星核位不受影响。玩家在技能树面板里也能改。</p>
+              <p className="text-[10px] text-dim/35 leading-snug">统一次数优先于单个节点的设置。无尽端点、免费中心和星核位不受影响。</p>
             </div>
 
             {/* 流派 */}
             <div className="border border-edge rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-mono text-god">流派支</span>
+                <span className="text-[12px] font-mono text-god">流派管理</span>
                 <button onClick={() => st.addBranch(tree.id, '')} className="text-[11px] text-god hover:underline">＋ 加流派</button>
               </div>
               {tree.branches.map((b) => (
                 <div key={b.id} className="flex items-center gap-2">
-                  <input type="color" value={b.color} onChange={(e) => st.updateBranch(tree.id, b.id, { color: e.target.value })}
+                  <input type="color" aria-label={b.name + '颜色'} value={b.color} onChange={(e) => st.updateBranch(tree.id, b.id, { color: e.target.value })}
                     className="w-6 h-6 rounded bg-transparent border border-edge cursor-pointer shrink-0" />
-                  <input className={inputCls} value={b.name} onChange={(e) => st.updateBranch(tree.id, b.id, { name: e.target.value })} />
-                  <button onClick={() => st.removeBranch(tree.id, b.id)} disabled={tree.branches.length <= 1}
+                  <input className={inputCls} aria-label="流派名称" value={b.name} onChange={(e) => st.updateBranch(tree.id, b.id, { name: e.target.value })} />
+                  <button aria-label={'删除流派' + b.name} onClick={() => st.removeBranch(tree.id, b.id)} disabled={tree.branches.length <= 1}
                     className="text-dim/40 hover:text-blood disabled:opacity-30 shrink-0">✕</button>
                 </div>
               ))}
@@ -756,7 +624,7 @@ export default function SkillTreeManager() {
             {/* 星座编辑 */}
             <div className="border border-edge rounded-xl p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-mono text-amber-300">✦ 星座（点亮整组→觉醒奖励）</span>
+                <span className="text-[12px] font-mono text-amber-300">星座奖励</span>
                 <button onClick={() => st.addConstellation(tree.id, { id: `cst_${Date.now().toString(36)}`, name: '新星座', nodeIds: [], reward: { trait: { name: '新觉醒', rarity: 'SS', category: '特殊异能类', effect: '', attrBonus: '' } as any } })}
                   className="text-[11px] text-amber-300 hover:underline">＋ 新建</button>
               </div>
@@ -788,14 +656,6 @@ export default function SkillTreeManager() {
                 </div>
               ))}
             </div>
-
-            {/* 校验结果 */}
-            {valid && (valid.errors.length > 0 || valid.warnings.length > 0) && (
-              <div className="border border-edge rounded-xl p-3 space-y-1">
-                {valid.errors.map((e, i) => <div key={'e' + i} className="text-[12px] text-blood">✕ {e}</div>)}
-                {valid.warnings.map((w, i) => <div key={'w' + i} className="text-[12px] text-amber-400/80">⚠ {w}</div>)}
-              </div>
-            )}
           </div>
         </div>
       )}

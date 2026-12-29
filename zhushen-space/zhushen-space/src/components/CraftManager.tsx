@@ -1,121 +1,139 @@
 import { useRef, useState } from 'react';
 import { useCraft } from '../store/craftStore';
-import { CRAFT_MODES } from '../systems/craftEngine';
-import ApiRoutePicker from './ApiRoutePicker';
+import { CRAFT_MODES, craftCost, gradeName } from '../systems/craftEngine';
+import SharedFeatureApi from './SharedFeatureApi';
+import { coinText, ForgeHead, ForgeNumber } from './ForgeSettings';
 
-/* 合成工坊管理页（设置 → 变量管理 → 🛠合成工坊）：API 路由 + 门类开关 + 手工费 + 合成图鉴世界书。 */
-const card = 'rounded-xl border border-edge bg-panel p-3';
+function CraftBooks() {
+  const books = useCraft(s => s.worldBooks);
+  const file = useRef<HTMLInputElement>(null);
+  const [notice, setNotice] = useState('');
+  const [query, setQuery] = useState('');
+  const [edit, setEdit] = useState<{ book: string; uid: number }>();
+  const store = useCraft.getState();
+  const add = (book: string) => {
+    store.addCraftWbEntry(book);
+    const uid = useCraft.getState().worldBooks.find(b => b.id === book)?.entries.at(-1)?.uid;
+    if (uid !== undefined) { setQuery(''); setEdit({ book, uid }); }
+  };
+  const match = query.trim().toLowerCase();
+  return <section className="fs-body">
+    <div className="fs-line">
+      <h3>合成图鉴</h3>
+      <div className="fs-actions">
+        <button type="button" className="fs-btn fs-accent" onClick={() => file.current?.click()}>导入世界书</button>
+        <input ref={file} type="file" accept=".json" hidden onChange={async e => {
+          const input = e.currentTarget;
+          const f = input.files?.[0];
+          input.value = '';
+          if (!f) return;
+          try {
+            const result = store.importCraftWorldBook(await f.text(), f.name);
+            setNotice(result.message);
+            if (result.ok) setQuery('');
+          } catch { setNotice('文件读取失败，请选择 JSON 格式的世界书。'); }
+        }} />
+        <button type="button" className="fs-btn" onClick={() => {
+          if (!window.confirm('恢复内置图鉴会覆盖对它的修改，其他导入的图鉴将保留。继续吗？')) return;
+          store.resetCraftWorldBooks(); setEdit(undefined); setQuery(''); setNotice('已恢复内置合成图鉴。');
+        }}>恢复内置</button>
+      </div>
+    </div>
+    <p>常驻条目每次合成都会发送。关键词条目仅在命中时发送。点击条目前的标记可停用或启用。</p>
+    {notice && <div className="fs-line fs-result" role="status">{notice}
+      <button className="fs-btn" type="button" onClick={() => setNotice('')}>关闭</button>
+    </div>}
+    <label className="fs-field"><input type="search" aria-label="搜索图鉴条目" placeholder="搜索标题或关键词"
+      value={query} onChange={e => setQuery(e.target.value)} /></label>
+    {books.map(b => {
+      const entries = b.entries.filter(e => !match || [e.comment, ...e.key].join(' ').toLowerCase().includes(match));
+      return <div key={b.id} className="fs-rule">
+        <div className="fs-line">
+          <h4>{b.name} <small>{b.entries.filter(e => e.enabled).length} / {b.entries.length}{b.builtin && ' · 内置'}</small></h4>
+          <div className="fs-actions">
+            <button className="fs-btn" type="button" aria-pressed={b.enabled} onClick={() => store.toggleCraftWorldBook(b.id)}>
+              {b.enabled ? '已启用' : '已停用'}
+            </button>
+            <button className="fs-btn" type="button" onClick={() => add(b.id)}>新增条目</button>
+            {!b.builtin && <button className="fs-btn fs-danger" type="button" onClick={() => {
+              if (window.confirm(`删除「${b.name}」及全部条目？`)) store.removeCraftWorldBook(b.id);
+            }}>删除图鉴</button>}
+          </div>
+        </div>
+        {!entries.length && <p>{match ? '此图鉴没有匹配条目。' : '图鉴中还没有条目。'}</p>}
+        {entries.map(e => {
+          const active = edit?.book === b.id && edit.uid === e.uid;
+          const update = (changes: Partial<typeof e>) => store.updateCraftWbEntry(b.id, e.uid, changes);
+          return <div key={e.uid} className="fs-entry">
+            <div className="fs-entry-row">
+              <button type="button" className="fs-btn" data-kind={e.constant ? 'constant' : 'keyword'}
+                aria-label={`启用条目 ${e.comment || e.uid}`} aria-pressed={e.enabled}
+                onClick={() => store.toggleCraftWbEntry(b.id, e.uid)}>{e.enabled ? e.constant ? '常驻' : '关键词' : '停用'}</button>
+              <button type="button" className="fs-entry-title" aria-expanded={active}
+                onClick={() => setEdit(active ? undefined : { book: b.id, uid: e.uid })}>
+                <span>{e.comment || '无标题'}</span><small>{active ? '收起' : '编辑'}</small>
+              </button>
+            </div>
+            {active && <div className="fs-edit">
+              <label className="fs-field">标题<input value={e.comment} onChange={ev => update({ comment: ev.target.value })}/></label>
+              <label className="fs-field">关键词（逗号分隔，留空则常驻）
+                <input defaultValue={e.key.join(', ')} onChange={ev => {
+                  const key = ev.target.value.split(/[,，]/).map(x => x.trim()).filter(Boolean);
+                  update({ key, constant: !key.length, selective: !!key.length });
+                }}/>
+              </label>
+              <label className="fs-field">内容<textarea value={e.content} rows={5} onChange={ev => update({ content: ev.target.value })}/></label>
+              <div className="fs-line">
+                <button type="button" className="fs-btn fs-danger" onClick={() => {
+                  if (window.confirm(`删除条目「${e.comment || e.uid}」？`)) {
+                    store.removeCraftWbEntry(b.id, e.uid); setEdit(undefined);
+                  }
+                }}>删除条目</button>
+                <button type="button" className="fs-btn fs-accent" onClick={() => setEdit(undefined)}>完成</button>
+              </div>
+            </div>}
+          </div>;
+        })}
+      </div>;
+    })}
+  </section>;
+}
 
 export default function CraftManager() {
-  const config = useCraft((s) => s.config);
-  const worldBooks = useCraft((s) => s.worldBooks);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [msg, setMsg] = useState('');
-  const [editing, setEditing] = useState<{ bookId: string; uid: number } | null>(null);
-
-  const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(''), 3000); };
-
-  return (
-    <div className="space-y-4 text-slate-200">
-      <div>
-        <h3 className="text-base font-bold text-slate-100 flex items-center gap-2">🛠 合成工坊</h3>
-        <p className="text-[12px] text-dim/60 mt-1 leading-relaxed">全世界可用。玩家选门类 → 投料 + 倾向 → 前端掷品质档并锁品级上限 → AI 在护栏内生成产物（可重新生成/撤销，确认才消耗材料入库）。</p>
+  const config = useCraft(s => s.config);
+  const { setConfig, toggleMode } = useCraft.getState();
+  const count = CRAFT_MODES.filter(m => config.enabledModes[m.id] !== false).length;
+  return <div className="forge-settings">
+    <ForgeHead id="craft" title="合成工坊">在任意世界合成。开炉时收取手工费，确认产物后才扣除材料。</ForgeHead>
+    <SharedFeatureApi group="forge" />
+    <section className="fs-body">
+      <div className="fs-line">
+        <h3>开放门类 <small>{count} / {CRAFT_MODES.length}</small></h3>
+        <button type="button" className="fs-btn" disabled={count === CRAFT_MODES.length}
+          onClick={() => setConfig({ enabledModes: Object.fromEntries(CRAFT_MODES.map(m => [m.id, true])) })}>全部开启</button>
       </div>
-
-      {/* API 路由 */}
-      <div className={card}>
-        <div className="text-[13px] font-semibold text-slate-100 mb-2">合成生成 · API 接口</div>
-        <ApiRoutePicker routeKey="craft" />
-        <div className="mt-2 text-[11px] text-dim/70 leading-relaxed">
-          从「综合设置 → API 接口库」勾选接口走<b className="text-god/70">集成路由</b>（多选按优先级轮流、失败自动 fallback）。<b className="text-god/70">不配置则默认复用正文 API</b>。用于合成工坊产物生成（runCraftPhase）。
-        </div>
+      <p>{count ? '关闭的门类将从工坊隐藏。' : '所有门类均已关闭，请至少开启一项才能合成。'}</p>
+      <div className="fs-modes">
+        {CRAFT_MODES.map(m => <button type="button" key={m.id} aria-pressed={config.enabledModes[m.id] !== false}
+          title={m.blurb} onClick={() => toggleMode(m.id)}><i />{m.name}</button>)}
       </div>
-
-      {/* 门类开关 */}
-      <div className={card}>
-        <div className="text-[13px] font-semibold text-slate-100 mb-2">门类开关（关掉的门类不在面板显示）</div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-          {CRAFT_MODES.map((m) => {
-            const on = config.enabledModes[m.id] !== false;
-            return (
-              <button key={m.id} onClick={() => useCraft.getState().toggleMode(m.id)}
-                className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[12px] text-left transition-colors ${on ? 'border-god/50 bg-god/10 text-god' : 'border-edge text-dim/50'}`}>
-                <span>{m.icon}</span><span className="truncate">{m.name}</span>
-                <span className="ml-auto text-[10px]">{on ? '开' : '关'}</span>
-              </button>
-            );
-          })}
-        </div>
+    </section>
+    <section className="fs-body">
+      <h3>开炉费用</h3>
+      <div className="fs-fields">
+        <ForgeNumber label="手工费倍率" value={config.costMul} min={0} max={10} step={0.1} unit="×"
+          onChange={costMul => setConfig({ costMul })} />
+        <label className="fs-field">匠灵名<input value={config.craftsmanName} onChange={e => setConfig({ craftsmanName: e.target.value })} /></label>
       </div>
-
-      {/* 调参 */}
-      <div className={`${card} space-y-3`}>
-        <div className="text-[13px] font-semibold text-slate-100">调参</div>
-        <label className="flex items-center justify-between gap-3 text-[12px]">
-          <span>手工费系数（0 = 免费；高档锚定公允价表，开炉即收、撤销不退）</span>
-          <input type="number" min={0} max={10} step={0.1} value={config.costMul}
-            onChange={(e) => useCraft.getState().setConfig({ costMul: Math.max(0, Number(e.target.value) || 0) })}
-            className="w-20 bg-panel2 border border-edge rounded px-2 py-1 text-right text-slate-200 outline-none focus:border-god/40" />
-        </label>
-        <label className="flex items-center justify-between gap-3 text-[12px]">
-          <span>匠灵名（风味）</span>
-          <input value={config.craftsmanName}
-            onChange={(e) => useCraft.getState().setConfig({ craftsmanName: e.target.value })}
-            className="w-40 bg-panel2 border border-edge rounded px-2 py-1 text-slate-200 outline-none focus:border-god/40" />
-        </label>
+      <p>手工费按投入材料的最高品级计算。倍率设为 0 可免费开炉，撤销合成不退费。</p>
+      <div className="fs-stats">
+        {[1, 4, 8].map(i => {
+          const gradeDesc = gradeName(i);
+          const fee = craftCost([{ itemId: 'preview', name: '', qty: 1, gradeDesc }], config.costMul);
+          return <div key={i}><span>{gradeDesc} · 乐园币</span><strong>{coinText(fee)}</strong></div>;
+        })}
       </div>
-
-      {/* 合成图鉴世界书 */}
-      <div className={`${card} space-y-2`}>
-        <div className="flex items-center justify-between">
-          <div className="text-[13px] font-semibold text-slate-100">📖 合成图鉴（世界书）</div>
-          <div className="flex gap-2 text-[11px]">
-            <button onClick={() => fileRef.current?.click()} className="text-god/80 hover:text-god">＋导入</button>
-            <button onClick={() => { useCraft.getState().resetCraftWorldBooks(); flash('已恢复内置合成图鉴'); }} className="text-dim/60 hover:text-slate-200">恢复内置</button>
-          </div>
-        </div>
-        <div className="text-[11px] text-dim/60 leading-relaxed">蓝灯🔵常驻注入（守恒/格式/失败/命名）；绿灯🟢按门类关键词命中注入（各门类工艺）。注入在 CRAFT_RULE 之后。</div>
-        <input ref={fileRef} type="file" accept=".json" className="hidden" onChange={(e) => {
-          const f = e.target.files?.[0]; if (!f) return;
-          const rd = new FileReader();
-          rd.onload = () => { const r = useCraft.getState().importCraftWorldBook(String(rd.result), f.name); flash(r.message); };
-          rd.readAsText(f); e.target.value = '';
-        }} />
-        {worldBooks.map((b) => (
-          <div key={b.id} className="rounded-lg border border-edge/70 bg-panel2/40 p-2 space-y-1">
-            <div className="flex items-center gap-2">
-              <button onClick={() => useCraft.getState().toggleCraftWorldBook(b.id)} className={`text-[11px] px-1.5 py-0.5 rounded border ${b.enabled ? 'border-emerald-500/40 text-emerald-300' : 'border-edge text-dim/50'}`}>{b.enabled ? '启用' : '停用'}</button>
-              <span className="text-[13px] text-slate-100 truncate flex-1">{b.name}{b.builtin && <span className="text-[10px] text-dim/40 ml-1">内置</span>}</span>
-              <button onClick={() => useCraft.getState().addCraftWbEntry(b.id)} className="text-[11px] text-god/70 hover:text-god">＋条目</button>
-              {!b.builtin && <button onClick={() => useCraft.getState().removeCraftWorldBook(b.id)} className="text-[11px] text-dim/50 hover:text-blood">删本</button>}
-            </div>
-            <div className="space-y-1">
-              {b.entries.map((e) => (
-                <div key={e.uid} className="text-[12px]">
-                  <div className="flex items-center gap-2">
-                    <button onClick={() => useCraft.getState().toggleCraftWbEntry(b.id, e.uid)} title={e.constant ? '蓝灯·常驻' : '绿灯·关键词'} className="shrink-0">{e.enabled ? (e.constant ? '🔵' : '🟢') : '⚪'}</button>
-                    <span className={`truncate flex-1 ${e.enabled ? 'text-slate-200' : 'text-dim/40'}`}>{e.comment || '(无标题)'}</span>
-                    <button onClick={() => setEditing(editing?.uid === e.uid && editing.bookId === b.id ? null : { bookId: b.id, uid: e.uid })} className="text-[11px] text-dim/60 hover:text-god shrink-0">{editing?.uid === e.uid && editing.bookId === b.id ? '收起' : '编辑'}</button>
-                    <button onClick={() => useCraft.getState().removeCraftWbEntry(b.id, e.uid)} className="text-[11px] text-dim/40 hover:text-blood shrink-0">✕</button>
-                  </div>
-                  {editing?.uid === e.uid && editing.bookId === b.id && (
-                    <div className="mt-1 space-y-1 pl-5">
-                      <input value={e.comment} onChange={(ev) => useCraft.getState().updateCraftWbEntry(b.id, e.uid, { comment: ev.target.value })}
-                        placeholder="标题" className="w-full bg-panel2 border border-edge rounded px-2 py-1 text-[12px] outline-none focus:border-god/40" />
-                      <input value={e.key.join(', ')} onChange={(ev) => { const key = ev.target.value.split(/[,，]/).map((x) => x.trim()).filter(Boolean); useCraft.getState().updateCraftWbEntry(b.id, e.uid, { key, constant: key.length === 0, selective: key.length > 0 }); }}
-                        placeholder="关键词（逗号分隔；留空=🔵常驻）" className="w-full bg-panel2 border border-edge rounded px-2 py-1 text-[12px] outline-none focus:border-god/40" />
-                      <textarea value={e.content} onChange={(ev) => useCraft.getState().updateCraftWbEntry(b.id, e.uid, { content: ev.target.value })}
-                        rows={3} placeholder="内容" className="w-full bg-panel2 border border-edge rounded px-2 py-1 text-[12px] outline-none focus:border-god/40 resize-none" />
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {msg && <div className="text-[12px] text-god/80">{msg}</div>}
-    </div>
-  );
+    </section>
+    <CraftBooks />
+  </div>;
 }

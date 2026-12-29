@@ -3,7 +3,7 @@ import { downloadGlobalConfig, importGlobalConfig } from '../systems/configExpor
 import { jsonFileTypes } from '../platform/downloadFile';
 import { useSnapshots } from '../store/snapshotStore';
 import { useSettings, type WorldDetailInjectConfig } from '../store/settingsStore';
-import { managerPages, type ManagerPage } from './SettingsManagerPage';
+import { managerKeywords, managerPages, type ManagerPage } from './SettingsManagerPage';
 import { navigationGlyphs as icons } from './navigationGlyphs';
 import GameGlyph from './GameGlyph';
 import VariableBridge from './VariableBridge';
@@ -33,22 +33,24 @@ const modules = {
   'combat-manager': [icons.combatSetup, '回合制战斗与结算预设'],
   'arena-manager': [icons.arena, '阶位榜单、挑战与奖励'],
   'enhance-manager': [icons.equip, '强化等级、保底与看板娘'],
+  'skill-upgrade-manager': ['M5 12l7-7 7 7M5 19l7-7 7 7', '升级费用、支付与融合'],
   'skilltree-manager': [icons.skillTree, '职业树、节点与模板'],
   'subprof-manager': [icons.subProf, '配方星图与 AI 生成'],
   'craft-manager': [icons.craft, '投料、合成倾向与图鉴'],
   'joy-manager': ['M12 21 4 13C-2 7 6 0 12 6c6-6 14 1 8 7Z', '看板娘、情欲值与阶段'],
 } satisfies Record<Page, [string | undefined, string]>;
 
-const groups: { title: string; pages: Page[] }[] = [
+const groups: { title: string; pages: Page[]; shared?: boolean }[] = [
   { title: '演化系统', pages: [
     'player-manager', 'npc-manager', 'pet-manager', 'item-manager',
     'misc-manager', 'faction-manager', 'territory-manager', 'team-manager', 'cosmos-manager',
   ] },
   { title: '记忆与资料', pages: ['memory-manager', 'novelvec-manager', 'codex-manager'] },
   { title: '社交与玩法', pages: [
-    'channel-manager', 'dice-manager', 'combat-manager', 'arena-manager', 'enhance-manager',
-    'skilltree-manager', 'subprof-manager', 'craft-manager', 'joy-manager',
+    'channel-manager', 'dice-manager', 'combat-manager', 'arena-manager', 'joy-manager',
   ] },
+  { title: '技能与副职业', shared: true, pages: ['skilltree-manager', 'subprof-manager'] },
+  { title: '强化与合成', shared: true, pages: ['enhance-manager', 'craft-manager', 'skill-upgrade-manager'] },
 ];
 
 function LineIcon({ d }: { d?: string }) {
@@ -188,9 +190,9 @@ export default function VariableManager({ onOpen }: { onOpen(page: ManagerPage):
   const query = search.trim().toLowerCase();
   const matches = (title: string, content: string) => (!group || group === title) &&
     (!query || (title + ' ' + content).toLowerCase().includes(query));
-  const filtered = groups.map(({ title, pages }) => ({
-    title,
-    pages: pages.filter(page => matches(title, managerPages[page].title + ' ' + modules[page][1])),
+  const filtered = groups.map(({ title, pages, shared }) => ({
+    title, shared,
+    pages: pages.filter(page => matches(title, [managerPages[page].title, modules[page][1], managerKeywords[page]].join(' '))),
   })).filter(section => section.pages.length);
   const visibleTools = tools.filter(item => matches(toolsGroup, item.title + ' ' + item.hint));
   const empty = !filtered.length && !visibleTools.length;
@@ -226,10 +228,10 @@ export default function VariableManager({ onOpen }: { onOpen(page: ManagerPage):
           <button type="button" onClick={() => { setGroup(''); setSearch(''); input.current?.focus(); }}>显示全部</button>
         </div>}
 
-        {filtered.map(({ title, pages }) => (
+        {filtered.map(({ title, pages, shared }) => (
           <section key={title} aria-label={title} className="vm-group">
-            <h3>{title}<span>{pages.length}</span></h3>
-            <div className="vm-grid">
+            <h3>{title}<span>{shared ? '组内共用 API' : pages.length}</span></h3>
+            <div className={shared && pages.length === 2 ? 'vm-grid vm-pair' : 'vm-grid'}>
               {pages.map(page => {
                 const [icon, desc] = modules[page];
                 return (

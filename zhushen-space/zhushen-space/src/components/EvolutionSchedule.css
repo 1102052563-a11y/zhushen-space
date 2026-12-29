@@ -1,0 +1,60 @@
+/* 以面板实际宽度排版，保留设置页原有主题、按键焦点和高对比配色。 */
+.pref-stack.evo-schedule {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 390px), 1fr));
+  overflow-wrap: anywhere;
+}
+.evo-schedule > :is(.evo-picker, .evo-mvu, .pref-schedule) { grid-column: 1 / -1; min-width: 0 }
+.evo-schedule > .pref-card > h3::before {
+  content: "";
+  width: 3px;
+  height: 1em;
+  border-radius: 2px;
+  background: var(--pf-gold);
+}
+.evo-schedule .evo-picker {
+  background-image: linear-gradient(115deg, rgb(var(--c-gold) / .065), transparent 60%);
+  border-color: color-mix(in srgb, var(--pf-gold) 27%, var(--pf-line));
+}
+.evo-picker .pref-history-controls { margin: 12px 0 8px }
+.evo-picker .pref-history-controls > div { min-width: 0; max-width: 540px; gap: 8px }
+.evo-picker .pref-history-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 46px;
+  padding: 6px 3px;
+  font-size: clamp(13px, 2.8vw, 15px);
+  font-weight: 600;
+}
+.evo-picker .pref-history-controls button[aria-pressed=true] {
+  border-color: color-mix(in srgb, var(--pf-accent) 60%, var(--pf-line));
+  box-shadow: inset 0 -2px var(--pf-ring);
+}
+.evo-picker button[aria-expanded]::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.evo-picker button[aria-expanded=true]::after { transform: translateY(2px) rotate(225deg) }
+.evo-schedule .evo-regular > .pref-switch { padding-top: 0 }
+.evo-regular .pref-switch + h3 { border-top: 1px solid var(--pf-line); padding-top: 14px; margin-top: 4px }
+.evo-regular .pref-history-controls > div { min-width: min(236px,100%) }
+.evo-regular .pref-history-controls label { flex: none }
+.evo-regular .pref-history-controls input { width: 66px }
+.evo-schedule .evo-regular p[role=status] { color: var(--pf-accent) }
+.evo-regular details { font-size: 13px; color: var(--pf-dim); line-height: 1.7; margin-top: 6px }
+.evo-regular summary { cursor: pointer; color: var(--pf-ink); padding-block: 5px }
+.evo-shared > p + label { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--pf-line) }
+.evo-shared > label { color: var(--pf-title); cursor: pointer; min-height: 34px }
+.evo-shared input { accent-color: var(--pf-accent) }
+.evo-shared input[type=checkbox] { flex: none; width: 16px; height: 16px }
+.evo-shared .api-field { margin-bottom: 3px; min-width: 0 }
+.evo-shared :is(select,input[type=range]) { width: 100%; max-width: 100% }
+.evo-schedule .pref-frequencies > div:first-child { color: var(--pf-gold) }
+.evo-schedule .pref-frequencies input { min-height: 40px; width: 100%; font-variant-numeric: tabular-nums }
+.evo-schedule .pref-frequencies input:focus { border-color: var(--pf-accent) }

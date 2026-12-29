@@ -8,7 +8,7 @@ import { RecipeActions } from './RecipeActions';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useCharacters, sameProf, type SubProfession, type Recipe } from '../store/characterStore';
-import { useSettings, resolveApiChain } from '../store/settingsStore';
+import { resolveTreeApiChain } from '../store/settingsStore';
 import { apiChatFallback } from '../systems/apiChat';
 import { parseLastObjectReply } from '../systems/modelJson';
 import { SUBPROF_QUALIA_PROMPT } from '../promptRules';
@@ -107,10 +107,8 @@ export default function SubProfessionPanel({ onClose }: { onClose: () => void })
   const aiQualia = async () => {
     if (!tree || !selNode || !learned || qualiaBusy || !selChk?.ok) return;
     const owner = useCharacters.getState().characters.B1;
-    const ss = useSettings.getState();
-    const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
-    const chain = resolveApiChain('subproftree', legacy);
-    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { setMsg('未配置 AI 接口（设置→副职业设置 / 综合设置）'); setTimeout(() => setMsg(''), 3000); return; }
+    const chain = resolveTreeApiChain();
+    if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { setMsg('请在「变量管理 → 副职业设置」选择共用接口，或配置正文接口。'); setTimeout(() => setMsg(''), 3000); return; }
     const cur = learned;
     setConfirmQid(undefined); setQualiaBusy(selNode.id); setMsg(recipeLabel + '质变中…');
     try {

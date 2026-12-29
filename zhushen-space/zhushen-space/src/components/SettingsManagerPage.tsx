@@ -19,6 +19,7 @@ export const managerPages = {
   'combat-manager': { title: '战斗系统', load: () => import('./CombatManager') },
   'arena-manager': { title: '竞技场', load: () => import('./ArenaManager') },
   'enhance-manager': { title: '装备强化', load: () => import('./EnhanceManager') },
+  'skill-upgrade-manager': { title: '技能强化', load: () => import('./SkillUpgradeManager') },
   'craft-manager': { title: '合成工坊', load: () => import('./CraftManager') },
   'skilltree-manager': { title: '技能树', load: () => import('./SkillTreeManager') },
   'subprof-manager': { title: '副职业设置', load: () => import('./SubProfTreeManager') },
@@ -28,6 +29,13 @@ export const managerPages = {
 } satisfies Record<string, { title: string; load: () => Promise<{ default: ComponentType }> }>;
 
 export type ManagerPage = keyof typeof managerPages;
+export const managerKeywords: Partial<Record<ManagerPage, string>> = {
+  'skilltree-manager': '技能树设置 共用API 共享接口 成长接口',
+  'subprof-manager': '副职业设置 共用API 共享接口 成长接口',
+  'enhance-manager': '装备强化设置 共用API 共享接口 强化接口',
+  'skill-upgrade-manager': '技能强化设置 技能升级 天赋强化 技能融合 天赋融合 共用API 共享接口 强化接口',
+  'craft-manager': '合成工坊设置 共用API 共享接口 强化接口',
+};
 export function isManagerPage(page: string): page is ManagerPage {
   return Object.hasOwn(managerPages, page);
 }

@@ -40,6 +40,10 @@ export interface EnhanceSession {
 
 export interface EnhanceSettings {
   enabled: boolean;
+  // 技能强化偏好与强化所配置一起导出，不写入角色存档；缺省沿用旧版行为。
+  skillPayment?: 'points' | 'coin';
+  skillStartTab?: 'upgrade' | 'fuse';
+  skillConfirm?: boolean;
   bosses: BossDef[];
   tables: EnhanceTables;
   selectedBossId: string;
