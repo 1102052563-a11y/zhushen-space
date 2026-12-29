@@ -1,0 +1,111 @@
+import { useMvuRollFailure } from '../../store/mvuRollFailure';
+import type { ChatMessage } from '../chatMessage';
+import { requestAiRepair } from './aiRepair';
+import { aiRepairInput, type AiRepairInput } from './aiRepairInput';
+import { readMvuEnvelope } from './envelope';
+import { mvuGuardMode, mvuGuardOptions } from './guardMode';
+import { retrySelection } from './moduleRetry';
+import type { MvuBaseline, MvuReroll } from './narrative';
+import { nativePatch, readNativePatch } from './nativePatch';
+import { parseMvuReply } from './protocol';
+import { publicMvuPath } from './publicPaths';
+import { noteMvuFailure } from './settlementDiagnostics';
+import { pathOf } from './settlementGroups';
+import { buildMvuSnapshot } from './snapshot';
+import { snapshotConflict } from './snapshotGuard';
+
+type Floor = NonNullable<ChatMessage['mvu']>;
+type Candidate = Pick<MvuReroll, 'code' | 'selection' | 'repair'>;
+
+// 多个出错组可以合并请求一次。把不属于目标的原操作留在本地，仍用模块重算的身份、路径和顺序校验。
+function repairGroups(floor: Floor, request: AiRepairInput) {
+  const { indices, issues } = request;
+  if (!indices) return;
+  const other = floor.issues!.filter(i => !issues.includes(i));
+  const target = issues.length === 1 ? issues[0] : {
+    ...issues[0], module: '待核对的模块', reason: request.reason, indices,
+  };
+  return retrySelection({ ...floor, issues: [target, ...other] }, 0);
+}
+
+// 能读出原操作时，防止模型通过删除未报错的操作来让整楼通过。格式损坏仍允许修复。
+function checkCoverage(request: AiRepairInput, code: string, separate: boolean) {
+  let original: unknown;
+  try { original = readMvuEnvelope(request.code, separate ? 'separate' : 'joint').patch; }
+  catch { return; }
+  if (!Array.isArray(original)) return;
+  const next = readMvuEnvelope(code, 'separate').patch;
+  if (!Array.isArray(next)) throw Error('修复结果未提供完整的操作数组。');
+  const count = new Map<string, number>();
+  for (const op of next) {
+    const path = publicMvuPath(pathOf(op));
+    count.set(path, (count.get(path) ?? 0) + 1);
+  }
+  const reason = [request.reason, ...request.issues.map(i => i.reason)].join(' ');
+  const flagged = new Set(request.issues.flatMap(i => i.indices ?? []));
+  for (const m of reason.matchAll(/第\s*(\d+)\s*条/g)) flagged.add(Number(m[1]) - 1);
+  original.forEach((op, i) => {
+    const path = publicMvuPath(pathOf(op));
+    if (!path || flagged.has(i) || reason.includes(path)) return;
+    const available = count.get(path);
+    if (!available) throw Error('修复结果遗漏原第 ' + (i + 1) + ' 条操作，请核对后重试。');
+    count.set(path, available - 1);
+  });
+}
+
+function checkWhole(code: string, before: MvuBaseline) {
+  const policy = mvuGuardOptions(true);
+  let count = 0;
+  if (policy.native) {
+    const { patch, errors } = nativePatch(before.data, readNativePatch(code, true));
+    if (errors.length) throw Error(errors[0]);
+    count = patch.operations.length;
+  } else {
+    parseMvuReply(code, before.data, undefined, undefined, { ...policy, separate: true,
+      preview: patch => { count = patch.operations.length; } });
+  }
+  if (!count) throw Error('修复结果没有可写入的操作。');
+}
+
+export function planAiRepair(id: number, floor: Floor, index?: number) {
+  const guard = mvuGuardMode();
+  const { failure, history } = useMvuRollFailure.getState();
+  const selection = aiRepairInput(id, floor, failure, index);
+  if ('error' in selection) throw Error(selection.error);
+  const request = selection;
+  if (request.failedRoll && history && (history.id !== id || history.replayId !== floor.replayId))
+    throw Error('失败记录与本楼不匹配，请重新核对。');
+  const groups = repairGroups(floor, request);
+  const original = floor.code, replayId = floor.replayId, pending = floor.pending;
+  const issues = JSON.stringify(floor.issues);
+  const current = (live?: Floor) => !!live && live.code === original && live.replayId === replayId &&
+    live.pending === pending && JSON.stringify(live.issues) === issues && guard === mvuGuardMode() &&
+    useMvuRollFailure.getState().failure === failure;
+  const scope = request.indices
+    ? '只替换第 ' + request.indices.map(i => i + 1).join('、') + ' 条操作，其他操作沿用原代码。'
+    : '保留本楼正文、选项和配图，只修正变量代码。';
+  const desc = '将把' + (request.failedRoll ? '上次重算失败的' : '本楼的') +
+    ' MVU 代码、对应报错、行动前变量和本轮剧情交给 MVU 接口修复一次，可能产生费用。' + scope +
+    '通过校验后从行动前重放，后续私信、交易和手动改动可能回退。重放前会备份，失败时自动恢复。';
+  async function run(before: MvuBaseline, input: string, narrative: string, signal: AbortSignal,
+    valid: () => boolean): Promise<Candidate | undefined> {
+    const live = buildMvuSnapshot(input);
+    const { code, traceId } = await requestAiRepair(before, input, narrative, request, signal);
+    if (signal.aborted) return;
+    if (!valid()) throw Error('回合或待修复的代码已变化，请重新确认。');
+    const conflict = snapshotConflict(live, buildMvuSnapshot(input));
+    if (conflict) throw Error('请求期间游戏状态发生变化，涉及 ' + conflict);
+    try {
+      if (!groups) {
+        checkWhole(code, before);
+        checkCoverage(request, code, !!request.failedRoll || !!floor.separate);
+      }
+      const result = groups ? groups.combine(code, before.data, mvuGuardOptions(true)) : { code };
+      return { ...result, repair: { original: request.code, reason: request.reason } };
+    } catch (error) {
+      noteMvuFailure(traceId, 'MVU 修复结果未通过校验，已保留原结果。');
+      throw error;
+    }
+  }
+  return { current, desc, run };
+}

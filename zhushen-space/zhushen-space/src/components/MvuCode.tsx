@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMvuRollFailure } from '../store/mvuRollFailure';
 import { useSettings } from '../store/settingsStore';
 import type { ChatMessage } from '../systems/chatMessage';
+import { aiRepairInput } from '../systems/mvu/aiRepairInput';
 import { envelopeProblem, readMvuEnvelope } from '../systems/mvu/envelope';
 import { locateMvuGroupDraft, locateMvuIssue, locationText, type MvuCodeLocation } from '../systems/mvu/locate';
 import { legacySceneFailure, publicMvuOperation, publicMvuText } from '../systems/mvu/publicPaths';
@@ -120,7 +121,7 @@ interface Props {
   latest: boolean;
   result: NonNullable<ChatMessage['mvu']>;
   canUndo?: boolean;
-  onReRoll?: (id: number, issueIndex?: number) => void;
+  onReRoll?: (id: number, issueIndex?: number, action?: 'repair') => void;
   onRefine?: (id: number) => void;
   onRepairMvu?: (id: number) => void;
   onApplyEditedMvu?: (id: number, code: string, issueIndex?: number, replayOriginal?: string) => Promise<{ ok: boolean; message?: string; issues?: MvuIssue[] }>;
@@ -158,24 +159,28 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const shownCode = useMemo(() => open && result.retry ? mergedPreview(code) : code, [open, result.retry, code]);
   const hasCode = !!code.trim();
   const hasApplied = edited && !!result.appliedCode?.trim();
+  const rawIssues = Array.isArray(result.issues) ? result.issues : [];
   const canSupply = !hasCode && !!result.separate && !!result.pending && !result.receipt &&
-    result.issues?.some(item => item?.code === 'MVU-101');
+    rawIssues.some(item => item?.code === 'MVU-101');
   // 一起生成也可能只回正文，与独立更新共用变量重算。
   const canRetryMissing = canSupply || (!result.separate && !hasCode && !!result.pending && !result.receipt &&
-    result.issues?.some(item => item?.code === 'MVU-100'));
+    rawIssues.some(item => item?.code === 'MVU-100'));
   const candidate = canSupply && failure ? failure.code : '';
   const editorSource = code || candidate;
   const pending = typeof result.pending === 'string' ? publicMvuText(result.pending) : '';
   const problem = useMemo(() => pending && !native && !refused ? envelopeProblem(code, !!result.separate, pending) : undefined,
     [pending, native, refused, code, result.separate]);
-  const issues = Array.isArray(result.issues) ? result.issues.flatMap((e, index) => e && typeof e.reason === 'string' &&
+  const issues = rawIssues.flatMap((e, index) => e && typeof e.reason === 'string' &&
     typeof e.code === 'string' && typeof e.module === 'string'
-    ? [{ ...e, index, reason: publicMvuText(e.reason), module: publicMvuText(e.module) }] : []) : [];
+    ? [{ ...e, index, reason: publicMvuText(e.reason), module: publicMvuText(e.module) }] : []);
   // 已列出的失败原因由原行播报，避免插入空的 alert，或重复朗读同一条。
   const pendingIssue = pending && !refused ? issues.find(item => item.reason.includes(pending)) : undefined;
   const extraProblem = problem && !pending.includes(problem) ? problem : '';
   const partial = !pending && !!issues.length;
-  const status = partial ? '部分应用' : !hasCode && !hasApplied ? '无更新块' : pending ? '未应用' : edited ? '已应用 · 人工修正'
+  const aiRepair = result.correction?.kind === 'AI 修复';
+  const aiApplied = aiRepair && result.correction?.accepted;
+  const status = partial ? '部分应用' : !hasCode && !hasApplied ? '无更新块' : pending ? '未应用'
+    : aiApplied ? '已应用 · AI 修复' : edited ? '已应用 · 人工修正'
     : refused && !result.receipt ? '正文拒答'
     : /<JSONPatch>\s*\[\s*\]\s*<\/JSONPatch>\s*<\/UpdateVariable>\s*$/.test(code) ? '已应用 · 无变更' : '已应用';
   const oldNpcFailure = canOperate && !!onRepairMvu && hasCode && !problem &&
@@ -186,16 +191,37 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     : issues.length ? (pending ? '未应用' : '部分应用') + ' · ' + issues.length + ' 项待核对'
     : oldNpcFailure ? '未应用 · 可本地核对' : pending ? '未应用 · 待核对' : refused ? '正文拒答'
     : result.receipt?.checks?.length ? '已应用 · 待核对' : result.receipt?.gaps?.length ? '已应用 · 有缺项'
+    : aiApplied ? status
     : corrected ? '已应用 · 数值修正 ' + corrected + ' 项'
     : edited || result.retry?.manual ? '已应用 · 人工修正'
     : result.receipt?.changes?.length ? '已应用' : status;
   const source = result.separate ? '独立请求' : '随正文生成';
-  const blockReason = mvuBlockReason?.trim() || (!canUndo ? '没有与本楼匹配的重算快照或回退点，无法重 Roll MVU。'
+  // 手动模式会自动打开原文。只在有改动或正在校验时保护草稿。
+  const dirty = editing && draftCode !== (replayDraft?.source ?? editGroup?.source ?? editorSource);
+  const blockReason = mvuBlockReason?.trim() || (dirty || editBusy ? '请先应用或取消正在编辑的 MVU 代码。'
+    : failure?.recoveryIncomplete ? '存档尚未恢复完整，请先读档。'
+    : !canUndo ? '没有与本楼匹配的重算快照或回退点，无法重 Roll MVU。'
     : !onReRoll ? '当前操作结束后可重 Roll MVU。' : '');
   const canPaste = canOperate && !native && !blockReason && !pending && !result.issues?.length &&
     (hasCode || hasApplied) && !!onApplyEditedMvu && !failure?.recoveryIncomplete;
 
-  const firstIssue = result.issues?.find(issue => issue?.level === '拦截') ?? result.issues?.[0] ?? issues[0];
+  const firstIssue = rawIssues.find(issue => issue?.level === '拦截') ?? rawIssues[0] ?? issues[0];
+
+  function repairButton(index?: number) {
+    const group = index !== undefined;
+    const input = aiRepairInput(id, result, failure, index);
+    const reason = blockReason || ('error' in input ? input.error : '');
+    return <button type="button" disabled={!!reason} aria-describedby={blockReason ? hintId : undefined}
+      title={reason || (group ? '让 AI 根据本组报错修复对应操作，保留其他组' : '让 AI 根据报错修复已生成的 MVU 代码，保留正文')}
+      onClick={() => {
+        setEditing(false);
+        onReRoll?.(id, index, 'repair');
+      }}
+      className={'shrink-0 bg-god/5 font-medium text-god hover:bg-god/10 disabled:cursor-not-allowed disabled:opacity-40 ' +
+        (group ? 'min-h-9 rounded border border-god/30 px-2' : 'min-h-10 rounded-r-lg border-l border-edge px-2.5 sm:px-3')}>
+      {group ? 'AI 修复此组' : 'AI 修复'}
+    </button>;
+  }
 
   function locateIn(next: string, issue?: Partial<MvuIssue>, operation?: number) {
     return locateMvuIssue(next, !!result.separate, issue, operation);
@@ -333,20 +359,23 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         {refined.map((text, i) => <li key={i} className="whitespace-pre-wrap py-2 leading-relaxed [overflow-wrap:anywhere]">{text}</li>)}
       </ul>
     </details>}
-    <div className="flex items-center">
+    <div className="flex flex-wrap items-stretch">
       <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
-        className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-3 py-2.5 text-left hover:bg-god/5">
+        className="flex min-w-0 flex-[1_1_8rem] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-3 py-2.5 text-left hover:bg-god/5">
         <span className="whitespace-nowrap font-mono text-god">MVU 代码</span>
         <span className={refused || pending || (!hasCode && !hasApplied) ? 'text-amber-300' : 'text-slate-300'}>{status}</span>
         <span className={latest ? 'ml-auto hidden text-dim sm:inline' : 'ml-auto text-dim'}>{source}</span>
         <span aria-hidden="true" className="text-dim">{open ? '▴' : '▾'}</span>
       </button>
-      {canOperate && <button type="button" disabled={!!blockReason} onClick={() => onReRoll?.(id)}
-        aria-describedby={blockReason ? hintId : undefined}
-        title={blockReason || '保留本轮正文，重新请求 MVU 变量更新'}
-        className="shrink-0 rounded-r-lg border-l border-edge px-3 py-2.5 text-god hover:bg-god/10 disabled:cursor-not-allowed disabled:opacity-40">
-        重 Roll MVU
-      </button>}
+      {canOperate && <div className="ml-auto flex flex-wrap justify-end">
+        <button type="button" disabled={!!blockReason} onClick={() => onReRoll?.(id)}
+          aria-describedby={blockReason ? hintId : undefined}
+          title={blockReason || '保留本轮正文，重新请求 MVU 变量更新'}
+          className="min-h-10 shrink-0 border-l border-edge px-2.5 text-god hover:bg-god/10 disabled:cursor-not-allowed disabled:opacity-40 sm:px-3">
+          重 Roll MVU
+        </button>
+        {repairButton()}
+      </div>}
     </div>
     {(refused || (pending && (extraProblem || !pendingIssue))) && <div role="alert" className="space-y-1 border-t border-gold/20 bg-gold/5 px-3 py-2 leading-relaxed text-gold [overflow-wrap:anywhere]">
       {refused ? <>
@@ -358,11 +387,11 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
       </>}
     </div>}
     {result.correction && <section className="border-t border-edge px-3 py-2 text-dim [overflow-wrap:anywhere]">
-      <p>AI {result.correction.kind} · {result.correction.accepted ? '已通过预检' : '保留原结果'} · 追加请求 1 次</p>
+      <p>{aiRepair ? 'AI 修复' : 'AI ' + result.correction.kind} · {result.correction.accepted ? '已通过预检' : '保留原结果'} · 追加请求 1 次</p>
       <p>{result.correction.reason}</p>
       {!!result.correction.original && <details>
-        <summary className="cursor-pointer py-1 text-god">查看自动{result.correction.kind}前的原始代码</summary>
-        <CodeText code={result.correction.original} label="自动修复前的原始代码" />
+        <summary className="cursor-pointer py-1 text-god">查看{aiRepair ? ' AI 修复' : '自动' + result.correction.kind}前的原始代码</summary>
+        <CodeText code={result.correction.original} label={aiRepair ? 'AI 修复前的原始代码' : '自动修复前的原始代码'} />
       </details>}
     </section>}
     {!!issues.length && <section aria-label="MVU 校验结果" className="border-t border-edge bg-void/25 px-3 py-3">
@@ -388,11 +417,14 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
                   className="min-h-9 rounded border border-gold/35 bg-gold/5 px-2 text-gold hover:bg-gold/10 disabled:opacity-50">
                   定位并修改
                 </button>}
-                {canOperate && !!rows.length && <button type="button" disabled={!!blockReason} title={blockReason || '仅请求这一组的修正代码'}
-                  onClick={() => onReRoll?.(id, item.index)}
-                  className="min-h-9 rounded border border-god/30 bg-god/5 px-2 text-god hover:bg-god/10 disabled:opacity-50">
-                  只重算此组
-                </button>}
+                {canOperate && !!rows.length && <span className="flex flex-wrap items-center gap-1.5">
+                  <button type="button" disabled={!!blockReason} title={blockReason || '仅请求这一组的修正代码'}
+                    onClick={() => onReRoll?.(id, item.index)}
+                    className="min-h-9 rounded border border-god/30 bg-god/5 px-2 text-god hover:bg-god/10 disabled:opacity-50">
+                    只重算此组
+                  </button>
+                  {repairButton(item.index)}
+                </span>}
               </span>
             </div>
             {!!rows.length && <p className="text-dim [overflow-wrap:anywhere]">第 {rows.map(i => i + 1).join('、')} 条</p>}
@@ -476,7 +508,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     </p>}
     {open && <div className="space-y-2 border-t border-edge px-3 py-2">
       {latest && <div className="text-dim sm:hidden">{source}</div>}
-      {hasCode && <CodeText code={shownCode} label={result.retry ? '本次合并代码' : result.correction?.accepted ? 'MVU 自动修正代码' : 'MVU 原始代码'} />}
+      {hasCode && <CodeText code={shownCode} label={result.retry ? '本次合并代码' : aiApplied ? 'AI 修复后的 MVU 代码' : result.correction?.accepted ? 'MVU 自动修正代码' : 'MVU 原始代码'} />}
       {edited && typeof result.appliedCode === 'string' && <details>
         <summary className="cursor-pointer py-1.5 text-gold">查看人工修正后的已应用代码</summary>
         <CodeText code={result.appliedCode} label="人工修正后的已应用 MVU 代码" />

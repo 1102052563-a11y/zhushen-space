@@ -251,10 +251,11 @@ export function createNarrativePublication(ctx: Publication) {
       context: parsed.mvu.context && { ...parsed.mvu.context, storyIndices },
       deferredIssues: reroll.selection?.remaining,
       storyIndices,
-    } : parsed.mvu, !!reroll && !reroll.selection && !parsed.mvu.pending);
+    } : parsed.mvu, !!reroll && !reroll.selection && (!!reroll.repair || !parsed.mvu.pending));
     // 保留原补丁直至候选通过业务校验及事务。失败时仍然只结算一次。
     if (reroll && mvu) {
-      rejected = mvu.plan.pending || (!mvu.native && reroll.selection && changedOutcome(reroll.selection, mvu.issues)) || '';
+      rejected = mvu.plan.pending || ((!mvu.native || reroll.repair) && reroll.selection && changedOutcome(reroll.selection, mvu.issues)) ||
+        (reroll.repair && !reroll.selection && mvu.issues?.[0]?.reason) || '';
       // 新重算已有完整现场。拒绝时直接取回，不能再用行动前数据重放一次旧代码。
       if (rejected && reroll.checkpoint) throw Error(rejected);
       if (rejected) mvu = plan(parsed.mvu!);
@@ -313,7 +314,8 @@ export function createNarrativePublication(ctx: Publication) {
       mvu.issues = [reroll.selection.target, ...reroll.selection.remaining]
         .sort((a, b) => (a.indices?.[0] ?? Infinity) - (b.indices?.[0] ?? Infinity));
     }
-    const correction = !reroll ? parsed.mvu?.correction : undefined;
+    const correction = !reroll ? parsed.mvu?.correction : !rejected && reroll.repair
+      ? { ...reroll.repair, kind: 'AI 修复' as const, accepted: true } : undefined;
     const record = mvu && { ...(correction ? { correction } : {}), replayId: globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + '-' + Math.random().toString(36).slice(2), code: update ?? mvuCode(parsed.text), pending: mvu.plan.pending, separate: update !== undefined,
       ...(mvu.issues?.length ? { issues: mvu.issues } : {}),
       ...(!rejected && reroll?.selection ? { retry: { original: reroll.selection.original, response: reroll.selection.response,
@@ -336,7 +338,8 @@ export function createNarrativePublication(ctx: Publication) {
     if (!rejected && !mvu?.plan.pending && mvu?.issues?.length) {
       const first = mvu.issues[0];
       setGenError('MVU 已应用可用更新，' + mvu.issues.length + ' 项待核对。' + first.code + ' · ' + first.module + ' · ' +
-        first.reason.trimEnd().replace(/。+$/, '') + '。详见「MVU 结算」。' + (correction ? '已请求一次自动' + correction.kind + '。' : '本次处理未追加 AI 请求。'));
+        first.reason.trimEnd().replace(/。+$/, '') + '。详见「MVU 结算」。' + (reroll?.repair ? '所选项已通过 AI 修复。'
+          : correction ? '已请求一次自动' + correction.kind + '。' : '本次处理未追加 AI 请求。'));
     }
     // 诊断/展示回调异常不可阻断已成功提交的关键结算及存档。
     try { onPublished?.(result.content); }

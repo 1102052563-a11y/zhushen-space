@@ -27,14 +27,14 @@ export function emptyVariableResponse(error: unknown, chain: ApiConfig[]) {
 export async function repairVariableOutput(options: {
   endpoint: ApiConfig; messages: Message[]; previous: string; error: string;
   stage: string; instruction: string; continuation: boolean; json: boolean; signal?: AbortSignal;
-  maxTokens?: number; foreground?: boolean;
+  maxTokens?: number; foreground?: boolean; label?: string;
 }) {
   const { endpoint, messages, previous, error, stage, instruction, continuation, json, signal, maxTokens, foreground } = options;
   const empty = !continuation && !previous.trim();
   const format = continuation
     ? '前一份返回达到长度上限。仅返回一个 JSON 对象 {"续写":"从断点紧接的原样后缀"}。字符串按 JSON 规则转义。保留必要空格，不要重复已有字符或重写前缀。闭合所有数组、对象和标签。'
     : instruction;
-  const label = stage + (continuation ? ' · 截断续写' : empty ? ' · 空回复重试' : ' · 格式纠错');
+  const label = options.label ?? stage + (continuation ? ' · 截断续写' : empty ? ' · 空回复重试' : ' · 格式纠错');
   const answer = await apiChatFallback([endpoint], [...messages, {
     role: 'user', content: empty
       ? '上次未收到正式内容。根据上方完整原文和现有变量重新提交本轮变更，不编造交易，不续写剧情。即使无变化也须提交规定的空结果。\n' + format

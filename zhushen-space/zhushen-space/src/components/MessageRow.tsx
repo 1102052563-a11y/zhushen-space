@@ -95,7 +95,7 @@ interface MessageRowProps extends EditProps {
   thinkDisplay: 'hidden' | 'fold' | 'open';
   ttsDlgOpts: { speakable: boolean; npcNames: string[] } | undefined;
   storyImgBusy: boolean;
-  onReRollMvu?: (id: number, issueIndex?: number) => void;
+  onReRollMvu?: (id: number, issueIndex?: number, action?: 'repair') => void;
   onRefineMvu?: (id: number) => void;
   onRepairMvu?: (id: number) => void;
   onApplyEditedMvu?: (id: number, code: string, issueIndex?: number) => Promise<{ ok: boolean; message?: string; issues?: import('../systems/mvu/settlementGroups').MvuIssue[] }>;

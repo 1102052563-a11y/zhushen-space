@@ -74,8 +74,105 @@ function setup(opening?: 'same' | 'edited', selected?: string) {
   expect(send).not.toHaveBeenCalled();
   const confirm = show.mock.calls[0][0]!;
   const again = () => { actions.reRollMvu(6); return show.mock.calls.at(-1)![0]!; };
-  return { state, turns, row, send, restore, error, confirm, restoreOpening, protect, again };
+  const repair = (index?: number) => {
+    show.mockClear();
+    actions.reRollMvu(6, index, 'repair');
+    return show.mock.calls[0]?.[0];
+  };
+  return { state, turns, row, send, restore, error, confirm, restoreOpening, protect, again, repair };
 }
+
+const weatherOp = { op: 'replace', path: '/世界/天气', value: '晴' };
+const hpOp = { op: 'replace', path: '/主角/生命值', value: 8 };
+const invalidHp = { ...hpOp, value: 99999 };
+const goodCode = code.replace('[]', JSON.stringify([weatherOp]));
+
+it('AI 修复使用上次失败代码及同次诊断，开局确认只请求一次，修复前记录跟随重放', async () => {
+  const { repair, row, send, restoreOpening, protect } = setup('same');
+  const failed = { id: row.id, code: goodCode.slice(0, -17), reason: '未找到结束标签' };
+  useMvuRollFailure.setState({ failure: failed });
+  const dialog = repair()!;
+  expect(dialog.title).toBe('AI 修复 MVU');
+  expect(dialog.desc).toContain('上次重算失败');
+  expect(send).not.toHaveBeenCalled();
+  send.mockResolvedValueOnce({ content: goodCode, api: ep });
+  dialog.run();
+  dialog.run();
+  await vi.waitFor(() => expect(restoreOpening).toHaveBeenCalledOnce());
+  expect(send).toHaveBeenCalledOnce();
+  expect(protect).toHaveBeenCalledOnce();
+  const [,messages,options] = send.mock.calls[0];
+  expect(options).toMatchObject({ label: 'MVU · AI 修复', singleAttempt: true });
+  expect(messages.at(-1)!.content).toContain(JSON.stringify(failed.code));
+  expect(messages.at(-1)!.content).toContain(failed.reason);
+  expect(messages.at(-1)!.content).not.toContain(previous);
+  const raw = getResumeFlag(PENDING_REVAR_KEY)!;
+  expect(readRecalculation(raw, 0).mvu?.reroll).toMatchObject({
+    code: goodCode, content: row.content, repair: { original: failed.code, reason: failed.reason },
+  });
+  const damaged = JSON.parse(raw);
+  delete damaged.mvu.reroll.checkpoint;
+  expect(() => readRecalculation(JSON.stringify(damaged), 0)).toThrow('修复记录');
+});
+
+it.each(['全部', '单组', '单组失败后'] as const)('AI 修复仅合并出错项并保留成功项 · %s', async kind => {
+  const wrongWeather = { ...weatherOp, value: false };
+  const original = JSON.stringify([{ op: 'replace', path: '/世界/地点', value: '山顶' }, invalidHp, wrongWeather]);
+  const { row, repair, send, restore } = setup(undefined, original);
+  row.mvu!.issues!.unshift(issue(510, '天气缺少说明', '跳过', [2]));
+  const groupCode = JSON.stringify([{ ...hpOp, value: -1234 }]);
+  if (kind === '单组失败后') useMvuRollFailure.setState({ failure: {
+    id: row.id, code: groupCode, reason: '生命值不能为负数', group: '1',
+  } });
+  const content = JSON.stringify(kind === '全部' ? [hpOp, weatherOp] : [hpOp]);
+  send.mockResolvedValueOnce({ content, api: ep });
+  repair(kind === '单组' ? 1 : undefined)!.run();
+  await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce());
+  const message = send.mock.calls[0][1].at(-1)!.content;
+  expect(message).toContain(JSON.stringify(kind === '单组失败后' ? groupCode : original));
+  const result = readRecalculation(getResumeFlag(PENDING_REVAR_KEY)!, 2).mvu!.reroll!;
+  expect(result.selection?.indices).toEqual(kind === '全部' ? [1, 2] : [1]);
+  expect(result.selection?.remaining).toHaveLength(kind === '全部' ? 0 : 1);
+  expect(result.code).toContain('山顶');
+  expect(result.code).toContain(JSON.stringify(hpOp));
+  expect(result.code).toContain(JSON.stringify(kind === '全部' ? weatherOp : wrongWeather));
+});
+
+it.each(['网络', '空操作', '丢失原操作', '改动其他组', '中断', '楼层变更', '诊断过期', '切换模式'] as const)(
+  'AI 修复失败不启动回退、不修改原楼 · %s', async why => {
+    const grouped = why === '改动其他组';
+    const { row, repair, turns, restore, protect, send, error } = setup(undefined, grouped ? JSON.stringify([weatherOp, invalidHp]) : undefined);
+    if (!grouped) row.mvu!.pending = '主角档案缺少描述';
+    if (why === '丢失原操作') row.mvu!.code = code.replace('[]', JSON.stringify([weatherOp, hpOp]));
+    const old = row.mvu!.code;
+    const dialog = repair()!;
+    if (why === '诊断过期') useMvuRollFailure.setState({ failure: { id: 6, code: goodCode, reason: '另一个错误' } });
+    send.mockImplementationOnce(async () => {
+      if (why === '网络') throw Error('HTTP 502 ' + ep.apiKey);
+      if (why === '中断') turns.stop();
+      if (why === '楼层变更') row.mvu!.replayId = '另一个存档';
+      if (why === '切换模式') useSettings.setState({ mvuGuardMode: 'native' });
+      return { content: why === '空操作' ? code : goodCode, api: ep };
+    });
+    dialog.run();
+    await vi.waitFor(() => expect(turns.busy).toBe(false));
+    expect(send).toHaveBeenCalledTimes(why === '诊断过期' ? 0 : 1);
+    expect(protect).not.toHaveBeenCalled();
+    expect(restore).not.toHaveBeenCalled();
+    expect(error.mock.calls.flat().join()).not.toContain(ep.apiKey);
+    expect(row.mvu!.code).toBe(old);
+    expect(getResumeFlag(PENDING_REVAR_KEY)).toBeNull();
+  });
+
+it('无报错、缺代码和恢复失败时不发起 AI 修复', () => {
+  const { row, repair, send } = setup();
+  expect(repair()).toBeUndefined();
+  row.mvu = { pending: '未收到代码', code: '' };
+  expect(repair()).toBeUndefined();
+  useMvuRollFailure.setState({ failure: { id: 6, reason: '恢复失败', code, recoveryIncomplete: true } });
+  expect(repair()).toBeUndefined();
+  expect(send).not.toHaveBeenCalled();
+});
 
 it('备份写入失败时不动现场，也不激活回退', async () => {
   const { confirm, protect, turns, restore, error } = setup();

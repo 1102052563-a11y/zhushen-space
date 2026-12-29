@@ -17,7 +17,7 @@ export interface ChatMessage {
     appliedCode?: string; edited?: boolean;
     /** 最近一次细化只记录实际新增的说明，原结算代码与重算快照保持原样。 */
     refinement?: { revision: number; checked: number; updates: string[] };
-    correction?: { original: string; kind: '续写' | '纠错'; accepted: boolean; reason: string };
+    correction?: { original: string; kind: '续写' | '纠错' | 'AI 修复'; accepted: boolean; reason: string };
     retry?: { original: string; response: string; indices: number[]; manual?: boolean }; receipt?: MvuReceipt };
   raw?: string;            // 正则前原文（仅与 content 不同才存）：发正文 API 时每楼从 raw 现算 prompt 视图（promptOnly「对AI隐藏」生效、markdownOnly 美化壳不进提示词）；缺省=旧楼层，退化为对 content 只补跑 promptOnly
   think?: string;          // 本楼思维链原文（折叠块显示用·ST Reasoning 同构）：只进显示层，永不进提示词历史/演化/小说导出

@@ -74,6 +74,7 @@ export type MvuBaseline = Pick<ReturnType<typeof buildMvuSnapshot>, 'data' | 'ru
   pendingEnemies?: Record<string, unknown>;
 };
 export type MvuReroll = { code: string; selection?: ModuleRetry; checkpoint?: string;
+  repair?: { original: string; reason: string };
   history?: import('./rerollFeedback').RollHistory } & Pick<ChatMessage, 'content' | 'raw' | 'think' | 'images'>;
 export interface MvuSettlement {
   separate?: boolean;

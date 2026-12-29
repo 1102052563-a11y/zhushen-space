@@ -101,7 +101,12 @@ function readReroll(value: MvuReroll | undefined): MvuReroll | undefined {
     throw Error('MVU 重 Roll 的原楼记录不完整。');
   }
   if (value.checkpoint !== undefined && !validRerollSlot(value.checkpoint)) throw Error('MVU 重算前的备份编号无效。');
+  const repair = value.repair;
+  if (repair !== undefined && (!repair || typeof repair.original !== 'string' || !repair.original.trim() ||
+      typeof repair.reason !== 'string' || !repair.reason.trim() || !value.checkpoint))
+    throw Error('MVU 修复记录与备份不完整。');
   return { code, content, raw, think, images, selection: readRetry(value.selection), checkpoint: value.checkpoint,
+    ...(repair && { repair: { original: repair.original, reason: repair.reason } }),
     history: readRollHistory(value.history) };
 }
 

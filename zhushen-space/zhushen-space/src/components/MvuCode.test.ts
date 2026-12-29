@@ -51,12 +51,84 @@ it('仅末楼可重 Roll，操作忙碌时禁用，缺少更新块也能发起�
   const props = { id: 10, story, result: { code: '' }, latest: true, canUndo: true, onReRoll: vi.fn() };
   const html = renderToStaticMarkup(createElement(MvuCode, props));
   expect(html).toContain('重 Roll MVU');
-  expect(html).not.toContain('disabled=""');
-  expect(renderToStaticMarkup(createElement(MvuCode, { ...props, onReRoll: undefined }))).toContain('disabled=""');
+  expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>重 Roll MVU<\/button>/);
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>AI 修复<\/button>/);
+  expect(renderToStaticMarkup(createElement(MvuCode, { ...props, onReRoll: undefined })))
+    .toMatch(/<button[^>]*disabled=""[^>]*>重 Roll MVU<\/button>/);
   const noUndo = renderToStaticMarkup(createElement(MvuCode, { ...props, canUndo: false }));
-  expect(noUndo).toContain('disabled=""');
+  expect(noUndo).toMatch(/<button[^>]*disabled=""[^>]*>重 Roll MVU<\/button>/);
   expect(noUndo).toContain('没有与本楼匹配的重算快照或回退点，无法重 Roll MVU。');
   expect(render({ code }, false)).not.toContain('重 Roll MVU');
+});
+
+const badCode = code.replace('[]', '[{"op":"replace","path":"/主角/生命值","value":"未知"}]');
+const failed = { code: badCode, separate: true, pending: '主角生命值必须为数字' };
+const repair = (props: Partial<ComponentProps<typeof MvuCode>> = {}) =>
+  renderToStaticMarkup(createElement(MvuCode, {
+    id: 10, story, latest: true, canUndo: true, onReRoll: vi.fn(), result: failed, ...props,
+  }));
+const disabledRepair = /<button[^>]*disabled=""[^>]*>AI 修复<\/button>/;
+
+it('AI 修复紧邻重 Roll，需有可用的代码、对应报错与回退点', () => {
+  const html = repair();
+  expect(html).toMatch(/>重 Roll MVU<\/button><button[^>]*>AI 修复<\/button>/);
+  expect(html).not.toMatch(disabledRepair);
+  expect(repair({ latest: false })).not.toContain('>AI 修复</button>');
+  expect(repair({ story: '抱歉，我无法回应这个请求。' })).not.toContain('>AI 修复</button>');
+  for (const props of [{ canUndo: false }, { onReRoll: undefined }, { mvuBlockReason: '正文已编辑' },
+    { result: { code: badCode } }, { result: { ...failed, code: '' } }]) {
+    expect(repair(props)).toMatch(disabledRepair);
+  }
+});
+
+it('本楼上次重算失败可修复，关闭提示、楼号不符或恢复不完整时不再使用那份代码', () => {
+  const props = { result: { code } };
+  state.failure = { id: 10, code: badCode, reason: failed.pending };
+  expect(repair(props)).not.toMatch(disabledRepair);
+  state.failure.recoveryIncomplete = true;
+  expect(repair(props)).toMatch(disabledRepair);
+  state.failure = { id: 11, code: badCode, reason: failed.pending };
+  expect(repair(props)).toMatch(disabledRepair);
+  state.failure = undefined;
+  expect(repair(props)).toMatch(disabledRepair);
+});
+
+it('不完整的旧档或损坏的分组诊断不会阻断楼层渲染或发起修复', () => {
+  for (const raw of [{ pending: '未应用', separate: true }, { code: badCode, issues: {} },
+    { code: badCode, issues: [null] }, { code: badCode, issues: [{ reason: '格式有误', indices: '1' }] }]) {
+    const html = repair({ result: raw as unknown as ComponentProps<typeof MvuCode>['result'] });
+    expect(html).toMatch(disabledRepair);
+    expect(html).not.toContain('>AI 修复此组</button>');
+  }
+});
+
+it('可定位的失败组有独立 AI 修复按钮，沿用本楼的忙碌保护', () => {
+  const result = { code: badCode, separate: true, issues: [
+    { code: 'MVU-210', module: '生命与能量', level: '跳过' as const, reason: failed.pending, indices: [0] },
+    { code: 'MVU-420', module: '人物子项', level: '保留' as const, reason: '装备类型冲突' },
+  ] };
+  const html = repair({ result });
+  expect(html.match(/>AI 修复此组<\/button>/g)).toHaveLength(1);
+  expect(html).toMatch(/>只重算此组<\/button><button[^>]*>AI 修复此组<\/button>/);
+  const disabled = /<button[^>]*disabled=""[^>]*>AI 修复此组<\/button>/;
+  expect(html).not.toMatch(disabled);
+  expect(repair({ result, mvuBlockReason: '上次操作还未完成' })).toMatch(disabled);
+  expect(repair({ result, latest: false })).not.toContain('>AI 修复此组</button>');
+});
+
+it('AI 修复的结果单独标明原文和已应用代码，自动纠错的旧记录仍按原样显示', () => {
+  vi.stubGlobal('localStorage', { getItem: () => '1' });
+  const correction = { accepted: true, kind: 'AI 修复' as const, reason: failed.pending, original: badCode };
+  const result = { code: badCode.replace('"未知"', '50'), correction };
+  const html = repair({ result });
+  expect(html).toContain('已应用 · AI 修复');
+  expect(html).toContain('AI 修复前的原始代码');
+  expect(html).toContain('AI 修复后的 MVU 代码');
+  expect(html).toContain('未知');
+  expect(html).not.toMatch(/自动修复|自动修正|AI AI 修复/);
+  const auto = repair({ result: { ...result, correction: { ...correction, kind: '纠错' } } });
+  expect(auto).toContain('查看自动纠错前的原始代码');
+  expect(auto).toContain('MVU 自动修正代码');
 });
 
 it('旧楼正文明确拒答时优先引导重写正文，原样显示独立返回，隐藏各项变量操作', () => {
