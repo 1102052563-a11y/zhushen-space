@@ -29,6 +29,8 @@ async function install() {
     await caches.delete(cacheName);
     throw error; // 继续使用之前安装完整的版本
   }
+  // 验证完成才接管后续请求。正在运行的页面自行选择安全的重载时机。
+  await self.skipWaiting();
 }
 
 self.addEventListener('install', event => event.waitUntil(install()));
@@ -39,17 +41,34 @@ self.addEventListener('message', event => {
   if (event.data?.type === 'SKIP_WAITING') event.waitUntil(self.skipWaiting());
 });
 
+// 按创建顺序只取本次构建之前的缓存，避免读到仍在安装的下一版。
+async function olderShells() {
+  const keys = (await caches.keys()).filter(key => key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length)));
+  return keys.slice(0, Math.max(0, keys.indexOf(cacheName)));
+}
+
 self.addEventListener('activate', event => event.waitUntil((async () => {
-  const keys = await caches.keys();
-  await Promise.all(keys.filter(key => key.startsWith(prefix) && key !== cacheName).map(key => caches.delete(key)));
+  const older = await olderShells();
+  await Promise.all(older.slice(0, -1).map(key => caches.delete(key)));
   await self.clients.claim();
 })()));
 
+// 旧标签页可能仍需加载前一版的代码。仅复用已缓存的同源哈希文件，不缓存额外请求。
+function hashedAsset(url) {
+  return url.startsWith(root) && /^assets\/(?:[\w.-]+-[\w-]{8}\.(?:js|css|woff2|webp)|j52-\d{2}-[\w-]{8}\.mp4)$/.test(url.slice(root.length));
+}
+
 async function serve(request, key) {
-  const hit = await caches.match(key, { cacheName }).catch(() => undefined);
+  const current = key === root || allowed.has(key);
+  const hit = current && await caches.match(key, { cacheName }).catch(() => undefined);
   if (hit) return hit;
+  if (request.mode !== 'navigate' && hashedAsset(key)) {
+    const previous = (await olderShells().catch(() => [])).pop();
+    const asset = previous && await caches.match(key, { cacheName: previous }).catch(() => undefined);
+    if (asset && validAsset(key, asset)) return asset;
+  }
   const response = await fetch(request);
-  if (key !== root && validAsset(key, response)) {
+  if (current && key !== root && validAsset(key, response)) {
     try {
       const cache = await caches.open(cacheName);
       await cache.put(key, response.clone());
@@ -61,10 +80,10 @@ async function serve(request, key) {
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET' || request.headers.has('Range') || request.headers.has('Authorization')) return;
-  // 只处理准确匹配的应用首页和本次构建清单。接口、查询参数、用户数据和大型资源不经过缓存。
+  // 首页只使用当前构建。接口、查询参数、用户数据和大型资源不经过缓存。
   if (request.mode === 'navigate' && (request.url === root || request.url === absolute('index.html'))) {
     event.respondWith(serve(request, root));
-  } else if (allowed.has(request.url)) {
+  } else if (allowed.has(request.url) || (request.mode !== 'navigate' && hashedAsset(request.url))) {
     event.respondWith(serve(request, request.url));
   }
 });

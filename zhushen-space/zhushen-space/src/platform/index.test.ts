@@ -8,7 +8,7 @@ function setupHost(url: string, desktop: boolean) {
   const register = vi.fn().mockResolvedValue({});
   vi.mocked(isTauri).mockReturnValue(desktop);
   vi.stubEnv('DEV', false);
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { matchMedia: () => new EventTarget() }));
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { matchMedia: () => new EventTarget(), setInterval: vi.fn() }));
   vi.stubGlobal('document', new EventTarget());
   vi.stubGlobal('location', new URL(url));
   vi.stubGlobal('navigator', { serviceWorker: Object.assign(new EventTarget(), { register }) });

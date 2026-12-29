@@ -71,13 +71,15 @@ async function inspect() {
     if (id !== inspection) return;
     publish({ phase: 'idle', checked: Date.now(), error: undefined,
       pendingFirstStart: worker === registration.waiting && release.build === webBuild,
-      available: release.build === webBuild ? undefined : release });
+      // 部署期间，首页可能比浏览器中仍在运行的 worker 新。不要来回刷新。
+      available: /^\d+$/.test(release.build) && Number(release.build) > Number(webBuild) ? release : undefined });
   } catch {
     if (id === inspection) publish({ phase: 'idle', error: '未能读取版本，请联网后重新检查。' });
   }
 }
 
 let lastCheck = 0;
+const checkInterval = 15 * 60 * 1000;
 async function check() {
   if (!started || state.phase !== 'idle') return;
   lastCheck = Date.now();
@@ -113,13 +115,19 @@ function start() {
     installEvent = undefined;
     publish({ installable: false, installed: true });
   });
-  // 其他窗口切换版本时只更新状态。游戏进行中不会因 controllerchange 自动刷新。
+  // 其他窗口切换版本时只更新状态，由本页在进度可安全保存时切换。
   navigator.serviceWorker.addEventListener('controllerchange', inspect);
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && Date.now() - lastCheck > 15 * 60 * 1000) void check();
-  });
-  if (document.readyState === 'complete') void check();
-  else window.addEventListener('load', check, { once: true });
+  const checkWhenVisible = () => {
+    if (!document.hidden && Date.now() - lastCheck >= checkInterval) void check();
+  };
+  document.addEventListener('visibilitychange', checkWhenVisible);
+  window.addEventListener('online', check);
+  const loaded = () => {
+    void check();
+    window.setInterval(checkWhenVisible, checkInterval);
+  };
+  if (document.readyState === 'complete') loaded();
+  else window.addEventListener('load', loaded, { once: true });
 }
 
 async function install() {
@@ -147,8 +155,10 @@ function activate(worker: ServiceWorker) {
       if (worker.state === 'redundant') finish(false);
     }
     worker.addEventListener('statechange', changed);
-    try { worker.postMessage({ type: 'SKIP_WAITING' }); }
-    catch { finish(false); }
+    if (worker.state === 'installed') {
+      try { worker.postMessage({ type: 'SKIP_WAITING' }); }
+      catch { finish(false); }
+    } else changed();
   });
 }
 
@@ -157,14 +167,22 @@ async function apply(save: () => Promise<void>, reload: () => void) {
   ++inspection;
   const target = state.available;
   publish({ phase: 'applying', error: undefined });
+  // 保存期间可能又有新部署。此时 controllerchange 被暂停，需要主动读取最终版本。
+  function changed() {
+    publish({ phase: 'idle', available: undefined });
+    return inspect();
+  }
   try {
     await save();
     const worker = registration.waiting ?? registration.active;
     if (!worker || (await readVersion(worker)).build !== target.build) {
-      throw new Error('可用版本已变化，请重新检查。');
+      return changed();
     }
-    if (worker === registration.waiting) await activate(worker);
+    if (worker.state !== 'activated') await activate(worker);
     await save();
+    if (registration.installing || (registration.waiting ?? registration.active) !== worker) {
+      return changed();
+    }
     reload();
   } catch (error) {
     publish({ phase: 'idle', error: error instanceof Error ? error.message : '更新已暂停，请先确认进度已保存。' });

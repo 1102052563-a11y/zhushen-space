@@ -119,6 +119,7 @@ import { createNpcShortCommands } from './systems/npcShortCommands';
 import { createNpcEvolution } from './systems/npcEvolution';
 import { createConversationClear } from './systems/clearConversation';
 import { isDesktop } from './platform';
+import { useWebAutoUpdate } from './platform/useWebAutoUpdate';
 const CheckpointRecovery = lazy(() => import('./components/CheckpointRecovery'));
 import LaunchMenu, { type RuntimeAction } from './components/LaunchMenu';
 import ContinueGame from './components/opening/ContinueGame';
@@ -753,6 +754,20 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const pluginTools = usePluginGame(started && !creating && historyReady && recoveryReady &&
     !restoreIncomplete && mpStatus !== 'connecting' && mpStatus !== 'connected', messages, messagesRef, turns);
 
+  const webUpdateBlock = replayBlock || (mpStatus === 'connected' || mpStatus === 'connecting' ? '请先结束联机再更新。'
+    : editingMsgId != null ? '请先结束编辑再更新。'
+    : saves.savingPoint || expanding || dirtyTail || tailSending ? '正在同步对话与回退点，请稍后重试。'
+    : undefined);
+  useWebAutoUpdate({
+    beforeChange,
+    busy: () => !!(webUpdateBlock || !recoveryReady || !historyReady || startupFailure || restoreIncomplete ||
+      chatFailure || failedSaveTurn != null || creating || continuing || checkpoints.pending || pendingTurn.current ||
+      unfinished || turns.busy || turns.isSettling() || saves.isSavingPoint() || choicesRunning ||
+      (started ? Object.values(panels).some(Boolean) || mobileDrawer || worldBarOpen || combat.combatActive : !idleMenu) ||
+      confirmAction || diceReviewModal || storyPromptEdit || returnedDraft || useComposer.getState().value ||
+      attachments.queue.capture()?.images.length !== 0),
+  });
+
   if (restoreIncomplete) return (
     <main role="alert" className="max-w-lg mx-auto px-6 py-16 leading-relaxed">
       <h1 className="mb-3 text-lg text-gold">进度操作中断，已暂停游戏</h1>
@@ -771,10 +786,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
         {chatStatus}
         <Suspense fallback={<PanelLoading />}>
           <SettingsPanel initialPage={settingsDeepPage} onClose={() => closePanel('settings')}
-            webUpdateBlock={replayBlock || (mpStatus === 'connected' || mpStatus === 'connecting' ? '请先结束联机再更新。'
-              : editingMsgId != null ? '请先结束编辑再更新。'
-              : saves.savingPoint || expanding || dirtyTail || tailSending ? '正在同步对话与回退点，请稍后重试。'
-              : undefined)}
+            webUpdateBlock={webUpdateBlock}
             variableMode={{ forNewGame: !started, busy: !!modeBlock, reason: modeBlock, recovery: modeRecovery,
               review: () => closePanel('settings') }}
             onOpenSaveLoad={() => { closePanel('settings'); openPanel('save'); }} />

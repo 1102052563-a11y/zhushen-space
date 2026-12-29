@@ -30,7 +30,7 @@ function VersionLink({ open }: { open: () => void }) {
   return <button type="button" onClick={open} className="op-version">
     {webVersion && <span>v{webVersion}</span>}
     <span aria-live="polite" className={available || contentRevision ? 'op-update' : ''}>
-      {available ? (mobile ? '发现新版' : '新版已就绪') : contentRevision ? '有内容更新' : installed ? '版本与更新' : '安装与更新'}
+      {available ? (mobile ? '发现新版' : '即将自动更新') : contentRevision ? '有内容更新' : installed ? '版本与更新' : '安装与更新'}
     </span>
     <Icon name="next" />
   </button>;
