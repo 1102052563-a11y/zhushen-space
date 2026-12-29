@@ -8,7 +8,7 @@ import { classifyStoryAI } from './storyIntentAI';
 import type { StoryIntent } from './storyTypes';
 
 // 只替换模型边界，实际读取角色、NPC 和骰子设置，经过完整的本地分类、计算与结果注入。
-vi.mock('./storyIntentAI', () => ({ classifyStoryAI: vi.fn() }));
+vi.mock('./storyIntentAI', () => ({ classifyStoryAI: vi.fn(), storyIntentApiChain: () => [{}] }));
 const classify = vi.mocked(classifyStoryAI);
 const dice = useDice.getState();
 const player = usePlayer.getState();
@@ -157,7 +157,7 @@ describe('模拟 AI 行为识别', () => {
       });
       expect(result?.block).toContain('坚持原价');
     }
-    expect(classify).toHaveBeenCalledWith(bargain, '霜白负责经营商会。', expect.stringContaining('青叶'), expect.any(Array));
+    expect(classify).toHaveBeenCalledWith(bargain, '霜白负责经营商会。', expect.stringContaining('青叶'), expect.any(Array), expect.any(Array));
     expect(rng).toHaveBeenCalledTimes(2);
     dice.setSettings({ mode: 'd100' });
     const alt = await runAutoDice(bargain);

@@ -68,7 +68,10 @@ export function planArrival(next: Data, input: string, narrative: string, repair
   checkTime('', worldTime);
   if (declared === worldName) (next.世界 as Data).名称 = origin.worldName;
   repairs.push('已按 MVU 入场信息登记任务世界「' + worldName + '」');
-  if (field(next.杂项, '轮回历') === worldTime) {
+  const calendar = field(next.杂项, '轮回历');
+  // 入场有时把“世界名·当地历法·日期时刻”去掉世界名前缀后又填进轮回历。只比对完整历法和日期，不能仅凭钟点相同覆盖轮回历。
+  const localCalendar = fromTime === worldName && /[·・]/.test(calendar) && worldTime.slice(worldName.length + 1) === calendar;
+  if (calendar === worldTime || localCalendar) {
     (next.杂项 as Data).轮回历 = origin.paradiseTime;
     repairs.push('任务世界时刻只写入世界时间，保留原轮回历');
   }

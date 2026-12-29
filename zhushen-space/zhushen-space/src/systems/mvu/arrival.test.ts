@@ -118,6 +118,43 @@ const enter = ops.map(item => item.path === '/新增任务/-' ? { ...item, path:
 const failed = (list: object[]) => ({ ...row, mvu: { ...row.mvu, code: code(list),
   pending: 'MVU 游戏变量更新失败：仅能在任务世界初次设置当地货币' } });
 
+it.each([true, false])('入场主线的「环」数组按分环校验，保留时限与任务奖励，宽松 %s', relaxed => {
+  const start = '神代历·秋月14日 07:35', end = '神代历·秋月15日 07:35';
+  const worldTime = '雾海世界·' + start, location = '雾海世界·边境城镇·公会门前';
+  const weather = '秋雾灰蒙，天光初亮，湿冷';
+  const ring = { 目标: proof, 奖励: '世界之源+12%', 惩罚: '任务失败', 开始时间: start, 截止时间: end };
+  const task = { 名称: '主线·第一环：霜羽印记', 类型: '主线', 描述: proof, 奖励: '世界之源+12%，回归时结算',
+    开始时间: start, 截止时间: end, 状态: '进行中', 进度: '尚未领取徽章', 环: [ring] };
+  const list = [
+    { op: 'replace', path: '/世界/时间', value: worldTime },
+    { op: 'replace', path: '/世界/地点', value: location },
+    { op: 'replace', path: '/世界/天气', value: weather },
+    coinName('金币/银币/铜币'),
+    { op: 'replace', path: '/杂项/轮回历', value: start },
+    { op: 'insert', path: '/任务/' + task.名称, value: task }, ops[4],
+  ];
+  const source = usePlayer.getState().profile.worldSource;
+  const result = prepareMvuSettlement(story, { update: code(list) }, input, [], { separate: true, relaxed, strict: !relaxed });
+  expect(result.issues ?? []).toEqual([]);
+  expect(result.repairs?.join()).toMatch(/第6条.*「环」.*「分环」/);
+  expect(useMisc.getState().tasks).toHaveLength(0);
+  runStateTransaction('入场', () => new TurnSettlement(2).apply(story, 'narrative', { mvu: result }));
+  expect(useMisc.getState()).toMatchObject({ worldName: '雾海世界', worldTime, paradiseTime: '22:15', weather, localCurrencyName: '金币/银币/铜币',
+    tasks: [{ name: task.名称, currentRing: 1, progress: task.进度, reward: task.奖励, startTime: start, endTime: end,
+      rings: [{ idx: 1, goal: proof, status: 'active', reward: ring.奖励, penalty: ring.惩罚, startTime: start, endTime: end }] }] });
+  expect(usePlayer.getState().profile).toMatchObject({ location, worldSource: source });
+  expect(useNpc.getState().npcs.C3.worldName).toBe('雾海世界');
+});
+
+it('入场钟点相同但历法不同，保留独立推进的轮回历', () => {
+  useMisc.setState({ worldTime: '07:00', paradiseTime: '07:00' });
+  const list = ops.map(item => item.path === '/杂项/轮回历' ? { ...item, value: '07:48' } : item);
+  const result = plan(story, input, list);
+  expect(result.issues ?? []).toEqual([]);
+  runStateTransaction('入场', result.apply!);
+  expect(useMisc.getState()).toMatchObject({ worldTime: time, paradiseTime: '07:48' });
+});
+
 it('入场同楼首次获得世界之源，不能被入场前的乐园归零', () => {
   usePlayer.getState().setProfile({ worldSource: 0 });
   const mvu = plan(story + '。击杀怪物，获得世界之源 0.3%。', input, [

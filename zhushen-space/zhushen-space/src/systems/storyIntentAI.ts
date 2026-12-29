@@ -1,6 +1,7 @@
-import { resolveFeatureApiChain, useSettings } from '../store/settingsStore';
+import { resolveApiChain, useSettings } from '../store/settingsStore';
 import { useDice } from '../store/diceStore';
 import { apiChatFallback } from './apiChat';
+import { keysOf } from './apiUrl';
 import { generationScope } from './generationDiagnostics';
 import { ATTR_KEYS, DIFFICULTIES } from './diceEngine';
 import { stripCheckTags } from './autoDiceDetect';
@@ -58,8 +59,18 @@ function validate(data: unknown, text: string, facts: string): StoryIntent[] {
   return out;
 }
 
+/** 行动分类只使用明确指定的检定接口。已选路由全部失效时也不回退到旧地址。 */
+export function storyIntentApiChain() {
+  const settings = useSettings.getState();
+  const dice = useDice.getState();
+  const legacy = !settings.apiRoutes?.dice?.length && dice.diceUseSharedApi === false ? dice.diceApi : undefined;
+  return resolveApiChain('dice', legacy, settings)
+    .filter(api => api.baseUrl?.trim() && api.modelId?.trim() && keysOf(api).length);
+}
+
 /** null 表示未配置或失败，调用方沿用本地识别。空数组表示明确不应检定。 */
-export async function classifyStoryAI(text: string, context: string, sheet: string, localFallback?: number[]): Promise<StoryIntent[] | null> {
+export async function classifyStoryAI(text: string, context: string, sheet: string, localFallback?: number[],
+  chain = storyIntentApiChain()): Promise<StoryIntent[] | null> {
   if (isStorySystemTurn(text)) return [];
   const action = stripCheckTags(text);
   if (!action) return [];
@@ -67,15 +78,13 @@ export async function classifyStoryAI(text: string, context: string, sheet: stri
   // 玩家已明确指定的检定类型交给本地规则，避免模型遗漏“被动”或替换六种豁免。
   if (/被动(?:察觉|调查|洞悉)|(?:力量|敏捷|体质|智力|感知|魅力)\s*豁免|检定/.test(action)
       && detectStoryIntents(action, context).some(r => r.kind === 'check' || r.kind === 'save')) return null;
+  if (!chain.length) return null;
   const scope = generationScope('剧情行动分类', localFallback);
   const controller = new AbortController();
   // apiChatFallback 的 timeoutMs 只限制流式空闲时间，另设整条调用链的截止时间。
   const deadline = setTimeout(() => controller.abort(), 12_000);
   try {
     const dice = useDice.getState();
-    const settings = useSettings.getState();
-    const chain = resolveFeatureApiChain('dice', dice.diceUseSharedApi, dice.diceApi, settings).filter(api => api?.baseUrl?.trim() && api.apiKey?.trim() && api.modelId?.trim());
-    if (!chain.length) return null;
     const input = { action, context: context.slice(-1600), sheet: sheet.slice(0, 5000) };
     const prompt=dice.settings?.tabletop&&dice.settings.mode==='d20'
       ? task.replace(/只有确实存在达成目标的代价才填 cost[^。]+。/,'不得填写 cost。失败不给折中收益。')

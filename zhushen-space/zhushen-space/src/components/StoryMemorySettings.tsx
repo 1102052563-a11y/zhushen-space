@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { useSettings, type ApiConfig } from '../store/settingsStore';
+import { resolveIndexApi } from '../systems/storyMemory/indexApi';
 import { storyLimits, type StoryConfig } from '../systems/storyMemory/types';
 import ApiQuickPick from './ApiQuickPick';
 import ApiRoutePicker from './ApiRoutePicker';
@@ -7,9 +8,9 @@ import Icon from './SettingsIcon';
 import './StoryMemory.css';
 
 const modes = {
-  auto: ['智能按需', '本地优先。遇到指代不明等情况，五类资料合用一次 AI 选择。'],
+  auto: ['智能按需', '优先本地匹配。已配置索引 AI 时，遇到指代不明等情况才请求一次。'],
   local: ['仅本地', '使用本地匹配，索引不调用 AI。总结仍按上方设置运行。'],
-  always: ['完整 AI', '有候选资料时，每回合调用一次 AI 选择。请求失败时使用本地匹配。'],
+  always: ['完整 AI', '有候选资料且已配置索引 AI 时，每回合请求一次。未配置时立即本地匹配，失败时也转本地。'],
   off: ['关闭', '不追加索引资料。自动总结与索引分开控制。'],
 } as const;
 
@@ -54,6 +55,7 @@ function Models() {
   const error = useSettings(s => s.nmModelsError);
   const fetchModels = useSettings(s => s.fetchNmModels);
   const route = useSettings(s => s.apiRoutes?.nm);
+  const indexModel = useSettings(s => resolveIndexApi(s)?.modelId);
   const first = route?.map(id => library.find(x => x.id === id)).find(x => x?.enabled && x.apiKey && x.baseUrl);
   const textRoute = useSettings(s => s.apiRoutes?.text);
   const textFirst = shared && textRoute?.map(id => library.find(x => x.id === id)).find(x => x?.enabled && x.apiKey && x.baseUrl);
@@ -62,10 +64,11 @@ function Models() {
   const list = useId();
   return <section className="sm-card">
     <h3><Icon name="api"/>模型配置</h3>
-    <p>留空时使用{first ? '剧情记忆路由' : textFirst ? '正文路由' : shared ? '正文接口' : '独立接口'}的默认模型{base.modelId && ' · ' + base.modelId}。</p>
+    <p>{indexModel ? '索引 AI 可用模型 · ' + indexModel : '未配置可用的索引 AI，回合前直接本地匹配。'}</p>
+    <p>总结模型留空时使用{first ? '剧情记忆路由' : textFirst ? '正文路由' : shared ? '正文接口' : '独立接口'}的默认模型{base.modelId && ' · ' + base.modelId}。</p>
     <div className="sm-grid">
       <label className="sm-field">索引模型<input list={list} value={cfg.indexModel}
-        placeholder="跟随默认" onChange={e => set({ indexModel: e.target.value })}/></label>
+        placeholder={shared && !route?.length ? '留空使用本地匹配' : '跟随默认'} onChange={e => set({ indexModel: e.target.value })}/></label>
       <label className="sm-field">总结模型<input list={list} value={cfg.summaryModel}
         placeholder="跟随默认" onChange={e => set({ summaryModel: e.target.value })}/></label>
     </div>
@@ -76,8 +79,9 @@ function Models() {
     <details className="sm-more">
       <summary>接口与路由</summary>
       <div className="sm-stack">
-        <p>有可用路由时，索引只使用首个接口，独立总结可依次尝试。未指定记忆路由时，开启共用将跟随当前正文路由。</p>
-        {library.length > 0 && <ApiRoutePicker routeKey="nm"/>}
+        <p>索引只用剧情记忆路由中的首个可用接口。已选路由均不可用时直接本地匹配。独立总结可依次尝试多个接口。</p>
+        {library.length > 0 && <ApiRoutePicker routeKey="nm" fallbackHint="未指定剧情记忆路由，使用下方接口设置。"/>}
+        <p>未指定剧情记忆路由时，共用正文接口需填写索引模型才会请求 AI。关闭共用时，索引使用下方独立接口。</p>
         <label className="sm-toggle"><span>共用正文接口</span>
           <input type="checkbox" role="switch" checked={shared} onChange={e => setShared(e.target.checked)}/>
         </label>

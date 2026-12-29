@@ -234,6 +234,14 @@ export function repairPatch(patch: unknown, data: Row): { patch: unknown; notes:
       keep(person(item, note));
       continue;
     }
+    // 此处新任务路径已统一。只认没有同名冲突的数组，目标、序号与时限仍由任务模块逐环校验。
+    if (object(item) && exact(item) && item.op === 'insert' && item.path === '/新增任务/-' &&
+        object(item.value) && Object.hasOwn(item.value, '环') && Array.isArray(item.value.环) && !Object.hasOwn(item.value, '分环')) {
+      const { 环, ...task } = item.value;
+      keep({ ...item, value: { ...task, 分环: 环 } });
+      note('将新任务的「环」数组识别为「分环」');
+      continue;
+    }
     if (object(item) && exact(item) && typeof item.path === 'string' && typeof item.value === 'string') {
       if (item.op === 'replace' && item.path === '/世界/名称' && repeatsWorld(data, item.value)) {
         note('跳过只读的世界名称，保留当前世界');

@@ -53,9 +53,10 @@ function recall(userText: string, opts: Partial<Parameters<typeof recallNarrativ
   });
 }
 const preview = (recall?: NarrativeRecall) => previewRecall(recall!)();
+const endpoint = { ...useSettings.getState().nmApi, baseUrl: 'https://local.test', apiKey: 'mock', modelId: 'test' };
 
 beforeEach(() => {
-  useSettings.setState({ storyConfig: { ...defaultStoryConfig } });
+  useSettings.setState({ storyConfig: { ...defaultStoryConfig }, nmUseSharedApi: false, nmApi: endpoint, apiRoutes: {} });
   useMisc.setState({ worldName: '雾港', storyMemory: fixture() });
   usePlayer.setState({ profile: { ...usePlayer.getState().profile, name: '云舒', profession: '铸造师', status: '疲劳', location: '桥头' } });
   useCharacters.setState({ characters: { B1: {
@@ -213,21 +214,57 @@ it.each([
   ['auto', 'apiKey'], ['always', 'apiKey'], ['always', 'baseUrl'], ['always', 'modelId'],
 ] as const)('%s 索引未配置 %s 时直接使用本地匹配，说明原因且不报告失败', async (mode, missing) => {
   configure({ mode });
-  const real = await vi.importActual<typeof import('./api')>('./api');
   const fetch = vi.fn(), notice = vi.fn();
   vi.stubGlobal('fetch', fetch);
-  useSettings.setState({ apiRoutes: {}, nmUseSharedApi: false, nmApi: {
-    ...useSettings.getState().nmApi, baseUrl: 'https://local.test', apiKey: 'mock', modelId: 'test',
-    [missing]: mode === 'auto' ? '' : '  ',
-  } });
-  request.mockImplementationOnce(real.requestStory);
+  useSettings.setState({ nmApi: { ...endpoint, [missing]: mode === 'auto' ? '' : '  ' } });
   const res = await recall('把沈棠当年的信物还给她', { notice });
-  expect(request).toHaveBeenCalledTimes(1);
+  expect(request).not.toHaveBeenCalled();
   expect(fetch).not.toHaveBeenCalled();
   expect(res?.route).toBe('local');
   expect(preview(res)).toContain('人物 C1');
   expect(notice.mock.calls.at(-1)?.[0]).toContain('未配置可用接口，已使用本地匹配');
   expect(generationLog.snapshot()).toHaveLength(0);
+});
+
+it.each(['auto', 'always'] as const)('%s 仅配置正文时直接本地匹配，不创建索引倒计时', async mode => {
+  configure({ mode, indexModel:'   ' });
+  useSettings.setState({ nmUseSharedApi:true, apiRoutes:{ text:['text'] },
+    apiLibrary:[{ ...endpoint, enabled:true, name:'正文', id:'text' }] });
+  const timer = vi.spyOn(globalThis, 'setTimeout');
+  try {
+    const result = await recall('把沈棠当年的信物还给她');
+    expect(result?.route).toBe('local');
+    expect(preview(result)).toContain('人物 C1');
+    useMisc.setState({ storyMemory: emptyStory() });
+    expect((await recall('找沈棠', { allHistory: [] }))?.route).toBe('local');
+    expect(timer).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(generationLog.snapshot()).toHaveLength(0);
+  } finally { timer.mockRestore(); }
+});
+
+it.each([true, false])('指定的记忆路由不可用时不借用其他接口，共用正文 %s', async shared => {
+  configure({ mode:'always', indexModel:'index-model' });
+  useSettings.setState({ nmUseSharedApi:shared, apiRoutes:{ nm:['missing','disabled'], text:['text'] },
+    apiLibrary:[{ ...endpoint, enabled:true, name:'正文', id:'text' }, { ...endpoint, enabled:false, name:'停用', id:'disabled' }] });
+  expect((await recall('找沈棠'))?.route).toBe('local');
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('显式索引模型可以借用正文连接，指定记忆路由后优先选择首个有效端点', async () => {
+  configure({ mode:'always', indexModel:'  index-model  ' });
+  const text = { ...endpoint, enabled:true, name:'正文', id:'text' };
+  const valid = { ...text, id:'valid', modelId:'index-default', baseUrl:'https://index.test' };
+  useSettings.setState({ nmUseSharedApi:true, apiRoutes:{ text:['text'] },
+    apiLibrary:[text, { ...text, id:'invalid', modelId:' ' }, valid] });
+  request.mockResolvedValue({ content: '{"characters":["C1"]}' });
+  expect((await recall('找沈棠'))?.route).toBe('ai');
+  expect(request.mock.calls[0][4]).toMatchObject({ baseUrl:text.baseUrl, modelId:'index-model' });
+  configure({ indexModel:'' });
+  useSettings.setState({ apiRoutes:{ nm:['invalid','valid','text'] } });
+  expect((await recall('找沈棠'))?.route).toBe('ai');
+  expect(request.mock.calls[1][4]).toMatchObject({ baseUrl:valid.baseUrl, modelId:valid.modelId });
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 it('专用索引模型补齐接口模型名，真实请求失败保留诊断，不轮换路由', async () => {

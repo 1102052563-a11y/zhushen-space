@@ -14,6 +14,7 @@ export type MvuCodeLocation = {
 };
 
 type Span = { start: number; end: number };
+type LocationIssue = Partial<Pick<MvuIssue, 'indices' | 'reason' | 'code'>>;
 
 function skipSpace(text: string, pos: number) {
   while (pos < text.length && /\s/.test(text[pos])) pos++;
@@ -148,6 +149,25 @@ function fieldHint(reason: string) {
   return hits.filter(Boolean);
 }
 
+// 入场和时钟会与任务一起重算。旧记录的摘要可能只列出了时间、地点和天气。
+function taskOperation(ops: Record<string, unknown>[], hinted: number[], reason: string) {
+  const scope = hinted.length ? hinted : ops.map((_, i) => i);
+  const tasks = scope.filter(i => typeof ops[i]?.path === 'string' && /^\/(?:stat_data\/)?(?:新增)?任务\//.test(ops[i].path as string));
+  const field = /请核对「([^」]+)」/.exec(reason)?.[1] ?? fieldHint(reason)[0];
+  const matching = field ? tasks.filter(i => {
+    const keys = new Set<string>();
+    collectKeys(ops[i].value, keys);
+    return keys.has(field);
+  }) : [];
+  const candidates = matching.length ? matching : tasks;
+  return candidates.find(i => reason.includes(String(ops[i].path))) ?? candidates[0];
+}
+
+/** 只编辑未写入组时，草稿按原组顺序列出操作，位置从零重新计算。 */
+export function locateMvuGroupDraft(code: string, issue?: LocationIssue) {
+  return locateMvuIssue(code, true, { ...issue, indices: issue?.indices?.map((_, i) => i) });
+}
+
 function fallbackLocation(code: string, reason: string): MvuCodeLocation {
   const inferred = reason.match(/([\p{Script=Han}·A-Za-z_][\p{Script=Han}\w·.-]{1,27}?)(?:应为|须为|必须|无效|已锁定|只读|超出|越界|缺少)/u)?.[1];
   const from = 0, to = code.length;
@@ -167,7 +187,7 @@ function fallbackLocation(code: string, reason: string): MvuCodeLocation {
 export function locateMvuIssue(
   code: string,
   separate: boolean,
-  issue?: Partial<Pick<MvuIssue, 'indices' | 'reason'>> & { reason?: string },
+  issue?: LocationIssue,
   operationOverride?: number,
 ): MvuCodeLocation {
   const reason = issue?.reason ?? '';
@@ -186,7 +206,10 @@ export function locateMvuIssue(
   const position = /MVU 交易未结算，JSONPatch 第(\d+)(?:、\d+)*条/.exec(reason);
   const tradeIndex = position ? Number(position[1]) - 1 : -1;
   const trade = sourceOps[tradeIndex];
-  if ((operationOverride === undefined || operationOverride === hinted[0]) && (!hinted.length || hinted.includes(tradeIndex)) &&
+  const auto = operationOverride === undefined || operationOverride === hinted[0];
+  if (auto && (issue?.code === 'MVU-500' || /MVU[- ](?:500|任务更新失败)/.test(reason))) {
+    index = taskOperation(sourceOps, hinted, reason) ?? index;
+  } else if (auto && (!hinted.length || hinted.includes(tradeIndex)) &&
     trade && /^\/(?:stat_data\/)?交易事件\/-$/.test(trade.path)) {
     index = tradeIndex;
   } else if (operationOverride === undefined && !hinted.length && reason) {

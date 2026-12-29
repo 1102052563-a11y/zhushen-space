@@ -16,7 +16,7 @@ import { stageRegeneration, readRegeneration } from './turnReplay';
 import { getResumeFlag, PENDING_REGEN_KEY } from './resumeFlag';
 
 // 仅替代模型边界。决定性测试的骰点通过正式掷骰入口注入，不替换角色、结算或历史。
-vi.mock('./storyIntentAI', () => ({ classifyStoryAI: vi.fn() }));
+vi.mock('./storyIntentAI', () => ({ classifyStoryAI: vi.fn(), storyIntentApiChain: () => [{}] }));
 const classify = vi.mocked(classifyStoryAI);
 const dice = useDice.getState();
 const player = usePlayer.getState();

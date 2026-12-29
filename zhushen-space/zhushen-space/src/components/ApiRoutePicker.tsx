@@ -1,5 +1,6 @@
 import { useSettings } from '../store/settingsStore';
 import { teamApiReady } from '../systems/teamApi';
+import { keysOf } from '../systems/apiUrl';
 
 /* 接口路由选择：从「综合设置 → API 接口库」勾选多条接口，按优先级（上=先调用）轮流调用、
    失败自动 fallback。留空则回退到该功能下方的「单独配置 / 共用 API」。
@@ -21,10 +22,15 @@ export default function ApiRoutePicker({ routeKey, className = '', independentTe
   const inRoute = route.map((id) => lib.find((e) => e.id === id)).filter(Boolean) as typeof lib;
   const available = lib.filter((e) => !route.includes(e.id));
   const team = routeKey === 'team';
-  const usable = (e: typeof lib[number]) => e.enabled && (team ? teamApiReady(e) : !!e.baseUrl && !!e.apiKey);
+  const preflight = routeKey === 'dice' || routeKey === 'nm';
+  const indexModel = useSettings(s => routeKey === 'nm' ? s.storyConfig?.indexModel?.trim() : undefined);
+  const usable = (e: typeof lib[number]) => e.enabled && (team ? teamApiReady(e)
+    : preflight ? !!e.baseUrl?.trim() && keysOf(e).length > 0 && !!(indexModel || e.modelId?.trim())
+    : !!e.baseUrl && !!e.apiKey);
   const reason = (e: typeof lib[number]) => !e.enabled ? '已禁用'
-    : !(team ? e.baseUrl?.trim() : e.baseUrl) ? '缺接口地址'
-    : !(team ? e.apiKey?.trim() : e.apiKey) ? '缺密钥' : '缺模型 ID';
+    : !(team || preflight ? e.baseUrl?.trim() : e.baseUrl) ? '缺接口地址'
+    : !(preflight ? keysOf(e).length : team ? e.apiKey?.trim() : e.apiKey) ? '缺密钥'
+    : routeKey === 'nm' ? '缺索引模型' : '缺模型 ID';
   const staleIds = route.filter((id) => !lib.some((e) => e.id === id));   // 路由里指向已删除接口的 id
 
   const move = (i: number, dir: -1 | 1) => {
@@ -42,7 +48,7 @@ export default function ApiRoutePicker({ routeKey, className = '', independentTe
   const remove = (id: string) => setApiRoute(routeKey, route.filter((x) => x !== id));
   const add = (id: string) => { if (id) setApiRoute(routeKey, [...route, id]); };
 
-  if (lib.length === 0 && !(team && route.length)) {
+  if (lib.length === 0 && !((team || preflight) && route.length)) {
     return <div className={`text-[12px] font-mono text-dim/40 ${className}`}>{routeKey === 'advisor' && '参谋默认跟随杂项演化接口。'}接口库为空 —— 在「综合设置 → API 接口库」添加后，可在此勾选多条接口轮流调用。</div>;
   }
 
@@ -51,7 +57,7 @@ export default function ApiRoutePicker({ routeKey, className = '', independentTe
       <div className="text-[12px] font-mono text-god/70">{routeKey === 'nm' ? '剧情记忆路由 · 从上到下依次排序' : '⚡ 接口路由（多选·按优先级轮流调用，上面的先调用，失败自动切下一条）'}</div>
 
       {inRoute.length === 0 ? (
-        !(team && route.length) && <div className="text-[12px] text-dim/60 font-mono">{fallbackHint ?? (routeKey === 'advisor' ? '默认跟随杂项演化接口。如需单独指定，请在下方添加。' : '未选接口 —— 当前用下方「单独配置 / 共用 API」。从下拉添加可启用多接口轮流。')}</div>
+        !((team || preflight) && route.length) && <div className="text-[12px] text-dim/60 font-mono">{fallbackHint ?? (routeKey === 'advisor' ? '默认跟随杂项演化接口。如需单独指定，请在下方添加。' : '未选接口 —— 当前用下方「单独配置 / 共用 API」。从下拉添加可启用多接口轮流。')}</div>
       ) : (
         <div className="space-y-1">
           {inRoute.map((ep, i) => (
@@ -73,7 +79,12 @@ export default function ApiRoutePicker({ routeKey, className = '', independentTe
             : '请在接口库启用并补全接口。没有启用且已填地址和密钥的路由时，沿用正文接口。'}
         </div>
       )}
-      {!team && inRoute.length > 0 && !inRoute.some(usable) && (
+      {preflight && route.length > 0 && !inRoute.some(usable) && (
+        <div className="text-[12px] text-amber-300" role="status">
+          所选接口均不可用，{routeKey === 'dice' ? '行动分类直接使用本地规则。' : '剧情索引直接使用本地匹配。'}
+        </div>
+      )}
+      {!team && !preflight && inRoute.length > 0 && !inRoute.some(usable) && (
         <div className="text-[11px] text-blood/85 leading-snug">⚠ 此路由勾的接口都<b>不可用</b>（禁用 / 缺接口地址 / 缺密钥）→ 实际仍会回退、并提示「未配置接口」。请到「综合设置 → API 接口库」把它<b>启用</b>并填好 接口地址 + 密钥。</div>
       )}
       {staleIds.length > 0 && (

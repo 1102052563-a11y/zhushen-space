@@ -46,9 +46,11 @@ export function replayNarrative(ctx: Session, data: ReturnType<typeof readRecalc
   state.lastUserInputRef.current = input;
   setLastUserMessage(input);
   ctx.prepareTurnState();
+  // 带备份的重 Roll 拒绝后会立即读档。提前排队的玩家楼可能在读档期间才写入，导致恢复令牌失效。
+  const replayUser = data.mvu && row ? { row, pending: !!data.mvu.reroll?.checkpoint } : undefined;
   if (row) {
     msgId.current = inputId;
-    ctx.append(row);
+    if (!replayUser?.pending) ctx.append(row);
   }
-  ctx.publish(parsed, preset, { id: ++msgId.current, ...(data.mvu && row ? { replayUser: row } : {}) }, undefined, drops);
+  ctx.publish(parsed, preset, { id: ++msgId.current, replayUser }, undefined, drops);
 }

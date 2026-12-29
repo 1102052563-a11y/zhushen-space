@@ -16,7 +16,8 @@ const fetch = vi.fn<typeof globalThis.fetch>();
 beforeEach(() => {
   vi.stubGlobal('fetch', fetch);
   vi.spyOn(useSettings, 'getState').mockReturnValue({
-    ...useSettings.getState(), api, textUseSharedApi: true, apiLibrary: [], apiRoutes: {},
+    ...useSettings.getState(), api, textUseSharedApi: true,
+    apiLibrary: [{ ...api, id: 'judge', name: 'judge', enabled: true }], apiRoutes: { dice: ['judge'] },
     apiThrottle: { maxConcurrent: 4, minGapMs: 0 },
   });
   initialDice.setSettings({ enabled: true, autoMode: true, tabletop: false, mode: 'd20', judgeMode: 'ai' });
@@ -33,8 +34,43 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
+it.each([
+  ['只配置正文', [], {}],
+  ['检定路由已删除', ['missing'], {}],
+  ['检定接口禁用', ['judge'], { enabled: false }],
+  ['检定接口缺地址', ['judge'], { baseUrl: '  ' }],
+  ['检定接口缺模型', ['judge'], { modelId: ' ' }],
+  ['检定接口缺密钥', ['judge'], { apiKey: ' ' }],
+] as const)('%s 时直接用本地规则，不借用正文或旧地址，不启动分类计时', async (_, route, patch) => {
+  const main = { ...api, id: 'text', name: 'text', enabled: true };
+  vi.mocked(useSettings.getState).mockReturnValue({
+    ...useSettings.getState(), apiRoutes: { text: ['text'], dice: [...route] },
+    apiLibrary: [main, { ...main, id: 'judge', ...patch }],
+  });
+  // 已选路由失效时，即使旧独立接口完整也不应被访问。
+  useDice.setState({ diceUseSharedApi: !route.length, diceApi: api });
+  const schedule = vi.spyOn(globalThis, 'setTimeout');
+  expect((await runAutoDice(action))?.cards[0]).toMatchObject({ source: 'local', usedAI: false });
+  expect(await runAutoDice('我原地等候')).toBeNull();
+  expect(fetch).not.toHaveBeenCalled();
+  expect(schedule).not.toHaveBeenCalled();
+  expect(generationLog.snapshot()).toEqual([]);
+});
+
+it('旧版独立检定接口只在没有指定路由时生效，手动选择本地时仍跳过', async () => {
+  vi.mocked(useSettings.getState).mockReturnValue({ ...useSettings.getState(), apiRoutes: {} });
+  useDice.setState({ diceUseSharedApi: false, diceApi: { ...api, modelId: 'legacy-judge' } });
+  fetch.mockResolvedValueOnce(response('{"intents":[]}'));
+  expect(await runAutoDice(action)).toBeNull();
+  expect(generationLog.snapshot()[0].model).toBe('legacy-judge');
+  initialDice.setSettings({ judgeMode: 'frontend' });
+  expect((await runAutoDice(action))?.cards[0].source).toBe('local');
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
 it('8 秒超时后实际使用本地检定，所有通知帧都不闪出失败提示，原始诊断仍在', async () => {
-  vi.useFakeTimers();
+  // 节流器跨请求记录 performance.now()，前一请求完成后不能把单调时钟重置为零。
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   fetch.mockImplementationOnce(timeout);
   const attention: number[] = [];
   const unsubscribe = generationLog.subscribe(() => {

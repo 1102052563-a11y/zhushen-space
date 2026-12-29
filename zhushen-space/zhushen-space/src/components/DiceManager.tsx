@@ -97,14 +97,14 @@ export default function DiceManager(){
         <div className="text-god">{h.story?.outcome??h.level}　{h.dice.length?h.mode.toUpperCase()+' '+h.dice.join(' / '):'免掷'}　{h.actorName}</div>
         <p>{h.actionText}</p><p>{h.story?.consequence}</p>
       </div>)}</div>}
-    {tab==='api'&&<><ApiRoutePicker routeKey="dice"/><p>智能识别可以指定单独的检定接口，未指定时沿用正文接口。识别不可用时改用本地规则，骰点和成败一律本地计算。</p></>}
+    {tab==='api'&&<><ApiRoutePicker routeKey="dice" fallbackHint="选择接口可启用 AI 行动分类。未配置检定接口时直接在本地识别。"/><p>AI 识别只使用指定的检定接口，不自动借用正文接口。所选接口都未启用或配置不全时，立即用本地规则。旧版单独配置的检定接口在未选择路由时仍生效。骰点和成败一律本地计算。</p></>}
     {tab==='rules'&&<>
       <Options items={[['table','双卡 D20'],['off','纯剧情'],['standard','智能检定'],['strict','严格跑团']] as const} value={!enabled?'off':tabletop?'table':s.strict?'strict':'standard'} change={v=>update({enabled:v!=='off',autoMode:v!=='off',strict:v==='strict',tabletop:v==='table',mode:v==='table'?'d20':s.mode})}/>
       <p>{!enabled?'当前不插入系统检定。要启用新规则，请点「双卡 D20」。':tabletop?'模型可提出行动与难度。选定行动后，前端掷骰并锁定结果。自然 20 大成功，自然 1 大失败，其余按总值达标判断。':s.strict?'未达标即失败。普通检定不把自然 1 和 20 视为必败或必成。':'提前约定了代价时，D20 差 1 至 3 点或百分骰差 1 至 15 点仍可达成目标，同时付出代价。'}</p>
       {enabled&&<>
         <div className="pt-3 border-t border-edge"><h3 className="mb-2 text-slate-100">如何识别事件</h3>
           <Options items={[['ai','AI 识别'],['frontend','本地识别']] as const} value={s.judgeMode==='frontend'?'frontend':'ai'} change={v=>update({judgeMode:v})}/>
-          <p className="mt-2">{s.judgeMode==='frontend'?'按常见动作和情境词判断，不调用检定接口。':'结合最近剧情、角色面板及在场人物提出建议。每次普通发送可能增加一次模型请求。'}</p>
+          <p className="mt-2">{s.judgeMode==='frontend'?'按常见动作和情境词判断，不调用检定接口。':'在「接口」中指定可用的检定接口后，普通行动可能增加一次模型请求。未配置时直接在本地识别。'}</p>
         </div>
         {tabletop?<div className="grid gap-3 border-t border-edge pt-3">
           <Options items={[['manual','手动掷骰'],['auto','自动掷骰']] as const} value={s.tableManual?'manual':'auto'} change={v=>update({tableManual:v==='manual'})}/>

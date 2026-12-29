@@ -12,7 +12,7 @@ import { useDice, type DiceSettings } from '../store/diceStore';
 import { playerCombatStats } from './combatStats';
 import { normalizeTier, realmFromLevel } from './derivedStats';
 import { ATTR_LABELS, type AttrKey, type OutcomeLevel, type DiceMode } from './diceEngine';
-import { classifyStoryAI } from './storyIntentAI';
+import { classifyStoryAI, storyIntentApiChain } from './storyIntentAI';
 import { generationLog } from './generationDiagnostics';
 import { detectStoryIntents, isStorySystemTurn } from './storyIntent';
 import { resolveStory } from './storyEngine';
@@ -135,12 +135,14 @@ export async function runAutoDice(text:string,current:()=>boolean=()=>true,conte
   const local=picked?[picked]:detectStoryIntents(tabletop?stripCheckTags(raw):raw,contextText);
   const plans:TablePlan[]=[];
   let ai:StoryIntent[]|null=null;
-  const ask=useAI && !picked && !local.some(x=>/^被动/.test(x.skill)) && local.every(x=>x.kind==='check'||x.kind==='save');
+  const chain=useAI && !picked && !local.some(x=>/^被动/.test(x.skill)) && local.every(x=>x.kind==='check'||x.kind==='save')
+    ? storyIntentApiChain() : [];
+  const ask=chain.length>0;
   const localFallback:number[]=[];
   let applied=false;
   try {
     if(ask){
-      try {ai=await classifyStoryAI(raw,contextText,sheet(actor,raw),localFallback);}
+      try {ai=await classifyStoryAI(raw,contextText,sheet(actor,raw),localFallback,chain);}
       catch {ai=null;}
     }
     if(!current() || key!==storyActorKey())return null;

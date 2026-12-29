@@ -69,6 +69,21 @@ it('任务和时钟仍然联动，旧经济操作被单独拦截且不写入行�
   expect(useMisc.getState().economy).toEqual(prior);
 });
 
+it('无法确定的「环」仍拦截，报错先指向任务，整组下标和原始代码不变', () => {
+  const clock = op('/世界/时间', '第1天 11:00'), place = op('/世界/地点', '雪山·谷底');
+  const ring = { 目标: '找回徽章' };
+  for (const data of [{ 环: 2 }, { 环: [ring], 分环: [{ 目标: '调查村庄' }] }, { 环: [{ ...ring, 序号: 2 }] },
+    { 环: [{ ...ring, 已解锁: true }] }, { 环: [{}] }]) {
+    const task = op('/任务/寻物', { 描述: '找回徽章', ...data }, 'insert');
+    const list = [clock, place, weather, task, dust];
+    const result = plan(list);
+    expect(result.issues).toMatchObject([{ code: 'MVU-500', indices: [0, 1, 2, 3], reason: expect.stringMatching(/^\/任务\/寻物/) }]);
+    expect(result.apply).toBeDefined();
+    expect(task.value).toEqual({ 描述: '找回徽章', ...data });
+  }
+  expect(useMisc.getState()).toMatchObject({ tasks: [], weather: '晴', worldTime: '第1天 10:00' });
+});
+
 it('逐组报告失败及原序号，首次校验、隔离和合并都不能污染原始对象或重复累加', () => {
   const ops = [badTask, dust, op('/新增物品/0/数量', 1, 'delta'), badNpc, weather];
   const snapshot = buildMvuSnapshot();

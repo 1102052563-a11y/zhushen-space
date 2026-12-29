@@ -8,7 +8,7 @@ import { stageRegeneration, readRegeneration } from './turnReplay';
 import { useActionSender as createTestSender } from './useActionSender';
 import { createTurnReviews } from './useTurnReviews';
 
-vi.mock('./storyIntentAI', () => ({ classifyStoryAI: vi.fn() }));
+vi.mock('./storyIntentAI', () => ({ classifyStoryAI: vi.fn(), storyIntentApiChain: () => [{}] }));
 vi.mock('./builtinPresets', () => ({ ensureBuiltins: async () => {} }));
 // 替换发送器中唯一依赖 React 视图的房间等待钩子，其余单机发送和检查点路径照常执行。
 vi.mock('./mpActions', async importOriginal => ({
@@ -54,7 +54,7 @@ it('发送、重生与换方法走完整的提交路径，重生不再请求分�
   const { sender, messagesRef, history, callApi, error } = session();
   await sender.sendMessage('撬锁');
   expect(error).not.toHaveBeenCalled();
-  expect(classifyStoryAI).toHaveBeenCalledWith('撬锁', history[0].content, expect.any(String), expect.any(Array));
+  expect(classifyStoryAI).toHaveBeenCalledWith('撬锁', history[0].content, expect.any(String), expect.any(Array), expect.any(Array));
   const original = messagesRef.current.at(-1)!;
   expect(original.content).toBe('【撬锁】');
   expect(original.dice?.[0].story?.dice).toEqual([1]);

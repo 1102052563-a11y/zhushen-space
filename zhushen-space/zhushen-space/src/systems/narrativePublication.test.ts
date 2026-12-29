@@ -4,6 +4,7 @@ import { cancelBackground } from './backgroundTasks';
 import type { ChatMessage } from './chatMessage';
 import { parseNarrativeReply } from './narrativeOutput';
 import { createNarrativePublication } from './narrativePublication';
+import { replayNarrative } from './replayNarrative';
 import { createNarrativeState } from './narrativeState';
 import * as coordinator from './turnCoordinator';
 import { TurnManager } from './turnManager';
@@ -569,6 +570,37 @@ it.each(['旧档', '原文', '重 Roll', '候选无效'])('MVU 重算只沿用�
   expect(state.eventBook().teamReply).toBe(teamReply);
   expect(state.replayAnchor.current?.mvu?.teamReply).toBe(teamReply);
   if (mode === '候选无效') expect(useMvuRollFailure.getState().failure?.code).toBe('无效');
+});
+
+it.each([true, false])('带备份的重 Roll 不单独写玩家楼，变量通过时才一起发表两楼，通过=%s', valid => {
+  const { state, turns, publish, messagesRef, saves, maxHp } = mvuSession();
+  messagesRef.current = [];
+  state.turnCountRef.current = 0;
+  useMisc.setState({ turnCount: 0 });
+  const user = { content: '用药', raw: '喝药', inputImages: ['药瓶'], diceBlock: '检定成功' };
+  const content = '伤势好转。';
+  const code = update([{ op: 'delta', path: '/主角/生命值', value: valid ? 10 : '未知' }]);
+  const reroll = { content, code, checkpoint: 'autosnap_123_mvu_test', images: [] };
+  // 模拟 React 尚未提交的独立玩家楼。若排入队列，它就可能晚于恢复读头才写入。
+  const append = vi.fn();
+  const replay = () => replayNarrative({
+    state, turns, saves: { resumeReplay: vi.fn() }, msgId: { current: 0 },
+    preset: undefined, prepareTurnState: vi.fn(), applyRegex: vi.fn(), append, publish: publish.publishNarrative,
+  }, { input: '喝药', user, narrative: content + update([]), drops: [], mvu: { reroll } }, vi.fn());
+  if (valid) {
+    replay();
+    expect(messagesRef.current).toMatchObject([
+      { ...user, id: 1, role: 'user' },
+      { id: 2, role: 'assistant', content, images: [], mvu: { code } },
+    ]);
+    expect(saves.arm).toHaveBeenCalledOnce();
+  } else {
+    expect(replay).toThrow();
+    expect(messagesRef.current).toEqual([]);
+    expect(saves.arm).not.toHaveBeenCalled();
+  }
+  expect(append).not.toHaveBeenCalled();
+  expect(useGame.getState().player.hp).toBe(maxHp - (valid ? 10 : 20));
 });
 
 it.each(['new', 'invalid', 'prior-failed'] as const)('重 Roll 从行动前状态结算一次，保留展示内容和失败时的原补丁 %s', scenario => {

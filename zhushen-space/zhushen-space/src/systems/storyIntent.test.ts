@@ -11,8 +11,8 @@ const config = vi.hoisted(() => ({
 vi.mock('./apiChat', () => ({ apiChatFallback: vi.fn() }));
 vi.mock('../store/diceStore', () => ({ useDice: { getState: () => ({ diceUseSharedApi: true }) } }));
 vi.mock('../store/settingsStore', () => ({
-  useSettings: { getState: () => ({ api: config, textUseSharedApi: true }) },
-  resolveFeatureApiChain: (_key: string, shared: boolean, own: typeof config) => [shared ? config : own],
+  useSettings: { getState: () => ({ apiRoutes: { dice: ['test'] } }) },
+  resolveApiChain: () => [config],
 }));
 vi.mock('./generationDiagnostics', () => ({ generationScope: () => ({ watch: (value: unknown) => value, fail: vi.fn() }) }));
 
@@ -161,7 +161,11 @@ describe('可选 AI 只分析动作', () => {
     expect(await classifyStoryAI('我使用被动察觉', '', '')).toBeNull();
     expect(await classifyStoryAI('感知豁免', '', '')).toBeNull();
     config.apiKey = '';
+    vi.useFakeTimers();
+    const schedule = vi.spyOn(globalThis, 'setTimeout');
     expect(await classifyStoryAI('撬锁', '', '')).toBeNull();
+    expect(schedule).not.toHaveBeenCalled();
+    schedule.mockRestore();
     expect(await classifyStoryAI('【战斗结果】攻击', '', '')).toEqual([]);
     expect(api).not.toHaveBeenCalled();
   });

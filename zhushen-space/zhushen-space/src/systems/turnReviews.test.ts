@@ -5,7 +5,7 @@ import { classifyStoryAI } from './storyIntentAI';
 import type { StoryIntent } from './storyTypes';
 import { createTurnReviews, type TurnReviewProps } from './useTurnReviews';
 
-vi.mock('./storyIntentAI', () => ({ classifyStoryAI: vi.fn() }));
+vi.mock('./storyIntentAI', () => ({ classifyStoryAI: vi.fn(), storyIntentApiChain: () => [{}] }));
 const classify = vi.mocked(classifyStoryAI);
 const original = useDice.getState();
 const dice = { block: '检定甲', cards: [] };

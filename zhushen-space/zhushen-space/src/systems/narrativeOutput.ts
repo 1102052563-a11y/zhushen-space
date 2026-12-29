@@ -13,8 +13,8 @@ type FloorOwnership = (row: ChatMessage) => boolean;
 export interface NarrativeTarget {
   id: number;
   ownsPreview?: FloorOwnership;
-  /** 重放时 React 尚未挂上玩家楼，直接绑定这条行动。 */
-  replayUser?: ChatMessage;
+  /** 快照绑定原行动。pending 时玩家楼尚未排队，须同正文一起追加。 */
+  replayUser?: { row: ChatMessage; pending: boolean };
 }
 
 /** 在消费恢复检查点前校验回复。纯空白或只有已闭合的思考块都不能产生一轮结算。 */
@@ -61,21 +61,34 @@ export function finalizeNarrative(
 
 type Result = ReturnType<typeof finalizeNarrative>;
 
+function canAppendPair(rows: readonly ChatMessage[], user: ChatMessage, replyId: number) {
+  return user.role === 'user' && user.id + 1 === replyId && !rows.some(row => row.id >= user.id);
+}
+
 /** 预留楼层冲突时不能先发放奖励。实际提交数组时还要复核一次，保留异步加上的配图等字段。 */
 export function validateNarrativeTarget(rows: readonly ChatMessage[], target: NarrativeTarget) {
+  if (target.replayUser?.pending) {
+    if (!canAppendPair(rows, target.replayUser.row, target.id)) throw new Error('重算楼层已被占用，已停止本次结算。');
+    return;
+  }
   const existing = rows.at(-1)?.id === target.id ? rows.at(-1) : rows.find(row => row.id === target.id);
   if (existing && !target.ownsPreview?.(existing)) throw new Error('预留楼层已有其他内容，已停止本次结算。');
 }
 
 export function placeNarrative(
-  rows: ChatMessage[], { id, ownsPreview }: NarrativeTarget, { content, raw, think, dndChoices }: Result,
+  rows: ChatMessage[], { id, ownsPreview, replayUser }: NarrativeTarget, { content, raw, think, dndChoices }: Result,
   mvu?: ChatMessage['mvu'],
   previous?: Pick<ChatMessage, 'images'>,
   settlementReceipt?: ChatMessage['settlementReceipt'],
 ): ChatMessage[] {
-  const index = rows.at(-1)?.id === id ? rows.length - 1 : rows.findIndex(row => row.id === id);
-  if (index < 0) return [...rows, { id, role: 'assistant', content, raw, think, ...(mvu ? { mvu } : {}), ...(dndChoices && { dndChoices }),
-    ...(previous ? { images: previous.images } : {}), ...(settlementReceipt ? { settlementReceipt } : {}) }];
+  const user = replayUser?.pending ? replayUser.row : undefined;
+  if (user && !canAppendPair(rows, user, id)) return rows;
+  const index = user ? -1 : rows.at(-1)?.id === id ? rows.length - 1 : rows.findIndex(row => row.id === id);
+  if (index < 0) {
+    const reply: ChatMessage = { id, role: 'assistant', content, raw, think, ...(mvu ? { mvu } : {}), ...(dndChoices && { dndChoices }),
+      ...(previous ? { images: previous.images } : {}), ...(settlementReceipt ? { settlementReceipt } : {}) };
+    return user ? [...rows, user, reply] : [...rows, reply];
+  }
   if (!ownsPreview?.(rows[index])) return rows;
   const next = rows.slice();
   next[index] = { ...rows[index], content, raw, think, mvu, narrativeDraft: undefined, ...(dndChoices && { dndChoices }),

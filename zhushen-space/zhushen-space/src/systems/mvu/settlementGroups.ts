@@ -329,11 +329,13 @@ export function isolate<T>(split: Partition, failed: string,
     }
     const { id, indices } = groups[0];
     const paths = [...new Set(indices.map(i => split.paths[i]).filter(Boolean))];
-    const label = paths.slice(0, 3).map(path => path.slice(0, 120)).join('、');
-    const prefix = label && !reason.includes(label) ? label + (paths.length > 3 ? ' 等' : '') + ' · ' : '';
     // 任务、时钟与奖品处于同一事务，诊断仍应指向实际报错的任务。重试继续沿用整组索引。
     const cause = /MVU 任务更新失败/.test(reason) && paths.some(p => p.startsWith('/任务/')) ? 500
       : /限时状态/.test(reason) && paths.some(p => p.startsWith('/限时状态/')) ? 230 : id;
+    const focus = cause === 500 ? paths.filter(p => p.startsWith('/任务/')) : paths;
+    const label = focus.slice(0, 3).map(path => path.slice(0, 120)).join('、');
+    const linked = focus.length < paths.length ? '（含关联操作）' : '';
+    const prefix = label && !reason.includes(label) ? label + (focus.length > 3 ? ' 等' : '') + linked + ' · ' : '';
     issues.push(issue(cause, prefix + reason, '拦截', indices));
   }
   probe(split.groups, failed);

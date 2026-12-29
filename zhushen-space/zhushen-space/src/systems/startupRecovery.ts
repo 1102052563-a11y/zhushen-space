@@ -103,7 +103,7 @@ export async function executeStartupRecovery(ctx: Actions, recovery: Recovery, b
         if (!ctx.active()) return;
         const action = !started && replayDraft(recovery.data, before);
         if (action) ctx.offer(action);
-        ctx.error('重算变量未完成。' + String(error));
+        ctx.error('重算变量未完成。' + (error instanceof Error ? error.message : String(error)));
       }
     }
   }

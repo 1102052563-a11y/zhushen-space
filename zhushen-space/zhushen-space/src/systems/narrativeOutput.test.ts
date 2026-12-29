@@ -194,6 +194,15 @@ describe('正文提交', () => {
     expect(placeNarrative(stream, target, result)).toBe(stream);
   });
 
+  it.each([10, 11])('重算时玩家楼或正文楼 %s 被占用，结算前和提交时均保护现有对话', id => {
+    const rows: ChatMessage[] = [{ id, role: 'assistant', content: '另一条回复' }];
+    const row: ChatMessage = { id: 10, role: 'user', content: '观察' };
+    const target = { id: 11, replayUser: { row, pending: true } };
+    const result = finalizeNarrative(parseNarrativeReply('回应'), filter, () => '');
+    expect(() => validateNarrativeTarget(rows, target)).toThrow('重算楼层');
+    expect(placeNarrative(rows, target, result)).toBe(rows);
+  });
+
   it('预留楼层被占用时阻止提交，也不覆盖由其他任务生成的草稿', () => {
     const rows: ChatMessage[] = [{ id: 12, role: 'assistant', content: '已有内容', narrativeDraft: 'other' }];
     const target = { id: 12, ownsPreview: (row: ChatMessage) => row.narrativeDraft === 'job' };

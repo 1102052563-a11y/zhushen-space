@@ -148,6 +148,25 @@ it.each([true, false])('桌面 MVU 重算暂停后台任务后仍能恢复并激
   });
 }, 30000);
 
+it.each(['ready', 'stale', 'empty'] as const)('重 Roll 拒绝后只恢复一次重算前快照，保留原始失败原因 %s', async status => {
+  const { recoverRejectedReroll, readRerollNotice } = await import('./mvu/rerollRecovery');
+  const checkpoint = 'autosnap_123_mvu_test';
+  const restored = vi.fn();
+  state = status;
+  const result = recoverRejectedReroll({ code: '候选', content: '山顶', checkpoint }, 5000, 10000,
+    Error('换装条件不满足'), restored);
+  if (status === 'ready') {
+    await result;
+    expect(readRerollNotice(5000, 10000)).toContain('换装条件不满足');
+  } else {
+    await expect(result).rejects.toThrow(status === 'stale' ? /换装条件不满足.*版本已过期.*自动快照/ : /换装条件不满足.*未找到/);
+    expect(readRerollNotice(5000, 10000)).toBeUndefined();
+  }
+  expect(calls.flatMap(r => r.op === 'restoreSlot' ? [r.id] : [])).toEqual(status === 'empty' ? [] : [checkpoint]);
+  expect(restored).toHaveBeenCalledTimes(status === 'ready' ? 1 : 0);
+  expect(reload).toHaveBeenCalledTimes(status === 'ready' ? 1 : 0);
+});
+
 it.each([true, false])('桌面 MVU 手动存档、自动存档、滚动档保留行动前变量，重载后可重算，开局 %s', async opening => {
   const key = 'drpg-mvu-replay';
   const { gameStorage, flushGameStorage } = await import('../platform/gameStorage');

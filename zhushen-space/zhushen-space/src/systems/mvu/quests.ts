@@ -123,6 +123,8 @@ export function buildQuests(input: string): { data: Data; rules: string } {
   return { data, rules: questRules(m.settings.questGuardLock !== false, needMain) };
 }
 
+export const questRingExample = '分环数组写作 "分环":[{"目标":"领取徽章"}]，序号按顺序自动分配。';
+
 // 恢复旧回合时按当轮原文匹配保护开关和主线提示，不读取后来的设置。
 export function questRules(guarded: boolean, needMain: boolean) {
   return [
@@ -135,7 +137,7 @@ export function questRules(guarded: boolean, needMain: boolean) {
       : '      - 玩家开启任务结构保护，仅更新进度、状态、评级和分环达成情况。',
     '      - 整条结束时将状态写已完成、已失败或已放弃，可附评级。记录奖励不等于实际到账，不重复发奖。',
     '      - insert /任务/任务名 每次登记一个对象，编号由前端分配。乐园或尚无任务世界时登记为跨世界任务。类型默认支线，紧急任务按支线记录。首环自动激活。',
-    '      - 任务必填名称、描述。可附类型（主线或支线）、奖励、惩罚、开始时间、截止时间、终局、进度、状态、评级和分环数组。每环必填目标，可附提示、奖励、惩罚、开始时间、截止时间和可选（布尔值）。',
+    '      - 任务必填名称、描述。可附类型（主线或支线）、奖励、惩罚、开始时间、截止时间、终局、进度、状态、评级和分环。' + questRingExample + '每环必填目标，可附提示、奖励、惩罚、开始时间、截止时间和可选（布尔值）。',
     '      - 通常只在任务顶层写进度。接取当天已完成首环并转入下一环时，总进度写“第一环已完成，进入第二环”，首环进度填“已完成，具体成果”。',
     ...(needMain ? ['      - 若已发布主线，优先记录具体目标、终局和已公开的分环。'] : []),
     '      - ' + questTimeRule + '文本用安全单行。',

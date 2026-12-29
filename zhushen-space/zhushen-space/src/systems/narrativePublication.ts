@@ -332,7 +332,7 @@ export function createNarrativePublication(ctx: Publication) {
     // 诊断/展示回调异常不可阻断已成功提交的关键结算及存档。
     try { onPublished?.(result.content); }
     catch (error) { console.warn('[正文] 发布通知失败', error); }
-    runPostNarrativePhases(result.evolution, target.id, result.content, update, mvu?.before, record, target.replayUser);
+    runPostNarrativePhases(result.evolution, target.id, result.content, update, mvu?.before, record, target.replayUser?.row);
     return result.content;
   }
   return { publishNarrative, runPostNarrativePhases, reportSettlementFailure };

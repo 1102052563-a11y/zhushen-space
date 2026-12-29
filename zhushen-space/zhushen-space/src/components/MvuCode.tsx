@@ -3,7 +3,7 @@ import { useMvuRollFailure } from '../store/mvuRollFailure';
 import { useSettings } from '../store/settingsStore';
 import type { ChatMessage } from '../systems/chatMessage';
 import { envelopeProblem, readMvuEnvelope } from '../systems/mvu/envelope';
-import { locateMvuIssue, locationText, type MvuCodeLocation } from '../systems/mvu/locate';
+import { locateMvuGroupDraft, locateMvuIssue, locationText, type MvuCodeLocation } from '../systems/mvu/locate';
 import { legacySceneFailure, publicMvuOperation, publicMvuText } from '../systems/mvu/publicPaths';
 import { isMvuStoryRefusal, storyRefusalReason } from '../systems/mvu/refusal';
 import type { MvuIssue } from '../systems/mvu/settlementGroups';
@@ -274,11 +274,11 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
 
   const firstIssue = result.issues?.find(issue => issue?.level === '拦截') ?? result.issues?.[0] ?? issues[0];
 
-  function locateIn(next: string, issue?: Partial<Pick<MvuIssue, 'indices' | 'reason'>> & { reason?: string }, operation?: number) {
+  function locateIn(next: string, issue?: Partial<MvuIssue>, operation?: number) {
     return locateMvuIssue(next, !!result.separate, issue, operation);
   }
 
-  function openEditor(issue?: Partial<Pick<MvuIssue, 'indices' | 'reason'>> & { reason?: string }, operation?: number) {
+  function openEditor(issue?: Partial<MvuIssue>, operation?: number) {
     const next = editorSource;
     setEditGroup(undefined);
     setDraftCode(next);
@@ -295,7 +295,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
       const source = retrySelection(result, item.index).draft();
       setEditGroup({ index: item.index, source, label: item.module + ' · 原第 ' + item.indices?.map(i => i + 1).join('、') + ' 条' });
       setDraftCode(source);
-      setLocation(locateIn(source, { indices: [0], reason: item.reason }, 0));
+      setLocation(locateMvuGroupDraft(source, item));
     } catch (error) {
       setEditGroup(undefined);
       setDraftCode('');
@@ -345,7 +345,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
       const first = nextIssues.find(issue => issue.level === '拦截') ?? nextIssues[0];
       setEditError(result.message || '修改后的代码仍未通过校验。');
       setEditIssues(nextIssues);
-      setLocation(locateIn(draftCode, first ? { indices: first.indices, reason: first.reason } : { reason: result.message ?? '' }, first?.indices?.[0]));
+      setLocation(locateIn(draftCode, first ?? { reason: result.message ?? '' }, first?.indices?.[0]));
     } catch (error) {
       setEditError(error instanceof Error ? error.message : '修改后的代码仍未通过校验。');
     } finally {
@@ -357,7 +357,8 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     setDraftCode(editGroup?.source ?? editorSource);
     setEditError('');
     setEditIssues([]);
-    setLocation(editGroup ? locateIn(editGroup.source, { indices: [0] }, 0) : locateIn(editorSource, firstIssue, firstIssue?.indices?.[0]));
+    setLocation(editGroup ? locateMvuGroupDraft(editGroup.source, result.issues?.[editGroup.index])
+      : locateIn(editorSource, firstIssue, firstIssue?.indices?.[0]));
   }
 
   function setPreference(enabled: boolean) {
@@ -442,7 +443,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
               <span className="ml-auto flex flex-wrap items-center gap-1.5">
                 {canOperate && hasCode && onApplyEditedMvu && (!partial || !!rows.length) && <button type="button"
                   disabled={partial && !!blockReason} title={partial ? blockReason || '只修改未写入组，无需重新请求变量' : '打开可编辑代码并定位到这一项'}
-                  onClick={() => partial ? editSkipped(item) : openEditor({ indices: item.indices, reason: item.reason }, rows[0])}
+                  onClick={() => partial ? editSkipped(item) : openEditor(item, rows[0])}
                   className="min-h-9 rounded border border-gold/35 bg-gold/5 px-2 text-gold hover:bg-gold/10 disabled:opacity-50">
                   定位并修改
                 </button>}
@@ -500,7 +501,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         {!!editIssues.length && <ul className="m-0 grid list-none gap-1 p-0">
           {editIssues.slice(0, 8).map((item, index) => <li key={index} className="flex flex-wrap items-start gap-2">
             <span className="min-w-0 flex-1">{publicMvuText(item.reason)}</span>
-            <button type="button" onClick={() => setLocation(locateIn(draftCode, { indices: item.indices, reason: item.reason }, item.indices?.[0]))}
+            <button type="button" onClick={() => setLocation(locateIn(draftCode, item, item.indices?.[0]))}
               className="shrink-0 rounded border border-gold/35 px-2 py-1 text-gold hover:bg-gold/10">定位</button>
           </li>)}
         </ul>}

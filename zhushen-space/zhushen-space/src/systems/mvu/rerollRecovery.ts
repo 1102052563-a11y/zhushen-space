@@ -1,4 +1,5 @@
 import type { ChatMessage } from '../chatMessage';
+import { isDesktop } from '../../platform';
 import { clearResumeFlag, getResumeFlag, setResumeFlag } from '../resumeFlag';
 import { loadSlot, saveSlot } from '../saveManager';
 import { AUTOSNAP_PREFIX } from '../turnAutoSave';
@@ -20,12 +21,20 @@ export function saveBeforeReroll(rows: ChatMessage[], turn: number) {
 
 export async function recoverRejectedReroll(reroll: MvuReroll, turn: number, id: number, cause: unknown, restored: () => void) {
   if (!validRerollSlot(reroll.checkpoint)) throw cause;
-  const reason = cause instanceof Error ? cause.message : '更新未能提交。';
-  const ok = await loadSlot(reroll.checkpoint, () => {
-    restored();
-    setResumeFlag(noticeKey, JSON.stringify({ turn, id, reason, code: reroll.selection?.response ?? reroll.code }));
-  });
-  if (!ok) throw Error('未找到重算前的备份。请打开存档检查自动备份。');
+  const reason = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '更新未能提交。';
+  try {
+    const ok = await loadSlot(reroll.checkpoint, () => {
+      restored();
+      setResumeFlag(noticeKey, JSON.stringify({ turn, id, reason, code: reroll.selection?.response ?? reroll.code }));
+    });
+    if (!ok) throw Error('未找到重算前的备份');
+  } catch (error) {
+    // 备份恢复失败也要保留重算失败的原因。不能重新取令牌覆盖此时发生的真实进度变化。
+    const detail = error instanceof Error ? error.message : String(error);
+    const section = isDesktop() ? '自动快照' : '自动备份';
+    throw Error(reason.replace(/。+$/, '') + '。自动恢复未完成（' + detail + '）。请先别刷新或发送新行动。打开「存档管理 → ' +
+      section + '」，核对「重算前 · 第 ' + turn + ' 回合」的时间，确认后再回滚。');
+  }
 }
 
 export function readRerollNotice(turn: number, id: number) {

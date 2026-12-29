@@ -1,6 +1,7 @@
 import { parseEntryJson } from '../evolutionRequest';
 import { generationScope } from '../generationDiagnostics';
 import { requestStory } from './api';
+import { resolveIndexApi } from './indexApi';
 import type { StoryConfig } from './types';
 
 export const groups = ['largeSummaries', 'smallSummaries', 'characters', 'items', 'player'] as const;
@@ -148,6 +149,8 @@ export async function selectStory(catalog: Catalog, query: Query, cfg: StoryConf
     return a?.score > 0 && b?.score === a.score && limits(cfg)[g] === 1;
   });
   if (cfg.mode === 'local' || (cfg.mode === 'auto' && !needAI)) return local('local');
+  const api = resolveIndexApi();
+  if (!api) return { ...local('local'), localReason: '剧情索引未配置可用接口，已使用本地匹配' };
 
   const candidates = Object.fromEntries(groups.filter(g => list[g].length).map(g => [g, list[g].map(e => ({
     id: e.id, label: [e.name, e.hint].filter(Boolean).join('｜').slice(0, 90), parent: e.parent,
@@ -166,7 +169,7 @@ export async function selectStory(catalog: Catalog, query: Query, cfg: StoryConf
   const fallback = () => ({ ...local('fallback'), ...(timedOut && { localReason: '索引等待已达 ' + wait + ' 秒，已使用本地匹配' }) });
   try {
     const reply = await Promise.race([
-      requestStory('index', [cfg.indexPrompt, instruction].filter(Boolean).join('\n'), input, controller.signal), stopped,
+      requestStory('index', [cfg.indexPrompt, instruction].filter(Boolean).join('\n'), input, controller.signal, api), stopped,
     ]);
     if (controller.signal.aborted) return fallback();
     if (!reply) return { ...local('local'), localReason: '剧情索引未配置可用接口，已使用本地匹配' };
