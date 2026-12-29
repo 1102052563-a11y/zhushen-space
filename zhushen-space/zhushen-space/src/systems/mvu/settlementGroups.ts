@@ -225,7 +225,8 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
     || /任务.{0,20}(?:完成|发放|结算)|(?:领取|获得).{0,10}奖励|奖励.{0,20}(?:发放|到账|领取|获得)/.test(story));
   // 纯拾取可按新物品分开。任何索引引用、支付、消耗、同名冲突或交易都不能拆分。
   const drops = new Set<string>();
-  const loot = inventory && !trade && !transfer && !reward &&
+  const recipeWork = ids.includes(330) && /调制|调配|试制|配制|炼制|制成|制出|锻造|打造|烹饪|烹制|酿造|熬制|煎煮|绘制|炼成|炼出|制作|合成/.test(story);
+  const loot = inventory && !trade && !transfer && !reward && !recipeWork &&
     !/购买|交易|出售|付清|支付|兑换|花费|消耗|制作|强化|合成|分解|开箱/.test(story) &&
     paths.every((p, i) => {
       if (ids[i] !== 300) return true;
@@ -241,7 +242,7 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
       drops.add(dropKey);
       return true;
     });
-  const mixed = trade && inventory && !entry && !reward && !gift;
+  const mixed = trade && inventory && !entry && !reward && !gift && !recipeWork;
   const freeDrops = mixed ? separateDrops(ops, paths, story, snapshot) : undefined;
   const metadata = mixed && !hasTransfer(story) ? tradeMetadata(ops, paths, snapshot) : undefined;
   const groups = new Map<string, Bundle>();

@@ -25,6 +25,14 @@ const dust = op('/新增物品/-', { 名称: '星尘', 类型: '材料', 数量:
 const story = '天气转雨。你捡到两份星尘。';
 const plan = (ops: object[], strict = false) => prepareMvuSettlement(story, { update: code(ops) }, '', [], { strict });
 
+it('炼制得到的成品、消耗与配方进度共同校验，独立天气可保留', () => {
+  const skill = op('/副职业/炼金术/配方/星尘/基础增量', 5);
+  for (const rows of [[dust, skill], [dust, skill, op('/物品/药草/数量', -1, 'delta')]]) {
+    const parts = partition([...rows, weather], buildMvuSnapshot(), '', '你炼制了星尘。天气转雨。');
+    expect(parts.groups.map(g => g.indices)).toEqual([rows.map((_, i) => i), [rows.length]]);
+  }
+});
+
 beforeEach(() => {
   useMisc.setState({ worldName: '雪山', worldTime: '第1天 10:00', weather: '晴', turnCount: 2, tasks: [],
     settings: { ...useMisc.getState().settings, enabled: true } });

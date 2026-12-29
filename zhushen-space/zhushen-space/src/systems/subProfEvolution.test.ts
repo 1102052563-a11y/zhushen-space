@@ -35,7 +35,7 @@ it('正文未涉及副职业且没有升档时跳过，提到配方或升档时�
 
 it('配方按当前档位的成长倍率累加，质变只更新已学配方并保留编号与熟练度', () => {
   tree.addSubProfMastery('B1', '制茶师', 50);
-  const plan = prepareSubProfEvolution('等候')!;
+  const plan = prepareSubProfEvolution('你冲泡雪茶。')!;
   expect(settleSubProfEvolution(guard, plan, reply)).toBe(2);
   const { B1, C1 } = useCharacters.getState().characters;
   expect(C1).toBeUndefined();
@@ -56,14 +56,21 @@ it.each(['配方更新', '升档标记'])('%s 写入后失败，配方和已处�
   }
   const before = useCharacters.getState();
   const treeBefore = useSubProfTree.getState();
-  const plan = prepareSubProfEvolution('等候')!;
+  const plan = prepareSubProfEvolution('你冲泡雪茶。')!;
   expect(() => settleSubProfEvolution(guard, plan, reply)).toThrow(StateTransactionError);
   expect(useCharacters.getState()).toBe(before);
   expect(useSubProfTree.getState()).toBe(treeBefore);
   useCharacters.setState({ addRecipe: characters.addRecipe });
   useSubProfTree.setState({ setEvoSeenTier: tree.setEvoSeenTier });
-  expect(settleSubProfEvolution(guard, prepareSubProfEvolution('等候')!, reply)).toBe(2);
+  expect(settleSubProfEvolution(guard, prepareSubProfEvolution('你冲泡雪茶。')!, reply)).toBe(2);
   expect(useCharacters.getState().characters.B1.subProfessions?.[0].recipes[0].progress).toBe(17);
+});
+
+it('升档与买成品相遇只改良，不给练习熟练度', () => {
+  tree.addSubProfMastery('B1', '制茶师', 50);
+  const plan = prepareSubProfEvolution('你买了雪茶成品。')!;
+  expect(settleSubProfEvolution(guard, plan, reply)).toBe(1);
+  expect(useCharacters.getState().characters.B1.subProfessions?.[0].recipes[0]).toMatchObject({ progress: 10, output: '清明' });
 });
 
 it('空回复或负增量不消耗升档，等待期间改动过的配方不会被旧结果覆盖', () => {

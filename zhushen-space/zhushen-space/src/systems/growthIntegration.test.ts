@@ -91,7 +91,7 @@ it('主角镜像恢复副职业分树进度与已学配方，不重复学、不�
 it('升档按批逐方改良，常规演化和 MVU 共用完成标记，重复回复的增量只记一次',()=>{
   for (let i=0;i<9;i++) chars.addRecipe('B1','炼金术',{id:'R'+i,name:'单方'+i,progress:10});
   sub.addSubProfMastery('B1','炼金术',50);
-  const plan=prepareSubProfEvolution('休息')!;
+  const plan=prepareSubProfEvolution('你练习了单方0。')!;
   expect(plan.pending).toHaveLength(8);
   const base='bumpRecipe("B1",{"prof":"炼金术","name":"单方0","delta":5})';
   const row=(recipe:Pick<Recipe,'name'>)=>'addRecipe("B1",'+JSON.stringify({prof:'炼金术',name:recipe.name,output:'药效提升'})+')';

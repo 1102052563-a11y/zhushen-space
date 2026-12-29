@@ -2,6 +2,7 @@ import { useCharacters, type Recipe } from '../store/characterStore';
 import { subProfMastery, useSubProfTree } from '../store/subProfTreeStore';
 import { parseAllCharCommands } from './stateParser';
 import { runStateTransaction } from './stateTransaction';
+import { practicedRecipe } from './recipePractice';
 
 export function prepareSubProfEvolution(narrative: string) {
   const subs = useCharacters.getState().characters['B1']?.subProfessions ?? [];
@@ -36,7 +37,7 @@ export function prepareSubProfEvolution(narrative: string) {
   }).join('\n');
   const qualiaLine = qualiaList.length ? qualiaList.join('、') : '（本轮无副职业升档；除非正文明确写某配方"被改良/做得远胜从前"，否则一律别质变）';
   const userContent = `# 主角副职业与配方\n${ctxLines}\n\n# 待质变清单（这些配方所属副职业刚晋升，请逐张 addRecipe 质变）\n${qualiaLine}\n\n# 本轮正文\n${narrative}\n\n---\n据上面【铁则】只输出 <upstore> 指令块（无变化输出空 <upstore></upstore>）。`;
-  return { userContent, mentioned, masteryOf, tierUpProfs, subs, pending };
+  return { userContent, mentioned, masteryOf, tierUpProfs, subs, pending, narrative };
 }
 
 type Plan = NonNullable<ReturnType<typeof prepareSubProfEvolution>>;
@@ -72,6 +73,7 @@ export function settleSubProfEvolution(guard: { current(): boolean }, plan: Plan
         const name = d.name ?? d.recipe;
         const base = Number(d.delta ?? d.progress ?? d.amount);
         if (typeof name !== 'string' || !name || !Number.isFinite(base) || base <= 0) continue;
+        if (!practicedRecipe(plan.narrative, name, prof)) continue;
         const m = masteryOf[prof] ?? subProfMastery(prof, 'B1');
         chars.bumpRecipe('B1', prof, name, Math.max(1, Math.round(Math.min(20,base) * m.growthMul)));
         appliedSteps.add(key);
@@ -82,7 +84,9 @@ export function settleSubProfEvolution(guard: { current(): boolean }, plan: Plan
           ?.find(sp => sp.name === prof)?.recipes?.find(r => r.name === d.name);
         if (!old) continue;
         const promotion = tierUpProfs.includes(prof);
+        if ([d.output, d.materials, d.desc, d.tier].some(v => v !== undefined && typeof v !== 'string')) continue;
         if (promotion && (!plan.pending.some(r => r.prof === prof && r.id === old.id) || !d.output?.trim())) continue;
+        if (!promotion && !practicedRecipe(plan.narrative, old.name, prof)) continue;
         chars.addRecipe('B1', prof, {
           id: old.id, name: old.name, tier: d.tier ?? old.tier, materials: d.materials ?? old.materials,
           output: d.output ?? old.output, desc: d.desc ?? old.desc,

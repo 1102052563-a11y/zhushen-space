@@ -75,6 +75,9 @@ it('升级后全部配方质变成功才消耗升档，事务中断可恢复', (
 
 it('拒绝未制作、伪造档位与嵌套职业，记录越界熟练度修正', () => {
   expect(() => prepare('没有制作雪茶。', [edit(3)])).toThrow();
+  for (const story of ['购买了雪茶。', '只是提到雪茶。', '回顾刚在工坊制作的雪茶。', '你交付了已入库的雪茶。']) {
+    expect(() => prepare(story, [edit(5)])).toThrow('熟练度');
+  }
   const notes: string[] = [];
   withMvuBounds(notes, () => {
     prepare('你制作雪茶。', [edit(21)])();
