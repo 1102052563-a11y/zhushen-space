@@ -19,7 +19,7 @@ import { scanCjkCurrencyUpdates } from './stateApply';
 import { useTerritory } from '../store/territoryStore';
 import { useAccountVault } from '../store/accountVaultStore';
 import { effectiveResource } from './derivedStats';
-import { playerMaxHp, playerMaxEp } from './playerVitals';
+import { currentPlayerStats } from './playerVitals';
 import { StateTransactionError } from './stateTransaction';
 import { settleItemReply } from './evolutionSettlement';
 import { withoutReviewedGrant } from './settlementReplay';
@@ -86,8 +86,8 @@ function buildItemPhaseSystemPrompt(entries: ItemPresetEntry[], narrative: strin
   const npcItemsText = npcItemsList.length > 0 ? npcItemsList.join('\n') : '（无在场NPC持有物）';
 
   // 玩家基本状态
-  const _pMaxHp = playerMaxHp(), _pMaxEp = playerMaxEp();   // 真实上限：六维 + 装备 + 被动/天赋上限加成，让演化 AI 看到的也是真实值
-  const playerSnapshot = `B1 玩家 HP:${effectiveResource(player.hp, player.maxHp, _pMaxHp)}/${_pMaxHp} EP:${effectiveResource(player.mp, player.maxMp, _pMaxEp)}/${_pMaxEp} SAN:${player.san}/${player.maxSan} ATK:${player.atk} DEF:${player.def} 积分:${player.points}`;
+  const { maxHp: _pMaxHp, maxEp: _pMaxEp, derived } = currentPlayerStats();
+  const playerSnapshot = `B1 玩家 HP:${effectiveResource(player.hp, player.maxHp, _pMaxHp)}/${_pMaxHp} EP:${effectiveResource(player.mp, player.maxMp, _pMaxEp)}/${_pMaxEp} SAN:${player.san}/${player.maxSan} 物攻:${derived.patk} 物防:${derived.pdef} 法攻:${derived.matk} 法防:${derived.mdef} 积分:${player.points}`;
 
   const vars: Record<string, string> = {
     story_text:             narrative,

@@ -1,6 +1,6 @@
 import { usePlayer, type StatusEffect, type PlayerAttrs } from '../store/playerStore';
 import { useMisc } from '../store/miscStore';
-import { ATTR_KEYS, parseAttrBonus, type AttrDelta } from './attrBonus';
+import { attributeBonus, ATTR_KEYS, parseAttrBonus, type AttrDelta } from './attrBonus';
 import { parseDurationTurns, parseDurationMinutes, statusClockMinutes, fmtMinutes } from './gameClock';
 
 /* 限时状态·六维加成汇总（发动/服药类临时增益）。
@@ -8,12 +8,19 @@ import { parseDurationTurns, parseDurationMinutes, statusClockMinutes, fmtMinute
    到期由 expireStatuses 自动移除→六维自动回落。故临时 buff 不必写进基础 attrs，
    既躲开"防膨胀守卫/永久化"，又不依赖 AI 记得撤销。主角与 NPC 共用（结构同源）。 */
 
+/** 已登记状态只读取当前效果。结构化属性逐项优先，避免同一行文字与 attrs 叠两次。 */
+export function statusBonus(effect: StatusEffect) {
+  const source = { name: effect.name, effect: effect.effect, appliedStatus: true, sourceLabel: '状态' };
+  const { flat, pct } = attributeBonus(source);
+  return { source, flat: { ...flat, ...effect.attrs }, pct };
+}
+
 /** 把一组限时状态里的六维加成累加成一个 delta（正=增益、负=减益，都计入）。*/
 export function sumStatusAttrs(effects?: StatusEffect[]): AttrDelta {
   const d: AttrDelta = {};
   for (const e of effects ?? []) {
-    const a = e?.attrs;
-    if (!a) continue;
+    if (!e) continue;
+    const { flat: a } = statusBonus(e);
     for (const k of ATTR_KEYS) {
       const v = (a as Partial<PlayerAttrs>)[k];
       if (v) d[k] = (d[k] ?? 0) + v;

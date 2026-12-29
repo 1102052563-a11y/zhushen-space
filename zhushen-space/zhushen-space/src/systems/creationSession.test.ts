@@ -42,6 +42,12 @@ describe('新角色建档', () => {
     expect(buildOpening(data, '${age}岁 / ${年龄}岁 / ${age}')).toBe('28岁 / 28岁 / 28 岁');
   });
 
+  it('开局先按自带天赋计算满血蓝，不将效果写入原始六维', () => {
+    initializeCreation({ ...hero, talentName: '护心', talentEffect: '体质+2、法力上限+15' }, vi.fn());
+    expect(useGame.getState().player).toMatchObject({ maxHp: 180, hp: 180, maxMp: 135, mp: 135 });
+    expect(usePlayer.getState().profile.attrs).toEqual(hero.attrs);
+  });
+
   it('携带数量从预览到入包保持一致，错误值只给一件', () => {
     expect([2, '2', -3, 0, 1.1, NaN, [], true, {}].map(startingQuantity)).toEqual([2, 2, 1, 1, 1, 1, 1, 1, 1]);
     initializeCreation({ ...hero, startItems: [{ name: '普通干粮', quantity: '2' }] }, vi.fn());

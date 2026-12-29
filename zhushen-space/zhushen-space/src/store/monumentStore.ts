@@ -71,6 +71,7 @@ export interface MonumentSnapshot {
   status?: string;          // 当前状态
   review?: string;          // 评价/锐评
   realAttrs?: Record<string, number>;  // 真实属性·直加
+  attrsIncludeReal?: boolean;         // 新版 NPC 快照的有效六维已包含真实属性直加
 }
 
 export interface MonumentEntry {

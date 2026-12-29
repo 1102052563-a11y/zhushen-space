@@ -1,46 +1,95 @@
 import type { PlayerAttrs } from '../store/playerStore';
-import { gearStatFields } from './gearStatFields';
+import { bonusTexts, distinctTerms, stripConditionalAttrSegments, type BonusSource } from './statSources';
+import { effectiveCombatStat } from './enhanceEngine';
+import { gearStatFields, type GearStatField } from './gearStatFields';
 import { effectiveAttrs, withAttrDelta, ATTR_KEYS } from './attrBonus';
 
 /* 衍生属性（主角与 NPC 共用）：由六维 + 等级 + 已装备物品换算
    - 物理ATK：max(力,敏)主导 + 武器          - 物理DEF：体质 + 防具
    - 法术ATK：智力 + 装备                     - 法术DEF：智力(感知/精神) + 魅力 + 装备法抗
    公式系数可调；换装/升级/加点会让上层组件重新调用本函数 */
-export interface EquipLite { category: string; grade: number; combatStat?: string }
+export interface EquipLite extends BonusSource { category: string; grade: number; enhanceLevel?: number }
 export interface DerivedStats { patk: number; pdef: number; matk: number; mdef: number }
+export type CombatStatDelta = DerivedStats;
+type StatKey = keyof DerivedStats;
+type StatModifier = { key: StatKey; value: number; percent?: boolean; name: string };
+const statKeys: StatKey[] = ['patk', 'pdef', 'matk', 'mdef'];
 
-// 只取明确的攻防平值，范围按期望值四舍五入。无攻防数据的旧装备沿用品级兜底。
-export interface CombatStatDelta { patk: number; matk: number; pdef: number; mdef: number }
 export function parseCombatStat(text?: string): CombatStatDelta {
   const out: CombatStatDelta = { patk: 0, matk: 0, pdef: 0, mdef: 0 };
-  for (const { key, lo, hi } of gearStatFields(String(text ?? ''))) {
-    out[key] += Math.round((lo + hi) / 2);
-  }
+  for (const { key, lo, hi } of gearStatFields(String(text ?? ''))) out[key] += Math.round((lo + hi) / 2);
   return out;
 }
 
-export function computeDerived(attrs: PlayerAttrs | undefined, level: number, equipped: EquipLite[]): DerivedStats {
-  const a = attrs ?? { str: 5, agi: 5, con: 5, int: 5, cha: 5, luck: 5 };
+function statModifiers(it: BonusSource, gear?: EquipLite): StatModifier[] {
+  const { primary, fields, gems } = bonusTexts(gear ? { ...it, combatStat: undefined } : it, !!gear);
+  const label = it.sourceLabel || (gear ? '装备' : '被动');
+  const name = label + (it.name ? ' · ' + it.name : '');
+  const parse = (s: string) => gearStatFields(s, 'bonus');
+  const raw = stripConditionalAttrSegments(gear?.combatStat);
+  const original = gearStatFields(raw, 'equipment');
+  // 强化仅改本体的攻防平值。先用强化前的数值去重，避免词缀复述原值时又加一次。
+  const enhanced = gear?.enhanceLevel ? gearStatFields(effectiveCombatStat({ ...gear, combatStat: raw }) ?? raw, 'equipment') : original;
+  const all = distinctTerms([original, ...[primary, ...fields].filter(Boolean).map(parse)],
+    t => [t.key, t.lo, t.hi, !!t.percent].join('/'));
+  const out: StatModifier[] = [];
+  function add(field: GearStatField, source: string) {
+    const { key, lo, hi, percent } = field;
+    out.push({ name: source, key, percent, value: percent ? lo : Math.round((lo + hi) / 2) });
+  }
+  all.forEach((term, i) => add(enhanced[i] ?? term, name));
+  if (gear && !all.some(t => !t.percent) && !/无攻防|不提供攻防/.test([raw, ...fields].join(' '))) {
+    const g = Number.isFinite(gear.grade) ? Math.max(1, gear.grade) : 1;
+    const factors: Partial<DerivedStats> = gear.category === '武器' ? { patk: 8, matk: 4 }
+      : gear.category === '防具' ? { pdef: 6, mdef: 4 } : { patk: 2, pdef: 2, matk: 2, mdef: 2 };
+    for (const key of statKeys) if (factors[key]) out.push({ name: name + '（品级估算）', key, value: factors[key]! * g });
+  }
+  for (const gem of gems) for (const field of parse(gem)) add(field, '宝石 · ' + (it.name || '镶嵌'));
+  return out;
+}
+
+export function derivedBase(attrs: PlayerAttrs | undefined, level: number): DerivedStats {
+  const a = withAttrDelta(attrs);
   const lv = Math.max(1, level || 1);
-  const eq = equipped.reduce((acc, it) => {
-    const cs = parseCombatStat(it.combatStat);
-    if (cs.patk || cs.matk || cs.pdef || cs.mdef) {
-      // 卡面写明了攻防数值 → 以实际数值为准（所见即所得），不再按品级估算本件
-      acc.patk += cs.patk; acc.matk += cs.matk; acc.pdef += cs.pdef; acc.mdef += cs.mdef;
-      return acc;
-    }
-    const g = Math.max(1, it.grade);   // 无可识别攻防数值 → 回退按品级估算（兼容旧档/无攻防数值的装备）
-    if (it.category === '武器') { acc.patk += g * 8; acc.matk += g * 4; }
-    else if (it.category === '防具') { acc.pdef += g * 6; acc.mdef += g * 4; }
-    else { acc.patk += g * 2; acc.pdef += g * 2; acc.matk += g * 2; acc.mdef += g * 2; } // 饰品/特殊/其他
-    return acc;
-  }, { patk: 0, pdef: 0, matk: 0, mdef: 0 });
   return {
-    patk: Math.round(Math.max(a.str, a.agi) * 3 + a.str * 1 + lv * 2 + eq.patk),
-    pdef: Math.round(a.con * 3 + lv * 2 + eq.pdef),
-    matk: Math.round(a.int * 3 + lv * 2 + eq.matk),
-    mdef: Math.round(a.int * 1.6 + a.cha * 1.4 + lv * 2 + eq.mdef),
+    patk: Math.round(Math.max(a.str, a.agi) * 3 + a.str + lv * 2),
+    pdef: Math.round(a.con * 3 + lv * 2),
+    matk: Math.round(a.int * 3 + lv * 2),
+    mdef: Math.round(a.int * 1.6 + a.cha * 1.4 + lv * 2),
   };
+}
+
+/** 输入已经换算过的有效六维。仅实体装备按品级兜底，套装、被动和状态只加明确的攻防。 */
+export function resolveDerived(attrs: PlayerAttrs | undefined, level: number, equipped: EquipLite[], extras: BonusSource[] = [],
+  permanent?: Pick<DerivedStats, 'patk' | 'pdef'>) {
+  const base = derivedBase(attrs, level);
+  const stats = { ...base };
+  const changes: StatModifier[] = [];
+  const mods: StatModifier[] = [...equipped.flatMap(it => statModifiers(it, it)), ...extras.flatMap(it => statModifiers(it))];
+  if (permanent) for (const key of ['patk', 'pdef'] as const) {
+    if (permanent[key]) mods.unshift({ key, name: '永久攻防变化', value: permanent[key] });
+  }
+  for (const m of mods) if (!m.percent && m.value) {
+    stats[m.key] += m.value;
+    changes.push(m);
+  }
+  const flat = { ...stats };
+  const rates = { patk: 0, pdef: 0, matk: 0, mdef: 0 };
+  for (const { key, name, value, percent } of mods) if (percent) {
+    rates[key] += value;
+    const next = Math.round(flat[key] * (100 + rates[key]) / 100);
+    if (next !== stats[key]) changes.push({ key, name: name + '（' + value + '%）', value: next - stats[key] });
+    stats[key] = next;
+  }
+  for (const key of statKeys) if (stats[key] < 0) {
+    changes.push({ key, name: '最低值', value: -stats[key] });
+    stats[key] = 0;
+  }
+  return { base, stats, changes };
+}
+
+export function computeDerived(attrs: PlayerAttrs | undefined, level: number, equipped: EquipLite[]): DerivedStats {
+  return resolveDerived(attrs, level, equipped).stats;
 }
 
 /* ── 生命 HP / 蓝量 EP 上限换算（主角与 NPC 共用，纯前端计算，AI 不写）──
@@ -118,248 +167,179 @@ export function computeAttrPool(attrs: PlayerAttrs | undefined, coef: AttrCoef |
   return Math.round(weightedAttrSum(attrs, cleanCoef(coef) ?? {}) * realMult);
 }
 
-/* 从效果/词缀文本里解析"增加 HP/EP 最大值"的平值加成。供 最大HP/EP = 六维换算 + 此加成。
-   两档识别：
-   ① 严谨档(strict)：明写"上限/最大值"（如「生命值上限+100」「最大生命+100」「增加100点生命上限」），高置信。
-   ② 宽松档(lenient)：未写"上限"但显然是「加生命/HP」的被动/天赋/词缀——
-      「生命值+5000」「HP +500」「增加2000点生命」也计入最大值（用户/AI 常这样写，旧版一律漏算→天赋叠不上血）。
-   排除非"上限"语义：回复/恢复/治疗(瞬时回血)、伤害/损伤(伤害公式)、消耗/扣除(代价)、百分比(走 pct 函数)。
-   去重按「字符区间是否重叠」：strict 先跑占住区间，lenient 落在剩余区间，避免「最大生命+5000」被两档各算一次。 */
-function vitalMaxBonus(texts: (string | undefined)[], kind: 'hp' | 'ep'): number {
-  const names = kind === 'hp' ? '生命|HP|血量|气血|体力|血量值' : '蓝量|EP|法力|魔力|能量|精力|内力|蓝';
-  const strict = [
-    new RegExp(`(?:${names})(?:值)?\\s*(?:上限|最大值)\\s*(?:增加|提升|提高|额外|附加|为)?\\s*[:：]?\\s*[+＋]?\\s*(\\d+)(?![\\d])(?!\\s*[%％])`, 'gi'),
-    new RegExp(`最大\\s*(?:${names})(?:值)?\\s*[:：]?\\s*[+＋]?\\s*(\\d+)(?![\\d])(?!\\s*[%％])`, 'gi'),
-    new RegExp(`(?:增加|提升|提高|额外|附加)\\s*(\\d+)(?![\\d])(?!\\s*[%％])\\s*点?\\s*(?:${names})(?:值)?\\s*(?:上限|最大值)`, 'gi'),
-    new RegExp(`(?:${names})(?:值)?\\s*(?:上限|最大值)\\s*(?:增加|提升|提高)\\s*(\\d+)(?![\\d])(?!\\s*[%％])`, 'gi'),
-  ];
-  const lenient = [
-    // 「生命值+5000」「HP +500」「气血：+3000」（显式加号）——排除「+5000点伤害」等伤害公式
-    new RegExp(`(?:${names})(?:值)?\\s*[:：]?\\s*[+＋]\\s*(\\d+)(?![\\d])(?!\\s*[%％])(?!\\s*点?\\s*(?:伤害|损伤|减伤|穿透))`, 'gi'),
-    // 「增加2000点生命」「永久提升5000生命」（增益动词在前·不含回复/恢复/治疗等瞬回词）——排除尾随 上限(归严谨档)/伤害/回复
-    new RegExp(`(?:增加|提升|提高|增益|增幅|额外|附加|永久增加|永久提升|强化|赋予|获得)\\s*(\\d+)(?![\\d])(?!\\s*[%％])\\s*点?\\s*(?:${names})(?:值)?(?!\\s*(?:上限|最大值|回复|恢复|再生|伤害))`, 'gi'),
-    // 「+2000生命」「+500点 HP」（加号·数字在前·名词在后）——尾随 上限/伤害/回复 等非加成语义排除
-    new RegExp(`[+＋]\\s*(\\d+)(?![\\d])(?!\\s*[%％])\\s*点?\\s*(?:${names})(?:值)?(?!\\s*(?:上限|最大值|回复|恢复|再生|伤害|损伤))`, 'gi'),
-  ];
-  let sum = 0;
-  for (const raw of texts) {
-    if (!raw) continue;
-    const t = String(raw);
-    const ranges: [number, number][] = [];   // 已计入的字符区间，防 strict/lenient 重叠重复计数
-    const run = (re: RegExp) => {
-      let m: RegExpExecArray | null;
-      re.lastIndex = 0;
-      while ((m = re.exec(t)) !== null) {
-        const s = m.index, e = m.index + m[0].length;
-        if (ranges.some(([rs, re2]) => s < re2 && e > rs)) continue;   // 与已计区间重叠 → 跳过
-        ranges.push([s, e]);
-        sum += Number(m[1]);
-      }
-    };
-    for (const re of strict) run(re);    // 先占「上限」类高置信区间
-    for (const re of lenient) run(re);   // 再补未写上限的「+N生命」类
-  }
-  return sum;
-}
-/* 选取一条 技能/天赋/装备 里「应计入 HP/EP 上限」的文本（平值与百分比共用同一取数口径）。
-   规范写法是把数值上限加成写进 **attrBonus** 字段（与六维同字段，如「生命上限+5000」「法力上限+15%」）：
-   - attrBonus 里**已写明本类资源(生命/法力…)的上限/加成** → **只认 attrBonus**，不再扫 effect/desc/affix，
-     避免「effect 顺带复述了同一加成、attrBonus 又结构化写了一遍」造成双计（AI 常两边都写）。
-   - attrBonus 没写本类上限（或只写了别的，如纯六维「体质+10」）→ 退回扫描描述字段(effect/desc/affix/combatStat)，
-     并把 attrBonus 也一并带上兜底（旧档常把"生命上限+N"直接写在 effect 自由文本里）。 */
-type GearLite = { effect?: string; affix?: string; combatStat?: string; attrBonus?: string };
-type AbilityLite = { effect?: string; desc?: string; attrBonus?: string };
-function pickVitalTexts(descFields: (string | undefined)[], attrBonus: string | undefined, kind: 'hp' | 'ep'): (string | undefined)[] {
-  const names = kind === 'hp' ? /生命|HP|血量|气血|体力/i : /蓝量|EP|法力|魔力|能量|精力|内力|蓝/i;
-  const ab = (attrBonus ?? '').trim();
-  if (ab && names.test(ab) && /\d/.test(ab)) return [ab];   // attrBonus 已结构化写明本类上限加成 → 只认它，防与描述字段重复计
-  return [...descFields, ab || undefined];
-}
+type VitalKind = 'hp' | 'ep';
+type VitalRates = { flat: number; pct: number; cross: number };
+const emptyRates = (): VitalRates => ({ flat: 0, pct: 0, cross: 0 });
 
-/* 已装备物品对 最大HP / 最大EP 的「平值上限加成」合计（attrBonus/effect/affix 里写明"生命上限+N"等的部分）*/
-export function gearMaxHpBonus(equipped: GearLite[] = []): number {
-  return equipped.reduce((s, it) => s + vitalMaxBonus(pickVitalTexts([it.effect, it.affix, it.combatStat], it.attrBonus, 'hp'), 'hp'), 0);
-}
-export function gearMaxEpBonus(equipped: GearLite[] = []): number {
-  return equipped.reduce((s, it) => s + vitalMaxBonus(pickVitalTexts([it.effect, it.affix, it.combatStat], it.attrBonus, 'ep'), 'ep'), 0);
-}
-/* 技能/天赋（被动）的「平值上限加成」合计——规范写进 attrBonus(如「生命上限+5000」)，同时兼容写在 effect/desc 的旧档。
-   如被动「初级病毒适应：生命上限+100」会让最大 HP 在六维换算之外再 +100。*/
-export function abilityMaxHpBonus(skills: AbilityLite[] = [], traits: AbilityLite[] = []): number {
-  return [...skills, ...traits].reduce((s, a) => s + vitalMaxBonus(pickVitalTexts([a.effect, a.desc], a.attrBonus, 'hp'), 'hp'), 0);
-}
-export function abilityMaxEpBonus(skills: AbilityLite[] = [], traits: AbilityLite[] = []): number {
-  return [...skills, ...traits].reduce((s, a) => s + vitalMaxBonus(pickVitalTexts([a.effect, a.desc], a.attrBonus, 'ep'), 'ep'), 0);
-}
-
-/* 解析「百分比上限加成」（如「10%生命加成」「生命上限+10%」「生命值提升15%」「最大法力提高10%」）——
-   返回百分数之和（10 = +10%）。百分比作用于「六维换算 + 平值上限加成」之上：最终上限 = 平值上限 ×(1+∑%/100)。
-   只匹配 [生命/HP 名词] 紧邻 [上限/最大值/加成/增益/提升] 语义的百分比，避免把「造成10%生命值伤害」「8%独立减伤」「恢复10%生命」等误计。
-   以百分比子串在原文中的位置去重，防止「提升10%生命上限」被前/后两种写法重复累加。 */
-function vitalMaxPctBonus(texts: (string | undefined)[], kind: 'hp' | 'ep'): number {
-  const names = kind === 'hp' ? '生命|HP|血量|气血|体力|血量值' : '蓝量|EP|法力|魔力|能量|精力|内力|蓝';
-  // 分支A：百分比在名词【之前】(10%生命加成 / 10%最大生命上限)；分支B：百分比在名词【之后】(生命上限+10% / 生命提升10%)
-  const re = new RegExp(
-    `(\\d+(?:\\.\\d+)?)\\s*[%％]\\s*(?:的)?\\s*(?:最大\\s*)?(?:${names})(?:值)?\\s*(?:上限|最大值|加成|增益|提升)` +
-    `|(?:最大\\s*)?(?:${names})(?:值)?\\s*(?:上限|最大值|加成|增益)?\\s*(?:增加|提升|提高|额外|附加|为|\\+|＋)\\s*了?\\s*(\\d+(?:\\.\\d+)?)\\s*[%％]`,
-    'gi',
-  );
-  let sum = 0;
-  for (const raw of texts) {
-    if (!raw) continue;
-    const t = String(raw);
-    const seen = new Set<number>();
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(t)) !== null) {
-      const val = m[1] ?? m[2];
-      if (val == null) continue;
-      const pctIdx = m.index + Math.max(m[0].lastIndexOf('%'), m[0].lastIndexOf('％'));
-      if (seen.has(pctIdx)) continue;
-      seen.add(pctIdx);
-      sum += Number(val);
-    }
-  }
-  return sum;
-}
-export function gearMaxHpPctBonus(equipped: GearLite[] = []): number {
-  return equipped.reduce((s, it) => s + vitalMaxPctBonus(pickVitalTexts([it.effect, it.affix, it.combatStat], it.attrBonus, 'hp'), 'hp'), 0);
-}
-export function gearMaxEpPctBonus(equipped: GearLite[] = []): number {
-  return equipped.reduce((s, it) => s + vitalMaxPctBonus(pickVitalTexts([it.effect, it.affix, it.combatStat], it.attrBonus, 'ep'), 'ep'), 0);
-}
-export function abilityMaxHpPctBonus(skills: AbilityLite[] = [], traits: AbilityLite[] = []): number {
-  return [...skills, ...traits].reduce((s, a) => s + vitalMaxPctBonus(pickVitalTexts([a.effect, a.desc], a.attrBonus, 'hp'), 'hp'), 0);
-}
-export function abilityMaxEpPctBonus(skills: AbilityLite[] = [], traits: AbilityLite[] = []): number {
-  return [...skills, ...traits].reduce((s, a) => s + vitalMaxPctBonus(pickVitalTexts([a.effect, a.desc], a.attrBonus, 'ep'), 'ep'), 0);
-}
-
-/* 「基础真实上限」(不含跨资源公式) = (六维换算 + 装备/被动平值上限加成) ×(1 + 百分比加成)。 */
-function baseMaxHp(attrs?: PlayerAttrs, equipped: { effect?: string; affix?: string }[] = [], skills: AbilityLite[] = [], traits: AbilityLite[] = [], realMult = 1, ratio?: VitalRatio): number {
-  const flat = computeMaxHp(attrs, realMult, ratio) + gearMaxHpBonus(equipped) + abilityMaxHpBonus(skills, traits);  // 六维部分×realMult；装备/被动平值加成不×
-  const pct = gearMaxHpPctBonus(equipped) + abilityMaxHpPctBonus(skills, traits);
-  return Math.round(flat * (1 + pct / 100));
-}
-function baseMaxEp(attrs?: PlayerAttrs, equipped: { effect?: string; affix?: string }[] = [], skills: AbilityLite[] = [], traits: AbilityLite[] = [], realMult = 1, ratio?: VitalRatio): number {
-  const flat = computeMaxEp(attrs, realMult, ratio) + gearMaxEpBonus(equipped) + abilityMaxEpBonus(skills, traits);
-  const pct = gearMaxEpPctBonus(equipped) + abilityMaxEpPctBonus(skills, traits);
-  return Math.round(flat * (1 + pct / 100));
-}
-/* 跨资源上限公式：如「生命值额外提升量=最大法力值的300%」→ HP += 300% × 最大EP（灵影体质类）。
-   kind='hp' 解析「生命…最大法力…X%」用 EP 算；kind='ep' 反之。用 base 值算，避免 HP↔EP 循环。 */
-function vitalCrossBonus(texts: (string | undefined)[], kind: 'hp' | 'ep', otherMax: number): number {
-  // 需出现「增益动词」(提升/=/为…)以区分加成与伤害公式(如「生命与法力之和X%伤害」不算)。
-  // 全角逗号「，」纳入断句字符，配合「每条文本只取首个百分比」避免阶梯式「初始30%，突破45%，最终100%」被累加。
-  const verb = '(?:提升|提高|增加|增幅|加成|额外|提供|转化|=|＝|为|等于|达到?)';
-  const pat = kind === 'hp'
-    ? '(?:生命|HP|血量|气血|体力)[^。；，,\\n]{0,6}?' + verb + '[^。；，,\\n]{0,14}?(?:最大\\s*)?(?:法力|魔力|蓝量|能量|内力|精力)(?:值)?[^。；，,\\n]{0,16}?(\\d+(?:\\.\\d+)?)\\s*[%％]'
-    : '(?:法力|魔力|蓝量|能量|内力|精力)[^。；，,\\n]{0,6}?' + verb + '[^。；，,\\n]{0,14}?(?:最大\\s*)?(?:生命|HP|血量|气血|体力)(?:值)?[^。；，,\\n]{0,16}?(\\d+(?:\\.\\d+)?)\\s*[%％]';
-  let pctSum = 0;
-  for (const raw of texts) {
-    if (!raw) continue;
-    const m = new RegExp(pat, 'i').exec(String(raw)); // 每条文本仅取首个百分比(阶梯值取初始)
-    if (m) pctSum += Number(m[1]);
-  }
-  return Math.round((pctSum / 100) * (otherMax || 0));
-}
-function crossTexts(equipped: GearLite[], skills: AbilityLite[], traits: AbilityLite[]): (string | undefined)[] {
-  return [
-    ...skills.flatMap((s) => [s.effect, s.desc, s.attrBonus]),
-    ...traits.flatMap((t) => [t.effect, t.desc, t.attrBonus]),
-    ...equipped.flatMap((e) => [e.effect, e.affix, e.combatStat, e.attrBonus]),
-  ];
-}
-
-/* 统一口径的「真实最大 HP / EP」（主角与 NPC 共用）= 基础上限 + 跨资源公式加成。
-   各处显示/钳制/战斗/AI快照一律走这两个，确保一致；含百分比加成与「生命=最大法力X%」类跨资源公式。 */
-export function resolvedVitalLimits(
-  attrs: PlayerAttrs, equipped: GearLite[], skills: AbilityLite[], traits: AbilityLite[],
-  realMult: number, ratio?: VitalRatio,
-) {
-  // attrs 已计入装备、套装、技能和阶位上限。只在此叠加上限词条，跨资源加成读取对方加成前的值。
-  const hp = baseMaxHp(attrs, equipped, skills, traits, realMult, ratio);
-  const ep = baseMaxEp(attrs, equipped, skills, traits, realMult, ratio);
-  const texts = crossTexts(equipped, skills, traits);
-  return { maxHp: hp + vitalCrossBonus(texts, 'hp', ep), maxEp: ep + vitalCrossBonus(texts, 'ep', hp) };
-}
-export function fullMaxHp(
-  attrs?: PlayerAttrs,
-  equipped: { effect?: string; affix?: string }[] = [],
-  skills: AbilityLite[] = [],
-  traits: AbilityLite[] = [],
-  realMult = 1,
-  ratio?: VitalRatio,
-): number {
-  const eff = effectiveAttrs(attrs, skills, traits, equipped);
-  return resolvedVitalLimits(eff, equipped, skills, traits, realMult, ratio).maxHp;
-}
-export function fullMaxEp(
-  attrs?: PlayerAttrs,
-  equipped: { effect?: string; affix?: string }[] = [],
-  skills: AbilityLite[] = [],
-  traits: AbilityLite[] = [],
-  realMult = 1,
-  ratio?: VitalRatio,
-): number {
-  const eff = effectiveAttrs(attrs, skills, traits, equipped);
-  return resolvedVitalLimits(eff, equipped, skills, traits, realMult, ratio).maxEp;
-}
-/* HP/EP 上限「构成明细」（供血条点击弹层展示：基础六维换算 + 各效果逐条加成）。
-   分量与 fullMaxHp/EP 严格同口径：total 恒 === fullMaxHp/EP。
-   ① attrBase = 六维换算(含技能树/团队/装备/技能天赋的六维加成折算·×realMult)；
-   ② flatItems = 逐件装备/逐个技能天赋写明的「生命/法力上限 +N」平值；
-   ③ pctItems = 「最大HP +6%」类百分比（作用于 attrBase+平值 之上）；pctAdd = 百分比实际增加的点数；
-   ④ crossItems = 「生命 = 最大法力 X%」类跨资源加成。 */
-export interface VitalBreakItem { name: string; source: '装备' | '技能' | '天赋' | '汇总'; amount: number; }
-export interface VitalPctItem { name: string; source: '装备' | '技能' | '天赋'; pct: number; }
+export interface VitalBreakItem { name: string; source: string; amount: number }
+export interface VitalPctItem { name: string; source: string; pct: number }
 export interface VitalBreakdown {
-  kind: 'hp' | 'ep';
+  enemyFinal?: boolean;
+  kind: VitalKind;
   attrBase: number; realMult: number;
   flatItems: VitalBreakItem[]; flatTotal: number;
   pctItems: VitalPctItem[]; pctTotal: number; pctAdd: number;
   crossItems: VitalBreakItem[]; crossTotal: number;
-  total: number;   // === fullMaxHp/EP
+  total: number;
 }
-type NamedGear = GearLite & { name?: string };
-type NamedAbility = AbilityLite & { name?: string };
+
+// 同时识别「生命上限+100」「最大HP减少10%」「增加100点生命」「10%法力加成」。
+// 数值前置、后置和跨资源分别匹配，先占用跨资源公式，避免把公式中的另一项再当成平值或百分比。
+const hpNames = '生命|血量|气血|体力|HP';
+const vitalNames = hpNames + '|蓝量|法力|魔力|能量|精力|内力|蓝|EP|MP';
+const isHp = new RegExp('^(?:' + hpNames + ')$', 'i');
+const hasVital = new RegExp(vitalNames, 'i');
+const vitalLabel = '(?<max>最大|MAX)?(?<name>' + vitalNames + ')(?:值)?(?<limit>上限|最大值|加成|增益)?';
+const valuePattern = '(?<verb>增加|提升|提高|增益|增幅|额外|附加|强化|赋予|获得|减少|降低|下降|削减|为)?' +
+  '了?[:=]?(?<sign>[+-]?)(?<value>\\d+(?:\\.\\d+)?)(?<pct>%?)';
+const valueAfter = new RegExp(vitalLabel + '(?:额外)?' + valuePattern, 'gi');
+const valueBefore = new RegExp(valuePattern + '点?的?' + vitalLabel + '(?<gain>提升|增加|提高)?', 'gi');
+const crossPattern = new RegExp(vitalLabel +
+  '(?:额外)?(?:提升|提高|增加|增幅|加成|额外|提供|转化|=|为|等于|达到?|[+])(?:总?量)?[:=为]?' +
+  '(?:自身|角色)?(?:最大|MAX)?(?<other>' + vitalNames + ')(?:值)?(?:上限|最大值)?' +
+  '[^。;,、\\n\\d%]{0,16}?(?<value>\\d+(?:\\.\\d+)?)%', 'gi');
+
+type VitalTerm = { kind: VitalKind; part: keyof VitalRates; value: number };
+function parseVitalText(raw: string): VitalTerm[] {
+  const terms: VitalTerm[] = [];
+  if (!raw || !hasVital.test(raw)) return terms;
+  const text = raw.normalize('NFKC').replace(/[−–]/g, '-').replace(/[ \t]/g, '');
+  const occupied: [number, number][] = [];
+  for (const pattern of [crossPattern, valueAfter, valueBefore]) {
+    if (pattern === crossPattern && !text.includes('%')) continue;
+    for (const match of text.matchAll(pattern)) {
+      const g = match.groups!;
+      const start = match.index!, end = start + match[0].length;
+      if (occupied.some(([a, b]) => start < b && end > a)) continue;
+      const before = text.slice(Math.max(0, start - 14), start);
+      const after = text.slice(end);
+      if (/^[a-z]/i.test(g.name) && (pattern === valueBefore ? /^[a-z]/i.test(after) : /[a-z]$/i.test(before))) continue;
+      // 即时回血、消耗、伤害系数与上限变动分开，例如「恢复10%最大生命」「造成最大生命10%的伤害」。
+      if (/(?:回复|恢复|治疗|消耗|耗费|损失|扣除|扣减|造成|吸取|支付|失去)(?:自身|目标|敌人|敌方|相当于|其|的)*$/.test(before) ||
+          /^(?:点|的)?(?:伤害|损伤|减伤|穿透|恢复|回复|治疗|再生|消耗)/.test(after)) continue;
+      const kind = isHp.test(g.name) ? 'hp' : 'ep';
+      if (g.other) {
+        if (isHp.test(g.other) !== isHp.test(g.name)) terms.push({ kind, part: 'cross', value: Number(g.value) });
+        occupied.push([start, end]);
+        continue;
+      }
+      if (!g.sign && !g.verb && !g.limit && !g.max && !g.gain) continue;
+      // 排除「最大生命10%」「10%最大法力」一类无增减含义的比例引用。
+      if (g.pct && !g.sign && !g.verb && !(pattern === valueBefore && (g.limit || g.gain))) continue;
+      const negative = g.sign === '-' || /减少|降低|下降|削减/.test(g.verb);
+      terms.push({ kind, part: g.pct ? 'pct' : 'flat', value: Number(g.value) * (negative ? -1 : 1) });
+      occupied.push([start, end]);
+    }
+  }
+  return terms.filter(t => t.value && Number.isFinite(t.value));
+}
+
+type VitalEntry = { name: string; source: string; rates: VitalRates };
+
+// 一次读取每个来源，同时结算 HP 与 EP。属性加成按资源和类别优先，效果、词缀和数值行补缺。
+// 同一件物品的重复描述只算一次，每件装备、每颗宝石均有独立的加成。
+function collectVitals(equipped: BonusSource[], skills: BonusSource[], traits: BonusSource[], detail?: VitalKind) {
+  const totals = { hp: emptyRates(), ep: emptyRates() };
+  const entries: VitalEntry[] = [];
+  for (const [items, label] of [[equipped, '装备'], [skills, '技能'], [traits, '天赋']] as const) {
+    for (const item of items) {
+      const { primary, fields, gems } = bonusTexts(item, label === '装备');
+      if (!hasVital.test(primary) && !fields.some(t => hasVital.test(t)) && !gems.some(t => hasVital.test(t))) continue;
+      const rates = { hp: emptyRates(), ep: emptyRates() };
+      const explicit = parseVitalText(primary);
+      const text = distinctTerms(fields.map(parseVitalText), t => t.kind + t.part + t.value);
+      // MVU 装备的 numeric.attrBonus 可能仍是重洗前的缓存。
+      const [terms, other] = label === '装备' && item.numeric?.mvu ? [text, explicit] : [explicit, text];
+      const fallback = other.filter(t => !terms.some(p => p.kind === t.kind && p.part === t.part));
+      for (const { kind, part, value } of [...terms, ...fallback, ...gems.flatMap(parseVitalText)]) {
+        rates[kind][part] += value;
+        totals[kind][part] += value;
+      }
+      if (detail) entries.push({ name: item.name || label, source: item.sourceLabel || label, rates: rates[detail] });
+    }
+  }
+  return { ...totals, entries };
+}
+
+export function gearMaxHpBonus(equipped: BonusSource[] = []): number { return collectVitals(equipped, [], []).hp.flat; }
+export function gearMaxEpBonus(equipped: BonusSource[] = []): number { return collectVitals(equipped, [], []).ep.flat; }
+export function gearMaxHpPctBonus(equipped: BonusSource[] = []): number { return collectVitals(equipped, [], []).hp.pct; }
+export function gearMaxEpPctBonus(equipped: BonusSource[] = []): number { return collectVitals(equipped, [], []).ep.pct; }
+export function abilityMaxHpBonus(skills: BonusSource[] = [], traits: BonusSource[] = []): number {
+  return collectVitals([], skills, traits).hp.flat;
+}
+export function abilityMaxEpBonus(skills: BonusSource[] = [], traits: BonusSource[] = []): number {
+  return collectVitals([], skills, traits).ep.flat;
+}
+export function abilityMaxHpPctBonus(skills: BonusSource[] = [], traits: BonusSource[] = []): number {
+  return collectVitals([], skills, traits).hp.pct;
+}
+export function abilityMaxEpPctBonus(skills: BonusSource[] = [], traits: BonusSource[] = []): number {
+  return collectVitals([], skills, traits).ep.pct;
+}
+
+// 真实属性倍率只乘六维换算。跨资源公式取对方叠加平值和百分比后的结果，避免双向转换递归。
+function resolveVitals(
+  attrs: PlayerAttrs, equipped: BonusSource[], skills: BonusSource[], traits: BonusSource[],
+  realMult: number, ratio?: VitalRatio, detail?: VitalKind,
+) {
+  const bonuses = collectVitals(equipped, skills, traits, detail);
+  const base = (attrBase: number, { flat, pct }: VitalRates) =>
+    Math.max(0, Math.round(Math.max(0, attrBase + flat) * (100 + pct) / 100));
+  const hpAttr = computeMaxHp(attrs, realMult, ratio);
+  const epAttr = computeMaxEp(attrs, realMult, ratio);
+  const hp = base(hpAttr, bonuses.hp), ep = base(epAttr, bonuses.ep);
+  return {
+    bonuses, hpAttr, epAttr, hp, ep,
+    maxHp: hp + Math.round(bonuses.hp.cross * ep / 100),
+    maxEp: ep + Math.round(bonuses.ep.cross * hp / 100),
+  };
+}
+
+/** attrs 已计入装备、套装、技能和阶位上限，只在此叠加上限词条。 */
+export function resolvedVitalLimits(
+  attrs: PlayerAttrs, equipped: BonusSource[], skills: BonusSource[], traits: BonusSource[],
+  realMult: number, ratio?: VitalRatio,
+) {
+  const { maxHp, maxEp } = resolveVitals(attrs, equipped, skills, traits, realMult, ratio);
+  return { maxHp, maxEp };
+}
+export function fullMaxHp(
+  attrs?: PlayerAttrs, equipped: BonusSource[] = [], skills: BonusSource[] = [], traits: BonusSource[] = [],
+  realMult = 1, ratio?: VitalRatio,
+): number {
+  return resolvedVitalLimits(effectiveAttrs(attrs, skills, traits, equipped), equipped, skills, traits, realMult, ratio).maxHp;
+}
+export function fullMaxEp(
+  attrs?: PlayerAttrs, equipped: BonusSource[] = [], skills: BonusSource[] = [], traits: BonusSource[] = [],
+  realMult = 1, ratio?: VitalRatio,
+): number {
+  return resolvedVitalLimits(effectiveAttrs(attrs, skills, traits, equipped), equipped, skills, traits, realMult, ratio).maxEp;
+}
+
 export function computeVitalBreakdown(
-  kind: 'hp' | 'ep',
-  attrs?: PlayerAttrs,
-  equipped: NamedGear[] = [],
-  skills: NamedAbility[] = [],
-  traits: NamedAbility[] = [],
-  realMult = 1,
-  ratio?: VitalRatio,
-  resolvedAttrs?: PlayerAttrs,
+  kind: VitalKind, attrs?: PlayerAttrs, equipped: BonusSource[] = [], skills: BonusSource[] = [], traits: BonusSource[] = [],
+  realMult = 1, ratio?: VitalRatio, resolvedAttrs?: PlayerAttrs,
 ): VitalBreakdown {
   const eff = resolvedAttrs ?? effectiveAttrs(attrs, skills, traits, equipped);
-  const attrBase = kind === 'hp' ? computeMaxHp(eff, realMult, ratio) : computeMaxEp(eff, realMult, ratio);
-  const gearTexts = (it: NamedGear) => pickVitalTexts([it.effect, it.affix, it.combatStat], it.attrBonus, kind);
-  const abilTexts = (a: NamedAbility) => pickVitalTexts([a.effect, a.desc], a.attrBonus, kind);
-  // ② 平值上限（逐件/逐技能）
-  const flatItems: VitalBreakItem[] = [];
-  for (const it of equipped) { const a = vitalMaxBonus(gearTexts(it), kind); if (a) flatItems.push({ name: it.name || '装备', source: '装备', amount: a }); }
-  for (const s of skills)   { const a = vitalMaxBonus(abilTexts(s), kind); if (a) flatItems.push({ name: s.name || '技能', source: '技能', amount: a }); }
-  for (const t of traits)   { const a = vitalMaxBonus(abilTexts(t), kind); if (a) flatItems.push({ name: t.name || '天赋', source: '天赋', amount: a }); }
-  const flatTotal = flatItems.reduce((s, x) => s + x.amount, 0);
-  // ③ 百分比（逐件/逐技能）
-  const pctItems: VitalPctItem[] = [];
-  for (const it of equipped) { const p = vitalMaxPctBonus(gearTexts(it), kind); if (p) pctItems.push({ name: it.name || '装备', source: '装备', pct: p }); }
-  for (const s of skills)   { const p = vitalMaxPctBonus(abilTexts(s), kind); if (p) pctItems.push({ name: s.name || '技能', source: '技能', pct: p }); }
-  for (const t of traits)   { const p = vitalMaxPctBonus(abilTexts(t), kind); if (p) pctItems.push({ name: t.name || '天赋', source: '天赋', pct: p }); }
-  const pctTotal = pctItems.reduce((s, x) => s + x.pct, 0);
-  const afterPct = Math.round((attrBase + flatTotal) * (1 + pctTotal / 100));   // === baseMaxHp/EP
-  const pctAdd = afterPct - (attrBase + flatTotal);
-  // ④ 跨资源（逐条·用另一资源的 base，与 fullMaxHp/EP 同口径）
-  const otherBase = kind === 'hp' ? baseMaxEp(eff, equipped, skills, traits, realMult, ratio) : baseMaxHp(eff, equipped, skills, traits, realMult, ratio);
-  const crossItems: VitalBreakItem[] = [];
-  for (const it of equipped) { const c = vitalCrossBonus([it.effect, it.affix, it.combatStat, it.attrBonus], kind, otherBase); if (c) crossItems.push({ name: it.name || '装备', source: '装备', amount: c }); }
-  for (const s of skills)   { const c = vitalCrossBonus([s.effect, s.desc, s.attrBonus], kind, otherBase); if (c) crossItems.push({ name: s.name || '技能', source: '技能', amount: c }); }
-  for (const t of traits)   { const c = vitalCrossBonus([t.effect, t.desc, t.attrBonus], kind, otherBase); if (c) crossItems.push({ name: t.name || '天赋', source: '天赋', amount: c }); }
-  const crossTotal = vitalCrossBonus(crossTexts(equipped, skills, traits), kind, otherBase);
+  const result = resolveVitals(eff, equipped, skills, traits, realMult, ratio, kind);
+  const { flat, pct: pctTotal } = result.bonuses[kind];
+  const attrBase = kind === 'hp' ? result.hpAttr : result.epAttr;
+  const otherBase = kind === 'hp' ? result.ep : result.hp;
+  const total = kind === 'hp' ? result.maxHp : result.maxEp;
+  const flatItems: VitalBreakItem[] = [], pctItems: VitalPctItem[] = [], crossItems: VitalBreakItem[] = [];
+  for (const { name, source, rates } of result.bonuses.entries) {
+    if (rates.flat) flatItems.push({ name, source, amount: rates.flat });
+    if (rates.pct) pctItems.push({ name, source, pct: rates.pct });
+    if (rates.cross) crossItems.push({ name, source, amount: Math.round(rates.cross * otherBase / 100) });
+  }
+  const flatTotal = Math.max(-attrBase, flat);
+  if (flatTotal > flat) flatItems.push({ name: '上限最低为零', source: '汇总', amount: flatTotal - flat });
+  const pctAdd = result[kind] - (attrBase + flatTotal);
+  const crossTotal = total - result[kind];
   const rounding = crossTotal - crossItems.reduce((s, x) => s + x.amount, 0);
   if (rounding) crossItems.push({ name: '合计取整差额', source: '汇总', amount: rounding });
-  return { kind, attrBase, realMult, flatItems, flatTotal, pctItems, pctTotal, pctAdd, crossItems, crossTotal, total: afterPct + crossTotal };
+  return { kind, attrBase, realMult, flatItems, flatTotal, pctItems, pctTotal, pctAdd, crossItems, crossTotal, total };
 }
 
 /* 「当前值」显示：
@@ -462,7 +442,7 @@ export function tierFxClass(tier?: string): string {
   return `tier-fx tier-fx-t${i + 1}`;      // 一阶=t1 … 无上之境=t14
 }
 
-/* ── 各阶位「单个基础属性」单属性极值（仅约束基础六维；装备/技能/天赋加成可超过此上限）──
+/* ── 各阶位「单个基础属性」单属性极值（有效属性同样封顶，幸运例外）──
    重置版·百级真实属性口径（2026-06-24）：一~三阶为「普通属性」(50/80/99，99=普通绝对极限)；
    四阶起经「属性觉醒」转「真实属性」，六维数值本身即真实属性，连续爬升不再 ÷80：
    四阶150 / 五阶175 / 六阶200 / 七阶250 / 八阶300 / 九阶500 / 绝强1000 / 巅峰绝强2500 / 至强4000 / 巅峰至强8000。
@@ -475,7 +455,7 @@ export const ATTR_CAP_BY_TIER: Record<string, number> = {
   无上之境: 999999999,  // 无上=EX：给巨大有限哨兵(≈10亿)，避免 Infinity 进生成/钳制逻辑
 };
 /* 取某阶位「单个基础属性」上限。阶位名与等级**取较高的一个上限**（避免阶位字段滞后于等级时把人误夹低）；
-   两者都取不到返回 Infinity(不夹)。仅用于基础六维；有效属性(含装备/技能/天赋加成)不受此限。 */
+   两者都取不到返回 Infinity(不夹)。装备、技能等加成后的有效属性也遵守该上限。 */
 export function attrCapForTier(tier?: string, level?: number): number {
   const tName = normalizeTier(tier);
   const tCap = tName ? (ATTR_CAP_BY_TIER[tName] ?? Infinity) : -Infinity;
@@ -487,7 +467,8 @@ export function attrCapForTier(tier?: string, level?: number): number {
 /* 真实属性·每项上限（新口径 2026-06-24）：四阶起「六维即真实属性」，故真实属性(基础六维 + 真实属性点直加 realAttrs)
    的合计上限 = 本阶「单属性极值」(attrCapForTier)。一~三阶为普通属性阶段、不发放真实属性点 → 返回 Infinity 不设限。 */
 export function realAttrCapForTier(tier?: string, level?: number): number {
-  const idx = TIERS.indexOf((normalizeTier(tier) || (level != null ? realmFromLevel(level) : '')) as typeof TIERS[number]);
+  const idx = Math.max(TIERS.indexOf(normalizeTier(tier) as typeof TIERS[number]),
+    level == null ? -1 : TIERS.indexOf(realmFromLevel(level) as typeof TIERS[number]));
   if (idx >= 0 && idx < 3) return Infinity;   // 一~三阶（idx0-2）：普通属性阶段，真实属性不设限
   return attrCapForTier(tier, level);         // 四阶起：真实属性(基础+直加) ≤ 本阶单属性极值
 }
@@ -495,23 +476,20 @@ export function realAttrCapForTier(tier?: string, level?: number): number {
 /* 真实属性·战斗/HP 倍率（2026-06-24·5:1强制）：四阶起「六维即真实属性」、1真实=5普通之效，
    故 HP/EP 池(体×20/智×15)与战斗攻防/伤害(computeDerived/strengthBonus)按此倍率放大；一~三阶普通属性=1。
    传入 computeMaxHp/EP、fullMaxHp/EP 的 realMult 参数，或在战斗块里缩放参战六维。 */
-/* NPC「HP/EP/衍生 基础六维」= 基础 attrs + 真实属性点直加(realAttrs)。与战斗 buildNpc(npcBase) 严格同口径
-   （realAttrs 直加并入六维→自动进 攻防/HP/EP）。NPC 无技能树/团队加成（主角专属）；装备/技能/天赋的六维加成
-   由 fullMaxHp/EP 内部 effectiveAttrs 折算、不在此。
-   ⚠ 多处 NPC 的 fullMaxHp/computeMaxHp 曾只传 npc.attrs 漏 realAttrs → 给 NPC 加真实属性点不涨血/蓝
-   （与主角 realAttrs 漏算同源，见 playerBaseAttrs）。所有 NPC vitals 计算都走这里，防漂移。 */
+/* 离线模拟所需的 NPC 基础值。实际面板与战斗上限统一由 npcCombatStats 结算。 */
 export function npcBaseAttrs(npc?: { attrs?: PlayerAttrs; realAttrs?: Partial<PlayerAttrs> }): PlayerAttrs {
   return withAttrDelta(npc?.attrs, npc?.realAttrs);
 }
 
 export const REAL_ATTR_MULT = 5;
 export function realAttrMult(tier?: string, level?: number): number {
-  const idx = TIERS.indexOf((normalizeTier(tier) || (level != null ? realmFromLevel(level) : '')) as typeof TIERS[number]);
+  const idx = Math.max(TIERS.indexOf(normalizeTier(tier) as typeof TIERS[number]),
+    level == null ? -1 : TIERS.indexOf(realmFromLevel(level) as typeof TIERS[number]));
   return idx >= 3 ? REAL_ATTR_MULT : 1;   // 四阶(idx3)起 ×5；认不出阶位/一~三阶 = 1
 }
 
 /* 把基础六维整体夹进本阶上限（六维封顶护栏）。六维=力/敏/体/智/魅/幸的【基础值】；
-   装备/技能/天赋加成另算、不受此限。取不到阶位上限(Infinity)时原样返回不夹。
+   写入基础值时不叠加装备、技能和天赋。取不到阶位上限(Infinity)时原样返回不夹。
    用于"照抄正文人物卡六维"等绕过短指令的入口，与短指令路径(statusCommands)同护栏。 */
 export function clampBaseAttrs<T extends Record<string, number | undefined>>(attrs: T, tier?: string, level?: number): T {
   const cap = attrCapForTier(tier, level);

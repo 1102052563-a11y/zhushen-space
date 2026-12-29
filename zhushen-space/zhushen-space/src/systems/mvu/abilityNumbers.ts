@@ -230,10 +230,10 @@ const passiveStats: [keyof PassiveMod, string, RegExp, number][] = [
   ['critChance', '暴击率', /暴击(?:率|几率|概率)?(?!伤害)(?:提升|增加|提高|[:+])?(\d+(?:\.\d+)?)%/, 1],
   ['critMult', '暴击伤害', /(?:暴击伤害|暴伤)(?:提升|提高|增加|[:+])?(\d+(?:\.\d+)?)%/, 1],
   ['pierce', '穿透', /(?:无视|穿透)(?:防御|护甲|率)?[:+]?(\d+(?:\.\d+)?)%/, 1],
-  ['dmgDealtPct', '造成伤害', /(?:增伤|造成(?:的)?伤害|攻击力|(?<!暴击|受到)伤害)(?:提升|增加|提高|[:+])(\d+(?:\.\d+)?)%/, 1],
+  ['dmgDealtPct', '造成伤害', /(?:增伤|造成(?:的)?伤害|(?<!暴击|受到)伤害)(?:提升|增加|提高|[:+])(\d+(?:\.\d+)?)%/, 1],
   ['dmgTakenPct', '受到伤害', /(?:减伤|受到(?:的)?伤害(?:减少|降低|-)|伤害减免)(?:提升|提高|增加|[:+])?(\d+(?:\.\d+)?)%/, -1],
   ['dmgTakenPct', '受到伤害', /(?:受到(?:的)?伤害)(?:提升|增加|提高|[:+])(\d+(?:\.\d+)?)%/, 1],
-  ['dmgDealtPct', '造成伤害', /(?:造成(?:的)?伤害|攻击力)(?:降低|减少|-)(\d+(?:\.\d+)?)%/, -1],
+  ['dmgDealtPct', '造成伤害', /造成(?:的)?伤害(?:降低|减少|-)(\d+(?:\.\d+)?)%/, -1],
 ];
 
 function passive(f: Formula, s: string, name: string, negative: boolean, equipment = false) {
@@ -288,7 +288,8 @@ function passiveAbility(f: Formula, ability: Ability | Trait, s: string) {
     : f.combat.passive ? f.finish('战斗被动', 'combat')
     : attr ? f.finish('常驻加成', 'attribute')
     : f.finish(f.metrics.length ? '条件效果' : field(f, s + '。' + ability.name, undefined, negative), 'field');
-  return { numbers, attrBonus: attr || ability.attrBonus };
+  // 已写明的属性栏还可能含上限、百分比、攻防，不能只保留其中提取出的六维。
+  return { numbers, attrBonus: ability.attrBonus?.trim() || attr || undefined };
 }
 
 export function quantifyTalent<T extends Trait>(t: T, basis = base): T {

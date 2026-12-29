@@ -9,7 +9,7 @@ import { usePlayer } from '../store/playerStore';
 import { supportsVariableMode, useNextGameVariableMode } from '../store/variableMode';
 import { ATTR_MAX, ATTRS, startingQuantity, type CreationData } from './characterCreation';
 import { buildOpening } from './creationOpening';
-import { computeMaxEp, computeMaxHp, realAttrMult } from './derivedStats';
+import { playerCombatStats } from './combatStats';
 
 export { buildOpening };
 
@@ -58,21 +58,19 @@ function writeProfile(d: CreationData) {
   });
 }
 
-function fillVitals(d: CreationData) {
+function fillVitals(talent: ReturnType<typeof startingTalent>) {
   const game = useGame.getState();
-  const { tier, level } = usePlayer.getState().profile;
-  const multiplier = realAttrMult(tier, level);
-  const hp = computeMaxHp(d.attrs, multiplier);
-  const ep = computeMaxEp(d.attrs, multiplier);
+  const { profile } = usePlayer.getState();
+  const { maxHp: hp, maxEp: ep } = playerCombatStats(profile, [], [], talent ? [talent] : []);
   game.setPlayerField('maxHp', hp);
   game.setPlayerField('hp', hp);
   game.setPlayerField('maxMp', ep);
   game.setPlayerField('mp', ep);
 }
 
-function addTalent(d: CreationData) {
+function startingTalent(d: CreationData) {
   if (!d.talentName) return;
-  useCharacters.getState().addTrait('B1', {
+  return {
     name: d.talentName,
     desc: d.talentDesc?.trim() || d.talentEffect,
     effect: d.talentEffect,
@@ -81,7 +79,7 @@ function addTalent(d: CreationData) {
     level: d.talentLevel?.trim() || undefined,
     source: d.talentSource?.trim() || '开局自带',
     attrBonus: d.talentAttrBonus?.trim() || undefined,
-  });
+  };
 }
 
 function addStartingItems(d: CreationData) {
@@ -124,8 +122,9 @@ export function initializeCreation(d: CreationData, completeCompanions: () => vo
     route.setEnabled(true);
     route.enterStation(0);
   }
-  fillVitals(d);
-  addTalent(d);
+  const talent = startingTalent(d);
+  fillVitals(talent);
+  if (talent) useCharacters.getState().addTrait('B1', talent);
   addStartingItems(d);
   addCompanions(d, completeCompanions);
 }

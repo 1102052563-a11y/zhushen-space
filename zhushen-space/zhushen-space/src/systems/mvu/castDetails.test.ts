@@ -229,3 +229,11 @@ it('带段数和穿透的显式伤害在升级后保持，更新只重新计算�
     effects: [{ tag: 'deal', times: 3, mult: .6, pierce: .1 }],
   });
 });
+
+it('NPC 物品的六维加成生效方式可在变量表写入和切换', () => {
+  perform([insert('新增物品', { ...dagger, 条件加成: true })]);
+  expect(npcs().C1.items[0].condBonus).toBe(true);
+  expect(current().在场NPC).toMatchObject({ C1: { 背包: { I_C1_01: { 条件加成: true } } } });
+  perform([set('背包/I_C1_01/条件加成', false)]);
+  expect(npcs().C1.items[0].condBonus).toBe(false);
+});

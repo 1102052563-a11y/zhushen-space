@@ -2,10 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMp, type MpHandlers } from '../store/multiplayerStore';
 import { useCharacters } from '../store/characterStore';
 import { useCombat } from '../store/combatStore';
-import { useItems } from '../store/itemStore';
-import { usePlayer } from '../store/playerStore';
-import { useTeam } from '../store/adventureTeamStore';
-import { useSkillTree } from '../store/skillTreeStore';
+import { subscribePlayerStatSources } from './playerVitals';
 import { mpClient } from './mpClient';
 import { sameRoom, sameRoomTurn } from './mpSession';
 import { acceptsGuestAction, createGuestCombat } from './mpCombat';
@@ -200,12 +197,7 @@ export function useMpEvents(options: Context) {
       clearTimeout(timer);
       timer = setTimeout(() => { if (sameRoom(start)) mpClient.syncCard(); }, 300);
     }
-    const watch = [
-      useItems.subscribe((s, old) => { if (s.items !== old.items) syncChangedCard(); }),
-      usePlayer.subscribe((s, old) => { if (s.profile !== old.profile) syncChangedCard(); }),
-      useCharacters.subscribe((s, old) => { if (s.characters.B1 !== old.characters.B1) syncChangedCard(); }),
-      useTeam.subscribe(syncChangedCard), useSkillTree.subscribe(syncChangedCard),
-    ];
+    const stopWatchingCard = subscribePlayerStatSources(syncChangedCard);
     const unsubscribe = useMp.subscribe((live, old) => {
       if (old.status !== 'connected') return;
       if (old.role === 'player' && !sameRoom(old, live)) cancelBackground();
@@ -215,7 +207,7 @@ export function useMpEvents(options: Context) {
       unbindReady();
       unsubscribe();
       clearTimeout(timer);
-      watch.forEach(stop => stop());
+      stopWatchingCard();
       const state = useMp.getState();
       if (state.handlers === handlers) state.setHandlers({});
     };

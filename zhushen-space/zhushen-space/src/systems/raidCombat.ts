@@ -11,6 +11,9 @@ import { apiChatFallback } from './apiChat';
 import { effectiveTier as arenaEffectiveTier } from './arena';
 import { deriveBattlefieldAffixes } from './battlefield';
 import { assembleBattle, buildCombatant, clearMpCombatItems, setMpCombatItems } from './combatEngine';
+import { resolveDerived } from './derivedStats';
+import { equipmentPassive, mergePassive, normalizePassive } from './combatTags';
+import { equipmentGradeNumber } from '../store/itemStore';
 import { mpClient } from './mpClient';
 import { battleWaitReason } from './mpCardStatus';
 import { purgeMpCharacters } from './mpSnapshot';
@@ -52,8 +55,25 @@ function addParty(blocks: Record<string, CombatStatBlock>) {
     const card = cards.find(c => c.seatId === seat.seatId)?.snapshot;
     const skills = Array.isArray(card?.skills) ? card.skills : [];
     const traits = Array.isArray(card?.traits) ? card.traits : [];
-    useCharacters.setState(s => ({ characters: { ...s.characters, [cid]: { id: cid, skills, traits } } }));
-    blocks[cid] = buildCombatant(cid, 'player', { isTransient: true, name: card?.name || seat.name, attrs: card?.attrs, tier: card?.tier || '', maxHp: card?.maxHp, maxEp: card?.maxEp });
+    const titles = Array.isArray(card?.titles) ? card.titles : [];
+    useCharacters.setState(s => ({ characters: { ...s.characters, [cid]: { id: cid, skills, traits, titles } } }));
+    const block = buildCombatant(cid, 'player', { isTransient: true, name: card?.name || seat.name, attrs: card?.attrs,
+      level: Number.isSafeInteger(card?.level) && card.level > 0 ? card.level : undefined,
+      tier: card?.tier || '', maxHp: card?.maxHp, maxEp: card?.maxEp });
+    // 新卡的攻防已含真实属性倍率、装备、套装及强化。旧卡按已发送的有效六维补算装备攻防。
+    const d = card?.derived;
+    let gearPassive = normalizePassive(card?.gearPassive);
+    if (d && [d.patk, d.pdef, d.matk, d.mdef].every(n => Number.isSafeInteger(n) && n >= 0)) {
+      Object.assign(block, { patk: d.patk, pdef: d.pdef, matk: d.matk, mdef: d.mdef });
+    } else if (Array.isArray(card?.equipment)) {
+      const gear = card.equipment.filter(Boolean).map((it: { category?: string; slot?: string; gradeDesc?: string; combatStat?: string; effect?: string }) => ({
+        category: it.category || it.slot || '装备', grade: equipmentGradeNumber(it), combatStat: it.combatStat, effect: it.effect,
+      }));
+      Object.assign(block, resolveDerived(block.attrs, block.level, gear, [...skills, ...traits]).stats);
+      if (card.gearPassive == null) gearPassive = equipmentPassive(gear);
+    }
+    block.passive = mergePassive(block.passive, gearPassive);
+    blocks[cid] = block;
     setMpCombatItems(cid, card?.items || []);
   }
 }

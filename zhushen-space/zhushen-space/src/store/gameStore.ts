@@ -20,6 +20,15 @@ const BASE_PLAYER: Player = {
   hp: 100, maxHp: 100, mp: 50, maxMp: 50, atk: 18, def: 6, san: 100, maxSan: 100, points: 0, cleared: [],
 };
 
+// atk/def 仍允许永久成长写入。开局常数已由六维公式取代，仅把相对初始值的变化并入物攻物防。
+export function permanentCombatBonus() {
+  const p = useGame.getState().player;
+  return {
+    patk: Number.isFinite(p.atk) ? p.atk - BASE_PLAYER.atk : 0,
+    pdef: Number.isFinite(p.def) ? p.def - BASE_PLAYER.def : 0,
+  };
+}
+
 const clampPlayer = (p: Player): Player => {
   // 兼容旧存档：缺失 mp/maxMp 时补默认值
   const maxMp = p.maxMp ?? BASE_PLAYER.maxMp;

@@ -12,6 +12,7 @@
   安全：仅离场 NPC、不碰主角；致死护 好友/羁绊/长留/队友。
 */
 import { useNpc, hasRealNpcName, type NpcRecord, type NpcAuto, type NpcOwnedItem } from '../store/npcStore';
+import { npcCombatStats } from './combatStats';
 import { isPetLike } from './petEvolution';
 import { useCanonRoute } from '../store/canonRouteStore';   // 🛤 轨道态白夜排除出通用自治（脱轨才接管）
 import { useCharacters, type Deed, type Skill, type Talent } from '../store/characterStore';
@@ -703,7 +704,6 @@ export function runNpcAutonomy(turn: number, skipJustLeft = false): number {
   }
 
   const updates = [...acc.entries()].map(([id, e]) => ({ id, deed: e.deed, patch: e.patch }));
-  if (updates.length) store.applyAutonomy(updates);
   // 真实物品效果 → 写进 NPC 面板：获得（带上限）/ 消耗 / 损坏修复 / 陨落掉落
   if (itemFx.length) {
     const chars = useCharacters.getState();
@@ -722,5 +722,21 @@ export function runNpcAutonomy(turn: number, skipJustLeft = false): number {
       }
     }
   }
+  // 成长模拟只估算基础上限。等装备、技能、天赋入账后，按战斗使用的实际属性一起写回。
+  const affected = new Set(itemFx.map(fx => fx.id));
+  const { npcs } = useNpc.getState();
+  const { characters } = useCharacters.getState();
+  for (const { id, patch } of updates) {
+    if (!patch.attrs && !patch.realm && !affected.has(id)) continue;
+    const next = { ...npcs[id], ...patch };
+    if (!next.attrs || next.isDead) continue;
+    const ch = characters[id];
+    const stats = npcCombatStats(next, ch?.skills, ch?.traits);
+    patch.maxHp = stats.maxHp;
+    patch.maxMp = stats.maxEp;
+    if (next.hp != null && next.hp > stats.maxHp) patch.hp = stats.maxHp;
+    if (next.mp != null && next.mp > stats.maxEp) patch.mp = stats.maxEp;
+  }
+  if (updates.length) store.applyAutonomy(updates);
   return updates.filter((u) => u.deed).length;
 }

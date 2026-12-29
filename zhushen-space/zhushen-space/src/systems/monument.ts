@@ -18,8 +18,9 @@ import { apiChatFallback } from './apiChat';
 import { shrinkDataUrl } from './imageGen';
 import { bumpAutoSave } from './saveManager';
 import { reportFacilityOutcome } from './facilityBridge';
-import { effectiveAttrs } from './attrBonus';
-import { attrCapForTier, lvFromRealm } from './derivedStats';
+import { npcCombatStats } from './combatStats';
+import { playerResourceMax } from './playerVitals';
+import { ratioOf } from './derivedStats';
 import { MONUMENT_EULOGY_RULE } from '../promptRules';
 import { getPrompt } from '../store/promptOverrideStore';   // 预设中心：主提示词 override
 
@@ -52,13 +53,15 @@ export function buildMonumentSnapshot(): MonumentSnapshot {
   const base = buildPlayerSnapshot() as any;   // 复用主角联机卡核心：有效六维 + HP/EP + 技能/天赋/装备/储存(已剥图)
   const p: any = usePlayer.getState().profile || {};
   const c: any = useCharacters.getState().characters['B1'] || {};
+  const ratio = ratioOf(p);
   const wallet: any = useItems.getState().currency || {};
   const currencies = Object.entries(wallet)
     .filter(([, v]) => typeof v === 'number')
     .map(([label, amount]) => ({ label, amount: Number(amount) || 0 }));
-  const resources = (useResource.getState().resources || []).map((r: any) => ({
-    name: String(r?.name || ''), cur: Number(r?.cur) || 0, max: Number(r?.max) || 0,
-  }));
+  const resources = useResource.getState().resources.map(r => {
+    const max = playerResourceMax(r);
+    return { name: r.name, cur: Math.max(0, Math.min(r.cur, max)), max };
+  });
   return {
     ...base,
     origin: 'player',
@@ -72,8 +75,8 @@ export function buildMonumentSnapshot(): MonumentSnapshot {
     bioStrength: p.bioStrength || '',
     contractorId: p.contractorId || '',
     baseAttrs: { ...(p.attrs || {}) },
-    hpRatio: p.hpRatio,
-    epRatio: p.epRatio,
+    hpRatio: ratio?.hp,
+    epRatio: ratio?.ep,
     titles: c.titles || [],
     subProfessions: c.subProfessions || [],
     achievements: usePlayer.getState().achievements || [],
@@ -116,10 +119,9 @@ export function buildNpcMonumentSnapshot(npcId: string): MonumentSnapshot | null
   const tier = (r.realm || '').split('|')[0] || '';
   const identity = (r.realm || '').split('|').slice(1).join('|').trim();
   const equippedItems = (r.items || []).filter((it: any) => it.equipped);
-  // 有效六维 = 基础 + 技能/天赋 + 装备（与 NpcDetail 同口径）；召唤时装备不 equipped，避免二次叠加
-  const eff: any = hasAttrs
-    ? effectiveAttrs(base, cd.skills || [], cd.traits || [], equippedItems as any, attrCapForTier(r.realm, lvFromRealm(r.realm)))
-    : undefined;
+  const stats = hasAttrs ? npcCombatStats(r, cd.skills, cd.traits) : undefined;
+  const eff = stats?.attrs;
+  const ratio = ratioOf(r);
   const strip = (it: any) => { const { image, ...rest } = it || {}; return rest; };
   const stat = eff ? `力${eff.str ?? '?'} 敏${eff.agi ?? '?'} 体${eff.con ?? '?'} 智${eff.int ?? '?'} 魅${eff.cha ?? '?'} 幸${eff.luck ?? '?'}` : '';
   const head = [tier, r.profession].filter(Boolean).join('·');
@@ -144,13 +146,14 @@ export function buildNpcMonumentSnapshot(npcId: string): MonumentSnapshot | null
     personality: r.personality || '',
     personalityDetail: r.innerThought || '',
     appearance: r.appearanceDetail || r.appearance5 || '',
-    attrs: eff || (hasAttrs ? { ...base } : undefined),
+    attrs: eff && { ...eff },
     baseAttrs: hasAttrs ? { ...base } : undefined,
     realAttrs: r.realAttrs && Object.keys(r.realAttrs).length ? { ...r.realAttrs } : undefined,
-    maxHp: r.maxHp,
-    maxEp: r.maxMp,
-    hpRatio: r.hpRatio,
-    epRatio: r.epRatio,
+    attrsIncludeReal: !!stats,
+    maxHp: stats?.maxHp ?? r.maxHp,
+    maxEp: stats?.maxEp ?? r.maxMp,
+    hpRatio: ratio?.hp,
+    epRatio: ratio?.ep,
     line: [head, stat].filter(Boolean).join(' '),
     skills: cd.skills || [],
     traits: cd.traits || [],
@@ -286,15 +289,16 @@ export function summonMonument(entry: MonumentEntry): string {
   // 1) 建临时队友骨架（拿到 C-id，自带 partyMember/onScene/realm=阶位|纪念英灵）
   const cid = npc.createPartyMember({
     name: snap.name,
-    tier: snap.tier || '',
+    tier: snap.level && !/Lv\./i.test(snap.tier || '') ? [snap.tier, 'Lv.' + snap.level].filter(Boolean).join('·') : snap.tier || '',
     job: snap.profession || '',
     persona: snap.personality || '',
     role: '纪念英灵',
     world,
   });
 
-  // 2) 灌入完整面板（有效六维 + HP/EP + 外观 + 立绘 + 身份字段 + 生平/结语并进档案 + 强制在场）
-  const a: any = snap.attrs || {};
+  // 保留封顶后的快照值与零值。早期 NPC 快照另存了未计入的真实属性点。
+  const a = snap.attrs ?? {};
+  const baseAttr = (key: string) => Number.isFinite(a[key]) ? a[key] : 5;
   const background = [
     snap.race ? `种族：${snap.race}` : '',
     snap.raceDetail || '',
@@ -311,14 +315,14 @@ export function summonMonument(entry: MonumentEntry): string {
     brandLevel: snap.brandLevel || undefined,
     bioStrength: snap.bioStrength || undefined,
     attrs: {
-      str: Number(a.str) || 5, agi: Number(a.agi) || 5, con: Number(a.con) || 5,
-      int: Number(a.int) || 5, cha: Number(a.cha) || 5, luck: Number(a.luck) || 5,
+      str: baseAttr('str'), agi: baseAttr('agi'), con: baseAttr('con'),
+      int: baseAttr('int'), cha: baseAttr('cha'), luck: baseAttr('luck'),
     },
     hp: snap.maxHp, maxHp: snap.maxHp,
     mp: snap.maxEp, maxMp: snap.maxEp,
     hpRatio: snap.hpRatio,
     epRatio: snap.epRatio,
-    realAttrs: (snap.realAttrs as any) || undefined,   // NPC 入碑保留真实属性直加
+    realAttrs: snap.attrsIncludeReal ? undefined : snap.realAttrs,
     avatar: snap.avatar || undefined,
     npcTag: snap.npcTag || '契约者',   // NPC 入碑保留原标签（土著/随从/宠物…）；主角入碑=契约者
     // NPC 专属身份字段一并还原，避免召唤丢信息

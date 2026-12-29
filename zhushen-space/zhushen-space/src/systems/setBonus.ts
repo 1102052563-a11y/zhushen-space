@@ -1,7 +1,7 @@
 import { useGemSets } from '../store/gemSetStore';
 import { useEquipSets } from '../store/equipSetStore';
-import { gemSetDetailLines, gemSetEquipEntry, gemSetPassive } from './gemSets';
-import { equipSetDetailLines, equipSetEquipEntry, equipSetPassive } from './equipSets';
+import { activeGemSets, gemSetDetailLines, gemSetEquipEntry, gemSetPassive } from './gemSets';
+import { activeEquipSets, equipSetDetailLines, equipSetEquipEntry, equipSetPassive } from './equipSets';
 import { mergePassive, type PassiveMod } from './combatTags';
 
 /* ════════════════════════════════════════════
@@ -21,6 +21,15 @@ import { mergePassive, type PassiveMod } from './combatTags';
 
 /** 消费方传进来的「已装备物品」：只需要这几个字段，主角 InventoryItem / NPC NpcOwnedItem 都满足。 */
 type SetItemLike = { equipped?: boolean; equipSet?: string; gems?: unknown[] };
+
+/** 每个已解锁的档位是独立来源，保留攻防、血蓝和百分比，不能给套装额外估算一件装备的攻防。 */
+export function activeSetBonuses(items: SetItemLike[]) {
+  const gems = activeGemSets(items as Parameters<typeof activeGemSets>[0], useGemSets.getState().sets);
+  const gear = activeEquipSets(items, useEquipSets.getState().sets);
+  return [...gems, ...gear].flatMap(s => s.tiers.filter(t => t.active).map(t => ({
+    name: s.name + ' · ' + t.need + '件', sourceLabel: '套装', effect: t.bonus,
+  })));
+}
 
 /** 套装六维加成 → 合成「装备条目」数组（无激活套装则空数组，可直接展开）。 */
 export function setAttrEntries(equippedItems: SetItemLike[]): { effect: string }[] {

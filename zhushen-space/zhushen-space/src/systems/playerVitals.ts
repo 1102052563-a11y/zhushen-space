@@ -5,12 +5,12 @@ import { useFaction } from '../store/factionStore';
 import { usePlayer, type PlayerAttrs } from '../store/playerStore';
 import { useCharacters } from '../store/characterStore';
 import { useItems } from '../store/itemStore';
-import { playerTreeAttrBonus } from '../store/skillTreeStore';
-import { playerTeamAttrBonus, useTeam } from '../store/adventureTeamStore';
+import { useSkillTree } from '../store/skillTreeStore';
+import { useTeam } from '../store/adventureTeamStore';
+import { useGemSets } from '../store/gemSetStore';
+import { useEquipSets } from '../store/equipSetStore';
 import { isSettlingCompanion } from './companionSettlement';
-import { withAttrDelta } from './attrBonus';
-import { playerStatusAttrDelta } from './statusAttrs';
-import { computeAttrPool, realAttrMult, type AttrCoef, type ratioOf } from './derivedStats';
+import { computeAttrPool, type AttrCoef, type ratioOf } from './derivedStats';
 import { bioInnate, bioPower, bioStrengthLabel } from './bioStrength';
 import { playerCombatStats, npcCombatStats } from './combatStats';
 import { useResource } from '../store/resourceStore';
@@ -56,14 +56,6 @@ export function reconcilePlayerVitals(): void {
   }
 }
 
-/* 主角「HP/EP 基础六维」= 基础 attrs + 技能树 + 冒险团 + **真实属性点直加(realAttrs)**。
-   与战斗 buildCombatant(baseTT)、属性面板 breakdownReal 严格同口径：realAttrs 直加并入六维，自动进 攻防/HP/EP。
-   ⚠ 曾漏加 realAttrs → 真实属性点加到体质/智力后，属性面板与战斗都涨、唯独 HP/EP 上限不涨
-   （用户报"真实体质没计入血量计算"）。所有主角 vitals 计算都走这里，防再次漂移。 */
-function playerBaseAttrs(prof: { attrs?: PlayerAttrs; realAttrs?: Partial<PlayerAttrs> }): PlayerAttrs {
-  return withAttrDelta(withAttrDelta(withAttrDelta(withAttrDelta(prof.attrs, playerTreeAttrBonus()), playerTeamAttrBonus()), prof.realAttrs), playerStatusAttrDelta());
-}
-
 /** 与主角侧栏一致，资质看基础属性，战力看计入套装、限时状态并按阶位封顶的有效属性。 */
 export function playerBioStrength(): string {
   const p = usePlayer.getState().profile;
@@ -72,73 +64,112 @@ export function playerBioStrength(): string {
 
 // 力量体系编辑器用草稿系数预览上限，其他调用沿用已保存的角色设置。
 type VitalBars = Parameters<typeof ratioOf>[0];
-function currentPlayerStats(bars?: VitalBars) {
+export function currentPlayerStats(bars?: VitalBars) {
   const p = usePlayer.getState().profile;
   const b1 = useCharacters.getState().characters.B1;
-  return playerCombatStats(p, useItems.getState().items.filter(it => it.equipped), b1?.skills, b1?.traits, bars);
+  return playerCombatStats(p, useItems.getState().items, b1?.skills, b1?.traits, bars);
 }
 
 export function playerMaxHp(bars?: VitalBars): number { return currentPlayerStats(bars).maxHp; }
 export function playerMaxEp(bars?: VitalBars): number { return currentPlayerStats(bars).maxEp; }
 
 export function vitalsBaseline() {
-  const { maxHp, maxEp } = currentPlayerStats();
-  return { maxHp, maxEp, player: useGame.getState().player };
+  const stats = currentPlayerStats();
+  const pools = new Map<string, { max: number; cur: number }>();
+  for (const r of useResource.getState().resources) {
+    if (r.maxFormula) pools.set(r.id, { max: resourceLimit(r, stats), cur: r.cur });
+  }
+  return { maxHp: stats.maxHp, maxEp: stats.maxEp, player: useGame.getState().player, pools };
 }
 
+type VitalsBaseline = ReturnType<typeof vitalsBaseline>;
+const nativeBaselines = new Set<(snapshot: VitalsBaseline) => void>();
+
 /** 只跟随推导上限有变化的那一项，不覆盖原生模式明确指定的上限或越界数值。 */
-export function syncDerivedVitals(before: ReturnType<typeof vitalsBaseline>, paths: string[] = []) {
+export function syncDerivedVitals(before: VitalsBaseline, paths: string[] = []) {
   const next = vitalsBaseline();
   const p = next.player;
   const patch: Partial<typeof p> = {};
   if (next.maxHp !== before.maxHp && p.maxHp === before.player.maxHp && !paths.includes('/主角/生命上限')) {
     patch.maxHp = next.maxHp;
-    if (p.hp > next.maxHp && p.hp === before.player.hp) patch.hp = next.maxHp;
+    if (p.hp > next.maxHp && p.hp === before.player.hp && !paths.includes('/主角/生命值')) patch.hp = next.maxHp;
   }
   if (next.maxEp !== before.maxEp && p.maxMp === before.player.maxMp && !paths.includes('/主角/法力上限')) {
     patch.maxMp = next.maxEp;
-    if (p.mp > next.maxEp && p.mp === before.player.mp) patch.mp = next.maxEp;
+    if (p.mp > next.maxEp && p.mp === before.player.mp && !paths.includes('/主角/法力值')) patch.mp = next.maxEp;
   }
-  if (Object.keys(patch).length) useGame.setState({ player: { ...p, ...patch } });
+  if (Object.keys(patch).length) {
+    next.player = { ...p, ...patch };
+    useGame.setState({ player: next.player });
+  }
+  for (const [id, pool] of next.pools) {
+    const old = before.pools.get(id);
+    if (old && pool.max < old.max && pool.cur === old.cur && pool.cur > pool.max &&
+        !paths.some(path => path === '/能量条' || path === '/能量条/' + id || path === '/能量条/' + id + '/当前值')) {
+      useResource.getState().setCur(id, pool.max);
+      pool.cur = pool.max;
+    }
+  }
+  // 原生结算先于订阅回调完成。即使明确写回的是原值，排队中的回调也不能再按旧上限重算。
+  if (paths.length) nativeBaselines.forEach(reset => reset(next));
+  return next;
 }
 
 /** 装备替换和加点有多次同步写入，只取整次操作的最终状态，避免中途卸装误扣生命。 */
 export function followPlayerVitals() {
   let previous = vitalsBaseline();
+  const reset = (snapshot: VitalsBaseline) => { previous = snapshot; };
+  nativeBaselines.add(reset);
   let queued = false, stopped = false;
   function update() {
     if (queued) return;
     queued = true;
     queueMicrotask(() => {
       if (stopped) return;
-      queued = false;
       // 页内读档一次替换多个域。新档已有生命和法力，不能按旧回合的装备差额再改一遍。
-      if (!persistWritesSuspended()) syncDerivedVitals(previous);
-      previous = vitalsBaseline();
+      try { previous = persistWritesSuspended() ? vitalsBaseline() : syncDerivedVitals(previous); }
+      finally { queued = false; }
     });
   }
+  const stopSources = subscribePlayerStatSources(update);
+  // 受伤或治疗本身不改上限。换装前记录最新血蓝，便于区分本次操作是否显式改了当前值。
+  const stopGame = useGame.subscribe((s, p) => {
+    if (!queued && s.player !== p.player) previous = { ...previous, player: s.player };
+  });
+  const stopResources = useResource.subscribe((s, p) => { if (s.resources !== p.resources || s.power !== p.power) update(); });
+  return () => { stopped = true; nativeBaselines.delete(reset); stopSources(); stopGame(); stopResources(); };
+}
+
+/** 联机角色卡与本地资源上限同步跟踪同一批属性来源。 */
+export function subscribePlayerStatSources(update: () => void) {
   const stops = [
+    useGame.subscribe((s, p) => { if (s.player.atk !== p.player.atk || s.player.def !== p.player.def) update(); }),
     usePlayer.subscribe((s, p) => { if (s.profile !== p.profile) update(); }),
     useItems.subscribe((s, p) => { if (s.items !== p.items) update(); }),
     useCharacters.subscribe((s, p) => { if (s.characters.B1 !== p.characters.B1) update(); }),
-    useResource.subscribe((s, p) => { if (s.power !== p.power) update(); }),
+    useSkillTree.subscribe((s, p) => { if (s.progress.B1 !== p.progress.B1 || s.trees !== p.trees) update(); }),
+    useTeam.subscribe((s, p) => {
+      if (s.established !== p.established || s.disbanded !== p.disbanded || s.perks !== p.perks) update();
+    }),
+    useEquipSets.subscribe((s, p) => { if (s.sets !== p.sets) update(); }),
+    useGemSets.subscribe((s, p) => { if (s.sets !== p.sets) update(); }),
   ];
-  return () => { stopped = true; stops.forEach(stop => stop()); };
+  return () => stops.forEach(stop => stop());
 }
 export function playerEffectiveAttrs(): PlayerAttrs { return currentPlayerStats().attrs; }
 export function playerLuck(): number {
   return Math.max(0, Math.floor(Number(playerEffectiveAttrs().luck) || 0));
 }
 
-/* 自定义能量条上限（仅主角）：有六维公式 maxFormula → 按公式×真实倍率(四阶起×5，与 HP/EP 同口径，作用于基础+技能树+团队六维)；
-   否则固定 max（缺省 100）。供解析器钳制 res.B1.<id> 与 PlayerSidebar 渲染共用。 */
-export function playerResourceMax(def: { max?: number; maxFormula?: AttrCoef }): number {
+/** 自定义能量公式沿用 HP/EP 的有效六维与真实倍率，固定上限独立。 */
+type ResourceFormula = { max?: number; maxFormula?: AttrCoef };
+function resourceLimit(def: ResourceFormula, stats?: ReturnType<typeof currentPlayerStats>): number {
   const f = def.maxFormula;
   if (!f || Object.keys(f).length === 0) return Math.max(1, Math.round(def.max ?? 100));
-  const prof = usePlayer.getState().profile;
-  const a = playerBaseAttrs(prof);   // 六维基（含技能树/团队加成 + 真实属性点直加，与 HP/EP 同口径）
-  return Math.max(1, computeAttrPool(a, f, realAttrMult(prof.tier, prof.level)));
+  const { attrs, realMult } = stats ?? currentPlayerStats();
+  return Math.max(1, computeAttrPool(attrs, f, realMult));
 }
+export function playerResourceMax(def: ResourceFormula): number { return resourceLimit(def); }
 
 /* 战斗内累积（仅 B1·在战斗驱动 resolveAndNarrate 里调，不碰战斗引擎）：每次出手后调一次（actorId=出手者）；
    advanceTurn 后回合开始的 DoT/领域持续伤害也补调一次（actorId='__dot__'，只走 onHitTaken）。

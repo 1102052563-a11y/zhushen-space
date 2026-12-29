@@ -19,10 +19,15 @@ import { stageOf, type DispAxis } from '../systems/dispositionGuard';
 import { useCharacters, RARITY_CLS, ELEMENT_CLS, SKILL_TIER_CLS, normSkillTier } from '../store/characterStore';
 import { DeedTimeline, CharMemoryView, Section, Empty } from './CharacterHistory';
 import { lvFromRealm, normalizeTier, realmFromLevel, effectiveResource, TIERS, realAttrCapForTier, ratioOf, hpCoefOf, epCoefOf, vitalFormula } from '../systems/derivedStats';
-import { clampedBonus, ATTR_LABEL, ATTR_KEYS, type AttrBreak } from '../systems/attrBonus';
+import { ATTR_LABEL, ATTR_KEYS } from '../systems/attrBonus';
+import { useGemSets } from '../store/gemSetStore';
+import { useEquipSets } from '../store/equipSetStore';
+import { useSkillTree } from '../store/skillTreeStore';
+import { AttributeValue, DerivedStatsGrid, StatBreakdown, VitalDetails } from './StatBreakdown';
 import { npcCombatStats } from '../systems/combatStats';
 import { setDetailLines } from '../systems/setBonus';
-import { bioInnate, bioPower, bioStrengthLabel, BIO_TIER_NAMES, nominalTierNum } from '../systems/bioStrength';
+import { bioInnate, BIO_TIER_NAMES, nominalTierNum } from '../systems/bioStrength';
+import { holoNpcProps } from '../systems/holoProps';
 import { RankDetails, TierBadge } from './resonance/RankBadge';
 import { generateNpcAttrs, resolveForm, UNIT_TYPE_LABELS } from '../systems/npcAttrGen';
 import { usePlayer, type PlayerAttrs } from '../store/playerStore';
@@ -638,19 +643,29 @@ function Chip({ label, value, cls = 'text-slate-200' }: { label: string; value: 
     </span>
   );
 }
+// 三个分页都依赖角色、能力、该角色的技能树和两套套装定义。
+function useNpcStats(record: NpcRecord) {
+  const preview = useContext(NpcPreviewContext);
+  const npc = useNpc(s => preview ? undefined : s.npcs[record.id]) ?? record;
+  const abilities = useCharacters(s => s.characters[npc.id]);
+  const treeId = useSkillTree(s => s.progress[npc.id])?.activeTreeId;
+  useSkillTree(s => treeId ? s.trees[treeId] : undefined);
+  useGemSets(s => s.sets);
+  useEquipSets(s => s.sets);
+  const stats = npcCombatStats(npc, abilities?.skills, abilities?.traits);
+  return { npc, stats };
+}
+
 /* ────────── 基本信息 ────────── */
 function BasicTab({ npc: npcProp, realm, genderCls, onHistory }: { onHistory: () => void; npc: NpcRecord; realm: ReturnType<typeof parseRealm>; genderCls: string }) {
-  const npc = useNpc((s) => s.npcs[npcProp.id]) ?? npcProp;   // 订阅实时记录：机械生成后生物强度档即时刷新
+  const { npc, stats } = useNpcStats(npcProp);
+  const npcBioLabel = holoNpcProps(npc, stats.attrs).power?.value ?? '';
   const preview = useContext(NpcPreviewContext);              // 只读卡片预览：隐藏改设置的控件
   const ap = parseAppearance5(npc.appearance5);
   const ex = npc.extra ?? {};
   const titles = useCharacters((s) => s.characters[npc.id]?.titles ?? []);
   const equipTitle = useCharacters((s) => s.equipTitle);
   const unequipTitle = useCharacters((s) => s.unequipTitle);
-  const cdataBio = useCharacters((s) => s.characters[npc.id]);
-  // 生物强度：前端按六维机械判定（资质档=基础六维；战力档=含装备/技能/天赋加成），AI 不再判
-  const npcBioEff = npc.attrs ? npcCombatStats(npc, cdataBio?.skills, cdataBio?.traits).attrs : undefined;
-  const npcBioLabel = npc.attrs ? bioStrengthLabel(bioInnate(npc.attrs, npc.realm, lvFromRealm(npc.realm)), bioPower(npcBioEff, npc.realm, lvFromRealm(npc.realm))) : (npc.bioStrength ?? '');
 
   // ── 隶属冒险团：点击字段 → 强制加入该团（复用与私聊一致的 generateJoinedTeam）/ 退出当前冒险团 ──
   const teamEstablished = useTeam((s) => s.established);
@@ -837,7 +852,8 @@ function BasicTab({ npc: npcProp, realm, genderCls, onHistory }: { onHistory: ()
 }
 
 /* 头像：上传/替换/移除/AI生成（dataURL 存 npcStore.avatar），与右上角在场面板共用同一字段 */
-function AvatarBlock({ npc }: { npc: NpcRecord }) {
+function AvatarBlock({ npc: npcProp }: { npc: NpcRecord }) {
+  const { npc, stats } = useNpcStats(npcProp);
   const preview = useContext(NpcPreviewContext);
   const upsert = useNpc((s) => s.upsertNpc);
   const portraitService = useImageGen((s) => s.portraitService);
@@ -902,15 +918,14 @@ function AvatarBlock({ npc }: { npc: NpcRecord }) {
       setPromptOpen(false);
     });
   }
-  const attrRows = npc.attrs ? ATTR_KEYS.map((k) => ({ label: ATTR_LABEL[k], value: String((npc.attrs as any)[k] ?? '—') })) : [];
-  const bioPower = npc.bioStrength ? { label: '强度', value: npc.bioStrength } : undefined;
+  const { rows: attrRows, power } = holoNpcProps(npc, stats.attrs);
   return (
     <div className="space-y-3">
       <div className="nd-portrait">
         {npc.avatar
           ? <div className="shrink-0" title="点击放大检视">
               <HoloCard img={npc.avatar} name={npc.name} badge={parseRealm(npc.realm).tier || undefined}
-                tier={npc.realm} width={168} mode="hover" power={bioPower} rows={attrRows} onClick={() => setInspectOpen(true)} />
+                tier={npc.realm} width={168} mode="hover" power={power} rows={attrRows} onClick={() => setInspectOpen(true)} />
             </div>
           : <button type="button" onClick={() => setLibOpen(true)} disabled={preview} title="点击从图库选头像"
               className="nd-picture">
@@ -949,7 +964,7 @@ function AvatarBlock({ npc }: { npc: NpcRecord }) {
         </div>
         )}
       </div>
-      <HoloInspector open={inspectOpen} onClose={() => setInspectOpen(false)} img={npc.avatar} name={npc.name} badge={parseRealm(npc.realm).tier || undefined} tier={npc.realm} power={bioPower} rows={attrRows} />
+      <HoloInspector open={inspectOpen} onClose={() => setInspectOpen(false)} img={npc.avatar} name={npc.name} badge={parseRealm(npc.realm).tier || undefined} tier={npc.realm} power={power} rows={attrRows} />
     </div>
   );
 }
@@ -1035,12 +1050,9 @@ function CustomTab({ npc }: { npc: NpcRecord }) {
 /* ────────── 属性 ────────── */
 function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<typeof parseRealm> }) {
   const preview = useContext(NpcPreviewContext);
-  const npc = useNpc((s) => s.npcs[npcProp.id]) ?? npcProp;   // 订阅实时记录：点「机械生成」改 store 后本面板即时重渲染(上层传的是 getState 快照、不会触发刷新)
-  const cdata = useCharacters((s) => s.characters[npc.id]);
-  const equippedFull = (npc.items ?? []).filter((it) => it.equipped);
-  const npcSetLines = setDetailLines(equippedFull);
-  const stats = npcCombatStats(npc, cdata?.skills, cdata?.traits);
-  const { derived, derivedNoEq, realMult, maxHp, maxEp } = stats;
+  const { npc, stats } = useNpcStats(npcProp);
+  const npcSetLines = setDetailLines((npc.items ?? []).filter(it => it.equipped));
+  const { maxHp, maxEp } = stats;
   const hpStr = `${effectiveResource(npc.hp, npc.maxHp, maxHp)} / ${maxHp}`;
   const epStr = `${effectiveResource(npc.mp, npc.maxMp, maxEp)} / ${maxEp}`;
   // 转化比公式（仅在自定义时附在 HP/EP 标签上，展示双源交叉项）
@@ -1082,7 +1094,12 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
   };
   const [attrPop, setAttrPop] = useState<keyof PlayerAttrs | null>(null);
   const breakdown = showTrue ? stats.breakdown : stats.ordinaryBreakdown;
-  const [derivedPop, setDerivedPop] = useState<keyof typeof derived | null>(null);
+  const [vitalPop, setVitalPop] = useState<'hp' | 'ep' | null>(null);
+  const vitalValue = (kind: 'hp' | 'ep', value: string) => hasAttrs ? (
+    <button type="button" title="点击查看上限构成" aria-label={`${kind === 'hp' ? '生命' : '蓝量'} ${value}，查看上限构成`}
+      className="text-left font-mono hover:text-god aria-expanded:text-god" aria-expanded={vitalPop === kind}
+      onClick={() => setVitalPop(vitalPop === kind ? null : kind)}>{value}</button>
+  ) : undefined;
   // 属性加点（NPC，待确认/结算模型，玩家替其操作）：普通属性「+」消耗「属性点」(每点+1基础 attrs)，真实属性「+」消耗「真实属性点」(每点+1真实·直加 realAttrs，**不动基础**，两者独立)。
   // 点「+/−」只暂存；点「✓ 确认加点」才结算：扣点、加属性，并为跨过的所有里程碑逐个弹四选一逆天天赋写进该 NPC 天赋。
   const attrPts = npc.attrPoints ?? 0;
@@ -1144,8 +1161,8 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
     <div>
       <Section title="资源与状态">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <Field label={`生命 HP${hpRatioCustom ? `·${hpForm}` : ''}`} value={hpStr} />
-          <Field label={`蓝量 EP${epRatioCustom ? `·${epForm}` : ''}`} value={epStr} />
+          <Field label={`生命 HP${hpRatioCustom ? `·${hpForm}` : ''}`} value={hpStr} node={vitalValue('hp', hpStr)} />
+          <Field label={`蓝量 EP${epRatioCustom ? `·${epForm}` : ''}`} value={epStr} node={vitalValue('ep', epStr)} />
           <Field label="阶位" value={realm.tier} node={<TierBadge tier={realm.tier} compact={false} />} accent />
           <Field label="等级" value={realm.lv != null ? `Lv.${realm.lv}` : ''} />
           <Field label="属性点" value={npc.attrPoints != null ? String(npc.attrPoints) : undefined} />
@@ -1153,6 +1170,8 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
           <Field label="技能点" value={npc.skillPoints != null ? String(npc.skillPoints) : undefined} />
           <Field label="战斗状态" value={npc.inCombat ? '战斗中' : '非战斗'} />
         </div>
+        {vitalPop && hasAttrs && <VitalDetails label={vitalPop === 'hp' ? '生命 HP' : '蓝量 EP'}
+          detail={stats.vitalBreakdown(vitalPop)} close={() => setVitalPop(null)} />}
       </Section>
       <Section title={showTrue ? '真实属性' : '基础属性'} hint={hasAttrs ? undefined : '尚未生成'}>
         <div className="nd-stat-tools">
@@ -1193,7 +1212,7 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {attrDefs.map(({ key, label }) => {
-            const bk = breakdown[key]; const bonus = bk.total - bk.base;
+            const bk = breakdown[key];
             const pd = pending[key] ?? { ap: 0, rap: 0 };
             const pendCount = showTrue ? pd.rap : pd.ap;     // 当前视图单位下的待加点数
             const canStage = showTrue ? rapLeft > 0 : apLeft > 0;
@@ -1201,13 +1220,9 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
             return (
               <div key={key} className="rounded-lg border border-edge bg-void/40 px-2 py-1.5">
                 <div className="text-[11px] font-mono text-dim/50">{showTrue ? `真实${label}` : label}</div>
-                <div className="flex items-center justify-between gap-1">
-                  {showTrue
-                    ? <span className="text-sm font-mono font-bold text-amber-300/90 ra-gold" title="真实属性含直加、装备、技能与天赋，合计受阶位上限约束">{npc.attrs ? bk.total : '—'}</span>
-                    : <button onClick={() => hasAttrs && setAttrPop(attrPop === key ? null : key)} title="点击查看属性构成"
-                        className="text-sm font-mono font-bold text-slate-100 hover:text-god transition-colors text-left">
-                        {npc.attrs ? bk.total : '—'}{bonus !== 0 && <span className={`ml-0.5 text-[11px] ${bonus > 0 ? 'text-emerald-400/70' : 'text-blood/70'}`}>({bonus > 0 ? '+' : ''}{bonus})</span>}
-                      </button>}
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  {npc.attrs ? <AttributeValue npc label={label} total={bk.total} original={npc.attrs[key] ?? 0} real={showTrue}
+                    expanded={attrPop === key} toggle={() => setAttrPop(attrPop === key ? null : key)} /> : '—'}
                   {!preview && hasAttrs && (
                     <span className="flex items-center gap-1 shrink-0">
                       {allocatable && pendCount > 0 && <span className="text-[11px] font-mono text-emerald-400/90" title="待确认的加点">+{pendCount}</span>}
@@ -1235,46 +1250,11 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
             <button onClick={confirmAlloc} className="text-[11px] font-mono px-2 py-0.5 rounded border border-god/50 text-god bg-god/10 hover:bg-god/20 transition-colors font-bold">✓ 确认加点</button>
           </div>
         )}
-        {attrPop && !showTrue && hasAttrs && (() => {
-          const bk: AttrBreak = breakdown[attrPop];
-          return (
-            <div className="mt-2 rounded-lg border border-god/30 bg-void/50 px-3 py-2 text-[12px] font-mono space-y-1">
-              <div className="flex items-center justify-between"><span className="text-god/80">{ATTR_LABEL[attrPop]} · 构成</span><button onClick={() => setAttrPop(null)} className="text-dim/40 hover:text-blood">✕</button></div>
-              <div className="flex justify-between"><span className="text-dim/60">原始</span><span className="text-slate-200">{bk.base}</span></div>
-              {bk.equip !== 0 && <div className="flex justify-between"><span className="text-dim/60">装备加成</span><span className="text-amber-300/80">{bk.equip > 0 ? '+' : ''}{bk.equip}</span></div>}
-              {bk.skill !== 0 && <div className="flex justify-between"><span className="text-dim/60">技能加成</span><span className="text-sky-300/80">{bk.skill > 0 ? '+' : ''}{bk.skill}</span></div>}
-              {bk.talent !== 0 && <div className="flex justify-between"><span className="text-dim/60">天赋加成</span><span className="text-fuchsia-300/80">{bk.talent > 0 ? '+' : ''}{bk.talent}</span></div>}
-              <div className="flex justify-between border-t border-edge/40 pt-1"><span className="text-slate-300">合计</span><span className="text-slate-100 font-bold">{bk.total}</span></div>
-              {clampedBonus(bk) > 0 && <div className="text-amber-400/70 text-[11px] leading-snug">⚠ 加成有 +{clampedBonus(bk)} 顶到【本阶单属性极值】上限、超出不生效——四阶起六维即真实属性，真实属性顶格后装备/技能/天赋加不上去（忠于原著·唯升阶提高上限）。</div>}
-              {bk.equip === 0 && bk.skill === 0 && bk.talent === 0 && <div className="text-dim/40 text-[11px]">暂无装备/技能/天赋加成</div>}
-            </div>
-          );
-        })()}
+        {attrPop && hasAttrs && <StatBreakdown label={(showTrue ? '真实' : '') + ATTR_LABEL[attrPop]}
+          detail={stats.attrBreakdown(attrPop, !showTrue)} close={() => setAttrPop(null)} />}
       </Section>
-      <Section title="衍生属性" hint={hasAttrs ? '有效六维+装备换算' : '需先生成六维'}>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {([['patk', '物理攻击'], ['pdef', '物理防御'], ['matk', '法术攻击'], ['mdef', '法术防御']] as const).map(([k, label]) => (
-            <button key={k} onClick={() => hasAttrs && setDerivedPop(derivedPop === k ? null : k)} title="点击查看构成"
-              className="text-left rounded-lg border border-edge bg-void/40 px-2 py-1.5 hover:border-god/40 transition-colors">
-              <div className="text-[11px] font-mono text-dim/50">{label}</div>
-              <div className="text-sm font-mono font-bold text-amber-300/90">{hasAttrs ? derived[k] : '—'}</div>
-            </button>
-          ))}
-        </div>
-        {derivedPop && hasAttrs && (() => {
-          const k = derivedPop; const total = derived[k]; const eq = total - derivedNoEq[k];
-          const label = { patk: '物理攻击', pdef: '物理防御', matk: '法术攻击', mdef: '法术防御' }[k];
-          if ((k === 'patk' || k === 'pdef') && npc.enemyStats?.[k] != null)
-            return <div className="mt-2 text-xs text-god/80">{label} {total} · 取自正文【敌方信息】，已是最终值。</div>;
-          return (
-            <div className="mt-2 rounded-lg border border-god/30 bg-void/50 px-3 py-2 text-[12px] font-mono space-y-1">
-              <div className="flex items-center justify-between"><span className="text-god/80">{label} · 构成</span><button onClick={() => setDerivedPop(null)} className="text-dim/40 hover:text-blood">✕</button></div>
-              <div className="flex justify-between"><span className="text-dim/60">有效属性{realMult > 1 ? ' ×5' : ''} + 等级项</span><span className="text-slate-200">{derivedNoEq[k]}</span></div>
-              {eq !== 0 && <div className="flex justify-between"><span className="text-dim/60">装备加成</span><span className="text-amber-300/80">{eq > 0 ? '+' : ''}{eq}</span></div>}
-              <div className="flex justify-between border-t border-edge/40 pt-1"><span className="text-slate-300">合计</span><span className="text-slate-100 font-bold">{total}</span></div>
-            </div>
-          );
-        })()}
+      <Section title="衍生属性" hint={hasAttrs ? '点数值查看构成' : '需先生成六维'}>
+        <DerivedStatsGrid stats={stats} npc missing={!hasAttrs} />
       </Section>
       {npcSetLines.length > 0 && (
         <Section title="套装加成" hint="已按件数激活·六维/战斗已计入">

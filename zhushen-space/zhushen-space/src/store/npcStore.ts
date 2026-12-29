@@ -72,6 +72,7 @@ export interface NpcOwnedItem {
   requirement?: string;   // 装备需求
   affix?: string;         // 词缀
   activeEffect?: string;  // 主动效果（需发动/使用才生效·不计入常驻六维）——与 InventoryItem 对齐
+  condBonus?: boolean;   // 随装备转移，需发动的六维不计常驻
   activeDuration?: string; // 主动效果持续时长（如"10回合"/"1小时"）——与 InventoryItem 对齐
   score?: string;         // 评分
   intro?: string;         // 简介

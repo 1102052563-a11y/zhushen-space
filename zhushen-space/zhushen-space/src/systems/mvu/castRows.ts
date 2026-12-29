@@ -32,7 +32,7 @@ const itemText = {
 const itemLabels = {
   id: '_编号', name: '名称', category: '类型', gradeDesc: '品级', effect: '效果', quantity: '数量', equipped: '已装备', equipSlot: '槽位',
   locked: '已锁定', appearance: '外观', acquisition: '获得途径', notes: '备注', tags: '标签', origin: '产地', subType: '细分类型',
-  combatStat: '攻防', durability: '耐久', requirement: '需求', affix: '词缀', activeEffect: '主动效果', activeDuration: '持续时长',
+  combatStat: '攻防', durability: '耐久', requirement: '需求', affix: '词缀', activeEffect: '主动效果', activeDuration: '持续时长', condBonus: '条件加成',
   score: '评分', intro: '简介', killCount: '杀敌数', enhanceLevel: '_强化等级', equipSet: '_锻造套装', sockets: '_镶嵌孔',
   gems: '_嵌入宝石', gemSlot: '宝石部位', gemAttr: '宝石属性', gemSet: '宝石套装', image: '_有图片', numeric: '数值', addedAt: '_加入时间',
 } satisfies Record<Exclude<keyof NpcOwnedItem, 'effectDetail'>, string>;
@@ -40,7 +40,7 @@ function itemView(it: NpcOwnedItem) {
   return {
     ...Object.fromEntries(Object.entries(itemLabels).map(([field, key]) =>
       [key, field === 'image' ? !!it.image : snapshot(it[field as keyof NpcOwnedItem]) ?? ''])),
-    已锁定: !!it.locked, 已装备: !!it.equipped, 槽位: it.equipped ? plain(it.equipSlot) : '', 标签: snapshot(it.tags ?? []),
+    已锁定: !!it.locked, 已装备: !!it.equipped, 条件加成: !!it.condBonus, 槽位: it.equipped ? plain(it.equipSlot) : '', 标签: snapshot(it.tags ?? []),
     ...(it.effectDetail ? { _补充说明: plain(it.effectDetail) } : {}),
     _强化等级: it.enhanceLevel ?? 0, _镶嵌孔: it.sockets ?? null, _嵌入宝石: snapshot(it.gems ?? []),
     数值: numericView(it.numeric, 'item'), _数值: snapshot(it.numeric ?? {}), ...pins(itemLabels, field => lkItemField(it.id, field)),
@@ -154,7 +154,7 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
   const next = nextId('I_' + id + '_', bag);
   const slots = new Set<string>();
   const equip: Write[] = [];
-  const keys = [...Object.keys(itemText), '数量', '槽位', '标签', '宝石部位', '数值'];
+  const keys = [...Object.keys(itemText), '条件加成', '数量', '槽位', '标签', '宝石部位', '数值'];
   const api = useNpc.getState();
   function itemPatch(diff: Data, label: string, item?: NpcOwnedItem) {
     const normalized = loadoutRanks(normalizeNpcItem(diff), '物品');
@@ -174,6 +174,7 @@ function planBag(n: NpcRecord, before: Data, change: Data, write: Write[]) {
       patch.category = '凡物';
     }
     if ('数量' in diff) patch.quantity = numeric(diff.数量, label + '数量', item ? 0 : 1, 999999);
+    if ('条件加成' in diff) patch.condBonus = bool(diff.条件加成, '条件加成');
     if ('标签' in diff) patch.tags = tags(diff.标签);
     if ('数值' in diff) patch.numeric = itemNumericPatch(diff.数值, item?.numeric);
     if ('宝石部位' in diff) {

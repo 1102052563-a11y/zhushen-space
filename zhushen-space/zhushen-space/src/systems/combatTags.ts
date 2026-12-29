@@ -9,6 +9,7 @@
 ════════════════════════════════════════════ */
 
 // ── 标签枚举 ──
+import { bonusTexts, distinctTerms, type BonusSource } from './statSources';
 import { parseStatusText } from './statusRuleParser';
 
 export type CombatTag =
@@ -434,7 +435,21 @@ export function inferTriggersFromSkill(s: SkillLike): CombatTrigger[] {
 
 function passiveOf(s: SkillLike): PassiveMod | undefined {
   const raw: any = s?.numeric?.combat ?? (s as any)?.combat;
-  if (raw && typeof raw === 'object' && raw.passive) { const p = normalizePassive(raw.passive); if (p) return p; }
+  if (raw && typeof raw === 'object' && raw.passive) {
+    const p = normalizePassive(raw.passive);
+    // 旧 MVU 把「攻击力 +N%」映射成了「造成伤害 +N%」。如今攻防百分比随面板计算，
+    // 仅剔除与原文一致的旧映射，保留独立的增伤词条和手动战斗规则。
+    if (p?.dmgDealtPct && s.numeric?.mvu) {
+      const { primary, fields } = bonusTexts(s, !s.numeric.kind);
+      const text = [primary, ...fields].join('。').normalize('NFKC').replace(/\s/g, '');
+      const match = /攻击力(提升|增加|提高|降低|减少|[:+-])(\d+(?:\.\d+)?)%/.exec(text);
+      if (match && !/(?:增伤|造成(?:的)?伤害|(?<!暴击|受到)伤害)(?:提升|增加|提高|降低|减少|[:+-])\d/.test(text)) {
+        const amount = Number(match[2]) * (/降低|减少|-/.test(match[1]) ? -1 : 1);
+        if (Math.abs(amount / 100 - p.dmgDealtPct) < 1e-8) delete p.dmgDealtPct;
+      }
+    }
+    if (p) return p;
+  }
   if (s.numeric?.mvu) return undefined;
   // 有主动规格时，只采纳明确的被动项。「三连斩」不能给整套技能常驻加段。
   if ((raw?.effects?.length || /主动/.test(s.skillType || '')) && !/被动/.test(s.skillType || '')) return undefined;
@@ -488,20 +503,27 @@ export function mergePassive(a?: PassiveMod, b?: PassiveMod): PassiveMod {
  *  技能/天赋走 aggregatePassives；装备与宝石的高阶战斗属性（暴击/暴伤/破甲穿透无视防御/减伤）此前从不参与
  *  标签战斗结算 → "宝石效果不生效" 的根因。此函数把它们抽成 PassiveMod，与技能被动合并后即机械生效。
  *  只认能映射进标签 VM 的四类（暴击率/暴击伤害/穿透/减伤）；元素附魔·真伤等定值加成仍为叙述类，供正文/AI 读取。 */
-export function equipmentPassive(items: (SkillLike & { affix?: string; combatStat?: string })[]): PassiveMod {
+export function equipmentPassive(items: (SkillLike & BonusSource)[]): PassiveMod {
   const explicit = aggregatePassives((items ?? []).filter(it => it.numeric?.mvu));
-  const text = (items ?? [])
-    // MVU 的叙述、词缀与数值描述同一条效果。只把之后镶嵌的宝石另计。
-    .map(it => it.numeric?.mvu ? gemBonusText(it.effect) : [it.effect, it.affix, it.combatStat].filter(Boolean).join(' '))
-    .join(' ');
-  if (!text.trim()) return explicit;
-  const sumPct = (re: RegExp): number => { let m: RegExpExecArray | null, s = 0; const r = new RegExp(re.source, 'gi'); while ((m = r.exec(text)) !== null) s += Number(m[1]) / 100; return s; };
-  const maxPct = (re: RegExp): number => { let m: RegExpExecArray | null, s = 0; const r = new RegExp(re.source, 'gi'); while ((m = r.exec(text)) !== null) s = Math.max(s, Number(m[1]) / 100); return s; };
+  const sources = (items ?? []).map(it => {
+    const { primary, fields, gems } = bonusTexts(it, true);
+    // MVU 本体已由战斗规则结算。镶嵌以当前孔位为准，卸下时不能继续使用缓存文本。
+    return { fields: it.numeric?.mvu ? [] : [primary, ...fields].filter(Boolean), gems };
+  });
+  const percentages = (re: RegExp) => {
+    const pattern = new RegExp(re.source, 'gi');
+    const parse = (line: string) => [...line.normalize('NFKC').matchAll(pattern)].map(m => Number(m[1]) / 100);
+    return sources.flatMap(({ fields, gems }) => [
+      ...distinctTerms(fields.map(parse), String), ...gems.flatMap(parse),
+    ]);
+  };
+  const sumPct = (re: RegExp) => percentages(re).reduce((sum, v) => sum + v, 0);
+  const maxPct = (re: RegExp) => Math.max(0, ...percentages(re));
   const p: PassiveMod = {};
   const cc = sumPct(/暴击(?:率|几率)\s*[+＋]?\s*(\d+(?:\.\d+)?)\s*%/);            if (cc) p.critChance = clamp(cc, 0, 1);
   const cm = sumPct(/暴击伤害\s*[+＋]?\s*(\d+(?:\.\d+)?)\s*%/);                    if (cm) p.critMult = clamp(cm, 0, 10);
   const pi = maxPct(/(?:无视|穿透|破甲)[^%\d]{0,4}?(\d+(?:\.\d+)?)\s*%/);          if (pi) p.pierce = clamp(pi, 0, 1);
-  const dr = sumPct(/(?:伤害减免|减免伤害|受到?伤害[^%\d]{0,4}?减[免少]|减伤)\s*(\d+(?:\.\d+)?)\s*%/); if (dr) p.dmgTakenPct = -clamp(dr, 0, 0.9);
+  const dr = sumPct(/(?:伤害减免|减免伤害|受到?伤害[^%\d]{0,4}?减[免少]|减伤)\s*\+?\s*(\d+(?:\.\d+)?)\s*%/); if (dr) p.dmgTakenPct = -clamp(dr, 0, 0.9);
   return mergePassive(p, explicit);
 }
 

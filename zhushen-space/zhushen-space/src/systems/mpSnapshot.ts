@@ -7,10 +7,9 @@ import { useCombat } from '../store/combatStore';
 import { useCharacters } from '../store/characterStore';
 import { useItems } from '../store/itemStore';
 import { useMp, type MpTurn } from '../store/multiplayerStore';
-import { effectiveAttrs, withAttrDelta } from './attrBonus';
-import { fullMaxHp, fullMaxEp, realAttrMult, attrCapForTier, ratioOf } from './derivedStats';
-import { playerTreeAttrBonus } from '../store/skillTreeStore';
-import { playerTeamAttrBonus, playerTeamPerkAbilities } from '../store/adventureTeamStore';
+import { currentPlayerStats } from './playerVitals';
+import { equipmentPassive, mergePassive } from './combatTags';
+import { setPassive } from './setBonus';
 
 // 联机·快照与多人回合拼装。
 // MVP 设计：共享的是「正文」（房主权威，算完广播）；各玩家自己的角色状态留在本地，提交行动时附带一张精简卡。
@@ -19,16 +18,10 @@ import { playerTeamAttrBonus, playerTeamPerkAbilities } from '../store/adventure
 export function buildPlayerSnapshot() {
   try {
     const p: any = usePlayer.getState().profile || {};
-    const base = p.attrs || {};
     const c: any = useCharacters.getState().characters['B1'] || {};
-    const equipped = (useItems.getState().items || []).filter((it: any) => it.equipped);
-    // 有效六维 = 基础 + 技能树 + 团队 + 装备(含宝石) + 技能/天赋加成（与单机 buildCombatant('B1') 同口径，联机战力一致）
-    const baseTT = withAttrDelta(withAttrDelta(withAttrDelta(base, playerTreeAttrBonus()), playerTeamAttrBonus()), p.realAttrs);   // +真实属性点直加(realAttrs)：与单机 buildCombatant('B1') 同口径（联机 HP/战力一致）
-    const a: any = effectiveAttrs(baseTT, c.skills, c.traits, equipped as any, attrCapForTier(p.tier, p.level));
-    const teamPerk = playerTeamPerkAbilities();
-    const rmP = realAttrMult(p.tier, p.level);   // 四阶起 HP/EP×5（联机与单机一致）
-    const maxHp = fullMaxHp(baseTT, equipped as any, c.skills, [...(c.traits || []), ...teamPerk], rmP, ratioOf(p));
-    const maxEp = fullMaxEp(baseTT, equipped as any, c.skills, [...(c.traits || []), ...teamPerk], rmP, ratioOf(p));
+    const equipped = useItems.getState().items.filter(it => it.equipped);
+    // 套装定义和强化效果属于来宾存档，房主只使用已换算好的攻防与装备被动。
+    const { attrs: a, derived, maxHp, maxEp } = currentPlayerStats();
     const stat = `力${a.str ?? '?'} 敏${a.agi ?? '?'} 体${a.con ?? '?'} 智${a.int ?? '?'} 魅${a.cha ?? '?'} 幸${a.luck ?? '?'}`;
     const head = [p.tier, p.profession].filter(Boolean).join('·');
     return {
@@ -43,10 +36,13 @@ export function buildPlayerSnapshot() {
       personalityDetail: p.personalityDetail || '',
       appearance: p.appearance || '',
       attrs: a,           // 有效六维
+      derived,
+      gearPassive: mergePassive(equipmentPassive(equipped), setPassive(equipped)),
       maxHp, maxEp,       // 算好的 HP/EP 上限，供联机战斗 combatant 直接用
       line: [head, stat].filter(Boolean).join(' '),
       skills: c.skills || [],     // 联机战斗里来宾放技能（房主据此结算）+ 正文档案展示
       traits: c.traits || [],     // 天赋（正文档案展示）
+      titles: (c.titles || []).filter((t: { equipped?: boolean }) => t.equipped),
       equipment: equipped.map((it: any) => ({ name: it.name, slot: it.equipSlot || it.category, gradeDesc: it.gradeDesc, effect: it.effect, combatStat: it.combatStat })),
       items: (useItems.getState().items || []).filter((it: any) => !it.equipped).map((it: any) => { const { image, ...rest } = it; return rest; }),   // 联机战斗道具（房主据此结算用道具）
     };
@@ -68,6 +64,7 @@ export function buildCardProfile(s: any): string {
   const persona = [s.personality, s.personalityDetail].filter(Boolean).join('；');
   if (persona) lines.push(`性格：${persona}`);
   if (s.line) lines.push(`六维：${s.line}`);
+  if (s.derived) lines.push(`衍生属性（已含装备）：物攻${s.derived.patk} 物防${s.derived.pdef} 法攻${s.derived.matk} 法防${s.derived.mdef}`);
   const fx = (v: any) => { const e = String(v || '').replace(/\s+/g, ' ').trim(); return e ? `（${e.slice(0, 70)}）` : ''; };   // 具体效果(截断)——房主代渲染/结算时靠它知道队友技能装备的实际作用，别只有名字
   const sk = (s.skills || []).map((x: any) => x?.name ? `${x.name}${x.grade ? `[${x.grade}]` : ''}${fx(x.effect || x.desc)}` : '').filter(Boolean);
   if (sk.length) lines.push(`技能：${sk.join('；')}`);

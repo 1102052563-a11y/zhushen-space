@@ -10,7 +10,7 @@ import {
 import { requestEvolutionCommands, requestTalentSupplement } from './requestEvolutionCommands';
 import { incompleteOpeningTalent, missingTalents, talentHints } from './playerTalentReview';
 import { recordTurnNotice } from './turnChanges';
-import { isHomeWorld, playerMaxHp, playerMaxEp } from './playerVitals';
+import { isHomeWorld, currentPlayerStats } from './playerVitals';
 import { defaultRepute, formatRepute } from './reputation';
 import { bioInnate } from './bioStrength';
 import { StateTransactionError } from './stateTransaction';
@@ -109,6 +109,7 @@ export function createPlayerEvolution(ctx: PlayerContext) {
       }).join('\n') : '（无）', 45000, '天赋');
       const talentSnapshot = `已有天赋(${pTalents.length})【${compact ? '索引' : '当前档案'}】同名 addTalent 可补齐首次登记的缺项或更新本轮明确成长。等级、效果和评级分别核对，单纯使用不算成长。\n${pTalentsLine}`;
       const a = prof.attrs;
+      const { attrs: effective, derived, maxHp, maxEp } = currentPlayerStats();
       const playerProfileSnapshot = [
         `姓名:${prof.name || '主角'} | 阶位:${prof.tier} Lv.${prof.level} | 世界之源:${prof.worldSource ?? 0} | 属性点:${prof.attrPoints ?? 0} | 真实属性点:${prof.realAttrPoints ?? 0}`,
         prof.homeParadise && `所属乐园:${prof.homeParadise}`,
@@ -120,7 +121,7 @@ export function createPlayerEvolution(ctx: PlayerContext) {
         a && `生物强度(前端按基础六维机械判定·资质档,勿写): ${bioInnate(a, prof.tier, prof.level)?.label ?? ''}`,
         `六维(基础·默认锁定·非正文逐字写明成长一律别改): 力${a.str} 敏${a.agi} 体${a.con} 智${a.int} 魅${a.cha} 幸${a.luck}`,
         `真实属性口径(重要): 四阶起上方六维数值本身即「真实属性」(勿÷80折算成另一套小数字)，1点真实≈5点普通之效、判定享绝对优先级；一~三阶为「普通属性」(≤99，99=普通绝对极限)。唯有自身锻炼/强化的裸装六维计入单属性极值突破，装备/技能/天赋加成不计极值。`,
-        `生命HP上限=体质×20+被动天赋/装备的上限加成=${playerMaxHp()}，蓝量EP上限=智力×15+加成=${playerMaxEp()}（前端自动换算，勿写maxHp/maxMp；只有受伤/消耗时才用 hp.B1 -=N / mp.B1 -=N 改当前值）`,
+        `有效六维（含已生效加成，勿回写基础）力${effective.str} 敏${effective.agi} 体${effective.con} 智${effective.int} 魅${effective.cha} 幸${effective.luck}，物攻${derived.patk} 物防${derived.pdef} 法攻${derived.matk} 法防${derived.mdef}，生命HP上限=${maxHp}，蓝量EP上限=${maxEp}（前端自动换算，勿写maxHp/maxMp；只有受伤/消耗时才用 hp.B1 -=N / mp.B1 -=N 改当前值）`,
         `【⚠当前回合数】${currentTurn()}（每过一回合自动+1。下方「当前状态/Buff」里任何"过 N 回合结束 / 还剩 N 回合 / 持续 N 回合 / 第 N 回合解除"的倒计时，务必以这个回合数为锚逐回合递减或比对，到点的 buff/debuff 必须清除——别原样复述同一句，详见限时状态·回合倒计时铁则）`,
         `当前状态/Buff: ${prof.status || '一切正常'}`,
         (prof.statusEffects?.length ?? 0) > 0 && `限时状态(引擎按回合自动过期,勿重复添加): ${prof.statusEffects.map((e) => { const st = e.startTurn ?? currentTurn(); const rem = e.durationTurns != null ? Math.max(0, e.durationTurns - (currentTurn() - st)) : null; return `${e.name}${e.durationDesc ? `(${e.durationDesc})` : ''}${rem != null ? `[起于第${st}回合·剩${rem}回合]` : ''}`; }).join('；')}`,

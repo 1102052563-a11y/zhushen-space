@@ -305,13 +305,13 @@ export function serializePlayerCard(
   // 行动建议只读取资源和形态，不能结算。
   const growth = playerGrowthSummary('B1', profile.level, profile.tier);   // 技能树成长方向摘要（供剧情呼应）
   const stat = [
-    `HP:${effectiveResource(game.hp, game.maxHp, pMaxHp)}/${pMaxHp}（满状态上限=${pMaxHp}，已含${pHpForm}（四阶起真实属性×5）及天赋/装备/技能/技能树/团队全部加成，前端实算；回满/满血即回到 ${pMaxHp}，勿按基础六维自行重算、勿沿用历史旧上限${profile.hpLabel ? `；正文叙述称「${profile.hpLabel}」，状态行/指令仍写 HP` : ''}）`,
-    `EP:${effectiveResource(game.mp, game.maxMp, pMaxEp)}/${pMaxEp}（满状态上限=${pMaxEp}，已含${pEpForm}（四阶起×5）及天赋/装备/技能/技能树/团队全部加成，前端实算；回满即回到 ${pMaxEp}，勿自行重算、勿沿用历史旧上限${profile.epLabel ? `；正文叙述称「${profile.epLabel}」，状态行/指令仍写 EP` : ''}）`,
+    `HP:${effectiveResource(game.hp, game.maxHp, pMaxHp)}/${pMaxHp}（满状态上限=${pMaxHp}，已含${pHpForm}（四阶起真实属性×5）及装备/技能/天赋/技能树/团队/称号/状态加成，前端实算；回满/满血即回到 ${pMaxHp}，勿按基础六维自行重算、勿沿用历史旧上限${profile.hpLabel ? `；正文叙述称「${profile.hpLabel}」，状态行/指令仍写 HP` : ''}）`,
+    `EP:${effectiveResource(game.mp, game.maxMp, pMaxEp)}/${pMaxEp}（满状态上限=${pMaxEp}，已含${pEpForm}（四阶起×5）及装备/技能/天赋/技能树/团队/称号/状态加成，前端实算；回满即回到 ${pMaxEp}，勿自行重算、勿沿用历史旧上限${profile.epLabel ? `；正文叙述称「${profile.epLabel}」，状态行/指令仍写 EP` : ''}）`,
     game.san != null && `SAN:${game.san}/${game.maxSan ?? '?'}`,
     narrativePower(),
-    a && `六维(实战值=基础+装备/宝石/套装/技能/天赋/技能树/团队全部加成,括号内为基础值): 力${faP('str')} 敏${faP('agi')} 体${faP('con')} 智${faP('int')} 魅${faP('cha')} 幸${faP('luck')}`,
+    a && `六维(实战值=基础+装备/宝石/套装/技能/天赋/技能树/团队/称号/状态加成,括号内为基础值): 力${faP('str')} 敏${faP('agi')} 体${faP('con')} 智${faP('int')} 魅${faP('cha')} 幸${faP('luck')}`,
     a && `（真实属性口径·重要：四阶起上方六维即「真实属性」，勿÷80换算；1点真实≈5点普通之效、判定享绝对优先；一~三阶为普通属性≤99）`,
-    a && `衍生属性(已含阶位倍率和装备攻防): 物攻${derived.patk} 物防${derived.pdef} 法攻${derived.matk} 法防${derived.mdef}`,
+    a && `衍生属性(已含阶位倍率、装备及生效加成): 物攻${derived.patk} 物防${derived.pdef} 法攻${derived.matk} 法防${derived.mdef}`,
     a && `生物强度(前端按六维机械判定,勿改): ${bioStrengthLabel(bioInnate(a, profile.tier, profile.level), bioPower(effA, profile.tier, profile.level))}`,
     (profile.attrPoints != null || profile.realAttrPoints != null) &&
       `属性点:${profile.attrPoints ?? 0} | 真实属性点:${profile.realAttrPoints ?? 0}（⚠最新余额·唯一真相，遵【属性点·唯一真相铁则】：玩家在前端面板自行加点消耗，勿复读旧剩余、勿自行增减）`,
@@ -465,8 +465,8 @@ export function serializeNpcCard(
     a && `EP:${effectiveResource(npc.mp, npc.maxMp, nMaxEp)}/${nMaxEp}（上限=${nEpForm}，自动算）`,
     !a && (npc.hp != null || npc.maxHp != null) && `HP:${npc.hp ?? '?'}/${npc.maxHp ?? '?'}`,
     !a && (npc.mp != null || npc.maxMp != null) && `EP:${npc.mp ?? 0}/${npc.maxMp ?? 0}`,
-    a && `六维(实战值=基础+装备/宝石/套装/技能/天赋加成): 力${faN('str')} 敏${faN('agi')} 体${faN('con')} 智${faN('int')} 魅${faN('cha')} 幸${faN('luck')}`,
-    nDerived && `衍生属性(已含阶位倍率和装备攻防): 物攻${nDerived.patk} 物防${nDerived.pdef} 法攻${nDerived.matk} 法防${nDerived.mdef}`,
+    a && `六维(实战值=基础+装备/宝石/套装/技能/天赋/称号/状态加成): 力${faN('str')} 敏${faN('agi')} 体${faN('con')} 智${faN('int')} 魅${faN('cha')} 幸${faN('luck')}`,
+    nDerived && `衍生属性(已含阶位倍率、装备及生效加成): 物攻${nDerived.patk} 物防${nDerived.pdef} 法攻${nDerived.matk} 法防${nDerived.mdef}`,
     a && `生物强度(前端按六维机械判定,勿改): ${bioStrengthLabel(bioInnate(a, npc.realm, lvFromRealm(npc.realm)), bioPower(effA, npc.realm, lvFromRealm(npc.realm)))}`,
     `好感:${npc.favor}`,
     `对主角态度·四轴(严格按当前阶段演绎·不跳级；沉沦=只增难减棘轮):${dispositionLine(npc)}`,

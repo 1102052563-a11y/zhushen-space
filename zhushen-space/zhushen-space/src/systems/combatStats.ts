@@ -1,77 +1,159 @@
-import { playerTeamAttrBonus, playerTeamPerkAbilities } from '../store/adventureTeamStore';
+import { playerTeamPerkAbilities } from '../store/adventureTeamStore';
+import { permanentCombatBonus } from '../store/gameStore';
+import { useCharacters } from '../store/characterStore';
 import { playerTreeAttrBonus } from '../store/skillTreeStore';
-import { gradeToNum, type InventoryItem } from '../store/itemStore';
+import { equipmentGradeNumber, type InventoryItem } from '../store/itemStore';
 import type { NpcRecord, NpcOwnedItem } from '../store/npcStore';
-import type { PlayerAttrs, PlayerProfile } from '../store/playerStore';
-import { computeAttrBreakdown, withAttrDelta } from './attrBonus';
-import { attrCapForTier, computeDerived, computeVitalBreakdown, lvFromRealm, ratioOf, realAttrMult, resolvedVitalLimits } from './derivedStats';
-import { effectiveCombatStat } from './enhanceEngine';
-import { setAttrEntries } from './setBonus';
-import { sumStatusAttrs } from './statusAttrs';
+import type { PlayerAttrs, PlayerProfile, StatusEffect } from '../store/playerStore';
+import { ATTR_KEYS, attributeBonus, resolveAttributes, withAttrDelta, type AttributePart, type StatDetail } from './attrBonus';
+import { attrCapForTier, computeVitalBreakdown, derivedBase, lvFromRealm, ratioOf, realAttrMult,
+  resolveDerived, resolvedVitalLimits, type DerivedStats } from './derivedStats';
+import { activeSetBonuses } from './setBonus';
+import { bonusTexts, type BonusSource } from './statSources';
+import { statusBonus } from './statusAttrs';
 
 type Gear = InventoryItem | NpcOwnedItem;
-type Ability = { name?: string; effect?: string; desc?: string; attrBonus?: string };
+const named = (item: BonusSource) => item.sourceLabel + (item.name ? ' · ' + item.name : '');
+function titleBonuses(id: string) {
+  const title = useCharacters.getState().characters[id]?.titles?.find(t => t.equipped);
+  if (!title) return [];
+  return [title.effect, title.bonusEffect].filter(Boolean).map(effect => ({
+    sourceLabel: '称号', name: title.name, effect,
+  }));
+}
 
-// 面板、正文和入场共享一次计算。虚拟套装条目只参加六维计算，不能再当一件装备获得品级攻防。
+function gearAttributes(it: Gear): AttributePart[] {
+  if (it.condBonus) return [];
+  const { gems } = bonusTexts(it, true);
+  const item = gems.length ? { ...it, gems: [] } : it;
+  return [
+    { name: '装备 · ' + it.name, kind: 'equip', ...attributeBonus(item, true) },
+    ...gems.map((effect, i) => ({
+      name: '宝石 · ' + (it.gems?.[i]?.name || it.name), kind: 'equip' as const, ...attributeBonus({ effect }),
+    })),
+  ];
+}
+
 function resolveStats(
-  ordinary: PlayerAttrs, allocation: Partial<PlayerAttrs> | undefined, tier: string | undefined, level: number, ratio: ReturnType<typeof ratioOf>,
-  equipped: Gear[], skills: Ability[], traits: Ability[], vitalTraits = traits, enemy?: NpcRecord['enemyStats'],
+  id: string, raw: PlayerAttrs | undefined, allocation: Partial<PlayerAttrs> | undefined,
+  tier: string | undefined, level: number, ratio: ReturnType<typeof ratioOf>, effects: StatusEffect[] | undefined,
+  equipped: Gear[], skills: BonusSource[], traits: BonusSource[], enemy?: NpcRecord['enemyStats'],
 ) {
-  const base = withAttrDelta(ordinary, allocation);
+  const base = withAttrDelta(raw);
   const cap = attrCapForTier(tier, level);
   const realMult = realAttrMult(tier, level);
-  const sources = [...equipped, ...setAttrEntries(equipped)];
-  const breakdown = computeAttrBreakdown(base, skills, traits, sources, cap);
-  const attrs: PlayerAttrs = {
-    str: breakdown.str.total, agi: breakdown.agi.total, con: breakdown.con.total,
-    int: breakdown.int.total, cha: breakdown.cha.total, luck: breakdown.luck.total,
-  };
-  const combatAttrs = {
-    str: attrs.str * realMult, agi: attrs.agi * realMult, con: attrs.con * realMult,
-    int: attrs.int * realMult, cha: attrs.cha * realMult, luck: attrs.luck,
-  };
-  const limits = resolvedVitalLimits(attrs, equipped, skills, vitalTraits, realMult, ratio);
+  const permanent = id === 'B1' ? permanentCombatBonus() : undefined;
+  const sets = activeSetBonuses(equipped);
+  const titles = titleBonuses(id);
+  const team = id === 'B1' ? playerTeamPerkAbilities().map(p => ({ ...p, name: p.desc, sourceLabel: '冒险团' })) : [];
+  const statuses = (effects ?? []).map(statusBonus);
+  const learned = skills.map(s => ({ ...s, sourceLabel: '技能' }));
+  const talents = traits.map(t => ({ ...t, sourceLabel: '天赋' }));
+  const bonus = (it: BonusSource, kind: AttributePart['kind']): AttributePart => ({
+    name: named(it), kind, ...attributeBonus(it),
+  });
+  const nonGear: AttributePart[] = [
+    { name: '技能树与星核', kind: 'base', flat: playerTreeAttrBonus(id), pct: {} },
+    ...team.map(t => bonus(t, 'base')),
+    ...learned.map(s => bonus(s, 'skill')),
+    ...talents.map(t => bonus(t, 'talent')),
+    ...titles.map(t => bonus(t, 'base')),
+    ...statuses.map(({ source, flat, pct }) => ({ name: named(source), kind: 'base' as const, flat, pct })),
+  ];
+  const gear = [...equipped.flatMap(gearAttributes), ...sets.map(t => bonus(t, 'equip'))];
+  const direct: AttributePart = { name: '真实属性直加', kind: 'base', flat: allocation ?? {}, pct: {} };
+  const parts = [direct, ...nonGear, ...gear];
+  const resolved = resolveAttributes(base, parts, cap);
+  const { attrs, breakdown } = resolved;
+  const scaled = (a: PlayerAttrs) => ({
+    str: a.str * realMult, agi: a.agi * realMult, con: a.con * realMult,
+    int: a.int * realMult, cha: a.cha * realMult, luck: a.luck,
+  });
+  const combatAttrs = scaled(attrs);
+  const extras = [...talents, ...team, ...titles, ...statuses.map(s => s.source)];
+  const equipment = [...equipped, ...sets];
+  const limits = resolvedVitalLimits(attrs, equipment, learned, extras, realMult, ratio);
+  // 正文明确给出的单体数值已包含装备。只覆盖指定项，血蓝自定义公式优先。
+  if (enemy?.maxHp != null) limits.maxHp = enemy.maxHp;
+  if (enemy?.maxEp != null) limits.maxEp = enemy.maxEp;
+  // 只读六维或上限时无需解析攻防，也无需构造不含真实点和空装两套对照。
+  let ordinary: typeof resolved | undefined, combat: ReturnType<typeof resolveDerived> | undefined;
+  function ordinaryView() {
+    return ordinary ??= allocation ? resolveAttributes(base, [...nonGear, ...gear], cap) : resolved;
+  }
+  function attackAndDefense() {
+    if (combat) return combat;
+    combat = resolveDerived(combatAttrs, level, equipped.map(it => ({
+      ...it, grade: equipmentGradeNumber(it),
+    })), [...learned, ...extras, ...sets], permanent);
+    if (enemy?.patk != null) combat.stats.patk = enemy.patk;
+    if (enemy?.pdef != null) combat.stats.pdef = enemy.pdef;
+    return combat;
+  }
   return {
     attrs, combatAttrs, breakdown, realMult, ...limits,
-    // 切回普通加点视图时，单独展示未叠加真实属性点的数值，避免把已分配的点数再次写入基础值。
-    get ordinaryBreakdown() {
-      return allocation ? computeAttrBreakdown(ordinary, skills, traits, sources, cap) : breakdown;
+    get ordinaryBreakdown() { return ordinaryView().breakdown; },
+    get derived() { return attackAndDefense().stats; },
+    get derivedNoEq() {
+      const naked = resolveAttributes(base, [direct, ...nonGear], cap);
+      return resolveDerived(scaled(naked.attrs), level, [], [...learned, ...extras], permanent).stats;
     },
-    get derived() {
-      const values = computeDerived(combatAttrs, level, equipped.map(it => ({
-        category: it.category, grade: (it.numeric?.grade as number) ?? gradeToNum(it.gradeDesc),
-        combatStat: effectiveCombatStat(it),
-      })));
-      if (enemy?.patk != null) values.patk = enemy.patk;
-      if (enemy?.pdef != null) values.pdef = enemy.pdef;
-      return values;
+    attrBreakdown(key: keyof PlayerAttrs, showOrdinary = false) {
+      return (showOrdinary ? ordinaryView() : resolved).details[key];
     },
-    get derivedNoEq() { return computeDerived(combatAttrs, level, []); },
+    derivedBreakdown(key: keyof DerivedStats): StatDetail {
+      const { stats, changes } = attackAndDefense();
+      if ((key === 'patk' || key === 'pdef') && enemy?.[key] != null) {
+        return { base: stats[key], items: [], total: stats[key], enemyFinal: true };
+      }
+      const initial = derivedBase(scaled(base), level)[key];
+      const items: StatDetail['items'] = [];
+      // 力敏取大、阶位封顶、百分比、四舍五入均非线性。按来源逐步重算，差额就是实际贡献。
+      let previous = derivedBase(scaled(resolveAttributes(base, [], cap).attrs), level)[key];
+      if (previous !== initial) items.push({ name: '阶位上限', amount: previous - initial });
+      const sum: AttributePart = { name: '', kind: 'base', flat: {}, pct: {} };
+      for (const part of parts) {
+        if (!Object.keys(part.flat).length && !Object.keys(part.pct).length) continue;
+        for (const k of ATTR_KEYS) {
+          if (part.flat[k]) sum.flat[k] = (sum.flat[k] ?? 0) + part.flat[k]!;
+          if (part.pct[k]) sum.pct[k] = (sum.pct[k] ?? 0) + part.pct[k]!;
+        }
+        const current = resolveAttributes(base, [sum], cap).attrs;
+        const next = derivedBase(scaled(current), level)[key];
+        if (next !== previous) items.push({ name: part.name + '（六维换算）', amount: next - previous });
+        previous = next;
+      }
+      for (const m of changes) if (m.key === key) items.push({ name: m.name, amount: m.value });
+      return { base: initial, items, total: stats[key] };
+    },
     vitalBreakdown(kind: 'hp' | 'ep') {
-      return computeVitalBreakdown(kind, base, equipped, skills, vitalTraits, realMult, ratio, attrs);
+      const fixed = kind === 'hp' ? enemy?.maxHp : enemy?.maxEp;
+      if (fixed != null) return {
+        kind, attrBase: 0, realMult: 1, flatItems: [], flatTotal: 0, pctItems: [], pctTotal: 0, pctAdd: 0,
+        crossItems: [], crossTotal: 0, total: fixed, enemyFinal: true,
+      };
+      return computeVitalBreakdown(kind, base, equipment, learned, extras, realMult, ratio, attrs);
     },
   };
 }
 
-export function playerCombatStats(profile: PlayerProfile, equipped: InventoryItem[], skills: Ability[] = [], traits: Ability[] = [],
+export function playerCombatStats(profile: PlayerProfile, equipped: InventoryItem[], skills: BonusSource[] = [], traits: BonusSource[] = [],
   bars?: Parameters<typeof ratioOf>[0]) {
-  const tree = withAttrDelta(profile.attrs, playerTreeAttrBonus());
-  const team = withAttrDelta(tree, playerTeamAttrBonus());
-  const base = withAttrDelta(team, sumStatusAttrs(profile.statusEffects));
-  // 团队六维已加入基础值。团队的上限词条仅参与 HP/EP，不再重复解析属性。
-  return resolveStats(base, profile.realAttrs, profile.tier, profile.level, ratioOf(bars ?? profile), equipped, skills, traits, [...traits, ...playerTeamPerkAbilities()]);
+  return resolveStats('B1', profile.attrs, profile.realAttrs, profile.tier, profile.level, ratioOf(bars ?? profile),
+    profile.statusEffects, equipped.filter(it => it.equipped), skills, traits);
 }
 
-export function npcCombatStats(npc: NpcRecord | undefined, skills: Ability[] = [], traits: Ability[] = []) {
-  const base = withAttrDelta(npc?.attrs, sumStatusAttrs(npc?.statusEffects));
-  const equipped = (npc?.items ?? []).filter(it => it.equipped);
-  const enemy = npc?.enemyStats;
-  const stats = resolveStats(base, npc?.realAttrs, npc?.realm, lvFromRealm(npc?.realm), ratioOf(npc), equipped, skills, traits, traits, enemy);
+export function npcCombatStats(npc: NpcRecord | undefined, skills: BonusSource[] = [], traits: BonusSource[] = []) {
+  const enemy = npc?.enemyStats && {
+    ...npc.enemyStats,
+    maxHp: Object.keys(npc.hpRatio ?? {}).length ? undefined : npc.enemyStats.maxHp,
+    maxEp: Object.keys(npc.epRatio ?? {}).length ? undefined : npc.enemyStats.maxEp,
+  };
+  const stats = resolveStats(npc?.id ?? '', npc?.attrs, npc?.realAttrs, npc?.realm, lvFromRealm(npc?.realm), ratioOf(npc),
+    npc?.statusEffects, (npc?.items ?? []).filter(it => it.equipped), skills, traits, enemy);
   if (!npc?.attrs) {
-    stats.maxHp = npc?.maxHp ?? stats.maxHp;
-    stats.maxEp = npc?.maxMp ?? stats.maxEp;
+    stats.maxHp = enemy?.maxHp ?? npc?.maxHp ?? stats.maxHp;
+    stats.maxEp = enemy?.maxEp ?? npc?.maxMp ?? stats.maxEp;
   }
-  if (enemy?.maxHp != null && !Object.keys(npc?.hpRatio ?? {}).length) stats.maxHp = enemy.maxHp;
-  if (enemy?.maxEp != null && !Object.keys(npc?.epRatio ?? {}).length) stats.maxEp = enemy.maxEp;
   return stats;
 }

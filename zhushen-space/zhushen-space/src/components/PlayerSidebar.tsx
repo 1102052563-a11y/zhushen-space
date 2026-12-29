@@ -15,7 +15,9 @@ import { playerCombatStats } from '../systems/combatStats';
 import { useResource } from '../store/resourceStore';
 import VitalsRefill from './VitalsRefill';
 import { useCharacters } from '../store/characterStore';
-import { clampedBonus, ATTR_LABEL, ATTR_KEYS, type AttrBreak } from '../systems/attrBonus';
+import { ATTR_LABEL, ATTR_KEYS } from '../systems/attrBonus';
+import { useTeam } from '../store/adventureTeamStore';
+import { AttributeValue, DerivedStatsGrid, StatBreakdown, VitalDetails } from './StatBreakdown';
 import { activeGemSets } from '../systems/gemSets';
 import { useGemSets } from '../store/gemSetStore';
 import { activeEquipSets } from '../systems/equipSets';
@@ -182,7 +184,7 @@ export function IdentityDossier({ profile, setProfile, effAttrs }: {
 }
 
 /* 主角立绘：图像框 + AI生成/上传/移除（dataURL 存 profile.avatar）*/
-function PlayerAvatar() {
+function PlayerAvatar({ effAttrs }: { effAttrs: PlayerAttrs }) {
   const skin = useParadiseSkin();
   const profile = usePlayer((s) => s.profile);
   const setProfile = usePlayer((s) => s.setProfile);
@@ -245,8 +247,8 @@ function PlayerAvatar() {
     });
   }
   const pTier = realmFromLevel(profile.level);
-  const attrRows = profile.attrs ? ATTR_KEYS.map((k) => ({ label: ATTR_LABEL[k], value: String((profile.attrs as any)[k] ?? '—') })) : [];
-  const pbio = profile.attrs ? bioStrengthLabel(bioInnate(profile.attrs, profile.tier, profile.level), bioPower(profile.attrs, profile.tier, profile.level)) : '';
+  const attrRows = profile.attrs ? ATTR_KEYS.map((k) => ({ label: ATTR_LABEL[k], value: String(effAttrs[k]) })) : [];
+  const pbio = profile.attrs ? bioStrengthLabel(bioInnate(profile.attrs, profile.tier, profile.level), bioPower(effAttrs, profile.tier, profile.level)) : '';
   const bioPowerBadge = pbio ? { label: '强度', value: pbio } : undefined;
   return (
     <div className="dossier-hero">
@@ -307,7 +309,9 @@ const ATTR_DEFS: { key: keyof PlayerAttrs; label: string }[] = [
 
 function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; powerBlocked?:boolean }) {
   const profile = usePlayer((s) => s.profile);
-  const major = useSkillTree(s => s.trees[s.progress.B1?.activeTreeId ?? '']?.profession);
+  // 数值计算在内部读取 store。useTreeWallet 订阅进度，这里还需跟踪当前树定义与有效团队效果。
+  const major = useSkillTree(s => s.trees[s.progress.B1?.activeTreeId ?? ''])?.profession;
+  useTeam(s => s.established && !s.disbanded ? s.perks : undefined);
   const target = useGrowthTarget();
   const wallet = useTreeWallet();
   const setProfile = usePlayer((s) => s.setProfile);
@@ -333,7 +337,7 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
   const equipSetsActive = activeEquipSets(equippedFull, equipSetDefs);
   const stats = playerCombatStats(profile, equippedFull, b1?.skills, b1?.traits);
   const breakdown = showTrueAttr ? stats.breakdown : stats.ordinaryBreakdown;
-  const { attrs: effAttrs, derived, derivedNoEq, realMult, maxHp, maxEp } = stats;
+  const { attrs: effAttrs, maxHp, maxEp } = stats;
   const [attrPop, setAttrPop] = useState<keyof PlayerAttrs | null>(null);   // 点击查看属性构成
   const [vitalPop, setVitalPop] = useState<'hp' | 'ep' | null>(null);        // 点击血条查看 HP/EP 上限构成
   const vitals = useRef<HTMLDivElement>(null);
@@ -345,12 +349,10 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
       rail.scrollTop = panel.offsetTop;
     }
   }, [vitalPop]);
-  const [derivedPop, setDerivedPop] = useState<keyof typeof derived | null>(null);
   // 属性加点（待确认 / 结算模型）：普通属性「+」消耗「属性点」(每点 +1 基础 attrs)，真实属性「+」消耗「真实属性点」(每点 +1 真实·直加 realAttrs，**不动基础**，两者独立)。
   // 点「+/−」只暂存待加点；点「✓ 确认加点」才一次性结算：扣点、加属性，并为本次跨过的所有里程碑(密→疏变步长·见 milestonesCrossed)逐个弹四选一逆天天赋。
   const attrPts = profile.attrPoints ?? 0;
   const realPts = profile.realAttrPoints ?? 0;
-  const realAttrs = profile.realAttrs ?? {};   // 真实属性·直加分配（与基础独立），与装备加成合并后按阶位封顶
   const [pending, setPending] = useState<Record<string, { ap: number; rap: number }>>({});  // 各属性暂存的 属性点/真实属性点
   const [step, setStep] = useState<number>(1);   // 批量加点步长：每次「+」暂存几点（1/10/100/Infinity=全部）
   const [pickerQueue, setPickerQueue] = useState<{ key: keyof PlayerAttrs; label: string; milestone: number }[]>([]);
@@ -407,7 +409,7 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
           <button aria-label="关闭角色面板" onClick={onClose}
             className="absolute z-10 top-1 right-1 w-8 h-8 text-dim hover:text-god text-sm">✕</button>
         )}
-        <PlayerAvatar />
+        <PlayerAvatar effAttrs={effAttrs} />
         <div className="mx-3 my-1 text-xs break-words">
           <button type="button" className="flex justify-between items-center gap-2 text-god w-full min-h-9"
             onClick={() => { onClose?.(); openGrowthPanel('skillTree'); }}>
@@ -422,46 +424,17 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
 
         {/* 滚动时保留常用数值。展开配置后跟随整个侧栏滚动，避免小屏内容被挡。 */}
         <div ref={vitals} className={`dossier-vitals space-y-2${vitalPop || manyGauges ? '' : ' dossier-pinned'}`}>
-          {(() => {
-            // 最大HP/EP = (基础六维 + 技能树 + 团队的六维加成) 换算 + 装备/被动里明确写"增加HP/EP上限"的平值 + 百分比加成(如被动"10%生命加成")；与上方属性面板同口径，技能树加的体质/智力同步抬高 HP/EP 上限
-            return (
-              <>
-                <div className="dossier-gauges">
-                  <button onClick={() => setVitalPop(vitalPop === 'hp' ? null : 'hp')} aria-expanded={vitalPop === 'hp'} title="点击查看 HP 上限构成（基础六维 + 各效果加成）">
-                    <VitalGauge value={effectiveResource(p.hp, p.maxHp, maxHp)} max={maxHp} label={profile.hpLabel || '生命 HP'} legacy={profile.barStyle} kind="hp" />
-                  </button>
-                  <button onClick={() => setVitalPop(vitalPop === 'ep' ? null : 'ep')} aria-expanded={vitalPop === 'ep'} title="点击查看 EP 上限构成（基础六维 + 各效果加成）">
-                    <VitalGauge value={effectiveResource(p.mp, p.maxMp, maxEp)} max={maxEp} label={profile.epLabel || '蓝量 EP'} legacy={profile.barStyle} kind="ep" />
-                  </button>
-                </div>
-                {/* HP/EP 上限构成弹层：基础六维换算 + 各效果(装备/技能/天赋)平值+百分比+跨资源加成，合计=真实上限 */}
-                {vitalPop && (() => {
-                  const bd = stats.vitalBreakdown(vitalPop);
-                  const label = vitalPop === 'hp' ? (profile.hpLabel || '生命 HP') : (profile.epLabel || '蓝量 EP');
-                  const color = vitalPop === 'hp' ? 'text-blood' : 'text-sky-400';
-                  const has = bd.flatItems.length || bd.pctItems.length || bd.crossItems.length;
-                  const nm = (src: string, name: string) => (<span className="truncate mr-2"><span className="text-dim/35">{src}·</span>{name}</span>);
-                  return (
-                    <div className="rounded-lg border border-god/30 bg-void/50 px-3 py-2 text-[12px] font-mono space-y-1">
-                      <div className="flex items-center justify-between">
-                        <span className={`${color}/90`}>{label} · 上限构成</span>
-                        <button onClick={() => setVitalPop(null)} className="text-dim/40 hover:text-blood">✕</button>
-                      </div>
-                      <div className="flex justify-between"><span className="text-dim/60">六维换算{bd.realMult > 1 && <span className="text-amber-300/70"> ×{bd.realMult} 真实倍率</span>}</span><span className="text-slate-200">{bd.attrBase}</span></div>
-                      {bd.flatItems.map((x, i) => <div key={`f${i}`} className="flex justify-between">{nm(x.source, x.name)}<span className="text-amber-300/80 shrink-0">上限 +{x.amount}</span></div>)}
-                      {bd.pctItems.map((x, i) => <div key={`p${i}`} className="flex justify-between">{nm(x.source, x.name)}<span className="text-emerald-300/80 shrink-0">+{x.pct}%</span></div>)}
-                      {bd.pctTotal !== 0 && <div className="flex justify-between"><span className="text-dim/45">└ 百分比合计 +{bd.pctTotal}%（作用于六维+平值）</span><span className="text-emerald-300/80">+{bd.pctAdd}</span></div>}
-                      {bd.crossItems.map((x, i) => <div key={`c${i}`} className="flex justify-between">{nm(x.source, `${x.name} 跨资源`)}<span className="text-fuchsia-300/80 shrink-0">{x.amount > 0 ? '+' : ''}{x.amount}</span></div>)}
-                      <div className="flex justify-between border-t border-edge/40 pt-1"><span className="text-slate-300">合计上限</span><span className={`${color} font-bold`}>{bd.total}</span></div>
-                      {!has && <div className="text-dim/40 text-[11px]">暂无装备/技能/天赋的上限加成；上限全部来自六维换算</div>}
-                      <div className="text-dim/35 text-[10px] leading-snug">六维换算＝Σ(六维×转化比){bd.realMult > 1 ? '×真实倍率' : ''}；平值/百分比来自装备词缀与技能天赋被动。</div>
-                    </div>
-                  );
-                })()}
-                <PowerStrip blocked={powerBlocked}/>
-              </>
-            );
-          })()}
+          <div className="dossier-gauges">
+            <button onClick={() => setVitalPop(vitalPop === 'hp' ? null : 'hp')} aria-expanded={vitalPop === 'hp'} title="点击查看 HP 上限构成">
+              <VitalGauge value={effectiveResource(p.hp, p.maxHp, maxHp)} max={maxHp} label={profile.hpLabel || '生命 HP'} legacy={profile.barStyle} kind="hp" />
+            </button>
+            <button onClick={() => setVitalPop(vitalPop === 'ep' ? null : 'ep')} aria-expanded={vitalPop === 'ep'} title="点击查看 EP 上限构成">
+              <VitalGauge value={effectiveResource(p.mp, p.maxMp, maxEp)} max={maxEp} label={profile.epLabel || '蓝量 EP'} legacy={profile.barStyle} kind="ep" />
+            </button>
+          </div>
+          {vitalPop && <VitalDetails label={vitalPop === 'hp' ? (profile.hpLabel || '生命 HP') : (profile.epLabel || '蓝量 EP')}
+            detail={stats.vitalBreakdown(vitalPop)} close={() => setVitalPop(null)} />}
+          <PowerStrip blocked={powerBlocked} />
           <div className="dossier-vital-tools">
             <button
               type="button" aria-haspopup="dialog" disabled={powerBlocked}
@@ -514,7 +487,6 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
           <div className={`dossier-stats${(showTrueAttr ? realPts : attrPts) > 0 || showTrueAttr ? ' dossier-alloc' : ''}`}>
             {ATTR_DEFS.map(({ key, label }) => {
               const bk = breakdown[key];
-              const bonus = bk.total - bk.base;
               const pd = pending[key] ?? { ap: 0, rap: 0 };
               const pendCount = showTrueAttr ? pd.rap : pd.ap;     // 当前视图单位下的待加点数
               const canStage = showTrueAttr ? rapLeft > 0 : apLeft > 0;
@@ -523,12 +495,8 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
                 <div key={key} className="dossier-stat">
                   <span><DossierIcon name={key} />{showTrueAttr ? `真实${label}` : label}</span>
                   <span className="flex items-center justify-end gap-1 flex-wrap min-w-0">
-                    {showTrueAttr
-                      ? <span className="font-mono font-bold text-gold" title="真实属性含直加、装备、技能与天赋，合计受阶位上限约束">{bk.total}{(realAttrs[key] ?? 0) > 0 && <span className="ml-0.5 text-[11px] text-emerald-400/70">(+{realAttrs[key]}直加)</span>}</span>
-                      : <button onClick={() => setAttrPop(attrPop === key ? null : key)} title="点击查看属性构成" aria-expanded={attrPop === key} aria-label={`${label} ${bk.total}，查看构成`}
-                          className="font-mono font-bold text-slate-100 hover:text-god transition-colors">
-                          {bk.total}{bonus !== 0 && <span className={`ml-0.5 text-[11px] ${bonus > 0 ? 'text-emerald-400/70' : 'text-blood/70'}`}>({bonus > 0 ? '+' : ''}{bonus})</span>}
-                        </button>}
+                    <AttributeValue label={label} total={bk.total} original={profile.attrs?.[key] ?? 5} real={showTrueAttr}
+                      expanded={attrPop === key} toggle={() => setAttrPop(attrPop === key ? null : key)} />
                     {allocatable && pendCount > 0 && <span className="text-[11px] font-mono text-emerald-400/90" title="待确认的加点">+{pendCount}</span>}
                     {allocatable && pendCount > 0 && <button aria-label={`撤销${label}加点`} onClick={() => unstageN(key, step)} title={`撤销 ${step === Infinity ? '全部' : step} 待加点`}
                       className="w-8 h-8 flex items-center justify-center rounded border border-edge text-dim/60 hover:text-blood hover:border-blood/40 text-[12px] font-bold leading-none">−</button>}
@@ -599,57 +567,15 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
               <button onClick={confirmAlloc} className="text-[11px] font-mono px-2 py-0.5 rounded border border-god/50 text-god bg-god/10 hover:bg-god/20 transition-colors font-bold">✓ 确认加点</button>
             </div>
           )}
-          {/* 属性构成弹层：原始(可编辑) + 装备/技能/天赋加成 */}
-          {attrPop && !showTrueAttr && (() => {
-            const bk: AttrBreak = breakdown[attrPop];
-            const original = profile.attrs?.[attrPop] ?? 5;
-            const other = bk.base - original;
-            return (
-              <div className="mt-2 rounded-lg border border-god/30 bg-void/50 px-3 py-2 text-[12px] font-mono space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className="text-god/80">{ATTR_LABEL[attrPop]} · 构成</span>
-                  <button onClick={() => setAttrPop(null)} className="text-dim/40 hover:text-blood">✕</button>
-                </div>
-                <div className="flex items-center justify-between"><span className="text-dim/60">原始（点数字可改）</span><EditNum value={original} onSave={(v) => setAttr(attrPop, v)} /></div>
-                {other !== 0 && <div className="flex justify-between"><span className="text-dim/60">技能树、团队及状态（封顶后）</span><span>{other > 0 ? '+' : ''}{other}</span></div>}
-                {bk.equip !== 0 && <div className="flex justify-between"><span className="text-dim/60">装备加成</span><span className="text-amber-300/80">{bk.equip > 0 ? '+' : ''}{bk.equip}</span></div>}
-                {bk.skill !== 0 && <div className="flex justify-between"><span className="text-dim/60">技能加成</span><span className="text-sky-300/80">{bk.skill > 0 ? '+' : ''}{bk.skill}</span></div>}
-                {bk.talent !== 0 && <div className="flex justify-between"><span className="text-dim/60">天赋加成</span><span className="text-fuchsia-300/80">{bk.talent > 0 ? '+' : ''}{bk.talent}</span></div>}
-                <div className="flex justify-between border-t border-edge/40 pt-1"><span className="text-slate-300">合计</span><span className="text-slate-100 font-bold">{bk.total}</span></div>
-                {clampedBonus(bk) > 0 && <div className="text-amber-400/70 text-[11px] leading-snug">⚠ 加成有 +{clampedBonus(bk)} 顶到【本阶单属性极值】上限、超出不生效——四阶起六维即真实属性，真实属性顶格后装备/技能/天赋加不上去（忠于原著·唯升阶提高上限）。</div>}
-                {bk.equip === 0 && bk.skill === 0 && bk.talent === 0 && <div className="text-dim/40 text-[11px]">暂无装备/技能/天赋加成</div>}
-              </div>
-            );
-          })()}
+          {attrPop && <StatBreakdown key={attrPop} label={(showTrueAttr ? '真实' : '') + ATTR_LABEL[attrPop]}
+            detail={stats.attrBreakdown(attrPop, !showTrueAttr)} close={() => setAttrPop(null)}
+            editBase={value => <EditNum value={value} onSave={v => setAttr(attrPop, v)} />} />}
         </div>
 
         {/* 衍生属性（六维+等级+装备换算，随属性/装备变化） */}
         <div className="p-3 border-b border-edge">
           <div className="dossier-title mb-2"><DossierIcon name="battle" />衍生属性</div>
-          <div className="dossier-derived">
-            {([['patk', '物理攻击'], ['pdef', '物理防御'], ['matk', '法术攻击'], ['mdef', '法术防御']] as const).map(([k, label]) => (
-              <button key={k} onClick={() => setDerivedPop(derivedPop === k ? null : k)} title="点击查看构成"
-                aria-expanded={derivedPop === k}>
-                <span>{label}</span>
-                <span className="font-mono">{derived[k]}</span>
-              </button>
-            ))}
-          </div>
-          {derivedPop && (() => {
-            const k = derivedPop; const total = derived[k]; const eq = total - derivedNoEq[k];
-            const label = { patk: '物理攻击', pdef: '物理防御', matk: '法术攻击', mdef: '法术防御' }[k];
-            const formula = { patk: 'max(力,敏)×3 + 力 + 等级×2 + 装备', pdef: '体×3 + 等级×2 + 装备', matk: '智×3 + 等级×2 + 装备', mdef: '智×1.6 + 魅×1.4 + 等级×2 + 装备' }[k];
-            return (
-              <div className="mt-2 rounded-lg border border-god/30 bg-void/50 px-3 py-2 text-[12px] font-mono space-y-1">
-                <div className="flex items-center justify-between"><span className="text-god/80">{label} · 公式与构成</span><button onClick={() => setDerivedPop(null)} className="text-dim/40 hover:text-blood">✕</button></div>
-                <div className="text-dim/55 text-[11px] leading-snug">公式：{formula}</div>
-                <div className="flex justify-between"><span className="text-dim/60">有效属性{realMult > 1 ? ' ×5' : ''} + 等级项</span><span className="text-slate-200">{derivedNoEq[k]}</span></div>
-                {eq !== 0 && <div className="flex justify-between"><span className="text-dim/60">装备加成</span><span className="text-amber-300/80">{eq > 0 ? '+' : ''}{eq}</span></div>}
-                <div className="flex justify-between border-t border-edge/40 pt-1"><span className="text-slate-300">合计</span><span className="text-slate-100 font-bold">{total}</span></div>
-                <div className="text-dim/40 text-[11px]">已按入场数值换算。四阶起，公式中的属性按 5 倍计算，等级和装备攻防按原值相加。</div>
-              </div>
-            );
-          })()}
+          <DerivedStatsGrid stats={stats} />
         </div>
 
         {/* 当前状态/Buff（受伤/疲惫/增益等，主角演化维护，可手动编辑；分段显示） */}

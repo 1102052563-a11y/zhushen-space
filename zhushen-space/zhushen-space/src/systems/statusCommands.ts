@@ -29,8 +29,10 @@ function parseStatusAttrs(d: any): Partial<PlayerAttrs> | undefined {
   if (d?.attrs && typeof d.attrs === 'object') {
     for (const k of ATTR_KEYS) { const v = Number((d.attrs as any)[k]); if (v) out[k] = (out[k] ?? 0) + v; }
   }
-  const str = [d?.attrBonus, d?.attr].filter((x) => typeof x === 'string').join('、');
-  if (str) { const p = parseAttrBonus(str); for (const k of ATTR_KEYS) if (p[k]) out[k] = (out[k] ?? 0) + p[k]!; }
+  for (const str of [d?.attrBonus, d?.attr]) if (typeof str === 'string') {
+    const p = parseAttrBonus(str);
+    for (const k of ATTR_KEYS) if (p[k] && out[k] == null) out[k] = p[k]!;
+  }
   return Object.keys(out).length ? (out as Partial<PlayerAttrs>) : undefined;
 }
 
