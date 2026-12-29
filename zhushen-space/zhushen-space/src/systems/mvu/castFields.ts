@@ -54,6 +54,10 @@ export function tags(value: unknown): string[] {
 }
 export const plain = (s: unknown) => String(s ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029<>]/gu, ' ');
 export const keyOf = (name: string) => name.normalize('NFKC').replace(/[\s·•・\-—_,，.。、|｜()（）【】\[\]:：]/gu, '').toLowerCase();
+
+// 型号是姓名的一部分。不能只按中文尾段查找，否则不同型号会串档。
+export const isModelNpcName = (name: string) =>
+  name.length <= 24 && /^[A-Z]{1,6}-\d{1,6} ?(?!未知$|未命名$|无名$)\p{Script=Han}{2,}$/u.test(name);
 export function equal(a: unknown, b: unknown) {
   return a === b || (a !== null && typeof a === 'object' && b !== null && typeof b === 'object' &&
     JSON.stringify(a) === JSON.stringify(b));

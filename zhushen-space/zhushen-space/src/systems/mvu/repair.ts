@@ -1,6 +1,7 @@
 import { mvuNumericInput } from './limits';
 import { integerAlias } from './rowAliases';
-import { repairNpcItems } from './npcItemTypes';
+import { repairNpcItems, withoutItemDefaults } from './npcItemTypes';
+import { keyOf } from './castFields';
 import { isRelaxedMvu } from './relaxed';
 import { heroRepairer } from './heroRepair';
 import { TIERS } from '../derivedStats';
@@ -16,7 +17,7 @@ const safeText = (v: unknown): v is string => typeof v === 'string' && !!v.trim(
   !/[\p{Cc}\p{Cf}|<>"\\={}\u2028\u2029]|[A-Za-z_]\w*\s*\(/u.test(v);
 
 // 只用于新建人物。与只读上限相同的满值不参与面板计算，受伤、冲突、缺值仍走正常校验。
-function normalizeFreshCard(value: Row, note: (text: string) => void) {
+function fullVitals(value: Row, note: (text: string) => void) {
   for (const key of ['HP', 'EP']) {
     const max = '_' + key + '上限';
     const full = value[max];
@@ -27,15 +28,66 @@ function normalizeFreshCard(value: Row, note: (text: string) => void) {
       note('新人物 ' + key + ' 已满，忽略复述的只读上限，由本地档案计算');
     }
   }
+}
+
+// 公开路径在翻译前就会校验保留键。只接受首次建档时与本地规则一致的顶层回显。
+export function omitNewNpcEchoes(op: Row, data: Row, note: (text: string) => void) {
+  if (!isRelaxedMvu() || (op.op !== 'insert' && op.op !== 'add') || typeof op.path !== 'string' ||
+      !object(op.value) || !/^\/(?:stat_data\/)?(?:NPC\/[^/]+|新增NPC\/-)$/.test(op.path)) return;
+  const row = op.value;
+  if (Object.hasOwn(row, 'UID') || /\/char_/.test(op.path)) return;
+  if (!['_HP上限', '_EP上限', '_锁定', '_归属世界'].some(key => Object.hasOwn(row, key))) return;
+  const name = row.姓名 ?? row.名称 ?? op.path.split('/').at(-1);
+  if (typeof name !== 'string' || name === '-') return;
+  const id = keyOf(name);
+  for (const group of [data.在场NPC, data._离场NPC, data.宠物]) {
+    if (object(group) && Object.values(group).some(entry => {
+      const who = object(entry) ? entry.姓名 : entry;
+      return typeof who === 'string' && keyOf(who) === id;
+    })) return;
+  }
+  fullVitals(row, note);
+  if (Array.isArray(row._锁定) && !row._锁定.length) {
+    delete row._锁定;
+    note('新人物未指定锁定项，略过空锁定列表');
+  }
+  const world = (data.世界 as Row).名称;
+  if (row.类别 === '土著' && typeof world === 'string' && world.trim() && !isHomeWorld(world) &&
+      row._归属世界 === world) {
+    delete row._归属世界;
+    note('新人物复述当前世界，归属由本地建档确定');
+  }
+}
+
+function normalizeFreshCard(value: Row, note: (text: string) => void) {
+  fullVitals(value, note);
+  if (value.性别 === '无' && !Object.hasOwn(value, '私密档案')) {
+    delete value.性别;
+    note('新人物性别为「无」，不填写性别');
+  }
+  if (object(value.新增限时状态) && !Object.keys(value.新增限时状态).length) {
+    value.新增限时状态 = [];
+    note('新人物空限时状态表按空列表读取');
+  }
+  if (object(value.物品) && !Object.hasOwn(value.物品, '名称')) {
+    value.物品 = Object.fromEntries(Object.entries(value.物品).map(([key, row]) =>
+      [key, object(row) ? withoutItemDefaults(row, true, note) : row]));
+  }
   for (const key of ['技能', '新增技能', '天赋', '新增天赋']) {
     const rows = value[key];
     if (!Array.isArray(rows) && !object(rows)) continue;
-    let changed = 0;
+    let changed = 0, kept = 0;
     const normalize = (row: unknown) => {
       if (!object(row)) return row;
+      let result = row;
       if (key.endsWith('技能') && typeof row.消耗 === 'number' && Number.isSafeInteger(row.消耗) && row.消耗 >= 0) {
         changed++;
-        return { ...row, 消耗: String(row.消耗) };
+        result = { ...row, 消耗: String(row.消耗) };
+      }
+      if (key.endsWith('技能') && row.遗忘 === false) {
+        kept++;
+        result = { ...result };
+        delete result.遗忘;
       }
       if (key.endsWith('天赋') && row.移除 === false) {
         changed++;
@@ -43,13 +95,12 @@ function normalizeFreshCard(value: Row, note: (text: string) => void) {
         delete copy.移除;
         return copy;
       }
-      return row;
+      return result;
     };
     const copy = Array.isArray(rows) ? rows.map(normalize) : Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, normalize(v)]));
-    if (changed) {
-      value[key] = copy;
-      note('新人物' + key + ' ' + changed + ' 项' + (key.endsWith('技能') ? '消耗转为同值文本' : '略去未移除标记'));
-    }
+    if (changed || kept) value[key] = copy;
+    if (kept) note('新人物技能 ' + kept + ' 项略去未遗忘标记');
+    if (changed) note('新人物' + key + ' ' + changed + ' 项' + (key.endsWith('技能') ? '消耗转为同值文本' : '略去未移除标记'));
   }
 }
 

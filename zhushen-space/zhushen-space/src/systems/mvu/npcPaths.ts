@@ -1,7 +1,7 @@
 import { privatePath } from './privateCast';
 import { scenePresence } from './castScene';
 import { normalizeNpcLoadout } from './castLoadout';
-import { check, line, record } from './castFields';
+import { check, isModelNpcName, line, record } from './castFields';
 import { isRelaxedMvu } from './relaxed';
 
 type Data = Record<string, unknown>;
@@ -10,12 +10,12 @@ const idPattern = /^[CG]\d{1,12}$/;
 const uidPattern = /^char_[a-zA-Z0-9_-]{1,64}$/;
 const namePattern = /^[\p{Script=Han}·•]{1,24}$/u;
 
-export const isNpcNameKey = (key: string) => namePattern.test(key);
+export const isNpcNameKey = (key: string) => namePattern.test(key) || (isRelaxedMvu() && isModelNpcName(key));
 
 /** Exact snapshot key or a unique, exact public name. Never derive a local ID from char_123. */
 export function resolveNpcKey(key: string, names: Record<string, string>): string | undefined {
   if (idPattern.test(key)) return Object.hasOwn(names, key) ? key : undefined;
-  if (!namePattern.test(key)) return;
+  if (!namePattern.test(key) && !isModelNpcName(key)) return;
   const matches = Object.keys(names).filter(id => idPattern.test(id) && names[id] === key);
   if (matches.length > 1) throw Error('姓名对应多个人物，请使用 NPC 表中的原编号');
   return matches[0];

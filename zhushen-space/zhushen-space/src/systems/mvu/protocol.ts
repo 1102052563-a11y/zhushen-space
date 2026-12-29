@@ -9,7 +9,7 @@ import { profileReview } from './profileReview';
 import { openingProfileRule } from './openingProfile';
 import { initialNpcRule } from './npcInitial';
 import { mvuTail, readMvuEnvelope } from './envelope';
-import { repairPatch } from './repair';
+import { omitNewNpcEchoes, repairPatch } from './repair';
 import { isRelaxedMvu, withRelaxedMvu } from './relaxed';
 import { withoutItemDefaults } from './npcItemTypes';
 import { npcPathResolver } from './npcPaths';
@@ -93,7 +93,7 @@ function originalOutputRules(data: Data, full: boolean, { json, brief }: PromptO
     json ? '只给一个 JSON 对象，唯一字段“更新”填写 JSONPatch 数组。逐项核对经过时间、允许的变化和可核实事实。无变更写 {"更新":[]}。' :
       '回复末尾只给一个完整更新块，不加代码围栏。Analysis 只用一句话记录已发生的结果，不超过 80 个英文单词。紧接着输出完整 JSONPatch 数组，不能停在摘要处。无变更写 No changes. 且 JSONPatch 填 []。',
     'JSONPatch 是按执行顺序排列的严格 JSON 数组。每条只允许一种结构，insert、replace、delta 仅有 op、path、value 三键，remove 仅有 op、path，move 仅有 op、from、to。不加多余键、注释、重复字段或尾逗号。',
-    '只写当前变量表允许的差异。路径按 JSON Pointer 以 / 分段，键名中的 ~ 转为 ~0，/ 转为 ~1。父路径必须存在，以下划线开头、已锁定和注明只读的字段一律不提交。',
+    '只写当前变量表允许的差异。路径按 JSON Pointer 以 / 分段，键名中的 ~ 转为 ~0，/ 转为 ~1。父路径必须存在，以下划线开头、已锁定和注明只读的字段一律不提交。新人物也不抄写上限、归属世界和锁定列表，满血满能量时省略 HP 和 EP。',
     'replace 修改已有值，delta 对已有数字加有符号的数值，insert 插入一项，表名后接 /- 表示提交一条完整记录，编号由系统分配。remove 删除已有项，move 从 from 移到 to，仅在对应规则允许时使用。',
     '遵守快照字段类型。按人物、物品和资源各自的范围给出最终值，越界会按实际上下限修正，delta 填有符号的变化量。数字字段用 JSON 数字，布尔值用 true 或 false，文本用单行字符串。示例只示范结构，不照抄人物、数值或路径。',
   ];
@@ -349,9 +349,10 @@ function resolveOperations(patch: unknown, data: Data, notes?: string[], positio
       if (resolve && fullSnapshot(data) && op.op === 'insert' && isObject(op.value) &&
           typeof op.path === 'string' && /^\/(?:stat_data\/)?(?:NPC\/C\d{1,12}|宠物\/G\d{1,12})\/_记忆\/shortTerm\/-$/.test(op.path))
         op = { ...op, path: op.path.replace('/_记忆/', '/记忆/') };
+      if (resolve && fullSnapshot(data)) omitNewNpcEchoes(op, data, msg => notes?.push('第' + (index + 1) + '条：' + msg));
       if (typeof op.path === 'string' && /^\/(?:stat_data\/)?(?:NPC|人物档案库)\//.test(op.path)) {
         pointer(op.path);
-        // 公共 NPC 入口必须先检查原始值，再解析具名条目。这里只放行追加物品的精确空默认列。
+        // 具名条目解析前仍递归校验保留字段。追加物品只略过精确的默认列。
         if (resolve && fullSnapshot(data) && op.op === 'insert' && isObject(op.value) &&
             /^\/(?:stat_data\/)?NPC\/C\d{1,12}\/(?:新增)?物品\/-$/.test(op.path)) {
           const value = withoutItemDefaults(op.value, true, msg => notes?.push('第' + (index + 1) + '条：' + msg));

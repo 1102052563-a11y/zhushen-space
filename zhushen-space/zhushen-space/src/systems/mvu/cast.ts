@@ -21,7 +21,7 @@ import { isRelaxedMvu } from './relaxed';
 import { MvuValidationError } from './validation';
 import { isCardUid, normalizeNpcCard } from './castCard';
 import { normalizeNpcLoadout, planCastTables } from './castLoadout';
-import { check, record, fields, line, numeric, plain, keyOf, equal, differences, type Data, type Write } from './castFields';
+import { check, record, fields, line, numeric, plain, keyOf, isModelNpcName, equal, differences, type Data, type Write } from './castFields';
 import { profileFields, profilePatch, profileView } from './castProfile';
 import { addRows, castRows, editableRows, planCastRows } from './castRows';
 import { restingPet } from './castPet';
@@ -315,8 +315,9 @@ function newcomer(value: unknown, pet: boolean, id: string, names: ReadonlySet<s
     }
   }
   const name = line(row.姓名, '姓名', 24);
-  // 与档案看门狗保持一致，拒绝编号、罗马音别名和无名壳，防止被自动并入别人的档案。
-  check(/[\u4e00-\u9fff]/.test(name) && /^[\p{Script=Han}·•]+$/u.test(name) &&
+  // 只允许带明确中文称谓的型号全名，单独的编号和罗马音别名仍不能建档。
+  const model = !pet && !profilesOnly && isRelaxedMvu() && isModelNpcName(name);
+  check(/[\u4e00-\u9fff]/.test(name) && (model || /^[\p{Script=Han}·•]+$/u.test(name)) &&
     !/^(主角|玩家|自己|未知|无名|佚名|路人|某人|宠物|召唤物|未命名)$/.test(name), '请填写真实中文姓名');
   check(!names.has(keyOf(name)), '姓名重复，已有角色请使用原编号');
   const job = line(pet ? row.种类 : row.身份, pet ? '种类' : '身份', 48);

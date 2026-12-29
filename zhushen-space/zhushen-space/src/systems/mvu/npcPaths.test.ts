@@ -7,7 +7,8 @@ import { useVariableMode } from '../../store/variableMode';
 import { buildCast, planCast } from './cast';
 import { sceneFacts } from './castScene';
 import { previewLocalRepair } from './localRepair';
-import { buildMvuPrompt, formatMvuVariable, parseMvuReply } from './protocol';
+import { applyMvuPatch, buildMvuPrompt, formatMvuVariable, parseMvuReply } from './protocol';
+import { withRelaxedMvu } from './relaxed';
 import { buildMvuSnapshot } from './snapshot';
 import { PRIVATE_ARCHIVE_FIELDS } from '../privateArchive';
 
@@ -29,6 +30,65 @@ afterEach(() => {
   useVariableMode.setState(useVariableMode.getInitialState());
   useLocks.getState().clearLocks();
   localStorage.clear();
+});
+
+it.each(['insert', 'add'])('宽松模式按型号和全名建档，保留技能物品并由本机计算满值 %s', verb => {
+  const name = 'K-027 巡逻机';
+  useMisc.setState({ worldName: '废城' });
+  const raw = op('/NPC/' + name, {
+    姓名: name, 身份: '巡逻装置', 类别: '土著', 在场: true, 性别: '无', _锁定: [], _归属世界: '废城',
+    HP: 9999, _HP上限: 9999, EP: 8888, _EP上限: 8888, 限时状态: {}, 称号: {},
+    基础属性: { 力量: 12, 敏捷: 10, 体质: 15, 智力: 5, 魅力: 1, 幸运: 2 },
+    技能: { S_M_01: { 名称: '扫描', 类型: '主动', 品级: '普通', 等级: 'Lv.1', 效果: '辨别目标', 消耗: 3, 遗忘: false } },
+    物品: { I_M_01: { 名称: '护板', 类型: '防具', 品级: '白色', 数量: 1, 效果: '防护', 已装备: false, 槽位: '', 已锁定: false } },
+    天赋: { 警觉: { 名称: '警觉', 品级: 'D', 类型: '精神类', 等级: '觉醒·Lv.1', 效果: '识别异常', 移除: false } },
+  }, verb);
+  const input = structuredClone(raw);
+  const before = buildMvuSnapshot().data;
+  expect(() => applyMvuPatch([raw], before)).toThrow(/只读/);
+  withRelaxedMvu(true, () => {
+    const notes: string[] = [];
+    const next = applyMvuPatch([raw], before, undefined, notes, undefined, [22]);
+    expect(raw).toEqual(input);
+    expect(notes.join(' ')).toContain('第23条');
+    const cast = buildCast('').data;
+    planCast(cast, { ...cast, 新增NPC: next.新增NPC }, name + '进入了巡逻区。')();
+    const actor = useNpc.getState().npcs.C1;
+    expect(actor).toMatchObject({ name, onScene: true, worldName: '废城' });
+    expect(actor.hp).toEqual(actor.maxHp);
+    expect(actor.mp).toEqual(actor.maxMp);
+    expect(actor.maxHp).not.toBe(9999);
+    expect(actor.maxMp).not.toBe(8888);
+    expect(actor.items).toMatchObject([{ name: '护板' }]);
+    expect(useCharacters.getState().characters.C1).toMatchObject({
+      skills: [{ name: '扫描' }], traits: [{ name: '警觉' }],
+    });
+    expect(() => applyMvuPatch([raw], buildMvuSnapshot().data)).toThrow();
+    plan([op('/NPC/K-028 巡逻机', { 身份: '巡逻装置' }, 'insert')])();
+    plan([op('/NPC/' + name + '/好感度', 5)])();
+    expect(useNpc.getState().npcs.C1.favor).toBe(5);
+    expect(useNpc.getState().npcs.C2.name).toBe('K-028 巡逻机');
+  });
+});
+
+it('新建时的只读回显不接受受伤值、非空锁、跨世界、嵌套保留键或已有档案', () => {
+  useMisc.setState({ worldName: '废城' });
+  useNpc.getState().upsertNpc('C1', { name: '林川', npcTag: '土著', onScene: true, worldName: '废城' });
+  const data = buildMvuSnapshot().data;
+  withRelaxedMvu(true, () => {
+    for (const fields of [{ HP: 4, _HP上限: 5 }, { EP: 1, _EP上限: '1' }, { _HP上限: 1 }, { _锁定: ['好感度'] },
+      { _归属世界: '别处' }, { _归属世界: '废城', 类别: '契约者' }, { _未知: [] }, { 附加信息: { _锁定: [] } },
+      { 物品: { I_M_01: { _锁定: [] } } }]) {
+      const add = op('/NPC/卫兵', { 身份: '警卫', 类别: '土著', ...fields }, 'insert');
+      expect(() => applyMvuPatch([add], data)).toThrow(/只读或保留字段/);
+    }
+    for (const key of ['C1', '林川', 'K-003', 'K-003 未知', 'K-002 test', 'char_22']) {
+      const add = op('/NPC/' + key, { 姓名: key, 身份: '警卫', _锁定: [] }, 'insert');
+      expect(() => applyMvuPatch([add], data), key).toThrow();
+    }
+    expect(() => applyMvuPatch([op('/NPC/C1/_锁定', [])], data)).toThrow();
+    expect(() => applyMvuPatch([op('/NPC/C1/附加信息', { _锁定: [] })], data)).toThrow();
+  });
 });
 
 it.each(['insert', 'add'])('姓名建档后按姓名、编号修改并按原卡字段追加技能 %s', verb => {
