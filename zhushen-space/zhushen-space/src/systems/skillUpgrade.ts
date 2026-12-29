@@ -9,6 +9,7 @@ import { getPrompt } from '../store/promptOverrideStore';   // 预设中心：�
 import { SUBPROF_MASTERY_LADDER, SUBPROF_MASTERY_PER_SKILLPOINT } from '../store/subProfTreeStore';
 import { SKILL_RARITIES, TALENT_RARITIES, normalizeSkillLevel } from './skillLevelNorm';
 import type { Skill, Trait } from '../store/characterStore';
+import { upgradeEffects } from './skillProgression';
 
 /* ── 乐园币消耗表（用户定稿：基价 ×10）。可在此调价。 ──
    一、升等级：按品级定每级价；到达 10 整数倍那一级(跨分水岭·新增效果)用更高价。
@@ -136,7 +137,7 @@ export async function generateSkillUpgrade(o: SkillUpgradeOpts): Promise<SkillUp
         `【升级方式】普通升级（技能点）·本次投入 ${o.points} 技能点 → 等级 ${withLevelNum(entry.level, parseLevelNum(entry.level))} ⇒ Lv.${o.newLevelNum}`,
         `【是否跨 10 级分水岭】${o.crossed
           ? '是 —— 这是质变节点：在【保留原有全部效果】的基础上，**新增一个全新的效果/机制**（围绕该技能既有主题），并把数值随等级上调'
-          : '否 —— **绝不新增**效果/机制/层数，**只把已有效果里的数值往上调**（伤害/百分比/持续/既有层数威力随等级提升），效果条目条数不变'}`,
+          : '否 —— 保留原句和所有属性加成，只提高既有数值，纯描述能力只增强原效果措辞。禁止新增机制、层数、消耗或冷却，不补写原来没有的字段。'}`,
         `【品级】保持不变（${oldRarity}）——普通升级只升等级、绝不升品级`,
       ].join('\n')
     : [
@@ -171,15 +172,17 @@ export async function generateSkillUpgrade(o: SkillUpgradeOpts): Promise<SkillUp
     }
 
     // 确定性强制：name 不变；普通=品级不变+目标等级；黄金=目标品级
-    const apply: Record<string, any> = { ...raw, name: entry.name };
+    const breakthrough = o.mode === 'golden' || crossesWatershed(parseLevelNum(entry.level), o.newLevelNum);
+    const apply: Record<string, any> = { ...upgradeEffects(entry, raw, breakthrough), name: entry.name };
     if (o.mode === 'normal') {
       apply.rarity = oldRarity;
       // 顺手治旧数据：老条目的 level 里可能混着品级（"传说·Lv.1"），而 withLevelNum 只换数字、会把它一路带下去
-      const base = o.isTalent ? (raw.level || entry.level) : normalizeSkillLevel(raw.level || entry.level, undefined).level;
+      const level = breakthrough && typeof raw.level === 'string' && raw.level.trim() ? raw.level : entry.level;
+      const base = o.isTalent ? level : normalizeSkillLevel(level, undefined).level;
       apply.level = withLevelNum(base, o.newLevelNum);
     } else {
       apply.rarity = o.newRarity;
-      if (!raw.level) apply.level = o.isTalent ? `${o.newRarity}·觉醒` : `Lv.1`;
+      apply.level = typeof raw.level === 'string' && raw.level.trim() ? raw.level : o.isTalent ? `${o.newRarity}·觉醒` : `Lv.1`;
     }
     // 清理：天赋不该带技能专属机读字段
     if (o.isTalent) { delete apply.combat; delete apply.skillType; delete apply.cooldown; delete apply.cost; delete apply.target; delete apply.damage; delete apply.tags; }
