@@ -79,9 +79,15 @@ it('普通档案自动容错不能剥掉性别、年龄或私密档案来创建�
   expect(all().C1).toMatchObject({ name: '林溪', age: '26岁', gender: '女', privateArchive: complete });
 });
 
-it.each([{ 性别: '男' }, { 年龄: '未知' }, { 年龄: '16岁' }, { 形态: '非人形' }])(
+it.each([{ 性别: '男' }, { 形态: '非人形' }, { 形态: '兽形' }])(
   '不符合条件的新角色不会被要求生成私密档案 %#', data => {
     const before = buildCast('').data;
     planCast(before, applyMvuPatch([add(data)], before), story)();
     expect(all().C1.privateArchive).toBeUndefined();
+  });
+
+it.each([{ 年龄: '未知' }, { 年龄: '16岁' }, { 年龄: '' }])(
+  '女性人形新角色不因年龄跳过私密档案首建 %#', data => {
+    const before = buildCast('').data;
+    expect(() => planCast(before, applyMvuPatch([add(data)], before), story)).toThrow(/私密档案/);
   });

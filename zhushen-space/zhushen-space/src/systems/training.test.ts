@@ -43,7 +43,7 @@ describe('parseTrainingBlock 字段白名单', () => {
 describe('applyTrainPatch 落库护栏', () => {
   beforeEach(() => { useNpc.setState({ npcs: {} } as any); });
 
-  it('档案已锁定、男性或年龄不明时不写入任何私密列', () => {
+  it('档案已锁定或男性时不写入任何私密列；女性不限制年龄', () => {
     seedNpc('C1', { 情欲值: '12' });
     const update = () => applyTrainPatch('C1', { extra: { 情欲值: '+=20' }, disp: {}, pregHint: false }, '');
     const key = lkNpcField('C1', 'privateArchive');
@@ -52,8 +52,8 @@ describe('applyTrainPatch 落库护栏', () => {
     useNpc.getState().upsertNpc('C1', { gender: '男' });
     expect(update()).toEqual([]);
     useNpc.getState().upsertNpc('C1', { gender: '女', age: '' });
-    expect(update()).toEqual([]);
-    expect(useNpc.getState().npcs.C1.extra.情欲值).toBe('12');
+    expect(update().join(' ')).toContain('情欲值');
+    expect(useNpc.getState().npcs.C1.extra.情欲值).toBe('32');
   });
 
   it('clamp 数值键 0~100·可增可减', () => {

@@ -9,7 +9,9 @@ import { sceneFacts } from './castScene';
 import { previewLocalRepair } from './localRepair';
 import { buildMvuPrompt, formatMvuVariable, parseMvuReply } from './protocol';
 import { buildMvuSnapshot } from './snapshot';
+import { PRIVATE_ARCHIVE_FIELDS } from '../privateArchive';
 
+const privateArchive = Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k, k === '喜好' ? '已记录' : '未知']));
 const code = (ops: object[]) => '<UpdateVariable><Analysis>Scene.</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
 const op = (path: string, value: unknown, op = 'replace') => ({ op, path, value });
 function plan(ops: object[], story = '叶青走进大厅。') {
@@ -30,7 +32,7 @@ afterEach(() => {
 });
 
 it.each(['insert', 'add'])('姓名建档后按姓名、编号修改并按原卡字段追加技能 %s', verb => {
-  plan([op('/NPC/叶青', { 身份: '医师', 性别: '女' }, verb)])();
+  plan([op('/NPC/叶青', { 身份: '医师', 性别: '女', 私密档案: privateArchive }, verb)])();
   const { data, rules } = buildMvuSnapshot();
   const prompt = buildMvuPrompt(data, rules);
   expect(prompt).toContain('/NPC/林川');
@@ -79,7 +81,7 @@ it('旧返回里的外貌、外貌详情和常驻外貌分别保留，连续动�
   const story = '向导林川站在门口。叶青抬起手，接过了药盒。蓝色光芒一闪即逝，她抓起药盒，转身就往街道深处走。守卫周明走进大厅。';
   const raw = code(['林川','叶青','周明'].map((姓名, i) => op('/新增NPC/-', {
     姓名, 身份: '契约者', 性别: i === 1 ? '女' : '男', 外貌: '站立|短衣|门口|修长|黑发',
-    常驻外貌: '短发', 外貌详情: '深色短发', ...(i === 1 ? { 在场: false } : {}),
+    常驻外貌: '短发', 外貌详情: '深色短发', ...(i === 1 ? { 在场: false, 私密档案: privateArchive } : {}),
   }, 'insert')));
   const row = { id: 2, role: 'assistant' as const, content: story, mvu: { code: raw, separate: true, pending: 'MVU 人物更新失败：新增NPC的字段或编号不正确' } };
   const action = previewLocalRepair({ turn: 1, row, input: '' });

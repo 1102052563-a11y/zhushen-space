@@ -62,14 +62,15 @@ it('把 0 和未记录区分开，次数不作百分数，记录按行展示并�
   expect(history).toContain('<li>第一条</li><li>第二条&lt;script&gt;</li>');
 });
 
-it('不合适的人物不显示或写入私密档案，也不会填入草稿', () => {
-  for (const patch of [{ gender: '男' as const }, { age: '' }, { age: '17' }]) {
+it('不合适的人物不显示或写入私密档案，也不会填入草稿；女性不限制年龄', () => {
+  for (const patch of [{ gender: '男' as const }, { npcTag: '宠物' as const }, { bodyType: '兽形' as const }, { bodyType: '非人形' as const }]) {
     const npc = { ...person(), ...patch };
     useNpc.setState({ npcs: { [id]: npc } });
     expect(render(npc)).toBe('');
     expect(appendPrivateDraft(id, 0)).toBe(false);
     expect(() => saveArchiveField(id, { field: '身高', original: '', text: '170' })).toThrow();
   }
+  for (const age of ['', '17']) expect(render({ ...person(), age })).not.toBe('');
   expect(useComposer.getState().value).toBe('');
 });
 

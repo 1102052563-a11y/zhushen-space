@@ -72,6 +72,8 @@ it('两种预设注入全部原卡定义，高阶世界按关键词激活', () =
   for (const mode of ['regular', 'mvu'] as const) {
     const prompt = privateArchiveRule(mode);
     expect(prompt).toContain(definitions);
+    expect(prompt).not.toContain('已确认成年');
+    expect(prompt).toContain('不限制年龄');
     expect(prompt).not.toContain(preset.high.text);
     expect(privateArchiveRule(mode, preset.high.keys[0])).toContain(preset.high.text);
     expect(prompt).not.toMatch(/38项|次要女角待/);
@@ -133,13 +135,16 @@ it('旧列不会被覆盖，插件快照没有档案', () => {
   expect(JSON.stringify(exported)).not.toMatch(/私密档案|不可公开的测试值/);
 });
 
-it('资格不明、年龄偏小或宠物不开放档案', () => {
+it('女性人形 NPC 不限制年龄；男性、宠物和非人形不开放档案', () => {
   for (const age of ['17岁', '未知', '未满18岁', '17-19岁', '幼年', '']) {
-    expect(canUsePrivateArchive({ ...npc(), age })).toBe(false);
+    expect(canUsePrivateArchive({ ...npc(), age })).toBe(true);
   }
+  expect(canUsePrivateArchive({ ...npc(), age: '18岁' })).toBe(true);
   expect(canUsePrivateArchive({ ...npc(), gender: '男' })).toBe(false);
   expect(canUsePrivateArchive({ ...npc(), npcTag: '宠物' })).toBe(false);
-  expect(canUsePrivateArchive({ ...npc(), age: '18岁' })).toBe(true);
+  expect(canUsePrivateArchive({ ...npc(), npcTag: '召唤物' })).toBe(false);
+  expect(canUsePrivateArchive({ ...npc(), bodyType: '兽形' })).toBe(false);
+  expect(canUsePrivateArchive({ ...npc(), bodyType: '非人形' })).toBe(false);
 });
 
 it.each([false, true])('同轮写入不会丢字段，女性全称也能正常建档，原生 %s', native => {

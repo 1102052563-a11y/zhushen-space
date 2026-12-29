@@ -24,7 +24,7 @@ import { sceneRules, buildGrowthGuardCtx, buildNpcPhaseSystemPrompt, npcPrivateA
 import { availableNpc, computeFocusList, gateFocusIds, maybeAskCleanup, maybePurgeDead } from './npcEvolutionRoster';
 import type { createNpcShortCommands } from './npcShortCommands';
 
-const firstArchive = '新建已确认成年的女性人形 NPC 时，在本次 <upstore> 的同一编号下填写全部 ' +
+const firstArchive = '新建女性人形 NPC 时，在本次 <upstore> 的同一编号下填写全部 ' +
   PRIVATE_ARCHIVE_FIELDS.length + ' 项私密档案。逐人核对后再结束回复，缺项会使本次建档失败。';
 
 /* 刷新物品 owner 重定向优先目标：本轮新建 + 在场真实 NPC（最近优先）*/

@@ -336,8 +336,8 @@ export function settleNpcReply(opts: NpcReply) {
       const observed = opts.observed?.[id];
       const previous = liveBeforeReply[id];
       if (kind === 'pet' || !n || !canUsePrivateArchive(n) || isLockedKey(lkNpcField(id, 'privateArchive'))) continue;
-      if (previous && !canUsePrivateArchive(previous) && (previous.gender === '男' || (previous.gender === '女' && previous.age) ||
-        previous.npcTag === '宠物' || previous.npcTag === '召唤物')) continue;
+      if (previous && !canUsePrivateArchive(previous) &&
+        (previous.gender === '男' || previous.npcTag === '宠物' || previous.npcTag === '召唤物')) continue;
       // 网络请求在途期间玩家已改档，旧回复不能覆盖玩家的修正或恢复被删字段。
       if (observed && previous && observed !== previous &&
         JSON.stringify(readPrivateArchive(observed)) !== JSON.stringify(readPrivateArchive(previous))) continue;

@@ -18,7 +18,7 @@ export function privateCard(row: Data): Data {
 }
 
 export function privatePatch(n: NpcRecord, value: unknown) {
-  check(canUsePrivateArchive(n), '仅可更新已确认成年的女性 NPC 私密档案');
+  check(canUsePrivateArchive(n), '仅女性人形 NPC 可更新私密档案');
   check(!isLockedKey(lkNpcField(n.id, 'privateArchive')), '私密档案已锁定');
   try { return mergePrivateArchive(n, value); }
   catch (e) { check(false, e instanceof Error ? e.message : '私密档案格式不正确'); }

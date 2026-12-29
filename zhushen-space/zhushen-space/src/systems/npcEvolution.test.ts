@@ -179,8 +179,8 @@ it('C9 唯一状态行是副职业，保留后续天赋和技能，下一轮能�
 
 it('NPC 只为同轮实际建档的新角色记副职业，未知编号不能生成空档', async () => {
   vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
-    '<state>ca.C9.appraisal = 新手/12\nca.C10.stealth = 大师/90</state><upstore>add("C9",{"1":"安娜|女"})</upstore>');
-  await runtime().runNpcEvolutionForTarget('', '安娜走来鉴定了短剑。', new Set(), undefined, undefined, true);
+    '<state>ca.C9.appraisal = 新手/12\nca.C10.stealth = 大师/90</state><upstore>add("C9",{"1":"安南|男"})</upstore>');
+  await runtime().runNpcEvolutionForTarget('', '安南走来鉴定了短剑。', new Set(), undefined, undefined, true);
   expect(useCharacters.getState().characters.C9.subProfessions).toMatchObject([{ name: '鉴定', tier: '新手', progress: 12 }]);
   expect(useCharacters.getState().characters.C10).toBeUndefined();
   expect(live().C10).toBeUndefined();
@@ -390,9 +390,9 @@ it.each([undefined, { ...initialArchive(), 喜好: '待补录' }])('新角色整
 });
 
 it.each([
-  '<upstore>add("C9",{"姓名":"安娜","性别":"女性","年龄":25})</upstore>',
-  '<state>npc.C9 = {n:"安娜|女",age:"25岁"}</state>',
-])('旧预设已明确成年和性别时同样执行首建校验 %s', async reply => {
+  '<upstore>add("C9",{"姓名":"安娜","性别":"女性","年龄":"16岁"})</upstore>',
+  '<state>npc.C9 = {n:"安娜|女"}</state>',
+])('女性人形新角色无论年龄均执行首建校验 %s', async reply => {
   const send = vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(reply);
   await expect(runtime().runNpcEvolutionForTarget('', '安娜走来。', new Set(), undefined, undefined, true)).rejects.toThrow(/私密档案/);
   expect(live().C9).toBeUndefined();
@@ -401,19 +401,30 @@ it.each([
 
 it('不适用私密档案的新角色在同一回复正常创建', async () => {
   const send = vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
-    '<upstore>add("C7",{"1":"小青|女","年龄":"17岁"})\n' +
-    'add("C8",{"1":"白露|女","年龄":"未知"})\nadd("C9",{"1":"林江|男","年龄":"28岁"})\n' +
+    '<upstore>add("C9",{"1":"林江|男","年龄":"28岁"})\n' +
     'add("C6",{"1":"白雪|女","年龄":"30岁","类别":"宠物"})\nadd("C5",{"1":"灰羽|女","年龄":"35岁","形态":"兽形"})</upstore>');
-  await runtime().runNpcEvolutionForTarget('', '小青、白露和林江赶到。', new Set(), undefined, undefined, true);
+  await runtime().runNpcEvolutionForTarget('', '林江、白雪和灰羽赶到。', new Set(), undefined, undefined, true);
   expect(send).toHaveBeenCalledTimes(1);
-  for (const id of ['C5', 'C6', 'C7', 'C8', 'C9']) {
+  for (const id of ['C5', 'C6', 'C9']) {
     expect(live()[id].lastEvolvedTurn).toBe(7);
     expect(live()[id].privateArchive).toBeUndefined();
   }
 });
 
-it.each([['女', '17岁'], ['女', ''], ['男', '23岁']] as const)('不向不适用的角色写入或回传私密档案（%s，%s）', async (gender, age) => {
-  useNpc.getState().upsertNpc('C1', { gender, age });
+it.each(['17岁', '未知', ''])('女性人形新角色不因年龄（%s）跳过私密档案首建', async age => {
+  const values = initialArchive();
+  const send = vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce('<upstore>add("C9",' +
+    JSON.stringify({ '1': '安娜|女', 年龄: age, 私密档案: values }) + ')</upstore>');
+  await runtime().runNpcEvolutionForTarget('', '安娜走来。', new Set(), undefined, undefined, true);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(live().C9.privateArchive).toEqual(values);
+});
+
+it.each([
+  { gender: '男', age: '23岁' },
+  { gender: '女', age: '17岁', bodyType: '兽形' },
+] as const)('不向非女性人形的角色写入或回传私密档案 %o', async patch => {
+  useNpc.getState().upsertNpc('C1', patch);
   const send = vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
     '<upstore>add("C1",{"4":"守夜","私密档案":{"私密记录":"误写"},"初吻":"误写","8":"误写","19":"portrait","表性癖":"误写","淫纹":"误写"})</upstore>');
   await runtime().runNpcEvolutionForTarget('C1', gathering, new Set());
@@ -636,7 +647,7 @@ it.each(['A', 'B'] as const)('策略 %s 空名单可用同一条回复完成建�
   useNpcEvo.getState().setSettings({ strategy });
   useNpc.setState({ npcs: {} });
   vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
-    '<state>npc.C1 = {n:"林榆|女",r:"一阶·Lv.3|斥候",ty:"斥候",bs:"T0",tag:"土著"}</state>' + reply);
+    '<state>npc.C1 = {n:"林榆|男",r:"一阶·Lv.3|斥候",ty:"斥候",bs:"T0",tag:"土著"}</state>' + reply);
   await run();
   expect(helpers.npcChatCompletion).toHaveBeenCalledTimes(1);
   expect(live().C1).toMatchObject({ name: '林榆', onScene: true, status: '疲倦', lastEvolvedTurn: 7 });
@@ -680,7 +691,7 @@ it('只有建档资格的任务不能重写旧档，已归档同名人物不会�
   schedule({ targetMode: 'manual', manualFocusIds: [] });
   useNpc.getState().upsertNpc('C3', { archived: true });
   vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
-    '<state>scene.C3 = enter\nnpc.C4 = {n:"远方朋友|男"}\nnpc.C5 = {\n"n": "旅人|女",\n"r": "一阶·Lv.1|商人"\n}</state>' + reply);
+    '<state>scene.C3 = enter\nnpc.C4 = {n:"远方朋友|男"}\nnpc.C5 = {\n"n": "旅人|男",\n"r": "一阶·Lv.1|商人"\n}</state>' + reply);
   await run();
   expect(live().C1.status).toBe('正常');
   expect(live().C3.onScene).toBe(false);
