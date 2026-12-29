@@ -143,6 +143,14 @@ it('补档拒绝覆盖已有值、锁定、误改数值、增发技能或冒名�
   expect(useNpc.getState().npcs.C1.motiveNow).toBe('');
 });
 
+it('旧档未转职不是缺档，入园前工作仍可单独补录', () => {
+  const hero = { 职业: '', 原职业: '' };
+  const summary = profileReview({ 主角档案: hero, 杂项: { _累计回合: 65 } });
+  expect(summary).toContain('/主角档案 缺原职业。');
+  expect(summary).not.toContain('职业仅写当前已获得的职业');
+  expect(profileReview({ 主角档案: { ...hero, 原职业: '测绘员' }, 杂项: { _累计回合: 65 } })).toBe('');
+});
+
 it('开局核对全部实际可写档案，区分当前职业、入园前工作和背景，排除条件项及自动计算项', () => {
   const row = Object.fromEntries(Object.keys(profileFields).map(label => [label, '']));
   const data = { 主角档案: { ...row, 生物强度: '', _年龄: '' }, 主角: { 外观: ' ', 状态: '一切正常' }, 杂项: { _累计回合: 0 } };

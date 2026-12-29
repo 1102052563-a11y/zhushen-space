@@ -33,7 +33,7 @@ import { publicMvuText } from './publicPaths';
 import { buildMvuPrompt, applyMvuPatch, stripMvuUpdates, truthAppendAlias, type PatchContext, type VerifiedPatch } from './protocol';
 import type { ModuleRetry } from './moduleRetry';
 import { readMvuEnvelope } from './envelope';
-import { checkAction } from './actionBoundary';
+import { checkAction, preserveInquiryJob } from './actionBoundary';
 import { failureIssue, isolate, issue, messageOf, partition, type Group, type MvuIssue } from './settlementGroups';
 import { prepareLocalCurrency } from './localCurrency';
 import { mvuExpander } from './breakPreset';
@@ -324,6 +324,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       if (keys.length !== Object.keys(next).length || keys.some(key => !Object.hasOwn(next, key))) {
         throw Error('不能添加或删除变量分组');
       }
+      if (!opening) preserveInquiryJob(input, narrative, current.data, next, repairs);
       const capture = prepareCompanions(current.data, next, narrative, repairs);
       const reviews = reviewMvu(next, verified.operations);
       if (next._面板已结算 !== current.data._面板已结算) throw Error('面板结算记录只读');

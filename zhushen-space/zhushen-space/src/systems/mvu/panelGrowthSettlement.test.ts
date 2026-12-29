@@ -77,6 +77,22 @@ function settle(mode: MvuGuardMode, input: string, story: string, ops: object[],
 }
 
 const total = { op: 'replace', path: '/副职业/医术/配方/战地包扎/_熟练度', value: 40 };
+it.each(['manual', 'lenient', 'relaxed', 'native'] as const)('%s 询问导师不能把旧世界牌照补成正式职业', mode => {
+  usePlayer.getState().setProfile({ profession: '' });
+  const result = settle(mode, '我只询问训练条件、代价和线索，暂不付款或学习。', '你打听剑士导师，了解验手费。', [
+    { op: 'replace', path: '/主角档案/职业', value: '钟表匠' },
+    { op: 'replace', path: '/世界/天气', value: '阴' },
+  ]);
+  expect(usePlayer.getState().profile.profession).toBe('');
+  expect(JSON.stringify(result.receipt)).toContain('保留主角原有职业栏');
+});
+
+it('先请教再正式转职仍可获得新职业', () => {
+  settle('relaxed', '我请教过导师后正式转职。', '你正式转职为剑士。', [
+    { op: 'replace', path: '/主角档案/职业', value: '剑士' },
+  ]);
+  expect(usePlayer.getState().profile.profession).toBe('剑士');
+});
 const increment = { op: 'replace', path: medicine.path, value: 10 };
 it.each(['联合', '独立', '重算'])('%s 同一技法的只读熟练度和基础增量同时返回，只结算增量', route => {
   const mvu = settle('relaxed', '使用战地包扎', '你使用战地包扎救治伤员。', [total, increment], route);

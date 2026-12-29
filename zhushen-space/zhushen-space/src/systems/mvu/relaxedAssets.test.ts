@@ -106,6 +106,48 @@ it('装备丢弃、损毁以数量和耐久为准，仍区分已核准的交付�
   expect(reconcileItems(bag().items)).toEqual([]);
 });
 
+it('宽松重算同时卸下信风铃扣和结算材质辨识时，同槽回写的布尔值不影响技法成长', () => {
+  const clasp: InventoryItem = { ...sword, id: 'I_B1_31', name: '信风铃扣', category: '饰品', equipSlot: 'accessory:#1' };
+  useItems.setState({ items: [clasp] });
+  itemCoreReset();
+  seedItemsIfEmpty(bag().items);
+  useCharacters.getState().addRecipe('B1', '鉴定', { id: 'R1', name: '材质辨识', progress: 30 });
+  const update = code(edit('/装备/I_B1_31/槽位', ''), edit('/装备/I_B1_31/已装备', false),
+    edit('/副职业/鉴定/配方/材质辨识/基础增量', 12));
+  const result = prepareMvuSettlement('你解下信风铃扣，反复练习材质辨识。', { update, replayRecent: '' },
+    '使用材质辨识。', [], { relaxed: true, lenient: true });
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.issues ?? []).toEqual([]);
+  result.apply!();
+  expect(bag().items).toMatchObject([{ id: clasp.id, equipped: false, quantity: 1 }]);
+  expect(character().subProfessions?.[0]?.recipes?.[0]?.progress).toBe(42);
+  expect(reconcileItems(bag().items)).toEqual([]);
+});
+
+it('宽松模式不独立写已装备，不能借冗余字段绕过装备锁、类型和自动穿戴限制', () => {
+  const before = buildGear('').data;
+  const off = edit('/装备/I_B1_01/槽位', ''), flag = edit('/装备/I_B1_01/已装备', false);
+  const pair = patch(before, off, flag);
+  expect(() => planGear(before, pair)).toThrow('已装备');
+  for (const ops of [[flag], [edit('/装备/I_B1_01/槽位', 'weapon:off2'), flag], [off, edit('/装备/I_B1_01/已装备', 'false')]]) {
+    expect(() => relax(() => planGear(before, patch(before, ...ops)))).toThrow('已装备');
+  }
+  const unequip = relax(() => planGear(before, pair));
+  useLocks.getState().lock(lkItemField(sword.id, 'equipped'));
+  expect(unequip).toThrow('锁定');
+  useLocks.getState().clearLocks();
+  unequip();
+  const after = buildGear('').data;
+  const equip = (slot: string) => relax(() => planGear(after,
+    patch(after, edit('/装备/I_B1_01/槽位', slot), edit('/装备/I_B1_01/已装备', true))));
+  expect(() => equip('accessory:#1')).toThrow('槽位');
+  useSettings.setState({ allowAutoEquip: false });
+  expect(() => equip('weapon:main')).toThrow('自动装备已关闭');
+  useSettings.setState({ allowAutoEquip: true });
+  equip('weapon:main')();
+  expect(bag().items[0]).toMatchObject({ equipped: true, equipSlot: 'weapon:main' });
+});
+
 it('允许明确修复和重新穿戴，不能越过耐久上限、槽位与物品编号限制', () => {
   bag().updateItem(sword.id, { durability: '0/10', equipped: false, equipSlot: undefined });
   const before = buildGear('').data;

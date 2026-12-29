@@ -177,6 +177,11 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
   const itemNames = new Set(items.map(it => itemKey(it.name)));
   for (const { source, patch } of changes(equipment, itemView, before.装备, after.装备)) {
     check(!source.locked, '已锁定装备只读');
+    // 「已装备」只读。宽松模式仅忽略同一件装备随槽位变更回写的一致布尔值。
+    // 穿脱、自动装备开关和字段锁仍统一走槽位校验，不从布尔值猜测目标槽。
+    if (relaxed && typeof patch.槽位 === 'string' && patch.已装备 === (patch.槽位 !== '')) {
+      delete patch.已装备;
+    }
     const p = gearUpdate.safeParse(patch);
     if (!p.success) check(false, '装备「' + castFieldLabel(source.name) + '」' + fieldIssues(patch, p.error.issues, '装备'));
     const { 槽位: target, ...fields } = p.data;

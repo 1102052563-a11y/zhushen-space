@@ -43,12 +43,14 @@ export function heroReviewGaps(data: Row) {
 /** 仅列字段名与可信路径，避免把姓名、台词等自由文本再拼成指令。只限制提示长度，不截断变量表。 */
 export function profileReview(view: Row, lightIds?: ReadonlySet<string>): string {
   const data = beforeFields(view);
-  const { missing, actor, summary } = heroReviewGaps(data);
+  const { missing: gaps, actor, summary } = heroReviewGaps(data);
+  const turn = isRow(data.杂项) ? data.杂项._累计回合 : undefined;
+  // 旧档未转职时空栏是合法状态。不能让背包中的行业牌照或原世界岗位触发自动补职。
+  const missing = typeof turn === 'number' && turn > 1 ? gaps.filter(key => key !== '职业') : gaps;
   let list = missing.length ? '/主角档案 缺' + missing.join('、') : '';
   const append = (entry: string) => { list += (list ? '。' : '') + entry; };
   for (const key of actor) append('/主角/' + key + ' 未填');
   if (missing.length || actor.length) append('主角空栏已有键，首次填写也用 replace，不用 insert');
-  const turn = isRow(data.杂项) ? data.杂项._累计回合 : undefined;
   const opening = (turn === 0 || turn === 1) && isRow(data.主角档案);
   if (opening) append('开局沿用创角资料和随行者编号，逐项核对，勿重发物品、天赋或属性');
   if (missing.includes('职业')) append('职业仅写当前已获得的职业');

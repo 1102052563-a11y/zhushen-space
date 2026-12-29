@@ -25,6 +25,23 @@ const noBuy = /(?:[不未勿]|没同意)(?:要|准|会|允许)?(?:付款|付钱|
 const signed = /(?:^|[。！,，；;])(?:我|本人|确认|当场|直接|然后|最后|再|就|决定|按约定)*(?:支付|付款|购买|买下|买一|花\d+|扣款|卖出|出售|卖给|卖掉|同意成交)/;
 function guard(reason:string):never { throw Error('行动核对未通过 · '+reason); }
 
+/** 技能树追踪与询价不会授予职业。只回退这一个字段，其余档案仍由原有规则校验。 */
+export function preserveInquiryJob(input: string, story: string, before: Data, after: Data, repairs: string[]) {
+  const previous = row(before.主角档案).职业;
+  const profile = row(after.主角档案);
+  if (typeof previous !== 'string' || typeof profile.职业 !== 'string' || previous === profile.职业) return;
+  const action = input.split(/\n(?:【|<)/)[0].normalize('NFKC').replace(/\s/g, '');
+  if (!question.test(action) && !/打听|请教|询问|查阅|核对|查看|请问/.test(action)) return;
+  if (/(?:我|决定|确认|随后|接着|立即|正式|当场)(?:要|将|选择|进行|接受)?(?:转职|就职|任职|改行|获得职业|注销职业|解除职业|登记职业|补录职业|更正职业|改为|转为)/.test(action)) return;
+  const job = profile.职业.trim();
+  if (job && story.split(/[。！？；\n]/).some(line => line.includes(job) &&
+      /正式(?:就职|任职|转职)|转职成功|职业(?:已经|已)?变更为|(?:获得|解锁|授予)(?:了)?(?:永久|正式)?职业/.test(line) &&
+      !/如果|若是|未来|将来|尚未|并未|没有|可(?:以)?(?:获得|解锁|转职)|条件|需要|才能/.test(line))) return;
+  if (!job && /注销|解除.{0,8}职业|恢复.{0,5}未转职/.test(story)) return;
+  profile.职业 = previous;
+  repairs.push('本轮仅咨询或核对，未发生正式转职，保留主角原有职业栏');
+}
+
 /** 在已有结算事务的工作副本上核对。只拦下不相容的更新组，不补写价款、商品或任务。 */
 export function checkAction(input: string, story: string, before: Data, after: Data, patch: VerifiedPatch) {
   const opening = /^#\s*轮回乐园[·・]开局/.test(input);

@@ -25,6 +25,15 @@ const dust = op('/新增物品/-', { 名称: '星尘', 类型: '材料', 数量:
 const story = '天气转雨。你捡到两份星尘。';
 const plan = (ops: object[], strict = false) => prepareMvuSettlement(story, { update: code(ops) }, '', [], { strict });
 
+it('单纯穿脱与鉴定技法分组，涉及实际扣款、耗材则保持一组', () => {
+  const skill = op('/副职业/鉴定/配方/材质辨识/基础增量', 12);
+  const slots = [op('/装备/I_B1_31/槽位', ''), op('/装备/I_B1_31/已装备', false)];
+  const groups = (rows: object[]) => partition(rows, buildMvuSnapshot(), '', '你摘下铃扣练习材质辨识。').groups.map(g => g.indices);
+  expect(groups([...slots, skill])).toEqual([[0, 1], [2]]);
+  for (const price of [op('/主角/乐园币', -20, 'delta'), op('/物品/药草/数量', -1, 'delta')])
+    expect(groups([...slots, skill, price])).toEqual([[0, 1, 2, 3]]);
+});
+
 it('炼制得到的成品、消耗与配方进度共同校验，独立天气可保留', () => {
   const skill = op('/副职业/炼金术/配方/星尘/基础增量', 5);
   for (const rows of [[dust, skill], [dust, skill, op('/物品/药草/数量', -1, 'delta')]]) {

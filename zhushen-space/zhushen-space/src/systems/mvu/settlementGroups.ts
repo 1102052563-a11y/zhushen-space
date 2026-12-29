@@ -226,6 +226,9 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
   // 纯拾取可按新物品分开。任何索引引用、支付、消耗、同名冲突或交易都不能拆分。
   const drops = new Set<string>();
   const recipeWork = ids.includes(330) && /调制|调配|试制|配制|炼制|制成|制出|锻造|打造|烹饪|烹制|酿造|熬制|煎煮|绘制|炼成|炼出|制作|合成/.test(story);
+  // 为鉴定摘下装备并不消耗它。单纯穿脱的错误不应撤掉独立的技法练习。
+  const equipOnly = inventory && !trade && !transfer && !reward && !entry && !castDebit && !recipeWork &&
+    paths.every((p, i) => ids[i] !== 300 || /^\/装备\/[^/]+\/(?:槽位|已装备)$/.test(p) && field(ops[i], 'op') === 'replace');
   const loot = inventory && !trade && !transfer && !reward && !recipeWork &&
     !/购买|交易|出售|付清|支付|兑换|花费|消耗|制作|强化|合成|分解|开箱/.test(story) &&
     paths.every((p, i) => {
@@ -264,7 +267,8 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
     else if (entry && ([500, 510, 520, 540].includes(id) || (id === 300 && !loot) ||
       (id === 400 && /^\/NPC\/[^/]+$/.test(p)) ||
       (transfer && (id === 400 || id === 410)) || (reward && [210, 220, 230, 310, 320, 330].includes(id)))) id = 540;
-    else if (!metadata?.has(i) && ((transfer && (id === 400 || id === 410)) || (castDebit && (id === 400 || id === 410)) ||
+    else if (!(equipOnly && id === 330 && /^\/副职业\/(?:医术|鉴定|侦查|侦察)\/配方\/[^/]+\/基础增量$/.test(p)) &&
+      !metadata?.has(i) && ((transfer && (id === 400 || id === 410)) || (castDebit && (id === 400 || id === 410)) ||
       ((inventory || trade) && !loot && [210, 220, 230, 310, 320, 330].includes(id)) ||
       (assets && !loot && [220, 310, 330].includes(id)) || (reward && ([210, 220, 230, 310, 320, 330, 500].includes(id) || (fromWorld && id === 510))))) id = 300;
     else if (fromWorld && id === 500) id = 510;

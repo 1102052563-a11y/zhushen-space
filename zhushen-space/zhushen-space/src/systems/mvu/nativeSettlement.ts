@@ -1,6 +1,6 @@
 import type { MvuBaseline, MvuSettlement } from './narrative';
 import type { PatchContext } from './protocol';
-import { checkAction } from './actionBoundary';
+import { checkAction, preserveInquiryJob } from './actionBoundary';
 import { nativePatch, readNativePatch, row } from './nativePatch';
 import { mergeCreationBackground } from './hero';
 import { applyNativeHero, nativeEntry } from './nativeHero';
@@ -39,6 +39,7 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   if (facts) checkAction(facts.input, facts.story, data, previewTradeAssets(data, after, paths), patch);
   const opening = isMvuOpening(before.data, facts?.input);
   const repairs: string[] = [];
+  if (!opening && facts) preserveInquiryJob(facts.input, facts.story, data, after, repairs);
   if (opening) {
     repairOpeningClock(before.data, after, patch, repairs);
     validateOpeningProfile(before.data, after);
