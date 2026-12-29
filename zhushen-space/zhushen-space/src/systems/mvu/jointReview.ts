@@ -8,7 +8,7 @@ import { openingProfileRule } from './openingProfile';
 export function jointReview(view?: Row, opening = false) {
   const data = beforeFields(view ?? {});
   const { missing, actor, summary } = heroReviewGaps(data);
-  const gaps = [...missing, ...actor];
+  const gaps = [...missing.filter(key => opening || key !== '职业'), ...actor];
   if (summary) gaps.push('背景（仅有创角摘要）');
   return [
     '正文写完后，在同一回复内按独立结算的标准逐段核对本轮成文、系统提示和行动前变量表。玩家行动是意图，以实际结果为准。按以下各组核对首次确认的事实和变化，逐条写全对应操作，不另列检查表。',

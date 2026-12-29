@@ -245,4 +245,9 @@ it('后续只提示正文涉及的主角缺项，其他人的职业和补丁文�
   expect(mvuReceipt(before, before, data, '你入园前的职业是医师。')?.gaps).toEqual(['主角 · 原职业']);
   expect(mvuReceipt(before, before, data, '你的原职业是医师。你已完成转职。')?.gaps).toEqual(['主角 · 职业、原职业']);
   expect(mvuReceipt(before, before, data, '你已完成转职。')?.gaps).toEqual(['主角 · 职业']);
+  expect(mvuReceipt(before, before, data, '我看你还差几份潜能，真到了要转职破门那一刻也不够。')).toBeUndefined();
+  expect(mvuReceipt(before, before, data, '你的副职业是炼金术。你尚未完成转职。')).toBeUndefined();
+  expect(mvuReceipt(before, before, data, '如果你转职成功，才能得到称号。')).toBeUndefined();
+  expect(mvuReceipt(before, before, data, '你正式获得了药师职业。')?.gaps).toEqual(['主角 · 职业']);
+  expect(mvuReceipt(before, before, data, '你的主职业是剑士。')?.gaps).toEqual(['主角 · 职业']);
 });

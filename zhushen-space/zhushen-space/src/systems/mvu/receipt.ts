@@ -177,7 +177,13 @@ function heroGaps(before: Snapshot, profile: Profile, data: Data, narrative: str
   };
   const wanted = (key: string) => {
     if (opening) return true;
-    if (key === '职业') return /职业|转职/.test(related.replace(/(?:原|(?:入园前|进入乐园前)的?)职业/g, ''));
+    // 未转职的旧档允许留空。导师说明未来门槛、列举副职业时，不要求玩家补填主职业。
+    if (key === '职业') return related.split(/[，,；;\s]/).some(clause => {
+      const text = clause.replace(/(?:原|副|(?:入园前|进入乐园前)的?)职业/g, '');
+      if (/如果|假如|就算|等到|尚未|并未|没有|未能|失败|需要|打算|准备|要转职|想转职|可以|才能|能否|是否|条件|门槛/.test(text)) return false;
+      return /(?:已|正式|完成|成功|确认|刚刚|终于)(?:经|完成|成功|正式|了)?(?:就职|转职)|(?:就职|转职)(?:成功|完成|为|成了)/.test(text) ||
+        /(?:获得|授予|解锁)了?.{0,18}职业|(?:当前|现任|你的|主)职业(?:已经?)?(?:是|为|变更为|[：:])/.test(text);
+    });
     return mentions[key]?.test(related) ?? related.includes(key);
   };
   const labels = [...missing, ...actor].filter(wanted);
