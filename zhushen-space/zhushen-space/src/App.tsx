@@ -11,7 +11,7 @@ import { createNarrativePublication } from './systems/narrativePublication';
 import { resumeMvuReplay } from './systems/mvu/replayStore';
 import { createNarrativeState, prepareNarrativeTurn } from './systems/narrativeState';
 import { mvuAvailability } from './systems/mvu/availability';
-import { useVariableMode } from './store/variableMode';
+import { supportsVariableMode, useVariableMode } from './store/variableMode';
 import { createProgressActions } from './systems/progressActions';
 import type { TurnConfirmation } from './systems/turnTarget';
 import TurnConfirmationDialog from './components/TurnConfirmationDialog';
@@ -528,8 +528,12 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     advancing: autoAdvActive, images: !!phaseBusy.image,
     writing: Object.values(phaseRunning).some(Boolean) || Object.keys(floorProg).length > 0,
   });
-  const mvuMode = useVariableMode(s => s.mode === 'mvu');
-  const mvuBlocked = replayBlock || (mpStatus === 'connected' || mpStatus === 'connecting' ? '联机期间暂停 MVU。'
+  const singlePlayer = supportsVariableMode(mpStatus);
+  const mvuMode = useVariableMode(s => s.mode === 'mvu') && singlePlayer;
+  useEffect(() => {
+    if (mvuMode && panels.audit) closePanel('audit');
+  }, [mvuMode, panels.audit, closePanel]);
+  const mvuBlocked = replayBlock || (!singlePlayer ? '联机期间暂停 MVU。'
     : !mvuMode ? '请先在演化调度中切换到 MVU 同步更新。'
     : editingMsgId != null ? '请先结束编辑。'
     : saves.savingPoint || expanding || dirtyTail || tailSending ? '正在同步对话与回退点。'
@@ -562,7 +566,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     if (!worlds.length) openPanel('selectWorld');
   }
   function runNavAction(label: string) {
-    const id = navTarget(label);
+    const id = navTarget(label, mvuMode);
     if (!id) return;
     closePanel('cmdk');
     setMobileDrawer(null);
@@ -997,7 +1001,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
           </ConversationInput>
         </main>
 
-        <GameNavigation menuOpen={mobileDrawer === 'menu'} chatUnread={chatUnread} joyEnabled={joyEnabled} pluginTools={pluginTools}
+        <GameNavigation menuOpen={mobileDrawer === 'menu'} chatUnread={chatUnread} joyEnabled={joyEnabled} pluginTools={pluginTools} mvuMode={mvuMode}
           commandsOpen={panels.cmdk} toggleCommands={toggleCommands}
           closeCommands={() => closePanel('cmdk')} onPick={runNavAction} />
       </div>
@@ -1005,7 +1009,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
 
       {/* ── 重算单项变量菜单（重 ROLL，样式同命令面板）：选一项 → 确认 → 仅重跑该演化 ── */}
       {panels.ttsSettings && <TtsSettings onClose={() => closePanel('ttsSettings')} />}
-      {panels.history && <Suspense fallback={null}><TurnChangesPanel
+      {panels.history && <Suspense fallback={null}><TurnChangesPanel mvuMode={mvuMode}
         onClose={() => closePanel('history')} currentTurn={turnCountRef.current}
         busy={manualBlocked || Object.values(phaseRunning).some(Boolean) || Object.keys(floorProg).length > 0 || phaseBusy.image || mpStatus === 'connected'}
         onRecalculate={recalculate}

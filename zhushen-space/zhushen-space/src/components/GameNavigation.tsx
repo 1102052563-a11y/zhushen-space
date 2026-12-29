@@ -56,6 +56,7 @@ interface Props {
   chatUnread: number;
   joyEnabled: boolean;
   pluginTools?: boolean;
+  mvuMode?: boolean;
   menuOpen: boolean;
   commandsOpen: boolean;
   toggleCommands(): void;
@@ -64,7 +65,7 @@ interface Props {
 }
 
 export default function GameNavigation({
-  chatUnread, joyEnabled, pluginTools, menuOpen, commandsOpen, toggleCommands, closeCommands, onPick,
+  chatUnread, joyEnabled, pluginTools, mvuMode, menuOpen, commandsOpen, toggleCommands, closeCommands, onPick,
 }: Props) {
   // 手机收起菜单时卸载按钮列表，保留滚动位置和独立的命令面板。
   const showMenu = useDrawerContent(menuOpen);
@@ -73,7 +74,8 @@ export default function GameNavigation({
     if (el) el.scrollTop = scrollTop.current;
   }, []);
   const grouped = useSettings(s => s.navGrouped);
-  const { sections, palette } = useMemo(() => buildNavigation(!!grouped, joyEnabled, pluginTools), [grouped, joyEnabled, pluginTools]);
+  const { sections, palette } = useMemo(() => buildNavigation(!!grouped, joyEnabled, pluginTools, mvuMode),
+    [grouped, joyEnabled, pluginTools, mvuMode]);
   // 分组折叠：从不用的整组收起来（点组标题切换·跨会话记住·仅分组模式生效）。老存档无此字段 → 兜底空数组＝全展开
   const navCollapsed = useSettings((s) => s.navCollapsed);
   const toggleNavGroup = useSettings((s) => s.toggleNavGroup);

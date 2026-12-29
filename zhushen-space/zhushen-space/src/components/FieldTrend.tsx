@@ -28,11 +28,13 @@ function Sparkline({ pts }: { pts: HistPoint[] }) {
 export default function FieldTrend() {
   const series = useFieldHistory((s) => s.series);
   const npcs = useNpc((s) => s.npcs);
-  const [entity, setEntity] = useState('player');
-  const [field, setField] = useState('con');
+  const [selectedEntity, setEntity] = useState('player');
+  const [selectedField, setField] = useState('con');
 
   const aliveNpcs = Object.values(npcs).filter((n: any) => !n.isDead && n.name && n.name !== n.id) as any[];
+  const entity = aliveNpcs.some(n => n.id === selectedEntity) ? selectedEntity : 'player';
   const fields = entity === 'player' ? SIX : [...SIX, 'realm', 'level'];
+  const field = fields.includes(selectedField) ? selectedField : 'con';
   const key = entity === 'player' ? `player:${field}` : `npc:${entity}:${field}`;
   const pts = series[key] ?? [];
   const fieldLabel = (f: string) => DIM_CN[f] || (f === 'realm' ? '阶位' : f === 'level' ? '等级' : f);
@@ -41,7 +43,7 @@ export default function FieldTrend() {
     <div className="space-y-2 text-sm">
       <p>选择角色和字段，查看数值发生变化的回合。</p>
       <div className="flex items-center gap-1.5 flex-wrap">
-        <select aria-label="趋势角色" value={entity} onChange={(e) => setEntity(e.target.value)} className="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200">
+        <select aria-label="趋势角色" value={entity} onChange={(e) => setEntity(e.target.value)} className="min-w-0 max-w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-xs text-slate-200">
           <option value="player">主角</option>
           {aliveNpcs.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
         </select>
@@ -54,7 +56,7 @@ export default function FieldTrend() {
         <div className="text-slate-500 text-xs py-2">（暂无历史——这个字段还没在某回合发生过变化，或刚开始记录）</div>
       ) : (
         <div className="border border-slate-700/50 rounded p-2 space-y-1.5">
-          <div className="flex items-baseline justify-between">
+          <div className="flex flex-wrap items-baseline justify-between gap-1 break-all">
             <span className="text-teal-300 text-xs font-semibold">{entity === 'player' ? '主角' : (npcs as any)[entity]?.name} · {fieldLabel(field)}</span>
             <span className="text-slate-400 text-xs">当前 <b className="text-teal-200">{String(pts[pts.length - 1].value)}</b></span>
           </div>

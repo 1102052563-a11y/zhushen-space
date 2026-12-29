@@ -104,10 +104,13 @@ const NAV_GROUPS: { name: string; members: string[] }[] = [
   { name: '传承', members: ['纪念丰碑', '账户仓库', '创意工坊', '存档'] },
   { name: '系统', members: ['回合洞察', '审计', '语音', '插件', '设置'] },
 ];
-export function navTarget(label: string) { return targets.get(label === '记忆' ? '剧情记忆' : label); }
+export function navTarget(label: string, mvuMode = false) {
+  const panel = targets.get(label === '记忆' ? '剧情记忆' : label);
+  return mvuMode && panel === 'audit' ? undefined : panel;
+}
 
-export function buildNavigation(grouped: boolean, enableJoy: boolean, enablePlugins = false) {
-  const items: NavItem[] = [...menu];
+export function buildNavigation(grouped: boolean, enableJoy: boolean, enablePlugins = false, mvuMode = false) {
+  const items: NavItem[] = menu.filter(item => !mvuMode || item.panel !== 'audit');
   if (enablePlugins) items.push(plugins);
   const palette: NavItem[] = [...items, ...shortcuts];
   if (enableJoy) palette.push(joy);
