@@ -29,7 +29,7 @@ import { planGear } from './gear';
 import { withRelaxedMvu } from './relaxed';
 import { withMvuBounds } from './limits';
 import { publicMvuText } from './publicPaths';
-import { buildMvuPrompt, applyMvuPatch, stripMvuUpdates, type PatchContext, type VerifiedPatch } from './protocol';
+import { buildMvuPrompt, applyMvuPatch, stripMvuUpdates, truthAppendAlias, type PatchContext, type VerifiedPatch } from './protocol';
 import type { ModuleRetry } from './moduleRetry';
 import { readMvuEnvelope } from './envelope';
 import { checkAction } from './actionBoundary';
@@ -292,7 +292,9 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       views.set(withStory, view);
       return view;
     }
-    const split = partition(ops, current, relaxed ? '' : input, relaxed ? '' : narrative);
+    // 入场和真相应按正式路径共同校验。原始操作保留给预检、分组修复与回放。
+    const grouped = relaxed ? ops.map(op => truthAppendAlias(op, current.data) ?? op) : ops;
+    const split = partition(grouped, current, relaxed ? '' : input, relaxed ? '' : narrative);
     // 已成功结算的整轮重算不可用残缺结果替换。未应用的旧楼可按原序号预览局部修复。
     const opening = isMvuOpening(source.actionData ?? current.data, input);
     const strict = opening || !!context?.strict;

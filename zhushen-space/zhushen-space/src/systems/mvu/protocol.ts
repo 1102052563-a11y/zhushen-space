@@ -11,6 +11,7 @@ import { initialNpcRule } from './npcInitial';
 import { mvuTail, readMvuEnvelope } from './envelope';
 import { omitNewNpcEchoes, repairPatch } from './repair';
 import { isRelaxedMvu, withRelaxedMvu } from './relaxed';
+import { text as worldText } from './worldValidation';
 import { withoutItemDefaults } from './npcItemTypes';
 import { npcPathResolver } from './npcPaths';
 import { joinNpcContinuations } from './npcContinuation';
@@ -26,6 +27,15 @@ type Data = Record<string, unknown>;
 function fullSnapshot(data: Data) {
   return isObject(data.主角) && isObject(data.世界) && isObject(data.杂项) &&
     Array.isArray(data.新增NPC) && Array.isArray(data.返场NPC);
+}
+
+// 仅识别完整回合中误省「杂项」的单条追加。坏值仍留在原路径报错，不能牵连有效的入场组。
+export function truthAppendAlias(op: unknown, data: Data) {
+  if (!isObject(op) || op.op !== 'insert' || (op.path !== '/真相/-' && op.path !== '/stat_data/真相/-') ||
+      Object.keys(op).some(k => !['op', 'path', 'value'].includes(k) && !(k === 'op_note' && op[k] === 'omit')) ||
+      !fullSnapshot(data) || Object.hasOwn(data, '真相') || !isObject(data.杂项) || !Array.isArray(data.杂项.真相)) return;
+  try { worldText(op.value, 512); } catch { return; }
+  return { ...op, path: '/杂项/真相/-' };
 }
 
 // 正式快照用能直接校验的单个新增操作演示层级。局部变量表不引导添加人物或补发资产。
@@ -117,6 +127,7 @@ function outputFormat(data: Data, options: PromptOptions): string {
   const rules = full && options.compactProtocol
     ? compactOutputRules(!!json, !!brief, !!data.势力) : originalOutputRules(data, full, options);
   if (full) {
+    rules.push('确认的世界真相逐条用 insert /杂项/真相/- 追加，每条 value 为一段单行文本。');
     if (compact || lightIds?.size) rules.push('人物档案、物品与能力可能只列摘要。未展开的细节仍在原档，不可视为缺失、补发或覆盖。');
     const previous = beforeFields(data);
     const hero = previous.主角档案 !== data.主角档案 || previous.背包 !== data.背包 || previous.装备 !== data.装备 || previous.技能 !== data.技能;
@@ -345,6 +356,11 @@ function resolveOperations(patch: unknown, data: Data, notes?: string[], positio
     // 旧卡常回填阶位。仅让这条原样进入 repairPatch 判断是否可忽略，剩余操作仍须经过只读校验。
     if (fullSnapshot(data) && op.op === 'replace' && op.path === '/杂项/_世界阶位') return op;
     try {
+      const truth = isRelaxedMvu() && truthAppendAlias(op, data);
+      if (truth) {
+        notes?.push('第' + (index + 1) + '条：真相追加路径补全为 /杂项/真相/-');
+        op = truth;
+      }
       // 一些模型把快照的短期记忆列表当成追加入口。只转换原编号下的一条新增记录，
       // 不开放 _记忆 本身，不允许索引、覆盖、删除或向其他记忆层写入。
       if (resolve && fullSnapshot(data) && op.op === 'insert' && isObject(op.value) &&

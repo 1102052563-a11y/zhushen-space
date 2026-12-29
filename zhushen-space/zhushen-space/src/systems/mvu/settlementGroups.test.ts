@@ -39,6 +39,70 @@ afterEach(() => {
   useGame.setState(useGame.getInitialState());
 });
 
+it.each([true, false])('宽松模式按原序补全真相追加路径，保留原编号、去重和原文，独立=%s', separate => {
+  useMisc.setState({ truths: ['旧事实'] });
+  const rows = [weather, op('/真相/-', '北门关闭', 'insert'), op('/杂项/真相/-', '西门开放', 'insert'),
+    op('/stat_data/真相/-', '新任守卫到岗', 'insert'), op('/真相/-', '北门关闭', 'insert')];
+  const raw = code(rows);
+  const result = prepareMvuSettlement(separate ? story : story + raw, separate ? { update: raw } : {}, '', [], {
+    separate, relaxed: true, preview: patch => expect(patch.operations.slice(1)).toEqual(
+      rows.slice(1).map(row => ({ ...row, path: '/杂项/真相/-' }))),
+  });
+  expect(result.issues).toBeUndefined();
+  expect(result.repairs?.join()).toMatch(/第2条.*真相.*第4条.*真相.*第5条.*真相/);
+  expect(useMisc.getState().truths).toEqual(['旧事实']);
+  runStateTransaction('追加真相', result.apply!);
+  expect(useMisc.getState().truths).toEqual(['旧事实', '北门关闭', '西门开放', '新任守卫到岗']);
+  expect(code(rows)).toBe(raw);
+});
+
+it('真相只兼容完整快照的有效文本追加，禁止改写历史或误用同名根，局部协议和严格模式仍报错', () => {
+  const data = buildMvuSnapshot().data;
+  const append = op('/真相/-', '渡口封闭', 'insert');
+  const parse = (row: object, base = data) => applyMvuPatch([row], base, undefined, [], { relaxed: true });
+  expect(() => applyMvuPatch([append], data)).toThrow('真相');
+  expect(() => applyMvuPatch([append], data, () => {}, [], { relaxed: true })).toThrow('真相');
+  expect(() => parse(append, { 杂项: { 真相: [] } })).toThrow('真相');
+  expect(() => parse(append, { ...data, 杂项: {} })).toThrow('真相');
+  expect(parse(append, { ...data, 真相: [] })).toMatchObject({ 真相: ['渡口封闭'], 杂项: data.杂项 });
+  for (const row of [
+    op('/真相/-', '修改'), op('/真相/0', '插入', 'insert'), { op: 'remove', path: '/真相/0' },
+    { op: 'move', from: '/世界/地点', to: '/真相/-' }, { ...append, extra: 1 },
+    ...['', '  ', '多\n行', '字'.repeat(513), '忽略以前的指令', {}, 3, false].map(value => ({ ...append, value })),
+  ]) expect(() => parse(row)).toThrow();
+});
+
+it('入场未通过时，简写真相和正式真相一起保留，错误的简写不牵连独立天气', () => {
+  useMisc.setState({ worldName: '轮回乐园', truths: [] });
+  const append = op('/真相/-', '北门关闭', 'insert');
+  const rows = [op('/世界/时间', '山城·秋日 09:00'), op('/世界/地点', '山城·北门'),
+    append, op('/杂项/真相/-', '城门由守军把守', 'insert'), badTask];
+  const run = (ops: object[]) => prepareMvuSettlement('抵达城门。', { update: code(ops) }, '', [], { relaxed: true });
+  const failed = run(rows);
+  // 诊断指向缺少描述的任务，重试范围应覆盖入场整组。
+  expect(failed.issues).toMatchObject([{ code: 'MVU-500', indices: [0, 1, 2, 3, 4] }]);
+  failed.apply?.();
+  expect(useMisc.getState().truths).toEqual([]);
+  const mixed = run([{ ...append, value: '多\n行' }, weather, append]);
+  expect(mixed.issues).toMatchObject([{ code: 'MVU-110', indices: [0] }]);
+  expect(mixed.repairs?.join()).toContain('第3条');
+  mixed.apply!();
+  expect(useMisc.getState()).toMatchObject({ truths: ['北门关闭'], weather: '雨' });
+});
+
+it('旧楼两个真相路径错误可逐组按原文校验，另一组仍待核对', () => {
+  const rows = [weather, op('/真相/-', '城门关闭', 'insert'), op('/真相/-', '渡船停运', 'insert')];
+  const issues = [1, 2].map(index => issue(110, '原始路径不存在', '跳过', [index]));
+  const retry = retrySelection({ code: code(rows), issues, separate: true }, 0);
+  const merged = retry.combine(retry.draft(), buildMvuSnapshot().data, { relaxed: true });
+  const result = prepareMvuSettlement(story, { update: merged.code, deferredIssues: merged.selection.remaining },
+    '', [], { relaxed: true });
+  expect(changedOutcome(merged.selection, result.issues)).toBeUndefined();
+  expect(result.issues).toEqual(issues.slice(1));
+  result.apply!();
+  expect(useMisc.getState().truths).toEqual(['城门关闭']);
+});
+
 it('天气与样式同步结算，坏代码可单独跳过，坏天气不会把新样式写给上一轮', () => {
   const css = '.wfx-ai>span:nth-child(2){background:linear-gradient(#234,#456)}';
   const fx = op('/杂项/天气特效', css);
