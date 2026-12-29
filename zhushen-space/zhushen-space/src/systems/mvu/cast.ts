@@ -18,6 +18,7 @@ import { sameWorld } from '../worldScope';
 import { mergeRelations, unawareOfPrivateEvent } from '../npcRelationship';
 import { withMvuScope } from './limits';
 import { isRelaxedMvu } from './relaxed';
+import { npcProfileFillFields } from './profileReview';
 import { MvuValidationError } from './validation';
 import { isCardUid, normalizeNpcCard } from './castCard';
 import { normalizeNpcLoadout, planCastTables } from './castLoadout';
@@ -33,11 +34,7 @@ const roster = ['在场NPC', '宠物'] as const;
 const statusLimit = 512;
 const roots = [...roster, '新增NPC', '新增宠物'];
 const indexedRoots = [...roots, '_离场NPC', '返场NPC'];
-// 单独补档只允许空白文本。普通结算仍使用完整的可写字段与原有校验。
-export const npcProfileFillFields: readonly string[] = [
-  '性别', '形态', '性格', '对主角称呼', '背景', '外观', '常驻外貌', '当前动机', '短期目标',
-  '长期目标', '外貌详情', '头衔', '职业', '年龄', '自述', '范例台词', '原则底线',
-];
+export { npcProfileFillFields };
 const writable = new Map([
   ...profileFields, ...editableRows,
   ['在场', 'onScene'], ['好感度', 'favor'], ['关系', 'relations'], ['状态', 'status'], ['HP', 'hp'], ['EP', 'mp'],

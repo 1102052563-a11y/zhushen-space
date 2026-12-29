@@ -1,6 +1,6 @@
 import { itemGradeAlias, skillLevelAlias, slotAlias, integerAlias } from './rowAliases';
 import { itemCategoryAlias, withoutItemDefaults } from './npcItemTypes';
-import { heroFields } from './profileReview';
+import { heroFields, npcProfileFillFields } from './profileReview';
 import { isRelaxedMvu } from './relaxed';
 
 type Row = Record<string, unknown>;
@@ -115,19 +115,34 @@ function insertion(path: string, value: Row, note: (message: string) => void) {
   return result;
 }
 
-// 精简变量表会省略空栏，但完整快照中主角档案和外观等字段已存在。只接收明确的文本栏，
+function unlockedText(row: Row, key: string, value: string, locks: unknown) {
+  if (!Object.hasOwn(row, key) || !Array.isArray(locks) || locks.includes(key)) return false;
+  const old = row[key];
+  return typeof old === 'string' && (!old.trim() || old === value);
+}
+
+// 精简变量表会省略空栏，但完整快照中主角和在场人物的档案字段已存在。只接收明确的文本栏，
 // 不将 0、false、未展示的记录、只读列以及自定义数据视为“空”。写入仍走 replace 的全部检查。
 function fillableText(data: Row, path: string, value: string, paths: Map<string, number>) {
+  if (!value.trim() || paths.get(path) !== 1) return false;
+  const npc = /^\/在场NPC\/(C\d{1,12})\/([^/]+)$/.exec(path);
+  if (npc) {
+    const [, id, key] = npc;
+    // 生图标签是普通回合可写文本，不扩展独立补档权限。
+    if (key !== '生图标签' && !npcProfileFillFields.includes(key)) return false;
+    if (paths.has('/在场NPC') || paths.has('/在场NPC/' + id) || !object(data.在场NPC) ||
+        !Object.hasOwn(data.在场NPC, id)) return false;
+    const row = data.在场NPC[id];
+    return object(row) && row.在场 === true && unlockedText(row, key, value, row._锁定);
+  }
   const parts = /^\/(主角档案|主角)\/([^/]+)$/.exec(path);
-  if (!parts || !value.trim() || paths.get(path) !== 1 || paths.has('/' + parts[1])) return false;
+  if (!parts || paths.has('/' + parts[1])) return false;
   const [, root, key] = parts;
   if (root === '主角档案' ? !Object.hasOwn(heroFields, key) : key !== '外观' && key !== '状态') return false;
   const row = data[root], profile = data.主角档案;
-  if (!object(row) || !Object.hasOwn(row, key) || !object(profile)) return false;
+  if (!object(row) || !object(profile)) return false;
   const locks = root === '主角档案' ? profile._锁定 : profile._主角锁定;
-  if (!Array.isArray(locks) || locks.includes(key)) return false;
-  const old = row[key];
-  return typeof old === 'string' && (!old.trim() || old === value);
+  return unlockedText(row, key, value, locks);
 }
 
 /** 原样保留未识别的字段和操作，留给后续结构、锁、库存、交易及正文依据检查。 */

@@ -9,7 +9,9 @@ import { captureContext, contextForMacros, projectMvuContext } from './context';
 import { readMvuContext } from './contextOptions';
 import { object, type Row } from './contextRows';
 import { compactNpcFields } from './npcFieldView';
-import { formatMvuMacro, formatMvuVariable } from './protocol';
+import { applyMvuPatch, formatMvuMacro, formatMvuVariable } from './protocol';
+import { repairPatch } from './repair';
+import { withRelaxedMvu } from './relaxed';
 import { profileReview } from './profileReview';
 import { buildMvuSnapshot } from './snapshot';
 import { insertMvuPrompt, prepareMvuSettlement, renderMvu } from './narrative';
@@ -33,6 +35,82 @@ beforeEach(() => {
   useNpc.getState().upsertNpc('G1', { name: '白狐', profession: '狐狸', ownerId: 'B1', npcTag: '宠物', onScene: true });
 });
 afterEach(() => original.forEach(reset => reset()));
+
+const insert = (path: string, value: unknown) => ({ op: 'insert', path, value });
+const details = [
+  insert('/NPC/C1/性别', '男'), insert('/NPC/C1/外貌详情', '左耳有旧伤'),
+  insert('/NPC/C1/生图标签', 'guard, blue coat'), insert('/NPC/C1/原则底线', '不让无关人员通过'),
+];
+
+it.each([false, true])('宽松模式补齐精简视图中省略的档案栏，保留同组数值与记忆，独立更新 %s', separate => {
+  useNpc.getState().upsertNpc('C1', { inCombat: true });
+  const messages = insertMvuPrompt([{ role: 'system', content: '剧情' }, { role: 'user', content: input }], input, separate);
+  const source = splitMvuRequest(messages, input, separate ? [useSettings.getState().api] : undefined).mvuOriginal!;
+  const story = '白榆左耳有旧伤，穿着蓝衣守在门前。';
+  const ops = [replace('/NPC/C1/HP', 5), replace('/NPC/C1/EP', 2), replace('/NPC/C1/状态', '守门'),
+    ...details, insert('/NPC/C1/记忆/-', { 内容: '在门口核对通行证' })];
+  const raw = structuredClone(ops);
+  const update = '<UpdateVariable><Analysis>Guard.</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
+  const plan = prepareMvuSettlement(separate ? story : story + update, separate ? { ...source, update } : source,
+    input, [], { separate, relaxed: true, strict: true });
+  expect(plan.plan.pending).toBeUndefined();
+  expect(plan.issues ?? []).toEqual([]);
+  plan.apply!();
+  expect(useNpc.getState().npcs.C1).toMatchObject({ hp: 5, mp: 2, status: '守门', gender: '男',
+    appearanceDetail: '左耳有旧伤', imageTags: 'guard, blue coat', principles: '不让无关人员通过' });
+  expect(useCharacters.getState().characters.C1.memory?.shortTerm).toMatchObject([{ content: '在门口核对通行证' }]);
+  expect(ops).toEqual(raw);
+});
+
+it('只转换在场、未锁、空白或同值的档案文本，保留原序号且不改写输入', () => {
+  useNpc.getState().upsertNpc('C1', { gender: '男', appearanceDetail: '  ' });
+  const data = buildMvuSnapshot(input).data;
+  const notes: string[] = [], raw = structuredClone(details);
+  const patch = (ops: object[], relaxed = true) =>
+    applyMvuPatch(ops, data, undefined, notes, { relaxed }, [37, 38, 39, 40]);
+  expect(() => patch(details, false)).toThrow(/insert/);
+  expect(actor(patch(details))).toMatchObject({ 性别: '男', 外貌详情: '左耳有旧伤', 原则底线: '不让无关人员通过' });
+  expect(notes.map(text => text.match(/^第\d+条/)?.[0])).toEqual(['第38条', '第39条', '第40条', '第41条']);
+  expect(details).toEqual(raw);
+  expect(actor(data).外貌详情).toBe('  ');
+  for (const [field, value] of [['性别', '女'], ['原则底线', ' '], ['外貌详情', 5], ['HP', '1'], ['在场', '是'],
+    ['身份', '新身份'], ['_归属世界', '新世界'], ['私密档案', '文本'], ['附加信息/位置', '门口']] as const) {
+    // 不存在的新键可能允许 insert，不能把它或受保护的栏位转为覆盖。
+    const original = insert('/在场NPC/C1/' + field, value);
+    expect(withRelaxedMvu(true, () => repairPatch([original], data).patch), field).toEqual([original]);
+    if (Object.hasOwn(actor(data), field)) expect(() => patch([insert('/NPC/C1/' + field, value)]), field).toThrow();
+  }
+  const entry = insert('/在场NPC/C1/原则底线', '守信');
+  for (const other of [entry, replace(entry.path, '守信'), replace('/在场NPC/C1', {}), replace('/在场NPC', {}),
+    { op: 'move', from: entry.path, to: '/在场NPC/C1/背景' }, { op: 'move', from: '/在场NPC/C1/背景', to: entry.path }]) {
+    expect(withRelaxedMvu(true, () => repairPatch([entry, other], data).patch)).toEqual([entry, other]);
+  }
+  for (const change of [{ 在场: false }, { _锁定: ['原则底线'] }, { _锁定: null }, { 原则底线: false }, { 原则底线: '旧记录' }]) {
+    const copy = structuredClone(data);
+    Object.assign(actor(copy), change);
+    expect(() => applyMvuPatch([entry], copy, undefined, undefined, { relaxed: true })).toThrow(/insert/);
+  }
+  useLocks.getState().lock(lkNpcField('C1', 'gender'));
+  expect(() => applyMvuPatch([details[0]], buildMvuSnapshot(input).data, undefined, undefined, { relaxed: true })).toThrow();
+});
+
+it.each([
+  ['', '手动保留', 'insert 不能覆盖已有键'],
+  ['旧约定', '', '生成期间变量已改变'],
+])('生成期间从「%s」手动改为「%s」不被补录覆盖，也不影响其他组', (before, current, reason) => {
+  useNpc.getState().upsertNpc('C1', { principles: before });
+  const base = buildMvuSnapshot(input);
+  useNpc.getState().upsertNpc('C1', { principles: current });
+  const update = '<UpdateVariable><Analysis>Guard.</Analysis><JSONPatch>' +
+    JSON.stringify([details[3], replace('/世界/天气', '薄雾')]) + '</JSONPatch></UpdateVariable>';
+  const result = prepareMvuSettlement('白榆仍守在门边。', {
+    update, actionData: base.data, actionRules: base.rules,
+  }, input, [], { relaxed: true });
+  expect(result.issues?.[0].reason).toContain(reason);
+  result.apply!();
+  expect(useNpc.getState().npcs.C1.principles).toBe(current);
+  expect(useMisc.getState().weather).toBe('薄雾');
+});
 
 it.each([0, 1])('仅处理在场角色，保留空表、写入口、锁、零值和行动前查询，预算 %i', budget => {
   useLocks.getState().lock(lkNpcField('C1', 'personality'));

@@ -124,7 +124,8 @@ function outputFormat(data: Data, options: PromptOptions): string {
     if (hero || npc) {
       const who = hero ? (npc ? '主角、人物与宠物' : '主角档案、物品、装备与技能') : '表中人物与宠物';
       rules.push(who + (hero ? '略去空白文字、重复的详情与数值。' : '略去空白文字和与效果相同的描述、简介。') +
-        '规则允许的空栏已存在，有新事实时按原路径逐项 replace，锁定项不改。');
+        '规则允许的空栏已存在，有新事实时按原路径逐项 replace，锁定项不改。' +
+        (npc ? '补齐已有 NPC 的性别、外貌详情、生图标签和原则底线时用 replace，追加记忆用 insert。' : ''));
     }
     if (isObject(data.背包) && Object.keys(data.背包).length)
       rules.push('逐项核对主角本轮实际消耗，非交易用尽时 replace /物品/原编号/数量 为 0。只写外观、状态或任务进度不会扣库存。');

@@ -1,6 +1,12 @@
 import type { profileFields } from './hero';
 import { beforeFields } from './fieldView';
 
+// 单独补档只允许空白文本。普通结算也可识别这些被精简视图省略的现有栏位。
+export const npcProfileFillFields: readonly string[] = [
+  '性别', '形态', '性格', '对主角称呼', '背景', '外观', '常驻外貌', '当前动机', '短期目标',
+  '长期目标', '外貌详情', '头衔', '职业', '年龄', '自述', '范例台词', '原则底线',
+];
+
 // 从本轮行动前的快照提取缺项。重 Roll 复用这份快照，不能读取已经结算的角色。
 type Row = Record<string, unknown>;
 // 与可写档案一一对应。头衔、排名只在明确授予时记录，不当作必缺资料。
