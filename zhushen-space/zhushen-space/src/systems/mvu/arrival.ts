@@ -38,10 +38,19 @@ export function planArrival(next: Data, input: string, narrative: string, repair
   const relaxed = isRelaxedMvu();
   const destination = relaxed ? '' : narrative.replace(/<(state|upstore|think|analysis|edit|updatevariable)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
   const region = /任务区域\s*[：:]\s*([\p{L}\p{N}_ -]{1,64})[·・]/u.exec(destination)?.[1]?.trim();
-  // 宽松模式不读正文里的任务区域。补写世界名时仍核对同轮明确更新的地点前缀，不能混入另一世界。
-  const checkPlace = !explicit || (relaxed && /[·・]/.test(place) &&
-    patch?.operations.some(op => op.op === 'replace' && op.path === '/世界/地点'));
-  if ((checkPlace && !place.replace('・', '·').startsWith(worldName + '·')) || (region && !sameWorld(region, worldName)) ||
+  const replaced = (path: string) => patch?.operations.some(op => op.op === 'replace' && op.path === path);
+  const checkPlace = !explicit || (relaxed && /[·・]/.test(place) && replaced('/世界/地点'));
+  const qualified = place.replace('・', '·').startsWith(worldName + '·');
+  // 时间写「世界·港城郊外车站 19:03」，地点可能从「港城郊外·西站」写起。
+  // 只认本轮提交的地点、时钟以及相同的主线起点，不从故事或上一轮的地址猜世界。
+  const district = place.split(/[·・]/, 1)[0].trim();
+  const localPlace = !qualified && fromTime === worldName && replaced('/世界/地点') && replaced('/世界/时间') &&
+    district.length >= 2 && !hub(district) && !/^(?:第?\d|第[一二三四五六七八九十]+[天日])/.test(district) &&
+    worldTime.slice(worldName.length + 1).trimStart().startsWith(district) &&
+    Array.isArray(next.新增任务) && next.新增任务.some(task =>
+      field(task, '类型') === '主线' && field(task, '开始时间') === worldTime);
+  if ((checkPlace && !qualified && !localPlace) ||
+      (region && !sameWorld(region, worldName) && !(localPlace && region === district)) ||
       (explicit && fromTime && !sameWorld(fromTime, worldName)))
     throw new MvuValidationError('MVU 入场失败：时间、地点和任务区域的世界名不一致。');
   if (!relaxed) {
@@ -66,6 +75,10 @@ export function planArrival(next: Data, input: string, narrative: string, repair
   if (active && !hub(active.name) && !sameWorld(active.name, worldName))
     throw new MvuValidationError('MVU 入场失败：世界记录中仍有其他活动世界，请核对当前世界。');
   checkTime('', worldTime);
+  if (localPlace) {
+    (next.世界 as Data).地点 = worldName + '·' + place;
+    repairs.push('已按主线开始时间补全入场地点的世界名「' + worldName + '」');
+  }
   if (declared === worldName) (next.世界 as Data).名称 = origin.worldName;
   repairs.push('已按 MVU 入场信息登记任务世界「' + worldName + '」');
   const calendar = field(next.杂项, '轮回历');

@@ -1,6 +1,6 @@
 import { cnNum, earlyMonthDay } from '../calendar';
 import { compareWorldTimes, parseWorldTime } from '../evoGuard';
-import { advanceClock, parseDurationMinutes } from '../gameClock';
+import { advanceClock, clockFormat, parseDurationMinutes, statusClockMinutes } from '../gameClock';
 import { boundedNumber } from './limits';
 import { isRelaxedMvu } from './relaxed';
 import { MvuValidationError } from './validation';
@@ -57,7 +57,7 @@ export function questStart(earliest: string, value: string) {
 }
 
 // 先按现有边界修正日期和钟点，再比较时序。自定义月名只在同月内按日序排序。
-function checkDeadline(start: string, end: string, label: string) {
+function checkDeadline(start: string, end: string, label: string, deferred: boolean) {
   if (!start) return;
   const world = (s: string) => {
     const head = /^([^·・]+)[·・]/.exec(s)?.[1].trim();
@@ -70,6 +70,23 @@ function checkDeadline(start: string, end: string, label: string) {
   };
   if (a && b && a !== b) fail('截止时间不能跨世界');
   const from = parseWorldTime(start), to = parseWorldTime(end);
+  // 仅接受独立的次日钟点、同一世界或原时地前缀，不能用「次日」覆盖另一条明确的日期。
+  const tomorrow = /(次日|翌日|明日|隔日)\s*(\d{2}:\d{2}(?::\d{2})?)$/.exec(end);
+  if (tomorrow && from.clockMin != null && to.clockMin != null && !/(?:次日|翌日|明日|隔日)/.test(start)) {
+    const anchor = clockFormat(start);
+    const prefix = end.slice(0, tomorrow.index).trim();
+    if (!prefix || prefix === anchor.replace(clock, '').trim() || prefix.replace(/[·・]$/, '') === a) {
+      const relative = end.slice(0, tomorrow.index) + tomorrow[0].replace('明日', '次日');
+      if (deferred) return relative;
+      const next = advanceClock(anchor, 1440);
+      if (next) return next.replace(clock, tomorrow[2]);
+      // 只有钟点或地名时可直接显示次日倒计时。自定义历法缺少月长表时退回锚定时长。
+      const minutes = 1440 + to.clockMin - from.clockMin;
+      const base = statusClockMinutes(anchor);
+      if (base != null && statusClockMinutes(relative) === base + minutes) return relative;
+      return addMinutes(anchor, minutes);
+    }
+  }
   const named = (s: string) => /([^\d\s·・]+月)\s*(\d{1,2})[日号]/.exec(s);
   const oldDay = named(start), nextDay = named(end);
   const order = compareWorldTimes(start, end);
@@ -97,7 +114,7 @@ export function questDeadline(start: string, value: string, label: string, repai
   } else {
     end = normalizeMvuTime(value);
     if (/^\d{1,2}[:：]\d{2}$/.test(end) && clock.test(start)) end = start.replace(clock, end);
-    checkDeadline(start, end, label);
+    end = checkDeadline(start, end, label, deferred) ?? end;
   }
   if (end !== value) repairs?.push(label + '时限「' + value + '」已转换为「' + end + '」');
   return end;

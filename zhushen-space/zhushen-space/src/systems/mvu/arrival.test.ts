@@ -6,6 +6,7 @@ import { useItems } from '../../store/itemStore';
 import { useWorldRecord } from '../../store/worldRecordStore';
 import { usePlayer } from '../../store/playerStore';
 import { useCharacters } from '../../store/characterStore';
+import { questDeadlineText } from '../questRings';
 import { TurnSettlement } from '../turnSettlement';
 import { runStateTransaction } from '../stateTransaction';
 import { previewLocalRepair } from './localRepair';
@@ -45,6 +46,46 @@ const row = { id: 6, role: 'assistant' as const, content: story,
   mvu: { pending: 'MVU 任务更新失败：乐园或无世界时不可新建任务', code: code(ops), separate: true } };
 const attempt = { row, turn: 2, input };
 const plan = (prose = story, action = input, list: object[] = ops) => prepareMvuSettlement(prose, { update: code(list) }, action);
+
+const landingTime = '雾海1·港城郊外车站 19:03';
+const localPlace = '港城郊外·西站（一楼储藏室）';
+const landing = (place = localPlace, start = landingTime) => [
+  { op: 'replace', path: '/世界/时间', value: landingTime },
+  { op: 'replace', path: '/世界/地点', value: place },
+  { op: 'replace', path: '/世界/天气', value: '暴雨' },
+  { op: 'insert', path: '/任务/进站', value: { 名称: '进站', 描述: '找到站长', 类型: '主线',
+    开始时间: start, 截止时间: '雾海1·港城郊外车站 次日01:00', 分环: [{ 目标: '找到站长' }] } },
+  ops[4],
+];
+
+it.each([true, false])('时钟与主线共同标明当地地名，可补全地点的世界名，宽松=%s', relaxed => {
+  const update = code(landing());
+  const result = prepareMvuSettlement('传送成功。任务区域：港城郊外·西站。叶青在等你。', { update },
+    '进入雾海1', [], { relaxed, lenient: relaxed });
+  expect(result.issues ?? []).toEqual([]);
+  expect(result.repairs?.join()).toContain('补全入场地点的世界名');
+  expect(useMisc.getState().worldName).toBe('轮回乐园');
+  runStateTransaction('抵达车站', () => new TurnSettlement(2).apply('叶青在等你。', 'narrative', { mvu: result }));
+  expect(useMisc.getState()).toMatchObject({ worldName: '雾海1', worldTime: landingTime,
+    tasks: [{ worldName: '雾海1', name: '进站', currentRing: 1 }] });
+  expect(usePlayer.getState().profile.location).toBe('雾海1·' + localPlace);
+  expect(useNpc.getState().npcs.C3.worldName).toBe('雾海1');
+  expect(questDeadlineText(landingTime, useMisc.getState().tasks[0].endTime)).toContain('剩5时57分');
+});
+
+it('地名缺少本轮主线时刻佐证、区域冲突、旧地点或传送失败不能补写入场', () => {
+  usePlayer.getState().setProfile({ location: localPlace });
+  const check = (ops: object[], text = '传送成功。') =>
+    prepareMvuSettlement(text, { update: code(ops) }, '进入雾海1', [], { strict: true }).plan.pending;
+  for (const list of [landing('异界·西站'), landing(localPlace, ''), landing(localPlace, '雾海1·港城郊外车站 18:59'),
+    landing().filter(op => op.path !== '/世界/地点')]) {
+    expect(check(list)).toContain('世界名不一致');
+  }
+  expect(check(landing(), '任务区域：异界·西站')).toContain('世界名不一致');
+  expect(check(landing(), '传送失败。')).toContain('未确认进入');
+  expect(useMisc.getState()).toMatchObject({ worldName: '轮回乐园', tasks: [] });
+  expect(usePlayer.getState().profile.location).toBe(localPlace);
+});
 
 it.each(['', '轮回乐园'])('从「%s」直接入场的旧失败楼层可本地预览，主线和土著归属同一世界', worldName => {
   useMisc.setState({ worldName });
