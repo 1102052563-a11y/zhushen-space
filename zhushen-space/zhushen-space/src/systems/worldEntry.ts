@@ -33,15 +33,24 @@ export interface EntryQuests {
   profTasks?: { name: string; desc?: string; reward?: string }[];
 }
 
-export function buildWorldviewInjection(): { role: 'system'; content: string }[] {
+export function buildWorldviewInjection(mvu = false): { role: 'system'; content: string }[] {
   try {
     const rec = useWorldRecord.getState().getActive();
-    if (!rec || isHomeWorld(useMisc.getState().worldName || '')) return [];
+    const { worldName, settings } = useMisc.getState();
+    if (!rec || isHomeWorld(worldName) || (mvu && !sameWorld(rec.name, worldName))) return [];
     const parts: string[] = [];
     const wvText = rec.worldviewText ?? (rec.worldview ? formatWorldviewForInjection(rec.worldview) : '');   // 手动编辑覆盖优先
     if (wvText.trim()) parts.push('<本世界·世界观骨架（就近·最高优先·据此演绎本世界的剧情走向/势力/人物；剧情走向是骨架非剧本，勿替玩家决定）>\n' + wvText);
     const correction = entryCorrections(rec.cardSnapshot, rec.entryChanges);
     if (wvText.trim() && correction && rec.worldviewText == null) parts.push(correction);
+    // 仅供正文编排。入场消息、世界志展示和任务栏都不能提前公布隐秘委托。
+    if (mvu && settings.questInjectEnabled !== false && rec.worldviewText == null) {
+      const seeds = rec.worldview?.任务预埋;
+      const hooks = Array.isArray(seeds) ? seeds.filter(s => s?.名称 && !rec.entryChanges?.includes(
+        s.类型 === '主线' ? 'mainMission' : 'sideMission',
+      )).slice(0, 8).map(s => [s.类型, s.名称, s.评级线索].filter(Boolean).join(' · ').slice(0, 180)) : [];
+      if (hooks.length) parts.push('任务预埋（仅供构思，以本次入场和现有任务为准。未触发不公开、不登记，不重发已结束的任务）\n' + hooks.join('\n'));
+    }
     const anchorText = rec.inheritAnchorsText ?? (rec.inheritAnchors ? formatInheritAnchors(rec.inheritAnchors) : '');
     if (anchorText.trim()) parts.push('<本世界·上次进度（继承·主角曾来过此世界！据此续写，勿当作首次进入、勿推翻这些既成事实）>\n' + anchorText);
     if (!parts.length) return [];

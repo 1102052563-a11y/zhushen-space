@@ -50,6 +50,9 @@ export interface MiscTask {
   miscAdvanceTurn?: number; // 重试不能再次推进同一任务
   // ── 多环任务线（v2，全部可选；老存档无这些字段=单环扁平任务，按支线处理）──
   kind?: '主线' | '支线';   // 任务线类型；缺省/未标=支线。主线每世界通常仅一条 active
+  hiddenQuest?: boolean;   // 已揭示的隐藏任务，结算归入支线
+  mvuChain?: boolean;      // 新建或明确续接的 MVU 多环主线，不能用整条成功跳过中间环
+  awaitingNextRing?: boolean; // 已验收公开末环，但明确还需下环，不计整条完成
   rings?: QuestRing[];      // 环路线图（多环任务才有；单环任务可不设）
   currentRing?: number;     // 当前 active 环的 idx（非数组下标）
   receivedGoods?: { name:string; qty:number }[]; // 归档后经背包变动核实的实物交付

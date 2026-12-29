@@ -4,16 +4,19 @@ import { questDeadline, questStart, questTimeRule } from './questTime';
 import { isTerminalTaskStatus } from '../questGuard';
 import { alignNewQuestRings, currentQuestRing, questRings, ringState } from '../questRings';
 import { boundedNumber } from './limits';
-import { isRelaxedMvu } from './relaxed';
+import { isRelaxedMvu, withRelaxedMvu } from './relaxed';
 import { isHomeWorld, sameWorld } from '../worldScope';
 import { MvuValidationError } from './validation';
+import { mvuQuestGuide, seedMainRoute } from './questGuide';
+import { acceptedQuest } from './questReceipts';
+import { confirmsHandoff, hiddenQuestType, mandatoryCleared, markMainChain, oldFirstRing, pendingHandoff, questNameKey as key, sideQuestNames } from './questChain';
 
 type Data = Record<string, unknown>;
 type State = ReturnType<typeof useMisc.getState>;
 type Apply = () => void;
 // 进度和分环总结会承接前几楼的线索，和装备长效果文本使用相同的容量。
 const progressLimit = 4096;
-const writable = ['进度', '状态', '评级', '完成本环', '本环评级', '本环总结', '证据', '后续达成'];
+const writable = ['进度', '状态', '评级', '完成本环', '本环评级', '本环总结', '证据', '后续达成', '下一环', '接取可选环'];
 // 空任务表也属于生成时所在世界。仅保存这一轮的来源，不向模型暴露内部边界戳。
 const origins = new WeakMap<object, { world: string; boundary: number }>();
 function check(ok: unknown, why: string): asserts ok {
@@ -57,7 +60,6 @@ function same(expected: unknown, value: unknown) {
 
 const hidden = /[\p{Cc}\p{Cf}\u2028\u2029<>]/gu;
 const visible = (s?: string) => String(s ?? '').replace(hidden, ' ');
-const key = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 function text(value: unknown, field: string, limit: number, optional = false): string {
   if (optional && (value === undefined || value === '')) return '';
   check(typeof value === 'string' && value.trim() && value.length <= limit && visible(value) === value &&
@@ -67,13 +69,18 @@ function text(value: unknown, field: string, limit: number, optional = false): s
 }
 
 function view(t: MiscTask) {
+  const rings = questRings(t);
+  const offer = t.mvuChain && isMainQuest(t) && !t.prof && !t.awaitingNextRing && mandatoryCleared(rings) &&
+    !rings.some(r => r.status === 'active') && rings.some(r => r.optional && r.status === 'planned');
   return {
     ...(t.refinement ? { _补充说明: visible(t.refinement) } : {}),
-    名称: visible(t.name), 类型: t.kind || '支线', 描述: visible(t.desc),
+    名称: visible(t.name), 类型: t.hiddenQuest ? '隐藏' : t.kind || '支线', 描述: visible(t.desc),
     奖励: visible(t.reward), 惩罚: visible(t.penalty), 开始时间: visible(t.startTime), 截止时间: visible(t.endTime),
     终局: visible(t.finale), 当前环: currentQuestRing(t)?.idx ?? 0,
+    ...(offer ? { 接取可选环: false } : isMainQuest(t) && !t.locked && !t.prof
+      ? { 下一环: null, ...(t.awaitingNextRing ? { _待续: true } : {}) } : {}),
     _世界: visible(t.worldName), _职业任务: !!t.prof, _锁定: !!t.locked, _建档时间: t.addedAt ?? 0,
-    分环: questRings(t).map(r => ({
+    分环: rings.map(r => ({
       序号: r.idx, 目标: visible(r.goal), 状态: r.status, 可选: !!r.optional,
       提示: visible(r.hint), 奖励: visible(r.reward), 惩罚: visible(r.penalty),
       开始时间: visible(r.startTime), 截止时间: visible(r.endTime), 总结: visible(r.summary), 评级: visible(r.rating),
@@ -91,7 +98,7 @@ const localMain = (t: MiscTask) => !!t.worldName && isMainQuest(t);
 
 // 常规状态识别会命中“第一环已完成”等局部进度。MVU 只把整条任务的终态交给归档。
 function taskStatus(value: string, patch: Partial<MiscTask>, repairs?: string[]) {
-  if (!isTerminalTaskStatus(value) || /^(?:(?:主线|支线|紧急)?任务)?(?:已经?)?(?:完成|达成|成功|失败|放弃|结束|取消|作废)[。！!]?$/.test(value)) return value;
+  if (!isTerminalTaskStatus(value) || /^(?:(?:主线|支线|紧急|隐藏)?任务)?(?:已经?)?(?:完成|达成|成功|失败|放弃|结束|取消|作废)[。！!]?$/.test(value)) return value;
   patch.progress ||= value;
   repairs?.push('状态「' + value + '」未明确整条任务结束，保留为进度');
   return '进行中';
@@ -100,6 +107,7 @@ function taskStatus(value: string, patch: Partial<MiscTask>, repairs?: string[])
 // 只拦截正文点名本任务且明确否定的公告。旧回复的证据、正文用词和格式均非必需。
 function denied(task: MiscTask, story: string, ending = false) {
   if (isRelaxedMvu()) return false;
+  if (!ending && !isMainQuest(task) && acceptedQuest(story, task.name)) return false;
   const labels = [task.name, task.desc].filter(Boolean);
   const line = story.split(/[。！？!?；;]/).reverse().find(s => labels.some(name => s.includes(name)));
   if (!line) return false;
@@ -138,21 +146,47 @@ export function questRules(guarded: boolean, needMain: boolean) {
       : '      - 玩家开启任务结构保护，仅更新进度、状态、评级和分环达成情况。',
     '      - 整条结束时将状态写已完成、已失败或已放弃，可附评级。记录奖励不等于实际到账，不重复发奖。',
     '      - insert /任务/任务名 每次登记一个对象，编号由前端分配。乐园或尚无任务世界时登记为跨世界任务。类型默认支线，紧急任务按支线记录。首环自动激活。',
-    '      - 任务必填名称、描述。可附类型（主线或支线）、奖励、惩罚、开始时间、截止时间、终局、进度、状态、评级和分环。' + questRingExample + '每环必填目标，可附提示、奖励、惩罚、开始时间、截止时间和可选（布尔值）。',
-    '      - 通常只在任务顶层写进度。接取当天已完成首环并转入下一环时，总进度写“第一环已完成，进入第二环”，首环进度填“已完成，具体成果”。',
-    ...(needMain ? ['      - 若已发布主线，优先记录具体目标、终局和已公开的分环。'] : []),
+    '      - 任务必填名称、描述。可附类型（主线、支线、隐藏）、奖励、惩罚、开始时间、截止时间、终局、进度、状态、评级和分环。' + questRingExample + '每环必填目标，可附提示、奖励、惩罚、开始时间、截止时间和可选（布尔值）。',
+    '      - 接取当天已完成首环并转入下一环时，总进度写“第一环已完成，进入第二环”，首环进度填“已完成，具体成果”。',
     '      - ' + questTimeRule + '文本用安全单行。',
+    ...mvuQuestGuide(needMain),
+    '      - 末尾可选环由玩家选择。必选环验收后尚未决定时只完成本环，暂不写整条已完成。表内出现接取可选环时，玩家明确接受才 replace /任务/T_编号/接取可选环 为 true，之后另行验收。若选择见好就收，写整条已完成。',
   ].join('\n');
 }
 
+// 新公开目标是一次性的提交字段，不能直接替换历史路线。续接扁平旧档时保留原目标作为第一环。
+function extendQuest(t: MiscTask, rings: QuestRing[], extra: unknown, now: string, repairs?: string[]) {
+  if (extra == null) return;
+  const row = record(extra, ['目标'], ['序号','奖励','惩罚','开始时间','截止时间','可选','提示']);
+  const goal = text(row.目标, '下一环目标', 160);
+  const tail = rings.at(-1) ?? oldFirstRing(t);
+  if ((rings.length ? rings : [tail]).some(r => key(r.goal) === key(goal))) return;
+  if (rings.some(r => r !== tail && openRing(r))) {
+    repairs?.push(t.id + ' 已有待开启环，保留原来的后续目标');
+    return;
+  }
+  check(row.序号 === undefined || row.序号 === tail.idx + 1, '新公开的分环序号须连续');
+  const ring = create({ 名称: '本环后续', 描述: goal, 分环: [{ ...row, 序号: 1 }] }, t.id, now, repairs).rings![0];
+  if (!rings.length) rings.push(tail);
+  rings.push({ ...ring, idx: tail.idx + 1, status: openRing(tail) ? 'planned' : 'active' });
+  repairs?.push(t.id + ' 已接续第' + (tail.idx + 1) + '环，沿用原编号和已完成的环');
+}
+
 // 证据仅兼容旧回复，不再参与任务判定或写回存档。
-function update(t: MiscTask, value: unknown, narrative: string, repairs?: string[], now = ''): Apply | undefined {
+function update(t: MiscTask, value: unknown, narrative: string, repairs?: string[], now = '') {
   const old = view(t);
   const row = { ...record(value, Object.keys(old)) };
   const unlocked = useMisc.getState().settings.questGuardLock === false && !t.locked && !t.prof;
   const meta: Partial<MiscTask> = {};
   const rings = questRings(t);
-  const current = rings.find(r => r.status === 'active') ?? rings.find(r => r.status === 'planned');
+  const offer = '接取可选环' in old;
+  let current = rings.find(r => r.status === 'active') ?? (offer ? undefined : rings.find(r => r.status === 'planned'));
+  const progress = row.进度 !== old.进度 && typeof row.进度 === 'string' ? row.进度 : '';
+  if (row.完成本环 === false && isMainQuest(t) && !t.prof && !t.locked &&
+      confirmsHandoff(current?.idx ?? 1, progress, typeof row.本环总结 === 'string' ? row.本环总结 : '')) {
+    row.完成本环 = true;
+    repairs?.push(t.id + ' 已按本轮连续交接及验收结果补记完成本环');
+  }
   if (current && row.完成本环 === true && isRelaxedMvu()) {
     const index = rings.indexOf(current);
     const proposed = rows(row.分环, rings.length + 1).slice();
@@ -164,16 +198,34 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
       proposed[index] = { ...turn, 状态: old.分环[index].状态, 总结: old.分环[index].总结, 评级: old.分环[index].评级 };
       repairs?.push(t.id + ' 本环重复的完成标记已合并，只推进一次');
     }
+    // 同一次交接可能还会把紧邻的计划环标为 active。只消除状态回显，仍逐项校验目标、编号、奖惩和时限。
+    const following = rings[index + 1];
+    if (following?.status === 'planned' && following.idx === current.idx + 1) {
+      const planned = record(proposed[index + 1], Object.keys(old.分环[index + 1]));
+      if (typeof planned.状态 === 'string' && ringState(planned.状态) === 'active') {
+        proposed[index + 1] = { ...planned, 状态: old.分环[index + 1].状态 };
+        repairs?.push(t.id + ' 已合并下一环的激活标记，按原计划推进');
+      }
+      // 已有后环时，模型可能另用“下一环”复述同一目标。此处不以新措辞改写原定路线。
+      if (row.下一环 != null) {
+        row.下一环 = null;
+        repairs?.push(t.id + ' 下一环已有计划，保留既定目标');
+      }
+    }
     if (proposed.length > rings.length && index === rings.length - 1 && !isTerminalTaskStatus(String(row.状态))) {
       const extra = record(proposed.pop(), ['目标'], ['序号','状态','奖励','惩罚','开始时间','截止时间','可选','提示']);
       check(extra.序号 === undefined || extra.序号 === current.idx + 1, '新公开的分环序号须连续');
+      if (row.下一环 != null) {
+        const handoff = record(row.下一环, ['目标'], ['序号','奖励','惩罚','开始时间','截止时间','可选','提示']);
+        check(handoff.目标 === extra.目标, '两处下一环目标不一致');
+      }
       const ring = create({ 名称: '本环后续', 描述: extra.目标, 分环: [{ ...extra, 序号: 1 }] }, t.id, now, repairs).rings![0];
       if (!t.locked && !t.prof) {
         rings.push({ ...ring, idx: current.idx + 1, status: 'planned' });
         repairs?.push(t.id + ' 已按顺序录入新公开的第' + (current.idx + 1) + '环，原有分环不变');
       } else repairs?.push(t.id + ' 任务链已锁定，未追加分环，请核对最新进度');
     }
-    if (row.当前环 === current.idx + 1 && (rings.some(r => r.idx === row.当前环) || t.locked || t.prof))
+    if (row.当前环 === current.idx + 1 && (rings.some(r => r.idx === row.当前环) || row.下一环 != null || t.locked || t.prof))
       row.当前环 = old.当前环;
     row.分环 = proposed;
   }
@@ -189,8 +241,10 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
       if (field === '开始时间') { meta.startTime = questStart(t.startTime, text(val, '开始时间', 64)); continue; }
       if (field === '截止时间') { meta.endTime = text(val, '截止时间', 64, true); continue; }
       if (field === '类型') {
-        check(val === '主线' || val === '支线', '任务类型无效');
-        meta.kind = val;
+        const hidden = hiddenQuestType(val);
+        check(val === '主线' || val === '支线' || hidden, '任务类型无效');
+        meta.kind = val === '主线' ? '主线' : '支线';
+        meta.hiddenQuest = hidden;
         continue;
       }
     }
@@ -205,13 +259,46 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
   const patch: Partial<MiscTask> = { ...meta };
   if (row.进度 !== old.进度) patch.progress = text(row.进度, '进度', progressLimit, true);
   if (row.评级 !== old.评级) patch.rating = text(row.评级, '评级', 64, true);
-  const status = row.状态 !== old.状态 ? taskStatus(text(row.状态, '状态', 64), patch, repairs) : '';
-  const settle = !!status && isTerminalTaskStatus(status);
-  if (status && !settle) patch.status = status;
+  let status = row.状态 !== old.状态 ? taskStatus(text(row.状态, '状态', 64), patch, repairs) : '';
   check(typeof row.完成本环 === 'boolean', '完成本环必须是布尔值');
   const completed = new Map<number, Partial<QuestRing>>();
   const summary = text(row.本环总结, '本环总结', progressLimit, true);
   const rating = text(row.本环评级, '本环评级', 64, true);
+  const main = isMainQuest(t) && !t.prof && !t.locked;
+  const oldCount = old.分环.length;
+  if (main && (!isTerminalTaskStatus(status) || success(status))) {
+    extendQuest(t, rings, row.下一环, now, repairs);
+    if (!oldCount && row.完成本环 && !rings.length && pendingHandoff(progress, 1)) rings.push(oldFirstRing(t));
+    if (rings.length > oldCount) {
+      if (!oldCount) current = rings[0];
+      patch.rings = rings;
+      patch.currentRing = current?.idx ?? rings.at(-1)?.idx;
+      if (rings.length > 1) patch.mvuChain = true;
+      if (t.awaitingNextRing) patch.awaitingNextRing = false;
+    }
+  }
+  const chain = isMainQuest(t) && !t.prof && (t.mvuChain || patch.mvuChain);
+  const waiting = main && current && current === rings.at(-1) && pendingHandoff(progress, current.idx);
+  // 不能把提前发出的整条成功当成未做的后续环已达成。保留本轮真实成果，允许最后必选环直接结案。
+  if (success(status) && (waiting || (main && t.awaitingNextRing) ||
+      (chain && rings.some(r => !r.optional && openRing(r) && r !== current)))) {
+    status = '进行中';
+    delete patch.rating;
+    repairs?.push(t.id + ' 主线后续尚未完成，保留本轮进度，不提前归档');
+  }
+  const settle = !!status && isTerminalTaskStatus(status);
+  if (status && !settle) patch.status = status;
+  if (offer && !settle) {
+    check(typeof row.接取可选环 === 'boolean', '接取可选环必须是布尔值');
+    // 抉择点没有当前环，重复验收及预告均不能代替接单。接单也不能在同一笔中完成新环。
+    if (row.接取可选环) {
+      const choice = rings.find(r => r.optional && r.status === 'planned')!;
+      patch.rings = rings.map(r => r === choice ? { ...r, status: 'active' } : r);
+      patch.currentRing = choice.idx;
+      if (!t.locked) patch.desc = choice.goal;
+    }
+    return Object.keys(patch).length ? { patch, terminal: undefined } : undefined;
+  }
   // 最后只剩一个必选环时，整条明确完成也应归档该环，避免历史中还挂着 active。
   const finish = success(status);
   if (finish) check(!denied(t, narrative, true), t.name + ' 正文明确未完成');
@@ -227,7 +314,7 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
   for (const raw of rows(row.后续达成, Number.MAX_SAFE_INTEGER)) {
     const r = record(raw, ['序号'], ['总结', '评级', '证据']);
     const target = rings.find(ring => ring.idx === r.序号);
-    if (!target || !openRing(target) || completed.has(target.idx)) {
+    if (!target || !openRing(target) || completed.has(target.idx) || (chain && target !== current)) {
       repairs?.push(t.id + ' 已跳过不存在、已结束或重复的后续环，保留其他任务变化');
       continue;
     }
@@ -241,16 +328,21 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
     check(!required || !finish, t.id + ' 仍有必选环未达成，不能按已完成归档');
     if (required) check(![...completed.keys()].some(idx => idx > required.idx), t.id + ' 不可跨过未达成的必选环');
   }
-  if (completed.size || (finish && rings.some(openRing))) {
-    const next = !settle && rings.find(r => openRing(r) && !completed.has(r.idx));
+  if (completed.size || (finish && rings.some(openRing)) || (!current && patch.rings?.length)) {
+    const candidate = !settle && rings.find(r => openRing(r) && !completed.has(r.idx));
+    const pause = chain && candidate && candidate.optional && rings.some(r => !r.optional) &&
+      rings.every(r => r.optional || completed.has(r.idx) || r.status === 'done' || r.status === 'skipped');
+    const next = !pause && candidate;
     patch.rings = (patch.rings ?? rings).map((r): QuestRing => {
       if (completed.has(r.idx)) return { ...r, status: 'done', ...completed.get(r.idx) };
       // 原生宽松以整条任务的明确终态为准，未单列的必选环随之关闭，不改旧环或补发奖励。
       if (finish && openRing(r)) return { ...r, status: r.optional ? 'skipped' : 'done' };
+      if (pause && r.optional && r.status === 'active') return { ...r, status: 'planned' };
       if (next && r.idx === next.idx) return { ...r, status: 'active' };
       return r;
     });
     patch.currentRing = next ? next.idx : undefined;
+    if (!settle && !next && waiting) patch.awaitingNextRing = true;
     if (next) {
       if (!t.locked && current !== next) {
         patch.desc ??= next.goal;
@@ -259,13 +351,25 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
       }
     }
   }
-  if (!Object.keys(patch).length && !settle) return;
-  return () => {
-    const store = useMisc.getState();
-    if (t.locked) store.updateTask(t.id, patch);
-    else store.editTask(t.id, patch);
-    if (settle) store.settleTask(t.id, status);
-  };
+  if (Object.keys(patch).length || settle) return { patch, terminal: settle ? status : undefined };
+}
+
+// 原生模式仍按原始字段直写。只有新的主线交接指令走相同的分环计算，不能让补录目标顺手完成下一环。
+export function nativeQuestStep(task: MiscTask, data: Data, now: string) {
+  if (!isMainQuest(task) || task.locked && !task.mvuChain || task.prof) return;
+  const old = view(task);
+  const progress = typeof data.进度 === 'string' && data.进度 !== old.进度 ? data.进度 : '';
+  const handoff = confirmsHandoff(old.当前环 || 1, progress, String(data.本环总结 ?? ''));
+  if (data.下一环 == null && !handoff && !pendingHandoff(progress, old.当前环 || 1) &&
+      !task.awaitingNextRing && !task.mvuChain) return;
+  const row: Data = { ...old };
+  for (const key of writable) if (Object.hasOwn(data, key)) row[key] = data[key];
+  if (Array.isArray(data.分环) && data.分环.length > old.分环.length && row.完成本环 === true) row.分环 = data.分环;
+  const change = withRelaxedMvu(true, () => update(task, row, '', undefined, now));
+  if (change) return { rating: task.rating, ...change.patch, status: change.terminal || change.patch.status || task.status };
+  if ('接取可选环' in old) return {};
+  // 新链已拒绝跳过当前环的请求，不能再交给原生的旧分环写入路径执行一次。
+  if (task.mvuChain && Array.isArray(data.后续达成) && data.后续达成.length) return {};
 }
 
 function reward(value: unknown) {
@@ -274,11 +378,13 @@ function reward(value: unknown) {
 }
 
 function create(value: unknown, id: string, now: string, repairs?: string[]): MiscTask {
-  const row = record(value, ['名称', '描述'], ['证据', '类型', '终局', '奖励', '惩罚', '开始时间', '截止时间', '分环', '进度', '状态', '评级']);
+  const row = record(value, ['名称', '描述'], ['证据', '类型', '终局', '奖励', '惩罚', '开始时间', '截止时间', '分环', '进度', '状态', '评级',
+    ...(isRelaxedMvu() ? ['提示'] : [])]);
   const name = text(row.名称, '名称', 64), desc = text(row.描述, '描述', 320);
   check(!/^[【\[]职业(?:任务)?[】\]]/.test(name), '职业任务只能通过世界卡建立');
-  const kind = row.类型 === '紧急' || row.类型 === '紧急任务' ? '支线' : row.类型 ?? '支线';
-  check(kind === '主线' || kind === '支线', '任务类型只能是主线或支线');
+  const hidden = hiddenQuestType(row.类型);
+  const kind = hidden || row.类型 === '紧急' || row.类型 === '紧急任务' ? '支线' : row.类型 ?? '支线';
+  check(kind === '主线' || kind === '支线', '任务类型只能是主线、支线或隐藏');
   const finale = text(row.终局, '终局', 160, true);
   const listed = row.分环 === undefined ? [] : rows(row.分环, Number.MAX_SAFE_INTEGER);
   const declared = text(row.开始时间, '开始时间', 64, true);
@@ -304,15 +410,24 @@ function create(value: unknown, id: string, now: string, repairs?: string[]): Mi
       hint: text(r.提示, '分环提示', 320, true) || undefined, startTime: ringStart ? from : undefined, endTime: ringEnd || undefined,
       reward: reward(r.奖励) || undefined, penalty: text(r.惩罚, '惩罚', 160, true) || undefined };
   });
+  if (row.提示 !== undefined) {
+    const hint = text(row.提示, '任务提示', 320, true);
+    if (hint && rings[0] && !rings[0].hint) rings[0].hint = hint;
+  }
   const state = { progress: text(row.进度, '进度', progressLimit, true) };
-  const status = taskStatus(text(row.状态, '状态', 64, true), state, repairs) || '进行中';
+  let status = taskStatus(text(row.状态, '状态', 64, true), state, repairs) || '进行中';
   const { progress } = state;
+  if (kind === '主线' && success(status) && (rings.filter(r => !r.optional).length > 1 || pendingHandoff(progress, 1))) {
+    status = '进行中';
+    repairs?.push(id + ' 新主线尚有后续，已保留路线和实际交接记录');
+  }
   if (success(status)) for (const ring of rings) ring.status = ring.optional ? 'skipped' : 'done';
   if (!isTerminalTaskStatus(status) && !listed.some(r => Object.hasOwn(r as Data, '状态'))) {
     alignNewQuestRings(rings, progress);
   }
   return {
     id, name, desc, kind, status, rating: text(row.评级, '评级', 64, true) || undefined, startTime, endTime, addedAt: 0, ...(progress ? { progress } : {}),
+    ...(hidden ? { hiddenQuest: true } : {}),
     reward: reward(row.奖励) || rings[0]?.reward || '',
     penalty: text(row.惩罚, '惩罚', 160, true) || rings[0]?.penalty || '',
     ...(finale ? {finale} : {}), ...(rings.length ? {rings,currentRing:rings.find(r => r.status === 'active')?.idx ?? 1} : {}),
@@ -342,6 +457,7 @@ export function planQuests(before: Data, after: Data, narrative: string,
   const previous = entry ? [] : inVisit(m);
   const present = m.tasks.filter(t => local(t, m.worldName) && t.frozenAt == null && !t.frozenByRecord);
   const names = new Set([...present, ...previous].map(t => key(t.name)));
+  const sides = sideQuestNames(m.worldName, m.lastWorldSettleAt, present, previous);
   let main = canCreate(m.worldName) && [...present, ...previous].some(localMain);
   function reserveMain() {
     if (isRelaxedMvu()) return;
@@ -352,8 +468,13 @@ export function planQuests(before: Data, after: Data, narrative: string,
     const task = available.find(t => t.id === id);
     check(task && all.filter(t => t.id === id).length === 1, '任务已结算、编号冲突或不属于当前世界');
     same(view(task), base[id]);
-    const apply = update(task, next[id], narrative, repairs, projectedTime || m.worldTime);
-    if (apply) steps.push(apply);
+    const change = update(task, next[id], narrative, repairs, projectedTime || m.worldTime);
+    if (change) steps.push(() => {
+      const store = useMisc.getState();
+      if (task.locked) store.updateTask(id, change.patch);
+      else store.editTask(id, change.patch);
+      if (change.terminal) store.settleTask(id, change.terminal);
+    });
     const row = next[id] as Data;
     if (m.settings.questGuardLock === false && !task.locked && !task.prof && local(task, m.worldName)) {
       if (task.worldName && row.类型 === '主线' && !isMainQuest(task)) reserveMain();
@@ -397,8 +518,10 @@ export function planQuests(before: Data, after: Data, narrative: string,
             hint: first.hint || task.name, penalty: first.penalty || task.penalty };
           steps.push(() => {
             const store = useMisc.getState(), current = store.tasks.find(t => t.id === parent.id);
+            if (current?.rings?.at(-1)?.goal === ring.goal && current.rings.length >= ring.idx) return;
             check(current && !current.locked && current.rings && !current.rings.some(openRing), '主线进度已变化，无法追加下一环');
-            store.editTask(parent.id, { rings: [...current.rings, ring], currentRing: ring.idx });
+            store.editTask(parent.id, { rings: [...current.rings, ring], currentRing: ring.idx,
+              mvuChain: true, awaitingNextRing: false, desc: ring.goal });
           });
           repairs?.push(parent.id + ' 将「' + task.name + '」接在当前主线第' + ring.idx + '环，未重复建档');
           return;
@@ -406,15 +529,22 @@ export function planQuests(before: Data, after: Data, narrative: string,
       }
       if (isMainQuest(task)) reserveMain();
       const name = key(task.name);
+      if (!isMainQuest(task) && isRelaxedMvu() && sides.has(name)) {
+        repairs?.push('本次旅程已登记「' + task.name + '」，不重复触发');
+        return;
+      }
       check(!names.has(name), '不能重复创建已有任务，请沿用原编号');
       names.add(name);
+      if (!isMainQuest(task)) sides.add(name);
+      const seeded = seedMainRoute(task, m.worldName);
+      markMainChain(seeded);
       steps.push(() => {
         // MVU 已经按字段构造新任务。跳过常规演化的主线降级和按阶位删改奖励。
         useMisc.setState(live => ({ tasks: [...live.tasks, {
-          ...task, addedAt: Math.max(Date.now(), (live.lastWorldSettleAt || 0) + 1),
+          ...seeded, addedAt: Math.max(Date.now(), (live.lastWorldSettleAt || 0) + 1),
           worldName: canCreate(m.worldName) ? m.worldName : undefined,
         }] }));
-        if (isTerminalTaskStatus(task.status)) useMisc.getState().settleTask(task.id, task.status);
+        if (isTerminalTaskStatus(seeded.status)) useMisc.getState().settleTask(seeded.id, seeded.status);
       });
     });
   }

@@ -48,6 +48,7 @@ function visitFilter(world: string, boundary: number) {
 }
 
 function forcedDone(task: MiscTask): boolean {
+  if (task.awaitingNextRing) return false;
   const rings = questRings(task);
   const forced = rings.filter(r => !r.optional);
   return forced.length > 0 && forced.every(r => r.status === 'done' || r.status === 'skipped');

@@ -36,12 +36,24 @@ afterEach(() => {
 });
 
 describe('MVU 完整背包', () => {
+  it('宽松模式接收任务凭证的来源别名，严格模式和冲突来源仍拒绝', () => {
+    const badge = { 名称: '检修签认条', 类型: '重要物品', 品级: '白色', 数量: 1, 效果: '检修授权', 来源: '查验台' };
+    const grant = (value: object, relaxed: boolean) => prepareMvuSettlement('查验台签发检修签认条。',
+      { update: reply([{ op: 'insert', path: '/物品/-', value }]) }, '', [], { relaxed });
+    expect(grant(badge, false).issues).toBeDefined();
+    expect(grant({ ...badge, 获得途径: '码头' }, true).issues).toBeDefined();
+    const result = grant(badge, true);
+    expect(result.issues).toBeUndefined();
+    runStateTransaction('领取检修签认条', result.apply!);
+    expect(items()[1]).toMatchObject({ name: badge.名称, acquisition: badge.来源 });
+  });
+
   it('宽松模式只给新领普通凭证补白色，保留模型原文、来源和只读列修正记录', () => {
     const badge = {
       名称: '第三检疫区·临时检疫铜牌', 类型: '重要物品', 细分类型: '临时检疫铜牌', 数量: 1,
       效果: '港务督查署核发的铜牌，供客栈验牌和哨卡核验编号', 外观: '黄铜钢印', 简介: '仅限本人随身携带',
       获得途径: '苦水巷检疫分站文书核发', 标签: ['铜牌', '检疫', '宵禁', '凭证'],
-      已装备: false, 已锁定: false, _已收纳: false, 条件加成: false, _镶嵌孔: 0, _有图片: false, 数值: {},
+      已装备: false, 已锁定: false, _已收纳: false, 条件加成: false, _镶嵌孔: 0, _有图片: false, _加入时间: 8, 数值: {},
     };
     const source = { update: reply([{ op: 'insert', path: '/物品/-', value: badge }]) };
     const text = '文书把第三检疫区·临时检疫铜牌递给你。';
@@ -50,6 +62,7 @@ describe('MVU 完整背包', () => {
     expect(result.repairs?.join('')).toMatch(/略过重复字段.*临时检疫铜牌.*白色/);
     expect(items()).toEqual([pill]);
     runStateTransaction('领取凭证', result.apply!);
+    expect(items()[1].addedAt).not.toBe(badge._加入时间);
     expect(source.update).toBe(reply([{ op: 'insert', path: '/物品/-', value: badge }]));
     expect(items()[1]).toMatchObject({ name: badge.名称, gradeDesc: '白色', quantity: 1, acquisition: badge.获得途径,
       effect: badge.效果, tags: badge.标签, numeric: {} });

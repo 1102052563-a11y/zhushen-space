@@ -37,6 +37,9 @@ export function inspectMvuData(before: Data, now: Data) {
   const tags = new Set<string>();
   function visit(a: unknown, b: unknown, path: string[]) {
     if (a === b || displayOnly(path)) return;
+    // 旧楼的主线没有一次性“下一环”输入框。仅兼容新加的空值，不放过真实的路线变化。
+    if (path.length === 3 && path[0] === '任务' && /^T_\d+$/.test(path[1]) && path[2] === '下一环' &&
+        a === undefined && b === null) return;
     if (typeof a === 'string' && typeof b === 'string' &&
         ((path.length === 2 && path[0] === '主角档案' && path[1] === '生图提示词') ||
          (path.length === 3 && (path[0] === '在场NPC' || path[0] === '宠物') &&

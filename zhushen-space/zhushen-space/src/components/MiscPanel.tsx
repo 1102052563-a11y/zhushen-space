@@ -7,7 +7,8 @@ import { useLocations, splitLocPath } from '../store/locationStore';
 import { usePlayer } from '../store/playerStore';
 import { deliveryDraft, deliveryLines } from '../systems/taskDelivery';
 import { useComposer } from '../store/composerStore';
-import { currentQuestRing, questDeadlineText, questRings, ringLabel } from '../systems/questRings';
+import { currentQuestRing, questDeadlineText, questRings } from '../systems/questRings';
+import { questProgressLabel, questTypeLabel } from '../systems/questDisplay';
 import { useCharacters } from '../store/characterStore';
 import { useCalendar } from '../store/calendarStore';
 import { extractMonthDay, visibleIn, sortByDate, dateLabel, upcoming, TYPE_META, type AlmanacItem, type AlmanacType } from '../systems/calendar';
@@ -157,7 +158,7 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
                 <TaskCard key={t.id} t={t} main onRemove={() => removeTask(t.id)} onEdit={() => setEditing(t)} onToggleLock={() => toggleTaskLock(t.id)} />
               ))}
               {mainTasks.length > 0 && sideTasks.length > 0 && (
-                <div className="text-[11px] font-mono text-dim/40 px-1 pt-1">支线</div>
+                <div className="text-[11px] font-mono text-dim/40 px-1 pt-1">{sideTasks.some(t => t.hiddenQuest) ? '支线与隐藏任务' : '支线'}</div>
               )}
               {sideTasks.map((t) => (
                 <TaskCard key={t.id} t={t} main={false} onRemove={() => removeTask(t.id)} onEdit={() => setEditing(t)} onToggleLock={() => toggleTaskLock(t.id)} />
@@ -178,7 +179,7 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
                     {frozenTasks.map((t) => (
                       <div key={t.id} className="rounded border border-edge/60 bg-void/20 px-2.5 py-1.5 flex items-center gap-2 flex-wrap opacity-75">
                         <span className="text-[11px] font-mono text-dim/45">{t.worldName || '未知世界'}</span>
-                        <span className="text-[13px] text-slate-300">{isMainQuest(t) ? '【主线】' : '【支线】'}{t.name}</span>
+                        <span className="text-[13px] text-slate-300">【{questTypeLabel(t)}】{t.name}</span>
                         <span className="flex-1" />
                         <button onClick={() => unfreezeTask(t.id)} title="捞回进行中列表"
                           className="text-[12px] font-mono text-dim/55 hover:text-god transition-colors">↩ 捞回</button>
@@ -507,7 +508,7 @@ function DeliveryList({task}:{task:MiscTask}) {
   </div>;
 }
 
-function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, onCheck }: { t: MiscTask; main: boolean; onRemove?: () => void; onEdit?: () => void; onToggleLock?: () => void; archived?: boolean; onCheck?: () => void }) {
+export function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, onCheck }: { t: MiscTask; main: boolean; onRemove?: () => void; onEdit?: () => void; onToggleLock?: () => void; archived?: boolean; onCheck?: () => void }) {
   const time = useMisc(s => s.worldTime || s.paradiseTime);
   const rings = questRings(t).sort((a, b) => a.idx - b.idx);
   const hasRings = rings.length > 0;
@@ -517,7 +518,7 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, onCheck }
     <div className={`atlas-task rounded-lg px-3 py-2 space-y-1 border ${archived ? 'border-edge/50 bg-panel/30 opacity-80' : main ? 'border-god/50 bg-god/10' : 'border-edge bg-panel/60'}`}>
       <div className="atlas-task-heading flex items-center gap-2">
         <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${t.prof ? 'bg-sky-500/15 text-sky-300/80 border border-sky-500/30' : main ? 'bg-god/20 text-god border border-god/40' : 'bg-edge/40 text-dim/55'}`}>
-          {t.prof ? '职业' : main ? '主线' : '支线'}
+          {questTypeLabel(t)}
         </span>
         <span className="text-[12px] font-mono text-dim/45 shrink-0">{t.id}</span>
         <span className={`atlas-task-title text-sm font-semibold flex-1 truncate ${archived ? (failed ? 'text-blood/70' : 'text-dim/80') : main ? 'text-god' : 'text-slate-100'}`}>{t.name || '（未命名任务）'}</span>
@@ -542,10 +543,10 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, onCheck }
           <div className="flex items-center gap-2">
             <div className="flex-1 flex gap-0.5">
               {rings.map((r) => (
-                <div key={r.idx} className={`h-1.5 flex-1 rounded-full ${ringBarTone(r.status)}`} title={`环${r.idx} ${r.goal}`} />
+                <div key={r.idx} className={`h-1.5 flex-1 rounded-full ${ringBarTone(r.status)}`} title={`环${r.idx} ${r.status === 'planned' ? '未解锁' : r.goal}`} />
               ))}
             </div>
-            <span className="text-[11px] font-mono text-dim/75 shrink-0">{ringLabel(rings, archived ? undefined : active?.idx)}</span>
+            <span className="text-[11px] font-mono text-dim/75 shrink-0">{questProgressLabel(t, archived)}</span>
           </div>
           {!archived && active?.endTime && <div className="font-mono text-[13px] text-amber-300">本环截止 {questDeadlineText(time, active.endTime)}</div>}
           {/* 环列表：已达成/当前环逐条显示；未来(planned)环只提示"还剩N环"、不剧透 */}
@@ -553,7 +554,7 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, onCheck }
             {rings.filter((r) => r.status !== 'planned').map((r) => (
               <div key={r.idx} className={`text-[12px] leading-snug ${ringTextTone(r.status)}`}>
                 <span className="font-mono opacity-70">{ringMark(r.status)}环{r.idx}</span> {r.goal}
-                {r.status === 'active' && (
+                {r.status === 'active' && !t.hiddenQuest && (
                   <span className={`ml-1 text-[10px] font-mono px-1 rounded border ${r.optional ? 'border-amber-500/40 text-amber-400/80' : 'border-blood/40 text-blood/70'}`}>{r.optional ? '贪婪·可选' : '强制'}</span>
                 )}
                 {/* 达成环·评级徽标 */}
@@ -583,11 +584,12 @@ function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, onCheck }
           {!archived && (() => {
             const greedy = rings.filter((r) => r.optional);
             const forcedAllDone = rings.some((r) => !r.optional) && rings.filter((r) => !r.optional).every((r) => r.status === 'done' || r.status === 'skipped');
-            return forcedAllDone && greedy.some((r) => r.status === 'planned') && !greedy.some((r) => r.status === 'active')
+            return main && !t.awaitingNextRing && forcedAllDone && greedy.some((r) => r.status === 'planned') && !greedy.some((r) => r.status === 'active')
               ? <div className="text-[12px] font-mono text-amber-400/80">✅ 主线已达成 · ⚖ 可见好就收离场，或接受隐藏委托·继续赌（贪婪环·高风险高回报）</div>
               : null;
           })()}
-          {t.finale && <div className="text-[12px] font-mono text-god/55">🏁 终局：{t.finale}</div>}
+          {t.finale && !rings.some(r => r.status === 'planned' && r.goal && t.finale?.includes(r.goal)) &&
+            <div className="text-[12px] font-mono text-god/55">🏁 终局：{t.finale}</div>}
         </div>
       ) : (
         t.desc && <div className="text-[13px] text-dim/80 leading-relaxed">{t.desc}</div>
@@ -728,6 +730,8 @@ function TaskEditModal({ task, onSave, onClose }: { task: MiscTask; onSave: (pat
     const active = sorted.find((r) => r.status === 'active');
     onSave({
       name: name.trim(), kind, status: status.trim() || '进行中', desc, finale: finale.trim(), progress: progress.trim(),
+      ...(task.hiddenQuest && kind !== '支线' ? { hiddenQuest: false } : {}),
+      ...(task.awaitingNextRing && (active || kind !== '主线') ? { awaitingNextRing: false } : {}),
       rating: rating.trim(), reward, penalty, rings: sorted, currentRing: active ? active.idx : (sorted[0]?.idx ?? 1),
     });
   };

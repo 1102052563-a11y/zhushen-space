@@ -1,7 +1,8 @@
 import { isMainQuest, type MiscTask } from '../store/miscStore';
 import type { StoryThread } from '../store/miscStore';
 import { activeThreads, DUN_AGE, threadAge } from './plotThreads';
-import { currentQuestRing, questRings, ringLabel } from './questRings';
+import { currentQuestRing } from './questRings';
+import { questProgressLabel, questTypeLabel } from './questDisplay';
 import { withoutWorldPrefix } from './displayClock';
 
 export function pickThreads(threads: StoryThread[] | undefined, turn: number, cap = 6, currentWorld?: string,
@@ -24,6 +25,7 @@ export interface QuestBrief {
   main: boolean;       // 主线
   locked: boolean;     // 玩家已锁定任务链
   prof: boolean;       // 职业任务
+  typeLabel: string;
   ringGoal: string;    // 当前 active 环的目标；单环任务为 ''
   ringIdx: number;     // 当前环序号（1-based）；0=无环路线图
   ringTotal: number;   // 总环数；0=无环路线图
@@ -49,11 +51,12 @@ export function pickQuests(tasks: MiscTask[] | undefined, cap = Infinity): Quest
       main: isMainQuest(t),
       locked: !!t?.locked,
       prof: !!t?.prof,
+      typeLabel: t ? questTypeLabel(t) : '',
       ringGoal: String(ring?.goal ?? '').trim(),
       ringIdx: Number(ring?.idx ?? 0) || 0,
       ringTotal: Array.isArray(t?.rings) ? t.rings.length : 0,
       ringEnd: String(ring?.endTime ?? '').trim(),
-      ringLabel: t ? ringLabel(questRings(t), ring?.idx) : '',
+      ringLabel: t ? questProgressLabel(t) : '',
       progress: String(t?.progress ?? '').trim(),
       endTime: String(t?.endTime ?? '').trim(),
     };

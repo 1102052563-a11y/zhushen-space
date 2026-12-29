@@ -141,7 +141,7 @@ const StoryStrip = memo(function StoryStrip() {
           {quests.map((q) => (
             <div key={q.id} className="leading-relaxed">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className={q.main ? 'text-god/90' : 'text-slate-300'}>{q.main ? '【主线】' : q.prof ? '【职业】' : '【支线】'}{q.name}</span>
+                <span className={q.main ? 'text-god/90' : 'text-slate-300'}>【{q.typeLabel}】{q.name}</span>
                 {q.ringLabel && <span className="text-dim/75">{q.ringLabel}</span>}
                 {q.locked && <span className="text-dim/50" title="任务链已锁定，AI 只推进进度、不改结构">🔒</span>}
                 {q.ringEnd && <span className="text-amber-300">本环截止 {questDeadlineText(timeText, q.ringEnd)}</span>}

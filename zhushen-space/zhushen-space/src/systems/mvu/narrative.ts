@@ -1,5 +1,6 @@
 import { inspectTextSnapshot, verifyRetryContext } from './checkpointView';
 import { nativeSettlement } from './nativeSettlement';
+import { filterQuestReceipts } from './questReceipts';
 import { activityView, captureContext, projectMvuContext, type MvuContext } from './context';
 import { checkContextAccess } from './contextAccess';
 import { readMvuContext } from './contextOptions';
@@ -353,6 +354,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const priorGrants = facilityGranted.filter(name => !guard.freshGrant(name));
       const trades = planTrades(tradeBase, next, narrative, priorGrants, patch);
       checkAction(input, narrative, tradeBase, next, patch);
+      filterQuestReceipts(current.data, next, input, narrative, repairs);
       if (opening) {
         validateOpeningProfile(current.data, next);
         validateInitialNpcs(current.data, next);

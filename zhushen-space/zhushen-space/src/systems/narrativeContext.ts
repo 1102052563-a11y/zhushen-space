@@ -138,7 +138,7 @@ interface StoryContext {
   mvu?: boolean;
   plan: NarrativePlan;
   recall: NarrativeRecall;
-  buildWorldviewInjection(): SystemMessage[];
+  buildWorldviewInjection(mvu?: boolean): SystemMessage[];
   signal: AbortSignal;
   settings: Pick<Settings, 'skipNarrativeThinking' | 'forceNarrativeThinking'>;
   narrateOnly: boolean;
@@ -198,7 +198,7 @@ export async function assembleStory(input: StoryContext) {
     ...(mvu ? [] : buildOutfitInjection(recall.npcIds)),
     ...buildWorldTimeInjection(mvu),                  // <当前时空>
     ...buildBioInjection(),                           // 🌸 在场角色生理周期底色（可选模块·默认关·空=零token）
-    ...buildQuestInjection(),
+    ...buildQuestInjection(mvu, userText, mvu ? recent.filter(m => m.role === 'assistant').slice(-2).map(m => m.content) : []),
     ...(mvu ? [] : buildCosmosInjection()),           // <万族态势>
     ...buildFacilityInjection(),                      // <设施近况> 产业（长期足迹·全空不出块）
     ...buildInlineCommInjection(),                    // 📨 <乐园终端·主动来讯> 离场白名单NPC可附<通讯>意图块（开关+冷却+名单空=零块）
@@ -209,7 +209,7 @@ export async function assembleStory(input: StoryContext) {
     ...(worldbook && worldbook.post ? [{ role: worldbook.role, content: worldbook.content }] : []),   // <世界书+RAG> 无 marker → 楼层后（稳定前缀外·缓存友好）；marker 后历史亦此
     ...tail.map((t) => ({ role: t.role, content: t.content })),   // <后历史预设块> chatHistory marker 之后的预设块（破限/格式/规则等）→ 真实楼层之后（仿 fanren post-history）
     ...depthBlocks,
-    ...buildWorldviewInjection(),                     // <本世界·世界观骨架> 当前所在世界的世界志 → 就近注入（正文最深处）
+    ...buildWorldviewInjection(mvu),                  // <本世界·世界观骨架> 当前所在世界的世界志 → 就近注入（正文最深处）
     ...worldDetails,   // <本世界·世界详情> 分层注入：常驻核心+进度门控剧情线+按近期正文打分的相关节选（切入点不注；ctx=最近楼层+本回合输入）
     ...(mvu ? [] : buildCanonWorldInjection()),
     ...(mvu ? [] : buildSuxiaoTrackInjection()),

@@ -379,6 +379,11 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     return { source, patch: itemPatch(parsed.data, source, removal), removal };
   });
   const added: NewItem[] = additions(after.新增物品).map((row, index) => {
+    if (relaxed && typeof row.来源 === 'string' && (!Object.hasOwn(row, '获得途径') || row.获得途径 === row.来源)) {
+      const { 来源, ...fields } = row;
+      row = { ...fields, 获得途径: 来源 };
+      repairs?.push('新增物品的来源已按获得途径登记');
+    }
     const result = ordinaryAdd.safeParse(row);
     if (!result.success) check(false, '物品第' + (index + 1) + '件，' + fieldIssues(row, result.error.issues, '物品'));
     const p = result.data;

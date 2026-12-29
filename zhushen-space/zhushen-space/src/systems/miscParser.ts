@@ -653,7 +653,7 @@ export function serializeSettledTasks(tasks: (MiscTask | ArchivedTask)[]): strin
   return tasks.map((t) => {
     const rings = questRings(t).sort((a, b) => a.idx - b.idx);
     const doneCnt = rings.filter((r) => r.status === 'done').length;
-    const head = `${t.id}｜[${t.kind ?? '支线'}]${t.name}｜${t.status}` +
+    const head = `${t.id}｜[${t.hiddenQuest ? '隐藏' : t.kind ?? '支线'}]${t.name}｜${t.status}` +
       (t.rating ? `｜整体评${t.rating}` : '') +
       (rings.length ? `｜${doneCnt}/${rings.length}环达成` : '') +
       (t.finale ? `｜终局:${t.finale}` : '');
@@ -673,16 +673,17 @@ export function serializeSettledTasks(tasks: (MiscTask | ArchivedTask)[]): strin
    sceneText=当前地点/在场NPC，用于支线相关性排序；sideCap 封顶注入支线条数。 */
 export function serializeQuestsForNarrative(
   tasks: MiscTask[],
-  opts: { sideCap?: number; sceneText?: string } = {},
+  opts: { sideCap?: number; sceneText?: string; mvu?: boolean; input?: string; recent?: string[] } = {},
 ): string {
   const sideCap = opts.sideCap ?? 3;
   const mains = tasks.filter((t) => isMainQuest(t));
   let sides = tasks.filter((t) => !isMainQuest(t));
   // 相关性：与当前场景(地点/在场NPC)关键词重合优先，否则按最近优先
   const scene = (opts.sceneText ?? '').trim();
-  if (scene) {
+  if (scene || (opts.mvu && opts.input)) {
     const toks = scene.split(/[\s，。、,;；|｜]+/).filter((x) => x.length >= 2);
     const score = (t: MiscTask) => {
+      if (opts.mvu && t.name && opts.input?.includes(t.name)) return toks.length + 1;
       const hay = `${t.name} ${activeGoal(t)}`;
       return toks.reduce((s, tok) => (hay.includes(tok) ? s + 1 : s), 0);
     };
@@ -699,14 +700,21 @@ export function serializeQuestsForNarrative(
   if (mains.length) {
     lines.push('▼ 主线（剧情大方向·正文须据此推进当前环）');
     for (const t of mains) {
-      const rings = Array.isArray(t.rings) ? t.rings : [];
+      const rings = questRings(t);
       const greedy = rings.filter((r) => r.optional);
       const forcedAllDone = rings.some((r) => !r.optional) && rings.filter((r) => !r.optional).every((r) => r.status === 'done' || r.status === 'skipped');
       const inGreedy = greedy.some((r) => r.status === 'active');
       const nextGreedy = greedy.find((r) => r.status === 'planned');
       const prog = ringProgress(t);
       const ar = activeRing(t);
-      if (forcedAllDone && nextGreedy && !inGreedy) {
+      if (opts.mvu && !ar && t.awaitingNextRing) {
+        const last = rings.at(-1);
+        lines.push(`【${t.name}】已验收第${last?.idx ?? 1}环，等待续环。承接成果${last?.summary ? '「' + last.summary + '」' : ''}，勿重复验收或发奖。`);
+        if (!t.locked && !t.prof) lines.push(`  · 本轮交代“主线《${t.name}》第${(last?.idx ?? 1) + 1}环已开启”，写明具体行动和验收条件。`);
+        else lines.push('  · 路线已锁定，不追加目标。');
+      } else if (opts.mvu && !ar && forcedAllDone && !nextGreedy) {
+        lines.push(`【${t.name}】已验收公开目标。核对终局，勿重做旧环。若未达终局且路线未锁定，只承接新目标。`);
+      } else if (forcedAllDone && nextGreedy && !inGreedy) {
         // 选择点：强制环全清＝主线已达成；给"见好就收 / 继续赌(贪婪环)"的抉择
         lines.push(`【${t.name}】✅ 主线已达成（强制环全清，可安全离场结算）。`);
         lines.push(`  · ⚖ 选择点：见好就收离场 / 接受隐藏委托·继续赌——贪婪环奖励预览：${nextGreedy.reward || '跳一大档的超额奖励'}；难度陡增、失败仅损失该额外奖励。把选择权交给主角、别替他决定。`);
@@ -717,6 +725,25 @@ export function serializeQuestsForNarrative(
         if (ar?.penalty) lines.push(`  · 本环惩罚：${ar.penalty}`);
         const hint = nextRingHint(t);
         if (hint) lines.push(`  · 完成本环后下一环走向：${hint}`);
+        if (opts.mvu) {
+          const prior = rings.find(r => ar && r.idx === ar.idx - 1 && r.status === 'done');
+          if (prior?.summary) lines.push('  · 上环成果：' + prior.summary);
+          if (ar?.endTime || t.endTime) lines.push('  · 截止：' + (ar?.endTime || t.endTime));
+          if (t.locked || t.prof) lines.push('  · 路线已锁定，只推进原有目标，不新增或改写分环。');
+          const next = rings.find(r => ar && r.idx === ar.idx + 1 && r.status === 'planned');
+          if (ar && !ar.optional && next?.optional) {
+            lines.push('  · 本环达成后由玩家决定是否继续可选环，不替玩家接取。');
+          } else if (!ar?.optional && (next || (!t.locked && !t.prof && (ar?.idx ?? 1) < 12))) {
+            const idx = ar?.idx ?? 1;
+            lines.push(`  · 仅当达标且还有必经目标时，写明“主线《${t.name}》第${idx}环已完成”及具体成果，再写“第${idx + 1}环已开启”及${next ? '原定目标「' + next.goal + '」' : '新目标'}和验收条件。`);
+          }
+          // 只需给叙事模型一个备选路线提示，不从旧正文判定成败或改变任务状态。
+          const recent = opts.recent?.slice(-2);
+          if (ar && recent?.length === 2 && recent.every(story => story.split(/[。！？\n]/).some(s =>
+            (s.includes(t.name) || s.includes(ar.goal)) && /受阻|无法进入|未达成|尚未完成|仍未|缺少|碰壁|被拒绝/.test(s)))) {
+            lines.push('  · 近两次尝试均受阻。本轮若继续此目标，给出不同的联系人、入口或验证手段，保留原验收条件。');
+          }
+        }
       }
       if (t.progress) lines.push(`  · 上回合推进：${t.progress}`);
       if (t.finale) lines.push(`  · 终局(高潮)：${t.finale}`);
@@ -727,7 +754,8 @@ export function serializeQuestsForNarrative(
     for (const t of sides) {
       const ar = activeRing(t);
       const rp = [ar?.reward && `奖励:${ar.reward}`, ar?.penalty && `惩罚:${ar.penalty}`].filter(Boolean).join('｜');
-      lines.push(`· ${t.name}：当前目标 ${activeGoal(t)}${rp ? `（${rp}）` : ''}`);
+      lines.push(`· ${t.hiddenQuest ? '【隐藏任务】' : ''}${t.name}：当前目标 ${activeGoal(t)}${rp ? `（${rp}）` : ''}` +
+        (opts.mvu && t.progress ? '｜进展：' + t.progress : ''));
     }
   }
   return lines.join('\n');

@@ -4,7 +4,7 @@ import { useSettings } from '../store/settingsStore';
 import { useFanfic } from '../store/fanficStore';
 import { useFact } from '../store/factStore';
 import { useCosmos, cosmosNameEq, cleanCosmosName, type CosmosEntity } from '../store/cosmosStore';
-import { useMisc } from '../store/miscStore';
+import { isMainQuest, useMisc } from '../store/miscStore';
 import { useCalendar } from '../store/calendarStore';
 import { useLocations, locationTreeLines } from '../store/locationStore';
 import { extractMonthDay, upcoming, visibleIn, dateLabel, TYPE_META } from './calendar';
@@ -14,7 +14,8 @@ import { useNpc } from '../store/npcStore';
 import { useShop } from '../store/shopStore';
 import { playerMaxHp, playerMaxEp, playerEffectiveAttrs } from './playerVitals';
 import { narrativePower } from './narrativePower';
-import { sameWorld } from './worldScope';
+import { isHomeWorld, sameWorld } from './worldScope';
+import { isTerminalTaskStatus } from './questGuard';
 import { narrativeEventView, buildRevealInjection } from './worldEvent';
 import { effectiveResource } from './derivedStats';
 import { serializeQuestsForNarrative } from './miscParser';
@@ -267,11 +268,15 @@ export function buildFacilityInjection(): { role: 'system'; content: string }[] 
 
 /* <当前任务> 注入正文：主线(重·当前目标+下一步+终局，作叙事节奏锚点) + 相关支线(轻·限量)。
    解决"主线没存在感、要手动口胡才回归"——把任务面板回流进正文生成上下文。 */
-export function buildQuestInjection(): { role: 'system'; content: string }[] {
+export function buildQuestInjection(mvu = false, input = '', recent: string[] = []): { role: 'system'; content: string }[] {
   const M = useMisc.getState();
   if (M.settings.questInjectEnabled === false) return [];
-  const tasks = M.tasks ?? [];
-  if (tasks.length === 0) return [];
+  const world = (M.worldName || '').trim();
+  const inWorld = !!world && !isHomeWorld(world) && !/乐园$/.test(world);
+  const all = M.tasks ?? [];
+  const tasks = mvu ? all.filter(t => !t.frozenByRecord && t.frozenAt == null && !isTerminalTaskStatus(t.status) &&
+    (!t.worldName || sameWorld(t.worldName, world))) : all;
+  if (!tasks.length && !(mvu && inWorld)) return [];
   // 场景信号：当前地点 + 在场 NPC 名（支线相关性排序用）
   const loc = (usePlayer.getState().profile.location || M.worldName || '').trim();
   const onScene = Object.values(useNpc.getState().npcs)
@@ -282,7 +287,28 @@ export function buildQuestInjection(): { role: 'system'; content: string }[] {
   const body = serializeQuestsForNarrative(tasks, {
     sideCap: M.settings.questSideCap ?? 3,
     sceneText: `${loc} ${onScene}`.trim(),
+    mvu, input, recent,
   });
+  if (mvu) {
+    // 单独结算变量时，变量模型只能依据本回合正文确认交接。不要让它猜下一环或重做旧环。
+    const closed = M.archivedTasks.filter(t => sameWorld(t.worldName, world) &&
+      (!M.lastWorldSettleAt || Math.max(t.settledAt, t.addedAt) > M.lastWorldSettleAt));
+    const main = tasks.find(t => isMainQuest(t) && sameWorld(t.worldName, world));
+    const ended = closed.some(isMainQuest);
+    const plan = !inWorld ? '未正式抵达任务世界前，不发布世界主线。'
+      : main ? '沿用原主线。尊重玩家行动，按已得线索、人物与物品推动当前目标。条件未齐，写清新进展和缺口。连续受阻就给一条不同的可行路径，不能按回合数自动过关，也不临时加码。'
+      : ended ? '本次旅程的主线已结束。后续机会只作支线或隐藏任务。'
+      : '按本次世界卡的核心目标与世界志主线阶段规划一条主线。没有世界志就从本地冲突推演。通常分5～8环，小世界可缩到3环，最长12环。入场正式交代稳定的主线总名、总体目标、第一环的对象和验收条件。若已入场，承接已有事实，勿重播开场。';
+    const lines = [
+      '<当前任务>', body, plan,
+      closed.length && '本次已结束，不重发：' + closed.slice(-8).map(t => t.name).join('、'),
+      inWorld && (main || !ended) &&
+        '用前一环的具体成果开启下一环。只在实际达标时明确验收，非终局同轮交代下一环的目标与完成条件。即使此前仅公布一环也要承接。终局达成才宣布整条主线完成。遵守锁定目标，不公开后续全表、未揭示的真相或幕后编号。',
+      inWorld && '人物求助、势力冲突可引出支线。隐藏任务须由特殊探索、物证组合或意外选择触发，之前只埋线索。玩家明确接受后才写明支线任务或隐藏任务的名称、目标及接取结果。忽略或拒绝不挡主线，完成可改变后续行动路径或结局。',
+      '</当前任务>',
+    ];
+    return [{ role: 'system', content: lines.filter(Boolean).join('\n') }];
+  }
   if (!body) return [];
   return [{
     role: 'system' as const,

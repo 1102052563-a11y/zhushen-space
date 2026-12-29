@@ -49,7 +49,7 @@ export function normalizeNpcItem(row: Data, note?: (message: string) => void): D
     ...(!Object.hasOwn(row, '细分类型') || row.细分类型 === '' ? { 细分类型: original } : {}) };
 }
 
-// 模型有时照抄快照的只读列。仅限新增物品，并且只略过与新建默认值完全一致的列。
+// 模型有时照抄快照的只读列。仅限新增物品，略过默认值和由本地重新生成的入包时间。
 // 不过滤未知键、非默认值或嵌套对象，交给原有权限和字段校验处理。
 export function withoutItemDefaults(value: Data, npc: boolean, note: (message: string) => void): Data {
   const defaults: Data = { _已收纳: false, _镶嵌孔: 0, _有图片: false, 已锁定: false };
@@ -59,6 +59,8 @@ export function withoutItemDefaults(value: Data, npc: boolean, note: (message: s
       !Object.hasOwn(value, '装备槽') && !Object.hasOwn(value, '部位')) defaults.槽位 = '';
   if (npc) defaults.条件加成 = false;
   const skip = Object.keys(defaults).filter(k => Object.hasOwn(value, k) && value[k] === defaults[k]);
+  if (!npc && isRelaxedMvu() && typeof value._加入时间 === 'number' &&
+      Number.isSafeInteger(value._加入时间) && value._加入时间 >= 0) skip.push('_加入时间');
   if (!skip.length) return value;
   const result = { ...value };
   for (const field of skip) delete result[field];

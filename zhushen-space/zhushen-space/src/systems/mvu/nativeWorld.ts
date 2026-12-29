@@ -9,6 +9,9 @@ import { sameWorld } from '../worldScope';
 import { mvuNumericInput } from './limits';
 import { isMvuHub } from './localCurrency';
 import { different, row, type Data } from './nativePatch';
+import { hiddenQuestType, markMainChain, pendingHandoff, questNameKey, sideQuestNames } from './questChain';
+import { seedMainRoute } from './questGuide';
+import { nativeQuestStep } from './quests';
 
 const list = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
 const str = (v: unknown) => v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
@@ -119,30 +122,63 @@ function setRings(task: MiscTask, prev: Data, next: Data) {
   task.currentRing = rings.find(r => r.status === 'active')?.idx;
 }
 
+// 任务编号只在当前存档内唯一。原生模式允许直接编辑字段，但旧世界、旧存档或重放前一环的
+// 操作不能落到另一个同编号任务上。乐园委托没有所属世界，变更地点后仍可继续。
+function matchesTask(prior: Data, existing: MiscTask | undefined, world: string) {
+  if (!existing) return false;
+  if ('_世界' in prior) {
+    const source = str(prior._世界);
+    if (source ? !sameWorld(source, existing.worldName) || !sameWorld(source, world) : !!existing.worldName) return false;
+  }
+  if ('_建档时间' in prior && prior._建档时间 !== (existing.addedAt ?? 0)) return false;
+  if ('当前环' in prior && prior.当前环 !== (currentQuestRing(existing)?.idx ?? 0)) return false;
+  return true;
+}
+
 function writeTasks(before: Data, after: Data) {
   const prev = row(before.任务), next = row(after.任务), additions = list(after.新增任务);
   if (!different(prev, next) && !additions.length) return;
   const live = useMisc.getState();
   const tasks = new Map(live.tasks.map(t => [t.id, t]));
   const archivedTasks = [...live.archivedTasks];
+  const sides = sideQuestNames(live.worldName, live.lastWorldSettleAt, live.tasks, live.archivedTasks);
   let seq = Number(live.nextTaskId().slice(2));
   const worldName = isMvuHub(live.worldName) ? undefined : live.worldName;
   for (const key of Object.keys(next)) if (/^T_\d+$/.test(key)) seq = Math.max(seq, Number(key.slice(2)) + 1);
-  for (const id of Object.keys(prev)) if (!Object.hasOwn(next, id)) tasks.delete(id);
+  for (const id of Object.keys(prev)) if (!Object.hasOwn(next, id) &&
+    matchesTask(row(prev[id]), tasks.get(id), live.worldName)) tasks.delete(id);
   function write(key: string, raw: unknown) {
     const id = /^T_\d+$/.test(key) ? key : 'T_' + seq++;
     const prior = row(prev[key]), data = row(raw);
     const existing = tasks.get(id);
-    const task: MiscTask = { ...(existing ?? {
+    if (Object.hasOwn(prev, key) && !matchesTask(prior, existing, live.worldName)) return;
+    let task: MiscTask = { ...(existing ?? {
       id, name: key || id, desc: '', status: '进行中', kind: '支线', startTime: live.worldTime, endTime: '',
       penalty: '', reward: '', addedAt: Math.max(Date.now(), live.lastWorldSettleAt + 1), worldName,
     }) };
     strings(task, prior, data, taskFields);
-    if (prior.类型 !== data.类型) task.kind = str(data.类型) as MiscTask['kind'];
+    if (prior.类型 !== data.类型) {
+      task.hiddenQuest = hiddenQuestType(data.类型);
+      task.kind = task.hiddenQuest ? '支线' : str(data.类型) as MiscTask['kind'];
+    }
     if (prior._锁定 !== data._锁定) task.locked = bool(data._锁定);
     if (prior._职业任务 !== data._职业任务) task.prof = bool(data._职业任务);
     if (prior._建档时间 !== data._建档时间) task.addedAt = num(data._建档时间);
-    setRings(task, prior, data);
+    const step = existing && nativeQuestStep(existing, data, live.worldTime);
+    if (step) Object.assign(task, step);
+    else setRings(task, prior, data);
+    if (!existing && !task.prof && task.kind !== '主线') {
+      const name = questNameKey(task.name);
+      if (sides.has(name)) return;
+      sides.add(name);
+    }
+    if (!existing && task.kind === '主线' && !task.locked && !task.prof) {
+      if (isTerminalTaskStatus(task.status) && /完成|达成|成功/.test(task.status) &&
+          ((task.rings?.filter(r => !r.optional).length ?? 0) > 1 || pendingHandoff(task.progress ?? '', 1)))
+        task.status = '进行中';
+      task = seedMainRoute(task, live.worldName);
+      markMainChain(task);
+    }
     if (isTerminalTaskStatus(task.status)) {
       tasks.delete(id);
       // 已交卷后同一次旅程的回执只补到原档。保留模型独立发布的其他主线、在办任务及跨世界重访。
