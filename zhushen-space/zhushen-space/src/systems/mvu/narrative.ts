@@ -66,7 +66,11 @@ export interface MvuPlan {
 }
 /** 联合楼部分纠错后，只有指定的原始操作使用了正文补充的变量表。 */
 type TurnContext = MvuContext & { storyIndices?: readonly number[] };
-export type MvuBaseline = Pick<ReturnType<typeof buildMvuSnapshot>, 'data' | 'rules'> & { context?: TurnContext; worldBookText?: string; facilityGranted?: readonly string[] };
+export type MvuBaseline = Pick<ReturnType<typeof buildMvuSnapshot>, 'data' | 'rules'> & {
+  context?: TurnContext; worldBookText?: string; facilityGranted?: readonly string[];
+  // 独立更新失败时已由正文写入的敌人。仅本地修复对账时使用，重算仍读行动前原始数据。
+  pendingEnemies?: Record<string, unknown>;
+};
 export type MvuReroll = { code: string; selection?: ModuleRetry; checkpoint?: string } & Pick<ChatMessage, 'content' | 'raw' | 'think' | 'images'>;
 export interface MvuSettlement {
   separate?: boolean;

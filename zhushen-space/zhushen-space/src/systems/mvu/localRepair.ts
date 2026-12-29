@@ -1,5 +1,6 @@
 import { useItems } from '../../store/itemStore';
 import { useMisc } from '../../store/miscStore';
+import { enemyRepairBaseline } from './enemySync';
 import { isMvuMode } from '../../store/variableMode';
 import type { ChatMessage } from '../chatMessage';
 import { runStateTransaction } from '../stateTransaction';
@@ -149,7 +150,7 @@ function inspect({ turn, row, input, anchor, code: editedCode, native, relaxed, 
   if (!edited && !fixes.length && items.length) fixes.push('原回复已按当前规则通过核对，无需重新生成');
   if (!edited && !items.length && !fixes.some(f => /币名|当地货币|已离场/.test(f)))
     throw new MvuEditError('只包含只读操作，没有可写入的变量。');
-  const drift = anchor && inspectMvuData(anchor.data, data);
+  const drift = anchor && inspectMvuData(enemyRepairBaseline(anchor), data);
   const tag = drift && changedTag(drift.tags, patch);
   if (tag) throw Error('生成期间变量已改变，保留最新的 ' + tag);
   // 跨版本粘贴的是尚未执行的新指令。宽松档按最新规则完整校验，不能只因内置提示词更新拒绝未变的存档。

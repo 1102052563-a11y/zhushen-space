@@ -2,6 +2,7 @@ import QuickShelf from './QuickShelf';
 import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useNpc, hasRealNpcName, type NpcRecord } from '../store/npcStore';
+import { NpcName } from './NpcName';
 import { useCharacters } from '../store/characterStore';
 import { lvFromRealm, effectiveResource } from '../systems/derivedStats';
 import { TierBadge } from './resonance/RankBadge';
@@ -105,7 +106,7 @@ function OnSceneCard({ npc, onOpen }: { npc: NpcRecord; onOpen: () => void }) {
       {/* 基础信息 */}
       <div className="flex-1 min-w-0 flex flex-col justify-center gap-0.5 pr-0.5">
         <div className="flex items-center gap-1 min-w-0">
-          <span className="text-[13px] font-semibold text-slate-100 truncate">{npc.name || npc.id}</span>
+          <span className="text-[13px] font-semibold text-slate-100 truncate"><NpcName npc={npc}/></span>
           {npc.partyMember && <span className="shrink-0 text-[9px] font-mono px-1 rounded border border-sky-500/50 text-sky-300/80 bg-sky-900/20" title="临时队友">队</span>}
         </div>
         <div className="text-[11px] font-mono text-dim/60 truncate">

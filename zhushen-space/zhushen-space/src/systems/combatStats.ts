@@ -15,7 +15,7 @@ type Ability = { name?: string; effect?: string; desc?: string; attrBonus?: stri
 // 面板、正文和入场共享一次计算。虚拟套装条目只参加六维计算，不能再当一件装备获得品级攻防。
 function resolveStats(
   ordinary: PlayerAttrs, allocation: Partial<PlayerAttrs> | undefined, tier: string | undefined, level: number, ratio: ReturnType<typeof ratioOf>,
-  equipped: Gear[], skills: Ability[], traits: Ability[], vitalTraits = traits,
+  equipped: Gear[], skills: Ability[], traits: Ability[], vitalTraits = traits, enemy?: NpcRecord['enemyStats'],
 ) {
   const base = withAttrDelta(ordinary, allocation);
   const cap = attrCapForTier(tier, level);
@@ -38,10 +38,13 @@ function resolveStats(
       return allocation ? computeAttrBreakdown(ordinary, skills, traits, sources, cap) : breakdown;
     },
     get derived() {
-      return computeDerived(combatAttrs, level, equipped.map(it => ({
+      const values = computeDerived(combatAttrs, level, equipped.map(it => ({
         category: it.category, grade: (it.numeric?.grade as number) ?? gradeToNum(it.gradeDesc),
         combatStat: effectiveCombatStat(it),
       })));
+      if (enemy?.patk != null) values.patk = enemy.patk;
+      if (enemy?.pdef != null) values.pdef = enemy.pdef;
+      return values;
     },
     get derivedNoEq() { return computeDerived(combatAttrs, level, []); },
     vitalBreakdown(kind: 'hp' | 'ep') {
@@ -62,10 +65,13 @@ export function playerCombatStats(profile: PlayerProfile, equipped: InventoryIte
 export function npcCombatStats(npc: NpcRecord | undefined, skills: Ability[] = [], traits: Ability[] = []) {
   const base = withAttrDelta(npc?.attrs, sumStatusAttrs(npc?.statusEffects));
   const equipped = (npc?.items ?? []).filter(it => it.equipped);
-  const stats = resolveStats(base, npc?.realAttrs, npc?.realm, lvFromRealm(npc?.realm), ratioOf(npc), equipped, skills, traits);
+  const enemy = npc?.enemyStats;
+  const stats = resolveStats(base, npc?.realAttrs, npc?.realm, lvFromRealm(npc?.realm), ratioOf(npc), equipped, skills, traits, traits, enemy);
   if (!npc?.attrs) {
     stats.maxHp = npc?.maxHp ?? stats.maxHp;
     stats.maxEp = npc?.maxMp ?? stats.maxEp;
   }
+  if (enemy?.maxHp != null && !Object.keys(npc?.hpRatio ?? {}).length) stats.maxHp = enemy.maxHp;
+  if (enemy?.maxEp != null && !Object.keys(npc?.epRatio ?? {}).length) stats.maxEp = enemy.maxEp;
   return stats;
 }

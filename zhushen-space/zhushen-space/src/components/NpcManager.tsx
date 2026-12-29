@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { useNpcEvo, extractNpcPresetFromJson } from '../store/npcEvoStore';
 import { useNpc } from '../store/npcStore';
+import { npcLabel } from './NpcName';
 import { usePlayer } from '../store/playerStore';
 import { useSettings } from '../store/settingsStore';
 import { variableTiming } from '../systems/completionStatus';
@@ -110,7 +111,7 @@ function NpcRow({ npc, onRemove, onRestore, danger }: { npc: import('../store/np
           {npc.id}
         </span>
         <span className="flex-1 text-sm text-slate-300 font-mono truncate">
-          {npc.name}{npc.gender ? `·${npc.gender}` : ''}{npc.realm ? ` [${npc.realm}]` : ''}
+          {npcLabel(npc)}{npc.gender ? `·${npc.gender}` : ''}{npc.realm ? ` [${npc.realm}]` : ''}
         </span>
         {npc.isDead && (
           <span className="shrink-0 text-[11px] font-mono px-1.5 py-0.5 rounded border border-blood/50 text-blood/80 bg-blood/10"

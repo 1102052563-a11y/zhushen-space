@@ -13,6 +13,7 @@ const RelationGraphModal = lazy(() => import('./RelationGraph'));   // 🕸 全�
 
 import GameGlyph from './GameGlyph';
 import { NpcFace, NpcFavor, NpcGlyph } from './NpcVisuals';
+import { NpcName } from './NpcName';
 function NpcCard({ npc, onOpen, onDm, onToggleFriend, onManualUpdate, onRestore, onArchive, updating }: { npc: NpcRecord; onOpen: () => void; onDm?: (r: NpcRecord) => void; onToggleFriend?: (id: string, on: boolean) => void; onManualUpdate?: (id: string) => void; onRestore?: (id: string) => void; onArchive?: (id: string) => void; updating?: boolean }) {
   const itemCount = npc.items?.length ?? 0;
   const canDm = !!onDm && !npc.isDead && isDmableTag(npc.npcTag);
@@ -27,7 +28,7 @@ function NpcCard({ npc, onOpen, onDm, onToggleFriend, onManualUpdate, onRestore,
       <NpcFace npc={npc} />
       <span className="nr-copy">
         <span className="nr-title">
-          <strong>{npc.name || npc.id}</strong>
+          <strong><NpcName npc={npc}/></strong>
           {npc.npcTag && <small>{npc.npcTag}</small>}
           {npc.partyMember && <small>队友</small>}
           {tag && <small data-dead={npc.isDead}>{tag}</small>}

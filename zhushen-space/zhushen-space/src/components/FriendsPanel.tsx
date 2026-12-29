@@ -3,6 +3,7 @@ import { PanelMark } from './PanelChrome';
 import { AtlasEmpty, ContactSearch } from './AtlasViews';
 import { useState } from 'react';
 import { useNpc, type NpcRecord } from '../store/npcStore';
+import { NpcName, npcLabel } from './NpcName';
 import { useNpcEvo } from '../store/npcEvoStore';
 import { lvFromRealm } from '../systems/derivedStats';
 import { TierBadge } from './resonance/RankBadge';
@@ -40,7 +41,7 @@ function FriendCard({ npc, turn, onOpen, onRemove, onDm }: { npc: NpcRecord; tur
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-1.5">
-          <button type="button" className="atlas-person-name" title={npc.name || npc.id} onClick={e => { e.stopPropagation(); onOpen(); }}>{npc.name || npc.id}</button>
+          <button type="button" className="atlas-person-name" title={npcLabel(npc)} onClick={e => { e.stopPropagation(); onOpen(); }}><NpcName npc={npc}/></button>
           {npc.npcTag && <span className="text-[10px] font-mono px-1 py-0.5 rounded border border-cyan-700/50 text-cyan-300/70 shrink-0">{npc.npcTag}</span>}
           <span className={`text-[10px] font-mono px-1 py-0.5 rounded border shrink-0 ${npc.onScene ? 'border-emerald-600/40 text-emerald-300/70' : 'border-edge text-dim/40'}`}>{npc.onScene ? '在场' : '离场'}</span>
         </div>

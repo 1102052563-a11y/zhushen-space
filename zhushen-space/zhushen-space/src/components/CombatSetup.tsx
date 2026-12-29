@@ -1,6 +1,7 @@
 import { SheetHeading, SheetEmpty } from './PanelChrome';
 import { useMemo, useState } from 'react';
 import { useNpc } from '../store/npcStore';
+import { npcLabel } from './NpcName';
 import { usePlayer } from '../store/playerStore';
 import { useCombat } from '../store/combatStore';
 import { useMisc } from '../store/miscStore';
@@ -60,9 +61,9 @@ export default function CombatSetup({ onClose, onStart, sceneText, blocked }: {
         <SheetHeading id="combatSetup" name="发起战斗" subtitle="选择在场角色，分配敌我阵营" onClose={onClose} />
         <div className="pc-sides" aria-live="polite">
           <div><span>我方 · {allyIds.length + 1}</span>
-            <p>{[playerName || '主角', ...allyIds.map(id => npcs[id]?.name || id)].join('、')}</p></div>
+            <p>{[playerName || '主角', ...allyIds.map(id => npcs[id] ? npcLabel(npcs[id]) : id)].join('、')}</p></div>
           <div><span>敌方 · {enemyIds.length}</span>
-            <p>{enemyIds.map(id => npcs[id]?.name || id).join('、') || '待选择'}</p></div>
+            <p>{enemyIds.map(id => npcs[id] ? npcLabel(npcs[id]) : id).join('、') || '待选择'}</p></div>
         </div>
         <div className="flex-1 overflow-y-auto px-4">
           {skill && <section className="my-2 p-3 bg-panel rounded border border-edge text-[13px]" aria-label="主角参战技能">
@@ -82,7 +83,7 @@ export default function CombatSetup({ onClose, onStart, sceneText, blocked }: {
                 {review.map(({ n, excerpt, check }) => (
                   <div key={n.id} className="pc-scene-row">
                     <div className="min-w-0">
-                      <b>{n.name} · {n.id}</b>　{n.onScene ? '在场' : '离场'}{n.partyMember && ' · 队友'}
+                      <b>{npcLabel(n)} · {n.id}</b>　{n.onScene ? '在场' : '离场'}{n.partyMember && ' · 队友'}
                       {check && <span className="text-amber-300"> · 请核对</span>}
                       <p>{excerpt || (n.lastSeenTurn ? '上次记录在第 ' + n.lastSeenTurn + ' 回合' : '本轮未找到现场描述')}</p>
                     </div>
@@ -107,10 +108,10 @@ export default function CombatSetup({ onClose, onStart, sceneText, blocked }: {
             const v = picks[n.id] ?? 'none';
             return <div key={n.id} className="pc-fighter">
               <div className="flex-1 min-w-0">
-                <strong>{n.name || n.id}</strong>{n.partyMember && <span className="ml-2 text-xs text-sky-300">队友</span>}
+                <strong>{npcLabel(n)}</strong>{n.partyMember && <span className="ml-2 text-xs text-sky-300">队友</span>}
                 <p>{[n.realm?.split('|').join(' · '), n.bioStrength, typeof n.favor === 'number' && '好感 ' + n.favor].filter(Boolean).join(' · ')}</p>
               </div>
-              <div role="group" aria-label={n.name || n.id}>
+              <div role="group" aria-label={npcLabel(n)}>
                 <button aria-pressed={v === 'ally'} onClick={() => set(n.id, 'ally')}>我方</button>
                 <button aria-pressed={v === 'enemy'} onClick={() => set(n.id, 'enemy')}>敌方</button>
               </div>

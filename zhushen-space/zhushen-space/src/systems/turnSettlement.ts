@@ -12,6 +12,7 @@ import { useGame } from '../store/gameStore';
 import { panelGuard } from './panelGuard';
 import { panelSummary } from './panelHistory';
 import { autoCompleteMvuProfiles } from './mvu/autoProfiles';
+import { syncEnemyInfo } from './mvu/enemySync';
 import { mvuReceipt } from './mvu/receipt';
 import { reconcileScene } from './sceneReview';
 import { applyActionCost, checkSource } from './mvu/actionAudit';
@@ -495,6 +496,14 @@ export class TurnSettlement {
       this.powerVitals = (['hp','mp'] as const).filter(key=>start[key]!==settled[key]);
       for (const key of this.powerVitals) this.appliedFields.add(key);
       if (this.powerResult) successful.unshift(this.powerResult);
+    }
+    if (main && !opts.returning && !opts.mvu?.issues?.some(i => i.code === 'MVU-120')) {
+      // 先提交本楼人物操作，再按最终姓名表处理正文。演化回调不重复结算。
+      const enemies = syncEnemyInfo(story, this.turn, before.npcs, opts.mvu, opts.playerAction ?? this.input);
+      if (enemies.length) {
+        successful.push(...enemies);
+        if (opts.mvu) (opts.mvu.repairs ??= []).push(...enemies);
+      }
     }
     if (main && opts.mvu?.before && !opts.mvu.plan.pending) {
       if (opts.storyAction && opts.mvu.apply && !opts.mvu.entryWorld && !opts.mvu.issues?.length && !opts.returning) {

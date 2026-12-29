@@ -5,6 +5,7 @@ import { SkillNumbers, TalentNumbers, useSkillOwner } from './SkillNumbers';
 import { getMvuNumbers } from '../systems/mvu/abilityNumbers';
 import type { CombatStatBlock } from '../store/combatStore';
 import { NpcGlyph, NpcFace, NpcFavor } from './NpcVisuals';
+import { NpcName, npcLabel } from './NpcName';
 import { useState, useRef, useEffect, lazy, Suspense, createContext, useContext, type ReactNode } from 'react';
 import { hasRealNpcName, useNpc, type NpcRecord } from '../store/npcStore';
 import { createRelationResolver, isRelationName, PLAYER_NODE_ID } from '../systems/relationTargets';
@@ -187,11 +188,11 @@ export default function NpcDetail({
     <NpcPreviewContext.Provider value={effPreview}>
     <div className="npc-sheet fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center"
       onClick={e => { if (e.target === e.currentTarget && window.innerWidth < 1024) onClose(); }}>
-      <div className="nd-frame" role="dialog" aria-modal="true" aria-label={(npc.name || npc.id) + '的档案'}>
+      <div className="nd-frame" role="dialog" aria-modal="true" aria-label={npcLabel(npc) + '的档案'}>
         <header className="nd-header">
           <button className="nd-avatar" onClick={() => { setTab('portrait'); setEditing(false); }} disabled={editing} title="肖像绘卷"><NpcFace npc={npc}/></button>
           <div className="nd-identity">
-            <div className="nr-title"><h2 title={npc.name}>{npc.name || npc.id}</h2>
+            <div className="nr-title"><h2 title={npcLabel(npc)}><NpcName npc={npc}/></h2>
               <small data-dead={npc.isDead}>{effPreview ? '只读' : npc.isDead ? '已死亡' : npc.archived ? '已归档' : npc.onScene ? '在场' : '离场'}</small>
             </div>
             <span className="nr-meta">
@@ -205,7 +206,7 @@ export default function NpcDetail({
           {list.length > 1 && <div className="nd-switch">
             <button aria-label="上一个角色" onClick={() => go(-1)}><NpcGlyph name="left"/></button>
             <select aria-label="切换角色" value={npc.id} onChange={e => { onSelect(e.target.value); setTab('basic'); setEditing(false); }}>
-              {list.map(r => <option key={r.id} value={r.id}>{r.name || r.id}</option>)}
+              {list.map(r => <option key={r.id} value={r.id}>{npcLabel(r)}</option>)}
             </select>
             <button aria-label="下一个角色" onClick={() => go(1)}><NpcGlyph name="right"/></button>
           </div>}
@@ -229,7 +230,7 @@ export default function NpcDetail({
           </>}
         </div>}
         {!effPreview && <dialog className="nd-manage" ref={manage} aria-label="管理角色">
-          <header><h3>{npc.name || npc.id}</h3>
+          <header><h3>{npcLabel(npc)}</h3>
             <button className="nr-close" onClick={() => manage.current?.close()} aria-label="关闭管理"><GameGlyph name="close"/></button>
           </header>
           <label>角色标签
@@ -1263,6 +1264,8 @@ function AttrTab({ npc: npcProp, realm }: { npc: NpcRecord; realm: ReturnType<ty
         {derivedPop && hasAttrs && (() => {
           const k = derivedPop; const total = derived[k]; const eq = total - derivedNoEq[k];
           const label = { patk: '物理攻击', pdef: '物理防御', matk: '法术攻击', mdef: '法术防御' }[k];
+          if ((k === 'patk' || k === 'pdef') && npc.enemyStats?.[k] != null)
+            return <div className="mt-2 text-xs text-god/80">{label} {total} · 取自正文【敌方信息】，已是最终值。</div>;
           return (
             <div className="mt-2 rounded-lg border border-god/30 bg-void/50 px-3 py-2 text-[12px] font-mono space-y-1">
               <div className="flex items-center justify-between"><span className="text-god/80">{label} · 构成</span><button onClick={() => setDerivedPop(null)} className="text-dim/40 hover:text-blood">✕</button></div>

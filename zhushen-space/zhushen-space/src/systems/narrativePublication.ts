@@ -323,7 +323,8 @@ export function createNarrativePublication(ctx: Publication) {
     if (parsed.mvu && mvu) reportMvuSettlement(parsed.mvu, mvu, rolledBack);
     if (mvu?.plan.pending) {
       stopAutoAdvance();
-      setGenError('MVU 未更新，已保留正文和原变量。' + mvu.plan.pending.trimEnd().replace(/。+$/, '') + '。请展开「MVU 结算」查看原始代码和修复选项。' + (correction ? '本轮已请求一次自动' + correction.kind + '。' : '本轮未自动补算。'));
+      const kept = mvu.before?.pendingEnemies ? 'MVU 未更新，已按正文同步敌方 NPC，其他变量保留原值。' : 'MVU 未更新，已保留正文和原变量。';
+      setGenError(kept + mvu.plan.pending.trimEnd().replace(/。+$/, '') + '。请展开「MVU 结算」查看原始代码和修复选项。' + (correction ? '本轮已请求一次自动' + correction.kind + '。' : '本轮未自动补算。'));
     }
     if (!rejected && !mvu?.plan.pending && mvu?.issues?.length) {
       const first = mvu.issues[0];

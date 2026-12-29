@@ -130,6 +130,9 @@ export interface NpcRecord {
   maxHp?: number;
   mp?: number;            // 蓝量 EP
   maxMp?: number;
+  // 正文【敌方信息】给出的是含装备的最终值。缺项继续按六维和装备计算。
+  enemyStats?: { maxHp?: number; maxEp?: number; patk?: number; pdef?: number };
+  enemyCount?: number;    // 同类敌人共用一档，数量仅供展示，血量、攻防均为单体值。
   hpRatio?: Partial<Record<keyof PlayerAttrs, number>>;  // HP 多属性系数表（玩家在 NPC 面板手动设置；{属性:每点系数}，空=默认 体×20）。四阶起仍自动×5
   epRatio?: Partial<Record<keyof PlayerAttrs, number>>;  // EP 多属性系数表（空=默认 智×15）
   profession?: string;    // 职业
