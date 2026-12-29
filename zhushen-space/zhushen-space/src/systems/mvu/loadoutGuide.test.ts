@@ -20,6 +20,14 @@ function guide(need: LoadoutNeeds, sections = originalRules()) {
 }
 
 describe('本轮物品与能力示例选择', () => {
+  it('完整和精简提示都明确宝箱分类和装备备注的写法', () => {
+    for (const rules of [guide(idle), guide({ ...idle, item: true, gear: true })]) {
+      expect(rules).toContain('特殊物品（仅宝箱）');
+      expect(rules).toContain('细分类型和标签写宝箱');
+      expect(rules).toContain('replace /装备/原编号/备注');
+    }
+  });
+
   it('问路时临时借物也保留品级、来源与归还提示', () => {
     for (const rules of [guide(idle), guide({ ...idle, item: true })])
       expect(rules).toContain('已知品级写品级，获得途径写实际来源');

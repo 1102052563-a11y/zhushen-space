@@ -1,4 +1,5 @@
 import { privatePath } from './privateCast';
+import { archiveField } from '../privateArchive';
 import { scenePresence } from './castScene';
 import { normalizeNpcLoadout } from './castLoadout';
 import { check, isModelNpcName, line, record } from './castFields';
@@ -119,6 +120,28 @@ export function npcPathResolver(data: Data) {
   }
   const allNames = { ...absent, ...names };
   const created = new Set<string>();
+  // 仅纠正误写到顶层的两项心绪。和正式路径或整档写入相撞时，不用指令顺序决定取值。
+  const moodWrites = new Map<string, boolean>();
+  function moodEntry(id: string, field: string, item: Data, note?: (message: string) => void) {
+    if (!isRelaxedMvu() || !/^C\d{1,12}$/.test(id) || (item.op !== 'replace' && item.op !== 'insert')) return;
+    const actor = people[id];
+    if (!object(actor) || actor.在场 !== true || !object(actor.私密档案)) return;
+    const flat = field === '当前心事' || field === '私密心声';
+    if (flat && (item.op !== 'replace' || typeof item.value !== 'string' || !item.value.trim() ||
+      Object.hasOwn(actor, field) || (object(actor.附加信息) && Object.hasOwn(actor.附加信息, field)))) return;
+    const keys = field === '私密档案' && object(item.value) ? Object.keys(item.value).map(archiveField)
+      : flat ? [field] : field.startsWith('私密档案/') ? [field.slice('私密档案/'.length)] : [];
+    for (const name of keys) {
+      if (name !== '当前心事' && name !== '私密心声') continue;
+      const key = id + '/' + name;
+      check(!moodWrites.has(key) || (!flat && !moodWrites.get(key)), '人物心绪与同轮档案写入冲突');
+      moodWrites.set(key, flat);
+    }
+    if (!flat) return;
+    check(Array.isArray(actor._锁定) && !actor._锁定.includes('私密档案'), '私密档案已锁定');
+    note?.('NPC ' + field + '按私密档案子字段保存');
+    return { ...item, path: '/在场NPC/' + id + '/私密档案/' + field, op: Object.hasOwn(actor.私密档案, field) ? 'replace' : 'insert' };
+  }
   const imageFields = new Map<string, { field: string; value: unknown }>();
   function imagePath(id: string, field: string, item: Data, note?: (message: string) => void) {
     if (item.op !== 'replace' && item.op !== 'insert') return field;
@@ -163,7 +186,7 @@ export function npcPathResolver(data: Data) {
     if (root === '在场NPC') {
       if (!suffix || !idPattern.test(key)) return item;
       const field = suffix === '/外貌' ? '外观' : privatePath(suffix.slice(1));
-      return { ...item, path: '/在场NPC/' + key + '/' + imagePath(key, field, item, note) };
+      return moodEntry(key, field, item, note) ?? { ...item, path: '/在场NPC/' + key + '/' + imagePath(key, field, item, note) };
     }
     const uid = uidPattern.test(key);
     if (root === '人物档案库' && !uid) throw Error('原卡人物键须为 char_ 编号');
@@ -200,7 +223,7 @@ export function npcPathResolver(data: Data) {
       throw Error(created.has(key) ? '本轮新人物的字段请放在同一个 value 对象内' : '本轮 NPC 表中未找到该人物，首次建档请插入完整对象');
     }
     const base = '/在场NPC/' + id + '/';
-    const entry = namedEntry(item, field, people[id] as Data, base, note);
+    const entry = moodEntry(id, field, item, note) ?? namedEntry(item, field, people[id] as Data, base, note);
     if (entry) return entry;
     const op = item.op === 'add' && /^新增(?:技能|天赋|物品|称号|经历|限时状态|记忆)\/-$/.test(field) ? 'insert' : item.op;
     return { ...item, op, path: base + imagePath(id, field, item, note) };

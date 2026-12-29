@@ -114,3 +114,56 @@ it('不能利用同轮第二个 insert 覆盖先前值或写入保留字段', ()
     [op('C20/生物强度', '不合法')], [op('C20/私密档案', { 未定义字段: '无' })],
   ]) expect(() => applyMvuPatch(ops, base, undefined, [], { relaxed: true })).toThrow();
 });
+
+it('宽松更新把现有人物误写到顶层的心事和心声放回本人档案，保留同轮其他字段', () => {
+  useNpc.getState().upsertNpc('C20', { privateArchive: { 当前心事: '等船', 喜好: '观潮' } });
+  const before = buildMvuSnapshot('和两位向导谈话。');
+  const ops = [op('C20/当前心事', '担心错过渡船', 'replace'), op('C20/私密心声', '赶紧去码头看看。', 'replace'),
+    op('C20/私密档案', { 关系定位: '同行向导' }, 'replace'), op('C21/当前心事', '寻找渡口', 'replace')];
+  const raw = structuredClone(ops);
+  applyMvuPatch(ops, before.data, undefined, [], { relaxed: true, preview: patch => {
+    expect(patch.operations.slice(0, 2)).toMatchObject([
+      { op: 'replace', path: '/在场NPC/C20/私密档案/当前心事' },
+      { op: 'insert', path: '/在场NPC/C20/私密档案/私密心声' },
+    ]);
+  } });
+  expect(ops).toEqual(raw);
+  const story = '叶青和陈岚准备一同前往码头。';
+  const result = prepareMvuSettlement(story, { update: code(ops), actionData: before.data, actionRules: before.rules },
+    '和两位向导谈话。', [], { relaxed: true, lenient: true });
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.issues ?? []).toEqual([]);
+  expect(result.repairs?.join()).not.toMatch(/渡船|码头|寻找渡口/);
+  result.apply!();
+  expect(actors().C20.privateArchive).toMatchObject({ 当前心事: '担心错过渡船', 私密心声: '赶紧去码头看看。', 喜好: '观潮', 关系定位: '同行向导' });
+  expect(actors().C21.privateArchive).toEqual({ 当前心事: '寻找渡口' });
+  expect(actors().C20.innerVoice).toBeFalsy();
+});
+
+it('心绪纠正只限在场、可写的私密档案，保留自定义键并拦截同字段冲突', () => {
+  const before = buildCast('').data;
+  const flat = op('C20/当前心事', '等船', 'replace');
+  const run = (...ops: object[]) => applyMvuPatch(ops, before, undefined, [], { relaxed: true });
+  expect(() => applyMvuPatch([flat], before)).toThrow();
+  for (const repeated of [op('C20/当前心事', '返航', 'replace'), op('C20/私密档案/当前心事', '返航'),
+    op('C20/私密档案', { 当前心事: '返航' }, 'replace')]) {
+    expect(() => run(flat, repeated)).toThrow(/冲突/);
+    expect(() => run(repeated, flat)).toThrow(/冲突/);
+  }
+  for (const bad of [op('C20/喜好', '观潮', 'replace'), op('C20/当前心事', 1, 'replace'), op('C20/私密心声', '', 'replace'),
+    op('C99/当前心事', '等船', 'replace')]) expect(() => run(bad)).toThrow();
+  const actor = (before.在场NPC as Record<string, Record<string, unknown>>).C20;
+  actor._锁定 = ['私密档案'];
+  expect(() => run(flat)).toThrow();
+  actor._锁定 = [];
+  actor.在场 = false;
+  expect(() => run(flat)).toThrow();
+  actor.在场 = true;
+  actor.当前心事 = '原自定义字段';
+  const result = run(flat);
+  expect(result).toHaveProperty('在场NPC.C20.当前心事', '等船');
+  expect(result).not.toHaveProperty('在场NPC.C20.私密档案.当前心事');
+  delete actor.当前心事;
+  delete actor.私密档案;
+  expect(() => run(flat)).toThrow();
+});

@@ -9,6 +9,7 @@ import { useResource } from '../../store/resourceStore';
 import { useSettings } from '../../store/settingsStore';
 import { useSubProfTree } from '../../store/subProfTreeStore';
 import { itemCoreReset, reconcileItems, seedItemsIfEmpty } from '../ledger/itemCore';
+import { isChest } from '../chestEngine';
 import { blankForm, emptyPower } from '../powerRules';
 import { planPlayerStatuses, playerStatusView } from './castRows';
 import { buildMvuGameData, planMvuGameChanges } from './game';
@@ -120,6 +121,80 @@ it('物品空栏仅允许单次补录，冲突、重复指令和锁定时不覆�
   seedPotion({ locked: true });
   expect(() => check(note)).toThrow(/insert|锁定/);
   expect(bag().items).toEqual([{ ...potion, locked: true }]);
+});
+
+const chest = { 名称: '白色宝箱', 类型: '特殊物品', 细分类型: '宝箱', 品级: '白色', 数量: 1, 标签: ['宝箱'],
+  效果: '开箱后随机获得物品', 获得途径: '隧道守卫掉落', 备注: '未开启' };
+const weaponNote = { op: 'insert', path: '/装备/I_B1_01/备注', value: '余弹八发' };
+
+it.each([false, true])('宝箱与已有装备备注可以同组写入，整批重算=%s', strict => {
+  useItems.setState({ items: [{ ...sword, notes: '借用，需归还' }] });
+  itemCoreReset();
+  seedItemsIfEmpty(bag().items);
+  const ops = [edit('/物品/-', chest), weaponNote, edit('/装备/I_B1_01/耐久', '8/10'),
+    edit('/经历/-', { 描述: '守卫倒下，取得宝箱。', _加入时间: 123 })];
+  const original = code(...ops);
+  const data = buildMvuSnapshot().data;
+  expect(() => applyMvuPatch([weaponNote], data)).toThrow(/insert/);
+  expect(() => applyMvuPatch([ops[3]], data)).toThrow(/只读/);
+  const plan = (...rows: object[]) => prepareMvuSettlement('你击败守卫，拾起白色宝箱。',
+    { update: code(...rows) }, '', [], { relaxed: true, strict });
+  const result = plan(...ops);
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.issues ?? []).toEqual([]);
+  expect(result.repairs?.join()).toContain('加入时间');
+  expect(bag().items).toHaveLength(1);
+  result.apply!();
+  expect(code(...ops)).toBe(original);
+  expect(bag().items).toMatchObject([{ id: sword.id, notes: '借用，需归还；余弹八发', durability: '8/10' },
+    { name: chest.名称, category: chest.类型, subType: chest.细分类型, gradeDesc: chest.品级, tags: chest.标签,
+      acquisition: chest.获得途径, notes: chest.备注, equipped: false, quantity: 1 }]);
+  expect(isChest(bag().items[1])).toBe(true);
+  expect(hero().deedLog?.at(-1)?.addedAt).not.toBe(123);
+  const again = plan(weaponNote);
+  expect(again.issues ?? []).toEqual([]);
+  again.apply!();
+  expect(bag().items[0].notes).toBe('借用，需归还；余弹八发');
+  expect(reconcileItems(bag().items)).toEqual([]);
+});
+
+it('已有备注只兼容一次未锁定的装备记录，经历不接收其他只读列', () => {
+  const run = (...ops: object[]) => applyMvuPatch(ops, buildMvuSnapshot().data, undefined, [], { relaxed: true });
+  const seed = (patch: Partial<InventoryItem>) => useItems.setState({ items: [{ ...sword, notes: '旧记录', ...patch }] });
+  seed({});
+  expect(() => run(weaponNote, weaponNote)).toThrow(/insert/);
+  expect(() => run(weaponNote, edit(weaponNote.path, '冲突'))).toThrow(/insert/);
+  expect(() => run({ ...weaponNote, value: '' })).toThrow(/insert/);
+  for (const invalid of [{ _加入时间: -1 }, { _加入时间: 1, _编号: '旧档' }])
+    expect(() => run(edit('/经历/-', { 描述: '新记录', ...invalid }))).toThrow(/只读/);
+  for (const patch of [{ locked: true }, { archived: true }]) {
+    seed(patch);
+    expect(() => run(weaponNote)).toThrow(/insert|锁定/);
+  }
+  seed({});
+  useLocks.getState().lock(lkItemField(sword.id, 'notes'));
+  expect(() => run(weaponNote)).toThrow(/insert|锁定/);
+  expect(bag().items[0].notes).toBe('旧记录');
+});
+
+it('同名宝箱按不同来源分别入库，拦截重复操作、结算期间的重复发放及非宝箱', () => {
+  const receive = (...rows: object[]) => {
+    const before = buildInventory().data;
+    return planInventory(before, { ...before, 新增物品: rows });
+  };
+  for (const invalid of [{ 名称: '宝箱钥匙', 细分类型: '钥匙', 标签: [] }, { 槽位: 'weapon:main' }, { 数量: '一件' }])
+    expect(() => receive({ ...chest, ...invalid }), JSON.stringify(invalid)).toThrow();
+  receive(chest)();
+  const second = { ...chest, 获得途径: '哨塔首领掉落' };
+  expect(() => receive(chest)).toThrow(/同名/);
+  expect(() => receive(second, second)).toThrow(/同名/);
+  const first = receive(second), late = receive(second);
+  first();
+  expect(late).toThrow(/已发放/);
+  const boxes = bag().items.filter(isChest);
+  expect(boxes.map(box => box.acquisition)).toEqual([chest.获得途径, second.获得途径]);
+  expect(boxes[0].id).not.toBe(boxes[1].id);
+  expect(reconcileItems(bag().items)).toEqual([]);
 });
 
 it('药品按明确编号核销，叙述中的泛称或用量不覆盖补丁，不重复扣除', () => {

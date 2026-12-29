@@ -44,7 +44,8 @@ export function loadoutDetailRules(section: 'item' | 'gear' | 'honors' | 'npc'):
   if (section === 'item' || section === 'npc') {
     rules.push('以下首建示例只说明字段和类型，数字、人物设定、物品和来源均不可照发。主角及 NPC、宠物同标准。按适用性写齐有依据的词条，不写空值、未知或未获得的能力。已有条目按原编号或名称仅改变化处，不能补发。');
     example('物品');
-    rules.push('药品写清每份用法、效果、时限与限制，材料写用途、产地、形态。宝石按实填宝石部位、宝石属性、已有宝石套装键。随机战利品箱用特殊物品，细分类型和标签写宝箱，不预发内容。');
+    rules.push('药品写清每份用法、效果、时限与限制，材料写用途、产地、形态。宝石按实填宝石部位、宝石属性、已有宝石套装键。');
+    rules.push('随机战利品箱用特殊物品，细分类型和标签写宝箱，不预发内容。');
   }
   if (section === 'gear' || section === 'npc') {
     example('装备');

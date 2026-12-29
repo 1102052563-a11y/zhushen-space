@@ -8,6 +8,7 @@ import { ITEM_GRADES, isResourcePseudoItem, isStackableCat, scoreToGradeNum, soc
 import { isLockedKey, lkItemField, useLocks } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
 import { isEquippableCategory, normalizeEquipSlot } from '../equipSlots';
+import { isChest } from '../chestEngine';
 import { itemCreate, itemConsume } from '../ledger/itemCore';
 import { MvuValidationError } from './validation';
 import { isRelaxedMvu } from './relaxed';
@@ -219,7 +220,7 @@ const gemFields = {
   宝石部位: z.optional(z.enum(['武器', '防具', '饰品', '通用'])), 宝石属性: optional(128), 宝石套装: optional(128),
 };
 const ordinaryAdd = z.strictObject({
-  ...itemFields, ...gemFields, 名称: line(64), 类型: z.enum(ordinaryTypes), 属性加成: optional(512),
+  ...itemFields, ...gemFields, 名称: line(64), 类型: z.enum([...ordinaryTypes, '特殊物品']), 属性加成: optional(512),
   数量: numericField('物品初始数量', 1, 9999), 效果: z.union([z.literal(''), line(4096)]),
 });
 
@@ -338,7 +339,7 @@ export function buildInventory(input = ''): { data: Data; rules: string } {
     '      - 数值为对象，可更新 grade（1 到 15 的整数）和 rarityTier（品阶字符串），可更新 statLines（属性词条字符串数组）。未出现的键用 insert，已有键用 replace，保留其他键。只改本轮发生变化的数值。',
     '      - 强化、觉醒、进阶、工艺、套装、镶嵌和底层配置由游戏系统维护。宝石可填宝石部位（武器、防具、饰品、通用）、宝石属性、宝石套装（已存在的套装键）。',
     '      - ' + loadoutDetailRules('item').replaceAll('\n', '\n      - '),
-    '      - 实际收到时 insert /物品/-。必填名称、类型、数量（1 至 9999 的整数）、效果。类型限' + ordinaryTypes.join('、') + '。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。已知品级写品级，获得途径写实际来源。明确普通的通行凭证和日用耗材可填白色，特殊品级不明时不要猜。新增物品不照抄旧物的编号、已装备、已锁定、下划线字段或空数值对象。借用品注明出借人和归还条件，交还时按原编号扣减。装备另走 /装备/-，这里不写货币、点数或已有同名物品。',
+    '      - 实际收到时 insert /物品/-。必填名称、类型、数量（1 至 9999 的整数）、效果。类型限' + ordinaryTypes.join('、') + '、特殊物品（仅宝箱）。药剂归消耗品、兽骨归材料、未分类奇物归凡物，原称写细分类型。按正文补全已知详情。已知品级写品级，获得途径写实际来源。明确普通的通行凭证和日用耗材可填白色，特殊品级不明时不要猜。新增物品不照抄旧物的编号、已装备、已锁定、下划线字段或空数值对象。借用品注明出借人和归还条件，交还时按原编号扣减。装备另走 /装备/-，这里不写货币、点数。除来源不同的新掉落宝箱外，不重复新增同名物品。',
   ].join('\n');
   return { data, rules };
 }
@@ -378,6 +379,7 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     }
     return { source, patch: itemPatch(parsed.data, source, removal), removal };
   });
+  const distinctDrops = new Set<string>();
   const added: NewItem[] = additions(after.新增物品).map((row, index) => {
     if (relaxed && typeof row.来源 === 'string' && (!Object.hasOwn(row, '获得途径') || row.获得途径 === row.来源)) {
       const { 来源, ...fields } = row;
@@ -387,10 +389,24 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     const result = ordinaryAdd.safeParse(row);
     if (!result.success) check(false, '物品第' + (index + 1) + '件，' + fieldIssues(row, result.error.issues, '物品'));
     const p = result.data;
-    reserveName(p.名称, names);
     if (relaxed) completeGrade(p, repairs);
-    return { name: p.名称, category: p.类型, gradeDesc: p.品级 ?? '', effect: p.效果, quantity: p.数量,
+    const item: NewItem = { name: p.名称, category: p.类型, gradeDesc: p.品级 ?? '', effect: p.效果, quantity: p.数量,
       equipped: false, tags: [], ...itemPatch(p) };
+    if (item.category === '特殊物品') {
+      check(isChest(item), '物品第' + (index + 1) + '件，仅宝箱可按特殊物品入库，其他特殊物品请用 /装备/-');
+      // 同品级宝箱常同名。只放行与旧箱来源明确不同的一次新掉落，按独立编号入库。
+      const key = itemKey(item.name), source = itemKey(item.acquisition ?? '');
+      const owned = items.filter(old => itemKey(old.name) === key);
+      if (owned.length && source && owned.every(old => {
+        const prior = itemKey(old.acquisition ?? '');
+        return old.category === '特殊物品' && isChest(old) && prior && prior !== source;
+      })) {
+        reserveName(item.name, distinctDrops);
+        return item;
+      }
+    }
+    reserveName(item.name, names);
+    return item;
   });
   const validate = () => {
     for (const { source, patch } of edits) {
@@ -404,7 +420,9 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     validate();
     const bag = useItems.getState();
     for (const it of added) {
-      check(!bag.items.some(old => itemKey(old.name) === itemKey(it.name)), '物品同名或已发放');
+      const key = itemKey(it.name);
+      check(!bag.items.some(old => itemKey(old.name) === key &&
+        !(distinctDrops.has(key) && items.includes(old))), '物品同名或已发放');
     }
     for (const { source, patch, removal } of edits) writeItem(source, patch, removal);
     for (const it of added) {

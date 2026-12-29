@@ -97,6 +97,13 @@ function tradeField(key: string, v: unknown) {
   return v;
 }
 function insertion(path: string, value: Row, note: (message: string) => void) {
+  if (isRelaxedMvu() && path === '/新增经历/-' && typeof value._加入时间 === 'number' &&
+      Number.isSafeInteger(value._加入时间) && value._加入时间 >= 0) {
+    const deed = { ...value };
+    delete deed._加入时间;
+    note('忽略新增经历回填的加入时间，由本地记录');
+    return deed;
+  }
   if (path === '/新增物品/-') value = withoutItemDefaults(value, false, note);
   if (path === '/交易事件/-') return mapFields(value, tradeField);
   const m = /^\/新增(物品|装备|技能|限时状态)\/-$/.exec(path);
@@ -122,22 +129,26 @@ function unlockedText(row: Row, key: string, value: string, locks: unknown) {
   return typeof old === 'string' && (!old.trim() || old === value);
 }
 
-// 精简变量表会省略空栏，但完整快照中档案与物品说明字段已存在。只接收明确的文本栏，
-// 不将 0、false、未展示的记录、只读列以及自定义数据视为“空”。写入仍走 replace 的全部检查。
-function fillableText(data: Row, path: string, value: string, paths: Map<string, number>, story: string) {
-  if (!value.trim() || paths.get(path) !== 1) return false;
-  // /物品/编号 已解析为内部背包路径。只补可见、未锁定物品的空说明，不转换数量或效果。
+// 精简变量表可省略空栏。只补可见、未锁定的物品说明，不转换数量或效果。
+function itemText(data: Row, path: string, value: string, paths: Map<string, number>) {
   const item = /^\/(背包|装备)\/(I_B1_\d+)\/(备注|外观|简介)$/.exec(path);
-  if (item) {
-    const [, group, id, key] = item;
-    const rows = data[group];
-    if (paths.has('/' + group) || paths.has('/' + group + '/' + id) ||
-        !object(rows) || !Object.hasOwn(rows, id)) return false;
-    const row = rows[id];
-    return object(row) && row.已锁定 === false && row._已收纳 === false &&
-      (row.锁定字段 === undefined || (typeof row.锁定字段 === 'string' && !row.锁定字段.split('、').includes(key))) &&
-      Object.hasOwn(row, key) && row[key] === '';
-  }
+  if (!item) return;
+  const [, group, id, key] = item;
+  const rows = data[group];
+  if (paths.has('/' + group) || paths.has('/' + group + '/' + id) ||
+      !object(rows) || !Object.hasOwn(rows, id)) return;
+  const row = rows[id];
+  if (!object(row) || row.已锁定 !== false || row._已收纳 !== false || !Object.hasOwn(row, key) ||
+      (row.锁定字段 !== undefined && (typeof row.锁定字段 !== 'string' || row.锁定字段.split('、').includes(key)))) return;
+  const previous = row[key];
+  if (previous === '') return value;
+  // 发射、磨损等连续记录常被写成 insert。保留已有备注，原样重发时不重复追加。
+  if (group !== '装备' || key !== '备注' || typeof previous !== 'string') return;
+  if (previous === value || previous.endsWith('；' + value)) return previous;
+  return value.startsWith(previous + '；') ? value : previous + '；' + value;
+}
+
+function fillableText(data: Row, path: string, value: string, paths: Map<string, number>, story: string) {
   const npc = /^\/在场NPC\/(C\d{1,12})\/([^/]+)$/.exec(path);
   if (npc) {
     const [, id, key] = npc;
@@ -181,9 +192,13 @@ export function heroRepairer(patch: unknown[], data: Row, story = '') {
     if (typeof row.path !== 'string') return row;
     let value = row.value;
     let path = row.path;
-    if (relaxed && row.op === 'insert' && typeof value === 'string' && fillableText(data, path, value, paths, story)) {
-      note(path + ' 为已有文本栏，insert 改用 replace');
-      row = { ...row, op: 'replace' };
+    if (relaxed && row.op === 'insert' && typeof value === 'string' && value.trim() && paths.get(path) === 1) {
+      const text = itemText(data, path, value, paths);
+      if (text !== undefined || fillableText(data, path, value, paths, story)) {
+        note(path + (text !== undefined && text !== value ? ' 保留已有装备备注，合并本轮记录' : ' 为已有文本栏，insert 改用 replace'));
+        value = text ?? value;
+        row = { ...row, op: 'replace', value };
+      }
     }
     if (row.op === 'insert' && object(value)) value = insertion(path, value, note);
     else if (row.op === 'replace' || row.op === 'delta' || row.op === 'insert') {
