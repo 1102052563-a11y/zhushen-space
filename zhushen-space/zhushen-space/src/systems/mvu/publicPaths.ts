@@ -1,6 +1,7 @@
 import { retiredActorField, retiredRoot } from './retiredFields';
 import { restingPet } from './castPet';
 import { importantDeeds } from './heroDeeds';
+import { isRelaxedMvu } from './relaxed';
 
 type Data = Record<string, unknown>;
 const object = (v: unknown): v is Data => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -186,8 +187,13 @@ export function internalMvuOperation(item: Data, data: Data, pointer: (s: string
         const source = parent[table];
         if (object(source) && own(source, last)) throw Error('已有' + key + '请按原键修改具体字段');
         const label = key === '宠物' ? '姓名' : '名称';
-        if (own(value, label) && value[label] !== last) throw Error(key + '名称与路径不一致');
-        value = { ...value, [label]: last };
+        // 仅丢弃模型猜测的空闲编号。仍交给正式新增队列分配编号、校验数量和重名。
+        const generated = i === 0 && key === '物品' && isRelaxedMvu() && /^I_B1_\d+$/.test(last)
+          && typeof value.名称 === 'string' && value.名称.trim();
+        if (!generated) {
+          if (own(value, label) && value[label] !== last) throw Error(key + '名称与路径不一致');
+          value = { ...value, [label]: last };
+        }
       }
       encoded[i] = queue;
       encoded[i + 1] = '-';

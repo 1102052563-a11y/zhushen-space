@@ -24,6 +24,7 @@ import { confirmPlayerAllocation } from './playerAllocation';
 import { createPlayerEvolution } from './playerEvolution';
 import { settlementTasks } from './presetSettlement';
 import { requestEvolutionCommands } from './requestEvolutionCommands';
+import { buildSettlementPlan } from './settlementPlan';
 import { settlementReturnPrompt } from './settlementReturns';
 import { sellShopItems, shopScope, validSaleQuote } from './shopSettlement';
 import { runStateTransaction } from './stateTransaction';
@@ -188,18 +189,31 @@ it.each([0, 25])('离线模拟常规后半程：续第三环、撤离验收、�
   expect(misc().archivedTasks[0]?.rings?.map(r => r.status)).toEqual(['done', 'done', 'done']);
   expect(settlementTasks(misc())?.summary).toContain('完成主线：1 条');
 
-  const repeated = stateBlock('character.B1.attrPoints += 3', 'character.B1.appearance = "换上干净的短衣"');
+  const plan = buildSettlementPlan();
+  expect(plan).toMatchObject({ complete: true, grade: 'A', score: 77.3, amount: 1600, encounterAmount: 0,
+    attrPoints: 13, levels: 2, skillPoints: 13, goldSkillPoints: 2, chest: '稀有级', crystal: { size: '小', qty: 1 } });
+  const before = { level: profile().level, currency: bag().currency };
+  const totalPoints = plan.attrPoints + plan.levels * 3;
+  const coins = before.currency.乐园币 + plan.amount;
+  const rewards = [{ name: '守城纪念章', quantity: 1 }, { name: '灵魂结晶（小）', quantity: 1 },
+    { name: '稀有级·浣熊市专属宝箱', quantity: 1 }];
+  // 旧卡仍会报 6000 币和 3 点，实际入账由已验收主线的计划决定。演化同时复述计划点数及旧卡货币。
+  const repeated = stateBlock('character.B1.attrPoints += ' + plan.attrPoints, 'character.B1.appearance = "换上干净的短衣"');
   await send('【结算任务】', reward, {
     player: repeated,
-    item: commands('transferCurrency({"type":"乐园币","amount":6000,"to":"B1","reason":"世界结算"})', rewardItem),
+    item: commands('transferCurrency({"type":"乐园币","amount":6000,"to":"B1","reason":"世界结算"})', rewardItem,
+      'createItem({"name":"灵魂结晶（小）","category":"材料","quantity":1,"effect":"任务结算奖励"})',
+      'createItem({"name":"浣熊市专属宝箱","category":"重要物品","quantity":1,"effect":"完成主线所得"})'),
   });
   expect(itemNotice).toHaveBeenCalledWith(expect.stringContaining('已按世界结算卡回收警卫证×1'));
   expect(generationLog.snapshot().find(e => e.reply === repeated)?.repairs).toContainEqual(expect.stringContaining('世界结算已入账'));
   expect(misc()).toMatchObject({ worldName: '轮回乐园', localCurrency: 0, worldTime: '第一日 10:30', tasks: [], frozenTasks: [] });
   expect(useWorldRecord.getState().getById(record)).toMatchObject({ status: 'left', departureMessageId: 26 });
-  expect(profile()).toMatchObject({ location: '轮回乐园·专属房间', worldSource: 0, attrPoints: 3, appearance: '换上干净的短衣' });
-  expect(bag().items).toMatchObject([{ name: '备用零件', quantity: 2 }, { name: '守城纪念章', quantity: 1 }]);
-  expect(bag().currency.乐园币).toBe(6080);
+  expect(profile()).toMatchObject({ location: '轮回乐园·专属房间', worldSource: 0, attrPoints: totalPoints,
+    level: before.level + plan.levels, appearance: '换上干净的短衣' });
+  expect(bag().items).toMatchObject([{ name: '备用零件', quantity: 2 }, ...rewards]);
+  expect(bag().currency).toMatchObject({ 乐园币: coins, 技能点: before.currency.技能点 + plan.skillPoints + plan.levels,
+    黄金技能点: before.currency.黄金技能点 + plan.goldSkillPoints });
   expect(() => publishNarrative(parseNarrativeReply(reward), undefined, { id: 27 })).toThrow('重复发表');
   vi.advanceTimersByTime(delay);
   const item = bag().items.find(it => it.name === '备用零件')!;
@@ -208,8 +222,9 @@ it.each([0, 25])('离线模拟常规后半程：续第三环、撤离验收、�
   sellShopItems([quote]);
   expect(() => sellShopItems([quote])).toThrow();
   expect(confirmPlayerAllocation({ str: { ap: 2, rap: 0 } })).toBeDefined();
-  expect(bag().currency.乐园币).toBe(6210);
-  expect(profile()).toMatchObject({ attrs: { str: 7 }, attrPoints: 1 });
+  const afterSale = coins + 130;
+  expect(bag().currency.乐园币).toBe(afterSale);
+  expect(profile()).toMatchObject({ attrs: { str: 7 }, attrPoints: totalPoints - 2 });
   expect(bag().panelEvents.map(e => e.source)).toEqual(['系统商店出售', '主角属性分配']);
   await send('查看已有交易和加点记录。', '系统商店已回收备用零件两件，货款130乐园币已入账。你在属性面板确认加点，力量永久提升了2点。', {
     item: commands('consumeItem({"itemId":"' + item.id + '","name":"备用零件","quantity":2,"reason":"系统商店出售"})',
@@ -217,20 +232,20 @@ it.each([0, 25])('离线模拟常规后半程：续第三环、撤离验收、�
     player: stateBlock('character.B1.attrs.str += 2', 'character.B1.location = "轮回乐园·交易大厅"'),
   });
   expect(state.eventBook().brief()).toContain('面板已结算');
-  expect(bag().items).toMatchObject([{ name: '守城纪念章', quantity: 1 }]);
-  expect(bag().currency.乐园币).toBe(6210);
-  expect(profile()).toMatchObject({ attrs: { str: 7 }, attrPoints: 1, location: '轮回乐园·交易大厅' });
+  expect(bag().items).toMatchObject(rewards);
+  expect(bag().currency.乐园币).toBe(afterSale);
+  expect(profile()).toMatchObject({ attrs: { str: 7 }, attrPoints: totalPoints - 2, location: '轮回乐园·交易大厅' });
   expect(bag().panelEvents).toEqual([]);
   // 再隔一轮只查阅上次清算，不得把已有奖励作为新收入。
-  await send('只查阅上次结算的已有记录。', '你查看了上次世界结算记录，6000乐园币和守城纪念章早已到账，本次没有新奖励。', {
-    item: commands('transferCurrency({"type":"乐园币","amount":6000,"to":"B1","reason":"上次世界结算奖励（已发放）"})', rewardItem),
+  await send('只查阅上次结算的已有记录。', '你查看了上次世界结算记录，1600乐园币和守城纪念章早已到账，本次没有新奖励。', {
+    item: commands('transferCurrency({"type":"乐园币","amount":1600,"to":"B1","reason":"上次世界结算奖励（已发放）"})', rewardItem),
   });
   expect({ coins: bag().currency.乐园币, rewards: bag().items.map(i => [i.name, i.quantity]) })
-    .toEqual({ coins: 6210, rewards: [['守城纪念章', 1]] });
-  await send('另行交付一份独立委托。', '委托人确认交付，本次新任务报酬6000乐园币当场到账。', {
-    item: commands('transferCurrency({"type":"乐园币","amount":6000,"to":"B1","reason":"新委托报酬"})'),
+    .toEqual({ coins: afterSale, rewards: rewards.map(i => [i.name, i.quantity]) });
+  await send('另行交付一份独立委托。', '委托人确认交付，本次新任务报酬1600乐园币当场到账。', {
+    item: commands('transferCurrency({"type":"乐园币","amount":1600,"to":"B1","reason":"新委托报酬"})'),
   });
-  expect(bag().currency.乐园币).toBe(12210);
+  expect(bag().currency.乐园币).toBe(afterSale + plan.amount);
 });
 
 it.each(['普通剧情', '缺正式回归凭据', 'MVU', '实发字段不符', '冲突数额', '指令中夹带另一赋值', '重复两次', '跨楼', '已回滚'])(
@@ -258,6 +273,28 @@ it.each(['普通剧情', '缺正式回归凭据', 'MVU', '实发字段不符', '
     expect(profile()).toBe(before);
     expect(fetch).not.toHaveBeenCalled();
   });
+
+it('离线模拟：升到四阶时升级赠点单独核算，只有明示的直接奖励可用于复述去重', async () => {
+  const { state } = offlineSession();
+  usePlayer.getState().setProfile({ tier: '三阶', level: 29, realAttrPoints: 1 });
+  const book = state.eventBook();
+  const real = 'character.B1.realAttrPoints += 5';
+  book.apply('<世界结算>已回归专属房间</世界结算>' + stateBlock('character.B1.level = 31', points, real),
+    'narrative', { returning: true });
+  expect(profile()).toMatchObject({ level: 31, attrPoints: 3, realAttrPoints: 12 });
+  expect(book.settledPoints).toEqual(['character.B1.attrPoints+=3', 'character.B1.realAttrPoints+=5']);
+  const endpoint = useSettings.getState().api;
+  const guard = { current: () => true, settledPoints: book.settledPoints };
+  vi.mocked(api.apiChatFallback).mockResolvedValueOnce({ api: endpoint, content: stateBlock(real, points) });
+  const parsed = await requestEvolutionCommands('主角', [endpoint], '主角演化', '查看面板', guard, generationScope());
+  expect(parsed?.cleanReply).not.toMatch(/attrPoints/i);
+  for (const gain of [6, 11]) {
+    vi.mocked(api.apiChatFallback).mockResolvedValueOnce({ api: endpoint, content: stateBlock('character.B1.realAttrPoints += ' + gain) });
+    await expect(requestEvolutionCommands('主角', [endpoint], '主角演化', '查看面板', guard, generationScope())).rejects.toThrow(/主角/);
+  }
+  expect(profile()).toMatchObject({ attrPoints: 3, realAttrPoints: 12 });
+  expect(fetch).not.toHaveBeenCalled();
+});
 
 it('离线模拟：四阶的两种同值奖励分别核对，不影响真实点数或新档案内容', async () => {
   const { state } = offlineSession();

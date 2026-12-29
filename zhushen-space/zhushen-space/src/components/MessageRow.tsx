@@ -1,7 +1,8 @@
 import { memo, useRef, useEffect, useMemo } from 'react';
 import type { ChatMessage } from '../systems/chatMessage';
 import { userToHtml, toHtmlWithImagesCached } from '../systems/narrativeHtml';
-import { settlementView } from '../systems/settlementView';
+import { settlementPresentation } from '../systems/settlementView';
+import { WorldSettlement } from './WorldSettlement';
 import { isStoryImagePlaceholder, useStoryImages } from '../platform/storyImages';
 import { useSettings } from '../store/settingsStore';
 import { renderPhaseExpand } from '../systems/renderVars';
@@ -125,9 +126,14 @@ const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, r
   // 前端卡（默认关）：开着才把 ```html 围栏抽成沙箱 iframe（HtmlSandbox·memo——html 不变绝不重渲，流式期间 iframe 不重载）。
   // 设置零订阅读取（切开关后回聊天视图必整树重渲，够新）；抽取按 content 记忆化（纯正则、便宜）。
   const sandboxOn = (() => { try { return useSettings.getState().renderHtmlSandbox === true; } catch { return false; } })();
+  // 先收起原始清单，避免清单内的 HTML 代码块另行跑到实收卡外。
+  const presentation = useMemo(
+    () => settlementPresentation(msg.content, msg.role === 'assistant' ? msg.settlementReceipt : undefined),
+    [msg.content, msg.role, msg.settlementReceipt],
+  );
   const fenceSplit = useMemo(
-    () => (sandboxOn && msg.role !== 'user' && msg.content.includes('```') ? extractHtmlFences(msg.content) : null),
-    [sandboxOn, msg.role, msg.content],
+    () => (sandboxOn && msg.role !== 'user' && presentation.text.includes('```') ? extractHtmlFences(presentation.text) : null),
+    [sandboxOn, msg.role, presentation.text],
   );
   return (
     // ST 兼容别名：.mes / .last_mes / is_user 属性（+内部 .mes_block/.mes_text）——纯挂名零样式，让酒馆美化包选择器直接命中
@@ -222,9 +228,10 @@ const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, r
               onRegenImage(msg.id, Number(el.dataset.imgIdx));
             }}
             dangerouslySetInnerHTML={{ __html: toHtmlWithImagesCached(msg.id, renderPhaseExpand(msg.id,
-              settlementView(fenceSplit && fenceSplit.fences.length ? fenceSplit.text : msg.content, msg.settlementReceipt)), media.images, ttsDlgOpts) }}
+              fenceSplit?.fences.length ? fenceSplit.text : presentation.text), media.images, ttsDlgOpts) }}
           />
-          {msg.role === 'assistant' && msg.settlementReceipt && Array.isArray(msg.settlementReceipt.actual) &&
+          {presentation.receipt ? <WorldSettlement receipt={presentation.receipt} record={presentation.record} latest={isLast} />
+            : msg.role === 'assistant' && msg.settlementReceipt && Array.isArray(msg.settlementReceipt.actual) &&
             Array.isArray(msg.settlementReceipt.notes) && (
             <section className="my-3 p-3 rounded-lg border border-emerald-400/35 bg-emerald-900/10 text-[13px] leading-relaxed break-words" aria-label="本次清算实收">
               <h4 className="font-semibold text-emerald-300 mb-2">清算实收　{String(msg.settlementReceipt.world)}</h4>

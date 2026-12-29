@@ -10,6 +10,7 @@ import { mvuNumericInput } from './limits';
 import { isMvuHub } from './localCurrency';
 import { different, row, type Data } from './nativePatch';
 import { hiddenQuestType, markMainChain, pendingHandoff, questNameKey, sideQuestNames } from './questChain';
+import { newMissionPenalty } from '../paradiseMission';
 import { seedMainRoute } from './questGuide';
 import { nativeQuestStep } from './quests';
 
@@ -177,6 +178,7 @@ function writeTasks(before: Data, after: Data) {
           ((task.rings?.filter(r => !r.optional).length ?? 0) > 1 || pendingHandoff(task.progress ?? '', 1)))
         task.status = '进行中';
       task = seedMainRoute(task, live.worldName);
+      newMissionPenalty(task, worldName);
       markMainChain(task);
     }
     if (isTerminalTaskStatus(task.status)) {

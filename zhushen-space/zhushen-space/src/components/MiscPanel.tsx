@@ -5,10 +5,13 @@ import { useMemo, useState } from 'react';
 import { useMisc, isMainQuest, type MiscTask, type QuestRing } from '../store/miscStore';
 import { useLocations, splitLocPath } from '../store/locationStore';
 import { usePlayer } from '../store/playerStore';
+import { useWorldRecord } from '../store/worldRecordStore';
 import { deliveryDraft, deliveryLines } from '../systems/taskDelivery';
 import { useComposer } from '../store/composerStore';
 import { currentQuestRing, questDeadlineText, questRings } from '../systems/questRings';
 import { questProgressLabel, questTypeLabel } from '../systems/questDisplay';
+import { currentSourceJournal } from '../systems/worldSource';
+import { SourceLedger } from './WorldSettlement';
 import { useCharacters } from '../store/characterStore';
 import { useCalendar } from '../store/calendarStore';
 import { extractMonthDay, visibleIn, sortByDate, dateLabel, upcoming, TYPE_META, type AlmanacItem, type AlmanacType } from '../systems/calendar';
@@ -16,6 +19,17 @@ import { latestNode, impactIndex } from '../systems/rumor';
 import { scopeOf, isSettled, OUTCOME_LABEL, visibilityOf, isEventDue, type EventVisibility } from '../systems/worldEvent';
 
 type Tab = 'tasks' | 'events' | 'rumors' | 'almanac' | 'skills' | 'places';
+
+function ActiveSourceLedger() {
+  const journal = usePlayer(s => s.profile.sourceJournal);
+  const total = usePlayer(s => s.profile.worldSource ?? 0);
+  // 同名世界切换行程也要刷新 currentSourceJournal 的筛选条件。
+  useWorldRecord(s => s.activeId);
+  useMisc(s => s.lastWorldSettleAt);
+  if (!journal?.length) return null;
+  const entries = currentSourceJournal();
+  return entries.length ? <SourceLedger entries={entries} total={total}/> : null;
+}
 
 /* 影响力五档 → 色阶（低→高：灰 → 石板 → 琥珀 → 橙 → 紫） */
 const IMPACT_COLOR = ['text-dim/50', 'text-slate-300', 'text-amber-300/90', 'text-orange-300', 'text-fuchsia-300'];
@@ -143,6 +157,7 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-2">
+          {tab === 'tasks' && <ActiveSourceLedger />}
           {tab === 'tasks' && (
             tasks.length === 0 && archivedTasks.length === 0 && frozenTasks.length === 0 ? (
               <AtlasEmpty id="misc" title="暂无任务" action={onSelectWorld &&

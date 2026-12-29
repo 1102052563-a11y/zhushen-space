@@ -8,6 +8,7 @@ import { onStateCommit } from './stateTransactionCore';
 import { captureTurnValues, recordTurnChanges } from './turnChanges';
 import { pendingDerivations } from './worldEvent';
 import { isHomeWorld, sameWorld } from './worldScope';
+import { settleWorldSource } from './worldSource';
 
 interface PhaseGuard { turn: number; current(): boolean }
 
@@ -56,6 +57,7 @@ export function settleQuestEvolution(request: ReturnType<typeof prepareQuestEvol
       allowContinuation: !request.manualStory || request.manualStory() === narrative,
       preserveTaskId: restore?.sameTurn ? restore.task.id : undefined }) + (restore && !restore.present ? 1 : 0);
     for (const id of consumed) M.markEventDerived(id);
+    if (applied > 0) settleWorldSource(before, turn, narrative, 'quest');
     recordTurnChanges(before, { source: 'quest', turn, eventId: 'quest:' + turn, reason: '杂项中的任务更新与推进校验' });
     if (applied > 0) useLedger.getState().append({
       turn, source: 'quest-phase', entity: 'misc', op: 'apply', ref: '任务', outcome: 'applied', detail: `${applied} 项`,

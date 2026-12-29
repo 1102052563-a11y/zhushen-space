@@ -12,11 +12,14 @@ import { settlementCommands } from './settlementCard';
 import { potentialBudget } from './skillTree';
 import type { captureTurnValues } from './turnChanges';
 import { sameWorld } from './worldScope';
+import { preparePayout } from './settlementPayout';
+import type { SettlementPlan } from './settlementPlan';
+import type { WorldSourceEntry } from './worldSource';
+export { rememberTaskPayments } from './settlementDues';
 
 type Snapshot = ReturnType<typeof captureTurnValues>;
 type Paid = NonNullable<ArchivedTask['received']>;
 type Field = keyof Paid;
-const keys: Field[] = ['乐园币', '普通属性点', '技能点'];
 const positive = (n: number) => n > 0 && Number.isSafeInteger(n);
 const amount = (v: string) => Number(v.replaceAll(',', ''));
 const signed = (v: number) => (v > 0 ? '+' : '') + v.toLocaleString('zh-CN');
@@ -25,25 +28,6 @@ const paidText = (body: string, key: Field, n: number) => {
   return /(?:已(?:锁定)?入账|已(?:经)?(?:核发|发放|到账)|实际发放|奖励到账|核销发放)/.test(clean) &&
     new RegExp(key + '\\s*[+＋]\\s*' + n + '(?![\\d.])').test(clean);
 };
-
-/** 只认单项任务当轮明确发放且真的增加的余额，不能把奖励预告或一整轮交易额当成已领。 */
-export function rememberTaskPayments(before: Snapshot, after: Snapshot, story: string) {
-  if (before.archivedTasks === after.archivedTasks || !sameWorld(before.worldName, after.worldName)) return;
-  const done = after.archivedTasks.filter(t => !before.archivedTasks.some(a => a.id === t.id) &&
-    /完成|成功|达成/.test(t.status) && sameWorld(t.worldName, after.worldName));
-  if (done.length !== 1) return;
-  const task = done[0];
-  if (!story.includes(task.id) && !story.includes(task.name)) return;
-  const received: Paid = {};
-  for (const key of keys) {
-    const n = key === '普通属性点' ? (after.profile.attrPoints ?? 0) - (before.profile.attrPoints ?? 0)
-      : after.currency[key] - before.currency[key];
-    if (positive(n) && paidText(story, key, n)) received[key] = n;
-  }
-  if (Object.keys(received).length) useMisc.setState(s => ({
-    archivedTasks: s.archivedTasks.map(t => t === task ? { ...t, received } : t),
-  }));
-}
 
 // 旧档无 received。只读本次入场后的已完成楼层，要求原指令、归档、发放文字和前后余额共同印证。
 function legacyPayments(tasks: ArchivedTask[], history: ChatMessage[]) {
@@ -129,6 +113,7 @@ export function netSettlement(text: string, tasks: ArchivedTask[], notes: string
 
 const pp = () => useSkillTree.getState().progress.B1?.aiBonusPP ?? 0;
 export type SettlementReceipt = { world: string; actual: string[]; notes: string[];
+  plan?: SettlementPlan & { paidLines?: string[]; dueLines?: string[] }; sourceJournal?: WorldSourceEntry[];
   source?: number; careNeeded?: boolean; recoveryUnconfirmed?: boolean; companionUnconfirmed?: boolean };
 
 
@@ -170,29 +155,38 @@ export function companionAmounts(before: Snapshot['npcs'], after: Snapshot['npcs
   return {actual,notes,unconfirmed};
 }
 
-export function prepareSettlementAccount(text: string, history: ChatMessage[], before: Snapshot) {
+export function prepareSettlementAccount(text: string, history: ChatMessage[], before: Snapshot, input = '') {
   const paid = before.archivedTasks.filter(t => sameWorld(t.worldName, before.worldName) &&
     t.settledAt > before.world.lastWorldSettleAt && /完成|达成|成功/.test(t.status));
   const legacy = legacyPayments(paid, history);
   const notes: string[] = [];
-  const commands = netSettlement(settlementCommands(text), paid.map(t =>
+  const validated = settlementCommands(text);
+  const payout = input ? preparePayout(validated, input, before, legacy, notes) : undefined;
+  const commands = payout?.commands ?? netSettlement(validated, paid.map(t =>
     t.received || !legacy.has(t.id) ? t : { ...t, received: legacy.get(t.id) }), notes);
   const originalPP = pp();
   const party=selectSettlingCompanions(settlementPool(),getSettlementWhitelist()).slice(0,MAX_SETTLE_COMPANIONS).map(c=>c.id);
   const card = (/<世界结算>([\s\S]+?)<\/世界结算>/.exec(text)?.[1] ?? '').replace(/\*/g, '');
-  return { commands, receipt(after: Snapshot, notice?: string): SettlementReceipt {
+  return { commands, verify(snapshot: () => Snapshot) {
+    if (!payout) return;
+    const extra = payout.supplement();
+    if (extra) useSkillTree.getState().grantBonusPP('B1',extra);
+    payout.verify(snapshot());
+  }, receipt(after: Snapshot, notice?: string): SettlementReceipt {
     const a = before.profile, b = after.profile;
     const actual: string[] = [];
     const source = a.worldSource ?? 0;
     const announced = /(?:回归前累计世界之源|世界之源清算|累计世界之源)\s*[:：]\s*([\d.]+)\s*[%％]/.exec(card);
     actual.push('世界之源 ' + source + '% → ' + (b.worldSource ?? 0) + '%');
     if (announced && Number(announced[1]) !== source)
-      notes.push('离场存档为 ' + source + '%，清单写 ' + announced[1] + '%。折算依据有出入，未另行推算奖励。');
+      notes.push('离场存档为 ' + source + '%，清单写 ' + announced[1] + '%。' +
+        (payout ? '本次已按离场存档重新核定。' : '折算依据有出入，未另行推算奖励。'));
     for (const key of ['乐园币','灵魂钱币','技能点','黄金技能点'] as const) {
       const n = after.currency[key] - before.currency[key];
       if (n || key === '乐园币') actual.push(key + ' ' + signed(n) + '（现有 ' + after.currency[key] + '）');
     }
     const levels = b.level - a.level;
+    if (payout && a.brandLevel !== b.brandLevel) actual.push('烙印等级 ' + a.brandLevel + ' → ' + b.brandLevel);
     for (const k of ['attrPoints','realAttrPoints'] as const) {
       const delta = (b[k] ?? 0) - (a[k] ?? 0);
       if (delta) actual.push((k === 'attrPoints' ? '普通属性点 ' : '真实属性点 ') + signed(delta));
@@ -227,6 +221,7 @@ export function prepareSettlementAccount(text: string, history: ChatMessage[], b
     actual.push(...companionRows.actual);
     notes.push(...companionRows.notes);
     return { world: before.worldName, actual, notes, source, careNeeded, recoveryUnconfirmed,
+      ...(payout && { plan:payout.plan, sourceJournal:payout.journal }),
       companionUnconfirmed:companionRows.unconfirmed };
   } };
 }

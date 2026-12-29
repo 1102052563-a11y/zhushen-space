@@ -1,6 +1,7 @@
 // 正文系统提示·注入块构建器（从 App.tsx 抽出；纯读 store，不依赖组件 state）。
 // 每个返回 {role:'system',content}[]，由 callApi 拼进 sysPrompt 前。门控各看自己的开关。
 import { useSettings } from '../store/settingsStore';
+import { missionGuide } from './paradiseMission';
 import { useFanfic } from '../store/fanficStore';
 import { useFact } from '../store/factStore';
 import { useCosmos, cosmosNameEq, cleanCosmosName, type CosmosEntity } from '../store/cosmosStore';
@@ -300,7 +301,7 @@ export function buildQuestInjection(mvu = false, input = '', recent: string[] = 
       : ended ? '本次旅程的主线已结束。后续机会只作支线或隐藏任务。'
       : '按本次世界卡的核心目标与世界志主线阶段规划一条主线。没有世界志就从本地冲突推演。通常分5～8环，小世界可缩到3环，最长12环。入场正式交代稳定的主线总名、总体目标、第一环的对象和验收条件。若已入场，承接已有事实，勿重播开场。';
     const lines = [
-      '<当前任务>', body, plan,
+      '<当前任务>', body, plan, inWorld && missionGuide(),
       closed.length && '本次已结束，不重发：' + closed.slice(-8).map(t => t.name).join('、'),
       inWorld && (main || !ended) &&
         '用前一环的具体成果开启下一环。只在实际达标时明确验收，非终局同轮交代下一环的目标与完成条件。即使此前仅公布一环也要承接。终局达成才宣布整条主线完成。遵守锁定目标，不公开后续全表、未揭示的真相或幕后编号。',
@@ -314,6 +315,7 @@ export function buildQuestInjection(mvu = false, input = '', recent: string[] = 
     role: 'system' as const,
     content:
       `<当前任务>（主角任务线 = 预先规划好的剧情大方向；你必须据此推进，但勿在正文里罗列或写"环/任务/进度"等系统词）\n${body}\n` +
+      missionGuide() + '\n' +
       `【叙事推进·强约束】\n` +
       `- **大方向由任务线定、细节由你补全**：本回合正文要积极推动主角朝主线【当前环目标】行动并取得实质进展，把该目标落成具体的场景、人物、事件与冲突；不要让主线停滞、跑题或长期失联。\n` +
       `- 适时把"本环奖励 / 惩罚"自然呈现给主角（接近达成给奖励钩子、拖延或失误示惩罚代价），强化目标分量。\n` +

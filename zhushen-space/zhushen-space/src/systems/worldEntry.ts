@@ -180,7 +180,7 @@ export function returnFromWorld(turn: number, messageId: number) {
   m.setWeatherFx('', '');
   m.setEconomy(null);
   const p = usePlayer.getState().profile;
-  usePlayer.getState().setProfile({ identity: '', location: '轮回乐园·专属房间', worldSource: 0,
+  usePlayer.getState().setProfile({ identity: '', location: '轮回乐园·专属房间', worldSource: 0, sourceJournal: undefined,
     status: clearDepartureStatus(p.status || ''), statusEffects: (p.statusEffects ?? []).filter(e => !departureTimer(e.name)) });
   const newClock = statusClockMinutes(m.paradiseTime);
   expireStatuses(undefined, oldClock, oldClock != null && newClock != null ? newClock - oldClock : 0, true);

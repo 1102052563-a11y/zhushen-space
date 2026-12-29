@@ -1,4 +1,42 @@
 import { row, type Data } from './nativePatch';
+import { pendingHandoff } from './questChain';
+
+// 个别模型按“剩余分环”编号，从 0 开始重写验收。只有当前环和紧邻后环
+// 都已公开、顶层验收与下标回执一致时，才把这组更新折叠到完成本环。
+export function normalizeRingReceipt(ops: unknown[], visible: Data, repairs: string[]) {
+  const result = ops.slice();
+  for (const [id, value] of Object.entries(row(visible.任务))) {
+    const t = row(value), n = Number(t.当前环);
+    if (!/^T_\d+$/.test(id) || t.类型 !== '主线' || t._锁定 || t._职业任务 ||
+        !Number.isSafeInteger(n) || n < 2 || !Array.isArray(t.分环)) continue;
+    const rings = t.分环.map(row);
+    if (rings[n-1]?.状态 !== 'active' || rings[n-1]?.序号 !== n || rings[n]?.状态 !== 'planned' ||
+        rings[n]?.序号 !== n+1 || rings[n]?.可选 || rings[0].状态 !== 'done') continue;
+    const prefix = '/任务/' + id + '/';
+    const fields = new Map<string,number>();
+    let conflict = false;
+    ops.forEach((entry,i) => {
+      const op = row(entry);
+      if (typeof op.path !== 'string' || !op.path.startsWith(prefix)) return;
+      const key = op.path.slice(prefix.length);
+      if (op.op !== 'replace' || fields.has(key) || (key.startsWith('分环') && !/^分环\/(0\/(状态|评级|总结)|1\/状态)$/.test(key))) conflict = true;
+      fields.set(key,i);
+    });
+    const get = (k:string) => row(ops[fields.get(k)!]).value;
+    const summary = get('本环总结'), progress = get('进度');
+    if (conflict || get('当前环') !== n+1 || get('完成本环') !== false || get('分环/0/状态') !== 'done' ||
+        get('分环/1/状态') !== 'active' || typeof summary !== 'string' || summary.trim().length < 4 ||
+        typeof progress !== 'string' || progress === t.进度 || !pendingHandoff(progress, n) || !/第.+环已完成/.test(progress) ||
+        (fields.has('分环/0/评级') && get('分环/0/评级') !== get('本环评级')) ||
+        (fields.has('分环/0/总结') && typeof get('分环/0/总结') !== 'string')) continue;
+    for (const [key,i] of fields) {
+      if (key === '完成本环') result[i] = { ...row(ops[i]), value:true };
+      if (key.startsWith('分环/')) result[i] = { ...row(ops[i]), path:prefix + key.replace(/^分环\/(\d)/, (_,j) => '分环/' + (n-1+Number(j))) };
+    }
+    repairs.push(id + ' 已按明确交接的环号校正相对序号，保留旧环回执');
+  }
+  return result;
+}
 
 const compact = (s: string) => s.normalize('NFKC').replace(/[\s【】《》「」『』“”"‘’\[\]*:]/g, '');
 const pending = /^(?:(?:隐藏|支线)?(?:任务|委托))?(?:(?:尚未|还未|暂未|未|待|可)(?:正式)?(?:接取|接受|承接|接单|接下|领取任务|解锁|触发|发布)|待选择|待确认|已?拒绝|已撤销|预告|仅发现线索)/;

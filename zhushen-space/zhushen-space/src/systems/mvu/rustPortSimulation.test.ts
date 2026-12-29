@@ -13,12 +13,13 @@ import { cancelBackground } from '../backgroundTasks';
 import type { ChatMessage } from '../chatMessage';
 import { itemCoreReset, seedItemsIfEmpty } from '../ledger/itemCore';
 import { useLedger } from '../ledger/ledgerStore';
-import { seedWalletIfEmpty, walletReset } from '../ledger/walletCore';
+import { seedWalletIfEmpty, walletLedger, walletReset } from '../ledger/walletCore';
 import { parseNarrativeReply } from '../narrativeOutput';
 import { buildNarrativePreset } from '../narrativePreset';
 import { createNarrativePublication } from '../narrativePublication';
 import { createNarrativeState } from '../narrativeState';
 import { confirmPlayerAllocation } from '../playerAllocation';
+import { buildSettlementPlan } from '../settlementPlan';
 import { buyShopItems, sellShopItems, shopScope } from '../shopSettlement';
 import { clearTurnChanges } from '../turnChanges';
 import { TurnManager } from '../turnManager';
@@ -105,7 +106,8 @@ function simulate() {
   };
 }
 
-it.each(['relaxed','manual'] as const)('离线模拟 · 锈潮港后半程 · 受审 MVU %s 同一局连续回合和旧账复核', async mode => {
+it.each([['relaxed',0],['manual',0],['relaxed',300],['manual',300]] as const)(
+  '离线模拟 · 锈潮港后半程 · 受审 MVU %s 同一局连续回合和旧账复核（首环另约 %i 币）', async (mode, bonus) => {
   const fetch = vi.fn(() => { throw Error('离线模拟不允许联网'); });
   vi.stubGlobal('fetch', fetch);
   useVariableMode.getState().setMode('mvu');
@@ -119,7 +121,7 @@ it.each(['relaxed','manual'] as const)('离线模拟 · 锈潮港后半程 · �
     tasks:[{ id:'T_1', name:'疫区存身', kind:'主线', worldName:world, status:'进行中', locked:true, currentRing:1,
       desc:'在第三检疫区登记并活过宵禁', reward:'回归结算', penalty:'失去通行权', addedAt:Date.now(),
       startTime:start, endTime:'锈潮港·第二日 12:00', progress:'夜役已抵3先令，还差2先令',
-      rings:[{ idx:1, status:'active', goal:'补足登记费，取得临时检疫铜牌' },
+      rings:[{ idx:1, status:'active', goal:'补足登记费，取得临时检疫铜牌', ...(bonus ? { reward:'乐园币 +' + bonus } : {}) },
         { idx:2, status:'planned', goal:'验牌离开封锁区' }] }] });
   useItems.setState({ items:[{ id:'I_B1_02', name:slip, gradeDesc:'白色', quantity:1, effect:'夜役已抵3先令，不是现金',
     category:'重要物品', equipped:false, tags:[], addedAt:Date.now() }],
@@ -175,6 +177,13 @@ it.each(['relaxed','manual'] as const)('离线模拟 · 锈潮港后半程 · �
   const { sysPrompt } = buildNarrativePreset({ userInput, worldInfo:'', seedContent:'', questKillTierRule:'' });
   expect(sysPrompt).toContain('完成主线：1 条');
   expect(sysPrompt).toContain('"原名":"' + badge + '"');
+  const plan = buildSettlementPlan();
+  expect(plan).toMatchObject({ grade:'A', score:75.7, worldSource:102, amount:1600, attrPoints:13, levels:2, skillPoints:13, goldSkillPoints:2,
+    encounterAmount:0, chest:'稀有级', crystal:{ size:'小', qty:1 } });
+  // 保留旧卡的 1900 币和 3 点。未约定额外报酬时只发评级金额，另有首环约定时才实发 1900。
+  const paid = plan.amount + bonus;
+  const totalPoints = plan.attrPoints + plan.levels * 3;
+  const standardGoods = ['灵魂结晶（小）','稀有级·锈潮港专属宝箱'];
   await next(userInput, '<世界结算>【最终清算】\n综合评价：B\n获得货币：1900 乐园币\n获得物品：净化鲸油结晶×1\n' +
     '回收物品：第三检疫区·临时检疫铜牌×1，禁止带回乐园\n传送完成，已回归轮回乐园。</世界结算>\n' +
     '<state>\n乐园币 += 1900\ncharacter.B1.attrPoints += 3\ncharacter.B1.worldSource = 0\n</state>\n' +
@@ -182,16 +191,18 @@ it.each(['relaxed','manual'] as const)('离线模拟 · 锈潮港后半程 · �
     'createItem({"name":"净化鲸油结晶","category":"材料","quantity":1,"effect":"炼金原料"})\n</upstore>');
   expect(useWorldRecord.getState().getById(id)).toMatchObject({ status:'left', departureMessageId:8 });
   expect(misc()).toMatchObject({ worldName:'轮回乐园', localCurrency:0, localCurrencyName:'' });
-  expect(usePlayer.getState().profile).toMatchObject({ worldSource:0, attrPoints:3, attrs:{ str:5 } });
-  expect(names()).toEqual(['鲸油密封箱',material]);
-  expect(bag().currency.乐园币).toBe(1900);
+  expect(usePlayer.getState().profile).toMatchObject({ worldSource:0, level:3, attrPoints:totalPoints, attrs:{ str:5 } });
+  expect(names()).toEqual(['鲸油密封箱',material,...standardGoods]);
+  expect(bag().items.map(it => it.quantity)).toEqual([1,1,1,1]);
+  expect(bag().currency).toMatchObject({ 乐园币:paid, 灵魂钱币:0, 技能点:plan.skillPoints + plan.levels, 黄金技能点:plan.goldSkillPoints });
+  expect(walletLedger('乐园币').map(tx => tx.delta)).toEqual([paid]);
 
   const item = bag().items.find(i => i.name === material)!;
   sellShopItems([{ item, qty:1, currency:'乐园币', price:90, current:shopScope() }]);
   expect(confirmPlayerAllocation({ str:{ ap:2, rap:0 } })).toBeDefined();
-  expect(bag().currency.乐园币).toBe(1990);
+  expect(bag().currency.乐园币).toBe(paid + 90);
   expect(bag().panelEvents.map(e => e.source)).toEqual(['系统商店出售','主角属性分配']);
-  expect(usePlayer.getState().profile).toMatchObject({ attrPoints:1, attrs:{str:7} });
+  expect(usePlayer.getState().profile).toMatchObject({ attrPoints:totalPoints - 2, attrs:{str:7} });
   const replay = await next('前往交易广场。', '刚才你在系统商店卖出净化鲸油结晶，收入90乐园币。' +
     '你在属性面板确认加点，力量永久提升了2点。现在你已走到交易广场。', [
     trade({ 类型:'出售', 交出:[{ 编号:item.id, 数量:1 }], 金额:90, 货币:'乐园币' }),
@@ -200,24 +211,25 @@ it.each(['relaxed','manual'] as const)('离线模拟 · 锈潮港后半程 · �
   expect(replay?.receipt?.checks.join()).toContain('系统商店出售');
   expect(replay?.receipt?.checks.join()).toContain('属性分配');
   expect(bag().panelEvents).toHaveLength(0);
-  expect(names()).toEqual(['鲸油密封箱']);
-  expect(bag().currency.乐园币).toBe(1990);
-  expect(usePlayer.getState().profile).toMatchObject({ location:'轮回乐园·交易广场', attrPoints:1, attrs:{str:7} });
+  expect(names()).toEqual(['鲸油密封箱',...standardGoods]);
+  expect(bag().currency.乐园币).toBe(paid + 90);
+  expect(usePlayer.getState().profile).toMatchObject({ location:'轮回乐园·交易广场', attrPoints:totalPoints - 2, attrs:{str:7} });
 
   await next('领取刚完成的跑腿报酬。', '你完成了新的跑腿委托，收到90乐园币报酬。', [
     trade({ 类型:'非实物收入', 金额:90, 货币:'乐园币', 用途:'跑腿报酬' }),
   ]);
-  expect(bag().currency.乐园币).toBe(2080);
+  expect(bag().currency.乐园币).toBe(paid + 180);
   expect(misc().turnCount).toBe(6);
-  const old = trade({ 类型:'非实物收入', 金额:1900, 货币:'乐园币', 用途:'上次世界结算奖励（已发放）' });
-  const history = '查看上次世界结算记录，1900乐园币早已到账，本次没有新奖励。';
-  const check = await next('查阅历史记录', history, [old, delta('/主角/乐园币',1900)]);
+  const old = trade({ 类型:'非实物收入', 金额:paid, 货币:'乐园币', 用途:'上次世界结算奖励（已发放）' });
+  const history = '查看上次世界结算记录，' + paid + '乐园币早已到账，本次没有新奖励。';
+  const check = await next('查阅历史记录', history, [old, delta('/主角/乐园币',paid)]);
   expect(check?.receipt?.checks.join()).toContain('上次世界结算已到账');
-  expect(bag().currency.乐园币).toBe(2080);
-  await next('复核并领取另一笔新委托报酬', history + '另收1900乐园币委托报酬。', [
-    old, trade({ 类型:'非实物收入', 金额:1900, 货币:'乐园币', 用途:'新委托报酬' }), delta('/主角/乐园币',3800),
+  expect(bag().currency.乐园币).toBe(paid + 180);
+  const mixed = await next('复核并领取另一笔新委托报酬', history + '另收' + paid + '乐园币委托报酬。', [
+    old, trade({ 类型:'非实物收入', 金额:paid, 货币:'乐园币', 用途:'新委托报酬' }), delta('/主角/乐园币',2 * paid),
   ]);
-  expect(bag().currency.乐园币).toBe(3980);
+  expect(mixed?.receipt?.checks.join()).toContain('上次世界结算已到账');
+  expect(bag().currency.乐园币).toBe(2 * paid + 180);
   buyShopItems([{ name:'止血棉', category:'消耗品', gradeDesc:'白色', effect:'止血', qty:2, price:40, currency:'乐园币' }], shopScope());
   const cotton = bag().items.find(it => it.name === '止血棉')!;
   const checked = await next('核对购买', '系统商店已购买止血棉×2，支付40乐园币，已结算。', [
@@ -226,7 +238,8 @@ it.each(['relaxed','manual'] as const)('离线模拟 · 锈潮港后半程 · �
   ]);
   expect(checked?.receipt?.checks.join()).toContain('系统商店购买');
   expect(checked?.receipt?.checks.join()).not.toContain('未发现对应的交易记录');
-  expect(bag().currency.乐园币).toBe(3940);
+  expect(bag().currency.乐园币).toBe(2 * paid + 140);
+  expect(walletLedger('乐园币').map(tx => tx.delta)).toEqual([-40,paid,90,90,paid]);
   expect(bag().items.find(it => it.id === cotton.id)?.quantity).toBe(2);
   expect(misc().turnCount).toBe(9);
   expect(fetch).not.toHaveBeenCalled();

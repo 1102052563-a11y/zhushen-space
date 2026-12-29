@@ -1,5 +1,42 @@
 import type { SettlementReceipt } from './settlementAccounting';
 
+export type PostedSettlement = SettlementReceipt & {
+  plan: NonNullable<SettlementReceipt['plan']>;
+};
+
+/** 只依赖该楼结算时保留的快照。旧档和不完整的导入档继续走原来的文字面板。 */
+function hasPlan(receipt?: SettlementReceipt): receipt is PostedSettlement {
+  const p = receipt?.plan;
+  return !!receipt && Array.isArray(receipt.actual) && Array.isArray(receipt.notes) && !!p &&
+    typeof p.grade === 'string' && /^(?:S{1,3}|[A-E])$/.test(p.grade) && !!p.scores &&
+    (p.currency === '乐园币' || p.currency === '灵魂钱币') &&
+    [p.scores.source, p.scores.main, p.scores.side, p.scores.special].every(n => n === null || Number.isFinite(n)) &&
+    [p.score, p.base, p.multiplier, p.amount, p.worldSource, p.mainDone, p.sideDone, p.hiddenDone, p.failed].every(Number.isFinite);
+}
+
+export function settlementPresentation(text: string, receipt?: SettlementReceipt) {
+  if (!hasPlan(receipt)) return { text: settlementView(text, receipt), record: '', receipt: undefined };
+  const panels: string[] = [];
+  const prose = text.replace(/<世界结算>([\s\S]*?)<\/世界结算>/g, (_, inner: string) => {
+    panels.push(inner.trim());
+    return '\n';
+  });
+  return { text: prose.replace(/\n{3,}/g, '\n\n').trim(), record: panels.join('\n\n'), receipt };
+}
+
+// 金额直接取自前后档案的实收行，不用模型清单或计划金额推测到账。
+export function actualLines(actual: string[]) {
+  const balances: { name: string; change: string; balance?: string }[] = [];
+  const other: string[] = [];
+  for (const raw of actual) {
+    const line = String(raw).trim();
+    const m = /^(乐园币|灵魂钱币|普通属性点|真实属性点|黄金技能点|技能点|潜能点|等级|烙印等级)\s+([+＋−-]?[\d,]+)(?:[（(]现有\s*([\d,]+)[）)])?$/.exec(line);
+    if (m) balances.push({ name: m[1], change: m[2], balance: m[3] });
+    else if (line) other.push(line);
+  }
+  return { balances, other };
+}
+
 // 只处理显示副本。存档、查看原文、回放和后续校验仍使用未改动的原始回复。
 export function settlementView(text: string, receipt?: SettlementReceipt): string {
   if (!text.includes('<世界结算>')) return text;

@@ -3,6 +3,7 @@ import { nativeSettlement } from './nativeSettlement';
 import { filterQuestReceipts } from './questReceipts';
 import { activityView, captureContext, projectMvuContext, type MvuContext } from './context';
 import { checkContextAccess } from './contextAccess';
+import { normalizeRingReceipt } from './questReceipts';
 import { readMvuContext } from './contextOptions';
 import type { MvuReceipt } from './receipt';
 import { useItems } from '../../store/itemStore';
@@ -103,7 +104,7 @@ export function renderMvu(base: MvuBaseline & { input?: string }, separate = fal
 }
 
 export const mvuWorldHeader = '【MVU · 回合世界书快照】\n';
-const plotRule = '【MVU · 剧情边界】只写入已发生的事。询问与备选均不授权扣款、交货、登记队伍或接受可选任务。世界之源公示如有增长，同步用 replace /主角/世界之源 写公示后的累计数，预告不计。主动技能依实际发动次数按档案记消耗，未选择的行动不要代做。进入新世界、花点、分配属性和主动升级须有明确选择。区分临时加成与永久成长、技能等级与品阶、任务预告与实际发放。只依据当前角色能获知的事实写反应。世界书中旧变量路径和输出示例仅作设定参考，结算按本轮变量表。';
+const plotRule = '【MVU · 剧情边界】只写入已发生的事。询问与备选均不授权扣款、交货、登记队伍或接受可选任务。世界之源按本轮存档中新增的已验收任务环、已完成委托、击杀及探索事实由前端自动累计。只写真实的任务变化、敌人死亡、关键道具和发现，不写 /主角/世界之源 操作，不沿用旧示例报数。主动技能依实际发动次数按档案记消耗，未选择的行动不要代做。进入新世界、花点、分配属性和主动升级须有明确选择。区分临时加成与永久成长、技能等级与品阶、任务预告与实际发放。只依据当前角色能获知的事实写反应。世界书中旧变量路径和输出示例仅作设定参考，结算按本轮变量表。';
 
 // 本次组装复用同一份快照，原消息仍可独立序列化为桌面端中断检查点。
 type Prepared = { prompt: string; base: MvuBaseline;
@@ -316,7 +317,9 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
     function plan(repairs: string[], indices?: number[]): MvuSettlement {
       const skipped: string[] = [];
       let verified: VerifiedPatch | undefined;
-      const next = applyMvuPatch(indices ? indices.map(i => ops[i]) : ops, current.data, undefined, repairs,
+      const selected = indices ? indices.map(i => ops[i]) : ops;
+      const normalized = relaxed && !retried ? normalizeRingReceipt(selected, visibleFor(separate), repairs) : selected;
+      const next = applyMvuPatch(normalized, current.data, undefined, repairs,
         { separateStory: separate && source.sentView?.separate ? narrative : undefined,
           preview(patch) { verified = patch; } }, indices);
       if (!verified) throw Error('没有通过校验的 JSONPatch。');

@@ -12,6 +12,7 @@ import { sanitizeEntryName } from './stateApply';
 import { parseAllCharCommands, applyCharacterCommands, parseAllNpcCommands, applyNpcCommands } from './stateParser';
 import { runStateTransaction } from './stateTransaction';
 import { captureTurnValues, recordTurnChanges } from './turnChanges';
+import { settleWorldSource } from './worldSource';
 import { takeRelationshipColumns, unawareOfPrivateEvent, type RelationshipBatch } from './npcRelationship';
 import { firstNpcRelations } from './npcCanonRelations';
 import { castNames, sceneFacts } from './mvu/castScene';
@@ -242,6 +243,7 @@ export function settleNpcEntry(result: EntryResult, turn: number, growth: Growth
     useNpc.getState().dedupeAliasNpcs();
     applyAttrs();
     for (const id of created) completeEntryRelations(id);
+    if (before.npcs !== useNpc.getState().npcs) settleWorldSource(before, turn, growth.narrative, 'npc');
     recordTurnChanges(before, { turn, source: 'npc-entry', eventId: 'npc-entry:' + turn, reason: 'NPC 登场与离场' });
     return new Set([...created].filter(id => useNpc.getState().npcs[id]));
   });
@@ -408,6 +410,7 @@ export function settleNpcReply(opts: NpcReply) {
       if (kind === 'all') useNpc.getState().dedupeByName();
       opts.refresh();
     }
+    if (kind !== 'pet' && before.npcs !== useNpc.getState().npcs) settleWorldSource(before, turn, growth.narrative, 'npc');
     recordTurnChanges(before, { ...ctx, eventId, reason });
     return { profiles: npcCmds.length, skills: charCmds.length, shorts, created, sceneChanges, total: npcCmds.length + charCmds.length + shorts + sceneChanges };
   });

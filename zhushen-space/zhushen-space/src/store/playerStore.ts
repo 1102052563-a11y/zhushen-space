@@ -76,6 +76,7 @@ export interface PlayerProfile {
   name: string;          // 姓名
   level: number;         // 等级
   worldSource: number;   // 世界之源（当前任务世界累计获取，回归乐园后归0）
+  sourceJournal?: import('../systems/worldSource').WorldSourceEntry[]; // 本次行程的入账依据，随存档和撤销一同恢复
   /* 四维声誉（官方/民间/暗域/业界·各 0~5 档·见 systems/reputation.ts）。
      ⚠ **world 作用域**：绑当前任务世界，离世折算成一句 WorldSummary.继承要点.主角名声 后重置。
      与「乐园声望」(systems/paradiseFame·paradise 作用域·永久·纯派生) 分层：

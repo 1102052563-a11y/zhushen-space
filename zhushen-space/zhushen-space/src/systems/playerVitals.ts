@@ -36,7 +36,10 @@ export function reconcileHomeWorld(): void {
   //   每个任务世界独立、绝不跨世界带入。人在轮回乐园（含专属房间/主神空间）时它恒为 0——
   //   下个任务世界从 0 重新累计。settlement 评级在任务世界内(未回归)读值，不受影响。
   const P = usePlayer.getState();
-  if ((P.profile.worldSource ?? 0) !== 0) { P.setProfile({ worldSource: 0 }); console.log('[世界之源] 回归乐园→归零'); }
+  if ((P.profile.worldSource ?? 0) !== 0 || P.profile.sourceJournal) {
+    P.setProfile({ worldSource: 0, sourceJournal: undefined });
+    console.log('[世界之源] 回归乐园→归零');
+  }
   // ★四维声誉同为 world 作用域：人在乐园就不该还挂着某个任务世界的名声（enterWorld 那次折算之外的兜底路径，
   //   如读档、AI 直接把 worldName 改成乐园）。乐园侧的名声走「乐园声望」(paradiseFame·纯派生)。
   if (P.profile.repute) { P.setProfile({ repute: undefined }); console.log('[声誉] 回归乐园→四维重置'); }

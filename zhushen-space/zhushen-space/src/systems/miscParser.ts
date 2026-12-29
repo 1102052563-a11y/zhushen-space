@@ -656,12 +656,15 @@ export function serializeSettledTasks(tasks: (MiscTask | ArchivedTask)[]): strin
     const head = `${t.id}｜[${t.hiddenQuest ? '隐藏' : t.kind ?? '支线'}]${t.name}｜${t.status}` +
       (t.rating ? `｜整体评${t.rating}` : '') +
       (rings.length ? `｜${doneCnt}/${rings.length}环达成` : '') +
+      (t.awaitingNextRing ? '｜等待续环，尚未完成整条任务' : '') +
+      (t.reward && !rings.some(r => r.reward?.trim() === t.reward.trim()) ? '｜整条约定奖励（仅完成后兑现）' + t.reward : '') +
       (t.finale ? `｜终局:${t.finale}` : '');
     // 只列"已达成/已跳过"的环（未完成的环不进结算）
     const settledRings = rings.filter((r) => r.status === 'done' || r.status === 'skipped');
     if (!settledRings.length) return head;
     const ringLines = settledRings.map((r) =>
-      `  环${r.idx}${r.rating ? `[评${r.rating}]` : ''}${r.status === 'skipped' ? '[跳过]' : ''} ${r.goal}` +
+      r.status === 'skipped' ? `  环${r.idx}[跳过，不评分不发奖] ${r.goal}` :
+      `  环${r.idx}${r.rating ? `[评${r.rating}]` : ''}${r.optional ? '[贪婪环]' : ''} ${r.goal}` +
       (r.summary ? ` — 行为:${r.summary}` : '') +
       (r.reward ? `（本环预设奖励:${r.reward}）` : ''),
     ).join('\n');

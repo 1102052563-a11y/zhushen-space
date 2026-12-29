@@ -1,5 +1,6 @@
 import { useMisc, type MiscTask, type QuestRing } from '../../store/miscStore';
 import { useWorldRecord } from '../../store/worldRecordStore';
+import { missionGuide } from '../paradiseMission';
 import { isTerminalTaskStatus } from '../questGuard';
 import { sameWorld, isHomeWorld } from '../worldScope';
 
@@ -8,6 +9,7 @@ export const sideRule = '可选委托须确已接取才登记，分别写类型�
 
 export function mvuQuestGuide(needMain: boolean) {
   return [
+    '      - ' + missionGuide(),
     '      - ' + (needMain ? '若已发布主线，记录本世界的终局和整条路线。' : '') + routeRule,
     '      - 部分达成只写一两句进度，注明已有成果和缺项。本环全部达标就对原编号 replace /任务/T_编号/完成本环 为 true，并写 /任务/T_编号/本环总结 记录具体成果，进度写下一步。只写进度不会换环。已有后环由系统激活，不改当前环和分环，不另建主线。只有终局兑现才写整条已完成。',
     '      - 旧主线没有后环且本环验收后还有新目标，同批 replace /任务/T_编号/下一环 为 {"目标":"本次揭晓的具体行动与验收条件"}，可附提示、时限及奖惩，沿用分环字段。若全部已验收且缺续环，只补下一环。未揭晓写进度“等待下一环”。仅在表中有该字段时使用。',

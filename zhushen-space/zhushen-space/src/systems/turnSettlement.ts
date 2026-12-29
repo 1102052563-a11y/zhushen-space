@@ -16,6 +16,7 @@ import { syncEnemyInfo } from './mvu/enemySync';
 import { mvuReceipt } from './mvu/receipt';
 import { reconcileScene } from './sceneReview';
 import { applyActionCost, checkSource } from './mvu/actionAudit';
+import { settleWorldSource } from './worldSource';
 import { useTurnChanges } from '../store/turnChangesStore';
 import { useItems } from '../store/itemStore';
 import { useResource } from '../store/resourceStore';
@@ -45,7 +46,7 @@ import { displayNarrative } from './narrativeOutput';
 type Source = 'narrative' | 'player-phase' | 'item-phase' | 'item-phase-retry';
 type Options = { storyAction?: boolean; playerAction?: string; narrative?: string; latest?: string; deferItemCreate?: boolean; suppressCreateNames?: string[];
   mvu?: MvuSettlement; returning?: boolean; returns?: ReturnType<typeof settlementReturns> };
-type Claim = { key: string; reason: string; label: string; source: Source; id: string; external?: string };
+type Claim = { key: string; reason: string; label: string; source: Source; id: string; external?: string; returnItem?: string };
 const isWallet = (k: string) => /^(乐园币|灵魂钱币)$/.test(k);
 const itemPhase = (s: Source) => s === 'item-phase' || s === 'item-phase-retry';
 const reasonOf = (s: unknown) => String(s ?? '').replace(/[\s()（）。，]/g, '').slice(0, 100);
@@ -103,6 +104,7 @@ export class TurnSettlement {
   panelGuard(story = this.preview) { return panelGuard(this.panel, this.input, story); }
   private panelPaid = false;
   private narrativeDone = false;
+  private managedSource = false;
   actionClock?: ActionClock;
   private powerResult = '';
   powerVitals: readonly ('hp'|'mp')[] = [];
@@ -155,6 +157,7 @@ export class TurnSettlement {
       // 收据只追加，计划和延后清单整份替换。外层结算失败时也要还原本阶段的去重依据。
       const { next, preview, panelPaid, powerResult, powerVitals, narrativeDone, plan, deferred, mvu, actionClock } = this;
       const count = this.receipts.length;
+      const managedSource = this.managedSource;
       const appliedFields = new Set(this.appliedFields);
       const rejected = new Set(this.rejected);
       onStateRollback(() => {
@@ -167,6 +170,7 @@ export class TurnSettlement {
         this.powerResult = powerResult;
         this.powerVitals = powerVitals;
         this.narrativeDone = narrativeDone;
+        this.managedSource = managedSource;
         this.actionClock = actionClock;
         this.plan = plan;
         this.mvu = mvu;
@@ -270,7 +274,18 @@ export class TurnSettlement {
         // 同批指令筛选完才执行。先核对待入账的收入，兼容转账省略收款人、货币物品省略缘由。
         const grants: Claim[] = [];
         return candidates.map(normalizeWalletItem).filter(cmd => {
-          const c = { ...itemClaim(cmd), source, id: this.id() };
+          const c: Claim = { ...itemClaim(cmd), source, id: this.id() };
+          // 回归实物已按清单发放，演化复述时可能改写效果或漏掉专属宝箱的品质前缀。只核对本楼主角的成功收据。
+          if (cmd.type === 'createItem' && this.panelPaid && !this.mvuMode && !this.mvu &&
+              (cmd.data?.owner ?? cmd.data?.item?.owner ?? 'B1') === 'B1') {
+            const name = refOf(cmd).normalize('NFKC').replace(/\s+/g, '')
+              .replace(/^(?:残缺|寻常|精良|稀有|史诗|传说)级·(?=.+专属宝箱$)/, '');
+            if (main && opts.returning) c.returnItem = name;
+            if (itemPhase(source) && this.receipts.some(r => r.returnItem === name)) {
+              report('世界结算实物已入账，跳过重复发放 · ' + name);
+              return false;
+            }
+          }
           if (unavailable.size && (cmd.type === 'createItem' || cmd.type === 'updateItemQuantity')) {
             report('付款余额不足，关联物品待核对 · ' + c.label, 'pending', c.id);
             return false;
@@ -446,11 +461,14 @@ export class TurnSettlement {
         return line;
       });
       applyPlayerProfileCommands(profile, opts.narrative || '', turn, opts.latest);
-      // 属性点由档案通道入账。只有正式回归卡的单笔增量与实际余额变化一致，才留下可用于本楼复述核对的凭据。
+      // 属性点由档案通道入账。升级赠点与结算指令在同一批执行，先剔除实际升级赠点，再核对本楼的单笔指令。
       if (main && opts.returning && !opts.mvu && !this.mvuMode && /<世界结算>[\s\S]+?<\/世界结算>/.test(profile)) {
         const lines = extractStateBlocks(profile).flatMap(body => body.split(/\r?\n/).map(line => line.replace(/[ \t]/g, '')));
+        const after = usePlayer.getState().profile;
+        const growth = Math.max(0, after.level - before.profile.level) * 3;
+        const growthField = after.level >= 31 ? 'realAttrPoints' : 'attrPoints';
         for (const key of ['attrPoints', 'realAttrPoints'] as const) {
-          const delta = (usePlayer.getState().profile[key] ?? 0) - (before.profile[key] ?? 0);
+          const delta = (after[key] ?? 0) - (before.profile[key] ?? 0) - (key === growthField ? growth : 0);
           const field = 'character.B1.' + key;
           const rows = lines.filter(line => line.startsWith(field));
           if (Number.isSafeInteger(delta) && delta > 0 && rows.length === 1 && rows[0] === field + '+=' + delta)
@@ -505,6 +523,15 @@ export class TurnSettlement {
         if (opts.mvu) (opts.mvu.repairs ??= []).push(...enemies);
       }
     }
+    // 正式回合和从任务快照修复的旧回合共用同一笔流水。无行动上下文、无任务的旧版裸指令回放仍按原档绝对值处理。
+    if (main) this.managedSource = opts.storyAction !== undefined || !!before.tasks.length ||
+      before.archivedTasks !== useMisc.getState().archivedTasks || !!before.profile.sourceJournal?.length;
+    if (!opts.returning && !opts.mvu && !this.mvuMode &&
+        (this.managedSource || before.profile.sourceJournal?.length || before.tasks.length)) {
+      const actual = settleWorldSource(before, turn, main ? text : opts.latest ?? opts.narrative ?? this.preview,
+        main ? 'story' : player ? 'player' : 'item');
+      if (actual.warning) report(actual.warning);
+    }
     if (main && opts.mvu?.before && !opts.mvu.plan.pending) {
       if (opts.storyAction && opts.mvu.apply && !opts.mvu.entryWorld && !opts.mvu.issues?.length && !opts.returning) {
         const sceneChanges=reconcileScene(text,before.worldName || '',this.turn,before.profile.name,before.npcs,opts.playerAction);
@@ -513,7 +540,7 @@ export class TurnSettlement {
       const local = opts.mvu.apply && autoCompleteMvuProfiles(before, text, opts.mvu);
       if (opts.storyAction && opts.playerAction && opts.mvu.apply && !this.powerResult && !this.powerVitals?.includes('mp'))
         applyActionCost(before,captureTurnValues(),opts.playerAction,text,opts.mvu);
-      const sourceCheck = opts.storyAction && opts.mvu.apply && checkSource(before, captureTurnValues(), text, opts.mvu);
+      const sourceCheck = this.managedSource && opts.mvu.apply && checkSource(before, captureTurnValues(), text, opts.mvu, turn);
       // 回执只反映成功提交的变更，不记录原始档案。展示异常不能影响已通过的结算。
       try {
         const actual = mvuReceipt(before, captureTurnValues(), opts.mvu.before.data, text, opts.mvu.trades, opts.mvu.panelTrades);

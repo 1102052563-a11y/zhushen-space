@@ -8,6 +8,7 @@ import { isRelaxedMvu, withRelaxedMvu } from './relaxed';
 import { isHomeWorld, sameWorld } from '../worldScope';
 import { MvuValidationError } from './validation';
 import { mvuQuestGuide, seedMainRoute } from './questGuide';
+import { newMissionPenalty } from '../paradiseMission';
 import { acceptedQuest } from './questReceipts';
 import { confirmsHandoff, hiddenQuestType, mandatoryCleared, markMainChain, oldFirstRing, pendingHandoff, questNameKey as key, sideQuestNames } from './questChain';
 
@@ -182,6 +183,18 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
   const offer = '接取可选环' in old;
   let current = rings.find(r => r.status === 'active') ?? (offer ? undefined : rings.find(r => r.status === 'planned'));
   const progress = row.进度 !== old.进度 && typeof row.进度 === 'string' ? row.进度 : '';
+  if (isRelaxedMvu() && current && !t.prof && !t.locked && !offer && isMainQuest(t) &&
+      row.完成本环 === false && row.当前环 === current.idx + 1 && Array.isArray(row.分环)) {
+    const index = rings.indexOf(current);
+    const done = row.分环[index], next = row.分环[index+1];
+    const handoff = progress.split(/[：:；;。]/)[0];
+    if (done?.状态 === 'done' && next?.状态 === 'active' && rings[index+1]?.status === 'planned' &&
+        !rings[index+1].optional && typeof done.总结 === 'string' && done.总结.trim().length >= 4 &&
+        /^第.+环已完成/.test(handoff) && pendingHandoff(handoff, current.idx)) {
+      row.完成本环 = true;
+      repairs?.push(t.id + ' 已按当环验收总结及相邻环状态补记完成本环');
+    }
+  }
   if (row.完成本环 === false && isMainQuest(t) && !t.prof && !t.locked &&
       confirmsHandoff(current?.idx ?? 1, progress, typeof row.本环总结 === 'string' ? row.本环总结 : '')) {
     row.完成本环 = true;
@@ -346,8 +359,9 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
     if (next) {
       if (!t.locked && current !== next) {
         patch.desc ??= next.goal;
+        if (next.reward && !t.contractReward && t.reward && t.reward !== current?.reward) patch.contractReward = t.reward;
         patch.reward ??= next.reward ?? t.reward;
-        patch.penalty ??= next.penalty ?? t.penalty;
+        if (!t.penalty || t.penalty === current?.penalty) patch.penalty ??= next.penalty ?? t.penalty;
       }
     }
   }
@@ -379,12 +393,14 @@ function reward(value: unknown) {
 
 function create(value: unknown, id: string, now: string, repairs?: string[]): MiscTask {
   const row = record(value, ['名称', '描述'], ['证据', '类型', '终局', '奖励', '惩罚', '开始时间', '截止时间', '分环', '进度', '状态', '评级',
-    ...(isRelaxedMvu() ? ['提示'] : [])]);
+    ...(isRelaxedMvu() ? ['提示', '可选'] : [])]);
   const name = text(row.名称, '名称', 64), desc = text(row.描述, '描述', 320);
   check(!/^[【\[]职业(?:任务)?[】\]]/.test(name), '职业任务只能通过世界卡建立');
   const hidden = hiddenQuestType(row.类型);
   const kind = hidden || row.类型 === '紧急' || row.类型 === '紧急任务' ? '支线' : row.类型 ?? '支线';
   check(kind === '主线' || kind === '支线', '任务类型只能是主线、支线或隐藏');
+  // 宽松模型有时在已接取的支线或隐藏委托顶层重复标注可选，不代表主线的可选环。
+  if ('可选' in row) check(kind === '支线' && typeof row.可选 === 'boolean', '可选仅可用于支线或隐藏任务且必须是布尔值');
   const finale = text(row.终局, '终局', 160, true);
   const listed = row.分环 === undefined ? [] : rows(row.分环, Number.MAX_SAFE_INTEGER);
   const declared = text(row.开始时间, '开始时间', 64, true);
@@ -537,6 +553,7 @@ export function planQuests(before: Data, after: Data, narrative: string,
       names.add(name);
       if (!isMainQuest(task)) sides.add(name);
       const seeded = seedMainRoute(task, m.worldName);
+      newMissionPenalty(seeded, canCreate(m.worldName) ? m.worldName : undefined);
       markMainChain(seeded);
       steps.push(() => {
         // MVU 已经按字段构造新任务。跳过常规演化的主线降级和按阶位删改奖励。

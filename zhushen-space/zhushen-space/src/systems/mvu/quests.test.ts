@@ -412,6 +412,7 @@ describe('任务变量', () => {
     expect(current.rings?.[0]).toMatchObject({status:'done',summary:ring.进度,rating:'B'});
     expect(current.rings?.[1].status).toBe('active');
     expect(current.reward).toBe(locked ? task.reward : '技能点+2');
+    expect(current.contractReward || current.reward).toBe(task.reward);
     change({后续达成:[{序号:1,总结:'覆盖已经完成的环'}]},'再次查验徽章。')();
     expect(useMisc.getState().tasks[0].rings?.[0].summary).toBe(ring.进度);
     change({状态:'已完成',完成本环:true,进度:'守住关隘'},'你成功守住关隘，任务已完成。')();

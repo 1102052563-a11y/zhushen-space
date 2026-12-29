@@ -7,6 +7,7 @@ import { usePlayer } from '../store/playerStore';
 import { useCharacters } from '../store/characterStore';
 import { useMisc } from '../store/miscStore';
 import { useResource } from '../store/resourceStore';
+import { useSkillTree } from '../store/skillTreeStore';
 import { useOutfits } from '../store/outfitStore';
 import {
   CHANGE_DETAIL_CAP, useTurnChanges, type TurnChange, type TurnChangeMeta,
@@ -95,6 +96,7 @@ export function captureTurnValues() {
   return {
     session, items, currency, factions: useFaction.getState().factions, tasks, archivedTasks, localCurrency, localCurrencyName, worldName, worldTime, weather,
     player: useGame.getState().player, profile: usePlayer.getState().profile,
+    bonusPP: useSkillTree.getState().progress.B1?.aiBonusPP ?? 0,
     achievements: usePlayer.getState().achievements, resources: useResource.getState().resources,
     power: useResource.getState().power,
     outfits: useOutfits.getState().byChar, world: useMisc.getState(),

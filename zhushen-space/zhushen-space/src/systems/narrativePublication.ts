@@ -103,7 +103,7 @@ export function createNarrativePublication(ctx: Publication) {
     lastRawNarrativeRef.current = original;
     const text = mvu ? stripMvuUpdates(original) : original;
     const opening = captureTurnValues();
-    const account = returning ? prepareSettlementAccount(text, messagesRef.current, opening) : undefined;
+    const account = returning ? prepareSettlementAccount(text, messagesRef.current, opening, lastUserInputRef.current) : undefined;
     if (returning) {
       useMisc.getState().markWorldSettled();
       const progress = captureCanonSettlement(text);
@@ -119,12 +119,12 @@ export function createNarrativePublication(ctx: Publication) {
     const returns = returning ? settlementReturns(text) : undefined;
     book.apply(account?.commands ?? text, 'narrative', { mvu, storyAction, playerAction:lastUserInputRef.current, returning, returns, deferItemCreate: !returning && !mvu && !book.mvuMode && itemPhaseWillRunThisTurn(),
       suppressCreateNames: facilityGrantedRef.current });
-    if (!returning && useMisc.getState().archivedTasks.length) {
-      if (opening.archivedTasks !== useMisc.getState().archivedTasks)
-        rememberTaskPayments(opening, captureTurnValues(), text);
+    if (!returning && (useMisc.getState().archivedTasks.length || useMisc.getState().tasks.length)) {
+      rememberTaskPayments(opening, captureTurnValues(), text, lastUserInputRef.current);
       rememberDeliveries(opening,captureTurnValues(),lastUserInputRef.current,text);
     }
     if (returning) {
+      account?.verify(captureTurnValues);
       const notice = returns?.notice();
       if (notice) onStateCommit(() => setItemRecoverNotice(notice));
       const before = captureTurnValues();
@@ -133,7 +133,7 @@ export function createNarrativePublication(ctx: Publication) {
       recordTurnChanges(before, { turn: book.turn, source: 'settlement', eventId: 'home:' + book.turn, reason: '世界结算回归' });
     }
     const beforeDrop = captureTurnValues();
-    const line = rollAndApplyGemDrops(text, savedDrops, replay);
+    const line = returning ? '' : rollAndApplyGemDrops(text, savedDrops, replay);
     if (line) recordTurnChanges(beforeDrop, { turn: book.turn, source: 'settlement', eventId: 'drop:' + book.turn, reason: '击杀掉落' });
     return line;
   }

@@ -8,6 +8,7 @@ import { useSettings, type TextGenPreset } from '../store/settingsStore';
 import { useVariables } from '../store/variableStore';
 import { buildNarrativePreset } from './narrativePreset';
 import { settlementRating, settlementTasks } from './presetSettlement';
+import { calculateSettlementPlan } from './settlementPlan';
 import { classifyScene, NarrativeBudget } from './promptBudget';
 import { clearSettlementWhitelist, getSettlementWhitelist, setSettlementWhitelist } from './settlementSelection';
 
@@ -164,6 +165,20 @@ describe('正文预设接入本轮状态', () => {
     expect(sysPrompt).toContain('不能仅凭世界之源或评级认定失败');
   });
 
+  it('强制回归保留所属乐园、当前必选环失败条款和豁免，首次请求只出现未验收提示', () => {
+    useMisc.setState({ worldName:'白沙港', tasks:[{ ...task, status:'进行中', penalty:'旧约',
+      rings:[{ idx:1, goal:'找到铜矿', status:'active', penalty:'强制采矿两日，持通行证豁免' }] }] });
+    usePlayer.getState().setProfile({ homeParadise:'天启乐园', worldSource:75 });
+    const initial = buildNarrativePreset({ ...input, userInput:'【结算任务】' }).sysPrompt;
+    expect(initial).toContain('本次所属乐园「天启乐园」');
+    expect(initial).toContain('原失败条款「强制采矿两日，持通行证豁免」');
+    expect(initial).toContain('先提示确认回归，暂不发奖');
+    expect(initial).not.toContain('全属性-50%');
+    const forced = buildNarrativePreset({ ...input, userInput:'确认回归' }).sysPrompt;
+    expect(forced).toContain('已确认强行回归，按 E 级零收益处理');
+    expect(forced).toContain('强制采矿两日，持通行证豁免');
+  });
+
   it('没有已完成任务且结算模板被替换时仍固定小数累计值', () => {
     usePromptOverride.getState().setOverride('WORLD_SETTLEMENT_RULE', '沿用自定义结算模板');
     useMisc.setState({ worldName:'雨港', worldTier:'二阶', tasks:[], archivedTasks:[] });
@@ -216,17 +231,22 @@ describe('结算资料', () => {
     expect(result?.summary).toContain('失败/放弃（不计入完成数）：1 条');
   });
 
-  it('统计所有任务，评分清单取前 40 条，已跳过可选环参与评分但不算完成奖励', () => {
-    const tasks = Array.from({ length: 45 }, () => task);
+  it('统计和评分均包含第 41 条之后的任务，跳过的可选环不计分或发奖', () => {
+    const tasks = Array.from({ length: 45 }, (_, i) => ({ ...task, id: 'T_' + (i + 1) }));
     const result = settlementTasks({ tasks, archivedTasks: [], worldName: '雪山', lastWorldSettleAt: 0 });
-    expect(result?.done.length).toBe(40);
+    expect(result?.done.length).toBe(45);
     expect(result?.summary).toContain('45（主线）');
-    const rating = settlementRating([{ ...task, rings: [
+    expect(result?.summary).toContain('T_45｜');
+    const plan = calculateSettlementPlan({ worldName:'雪山', worldTier:'一阶', playerTier:'一阶', worldSource:55,
+      tasks: [{ ...task, status:'已完成', rings: [
       { idx: 1, goal: '进入', status: 'done', rating: 'A', optional: true },
-      { idx: 2, goal: '寻找', status: 'skipped', rating: 'B', optional: true },
-    ] }], 0);
-    expect(rating).toContain('共 2 环计入');
-    expect(rating).toContain('打通 1 个贪婪环');
-    expect(rating).toContain('采用此建议评级 B');
+      { idx: 2, goal: '寻找', status: 'skipped', rating: 'B', optional: true, reward:'乐园币 +400' },
+    ] }] });
+    const rating = settlementRating(plan);
+    expect(rating).toContain('已达成 1 环');
+    expect(rating).toContain('贪婪 1 环');
+    expect(rating).toContain('综合评价 B');
+    expect(plan.scores.special).toBe(80);
+    expect(plan.promises).toEqual([]);
   });
 });

@@ -4,7 +4,23 @@ import { useItems } from '../../store/itemStore';
 import { usePlayer } from '../../store/playerStore';
 import { useVariableMode } from '../../store/variableMode';
 import { prepareMvuSettlement } from './narrative';
-import { filterQuestReceipts } from './questReceipts';
+import { filterQuestReceipts, normalizeRingReceipt } from './questReceipts';
+
+it('仅将有明确相邻验收的剩余分环序号还原，禁止改写已完成的第一环', () => {
+  const t = { 类型:'主线', 当前环:2, 分环:['done','active','planned'].map((状态,i)=>({状态,序号:i+1})) };
+  const data = {任务:{T_1:t}};
+  const ops = Object.entries({进度:'第二环已完成，进入第三环：核验契约', 当前环:3, 完成本环:false, 本环总结:'封存证物已离站',
+    '分环/0/状态':'done', '分环/0/总结':'完成封存', '分环/1/状态':'active'}).map(([key,value])=>({op:'replace',path:'/任务/T_1/'+key,value}));
+  const fixed = normalizeRingReceipt(ops,data,[]);
+  expect(fixed[2]).toMatchObject({value:true});
+  expect(fixed[5]).toMatchObject({path:'/任务/T_1/分环/1/总结'});
+  expect(fixed[6]).toMatchObject({path:'/任务/T_1/分环/2/状态'});
+  for (const bad of ['准备第二环已完成，进入第三环','第二环已完成，进入第四环','第二环尚未完成','等待下一环']) {
+    const test = [{...ops[0],value:bad},...ops.slice(1)];
+    expect(normalizeRingReceipt(test,data,[])).toEqual(test);
+  }
+  expect(normalizeRingReceipt(ops,{任务:{T_1:{...t,_锁定:true}}},[])).toEqual(ops);
+});
 
 const worldName = '霜钟港';
 const main: MiscTask = { id: 'T_1', name: '退潮', worldName, kind: '主线', desc: '找到旧闸',

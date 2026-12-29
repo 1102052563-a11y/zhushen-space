@@ -5,6 +5,7 @@ import { usePlayer } from '../../store/playerStore';
 import type { captureTurnValues } from '../turnChanges';
 import { isHomeWorld, sameWorld } from '../worldScope';
 import type { MvuSettlement } from './narrative';
+import { settleWorldSource } from '../worldSource';
 
 type Snapshot = ReturnType<typeof captureTurnValues>;
 
@@ -75,8 +76,16 @@ export function applyActionCost(before: Snapshot, after: Snapshot, input: string
   mvu.energyWritten=true;
 }
 
-/** 变量没有写入来源时，仅核对格式完整、分项和累计数相符、同轮确有任务归档的明确奖励。 */
-export function checkSource(before: Snapshot, after: Snapshot, text: string, mvu: MvuSettlement) {
+/** 正式回合按入档实绩记账。无回合号的旧版公示核对只兼容唯一且可核实的归档。 */
+export function checkSource(before: Snapshot, after: Snapshot, text: string, mvu: MvuSettlement, turn?: number) {
+  if (turn !== undefined) {
+    const { entries, warning } = settleWorldSource(before, turn, text, 'mvu');
+    if (entries.length) {
+      const detail = entries.map(e => e.label + ' +' + e.amount + '%').join('、');
+      (mvu.repairs ??= []).push('世界之源 · ' + detail + '，累计 ' + entries.at(-1)!.total + '%。');
+    }
+    return warning;
+  }
   if (!sameWorld(before.worldName, after.worldName) || isHomeWorld(after.worldName)) return;
   const blocks = [...text.matchAll(/<世界之源>([^<>]{1,800})<\/世界之源>/g)];
   if (blocks.length !== 1) return;

@@ -56,6 +56,10 @@ export interface MiscTask {
   rings?: QuestRing[];      // 环路线图（多环任务才有；单环任务可不设）
   currentRing?: number;     // 当前 active 环的 idx（非数组下标）
   receivedGoods?: { name:string; qty:number }[]; // 归档后经背包变动核实的实物交付
+  // 单环在世界内就可能支付。随原任务归档、继承或回滚，不通过当前钱包余额倒推。
+  received?: Partial<Record<'乐园币' | '灵魂钱币' | '普通属性点' | '真实属性点' | '技能点' | '黄金技能点' | '潜能点', number>>;
+  // 顶层仍用于展示当前环，交接时单独保留原始总酬。
+  contractReward?: string;
   rewardChecked?: boolean;  // 归档后由玩家标记，不代表发奖或授权
   finale?: string;          // 终局目标——定义这条线的"尽头"，最后一环达成即整条完成
   rating?: string;          // 任务评分（S/A/B/C/D/E，完成/失败时由 AI 给定；显示在已结束列表 + 供世界结算参考）
@@ -150,7 +154,6 @@ function applyLockedPatch(x: MiscTask, patch: Partial<MiscTask>): MiscTask {
 
 /* 已结算（完成/失败/放弃）的任务：移出"进行中"列表，留档供面板查看，不再注入提示词 */
 export interface ArchivedTask extends MiscTask {
-  received?: Partial<Record<'乐园币' | '普通属性点' | '技能点', number>>;
   settledAt: number;
   worldName?: string;   // 结算入档时主角所处世界；供【结算任务】按世界筛出"本世界已完成任务"喂给结算 AI 对账
 }
@@ -546,7 +549,8 @@ export const useMisc = create<MiscState>()(
           const archived: ArchivedTask = { ...t, status: status || t.status || '已完成', settledAt: Date.now(), worldName: s.worldName || undefined };
           return {
             tasks: s.tasks.filter((x) => x.id !== id),
-            archivedTasks: [archived, ...s.archivedTasks.filter((x) => x.id !== id)].slice(0, 40),
+            archivedTasks: [archived, ...s.archivedTasks.filter((x) => x.id !== id)]
+              .filter((x, i) => i < 40 || x.settledAt >= s.lastWorldSettleAt),
           };
         }),
       advanceRing: (id, done) =>
@@ -575,6 +579,7 @@ export const useMisc = create<MiscState>()(
               ...(active
                 ? {
                     desc: active.goal || t.desc,
+                    ...(active.reward && !t.contractReward && t.reward && t.reward !== cur?.reward ? { contractReward:t.reward } : {}),
                     reward: active.reward ?? t.reward,
                     penalty: active.penalty ?? t.penalty,
                   }
