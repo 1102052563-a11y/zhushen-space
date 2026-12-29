@@ -1,4 +1,4 @@
-import { cnNum } from '../calendar';
+import { cnNum, earlyMonthDay } from '../calendar';
 import { compareWorldTimes, parseWorldTime } from '../evoGuard';
 import { advanceClock, parseDurationMinutes } from '../gameClock';
 import { boundedNumber } from './limits';
@@ -59,9 +59,15 @@ export function questStart(earliest: string, value: string) {
 // 先按现有边界修正日期和钟点，再比较时序。自定义月名只在同月内按日序排序。
 function checkDeadline(start: string, end: string, label: string) {
   if (!start) return;
-  const world = (s: string) => /^([^·・]+)[·・]/.exec(s)?.[1]?.trim();
+  const world = (s: string) => {
+    const head = /^([^·・]+)[·・]/.exec(s)?.[1].trim();
+    // 「正月初三·戌时」的间隔号分隔日期和时辰，日号不是世界名的一部分。
+    return head && (earlyMonthDay(head)?.prefix ?? head);
+  };
   const a = world(start), b = world(end);
-  const fail = (why: string) => { throw new MvuValidationError('MVU 任务更新失败：' + label + why); };
+  const fail = (why: string) => {
+    throw new MvuValidationError(`MVU 任务更新失败：${label}${why}（开始「${start}」，截止「${end}」）`);
+  };
   if (a && b && a !== b) fail('截止时间不能跨世界');
   const from = parseWorldTime(start), to = parseWorldTime(end);
   const named = (s: string) => /([^\d\s·・]+月)\s*(\d{1,2})[日号]/.exec(s);

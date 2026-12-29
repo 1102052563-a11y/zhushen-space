@@ -15,7 +15,7 @@
 import { useTurnInsight } from '../store/turnInsightStore';
 import { cancelBackground } from './backgroundTasks';
 import { useMisc } from '../store/miscStore';
-import { extractMonthDay, dayOfYear, DAYS_IN_YEAR, cnNum } from './calendar';
+import { extractMonthDay, dayOfYear, DAYS_IN_YEAR, cnNum, earlyMonthDayDelta } from './calendar';
 import { clockFormat } from './gameClock';
 
 // ── ① 世界纪元 ───────────────────────────────────────────────────────────────
@@ -127,6 +127,9 @@ export function compareWorldTimes(prevText: string, nextText: string): TimeOrder
 
   // 只剩年份可比（轮回历3年 → 轮回历2年）
   if (p.year != null && n.year != null && p.year !== n.year) return n.year > p.year ? 'forward' : 'backward';
+
+  const days = earlyMonthDayDelta(prevText, nextText);
+  if (days != null) return days === 0 ? clockOrder(p, n) : days > 0 ? 'forward' : 'backward';
 
   // 只报钟点没有跨日证据。两侧使用不同历法时不能只比时分。
   if (p.clockMin != null && n.clockMin != null && /^\d\d:\d\d(?::\d\d)?$/.test(clockFormat(nextText)))

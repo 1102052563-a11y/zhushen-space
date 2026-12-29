@@ -1,4 +1,4 @@
-import { cnNum, DAYS_IN_YEAR } from './calendar';
+import { cnNum, DAYS_IN_YEAR, earlyMonthDayDelta } from './calendar';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const clockEnd = /(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
@@ -93,14 +93,14 @@ function calendarDay(text: string) {
 // 保留旧档 expireAtMin 的计数口径，仅在比较两个绝对时刻时使用实际日差。
 export function datedMinutes(from: string, until: string) {
   const a = calendarDay(from), b = calendarDay(until);
-  if (!a || !b || a.dated !== b.dated) return;
+  let days = a && b && a.dated === b.dated ? b.day - a.day : earlyMonthDayDelta(from, until);
+  if (days == null) return;
   const hm = (text: string) => {
     const match = clockEnd.exec(clockFormat(text));
     return match ? +match[1] * 60 + +match[2] : 0;
   };
-  let days = b.day - a.day;
   // 与 compareWorldTimes 一致，未标年份沿用世界历的 366 天环。
-  if (!a.dated && Math.abs(days) > DAYS_IN_YEAR / 2) days -= Math.sign(days) * DAYS_IN_YEAR;
+  if (a && !a.dated && Math.abs(days) > DAYS_IN_YEAR / 2) days -= Math.sign(days) * DAYS_IN_YEAR;
   return days * 1440 + hm(until) - hm(from);
 }
 
@@ -112,9 +112,9 @@ export function statusClockShift(before: Clocks, after: Clocks, entering = false
   // 世界卡切换后第一楼才有当地时间。旧状态沿用原先的剩余时长。
   if (entering || (!before.worldTime && after.worldTime)) return end.value - start.value;
   const a = calendarDay(start.time), b = calendarDay(end.time);
-  if (!a || !b || a.dated !== b.dated) return 0;
-  const elapsed = b.day - a.day + (!a.dated && b.day < a.day ? 366 : 0);
-  if (elapsed < 0) return 0;
+  const elapsed = a && b && a.dated === b.dated ? b.day - a.day + (!a.dated && b.day < a.day ? 366 : 0)
+    : earlyMonthDayDelta(start.time, end.time);
+  if (elapsed == null || elapsed < 0) return 0;
   return (Math.floor(end.value / 1440) - Math.floor(start.value / 1440) - elapsed) * 1440;
 }
 

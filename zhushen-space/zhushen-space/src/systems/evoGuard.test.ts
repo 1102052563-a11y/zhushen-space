@@ -66,6 +66,13 @@ describe('evoGuard·compareWorldTimes', () => {
     expect(compareWorldTimes('第4天', '第3天')).toBe('backward');
     expect(compareWorldTimes('第3天 巳时', '第3天 卯时')).toBe('backward');
   });
+  it('月初只按可比的日号判序，不混淆不同月和世界名', () => {
+    expect(compareWorldTimes('初三', '初4')).toBe('forward');
+    expect(compareWorldTimes('九月初十', '九月初九')).toBe('backward');
+    expect(compareWorldTimes('霜月初三 08:00', '霜月初3 08:00')).toBe('same');
+    expect(compareWorldTimes('霜月初三 08:00', '雪月初四 07:00')).toBe('unknown');
+    expect(compareWorldTimes('初三村·白天', '初四村·清晨')).toBe('unknown');
+  });
   it('只有年份可比', () => {
     expect(compareWorldTimes('轮回历3年', '轮回历4年')).toBe('forward');
     expect(compareWorldTimes('轮回历3年', '轮回历2年')).toBe('backward');

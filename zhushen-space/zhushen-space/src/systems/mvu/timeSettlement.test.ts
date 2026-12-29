@@ -182,6 +182,19 @@ it.each([['2024-02-28', '2024-02-29'], ['雪山·2026年02月28日', '雪山·20
   expect(questDeadlineText(after, after)).toContain('已到时');
 });
 
+it('初三跨到初四以日差推进世界钟、任务倒计时和限时状态，保留存档的日期写法', () => {
+  const before = '雪山·霜月初3 23:50', after = '雪山·霜月初四 00:10';
+  useMisc.setState({ worldTime: before });
+  timer();
+  expect(compareWorldTimes(before, after)).toBe('forward');
+  expect(compareWorldTimes(after, before)).toBe('backward');
+  expect(questDeadlineText(before, after)).toBe(after + ' · 剩20分钟');
+  apply(prepareMvuSettlement('天色已晚。', { update: code([clock(after)]) }, '', [], { strict: true }));
+  expect(now().worldTime).toBe(after);
+  expect(status()).toEqual([]);
+  expect(questDeadlineText(after, after)).toContain('已到时');
+});
+
 it('T4 未标明年份，1 月 31 日晚不提前触发 2 月 1 日的事件', () => {
   const event = { id: 'W_1', time: '', location: '营地', desc: '换班', due: '2月1日 00:10' };
   expect(isEventDue(event, '1月31日 23:50')).toBe(false);

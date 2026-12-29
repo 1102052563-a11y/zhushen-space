@@ -603,6 +603,40 @@ it.each([true, false])('带备份的重 Roll 不单独写玩家楼，变量通�
   expect(useGame.getState().player.hp).toBe(maxHp - (valid ? 10 : 20));
 });
 
+it.each([
+  ['初3 18:00', '初4 18:00', true],
+  ['正月初三 18:00', '正月初四 08:00', true],
+  ['正月初四 08:00', '正月初三 18:00', false],
+] as const)('带备份的重 Roll 按日期校验任务与首环时限 %s → %s', (startTime, endTime, valid) => {
+  useSettings.setState({ mvuGuardMode: 'relaxed' });
+  const { state, turns, publish, messagesRef, saves } = mvuSession();
+  messagesRef.current = [];
+  state.turnCountRef.current = 0;
+  useMisc.setState({ turnCount: 0, worldName: '雾港', worldTime: startTime, tasks: [] });
+  const input = '接下送信任务', content = '你接下了送信任务，要在约定时间前把信交给守卫。';
+  const times = { 开始时间: startTime, 截止时间: endTime };
+  const code = update([{ op: 'insert', path: '/任务/送信', value: {
+    名称: '送信', 描述: '把信交给守卫', ...times, 分环: [{ 目标: '抵达城门', ...times }],
+  } }]);
+  const reroll = { content, code, checkpoint: 'autosnap_123_mvu_deadline' };
+  const replay = () => replayNarrative({
+    state, turns, saves: { resumeReplay: vi.fn() }, msgId: { current: 0 },
+    preset: undefined, prepareTurnState: vi.fn(), applyRegex: vi.fn(), append: vi.fn(), publish: publish.publishNarrative,
+  }, { input, user: { content: input }, narrative: content + update([]), drops: [], mvu: { reroll } }, vi.fn());
+  if (!valid) {
+    expect(replay).toThrow(/T_1.*截止时间必须晚于开始时间/);
+    expect(useMisc.getState().tasks).toEqual([]);
+    expect(messagesRef.current).toEqual([]);
+    expect(saves.arm).not.toHaveBeenCalled();
+    return;
+  }
+  replay();
+  expect(messagesRef.current).toMatchObject([{ role: 'user', content: input }, { role: 'assistant', content, mvu: { code } }]);
+  expect(useMisc.getState().tasks).toMatchObject([{ id: 'T_1', name: '送信', startTime, endTime, currentRing: 1,
+    rings: [{ idx: 1, status: 'active', startTime, endTime }] }]);
+  expect(saves.arm).toHaveBeenCalledOnce();
+});
+
 it.each(['new', 'invalid', 'prior-failed'] as const)('重 Roll 从行动前状态结算一次，保留展示内容和失败时的原补丁 %s', scenario => {
   const { state, publish, messagesRef, maxHp } = mvuSession();
   const first = update([{ op: 'delta', path: '/主角/生命值', value: 5 }]);

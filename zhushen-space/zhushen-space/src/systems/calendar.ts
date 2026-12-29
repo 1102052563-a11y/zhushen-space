@@ -84,6 +84,26 @@ export function cnNum(s: string): number {
   return tens * 10 + ones;
 }
 
+/** 「正月初三」「霜月初3日」「初四」只提供月内日序，不推算异界月份的长度。 */
+export function earlyMonthDay(text: string) {
+  if (!text.includes('初')) return;
+  const s = text.normalize('NFKC');
+  // 日号后接日期单位、分隔符或时刻。地名「初三村」和「初一中学」不作为日期。
+  const match = /初\s*(10|0?[1-9]|[一二两三四五六七八九十])(?=$|[\s日号·・,(]|[子丑寅卯辰巳午未申酉戌亥]时|[上中下]午|清晨|凌晨|晚上|\d{1,2}:)/.exec(s);
+  if (!match) return;
+  const prefix = s.slice(0, match.index).replace(/\s/g, '').replace(/・/g, '·').replace(/·$/, '');
+  return { prefix, day: cnNum(match[1]) };
+}
+
+// 单写「初四」沿用另一端的月份，任务日期也可省略世界名前缀。不能把两个不同月份当成同月。
+export function earlyMonthDayDelta(from: string, until: string) {
+  const a = earlyMonthDay(from), b = earlyMonthDay(until);
+  if (!a || !b) return;
+  if (a.prefix && b.prefix && a.prefix !== b.prefix &&
+      a.prefix.replace(/^[^·]+·/, '') !== b.prefix && b.prefix.replace(/^[^·]+·/, '') !== a.prefix) return;
+  return b.day - a.day;
+}
+
 function valid(mo: number, da: number): { month: number; day: number } | null {
   if (!Number.isFinite(mo) || !Number.isFinite(da)) return null;
   if (mo < 1 || mo > 12 || da < 1 || da > 31) return null;
