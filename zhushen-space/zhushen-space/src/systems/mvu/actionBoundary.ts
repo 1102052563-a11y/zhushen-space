@@ -35,7 +35,8 @@ export function preserveInquiryJob(input: string, story: string, before: Data, a
   if (/(?:我|决定|确认|随后|接着|立即|正式|当场)(?:要|将|选择|进行|接受)?(?:转职|就职|任职|改行|获得职业|注销职业|解除职业|登记职业|补录职业|更正职业|改为|转为)/.test(action)) return;
   const job = profile.职业.trim();
   if (job && story.split(/[。！？；\n]/).some(line => line.includes(job) &&
-      /正式(?:就职|任职|转职)|转职成功|职业(?:已经|已)?变更为|(?:获得|解锁|授予)(?:了)?(?:永久|正式)?职业/.test(line) &&
+      (/正式(?:就职|任职|转职)|转职成功|职业(?:已经|已)?变更为|(?:获得|解锁|授予)(?:了)?(?:永久|正式)?职业/.test(line) ||
+        /正式(?:获得|解锁|授予)了?/.test(line) && line.replace(/[「」『』【】\s]/g, '').includes(job + '职业')) &&
       !/如果|若是|未来|将来|尚未|并未|没有|可(?:以)?(?:获得|解锁|转职)|条件|需要|才能/.test(line))) return;
   if (!job && /注销|解除.{0,8}职业|恢复.{0,5}未转职/.test(story)) return;
   profile.职业 = previous;

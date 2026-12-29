@@ -23,6 +23,9 @@ function currentActions(text: string) {
     return sentence.split(/[，,]|(?:但|随后|接着|然后|转而)(?=又|再|我|你|重新)/).filter(part => {
       if (past.test(part)) history = true;
       else if (again.test(part)) history = false;
+      // “系统商店已购买两件，支付40，已结算”中的金额也属于前面的面板收据。
+      else if (sourceWord.test(part) && (/已结算/.test(sentence) ||
+        /已(?:经)?(?:购买|买下|卖出|出售|售出|支付|入库|合成|制作|发放|到账)/.test(part))) history = true;
       return part && !history;
     });
   });
@@ -234,7 +237,8 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     const skipped = new Set<string>();
     const base = before.基础属性, attrs = next.基础属性;
     const turn = object(before.杂项) && before.杂项._累计回合;
-    if (object(base) && object(attrs) && typeof turn === 'number') for (const label of Object.keys(attrs)) {
+    // 原生模式沿用基础属性直通规则。技能与工坊的面板收据在下方单独核对。
+    if (!native && object(base) && object(attrs) && typeof turn === 'number') for (const label of Object.keys(attrs)) {
       const current = base[label], value = attrs[label];
       if (typeof current === 'number' && typeof value === 'number' && allocation(turn, label, current, value)) {
         attrs[label] = current;
