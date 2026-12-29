@@ -32,6 +32,7 @@ const modules = {
   'dice-manager': ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM7 7h.5M12 12h.5M16.5 17h.5M7 17h.5M16.5 7h.5', '掷骰与判定规则'],
   'combat-manager': [icons.combatSetup, '回合制战斗与结算预设'],
   'arena-manager': [icons.arena, '阶位榜单、挑战与奖励'],
+  'chest-manager': [icons.chest, '开箱接口与领取规则'],
   'enhance-manager': [icons.equip, '强化等级、保底与看板娘'],
   'skill-upgrade-manager': ['M5 12l7-7 7 7M5 19l7-7 7 7', '升级费用、支付与融合'],
   'skilltree-manager': [icons.skillTree, '职业树、节点与模板'],
@@ -47,10 +48,10 @@ const groups: { title: string; pages: Page[]; shared?: boolean }[] = [
   ] },
   { title: '记忆与资料', pages: ['memory-manager', 'novelvec-manager', 'codex-manager'] },
   { title: '社交与玩法', pages: [
-    'channel-manager', 'dice-manager', 'combat-manager', 'arena-manager', 'joy-manager',
+    'channel-manager', 'dice-manager', 'combat-manager', 'joy-manager',
   ] },
   { title: '技能与副职业', shared: true, pages: ['skilltree-manager', 'subprof-manager'] },
-  { title: '强化与合成', shared: true, pages: ['enhance-manager', 'craft-manager', 'skill-upgrade-manager'] },
+  { title: '强化、合成与挑战', shared: true, pages: ['enhance-manager', 'craft-manager', 'skill-upgrade-manager', 'chest-manager', 'arena-manager'] },
 ];
 
 function LineIcon({ d }: { d?: string }) {

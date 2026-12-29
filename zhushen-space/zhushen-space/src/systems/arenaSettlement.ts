@@ -1,6 +1,6 @@
 import { generationScope } from './generationDiagnostics';
 import { EQUIP_CODEX, ARENA_REWARD_RULE } from '../promptRules';
-import { useSettings, resolveFeatureApiChain } from '../store/settingsStore';
+import { resolveForgeApiChain } from './forgeApi';
 import { apiChatFallback } from './apiChat';
 import { lenientJsonParse } from './stateParser';
 import { flattenAiText } from './flattenAiText';
@@ -30,11 +30,7 @@ export function discardArenaFoe(cid: string): void {
 }
 
 type Challenge = NonNullable<ReturnType<typeof useArena.getState>['pendingChallenge']>;
-export function arenaChain() {
-  const ss = useSettings.getState();
-  const A = useArena.getState();
-  return resolveFeatureApiChain('arena', A.arenaUseSharedApi, A.arenaApi, ss);
-}
+export const arenaChain = resolveForgeApiChain;
 
 async function generateReward(pending: Challenge, rank: number, signal: AbortSignal) {
   const tier = rewardTierFor(rank);

@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { useSettings } from '../store/settingsStore';
+import * as api from './apiChat';
 import { assembleBattle, makeActionLog, settleAction } from './combatEngine';
 import { applyDuelStatus, extraTemplate, reduceHealing, removeStatuses } from './combatStatus';
 import { describeCombatAction } from './combatProse';
@@ -279,6 +281,30 @@ describe('独立战斗本地叙事', () => {
     expect(rounds).toEqual(expect.arrayContaining([1, 4, 12]));
     expect(buildCombatResultFallback(state, 'player')).toMatch(/动作1。[\s\S]*动作4。[\s\S]*动作12。/);
     expect(buildBattleRecord(state, 'player')).toMatch(/地点=\[石桥\].*交锋=.*动作1。.*动作4。.*动作12。/);
+  });
+
+  it('排名战战报走强化主备接口，普通战报仍使用战斗接口', async () => {
+    const { apiLibrary, apiRoutes, api: base } = useSettings.getState();
+    const chat = vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ content: '风停了。', api: base });
+    try {
+      useSettings.setState({
+        apiLibrary: ['forge', 'backup', 'battle', 'story'].map(id => ({
+          ...base, id, name: id, modelId: id, enabled: true, baseUrl: 'https://example.test/v1', apiKey: 'mock',
+        })),
+        apiRoutes: { enhance: ['forge', 'backup'], combat: ['battle'], text: ['story'] },
+      });
+      const ranked = scene();
+      ranked.context.arena = true;
+      expect(await runBattleSummaryPhase(ranked, 'player')).toBe('风停了。');
+      expect(await runBattleSummaryPhase(scene(), 'player')).toBe('风停了。');
+      expect(chat.mock.calls.map(([chain, , opts]) => [opts?.promptTask, chain.map(a => a.modelId)])).toEqual([
+        ['combatSummary', ['forge', 'backup']],
+        ['combatSummary', ['battle']],
+      ]);
+    } finally {
+      chat.mockRestore();
+      useSettings.setState({ apiLibrary, apiRoutes });
+    }
   });
 
   it('撤退方即使已从先攻队列移除仍保留在战报，试炼不发润色请求', async () => {

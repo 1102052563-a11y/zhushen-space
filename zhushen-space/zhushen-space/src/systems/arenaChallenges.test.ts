@@ -15,7 +15,7 @@ import type { ArenaDef, LadderEntry } from './arena';
 
 vi.mock('./facilityBridge', () => ({ reportFacilityOutcome: vi.fn() }));
 
-const restore = [useArena, useCombat, useNpc, useCharacters, useCanonRoute, usePlayer].map(store => {
+const restore = [useArena, useCombat, useNpc, useCharacters, useCanonRoute, usePlayer, useSettings].map(store => {
   const state = store.getState();
   return () => store.setState(state as never, true);
 });
@@ -158,6 +158,27 @@ it('玩家资料缺项不借用模型生成的对手数据，榜单请求跳过�
   expect(rows).toHaveLength(3);
   expect(rows[0]).toMatchObject({ name: '阿掘' });
   expect(rows[1]).toMatchObject({ isPlayer: true, name: '江渡', job: '', strength: '', persona: '守信' });
+});
+
+it('对手建档和榜单请求均使用强化组的主备接口顺序，覆盖旧竞技场路由', async () => {
+  const base = useSettings.getState().api;
+  useSettings.setState({
+    apiLibrary: ['forge', 'backup', 'old-arena', 'story'].map(id => ({
+      ...base, id, name: id, modelId: id, enabled: true, baseUrl: 'https://example.test/v1', apiKey: 'mock',
+    })),
+    apiRoutes: { enhance: ['forge', 'backup'], arena: ['old-arena'], text: ['story'] },
+  });
+  const scout = scoutArenaOpponent(def, target);
+  respond({});
+  expect(await scout).toBeTruthy();
+  const ladder = runArenaLadderPhase(def.id, def, [249, 250], 'home');
+  respond([{ rank: 249, name: '阿掘' }]);
+  await ladder;
+  expect(vi.mocked(api.apiChatFallback).mock.calls.map(([chain, , opts]) =>
+    [opts?.promptTask, chain.map(a => a.modelId)])).toEqual([
+    ['arenaOpponent', ['forge', 'backup']],
+    ['arenaLadder', ['forge', 'backup']],
+  ]);
 });
 
 it('仅刷新本人行无需请求接口', async () => {

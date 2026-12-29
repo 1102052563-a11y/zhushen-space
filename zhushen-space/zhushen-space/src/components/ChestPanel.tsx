@@ -1,5 +1,5 @@
 import { PanelMark } from './PanelChrome';
-import ApiRoutePicker from './ApiRoutePicker';
+import SharedFeatureApi from './SharedFeatureApi';
 import { ForgeEmpty, ForgeIcon, ForgeSearch } from './ForgeKit';
 import type { Receipt } from '../systems/manufacturingCommon';
 import { useMemo, useState } from 'react';
@@ -111,11 +111,9 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
         {toast && <div className="px-5 py-1.5 text-[12px] text-god border-b border-edge bg-god/5">{toast}</div>}
         {session.error && <div role="alert" className="px-5 py-1.5 text-[12px] text-rose-300 border-b border-edge bg-blood/5">
           {session.error}
-          {/未配置|没有可用接口/.test(session.error) && <details className="max-h-[26dvh] overflow-y-auto" open>
-            <summary className="cursor-pointer text-god">设置开箱与强化共用接口</summary>
-            <p>修改后也会用于装备强化、合成工坊和技能强化。</p>
-            <ApiRoutePicker routeKey="enhance" fallbackHint="留空时沿用强化设置。宝箱会保留到确认入库。"/>
-          </details>}
+          {/未配置|没有可用接口/.test(session.error) && <div className="mt-2 max-h-[34dvh] overflow-y-auto">
+            <SharedFeatureApi group="forge" initiallyOpen />
+          </div>}
         </div>}
 
         <div className="forge-chest-body flex-1 overflow-y-auto">
