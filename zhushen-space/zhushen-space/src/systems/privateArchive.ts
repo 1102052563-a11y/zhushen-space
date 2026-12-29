@@ -38,11 +38,23 @@ const keys = new Set([...fields, ...aliases.keys(), ...PRIVATE_ARCHIVE_CONTAINER
 // 这几个词在普通资料中另有用途，仅在明确的私密容器内作为别名。
 for (const key of ['关系', '记录', '气息', '衣着状态']) keys.delete(key);
 export const isArchiveMeter = (key: string) => meters.has(key);
-export const isArchiveUnknown = (v: unknown) => v == null || /^(?:待补录|待补充|未知|不详|未记录|不明|待定|—)?$/.test(String(v).trim());
+const placeholder = /^(?:待补(?:录|充|全)?|(?:暂时?|尚)?(?:未知|不详|不明)|未记录|未设定|未填(?:写)?|待定|已记录|同上|略|unknown|null|undefined|[?？.…—-]+)?[。.]?$/i;
+export const isArchiveUnknown = (v: unknown) => v == null || placeholder.test(String(v).trim());
 export const isPrivateArchiveKey = (key: string) => keys.has(key);
 export const archiveField = (key: string) => fields.has(key) ? key : aliases.get(key);
-export const missingArchiveFields = (archive: Archive) => PRIVATE_ARCHIVE_FIELDS.filter(k =>
-  !storedValue(archive[k]) || (isArchiveUnknown(archive[k]) && archive[k] !== '未知'));
+// 描述项需要具体内容，不能把计数的 0 或确实未发生的经历一并判为缺项。
+const descriptions = new Set(['关系定位', '恋爱观', '私密心声', '体态', '喜好']);
+function needsDetail(key: string, value: unknown) {
+  return !storedValue(value) || isArchiveUnknown(value) || (descriptions.has(key) &&
+    (typeof value !== 'string' || /^(?:无|暂无|没有|一般|正常|普通|尚未发生|\d+)[。.]?$/.test(value.trim())));
+}
+export const missingArchiveFields = (archive: Row) => PRIVATE_ARCHIVE_FIELDS.filter(k => needsDetail(k, archive[k]));
+
+export function archiveGapPrompt(missing: readonly string[]) {
+  if (!missing.length) return '';
+  const keys = missing.length === PRIVATE_ARCHIVE_FIELDS.length ? '全部字段' : missing.join('、');
+  return '本轮必须逐项补齐 ' + missing.length + ' 项（' + keys + '）。';
+}
 
 function object(value: unknown): value is Row {
   return !!value && typeof value === 'object' && !Array.isArray(value) &&
@@ -138,12 +150,9 @@ export function requireInitialPrivateArchive(n: ArchiveActor): void {
   if (missing.length) {
     const examples = missing.slice(0, 4).join('、') + (missing.length > 4 ? '等' : '');
     throw Error(name + ' 的私密档案首建不完整，缺少 ' + missing.length + ' 项（' + examples + '）。首次生成必须一次提交全部 ' +
-      PRIVATE_ARCHIVE_FIELDS.length + ' 项。');
+      PRIVATE_ARCHIVE_FIELDS.length + ' 项的具体内容，“未知”等占位不算填写。');
   }
   for (const key of PRIVATE_ARCHIVE_FIELDS) checkedArchiveValue(key, archive[key]);
-  if (PRIVATE_ARCHIVE_FIELDS.every(key => isArchiveUnknown(archive[key]))) {
-    throw Error(name + ' 的私密档案首建不完整，不能将全部字段标为未知。');
-  }
 }
 
 // 开局预览和商店生成时就核对随从。模板导入只读取已有值，不对旧模板发起生成。
@@ -164,7 +173,7 @@ export function companionProfile(row: Row, generated: boolean): Row {
   }
   if (canUsePrivateArchive(actor)) {
     if (supplied != null) {
-      actor.privateArchive = mergePrivateArchive(actor, supplied);
+      actor.privateArchive = mergePrivateArchive(actor, supplied, { manual: !generated });
       entry.privateArchive = actor.privateArchive;
     }
     if (generated) requireInitialPrivateArchive(actor);
@@ -218,7 +227,7 @@ export function mergePrivateArchive(n: ArchiveActor, patch: unknown, options: { 
     let value = next;
     const old = prior[key];
     if (options.manual) { result[key] = value; continue; }
-    if (isArchiveUnknown(value) && !isArchiveUnknown(old)) continue;
+    if (needsDetail(key, value)) continue;
     if (String(old) === String(value) && old !== undefined) { result[key] = value; continue; }
     if (counts.has(key) && old != null && Number.isFinite(Number(old)) &&
         (!Number.isFinite(Number(value)) || Number(value) < Number(old))) throw Error('私密档案累计值不能倒退');
@@ -259,19 +268,20 @@ export function privateArchiveRule(mode: 'regular' | 'mvu' | 'companion', text =
   return [
     '【人物私密档案 · 首次建档必填】仅为女性人形 NPC 生成和更新，不限制年龄。性别必须和设定一致，不可以为建档篡改性别。男性、宠物、召唤物和非人形角色均省略整项。',
     '首次登场无论人物重要性、是否短暂出场、是否已离场、是否发生亲密互动，都必须在建档时生成同一个完整的私密档案对象。商人、路人、普通和次要人物同样执行，其他面板的精简规则不适用于本项。',
-    '仅在首次生成的同一份回复内完整提交，不分轮、不拆成后续请求。缺任意一项整份人物建档会被拒绝。以下是每人必须逐一填写的扁平对象键名，不能用分组名代替字段。' + JSON.stringify(PRIVATE_ARCHIVE_FIELDS),
+    '首次生成必须在同一份回复内完整提交，不分轮、不拆成后续请求。缺任意一项整份人物建档会被拒绝。以下是每人必须逐一填写的扁平对象键名，不能用分组名代替字段。' + JSON.stringify(PRIVATE_ARCHIVE_FIELDS),
     '请逐人核对全部 ' + PRIVATE_ARCHIVE_FIELDS.length + ' 个不同键，原卡字段与说明如下。' + definitions + '。',
     '其余字段同样必填。' + PRIVATE_ARCHIVE_GROUPS.map(([label, group]) => {
       const rest = group.filter(k => !original.has(k));
       return rest.length ? label + '（' + rest.join('、') + '）' : '';
     }).filter(Boolean).join('，') + '。',
-    '按原著、人设、性格、生活背景与当前关系逐项给出差异化内容。初次经历、对象、时间与累计数字必须自洽，尚未发生写“尚未发生”，确认没有填“无”或 0。无依据的既往事实标“未知”，禁止整组套用模板、留空、填“待补录”或编造已经发生的经历。只作为本人隐私，其他角色不自动知情。',
-    '后续每次更新变量都核对在场女性档案，按本轮事实更新关系、状态、经历及实录。未变化的已有项不重写。以玩家修正为准，锁定时不更新。次数和人数为非负整数，开发和强度读数为 0 至 100。处女用“是”或“否”。不用 null 或布尔值，提交绝对值，首次记录不可覆盖，累计值不倒退，私密记录按行追加。',
+    '每项必须给出符合本人设定的具体内容。关系定位写明态度及缘由，恋爱观写明看重什么，体态写明姿态特征，私密心声用本人语气说出具体想法，喜好写明事物及表现。这五项不能只写“无”“正常”或 0。经历写明时间、对象、经过和影响。称呼、数值和是非项按原格式填写。禁止留空、照抄模板或用“未知”“不详”“待补录”“已记录”等占位。',
+    '正文未展开的个人特征结合原著、身份、性格和生活背景合理补全。既往事件只写有依据的事实，初次、对象、时间与计数须自洽。确实尚未发生写“尚未发生”，确认没有才填“无”或 0，不得批量套用或虚构经历。只作为本人隐私，其他角色不自动知情。',
+    '每次更新都要逐人核对' + (mode === 'mvu' ? '在场人物' : '本次目标') + '的全部 ' + PRIVATE_ARCHIVE_FIELDS.length + ' 项。旧档的缺键、空值和占位均为缺项，即使本轮剧情没有变化也必须在本次回复中全部补齐。补齐缺项也算本轮变化。已有具体内容只按本轮事实更新，以玩家修正为准，锁定时不更新。次数和人数为非负整数，开发和强度读数为 0 至 100。处女用“是”或“否”。不用 null 或布尔值，提交绝对值，首次记录不可覆盖，累计值不倒退，私密记录按行追加。',
     mode === 'companion'
       ? '人物仍须如实填写 gender（男或女）、age（实际年龄）、bodyType（人形、兽形或非人形）；私密档案不限制年龄。仅符合条件者在同一个人物 JSON 对象中加入 privateArchive 字段，值为完整中文键名对象。'
       : mode === 'regular'
       ? '使用 add("C1",{"私密档案":{...}})，C1 换本人编号。建档同条填写姓名性别、年龄与全部私密键，不要拆到旧列或转成字符串。'
-      : '新建时在该 NPC 的 value 内同时填写性别、年龄、私密档案。已建档用 replace /NPC/C1/私密档案，C1 换原编号，value 为本轮有变化的键值对象，按键合并。不得放入附加信息。',
+      : '新建时在该 NPC 的 value 内同时填写性别、年龄、私密档案。已建档用 replace /NPC/C1/私密档案，C1 换原编号，value 包含全部待补字段和本轮变化的字段，按键合并。不得放入附加信息。',
     highArchiveRule(text),
   ].filter(Boolean).join(' ');
 }

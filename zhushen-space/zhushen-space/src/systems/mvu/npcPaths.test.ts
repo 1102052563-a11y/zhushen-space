@@ -11,7 +11,7 @@ import { buildMvuPrompt, formatMvuVariable, parseMvuReply } from './protocol';
 import { buildMvuSnapshot } from './snapshot';
 import { PRIVATE_ARCHIVE_FIELDS } from '../privateArchive';
 
-const privateArchive = Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k, k === '喜好' ? '已记录' : '未知']));
+const privateArchive = Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k, k === '处女' ? '是' : /次数|人数/.test(k) ? 0 : '叶青的' + k]));
 const code = (ops: object[]) => '<UpdateVariable><Analysis>Scene.</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
 const op = (path: string, value: unknown, op = 'replace') => ({ op, path, value });
 function plan(ops: object[], story = '叶青走进大厅。') {

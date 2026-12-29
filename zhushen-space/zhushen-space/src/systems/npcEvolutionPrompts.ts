@@ -2,7 +2,7 @@ import { type GrowthGuardCtx } from './npcGrowthGuard';
 import { useNpc, type NpcRecord } from '../store/npcStore';
 import { isLockedKey, lkNpcField } from '../store/lockStore';
 import { useMisc } from '../store/miscStore';
-import { canUsePrivateArchive, missingArchiveFields, privateArchiveRule, readPrivateArchive } from './privateArchive';
+import { archiveGapPrompt, canUsePrivateArchive, missingArchiveFields, privateArchiveRule, readPrivateArchive } from './privateArchive';
 import { currentNpcPrivacyRule, type NpcPresetEntry } from '../store/npcEvoStore';
 import { buildRelationGraph } from './relationGraph';
 import { usePlayer } from '../store/playerStore';
@@ -102,10 +102,11 @@ function infoReachInjection(charId?: string, targets?: readonly NpcRecord[]): st
 export function npcPrivateArchivePrompt(targets: readonly NpcRecord[], narrative: string, allowNew: boolean): string {
   const rows = targets.filter(canUsePrivateArchive).map(n => {
     if (isLockedKey(lkNpcField(n.id, 'privateArchive'))) return n.id + ' 私密档案已锁定，不输出。';
-    const archive = readPrivateArchive(n);
-    const missing = new Set(missingArchiveFields(archive));
-    const existing = Object.fromEntries(Object.entries(archive).filter(([key]) => !missing.has(key)));
-    return n.id + ' 已有私密档案 ' + JSON.stringify(existing) + ' 仅更新本轮有事实依据的变化。';
+    const existing = readPrivateArchive(n);
+    const missing = missingArchiveFields(existing);
+    for (const key of missing) delete existing[key];
+    return n.id + ' 已有私密档案 ' + JSON.stringify(existing) + ' ' +
+      (archiveGapPrompt(missing) || '仅更新本轮有事实依据的变化。');
   });
   if (!allowNew && !rows.length) return '';
   const rule = privateArchiveRule('regular', [useMisc.getState().worldName, narrative].join('\n'));

@@ -1,9 +1,9 @@
-import { privateArchiveRule } from '../privateArchive';
+import { archiveGapPrompt, missingArchiveFields, privateArchiveRule } from '../privateArchive';
 import { archiveReplacement, hiddenArchivePath } from './privateCast';
 import { dump } from 'js-yaml';
 import * as z from 'zod/mini';
 import { readableNumbers } from './readableNumbers';
-import { beforeFields, explicitField } from './fieldView';
+import { beforeFields, explicitField, locks } from './fieldView';
 import { compactOutputRules, factionRegistration } from './protocolGuide';
 import { profileReview } from './profileReview';
 import { openingProfileRule } from './openingProfile';
@@ -199,13 +199,25 @@ export function compactRuleIndent(text: string): string {
   return lines.map(line => line.replace(/^ {2}(?: {2}){0,2}/, spaces => spaces.slice(spaces.length / 2))).join('\n');
 }
 
+function privateArchiveRules(data: Data) {
+  const rule = privateArchiveRule('mvu', isObject(data.世界) ? String(data.世界.名称 ?? '') : '');
+  const roster = beforeFields(data).在场NPC;
+  if (!isObject(roster)) return rule;
+  const lines = [rule];
+  for (const [id, row] of Object.entries(roster)) {
+    if (!/^C\d+$/.test(id) || !isObject(row) || row.在场 !== true || !isObject(row.私密档案) || locks(row).has('私密档案')) continue;
+    const gaps = archiveGapPrompt(missingArchiveFields(row.私密档案));
+    if (gaps) lines.push('/NPC/' + id + '/私密档案 ' + gaps);
+  }
+  return lines.join(' ');
+}
+
 export function buildMvuPrompt(data: Data, rules: string, options: PromptOptions = {}) {
   const current = options.current ?? formatMvuVariable(data, 'stat_data');
   // 旧回合重算也只显示一组变量。移除过去独立的空数组声明，保留其下的写入条件。
   // 详版与精简版都保留这句锚点。只对现行人物规则注入，不改写其他阶段的自定义预设。
   const marker = '私密档案仅按专用规则更新。';
-  const expanded = rules.includes(marker)
-    ? rules.replace(marker, () => privateArchiveRule('mvu', isObject(data.世界) ? String(data.世界.名称 ?? '') : '')) : rules;
+  const expanded = rules.replace(marker, () => privateArchiveRules(data));
   const checks = expanded.replace(/^  新增[^:\n]+:\r?\n    type: array\r?\n    check:\r?\n/gm, '')
     .replace(/^  背包:$/gm, '  物品:').replace(/^  主角经历:$/gm, '  经历:')
     .replace(/^  自定义变量:\r?\n(?:^    .*\r?\n?)*|^.*$/gm, line => line.startsWith('  自定义变量:') ? line : publicMvuText(line))

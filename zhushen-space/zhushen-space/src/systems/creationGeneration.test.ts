@@ -89,7 +89,7 @@ describe('开局物品和随从预览', () => {
 });
 
 it('开局随从首次调用必须提交完整私密档案，漏项直接报错，零值保留，非适用角色不接收', async () => {
-  const profile = Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k, k === '处女' ? '未知' : 0]));
+  const profile = Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k, k === '处女' ? '是' : /次数|人数/.test(k) ? 0 : '春晓的' + k]));
   const ally = { name: '春晓', gender: '女性', age: 25 };
   api.route.mockReturnValue(chain);
   api.send.mockReset().mockResolvedValue({ content: '数据' });
@@ -100,7 +100,7 @@ it('开局随从首次调用必须提交完整私密档案，漏项直接报错�
   expect(api.send.mock.calls[0][1][0].content).toContain(JSON.stringify(PRIVATE_ARCHIVE_FIELDS));
   expect(result[0]).toMatchObject({ gender: '女', privateArchive: profile });
   expect(result[1]).not.toHaveProperty('privateArchive');
-  for (const privateArchive of [undefined, { ...profile, 关系定位: '待补录' }, { ...profile, 关系定位: '' },
+  for (const privateArchive of [undefined, { ...profile, 关系定位: '待补录' }, { ...profile, 关系定位: '' }, { ...profile, 关系定位: '未知' },
     Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k,'未知']))]) {
     api.send.mockClear();
     await expect(genCreationCompanions('随从', hero, () => [{ ...ally, privateArchive }])).rejects.toThrow(/私密档案首建/);

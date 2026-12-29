@@ -350,7 +350,7 @@ it.each(['整体', '单人', '同场分段'])('私密档案在%s演化中只回�
 
 function initialArchive(exclude: string[] = []) {
   const values: Record<string, string | number> = { 处女: '是', 身高: '170cm', 经验人数: 0, 沦陷百分比: 15, 关系定位: '初识' };
-  return Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.filter(k => !exclude.includes(k)).map(k => [k, values[k] ?? '未知']));
+  return Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.filter(k => !exclude.includes(k)).map(k => [k, values[k] ?? (/次数|人数/.test(k) ? 0 : '测试人物的' + k)]));
 }
 
 it('新建角色先处理年龄短指令，再接收私密档案全部字段', async () => {
@@ -380,7 +380,7 @@ it.each(['A', 'B'] as const)('策略 %s 仅在首次回复创建完整档案，�
   expect(report.lastAppliedTurn.npc).toBeUndefined();
 });
 
-it.each([undefined, { ...initialArchive(), 喜好: '待补录' }])('新角色整项缺失或字段使用占位时不留下半份人物记录', async archive => {
+it.each([undefined, { ...initialArchive(), 喜好: '待补录' }, { ...initialArchive(), 喜好: '未知' }])('新角色整项缺失或字段使用占位时不留下半份人物记录', async archive => {
   const before = live();
   const send = vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce('<upstore>add("C9",' +
     JSON.stringify({ '1': '安娜|女', 年龄: '25岁', 私密档案: archive }) + ')</upstore>');
@@ -454,14 +454,17 @@ it('初见同一回复的旧数字列、命名列与嵌套对象合并后一次�
   expect(live().C9.extra).toMatchObject({ '8': '旧列', '22': '12', 初体验: '本人记录', 性爱次数: '2' });
 });
 
-it('旧档无需重新创建，原有占位不会带入演化提示，允许剧情增量', async () => {
+it('旧档更新明确列出缺键和占位，已知内容不重复填写', async () => {
   useNpc.getState().upsertNpc('C8', { name: '白露', gender: '女', age: '27岁', onScene: true,
-    privateArchive: { 关系定位: '旧识', 喜好: '待补录' } });
-  const send = vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce('<upstore>add("C8",{"17":"新变化","开发·乳部":15})</upstore>');
+    privateArchive: { ...initialArchive(['厌恶']), 关系定位: '旧识', 喜好: '待补录', 当前心事: '未知' } });
+  const send = vi.mocked(helpers.npcChatCompletion).mockResolvedValueOnce(
+    '<upstore>add("C8",{"17":"新变化","开发·乳部":15,"私密档案":{"喜好":"清早听潮","厌恶":"船舱里的霉味","当前心事":"担心夜潮冲走渔船"}})</upstore>');
   await runtime().runNpcEvolutionForTarget('C8', '白露在场。', new Set());
   expect(send).toHaveBeenCalledTimes(1);
-  expect(send.mock.calls[0][0]).not.toMatch(/本轮核对并补足缺项|旧档补缺|"喜好":"待补录"/);
-  expect(live().C8.privateArchive).toMatchObject({ 关系定位: '旧识', 表性癖: '新变化', 胸部开发: 15 });
+  expect(send.mock.calls[0][0]).toContain('本轮必须逐项补齐 3 项（当前心事、喜好、厌恶）');
+  expect(send.mock.calls[0][0]).not.toMatch(/"喜好":"待补录"|"当前心事":"未知"|未知处明确标为未知/);
+  expect(live().C8.privateArchive).toMatchObject({ 关系定位: '旧识', 表性癖: '新变化', 胸部开发: 15,
+    喜好: '清早听潮', 厌恶: '船舱里的霉味', 当前心事: '担心夜潮冲走渔船' });
 });
 
 it('所有旧私密列名与列号在正式演化中均落入合并后的对应字段', async () => {

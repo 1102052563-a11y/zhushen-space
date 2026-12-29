@@ -14,7 +14,7 @@ import { withRelaxedMvu } from './relaxed';
 const story = '向导林溪来到码头，与船长颜青交谈。';
 const person = { 姓名: '林溪', 身份: '向导', 性别: '女', 年龄: '26岁', 形态: '人形' };
 const complete = Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k,
-  k === '处女' || k === '初吻' ? '未知' : /次数|人数|开发|百分比|羞耻度|情欲值/.test(k) ? 0 : '已记录']));
+  k === '处女' ? '是' : /次数|人数|开发|百分比|羞耻度|情欲值/.test(k) ? 0 : '林溪的' + k]));
 const add = (data: object) => ({ op: 'insert', path: '/NPC/林溪', value: { ...person, ...data } });
 const all = () => useNpc.getState().npcs;
 
@@ -32,6 +32,9 @@ afterEach(() => {
 });
 
 it.each([{}, { 私密档案: { 喜好: '读书' } }, { 私密档案: { ...complete, 喜好: '待补录' } },
+  { 私密档案: { ...complete, 喜好: '未知' } }, { 私密档案: { ...complete, 喜好: '已记录' } },
+  { 私密档案: { ...complete, 关系定位: 0 } }, { 私密档案: { ...complete, 体态: '正常' } },
+  { 私密档案: { ...complete, 私密心声: '无' } },
   { 私密档案: Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k, '未知'])) }])(
   '缺档或占位数据在普通、宽松、原生预检均不能生成空壳 %#', data => {
     const before = buildCast('').data;

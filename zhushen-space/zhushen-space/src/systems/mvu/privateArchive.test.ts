@@ -88,8 +88,34 @@ it('两种预设注入全部原卡定义，高阶世界按关键词激活', () =
     const { prompt } = projectMvuContext(base, '去码头', '', phase, ctx);
     expect(prompt).toContain(definitions);
     expect(prompt).toContain('/NPC/C1/私密档案');
+    expect(prompt).toContain('本轮必须逐项补齐 96 项');
     expect(prompt).toContain('私密档案: {}');
   }
+});
+
+it.each([false, true])('旧档按快照列出未填项，补齐后不再催填，保留有效零值，原生 %s', native => {
+  useNpc.getState().upsertNpc('C1', { privateArchive: { ...complete, 当前心事: '未知', 喜好: '待定' } });
+  const base = buildMvuSnapshot();
+  const required = '/NPC/C1/私密档案 本轮必须逐项补齐 2 项（当前心事、喜好）';
+  expect(buildMvuPrompt(base.data, base.rules)).toContain(required);
+  useLocks.getState().lock(lkNpcField('C1', 'privateArchive'));
+  const locked = buildMvuSnapshot();
+  expect(buildMvuPrompt(locked.data, locked.rules)).not.toContain(required);
+  useLocks.getState().clearLocks();
+  act([change('/NPC/C1/私密档案', { 当前心事: '怕返航赶不上潮汐', 喜好: '退潮后去岸边收集贝壳', 亲密次数: '未知' })], native);
+  expect(npc().privateArchive).toEqual({ ...complete, 当前心事: '怕返航赶不上潮汐', 喜好: '退潮后去岸边收集贝壳' });
+  const next = buildMvuSnapshot();
+  expect(buildMvuPrompt(next.data, next.rules)).not.toContain('本轮必须逐项补齐');
+  expect(buildMvuPrompt(base.data, base.rules)).toContain(required);
+});
+
+it.each([false, true])('旧档只补回部分时不写入新占位，下一轮继续列出剩余缺项，原生 %s', native => {
+  const archive = { ...complete, 喜好: '未知', 体态: '不详' };
+  useNpc.getState().upsertNpc('C1', { privateArchive: archive });
+  act([change('/NPC/C1/私密档案', { 喜好: '清早独自在礁石上看潮', 体态: '正常', 关系定位: '未知' })], native);
+  expect(npc().privateArchive).toEqual({ ...archive, 喜好: '清早独自在礁石上看潮' });
+  const next = buildMvuSnapshot();
+  expect(buildMvuPrompt(next.data, next.rules)).toContain('/NPC/C1/私密档案 本轮必须逐项补齐 1 项（体态）');
 });
 
 it.each([false, true])('完整新建、原卡编号、局部绝对值和时间轴合并，原生 %s', native => {
