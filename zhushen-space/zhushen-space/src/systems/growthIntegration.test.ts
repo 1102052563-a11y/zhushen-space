@@ -12,6 +12,7 @@ import { writeB1Mirror, restoreB1IfWiped, clearB1Mirror } from './b1Mirror';
 import { panelGuard } from './panelGuard';
 import { buildProfessions } from './mvu/professions';
 import { prepareSubProfEvolution, settleSubProfEvolution } from './subProfEvolution';
+import { storyNotices } from './narrativeContext';
 
 const reset = [useCharacters,useSkillTree,useSubProfTree,useItems,useComposer].map(store => {
   const original = store.getState();
@@ -40,6 +41,21 @@ it('备料追踪与行动草稿不替玩家确认，制作查询只列真实缺�
   expect(playerProfessionLines(jobs(),4,'制作试制药水',[]).join('')).toContain('还缺');
   expect(useItems.getState().items).toEqual([]);
   expect(useItems.getState().panelEvents).toHaveLength(0);
+});
+
+it.each([false,true])('正式正文入口按行动提供目标、缺料和技法，不把未学目标当作已学，MVU=%s',mvu=>{
+  const send = (userText:string) => storyNotices({userText, mvu, narrateOnly:true, lastNarrative:'',
+    npcIds:new Set<string>(),setGrants(){},currentWorldRumors:()=>[]}).growthBlock.map(b=>b.content).join('\n');
+  trackGrowth({kind:'skill',treeId:'tree_jianshi_v1',nodeId:'n4',profession:'剑士',name:'剑气斩'});
+  expect(send('向导师请教剑气斩')).toContain('节点未点亮');
+  expect(send('向导师请教剑气斩')).not.toContain('【已学技能】');
+  trackGrowth({kind:'sub',profession:'炼金术',nodeId:'',treeId:'',materials:true,recipeId:herb.id,name:herb.name});
+  expect(send('去商店采购')).toContain('红草×2、空瓶×1');
+  expect(send('制作试制药水')).toContain('还缺');
+  expect(send('购买试制药水')).not.toContain('本次相关手艺');
+  chars.addRecipe('B1','医术',{name:'战地包扎',id:'med',output:'尝试止血'});
+  expect(send('使用技法战地包扎')).toContain('尝试止血');
+  expect(send('普通休息')).toBe('');
 });
 
 it('第五门技法按本次行动靠前，主角档位与受校验 MVU 一致',()=>{

@@ -1,4 +1,4 @@
-import { sameProf, type Recipe, type Skill, type SubProfession } from '../store/characterStore';
+import { sameProf, useCharacters, type Recipe, type Skill, type SubProfession } from '../store/characterStore';
 import { subProfMastery, subProfTreeProgress, useSubProfTree } from '../store/subProfTreeStore';
 import { skillTreeProgress, useSkillTree } from '../store/skillTreeStore';
 import type { InventoryItem } from '../store/itemStore';
@@ -69,4 +69,28 @@ export function growthDirection(input: string, inventory: InventoryItem[], jobs:
   if (skills.length && /战斗|交战|迎击|施放|进攻|伏击|对决|突围/.test(input))
     lines.push('结合已学技能的目标、距离、资源与冷却给出可行动作。检定沿用有效属性，已计入的星图和被动不再叠加。');
   return lines.length ? '  【成长线索】' + lines.join(' ') : '';
+}
+
+/** 正文的实际发送入口独立于资料检索。只描述本次点名的项目及适用线索，不带内部编号。 */
+export function currentGrowthContext(input: string, inventory: InventoryItem[]) {
+  if (!input.trim()) return '';
+  const owner = useCharacters.getState().characters.B1;
+  const jobs = owner?.subProfessions ?? [], skills = owner?.skills ?? [];
+  const lines = [growthDirection(input, inventory, jobs, skills)];
+  const action = work.test(input) || lesson.test(input) || task.test(input);
+  if (action && !/买下|购买|出售|卖掉|售出|交易成品/.test(input)) {
+    const relevant = jobs.flatMap(job => {
+      const recipes = (job.recipes ?? []).filter(r => r.name && input.includes(r.name));
+      if (!recipes.length && !input.includes(job.name)) return [];
+      return [{ ...job, recipes: recipes.slice(0, 2) }];
+    });
+    if (relevant.length) lines.push('【本次相关手艺】', ...playerProfessionLines(relevant, 2, input, inventory));
+  }
+  if (lesson.test(input) || /战斗|交战|迎击|施放|施展|进攻|伏击|对决|突围|使用|释放/.test(input)) {
+    for (const s of skills.filter(s => s.name && input.includes(s.name)).slice(0, 2)) {
+      lines.push('【已学技能】' + [s.name, s.level, s.skillType, s.target, s.cost, s.cooldown, s.effect || s.desc]
+        .filter(Boolean).map(x => safe(x, 100)).join(' · '));
+    }
+  }
+  return lines.filter(Boolean).join('\n').slice(0, 1100);
 }
