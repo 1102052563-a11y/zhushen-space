@@ -20,7 +20,7 @@ export function AttributeValue({ label, total, original, real, expanded, toggle,
 
 function BreakdownCard({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   return (
-    <div className="mt-2 rounded-lg border border-god/30 bg-void/50 px-3 py-2 text-[12px] font-mono space-y-1">
+    <div data-breakdown="" className="mt-2 rounded-lg border border-god/30 bg-void/50 px-3 py-2 text-[12px] font-mono space-y-1">
       <div className="flex items-center justify-between gap-2">
         <span className="text-god/90">{title}</span>
         <button type="button" onClick={close} aria-label={`关闭${title}`} className="shrink-0 w-7 h-7 text-dim/70 hover:text-blood">✕</button>

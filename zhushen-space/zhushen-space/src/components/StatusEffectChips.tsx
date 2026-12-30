@@ -69,14 +69,15 @@ export default function StatusEffectChips({ effects, onRemove }: { effects: Stat
   return (
     <div className={`flex flex-wrap gap-1.5 ${scroll ? 'max-h-[4.75rem] overflow-y-auto onscene-scroll pr-1' : ''}`}>
       {effects.map((e) => {
-        const cls = TONE_CLS[toneOf(e)] ?? TONE_CLS.neutral;
+        const tone = toneOf(e);
+        const cls = TONE_CLS[tone] ?? TONE_CLS.neutral;
         const ds = countdown(e, curTurn, now);
         const d = ds || e.durationDesc || '';
         const perm = isLongPerm(e);   // 超长/永久 → 显示「♾ 长期」而非倒计时大数字
         const expanded = open === e.id;
         return (
           <div key={e.id} className="inline-flex flex-col">
-            <button onClick={() => setOpen(expanded ? null : e.id)}
+            <button data-condition={tone} aria-expanded={expanded} onClick={() => setOpen(expanded ? null : e.id)}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full border text-[12px] font-mono whitespace-nowrap ${cls} ${expanded ? 'ring-1 ring-god/40' : ''}`}>
               {e.emoji && <span>{e.emoji}</span>}
               <span>{e.name}</span>

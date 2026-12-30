@@ -16,6 +16,7 @@ export interface ToastItem {
   id: number;
   kind: ToastKind;
   text: string;
+  readonly ttlMs: number;
 }
 
 interface ToastState {
@@ -33,7 +34,7 @@ export const useToasts = create<ToastState>()((set, get) => ({
     if (!t) return;
     if (get().toasts.some((x) => x.text === t)) return;   // 同文案去重（防连点/回显双发刷屏）
     const id = seq++;
-    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, text: t }] }));   // 最多同屏 4 条
+    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, text: t, ttlMs }] }));   // 最多同屏 4 条
     setTimeout(() => get().dismiss(id), ttlMs);
   },
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })),

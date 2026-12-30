@@ -46,6 +46,7 @@ interface Session {
   callApi: ReturnType<typeof createNarrativePipeline>['callApi'];
   runPovTurn: ReturnType<typeof useMpEvents>['runPovTurn'];
   stopAutoAdvance(): void;
+  onActionPosted?(id: number): void;
 }
 
 /** 联机等待、手动发送、循环推进与回退重发只在这里申请发送锁。 */
@@ -211,6 +212,7 @@ export function useActionSender(session: Session) {
           if (anchor) flushSync(add);
           else add();
           if (!sendOpts.replay?.decision && cards.length) commitStoryHistory(cards);
+          session.onActionPosted?.(userMsg.id);
           if (anchor) return userMsg.id;
         },
         withdraw() {

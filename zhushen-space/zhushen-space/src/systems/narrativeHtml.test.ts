@@ -4,6 +4,16 @@ import { toHtmlWithImages, toHtmlWithImagesCached } from './narrativeHtml';
 /* 渲染层缓存（治「打字卡几秒」）：按楼层 id + 内容签名记忆化 toHtmlWithImages。
    核心正确性 = 内容没变才复用、内容一变必重算（绝不留旧 HTML 残影）。 */
 describe('toHtmlWithImagesCached', () => {
+  it('结算块只按原有标题选择提示样式，正文和无标题引用不推断类型', () => {
+    for (const [title, kind] of [['任务推进', 'quest'], ['感知判定', 'check'], ['系统提示', 'notice']]) {
+      const html = toHtmlWithImages('【' + title + '】\n任务判定文本。');
+      expect(html).toContain('data-ruling="' + kind + '"');
+      expect(html).toContain('任务判定文本。');
+    }
+    expect(toHtmlWithImages('> 任务判定文本。')).toContain('data-ruling="entry"');
+    expect(toHtmlWithImages('他的任务是等待提示。')).not.toContain('data-ruling');
+  });
+
   it('同锚点和无锚点补图保持原顺序，重叠的锚点仍匹配正文', () => {
     const pictures = ['门', '门前。', '门前。', '', '无匹配'].map((anchor, index) => ({
       anchor, url: `https://example.org/${index}`, ts: index, nsfw: 'sfw', prompt: '',

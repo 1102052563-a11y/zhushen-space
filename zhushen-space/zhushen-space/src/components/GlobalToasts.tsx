@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { useToasts } from '../store/toastStore';
 
 /* 全局 toast 渲染层（P4）：顶部居中堆叠，点击即关。常驻挂 App（eager·体积极小）。
@@ -15,7 +16,8 @@ export default function GlobalToasts() {
     <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[190] w-[min(480px,90vw)] space-y-2 pointer-events-none">
       {toasts.map((t) => (
         <button
-          key={t.id}
+          key={t.id} data-toast-tone={t.kind}
+          style={{ '--hold': t.ttlMs + 'ms' } as CSSProperties}
           onClick={() => dismiss(t.id)}
           className={`pointer-events-auto w-full text-left px-3.5 py-2 rounded-lg border bg-panel/95 shadow-lg backdrop-blur fade-in text-[12px] leading-relaxed ${color(t.kind)}`}
           title="点击关闭"

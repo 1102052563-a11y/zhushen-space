@@ -1,3 +1,4 @@
+import { revealPosted } from './components/readingFeedback';
 import './components/panelSurfaces.css';
 import { createNarrativeViews } from './systems/narrativeViews';
 import { RosterPanels, ContactPanels, SceneNpcPanel } from './components/panels/PeoplePanels';
@@ -482,6 +483,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
       filter: narrativeFilter(request.preset),
       publish: (parsed, target, onPublished) => {
         const result = publishNarrative(parsed, request.preset, target, onPublished, undefined, request.ac.signal);
+        revealPosted(target.id);
         if (request.narrLogId >= 0 && !messagesRef.current.at(-1)?.mvu?.pending) {
           request.timing.observeSettlement(turns, current, marks => apiDebugLog.markSettlement(request.narrLogId, marks));
         }
@@ -642,7 +644,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
 
   const { sendMessage, waitingSubmit, forceHostSend, cancelHostSend } = useActionSender({
     turns, saves, state: narrativeState, conversation, messagesRef, msgId, attachments: attachments.queue,
-    views, reviews, callApi, runPovTurn, setGenError, stopAutoAdvance,
+    views, reviews, callApi, runPovTurn, setGenError, stopAutoAdvance, onActionPosted: revealPosted,
     pending: () => !!pendingTurn.current,
     editing: editingMsgId != null,
     reviewing: !!diceReviewModal,

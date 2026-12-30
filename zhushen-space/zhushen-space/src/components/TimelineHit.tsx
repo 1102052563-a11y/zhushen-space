@@ -1,3 +1,4 @@
+import { revealSearchHit } from './readingFeedback';
 import { useEffect, type RefObject } from 'react';
 import { hitExcerpt } from '../systems/storyExcerpt';
 
@@ -30,6 +31,7 @@ export function TimelineHit({ hit, viewport }: { hit?: TextHit; viewport: RefObj
   useEffect(() => {
     const el = viewport.current;
     if (!hit || !el) return;
+    revealSearchHit();
     const key = 'story-search';
     let frame = 0, attempts = 0, stable = 0;
     let range: Range | undefined;

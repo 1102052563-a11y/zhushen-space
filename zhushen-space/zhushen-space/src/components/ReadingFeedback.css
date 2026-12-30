@@ -1,0 +1,136 @@
+/* 角色、阅读、提示和回合记录。沿用各乐园的主题色与排版。 */
+html {
+ --fine-ink:rgb(var(--c-ink)); --fine-dim:rgb(var(--c-dim));
+ --fine-line:rgb(var(--c-edge)); --fine-gold:rgb(var(--c-gold)); --fine-accent:rgb(var(--c-god));
+ --fine-rise:#7dddc0; --fine-fall:#ff998c; --fine-pause:#efc47c;
+ --fine-page:var(--fine-ink); --fine-hp:#ff927f; --fine-ep:#8fcdfa;
+ --fine-shadow:rgb(var(--c-void)); --fine-ease:cubic-bezier(.19,.78,.22,1);
+}
+@supports (color:color-mix(in srgb,black,white)) {
+html {
+  --fine-dim:color-mix(in srgb,var(--fine-ink) 48%,rgb(var(--c-dim)));
+  --fine-page:color-mix(in srgb,var(--fine-ink) 73%,#fff 27%);
+ }
+}
+html[data-ui-light="1"]{
+ --fine-hp:#ae392a; --fine-ep:#05598f;
+ --fine-page:var(--fine-ink);--fine-rise:#087050;--fine-fall:#ae392a;--fine-pause:#8a550e;
+}
+
+/* 角色  从行内触点连到相应构成。 */
+#player-panel .dossier-gauges>button {--meter:var(--fine-hp); position:relative}
+#player-panel .dossier-gauges>button:nth-child(2){--meter:var(--fine-ep)}
+#player-panel .dossier-gauges>button[aria-expanded=true]>div>div:first-child {color:var(--meter)}
+#player-panel .dossier-gauges>button[aria-expanded=true] .barfill {filter:brightness(1.15)}
+#player-panel :is(.dossier-stat:has([aria-expanded=true]),.dossier-derived button[aria-expanded=true]){
+  color:var(--fine-page);background-color:rgb(var(--c-god) / .085);box-shadow:inset 0 -1px rgb(var(--c-god)/.65)
+ }
+#player-panel .dossier-stat:has([aria-expanded=true])>span:first-child svg {color:var(--fine-accent)}
+#player-panel .dossier-stat:has([title="待确认的加点"]) {box-shadow:inset 0 -1px color-mix(in srgb,var(--fine-rise) 55%,transparent)}
+#player-panel [data-breakdown]{--cue:var(--fine-accent);position:relative;border-radius:var(--realm-radius,5px);border-color:color-mix(in srgb,var(--cue) 32%,var(--fine-line));box-shadow:inset 2px 0 color-mix(in srgb,var(--cue) 70%,transparent)}
+#player-panel .dossier-gauges:has(>button:first-child[aria-expanded=true])+[data-breakdown]{--cue:var(--fine-hp)}
+#player-panel .dossier-gauges:has(>button:nth-child(2)[aria-expanded=true])+[data-breakdown]{--cue:var(--fine-ep)}
+#player-panel [data-breakdown]>div:first-child>span {color:var(--cue)}
+#player-panel [data-breakdown]>div:not(:first-child)>span:first-child {color:var(--fine-dim)}
+#player-panel [data-breakdown]>div.border-t>span:last-child {color:var(--fine-gold)}
+#player-panel .inline-flex:has(>[data-condition]){--cue:var(--fine-pause)}
+#player-panel .inline-flex:has(>[data-condition=buff]){--cue:var(--fine-rise)}
+#player-panel .inline-flex:has(>[data-condition=debuff]){--cue:var(--fine-fall)}
+#player-panel [data-condition]{color:var(--cue)}
+#player-panel [data-condition]>span.opacity-70 {opacity:.93}
+#player-panel [data-condition][aria-expanded=true]{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--cue) 28%,transparent);border-color:color-mix(in srgb,var(--cue) 72%,transparent)}
+#player-panel [data-condition]+div {border-color:color-mix(in srgb,var(--cue) 67%,transparent);color:var(--fine-page);position:relative;isolation:isolate}
+#player-panel [data-condition]+div::before {content:"";position:absolute;pointer-events:none;z-index:-1;inset:0;background:linear-gradient(94deg,color-mix(in srgb,var(--cue) 6%,transparent),transparent),rgb(var(--c-void) / .36)}
+#player-panel [data-condition]+div>div[class*="text-dim"] {color:var(--fine-dim)}
+#player-panel [data-condition]+div>button {color:var(--fine-fall)}
+#player-panel .dossier-title button {color:var(--fine-dim)}
+#player-panel .dossier-title:has( + div [data-condition]) button:hover {color:var(--fine-accent)}
+#player-panel .forge-status[aria-expanded=true]{outline:1px solid currentColor;outline-offset:1px}
+
+/* 正文  不干涉字体、行距、段距、图片和虚拟楼层测量。 */
+#chat .mes[is_user=false] .narrative-content {color:var(--fine-page)}
+#chat .narrative-content[data-dlg="1"] .narr-dialogue {color:color-mix(in srgb,var(--fine-accent) 61%,var(--fine-page));text-decoration-color:rgb(var(--c-god)/.35)}
+#chat .narrative-content[data-inner="1"] .narr-inner {color:var(--fine-dim)}
+#chat .narrative-content ::selection,#chat .narrative-content::selection {background-color:rgb(var(--c-gold)/.3);color:var(--fine-page)}
+#chat .narrative-heading {color:var(--fine-dim)}
+#chat .narrative-heading svg {color:var(--fine-accent)}
+#chat .last_mes .narrative-heading {color:var(--fine-gold)}
+#chat .narrative-heading::after {transform-origin:left}
+#chat .narrative-content .dialogue-play {filter:saturate(.4)}
+#chat .narrative-content .dialogue-play:focus-visible {outline:1px solid var(--fine-gold)}
+.game-pages [aria-label=对话历史] input:focus {border-color:rgb(var(--c-gold)/.64);box-shadow:0 0 0 2px rgb(var(--c-gold)/.075)}
+.game-pages [data-search-hit] {box-shadow:inset 2px 0 var(--fine-gold)}
+.game-pages [data-search-hit] mark {color:var(--fine-shadow);background-color:var(--fine-gold)}
+#chat [data-floor][class~="ring-2"] {box-shadow:0 0 0 1px rgb(var(--c-gold)/.25);outline:1px solid rgb(var(--c-gold)/.18);outline-offset:4px;border-radius:2px}
+#chat [data-floor][class~="ring-2"]>.mes {box-shadow:-6px 0 0 -4px var(--fine-gold)}
+
+/* 文内判定与短通知。来自原文里已有的结构化标题。 */
+#chat .narrative-content [data-ruling]{
+  --metal:var(--fine-pause);position:relative;isolation:isolate;border-radius:var(--realm-radius,4px);
+  background-color:rgb(var(--c-panel)/.57);border-color:color-mix(in srgb,var(--metal) 24%,transparent);
+  box-shadow:inset 2px 0 color-mix(in srgb,var(--metal) 76%,transparent)
+ }
+#chat .narrative-content [data-ruling=check]{--metal:var(--fine-rise)}
+#chat .narrative-content [data-ruling=notice]{--metal:color-mix(in srgb,var(--fine-accent) 58%,var(--fine-page))}
+#chat .narrative-content [data-ruling]::before{content:"";position:absolute;pointer-events:none;inset:0;z-index:-1;background:linear-gradient(107deg,color-mix(in srgb,var(--metal) 8%,transparent),transparent 64%)}
+#chat .narrative-content [data-ruling]>.text-amber-300 {color:var(--metal)}
+#chat .narrative-content [data-ruling]>div:last-child{color:var(--fine-page)}
+#chat .narrative-content [data-ruling][data-ornament]::after {
+  content:"";position:absolute;right:10px;top:11px;width:12px;height:12px;pointer-events:none;opacity:.77;
+  background:var(--metal);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%,50% 0,50% 16%,16% 50%,50% 84%,84% 50%,50% 16%);
+ }
+#chat .narrative-content [data-ruling=check]::after {clip-path:none;background:radial-gradient(circle,currentColor 0 16%,transparent 19% 43%,currentColor 47% 54%,transparent 59%),linear-gradient(currentColor,currentColor) center top/1px 3px no-repeat,linear-gradient(currentColor,currentColor) center bottom/1px 3px no-repeat,linear-gradient(currentColor,currentColor) left center/3px 1px no-repeat,linear-gradient(currentColor,currentColor) right center/3px 1px no-repeat;color:var(--metal)}
+#chat .narrative-content [data-ruling=notice]::after {clip-path:polygon(50% 0,60% 38%,100% 50%,60% 62%,50% 100%,40% 62%,0% 50%,40% 38%)}
+button[data-toast-tone]{
+   --cue:var(--fine-accent);position:relative;isolation:isolate;overflow:hidden;border-radius:var(--realm-radius,5px);
+   color:var(--fine-page);border-color:color-mix(in srgb,var(--cue) 45%,var(--fine-line));
+   box-shadow:inset 2px 0 var(--cue),0 5px 17px rgb(0 0 0/.20);
+ }
+button[data-toast-tone=ok]{--cue:var(--fine-rise)}
+button[data-toast-tone=err]{--cue:var(--fine-fall)}
+button[data-toast-tone]::after{content:"";position:absolute;inset:auto 0 0;height:1px;pointer-events:none;background:var(--cue);opacity:.85;transform-origin:left}
+.game-shell>[role=status]:has(button) {box-shadow:inset 2px 0 var(--fine-accent)}
+
+/* 变更回执 */
+dialog[data-sheet=history] [data-outcome]{--cue:var(--fine-dim)}
+dialog[data-sheet=history] [data-outcome=applied]{--cue:var(--fine-rise)}
+dialog[data-sheet=history] [data-outcome=corrected]{--cue:var(--fine-accent)}
+dialog[data-sheet=history] [data-outcome=pending]{--cue:var(--fine-pause)}
+dialog[data-sheet=history] [data-outcome=rejected]{--cue:var(--fine-fall)}
+html dialog[data-sheet=history][open] article[data-outcome]{border-color:color-mix(in srgb,var(--cue) 23%,var(--fine-line))}
+dialog[data-sheet=history] article[data-outcome]>div:first-child{box-shadow:inset 2px 0 var(--cue)}
+dialog[data-sheet=history] article[data-outcome]>div:first-child strong+span {
+  color:var(--cue);border-radius:2px;box-shadow:0 0 0 4px color-mix(in srgb,var(--cue) 8%,transparent);
+  background-color:color-mix(in srgb,var(--cue) 8%,transparent)
+ }
+dialog[data-sheet=history] article[data-outcome]>div:first-child :is(button,.ml-auto){color:var(--fine-dim)}
+dialog[data-sheet=history] article[data-outcome=pending]>div:first-child p {color:var(--fine-pause)}
+dialog[data-sheet=history] article li[data-diff=down]{--shift:var(--fine-fall)}
+dialog[data-sheet=history] article li[data-diff=up]{--shift:var(--fine-rise)}
+html dialog[data-sheet=history] li span[aria-label=新值] {color:var(--fine-page);text-shadow:.25px 0 currentColor}
+dialog[data-sheet=history] li span[aria-label=原值] {color:var(--fine-dim)}
+dialog[data-sheet=history] li[data-diff] [aria-label=新值]+span {color:var(--shift);text-shadow:.25px 0 currentColor;background-color:color-mix(in srgb,var(--shift) 8%,transparent);box-shadow:0 0 0 2px color-mix(in srgb,var(--shift) 8%,transparent);border-radius:1px}
+dialog[data-sheet=history] article li form {box-shadow:inset 2px 0 var(--fine-pause)}
+dialog[data-sheet=history] :is(select:focus,select:has(option:checked:not([value=""]))) {color:var(--fine-gold);border-color:rgb(var(--c-gold)/.57)}
+dialog[data-sheet=history] :is(select,li,.font-mono) {font-variant-numeric:tabular-nums}
+:is(#player-panel,#chat,.game-pages [aria-label=对话历史],dialog[data-sheet=history]) :is(button,summary,select):focus-visible {outline:2px solid rgb(var(--c-gold)/.85);outline-offset:-2px}
+@media (hover:hover) and (pointer:fine) {
+  #player-panel :is(.dossier-stat,.dossier-derived button,.dossier-gauges button):hover {background-color:rgb(var(--c-god)/.065)}
+  #player-panel [data-condition]:hover {border-color:var(--cue)}
+  #chat .narrative-content[data-dlg="1"] .narr-dialogue:hover {color:var(--fine-page)}
+  dialog[data-sheet=history] article li[data-diff]:hover {background-color:color-mix(in srgb,var(--shift) 5%,transparent);box-shadow:inset 2px 0 color-mix(in srgb,var(--shift) 58%,transparent)}
+  dialog[data-sheet=history] article[data-outcome]>div:first-child button:hover {color:var(--cue)}
+ }
+@media (prefers-reduced-motion:no-preference) {
+  #player-panel :is(.dossier-stat,.dossier-derived button,[data-condition],.dossier-gauges button),.game-pages [aria-label=对话历史] :is(input,button),#chat .narr-dialogue,dialog[data-sheet=history] article li {
+   transition-property:scale,color,border-color,box-shadow,background-color;transition-duration:155ms;transition-timing-function:var(--fine-ease)
+  }
+  #player-panel :is([data-condition],.dossier-gauges button,.dossier-derived button):active,.game-pages [aria-label=对话历史] button:active,button[data-toast-tone]:active {scale:.982}
+  button[data-toast-tone] {animation:lh-notice .26s var(--fine-ease) both}
+  button[data-toast-tone]::after {animation:lh-life var(--hold) linear forwards}
+  #chat [data-floor][class~="ring-2"] .narrative-heading::after,#chat .lh-new .narrative-heading::after{animation:lh-rule .46s var(--fine-ease)}
+ }
+@media (prefers-reduced-motion:reduce){button[data-toast-tone]{animation:none}button[data-toast-tone]::after{display:none}}
+@keyframes lh-notice{from{opacity:.18;translate:0 -7px;scale:.992}to{opacity:1;translate:none;scale:1}}
+@keyframes lh-life{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@keyframes lh-rule{from{transform:scaleX(0)}to{transform:scaleX(1)}}

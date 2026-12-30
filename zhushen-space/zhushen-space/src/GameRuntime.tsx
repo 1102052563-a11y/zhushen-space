@@ -1,3 +1,4 @@
+import { attachReadingFeedback } from './components/readingFeedback';
 import { useEffect, useState } from 'react';
 import { GenerationDiagnostics, GenerationNoticeTarget } from './components/GenerationDiagnostics';
 import App from './App';
@@ -9,10 +10,12 @@ import { attachInteractionFeedback } from './components/interactionFeedback';
 // 直接进入物品详情时，侧栏与设置页可能尚未加载。
 import './components/RealmInlay.css';
 import './components/InteractionFeedback.css';
+import './components/ReadingFeedback.css';
 
 export default function GameRuntime({ initialAction }: { initialAction?: RuntimeAction }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   useEffect(attachInteractionFeedback, []);
+  useEffect(attachReadingFeedback, []);
   return <>
     <GenerationNoticeTarget.Provider value={setTarget}>
       <App initialAction={initialAction} />

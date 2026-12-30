@@ -1,3 +1,4 @@
+import { revealChanges } from './readingFeedback';
 import { useEffect, useRef, useState } from 'react';
 import { FiArrowRight, FiClock, FiEdit2, FiRotateCcw, FiX } from 'react-icons/fi';
 import { TURN_CHANGE_CAP, useTurnChanges, type TurnChange, type TurnChangeRecord } from '../store/turnChangesStore';
@@ -48,7 +49,7 @@ function Row({ row, id, index, busy }: { row: TurnChange; id: number; index: num
     if (response.ok) setAction(undefined);
   }
   const delta = numeric && typeof row.before === 'number' ? Number(row.after) - row.before : null;
-  return <li className="py-3 px-4 space-y-2">
+  return <li data-diff={!delta ? undefined : delta < 0 ? 'down' : 'up'} className="py-3 px-4 space-y-2">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
       <span className="flex-1 text-sm text-slate-200 break-all">{row.label}</span>
       {target && !action && !result?.ok && <div className="flex gap-1.5">
@@ -117,6 +118,9 @@ export function TurnChangesView({ records, onClose, mvuMode, ...props }: Props &
     element?.showModal();
     return () => element?.close();
   }, []);
+  useEffect(() => {
+    if (!showTrend && dialog.current?.open) revealChanges(dialog.current, !!(eventId || status));
+  }, [eventId, status, showTrend]);
   const filtered = records.filter(r => (!eventId || r.eventId === eventId ||
     r.evidence?.split('，').some(item => item.startsWith(eventId + ' '))) && (!status || r.status === status));
   const eventIds = [...new Set(records.map(r => r.eventId))];
@@ -153,7 +157,7 @@ export function TurnChangesView({ records, onClose, mvuMode, ...props }: Props &
       </div>}
       <div hidden={showTrend} className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 space-y-3">
         {!filtered.length && <p className="text-center py-10 text-sm text-dim">{records.length ? '没有符合筛选条件的记录。' : '本次游戏尚无记录。发生变更后，这里会显示来源和前后数值。'}</p>}
-        {filtered.slice(0, count).map(record => <article key={record.id} className="rounded-lg border border-edge bg-void/30 overflow-hidden">
+        {filtered.slice(0, count).map(record => <article data-outcome={record.status} key={record.id} className="rounded-lg border border-edge bg-void/30 overflow-hidden">
           <div className="px-4 py-3 bg-panel2/50 text-xs space-y-1.5">
             <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
               <span className="font-mono text-god">第 {record.turn} 回合</span>

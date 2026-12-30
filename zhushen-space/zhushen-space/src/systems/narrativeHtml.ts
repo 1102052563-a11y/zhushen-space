@@ -149,7 +149,10 @@ function renderSettleBlock(title: string, body: string[]): string {
   const bodyHtml = lines.length
     ? lines.map((l) => `<div>${escapeHtml(L(l))}</div>`).join('')
     : '';
-  return '<div class="my-2 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2">' + head +
+  // 仅给现有结算块着色。分类只取本地化前的标题，属性值使用固定枚举。
+  const kind = /任务/.test(realTitle) ? 'quest' : /判定/.test(realTitle) ? 'check' : /提示/.test(realTitle) ? 'notice' : 'entry';
+  const ornament = L(realTitle).length <= 10 && kind !== 'entry' ? ' data-ornament' : '';
+  return '<div data-ruling="' + kind + '"' + ornament + ' class="my-2 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2">' + head +
     `<div class="text-[15px] text-slate-200/90 leading-relaxed space-y-0.5">${bodyHtml}</div>` +
     '</div>';
 }
