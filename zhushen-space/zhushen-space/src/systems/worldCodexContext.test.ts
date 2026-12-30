@@ -7,7 +7,8 @@ import type { MiscTask, WorldEvent } from '../store/miscStore';
 import type { WorldRecord } from '../store/worldRecordStore';
 import { cancelBackground } from './backgroundTasks';
 import { focusCodexTarget, observeCodexTarget } from './codexFocus';
-import { codexVisit, readCodexLibrary, visibleCodexEntries } from './worldCodexContext';
+import { codexVisit, readCodexLibrary } from './worldCodexContext';
+import { searchCodex } from './codexReader';
 import { codexLibraryEntries, matchCodexWork, personTags } from './worldCodexContextEntries';
 import { buildCodexRun, type CodexRun } from './worldCodexContextRun';
 
@@ -28,13 +29,12 @@ function makeRun(patch: Partial<CodexRun> = {}): CodexRun {
 }
 
 describe('世界百科 · 作品及本局边界', () => {
-  it('手动阅读到某篇时不放行同序号的分卷、后篇及其它来源', () => {
-    const base = { key:'key_plot_points', title:'开篇', body:'第一篇', source:'资料库', category:'主线', phase:1, sensitive:true };
-    const rows = [{...base,id:'a'},{...base,id:'b',category:'分卷'},{...base,id:'c',source:'原著路线'},
-      {...base,id:'d',phase:2},{...base,id:'e',phase:1}];
-    expect(visibleCodexEntries(rows,'current','d').map(e=>e.id)).toEqual(['a','d']);
-    expect(visibleCodexEntries(rows,'current','missing')).toEqual([]);
-    expect(visibleCodexEntries(rows,'light','d')).toEqual([]);
+  it('无需本局进度即可通过别名、后篇正文和结局检索全部作品资料', () => {
+    const rows = buildCodexRun(makeRun(), library);
+    expect(searchCodex(rows, '灰鸥')[0]?.title).toBe('罗蒂·船长');
+    expect(searchCodex(rows, '钟声响起')[0]).toMatchObject({ title: '海雾来袭', phase: 2, change: '无法判断' });
+    expect(searchCodex(rows, '星落')[0]).toMatchObject({ key: 'hidden_arc', body: '结局是星落。' });
+    expect(searchCodex(rows, '后台指令')).toEqual([]);
   });
   it('禁止跨作子串复用。别名冲突仅给出候选', () => {
     expect(matchCodexWork(['最终幻想1'], '最终幻想10')).toEqual({ name: '', suggestions: ['最终幻想1'] });
@@ -93,7 +93,8 @@ describe('世界百科 · 作品及本局边界', () => {
     expect(entries.some(e => e.body === '船已沉没' && e.messageId === 99)).toBe(true);
     expect(entries.some(e => e.body === '残留舵盘')).toBe(true);
     expect(entries.some(e => e.title === '潮汐针')).toBe(false);
-    expect(JSON.stringify(visibleCodexEntries(entries, 'manual'))).not.toMatch(/东港消失|船已沉没/);
+    expect(searchCodex(entries, '东港消失')[0]?.title).toBe('入场时的剧情偏移');
+    expect(searchCodex(entries, '船已沉没')[0]?.title).toBe('世界线偏转');
   });
   it('已探索地点只定位当前世界，历史地点避免跳错世界', () => {
     const loc = { path: '北岸-旅店', name: '旅店', world: '海港', note: '', visits: 2, lastTurn: 11, firstAt: 20 };
@@ -105,7 +106,7 @@ describe('世界百科 · 作品及本局边界', () => {
   });
 });
 
-describe('世界百科 · 资料、检索与剧透', () => {
+describe('世界百科 · 资料、检索与路线对照', () => {
   afterEach(() => vi.unstubAllGlobals());
   it('解析人物与别名、物品、势力、力量体系、阶段和前置条件，并保留非结构化资料', () => {
     expect(library.find(e => e.title === '罗蒂·船长')).toMatchObject({ aliases: ['灰鸥', '船长'], faction: '北船社',
@@ -146,21 +147,23 @@ describe('世界百科 · 资料、检索与剧透', () => {
     expect(linked.find(e => e.title === '罗蒂·船长')?.tags).toContain('已接触');
     expect(linked.find(e => e.title === '潮汐针')?.tags).toContain('已持有');
   });
-  it('只对原著轨迹本身解锁，古早存档的未知时点、同号分卷及敏感标题均不进入当前模式', () => {
+  it('不同路线进度均能读到未来与时点未知的篇章，不据此认定本局已发生', () => {
     const station = CANON_STATIONS[0];
     const run = makeRun({ route: { station, phase: 2, actor: { state: 'derailed' } } });
     const rows = buildCodexRun(run, library);
     expect(rows.find(e => e.stage === '当前阶段')?.change).toBe('条件变化');
     expect(rows.find(e => e.stage === '即将发生')?.phase).toBe(3);
     expect(rows.find(e => e.stage === '远期未来')?.phase).toBe(4);
-    const current = visibleCodexEntries(rows, 'current');
-    expect(current.filter(e => e.key === 'key_plot_points')).toHaveLength(2);
-    expect(JSON.stringify(current)).not.toMatch(/灰鸥|星落|船长起航/);
-    expect(visibleCodexEntries(rows, 'light').some(e => e.key === 'key_plot_points')).toBe(false);
-    expect(visibleCodexEntries(library, 'manual')).toHaveLength(0);
-    expect(visibleCodexEntries(library, 'full')).toHaveLength(library.length);
+    expect(rows.filter(e => e.key === 'key_plot_points')).toHaveLength(station.suxiao.track.length + 2);
+    expect(rows.find(e => e.stage === '远期未来')).toMatchObject({ reached: false, change: '条件变化' });
+    expect(rows.find(e => e.title === '船长起航')?.reached).toBeUndefined();
+    expect(searchCodex(rows, '星落').some(e => e.key === 'hidden_arc')).toBe(true);
+    const early = buildCodexRun(makeRun({ route: { station, phase: 1 } }), []);
+    expect(searchCodex(early, station.suxiao.track[2].title)[0]).toMatchObject({ reached: false, change: '尚未发生' });
     const unknown = buildCodexRun(makeRun({ route: { station } }), []);
-    expect(visibleCodexEntries(unknown, 'current').some(e => e.key === 'key_plot_points')).toBe(false);
+    const timeline = unknown.filter(e => e.key === 'key_plot_points');
+    expect(timeline).toHaveLength(station.suxiao.track.length);
+    expect(timeline.every(e => e.reached === undefined && e.change === '无法判断')).toBe(true);
   });
   it('只按公开事实和明确条件提示变化，不把同名事件或未出现视作结论', () => {
     const run = makeRun({ npcs: { A: { ...defaultNpcRecord('A'), name: '船长', worldName: '海港', isDead: true, deadTurn: 7 } } });

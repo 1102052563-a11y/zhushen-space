@@ -1,19 +1,20 @@
 import { create } from 'zustand';
 import { persist } from '../platform/persist';
 import { lzStorage } from '../systems/compressedStorage';
-import type { CodexVisibility } from '../systems/worldCodexContextEntries';
+import type { SourceNote } from '../systems/webCitations';
+import type { CodexSearch } from '../systems/codexSearch';
 
 // 只保存有明确作品、版本的原著资料。玩家入场、问答、检索历史都属于随档状态。
 export const DEFAULT_EDITION = '原著正篇';
 export const LIBRARY_KEY = 'drpg-codex-library';
 export const editionKey = (name: string, edition = DEFAULT_EDITION) =>
   JSON.stringify([name.trim().normalize('NFC').toLowerCase(), edition.trim().normalize('NFC') || DEFAULT_EDITION]);
-export type ReadingMode = CodexVisibility;
-export const modes: Record<ReadingMode, string> = { full: '完整先知', current: '当前篇章', light: '轻度剧透', manual: '自由展开' };
 export interface TextVersion {
   content: string;
   updatedAt: number;
   sources?: string[];
+  sourceNotes?: SourceNote[];
+  search?: CodexSearch;
   author?: 'ai' | 'player' | 'import';
   title?: string;
 }
@@ -23,12 +24,14 @@ export interface WorkBook { ipName: string; edition: string; sections: Record<st
 export function versioned(next: TextVersion, prev?: Article): Article {
   if (!prev) return next;
   const { previous, ...last } = prev;
-  return { ...next, previous: next.content === last.content && next.author === last.author ? previous : last };
+  const unchanged = next.content === last.content && next.author === last.author &&
+    JSON.stringify(next.sources ?? []) === JSON.stringify(last.sources ?? []);
+  return { ...next, previous: unchanged ? previous : last };
 }
 export function safeCitations(urls: unknown): string[] {
   if (!Array.isArray(urls)) return [];
   return Array.from(new Set(urls.filter((s): s is string => {
-    if (typeof s !== 'string' || s.length > 2048 || !s.startsWith('https://')) return false;
+    if (typeof s !== 'string' || s.length > 4096 || !s.startsWith('https://')) return false;
     try {
       const u = new URL(s);
       return !u.username && !u.password && ![...u.searchParams.keys()].some(k => /^(?:key|api[_-]?key|access_token|token)$/i.test(k));
@@ -60,14 +63,13 @@ export function importBook(text: string): WorkBook {
 interface Library {
   books: Record<string, WorkBook>;
   web: boolean;
-  mode: ReadingMode;
-  prefs: (patch: Partial<Pick<Library, 'web'|'mode'>>) => void;
+  prefs: (patch: Pick<Library, 'web'>) => void;
   save: (book: WorkBook) => void;
   remove: (id: string) => void;
 }
 export const useCodexLibrary = create<Library>()(persist((set) => ({
-  books: {}, web: false, mode: 'full',
-  prefs: patch => set(patch),
+  books: {}, web: false,
+  prefs: ({ web }) => set({ web }),
   save: book => set(s => {
     const id = editionKey(book.ipName, book.edition);
     const sections = { ...s.books[id]?.sections };
@@ -82,4 +84,11 @@ export const useCodexLibrary = create<Library>()(persist((set) => ({
     delete books[id];
     return { books };
   }),
-}), { name: LIBRARY_KEY, storage: lzStorage() }));
+}), {
+  name: LIBRARY_KEY, storage: lzStorage(),
+  merge: (saved, current) => {
+    // 只还原仍在使用的字段，避免旧版 mode 被合并回书架并再次写入。
+    const old = saved as Partial<Library> | null;
+    return { ...current, books: old?.books ?? current.books, web: old?.web ?? current.web };
+  },
+}));

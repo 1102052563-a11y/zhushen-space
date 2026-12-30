@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import WorldCodexSearch from './WorldCodexSearch';
 import { CODEX_MODULES } from '../worldCodexModules';
 import { useCodexJobs, type CodexTask, type Job } from '../systems/worldCodexJobs';
 import { editionKey, safeCitations, useCodexLibrary, versioned, type Article, type WorkBook } from '../store/codexLibraryStore';
@@ -54,7 +55,6 @@ type Props = {
   references: CodexEntry[];
 };
 export function ResearchPanel({ research:r, anchor, go, seed, references }:Props) {
-  const full=useCodexLibrary(s=>s.mode==='full');
   const [query, setQuery] = useState(seed?.query || '');
   const [chapter,setChapter] = useState(!!seed?.chapter);
   const [attach,setAttach] = useState(false);
@@ -62,6 +62,7 @@ export function ResearchPanel({ research:r, anchor, go, seed, references }:Props
   const count = CODEX_MODULES.length;
   return <section className="wc-research">
     <div className="wc-line"><h3>按需考据</h3><small>已保存 {count-r.missing.length}/{count} 栏</small></div>
+    <WorldCodexSearch/>
     <div className="wc-row">
       <button disabled={r.busy} onClick={() => r.request(['brief'])}>快速了解 · 1 次</button>
       {!!r.missing.length && <button className="wc-main" disabled={r.busy}
@@ -83,7 +84,7 @@ export function ResearchPanel({ research:r, anchor, go, seed, references }:Props
           placeholder={chapter?'输入篇章名':'输入具体问题'} />
         <button className="wc-main" disabled={!query.trim()||r.busy}>查询 · 1 次</button>
       </div>
-      {!!sample && <label className="wc-check"><input type="checkbox" checked={attach} onChange={e=>setAttach(e.target.checked)} />附上当前可见的作品资料摘录（最多三条）</label>}
+      {!!sample && <label className="wc-check"><input type="checkbox" checked={attach} onChange={e=>setAttach(e.target.checked)} />附上当前作品的资料摘录（最多三条）</label>}
       {attach && !!sample && <details><summary>查看附加内容</summary><p className="wc-prose">{sample}</p></details>}
       {anchor && <div className="wc-hint">速览、篇章与问答会带上切入点。{anchor.slice(0,500)}</div>}
     </form>
@@ -92,13 +93,13 @@ export function ResearchPanel({ research:r, anchor, go, seed, references }:Props
       {r.localJobs.slice().reverse().sort((a,b)=>Number(running(b))-Number(running(a))).map(j =>
         <div className="wc-task" key={j.task.id}>
           <div className="wc-line">
-            <span>{labels[j.task.key]} {full ? j.task.question : ''}</span>
-            <small>{states[j.status]}{j.chars?' · '+j.chars+' 字':''}</small>
+            <span>{labels[j.task.key]} {j.task.question}</span>
+            <small>{states[j.status]}{j.chars?' · '+j.chars+' 字':''}{j.sources?' · '+j.sources+' 条引文':j.task.web?(j.status==='done'?' · 未返回引文':' · 请求联网'):''}</small>
             {running(j)?<button onClick={()=>r.cancel(j.task.id)}>停止</button>
               :j.status==='done'?<button onClick={()=>go(shared(j.task.key)?j.task.key:'notes',j.task.id)}>阅读</button>
               :<button onClick={()=>r.request([j.task.key],j.task.question,j.task.context)}>重试</button>}
           </div>
-          {j.error && <div className="wc-error">{full?j.error:'本次请求未完成，已保留旧资料。'}</div>}
+          {j.error && <div className="wc-error">{j.error}{j.task.web?' 可检查考据接口的搜索支持，或关闭联网后重试。':''}</div>}
         </div>)}
     </>}
   </section>;
@@ -121,10 +122,32 @@ export function ArticleEditor({ title, article, commit, close }: {
   </section>;
 }
 
-export function Citations({article}:{article:WorkBook['sections'][string]}) {
+export function Citations({article,text}:{article:WorkBook['sections'][string];text:string}) {
   const links=safeCitations(article.sources);
-  return <div className="wc-row wc-hint">
-    {new Date(article.updatedAt).toLocaleString()}
-    {links.map((s,i)=><a href={s} target="_blank" rel="noopener noreferrer" key={s}>{i+1} · {new URL(s).hostname}</a>)}
+  const clean=(s:string)=>s.replace(/[\s*#｜|]/g,'');
+  const body=clean(text);
+  const items=links.map((url,index)=>{
+    const note=article.sourceNotes?.find(n=>n.url===url);
+    const host=new URL(url).hostname;
+    const title=note?.title || host;
+    const direct=note?.segments?.some(s=>{
+      const part=clean(s);
+      return part.length>=6 && body.includes(part);
+    });
+    return {url,index,host,title,direct};
+  });
+  const matched=items.filter(item=>item.direct);
+  const other=items.filter(item=>!item.direct);
+  const render=(list:typeof items)=>list.map(({url,index,title,host})=>
+    <a href={url} key={url} title={host} target="_blank" rel="noopener noreferrer">
+      {index+1} · {title}{title!==host && host!=='vertexaisearch.cloud.google.com'?' · '+host:''} ↗
+    </a>);
+  return <div className="wc-citations wc-hint">
+    <div>{new Date(article.updatedAt).toLocaleString()}{article.search==='google'?' · Google 搜索':article.search==='openai'?' · OpenAI 兼容搜索':''}</div>
+    {!!matched.length && <div className="wc-row"><strong>本段引文</strong>{render(matched)}</div>}
+    {!!other.length && (matched.length
+      ? <details><summary>本次检索的其他来源（{other.length}）</summary><div className="wc-row">{render(other)}</div></details>
+      : <div className="wc-row"><strong>{article.author==='import'?'导入来源':'本次检索来源'}</strong>{render(other)}</div>)}
+    {article.search && !items.length && <p>接口没有返回可用的网页引文，无法确认是否实际检索。可换用支持搜索的接口重新考据。</p>}
   </div>;
 }

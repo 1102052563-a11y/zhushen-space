@@ -9,6 +9,7 @@ import { beginModelTask } from '../platform/modelTasks';
 import { beginBackgroundGeneration } from '../platform/backgroundGeneration';
 import { readStreamLines } from './streamLines';
 import { apiLogFailure, apiLogHost } from './apiLog';
+import { WebCitations, type SourceNote } from './webCitations';
 import { applyOmitParams, buildProtocolRequest, protocolOf, keysOf, extractStreamDelta, extractStreamReasoning, extractOnceContent, type ApiProtocol } from './apiUrl';   // 地址归一化+参数排除+三协议构造/解析+多Key
 import { acquireApiSlot } from './apiThrottle';
 import { apiDebugLog, autoApiLabel, normApiUsage, type ApiUsage } from './apiDebugLog';
@@ -218,7 +219,7 @@ export async function apiChatFallback(
     localFallback?: number[];
     singleAttempt?: boolean;  // 前置索引有本地降级，不轮换密钥或重试模型
   },
-): Promise<{ content: string; api: ApiConfig; traceId?: number; finish?: string; sourceUrls?: string[] }> {
+): Promise<{ content: string; api: ApiConfig; traceId?: number; finish?: string; sourceUrls?: string[]; sourceNotes?: SourceNote[] }> {
   const usable = (chain ?? []).filter((a) => a && a.baseUrl && a.apiKey);
   const label = opts?.label || (opts?.promptTask && promptCatalog[opts.promptTask]?.title) || '模型生成';
   if (usable.length === 0) {
@@ -306,7 +307,7 @@ export async function apiChatFallback(
         let status: number | undefined;
         // 剧情总结有自己的首包策略，其他普通调用仍按网络分片计时。
         const uCol: UsageCollector = { detectEmptyStream: !!opts?.detectEmptyStream && !!requireContent,
-          sources: opts?.collectSources ? new Set<string>() : undefined,
+          sources: opts?.collectSources ? new WebCitations() : undefined,
           modelClock: !!opts?.firstByteTimeoutMs && !!requireContent &&
           opts.promptTask !== 'storySmall' && opts.promptTask !== 'storyLarge' };
         attempt++;
@@ -409,7 +410,7 @@ export async function apiChatFallback(
             ? reportGenerationFailure({ ...source, localFallback: opts?.localFallback, stage: '响应', error: '未收到正式回复，请检查模型输出和推理设置' })
             : receivedGeneration(source);
           return { content, api, traceId, ...(uCol.finish ? { finish: uCol.finish } : {}),
-            ...(uCol.sources ? { sourceUrls: [...uCol.sources] } : {}) };
+            ...uCol.sources?.result() };
         } catch (e) {
           checkCancelled();
           if (deadline && uCol.thought && !uCol.raw?.trim()) deadline += '（仅收到推理，未收到正式内容）';
@@ -546,38 +547,7 @@ function checkedContent(text: string, finish?: string, detectEmptyStream = false
   return body;
 }
 
-type UsageCollector = { finish?: string; usage?: ApiUsage; raw?: string; reasonOnly?: boolean; modelClock?: boolean; thought?: boolean; detectEmptyStream?: boolean; sources?: Set<string> };
-
-/** 只取接口提供的网页引文。普通消息、模型写的链接、搜索关键词都不构成检索凭证。 */
-function collectSourceUrls(data: any, urls: Set<string>) {
-  if (urls.size >= 16) return;
-  const add = (value: unknown) => {
-    if (urls.size >= 16 || typeof value !== 'string' || value.length > 4096 || !/^https?:\/\//i.test(value)) return;
-    try {
-      const url = new URL(value);
-      if (url.username || url.password || /^(?:localhost|127\.|\[::1\])/i.test(url.hostname)) return;
-      if ([...url.searchParams.keys()].some(k => /^(?:api[-_]?key|access[-_]?token|key|token|authorization)$/i.test(k))) return;
-      urls.add(url.href);
-    } catch { /* 跳过无效的引文，保留正常回答 */ }
-  };
-  const candidate = data?.candidates?.[0];
-  const grounding = candidate?.groundingMetadata ?? candidate?.grounding_metadata;
-  const chunks = grounding?.groundingChunks ?? grounding?.grounding_chunks;
-  if (Array.isArray(chunks)) for (const chunk of chunks) add(chunk?.web?.uri);
-  const choice = data?.choices?.[0];
-  for (const annotations of [choice?.message?.annotations, choice?.delta?.annotations]) {
-    if (Array.isArray(annotations)) for (const a of annotations) {
-      if (a?.type === 'url_citation') add(a.url_citation?.url ?? a.url);
-    }
-  }
-  if (Array.isArray(data?.citations)) for (const citation of data.citations) add(citation);
-  if (data?.delta?.citation?.type === 'web_search_result_location') add(data.delta.citation.url);
-  if (Array.isArray(data?.content)) for (const block of data.content) {
-    if (Array.isArray(block?.citations)) for (const c of block.citations) {
-      if (c?.type === 'web_search_result_location') add(c.url);
-    }
-  }
-}
+type UsageCollector = { finish?: string; usage?: ApiUsage; raw?: string; reasonOnly?: boolean; modelClock?: boolean; thought?: boolean; detectEmptyStream?: boolean; sources?: WebCitations };
 
 /** 每行只解一次 JSON。拿到正文后无需再积累整份思维链。 */
 function collectStream(proto: ApiProtocol, collector?: UsageCollector, requireContent = false) {
@@ -600,7 +570,7 @@ function collectStream(proto: ApiProtocol, collector?: UsageCollector, requireCo
       if (text[0] !== '{' && text[0] !== '[') return;
       try {
         const data = JSON.parse(text);
-        if (collector?.sources) collectSourceUrls(data, collector.sources);
+        collector?.sources?.consume(data);
         if (collector) collector.finish = trackFinish(collector.finish, finishReason(data));
         const error = data?.error ?? (data?.code && data?.message ? data : null);
         if (error) {
@@ -674,7 +644,7 @@ function parseOnceOrSse(raw: string, status: number, api: ApiConfig, uCol?: Usag
   let data: any = null;
   try { data = JSON.parse(raw); } catch { /* 非 JSON，下面按 SSE 文本兜底 */ }
   if (data) {
-    if (uCol?.sources) collectSourceUrls(data, uCol.sources);
+    uCol?.sources?.consume(data);
     if (uCol) uCol.finish = finishReason(data);
     if (uCol) { const u = normApiUsage(data.usage); if (u) uCol.usage = u; }
     if (data.error) throwUpstream(typeof data.error === 'string' ? { message: data.error } : data.error, status);

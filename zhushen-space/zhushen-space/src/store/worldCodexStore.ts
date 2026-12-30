@@ -16,7 +16,6 @@ export interface Journal {
   page: string;
   scroll: number;
   last?: string;
-  through?: string;
   marks?: Record<string, { state: string; evidence: string }>;
   tab?: string;
   filter?: string;
@@ -61,7 +60,13 @@ export const useWorldCodex = create<CodexState>()(persist(set => ({
   name: 'drpg-world-codex', storage: lzStorage(),
   merge: (saved, current) => {
     const old = saved as Partial<CodexState> | null;
+    const journals = Object.fromEntries(Object.entries(old?.journals ?? {}).map(([scope, journal]) => {
+      // 旧版 through 与实际停留的页面、词条、滚动位置无关。
+      const restored: Journal & { through?: string } = { ...blankJournal(), ...journal };
+      delete restored.through;
+      return [scope, restored];
+    }));
     return { ...current, enabled: old?.enabled !== false, byWorld: old?.byWorld ?? {},
-      journals: old?.journals ?? {}, bindings: old?.bindings ?? {} };
+      journals, bindings: old?.bindings ?? {} };
   },
 }));

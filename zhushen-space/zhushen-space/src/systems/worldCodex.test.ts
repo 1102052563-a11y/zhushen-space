@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettings } from '../store/settingsStore';
 import { CODEX_GLOBAL_RULE, CODEX_MODULES } from '../worldCodexModules';
 import { apiChatFallback } from './apiChat';
+import { withCodexSearch } from './codexSearch';
 import { codexPrompt, generateCodexTask, type CodexTask } from './worldCodex';
 
 const task: CodexTask = {
@@ -62,7 +63,7 @@ describe('世界百科的作品范围', () => {
 });
 
 describe('世界百科请求与引文', () => {
-  it('只给主动允许的 Gemini 原生请求加联网工具，流式读取最后一帧单独给出的来源', async () => {
+  it('主动允许的 Gemini 原生请求添加联网工具，流式读取最后一帧单独给出的来源', async () => {
     vi.mocked(useSettings.getState).mockReturnValue({ ...useSettings.getState(), api: gemini });
     const result = () => sse(
       { candidates: [{ content: { parts: [{ text: '早期篇章' }] } }] },
@@ -74,7 +75,7 @@ describe('世界百科请求与引文', () => {
     send.mockResolvedValueOnce(result()).mockResolvedValueOnce(result());
     const progress = vi.fn();
     await expect(generateCodexTask({ ...task, web: true }, undefined, progress))
-      .resolves.toEqual({ content: '早期篇章', sources: ['https://example.org/1'] });
+      .resolves.toEqual({ content: '早期篇章', sources: ['https://example.org/1'], search:'google' });
     expect(progress).toHaveBeenCalledWith(4);
     expect(body().tools).toEqual([{ google_search: {} }]);
     await generateCodexTask(task);
@@ -90,7 +91,59 @@ describe('世界百科请求与引文', () => {
     expect(result.sources).toEqual([]);
     expect(body().messages[1].content).toContain('{{user}}');
     expect(body()).not.toHaveProperty('tools');
+    expect(body().web_search_options).toEqual({});
+    expect(result.search).toBe('openai');
     expect((await generateCodexTask(task)).sources).toEqual(['https://example.org/2']);
+    expect(body(1)).not.toHaveProperty('web_search_options');
+  });
+
+  it('同站 /v1 Gemini 中转使用原生搜索，普通请求保留原配置，只记录有效的结构化来源',async()=>{
+    const relay = {...api,modelId:'[model][aistudio]gemini-4-hydrogen',baseUrl:'https://relay.test/v1/'};
+    vi.mocked(useSettings.getState).mockReturnValue({...useSettings.getState(),api:relay});
+    const uri='https://vertexaisearch.cloud.google.com/grounding-api-redirect/example';
+    send.mockResolvedValueOnce(sse(
+      {candidates:[{content:{parts:[{text:'查得漫画卷一。'}]}}]},
+      {candidates:[{finishReason:'STOP',groundingMetadata:{
+        groundingChunks:[{web:{uri:'javascript:bad'}},{web:{title:'example.net',uri}},{web:{uri}}],
+        groundingSupports:[{segment:{text:'查得漫画卷一。'},groundingChunkIndices:[0,1,2,99]}],
+      }}]})).mockResolvedValueOnce(json('离线'));
+    const result = await generateCodexTask({...task,web:true});
+    expect(send.mock.calls[0][0]).toMatch(/^https:\/\/relay\.test\/v1beta\/models\/.*:streamGenerateContent\?alt=sse$/);
+    expect(send.mock.calls[0][1].headers['x-goog-api-key']).toBe('fake');
+    expect(body().tools).toEqual([{google_search:{}}]);
+    expect(body().systemInstruction.parts[0].text).toContain('实际使用可用的搜索工具');
+    expect(result).toEqual({content:'查得漫画卷一。',sources:[uri],sourceNotes:[{url:uri,title:'example.net',segments:['查得漫画卷一。']}],search:'google'});
+    await generateCodexTask(task);
+    expect(send.mock.calls[1][0]).toBe('https://relay.test/v1/chat/completions');
+    expect(body(1).model).toBe(relay.modelId);
+    expect(body(1)).not.toHaveProperty('tools');
+    expect(body(1)).not.toHaveProperty('web_search_options');
+    expect(relay).not.toHaveProperty('protocol');
+  });
+
+  it.each(['https://relay.test/path/v1','https://relay.test/api/gw/v1','https://relay.test/v1#',
+    'https://relay.test/v1?version=3','http://relay.test/v1','https://user@relay.test/v1'])(
+    '保留自定义端点 %s',baseUrl=>{
+      const raw={...api,modelId:'gemini-4-hydrogen',baseUrl};
+      expect(withCodexSearch(raw)).toBe(raw);
+    });
+  it('不把模型路径、其他协议和非 Gemini 型号改成原生搜索',()=>{
+    for(const raw of [api,gemini,{...api,modelId:'gemini-test/path'},{...api,modelId:'gemini-test',protocol:'anthropic' as const}])
+      expect(withCodexSearch(raw)).toBe(raw);
+  });
+  it('回退接口独立适配，不把失败响应的引文计入下一次成功请求',async()=>{
+    const relay={...api,modelId:'gemini-test',enabled:true,id:'relay',name:'中转'};
+    vi.mocked(useSettings.getState).mockReturnValue({...useSettings.getState(),
+      apiRoutes:{codex:['relay','backup']},apiLibrary:[relay,{...relay,modelId:'other',id:'backup'}]});
+    send.mockResolvedValueOnce(Response.json({error:'failed',citations:['https://wrong.test/']}))
+      .mockResolvedValueOnce(Response.json({choices:[{message:{content:'新内容',annotations:[
+        {type:'url_citation',url_citation:{url:'https://example.org/',title:'新标题'}}]}}]}));
+    const result=await generateCodexTask({...task, web:true});
+    expect(body().tools).toBeDefined();
+    expect(body(1).tools).toBeUndefined();
+    expect(body(1).web_search_options).toEqual({});
+    expect(result.search).toBe('openai');
+    expect(result.sourceNotes).toEqual([{url:'https://example.org/',title:'新标题'}]);
   });
 
   it('换接口不携带失败接口的引文，不开启的其他功能没有额外返回字段', async () => {

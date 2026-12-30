@@ -1,7 +1,6 @@
 import { parseWorldDetailCodex } from './worldDetailCodex';
 import { parseWorldDoc } from './worldDetailInject';
 
-export type CodexVisibility = 'full' | 'current' | 'light' | 'manual';
 export interface CodexEntry {
   id: string;
   key: string;
@@ -12,9 +11,8 @@ export interface CodexEntry {
   category?: string;
   stage?: string;
   phase?: number;
-  /** 仅原著路线有与进度对应的阶段。资料库的同序号阶段不能据此解锁。 */
+  /** 只表示原著路线的参照阶段，不能据此断定本局发生过同名事件。 */
   reached?: boolean;
-  sensitive?: boolean;
   tags?: string[];
   faction?: string;
   condition?: string;
@@ -27,20 +25,6 @@ export interface CodexEntry {
     id: string;
     label: string;
   };
-}
-
-export function visibleCodexEntries(entries: CodexEntry[], mode: CodexVisibility, through?: string): CodexEntry[] {
-  if (mode === 'full') return entries;
-  const end = mode === 'current' && through ? entries.findIndex(e => e.key === 'key_plot_points' && e.id === through) : -1;
-  const mark = entries[end];
-  // 先过滤，再做全文、别名、索引及关联搜索。不能只折叠正文，标题本身也可能是结局。
-  return entries.filter((e, index) => {
-    // 分卷细目与主剧情经常使用相同阶段号。阅读进度只在同一来源、同一组内向前解锁。
-    if (mark && e.key === mark.key && e.source === mark.source && e.category === mark.category) return index <= end;
-    if (e.sensitive || e.reached === false || e.key === 'hidden_arc') return false;
-    if (e.key === 'key_plot_points') return mode !== 'light' && e.reached === true;
-    return true;
-  });
 }
 
 export function codexNorm(text?: string) {
@@ -118,7 +102,7 @@ export function codexLibraryEntries(plot: string, name: string, source = '世界
     const count = (counts.get(base) ?? 0) + 1;
     counts.set(base, count);
     rows.push({ id: base + '/' + count, key, title, body: body.trim(),
-      source, target, sensitive: true, ...extra });
+      source, target, ...extra });
   }
   const heads = [...plot.matchAll(/^[ \t]*(?:\*\*)?【([^】\n]{1,45})】(?:\*\*)?/gm)];
   if (!heads.length) {

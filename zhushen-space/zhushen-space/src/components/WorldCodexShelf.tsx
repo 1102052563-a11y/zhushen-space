@@ -80,7 +80,7 @@ export default function WorldCodexShelf({ ctx, edition, visit, choose }: Props) 
         }}>导出</button>
         <button onClick={() => { if (confirm('从本机跨档书架删除《' + b.ipName + '》' + b.edition + '？此操作无法撤销。')) { cancelJobs(id); remove(id); } }}>删除</button>
       </div>)}
-    {Object.keys(old).length > 0 && <><h3>旧版随档资料</h3><p className="wc-hint">旧资料可能有剧透。请检查作品名和内容，再决定是否加入跨档书架。</p></>}
+    {Object.keys(old).length > 0 && <><h3>旧版随档资料</h3><p className="wc-hint">请检查作品名和内容，再决定是否加入跨档书架。</p></>}
     {Object.entries(old).map(([id,b]) => <div className="wc-line" key={id}>
       <button className="wc-book" onClick={() => setOld(id === oldId ? undefined : id)}>{b.ipName || id || '未命名资料'} · 展开旧版</button>
       <button onClick={() => { if (confirm('删除这份随档旧资料？')) { clearOld(id); setOld(undefined); } }}>删除旧页</button>

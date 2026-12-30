@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { CodexEntry } from './worldCodexContextEntries';
-import { visibleCodexEntries } from './worldCodexContextEntries';
 import { readCodexSection, searchCodex } from './codexReader';
 
 const characters = 'canon_characters_bio';
@@ -16,12 +15,12 @@ describe('百科资料拆卡', () => {
       '  有关身份有争议。\n沈舟 | 反派、隐藏人物 | 过去不明 | 刀术 | 未确认', [actor]);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toMatchObject({ title: '海岚', aliases: ['小岚', '白羽'], faction: '归潮', stage: '东港篇',
-      category: '人物', target, turn: 9, comparison: '人物档案 · 已接触', sensitive: true });
+      category: '人物', target, turn: 9, comparison: '人物档案 · 已接触' });
     expect(rows[0].tags).toEqual(expect.arrayContaining(['主角团', '首领', '已接触']));
     expect(rows[0].body).toContain('下落不明\n有关身份有争议。');
     expect(rows[1].tags).toEqual(['反派', '隐藏']);
     expect(rows[1].comparison).toBeUndefined();
-    expect(visibleCodexEntries(rows, 'current')).toEqual([]);
+    expect(searchCodex(rows, '隐藏人物')).toEqual([rows[1]]);
   });
 
   it('不把别名、模糊片段、同名不同类型或重名的玩家档案当成同一人物', () => {
@@ -46,10 +45,11 @@ describe('百科资料拆卡', () => {
     const rows = read('key_plot_points',
       '### **港口篇**\r\n前置条件：打开船闸。\r\n- 旅人出发。\r\n- 商人跟随。\r\n\r\n**沙丘篇**\r\n**前置条件**：缺水。\r\n旅人返程。');
     expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({ stage: '港口篇', phase: 1, condition: '打开船闸', sensitive: true });
+    expect(rows[0]).toMatchObject({ stage: '港口篇', phase: 1, condition: '打开船闸' });
     expect(rows[0].body).toContain('商人跟随');
     expect(rows[1]).toMatchObject({ title: '沙丘篇', phase: 2, condition: '缺水' });
     expect(rows[1].reached).toBeUndefined();
+    expect(searchCodex(rows, '返程')).toEqual([rows[1]]);
   });
 
   it('相同栏目调整顺序后保留收藏标识，重名词条不覆盖', () => {

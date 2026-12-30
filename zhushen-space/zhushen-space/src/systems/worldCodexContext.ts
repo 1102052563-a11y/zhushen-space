@@ -15,7 +15,7 @@ import { getBaseWorldDetail, getCachedDetail, loadWorldIndex } from './worldDeta
 import { codexLibraryEntries, codexNorm, matchCodexWork, type CodexEntry } from './worldCodexContextEntries';
 import { buildCodexRun } from './worldCodexContextRun';
 
-export { visibleCodexEntries, type CodexEntry, type CodexVisibility } from './worldCodexContextEntries';
+export type { CodexEntry } from './worldCodexContextEntries';
 
 const canonTitle = (s: CanonStation) => s.id.replace(/-第[一二三四五六七八九十\d]+卷再入$/, '');
 const equals = (a?: string, b?: string) => !!a && !!b && codexNorm(a) === codexNorm(b);
@@ -139,7 +139,7 @@ export function useCodexContext(recordId?: string, work?: string) {
   const notice = !related && workName ? '独立查阅作品，不关联本局经历。' :
     unavailable ? '暂时无法读取资料库，仍可查阅本局记录。' :
     kind === 'chaos' ? '前人遗产和偏移取自入场卡，不代表已经获得物品。' :
-    kind === 'canon' && !phase ? '原著时点尚未确认，按进度阅读时仅展示已知内容。' :
+    kind === 'canon' && !phase ? '原著时点尚未确认，原著事件不代表本局已经发生。' :
     kind === 'original' && !home && !loading ? '暂未匹配原著，当前展示本局已知记录。' : '';
   return { worldName, workName, recordId: record?.id || '', home, current, related, records, kind, anchor, region,
     entries, phase, detailName, workCandidates, loading, notice };

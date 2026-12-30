@@ -99,7 +99,7 @@ function localIndex(key: string, local: CodexEntry[]) {
 
 export function readCodexSection(key: string, section: Article, local: CodexEntry[]): CodexEntry[] {
   const source = section.author === 'player' ? '玩家修订' : section.author === 'import' ? '导入资料'
-    : section.sources?.length ? 'AI 整理 · 附检索来源' : 'AI 整理 · 未联网核实';
+    : section.sources?.length ? 'AI 整理 · 附检索来源' : section.search ? '已请求联网 · 未返回引文' : 'AI 整理 · 未联网核实';
   const fallback = section.title || CODEX_MODULES.find(m => m.key === key)?.title || '资料原文';
   const counts = new Map<string, number>();
   const index = localIndex(key, local);
@@ -117,7 +117,7 @@ export function readCodexSection(key: string, section: Article, local: CodexEntr
     const id = 'ai:' + key + ':' + title + (count === 1 ? '' : ':' + count);
     const tags = new Set(match?.tags);
     const entry: CodexEntry = {
-      id, key, title, aliases, body, source, sensitive: true,
+      id, key, title, aliases, body, source,
       category: match?.category,
       comparison: match?.key === 'run' ? match.source + ' · 同名记录 · ' + match.body : match?.comparison,
       target: match?.target, change: match?.change, turn: match?.turn, messageId: match?.messageId,
@@ -146,7 +146,7 @@ export function readCodexSection(key: string, section: Article, local: CodexEntr
   return entries;
 }
 
-/** 输入必须已经按阅读模式过滤。标题和别名优先，多个词可分别命中阵营、篇章及正文。 */
+/** 标题和别名优先，多个词可分别命中阵营、篇章及正文。 */
 export function searchCodex(entries: CodexEntry[], query: string): CodexEntry[] {
   const q = codexNorm(query);
   if (!q) return entries;

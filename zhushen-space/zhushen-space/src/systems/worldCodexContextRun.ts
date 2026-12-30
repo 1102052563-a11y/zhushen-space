@@ -63,25 +63,25 @@ function recordRows(r: WorldRecord): CodexEntry[] {
     card?.region, card?.identity, card?.entryPoint) || '已入场', {
     category: '入场', turn: entered?.turn, messageId: r.entryMessageId,
   });
-  if (card?.priorLegacy) add('legacy', '前人遗产', card.priorLegacy, { category: '混沌世界', sensitive: true });
-  if (card?.plotDrift) add('drift', '入场时的剧情偏移', card.plotDrift, { category: '混沌世界', sensitive: true });
+  if (card?.priorLegacy) add('legacy', '前人遗产', card.priorLegacy, { category: '混沌世界' });
+  if (card?.plotDrift) add('drift', '入场时的剧情偏移', card.plotDrift, { category: '混沌世界' });
   if (r.status !== 'left') return out;
   const s = r.summary;
   const left = { source: '世界记录', category: '离场', turn: r.leftAt?.turn, messageId: r.departureMessageId };
   add('left', '离场记录', join(r.leftAt?.worldTime, !r.summaryText && s?.状态,
     !r.summaryText && s?.综合评价) || '已离场', left);
   if (r.summaryText) {
-    add('summary', '离世总结', r.summaryText, { ...left, sensitive: true });
+    add('summary', '离世总结', r.summaryText, left);
     return out;
   }
   if (!s) return out;
-  if (s.世界线偏转) add('change', '世界线偏转', s.世界线偏转, { ...left, source: '离世总结', sensitive: true });
+  if (s.世界线偏转) add('change', '世界线偏转', s.世界线偏转, { ...left, source: '离世总结' });
   if (Array.isArray(s.经历概述)) add('history', '本次经历', s.经历概述.join('\n'), left);
   if (Array.isArray(s.关键事件)) s.关键事件.forEach((e, i) => {
     if (e?.事件) add('event-' + i, e.事件, join(e.结果, e.影响) || e.事件, { ...left, category: '关键事件' });
   });
   if (Array.isArray(s.人物结局)) s.人物结局.forEach((p, i) => {
-    if (p?.名称) add('npc-' + i, p.名称, join(p.结局, p.关系), { ...left, category: '人物结局', sensitive: true });
+    if (p?.名称) add('npc-' + i, p.名称, join(p.结局, p.关系), { ...left, category: '人物结局' });
   });
   if (s.收获) {
     const goods = [s.收获.重要物品, s.收获.装备, s.收获.宝箱].filter(Array.isArray).flat();
@@ -114,14 +114,14 @@ function routeRows({ station, phase, actor, progress }: RouteState): CodexEntry[
     const condition = p.note?.match(/(?:前置|前提|触发条件|条件)[：:]\s*([^。\n]+)/)?.[1];
     rows.push({ ...base, id: prefix + 'step/' + idx, key: 'key_plot_points', category: '白夜原著轨迹',
       title: p.title, body: join(p.chapters, p.note) || '第' + idx + '阶段 · 白夜原著轨迹',
-      stage, phase: idx, reached, sensitive: !reached, condition,
+      stage, phase: idx, reached, condition,
       change: conflict ? '条件变化' : reached === false ? '尚未发生' : '无法判断',
       comparison: conflict ? '苏晓在本局的路线状态已改变，此后事件能否照常发生仍待确认。'
         : '阶段取自原著路线，本局结果以已公开的事件为准。' });
   }
   for (const [i, p] of (station.world.npcRoster ?? []).entries()) {
     rows.push({ ...base, id: prefix + 'person/' + i, key: 'canon_characters_bio', category: '原著同期人物',
-      title: p.name, body: p.brief || '本卷出场人物', sensitive: true, tags: ['当前时期'] });
+      title: p.name, body: p.brief || '本卷出场人物', tags: ['当前时期'] });
   }
   for (const [i, note] of (progress?.encounters ?? []).entries()) {
     rows.push({ ...base, id: prefix + 'encounter/' + i, key: 'run', category: '相遇记录',
@@ -234,7 +234,7 @@ export function buildCodexRun(run: CodexRun, library: CodexEntry[]): CodexEntry[
     const lines = [
       ['任务', '任务记录'], ['人物', '已建档人物'], ['势力', '已知势力'], ['已探索地点', '到访地点'],
     ].flatMap(([category, label]) => {
-      const group = rows.filter(e => e.category === category && !e.sensitive);
+      const group = rows.filter(e => e.category === category);
       if (!group.length) return [];
       return [label + '（' + group.length + '）　' + group.slice(0, 4).map(e => e.title).join('、') + (group.length > 4 ? '…' : '')];
     });

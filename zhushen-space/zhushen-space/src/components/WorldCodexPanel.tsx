@@ -4,13 +4,14 @@ import { AtlasEmpty } from './AtlasViews';
 import GameGlyph from './GameGlyph';
 import WorldCover from './WorldCover';
 import WorldCodexShelf from './WorldCodexShelf';
+import WorldCodexSearch from './WorldCodexSearch';
 import WorldCodexEntry from './WorldCodexEntry';
 import { ArticleEditor, ResearchPanel, labels, running, tabs, useResearch } from './WorldCodexResearch';
 import { useWorldCodex, blankJournal, type Journal } from '../store/worldCodexStore';
-import { useCodexLibrary, DEFAULT_EDITION, editionKey, modes, versioned, type Article, type ReadingMode } from '../store/codexLibraryStore';
+import { useCodexLibrary, DEFAULT_EDITION, editionKey, versioned, type Article } from '../store/codexLibraryStore';
 import { useWorldRecord } from '../store/worldRecordStore';
 import { useMisc } from '../store/miscStore';
-import { useCodexContext, visibleCodexEntries, type CodexEntry } from '../systems/worldCodexContext';
+import { useCodexContext, type CodexEntry } from '../systems/worldCodexContext';
 import { readCodexSection, searchCodex } from '../systems/codexReader';
 import { focusCodexTarget } from '../systems/codexFocus';
 import { openSettingsPage } from '../systems/navBus';
@@ -78,7 +79,7 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
   const journal=useWorldCodex(s=>s.journals[scope]||empty);
   const edit=useWorldCodex(s=>s.edit);
   const patch=(p:Partial<Journal>)=>edit(scope,()=>p);
-  const {mode,prefs,save}=useCodexLibrary();
+  const save=useCodexLibrary(s=>s.save);
   const {workName,anchor,entries,loading}=ctx;
   const research=useResearch(workName,edition,scope,anchor);
   const original=ctx.kind!=='canon'&&!explicit;
@@ -88,11 +89,10 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
   const [revision,revise]=useState<{key:string;title:string;article?:Article;local:boolean}>();
   const [graph,setGraph]=useState(false);
   const [tab,setTab]=useState(journal.page);
-  const [query,setQuery]=useState(mode==='full'?journal.query||'':'');
-  const [filter,setFilter]=useState(mode==='full'?journal.filter||'':'');
+  const [query,setQuery]=useState(journal.query||'');
+  const [filter,setFilter]=useState(journal.filter||'');
   const [selected,select]=useState(journal.last);
   const [pinned,pin]=useState<string>();
-  const [reveal,setReveal]=useState<string[]>([]);
   const [anchorDraft,setAnchor]=useState('');
   const [showHistory,history]=useState(false);
   const pane=useRef<HTMLDivElement>(null);
@@ -100,7 +100,6 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
   const backScroll=useRef(0);
   const restore=useRef(true);
   const canAI=!original && !!workName && !loading;
-  const isFull=mode==='full';
   const module=CODEX_MODULES.find(m=>m.key===tab);
   const section=book?.sections[tab];
   const hasRun=ctx.related;
@@ -108,35 +107,29 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
   const activeJob=research.localJobs.find(j=>j.task.key===tab);
   const location=ctx.related?ctx.region:'';
   const notes=useMemo(()=>Object.entries(journal.notes).sort(([,a],[,b])=>b.updatedAt-a.updatedAt).map(([id,n]):CodexEntry=>({
-    id,key:'notes',title:n.title||'补充词条',body:n.content,source:n.author==='player'?'玩家补充':n.sources?.length?'AI 整理 · 附检索来源':'AI 整理 · 未联网核实',
-    sensitive:true,category:n.author==='player'?'笔记':'考据',
+    id,key:'notes',title:n.title||'补充词条',body:n.content,source:n.author==='player'?'玩家补充':n.sources?.length?'AI 整理 · 附检索来源':n.search?'已请求联网 · 未返回引文':'AI 整理 · 未联网核实',
+    category:n.author==='player'?'笔记':'考据',
   })),[journal.notes]);
-  const index=useMemo(()=>{
+  const allEntries=useMemo(()=>{
     const local=edition===DEFAULT_EDITION?entries:entries.filter(e=>!e.id.startsWith('lib/'));
     const articles=Object.entries(book?.sections||{}).flatMap(([key,s])=>readCodexSection(key,s,local));
-    const all=[...articles,...local,...notes];
-    const mark=all.find(e=>e.id===journal.through);
-    const visible=new Set(visibleCodexEntries(all,mode,mark?.id).map(e=>e.id));
-    const allowed=all.filter(e=>visible.has(e.id) || (mode==='manual'&&reveal.includes(e.id)));
-    return {all,visible:allowed,hidden:all.filter(e=>!visible.has(e.id)&&!reveal.includes(e.id))};
-  },[entries,edition,book,notes,mode,reveal,journal.through]);
-  const allowed=index.visible;
-  const selectedEntry=allowed.find(e=>e.id===selected);
-  const inTab=useCallback((e:CodexEntry,key:string)=>e.key===key || (e.key==='run'&&(
-    (original || !isFull) && runSections[e.category||'']===key
-  )) || (key==='run'&&!!(journal.marks?.[e.id]||e.comparison&&e.key==='key_plot_points')),[isFull,original,journal.marks]);
+    return [...articles,...local,...notes];
+  },[entries,edition,book,notes]);
+  const selectedEntry=allEntries.find(e=>e.id===selected);
+  const inTab=useCallback((e:CodexEntry,key:string)=>e.key===key
+    || (original && e.key==='run' && runSections[e.category||'']===key)
+    || (key==='run'&&!!(journal.marks?.[e.id]||e.comparison&&e.key==='key_plot_points')),[original,journal.marks]);
   const list=useMemo(()=>{
-    if(query.trim())return searchCodex(allowed,query);
-    if(tab==='recent'||tab==='stars')return journal[tab].map(id=>allowed.find(e=>e.id===id)).filter((e):e is CodexEntry=>!!e);
-    const matching=allowed.filter(e=>inTab(e,tab));
+    if(query.trim())return searchCodex(allEntries,query);
+    if(tab==='recent'||tab==='stars')return journal[tab].map(id=>allEntries.find(e=>e.id===id)).filter((e):e is CodexEntry=>!!e);
+    const matching=allEntries.filter(e=>inTab(e,tab));
     if(pinned&&tab==='notes')matching.sort((a,b)=>Number(b.id===pinned)-Number(a.id===pinned));
     return matching;
-  },[allowed,journal,tab,query,pinned,inTab]);
+  },[allEntries,journal,tab,query,pinned,inTab]);
   const filtering=[...new Set(list.flatMap(tags))].filter(t=>t.length<38);
   const activeFilter=filtering.includes(filter)?filter:'';
   const results=activeFilter?list.filter(e=>tags(e).includes(activeFilter)):list;
-  const hidden=mode==='manual'&&!query?index.hidden.filter(e=>e.key===tab):[];
-  const entriesByTab=(key:string)=>allowed.filter(e=>inTab(e,key)).length;
+  const entriesByTab=(key:string)=>allEntries.filter(e=>inTab(e,key)).length;
   useLayoutEffect(()=>{
     if(loading||!pane.current||!restore.current)return;
     pane.current.scrollTop=savedScroll.current;
@@ -193,9 +186,6 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
   const sourceArticle=selectedEntry?.key==='notes'?journal.notes[selectedEntry.id]:selectedEntry?.id.startsWith('ai:')?book?.sections[selectedEntry.key]:undefined;
   const goBack=()=>{top(backScroll.current);select(undefined);patch({last:undefined});};
   const label=ctx.kind==='chaos'?'混沌世界':ctx.kind==='original'?'本局世界':ctx.current?'当前世界':'作品档案';
-  const readMode=(v:ReadingMode)=>{
-    prefs({mode:v});setReveal([]);go(tab);
-  };
   const side=<nav aria-label="百科目录">{tabs.map((k,i)=>
     <button key={k} aria-pressed={tab===k&&drawer==='read'&&!query} onClick={()=>go(k)}>
       <span>{labels[k]}</span><small>{i<8?entriesByTab(k):k==='notes'?entriesByTab(k):''}</small>
@@ -204,15 +194,12 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
     <div className="wc-toolbar">
       <div className="wc-find"><GameGlyph name="compass" />
         <input type="search" aria-label="搜索全部资料" value={query} placeholder="搜索本世界的人物、别名、物品…" maxLength={120}
-          onFocus={()=>history(!query&&isFull)} onKeyDown={e=>{if(e.key==='Enter'){remember(query);history(false);}}}
+          onFocus={()=>history(!query)} onKeyDown={e=>{if(e.key==='Enter'){remember(query);history(false);}}}
           onChange={e=>search(e.target.value)}/>
       </div>
-      <select aria-label="剧透范围" value={mode} onChange={e=>readMode(e.target.value as ReadingMode)}>
-        {Object.entries(modes).map(([k,v])=><option value={k} key={k}>{v}</option>)}
-      </select>
       <button onClick={shelf}><GameGlyph name="book" />书架</button>
     </div>
-    {showHistory&&journal.searches.length>0&&isFull&&<div className="wc-history wc-row">{journal.searches.map(s=>
+    {showHistory&&journal.searches.length>0&&<div className="wc-history wc-row">{journal.searches.map(s=>
       <button key={s} onClick={()=>search(s)}>{s}</button>)}<button onClick={()=>{history(false);patch({searches:[]});}}>清空历史</button>
       <button onClick={()=>history(false)}>收起</button></div>}
     <div className="wc-flex">
@@ -222,12 +209,11 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
         drawer==='research'?<>
           <button className="wc-return" onClick={()=>show('read')}>‹ 返回阅读</button>
           <ResearchPanel research={research} anchor={anchor} go={go} seed={seed} references={sources(results)} />
-          {!isFull&&<p className="wc-hint">为防剧透，生成结果仅在「完整先知」或「自由展开」中可读。</p>}
-        </>:selectedEntry?<WorldCodexEntry key={selectedEntry.id} entry={selectedEntry} all={allowed} work={workName}
+        </>:selectedEntry?<WorldCodexEntry key={selectedEntry.id} entry={selectedEntry} all={allEntries} work={workName}
           article={sourceArticle} journal={journal} hasRun={ctx.current&&hasRun} open={open} ask={ask} follow={showEntry} goBack={goBack}
           toggleStar={()=>edit(scope,j=>({stars:j.stars.includes(selectedEntry.id)?j.stars.filter(k=>k!==selectedEntry.id):[selectedEntry.id,...j.stars]}))}
           update={patch}
-          editNote={sourceArticle&&isFull?()=>write(selectedEntry.key==='notes'?selectedEntry.id:selectedEntry.key,
+          editNote={sourceArticle?()=>write(selectedEntry.key==='notes'?selectedEntry.id:selectedEntry.key,
             selectedEntry.key==='notes'?selectedEntry.title:labels[selectedEntry.key]+' · 整栏修订',sourceArticle,selectedEntry.key==='notes'):undefined}
           remove={selectedEntry.key==='notes'?()=>{if(confirm('删除这条随档笔记和历史版本？')){
             edit(scope,j=>{const next={...j.notes};delete next[selectedEntry.id];return {notes:next,stars:j.stars.filter(id=>id!==selectedEntry.id),recent:j.recent.filter(id=>id!==selectedEntry.id)};});goBack();
@@ -252,13 +238,14 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
               </div>
             </div>
           </div>}
+          {!query&&canAI&&module&&<WorldCodexSearch compact/>}
           {!!ctx.notice&&!query&&(tab==='world_summary'||tab==='key_plot_points')&&<p className="wc-hint">{ctx.notice}</p>}
           {edition!==DEFAULT_EDITION&&!query&&<p className="wc-hint">已锁定作品版本，未混入其它版本的资料库正文。</p>}
           {original&&!loading&&<div className="wc-row"><button onClick={()=>go('run')}>本局已知记录 · {entriesByTab('run')}</button>
             <button onClick={shelf}>指定原著</button></div>}
           {!query&&tab==='world_summary'&&<>
             <details className="wc-shortcuts">
-              <summary>本地速查 · {allowed.length} 条可读　{Object.keys(book?.sections||{}).length}/7 栏　更多入口</summary>
+              <summary>本地速查 · {allEntries.length} 条资料　{Object.keys(book?.sections||{}).length}/7 栏　更多入口</summary>
               <div className="wc-row">
                 <button onClick={()=>go('stars')}>收藏</button><button onClick={()=>go('recent')}>最近阅读</button>
                 {hasRun&&<><button onClick={()=>go('run')}>本局对照</button>
@@ -274,7 +261,7 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
           {!query&&<div className="wc-line">
             <h3>{labels[tab]} <small>{list.length}</small></h3>
             {module&&canAI&&<div className="wc-row">
-              {section&&isFull&&<button onClick={()=>write(tab,labels[tab]+' · 整栏修订',section)}>修订与历史</button>}
+              {section&&<button onClick={()=>write(tab,labels[tab]+' · 整栏修订',section)}>修订与历史</button>}
               <button disabled={running(activeJob)} onClick={()=>{
                 if(section&&!confirm('重新考据本栏？生成成功后会保留上一版。'))return;
                 research.request([tab]);ask();
@@ -289,9 +276,9 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
             <option value="">全部分类 · {list.length}</option>{filtering.map(f=><option value={f} key={f}>{f}</option>)}
           </select>{activeFilter&&<small>{results.length} 条</small>}</div>}
           {loading&&<p role="status" className="wc-hint">正在读取本地资料…</p>}
-          {!loading&&!results.length&&!hidden.length&&<div className="wc-empty">
-            <h4>{query?'没有匹配的可见词条':tab==='stars'?'尚未收藏词条':tab==='recent'?'暂无阅读记录':!isFull?'当前剧透范围内暂无可读资料':'这一栏暂无资料'}</h4>
-            <p>{!isFull?'可切换到自由展开，逐条查看未确认时点的内容。':original?'可以查阅本局记录或手动指定作品。':'打开词条可收藏、查看来源或继续查询。'}</p>
+          {!loading&&!results.length&&<div className="wc-empty">
+            <h4>{query?'没有匹配的词条':tab==='stars'?'尚未收藏词条':tab==='recent'?'暂无阅读记录':'这一栏暂无资料'}</h4>
+            <p>{original?'可以查阅本局记录或手动指定作品。':'打开词条可收藏、查看来源或继续查询。'}</p>
           </div>}
           <div className={tab==='key_plot_points'&&!query?'wc-timeline':'wc-list'}>
             {results.map(e=><button key={e.id} className="wc-card" data-current={e.stage==='当前阶段'} onClick={()=>showEntry(e.id)}>
@@ -300,7 +287,6 @@ function ReadingRoom({ctx,edition,scope,navigate,onClose,shelf,back,explicit}:Ro
               <span>{e.body.replace(/[#*]/g,'').slice(0,130)}</span>
               {(journal.marks?.[e.id]||e.comparison||e.change)&&<em>{journal.marks?.[e.id]?.state||e.change||'有本局对照'}</em>}
             </button>)}
-            {hidden.map((e,i)=><button className="wc-card" key={e.id} onClick={()=>{setReveal(prev=>[...prev,e.id]);showEntry(e.id);}}>查看隐藏词条 {i+1}　·　含剧透</button>)}
           </div>
         </>}
       </div>

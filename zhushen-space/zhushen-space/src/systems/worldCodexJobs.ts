@@ -9,6 +9,7 @@ export interface Job {
   task: CodexTask;
   status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
   chars?: number;
+  sources?: number;
   error?: string;
 }
 
@@ -61,7 +62,7 @@ export const useCodexJobs = create<CodexJobs>((set, get) => {
       save(task, result);
       if (!current()) return;
       pending.delete(id);
-      update(id, { status: 'done', chars: result.content.length });
+      update(id, { status: 'done', chars: result.content.length, sources: result.sources?.length || 0 });
     } catch (error) {
       if (!current()) return;
       pending.delete(id);

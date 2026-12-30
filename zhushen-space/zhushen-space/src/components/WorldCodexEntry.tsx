@@ -60,7 +60,7 @@ export default function WorldCodexEntry({entry:e, all, journal, article, work, h
       </select>
     </div>}
     <Prose text={sections[period] || e.body} />
-    {article && <Citations article={article} />}
+    {article && <Citations article={article} text={sections[period] || e.body} />}
     {e.condition && <div className="wc-compare"><h4>前置条件</h4>{e.condition}</div>}
     {e.comparison && <div className="wc-compare"><h4>本局对照</h4>{e.comparison}</div>}
     {peers.map(p=><div className="wc-compare" key={p.id}><h4>{p.source}</h4><Prose text={p.body} />
@@ -68,8 +68,6 @@ export default function WorldCodexEntry({entry:e, all, journal, article, work, h
     {mark && <div className="wc-compare"><h4>玩家标记 · {mark.state}</h4>{mark.evidence}</div>}
     {e.turn!=null && <p className="wc-hint">本局第 {e.turn} 回合</p>}
     {plot && <div className="wc-row">
-      <button onClick={()=>update({through:journal.through===e.id?undefined:e.id})}>
-        {journal.through===e.id?'清除阅读进度':'将本篇设为阅读进度'}</button>
       {hasRun && <button onClick={()=>setEditing(v=>!v)}>记录本局变化</button>}
       <button onClick={()=>ask(e.title,true)}>展开篇章查询</button>
     </div>}
