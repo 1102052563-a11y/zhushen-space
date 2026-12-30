@@ -43,13 +43,18 @@ async function scenario(browser) {
     const result = await header.evaluate(el => {
       const root = getComputedStyle(document.documentElement);
       const rgb = name => 'rgb(' + root.getPropertyValue('--c-' + name).trim().split(/\s+/).join(', ') + ')';
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--fine-pause)';
+      el.appendChild(probe);
+      const sourceColor = getComputedStyle(probe).color;
+      probe.remove();
       const style = getComputedStyle(el);
       const color = selector => getComputedStyle(el.querySelector(selector)).color;
       return {
         skin: document.documentElement.dataset.paradise ?? '',
         art: style.backgroundImage.includes('url('),
         actual: [style.backgroundColor, style.color, color('.hdr-time'), color('.hdr-source b'), color('.mast-save')],
-        expected: ['panel', 'ink', 'gold', 'god', 'god'].map(rgb),
+        expected: [rgb('panel'), rgb('ink'), rgb('gold'), sourceColor, rgb('god')],
       };
     });
     assert.equal(result.skin, skin);

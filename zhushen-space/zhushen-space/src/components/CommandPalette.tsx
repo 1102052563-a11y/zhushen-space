@@ -1,3 +1,4 @@
+import { FineGlyph } from './FineGlyph';
 import { useEffect, useRef, useState } from 'react';
 import { searchCommands } from './commandSearch';
 
@@ -50,7 +51,7 @@ export default function CommandPalette({ open, items, onClose, onPick, unread }:
       <div data-sheet="CommandPalette" className="w-full max-w-lg rounded-2xl border border-god/30 bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] overflow-hidden">
         {/* 搜索行 */}
         <div data-sheet-head="" className="flex items-center gap-2 px-3 py-2.5 border-b border-edge">
-          <span className="text-god/60 text-sm shrink-0">🔍</span>
+          <span className="text-god/60 text-sm shrink-0"><FineGlyph mark="🔍"/></span>
           <input
             ref={inputRef}
             value={q}
@@ -75,7 +76,7 @@ export default function CommandPalette({ open, items, onClose, onPick, unread }:
                 onMouseMove={() => { if (i !== cur) setSel(i); }}
                 className={`w-full flex items-center gap-3 px-4 py-2 text-sm text-left transition-colors ${i === cur ? 'bg-god/10 text-god' : 'text-dim hover:text-slate-200'}`}
               >
-                <span className="w-5 text-center text-xs opacity-80">{it.icon}</span>
+                <span className="w-5 text-center text-xs opacity-80"><FineGlyph label={it.label} mark={it.icon}/></span>
                 <span className="flex-1 truncate">{it.label}</span>
                 {n > 0 && (
                   <span className="min-w-[16px] h-4 px-1 rounded-full bg-blood text-white text-[10px] font-bold flex items-center justify-center leading-none">{n > 99 ? '99+' : n}</span>

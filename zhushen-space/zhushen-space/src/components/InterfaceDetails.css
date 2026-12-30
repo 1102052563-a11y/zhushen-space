@@ -1,0 +1,292 @@
+/* 用原图标的文字框定尺寸，绝对定位描线不会撑开行高或改变换行。 */
+html:root .fine-glyph {position:relative;display:inline;pointer-events:none;color:inherit}
+html:root .fine-glyph>span {opacity:0}
+html:root .fine-glyph>svg {
+ position:absolute;left:50%;top:50%;width:1.08em;height:1.08em;transform:translate(-50%,-50%);fill:none;
+ stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round
+}
+html:root .fine-glyph[data-shape=nav]>svg {width:15px;height:15px}
+html:root .atlas-task-heading button[title*=锁定] .fine-glyph>svg {width:15px;height:15px}
+html:root .atlas-task-heading button[title^=锁定] {color:var(--fine-dim)}
+html:root .atlas-task-heading button[title^=已锁定] {color:var(--q-gold)}
+html:root .onscene-scroll .fine-glyph {color:color-mix(in srgb,var(--fine-accent) 55%,var(--fine-dim))}
+html:root .onscene-scroll .fine-glyph>svg {width:1.3em;height:1.3em;stroke-width:1.25}
+html:root .onscene-scroll [class*="text-dim/"] {color:var(--fine-dim)}
+html:root .onscene-scroll [tabindex="0"]:is(:hover,:focus-visible) {box-shadow:inset 2px 0 var(--fine-gold);border-color:rgb(var(--c-gold)/.4)}
+@keyframes lh-strike {
+ from{opacity:.4;transform:scaleX(.15)}
+ to{opacity:1;transform:scaleX(1)}
+}
+/* 顶栏、快捷栏、输入：沿用原装饰和所有热区 */
+html:root .game-shell :is(.quick-shelf b,.gn-count,.gn-unread) {font-variant-numeric:tabular-nums}
+html:root .game-shell .game-clock .hdr-source b {color:var(--fine-pause)}
+html:root .game-shell .game-clock .hdr-sub {color:var(--fine-dim)}
+html:root .game-shell .game-mast button:focus-visible {outline:1px solid var(--fine-gold);outline-offset:-2px}
+html:root .game-shell .game-mast button[aria-expanded=true]{color:var(--fine-gold);box-shadow:inset 0 -2px var(--fine-gold)}
+html:root .game-shell .quick-shelf>button b {color:var(--fine-pause)}
+html:root .game-shell .quick-shelf>button[aria-expanded=true] {color:var(--fine-page)}
+html:root .game-shell .quick-shelf>button[aria-expanded=true]::after {background-color:var(--fine-gold)}
+html:root .game-shell .quick-shelf>button[aria-expanded=true]>svg:first-child {color:var(--fine-gold)}
+html:root .game-shell .action-composer:has(textarea:focus) {box-shadow:inset 2px 0 var(--fine-gold),0 0 0 2px rgb(var(--c-god)/.08)}
+html:root .game-shell .action-composer textarea {caret-color:var(--fine-gold)}
+html:root .realm-picker :is(.realm-modes,.realm-designs) button[aria-pressed=true] {box-shadow:inset 2px 0 currentColor}
+html:root .realm-picker button:focus-visible {outline:1px solid currentColor;outline-offset:-3px}
+/* 导航：分组定位与单个入口共用同一定位线 */
+html:root .gn-menu {
+ --nav-foil:var(--fine-pause);
+ --nav-hue:color-mix(in srgb,var(--fine-accent) 70%,var(--fine-page))
+}
+html:root .gn-menu .gn-item .nav-ico {color:var(--nav-hue)}
+html:root .gn-menu .gn-heading[aria-expanded=true] {color:var(--nav-foil)}
+html:root .gn-menu .gn-heading[aria-expanded=false] {color:var(--fine-dim)}
+html:root .gn-menu .gn-heading[aria-expanded=false]::before {opacity:.38}
+html:root .gn-menu .gn-heading .gn-rule {transform-origin:left}
+html:root .gn-menu .gn-section:focus-within .gn-count {color:var(--nav-foil)}
+html:root .gn-menu .gn-section:focus-within .gn-rule {background:linear-gradient(90deg,rgb(var(--c-gold)/.74),rgb(var(--c-gold)/.09))}
+html:root .gn-menu :is(.gn-heading:focus-visible,.gn-item:focus-visible,.gn-jump:focus-within){outline:1px solid var(--fine-gold);outline-offset:-1px}
+html:root .gn-menu .gn-item:focus-visible {box-shadow:inset 2px 0 var(--nav-foil)}
+html:root .gn-menu .gn-item:focus-visible :is(.nav-ico,.gn-label){color:var(--fine-page)}
+html:root .gn-menu .gn-jump {color:var(--nav-hue);box-shadow:inset 0 0 0 1px rgb(var(--c-god)/.16)}
+html:root [data-sheet=CommandPalette] [data-sheet-head]:focus-within {box-shadow:inset 0 -1px rgb(var(--c-gold)/.55)}
+html:root [data-sheet=CommandPalette] input {color:var(--fine-page);caret-color:var(--fine-gold)}
+html:root [data-sheet=CommandPalette] input::placeholder {color:var(--fine-dim)}
+html:root [data-sheet=CommandPalette] [data-sheet-head] .fine-glyph{color:var(--fine-pause)}
+html:root [data-sheet=CommandPalette] [data-cur="0"] {color:var(--fine-dim)}
+html:root [data-sheet=CommandPalette] [data-cur="1"] {color:var(--fine-page);box-shadow:inset 2px 0 var(--fine-pause)}
+html:root [data-sheet=CommandPalette] [data-cur="1"]>span:first-child {color:var(--fine-pause);opacity:1}
+html:root [data-sheet=CommandPalette]>div:last-child {color:var(--fine-dim);font-variant-numeric:tabular-nums}
+html:root [data-sheet=CommandPalette]>div:last-child>span:last-child {color:var(--fine-pause)}
+html:root [data-sheet=CommandPalette] [data-cur] .fine-glyph {color:var(--fine-accent)}
+html:root [data-sheet=CommandPalette] [data-cur="1"] .fine-glyph {color:inherit}
+html:root [data-sheet=CommandPalette] button:focus-visible {outline:1px solid var(--fine-pause);outline-offset:-1px}
+@media (hover:hover) and (pointer:fine){
+ html:root .gn-menu .gn-section:hover .gn-count {color:var(--nav-foil)}
+ html:root .gn-menu .gn-heading:hover .gn-rule {background:linear-gradient(90deg,rgb(var(--c-gold)/.6),rgb(var(--c-gold)/.1))}
+ html:root .gn-menu .gn-item:hover {box-shadow:inset 2px 0 var(--nav-foil)}
+ html:root .gn-menu .gn-item:hover .nav-ico {color:var(--nav-foil)}
+ html:root .gn-menu .gn-item:hover .gn-label {color:var(--fine-page)}
+ html:root .game-shell .game-mast :is(button:hover,.game-clock:hover .hdr-time) {color:var(--fine-pause)}
+ html:root .game-shell .quick-shelf>button:hover {color:var(--fine-pause)}
+}
+@media(prefers-reduced-motion:no-preference){
+ html:root .gn-menu .gn-heading:is(:focus,:hover) .gn-rule {animation:lh-strike .24s var(--fine-ease)}
+ html:root .gn-menu :is(.gn-count,.gn-jump),html:root .realm-picker button {transition:color .13s,box-shadow .16s,scale .1s var(--fine-ease)}
+ html:root .realm-picker button:enabled:active {scale:.98}
+ html:root [data-sheet=CommandPalette] [data-cur="1"]>span:nth-child(2) {animation:lh-focus .17s var(--fine-ease)}
+ html:root [data-sheet=CommandPalette] [data-cur] {transition:color .1s,box-shadow .13s,background-color .13s}
+ html:root .game-shell .game-mast .game-clock :is(.hdr-time,.hdr-source b) {transition:color .17s}
+}
+@keyframes lh-focus {from{opacity:.64;translate:-3px 0}to{opacity:1;translate:0 0}}
+
+/* 任务沿用原来的标题、轨道、分环列表与截止时间。颜色只标记可见进度。 */
+html:root .atlas-misc {--q-gold:var(--fine-pause);--q-muted:var(--fine-dim)}
+html:root .atlas-misc .atlas-clock>div>div:first-child,
+html:root .atlas-misc .atlas-task-heading>span:nth-child(2),
+html:root .atlas-misc .atlas-task-steps>div:not([data-q-step]),
+html:root .atlas-misc .atlas-task>div[class*="text-dim"],
+html:root .atlas-misc .atlas-task [class*="text-dim/"] {color:var(--q-muted)}
+html:root .atlas-misc .atlas-tabs button[aria-pressed=true] {color:var(--fine-page);box-shadow:inset 0 -2px var(--q-gold)}
+html:root .atlas-misc .atlas-tabs button[aria-pressed=false] {color:var(--q-muted)}
+html:root .atlas-misc .atlas-task {font-variant-numeric:tabular-nums}
+html:root .atlas-misc [data-q-type=main] {box-shadow:inset 2px 0 var(--q-gold);border-color:color-mix(in srgb,var(--q-gold) 46%,var(--fine-line))}
+html:root .atlas-misc [data-q-type=main] :is(.atlas-task-title,.atlas-task-heading>span:first-child) {color:var(--q-gold)}
+html:root .atlas-misc .atlas-task-heading button[title^=已锁定] {box-shadow:inset 0 0 0 1px var(--q-gold)}
+html:root .atlas-misc .atlas-task-heading button[title=编辑任务] {color:var(--q-muted)}
+html:root .atlas-misc .atlas-task-heading button:not([title]) {color:color-mix(in srgb,var(--fine-fall) 64%,var(--q-muted))}
+html:root .atlas-misc [data-q-meter] {transform-origin:left}
+html:root .atlas-misc [data-q-meter=done] {background-color:var(--fine-rise)}
+html:root .atlas-misc [data-q-meter=active] {background-color:var(--q-gold)}
+html:root .atlas-misc [data-q-meter=planned] {background-color:color-mix(in srgb,var(--fine-line) 84%,var(--fine-page))}
+html:root .atlas-misc .atlas-task-steps {border-left-color:color-mix(in srgb,var(--q-muted) 30%,transparent)}
+html:root .atlas-misc [data-q-step] {position:relative;color:var(--q-muted)}
+html:root .atlas-misc [data-q-step=active] {color:var(--fine-page)}
+html:root .atlas-misc [data-q-step]::before {content:"";position:absolute;top:.9em;left:-10.5px;width:5px;height:5px;transform:translate(-50%,-50%) rotate(45deg);background-color:currentColor;pointer-events:none}
+html:root .atlas-misc [data-q-step=done]::before,
+html:root .atlas-misc [data-q-step=done]>span:first-child,
+html:root .atlas-misc .atlas-task [class*="text-god/"] {color:var(--fine-rise)}
+html:root .atlas-misc [data-q-step=active]::before,
+html:root .atlas-misc [data-q-step=active]>span:first-child,
+html:root .atlas-misc .atlas-task :is(.font-mono.text-amber-300,span[class*="text-amber-"]) {color:var(--q-gold)}
+html:root .atlas-misc [data-q-step]>span:first-child {opacity:1}
+html:root .atlas-misc [data-q-step=active]::before {box-shadow:0 0 0 2px var(--fine-shadow),0 0 0 3px var(--q-gold)}
+html:root .atlas-misc .atlas-task [class*="text-blood/"]:not(button) {color:var(--fine-fall)}
+html:root .atlas-misc .atlas-task [class*="text-sky-"] {color:var(--q-muted)}
+html:root .atlas-misc .atlas-task>div[class*="text-sky-"] {color:var(--fine-page)}
+html:root :is(.atlas-misc,.atlas-world-shortcuts) button:focus-visible {outline:2px solid var(--fine-gold);outline-offset:-2px}
+html:root .turn-strip>button[aria-expanded=true] {color:var(--fine-gold)}
+@media(hover:hover) and (pointer:fine){
+  html:root .atlas-misc :is(.atlas-task-heading,.atlas-tabs) button:hover,
+  html:root .atlas-world-shortcuts>div:first-child>button:hover {color:var(--fine-page);border-color:var(--fine-accent)}
+  html:root .atlas-misc .atlas-task-heading button:not([title]):hover {border-color:var(--fine-fall);color:var(--fine-fall)}
+}
+@media(prefers-reduced-motion:no-preference){
+  html:root :is(.atlas-misc,.atlas-world-shortcuts) button {transition:color .14s,border-color .14s,box-shadow .17s,scale .14s var(--fine-ease)}
+  html:root :is(.atlas-misc,.atlas-world-shortcuts) button:enabled:active {scale:.973}
+}
+
+/* 档案的视觉层次跟随乐园主题。名册、身份页共用同一根正负好感轴。 */
+html:root :is(.nr-frame,.nd-frame) {
+  --ledger-ink:var(--fine-page);
+  --ledger-em:color-mix(in srgb,var(--fine-accent) 68%,var(--ledger-ink));
+  --ledger-line:color-mix(in srgb,var(--fine-gold) 30%,var(--fine-line));
+}
+html:root :is(.nr-header h2,.nd-identity h2,.nr-title strong) {color:var(--ledger-ink)}
+html:root :is(.nr-meta,.nr-foot-hint,.nr-review,.nd-voice summary span,.nr-card-tools button:not([aria-pressed=true])) {color:var(--fine-dim)}
+html:root .nr-profile .nr-review svg {color:var(--nr-metal)}
+html:root .nr-face {border-color:var(--ledger-line);color:var(--ledger-em)}
+html:root .nr-face::before {border-color:var(--fine-gold);opacity:.42}
+html:root .nr-title small:not([data-dead=true]) {color:var(--ledger-em)}
+html:root .nr-card [data-dead=true] {color:var(--fine-fall)}
+html:root .nr-query:focus-within {color:var(--fine-gold);border-color:var(--nr-metal);box-shadow:0 0 0 2px rgb(var(--c-gold) / .07)}
+html:root :is(.nr-pages,.nd-nav,.nr-tags) button:not([aria-pressed=true]) {color:var(--fine-dim)}
+html:root :is(.nr-pages,.nd-nav,.nr-tags) button[aria-pressed=true] {color:var(--ledger-em)}
+html:root :is(.nr-pages,.nd-nav) button[aria-pressed=true] span {color:var(--fine-gold);opacity:1}
+html:root .nr-pages button[aria-pressed=true] {border-bottom-color:var(--fine-gold);box-shadow:none}
+html:root .nr-tags button[aria-pressed=true] {border-color:color-mix(in srgb,var(--fine-accent) 54%,transparent)}
+html:root .nr-favor {color:var(--nr-metal)}
+html:root .nr-favor[data-negative=true] {color:var(--fine-fall)}
+html:root .nr-track {box-shadow:inset 0 1px 1px rgb(0 0 0/.2)}
+html:root .nr-track i {transform-origin:left;box-shadow:inset 0 1px 0 rgb(255 255 255/.28)}
+html:root .nr-favor[data-negative=true] .nr-track i {transform-origin:right}
+html:root .nr-track::after {background-color:var(--fine-dim)}
+html:root .nr-track i:not([style*="width: 0%"])::after {
+  content:'';position:absolute;inset:auto -1px -0.5px auto;pointer-events:none;
+  width:2px;height:5px;background-color:color-mix(in srgb,currentColor 40%,var(--fine-page));
+}
+html:root .nr-favor[data-negative=true] .nr-track i:not([style*="width: 0%"])::after {right:auto;left:-1px}
+html:root .nr-card-tools button[aria-pressed=true] {color:var(--fine-gold)}
+html:root .nd-nav button[aria-pressed=true] {box-shadow:inset 2px 0 var(--fine-gold)}
+html:root .nd-page .mb-5 > div > h3 {color:var(--ledger-ink)}
+html:root .nd-page .mb-5 > div > h3::before {border-color:var(--nr-metal)}
+html:root .nd-voice[open] {border-left-color:var(--nr-metal)}
+html:root .nd-voice[open] p {color:var(--ledger-ink)}
+html:root .nd-page .nd-atlas > span {box-shadow:inset 0 -1px rgb(var(--c-god)/.23)}
+html:root :is(.nr-frame,.nd-frame) :is(button,select,summary):focus-visible {outline:2px solid var(--fine-gold);outline-offset:-2px}
+@media (max-width:800px) {
+  html:root .nd-nav button[aria-pressed=true] {box-shadow:inset 0 -2px var(--fine-gold)}
+}
+@media (hover:hover) and (pointer:fine) {
+  html:root .nr-card:has(.nr-profile:hover) {border-color:var(--ledger-line);box-shadow:inset 2px 0 var(--nr-metal)}
+  html:root .nr-profile:hover > svg {color:var(--fine-gold);translate:3px 0}
+  html:root .nr-profile:hover .nr-face::before {opacity:.7}
+  html:root :is(.nr-pages,.nd-nav,.nr-tags,.nr-card-tools) button:not(:disabled):hover {color:var(--fine-page)}
+  html:root .nd-nav button:is(:hover,[aria-pressed=true]) svg {color:var(--nr-metal)}
+}
+@media (prefers-reduced-motion:no-preference) {
+  html:root :is(.nr-frame,.nd-frame) :is(.nr-query,.nr-card,button,.nr-profile>svg,.nd-voice summary svg:last-child),
+  html:root .nr-face::before {transition:color 140ms,border-color 160ms,box-shadow 165ms,opacity 160ms,translate 170ms var(--fine-ease),transform 190ms var(--fine-ease),scale 110ms var(--fine-ease)}
+  html:root :is(.nr-frame,.nd-frame) button:enabled:active {scale:.974}
+  html:root .nr-frame .nr-profile:active {scale:.992}
+}
+
+/* 使用原天气层，遮住乐园画面。没有天气层时顶栏不受影响。 */
+html:root .game-shell .game-mast > .wfx-bg {
+  background:rgb(var(--c-panel));opacity:1;mask-image:none;-webkit-mask-image:none;
+}
+html:root .game-shell .game-mast:has(> .wfx-bg)::after{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:linear-gradient(90deg, rgb(var(--c-void)/.83),rgb(var(--c-void)/.69) 10%,rgb(var(--c-void)/.36) 22%,rgb(var(--c-void)/.81) 40%,rgb(var(--c-void)/.85) 58%,rgb(var(--c-void)/.38) 76%,rgb(var(--c-void)/.75) 90%,rgb(var(--c-void)/.86));
+}
+html:root .game-shell .game-mast:has(> .wfx-bg) > .game-clock {position:relative;z-index:10}
+@media(max-width:1023px){
+ html:root .game-shell .game-mast:has(> .wfx-bg)::after{
+   background:linear-gradient(90deg, rgb(var(--c-void)/.68),rgb(var(--c-void)/.58) 15%,rgb(var(--c-void)/.81) 32% 68%,rgb(var(--c-void)/.58) 85%,rgb(var(--c-void)/.68));
+ }
+}
+.lh-stat-heading{display:flex;gap:6px;align-items:center;flex-wrap:wrap;min-height:32px;margin-top:-4px}
+.lh-stat-heading .dossier-title {flex:1 0 auto;white-space:nowrap}
+html[data-paradise] .lh-stat-heading .dossier-title:not(summary)::after{margin-left:0}
+.lh-stat-heading button{
+  display:inline-flex;min-height:31px;min-width:40px;align-items:center;justify-content:center;gap:6px;
+  font-size:12px;font-weight:500;line-height:1.3;color:var(--fine-dim);white-space:nowrap;
+}
+.lh-stat-heading .lh-invest {
+  font-variant-numeric:tabular-nums; padding-inline:7px;color:var(--fine-gold);
+  border-radius:var(--realm-radius,3px);background:rgb(var(--c-gold)/.06);
+  box-shadow:inset 0 0 0 1px rgb(var(--c-gold)/.32);
+}
+.lh-invest b{font-weight:650;font-size:13px}
+.lh-invest[aria-expanded=true] svg{transform:rotate(180deg)}
+.lh-stat-heading .lh-swap{padding-inline:5px;gap:3px;box-shadow:inset 0 0 0 1px rgb(var(--c-edge));border-radius:3px}
+.lh-swap i{width:5px;height:5px;transform:rotate(45deg);background:var(--fine-gold)}
+.lh-stat-heading button:hover{background:rgb(var(--c-gold)/.12);color:var(--fine-page)}
+.dossier-attributes[data-axes] {container-type:inline-size}
+.dossier-attributes[data-axes=alloc] .lh-stat-heading {margin-bottom:8px}
+.dossier-attributes[data-axes] [data-confirm-alloc]{flex-wrap:wrap}
+.dossier-attributes[data-axes] [data-confirm-alloc]>span{white-space:normal;text-overflow:clip;overflow:visible;min-width:64px}
+.dossier-attributes[data-axes] [data-confirm-alloc]>button{min-height:33px}
+.lh-axes{
+  --axis-tip:var(--fine-gold);--axis-main:var(--fine-accent);--axis-ground:rgb(var(--c-void));
+  --diameter:min(68cqi,190px);position:relative;isolation:isolate;margin:1px auto 0;
+  max-width:304px;height:calc(var(--diameter) + 62px);font-variant-numeric:tabular-nums;
+}
+.lh-axes[data-real=true]{--axis-main:var(--fine-gold);--axis-tip:var(--fine-page)}
+.lh-radar{
+  display:block;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);overflow:visible;
+  width:var(--diameter);height:var(--diameter);
+}
+.lh-web{stroke:color-mix(in srgb,var(--fine-dim) 70%,var(--fine-gold))}
+.lh-ray{stroke:var(--fine-dim);stroke-width:1;stroke-opacity:.36;stroke-dasharray:2.2 2}
+.lh-ray[data-on=true]{stroke:var(--axis-tip);stroke-opacity:1;stroke-width:1.6;stroke-dasharray:none}
+.lh-mark circle {opacity:0;transform:scale(.4)}
+.lh-mark[data-on=true] circle{opacity:1;transform:scale(1)}
+.lh-mark[data-on=true] path{fill:var(--fine-page)}
+.lh-axis{
+  display:flex;align-items:center;justify-content:center;position:absolute;color:var(--fine-dim);
+  font-size:12px;line-height:1.18;letter-spacing:.05em;flex-direction:column;
+  min-height:44px;width:19%;min-width:42px;max-width:59px;gap:1px;
+  background:none;border:0;outline-offset:0;padding:0;cursor:pointer;
+}
+.lh-axis strong{font:600 18px/1.1 "Bahnschrift","Segoe UI",sans-serif;letter-spacing:0;color:var(--fine-page);font-variant-numeric:tabular-nums}
+.lh-axis strong[data-length=long]{font-size:15px}
+.lh-axis strong[data-length=wide]{font-size:12px;overflow-wrap:anywhere}
+.lh-axis small{font:600 11px/1 "Segoe UI",sans-serif;letter-spacing:0}
+.lh-axis .lh-plus{color:var(--fine-rise)}
+.lh-axis .lh-minus{color:var(--fine-fall)}
+.lh-axis:is([data-dir="0"],[data-dir="3"]){left:50%;transform:translateX(-50%);flex-direction:row;flex-wrap:wrap;column-gap:6px;width:50%;max-width:132px}
+.lh-axis[data-dir="0"]{top:0}
+.lh-axis[data-dir="3"]{bottom:0}
+.lh-axis:is([data-dir="1"],[data-dir="5"]){top:calc(50% - var(--diameter)*.237);transform:translateY(-50%)}
+.lh-axis:is([data-dir="2"],[data-dir="4"]){top:calc(50% + var(--diameter)*.237);transform:translateY(-50%)}
+.lh-axis:is([data-dir="1"],[data-dir="2"]){right:0}
+.lh-axis:is([data-dir="4"],[data-dir="5"]){left:0}
+.lh-axis[data-on=true], .lh-axis[data-on=true] strong,.lh-axis:focus-visible{color:var(--axis-tip)}
+.lh-axis[aria-expanded=true] span{box-shadow:inset 0 -1px currentColor}
+.lh-axis[data-on=true] strong{scale:1.08}
+.lh-axis:active strong{scale:.96}
+.lh-axis[aria-expanded=true] strong{color:var(--axis-tip)}
+.lh-axes:has(.lh-axis strong[data-length=wide]){--diameter:min(58cqi,176px)}
+.lh-axes:has(.lh-axis strong[data-length=wide]) .lh-axis{width:23%;max-width:72px}
+.lh-axes:has(.lh-axis strong[data-length=wide]) .lh-axis:is([data-dir="0"],[data-dir="3"]){width:75%;max-width:155px}
+@container (max-width:245px) {
+ html[data-paradise] .lh-stat-heading .dossier-title:not(summary)::after{display:none}
+ .lh-stat-heading {gap:4px}
+ .lh-axes{--diameter:65cqi}
+ .lh-stat-heading .lh-invest{padding-inline:5px}
+}
+@media (pointer:coarse),(max-width:1023px){
+ .lh-stat-heading button,.dossier-attributes[data-axes] .dossier-step button,.dossier-attributes[data-axes] [data-confirm-alloc]>button{min-height:38px}
+ .lh-stat-heading button{min-width:44px}
+}
+@media (prefers-reduced-motion:no-preference){
+ .lh-axis strong,.lh-axis,.lh-ray,.lh-mark circle,.lh-invest svg,.lh-stat-heading button{transition:scale .15s var(--fine-ease),color .16s,background-color .16s,transform .2s var(--fine-ease),stroke-opacity .16s,opacity .17s}
+ .dossier-attributes[data-axes=alloc] .dossier-step,.dossier-attributes[data-axes=alloc] .dossier-stats {animation:lh-open-alloc .18s var(--fine-ease)}
+ .lh-axes .lh-area,.lh-axes .lh-mark{animation:lh-show-axes .24s var(--fine-ease)}
+}
+@keyframes lh-open-alloc{from{opacity:.44;translate:0 -4px}}
+@keyframes lh-show-axes{from{opacity:.12}}
+.lh-radar [data-slice]{cursor:pointer}
+.lh-axis{font-size:13px}
+.lh-axes .lh-axis strong{font-variant-numeric:tabular-nums}
+.lh-invest[aria-expanded=true] b {font-weight:500;font-size:12px;color:var(--fine-page)}
+.dossier-attributes[data-axes] [data-confirm-alloc]>span {color:var(--fine-dim);font-size:12px}
+.dossier-attributes[data-axes] [data-confirm-alloc]>button:first-of-type {color:var(--fine-page)}
+@container (max-width:230px){
+ .lh-stat-heading .lh-invest{gap:4px}
+ .lh-stat-heading .lh-invest[aria-expanded=true] svg{display:none}
+ .lh-stat-heading .dossier-title{gap:5px}
+}
+@media (pointer:coarse),(max-width:1023px){
+ .dossier-attributes[data-axes] [data-confirm-alloc]>button{min-width:44px;min-height:42px}
+ .lh-stat-heading .lh-invest{min-height:42px}
+}

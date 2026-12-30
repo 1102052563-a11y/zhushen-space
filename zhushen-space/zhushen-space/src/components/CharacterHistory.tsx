@@ -1,3 +1,4 @@
+import { FineGlyph } from './FineGlyph';
 import { useCharacters, type Deed } from '../store/characterStore';
 
 export function Section({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
@@ -18,8 +19,8 @@ export function Empty({ text }: { text: string }) {
 
 /* ────────── 经历时间线（NPC/主角共用） ────────── */
 export function DeedTimeline({
-  log, legacy, onRemove,
-}: { log?: Deed[]; legacy?: string; onRemove?: (index: number) => void }) {
+  log, legacy, onRemove, npc,
+}: { npc?: boolean; log?: Deed[]; legacy?: string; onRemove?: (index: number) => void }) {
   const items: Deed[] = log && log.length > 0
     ? log
     // 兜底：把旧字符串 deeds 解析成 Deed（识别 "[时间@地点] 描述" 前缀）
@@ -39,8 +40,8 @@ export function DeedTimeline({
           <span className="absolute -left-[5px] mt-1.5 w-2.5 h-2.5 rounded-full bg-god/60 border border-void" />
           {(d.time || d.location) && (
             <div className="flex flex-wrap items-center gap-2 text-[12px] font-mono text-dim/60 mb-1">
-              {d.time && <span className="px-1.5 py-0.5 rounded border border-edge">🕒 {d.time}</span>}
-              {d.location && <span className="px-1.5 py-0.5 rounded border border-edge">📍 {d.location}</span>}
+              {d.time && <span className="px-1.5 py-0.5 rounded border border-edge">{npc ? <FineGlyph mark="🕒"/> : '🕒'} {d.time}</span>}
+              {d.location && <span className="px-1.5 py-0.5 rounded border border-edge">{npc ? <FineGlyph mark="📍"/> : '📍'} {d.location}</span>}
             </div>
           )}
           <div className="flex items-start gap-2">
@@ -59,7 +60,7 @@ export function DeedTimeline({
 }
 
 /* ────────── 记忆（生平压缩 short/long）NPC/主角共用 ────────── */
-export function CharMemoryView({ charId }: { charId: string }) {
+export function CharMemoryView({ charId, npc }: { charId: string; npc?: boolean }) {
   const mem = useCharacters((s) => s.characters[charId]?.memory);
   const removeMemoryEntry = useCharacters((s) => s.removeMemoryEntry);
   const short = mem?.shortTerm ?? [];
@@ -70,8 +71,8 @@ export function CharMemoryView({ charId }: { charId: string }) {
       <div className="flex-1 min-w-0">
         {(e.time || e.location) && (
           <div className="flex flex-wrap gap-2 text-[12px] font-mono text-dim/50 mb-0.5">
-            {e.time && <span>🕒 {e.time}</span>}
-            {e.location && <span>📍 {e.location}</span>}
+            {e.time && <span>{npc ? <FineGlyph mark="🕒"/> : '🕒'} {e.time}</span>}
+            {e.location && <span>{npc ? <FineGlyph mark="📍"/> : '📍'} {e.location}</span>}
           </div>
         )}
         <div className="text-[14px] text-slate-300 leading-relaxed whitespace-pre-wrap">{e.content}</div>

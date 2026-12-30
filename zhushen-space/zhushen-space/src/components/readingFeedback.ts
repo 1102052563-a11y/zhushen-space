@@ -152,7 +152,7 @@ function respond(event: MouseEvent) {
       const stat = btn.closest('.dossier-stat');
       afterRender('points', () => {
         pulse(stat && one(stat, '[title="待确认的加点"]'));
-        reveal(one(document, '#player-panel .dossier-attributes .dossier-title .text-gold'), 0, 2);
+        reveal(one(document, '#player-panel .dossier-attributes .lh-invest b'), 0, 2);
       });
     } else if (btn.tagName === 'SUMMARY') {
       afterRender('identity', () => { if (btn.parentElement?.matches('details[open]')) reveal(btn.nextElementSibling); });

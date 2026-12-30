@@ -1,3 +1,4 @@
+import { FineGlyph } from './FineGlyph';
 import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
@@ -144,7 +145,7 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
           {tabs.map((t) => (
             <button aria-pressed={tab === t.key} key={t.key} onClick={() => setTab(t.key)}
               className={`px-3 py-1 rounded text-sm font-mono border transition-colors ${tab === t.key ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-200'}`}>
-              {t.label}{t.n > 0 ? ` (${t.n})` : ''}
+              {t.key==='rumors'||t.key==='places'?<><FineGlyph mark={t.label.slice(0,2)}/>{t.label.slice(2)}</>:t.label}{t.n > 0 ? ` (${t.n})` : ''}
             </button>
           ))}
           <span className="flex-1" />
@@ -530,7 +531,7 @@ export function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, on
   const active = currentQuestRing(t);
   const failed = /失败|放弃|作废|取消/.test(t.status);
   return (
-    <div className={`atlas-task rounded-lg px-3 py-2 space-y-1 border ${archived ? 'border-edge/50 bg-panel/30 opacity-80' : main ? 'border-god/50 bg-god/10' : 'border-edge bg-panel/60'}`}>
+    <div data-q-type={archived ? (failed ? "failed" : "done") : main ? "main" : "side"} className={`atlas-task rounded-lg px-3 py-2 space-y-1 border ${archived ? 'border-edge/50 bg-panel/30 opacity-80' : main ? 'border-god/50 bg-god/10' : 'border-edge bg-panel/60'}`}>
       <div className="atlas-task-heading flex items-center gap-2">
         <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${t.prof ? 'bg-sky-500/15 text-sky-300/80 border border-sky-500/30' : main ? 'bg-god/20 text-god border border-god/40' : 'bg-edge/40 text-dim/55'}`}>
           {questTypeLabel(t)}
@@ -545,7 +546,7 @@ export function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, on
         ) : (
           <>
             <span className="text-[12px] font-mono text-amber-400/80 shrink-0">{t.status}</span>
-            {onToggleLock && <button onClick={onToggleLock} title={t.locked ? '已锁定·点击解锁（AI 只更新进度、不改任务链）' : '锁定任务链（AI 只更新进度、不改结构）'} className={`text-[12px] font-mono shrink-0 ${t.locked ? 'text-amber-300/90' : 'text-dim/40 hover:text-amber-300/70'}`}>{t.locked ? '🔒' : '🔓'}</button>}
+            {onToggleLock && <button onClick={onToggleLock} title={t.locked ? '已锁定·点击解锁（AI 只更新进度、不改任务链）' : '锁定任务链（AI 只更新进度、不改结构）'} className={`text-[12px] font-mono shrink-0 ${t.locked ? 'text-amber-300/90' : 'text-dim/40 hover:text-amber-300/70'}`}><FineGlyph mark={t.locked?'🔒':'🔓'}/></button>}
             {onEdit && <button onClick={onEdit} title="编辑任务" className="text-[12px] font-mono text-dim/50 hover:text-god shrink-0">编辑</button>}
             {onRemove && <button onClick={onRemove} className="text-[12px] font-mono text-blood/50 hover:text-blood shrink-0">删除</button>}
           </>
@@ -558,7 +559,7 @@ export function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, on
           <div className="flex items-center gap-2">
             <div className="flex-1 flex gap-0.5">
               {rings.map((r) => (
-                <div key={r.idx} className={`h-1.5 flex-1 rounded-full ${ringBarTone(r.status)}`} title={`环${r.idx} ${r.status === 'planned' ? '未解锁' : r.goal}`} />
+                <div data-q-meter={r.status} key={r.idx} className={`h-1.5 flex-1 rounded-full ${ringBarTone(r.status)}`} title={`环${r.idx} ${r.status === 'planned' ? '未解锁' : r.goal}`} />
               ))}
             </div>
             <span className="text-[11px] font-mono text-dim/75 shrink-0">{questProgressLabel(t, archived)}</span>
@@ -567,7 +568,7 @@ export function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, on
           {/* 环列表：已达成/当前环逐条显示；未来(planned)环只提示"还剩N环"、不剧透 */}
           <div className="atlas-task-steps space-y-0.5">
             {rings.filter((r) => r.status !== 'planned').map((r) => (
-              <div key={r.idx} className={`text-[12px] leading-snug ${ringTextTone(r.status)}`}>
+              <div data-q-step={r.status} key={r.idx} className={`text-[12px] leading-snug ${ringTextTone(r.status)}`}>
                 <span className="font-mono opacity-70">{ringMark(r.status)}环{r.idx}</span> {r.goal}
                 {r.status === 'active' && !t.hiddenQuest && (
                   <span className={`ml-1 text-[10px] font-mono px-1 rounded border ${r.optional ? 'border-amber-500/40 text-amber-400/80' : 'border-blood/40 text-blood/70'}`}>{r.optional ? '贪婪·可选' : '强制'}</span>
@@ -578,22 +579,22 @@ export function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, on
                 )}
                 {/* 达成环·主角这一环的行为总结（结算逐环评价依据） */}
                 {r.status === 'done' && r.summary && (
-                  <div className="pl-4 text-[11px] text-sky-300/60 leading-snug">📖 {r.summary}</div>
+                  <div className="pl-4 text-[11px] text-sky-300/60 leading-snug"><FineGlyph mark="📖"/> {r.summary}</div>
                 )}
                 {/* 奖励：当前环正常显示；已达成环也**始终保留显示**（奖励只是移到结算统一兑现，不是没了），dimmer 区分 */}
                 {r.status === 'active' && r.reward && (
-                  <div className="pl-4 font-mono text-[11px] text-god/70">🎁 奖励：{r.reward}</div>
+                  <div className="pl-4 font-mono text-[11px] text-god/70"><FineGlyph mark="🎁"/> 奖励：{r.reward}</div>
                 )}
                 {r.status === 'done' && r.reward && (
-                  <div className="pl-4 font-mono text-[11px] text-god/70">🎁 约定奖励　{r.reward}</div>
+                  <div className="pl-4 font-mono text-[11px] text-god/70"><FineGlyph mark="🎁"/> 约定奖励　{r.reward}</div>
                 )}
                 {r.status === 'active' && r.penalty && (
-                  <div className="pl-4 font-mono text-[11px] text-blood/55">⚠ 惩罚：{r.penalty}</div>
+                  <div className="pl-4 font-mono text-[11px] text-blood/55"><FineGlyph mark="⚠"/> 惩罚：{r.penalty}</div>
                 )}
               </div>
             ))}
             {!archived && rings.filter((r) => r.status === 'planned').length > 0 && (
-              <div className="text-[11px] font-mono text-dim/40">🔒 还剩 {rings.filter((r) => r.status === 'planned').length} 环（随剧情解锁）</div>
+              <div className="text-[11px] font-mono text-dim/40"><FineGlyph mark="🔒"/> 还剩 {rings.filter((r) => r.status === 'planned').length} 环（随剧情解锁）</div>
             )}
           </div>
           {!archived && (() => {

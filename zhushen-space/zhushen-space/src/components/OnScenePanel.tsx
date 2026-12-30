@@ -1,3 +1,4 @@
+import { FineGlyph } from './FineGlyph';
 import QuickShelf from './QuickShelf';
 import { useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -90,7 +91,7 @@ function OnSceneCard({ npc, onOpen }: { npc: NpcRecord; onOpen: () => void }) {
             title="点击查看大图"
             className="w-full h-full object-cover cursor-zoom-in" />
         ) : (
-          <div className="w-full h-full flex items-center justify-center text-2xl text-dim/25">👤</div>
+          <div className="w-full h-full flex items-center justify-center text-2xl text-dim/25"><FineGlyph mark="👤"/></div>
         )}
         <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handleUpload} />
         <div className="absolute bottom-0 inset-x-0 flex opacity-0 group-hover:opacity-100 transition-opacity">

@@ -629,3 +629,37 @@
 .op-continue button:last-child:enabled:hover { background: #9e392d }
 .op-continue button:focus-visible { outline: 2px solid #ffbaa0; outline-offset: 2px }
 .op-continue button:disabled { opacity: .50; cursor: default }
+
+/* 主菜单：原刀牌、字标、影片和滑动位置保留，光走刃口，色留在图标。 */
+html:root .op-choice>span {position:relative}
+html:root .op-choice>span::after {
+ content:"";pointer-events:none;position:absolute;inset:auto 0 -.16em 0;height:1px;
+ background:linear-gradient(90deg,transparent,#ffe1af 23%,#fff4d6 55%,transparent 94%);opacity:0;transform-origin:left
+}
+html:root .zs-launch .op-choice svg {color:#d8c6ad}
+html:root .zs-launch .op-choice:disabled svg {color:currentColor}
+html:root .zs-launch .op-actions:not(:has(:hover,:focus-visible)) .op-choice:first-child :is(svg,i),
+html:root .zs-launch .op-actions:not(:has(:focus-visible)) .op-choice:enabled:hover :is(svg,i),
+html:root .zs-launch .op-choice:enabled:focus-visible :is(svg,i) {color:#ffe3bb}
+html:root .zs-launch .op-choice:focus-visible {outline:1px solid #f7d59c;outline-offset:-3px}
+html:root .zs-launch .op-options [aria-pressed=true] {box-shadow:inset 2px 0 #edba89;color:#ffe7bf}
+html:root .zs-launch .op-controls [aria-expanded=true] svg {color:#ffe3ad}
+html:root .zs-launch .op-options [aria-pressed]:focus-visible {outline:1px solid #e9b995;outline-offset:-2px}
+@keyframes lh-edge {
+ from{opacity:0;transform:scaleX(.08)}
+ 36%{opacity:.82} 73%{transform:scaleX(1);opacity:.5}
+ to{transform:scaleX(1);opacity:0}
+}
+@keyframes lh-count {from{opacity:.54;translate:0 4px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:no-preference){
+ html:root .zs-launch[data-motion=film] .op-actions:not(:has(:focus-visible)) .op-choice:enabled:hover>span::after,
+ html:root .zs-launch[data-motion=film] .op-choice:focus-visible>span::after {animation:lh-edge .47s cubic-bezier(.19,.78,.22,1)}
+ html:root .zs-launch[data-motion=film] .op-options[open]>section {animation:lh-count .19s cubic-bezier(.19,.78,.22,1)}
+ html:root .zs-launch[data-motion=film] :is(.op-options button,.op-choice svg,.op-controls svg){transition:color .14s,box-shadow .17s,scale .13s cubic-bezier(.19,.78,.22,1),transform .16s cubic-bezier(.19,.78,.22,1)}
+ html:root .zs-launch[data-motion=film] .op-controls button:enabled:active svg {scale:.86}
+ html:root .zs-launch[data-motion=film] .op-choice:enabled:is(:hover,:focus-visible) svg {animation:lh-menu-icon .274s cubic-bezier(.18,.78,.22,1)}
+ html:root .zs-launch[data-motion=film] .op-choice:enabled:is(:hover,:focus-visible) i {animation:lh-menu-mark .262s cubic-bezier(.18,.78,.22,1)}
+ html:root .zs-launch[data-motion=film] .op-controls button:enabled:focus-visible svg {animation:lh-menu-icon .232s cubic-bezier(.18,.78,.22,1)}
+}
+@keyframes lh-menu-icon {from{scale:.92}54%{scale:1.12}to{scale:1}}
+@keyframes lh-menu-mark {from{translate:-4px 0}66%{translate:1px 0}to{translate:0 0}}

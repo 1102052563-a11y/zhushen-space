@@ -1,3 +1,4 @@
+import { SixAxes, AxisHeader } from './SixAxes';
 import { useParadiseSkin } from './ParadiseDesign';
 import ParadiseSeal from './ParadiseSeal';
 import { useState, useRef, useEffect, memo } from 'react';
@@ -394,11 +395,33 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
     }
     return np;
   });
-  const cancelAlloc = () => setPending({});
+  const [allocation,setAllocation] = useState(false)
+  const available = showTrueAttr ? rapLeft : apLeft
+  const reserved = showTrueAttr ? stagedRap : stagedAp
+  const canOpen = available>0 || reserved>0
+  const editing = allocation && canOpen
+  const areaRef=useRef<HTMLDivElement>(null)
+  const restoreFocus=()=>requestAnimationFrame(()=>{
+    const root=areaRef.current
+    if(!root || !root.isConnected)return
+    const target=root.querySelector<HTMLButtonElement>('.lh-invest') ?? root.querySelector<HTMLButtonElement>('.lh-axis')
+    target?.focus({preventScroll:true})
+    target?.scrollIntoView({block:'nearest',behavior:'instant'})
+  })
+  useEffect(()=>{ if(!canOpen)setAllocation(false) },[canOpen])
+  const cancelAlloc = () => {
+    setPending({})
+    setAllocation(false);restoreFocus()
+  };
   const confirmAlloc = () => {
     const queue = confirmPlayerAllocation(pending);
     setPending({});
-    if (!queue) return window.alert('可用属性点已变化，请重新选择加点数量。');
+    if (!queue) {
+      window.alert('可用属性点已变化，请重新选择加点数量。');
+      restoreFocus();
+      return;
+    }
+    setAllocation(false);if(!queue.length)restoreFocus()
     if (queue.length) setPickerQueue(queue);
   };
 
@@ -454,22 +477,16 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
         <IdentityDossier profile={profile} setProfile={setProfile} effAttrs={effAttrs} />
 
         {/* 基础属性 / 真实属性（切换；四阶起六维即真实属性，真实属性=基础六维+真实属性点直加，不再÷80） */}
-        <div className="dossier-attributes p-3 border-b border-edge">
-          <div className="dossier-title flex-wrap mb-2">
-            <span className="flex items-center gap-2 min-w-0"><DossierIcon name="stats" />{showTrueAttr ? '真实属性' : '基础属性'}
-              <span className="text-xs text-gold font-normal truncate" title={showTrueAttr ? '真实属性点：四阶起由任务结算/升级发放；点「+」暂存、确认后消耗（每点真实属性+1）' : '属性点：任务结算/升级发放；点「+」暂存、确认后消耗（每点基础+1）'}>
-                {showTrueAttr ? `真实属性点 ${rapLeft}` : `属性点 ${apLeft}`}
-                {(showTrueAttr ? stagedRap : stagedAp) > 0 && <span className="text-emerald-400/80"> (待确认 −{showTrueAttr ? stagedRap : stagedAp})</span>}
-              </span>
-            </span>
-            {isRealTier && (
-            <button
-              onClick={() => setShowTrueAttr((v) => !v)}
-              title="四阶起六维即真实属性（不再÷80）；两个视图都可加点（普通属性用属性点，真实属性用真实属性点）"
-              className="text-[11px] font-mono px-1.5 py-0.5 rounded border border-edge text-dim/60 hover:border-god/40 hover:text-god transition-colors shrink-0"
-            >{showTrueAttr ? '基础属性' : '真实属性'}</button>
-            )}
-          </div>
+        <div ref={areaRef} className="dossier-attributes p-3 border-b border-edge" data-axes={editing?'alloc':'chart'}>
+          <AxisHeader real={showTrueAttr} canSwitch={isRealTier}
+            available={available} pending={reserved} editing={editing}
+            otherPending={showTrueAttr?stagedAp:stagedRap} otherAvailable={showTrueAttr?apLeft:rapLeft}
+            onEdit={()=>{setAttrPop(null);setAllocation(!editing)}}
+            onFlip={()=>{setAttrPop(null);setShowTrueAttr(v=>!v);setAllocation(false)}}/>
+          {!editing ? <SixAxes
+            rows={ATTR_DEFS.map(({key,label})=>({ key,label,total:breakdown[key].total,original:profile.attrs?.[key]??5 }))}
+            real={showTrueAttr} active={attrPop}
+            onToggle={key=>setAttrPop(last=>last===key?null:key)} /> : <>
           {/* 批量加点：选步长（每次「+」暂存几点）+ 均分剩余——治"一点点点太慢"。全部=一键把剩余点全投入某属性 */}
           {(showTrueAttr ? realPts : attrPts) > 0 && (
             <div className="dossier-step flex items-center gap-1 mb-1.5 text-xs flex-wrap">
@@ -512,6 +529,7 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
               );
             })}
           </div>
+          </>}
           {/* 宝石套装：集齐已装备装备上的同套装宝石激活阶梯加成（六维已并入上方"装备"来源列，战斗被动进战斗结算） */}
           {gemSets.length > 0 && (
             <div className="mt-2 space-y-1">
@@ -559,7 +577,7 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
           )}
           {/* 加点确认条：暂存待加点后出现，确认才结算（扣点+加属性+里程碑四选一） */}
           {(stagedAp > 0 || stagedRap > 0) && (
-            <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-god/40 bg-god/5 px-2 py-1.5">
+            <div data-confirm-alloc="" className="mt-2 flex items-center gap-1.5 rounded-lg border border-god/40 bg-god/5 px-2 py-1.5">
               <span className="text-[11px] font-mono text-dim/75 flex-1 min-w-0 truncate">
                 待确认：{[stagedAp > 0 && `属性点 −${stagedAp}`, stagedRap > 0 && `真实属性点 −${stagedRap}`].filter(Boolean).join(' · ')}
               </span>
@@ -677,7 +695,10 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
           trueValue={pickerQueue[0].milestone}
           isPlayer
           moreCount={pickerQueue.length - 1}
-          onClose={() => setPickerQueue((q) => q.slice(1))}
+          onClose={() => {
+            setPickerQueue((q) => q.slice(1));
+            if (pickerQueue.length === 1) restoreFocus();
+          }}
         />
       )}
     </>

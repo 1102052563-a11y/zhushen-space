@@ -1,3 +1,4 @@
+import { FineGlyph } from './FineGlyph';
 import GameGlyph from './GameGlyph';
 import { isLoanItem } from '../systems/mpExchangeGuard';
 import { GearNumbers } from './AbilityNumbers';
@@ -1896,7 +1897,7 @@ function LifeStoryBox({ npc }: { npc: NpcRecord }) {
               onClick={() => gen(false)}
               disabled={busy}
               className="px-3 py-1.5 rounded-lg border border-dashed border-god/40 text-god/70 hover:text-god hover:border-god/60 hover:bg-god/5 text-[13px] font-mono transition-colors disabled:opacity-40"
-            >{busy ? '生成中…' : '✍ 补写小传'}</button>
+            >{busy ? '生成中…' : <><FineGlyph mark="✍"/> 补写小传</>}</button>
             <button onClick={() => { setDraft(''); setEditing(true); }}
               className={`${BTN} border-edge text-dim/60 hover:text-slate-200`}>手动写</button>
           </div>
@@ -1925,9 +1926,9 @@ function HistoryTab({ npc }: { npc: NpcRecord }) {
       )}
       <Section title="经历时间线" hint="随剧情追加">
         <RefineBox npc={npc} />
-        <DeedTimeline log={npc.deedLog} legacy={npc.deeds} onRemove={preview ? undefined : (i) => removeDeed(npc.id, i)} />
+        <DeedTimeline npc log={npc.deedLog} legacy={npc.deeds} onRemove={preview ? undefined : (i) => removeDeed(npc.id, i)} />
       </Section>
-      <CharMemoryView charId={npc.id} />
+      <CharMemoryView npc charId={npc.id} />
     </div>
   );
 }
@@ -1965,7 +1966,7 @@ function RefineBox({ npc }: { npc: NpcRecord }) {
           <button onClick={run} disabled={busy}
             title="AI 整理经历与关系网：合并重复条目、称呼统一全名、补时间锚点、关系网剥离事件细节。只重组已有信息，整理结果先预览、你点确认才替换；数值/私密档案/记忆一律不碰。"
             className={`${BTN} ${busy ? 'border-edge text-dim/40' : 'border-god/40 text-god hover:bg-god/10'}`}>
-            {busy ? '✨ 整理中…' : '✨ 精编档案'}
+            <FineGlyph mark="✨"/> {busy ? '整理中…' : '精编档案'}
           </button>
           <span className="text-[11px] font-mono text-dim/40">合并重复 · 全名指代 · 关系网瘦身（预览确认才生效）</span>
         </div>

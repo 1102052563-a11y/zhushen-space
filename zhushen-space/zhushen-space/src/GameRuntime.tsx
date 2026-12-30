@@ -12,11 +12,14 @@ import './components/RealmInlay.css';
 import './components/InteractionFeedback.css';
 import './components/ReadingFeedback.css';
 import './components/NarrativeRecords.css';
+import './components/InterfaceDetails.css';
+import { attachInterfaceFeedback } from './components/interfaceFeedback';
 
 export default function GameRuntime({ initialAction }: { initialAction?: RuntimeAction }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   useEffect(attachInteractionFeedback, []);
   useEffect(attachReadingFeedback, []);
+  useEffect(attachInterfaceFeedback, []);
   return <>
     <GenerationNoticeTarget.Provider value={setTarget}>
       <App initialAction={initialAction} />
