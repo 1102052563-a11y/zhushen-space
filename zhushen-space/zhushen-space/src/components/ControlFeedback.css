@@ -17,7 +17,12 @@ html[data-ui-light="1"]{
   --ui-line:color-mix(in srgb,var(--ui-accent) 39%,rgb(var(--c-edge)));
 }
 html[data-ui-theme=solarized-dark],html[data-ui-theme=nord]{--ui-accent:color-mix(in srgb,rgb(var(--c-god)) 57%,var(--ui-ink))}
-html[data-paradise]{--ui-metal:color-mix(in srgb,rgb(var(--realm-metal)) 75%,var(--ui-ink))}
+/* 手机从存档直接进入时，角色栏及其乐园样式尚未加载。 */
+html[data-paradise]{
+  --ui-foil:var(--c-god);
+  --ui-metal:color-mix(in srgb,rgb(var(--realm-metal,var(--ui-foil))) 75%,var(--ui-ink))
+}
+html:is([data-paradise=death],[data-paradise=watch]){--ui-foil:var(--c-gold)}
 html .game-shell .game-mast.world-mast>div>button{position:relative}
 html .game-shell .game-mast.world-mast>div>button::after,
 html .turn-tools :is(.prelude-trigger,.turn-buttons>button[aria-expanded])::after{
@@ -32,7 +37,7 @@ html:has(.realm-picker[open]) .game-clock .realm-caret{rotate:180deg}
 html .gn-menu .gn-title{color:var(--ui-ink)}
 html .gn-menu .gn-title svg{color:var(--ui-metal)}
 html .gn-menu .gn-jump{color:var(--ui-accent);box-shadow:inset 0 0 0 1px rgb(var(--c-god)/.21);border-radius:var(--realm-radius,5px)}
-html .gn-menu .gn-heading{color:var(--ui-trim)}
+html .gn-menu .gn-heading[aria-expanded=true]{color:var(--ui-trim)}
 html .gn-heading .gn-rule{position:relative;opacity:.93}
 html .gn-heading .gn-rule::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--ui-trim),transparent);opacity:.54;transform-origin:left}
 html .gn-heading .gn-rule::after{content:"";position:absolute;pointer-events:none;width:5px;height:5px;right:2px;top:-2px;rotate:45deg;box-shadow:inset 0 0 0 1px currentColor;color:var(--ui-trim);opacity:.65}
