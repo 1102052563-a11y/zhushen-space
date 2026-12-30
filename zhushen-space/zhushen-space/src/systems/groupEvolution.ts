@@ -8,7 +8,7 @@ import { useCosmos } from '../store/cosmosStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { getPrompt } from '../store/promptOverrideStore';
-import { resolveApiChain, resolveFeatureApiChain, resolveTreeApiChain, useSettings } from '../store/settingsStore';
+import { resolveFeatureApiChain, resolveTreeApiChain, useSettings } from '../store/settingsStore';
 import { useTerritory } from '../store/territoryStore';
 import { apiChatFallback } from './apiChat';
 import { apiLogFailure } from './apiLog';
@@ -70,11 +70,6 @@ function teamPrompt(narrative: string, snapshot: string) {
     .replaceAll('${onscreen_npcs}', onscreenNpcs('addTeamMember'))
     .replaceAll('${player_name}', usePlayer.getState().profile.name || '主角')
     + '\n\n' + NARRATIVE_FIRST_RULE + '\n' + TEAM_DEDUP_RULE + '\n' + getPrompt('TEAM_COT_RULE', TEAM_COT_RULE);
-}
-
-function sharedApi() {
-  const ss = useSettings.getState();
-  return ss.textUseSharedApi ? ss.api : ss.textApi;
 }
 
 function phaseFailure(guard: EvolutionGuard, label: string, error: unknown, notify?: Notify) {
