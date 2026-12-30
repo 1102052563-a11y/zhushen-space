@@ -13,6 +13,7 @@ import { bindMvuRepairTrace, noteMvuRepairFailure } from './settlementDiagnostic
 import { pathOf } from './settlementGroups';
 import { buildMvuSnapshot } from './snapshot';
 import { snapshotConflict } from './snapshotGuard';
+import { replayConflict, type ReplayProfiles } from './replayProfiles';
 
 type Floor = NonNullable<ChatMessage['mvu']>;
 type Candidate = Pick<MvuReroll, 'code' | 'selection' | 'repair'>;
@@ -97,7 +98,7 @@ export function planAiRepair(id: number, floor: Floor, index?: number) {
     '通过校验后从行动前重放，后续私信、交易和手动改动可能回退。重放前会备份，失败时自动恢复。';
   let acceptedTrace: number | undefined;
   async function run(before: MvuBaseline, input: string, narrative: string, signal: AbortSignal,
-    valid: () => boolean): Promise<Candidate | undefined> {
+    valid: () => boolean, profiles?: ReplayProfiles): Promise<Candidate | undefined> {
     const live = buildMvuSnapshot(input);
     const signature = JSON.stringify([id, replayId, guard, original, pending, issues, input, narrative, before.rules, before.data]);
     const group = request.indices?.join() ?? 'whole';
@@ -109,7 +110,7 @@ export function planAiRepair(id: number, floor: Floor, index?: number) {
     let checking = false;
     try {
       if (!valid()) throw Error('回合或待修复的代码已变化，请重新确认。');
-      const conflict = snapshotConflict(live, buildMvuSnapshot(input));
+      const conflict = replayConflict(live, buildMvuSnapshot(input), profiles);
       if (conflict) throw Error('请求期间游戏状态发生变化，涉及 ' + conflict);
       checking = true;
       if (!groups) {

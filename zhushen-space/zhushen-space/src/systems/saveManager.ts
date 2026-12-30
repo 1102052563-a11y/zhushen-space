@@ -753,7 +753,7 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
         }
       } else if (CLEAR_ON_MISSING.has(key) || point?.missing.has(key)) changes[key] = null;
     }
-    if (check && 'turn' in check && check.keepContacts) keepContacts(changes, useNpc.getState().npcs, useDm.getState());
+    if (check && 'turn' in check && check.keepContacts) keepContacts(changes, useNpc.getState().npcs, useDm.getState(), check.replayProfiles);
     return changes;
   };
   if (isDesktop()) {

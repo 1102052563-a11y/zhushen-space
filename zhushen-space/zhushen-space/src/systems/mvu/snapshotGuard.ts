@@ -12,7 +12,9 @@ function label(path: string[]) {
   if (!roots.test(path[0])) return '其他变量';
   const result = [path[0]];
   for (const part of path.slice(1)) {
-    if (path[0] === '自定义变量' || !(field.test(part) || id.test(part))) break;
+    const profile = result.length === 2 && (path[0] === '在场NPC' || path[0] === '宠物') &&
+      /^(?:_已有小传|契约者编号|_心声回合|_好友|好感度|关系|性格|附加信息|_自主行动)$/.test(part);
+    if (path[0] === '自定义变量' || !(field.test(part) || id.test(part) || profile)) break;
     result.push(part);
   }
   return publicMvuPath('/' + result.join('/'));

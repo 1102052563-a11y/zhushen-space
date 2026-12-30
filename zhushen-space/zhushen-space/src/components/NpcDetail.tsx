@@ -3,6 +3,7 @@ import { isLoanItem } from '../systems/mpExchangeGuard';
 import { GearNumbers } from './AbilityNumbers';
 import { SkillNumbers, TalentNumbers, useSkillOwner } from './SkillNumbers';
 import { getMvuNumbers } from '../systems/mvu/abilityNumbers';
+import { noteGeneratedStory } from '../systems/mvu/replayProfiles';
 import type { CombatStatBlock } from '../store/combatStore';
 import { NpcGlyph, NpcFace, NpcFavor } from './NpcVisuals';
 import { NpcName, npcLabel } from './NpcName';
@@ -1821,7 +1822,12 @@ function LifeStoryBox({ npc }: { npc: NpcRecord }) {
     setBusy(true); setErr(''); setConfirmRewrite(false);
     try {
       const { generateLifeStory } = await import('../systems/npcLifeStory');   // 动态引入：不打开就不拉 apiChat 那条链
-      upsertNpc(npc.id, { lifeStory: await generateLifeStory(npc, rewrite) });
+      const lifeStory = await generateLifeStory(npc, rewrite);
+      const previous = useNpc.getState().npcs[npc.id];
+      if (!previous || previous.name !== npc.name || previous.mvuUid !== npc.mvuUid || previous.lifeStory !== npc.lifeStory)
+        throw Error('角色或小传已变化，已保留现有档案。');
+      upsertNpc(npc.id, { lifeStory });
+      noteGeneratedStory(previous);
       setExpanded(true);
     } catch (e) {
       setErr((e as Error)?.message ?? String(e));

@@ -7,6 +7,7 @@ import { isMvuStoryRefusal, storyRefusalReason } from './mvu/refusal';
 import { retrySelection } from './mvu/moduleRetry';
 import { planAiRepair } from './mvu/aiRepairPlan';
 import { rerollMvuUpdate } from './mvu/request';
+import { captureReplayProfiles } from './mvu/replayProfiles';
 import { parseMvuReply } from './mvu/protocol';
 import { saveBeforeReroll } from './mvu/rerollRecovery';
 import { saveMvuReplay } from './mvu/replayStore';
@@ -429,6 +430,7 @@ export function createProgressActions(ctx: Session) {
     const original = saves.turnPoint.current ?? (replayAnchor.current?.turn === turn ? replayAnchor.current.point : undefined);
     const replay = mode === 'rollback' ? undefined : ctx.replay;
     let pending: ReturnType<typeof startupRecovery> | undefined;
+    let replayProfiles: ReturnType<typeof captureReplayProfiles> | undefined;
     let receipt: Pick<ReturnType<typeof planAiRepair>, 'bind' | 'failed'> | undefined = repair;
     const receive: ReplayReceiver | undefined = replay && (intent => {
       pending = startupRecovery(intent, turnCountRef.current, !turns.snapshot().unfinished);
@@ -479,9 +481,10 @@ export function createProgressActions(ctx: Session) {
             const code = manual ? retry ? retry.combine(manual.code, before.data, mvuGuardOptions(true))
               : { code: manual.code } : await turns.generate(async ac => {
               try {
-                if (repair) return await repair.run(before, anchor.input, lastRawNarrativeRef.current, ac.signal, valid);
+                if (!opening) replayProfiles = captureReplayProfiles();
+                if (repair) return await repair.run(before, anchor.input, lastRawNarrativeRef.current, ac.signal, valid, replayProfiles);
                 return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid,
-                  retry, last.mvu, reminder, value => { receipt = value; });
+                  retry, last.mvu, reminder, value => { receipt = value; }, replayProfiles);
               } catch (error) {
                 if (!ac.signal.aborted) throw error;
               }
@@ -516,7 +519,7 @@ export function createProgressActions(ctx: Session) {
           }
         };
         const restored = opening ? await opening.restore(matchesOpening, onRestored, replay?.install)
-          : await loadSlot(UNDO_ID, onRestored, { turn, point, current, ...(mode === 'mvu' && { keepContacts: true }) }, replay?.install);
+          : await loadSlot(UNDO_ID, onRestored, { turn, point, current, ...(mode === 'mvu' && { keepContacts: true, replayProfiles }) }, replay?.install);
         if (!restored) throw new Error('没有可用的回退点。');
       } catch (error) {
         clearReplay();

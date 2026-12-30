@@ -8,7 +8,7 @@ import { emptyVariableResponse } from '../variableRepair';
 import { emptyReplyTrace, noteMvuFailure, rerollReceipt } from './settlementDiagnostics';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import { displayNarrative } from '../narrativeOutput';
-import { snapshotConflict } from './snapshotGuard';
+import { replayConflict, type ReplayProfiles } from './replayProfiles';
 import { resolveMvuApiChain } from './api';
 import { recordMvuContext } from '../../store/mvuContextStats';
 import { captureContext, contextForMacros, projectMvuContext } from './context';
@@ -197,7 +197,8 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
 // 取上一份行动前变量求解，严禁拿已扣过药/已发过奖励的当前状态二次计算。
 export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrative: string, id: number,
   signal: AbortSignal, current: () => boolean, retry?: ReturnType<typeof retrySelection>,
-  floor?: Parameters<typeof rerollFeedback>[1], reminder?: string, receive?: (receipt: ReturnType<typeof rerollReceipt>) => void) {
+  floor?: Parameters<typeof rerollFeedback>[1], reminder?: string, receive?: (receipt: ReturnType<typeof rerollReceipt>) => void,
+  profiles?: ReplayProfiles) {
   const apiChain = mvuRoutes(true, []).update!;
   // 发送的数值已精简，等待期间还须核对被隐藏的战斗配置。
   const state = () => {
@@ -221,6 +222,7 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
     receive?.(rerollReceipt(response, floor));
     return floor ? { ...result, history } : result;
   };
+  let conflict = '';
   try {
     if (response.pending) throw Error(response.pending);
     const policy = mvuGuardOptions(true);
@@ -229,14 +231,15 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
       readNativePatch(code, true);
       return verified({ code });
     }
-    const conflict = snapshotConflict(live, state());
+    conflict = replayConflict(live, state(), profiles);
     if (conflict) throw Error(conflict === '更新规则' ? '请求期间更新规则已改变' : '请求期间游戏变量已改变，涉及 ' + conflict);
     if (retry) return verified(retry.combine(code, before.data, policy));
     parseMvuReply(code, before.data, undefined, undefined, { ...policy, separate: true });
     return verified({ code });
   } catch (error) {
     const reason = error instanceof Error ? error.message : '更新块无法解析';
-    noteMvuFailure(response.traceId, reason === mvuVariableRefusalReason || reason === serviceErrorReason.mvu ? reason
+    noteMvuFailure(response.traceId, conflict ? '重算未应用，已保留原结果。' + reason
+      : reason === mvuVariableRefusalReason || reason === serviceErrorReason.mvu ? reason
       : 'MVU 重算未通过校验，已保留原结果。请展开「MVU 结算」核对。');
     useMvuRollFailure.setState({ failure: { id, code, reason, group }, history: failedRoll(history, reason, group) });
     throw Error(reason);

@@ -3,6 +3,7 @@ import { equipmentGradeNumber, ITEM_GRADES } from '../store/itemStore';
 import { useMisc } from '../store/miscStore';
 import { useNpc, type NpcRecord, type NpcOwnedItem } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
+import { noteGeneratedStory } from './mvu/replayProfiles';
 import { pickExitReason } from './castHint';
 import { withGrowthGuardCtx, type GrowthGuardCtx } from './npcGrowthGuard';
 import { contractorBaseline } from './paradiseFame';
@@ -264,6 +265,7 @@ export function settleNpcRefresh(turn: number, stage: 'entry' | 'focus', write: 
 }
 
 function applyFocusDetails(reply: string, id: string, turn: number) {
+  const previous = useNpc.getState().npcs[id];
   const fields = { 自述: 'selfNarration', 原则底线: 'principles', 范例台词: 'sampleLines', 小传: 'lifeStory' };
   const tags = /<(自述|原则底线|范例台词|小传)\s+id\s*=\s*["']?([CG]\d+)["']?\s*>([\s\S]*?)<\/\1>/gi;
   for (const m of reply.matchAll(tags)) {
@@ -271,6 +273,7 @@ function applyFocusDetails(reply: string, id: string, turn: number) {
     useNpc.getState().upsertNpc(id, { [fields[m[1] as keyof typeof fields]]: m[3].trim() });
   }
   useNpc.getState().markEvolved(id, turn);
+  noteGeneratedStory(previous);
 }
 
 type Scope = (id: string) => boolean;
