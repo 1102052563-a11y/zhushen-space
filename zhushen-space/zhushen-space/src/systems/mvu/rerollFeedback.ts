@@ -37,7 +37,7 @@ function publicLocation(reason: string) {
   return parts.length ? '/' + parts.join('/') : '';
 }
 
-type Floor = Pick<NonNullable<ChatMessage['mvu']>, 'pending' | 'issues' | 'replayId'>;
+type Floor = Pick<NonNullable<ChatMessage['mvu']>, 'pending' | 'issues' | 'replayId' | 'receipt'>;
 type Problem = {
   attempt: number; group?: string; section: string; position: string; path: string; hint: number;
   talentLevelIndex?: number;
@@ -131,6 +131,14 @@ export function rerollFeedback(id: number, floor?: Floor, saved?: RollHistory,
     lines.push('【本楼 MVU 重算纠错】以下是本回合曾出现的问题，逐项检查，避免重犯。');
     for (const p of problems) lines.push((p.attempt ? '第' + p.attempt + '次重算' : '首次生成') + ' · ' + describe(p));
     lines.push('序号仅用于定位对应那次的操作。以本次范围、行动前变量和本轮正文为准，不重复结算，不输出纠错说明。');
+  }
+  // 手动整楼重算时，只附通用核对项。存档中的自由文本、人物名和结算后数值都不回传。
+  const checks = floor?.receipt?.checks;
+  if (!target && Array.isArray(checks)) {
+    if (checks.some(s => typeof s === 'string' && s.startsWith('背包核对 · ')))
+      lines.push('【背包核对】从行动前库存复核本轮实际交还或转移的物品、方向和数量。检查是否收回，未成交或证据不足不得扣除，不要重复扣除。');
+    if (checks.some(s => typeof s === 'string' && s.startsWith('任务核对 · ')))
+      lines.push('【任务核对】以本轮正文为准，核实接取、拒绝与整条任务完成的依据。区分亲见、推测与尚未证实的内容，不将阶段进展当成最终结算。');
   }
   const note = reminder?.trim().slice(0, 500);
   if (note) lines.push('【玩家提醒】' + JSON.stringify(note),

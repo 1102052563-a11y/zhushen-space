@@ -27,6 +27,12 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it('叫人办事不当作自报姓名，保留确切介绍', () => {
+  const before = captureTurnValues();
+  const story = '“不要替我叫人来作证。”她说：“我叫他过来。我叫夏青。”';
+  expect(mvuReceipt(before, before, {}, story)?.checks).toEqual(['夏青 可能是新人物，暂未建档']);
+});
+
 it('核对明确的适应期剩余时间，缺项只提示，不把推测、已结束或已登记的期限当成漏写', () => {
   const before = captureTurnValues();
   const line = '> 自由适应期截止：17:00｜剩余 175分钟';
@@ -185,6 +191,16 @@ it('区分待核对和档案缺项，不提示用户锁定的空字段', () => {
   expect(report?.checks.join('')).toContain('叶青 可能已离开');
   expect(report?.gaps).toEqual(['叶青 · 当前动机']);
   expect(useNpc.getState().npcs.C1.onScene).toBe(true);
+});
+
+it('未选行动中的出门与交还不能当作已离场或库存不符', () => {
+  useNpc.getState().upsertNpc('C1', { name: '胡管事', onScene: true });
+  const before = captureTurnValues();
+  const prompt = '胡管事仍在面前看你。\n<small>请选择下一步行动：\n4️⃣ 趁胡管事出门查看台阶，靠近门边。\n你把蚀刻短刀交还胡管事。</small>';
+  const data = { 在场NPC: { C1: { 姓名: '胡管事' } }, 背包: { I_B1_01: { 名称: '蚀刻短刀', 数量: 1 } } };
+  expect(mvuReceipt(before, before, data, prompt)?.checks ?? []).toEqual([]);
+  const after = '胡管事出门查看台阶。<small>一旁风铃作响。</small>';
+  expect(mvuReceipt(before, before, data, after)?.checks).toContain('胡管事 可能已离开，档案仍为在场');
 });
 
 it('破损时手动穿戴不会挤掉替代武器，修复后可以换回', () => {

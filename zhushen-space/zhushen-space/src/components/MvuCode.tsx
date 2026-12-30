@@ -11,6 +11,9 @@ import type { MvuIssue } from '../systems/mvu/settlementGroups';
 import { retrySelection } from '../systems/mvu/moduleRetry';
 import { repairOutput } from '../systems/mvu/repairOutput';
 import { describeIssue, readIssueRows } from './mvuPresentation';
+import MvuDiagnosisPanel, { Evidence } from './MvuDiagnosisPanel';
+import MvuHistoryScan from './MvuHistoryScan';
+import { diagnosisSummary, receiptTotal, storyLines } from './mvuDiagnosis';
 import './MvuPresentation.css';
 
 const autoOpenKey = 'lunhui-mvu-code-open';
@@ -100,7 +103,7 @@ function ReceiptDetails({ receipt }: { receipt: Receipt }) {
       <span className="font-medium text-god">结算报告</span>
       {!!repairs.length && <span className="shrink-0 rounded border border-god/25 bg-god/5 px-1.5 text-god">本地已修复</span>}
       {!!changes.length && <span className="min-w-0 flex-1 truncate text-dim">{changes[0]}</span>}
-      {!!checks.length && <span className="rounded border border-gold/30 bg-gold/5 px-1.5 py-0.5 text-gold">待核对 {checks.length}</span>}
+      {!!checks.length && <span className="rounded border border-gold/30 bg-gold/5 px-1.5 py-0.5 text-gold">待核对 {receiptTotal(checks)}</span>}
       {!checks.length && !!gaps.length && <span className="text-dim">档案有空缺</span>}
       <span aria-hidden="true" className="ml-auto text-dim group-open:rotate-180">▾</span>
       {paymentCheck && <span className="basis-full text-gold leading-relaxed [overflow-wrap:anywhere] group-open:hidden">
@@ -181,6 +184,9 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const pendingIssue = pending && !refused ? issues.find(item => item.reason.includes(pending)) : undefined;
   const extraProblem = problem && !pending.includes(problem) ? problem : '';
   const partial = !pending && !!issues.length;
+  const info = diagnosisSummary(result, issues.length);
+  const excerpts = useMemo(() => expanded && (issues.length || info.review) ? storyLines(story) : [],
+    [expanded, issues.length, info.review, story]);
   const patch = useMemo(() => expanded && issues.length ? readIssueRows(code, !!result.separate) : [],
     [expanded, issues.length, code, result.separate]);
   const aiRepair = result.correction?.kind === 'AI 修复';
@@ -199,11 +205,13 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const summary = failure ? '重 Roll 失败'
     : issues.length ? (pending ? '未应用' : '部分应用') + ' · ' + issues.length + ' 项待核对'
     : oldNpcFailure ? '未应用 · 可本地核对' : pending ? '未应用 · 待核对' : refused ? '正文拒答'
-    : result.receipt?.checks?.length ? '已应用 · 待核对' : result.receipt?.gaps?.length ? '已应用 · 有缺项'
+    : info.review ? '已应用 · ' + info.review + ' 项待核对' : info.gaps ? '已应用 · ' + info.gaps + ' 项空缺'
     : aiApplied ? status
+    : info.automatic ? '已应用 · 自动' + result.correction!.kind + '成功'
     : corrected ? '已应用 · 数值修正 ' + corrected + ' 项'
     : edited || result.retry?.manual ? '已应用 · 人工修正'
-    : result.receipt?.changes?.length ? '已应用' : status;
+    : info.local ? '已应用 · 本地修正 ' + info.local + ' 处'
+    : info.hasReceipt ? '已应用 · 正常' : status;
   const source = result.separate ? '独立请求' : '随正文生成';
   // 手动模式会自动打开原文。只在有改动或正在校验时保护草稿。
   const dirty = editing && draftCode !== (replayDraft?.source ?? editGroup?.source ?? editorSource);
@@ -330,7 +338,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   }
 
   return <div className="mvu-settlement mt-2 min-w-0 rounded-lg border border-edge bg-panel/40 text-xs">
-    <div className="mvu-settlement-heading flex items-center">
+    <div className="mvu-settlement-heading flex items-center" data-warning={warning || undefined}>
     <button type="button" aria-controls={hintId + '-body'} aria-expanded={expanded}
       aria-label={expanded ? '收起 MVU 结算' : '展开 MVU 结算'} aria-describedby={hintId + '-status'}
       onClick={() => setExpandedId(expanded ? undefined : id)}
@@ -362,6 +370,8 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
       </div>
     )}
     <div hidden={!expanded} id={hintId + '-body'} className="border-t border-edge">
+    {expanded && <MvuDiagnosisPanel result={result} info={info} story={excerpts} latest={latest}
+      refused={refused} failed={!!failure} grouped={issues.some(item => !!item.indices?.length)} />}
     {!!refined.length && <details className="border-b border-edge px-3 py-2">
       <summary className="cursor-pointer py-1 text-god">最近细化 · 已补充 {refined.length} 项</summary>
       <ul className="max-h-[40vh] divide-y divide-edge overflow-y-auto">
@@ -415,6 +425,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
                 <div><dt>原回复</dt><dd>{comparison.original}</dd></div>
                 <div><dt>{comparison.label}</dt><dd>{comparison.value}</dd></div>
               </dl>}
+              {expanded && <Evidence message={item.reason} story={excerpts} />}
             </div>
             {canOperate && (!!rows.length || canEdit) && <div className="mvu-review-actions">
               {!!rows.length && <>
@@ -450,6 +461,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         })}
       </ul>
     </section>}
+    {latest && expanded && <MvuHistoryScan />}
     <div className="mvu-floor-tools flex flex-wrap items-stretch">
       <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
         className="flex min-w-0 flex-[1_1_8rem] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-3 py-2.5 text-left hover:bg-god/5">

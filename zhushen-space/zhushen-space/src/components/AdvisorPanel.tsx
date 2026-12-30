@@ -10,6 +10,8 @@ import { acceptAdvisorCard, advisorContext, advisorRoute, askAdvisor } from '../
 import type { ChatMessage } from '../systems/chatMessage';
 import { KIND_META, parseProposals, proposalLines, proposalTarget, type Proposal } from '../systems/proposalCard';
 import { bumpAutoSave } from '../systems/saveManager';
+import AdvisorStudio, { AdvisorModes, type AdvisorMode } from './AdvisorStudio';
+import AdvisorHelp from './AdvisorHelp';
 import ApiRoutePicker from './ApiRoutePicker';
 import GameGlyph from './GameGlyph';
 import { PanelMark } from './PanelChrome';
@@ -39,7 +41,7 @@ type Props = {
   guest: boolean;
   onClose(): void;
 };
-type Menu = 'reference' | 'route' | 'clear' | 'prompts';
+type Menu = 'reference' | 'route' | 'clear' | 'prompts' | 'help';
 type CardProps = {
   message: AdvisorMsg;
   card: Proposal;
@@ -124,6 +126,7 @@ function Route() {
   useSettings(s => s.apiLibrary);
   const { label, chain } = advisorRoute();
   return <>
+    <p className="adv-hint">五个页面共用参谋接口。未指定时会尝试已有的杂项演化或正文接口。生成、问答与推演按所用接口计费。</p>
     <p className="adv-hint mb-2">{label}{chain.length ? ' · ' + chain.map(api => api.modelId || '默认模型').join(' → ') : ''}</p>
     <ApiRoutePicker routeKey="advisor" />
   </>;
@@ -174,12 +177,18 @@ export default function AdvisorPanel({ messages, blocked, guest, onClose }: Prop
   const [preview, setPreview] = useState('');
   const [error, setError] = useState('');
   const [menu, setMenu] = useState<Menu>();
+  const [mode, setMode] = useState<AdvisorMode>('chat');
+  const [studioBusy, setStudioBusy] = useState(false);
   const withStory = useAdvisor(s => s.withStory);
   const busy = !!pending;
   const current = useMemo(() => msgs.filter(m => m.world === world), [msgs, world]);
   const other = msgs.length - current.length;
   const empty = !current.length && !busy;
   const toggle = useCallback((key: Menu) => setMenu(old => old === key ? undefined : key), []);
+  const studioProgress = useCallback((working: boolean) => {
+    if (working) setMenu(undefined);
+    setStudioBusy(working);
+  }, []);
 
   useLayoutEffect(() => {
     const el = dialog.current!;
@@ -191,7 +200,7 @@ export default function AdvisorPanel({ messages, blocked, guest, onClose }: Prop
   useLayoutEffect(() => {
     const el = feed.current;
     if (el && follow.current && !empty) el.scrollTop = el.scrollHeight;
-  }, [current.length, busy, preview, empty]);
+  }, [current.length, busy, preview, empty, mode]);
 
   function close() {
     request.current?.abort();
@@ -251,25 +260,33 @@ export default function AdvisorPanel({ messages, blocked, guest, onClose }: Prop
       <header data-sheet-head="" className="pc-heading">
         <PanelMark id="advisor" />
         <div className="pc-title"><h2>参谋</h2><p className="truncate">{world || '轮回乐园'} · 第 {turn} 回合</p></div>
-        <button className="adv-tool" aria-expanded={menu === 'route'} onClick={() => toggle('route')} disabled={busy}>
+        <button className="adv-tool" aria-expanded={menu === 'route'} onClick={() => toggle('route')} disabled={busy || studioBusy}>
           <GameGlyph name="tools" />接口
         </button>
-        <button className="adv-tool" title="清空参谋对话" aria-label="清空参谋对话" disabled={busy || (!msgs.length && !draft)}
-          aria-expanded={menu === 'clear'} onClick={() => toggle('clear')}><GameGlyph name="trash" /></button>
+        {mode === 'chat' && <button className="adv-tool" title="清空参谋对话" aria-label="清空参谋对话" disabled={busy || (!msgs.length && !draft)}
+          aria-expanded={menu === 'clear'} onClick={() => toggle('clear')}><GameGlyph name="trash" /></button>}
         <button data-sheet-close="" aria-label="关闭参谋" onClick={close}><GameGlyph name="close" /></button>
       </header>
-      <Reference messages={messages} open={menu === 'reference'} busy={busy} toggle={toggle} />
-      {menu && menu !== 'reference' && <div className="adv-options">
+      <AdvisorModes mode={mode} disabled={busy || studioBusy} select={next => {
+        setMenu(undefined);
+        follow.current = true;
+        setMode(next);
+      }} />
+      <AdvisorHelp mode={mode} open={menu === 'help'} toggle={() => toggle('help')} />
+      {mode === 'chat' && <Reference messages={messages} open={menu === 'reference'} busy={busy} toggle={toggle} />}
+      {menu && menu !== 'reference' && menu !== 'help' && <div className="adv-options">
         {menu === 'route' && <Route />}
         {menu === 'prompts' && <Suggestions pick={fill} />}
         {menu === 'clear' && <div className="adv-confirm">
-          <p>清空本存档的全部参谋对话和草稿？已应用的提案会保留。</p>
+          <p>清空本存档的问答记录和草稿？已应用的提案、剧情设置和推演记录会保留。</p>
           <button onClick={() => setMenu(undefined)}>取消</button>
           <button className="adv-warning" onClick={() => {
             useAdvisor.getState().clear(); setError(''); setMenu(undefined); void bumpAutoSave();
           }}>确认清空</button>
         </div>}
       </div>}
+      <AdvisorStudio key={world} {...{ mode, messages, blocked, guest }} onBusy={studioProgress} />
+      {mode === 'chat' && <>
       <div className="adv-feed overflow-y-auto" ref={feed} onScroll={e => {
         const el = e.currentTarget;
         follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -282,7 +299,7 @@ export default function AdvisorPanel({ messages, blocked, guest, onClose }: Prop
         {empty && <div className="adv-welcome">
           <div className="adv-emblem" aria-hidden="true"><GameGlyph name="compass" size={46} /></div>
           <h3>下一步怎么走？</h3>
-          <p>可以一起分析眼前的局势，也可以拟一份提案。<br />点选话题后，你可以先改一改再发送。</p>
+          <p>参谋会结合当前存档，帮你权衡风险与退路。<br />选个话题填入问题，改好再发送。</p>
           <Suggestions pick={fill} />
         </div>}
         {current.map(m => m.role === 'user'
@@ -316,10 +333,11 @@ export default function AdvisorPanel({ messages, blocked, guest, onClose }: Prop
         </div>
         <div className="adv-caption">
           {!empty && <button disabled={busy} aria-expanded={menu === 'prompts'} onClick={() => toggle('prompts')}>常用问题</button>}
-          <span>对话不推进回合，提案确认后才生效。</span>
+          <span>提问不推进回合，提案确认后才生效。</span>
           <span className="adv-keys">Enter 发送 · Shift + Enter 换行</span>
         </div>
       </div>
+      </>}
     </section>
   </dialog>;
 }

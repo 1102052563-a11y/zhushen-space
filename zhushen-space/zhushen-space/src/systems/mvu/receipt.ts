@@ -15,6 +15,8 @@ import { deficits, isGearPiece, loadoutCounts } from './loadoutMinimum';
 import { fullNpcTier, tierForCast } from './npcTier';
 import { heroReviewGaps } from './profileReview';
 import { costCheck } from './actionAudit';
+import { consistencyChecks } from './consistencyChecks';
+import { storyFacts } from '../storyFacts';
 
 type Snapshot = ReturnType<typeof captureTurnValues>;
 type Data = Record<string, unknown>;
@@ -195,6 +197,7 @@ function heroGaps(before: Snapshot, profile: Profile, data: Data, narrative: str
 // 比较正文事务内的实际写入前后状态。只存简短标签和数量，不保存原始变量表或模型上下文。
 export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
   narrative: string, trades: readonly string[] = [], matched: readonly PanelEntry[] = []): MvuReceipt | undefined {
+  narrative = storyFacts(narrative);
   const checks: string[] = [], gaps: string[] = [], changes: string[] = [...trades];
   const delta = (key: string, old: number, value: number) => {
     if (Number.isFinite(value - old) && value !== old) changes.push(key + ' ' + sign(value - old));
@@ -204,7 +207,7 @@ export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
   delta('真实属性点', before.profile.realAttrPoints ?? 0, after.profile.realAttrPoints ?? 0);
   const a = before.profile.worldSource ?? 0, b = after.profile.worldSource ?? 0;
   if (a !== b) changes.push('世界之源 ' + a + '% → ' + b + '%');
-  checks.push(...costCheck(before, after, narrative));
+  checks.push(...consistencyChecks(before, after, data, narrative), ...costCheck(before, after, narrative));
   if (after.localCurrencyName && (before.worldName !== after.worldName || !before.localCurrencyName))
     changes.push('当地货币 · ' + after.localCurrencyName);
   delta(after.localCurrencyName || '当地货币', before.worldName === after.worldName ? before.localCurrency : 0, after.localCurrency);
@@ -294,6 +297,9 @@ export function mvuReceipt(before: Snapshot, after: Snapshot, data: Data,
   // 只识别格式明确的自报姓名，避免从普通名词猜人名。已有姓名、化名和玩家本人不再次提示。
   for (const m of narrative.matchAll(/(?:自报姓名(?:为|是)?|自称名叫|我的名字是|我叫|名叫)[「“【]?([\p{Script=Han}·]{2,6})(?=[」”】，。！？、\s])/gu)) {
     const name = m[1];
+    // “替我叫人来作证”“我叫他过来”中的叫表示招呼，并非自我介绍。
+    if (m[0].startsWith('我叫') && (/^(?:[他她你您人谁]们?|大家|小?伙计)(?:来|去|过来|回去|帮|把|先|拿|找|给|做|喊|替)/.test(name) ||
+        /(?:替|帮|给|让|要|托)$/.test(narrative.slice(0, m.index)))) continue;
     if (name === profile.name || people.some(n => castNames(n).includes(name))) continue;
     const tip = name + ' 可能是新人物，暂未建档';
     if (!checks.includes(tip)) checks.push(tip);

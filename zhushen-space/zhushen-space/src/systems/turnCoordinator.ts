@@ -21,6 +21,7 @@ interface TurnContext extends NarrativeState {
   turns: TurnManager;
   assistantMsgId?: number;
   runners: EvolutionRunners;
+  reviewPlan?(current: () => boolean): Promise<void>;
   rows: TurnRollback['rows'];
   point(): TurnPoint | undefined;
   currentBook(): boolean;
@@ -122,7 +123,10 @@ function startSettlement(ctx: TurnContext) {
       await ctx.runners.settleStory?.(current, { localOnly });
       return;
     }
-    await ctx.runners.settleStory?.(current);
+    // 只核对成功发布的新楼，与记忆整理并行。重算变量、待修复和世界清算不推进大纲。
+    const review = !book.mvu?.pending && !book.replayTeam && !(book.mvuMode && !book.mvu)
+      ? ctx.reviewPlan?.(current).catch(() => console.warn('[参谋] 大纲核对未完成，保留原计划')) : undefined;
+    await Promise.all([ctx.runners.settleStory?.(current), review]);
     if (!current()) return;
     if (prepared.report) void generateDispatchReport(prepared.report).catch(e => console.warn('[派遣] 战报生成失败', e));
   }

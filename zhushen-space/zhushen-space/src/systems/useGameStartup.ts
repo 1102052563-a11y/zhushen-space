@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useMisc } from '../store/miscStore';
 import { useComposer } from '../store/composerStore';
-import { APP_VERSION } from '../version';
+import { UPDATE_HINT_ID } from '../version';
 import { ensureBuiltins } from './builtinPresets';
 import { startGame, type StartupContext } from './gameStartup';
 import type { StartupStep } from './startupSteps';
@@ -48,8 +48,8 @@ export function useGameStartup(ctx: Context) {
         if (recovered) initial.error(recovered);
         try {
           const seen = localStorage.getItem('zs-seen-version');
-          if (seen && seen !== APP_VERSION) current.current.showVersion();
-          localStorage.setItem('zs-seen-version', APP_VERSION);
+          if (seen && seen !== UPDATE_HINT_ID) current.current.showVersion();
+          localStorage.setItem('zs-seen-version', UPDATE_HINT_ID);
         } catch { /* 无本地存储时跳过版本提示 */ }
         void requestPersistentStorage();
       },

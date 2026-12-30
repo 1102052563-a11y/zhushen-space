@@ -9,10 +9,8 @@
   background: rgb(var(--c-panel) / .94);
   font-variant-numeric: tabular-nums;
 }
-.mvu-settlement:has(.mvu-review) {
-  max-width: 578px;
-  margin: 18px auto 8px;
-}
+.mvu-settlement { border-radius: 12px }
+.mvu-settlement-heading[data-warning] > button:first-child > svg:first-child { color: rgb(var(--c-gold)) }
 .mvu-settlement-heading > button { min-height: 44px }
 .mvu-settlement-heading > button:first-child { padding: 8px 14px; gap: 8px; font-size: 13px }
 .mvu-settlement-heading > button:first-child > span:first-of-type {
@@ -25,11 +23,11 @@
   overflow-wrap: anywhere;
   line-height: 20px;
 }
-.mvu-settlement-heading > button[aria-expanded=true] { min-height: 58px; padding-inline: 20px; gap: 12px }
+.mvu-settlement-heading > button[aria-expanded=true] { min-height: 52px; padding-inline: 18px; gap: 12px }
 .mvu-settlement-heading > button[aria-expanded=true] > span:first-of-type {
   color: var(--mvu-fg);
-  font-size: 24px;
-  line-height: 32px;
+  font-size: 18px;
+  line-height: 28px;
   letter-spacing: -.015em;
 }
 .mvu-settlement-heading > button[aria-expanded=true] [role=status] { font-size: 14px; font-weight: 600 }
@@ -39,12 +37,12 @@
   line-height: 22px;
   overflow-wrap: anywhere;
 }
-.mvu-review li { padding: 18px 20px 14px }
+.mvu-review li { padding: 16px 18px }
 .mvu-review li + li, .mvu-review + .mvu-floor-tools { border-top: var(--mvu-line) }
 .mvu-review-module, .mvu-review-actions { display: flex; flex-wrap: wrap; align-items: center }
 .mvu-review-module { font-size: 13px; line-height: 20px; gap: 4px 12px }
 .mvu-review-module > :last-child { margin-left: auto }
-.mvu-review h4 { margin: 6px 0 12px; font-size: 20px; font-weight: 600; line-height: 28px; text-wrap: pretty }
+.mvu-review h4 { margin: 6px 0 8px; font-size: 17px; font-weight: 600; line-height: 26px; text-wrap: pretty }
 .mvu-review-fields {
   display: grid;
   grid-template-columns: repeat(2,minmax(0,1fr));
@@ -80,14 +78,71 @@
 .mvu-review-diagnostic > code { display: block; margin-top: 4px; font-size: 12px; color: var(--mvu-fg) }
 .mvu-floor-tools { font-size: 13px }
 .mvu-floor-tools button { min-height: 44px }
+.mvu-settlement .mvu-diagnosis {
+  --mvu-status: var(--c-god);
+  color: var(--mvu-fg);
+  padding: 14px 18px 8px;
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  background: linear-gradient(115deg,rgb(var(--mvu-status) / .065), transparent 82%);
+  border-bottom: var(--mvu-line);
+}
+.mvu-settlement .mvu-diagnosis[data-attention] { --mvu-status: var(--c-gold) }
+.mvu-diagnosis-title, .mvu-diagnosis-counts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px }
+.mvu-diagnosis-title > :first-child {
+  display: inline-grid; place-content: center; font-size: 13px; line-height: 1;
+  width: 20px; height: 20px; border-radius: 50%; color: rgb(var(--mvu-status));
+  font-weight: 700; border: 1px solid rgb(var(--mvu-status) / .6);
+}
+.mvu-diagnosis-title h3 { font-size: 15px; margin: 0; font-weight: 600 }
+.mvu-diagnosis-title > strong { font-weight: 600; color: rgb(var(--mvu-status)) }
+.mvu-diagnosis-title > :last-child { margin-left: auto; font-size: 12px; color: var(--mvu-muted) }
+.mvu-diagnosis > p { margin: 7px 0 10px }
+.mvu-diagnosis-counts { margin: 0 0 6px; font-size: 13px; gap: 6px 0; color: var(--mvu-muted) }
+.mvu-diagnosis-counts > span { display: inline-flex; align-items: baseline; gap: 6px; padding-right: 14px }
+.mvu-diagnosis-counts > span + span { padding-left: 14px; border-left: var(--mvu-line) }
+.mvu-diagnosis-counts b { font-weight: 600; color: var(--mvu-fg); font-size: 15px }
+.mvu-diagnosis-counts [data-warn] b, .mvu-checks h4 { color: rgb(var(--c-gold)) }
+.mvu-methods > summary, .mvu-change-comparison > summary {
+  display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 40px; font-size: 13px; color: var(--mvu-accent);
+}
+.mvu-methods > summary::before, .mvu-change-comparison > summary::before {
+  content: ''; width: 7px; height: 7px; transform: rotate(-45deg);
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; margin: 0 3px;
+}
+.mvu-methods[open] > summary::before, .mvu-change-comparison[open] > summary::before { transform: rotate(45deg) }
+.mvu-methods dl { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: 8px 14px; margin: 4px 0 10px }
+.mvu-methods dt { color: var(--mvu-accent); font-weight: 600 }
+.mvu-methods dd { margin: 0 }
+.mvu-methods p, .mvu-checks > p, .mvu-change-comparison p { color: var(--mvu-muted); font-size: 13px; margin-bottom: 10px }
+.mvu-change-comparison strong { display: block; margin: 8px 0 4px; font-size: 13px; font-weight: 500 }
+.mvu-change-comparison .mvu-review-fields dd { white-space: pre-wrap; font-weight: 400; width: 100%; margin: 0 }
+.mvu-checks article { margin: 10px 0; padding: 10px 12px; background: rgb(var(--c-void) / .45); border-radius: 8px }
+.mvu-checks h4 { font-size: 13px; font-weight: 600; margin: 0 0 4px }
+.mvu-settlement .mvu-evidence { margin-top: 9px; border-left: 2px solid rgb(var(--c-god) / .5); padding-left: 10px }
+.mvu-evidence > span { display: block; color: var(--mvu-muted); font-size: 12px; margin-bottom: 2px }
+.mvu-evidence > q { color: var(--mvu-fg); font-size: 13px; quotes: none }
+.mvu-settlement [data-mvu-receipt] { font-size: 13px }
+.mvu-settlement [data-mvu-receipt] > summary { min-height: 44px }
+.mvu-settlement [data-mvu-receipt] section h4 { font-size: 13px; margin-top: 6px }
+.mvu-settlement summary:focus-visible { outline: 2px solid var(--mvu-accent); outline-offset: 2px }
 @container settlement (max-width:479px) {
   .mvu-settlement-heading > button:first-child { gap: 6px; padding-inline: 12px }
   .mvu-settlement-heading > button:first-child > span:last-of-type { display: none }
   .mvu-settlement-heading > button:first-child > svg:last-child { margin-left: auto }
   .mvu-settlement-heading > button[aria-expanded=true] { min-height: 52px }
-  .mvu-settlement-heading > button[aria-expanded=true] > span:first-of-type { font-size: 20px; line-height: 28px }
+  .mvu-settlement-heading > button[aria-expanded=true] > span:first-of-type { font-size: 16px; line-height: 24px }
+  .mvu-settlement .mvu-diagnosis { padding: 12px 12px 6px; font-size: 13px }
+  .mvu-diagnosis-counts > span { padding-right: 9px }
+  .mvu-diagnosis-counts > span + span { padding-left: 9px }
+  .mvu-diagnosis-title { gap: 4px 7px }
+  .mvu-diagnosis-title h3 { font-size: 14px }
+  .mvu-methods dl { gap: 6px 10px }
+  .mvu-change-comparison .mvu-review-fields { grid-template-columns: minmax(0, 1fr); gap: 8px }
+  .mvu-change-comparison .mvu-review-fields > div + div { padding-left: 0; border-left: none }
   .mvu-review li { padding: 14px }
-  .mvu-review h4 { margin: 4px 0 12px; font-size: 18px; line-height: 26px }
+  .mvu-review h4 { margin: 4px 0 8px; font-size: 16px; line-height: 25px }
   .mvu-review-fields { padding: 10px 0 }
   .mvu-review-fields > div { column-gap: 10px }
   .mvu-review-fields > div + div { padding-left: 12px }

@@ -294,6 +294,10 @@ it('宽松自动纠错只重算天气，合并预检沿用原设置，保留档�
   expect(call).toHaveBeenCalledOnce();
   expect(result.source.correction?.accepted).toBe(true);
   expect(readMvuEnvelope(result.text, 'joint').patch).toEqual([profile, weather]);
+  const facts = call.mock.calls[0][1].find(m => m.role === 'user')!.content.split('\n')[0];
+  expect(JSON.parse(facts).本地诊断).toEqual([expect.objectContaining({
+    原楼序号: 2, 行动前类型: 'string', 返回值类型: 'number', 核对: expect.stringContaining('类型不一致'),
+  })]);
   const plan = prepareMvuSettlement(result.text, result.source, input, [], { relaxed: true, strict: true });
   expect(plan.plan.pending).toBeUndefined();
   expect(plan.repairs?.join()).toContain('体型');
@@ -324,6 +328,7 @@ it('纠错接口不能借修复天气改动其他组，失败仍保留原文', a
   const result = await fix(story + bad, prepare().mvuOriginal!);
   expect(result.text).toBe(story + bad);
   expect(result.source.correction?.accepted).toBe(false);
+  expect(result.source.correction?.reason).toContain('超出原组');
   expect(call).toHaveBeenCalledOnce();
 });
 
@@ -336,6 +341,7 @@ it.each([['服务支出', 24], ['非实物收入', 4]])('自动纠错不可改�
   ]) });
   const result = await fix(story + '已付4铜币住宿费。' + bad, prepare().mvuOriginal!);
   expect(result.source.correction?.accepted).toBe(false);
+  expect(result.source.correction?.reason).toContain('款项、商品或库存变化');
   expect(result.text).toBe(story + '已付4铜币住宿费。' + bad);
 });
 

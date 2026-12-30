@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { resolve } = require('node:path');
 const { mkdirSync } = require('node:fs');
 const { openGame, read, run } = require('./verify-domain-common.cjs');
+const { openingHero } = require('./verify-mvu-opening.cjs');
 
 const opening = '雨幕遮住了北港的信号灯，最后一班渡船还没靠岸。';
 const question = '帮我设计一条与渡船有关的支线，尽量避开战斗。';
@@ -30,16 +31,17 @@ async function scenario(browser, mode) {
   const requests = [], main = [];
   const mvu = mode !== 'normal', separate = mode === 'split';
   const updates = [];
-  const patch = '<UpdateVariable><Analysis>Recorded facts</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+  const patch = round => '<UpdateVariable><Analysis>Recorded facts</Analysis><JSONPatch>' +
+    JSON.stringify(round === 1 ? openingHero() : []) + '</JSONPatch></UpdateVariable>';
   const game = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-calendar', 'drpg-advisor'], models: ['text', 'advisor'], progress,
     settings: { mvuSeparate: separate, mvuBreak: { strategy: 'off', randomHeader: false } },
     delayed: stop,
     async respond({ model, prompt, messages, gate }) {
       if (model === 'text') {
-        if (separate && prompt.includes('【MVU 独立更新')) { updates.push(prompt); return patch; }
+        if (separate && prompt.includes('【MVU 独立更新')) { updates.push(prompt); return patch(updates.length); }
         main.push(prompt);
-        return (main.length === 1 ? opening : '灯塔的门半掩着。') + (mvu && !separate ? patch : '');
+        return (main.length === 1 ? opening : '灯塔的门半掩着。') + (mvu && !separate ? patch(main.length) : '');
       }
       if (model !== 'advisor') return '[]';
       requests.push(messages);

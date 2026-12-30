@@ -13,6 +13,7 @@ import { readMvuEnvelope } from './envelope';
 import { changedOutcome, retrySelection } from './moduleRetry';
 import { prepareMvuSettlement, type MvuSource } from './narrative';
 import { mvuCode, stripMvuUpdates } from './protocol';
+import { repairDiagnosis } from './repairDiagnosis';
 import { responseEndpoint } from './request';
 import { isMvuStoryRefusal } from './refusal';
 
@@ -85,6 +86,7 @@ export async function repairMvuTurn(text: string, source: MvuSource, input: stri
       (source.pending && !limit) || isMvuStoryRefusal(story) || (code && isMvuStoryRefusal(code)) ||
       (limit && !code.trim())) return original;
   let started = false, traceId: number | undefined;
+  let failure = '未取得完整有效的接口回复';
   let kind: '续写' | '纠错' = '纠错';
   try {
     if (limit) {
@@ -117,7 +119,8 @@ export async function repairMvuTurn(text: string, source: MvuSource, input: stri
     const view = projectMvuContext(first.before, input, story, '独立更新', source.context, { json, restoreRules: true });
     const rows = [
       { role: 'system', content: [source.world, view.prompt].filter(Boolean).join('\n') },
-      { role: 'user', content: JSON.stringify({ 玩家行动: input, 本轮正文: story }) },
+      { role: 'user', content: JSON.stringify({ 玩家行动: input, 本轮正文: story,
+        本地诊断: retry && repairDiagnosis(view.data, code, retry.target.indices, retry.paths) }) },
     ];
     const messages = retry ? retry.constrain(rows) : rows;
     if (!active()) return original;
@@ -131,13 +134,16 @@ export async function repairMvuTurn(text: string, source: MvuSource, input: stri
     });
     traceId = fixed.traceId;
     if (!active()) return original;
+    failure = '更新块格式或操作未通过校验';
     const combined = retry?.combine(fixed.content, first.before.data, policy);
     const replacement = combined?.code ?? fixed.content;
     const envelope = readMvuEnvelope(replacement, separate ? 'separate' : 'joint');
     if (!Array.isArray(envelope.patch) || !envelope.patch.length || (!separate && mvuCode(replacement.trim()) !== replacement.trim()))
       throw Error('纠错内容缺少有效的更新块');
-    if (combined && !sameLedger(code, separate, envelope.patch, story, String(object(first.before.data.世界).当地货币名 ?? '')))
-      throw Error('自动纠错改变了原有款项或库存');
+    if (combined && !sameLedger(code, separate, envelope.patch, story, String(object(first.before.data.世界).当地货币名 ?? ''))) {
+      failure = '款项、商品或库存变化与原操作不符';
+      throw Error(failure);
+    }
     const next = { ...source, pending: undefined, ...(separate ? { update: replacement } : {}),
       ...(!continuation ? { correctedView: view.data } : {}) };
     // 联合楼的纠错请求实际读过正文。只有它生成的操作可使用正文唤醒的条目，截断续写不放宽原前缀。
@@ -146,6 +152,7 @@ export async function repairMvuTurn(text: string, source: MvuSource, input: stri
       storyIndices: combined?.selection.indices ?? envelope.patch.map((_, i) => i),
     };
     const candidate = separate ? text : stripMvuUpdates(text) + '\n' + replacement;
+    failure = '修复后仍有校验错误或影响了其他组';
     const checked = prepareMvuSettlement(candidate, next, input, grants, policy);
     if (checked.plan.pending || (combined ? changedOutcome(combined.selection, checked.issues) : checked.issues?.length))
       throw Error('纠错未通过完整预检，保留原结果');
@@ -153,10 +160,12 @@ export async function repairMvuTurn(text: string, source: MvuSource, input: stri
     if (traceId) correctionTrace.set(next, traceId);
     next.correction = { original: code, kind, accepted: true, reason };
     return { text: candidate, source: next };
-  } catch {
+  } catch (error) {
     // 不保存服务端异常、密钥或请求体。纠错失败后按原始代码执行原有的局部隔离或人工核对。
     if (!started || !active()) return original;
-    const reason = '自动' + kind + '未通过，已保留原返回。';
+    if (error instanceof Error && error.message.includes('超出所选范围'))
+      failure = '操作数量、顺序、路径或对象超出原组';
+    const reason = '自动' + kind + '未通过，已保留原返回。' + failure + '。';
     noteMvuFailure(traceId, reason);
     source.correction = { original: '', kind, accepted: false, reason };
     return original;

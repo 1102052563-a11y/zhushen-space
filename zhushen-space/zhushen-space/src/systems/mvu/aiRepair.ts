@@ -14,6 +14,7 @@ import type { MvuBaseline } from './narrative';
 import { stripMvuUpdates } from './protocol';
 import { publicMvuPath } from './publicPaths';
 import { isMvuStoryRefusal, isVariableRefusal } from './refusal';
+import { repairDiagnosis } from './repairDiagnosis';
 import { replayRules } from './replayRules';
 import { pathOf } from './settlementGroups';
 import { transferRule } from './tradeEvidence';
@@ -44,7 +45,8 @@ function scope({ indices, groupOnly }: AiRepairInput) {
 // 只摘录本地可识别的操作和类型。越界路径、自由字段、隐藏思考和异常原文不传给下一次请求。
 export function rejectedRepair(code: string, error: unknown, paths?: string[]) {
   const reason = error instanceof Error ? error.message : '';
-  const 失败原因 = /超出所选范围/.test(reason) ? '操作数量、顺序、路径或对象身份与所选组不符'
+  const 失败原因 = /改动未报错|改变原操作数量/.test(reason) ? '请保留操作数量和未报错操作的顺序、路径、类型和值'
+    : /超出所选范围/.test(reason) ? '操作数量、顺序、路径或对象身份与所选组不符'
     : /遗漏原第/.test(reason) ? '遗漏原操作'
     : /没有可写入的操作|非空的操作数组/.test(reason) ? '缺少可执行的操作'
     : /只读|锁定/.test(reason) ? '修改了只读或锁定字段'
@@ -95,12 +97,14 @@ export async function requestAiRepair(before: MvuBaseline, input: string, narrat
     const target = { 组内位置: i + 1, 原楼序号: (repair.indices?.[i] ?? i) + 1, 路径: path };
     const id = /^\/物品\/(I_B1_\d+)(?:\/数量)?$/.exec(path)?.[1];
     if (!id) return target;
-    const item = object(object(before.data.背包)[id]);
+    const item = object(object(view.data.背包)[id]);
     return { ...target, 名称: item.名称, 行动前数量: item.数量 };
   });
+  const indices = repair.indices ?? [...new Set(repair.issues.flatMap(item => item.indices ?? []))];
   const messages = [
     { role: 'system', content: [preset, before.worldBookText, view.prompt].filter(Boolean).join('\n') },
     { role: 'user', content: JSON.stringify({ 玩家行动: input, 本轮正文: story, ...details, 原楼指定路径和顺序: targets,
+      本地诊断: repairDiagnosis(view.data, previous, indices, paths, repair.groupOnly),
       上次修复预检失败: rejected }) },
   ];
   const format = json ? variableFormat('MVU') :

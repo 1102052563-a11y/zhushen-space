@@ -1,5 +1,6 @@
 import { checkNarrativeSignal } from './narrativeRequest';
 import { playerPace } from './narrativePace';
+import { advisorDirection } from './advisorDirection';
 import { useCombat } from '../store/combatStore';
 import { useDice } from '../store/diceStore';
 import { useMp } from '../store/multiplayerStore';
@@ -223,6 +224,7 @@ export async function assembleStory(input: StoryContext) {
     ...rumorBlock,                                    // <市井流言> 只给"街面上在传什么"，**不给真相** → NPC 可基于错信息行动（见 systems/rumor）
     ...buildChannelBuzzInjection(),                   // 📡 <广场舆论> 公共频道热帖氛围（借鉴Zsd论坛·仅氛围参考+禁续写双护栏·0条=零块·见 systems/channelBuzz）
     ...(mvu ? [] : buildCastHintInjection(3, recall.npcIds)),
+    ...(!narrateOnly ? advisorDirection(userText) : []),
     ...(!narrateOnly ? [{ role: 'system' as const, content: playerPace(turn, plan.compact, userText,
       recent.filter(m => m.role === 'assistant').at(-1)?.content) }] : []),
     ...preludeBlock,                                  // <前置须知> 玩家常驻前置提示词 + 本回合场外操作通报 → 最深处·紧贴输入前（深度最深·权重最高）

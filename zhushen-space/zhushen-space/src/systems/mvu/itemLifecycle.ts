@@ -155,7 +155,9 @@ export function confirmConsumption(item: InventoryItem, items: InventoryItem[], 
       const crafted = item.category === '材料' && /取出[^◆]{0,10}◆[」】』]?(?:用于|用来)?(?:制药|炼药|炼丹|煎药|锻造)/.test(text);
       // 仅取用、试戴或撕开包装不代表用尽。一次性口罩在下方单独核对。
       const used = mask ? /用掉|用去|用尽|用完|用光|耗光|耗去|消耗|耗尽|耗掉/.test(text) : drink || crafted || consumed.test(text);
-      if (used || destroyed.test(text) || dismantled.test(text) || /转化为|归还|退还|交给|递给|送给/.test(text))
+      // 转交由交易模块核对接收方、数量和归属。不能把未完成的归还或赠送再按消耗扣一次。
+      if (/赠给|赠予|赠送|转赠|交还|归还|还给|退还|交给|递给|送给|转交/.test(text)) continue;
+      if (used || destroyed.test(text) || dismantled.test(text) || /转化为/.test(text))
         uses.push({ amount: amount(text), drink, all: depleted.test(text) });
     }
   }

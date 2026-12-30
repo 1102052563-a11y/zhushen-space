@@ -213,6 +213,9 @@ describe('完整回合的字段层级及修正说明', () => {
       const options = { json, compactProtocol: json };
       expect(buildMvuPrompt({ ...snapshot(), ...bag }, '', options)).toContain('非交易用尽时');
       expect(buildMvuPrompt(bag, '', options)).not.toContain('非交易用尽时');
+      const full = buildMvuPrompt({ ...snapshot(), ...bag, 交易事件: [], 任务: {} }, '', options);
+      expect(full).toContain('实际归还或转交用转移');
+      expect(full).toContain('亲见、转述和猜测');
     }
   });
 

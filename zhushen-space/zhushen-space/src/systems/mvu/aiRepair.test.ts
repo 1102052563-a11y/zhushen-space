@@ -9,6 +9,7 @@ import { planAiRepair } from './aiRepairPlan';
 import type { AiRepairInput } from './aiRepairInput';
 import { captureContext } from './context';
 import { readMvuEnvelope } from './envelope';
+import { repairDiagnosis } from './repairDiagnosis';
 import { issue } from './settlementGroups';
 import { buildMvuSnapshot } from './snapshot';
 
@@ -63,6 +64,9 @@ it('手动 AI 修复只请求一次，使用同次原代码、完整报错、行
     { 错误码: 'MVU-510', 原因: failure.reason, 操作序号: [1] },
     { 模块: '生命与能量', 原因: other.reason, 操作序号: [2, 4] },
   ] });
+  expect(JSON.parse(facts).本地诊断[0]).toMatchObject({
+    原楼序号: 1, 行动前类型: 'string', 返回值类型: 'number', 核对: expect.stringContaining('类型不一致'),
+  });
   expect(JSON.parse(correction.split('\n')[1])).toEqual({ 校验错误: repair.reason, 上次返回: original });
   expect(correction).toContain('整份 MVU 代码');
   expect(correction).toContain('非空操作数组');
@@ -82,6 +86,9 @@ it.each([false, true])('只修复指定的操作，支持独立 JSON 格式和�
   const [chain, messages, options] = send.mock.calls[0];
   expect(chain).toEqual([shared]);
   const last = messages.at(-1)!.content;
+  const check = JSON.parse(messages.find(m => m.role === 'user')!.content).本地诊断;
+  expect(check.map((d: { 原楼序号: number }) => d.原楼序号)).toEqual([4, 6]);
+  expect(check.every((d: { 返回值类型: string }) => d.返回值类型 === 'number')).toBe(true);
   expect(messages.some(m => m.content.includes('原楼报错'))).toBe(!groupOnly);
   expect(JSON.parse(last.split('\n')[1])).toEqual({ 校验错误: '同次报错', 上次返回: code });
   expect(last).toContain(groupOnly ? '仅含失败小组的回复' : '上次返回是整楼代码');
@@ -118,6 +125,42 @@ it.each(['整楼', '局部', '篡改', '调序', '重复'])('只替换出错位�
   } else await expect(candidate).rejects.toThrow('超出所选范围');
   expect(send).toHaveBeenCalledOnce();
   expect(JSON.parse(floor.code)).toEqual(rows);
+});
+
+it('仅核对可见变量，物品别名沿用原数量，不附带文本和未授权的内部数据', () => {
+  const view = { 背包: { I_B1_01: { 名称: '内部物品名', 数量: 3, _数值: { 隐藏: 997 } } } };
+  const path = '/物品/I_B1_01/';
+  const code = JSON.stringify([
+    { op: 'delta', path: '/stat_data/背包/I_B1_01/数量', value: '-1' },
+    { op: 'replace', path: path + '名称', value: '模型返回文本' },
+    { op: 'replace', path: path + '_数值/隐藏', value: 3 },
+    { op: 'replace', path: '/物品/I_B1_02/数量', value: 1 },
+  ]);
+  const rows = repairDiagnosis(view, code)!;
+  expect(rows[0]).toMatchObject({ 原楼序号: 1, 行动前数值: 3, 返回值类型: 'string', 核对: expect.stringContaining('变化量') });
+  expect(rows[1]).toMatchObject({ 行动前类型: 'string', 返回值类型: 'string' });
+  expect(rows[2].核对).toContain('只读');
+  expect(rows[3].核对).toContain('未列此路径');
+  expect(JSON.stringify(rows)).not.toMatch(/内部物品名|模型返回文本|隐藏|997/);
+  expect(repairDiagnosis(view, code, [6], [path + '名称'], true)?.[0]).toMatchObject({
+    原楼序号: 7, 核对: expect.stringContaining('路径不一致'),
+  });
+  expect(repairDiagnosis(view, code.slice(0, -2))).toBeUndefined();
+  const remove = JSON.stringify([{ op: 'remove', path: '/物品/I_B1_01' }]);
+  expect(repairDiagnosis(view, remove)?.[0].核对).toContain('保留原路径与编号');
+});
+
+it.each(['改值', '追加', '键重排'])('整楼拦截有明确错误序号时，原位保护未报错操作 · %s', async mode => {
+  const unchanged = { op: 'replace', path: '/世界/地点', value: '山顶' };
+  const weather = { op: 'replace', path: '/世界/天气', value: '大雾' };
+  const floor = { code: JSON.stringify([{ ...weather, value: 123 }, unchanged]), separate: true,
+    pending: 'JSONPatch 第1条天气必须是字符串。', issues: [failure] };
+  const location = { path: unchanged.path, value: mode === '改值' ? '山脚' : '山顶', op: unchanged.op };
+  const response = JSON.stringify([weather, location, ...(mode === '追加' ? [unchanged] : [])]);
+  vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ api: ep, content: response });
+  const candidate = planAiRepair(14, floor).run(before(), input, story, signal, () => true);
+  if (mode === '键重排') expect((await candidate)?.code).toBe(response);
+  else await expect(candidate).rejects.toThrow(mode === '改值' ? '改动未报错的原第 2 条' : '改变原操作数量');
 });
 
 it.each([1, 50])('原操作清零且正文确认用尽，修复不能保底留 1 件，原有 %i 件', async quantity => {

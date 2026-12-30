@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from '../platform/persist';
 import { lzStorage } from '../systems/compressedStorage';
+import { readStudios, type Studio } from '../systems/advisorDraft';
 
 // 局外对话按存档保留，不并入正文消息或剧情记忆。沿用旧版键和提案序号。
 export const ADVISOR_KEY = 'drpg-advisor';
@@ -17,6 +18,8 @@ export interface AdvisorMsg {
 }
 
 interface AdvisorState {
+  studios: Record<string, Studio>;
+  resetSession(): void;
   msgs: AdvisorMsg[];
   draft: string;
   withStory: boolean;
@@ -50,7 +53,7 @@ function readSession(value: unknown) {
       msgs.push(msg);
     }
   }
-  return { msgs, draft: typeof saved?.draft === 'string' ? saved.draft : '', withStory: saved?.withStory !== false };
+  return { msgs, studios: readStudios(saved?.studios), draft: typeof saved?.draft === 'string' ? saved.draft : '', withStory: saved?.withStory !== false };
 }
 
 let sequence = 0;
@@ -70,6 +73,8 @@ function append(msgs: AdvisorMsg[], rows: [AdvisorMsg['role'], string][], world:
 export const useAdvisor = create<AdvisorState>()(
   persist(
     (set, get): AdvisorState => ({
+      studios: {},
+      resetSession: () => set({ msgs: [], draft: '', studios: {} }),
       msgs: [],
       draft: '',
       withStory: true,

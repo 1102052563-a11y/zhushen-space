@@ -128,7 +128,7 @@ const STORES: { key: string; api: any; clear?: () => void }[] = [
   { key: 'drpg-memory',     api: useMemory },      // 保留
   { key: 'drpg-misc',       api: useMisc, clear: () => { const m = useMisc.getState(); m.clearMisc(); m.setTime({ paradiseTime: '', worldTime: '', worldName: '' }); m.setWeather(''); } },
   { key: 'drpg-calendar',   api: useCalendar, clear: () => useCalendar.getState().clearAll() },   // 世界历(节日/生日/纪念日)：进度数据,随存档快照、新游戏清空
-  { key: ADVISOR_KEY,       api: useAdvisor, clear: () => useAdvisor.getState().clear() },
+  { key: ADVISOR_KEY,       api: useAdvisor, clear: () => useAdvisor.getState().resetSession() },
   { key: 'drpg-locations',  api: useLocations, clear: () => useLocations.getState().clearAll() }, // 🗺 已探索地点树(足迹+纪要·借鉴V3.2)：进度数据,随存档快照、新游戏清空
   { key: 'drpg-biocycle',   api: useBioCycle, clear: () => useBioCycle.getState().clearAll() },     // 🌸 生理周期(锚点绑本档时间线·借鉴V3.2)：进度数据,随存档快照、新游戏清空
   { key: 'drpg-training',   api: useTraining, clear: () => useTraining.getState().clearAll() },     // 🔗 调教系统(名册+对话·聊的是本档人物)：进度数据,随存档快照、新游戏清空

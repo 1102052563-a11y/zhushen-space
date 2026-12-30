@@ -56,6 +56,20 @@ function setup() {
 }
 
 describe('正文交付后的回合调度', () => {
+  it.each(['新回合', '待修复', '原楼重算', '清算'])('仅在新回合成功后核对一次大纲并等候存档 · %s', async mode => {
+    const c = setup();
+    Object.assign(c.book, { mvuMode: true });
+    if (mode !== '清算') c.book.mvu = { reroll: mode === '原楼重算', pending: mode === '待修复' ? '待核对' : undefined };
+    const reviewPlan = vi.fn(async (live: () => boolean) => {
+      if (!live() || c.complete.mock.calls.length) throw Error('错误的核对时机');
+    });
+    const ctx = { ...c, reviewPlan };
+    await Promise.all([coordinateTurn(ctx), coordinateTurn(ctx)]);
+    expect(reviewPlan).toHaveBeenCalledTimes(mode === '新回合' ? 1 : 0);
+    if (mode === '新回合') await expect(reviewPlan.mock.results[0].value).resolves.toBeUndefined();
+    expect(c.complete).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])('从行动前恢复时，先结算派遣，再本地重放一次冒险团增量，重 Roll %s', async reroll => {
     const c = setup();
     useTeam.setState({ established: true, name: '青鸟', teamExp: 0, teamUseSharedApi: false,

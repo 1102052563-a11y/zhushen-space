@@ -1,0 +1,104 @@
+.adv-modes {
+  display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); flex-shrink: 0;
+  padding-inline: var(--adv-gutter); border-bottom: 1px solid var(--pc-line);
+}
+.adv-modes button {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 45px; color: var(--pc-muted); border-bottom: 2px solid transparent; font-size: 14px;
+}
+.adv-modes button:hover, .adv-modes button[aria-pressed=true] {
+  color: var(--adv-accent); border-color: currentColor; background: linear-gradient(transparent,var(--adv-wash));
+}
+.adv-modes button[aria-pressed=true] { font-weight: 650 }
+.adv-modes i { width: 5px; height: 5px; background: var(--pc-good); border-radius: 50%; position: absolute; top: 6px; right: 7% }
+.adv-studio { flex: 1; min-height: 0; padding: 0 var(--adv-gutter) 12px; overflow-wrap: anywhere }
+.adv-studio fieldset { min-inline-size: 0 }
+.adv-story-section, .adv-editor, .adv-sequence { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px }
+.adv-story-section, .adv-sequence { padding-block: 20px }
+.adv-story-section + *, .adv-sequence + * { border-top: 1px solid var(--pc-line) }
+.adv-story-section h3 { font: 650 18px/1.5 var(--pc-title); letter-spacing: .03em }
+.adv-story-section > :is(h3,.adv-bar,.adv-dynamic) + .adv-hint { margin-top: -6px }
+.adv-bar, .adv-actions, .adv-progress, .adv-templates, .adv-dynamic { display: flex; align-items: center; gap: 8px }
+.adv-bar, .adv-progress { justify-content: space-between }
+.adv-actions, .adv-templates { flex-wrap: wrap }
+.adv-actions { justify-content: flex-end }
+.adv-actions > p { flex: 1 1 10em }
+.adv-actions .adv-tool, .adv-bar .adv-tool { flex-shrink: 0 }
+.adv-dynamic { cursor: pointer; width: fit-content; font-weight: 550; line-height: 1.6; padding-top: 4px }
+.adv-dynamic input { width: 17px; height: 17px; cursor: pointer; flex-shrink: 0 }
+.adv-field { display: block; font-size: 13px; line-height: 1.6 }
+.adv-field small { margin-left: 5px; color: var(--pc-muted); font-size: 12px }
+.adv-sheet .adv-field :is(input,textarea) {
+  display: block; margin-top: 6px; width: 100%; min-width: 0; padding: 9px 12px; resize: vertical;
+  font-size: 14px; line-height: 1.65; color: rgb(var(--c-ink)); background: rgb(var(--c-panel) / .74);
+  border: 1px solid var(--pc-keyline); border-radius: 8px;
+}
+.adv-pace {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); padding: 3px; border-radius: 10px;
+  background: rgb(var(--c-panel)); border: 1px solid var(--pc-line); color: var(--pc-muted);
+}
+.adv-pace button { min-height: 36px; font-size: 13px; border: 1px solid transparent; border-radius: 7px }
+.adv-pace button[aria-pressed=true], .adv-templates button[aria-pressed=true] {
+  border-color: rgb(var(--c-god) / .36); color: var(--adv-accent); background: var(--adv-wash);
+}
+.adv-pace button:enabled:hover { color: var(--adv-accent) }
+.adv-notice {
+  flex-shrink: 0; margin: 0; padding: 10px var(--adv-gutter);
+  border-top: 1px solid var(--pc-keyline); background: rgb(var(--c-panel));
+}
+.adv-progress, .adv-fold > summary, .adv-beat summary { color: var(--adv-accent) }
+.adv-story-text, .adv-beat dd, .adv-synopsis p { white-space: pre-wrap; line-height: 1.7 }
+.adv-meter { display: flex; gap: 4px }
+.adv-meter span { flex: 1; height: 4px; background: var(--pc-line); border-radius: 2px }
+.adv-meter [data-phase=current] { background: var(--adv-accent) }
+.adv-meter [data-phase=done] { background: var(--pc-good) }
+.adv-meter [data-phase=skipped] { background: repeating-linear-gradient(-45deg,var(--pc-muted) 0 2px,transparent 2px 5px) }
+.adv-synopsis li, .adv-beat dl > div { display: grid; grid-template-columns: 5.2em minmax(0,1fr); gap: 10px }
+.adv-synopsis li { padding: 9px 0; line-height: 1.6 }
+.adv-synopsis li + li, .adv-history li + li { border-top: 1px solid var(--pc-line) }
+.adv-synopsis li > span, .adv-beat dt { color: var(--pc-muted); font-size: 13px }
+.adv-synopsis li[data-phase=current] :is(b,span) { color: var(--adv-accent) }
+.adv-synopsis p, .adv-history { color: var(--pc-muted); font-size: 13px }
+.adv-history li { line-height: 1.7; padding-block: 10px }
+.adv-fold > summary, .adv-beat summary { cursor: pointer; font-size: 13px; line-height: 1.7 }
+.adv-fold > summary { padding-block: 5px; font-size: 14px; font-weight: 600 }
+.adv-fold .adv-templates, .adv-fold .adv-actions { margin-block: 9px }
+.adv-beat {
+  padding: 0 16px; background: var(--pc-card); border: 1px solid var(--pc-line);
+  border-radius: var(--pc-radius);
+}
+.adv-beat[data-state=current] { border-color: rgb(var(--c-god) / .45); background: var(--adv-wash) }
+.adv-beat > summary {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 10px;
+  min-height: 48px; padding-block: 10px; color: var(--pc-muted);
+}
+.adv-beat > summary::-webkit-details-marker { display: none }
+.adv-beat > summary b { font-size: 14px; color: rgb(var(--c-ink)) }
+.adv-beat[open] > summary svg { transform: rotate(180deg) }
+.adv-beat[data-state=current] > summary, .adv-beat h4 { color: var(--adv-accent) }
+.adv-beat dl, .adv-beat h4 { display: grid; gap: 8px; padding-block: 12px; line-height: 1.7 }
+.adv-beat dl { border-top: 1px solid var(--pc-line) }
+.adv-beat .adv-actions { margin-bottom: 14px }
+.adv-branch .adv-question { width: fit-content; margin-bottom: 15px }
+.adv-welcome .adv-tool { margin-inline: auto }
+@media (max-width: 640px) {
+  .adv-sheet .adv-modes { padding-inline: 0 }
+  .adv-modes button { font-size: clamp(12px,3.4vw,14px); min-height: 43px }
+  .adv-modes button svg { display: none }
+  .adv-modes i { top: 5px; right: 9% }
+  .adv-sheet .adv-field :is(input,textarea) { font-size: 16px; padding: 8px 10px }
+  .adv-story-section { padding-block: 15px }
+  .adv-beat { padding-inline: 11px }
+  .adv-beat > summary { grid-template-columns: minmax(0,1fr) auto; gap: 3px 6px }
+  .adv-beat > summary svg { grid-column: 2; grid-row: 1 / 3 }
+  .adv-beat .adv-actions { gap: 5px }
+  .adv-beat .adv-actions button { flex: 1; min-width: 38px; justify-content: center; padding-inline: 3px }
+  .adv-sheet .adv-notice button { min-height: 38px }
+  .adv-templates { gap: 6px }
+  .adv-templates .adv-tool { padding-inline: 7px }
+  .adv-studio .adv-hint { font-size: 13px }
+}
+@media (max-height: 490px) {
+  .adv-modes button { min-height: 34px }
+  .adv-sheet .adv-notice { padding-block: 5px }
+}

@@ -143,8 +143,13 @@ function outputFormat(data: Data, options: PromptOptions): string {
         '规则允许的空栏已存在，有新事实时按原路径逐项 replace，锁定项不改。' +
         (npc ? '补齐已有 NPC 的性别、外貌详情、生图标签和原则底线时用 replace，追加记忆用 insert。' : ''));
     }
-    if (isObject(data.背包) && Object.keys(data.背包).length)
-      rules.push('逐项核对主角本轮实际消耗，非交易用尽时只写 {"op":"remove","path":"/物品/原编号"}，不保底留 1。还有剩余只扣实际用量。换装、换包、脱下或收起不扣库存，明确丢弃或交付才扣。转装进新包的证件、卡片等沿用原编号和数量，不能随旧包一起清零或重复新增。一次性口罩本轮新取用一枚才扣一枚。只写外观、状态或任务进度不会扣库存。');
+    if (isObject(data.背包) && Object.keys(data.背包).length) {
+      rules.push('逐项核对主角本轮实际消耗，非交易用尽时只写 {"op":"remove","path":"/物品/原编号"}，不保底留 1。还有剩余只扣实际用量。换装、换包、脱下或收起不扣库存。转装进新包的证件、卡片等沿用原编号和数量，不能随旧包一起清零或重复新增。一次性口罩本轮新取用一枚才扣一枚。只写外观、状态或任务进度不会扣库存。');
+      if (Array.isArray(data.交易事件))
+        rules.push('逐件核对正文末尾的持有人。主角实际归还或转交用转移，赠与用赠送，逐笔 insert /交易事件/- 写交出、原编号、实交数量和对方。只记一次，不再 remove 或扣数量。仅打算、遭拒、临时展示或最终已取回不扣。');
+    }
+    if (isObject(data.任务))
+      rules.push('逐项对照正文与任务进度，区分亲见、转述和猜测。拒绝的差事、未选建议和将来打算不写成已做。局部辞工或改道不等于整条任务失败或放弃。');
     if (away)
       rules.push('先逐人核对 NPC 表中在场为 false 的人物。主角回来见他也算返场。若结尾仍当面互动，须另写 replace /NPC/原编号/在场 为 true，只改外观、状态或记忆不会返场。传闻、回忆或远程联系不算返场。');
     if (isObject(data.在场NPC) && Object.keys(data.在场NPC).length)

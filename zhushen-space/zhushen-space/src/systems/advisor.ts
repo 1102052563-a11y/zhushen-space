@@ -17,6 +17,7 @@ import {
 } from './proposalCard';
 import { stripLeakedThinking } from './stateApply';
 import { threadCandidates } from './storyMemory/plotThreads';
+import { storyFacts as advisorProse } from './storyFacts';
 
 const trimTo = (text: string, max: number) => text.length <= max ? text : text.slice(0, max - 1) + '…';
 const join = (values: (string | undefined)[]) => values.filter(Boolean).join(' · ');
@@ -33,6 +34,8 @@ function section(title: string, lines: string[], limit: number) {
   return text;
 }
 
+export { advisorProse };
+
 /** 只读当前界面已加载的行动和正文，不读原始回复、图片、推理或 MVU 更新块。 */
 export function recentStory(rows: readonly ChatMessage[]) {
   const parts: string[] = [];
@@ -42,7 +45,8 @@ export function recentStory(rows: readonly ChatMessage[]) {
     if (row.narrativeDraft || row.role === 'system' || !row.content.trim() ||
         (row.role === 'assistant' && row.content.startsWith('🎬'))) continue;
     const tag = row.role === 'user' ? '【行动】' : '【正文】';
-    const body = row.content.trim();
+    const body = row.role === 'assistant' ? advisorProse(row.content) : row.content.trim();
+    if (!body) continue;
     const limit = Math.min(2200, remaining - tag.length);
     const part = tag + (body.length > limit ? '…' + body.slice(1 - limit) : body);
     parts.unshift(part);

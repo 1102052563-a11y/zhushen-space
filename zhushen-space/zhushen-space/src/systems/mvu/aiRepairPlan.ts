@@ -5,7 +5,7 @@ import { aiRepairInput, type AiRepairInput } from './aiRepairInput';
 import { object } from './contextRows';
 import { readMvuEnvelope } from './envelope';
 import { mvuGuardMode, mvuGuardOptions } from './guardMode';
-import { depletionPath, retrySelection } from './moduleRetry';
+import { depletionPath, retrySelection, sameJson } from './moduleRetry';
 import type { MvuBaseline, MvuReroll } from './narrative';
 import { nativePatch, readNativePatch } from './nativePatch';
 import { parseMvuReply } from './protocol';
@@ -77,13 +77,24 @@ function checkCoverage(request: AiRepairInput, code: string, separate: boolean, 
   if (!Array.isArray(original)) return;
   const next = readMvuEnvelope(code, 'separate').patch;
   if (!Array.isArray(next)) throw Error('修复结果未提供完整的操作数组。');
+  // 整楼被拦截时，仍可能带有可精确定位的逐项错误。仅检查路径会让同路径的
+  // 已确认收支被改值、调序或重复执行。此时原位保护其余操作，键顺序不影响比较。
+  const reason = [request.reason, ...request.issues.map(i => i.reason)].join(' ');
+  const flagged = new Set(request.issues.flatMap(i => i.indices ?? []));
+  for (const m of reason.matchAll(/JSONPatch\s*第\s*(\d+)\s*条/g)) flagged.add(Number(m[1]) - 1);
+  if (flagged.size && [...flagged].every(i => Number.isSafeInteger(i) && i >= 0 && i < original.length)) {
+    if (original.length !== next.length) throw Error('修复结果改变原操作数量，请保留原顺序逐条修复。');
+    original.forEach((op, i) => {
+      if (!flagged.has(i) && !sameJson(op, next[i]))
+        throw Error('修复结果改动未报错的原第 ' + (i + 1) + ' 条操作，请核对后重试。');
+    });
+    return;
+  }
   const count = new Map<string, number>();
   for (const op of next) {
     const path = key(op);
     count.set(path, (count.get(path) ?? 0) + 1);
   }
-  const reason = [request.reason, ...request.issues.map(i => i.reason)].join(' ');
-  const flagged = new Set(request.issues.flatMap(i => i.indices ?? []));
   for (const m of reason.matchAll(/第\s*(\d+)\s*条/g)) flagged.add(Number(m[1]) - 1);
   original.forEach((op, i) => {
     const path = key(op);

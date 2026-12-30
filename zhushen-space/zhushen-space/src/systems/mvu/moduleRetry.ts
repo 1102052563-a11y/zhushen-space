@@ -63,7 +63,7 @@ function opsOf(code: string, separate: boolean): unknown[] {
 }
 
 // JSON 对象的键顺序不影响值。数组（包括同路径的多次新增）必须逐项同序。
-function sameJson(a: unknown, b: unknown): boolean {
+export function sameJson(a: unknown, b: unknown): boolean {
   if (a === b) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = Object.keys(a);
