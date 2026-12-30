@@ -94,7 +94,8 @@ function woreMask(item: InventoryItem, items: InventoryItem[], prose: string, in
           maskOther.test(text) || /给|替|帮|可复用|旧口罩|戴着|仍戴|仍然戴|继续戴/.test(text)) continue;
       text = text.replace(item.id, '◆').replace(item.name, '◆').replace('口罩', '◆').replace(/\s/g, '')
         .replace(/(?:一次性|无纺布|医用|外科|防尘|的)+◆/, '◆')
-        .replace(/◆盒(?:里|中|内)(抽出|取出|拿出|抽)了?(?:一|1)(?:枚|只|个|片|张)/, '$1◆')
+        // “从整盒五十枚口罩里抽出一枚”中，盒装数量不参与扣减。仍须明确取出一枚并戴上。
+        .replace(/(?:◆盒|^从(?:整|这|那|一)?盒(?:(?:\d{1,4}|[一二两三四五六七八九十百千]{1,7})(?:枚|只|个|片|张)(?:装的?)?)?◆)(?:里|中|内)(抽出|取出|拿出|抽)了?(?:一|1)(?:枚|只|个|片|张)/, '$1◆')
         .replace(/(?:(?:一|1)(?:枚|只|个|片|张))?[「【『]?◆[」】』]?/, '◆');
       if (/口罩|◆.*◆|◆[×xX*]\d/.test(text)) continue;
       if (/^(?:佩?戴(?:上|好|妥)?|换上)了?(?:[^◆]{0,10}(?:帽子?|手套)[、和])?◆/.test(text)) return true;
