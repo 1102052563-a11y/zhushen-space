@@ -22,56 +22,31 @@ html:root .game-shell :is(.quick-shelf b,.gn-count,.gn-unread) {font-variant-num
 html:root .game-shell .game-clock .hdr-source b {color:var(--fine-pause)}
 html:root .game-shell .game-clock .hdr-sub {color:var(--fine-dim)}
 html:root .game-shell .game-mast button:focus-visible {outline:1px solid var(--fine-gold);outline-offset:-2px}
-html:root .game-shell .game-mast button[aria-expanded=true]{color:var(--fine-gold);box-shadow:inset 0 -2px var(--fine-gold)}
+html:root .game-shell .game-mast button[aria-expanded=true]{color:var(--fine-gold)}
 html:root .game-shell .quick-shelf>button b {color:var(--fine-pause)}
 html:root .game-shell .quick-shelf>button[aria-expanded=true] {color:var(--fine-page)}
 html:root .game-shell .quick-shelf>button[aria-expanded=true]::after {background-color:var(--fine-gold)}
 html:root .game-shell .quick-shelf>button[aria-expanded=true]>svg:first-child {color:var(--fine-gold)}
-html:root .game-shell .action-composer:has(textarea:focus) {box-shadow:inset 2px 0 var(--fine-gold),0 0 0 2px rgb(var(--c-god)/.08)}
-html:root .game-shell .action-composer textarea {caret-color:var(--fine-gold)}
-html:root .realm-picker :is(.realm-modes,.realm-designs) button[aria-pressed=true] {box-shadow:inset 2px 0 currentColor}
 html:root .realm-picker button:focus-visible {outline:1px solid currentColor;outline-offset:-3px}
 /* 导航：分组定位与单个入口共用同一定位线 */
 html:root .gn-menu {
- --nav-foil:var(--fine-pause);
- --nav-hue:color-mix(in srgb,var(--fine-accent) 70%,var(--fine-page))
+ --nav-foil:var(--ui-trim)
 }
-html:root .gn-menu .gn-item .nav-ico {color:var(--nav-hue)}
-html:root .gn-menu .gn-heading[aria-expanded=true] {color:var(--nav-foil)}
-html:root .gn-menu .gn-heading[aria-expanded=false] {color:var(--fine-dim)}
 html:root .gn-menu .gn-heading[aria-expanded=false]::before {opacity:.38}
 html:root .gn-menu .gn-heading .gn-rule {transform-origin:left}
 html:root .gn-menu .gn-section:focus-within .gn-count {color:var(--nav-foil)}
 html:root .gn-menu .gn-section:focus-within .gn-rule {background:linear-gradient(90deg,rgb(var(--c-gold)/.74),rgb(var(--c-gold)/.09))}
 html:root .gn-menu :is(.gn-heading:focus-visible,.gn-item:focus-visible,.gn-jump:focus-within){outline:1px solid var(--fine-gold);outline-offset:-1px}
-html:root .gn-menu .gn-item:focus-visible {box-shadow:inset 2px 0 var(--nav-foil)}
-html:root .gn-menu .gn-item:focus-visible :is(.nav-ico,.gn-label){color:var(--fine-page)}
-html:root .gn-menu .gn-jump {color:var(--nav-hue);box-shadow:inset 0 0 0 1px rgb(var(--c-god)/.16)}
-html:root [data-sheet=CommandPalette] [data-sheet-head]:focus-within {box-shadow:inset 0 -1px rgb(var(--c-gold)/.55)}
-html:root [data-sheet=CommandPalette] input {color:var(--fine-page);caret-color:var(--fine-gold)}
-html:root [data-sheet=CommandPalette] input::placeholder {color:var(--fine-dim)}
-html:root [data-sheet=CommandPalette] [data-sheet-head] .fine-glyph{color:var(--fine-pause)}
-html:root [data-sheet=CommandPalette] [data-cur="0"] {color:var(--fine-dim)}
-html:root [data-sheet=CommandPalette] [data-cur="1"] {color:var(--fine-page);box-shadow:inset 2px 0 var(--fine-pause)}
-html:root [data-sheet=CommandPalette] [data-cur="1"]>span:first-child {color:var(--fine-pause);opacity:1}
-html:root [data-sheet=CommandPalette]>div:last-child {color:var(--fine-dim);font-variant-numeric:tabular-nums}
-html:root [data-sheet=CommandPalette]>div:last-child>span:last-child {color:var(--fine-pause)}
-html:root [data-sheet=CommandPalette] [data-cur] .fine-glyph {color:var(--fine-accent)}
-html:root [data-sheet=CommandPalette] [data-cur="1"] .fine-glyph {color:inherit}
 html:root [data-sheet=CommandPalette] button:focus-visible {outline:1px solid var(--fine-pause);outline-offset:-1px}
 @media (hover:hover) and (pointer:fine){
  html:root .gn-menu .gn-section:hover .gn-count {color:var(--nav-foil)}
  html:root .gn-menu .gn-heading:hover .gn-rule {background:linear-gradient(90deg,rgb(var(--c-gold)/.6),rgb(var(--c-gold)/.1))}
- html:root .gn-menu .gn-item:hover {box-shadow:inset 2px 0 var(--nav-foil)}
- html:root .gn-menu .gn-item:hover .nav-ico {color:var(--nav-foil)}
- html:root .gn-menu .gn-item:hover .gn-label {color:var(--fine-page)}
  html:root .game-shell .game-mast :is(button:hover,.game-clock:hover .hdr-time) {color:var(--fine-pause)}
  html:root .game-shell .quick-shelf>button:hover {color:var(--fine-pause)}
 }
 @media(prefers-reduced-motion:no-preference){
  html:root .gn-menu .gn-heading:is(:focus,:hover) .gn-rule {animation:lh-strike .24s var(--fine-ease)}
- html:root .gn-menu :is(.gn-count,.gn-jump),html:root .realm-picker button {transition:color .13s,box-shadow .16s,scale .1s var(--fine-ease)}
- html:root .realm-picker button:enabled:active {scale:.98}
+ html:root .gn-menu .gn-count {transition:color .13s,box-shadow .16s,scale .1s var(--fine-ease)}
  html:root [data-sheet=CommandPalette] [data-cur="1"]>span:nth-child(2) {animation:lh-focus .17s var(--fine-ease)}
  html:root [data-sheet=CommandPalette] [data-cur] {transition:color .1s,box-shadow .13s,background-color .13s}
  html:root .game-shell .game-mast .game-clock :is(.hdr-time,.hdr-source b) {transition:color .17s}

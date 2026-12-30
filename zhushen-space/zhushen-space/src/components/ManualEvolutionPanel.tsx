@@ -1,3 +1,4 @@
+import { FineGlyph } from './FineGlyph';
 import { PanelMark } from './PanelChrome';
 import { useMemo, useState } from 'react';
 import type { ChatMessage } from '../systems/chatMessage';
@@ -76,7 +77,7 @@ export default function ManualEvolutionPanel(props: Props) {
               return (
                 <button key={x.label} data-recompute={x.all ? "all" : x.phase ? "phase" : "tool"} disabled={blocked || busy || !!prog} onClick={x.run}
                 className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm text-left transition-colors disabled:cursor-default ${(prog || busy) ? 'text-god bg-god/5' : failed ? 'text-slate-200 hover:bg-blood/10' : 'text-dim hover:text-god hover:bg-god/10'}`}>
-                <span className="w-5 text-center text-xs opacity-80">{x.icon}</span>
+                <span className="w-5 text-center text-xs"><FineGlyph mark={x.icon} symbol={x.fk ?? (x.all ? "revar" : "summary")} /></span>
                 <span className="flex-1">{x.label}</span>
                 {x.all
                   ? <span className="text-[10px] font-mono text-amber-300/70 border border-amber-600/40 rounded px-1.5 py-0.5 shrink-0">保留正文</span>

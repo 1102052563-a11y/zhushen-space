@@ -1,0 +1,260 @@
+/* 仅前景。保留原画、纹理、字体、命中范围和按钮顺序。 */
+:root{
+  --ui-ink:rgb(var(--c-ink));
+  --ui-accent:color-mix(in srgb,rgb(var(--c-god)) 79%,var(--ui-ink));
+  --ui-trim:color-mix(in srgb,rgb(var(--c-gold)) 83%,var(--ui-ink));
+  --ui-muted:color-mix(in srgb,rgb(var(--c-ink-dim)) 63%,var(--ui-ink));
+  --ui-red:color-mix(in srgb,rgb(var(--c-blood)) 68%,var(--ui-ink));
+  --ui-faint:rgb(var(--c-god)/.08);
+  --ui-line:color-mix(in srgb,rgb(var(--c-god)) 36%,rgb(var(--c-edge)));
+  --ui-press:cubic-bezier(.18,.76,.2,1);
+  --ui-metal:var(--ui-accent);
+}
+html[data-ui-light="1"]{
+  --ui-accent:color-mix(in srgb,rgb(var(--c-god)) 32%,var(--ui-ink));
+  --ui-trim:color-mix(in srgb,rgb(var(--c-gold)) 33%,var(--ui-ink));
+  --ui-red:color-mix(in srgb,rgb(var(--c-blood)) 64%,var(--ui-ink));
+  --ui-line:color-mix(in srgb,var(--ui-accent) 39%,rgb(var(--c-edge)));
+}
+html[data-ui-theme=solarized-dark],html[data-ui-theme=nord]{--ui-accent:color-mix(in srgb,rgb(var(--c-god)) 57%,var(--ui-ink))}
+html[data-paradise]{--ui-metal:color-mix(in srgb,rgb(var(--realm-metal)) 75%,var(--ui-ink))}
+html .game-shell .game-mast.world-mast>div>button{position:relative}
+html .game-shell .game-mast.world-mast>div>button::after,
+html .turn-tools :is(.prelude-trigger,.turn-buttons>button[aria-expanded])::after{
+ content:"";position:absolute;pointer-events:none;inset:auto 18% 0;height:1px;opacity:0;transform:scaleX(.1);
+ background:linear-gradient(90deg,transparent,var(--ui-metal) 27% 73%,transparent)
+}
+html .game-shell .game-mast.world-mast>div>button:is(:focus-visible,[aria-expanded=true])::after,
+html .turn-tools :is(.prelude-trigger,.turn-buttons>button)[aria-expanded=true]::after{opacity:1;transform:none}
+.game-mast kbd{outline:1px solid color-mix(in srgb,var(--ui-muted) 38%,transparent);outline-offset:3px;border-radius:1px}
+.game-mast .game-clock .realm-caret{color:var(--ui-trim)}
+html:has(.realm-picker[open]) .game-clock .realm-caret{rotate:180deg}
+html .gn-menu .gn-title{color:var(--ui-ink)}
+html .gn-menu .gn-title svg{color:var(--ui-metal)}
+html .gn-menu .gn-jump{color:var(--ui-accent);box-shadow:inset 0 0 0 1px rgb(var(--c-god)/.21);border-radius:var(--realm-radius,5px)}
+html .gn-menu .gn-heading{color:var(--ui-trim)}
+html .gn-heading .gn-rule{position:relative;opacity:.93}
+html .gn-heading .gn-rule::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--ui-trim),transparent);opacity:.54;transform-origin:left}
+html .gn-heading .gn-rule::after{content:"";position:absolute;pointer-events:none;width:5px;height:5px;right:2px;top:-2px;rotate:45deg;box-shadow:inset 0 0 0 1px currentColor;color:var(--ui-trim);opacity:.65}
+html .gn-heading[aria-expanded=false] .gn-rule::before{transform:scaleX(.07);opacity:.22}
+html .gn-heading[aria-expanded=false] .gn-rule::after{background-color:currentColor;opacity:1}
+html .gn-menu .gn-heading[aria-expanded=false]{color:var(--ui-muted)}
+html .gn-menu .gn-count{font-family:"Segoe UI",sans-serif;color:var(--ui-muted);font-variant-numeric:tabular-nums}
+html .gn-heading>svg{color:var(--ui-muted)}
+html .gn-menu .gn-grid .gn-item{color:var(--ui-ink)}
+html .gn-menu .gn-grid .gn-item .nav-ico{color:color-mix(in srgb,var(--ui-metal) 68%,var(--ui-muted));stroke-width:1.65}
+html .gn-menu .gn-item:before,html:root [data-sheet=CommandPalette] [data-cur]::before{
+ content:"";pointer-events:none;position:absolute;top:calc(50% - 9px);left:0;height:18px;width:3px;
+ background-color:var(--ui-metal);clip-path:polygon(0 0,100% 17%,100% 83%,0 100%);opacity:0;transform:scaleY(.18)
+}
+html .gn-menu .gn-section .gn-item:is(:focus-visible,:active),html:root [data-sheet=CommandPalette] button[data-cur="1"]{
+ background-color:rgb(var(--c-god)/.105);box-shadow:inset 0 1px rgb(var(--c-god)/.08),inset 0 -1px rgb(var(--c-god)/.08)
+}
+html .gn-menu .gn-item:is(:focus-visible,:active)::before,html:root [data-sheet=CommandPalette] [data-cur="1"]::before{opacity:1;transform:none}
+html .gn-menu .gn-section .gn-item:is(:focus-visible,:active) :is(.gn-label,.nav-ico){color:var(--ui-accent)}
+/* 输入区的主线只在文本获得焦点时显现。禁用、拖放与停止各自保留含义。 */
+html .game-shell .action-composer{position:relative}
+html .game-shell .action-composer:has(>textarea:focus){border-color:color-mix(in srgb,var(--ui-accent) 68%,rgb(var(--c-edge)));box-shadow:inset 0 -1px rgb(var(--c-god)/.19)}
+html .game-shell .action-composer::after{
+ content:"";position:absolute;left:11px;right:11px;bottom:-1px;height:1px;pointer-events:none;transform:scaleX(0);opacity:0;
+ background:linear-gradient(90deg,transparent 0%,var(--ui-metal) 12%,var(--ui-trim) 52%,var(--ui-metal) 88%,transparent);transform-origin:6% 50%
+}
+html .game-shell .action-composer:has(>textarea:focus)::after{height:2px;transform:none;opacity:.96}
+html .game-shell .action-composer.is-dragging{border-style:dashed;border-color:var(--ui-trim);box-shadow:inset 0 0 0 2px rgb(var(--c-gold)/.12)}
+html .action-composer>textarea{caret-color:var(--ui-accent)}
+html .action-composer>textarea::placeholder{color:var(--ui-muted);opacity:.88}
+html .action-composer>button:not([data-action],[aria-pressed=true]){color:var(--ui-muted)}
+html .game-shell .action-composer>button[data-action=send]{position:relative}
+html .game-shell .action-composer>button[data-action=send]:disabled:not(:has(.animate-spin)){
+ color:var(--ui-muted);background-color:rgb(var(--c-ink)/.045);border-color:rgb(var(--c-ink)/.17);opacity:1
+}
+html .game-shell .action-composer>button[data-action=send]:enabled{
+ color:rgb(var(--c-void));border-color:transparent;box-shadow:inset 0 1px rgb(255 255 255/.25),inset 0 -1px rgb(0 0 0/.22);
+ background-color:color-mix(in srgb,rgb(var(--c-god)) 88%,var(--ui-ink))
+}
+html[data-ui-light="1"] .game-shell .action-composer>button[data-action=send]:enabled{background-color:var(--ui-accent)}
+html .game-shell .action-composer>button[data-action=send]:enabled::before{
+ content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;
+ background:linear-gradient(120deg,white,transparent 51%);opacity:.15
+}
+html .game-shell .action-composer>button[data-action=send]:enabled:focus-visible{outline:1px solid currentColor;outline-offset:-3px}
+html .turn-tools :is(.prelude-trigger,.turn-buttons>button[aria-expanded]){position:relative}
+html .turn-tools :is(.prelude-trigger,.turn-buttons>button)[aria-expanded=true]{color:var(--ui-accent);background-color:var(--ui-faint)}
+html .prelude-editor textarea{border-color:rgb(var(--c-ink)/.21);color:var(--ui-ink)}
+html .prelude-editor textarea:focus{border-color:var(--ui-line);box-shadow:inset 2px 0 var(--ui-metal)}
+html .prelude-editor textarea::placeholder,html .game-pages [aria-label="对话历史"] input::placeholder{color:var(--ui-muted)}
+html .game-pages [aria-label="对话历史"] input:focus{border-color:var(--ui-line);box-shadow:inset 0 -1px var(--ui-accent)}
+html .game-shell .shelf-popover{border-color:var(--ui-line)}
+html .game-shell .shelf-popover :is(input,select):focus-visible{outline-color:var(--ui-accent)}
+html .quick-shelf>button[aria-expanded=true],html .turn-strip>button[aria-expanded=true]{color:var(--ui-accent)}
+
+/* 面板共用的标题、关闭和键盘焦点。保留各自的底图与品级专属表现。 */
+html :is([data-sheet-veil]>[data-sheet]:not([data-item-grade]),.sv-panel,.gen-dialog,.realm-picker,.pref-finder,.sv-diag>div,dialog[aria-describedby$="-scope"]){
+ border-color:var(--ui-line)
+}
+html :is(.gn-head,[data-sheet=CommandPalette]>[data-sheet-head],.sv-panel>.sv-top,.realm-picker header,.gen-frame>header,.pc-heading:not(.sticky)){
+ position:relative
+}
+html :is(.gn-head,[data-sheet=CommandPalette]>[data-sheet-head],.sv-panel>.sv-top,.realm-picker header,.gen-frame>header,.pc-heading:not(.sticky))::after{
+ content:"";position:absolute;pointer-events:none;left:0;bottom:-1px;width:min(75%,25rem);height:1px;
+ background:linear-gradient(90deg,transparent 1%,var(--ui-metal) 10%,var(--ui-metal) 14%,transparent 73%);
+ opacity:.69;transform-origin:10% center
+}
+html :is([data-sheet],.sv-panel,.gen-dialog,.realm-picker,.pref-frame,.pref-finder,.sv-diag,[role=dialog],dialog[aria-describedby$="-scope"]) :is(button,summary,[role=tab]):focus-visible{
+ outline:2px solid var(--ui-accent);outline-offset:-3px
+}
+html :is(.sv-panel,.gen-dialog,.realm-picker,.pref-finder,.sv-diag,[data-sheet],dialog[aria-describedby$="-scope"]) :is(input[type=search],textarea):focus-visible{outline-color:var(--ui-accent)}
+html :is([data-sheet] [data-sheet-close],.realm-picker header>button,.pc-heading [data-sheet-close]){
+ color:var(--ui-muted);border-color:rgb(var(--c-ink)/.25);box-shadow:inset 0 0 0 2px rgb(var(--c-void)/.12)
+}
+html:root [data-sheet=CommandPalette] .fine-glyph>svg{width:17px;height:17px;stroke-width:1.68;color:var(--ui-muted)}
+html:root [data-sheet=CommandPalette] [data-sheet-head] .fine-glyph>svg{
+ color:var(--ui-metal);width:19px;height:19px
+}
+html:root [data-sheet=CommandPalette] [data-sheet-head] input{color:var(--ui-ink);caret-color:var(--ui-accent)}
+html:root [data-sheet=CommandPalette] [data-sheet-head] input::placeholder{color:var(--ui-muted);opacity:1}
+html:root [data-sheet=CommandPalette] [data-sheet-head] input:focus-visible{outline:0;box-shadow:inset 0 -1px var(--ui-metal)}
+html:root [data-sheet=CommandPalette] [data-cur]{position:relative;color:var(--ui-muted)}
+html:root [data-sheet=CommandPalette] button[data-cur="1"]{
+ color:var(--ui-ink);background-image:linear-gradient(95deg,rgb(var(--c-god)/.085),transparent 64%)
+}
+html:root [data-sheet=CommandPalette] button[data-cur="1"]>span:first-child{opacity:1}
+html:root [data-sheet=CommandPalette] button[data-cur="1"] .fine-glyph>svg{color:var(--ui-accent)}
+html:root [data-sheet=CommandPalette] [data-cur]::after{
+ content:"";pointer-events:none;position:absolute;top:calc(50% - 3px);right:21px;width:6px;height:6px;
+ border-right:1px solid;border-top:1px solid;rotate:45deg;color:var(--ui-accent);translate:-4px;opacity:0
+}
+html:root [data-sheet=CommandPalette] [data-cur="1"]:not(:has(>span:nth-child(3)))::after{opacity:1;translate:0}
+html:root [data-sheet=CommandPalette]>div:last-child,html:root [data-sheet=CommandPalette]>div:nth-child(2)>div{color:var(--ui-muted);font-variant-numeric:tabular-nums}
+html:root [data-sheet=CommandPalette]>div:last-child span:last-child{color:var(--ui-trim)}
+html:root .realm-picker [aria-pressed=true]{box-shadow:inset 0 -2px currentColor,inset 0 0 0 2px rgb(0 0 0/.18)}
+html .realm-picker [aria-pressed=true]::after{box-shadow:0 0 0 2px rgb(var(--c-void)/.9),0 0 0 3px currentColor;background:currentColor}
+html .realm-picker .realm-modes button[aria-pressed=true]{color:var(--ui-accent)}
+html .realm-picker h3{color:var(--ui-trim)}
+html .realm-picker .realm-modes small,html .realm-picker p{color:var(--ui-muted)}
+html .realm-picker .realm-designs small{color:#fffaec;text-shadow:0 1px 3px #000,0 0 5px #000}
+html :is(.sv-panel .sv-sidebar nav,.gen-list,.gen-filters,.pc-tabs,.atlas-tabs,.pref-nav,.nr-pages,.sm-tabs,.aps-tabs,.path-tabs,.nd-tabs) :is(button[aria-pressed=true],button[aria-current=page]){
+ color:var(--ui-accent);border-color:var(--ui-line)
+}
+html :is(.sv-panel .sv-sidebar nav,.gen-list) button[aria-pressed=true],
+html .pref-nav button[aria-current=page] {box-shadow:inset 2px 0 var(--ui-metal)}
+html :is(.gen-filters,.pc-tabs,.atlas-tabs,.nr-pages,.sm-tabs,.aps-tabs,.path-tabs,.nd-tabs) button[aria-pressed=true]{
+ box-shadow:inset 0 -2px var(--ui-metal)
+}
+html .sv-shell .sv-search:focus-within,html .gen-filters input:focus-visible{border-color:var(--ui-accent);box-shadow:inset 0 -1px var(--ui-metal)}
+html .sv-shell .sv-bar h3 small{font-variant-numeric:tabular-nums;color:var(--ui-trim)}
+html .sv-panel .sv-top>i{color:var(--ui-metal)}
+html .sv-panel :is(.sv-btn,.sv-search),html .gen-dialog input{border-color:var(--ui-line)}
+html .sv-panel .sv-btn.sv-primary{border-color:transparent}
+html .gen-frame .gen-filters button[aria-pressed=false],html .sv-sidebar nav button[aria-pressed=false]{color:var(--ui-muted)}
+html .pref-finder #pref-matches [role=option][aria-selected=true]{box-shadow:inset 2px 0 var(--ui-metal)}
+html dialog[aria-describedby$="-scope"]{border-radius:var(--realm-radius,12px);color:var(--ui-ink);border-color:var(--ui-line)}
+html dialog[aria-describedby$="-scope"] h2{position:relative;color:var(--ui-ink);font-family:var(--realm-type,var(--app-font))}
+html dialog[aria-describedby$="-scope"] h2::after{
+ content:"";position:absolute;top:calc(50% - 6px);right:-16px;height:12px;width:12px;
+ transform:rotate(45deg);border:1px solid currentColor;box-shadow:inset 0 0 0 3px rgb(var(--c-panel));background-color:currentColor;
+ color:var(--ui-trim);opacity:.86;pointer-events:none
+}
+html dialog[aria-describedby$="-scope"]>h2::after{color:var(--ui-red)}
+html dialog[aria-describedby$="-scope"]>h2::before{
+ content:"";position:absolute;bottom:-6px;left:0;right:0;height:1px;pointer-events:none;
+ background:linear-gradient(90deg,var(--ui-red),rgb(var(--c-ink)/.13) 52%,transparent 98%);opacity:.72
+}
+html dialog[aria-describedby$="-scope"] [id$="-scope"] strong{color:var(--ui-trim);font-variant-numeric:tabular-nums}
+html dialog[aria-describedby$="-scope"] .text-dim{color:var(--ui-muted)}
+html dialog[aria-describedby$="-scope"]>div:last-child>button{border-radius:var(--realm-radius,6px)}
+html dialog[aria-describedby$="-scope"]>div:last-child>button:first-child{
+ color:var(--ui-ink);border-color:rgb(var(--c-ink)/.32);background-color:rgb(var(--c-ink)/.06)
+}
+html dialog[aria-describedby$="-scope"]>div:last-child>button:first-child:focus-visible{outline:1px solid var(--ui-ink);outline-offset:-4px}
+html dialog[aria-describedby$="-scope"]>div:last-child>button:last-child{color:var(--ui-trim);border-color:rgb(var(--c-gold)/.48);background-color:rgb(var(--c-gold)/.07)}
+html dialog[aria-describedby$="-scope"]:has(>h2)>div:last-child>button:last-child{color:var(--ui-red);border-color:rgb(var(--c-blood)/.56);background-color:rgb(var(--c-blood)/.075)}
+@media(hover:hover){
+ html .game-shell .game-mast.world-mast>div>button:hover::after{transform:none;opacity:1}
+ html .gn-menu .gn-section .gn-item:hover{box-shadow:inset 0 1px rgb(var(--c-god)/.07),inset 0 -1px rgb(var(--c-god)/.07);background-color:rgb(var(--c-god)/.12)}
+ html .gn-menu .gn-section .gn-item:hover::before{opacity:1;transform:none}
+ html .gn-menu .gn-section .gn-item:hover .nav-ico{color:var(--ui-accent)}
+ html .gn-menu .gn-section .gn-item:hover .gn-label{color:var(--ui-ink)}
+ html .gn-heading:hover .gn-rule::before{opacity:1}
+ html .gn-heading:hover .gn-rule::after{background-color:currentColor}
+ html .action-composer>button:enabled:not([data-action],[aria-pressed=true]):hover,
+ html :is(.sv-sidebar nav,.gen-filters,.pc-tabs,.atlas-tabs,.pref-nav) button:enabled:hover{color:var(--ui-accent);background-color:var(--ui-faint)}
+ html .game-shell :is(.turn-tools,.turn-preview) button:not([data-stop-updates],:disabled):hover{color:var(--ui-accent)}
+ html .game-shell .turn-tools button[aria-label=清空对话]:enabled:hover{color:var(--ui-red);background-color:rgb(var(--c-blood)/.09)}
+ html :is([data-sheet] [data-sheet-close],.realm-picker header>button,.pc-heading [data-sheet-close]):enabled:hover{color:var(--ui-accent);border-color:var(--ui-accent)}
+ html dialog[aria-describedby$="-scope"]>div:last-child>button:enabled:hover{box-shadow:inset 0 0 0 1px currentColor}
+}
+
+@keyframes ui-title-line { from {opacity:0;transform:scaleX(.12)} to {opacity:.69;transform:none} }
+@keyframes ui-sheet-in { from {opacity:.35;translate:0 6px} to{opacity:1;translate:0} }
+@keyframes ui-face-in { from {opacity:.5;translate:0 3px} to{opacity:1;translate:0} }
+@keyframes ui-turn { from {opacity:.55;rotate:-10deg;scale:.88} to{opacity:1;rotate:0deg;scale:1} }
+@keyframes ui-stamp { from {scale:.5;opacity:0} 72%{scale:1.12;opacity:1} to{scale:1;opacity:1} }
+@keyframes ui-veil-in {from{opacity:.5}to{opacity:1}}
+@media(prefers-reduced-motion:no-preference) {
+ html :is(.game-mast>div>button,.turn-tools .prelude-trigger,.turn-buttons>button[aria-expanded],.action-composer)::after,
+ html .gn-heading .gn-rule::before,html .gn-heading .gn-rule::after,
+ html .gn-menu .gn-item::before,html:root [data-sheet=CommandPalette] [data-cur]::before,
+ html:root [data-sheet=CommandPalette] [data-cur]::after{
+ transition:opacity .14s,transform .19s var(--ui-press),translate .17s var(--ui-press),background-color .15s
+ }
+ html .game-shell .action-composer::after{transition:opacity .14s,transform .24s var(--ui-press)}
+ html .game-mast .realm-caret{transition:rotate .18s var(--ui-press)}
+ html :is(.gn-jump,.gn-title svg,.prelude-editor textarea,.realm-picker button,.sv-panel .sv-btn,.gen-frame button,.sv-panel nav button,.pc-tabs button,.atlas-tabs button,.pref-nav button,[data-sheet-close],.sv-search,.gen-filters input,.pref-search,.realm-picker [aria-pressed],dialog[aria-describedby$="-scope"] button){
+ transition:color .14s,background-color .14s,border-color .16s,box-shadow .15s,opacity .12s,scale .125s var(--ui-press)
+ }
+ html .action-composer>button>svg{transition:color .14s, transform .2s var(--feedback-ease)}
+ html :is(.gn-jump,.realm-picker button,.sv-panel .sv-btn,.gen-frame button,.sv-panel nav button,.pc-tabs button,.atlas-tabs button,.pref-nav button,[data-sheet-close],dialog[aria-describedby$="-scope"] button):enabled:active{scale:.974}
+ html :is(.realm-picker[open],.sv-shell[open],.sv-diag[open],.gen-dialog[open],.pref-finder[open],dialog[open][aria-describedby$="-scope"])::backdrop{animation:ui-veil-in .14s ease-out}
+ html :is(.realm-picker[open],.sv-shell[open]>.sv-panel,.sv-diag[open]>div,.gen-dialog[open],.pref-finder[open],dialog[open][aria-describedby$="-scope"],[data-sheet-veil]>[data-sheet=CommandPalette]){
+ animation:ui-sheet-in .195s var(--ui-press)
+ }
+ html :is(.realm-picker[open] header,.sv-shell[open] .sv-top,.gen-dialog[open] .gen-frame>header,.gn-head,[data-sheet=CommandPalette]>[data-sheet-head],.pc-heading:not(.sticky))::after{
+ animation:ui-title-line .32s var(--ui-press)
+ }
+ html :is(.prelude-editor,.turn-buttons>button[aria-expanded=true]+.turn-commands,.gen-dialog[open] .gen-filters,
+ [data-sheet-veil]>[data-sheet]:not([data-sheet=CommandPalette],[data-sheet=Equipment],[data-sheet=ItemDetail],[data-sheet=Character])>[data-sheet-head] :is(h2,.pc-mark),
+ [data-sheet=CommandPalette] [data-cur="1"] .fine-glyph>svg){
+ animation:ui-face-in .17s var(--ui-press)
+ }
+ html .realm-picker[open] [aria-pressed=true]::after,
+ html dialog[open][aria-describedby$="-scope"] h2::after {animation:ui-stamp .28s var(--ui-press)}
+ html .game-mast [aria-expanded=true]>svg,
+ html .action-composer>button[data-action=send]:enabled>svg{animation:ui-turn .23s var(--ui-press)}
+ html:root [data-sheet=CommandPalette] .fine-glyph>svg{transition:color .14s}
+}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){
+ html .realm-picker [data-skin] svg{transition:scale .22s var(--ui-press)}
+ html .realm-picker [data-skin]:hover svg{scale:1.065}
+ html .shelf-popover [data-open-detail]:hover{box-shadow:inset 2px 0 var(--ui-accent)}
+}
+
+/* 手动重算、生成记录与确认 */
+html:root .pc-recompute .fine-glyph>svg{width:17px;height:17px;stroke-width:1.7;color:var(--ui-accent)}
+html:root .pc-recompute button[data-recompute=all] :is(.fine-glyph>svg,span){color:var(--ui-trim)}
+html:root .pc-recompute button[data-recompute=all]{border-color:rgb(var(--c-gold)/.42);box-shadow:inset 2px 0 var(--ui-trim)}
+html:root .pc-recompute button[data-recompute=all]>span:last-child{border-color:rgb(var(--c-gold)/.42)}
+html:root .pc-recompute button[data-recompute]:not([data-recompute=all])>span:last-child>span[class*="text-dim"],
+html:root .pc-recompute [data-sheet-title]+div,html .gen-frame :is(.gen-meta,.gen-list small){color:var(--ui-muted)}
+html:root .pc-recompute [data-sheet-head]>button:not([data-sheet-close]){color:var(--ui-accent)}
+html :is(.sv-panel .sv-x,.gen-frame header button[aria-label="关闭生成记录"]){color:var(--ui-muted);box-shadow:inset 0 0 0 1px rgb(var(--c-ink)/.19);border-radius:var(--realm-radius,6px)}
+html .gen-dialog .gen-meta,html .gen-dialog .gen-list small,html .gen-filters button{font-variant-numeric:tabular-nums}
+html .gen-dialog .gen-list button[aria-pressed=true] strong{color:var(--ui-accent)}
+html .gen-frame .gen-caption h3{color:var(--ui-trim)}
+html .gen-frame .gen-detail pre{border-color:rgb(var(--c-ink)/.18)}
+html .gen-frame .gen-filters input::placeholder{color:var(--ui-muted)}
+html [data-sheet=ManualEvolution][role=dialog] input:focus-visible,html [data-sheet=ManualEvolution][role=dialog] textarea:focus-visible{outline:1px solid var(--ui-accent);outline-offset:1px}
+html [data-sheet=ManualEvolution][role=dialog] button:last-child{color:var(--ui-accent)}
+html[data-paradise] [data-sheet=CommandPalette] [data-sheet-head] input:focus-visible{outline:0;box-shadow:inset 0 -1px var(--ui-metal)}
+html:root [data-sheet=CommandPalette] input::placeholder{font-family:var(--app-font);font-size:13px}
+html .action-composer>textarea:focus::placeholder{opacity:.72}
+@media(hover:hover){
+ html:root .pc-recompute button[data-recompute]:enabled:hover{color:var(--ui-accent);box-shadow:inset 2px 0 var(--ui-metal)}
+ html :is(.sv-panel .sv-x,.gen-frame header button[aria-label="关闭生成记录"]):hover{color:var(--ui-accent);box-shadow:inset 0 0 0 1px var(--ui-metal)}
+}
+@media(prefers-reduced-motion:no-preference){
+ html:root .pc-recompute button[data-recompute],html [data-sheet=ManualEvolution][role=dialog] button,html .sv-panel .sv-x{transition:color .14s,box-shadow .15s,border-color .15s,background-color .15s,scale .12s var(--ui-press)}
+ html:root .pc-recompute button[data-recompute]:enabled:active,html [data-sheet=ManualEvolution][role=dialog] button:enabled:active{scale:.99}
+ html:root .pc-recompute,html [data-sheet=ManualEvolution][role=dialog]{animation:ui-sheet-in .185s var(--ui-press)}
+ html:root .pc-recompute [data-sheet-head] .pc-mark{animation:ui-turn .215s var(--ui-press)}
+}

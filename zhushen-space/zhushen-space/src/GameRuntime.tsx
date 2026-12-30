@@ -13,6 +13,7 @@ import './components/InteractionFeedback.css';
 import './components/ReadingFeedback.css';
 import './components/NarrativeRecords.css';
 import './components/InterfaceDetails.css';
+import './components/ControlFeedback.css';
 import { attachInterfaceFeedback } from './components/interfaceFeedback';
 
 export default function GameRuntime({ initialAction }: { initialAction?: RuntimeAction }) {

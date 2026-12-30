@@ -138,6 +138,40 @@ export function attachInterfaceFeedback() {
     })
   }
 
+
+  // 只跟随操作后的选中状态。任务与 NPC 内容已有专门的入场动画。
+  const tabGroup = '.sv-sidebar nav,.gen-filters,.gen-list,.atlas-tabs,.pref-nav,.sm-tabs,.pc-tabs,.nr-pages,.nd-tabs,.aps-tabs,.path-tabs'
+  const selected = '[aria-pressed=true],[aria-selected=true],[aria-current=page]'
+  onClick(target => {
+    const button = target.closest('button:enabled')
+    if (!button) return
+    if (button.matches('.action-composer > button')) {
+      const icon = button.querySelector('svg')
+      if (button.getAttribute('data-action') === 'send') {
+        play(icon, [{translate:'0 0'}, {translate:'3px -3px', opacity:.1, offset:.42},
+          {translate:'-3px 3px', opacity:0, offset:.43}, {translate:'0 0', opacity:1}], 245)
+      } else if (button.ariaLabel === '随机邂逅') {
+        play(icon, [{rotate:'-22deg'}, {rotate:'16deg', offset:.5}, {rotate:'0deg'}], 260)
+      } else if (button.ariaLabel === '推进剧情') {
+        play(icon, [{translate:'0 0'}, {translate:'2px 0', offset:.55}, {translate:'0 0'}], 180)
+      }
+      return
+    }
+    const group = button.closest(tabGroup)
+    if (!group || button.matches(selected)) return
+    after('control-tab', () => {
+      if (!button.isConnected || !button.matches(selected)) return
+      play(button.querySelector('svg'), [{scale:'.85', opacity:.66}, {scale:'1.06', offset:.65}, {scale:'1', opacity:1}], 215)
+      if (group.matches('.sv-sidebar nav')) {
+        reveal(group.closest('.sv-panel')?.querySelector('.sv-bar h3,.sv-scroll h3'), 0, 3, 180)
+      } else if (group.matches('.gen-list,.gen-filters')) {
+        reveal(group.closest('.gen-frame')?.querySelector('.gen-name,.gen-none'), 0, 3, 180)
+      } else if (group.matches('.pc-tabs')) {
+        reveal(group.nextElementSibling?.firstElementChild, 0, 3, 180)
+      }
+    })
+  })
+
   // 任务
   {
     const panel='.atlas-misc'
