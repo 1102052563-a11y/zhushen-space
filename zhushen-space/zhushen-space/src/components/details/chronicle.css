@@ -1,0 +1,104 @@
+/* 档案。直接引用已有墨色与金属色；不覆盖背景或改动文字度量。 */
+html :is(.sm-dialog,.wc-shell,.atlas-worldRecord,.atlas-worldLib,.atlas-wiki){
+  --arc-rule:color-mix(in srgb,var(--ui-metal) 26%,rgb(var(--c-edge)));
+  --arc-fine:color-mix(in srgb,var(--ui-metal) 13%,rgb(var(--c-edge)));
+  --arc-mark:color-mix(in srgb,var(--ui-metal) 58%,var(--ui-ink));
+  --arc-wash:color-mix(in srgb,var(--ui-accent) 8%,transparent);
+  --arc-shadow:inset 0 1px rgb(var(--c-ink)/.045);
+}
+html :is(.sm-dialog,.wc-shell,.atlas-worldRecord,.atlas-worldLib,.atlas-wiki) :is(button,summary):focus-visible{
+  outline:2px solid var(--ui-metal);outline-offset:-3px
+}
+html .sm-dialog .sm-head h2 svg,html .sm-dialog .sm-overview h3 b,html .sm-dialog .sm-name .sm-parent{color:var(--ui-trim)}
+html .sm-dialog :is(.sm-meta,.sm-progress small,.sm-name .sm-meta,.sm-number,.sm-tabs button span),
+html .wc-shell :is(.wc-tag,nav small),html .atlas-worldRecord .font-mono{font-variant-numeric:tabular-nums}
+html .sm-dialog :is(.sm-card,.sm-list),html .wc-shell :is(.wc-card,.wc-visit),html .atlas-worldLib .atlas-library button{
+  border-color:var(--arc-fine);box-shadow:var(--arc-shadow)
+}
+html .sm-dialog .sm-overview,html .sm-dialog .sm-thread-options[open]{border-color:var(--arc-rule)}
+html .sm-dialog :is(.sm-overview,.sm-tabs button,.sm-title,.sm-thread,.sm-detail),
+html .wc-shell nav button,html .atlas-worldRecord .atlas-records button{position:relative}
+html .sm-dialog .sm-overview::before,html .sm-dialog .sm-tabs button[aria-pressed=true]::after,
+html .sm-dialog .sm-thread::after,html .sm-dialog .sm-detail::before,html .atlas-worldRecord .atlas-records [aria-current=true]::after{
+  content:"";position:absolute;pointer-events:none
+}
+html .sm-dialog .sm-overview::before{
+  left:18px;top:-1px;width:42%;height:1px;transform-origin:left;
+  background:linear-gradient(90deg,var(--ui-metal) 0 14px,transparent 14px 18px,var(--ui-metal) 18px 20px,transparent 20px 24px,var(--arc-rule) 24px,transparent)
+}
+html .sm-dialog .sm-tabs button[aria-pressed=true]{border-bottom-color:transparent;color:var(--ui-accent)}
+html .sm-dialog .sm-tabs button[aria-pressed=true]::after{
+  left:2%;bottom:-2px;width:96%;height:2px;background:linear-gradient(90deg,transparent,var(--ui-metal) 14% 86%,transparent)
+}
+html .sm-dialog .sm-tabs button span,html .sm-dialog .sm-state{color:var(--ui-muted);border-color:var(--arc-rule)}
+html .sm-dialog .sm-tabs button[aria-pressed=true] span,html .sm-dialog .sm-state[data-state=active]{color:var(--ui-accent);background-color:var(--arc-wash)}
+html .sm-dialog .sm-state:is([data-state=open],[data-state=uncertain]){color:var(--ui-trim)}
+html .sm-dialog :is(.sm-meta,.sm-card p:not(.sm-warning),.sm-progress small,.sm-search){color:var(--ui-muted)}
+html .sm-dialog .sm-progress{--bar:var(--ui-accent)}
+html .sm-dialog .sm-progress+.sm-progress{--bar:var(--ui-trim)}
+html .sm-dialog .sm-title[aria-expanded=true] .sm-name strong,html .sm-dialog .sm-thread .sm-number{color:var(--arc-mark)}
+html .sm-dialog .sm-title[aria-expanded=true] svg,html .sm-dialog .sm-ref,html .sm-dialog .sm-more[open]>summary{color:var(--ui-accent)}
+html .sm-dialog .sm-ref{text-decoration-color:var(--arc-rule)}
+html .sm-dialog .sm-record+.sm-record{border-top-color:var(--arc-fine)}
+html .sm-dialog .sm-detail::before{
+  left:5px;top:3px;bottom:16px;width:1px;transform-origin:top;
+  background:linear-gradient(var(--ui-metal),var(--arc-rule) 45%,transparent)
+}
+html .sm-dialog .sm-thread::after{height:45%;width:2px;top:16px;left:-1px;background:linear-gradient(var(--ui-muted),transparent)}
+html .sm-dialog .sm-thread:has([data-state=active])::after{background:linear-gradient(var(--ui-accent),transparent)}
+html .sm-dialog .sm-thread:has([data-state=open])::after{background:linear-gradient(var(--ui-trim),transparent)}
+html .sm-dialog .sm-thread:has([data-state=active]){border-color:var(--arc-rule)}
+html .sm-dialog .sm-btn:enabled:not(.sm-primary){color:var(--ui-ink);border-color:var(--arc-rule)}
+html .sm-dialog .sm-primary:enabled,html .wc-shell .wc-main,html .atlas-worldLib [aria-pressed=true]{
+  color:var(--ui-accent);border-color:var(--ui-line);box-shadow:inset 0 -1px var(--arc-rule)
+}
+html .sm-dialog .sm-search:focus-within,html .sm-dialog :is(.sm-editor,.sm-choice,.sm-field input,.sm-field textarea):focus,
+html .wc-shell :is(input,textarea,select):focus,html .atlas-worldLib :is(input,textarea):focus{
+  border-color:var(--ui-metal);box-shadow:0 0 0 2px var(--arc-wash)
+}
+html .sm-dialog .sm-search:focus-within svg,html .wc-shell .wc-find:focus-within svg{color:var(--ui-accent)}
+/* 百科与世界志。保留窄屏目录底边、时间线节点和原书封。 */
+html .wc-shell nav button[aria-pressed=true],html .atlas-worldRecord .atlas-records [aria-current=true] .font-medium,
+html .wc-shell :is(.wc-hero small,.wc-detail>small,.wc-tag,.wc-card em){color:var(--ui-accent)}
+html .wc-shell nav button[aria-pressed=true] small,html .wc-shell .wc-detail h2,html .atlas-worldRecord .atlas-spot h2{color:var(--arc-mark)}
+html .wc-shell .wc-card:not([data-current=true])>span,html .atlas-worldLib .atlas-library button>div+div,
+html .atlas-wiki .atlas-wiki-book .text-dim{color:var(--ui-muted)}
+html .wc-shell .wc-timeline .wc-card[data-current=true]{border-color:var(--ui-line)}
+html .wc-shell .wc-timeline [data-current=true]::before{box-shadow:0 0 0 4px var(--arc-wash);background-color:var(--ui-metal)}
+html .atlas-worldRecord .atlas-records [aria-current=true]::after{
+  width:62%;height:1px;bottom:0;left:0;transform-origin:left;
+  background:linear-gradient(90deg,var(--ui-metal),transparent)
+}
+html .atlas-worldRecord .atlas-reader details[open]{border-color:var(--arc-rule)}
+html .atlas-worldRecord .atlas-reader details[open]>summary,html .atlas-worldLib .atlas-library button::after{color:var(--ui-accent)}
+html .atlas-worldLib .atlas-library button::after{border-color:currentColor;opacity:.76}
+html .atlas-wiki .atlas-wiki-book{border-color:var(--arc-rule);box-shadow:inset 2px 0 var(--arc-rule)}
+html .atlas-wiki .atlas-wiki-book::after{color:var(--ui-metal);pointer-events:none}
+html .atlas-wiki .atlas-wiki-book>div:last-child{color:var(--ui-accent)!important;opacity:1}
+@media (hover:hover) and (pointer:fine){
+ html .sm-dialog :is(.sm-btn,.sm-title,.sm-tabs button,.sm-ref):enabled:hover,html .wc-shell :is(.wc-book,.wc-card,.wc-visit):enabled:hover,
+ html .atlas-worldLib .atlas-library button:hover,html .atlas-worldRecord .atlas-records button:hover,html .atlas-wiki .atlas-wiki-book:hover{
+   border-color:var(--ui-line);box-shadow:inset 0 0 0 1px var(--arc-rule);color:var(--ui-accent)
+ }
+ html .atlas-worldLib .atlas-library button:hover::after,html .atlas-wiki .atlas-wiki-book:hover::after{opacity:1}
+ html .sm-dialog .sm-ref:hover{text-decoration-color:currentColor}
+}
+@keyframes archive-trace{from{scale:.12 1;opacity:.25}}
+@keyframes archive-margin{from{scale:1 .15;opacity:.17}}
+@keyframes archive-page{from{translate:0 3px;opacity:.52}}
+@media(prefers-reduced-motion:no-preference){
+ html :is(.sm-dialog,.wc-shell,.atlas-worldRecord,.atlas-worldLib,.atlas-wiki) :is(button,summary,select,textarea,.sm-search,.wc-find svg,.atlas-catalog-filter input),
+ html .atlas-worldLib .atlas-library button::after,html .atlas-wiki .atlas-wiki-book::after,html .sm-dialog .sm-title svg{
+   transition:color .14s,opacity .16s,background-color .17s,border-color .17s,box-shadow .17s,transform .2s var(--ui-press),translate .18s var(--ui-press),scale .12s var(--ui-press)
+ }
+ html :is(.sm-dialog,.wc-shell,.atlas-worldRecord,.atlas-worldLib,.atlas-wiki) button:enabled:active{scale:.984}
+ html .sm-dialog .sm-tabs button[aria-pressed=true]::after,html .sm-dialog .sm-overview::before,
+ html .atlas-worldRecord .atlas-records [aria-current=true]::after{animation:archive-trace .23s var(--ui-press)}
+ html .sm-dialog .sm-detail::before{animation:archive-margin .24s var(--ui-press)}
+ html .sm-dialog :is(.sm-detail,.sm-thread-new,.sm-confirm,.sm-source),html .wc-shell :is(.wc-write,.wc-detail,.wc-research,.wc-shelf),
+ html .atlas-worldLib .atlas-reader,html .atlas-worldRecord details[open]>dl{animation:archive-page .19s var(--ui-press)}
+}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+ html .atlas-worldLib .atlas-library button:hover::after{translate:2px 0}
+ html .atlas-wiki .atlas-wiki-book:hover::after{translate:-3px 0}
+}

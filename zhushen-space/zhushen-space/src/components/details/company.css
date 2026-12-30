@@ -1,0 +1,102 @@
+/* 伙伴与世界组织。用所在主题的金属、正文和状态色，不重绘原场景和头像。 */
+html :is(.atlas-party,.atlas-friends,.atlas-team,.atlas-faction,.atlas-territory,.atlas-cosmos,.atlas-channel,.atlas-mp,.atlas-produce,.atlas-assist,.rg-modal,.nd-cultivate,[data-sheet=Training],[data-sheet=Dispatch],[data-sheet=ChatRoom]) {
+  --co-edge:color-mix(in srgb,var(--ui-metal) 26%,rgb(var(--c-edge)));
+  --co-rule:color-mix(in srgb,var(--ui-metal) 58%,rgb(var(--c-edge)));
+  --co-inset:inset 0 1px color-mix(in srgb,var(--ui-metal) 13%,transparent);
+  --co-tab:color-mix(in srgb,var(--ui-accent) 9%,transparent);
+}
+html :is(.atlas-party,.atlas-friends,.atlas-team,.atlas-faction,.atlas-territory,.atlas-cosmos,.atlas-channel,.atlas-mp,.atlas-produce,.atlas-assist,.rg-modal,.nd-cultivate,[data-sheet=Training],[data-sheet=Dispatch],[data-sheet=ChatRoom]) :is(button,input,textarea,select,summary):focus-visible{
+  outline:2px solid var(--ui-metal);outline-offset:-2px
+}
+html :is(.atlas-team,.atlas-cosmos,.atlas-channel,.atlas-produce,.atlas-assist,.rg-modal,.atlas-mp,[data-sheet=Training],[data-sheet=ChatRoom]) button[aria-pressed=true]:not(.cr-nav) {
+  box-shadow:inset 0 -2px var(--ui-metal);color:var(--ui-accent);border-color:var(--co-edge)
+}
+html :is(.atlas-team,.atlas-cosmos,.atlas-channel) .atlas-tabs>button[aria-pressed=true] {
+  background-color:var(--co-tab);box-shadow:none;position:relative
+}
+html :is(.atlas-team,.atlas-cosmos,.atlas-channel) .atlas-tabs>button[aria-pressed=true]::after {
+  content:'';position:absolute;bottom:0;left:10%;width:80%;height:2px;pointer-events:none;
+  background:linear-gradient(90deg,var(--ui-metal) 0 45%,transparent 45% 48%,var(--ui-trim) 48% 52%,transparent 52% 55%,var(--ui-metal) 55%)
+}
+html :is(.atlas-team,.atlas-cosmos,.atlas-faction,.atlas-territory,.atlas-party,.atlas-friends,.atlas-channel) .font-mono {font-variant-numeric:tabular-nums}
+html :is(.atlas-party,.atlas-friends) .atlas-contact {border-color:var(--co-edge);box-shadow:var(--co-inset)}
+html :is(.atlas-party,.atlas-friends) .atlas-contact .atlas-avatar {border-color:var(--co-rule)}
+html :is(.atlas-party,.atlas-friends) .atlas-contact .atlas-monogram {color:var(--ui-metal)}
+html :is(.atlas-party,.atlas-friends) .atlas-contact .atlas-contact-actions button[title^="私信"] {color:var(--ui-accent);border-color:var(--co-edge)}
+html :is(.atlas-party,.atlas-friends) .atlas-contact .atlas-person-name {color:var(--ui-ink)}
+html :is(.atlas-party,.atlas-friends,.atlas-mp,.atlas-channel,.atlas-produce,.atlas-assist,.nd-cultivate,[data-sheet=ChatRoom]) :is(input:not([type=checkbox],[type=range]),textarea,select):focus {
+  border-color:var(--co-rule);box-shadow:inset 0 -2px var(--ui-metal)
+}
+html :is(.atlas-party,.atlas-friends) .atlas-contact:focus-within,
+html .atlas-faction .atlas-entry:has(.atlas-faction-button[aria-expanded=true]),
+html .atlas-cosmos .atlas-entities>div:has(>button+div){
+  border-color:var(--co-rule);box-shadow:inset 2px 0 var(--ui-metal),var(--co-inset)
+}
+html .atlas-faction .atlas-faction-button[aria-expanded=true] :is(.flex-1,svg:last-child),
+html .atlas-cosmos .atlas-entities>div:has(>button+div) button .font-bold {color:var(--ui-trim)}
+html .atlas-faction .atlas-faction-info,
+html .atlas-cosmos .atlas-entities>div>button+div {border-color:var(--co-edge);color:var(--ui-ink)}
+html .atlas-faction .atlas-faction-button+div,
+html .atlas-cosmos .atlas-entities>div>button .text-dim\/40 {color:var(--ui-muted)}
+html .atlas-faction .atlas-faction-info>div:not(.atlas-entry-actions)>span:first-child,
+html .atlas-cosmos .atlas-entities>div>button+div>div>span:first-child {color:var(--ui-muted)}
+html .atlas-cosmos .atlas-ranks>span:first-child{border-color:var(--co-rule);color:var(--ui-trim)}
+/* 不改两类进度数值与条长。刻度只覆盖在填充上。 */
+html :is(.atlas-team,.atlas-territory) .atlas-spot {border-color:var(--co-rule);box-shadow:var(--co-inset)}
+html :is(.atlas-team,.atlas-territory) .atlas-spot>div:first-child>div:first-child{color:var(--ui-trim)}
+html :is(.atlas-team,.atlas-territory) .atlas-spot .h-2.rounded-full {border-color:var(--co-edge);position:relative}
+html :is(.atlas-team,.atlas-territory) .atlas-spot .h-2.rounded-full::after{
+  content:'';position:absolute;inset:0;pointer-events:none;
+  background:repeating-linear-gradient(to right,transparent 0 calc(10% - 1px),rgb(var(--c-void)/.6) calc(10% - 1px) 10%)
+}
+html :is(.atlas-team,.atlas-territory) .atlas-spot .justify-between:has(+.h-2) {color:var(--ui-muted)}
+html :is(.atlas-team,.atlas-territory) .atlas-spot .justify-between:has(+.h-2)>span:last-child{color:var(--ui-ink)}
+html :is(.atlas-team,.atlas-territory) .atlas-spot .h-2>.h-full{transform-origin:left;box-shadow:inset -2px 0 var(--ui-ink),inset 0 1px #ffffff3b}
+html .nd-cultivate .flex:has(>button[aria-label^="增加"])>span{color:var(--ui-trim);font-variant-numeric:tabular-nums}
+html .nd-cultivate .rounded:has(button[aria-label^="减少"]:enabled){box-shadow:inset 2px 0 var(--ui-metal)}
+html .rg-modal .rg-identity strong, html .rg-modal .rg-list-title b {color:var(--ui-trim)}
+html .nr-frame[aria-label="宠物 / 召唤物"] .nr-title strong {color:var(--ui-trim)}
+html .nr-frame[aria-label="宠物 / 召唤物"] .nr-review svg {color:var(--ui-metal)}
+/* 频道的引用与已赞状态，联机房间的席位、服务标识。 */
+html .atlas-channel .atlas-channel-posts>div.rounded-lg {box-shadow:var(--co-inset);border-color:var(--co-edge)}
+html .atlas-channel .atlas-channel-posts>div.rounded-lg>div:first-child .font-semibold {color:var(--ui-ink)}
+html .atlas-channel .atlas-channel-posts>div.rounded-lg>div:first-child .font-mono.border-edge {color:var(--ui-muted)}
+html .atlas-channel .atlas-channel-posts button[title^="回复 "]{color:var(--ui-accent);border-color:var(--co-edge)}
+html .atlas-channel .atlas-channel-posts button[title="已点赞"]{color:var(--ui-trim);border-color:var(--co-rule);background-color:var(--co-tab)}
+html .atlas-channel .atlas-channel-posts+div:focus-within{border-color:var(--co-rule)}
+html .atlas-channel .atlas-channel-posts+div>div:has([title="取消回复"])>span:first-child {color:var(--ui-accent)}
+html .atlas-channel .atlas-market-tools>[title="当前余额"] {color:var(--ui-trim)}
+html .atlas-mp .mp-server,html [data-sheet=ChatRoom] .cr-station-caption {color:var(--ui-metal);border-color:var(--co-edge)}
+html .atlas-mp .mp-confirmations i[data-ready=true]{box-shadow:0 0 0 1px var(--co-rule)}
+html [data-sheet=ChatRoom] :is(.cr-primary,.cr-local),html .atlas-mp .mp-member{box-shadow:var(--co-inset)}
+html [data-sheet=ChatRoom] .cr-message[data-mine=true] .cr-card {border-color:var(--co-rule);box-shadow:inset -2px 0 var(--ui-metal)}
+html [data-sheet=ChatRoom] .cr-compose:focus-within {border-color:var(--co-rule)}
+html [data-sheet=ChatRoom] :is(.cr-meta,.cr-system) {color:var(--ui-muted)}
+html :is(.atlas-produce,.atlas-assist,[data-sheet=Training],[data-sheet=Dispatch]) :is(button[aria-pressed=true],button[aria-expanded=true]) {box-shadow:inset 0 -2px var(--ui-metal)}
+@media(hover:hover) and (pointer:fine){
+ html :is(.atlas-friends,.atlas-party) .atlas-contact:hover,
+ html .atlas-channel .atlas-channel-posts>div.rounded-lg:hover {border-color:var(--co-rule);box-shadow:inset 2px 0 var(--ui-metal),var(--co-inset)}
+ html :is(.atlas-friends,.atlas-party) .atlas-contact:hover .atlas-person-name,
+ html .atlas-faction .atlas-faction-button:hover .flex-1, html .atlas-cosmos .atlas-entities>div>button:hover .font-bold {color:var(--ui-accent)}
+ html :is(.atlas-team,.atlas-territory,.atlas-channel,.atlas-produce,.atlas-assist,.atlas-mp,[data-sheet=Training],[data-sheet=Dispatch],.rg-modal,.nd-cultivate,[data-sheet=ChatRoom]) button:enabled:hover:not([data-sheet-close]) {border-color:var(--co-rule)}
+}
+@keyframes co-thread{from{transform:scaleX(.15);opacity:.4}}
+@keyframes co-open{from{translate:0 -3px;opacity:.44}}
+@keyframes co-register{from{scale:.91}66%{scale:1.03}}
+@media(prefers-reduced-motion:no-preference){
+ html :is(.atlas-party,.atlas-friends,.atlas-team,.atlas-faction,.atlas-territory,.atlas-cosmos,.atlas-channel,.atlas-mp,.atlas-produce,.atlas-assist,.rg-modal,.nd-cultivate,[data-sheet=Training],[data-sheet=Dispatch],[data-sheet=ChatRoom]) button:enabled:active:not([data-sheet-close]) {scale:.98}
+ html :is(.atlas-team,.atlas-cosmos,.atlas-channel) .atlas-tabs>button[aria-pressed=true]::after {animation:co-thread .215s var(--ui-press)}
+ html :is(.atlas-team,.atlas-territory) .atlas-spot .h-2>.h-full {animation:co-thread .29s var(--ui-press)}
+ html .atlas-faction .atlas-faction-info,html .atlas-cosmos .atlas-entities>div>button+div,
+ html .atlas-channel .atlas-channel-posts+div>div:has([title="取消回复"]),
+ html [data-sheet=ChatRoom] .cr-drawer,
+ html .rg-modal .rg-links {animation:co-open .185s var(--ui-press)}
+ html .atlas-faction .atlas-faction-button>svg:last-child {transition:transform .2s var(--ui-press),color .13s}
+ html .atlas-mp .mp-confirmations i[data-ready=true] {animation:co-register .215s var(--ui-press)}
+ html :is(.atlas-party,.atlas-friends) :is(.atlas-contact,.atlas-person-name),
+ html .atlas-channel .atlas-channel-posts>div.rounded-lg,
+ html .atlas-faction .atlas-entry,html .atlas-cosmos .atlas-entities>div,
+ html :is(.atlas-team,.atlas-cosmos,.atlas-produce,.atlas-channel,.atlas-assist,.rg-modal,.nd-cultivate,.atlas-mp,[data-sheet=Training],[data-sheet=Dispatch],[data-sheet=ChatRoom]) button {
+   transition:color .14s,border-color .16s,background-color .16s,box-shadow .17s,scale .13s var(--ui-press)
+ }
+}

@@ -1,0 +1,101 @@
+/* 仅设施内层。标题画面、材质、品阶色与底层光效保留。 */
+html :is([data-sheet=facilities],[data-sheet=combatSetup],[data-sheet=Combat],[data-sheet=Arena],[data-sheet=Enhance],[data-sheet=Craft],[data-sheet=Chest],[data-sheet=Gem],[data-sheet=SkillUpgrade],[data-sheet=SystemShop],[data-sheet=Joy]){
+  --v-cut:color-mix(in srgb,var(--ui-metal) 40%,rgb(var(--c-edge)));
+  --v-rail:color-mix(in srgb,var(--ui-metal) 17%,rgb(var(--c-edge)));
+  --v-gilt:color-mix(in srgb,var(--ui-trim) 75%,var(--ui-ink))
+}
+html :is([data-sheet=Arena],[data-sheet=Enhance],[data-sheet=Joy]) .venue-mark{color:color-mix(in srgb,rgb(var(--venue-dye)) 76%,white)}
+html :is([data-sheet=Arena],[data-sheet=Enhance],[data-sheet=Joy]) .venue-caption>div{font-variant-numeric:tabular-nums}
+html :is([data-sheet=Arena],[data-sheet=Enhance],[data-sheet=Joy]) .venue-head{border-bottom-color:var(--v-cut)}
+html [data-sheet=facilities] .pc-hub button{
+  position:relative;border-color:var(--v-rail);box-shadow:inset 0 1px rgb(var(--c-ink)/.052)
+}
+html [data-sheet=facilities] .pc-hub button::after{
+  content:"";position:absolute;pointer-events:none;inset:18% auto 18% -1px;width:2px;
+  background:linear-gradient(transparent,var(--ui-metal) 20% 80%,transparent);opacity:.52
+}
+html [data-sheet=facilities] .pc-hub .pc-mark{color:var(--v-gilt)}
+html [data-sheet=facilities] .pc-hub small{color:var(--ui-muted)}
+html [data-sheet=facilities] .pc-hub button>svg:last-child{color:var(--ui-metal)}
+/* 阵营指示跟随原有敌我语义，线条落在按钮内，切换时滑向对应一边。 */
+html [data-sheet=combatSetup] .pc-sides>div,html [data-sheet=combatSetup] .pc-fighter button{position:relative}
+html [data-sheet=combatSetup] .pc-sides span{font-variant-numeric:tabular-nums}
+html [data-sheet=combatSetup] .pc-sides>div::after,html [data-sheet=combatSetup] .pc-fighter button::after{
+  content:"";position:absolute;pointer-events:none;bottom:-1px;left:14%;right:14%;height:2px;
+  background:linear-gradient(90deg,transparent,currentColor 26% 74%,transparent);opacity:0;transform:scaleX(.12)
+}
+html [data-sheet=combatSetup] .pc-sides>div::after{opacity:.56;left:0;right:0;transform:none;height:1px}
+html [data-sheet=combatSetup] .pc-fighter button[aria-pressed=true]::after{opacity:1;transform:none}
+html [data-sheet=combatSetup] .pc-fighter:has(button:first-child[aria-pressed=true]) strong{color:var(--pc-good)}
+html [data-sheet=combatSetup] .pc-fighter:has(button:last-child[aria-pressed=true]) strong{color:var(--pc-alert)}
+html [data-sheet=combatSetup] .pc-battle-weather input{accent-color:var(--ui-accent)}
+html [data-sheet=combatSetup] .pc-scene-review button[aria-expanded=true]{color:var(--v-gilt)}
+html [data-sheet=Combat] :is(.cb-actions,.cb-quick) button[aria-pressed=true]{box-shadow:inset 0 -2px currentColor}
+html [data-sheet=Combat] :is(.cb-order,.cb-impact,.cb-shield,.cb-caption small,.cb-forecast){font-variant-numeric:tabular-nums}
+html [data-sheet=Combat] .cb-card[data-marked=true] .cb-name{text-decoration:underline;text-decoration-color:currentColor;text-underline-offset:.23em}
+html [data-sheet=Combat] .cb-card[data-acting=true] .cb-condition:not([data-exposed]){color:var(--v-gilt)}
+/* 排位刻度：名次与自身记录区分，保留前三名材质。 */
+html .venue-arena :is(.arena-place,.arena-current dd,.arena-tools input,.arena-records){font-variant-numeric:tabular-nums}
+html .venue-arena .arena-entry{position:relative}
+html .venue-arena .arena-entry::after{
+  content:"";position:absolute;pointer-events:none;inset:14% auto 14% 0;width:2px;
+  background:var(--ui-metal);opacity:0;transform:scaleY(.18)
+}
+html .venue-arena .arena-entry:is(:disabled,[data-target=true],:focus-visible)::after{opacity:.94;transform:none}
+html .venue-arena .arena-entry:disabled .arena-fighter strong{color:var(--ui-accent)}
+html .venue-arena .arena-entry:disabled .arena-place:not([data-top]){color:var(--v-gilt)}
+html .venue-arena .arena-entry:disabled>b{color:var(--ui-accent);border-color:var(--v-cut)}
+html .venue-arena .arena-fighter small{color:var(--ui-muted)}
+html .venue-arena .arena-inspect{color:var(--ui-metal)}
+html .venue-arena .arena-tools input:focus-visible{border-color:var(--ui-accent);box-shadow:inset 0 -1px var(--ui-accent)}
+html .venue-arena .arena-venues button[aria-pressed=true]{box-shadow:inset 2px 0 var(--v-gilt)}
+html .venue-arena .arena-reward>svg{color:var(--v-gilt)}
+/* 锻台刻度与选择框；不改原装备及开箱物品的稀有度色值。 */
+html .venue-enhance .temper-nav button[aria-pressed=true]{color:var(--v-gilt);box-shadow:inset 0 -2px var(--v-gilt)}
+html .venue-enhance .temper-list button[aria-pressed=true]{border-color:var(--v-cut);box-shadow:inset 2px 0 var(--ui-metal)}
+html .venue-enhance :is(.temper-chance,.temper-bill,.temper-stats,.temper-risk,.temper-wallet,.temper-pity,.temper-label){font-variant-numeric:tabular-nums}
+html .venue-enhance .temper-work[data-active=true] .temper-dial>circle:nth-child(2){stroke:var(--ui-metal);stroke-opacity:.8}
+html .venue-enhance .temper-work[data-active=true] .temper-dial>circle:nth-child(4){stroke:var(--v-gilt)}
+html .venue-enhance .temper-label>svg,html .venue-enhance .temper-list em{color:var(--v-gilt)}
+html .venue-enhance .temper-history[open]>summary{color:var(--ui-metal)}
+html :is(.forge-chests,.forge-gems,.forge-shop,.forge-upgrade,[data-sheet=Craft]) :is(.forge-icon,.forge-list-label){color:var(--ui-metal)}
+html :is(.forge-chests,.forge-gems,.forge-shop,.forge-upgrade,[data-sheet=Craft]) :is(.forge-stepper,.forge-balances,.forge-caption,.forge-luck,.craft-bill,.craft-chances){font-variant-numeric:tabular-nums}
+html :is(.forge-chests,.forge-gems,.forge-shop,.forge-upgrade,[data-sheet=Craft]) .forge-caption::before{background-color:var(--v-gilt)}
+html :is(.forge-chests,.forge-gems,.forge-shop,.forge-upgrade,[data-sheet=Craft]) .forge-caption::after{background:linear-gradient(90deg,var(--v-cut),transparent);transform-origin:left}
+html :is(.forge-shop,.forge-gems,[data-sheet=Craft]) .forge-strip>button:is([aria-pressed=true],[class~="text-god"]),
+html .forge-upgrade button[class~="bg-god/15"]{box-shadow:inset 0 -2px var(--ui-metal);border-color:var(--v-cut)}
+html :is([data-sheet=Craft],.forge-chests,.venue-enhance,.forge-gems,.forge-shop) .forge-search:focus-within{
+  color:var(--ui-accent);border-color:var(--ui-accent);box-shadow:inset 0 -1px var(--ui-accent)
+}
+html :is(.forge-gems,.forge-shop,.forge-upgrade,.forge-chests,.venue-enhance,[data-sheet=Craft]) :is(input,textarea,select){caret-color:var(--ui-metal)}
+html [data-sheet=Craft] .forge-staged,html .forge-chests .forge-chest-row:has(>button[aria-pressed=true]){
+  border-color:var(--v-cut);box-shadow:inset 2px 0 var(--ui-metal),inset 0 1px rgb(var(--c-ink)/.055)
+}
+html [data-sheet=Craft] .forge-part::before{color:var(--ui-metal)}
+html [data-sheet=Craft] .forge-staged small,html .forge-chests .forge-luck strong{color:var(--v-gilt)}
+html .forge-chests .forge-chest-row>button[aria-pressed=false] .forge-icon{color:var(--ui-muted)}
+html .forge-chests .forge-chest-row>button[aria-pressed=true] .forge-icon{color:var(--v-gilt)}
+html .forge-chests .forge-chest-row:has([aria-pressed=true]) .forge-stepper span{color:var(--ui-accent)}
+html [data-sheet=Joy] .joy-photo[aria-pressed=true]{box-shadow:inset 0 -2px var(--ui-metal)}
+@media(hover:hover) and (pointer:fine){
+  html [data-sheet=facilities] .pc-hub button:is(:hover,:focus-visible),html .forge-chests .forge-chest-row:hover,html [data-sheet=Craft] .forge-part:enabled:hover{border-color:var(--v-cut)}
+  html .venue-arena .arena-entry:enabled:hover::after,html [data-sheet=facilities] .pc-hub button:hover::after{opacity:1;transform:none}
+  html .venue-arena .arena-entry:enabled:hover strong{color:var(--ui-accent)}
+  html [data-sheet=combatSetup] .pc-fighter button:enabled:hover{border-color:currentColor}
+}
+@keyframes venue-cut{from{opacity:.3;transform:scaleX(.12)}}
+@keyframes venue-set{from{opacity:.62;scale:.87}68%{scale:1.05}}
+@keyframes venue-staged{from{opacity:.55;translate:-3px 0}}
+@media(prefers-reduced-motion:no-preference){
+  html :is([data-sheet=facilities],[data-sheet=combatSetup],[data-sheet=Arena],[data-sheet=Enhance],[data-sheet=Chest],[data-sheet=Craft],[data-sheet=Gem],[data-sheet=SkillUpgrade],[data-sheet=SystemShop],[data-sheet=Joy]) button:enabled:active:not(.temper-portrait,.joy-photo){scale:.982}
+  html :is(.pc-fighter button,.pc-hub button,.arena-entry)::after{transition:opacity .13s,transform .2s var(--ui-press)}
+  html :is(.arena-inspect svg,.pc-hub button>svg:last-child,.pc-hub .pc-mark){transition:translate .18s var(--ui-press),scale .16s var(--ui-press)}
+  html :is(.forge-chests,.forge-gems,.forge-shop,.forge-upgrade,[data-sheet=Craft]) .forge-caption::after{animation:venue-cut .28s var(--ui-press)}
+  html .forge-chests button[aria-pressed=true]>.forge-icon,html .venue-enhance .temper-nav button[aria-pressed=true]>.forge-icon,html .venue-arena .arena-venues button[aria-pressed=true]>svg:first-child{animation:venue-set .21s var(--ui-press)}
+  html [data-sheet=Craft] .forge-staged,html [data-sheet=combatSetup] .pc-scene-list,html .venue-arena .arena-records>li:nth-child(-n+4){animation:venue-staged .18s var(--ui-press)}
+  html .venue-enhance .temper-toggle svg{transition:transform .18s var(--ui-press)}
+}
+@media(prefers-reduced-motion:no-preference) and (hover:hover) and (pointer:fine){
+  html .venue-arena .arena-entry:enabled:hover .arena-inspect svg,html [data-sheet=facilities] .pc-hub button:hover>svg:last-child{translate:2px 0}
+  html [data-sheet=facilities] .pc-hub button:hover .pc-mark{scale:1.045}
+}

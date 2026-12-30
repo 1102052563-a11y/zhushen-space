@@ -1,0 +1,97 @@
+/* 沿用主题金属色与各品阶、路径的局部色。只在可操作前景刻画层次。 */
+html :is(.forge-titles,.forge-achieve,.forge-builds,.forge-wardrobe,.path-desk,.atlas-misc,.adv-sheet,.atlas-vault,.atlas-monument,.atlas-workshop,.atlas-chaosWorld,.atlas-playtime,[data-sheet=tts],[data-sheet=Audit],[data-sheet=TurnInsight],[data-sheet=Backpack][aria-label="钱包流水"],[data-sheet=ChaosUpload],[data-sheet=PortraitPicker],[data-sheet=CodexDetail],[data-sheet=ImagePromptEdit],[data-sheet=ApiPrompt],[data-sheet=RaidLoot],[data-sheet=RaidDungeonReward],[data-sheet=PartyPromoteDialog],[data-sheet=OracleTools],[data-sheet=CheckpointRecovery],[data-sheet=CanonRoute]){
+ --crest-gilt:color-mix(in srgb,var(--ui-metal) 67%,var(--ui-ink));
+ --crest-thread:color-mix(in srgb,var(--ui-metal) 26%,rgb(var(--c-edge)));
+ --crest-veil:color-mix(in srgb,var(--ui-metal) 7%,transparent);
+ --crest-thin:color-mix(in srgb,var(--ui-metal) 38%,transparent);
+ & > [data-sheet-head] {border-bottom-color:var(--crest-thread)}
+ & [data-sheet-head] :is(.pc-head-count,.path-stats,.text-dim\/50){color:var(--ui-muted);font-variant-numeric:tabular-nums}
+ & :is(button,a,input,select,textarea,summary,[tabindex="0"]):focus-visible {outline:2px solid var(--ui-metal);outline-offset:-2px}
+ & :is(input,textarea,select):focus {border-color:var(--ui-metal);box-shadow:inset 0 -1px var(--ui-metal)}
+ & :is(button[aria-expanded=true],button[aria-selected=true]){color:var(--crest-gilt);border-color:var(--crest-thread)}
+ & :is(.atlas-tabs,.forge-strip,.path-tabs,.atlas-facets)>button[aria-pressed] {position:relative}
+ & :is(.atlas-tabs,.forge-strip,.path-tabs,.atlas-facets)>button[aria-pressed=true] {color:var(--crest-gilt);background-color:var(--crest-veil);border-color:var(--crest-thread)}
+ & :is(.atlas-tabs,.forge-strip,.path-tabs,.atlas-facets)>button[aria-pressed=true]::after{
+   content:"";position:absolute;pointer-events:none;inset:auto 10% 0;height:2px;transform-origin:20% center;
+   background:linear-gradient(90deg,transparent,var(--ui-metal) 14% 80%,transparent)
+ }
+ @media(hover:hover) and (pointer:fine){
+  & :is(button:enabled:not(.path-node),summary):hover{box-shadow:inset 0 0 0 1px var(--crest-thin),inset 0 -8px 22px var(--crest-veil)}
+  & button[data-sheet-close]:hover {color:var(--ui-red);border-color:currentColor}
+ }
+ @media(prefers-reduced-motion:no-preference){
+  & :is(button:not(.path-node),a,select,input,textarea,summary,.atlas-entry,.atlas-task,.forge-track>span,.adv-input){
+    transition:color .14s,border-color .16s,box-shadow .18s,background-color .17s,opacity .15s,scale .125s var(--ui-press)
+  }
+  & :is(button:enabled:not(.path-node),summary):active{scale:.974}
+  & :is(.atlas-tabs,.forge-strip,.path-tabs,.atlas-facets)>button[aria-pressed=true]::after {animation:crest-rule .235s var(--ui-press)}
+  & :is(details[open]>:not(summary),.atlas-popup-controls,.path-settings,.path-detail-head,.adv-options,.path-book>.forge-empty){animation:crest-change .195s var(--ui-press)}
+ }
+}
+/* 佩戴中的称号使用原品阶边，分离“稀有”与“当前装备”的标识。 */
+html .forge-titles .forge-worn {border-color:var(--crest-thread);color:var(--ui-muted);box-shadow:inset 2px 0 var(--ui-metal)}
+html :is(.forge-titles,.forge-achieve) .overflow-y-auto>.rounded-xl {position:relative}
+html .forge-titles .overflow-y-auto>.rounded-xl:has(>div:first-child>span.bg-god\/10) {
+ box-shadow:inset 3px 0 var(--ui-metal),inset 0 0 22px var(--crest-veil)
+}
+html .forge-titles .overflow-y-auto>.rounded-xl.ring-2 {box-shadow:inset 0 0 0 1px var(--ui-metal),inset 3px 0 var(--ui-metal)}
+html .forge-titles .rounded-xl>div:first-child>span.bg-god\/10 {color:var(--crest-gilt);border-color:var(--crest-thread)}
+html .forge-titles .rounded-xl>div.italic{color:var(--ui-muted);border-color:var(--crest-thread)}
+html .forge-titles .rounded-xl>div.text-emerald-300\/85 {color:color-mix(in srgb,rgb(var(--c-good,var(--c-god))) 32%,var(--ui-ink))}
+html :is(.forge-achieve,.forge-titles,.forge-builds) :is(.text-dim\/50,.text-dim\/55,.text-dim\/40,.text-dim\/30,.text-dim\/45,.text-dim\/60){color:var(--ui-muted)}
+html .forge-achieve .forge-track {font-variant-numeric:tabular-nums;border-color:var(--crest-thread)}
+html .forge-achieve .forge-track progress{accent-color:var(--ui-metal)}
+html .forge-achieve .forge-track progress::-webkit-progress-value{background:linear-gradient(90deg,var(--ui-accent),var(--ui-metal))}
+html .forge-achieve .forge-track>span:first-child{color:var(--crest-gilt)}
+html .forge-builds .forge-lineup>div:focus-within,html .forge-wardrobe :is(button[aria-pressed=true],label:focus-within){box-shadow:inset 0 0 0 1px var(--ui-metal)}
+html .forge-builds .forge-note{border-color:var(--crest-thread);color:var(--ui-muted)}
+html .forge-wardrobe :is(select,input):focus-visible{outline-offset:1px}
+/* 技能星图与配方星图。收紧节点外环，只向选中节点追踪。 */
+html .path-desk .path-stats b,html .path-desk .path-budget b {color:var(--ui-trim);font-variant-numeric:tabular-nums}
+html .path-desk .path-detail-head {color:var(--crest-gilt);border-bottom-color:var(--crest-thread)}
+html .path-desk .path-node[aria-pressed=true] .path-seal {
+ outline-width:1px;outline-color:var(--ui-metal);box-shadow:inset 0 0 0 2px var(--crest-thin),0 0 0 2px var(--crest-veil)
+}
+html .path-desk .path-node[aria-pressed=true] .path-seal::before{border-style:dashed;opacity:.76}
+html .path-desk .path-node[aria-pressed=true] strong{color:var(--crest-gilt)}
+html .path-desk .path-wires path[data-state=trail]{stroke:color-mix(in srgb,var(--path-tint) 58%,var(--ui-metal))}
+html .path-desk .path-tabs button[aria-pressed=true] svg {color:var(--path-tint,var(--ui-metal))}
+html .path-desk .path-node:focus-visible{outline:none}
+html .path-desk .path-node:focus-visible .path-seal{outline:2px solid var(--ui-metal);outline-offset:4px}
+html .path-desk .path-prereq button:focus-visible{outline-color:var(--ui-trim)}
+/* 契约任务与参谋的阅读锚点 */
+html:root .atlas-misc .atlas-task[data-q-type=main] {border-color:var(--crest-thread);box-shadow:inset 2px 0 var(--ui-metal)}
+html:root .atlas-misc .atlas-task[data-q-type=main] .atlas-task-title{color:var(--crest-gilt)}
+html:root .atlas-misc .atlas-clock>div>div:last-child {font-variant-numeric:tabular-nums;color:var(--ui-ink)}
+html:root .atlas-misc .atlas-task-steps [data-q-step=active]>span:first-child{color:var(--ui-trim);opacity:1}
+html .adv-sheet .adv-input:focus-within{border-color:var(--ui-metal);box-shadow:inset 0 -2px var(--ui-metal)}
+html .adv-sheet .adv-input textarea:focus{outline:none;box-shadow:none}
+html .adv-sheet .adv-question {box-shadow:inset -2px 0 var(--ui-metal);border-color:var(--crest-thread)}
+html .adv-sheet :is(.adv-author,.adv-reference[aria-expanded=true]){color:var(--crest-gilt)}
+html .adv-sheet .adv-reference[aria-expanded=true]{box-shadow:inset 2px 0 var(--ui-metal)}
+html .adv-sheet .adv-caption,html .adv-sheet .adv-hint{color:var(--ui-muted)}
+html :is(.atlas-vault,.atlas-monument,.atlas-workshop,.atlas-chaosWorld,.atlas-playtime) :is(.atlas-cloud,.atlas-entry,.atlas-spot,.atlas-workshop-filter){border-color:var(--crest-thread)}
+html :is(.atlas-vault,.atlas-monument,.atlas-workshop,.atlas-chaosWorld,.atlas-playtime) :is(.atlas-cloud,.atlas-spot,.atlas-tabs,.atlas-facets,.atlas-leaderboard) {font-variant-numeric:tabular-nums}
+html .atlas-playtime .atlas-spot:first-child{box-shadow:inset 0 -2px var(--crest-thread)}
+html :is(.atlas-vault,.atlas-monument) .atlas-entry:focus-within{box-shadow:inset 2px 0 var(--ui-metal)}
+html :is([data-sheet=TurnInsight],[data-sheet=Audit],[data-sheet=Backpack][aria-label="钱包流水"]) :is(.font-mono,.text-slate-200){font-variant-numeric:tabular-nums}
+html :is([data-sheet=TurnInsight],[data-sheet=Audit],[data-sheet=Backpack][aria-label="钱包流水"],[data-sheet=tts]) :is(.text-dim\/40,.text-dim\/50,.text-dim\/60,.text-dim\/45){color:var(--ui-muted)}
+html [data-sheet=TurnInsight] .pc-insight-head p {color:var(--crest-gilt)}
+html [data-sheet=tts] :is(input,select) {accent-color:var(--ui-metal);border-color:var(--crest-thread)}
+html [data-sheet=tts] label:focus-within {color:var(--crest-gilt)}
+@keyframes crest-rule{from{transform:scaleX(.12);opacity:.16}}
+@keyframes crest-change{from{translate:0 3px;opacity:.55}}
+@keyframes crest-orbit{from{rotate:-50deg;scale:.84;opacity:.1}to{rotate:0deg;scale:1;opacity:.76}}
+@keyframes crest-trail{from{opacity:.24;stroke-dasharray:1 10}to{opacity:.97;stroke-dasharray:10 0}}
+@media (hover:hover) and (pointer:fine){
+ html :is(.atlas-misc .atlas-task,.atlas-vault .atlas-entry,.atlas-monument .atlas-entry,.forge-titles .overflow-y-auto>.rounded-xl,.forge-achieve .overflow-y-auto>.rounded-xl):hover{box-shadow:inset 0 0 0 1px var(--crest-thin),inset 0 -15px 32px var(--crest-veil)}
+ html .path-desk .path-node:hover .path-seal::before {border-color:var(--ui-metal)}
+}
+@media (prefers-reduced-motion:no-preference){
+ html .path-desk .path-node[aria-pressed=true] .path-seal::before{animation:crest-orbit .33s var(--ui-press)}
+ html .path-desk .path-wires path[data-state=trail]{animation:crest-trail .32s var(--ui-press)}
+ html .path-desk .path-node .path-seal{transition:scale .14s var(--ui-press),transform .18s var(--ui-press),box-shadow .19s}
+ html .path-desk .path-node:active .path-seal{scale:.92}
+ html .forge-titles .overflow-y-auto>.rounded-xl:has(>div:first-child>span.bg-god\/10) span.bg-god\/10{animation:crest-change .22s var(--ui-press)}
+ html [data-sheet=TurnInsight] .cursor-pointer+div{animation:crest-change .19s var(--ui-press)}
+}

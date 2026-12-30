@@ -1,0 +1,41 @@
+/* 二级管理页使用现有字号与行距。开关、焦点与展开状态共用一套前景色。 */
+html .pref-frame .pref-page:is([data-page=variables],[data-page=prompt-center],[data-page=story-memory],[data-page=textgen-detail],[data-page=regex-detail],[data-page=world-detail],[data-page=model-tasks],:has(.pc-manager)) .pref-body,
+html .pref-frame .pref-page .pref-body[data-manager-page=true],
+html [data-sheet=SettlementCompanion] {
+ --mg-rule:color-mix(in srgb,var(--ui-metal) 29%,rgb(var(--c-edge)));
+ --mg-wash:color-mix(in srgb,var(--ui-metal) 6%,transparent);
+ --mg-mark:color-mix(in srgb,var(--ui-metal) 73%,var(--ui-ink));
+ & :is(button,input,textarea,select,a,summary):focus-visible{outline:2px solid var(--ui-metal);outline-offset:-2px}
+ & :is(textarea,select,input:not([type=range],[type=checkbox],[type=radio])):focus{box-shadow:inset 0 -2px var(--ui-metal);border-color:var(--mg-rule)}
+ & :is(input[type=checkbox],input[type=range],input[type=radio]){accent-color:var(--ui-accent)}
+ & :is(summary,.vm-entry,.ie-btn,.fs-btn,.sa-current) svg {color:var(--mg-mark)}
+ & :is(.vm-entry,.fs-body,.ie-panel,.tm-heading,.shared-api,.sm-more,.vm-options,.tm-generation,.ie-banner){border-color:var(--mg-rule)}
+ & details[open]>summary {color:var(--mg-mark);box-shadow:inset 0 -1px var(--mg-rule)}
+ & summary::marker{color:var(--ui-metal)}
+ & button:is([aria-expanded=true],[aria-pressed=true],[aria-selected=true]):not(.pref-switch) {color:var(--mg-mark);box-shadow:inset 0 -2px var(--ui-metal)}
+ & :is(.vm-search,.ie-panel,.fs-body,.tm-fields,.shared-api):focus-within{border-color:var(--mg-rule);box-shadow:inset 2px 0 var(--ui-metal)}
+ & :is(.ie-tabs,.ie-wallet,.sa-current,.tm-zoom,.fs-line,.vm-group h3) {font-variant-numeric:tabular-nums}
+ & .ie-card[data-equipped=true]{box-shadow:inset 2px 0 var(--ui-metal)}
+ & .ie-tabs button[aria-pressed=true]>svg,& .ie-effect[aria-expanded=true]{color:var(--ui-trim)}
+ & .ie-switch[aria-checked=true] i {background-color:var(--ui-accent);color:rgb(var(--c-void))}
+ & :is(.tm-guide[data-connect=true],.tm-message,.vm-label>span,.fs-body h3){color:var(--ui-ink)}
+ & :is(.vm-label small,.fs-body small,.sa-current small,.tm-guide,.ie-meta small){color:var(--ui-muted)}
+
+ & :is(.fs-result,.tm-message[role=status]){box-shadow:inset 2px 0 var(--ui-trim)}
+ @media(hover:hover) and (pointer:fine){
+  & :is(.vm-entry,.ie-btn,.fs-btn,.tm-tools button,.tm-actions button,.ie-tabs button,summary):not(:disabled):hover {color:var(--mg-mark);background-color:var(--mg-wash)}
+ }
+ @media(prefers-reduced-motion:no-preference){
+  & :is(button,summary,.ie-card,.fs-line,.vm-entry svg,.ie-switch i,input,textarea,select) {transition:box-shadow .18s,border-color .16s,background-color .16s,color .14s,scale .12s var(--ui-press)}
+  & :is(button:enabled,summary):active{scale:.982}
+  & :is(.shared-api[open]>.sa-editor,.tm-generation[open]>form,.tm-message,.vm-options,.fs-result,.ie-effect[aria-expanded=true]) {animation:manager-read .18s var(--ui-press)}
+ }
+}
+html [data-sheet=SettlementCompanion] label:has(input:checked){box-shadow:inset 2px 0 var(--ui-metal);border-color:var(--mg-rule)}
+html [data-sheet=SettlementCompanion] label:focus-within{outline:1px solid var(--mg-mark);outline-offset:-1px}
+html .pc-manager .fs-body h3::before {background-color:var(--ui-metal)}
+@keyframes manager-read {from{opacity:.5;translate:0 3px}}
+@keyframes manager-check {from{scale:.8}65%{scale:1.08}}
+@media(prefers-reduced-motion:no-preference){
+ html [data-sheet=SettlementCompanion] label input:checked,html .pc-manager .ie-switch[aria-checked=true] i {animation:manager-check .21s var(--ui-press)}
+}

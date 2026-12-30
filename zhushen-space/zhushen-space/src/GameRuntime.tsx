@@ -15,6 +15,12 @@ import './components/NarrativeRecords.css';
 import './components/InterfaceDetails.css';
 import './components/ControlFeedback.css';
 import './components/PanelFeedback.css';
+import './components/details/chronicle.css';
+import './components/details/venue.css';
+import './components/details/company.css';
+import './components/details/crest.css';
+import './components/details/manager.css';
+import { attachDetailFeedback } from './components/details/detailFeedback';
 import { attachPanelFeedback } from './components/panelFeedback';
 import { attachInterfaceFeedback } from './components/interfaceFeedback';
 
@@ -24,6 +30,7 @@ export default function GameRuntime({ initialAction }: { initialAction?: Runtime
   useEffect(attachReadingFeedback, []);
   useEffect(attachInterfaceFeedback, []);
   useEffect(attachPanelFeedback, []);
+  useEffect(attachDetailFeedback, []);
   return <>
     <GenerationNoticeTarget.Provider value={setTarget}>
       <App initialAction={initialAction} />
