@@ -8,6 +8,9 @@ import { useSettings } from '../store/settingsStore';
 import { renderPhaseExpand } from '../systems/renderVars';
 import { speakLine, resolveSpeakerVoice } from '../systems/tts';
 import { readingFontStack } from '../systems/readingFonts';
+import { useMisc } from '../store/miscStore';
+import { usePlayer } from '../store/playerStore';
+import { readingScene } from '../systems/readingScene';
 import { extractHtmlFences, sanitizeHtmlBlock } from '../systems/htmlSanitize';
 import { useImageViewer } from '../store/imageViewerStore';
 import { useReadingChoices } from '../systems/readingChoices';
@@ -85,6 +88,28 @@ function DndOptions({ msg, latest }: { msg: ChatMessage; latest: boolean }) {
     </div>
     {buttons}
   </section>;
+}
+
+// 地点和时间是当前存档的状态，不能拿来标注旧楼。只有当前剧情订阅这三个字段。
+function CurrentScene() {
+  const world = useMisc(s => s.worldName);
+  const time = useMisc(s => s.worldTime || s.paradiseTime);
+  const location = usePlayer(s => s.profile.location);
+  const showTime = useSettings(s => s.storyStrip.on && s.storyStrip.time);
+  const scene = readingScene(world, location, showTime ? time : '');
+  return <ReadingHeading title={scene.title} context={scene.context} />;
+}
+
+function ReadingHeading({ title, context }: { title?: string; context?: string }) {
+  return <>
+    <div className="narrative-heading" aria-hidden={context ? undefined : true}>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor">
+        <path d="M2 4q4-1 8 2 4-3 8-2v12q-4-1-8 1-4-2-8-1zM10 6v11" />
+      </svg>
+      <span>{context || '剧情'}</span>
+    </div>
+    {title && <h2 className="narrative-scene" data-long={title.length > 14 || undefined}>{title}</h2>}
+  </>;
 }
 
 interface MessageRowProps extends EditProps {
@@ -180,12 +205,8 @@ const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, r
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
             </button>}
           </div>
-          <div className="narrative-heading" aria-hidden="true">
-            <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor">
-              <path d="M2 4q4-1 8 2 4-3 8-2v12q-4-1-8 1-4-2-8-1zM10 6v11" />
-            </svg>
-            <span>剧情</span>
-          </div>
+          {isLast && msg.role === 'assistant' && !msg.narrativeDraft && !presentation.receipt && !msg.settlementReceipt
+            ? <CurrentScene /> : <ReadingHeading />}
           {/* 思维链折叠块：类名对齐 SillyTavern Reasoning（mes_reasoning_*），酒馆思维链美化 CSS 可直接命中。
               内容走 React 文本渲染（自动转义·think 里的 <标签> 不会当 HTML）；think 永不进提示词历史/演化/导出。
               流式思考中（正文未开始）自动展开，正文出现即收起；open 模式恒展开。 */}

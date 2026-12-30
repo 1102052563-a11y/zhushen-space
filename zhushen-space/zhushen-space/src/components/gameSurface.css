@@ -1,5 +1,7 @@
 /* 游戏内的公共工具与阅读区域。配色来自当前主题，保留正文的用户字体和字号。 */
 .game-shell {
+  --book-face: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --ui-face: "Segoe UI", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   --game-mast-bottom: calc(var(--game-mast-height, 3.5rem) + env(safe-area-inset-top));
 }
@@ -134,7 +136,7 @@ html[data-ui-theme="solarized-dark"] .game-mast { --mast-tone: 80%; }
 .game-pages #chat .mes[is_user="true"] .mes_text {
   max-width: 100%; color: rgb(var(--c-ink)); background: rgb(var(--c-god) / .055);
   border-color: rgb(var(--c-god) / .19); border-radius: 16px 16px 4px 16px;
-  padding: 12px 18px; font: 14px/1.78 var(--app-font); overflow-wrap: anywhere;
+  padding: 12px 18px; font: 14px/1.78 var(--ui-face); overflow-wrap: anywhere;
 }
 .narrative-heading {
   display: flex; align-items: center; gap: 7px; height: 28px;
@@ -146,6 +148,48 @@ html[data-ui-theme="solarized-dark"] .game-mast { --mast-tone: 80%; }
   background: linear-gradient(90deg,rgb(var(--c-gold) / .41),transparent);
 }
 .game-pages .narrative-actions { align-items: center; }
+/* 沿用原本的聊天容器。桌面正文、任务条与玩家输入共用一套边界。 */
+.game-shell .gn-rail .gn-label { font: 400 13px/20px var(--ui-face); }
+.game-pages #chat .mes .narrative-heading {
+  font: 500 13px/20px var(--ui-face);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: .06em;
+  height: auto;
+  min-height: 24px;
+  gap: 10px;
+  margin: 3px 88px 4px 0;
+  overflow-wrap: anywhere;
+}
+.game-pages #chat .narrative-heading > svg { flex-shrink: 0; }
+.game-pages #chat .narrative-heading::after { max-width: 95px; }
+.game-pages #chat .narrative-scene {
+  margin: 0 0 12px;
+  font: 700 34px/42px var(--book-face);
+  letter-spacing: .01em;
+  color: rgb(var(--c-ink));
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.game-pages #chat .narrative-scene[data-long] { font-size: 24px; line-height: 1.4; }
+.game-pages #chat .narrative-content {
+  text-align: start;
+  text-wrap: pretty;
+  line-break: strict;
+  overflow-wrap: anywhere;
+}
+.game-pages #chat .narrative-content[data-dlg="1"] .narr-dialogue { font-weight: 600; }
+html[data-paradise="reincarnation"]:not([data-ui-light="1"]) #chat .narrative-scene { color: #f6ece1; }
+html[data-paradise="reincarnation"]:not([data-ui-light="1"]) #chat .narrative-content { color: #e0d8d2; }
+html[data-paradise="reincarnation"]:not([data-ui-light="1"]) #chat .narrative-content[data-dlg="1"] .narr-dialogue { color: #feb29b; }
+@media (max-width: 680px) {
+  html .game-pages #chat { padding-inline: 19px; }
+  .game-pages #chat .mes .narrative-heading { font-size: 12px; margin: 0 40px 4px 0; gap: 7px; }
+  .game-pages #chat .narrative-heading::after { max-width: 42px; }
+  .game-pages #chat .narrative-scene { font-size: 36px; line-height: 44px; margin-bottom: 20px; }
+}
+@media (max-width:359px) {
+  html .game-pages #chat { padding-inline: 15px; }
+}
 .game-pages .narrative-actions > button { border-color: transparent; background: transparent; }
 .game-pages [aria-label="对话历史"] { border-inline: none; padding-block: 5px; font-family: var(--app-font); }
 .game-pages [aria-label="对话历史"] :is(input,button) { min-height: 29px; border-radius: 6px; }

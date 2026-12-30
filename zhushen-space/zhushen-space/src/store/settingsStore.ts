@@ -1,5 +1,6 @@
 import { defaultStoryConfig, type StoryConfig } from '../systems/storyMemory/types';
 import { readStoryConfig } from '../systems/storyMemory/migration';
+import { DEFAULT_READING, isOriginalReading } from '../systems/readingFonts';
 import { create } from 'zustand';
 import { evolutionLimit } from '../systems/evolutionSchedule';
 import { readMvuContext, type MvuContextOptions } from '../systems/mvu/contextOptions';
@@ -378,7 +379,7 @@ interface SettingsState {
   allowAutoEquipNpc: boolean;  // 是否允许自动给 NPC 穿戴装备（含初始装备与 AI 装备指令；关闭=只入 NPC 储存空间）
   setAllowAutoEquipNpc: (v: boolean) => void;
   customOpening: string;  // 自定义开场白模板（角色创建确认后自动发送；含 ${...} 占位符，空=用内置默认）
-  reading: { fontSize: number; letterSpacing: number; lineHeight: number; paraSpacing: number; fontFamily: 'default' | 'kai' | 'song'; dialogueHl: boolean; innerDim: boolean; codexHl: boolean; codexWiki: boolean };  // 正文阅读排版：字号/字间距/行距/段落间距(em)/字体 + 对话高亮(dialogueHl)/心理·旁白弱化(innerDim)/关键词悬浮图鉴(codexHl，缺省=开)/图鉴并入轮回wiki人物(codexWiki，缺省=关·含原著剧透)；默认 17/0/1.8/0.45/default/开/开/开/关
+  reading: { fontSize: number; letterSpacing: number; lineHeight: number; paraSpacing: number; fontFamily: 'default' | 'kai' | 'song'; dialogueHl: boolean; innerDim: boolean; codexHl: boolean; codexWiki: boolean };
   setReading: (patch: Partial<{ fontSize: number; letterSpacing: number; lineHeight: number; paraSpacing: number; fontFamily: 'default' | 'kai' | 'song'; dialogueHl: boolean; innerDim: boolean; codexHl: boolean; codexWiki: boolean }>) => void;
   storyStrip: { on: boolean; quest: boolean; thread: boolean; time: boolean; almanac: boolean };   // 楼层信息条（components/StoryStrip）：贴在最新正文末尾的扁条，四段=世界时间·天气 / 任务 / 伏笔 / 历(未来七天)，点某段就地展开。纯只读展示：不调 API、不写 store、不注入 AI；全段关掉即整条不出现
   setStoryStrip: (patch: Partial<{ on: boolean; quest: boolean; thread: boolean; time: boolean; almanac: boolean }>) => void;
@@ -919,7 +920,7 @@ export const useSettings = create<SettingsState>()(
       allowAutoEquip: true,
       allowAutoEquipNpc: true,
       customOpening: '',
-      reading: { fontSize: 17, letterSpacing: 0, lineHeight: 1.8, paraSpacing: 0.45, fontFamily: 'default', dialogueHl: true, innerDim: true, codexHl: true, codexWiki: false },
+      reading: { ...DEFAULT_READING },
       storyStrip: { on: true, quest: true, thread: true, time: true, almanac: true },
       inlineComm: { on: true, everyN: 3 },
       uiTheme: 'default',
@@ -1461,8 +1462,10 @@ export const useSettings = create<SettingsState>()(
       // v3 清理旧接口和路由配置，已升级过的用户不重新添加内置正则。
       // v4 在第一次加载时一起清理旧剧情管线的接口、调度和召回选项。
       // v5 将之前的默认自动放行迁移至原生宽松，保留人工模式及之后的手动选择。
-      version: 5,
+      // v6 仅升级未定制的旧阅读方案，此后玩家可以随时切回原版字体与间距。
+      version: 6,
       migrate: (persisted: any, _fromVersion: number) => {
+        if (_fromVersion < 6 && isOriginalReading(persisted?.reading)) persisted.reading = { ...DEFAULT_READING };
         if (_fromVersion < 5 && persisted?.mvuGuardMode === 'lenient') persisted.mvuGuardMode = 'relaxed';
         if (_fromVersion < 2 && persisted && typeof persisted === 'object') {
           const arr: any[] = Array.isArray(persisted.globalRegexScripts) ? persisted.globalRegexScripts : [];
@@ -1512,6 +1515,7 @@ export const useSettings = create<SettingsState>()(
           promptProfile: readPromptProfile(persisted?.promptProfile),
           // 子对象浅合并回填：老存档的 audio 若缺新字段（music/musicVolume/…），从默认补齐，否则整体覆盖丢默认
           audio: { ...current.audio, ...(persisted && typeof persisted.audio === 'object' ? persisted.audio : {}) },
+          reading: { ...current.reading, ...(persisted && typeof persisted.reading === 'object' ? persisted.reading : {}) },
           worldDetailInject: { ...current.worldDetailInject, ...(persisted && typeof persisted.worldDetailInject === 'object' ? persisted.worldDetailInject : {}) },
           storyStrip: { ...current.storyStrip, ...(persisted && typeof persisted.storyStrip === 'object' ? persisted.storyStrip : {}) },
           inlineComm: { ...current.inlineComm, ...(persisted && typeof persisted.inlineComm === 'object' ? persisted.inlineComm : {}) },

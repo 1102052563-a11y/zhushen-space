@@ -4,8 +4,21 @@
 // song = 系统宋体栈（零下载，回退到系统已装的思源宋体/宋体）。
 export type ReadingFontKey = 'default' | 'kai' | 'song';
 
+export const DEFAULT_READING = {
+  fontSize: 17, letterSpacing: 0, lineHeight: 1.8, paraSpacing: 0.8, fontFamily: 'song',
+  dialogueHl: true, innerDim: true, codexHl: true, codexWiki: false,
+} as const;
+
+// 旧版本会连同从未打开过的默认设置一起保存。只迁移原样的整套默认值。
+export function isOriginalReading(value: unknown) {
+  if (!value || typeof value !== 'object') return false;
+  const original = { ...DEFAULT_READING, fontFamily: 'default', paraSpacing: 0.45 };
+  return Object.keys(value).length === Object.keys(original).length &&
+    Object.entries(original).every(([key, setting]) => Reflect.get(value, key) === setting);
+}
+
 export const READING_FONTS: Record<ReadingFontKey, { label: string; desc: string; stack: string }> = {
-  default: { label: '默认',     desc: '无衬线·原版',     stack: '' },
+  default: { label: '无衬线',   desc: '原版界面字体',    stack: '' },
   kai:     { label: '霞鹜文楷', desc: '楷体·阅读护眼',   stack: '"LXGW WenKai","Kaiti SC","KaiTi","STKaiti",serif' },
   song:    { label: '宋体',     desc: '思源宋体·古典感', stack: '"Noto Serif SC","Source Han Serif SC","Songti SC","STSong","SimSun",serif' },
 };

@@ -5,6 +5,21 @@ import { useSettings } from './settingsStore';
 const initial = useSettings.getState();
 const key = 'drpg-settings';
 
+describe('阅读排版升级', () => {
+  const legacy = { ...initial.reading, fontFamily: 'default', paraSpacing: 0.45 };
+  it.each([
+    [5, legacy, { ...legacy, fontFamily: 'song', paraSpacing: 0.8 }],
+    [5, { ...legacy, fontSize: 22 }, { ...legacy, fontSize: 22 }],
+    [5, { ...legacy, fontFamily: 'kai' }, { ...legacy, fontFamily: 'kai' }],
+    [5, { ...legacy, dialogueHl: false }, { ...legacy, dialogueHl: false }],
+    [6, legacy, legacy],
+  ] as const)('v%i 仅替换整套旧默认值，保留个人选项 %#', async (version, reading, expected) => {
+    localStorage.setItem(key, JSON.stringify({ version, state: { reading } }));
+    await useSettings.persist.rehydrate();
+    expect(useSettings.getState().reading).toEqual(expected);
+  });
+});
+
 afterEach(() => {
   useSettings.setState(initial, true);
   flushPersistWrites();

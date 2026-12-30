@@ -248,6 +248,7 @@ function PlayerAvatar({ effAttrs }: { effAttrs: PlayerAttrs }) {
     });
   }
   const pTier = realmFromLevel(profile.level);
+  const contractorId = String(profile.contractorId ?? '').trim();
   const attrRows = profile.attrs ? ATTR_KEYS.map((k) => ({ label: ATTR_LABEL[k], value: String(effAttrs[k]) })) : [];
   const pbio = profile.attrs ? bioStrengthLabel(bioInnate(profile.attrs, profile.tier, profile.level), bioPower(effAttrs, profile.tier, profile.level)) : '';
   const bioPowerBadge = pbio ? { label: '强度', value: pbio } : undefined;
@@ -267,8 +268,13 @@ function PlayerAvatar({ effAttrs }: { effAttrs: PlayerAttrs }) {
             <TierTrigger tier={pTier} open={rankOpen} onToggle={() => setRankOpen(open => !open)} title="阶位由等级自动对应，点击查看阶位特效" />
             <span>LV.</span><EditNum value={profile.level} onSave={(v) => setProfile({ level: v })} />
           </div>
-          <EditText value={profile.name} onSave={(v) => setProfile({ name: v })}
-            placeholder="主角姓名" className="dossier-name" />
+          <div className="dossier-byline">
+            <EditText value={profile.name} onSave={(v) => setProfile({ name: v })}
+              placeholder="主角姓名" className="dossier-name" />
+            {contractorId && <span className="dossier-number" title={`契约者编号 ${contractorId}`}>
+              <span className="sr-only">契约者编号 </span>{contractorId}
+            </span>}
+          </div>
           <div className="dossier-class">
             <EditText value={profile.profession} onSave={(v) => setProfile({ profession: v })} placeholder="填写职业" />
             <DossierIcon name="pen" />

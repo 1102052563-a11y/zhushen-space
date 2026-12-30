@@ -1,0 +1,49 @@
+.story-strip-bar, .story-quests {
+  font: 400 13px/22px var(--ui-face, var(--app-font));
+  font-variant-numeric: tabular-nums;
+}
+@media (min-width: 1024px) {
+  .story-strip-bar > button { line-height: 18px; }
+}
+.story-quests {
+  --quest-ink: rgb(var(--c-ink));
+  color: color-mix(in srgb, rgb(var(--c-dim)) 68%, var(--quest-ink));
+  padding: 14px 18px 16px;
+  overflow-wrap: anywhere;
+}
+.story-quest + .story-quest {
+  margin-top: 14px;
+  border-top: 1px solid rgb(var(--c-edge));
+  padding-top: 14px;
+}
+.story-quest-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.story-quest-name {
+  margin-inline-start: -.42em;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 26px;
+  color: var(--quest-ink);
+}
+.story-quest-name[data-main="true"] { font-size: 20px; line-height: 28px; }
+.story-quest-due {
+  margin-inline-start: auto;
+  color: color-mix(in srgb, rgb(var(--c-gold)) 75%, var(--quest-ink));
+}
+.story-quest-goal {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--quest-ink);
+  text-wrap: pretty;
+}
+.story-quest-progress { margin-top: 6px; line-height: 20px; }
+@media (max-width: 680px) {
+  .story-quests { padding: 12px 14px 14px; }
+  .story-quest-name[data-main="true"] { font-size: 18px; line-height: 26px; }
+  .story-quest-due { margin-inline-start: 0; }
+}

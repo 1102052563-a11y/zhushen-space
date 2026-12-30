@@ -8,6 +8,7 @@ import { compactClock, withoutWorldPrefix } from '../systems/displayClock';
 import { questDeadlineText } from '../systems/questRings';
 import { threadCandidates } from '../systems/storyMemory/plotThreads';
 import { extractMonthDay, visibleIn, daysFrom, sortByDate, dateLabel, TYPE_META, type AlmanacItem } from '../systems/calendar';
+import './StoryStrip.css';
 
 /* ══════════ 楼层信息条（贴在最新正文末尾的一条扁条）══════════
    借鉴 ST-SevenDaysCal「构画」的楼内条：状态别锁在右侧面板里等人点，直接贴到正文底下。
@@ -94,7 +95,7 @@ const StoryStrip = memo(function StoryStrip() {
 
   return (
     <div className="rounded-lg border border-edge bg-panel/30 text-[12px] font-mono text-dim select-none">
-      <div className="flex items-stretch flex-wrap">
+      <div className="story-strip-bar flex items-stretch flex-wrap">
         {showTime && (
           <button type="button" aria-label="时间与天气" aria-expanded={open === 'clock'} onClick={() => toggle('clock')}
             className="px-3 py-1.5 flex items-center gap-1.5 min-w-0 flex-[1_0_6rem] hover:bg-god/5">
@@ -105,7 +106,7 @@ const StoryStrip = memo(function StoryStrip() {
           </button>
         )}
         {quests.length > 0 && (
-          <button onClick={() => toggle('quest')} className={segBtn} title="点击展开进行中的任务">
+          <button onClick={() => toggle('quest')} aria-expanded={open === 'quest'} className={segBtn} title="点击展开进行中的任务">
             <span className="text-god/70">任务</span>
             <span className="px-1 rounded bg-void/60 text-dim/80">{quests.length}</span>
             <span className={`transition-transform ${open === 'quest' ? 'rotate-180' : ''}`}>▾</span>
@@ -137,18 +138,18 @@ const StoryStrip = memo(function StoryStrip() {
         {time.weather && <p>天气　{time.weather}</p>}
       </div>}
       {open === 'quest' && (
-        <div className="border-t border-edge px-3 py-2 space-y-2 max-h-[46dvh] overflow-y-auto overscroll-contain break-words">
+        <div className="story-quests border-t border-edge max-h-[46dvh] overflow-y-auto overscroll-contain">
           {quests.map((q) => (
-            <div key={q.id} className="leading-relaxed">
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className={q.main ? 'text-god/90' : 'text-slate-300'}>【{q.typeLabel}】{q.name}</span>
-                {q.ringLabel && <span className="text-dim/75">{q.ringLabel}</span>}
+            <div key={q.id} className="story-quest">
+              <div className="story-quest-heading">
+                <span className="story-quest-name" data-main={q.main}>【{q.typeLabel}】{q.name}</span>
+                {q.ringLabel && <span>{q.ringLabel}</span>}
                 {q.locked && <span className="text-dim/50" title="任务链已锁定，AI 只推进进度、不改结构">🔒</span>}
-                {q.ringEnd && <span className="text-amber-300">本环截止 {questDeadlineText(timeText, q.ringEnd)}</span>}
-                {q.endTime && q.endTime !== q.ringEnd && <span className="text-dim/70">任务截止 {q.endTime}</span>}
+                {q.ringEnd && <span className="story-quest-due">本环截止 {questDeadlineText(timeText, q.ringEnd)}</span>}
+                {q.endTime && q.endTime !== q.ringEnd && <span className="story-quest-due">任务截止 {q.endTime}</span>}
               </div>
-              {q.ringGoal && <div className="text-dim/75 pl-1">◦ {q.ringGoal}</div>}
-              {q.progress && <div className="text-dim/50 pl-1">进度：{q.progress}</div>}
+              {q.ringGoal && <div className="story-quest-goal">◦ {q.ringGoal}</div>}
+              {q.progress && <div className="story-quest-progress">进度：{q.progress}</div>}
             </div>
           ))}
         </div>

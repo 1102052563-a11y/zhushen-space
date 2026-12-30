@@ -10,6 +10,8 @@ import { isMvuStoryRefusal, storyRefusalReason } from '../systems/mvu/refusal';
 import type { MvuIssue } from '../systems/mvu/settlementGroups';
 import { retrySelection } from '../systems/mvu/moduleRetry';
 import { repairOutput } from '../systems/mvu/repairOutput';
+import { describeIssue, readIssueRows } from './mvuPresentation';
+import './MvuPresentation.css';
 
 const autoOpenKey = 'lunhui-mvu-code-open';
 function autoOpen() {
@@ -179,6 +181,8 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const pendingIssue = pending && !refused ? issues.find(item => item.reason.includes(pending)) : undefined;
   const extraProblem = problem && !pending.includes(problem) ? problem : '';
   const partial = !pending && !!issues.length;
+  const patch = useMemo(() => expanded && issues.length ? readIssueRows(code, !!result.separate) : [],
+    [expanded, issues.length, code, result.separate]);
   const aiRepair = result.correction?.kind === 'AI 修复';
   const aiApplied = aiRepair && result.correction?.accepted;
   const combined = useMemo(() => open && aiApplied && !pending ? repairOutput(code, result.issues) : undefined,
@@ -223,7 +227,7 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         onReRoll?.(id, index, 'repair');
       }}
       className={'shrink-0 bg-god/5 font-medium text-god hover:bg-god/10 disabled:cursor-not-allowed disabled:opacity-40 ' +
-        (group ? 'min-h-9 rounded border border-god/30 px-2' : 'min-h-10 rounded-r-lg border-l border-edge px-2.5 sm:px-3')}>
+        (group ? 'mvu-review-repair min-h-9 rounded border border-god/30 px-2' : 'min-h-10 rounded-r-lg border-l border-edge px-2.5 sm:px-3')}>
       {group ? 'AI 修复此组' : 'AI 修复'}
     </button>;
   }
@@ -325,8 +329,8 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     } catch { setSaveFailed(true); }
   }
 
-  return <div className="mt-2 min-w-0 rounded-lg border border-edge bg-panel/40 text-xs">
-    <div className="flex items-center">
+  return <div className="mvu-settlement mt-2 min-w-0 rounded-lg border border-edge bg-panel/40 text-xs">
+    <div className="mvu-settlement-heading flex items-center">
     <button type="button" aria-controls={hintId + '-body'} aria-expanded={expanded}
       aria-label={expanded ? '收起 MVU 结算' : '展开 MVU 结算'} aria-describedby={hintId + '-status'}
       onClick={() => setExpandedId(expanded ? undefined : id)}
@@ -364,24 +368,6 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         {refined.map((text, i) => <li key={i} className="whitespace-pre-wrap py-2 leading-relaxed [overflow-wrap:anywhere]">{text}</li>)}
       </ul>
     </details>}
-    <div className="flex flex-wrap items-stretch">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
-        className="flex min-w-0 flex-[1_1_8rem] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-3 py-2.5 text-left hover:bg-god/5">
-        <span className="whitespace-nowrap font-mono text-god">MVU 代码</span>
-        <span className={refused || pending || (!hasCode && !hasApplied) ? 'text-amber-300' : 'text-slate-300'}>{status}</span>
-        <span className={latest ? 'ml-auto hidden text-dim sm:inline' : 'ml-auto text-dim'}>{source}</span>
-        <span aria-hidden="true" className="text-dim">{open ? '▴' : '▾'}</span>
-      </button>
-      {canOperate && <div className="ml-auto flex flex-wrap justify-end">
-        <button type="button" disabled={!!blockReason} onClick={() => onReRoll?.(id)}
-          aria-describedby={blockReason ? hintId : undefined}
-          title={blockReason || '保留本轮正文，重新请求 MVU 变量更新'}
-          className="min-h-10 shrink-0 border-l border-edge px-2.5 text-god hover:bg-god/10 disabled:cursor-not-allowed disabled:opacity-40 sm:px-3">
-          重 Roll MVU
-        </button>
-        {repairButton()}
-      </div>}
-    </div>
     {failure && repairSource && <div className="flex flex-wrap items-center gap-2 border-t border-amber-300/25 px-3 py-2 leading-relaxed text-amber-200">
       <span>{'error' in repairSource ? repairSource.error : repairSource.groupOnly
         ? 'AI 修复将使用最近一次重 Roll 的分组代码' : 'AI 修复将使用最近一次重 Roll 的整楼代码'}</span>
@@ -407,49 +393,81 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         <CodeText code={result.correction.original} label={aiRepair ? 'AI 修复前的原始代码' : '自动修复前的原始代码'} />
       </details>}
     </section>}
-    {!!issues.length && <section aria-label="MVU 校验结果" className="border-t border-edge bg-void/25 px-3 py-3">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <h4 className="font-medium text-gold">{pending ? '本批未写入' : result.correction ? '可用更新已应用' : '其余更新已应用 · 本地处理未额外调用 AI'}</h4>
-        <span className="text-dim">按原始指令编号核对</span>
-      </div>
-      <ul className="m-0 grid list-none gap-2 p-0">
+    {!!issues.length && <section aria-label="MVU 校验结果" className="mvu-review">
+      <ul className="m-0 list-none p-0">
         {issues.map(item => {
           const rows = Array.isArray(item.indices) ? item.indices.filter(i => Number.isSafeInteger(i) && i >= 0) : [];
           const soft = item.level === '保留';
-          return <li key={item.index} className="space-y-1.5 rounded-md border border-edge bg-panel/60 px-3 py-2">
-            <div className="flex flex-wrap items-center gap-2">
+          const { title, detail, comparison, paths } = describeIssue(item.reason, rows, patch);
+          const canEdit = canOperate && hasCode && onApplyEditedMvu && (!partial || !!rows.length);
+          return <li key={item.index}>
+            <div className="mvu-review-module">
+              <span>{item.module}</span>
+              <span className="font-mono text-dim">{item.code}</span>
               <span className={item.level === '拦截' ? 'text-red-400' : 'text-gold'}>
                 {soft ? '保留档案 · 跳过子项' : item.level === '跳过' ? '已跳过' : '已拦截'}
               </span>
-              <b className="font-medium">{item.module}</b>
-              <span className="font-mono text-dim">{item.code}</span>
-              <span className="ml-auto flex flex-wrap items-center gap-1.5">
-                {canOperate && hasCode && onApplyEditedMvu && (!partial || !!rows.length) && <button type="button"
-                  disabled={partial && !!blockReason} title={partial ? blockReason || '只修改未写入组，无需重新请求变量' : '打开可编辑代码并定位到这一项'}
-                  onClick={() => partial ? editSkipped(item) : openEditor(item, rows[0])}
-                  className="min-h-9 rounded border border-gold/35 bg-gold/5 px-2 text-gold hover:bg-gold/10 disabled:opacity-50">
-                  定位并修改
-                </button>}
-                {canOperate && !!rows.length && <span className="flex flex-wrap items-center gap-1.5">
-                  <button type="button" disabled={!!blockReason} title={blockReason || '仅请求这一组的修正代码'}
-                    onClick={() => onReRoll?.(id, item.index)}
-                    className="min-h-9 rounded border border-god/30 bg-god/5 px-2 text-god hover:bg-god/10 disabled:opacity-50">
-                    只重算此组
-                  </button>
-                  {repairButton(item.index)}
-                </span>}
-              </span>
             </div>
-            {!!rows.length && <p className="text-dim [overflow-wrap:anywhere]">第 {rows.map(i => i + 1).join('、')} 条</p>}
-            <p role={pendingIssue === item && !extraProblem ? 'alert' : undefined}
-              className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">{item.reason}</p>
+            <div role={pendingIssue === item && !extraProblem ? 'alert' : undefined}>
+              <h4>{title}</h4>
+              {detail && !comparison && <p className="whitespace-pre-wrap">{detail}</p>}
+              {comparison && <dl className="mvu-review-fields">
+                <div><dt>原回复</dt><dd>{comparison.original}</dd></div>
+                <div><dt>{comparison.label}</dt><dd>{comparison.value}</dd></div>
+              </dl>}
+            </div>
+            {canOperate && (!!rows.length || canEdit) && <div className="mvu-review-actions">
+              {!!rows.length && <>
+                <button type="button" disabled={!!blockReason} title={blockReason || '仅请求这一组的修正代码'}
+                  aria-describedby={blockReason ? hintId : undefined}
+                  onClick={() => onReRoll?.(id, item.index)}>
+                  只重算此组
+                </button>
+                {repairButton(item.index)}
+              </>}
+              {canEdit && <button type="button" className="mvu-review-edit"
+                disabled={partial && !!blockReason} title={partial ? blockReason || '只修改未写入组，无需重新请求变量' : '打开可编辑代码并定位到这一项'}
+                aria-describedby={partial && blockReason ? hintId : undefined}
+                onClick={() => partial ? editSkipped(item) : openEditor(item, rows[0])}>
+                定位并修改
+              </button>}
+            </div>}
+            {item.index === issues.at(-1)?.index && <div className="mvu-review-note">
+              <p>{pending ? '本批未写入' : result.correction ? '可用更新已应用' : '其余更新已应用 · 本地处理未额外调用 AI'}</p>
+              {canOperate && issues.some(i => i.indices?.length) && <p>
+                {partial && '定位并修改只编辑未写入组，无需重新请求变量。'}单组重算会请求一次 AI。确认后按原回退点重放，其他组沿用原代码。本轮之后的面板操作可能回退。
+              </p>}
+            </div>}
+            {!!rows.length || title !== item.reason ? <details className="mvu-review-diagnostic">
+              <summary>{rows.length ? '第 ' + rows.map(i => i + 1).join('、') + ' 条指令与' : ''}
+                {paths.length ? '完整路径' : '完整原因'}</summary>
+              <p className="whitespace-pre-wrap">{item.reason}</p>
+              {paths.map((row, i) => <code key={i} data-no-i18n translate="no">
+                {row.number}. {row.operation}　{row.path}
+              </code>)}
+            </details> : null}
           </li>;
         })}
       </ul>
-      {canOperate && issues.some(item => item.indices?.length) && <p className="mt-2 leading-relaxed text-dim">
-        {partial && '定位并修改只编辑未写入组，无需重新请求变量。'}单组重算会请求一次 AI。确认后按原回退点重放，其他组沿用原代码。本轮之后的面板操作可能回退。
-      </p>}
     </section>}
+    <div className="mvu-floor-tools flex flex-wrap items-stretch">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}
+        className="flex min-w-0 flex-[1_1_8rem] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg px-3 py-2.5 text-left hover:bg-god/5">
+        <span className="whitespace-nowrap font-mono text-god">MVU 代码</span>
+        <span className={refused || pending || (!hasCode && !hasApplied) ? 'text-amber-300' : 'text-slate-300'}>{status}</span>
+        <span className={latest ? 'ml-auto hidden text-dim sm:inline' : 'ml-auto text-dim'}>{source}</span>
+        <span aria-hidden="true" className="text-dim">{open ? '▴' : '▾'}</span>
+      </button>
+      {canOperate && <div className="ml-auto flex flex-wrap justify-end">
+        <button type="button" disabled={!!blockReason} onClick={() => onReRoll?.(id)}
+          aria-describedby={blockReason ? hintId : undefined}
+          title={blockReason || '保留本轮正文，重新请求 MVU 变量更新'}
+          className="min-h-10 shrink-0 border-l border-edge px-2.5 text-god hover:bg-god/10 disabled:cursor-not-allowed disabled:opacity-40 sm:px-3">
+          重 Roll MVU
+        </button>
+        {repairButton()}
+      </div>}
+    </div>
     {canOperate && canSupply && onApplyEditedMvu && !editing && <div className="flex flex-wrap items-center gap-2 border-t border-edge px-3 py-2">
       <p className="flex-[1_1_10rem] text-dim">{candidate
         ? '可修改本楼未通过的重算代码。预览确认后再写入，不会重新请求模型。'

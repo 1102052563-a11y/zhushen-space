@@ -1,0 +1,103 @@
+/* 按消息区宽度排版，窄窗和移动端都保留完整的结果与操作。 */
+.mvu-settlement {
+  container: settlement / inline-size;
+  --mvu-fg: rgb(var(--c-ink));
+  --mvu-muted: rgb(var(--c-dim));
+  --mvu-accent: rgb(var(--c-god));
+  --mvu-line: 1px solid rgb(var(--c-edge));
+  color: var(--mvu-fg);
+  background: rgb(var(--c-panel) / .94);
+  font-variant-numeric: tabular-nums;
+}
+.mvu-settlement:has(.mvu-review) {
+  max-width: 578px;
+  margin: 18px auto 8px;
+}
+.mvu-settlement-heading > button { min-height: 44px }
+.mvu-settlement-heading > button:first-child { padding: 8px 14px; gap: 8px; font-size: 13px }
+.mvu-settlement-heading > button:first-child > span:first-of-type {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 24px;
+}
+.mvu-settlement-heading [role=status] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 20px;
+}
+.mvu-settlement-heading > button[aria-expanded=true] { min-height: 58px; padding-inline: 20px; gap: 12px }
+.mvu-settlement-heading > button[aria-expanded=true] > span:first-of-type {
+  color: var(--mvu-fg);
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: -.015em;
+}
+.mvu-settlement-heading > button[aria-expanded=true] [role=status] { font-size: 14px; font-weight: 600 }
+.mvu-settlement-heading > button[aria-expanded=true] > svg:first-child { display: none }
+.mvu-review {
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+.mvu-review li { padding: 18px 20px 14px }
+.mvu-review li + li, .mvu-review + .mvu-floor-tools { border-top: var(--mvu-line) }
+.mvu-review-module, .mvu-review-actions { display: flex; flex-wrap: wrap; align-items: center }
+.mvu-review-module { font-size: 13px; line-height: 20px; gap: 4px 12px }
+.mvu-review-module > :last-child { margin-left: auto }
+.mvu-review h4 { margin: 6px 0 12px; font-size: 20px; font-weight: 600; line-height: 28px; text-wrap: pretty }
+.mvu-review-fields {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  padding: 12px 0;
+  border-block: var(--mvu-line);
+}
+.mvu-review-fields > div { display: flex; gap: 4px 16px; align-items: baseline; flex-wrap: wrap; padding-right: 10px }
+.mvu-review-fields > div + div { padding-inline: 20px 0; border-left: var(--mvu-line); color: var(--mvu-accent) }
+.mvu-review-fields dt { color: var(--mvu-muted) }
+.mvu-review-fields dd { font-weight: 600 }
+.mvu-review-actions { gap: 8px; margin-top: 14px; reading-flow: flex-visual }
+.mvu-review-actions > button {
+  min-height: 44px;
+  padding: 0 16px;
+  border: var(--mvu-line);
+  border-radius: 5px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.mvu-review-actions > .mvu-review-repair {
+  order: -1;
+  color: rgb(var(--c-void));
+  background: var(--mvu-accent);
+  border-color: var(--mvu-accent);
+  font-weight: 600;
+}
+.mvu-review-actions > .mvu-review-edit { border-color: transparent; padding-inline: 8px }
+.mvu-review-actions > button:disabled { opacity: .45; cursor: not-allowed }
+.mvu-review-actions > button:enabled:hover { border-color: currentColor }
+.mvu-review-actions > button:focus-visible { outline: 2px solid var(--mvu-accent); outline-offset: 2px }
+.mvu-review-note, .mvu-review-diagnostic { margin-top: 10px; font-size: 13px; line-height: 20px; color: var(--mvu-muted) }
+.mvu-review-diagnostic > summary { color: rgb(var(--c-gold)); cursor: pointer; padding-block: 4px }
+.mvu-review-diagnostic > code { display: block; margin-top: 4px; font-size: 12px; color: var(--mvu-fg) }
+.mvu-floor-tools { font-size: 13px }
+.mvu-floor-tools button { min-height: 44px }
+@container settlement (max-width:479px) {
+  .mvu-settlement-heading > button:first-child { gap: 6px; padding-inline: 12px }
+  .mvu-settlement-heading > button:first-child > span:last-of-type { display: none }
+  .mvu-settlement-heading > button:first-child > svg:last-child { margin-left: auto }
+  .mvu-settlement-heading > button[aria-expanded=true] { min-height: 52px }
+  .mvu-settlement-heading > button[aria-expanded=true] > span:first-of-type { font-size: 20px; line-height: 28px }
+  .mvu-review li { padding: 14px }
+  .mvu-review h4 { margin: 4px 0 12px; font-size: 18px; line-height: 26px }
+  .mvu-review-fields { padding: 10px 0 }
+  .mvu-review-fields > div { column-gap: 10px }
+  .mvu-review-fields > div + div { padding-left: 12px }
+  .mvu-review-actions { gap: 6px; margin-top: 12px }
+  .mvu-review-actions > button { padding-inline: 8px; flex: 1 0 auto }
+  .mvu-floor-tools > button:first-child { flex: 1 1 auto }
+  .mvu-floor-tools button { padding-inline: 8px }
+}
+@container settlement (max-width:329px) {
+  .mvu-settlement-heading > button:first-child { flex-wrap: wrap; row-gap: 2px }
+  .mvu-settlement-heading [role=status] { order: 1; width: 100% }
+  .mvu-review-actions > .mvu-review-edit { flex-basis: 100% }
+}

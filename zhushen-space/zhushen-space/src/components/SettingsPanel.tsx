@@ -10,7 +10,7 @@ import { BackgroundGenerationSettings } from './BackgroundGeneration';
 import { backgroundQueue } from '../systems/apiThrottle';
 import { reloadGame } from '../platform/storageLifecycle';
 import { chatUrlFor, modelsFetchArgs, endsWithVersionSegment, normalizeApiBase, OMITTABLE_PARAMS } from '../systems/apiUrl';
-import { READING_FONTS, readingFontStack } from '../systems/readingFonts';
+import { DEFAULT_READING, READING_FONTS, readingFontStack } from '../systems/readingFonts';
 import {
   COMBAT_PROMPT_BUDGETS, COMBAT_WORLD_BOOK_BUDGETS, PROMPT_BUDGETS, WORLD_BOOK_BUDGETS, type PromptMode,
 } from '../systems/promptBudget';
@@ -2550,7 +2550,7 @@ function AppearanceSettingsSection({ tab, setTab }: { tab: AppearanceTab; setTab
                       setTab('reading');
                     }}>调整排版 →</button>
                   : <button type="button" title="默认字体 · 17px · 行距 1.8 · 段距 0.45em · 重置对话、心理与悬浮图鉴"
-                      onClick={() => setReading({ fontSize: 17, letterSpacing: 0, lineHeight: 1.8, paraSpacing: 0.45, fontFamily: 'default', dialogueHl: true, innerDim: true, codexHl: true, codexWiki: false })}>
+                      onClick={() => setReading(DEFAULT_READING)}>
                       恢复默认排版
                     </button>}
               </div>

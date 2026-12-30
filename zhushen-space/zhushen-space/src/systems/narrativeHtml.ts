@@ -157,7 +157,7 @@ function wrapSettlementBlocks(text: string, ctx: ProseCtx, world: boolean): stri
   const closesHtml = (l: string) => (l.match(/<\/(div|details|table|section|article|blockquote|ul|ol|pre)>/gi) ?? []).length;
   const unquote = (l: string) => l.replace(/^\s*[>＞]\s*/, '').replace(/\*\*/g, '');
   let i = 0;
-  // 只在相邻的普通正文行之间加段距，跳过空行、结算卡和 HTML 块。
+  // 仅处理纯正文段落。兼容模型使用单换行或空一行分段，保留连续多行留白、卡片及 HTML。
   let previousProse = -2;
   let htmlDepth = 0;   // 处于未闭合的 HTML 块内时，一律原样透传，不当结算块处理
   while (i < lines.length) {
@@ -197,7 +197,9 @@ function wrapSettlementBlocks(text: string, ctx: ProseCtx, world: boolean): stri
       continue;
     }
     const prose = !!line.trim() && !line.trimStart().startsWith('@@ZS');
-    const gap = prose && previousProse === i - 1 ? '<span class="narr-gap" aria-hidden="true"></span>' : '';
+    const blank = prose && previousProse >= 0 && previousProse === i - 2 && !lines[i - 1].trim();
+    if (blank) out.pop();
+    const gap = prose && (blank || previousProse === i - 1) ? '<span class="narr-gap" aria-hidden="true"></span>' : '';
     const proseHtml = styleProse(escapeHtml(line), ctx);
     const section = world && /^【[^】]+】$/.test(line.trim());
     out.push(gap + (section ? '<span class="zs-world-section">' + proseHtml + '</span>' : proseHtml));

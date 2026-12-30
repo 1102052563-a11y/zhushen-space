@@ -49,21 +49,39 @@
   font-family: var(--app-font);
   font-weight: 600;
 }
-.dossier-identity .dossier-name {
-  display: block;
-  font-size: 21px;
-  font-weight: 700;
-  color: var(--dossier-ink);
+.dossier-byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 10px;
   margin: 4px 0;
+}
+.dossier-byline .dossier-name, .dossier-number {
+  min-width: 0;
+  max-width: 100%;
   text-overflow: ellipsis;
   white-space: nowrap;
   overflow: hidden;
-  max-width: 100%;
 }
-.dossier-class { gap: 7px; font-size: 13px; }
+.game-shell .player-dossier .dossier-identity .dossier-name {
+  font: 600 32px/40px var(--book-face, serif);
+  color: var(--dossier-ink);
+}
+.dossier-number {
+  font: 400 12px/20px Consolas, monospace;
+  letter-spacing: .04em;
+  color: color-mix(in srgb, var(--dossier-muted) 78%, var(--dossier-ink));
+}
+.dossier-class { gap: 7px; font: 400 13px/20px var(--ui-face, var(--app-font)); }
 .dossier-class button { color: inherit; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .dossier-class svg { flex: none; width: 12px; }
-.dossier-class:hover, .dossier-identity .dossier-name:hover { color: var(--dossier-accent); }
+.dossier-class:hover, .player-dossier .dossier-identity .dossier-name:hover { color: var(--dossier-accent); }
+.player-dossier .lh-axis { font: 400 13px/20px var(--ui-face, var(--app-font)); gap: 4px; }
+/* 长数值沿用六维图已有的缩小与折行规则。 */
+.player-dossier .lh-axis strong[data-length="normal"] {
+  font: 600 24px/28px "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+}
 .dossier-tools, .dossier-vital-tools {
   display: flex;
   align-items: stretch;
