@@ -75,7 +75,7 @@ html[data-ui-light="1"]{
 #chat .narrative-content [data-ruling]::before{content:"";position:absolute;pointer-events:none;inset:0;z-index:-1;background:linear-gradient(107deg,color-mix(in srgb,var(--metal) 8%,transparent),transparent 64%)}
 #chat .narrative-content [data-ruling]>.text-amber-300 {color:var(--metal)}
 #chat .narrative-content [data-ruling]>div:last-child{color:var(--fine-page)}
-#chat .narrative-content [data-ruling][data-ornament]::after {
+#chat .narrative-content [data-ornament]::after {
   content:"";position:absolute;right:10px;top:11px;width:12px;height:12px;pointer-events:none;opacity:.77;
   background:var(--metal);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%,50% 0,50% 16%,16% 50%,50% 84%,84% 50%,50% 16%);
  }
