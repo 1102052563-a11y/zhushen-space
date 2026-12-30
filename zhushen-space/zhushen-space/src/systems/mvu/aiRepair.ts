@@ -16,6 +16,7 @@ import { publicMvuPath } from './publicPaths';
 import { isMvuStoryRefusal, isVariableRefusal } from './refusal';
 import { replayRules } from './replayRules';
 import { pathOf } from './settlementGroups';
+import { transferRule } from './tradeEvidence';
 
 const preset = [
   '【MVU · AI 修复】你是本楼 MVU 变量代码的校对员。逐项定位校验错误，只对上次返回中出错的部分做最小修正。不要重新演算整轮、续写正文或替玩家选择行动。',
@@ -28,6 +29,7 @@ const preset = [
   '分组修复沿用原楼指定路径。原清零可在同一位置改成同编号 remove。误删则改为 replace /物品/原编号/数量 写实际余量。没有扣减依据才保留行动前数量，纠正错误余量备注。保留真实新增物品、装备及收支金额。',
   '势力大事只用 insert /势力/F编号/大事/-，旧代码的“近期大事/-”按同编号的“大事/-”修正。保留时间、地点、描述和顺序，不改写已有历史。',
   '任务下一环的“时限”改用“截止时间”，原有日期和时刻不变。保留目标、提示、奖励与惩罚。完成本环和本环总结指向原来的当前环，不重复开环，不直接发奖。',
+  transferRule + '人物本轮取得或失去物品后离场，仍按行动前的编号核对。不得删除交易、虚构物品来源或擅自解除锁定。',
 ].join('\n');
 
 function scope({ indices, groupOnly }: AiRepairInput) {

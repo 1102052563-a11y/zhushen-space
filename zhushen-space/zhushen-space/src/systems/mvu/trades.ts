@@ -6,7 +6,7 @@ import { panelGuard } from '../panelGuard';
 import { itemKey, line } from './inventory';
 import { isRelaxedMvu } from './relaxed';
 import { boundedNumber } from './limits';
-import { currencyOf, ensureTrade as check, goodsEvidence, type Coin } from './tradeEvidence';
+import { currencyOf, ensureTrade as check, goodsEvidence, transferRule, type Coin } from './tradeEvidence';
 import { reviewDeals, reviewDirect, type CashDeal } from './tradeReview';
 import { mirrorTransfer } from './tradeTransfer';
 import { deniedExpense, paymentDirection, paymentPurpose, paymentRules, paymentTypes } from './tradePayment';
@@ -31,6 +31,7 @@ export function buildTrades() {
     paymentRules,
     '      - 已有物品与装备使用原编号。新买或换得的物品先 insert 到 /物品/- 或 /装备/-，再在收到中用 /物品/0 或 /装备/0 引用本轮插入的条目，序号从 0 开始。每个编号只用一次。',
     '      - 交换须同时填交出与收到。赠送、转移只填一个方向，并填对方的档案编号或姓名。已建档人物的交接由系统同步，勿再修改对方背包。三种均不填金额和货币。',
+    '      - ' + transferRule,
   ].join('\n');
   return { data: { 交易事件: [] }, rules };
 }
@@ -206,7 +207,8 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
         n = boundedNumber(n, '接收物品数量', 1, capacity);
       }
       if (gift && partner) {
-        const transfer = mirrorTransfer(before, next, partner, it.old ?? it.row, n, out);
+        const transfer = mirrorTransfer(before, next, partner, it.old ?? it.row, n, out,
+          !it.old && id.startsWith('/新增物品/'));
         if (transfer) {
           n = transfer.amount;
           if (out) recipients.add(transfer.id);

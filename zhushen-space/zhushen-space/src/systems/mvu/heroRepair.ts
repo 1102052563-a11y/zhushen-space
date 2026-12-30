@@ -52,6 +52,7 @@ function category(value: unknown, group: '背包' | '装备') {
   }
   const result = itemCategoryAlias(value);
   if (!result) return value;
+  if (group === '背包' && result === '工具') return result; // 保留旧装备路径对工具的兼容。
   const gear = ['武器', '防具', '饰品', '载具', '法宝', '特殊物品', '其他物品', '工具'].includes(result);
   return (group === '装备') === gear ? result : value;
 }

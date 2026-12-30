@@ -19,7 +19,7 @@ type Data = Record<string, unknown>;
 type Row = { id: string; name: string };
 type NewItem = Omit<InventoryItem, 'id' | 'addedAt'>;
 const roots = ['背包', '新增物品'];
-const ordinaryTypes = ['消耗品', '材料', '凡物', '重要物品', '宝石', '功法', '丹药', '灵药', '阵具', '符箓'] as const;
+const ordinaryTypes = ['消耗品', '材料', '工具', '凡物', '重要物品', '宝石', '功法', '丹药', '灵药', '阵具', '符箓'] as const;
 function check(ok: unknown, reason: string): asserts ok {
   if (!ok) throw new MvuValidationError('MVU 物品更新失败：' + reason);
 }

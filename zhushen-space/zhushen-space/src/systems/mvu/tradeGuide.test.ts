@@ -6,6 +6,18 @@ import { tradeGuide } from './tradeGuide';
 
 const full = buildTrades().rules;
 
+it('夺取工具时保留交接规则，旧楼重算也只补一次工具类型和原物品说明', () => {
+  const legacy = full.slice(0, full.lastIndexOf('\n'));
+  expect(tradeGuide(full, '', '他从对方手里夺下了对讲机。', '')).toBe(full);
+  expect(full).toContain('普通工具用 /物品/-');
+  expect(replayRules(legacy)).toBe(full);
+  expect(replayRules(full)).toBe(full);
+  const old = '类型限消耗品、材料、凡物、重要物品、宝石、功法';
+  const current = replayRules(old);
+  expect(current).toContain('材料、工具、凡物');
+  expect(replayRules(current)).toBe(current);
+});
+
 it('日常略去大段交易示例，保留付款、交割和防重复规则，规则可解析且重算不叠加', () => {
   const short = tradeGuide(full, '去山顶看日出。', '你登上了山顶。', '昨天在集市买了瓶水。');
   expect(short.length).toBeLessThan(full.length / 2);

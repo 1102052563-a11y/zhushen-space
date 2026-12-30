@@ -1,7 +1,7 @@
 import { isStackableCat } from '../../store/itemStore';
 import { isLockedKey, lkNpcField } from '../../store/lockStore';
 import { useNpc } from '../../store/npcStore';
-import { itemFields, itemKey } from './inventory';
+import { itemFields, itemKey, line } from './inventory';
 import { ensureTrade } from './tradeEvidence';
 import { boundedNumber } from './limits';
 
@@ -17,7 +17,30 @@ function actor(state: Data, target: string) {
   return matches[0];
 }
 
-export function mirrorTransfer(before: Data, after: Data, target: string, item: Data, requested: number, outgoing: boolean) {
+// NPC 的工具可通过 /物品/- 交到主角手里。模型常把失效等新状态混写进效果。
+// 只处理新接收的同名普通工具，不改原快照或已有库存，不允许借描述变化增加数值和装备能力。
+const toolFields = new Set(['名称', '类型', '品级', '数量', '效果', '细分类型', '外观', '简介', '备注', '标签', '产地', '获得途径']);
+function receiveTool(owned: Data, item: Data) {
+  if (owned.类型 !== '工具' || owned.名称 !== item.名称 || (item.类型 !== '凡物' && item.类型 !== '工具')) return;
+  ensureTrade(Object.keys(item).every(k => toolFields.has(k)), '接收普通工具时请仅填写物品资料，勿附加装备能力或数值');
+  if (item.效果 !== owned.效果) {
+    ensureTrade(typeof item.效果 === 'string' && (!item.效果 || line(4096).safeParse(item.效果).success), '工具效果格式无效');
+    if (item.效果) {
+      ensureTrade(item.备注 === undefined || itemFields.备注.safeParse(item.备注).success, '工具备注格式无效');
+      const note = String(item.备注 ?? '');
+      if (!note.includes(item.效果)) {
+        const combined = (note ? note + '；' : '') + '交接时记录：' + item.效果;
+        ensureTrade(combined.length <= 2048, '工具交接记录过长，请保留原效果，把当前状态精简写入备注');
+        item.备注 = combined;
+      }
+    }
+    item.效果 = owned.效果;
+  }
+  item.类型 = owned.类型;
+}
+
+export function mirrorTransfer(before: Data, after: Data, target: string, item: Data, requested: number, outgoing: boolean,
+  newGoods = false) {
   const name = String(item.名称);
   const visibleNames = Object.values(useNpc.getState().npcs)
     .filter(n => n.onScene && n.name.split('|')[0].trim() === target);
@@ -44,10 +67,15 @@ export function mirrorTransfer(before: Data, after: Data, target: string, item: 
   if (found.length) {
     const [itemId, owned] = found[0];
     const updated = next.背包[itemId];
-    ensureTrade(updated && !owned.已锁定 && !owned.已装备 && !owned.锁定字段 &&
-      (!outgoing || isStackableCat(String(owned.类型))) && owned.类型 === item.类型 &&
-      owned.品级 === (item.品级 ?? '') && owned.效果 === item.效果, '对方物品被锁定、穿戴或同名详情不一致');
+    ensureTrade(updated, '对方背包中找不到「' + name + '」');
+    ensureTrade(!owned.已锁定 && !owned.锁定字段, '对方「' + name + '」或其字段已锁定');
+    ensureTrade(!owned.已装备, '对方仍在穿戴「' + name + '」，请先卸下');
     ensureTrade(JSON.stringify(owned) === JSON.stringify(updated), '不能在交接时重复修改对方的物品');
+    ensureTrade(!outgoing || isStackableCat(String(owned.类型)), '对方已有同名且不可堆叠的「' + name + '」');
+    ensureTrade(owned.品级 === (item.品级 ?? ''), '「' + name + '」品级与对方背包不一致');
+    if (!outgoing && newGoods) receiveTool(owned, item);
+    ensureTrade(owned.类型 === item.类型, '「' + name + '」类型与对方背包不一致');
+    ensureTrade(owned.效果 === item.效果, '「' + name + '」效果与对方背包不一致，请将本轮状态写入备注');
     updated.数量 = expected;
   } else {
     ensureTrade(outgoing && item.品级, '转交新物品需要明确品级');

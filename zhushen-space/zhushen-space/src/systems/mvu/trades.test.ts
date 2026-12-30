@@ -95,6 +95,51 @@ it('E7 转移拒绝同名与锁定，接收中断撤回双方', () => {
   expect(Object.values(useNpc.getState().npcs).map(n => n.items.length)).toEqual([0, 0]);
 });
 
+const radio: InventoryItem = { ...pill, id: 'I_C4_01', name: '警用对讲机', category: '工具', effect: '接收通报', quantity: 1 };
+const seized = '你从山本拓海处夺下警用对讲机，背夹断裂，频道已切断。';
+const take = (对方 = 'C4', 编号 = '/物品/0') => event({ 类型: '转移', 对方, 收到: [ref(编号)] });
+const radioRow = { 名称: radio.name, 类型: '凡物', 品级: '白色', 数量: 1, 效果: '频道已切断', 备注: '背夹断裂' };
+
+it.each([radioRow, { ...radioRow, 类型: '工具', 效果: radio.effect, 备注: '背夹断裂，频道已切断' }])(
+  '收到人物工具时保留来源效果与本轮状态，离场前仅移交一次 %#', row => {
+    useNpc.getState().upsertNpc('C4', { name: '山本拓海', onScene: true, items: [radio] });
+    settle(seized + '山本拓海随后离开了现场。', [insert('/物品/-', row), take(), { op: 'replace', path: '/NPC/C4/在场', value: false }]);
+    const received = bag().items.filter(it => it.name === radio.name);
+    expect(received).toMatchObject([{ category: '工具', gradeDesc: '白色', effect: radio.effect, quantity: 1 }]);
+    expect(received[0].notes).toContain('频道已切断');
+    expect(received[0].notes).toContain('背夹断裂');
+    expect(useNpc.getState().npcs.C4).toMatchObject({ onScene: false, items: [] });
+  });
+
+it('转移新工具仍核对来源、锁定和双方物品，不可重扣或追加能力', () => {
+  const source = (items: InventoryItem[]) => useNpc.getState().upsertNpc('C4', { name: '山本拓海', onScene: true, items });
+  const add = insert('/物品/-', radioRow);
+  const reject = (ops: object[]) => {
+    const before = structuredClone(useNpc.getState().npcs.C4.items);
+    expect(prepare(seized, ops).plan.pending, JSON.stringify(ops)).toBeTruthy();
+    expect(useNpc.getState().npcs.C4.items).toEqual(before);
+    expect(bag().items.some(it => it.name === radio.name)).toBe(false);
+  };
+  for (const items of [[{ ...radio, equipped: true }], [{ ...radio, locked: true }], [radio, { ...radio, id: 'I_C4_02' }]]) {
+    source(items);
+    reject([add, take()]);
+  }
+  source([radio]);
+  useLocks.getState().lock(lkItemField(radio.id, 'effect'));
+  reject([add, take()]);
+  useLocks.getState().clearLocks();
+  for (const patch of [{ 品级: '绿色' }, { 数值: { grade: 2 } }, { 主动效果: '隐身' }])
+    reject([insert('/物品/-', { ...radioRow, ...patch }), take()]);
+  reject([add, take('C5')]);
+  reject([add, take(), take()]);
+  reject([add, take(), delta('/NPC/C4/物品/' + radio.id + '/数量', -1)]);
+  const old = { ...radio, id: 'I_B1_04', effect: '只能发射信号' };
+  useItems.setState({ items: [...bag().items, old] });
+  expect(prepare(seized, [take('C4', old.id)]).plan.pending).toBeTruthy();
+  expect(count(old.id)).toBe(1);
+  expect(useNpc.getState().npcs.C4.items).toEqual([radio]);
+});
+
 it('支付入城费并喝下药剂，服务费不应被识别为需要商品交付的购买', () => {
   settle('你支付入城费，又喝下一瓶止血药。', [delta('/主角/乐园币', -11), delta('/背包/I_B1_01/数量', -1)]);
   expect(bag().currency.乐园币).toBe(39);

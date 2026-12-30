@@ -3,6 +3,7 @@ import { npcRelationRule } from '../npcRelationRule';
 import { currencyRule } from './localCurrency';
 import { nextRingFieldsRule, questTimeRule } from './questTime';
 import { paymentRules } from './tradePayment';
+import { transferRule } from './tradeEvidence';
 import { trimReplayRules } from './retiredFields';
 
 // 仅转换旧存档自带的规则文本，保留当时的任务上限、锁定策略、世界状态和变量快照。
@@ -13,6 +14,9 @@ export function replayRules(rules: string) {
     rules = rules.replace(/(^  交易事件:\r?\n    type: array\r?\n    check:)(?=\r?$)/m, '$1\n' + paymentRules);
   }
   rules = rules.replace('若给截止时间，须为至少七天后的绝对世界时间。', questTimeRule)
+    .replace('类型限消耗品、材料、凡物、重要物品、宝石、功法', '类型限消耗品、材料、工具、凡物、重要物品、宝石、功法')
+    .replace(/已建档人物的交接由系统同步，勿再修改对方背包。三种均不填金额和货币。(?!\r?\n      - 从在场人物取得实物)/,
+      '$&\n      - ' + transferRule)
     .replace('消耗 1 份对 /物品/编号/数量 用 delta -1，用尽 replace 为 0，不移除键。',
       '还有剩余对 /物品/编号/数量 用 delta（如 -1）。最后一件或整堆用尽只写 remove /物品/原编号，不带 value。')
     .replace('可附提示、时限及奖惩，沿用分环字段。', nextRingFieldsRule)
