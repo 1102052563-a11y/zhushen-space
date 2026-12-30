@@ -357,10 +357,11 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
         repairCastReturn(next, verified, narrative, repairs);
       const { tradeBase, patch } = prepareLocalCurrency(current.data, next, !!arrival, verified, repairs, narrative);
       const panelTrades: PanelEntry[] = [];
-      const guard = panelGuard(useItems.getState().panelEvents, input, narrative);
+      const panelEvents = useItems.getState().panelEvents;
+      const guard = panelGuard(panelEvents, input, narrative);
       const panelSkips = guard.stripMvu(current.data, next, panelTrades);
       const priorGrants = facilityGranted.filter(name => !guard.freshGrant(name));
-      inferHandovers(tradeBase, next, storyFacts(narrative), patch, repairs);
+      inferHandovers(tradeBase, next, storyFacts(narrative), patch, repairs, panelEvents);
       const trades = planTrades(tradeBase, next, narrative, priorGrants, patch);
       protectOutfit(current.data, next, patch, trades.soldIds, input, narrative, repairs);
       checkAction(input, narrative, tradeBase, next, patch);

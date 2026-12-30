@@ -156,7 +156,8 @@ const Reference = memo(function Reference({ messages, open, toggle, busy }: Pick
           onChange={e => useAdvisor.getState().setWithStory(e.currentTarget.checked)} />
         附带最近行动和正文（最多 4 条）
       </label>
-      <p className="adv-hint">下次提问将参考以下资料和本世界最近 6 轮问答。历史提案仅保留类型。</p>
+      <p className="adv-hint">此开关适用于各页的手动请求。大纲自动核对会单独发送本轮行动和正文，可在「剧情大纲」关闭动态调整。</p>
+      <p className="adv-hint">提问时会参考以下资料和本世界最近 6 轮问答。历史提案仅保留类型。</p>
       <div className="adv-text" data-no-i18n="">{context.text}</div>
     </div>}
   </>;

@@ -219,11 +219,11 @@ export function StoryPlan({ mode, studio, commit, confirm, generate, draft, setD
           onChange={e => commit(() => updateStudio({ dynamic: e.currentTarget.checked }))} />
         <span>根据实际行动动态调整</span>
         <small className="adv-cost" data-on={active && dynamic}>{dynamic
-          ? active ? '每回合 +1 次' : '启用后 +1 次 / 回合'
+          ? active ? '每回合最多 +1 次' : '启用后按回合核对'
           : '手动推进'}</small>
       </label>
       <p className="adv-hint">{dynamic
-        ? '大纲启用时，每个成功的剧情回合会额外调用一次参谋接口，核对行动和正文。可在「剧情大纲」回退最近一次自动修订。'
+        ? '启用大纲后，每个结算成功的剧情回合最多额外调用一次参谋接口，发送本轮行动和正文。可在「剧情大纲」回退最近一次自动修订。'
         : '不再自动调用参谋接口。可在「剧情序列」手动完成、跳过或调整待演内容。'}</p>
       {studio.error && <p className="adv-warning" role="alert">{studio.error}</p>}
     </section>

@@ -84,6 +84,41 @@ it('全称的否定、提议、第三方交接与拒收不能绕过判断当作�
   }
 });
 
+it.each([true, false])('物归原主、动作未完成和接收方不明时拒绝推断扣减 · 宽松 %s', relaxed => {
+  for (const story of [
+    '你把铜风火印木腰牌交给钱百川，他看完当即还给你。',
+    '你把铜风火印木腰牌交给钱百川。看过以后，钱百川把腰牌还给了你，你把它重新系回腰间。',
+    '你把铜风火印木腰牌交给钱百川。钱百川翻看了一阵。天已黑了。伙计点上灯。钱百川将腰牌还给你。',
+    '你把铜风火印木腰牌交给钱百川之前，又犹豫了。最后你把腰牌收进怀中。',
+    '你把铜风火印木腰牌交给钱百川的随从。',
+    '你把铜风火印木腰牌交给钱百川和他的伙计。',
+    '钱百川的随从接过你递来的铜风火印木腰牌。',
+    '你把铜风火印木腰牌递到钱百川面前，钱百川的随从接过了腰牌。',
+  ]) {
+    expect(confirmedHandover(view, badge.id, story), story).toBeUndefined();
+    const result = settle(story, [remove(badge)], relaxed);
+    expect(result.plan.pending, story).toBeTruthy();
+    expect(result.repairs?.join() ?? '', story).not.toContain('已按正文核对交接');
+    expect(useItems.getState().items[0], story).toMatchObject({ id: badge.id, quantity: 1 });
+    expect(useNpc.getState().npcs.C8.items ?? [], story).toHaveLength(0);
+  }
+});
+
+it('刚制作的成品叠入库存后，须同一编号恰好入库一件且数量仍一致，不能顺带扣旧库存', () => {
+  const name = '试制药水', id = 'I_B1_1', item = { id, name, delta: 1, left: 3 };
+  const before = { 背包: { [id]: { 名称: name, 数量: 3 } } };
+  const story = '你把刚在工坊制作的试制药水交给队友。你领取了试制药水图纸。';
+  const entry = { id: 'p1', source: '合成入库', items: [item], coins: [] };
+  const detect = (events: typeof entry[], qty = 1) => confirmedHandover(before, id, story, qty, events);
+  expect(detect([entry])).toEqual({ partner: '队友', type: '转移' });
+  expect(detect([entry], 2)).toBeUndefined();
+  expect(detect([])).toBeUndefined();
+  expect(detect([entry, entry])).toBeUndefined();
+  expect(detect([{ ...entry, source: '开箱入库' }])).toBeUndefined();
+  for (const change of [{ id: 'I_B1_2' }, { name: name + '图纸' }, { delta: 2 }, { left: 4 }])
+    expect(detect([{ ...entry, items: [{ ...item, ...change }] }])).toBeUndefined();
+});
+
 it('有多件时交出的数量必须和实际扣减逐件相符', () => {
   const medicine = { ...mat, category: '消耗品' as const, name: '止血药', quantity: 5 };
   useItems.setState({ items: [medicine] });

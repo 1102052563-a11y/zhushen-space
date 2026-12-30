@@ -22,7 +22,7 @@ export default function OracleToolsPanel({ onClose }: { onClose: () => void }) {
           <details className="mt-6 rounded-xl border border-edge p-4">
             <summary className="cursor-pointer text-sm font-semibold">参谋 · 接口路由</summary>
             <p className="my-2 text-[13px] leading-relaxed text-dim">在「世界 → 参谋」里，想商量下一步就选问答，想控制节奏用剧情引导，想安排几幕故事用大纲和序列。平行推演可试走另一条路，不会推进正式剧情。</p>
-            <p className="mb-3 text-[13px] leading-relaxed text-dim">这些功能共用下方的参谋接口。开启大纲动态调整后，每个完成结算的剧情回合会额外调用一次。可在参谋页暂停。</p>
+            <p className="mb-3 text-[13px] leading-relaxed text-dim">这些功能共用下方的参谋接口。启用大纲和动态调整后，每个完成结算的剧情回合最多额外调用一次，发送本轮行动和正文。可在参谋页暂停。</p>
             <ApiRoutePicker routeKey="advisor" />
           </details>
           <div className="mt-6 text-[11px] text-dim/50 leading-snug">
