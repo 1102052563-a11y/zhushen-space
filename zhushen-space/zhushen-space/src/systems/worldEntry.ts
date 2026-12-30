@@ -1,4 +1,5 @@
 import { closeStoryWorld } from './storyMemory/actions';
+import { cosmosWorldContext } from './cosmosConsequences';
 import { entryCorrections, revisedCardFields, snapshotWorldCard } from './worldCardSnapshot';
 import { bindPreparedParty, preparedTeammates } from './partyRoster';
 import { captureBackground } from './backgroundTasks';
@@ -97,6 +98,8 @@ export function worldEntryText(world: WorldOption, opts?: EntryQuests): string {
   if (world.warning)     lines.push(`\n警告：\n${world.warning}`);
   if (world.reward)      lines.push(`\n奖励预览：${world.reward}`);
   if (world.region)      lines.push(`\n任务区域：${world.region}`);
+  const legacy = cosmosWorldContext([world.name], world.worldType);
+  if (legacy) lines.push('\n' + legacy);
   const _pq = (opts?.profQuests ?? '').trim();
   if (_pq) lines.push(`\n【职业专属任务（据主角职业树/副职业生成·完成即经正文与演化即时发放奖励·不计入世界结算）】\n${_pq}`);
 

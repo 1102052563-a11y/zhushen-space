@@ -519,9 +519,10 @@ export function createProgressActions(ctx: Session) {
             if (!replay) window.alert('已恢复上一回合，但无法自动重放。请重新输入本次行动。');
           }
         };
-        const restored = opening ? await opening.restore(matchesOpening, onRestored, replay?.install)
+        const keepCosmos = mode === 'mvu' || (mode === 'revar' && !!replayAnchor.current?.mvu);
+        const restored = opening ? await opening.restore(matchesOpening, onRestored, replay?.install, keepCosmos)
           : await loadSlot(UNDO_ID, onRestored, { turn, point, current, ...(mode === 'rollback' && { stepBack: true }),
-            ...(mode === 'mvu' && { keepContacts: true, replayProfiles }) }, replay?.install);
+            ...(keepCosmos && { keepCosmos }), ...(mode === 'mvu' && { keepContacts: true, replayProfiles }) }, replay?.install);
         if (!restored) throw new Error('没有可用的回退点。');
       } catch (error) {
         clearReplay();

@@ -125,7 +125,11 @@ async function openGame(browser, { keys, progress, models, respond, delayed, onD
     await page.goto(origin + '/', { waitUntil: 'domcontentloaded' });
     await button('开始游戏').click();
     const name = page.getByPlaceholder('主角姓名');
-    try { await name.waitFor({ timeout: 2400 }); } catch { await button('开始游戏').click(); }
+    // 大型构建冷启动慢时，创建对话框可能已打开，避免再次点击被遮挡的开始按钮。
+    try { await name.waitFor({ timeout: 10000 }); } catch (error) {
+      if (!await page.locator('dialog[open]').count()) await button('开始游戏').click();
+      else if (!await name.isVisible()) throw error;
+    }
     await name.fill(hero);
     for (const attr of ['力量', '敏捷', '体质', '智力'])
       await page.getByText(attr, { exact: true }).first().locator('..').locator('input').fill('10');

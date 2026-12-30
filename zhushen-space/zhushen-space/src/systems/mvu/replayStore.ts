@@ -102,6 +102,9 @@ export function rerollPolicy(raw: string | undefined, data: ReturnType<typeof re
       !saved.point?.id || saved.point.before !== turn - 1 ||
       (data.point ? data.point.id !== saved.point.id : turn !== 1 || !saved.opening))
     throw Error('重算前的变量视图与原回合不符，已停止重算。');
+  // 首轮只重算 MVU 时保留了当前万族进度。必须复用真正的开局前快照，
+  // 否则稍后选择「重新生成正文」会把第一楼的快讯和进度带回开场，再推进一次。
+  if (turn === 1 && saved.opening) data.originalOpening = reviveMvuOpening(saved.input, saved.opening.stores);
   return readPolicy(saved.before.context, turn);
 }
 

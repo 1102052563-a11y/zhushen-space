@@ -17,6 +17,8 @@ export interface ManualUndo {
   /** 只在主动回退时接回前一轮的回退点。重放仍要复用当前点。 */
   stepBack?: boolean;
   keepContacts?: boolean;
+  /** 同一篇正文只重算 MVU 时保留已提交的宇宙棋盘。 */
+  keepCosmos?: boolean;
   replayProfiles?: import('./mvu/replayProfiles').ReplayProfiles;
   /** 仅持久化已挂起的本次恢复可传入 suspended，回合及楼层身份仍须一致。 */
   current?(phase?: 'suspended'): boolean;

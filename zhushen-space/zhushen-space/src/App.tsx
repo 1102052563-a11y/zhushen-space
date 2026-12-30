@@ -175,7 +175,6 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const [npcPhaseRunning, setNpcPhaseRunning] = useState(false);
   const [petPhaseRunning, setPetPhaseRunning] = useState(false);
   const [codexDocEk,         setCodexDocEk]         = useState<string | null>(null);   // 悬浮图鉴「完整档案页」当前词条的 data-ek（null=未打开）
-  const [cosmosTicker,       setCosmosTicker]       = useState('');     // 万族本回合更新（顶部滚动条）
   const [promoteCandidates,  setPromoteCandidates]  = useState<string[]>([]);  // 临时队伍解散→待"转正进冒险团"的队友 id
   const [dmFocusThread,      setDmFocusThread]      = useState<string | undefined>(undefined);  // 私信打开时聚焦的会话
   const [onSceneDetailId,    setOnSceneDetailId]    = useState<string | null>(null);  // 在场人物浮窗 → NPC 详情
@@ -403,7 +402,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   const {
     runTerritoryEvolutionPhase, runSubProfEvolutionPhase, runCosmosEvolutionPhase, runTeamEvolutionPhase,
   } = createGroupEvolution({
-    ...evolution, eventBook, setTerritoryPhaseLog, setTeamPhaseLog, setCosmosPhaseLog, setCosmosTicker,
+    ...evolution, eventBook, setTerritoryPhaseLog, setTeamPhaseLog, setCosmosPhaseLog,
   });
 
   const runFactionEvolutionPhase = createFactionEvolution({ ...evolution, setFactionPhaseLog });
@@ -849,7 +848,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
       {itemRecoverNotice && <GameNotice text={itemRecoverNotice} dismiss={() => setItemRecoverNotice('')} />}
 
       <GameHeader mobileDrawer={mobileDrawer} setMobileDrawer={setMobileDrawer} openPanel={openPanel}
-        closePanel={closePanel} openSettings={openSettings} setStarted={setStarted} cosmosTicker={cosmosTicker} />
+        closePanel={closePanel} openSettings={openSettings} setStarted={setStarted} />
 
       {/* ── 主体3栏 ── */}
       <div className="flex flex-1 overflow-hidden">

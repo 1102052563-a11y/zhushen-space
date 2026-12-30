@@ -264,6 +264,21 @@ async function webTurnPoint() {
   return { before, rows, rollback };
 }
 
+it.each([true, false])('网页同楼 MVU 重算保留已提交的棋盘，普通回退还原原档，曾有棋盘 %s', async hasBoard => {
+  const key = 'drpg-cosmos';
+  if (hasBoard) localStorage.setItem(key, '{"state":{"entities":[{"name":"旧势力"}]}}');
+  const { rollback } = await webTurnPoint();
+  const board = '{"state":{"entities":[{"name":"新势力"}]}}';
+  localStorage.setItem(key, board);
+  await loadSlot(UNDO_ID, undefined, { turn: 30, point: rollback.point, keepCosmos: true });
+  expect(localStorage.getItem(key)).toBe(board);
+  expect(localStorage.getItem('drpg-items')).toContain('旧物');
+  resumePersistWrites();
+  await loadSlot(UNDO_ID, undefined, { turn: 30, point: rollback.point });
+  if (hasBoard) expect(localStorage.getItem(key)).toContain('旧势力');
+  else expect(localStorage.getItem(key)).toBeNull();
+});
+
 it('关闭自动存档后从31回退到30，仍可使用进城前的状态重新生成第30轮', async () => {
   const { before, rows, rollback } = await webTurnPoint();
   const next = await saveTurnPoint(rows, 30, rollback.point);

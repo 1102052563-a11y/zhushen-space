@@ -99,8 +99,8 @@ export const corePrompts = {
   },
   cosmosEvolution: {
     title: '万族演化',
-    gemini: '依据给定纪元与势力近况，写出本次波及的实体和可追踪的后果。保持时间连续，输出 entities、eras、digest 三个字段。',
-    deepseek: '仅交约定的 json 对象。实体沿用既有标识，同一事件只结算一次，未发生纪元更替时 eras 为 []，digest 不新增正文以外的事实。',
+    gemini: '依据给定纪元与势力近况，写出本次波及的实体和可追踪的后果。保持时间连续，输出 entities、eras、events、digest 四个字段。',
+    deepseek: '仅交约定的 json 对象。实体沿用既有标识，同一事件只结算一次，无新的跨世界进展时 eras 为 []，digest 只概括实际变化。',
   },
   worldEvolution: {
     title: '世界与杂项演化',

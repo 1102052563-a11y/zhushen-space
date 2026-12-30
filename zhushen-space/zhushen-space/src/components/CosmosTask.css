@@ -1,0 +1,41 @@
+.vt-group, .void-task {
+  --vt-muted: var(--cs-muted, var(--atlas-muted));
+  --vt-edge: var(--cs-line, var(--atlas-line));
+  --vt-gold: var(--cs-accent, var(--atlas-accent));
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  color: var(--atlas-text);
+}
+.vt-group h3 { font: 600 15px/1.6 var(--atlas-title); color: var(--vt-gold); }
+.vt-group h3 span, .vt-record summary span, .vt-past > summary, .void-task p, .void-task .vt-line span {
+  font: 400 13px/1.65 var(--app-font); color: var(--vt-muted);
+}
+.vt-group summary { cursor: pointer; padding: 10px 0; }
+.vt-record {
+  margin-top: 6px; background: rgb(var(--c-panel) / .7); border: 1px solid var(--vt-edge);
+  border-radius: var(--atlas-radius); padding-inline: 12px;
+}
+.vt-record[open] { border-color: rgb(var(--c-god) / .45); }
+.vt-record summary span { margin-left: 10px; display: inline-block; }
+.vt-record summary b { font-weight: 600; }
+.vt-body { padding: 0 0 12px; }
+.void-task { padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--vt-edge); }
+.void-task :is(.vt-line,.vt-actions) { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.void-task .vt-line strong { font-weight: 600; }
+.void-task .vt-line .vt-state { color: var(--vt-gold); }
+.void-task .vt-route { border-left: 2px solid rgb(var(--c-god) / .5); padding-left: 10px; margin-top: 10px; }
+.void-task .vt-route b { flex: 1; min-width: 4em; color: var(--vt-gold); font-weight: 600; }
+.void-task .vt-actions, .void-task .vt-note { margin-top: 10px; }
+.void-task button {
+  font-size: 13px; min-height: 38px; padding: 5px 14px; border-radius: 8px;
+  color: var(--atlas-text); border: 1px solid var(--vt-edge);
+}
+.void-task button.vt-main { color: var(--vt-gold); background: rgb(var(--c-god) / .1); border-color: rgb(var(--c-god) / .45); }
+.void-task button:enabled:hover { border-color: var(--vt-gold); }
+.void-task button:disabled { opacity: .52; cursor: not-allowed; }
+.void-task [role=alert] { color: var(--vt-gold); }
+@media (max-width: 640px) {
+  .void-task button { min-height: 42px; padding-inline: 12px; }
+  .vt-record summary span { display: block; margin-left: 15px; }
+}

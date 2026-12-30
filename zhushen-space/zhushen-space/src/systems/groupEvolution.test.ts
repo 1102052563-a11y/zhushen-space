@@ -47,7 +47,7 @@ function fixture() {
   const ctx = {
     currentTurn: () => 3,
     evolutionTurn: vi.fn(() => ({ turn: 3, current, latest: current, signal })),
-    setTeamPhaseLog: vi.fn(), setTerritoryPhaseLog: vi.fn(), setCosmosPhaseLog: vi.fn(), setCosmosTicker: vi.fn(),
+    setTeamPhaseLog: vi.fn(), setTerritoryPhaseLog: vi.fn(), setCosmosPhaseLog: vi.fn(),
   };
   const ask = vi.spyOn(api, 'apiChatFallback').mockResolvedValue(response('<upstore/>'));
   return { ...ctx, ...createGroupEvolution(ctx), ask, current, signal };
@@ -69,7 +69,7 @@ it('领地、冒险团和万族共用频率与手动重算规则，绑定本次�
   expect(f.ask.mock.calls[0][1][0].content).toContain('建城');
   expect(useTerritory.getState()).toMatchObject({ unlocked: true, name: '雪堡' });
   expect(useTeam.getState()).toMatchObject({ established: true, name: '山鹰' });
-  expect(f.setCosmosTicker).toHaveBeenCalledWith(expect.stringContaining('云海复苏'));
+  expect(useCosmos.getState().news).toMatchObject([{ digest: '云海复苏', turn: 3 }]);
 });
 
 it('截断的第二块不能执行首块，万族 JSON 无效不能去重或显示成功', async () => {
@@ -84,7 +84,7 @@ it('截断的第二块不能执行首块，万族 JSON 无效不能去重或显�
   expect(useTerritory.getState().unlocked).toBe(false);
   expect(useTeam.getState().established).toBe(false);
   expect(dedupeEntities).not.toHaveBeenCalled();
-  expect(f.setCosmosTicker).not.toHaveBeenCalled();
+  expect(useCosmos.getState().news).toEqual([]);
   for (const log of [f.setTerritoryPhaseLog, f.setTeamPhaseLog, f.setCosmosPhaseLog]) {
     expect(log).toHaveBeenLastCalledWith(expect.stringContaining('更新失败'));
   }
@@ -114,7 +114,7 @@ it('重建棋盘后丢弃旧万族演化结果', async () => {
   const before = useCosmos.getState();
   await pending;
   expect(useCosmos.getState()).toBe(before);
-  expect(f.setCosmosTicker).not.toHaveBeenCalled();
+  expect(useCosmos.getState().news).toEqual([]);
 });
 
 it('副职业跳过无关正文，不处理推演示例，正式指令按原增长率落地', async () => {
@@ -127,6 +127,17 @@ it('副职业跳过无关正文，不处理推演示例，正式指令按原增�
   await f.runSubProfEvolutionPhase('泡雪茶');
   expect(f.evolutionTurn).toHaveBeenCalledWith(3, 'subprof');
   expect(useCharacters.getState().characters.B1.subProfessions?.[0].recipes[0].progress).toBe(15);
+});
+
+it('关闭万族演化后丢弃迟到的回复', async () => {
+  const f = fixture();
+  f.ask.mockResolvedValue(response(cosmos));
+  const pending = f.runCosmosEvolutionPhase('云海复苏', true);
+  useCosmos.getState().setSettings({ enabled: false });
+  const before = useCosmos.getState();
+  await pending;
+  expect(useCosmos.getState()).toBe(before);
+  expect(useCosmos.getState().news).toEqual([]);
 });
 
 it('冒险团提交中断后撤销建团并把失败传到回合管理器', async () => {

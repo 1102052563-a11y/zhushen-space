@@ -119,7 +119,10 @@ export function readTeamReply(value: unknown): string | undefined {
   return value;
 }
 
-export function readRecalculation(value: string, before: number): Recalculation {
+// 原开局只能从已匹配的滚动档恢复，禁止从跨页重放标志接收存档内容。
+export function readRecalculation(value: string, before: number): Recalculation & {
+  originalOpening?: ReturnType<typeof import('./saveManager').reviveMvuOpening>;
+} {
   const { turn, user, input, narrative, drops, point, mvu } = JSON.parse(value);
   // 旧版记录没有玩家楼，部分版本也未写回合号。
   if (turn != null || user !== undefined) checkTurn(turn, before);

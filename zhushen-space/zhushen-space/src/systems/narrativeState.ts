@@ -80,10 +80,10 @@ export function createNarrativeState() {
     return eventBookRef.current;
   }
   // 单机、联机与重放都从同一处推进累计回合数以及物品回收站时钟。
-  function advanceTurnCount(openingInput?: string) {
+  function advanceTurnCount(openingInput?: string | Anchor['opening']) {
     opening.current = undefined;
     if (turnCountRef.current === 0 && openingInput) {
-      try { opening.current = captureMvuOpening(openingInput); }
+      try { opening.current = typeof openingInput === 'string' ? captureMvuOpening(openingInput) : openingInput; }
       catch (error) { console.warn('[MVU] 无法记录开局快照，本次开局不能重 Roll', error); }
     }
     const turn = ++turnCountRef.current;

@@ -161,6 +161,7 @@ it.each([true, false])('桌面 MVU 重算原页接管已提交的进度，解除
   expect(request).toHaveBeenCalledOnce();
   expect(oldPublication()).toBe(false);
   expect(calls.filter(r => r.op === (opening ? 'restore' : 'restoreUndo'))).toHaveLength(1);
+  expect(calls.find(r => r.op === 'restore' || r.op === 'restoreUndo')?.changes).not.toHaveProperty('drpg-cosmos');
   expect(reload).not.toHaveBeenCalled();
   const { resumingGame } = await import('./resumeFlag');
   expect(resumingGame()).toBe(false);
@@ -252,6 +253,7 @@ it.each([true, false])('桌面 MVU 手动存档、自动存档、滚动档保留
   expect(second.error.mock.calls.flat().filter(Boolean)).toEqual([]);
   expect(second.request).toHaveBeenCalledOnce();
   expect(calls.filter(r => r.op === (opening ? 'restore' : 'restoreUndo'))).toHaveLength(1);
+  expect(calls.find(r => r.op === 'restore' || r.op === 'restoreUndo')?.changes).not.toHaveProperty('drpg-cosmos');
   expect(reload).toHaveBeenCalledOnce();
   const { getResumeFlag, PENDING_REVAR_KEY } = await import('./resumeFlag');
   const { readRecalculation } = await import('./turnReplay');

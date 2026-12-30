@@ -1,7 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettings } from '../store/settingsStore';
 import { useTeam } from '../store/adventureTeamStore';
+import { useCosmos } from '../store/cosmosStore';
 import { useTurnChanges } from '../store/turnChangesStore';
+import * as api from './apiChat';
+import { createGroupEvolution } from './groupEvolution';
+import { buildMvuSnapshot } from './mvu/snapshot';
+import { finalizeNarrative, parseNarrativeReply } from './narrativeOutput';
 import { bumpEvoEpoch } from './evoGuard';
 import { replaceProgress } from './backgroundTasks';
 import * as settlement from './narrativeSettlement';
@@ -19,6 +24,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   useTeam.setState(useTeam.getInitialState(), true);
+  useCosmos.setState(useCosmos.getInitialState(), true);
   useTurnChanges.setState(useTurnChanges.getInitialState(), true);
   useSettings.setState(settings, true);
   localStorage.clear();
@@ -56,6 +62,88 @@ function setup() {
 }
 
 describe('正文交付后的回合调度', () => {
+  it.each(['正文路由', '万族路由', '独立直填'])('MVU 正式楼只向万族发送正文，不发送或改写变量表 · %s', async route => {
+    const endpoint = (id: string) => ({ ...settings.api, enabled: true, id, name: id, modelId: id,
+      apiKey: 'mock', baseUrl: 'https://local.test/' + id });
+    const own = endpoint('独立直填');
+    useSettings.setState({
+      apiLibrary: ['正文路由', '万族路由', 'MVU路由'].map(endpoint),
+      apiRoutes: { text: ['正文路由'], mvu: ['MVU路由'], cosmos: route === '万族路由' ? ['万族路由'] : [] },
+      api: { ...settings.api, apiKey: '' }, textApi: { ...settings.textApi, apiKey: '' },
+    });
+    useCosmos.setState({ cosmosUseSharedApi: route !== '独立直填', cosmosApi: own });
+    useCosmos.getState().setSettings({ enabled: true, mvuEnabled: true, frequency: 3, seedMode: 'blank' });
+    const ctx = setup();
+    const group = createGroupEvolution({
+      currentTurn: () => 6, eventBook: () => ctx.book,
+      evolutionTurn: () => ({ turn: 6, latest: () => true, current: () => true }),
+      setTeamPhaseLog: vi.fn(), setTerritoryPhaseLog: vi.fn(), setCosmosPhaseLog: vi.fn(),
+    });
+    ctx.runners.cosmos.mockImplementation(group.runCosmosEvolutionPhase);
+    const ask = vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ api: own, content: JSON.stringify({
+      entities: [{ name: '云海族', category: '种族', status: '扩张' }], eras: [], digest: '云海族重启航道',
+      主角: { 生命值: 9 }, JSONPatch: [{ op: 'replace', path: '/主角/生命值', value: 9 }],
+    }) });
+    const story = '云海族的商船重启航道。';
+    const raw = story + '<UpdateVariable><Analysis>变量私有内容</Analysis><JSONPatch>[]</JSONPatch></UpdateVariable>';
+    ctx.narrative = finalizeNarrative(parseNarrativeReply(raw, {}), text => text, text => {
+      ctx.book.apply(text, 'narrative', { mvu: { commands: '', plan: {} } });
+      return '';
+    }).evolution;
+    const before = buildMvuSnapshot().data;
+    await coordinateTurn(ctx);
+    expect(ask).toHaveBeenCalledOnce();
+    const [chain, messages, options] = ask.mock.calls[0];
+    expect(chain.map(e => e.modelId)).toEqual([route]);
+    expect(options?.promptTask).toBe('cosmosEvolution');
+    expect(messages[0].content).toContain(story);
+    expect(JSON.stringify(messages)).not.toMatch(/变量私有内容|UpdateVariable|JSONPatch|status_current_variable/);
+    expect(buildMvuSnapshot().data).toEqual(before);
+    expect(useCosmos.getState().news).toMatchObject([{ turn: 6, digest: '云海族重启航道' }]);
+    expect(ctx.complete).toHaveBeenCalledOnce();
+  });
+
+  it('万族仅处理一次正式 MVU 正文，写入完成才存档', async () => {
+    useCosmos.getState().setSettings({ enabled: true, mvuEnabled: true, frequency: 2 });
+    useSettings.getState().setPhaseSched('cosmos', { every: 3 });
+    const ctx = setup(), gate = pending();
+    ctx.book.mvu = {};
+    ctx.runners.cosmos.mockReturnValue(gate.promise);
+    const done = Promise.all([ctx.start(), ctx.start()]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ctx.runners.cosmos).toHaveBeenCalledExactlyOnceWith(ctx.narrative, true);
+    expect(ctx.runners.team).not.toHaveBeenCalled();
+    expect(ctx.finish).not.toHaveBeenCalled();
+    expect(ctx.complete).not.toHaveBeenCalled();
+    gate.release();
+    await done;
+    expect(ctx.complete).toHaveBeenCalledOnce();
+    expect(useTurnChanges.getState().records.find(r => r.source === 'cosmos')).toBeUndefined();
+  });
+
+  it.each([
+    { enabled: false, mvuEnabled: true, every: 3, frequency: 2 },
+    { enabled: true, mvuEnabled: false, every: 3, frequency: 2 },
+    { enabled: true, mvuEnabled: true, every: 4, frequency: 3 },
+    { enabled: true, mvuEnabled: true, every: 2, frequency: 5 },
+  ])('万族双开关或调度间隔未满足时不发起额外请求 %#', async ({ enabled, mvuEnabled, every, frequency }) => {
+    useCosmos.getState().setSettings({ enabled, mvuEnabled, frequency });
+    useSettings.getState().setPhaseSched('cosmos', { every });
+    const ctx = setup();
+    ctx.book.mvu = {};
+    await ctx.start();
+    expect(ctx.runners.cosmos).not.toHaveBeenCalled();
+    const notice = useTurnChanges.getState().records.find(r => r.source === 'cosmos');
+    expect(notice).toBeUndefined();
+  });
+
+  it('普通模式默认不调度万族，也不留下跳过通知', async () => {
+    const ctx = setup();
+    await ctx.start();
+    expect(ctx.runners.cosmos).not.toHaveBeenCalled();
+    expect(useTurnChanges.getState().records.some(r => r.source === 'cosmos')).toBe(false);
+  });
+
   it.each(['新回合', '待修复', '原楼重算', '清算'])('仅在新回合成功后核对一次大纲并等候存档 · %s', async mode => {
     const c = setup();
     Object.assign(c.book, { mvuMode: true });
@@ -247,6 +335,7 @@ describe('正文交付后的回合调度', () => {
   });
 
   it('多个阶段先后失败时等待其余请求，优先处理可以恢复的写入错误', async () => {
+    useCosmos.getState().setSettings({ enabled: true });
     const ctx = setup(), gate = pending();
     const error = new StateTransactionError('世界总结', Error('写入失败'), []);
     ctx.runners.item.mockRejectedValue(Error('请求失败'));

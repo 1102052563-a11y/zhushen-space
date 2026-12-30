@@ -2,6 +2,7 @@ import { checkNarrativeSignal } from './narrativeRequest';
 import { playerPace } from './narrativePace';
 import { advisorDirection } from './advisorDirection';
 import { useCombat } from '../store/combatStore';
+import { useCosmos } from '../store/cosmosStore';
 import { useDice } from '../store/diceStore';
 import { useMp } from '../store/multiplayerStore';
 import { dndChoicePrompt } from './dndChoices';
@@ -200,7 +201,7 @@ export async function assembleStory(input: StoryContext) {
     ...buildWorldTimeInjection(mvu),                  // <当前时空>
     ...buildBioInjection(),                           // 🌸 在场角色生理周期底色（可选模块·默认关·空=零token）
     ...buildQuestInjection(mvu, userText, mvu ? recent.filter(m => m.role === 'assistant').slice(-2).map(m => m.content) : []),
-    ...(mvu ? [] : buildCosmosInjection()),           // <万族态势>
+    ...(mvu && !useCosmos.getState().settings.mvuEnabled ? [] : buildCosmosInjection(mvu)),
     ...buildFacilityInjection(),                      // <设施近况> 产业（长期足迹·全空不出块）
     ...buildInlineCommInjection(),                    // 📨 <乐园终端·主动来讯> 离场白名单NPC可附<通讯>意图块（开关+冷却+名单空=零块）
     ...buildFanficInjection(),                        // <同人设定·已锁定>

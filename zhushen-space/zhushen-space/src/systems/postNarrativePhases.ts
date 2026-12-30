@@ -38,8 +38,9 @@ export interface PostNarrativeInput {
   inCombat: boolean;
   connected: boolean;
   independentTeam?: boolean;
+  cosmosEnabled?: boolean;
   variables: readonly { key: string }[];
-  book: Pick<TurnSettlement, 'plan' | 'needsReview' | 'deferred' | 'mvu'> & { mvuMode?: boolean };
+  book: Pick<TurnSettlement, 'plan' | 'needsReview' | 'deferred' | 'mvu' | 'replayTeam'> & { mvuMode?: boolean };
   hostExcludeRule: string;
   buildRecentNarrative: (latest: string, read: number) => string;
   onCombat: () => void;
@@ -49,7 +50,8 @@ export interface PostNarrativeInput {
 export function planPostNarrativePhases(input: PostNarrativeInput, run: EvolutionRunners) {
   const { turn, assistantMsgId, narrative, book, onCombat } = input;
   const sched = input.phaseSched ?? {};
-  const due = (key: ReadPhase, frequency?: number) => evolutionDue(turn, sched[key], frequency);
+  const due = (key: ReadPhase, frequency?: number) =>
+    (key !== 'cosmos' || input.cosmosEnabled === true) && evolutionDue(turn, sched[key], frequency);
   const recent = (key: ReadPhase) => {
     const text = input.buildRecentNarrative(narrative, sched[key]?.read ?? 1);
     return key === 'item' || key === 'npc' || key === 'pet' ? text + input.hostExcludeRule : text;
@@ -60,8 +62,12 @@ export function planPostNarrativePhases(input: PostNarrativeInput, run: Evolutio
     !input.variables.some(variable => variable.key === 'evolve') && !book.needsReview;
   const plan = smart ? book.plan : undefined;
   const mvu = !!book.mvu || !!book.mvuMode;
-  // 冒险团不在 MVU 变量表内。仅独立配置可随正式剧情运行，清算卡和重放不发请求。
-  const runTeamInMvu = !!input.independentTeam && !!book.mvu && !book.mvu.reroll && !input.connected;
+  // 两项均在 MVU 变量表之外。replayTeam 也标记沿用原文的整楼重算，不能借此再推演一次。
+  const freshMvu = !!book.mvu && !book.mvu.reroll && !book.replayTeam && !input.connected;
+  const extraMvu = (key: TextPhase) => freshMvu && (
+    (key === 'team' && !!input.independentTeam) ||
+    (key === 'cosmos' && !book.mvu?.pending && !!narrative.trim())
+  );
   const skipped: ReadPhase[] = [];
   const requested = (key: ManagedPhase, frequency = 1) => {
     if (!due(key, frequency)) return false;
@@ -81,7 +87,7 @@ export function planPostNarrativePhases(input: PostNarrativeInput, run: Evolutio
     if (due('misc')) skipped.push('misc');
     if (due('subprof')) skipped.push('subprof');
     for (const key of ['faction', 'territory', 'team', 'cosmos'] as const) {
-      if (due(key) && !(key === 'team' && runTeamInMvu)) skipped.push(key);
+      if (due(key) && !extraMvu(key)) skipped.push(key);
     }
   }
 
@@ -91,7 +97,7 @@ export function planPostNarrativePhases(input: PostNarrativeInput, run: Evolutio
   const snapshot = { awaitForSnapshot: true, barrier: true };
   const textPhase = (key: TextPhase, flags: Pick<Phase, 'barrier' | 'awaitForSnapshot' | 'onDone'> = {}): EvolutionPhase => ({
     key, ...flags,
-    enabled: (!mvu || (key === 'team' && runTeamInMvu)) && due(key),
+    enabled: (!mvu || extraMvu(key)) && due(key),
     run: () => run[key](recent(key)),
   });
   const phases: EvolutionPhase[] = [

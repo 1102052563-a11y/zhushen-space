@@ -1,0 +1,25 @@
+.atlas-cosmos .cs-trait {
+  --trait-tone: var(--cs-accent);
+  margin: 10px 0;
+  padding-left: 12px;
+  border-left: 2px solid var(--trait-tone);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.atlas-cosmos .cs-trait[data-awakened=true] { --trait-tone: var(--pc-good, var(--cs-accent)); }
+.atlas-cosmos .cs-trait[data-setback=true] { --trait-tone: var(--pc-alert, var(--cs-accent)); }
+.atlas-cosmos .cs-trait-title {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.atlas-cosmos .cs-trait-title strong { font-size: 14px; }
+.atlas-cosmos .cs-trait-title span { color: var(--trait-tone); }
+.atlas-cosmos .cs-trait [role=progressbar] { display: flex; gap: 5px; margin: 7px 0 9px; }
+.atlas-cosmos .cs-trait i { flex: 1; height: 4px; background: rgb(var(--c-dim) / .2); }
+.atlas-cosmos .cs-trait i[data-filled=true] { background: var(--trait-tone); }
+.atlas-cosmos .cs-trait p + p { margin-top: 4px; }
+.atlas-cosmos .cs-trait b { color: var(--cs-muted); font-weight: 500; margin-right: .65em; }
+.atlas-cosmos .cs-trait-rule { font-size: 12px; color: var(--cs-muted); }

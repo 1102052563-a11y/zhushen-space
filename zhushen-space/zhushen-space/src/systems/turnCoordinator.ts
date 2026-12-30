@@ -1,4 +1,6 @@
 import { useCombat } from '../store/combatStore';
+import { checkCosmosTask } from './cosmosConsequences';
+import { recordCosmosContacts } from './cosmosEvolution';
 import { prepareAutomaticEvolution } from './automaticEvolution';
 import type { EvolutionReport } from './evolutionSchedule';
 import { applyCombatVitals } from './combatHelpers';
@@ -61,6 +63,13 @@ function teamSkipReason(book: TurnContext['book'], connected: boolean) {
   return '未启用独立冒险团演化';
 }
 
+function cosmosSkipReason(book: TurnContext['book'], connected: boolean) {
+  if (connected) return '联机时暂停 MVU 万族演化';
+  if (book.replayTeam || book.mvu?.reroll) return '原文重算保留当前万族进度，未再次推演';
+  if (book.mvu?.pending) return 'MVU 变量待核对，暂停本轮万族演化';
+  return '缺少有效正文，跳过本轮万族演化';
+}
+
 function startSettlement(ctx: TurnContext) {
   const { turns, book, narrative, combat, assistantMsgId } = ctx;
   const turn = book.turn;
@@ -83,6 +92,11 @@ function startSettlement(ctx: TurnContext) {
     const auto = prepareAutomaticEvolution(book, narrative, ctx.runners, current,
       !!combat || useCombat.getState().battle.active, connected, assistantMsgId, ctx.rows);
     const prepared = prepareEvolution(ctx, auto.presence);
+    // 仅本楼正式正文能验收。重算沿用已提交棋盘，清算卡和待修复的变量都不构成委托凭据。
+    if (auto.routing.cosmosEnabled && !book.mvu?.pending && !book.mvu?.reroll && !book.replayTeam && !(book.mvuMode && !book.mvu)) {
+      checkCosmosTask(turn, narrative, !!book.mvu);
+      recordCosmosContacts(turn, narrative, !!book.mvu);
+    }
     // 派遣已按行动前进度重新结算。只补原楼的团队增量，避免重复派遣奖励或带回手动修改。
     if (book.mvu && book.replayTeam && book.teamReply && !connected) {
       settleTeamEvolution({ turn, current }, book.teamReply);
@@ -95,6 +109,7 @@ function startSettlement(ctx: TurnContext) {
     }, auto.runners);
     for (const key of skipped) {
       const reason = key === 'team' && book.mvu ? teamSkipReason(book, connected)
+        : key === 'cosmos' && book.mvu ? cosmosSkipReason(book, connected)
         : localOnly ? '仅重算 MVU，跳过其他演化' : book.mvuMode && !book.mvu ? '世界清算由结算面板处理，常规演化已暂停' : book.mvu
         ? book.mvu.pending ? 'MVU 变量待核对，未自动补算' : 'MVU 随正文更新，无需补充演化'
         : '正文未标记变化，本轮也未发现相关线索，跳过额外请求';

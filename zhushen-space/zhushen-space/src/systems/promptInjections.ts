@@ -4,7 +4,11 @@ import { useSettings } from '../store/settingsStore';
 import { missionGuide } from './paradiseMission';
 import { useFanfic } from '../store/fanficStore';
 import { useFact } from '../store/factStore';
-import { useCosmos, cosmosNameEq, cleanCosmosName, type CosmosEntity } from '../store/cosmosStore';
+import { useCosmos, cosmosNameEq, cosmosPower, cleanCosmosName, type CosmosEntity } from '../store/cosmosStore';
+import { VERDICT_LABEL } from './eraModel';
+import { cosmosStoryLines, inCosmosLeisureWorld } from './cosmosConsequences';
+import { intelContext } from './cosmosIntel';
+import { traitSummary } from './cosmosTraits';
 import { isMainQuest, useMisc } from '../store/miscStore';
 import { useCalendar } from '../store/calendarStore';
 import { useLocations, locationTreeLines } from '../store/locationStore';
@@ -58,15 +62,44 @@ export function buildFactInjection(): { role: 'system'; content: string }[] {
   }];
 }
 
-export function buildCosmosInjection(): { role: 'system'; content: string }[] {
+export function buildCosmosInjection(mvu = false): { role: 'system'; content: string }[] {
   const C = useCosmos.getState();
-  if (!C.settings.enabled) return [];
+  if (!C.settings.enabled || (mvu && !C.settings.mvuEnabled)) return [];
   const all = C.entities.filter((e) => e.name);
   if (all.length === 0) return [];
   const norm = (s: string) => s.replace(/[\s·•・\-—_,，。、|｜()（）【】]/g, '').toLowerCase();
-  const nw = norm((useMisc.getState().worldName || '').trim());
+  const { worldName, turnCount } = useMisc.getState();
+  const nw = norm((worldName || '').trim());
 
   const home = (usePlayer.getState().profile.homeParadise || '').trim() || '轮回乐园';
+  const eventRows = cosmosStoryLines(C.events, worldName, home)
+    .map(content => ({ role: 'system' as const, content }));
+  if (!inCosmosLeisureWorld(worldName)) {
+    const location = worldName?.trim() || home;
+    const intel = intelContext(C, location, turnCount);
+    if (intel) eventRows.push({ role: 'system', content: intel });
+    const involved = new Set(C.events.filter(e => e.worlds.some(w => sameWorld(w, worldName))).flatMap(e => e.factions));
+    const traits = all.filter(e => e.trait?.awakened && !e.destroyed && (involved.has(e.name)
+      || sameWorld(e.contact?.world, location) || (e.isPlayerKnown && C.tracked.includes(e.name)
+        && (isHomeWorld(location) || sameWorld(location, home)))))
+      .slice(0, 3).map(e => e.name + ' · ' + traitSummary(e));
+    if (traits.length) eventRows.push({ role: 'system', content: '【种族特性】仅在相应势力实际登场时体现，不赋予主角能力或奖励。\n' + traits.join('\n') });
+  }
+  if (mvu) {
+    // 独立演化只提供小段已知背景，避免把远方阵营的计划、全量棋盘或指令写回 MVU。
+    const known = all.filter(e => e.isPlayerKnown || cosmosNameEq(e.name, home))
+      .sort((a, b) => Number(cosmosNameEq(b.name, home)) - Number(cosmosNameEq(a.name, home))
+        || b.lastEvolvedTurn - a.lastEvolvedTurn).slice(0, 3);
+    if (!known.length) return eventRows;
+    const lines = known.map(e => {
+      // 大事件在相关世界或返园单独注入，避免通过母园大事记串到其他世界。
+      const deed = e.deeds.find(d => !d.eventId)?.desc || '';
+      return ('「' + cleanCosmosName(e.name) + '」' + e.status + (deed ? ' · ' + deed : ''))
+        .replace(/[<>]/g, '').replace(/\s+/g, ' ').slice(0, 90);
+    });
+    return [{ role: 'system', content: '<万族态势>已知背景，仅在情境相关时自然体现。不得据此代替本轮行动、自动发放奖励或新增万族变量。\n'
+      + lines.join('\n') + '\n</万族态势>' }, ...eventRows];
+  }
   const picked = new Map<string, CosmosEntity>();
   const add = (e?: CosmosEntity) => { if (e && !picked.has(e.id)) picked.set(e.id, e); };
   add(all.find((e) => cosmosNameEq(e.name, home)));   // 永远注入主角所属乐园（按开局选择，非写死轮回乐园）
@@ -81,14 +114,17 @@ export function buildCosmosInjection(): { role: 'system'; content: string }[] {
 
   const lines = [...picked.values()].map((e) => {
     const head = `「${cleanCosmosName(e.name)}」(${e.category}·${e.status}${e.rank ? '·排名' + e.rank : ''})`;
-    const bits = [e.power, e.goal && `动向:${e.goal}`, e.towardParadise && `对${home}:${e.towardParadise}`].filter(Boolean);
+    const bits = [cosmosPower(e, home), e.goal && `动向:${e.goal}`, e.towardParadise && `对${home}:${e.towardParadise}`].filter(Boolean);
     return `- ${head} ${bits.join('；')}`;
   });
-  if (lines.length === 0) return [];
+  for (const era of C.eraHistory.slice(0, 2)) {
+    lines.push(`- 时代「${era.name}」${VERDICT_LABEL[era.verdict]} · ${era.summary}`);
+  }
+  if (lines.length === 0) return eventRows;
   return [{
     role: 'system' as const,
     content: `<万族态势>（轮回乐园宇宙宏观格局，背景氛围参考、非剧情指令；多数与主角无直接关系，体现世界辽阔鲜活即可，勿照搬复述）\n${lines.join('\n')}\n</万族态势>`,
-  }];
+  }, ...eventRows];
 }
 
 /** 基础状态与索引开关无关。职业、技能、称号及背包详情仅通过限额后的选择提供。 */

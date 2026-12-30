@@ -1,11 +1,14 @@
 import { reportGenerationFailure } from './generationDiagnostics';
-import { buildCosmosSystemPrompt, cleanCosmosName, cosmosNameEq, useCosmos, type CosmosEntity } from '../store/cosmosStore';
+import { buildCosmosSystemPrompt, cleanCosmosName, cosmosNameEq, cosmosPower, COSMOS_NEWS_LIMIT, DEFAULT_COSMOS_ENTRIES, useCosmos, type CosmosEntity } from '../store/cosmosStore';
 import { useMisc } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
-import {
-  serializeErasForEvo, stepProgress, phaseOf, needsCriticalEvent, defaultCriticalName,
-  planMerges, applyMerge, normDirection, normIntensity, type PotentialEra,
-} from './eraModel';
+import { serializeErasForEvo } from './eraModel';
+import { evolveEras, serializeEraHistory } from './eraEvolution';
+import { buildCosmosNews } from './cosmosNews';
+import { evolveCosmosEvents, serializeCosmosEvents } from './cosmosEvents';
+import { evolveCosmosTraits, serializeCosmosTraits } from './cosmosTraits';
+import { intelMentions } from './cosmosIntel';
+import { canCosmosInfluence } from './cosmosActions';
 import { onStateCommit, runStateTransaction } from './stateTransaction';
 
 interface Guard { turn: number; current(): boolean }
@@ -19,7 +22,7 @@ function serializeCosmosSnapshot(focusIds: Set<string>): string {
       `「${cleanCosmosName(e.name)}」[${e.category}·优先级${e.priority}]`,
       `状态:${e.status}${e.destroyed ? '(已覆灭)' : ''}`,
       e.rank ? `排名:${e.rank}` : '',
-      e.power && `实力:${e.power}`,
+      e.power && `实力:${cosmosPower(e, home)}`,
       e.territory && `疆域:${e.territory}`,
       e.goal && `动向:${e.goal}`,
       e.towardParadise && `对${home}:${e.towardParadise}`,
@@ -40,23 +43,26 @@ export function prepareCosmosEvolution(guard: Guard, narrative: string, eraRule:
   const { turn } = guard;
   const board = runStateTransaction('万族演化准备', () => {
     const C = useCosmos.getState();
-    if (!C.seeded && C.settings.seedMode === 'canon') C.seedFromCanon();
+    if (!C.seeded && !C.entities.length && C.settings.seedMode === 'canon') C.seedFromCanon();
     const seeded = useCosmos.getState();
-    if (seeded.entities.length === 0) { console.warn('[Cosmos] 棋盘为空，跳过（请在万族演化里选种子模式/生成）'); return; }
-    const hp = (profile.homeParadise || '').trim();
-    if (hp) {
-      const found = seeded.entities.find(e => cosmosNameEq(e.name, hp));
-      if (!found) {
-        seeded.upsertEntity({ name: hp, category: '乐园', priority: 0, status: '稳固', power: '主角所属乐园', towardParadise: '主角所属母园', isPlayerKnown: true });
-      } else if (!found.isPlayerKnown || !/母园/.test(found.towardParadise)) {
-        seeded.upsertEntity({ name: found.name, towardParadise: '主角所属母园', isPlayerKnown: true });
-      }
+    if (!seeded.entities.length && seeded.settings.seedMode === 'random') {
+      reportGenerationFailure({ label: '万族演化', stage: '配置', error: '请先在万族演化设置中生成随机棋盘。' });
+      return;
+    }
+    const hp = (profile.homeParadise || '').trim() || '轮回乐园';
+    const found = seeded.entities.find(e => cosmosNameEq(e.name, hp));
+    if (!found) {
+      seeded.upsertEntity({ name: hp, category: '乐园', priority: 0, status: '稳固', power: '主角所属乐园', towardParadise: '主角所属母园', isPlayerKnown: true });
+    } else if (!found.isPlayerKnown || !/母园/.test(found.towardParadise)) {
+      seeded.upsertEntity({ name: found.name, towardParadise: '主角所属母园', isPlayerKnown: true });
     }
     if (!configured) { reportGenerationFailure({ label: '万族演化', stage: '配置', error: '启用的演化没有可用的接口或密钥，本次没有发出请求。' }); console.warn('[Cosmos] API 未配置，跳过万族演化'); return; }
     const settings = seeded.settings;
-    if (!settings.entries?.some(e => e.enabled)) { console.warn('[Cosmos] 无启用预设条目，跳过'); return; }
-    const auto = settings.participationGate === 'auto' && ((profile.level ?? 1) >= 61 || turn >= 50);
-    const unlocked = settings.participationGate !== 'off' && (settings.participationUnlocked || auto);
+    if (!settings.entries?.some(e => e.enabled)) {
+      reportGenerationFailure({ label: '万族演化', stage: '配置', error: '请先启用至少一个万族演化预设条目。' });
+      return;
+    }
+    const unlocked = canCosmosInfluence(settings, turn, profile.level ?? 1);
     if (unlocked && !settings.participationUnlocked) seeded.setSettings({ participationUnlocked: true });
     return { seededC: useCosmos.getState(), unlocked };
   });
@@ -86,6 +92,14 @@ export function prepareCosmosEvolution(guard: Guard, narrative: string, eraRule:
   selectGroup(all.filter((e) => e.category === '乐园'), seededC.settings.paradisePerTurn ?? 3, cont).forEach((e) => focus.set(e.id, e));
   selectGroup(all.filter((e) => e.category !== '乐园'), seededC.settings.otherPerTurn ?? 5, cont).forEach((e) => focus.set(e.id, e));
   if (nw) all.filter((e) => { const n = norm(e.name); return n.length >= 2 && (nw.includes(n) || n.includes(nw)); }).forEach((e) => focus.set(e.id, e));  // 当前世界相关始终纳入
+  // 事件参与方优先续写，其他席位照常轮换。
+  for (const event of seededC.events) {
+    if (event.stage === '已结束') continue;
+    for (const e of all) if (event.factions.includes(e.name)) focus.set(e.id, e);
+  }
+  // 关注改变观察重点，不直接改变局势。给普通轮换保留名额，额外跟进两方。
+  all.filter(e => !focus.has(e.id) && seededC.tracked.some(n => cosmosNameEq(n, e.name)))
+    .sort((a, b) => a.lastEvolvedTurn - b.lastEvolvedTurn).slice(0, 2).forEach(e => focus.set(e.id, e));
   const focusIds = new Set(focus.keys());
   const focusList = [...focus.values()].map((e) => e.name).join('、') || '（无）';
 
@@ -93,7 +107,15 @@ export function prepareCosmosEvolution(guard: Guard, narrative: string, eraRule:
     ? '【参与状态】已解锁（中后期）：主角已有资格搅动宇宙格局，可把其世界级战功/重大事件顺着因果反馈到宏观层（需正文有相应分量）。'
     : '【参与状态】未解锁（前期）：主角还没资格影响宏观大势，本轮只推演宇宙自身运转，不要因主角行为去改乐园排行/大阵营态度。';
 
-  return buildCosmosSystemPrompt(seededC.settings.entries)
+  const blank = seededC.settings.seedMode === 'blank';
+  // 空白棋盘保留自定义提示词，不把内置原著战争、复苏和既定结局当作当前宇宙的事实。
+  const entries = seededC.settings.entries.filter(e => !blank ||
+    !['cos-mechanics', 'cos-flavor', 'cos-autonomy'].includes(e.identifier) ||
+    !DEFAULT_COSMOS_ENTRIES.some(d => d.identifier === e.identifier && d.content === e.content));
+  const blankRule = blank
+    ? '\n\n【空白起步】仅从已知母园与正文出发。新阵营必须使用正文中实际出现的全名，不凭空补齐七乐园、原著事件或时代。只记录宇宙级势力，排除当地帮派与人物。无依据时返回 {"entities":[],"eras":[],"events":[],"digest":""}。'
+    : '';
+  return buildCosmosSystemPrompt(entries)
     .replaceAll('${cosmos_snapshot}', serializeCosmosSnapshot(focusIds))
     .replaceAll('${story_text}', narrative)
     .replaceAll('${focus_list}', focusList)
@@ -104,85 +126,86 @@ export function prepareCosmosEvolution(guard: Guard, narrative: string, eraRule:
     .replaceAll('${participation}', participation)
     // 🕰 时代演化（宇宙层慢变量）：进度/净干预/临界派生/合并全由 eraModel 前端算好后一并喂进去
     + '\n\n' + eraRule
-    + `\n\n【当前潜在时代（进度与净干预由前端算·你只给方向与命名）】\n${serializeErasForEvo(useCosmos.getState().eras ?? [])}`;
-}
-
-/* 🕰 时代演化·应用 AI 产出 + 前端确定性推进（见 systems/eraModel）。
-   AI 只给：名称/描述/因子/本期新增的一节脉络（方向+强度）/临界事件命名。
-   前端算死：进度推进（单向不回退）、净干预、临界派生、逻辑合并、数量上限。 */
-function applyEraUpdates(raw: unknown[]): void {
-  const C = useCosmos.getState();
-  let list: PotentialEra[] = [...(C.eras ?? [])];
-  for (const row of raw) {
-    if (!row || typeof row !== 'object') continue;
-    const r = row as Record<string, unknown>;
-    const name = String(r.name ?? r['名称'] ?? '').trim();
-    if (!name) continue;
-    if (r.remove || r['移除']) { list = list.filter((e) => e.name !== name); continue; }
-    const idx = list.findIndex((e) => e.name === name);
-    const prev: PotentialEra = idx >= 0 ? list[idx] : {
-      name, pct: 0, phase: '萌芽', drivers: '', blockers: '', desc: '', chain: [],
-      startDate: useMisc.getState().paradiseTime || undefined,
-    };
-    const nodeRaw = (r.node ?? r['脉络'] ?? r['本期进展']) as Record<string, unknown> | undefined;
-    const newNodes = nodeRaw && typeof nodeRaw === 'object'
-      ? [{
-        date: useMisc.getState().paradiseTime || '',
-        direction: normDirection(String(nodeRaw.direction ?? nodeRaw['干预方向'] ?? '')),
-        intensity: normIntensity(String(nodeRaw.intensity ?? nodeRaw['干预强度'] ?? '')),
-        desc: String(nodeRaw.desc ?? nodeRaw['描述'] ?? '').slice(0, 80),
-      }]
-      : [];
-    const next: PotentialEra = {
-      ...prev,
-      desc: String(r.desc ?? r['描述'] ?? prev.desc).slice(0, 120),
-      drivers: String(r.drivers ?? r['推动因子'] ?? prev.drivers).slice(0, 60),
-      blockers: String(r.blockers ?? r['抑止因子'] ?? prev.blockers).slice(0, 60),
-      chain: [...prev.chain, ...newNodes],
-      // ⚠ 进度只由前端按净干预推进——AI 写的百分比一律忽略（写了也不采信）
-      pct: newNodes.length ? stepProgress(prev.pct, newNodes) : prev.pct,
-    };
-    next.phase = phaseOf(next.pct);
-    // 达临界且尚无关联临界事件 → 采用 AI 给的名字，没给就用确定性默认名
-    if (needsCriticalEvent(next)) {
-      next.criticalEvent = String(r.criticalEvent ?? r['临界事件'] ?? '').trim() || defaultCriticalName(next);
-      onStateCommit(() => console.log(`[时代] ⚡「${next.name}」达临界(${next.pct}%) → 派生临界事件「${next.criticalEvent}」`));
-    }
-    if (idx >= 0) list[idx] = next; else list.push(next);
-  }
-  // 逻辑关联合并（保守判据：≥2 个公共词）
-  for (const plan of planMerges(list)) {
-    list = applyMerge(list, plan);
-    onStateCommit(() => console.log(`[时代] 🔗 合并「${plan.absorb.join('、')}」→「${plan.keep}」`));
-  }
-  // 数量上限：宇宙层同时酝酿太多时代等于没有重点，保留进度最高的 5 条
-  if (list.length > 5) list = [...list].sort((a, b) => b.pct - a.pct).slice(0, 5);
-  useCosmos.getState().setEras(list);
+    + `\n\n【当前潜在时代（进度与净干预由前端算·你只给方向与命名）】\n${serializeErasForEvo(seededC.eras)}`
+    + '\n\n' + serializeEraHistory(seededC.eraHistory)
+    + '\n\n' + serializeCosmosEvents(seededC.events)
+    + '\n\n' + serializeCosmosTraits([...focus.values()]) + blankRule;
 }
 
 interface CosmosReply {
   entities?: (Partial<CosmosEntity> & { name: string })[];
   eras?: unknown[];
+  events?: unknown[];
   digest?: string;
 }
 
-export function settleCosmosEvolution(guard: Guard, data: CosmosReply | null) {
-  if (!guard.current()) return;
+function withContacts(entities: CosmosEntity[], mentions: ReturnType<typeof intelMentions>, turn: number, world: string) {
+  if (!mentions.length) return entities;
+  return entities.map(e => {
+    const found = mentions.find(m => m.name === e.name);
+    if (!found || (e.contact?.turn ?? -1) >= turn) return e;
+    return { ...e, isPlayerKnown: true, contact: { turn, world, text: found.text } };
+  });
+}
+
+/** 正文逐轮记录最近一次亲历。与模型推演解耦，间隔内的会面也不会漏掉。 */
+export function recordCosmosContacts(turn: number, narrative: string, mvu: boolean) {
+  const { settings, entities } = useCosmos.getState();
+  if (!settings.enabled || (mvu && !settings.mvuEnabled) || !entities.length) return;
+  const mentions = intelMentions(entities, narrative, usePlayer.getState().profile.name);
+  const world = useMisc.getState().worldName?.trim() || usePlayer.getState().profile.homeParadise?.trim() || '轮回乐园';
+  if (mentions.length) useCosmos.setState({ entities: withContacts(entities, mentions, turn, world) });
+}
+
+export function settleCosmosEvolution(guard: Guard, data: CosmosReply | null, narrative = '') {
+  if (!guard.current() || !data) return;
   return runStateTransaction('万族演化', () => {
-    applyEraUpdates(Array.isArray(data?.eras) ? data.eras : []);
-    const entities = Array.isArray(data?.entities) ? data.entities.filter(e => e?.name) : [];
     const cosmos = useCosmos.getState();
+    const { paradiseTime: date, worldName } = useMisc.getState();
+    const home = usePlayer.getState().profile.homeParadise?.trim() || '轮回乐园';
+    // 开局尚未进入任务世界时，接引大厅和情报的记录地点都归所属母园。
+    const world = worldName?.trim() || home;
+    const blank = cosmos.settings.seedMode === 'blank';
+    const entities = (Array.isArray(data?.entities) ? data.entities : []).filter(e => {
+      const name = typeof e?.name === 'string' ? cleanCosmosName(e.name) : '';
+      return !!name && (!blank || narrative.includes(name) || cosmos.entities.some(v => cosmosNameEq(v.name, name)));
+    });
+    const rows = Array.isArray(data?.eras) ? data.eras : [];
+    const waitingForFirstFaction = blank && !entities.length && !cosmos.eras.length && cosmos.entities.every(e => cosmosNameEq(e.name, home));
+    const era = evolveEras(cosmos.eras, cosmos.eraHistory, waitingForFirstFaction ? [] : rows,
+      { turn: guard.turn, date });
+    cosmos.setEras(era.eras);
+    for (const update of era.updates) onStateCommit(() => console.log('[时代] ' + update));
     for (const entity of entities) {
       cosmos.upsertEntity(entity);
-      cosmos.markEvolved(String(entity.name), guard.turn);
+      cosmos.markEvolved(entity.name, guard.turn);
     }
     cosmos.dedupeEntities();
-    const digest = typeof data?.digest === 'string' ? data.digest : '';
-    const safeStr = (v: unknown) => typeof v === 'string' ? v : '';
-    const detail = entities.map(e => {
-      const d = safeStr(Array.isArray(e.deeds) && e.deeds[0] ? e.deeds[0].desc : '') || safeStr(e.status);
-      return d ? `${safeStr(e.name) || '某势力'}（${d}）` : safeStr(e.name);
-    }).filter(Boolean).slice(0, 12);
-    return { n: entities.length, digest, ticker: [digest, ...detail].filter(Boolean).join('　•　') };
+    const evolution = evolveCosmosEvents(cosmos.events, Array.isArray(data?.events) ? data.events : [], {
+      turn: guard.turn, world, entities: useCosmos.getState().entities, narrative, blank,
+    });
+    for (const event of evolution.ended) {
+      for (const name of event.factions) {
+        cosmos.appendDeed(name, { eventId: event.id, time: date || '第' + guard.turn + '回合', desc: '「' + event.name + '」' + event.outcome });
+        cosmos.markEvolved(name, guard.turn);
+      }
+    }
+    const evolved = evolveCosmosTraits(cosmos.entities, useCosmos.getState().entities, evolution.events, guard.turn, narrative);
+    // 首轮铺盘和当轮新建的势力，可能尚未在正文提交时出现。
+    const mentions = intelMentions(evolved, narrative, usePlayer.getState().profile.name);
+    const after = withContacts(evolved, mentions, guard.turn, world);
+    const digest = typeof data?.digest === 'string' && (!blank || entities.length === data.entities?.length)
+      ? data.digest.trim().slice(0, 160) : '';
+    const news = buildCosmosNews(cosmos.entities, after, { turn: guard.turn, home, date, world,
+      digest: evolution.ended.length ? '' : digest, updates: era.updates, events: evolution.updates });
+    if (news && mentions.length) news.mentions = mentions;
+    useCosmos.setState({
+      entities: after,
+      seeded: cosmos.seeded || after.length > 0,
+      eraHistory: era.history,
+      events: evolution.events,
+      news: news ? [news, ...cosmos.news].slice(0, COSMOS_NEWS_LIMIT) : cosmos.news,
+    });
+    return { n: entities.length, digest: news?.digest || (era.eras !== cosmos.eras ? '时代脉络已更新' : '') };
   });
 }

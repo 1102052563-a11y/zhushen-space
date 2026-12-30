@@ -44,7 +44,7 @@ function setup(turn = 6) {
   const { runTeamEvolutionPhase } = createGroupEvolution({
     currentTurn: () => turn, eventBook: () => book,
     evolutionTurn: () => ({ turn, latest: () => true, current: () => true }),
-    setTeamPhaseLog: notify, setTerritoryPhaseLog: vi.fn(), setCosmosPhaseLog: vi.fn(), setCosmosTicker: vi.fn(),
+    setTeamPhaseLog: notify, setTerritoryPhaseLog: vi.fn(), setCosmosPhaseLog: vi.fn(),
   });
   function plan() {
     const runners = { team: runTeamEvolutionPhase } as EvolutionRunners;

@@ -1,7 +1,10 @@
 import { generationScope } from '../systems/generationDiagnostics';
 import { useRef, useState } from 'react';
 import { useCosmos, extractCosmosPresetFromJson, type CosmosPresetEntry } from '../store/cosmosStore';
-import { useSettings, resolveApiChain } from '../store/settingsStore';
+import { useSettings, resolveFeatureApiChain } from '../store/settingsStore';
+import { supportsVariableMode, useVariableMode } from '../store/variableMode';
+import { useMp } from '../store/multiplayerStore';
+import { evolutionInterval } from '../systems/evolutionSchedule';
 import { apiChatFallback } from '../systems/apiChat';
 import ApiRoutePicker from './ApiRoutePicker';
 import Toggle from './Toggle';
@@ -49,15 +52,15 @@ function SeedSection() {
   const useShared = useCosmos((s) => s.cosmosUseSharedApi);
   const cosmosApi = useCosmos((s) => s.cosmosApi);
   const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState<'clear' | 'canon' | 'random'>();
   const [msg, setMsg] = useState('');
 
   function flash(t: string) { setMsg(t); setTimeout(() => setMsg(''), 5000); }
 
   async function genRandom() {
     if (busy) return;
-    const ss = useSettings.getState();
-    const legacy = useShared ? (ss.textUseSharedApi ? ss.api : ss.textApi) : cosmosApi;
-    const chain = resolveApiChain('cosmos', legacy);
+    const before = useCosmos.getState();
+    const chain = resolveFeatureApiChain('cosmos', useShared, cosmosApi);
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { flash('❌ 未配置 API（去 API 设置填写或选路由）'); return; }
     setBusy(true); flash('🎲 正在生成宇宙棋盘…');
     const theme = settings.seedTheme.trim() || '轮回乐园式无限流（七乐园争霸 + 虚空万族 + 深渊反派）';
@@ -77,6 +80,10 @@ priority: 0核心/1次要/2边缘。顶层最重要的给 0。`;
       const j = JSON.parse(s >= 0 && e > s ? txt.slice(s, e + 1) : txt);
       const arr = Array.isArray(j?.entities) ? j.entities : [];
       if (arr.length === 0) { flash('❌ 生成结果为空/无法解析，重试一次'); return; }
+      const live = useCosmos.getState();
+      if (live.entities !== before.entities || live.eras !== before.eras || live.settings.seedMode !== 'random') {
+        flash('棋盘或模式已更改，已保留现有进度。'); return;
+      }
       seedEntities(arr, true);
       flash(`✓ 已生成 ${arr.length} 个宇宙阵营`);
     } catch (err: any) {
@@ -85,8 +92,18 @@ priority: 0核心/1次要/2边缘。顶层最重要的给 0。`;
   }
 
   const mode = settings.seedMode;
+  function replace(kind: 'clear' | 'canon' | 'random', accepted = false) {
+    const s = useCosmos.getState();
+    if (!accepted && (s.entities.length || s.news.length || s.eras.length || s.eraHistory.length)) {
+      setConfirm(kind); return;
+    }
+    setConfirm(undefined);
+    if (kind === 'random') void genRandom();
+    else if (kind === 'clear') { clearCosmos(); flash('✓ 已清空棋盘'); }
+    else { seedFromCanon(); flash('✓ 已载入原著宇宙棋盘'); }
+  }
   const ModeBtn = ({ v, label, desc }: { v: 'canon' | 'random' | 'blank'; label: string; desc: string }) => (
-    <button onClick={() => setSettings({ seedMode: v })}
+    <button aria-pressed={mode === v} onClick={() => { setConfirm(undefined); setSettings({ seedMode: v }); }}
       className={`flex-1 text-left px-3 py-2 rounded-lg border transition-colors ${mode === v ? 'border-god/50 bg-god/10' : 'border-edge bg-panel/50 hover:border-god/30'}`}>
       <div className={`text-sm font-mono ${mode === v ? 'text-god' : 'text-slate-200'}`}>{label}</div>
       <div className="text-[12px] text-dim/60 mt-0.5 leading-snug">{desc}</div>
@@ -102,7 +119,7 @@ priority: 0核心/1次要/2边缘。顶层最重要的给 0。`;
       <div className="flex gap-2 flex-col sm:flex-row">
         <ModeBtn v="canon" label="忠于原著" desc="载入《轮回乐园》真实宇宙格局（七乐园/万族/深渊…）" />
         <ModeBtn v="random" label="随机生成" desc="按题材让 AI 现编一套全新宇宙，适配任意世界书" />
-        <ModeBtn v="blank" label="空白起步" desc="不预置，纯靠演化从正文里慢慢长出来" />
+        <ModeBtn v="blank" label="空白起步" desc="从所属乐园出发，逐步记录正文中出现的势力" />
       </div>
 
       {mode === 'random' && (
@@ -114,26 +131,38 @@ priority: 0核心/1次要/2边缘。顶层最重要的给 0。`;
 
       <div className="flex flex-wrap gap-2">
         {mode === 'canon' && (
-          <button onClick={() => { seedFromCanon(); flash('✓ 已载入原著宇宙棋盘'); }}
+          <button onClick={() => replace('canon')}
             className="px-3 py-1.5 text-[13px] font-mono border border-god/40 text-god rounded hover:bg-god/10 transition-colors">📜 载入原著棋盘</button>
         )}
         {mode === 'random' && (
-          <button onClick={genRandom} disabled={busy}
+          <button onClick={() => replace('random')} disabled={busy}
             className="px-3 py-1.5 text-[13px] font-mono border border-fuchsia-500/40 text-fuchsia-300 rounded hover:bg-fuchsia-900/20 disabled:opacity-40 transition-colors">{busy ? '生成中…' : '🎲 随机生成'}</button>
         )}
         <button onClick={() => { const before = useCosmos.getState().entities.length; dedupeEntities(); const removed = before - useCosmos.getState().entities.length; flash(removed > 0 ? `✓ 已合并 ${removed} 条重复实体` : '✓ 无重复实体'); }}
           className="px-3 py-1.5 text-[13px] font-mono border border-edge text-dim rounded hover:border-god/40 hover:text-god transition-colors">🧹 清理重复</button>
-        <button onClick={() => { clearCosmos(); flash('✓ 已清空棋盘'); }}
+        <button onClick={() => replace('clear')}
           className="px-3 py-1.5 text-[13px] font-mono border border-edge text-dim rounded hover:border-blood/40 hover:text-blood transition-colors">清空棋盘</button>
       </div>
+      {confirm && <div role="alert" className="text-sm text-dim space-y-2">
+        <p>这将清除当前棋盘的势力、时代记录和宇宙快讯。</p>
+        <div className="flex gap-4">
+          <button className="text-blood" onClick={() => replace(confirm, true)}>{confirm === 'clear' ? '确认清空' : '确认替换'}</button>
+          <button onClick={() => setConfirm(undefined)}>取消</button>
+        </div>
+      </div>}
       {msg && <div className={`text-[13px] font-mono ${msg.includes('❌') ? 'text-blood' : 'text-god'}`}>{msg}</div>}
-      <div className="text-[12px] text-dim/45 leading-relaxed">忠于原著=开局即完整的轮回乐园格局；随机=AI 现编；空白=从零涌现。启用演化后，canon 模式首次推演会自动载入。</div>
+      <div className="text-[12px] text-dim/75 leading-relaxed">{count ? '切换模式会保留已有记录。想从零开始时，请先选择空白起步，再清空棋盘。'
+        : mode === 'random' ? '请先生成随机棋盘。' : mode === 'blank' ? '首次推演会自动记录所属乐园。' : '首次推演会自动载入原著棋盘。'}</div>
     </div>
   );
 }
 
 function SettingsSection() {
   const settings = useCosmos((s) => s.settings);
+  const single = useMp(s => supportsVariableMode(s.status));
+  const mvu = useVariableMode(s => s.mode === 'mvu') && single;
+  const schedule = useSettings(s => s.phaseSched?.cosmos);
+  const interval = evolutionInterval(schedule, settings.frequency);
   const setSettings = useCosmos((s) => s.setSettings);
   const setPresetEntries = useCosmos((s) => s.setPresetEntries);
   const resetPreset = useCosmos((s) => s.resetPreset);
@@ -167,10 +196,13 @@ function SettingsSection() {
     <div className="space-y-4 max-w-2xl">
       <div className="flex items-center justify-between gap-3 rounded-lg border border-edge bg-panel px-3 py-2.5">
         <div>
-          <div className="text-sm text-slate-200">启用万族演化</div>
-          <div className="text-[13px] text-dim/70 mt-0.5">正文完成后推演宇宙背景层：七乐园/虚空万族/文明/原生世界/神灵/深渊（跨世界永久）</div>
+          <div className="text-sm text-slate-200">MVU 模式独立推演</div>
+          <div className="text-[13px] text-dim/80 mt-0.5">此开关只控制万族演化，不影响 MVU 变量的「正文后单独更新」。开启万族演化和此选项后，每 {interval} 回合单独请求一次万族推演。已知动态可作为后续正文背景，万族数据单独保存。重 Roll MVU 不会重复推演。</div>
+          <div role="status" className="text-xs text-god mt-1">{!settings.enabled ? '万族演化总开关已关闭'
+            : mvu && !settings.mvuEnabled ? '当前为 MVU 模式，万族推演已暂停'
+            : (mvu ? 'MVU 模式' : '常规模式') + ' · 每 ' + interval + ' 回合推演一次'}</div>
         </div>
-        <Toggle checked={settings.enabled} onChange={() => setSettings({ enabled: !settings.enabled })} />
+        <Toggle label="MVU 模式独立推演" checked={settings.mvuEnabled} onChange={() => setSettings({ mvuEnabled: !settings.mvuEnabled })} />
       </div>
 
       <SeedSection />
@@ -212,17 +244,17 @@ function SettingsSection() {
       {/* 参与门槛 */}
       <div className="rounded-lg border border-edge bg-panel px-3 py-2.5 space-y-2">
         <div className="text-sm text-slate-200">主角参与门槛</div>
-        <div className="text-[12px] text-dim/60 leading-snug">前期纯背景；达门槛后主角的世界级战功才能反馈到宇宙格局。</div>
+        <div className="text-[12px] text-dim/60 leading-snug">解锁前也能接取虚空委托，完成后会留下协助记录。解锁后完成的委托可以改变事件结局。</div>
         <div className="flex gap-2 flex-wrap">
-          {([['off', '永不参与'], ['auto', '自动（七阶/满50回合解锁）'], ['manual', '手动']] as const).map(([v, label]) => (
+          {([['off', '不改变结局'], ['auto', '自动（七阶/满50回合解锁）'], ['manual', '手动']] as const).map(([v, label]) => (
             <button key={v} onClick={() => setSettings({ participationGate: v })}
               className={`px-2.5 py-1 rounded text-[13px] font-mono border transition-colors ${settings.participationGate === v ? 'border-god/50 text-god bg-god/10' : 'border-edge text-dim hover:text-slate-200'}`}>{label}</button>
           ))}
         </div>
         {settings.participationGate === 'manual' && (
           <label className="flex items-center gap-2 text-sm text-dim pt-1">
-            <Toggle checked={settings.participationUnlocked} onChange={() => setSettings({ participationUnlocked: !settings.participationUnlocked })} />
-            <span>{settings.participationUnlocked ? '已解锁主角参与' : '尚未解锁（纯背景）'}</span>
+            <Toggle label="允许主角影响大事件" checked={settings.participationUnlocked} onChange={() => setSettings({ participationUnlocked: !settings.participationUnlocked })} />
+            <span>{settings.participationUnlocked ? '已解锁主角参与' : '尚未解锁（仅记录协助）'}</span>
           </label>
         )}
       </div>
@@ -254,9 +286,15 @@ function SettingsSection() {
 }
 
 function ApiSection() {
+  const share = useCosmos(s => s.cosmosUseSharedApi);
+  const setShare = useCosmos(s => s.setCosmosUseSharedApi);
   return (
     <div className="space-y-6 max-w-xl">
-      <ApiRoutePicker routeKey="cosmos" />
+      <ApiRoutePicker routeKey="cosmos" fallbackHint={share ? '未选择万族专用接口时沿用正文接口。' : '请选择万族专用接口，或开启下方的共用正文接口。'} />
+      <div className="flex items-center gap-4 justify-between text-sm">
+        <span>无可用专用路由时共用正文接口</span>
+        <Toggle label="共用正文接口" checked={share} onChange={() => setShare(!share)} />
+      </div>
     </div>
   );
 }
@@ -276,11 +314,11 @@ export default function CosmosManager() {
       <div className="flex items-start justify-between gap-4 border-b border-edge pb-4">
         <div>
           <h2 className="text-base font-bold text-slate-100">万族演化</h2>
-          <p className="text-sm text-dim mt-0.5">推演宇宙背景层（七乐园/虚空万族/文明/原生世界/神灵/深渊）。头顶自转、跨世界永久；前期纯背景，中后期主角才够格搅动。</p>
+          <p className="text-sm text-dim mt-0.5">跨世界记录各方势力的动向、时代变迁和宇宙快讯。</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-sm text-dim font-mono">{enabled ? '已启用' : '已停用'}</span>
-          <Toggle checked={enabled} onChange={() => setSettings({ enabled: !enabled })} />
+          <Toggle label="启用万族演化" checked={enabled} onChange={() => setSettings({ enabled: !enabled })} />
         </div>
       </div>
       <div className="flex gap-1 p-1 bg-panel rounded-lg border border-edge">

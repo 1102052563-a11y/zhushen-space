@@ -2,10 +2,12 @@ import { create } from 'zustand';
 import { requestModels } from '../systems/requestModels';
 import { persist } from '../platform/persist';
 import type { ApiConfig } from './settingsStore';
-import { useSettings } from './settingsStore';
+import { resolveFeatureApiChain } from './settingsStore';
 import cosmosDefaultPreset from '../data/cosmosDefaultPreset.json';
 import cosmosDefaultData from '../data/cosmosDefaultData.json';
-import type { PotentialEra } from '../systems/eraModel';   // 时代演化：算法在 systems/eraModel，本 store 只做哑存储
+import type { EraOutcome, PotentialEra } from '../systems/eraModel';
+import type { CosmosEvent } from '../systems/cosmosEvents';
+import type { CosmosTrait } from '../systems/cosmosTraits';
 
 /* ════════════════════════════════════════════
    万族演化（cosmos）——轮回乐园「宇宙背景层」，跨世界永久
@@ -20,7 +22,19 @@ export const COSMOS_CATEGORIES: CosmosCategory[] = ['乐园', '种族', '文明�
 export const COSMOS_STATUSES = ['鼎盛', '扩张', '稳固', '衰退', '困顿', '沉寂', '封印', '复苏', '覆灭'];
 
 export interface CosmosRelation { target: string; relation: string }
-export interface CosmosDeed { time?: string; desc: string }
+export interface CosmosDeed { time?: string; desc: string; eventId?: string }
+export interface CosmosNews {
+  id: string;
+  turn: number;
+  date: string;
+  world: string;
+  digest: string;
+  items: { name: string; text: string; change: string; relevant: boolean }[];
+  eras: string[];
+  events?: { id: string; name: string; text: string }[];
+  mentions?: { name: string; text: string }[];
+}
+export const COSMOS_NEWS_LIMIT = 30;
 
 export interface CosmosEntity {
   id: string;
@@ -41,6 +55,9 @@ export interface CosmosEntity {
   isPlayerKnown: boolean;  // 主角是否已接触/知晓（中后期参与的门槛标记）
   destroyed: boolean;      // 覆灭
   lastEvolvedTurn: number;
+  /** 仅由本地事迹和事件结算，模型字段不得覆盖。 */
+  trait?: CosmosTrait;
+  contact?: { turn: number; world: string; text: string };
 }
 
 /* 名称归一化匹配（去空白/标点/装饰括号/大小写）——同名→更新、按名删除，容忍 AI 细微差异。
@@ -72,6 +89,12 @@ export function cleanCosmosName(raw?: string): string {
 export function cosmosNameEq(a?: string, b?: string): boolean {
   const x = cNorm(a), y = cNorm(b);
   return !!x && !!y && x === y;
+}
+
+/** 老档的原著棋盘把主角所属母园写死在了轮回乐园的实力描述里。 */
+export function cosmosPower(e: CosmosEntity, home: string): string {
+  const power = e.power || '';
+  return cosmosNameEq(e.name, home) ? power : power.replace('（主角所属母园）', '');
 }
 
 /* 防御性字符串化：AI 偶尔把嵌套对象塞进本该是字符串的字段，直接渲染会触发
@@ -161,6 +184,7 @@ export interface CosmosState_Eras { eras: PotentialEra[] }
 
 export interface CosmosSettings {
   enabled: boolean;
+  mvuEnabled: boolean;          // MVU 正文完成后独立推演，不进入变量表
   frequency: number;            // 默认 3：每 3 回合推演一次
   seedMode: 'canon' | 'random' | 'blank';   // 种子模式
   seedTheme: string;            // random 模式的题材/风格提示
@@ -178,6 +202,7 @@ export interface CosmosSettings {
 
 const DEFAULT_SETTINGS: CosmosSettings = {
   enabled: false,
+  mvuEnabled: false,
   frequency: 3,
   seedMode: 'canon',
   seedTheme: '',
@@ -243,6 +268,8 @@ function mergeCosmosGroup(list: CosmosEntity[]): CosmosEntity {
     base.goal = base.goal || e.goal;
     base.towardParadise = base.towardParadise || e.towardParadise;
     base.era = base.era || e.era;
+    if (base.category === '种族' && e.trait && (!base.trait || e.trait.lastTurn > base.trait.lastTurn)) base.trait = e.trait;
+    if (e.contact && (!base.contact || e.contact.turn > base.contact.turn)) base.contact = e.contact;
     if (base.rank == null) base.rank = e.rank;        // rank/排名常只在原始条上 → 回填
     base.isPlayerKnown = base.isPlayerKnown || e.isPlayerKnown;
     base.destroyed = base.destroyed || e.destroyed;
@@ -274,6 +301,10 @@ interface CosmosState {
   seeded: boolean;
   /** 🕰 正在酝酿的潜在时代（宇宙层慢变量·见 systems/eraModel.ts）。缺省 [] = 老档无此数据。 */
   eras: PotentialEra[];
+  eraHistory: EraOutcome[];
+  news: CosmosNews[];
+  events: CosmosEvent[];
+  tracked: string[];
 
   settings: CosmosSettings;
   cosmosApi: ApiConfig;
@@ -314,6 +345,10 @@ export const useCosmos = create<CosmosState>()(
       entities: [],
       seeded: false,
       eras: [],
+      eraHistory: [],
+      news: [],
+      events: [],
+      tracked: [],
 
       settings: { ...DEFAULT_SETTINGS },
       cosmosApi: {
@@ -328,13 +363,13 @@ export const useCosmos = create<CosmosState>()(
       seedFromCanon: () =>
         set(() => ({
           entities: ((cosmosDefaultData as any).entities as any[]).map((e, i) => normalizeEntity(e, `co_canon_${i + 1}`)),
-          seeded: true,
+          seeded: true, eras: [], eraHistory: [], news: [], events: [], tracked: [],
         })),
 
       seedEntities: (list, replace = true) =>
         set((s) => {
           const incoming = (list ?? []).map((e, i) => normalizeEntity(e, `co_seed_${i + 1}`));
-          if (replace) return { entities: incoming, seeded: true };
+          if (replace) return { entities: incoming, seeded: true, eras: [], eraHistory: [], news: [], events: [], tracked: [] };
           // 合并：同名更新，否则追加
           const next = [...s.entities];
           for (const e of incoming) {
@@ -386,7 +421,11 @@ export const useCosmos = create<CosmosState>()(
           return { entities: [...s.entities, normalizeEntity(e)] };
         }),
 
-      removeEntity: (name) => set((s) => { const nm = cleanCosmosName(name); return { entities: s.entities.filter((x) => !cosmosNameEq(x.name, nm) && x.id !== name) }; }),
+      removeEntity: (name) => set((s) => {
+        const nm = cleanCosmosName(name);
+        const entities = s.entities.filter(x => !cosmosNameEq(x.name, nm) && x.id !== name);
+        return { entities, tracked: s.tracked.filter(n => entities.some(e => cosmosNameEq(e.name, n))) };
+      }),
 
       appendDeed: (name, deed) =>
         set((s) => {
@@ -395,7 +434,7 @@ export const useCosmos = create<CosmosState>()(
           const i = s.entities.findIndex((x) => cosmosNameEq(x.name, nm) || x.id === name);
           if (i < 0) return s;
           const next = [...s.entities];
-          next[i] = { ...next[i], deeds: [{ time: deed.time, desc: deed.desc }, ...next[i].deeds].slice(0, 30) };
+          next[i] = { ...next[i], deeds: [{ ...deed }, ...next[i].deeds].slice(0, 30) };
           return { entities: next };
         }),
 
@@ -405,7 +444,7 @@ export const useCosmos = create<CosmosState>()(
       markEvolved: (name, turn) =>
         set((s) => { const nm = cleanCosmosName(name); return { entities: s.entities.map((x) => (cosmosNameEq(x.name, nm) || x.id === name) ? { ...x, lastEvolvedTurn: turn } : x) }; }),
 
-      clearCosmos: () => set({ entities: [], seeded: false, eras: [] }),
+      clearCosmos: () => set({ entities: [], seeded: false, eras: [], eraHistory: [], news: [], events: [], tracked: [] }),
 
       dedupeEntities: () => set((s) => ({ entities: dedupeCosmosList(s.entities) })),
 
@@ -425,9 +464,7 @@ export const useCosmos = create<CosmosState>()(
       setCosmosUseSharedApi: (v) => set({ cosmosUseSharedApi: v }),
       fetchCosmosModels: async () => {
         const s = get();
-        const api = s.cosmosUseSharedApi
-          ? (() => { const ss = useSettings.getState(); return ss.textUseSharedApi ? ss.api : ss.textApi; })()
-          : s.cosmosApi;
+        const [api] = resolveFeatureApiChain('cosmos', s.cosmosUseSharedApi, s.cosmosApi);
         if (!api.baseUrl || !api.apiKey) { set({ cosmosModelsError: '请先填写 API 地址和 Key' }); return; }
         set({ cosmosModelsLoading: true, cosmosModelsError: '' });
         try {
@@ -453,11 +490,19 @@ export const useCosmos = create<CosmosState>()(
         return {
           ...current,
           ...persisted,
+          news: Array.isArray(persisted?.news) ? persisted.news.slice(0, COSMOS_NEWS_LIMIT) : [],
+          events: Array.isArray(persisted?.events) ? persisted.events : [],
+          tracked: Array.isArray(persisted?.tracked)
+            ? [...new Set<string>(persisted.tracked.filter((n: unknown) => typeof n === 'string' && n.trim()))] : [],
+          eras: Array.isArray(persisted?.eras) ? persisted.eras : [],
+          eraHistory: Array.isArray(persisted?.eraHistory) ? persisted.eraHistory : [],
           // 读档即去重：合并历史存档里因 AI 抄括号堆出来的「「天启乐园」」级联重复
           entities: dedupeCosmosList(Array.isArray(persisted?.entities) ? persisted.entities : (current.entities ?? [])),
           settings: {
             ...DEFAULT_SETTINGS,
             ...ps,
+            enabled: ps.enabled === true,
+            mvuEnabled: ps.mvuEnabled === true,
             entries: useDefault ? DEFAULT_COSMOS_ENTRIES : ps.entries,
             presetName: useDefault ? DEFAULT_PRESET_NAME : ps.presetName,
             presetVersion: useDefault ? DEFAULT_PRESET_VERSION : ps.presetVersion,

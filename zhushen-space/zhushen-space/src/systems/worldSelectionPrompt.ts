@@ -1,6 +1,7 @@
 import type { WorldBook, WorldBookEntry } from '../store/settingsStore';
 import type { WorldDetail } from './worldDetail';
 import { selectionScene } from './worldSelectionScene';
+import { cosmosWorldContext } from './cosmosConsequences';
 import { isLeisureBook, selectionRuleText, TIER_CNS } from './worldLib';
 import { WORLD_GEN_PROMPT } from '../worldGenPrompt';
 
@@ -116,6 +117,7 @@ export function prepareWorldSelection(ctx: WorldSelectionContext, names: string[
     `【目标阶位】${rank}\n【主角所属乐园】${ctx.home}，主角计入该乐园。\n【模式】${mode}`,
     rules && '【世界书参考】\n' + rules,
     fixedEntries.size && '标有【固定现场】的世界已预写切入点。按这一现场填写区域、身份、任务与期限，勿另设开场。entryPoint 照录切入参考，系统以原文为准。现场中的支线是本次游戏设定，不宣称属于原著正史。',
+    !ctx.leisure && cosmosWorldContext(names),
     matched.length && `【同名档案】覆盖 ${matched.length}/${names.length} 个世界，其余也须生成。\n` + matched.join('\n\n'),
     fallback.size && '【未提供专用切入参考】' + JSON.stringify([...fallback]) +
       '。用可信的同名设定选择一个可行动的局部场景。地点和身份符合题材，切勿借用其他卡的事件或人物。没有可靠时间线时用相对时间和当下可观察的线索。',

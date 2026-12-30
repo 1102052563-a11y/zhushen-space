@@ -18,6 +18,16 @@ import { buildNewsCandidates } from './worldNews';
 import { sameWorld } from './worldScope';
 import { channelCast, channelContext, isPlayerAuthor as authorIsPlayer, readAuthorName, replyPause, offerDetails, rejectionSummary } from './channelDialogue';
 import { reportGenerationFailure } from './generationDiagnostics';
+import { useCosmos } from '../store/cosmosStore';
+import { cosmosRunning } from './cosmosActions';
+import { channelEventContext } from './channelCosmos';
+
+// 只为现有刷新、回复与追评补充公开信息，不额外发请求或写入频道。
+function cosmosContext(keys: ChannelKey[], recent: string, question?: string) {
+  if (!cosmosRunning()) return '';
+  const { events, news } = useCosmos.getState();
+  return channelEventContext(events, keys, recent, question, news);
+}
 
 // 公开身份会沿用到私信和临时队友档案。四种频道请求共用，避免追评漏掉职业规则。
 const CHANNEL_AUTHOR_INFO_RULE = `【公开发言身份】
@@ -153,7 +163,8 @@ export async function refreshChannel(turnCountRef: { current: number }, solicitQ
       ? '\n\n【🛤 原著路线·白夜在场】轮回乐园猎杀者「白夜」（真名苏晓）与主角同期活跃。每次刷新**可以（低频·约三成概率）**让他在交易/广场频道发一帖：高价倒卖战利品、言辞极简、贪财冷淡、绝不闲聊，也不回应别人的搭讪帖——他在忙自己的任务。'
       : '')
     + '\n\n' + channelSpeakerRules(...keys)
-    + (topics ? '\n\n' + topics : '');
+    + (topics ? '\n\n' + topics : '')
+    + cosmosContext(keys, existing);
 
   const request = beginChannel(C.setRefreshing, () => useChannel.getState().refreshing);
   try {
@@ -254,7 +265,7 @@ ${responseStyle(chDef.key)}
 【该频道近期对话（旧→新，供你延续）】
 ${histText}
 ${worldPool ? CHANNEL_WORLD_POOL_RULE.replaceAll('${world_pool}', worldPool) : ''}
-${channelSpeakerRules(chDef.key)}`;
+${channelSpeakerRules(chDef.key)}${cosmosContext([chDef.key], histText, [content, target?.content].filter(Boolean).join(' '))}`;
 
     const sys = replyTo
       ? `${common}
@@ -328,7 +339,7 @@ export async function moreChannelReplies(m: import('../store/channelStore').Chan
   const homePara = prof.homeParadise || '轮回乐园';
   const chDef = CHANNEL_DEFS.find((d) => d.key === post.channel);
   // 点名回复常省略话题。只引用仍在本频道的原帖，旧存档或帖子已清理时不按昵称猜。
-  const target = post.replyTo && C.messages.find(x => x.id === post.replyTo && x.channel === post.channel && x.authorName === post.replyToName);
+  const target = post.replyTo ? C.messages.find(x => x.id === post.replyTo && x.channel === post.channel && x.authorName === post.replyToName) : undefined;
   const existing = C.messages.filter(x => x.replyTo === post.id && !x.byPlayer);
   const exText = channelContext(existing, [post.channel], 10);
   const cast = channelCast(C.messages);
@@ -340,7 +351,7 @@ ${responseStyle(post.channel)}
 【已有回复（旧→新）】
 ${exText}
 
-${channelSpeakerRules(post.channel)}
+${channelSpeakerRules(post.channel)}${cosmosContext([post.channel], exText, [post.content, target?.content].filter(Boolean).join(' '))}
 
 过了一会儿，续写最多 ${n} 条新回复，至少一条。别重答已解决的问题、复述旧帖或代替主角(${playerName})发言。
 ${CHANNEL_REPLY_FORMAT}`;

@@ -10,6 +10,8 @@ import { usePlayer } from '../store/playerStore';
 import { useWorldRecord } from '../store/worldRecordStore';
 import { deliveryDraft, deliveryLines } from '../systems/taskDelivery';
 import { useComposer } from '../store/composerStore';
+import { useCosmos } from '../store/cosmosStore';
+import { CosmosTaskGroup } from './CosmosTask';
 import { currentQuestRing, questDeadlineText, questRings } from '../systems/questRings';
 import { questProgressLabel, questTypeLabel } from '../systems/questDisplay';
 import { currentSourceJournal } from '../systems/worldSource';
@@ -46,6 +48,9 @@ const VIS_META: Record<EventVisibility, { label: string; cls: string }> = {
 
 export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onClose: () => void; onSelectWorld?: () => void; onGenerate?: (tendency: string) => Promise<{ ok: boolean; msg: string }> }) {
   const tasks = useMisc((s) => s.tasks);
+  const cosmosEvents = useCosmos(s => s.events);
+  const cosmosActive = cosmosEvents.filter(e => e.stage !== '已结束' && e.taskState === '进行中').length;
+  const hasCosmosTasks = cosmosEvents.some(e => e.selected != null || (e.stage !== '已结束' && e.taskState === '可接取'));
   const archivedTasks = useMisc((s) => s.archivedTasks);
   const frozenTasks = useMisc((s) => s.frozenTasks) ?? [];   // 🌍 离世封存（老存档无此字段 → 兜底空数组）
   const unfreezeTask = useMisc((s) => s.unfreezeTask);
@@ -108,7 +113,7 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
   const sideTasks = tasks.filter((t) => !isMainQuest(t));  // 支线分组
 
   const tabs: { key: Tab; label: string; n: number }[] = [
-    { key: 'tasks', label: '任务', n: tasks.length },
+    { key: 'tasks', label: '任务', n: tasks.length + cosmosActive },
     { key: 'events', label: '世界大事', n: events.filter((e) => !isSettled(e)).length },
     { key: 'rumors', label: '📢 传闻', n: rumors.length },
     { key: 'almanac', label: '历', n: almVisible.length },
@@ -174,20 +179,21 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
         <div ref={reader} className="flex-1 overflow-y-auto p-4 space-y-2">
           {tab === 'tasks' && <ActiveSourceLedger />}
           {tab === 'tasks' && (
-            tasks.length === 0 && archivedTasks.length === 0 && frozenTasks.length === 0 ? (
+            !hasCosmosTasks && tasks.length === 0 && archivedTasks.length === 0 && frozenTasks.length === 0 ? (
               <AtlasEmpty id="misc" title="暂无任务" action={onSelectWorld &&
                 <button type="button" onClick={onSelectWorld}>选择世界</button>}>
                 {onSelectWorld ? '选择世界并入场后，主线会显示在这里。手动生成用于重新规划当前世界的主线。' : '进入任务世界后可在这里跟踪目标和期限。'}
               </AtlasEmpty>
             ) : (
             <>
-              {tasks.length === 0 && <div className="text-sm text-dim text-center py-3">暂无进行中任务
+              {!cosmosActive && tasks.length === 0 && <div className="text-sm text-dim text-center py-3">暂无进行中任务
                 {onSelectWorld && <button type="button" className="ml-3 text-god underline" onClick={onSelectWorld}>选择世界</button>}
               </div>}
               {mainTasks.map((t) => (
                 <TaskCard key={t.id} t={t} main onRemove={() => removeTask(t.id)} onEdit={() => setEditing(t)} onToggleLock={() => toggleTaskLock(t.id)} />
               ))}
-              {mainTasks.length > 0 && sideTasks.length > 0 && (
+              {hasCosmosTasks && <CosmosTaskGroup events={cosmosEvents} onClose={onClose} />}
+              {(mainTasks.length > 0 || hasCosmosTasks) && sideTasks.length > 0 && (
                 <div className="text-[11px] font-mono text-dim/40 px-1 pt-1">{sideTasks.some(t => t.hiddenQuest) ? '支线与隐藏任务' : '支线'}</div>
               )}
               {sideTasks.map((t) => (

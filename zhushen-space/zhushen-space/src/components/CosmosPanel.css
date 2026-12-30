@@ -1,0 +1,155 @@
+/* 万族沿用世界面板的边框和主题色，栏目栏固定，排行与档案在同一滚动区。 */
+.atlas-cosmos {
+  --cs-line: var(--co-edge, var(--atlas-line));
+  --cs-accent: var(--ui-accent, var(--atlas-accent));
+  --cs-muted: var(--pc-muted, var(--atlas-muted));
+  --cs-panel: rgb(var(--c-panel) / .8);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.atlas-cosmos .pc-title p {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.atlas-cosmos .cs-setup { flex: none; color: var(--cs-muted); width: 36px; height: 36px; display: grid; place-items: center; }
+.atlas-cosmos .cs-setup:hover { color: var(--cs-accent); }
+.atlas-cosmos .atlas-tabs.cs-pages {
+  flex: none; display: grid; grid-template-columns: 1fr 1.2fr repeat(4, 1fr); border-bottom: 1px solid var(--cs-line);
+}
+.atlas-cosmos .atlas-tabs.cs-pages > button { min-width: 0; padding-inline: 2px; white-space: normal; }
+@media (max-width: 620px) {
+  .atlas-cosmos .atlas-tabs.cs-pages { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 4px; }
+}
+.atlas-cosmos .cs-body { min-height: 0; padding: 14px 16px 20px; line-height: 1.7; }
+.atlas-cosmos .cs-body[hidden] { display: none; }
+.atlas-cosmos .cs-body > h3, .atlas-cosmos .cs-board h3 {
+  font: 600 14px/1.55 var(--atlas-title); letter-spacing: .07em; color: var(--cs-accent); margin-bottom: 6px;
+}
+.atlas-cosmos .cs-body > article + h3 { margin-top: 18px; }
+.atlas-cosmos .cs-line { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.atlas-cosmos .cs-line > svg { margin-left: auto; color: var(--cs-muted); transition: transform .15s; }
+.atlas-cosmos .cs-line strong { font-size: 15px; color: var(--atlas-text); }
+.atlas-cosmos .cs-meta, .atlas-cosmos time { color: var(--cs-muted); font-size: 12px; }
+.atlas-cosmos .cs-link {
+  display: inline-flex; gap: 4px; align-items: center; min-height: 36px;
+  color: var(--cs-accent); text-align: left; font-weight: 600;
+}
+.atlas-cosmos .cs-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.atlas-cosmos :is(.cs-item,.cs-involved) .cs-link > svg { transform: rotate(-90deg); }
+.atlas-cosmos :is(.cs-issue,.cs-era,.cs-entity,.cs-event) {
+  min-width: 0; border: 1px solid var(--cs-line); border-radius: var(--atlas-radius); background: var(--cs-panel);
+}
+.atlas-cosmos :is(.cs-issue + .cs-issue,.cs-era + .cs-era,.cs-event + .cs-event) { margin-top: 12px; }
+.atlas-cosmos summary { cursor: pointer; list-style: none; }
+.atlas-cosmos summary::-webkit-details-marker { display: none; }
+.atlas-cosmos details[open] > summary svg, .atlas-cosmos .cs-entity [aria-expanded=true] svg { transform: rotate(180deg); }
+.atlas-cosmos .cs-issue > summary { padding: 12px 16px; border-radius: inherit; }
+.atlas-cosmos .cs-issue > summary strong { display: block; margin-top: 4px; font: 600 15px/1.6 var(--atlas-title); }
+.atlas-cosmos .cs-issue:not([open]) > summary strong {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.atlas-cosmos .cs-issue[open] > summary {
+  background: linear-gradient(110deg,rgb(var(--c-god) / .1), transparent 85%);
+  border-radius: var(--atlas-radius) var(--atlas-radius) 0 0;
+}
+.atlas-cosmos .cs-issue[open] > summary strong { font-size: 17px; }
+.atlas-cosmos .cs-meta b { color: var(--cs-accent); display: inline-flex; gap: 7px; align-items: center; }
+.atlas-cosmos .cs-meta b::before {
+  content: ""; width: 7px; height: 7px; transform: rotate(45deg); background: currentColor;
+}
+.atlas-cosmos .cs-item { margin: 0 16px; border-top: 1px solid var(--cs-line); padding: 8px 0 12px; }
+.atlas-cosmos .cs-item > p + p { margin-top: 6px; }
+.atlas-cosmos .cs-relevant {
+  font-size: 12px; color: var(--cs-accent); background: rgb(var(--c-god) / .1);
+  border-radius: 4px; padding: 0 6px;
+}
+.atlas-cosmos .cs-shift { color: var(--cs-muted); font-size: 13px; }
+
+.atlas-cosmos .atlas-ranks { flex-wrap: wrap; overflow: visible; gap: 4px 10px; }
+.atlas-cosmos .atlas-ranks > button {
+  max-width: 100%; padding: 2px 4px; min-height: 34px; white-space: normal; text-align: left;
+  font-size: 13px; color: var(--atlas-text);
+}
+.atlas-cosmos .atlas-ranks :is(b, span), .atlas-cosmos .atlas-ranks > button:hover { color: var(--cs-accent); }
+.atlas-cosmos .atlas-ranks b { margin-right: 5px; }
+.atlas-cosmos .cs-categories {
+  padding: 8px 0; flex-wrap: wrap; gap: 2px; margin-bottom: 6px;
+}
+.atlas-cosmos .cs-categories > button { padding-inline: 7px; }
+.atlas-cosmos .cs-categories > button span { font-size: 12px; }
+.atlas-cosmos .atlas-entities { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); align-items: start; }
+.atlas-cosmos .cs-entity { --cs-status: var(--cs-muted); }
+.atlas-cosmos .cs-entity:is([data-status=鼎盛],[data-status=扩张]) { --cs-status: var(--pc-good); }
+.atlas-cosmos .cs-entity:is([data-status=衰退],[data-status=困顿]) { --cs-status: var(--cs-accent); }
+.atlas-cosmos .cs-entity:is([data-status=复苏],[data-status=封印]) { --cs-status: var(--pc-cool); }
+.atlas-cosmos .cs-entity[data-status=覆灭] { --cs-status: var(--pc-alert); }
+.atlas-cosmos .cs-entity > button { display: block; width: 100%; min-height: 38px; text-align: left; }
+.atlas-cosmos .cs-entity .cs-line { font-size: 12px; color: var(--cs-muted); gap: 4px 8px; }
+.atlas-cosmos .cs-status { color: var(--cs-status); border-bottom: 1px solid currentColor; }
+.atlas-cosmos .cs-power { display: block; color: var(--cs-muted); font-size: 13px; margin-top: 6px; }
+.atlas-cosmos .cs-facts { font-size: 13px; line-height: 1.8; }
+.atlas-cosmos .cs-facts > div > span:first-child { color: var(--cs-muted); margin-right: .65em; }
+.atlas-cosmos .cs-deeds, .atlas-cosmos .cs-entity .cs-facts, .atlas-cosmos .cs-nodes {
+  margin-top: 10px; border-top: 1px solid var(--cs-line); padding-top: 8px;
+}
+.atlas-cosmos .cs-deeds p, .atlas-cosmos .cs-nodes p {
+  padding-left: 10px; border-left: 1px solid var(--cs-line); margin-top: 6px;
+}
+.atlas-cosmos :is(.cs-era,.cs-event) { padding: 14px 16px; }
+.atlas-cosmos .cs-era .cs-line { color: var(--cs-muted); font-size: 13px; }
+.atlas-cosmos .cs-era .cs-line b { margin-left: auto; color: var(--cs-accent); font-size: 14px; }
+.atlas-cosmos :is(.cs-era,.cs-event) > [role=progressbar] {
+  height: 6px; background: rgb(var(--c-dim) / .2); overflow: hidden; border-radius: 5px; margin: 10px 0;
+}
+.atlas-cosmos :is(.cs-era,.cs-event) > [role=progressbar] > div { height: 100%; background: var(--cs-accent); }
+.atlas-cosmos .cs-era[data-critical=true] { border-color: var(--co-rule, var(--cs-accent)); }
+.atlas-cosmos .cs-era .cs-critical { font-weight: 600; color: var(--cs-accent); }
+.atlas-cosmos .cs-era p, .atlas-cosmos .cs-era .cs-facts:not(:empty) { margin-top: 6px; }
+.atlas-cosmos .cs-nodes { font-size: 13px; }
+.atlas-cosmos .cs-nodes summary { min-height: 34px; }
+.atlas-cosmos .cs-event-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.atlas-cosmos .cs-event {
+  background: linear-gradient(136deg, rgb(var(--c-god) / .065), transparent 14em),var(--cs-panel);
+}
+.atlas-cosmos .cs-event > h4 { font: 650 17px/1.55 var(--atlas-title); margin-top: 6px; letter-spacing: .035em; }
+.atlas-cosmos .cs-event > .cs-meta strong { margin-left: auto; color: var(--cs-accent); }
+.atlas-cosmos .cs-event > [role=progressbar] {
+  position: relative; border-radius: 1px;
+}
+.atlas-cosmos .cs-event > [role=progressbar]::after {
+  content: ""; position: absolute; inset: 0;
+  background: repeating-linear-gradient(to right, transparent 0 calc(20% - 2px), rgb(var(--c-panel)) calc(20% - 2px) 20%);
+}
+.atlas-cosmos .cs-risk { color: var(--pc-alert); }
+.atlas-cosmos p.cs-risk { font-size: 13px; margin-bottom: 6px; }
+.atlas-cosmos .cs-event > .cs-facts { margin-top: 6px; }
+.atlas-cosmos .cs-involved { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.atlas-cosmos .cs-facts > .cs-involved > span:first-child { margin-right: 0; }
+.atlas-cosmos .cs-direction, .atlas-cosmos .cs-ending {
+  margin-block: 10px; padding: 8px 12px; border-left: 2px solid var(--cs-accent);
+  background-color: rgb(var(--c-god) / .05); font-size: 13px;
+}
+.atlas-cosmos .cs-direction span { color: var(--cs-muted); margin-right: 10px; }
+.atlas-cosmos .cs-ending b { color: var(--cs-accent); margin-right: 10px; }
+.atlas-cosmos .cs-ending p { margin-top: 6px; }
+.atlas-cosmos .cs-event .cs-nodes ol { margin: 6px; }
+.atlas-cosmos .cs-event .cs-nodes li {
+  position: relative; border-left: 1px solid var(--cs-line); padding: 0 0 10px 14px;
+}
+.atlas-cosmos .cs-event .cs-nodes li:last-child { border-color: transparent; padding-bottom: 0; }
+.atlas-cosmos .cs-event .cs-nodes li::before {
+  content: ""; position: absolute; top: 7px; left: -4px; width: 7px; height: 7px; transform: rotate(45deg);
+  background: rgb(var(--c-panel)); border: 1px solid var(--cs-muted);
+}
+.atlas-cosmos .cs-event .cs-nodes li:first-child::before { background: var(--cs-accent); border-color: var(--cs-accent); }
+@media (max-width: 639px) {
+  .atlas-cosmos .atlas-tabs.cs-pages { gap: 3px; padding-inline: 6px; }
+  .atlas-cosmos .cs-body { padding: 10px 10px 16px; }
+  .atlas-cosmos .cs-issue > summary, .atlas-cosmos .cs-era, .atlas-cosmos .cs-event { padding: 10px 12px; }
+  .atlas-cosmos .cs-item { margin-inline: 12px; }
+  .atlas-cosmos .cs-line { column-gap: 7px; }
+  .atlas-cosmos .cs-categories { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); }
+  .atlas-cosmos .cs-categories > button { padding-inline: 1px; }
+  .atlas-cosmos .cs-link, .atlas-cosmos .atlas-ranks > button, .atlas-cosmos .cs-nodes summary { min-height: 40px; }
+}

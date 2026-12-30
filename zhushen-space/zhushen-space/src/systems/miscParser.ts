@@ -1,6 +1,7 @@
 import { useMisc, isMainQuest, mergeRings, type MiscTask, type ArchivedTask, type WorldEvent, type QuestRing } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
 import { currentQuestRing, questRings, ringLabel } from './questRings';
+import { isCosmosTaskCopy } from './cosmosQuest';
 import { isHomeWorld } from './playerVitals';
 import { reportConsistency } from './evoGuard';
 import { planClocks, type ActionClock, type Clocks } from './worldClock';
@@ -556,6 +557,7 @@ export function applyMiscCommands(reply: string, opts: { taskGuard?: boolean; do
     if (!live.worldName.trim() || isHomeWorld(live.worldName)) { reject('乐园或无任务世界时不新建任务'); continue; }
     const task = taskFromCols(data);
     task.name = task.name.trim();
+    if (isCosmosTaskCopy(task.name, task.desc)) { reject('虚空委托由万族记录，不重复建立世界任务'); continue; }
     if (!task.name || (op === 'add' && !task.desc.trim() && !task.rings?.length)) {
       reject('新任务缺少名称或目标，不能仅凭更新片段建档'); continue;
     }

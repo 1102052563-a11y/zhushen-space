@@ -9,7 +9,7 @@ import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { getPrompt } from '../store/promptOverrideStore';
-import { resolveApiChain, resolveTreeApiChain, useSettings } from '../store/settingsStore';
+import { resolveApiChain, resolveFeatureApiChain, resolveTreeApiChain, useSettings } from '../store/settingsStore';
 import { useTerritory, buildTerritorySystemPrompt, buildingCap } from '../store/territoryStore';
 import { apiChatFallback } from './apiChat';
 import { apiLogFailure } from './apiLog';
@@ -30,7 +30,6 @@ interface GroupContext extends EvolutionContext {
   setTerritoryPhaseLog: Notify;
   setTeamPhaseLog: Notify;
   setCosmosPhaseLog: Notify;
-  setCosmosTicker: Notify;
 }
 
 function onscreenNpcs(command: string) {
@@ -154,7 +153,7 @@ const groups = {
 };
 
 export function createGroupEvolution(ctx: GroupContext) {
-  const { currentTurn, evolutionTurn, setCosmosPhaseLog, setCosmosTicker } = ctx;
+  const { currentTurn, evolutionTurn, setCosmosPhaseLog } = ctx;
   function groupPhase(key: keyof typeof groups, notify: Notify) {
     const group = groups[key];
     return async (narrative: string, force = false) => {
@@ -227,7 +226,10 @@ export function createGroupEvolution(ctx: GroupContext) {
     setCosmosPhaseLog('');
     const C = useCosmos.getState();
     if (!C.settings.enabled || (!force && guard.turn % (C.settings.frequency || 3) !== 0)) return;
-    const chain = resolveApiChain('cosmos', C.cosmosUseSharedApi ? sharedApi() : C.cosmosApi);
+    const book = ctx.eventBook?.(guard.turn);
+    const mvu = !!(book?.mvuMode || book?.mvu);
+    if (mvu && (!C.settings.mvuEnabled || !book?.mvu || book.mvu.pending || book.mvu.reroll || book.replayTeam)) return;
+    const chain = resolveFeatureApiChain('cosmos', C.cosmosUseSharedApi, C.cosmosApi);
     const responseCheck = generationScope();
     try {
       const systemPrompt = prepareCosmosEvolution(guard, narrative, getPrompt('ERA_EVOLUTION_RULE', ERA_EVOLUTION_RULE),
@@ -237,20 +239,22 @@ export function createGroupEvolution(ctx: GroupContext) {
       setCosmosPhaseLog('万族演化中…');
       const { content: reply } = responseCheck.watch(await apiChatFallback(chain, [
         { role: 'system', content: systemPrompt },
-        { role: 'user', content: '只输出一个 JSON 对象 {"entities":[...],"eras":[...],"digest":"..."}，不要任何多余文字。eras 无变化时给空数组。' },
+        { role: 'user', content: '只输出一个 JSON 对象 {"entities":[...],"eras":[...],"events":[...],"digest":"..."}，不要任何多余文字。各数组无变化时给空数组。' },
       ], { promptTask: 'cosmosEvolution', timeoutMs: 90000, signal: guard.signal, requireContent: true }));
       if (!guard.current()) return;
       const live = useCosmos.getState();
-      if (live.entities !== board.entities || live.eras !== board.eras) throw Error('等待期间棋盘已变化，请重新演化');
+      if (!live.settings.enabled || (mvu && !live.settings.mvuEnabled)) return;
+      if (live.settings.seedMode !== board.settings.seedMode) throw Error('等待期间已切换宇宙种子，请重新演化');
+      if (live.entities !== board.entities || live.eras !== board.eras || live.events !== board.events) throw Error('等待期间棋盘已变化，请重新演化');
       const data = parseEvolutionJson(reply, responseCheck.repairs);
-      if (!data || (!Array.isArray(data.entities) && !Array.isArray(data.eras)) ||
+      if (!data || (!Array.isArray(data.entities) && !Array.isArray(data.eras) && !Array.isArray(data.events)) ||
+          (data.events !== undefined && !Array.isArray(data.events)) ||
           (data.entities !== undefined && !Array.isArray(data.entities)) ||
           (data.eras !== undefined && !Array.isArray(data.eras))) throw Error('未收到有效的万族推演结果');
-      const result = settleCosmosEvolution(guard, data);
+      const result = settleCosmosEvolution(guard, data, narrative);
       if (!result || !guard.current()) return;
-      const { n, digest, ticker } = result;
+      const { n, digest } = result;
       setCosmosPhaseLog(digest ? `✓ 万族演化：${digest.slice(0, 40)}` : `✓ 万族演化完成（${n} 项变更）`);
-      if (ticker) setCosmosTicker('🌌 ' + ticker);
     } catch (error) {
       responseCheck.fail(error);
       phaseFailure(guard, '万族', error, setCosmosPhaseLog);

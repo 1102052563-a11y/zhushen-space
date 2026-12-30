@@ -11,7 +11,7 @@ function book(...requested: ManagedPhase[]): PostNarrativeInput['book'] {
 
 function setup(options: Partial<PostNarrativeInput> = {}) {
   const input = {
-    turn: 6, narrative: '当前正文', assistantMsgId: 12,
+    turn: 6, narrative: '当前正文', assistantMsgId: 12, cosmosEnabled: true,
     smartEvolution: true, inCombat: false, connected: false, variables: [],
     hostExcludeRule: '（排除队友）', book: { needsReview: false, deferred: [] },
     ...options,
@@ -44,9 +44,40 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('正文后的演化调度', () => {
+  it('MVU 只额外运行已开启的万族，沿用正文读取范围和间隔', async () => {
+    const phaseSched = { cosmos: { every: 3, read: 2 } };
+    const ctx = setup({ phaseSched, book: { ...book(), mvu: {} } });
+    expect(ctx.enabled).toContain('cosmos');
+    expect(ctx.phases.find(p => p.key === 'cosmos')?.barrier).toBe(true);
+    expect(ctx.skipped).not.toContain('cosmos');
+    expect(ctx.skipped).toEqual(expect.arrayContaining(['team', 'faction', 'npc', 'player', 'item']));
+    await ctx.start().barrierReady;
+    expect(ctx.run.cosmos).toHaveBeenCalledExactlyOnceWith('最近2轮·当前正文');
+    const late = setup({ turn: 5, phaseSched, book: { ...book(), mvu: {} } });
+    expect(late.enabled).not.toContain('cosmos');
+    expect(late.skipped).not.toContain('cosmos');
+  });
+
+  it('开启 MVU 万族后仍跳过待核对、原楼重放、重 Roll、联机、清算与空正文', async () => {
+    for (const options of [
+      { book: { ...book(), mvu: { pending: '待核对' } } },
+      { book: { ...book(), mvu: {}, replayTeam: true } },
+      { book: { ...book(), mvu: { reroll: true } } },
+      { book: { ...book(), mvu: {} }, connected: true },
+      { book: { ...book(), mvuMode: true } },
+      { book: { ...book(), mvu: {} }, narrative: ' ' },
+    ]) {
+      const ctx = setup(options);
+      expect(ctx.enabled).not.toContain('cosmos');
+      expect(ctx.skipped).toContain('cosmos');
+      await ctx.start().barrierReady;
+      expect(ctx.run.cosmos).not.toHaveBeenCalled();
+    }
+  });
+
   it('MVU 在战斗、关掉智能调度或变量待核对时也不会另发被接管的演化请求', async () => {
     for (const pending of [undefined, '更新截断']) {
-      const { enabled, start, run } = setup({ smartEvolution: false, inCombat: true,
+      const { enabled, start, run } = setup({ smartEvolution: false, inCombat: true, cosmosEnabled: false,
         book: { ...book('player', 'item'), mvu: { pending } } });
       const covered = ['player', 'item', 'npc', 'pet', 'misc', 'subprof', 'faction', 'territory', 'team', 'cosmos'] as const;
       expect(enabled).toContain('memory');

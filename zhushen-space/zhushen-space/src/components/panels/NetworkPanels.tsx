@@ -3,6 +3,7 @@ import { isDmableTag } from '../../store/dmStore';
 import { useMp } from '../../store/multiplayerStore';
 import type { createSocialActions } from '../../systems/socialActions';
 import { solicitQuotes } from '../../systems/marketActions';
+import { focusCodexTarget } from '../../systems/codexFocus';
 import type { PanelControls } from '../../systems/useGamePanels';
 import PanelBoundary from '../PanelBoundary';
 import GiftPrompt from '../GiftPrompt';
@@ -40,6 +41,7 @@ export function NetworkPanels({ nav: { panels, closePanel, openPanel }, fullChat
         <ChannelPanel onClose={() => closePanel('channel')} onRefresh={refreshChannel} onNewsRefresh={refreshWorldNews} onPaper={genWorldPaper} onSearch={paradiseSearch} onSolicit={solicitQuotes} onPost={replyToChannelPost} onMoreReplies={moreChannelReplies} onOpenShop={() => openPanel('shop')} onJoin={joinPartyFromPost} onInvite={inviteToParty}
           onDm={(m) => { if (!isDmableTag(m.authorTag)) return; openDmFor({ targetName: m.authorName, targetTier: m.authorTier, targetJob: m.authorJob, targetPersona: m.authorPersona, targetStrength: m.authorStrength, targetTag: m.authorTag, sourceContent: String(m.content) }); }}
           onDmQuote={(q) => { if (q.fromTag && !isDmableTag(q.fromTag)) return; openDmFor({ targetName: q.fromName, targetTier: q.fromTier, targetTag: q.fromTag || '契约者', sourceContent: q.note ? String(q.note) : undefined }); }}
+          onOpenCosmos={id => { focusCodexTarget('cosmos', id); closePanel('channel'); openPanel('cosmos'); }}
           onAddFriend={addFriendFromChannel} />
       )}
       {(panels.dm || panels.groupChat) && <DmPanel key={panels.groupChat ? 'group' : 'dm'}

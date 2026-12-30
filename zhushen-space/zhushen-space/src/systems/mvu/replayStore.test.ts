@@ -7,7 +7,9 @@ import { createNarrativeState } from '../narrativeState';
 import { captureMvuOpening, MVU_REPLAY_KEY } from '../saveManager';
 import { captureContext } from './context';
 import { buildMvuSnapshot } from './snapshot';
-import { clearMvuReplay, resumeMvuReplay, saveMvuReplay } from './replayStore';
+import { clearMvuReplay, rerollPolicy, resumeMvuReplay, saveMvuReplay } from './replayStore';
+import { readRecalculation } from '../turnReplay';
+import { replayNarrative } from '../replayNarrative';
 
 const first = useMisc.getState();
 const point = { id: 'slot-a', before: 110 };
@@ -85,6 +87,36 @@ it('冒险团指令只归属当前回退点，存档中损坏的指令不能恢�
   gameStorage.setItem(MVU_REPLAY_KEY, compressWithMark(JSON.stringify(snapshot)));
   expect(resumeMvuReplay(target, rows, point)).toBe(false);
   expect(target.replayAnchor.current).toBe(anchor);
+});
+
+it('首轮重算保留当前棋盘，但再次生成正文仍可取回开局前的棋盘', () => {
+  const key = 'drpg-cosmos';
+  const old = '{"state":{"entities":[{"name":"旧势力"}]}}';
+  const now = '{"state":{"entities":[{"name":"新势力"}]}}';
+  try {
+    gameStorage.setItem(key, old);
+    const { rows, src, input } = create(true);
+    const raw = gameStorage.getItem(MVU_REPLAY_KEY)!;
+    const opening = src.replayAnchor.current!.opening!;
+    gameStorage.setItem(key, now);
+    const replay = readRecalculation(JSON.stringify({
+      turn: 1, input, narrative: rows[1].content, mvu: { reroll: { content: rows[1].content, code } },
+      originalOpening: { input: '外部值' },
+    }), 0);
+    expect(replay.originalOpening).toBeUndefined();
+    rerollPolicy(raw, replay, 1);
+    const state = createNarrativeState();
+    useMisc.setState({ turnCount: 0 });
+    replayNarrative({
+      state, turns: { beginTurn() {} }, saves: { resumeReplay() {} }, msgId: { current: 0 },
+      preset: undefined, applyRegex: text => text, prepareTurnState() {}, append() {}, publish: () => '',
+    }, replay, () => {});
+    expect(state.opening.current?.slot.data.stores).toEqual(opening.slot.data.stores);
+    expect(decompressMaybe(state.opening.current?.slot.data.stores[key])).toContain('旧势力');
+    expect(gameStorage.getItem(key)).toBe(now);
+  } finally {
+    gameStorage.removeItem(key);
+  }
 });
 
 it('没有上下文快照的旧回放不增补当前设置', () => {

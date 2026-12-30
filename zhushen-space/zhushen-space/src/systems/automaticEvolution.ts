@@ -26,6 +26,7 @@ export function prepareAutomaticEvolution(book: TurnSettlement, narrative: strin
   const npc = useNpcEvo.getState().settings;
   const faction = useFactionEvo.getState().settings;
   const team = useTeam.getState();
+  const cosmos = useCosmos.getState().settings;
   const turn = book.turn;
   const previous = useTurnInsight.getState().snapshots.at(-1);
   const { controls, report } = createEvolutionBudget(turn, evolutionCallLimit, (key, reason, status) => {
@@ -38,7 +39,7 @@ export function prepareAutomaticEvolution(book: TurnSettlement, narrative: strin
     item: useItems.getState().settings.frequency, player: usePlayer.getState().settings.frequency,
     pet: usePetEvo.getState().settings.frequency, npc: npc.strategy === 'B' ? 1 : npc.frequency,
     faction: faction.strategy === 'A' ? faction.frequency : 1, territory: useTerritory.getState().settings.frequency,
-    team: team.settings.frequency, cosmos: useCosmos.getState().settings.frequency || 3,
+    team: team.settings.frequency, cosmos: cosmos.frequency || 3,
   };
   const schedule: NonNullable<PostNarrativeInput['phaseSched']> = { ...phaseSched };
   for (const key of Object.keys(frequencies) as (keyof typeof frequencies)[]) {
@@ -72,6 +73,8 @@ export function prepareAutomaticEvolution(book: TurnSettlement, narrative: strin
     team: text => run.team(text, true), cosmos: text => run.cosmos(text, true),
   };
   const independentTeam = team.settings.enabled && !team.teamUseSharedApi && !book.replayTeam;
+  // 万族按独立开关运行，接口可沿用正文路由。旧档没有此开关时不增加请求。
+  const cosmosEnabled = cosmos.enabled === true && (!(book.mvu || book.mvuMode) || cosmos.mvuEnabled === true);
   return { runners, report, controls, presence,
-    routing: { phaseSched: schedule, variables, smartEvolution, inCombat, connected, independentTeam } };
+    routing: { phaseSched: schedule, variables, smartEvolution, inCombat, connected, independentTeam, cosmosEnabled } };
 }

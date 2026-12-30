@@ -18,8 +18,11 @@ import { pushSceneNotice, removeSceneNotice, peekSceneNotices } from '../systems
 import { useWorldNews } from '../store/worldNewsStore';
 import { newsStale } from '../systems/worldNews';
 import { useMisc } from '../store/miscStore';
+import { usePlayer } from '../store/playerStore';
 import { sameWorld } from '../systems/worldScope';
 import ApiRoutePicker from './ApiRoutePicker';
+import ChannelCosmosBrief from './ChannelCosmosBrief';
+import { showsCosmosBrief } from '../systems/channelCosmos';
 
 /* 频道配色 */
 const CH_FALLBACK = { dot: 'bg-slate-400', chip: 'border-slate-500/40 text-slate-300' };
@@ -531,13 +534,14 @@ function InviteDialog({ m, onInvite, onClose, onJoined }: {
   );
 }
 
-export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPaper, onSearch, onSolicit, onPost, onMoreReplies, onOpenShop, onJoin, onInvite, onDm, onDmQuote, onAddFriend }: { onClose: () => void; onRefresh: (force?: boolean) => void; onNewsRefresh?: () => Promise<{ ok: boolean; msg: string }>; onPaper?: () => Promise<{ ok: boolean; msg: string }>; onSearch?: (q: string) => Promise<{ ok: boolean; msg: string; hits: import('../systems/paradiseSearch').SearchHit[] }>; onSolicit?: () => void; onPost?: (channel: ChannelKey, content: string, replyTo?: { authorName: string; content: string }) => Promise<void>; onMoreReplies?: (m: ChannelMessage) => void | Promise<void>; onOpenShop?: () => void; onJoin?: (m: ChannelMessage) => string | void; onInvite?: (m: ChannelMessage, text: string) => Promise<{ accept: boolean; reason: string }>; onDm?: (m: ChannelMessage) => void; onDmQuote?: (q: ChannelQuote) => void; onAddFriend?: (m: ChannelMessage) => Promise<{ ok: boolean; msg: string }> }) {
+export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPaper, onSearch, onSolicit, onPost, onMoreReplies, onOpenShop, onOpenCosmos, onJoin, onInvite, onDm, onDmQuote, onAddFriend }: { onClose: () => void; onRefresh: (force?: boolean) => void; onNewsRefresh?: () => Promise<{ ok: boolean; msg: string }>; onPaper?: () => Promise<{ ok: boolean; msg: string }>; onSearch?: (q: string) => Promise<{ ok: boolean; msg: string; hits: import('../systems/paradiseSearch').SearchHit[] }>; onSolicit?: () => void; onPost?: (channel: ChannelKey, content: string, replyTo?: { authorName: string; content: string }) => Promise<void>; onMoreReplies?: (m: ChannelMessage) => void | Promise<void>; onOpenShop?: () => void; onOpenCosmos?: (id: string) => void; onJoin?: (m: ChannelMessage) => string | void; onInvite?: (m: ChannelMessage, text: string) => Promise<{ accept: boolean; reason: string }>; onDm?: (m: ChannelMessage) => void; onDmQuote?: (q: ChannelQuote) => void; onAddFriend?: (m: ChannelMessage) => Promise<{ ok: boolean; msg: string }> }) {
   const messages   = useChannel((s) => s.messages);
   const refreshing = useChannel((s) => s.refreshing);
   const channels   = useChannel((s) => s.settings.channels);
   const enabled    = useChannel((s) => s.settings.enabled);
   const removeMessage = useChannel((s) => s.removeMessage);
   const currency   = useItems((s) => s.currency);
+  const home = usePlayer(s => s.profile.homeParadise?.trim() || '轮回乐园');
 
   const tabs = CHANNEL_DEFS.filter((d) => channels[d.key]);
   // 🌍 'worldnews' 是特殊页签：任务世界自己的新闻/论坛（P2·世界见闻），与契约者频道是两个虚构层
@@ -599,7 +603,7 @@ export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPape
           <PanelMark id="channel" />
           <div className="flex-1 min-w-0">
             <div data-sheet-title="" className="text-base font-bold text-slate-100">公共频道</div>
-            <div className="text-[12px] font-mono text-dim/60 truncate">轮回乐园·契约者公共广场　交易帖可一键成交</div>
+            <div className="text-[12px] font-mono text-dim/60 truncate">{home}·契约者公共广场　交易帖可一键成交</div>
           </div>
           <button onClick={() => onRefresh(true)} disabled={refreshing || !enabled}
             title="刷新一批新帖子" className="text-[12px] font-mono px-2.5 py-1 rounded border border-god/40 text-god hover:bg-god/10 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
@@ -643,6 +647,9 @@ export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPape
         </div>
 
         <div className="atlas-channel-posts flex-1 overflow-y-auto p-4 space-y-2">
+          {enabled && onOpenCosmos && tabs.some(d => d.key === tab) && showsCosmosBrief(tab) && (
+            <ChannelCosmosBrief onOpen={onOpenCosmos} />
+          )}
           {tab === 'search' ? (
             <SearchView onSearch={onSearch} />
           ) : tab === 'worldnews' ? (
@@ -650,7 +657,7 @@ export default function ChannelPanel({ onClose, onRefresh, onNewsRefresh, onPape
           ) : !enabled ? (
             <AtlasEmpty id="channel" title="公共频道已停用" action={<button onClick={() => openSettingsPage('channel-manager')}>设置公共频道</button>} />
           ) : list.length === 0 ? (
-            <AtlasEmpty id="channel" title={refreshing ? '正在生成频道动态…' : '暂无频道动态'}>
+            <AtlasEmpty id="channel" title={refreshing ? '正在生成频道动态…' : '暂无频道发言'}>
               {!refreshing && '点「刷新」生成帖子，也可以通过求购或出售自行挂单。'}
             </AtlasEmpty>
           ) : (

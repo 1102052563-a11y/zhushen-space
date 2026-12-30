@@ -7,7 +7,7 @@ let pending: { panel: string; id: string; until: number; valid: () => boolean } 
 /** 百科与懒加载面板之间的一次性定位。手动打开、读档和重新进入均不继承它。 */
 export function focusCodexTarget(panel: string, id: string): void {
   pending = undefined;
-  if (!id || !['worldLib', 'worldRecord', 'faction', 'story', 'backpack', 'misc'].includes(panel)) return;
+  if (!id || !['worldLib', 'worldRecord', 'faction', 'story', 'backpack', 'misc', 'cosmos'].includes(panel)) return;
   const valid = captureBackground();
   if (!valid()) return;
   const open = listeners.get(panel);

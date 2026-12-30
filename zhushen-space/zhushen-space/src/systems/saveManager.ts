@@ -182,7 +182,16 @@ export function rollbackEvoDomains(snap: { turn: number; stores: Record<string, 
     try {
       const o = JSON.parse(raw);
       const st = o?.state ?? o;
-      if (st && typeof st === 'object') { (api as any).setState(st); restored.push(key); }
+      if (st && typeof st === 'object') {
+        // 旧快照没有快讯或历史字段，浅合并不能带回已撤销的记录。
+        if (key === 'drpg-cosmos') {
+          // 回滚棋盘时沿用玩家当前的开关，避免旧快照重新打开自动推演。
+          const settings = useCosmos.getState().settings;
+          useCosmos.setState({ news: [], eraHistory: [], eras: [], events: [], tracked: [], ...st,
+            settings: { ...settings, ...st.settings, enabled: settings.enabled, mvuEnabled: settings.mvuEnabled } });
+        } else (api as any).setState(st);
+        restored.push(key);
+      }
     } catch { /* 跳过坏档 */ }
   }
   try { useLedger.getState().append({ turn: snap.turn, source: 'rollback', entity: 'misc', op: 'rollback', outcome: 'applied', detail: `回滚到第 ${snap.turn} 回合演化前（${restored.length} 个变量域）` }); } catch { /* */ }
@@ -740,10 +749,10 @@ export function reviveMvuOpening(input: string, source: Record<string, string>) 
     id: UNDO_ID, name: 'MVU 开局', appVersion: APP_VERSION, createdAt: now, updatedAt: now,
     preview: buildPreview([], false), data: { stores, messages: [] },
   };
-  return { input, slot, restore(current: NonNullable<ManualUndo['current']>, onRestored: () => void, install?: InstallTurn) {
+  return { input, slot, restore(current: NonNullable<ManualUndo['current']>, onRestored: () => void, install?: InstallTurn, keepCosmos = false) {
     if (persistWritesSuspended() || !current() || useMisc.getState().turnCount !== 1)
       throw Error('当前进度已不属于这次开局。');
-    return restoreSource(UNDO_ID, { slot }, onRestored, { turn: 1, point, current }, install);
+    return restoreSource(UNDO_ID, { slot }, onRestored, { turn: 1, point, current, keepCosmos }, install);
   } };
 }
 
@@ -798,6 +807,8 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
   // 回退、重新生成和重算共用 UNDO_ID。保留本局刚选的模式，普通读档则按档恢复，旧档走默认模式。
   if (id === UNDO_ID) KEEP_CURRENT.add(VARIABLE_MODE_KEY);
   else CLEAR_ON_MISSING.add(VARIABLE_MODE_KEY);
+  // 万族不在 MVU 变量表内。同楼重算不回退棋盘，主动回退和重新生成正文仍按原档恢复。
+  if (check && 'turn' in check && check.keepCosmos) KEEP_CURRENT.add('drpg-cosmos');
   const changes: Changes = {};
   const restoredStates = (): Changes => {
     for (const { key } of STORES) {
@@ -808,6 +819,12 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
       }
       const v = key === 'drpg-misc' && legacyMisc !== undefined ? legacyMisc : stores[key];
       if (typeof v === 'string') changes[key] = key === MVU_REPLAY_KEY ? v : mergeKeepApi(key, v);
+      else if (key === 'drpg-cosmos' && id !== UNDO_ID) {
+        // 早期存档完全没有万族时，清除上一局的棋盘，保留本机路由和设置。
+        changes[key] = mergeKeepApi(key, JSON.stringify({ version: 0, state: {
+          entities: [], seeded: false, news: [], eras: [], eraHistory: [], events: [], tracked: [],
+        } }));
+      }
       else if (key === 'drpg-misc' && id !== UNDO_ID) {
         // 早期存档可能连杂项快照都没有。清除上一局的剧情记忆和累计回合数，重载后按目标档玩家楼数回填。
         // 其余字段继续遵循缺档保护，包含本机 API、预设及无法从旧档重建的资料。

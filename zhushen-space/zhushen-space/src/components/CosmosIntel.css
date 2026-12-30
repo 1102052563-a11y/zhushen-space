@@ -1,0 +1,45 @@
+.cs-intel { overflow-wrap: anywhere; }
+.cs-intel h3 { font: 600 15px/1.6 var(--atlas-title); color: var(--cs-accent); }
+.cs-intel p, .cs-intel .ci-clue header { font: 400 13px/1.6 var(--app-font); color: var(--cs-muted); }
+.cs-intel :is(.ci-pick, .ci-chips, .ci-clue header, .ci-clue footer) {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+}
+.cs-intel :is(.ci-pick, .ci-chips) { margin-top: 10px; }
+.cs-intel :is(.ci-pick select, .ci-action, .ci-more) {
+  min-height: 38px; max-width: 100%; padding: 5px 12px; font-size: 13px;
+  border: 1px solid var(--cs-line); border-radius: 8px;
+}
+.cs-intel .ci-pick select { flex: 1; min-width: 0; background: rgb(var(--c-panel)); color: var(--atlas-text); }
+.cs-intel .ci-action { color: var(--cs-accent); background: rgb(var(--c-god) / .08); }
+.cs-intel .ci-action:hover { border-color: var(--cs-accent); }
+.cs-intel .ci-action:disabled { opacity: .48; }
+.cs-intel .ci-chips > span {
+  display: inline-flex; align-items: center; padding-left: 10px; border: 1px solid var(--cs-line);
+  border-radius: 8px; max-width: 100%; font-size: 13px;
+}
+.cs-intel .ci-chips button:last-child { font-size: 18px; color: var(--cs-muted); min-width: 38px; min-height: 38px; }
+.cs-intel .ci-tabs { display: flex; margin: 14px 0 10px; border-bottom: 1px solid var(--cs-line); }
+.cs-intel .ci-tabs button {
+  flex: 1; max-width: 100px; font-size: 14px; min-height: 40px; color: var(--cs-muted); border-bottom: 2px solid transparent;
+}
+.cs-intel .ci-tabs button[aria-pressed=true] { color: var(--cs-accent); border-color: currentColor; font-weight: 600; }
+.cs-intel .ci-empty { padding: 22px 6px; text-align: center; }
+.cs-intel .ci-clue {
+  --ci-mark: var(--cs-muted); background: var(--cs-panel); border: 1px solid var(--cs-line);
+  margin-top: 10px; border-radius: var(--atlas-radius); padding: 12px 14px 10px;
+}
+.cs-intel .ci-clue[data-level="已确认"] { --ci-mark: var(--pc-good, var(--cs-accent)); }
+.cs-intel .ci-clue[data-level="佐证"] { --ci-mark: var(--cs-accent); }
+.cs-intel .ci-clue header strong { color: var(--ci-mark); display: inline-flex; align-items: center; gap: 6px; }
+.cs-intel .ci-clue header strong::before { content: ""; width: 6px; height: 6px; background: currentColor; transform: rotate(45deg); }
+.cs-intel .ci-clue .ci-focus, .cs-intel p[role=alert] { color: var(--cs-accent); }
+.cs-intel .ci-clue time { margin-left: auto; }
+.cs-intel .ci-clue .ci-body { margin: 4px 0; }
+.cs-intel .ci-clue footer { margin-top: 6px; }
+.cs-intel .ci-clue footer .cs-link { font-size: 13px; max-width: 100%; }
+.cs-intel .ci-clue footer .ci-action { margin-left: auto; }
+.cs-intel .ci-more { color: var(--cs-muted); width: 100%; margin-top: 12px; }
+@media (max-width: 640px) {
+  .cs-intel :is(.ci-pick select, .ci-action, .ci-tabs button, .ci-clue .cs-link, .ci-more) { min-height: 42px; }
+  .cs-intel .ci-clue { padding-inline: 10px; }
+}

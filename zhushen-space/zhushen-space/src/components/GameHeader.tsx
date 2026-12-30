@@ -1,7 +1,9 @@
 import { RealmSwitch } from './RealmSwitch';
 import { HeaderScroll } from './HeaderScroll';
 import { usePlayer } from '../store/playerStore';
-import { memo, useLayoutEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCosmos } from '../store/cosmosStore';
+import { useCosmosRunning } from '../systems/cosmosActions';
 import { isDesktop } from '../platform';
 import { useMisc } from '../store/miscStore';
 import { useSettings } from '../store/settingsStore';
@@ -21,12 +23,20 @@ type Props = {
   closePanel(id: PanelId): void;
   openSettings(page?: string): void;
   setStarted(started: boolean): void;
-  cosmosTicker: string;
 };
 
 export const GameHeader = memo(function GameHeader({
-  mobileDrawer, setMobileDrawer, openPanel, closePanel, openSettings, setStarted, cosmosTicker,
+  mobileDrawer, setMobileDrawer, openPanel, closePanel, openSettings, setStarted,
 }: Props) {
+  // 从存档直接读取。回退、重建或切换角色时不会残留上一份棋盘的消息。
+  const running = useCosmosRunning();
+  const latest = useCosmos(s => running ? s.news[0] : undefined);
+  const [read, setRead] = useState('');
+  function openNews() {
+    if (latest) setRead(latest.id);
+    setMobileDrawer(null);
+    openPanel('cosmos');
+  }
   const miscParadiseTime = useMisc((s) => s.paradiseTime);
   const miscWorldTime    = useMisc((s) => s.worldTime);
   const miscWorldName    = useMisc((s) => s.worldName);
@@ -65,6 +75,7 @@ export const GameHeader = memo(function GameHeader({
     return () => observer.disconnect();
   }, []);
   return (
+    <>
     <header ref={mast} className="game-mast world-mast shrink-0 flex items-center justify-between z-10 relative overflow-hidden">
       <WeatherFx weather={miscWeather} active={weatherActive} aiCss={miscWeatherFxKey === miscWeather ? miscWeatherFxCss : ''} />
       <div className="flex-1 flex items-center gap-2 text-xs font-mono min-w-0 relative z-10">
@@ -105,12 +116,14 @@ export const GameHeader = memo(function GameHeader({
         </span>
       </RealmSwitch>
       <div className="flex-1 flex items-center justify-end gap-2 min-w-0 relative z-10">
-        {cosmosTicker && (
-          <div className="hidden lg:flex flex-1 min-w-0 items-center mx-2 h-7 overflow-hidden px-2" title={cosmosTicker}>
-            <div className="flex-1 min-w-0 overflow-hidden whitespace-nowrap">
-              <span className="hdr-ticker we-marquee inline-block text-[12px] font-mono">{cosmosTicker}</span>
-            </div>
-          </div>
+        {latest && (
+          <button className="hidden lg:flex flex-1 min-w-0 items-center overflow-hidden text-xs" title={latest.digest}
+            aria-label="查看宇宙快讯" onClick={openNews}>
+            <span className="shrink-0 text-god">快讯</span>
+            <span className="min-w-0 overflow-hidden whitespace-nowrap">
+              <span className="hdr-ticker we-marquee inline-block">{latest.digest}</span>
+            </span>
+          </button>
         )}
         <button
           onClick={() => openPanel('save')}
@@ -131,5 +144,14 @@ export const GameHeader = memo(function GameHeader({
         ><GameGlyph name="search" /><kbd className="max-lg:hidden">Ctrl K</kbd></button>
       </div>
     </header>
+    {latest && latest.id !== read && (
+      <button onClick={openNews} aria-label="查看宇宙快讯"
+        className="lg:hidden flex shrink-0 items-center gap-2 px-3 py-2 text-xs text-left bg-panel border-b border-edge">
+        <span className="text-god shrink-0">宇宙快讯</span>
+        <span className="truncate flex-1">{latest.digest}</span>
+        <span aria-hidden="true" className="text-god">›</span>
+      </button>
+    )}
+    </>
   );
 });

@@ -1,5 +1,8 @@
 import './AtlasViews.css';
 import { useWorldReader } from './interactionFeedback';
+import { useCosmos } from '../store/cosmosStore';
+import { useCosmosRunning } from '../systems/cosmosActions';
+import { cosmosWorldLines } from '../systems/cosmosConsequences';
 import { useState } from 'react';
 import { type WorldOption } from './WorldSelector';
 import WorldCover from './WorldCover';
@@ -63,6 +66,8 @@ export default function WorldCardView({ error, entering, blockedReason, cancelGe
   const reason = waitingFor ? waitingFor + '生成中，完成后可进入世界。'
     : blockedReason || (!world.entryPoint?.trim() ? '缺少切入点，请编辑补充或返回列表补卡。' : undefined);
   const [editing, setEditing] = useState(false);
+  const events = useCosmos(s => s.events);
+  const cosmos = useCosmosRunning() ? cosmosWorldLines(events, world.name, world.worldType) : [];
   const [profEditing, setProfEditing] = useState(false);   // 职业任务区的编辑开关
 
   return (
@@ -164,6 +169,10 @@ export default function WorldCardView({ error, entering, blockedReason, cancelGe
                 {world.region && <><dt className="text-dim">任务区域</dt><dd>{world.region}</dd></>}
               </dl>
             )}
+            {!editing && cosmos.length > 0 && <section className="world-card-section" aria-label="虚空局势">
+              <h3 className="text-god text-sm mb-1">虚空局势</h3>
+              {cosmos.map(line => <p key={line} className="text-sm leading-relaxed break-words">{line}</p>)}
+            </section>}
             {SECTIONS.filter((s) => s.contentOnly ? world[s.key] : (editing || world[s.key])).map((s) => (
               <CardSection
                 key={s.key}

@@ -37,11 +37,11 @@ export function replayNarrative(ctx: Session, data: ReturnType<typeof readRecalc
 
   started();
   state.invalidateReplay();
-  // 首轮重算恢复到零楼。重建独立快照，普通回退和自动撤销仍保持不可用。
+  // 首轮重算恢复到零楼。复用已核对的开局快照，旧档没有时再重建。
   const opening = !!data.mvu?.reroll && state.turnCountRef.current === 0 && inputId === 1 && !point;
   if (!opening) ctx.saves.resumeReplay(point);
   ctx.turns.beginTurn(state.turnCountRef.current + 1, inputId);
-  if (opening) state.advanceTurnCount(input);
+  if (opening) state.advanceTurnCount(data.originalOpening ?? input);
   else state.advanceTurnCount();
   state.lastUserInputRef.current = input;
   setLastUserMessage(input);

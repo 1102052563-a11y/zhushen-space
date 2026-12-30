@@ -1,5 +1,6 @@
 import { row, type Data } from './nativePatch';
 import { pendingHandoff } from './questChain';
+import { isCosmosTaskCopy } from '../cosmosQuest';
 
 // 个别模型按“剩余分环”编号，从 0 开始重写验收。只有当前环和紧邻后环
 // 都已公开、顶层验收与下标回执一致时，才把这组更新折叠到完成本环。
@@ -108,6 +109,10 @@ export function filterQuestReceipts(before: Data, after: Data, input: string, st
   function keep(item: unknown, key = '') {
     const q = row(item);
     const name = typeof q.名称 === 'string' ? q.名称 : key;
+    if (isCosmosTaskCopy(name, q.描述, true)) {
+      repairs.push('虚空委托由万族记录，已跳过重复任务「' + name.slice(0, 46) + '」');
+      return false;
+    }
     const label = compact(name);
     if (!label || !optional(q)) return true;
     const choice = decision(action, label);
