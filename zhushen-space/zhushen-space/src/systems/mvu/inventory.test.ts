@@ -138,6 +138,35 @@ describe('MVU 完整背包', () => {
     expect(items().map(it => it.quantity)).toEqual([2, 3]);
   });
 
+  it.each(['你把止血药消耗光了。', '你用完了全部止血药。', '止血药已全部耗尽。'])('整堆 remove 通过原有用量校验，只出库一次 %s', story => {
+    const update = reply([{ op: 'remove', path: '/物品/' + pill.id }]);
+    const result = prepareMvuSettlement(story, { update }, '', [], { strict: true, relaxed: true });
+    expect(result.plan.pending).toBeUndefined();
+    expect(items()).toEqual([pill]);
+    runStateTransaction('整堆用尽', result.apply!);
+    expect(items()).toEqual([]);
+    expect(useItems.getState().recentlyDeleted).toMatchObject([{ id: pill.id, quantity: 3, deleteKind: 'used' }]);
+    expect(reconcileItems(items())).toEqual([]);
+  });
+
+  it('整件移除不接受部分使用、否定、疑问、重复指令和字段锁', () => {
+    const op = { op: 'remove', path: '/物品/' + pill.id };
+    const plan = (story: string, ...ops: unknown[]) =>
+      prepareMvuSettlement(story, { update: reply(ops) }, '', [], { strict: true, relaxed: true });
+    for (const story of ['你喝下一瓶止血药。', '你没把止血药消耗光。', '你把止血药消耗光了吗？', '队友用光了止血药。'])
+      expect(plan(story, op).apply, story).toBeUndefined();
+    const full = '你把止血药消耗光了。';
+    const quantity = { op: 'replace', path: op.path + '/数量', value: 1 };
+    for (const ops of [[op, op], [op, quantity], [quantity, op], [{ ...op, value: 0 }]])
+      expect(plan(full, ...ops).apply).toBeUndefined();
+    const ready = plan(full, op);
+    useLocks.getState().lock(lkItemField(pill.id, 'notes'), '备用');
+    expect(plan(full, op).apply).toBeUndefined();
+    expect(ready.apply).toThrow('锁定');
+    expect(items()).toEqual([pill]);
+    expect(useItems.getState().recentlyDeleted).toEqual([]);
+  });
+
   it('按本轮实际数量服药并扣除材料，用尽只进入一次回收站', () => {
     const ore = { ...pill, id: 'I_B1_002', name: '寒铁矿', category: '材料' as const, quantity: 2 };
     useItems.setState({ items: [...items(), ore] });

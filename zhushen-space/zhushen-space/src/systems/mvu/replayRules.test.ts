@@ -5,6 +5,15 @@ import { buildMvuSnapshot } from './snapshot';
 import { projectMvuContext, captureContext } from './context';
 import { renderMvu } from './narrative';
 
+it('旧楼重算物品用尽改用 remove，装备规则不变', () => {
+  const old = '消耗 1 份对 /物品/编号/数量 用 delta -1，用尽 replace 为 0，不移除键。装备仅破损时保留。';
+  const rules = replayRules(old);
+  expect(rules).toContain('remove /物品/原编号');
+  expect(rules).not.toContain('不移除键');
+  expect(rules).toContain('装备仅破损时保留');
+  expect(replayRules(rules)).toBe(rules);
+});
+
 it('旧版重算沿用原回合限制，任务与势力按名称建档，规则仍是可解析的 YAML', () => {
   const legacy = [
     '变量更新规则:',

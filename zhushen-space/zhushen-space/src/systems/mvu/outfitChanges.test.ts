@@ -114,16 +114,16 @@ it('AI 缺漏未改备注却照抄其他模块，原样保留备注与其他组�
   }
 });
 
-it.each([zero, minus])('AI 修复仅将同编号最后一件的删除还原为原数量操作 $op', op => {
+it.each([zero, minus])('重算和 AI 修复保留同编号最后一件的 remove $op', op => {
   start();
   const retry = selection(op);
   expect(retry.paths).toEqual([quantity]);
   const { data } = buildMvuSnapshot();
   const response = code(remove);
   const merged = retry.combine(response, data, { aiRepair: true });
-  expect(merged.code).toContain(JSON.stringify([op, newBag]));
+  expect(merged.code).toContain(JSON.stringify([remove, newBag]));
   expect(merged.selection.response).toBe(response);
-  expect(() => retry.combine(response, data)).toThrow('超出所选范围');
+  expect(retry.combine(response, data).code).toBe(merged.code);
   expect(() => retry.combine(response, data, { native: true, aiRepair: true })).toThrow('超出所选范围');
   for (const invalid of [code({ ...remove, path: '/物品/I_B1_02' }), code({ ...remove, value: 0 }), code(remove, newBag)]) {
     expect(() => retry.combine(invalid, data, { aiRepair: true })).toThrow('超出所选范围');
@@ -131,7 +131,19 @@ it.each([zero, minus])('AI 修复仅将同编号最后一件的删除还原为�
   expect(() => selection({ ...zero, value: 1 }).combine(response, data, { aiRepair: true })).toThrow('超出所选范围');
 });
 
-it.each([{ ...bag, quantity: 2 }, { ...bag, locked: true }])('多件或已上锁的物品不能整行删除 %#', item => {
-  start(item);
+it('分组移除只允许等量替换，误删可以恢复原数量或纠正为部分使用', () => {
+  start({ ...bag, quantity: 2 });
+  const { data } = buildMvuSnapshot();
+  expect(selection().combine(code(remove), data, { aiRepair: true }).code).toContain(JSON.stringify(remove));
+  expect(() => selection(minus).combine(code(remove), data, { aiRepair: true })).toThrow('超出所选范围');
+  const retry = retrySelection({ code: code(remove), separate: true, issues: [issue(300, '核对', '跳过', [0])] }, 0);
+  for (const op of [minus, { ...zero, value: 2 }])
+    expect(retry.combine(code(op), data, { aiRepair: true }).code).toContain(JSON.stringify(op));
+  for (const op of [{ ...zero, value: 3 }, { ...minus, path: '/物品/I_B1_02/数量' }])
+    expect(() => retry.combine(code(op), data, { aiRepair: true })).toThrow('超出所选范围');
+});
+
+it('原件上锁后不能把数量改写成整件移除', () => {
+  start({ ...bag, locked: true });
   expect(() => selection().combine(code(remove), buildMvuSnapshot().data, { aiRepair: true })).toThrow('超出所选范围');
 });

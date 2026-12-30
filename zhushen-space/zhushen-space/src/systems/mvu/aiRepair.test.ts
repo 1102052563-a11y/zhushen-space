@@ -54,7 +54,9 @@ it('手动 AI 修复只请求一次，使用同次原代码、完整报错、行
   expect(all).toContain('山顶的世界设定');
   expect(all).toContain('保留正确操作');
   expect(all).toContain('换装、换包、脱下、收起不等于消耗');
-  expect(all).toContain('禁止改成 remove');
+  expect(all).toContain('最后一件或整堆已用尽');
+  expect(all).toContain('绝不补回 1 件');
+  expect(all).not.toContain('禁止改成 remove');
   expect(all).not.toMatch(/隐藏的|只用于本地对账|不发送的诊断字段|思考草稿|内部标记|另一份旧补丁|test-secret|mock.invalid|重算预设/);
   const [facts, correction] = messages.filter(m => m.role === 'user').map(m => m.content);
   expect(JSON.parse(facts)).toMatchObject({ 玩家行动: input, 本轮正文: story, 本次报错明细: [
@@ -89,6 +91,22 @@ it.each([false, true])('只修复指定的操作，支持独立 JSON 格式和�
   expect(last).toContain('{"更新":[]}');
   expect(options?.extra).toMatchObject({ response_format: { type: 'json_object' } });
   expect(readMvuEnvelope(result.code, 'separate').patch).toEqual(JSON.parse(content).更新);
+});
+
+it.each([1, 50])('原操作清零且正文确认用尽，修复不能保底留 1 件，原有 %i 件', async quantity => {
+  const path = '/物品/I_B1_06';
+  const remove = { op: 'remove', path };
+  const value = (n: number) => ({ op: 'replace', path: path + '/数量', value: n });
+  const response = JSON.stringify([value(1)]);
+  vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ api: ep, content: response });
+  const snapshot = before();
+  const base = { ...snapshot, data: { ...snapshot.data, 背包: { I_B1_06: { 名称: '无纺布口罩', 数量: quantity } } } };
+  const floor = { code: JSON.stringify([value(0)]), separate: true, issues: [issue(300, '核对数量', '跳过', [0])] };
+  for (const story of ['你把无纺布口罩消耗光了。', '你没把无纺布口罩消耗光。', '你把无纺布口罩消耗光了吗？', '队友用光了无纺布口罩。']) {
+    const candidate = await planAiRepair(14, floor).run(base, input, story, signal, () => true);
+    expect(candidate?.selection?.response).toBe(response);
+    expect(readMvuEnvelope(candidate!.code, 'separate').patch).toEqual([story.endsWith('消耗光了。') ? remove : value(1)]);
+  }
 });
 
 it('没有成对的代码和报错、有效正文、有效接口或已取消时不发送', async () => {

@@ -24,7 +24,8 @@ const preset = [
   '保留正确操作的次序、路径、值和对象身份。已入库的对象沿用原编号。不得重复收支或发放物品，不得为通过校验改价、捏造交易、删除正确操作或提交空数组。规则明确允许的缺项才可据实补齐。证据不足时保留原值交给校验。',
   '遇到扣除缺少依据，逐件对照本轮正文和行动前数量。换装、换包、脱下、收起不等于消耗。仅明确实际消耗、丢弃或交付才扣，一次性口罩新取一枚戴上扣一枚，原本戴着不扣。备注不能自证消耗。',
   '转装到新包的证件、工具、口罩和现金信封仍归主角。核对每个原编号，不能随旧包一并清零。不要改动已正确的装备槽位、购买清单、交易金额与出现顺序。',
-  '分组修复必须沿用原楼指定路径。无扣减依据时在原 /物品/编号/数量 位置用 replace 写回行动前数量，纠正对应的错误余量备注。禁止改成 remove 或把清零改写为等价的 delta -1。保留真实新增物品、装备及收支金额。',
+  '主角物品最后一件或整堆已用尽、全部丢弃时只写 {"op":"remove","path":"/物品/原编号"}，不带 value，绝不补回 1 件。部分消耗只减实际用量。成交只记交易。',
+  '分组修复沿用原楼指定路径。原清零可在同一位置改成同编号 remove。误删则改为 replace /物品/原编号/数量 写实际余量。没有扣减依据才保留行动前数量，纠正错误余量备注。保留真实新增物品、装备及收支金额。',
 ].join('\n');
 
 function scope({ indices, groupOnly }: AiRepairInput) {
@@ -32,7 +33,7 @@ function scope({ indices, groupOnly }: AiRepairInput) {
   const source = groupOnly ? '上次返回仅含失败小组的回复。序号对应原楼，按小组内顺序逐项修正。'
     : '上次返回是整楼代码。只修复下列序号，其他操作由程序原样保留。';
   return source + '原楼操作序号为 ' + indices.map(i => i + 1).join('、') + '。只返回这 ' + indices.length +
-    ' 条操作。严格保留原顺序、路径和对象身份，不得增删、替换其他操作或输出序号标记。';
+    ' 条操作。严格保留原顺序、路径和对象身份，仅同编号物品的清零和整件移除按上述规则处理，不得增删、替换其他操作或输出序号标记。';
 }
 
 // 只摘录本地可识别的操作和类型。越界路径、自由字段、隐藏思考和异常原文不传给下一次请求。
@@ -53,7 +54,7 @@ export function rejectedRepair(code: string, error: unknown, paths?: string[]) {
     const expected = paths?.[i], path = publicMvuPath(pathOf(row));
     const action = typeof op === 'string' && /^(replace|insert|delta|remove|move)$/.test(op) ? op : '未知操作';
     const target = !paths ? '' : !expected ? '多余操作' : path === expected ? '原路径'
-      : expected === path + '/数量' ? '误写整件' : '路径不符';
+      : expected === path + '/数量' ? '整件移除需核对扣量' : '路径不符';
     const type = value === undefined ? '' : value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
     return [action, target, type].filter(Boolean).join(' ');
   });
@@ -87,7 +88,7 @@ export async function requestAiRepair(before: MvuBaseline, input: string, narrat
   // 上次失败的分组回复可能已经丢失路径。用原楼的目标和行动前库存纠正，绝不读取结算后的数量。
   const targets = paths?.map((path, i) => {
     const target = { 组内位置: i + 1, 原楼序号: (repair.indices?.[i] ?? i) + 1, 路径: path };
-    const id = /^\/物品\/(I_B1_\d+)\/数量$/.exec(path)?.[1];
+    const id = /^\/物品\/(I_B1_\d+)(?:\/数量)?$/.exec(path)?.[1];
     if (!id) return target;
     const item = object(object(before.data.背包)[id]);
     return { ...target, 名称: item.名称, 行动前数量: item.数量 };

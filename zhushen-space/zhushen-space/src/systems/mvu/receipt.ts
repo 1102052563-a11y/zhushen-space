@@ -27,7 +27,7 @@ export interface MvuReceipt {
 
 const sign = (n: number) => (n > 0 ? '+' : '') + n;
 const short = (s: string) => s.replace(/[\p{Cc}<>]/gu, '').trim().slice(0, 84);
-const evidence = /(?:喝下|服下|服用|吞下|消耗|用掉|用尽|用完|耗尽|销毁|分解|丢弃|交付)(?:了|掉)?(?:随身|身上)?(?:最后|仅剩的?)?(?:[\d一二三四五六七八九十两]+[瓶份枚件个颗张支块把条卷])?[【「]?$/;
+const evidence = /(?:喝下|服下|服用|吞下|消耗|用掉|用尽|用完|用光|耗光|喝光|吃光|耗尽|销毁|分解|丢弃|交付)(?:了|掉)?(?:随身|身上)?(?:最后|仅剩的?)?(?:[\d一二三四五六七八九十两]+[瓶份枚件个颗张支块把条卷])?[【「]?$/;
 const uncertain = /没有|未曾|尚未|拒绝|准备|假如|打算|需要|如果|即将|想要|不能|不打算|尝试|失败|是否|差点|险些|别|不会|并未|可能|计划|将要|昨天|昨日|上次|回忆|曾经|以往|要是|还没|并没|并非|用完后再/;
 
 // 只产生待核对提示。提及、回忆、否定、意向均不触发扣货、人物建档或场景变更。
@@ -43,7 +43,7 @@ function missingConsumption(name: string, narrative: string, others: string[]) {
       if (/[他她它]/.test(prefix) || others.some(who => prefix.includes(who))) return false;
       if (evidence.test(prefix)) return true;
       const tail = clause.slice(index + name.length);
-      if (/^[】」]?(?:已经?|现已)(?:全部|彻底)?(?:耗尽|耗用完|用尽|用完)/.test(tail)) return true;
+      if (/^[】」]?(?:已经?|现已)(?:全部|彻底)?(?:(?:消)?耗[尽光]|耗用完|用尽|用完|用光|喝光|吃光)/.test(tail)) return true;
       // 如“取出仅剩的一卷普通洁净棉布条包扎，该卷棉布已全部耗用”。指代须与原物名相符。
       const ref = clauses[i + 1]?.match(/^(?:该|这)[卷瓶份件支块条](.{2,10}?)已(?:全部|彻底)(?:耗用|用完|耗尽|用尽)/);
       return !!ref && /(?:仅剩的?|最后的?)(?:那)?[一1][卷瓶份件支块条]$/.test(prefix) && name.includes(ref[1]);

@@ -2,9 +2,10 @@ import { useMvuRollFailure } from '../../store/mvuRollFailure';
 import type { ChatMessage } from '../chatMessage';
 import { rejectedRepair, requestAiRepair } from './aiRepair';
 import { aiRepairInput, type AiRepairInput } from './aiRepairInput';
+import { object } from './contextRows';
 import { readMvuEnvelope } from './envelope';
 import { mvuGuardMode, mvuGuardOptions } from './guardMode';
-import { retrySelection } from './moduleRetry';
+import { depletionPath, retrySelection } from './moduleRetry';
 import type { MvuBaseline, MvuReroll } from './narrative';
 import { nativePatch, readNativePatch } from './nativePatch';
 import { parseMvuReply } from './protocol';
@@ -37,8 +38,39 @@ function repairGroups(floor: Floor, request: AiRepairInput) {
   return retrySelection({ ...floor, issues: [target, ...other] }, 0);
 }
 
+// 仅纠正原本已清零、修复却留 1 的同一条指令。正文必须明确点名主角用尽整堆。
+// 不从备注或玩家计划推断，也不追加指令。合并后仍要核验本轮用量、收据、交易及锁。
+function keepConfirmedRemoval(request: AiRepairInput, code: string, separate: boolean, before: MvuBaseline, story: string) {
+  if (!/用[光完尽]|耗[尽光]|喝光|吃光|饮尽/.test(story)) return code;
+  let original: unknown;
+  try { original = readMvuEnvelope(request.code, separate ? 'separate' : 'joint').patch; }
+  catch { return code; }
+  const rows = readMvuEnvelope(code, 'separate').patch;
+  if (!Array.isArray(original) || !Array.isArray(rows)) return code;
+  const expected = original;
+  const inventory = object(before.data.背包);
+  let changed = false;
+  for (const [i, row] of rows.entries()) {
+    const op = object(row);
+    if (op.op !== 'replace' || op.value !== 1 || Object.keys(op).length !== 3) continue;
+    const base = depletionPath(expected[request.groupOnly ? i : request.indices?.[i] ?? i], before.data);
+    if (!base || publicMvuPath(pathOf(row)) !== base + '/数量') continue;
+    const name = object(inventory[base.split('/')[2]]).名称;
+    if (typeof name !== 'string' || !name || Object.values(inventory).filter(it => object(it).名称 === name).length !== 1) continue;
+    const sentences = story.match(/[^。！？!?；;\n]+[？?]?/gu)?.filter(s => s.includes(name)) ?? [];
+    if (sentences.length !== 1 || /[？?]|剩下|仍有|还剩|留下|保留/.test(sentences[0])) continue;
+    const text = sentences[0].trim().replace(name, '◆');
+    if (!/^(?:你|我|主角|契约者)(?:已经?|终于)?(?:(?:把|将)(?:全部的?|所有的?)?◆(?:全部|彻底|都)?(?:用[光完尽]|(?:消)?耗[光尽]|喝光|吃光|饮尽)了?|(?:用[光完尽]|(?:消)?耗[光尽]|喝光|吃光|饮尽)了?(?:全部的?|所有的?)?◆)$/.test(text)) continue;
+    rows[i] = { op: 'remove', path: base };
+    changed = true;
+  }
+  return changed ? '<UpdateVariable><Analysis>物品用尽</Analysis><JSONPatch>' + JSON.stringify(rows) +
+    '</JSONPatch></UpdateVariable>' : code;
+}
+
 // 能读出原操作时，防止模型通过删除未报错的操作来让整楼通过。格式损坏仍允许修复。
-function checkCoverage(request: AiRepairInput, code: string, separate: boolean) {
+function checkCoverage(request: AiRepairInput, code: string, separate: boolean, before: MvuBaseline) {
+  const key = (op: unknown) => depletionPath(op, before.data) ?? publicMvuPath(pathOf(op));
   let original: unknown;
   try { original = readMvuEnvelope(request.code, separate ? 'separate' : 'joint').patch; }
   catch { return; }
@@ -47,14 +79,14 @@ function checkCoverage(request: AiRepairInput, code: string, separate: boolean) 
   if (!Array.isArray(next)) throw Error('修复结果未提供完整的操作数组。');
   const count = new Map<string, number>();
   for (const op of next) {
-    const path = publicMvuPath(pathOf(op));
+    const path = key(op);
     count.set(path, (count.get(path) ?? 0) + 1);
   }
   const reason = [request.reason, ...request.issues.map(i => i.reason)].join(' ');
   const flagged = new Set(request.issues.flatMap(i => i.indices ?? []));
   for (const m of reason.matchAll(/第\s*(\d+)\s*条/g)) flagged.add(Number(m[1]) - 1);
   original.forEach((op, i) => {
-    const path = publicMvuPath(pathOf(op));
+    const path = key(op);
     if (!path || flagged.has(i) || reason.includes(path)) return;
     const available = count.get(path);
     if (!available) throw Error('修复结果遗漏原第 ' + (i + 1) + ' 条操作，请核对后重试。');
@@ -113,11 +145,14 @@ export function planAiRepair(id: number, floor: Floor, index?: number) {
       const conflict = replayConflict(live, buildMvuSnapshot(input), profiles);
       if (conflict) throw Error('请求期间游戏状态发生变化，涉及 ' + conflict);
       checking = true;
+      const separate = !!request.failedRoll || !!floor.separate;
+      const fixed = guard === 'native' ? code : keepConfirmedRemoval(request, code, separate, before, narrative);
       if (!groups) {
-        checkWhole(code, before);
-        checkCoverage(request, code, !!request.failedRoll || !!floor.separate);
+        checkWhole(fixed, before);
+        checkCoverage(request, fixed, separate, before);
       }
-      const result = groups ? groups.combine(code, before.data, { ...mvuGuardOptions(true), aiRepair: true }) : { code };
+      const result = groups ? groups.combine(fixed, before.data, { ...mvuGuardOptions(true), aiRepair: true }) : { code: fixed };
+      if (result.selection) result.selection.response = code;
       preflight.delete(before);
       acceptedTrace = traceId;
       return { ...result, repair: { original: request.code, reason: request.reason } };

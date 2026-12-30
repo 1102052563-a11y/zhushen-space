@@ -144,7 +144,7 @@ function outputFormat(data: Data, options: PromptOptions): string {
         (npc ? '补齐已有 NPC 的性别、外貌详情、生图标签和原则底线时用 replace，追加记忆用 insert。' : ''));
     }
     if (isObject(data.背包) && Object.keys(data.背包).length)
-      rules.push('逐项核对主角本轮实际消耗，非交易用尽时 replace /物品/原编号/数量 为 0。换装、换包、脱下或收起不扣库存，明确丢弃或交付才扣。转装进新包的证件、卡片等沿用原编号和数量，不能随旧包一起清零或重复新增。一次性口罩本轮新取用一枚才扣一枚。只写外观、状态或任务进度不会扣库存。');
+      rules.push('逐项核对主角本轮实际消耗，非交易用尽时只写 {"op":"remove","path":"/物品/原编号"}，不保底留 1。还有剩余只扣实际用量。换装、换包、脱下或收起不扣库存，明确丢弃或交付才扣。转装进新包的证件、卡片等沿用原编号和数量，不能随旧包一起清零或重复新增。一次性口罩本轮新取用一枚才扣一枚。只写外观、状态或任务进度不会扣库存。');
     if (away)
       rules.push('先逐人核对 NPC 表中在场为 false 的人物。主角回来见他也算返场。若结尾仍当面互动，须另写 replace /NPC/原编号/在场 为 true，只改外观、状态或记忆不会返场。传闻、回忆或远程联系不算返场。');
     if (isObject(data.在场NPC) && Object.keys(data.在场NPC).length)
@@ -580,6 +580,25 @@ export function applyMvuPatch(raw: unknown, data: Data,
   const validated = patchSchema.safeParse(patch);
   if (!validated.success) check(false, structureProblem(patch, validated.error.issues[0], indices));
   validate?.(validated.data);
+  // remove 只表达原编号整件用尽。保留候选行直到库存事务核准用量、交易、字段锁和回收记录。
+  // 先校验严格的两键结构，再转换内部操作。原始回复、分组下标及通用 JSON Patch 均不变。
+  if (!validate && fullSnapshot(data) && isObject(data.背包)) {
+    const removed = new Set<string>();
+    for (const [i, op] of validated.data.entries()) {
+      if (op.op !== 'remove' || !/^\/背包\/[^/]+$/.test(op.path)) continue;
+      check(!removed.has(op.path), patchLabel(indices?.[i] ?? i, op) + '，同一物品不能重复移除');
+      removed.add(op.path);
+    }
+    if (removed.size) validated.data.forEach((op, i) => {
+      if (op.op === 'remove' && removed.has(op.path)) {
+        validated.data[i] = { op: 'replace', path: op.path + '/数量', value: 0 };
+        return;
+      }
+      const paths = op.op === 'move' ? [op.from, op.to] : [op.path];
+      check(!paths.some(path => removed.has(path.replace(/\/数量$/, ''))),
+        patchLabel(indices?.[i] ?? i, op) + '，整件移除不能重复修改数量');
+    });
+  }
   const preview = context?.preview && structuredClone(validated.data);
   const result = structuredClone(data);
   validated.data.forEach((item, index) => {
