@@ -153,7 +153,7 @@ function outputFormat(data: Data, options: PromptOptions): string {
     if (away)
       rules.push('先逐人核对 NPC 表中在场为 false 的人物。主角回来见他也算返场。若结尾仍当面互动，须另写 replace /NPC/原编号/在场 为 true，只改外观、状态或记忆不会返场。传闻、回忆或远程联系不算返场。');
     if (isObject(data.在场NPC) && Object.keys(data.在场NPC).length)
-      rules.push('新增人物记忆用 insert /NPC/原编号/记忆/-，value 写 {"时间":"本轮时间","地点":"现场","内容":"记忆内容"}，不复制只读记忆表的路径或内部键。');
+      rules.push('NPC 自己用尽物品，用 replace /NPC/原编号/物品/物品编号/数量 写 0，部分消耗只扣实际用量。不得复制 _编号，转交不重复扣。新增人物记忆用 insert /NPC/原编号/记忆/-，value 写 {"时间":"本轮时间","地点":"现场","内容":"记忆内容"}，不复制只读记忆表的路径或内部键。');
     if (options.opening) {
       rules[0] = rules[0].replace(/无变更写.*$/, '首轮禁止提交空数组。');
       rules.push(openingProfileRule(data), initialNpcRule);
@@ -594,10 +594,23 @@ export function applyMvuPatch(raw: unknown, data: Data,
   validate?.(validated.data);
   // remove 只表达原编号整件用尽。保留候选行直到库存事务核准用量、交易、字段锁和回收记录。
   // 先校验严格的两键结构，再转换内部操作。原始回复、分组下标及通用 JSON Patch 均不变。
-  if (!validate && fullSnapshot(data) && isObject(data.背包)) {
+  if (!validate && fullSnapshot(data)) {
     const removed = new Set<string>();
     for (const [i, op] of validated.data.entries()) {
-      if (op.op !== 'remove' || !/^\/背包\/[^/]+$/.test(op.path)) continue;
+      if (op.op !== 'remove') continue;
+      const cast = /^\/(在场NPC|宠物)\/([CG]\d{1,12})\/背包\/(I_\2_\d+)$/.exec(op.path);
+      if (cast) {
+        const [, group, id, itemId] = cast;
+        const roster = data[group];
+        const actor = isObject(roster) ? roster[id] : undefined;
+        const bag = isObject(actor) && actor.在场 === true ? actor.背包 : undefined;
+        const item = isObject(bag) ? bag[itemId] : undefined;
+        const label = patchLabel(indices?.[i] ?? i, op);
+        check(isObject(item) && item._编号 === itemId && typeof item.数量 === 'number' &&
+          Number.isSafeInteger(item.数量) && item.数量 > 0, label + '，请核对在场人物和本人持有的物品编号');
+        check(!item.已装备 && !item.已锁定, label + '，已装备或锁定的物品不能整件移除');
+        resolvedNotes.push('第' + ((indices?.[i] ?? i) + 1) + '条：人物物品用尽，按原持有者和原编号将数量归零');
+      } else if (!isObject(data.背包) || !/^\/背包\/[^/]+$/.test(op.path)) continue;
       check(!removed.has(op.path), patchLabel(indices?.[i] ?? i, op) + '，同一物品不能重复移除');
       removed.add(op.path);
     }
@@ -607,6 +620,10 @@ export function applyMvuPatch(raw: unknown, data: Data,
         return;
       }
       const paths = op.op === 'move' ? [op.from, op.to] : [op.path];
+      check(!paths.some(path => {
+        const parent = /^\/(?:在场NPC|宠物)\/[^/]+\/背包\/[^/]+/.exec(path)?.[0];
+        return parent && removed.has(parent);
+      }), patchLabel(indices?.[i] ?? i, op) + '，人物物品整件移除不能同时改写该物品');
       check(!paths.some(path => removed.has(path.replace(/\/数量$/, ''))),
         patchLabel(indices?.[i] ?? i, op) + '，整件移除不能重复修改数量');
     });

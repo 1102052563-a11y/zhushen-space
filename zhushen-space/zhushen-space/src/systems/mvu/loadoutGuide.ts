@@ -109,7 +109,7 @@ export function loadoutGuide(part: string, need: LoadoutNeeds): string {
       if (need.skill) return line;
       if (line.startsWith('仅更新主角永久技能')) return '永久技能按原编号更新，名称和锁定字段只读。升级不重复结算。明确失去时只改遗忘为 true。';
       if (line.startsWith('等级写 Lv.1')) return line.replace(/数值字段 grade [^。]+。/, '');
-      if (line.startsWith('仅向 /技能/- 插入实际习得')) return '实际习得才 insert /技能/-，必填名称、等级、品级、类型、效果。使用技能不新建。';
+      if (line.startsWith('仅向 /技能/- 插入实际习得')) return '习得才 insert /技能/-，必填名称、等级、品级、类型、效果。新增不写遗忘。使用不新建。';
       if (line.startsWith('不添加任务、配方')) return '任务、配方、装备附带能力和未使用的技能卷轴不记技能。战斗配置和资源绑定只读。';
       return line;
     }, ...(need.skill ? [sample('技能'), '技能说明触发、动作、结果与限制。不分层的省略层数字段，不得提前激活未解锁层。'] : []));

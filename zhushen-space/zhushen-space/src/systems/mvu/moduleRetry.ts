@@ -125,6 +125,21 @@ export function depletionPath(row: unknown, data: Record<string, unknown>) {
 }
 
 function sameItemChange(expected: unknown, row: unknown, data: Record<string, unknown>) {
+  // 原人物的整件移除与数量清零同义。仅比较同一持有者及同一物品，不能扩展为部分扣减或跨人物操作。
+  const prior = object(expected), next = object(row);
+  const removal = prior.op === 'remove' ? prior : next;
+  const zero = removal === prior ? next : prior;
+  const path = publicMvuPath(pathOf(removal));
+  const match = /^\/(NPC|宠物)\/([CG]\d{1,12})\/物品\/(I_\2_\d+)$/.exec(path);
+  if (match && removal.op === 'remove' && Object.keys(removal).length === 2 &&
+      publicMvuPath(pathOf(zero)) === path + '/数量' && Object.keys(zero).length === 3) {
+    const [, group, owner, id] = match;
+    const actor = object(object(data[group === 'NPC' ? '在场NPC' : group])[owner]);
+    const item = object(object(actor.背包)[id]);
+    return actor.在场 === true && item._编号 === id && !item.已装备 && !item.已锁定 && !item.锁定字段 &&
+      typeof item.数量 === 'number' && Number.isSafeInteger(item.数量) && item.数量 > 0 &&
+      (zero.op === 'replace' && zero.value === 0 || zero.op === 'delta' && zero.value === -item.数量);
+  }
   const base = depletionPath(expected, data);
   if (!base) return false;
   if (depletionPath(row, data) === base) return true;

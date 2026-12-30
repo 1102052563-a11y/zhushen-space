@@ -112,6 +112,13 @@ function insertion(path: string, value: Row, note: (message: string) => void) {
   if (!m) return value;
   const group = m[1] === '物品' ? '背包' : m[1];
   const result = mapFields(value, (k, v) => field(group, k, v)) as Row;
+  // 遗忘是已有技能的操作开关。新技能只允许省略快照里原样回显的布尔默认值。
+  if (group === '技能' && result.遗忘 === false) {
+    const row = { ...result };
+    delete row.遗忘;
+    note('新增技能忽略重复的「遗忘」默认值 false');
+    return row;
+  }
   if (value.类型 !== result.类型) {
     if (result.细分类型 === '' || !Object.hasOwn(result, '细分类型')) result.细分类型 = value.类型;
     note('将' + value.类型 + '归入' + result.类型 + (result.类型 === '凡物' ? '，保留资料供核对，不自动穿戴' : ''));

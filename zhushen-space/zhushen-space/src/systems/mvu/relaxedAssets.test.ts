@@ -318,6 +318,62 @@ it('技能与装备附带能力同名时不推定来源，不能重复创建或�
   expect(character().skills.map(s => s.name)).toEqual(['格挡', '剑意']);
 });
 
+const slash = {
+  名称: '泰伦脉冲超频斩', 类型: '主动', 等级: 'Lv.1', 品级: '稀有', 目标: '身前单体', 消耗: '12 EP', 冷却: '3回合', 伤害: '物理攻击150%',
+  效果: '挥动手中金属兵刃灌入高频脉冲斩击，附带高频脉冲破甲，物理穿透+20%，命中后25%概率使目标麻痹1回合；对异虫外骨骼伤害额外+20%。',
+  描述: '由泰伦脉冲超频斩技能卷轴习得，右前臂肌肉留有清晰的发力轨迹与脉冲震荡调动节奏。',
+  标签: ['近战', '脉冲', '破甲'], 备注: '无职业限制，一阶可用', 遗忘: false,
+  数值: { grade: 1, activeProfile: 'attack', targetMode: 'enemy', targetScope: 'single', maxTargets: 1 },
+};
+const scroll: InventoryItem = { ...pill, id: 'I_B1_04', name: slash.名称 + '技能卷轴', quantity: 1, effect: '使用后习得【泰伦脉冲超频斩】' };
+function learnScroll(path: string, value: object, relaxed: boolean, locked = false,
+  story = '你使用泰伦脉冲超频斩技能卷轴，习得泰伦脉冲超频斩。') {
+  itemCoreReset();
+  useItems.setState({ items: [{ ...scroll, locked }] });
+  seedItemsIfEmpty(bag().items);
+  const update = code({ op: 'remove', path: '/物品/' + scroll.id }, { op: 'insert', path, value }, edit('/世界/天气', '阴'));
+  return prepareMvuSettlement(story, { update }, '使用技能卷轴', [], { lenient: true, relaxed });
+}
+
+it.each(['/技能/' + slash.名称, '/技能/-', '/新增技能/-'])('新技能只略过遗忘的布尔默认值，扣卷轴与习得一同结算 · %s', path => {
+  const result = learnScroll(path, slash, path !== '/技能/-');
+  expect(result.issues).toBeUndefined();
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.repairs?.join()).toContain('遗忘');
+  expect(bag().items[0].quantity).toBe(1);
+  expect(character().skills).toHaveLength(1);
+  result.apply!();
+  expect(bag().items).toHaveLength(0);
+  expect(reconcileItems(bag().items)).toEqual([]);
+  expect(character().skills.map(s => s.name)).toEqual(['格挡', slash.名称]);
+  expect(character().skills[1]).toMatchObject({
+    effect: slash.效果, desc: slash.描述, cooldown: slash.冷却, damage: slash.伤害, numeric: slash.数值,
+  });
+  expect(slash.遗忘).toBe(false);
+});
+
+it.each(['使用技能卷轴，习得泰伦脉冲超频斩。', '她使用技能卷轴，习得泰伦脉冲超频斩。', '如果你使用技能卷轴，习得泰伦脉冲超频斩。',
+  '你使用技能卷轴，习得泰伦脉冲超频斩，但失败了。', '你使用技能卷轴，习得泰伦脉冲超频斩？',
+  '你使用其他技能卷轴，习得泰伦脉冲超频斩。', '你使用技能卷轴，习得泰伦脉冲超频斩进阶版。'])(
+  '普通审核不把他人、假设或其他技能视为本人的学习结果 · %s', story => {
+    const result = learnScroll('/技能/-', slash, false, false, story);
+    expect(result.issues).toMatchObject([{ indices: [0, 1] }]);
+    result.apply!();
+    expect(bag().items).toMatchObject([{ id: scroll.id, quantity: 1 }]);
+    expect(character().skills.map(s => s.name)).toEqual(['格挡']);
+  });
+
+it.each([{ 遗忘: true }, { 遗忘: 'false' }, { 遗忘: 0 }, { 数值: { combat: {} } }, { 名称: '格挡' }, { 未知字段: 0 }, { 锁定卷轴: true }])(
+  '非法新技能、重名或卷轴锁定均保留原物与技能 · %#', changes => {
+    const locked = '锁定卷轴' in changes;
+    const result = learnScroll('/技能/-', locked ? slash : { ...slash, ...changes }, true, locked);
+    expect(result.issues).toMatchObject([{ code: 'MVU-300', indices: [0, 1] }]);
+    result.apply!();
+    expect(bag().items).toMatchObject([{ id: scroll.id, quantity: 1 }]);
+    expect(character().skills.map(s => s.name)).toEqual(['格挡']);
+    expect(useMisc.getState().weather).toBe('阴');
+  });
+
 it('主角属性和职业按明确值更新，经历不按关键词筛掉，同轮仍去重，已锁定属性保持', () => {
   const before = buildHero().data;
   const job = edit('/主角档案/职业', '向导');

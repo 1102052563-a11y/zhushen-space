@@ -79,7 +79,7 @@ export function buildGear(input: string): { data: Data; rules: string } {
     '      - 仅更新主角永久技能，按已有 ID 修改详情，名称只读。仅本轮明确遗忘或失去某项技能时，将对应遗忘设为 true 并保留其他字段。升级只记已发生的成长，不能重复结算设施升级。',
     '      - 等级写 Lv.1 至 Lv.9999，可保留入门·等前缀，满级可用 Lv.EX。数值字段 grade 为 1 至 4，maxTargets 为 1 至 20，summonProfile.count 为 1 至 12，mpCostMultiplier 为非负数。品级按' + SKILL_TIER_ORDER.join('、') + '递增。',
     '      - ' + turnNumberRule,
-    '      - 仅向 /技能/- 插入实际习得的技能。必填名称、等级、品级、类型（如主动、被动）、效果与上述适用的数值字段。按实际情况补齐描述、总层数、层级进度、各层效果、标签（字符串数组）、备注。',
+    '      - 仅向 /技能/- 插入实际习得的技能。新增技能不写遗忘。必填名称、等级、品级、类型（如主动、被动）、效果与上述适用的数值字段。按实际情况补齐描述、总层数、层级进度、各层效果、标签（字符串数组）、备注。',
     '      - 不添加任务、配方、装备附带能力和未使用的技能卷轴。文本写单行字符串，名称限 64 字，效果、词缀、各层效果限 4096 字，描述、备注限 2048 字。战斗配置和资源绑定由前端维护。',
   ].join('\n');
   return { data, rules };
@@ -107,6 +107,17 @@ export const skillUpdate = z.strictObject({ ...skillFields, 等级: z.optional(s
 function skillKey(s: string) {
   return s.replace(/[\s·•・\-—_,，.。、|｜()（）【】\[\]:：]/g, '').toLowerCase();
 }
+
+// “使用卷轴，习得某技能”也表示动作已完成。限定主角、明确用卷和同名学习结果，不能只凭物品说明放行。
+function learnedFromScroll(sentence: string, name: string) {
+  const line = sentence.trim().replace(/[。！；]$/, '');
+  const hero = usePlayer.getState().profile.name;
+  const actor = [hero, '你', '我', '主角', '玩家'].find(who => who && line.startsWith(who + '使用'));
+  if (!actor || line.includes('◆')) return false;
+  const text = line.slice(actor.length).replaceAll(name, '◆').replace(/[\s【】「」《》]/g, '');
+  return /^使用了?(?:一张)?(?:[白绿蓝紫金橙红]色)?◆?(?:技能)?卷轴[，,]?(?:并|成功)?(?:习得|学会|掌握)(?:(?:主动|被动)?技能)?◆(?:[（(][^（）()]*[）)])?$/.test(text);
+}
+
 function rankLevel(value?: string) {
   const level = /Lv\.?\s*(EX|\d+)/i.exec(value ?? '')?.[1];
   return level?.toUpperCase() === 'EX' ? Infinity : Number(level ?? 0);
@@ -267,9 +278,10 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
     const p = parsed.data, key = skillKey(p.名称);
     check(key && !skillNames.has(key) && !isQuestName(p.名称) && !/^配方\s*[:：]/.test(p.名称), '技能重复或名称属于任务、配方');
     if (!relaxed && skillNameIsItemGranted(p.名称, grants)) {
-      const learned = narrative.split(/[。！？；\n]/u).some(s => s.includes(p.名称) &&
-        !/尚未|并未|没有|如果|即将|将会|准备|使用后可|使用后将/.test(s) &&
-        (narrativeShowsAcquisition(p.名称, s) || /(?:已经|终于|永久|成功)(?:学会|掌握|习得|领悟)|(?:学会|习得|领悟)了/.test(s)));
+      const learned = narrative.split(/(?<=[。！？；\n])/u).some(s => s.includes(p.名称) &&
+        !/[？?]|尚未|并未|未能|未成功|失败|未生效|没有|如果|即将|将会|准备|使用后可|使用后将/.test(s) &&
+        (narrativeShowsAcquisition(p.名称, s) || learnedFromScroll(s, p.名称) ||
+          /(?:已经|终于|永久|成功)(?:学会|掌握|习得|领悟)|(?:学会|习得|领悟)了/.test(s)));
       check(learned, '装备附带或尚未使用的卷轴技能不能直接习得');
     }
     skillNames.add(key);

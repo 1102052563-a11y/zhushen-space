@@ -28,6 +28,7 @@ import { isCardUid, normalizeNpcCard } from './castCard';
 import { normalizeNpcLoadout, planCastTables } from './castLoadout';
 import { check, record, fields, line, numeric, plain, keyOf, isModelNpcName, equal, differences, type Data, type Write } from './castFields';
 import { profileFields, profilePatch, profileView } from './castProfile';
+import { privateEventGuard } from './privateEventGuard';
 import { addRows, castRows, editableRows, planCastRows } from './castRows';
 import { restingPet } from './castPet';
 import { castIdentities, castName as named, castNames, checkCastScene, splitScene, presenceRule, partyRule, stillFaceToFace, metAndLeft } from './castScene';
@@ -179,12 +180,14 @@ function columns(row: Data, existing?: NpcRecord) {
 function existing(n: NpcRecord, before: Data, after: Data, narrative: string, profilesOnly: boolean, eventId?: string) {
   const id = n.id;
   const diff = differences(before, after);
+  let informed: ReturnType<typeof privateEventGuard> | undefined;
   for (const key of Object.keys(diff)) {
     const field = writable.get(key);
     check(field, id + ' 的' + key + '只读');
     check(!isLockedKey(lkNpcField(id, field)), id + ' 的' + key + '已锁定');
     if (['trust', 'respect', 'lust', 'corruption', 'favor', 'relations', 'memory', 'deedLog', 'privateArchive'].includes(field)) {
-      check(!unawareOfPrivateEvent(n, narrative), id + ' 未知情，不能根据私下互动更新' + key);
+      informed ??= privateEventGuard(n, narrative, before, after);
+      check(informed(key), id + ' 未知情，不能根据私下互动更新' + key);
     }
     if (profilesOnly) {
       check(n.onScene && !isPetLike(n) && npcProfileFillFields.includes(key), '仅可补全在场 NPC 的档案');
