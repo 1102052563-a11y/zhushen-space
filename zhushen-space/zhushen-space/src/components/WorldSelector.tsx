@@ -179,6 +179,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
     const active = () => live() && !stop.aborted;
     const ctx = { tier: cn, leisure, home: homeParadise?.trim() || '轮回乐园', books: worldBooks, systemPrompt };
     const prompts: string[] = [], replies: string[] = [];
+    const rejected = new Map<string, string>();
     let failedRepair: ReturnType<typeof generationScope> | undefined;
     const result = await generateSelection({
       names, live: active, retry: override?.retry,
@@ -189,7 +190,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
         const details = await fetchWorldDetailsFor(batch).catch(() => []);
         if (!active()) return [];
         const scope = generationScope();
-        const messages = worldSelectionMessages(ctx, batch, details, repair);
+        const messages = worldSelectionMessages(ctx, batch, details, repair, rejected);
         const { content } = scope.watch(await apiChatFallback(chain, messages, {
           promptTask: 'worldSelection', firstByteTimeoutMs: 290000, timeoutMs: 180000,
           requireContent: true, signal: live.signal,
@@ -203,7 +204,8 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
         if (!active()) return [];
         replies.push(content);
         onRawResponse(replies.join('\n\n────────\n\n'));
-        const cards = readWorldCards(content, batch, ctx);
+        const cards = readWorldCards(content, batch, ctx, (name, reason) => rejected.set(name, reason));
+        for (const card of cards) rejected.delete(card.name);
         const { pending } = selectionStatus(batch, cards);
         // 部分可用时由列表逐名展示缺项。整批失败的弹窗会挡住卡片操作，不能把仍有缺项的回复记成已修复。
         if (repair && !pending.length) scope.repairs(['补齐世界卡 ' + batch.join('、')]);
@@ -212,11 +214,13 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
       },
     });
     if (!result || !active()) return;
+    const issues = [...rejected].map(([name, reason]) => `《${name}》${reason}`).join('，');
+    const message = [result.error, issues].filter(Boolean).join('。');
     const order = override?.retry ? expected : override?.append
       ? [...new Set([...names, ...worlds.map(w => w.name)])] : names;
     if (!result.cards.length && !override?.retry) {
-      if (!result.error) failedRepair?.fail(new Error('未返回指定世界 ' + names.join('、')));
-      setErrorMsg(result.error || `未收到本次点名的 ${names.length} 张世界卡，请查看原始返回后重试。`);
+      if (!result.error) failedRepair?.fail(new Error(issues || '未返回指定世界 ' + names.join('、')));
+      setErrorMsg(message || `未收到本次点名的 ${names.length} 张世界卡，请查看原始返回后重试。`);
       setStage('error');
       return;
     }
@@ -227,7 +231,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
       else byName.set(card.name, card);
     }
     const next = order.flatMap(n => byName.get(n) ?? []);
-    setErrorMsg(result.error);
+    setErrorMsg(message);
     setExpected(order);
     setWorlds(next);
     if (result.cards.length) onWorlds(next, selectionStatus(order, next).pending.length, override?.retry ? worlds : undefined);

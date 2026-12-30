@@ -51,7 +51,9 @@ async function scenario(browser, mode) {
         identity: '伪装为殖民地港口维修工的契约者。', entryPoint: '军港交班前', mainMission: '护送维修班撤出交火区',
         sideMission: '回收维修记录', warning: '避开军港巡逻队',
       } : make(name)));
-      return JSON.stringify([...names].reverse().map(make));
+      const four = input.includes('【目标阶位】四阶');
+      return JSON.stringify([...names].reverse().map(name => four
+        ? { ...make(name), tier: '四阶', dangerLevel: 'LV.35' } : make(name)));
     },
   });
   const shot = async label => {

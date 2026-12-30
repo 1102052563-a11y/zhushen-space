@@ -90,7 +90,7 @@ export function worldEntryText(world: WorldOption, opts?: EntryQuests): string {
   if (world.contractorDist) lines.push(`\n契约者分布（本世界还有哪些契约者 / 重要人物——据此让相应角色适时登场、参与剧情，别让世界空无一人；玩家在卡片里补的人物一并当真登场）：\n${world.contractorDist}`);
   if (world.plotDrift)   lines.push(`\n剧情偏移（★本世界已被前任契约者改写·相对原著已偏移成如下现状，据此展开·别回退成原著初始态）：\n${world.plotDrift}`);
   if (world.priorLegacy) lines.push(`\n前人遗产（★主角会遇到前任契约者留下的遗物 / 组织 / 传说 / 改变的人物 / 烂摊子——让这些在正文里真实出现）：\n${world.priorLegacy}`);
-  if (world.entryPoint)  lines.push(`\n切入点：\n${world.entryPoint}`);
+  if (world.entryPoint)  lines.push(`\n切入点：\n${world.entryPoint}\n从这一个现场开始，按当时可到场的人物、已发生的事件和当前身份展开。其他篇章只作背景，不跳到后续结果，保留玩家的第一步选择。`);
   if (world.identity)    lines.push(`\n主角身份：${world.identity}`);
   if (world.mainMission) lines.push(`\n主线任务：\n${world.mainMission}`);
   if (world.sideMission) lines.push(`\n支线任务：\n${world.sideMission}`);

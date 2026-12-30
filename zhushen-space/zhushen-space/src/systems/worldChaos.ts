@@ -103,6 +103,7 @@ export function createChaosActions(setRawResponse: (raw: string) => void) {
       const playerBlock = ['【主角档案（世界强度/剧情烈度与之相称）】', `阶位：${tier}　等级：Lv.${prof.level ?? 1}`, prof.homeParadise && `所属乐园：${prof.homeParadise}`, prof.profession && `职业：${prof.profession}`].filter(Boolean).join('\n');
       const userMsg = [
         playerBlock,
+        '【切入点】按前人记录造成的现状锁定一个时点和一处现场，核实当时在场的人物、可到达的区域及身份。只安排本阶可介入且结果未定的事件，不拼接互斥篇章，不替玩家做出选择。',
         `【被选中的世界 + 前任契约者留下的影响记录（据此让世界被他们改写、让主角撞见他们的遗产与后果）】\n${priorBlock}`,
         extraPrompt.trim() ? `【契约者的额外要求】\n${extraPrompt.trim()}` : '',
         `请编织出这些影响叠加后、这个世界「如今」的样子，生成一张混沌世界卡 JSON（只输出 JSON）。核心叙事字段每项不少于 300 字。`,

@@ -60,7 +60,8 @@ export default function WorldCardView({ error, entering, blockedReason, cancelGe
   const difficulty = dangerSummary(String(world.dangerLevel ?? ''));
   const reader = useWorldReader(index, world.name);
   const waitingFor = [genBusy && '世界观', profBusy && '职业任务'].filter(Boolean).join('和');
-  const reason = waitingFor ? waitingFor + '生成中，完成后可进入世界。' : blockedReason;
+  const reason = waitingFor ? waitingFor + '生成中，完成后可进入世界。'
+    : blockedReason || (!world.entryPoint?.trim() ? '缺少切入点，请编辑补充或返回列表补卡。' : undefined);
   const [editing, setEditing] = useState(false);
   const [profEditing, setProfEditing] = useState(false);   // 职业任务区的编辑开关
 

@@ -1,6 +1,7 @@
 import type { WorldOption } from '../components/WorldSelector';
+import { TIER_LEVEL_RANGE } from './derivedStats';
 import { lenientJsonParse } from './stateParser';
-import { WORLD_PICK_COUNT } from './worldLib';
+import { TIER_CNS, WORLD_PICK_COUNT } from './worldLib';
 
 type Row = Record<string, unknown>;
 type SelectionMode = { tier: string; leisure: boolean; home: string };
@@ -70,18 +71,71 @@ function requestedName(input: string, names: string[]) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-export function readWorldCards(raw: string, names: string[], mode: SelectionMode): WorldOption[] {
+const entryKeys = ['entryPoint', '切入点', 'entry_point'];
+
+// 旧接口可省略切入栏，保留残卡供补齐。显式返回空白、占位符或照抄格式说明时，不能直接拿来入场。
+function placeholderEntry(entry: string) {
+  const text = entry.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu, '');
+  return !text || /^(?:无|暂无|待定|待补充|待生成|待填写|未填写|略|未提供|占位符?|切入点|entryPoint|TBD|TODO|NA|null|undefined)$/i.test(text)
+    || /锚定「\s*」|具名冲突抉择|主线对应时点|某个真名角色|正文[／/]书页为准|你在属于这个世界的空气里站定/.test(entry)
+    || /^(?:当地人物地点当前事件与介入时机|单一时点具体落点眼前事件和可介入的机会)(?:约?\d+(?:至\d+)?字)?$/.test(text);
+}
+
+// 只认阶位字段开头标明的任务阶位。括号里的顶点、敌人或背景说明可以超阶。
+function taskTier(value: string) {
+  const raw = value.normalize('NFKC').replace(/[\s*【】]/g, '');
+  const upper = raw.match(/^(巅峰绝强|绝强|巅峰至强|至强|无上之境)/);
+  if (upper) return upper[1];
+  const match = raw.match(/^(?:(?:(?:目标|任务)?阶位|tier):?)?第?([一二三四五六七八九1-9])(?:阶|$)/i);
+  if (!match) return '';
+  const rank = match[1];
+  return (/\d/.test(rank) ? TIER_CNS[Number(rank) - 1] : rank) + '阶';
+}
+
+function difficultyConflict(tier: string, danger: string) {
+  if (!tier) return '';
+  // 难度栏经常另写「避免接触 LV.60 的守卫」。只读显式任务标签或开头的评级，不扫描整段的所有 LV。
+  const text = danger.normalize('NFKC').replace(/[\s*【】]/g, '');
+  const explicit = text.match(/(?:主线(?:任务)?|任务)(?:难度|等级|评级)?[:(·]?(LV.*)/i)?.[1];
+  const rating = explicit ?? text.replace(/^(?:难度(?:预估)?|危险度|第?[一二三四五六七八九1-9]阶)[:(·]?/, '');
+  const level = rating.match(/^LV[.:]?(\d+)(?:[-~—–至](?:LV[.:]?)?(\d+))?/i);
+  if (!level) return '';
+  if (!explicit && /^(?:的)?(?:敌人|敌方|敌军|强敌|守卫|首领|Boss)/i.test(rating.slice(level[0].length))) return '';
+  const [min, max] = TIER_LEVEL_RANGE[tier];
+  const outside = (n: number) => n < min || n > max;
+  if (!outside(Number(level[1])) && (!level[2] || !outside(Number(level[2])))) return '';
+  return tier + '任务难度超出 LV.' + min + (Number.isFinite(max) ? '–' + max : '+');
+}
+
+export function readWorldCards(raw: string, names: string[], mode: SelectionMode,
+  onRejected?: (name: string, reason: string) => void): WorldOption[] {
   const cards = new Map<string, WorldOption>();
+  const rejected = new Map<string, string>();
+  const target = taskTier(mode.leisure ? '一' : mode.tier);
   for (const row of cardRows(raw)) {
     const name = requestedName(field(row, 'name', 'worldName', '世界名称', '世界名', 'title'), names);
     if (!name) continue;
+    const tier = field(row, 'tier', '阶位', '目标阶位');
+    const declared = taskTier(tier);
+    const dangerLevel = field(row, 'dangerLevel', '难度预估', '难度', 'difficulty');
+    const entryPoint = field(row, ...entryKeys);
+    const reason = target && declared && target !== declared ? '目标' + target + '，返回' + declared
+      : entryKeys.some(k => Object.hasOwn(row, k)) && placeholderEntry(entryPoint) ? '切入点仍是占位内容'
+      : /(?:切入点|开局|方案|选项|路线)[一1A][：:][\s\S]*(?:切入点|开局|方案|选项|路线)[二2B][：:]/.test(entryPoint) ? '只能保留一个开场'
+      : mode.leisure && /必须在[^。\n]{0,18}(?:逃生|活下去|逃离封锁)|(?:死亡|处刑|自爆)倒计时(?:已|正|还剩|启动)|否则(?:就会|将被|必)死/.test(entryPoint)
+        ? '休闲世界须从无生存压力的日常切入'
+      : difficultyConflict(target || declared, dangerLevel);
+    if (reason) {
+      rejected.set(name, reason);
+      continue;
+    }
     const card: WorldOption = {
       name,
       desc: field(row, 'desc', 'shortIntro', '世界简介', 'description', 'intro', '简介'),
-      tier: mode.leisure ? '一阶' : mode.tier ? mode.tier + '阶' : field(row, 'tier', '阶位', '目标阶位'),
+      tier: target || (mode.tier ? mode.tier + '阶' : tier),
       worldType: mode.leisure ? '休闲世界' : field(row, 'type', 'worldType', '类型', '世界类型'),
-      dangerLevel: field(row, 'dangerLevel', '难度预估', '难度', 'difficulty'),
-      entryPoint: field(row, 'entryPoint', '切入点', 'entry_point'),
+      dangerLevel,
+      entryPoint,
       mainMission: field(row, 'mainMission', '主线任务', '主线'),
       sideMission: field(row, 'sideMission', '支线任务', '支线'),
       warning: field(row, 'warning', '警告与提示', '警告', '提示'),
@@ -95,6 +149,7 @@ export function readWorldCards(raw: string, names: string[], mode: SelectionMode
     if (!card.desc && !card.mainMission && !card.entryPoint) continue;
     keepBestCard(cards, card);
   }
+  for (const [name, reason] of rejected) if (!cards.has(name)) onRejected?.(name, reason);
   return names.flatMap(n => cards.get(n) ?? []);
 }
 

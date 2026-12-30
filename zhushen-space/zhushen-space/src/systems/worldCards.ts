@@ -164,6 +164,7 @@ export function createWorldCards(setRawResponse: (raw: string) => void) {
         world.peakPower ? `【巅峰战力】${world.peakPower}` : '',
         world.desc ? `【简介】${world.desc}` : '',
         world.region ? `【任务区域】${world.region}` : '',
+        world.entryPoint ? `【切入点】${world.entryPoint}（职业任务沿用此时点和地点，不提前调用后续篇章的人物与能力）` : '',
         world.mainMission ? `【主线】${world.mainMission}` : '',
         world.sideMission ? `【支线】${world.sideMission}` : '',
         world.identity ? `【主角身份】${world.identity}` : '',
