@@ -252,50 +252,38 @@ function extractRegexFromPreset(data: any): RegexScript[] {
   return parseRegexArr(raw);
 }
 
+// ST 的 prompts 是条目库，prompt_order 才是编辑器和宏求值的顺序。
+function applyPromptOrder(entries: STPromptEntry[], raw: unknown) {
+  if (!Array.isArray(raw) || !raw.length) return;
+  // 优先用默认角色的非空顺序表，同时兼容裸 [{ identifier, enabled }]。
+  const groups = raw.filter(group => Array.isArray(group?.order) && group.order.length);
+  const group = groups.find(g => String(g.character_id) === '100001') ?? groups[0];
+  const order: { identifier?: string; enabled?: boolean }[] = group?.order ?? raw;
+  const positions = new Map<string, number>();
+  for (const [index, item] of order.entries()) {
+    const key = String(item?.identifier ?? '');
+    if (key && !positions.has(key)) positions.set(key, index);
+  }
+  if (!positions.size) return;
+  for (const entry of entries) {
+    const index = positions.get(entry.identifier);
+    if (index !== undefined) entry.enabled = order[index].enabled ?? entry.enabled;
+  }
+  // 稳定排序，未列出的条目保留原有开关和相对顺序，排在已列条目之后。
+  const position = (entry: STPromptEntry) => positions.get(entry.identifier) ?? order.length;
+  entries.sort((a, b) => position(a) - position(b));
+}
+
 function parseSTPreset(data: any, fileName: string, id: string): TextGenPreset {
   const name = data.name ?? data.preset_name ?? fileName ?? '未命名预设';
   const regexScripts = extractRegexFromPreset(data);
 
-  // ── ST Prompt Manager 格式：有 prompts 数组 ──
-  if (Array.isArray(data.prompts)) {
-    // 生效序选份：ST 惯例上 chat-completion 预设的默认序挂在 character_id=100001（dummy 角色）。
-    // 带多份 order 的预设（如 Fairy_Tale 2.3.0 的 100000/100001 两份）取 [0] 会选错份 → 优先 100001；
-    // 单份 order 的预设行为与旧版完全一致。
-    let orderArr: { identifier: string; enabled: boolean }[] = [];
-    if (Array.isArray(data.prompt_order)) {
-      const withOrder = data.prompt_order.filter((o: any) => o && Array.isArray(o.order));
-      const chosen = withOrder.find((o: any) => o.character_id === 100001) ?? withOrder[0];
-      if (chosen) orderArr = chosen.order;
-      else orderArr = data.prompt_order;   // 裸 [{identifier,enabled}] 数组形态
-    }
-    const keyOf = (p: any) => String(p.identifier ?? p.id ?? p.name ?? '');
-    const toEntry = (p: any, enabled: boolean): STPromptEntry => ({
-      identifier:        p.identifier ?? p.id ?? p.name ?? String(Math.random()),
-      name:              p.name ?? p.identifier ?? '(无名)',
-      role:              p.role ?? 'system',
-      content:           p.content ?? '',
-      enabled,
-      system_prompt:     Boolean(p.system_prompt),
-      marker:            Boolean(p.marker),
-      injection_position: p.injection_position,
-      injection_depth:   p.injection_depth,
-      injection_order:   p.injection_order,
-    });
-
-    // 默认（生态兼容·与历史行为一致）：prompts 库序拼装；在 order 里的按 order 启用状态，
-    // 不在 order 里的按条目自带 enabled（缺省启用）。
-    const enabledMap = new Map(orderArr.map((o) => [String(o.identifier ?? ''), o.enabled !== false]));
-    const entries: STPromptEntry[] = data.prompts.map((p: any) => {
-      const k = keyOf(p);
-      return toEntry(p, enabledMap.has(k) ? enabledMap.get(k)! : (p.enabled !== false));
-    });
-    return { id, name, entries, regexScripts, ...extractGenParams(data) };
-  }
-
-  // ── 本应用自身导出格式：顶层直接是 entries 数组（STPromptEntry[]），原样复用，保证导出→再导入不丢条目 ──
-  if (Array.isArray(data.entries)) {
-    const entries: STPromptEntry[] = data.entries.map((p: any) => ({
-      identifier:         p.identifier ?? p.id ?? p.name ?? String(Math.random()),
+  // 本应用原生 entries 已按用户顺序排列，只有 ST prompts 需要套用顺序表。
+  const isST = Array.isArray(data.prompts);
+  const prompts = isST ? data.prompts : data.entries;
+  if (Array.isArray(prompts)) {
+    const entries: STPromptEntry[] = prompts.map((p: any) => ({
+      identifier:         String(p.identifier ?? p.id ?? p.name ?? Math.random()),
       name:               p.name ?? p.identifier ?? '(无名)',
       role:               p.role ?? 'system',
       content:            p.content ?? '',
@@ -306,6 +294,7 @@ function parseSTPreset(data: any, fileName: string, id: string): TextGenPreset {
       injection_depth:    p.injection_depth,
       injection_order:    p.injection_order,
     }));
+    if (isST) applyPromptOrder(entries, data.prompt_order);
     return { id, name, entries, regexScripts, ...extractGenParams(data) };
   }
 

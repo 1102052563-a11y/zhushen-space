@@ -1,4 +1,4 @@
-import type { TextGenPreset, RegexScript } from '../store/settingsStore';
+import type { STPromptEntry, TextGenPreset, RegexScript } from '../store/settingsStore';
 
 /* 我们的正则脚本 → SillyTavern 原生格式（酒馆可直接导入）。
    placement 编号映射回 ST 体系（我们 0=用户输入→ST 1，我们 1=AI输出→ST 2；存量 ST 旧码 2 保留），
@@ -45,52 +45,40 @@ const ST_MARKERS: { identifier: string; name: string }[] = [
 
 export function toSTPreset(preset: TextGenPreset): Record<string, unknown> {
   const entries = preset.entries ?? [];
-  const custom = entries.filter((e) => !e.marker);            // zhushen 自定义内容块
-  const existingMarkerIds = new Set(entries.filter((e) => e.marker).map((e) => e.identifier));
-
-  // 1) 自定义块 → ST prompt（补全 ST 字段）
-  const customPrompts = custom.map((e) => ({
+  const existing = new Set(entries.map(e => e.identifier));
+  // 仅为缺失的标准标记安排默认位置。已有 chatHistory 可能在两条提示词之间。
+  const missing: STPromptEntry[] = ST_MARKERS.filter(m => !existing.has(m.identifier)).map(m => ({
+    ...m, system_prompt: true, marker: true, role: 'system', content: '', enabled: true,
+  }));
+  const ordered = [
+    ...missing.filter(m => m.identifier !== 'chatHistory'),
+    ...entries,
+    ...missing.filter(m => m.identifier === 'chatHistory'),
+  ];
+  const prompts = ordered.map((e) => ({
     identifier: e.identifier,
     name: e.name || e.identifier,
     system_prompt: !!(e.system_prompt || e.role === 'system'),
     role: e.role || 'system',
     content: e.content || '',
-    injection_position: typeof e.injection_position === 'number' ? e.injection_position : 0,
-    injection_depth: typeof e.injection_depth === 'number' ? e.injection_depth : 4,
-    forbid_overrides: false,
-    marker: false,
+    marker: e.marker,
+    ...(!e.marker && {
+      injection_position: typeof e.injection_position === 'number' ? e.injection_position : 0,
+      injection_depth: typeof e.injection_depth === 'number' ? e.injection_depth : 4,
+      injection_order: e.injection_order,
+      forbid_overrides: false,
+    }),
   }));
-
-  // 2) 已有 marker 原样保留 + 补齐缺失的标准 marker
-  const keptMarkers = entries.filter((e) => e.marker).map((e) => ({
-    identifier: e.identifier, name: e.name || e.identifier,
-    system_prompt: true, marker: true, role: 'system', content: '',
-  }));
-  const addedMarkers = ST_MARKERS.filter((m) => !existingMarkerIds.has(m.identifier)).map((m) => ({
-    identifier: m.identifier, name: m.name,
-    system_prompt: true, marker: true, role: 'system', content: '',
-  }));
-
-  const prompts = [...customPrompts, ...keptMarkers, ...addedMarkers];
-  const allIds = new Set(prompts.map((p) => p.identifier));
-
-  // 3) prompt_order：前置框架 marker → 自定义系统块（depth 块靠 injection_position:1 在 ST 里浮动）→ chatHistory 末尾
-  const orderHead = ['worldInfoBefore', 'personaDescription', 'charDescription', 'charPersonality', 'scenario', 'worldInfoAfter', 'dialogueExamples'];
-  const orderTail = ['chatHistory'];
-  const seq = [...orderHead, ...custom.map((e) => e.identifier), ...orderTail];
 
   const placed = new Set<string>();
   const order: { identifier: string; enabled: boolean }[] = [];
-  const push = (id: string) => {
-    if (!allIds.has(id) || placed.has(id)) return;
-    placed.add(id);
-    const c = custom.find((e) => e.identifier === id);
-    order.push({ identifier: id, enabled: c ? c.enabled !== false : true });
-  };
-  for (const id of seq) push(id);
-  for (const p of prompts) push(p.identifier);   // 兜底：把没排到的也加上
+  for (const { identifier, enabled } of ordered) {
+    if (placed.has(identifier)) continue;
+    placed.add(identifier);
+    order.push({ identifier, enabled: enabled !== false });
+  }
 
-  // 4) 生成参数 → ST 字段
+  // 生成参数 → ST 字段
   const out: Record<string, unknown> = {
     name: preset.name,
     temperature: preset.temperature ?? 1,
