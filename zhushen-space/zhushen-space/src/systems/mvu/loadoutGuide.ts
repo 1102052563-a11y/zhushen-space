@@ -67,7 +67,7 @@ export function loadoutGuide(part: string, need: LoadoutNeeds): string {
   if (group === '物品' || group === '背包') {
     if (need.item || !has('实际收到时 insert /物品/-。必填') || !has('物品示例 ')) return part;
     return render(line => {
-      if (line.startsWith('按编号扣减实际服用')) return '还有剩余对 /物品/编号/数量 用 delta（如 -1），用尽只写 remove /物品/原编号，不带 value。数量为非负整数，不超库存，仅可堆叠物品可增量。';
+      if (line.startsWith('按编号扣减实际服用')) return '只消耗一份且有剩余对 /物品/编号/数量 用 delta -1，用尽只写 remove /物品/原编号，不带 value。数量为非负整数，不超库存，仅可堆叠物品可增量。';
       if (line.startsWith('仅计划、报价')) return '计划、报价和未消耗的试用不扣。成交按交易记一次，不重复扣减。整件移除不改详情。';
       if (line.startsWith('物品和装备共用详情字段')) return need.gear ? line : '物品与装备不可跨组改类型。锁定物品、已锁定、已装备、锁定字段和下划线字段只读。';
       if (line.startsWith('标签是字符串数组')) return need.gear ? line : '标签用字符串数组，条件加成用布尔值，耐久沿用原上限。';

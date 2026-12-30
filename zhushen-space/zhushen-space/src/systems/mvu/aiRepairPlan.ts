@@ -151,7 +151,7 @@ export function planAiRepair(id: number, floor: Floor, index?: number) {
         checkWhole(fixed, before);
         checkCoverage(request, fixed, separate, before);
       }
-      const result = groups ? groups.combine(fixed, before.data, { ...mvuGuardOptions(true), aiRepair: true }) : { code: fixed };
+      const result: Candidate = groups ? groups.combine(fixed, before.data, { ...mvuGuardOptions(true), aiRepair: true }) : { code: fixed };
       if (result.selection) result.selection.response = code;
       preflight.delete(before);
       acceptedTrace = traceId;

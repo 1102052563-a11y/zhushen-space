@@ -61,7 +61,7 @@ describe('发送副本内的规则分段', () => {
     expect(text.length).toBeLessThan(joined.length / 2);
     expect(text).not.toMatch(/示例|weapon:main|armor:head|accessory:#6/);
     for (const path of ['物品', '装备', '技能', '天赋', '称号']) expect(text).toContain('insert /' + path + '/-');
-    for (const rule of ['delta -1', '不超库存', '成交', '不重复扣', '锁定', '耐久 0/上限', '允许自动装备',
+    for (const rule of ['delta -1', 'remove /物品/原编号', '不超库存', '成交', '不重复扣', '锁定', '耐久 0/上限', '允许自动装备',
       '遗忘为 true', '移除', '装备附带能力', '主动技写目标、消耗、冷却', '攻击技加伤害', 'D级至多一项+1']) expect(text).toContain(rule);
     expect(text.split(loadoutNumberCue)).toHaveLength(2);
     expect(text).not.toContain(turnNumberRule);
