@@ -132,6 +132,9 @@
 .vm-options input, .vm-options select { max-width: 100%; accent-color: rgb(var(--c-god)); }
 .vm-options input[type=checkbox] { flex-shrink: 0; width: 16px; height: 16px; margin-top: 3px; }
 .vm-options .vm-warning { color: rgb(var(--c-blood)); }
+.vm-backup-result { overflow-wrap: anywhere; }
+.vm-backup-result > * + * { margin-top: 8px; }
+.vm-backup-result textarea { width: 100%; font: 12px/1.5 monospace; }
 .vm-actions, .vm-retention, .vm-choices {
   display: flex;
   align-items: center;

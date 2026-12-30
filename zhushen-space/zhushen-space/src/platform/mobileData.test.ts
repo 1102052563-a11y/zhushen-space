@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { downloadFile } from './downloadFile';
+import { downloadFile, saveConfigFile } from './downloadFile';
+import { saveMobileConfig } from './mobileFiles';
 import { portableResourceUrl, resourceUrl } from './resourceUrl';
 import { modelFetch } from './network';
 import { fetchWithProxy } from '../systems/apiChat';
@@ -7,17 +8,24 @@ import { imageProxyPatch, imageProxyValue } from '../store/imageGenStore';
 
 const mobile = vi.hoisted(() => ({
   request: vi.fn(), platform: vi.fn(),
-  files: { writeFile: vi.fn(), appendFile: vi.fn(), readdir: vi.fn(), rmdir: vi.fn() },
+  files: {
+    writeFile: vi.fn(), appendFile: vi.fn(), readdir: vi.fn(), rmdir: vi.fn(),
+    checkPermissions: vi.fn(), stat: vi.fn(), rename: vi.fn(), deleteFile: vi.fn(),
+  },
   share: vi.fn(),
 }));
 vi.mock('@capacitor/core', () => ({ CapacitorHttp: { request: mobile.request }, Capacitor: { getPlatform: mobile.platform } }));
-vi.mock('@capacitor/filesystem', () => ({ Directory: { Cache: 'CACHE' }, Filesystem: mobile.files }));
+vi.mock('@capacitor/filesystem', () => ({ Directory: { Cache: 'CACHE', Documents: 'DOCUMENTS' }, Filesystem: mobile.files }));
 vi.mock('@capacitor/share', () => ({ Share: { share: mobile.share } }));
 
 beforeEach(() => {
   vi.stubEnv('MODE', 'mobile');
   vi.stubGlobal('fetch', vi.fn());
   mobile.platform.mockReturnValue('android');
+  mobile.files.checkPermissions.mockResolvedValue({ publicStorage: 'granted' });
+  mobile.files.stat.mockRejectedValue({ code: 'OS-PLUG-FILE-0008' });
+  mobile.files.rename.mockResolvedValue(undefined);
+  mobile.files.deleteFile.mockResolvedValue(undefined);
   mobile.files.writeFile.mockResolvedValue({ uri: 'file:///cache/export.json' });
   mobile.files.appendFile.mockResolvedValue({});
   mobile.files.readdir.mockResolvedValue({ files: [] });
@@ -80,6 +88,83 @@ describe('手机存档导出', () => {
     ] });
     await downloadFile(new Blob(['{}']), 'save.json');
     expect(mobile.files.rmdir).toHaveBeenCalledExactlyOnceWith({ directory: 'CACHE', path: 'lunhui-exports/123-abc', recursive: true });
+  });
+});
+
+describe('手机全局配置导出', () => {
+  const name = '轮回乐园-全局配置-2026-12-29-235959-031-abc.json';
+  const path = '轮回乐园/' + name;
+  const directory = 'DOCUMENTS';
+  const blob = new Blob(['{}']);
+  function stagedFile(size: number) {
+    mobile.files.stat.mockRejectedValueOnce({ code: 'OS-PLUG-FILE-0008' }).mockResolvedValueOnce({ size });
+  }
+
+  it('安卓先按字节写临时文件，校验大小再改名并返回 Documents 中的保存位置', async () => {
+    const source = JSON.stringify({ note: '一'.repeat(131068) + '😀跨设备' });
+    const data = new Blob([source], { type: 'application/json' });
+    stagedFile(data.size);
+    await expect(saveConfigFile(data, name)).resolves.toEqual({ kind: 'saved', name: 'Documents/' + path });
+    const first = mobile.files.writeFile.mock.calls[0][0];
+    const next = mobile.files.appendFile.mock.calls[0][0];
+    expect(first).toMatchObject({ directory, recursive: true, path: expect.stringMatching(/^轮回乐园\/[^/]+\.part$/) });
+    expect(next).toMatchObject({ directory, path: first.path });
+    expect(new TextDecoder().decode(Uint8Array.from(atob(first.data) + atob(next.data), c => c.charCodeAt(0)))).toBe(source);
+    expect(mobile.files.stat).toHaveBeenNthCalledWith(2, { directory, path: first.path });
+    expect(mobile.files.stat).toHaveBeenLastCalledWith({ directory, path });
+    expect(mobile.files.rename).toHaveBeenCalledExactlyOnceWith({ directory, from: first.path, to: path });
+    expect(mobile.share).not.toHaveBeenCalled();
+    expect(mobile.files.deleteFile).not.toHaveBeenCalled();
+  });
+
+  it.each(['ios', 'android'])('%s 无公共目录权限时直接分享，不触碰 Documents', async platform => {
+    mobile.platform.mockReturnValue(platform);
+    mobile.files.checkPermissions.mockResolvedValue({ publicStorage: 'prompt' });
+    await expect(saveMobileConfig(blob, name)).resolves.toEqual({ kind: 'shared', name });
+    if (platform === 'ios') expect(mobile.files.checkPermissions).not.toHaveBeenCalled();
+    expect(mobile.files.stat).not.toHaveBeenCalled();
+    expect(mobile.files.writeFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ directory: 'CACHE' }));
+    expect(mobile.share).toHaveBeenCalledWith(expect.objectContaining({ title: name, files: ['file:///cache/export.json'] }));
+  });
+
+  it('分块失败只清理本次临时文件，用原始数据重新写完整的分享副本', async () => {
+    const data = new Blob([new Uint8Array(500000)]);
+    mobile.files.appendFile.mockRejectedValueOnce(new Error('写入中断'));
+    await expect(saveMobileConfig(data, name)).resolves.toEqual({ kind: 'shared', name });
+    const temp = mobile.files.writeFile.mock.calls[0][0].path;
+    expect(mobile.files.deleteFile).toHaveBeenCalledExactlyOnceWith({ directory, path: temp });
+    expect(mobile.files.rename).not.toHaveBeenCalled();
+    const first = mobile.files.writeFile.mock.calls[1][0];
+    const next = mobile.files.appendFile.mock.calls[1][0];
+    expect(next).toMatchObject({ directory: 'CACHE', path: first.path });
+    expect(atob(first.data).length + atob(next.data).length).toBe(data.size);
+    expect(mobile.share).toHaveBeenCalledOnce();
+  });
+
+  it('临时路径已存在时不覆盖和删除原有文件', async () => {
+    mobile.files.stat.mockResolvedValueOnce({ size: 10 });
+    await expect(saveMobileConfig(blob, name)).resolves.toEqual({ kind: 'shared', name });
+    expect(mobile.files.writeFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ directory: 'CACHE' }));
+    expect(mobile.files.deleteFile).not.toHaveBeenCalled();
+    expect(mobile.files.rename).not.toHaveBeenCalled();
+  });
+
+  it.each(['长度不符', '已有同名文件', '无法检查目标'])('%s 时不生成 JSON，也不删除原有文件', async reason => {
+    stagedFile(reason === '长度不符' ? 0 : blob.size);
+    if (reason === '已有同名文件') mobile.files.stat.mockResolvedValueOnce({ size: 10 });
+    if (reason === '无法检查目标') mobile.files.stat.mockRejectedValueOnce({ code: 'OS-PLUG-FILE-0007' });
+    await expect(saveMobileConfig(blob, name)).resolves.toEqual({ kind: 'shared', name });
+    expect(mobile.files.rename).not.toHaveBeenCalled();
+    expect(mobile.files.deleteFile).toHaveBeenCalledExactlyOnceWith({ directory, path: mobile.files.writeFile.mock.calls[0][0].path });
+  });
+
+  it('安卓改名失败后若用户取消分享，仍然返回取消', async () => {
+    stagedFile(blob.size);
+    mobile.files.rename.mockRejectedValueOnce(new Error('目录不可用'));
+    mobile.share.mockRejectedValueOnce(new Error('Share canceled'));
+    await expect(saveMobileConfig(blob, name)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mobile.files.deleteFile).toHaveBeenCalledExactlyOnceWith({ directory, path: mobile.files.writeFile.mock.calls[0][0].path });
+    expect(mobile.files.rmdir).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ directory: 'CACHE' }));
   });
 });
 

@@ -115,8 +115,13 @@ describe('本机短引用在存档边界的处理', () => {
     const fetch = vi.fn().mockResolvedValue(new Response('{}'));
     vi.stubGlobal('fetch', fetch);
     const download = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test');
-    vi.stubGlobal('document', { createElement: () => ({ click: vi.fn() }) });
+    const link = { click: vi.fn(), remove: vi.fn() };
+    const appendChild = vi.fn();
+    vi.stubGlobal('document', { body: { appendChild }, createElement: () => link });
     await exportSlot('export');
+    expect(appendChild).toHaveBeenCalledWith(link);
+    expect(appendChild).toHaveBeenCalledBefore(link.click);
+    expect(link.click).toHaveBeenCalledBefore(link.remove);
     await cloudUpload('upload');
     expectComplete(JSON.parse(await (download.mock.calls[0][0] as Blob).text()));
     expectComplete(JSON.parse(fetch.mock.calls[0][1].body));

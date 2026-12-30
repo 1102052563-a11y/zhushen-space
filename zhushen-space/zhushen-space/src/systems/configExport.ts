@@ -1,5 +1,5 @@
 import { cleanMiscSettings } from './storyMemory/migration';
-import { downloadFile } from '../platform/downloadFile';
+import { saveConfigFile, type OnPickerPending } from '../platform/downloadFile';
 /* 全局配置导出 / 导入（"全局预设"一键备份迁移）。
  *
  * 目标：把**所有功能的配置**（各演化阶段提示词预设 + 世界书 + 正文预设 + 正则 +
@@ -329,11 +329,14 @@ export function buildGlobalConfig(includeApiKeys: boolean): GlobalConfig {
   };
 }
 
-export async function downloadGlobalConfig(includeApiKeys: boolean): Promise<void> {
+export async function downloadGlobalConfig(includeApiKeys: boolean, onPending?: OnPickerPending) {
   const data = buildGlobalConfig(includeApiKeys);
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const date = new Date().toISOString().slice(0, 10);
-  await downloadFile(blob, `诛神空间-全局配置-${date}${includeApiKeys ? '' : '-无密钥'}.json`);
+  const date = new Date(data.exportedAt);
+  const localTime = new Date(data.exportedAt - date.getTimezoneOffset() * 60_000)
+    .toISOString().slice(0, -1).replace(/[T:.]/g, '-');
+  const suffix = import.meta.env.MODE === 'mobile' ? '-' + Math.random().toString(36).slice(2, 8) : '';
+  return saveConfigFile(blob, `轮回乐园-全局配置-${localTime}${suffix}-${includeApiKeys ? '含密钥' : '无密钥'}.json`, onPending);
 }
 
 /* ── 导入 ── */

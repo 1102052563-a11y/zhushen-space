@@ -1,5 +1,5 @@
-import { useId, useRef, useState } from 'react';
-import { downloadGlobalConfig, importGlobalConfig } from '../systems/configExport';
+import { useEffect, useId, useRef, useState } from 'react';
+import { buildGlobalConfig, downloadGlobalConfig, importGlobalConfig } from '../systems/configExport';
 import { jsonFileTypes } from '../platform/downloadFile';
 import { useSnapshots } from '../store/snapshotStore';
 import { useSettings, type WorldDetailInjectConfig } from '../store/settingsStore';
@@ -114,23 +114,80 @@ function WorldDetailInjectBar() {
 
 function ConfigBackupBar() {
   const [includeKeys, setIncludeKeys] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [manualJson, setManualJson] = useState('');
+  const [confirmKeys, setConfirmKeys] = useState(false);
+  const [downloadInstead, setDownloadInstead] = useState<(() => void) | null>(null);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const status = useRef<HTMLDivElement>(null);
+  const manual = useRef<HTMLTextAreaElement>(null);
+
+  // 面板位于设置页最下方，新增的回执在手机上容易落到屏幕外。
+  useEffect(() => {
+    if (manualJson) {
+      manual.current?.focus();
+      manual.current?.select();
+    }
+    if (msg) status.current?.scrollIntoView({ block: 'nearest' });
+  }, [msg, manualJson, downloadInstead]);
 
   async function exportConfig() {
-    if (includeKeys) {
-      setIncludeKeys(false);
-      if (!window.confirm('导出的 JSON 文件会以明文保存 API 密钥。拿到文件的人可以使用这些密钥并产生费用。确定要包含密钥吗？')) return;
+    setManualJson('');
+    setErr(false);
+    if (includeKeys && !confirmKeys) {
+      setConfirmKeys(true);
+      setMsg('文件将以明文保存 API 密钥。拿到文件的人可以使用这些密钥并产生费用。确定要包含密钥吗？');
+      return;
     }
-    try { await downloadGlobalConfig(includeKeys); setMsg(''); }
-    catch (e) { setErr(true); setMsg(e instanceof Error ? e.message : '配置导出失败'); }
+    setConfirmKeys(false);
+    setIncludeKeys(false);
+    setBusy(true);
+    setMsg('正在导出全局配置…');
+    try {
+      const { kind, name } = await downloadGlobalConfig(includeKeys, fallback => setDownloadInstead(() => fallback));
+      if (kind === 'saved') setMsg(`已保存至 ${name}`);
+      else if (kind === 'shared') setMsg(`已交给系统分享。请在接收应用中查看 ${name}`);
+      else setMsg(`已发起下载，请在“下载”文件夹中查找 ${name}。找不到文件时可复制无密钥 JSON。`);
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') {
+        setMsg('已取消导出。');
+      } else {
+        setErr(true);
+        setMsg('配置导出失败。' + (e instanceof Error ? e.message : '请检查存储空间和文件权限。'));
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyConfig() {
+    setManualJson('');
+    let json: string;
+    try {
+      json = JSON.stringify(buildGlobalConfig(false), null, 2);
+    } catch {
+      setErr(true);
+      setMsg('无法生成配置，请检查预设数据。');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(json);
+      setErr(false);
+      setMsg('已复制不含 API 密钥的配置。请粘贴到文本文件并保存为 .json。');
+    } catch {
+      setErr(false);
+      setManualJson(json);
+      setMsg('剪贴板不可用，请手动复制下方内容，粘贴到文本文件并保存为 .json。');
+    }
   }
 
   function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     e.target.value = '';   // 允许重复选同一文件
     if (!file) return;
+    setManualJson('');
     const reader = new FileReader();
     reader.onload = () => {
       const raw = String(reader.result ?? '');
@@ -151,7 +208,7 @@ function ConfigBackupBar() {
     <>
       <p>导出或导入预设、世界书、正则、接口、图片模板、向量库参数与角色创建模板。配置备份不包含游戏进度。</p>
       <label className="vm-check">
-        <input type="checkbox" checked={includeKeys} onChange={e => setIncludeKeys(e.target.checked)} />
+        <input type="checkbox" disabled={busy || confirmKeys} checked={includeKeys} onChange={e => setIncludeKeys(e.target.checked)} />
         <span>导出时包含 API 密钥
           <small className={includeKeys ? 'vm-warning' : ''}>
             {includeKeys ? '密钥将以明文保存，请妥善保管文件。' : '默认移除密钥，导入后需重新填写。'}
@@ -159,15 +216,29 @@ function ConfigBackupBar() {
         </span>
       </label>
       <div className="vm-actions">
-        <button type="button" onClick={exportConfig}>
-          <LineIcon d="M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5" />导出全局配置
+        <button type="button" disabled={busy || confirmKeys} onClick={exportConfig}>
+          <LineIcon d="M12 3v12m-5-5 5 5 5-5M3 16v5h18v-5" />{busy ? '正在导出…' : '导出全局配置'}
         </button>
-        <button type="button" onClick={() => fileRef.current?.click()}>
+        <button type="button" disabled={busy || confirmKeys} onClick={() => fileRef.current?.click()}>
           <LineIcon d="M12 15V3M7 8l5-5 5 5M3 16v5h18v-5" />导入 JSON
         </button>
+        <button type="button" disabled={confirmKeys} onClick={copyConfig}>复制无密钥 JSON</button>
+        {downloadInstead && <button type="button" onClick={downloadInstead}>改用直接下载</button>}
         <input ref={fileRef} type="file" accept={jsonFileTypes} onChange={onPickFile} hidden />
       </div>
-      {msg && <p role="status" className={err ? 'vm-warning' : ''}>{msg}</p>}
+      {msg && <div ref={status} className="vm-backup-result">
+        <p role="status" className={err || confirmKeys ? 'vm-warning' : 'text-god'}>{msg}</p>
+        {confirmKeys && <div className="vm-actions">
+          <button type="button" onClick={() => {
+            setConfirmKeys(false);
+            setIncludeKeys(false);
+            setMsg('已取消导出。');
+          }}>取消导出</button>
+          <button type="button" className="vm-warning" onClick={exportConfig}>确认导出含密钥文件</button>
+        </div>}
+        {manualJson && <textarea ref={manual} aria-label="手动复制无密钥 JSON" rows={4} className="w-full" readOnly
+          spellCheck={false} value={manualJson} onFocus={e => e.currentTarget.select()} />}
+      </div>}
     </>
   );
 }
