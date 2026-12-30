@@ -2,7 +2,8 @@ import { runStateTransaction } from '../systems/stateTransaction';
 import { isLoanItem } from '../systems/mpExchangeGuard';
 import { discardInventoryItem } from '../systems/inventoryActions';
 import { SLOT_DEFS } from '../systems/equipSlots';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { observeCodexTarget } from '../systems/codexFocus';
 import { useItems, ITEM_CATEGORIES, gradeBadgeClass, gradeNameClass, getItemLog, type InventoryItem, type ItemCategory, type CurrencyWallet } from '../store/itemStore';
 import { walletLedger, type WalletTxn } from '../systems/ledger/walletCore';
 import { usePlayer } from '../store/playerStore';
@@ -336,6 +337,12 @@ export default function BackpackModal({
   const [selectMode,   setSelectMode]   = useState(false);           // 多选模式（批量存入领地 / 批量删除共用）
   const [selectedIds,  setSelectedIds]  = useState<Set<string>>(new Set());
   const [confirmBatchDel, setConfirmBatchDel] = useState(false);     // 批量删除二次确认
+  useEffect(() => observeCodexTarget('backpack', id => {
+    const item = useItems.getState().items.find(it => it.id === id && it.quantity > 0);
+    if (!item) return;
+    setShowArchived(!!item.archived && !item.equipped);
+    setDetailItemId(item.id);
+  }), []);
 
   const clearableCount = items.filter((it) => !it.equipped && !it.locked && !it.archived).length;
   const archivedCount  = items.filter((it) => it.archived && !it.equipped).length;   // 不常用空间物品数（已装备的不算·恒在主视图）

@@ -1,7 +1,8 @@
 import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { observeCodexTarget } from '../systems/codexFocus';
 import { cardFields } from '../systems/worldCardSnapshot';
 import { useWorldRecord, formatWorldviewForInjection, formatInheritAnchors, type WorldRecord, type WorldSummary } from '../store/worldRecordStore';
 
@@ -28,6 +29,13 @@ export default function WorldRecordPanel({ onClose, onGenSummary, summaryBusyId,
   const removeRecord = useWorldRecord((s) => s.removeRecord);
   const updateRecord = useWorldRecord((s) => s.updateRecord);
   const [selId, setSelId] = useState<string | null>(null);
+  const picked = useRef<HTMLButtonElement>(null);
+  useEffect(() => observeCodexTarget('worldRecord', id => {
+    if (useWorldRecord.getState().getById(id)) setSelId(id);
+  }), []);
+  useEffect(() => {
+    if (selId) picked.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [selId]);
 
   const sorted = [...records].sort((a, b) => rank(a) - rank(b) || b.updatedAt - a.updatedAt);
   const sel = sorted.find((r) => r.id === selId) ?? sorted[0];
@@ -54,6 +62,7 @@ export default function WorldRecordPanel({ onClose, onGenSummary, summaryBusyId,
               return (
                 <button
                   key={r.id}
+                  ref={selId === r.id ? picked : undefined}
                   aria-current={sel?.id === r.id} onClick={() => setSelId(r.id)}
                   className={`w-full text-left px-4 py-2.5 border-l-2 transition-colors ${sel?.id === r.id ? 'border-god bg-god/5' : 'border-transparent hover:bg-panel/60'}`}
                 >

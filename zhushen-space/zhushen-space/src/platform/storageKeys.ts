@@ -23,5 +23,5 @@ export const gameStorageKeys: readonly string[] = [
   'drpg-dice', 'drpg-enhance', 'drpg-evosnap',
   'drpg-gemsets', 'drpg-joy', 'drpg-monument',
   'drpg-novelvec', 'drpg-outfit-tpl', 'drpg-prompt-override', 'drpg-raid-boss-img',
-  'drpg-snippets', 'drpg-tts', 'drpg-workshop', 'drpg-worldedit',
+  'drpg-snippets', 'drpg-tts', 'drpg-workshop', 'drpg-worldedit', 'drpg-codex-library',
 ];

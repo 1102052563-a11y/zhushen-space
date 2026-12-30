@@ -1,7 +1,8 @@
 import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { observeCodexTarget } from '../systems/codexFocus';
 import { isDesktop } from '../platform';
 import { openSettingsPage } from '../systems/navBus';
 import { useWorldEdit } from '../store/worldEditStore';
@@ -94,13 +95,23 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
   const [eNote, setENote] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  async function openWorld(name: string) {
+  const request = useRef(0);
+  const openWorld = useCallback(async (name: string) => {
+    const seq = ++request.current;
     setSelected(name); setEditing(false); setShowBase(false); setDetail(null); setBaseDetail(null);
     setDetailLoading(true);
     const [d, b] = await Promise.all([getWorldDetail(name), getBaseWorldDetail(name)]);
+    if (seq !== request.current) return;
     setDetail(d); setBaseDetail(b ?? null);
     setDetailLoading(false);
-  }
+  }, []);
+  useEffect(() => observeCodexTarget('worldLib', name => {
+    if (editing) return;
+    setTab('lib');
+    setSearch(name);
+    setLibFilter('');
+    void openWorld(name);
+  }), [openWorld, editing]);
   function startEdit() {
     if (!detail) return;
     setEPlot(detail.plot); setECut(detail.cut || ''); setENote('');

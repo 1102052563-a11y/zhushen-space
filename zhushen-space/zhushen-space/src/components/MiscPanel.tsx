@@ -2,7 +2,8 @@ import { FineGlyph } from './FineGlyph';
 import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { observeCodexTarget } from '../systems/codexFocus';
 import { useMisc, isMainQuest, type MiscTask, type QuestRing } from '../store/miscStore';
 import { useLocations, splitLocPath } from '../store/locationStore';
 import { usePlayer } from '../store/playerStore';
@@ -69,6 +70,19 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
   const traits = b1?.traits ?? [];
   const subprofs = b1?.subProfessions ?? [];
   const [tab, setTab] = useState<Tab>('tasks');
+  const reader = useRef<HTMLDivElement>(null);
+  const [focus, setFocus] = useState('');
+  useEffect(() => observeCodexTarget('misc', id => {
+    setTab(id.startsWith('place:') ? 'places' : id.startsWith('event:') ? 'events' : 'tasks');
+    setFocus(id);
+  }), []);
+  useEffect(() => {
+    if (!focus || !reader.current) return;
+    const card = [...reader.current.querySelectorAll<HTMLElement>('[data-codex-target]')]
+      .find(el => el.dataset.codexTarget === focus);
+    card?.scrollIntoView?.({ block: 'center' });
+    card?.animate?.([{ outline: '2px solid currentColor' }, { outline: '2px solid transparent' }], 1500);
+  }, [focus]);
   const [editing, setEditing] = useState<MiscTask | null>(null);
   const [genOpen, setGenOpen] = useState(false);
   // 🗓 世界历：本世界可见（本世界专属 + 跨世界）；「还有几天」靠从 worldTime 抠出的锚点算，抠不出就不显示
@@ -157,7 +171,7 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
           )}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+        <div ref={reader} className="flex-1 overflow-y-auto p-4 space-y-2">
           {tab === 'tasks' && <ActiveSourceLedger />}
           {tab === 'tasks' && (
             tasks.length === 0 && archivedTasks.length === 0 && frozenTasks.length === 0 ? (
@@ -193,7 +207,7 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
                   </div>
                   <div className="space-y-1">
                     {frozenTasks.map((t) => (
-                      <div key={t.id} className="rounded border border-edge/60 bg-void/20 px-2.5 py-1.5 flex items-center gap-2 flex-wrap opacity-75">
+                      <div key={t.id} data-codex-target={'frozen:' + t.id} className="rounded border border-edge/60 bg-void/20 px-2.5 py-1.5 flex items-center gap-2 flex-wrap opacity-75">
                         <span className="text-[11px] font-mono text-dim/45">{t.worldName || '未知世界'}</span>
                         <span className="text-[13px] text-slate-300">【{questTypeLabel(t)}】{t.name}</span>
                         <span className="flex-1" />
@@ -236,7 +250,7 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
               const vis = visibilityOf(e);
               const due = !settled && isEventDue(e, worldTime || '');
               return (
-                <div key={e.id} className={`rounded-lg border px-3 py-2 ${settled ? 'border-edge/50 bg-panel/30 opacity-70' : 'border-edge bg-panel/60'}`}>
+                <div key={e.id} data-codex-target={'event:' + e.id} className={`rounded-lg border px-3 py-2 ${settled ? 'border-edge/50 bg-panel/30 opacity-70' : 'border-edge bg-panel/60'}`}>
                   <div className="flex items-center gap-2 text-[12px] font-mono text-dim/60 mb-0.5 flex-wrap">
                     <span className={bg ? 'text-indigo-300/80' : 'text-emerald-300/80'}>{bg ? '🌐 背景' : '📍 区域'}</span>
                     <span className={VIS_META[vis].cls} title="对主角叙事视角的可见性（面板是上帝视角，照常显示全部）">{VIS_META[vis].label}</span>
@@ -373,7 +387,7 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
                   const depth = splitLocPath(n.path).length - 1;
                   const editing = placeEditing === n.path;
                   return (
-                    <div key={n.path} className="rounded border border-edge bg-panel/40 px-2 py-1.5" style={{ marginLeft: depth * 14 }}>
+                    <div key={n.path} data-codex-target={'place:' + n.path} className="rounded border border-edge bg-panel/40 px-2 py-1.5" style={{ marginLeft: depth * 14 }}>
                       <div className="flex items-center gap-2 text-[12px] font-mono flex-wrap">
                         <span className="text-slate-200 text-[13px] font-semibold">{depth > 0 ? '└ ' : ''}{n.name}</span>
                         {n.visits > 0 && <span className="text-dim/45">到访 {n.visits} 次</span>}
@@ -531,7 +545,7 @@ export function TaskCard({ t, main, onRemove, onEdit, onToggleLock, archived, on
   const active = currentQuestRing(t);
   const failed = /失败|放弃|作废|取消/.test(t.status);
   return (
-    <div data-q-type={archived ? (failed ? "failed" : "done") : main ? "main" : "side"} className={`atlas-task rounded-lg px-3 py-2 space-y-1 border ${archived ? 'border-edge/50 bg-panel/30 opacity-80' : main ? 'border-god/50 bg-god/10' : 'border-edge bg-panel/60'}`}>
+    <div data-codex-target={(archived ? 'closed:' : 'task:') + t.id} data-q-type={archived ? (failed ? "failed" : "done") : main ? "main" : "side"} className={`atlas-task rounded-lg px-3 py-2 space-y-1 border ${archived ? 'border-edge/50 bg-panel/30 opacity-80' : main ? 'border-god/50 bg-god/10' : 'border-edge bg-panel/60'}`}>
       <div className="atlas-task-heading flex items-center gap-2">
         <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0 ${t.prof ? 'bg-sky-500/15 text-sky-300/80 border border-sky-500/30' : main ? 'bg-god/20 text-god border border-god/40' : 'bg-edge/40 text-dim/55'}`}>
           {questTypeLabel(t)}

@@ -1,7 +1,8 @@
 import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
-import { useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { observeCodexTarget } from '../systems/codexFocus';
 import { openSettingsPage } from '../systems/navBus';   // P4·空态深链：一键直达设置子页
 import { useFaction, type FactionRecord } from '../store/factionStore';
 import { useMp } from '../store/multiplayerStore';
@@ -17,6 +18,8 @@ function LinkedText({ text, npcs, onOpenNpc }: { text: string; npcs: Record<stri
     : <span key={i}>{p}</span>)}</>;
 }
 
+const FocusedFaction = createContext('');
+
 /* 势力看板：当前世界 / 非当前世界 两区，点击展开档案。 */
 export default function FactionPanel({ onClose }: { onClose: () => void }) {
   const singlePlayer = useMp(s => supportsVariableMode(s.status));
@@ -26,6 +29,8 @@ export default function FactionPanel({ onClose }: { onClose: () => void }) {
   const hardRemove = useFaction((s) => s.hardRemoveFaction);
   const npcs = useNpc((s) => s.npcs);
   const [npcDetailId, setNpcDetailId] = useState<string | null>(null);
+  const [focus, setFocus] = useState('');
+  useEffect(() => observeCodexTarget('faction', setFocus), []);
   const list = Object.values(factions);
   const cur = list.filter((f) => f.inCurrentWorld && !f.isDestroyed);
   const off = list.filter((f) => !f.inCurrentWorld && !f.isDestroyed);
@@ -42,6 +47,7 @@ export default function FactionPanel({ onClose }: { onClose: () => void }) {
           </div>
           <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
         </header>
+        <FocusedFaction.Provider value={focus}>
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {list.length === 0 && <AtlasEmpty id="faction" title="暂无势力"
             action={!mvu && <button onClick={() => openSettingsPage('faction-manager')}>设置势力演化</button>}>
@@ -51,6 +57,7 @@ export default function FactionPanel({ onClose }: { onClose: () => void }) {
           <FactionGroup title="非当前世界" tone="text-dim/70" list={off} onMove={(id) => setWorld(id, true)} moveLabel="拉入本世界" onDelete={hardRemove} npcs={npcs} onOpenNpc={setNpcDetailId} />
           {dead.length > 0 && <FactionGroup title="已覆灭" tone="text-blood/70" list={dead} onDelete={hardRemove} npcs={npcs} onOpenNpc={setNpcDetailId} />}
         </div>
+        </FocusedFaction.Provider>
       </div>
 
       {npcDetailId && npcs[npcDetailId] && (
@@ -74,8 +81,16 @@ function favorCls(v: number) { return v >= 30 ? 'text-emerald-400' : v <= -30 ? 
 
 function FactionCard({ f, onMove, moveLabel, onDelete, npcs, onOpenNpc }: { f: FactionRecord; onMove?: (id: string) => void; moveLabel?: string; onDelete: () => void; npcs: Record<string, NpcRecord>; onOpenNpc: (id: string) => void }) {
   const [open, setOpen] = useState(false);
+  const focused = useContext(FocusedFaction) === f.id;
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focused) setOpen(true);
+  }, [focused]);
+  useEffect(() => {
+    if (focused && open) card.current?.scrollIntoView?.({ block: 'start' });
+  }, [focused, open]);
   return (
-    <div className="atlas-entry rounded-xl border border-edge bg-panel px-3 py-2 space-y-1">
+    <div ref={card} className="atlas-entry rounded-xl border border-edge bg-panel px-3 py-2 space-y-1">
       <button type="button" className="atlas-faction-button" onClick={() => setOpen(o => !o)} aria-expanded={open}>
         <PanelMark id="faction" compact />
         <span className="flex-1 text-sm font-semibold text-slate-100 truncate">{f.name}</span>

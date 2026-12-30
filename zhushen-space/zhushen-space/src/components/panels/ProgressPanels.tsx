@@ -51,7 +51,7 @@ type Props = {
 };
 
 export function ProgressPanels({
-  nav: { panels, closePanel }, openNpcDetail, openCodexDoc, codexDocEk, closeCodexDoc,
+  nav: { panels, closePanel, openPanel }, openNpcDetail, openCodexDoc, codexDocEk, closeCodexDoc,
 }: Props) {
   return (
     <>
@@ -65,7 +65,12 @@ export function ProgressPanels({
       {panels.territory && <TerritoryPanel onClose={() => closePanel('territory')} />}
       {panels.team && <AdventureTeamPanel onClose={() => closePanel('team')} />}
       {panels.cosmos && <CosmosPanel onClose={() => closePanel('cosmos')} />}
-      {panels.worldCodex && <WorldCodexPanel onClose={() => closePanel('worldCodex')} />}
+      {panels.worldCodex && <WorldCodexPanel onClose={() => closePanel('worldCodex')}
+        navigate={(panel, id) => {
+          closePanel('worldCodex');
+          if (panel === 'npc' && id) openNpcDetail(id);
+          else openPanel(panel);
+        }} />}
       {panels.wiki && <WikiPanel onClose={() => closePanel('wiki')} />}
       <ImageViewer />
       <HoloViewer />

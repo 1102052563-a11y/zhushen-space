@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { ChatNavigation } from '../components/ChatTimeline';
 import { captureBackground } from './backgroundTasks';
+import { observeCodexTarget } from './codexFocus';
 import { comicInsert, editFloor, isLastInput, type FloorChange } from './chatFloors';
 import type { ChatMessage } from './chatMessage';
 import type { useConversation } from './useConversation';
@@ -31,6 +32,12 @@ export function useConversationFloors(
     if (pageRef.current && (editor.current || id != null)) jumpAfterRead.current = editor.current?.id ?? id;
     withFull(() => { if (current()) action?.(); });
   }, [pageRef, withFull]);
+
+  useEffect(() => observeCodexTarget('story', raw => {
+    const id = Number(raw);
+    if (!Number.isSafeInteger(id) || !/^\d+$/.test(raw)) return;
+    if (!chatNavigation.current?.jumpToMessage(id) && pageRef.current) expandAt(id);
+  }), [expandAt, pageRef]);
 
   const updateFloor = useCallback((id: number, change: FloorChange) => {
     const current = captureBackground();

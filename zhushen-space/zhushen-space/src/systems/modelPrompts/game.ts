@@ -1,4 +1,3 @@
-import { CODEX_GLOBAL_RULE } from '../../worldCodexModules';
 import {
   ARENA_LADDER_RULE, ARENA_OPPONENT_RULE, CHAOS_RECORD_PROMPT, CHAOS_WORLD_GEN_PROMPT,
   CHEST_OPEN_RULE, CRAFT_RULE, EQUIP_SET_RULE, EQUIP_ASCEND_RULE, EQUIP_CRAFT_RULE,
@@ -299,7 +298,6 @@ function gameRule(task: string): string | undefined {
   switch (task) {
     case 'arenaLadder': return ARENA_LADDER_RULE;
     case 'arenaOpponent': return ARENA_OPPONENT_RULE;
-    case 'worldCodex': return CODEX_GLOBAL_RULE;
     case 'chaosRecord': return CHAOS_RECORD_PROMPT;
     case 'chaosWorld': return CHAOS_WORLD_GEN_PROMPT;
     case 'chestOpen': return CHEST_OPEN_RULE;
@@ -318,9 +316,6 @@ function compactGameRule(task: string, rule: string): string {
       return rule.replace(/【第一步·思维链[\s\S]*?【第二步·输出】<think> 之后输出/, '【输出】只输出')
         .replace('除 <think> 段外无其它文字', '无其它文字')
         .replace(/：若该功能要求"只输出 JSON 本体\/不写思维链"[^\n]+/, '。');
-    case 'worldCodex':
-      return rule.replace('【强制搜索】', '【资料核实】')
-        .replace('生成前必须调用 Google 搜索工具（types.GoogleSearch() / Google_Search）', '有搜索工具时使用工具，无工具则注明未联网核实。依据可用资料');
     case 'chaosRecord':
     case 'chaosWorld':
       return rule.replace(/【生成前思考[^\n]+\n/, '')
