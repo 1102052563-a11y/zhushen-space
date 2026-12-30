@@ -1,0 +1,104 @@
+/* 正常桌面保留两侧栏。小窗口让卡片越过输入栏，仍能使用顶栏和抽屉。 */
+.atlas-world-card {
+  position: absolute;
+  inset: 0;
+  padding: 0 14px 8px;
+}
+.world-card-counter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(100%, 56rem);
+  min-height: 36px;
+  padding-inline: 66px;
+}
+.world-card-counter > button {
+  position: absolute;
+  right: 0;
+  padding: 7px 8px;
+}
+.world-card-pages {
+  max-width: 100%;
+  margin-top: 7px;
+  min-height: 16px;
+}
+.world-card-frame { container: world-frame / size; }
+.world-card-panel {
+  container: world-panel / inline-size;
+  overflow-x: hidden;
+  overflow-y: auto;
+  box-shadow: 0 8px 38px rgb(0 0 0 / .2);
+}
+.world-card-panel .atlas-world-title,
+.world-card-section,
+.world-card-details {
+  padding: 10px clamp(14px, 4cqi, 28px);
+}
+.world-card-id, .world-card-name, .world-card-level { min-width: 0; }
+.world-card-name {
+  font-size: clamp(19px, 4cqi, 24px);
+  line-height: 1.35;
+  margin-block: 5px;
+}
+.world-card-level {
+  font-size: 14px;
+  line-height: 1.45;
+}
+.world-card-panel .atlas-reader {
+  min-height: min(34%, 9rem);
+  overflow-x: hidden;
+}
+.world-card-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 5px 14px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.world-card-details dd { white-space: pre-wrap; }
+.world-card-actions {
+  gap: 8px;
+  padding: 9px 12px;
+  font-size: 14px;
+}
+.world-card-actions > button {
+  min-height: 38px;
+  padding: 5px clamp(9px, 2cqi, 16px);
+  border-radius: var(--realm-radius, 8px);
+}
+.world-card-actions > .world-card-enter {
+  padding-inline: clamp(16px, 4cqi, 30px);
+}
+
+/* 按实际卡宽排版，三栏下的内容区可能比平板更窄。 */
+@container world-panel (max-width: 560px) {
+  .world-card-actions { gap: 5px; padding: 7px 8px; font-size: 13px; }
+  .world-card-actions > button { padding-inline: 7px; }
+  .world-card-actions > .world-card-enter { padding-inline: 14px; }
+  .world-card-details { column-gap: 10px; }
+}
+@container world-panel (max-width: 459px) {
+  .world-card-actions { font-size: 12px; }
+  .world-card-actions > button { flex: 1 0 auto; padding-inline: 4px; }
+  .world-card-actions > .world-card-enter { flex-basis: 100%; font-size: 14px; }
+}
+@media (max-width: 1199px), (max-height: 740px) {
+  .atlas-world-card {
+    position: fixed;
+    top: var(--game-mast-bottom);
+    z-index: 30;
+    padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
+    padding-bottom: max(6px, env(safe-area-inset-bottom));
+  }
+}
+/* 极矮的横屏让标题和正文一起滚动，避免两个独立滚动区。 */
+@container world-frame (max-height: 320px) {
+  .world-card-panel .atlas-reader { flex: none; overflow: visible; }
+  .world-card-actions {
+    position: sticky;
+    bottom: 0;
+    background: rgb(var(--c-panel));
+    padding-block: 5px;
+  }
+}

@@ -4,6 +4,7 @@ import { compileSelectionBook } from '../../scripts/world-selection-presets';
 import { parseWorldBook, type WorldBook } from '../store/settingsStore';
 import { profileMessages } from './modelPrompts';
 import { parseWorldLib, rollPickIds, selectionLibrary, TIER_CNS } from './worldLib';
+import { cloudWorldCover, remoteWorldCover, worldCover } from './worldCovers';
 import { normalizeSelectionTier, worldSelectionMessages, type WorldSelectionContext } from './worldSelectionPrompt';
 import { generateSelection, readWorldCards, selectionBatchSize, selectionStatus } from './worldSelectionReply';
 
@@ -18,6 +19,41 @@ const ctx: WorldSelectionContext = {
 };
 
 describe('内置世界选择目录', () => {
+  it('按内置原名显示云端小图，原图按需获取，保留已核对的备用来源', () => {
+    const catalog = JSON.parse(raw('src/data/worldCovers.json')) as Record<string, string>;
+    const cloud = JSON.parse(raw('src/data/cloudWorldCovers.json')) as Record<string, string>;
+    const libraries = [...TIER_CNS.map(tier => selectionLibrary(books, tier, false)), selectionLibrary(books, '休闲', true)];
+    const names = new Set(libraries.flatMap(lib => [...lib.nameById.values()]));
+    const invalid = Object.entries(catalog).filter(([name, url]) =>
+      !names.has(name) || !url.startsWith('https://') || remoteWorldCover(name) !== url);
+    expect(invalid).toEqual([]);
+    for (const [name, file] of Object.entries(cloud)) {
+      expect(names.has(name), name).toBe(true);
+      expect(file).toMatch(/^[a-f0-9]{32}\.(jpg|png|webp)$/);
+      expect(cloudWorldCover(name)).toBe('https://zhushen-space.pages.dev/world-covers/' + file);
+      expect(worldCover(name)).toBe(cloudWorldCover(name) + '.sm.webp');
+    }
+    expect(cloudWorldCover('Z高达')).toBeTruthy();
+    expect(worldCover('Z高达')).toEqual(worldCover('高达Z'));
+    expect(worldCover('Z高达')).not.toEqual(worldCover('ZZ高达'));
+    expect(worldCover(' 端脑 ')).not.toEqual(remoteWorldCover('端脑'));
+    expect(remoteWorldCover('端脑')).toMatch(/^https:\/\//);
+    expect(worldCover('恋与深空')).toBeTruthy();
+    expect(remoteWorldCover('恋与深空')).toBeUndefined();
+    expect(worldCover('黑暗塔1：枪侠')).toEqual(worldCover('黑暗塔（系列总览）'));
+    expect(worldCover('轩辕剑')).not.toEqual(worldCover('轩辕剑贰'));
+    expect(worldCover(' 我欲封天 ')).toContain('/3106580/');
+    expect(worldCover('火影忍者')).toContain('/3425_');
+    expect(worldCover('海贼王')).toContain('/1262497.jpg');
+    expect(worldCover('CLANNAD')).toMatch(/^https:\/\//);
+    expect(worldCover('宝可梦 红')).toBeTruthy();
+    expect(worldCover('宝可梦 绿')).toBeTruthy();
+    expect(worldCover('宝可梦 红')).not.toBe(worldCover('宝可梦 绿'));
+    for (const name of ['火影忍者的同人世界', 'https://example.org/a.jpg', '__proto__', 'constructor', '']) {
+      expect(worldCover(name)).toBeUndefined();
+    }
+  });
+
   it('合并导入书时保留原编号，撞号名称可以点名，同名不同号仍只抽取一次', () => {
     const book = (content: string) => ({ enabled: true, entries: [{ key: ['选择一阶世界'], enabled: true, content }] });
     const lib = selectionLibrary([book('1|青山\n5|青山'), book('1|雾港\n1|旧都\n10001|古塔')], '一', false);

@@ -1,0 +1,92 @@
+.atlas-world-title:has(> .world-cover) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  column-gap: clamp(12px, 3cqi, 22px);
+  align-items: center;
+}
+.world-cover {
+  grid-column: 1;
+  grid-row: 1 / 4;
+  width: clamp(76px, min(23cqi, 18cqh), 118px);
+}
+.world-cover > button {
+  display: grid;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 6px;
+  background: #090e14;
+  overflow: hidden;
+  cursor: zoom-in;
+  box-shadow: 0 3px 12px #0004;
+}
+.world-cover > button img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.world-cover > button span {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 9px 0 3px;
+  font: 12px/1.4 var(--app-font, sans-serif);
+  color: white;
+  background: linear-gradient(transparent,#080b10dd);
+}
+.world-cover > .world-cover-retry {
+  place-items: center;
+  border: 1px dashed var(--atlas-line);
+  background: rgb(var(--c-panel2));
+  color: var(--atlas-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.world-cover-viewer {
+  background: #10151d;
+  color: #fff;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  max-width: 95vw;
+  max-height: 95dvh;
+}
+.world-cover-viewer::backdrop { background: #05080de6; }
+.world-cover-viewer img {
+  display: block;
+  max-width: 95vw;
+  max-height: calc(95dvh - 60px);
+  margin: auto;
+  object-fit: contain;
+  cursor: zoom-out;
+}
+.world-cover-viewer .world-cover-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 38px;
+  height: 38px;
+  background: #05080dcc;
+  border-radius: 50%;
+  color: white;
+}
+.world-cover-tools {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 6px 12px;
+  font-size: 14px;
+}
+.world-cover-tools button {
+  padding: 8px 20px;
+  color: #fff;
+  border-radius: 6px;
+  background: #334457;
+}
+@container world-frame (max-height: 400px) {
+  .world-cover { width: 64px; }
+}

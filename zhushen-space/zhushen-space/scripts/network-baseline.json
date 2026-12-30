@@ -1,6 +1,7 @@
 {
   "bareFetch": {
     "src/components/PortraitPicker.tsx": 1,
+    "src/systems/worldCovers.ts": 1,
     "src/i18n/autoTranslate.ts": 1,
     "src/i18n/glossaryIO.ts": 1,
     "src/store/joyStore.ts": 2,

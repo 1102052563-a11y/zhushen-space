@@ -3,6 +3,7 @@
   "include": [
     "/bgm/*",
     "/enhance-bosses/*",
+    "/world-covers/*",
     "/joy-girls/*",
     "/proxy/*",
     "/presence",

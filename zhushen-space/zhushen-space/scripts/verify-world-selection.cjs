@@ -16,7 +16,9 @@ const requested = ['雾港书屋', '雨巷维修所', '潮声快车', '晚星市
 
 async function scenario(browser, mode) {
   const calls = [];
+  const cloudTest = ['cloudCover', 'mobileCloudCover', 'compactCover'].includes(mode);
   const { page, button, current, start, until, deliver, errors, close } = await openGame(browser, {
+    settings: cloudTest ? { uiTheme: 'paradise-reincarnation' } : {},
     keys: ['drpg-misc'], models: ['text', 'world'],
     progress: stores => ({ turn: read(stores, 'drpg-misc').turnCount }),
     delayed: mode === 'cancel' ? '本次只补' : undefined,
@@ -41,6 +43,14 @@ async function scenario(browser, mode) {
           return JSON.stringify([make(names[mode === 'field' ? 1 : 0])]);
         }
       }
+      if (cloudTest) return JSON.stringify(names.map(name => name === 'Z高达' ? {
+        ...make(name), dangerLevel: 'LV.6，提坦斯热兵器宪兵戒备森严，且奥古夺机引发的MS战斗余波随时波及街区，容错率较低。',
+        region: '绿色诺亚1号内部街区及外围军港，禁止擅自进入殖民地管制区。',
+        desc: '宇宙世纪0087年，奥古的潜入行动即将开始。', peakPower: '精锐机动战士驾驶员',
+        contractorDist: '总人数24人，天启乐园8人、圣域乐园4人、死亡乐园4人、守望乐园3人、圣光乐园3人、轮回乐园2人。',
+        identity: '伪装为殖民地港口维修工的契约者。', entryPoint: '军港交班前', mainMission: '护送维修班撤出交火区',
+        sideMission: '回收维修记录', warning: '避开军港巡逻队',
+      } : make(name)));
       return JSON.stringify([...names].reverse().map(make));
     },
   });
@@ -49,7 +59,7 @@ async function scenario(browser, mode) {
   };
   try {
     const before = await start('世界选择验收');
-    if (mode === 'mobile' || mode === 'mobileCatalog') await page.setViewportSize({ width: 390, height: 844 });
+    if (mode.startsWith('mobile')) await page.setViewportSize({ width: 390, height: 844 });
     await page.getByTitle(/展开.*选择世界/).click();
     await button(/^🌍 选择世界$/).click();
     const rank = page.getByPlaceholder('X', { exact: true });
@@ -57,7 +67,132 @@ async function scenario(browser, mode) {
     const custom = page.getByPlaceholder(/^手动输入想生成的世界/);
     const generate = page.locator('.atlas-world-config').getByRole('button', { name: '生成', exact: true });
     const title = name => page.getByRole('heading', { name, exact: true });
-    if (['catalog', 'mobileCatalog', 'leisure', 'offline'].includes(mode)) {
+    if (cloudTest) {
+      const cloud = require('../src/data/cloudWorldCovers.json');
+      const remote = require('../src/data/worldCovers.json');
+      const single = mode === 'compactCover';
+      const names = single ? ['Z高达'] : ['Z高达', '恋与深空', '我不是戏神', '白马啸西风'];
+      const image = page.locator('.world-cover > button img');
+      const full = name => 'https://zhushen-space.pages.dev/world-covers/' + cloud[name];
+      const small = name => full(name) + '.sm.webp';
+      const hits = [];
+      const fallback = [];
+      const fixtures = process.env.ZS_COVER_FIXTURES;
+      const pixel = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+      await page.route('https://zhushen-space.pages.dev/world-covers/*', async route => {
+        const url = route.request().url();
+        hits.push(url);
+        if (url === small('我不是戏神') || url === small('白马啸西风')) return route.abort();
+        if (url === full('恋与深空') && hits.filter(hit => hit === url).length === 1) return route.abort();
+        const file = url.split('/').pop();
+        const headers = { 'Access-Control-Allow-Origin': '*' };
+        if (fixtures) return route.fulfill({ path: join(fixtures, file), headers });
+        return route.fulfill({ body: pixel, contentType: 'image/png', headers });
+      });
+      await page.route(url => Object.values(remote).includes(url.href), route => {
+        fallback.push(route.request().url());
+        return route.fulfill({ contentType: 'image/png', body: pixel });
+      });
+      await custom.fill(names.join('，'));
+      await button(/单独生成/).click();
+      await title(names[0]).waitFor();
+      await image.evaluate(img => img.decode());
+      assert.deepEqual(hits, [small(names[0])], '首屏只请求当前预览图');
+      assert.deepEqual(fallback, []);
+      const sizes = single ? [[1340,820],[1024,680],[1024,600],[1024,900],[966,818],[1200,750],[1280,760]]
+        : [mode.startsWith('mobile') ? [390,844] : [1440,960]];
+      for (const [width, height] of sizes) {
+        await page.setViewportSize({ width, height });
+        const dims = await page.locator('.world-card-panel').evaluate(async el => {
+          await document.fonts.ready;
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const rect = sel => el.querySelector(sel).getBoundingClientRect();
+          const head = rect('.atlas-world-title');
+          const body = rect('.atlas-reader');
+          const btns = rect('.world-card-actions');
+          const poster = rect('.world-cover > button img');
+          return { w: el.clientWidth, h: el.clientHeight, head: head.height, body: body.height, buttons: btns.height,
+            overflow: el.scrollWidth - el.clientWidth, bottom: btns.bottom, top: head.top,
+            clear: body.top >= head.bottom - 1 && body.bottom <= btns.top + 1 && poster.bottom <= head.bottom + 1 };
+        });
+        await shot(width + 'x' + height);
+        assert.ok(dims.clear && dims.overflow <= 1 && dims.top >= 0 && dims.bottom <= height + 1 &&
+          dims.body >= Math.min(220, dims.h * .44), JSON.stringify({ width, height, ...dims }));
+        assert.equal(await page.locator('.world-card-level').innerText().then(s => s.includes('LV.6')), true);
+        assert.match(await page.locator('.world-card-details').innerText(), /容错率较低/);
+        assert.match(await page.locator('.world-card-details').innerText(), /禁止擅自进入殖民地/);
+      }
+      assert.deepEqual(hits, [small(names[0])]);
+      await image.click();
+      await button('下载原图').waitFor();
+      const zoom = page.locator('.world-cover-viewer[open] img');
+      await zoom.evaluate(img => img.decode());
+      assert.deepEqual(hits, [small(names[0]), full(names[0])]);
+      if (fixtures) assert.equal(await zoom.evaluate(img => img.naturalHeight), 1000);
+      await shot('zoom');
+      if (!process.env.ZS_TEST_BUNDLE?.includes('mobile')) {
+        const [download] = await Promise.all([page.waitForEvent('download'), button('下载原图').click()]);
+        assert.equal(download.suggestedFilename(), 'Z高达-封面.jpg');
+        assert.equal(await download.failure(), null);
+        assert.equal(hits.length, 2);
+      }
+      await button('关闭封面').click();
+      if (!single) {
+        await button(/查看第 2 个世界 恋与深空/).click();
+        await image.evaluate(img => img.decode());
+        assert.equal(hits.at(-1), small(names[1]));
+        await image.click();
+        await button('重试').click();
+        await button('下载原图').waitFor();
+        await button('关闭封面').click();
+        await button(/查看第 3 个世界 我不是戏神/).click();
+        await page.waitForFunction(url => document.querySelector('.world-cover > button img')?.currentSrc === url, remote[names[2]]);
+        await button(/查看第 4 个世界 白马啸西风/).click();
+        await button('重试封面').waitFor();
+        assert.deepEqual(fallback, [remote[names[2]]]);
+      }
+      assert.deepEqual(calls.map(c => c.names), [names]);
+    } else if (mode === 'cover' || mode === 'mobileCover') {
+      const covers = require('../src/data/worldCovers.json');
+      const names = ['火影忍者', '海贼王', '雾港书屋', '鬼灭之刃'];
+      const image = page.locator('.world-cover > button img');
+      const checkCover = async name => {
+        await title(name).waitFor();
+        await image.waitFor();
+        const url = await image.evaluate(async el => { await el.decode(); return el.currentSrc; });
+        assert.equal(url, covers[name]);
+        assert.ok(await page.locator('.atlas-world-title').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      };
+      // 使用本地模拟图片，断网时同样覆盖换卡、改名和坏链。
+      await page.route(url => Object.values(covers).includes(url.href), route => {
+        assert.equal(route.request().headers().referer, undefined);
+        if (route.request().url() === covers['鬼灭之刃']) return route.abort();
+        return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="900"><rect width="600" height="900" fill="navy"/></svg>' });
+      });
+      await custom.fill(names.join('，'));
+      await button(/单独生成/).click();
+      await checkCover(names[0]);
+      await shot('first');
+      await button('查看《火影忍者》封面').click();
+      await page.getByRole('dialog', { name: '火影忍者封面' }).waitFor();
+      await button('关闭封面').click();
+      await button(/查看第 2 个世界 海贼王/).click();
+      await checkCover(names[1]);
+      await button('✎ 编辑').click();
+      await page.getByPlaceholder('世界名称', { exact: true }).fill('我欲封天');
+      await button('✓ 完成编辑').click();
+      await checkCover('我欲封天');
+      await shot('edited');
+      await button(/查看第 3 个世界 雾港书屋/).click();
+      await title(names[2]).waitFor();
+      assert.equal(await image.count(), 0);
+      await button(/查看第 4 个世界 鬼灭之刃/).click();
+      await title(names[3]).waitFor();
+      await image.waitFor({ state: 'detached' });
+      await button(/查看第 1 个世界 火影忍者/).click();
+      await checkCover(names[0]);
+      assert.deepEqual(calls.map(c => c.names), [names]);
+    } else if (['catalog', 'mobileCatalog', 'leisure', 'offline'].includes(mode)) {
       await rank.fill('1');
       await search.waitFor();
       if (mode === 'catalog' || mode === 'mobileCatalog') {
@@ -189,5 +324,5 @@ async function scenario(browser, mode) {
   } finally { await close(); }
 }
 
-run(scenario, ['catalog', 'mobileCatalog', 'leisure', 'offline', 'repair', 'field', 'mobile', 'cancel'])
+run(scenario, ['catalog', 'mobileCatalog', 'leisure', 'offline', 'repair', 'field', 'mobile', 'cancel', 'cover', 'mobileCover', 'cloudCover', 'mobileCloudCover', 'compactCover'])
   .catch(error => { console.error(error); process.exitCode = 1; });
