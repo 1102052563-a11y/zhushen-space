@@ -1,3 +1,5 @@
+import { mark } from './recordMarks';
+import { escapeText as escapeHtml, renderRecord, rule } from './narrativeRecords';
 /* 正文 / 用户消息 → HTML 渲染（纯函数·无副作用·从 App.tsx 抽出 2026-06-19）。
    - wrapSettlementBlocks/toHtml：把模块结算块（> 引用块 / 【…结算…】块）打包成琥珀格子，HTML 感知透传
    - renderDiceCard / renderKillCard / renderSettlementCard：检定骰子卡 / 击杀结算卡 / 世界结算卡
@@ -12,9 +14,6 @@ import { storyImageSrc } from '../platform/storyImages';
 
 export interface StoryImage { anchor: string; url: string; prompt: string; nsfw: string; ts: number }
 
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
 function attrEsc(s: string): string {
   return escapeHtml(s).replace(/"/g, '&quot;');
 }
@@ -109,7 +108,7 @@ export function ttsAttribSpeaker(lead: string, names: string[]): string | undefi
 }
 function dialogueIconHtml(line: string, speaker: string): string {
   const attr = (s: string) => escapeHtml(s).replace(/"/g, '&quot;');
-  return `<span class="dialogue-play" role="button" tabindex="0" data-line="${attr(line)}" data-speaker="${attr(speaker)}" title="朗读这句" aria-label="朗读这句" style="cursor:pointer;font-size:0.78em;opacity:0.5;margin:0 0.12em;vertical-align:0.08em;user-select:none">🔊</span>`;
+  return `<span class="dialogue-play" role="button" tabindex="0" data-line="${attr(line)}" data-speaker="${attr(speaker)}" title="朗读这句" aria-label="朗读这句" style="cursor:pointer;font-size:0.78em;opacity:0.5;margin:0 0.12em;vertical-align:0.08em;user-select:none">🔊${mark("play")}</span>`;
 }
 
 // 模块块标题（无 > 前缀时的兜底识别）。模块化输出规范见 ST_WI_Modular_Output：
@@ -134,7 +133,7 @@ function renderSettleBlock(title: string, body: string[]): string {
     // 修复"】等收尾符号被句末标点切到下一行、独占一行"：仅由收尾括号/标点组成的碎片并回上一行
     const out: string[] = [];
     for (const c of raw) {
-      if (out.length && /^[】」』）)\]》〕＞>"”'’。，、；;！!？?…·\s]+$/.test(c)) out[out.length - 1] += c;
+      if (out.length && /^[】」』）)\]》〕＞>"”'’。，、；;！!？?…·\s]+(?:@@ZSDLG\d+@@)?$/.test(c)) out[out.length - 1] += c;
       else out.push(c);
     }
     return out;
@@ -143,24 +142,13 @@ function renderSettleBlock(title: string, body: string[]): string {
   // 结算块「结构化标签」本地化：en/vi 界面下把块标题/字段/单位的中文换成当前语言（正文散文不受影响·仅这些模板标签）
   const _lang = (() => { try { return useSettings.getState().language; } catch { return 'zh-Hans'; } })();
   const L = (_lang === 'en' || _lang === 'vi') ? (s: string) => translateNarrativeLabels(s, _lang) : (s: string) => s;
-  const head = realTitle
-    ? `<div class="text-[13px] font-bold text-amber-300 mb-1 tracking-wider">${escapeHtml(L(realTitle))}</div>`
-    : '';
-  const bodyHtml = lines.length
-    ? lines.map((l) => `<div>${escapeHtml(L(l))}</div>`).join('')
-    : '';
-  // 仅给现有结算块着色。分类只取本地化前的标题，属性值使用固定枚举。
-  const kind = /任务/.test(realTitle) ? 'quest' : /判定/.test(realTitle) ? 'check' : /提示/.test(realTitle) ? 'notice' : 'entry';
-  const ornament = L(realTitle).length <= 10 && kind !== 'entry' ? ' data-ornament' : '';
-  return '<div data-ruling="' + kind + '"' + ornament + ' class="my-2 rounded-lg border border-amber-700/40 bg-amber-900/20 px-3 py-2">' + head +
-    `<div class="text-[15px] text-slate-200/90 leading-relaxed space-y-0.5">${bodyHtml}</div>` +
-    '</div>';
+  return renderRecord(realTitle, L(realTitle), lines.map(L));
 }
 // 把模块块（橙线引用块 + 标题块）用"格子"包起来突出显示。
 // HTML 感知：含 HTML 标签的行/区域原样透传（让 ST 正则输出的 HTML 卡片正常渲染），
 // 同时仍对同一条消息里的 > 引用块 / 【…结算…】块打包——修复"消息里只要有一处 HTML，
 // 整条消息就跳过结算格子，导致 > 模块块退化成普通框"的问题。
-function wrapSettlementBlocks(text: string, ctx: ProseCtx): string {
+function wrapSettlementBlocks(text: string, ctx: ProseCtx, world: boolean): string {
   const lines = text.split('\n');
   const out: string[] = [];
   const isQuote = (l: string) => /^\s*[>＞]\s*\S/.test(l);   // 容多空格/Tab/全角＞ 前缀（AI 常缩进体行，否则散落在卡外不被包裹）
@@ -210,7 +198,9 @@ function wrapSettlementBlocks(text: string, ctx: ProseCtx): string {
     }
     const prose = !!line.trim() && !line.trimStart().startsWith('@@ZS');
     const gap = prose && previousProse === i - 1 ? '<span class="narr-gap" aria-hidden="true"></span>' : '';
-    out.push(gap + styleProse(escapeHtml(line), ctx));
+    const proseHtml = styleProse(escapeHtml(line), ctx);
+    const section = world && /^【[^】]+】$/.test(line.trim());
+    out.push(gap + (section ? '<span class="zs-world-section">' + proseHtml + '</span>' : proseHtml));
     if (prose) previousProse = i;
     i++;
   }
@@ -219,12 +209,12 @@ function wrapSettlementBlocks(text: string, ctx: ProseCtx): string {
 
 // 将正文内容转为 HTML：始终走 HTML 感知的结算块打包（既渲染 ST 正则输出的 HTML，
 // 又对 > 模块块/【…结算…】块统一打琥珀格子，二者可在同一条消息里共存）。
-function toHtml(text: string, ctx: ProseCtx = NO_CODEX): string {
+function toHtml(text: string, ctx: ProseCtx = NO_CODEX, world = false): string {
   // <style> 块先整体抽出（跨行·只认闭合对），行级管线跑完再以「作用域化+消毒」形态还原：
   // 每条选择器强制加 .narrative-content 前缀（ST 把楼内 CSS 锁进 .mes_text 的同款思路）——
   // 美化卡可从任意楼层改聊天区观感（含其他楼层），但永远摸不到聊天区外的应用壳。
   const { text: work, styles } = extractStyleBlocks(text);
-  let html = wrapSettlementBlocks(work, ctx);
+  let html = wrapSettlementBlocks(work, ctx, world);
   if (styles.length) {
     // 替换必须用回调形式：CSS 里可能含 $&/$1 等序列，字符串形式会被当替换模板解析
     renderScopedStyles(styles, '.narrative-content').forEach((tag, idx) => {
@@ -236,17 +226,7 @@ function toHtml(text: string, ctx: ProseCtx = NO_CODEX): string {
   return html;
 }
 
-/* 检定结果卡片：把 <检定结果>…</检定结果> 块渲染成彩色骰子卡（按成功等级着色）。
-   注意：类名用 DICE_STYLE 里的【完整字面量】，勿做片段拼接（Tailwind 只收录源码里出现的完整类名）。*/
-const DICE_STYLE: Record<string, { b: string; t: string }> = {
-  大成功: { b: 'border-amber-500/50 bg-amber-900/20', t: 'text-amber-300' },
-  碾压成功: { b: 'border-emerald-600/50 bg-emerald-900/15', t: 'text-emerald-300' },
-  极难成功: { b: 'border-emerald-600/50 bg-emerald-900/15', t: 'text-emerald-300' },
-  困难成功: { b: 'border-emerald-700/40 bg-emerald-900/15', t: 'text-emerald-300' },
-  成功: { b: 'border-emerald-700/40 bg-emerald-900/15', t: 'text-emerald-300' },
-  失败: { b: 'border-slate-600/40 bg-slate-800/30', t: 'text-slate-300' },
-  大失败: { b: 'border-red-700/50 bg-red-900/20', t: 'text-red-300' },
-};
+// 保留原有的检定等级优先级与结果提取。
 const DICE_LEVELS = ['大成功', '碾压成功', '极难成功', '困难成功', '大失败', '失败', '成功'];
 function renderDiceCard(inner: string): string {
   const text = String(inner).trim();
@@ -262,17 +242,14 @@ function renderDiceCard(inner: string): string {
   const consM = text.match(/后果[:：]\s*([^\n]*)/);
   const isBacklash = /反噬/.test(after);
   const multM = after.match(/后果[×x]\s*([\d.]+)/);
-  const st = DICE_STYLE[level] || DICE_STYLE['成功'];
-  const badge = isBacklash
-    ? '<span class="text-[11px] font-mono text-red-300">反噬己方</span>'
-    : multM ? `<span class="text-[11px] font-mono ${st.t}">后果×${escapeHtml(multM[1])}</span>` : '';
-  return '<div class="my-2 rounded-lg border ' + st.b + ' px-3 py-2">'
-    + '<div class="flex items-center gap-2 mb-0.5"><span>🎲</span>'
-    + '<span class="text-[13px] font-bold ' + st.t + ' tracking-wider">' + escapeHtml(level) + '</span>' + badge + '</div>'
-    + (head ? '<div class="text-[13px] text-slate-200/90">' + escapeHtml(head) + '</div>' : '')
-    + (calc ? '<div class="text-[12px] font-mono text-slate-400">' + escapeHtml(calc) + '</div>' : '')
-    + (reasonM ? '<div class="text-[12px] text-slate-300 mt-1">裁定：' + escapeHtml(reasonM[1]) + '</div>' : '')
-    + (consM ? '<div class="text-[12px] font-mono text-slate-400">后果：' + escapeHtml(consM[1]) + '</div>' : '')
+  const badge = isBacklash ? '反噬己方' : multM ? '后果×' + escapeHtml(multM[1]) : '';
+  return '<div data-zs-box="dice" data-grade="' + level + '" class="record is-dice">'
+    + '<div class="rec-top">' + mark('dice') + '<span class="rec-bracket">🎲</span>'
+    + '<span class="rec-type">' + level + '</span>' + (badge ? '<span class="zs-meta">' + badge + '</span>' : '') + rule + '</div>'
+    + (head ? '<div class="rec-line">' + escapeHtml(head) + '</div>' : '')
+    + (calc ? '<div class="zs-formula">' + escapeHtml(calc) + '</div>' : '')
+    + (reasonM ? '<div class="rec-line"><span class="rec-key">裁定：</span>' + escapeHtml(reasonM[1]) + '</div>' : '')
+    + (consM ? '<div class="rec-line"><span class="rec-key">后果：</span>' + escapeHtml(consM[1]) + '</div>' : '')
     + '</div>';
 }
 /* 击杀结算卡：把已算定的 <击杀结算> 文本块渲染成卡片
@@ -284,23 +261,18 @@ function renderKillCard(inner: string): string {
   const rows = lines.slice(1).map((r) => {
     const seg = r.split('|').map((s) => s.trim());
     const name = seg[0] || '', gap = seg[1] || '', pts = seg[2] || '';
-    const gapColor = /越阶/.test(gap) ? 'text-rose-300' : /碾压/.test(gap) ? 'text-slate-500' : 'text-slate-300';
-    const ptsColor = /未建档/.test(pts) ? 'text-slate-500' : /^主角/.test(pts) ? 'text-amber-300' : 'text-sky-300';
-    return '<div class="flex items-center justify-between text-[12px] py-0.5">'
-      + '<span class="text-slate-200/90">' + escapeHtml(name) + '</span>'
-      + '<span class="flex items-center gap-2"><span class="' + gapColor + '">' + escapeHtml(gap) + '</span>'
-      + '<span class="font-mono ' + ptsColor + '">' + escapeHtml(pts) + '</span></span></div>';
+    return '<div class="zs-kill"><span class="zs-victim">' + escapeHtml(name) + '</span>'
+      + '<span class="zs-stats"><span class="zs-gap">' + escapeHtml(gap) + '</span>'
+      + '<span class="zs-share">' + escapeHtml(pts) + '</span></span></div>';
   }).join('');
-  return '<div class="my-2 rounded-lg border border-amber-700/40 bg-amber-900/10 px-3 py-2">'
-    + '<div class="flex items-center gap-2 mb-1"><span>⚔️</span>'
-    + '<span class="text-[13px] font-bold text-amber-300 tracking-wider">击杀结算</span>'
-    + '<span class="text-[12px] font-mono text-amber-200/80">' + escapeHtml(head) + '</span></div>'
-    + rows + '</div>';
+  return '<div data-zs-box="kill" class="record is-kill"><div class="rec-top">'
+    + mark('combat') + '<span class="rec-bracket">⚔️</span><span class="rec-type">击杀结算</span>'
+    + '<span class="zs-meta">' + escapeHtml(head) + '</span>' + rule + '</div>' + rows + '</div>';
 }
 /* 世界结算卡：把 <世界结算>…</世界结算> 的 markdown 面板渲染成华丽边框结算卡（内部 markdown 走 toHtml）。 */
 function renderSettlementCard(inner: string, ctx: ProseCtx): string {
-  const body = toHtml(String(inner).trim(), ctx);
-  return '<div class="settlement-card">'
+  const body = toHtml(String(inner).trim(), ctx, true);
+  return '<div data-zs-box="world" class="settlement-card record is-world">'
     + '<div class="settlement-corner tl"></div><div class="settlement-corner tr"></div>'
     + '<div class="settlement-corner bl"></div><div class="settlement-corner br"></div>'
     + '<div class="settlement-body">' + body + '</div></div>';

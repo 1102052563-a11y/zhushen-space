@@ -3,6 +3,7 @@ import { detail, inspire, seePlan, supportLabel, talkDetail, throwPlan,
   type Receipt, type Support, type TablePlan } from '../systems/tableDesk';
 import type { TableResult } from '../systems/tableRules';
 import './TablePanel.css';
+import './SettlementReports.css';
 
 const signed=(n:number)=>n>=0?'+'+n:String(n);
 const formula=(r:TableResult)=>r.breakdown.map(t=>t.label+' '+signed(t.value)).join('　');
@@ -21,7 +22,7 @@ export function ReceiptView({receipt:c}:{receipt:Receipt}){
   const r=c.result;
   const rolled=r.dice.length>0;
   const outcome=[r.outcome,r.social?.grade&&r.social.grade!==r.outcome&&r.social.grade!=='待定'?'交涉'+r.social.grade:''].filter(Boolean).join(' · ');
-  return <section className="tp tp-receipt" data-success={r.success}>
+  return <section className="tp tp-receipt" data-success={r.success} data-settle-report="table" data-roll-tone={r.success?'yes':'no'}>
     <div className="tp-line"><b>{c.name}{r.intent.target?' → '+r.intent.target:''}</b><span>{rolled||r.passive?r.skill+' · '+edge[r.edge]:'免掷'}</span></div>
     <div className="tp-action">{r.intent.action}</div>
     <div className="tp-out">

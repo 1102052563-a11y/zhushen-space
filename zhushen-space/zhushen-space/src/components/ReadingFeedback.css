@@ -64,23 +64,6 @@ html[data-ui-light="1"]{
 #chat [data-floor][class~="ring-2"] {box-shadow:0 0 0 1px rgb(var(--c-gold)/.25);outline:1px solid rgb(var(--c-gold)/.18);outline-offset:4px;border-radius:2px}
 #chat [data-floor][class~="ring-2"]>.mes {box-shadow:-6px 0 0 -4px var(--fine-gold)}
 
-/* 文内判定与短通知。来自原文里已有的结构化标题。 */
-#chat .narrative-content [data-ruling]{
-  --metal:var(--fine-pause);position:relative;isolation:isolate;border-radius:var(--realm-radius,4px);
-  background-color:rgb(var(--c-panel)/.57);border-color:color-mix(in srgb,var(--metal) 24%,transparent);
-  box-shadow:inset 2px 0 color-mix(in srgb,var(--metal) 76%,transparent)
- }
-#chat .narrative-content [data-ruling=check]{--metal:var(--fine-rise)}
-#chat .narrative-content [data-ruling=notice]{--metal:color-mix(in srgb,var(--fine-accent) 58%,var(--fine-page))}
-#chat .narrative-content [data-ruling]::before{content:"";position:absolute;pointer-events:none;inset:0;z-index:-1;background:linear-gradient(107deg,color-mix(in srgb,var(--metal) 8%,transparent),transparent 64%)}
-#chat .narrative-content [data-ruling]>.text-amber-300 {color:var(--metal)}
-#chat .narrative-content [data-ruling]>div:last-child{color:var(--fine-page)}
-#chat .narrative-content [data-ornament]::after {
-  content:"";position:absolute;right:10px;top:11px;width:12px;height:12px;pointer-events:none;opacity:.77;
-  background:var(--metal);clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%,50% 0,50% 16%,16% 50%,50% 84%,84% 50%,50% 16%);
- }
-#chat .narrative-content [data-ruling=check]::after {clip-path:none;background:radial-gradient(circle,currentColor 0 16%,transparent 19% 43%,currentColor 47% 54%,transparent 59%),linear-gradient(currentColor,currentColor) center top/1px 3px no-repeat,linear-gradient(currentColor,currentColor) center bottom/1px 3px no-repeat,linear-gradient(currentColor,currentColor) left center/3px 1px no-repeat,linear-gradient(currentColor,currentColor) right center/3px 1px no-repeat;color:var(--metal)}
-#chat .narrative-content [data-ruling=notice]::after {clip-path:polygon(50% 0,60% 38%,100% 50%,60% 62%,50% 100%,40% 62%,0% 50%,40% 38%)}
 button[data-toast-tone]{
    --cue:var(--fine-accent);position:relative;isolation:isolate;overflow:hidden;border-radius:var(--realm-radius,5px);
    color:var(--fine-page);border-color:color-mix(in srgb,var(--cue) 45%,var(--fine-line));

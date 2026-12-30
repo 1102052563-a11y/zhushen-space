@@ -71,9 +71,9 @@ describe('正文实体标注', () => {
     expect(html).toContain('data-ek="n:C1"');
   });
 
-  it('结算块（琥珀格子）里不标——那是数值面板，不该长下划线', () => {
+  it('结算块里不标——那是数值面板，不该长下划线', () => {
     const html = toHtmlWithImages('> 【动作日志】苏晓出手了');
-    expect(html).toContain('border-amber-700/40');
+    expect(html).toContain('data-zs-box="block"');
     expect(html).not.toContain('zs-ent');
   });
 

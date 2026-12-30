@@ -39,12 +39,41 @@ function afterRender(key: string, read: () => void | boolean, waitMs = 0) {
   frames.set(key, requestAnimationFrame(step));
 }
 
+function revealRecords(message: Element) {
+  const boxes = all(message, '[data-zs-box], [data-settle-report]');
+  let count = 0;
+  for (const box of boxes) {
+    if (count === 4) break;
+    const bounds = box.getBoundingClientRect();
+    if (bounds.bottom < 0 || bounds.top > window.innerHeight) continue;
+    count++;
+    const inside = (selector: string) => one(box, selector);
+    play(inside(':scope > .rec-top .mark'), [
+      { opacity: .28, transform: 'rotate(-16deg) scale(.77)' },
+      { opacity: 1, transform: 'none' },
+    ], 320);
+    play(inside(':scope > .rec-top .rec-rule'), [
+      { transform: 'scaleX(.04)', opacity: .4 }, { transform: 'none', opacity: 1 },
+    ], 420);
+    reveal(inside(':scope > .rec-body .rec-name, :scope > .rec-top .rec-name'), 0, 3, 240, 40);
+    play(inside(':scope > .rec-body .rec-result'), [
+      { opacity: .45, scale: '1.18' }, { opacity: 1, scale: '1' },
+    ], 280, 140);
+    reveal(inside(':scope > .rec-body .income .rec-value'), 0, 4, 320, 180);
+    reveal(inside(':scope > .rec-body:only-child, :scope > .zs-formula, :scope > .rec-top .zs-meta, :scope > .settlement-body > .zs-world-section, .ws-grade, :scope > h4'), 0, 2, 260, 65);
+    for (const value of Array.from(all(box, '.rec-vital svg, .zs-share, .ws-value')).slice(0, 4)) {
+      play(value, [{ opacity: .56 }, { opacity: 1 }], 240, 140);
+    }
+  }
+}
+
 export function revealPosted(id: number) {
   afterRender('message-' + id, () => {
     const msg = one(document, '#chat .mes[data-msg-id="' + id + '"]');
     if (!msg) return false;
     if (msg.getAttribute('is_user') === 'true') {
       reveal(one(msg, '.mes_text'), 7, 0, 179);
+      revealRecords(msg);
       return;
     }
     const heading = one(msg, '.narrative-heading');
@@ -58,10 +87,7 @@ export function revealPosted(id: number) {
     }, 610));
     reveal(one(heading, 'svg'), -5, 0, 210);
     play(content, [{ opacity: .8 }, { opacity: 1 }], 188);
-    Array.from(all(content, '[data-ruling]')).slice(0, 4).forEach((el, i) => {
-      reveal(el, 0, 5, 247, 38 + i * 35);
-      reveal(one(el, '.text-amber-300'), -6, 0, 225, 86 + i * 35);
-    });
+    revealRecords(msg);
   }, 650);
 }
 

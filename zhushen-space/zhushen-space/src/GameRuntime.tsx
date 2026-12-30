@@ -11,6 +11,7 @@ import { attachInteractionFeedback } from './components/interactionFeedback';
 import './components/RealmInlay.css';
 import './components/InteractionFeedback.css';
 import './components/ReadingFeedback.css';
+import './components/NarrativeRecords.css';
 
 export default function GameRuntime({ initialAction }: { initialAction?: RuntimeAction }) {
   const [target, setTarget] = useState<HTMLDivElement | null>(null);

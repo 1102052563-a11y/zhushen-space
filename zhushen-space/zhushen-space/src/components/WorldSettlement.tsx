@@ -3,6 +3,7 @@ import { isAtLeast } from '../systems/settlementGrade';
 import { actualLines, hasGradeDetails, rewardDetails, type PostedSettlement } from '../systems/settlementView';
 import type { WorldSourceEntry } from '../systems/worldSource';
 import './WorldSettlement.css';
+import './SettlementReports.css';
 
 const number = (n: number) => n.toLocaleString('zh-CN', { maximumFractionDigits: 4 });
 const percent = (n: number) => number(n) + '%';
@@ -115,7 +116,7 @@ export function WorldSettlement({ receipt, record, latest }: {
   const counts = modern ? [['主线任务链', p.mainDone], ['主线环节', p.mainStages + ' / ' + p.mainStagesTotal],
     ['支线', p.sideDone], ['隐藏', p.hiddenDone], ['失败', p.failed], ['有效任务', p.effectiveCount]] as const :
     [['主线', p.mainDone], ['支线', p.sideDone], ['隐藏', p.hiddenDone], ['失败', p.failed]] as const;
-  return <section className="ws-report" aria-label="本次清算实收">
+  return <section className="ws-report" aria-label="本次清算实收" data-settle-report="world">
     <header className="ws-head">
       <div>
         <p className="ws-caption">世界结算</p>

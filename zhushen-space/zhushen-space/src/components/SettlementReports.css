@@ -1,0 +1,113 @@
+/* 仅限正式清算与检定结果。桌面预投面板、任务面板内的世界之源流水不继承此处样式。 */
+section[data-settle-report], div[data-settle-report] {
+  --sr-ink: rgb(var(--c-ink));
+  --sr-minor: var(--sr-ink);
+  --sr-accent: var(--sr-ink);
+  --sr-metal: var(--sr-ink);
+  --sr-line: rgb(var(--c-god) / .24);
+  --sr-gain: #9ce2c7;
+  --sr-loss: #ffafa6;
+  color: var(--sr-ink);
+  border-color: var(--sr-line);
+  border-radius: var(--realm-radius, 7px);
+  background: linear-gradient(119deg, rgb(var(--c-god) / .065), transparent 55%), rgb(var(--c-panel) / .72);
+  box-shadow: none;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+html[data-ui-light="1"] [data-settle-report] {
+  --sr-gain: #0a5844;
+  --sr-loss: #982e34;
+}
+@supports (color: color-mix(in srgb, red, blue)) {
+  section[data-settle-report], div[data-settle-report] {
+    --sr-minor: color-mix(in srgb, var(--sr-ink) 66%, rgb(var(--c-ink-dim)));
+    --sr-accent: color-mix(in srgb, rgb(var(--c-god)) 66%, var(--sr-ink));
+    --sr-metal: color-mix(in srgb, rgb(var(--c-gold)) 64%, var(--sr-ink));
+  }
+  html[data-ui-light="1"] [data-settle-report] {
+    --sr-accent: color-mix(in srgb, rgb(var(--c-god)) 35%, var(--sr-ink));
+    --sr-metal: color-mix(in srgb, rgb(var(--c-gold)) 29%, var(--sr-ink));
+  }
+  html[data-ui-theme="solarized-dark"] [data-settle-report] {
+    --sr-accent: color-mix(in srgb, rgb(var(--c-god)) 50%, var(--sr-ink));
+    --sr-metal: color-mix(in srgb, rgb(var(--c-gold)) 50%, var(--sr-ink));
+  }
+}
+
+/* 现有实收数字、等级、流水与所有原生折叠项共用主题色，保持列数和收拢断点。 */
+.ws-report[data-settle-report], [data-settle-report] .ws-source {
+  --ws-gold: var(--sr-accent);
+  --ws-muted: var(--sr-minor);
+  --ws-hair: var(--sr-line);
+  color: var(--sr-ink);
+}
+.ws-report[data-settle-report] .ws-head {
+  background: radial-gradient(ellipse at 87% 40%, rgb(var(--c-god) / .095), transparent 66%);
+}
+.ws-report[data-settle-report] :is(.ws-head h3, .ws-actual h4, .ws-balances > div,
+  .ws-balances summary, .ws-counts dd, .ws-equation b, .ws-status, .ws-inset, .ws-scores strong) { color: var(--sr-ink); }
+.ws-report[data-settle-report] :is(.ws-status span + span, .ws-source strong, .ws-rank strong,
+  .ws-terms summary, .ws-stages > div:last-child dd) { color: var(--sr-accent); }
+[data-settle-report] :is(.ws-grade, .ws-grade span) { color: var(--sr-metal); text-shadow: none; }
+[data-settle-report] .ws-grade { background: radial-gradient(circle, rgb(var(--c-gold) / .13), transparent 69%); }
+[data-settle-report] .ws-caption::after { background: linear-gradient(90deg, currentColor, transparent); }
+[data-settle-report] :is(.ws-rank, .ws-actual ul, .ws-story, .ws-source small) { color: var(--sr-minor); }
+[data-settle-report] :is(.ws-actual button, .ws-notes) {
+  background: rgb(var(--c-gold) / .05);
+  border-color: var(--sr-metal);
+  color: var(--sr-metal);
+}
+.ws-report[data-settle-report] :is(.ws-value, .ws-delta) { color: var(--sr-gain); }
+.ws-report[data-settle-report] .ws-debit { color: var(--sr-loss); }
+[data-settle-report] :is(.ws-grading, .ws-balances > *, .ws-source li) { border-color: rgb(var(--c-ink) / .13); }
+[data-settle-report] .ws-scores i { background: var(--sr-line); }
+[data-settle-report] .ws-scores i i { background: var(--sr-accent); }
+[data-settle-report] :is(dd, .ws-value, .ws-source strong, .ws-delta) { font-family: 'Segoe UI', Arial, sans-serif; }
+
+/* 旧档无完整核定计划，仅给旧文本回执换色。 */
+[data-settle-report="legacy"] h4 { font: 700 17px/1.5 var(--realm-type, var(--app-font)); color: var(--sr-accent); }
+[data-settle-report="legacy"] ul { color: var(--sr-ink); font: 14px/1.7 var(--app-font); }
+[data-settle-report="legacy"] > div { border-color: var(--sr-line); color: var(--sr-minor); }
+[data-settle-report="legacy"] button { color: var(--sr-accent); }
+
+/* 骰面和标题仅引用组件中已有的判定结果。 */
+[data-settle-report][data-roll-tone="yes"] { --sr-roll: var(--sr-gain); }
+[data-settle-report][data-roll-tone="no"] { --sr-roll: var(--sr-loss); }
+[data-settle-report][data-roll-tone="cost"] { --sr-roll: var(--sr-metal); }
+div[data-settle-report][data-roll-tone] { font-size: 14px; line-height: 1.65; }
+[data-roll-tone] :is(.sr-roll-action, details, [class*="text-slate"], .tp-effect, .tp-faint, .tp-ledger, .tp-talk) {
+  color: var(--sr-minor);
+}
+[data-roll-tone] :is(.font-mono, summary) {
+  font: 13px/1.6 var(--app-font);
+  color: var(--sr-minor);
+  opacity: 1;
+}
+[data-settle-report][data-roll-tone] :is(strong, .font-bold, .tp-out strong) {
+  color: var(--sr-roll);
+  font-size: 17px;
+  letter-spacing: .045em;
+}
+[data-roll-tone] svg[role=img] :is(polygon, rect) { stroke: var(--sr-roll); fill: rgb(var(--c-god) / .06); }
+[data-roll-tone] svg[role=img] line { stroke: var(--sr-roll); }
+[data-roll-tone] svg text { fill: var(--sr-ink); }
+[data-roll-tone] :is(.tp-line, .tp-ledger b, .tp-die) { color: var(--sr-accent); filter: none; }
+[data-roll-tone] .tp-action { color: var(--sr-ink); }
+[data-roll-tone] :is(.tp-ledger span, .tp-talk) { border-color: var(--sr-line); background: rgb(var(--c-god) / .07); }
+[data-roll-tone] .tp-die path { fill: rgb(var(--c-panel2)); }
+[data-roll-tone] .tp-die path:last-of-type { fill: rgb(var(--c-god) / .1); }
+[data-roll-tone] .tp-out > div { min-width: 0; }
+
+[data-settle-report] :is(button, summary):focus-visible { outline: 2px solid var(--sr-accent); outline-offset: -2px; }
+[data-settle-report] button:hover { background: rgb(var(--c-god) / .12); }
+[data-settle-report] details > summary:is(:hover, :focus-visible) { color: var(--sr-metal); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-settle-report] summary { transition: color .12s; }
+  [data-settle-report] summary::after { transition: transform .18s; }
+  [data-settle-report] details[open] > :not(summary) { animation: sr-expand .2s cubic-bezier(.2,.8,.2,1); }
+}
+@keyframes sr-expand { from { opacity: .58; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) {
+  [data-roll-tone] :is(.zs-dice-rolling, .zs-dice-pulse, .tp-die.thrown) { animation: none; }
+}

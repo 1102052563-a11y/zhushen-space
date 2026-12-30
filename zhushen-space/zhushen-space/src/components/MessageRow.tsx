@@ -233,7 +233,7 @@ const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, r
           {presentation.receipt ? <WorldSettlement receipt={presentation.receipt} record={presentation.record} latest={isLast} />
             : msg.role === 'assistant' && msg.settlementReceipt && Array.isArray(msg.settlementReceipt.actual) &&
             Array.isArray(msg.settlementReceipt.notes) && (
-            <section className="my-3 p-3 rounded-lg border border-emerald-400/35 bg-emerald-900/10 text-[13px] leading-relaxed break-words" aria-label="本次清算实收">
+            <section className="my-3 p-3 rounded-lg border border-emerald-400/35 bg-emerald-900/10 text-[13px] leading-relaxed break-words" aria-label="本次清算实收" data-settle-report="legacy">
               <h4 className="font-semibold text-emerald-300 mb-2">清算实收　{String(msg.settlementReceipt.world)}</h4>
               <ul className="grid gap-1 sm:grid-cols-2 font-mono text-slate-200">
                 {msg.settlementReceipt.actual.map((line, i) => <li key={i}>{String(line)}</li>)}
