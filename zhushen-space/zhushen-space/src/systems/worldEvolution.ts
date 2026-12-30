@@ -1,4 +1,5 @@
-import { generationScope, reportGenerationFailure } from './generationDiagnostics';
+import { worldReviewPrompt } from './evolutionChecks';
+import { generationScope, reportGenerationFailure, reportGenerationReview } from './generationDiagnostics';
 import type { SharedSummary } from './storyMemory/actions';
 import {
   NARRATIVE_FIRST_RULE, CAUSAL_WEIGHT_RULE, RUMOR_EVOLUTION_RULE, WORLD_EVENT_LIFECYCLE_RULE, ECONOMY_RULE,
@@ -236,11 +237,12 @@ export function createWorldEvolution(ctx: WorldContext) {
         (worldEnabled ? '本轮有天气指令时可按需另附 <weatherfx>。' : '只允许主角任务指令，不改其他世界数据。'),
     ].filter(Boolean).join('\n\n');
 
+    const review = worldReviewPrompt(!!worldEnabled, !!quest, !!shared, !!actionClock);
     const responseCheck = generationScope();
     try {
       if (shared) shared.sent = true;
       const { content: reply, traceId } = responseCheck.watch(await apiChatFallback(chain, [
-        { role: 'system', content: shared ? systemPrompt + '\n【输出补充】本回合还须在末尾追加独立总结块。\n' + shared.system : systemPrompt },
+        { role: 'system', content: (shared ? systemPrompt + '\n【输出补充】本回合还须在末尾追加独立总结块。\n' + shared.system : systemPrompt) + '\n\n' + review },
         { role: 'user', content: '请按要求输出本轮 <upstore> 指令块。' + (worldEnabled ? '需要自定义天气时可另附 <weatherfx>。' : '')
           + (shared ? '最后另附剧情总结。以下素材仅用于总结，禁止据此更新本轮变量。\n' + shared.user : '') },
       ], { promptTask: shared ? 'worldWithSummary' : 'worldEvolution', label: '世界与杂项演化',
@@ -262,6 +264,15 @@ export function createWorldEvolution(ctx: WorldContext) {
         guard: phaseGuard, worldName: M.worldName, playerTier, round, worldEnabled, quest, narrative: evidence,
         previousStory, actionClock, clockBefore: M,
       }, worldReply);
+      if (applied != null) {
+        const after = useMisc.getState();
+        reportGenerationReview(traceId, [
+          !worldEnabled ? '世界维护未开启。' : (actionClock ? '本轮已由系统推进。' : '') +
+            '世界时钟 ' + (M.worldTime || '未设定') + ' → ' + (after.worldTime || '未设定') + '。',
+          (quest ? '任务维护开启。' : '任务维护关闭。') + '本次世界与任务共应用 ' + applied + ' 项变更。',
+          ...(shared ? ['采用合并请求，仅用本轮指令处理变更，总结另行归档。'] : []),
+        ]);
+      }
       if (applied != null && shared) { shared.reply = formal; shared.traceId = traceId; }
       // 手动批次只在收到 true 后刷新一次自动档。成功的事务还可能推进物价、剧情弧或世界版本。
       if (manual) return applied != null;

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSettings } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
-import { generationLog, generationProblem, generationScope, receivedGeneration, reportGenerationFailure, validateGeneration } from './generationDiagnostics';
+import { generationLog, generationProblem, generationScope, receivedGeneration, reportGenerationFailure, reportGenerationRepair, reportGenerationReview, validateGeneration } from './generationDiagnostics';
 
 const api = { baseUrl: 'https://mock.test/v1', apiKey: 'test-long-credential', modelId: 'local', temperature: .5, maxTokens: 400, topP: 1 };
 const messages = [{ role: 'user', content: '不可入日志的玩家输入' }];
@@ -14,6 +14,51 @@ beforeEach(() => {
 afterEach(() => { generationLog.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('本次运行的生成记录', () => {
+  it('核对摘要按请求号追加，独立于修复和响应状态，保留同一请求后续的校验错误', () => {
+    const id = receivedGeneration({ label: '世界与杂项演化', reply: '同一回复' });
+    receivedGeneration({ label: '世界与杂项演化', reply: '同一回复' });
+    const before = generationLog.snapshot();
+    reportGenerationReview(id, [' 任务已更新 ', '任务已更新', '']);
+    expect(generationLog.snapshot()).toEqual([before[0], { ...before[1], review: ['任务已更新'] }]);
+    reportGenerationRepair(id, ['补全标签']);
+    reportGenerationReview(id, ['任务已更新', '天气未变']);
+    reportGenerationFailure({ traceId: id, error: '合并总结缺失', stage: '校验' });
+    expect(generationLog.snapshot()[0]).toMatchObject({
+      id, problem: '合并总结缺失', stage: '校验', reply: '同一回复',
+      repairs: ['补全标签'], review: ['任务已更新', '天气未变'],
+    });
+  });
+  it('核对摘要先脱敏再限长，对条数和总占用设限', () => {
+    const id = receivedGeneration({ label: 'NPC 日记' });
+    reportGenerationReview(id, [
+      '日期已核对<think>不应显示</think>', '{"reasoning_content":"不可见"}',
+      'Bearer mock-credential', 'https://mock.test?key=hidden-value', 'token=hidden-value', '字'.repeat(300),
+      ...Array.from({ length: 40 }, (_, i) => '条目' + i),
+    ]);
+    const notes = generationLog.snapshot()[0].review!;
+    expect(notes).toHaveLength(8);
+    expect(notes.every(note => note.length <= 180)).toBe(true);
+    expect(notes.join(' ')).toContain('日期已核对');
+    expect(notes.join(' ')).not.toMatch(/不应显示|不可见|mock-credential|hidden-value/);
+    generationLog.appliedMvu(id, '修复', false, undefined, { code: '字'.repeat(2000000), secrets: [] });
+    expect(generationLog.snapshot()[0].mvuCode).toBeUndefined();
+    expect(generationLog.snapshot()[0].review).toEqual(notes);
+  });
+  it('核对摘要仅通知有效更新，清空后迟到的核对信息不会重建记录', () => {
+    const id = receivedGeneration({ label: 'NPC 日记' });
+    const fn = vi.fn();
+    const off = generationLog.subscribe(fn);
+    try {
+      reportGenerationReview(id, ['日记已写入']);
+      reportGenerationReview(id, ['日记已写入']);
+      reportGenerationReview(undefined, ['没有编号']);
+      expect(fn).toHaveBeenCalledTimes(1);
+      generationLog.clear();
+      reportGenerationReview(id, ['迟到的核对信息']);
+      expect(generationLog.snapshot()).toEqual([]);
+      expect(fn).toHaveBeenCalledTimes(2);
+    } finally { off(); }
+  });
   it.each([
     [502, '{"choices":[{"message":"upstream reset"}]}', '上游服务'],
     [503, '<!doctype html><title>Service unavailable</title>', '服务端'],

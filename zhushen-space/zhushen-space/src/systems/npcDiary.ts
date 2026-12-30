@@ -90,15 +90,16 @@ export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; ms
   const { sameWorld } = await import('./worldScope');
   const { getPrompt } = await import('../store/promptOverrideStore');
   const { NPC_DIARY_RULE } = await import('../promptRules');
+  const { diaryContext, diaryResult } = await import('./evolutionChecks');
 
   const rec = useNpc.getState().npcs[npcId];
   if (!rec) return { ok: false, msg: '找不到该角色' };
   if (!canWriteDiary(rec)) return { ok: false, msg: '该角色无法生成新日记。' };
   const M = useMisc.getState();
   const wn = M.worldName || '';
+  const context = diaryContext(M.worldTime || M.paradiseTime || '', rec);
   const known = eventsKnownTo(M.worldEvents ?? [], rec.name || '', wn, sameWorld);
   const playerName = usePlayer.getState().profile.name || '主角';
-  const deeds = (rec.deedLog ?? []).slice(-4).map((d) => `${d.time ? `${d.time}·` : ''}${d.description}`).join('；');
   const lines = [
     `【你是谁】${rec.name}（${[rec.npcTag, rec.realm, rec.profession].filter(Boolean).join('·')}）`,
     rec.personality && `性格：${String(rec.personality).slice(0, 60)}`,
@@ -106,7 +107,6 @@ export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; ms
     rec.status && `近况：${String(rec.status).slice(0, 60)}`,
     rec.innerVoice && `此刻心绪：${String(rec.innerVoice).slice(0, 80)}`,
     `与${playerName}（主角）的关系：好感 ${rec.favor ?? 0}${rec.callPlayer ? `，你称呼TA「${rec.callPlayer}」` : ''}`,
-    deeds && `你最近的经历：${deeds}`,
     known.length && `你知道的时事：${known.slice(0, 3).join('；')}`,
     `【今天】世界：${wn || '轮回乐园'}；时间：${M.worldTime || M.paradiseTime || '（未设定）'}${M.weather ? `；天气：${M.weather}` : ''}`,
   ].filter(Boolean).join('\n');
@@ -118,15 +118,16 @@ export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; ms
   let writing = false;
   try {
     const content = check.watch(await npcChatCompletion(
-      getPrompt('NPC_DIARY_RULE', NPC_DIARY_RULE) + '\n\n' + lines,
+      getPrompt('NPC_DIARY_RULE', NPC_DIARY_RULE) + '\n\n' + lines + '\n\n' + context.prompt,
       '写下今天的日记（按格式：日期/天气 头字段 + 第一人称正文；涂改标记宁缺毋滥）。', 'diary', request.signal, check.onTrace));
     if (!request.current()) return { ok: false, msg: '当前进度或角色已变更，日记未保存。' };
     const d = parseDiary(npcObservationText(content, '日记'));
     if (d.content.length < 30) throw Error('日记正文只有 ' + d.content.length + ' 字，去除日期、天气与纪念品后至少需要 30 字。');
+    const reviewed = diaryResult(context, d);
     const entry: NpcDiaryEntry = {
-      date: d.date || M.worldTime || M.paradiseTime || '某日',
+      date: reviewed.date || M.worldTime || M.paradiseTime || '某日',
       weather: d.weather || M.weather || undefined,
-      content: d.content, collection: d.collection, at: Date.now(),
+      content: d.content, collection: reviewed.collection, at: Date.now(),
     };
     writing = true;
     runStateTransaction('NPC 日记', () => {
@@ -134,6 +135,7 @@ export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; ms
       const extra = pushDiary(live.extra, entry);
       useNpc.getState().upsertNpc(npcId, { extra: extra as Record<string, string> });
     });
+    check.review(reviewed.notes);
     return { ok: true, msg: '' };
   } catch (e) {
     if (!request.current()) return { ok: false, msg: '当前进度或角色已变更，日记未保存。' };

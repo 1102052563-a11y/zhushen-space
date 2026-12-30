@@ -16,6 +16,7 @@ function state(e: GenerationEvent, short = false) {
   return short ? '收到' : '收到回复';
 }
 const useLog = () => useSyncExternalStore(generationLog.subscribe, generationLog.snapshot, generationLog.snapshot);
+const reviewText = (e: GenerationEvent) => e.review?.length ? ['核对摘要', ...e.review].join('\n') : '';
 
 export function GenerationLogButton() {
   const failures = useLog().filter(needsGenerationAttention).length;
@@ -34,7 +35,7 @@ function LogDetail({ event }: { event: GenerationEvent }) {
     finishLabel(event.finish), event.ms != null ? (event.ms/1000).toFixed(2)+' 秒' : ''].filter(Boolean).join('  ·  ');
   const output = event.mvuCode ?? event.reply;
   const pending = event.mvuResult === '已修复所选项' ? '其余待核对项请在「MVU 结算」中查看。' : '';
-  const summary = [event.label,meta,state(event),event.problem,event.repairs?.join('、'),pending,output].filter(Boolean).join('\n');
+  const summary = [event.label,meta,state(event),event.problem,event.repairs?.join('、'),reviewText(event),pending,output].filter(Boolean).join('\n');
   return <article className="gen-detail">
     <div className="gen-name"><strong>{event.label}</strong><span>{state(event)}</span></div>
     <div className="gen-meta">{meta}</div>
@@ -48,6 +49,10 @@ function LogDetail({ event }: { event: GenerationEvent }) {
       <h3>{event.problem ? '失败前已尝试的本地修复' : '本地自动修复'}</h3>
       <ul>{event.repairs.map(note => <li key={note}>{note}</li>)}</ul>
       <small>未为这次格式修复调用模型。实际变更以回合记录为准。</small>
+    </section>}
+    {!!event.review?.length && <section className="gen-review my-4 rounded-lg border border-[var(--gd-line)] bg-[var(--gd-panel)] px-4 py-3 select-text">
+      <h3 className="font-semibold text-[var(--gd-accent)]">核对摘要</h3>
+      <ul className="mt-2 list-disc pl-5">{event.review.map(note => <li key={note}>{note}</li>)}</ul>
     </section>}
     <div className="gen-caption"><h3>{event.mvuCode ? '修复后合并代码' : '实际返回' + (event.shortened ? ' · 已截取首尾' : '')}</h3>
       <button type="button" onClick={async () => {
@@ -77,7 +82,7 @@ function History({ initial, close }: { initial: number; close(): void }) {
     return () => dialog.close();
   }, []);
   const entries = logs.filter(e => (filter === 'all' || (filter === 'fixed' ? !e.problem && (e.repairs?.length || e.mvuResult?.startsWith('已修复')) : e.problem))
-    && [e.label,e.model,e.status,state(e),e.problem,e.repairs].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
+    && [e.label,e.model,e.status,state(e),e.problem,e.repairs,reviewText(e)].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
   const current = entries.find(e => e.id === selected) ?? entries[0];
   return <dialog className="gen-dialog" aria-label="生成记录" ref={ref} onCancel={close}
     onClick={e => { if (e.target === ref.current) close(); }} onKeyDown={e => e.stopPropagation()}>
@@ -90,7 +95,7 @@ function History({ initial, close }: { initial: number; close(): void }) {
         <button aria-pressed={filter==='failed'} onClick={()=>change('failed')}>{logs.some(e => e.mvuResult) ? '待核对与失败' : '失败尝试'} {logs.filter(e=>e.problem).length}</button>
         <button aria-pressed={filter==='fixed'} onClick={()=>change('fixed')}>已修复</button>
         <button aria-pressed={filter==='all'} onClick={()=>change('all')}>全部</button>
-        <input value={query} onChange={e=>search(e.target.value)} type="search" aria-label="搜索生成记录" placeholder="功能、模型或状态码" />
+        <input value={query} onChange={e=>search(e.target.value)} type="search" aria-label="搜索生成记录" placeholder="功能、模型、状态码或摘要" />
       </div>
       {current ? <div className="gen-split">
         <div className="gen-list" role="group" aria-label="生成请求">

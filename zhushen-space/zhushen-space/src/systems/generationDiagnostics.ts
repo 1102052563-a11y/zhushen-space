@@ -20,6 +20,8 @@ export interface GenerationEvent {
   recovered?: boolean;
   localFallback?: 'pending' | 'applied';
   repairs?: string[];
+  /** 业务层确认的结果，仅供查看，与本地修复、模型回复分开。 */
+  review?: string[];
   mvuResult?: '已应用' | '部分应用' | '已修复' | '已修复所选项' | '已由 AI 修复' | '已重算' | '已重算所选项' | '重算已通过';
 }
 type Source = {
@@ -32,17 +34,23 @@ type Source = {
 type Failure = Source & { error: unknown };
 const LIMIT = 64000;
 const HISTORY_LIMIT = 2000000;
+const REVIEW_LINES = 8;
+const REVIEW_WIDTH = 180;
 let serial = 0;
 let events: readonly GenerationEvent[] = [];
 const observers = new Set<() => void>();
 const reported = new WeakSet<object>();
 const ping = () => { for (const cb of observers) cb(); };
 
+function eventSize(e: GenerationEvent) {
+  return e.reply.length + (e.mvuCode?.length ?? 0) + (e.review?.join('\n').length ?? 0);
+}
+
 function recent(rows: GenerationEvent[]) {
   let total = 0, failures = 0, received = 0;
   return rows.filter(e => {
     if (e.problem ? ++failures > 60 : ++received > 36) return false;
-    const size = e.reply.length + (e.mvuCode?.length ?? 0);
+    const size = eventSize(e);
     if (total + size > HISTORY_LIMIT) return false;
     total += size;
     return true;
@@ -68,7 +76,7 @@ export const generationLog = {
     const target = events.find(e => e.id === id && !e.problem);
     if (!target) return;
     const merged = output && clean(output.code, output.secrets);
-    const mvuCode = merged && merged.length + target.reply.length <= HISTORY_LIMIT ? merged : undefined;
+    const mvuCode = merged && eventSize({ ...target, mvuCode: merged }) <= HISTORY_LIMIT ? merged : undefined;
     const result = kind === '更新' ? '已应用' : kind === '重算' ? (partial ? '已重算所选项' : '已重算')
       : partial ? '已修复所选项' : '已修复';
     events = recent(events.map(e => {
@@ -199,7 +207,7 @@ function store(info: Source, error?: unknown) {
   const stage = serviceError ? '响应' : info.stage ?? (/写入|落地|事务|档案已变|入库|未生效/.test(problem) ? '写入' : '校验');
   const event: GenerationEvent = {
     finish: info.finish ?? old?.finish,
-    id, at: Date.now(), label, model, status, stage, problem, reply, shortened, repairs: old?.repairs,
+    id, at: Date.now(), label, model, status, stage, problem, reply, shortened, repairs: old?.repairs, review: old?.review,
     ...(info.partialMvu && { mvuResult: '部分应用' }),
     attempt: info.attempt ?? old?.attempt, ms: info.ms ?? old?.ms,
     hint: info.partialMvu ? '可用操作已生效。请在「MVU 结算」中核对剩余问题。'
@@ -219,6 +227,22 @@ function store(info: Source, error?: unknown) {
 }
 
 export const receivedGeneration = (source: Source) => store({ ...source, stage: '响应' });
+export function reportGenerationReview(id: number | undefined, notes: string[]): void {
+  const target = id && events.find(e => e.id === id);
+  if (!target || !notes.length) return;
+  const lines = new Set(target.review);
+  for (const note of notes) {
+    if (lines.size >= REVIEW_LINES) break;
+    const text = clean(note).replace(/\s+/g, ' ').trim();
+    if (!text || text === OMIT) continue;
+    lines.add(text.length > REVIEW_WIDTH ? text.slice(0, REVIEW_WIDTH - 1) + '…' : text);
+  }
+  if (lines.size === (target.review?.length ?? 0)) return;
+  const updated = { ...target, review: [...lines] };
+  if (eventSize(updated) > HISTORY_LIMIT) return;
+  events = recent(events.map(e => e === target ? updated : e));
+  ping();
+}
 export function reportGenerationRepair(traceId: number | undefined, notes: string[]) {
   if (!traceId || !notes.length || !events.some(e => e.id === traceId)) return;
   events = events.map(e => e.id === traceId

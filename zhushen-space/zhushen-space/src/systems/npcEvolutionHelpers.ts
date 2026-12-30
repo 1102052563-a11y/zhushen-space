@@ -9,7 +9,7 @@ import { apiChatFallback } from './apiChat';
 import { socialApiChain, socialApiParams } from './socialApi';
 import { variableTiming } from './completionStatus';
 import { socialPrompts } from './modelPrompts/social';
-import { reportGenerationFailure, reportGenerationRepair } from './generationDiagnostics';
+import { reportGenerationFailure, reportGenerationRepair, reportGenerationReview } from './generationDiagnostics';
 import { evolutionReply } from './evolutionRequest';
 import { observeContaminated } from './npcObserve';
 import { serializeEvents } from './miscParser';
@@ -54,6 +54,7 @@ export function npcReplyCheck(label: string) {
   let traceId: number | undefined;
   let reply: string | undefined;
   return {
+    review(notes: string[]) { reportGenerationReview(traceId, notes); },
     repairs(notes: string[]) { reportGenerationRepair(traceId, notes); },
     onTrace(id?: number) { traceId = id; },
     watch(content: string) { reply = content; return content; },
@@ -107,7 +108,7 @@ export async function npcChatCompletion(systemPrompt: string, userContent: strin
     chain,
     [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }],
     { label: label || socialPrompts[promptTask].title, promptTask, timeoutMs: timing.timeoutMs,
-      firstByteTimeoutMs: timing.firstByteTimeoutMs, ...sampling, requireContent: !isObservation, signal },
+      firstByteTimeoutMs: timing.firstByteTimeoutMs, ...sampling, requireContent: feature === 'diary' || !isObservation, signal },
   );
   onTrace?.(traceId);
   return content;
