@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isDesktop } from '../platform';
 import {
   checkPlugin, listPlugins, reloadPlugin, setPluginEnabled, showPlugin,
-  updatePlugin, type PluginInfo,
+  showTwintail, updatePlugin, type PluginInfo,
 } from '../plugins/host';
 import { describePage, resolveRoute, searchSettings } from './settingsCatalog';
 import { refreshPlugins, runPluginAction, usePluginSettings } from './pluginSettingsState';
@@ -10,7 +10,7 @@ import { refreshPlugins, runPluginAction, usePluginSettings } from './pluginSett
 vi.mock('../platform', () => ({ isDesktop: vi.fn() }));
 vi.mock('../plugins/host', () => ({
   checkPlugin: vi.fn(), listPlugins: vi.fn(), reloadPlugin: vi.fn(),
-  setPluginEnabled: vi.fn(), showPlugin: vi.fn(), updatePlugin: vi.fn(),
+  setPluginEnabled: vi.fn(), showPlugin: vi.fn(), showTwintail: vi.fn(), updatePlugin: vi.fn(),
 }));
 
 const helper: PluginInfo = {
@@ -30,7 +30,7 @@ describe('设置中的独立插件页', () => {
   it('从设置目录和搜索直达插件页', () => {
     expect(resolveRoute('plugins')).toEqual({ page: 'plugins' });
     expect(describePage('plugins')).toMatchObject({ parent: 'home', name: '插件' });
-    for (const query of ['插件更新', '酒馆助手', '提示词助手', 'ST-Prompt-Template', '重新加载']) {
+    for (const query of ['插件更新', '酒馆助手', '提示词助手', 'ST-Prompt-Template', '重新加载', '双马尾']) {
       expect(searchSettings(query).map(item => item.page)).toContain('plugins');
     }
   });
@@ -40,9 +40,19 @@ describe('设置中的独立插件页', () => {
     await refreshPlugins();
     expect(listPlugins).toHaveBeenCalledTimes(2);
     expect(getState().plugins.map(p => p.enabled)).toEqual([false, false]);
-    for (const action of [checkPlugin, updatePlugin, setPluginEnabled, showPlugin, reloadPlugin]) {
+    for (const action of [checkPlugin, updatePlugin, setPluginEnabled, showPlugin, showTwintail, reloadPlugin]) {
       expect(action).not.toHaveBeenCalled();
     }
+  });
+
+  it('双马尾入口仅在酒馆助手下按需启动，可从关闭状态直接打开', async () => {
+    vi.mocked(isDesktop).mockReturnValue(false);
+    await refreshPlugins();
+    await runPluginAction({ type: 'twintail', id: template.id });
+    expect(showTwintail).not.toHaveBeenCalled();
+    await runPluginAction({ type: 'twintail', id: helper.id });
+    expect(showTwintail).toHaveBeenCalledOnce();
+    expect(updatePlugin).not.toHaveBeenCalled();
   });
 
   it('启用后才可打开插件界面和重新加载', async () => {

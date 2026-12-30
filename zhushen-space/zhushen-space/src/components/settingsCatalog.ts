@@ -18,7 +18,7 @@ export const groups: Group[] = [
     { page: 'appearance', icon: 'look', name: '界面外观美化', keywords: '主题 颜色 护眼 配色 深色 浅色' },
     { page: 'audio', icon: 'sound', name: '音效设置', keywords: '背景音乐 BGM 音量 环境音 随机播放' },
     { page: 'save', icon: 'save', name: '存档管理', keywords: '自动存档 备份 恢复 导出 导入 读档' },
-    { page: 'plugins', icon: 'plugins', name: '插件', keywords: '插件更新 检查更新 扩展设置 酒馆助手 提示词助手 提示词模板 脚本库 EJS JS-Slash-Runner ST-Prompt-Template TavernHelper SillyTavern Plugins Extensions 重新加载' },
+    { page: 'plugins', icon: 'plugins', name: '插件', keywords: '插件更新 检查更新 扩展设置 酒馆助手 双马尾 双马尾插件 版本更新 口令 提示词助手 提示词模板 脚本库 EJS JS-Slash-Runner ST-Prompt-Template TavernHelper SillyTavern Plugins Extensions 重新加载' },
   ] },
   { name: '内容生成', links: [
     { page: 'textgen-detail', icon: 'pen', name: '正文生成', keywords: '正文世界书 对话' },

@@ -1,4 +1,5 @@
 import { bundled, manage, readPackage, requireId, versions } from './packages';
+import { flushPluginStorage, loadPluginState, pluginPrefix as prefix, savePluginState } from './pluginStorage';
 import type { PluginGameSnapshot } from '../platform/pluginGame';
 
 export interface PluginInfo {
@@ -7,13 +8,20 @@ export interface PluginInfo {
 }
 const blank:PluginGameSnapshot = { chatId:'',playerName:'玩家',characterName:'轮回乐园',turn:0,messages:[],variables:{},characters:[],worldBooks:[] };
 let game=blank;
-const prefix='lunhui.plugins.v1.';
 function read(key:string) {
   try { return JSON.parse(localStorage.getItem(prefix+key)||'{}'); } catch {return {}}
 }
 function write(key:string,value:unknown) { localStorage.setItem(prefix+key,JSON.stringify(value)); }
 const enabled=new Set(bundled.filter(p=>read('enabled')?.[p.id]===true).map(p=>p.id));
 const status=new Map<string,Pick<PluginInfo,'state'|'error'>>();
+let storageWarning:string|undefined;
+const storageFailure='插件设置未保存，请检查本地存储空间后重试。';
+function storageStatus(warning?:string) {
+  if(storageWarning===warning)return;
+  storageWarning=warning;
+  if(warning)current?.port.postMessage({action:'notice',data:warning});
+  changed();
+}
 const watchers=new Set<()=>void>();
 function changed(){for(const fn of watchers)fn()}
 export function onPluginChange(fn:()=>void){watchers.add(fn);return ()=>{watchers.delete(fn)}}
@@ -21,10 +29,11 @@ export function hasEnabledPlugins(){return enabled.size>0}
 export async function listPlugins():Promise<PluginInfo[]> {
   const info=await versions();
   return bundled.map(p=>({...p,builtin:true,enabled:enabled.has(p.id),
-    version:info.find(v=>v.id===p.id)?.version||p.version,state:'inactive',...status.get(p.id)}));
+    version:info.find(v=>v.id===p.id)?.version||p.version,state:'inactive',error:storageWarning,...status.get(p.id)}));
 }
 const explain=(e:unknown)=>e instanceof Error?e.message:String(e);
 interface FrameSession {
+  twintail?: boolean;
   frame:HTMLIFrameElement;
   dialog:HTMLDialogElement;
   port:MessagePort;
@@ -32,6 +41,8 @@ interface FrameSession {
   chatId:string;
 }
 let current:FrameSession|undefined;
+let retiring:FrameSession|undefined;
+let lastSave=Promise.resolve();
 let job:Promise<void>|undefined;
 let serial=0;
 let generation=0;
@@ -53,18 +64,26 @@ function createDialog(frame:HTMLIFrameElement) {
   dialog.append(bar,frame);
   return dialog;
 }
-function stop(){
+function stop(saveBeforeSwitch=false){
   generation++;
   job=undefined;
   status.clear();
   const old=current;
   current=undefined;
   if(!old)return;
+  const ready=!old.pending.has(0);
   for(const item of old.pending.values())item.reject(Error('插件已停止或存档已切换。'));
   old.pending.clear();
-  old.port.close();
   old.dialog.close();
-  old.dialog.remove();
+  const dispose=()=>{old.port.close();old.dialog.remove()};
+  // The helper debounces edits. Request a final snapshot before the previous
+  // chat's frame is discarded, even if a switch occurs immediately after import.
+  if(saveBeforeSwitch&&ready){
+    retiring=old;
+    lastSave=call(old,'save',null,3000).then(()=>{},()=>{
+      storageStatus('切换存档时插件没有响应，最近修改可能尚未保存。');
+    }).finally(()=>{retiring=undefined;dispose()});
+  }else dispose();
 }
 function call(session:FrameSession,action:string,data:unknown,ms=15000,signal?:AbortSignal) {
   const seq=action==='init'?0:++serial;
@@ -86,27 +105,38 @@ async function launch(n:number) {
   const ids=[...enabled];
   for(const id of ids)status.set(id,{state:'loading'});
   changed();
-  const [{prepareModules,createFrame},packs]=await Promise.all([
-    import('./frame'), Promise.all(ids.map(readPackage)),
+  const [{prepareModules,createFrame},packs,{createUpdateReader}]=await Promise.all([
+    import('./frame'), Promise.all(ids.map(readPackage)), import('./twintailUpdate'),
   ]);
-  const code=await prepareModules(packs);
+  const [code,stored]=await Promise.all([prepareModules(packs),lastSave.then(()=>loadPluginState(game.chatId))]);
   if(n!==generation)return;
   const frame=createFrame();
   const dialog=createDialog(frame);
   const {port1:port,port2}=new MessageChannel();
   const s:FrameSession={frame,dialog,port,pending:new Map(),chatId:game.chatId};
+  const readUpdate=createUpdateReader();
   current=s;
-  port.onmessage=async({data})=>{
-    if(s!==current||!data)return;
+  port.onmessage=async({data,ports})=>{
+    if(!data)return;
+    if(s!==current&&!(s===retiring&&(data.type==='save'||(!data.type&&s.pending.has(data.seq)))))return;
     if(data.type==='save'){
       try{
         const {local,saved,chatId}=JSON.parse(data.data);
         if(chatId!==s.chatId)return;
-        write('global',local);
-        if(chatId)write('chat.'+chatId,saved);
+        await savePluginState(chatId,local,saved);
+        storageStatus();
       }catch {
-        port.postMessage({action:'notice',data:'插件设置未保存，请检查本地存储空间。'});
+        storageStatus(storageFailure);
       }
+    }else if(data.type==='twintail'&&enabled.has('JS-Slash-Runner')){
+      s.twintail=data.active===true;
+    }else if(data.type==='updateFile'&&ports[0]&&s.twintail){
+      const reply=ports[0];
+      try {
+        const bytes=await readUpdate(data.url);
+        reply.postMessage({bytes},[bytes]);
+      }catch{reply.postMessage({error:true})}
+      finally{reply.close()}
     }else if(data.type==='draft'){
       if(!s.chatId||s.chatId!==data.chatId||typeof data.text!=='string'||data.text.length>16000)return;
       const {fillPluginInput}=await import('../platform/pluginGame');
@@ -132,7 +162,7 @@ async function launch(n:number) {
   frame.onload=()=>{
     frame.onload=null;
     if(current!==s)return;
-    frame.contentWindow?.postMessage({...code,game,local:read('global'),saved:s.chatId?read('chat.'+s.chatId):{}},'*',[port2]);
+    frame.contentWindow?.postMessage({...code,game,...stored},'*',[port2]);
   };
   dialog.addEventListener('close',()=>port.postMessage({action:'save'}));
   document.body.append(dialog);
@@ -152,8 +182,22 @@ function ensure(){
   }
   return job;
 }
+// An import/update must not report success until the snapshot is durable.
+export async function flushPluginSettings(timeout=15000) {
+  if(current)await call(current,'save',null,timeout);
+  else await lastSave;
+  try{
+    await flushPluginStorage();
+    storageStatus();
+  }catch{
+    storageStatus(storageFailure);
+    throw Error(storageFailure);
+  }
+}
 async function refresh(){
-  if(current)await call(current,'save',null,1200).catch(()=>{});
+  // Disabling the last plugin has no following launch to wait for the writes.
+  // Still allow recovery from an unresponsive frame or a full disk.
+  if(current)await flushPluginSettings(3000).catch(()=>storageStatus(storageFailure));
   stop();
   changed();
   await ensure();
@@ -185,10 +229,42 @@ export async function showPlugin(id?:string) {
   if(!current.dialog.open)current.dialog.showModal();
   current.port.postMessage({action:'show',data:id||enabled.values().next().value});
 }
+export function pluginStoryPort(){
+  if(current?.twintail && current.chatId && current.chatId===game.chatId && enabled.has('JS-Slash-Runner'))return current.port;
+}
+
+export async function showTwintail(){
+  const id='JS-Slash-Runner';
+  if(!enabled.has(id))await setPluginEnabled(id,true);
+  else if(status.get(id)?.state==='error')await reloadPlugin(id);
+  else await ensure();
+  const s=current;
+  if(!s||status.get(id)?.state!=='active')throw Error(status.get(id)?.error||'酒馆助手未就绪。');
+  if(!s.dialog.open)s.dialog.showModal();
+  s.frame.focus();
+  s.frame.contentWindow?.focus();
+  try{
+    await openTwintail(s);
+  }catch(error){
+    s.dialog.close();
+    throw error;
+  }
+}
+async function openTwintail(s:FrameSession){
+  if(!await call(s,'twintail',null)){
+    const {default:url}=await import('./twintail-v5.6.53.json?url');
+    const response=await window.fetch(url,{signal:AbortSignal.timeout(20000)});
+    if(!response.ok)throw Error('读取内置双马尾脚本失败。');
+    const script=await response.json();
+    if(s!==current)throw Error('已切换存档，请重新打开插件。');
+    await call(s,'twintail',script);
+  }
+  await flushPluginSettings();
+}
 export function syncPluginGame(next:PluginGameSnapshot){
   const reset=game.chatId!==next.chatId;
   game=next;
-  if(reset)stop();
+  if(reset)stop(true);
   if(!enabled.size)return;
   if(current)current.port.postMessage({action:'sync',data:next});
   else if(game.chatId&&![...status.values()].some(s=>s.state==='error'))void ensure().catch(()=>{});

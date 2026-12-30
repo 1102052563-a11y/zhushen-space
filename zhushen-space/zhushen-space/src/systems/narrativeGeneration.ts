@@ -1,5 +1,6 @@
 import { receivedGeneration, reportGenerationFailure } from './generationDiagnostics';
 import { isDesktop } from '../platform';
+import { pluginStoryPort } from '../plugins/host';
 import { beginModelTask } from '../platform/modelTasks';
 import { useMp } from '../store/multiplayerStore';
 import { useSettings, type ApiConfig, type TextGenPreset } from '../store/settingsStore';
@@ -9,7 +10,8 @@ import { flushChatWrites } from './chatDb';
 import type { ChatMessage } from './chatMessage';
 import { narrativeCheckpoints, validateNarrative, isNarrativeDraft, narrativeDraft, type NarrativeClaim } from './narrativeCheckpoint';
 import { displayNarrative, parseNarrativeReply, type NarrativeFilter, type NarrativeTarget } from './narrativeOutput';
-import { checkNarrativeSignal, readNarrativeReply, sendNarrativeRequest, type NarrativeMessage } from './narrativeRequest';
+import { checkNarrativeSignal, sendNarrativeRequest, type NarrativeMessage } from './narrativeRequest';
+import { readRecoverableStory } from './narrativeRecovery';
 import { updatePreview } from './narrativeStream';
 import { readingChoices } from './readingChoices';
 import { dndStreamText } from './dndChoices';
@@ -142,8 +144,9 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     const forDisplay = (text: string) => mvu ? stripMvuUpdates(text) : text;
     const allowImages = captureBackground(signal);
     const action = request.mvuInput ?? checkpoint?.snapshot.userText ?? '';
-    const transport = await sendNarrativeRequest({
+    const options: Parameters<typeof sendNarrativeRequest>[0] = {
       apiChain, preset, outMessages, useStream, signal, timing, task,
+      storyPort: !narrateOnly && solo() ? () => current() && solo() ? pluginStoryPort() : undefined : undefined,
       promptProfile: useSettings.getState().promptProfile,
       jointMvu,
       jointMvuView: jointMvu ? mvu?.sentView?.data : undefined,
@@ -154,7 +157,8 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
         apiDebugLog.replaceInput(narrLogId, messages);
         request.onInput?.(messages);
       },
-    });
+    };
+    const transport = await sendNarrativeRequest(options);
     checkCancelled();
     details.status = transport.response.status;
     details.model = transport.model;
@@ -203,11 +207,19 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     }
 
     readingStream = useStream;
-    const { raw, reply, usage, aborted } = await readNarrativeReply(transport, {
+    const { raw, reply, usage, aborted } = await readRecoverableStory(transport, options, {
       onQuiet: narrateOnly ? undefined : quiet => {
         if (current() && !signal.aborted) session.setNarrativePhase(quiet ? '已超过 45 秒未收到新内容，仍在等待…' : phase);
       },
       signal, timing, useStream, preview, finish: reason => { finish = reason; }, capture: text => { details.reply = text; }, onReasoning: narrateOnly ? undefined : markReasoning,
+    }, {
+      check: checkCancelled, phase: setNarrativePhase,
+      visible: text => {
+        const prose = splitThinkStream(forDisplay(text), openThink).visible ?? '';
+        // The recovery preview and continuation now begin with the visible prose.
+        if (prose) openThink = false;
+        return prose;
+      },
     });
     readingStream = false;
     if (!current()) throw new DOMException('进度已变更，已忽略旧正文', 'AbortError');

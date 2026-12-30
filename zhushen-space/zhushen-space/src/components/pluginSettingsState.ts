@@ -1,10 +1,10 @@
 import { create } from 'zustand';
 import { isDesktop } from '../platform';
 import {
-  checkPlugin, listPlugins, reloadPlugin, setPluginEnabled, showPlugin, updatePlugin, type PluginInfo,
+  checkPlugin, listPlugins, reloadPlugin, setPluginEnabled, showPlugin, showTwintail, updatePlugin, type PluginInfo,
 } from '../plugins/host';
 
-type Action = { id: string; type: 'toggle' | 'show' | 'reload' | 'check' | 'update' };
+type Action = { id: string; type: 'toggle' | 'show' | 'twintail' | 'reload' | 'check' | 'update' };
 type Check = { installed: string; current: boolean; version?: string };
 type State = {
   plugins: PluginInfo[];
@@ -45,6 +45,7 @@ export async function runPluginAction(action: Action) {
   const { busy, plugins, checks } = getState();
   const plugin = plugins.find(p => p.id === id);
   if (busy || !plugin?.builtin) return;
+  if (type === 'twintail' && (id !== 'JS-Slash-Runner' || plugin.state === 'loading')) return;
   if (type === 'show' && (!plugin.enabled || plugin.state === 'loading' || plugin.state === 'error')) return;
   if (type === 'reload' && (!plugin.enabled || plugin.state === 'loading')) return;
   if ((type === 'check' || type === 'update') && !isDesktop()) return;
@@ -55,6 +56,7 @@ export async function runPluginAction(action: Action) {
     switch (type) {
       case 'toggle': await setPluginEnabled(id, !plugin.enabled); break;
       case 'show': await showPlugin(id); break;
+      case 'twintail': await showTwintail(); break;
       case 'reload': await reloadPlugin(id); break;
       case 'check': {
         const pending = new Map(checks);

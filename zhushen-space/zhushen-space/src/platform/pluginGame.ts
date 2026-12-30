@@ -5,7 +5,7 @@ import { useMisc } from '../store/miscStore';
 import { useMp } from '../store/multiplayerStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
-import { useSettings, type WorldBookEntry } from '../store/settingsStore';
+import { resolveApiChain, useSettings, type WorldBookEntry } from '../store/settingsStore';
 import { useVariables } from '../store/variableStore';
 import { isMvuMode, useVariableMode } from '../store/variableMode';
 import { useGame } from '../store/gameStore';
@@ -33,6 +33,7 @@ type Entry = Pick<WorldBookEntry, 'uid' | 'key' | 'keysecondary' | 'comment' | '
 
 export type PluginGameSnapshot = {
   chatId: string;
+  model?: string;
   playerName: string;
   characterName: string;
   turn: number;
@@ -67,7 +68,9 @@ export function pluginSnapshot(rows: readonly ChatMessage[]): PluginGameSnapshot
     .filter(npc => npc.onScene && !npc.archived)
     .map(npc => ({ id: npc.id, name: npc.name,
       description: [npc.realm, npc.personality, npc.background].filter(Boolean).join('\n') }));
-  const worldBooks = useSettings.getState().textWorldBooks.filter(book => book.enabled)
+  const settings = useSettings.getState();
+  const model = resolveApiChain('text', settings.textUseSharedApi ? settings.api : settings.textApi, settings)[0]?.modelId;
+  const worldBooks = settings.textWorldBooks.filter(book => book.enabled)
     .map(({ id, name, enabled, entries }) => ({
       id, name, enabled,
       entries: entries.filter(entry => entry.enabled).map(
@@ -76,7 +79,7 @@ export function pluginSnapshot(rows: readonly ChatMessage[]): PluginGameSnapshot
             constant, selective, enabled, order, position, depth, role })),
     }));
   return {
-    chatId: pluginChatId(), playerName, characterName: worldName || '轮回乐园', turn: turnCount,
+    chatId: pluginChatId(), model, playerName, characterName: worldName || '轮回乐园', turn: turnCount,
     messages: rows.filter(row => !row.narrativeDraft).map(({ id, role, content }) => ({ id, role, content })),
     variables: { ...variables, custom: variables, worldName, worldTier, worldTime, turn: turnCount,
       ...(isMvuMode() ? { stat_data: pluginMvuData(latest) } : {}),
@@ -166,7 +169,10 @@ function subscribeGame(session: Session) {
     usePlayer.subscribe((s, p) => { if (s.profile !== p.profile || (isMvuMode() && s.achievements !== p.achievements)) stateChanged(); }),
     useNpc.subscribe((s, p) => { if (s.npcs !== p.npcs) stateChanged(); }),
     useVariables.subscribe((s, p) => { if (s.variables !== p.variables) stateChanged(); }),
-    useSettings.subscribe((s, p) => { if (s.textWorldBooks !== p.textWorldBooks) stateChanged(); }),
+    useSettings.subscribe((s, p) => {
+      if (s.textWorldBooks !== p.textWorldBooks || s.apiLibrary !== p.apiLibrary || s.apiRoutes !== p.apiRoutes ||
+          s.textUseSharedApi !== p.textUseSharedApi || s.textApi !== p.textApi || s.api !== p.api) stateChanged();
+    }),
     useMisc.subscribe((s, p) => {
       if (s.turnCount !== p.turnCount || s.worldName !== p.worldName ||
           s.worldTier !== p.worldTier || s.worldTime !== p.worldTime ||

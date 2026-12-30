@@ -11,6 +11,7 @@ import { hasNarrativeReasoning, narrativeUsage, readNarrativeStream, readNarrati
 import type { NarrativeTimer } from './narrativeTiming';
 import { jointReview } from './mvu/jointReview';
 import { isMvuOpening } from './mvu/openingProfile';
+import { sendPluginStory } from '../plugins/storyTransport';
 
 type VisionPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 export type NarrativeMessage = { role: string; content: string | VisionPart[] };
@@ -89,6 +90,7 @@ interface RequestOptions {
   jointMvu?: boolean;
   jointMvuView?: Record<string, unknown>;
   promptProfile?: PromptProfile;
+  storyPort?: () => MessagePort | undefined;
   onInput?(messages: { role: string; content: string }[]): void;
 }
 
@@ -142,11 +144,15 @@ export async function sendNarrativeRequest(options: RequestOptions, send = fetch
       };
       try {
         const request = buildProtocolRequest(ep, key, body, key === keys[0] ? options.onInput : undefined);
-        const payload = JSON.stringify(request.body);
-        timing.request();
-        const response = await send(request.url, {
-          method: 'POST', headers: request.headers, body: payload, signal,
-        }, { kind: 'narrative', task });
+        const submit = (outgoing: Record<string, unknown>) => {
+          timing.request();
+          return send(request.url, {
+            method: 'POST', headers: request.headers, body: JSON.stringify(outgoing), signal,
+          }, { kind: 'narrative', task });
+        };
+        const response = options.storyPort && protocolOf(ep) === 'openai'
+          ? await sendPluginStory(options.storyPort, request.body, signal, submit)
+          : await submit(request.body);
         checkNarrativeSignal(signal);
         if (response.ok) {
           markKeyGood(ep, key);

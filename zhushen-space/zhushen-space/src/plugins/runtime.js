@@ -22,7 +22,9 @@ window.addEventListener('message', async function start(event) {
       const s=document.createElement('script');s.text=code;document.head.appendChild(s);
     }
     const {core,notice,sync,save,saveSoon}=createContext(state,port);
-    installLocalScripts(notice);
+    const story=createStoryTransport();
+    const twintail=createTwintail(port,story,saveSoon);
+    installLocalScripts(notice,twintail);
     const iconStyle=document.createElement('style');
     iconStyle.textContent=state.fonts.map((url,i)=>'@font-face{font-family:"Font Awesome 6 Free";font-style:normal;font-weight:'+(i===0?900:400)+';font-display:swap;src:url('+url+') format("woff2")}').join('')+
       '.fa,.fas,.fa-solid{font-family:"Font Awesome 6 Free";font-weight:900}.far,.fa-regular{font-family:"Font Awesome 6 Free";font-weight:400}';
@@ -105,6 +107,9 @@ window.addEventListener('message', async function start(event) {
         save();
       }else if(action==='notice'){
         notice(data);
+      }else if(action==='twintail'){
+        result=await twintail.open(data);
+        save();
       }else if(action==='show'){
         const target=data==='JS-Slash-Runner'?$('#tavern_helper'):$('#prompt_template_settings');
         const other=data==='JS-Slash-Runner'?$('#prompt_template_settings'):$('#tavern_helper');
@@ -116,6 +121,7 @@ window.addEventListener('message', async function start(event) {
       if(seq)send({seq,value:result});
     }
     port.onmessage=e=>{
+      if(story.dispatch(e,twintail.storyFetch()))return;
       serial=serial.then(()=>dispatch(e.data)).catch(error=>{
         console.error('插件运行错误',error);
         if(e.data.seq)send({seq:e.data.seq,error:explain(error)});

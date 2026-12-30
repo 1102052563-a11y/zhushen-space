@@ -1,7 +1,7 @@
 // The helper normally creates another same-origin iframe for every library script.
 // Sandboxed srcdoc children cannot share a DOM. Run enabled local scripts within
 // the plugin realm, binding the helper's per-script methods to the owning element.
-function installLocalScripts(notice) {
+function installLocalScripts(notice,twintail) {
   class LocalScript extends HTMLElement {
     static observedAttributes=['srcdoc','src'];
     connectedCallback(){this.rebuild()}
@@ -28,13 +28,16 @@ function installLocalScripts(notice) {
       scope.setInterval=(...args)=>{const id=setInterval(...args);timers.add(id);return id};
       scope.setTimeout=(...args)=>{const id=setTimeout(...args);timers.add(id);return id};
       Object.defineProperty(scope,'EjsTemplate',{enumerable:true,get:()=>window.EjsTemplate});
+      const detach=twintail.attach(scope);
       this.cleanup=()=>{
         scope.dispatchEvent(new Event('pagehide'));
+        detach?.();
         scope.eventClearAll?.();
         for(const id of timers)clearTimeout(id);
       };
+      const active=this.cleanup;
       queueMicrotask(async()=>{
-        if(!this.isConnected||!this.cleanup)return;
+        if(!this.isConnected||this.cleanup!==active)return;
         try{
           const names=Object.keys(scope).filter(k=>/^[a-zA-Z_$][\w$]*$/.test(k));
           const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;

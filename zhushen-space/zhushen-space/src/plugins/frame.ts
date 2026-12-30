@@ -15,6 +15,8 @@ import icons from '@fortawesome/fontawesome-free/css/fontawesome.min.css?raw';
 import solid from '@fortawesome/fontawesome-free/webfonts/fa-solid-900.woff2?url';
 import regular from '@fortawesome/fontawesome-free/webfonts/fa-regular-400.woff2?url';
 import scripts from './localScripts.js?raw';
+import twintail from './twintailRuntime.js?raw';
+import story from './storyRuntime.js?raw';
 import type { PluginPackage } from './packages';
 
 const libs = [jquery, widgets, lodash, moment, handlebars, yaml, hljs, popper, showdown];
@@ -86,6 +88,6 @@ export function createFrame() {
     '<style>'+icons+skin+'</style></head><body>'+
     '<main id="extensions_settings"></main><section id="extensions_settings2"></section>'+
     '<div id="chat" hidden></div><div id="form_sheld"><div id="extensionsMenu"></div><div id="send_form"><textarea id="send_textarea" placeholder="在此输入内容，再填入游戏草稿"></textarea><button id="send_but">填入草稿</button></div></div>'+
-    '<div id="notices" role="status"></div><script>'+compat+'\n'+scripts+'\n'+bootstrap+'</script></body></html>';
+    '<div id="notices" role="status"></div><script>'+[compat,scripts,story,twintail,bootstrap].join('\n')+'</script></body></html>';
   return frame;
 }

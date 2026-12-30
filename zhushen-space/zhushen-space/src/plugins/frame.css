@@ -3,6 +3,7 @@ input,select,textarea,button,.menu_button{background:#1c2a39;color:inherit;borde
 html,body{color-scheme:dark;background:#101720;scrollbar-color:#385365 #101720}
 html{min-height:100%}body{--grey5050a:#344655;--grey50:#adbfce;--grey30:#4a5968}
 body .inline-drawer-icon:after{content:none}
+#twintail-console-panel .ufi-frame{overflow:clip!important}
 #prompt_template_settings label{margin:.45rem 0;gap:8px}#prompt_template_settings small{color:#b4c5d6}
 #prompt_template_settings [type=checkbox]{height:17px;width:17px}
 #extensionsMenu{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}

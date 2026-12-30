@@ -46,6 +46,8 @@ function createContext(state, port) {
     const old=chat.at(-1);
     const extra=new Map(chat.map(m=>[m.uid,{variables:m.variables,data:m.data,extra:m.extra}]));
     activeGame=next;
+    oai_settings.chat_completion_source='custom';
+    oai_settings.custom_model=next.model||'';
     const names=next.characters.length ? next.characters : [{name:next.characterName,description:''}];
     const extensions=characters[0]?.data?.extensions??saved.character??{};
     characters.splice(0,characters.length,...names.map((x,i)=>({
@@ -150,7 +152,7 @@ function createContext(state, port) {
     getCurrentChatId,getLastMessageId:()=>chat.length-1,getCharacterCardFields:()=>({...characters[0]?.data}),getCharacters:()=>characters,
     getOneCharacter:async id=>characters[id],getCharaFilename:()=>characters[0]?.name,getPastCharacterChats:async()=>[],
     getRequestHeaders:()=>({'Content-Type':'application/json'}),getThumbnailUrl:()=>'',getUserAvatar:()=>'',getUserAvatars:()=>[],
-    getMaxContextSize:()=>128000,getTokenCountAsync:async s=>Math.ceil(String(s).length/2),getChatCompletionModel:()=>'',
+    getMaxContextSize:()=>128000,getTokenCountAsync:async s=>Math.ceil(String(s).length/2),getChatCompletionModel:()=>activeGame.model||'',
     messageFormatting:s=>escape(s).replaceAll('\n','<br>'),substituteParams,substituteParamsExtended:substituteParams,baseChatReplace:substituteParams,
     cleanUpMessage:identity,parseMesExamples:()=>[],getBiasStrings:()=>({}),extractReasoningFromData:()=>'',countOccurrences:(s,x)=>s.split(x).length-1,
     setExtensionPrompt,getExtensionPromptRoleByName:n=>({user:1,assistant:2})[n]??0,renderExtensionTemplate,renderExtensionTemplateAsync:async(...a)=>renderExtensionTemplate(...a),
