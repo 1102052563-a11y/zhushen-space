@@ -33,8 +33,13 @@ const preset = [
   transferRule + '人物本轮取得或失去物品后离场，仍按行动前的编号核对。不得删除交易、虚构物品来源或擅自解除锁定。',
 ].join('\n');
 
-function scope({ indices, groupOnly }: AiRepairInput) {
+function scope({ indices, groupOnly }: AiRepairInput, targets?: string[]) {
   if (!indices) return '返回修复后的整份 MVU 代码，包含全部正确操作和修正后的操作。';
+  if (targets?.length === indices.length) return '本次为分组修复。' +
+    (groupOnly ? '上次返回仅含失败小组的回复。' : '上次返回是整楼代码，仅供对照。') +
+    '只输出“原楼指定路径和顺序”中的 ' + indices.length + ' 条操作，按组内位置排列，分别对应原楼第 ' +
+    indices.map(i => i + 1).join('、') + ' 条。程序会将修正项与其他正确操作合并输出整份 MVU 代码。' +
+    '保留原顺序、路径和对象身份。同一路径出现多次时逐条保留，不能合并或追加组外操作。新人物保留原档案，禁止删掉子表。仅同编号物品的清零与整件移除可按上述规则转换。';
   const source = groupOnly
     ? '上次返回仅含失败小组的回复。修正该组全部操作，程序将按原楼序号与其他正确操作合并输出，不要猜测未提供的代码。'
     : '上次返回是整楼代码。只修复指定序号，返回修复后的整份 MVU 代码。原先正确的操作和修正后的操作须一起输出，其他位置的内容原样保留。';
@@ -112,7 +117,7 @@ export async function requestAiRepair(before: MvuBaseline, input: string, narrat
   try {
     const answer = await repairVariableOutput({
       endpoint, stage: 'MVU', label: 'MVU · AI 修复', messages, previous, error: repair.reason,
-      instruction: scope(repair) + (rejected ? '\n上次修复候选未执行。请按失败摘要纠正，不要照抄失败方案，仍以上次返回的原代码为基准。' : '') +
+      instruction: scope(repair, paths) + (rejected ? '\n上次修复候选未执行。请按失败摘要纠正，不要照抄失败方案，仍以上次返回的原代码为基准。' : '') +
         '\n' + format, continuation: false, json, signal, foreground: true,
     });
     if (!answer.content.trim()) throw new EmptyCompletionError(answer.finish ?? '', false);

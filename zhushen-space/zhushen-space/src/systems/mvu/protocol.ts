@@ -382,7 +382,14 @@ function resolveOperations(patch: unknown, data: Data, notes?: string[], positio
         // 具名条目解析前仍递归校验保留字段。追加物品只略过精确的默认列。
         if (resolve && fullSnapshot(data) && op.op === 'insert' && isObject(op.value) &&
             /^\/(?:stat_data\/)?NPC\/C\d{1,12}\/(?:新增)?物品\/-$/.test(op.path)) {
-          const value = withoutItemDefaults(op.value, true, msg => notes?.push('第' + (index + 1) + '条：' + msg));
+          let value = withoutItemDefaults(op.value, true, msg => notes?.push('第' + (index + 1) + '条：' + msg));
+          // 已有人物追加物品时，空槽位不能据“已装备”猜测部位或顶替旧装备。
+          if (isRelaxedMvu() && value.已装备 === true && value.槽位 === '' &&
+              !('部位' in value || '装备槽' in value) && ['防具', '武器', '饰品'].includes(String(value.类型))) {
+            value = { ...value };
+            delete value.已装备;
+            notes?.push('第' + (index + 1) + '条：新增 NPC 物品未给出槽位，仅入包，不替换装备');
+          }
           if (value !== op.value) op = { ...op, value };
         }
         if (Object.hasOwn(op, 'value')) checkValue(op.value);

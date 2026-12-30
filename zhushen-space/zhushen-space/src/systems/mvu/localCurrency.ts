@@ -137,6 +137,11 @@ export function prepareLocalCurrency(before: Data, next: Data, entering: boolean
         continue;
       }
       if (item.op !== 'replace' && item.op !== 'delta') fail('当地货币须用整数余额或整数增量');
+      // 一笔独立收入可能是本轮实物购买的资金来源。不能靠取整或上限截断把错误金额变成可用余额。
+      if (item.op === 'delta' && item.value > 0 &&
+          (!Number.isSafeInteger(item.value) || !Number.isSafeInteger(balance + item.value)) &&
+          trades.some(e => e?.类型 === '购买' && currencyOf(e.货币, unit || localNames[0]) === '当地货币'))
+        fail('购买同轮的当地货币收入及入账后余额必须为安全整数');
       const requested = item.op === 'delta'
         ? boundedNumber(item.value, '当地货币增量', Number.MIN_SAFE_INTEGER)
         : boundedNumber(item.value, '当地货币余额');

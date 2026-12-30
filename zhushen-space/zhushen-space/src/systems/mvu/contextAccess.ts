@@ -20,8 +20,8 @@ export function checkContextAccess(base: Row, data: Row, op: VerifiedPatch['oper
     const parts = pointer(path);
     const [group, id] = parts;
     if (group === '返场NPC') {
-      const target = op.op === 'insert' && typeof op.value === 'string' ? op.value : '';
-      if (!target || (!own(visible._离场NPC, target) && !own(visible.在场NPC, target)))
+      const target = op.op === 'insert' ? (typeof op.value === 'string' ? op.value : object(op.value).原编号) : '';
+      if (typeof target !== 'string' || !target || (!own(visible._离场NPC, target) && !own(visible.在场NPC, target)))
         throw Error('返场人物未列在本轮变量表中，已保留原记录');
       continue;
     }

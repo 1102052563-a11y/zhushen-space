@@ -6,7 +6,7 @@ import { panelGuard } from '../panelGuard';
 import { itemKey, line } from './inventory';
 import { isRelaxedMvu } from './relaxed';
 import { boundedNumber } from './limits';
-import { currencyOf, ensureTrade as check, goodsEvidence, transferRule, type Coin } from './tradeEvidence';
+import { currencyOf, disputedLocalIncome, ensureTrade as check, goodsEvidence, transferRule, type Coin } from './tradeEvidence';
 import { reviewDeals, reviewDirect, type CashDeal } from './tradeReview';
 import { mirrorTransfer } from './tradeTransfer';
 import { deniedExpense, paymentDirection, paymentPurpose, paymentRules, paymentTypes } from './tradePayment';
@@ -249,17 +249,34 @@ export function planTrades(before: Data, next: Data, narrative: string, facility
 
   for (const [key, diff] of changes) {
     const initial = boundedNumber(wallet(before, key)[key], key + '原余额');
-    const expected = BigInt(initial) + diff;
-    check(expected >= BigInt(0), key + '余额不足');
-    const total = boundedNumber(Number(expected), key + '余额');
     const filled = boundedNumber(wallet(next, key)[key], key + '余额');
+    // 旧格式会把本轮的独立收入写为一笔正 delta，把买到的实物逐笔列入交易。
+    // 只认单向实物购买及超过整批支出的正增量，不能把反号的货款、余额或重复收入当本金。
+    let credit = 0;
+    if (key === '当地货币' && positions && diff < 0n && BigInt(filled - initial) > -diff) {
+      const direct = patch?.operations.filter(op => op.op !== 'move' && op.path === '/世界/当地货币');
+      const purchases = parsed.data.filter(e => e.货币 && currencyOf(e.货币, local) === key);
+      if (direct?.length === 1 && direct[0].op === 'delta' && direct[0].value === filled - initial &&
+          purchases.every(e => e.类型 === '购买' && e.收到?.length)) {
+        credit = direct[0].value;
+        check(!disputedLocalIncome(narrative, local, credit),
+          key + '增量 ' + credit + ' 与正文中的余款或收支记录冲突，请核对实际到账金额');
+        check(![key, local].some(name => guard?.state({ key: name, op: '+=', value: credit, raw: '' }, 0)),
+          key + '增量 ' + credit + ' 与面板已结算款项重合，请核对后再记账');
+        summary.push('当地货币单独入账 +' + credit + ' · 购买支出 ' + (-diff) + ' · 净增加 ' + (BigInt(credit) + diff));
+      }
+    }
+    const expected = BigInt(initial) + BigInt(credit) + diff;
+    check(expected >= 0n, key + '余额不足，原余额 ' + initial + '，交易净支出 ' + (-diff) +
+      '。如有其他到账款项，请补齐同币种非实物收入事件');
+    const total = boundedNumber(Number(expected), key + '余额');
     const prior = reviewed.get(key);
     const repeated = prior !== undefined && (BigInt(filled) === expected + prior || BigInt(filled) === BigInt(initial) + prior);
     // 老卡可能只直写实物成交净额，独立服务费用仍由交易事件补齐。
     const goods = deals.filter(d => d.currency === key);
     const merchandise = goods.reduce((sum, d) => sum + BigInt(d.kind === '出售' ? d.amount : -d.amount), BigInt(0));
     const oldGoods = payments.size > 0 && goods.length > 0 && BigInt(filled) === BigInt(initial) + merchandise;
-    check(filled === initial || filled === total || repeated || oldGoods, key + '变化与成交总价不符，事件净额为 ' + diff +
+    check(filled === initial + credit || filled === total || repeated || oldGoods, key + '变化与成交总价不符，事件净额为 ' + diff +
       '，钱包变化为 ' + (filled - initial) + '。请补齐同币种的服务支出或收入事件，勿重复修改钱包');
     wallet(next, key)[key] = total;
     checks.push(() => {

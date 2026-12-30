@@ -41,6 +41,21 @@ function price(text: string, local: string): Payment | undefined {
   if (currency && Number.isSafeInteger(total) && total > 0) return { currency, amount: total };
 }
 
+// 同批另有购买时，正增量不能是余款、购后净额、未兑现的收入或已结算的旧流水。
+// 这里只否决有冲突的指令，从不根据正文猜收入金额。
+export function disputedLocalIncome(story: string, local: string, amount: number) {
+  const clauses = story.normalize('NFKC').replace(/(?<=\d),(?=\d{3}(?!\d))/g, '').split(/[。!;,\n]/);
+  for (const part of clauses) {
+    if (!part.includes(String(amount))) continue;
+    const money = price(part, local);
+    if (money?.currency !== '当地货币' || money.amount !== amount) continue;
+    if (external.test(part) || pending.test(part) || bargaining.test(part) ||
+        /余额|余款|剩余|还剩|剩下|结余|净(?:额|增|收)|已结算|上次|上轮|此前|没到账|未入账|尚未|未兑现|未发放|支付|扣除|花费/.test(part))
+      return true;
+  }
+  return false;
+}
+
 // 独立交易无需逐字复述正文。这里只提取可用于核对的线索，不能据此生成货款或交付物品。
 export function tradeEvidence(text: string, local: string) {
   const sentences = text.split(/(?<=[。！？!?；;\n])/u).map(s => s.trim()).filter(Boolean);

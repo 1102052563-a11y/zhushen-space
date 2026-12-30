@@ -87,6 +87,64 @@ function expectUnchanged() {
   expect(useMisc.getState().localCurrency).toBe(60);
 }
 
+describe('当地货币入账后购买实物', () => {
+  const income = { ...paid, value: 325 };
+  const gear = { op: 'insert', path: '/装备/-', value: { 名称: '铁制单手剑', 类型: '武器', 品级: '白色',
+    评分: '16', 攻防: '攻击力+8', 耐久: '20/20', 需求: '力量999', 效果: '直刺', 槽位: 'weapon:main', 已装备: true } };
+  const first = event({ 类型: '购买', 收到: [ref('/装备/0')], 金额: 66, 货币: '当地货币' });
+  const second = event({ ...buy, 收到: [ref('/物品/0', 2)], 金额: 5 });
+  const orders = [gear, { ...create, path: '/物品/-' }, first, second];
+  const text = '你收到325枚铜币。你支付66铜币，买下铁制单手剑。又支付5铜币买下两株雪莲。';
+  it.each([true, false])('旧余额为零，购买与明确入账按本币合计一次，收入在前=%s', ahead => {
+    useMisc.setState({ localCurrency: 0 });
+    const result = settle(text, ahead ? [income, ...orders] : [...orders, income], false, ahead);
+    expect(result.plan.pending).toBeUndefined();
+    expect(result.issues).toBeUndefined();
+    expect(result.trades?.join()).toContain('单独入账 +325');
+    expect(useMisc.getState().localCurrency).toBe(254);
+    expect(useItems.getState().items.slice(2)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: '铁制单手剑', quantity: 1, equipped: false }),
+      expect.objectContaining({ name: '雪莲', quantity: 2 }),
+    ]));
+  });
+  it.each([
+    ['缺款', [], '购买物资'],
+    ['入账后仍不足', [{ ...income, value: 5 }], '购买物资'],
+    ['疑似扣款反号', [{ ...income, value: 71 }], '购买物资'],
+    ['余额直接覆盖', [{ ...income, op: 'replace' }], '购买物资'],
+    ['收入带小数', [{ ...income, value: 325.4 }], '购买物资'],
+    ['收入使余额溢出', [{ ...income, value: Number.MAX_SAFE_INTEGER }], '购买物资'],
+    ['混写多笔', [income, paid], '购买物资'],
+    ['另有同币种收入', [event({ 类型: '收入', 金额: 325, 货币: '铜币', 用途: '酬劳' }), income], '购买物资'],
+    ['其他币种', [coin(325)], '购买物资'],
+    ['超出预算', [income], '购买物资，预算70铜币'],
+  ] as [string, object[], string][])('%s时不发货、不扣钱', (_, ops, action) => {
+    const mvu = settle(text, [...orders, ...ops], false, true, action);
+    expect(mvu.issues?.[0]?.code).toBe('MVU-300');
+    expectUnchanged();
+  });
+  it.each(['你尚未收到325枚铜币。', '325铜币暂未到账。', '买完还剩325铜币。', '本轮净收入325枚铜币。'])(
+    '未到账、余款和净增量不能充当独立收入 · %s', line => {
+      const mvu = settle(line, [...orders, income], false, true);
+      expect(mvu.issues?.[0]?.reason).toContain('与正文');
+      expectUnchanged();
+    });
+  it('面板已入账时不能把同一笔收入用于再购买', () => {
+    useItems.setState({ panelEvents: [{ id: 'p', source: '面板', items: [], coins: [{ name: '铜币', delta: 325, left: 60 }] }] });
+    const mvu = settle('购买物资。', [...orders, income], false, true);
+    expect(mvu.issues?.[0]?.reason).toContain('与面板已结算');
+    expectUnchanged();
+  });
+  it('已装备标志不能覆盖冲突的装备类型、槽位或数量', () => {
+    for (const change of [{ 已装备: false }, { 槽位: '' }, { 槽位: 'armor:arms' }, { 数量: 2 }]) {
+      const invalid = { ...gear, value: { ...gear.value, ...change } };
+      const mvu = settle(text, [invalid, first, income], false, true);
+      expect(mvu.issues?.[0]?.code, JSON.stringify(change)).toBe('MVU-300');
+      expectUnchanged();
+    }
+  });
+});
+
 describe('先核对实际行动与钱货，再写入存档', () => {
   it.each(['strict','relaxed','native'])('已售只扣货，保留原刀与钱包 · %s', mode => {
     const mvu=settle(merchant, [sold], mode==='strict', mode==='relaxed', '出售蚀刻短刀',mode==='native');

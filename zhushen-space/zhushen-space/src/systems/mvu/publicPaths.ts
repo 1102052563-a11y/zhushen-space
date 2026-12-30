@@ -131,6 +131,10 @@ export function publicMvuOperation(item: Data): Data {
   if (op.op === 'insert' && op.path === '/返场NPC/-' && typeof op.value === 'string' && /^[CG]\d{1,12}$/.test(op.value)) {
     return { ...op, op: 'replace', path: '/NPC/' + op.value + '/在场', value: true };
   }
+  if (op.op === 'insert' && op.path === '/返场NPC/-' && object(op.value) &&
+      typeof op.value.原编号 === 'string' && /^[CG]\d{1,12}$/.test(op.value.原编号) && object(op.value.记忆)) {
+    return { ...op, path: '/NPC/' + op.value.原编号 + '/记忆/-', value: op.value.记忆 };
+  }
   if (typeof op.path === 'string' && object(op.value)) {
     const keys = rowKeys(op.path);
     if (keys) op.value = publicRow(op.value, keys);

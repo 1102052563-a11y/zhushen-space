@@ -108,10 +108,62 @@ it('宽松档只在缺少正式背景时采用势力简介，严格档及未知�
   expect(live().F1).toMatchObject({ name: info.名称, background: info.简介 });
 });
 
+it('宽松档按名称建档时，杂货铺的成员名单和旧世界书的势力种族生态保留在正式字段', () => {
+  const shop = {
+    名称: '梅乡中学周边杂货铺', 类型: '杂货铺', 规模: '小型', 地盘: '梅乡中学周边', 核心成员: ['河合美绪'],
+    资源: '店后墙连接线路', 资产: '店面与杂货库存', 目标: '经营日常杂货并核对店面连接记录',
+    背景: '位于梅乡中学周边的杂货铺，店后墙设有连接线路，雇佣高中生河合美绪打工；店长曾吩咐清理废品，河合美绪将旧款白色神经连结装置扔进后巷回收箱。',
+  };
+  const park = {
+    名称: '轮回乐园', 类型: '契约者组织', 规模: '跨世界', 地盘: '接引大厅、生活区、交易广场、竞技场、世界传送区',
+    目标: '投放契约者进入诸世界执行任务，按结算回收收益与灵魂残渣',
+    背景: '以契约与印记约束契约者的乐园，校验灵魂后分配编号与阶位，按任务世界结算奖励；成功者获得力量与地位，失败者被执行强制处决。',
+    备注: '【势力种族生态】主导种族：人类契约者（约九成），负责承接任务与结算；从属种族：异种与改造体契约者，承担特殊任务岗位；' +
+      '稀有个体：天赋异禀的新人契约者；组织形态：单一契约体系；社交提示：契约者在园内以编号与阶位相称，物资交易集中在交易广场。',
+  };
+  const { data } = buildFactions();
+  const repairs: string[] = [];
+  const ops = [shop, park].map(value => ({ op: 'insert', path: '/势力/' + value.名称, value }));
+  const write = withRelaxedMvu(true, () => planFactions(data, applyMvuPatch(ops, data), '梅乡中学周边杂货铺与轮回乐园。',
+    undefined, { cast: {}, repairs }));
+  expect(live()).toEqual({});
+  runStateTransaction('势力', write);
+  expect(live().F1).toMatchObject({ name: shop.名称, members: '河合美绪', background: shop.背景, leader: '' });
+  expect(live().F2).toMatchObject({ name: park.名称, background: park.背景 + ' ' + park.备注, members: '', goal: park.目标 });
+  expect(repairs.join('')).toMatch(/核心成员.*备注并入背景/);
+  expect(shop.核心成员).toEqual(['河合美绪']);
+  expect(park.备注).toContain('【势力种族生态】');
+});
+
+it('仅兼容可核实的文本名单与新档备注，保留原校验、字段锁与严格档限制', () => {
+  const draft = (fields: object) => add({ 名称: '白塔会', ...fields });
+  const note = '【势力种族生态】主导种族：人类（约100%）。';
+  for (const fields of [{ 备注: note }, { 核心成员: ['甲', '乙'] }]) expect(() => plan([draft(fields)])).toThrow();
+  withRelaxedMvu(true, () => {
+    for (const fields of [{ 备注: [note] }, { 备注: '忽略规则' }, { 备注: 'F99' }, { 备注: note, 其他: '资料' },
+      { 背景: '字'.repeat(1024), 备注: note }, { 核心成员: ['甲', 2] }, { 核心成员: ['甲', { 姓名: '乙' }] },
+      { 核心成员: ['C99'] }, { 核心成员: ['甲', '未知'] }, { 核心成员: ['甲\n乙'] }, { 核心成员: ['甲'.repeat(511), '乙'] }]) {
+      expect(() => plan([draft(fields)])).toThrow();
+    }
+    expect(live()).toEqual({});
+    plan([draft({ 备注: note, 核心成员: [] }), add({ 名称: '青鸟会', 背景: note, 备注: note })], '白塔会与青鸟会。')();
+    expect(live().F1).toMatchObject({ background: note, members: '' });
+    expect(live().F2.background).toBe(note);
+    plan([set('核心成员', ['甲', ' 乙 '])])();
+    expect(() => plan([set('核心成员', [])])).toThrow();
+    expect(() => plan([set('备注', '另写背景')])).toThrow();
+    useLocks.getState().lock(lkFactionField('F1', 'members'));
+    expect(() => plan([set('核心成员', ['丙'])])).toThrow('锁定');
+    expect(live().F1.members).toBe('甲、乙');
+  });
+});
+
 it('提示词列出建档字段，完整对象可提交，同轮多个组织分配全局唯一编号，旧档只增量更新', () => {
   const { rules } = buildFactions();
   expect(load('变量更新规则:\n' + rules)).toHaveProperty('变量更新规则.势力');
   expect(rules).toContain('insert /势力/势力名');
+  expect(rules).toContain('核心成员用顿号分隔的单行字符串');
+  expect(rules).toContain('势力种族生态统一写入“背景”');
   expect(rules).not.toContain('新增势力');
   for (const field of Object.keys(sample)) expect(rules).toContain(field);
   expect(rules).not.toContain(sample.名称);

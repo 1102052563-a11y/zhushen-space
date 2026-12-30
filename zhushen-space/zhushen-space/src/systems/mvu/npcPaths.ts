@@ -120,6 +120,7 @@ export function npcPathResolver(data: Data) {
   }
   const allNames = { ...absent, ...names };
   const created = new Set<string>();
+  const returning = new Set<string>();
   // 仅纠正误写到顶层的两项心绪。和正式路径或整档写入相撞时，不用指令顺序决定取值。
   const moodWrites = new Map<string, boolean>();
   function moodEntry(id: string, field: string, item: Data, note?: (message: string) => void) {
@@ -164,6 +165,9 @@ export function npcPathResolver(data: Data) {
   }
   return (item: Data, note?: (message: string) => void): Data => {
     if (typeof item.path !== 'string') return item;
+    // 老协议只允许向返场队列追加编号。记忆必须经公开路径和同一原编号的显式返场配对。
+    if (/^\/(?:stat_data\/)?返场NPC(?:\/|$)/.test(item.path))
+      check(item.op === 'insert' && item.path.endsWith('/-') && typeof item.value === 'string', '返场只接受原编号');
     // 先规范原卡的反向标记，后续仍按真实编号、档案绑定、可见范围和锁定状态写入。
     const scene = /^\/(?:stat_data\/)?(NPC|人物档案库|在场NPC|宠物)\/([^/]+)\/(在场|是否已离场|离场)$/.exec(item.path);
     if (scene && item.op === 'replace' && Object.hasOwn(item, 'value')) {
@@ -217,9 +221,17 @@ export function npcPathResolver(data: Data) {
     if (!id) {
       const off = matched && Object.hasOwn(absent, matched) ? matched : undefined;
       if (off && item.op === 'replace' && field === '在场') {
-        if (item.value === true) return { ...item, op: 'insert', path: '/返场NPC/-', value: off };
+        if (item.value === true) {
+          if (root === 'NPC' && key === off) returning.add(off);
+          return { ...item, op: 'insert', path: '/返场NPC/-', value: off };
+        }
+        returning.delete(off);
         if (item.value === false) return { ...item, path: '/在场NPC/' + off + '/在场' };
       }
+      if (off && root === 'NPC' && key === off && returning.has(off) && item.op === 'insert' &&
+          (field === '记忆/-' || field === '新增记忆/-') && object(item.value))
+        return { ...item, path: '/返场NPC/-', value: { 原编号: off, 记忆: item.value } };
+      if (off) throw Error('该人物只列在离场索引，确认返场请先按原编号将「在场」改为 true，仅可追加本人本轮记忆');
       throw Error(created.has(key) ? '本轮新人物的字段请放在同一个 value 对象内' : '本轮 NPC 表中未找到该人物，首次建档请插入完整对象');
     }
     const base = '/在场NPC/' + id + '/';

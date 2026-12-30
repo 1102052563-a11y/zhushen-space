@@ -6,6 +6,8 @@ import { EmptyCompletionError } from '../completionStatus';
 import { generationLog } from '../generationDiagnostics';
 import { requestAiRepair } from './aiRepair';
 import { planAiRepair } from './aiRepairPlan';
+import { PRIVATE_ARCHIVE_FIELDS } from '../privateArchive';
+import { retrySelection } from './moduleRetry';
 import type { AiRepairInput } from './aiRepairInput';
 import { captureContext } from './context';
 import { readMvuEnvelope } from './envelope';
@@ -21,6 +23,47 @@ const fixed = original.replace('123', '"大雾"');
 const failure = issue(510, '天气必须是字符串。', '跳过', [0]);
 const repair: AiRepairInput = { code: original, reason: '第1条 /世界/天气 核对失败', issues: [failure] };
 const signal = new AbortController().signal;
+
+it('分组纠错只让接口输出选中项，部分原样回显与省略项按原路径归位，正确收支只执行一次', async () => {
+  const start = { op: 'replace', path: '/世界/地点', value: '山顶' };
+  const other = { op: 'delta', path: '/主角/乐园币', value: 17 };
+  const weather = { op: 'replace', path: '/世界/天气', value: '大雾' };
+  const end = { op: 'replace', path: '/主角/状态', value: '健康' };
+  const rows = [start, other, { ...weather, value: false }, end];
+  const floor = { code: JSON.stringify(rows), separate: true, issues: [issue(510, '天气错误', '跳过', [0, 2, 3])] };
+  const content = JSON.stringify([other, weather]);
+  const call = vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ content, api: ep });
+  const result = await planAiRepair(7, floor).run(before(), input, story, signal, () => true);
+  expect(call.mock.calls[0][1].at(-1)?.content).toContain('只输出“原楼指定路径和顺序”中的 3 条操作');
+  expect(readMvuEnvelope(result!.code, 'strict').patch).toEqual([start, other, weather, end]);
+  expect(result?.selection?.response).toBe(content);
+  const retry = retrySelection(floor, 0);
+  for (const invalid of [[weather, other], [other, other], [{ ...other, value: 71 }, weather], [weather, weather]]) {
+    const part = retry.repairPart(JSON.stringify(invalid), true);
+    expect(() => retry.combine(part, before().data, { aiRepair: true, relaxed: true })).toThrow('超出所选范围');
+  }
+  const ambiguous = retrySelection({ ...floor, code: JSON.stringify([...rows, weather]) }, 0);
+  expect(ambiguous.repairPart(content, true)).toBe(content);
+  expect(retry.repairPart(content, false)).toBe(content);
+});
+
+it('只从同一新建操作保留整份漏抄的原档，不移植到另一身份，不覆盖已提交字段', async () => {
+  useSettings.setState({ mvuGuardMode: 'relaxed' });
+  const archive = Object.fromEntries(PRIVATE_ARCHIVE_FIELDS.map(k => [k, k === '处女' ? '是' : '向导的' + k]));
+  const person = { 姓名: '林溪', 身份: '向导', 年龄: '26', 形态: '人形', 性别: '女', 类别: '土著' };
+  const add = (extra: object) => ({ op: 'insert', path: '/NPC/林溪', value: { ...person, ...extra } });
+  const rows = [add({ 私密档案: archive, _未知: 7 })];
+  const floor = { code: JSON.stringify(rows), separate: true, issues: [issue(540, '入场错误', '跳过', [0])] };
+  const send = vi.spyOn(api, 'apiChatFallback');
+  for (const extra of [{}, { 身份: '船员' }, { 私密档案: { 喜好: '读书' } }]) {
+    const content = JSON.stringify([add(extra)]);
+    send.mockResolvedValueOnce({ content, api: ep });
+    const result = await planAiRepair(7, floor).run(before(), input, story, signal, () => true);
+    expect(readMvuEnvelope(result!.code, 'strict').patch).toEqual([add(Object.keys(extra).length ? extra : { 私密档案: archive })]);
+    expect(result?.selection?.response).toBe(content);
+    expect(JSON.parse(floor.code)).toEqual(rows);
+  }
+});
 function before() {
   const { data, rules } = buildMvuSnapshot(input);
   const snapshot = { ...data, 本楼标记: '行动前的原始值', _离场原卡编号: ['隐藏的索引'] };

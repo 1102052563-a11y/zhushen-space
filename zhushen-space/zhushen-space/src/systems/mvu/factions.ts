@@ -196,13 +196,30 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
   function prepare(id: string, name: string, diff: Data, old?: FactionRecord) {
     const patch: Partial<FactionRecord> = old ? {} : { name, inCurrentWorld: true };
     if (!old?.worldName) patch.worldName = old ? world : targetWorld ?? world;
+    // 旧世界书把种族生态写入“备注”。只在首建兼容，合并后仍走背景的长度、引用与锁校验。
+    if (relaxed && !old && Object.hasOwn(diff, '备注')) {
+      const note = text(diff.备注, 1024, true);
+      const background = text(diff.背景, 1024, true);
+      if (note && !placeholder.test(note) && !background.includes(note)) {
+        diff = { ...diff, 背景: background && !placeholder.test(background) ? background + ' ' + note : note };
+        support?.repairs.push('已将' + name + '的势力备注并入背景');
+      }
+    }
     for (const label of labels) {
       if (!Object.hasOwn(diff, label)) continue;
       if (label === '对主角态度') {
         patch.favorToPlayer = int(diff[label], -100, 100, name + '对主角态度');
         continue;
       }
-      const value = text(diff[label], label === '背景' ? 1024 : 512, true);
+      let raw = diff[label];
+      if (relaxed && label === '核心成员' && Array.isArray(raw)) {
+        const members = list(raw, 512).map(member => text(member, 512));
+        check(!old || members.length, '不能用空列表清除已有核心成员');
+        check(members.every(member => !placeholder.test(member)), '核心成员不能填占位词');
+        raw = members.join('、');
+        support?.repairs.push('已将' + name + '的核心成员名单转为单行文本');
+      }
+      const value = text(raw, label === '背景' ? 1024 : 512, true);
       // 新建档案的未查明文本按省略处理，避免一个空首领让整份势力和同批大事丢失。
       if (!old && (!value || placeholder.test(value))) continue;
       check(!placeholder.test(value), label + '不能填占位词，未知字段请省略');
@@ -246,7 +263,7 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
     prepare('F' + seq, name, supplement(name, value));
   }
   for (const row of list(next.新增势力)) {
-    const value = record(row, ['名称'], writable);
+    const value = record(row, ['名称'], relaxed ? [...writable, '备注'] : writable);
     const name = text(value.名称, 64);
     check(!names.has(identity(name)), name + ' 已有同名势力，请复用原编号');
     check(key(name) && !placeholder.test(name) && !/^[FCG]\d+$/i.test(name) && (relaxed ||

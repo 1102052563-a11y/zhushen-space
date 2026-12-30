@@ -44,6 +44,31 @@ function newCardState(row: Row, note: (text: string) => void) {
   const keys = Object.keys(defaults).filter(k => Object.hasOwn(row, k) && row[k] === defaults[k]);
   for (const key of keys) delete row[key];
   if (keys.length) note('新人物略过 ' + keys.length + ' 个重复的初始状态字段，点数和锁定由客户端管理');
+  // 首次建档只采用客户端的现场回合和记忆队列，不能从回显初始化历史。
+  if (row.在场 === true && typeof row._最近在场回合 === 'number' &&
+      Number.isSafeInteger(row._最近在场回合) && row._最近在场回合 >= 0) {
+    delete row._最近在场回合;
+    note('新人物的最近在场回合由客户端记录，忽略回显');
+  }
+  if (object(row._记忆) && !Object.keys(row._记忆).length) {
+    delete row._记忆;
+    note('新人物略过空的只读记忆表');
+  }
+  for (const group of ['天赋', '新增天赋', '物品', '新增物品']) {
+    const table = row[group];
+    if (!object(table) && !Array.isArray(table)) continue;
+    for (const entry of Object.values(table)) {
+      if (!object(entry) || typeof entry.名称 !== 'string' || !entry.名称.trim()) continue;
+      if (group.endsWith('天赋') && Array.isArray(entry._锁定) && !entry._锁定.length) {
+        delete entry._锁定;
+        note('新人物天赋略过空锁定列表');
+      }
+      if (group.endsWith('物品') && entry._强化等级 === 0) {
+        delete entry._强化等级;
+        note('新人物物品略过零级强化回显');
+      }
+    }
+  }
   // 非满能量按原卡的相对值换算，绝不以回显上限覆盖本地面板。
   const ep = row.EP, max = row._EP上限;
   if (typeof ep === 'number' && Number.isSafeInteger(ep) && typeof max === 'number' &&
@@ -95,14 +120,15 @@ function normalizeFreshCard(value: Row, note: (text: string) => void) {
     value.新增限时状态 = [];
     note('新人物空限时状态表按空列表读取');
   }
-  // 只处理新档中已带正确槽位的物品。实际穿戴仍由槽位、开关和锁定校验决定。
+  // 与原卡「项链」一致。仅在新建人物时翻译明确的颈饰槽，仍由客户端检查占用和开关。
   function initialItem(item: unknown, i: number) {
     if (!object(item) || item.已装备 !== true || typeof item.槽位 !== 'string' ||
-        typeof item.类型 !== 'string' || !slotAcceptsCategory(item.槽位, item.类型) ||
-        '装备槽' in item || '部位' in item) return item;
-    const copy = { ...item };
+        typeof item.类型 !== 'string' || '装备槽' in item || '部位' in item) return item;
+    const slot = item.槽位 === 'accessory:neck' && item.类型 === '饰品' ? 'accessory:#3' : item.槽位;
+    if (!slotAcceptsCategory(slot, item.类型)) return item;
+    const copy: Row = { ...item, 槽位: slot };
     delete copy.已装备;
-    note('新人物第' + (i + 1) + '件物品按槽位校验穿戴，忽略已装备标记');
+    note('新人物第' + (i + 1) + '件物品按槽位校验穿戴，忽略已装备标记' + (slot === item.槽位 ? '' : '，颈饰按项链槽读取'));
     return copy;
   }
   for (const key of ['物品', '新增物品']) {

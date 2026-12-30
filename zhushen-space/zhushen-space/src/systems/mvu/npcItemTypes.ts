@@ -58,6 +58,7 @@ export function withoutItemDefaults(value: Data, npc: boolean, note: (message: s
   if (!npc && (value.已装备 === false || !Object.hasOwn(value, '已装备')) &&
       !Object.hasOwn(value, '装备槽') && !Object.hasOwn(value, '部位')) defaults.槽位 = '';
   if (npc) defaults.条件加成 = false;
+  if (npc && isRelaxedMvu()) defaults._强化等级 = 0;
   const skip = Object.keys(defaults).filter(k => Object.hasOwn(value, k) && value[k] === defaults[k]);
   if (!npc && isRelaxedMvu() && typeof value._加入时间 === 'number' &&
       Number.isSafeInteger(value._加入时间) && value._加入时间 >= 0) skip.push('_加入时间');

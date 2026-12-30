@@ -7,6 +7,7 @@ import { object } from './contextRows';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import { retiredPath } from './retiredFields';
 import { isNpcBadge } from './npcPaths';
+import { missingArchiveFields, PRIVATE_ARCHIVE_CONTAINERS } from '../privateArchive';
 
 type Floor = NonNullable<ChatMessage['mvu']>;
 export type ModuleRetry = { original: string; response: string; indices: number[]; remaining: MvuIssue[]; target: MvuIssue; manual?: boolean };
@@ -68,6 +69,43 @@ export function sameJson(a: unknown, b: unknown): boolean {
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && sameJson(Reflect.get(a, k), Reflect.get(b, k)));
+}
+
+// 纠错回复有时只修了新人物的物品，却漏抄整份原档。只在同一具名新建操作、
+// 身份完全一致且没有提交另一份档案时复用原值，后续仍走字段和完整性校验。
+export function retainNewNpcArchive(original: unknown, candidate: unknown) {
+  const old = object(original), row = object(candidate);
+  const path = pathOf(old);
+  if (old.op !== 'insert' || row.op !== 'insert' || !/^\/NPC\/[^/]+$/.test(path) || pathOf(row) !== path) return candidate;
+  const a = object(old.value), b = object(row.value);
+  if (a.姓名 !== path.slice(5) || typeof a.身份 !== 'string' || !a.身份 ||
+      ['姓名', '身份', '性别', '年龄', '形态', '类别', 'UID', '编号'].some(k => a[k] !== b[k]) ||
+      PRIVATE_ARCHIVE_CONTAINERS.some(k => Object.hasOwn(b, k) || (k !== '私密档案' && Object.hasOwn(a, k))) ||
+      !Object.hasOwn(a, '私密档案') || missingArchiveFields(object(a.私密档案)).length) return candidate;
+  return { ...row, value: { ...b, 私密档案: a.私密档案 } };
+}
+
+// 部分回复只列出发生改动的操作，夹有少量未改的原文。仅对唯一、同序的原路径补回
+// 遗漏项。无法区分的重复路径（如多笔交易）、组外变更或新增项一律不猜。
+function sparseRepair(ops: unknown[], rows: unknown[], indices: number[]) {
+  const locations = new Map<string, number>();
+  for (const [i, op] of ops.entries()) {
+    const path = publicMvuPath(pathOf(op));
+    if (path) locations.set(path, locations.has(path) ? -1 : i);
+  }
+  const allowed = new Set(indices);
+  const merged = [...ops];
+  let previous = -1, changed = false;
+  for (const row of rows) {
+    const i = locations.get(publicMvuPath(pathOf(row)));
+    if (i === undefined || i <= previous) return;
+    previous = i;
+    if (sameJson(row, ops[i])) continue;
+    if (!allowed.has(i)) return;
+    merged[i] = row;
+    changed = true;
+  }
+  if (changed) return indices.map(i => merged[i]);
 }
 
 // 分组只允许同一编号、同一位置的用尽写法互换。原操作是整件删除时，
@@ -143,8 +181,13 @@ export function retrySelection(floor: Floor, index: number) {
     paths: visible.map(pathOf),
     // 兼容只返回纠错组的模型。整楼回复仅提取指定位置，其他内容必须与原楼相同，
     // 最终仍从原操作组装，不能把回显的奖励、物品或交易再追加一次。
-    repairPart(response: string) {
+    repairPart(response: string, relaxed = false) {
       const rows = opsOf(response, true);
+      if (relaxed && rows.length < ops.length &&
+          (rows.length !== indices.length || rows.some((r, i) => pathOf(r) !== pathOf(visible[i])))) {
+        const restored = sparseRepair(ops, rows, indices);
+        if (restored) return JSON.stringify(restored);
+      }
       if (rows.length !== ops.length || rows.length === indices.length) return response;
       const allowed = new Set(indices);
       if (rows.some((row, i) => !allowed.has(i) && !sameJson(row, ops[i])))
@@ -171,7 +214,10 @@ export function retrySelection(floor: Floor, index: number) {
           (policy.native || !sameItemChange(visible[i], r, data))) || invalidIdentity(selected[i], r, !!policy.relaxed && !policy.native)))
         throw Error('返回的操作数量、顺序、路径或对象超出所选范围，未执行回退。');
       const merged = [...ops];
-      indices.forEach((i, j) => { merged[i] = rows[j]; });
+      indices.forEach((i, j) => {
+        merged[i] = policy.aiRepair && policy.relaxed && !policy.native
+          ? retainNewNpcArchive(ops[i], rows[j]) : rows[j];
+      });
       // 未选中的错误留在原位置。回退前只预检拟执行的集合，回退后仍走完整的业务与跨组校验。
       if (!policy.native) {
         const positions = merged.map((_, i) => i).filter(i => !deferred.has(i));

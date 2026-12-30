@@ -21,7 +21,7 @@ import { mergeRelations, unawareOfPrivateEvent } from '../npcRelationship';
 import { npcRelationRule } from '../npcRelationRule';
 import { firstNpcRelations } from '../npcCanonRelations';
 import { withMvuScope } from './limits';
-import { isRelaxedMvu } from './relaxed';
+import { isRelaxedMvu, withRelaxedMvu } from './relaxed';
 import { npcProfileFillFields } from './profileReview';
 import { MvuValidationError } from './validation';
 import { isCardUid, normalizeNpcCard } from './castCard';
@@ -83,7 +83,7 @@ export function castRules(wear = useSettings.getState().allowAutoEquipNpc, tiere
   '  _离场NPC:',
   '    type: object',
   '    check:',
-  '      - 这里只读编号与姓名，不据此安排登场或补写场外经历。确认本人回到现场时，用 replace /NPC/C8/在场 写 true，C8 换为原编号。只恢复在场，不重复建档。',
+  '      - 这里只读编号与姓名，不据此安排登场或补写场外经历。正文确认本人回到现场时，先用 replace /NPC/C8/在场 写 true，C8 换为原编号。需要记录本人当场见闻时再 insert /NPC/C8/记忆/-，只填内容及可选的时间、地点。其余字段待下轮，不重复建档。',
   '  宠物:',
   '    type: object',
   '    check:',
@@ -522,7 +522,18 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
     }
   }
 
-  for (const id of recalls) returnById(id);
+  // 离场索引没有完整人物表。只接受先前已通过返场校验的同一原编号，
+  // 不读取或覆盖旧记忆，新增内容复用在场人物的字段、锁定与去重校验。
+  for (const entry of recalls) {
+    if (typeof entry === 'string') { returnById(entry); continue; }
+    const { 原编号: id, 记忆: memory } = fields(entry, ['原编号', '记忆'], '返场记忆');
+    check(typeof id === 'string' && returned.has(id) && Object.hasOwn(offscreen, id), '记忆须在本人明确返场后追加');
+    const n = live[id];
+    const aliases = castNames(n).filter(name => identities.get(keyOf(name)) === id && narrative.includes(name));
+    check(aliases.length && !unawareOfPrivateEvent(n, narrative), id + ' 的返场记忆缺少本人在场的正文依据');
+    withRelaxedMvu(false, () => checkCastScene(aliases, narrative, '返场'));
+    planCastRows(n, {}, { 新增记忆: [memory] }, writes, narrative);
+  }
   const names = new Set(identities.keys());
   const used = new Set([...Object.keys(live), ...Object.keys(useCharacters.getState().characters)]);
   for (const n of Object.values(live)) if (n.ownerId) used.add(n.ownerId);

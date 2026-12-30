@@ -307,6 +307,41 @@ const fullCard = {
   性格: '谨慎', 性格详情: '先确认环境。', 附加信息: { 性格详情: '说话简短。', 能力: '识路。' },
 };
 
+it('入场新人物只略过空锁、空记忆和回显回合，颈饰沿用项链槽，保留客户端回合', () => {
+  const charm = { 名称: '通讯颈环', 类型: '饰品', 品级: '白色', 数量: 1, 已装备: true, 槽位: 'accessory:neck', 效果: '通话', _强化等级: 0 };
+  const trait = { 名称: '警觉', 品级: 'D', 等级: '觉醒·Lv.1', 效果: '辨别响动', 移除: false, _锁定: [] };
+  const value = { ...fullCard, 在场: true, _最近在场回合: 931, _记忆: {}, 物品: { I_1: charm }, 天赋: { 警觉: trait } };
+  const update = block([newcomer(value)]);
+  const run = (extra: object) => prepareMvuSettlement(story, { update: block([newcomer({ ...value, ...extra })]) },
+    '', [], { relaxed: true, strict: true, separate: true });
+  for (const unsafe of [{ _最近在场回合: -1 }, { _最近在场回合: '1' }, { _记忆: { core: [] } },
+    { 天赋: [{ ...trait, _锁定: ['名称'] }] }, { 物品: [{ ...charm, _强化等级: 3 }] }]) expect(run(unsafe).apply).toBeUndefined();
+  const result = run({});
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.repairs?.join()).toContain('颈饰按项链槽读取');
+  result.apply!();
+  const actor = useNpc.getState().npcs.C1;
+  expect(actor.lastSeenTurn).toBe(1);
+  expect(actor.items?.[0]?.name).toBe(charm.名称);
+  expect(useCharacters.getState().characters.C1.traits?.[0].name).toBe(trait.名称);
+  expect(block([newcomer(value)])).toBe(update);
+});
+
+it('仅对原编号下的新增装备接受零强化和空槽回显，只入包，不覆盖旧物品', () => {
+  useNpc.getState().upsertNpc('C9', { name: '马洛', onScene: true, worldName: '灰石村', npcTag: '土著' });
+  const item = { 名称: '织物护臂', 类型: '防具', 品级: '白色', 效果: '防护', 数量: 1, 已装备: true, 槽位: '',
+    标签: ['衣物'], 攻防: '防御力+1', 耐久: '6/8', 评分: '3', 条件加成: false, _强化等级: 0, _有图片: false, 数值: { grade: 1 } };
+  const run = (extra: object, relaxed = true) => prepareMvuSettlement(story,
+    { update: block([add('/NPC/C9/物品/-', { ...item, ...extra })]) }, '', [], { relaxed, strict: true, separate: true });
+  for (const unsafe of [{ _强化等级: 1 }, { _强化等级: '0' }, { _有图片: true }, { 数值: { _强化等级: 0 } }, { 槽位: '不明' }])
+    expect(run(unsafe).apply).toBeUndefined();
+  expect(run({}, false).apply).toBeUndefined();
+  const result = run({});
+  expect(result.repairs?.join()).toContain('仅入包');
+  result.apply!();
+  expect(useNpc.getState().npcs.C9.items).toMatchObject([{ name: item.名称, equipped: false, durability: item.耐久 }]);
+});
+
 it.each([true, false])('新档能量按本地上限折算，两段性格均保存，穿戴遵守开关 %s', wear => {
   const before = useSettings.getState().allowAutoEquipNpc;
   useSettings.setState({ allowAutoEquipNpc: wear });

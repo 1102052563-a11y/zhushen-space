@@ -67,7 +67,7 @@ function readArray(body: string, mode: EnvelopeMode, note = '',
   const complete = mode !== 'strict' && body.startsWith('[') && body.endsWith(']');
   const repair = complete && boundary !== 'recheck';
   const keys: Map<string, number>[] = [];
-  let rootKey = '', duplicates = 0;
+  let rootKey = '', duplicates = 0, restored = 0;
   const chunks: string[] = [];
   const skipSpaces = (pos: number) => {
     while (pos < body.length && /[ \r\n\t]/.test(body[pos])) pos++;
@@ -87,7 +87,14 @@ function readArray(body: string, mode: EnvelopeMode, note = '',
         }
         const scope = keys.at(-1);
         if (scope && body[skipSpaces(i + 1)] === ':') {
-          const key: string = JSON.parse(body.slice(from, i + 1));
+          let key: string = JSON.parse(body.slice(from, i + 1));
+          // 只修复操作顶层的精确传输占位符。按修复后的键查重，不能覆盖已有 value。
+          if (repair && arrays === 1 && keys.length === 1 && /^value<\|place_holder_mm_span_\d{4}\|>$/.test(key)) {
+            chunks.push(body.slice(start, from), '"value"');
+            start = i + 1;
+            key = 'value';
+            restored++;
+          }
           const value = skipSpaces(skipSpaces(i + 1) + 1);
           if (keys.length === 1) rootKey = key;
           // 缺失括号时先重新划分操作，避免将下一条字段误报在前一条。
@@ -119,7 +126,9 @@ function readArray(body: string, mode: EnvelopeMode, note = '',
       previous = c;
     }
     if (chunks.length) {
-      note += '已移除 JSONPatch 中 ' + chunks.length + ' 个多余尾逗号。';
+      const commas = chunks.length - restored * 2;
+      if (commas) note += '已移除 JSONPatch 中 ' + commas + ' 个多余尾逗号。';
+      if (restored) note += '已还原 JSONPatch 中 ' + restored + ' 个被传输占位符干扰的 value 键。';
       chunks.push(body.slice(start));
     }
     const patch: unknown = JSON.parse(chunks.length ? chunks.join('') : body);

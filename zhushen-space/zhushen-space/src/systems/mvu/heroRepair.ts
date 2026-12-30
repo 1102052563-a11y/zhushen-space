@@ -3,6 +3,7 @@ import { itemCategoryAlias, withoutItemDefaults } from './npcItemTypes';
 import { heroFields, npcProfileFillFields } from './profileReview';
 import { isRelaxedMvu } from './relaxed';
 import { sceneFacts } from './castScene';
+import { slotAcceptsCategory } from '../equipSlots';
 
 type Row = Record<string, unknown>;
 const object = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v) &&
@@ -115,10 +116,16 @@ function insertion(path: string, value: Row, note: (message: string) => void) {
     if (result.细分类型 === '' || !Object.hasOwn(result, '细分类型')) result.细分类型 = value.类型;
     note('将' + value.类型 + '归入' + result.类型 + (result.类型 === '凡物' ? '，保留资料供核对，不自动穿戴' : ''));
   }
-  // 装备始终单件建档。提交多件、少件或非法数量仍由严格校验拒绝。
-  if (group === '装备' && result.数量 === 1) {
+  // 只接受与新增装备槽位完全相符的只读回显。是否允许穿戴仍由装备模块核对。
+  const equipped = result.已装备 === true && (!Object.hasOwn(result, '数量') || result.数量 === 1) &&
+    typeof result.槽位 === 'string' && typeof result.类型 === 'string' && slotAcceptsCategory(result.槽位, result.类型);
+  if (group === '装备' && (result.数量 === 1 || equipped)) {
     const row = { ...result };
-    delete row.数量;
+    if (row.数量 === 1) delete row.数量;
+    if (equipped) {
+      delete row.已装备;
+      note('新增装备按槽位校验穿戴，忽略重复的已装备标记');
+    }
     return row;
   }
   return result;

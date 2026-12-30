@@ -8,6 +8,23 @@ const json = JSON.stringify([delta]);
 const tags = '<JSONPatch>' + json + '</JSONPatch>';
 const analysis = '<Analysis>Received payment.</Analysis>';
 const full = '<UpdateVariable>' + analysis + tags + '</UpdateVariable>';
+it('只还原操作层 value 的完整传输占位，不改原文、嵌套键、普通文本或严格模式，拒绝键冲突', () => {
+  const key = 'value<|place_holder_mm_span_0442|>';
+  const literal = { [key]: key };
+  const row = { op: 'replace', path: '/世界/时间', [key]: '适应期 第1日 00:02' };
+  const code = JSON.stringify([row, { ...row, [key]: literal }]);
+  const parsed = readMvuEnvelope(code, 'separate');
+  expect(parsed.note).toContain('2 个被传输占位符');
+  expect(parsed.patch).toEqual([{ op: row.op, path: row.path, value: row[key] }, { op: row.op, path: row.path, value: literal }]);
+  const source = full.replace(json, code);
+  expect(readMvuEnvelope(source, 'strict').patch).toEqual([row, { ...row, [key]: literal }]);
+  expect(readMvuEnvelope(source, 'joint').patch).toEqual(parsed.patch);
+  expect(mvuCode(source)).toBe(source);
+  for (const bad of [{ ...row, value: '篡改' }, { value: row[key], ...row }, { ...row, [key.replace('0442', '2222')]: '重复' }])
+    expect(() => readMvuEnvelope(JSON.stringify([bad]), 'separate')).toThrow(/重复字段/);
+  const extra = code.replaceAll('0442', 'xy');
+  expect(readMvuEnvelope(extra, 'separate').patch).toEqual(JSON.parse(extra));
+});
 it('开局把零增量来源脚注放在完整更新之后，保留原文，只核对一次；拒绝夹带和真实增量',()=>{
   const footer='<世界之源>本回合获得：+0%｜当前世界之源：0%</世界之源>';
   const text='剧情。\n'+full+'\n\n'+footer;

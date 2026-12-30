@@ -5,7 +5,7 @@ import { aiRepairInput, type AiRepairInput } from './aiRepairInput';
 import { object } from './contextRows';
 import { readMvuEnvelope } from './envelope';
 import { mvuGuardMode, mvuGuardOptions } from './guardMode';
-import { depletionPath, retrySelection, sameJson } from './moduleRetry';
+import { depletionPath, retainNewNpcArchive, retrySelection, sameJson } from './moduleRetry';
 import type { MvuBaseline, MvuReroll } from './narrative';
 import { nativePatch, readNativePatch } from './nativePatch';
 import { parseMvuReply } from './protocol';
@@ -105,6 +105,19 @@ function checkCoverage(request: AiRepairInput, code: string, separate: boolean, 
   });
 }
 
+function restoreOriginalArchives(request: AiRepairInput, code: string, separate: boolean) {
+  let original: unknown;
+  try { original = readMvuEnvelope(request.code, separate ? 'separate' : 'joint').patch; }
+  catch { return code; }
+  const rows = readMvuEnvelope(code, 'separate').patch;
+  if (!Array.isArray(original) || !Array.isArray(rows) || original.length !== rows.length) return code;
+  const prior = original;
+  const next = rows.map((row, i) => retainNewNpcArchive(prior[i], row));
+  if (next.every((row, i) => row === rows[i])) return code;
+  return '<UpdateVariable><Analysis>保留原始人物档案</Analysis><JSONPatch>' + JSON.stringify(next) +
+    '</JSONPatch></UpdateVariable>';
+}
+
 function checkWhole(code: string, before: MvuBaseline) {
   const policy = mvuGuardOptions(true);
   let count = 0;
@@ -158,7 +171,8 @@ export function planAiRepair(id: number, floor: Floor, index?: number) {
       if (conflict) throw Error('请求期间游戏状态发生变化，涉及 ' + conflict);
       checking = true;
       const separate = !!request.failedRoll || !!floor.separate;
-      const part = groups ? groups.repairPart(code) : code;
+      const part = groups ? groups.repairPart(code, guard === 'relaxed') :
+        guard === 'relaxed' ? restoreOriginalArchives(request, code, separate) : code;
       const fixed = guard === 'native' ? part : keepConfirmedRemoval(request, part, separate, before, narrative);
       if (!groups) {
         checkWhole(fixed, before);
