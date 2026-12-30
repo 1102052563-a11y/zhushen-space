@@ -164,7 +164,7 @@ function wrapSettlementBlocks(text: string, ctx: ProseCtx, world: boolean): stri
     const line = lines[i];
     // 0) HTML 行：按嵌套深度整块收行到闭合、块内行以 \n 拼接——旧实现逐行 push，行间被最外层
     //    join('<br>') 插 <br>，多行卡片/表格被打碎；组装完整块后统一过 DOMPurify 白名单消毒
-    //    （禁 script/事件属性/javascript:，外链媒体按设置开关），details 默认展开。
+    //    思考块按显示设置处理，其余 details 仍默认展开。
     if (htmlDepth > 0 || isHtmlLine(line)) {
       const buf: string[] = [];
       do {
@@ -172,7 +172,7 @@ function wrapSettlementBlocks(text: string, ctx: ProseCtx, world: boolean): stri
         htmlDepth = Math.max(0, htmlDepth + opensHtml(lines[i]) - closesHtml(lines[i]));
         i++;
       } while (i < lines.length && htmlDepth > 0);
-      out.push(sanitizeHtmlBlock(buf.join('\n')));
+      out.push(sanitizeHtmlBlock(buf.join('\n'), useSettings.getState().thinkDisplay ?? 'fold'));
       continue;
     }
     // 1) 连续 > 引用行 = 模块块（规范要求每行带 > 前缀）→ 整段打包
@@ -341,7 +341,8 @@ export function toHtmlWithImagesCached(id: number, text: string, images?: StoryI
   // 外链媒体开关进签名：翻转后消毒结果不同（外链 img/css url 是否剥掉），不进签名会命中旧缓存停在旧口径
   const extTok = (() => { try { return useSettings.getState().htmlExternalMedia !== false ? 'e1' : 'e0'; } catch { return 'e1'; } })();
   // 正文单独比较，不把长文拼入新签名。说话人列表按数组区分，避免带逗号的人名撞键。
-  const sig = JSON.stringify([langTok, codexTok, extTok, images?.map(img => img.anchor) ?? [], opts?.speakable ? opts.npcNames ?? [] : null]);
+  const sig = JSON.stringify([langTok, codexTok, extTok, useSettings.getState().thinkDisplay ?? 'fold',
+    images?.map(img => img.anchor) ?? [], opts?.speakable ? opts.npcNames ?? [] : null]);
   const hit = htmlCache.get(id);
   if (hit && hit.text === text && hit.sig === sig) {
     htmlCache.delete(id);

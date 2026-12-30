@@ -16,6 +16,12 @@ function externalMediaAllowed(): boolean {
   try { return useSettings.getState().htmlExternalMedia !== false; } catch { return true; }
 }
 
+// 只认思考块本身的标题，避免把正文里提到「思考」的剧情卡或外层卡片一起折叠。
+export function isReasoningSummary(title: string): boolean {
+  const label = title.replace(/[\s\p{P}\p{S}\u200b\ufe0f]/gu, '');
+  return /^(?:思考(?:中|过程|過程|了(?:一[会會][儿兒]?|\d+秒))?|思[维維][链鏈]|推理(?:过程|過程)|thinking|reasoning|thoughtforsometime|thoughtfor\d+seconds?)$/i.test(label);
+}
+
 /* ── DOMPurify 消毒 ── */
 // style 单独走抽取+作用域化通道（这里禁掉防漏网）；iframe 只允许经 P3 沙箱通道注入；其余为资源/表单类危险标签。
 const FORBID_TAGS = ['style', 'script', 'iframe', 'object', 'embed', 'link', 'meta', 'base', 'form'];
@@ -32,16 +38,27 @@ function ensureHooks(): void {
     if (/^(?:https?:)?\/\//i.test(v) && !externalMediaAllowed()) ev.keepAttr = false;
   });
 }
-export function sanitizeHtmlBlock(html: string): string {
+export function sanitizeHtmlBlock(html: string, thinkDisplay?: 'hidden' | 'fold' | 'open'): string {
   if (!html) return html;
   if (!DOMPurify.isSupported) return html;   // node/vitest：无 DOM，透传（浏览器端必真跑）
   ensureHooks();
   try {
-    return DOMPurify.sanitize(html, {
+    const config = {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
       FORBID_TAGS,
       ADD_ATTR: ['target'],   // 允许 <a target="_blank">（html profile 默认不含）
-    });
+    };
+    if (!thinkDisplay || thinkDisplay === 'open' || !/<details\b/i.test(html)) return DOMPurify.sanitize(html, config);
+    // 复用消毒后尚未挂载的 DOM，兼容带 open、多行、图标和内嵌样式的酒馆折叠块。
+    const body = DOMPurify.sanitize(html, { ...config, RETURN_DOM: true }) as HTMLElement;
+    for (const block of body.querySelectorAll('details')) {
+      const summary = block.querySelector(':scope > summary');
+      const reasoning = block.classList.contains('mes_reasoning_details') || isReasoningSummary(summary?.textContent ?? '');
+      if (!reasoning) continue;
+      if (thinkDisplay === 'hidden') block.remove();
+      else block.open = false;
+    }
+    return body.innerHTML;
   } catch {
     return escapeHtmlText(html);
   }

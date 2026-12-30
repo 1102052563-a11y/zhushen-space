@@ -229,7 +229,7 @@ body {
 }
 .narrative-content summary::-webkit-details-marker { display: none; }
 .narrative-content summary::before { content: '▸ '; }
-.narrative-content details[open] summary::before { content: '▾ '; }
+.narrative-content details[open] > summary::before { content: '▾ '; }
 .narrative-content details > *:not(summary) {
   padding: 10px 14px;
   font-size: 13px;

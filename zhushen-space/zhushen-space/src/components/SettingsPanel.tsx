@@ -838,7 +838,7 @@ function TextApiSection() {
           </div>
           <div>
             <div className="text-sm text-slate-200">思维链显示</div>
-            <div className="text-sm text-dim mt-0.5">只控制正文中 <code>&lt;think&gt;</code> 段落的显示，隐藏不会缩短推理时间。默认在正文出现后自动折叠。思考内容不进入历史提示词、演化或小说导出。</div>
+            <div className="text-sm text-dim mt-0.5">思考过程从生成开始就默认收起，点击标题可展开或收起。隐藏不会缩短推理时间。<code>&lt;think&gt;</code> 段落不进入历史提示词、演化或小说导出。</div>
           </div>
         </div>
         <div className="flex items-center gap-3 p-3 bg-panel border border-edge rounded-lg">

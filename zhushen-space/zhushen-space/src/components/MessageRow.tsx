@@ -209,9 +209,9 @@ const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, r
             ? <CurrentScene /> : <ReadingHeading />}
           {/* 思维链折叠块：类名对齐 SillyTavern Reasoning（mes_reasoning_*），酒馆思维链美化 CSS 可直接命中。
               内容走 React 文本渲染（自动转义·think 里的 <标签> 不会当 HTML）；think 永不进提示词历史/演化/导出。
-              流式思考中（正文未开始）自动展开，正文出现即收起；open 模式恒展开。 */}
+              流式和已完成的消息使用同一默认状态，用户仍可手动切换。 */}
           {msg.think && thinkDisplay !== 'hidden' && (
-            <details className="mes_reasoning_details" open={thinkDisplay === 'open' || !msg.content}>
+            <details className="mes_reasoning_details" open={thinkDisplay === 'open'}>
               <summary className="mes_reasoning_summary">
                 <span className="mes_reasoning_header_title">💭 {msg.content ? '思考过程' : '思考中…'}</span>
               </summary>

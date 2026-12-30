@@ -3,11 +3,20 @@
    消毒本体是 DOMPurify 库职责（浏览器端才真跑）。 */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { scopeCss, extractStyleBlocks, dropExternalCssUrls, renderScopedStyles, extractHtmlFences } from './htmlSanitize';
-import { scopeCssCached, scopedCssCacheUsage } from './htmlSanitize';
+import { isReasoningSummary, scopeCssCached, scopedCssCacheUsage } from './htmlSanitize';
 import { clearNarrativeHtmlCache, toHtmlWithImages } from './narrativeHtml';
 import { useSettings } from '../store/settingsStore';
 
 const SCOPE = '.narrative-content';
+
+describe('正文里的思维链标题', () => {
+  it.each(['思考了一会', '▾ 思考了一会 ▲', '💭\n思考过程', '思考中…', '思考了 12.6 秒', '思维链', 'Thought for some time'])(
+    '识别 %s', title => expect(isReasoningSummary(title)).toBe(true),
+  );
+  it.each(['', '时间结算', '小剧场：思考了一会', '任务提示', '他思考了一会，点了点头'])(
+    '普通标题不跟随思维链设置 %s', title => expect(isReasoningSummary(title)).toBe(false),
+  );
+});
 
 it('楼内 CSS 跳过超长和内嵌图片，按 2 MiB 淘汰并随正文清空', () => {
   clearNarrativeHtmlCache();
