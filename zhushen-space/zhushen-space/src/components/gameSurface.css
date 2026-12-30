@@ -195,6 +195,16 @@ html[data-paradise="reincarnation"]:not([data-ui-light="1"]) #chat .narrative-co
 .game-pages [aria-label="对话历史"] :is(input,button) { min-height: 29px; border-radius: 6px; }
 @media (max-width:1023px) {
   .game-pages #chat { padding-inline: 16px; scrollbar-gutter: auto; }
+  /* 窄屏按可用宽度换行，段末和手动换行处保留自然字距。 */
+  .game-pages #chat .narrative-content {
+    text-align: justify;
+    text-align-last: start;
+    text-wrap: wrap;
+    line-break: auto;
+  }
+  :where(.game-pages #chat .narrative-content > :is([data-zs-box], details, pre, table, .story-illust-wrap)) {
+    text-align: start;
+  }
   .game-pages #chat .mes[is_user="true"] > .group { max-width: 100%; }
   .game-pages #chat .mes[is_user="true"] .mes_text { padding: 9px 13px; }
   .game-pages .narrative-actions > button { opacity: .7; }
