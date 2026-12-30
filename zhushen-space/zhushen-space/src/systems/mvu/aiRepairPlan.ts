@@ -125,7 +125,8 @@ export function planAiRepair(id: number, floor: Floor, index?: number) {
   const scope = request.indices
     ? '只替换第 ' + request.indices.map(i => i + 1).join('、') + ' 条操作，其他操作沿用原代码。'
     : '保留本楼正文、选项和配图，只修正变量代码。';
-  const desc = '将把' + (request.failedRoll ? '上次重算失败的' : '本楼的') +
+  const source = request.failedRoll ? '上次重算失败的' + (request.groupOnly ? '分组' : '整楼') : '本楼的';
+  const desc = '将把' + source +
     ' MVU 代码、对应报错、行动前变量和本轮剧情交给 MVU 接口修复一次，可能产生费用。' + scope +
     '通过校验后从行动前重放，后续私信、交易和手动改动可能回退。重放前会备份，失败时自动恢复。';
   let acceptedTrace: number | undefined;

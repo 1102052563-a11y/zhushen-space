@@ -55,12 +55,12 @@ function mergedPreview(code: string) {
   } catch { return code; }
 }
 
-function RejectedUpdate({ code, reason }: { code: string; reason: string }) {
+function RejectedUpdate({ code, reason, onClose }: { code: string; reason: string; onClose(): void }) {
   return <div className="space-y-2 border-t border-amber-300/25 bg-amber-400/5 px-3 py-2">
     <div className="flex items-center gap-2">
       <strong className="text-amber-300">重 Roll 失败，已保留原结果</strong>
       <button type="button" className="ml-auto shrink-0 px-2 py-1.5 text-dim hover:text-god"
-        onClick={() => useMvuRollFailure.setState({ failure: undefined })}>关闭提示</button>
+        onClick={onClose}>关闭提示</button>
     </div>
     <p role="status" className="leading-relaxed text-amber-200 [overflow-wrap:anywhere]">{publicMvuText(reason)}</p>
     {!!code.trim() && <>
@@ -135,6 +135,8 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const [expandedId, setExpandedId] = useState<number>();
   const expanded = expandedId === id;
   const failure = useMvuRollFailure(s => latest && s.failure?.id === id && !s.failure.action ? s.failure : undefined);
+  const [dismissed, setDismissed] = useState<typeof failure>();
+  const repairSource = failure && aiRepairInput(id, result, failure);
   const refining = useMvuRollFailure(s => latest && s.refining?.id === id ? s.refining : undefined);
   const refined = Array.isArray(result.refinement?.updates)
     ? result.refinement.updates.filter(v => typeof v === 'string') : [];
@@ -377,6 +379,14 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         {repairButton()}
       </div>}
     </div>
+    {failure && repairSource && <div className="flex flex-wrap items-center gap-2 border-t border-amber-300/25 px-3 py-2 leading-relaxed text-amber-200">
+      <span>{'error' in repairSource ? repairSource.error : repairSource.groupOnly
+        ? 'AI 修复将使用最近一次重 Roll 的分组代码' : 'AI 修复将使用最近一次重 Roll 的整楼代码'}</span>
+      {dismissed === failure && <button type="button" onClick={() => setDismissed(undefined)}
+        className="ml-auto min-h-9 shrink-0 rounded border border-edge px-2 text-god hover:bg-god/10">查看重 Roll 结果</button>}
+    </div>}
+    {failure && dismissed !== failure && <RejectedUpdate code={failure.code} reason={failure.reason}
+      onClose={() => setDismissed(failure)} />}
     {(refused || (pending && (extraProblem || !pendingIssue))) && <div role="alert" className="space-y-1 border-t border-gold/20 bg-gold/5 px-3 py-2 leading-relaxed text-gold [overflow-wrap:anywhere]">
       {refused ? <>
         <p>{storyRefusalReason}</p>
@@ -528,7 +538,6 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
         {hasCode && <CopyCode code={shownCode} />}
       </div>
     </div>}
-    {failure && <RejectedUpdate code={failure.code} reason={failure.reason} />}
     </div>
   </div>;
 }

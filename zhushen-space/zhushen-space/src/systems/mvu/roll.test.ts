@@ -115,21 +115,60 @@ it('AI 修复使用上次失败代码及同次诊断，开局确认只请求一�
   expect(() => readRecalculation(JSON.stringify(damaged), 0)).toThrow('修复记录');
 });
 
-it.each(['全部', '单组', '单组失败后'] as const)('AI 修复仅合并出错项并保留成功项 · %s', async kind => {
+it.each(['网络', '停止', '再次生成'] as const)('整楼重 Roll 后，AI 修复仅发送最近有代码的回复和同次报错 · %s', async kind => {
+  const original = JSON.stringify([weatherOp, invalidHp]);
+  const { again, turns, send, repair, restore, row } = setup(undefined, original);
+  const first = '<UpdateVariable><JSONPatch>FIRST_BROKEN';
+  const second = '<UpdateVariable><JSONPatch>SECOND_BROKEN';
+  send.mockResolvedValueOnce({ content: first, api: ep });
+  again().run();
+  await vi.waitFor(() => expect(useMvuRollFailure.getState().failure?.code).toBe(first));
+  await vi.waitFor(() => expect(turns.busy).toBe(false));
+  const last = useMvuRollFailure.getState().failure;
+  expect(last?.group).toBeUndefined();
+  send.mockImplementationOnce(async () => {
+    if (kind === '网络') throw Error('HTTP 502');
+    if (kind === '停止') turns.stop();
+    return { content: second, api: ep };
+  });
+  again().run();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(turns.busy).toBe(false));
+  const chosen = useMvuRollFailure.getState().failure!;
+  expect(chosen.code).toBe(kind === '再次生成' ? second : first);
+  if (kind !== '再次生成') expect(chosen).toBe(last);
+  expect(row.mvu!.code).toBe(original);
+  expect(restore).not.toHaveBeenCalled();
+  expect(repair(0)).toBeUndefined();
+  send.mockResolvedValueOnce({ content: goodCode, api: ep });
+  const dialog = repair()!;
+  expect(dialog.desc).toContain('上次重算失败的整楼');
+  dialog.run();
+  await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce());
+  const message = send.mock.calls[2][1].at(-1)!.content;
+  expect(message).toContain(JSON.stringify({ 校验错误: chosen.reason, 上次返回: chosen.code }));
+  expect(message).not.toContain(JSON.stringify(original));
+  expect(message).not.toContain(kind === '再次生成' ? first : second);
+});
+
+it.each(['全部', '单组', '单组失败后', '同组按钮'] as const)('AI 修复仅合并出错项并保留成功项 · %s', async kind => {
   const wrongWeather = { ...weatherOp, value: false };
   const original = JSON.stringify([{ op: 'replace', path: '/世界/地点', value: '山顶' }, invalidHp, wrongWeather]);
   const { row, repair, send, restore } = setup(undefined, original);
   row.mvu!.issues!.unshift(issue(510, '天气缺少说明', '跳过', [2]));
   const groupCode = JSON.stringify([{ ...hpOp, value: -1234 }]);
-  if (kind === '单组失败后') useMvuRollFailure.setState({ failure: {
+  const retry = kind === '单组失败后' || kind === '同组按钮';
+  if (retry) useMvuRollFailure.setState({ failure: {
     id: row.id, code: groupCode, reason: '生命值不能为负数', group: '1',
   } });
   const content = JSON.stringify(kind === '全部' ? [hpOp, weatherOp] : [hpOp]);
   send.mockResolvedValueOnce({ content, api: ep });
-  repair(kind === '单组' ? 1 : undefined)!.run();
+  if (retry) expect(repair(0)).toBeUndefined();
+  repair(kind === '单组' || kind === '同组按钮' ? 1 : undefined)!.run();
   await vi.waitFor(() => expect(restore).toHaveBeenCalledOnce());
   const message = send.mock.calls[0][1].at(-1)!.content;
-  expect(message).toContain(JSON.stringify(kind === '单组失败后' ? groupCode : original));
+  expect(message).toContain(JSON.stringify(retry ? groupCode : original));
+  if (retry) expect(message).toContain('生命值不能为负数');
   const result = readRecalculation(getResumeFlag(PENDING_REVAR_KEY)!, 2).mvu!.reroll!;
   expect(result.selection?.indices).toEqual(kind === '全部' ? [1, 2] : [1]);
   expect(result.selection?.remaining).toHaveLength(kind === '全部' ? 0 : 1);

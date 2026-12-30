@@ -210,7 +210,7 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
   const group = retry?.target.indices?.join();
   const previous = failure?.id === id && !failure.action ? failure : undefined;
   const { history, feedback } = rerollFeedback(id, floor, saved, previous, retry?.target, reminder);
-  useMvuRollFailure.setState({ failure: undefined });
+  // 在新回复到达前保留上一次代码和同次错误。取消或超时不能让修复入口退回旧楼。
   const baseline = { ...before, rules: replayRules(before.rules) };
   const response = await requestMvuUpdate({
     prompt: renderMvu({ ...baseline, input }, true), apiChain, input, world: before.worldBookText, baseline, reroll: true, retry, feedback,
@@ -218,6 +218,8 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
   if (signal.aborted || !current()) return;
   const code = response.update ?? '';
   const verified = <T>(result: T) => {
+    if (previous && useMvuRollFailure.getState().failure === previous)
+      useMvuRollFailure.setState({ failure: undefined });
     // 此时只通过格式预检。业务校验和写入会在恢复行动前检查点之后执行。
     receive?.(rerollReceipt(response, floor));
     return floor ? { ...result, history } : result;
@@ -241,7 +243,10 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
     noteMvuFailure(response.traceId, conflict ? '重算未应用，已保留原结果。' + reason
       : reason === mvuVariableRefusalReason || reason === serviceErrorReason.mvu ? reason
       : 'MVU 重算未通过校验，已保留原结果。请展开「MVU 结算」核对。');
-    useMvuRollFailure.setState({ failure: { id, code, reason, group }, history: failedRoll(history, reason, group) });
+    const noCode = !code.trim() || isModelServiceError(code) || isVariableRefusal(code);
+    const keep = noCode && previous?.code.trim() && (!saved || saved.id === id && saved.replayId === floor?.replayId);
+    useMvuRollFailure.setState({ failure: keep ? previous : { id, code, reason, group },
+      history: failedRoll(history, reason, group) });
     throw Error(reason);
   }
 }

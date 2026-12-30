@@ -81,7 +81,7 @@ it('AI 修复紧邻重 Roll，需有可用的代码、对应报错与回退点',
   }
 });
 
-it('本楼上次重算失败可修复，关闭提示、楼号不符或恢复不完整时不再使用那份代码', () => {
+it('本楼上次重算失败可修复，记录清除、楼号不符或恢复不完整时不再使用那份代码', () => {
   const props = { result: { code } };
   state.failure = { id: 10, code: badCode, reason: failed.pending };
   expect(repair(props)).not.toMatch(disabledRepair);
@@ -91,6 +91,20 @@ it('本楼上次重算失败可修复，关闭提示、楼号不符或恢复不�
   expect(repair(props)).toMatch(disabledRepair);
   state.failure = undefined;
   expect(repair(props)).toMatch(disabledRepair);
+});
+
+it('重算整楼后标明最新代码来源，不能按旧楼序号修复，分组重算则保留对应组入口', () => {
+  const result = { code, separate: true, issues: [
+    { code: 'MVU-210', module: '生命与能量', level: '跳过' as const, reason: failed.pending, indices: [0] },
+  ] };
+  const disabled = /<button[^>]*disabled=""[^>]*>AI 修复此组<\/button>/;
+  state.failure = { id: 10, code: badCode, reason: failed.pending };
+  expect(repair({ result })).toContain('AI 修复将使用最近一次重 Roll 的整楼代码');
+  expect(repair({ result })).toMatch(disabled);
+  expect(repair({ result })).not.toMatch(disabledRepair);
+  state.failure = { id: 10, code: badCode, reason: failed.pending, group: '0' };
+  expect(repair({ result })).toContain('AI 修复将使用最近一次重 Roll 的分组代码');
+  expect(repair({ result })).not.toMatch(disabled);
 });
 
 it('不完整的旧档或损坏的分组诊断不会阻断楼层渲染或发起修复', () => {
