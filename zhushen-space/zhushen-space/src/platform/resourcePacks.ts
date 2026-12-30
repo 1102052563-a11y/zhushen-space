@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { isDesktop } from './index';
+import { setLocalResourcePacks } from './resourceUrl';
 
 export interface PackInfo {
   id: string;
@@ -61,6 +62,7 @@ const listeners = new Set<() => void>();
 const snapshot = (): Readonly<State> => state;
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 function publish(patch: Partial<State>) {
+  if (patch.catalog) setLocalResourcePacks(patch.catalog.packs);
   state = { ...state, ...patch };
   for (const listener of listeners) listener();
 }

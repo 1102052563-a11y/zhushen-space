@@ -1,6 +1,7 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { useNovelVec, type UserIndexMeta, type UserIndexKind } from '../store/novelVecStore';
-import { loadNovelIndex, novelVecStatus, retrieveNovel, refreshNovelIndex, invalidateUserIndex, BUILTIN_SOURCES, type NovelHit } from '../systems/novelVec';
+import { loadNovelIndex, novelVecStatus, retrieveNovel, refreshNovelIndex, invalidateUserIndex, BUILTIN_SOURCES,
+  builtinCacheCounts, cacheBuiltinSource, type NovelHit } from '../systems/novelVec';
 import { buildUserIndex, chunkText } from '../systems/novelVecBuild';
 import { exportUserIndexToFile, importUserIndexFromFile } from '../systems/novelVecShare';
 import { deleteIndex } from '../systems/novelVecDb';
@@ -13,13 +14,73 @@ const inputCls = 'w-full bg-void border border-edge rounded px-2.5 py-1.5 text-[
 const btnCls = 'text-[12px] font-mono px-2.5 py-1 rounded border border-god/40 text-god hover:bg-god/10 disabled:opacity-40 transition-colors';
 const kb = (n: number) => (n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.max(1, Math.round(n / 1024)) + 'KB');
 
+function BuiltinVectorSources({ onStatus }: { onStatus: (value: ReturnType<typeof novelVecStatus>) => void }) {
+  const settings = useNovelVec(s => s.settings);
+  const setBuiltinEnabled = useNovelVec(s => s.setBuiltinEnabled);
+  const [counts, setCounts] = useState<Record<string, number>>();
+  const [busy, setBusy] = useState('');
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    let active = true;
+    builtinCacheCounts().then(found => { if (active) setCounts(found); }, () => {
+      if (active) { setCounts({}); setNotice('无法读取本地缓存，请检查存储权限。'); }
+    });
+    return () => { active = false; };
+  }, []);
+
+  async function cache(name: string, label: string) {
+    setBusy(name);
+    setNotice('');
+    try {
+      const count = await cacheBuiltinSource(name);
+      setCounts(prev => ({ ...prev, [name]: count }));
+      setNotice(`${label}已缓存 ${count.toLocaleString()} 段。`);
+      onStatus(novelVecStatus());
+    } catch (e) {
+      const message = e instanceof Error ? e.message : '请检查网络和设备剩余空间';
+      setNotice(`${label}缓存失败。可重试，已有缓存会保留。 ${message}`);
+    } finally { setBusy(''); }
+  }
+
+  return <section aria-label="内置向量库" className="space-y-2 p-4 bg-panel border border-edge rounded-xl">
+    <div className="text-sm font-mono text-god/70 uppercase tracking-widest">内置向量库</div>
+    <p className="text-[12px] text-slate-400 leading-relaxed">
+      先下载需要的库，再勾选用于检索。取消勾选会保留本机缓存。{!settings.enabled && '总开关已关闭，仍可先缓存。'}
+    </p>
+    {BUILTIN_SOURCES.map(({ name, label }) => {
+      const on = !(settings.builtinDisabled ?? []).includes(name);
+      const count = counts?.[name];
+      const title = name === 'novel-vectors' ? '《轮回乐园》原著' : name === 'worldbook-vectors' ? '内置世界书' : '轮回乐园百科';
+      const size = name === 'novel-vectors' ? '46.6 MiB' : name === 'worldbook-vectors' ? '0.4 MiB' : '16.1 MiB';
+      return <div key={name} className="flex flex-wrap items-center gap-2 rounded border border-edge/60 bg-void/40 p-2.5">
+        <div className="flex-1 min-w-32">
+          <div className="text-[13px] text-slate-200">{title}</div>
+          <div className="text-[11px] text-slate-400 tabular-nums">
+            {!counts ? '检查本机缓存…' : count ? `已缓存 ${count.toLocaleString()} 段` : `未缓存 · 约 ${size}`}
+          </div>
+        </div>
+        <label className="flex items-center gap-1 text-[12px] text-slate-300">
+          <input type="checkbox" checked={on} disabled={!on && !count} aria-label={`${title}用于检索`}
+            onChange={e => { setBuiltinEnabled(name, e.target.checked); onStatus(novelVecStatus()); }}
+            className="accent-god w-3.5 h-3.5" />
+          用于检索
+        </label>
+        <button type="button" className={btnCls} disabled={!!busy || !counts} onClick={() => void cache(name, label)}
+          aria-label={`${count ? '更新' : '下载'}${title}缓存`}>
+          {busy === name ? '缓存中…' : count ? '更新缓存' : '下载缓存'}
+        </button>
+      </div>;
+    })}
+    {notice && <p role="status" className="text-[12px] text-slate-300 break-words">{notice}</p>}
+  </section>;
+}
+
 export default function NovelVecManager() {
   const settings = useNovelVec((s) => s.settings);
   const setSettings = useNovelVec((s) => s.setSettings);
   const userIndexes = useNovelVec((s) => s.userIndexes);
   const removeUserIndex = useNovelVec((s) => s.removeUserIndex);
   const setUserIndexEnabled = useNovelVec((s) => s.setUserIndexEnabled);
-  const setBuiltinEnabled = useNovelVec((s) => s.setBuiltinEnabled);
 
   const [status, setStatus] = useState(novelVecStatus());
   const [loadingIdx, setLoadingIdx] = useState(false);
@@ -185,9 +246,11 @@ export default function NovelVecManager() {
 
       {/* 总开关 */}
       <label className="flex items-center gap-2 cursor-pointer">
-        <input type="checkbox" checked={settings.enabled} onChange={(e) => setSettings({ enabled: e.target.checked })} className="accent-god w-4 h-4" />
+        <input type="checkbox" checked={settings.enabled} onChange={(e) => { setSettings({ enabled: e.target.checked }); setStatus(novelVecStatus()); }} className="accent-god w-4 h-4" />
         <span className="text-sm font-mono text-god/80 uppercase tracking-widest">启用向量资料库</span>
       </label>
+
+      <BuiltinVectorSources onStatus={setStatus} />
 
       {/* Embedding 接口（查询 + 建库共用） */}
       <div className="space-y-2 p-4 bg-panel border border-edge rounded-xl">
@@ -278,27 +341,6 @@ export default function NovelVecManager() {
         </div>
       </div>
 
-      {/* 📀 内置向量库（预建·可单独关） */}
-      <div className="space-y-2 p-4 bg-panel border border-edge rounded-xl">
-        <div className="text-sm font-mono text-god/70 uppercase tracking-widest">📀 内置向量库（预建）</div>
-        <div className="text-[12px] text-dim/50 leading-relaxed">预建的《轮回乐园》原著 / 世界书 / 轮回WIKI 向量。不想让它参与检索注入就<b>取消勾选</b>——只关它、不影响你的自建库，也不用动上面的「启用向量资料库」总开关。</div>
-        {BUILTIN_SOURCES.map((b) => {
-          const on = !(settings.builtinDisabled ?? []).includes(b.name);
-          const label = b.name === 'novel-vectors' ? '《轮回乐园》原著'
-            : b.name === 'worldbook-vectors' ? '内置世界书'
-            : b.name === 'wiki-vectors' ? '轮回WIKI（世界观百科·按条目切块）' : b.label;
-          return (
-            <label key={b.name} className="flex items-center gap-2 text-[13px] rounded border border-edge/60 bg-void/40 p-2.5 cursor-pointer">
-              <input type="checkbox" checked={on}
-                onChange={(e) => { setBuiltinEnabled(b.name, e.target.checked); refreshNovelIndex().then(setStatus); }}
-                className="accent-god w-3.5 h-3.5" title="是否参与正文检索注入" />
-              <span className="text-slate-200 font-medium flex-1">{label}</span>
-              <span className={`font-mono text-[11px] ${on ? 'text-emerald-300/70' : 'text-dim/40'}`}>{on ? '注入中' : '已关闭'}</span>
-            </label>
-          );
-        })}
-      </div>
-
       {/* 📚 我的向量库 */}
       <div className="space-y-2 p-4 bg-panel border border-edge rounded-xl">
         <div className="text-sm font-mono text-god/70 uppercase tracking-widest">📚 我的向量库（{userIndexes.length}）</div>
@@ -376,12 +418,12 @@ export default function NovelVecManager() {
       <div className="space-y-2 p-4 bg-panel border border-edge rounded-xl">
         <div className="flex items-center gap-2">
           <span className="text-sm font-mono text-god/70 uppercase tracking-widest flex-1">索引状态</span>
-          <button onClick={doLoad} disabled={loadingIdx} className={btnCls}>{loadingIdx ? '加载中…' : '加载/检查索引'}</button>
+          <button onClick={doLoad} disabled={loadingIdx} className={btnCls}>{loadingIdx ? '加载中…' : '检查本地索引'}</button>
         </div>
         <div className="text-[12px] font-mono text-dim/70">
           {status.ready ? <span className="text-emerald-300/80">✓ 已就绪：{status.count} 段（{status.sources.map((s) => `${s.name} ${s.count}`).join(' + ') || '—'}），{status.dim} 维</span>
-            : status.error ? <span className="text-blood/80">✗ {status.error}</span>
-            : <span className="text-dim/50">未加载（点上方按钮加载，或开启后首次发消息时自动懒加载）</span>}
+            : !status.error && <span className="text-dim/50">可检查已选的本地索引，或在首次检索时自动加载。</span>}
+          {status.error && <span className="block text-amber-300/90">{status.error}</span>}
           {status.ready && status.engine !== 'idle' && <span className="block mt-1">上次检索 · {status.engine === 'worker' ? '后台线程' : '主线程兼容模式'}</span>}
         </div>
         <div className="flex gap-2 pt-1">

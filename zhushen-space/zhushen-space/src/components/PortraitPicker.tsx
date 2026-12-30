@@ -1,8 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { isDesktop } from '../platform';
 import { resourceUrl } from '../platform/resourceUrl';
-import { openSettingsPage } from '../systems/navBus';
 
 /* 肖像图库：从 public/portraits/manifest.json 读取内置肖像，点缩略图即把图片 URL 写入 avatar。
    - 肖像存的是 URL（同源 /portraits/xxx），不占存档体积，多个角色可共用同一张。
@@ -12,7 +10,7 @@ import { openSettingsPage } from '../systems/navBus';
 
 export interface PortraitEntry { file: string; name?: string; category?: string }
 
-const PORTRAIT_BASE = resourceUrl((import.meta.env.BASE_URL || '/') + 'portraits/');
+let cacheBase = '';
 let cache: PortraitEntry[] | null = null;   // 进程内缓存：manifest 只拉一次
 
 /** 受控的图库弹窗：open 控制显隐，选中后回调 onPick(url) 并自动关闭。*/
@@ -21,7 +19,9 @@ export function PortraitLibraryModal({ open, onClose, onPick }: {
   onClose: () => void;
   onPick: (url: string) => void;
 }) {
-  const [list, setList]       = useState<PortraitEntry[]>(cache ?? []);
+  const base = resourceUrl((import.meta.env.BASE_URL || '/') + 'portraits/');
+  const [list, setList]       = useState<PortraitEntry[]>(cacheBase === base && cache ? cache : []);
+  const [retry, setRetry] = useState(0);
   const [loading, setLoading] = useState(false);
   const [err, setErr]         = useState('');
   const [cat, setCat]         = useState('');   // 当前分类筛选，'' = 全部
@@ -35,14 +35,25 @@ export function PortraitLibraryModal({ open, onClose, onPick }: {
   const shown = cat ? list.filter((e) => e.category === cat) : list;
 
   useEffect(() => {
-    if (!open || cache) return;
+    if (!open) return;
+    if (cache && cacheBase === base) { setList(cache); setLoading(false); setErr(''); return; }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    let alive = true;
     setLoading(true); setErr('');
-    fetch(PORTRAIT_BASE + 'manifest.json', { cache: 'no-cache' })
+    fetch(base + 'manifest.json', { cache: 'no-cache', signal: controller.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('未找到 portraits/manifest.json'))))
-      .then((d) => { cache = Array.isArray(d) ? d.filter((e) => e && e.file) : []; setList(cache); })
-      .catch((e) => setErr(e?.message || '加载失败'))
-      .finally(() => setLoading(false));
-  }, [open]);
+      .then((d) => {
+        if (!alive) return;
+        if (!Array.isArray(d)) throw Error('无效的图库清单');
+        cache = d.filter(e => typeof e?.file === 'string' && !!e.file && !e.file.split('/').includes('..'));
+        cacheBase = base;
+        setList(cache);
+      })
+      .catch(() => { if (alive) setErr('暂时无法读取肖像图库，请检查网络后重试。'); })
+      .finally(() => { clearTimeout(timer); if (alive) setLoading(false); });
+    return () => { alive = false; clearTimeout(timer); controller.abort(); };
+  }, [open, base, retry]);
 
   if (!open) return null;
 
@@ -60,17 +71,14 @@ export function PortraitLibraryModal({ open, onClose, onPick }: {
 
         {!loading && err && (
           <div className="text-blood/80 text-[13px] py-10 text-center leading-relaxed">
-            {isDesktop() ? <button type="button" className="text-god underline underline-offset-4" onClick={() => { onClose(); openSettingsPage('resource-packs'); }}>
-              肖像图库暂不可用，前往安装或修复「人物立绘」 →
-            </button> : import.meta.env.MODE === 'mobile' ? '暂时无法加载肖像图库，请检查网络后重新打开。' : <>{err}
-              <div className="text-dim/60 mt-1 text-[12px]">把图片放到 public/portraits/，并在 portraits/manifest.json 里登记</div></>}
+            {err} <button type="button" className="text-god underline" onClick={() => setRetry(n => n + 1)}>重试</button>
           </div>
         )}
 
         {!loading && !err && list.length === 0 && (
           <div className="text-dim text-sm py-10 text-center leading-relaxed">
             图库为空
-            {import.meta.env.MODE !== 'mobile' && <div className="text-dim/50 mt-1 text-[12px]">把图片放到 public/portraits/ 并登记到 manifest.json</div>}
+            {import.meta.env.DEV && <div className="text-dim/50 mt-1 text-[12px]">把图片放到 public/portraits/ 并登记到 manifest.json</div>}
           </div>
         )}
 
@@ -93,9 +101,9 @@ export function PortraitLibraryModal({ open, onClose, onPick }: {
             <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
               {shown.map((e) => (
                 <button type="button" key={e.file}
-                  onClick={() => { onPick(PORTRAIT_BASE + e.file); onClose(); }}
+                  onClick={() => { onPick(base + e.file); onClose(); }}
                   className="group flex flex-col items-center gap-1" title={e.name ?? e.file}>
-                  <img src={PORTRAIT_BASE + e.file} alt={e.name ?? e.file} loading="lazy"
+                  <img src={base + e.file} alt={e.name ?? e.file} loading="lazy" referrerPolicy="no-referrer"
                     className="w-full aspect-square object-cover rounded-lg border border-edge group-hover:border-god/60 transition-colors" />
                   {e.name && <span className="text-[11px] text-dim truncate w-full text-center">{e.name}</span>}
                 </button>

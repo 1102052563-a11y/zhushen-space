@@ -1,5 +1,5 @@
 // 世界详情库（世界详情工坊产物）前端点取层。
-// 数据源：public/worlddetail/manifest.json + s<i>.json 哈希分桶（vite 插件 buildWorldDetailShards 构建时从
+// 数据源：在线按单个世界的内容标识读取，离线包和旧版站点兼容 s<i>.json 哈希分桶（vite 插件 buildWorldDetailShards 构建时从
 //   仓库根 世界书/世界详情库·主库.json / ·休闲.json 切出；每世界 { p: ·剧情全文, c: ·切入点全文 }）。
 // 消费方：
 //   C1 世界卡生成（WorldSelector.generate）→ fetchWorldDetailsFor(点名世界名)：注 剧情+切入点 两段。
@@ -16,15 +16,18 @@ import { assembleInjection, BUDGET_SCALE } from './worldDetailInject';
 import { useSettings } from '../store/settingsStore';
 import { registerIdleCache } from './idleCaches';
 import { resourceUrl } from '../platform/resourceUrl';
+import { downloadedWorld, downloadedWorldIndex, setWorldDownload } from './worldDownloads';
 
 export type WorldDetail = { name: string; plot: string; cut?: string };
 type ShardRec = { p: string; c?: string };
 type Shard = Record<string, ShardRec>;
-type Manifest = { version: number; shards: number; worlds: Record<string, { s: number; l: string }> };
+type WorldMeta = { s: number; l: string; item?: string };
+type Manifest = { version: number; shards: number; worlds: Record<string, WorldMeta> };
 
 let manifestP: Promise<Manifest | null> | null = null;
-const shardP = new Map<number, Promise<Shard | null>>();
-const shards = new Map<number, Shard>();
+let manifestUrl = '';
+const shardP = new Map<string, Promise<Shard | null>>();
+const shards = new Map<string, Shard>();
 const MAX_SHARDS = 8;
 let shardGeneration = 0;
 const detailCache = new Map<string, WorldDetail | null>();   // 键=库内正名；存 null=分片里确认没有（防重复拉）
@@ -40,6 +43,7 @@ registerIdleCache(() => {
 });
 
 async function fetchJson<T>(url: string): Promise<T | null> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false && /^https?:/.test(resourceUrl(url))) return null;
   // 静态分片/清单（同源 public 资源）；20s abort 兜底防挂死（网络门禁规约）
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 20000);
@@ -49,9 +53,23 @@ async function fetchJson<T>(url: string): Promise<T | null> {
     return await r.json() as T;
   } catch { return null; } finally { clearTimeout(timer); }
 }
+function refreshSource() {
+  const url = resourceUrl('/worlddetail/manifest.json');
+  if (manifestUrl === url) return;
+  manifestUrl = url;
+  manifestP = null;
+  ++shardGeneration;
+  shards.clear();
+  shardP.clear();
+  resolveCache.clear();
+  detailCache.clear();
+}
 function loadManifest(): Promise<Manifest | null> {
+  refreshSource();
   if (!manifestP) {
-    manifestP = fetchJson<Manifest>('/worlddetail/manifest.json').then((m) => {
+    const url = manifestUrl;
+    manifestP = fetchJson<Manifest>(url).then((m) => {
+      if (url !== manifestUrl) return null;
       const ok = m && m.worlds ? m : null;
       if (!ok) manifestP = null;   // 拉失败/无产物 → 不缓存失败，下次调用重试（无产物部署=每回合一次轻量 404，可忽略）
       return ok;
@@ -59,7 +77,7 @@ function loadManifest(): Promise<Manifest | null> {
   }
   return manifestP;
 }
-function loadShard(i: number): Promise<Shard | null> {
+function loadShard(i: string): Promise<Shard | null> {
   const cached = shards.get(i);
   if (cached) {
     shards.delete(i);
@@ -70,8 +88,8 @@ function loadShard(i: number): Promise<Shard | null> {
   if (loading) return loading;
   // 并发访问共享请求。只保留最近读取的分片，回收前启动的请求仍可交付结果。
   const generation = shardGeneration;
-  const p = fetchJson<Shard>(`/worlddetail/s${i}.json`).then(shard => {
-    shardP.delete(i);
+  const p = fetchJson<Shard>(`/worlddetail/${i}.json`).then(shard => {
+    if (shardP.get(i) === p) shardP.delete(i);
     if (shard && generation === shardGeneration) {
       if (shards.size >= MAX_SHARDS) shards.delete(shards.keys().next().value!);
       shards.set(i, shard);
@@ -120,13 +138,15 @@ export function resolveWorldNameFrom(names: string[], raw: string): string | nul
 }
 
 async function resolveName(raw: string): Promise<string | null> {
+  refreshSource();
   const key = (raw || '').trim();
   if (!key) return null;
   const cached = resolveCache.get(key);
   if (cached !== undefined) return cached;
   const m = await loadManifest();
-  const hit = m ? resolveWorldNameFrom(Object.keys(m.worlds), key) : null;
-  if (m) resolveCache.set(key, hit);   // manifest 都没拉到（离线/无产物）→ 不缓存失败，下次再试
+  const hit = m ? resolveWorldNameFrom(Object.keys(m.worlds), key)
+    : resolveWorldNameFrom((await downloadedWorldIndex()).map(row => row.name), key);
+  if (m || hit) resolveCache.set(key, hit);   // 断网时仍保留已下载世界的正名，失败不缓存
   return hit;
 }
 
@@ -149,13 +169,25 @@ export async function getWorldDetail(raw: string): Promise<WorldDetail | null> {
   return base;
 }
 
+function sourceFile(meta: WorldMeta) {
+  if (!Number.isSafeInteger(meta.s) || meta.s < 0) throw Error('无效的世界资料编号');
+  if (meta.item === undefined) return 's' + meta.s;
+  if (!/^[0-9a-f]{32}$/.test(meta.item)) throw Error('无效的世界资料地址');
+  return 'items/' + meta.item;
+}
+
 /** 内置原版（不吃本地/全局修订；供面板「查看原版/对比」）。undefined=分片网络失败（内部用），null=库里没有。 */
 async function readBaseDetail(name: string): Promise<WorldDetail | null | undefined> {
   const m = await loadManifest();
   const meta = m?.worlds[name];
+  const copy = await downloadedWorld(name);
+  const offline = copy?.plot ? { name, plot: copy.plot, cut: copy.cut } : undefined;
+  if (offline && (!meta || (meta.item && meta.item === copy?.item))) return offline;
   if (!meta) return null;
-  const shard = await loadShard(meta.s);
-  if (!shard) return undefined;   // 网络失败：不缓存，供下次重试
+  let file: string;
+  try { file = sourceFile(meta); } catch { return offline; }
+  const shard = await loadShard(file);
+  if (!shard) return offline;   // 不下载整库，优先使用玩家为本世界保留的副本
   const rec = shard[name];
   return rec?.p ? { name, plot: rec.p, cut: rec.c } : null;
 }
@@ -163,6 +195,15 @@ export async function getBaseWorldDetail(raw: string): Promise<WorldDetail | nul
   const name = await resolveName(raw);
   if (!name) return null;
   return readBaseDetail(name);
+}
+
+/** 只持久化玩家明确指定的内置资料。不要把本地编辑或社区修订混入离线原版。 */
+export async function saveWorldForOffline(name: string): Promise<void> {
+  const meta = (await loadManifest())?.worlds[name];
+  if (!meta) throw Error('未取得世界目录');
+  const rec = (await loadShard(sourceFile(meta)))?.[name];
+  if (!rec?.p) throw Error('未取得内置资料');
+  await setWorldDownload(name, { name, plot: rec.p, cut: rec.c, lib: meta.l, item: meta.item });
 }
 
 /** 当前「已发布」版（全局修订 || 内置原版，不含本地修订；站长审核对比用）。 */
@@ -177,7 +218,7 @@ export async function getPublishedDetail(raw: string): Promise<WorldDetail | nul
 /** 面板列表用：全库索引（名 + 主库/休闲），按中文排序。 */
 export async function loadWorldIndex(): Promise<{ name: string; lib: string }[]> {
   const m = await loadManifest();
-  if (!m) return [];
+  if (!m) return downloadedWorldIndex();
   return Object.entries(m.worlds).map(([name, v]) => ({ name, lib: v.l })).sort((a, b) => a.name.localeCompare(b.name, 'zh'));
 }
 

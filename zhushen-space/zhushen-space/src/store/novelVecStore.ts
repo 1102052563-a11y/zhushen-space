@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { persist } from '../platform/persist';
 
+export const BUILTIN_VECTOR_NAMES = ['novel-vectors', 'worldbook-vectors', 'wiki-vectors'];
+
 /* 向量资料库（原著当世界书）设置 + 玩家自建索引登记表。
    - settings：查询那一下用的 embedding 接口与检索参数（内置预建向量 public/novel-vectors/* 也用它查询）。
      注意：内置库查询模型须与建库模型一致（默认 Pro/BAAI/bge-m3，硅基流动）。
@@ -15,7 +17,8 @@ export interface NovelVecSettings {
   topK: number;        // 每回合最多注入几段
   threshold: number;   // cosine 阈值（归一化向量，0~1），低于此不注入
   maxChars: number;    // 注入总字数上限
-  builtinDisabled?: string[];  // 被单独关掉的内置源目录名（'novel-vectors'=轮回乐园原著 / 'worldbook-vectors'=世界书）；缺省=全部启用。只关内置、不动总开关与自建库
+  builtinDisabled?: string[];  // 旧版缺省为全部启用，新档由玩家逐库选择。
+  builtinOnDemand?: boolean;   // 旧版已启用的库仍可在第一次检索时自动补齐。
 }
 
 export type UserIndexOrigin = 'local' | 'cloud' | 'community';   // 来源：本地自建 / 从私有云拉回 / 从社区下载
@@ -63,7 +66,8 @@ export const useNovelVec = create<NovelVecState>()(
         topK: 5,
         threshold: 0.35,
         maxChars: 2500,
-        builtinDisabled: [],
+        builtinDisabled: [...BUILTIN_VECTOR_NAMES],
+        builtinOnDemand: true,
       },
       userIndexes: [],
       setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
@@ -84,6 +88,17 @@ export const useNovelVec = create<NovelVecState>()(
         return { settings: { ...s.settings, builtinDisabled: next } };
       }),
     }),
-    { name: 'drpg-novelvec' },
+    {
+      name: 'drpg-novelvec',
+      merge: (saved, initial) => {
+        const previous = saved as Partial<NovelVecState> | undefined;
+        const settings = previous?.settings;
+        // 仅迁移旧版「总开关关、来源保持默认」的配置。已启用或自行选过来源的用户沿用原设置。
+        if (settings && !settings.builtinOnDemand && !settings.enabled && !settings.builtinDisabled?.length) {
+          return { ...initial, ...previous, settings: { ...settings, builtinOnDemand: true, builtinDisabled: [...BUILTIN_VECTOR_NAMES] } };
+        }
+        return { ...initial, ...previous };
+      },
+    },
   ),
 );

@@ -1,10 +1,9 @@
 import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
+import WorldOfflineButton from './WorldOfflineButton';
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { observeCodexTarget } from '../systems/codexFocus';
-import { isDesktop } from '../platform';
-import { openSettingsPage } from '../systems/navBus';
 import { useWorldEdit } from '../store/worldEditStore';
 import { useWorkshop } from '../store/workshopStore';
 import {
@@ -65,19 +64,22 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
   // ── 资料库：索引 + 搜索 ──
   const [index, setIndex] = useState<{ name: string; lib: string }[]>([]);
   const [indexLoading, setIndexLoading] = useState(true);
+  const [indexAttempt, setIndexAttempt] = useState(0);
   const [overrideNames, setOverrideNames] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
   const [libFilter, setLibFilter] = useState('');   // '' | 'main' | 'leisure'
   useEffect(() => {
     let dead = false;
     (async () => {
-      const idx = await loadWorldIndex();
+      const idx = await loadWorldIndex().catch(() => []);
       if (dead) return;
       setIndex(idx); setIndexLoading(false);
-      setOverrideNames(await getOverrideNames());
+      if (!idx.length) return;
+      const names = await getOverrideNames().catch(() => new Set<string>());
+      if (!dead) setOverrideNames(names);
     })();
     return () => { dead = true; };
-  }, []);
+  }, [indexAttempt]);
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return index.filter((w) => (!libFilter || w.lib === libFilter) && (!q || w.name.toLowerCase().includes(q)));
@@ -100,7 +102,7 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
     const seq = ++request.current;
     setSelected(name); setEditing(false); setShowBase(false); setDetail(null); setBaseDetail(null);
     setDetailLoading(true);
-    const [d, b] = await Promise.all([getWorldDetail(name), getBaseWorldDetail(name)]);
+    const [d, b] = await Promise.all([getWorldDetail(name).catch(() => null), getBaseWorldDetail(name).catch(() => null)]);
     if (seq !== request.current) return;
     setDetail(d); setBaseDetail(b ?? null);
     setDetailLoading(false);
@@ -237,9 +239,10 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
             <div className="flex-1 overflow-y-auto p-3">
               {indexLoading && <div className="py-16 text-center text-dim/50 text-sm font-mono">加载中…</div>}
               {!indexLoading && index.length === 0 && (
-                <AtlasEmpty id="worldLib" title="世界详情暂不可用" action={isDesktop() && <button type="button" onClick={() => { onClose(); openSettingsPage('resource-packs'); }}>安装或修复资源包</button>}>
-                  {isDesktop() ? '请检查世界详情资源包。' : '无法读取世界详情目录，请检查网络与部署资源。'}
-                  {!isDesktop() && <details><summary>错误详情</summary><p>/worlddetail/manifest.json 不可达，请检查构建和部署。</p></details>}
+                <AtlasEmpty id="worldLib" title="未能加载世界目录" action={
+                  <button type="button" onClick={() => { setIndexLoading(true); setIndexAttempt(n => n + 1); }}>重试加载目录</button>
+                }>
+                  请检查网络后重试。打开世界时才会加载对应的档案。
                 </AtlasEmpty>
               )}
               {!indexLoading && index.length > 0 && (
@@ -276,6 +279,7 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
               {hasLocal && <span className="text-[10px] font-mono text-sky-300 border border-sky-400/40 bg-sky-400/10 rounded-full px-2 py-0.5">🖊 本地修订生效中</span>}
               {hasOverride && <span className="text-[10px] font-mono text-emerald-300 border border-emerald-400/40 bg-emerald-400/10 rounded-full px-2 py-0.5">🌐 有全局修订</span>}
               <span className="flex-1" />
+              {!editing && detail && <WorldOfflineButton name={selected} />}
               {!editing && (hasLocal || hasOverride) && baseDetail && (
                 <button onClick={() => setShowBase((v) => !v)}
                   className="text-[12px] font-mono px-2.5 py-1 rounded border border-edge text-dim/70 hover:text-god hover:border-god/40 transition-colors">
@@ -288,7 +292,11 @@ export default function WorldDetailLibPanel({ onClose }: { onClose: () => void }
 
             {detailLoading && <div className="py-16 text-center text-dim/50 text-sm font-mono">加载中…</div>}
             {!detailLoading && !detail && !editing && (
-              <div className="py-12 text-center text-dim/40 text-[13px] font-mono border border-dashed border-edge rounded-xl">档案拉取失败（分片不可达），稍后再试</div>
+              <AtlasEmpty id="worldLib" title="未能加载这份档案" action={
+                <button type="button" onClick={() => { invalidateWorldDetail(selected); void openWorld(selected); }}>重试加载档案</button>
+              }>
+                请检查网络后重试，或返回目录选择其他世界。
+              </AtlasEmpty>
             )}
 
             {!editing && viewDetail && (

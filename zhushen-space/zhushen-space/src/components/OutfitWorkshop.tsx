@@ -13,7 +13,10 @@ import { packList, packGetImg, packPut, packKeys, packDel, packClearPack, type P
 import { outfitImageKey } from '../systems/outfit';
 import { outfitImgSet } from '../systems/outfitImages';
 import { shrinkDataUrl } from '../systems/imageGen';
-import { resourceUrl } from '../platform/resourceUrl';
+import {
+  downloadOutfit, filterOutfitDownloads, listBuiltinPacks, listOutfitDownloads, outfitSize, readOutfitShard,
+  type BuiltinPack, type OutfitDownload,
+} from '../systems/outfitDownloads';
 
 /* ════════════════════════════════════════════
    👗 形象工坊（右侧导航独立入口）——每个角色一个专属衣柜的总控台：
@@ -26,15 +29,92 @@ import { resourceUrl } from '../platform/resourceUrl';
 
 const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[13px] text-slate-200 outline-none focus:border-god';
 
-/* 🎁 内置成衣包清单（构建期由 scripts/build-outfit-pack.mjs 产出到 public/outfit-packs/：
-   47MB 大包按 ≤20MB 切片绕开 Cloudflare Pages 单文件 25MiB 上限；分片仍是源格式→同一个 parseOutfitPack）。 */
-interface BuiltinPack { id: string; name: string; count: number; shards: string[] }
+const downloadCls = 'shrink-0 px-2.5 py-1 text-[12px] border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-50';
+const catalogPageSize = 24;
+
+function OutfitCatalog({ entries, disabled, onDownload }: {
+  entries: PackDbEntry[];
+  disabled: boolean;
+  onDownload: (item: OutfitDownload) => Promise<boolean>;
+}) {
+  const [catalog, setCatalog] = useState<OutfitDownload[] | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [search, setSearch] = useState('');
+  const [limit, setLimit] = useState(catalogPageSize);
+  const [pending, setPending] = useState('');
+  const [failed, setFailed] = useState('');
+  const installed = useMemo(() => new Set(entries.map(e => e.key)), [entries]);
+  const matches = useMemo(() => filterOutfitDownloads(catalog ?? [], search), [catalog, search]);
+
+  useEffect(() => {
+    let alive = true;
+    void listOutfitDownloads().then(
+      list => { if (alive) setCatalog(list); },
+      () => { if (alive) setCatalog([]); },
+    );
+    return () => { alive = false; };
+  }, [attempt]);
+
+  async function select(item: OutfitDownload) {
+    if (pending || disabled || installed.has(item.key)) return;
+    setPending(item.key);
+    setFailed('');
+    const ok = await onDownload(item);
+    if (!ok) setFailed(item.key);
+    setPending('');
+  }
+
+  return (
+    <section className="rounded-lg border border-edge bg-void/40 p-2.5 space-y-2 text-[12px]">
+      <div className="flex flex-wrap items-center gap-x-2">
+        <h3 className="text-god font-semibold text-[13px]">按套下载</h3>
+        <span className="text-dim/70">{catalog === null ? '正在读取在线目录…' : !!catalog.length && `${matches.length} / ${catalog.length} 套 · 只下载选中的成衣`}</span>
+      </div>
+      {catalog?.length === 0 && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-dim">
+          在线目录暂时不可用，仍可使用本地成衣。
+          <button className={downloadCls} onClick={() => { setCatalog(null); setAttempt(n => n + 1); }}>重试加载</button>
+        </div>
+      )}
+      {!!catalog?.length && (
+        <>
+          <input className={inputCls} type="search" aria-label="搜索在线成衣名称或标签" placeholder="搜索名称或标签，可用空格组合"
+            value={search} onChange={e => { setSearch(e.target.value); setLimit(catalogPageSize); }} />
+          <div key={search} className="max-h-52 overflow-y-auto divide-y divide-edge">
+            {!matches.length && <div className="py-2 text-dim/70">没有匹配的成衣，试试其他名称或标签。</div>}
+            {matches.slice(0, limit).map(item => {
+              const saved = installed.has(item.key);
+              const action = saved ? '已入库' : pending === item.key ? '入库中…' : failed === item.key ? '重试下载' : '下载';
+              return (
+                <div key={item.key} className="flex items-center gap-2 py-1.5">
+                  <div className="min-w-0 flex-1 break-words">
+                    <div className="text-slate-200 font-semibold">{item.name}</div>
+                    <div className="text-dim/70 text-[11px]">{item.packName}{item.tags && ' · ' + item.tags}</div>
+                  </div>
+                  <span className="shrink-0 font-mono text-dim/75 text-[11px]">{outfitSize(item.bytes)}</span>
+                  <button className={downloadCls} aria-label={action + '「' + item.name + '」'} disabled={saved || disabled || !!pending}
+                    onClick={() => { void select(item); }}>{action}</button>
+                </div>
+              );
+            })}
+            {matches.length > limit && (
+              <button className="w-full py-2 text-god" onClick={() => setLimit(n => n + catalogPageSize)}>
+                显示更多（{limit}/{matches.length}）
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
 
 /* 成衣库（模块级定义——⚠内联进父组件会每键重挂断输入法） */
 function PackLibrary({ charId, charName }: { charId: string; charName: string }) {
   const [entries, setEntries] = useState<PackDbEntry[]>([]);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
   const [imp, setImp] = useState<{ done: number; total: number } | null>(null);
   const cancelRef = useRef(false);
   const [msg, setMsg] = useState('');
@@ -51,20 +131,14 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
   }
   useEffect(() => { void reload(); }, []);
 
-  // 🎁 内置成衣包：读 manifest（本地没跑分片脚本/线上没带 → 静默隐藏区块）
-  const [builtins, setBuiltins] = useState<BuiltinPack[]>([]);
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        const r = await globalThis.fetch(resourceUrl('/outfit-packs/manifest.json'), { signal: AbortSignal.timeout(15_000) });
-        if (!r.ok) return;
-        const j = await r.json();
-        if (alive && Array.isArray(j)) setBuiltins(j.filter((p) => p && typeof p.name === 'string' && Array.isArray(p.shards)));
-      } catch { /* 无内置包 → 不渲染 */ }
-    })();
-    return () => { alive = false; };
-  }, []);
+  const [builtins, setBuiltins] = useState<BuiltinPack[] | null>(null);
+  const [listing, setListing] = useState(false);
+  async function showBuiltins() {
+    if (listing || builtins?.length) return;
+    setListing(true);
+    try { setBuiltins(await listBuiltinPacks()); } catch { setBuiltins([]); }
+    finally { setListing(false); }
+  }
 
   const packs = useMemo(() => [...new Set(entries.map((e) => e.charName).filter(Boolean))], [entries]);
   const topTags = useMemo(() => {
@@ -107,6 +181,7 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
     const names = [...new Set(packs.map((p) => p.charName))].join('、');
     if (!jobs.length) {
       setMsg(`✓ 「${names}」的穿搭已全部在库（重复导入自动跳过）`);
+      await reload();
       return;
     }
     cancelRef.current = false;
@@ -128,41 +203,44 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
       + (skippedTotal ? `，源文件空条目 ${skippedTotal} 条` : '')
       + (imgFail ? `，${imgFail} 张图片压缩失败（只存了文字）` : '')
       + (cancelRef.current ? '（已手动停止，再点一次续传）' : ''));
-    void reload();
+    await reload();
+  }
+
+  /** 网络读取、文件读取和写库共用同一把锁，避免同一件成衣重复入库。 */
+  async function importFrom(read: () => Promise<ParsedPack[]>): Promise<boolean> {
+    if (busy) return false;
+    setBusy(true);
+    setMsg('');
+    try {
+      const data = await read();
+      setMsg('');
+      await runImport(data);
+      return true;
+    } catch (err) {
+      setMsg('✗ 导入失败，' + (err instanceof Error ? err.message : String(err)));
+      return false;
+    } finally {
+      setImp(null);
+      setBusy(false);
+    }
   }
 
   async function onImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
     if (fileRef.current) fileRef.current.value = '';
-    if (!f) return;
-    setMsg('');
-    try {
-      const text = await f.text();               // 47MB 大包也行——全在浏览器本地解析
-      await runImport([parseOutfitPack(text)]);
-    } catch (err: any) {
-      setImp(null);
-      setMsg('✗ ' + (err?.message || String(err)));
-    }
+    if (f) await importFrom(async () => [parseOutfitPack(await f.text())]);
   }
 
-  /** 🎁 内置包一键入库：顺序下载分片 → 同一条解析/去重/压缩管线。 */
+  /** 手动导入整包时才读取所有分片。 */
   async function importBuiltin(bp: BuiltinPack) {
-    if (imp) return;
-    setMsg('');
-    try {
+    await importFrom(async () => {
       const packs: ParsedPack[] = [];
       for (let i = 0; i < bp.shards.length; i++) {
-        setMsg(`⬇ 下载「${bp.name}」分片 ${i + 1}/${bp.shards.length}…`);
-        const r = await globalThis.fetch(resourceUrl(`/outfit-packs/${bp.shards[i]}`), { signal: AbortSignal.timeout(120_000) });
-        if (!r.ok) throw new Error(`分片 ${bp.shards[i]} 下载失败（HTTP ${r.status}）`);
-        packs.push(parseOutfitPack(await r.text()));
+        setMsg(`读取「${bp.name}」分片 ${i + 1}/${bp.shards.length}…`);
+        packs.push(await readOutfitShard(bp.shards[i]));
       }
-      setMsg('');
-      await runImport(packs);
-    } catch (err: any) {
-      setImp(null);
-      setMsg('✗ ' + (err?.message || String(err)));
-    }
+      return packs;
+    });
   }
 
   async function addToWardrobe(e: PackDbEntry) {
@@ -200,13 +278,15 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
 
   return (
     <div className="space-y-3">
-      <div className="text-[12px] text-dim/60 leading-relaxed">
-        成衣库=跨存档的穿搭资产库：导入 Outfit-Manager 导出的 <span className="font-mono">outfit-mgr-char-*.json</span>（几十 MB 的几百套大包也行，全部只进浏览器本地库，<b>不占存档空间</b>、换档/新开档都在）。挑中意的点「⤵ 入柜」拷进当前角色的衣柜（文字+参考图）。
+      <OutfitCatalog entries={entries} disabled={busy || loading}
+        onDownload={item => importFrom(async () => [await downloadOutfit(item)])} />
+      <div className="text-[12px] text-dim/70 leading-relaxed">
+        成衣保存在本机，所有存档共用。点击「入柜」可复制到 {charName} 的衣柜。
       </div>
       <div className="flex items-center gap-2 flex-wrap">
         <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={(e) => { void onImportFile(e); }} />
-        <button onClick={() => fileRef.current?.click()} disabled={!!imp}
-          className="px-3 py-1 text-[13px] font-mono border border-god/50 text-god rounded hover:bg-god/10 disabled:opacity-40 transition-colors">📥 导入成衣包</button>
+        <button onClick={() => fileRef.current?.click()} disabled={busy || loading}
+          className="px-3 py-1 text-[13px] font-mono border border-god/50 text-god rounded hover:bg-god/10 disabled:opacity-40 transition-colors">📥 导入本地成衣包</button>
         {imp && (
           <>
             <span className="text-[12px] font-mono text-god/80">⏳ 压缩入库 {imp.done}/{imp.total}…</span>
@@ -214,32 +294,34 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
           </>
         )}
         {!imp && entries.length > 0 && <span className="text-[12px] text-dim/50 font-mono">库存 {entries.length} 套</span>}
-        {!imp && filterPack && <button onClick={() => { void onDelPack(); }} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim/60 rounded hover:text-red-300" title="删除当前筛选的整个来源包">🗑 删除整包</button>}
+        {!busy && filterPack && <button onClick={() => { void onDelPack(); }} className="px-2 py-0.5 text-[12px] font-mono border border-edge text-dim/60 rounded hover:text-red-300" title="删除当前筛选的整个来源包">🗑 删除整包</button>}
       </div>
       {imp && <div className="h-1.5 rounded bg-void overflow-hidden"><div className="h-full bg-god/60 transition-all" style={{ width: `${Math.round((imp.done / Math.max(1, imp.total)) * 100)}%` }} /></div>}
-      {msg && <div className={`text-[12px] font-mono leading-relaxed ${msg.startsWith('✓') ? 'text-emerald-300' : 'text-amber-300'}`}>{msg}</div>}
+      {msg && <div role="status" className={`text-[12px] font-mono leading-relaxed ${msg.startsWith('✓') ? 'text-emerald-300' : 'text-amber-300'}`}>{msg}</div>}
 
-      {/* 🎁 内置成衣包（随游戏发布的分片资产·一键入库） */}
-      {builtins.length > 0 && (
-        <div className="rounded-lg border border-edge bg-void/40 p-2.5 space-y-1.5">
-          <div className="text-[12px] font-mono text-god/70">🎁 内置成衣包（随游戏发布·点一下全部入库）</div>
-          {builtins.map((bp) => {
+      <details className="rounded-lg border border-edge bg-void/40 p-2.5 space-y-1.5 text-[12px]"
+        onToggle={e => { if (e.currentTarget.open) void showBuiltins(); }}>
+          <summary className="cursor-pointer text-god">整包导入（可选）</summary>
+          <div className="text-dim/70">优先读取已安装的离线包。未安装时会下载整包，约几十 MB，已入库的成衣自动跳过。</div>
+          {listing && <div className="text-dim">读取整包目录…</div>}
+          {!listing && builtins?.length === 0 && (
+            <button className={downloadCls} onClick={() => { void showBuiltins(); }}>整包目录不可用，点击重试</button>
+          )}
+          {builtins?.map((bp) => {
             const inLib = entries.filter((x) => x.charName === bp.name).length;
             const full = bp.count > 0 && inLib >= bp.count;
             return (
               <div key={bp.id} className="flex items-center gap-2 flex-wrap">
                 <span className="text-[13px] text-slate-200 font-semibold">{bp.name}</span>
                 <span className="text-[11px] text-dim/50 flex-1">{bp.count} 套{inLib ? `（已入库 ${inLib}${full ? '·齐了' : ''}）` : ''}</span>
-                <button onClick={() => { void importBuiltin(bp); }} disabled={!!imp}
+                <button onClick={() => { void importBuiltin(bp); }} disabled={busy || loading}
                   className="px-2 py-0.5 text-[12px] font-mono border border-god/40 text-god rounded hover:bg-god/10 disabled:opacity-40 transition-colors">
-                  {full ? '↻ 校对补缺' : '📥 一键入库'}
+                  {full ? '整包校对补缺' : '导入整包'}
                 </button>
               </div>
             );
           })}
-          <div className="text-[11px] text-dim/40 leading-relaxed">首次入库需下载分片（共几十MB，一次性），之后跨存档常驻本机；重复点只补缺不重复。</div>
-        </div>
-      )}
+      </details>
 
       {entries.length > 0 && (
         <>
@@ -258,7 +340,7 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
       )}
 
       {loading && <div className="text-[12px] text-dim/40 text-center py-4">读取成衣库…</div>}
-      {!loading && entries.length === 0 && <ForgeEmpty id="outfitWorkshop" heading="成衣库为空">点击「导入成衣包」，选择 outfit-mgr-char-*.json 文件。</ForgeEmpty>}
+      {!loading && entries.length === 0 && <ForgeEmpty id="outfitWorkshop" heading="本机暂无成衣">可在上方按套下载，或导入 Outfit-Manager 导出的 outfit-mgr-char-*.json 文件。</ForgeEmpty>}
       {!loading && entries.length > 0 && shown.length === 0 && <ForgeEmpty compact id="outfitWorkshop" heading="没有匹配的穿搭" />}
 
       <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2">
@@ -274,7 +356,7 @@ function PackLibrary({ charId, charName }: { charId: string; charName: string })
               <div className="flex items-center gap-1.5 pt-0.5">
                 <button onClick={() => { void addToWardrobe(e); }} title={`拷进 ${charName} 的衣柜（文字+参考图）`}
                   className="flex-1 px-1.5 py-0.5 text-[11px] font-mono border border-god/40 text-god rounded hover:bg-god/10 transition-colors">⤵ 入柜</button>
-                <button onClick={() => { void onDelEntry(e); }} className="px-1.5 py-0.5 text-[11px] text-dim/50 hover:text-red-300">🗑</button>
+                <button disabled={busy} onClick={() => { void onDelEntry(e); }} className="px-1.5 py-0.5 text-[11px] text-dim/50 hover:text-red-300">🗑</button>
               </div>
             </div>
           </div>

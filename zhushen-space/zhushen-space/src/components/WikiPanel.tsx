@@ -1,13 +1,12 @@
 import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { isDesktop } from '../platform';
 import { resourcePacks } from '../platform/resourcePacks';
 import { resourceUrl } from '../platform/resourceUrl';
-import { openSettingsPage } from '../systems/navBus';
 
 /* 原著WIKI：内置的两部原著世界观百科（均为 Material for MkDocs 静态站，由 vite 插件 build-wiki 构建到 public/ 下）。
-   点开先选书 → 全屏模态 + iframe 加载对应站 —— 纯本地静态资源（含 jieba 搜索/侧栏/主题），离线可用，不发网络请求。
+   选书后才挂载该站，桌面版优先查阅已安装的离线包，其余按页联网阅读。
    与右栏「世界百科」（游戏内 AI 现生情报）区分：这是逐章考据的固定 wiki。
    新增一本书：这里加一项 + vite.config.ts 的 WIKIS 加一项（两处的产物目录必须对得上）。 */
 
@@ -43,20 +42,17 @@ const SITES: WikiSite[] = [
 ];
 
 export default function WikiPanel({ onClose }: { onClose: () => void }) {
-  const [site, setSite] = useState<WikiSite | null>(null);
+  const [site, setSite] = useState<(WikiSite & { href: string }) | null>(null);
   const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
 
-  const { catalog } = useSyncExternalStore(resourcePacks.subscribe, resourcePacks.snapshot, resourcePacks.snapshot);
-  useEffect(() => {
-    if (isDesktop() && !import.meta.env.DEV) void resourcePacks.refresh();
-  }, []);
-  const missing = (s: WikiSite) => {
-    const pack = catalog?.packs.find(p => p.id === s.url.split('/')[1]);
-    return pack && (!pack.installedVersion || pack.damaged);
-  };
+  // 安装完成后刷新书架状态。已打开的书保留最初地址，避免切换来源打断阅读。
+  useSyncExternalStore(resourcePacks.subscribe, () => resourcePacks.snapshot().catalog, () => undefined);
+  const localBook = (s: WikiSite) => isDesktop() && resourceUrl(s.url) === s.url;
   const enter = (s: WikiSite) => {
-    if (missing(s)) { onClose(); openSettingsPage('resource-packs'); return; }
-    setLoading(true); setSite(s);
+    setLoading(true);
+    setSite({ ...s, href: resourceUrl(s.url) });
+    setAttempt(n => n + 1);
   };
 
   return (
@@ -90,18 +86,21 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
             </>
           )}
         </span>
-        {site && (
+        {site && <>
+          <button type="button" onClick={() => enter(site)}
+            className="ml-auto shrink-0 h-9 px-2 text-xs text-dim hover:text-slate-200"
+            title="连接失败时可重新打开本书首页">重试</button>
           <a
-            href={resourceUrl(site.url)}
+            href={site.href}
             target="_blank"
-            rel="noreferrer"
-            className="ml-auto shrink-0 flex items-center justify-center min-w-[40px] h-9 px-2 rounded-lg text-dim hover:text-slate-200 hover:bg-panel2 transition-colors"
+            rel="noopener noreferrer"
+            className="shrink-0 flex items-center justify-center min-w-[40px] h-9 px-2 rounded-lg text-dim hover:text-slate-200 hover:bg-panel2 transition-colors"
             title="在新标签页打开"
           >
             <span className="hidden sm:inline text-xs">↗ 新窗口</span>
             <span className="sm:hidden text-base leading-none">↗</span>
           </a>
-        )}
+        </>}
         <button data-sheet-close=""
           onClick={onClose}
           className={`shrink-0 flex items-center justify-center min-w-[40px] h-9 px-2 rounded-lg text-lg leading-none text-dim hover:text-slate-200 hover:bg-panel2 transition-colors${site ? '' : ' ml-auto'}`}
@@ -115,13 +114,16 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
         {site ? (
           <>
             {loading && (
-              <div className="absolute inset-0 flex items-center justify-center text-dim text-sm">
+              <div role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center text-dim text-sm">
                 加载百科中…
               </div>
             )}
             <iframe
-              key={site.key}                 /* 换书时强制重建 iframe，避免残留上一站的历史栈 */
-              src={resourceUrl(site.url)}
+              key={attempt}
+              src={site.href}
+              referrerPolicy="no-referrer"
+              /* 跨域百科保留 MkDocs 搜索脚本和本站存储，不允许跳转顶层、开弹窗或触发下载。 */
+              sandbox={site.href.startsWith('https://') ? 'allow-scripts allow-same-origin' : undefined}
               title={site.name}
               className="w-full h-full border-0"
               /* 深色底：切页瞬间的空白用深色兜底，杜绝「耀眼白屏」（与暗色 app + slate wiki 一致）。
@@ -135,7 +137,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
             <div className="mx-auto w-full max-w-3xl">
               <div className="text-center mb-6 sm:mb-8">
                 <div className="text-slate-100 text-lg sm:text-xl font-semibold">选择要查阅的原著百科</div>
-                <div className="text-dim text-xs sm:text-sm mt-1.5">{isDesktop() ? '安装对应资源包后即可离线查阅' : import.meta.env.MODE === 'mobile' ? '百科需要联网查阅' : '逐章考据 · 忠于原著 · 全部离线内置'}</div>
+                <div className="text-dim text-xs sm:text-sm mt-1.5">{isDesktop() ? '优先使用已安装的离线百科，未安装时联网逐页查阅。' : '选择一本百科，联网逐页查阅。'}</div>
               </div>
               <div className="grid gap-3 sm:gap-4 sm:grid-cols-2">
                 {SITES.map((s) => (
@@ -162,7 +164,7 @@ export default function WikiPanel({ onClose }: { onClose: () => void }) {
                       className="text-[11px] mt-3 opacity-70 group-hover:opacity-100 transition-opacity"
                       style={{ color: s.accent }}
                     >
-                      {missing(s) ? '前往安装或修复百科 →' : '进入 →'}
+                      {localBook(s) ? '离线查阅 →' : '在线查阅 →'}
                     </div>
                   </button>
                 ))}

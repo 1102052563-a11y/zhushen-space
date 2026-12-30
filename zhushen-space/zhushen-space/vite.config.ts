@@ -9,6 +9,7 @@ import { buildResourcePacks, reuseResourcePacks } from './scripts/resource-packs
 import { appVersion } from './scripts/app-version.mjs'
 import { webClient } from './scripts/web-client.mjs'
 import { compileSelectionBook } from './scripts/world-selection-presets'
+import { buildCloudItems } from './scripts/cloud-items'
 
 // 内置 WIKI：每次 vite build（含 Cloudflare）自动用 mkdocs 重建静态站到 public/ 下。
 // 好处：你只改 <wiki>/docs/*.md，build 时自动重建 → 无需手动 mkdocs、无需提交几百个构建产物（产物已 gitignore）。
@@ -444,6 +445,7 @@ function cleanDist(): Plugin {
     writeBundle({ dir }) {
       if (!dir) throw Error('缺少网页构建输出目录')
       for (const name of readdirSync('public')) copyBuiltinAsset(dir, name)
+      console.log('[按需资源]', buildCloudItems(dir))
     },
   }
 }

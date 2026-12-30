@@ -1,6 +1,6 @@
-import { useNovelVec, type UserIndexMeta } from '../store/novelVecStore';
+import { BUILTIN_VECTOR_NAMES as SOURCES, useNovelVec, type UserIndexMeta } from '../store/novelVecStore';
 import { requestEmbeddings } from './novelVecBuild';
-import { openDb, kvGet, kvPut, chunkGet, chunksBulk } from './novelVecDb';
+import { openDb, kvGet, chunkGet } from './novelVecDb';
 import { NovelVecEngine } from './novelVecEngine';
 import { registerIdleCache } from './idleCaches';
 import { resourceUrl } from '../platform/resourceUrl';
@@ -8,14 +8,13 @@ import type { NovelCandidate, NovelMatrix } from './novelVecSearch';
 import { canonMaxVolume, cnVolToInt } from './canonRoute';   // 🛤 原著路线·剧透闸（≤本站卷才放行原著片段）
 
 /* 向量资料库运行时（多索引 + 多模型）：
-   - 内置源：懒加载 public/<source>/{manifest,vectors.bin,chunks.json.gz}，缓存进 IndexedDB。
+   - 内置源：按选定来源缓存到 IndexedDB，检索时从本地读取。
    - 玩家自建源：从 IndexedDB(drpg-novelvec) 直接读回（建库时已写入），按 store.userIndexes 登记表懒加载。
    每回合把查询按【模型分组】各 embed 一次 → 在同模型(同维)索引里 cosine 检索 → 合并 topK → 注入正文世界书。
    向量为单位归一化后 int8 量化(×127)；查询向量也归一化，cosine = (q·int8)/127。 */
 
-const SOURCES = ['novel-vectors', 'worldbook-vectors', 'wiki-vectors'];   // 内置候选索引目录，存在哪个加载哪个
 const SRC_LABEL: Record<string, string> = { 'novel-vectors': '原著', 'worldbook-vectors': '世界书', 'wiki-vectors': '轮回WIKI' };
-/* 供 UI 列出内置源做单独开关（目录名 + 显示名）；实际是否加载仍看 public/ 是否部署 */
+/* 供 UI 列出可独立缓存、启用的来源。 */
 export const BUILTIN_SOURCES: { name: string; label: string }[] = SOURCES.map((n) => ({ name: n, label: SRC_LABEL[n] ?? n }));
 
 interface LoadedIndex extends NovelMatrix {
@@ -30,7 +29,6 @@ export interface NovelHit { text: string; vol: string; chap: string; score: numb
 
 let _loading: Promise<boolean> | undefined;
 let _builtinError = '';
-const _missing = new Set<string>();  // 部署时没有的内置库不必每回合重试
 let _indexes: LoadedIndex[] = [];
 let _generation = 0;
 const _engine = new NovelVecEngine<LoadedIndex>(async idx => {
@@ -78,51 +76,146 @@ async function gunzipJson(buf: ArrayBuffer): Promise<any> {
   throw new Error('当前浏览器不支持 DecompressionStream（请用较新版 Chrome/Edge）');
 }
 
-/* ── 加载单个内置源（网络 → 首次缓存进 IDB）；没建/不存在 → null（跳过）── */
-async function loadBuiltinOne(db: IDBDatabase, base: string, name: string): Promise<LoadedIndex | null> {
-  const grab = async (file: string): Promise<Response | null> => {
-    let r: Response;
-    try { r = await fetch(resourceUrl(`${base}${name}/${file}`), { cache: 'no-cache' }); } catch { return null; }
-    return r.ok ? r : null;
-  };
-  const mres = await grab('manifest.json');
-  if (!mres) return null;
-  let manifest: any; try { manifest = await mres.json(); } catch { return null; }
-  if (!manifest || !Number.isSafeInteger(manifest.count) || !Number.isSafeInteger(manifest.dim) || manifest.count <= 0 || manifest.dim <= 0) return null;
+interface BuiltinManifest {
+  count: number;
+  dim: number;
+  model: string;
+  builtAt: string;
+  parts?: number;
+}
 
-  const cachedMeta: any = await kvGet(db, `manifest:${name}`);
-  const cachedVec = await kvGet<ArrayBuffer>(db, `vectors:${name}`);
-  let vectors: Int8Array;
-  if (cachedVec && cachedMeta?.builtAt === manifest.builtAt && cachedMeta?.count === manifest.count &&
-      cachedMeta?.dim === manifest.dim && cachedMeta?.model === manifest.model && cachedVec.byteLength === manifest.count * manifest.dim) {
-    vectors = new Int8Array(cachedVec);
-  } else {
-    const nparts = Number((manifest as any).parts) || 0;
-    let vbuf: ArrayBuffer;
-    if (nparts > 0) {
-      const merged = new Uint8Array(manifest.count * manifest.dim);
-      let off = 0;
-      for (let i = 0; i < nparts; i++) {
-        const r = await grab(`vectors.bin.${i}`); if (!r) throw new Error(`${name}/vectors.bin.${i} 缺失`);
-        const b = new Uint8Array(await r.arrayBuffer());
-        merged.set(b, off); off += b.byteLength;
-      }
-      if (off !== merged.byteLength) throw new Error(`${name} vectors 分卷大小不符`);
-      vbuf = merged.buffer;
-    } else {
-      const vres = await grab('vectors.bin'); if (!vres) throw new Error(`${name}/vectors.bin 缺失`);
-      vbuf = await vres.arrayBuffer();
-    }
-    if (vbuf.byteLength !== manifest.count * manifest.dim) throw new Error(`${name} vectors 大小不符，请重建该索引`);
-    vectors = new Int8Array(vbuf);
-    const cres = await grab('chunks.json.gz'); if (!cres) throw new Error(`${name}/chunks.json.gz 缺失`);
-    const arr: any[] = await gunzipJson(await cres.arrayBuffer());
-    if (!Array.isArray(arr) || arr.length !== manifest.count) throw new Error(`${name} 文本块数量不符`);
-    await chunksBulk(db, arr.map((x, i) => ({ k: `${name}#${i}`, t: String(x.t ?? ''), v: String(x.v ?? ''), c: String(x.c ?? '') })));
-    await kvPut(db, `vectors:${name}`, vbuf);
-    await kvPut(db, `manifest:${name}`, manifest);
+function validManifest(m: BuiltinManifest | undefined): m is BuiltinManifest {
+  return !!m && Number.isSafeInteger(m.count) && m.count > 0 && m.count <= 250_000 &&
+    Number.isSafeInteger(m.dim) && m.dim > 0 && m.count * m.dim <= 128 * 1024 ** 2 &&
+    typeof m.model === 'string' && typeof m.builtAt === 'string' &&
+    (m.parts === undefined || (Number.isSafeInteger(m.parts) && m.parts >= 0 && m.parts <= 64));
+}
+
+const chunkRange = (name: string) => IDBKeyRange.bound(`${name}#`, `${name}#\uffff`);
+
+// 打开设置只检查本地登记与键，不读取整份矩阵或触发网络请求。
+export async function builtinCacheCounts(): Promise<Record<string, number>> {
+  const db = await openDb();
+  const result: Record<string, number> = {};
+  for (const name of SOURCES) {
+    const meta = await kvGet<BuiltinManifest>(db, `manifest:${name}`);
+    if (!validManifest(meta)) continue;
+    const tx = db.transaction(['kv', 'chunks'], 'readonly');
+    const key = tx.objectStore('kv').getKey(`vectors:${name}`);
+    const count = tx.objectStore('chunks').count(chunkRange(name));
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+    if (key.result && count.result >= meta.count) result[name] = meta.count;
   }
-  return { name, label: SRC_LABEL[name] ?? name, vectors, count: manifest.count, dim: manifest.dim, model: String(manifest.model ?? ''), apiBase: '', origin: 'builtin', builtAt: manifest.builtAt };
+  return result;
+}
+
+async function completeChunks(db: IDBDatabase, name: string, count: number): Promise<boolean> {
+  // 旧版更新后可能残留超出范围的旧键，逐条确认有效编号，不能只比较总数。
+  if (typeof IDBKeyRange === 'undefined') {
+    for (let i = 0; i < count; i++) if (!await chunkGet(db, `${name}#${i}`)) return false;
+    return true;
+  }
+  const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+    const req = db.transaction('chunks').objectStore('chunks').getAllKeys(chunkRange(name));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  const found = new Set(keys);
+  for (let i = 0; i < count; i++) if (!found.has(`${name}#${i}`)) return false;
+  return true;
+}
+
+function builtinIndex(name: string, manifest: BuiltinManifest, buf: ArrayBuffer): LoadedIndex {
+  return { name, label: SRC_LABEL[name], vectors: new Int8Array(buf), count: manifest.count,
+    dim: manifest.dim, model: manifest.model, apiBase: '', origin: 'builtin', builtAt: manifest.builtAt };
+}
+
+async function readBuiltin(db: IDBDatabase, name: string, expected?: BuiltinManifest): Promise<LoadedIndex | null> {
+  const meta = await kvGet<BuiltinManifest>(db, `manifest:${name}`);
+  if (!validManifest(meta) || (expected && (meta.builtAt !== expected.builtAt || meta.count !== expected.count ||
+      meta.dim !== expected.dim || meta.model !== expected.model))) return null;
+  const buf = await kvGet<ArrayBuffer>(db, `vectors:${name}`);
+  if (!buf || buf.byteLength !== meta.count * meta.dim || !await completeChunks(db, name, meta.count)) return null;
+  return builtinIndex(name, meta, buf);
+}
+
+// 清单、向量和正文必须一起提交。失败或空间不足时回滚整个事务，保留原有离线库。
+function saveBuiltin(db: IDBDatabase, name: string, manifest: BuiltinManifest, vectors: ArrayBuffer,
+    rows: { t: string; v?: string; c?: string }[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['kv', 'chunks'], 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(new Error('缓存写入失败，请检查设备剩余空间'));
+    try {
+      const chunks = tx.objectStore('chunks');
+      chunks.delete(chunkRange(name));
+      rows.forEach((row, i) => chunks.put({ k: `${name}#${i}`, t: row.t, v: String(row.v ?? ''), c: String(row.c ?? '') }));
+      const kv = tx.objectStore('kv');
+      kv.put(vectors, `vectors:${name}`);
+      kv.put(manifest, `manifest:${name}`);
+    } catch (error) {
+      tx.abort();
+      reject(error);
+    }
+  });
+}
+
+async function downloadBuiltin(db: IDBDatabase, name: string): Promise<LoadedIndex> {
+  const base = import.meta.env.BASE_URL || '/';
+  const grab = async (file: string) => {
+    const r = await fetch(resourceUrl(`${base}${name}/${file}`), {
+      cache: 'no-cache', credentials: 'omit', signal: AbortSignal.timeout(file === 'manifest.json' ? 10_000 : 120_000),
+    });
+    if (!r.ok || r.headers.get('content-type')?.includes('text/html')) throw new Error(`无法读取 ${file}（${r.status}）`);
+    return r;
+  };
+  const manifest: BuiltinManifest = await (await grab('manifest.json')).json();
+  if (!validManifest(manifest)) throw new Error('向量库清单格式无效');
+  const cached = await readBuiltin(db, name, manifest);
+  if (cached) return cached;
+  const parts = manifest.parts || 0;
+  const vectors = new Uint8Array(manifest.count * manifest.dim);
+  let off = 0;
+  for (let i = 0; i < (parts || 1); i++) {
+    const r = await grab(parts ? `vectors.bin.${i}` : 'vectors.bin');
+    const b = new Uint8Array(await r.arrayBuffer());
+    if (!b.length || off + b.length > vectors.length) throw new Error('向量分卷大小不符');
+    vectors.set(b, off);
+    off += b.length;
+  }
+  if (off !== vectors.length) throw new Error('向量数据不完整');
+  const rows = await gunzipJson(await (await grab('chunks.json.gz')).arrayBuffer());
+  if (!Array.isArray(rows) || rows.length !== manifest.count || rows.some(row => typeof row?.t !== 'string')) {
+    throw new Error('文本块不完整');
+  }
+  await saveBuiltin(db, name, manifest, vectors.buffer, rows);
+  return builtinIndex(name, manifest, vectors.buffer);
+}
+
+const downloads = new Map<string, Promise<LoadedIndex>>();
+function ensureBuiltin(db: IDBDatabase, name: string) {
+  let job = downloads.get(name);
+  if (!job) {
+    job = downloadBuiltin(db, name).finally(() => { downloads.delete(name); });
+    downloads.set(name, job);
+  }
+  return job;
+}
+
+/** 只缓存点选的库，不改总开关、其他库或玩家的自建索引。 */
+export async function cacheBuiltinSource(name: string): Promise<number> {
+  if (!SOURCES.includes(name)) throw new Error('未知的内置向量库');
+  const idx = await ensureBuiltin(await openDb(), name);
+  // 缓存尚未启用的来源时，不打断正在使用其他库的检索。
+  if (_indexes.some(x => x.name === name)) {
+    ++_generation;
+    publish(_indexes.map(x => x.name === name ? idx : x));
+  }
+  if (!useNovelVec.getState().settings.builtinDisabled?.includes(name)) _builtinError = '';
+  return idx.count;
 }
 
 /* ── 加载单个玩家自建源（纯 IDB，建库时已写入）── */
@@ -144,6 +237,7 @@ useNovelVec.subscribe((s, previous) => {
   if (s.settings.enabled === previous.settings.enabled && s.settings.builtinDisabled === previous.settings.builtinDisabled &&
       s.userIndexes === previous.userIndexes) return;
   ++_generation;
+  _builtinError = '';
   const disabled = s.settings.builtinDisabled ?? [];
   if (!s.settings.enabled && previous.settings.enabled) publish([]);
   else publish(_indexes.filter(idx => idx.origin === 'builtin' ? !disabled.includes(idx.name)
@@ -151,8 +245,7 @@ useNovelVec.subscribe((s, previous) => {
 });
 
 /* 同时到达的检索请求共用一次加载。仅在源启用后读取矩阵，未变更的索引沿用原对象。 */
-async function reconcile(): Promise<boolean> {
-  const base = import.meta.env.BASE_URL || '/';
+async function reconcile(search: boolean): Promise<boolean> {
   const db = await openDb();
   for (;;) {
     const generation = _generation;
@@ -162,11 +255,18 @@ async function reconcile(): Promise<boolean> {
     const loaded: LoadedIndex[] = [];
     const errors: string[] = [];
     for (const name of SOURCES) {
-      if (disabled.includes(name) || _missing.has(name)) continue;
+      if (disabled.includes(name)) continue;
+      if (generation !== _generation) break;
       try {
-        const idx = byName.get(name) ?? await loadBuiltinOne(db, base, name);
+        let idx = byName.get(name);
+        // 旧版已开启检索的用户保留自动读取。设置页检查、本地导入和新档检索都只读缓存。
+        if (!idx && search && !settings.builtinOnDemand && settings.enabled && globalThis.navigator?.onLine !== false) {
+          try { idx = await ensureBuiltin(db, name); }
+          catch { /* 联网失败时保留完整的旧版缓存，下次可重试 */ }
+        }
+        idx ??= (await readBuiltin(db, name)) ?? undefined;
         if (idx) loaded.push(idx);
-        else _missing.add(name);
+        else errors.push(`${SRC_LABEL[name]} 未缓存或不完整，请单独下载`);
       } catch (e) { errors.push(`${SRC_LABEL[name] ?? name}：${e instanceof Error ? e.message : '加载失败'}`); }
     }
     for (const meta of userIndexes) {
@@ -180,17 +280,14 @@ async function reconcile(): Promise<boolean> {
       continue;
     }
     publish(loaded);
-    _builtinError = errors.length ? `（部分内置源未加载：${errors.join('；')}）` : '';
-    if (!loaded.length && !_builtinError && _missing.size === SOURCES.length) {
-      _builtinError = '还没有任何向量库：内置未部署 public/novel-vectors/，也没有自建索引（下方「建库」可自建）';
-    }
+    _builtinError = errors.join('。') || (loaded.length ? '' : '请勾选已缓存的内置库或启用自建库');
     return loaded.length > 0;
   }
 }
 
-export function loadNovelIndex(): Promise<boolean> {
+export function loadNovelIndex(search = false): Promise<boolean> {
   if (!_loading) {
-    _loading = reconcile().catch(e => {
+    _loading = reconcile(search).catch(e => {
       _builtinError = e instanceof Error ? e.message : '加载失败';
       return false;
     }).finally(() => { _loading = undefined; });
@@ -233,7 +330,7 @@ async function searchNovel(queryText: string, signal?: AbortSignal): Promise<Nov
   const s = useNovelVec.getState().settings;
   const generation = _generation;
   const stopped = () => signal?.aborted || generation !== _generation || useNovelVec.getState().settings !== s;
-  if (!s.enabled || stopped() || !(await loadNovelIndex()) || stopped()) return [];
+  if (!s.enabled || stopped() || !(await loadNovelIndex(true)) || stopped()) return [];
 
   const groups = new Map<string, { model: string; apiBase: string; indexes: LoadedIndex[] }>();
   const labels = new Map<string, string>();
