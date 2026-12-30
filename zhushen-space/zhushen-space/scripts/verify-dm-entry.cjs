@@ -14,13 +14,15 @@ const groupQuestion = '今晚先沿着码头排查。大家都在哪里？';
 const groupFirst = '我已经到灯塔下了，只有一艘小船。';
 const groupAnswer = '我去东侧接应，半刻钟后见。';
 const aside = '天要亮了，港口的雾薄了些。';
+// 通讯场景只生成基础联系人，避开额外的首建档案要求。
 const contacts = [
-  ['黎舟', '男', '契约者'], ['白芷', '女', '随从'], ['林渔', '女', '契约者'], ['灰羽', '男', '宠物'], ['铁匠', '男', '土著'],
+  ['黎舟', '男', '契约者'], ['白芷', '男', '随从'], ['林渔', '男', '契约者'], ['灰羽', '男', '宠物'], ['铁匠', '男', '土著'],
 ];
 
 async function scenario(browser, mode) {
   const empty = mode === 'empty';
   const requests = [];
+  const socialCalls = [];
   const { page, start, errors, close, until, button, composer, settled } = await openGame(browser, {
     keys: ['drpg-misc', 'drpg-npc', 'drpg-dm'],
     models: empty ? ['text'] : ['text', 'npc', 'channel', 'groupChat'],
@@ -29,6 +31,7 @@ async function scenario(browser, mode) {
       return { turn: read(stores, 'drpg-misc').turnCount, threads: read(stores, 'drpg-dm').threads };
     },
     respond({ model, prompt }) {
+      if (model === 'groupChat' || model === 'channel') socialCalls.push(model);
       if (model === 'text') {
         requests.push(prompt);
         if (requests.length > 1) return '黎舟和白芷在码头等着，沿岸的风吹动缆绳。';
@@ -109,6 +112,7 @@ async function scenario(browser, mode) {
   try {
     await start('林远');
     await open('私信');
+    assert.equal(await action('API 设置').count(), 0);
     if (empty) {
       await panel.getByText('还没有可私信的联系人').waitFor();
       await layout();
@@ -142,6 +146,7 @@ async function scenario(browser, mode) {
     await layout('私信-桌面');
     await closePanel();
     await open('群聊');
+    assert.ok(await action('API 设置').isVisible());
     await panel.getByLabel('群名', { exact: true }).fill(group);
     await pick('黎舟').click();
     assert.ok(await action('创建群聊').isDisabled());
@@ -150,6 +155,7 @@ async function scenario(browser, mode) {
     await panel.getByRole('searchbox').fill('');
     await layout('新建群聊-桌面');
     await action('创建群聊').click();
+    assert.deepEqual(socialCalls, ['channel']);
     await toggleStory(true);
     await text.fill(groupQuestion);
     await action('发送').click();
@@ -196,6 +202,7 @@ async function scenario(browser, mode) {
     await toggleStory(false);
     await closePanel();
     await checkStory('和黎舟、白芷继续巡逻。', false, false);
+    assert.deepEqual(socialCalls, ['channel', 'groupChat', 'groupChat']);
     assert.deepEqual(errors, []);
     console.log('DM ENTRY chat OK');
   } catch (error) {

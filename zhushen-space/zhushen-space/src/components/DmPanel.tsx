@@ -2,6 +2,7 @@ import './AtlasViews.css';
 import { PanelMark } from './PanelChrome';
 import './DmPanel.css';
 import { DmContactPicker, DmInbox, type DmTab } from './DmContacts';
+import { useSocialApiSettings } from './SocialApiSettings';
 import GameGlyph from './GameGlyph';
 import { useContext, useState, useRef, useEffect } from 'react';
 import { GenerationNoticeTarget } from './GenerationDiagnostics';
@@ -315,6 +316,7 @@ function DmWorkspace({ onClose, initialTab = 'dm', focusThreadId, h, onOpenChann
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [stickerModal, setStickerModal] = useState(false);
   const [eavesModal, setEavesModal] = useState(false);
+  const groupApi = useSocialApiSettings('groupChat');
   const choosing = composing || !list.length;
   const th = choosing || (compact && showList) ? undefined : list.find(t => t.id === selected) ?? list[0];
 
@@ -372,6 +374,7 @@ function DmWorkspace({ onClose, initialTab = 'dm', focusThreadId, h, onOpenChann
               {unread[kind] > 0 ? <b className="dm-unread">{unread[kind]}</b> : <small>{inbox[kind].length}</small>}
             </button>
           ))}
+          {tab === 'group' && <button type="button" className="dm-api-settings" aria-haspopup="dialog" onClick={groupApi.show}>API 设置</button>}
           {composing && list.length > 0
             ? <button className="dm-secondary" onClick={() => setComposing(false)}><GameGlyph name="back" />返回会话</button>
             : list.length > 0 && <button className="dm-primary" onClick={() => setComposing(true)}>
@@ -389,11 +392,12 @@ function DmWorkspace({ onClose, initialTab = 'dm', focusThreadId, h, onOpenChann
               {th && <Conversation key={th.id} th={th} h={h} withBusy={withBusy} isBusy={!!busy[th.instanceId || th.id]}
                 chatText={drafts[th.id] ?? ''} setChatText={value => setDrafts(prev => ({ ...prev, [th.id]: value }))}
                 onBack={compact ? () => setShowList(true) : undefined} onRemove={() => remove(th)}
-                onManageStickers={() => setStickerModal(true)} />}
+                ensureGroupApi={groupApi.ensureConfigured} onManageStickers={() => setStickerModal(true)} />}
             </>
           )}
         </div>
       </div>
+      {groupApi.dialog}
       {stickerModal && <StickerManagerModal onClose={() => setStickerModal(false)} />}
       {eavesModal && h.onEavesdrop && <EavesdropModal onClose={() => setEavesModal(false)} onEavesdrop={h.onEavesdrop} />}
     </div>
@@ -403,11 +407,12 @@ function DmWorkspace({ onClose, initialTab = 'dm', focusThreadId, h, onOpenChann
 const dealLabels = { buy: '购买', give: '给予/出售', request: '索取', barter: '换物', transfer: '转账' };
 type ActionKind = keyof typeof dealLabels;
 
-function Conversation({ th, h, isBusy, withBusy, chatText, setChatText, onBack, onRemove, onManageStickers }: {
+function Conversation({ th, h, isBusy, withBusy, chatText, setChatText, onBack, onRemove, onManageStickers, ensureGroupApi }: {
   th: DmThread; h: DmHandlers; isBusy: boolean;
   withBusy: (tid: string, fn: () => Promise<void>) => void;
   chatText: string; setChatText: (value: string) => void;
   onBack?: () => void; onRemove: () => void; onManageStickers: () => void;
+  ensureGroupApi: () => boolean;
 }) {
   const playerItems = useItems(s => s.items);
   const sellable = playerItems.filter(it => !it.equipped && !it.locked && !it.archived && it.quantity > 0);
@@ -422,6 +427,7 @@ function Conversation({ th, h, isBusy, withBusy, chatText, setChatText, onBack, 
     if (log) log.scrollTop = log.scrollHeight;
   }, [th.messages.length]);
   const group = th.kind === 'group';
+  const reply = group ? h.onGroupReply : h.onReply;
   const info = group ? (th.members ?? []).map(m => m.name).join('、') :
     [th.targetTag, th.targetTier, th.targetJob, th.targetStrength].filter(Boolean).join(' · ');
 
@@ -442,11 +448,10 @@ function Conversation({ th, h, isBusy, withBusy, chatText, setChatText, onBack, 
   }
 
   function sendChat() {
-    if (isBusy || (group && !h.onGroupReply)) return;
-    const t = chatText.trim(); if (!t) return;
+    if (isBusy || !reply) return;
+    const t = chatText.trim(); if (!t || (group && !ensureGroupApi())) return;
     setChatText('');
-    // 👥群聊走群回合（成员回应）；单聊走原私信回复
-    withBusy(th.id, () => (th.kind === 'group' && h.onGroupReply ? h.onGroupReply(th.id, t) : h.onReply(th.id, t)));
+    withBusy(th.id, () => reply(th.id, t));
   }
   function submitAction() {
     if (group || isBusy || !action) return;
@@ -584,8 +589,12 @@ function Conversation({ th, h, isBusy, withBusy, chatText, setChatText, onBack, 
               <button onClick={() => { setStickerPick(false); onManageStickers(); }} className="text-[11px] font-mono text-dim/50 hover:text-god">添加表情包</button>
             )}
             {stickerItems.map((it) => (
-              <button key={it.id} disabled={isBusy} title={it.name}
-                onClick={() => { setStickerPick(false); withBusy(th.id, () => (th.kind === 'group' && h.onGroupReply ? h.onGroupReply(th.id, it.name, { kind: 'sticker' }) : h.onReply(th.id, it.name, { kind: 'sticker' }))); }}
+              <button key={it.id} disabled={isBusy || !reply} title={it.name}
+                onClick={() => {
+                  if (!reply || (group && !ensureGroupApi())) return;
+                  setStickerPick(false);
+                  withBusy(th.id, () => reply(th.id, it.name, { kind: 'sticker' }));
+                }}
                 className="border border-edge rounded-lg p-1 hover:border-god/50 disabled:opacity-40 transition-colors">
                 <img src={it.url} alt={it.name} className="h-12 w-12 object-contain" />
               </button>
@@ -601,10 +610,10 @@ function Conversation({ th, h, isBusy, withBusy, chatText, setChatText, onBack, 
             onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) sendChat(); }}
             placeholder={group ? `在「${th.targetName}」里说点什么…` : `私信 ${th.targetName}…`} />
           {group && h.onGroupReply && (
-            <button onClick={() => withBusy(th.id, () => h.onGroupReply!(th.id))} disabled={isBusy}
+            <button onClick={() => { if (ensureGroupApi()) withBusy(th.id, () => h.onGroupReply!(th.id)); }} disabled={isBusy}
               title="不发言，让群成员继续聊天">潜水</button>
           )}
-          <button className="dm-primary" onClick={sendChat} disabled={isBusy || !chatText.trim()}>
+          <button className="dm-primary" onClick={sendChat} disabled={isBusy || !reply || !chatText.trim()}>
             <GameGlyph name="send" size={15} />发送
           </button>
         </div>

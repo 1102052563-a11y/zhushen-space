@@ -455,6 +455,8 @@ interface SettingsState {
   // 正文生成模块
   textApi: ApiConfig;
   textUseSharedApi: boolean;
+  npcDiaryApi: ApiConfig;
+  groupChatApi: ApiConfig;
   mvuApi: ApiConfig;
   mvuBreak: MvuBreakOptions;
   mvuRefinePrompt: string;
@@ -509,6 +511,8 @@ interface SettingsState {
   // 正文生成操作
   setTextApi: (patch: Partial<ApiConfig>) => void;
   setTextUseSharedApi: (v: boolean) => void;
+  setNpcDiaryApi: (patch: Partial<ApiConfig>) => void;
+  setGroupChatApi: (patch: Partial<ApiConfig>) => void;
   setMvuApi: (patch: Partial<ApiConfig>) => void;
   setMvuBreak: (patch: Partial<MvuBreakOptions>) => void;
   setMvuRefinePrompt: (value: string) => void;
@@ -959,6 +963,8 @@ export const useSettings = create<SettingsState>()(
       // 正文生成
       textApi: { ...DEFAULT_API },
       textUseSharedApi: true,
+      npcDiaryApi: { ...DEFAULT_API, baseUrl: '', modelId: '' },
+      groupChatApi: { ...DEFAULT_API, baseUrl: '', modelId: '' },
       mvuApi: { ...DEFAULT_API },
   mvuBreak: readMvuBreak(),
   mvuRefinePrompt: DEFAULT_MVU_REFINE_PROMPT,
@@ -1202,6 +1208,8 @@ export const useSettings = create<SettingsState>()(
       // ── 正文生成操作 ──
       setTextApi: (patch) => set((s) => ({ textApi: { ...s.textApi, ...patch } })),
       setTextUseSharedApi: (v) => set({ textUseSharedApi: v }),
+      setNpcDiaryApi: (patch) => set(s => ({ npcDiaryApi: { ...s.npcDiaryApi, ...patch } })),
+      setGroupChatApi: (patch) => set(s => ({ groupChatApi: { ...s.groupChatApi, ...patch } })),
       setMvuApi: (patch) => set(s => ({ mvuApi: { ...s.mvuApi, ...patch } })),
       setMvuBreak: patch => set(s => ({ mvuBreak: readMvuBreak({ ...s.mvuBreak, ...patch }) })),
       setMvuRefinePrompt: mvuRefinePrompt => set({ mvuRefinePrompt }),

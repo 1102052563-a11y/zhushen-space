@@ -33,7 +33,8 @@
 .atlas-dm .dm-tabs [aria-pressed=true] { box-shadow: inset 0 -2px var(--atlas-accent); font-weight: 600; }
 .atlas-dm .dm-tabs button[aria-pressed=false] .pc-icon { color: inherit; }
 .dm-tabs small, .dm-person-status { font-size: 12px; font-variant-numeric: tabular-nums; }
-.dm-tabs :is(.dm-primary, .dm-secondary) { margin-left: auto; }
+.dm-tabs :is(.dm-api-settings, .dm-primary, .dm-secondary) { margin-left: auto; }
+.dm-tabs .dm-api-settings + button { margin-left: 0; }
 .dm-notice { flex: none; }
 .dm-notice .gen-toast {
   position: static; z-index: auto; max-width: none; width: 100%; border-radius: 0; box-shadow: none;
@@ -176,6 +177,8 @@
   .atlas-dm .dm-send input { font-size: 16px; }
 }
 @media(max-width: 370px) {
+  .atlas-dm .dm-tabs { padding-inline: 6px; gap: 3px; }
+  .atlas-dm .dm-tabs button:is([aria-pressed], .dm-api-settings, .dm-primary, .dm-secondary) { padding-inline: 6px; font-size: 12px; gap: 3px; }
   .atlas-dm [data-sheet-head] > .pc-mark, .dm-tabs [aria-pressed] .pc-icon { display: none; }
   .atlas-dm .dm-tools button { padding-inline: 5px; }
   .atlas-dm .dm-deals button { padding-inline: 6px; }

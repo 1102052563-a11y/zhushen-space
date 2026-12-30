@@ -7,6 +7,7 @@ import {
 } from '../systems/npcDiary';
 import GameGlyph from './GameGlyph';
 import { NpcFace, NpcGlyph } from './NpcVisuals';
+import { useSocialApiSettings } from './SocialApiSettings';
 import './NpcDiaryPanel.css';
 
 type Props = {
@@ -70,7 +71,9 @@ function DiaryPage({ entry }: { entry: NpcDiaryEntry }) {
   </article>;
 }
 
-function Reader({ book: { npc, entries, writable }, onOpenNpc }: { book: NpcDiaryBook; onOpenNpc: Props['onOpenNpc'] }) {
+function Reader({ book: { npc, entries, writable }, onOpenNpc, ensureApi }: {
+  book: NpcDiaryBook; onOpenNpc: Props['onOpenNpc']; ensureApi: () => boolean;
+}) {
   const [page, setPage] = useState(0);
   const [confirm, setConfirm] = useState(false);
   const job = useDiaryJobs(s => s[npc.id]);
@@ -107,6 +110,7 @@ function Reader({ book: { npc, entries, writable }, onOpenNpc }: { book: NpcDiar
         ? '生成成功后将替换最早的一篇。'
         : '日记不进入正文，每人保留最近 ' + NPC_DIARY_CAP + ' 篇。'}</span>
       <button className="nr-action diary-write" disabled={job?.pending} onClick={() => {
+        if (!ensureApi()) return;
         if (full && !confirm) { setConfirm(true); return; }
         setConfirm(false);
         void writeDiary(npc.id);
@@ -117,6 +121,7 @@ function Reader({ book: { npc, entries, writable }, onOpenNpc }: { book: NpcDiar
 
 export default function NpcDiaryPanel({ onClose, initialSelectedId, onOpenNpc, onOpenRoster }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const api = useSocialApiSettings('npcDiary');
   const records = useNpc(s => s.npcs);
   const books = useMemo(() => collectBooks(records), [records]);
   const [selected, select] = useState(initialSelectedId ?? books[0]?.npc.id);
@@ -149,6 +154,7 @@ export default function NpcDiaryPanel({ onClose, initialSelectedId, onOpenNpc, o
             <NpcGlyph name={choosing ? 'left' : 'npc'}/>{choosing ? '返回日记' : '切换人物'}
           </button>
         </>}
+        <button type="button" className="nr-action" aria-haspopup="dialog" onClick={api.show}>API 设置</button>
         <button className="nr-close" aria-label="关闭日记" onClick={onClose}><GameGlyph name="close" size={19}/></button>
       </header>
       {current ? <div className="diary-layout">
@@ -177,7 +183,7 @@ export default function NpcDiaryPanel({ onClose, initialSelectedId, onOpenNpc, o
             </div>}
           </div>
         </section>
-        <Reader key={current.npc.id + ':' + current.entries[0]?.at} book={current} onOpenNpc={onOpenNpc} />
+        <Reader key={current.npc.id + ':' + current.entries[0]?.at} book={current} onOpenNpc={onOpenNpc} ensureApi={api.ensureConfigured} />
       </div> : <div className="diary-blank">
         <GameGlyph name="book" size={40}/>
         <h4>还没有可以查看的人物</h4>
@@ -185,5 +191,6 @@ export default function NpcDiaryPanel({ onClose, initialSelectedId, onOpenNpc, o
         <button className="nr-action" onClick={onOpenRoster ?? onClose}>{onOpenRoster ? '查看 NPC 档案' : '返回剧情'}</button>
       </div>}
     </div>
+    {api.dialog}
   </dialog>;
 }

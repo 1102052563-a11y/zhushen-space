@@ -78,12 +78,12 @@ export function npcDiaryBook(npc: NpcRecord): NpcDiaryBook | null {
 }
 
 /* ── 生成（内聚在本模块·NpcDetail 零 props 穿线，所有渲染点自动获得）──
-   走 npcChatCompletion('diary') 路由（featureKey npcObserve 回退 NPC 演化接口）；
+   仅在手动生成时使用日记专用接口；
    认知边界=eventsKnownTo；污染检测拒收不落盘。 */
 export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; msg: string }> {
   const { useMisc } = await import('../store/miscStore');
   const { usePlayer } = await import('../store/playerStore');
-  const { npcChatCompletion, npcObservationText, npcReplyCheck } = await import('./npcEvolutionHelpers');
+  const { npcChatCompletion, npcObservationText, npcReplyCheck, DiaryApiConfigError } = await import('./npcEvolutionHelpers');
   const { socialRequest } = await import('./socialRequest');
   const { runStateTransaction } = await import('./stateTransaction');
   const { eventsKnownTo } = await import('./npcObserve');
@@ -137,6 +137,7 @@ export async function generateNpcDiary(npcId: string): Promise<{ ok: boolean; ms
     return { ok: true, msg: '' };
   } catch (e) {
     if (!request.current()) return { ok: false, msg: '当前进度或角色已变更，日记未保存。' };
+    if (e instanceof DiaryApiConfigError) return { ok: false, msg: e.message };
     check.fail(e, writing ? '写入' : '校验');
     return { ok: false, msg: writing ? '日记写入失败，详情见生成记录。' : '日记生成失败，详情见生成记录。' };
   }

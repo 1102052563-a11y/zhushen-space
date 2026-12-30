@@ -27,11 +27,11 @@ async function scenario(browser) {
   mkdirSync(qa, { recursive: true });
   const calls = [];
   const game = await openGame(browser, {
-    keys: ['drpg-misc', 'drpg-npc'], models: ['text', 'npcObserve'], settings: { navGrouped: true },
+    keys: ['drpg-misc', 'drpg-npc'], models: ['text', 'npcObserve', 'npcDiary'], settings: { navGrouped: true },
     progress: stores => ({ turn: read(stores, 'drpg-misc').turnCount, cast: read(stores, 'drpg-npc').npcs }),
     async respond({ model, prompt }) {
       if (model === 'text') return opening;
-      calls.push(prompt);
+      calls.push({ model, prompt });
       return '日期：六月十八日\n天气：晴朗\n' + generated;
     },
   });
@@ -103,7 +103,8 @@ async function scenario(browser) {
     await action('生成日记').click();
     await diary.getByText(generated).waitFor();
     assert.equal(calls.length, 1);
-    assert.match(calls[0], /江白/);
+    assert.match(calls[0].prompt, /江白/);
+    assert.equal(calls[0].model, 'npcDiary');
     await action('切换人物').click();
     await action(/林疏影/).click();
     await page.setViewportSize({ width: 320, height: 640 });
@@ -119,7 +120,7 @@ async function scenario(browser) {
     assert.equal(now.live.cast.C3.extra.日记.length, 1);
     assert.equal(now.live.cast.C1.extra.日记.length, 3);
     assert.equal(now.live.cast.C1.extra.日记[2].at, 2);
-    assert.equal(calls.length, 2);
+    assert.deepEqual(calls.map(c => c.model), ['npcDiary', 'npcDiary']);
     await action('查看档案').click();
     const detail = page.getByRole('dialog', { name: '林疏影的档案' });
     await detail.getByTitle('查看日记').waitFor();

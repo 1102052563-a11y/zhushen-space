@@ -8,9 +8,10 @@ interface ApiEndpointEditorProps {
   api: ApiConfig;
   update: (patch: Partial<ApiConfig>) => void;
   parameterNote: string;
+  quickPick?: boolean;
 }
 
-export default function ApiEndpointEditor({ api, update, parameterNote }: ApiEndpointEditorProps) {
+export default function ApiEndpointEditor({ api, update, parameterNote, quickPick = true }: ApiEndpointEditorProps) {
   const library = useSettings(s => s.apiLibrary);
   const [models, setModels] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -54,7 +55,7 @@ export default function ApiEndpointEditor({ api, update, parameterNote }: ApiEnd
   }
   return <div className="api-library">
     <div className="api-editor">
-      {library.length > 0 && <ApiQuickPick onPick={update}/>}
+      {quickPick && library.length > 0 && <ApiQuickPick onPick={update}/>}
       <div className="api-pair">
         <label className="api-field">接口地址<input type="url" placeholder="https://api.openai.com/v1"
           autoComplete="off" value={api.baseUrl} onChange={e => update({ baseUrl: e.target.value.trim() })}/></label>

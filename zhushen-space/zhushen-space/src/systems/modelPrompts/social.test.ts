@@ -92,6 +92,7 @@ it('同一接口的演化、观测类、初始物资和宠物调用按子任务�
   const preset = { id: 'story', name: '正文', entries: [], regexScripts: [], temperature: 1.25, max_tokens: 32768, top_p: 0.95 };
   vi.spyOn(useSettings, 'getState').mockReturnValue({
     ...useSettings.getState(), textPresets: [preset], activeTextPresetId: preset.id, variableTemperature: 0,
+    npcDiaryApi: { ...useSettings.getState().api, baseUrl: 'https://mock.invalid', apiKey: 'test', modelId: 'diary', temperature: 0.6, topP: 0.7 },
   });
   const tasks = {
     npc: 'npcEvolution', group: 'npcEvolutionGroup', gear: 'npcInitialGear',
@@ -99,6 +100,14 @@ it('同一接口的演化、观测类、初始物资和宠物调用按子任务�
   } as const;
   for (const feature of Object.keys(tasks) as (keyof typeof tasks)[]) {
     await npcChatCompletion('规则', '资料', feature);
+    if (feature === 'diary') {
+      const [chain, , options] = call.mock.lastCall!;
+      expect(chain[0].modelId).toBe('diary');
+      expect(options).toMatchObject({ promptTask: 'npcDiary', label: socialPrompts.npcDiary.title });
+      expect(options?.extra).toBeUndefined();
+      expect(options?.extraForApi?.(chain[0])).toEqual({ temperature: 0.6, top_p: 0.7 });
+      continue;
+    }
     const temperature = ['npc', 'group', 'gear'].includes(feature) ? 0 : preset.temperature;
     expect(call.mock.lastCall?.[2]).toMatchObject({
       promptTask: tasks[feature], label: socialPrompts[tasks[feature]].title,

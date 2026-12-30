@@ -189,6 +189,8 @@ function settingsExtract(s: any): any {
     promptProfile: s.promptProfile,
     textApi: s.textApi,
     textUseSharedApi: s.textUseSharedApi,
+    npcDiaryApi: s.npcDiaryApi,
+    groupChatApi: s.groupChatApi,
     mvuApi: s.mvuApi,
     mvuUseSharedApi: s.mvuUseSharedApi,
     mvuSeparate: s.mvuSeparate,

@@ -11,6 +11,7 @@ import * as npcApi from './npcEvolutionHelpers';
 import { cancelBackground } from './backgroundTasks';
 import { dmAccept, dmHaggle, dmPropose } from './socialDeals';
 import { dmReply, groupChatReply, eavesdropNpcs, runInlineCommPhase } from './socialMessages';
+import { generateNpcDiary } from './npcDiary';
 import { dmGenArchive, joinPartyFromPost, inviteToParty } from './socialContacts';
 import { refreshChannel } from './socialChannel';
 import { EAVESDROP_COST } from './eavesdrop';
@@ -211,8 +212,63 @@ it('同毫秒删掉再重开同名会话，迟到消息不会写进新会话', a
   expect(messages()).toEqual([]);
 });
 
+it('日记、群聊发言、表情包和潜水各自读取本功能的独立接口或路由', async () => {
+  const endpoint = (id: string, temperature = 0.5) => ({
+    ...config, id, name: id, modelId: id, enabled: true, temperature, topP: 0.8,
+  });
+  useSettings.setState({
+    apiLibrary: [endpoint('other'), endpoint('diary', 0), endpoint('chat', 0.3), endpoint('backup')],
+    apiRoutes: { npcObserve: ['other'], channel: ['other'], mvu: ['other'], text: ['other'] },
+    npcDiaryApi: endpoint('manual-diary'), groupChatApi: endpoint('manual-chat'),
+  });
+  const id = useNpc.getState().createArchivedContractor({ name: '黎舟' });
+  tid = useDm.getState().createGroupThread('小队', [{ id, name: '黎舟' }, { name: '白芷' }]);
+  const send = vi.mocked(api.apiChatFallback);
+  expect(send).not.toHaveBeenCalled();
+  send.mockImplementation(async (chain, _, options) => ({
+    api: chain[0], content: options?.promptTask === 'npcDiary' ? '码头的雾终于散了。我把那张船票放进贴身的口袋，等天亮就去找掌舵的人。' : '',
+  }));
+  for (const routed of [false, true]) {
+    if (routed) {
+      useSettings.getState().setApiRoute('npcDiary', ['diary', 'backup']);
+      useSettings.getState().setApiRoute('groupChat', ['chat']);
+    }
+    expect((await generateNpcDiary(id)).ok).toBe(true);
+    await groupChatReply(tid, '到哪了？');
+    await groupChatReply(tid, '招手', { kind: 'sticker' });
+    await groupChatReply(tid);
+    expect(send.mock.calls.map(([, , opts]) => opts?.promptTask)).toEqual(['npcDiary', 'groupChat', 'groupChat', 'groupChat']);
+    for (const [chain, , opts] of send.mock.calls) {
+      const diary = opts?.promptTask === 'npcDiary';
+      expect(chain.map(a => a.modelId)).toEqual(routed ? (diary ? ['diary', 'backup'] : ['chat'])
+        : [diary ? 'manual-diary' : 'manual-chat']);
+      expect(opts?.extra).toBeUndefined();
+      expect(chain.map(a => opts?.extraForApi?.(a))).toEqual(!routed ? [{ temperature: 0.5, top_p: 0.8 }]
+        : diary ? [{ temperature: 0, top_p: 0.8 }, { temperature: 0.5, top_p: 0.8 }] : [{ temperature: 0.3, top_p: 0.8 }]);
+    }
+    send.mockClear();
+  }
+});
+
+it('未配日记或群聊时不使用 MVU、正文、频道或观测接口，失效路由不回退旧地址', async () => {
+  const legacy = { ...config, id: 'old', name: 'old', modelId: 'old', enabled: true };
+  useSettings.setState({
+    mvuUseSharedApi: false, mvuApi: legacy, groupChatApi: legacy, npcDiaryApi: { ...config, modelId: ' ' },
+    apiLibrary: [legacy], apiRoutes: { groupChat: ['missing'], npcObserve: ['old'], channel: ['old'], text: ['old'] },
+  });
+  const id = useNpc.getState().createArchivedContractor({ name: '黎舟' });
+  tid = useDm.getState().createGroupThread('小队', [{ id, name: '黎舟' }, { name: '白芷' }]);
+  const result = await generateNpcDiary(id);
+  expect(result.ok).toBe(false);
+  expect(result.msg).toContain('NPC 日记的「API 设置」');
+  await groupChatReply(tid, '出发');
+  expect(messages()).toEqual([expect.objectContaining({ from: 'system', text: expect.stringContaining('群聊的「API 设置」') })]);
+  expect(api.apiChatFallback).not.toHaveBeenCalled();
+});
+
 it('群聊保留真实发言人，换档时中断剩余逐条显示', async () => {
   vi.useFakeTimers();
+  useSettings.setState({ groupChatApi: { ...config, modelId: 'group' } });
   tid = useDm.getState().createGroupThread('小队', [{ name: '甲' }, { name: '乙' }]);
   const pending = groupChatReply(tid);
   reply('甲|出发吧\n乙|好');

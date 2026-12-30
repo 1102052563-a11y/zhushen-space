@@ -6,6 +6,7 @@ import { useNpc, type NpcRecord } from '../store/npcStore';
 import { useMisc } from '../store/miscStore';
 import { useCharacters } from '../store/characterStore';
 import { apiChatFallback } from './apiChat';
+import { socialApiChain, socialApiParams } from './socialApi';
 import { variableTiming } from './completionStatus';
 import { socialPrompts } from './modelPrompts/social';
 import { reportGenerationFailure, reportGenerationRepair } from './generationDiagnostics';
@@ -72,7 +73,7 @@ export function npcObservationText(reply: string, label: string) {
   return text;
 }
 
-// 仅档案、初始物资和回合演化使用变量温度。观测、日记、旁听及主动培养沿用正文预设。
+// 档案、初始物资和回合演化使用变量温度。观测、旁听及主动培养沿用正文预设。
 function socialSampling(useVariableTemperature: boolean) {
   const settings = useSettings.getState();
   const preset = settings.textPresets.find(p => p.id === settings.activeTextPresetId) ?? settings.textPresets[0];
@@ -90,19 +91,23 @@ function socialTiming(seconds: number, evolution: boolean) {
   return evolution ? { firstByteTimeoutMs: ms, timeoutMs: Math.min(ms, variableTiming.timeoutMs) } : { timeoutMs: ms };
 }
 
+export class DiaryApiConfigError extends Error {}
+
 /* 统一的一次 chat/completions 调用，返回正文字符串（接口路由多选→轮流+fallback）*/
 export async function npcChatCompletion(systemPrompt: string, userContent: string, feature: keyof typeof npcTasks = 'npc',
   signal?: AbortSignal, onTrace?: (id?: number) => void, label?: string): Promise<string> {
   const isObservation = feature === 'observe' || feature === 'diary' || feature === 'eavesdrop';
-  // 即时观测(observe·P2「看看TA」)走 npcObserve 路由，未配则回退 NPC 演化接口。
-  const chain = resolveApiChain(isObservation ? 'npcObserve' : 'npc', getNpcApi());
+  const chain = feature === 'diary' ? socialApiChain('npcDiary')
+    : resolveApiChain(isObservation ? 'npcObserve' : 'npc', getNpcApi());
+  if (feature === 'diary' && !chain.length) throw new DiaryApiConfigError('请在 NPC 日记的「API 设置」中选择接口或填写地址、密钥和模型 ID。');
   const promptTask = npcTasks[feature];
-  const extra = socialSampling(!isObservation);
+  const sampling = feature === 'diary' ? { extraForApi: socialApiParams } : { extra: socialSampling(!isObservation) };
   const timing = socialTiming(useNpcEvo.getState().settings.scheduling.requestTimeout, !isObservation);
   const { content, traceId } = await apiChatFallback(
     chain,
     [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }],
-    { label: label || socialPrompts[promptTask].title, promptTask, timeoutMs: timing.timeoutMs, firstByteTimeoutMs: timing.firstByteTimeoutMs, extra, requireContent: !isObservation, signal },
+    { label: label || socialPrompts[promptTask].title, promptTask, timeoutMs: timing.timeoutMs,
+      firstByteTimeoutMs: timing.firstByteTimeoutMs, ...sampling, requireContent: !isObservation, signal },
   );
   onTrace?.(traceId);
   return content;

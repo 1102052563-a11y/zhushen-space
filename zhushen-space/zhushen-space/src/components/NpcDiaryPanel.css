@@ -134,6 +134,11 @@ dialog.diary-dialog {
   .diary-pages button { flex-direction: row; gap: 4px; min-height: 36px; }
   .diary-foot { padding-block: 5px; }
 }
+@media (max-width: 410px) {
+  .diary-frame .nr-header { gap: 5px; padding-inline: 8px; }
+  .diary-frame .nr-header h2 { font-size: 16px; letter-spacing: 0; }
+  .diary-frame .diary-choose svg { display: none; }
+}
 @media (max-width: 360px) {
   .diary-owner .nr-action svg, .diary-foot .diary-write svg, .diary-frame .nr-medallion { display: none; }
 }

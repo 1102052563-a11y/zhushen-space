@@ -56,7 +56,7 @@ const STORES: { name: string; label: string; store: ZStore }[] = [
 // settingsStore 里的公共槽字段友好名（缺省用「<功能>·独立接口」）
 const PUBLIC_FIELD_LABEL: Record<string, string> = {
   api: '全局 API', textApi: '正文 API', nmApi: '剧情记忆 API',
-  mvuApi: 'MVU API',
+  mvuApi: 'MVU API', npcDiaryApi: 'NPC 日记 API', groupChatApi: '群聊 API',
 };
 
 export interface ApiSlot {

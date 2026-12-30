@@ -24,7 +24,7 @@ function stream() {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-  vi.spyOn(useSettings, 'getState').mockReturnValue({ ...useSettings.getState(), apiRoutes: {},
+  vi.spyOn(useSettings, 'getState').mockReturnValue({ ...useSettings.getState(), apiRoutes: {}, npcDiaryApi: endpoint,
     apiThrottle: { minGapMs: 0, maxConcurrent: 1 } });
   const npc = useNpcEvo.getState(), pet = usePetEvo.getState();
   vi.spyOn(useNpcEvo, 'getState').mockReturnValue({ ...npc, npcUseSharedApi: false, npcApi: endpoint,

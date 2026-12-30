@@ -1,6 +1,7 @@
 import { generationScope } from './generationDiagnostics';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
+import { socialApiChain, socialApiParams } from './socialApi';
 import { DM_INITIATE_RULE, DM_REPLY_PROTOCOL_RULE, GROUP_CHAT_RULE } from '../promptRules';
 import { npcChatCompletion, npcObservationText, npcReplyCheck } from './npcEvolutionHelpers';
 import { eventsKnownTo } from './npcObserve';
@@ -206,8 +207,11 @@ export async function groupChatReply(threadId: string, playerText?: string, opts
   const dm = useDm.getState();
   const th = dm.threads[threadId];
   if (!th || th.kind !== 'group' || !(th.members?.length)) return;
-  const chain = resolveApiChain('groupChat', getChannelApi());   // featureKey='groupChat'·回退频道接口
-  if (!chain[0]?.baseUrl || !chain[0]?.apiKey) { dm.addMsg(threadId, { from: 'system', text: '（群聊 API 未配置：接口路由 groupChat 或频道接口）' }); return; }
+  const chain = socialApiChain('groupChat');
+  if (!chain.length) {
+    dm.addMsg(threadId, { from: 'system', text: '请在群聊的「API 设置」中选择接口或填写地址、密钥和模型 ID。' });
+    return;
+  }
   const prof = usePlayer.getState().profile;
   const playerName = prof.name || '主角';
   const replyTo = playerText?.trim() ? dm.addMsg(threadId, {
@@ -237,7 +241,9 @@ export async function groupChatReply(threadId: string, playerText?: string, opts
     : `主角没有发言，只是在看群。让群成员**自发**聊起来——聊他们自己的事、彼此的事、最近的见闻，不必围绕主角，更不要@主角求回应。按行协议输出。`;
   const responseCheck = generationScope();
   try {
-    const { content } = responseCheck.watch(await apiChatFallback(chain, [{ role: 'system', content: sys }, ...dmHistory(useDm.getState().threads[threadId]!, 16), { role: 'user', content: user }], { promptTask: 'groupChat', timeoutMs: 60000, signal: request.signal }));
+    const { content } = responseCheck.watch(await apiChatFallback(chain, [
+      { role: 'system', content: sys }, ...dmHistory(useDm.getState().threads[threadId]!, 16), { role: 'user', content: user },
+    ], { promptTask: 'groupChat', extraForApi: socialApiParams, timeoutMs: 60000, signal: request.signal }));
     if (!request.current()) return;
     const stSet = stickerNameSet();
     const msgs = parseGroupReply(content || '', { playerName, memberNames: th.members.map((m) => m.name) })
