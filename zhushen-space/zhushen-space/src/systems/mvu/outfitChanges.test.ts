@@ -65,6 +65,55 @@ function selection(op = zero) {
   return retrySelection({ code: code(op, newBag), separate: true, issues: [issue(300, '扣除缺少依据', '跳过', [0])] }, 0);
 }
 
+it.each([true, false])('换包不清空随身物，独立判定是否丢弃旧包 %s', discarded => {
+  const pass = { ...bag, id: 'I_B1_09', name: '临时作业通行证', category: '重要物品' as const };
+  const card = { ...bag, id: 'I_B1_10', name: '交通IC卡' };
+  useItems.setState({ items: [bag, pass, card], recentlyDeleted: [] });
+  seedItemsIfEmpty(useItems.getState().items);
+  const story = '你把临时作业通行证和交通IC卡从旧帆布包转装进新背包。' +
+    (discarded ? '你丢弃了旧帆布包。' : '旧帆布包折好收起。');
+  const update = code(zero, { ...zero, path: '/物品/I_B1_09/数量' }, { ...minus, path: '/物品/I_B1_10/数量' }, newBag);
+  const result = prepareMvuSettlement(story, { update }, '换包', [], { strict: true, relaxed: true });
+  expect(result.plan.pending).toBeUndefined();
+  expect(result.issues ?? []).toEqual([]);
+  result.apply!();
+  const items = useItems.getState().items;
+  expect(items.find(it => it.id === bag.id)?.quantity ?? 0).toBe(discarded ? 0 : 1);
+  for (const it of [pass, card]) expect(items.find(row => row.id === it.id)).toEqual(it);
+  expect(items.filter(it => it.name === '新背包')).toHaveLength(1);
+});
+
+it.each(['锁定','消耗品','重复写入'])('批量清零仍校验换包中的%s', scenario => {
+  const other = { ...bag, id: 'I_B1_09', name: '临时作业通行证', locked: scenario === '锁定',
+    category: scenario === '消耗品' ? '消耗品' as const : '凡物' as const };
+  useItems.setState({ items: [bag, other] });
+  seedItemsIfEmpty(useItems.getState().items);
+  const op = { ...zero, path: '/物品/I_B1_09/数量' };
+  const update = code(zero, op, ...(scenario === '重复写入' ? [op] : []), newBag);
+  const result = prepareMvuSettlement('你换上新背包。', { update }, '换包', [], { strict: true, relaxed: true });
+  expect(result.plan.pending).toBeTruthy();
+  expect(result.apply).toBeUndefined();
+  expect(useItems.getState().items).toEqual([bag, other]);
+});
+
+it('AI 缺漏未改备注却照抄其他模块，原样保留备注与其他组，仅替换正确编号的扣减', () => {
+  start();
+  const note = { op: 'replace', path: '/物品/I_B1_01/备注', value: '旧包已收起' };
+  const weather = { op: 'replace', path: '/世界/天气', value: '大雾' };
+  const rows = [note, zero, weather];
+  const retry = retrySelection({ code: code(...rows), separate: true, issues: [issue(300, '扣除缺少依据', '跳过', [0, 1])] }, 0);
+  const { data } = buildMvuSnapshot();
+  const response = code(minus, weather);
+  const result = retry.combine(response, data, { aiRepair: true });
+  expect(result.code).toContain(JSON.stringify([note, minus, weather]));
+  expect(result.selection.response).toBe(response);
+  expect(() => retry.combine(response, data)).toThrow('超出所选范围');
+  for (const invalid of [code(note, weather), code(minus, { ...weather, value: '暴雨' }),
+    code({ ...minus, path: '/物品/I_B1_02/数量' }, weather), code(weather, minus), code(minus, minus)]) {
+    expect(() => retry.combine(invalid, data, { aiRepair: true })).toThrow('超出所选范围');
+  }
+});
+
 it.each([zero, minus])('AI 修复仅将同编号最后一件的删除还原为原数量操作 $op', op => {
   start();
   const retry = selection(op);

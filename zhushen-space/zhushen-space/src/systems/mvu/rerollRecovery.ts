@@ -6,7 +6,7 @@ import { AUTOSNAP_PREFIX } from '../turnAutoSave';
 import { useMvuRollFailure } from '../../store/mvuRollFailure';
 import { failedRoll, readRollHistory } from './rerollFeedback';
 import type { MvuReroll } from './narrative';
-import { rejectMvuRepair } from './settlementDiagnostics';
+import { rejectMvuReplay } from './settlementDiagnostics';
 
 // 回退点是行动前的进度，不能用它恢复重算前刚做的交易、私信和其他面板操作。
 // 独立的本地滚动档自带原回退点。跨页重放只带编号，不在会话标志里塞进度或配置。
@@ -23,8 +23,10 @@ export function saveBeforeReroll(rows: ChatMessage[], turn: number) {
 
 export async function recoverRejectedReroll(reroll: MvuReroll, turn: number, id: number, cause: unknown, restored: () => void,
   install?: InstallTurn) {
-  if (!validRerollSlot(reroll.checkpoint)) throw cause;
-  rejectMvuRepair(reroll, cause);
+  if (!validRerollSlot(reroll.checkpoint)) {
+    rejectMvuReplay(reroll, cause, 'failed');
+    throw cause;
+  }
   const reason = cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '更新未能提交。';
   try {
     const ok = await loadSlot(reroll.checkpoint, () => {
@@ -34,7 +36,9 @@ export async function recoverRejectedReroll(reroll: MvuReroll, turn: number, id:
       setResumeFlag(noticeKey, JSON.stringify({ turn, id, reason, group, history, code: reroll.selection?.response ?? reroll.code }));
     }, undefined, install);
     if (!ok) throw Error('未找到重算前的备份');
+    rejectMvuReplay(reroll, cause, 'restored');
   } catch (error) {
+    rejectMvuReplay(reroll, cause, 'failed');
     // 备份恢复失败也要保留重算失败的原因。不能重新取令牌覆盖此时发生的真实进度变化。
     const detail = error instanceof Error ? error.message : String(error);
     const section = isDesktop() ? '自动快照' : '自动备份';

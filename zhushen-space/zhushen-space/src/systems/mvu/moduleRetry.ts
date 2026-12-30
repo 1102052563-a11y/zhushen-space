@@ -75,6 +75,29 @@ function restoreQuantityPath(row: unknown, expected: Record<string, unknown>, da
   return expected;
 }
 
+// 部分模型以整楼为参照，漏掉几条未改的物品备注，并在末尾逐字重复其他组。
+// 只从单一物品组取回数量和备注。组外操作必须与原楼完全相同，且绝不再次执行。
+function recoverItemNotes(raw: unknown[], selected: unknown[], echoes: unknown[]) {
+  const paths = selected.map(pathOf);
+  if (!paths.every(path => /^\/物品\/I_B1_\d+\/(?:数量|备注)$/.test(path)) ||
+      new Set(paths).size !== paths.length || !paths.some(p => p.endsWith('/数量'))) return raw;
+  const rows = [...selected];
+  const untouched = new Set(echoes.map(row => JSON.stringify(row)));
+  let cursor = 0, repeated = false;
+  for (const row of raw) {
+    const index = paths.indexOf(pathOf(row));
+    if (index < 0) {
+      if (!untouched.delete(JSON.stringify(row))) return raw;
+      repeated = true;
+      continue;
+    }
+    if (repeated || index < cursor || !paths.slice(cursor, index).every(p => p.endsWith('/备注'))) return raw;
+    rows[index] = row;
+    cursor = index + 1;
+  }
+  return repeated && paths.slice(cursor).every(p => p.endsWith('/备注')) ? rows : raw;
+}
+
 export function retrySelection(floor: Floor, index: number) {
   const target = floor.issues?.[index];
   if (!target?.indices?.length) throw Error('该项不能单独重算，请核对最新楼层。');
@@ -103,8 +126,13 @@ export function retrySelection(floor: Floor, index: number) {
     },
     combine(response: string, data: Record<string, unknown>, policy: Pick<PatchContext, 'native' | 'relaxed'> & { aiRepair?: boolean } = {}) {
       const raw = opsOf(response, true);
-      const rows = policy.aiRepair && !policy.native && raw.length === selected.length
+      let rows = policy.aiRepair && !policy.native && raw.length === selected.length
         ? raw.map((row, i) => restoreQuantityPath(row, visible[i], data)) : raw;
+      if (policy.aiRepair && !policy.native && rows.length === selected.length &&
+          rows.some((row, i) => pathOf(row) !== pathOf(visible[i]))) {
+        const selectedIndices = new Set(indices);
+        rows = recoverItemNotes(rows, visible, ops.filter((_, i) => !selectedIndices.has(i) && !deferred.has(i)));
+      }
       if (rows.length !== selected.length || rows.some((r, i) =>
         (pathOf(r) !== pathOf(selected[i]) && pathOf(r) !== pathOf(visible[i])) || invalidIdentity(selected[i], r, !!policy.relaxed && !policy.native)))
         throw Error('返回的操作数量、顺序、路径或对象超出所选范围，未执行回退。');

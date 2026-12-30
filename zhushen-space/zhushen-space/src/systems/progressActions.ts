@@ -429,9 +429,10 @@ export function createProgressActions(ctx: Session) {
     const original = saves.turnPoint.current ?? (replayAnchor.current?.turn === turn ? replayAnchor.current.point : undefined);
     const replay = mode === 'rollback' ? undefined : ctx.replay;
     let pending: ReturnType<typeof startupRecovery> | undefined;
+    let receipt: Pick<ReturnType<typeof planAiRepair>, 'bind' | 'failed'> | undefined = repair;
     const receive: ReplayReceiver | undefined = replay && (intent => {
       pending = startupRecovery(intent, turnCountRef.current, !turns.snapshot().unfinished);
-      if (repair && pending.kind === 'revar' && pending.data.mvu?.reroll) repair.bind(pending.data.mvu.reroll);
+      if (pending.kind === 'revar' && pending.data.mvu?.reroll) receipt?.bind(pending.data.mvu.reroll);
     });
     await turns.run('restore', async () => {
       stopAutoAdvance();
@@ -479,7 +480,8 @@ export function createProgressActions(ctx: Session) {
               : { code: manual.code } : await turns.generate(async ac => {
               try {
                 if (repair) return await repair.run(before, anchor.input, lastRawNarrativeRef.current, ac.signal, valid);
-                return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid, retry, last.mvu, reminder);
+                return await rerollMvuUpdate(before, anchor.input, lastRawNarrativeRef.current, last.id, ac.signal, valid,
+                  retry, last.mvu, reminder, value => { receipt = value; });
               } catch (error) {
                 if (!ac.signal.aborted) throw error;
               }
@@ -518,14 +520,14 @@ export function createProgressActions(ctx: Session) {
         if (!restored) throw new Error('没有可用的回退点。');
       } catch (error) {
         clearReplay();
-        repair?.failed(error);
+        receipt?.failed(error);
         setGenError((repair ? 'MVU AI 修复未完成，已保留原结果。'
           : mode === 'mvu' ? 'MVU 重 Roll 未完成，已保留原结果。' : '回退未完成。') + String(error instanceof Error ? error.message : error));
       }
     });
     // send 和 recover 各自申请操作锁，必须在 restore 释放后再调用。
     if (replay && pending) {
-      if (pending.kind === 'error') repair?.failed(pending.message);
+      if (pending.kind === 'error') receipt?.failed(pending.message);
       await replay.run(pending, turn - 1);
     }
   }

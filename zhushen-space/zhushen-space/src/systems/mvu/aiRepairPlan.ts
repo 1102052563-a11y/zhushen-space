@@ -1,6 +1,6 @@
 import { useMvuRollFailure } from '../../store/mvuRollFailure';
 import type { ChatMessage } from '../chatMessage';
-import { requestAiRepair } from './aiRepair';
+import { rejectedRepair, requestAiRepair } from './aiRepair';
 import { aiRepairInput, type AiRepairInput } from './aiRepairInput';
 import { readMvuEnvelope } from './envelope';
 import { mvuGuardMode, mvuGuardOptions } from './guardMode';
@@ -16,6 +16,14 @@ import { snapshotConflict } from './snapshotGuard';
 
 type Floor = NonNullable<ChatMessage['mvu']>;
 type Candidate = Pick<MvuReroll, 'code' | 'selection' | 'repair'>;
+
+// 预检拒绝时不会触发回退，不能用未执行的回复覆盖楼层或重算记录。
+// 信息只随本楼行动前快照存活。不同组分开，整楼修复也有独立的记录。
+const preflight = new WeakMap<MvuBaseline, {
+  floor: Floor; signature: string; live: MvuBaseline;
+  failure: ReturnType<typeof useMvuRollFailure.getState>['failure'];
+  groups: Map<string, ReturnType<typeof rejectedRepair>>;
+}>();
 
 // 多个出错组可以合并请求一次。把不属于目标的原操作留在本地，仍用模块重算的身份、路径和顺序校验。
 function repairGroups(floor: Floor, request: AiRepairInput) {
@@ -91,20 +99,32 @@ export function planAiRepair(id: number, floor: Floor, index?: number) {
   async function run(before: MvuBaseline, input: string, narrative: string, signal: AbortSignal,
     valid: () => boolean): Promise<Candidate | undefined> {
     const live = buildMvuSnapshot(input);
-    const { code, traceId } = await requestAiRepair(before, input, narrative, request, signal, groups?.paths);
+    const signature = JSON.stringify([id, replayId, guard, original, pending, issues, input, narrative, before.rules, before.data]);
+    const group = request.indices?.join() ?? 'whole';
+    const prior = preflight.get(before);
+    const rejected = prior?.floor === floor && prior.signature === signature && prior.failure === failure &&
+      !snapshotConflict(prior.live, live) ? prior.groups : new Map<string, ReturnType<typeof rejectedRepair>>();
+    const { code, traceId } = await requestAiRepair(before, input, narrative, request, signal, groups?.paths, rejected.get(group));
     if (signal.aborted) return;
+    let checking = false;
     try {
       if (!valid()) throw Error('回合或待修复的代码已变化，请重新确认。');
       const conflict = snapshotConflict(live, buildMvuSnapshot(input));
       if (conflict) throw Error('请求期间游戏状态发生变化，涉及 ' + conflict);
+      checking = true;
       if (!groups) {
         checkWhole(code, before);
         checkCoverage(request, code, !!request.failedRoll || !!floor.separate);
       }
       const result = groups ? groups.combine(code, before.data, { ...mvuGuardOptions(true), aiRepair: true }) : { code };
+      preflight.delete(before);
       acceptedTrace = traceId;
       return { ...result, repair: { original: request.code, reason: request.reason } };
     } catch (error) {
+      if (checking) {
+        rejected.set(group, rejectedRepair(code, error, groups?.paths));
+        preflight.set(before, { floor, signature, failure, live, groups: rejected });
+      }
       noteMvuRepairFailure(traceId, error);
       throw error;
     }

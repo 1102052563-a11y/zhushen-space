@@ -29,16 +29,17 @@ export function GenerationLogButton() {
 
 function LogDetail({ event }: { event: GenerationEvent }) {
   const [copy, setCopy] = useState('');
+  const resolved = event.mvuResult === '已由 AI 修复' || event.mvuResult === '重算已通过';
   const meta = [clock(event), event.model, event.status && 'HTTP ' + event.status, event.attempt && '第 ' + event.attempt + ' 次',
     finishLabel(event.finish), event.ms != null ? (event.ms/1000).toFixed(2)+' 秒' : ''].filter(Boolean).join('  ·  ');
   const summary = [event.label,meta,state(event),event.problem,event.repairs?.join('、'),event.reply].filter(Boolean).join('\n');
   return <article className="gen-detail">
     <div className="gen-name"><strong>{event.label}</strong><span>{state(event)}</span></div>
     <div className="gen-meta">{meta}</div>
-    {event.problem && <div className="gen-error"><h3>{event.mvuResult === '部分应用' ? '待核对项' : event.mvuResult === '已由 AI 修复' ? '原始报错' : '失败原因'}</h3>
+    {event.problem && <div className="gen-error"><h3>{event.mvuResult === '部分应用' ? '待核对项' : resolved ? '原始报错' : '失败原因'}</h3>
       <p>{event.problem}</p><small>{event.localFallback === 'applied'
         ? '本次行动已按本地规则判定。' + event.hint
-        : event.mvuResult === '已由 AI 修复' ? '后续修复已通过校验并写入本楼。'
+        : resolved ? '后续更新已通过校验并写入本楼。'
         : event.recovered ? '同一请求后续已收到回复。' : event.hint}</small>
     </div>}
     {!!event.repairs?.length && <section className="gen-error gen-repairs">
@@ -68,7 +69,7 @@ function History({ initial, close }: { initial: number; close(): void }) {
     dialog.showModal();
     return () => dialog.close();
   }, []);
-  const entries = logs.filter(e => (filter === 'all' || (filter === 'fixed' ? !e.problem && (e.repairs?.length || e.mvuResult) : e.problem))
+  const entries = logs.filter(e => (filter === 'all' || (filter === 'fixed' ? !e.problem && (e.repairs?.length || e.mvuResult?.startsWith('已修复')) : e.problem))
     && [e.label,e.model,e.status,state(e),e.problem,e.repairs].join(' ').toLowerCase().includes(query.toLowerCase().trim()));
   const current = entries.find(e => e.id === selected) ?? entries[0];
   return <dialog className="gen-dialog" aria-label="生成记录" ref={ref} onCancel={close}

@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { useMisc } from '../../store/miscStore';
+import { useMvuRollFailure } from '../../store/mvuRollFailure';
 import { useSettings } from '../../store/settingsStore';
 import { useTurnChanges } from '../../store/turnChangesStore';
 import * as api from '../apiChat';
@@ -13,10 +14,11 @@ import * as coordinator from '../turnCoordinator';
 import { TurnManager } from '../turnManager';
 import { repairMvuTurn } from './automaticRepair';
 import { insertMvuPrompt, type MvuReroll, type MvuSource } from './narrative';
-import { bindMvuRepairTrace, noteMvuRepairFailure, reportMvuSettlement } from './settlementDiagnostics';
+import { bindMvuRepairTrace, emptyReplyTrace, noteMvuRepairFailure, reportMvuSettlement, rerollReceipt } from './settlementDiagnostics';
 import { recoverRejectedReroll } from './rerollRecovery';
 import { issue } from './settlementGroups';
-import { requestMvuUpdate, splitMvuRequest } from './request';
+import { requestMvuUpdate, rerollMvuUpdate, splitMvuRequest } from './request';
+import { buildMvuSnapshot } from './snapshot';
 import { MvuValidationError } from './validation';
 
 const settings = useSettings.getState(), misc = useMisc.getState();
@@ -58,6 +60,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   generationLog.clear();
   useSettings.setState(settings, true);
+  useMvuRollFailure.setState(useMvuRollFailure.getInitialState(), true);
   useMisc.setState(misc, true);
   useTurnChanges.setState(useTurnChanges.getInitialState(), true);
   localStorage.clear();
@@ -97,6 +100,102 @@ it('随正文操作分组跳过时沿用正文请求，有效组仍生效，提�
   expect(event(traceId)?.mvuResult).toBe('部分应用');
   expect(event(traceId)?.problem).toContain(row.mvu!.issues![0].code);
   expect(notice).toHaveBeenCalledOnce();
+});
+
+it('只在独立更新实际提交后标记已应用，预检和联合正文不误标', () => {
+  const code = update([weather]), id = trace(code);
+  reportMvuSettlement({ update: code, traceId: id }, { plan: {}, commands: '' });
+  expect(event(id)?.mvuResult).toBeUndefined();
+  session().publish({ traceId: id, update: code });
+  expect(event(id)).toMatchObject({ problem: '', mvuResult: '已应用' });
+  const other = trace(story, '正文生成');
+  reportMvuSettlement({ traceId: other }, { plan: {}, commands: '' }, false, { code });
+  expect(event(other)?.mvuResult).toBeUndefined();
+});
+
+it.each(['提交', '业务失败', '写入失败', '备份失败', '恢复失败'])('普通重算 HTTP 200 按最终回放结果记录 · %s', async kind => {
+  const code = update([weather]), traceId = trace(code), another = trace(code);
+  const ep = { ...settings.api, modelId: '测试模型', baseUrl: 'https://example.invalid', apiKey: 'mock' };
+  useSettings.setState({ mvuApi: ep, mvuUseSharedApi: false });
+  vi.spyOn(api, 'apiChatFallback').mockResolvedValueOnce({ api: ep, content: code, traceId });
+  const floor = { code, pending: '上次失败', replayId: 'first' };
+  const original = trace('上次失败');
+  reportMvuSettlement({ traceId: original }, { plan: { pending: floor.pending }, commands: '' }, false, floor);
+  const receive = vi.fn<(value: ReturnType<typeof rerollReceipt>) => void>();
+  const result = await rerollMvuUpdate(buildMvuSnapshot(input), input, story, 2, new AbortController().signal,
+    () => true, undefined, floor, undefined, receive);
+  expect(result?.code).toBe(code);
+  expect(JSON.stringify(result)).not.toMatch(/traceId|receipt/);
+  expect(receive).toHaveBeenCalledOnce();
+  expect(event(traceId)?.mvuResult).toBeUndefined();
+  const reroll: MvuReroll = { code, content: story, checkpoint: 'autosnap_123_mvu_example' };
+  const receipt = receive.mock.calls[0][0];
+  if (kind === '备份失败') receipt.failed(Error('privateValue'));
+  else {
+    receipt.bind(reroll);
+    const { publish, state } = session();
+    if (kind === '提交') publish({ reroll });
+    else {
+      let error: unknown = Error('禁止写入，扣除「privateValue」缺少本轮实际消耗、归属或明确编号');
+      if (kind === '写入失败') {
+        vi.spyOn(state.eventBook(), 'apply').mockImplementationOnce(() => { throw new MvuValidationError('privateValue'); });
+        try { publish({ reroll }); } catch (cause) { error = cause; }
+      }
+      vi.spyOn(save, 'loadSlot').mockImplementation(async (_, done) => {
+        if (kind === '恢复失败') return false;
+        done?.();
+        return true;
+      });
+      const restore = recoverRejectedReroll(reroll, 2, 4, error, vi.fn());
+      if (kind === '恢复失败') await expect(restore).rejects.toThrow('自动恢复未完成');
+      else await restore;
+    }
+  }
+  expect(event(traceId)).toMatchObject({ status: 200, reply: expect.stringContaining('山雾') });
+  expect(event(another)?.mvuResult).toBeUndefined();
+  expect(event(another)?.problem).toBe('');
+  expect(JSON.stringify(event(traceId))).not.toContain('privateValue');
+  expect(needsGenerationAttention(event(original)!)).toBe(kind !== '提交');
+  if (kind === '提交') {
+    expect(event(traceId)?.mvuResult).toBe('已重算');
+    expect(event(original)?.mvuResult).toBe('重算已通过');
+  } else {
+    expect(event(traceId)?.stage).toBe(kind === '业务失败' ? '校验' : '写入');
+    expect(event(traceId)?.problem).toContain(kind === '恢复失败' ? '自动恢复未完成' :
+      kind === '备份失败' ? '备份' : '已恢复重算前存档');
+    expect(event(traceId)?.mvuResult).toBeUndefined();
+  }
+});
+
+it('普通分组重算成功不消除剩余问题，整楼重算新问题归当前请求，清空记录后不复活', () => {
+  const code = update([weather]), floor = { code, replayId: 'old' };
+  const issues = [issue(300, '待核对', '跳过', [1])];
+  const original = trace(code);
+  reportMvuSettlement({ traceId: original }, { plan: {}, commands: '', issues }, false, floor);
+  const reroll: MvuReroll = { code, content: story, selection: { indices: [0], remaining: issues,
+    original: code, response: code, target: issue(510, '天气错误', '跳过', [0]) } };
+  const empty = trace('空回复'), first = trace(code);
+  const source = { traceId: first };
+  reportMvuSettlement({ traceId: empty }, { plan: { pending: '空回复' }, commands: '' });
+  emptyReplyTrace.set(source, empty);
+  rerollReceipt(source, floor).bind(reroll);
+  reportMvuSettlement({ reroll: structuredClone(reroll) }, { plan: {}, commands: '', issues });
+  expect(event(first)?.mvuResult).toBeUndefined();
+  expect(event(empty)?.recovered).toBeFalsy();
+  const next = { code, replayId: 'new' };
+  reportMvuSettlement({ reroll }, { plan: {}, commands: '', issues }, false, next);
+  expect(event(first)?.mvuResult).toBe('已重算所选项');
+  expect(event(empty)?.recovered).toBe(true);
+  expect(needsGenerationAttention(event(original)!)).toBe(true);
+  const full = { code, content: story }, second = trace(code);
+  const receipt = rerollReceipt({ traceId: second }, next);
+  receipt.bind(full);
+  reportMvuSettlement({ reroll: full }, { plan: {}, commands: '', issues }, false, { code });
+  expect(event(second)?.mvuResult).toBe('部分应用');
+  expect(needsGenerationAttention(event(second)!)).toBe(true);
+  generationLog.clear();
+  receipt.failed(Error('过期的错误'));
+  expect(generationLog.snapshot()).toHaveLength(0);
 });
 
 function repairAttempt() {

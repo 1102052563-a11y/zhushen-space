@@ -102,7 +102,9 @@ function woreMask(item: InventoryItem, items: InventoryItem[], prose: string, in
       const take = /(?:取用|使用|拿出|抽出|取出|摸出|掏出|抽|把|将|用|拉起)了?◆/.exec(text);
       if (!take) continue;
       if (/^(?:取用|使用)/.test(take[0])) return true;
-      const rest = text.slice(take.index + take[0].length) || parts[index + 1] || '';
+      const rest = (text.slice(take.index + take[0].length) || parts[index + 1] || '')
+        .replace(/^(?:仔细|小心|随手|迅速|稳稳|慢慢)(?:地)?/, '')
+        .replace(/^(戴好|戴妥|戴上)(?:后|并|又)?(?:压紧|压实|捏紧|按紧|调整|拉紧)(?:了)?(?:鼻梁|金属条|鼻夹|耳带).*$/, '$1');
       if (/^(?:再|然后|随即)?(?:(?:戴上|戴好|戴妥)(?:了|去|它)?$|戴(?:在|到)脸上|(?:遮|罩|掩|捂)住(?:了)?(?:口鼻|鼻口|下半张脸))/.test(rest)) return true;
     }
   }

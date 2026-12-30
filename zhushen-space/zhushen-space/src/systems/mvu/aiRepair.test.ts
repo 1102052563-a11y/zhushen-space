@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useSettings } from '../../store/settingsStore';
+import { useMvuRollFailure } from '../../store/mvuRollFailure';
 import * as api from '../apiChat';
 import { EmptyCompletionError } from '../completionStatus';
 import { generationLog } from '../generationDiagnostics';
 import { requestAiRepair } from './aiRepair';
+import { planAiRepair } from './aiRepairPlan';
 import type { AiRepairInput } from './aiRepairInput';
 import { captureContext } from './context';
 import { readMvuEnvelope } from './envelope';
@@ -31,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   useSettings.setState(defaults, true);
+  useMvuRollFailure.setState({ failure: undefined });
   generationLog.clear();
 });
 
@@ -98,6 +101,53 @@ it('没有成对的代码和报错、有效正文、有效接口或已取消时�
   useSettings.setState({ mvuApi: { ...ep, apiKey: '' } });
   await expect(requestAiRepair(base, input, story, repair, signal)).rejects.toThrow('MVU API');
   expect(send).not.toHaveBeenCalled();
+});
+
+it('再次点击 AI 修复带回同组预检失败及操作摘要，保留原代码和原报错作为校验基准', async () => {
+  const other = { op: 'replace', path: '/世界/地点', value: '城门' };
+  const floor = { code: JSON.stringify([{ ...other, value: 1 }, { ...other, path: '/世界/天气', value: 123 }]),
+    separate: true, issues: [failure, issue(510, '天气缺描述', '跳过', [1])] };
+  const base = before();
+  const bad = { ...other, path: '/NPC/私密路径/姓名', value: '私密候选' };
+  const send = vi.spyOn(api, 'apiChatFallback')
+    .mockResolvedValueOnce({ api: ep, content: JSON.stringify([bad]) })
+    .mockResolvedValueOnce({ api: ep, content: '模型无效文本' })
+    .mockResolvedValueOnce({ api: ep, content: JSON.stringify([other]) });
+  const run = (index: number) => planAiRepair(3, floor, index).run(base, input, story, signal, () => true);
+  await expect(run(0)).rejects.toThrow('超出所选范围');
+  await expect(run(1)).rejects.toThrow();
+  const result = await run(0);
+  expect(send).toHaveBeenCalledTimes(3);
+  const facts = send.mock.calls.map(([, messages]) => JSON.parse(messages.find(m => m.role === 'user')!.content));
+  expect(facts[0].上次修复预检失败).toBeUndefined();
+  expect(facts[1].上次修复预检失败).toBeUndefined();
+  expect(facts[2].上次修复预检失败).toMatchObject({
+    失败原因: expect.stringContaining('所选组'), 候选操作数: 1, 摘要: ['replace 路径不符 string'],
+  });
+  expect(facts[2].原楼指定路径和顺序).toEqual([{ 组内位置: 1, 原楼序号: 1, 路径: other.path }]);
+  expect(JSON.stringify(send.mock.calls[2][1])).not.toMatch(/私密候选|私密路径|模型无效文本/);
+  expect(result?.repair).toEqual({ original: floor.code, reason: failure.reason });
+  expect(result?.selection?.remaining).toEqual([floor.issues[1]]);
+  expect(useMvuRollFailure.getState().failure).toBeUndefined();
+});
+
+it.each(['换楼', '变量', '诊断', '原代码', '请求过期', '上次已通过'])('AI 修复预检信息不串用 · %s', async change => {
+  const base = before();
+  let floor = { code: original, separate: true, issues: [failure] };
+  const send = vi.spyOn(api, 'apiChatFallback').mockResolvedValueOnce({ api: ep, content: '上次的未闭合代码' })
+    .mockResolvedValue({ api: ep, content: fixed });
+  const run = (valid = true) => planAiRepair(3, floor).run(base, input, story, signal, () => valid);
+  await expect(run(change !== '请求过期')).rejects.toThrow();
+  if (change === '换楼') floor = { ...floor };
+  if (change === '变量') base.data.本楼标记 = '已变化';
+  if (change === '诊断') useMvuRollFailure.setState({ failure: { id: 3, reason: '重算失败', group: '0', code: original } });
+  if (change === '原代码') floor.code = original.replace('123', '789');
+  if (change === '上次已通过') {
+    await run();
+    expect(JSON.stringify(send.mock.calls[1][1])).toContain('无法解析完整的更新块');
+  }
+  await run();
+  expect(JSON.stringify(send.mock.calls.at(-1)![1])).not.toContain('上次修复预检失败');
 });
 
 it.each(['空答', '截断', '拒答', '停止', '服务异常'])('禁止自动补取，停止或异常不泄漏服务端内容 · %s', async kind => {

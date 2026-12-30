@@ -5,7 +5,7 @@ import { jsonMode, variableFormat } from '../variableBatch';
 import { blockedOutput, EmptyCompletionError, isModelServiceError, lengthLimit, serviceErrorReason, variableTiming } from '../completionStatus';
 import { apiChatFallback, currentApiSignal } from '../apiChat';
 import { emptyVariableResponse } from '../variableRepair';
-import { confirmMvuRecovery, emptyReplyTrace, noteMvuFailure } from './settlementDiagnostics';
+import { emptyReplyTrace, noteMvuFailure, rerollReceipt } from './settlementDiagnostics';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import { displayNarrative } from '../narrativeOutput';
 import { snapshotConflict } from './snapshotGuard';
@@ -197,7 +197,7 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
 // 取上一份行动前变量求解，严禁拿已扣过药/已发过奖励的当前状态二次计算。
 export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrative: string, id: number,
   signal: AbortSignal, current: () => boolean, retry?: ReturnType<typeof retrySelection>,
-  floor?: Parameters<typeof rerollFeedback>[1], reminder?: string) {
+  floor?: Parameters<typeof rerollFeedback>[1], reminder?: string, receive?: (receipt: ReturnType<typeof rerollReceipt>) => void) {
   const apiChain = mvuRoutes(true, []).update!;
   // 发送的数值已精简，等待期间还须核对被隐藏的战斗配置。
   const state = () => {
@@ -217,7 +217,8 @@ export async function rerollMvuUpdate(before: MvuBaseline, input: string, narrat
   if (signal.aborted || !current()) return;
   const code = response.update ?? '';
   const verified = <T>(result: T) => {
-    confirmMvuRecovery(response);
+    // 此时只通过格式预检。业务校验和写入会在恢复行动前检查点之后执行。
+    receive?.(rerollReceipt(response, floor));
     return floor ? { ...result, history } : result;
   };
   try {

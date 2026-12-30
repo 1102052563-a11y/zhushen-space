@@ -18,7 +18,7 @@ export interface GenerationEvent {
   recovered?: boolean;
   localFallback?: 'pending' | 'applied';
   repairs?: string[];
-  mvuResult?: '部分应用' | '已修复' | '已修复所选项' | '已由 AI 修复';
+  mvuResult?: '已应用' | '部分应用' | '已修复' | '已修复所选项' | '已由 AI 修复' | '已重算' | '已重算所选项' | '重算已通过';
 }
 type Source = {
   finish?: string;
@@ -49,11 +49,14 @@ export const generationLog = {
     events = events.map(e => ids.includes(e.id) ? { ...e, recovered: true, localFallback: undefined } : e);
     ping();
   },
-  appliedMvuRepair(id: number, partial: boolean, original?: number) {
+  appliedMvu(id: number, kind: '更新' | '重算' | '修复', partial = false, original?: number) {
     if (!events.some(e => e.id === id && !e.problem)) return;
+    const result = kind === '更新' ? '已应用' : kind === '重算' ? (partial ? '已重算所选项' : '已重算')
+      : partial ? '已修复所选项' : '已修复';
     events = events.map(e => {
-      if (e.id === id) return { ...e, mvuResult: partial ? '已修复所选项' : '已修复' };
-      if (!partial && e.id === original && e.problem) return { ...e, recovered: true, mvuResult: '已由 AI 修复' };
+      if (e.id === id) return { ...e, mvuResult: result };
+      if (!partial && e.id === original && e.problem)
+        return { ...e, recovered: true, mvuResult: kind === '重算' ? '重算已通过' : '已由 AI 修复' };
       return e;
     });
     ping();
