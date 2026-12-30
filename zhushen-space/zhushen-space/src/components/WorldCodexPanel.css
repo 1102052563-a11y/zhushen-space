@@ -44,6 +44,8 @@
 .wc-find svg{position:absolute;left:11px}
 .wc-find input{padding-left:35px;min-width:0;width:100%}
 .wc-history{padding:8px var(--wc-pad);max-height:125px;overflow:auto}
+/* 部分主题会把弹窗外壳设为半透明，阅读区和书架仍需盖住底下的剧情文字。 */
+.wc-shell > .wc-history,.wc-shell > .wc-scroll,.wc-shell > .wc-flex > .wc-scroll{background-color:rgb(var(--c-void))}
 .wc-flex{min-height:0;display:flex;flex:1}
 .wc-flex nav{flex:0 0 172px;display:flex;flex-direction:column;gap:4px;overflow:auto;padding:14px 10px;background:var(--wc-panel);border-right:1px solid var(--atlas-line);scrollbar-width:thin}
 .wc-flex nav button{justify-content:space-between;align-items:center;text-align:left;padding:9px 12px;white-space:nowrap;border-color:transparent;font-size:14px;min-height:40px}
