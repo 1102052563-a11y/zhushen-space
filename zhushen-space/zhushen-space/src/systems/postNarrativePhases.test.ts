@@ -23,7 +23,7 @@ function setup(options: Partial<PostNarrativeInput> = {}) {
   const run = {
     item: vi.fn<EvolutionRunners['item']>(async () => true),
     player: vi.fn<EvolutionRunners['player']>(async () => true),
-    npc: text(), pet: text(), faction: text(), territory: text(), subprof: text(), team: text(), cosmos: text(),
+    npc: text(), pet: text(), faction: text(), territory: vi.fn<EvolutionRunners['territory']>(), subprof: text(), team: text(), cosmos: text(),
     misc: text(),
     choices: vi.fn<EvolutionRunners['choices']>(), storyImg: vi.fn<EvolutionRunners['storyImg']>(),
     memory: simple(), inlineComm: simple(), portrait: simple(), equipImg: simple(),
@@ -56,6 +56,19 @@ describe('正文后的演化调度', () => {
     const late = setup({ turn: 5, phaseSched, book: { ...book(), mvu: {} } });
     expect(late.enabled).not.toContain('cosmos');
     expect(late.skipped).not.toContain('cosmos');
+  });
+
+  it('MVU 中领地和万族各用自己的开关，沿用原楼时都不重复调用', async () => {
+    for (const independentTerritory of [false, true]) {
+      for (const cosmosEnabled of [false, true]) {
+        for (const replayTeam of [false, true]) {
+          const ctx = setup({ independentTerritory, cosmosEnabled, book: { ...book(), mvu: {}, replayTeam } });
+          await ctx.start().barrierReady;
+          expect(ctx.run.territory).toHaveBeenCalledTimes(independentTerritory && !replayTeam ? 1 : 0);
+          expect(ctx.run.cosmos).toHaveBeenCalledTimes(cosmosEnabled && !replayTeam ? 1 : 0);
+        }
+      }
+    }
   });
 
   it('开启 MVU 万族后仍跳过待核对、原楼重放、重 Roll、联机、清算与空正文', async () => {

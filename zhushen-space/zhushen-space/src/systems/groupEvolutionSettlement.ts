@@ -115,7 +115,7 @@ export function settleTerritoryEvolution(guard: Guard, raw: string) {
     const ctx = { source: 'territory-phase', turn: guard.turn };
     const before = captureTurnValues();
     // 成员归并与仓库去重由 applyTerritoryCommands 在同一批内完成。
-    const applied = applyTerritoryCommands(reply + '\n' + editToTerritoryText(reply));
+    const applied = applyTerritoryCommands(reply.replace(/<edit\b[^>]*>[\s\S]*?<\/edit>/gi, editToTerritoryText));
     const items = parseAllItemCommands(reply);
     if (items.length) {
       applyItemCommands(items, ctx);

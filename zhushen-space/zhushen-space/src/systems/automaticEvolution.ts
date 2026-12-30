@@ -11,6 +11,7 @@ import { useTurnInsight } from '../store/turnInsightStore';
 import { useVariables } from '../store/variableStore';
 import { createEvolutionBudget, evolutionInterval, evolutionNames, type EvolutionContext, type EvolutionKey } from './evolutionSchedule';
 import type { ChatMessage } from './chatMessage';
+import { landEvidence } from './landContext';
 import { pendingNarratives } from './recentNarrative';
 import type { EvolutionRunners, PostNarrativeInput } from './postNarrativePhases';
 import { recordTurnNotice } from './turnChanges';
@@ -69,12 +70,16 @@ export function prepareAutomaticEvolution(book: TurnSettlement, narrative: strin
     npc: text => run.npc(text, false, context('npc')),
     pet: text => run.pet(text, false, context('pet')),
     // 这四个处理器的第二参数只跳过内部频率门。模块自身的启用开关仍然生效。
-    faction: text => run.faction(text, true), territory: text => run.territory(text, true),
+    faction: text => run.faction(text, true),
+    territory: () => run.territory(landEvidence(rows?.() ?? [], narrative, assistantMsgId, turn,
+      schedule.territory?.every ?? 1, schedule.territory?.read ?? 1), true, true),
     team: text => run.team(text, true), cosmos: text => run.cosmos(text, true),
   };
+  const independentTerritory = useTerritory.getState().settings.enabled && !connected && !book.replayLand &&
+    !book.replayTeam && !book.mvu?.reroll && !book.mvu?.pending;
   const independentTeam = team.settings.enabled && !team.teamUseSharedApi && !book.replayTeam;
   // 万族按独立开关运行，接口可沿用正文路由。旧档没有此开关时不增加请求。
   const cosmosEnabled = cosmos.enabled === true && (!(book.mvu || book.mvuMode) || cosmos.mvuEnabled === true);
   return { runners, report, controls, presence,
-    routing: { phaseSched: schedule, variables, smartEvolution, inCombat, connected, independentTeam, cosmosEnabled } };
+    routing: { phaseSched: schedule, variables, smartEvolution, inCombat, connected, independentTeam, independentTerritory, cosmosEnabled } };
 }

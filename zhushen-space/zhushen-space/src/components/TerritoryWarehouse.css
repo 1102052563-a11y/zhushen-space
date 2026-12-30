@@ -1,0 +1,93 @@
+.tw-vault {
+  --tw-ink: var(--land-ink, #e9e2d4);
+  --tw-muted: var(--land-dim, #ada79e);
+  --tw-accent: var(--land-gold, #e2bb7e);
+  --tw-border: var(--land-line, #534435);
+  --tw-bg: var(--land-card, #201e1c);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  color: var(--tw-ink);
+  container-type: inline-size;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.tw-vault :is(button, input:not([type=checkbox]), select) {
+  min-width: 0;
+  min-height: 40px;
+  padding: 7px 12px;
+  border: 1px solid var(--tw-border);
+  border-radius: 7px;
+  background: #11100f73;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.tw-vault input:not([type=checkbox]) { cursor: text; }
+.tw-vault :is(button,input,select,summary):focus-visible { outline: 2px solid var(--tw-accent); outline-offset: 2px; }
+.tw-vault :is(button,select):disabled { opacity: .55; cursor: default; }
+.tw-vault :is(button.tw-prime,button[aria-pressed=true]) {
+  color: var(--tw-accent);
+  background: linear-gradient(105deg, #d89a4121, #cea57412);
+  border-color: color-mix(in srgb, var(--tw-accent), transparent 48%);
+}
+.tw-vault :is(.tw-modes,.tw-tools,.tw-filters) { display: grid; gap: 8px; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.tw-vault .tw-filters { grid-template-columns: minmax(0,1fr) minmax(94px,29%); }
+.tw-vault .tw-filters select { padding-inline: 7px; }
+.tw-vault .tw-filters option { color: var(--tw-ink); background: var(--tw-bg); }
+.tw-vault .tw-tools { grid-template-columns: auto auto; justify-content: space-between; }
+.tw-vault .tw-help, .tw-vault .tw-manage { color: var(--tw-muted); font-size: 13px; margin: 0; }
+.tw-vault .tw-empty { padding: 34px 10px; text-align: center; border: 1px dashed var(--tw-border); border-radius: 10px; color: var(--tw-muted); }
+.tw-vault .tw-empty button { display: block; margin: 12px auto 0; }
+.tw-vault .tw-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px 13px;
+  background: var(--tw-bg);
+  border: 1px solid var(--tw-border);
+  border-radius: 9px;
+  padding: 10px 12px 10px 5px;
+}
+.tw-vault .tw-row[data-selected=true] { border-color: var(--tw-accent); }
+.tw-vault .tw-title, .tw-vault .tw-actions, .tw-vault .tw-quantity { display: flex; align-items: center; }
+.tw-vault .tw-select { display:grid; place-items:center; width: 38px; min-height: 42px; flex: none; cursor: pointer; }
+.tw-vault .tw-select input { width: 17px; height: 17px; accent-color: var(--tw-accent); }
+.tw-vault button.tw-detail-button {
+  flex: 1; text-align: left; border: 0; background: transparent;
+  padding: 0; overflow-wrap: anywhere;
+}
+.tw-vault .tw-detail-button strong { display: block; font-weight: 550; font-size: 15px; }
+.tw-vault .tw-detail-button small { display: block; color: var(--tw-muted); font-size: 12px; }
+.tw-vault .tw-stock { color: var(--tw-accent); margin-left: 6px; font-variant-numeric: tabular-nums; max-width: 42%; overflow-wrap: anywhere; }
+.tw-vault .tw-actions { justify-content: flex-end; gap: 12px; }
+.tw-vault .tw-actions button { min-width: 64px; }
+.tw-vault .tw-quantity { color: var(--tw-muted); gap: 6px; font-size: 13px; }
+.tw-vault .tw-quantity input { width: 68px; padding: 7px; text-align: center; color: var(--tw-ink); font-variant-numeric: tabular-nums; }
+.tw-vault .tw-quantity input[aria-invalid=true] { border-color: #e3907f; }
+.tw-vault .tw-expanded, .tw-vault .tw-error { grid-column: 1/-1; padding-inline-start: 10px; }
+.tw-vault .tw-details { display: grid; gap: 6px; border-top: 1px solid var(--tw-border); padding: 12px 0 4px; font-size: 13px; margin: 0; }
+.tw-vault .tw-details div { display: flex; gap: 12px; }
+.tw-vault .tw-details dt { color: var(--tw-muted); flex: none; }
+.tw-vault .tw-details dd { overflow-wrap: anywhere; margin: 0; white-space: pre-wrap; }
+.tw-vault .tw-error, .tw-vault button.tw-danger { color: #ec9e8e; font-size: 13px; margin: 0; }
+.tw-vault button.tw-danger { margin-top: 10px; }
+.tw-vault .tw-receipt { color: var(--tw-accent); overflow-wrap: anywhere; margin: 0; }
+.tw-vault .tw-manage summary { padding: 10px 0; cursor: pointer; }
+@media (hover:hover) {
+  .tw-vault button:enabled:hover { color: var(--tw-accent); border-color: var(--tw-accent); }
+}
+@container (max-width: 495px) {
+  .tw-vault .tw-row { grid-template-columns: minmax(0,1fr); }
+  .tw-vault .tw-actions { flex-wrap: wrap; }
+  .tw-vault .tw-actions button { min-width: 86px; }
+  .tw-vault :is(button, input:not([type=checkbox]), select) { min-height: 44px; padding-inline: 8px; }
+  .tw-vault .tw-tools button { font-size: 13px; }
+  .tw-vault .tw-quantity input { font-size: 16px; }
+}
+@container (max-width: 270px) {
+  .tw-vault .tw-actions { gap: 6px; }
+  .tw-vault .tw-tools { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .tw-vault .tw-actions button { min-width: 64px; }
+  .tw-vault .tw-filters { grid-template-columns: minmax(0,1fr); }
+}

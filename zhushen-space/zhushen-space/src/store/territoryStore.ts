@@ -1,9 +1,13 @@
 import { create } from 'zustand';
+import type { Blueprint, LandLog, TerritoryProposal } from './territoryTypes';
+import type { TerritoryIndustryState } from '../systems/territoryIndustry';
+import type { Backdrop } from '../systems/landBackdrop';
 import { requestModels } from '../systems/requestModels';
 import { persist } from '../platform/persist';
 import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
 import { isStackableCat, type InventoryItem } from './itemStore';
+import { hasRealNpcName, isNpcId, useNpc } from './npcStore';
 import territoryDefaultPreset from '../data/territoryDefaultPreset.json';
 
 /* ════════════════════════════════════════════
@@ -18,6 +22,7 @@ import territoryDefaultPreset from '../data/territoryDefaultPreset.json';
 
 /** 单栋自定义建筑 */
 export interface Building {
+  plan?: Blueprint;
   id: string;
   name: string;
   level: number;        // 1~5，直接 set，无经验条
@@ -32,6 +37,7 @@ export interface TerritoryEffect {
   name: string;
   desc: string;
   source?: string;
+  buildingId?: string;
 }
 
 /** 领地成员（关联 NPC 的 C-id） */
@@ -66,7 +72,7 @@ export const TERRITORY_EFFECT_CAP = 12;
 
 /* 名称归一化匹配（去空白/标点/大小写后相等）：建筑/效果/仓库物品 的"同名→更新、按名删除"统一用它，
    容忍 AI 在不同回合给同名条目写出细微差异（多空格、加减标点）——避免重复堆叠或删不掉。 */
-function tNorm(s?: string): string {
+export function tNorm(s?: string): string {
   return (s ?? '').replace(/[\s·•・\-—_,，.。、|｜()（）【】\[\]:：]/g, '').trim().toLowerCase();
 }
 function nameEq(a?: string, b?: string): boolean {
@@ -86,32 +92,50 @@ function itemKey(s?: string): string {
   return tNorm(stripQtyQualifier(s));
 }
 
-/** 仓库去重：同一物资（按 itemKey）只留一条、数量累加、缺字段回填；顺手把残留的数量级括注从名字里清掉。 */
+const validQty = (v: number) => Number.isSafeInteger(v) && v > 0;
+function stackKey(it: Pick<TerritoryItem, 'name' | 'category' | 'gradeDesc' | 'item'>) {
+  if (it.item || !isStackableCat(it.category)) return '';
+  const name = itemKey(it.name);
+  return name ? JSON.stringify([name, it.category?.trim() || '', it.gradeDesc?.trim() || '']) : '';
+}
+
+let seq = 0;
+function uniqueId(prefix: string, used: Set<string>) {
+  let id: string;
+  do { id = prefix + '_' + Date.now() + '_' + (++seq); } while (used.has(id));
+  return id;
+}
+
+/** 读档和演化后只合并同名同类同品级的普通材料。快照保留原有名称和全部附加字段。 */
 function dedupeStorageList(items: TerritoryItem[]): TerritoryItem[] {
   const out: TerritoryItem[] = [];
-  const idx: Record<string, number> = {};
+  const idx = new Map<string, number>();
+  const used = new Set<string>();
   for (const it of items ?? []) {
-    const cleanName = stripQtyQualifier(it.name) || it.name;
-    // 不可堆叠物（装备/带完整快照的物品）逐件保留、绝不按名合并——避免把两件同名不同词缀的装备并成一摞丢字段
-    if (it.item || !isStackableCat(it.category)) { out.push({ ...it, name: cleanName }); continue; }
-    const key = itemKey(it.name);
-    if (key && idx[key] != null) {
-      const t = out[idx[key]];
-      out[idx[key]] = {
-        ...t,
-        quantity: t.quantity + (it.quantity || 0),
-        category: t.category ?? it.category,
-        gradeDesc: t.gradeDesc ?? it.gradeDesc,
-        effect: t.effect ?? it.effect,
-        desc: t.desc ?? it.desc,
-        appearance: t.appearance ?? it.appearance,
-      };
-    } else {
-      if (key) idx[key] = out.length;
-      out.push({ ...it, name: cleanName });
+    if (!validQty(it.quantity)) continue;
+    const key = stackKey(it);
+    const at = key ? idx.get(key) : undefined;
+    if (at !== undefined && validQty(out[at].quantity + it.quantity)) {
+      const t = out[at];
+      out[at] = { ...t, quantity: t.quantity + it.quantity, effect: t.effect || it.effect,
+        desc: t.desc || it.desc, appearance: t.appearance || it.appearance };
+      continue;
     }
+    if (key) idx.set(key, out.length);
+    const id = it.id && !used.has(it.id) ? it.id : uniqueId('TI', used);
+    used.add(id);
+    const name = it.item ? it.name : stripQtyQualifier(it.name) || it.name;
+    out.push(id === it.id && name === it.name ? it : { ...it, id, name });
   }
   return out;
+}
+
+function sourceBuilding(source: string | undefined, buildings: Building[]) {
+  if (!source) return;
+  // 仅兼容旧版明确的建筑名或“建筑名 Lv.2”，不可用子串误删同名系列或复合来源。
+  const plain = source.trim();
+  return buildings.find(b => nameEq(b.name, plain)) ??
+    buildings.find(b => nameEq(b.name, plain.replace(/\s*[·(（]?\s*Lv\.?\s*\d+\s*[)）]?\s*$/i, '')));
 }
 
 /** 建筑数量上限：每升一级 +1，初始（Lv.1）3 栋 */
@@ -191,13 +215,22 @@ export interface TerritorySettings {
 
 const DEFAULT_SETTINGS: TerritorySettings = {
   enabled: false,
-  frequency: 2,     // 默认每 2 回合演化一次（降 churn/省 token；已存档保留旧值，可在领地演化设置里改）
+  frequency: 1,     // 每轮检查事件，只有命中领地事件时才请求模型。
   entries: DEFAULT_TERRITORY_ENTRIES,
   presetName: DEFAULT_PRESET_NAME,
   presetVersion: DEFAULT_PRESET_VERSION,
 };
 
 interface TerritoryState {
+  form: string;
+  panorama?: string;
+  backdrop?: Backdrop;
+  ecology: string;
+  industry?: TerritoryIndustryState;
+  logs: LandLog[];
+  proposals: TerritoryProposal[];
+  lastLandTurn?: number;
+  recordLog: (text: string) => void;
   /* ── 领地记录（游戏进度，newGame 清空）── */
   unlocked: boolean;
   name: string;
@@ -257,17 +290,19 @@ interface TerritoryState {
   fetchTerritoryModels: () => Promise<void>;
 }
 
-/** 升级结算：进度 ≥100 时逐级升级、扣 100 */
+/** 进度先取整再进位，避免显示 100/100 不升级，超大数不能阻塞页面。 */
 function levelUp(level: number, progress: number): { level: number; buildProgress: number } {
-  let lv = level || 1;
-  let p = progress;
-  while (p >= 100) { p -= 100; lv += 1; }
-  return { level: lv, buildProgress: Math.max(0, Math.round(p)) };
+  const p = Math.max(0, Math.round(progress));
+  return { level: level + Math.floor(p / 100), buildProgress: p % 100 };
 }
 
 export const useTerritory = create<TerritoryState>()(
   persist(
     (set, get) => ({
+      form: '', ecology: '', logs: [], proposals: [],
+      recordLog: (text) => set(s => ({
+        logs: [{ time: new Date().toLocaleString('zh-CN', { hour12: false }), text }, ...s.logs].slice(0, 120),
+      })),
       unlocked: false,
       name: '',
       level: 1,
@@ -304,38 +339,43 @@ export const useTerritory = create<TerritoryState>()(
           if (patch.appearance != null) next.appearance = patch.appearance;
           if (patch.passiveOutput != null) next.passiveOutput = patch.passiveOutput;
           if (patch.unlocked != null) next.unlocked = patch.unlocked;
-          if (patch.level != null) next.level = Math.max(1, Math.round(patch.level));
+          if (patch.level != null && validQty(patch.level)) next.level = patch.level;
           return { ...s, ...next };
         }),
       addProgress: (delta) =>
         set((s) => {
-          const { level, buildProgress } = levelUp(s.level, s.buildProgress + (delta || 0));
+          if (!Number.isSafeInteger(Math.round(s.buildProgress + delta))) return s;
+          const { level, buildProgress } = levelUp(s.level, s.buildProgress + delta);
+          if (!validQty(level)) return s;
           return { level, buildProgress, unlocked: s.unlocked || delta > 0 ? true : s.unlocked };
         }),
       setProgress: (v) =>
         set((s) => {
+          if (!Number.isSafeInteger(Math.round(v))) return s;
           const { level, buildProgress } = levelUp(s.level, Math.max(0, v));
+          if (!validQty(level)) return s;
           return { level, buildProgress };
         }),
-      setLevel: (lv) => set({ level: Math.max(1, Math.round(lv)) }),
+      setLevel: (lv) => { if (validQty(lv)) set({ level: lv }); },
 
       upsertBuilding: (b) =>
         set((s) => {
           const nm = b.name.trim();
-          if (!nm) return s;
+          if (!nm || (b.level != null && !validQty(b.level))) return s;
           const i = s.buildings.findIndex((x) => nameEq(x.name, nm));
           const lvl = b.level != null ? Math.max(1, Math.min(BUILDING_MAX_LEVEL, Math.round(b.level))) : undefined;
           if (i >= 0) {
             const cur = s.buildings[i];
             const next = [...s.buildings];
-            // 护栏（反 churn）：已有建筑的文字字段（效果/外观/说明）默认**冻结**，只在原字段为空时回填，
-            // 不让每回合重发 addBuilding 用近义措辞反复覆盖。等级变更（升级）照常放行。
+            // 普通重复叙述只填补缺失字段。明确升级时允许同步替换新等级的效果及描述。
+            const changed = lvl !== undefined && lvl !== cur.level;
             next[i] = {
               ...cur,
-              ...(lvl != null ? { level: lvl } : {}),
-              ...(b.effect != null && !(cur.effect ?? '').trim() ? { effect: b.effect } : {}),
-              ...(b.appearance != null && !(cur.appearance ?? '').trim() ? { appearance: b.appearance } : {}),
-              ...(b.description != null && !(cur.description ?? '').trim() ? { description: b.description } : {}),
+              level: lvl ?? cur.level,
+              effect: b.effect?.trim() && (changed || !cur.effect) ? b.effect : cur.effect,
+              appearance: b.appearance?.trim() && (changed || !cur.appearance) ? b.appearance : cur.appearance,
+              description: b.description?.trim() && (changed || !cur.description) ? b.description : cur.description,
+              plan: b.plan ?? cur.plan,
             };
             return { buildings: next };
           }
@@ -345,7 +385,8 @@ export const useTerritory = create<TerritoryState>()(
             return s;
           }
           const nb: Building = {
-            id: `BD_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+            id: uniqueId('BD', new Set(s.buildings.map(x => x.id))),
+            plan: b.plan,
             name: nm,
             level: lvl ?? 1,
             effect: b.effect ?? '',
@@ -355,22 +396,28 @@ export const useTerritory = create<TerritoryState>()(
           };
           return { buildings: [...s.buildings, nb] };
         }),
-      setBuildingLevel: (name, level) =>
-        set((s) => ({
-          buildings: s.buildings.map((x) =>
-            nameEq(x.name, name) ? { ...x, level: Math.max(1, Math.min(BUILDING_MAX_LEVEL, Math.round(level))) } : x,
-          ),
-        })),
-      removeBuilding: (name) => set((s) => ({ buildings: s.buildings.filter((x) => !nameEq(x.name, name)) })),
+      setBuildingLevel: (name, level) => {
+        if (get().buildings.some(x => nameEq(x.name, name))) get().upsertBuilding({ name, level });
+      },
+      removeBuilding: (name) => set(s => {
+        const target = s.buildings.find(x => nameEq(x.name, name));
+        if (!target) return s;
+        return {
+          buildings: s.buildings.filter(x => x !== target),
+          effects: s.effects.filter(e => e.buildingId ? e.buildingId !== target.id :
+            sourceBuilding(e.source, s.buildings) !== target),
+        };
+      }),
 
       upsertEffect: (e) =>
         set((s) => {
           const nm = (e.name ?? '').trim();
           if (!nm) return s;
           const i = s.effects.findIndex((x) => nameEq(x.name, nm));
+          const linked = e.buildingId ?? (e.source == null ? s.effects[i]?.buildingId : sourceBuilding(e.source, s.buildings)?.id);
           if (i >= 0) {
             const next = [...s.effects];
-            next[i] = { ...next[i], desc: e.desc ?? next[i].desc, source: e.source ?? next[i].source };
+            next[i] = { ...next[i], desc: e.desc ?? next[i].desc, source: e.source ?? next[i].source, buildingId: linked };
             return { effects: next };
           }
           // 护栏（反膨胀）：达硬上限后拒绝**新增**领地效果（同名更新已在上面放行），逼 AI 合并而非堆叠
@@ -378,15 +425,19 @@ export const useTerritory = create<TerritoryState>()(
             console.warn(`[Territory] 领地效果已达上限(${TERRITORY_EFFECT_CAP})，忽略新增：${nm}`);
             return s;
           }
-          return { effects: [...s.effects, { name: nm, desc: e.desc ?? '', source: e.source }] };
+          return { effects: [...s.effects, { name: nm, desc: e.desc ?? '', source: e.source, buildingId: linked }] };
         }),
       removeEffect: (name) => set((s) => ({ effects: s.effects.filter((x) => !nameEq(x.name, name)) })),
       clearEffects: () => set({ effects: [] }),
 
       addMember: (id, patch) =>
         set((s) => {
-          const cid = id.trim();
-          if (!cid) return s;
+          const npcs = useNpc.getState().npcs;
+          const ref = id.trim();
+          const candidates = isNpcId(ref) ? [npcs[ref]] : Object.values(npcs).filter(n => nameEq(n.name, ref));
+          const npc = candidates[0];
+          if (!ref || candidates.length !== 1 || !npc || !isNpcId(npc.id) || npc.isDead || !hasRealNpcName(npc)) return s;
+          const cid = npc.id;
           const i = s.members.findIndex((m) => m.id === cid);
           if (i >= 0) {
             const next = [...s.members];
@@ -400,11 +451,11 @@ export const useTerritory = create<TerritoryState>()(
         set((s) => {
           const resolve = (mid: string): string => {
             if (npcs[mid]) return mid;                                   // 已是有效 C-id
-            const hit = Object.values(npcs).find((r) => nameEq(r.name, mid));
-            return hit ? hit.id : mid;                                   // 把名字误当 id 的归位到 C-id
+            const hits = Object.values(npcs).filter((r) => nameEq(r.name, mid));
+            return hits.length === 1 ? hits[0].id : mid;
           };
           const out: TerritoryMember[] = [];
-          const seen: Record<string, number> = {};
+          const seen: Record<string, number> = Object.create(null);
           let changed = false;
           for (const m of s.members) {
             const cid = resolve(m.id);
@@ -423,57 +474,47 @@ export const useTerritory = create<TerritoryState>()(
 
       storeItem: (it) =>
         set((s) => {
-          const rawNm = it.name.trim();
-          if (!rawNm) return s;
-          const nm = stripQtyQualifier(rawNm) || rawNm;   // 入库即剥掉"(微量)"等数量级括注，name 存纯净物资名
-          const key = itemKey(nm);
-          // 装备等不可堆叠物 / 带完整快照的物品 → 逐件独立入库，绝不按名合并（保住各自词缀/强化/宝石等全字段）；
-          // 只有可堆叠材料才按名累加。
-          const mergeable = !it.item && isStackableCat(it.category);
-          if (mergeable) {
-            const i = s.storageItems.findIndex((x) =>
-              !x.item && isStackableCat(x.category) && (nameEq(x.name, nm) || (!!key && itemKey(x.name) === key)));
-            if (i >= 0) {
-              const next = [...s.storageItems];
-              const addQty = it.quantity != null ? Math.round(it.quantity) : 1;
-              next[i] = {
-                ...next[i],
-                name: stripQtyQualifier(next[i].name) || next[i].name,   // 顺手清掉旧条目残留的数量级括注
-                quantity: next[i].quantity + addQty,
-                ...(it.category != null ? { category: it.category } : {}),
-                ...(it.gradeDesc != null ? { gradeDesc: it.gradeDesc } : {}),
-                ...(it.effect != null ? { effect: it.effect } : {}),
-                ...(it.desc != null ? { desc: it.desc } : {}),
-                ...(it.appearance != null ? { appearance: it.appearance } : {}),
-              };
-              return { storageItems: next };
-            }
+          const name = (it.item ? it.name : stripQtyQualifier(it.name))?.trim();
+          const quantity = it.quantity === undefined ? 1 : it.quantity;
+          if (!name || !validQty(quantity)) return s;
+          const key = stackKey(it);
+          const at = key ? s.storageItems.findIndex(row => stackKey(row) === key) : -1;
+          if (at >= 0) {
+            const next = [...s.storageItems];
+            const cur = next[at];
+            if (!validQty(cur.quantity + quantity)) return s;
+            next[at] = { ...cur, quantity: cur.quantity + quantity, effect: it.effect || cur.effect,
+              desc: it.desc || cur.desc, appearance: it.appearance || cur.appearance };
+            return { storageItems: next };
           }
-          const ni: TerritoryItem = {
-            id: it.id ?? `TI_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
-            name: nm,
-            quantity: it.quantity != null ? Math.round(it.quantity) : 1,
-            category: it.category, gradeDesc: it.gradeDesc, effect: it.effect,
-            desc: it.desc, appearance: it.appearance, item: it.item, addedAt: Date.now(),
-          };
+          const used = new Set(s.storageItems.map(row => row.id));
+          const id = it.id && !used.has(it.id) ? it.id : uniqueId('TI', used);
+          const ni: TerritoryItem = { ...it, id, name, quantity, addedAt: Date.now() };
           return { storageItems: [...s.storageItems, ni] };
         }),
       takeItem: (name, qty) =>
         set((s) => {
-          const i = s.storageItems.findIndex((x) => nameEq(x.name, name) || x.id === name);
-          if (i < 0) return s;
-          const next = [...s.storageItems];
-          const dec = qty != null ? Math.round(qty) : next[i].quantity;
-          const remain = next[i].quantity - dec;
-          if (remain <= 0) next.splice(i, 1);
-          else next[i] = { ...next[i], quantity: remain };
-          return { storageItems: next };
+          // 旧指令可按物资名出库，但多堆时不能猜是哪一件。
+          const exact = s.storageItems.find(it => it.id === name);
+          const matches = exact ? [exact] : s.storageItems.filter(it => itemKey(it.name) === itemKey(name));
+          if (matches.length !== 1) return s;
+          const it = matches[0];
+          const amount = qty === undefined ? it.quantity : qty;
+          if (it.item?.locked || !validQty(amount) || amount > it.quantity) return s;
+          const storageItems = s.storageItems.filter(row => row !== it || amount < it.quantity)
+            .map(row => row === it ? { ...row, quantity: row.quantity - amount } : row);
+          return { storageItems };
         }),
-      dedupeStorage: () => set((s) => ({ storageItems: dedupeStorageList(s.storageItems) })),
-      clearStorage: () => set({ storageItems: [] }),
+      dedupeStorage: () => set((s) => {
+        const rows = dedupeStorageList(s.storageItems);
+        return rows.length === s.storageItems.length && rows.every((it, i) => s.storageItems[i] === it)
+          ? s : { storageItems: rows };
+      }),
+      clearStorage: () => set(s => ({ storageItems: s.storageItems.filter(it => it.item?.locked) })),
 
       clearTerritory: () =>
         set({
+          form: '', ecology: '', panorama: undefined, backdrop: undefined, logs: [], proposals: [], lastLandTurn: undefined, industry: undefined,
           unlocked: false, name: '', level: 1, buildProgress: 0, effects: [], appearance: '',
           passiveOutput: '', members: [], buildings: [], storageItems: [], pendingActions: [],
         }),
@@ -510,9 +551,18 @@ export const useTerritory = create<TerritoryState>()(
     }),
     {
       name: 'drpg-territory',
+      partialize: (state) => ({ ...state, panorama: undefined }),
       merge: (persisted: any, current) => ({
         ...current,
         ...persisted,
+        form: persisted?.form ?? '',
+        ecology: persisted?.ecology ?? '',
+        panorama: persisted?.panorama,
+        backdrop: persisted?.backdrop,
+        logs: Array.isArray(persisted?.logs) ? persisted.logs : [],
+        proposals: Array.isArray(persisted?.proposals) ? persisted.proposals : [],
+        lastLandTurn: persisted?.lastLandTurn,
+        industry: persisted?.industry,
         // 读档即对仓库去重（修存量重复条目；成员归位需 NPC 表，放在领地演化阶段做）
         storageItems: dedupeStorageList(persisted?.storageItems ?? current.storageItems ?? []),
         settings: {

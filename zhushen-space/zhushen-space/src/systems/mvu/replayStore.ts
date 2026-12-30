@@ -7,6 +7,7 @@ import { isRecord } from '../portableSecrets';
 import { lastRow } from '../recentNarrative';
 import { anchorHash } from '../turnFingerprint';
 import { readTurnPoint, type TurnPoint } from '../turnRecovery';
+import { readLandReceipt, type LandReceipt } from '../landProposal';
 import { readTeamReply } from '../turnReplay';
 import type { MvuBaseline } from './narrative';
 import { readMvuContext } from './contextOptions';
@@ -26,6 +27,7 @@ interface Snapshot {
   appliedCode?: string;
   separate: boolean;
   teamReply?: string;
+  landReceipt?: LandReceipt;
   drops: TurnGemDrops;
   before: MvuBaseline;
   point: TurnPoint;
@@ -64,7 +66,7 @@ export function saveMvuReplay(state: NarrativeState, user: ChatMessage | undefin
       version: 1, replayId: record.replayId, turn: anchor.turn, id: anchor.id, user: userKey(user),
       input: anchor.input, displayed: anchor.displayed, narrative, code: record.code, separate: !!record.separate,
       appliedCode: record.edited ? record.appliedCode : undefined, teamReply: anchor.mvu.teamReply,
-      drops: state.savedDrops.current, before: { data, rules, worldBookText, facilityGranted, context },
+      landReceipt: anchor.landReceipt, drops: state.savedDrops.current, before: { data, rules, worldBookText, facilityGranted, context },
       point: { id: point.id, before: point.before }, ...(stores ? { opening: { stores } } : {}),
     };
     gameStorage.setItem(MVU_REPLAY_KEY, compressWithMark(JSON.stringify(snapshot)));
@@ -138,7 +140,7 @@ export function resumeMvuReplay(state: NarrativeState, rows: ChatMessage[], poin
     const world = s.before.worldBookText;
     state.replayAnchor.current = {
       id: s.id, turn, input: s.input, displayed: s.displayed, point: opening ? undefined : s.point,
-      opening, mvuBefore: s.before,
+      opening, mvuBefore: s.before, ...(s.landReceipt && { landReceipt: readLandReceipt(s.landReceipt, turn) }),
       mvu: { world, update: s.appliedCode ?? (s.separate ? s.code : undefined), pending: last.mvu.pending, teamReply: readTeamReply(s.teamReply) },
     };
     state.lastUserInputRef.current = s.input;

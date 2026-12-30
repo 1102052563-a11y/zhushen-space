@@ -12,7 +12,8 @@ type Result = void | Promise<void>;
 
 export type EvolutionRunners = Record<Exclude<TextPhase, 'npc' | 'pet' | 'faction' | 'territory' | 'team' | 'cosmos'>, (text: string) => Result>
   & Record<'npc' | 'pet', (text: string, force?: boolean, ctx?: EvolutionContext) => Result>
-  & Record<'faction' | 'territory' | 'team' | 'cosmos', (text: string, force?: boolean) => Result>
+  & { territory: (text: string, force?: boolean, automatic?: boolean) => Result }
+  & Record<'faction' | 'team' | 'cosmos', (text: string, force?: boolean) => Result>
   & Record<'memory' | 'inlineComm' | 'portrait' | 'equipImg', () => Result>
   & {
     settleStory?: (current: () => boolean, options?: { localOnly: boolean }) => Promise<void>;
@@ -39,6 +40,7 @@ export interface PostNarrativeInput {
   connected: boolean;
   independentTeam?: boolean;
   cosmosEnabled?: boolean;
+  independentTerritory?: boolean;
   variables: readonly { key: string }[];
   book: Pick<TurnSettlement, 'plan' | 'needsReview' | 'deferred' | 'mvu' | 'replayTeam'> & { mvuMode?: boolean };
   hostExcludeRule: string;
@@ -68,6 +70,10 @@ export function planPostNarrativePhases(input: PostNarrativeInput, run: Evolutio
     (key === 'team' && !!input.independentTeam) ||
     (key === 'cosmos' && !book.mvu?.pending && !!narrative.trim())
   );
+  // 领地只接收正式剧情，等待相关档案写入后再读取。清算、重放、变量待核对和联机均不另发请求。
+  const allowLand = !input.connected && (mvu
+    ? !!input.independentTerritory && freshMvu && !book.mvu?.pending
+    : input.independentTerritory !== false);
   const skipped: ReadPhase[] = [];
   const requested = (key: ManagedPhase, frequency = 1) => {
     if (!due(key, frequency)) return false;
@@ -87,7 +93,7 @@ export function planPostNarrativePhases(input: PostNarrativeInput, run: Evolutio
     if (due('misc')) skipped.push('misc');
     if (due('subprof')) skipped.push('subprof');
     for (const key of ['faction', 'territory', 'team', 'cosmos'] as const) {
-      if (due(key) && !extraMvu(key)) skipped.push(key);
+      if (due(key) && !(key === 'territory' ? allowLand : extraMvu(key))) skipped.push(key);
     }
   }
 
@@ -106,7 +112,9 @@ export function planPostNarrativePhases(input: PostNarrativeInput, run: Evolutio
     textPhase('npc', { ...snapshot, onDone: onCombat }),
     textPhase('pet', { ...snapshot, onDone: onCombat }),
     textPhase('faction', snapshot),
-    textPhase('territory', { barrier: true }), textPhase('subprof', { barrier: true }),
+    { key: 'territory', enabled: allowLand && due('territory'), barrier: true,
+      deps: ['item', 'player', 'npc', 'subprof'], run: () => run.territory(narrative) },
+    textPhase('subprof', { barrier: true }),
     textPhase('team', { barrier: true }), textPhase('cosmos', { barrier: true }),
     { key: 'memory', enabled: true, run: run.memory },
     // 世界时间和任务直接供下轮提示词使用。它们不写洞察快照，但发送前必须完成。

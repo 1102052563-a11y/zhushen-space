@@ -501,7 +501,7 @@ export function createProgressActions(ctx: Session) {
           }
           activate = stageRecalculation(anchor.turn, user, {
             input: anchor.input, narrative: restoreDndChoices(lastRawNarrativeRef.current, last.dndChoices),
-            drops: savedDrops.current, point: point ?? undefined,
+            drops: savedDrops.current, point: point ?? undefined, landReceipt: anchor.landReceipt,
             // 回退标志只记录近况和操作序号，旧设置和索引从重算前的快照核验后读取。
             mvu: anchor.mvu && { ...anchor.mvu, reroll, replayRecent: anchor.mvuBefore?.context?.recent.slice(-5000) ?? '',
               storyIndices: anchor.mvuBefore?.context?.storyIndices },

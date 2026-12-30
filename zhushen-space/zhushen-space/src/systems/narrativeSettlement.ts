@@ -16,6 +16,7 @@ import { runNpcAutonomy } from './npcAutonomy';
 import { onStateCommit, runStateTransaction } from './stateTransaction';
 import { captureTurnValues, recordTurnChanges } from './turnChanges';
 import { enforceTurnConsistency, recordTurnDiff, sampleFieldHistory } from './turnConsistency';
+import { tickTerritory } from './territoryIndustry';
 import type { TurnSettlement } from './turnSettlement';
 import { planRevealReconcile } from './worldEvent';
 import { sameWorld } from './worldScope';
@@ -118,6 +119,7 @@ export function finishEvolution(ctx: NarrativeState, prepared: ReturnType<typeof
     if (combat) applyCombatVitals(combat);
     else if (!book.mvu) { applyNarrativeVitals(narrative, book.powerVitals); applyNarrativeNpcVitals(narrative); }
     if (!book.mvu?.native) enforceTurnConsistency(narrative, prepared.baseline, !!book.mvu);
+    if (!book.mvu?.pending && useTerritory.getState().unlocked) tickTerritory();
     recordTurnChanges(before, { turn, source: 'settlement', eventId: 'check:' + turn, reason: '最终状态和防漂校验' });
   });
   if (prepared.baseline) recordTurnDiff(prepared.baseline);

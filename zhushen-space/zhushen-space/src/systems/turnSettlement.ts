@@ -116,6 +116,9 @@ export class TurnSettlement {
   // 重算从行动前恢复。即使旧档没有团队指令，也不能再请求一次冒险团演化。
   replayTeam?: boolean;
   teamReply?: string;
+  // 领地提案只跟随这次正式正文，原楼重算时不再调用接口。
+  replayLand?: boolean;
+  landReceipt?: import('./landProposal').LandReceipt;
   deferred: ItemCommand[] = [];
   constructor(readonly turn: number) {}
 

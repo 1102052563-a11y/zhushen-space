@@ -1375,109 +1375,113 @@ function applyFactionCommandsRaw(cmds: FactionCommand[]): void {
    <state>   territory.progress|level|appearance|name|passiveOutput
    applyTerritoryCommands(text) 一站式解析+应用，返回应用条数
 ════════════════════════════════════════════ */
-function parseJsonArg(raw: string): any | null {
-  const v = lenientJsonParse(raw);   // 容忍裸键/单引号/尾逗号
-  return v === undefined ? null : v;
+const territoryString = (v: unknown) => typeof v === 'string' ? v.trim() : undefined;
+function territoryPositive(v: unknown) {
+  const n = typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : v;
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : undefined;
+}
+
+function applyTerritoryCall(fn: string, args: unknown[]) {
+  const store = useTerritory.getState();
+  const [first, second] = args;
+  const ref = territoryString(first);
+  if (ref) {
+    switch (fn) {
+      case 'deBuilding':
+      case 'removeBuilding': return store.removeBuilding(ref);
+      case 'deTerritoryEffect': return store.removeEffect(ref);
+      case 'removeMember': return store.removeMember(ref);
+      case 'addMember': {
+        const m = (second ?? {}) as Record<string, unknown>;
+        return store.addMember(ref, { role: territoryString(m.role), note: territoryString(m.note ?? m.desc) });
+      }
+      case 'takeItem': {
+        if (args.length === 1) return store.takeItem(ref);
+        const amount = territoryPositive(second);
+        if (amount && args.length === 2) store.takeItem(ref, amount);
+        return;
+      }
+    }
+  }
+  if (!first || typeof first !== 'object' || Array.isArray(first)) return;
+  const d = first as Record<string, unknown>;
+  const name = territoryString(d.name);
+  const level = territoryPositive(d.level);
+  const appearance = territoryString(d.appearance);
+  const effect = territoryString(d.effect);
+  const description = territoryString(d.description ?? d.desc);
+  if (fn === 'unlockTerritory') return store.unlock({ name, appearance });
+  if (fn === 'setTerritory') return store.setTerritory({ name, appearance, level, passiveOutput: territoryString(d.passiveOutput) });
+  if (!name) return;
+  switch (fn) {
+    case 'upgradeBuilding':
+      if (!level || !store.buildings.some(b => nameEq(b.name, name))) return;
+      return store.upsertBuilding({ name, level, effect, appearance, description });
+    case 'addBuilding':
+      if (d.level !== undefined && !level) return;
+      return store.upsertBuilding({ name, level, effect, appearance, description });
+    case 'addTerritoryEffect':
+      if (description || effect) store.upsertEffect({ name, desc: description || effect || '', source: territoryString(d.source) });
+      return;
+    case 'storeItem': {
+      const quantity = territoryPositive('quantity' in d ? d.quantity : 'qty' in d ? d.qty : 1);
+      if (quantity) store.storeItem({ name, quantity, category: territoryString(d.category), appearance,
+        effect, desc: description, gradeDesc: territoryString(d.gradeDesc ?? d.quality) });
+    }
+  }
+}
+
+function applyTerritoryState({ key, value, op }: StateUpdate) {
+  const store = useTerritory.getState();
+  if (key === 'territory.progress' || key === 'territory.level') {
+    const number = parseStateNumber(value);
+    if (number === undefined) return;
+    const delta = op === '-=' ? -number : number;
+    if (key === 'territory.level') store.setLevel(op === '=' ? number : store.level + delta);
+    else if (op === '=') store.setProgress(number);
+    else store.addProgress(delta);
+  } else if (typeof value === 'string' && op === '=') {
+    if (key === 'territory.name') store.setTerritory({ name: value });
+    if (key === 'territory.appearance') store.setTerritory({ appearance: value });
+    if (key === 'territory.passiveOutput') store.setTerritory({ passiveOutput: value });
+  }
 }
 
 export function applyTerritoryCommands(text: string): number {
-  const store = useTerritory.getState();
   let n = 0;
-  const blocks = extractUpstoreBlocks(text).join('\n');
-  let m: RegExpExecArray | null;
-
-  const objCall = (fn: string): RegExpExecArray[] => {
-    const re = new RegExp(`\\b${fn}\\s*\\(\\s*(\\{[\\s\\S]*?\\})\\s*\\)`, 'g');
-    const out: RegExpExecArray[] = []; let mm: RegExpExecArray | null;
-    while ((mm = re.exec(blocks)) !== null) out.push(mm);
-    return out;
-  };
-  const idObjCall = (fn: string): RegExpExecArray[] => {
-    const re = new RegExp(`\\b${fn}\\s*\\(\\s*"([^"]+)"\\s*(?:,\\s*(\\{[\\s\\S]*?\\}))?\\s*\\)`, 'g');
-    const out: RegExpExecArray[] = []; let mm: RegExpExecArray | null;
-    while ((mm = re.exec(blocks)) !== null) out.push(mm);
-    return out;
-  };
-  const idArgCall = (fn: string): RegExpExecArray[] => {
-    const re = new RegExp(`\\b${fn}\\s*\\(\\s*"([^"]+)"\\s*(?:,\\s*(-?\\d+))?\\s*\\)`, 'g');
-    const out: RegExpExecArray[] = []; let mm: RegExpExecArray | null;
-    while ((mm = re.exec(blocks)) !== null) out.push(mm);
-    return out;
-  };
-
+  function countChange(write: () => void) {
+    const before = useTerritory.getState();
+    write();
+    const after = useTerritory.getState();
+    if (before === after) return;
+    // 同值覆盖、超限拒绝、找不到目标均不计入演化回执。只比较被替换的游戏字段。
+    const fields = ['unlocked', 'name', 'level', 'appearance', 'passiveOutput', 'buildProgress',
+      'buildings', 'members', 'effects', 'storageItems'] as const;
+    if (fields.some(k => before[k] !== after[k] && JSON.stringify(before[k]) !== JSON.stringify(after[k]))) n++;
+  }
   try {
-    // 开辟 / 概况
-    for (const mm of objCall('unlockTerritory')) {
-      const d = parseJsonArg(mm[1]); if (!d) continue;
-      store.unlock({ name: d.name, appearance: d.appearance }); n++;
+    // 按原始次序消费不同块和同一块中的调用。跳过字符串内的右括号和伪指令。
+    const blocks = /<(upstore|state)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    const calls = /\b(\w+)\s*\(((?:[^"'()]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*)\)/g;
+    const state = (body: string) => {
+      for (const update of parseStateBlock(body)) countChange(() => applyTerritoryState(update));
+    };
+    const explicitState = /<state\b/i.test(text);
+    let end = 0;
+    for (const block of text.matchAll(blocks)) {
+      if (!explicitState) state(text.slice(end, block.index));
+      end = block.index! + block[0].length;
+      if (block[1].toLowerCase() === 'state') state(block[2]);
+      else for (const call of block[2].matchAll(calls)) {
+        const args = lenientJsonParse('[' + call[2] + ']');
+        if (Array.isArray(args)) countChange(() => applyTerritoryCall(call[1], args));
+      }
     }
-    for (const mm of objCall('setTerritory')) {
-      const d = parseJsonArg(mm[1]); if (!d) continue;
-      store.setTerritory({ name: d.name, appearance: d.appearance, level: d.level, passiveOutput: d.passiveOutput });
-      n++;
-    }
-    // 建筑
-    for (const mm of objCall('addBuilding')) {
-      const d = parseJsonArg(mm[1]); if (!d || !d.name) continue;
-      store.upsertBuilding({ name: String(d.name), level: d.level, effect: d.effect, appearance: d.appearance, description: d.description ?? d.desc });
-      n++;
-    }
-    for (const mm of objCall('upgradeBuilding')) {
-      const d = parseJsonArg(mm[1]); if (!d || !d.name || d.level == null) continue;
-      store.setBuildingLevel(String(d.name), Number(d.level)); n++;
-    }
-    for (const mm of idArgCall('deBuilding')) { store.removeBuilding(mm[1]); n++; }
-    for (const mm of idArgCall('removeBuilding')) { store.removeBuilding(mm[1]); n++; }
-    // 领地效果
-    for (const mm of objCall('addTerritoryEffect')) {
-      const d = parseJsonArg(mm[1]); if (!d || !d.name) continue;
-      store.upsertEffect({ name: String(d.name), desc: d.desc ?? d.effect ?? '', source: d.source }); n++;
-    }
-    for (const mm of idArgCall('deTerritoryEffect')) { store.removeEffect(mm[1]); n++; }
-    // 成员（关联 NPC C-id）
-    for (const mm of idObjCall('addMember')) {
-      const d = mm[2] ? parseJsonArg(mm[2]) : {};
-      store.addMember(mm[1], { role: d?.role, note: d?.note ?? d?.desc }); n++;
-    }
-    for (const mm of idArgCall('removeMember')) { store.removeMember(mm[1]); n++; }
-    // 仓库
-    for (const mm of objCall('storeItem')) {
-      const d = parseJsonArg(mm[1]); if (!d || !d.name) continue;
-      store.storeItem({
-        name: String(d.name), quantity: d.quantity ?? d.qty, category: d.category,
-        gradeDesc: d.gradeDesc ?? d.quality, effect: d.effect, desc: d.desc ?? d.description, appearance: d.appearance,
-      });
-      n++;
-    }
-    for (const mm of idArgCall('takeItem')) { store.takeItem(mm[1], mm[2] != null ? Number(mm[2]) : undefined); n++; }
-    // 去重自愈：把"用名字误当 id"的成员归位到 C-id 并合并；仓库同名物资合并（修 AI 反复生成的重复条目）
+    if (!explicitState) state(text.slice(end));
+    const store = useTerritory.getState();
     store.reconcileMembers(useNpc.getState().npcs);
     store.dedupeStorage();
-  } catch (e) { rethrowInStateTransaction(e); console.warn('[Territory] upstore 指令应用失败:', e); }
-
-  // ── <state> 短指令 ──
-  const stateText = extractStateBlocks(text).join('\n') || text;
-  const progRe = /\bterritory\.progress\s*(=|\+=|-=)\s*(-?\d+(?:\.\d+)?)/g;
-  while ((m = progRe.exec(stateText))) {
-    const v = Number(m[2]);
-    if (m[1] === '=') store.setProgress(v);
-    else store.addProgress(m[1] === '+=' ? v : -v);
-    n++;
-  }
-  const lvRe = /\bterritory\.level\s*(=|\+=|-=)\s*(\d+)/g;
-  while ((m = lvRe.exec(stateText))) {
-    const cur = useTerritory.getState().level;
-    const v = Number(m[2]);
-    store.setLevel(m[1] === '=' ? v : m[1] === '+=' ? cur + v : cur - v);
-    n++;
-  }
-  const apRe = /\bterritory\.appearance\s*=\s*"([^"]*)"/g;
-  while ((m = apRe.exec(stateText))) { store.setTerritory({ appearance: m[1] }); n++; }
-  const nmRe = /\bterritory\.name\s*=\s*"([^"]*)"/g;
-  while ((m = nmRe.exec(stateText))) { store.setTerritory({ name: m[1] }); n++; }
-  const poRe = /\bterritory\.passiveOutput\s*=\s*"([^"]*)"/g;
-  while ((m = poRe.exec(stateText))) { store.setTerritory({ passiveOutput: m[1] }); n++; }
-
+  } catch (e) { rethrowInStateTransaction(e); console.warn('[Territory] 指令应用失败:', e); }
   return n;
 }
 

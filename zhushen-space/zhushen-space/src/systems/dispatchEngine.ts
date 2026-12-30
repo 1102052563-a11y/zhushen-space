@@ -30,6 +30,7 @@ import { pushToast } from '../store/toastStore';   // P4·全局 toast：到点�
 import { powerOf, archOf, makeEquipItem, autoGearFull, type Arch } from './npcAutonomy';
 import { getCorpus, makeRng, pickFrom, hashStr, seedFrom } from './autonomyCorpus';
 import { isPetLike } from './petEvolution';
+import { territoryWorkers } from './territoryStaff';
 import type { Deed } from '../store/characterStore';
 
 /* ── 委托素材（组合式：前缀 × 词根 × 世界主题，套用轨道A 语料库的组合思路，零 token 无限变化）── */
@@ -96,6 +97,7 @@ export function dispatchCandidates(): NpcRecord[] {
 export function memberBlockReason(n: NpcRecord): string | null {
   const T = useTeam.getState();
   if (T.dispatchActive?.memberIds.includes(n.id)) return '出勤中';
+  if (territoryWorkers().has(n.id)) return '领地驻守中';
   if (n.onScene) return '在场';                                // 正文里正站在你旁边的人不能同时在外面执行委托
   const inj = T.injury[n.id];
   if (inj) return `疗伤中·${inj.turns}回合`;

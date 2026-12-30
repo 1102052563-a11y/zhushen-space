@@ -15,7 +15,8 @@ import { openGrowthPanel, useGrowthFocus } from '../systems/growthLinks';
 import { useCharacters } from '../store/characterStore';
 import { learnedMode, recipeParts } from '../systems/craftLearned';
 import { Ico, ICO_LOCK_CLOSED, ICO_LOCK_OPEN, ICO_EDIT, ICO_TRASH } from './ItemVisuals';
-import { ItemDetailModal, toStashPayload } from './ItemDetailModal';
+import { ItemDetailModal } from './ItemDetailModal';
+import { depositTerritory } from '../systems/territoryWarehouse';
 import { ItemIcon } from './itemEffects/ItemIcon';
 import { AtlasButton } from './resonance/AtlasButton';
 import { ForgeMark } from './resonance/ForgeMark';
@@ -303,10 +304,8 @@ export default function BackpackModal({
   const itemTurn            = useItems((s) => s.itemTurn);
   const restoreDeleted      = useItems((s) => s.restoreDeleted);
   const clearRecentlyDeleted = useItems((s) => s.clearRecentlyDeleted);
-  const removeItem          = useItems((s) => s.removeItem);
   const binItems            = useItems((s) => s.binItems);
   const territoryUnlocked   = useTerritory((s) => s.unlocked);
-  const storeToTerritory    = useTerritory((s) => s.storeItem);
 
   const focus = useGrowthFocus('backpack');
   const jobs = useCharacters(s => s.characters.B1?.subProfessions);
@@ -387,10 +386,8 @@ export default function BackpackModal({
   const batchDeposit = () => {
     const chosen = eligibleInBag.filter((it) => selectedIds.has(it.id));
     if (chosen.length === 0) return;
-    for (const it of chosen) {
-      storeToTerritory(toStashPayload(it));   // 携带完整快照，取出无损
-      removeItem(it.id);
-    }
+    try { depositTerritory(chosen); }
+    catch (error) { alert(error instanceof Error ? error.message : '存入失败'); return; }
     exitSelect();
   };
   /* 批量删除：勾选的物品里，跳过锁定物（保护贵重物），一次性移入「最近删除」回收站（3 回合内可恢复）*/

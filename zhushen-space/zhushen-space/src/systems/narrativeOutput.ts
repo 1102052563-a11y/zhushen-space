@@ -13,6 +13,7 @@ type FloorOwnership = (row: ChatMessage) => boolean;
 export interface NarrativeTarget {
   id: number;
   ownsPreview?: FloorOwnership;
+  landReceipt?: import('./landProposal').LandReceipt;
   /** 快照绑定原行动。pending 时玩家楼尚未排队，须同正文一起追加。 */
   replayUser?: { row: ChatMessage; pending: boolean };
 }

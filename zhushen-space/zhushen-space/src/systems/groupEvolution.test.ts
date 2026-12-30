@@ -18,7 +18,7 @@ const restore = [useSettings, useTeam, useTerritory, useMisc, useCosmos, useChar
 });
 const response = (content: string) => ({ content, api: endpoint });
 const block = (body: string) => '<upstore>\n' + body + '\n</upstore>';
-const territory = block('unlockTerritory({"name":"雪堡"})');
+const territory = JSON.stringify({ summary: '领地规划建议', form: '悬浮城', blueprints: [] });
 const team = block('establishTeam({"name":"山鹰"})');
 const cosmos = '{"entities":[{"name":"云海","status":"振兴"}],"eras":[],"digest":"云海复苏"}';
 
@@ -67,7 +67,7 @@ it('领地、冒险团和万族共用频率与手动重算规则，绑定本次�
   expect(f.ask).toHaveBeenCalledTimes(3);
   for (const [, , options] of f.ask.mock.calls) expect(options).toMatchObject({ requireContent: true, signal: f.signal });
   expect(f.ask.mock.calls[0][1][0].content).toContain('建城');
-  expect(useTerritory.getState()).toMatchObject({ unlocked: true, name: '雪堡' });
+  expect(useTerritory.getState()).toMatchObject({ unlocked: false, name: '', proposals: [{ summary: '领地规划建议', form: '悬浮城' }] });
   expect(useTeam.getState()).toMatchObject({ established: true, name: '山鹰' });
   expect(useCosmos.getState().news).toMatchObject([{ digest: '云海复苏', turn: 3 }]);
 });

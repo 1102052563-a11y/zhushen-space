@@ -1,10 +1,68 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { snapshotImages, liveEntityImageKeys, isSnapshotImageKey } from './imageSync';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { snapshotImages, liveEntityImageKeys, isSnapshotImageKey, saveTerritoryPanorama, hydrateImages, captureTurnImages } from './imageSync';
+import { useTerritory } from '../store/territoryStore';
+import * as platform from '../platform';
+import * as nativeImages from '../platform/images';
+import * as imageDb from './imageDb';
 import { allOutfitImgs, clearOutfitImgCache, hydrateOutfitImgs, outfitImageKey } from './outfitImages';
 import { useOutfits } from '../store/outfitStore';
 import { useJoy } from '../store/joyStore';
 import { useEnhance } from '../store/enhanceStore';
 import { useShop } from '../store/shopStore';
+
+describe('个人领地全景', () => {
+  const key = 'map:territory:panorama';
+  const panorama = 'data:image/webp;base64,AA';
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useTerritory.getState().clearTerritory();
+  });
+
+  it('桌面端写原生图集，保存和移除都使用旧客户端可切档的 map: 键', async () => {
+    vi.spyOn(platform, 'isDesktop').mockReturnValue(true);
+    const native = vi.spyOn(nativeImages, 'editImages').mockResolvedValue(undefined);
+    const web = vi.spyOn(imageDb, 'applyWebImages').mockResolvedValue(undefined);
+    await saveTerritoryPanorama(panorama);
+    await saveTerritoryPanorama(undefined);
+    expect(native.mock.calls).toEqual([[[[key, panorama]], []], [[], [key]]]);
+    expect(web).not.toHaveBeenCalled();
+  });
+
+  it('网页和安卓写入或移除全景须等待图库事务，不能吞掉写入失败', async () => {
+    vi.spyOn(platform, 'isDesktop').mockReturnValue(false);
+    const web = vi.spyOn(imageDb, 'applyWebImages').mockResolvedValue(undefined);
+    await saveTerritoryPanorama(panorama);
+    await saveTerritoryPanorama(undefined);
+    expect(web.mock.calls).toEqual([[{ [key]: panorama }], [{ [key]: null }]]);
+    web.mockRejectedValueOnce(Error('空间不足'));
+    await expect(saveTerritoryPanorama(panorama)).rejects.toThrow('空间不足');
+  });
+
+  it('自上传全景随档保存，改用预设底图后清理孤儿图仍保留，切到旧档不串图', async () => {
+    vi.spyOn(imageDb, 'putImg').mockResolvedValue(undefined);
+    vi.spyOn(imageDb, 'delImg').mockResolvedValue(undefined);
+    const read = vi.spyOn(imageDb, 'getAllImg').mockResolvedValue({ [key]: panorama, 'map:main:n1': '旧地图' });
+    useTerritory.setState({ unlocked: true, backdrop: 'empire' });
+    await hydrateImages();
+    expect(useTerritory.getState().panorama).toBe(panorama);
+    expect(isSnapshotImageKey(key)).toBe(true);
+    expect(snapshotImages()[key]).toBe(panorama);
+    expect(liveEntityImageKeys().has(key)).toBe(true);
+    const restore = captureTurnImages({ 'drpg-territory': '{}' }, false);
+    useTerritory.setState({ panorama: undefined });
+    await restore();
+    expect(useTerritory.getState().panorama).toBe(panorama);
+    read.mockResolvedValue({ 'map:main:n1': '旧地图' });
+    await hydrateImages();
+    expect(useTerritory.getState().panorama).toBeUndefined();
+    expect(snapshotImages()[key]).toBeUndefined();
+    useTerritory.getState().clearTerritory();
+    read.mockResolvedValue({ [key]: panorama });
+    await hydrateImages();
+    expect(useTerritory.getState().panorama).toBeUndefined();
+    expect(liveEntityImageKeys().has(key)).toBe(false);
+  });
+});
 
 // 🖼 读档丢图修复（2026-08-11）的三根柱子：快照域判定 / 衣柜图并进快照 / 全局域图防「清理孤儿图」误删。
 // 不碰 IndexedDB（node 环境没有）——只测内存缓存与纯函数口径。

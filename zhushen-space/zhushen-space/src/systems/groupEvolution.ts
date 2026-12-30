@@ -1,25 +1,24 @@
 import { generationScope, reportGenerationFailure } from './generationDiagnostics';
 import {
-  NARRATIVE_FIRST_RULE, TERRITORY_EFFECT_RULE, TERRITORY_STABILITY_RULE, TERRITORY_DEDUP_RULE,
-  TEAM_DEDUP_RULE, ERA_EVOLUTION_RULE, TERRITORY_COT_RULE, TERRITORY_WAREHOUSE_RULE, TEAM_COT_RULE, SUBPROF_EVO_PROMPT,
+  NARRATIVE_FIRST_RULE,
+  TEAM_DEDUP_RULE, ERA_EVOLUTION_RULE, TEAM_COT_RULE, SUBPROF_EVO_PROMPT,
 } from '../promptRules';
 import { useTeam, buildTeamSystemPrompt, memberCap as teamMemberCap } from '../store/adventureTeamStore';
 import { useCosmos } from '../store/cosmosStore';
-import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { getPrompt } from '../store/promptOverrideStore';
 import { resolveApiChain, resolveFeatureApiChain, resolveTreeApiChain, useSettings } from '../store/settingsStore';
-import { useTerritory, buildTerritorySystemPrompt, buildingCap } from '../store/territoryStore';
+import { useTerritory } from '../store/territoryStore';
 import { apiChatFallback } from './apiChat';
 import { apiLogFailure } from './apiLog';
 import { prepareCosmosEvolution, settleCosmosEvolution } from './cosmosEvolution';
-import { realmFromLevel } from './derivedStats';
+import { proposeForStory } from './landEvolution';
+import { landEvent } from './landContext';
 import {
   bindEvolutionWorld, completeEvolutionCommands, parseEvolutionJson, type EvolutionContext, type EvolutionGuard,
 } from './evolutionRequest';
-import { settleTerritoryEvolution, settleTeamEvolution } from './groupEvolutionSettlement';
-import { LEDGER_GUARD_HINT } from './ledgerCheck';
+import { settleTeamEvolution } from './groupEvolutionSettlement';
 import { StateTransactionError } from './stateTransaction';
 import { teamApiChain } from './teamApi';
 import { prepareSubProfEvolution, settleSubProfEvolution } from './subProfEvolution';
@@ -37,49 +36,6 @@ function onscreenNpcs(command: string) {
     .filter(npc => !npc.isDead && npc.onScene)
     .map(npc => `[${npc.id}] ${npc.name}（${npc.realm || '阶位未知'}）`).join('\n')
     || `（无在场 NPC，${command} 只能用已建档的 C-id）`;
-}
-
-function serializeTerritorySnapshot(): string {
-  const T = useTerritory.getState();
-  if (!T.unlocked) return '（领地尚未开辟。若本回合正文中主角建立/获得了据点/基地/领地，用 unlockTerritory 开辟；name 取正文中该基地的既有称呼或主角为其起的名字，正文未命名则留空 name（待玩家自定义），**不要凭空编一个通用名如“轮回乐园基地/我的领地”**。）';
-  const cap = buildingCap(T.level);
-  const npcs = useNpc.getState().npcs;
-  const lines: string[] = [
-    `名称：${T.name || '（未命名）'}`,
-    `等级：${realmFromLevel(T.level)}·Lv.${T.level}（建设进度 ${T.buildProgress}/100）`,
-    `建筑：${T.buildings.length}/${cap} 栋${T.buildings.length ? '——' + T.buildings.map((b) => `${b.name}(Lv.${b.level})`).join('、') : '（无）'}`,
-    `领地效果：${T.effects.length ? T.effects.map((e) => e.name).join('、') : '（无）'}`,
-    // 成员标出 C-id↔NPC名：AI 关联只能用 C-id；已列出的 NPC 即已是成员，勿重复 addMember
-    `成员（关联只用 C-id）：${T.members.length ? T.members.map((m) => { const nm = npcs[m.id]?.name; return `${m.id}${nm && nm !== m.id ? '·' + nm : ''}${m.role ? '(' + m.role + ')' : ''}`; }).join('、') : '（无）'}`,
-    // 仓库列出现有全名+品级：入库已有物资须照抄全名使其累加，勿换写法另建
-    `仓库（入库已有物资照抄全名）：${T.storageItems.length ? T.storageItems.map((i) => `${i.name}${i.gradeDesc ? '[' + i.gradeDesc + ']' : ''}×${i.quantity}`).slice(0, 20).join('、') : '（空）'}`,
-    `外观：${T.appearance || '（未描写）'}`,
-    `被动产出：${T.passiveOutput || '（无）'}`,
-  ];
-  return lines.join('\n');
-}
-
-function territoryPrompt(narrative: string, snapshot: string) {
-  const T = useTerritory.getState();
-  const playerName = usePlayer.getState().profile.name || '主角';
-
-  // 主角背包清单：喂给领地阶段，明确"这些在主角背包里、别 storeItem 搬进领地仓库"（防"背包一个领地一个 + 领地白板"）
-  const bag = useItems.getState().items;
-  const bagText = bag.length > 0
-    ? bag.slice(0, 80).map((it) => `${it.name}${it.gradeDesc ? '·' + it.gradeDesc : ''}`).join('、') + (bag.length > 80 ? ` …等 ${bag.length} 件` : '')
-    : '（空）';
-
-  return buildTerritorySystemPrompt(T.settings.entries)
-    .replaceAll('${story_text}', narrative)
-    .replaceAll('${territory_snapshot}', snapshot)
-    .replaceAll('${onscreen_npcs}', onscreenNpcs('addMember'))
-    .replaceAll('${player_name}', playerName)
-    + '\n\n' + NARRATIVE_FIRST_RULE + '\n' + TERRITORY_EFFECT_RULE + '\n' + TERRITORY_STABILITY_RULE + '\n' + TERRITORY_DEDUP_RULE + '\n' + TERRITORY_WAREHOUSE_RULE
-    + '\n【主角背包物品（这些是主角随身的·绝不 storeItem 进领地仓库）】\n' + bagText
-    + '\n' + getPrompt('TERRITORY_COT_RULE', TERRITORY_COT_RULE)
-    // 📒 账本三护栏（systems/ledgerCheck）：领地有仓库进出与被动产出，正是这三条的适用面。
-    //   治「产业在运转，AI 却因为正文没写成交就记 0 收入」。
-    + '\n\n' + LEDGER_GUARD_HINT;
 }
 
 function serializeTeamSnapshot(): string {
@@ -135,15 +91,6 @@ function clearLater(guard: EvolutionGuard, notify: Notify) {
 }
 
 const groups = {
-  territory: {
-    label: '领地', store: useTerritory, snapshot: serializeTerritorySnapshot,
-    chain() {
-      const state = useTerritory.getState();
-      return resolveApiChain('territory', state.territoryUseSharedApi ? sharedApi() : state.territoryApi);
-    },
-    prompt: territoryPrompt, settle: settleTerritoryEvolution,
-    instruction: '**先输出一个 <think>…</think> 思考块**，按「领地演化思维链」逐项自检（尤其：本轮没明确建立领地就绝不凭空造领地/建筑）；**随后**按【输出格式铁律】输出 <upstore> 指令块（必要时附 <state> 块），无变化输出空块。',
-  },
   team: {
     label: '冒险团', store: useTeam, snapshot: serializeTeamSnapshot,
     chain: () => teamApiChain(useTeam.getState(), useSettings.getState()),
@@ -154,6 +101,23 @@ const groups = {
 
 export function createGroupEvolution(ctx: GroupContext) {
   const { currentTurn, evolutionTurn, setCosmosPhaseLog } = ctx;
+  async function runTerritoryEvolutionPhase(narrative: string, force = false, automatic = false) {
+    const settings = useTerritory.getState().settings;
+    const turn = currentTurn();
+    if (!settings.enabled || !force && (turn % (settings.frequency || 1) || !landEvent(narrative))) return;
+    const guard = bindEvolutionWorld(evolutionTurn(turn, 'territory'));
+    if (!guard.current()) return;
+    const book = automatic ? ctx.eventBook?.(turn) : undefined;
+    if (narrative) ctx.setTerritoryPhaseLog('领地演化中…');
+    try {
+      const proposal = await proposeForStory(guard, narrative, book);
+      if (narrative && guard.current()) ctx.setTerritoryPhaseLog(proposal
+        ? '领地提案待确认 · ' + proposal.summary.slice(0, 30) : '领地本轮无新提案');
+    } catch (error) {
+      phaseFailure(guard, '领地', error, ctx.setTerritoryPhaseLog);
+    } finally { if (narrative) clearLater(guard, ctx.setTerritoryPhaseLog); }
+  }
+
   function groupPhase(key: keyof typeof groups, notify: Notify) {
     const group = groups[key];
     return async (narrative: string, force = false) => {
@@ -262,7 +226,7 @@ export function createGroupEvolution(ctx: GroupContext) {
   }
 
   return {
-    runTerritoryEvolutionPhase: groupPhase('territory', ctx.setTerritoryPhaseLog),
+    runTerritoryEvolutionPhase,
     runTeamEvolutionPhase: groupPhase('team', ctx.setTeamPhaseLog),
     runSubProfEvolutionPhase, runCosmosEvolutionPhase,
   };

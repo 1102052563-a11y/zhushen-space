@@ -1,4 +1,5 @@
 import { usePlayer } from '../store/playerStore';
+import { useTerritory } from '../store/territoryStore';
 import { useNpc } from '../store/npcStore';
 import { useItems } from '../store/itemStore';
 import { useOutfits } from '../store/outfitStore';
@@ -16,20 +17,26 @@ import { portableResourceUrl, resourceUrl } from '../platform/resourceUrl';
 import { editImages, registerImageFlush, suspendImageWrites } from '../platform/images';
 
 /* ════════════════════════════════════════════
-   图片同步：把各 store 内存里的 avatar/image（dataURL）镜像到 IndexedDB；
+   图片同步：把各 store 内存里的图片镜像到本机图库（桌面原生库或 IndexedDB）；
    启动时反向回填到 store。localStorage 不再存图（见各 store 的 partialize）。
    快照域 key（snapshotImages 全量携带 → 读档「先清后回填」、新游戏清空，见 isSnapshotImageKey）：
      player / npc:<id> / item:<itemId> / npcitem:<ownerId>:<itemId>（store 镜像）
-     + outfit:<charId>:<outfitId>（内存缓存域，见 outfitImages）
+     + map:territory:panorama（个人领地全景） / outfit:<charId>:<outfitId>（内存缓存域，见 outfitImages）
    全局配置域 key（**不进快照**·读档/新游戏一律保留）：joy-girl:<id> / enhance-boss:<id> /
      shop-sign:|shop-good:|shop-girl:|shop-smith:<id>——名册/店铺定义不随档回滚也不随新游戏清，
      图与实体同生命周期；此前被 clearAllImg 无差别清光=「人还在图没了」（2026-08-11 修）。
 ════════════════════════════════════════════ */
 
+// 已安装的桌面端按固定前缀筛选随档图片（storage/images.rs 的 snapshot）。
+// 旧地图已停用，领地仅认这一个完整键，不读取其他地图条目。
+const TERRITORY_PANORAMA = 'map:territory:panorama';
+
 /** 扫描当前所有 store 的图片字段 → key→dataURL */
 function collect(): Map<string, string> {
   const m = new Map<string, string>();
   const pf = usePlayer.getState().profile;
+  const land = useTerritory.getState();
+  if (land.unlocked && land.panorama) m.set(TERRITORY_PANORAMA, land.panorama);
   if (pf.avatar) m.set('player', portableResourceUrl(pf.avatar));
   for (const r of Object.values(useNpc.getState().npcs)) {
     if (r.avatar) m.set('npc:' + r.id, portableResourceUrl(r.avatar));
@@ -56,6 +63,17 @@ let suspended = false;
 let hydrated = false;
 let pending = Promise.resolve();
 let synced = pending;
+
+/** 等图库提交后再关闭编辑页。桌面写原生图集，网页和安卓等待 IndexedDB 事务完成。 */
+export async function saveTerritoryPanorama(value?: string): Promise<void> {
+  if (suspended) throw Error('正在切换进度，无法修改领地全景。');
+  if (isDesktop()) {
+    if (value) await imageDb.putImg(TERRITORY_PANORAMA, value);
+    else await imageDb.delImg(TERRITORY_PANORAMA);
+  } else {
+    await imageDb.applyWebImages({ [TERRITORY_PANORAMA]: value || null });
+  }
+}
 
 /** 关闭窗口或读档前立即提交尚未执行的防抖任务。仅成功时推进差异基线。 */
 export async function flushImageSync(): Promise<void> {
@@ -114,6 +132,7 @@ export async function hydrateImages(): Promise<void> {
     () => hydrated && !suspended && (timer !== null || synced !== pending));
   // 读取失败不能当成空库。让启动流程暂停，成功读回后再开始镜像。
   const all = await imageDb.getAllImg();
+  useTerritory.setState({ panorama: useTerritory.getState().unlocked ? all[TERRITORY_PANORAMA] : undefined });
   try { hydrateOutfitImgs(all); } catch (e) { logWarn('imageSync.hydrateOutfit', e); }   // 👗 穿搭参考图回填进内存缓存（存档快照吃它；面板/生图线仍按需 getImg）
   try { hydrateTrainImgs(all); } catch (e) { logWarn('imageSync.hydrateTrain', e); }   // 🔗 调教场景图回填进内存缓存（面板缩略图墙 + 存档快照都吃它）
   if (!all || Object.keys(all).length === 0) {
@@ -157,6 +176,7 @@ export async function hydrateImages(): Promise<void> {
 
 function characterImageKeys() {
   const s = new Set<string>(['player']);   // 主角恒存在
+  if (useTerritory.getState().unlocked) s.add(TERRITORY_PANORAMA);
   for (const r of Object.values(useNpc.getState().npcs)) {
     if (!r?.id) continue;
     s.add('npc:' + r.id);
@@ -184,6 +204,7 @@ export function captureTurnImages(changes: Changes, replaced: boolean) {
       if (image) images.set(key, image);
     }));
     const player = images.get('player');
+    if ('drpg-territory' in changes && useTerritory.getState().unlocked) useTerritory.setState({ panorama: images.get(TERRITORY_PANORAMA) });
     if (player && 'drpg-player-evo' in changes) usePlayer.getState().setProfile({ avatar: resourceUrl(player) });
     function bind<T extends { id: string; image?: string }>(items: T[], prefix: string) {
       return items.map(it => {
@@ -238,7 +259,7 @@ export function liveEntityImageKeys(): Set<string> {
   return s;
 }
 
-/** 存档快照域 key 判定：这些域由 snapshotImages() 全量携带——读档「先清后回填」、新游戏清空。旧版 map: 图片只保留清理兼容。
+/** 存档快照域 key 判定：这些域由 snapshotImages() 全量携带——读档「先清后回填」、新游戏清空。map: 包括领地全景和旧地图。
     非快照域（joy-girl:/enhance-boss:/shop-*:）是全局配置的图：名册/店铺定义不随档回滚、不随新游戏清，
     按域清理时一律保留（否则又回到「人还在、图没了」）。 */
 export function isSnapshotImageKey(k: string): boolean {
@@ -266,5 +287,11 @@ export async function pruneOrphanImages(): Promise<{ removed: number; freed: num
 /** 订阅各 store 变化，自动镜像图片到 IndexedDB（防抖）*/
 export function initImageSync() {
   const listeners = [usePlayer.subscribe(scheduleSync), useNpc.subscribe(scheduleSync), useItems.subscribe(scheduleSync)];
+  listeners.push(useTerritory.subscribe((now, before) => {
+    if (now.panorama === before.panorama || suspended) return;
+    // 清空领地时同步移除上一次全景，避免立即开辟时读回旧图。
+    if (!isDesktop() && !now.unlocked) syncNow();
+    else scheduleSync();
+  }));
   return () => listeners.forEach(off => off());
 }

@@ -23,6 +23,7 @@ type Anchor = {
   id: number; turn: number; input: string; displayed: string; point?: TurnPoint;
   mvu?: { pending?: string; update?: string; world?: string; teamReply?: string };
   // 每个存档只关联最新回合的重算资料，聊天楼层仅留关联编号。
+  landReceipt?: import('./landProposal').LandReceipt;
   mvuBefore?: MvuBaseline;
   opening?: ReturnType<typeof captureMvuOpening>;
 };

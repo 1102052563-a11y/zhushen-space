@@ -77,30 +77,20 @@ function ItemImageBlock({ item, onUpdate }: { item: InventoryItem; onUpdate: (pa
 /* ════════════════════════════════════════════
    物品详情浮窗
 ════════════════════════════════════════════ */
-/** 把背包物品打包成领地/账户仓库入库参数：携带**完整快照**（剥 image 防 localStorage 膨胀），
- *  取出时原样还原全字段（词缀/强化/宝石/评分/耐久…），杜绝「存进去再拿出来词缀等信息全没了」。 */
-export function toStashPayload(item: InventoryItem) {
-  const { image: _img, ...snap } = item;
-  return {
-    name: item.name, quantity: item.quantity, category: item.category,
-    gradeDesc: item.gradeDesc, effect: item.effect, desc: item.notes, appearance: item.appearance,
-    item: snap as InventoryItem,
-  };
-}
+import { depositTerritory } from '../systems/territoryWarehouse';
+export { toStashPayload } from '../systems/territoryWarehouse';
 
 export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClose: () => void }) {
   const consumeItem = useItems((s) => s.consumeItem);
-  const removeItem  = useItems((s) => s.removeItem);
   const unequipItem = useItems((s) => s.unequipItem);
   const updateItem  = useItems((s) => s.updateItem);
   const territoryUnlocked = useTerritory((s) => s.unlocked);
-  const storeToTerritory  = useTerritory((s) => s.storeItem);
   const current = () => useItems.getState().items.find(it => it.id === item.id);
   // 背包 → 领地仓库：整件存入（携带完整快照，取出无损），再从背包移除
   const depositToTerritory = () => {
     if (current() !== item || item.equipped || isLoanItem(item)) return;
-    storeToTerritory(toStashPayload(item));
-    removeItem(item.id);
+    try { depositTerritory([item]); }
+    catch (error) { alert(error instanceof Error ? error.message : '存入失败'); return; }
     onClose();
   };
 

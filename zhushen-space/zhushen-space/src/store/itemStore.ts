@@ -413,7 +413,7 @@ interface ItemState {
   itemModelsLoading: boolean;
   itemModelsError: string;
 
-  addItem: (item: Omit<InventoryItem, 'id' | 'addedAt'> & { id?: string }, source?: 'production' | 'shop', eventId?: string) => void;
+  addItem: (item: Omit<InventoryItem, 'id' | 'addedAt'> & { id?: string }, source?: 'production' | 'shop' | 'territory', eventId?: string) => void;
   normalizeGrades: () => number;   // 一次性迁移：把已存背包物品的复合品级收敛为单一档，返回收敛件数
   updateItem: (id: string, patch: Partial<InventoryItem>) => void;
   removeItem: (id: string) => void;
@@ -571,7 +571,8 @@ export const useItems = create<ItemState>()(
             if (existing) console.warn(`[Item] id ${wantId} 已被「${existing.name}」占用，新物品「${item.name}」改用新 id 防覆盖`);
           }
           // ② 同名堆叠：可堆叠类（消耗品/材料…）、未装备 → 累加数量到已有同名同品质条目，不再新建行
-          if (!wantEquipped && isStackableCat(item.category)) {
+          // 领地取回的快照必须独立还原，不能被同名材料吞掉锁定状态、词缀或其他字段。
+          if (source !== 'territory' && !wantEquipped && isStackableCat(item.category)) {
             const stack = s.items.find((it) =>
               !it.equipped && isStackableCat(it.category) &&
               // 产物不能被同名异类、锁定或隐藏的旧堆吸收，否则新拿到的物品会变类或无法使用。

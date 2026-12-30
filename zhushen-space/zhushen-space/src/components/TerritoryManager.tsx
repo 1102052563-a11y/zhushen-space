@@ -1,7 +1,18 @@
 import { useRef, useState } from 'react';
 import { useTerritory, extractTerritoryPresetFromJson, type TerritoryPresetEntry } from '../store/territoryStore';
 import ApiRoutePicker from './ApiRoutePicker';
-import Toggle from './Toggle';
+import ApiEndpointEditor from './ApiEndpointEditor';
+import { useSettings } from '../store/settingsStore';
+import { landApiChain } from '../systems/landEvolution';
+import { legacyLandPreset } from '../systems/landContext';
+import { evolutionInterval } from '../systems/evolutionSchedule';
+
+function Toggle({ checked, onChange, label }: { checked: boolean; onChange: () => void; label: string }) {
+  return <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={onChange}
+    className={'shrink-0 w-10 h-6 rounded-full border ' + (checked ? 'bg-god/30 border-god/50' : 'bg-void border-edge')}>
+    <div className="w-3 h-3 rounded-full bg-white mx-1 transition-transform" style={{ transform: checked ? 'translateX(18px)' : 'none' }} />
+  </button>;
+}
 
 /* ── 单条预设规则行（开关 + 编辑）── */
 function EntryRow({ entry }: { entry: TerritoryPresetEntry }) {
@@ -12,7 +23,7 @@ function EntryRow({ entry }: { entry: TerritoryPresetEntry }) {
   return (
     <div className={`px-3 py-2 ${!entry.enabled ? 'opacity-40' : ''}`}>
       <div className="flex items-center gap-2">
-        <Toggle checked={entry.enabled} onChange={() => toggle(entry.identifier)} />
+        <Toggle label={entry.name} checked={entry.enabled} onChange={() => toggle(entry.identifier)} />
         <span className="flex-1 text-sm text-slate-300 truncate font-mono">{entry.name}</span>
         <span className="text-[11px] font-mono text-dim/40 shrink-0">{Math.round(entry.content.length / 3.5)}t</span>
         <button onClick={() => { setOpen(!open); setContent(entry.content); }}
@@ -44,6 +55,8 @@ function SettingsSection() {
   const [msg, setMsg] = useState('');
 
   const entries = settings.entries ?? [];
+  const schedule = useSettings(s => s.phaseSched?.territory);
+  const frequency = evolutionInterval(schedule, settings.frequency);
 
   function handleImport(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -73,27 +86,23 @@ function SettingsSection() {
 
   return (
     <div className="space-y-4 max-w-2xl">
-      <div className="flex items-center justify-between gap-3 rounded-lg border border-edge bg-panel px-3 py-2.5">
-        <div>
-          <div className="text-sm text-slate-200">启用领地演化</div>
-          <div className="text-[13px] text-dim/70 mt-0.5">正文完成后维护轮回乐园个人基地：等级/建设进度 / 建筑 / 领地效果 / 成员 / 仓库</div>
-        </div>
-        <Toggle checked={settings.enabled} onChange={() => setSettings({ enabled: !settings.enabled })} />
-      </div>
-
-      <div className="rounded-lg border border-edge bg-panel px-3 py-2.5">
-        <label className="flex items-center justify-between gap-2 text-sm text-dim">
-          <span>触发频率（每 N 回合演化一次）</span>
-          <input type="number" min={1} value={settings.frequency}
-            onChange={(e) => setSettings({ frequency: Math.max(1, Number(e.target.value) || 1) })}
-            className="w-20 bg-void border border-edge rounded px-2 py-1 text-sm font-mono text-slate-200 outline-none focus:border-god text-right" />
+      <div className="rounded-lg border border-edge bg-panel px-3 py-3 text-[13px] leading-relaxed text-dim space-y-2">
+        <label className="flex items-center justify-between gap-2 text-sm text-slate-200">
+          <span>检查间隔（回合）</span>
+          <input type="number" min={1} step={1} value={settings.frequency}
+            onChange={e => setSettings({ frequency: Math.max(1, Math.floor(Number(e.target.value) || 1)) })}
+            className="w-20 bg-void border border-edge rounded px-2 py-1 text-sm text-slate-200 outline-none focus:border-god text-right" />
         </label>
+        <p>与全局调度取较长间隔。每{frequency === 1 ? '' : ' ' + frequency + ' 个'}回合在本地检查未处理的正文，涉及开辟、建设或回归时才请求 AI。</p>
+        <p>适用于常规和单机 MVU。联机和世界清算暂停自动演化。重算沿用原楼提案，不再请求。关闭后仍能主动命名或规划。</p>
+        <p className="text-amber-300">请求会向所选接口发送相关正文或要求、领地资料和角色专长、经历、在场人物与物资摘要，可能产生费用。</p>
       </div>
+      {legacyLandPreset(settings) && <p className="text-sm text-amber-300">当前保存的是旧版指令预设。领地演化现使用新版提案规则，点击「恢复默认」即可查看和编辑新版。</p>}
 
       {/* 预设：导入 / 导出 / 恢复默认 + 条目列表 */}
       <div className="rounded-lg border border-edge bg-panel">
-        <div className="flex items-center gap-2 px-3 py-2.5 border-b border-edge">
-          <div className="flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 px-3 py-2.5 border-b border-edge">
+          <div className="flex-1 min-w-[108px]">
             <div className="text-sm text-slate-200">预设规则</div>
             <div className="text-[13px] text-dim/60 mt-0.5 truncate">{settings.presetName || '（未命名）'} · {entries.length} 条</div>
           </div>
@@ -108,8 +117,8 @@ function SettingsSection() {
             ? <div className="px-3 py-8 text-center text-sm text-dim/40 font-mono">无条目，点「导入 JSON」或「恢复默认」</div>
             : entries.map((e) => <EntryRow key={e.identifier} entry={e} />)}
         </div>
-        <div className="px-3 py-2 text-[12px] text-dim/50 leading-relaxed border-t border-edge">
-          占位符运行时替换：<code className="text-god/60">{'${story_text} ${territory_snapshot} ${onscreen_npcs} ${player_name}'}</code>
+        <div className="px-3 py-2 text-[12px] text-dim/50 leading-relaxed border-t border-edge break-all">
+          仅支持 JSON 提案。可用占位符为 <code className="text-god/60">{'${story_text} ${territory_snapshot} ${player_snapshot} ${onscreen_npcs} ${player_name}'}</code>
         </div>
       </div>
     </div>
@@ -118,9 +127,34 @@ function SettingsSection() {
 
 /* ── API 设置 ── */
 function ApiSection() {
+  const shared = useTerritory(s => s.territoryUseSharedApi);
+  const setShared = useTerritory(s => s.setTerritoryUseSharedApi);
+  const api = useTerritory(s => s.territoryApi);
+  const update = useTerritory(s => s.setTerritoryApi);
+  const hasRoute = useSettings(s => !!s.apiRoutes?.territory?.length);
+  const model = useSettings(s => landApiChain({ territoryApi: api, territoryUseSharedApi: shared }, s)[0]?.modelId);
   return (
-    <div className="space-y-6 max-w-xl">
-      <ApiRoutePicker routeKey="territory" />
+    <div className="space-y-4 max-w-xl text-[13px] leading-relaxed text-dim">
+      <section className="rounded-lg border border-edge bg-panel p-3 space-y-3">
+        <h3 className="text-sm text-slate-200">领地演化、命名和蓝图共用接口</h3>
+        <p role="status" className={model ? 'text-god break-all' : 'text-amber-300'}>
+          {model ? (hasRoute ? '领地路由' : shared ? '沿用正文' : '独立接口') + ' · ' + model
+            : hasRoute ? '所选路由不可用。请启用并补全接口，或移除全部路由后重新选择。'
+              : '请配置接口地址、密钥及模型，或选择可用路由。'}
+        </p>
+        <ApiRoutePicker routeKey="territory" fallbackHint="未选择领地路由，使用下方配置。" />
+        <p>选定领地路由后，只按该列表顺序尝试。全部不可用时暂停请求。</p>
+        {!hasRoute && <>
+          <div role="group" aria-label="领地接口来源" className="grid grid-cols-2 gap-2">
+            {[true, false].map(value => <button key={String(value)} type="button" aria-pressed={shared === value}
+              onClick={() => setShared(value)}
+              className={'rounded-lg border p-2 text-sm ' + (shared === value ? 'bg-god/10 border-god/50 text-god' : 'border-edge text-dim')}>
+              {value ? '沿用正文接口' : '单独配置'}
+            </button>)}
+          </div>
+          {!shared && <ApiEndpointEditor api={api} update={update} parameterNote="只用于领地提案，与其他演化互相独立。" />}
+        </>}
+      </section>
     </div>
   );
 }
@@ -140,12 +174,12 @@ export default function TerritoryManager() {
     <div className="space-y-4 max-w-2xl">
       <div className="flex items-start justify-between gap-4 border-b border-edge pb-4">
         <div>
-          <h2 className="text-base font-bold text-slate-100">领地演化</h2>
-          <p className="text-sm text-dim mt-0.5">维护轮回乐园个人基地：等级/建设进度 / 自定义建筑 / 领地效果 / 成员 / 仓库（跨任务世界保留）</p>
+          <h2 className="text-base font-bold text-slate-100">领地自动演化</h2>
+          <p className="text-[13px] text-dim mt-1 leading-relaxed">独立生成待确认提案。名称、形态和建筑由你决定，生成时不改动 MVU 或扣除物资。</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-sm text-dim font-mono">{enabled ? '已启用' : '已停用'}</span>
-          <Toggle checked={enabled} onChange={() => setSettings({ enabled: !enabled })} />
+          <Toggle label="启用领地自动演化" checked={enabled} onChange={() => setSettings({ enabled: !enabled })} />
         </div>
       </div>
 

@@ -9,6 +9,7 @@ import { dndChoicePrompt } from './dndChoices';
 import { useFaction } from '../store/factionStore';
 import { panelSummary } from './panelHistory';
 import { useItems } from '../store/itemStore';
+import { landStoryContext } from './landContext';
 import { currentGrowthContext } from './growthContext';
 import { useMisc } from '../store/miscStore';
 import { useNpc } from '../store/npcStore';
@@ -123,6 +124,8 @@ export function storyNotices({ userText, narrateOnly, mvu, npcIds, lastNarrative
     if (gn.length) growthBlock = [{ role: 'system' as const, content:
       `<本回合成长·需入戏交代>\n（下列是玩家刚通过面板完成、已由前端确定性发放/入库的【成长或获取】事件。请在本回合正文里用一小段【自然、简短】的叙述把它们交代进剧情：技能/天赋类写主角是**如何习得/觉醒**的——顿悟、苦修有成、传承共鸣、危机中突破、名师点拨皆可；开箱、合成、强化等已经结束，只写结果带来的反应或后续，严禁重演操作、再次扣费或发奖。贴合当前情境与主角处境，让"变强/获得"有来处、有画面，与主角身份呼应。**别逐条罗列、别报数值、别喧宾夺主、勿重复发放**，几笔带过、重在把面板操作和剧情连起来。）\n${gn.join('\n')}\n</本回合成长·需入戏交代>` }];
   }
+  const land = !narrateOnly && useMp.getState().status !== 'connected' && landStoryContext(userText);
+  if (land) growthBlock.push({ role: 'system', content: land });
   const direction = currentGrowthContext(userText, useItems.getState().items);
   if (direction) growthBlock.push({ role: 'system', content: direction });
   return { langDirBlock, preludeBlock, circleBlock, diploBlock, rumorBlock, growthBlock };

@@ -186,6 +186,7 @@ export function createNarrativePublication(ctx: Publication) {
     };
     // 在自动存档排队前提交，快照和楼层通过独立编号关联，避免旧槽或跨分支误用。
     const anchor = replayAnchor.current;
+    if (anchor && anchor.id === assistantMsgId && book.landReceipt) anchor.landReceipt = book.landReceipt;
     function persistReplay() {
       if (!record || !mvuBefore || assistantMsgId == null || anchor?.id !== assistantMsgId ||
           (!anchor.opening && !anchor.point)) {
@@ -219,10 +220,12 @@ export function createNarrativePublication(ctx: Publication) {
       } : undefined,
       complete(turn, messageId) {
         // 团队演化晚于正文。只给同一个重算点补上已提交的指令，且要先于自动存档。
-        if (book.teamReply && anchor?.mvu && anchor === replayAnchor.current && anchor.id === messageId &&
-            anchor.mvu.teamReply !== book.teamReply) {
-          anchor.mvu.teamReply = book.teamReply;
-          persistReplay();
+        if (anchor && anchor === replayAnchor.current && anchor.id === messageId) {
+          const teamChanged = book.teamReply && anchor.mvu && anchor.mvu.teamReply !== book.teamReply;
+          const landChanged = book.landReceipt && anchor.landReceipt !== book.landReceipt;
+          if (teamChanged && anchor.mvu) anchor.mvu.teamReply = book.teamReply;
+          if (landChanged) anchor.landReceipt = book.landReceipt;
+          if (anchor.mvu && (teamChanged || landChanged)) persistReplay();
         }
         if (messageId != null) saves.arm(turn, messageId, displayed);
       },
@@ -303,6 +306,10 @@ export function createNarrativePublication(ctx: Publication) {
       throw error;
     }
     // 只在事务（含撤回后的待核对分支）结束后固定状态。原文不放进历史提示词或小说正文。
+    if (reroll || replay !== undefined) {
+      book.replayLand = true;
+      book.landReceipt = target.landReceipt;
+    }
     if (parsed.mvu && (reroll || replay !== undefined)) {
       book.replayTeam = true;
       book.teamReply = parsed.mvu.teamReply;

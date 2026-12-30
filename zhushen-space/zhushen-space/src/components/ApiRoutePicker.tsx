@@ -23,17 +23,19 @@ export default function ApiRoutePicker({ routeKey, className = '', independentTe
   const inRoute = route.map((id) => lib.find((e) => e.id === id)).filter(Boolean) as typeof lib;
   const available = lib.filter((e) => !route.includes(e.id));
   const team = routeKey === 'team';
+  const territory = routeKey === 'territory';
   const social = routeKey === 'npcDiary' || routeKey === 'groupChat';
   const preflight = routeKey === 'dice' || routeKey === 'nm';
-  const checkRoute = team || preflight || social;
+  const checkRoute = team || territory || preflight || social;
   const indexModel = useSettings(s => routeKey === 'nm' ? s.storyConfig?.indexModel?.trim() : undefined);
   const usable = (e: typeof lib[number]) => e.enabled && (routeKey === 'enhance' ? sharedApiReady(e) : team ? teamApiReady(e)
+    : territory ? !!e.baseUrl?.trim() && keysOf(e).length > 0 && !!e.modelId?.trim()
     : social ? socialApiReady(e)
     : preflight ? !!e.baseUrl?.trim() && keysOf(e).length > 0 && !!(indexModel || e.modelId?.trim())
     : !!e.baseUrl && !!e.apiKey);
   const reason = (e: typeof lib[number]) => !e.enabled ? '已禁用'
     : !(checkRoute ? e.baseUrl?.trim() : e.baseUrl) ? '缺接口地址'
-    : !(preflight || social ? keysOf(e).length : team ? e.apiKey?.trim() : e.apiKey) ? '缺密钥'
+    : !(preflight || social || territory ? keysOf(e).length : team ? e.apiKey?.trim() : e.apiKey) ? '缺密钥'
     : routeKey === 'nm' ? '缺索引模型' : '缺模型 ID';
   const staleIds = route.filter((id) => !lib.some((e) => e.id === id));   // 路由里指向已删除接口的 id
 

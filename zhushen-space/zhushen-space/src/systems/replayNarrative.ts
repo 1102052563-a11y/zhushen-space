@@ -52,5 +52,5 @@ export function replayNarrative(ctx: Session, data: ReturnType<typeof readRecalc
     msgId.current = inputId;
     if (!replayUser?.pending) ctx.append(row);
   }
-  ctx.publish(parsed, preset, { id: ++msgId.current, replayUser }, undefined, drops);
+  ctx.publish(parsed, preset, { id: ++msgId.current, replayUser, ...(data.landReceipt && { landReceipt: data.landReceipt }) }, undefined, drops);
 }

@@ -5,6 +5,7 @@ import { prepareAutomaticEvolution } from './automaticEvolution';
 import type { EvolutionReport } from './evolutionSchedule';
 import { applyCombatVitals } from './combatHelpers';
 import { generateDispatchReport } from './dispatchReport';
+import { commitLandReceipt } from './landEvolution';
 import { settleTeamEvolution } from './groupEvolutionSettlement';
 import { currentEvoEpoch, evoEpochStale } from './evoGuard';
 import { finishEvolution, prepareEvolution, type NarrativeState } from './narrativeSettlement';
@@ -101,6 +102,9 @@ function startSettlement(ctx: TurnContext) {
     if (book.mvu && book.replayTeam && book.teamReply && !connected) {
       settleTeamEvolution({ turn, current }, book.teamReply);
     }
+    if (book.replayLand && book.landReceipt?.turn === turn && !connected && current()) {
+      commitLandReceipt(book.landReceipt);
+    }
     ctx.refreshOwners();
     const { phases, skipped, localOnly } = planPostNarrativePhases({
       turn, narrative, assistantMsgId, book, ...auto.routing,
@@ -108,7 +112,10 @@ function startSettlement(ctx: TurnContext) {
       onCombat: () => { if (combat) runStateTransaction('战斗数值校正', () => applyCombatVitals(combat)); },
     }, auto.runners);
     for (const key of skipped) {
-      const reason = key === 'team' && book.mvu ? teamSkipReason(book, connected)
+      const reason = key === 'territory' && book.mvu
+        ? book.replayLand || book.mvu.reroll ? book.landReceipt?.proposal ? '已沿用原楼提案，未重复请求' : '重算时不追加领地提案'
+          : book.mvu.pending ? 'MVU 变量待核对，暂停规划' : connected ? '联机时暂停个人领地规划' : '未启用领地自动演化'
+        : key === 'team' && book.mvu ? teamSkipReason(book, connected)
         : key === 'cosmos' && book.mvu ? cosmosSkipReason(book, connected)
         : localOnly ? '仅重算 MVU，跳过其他演化' : book.mvuMode && !book.mvu ? '世界清算由结算面板处理，常规演化已暂停' : book.mvu
         ? book.mvu.pending ? 'MVU 变量待核对，未自动补算' : 'MVU 随正文更新，无需补充演化'

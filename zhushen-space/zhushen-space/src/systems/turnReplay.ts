@@ -1,3 +1,4 @@
+import { readLandReceipt, type LandReceipt } from './landProposal';
 import type { ChatMessage } from './chatMessage';
 import { readRollHistory } from './mvu/rerollFeedback';
 import { readRetry } from './mvu/moduleRetry';
@@ -18,6 +19,7 @@ type Recalculation = {
   narrative: string;
   mvu?: { pending?: string; update?: string; world?: string; reroll?: MvuReroll; replayRecent?: string;
     context?: MvuBaseline['context']; storyIndices?: readonly number[]; teamReply?: string };
+  landReceipt?: LandReceipt;
   drops: ReturnType<typeof rollGemDrops>;
   user?: PlayerRow;
   point?: TurnPoint;
@@ -89,6 +91,7 @@ export function stageRecalculation(turn: number, user: ChatMessage | undefined, 
   receive?: ReplayReceiver) {
   if (user?.role !== 'user') throw Error('无法匹配本回合的玩家行动。');
   readTeamReply(data.mvu?.teamReply);
+  readLandReceipt(data.landReceipt, turn);
   return stageReplay(PENDING_REVAR_KEY, JSON.stringify({ ...data, turn, user: playerRow(user) }), receive);
 }
 
@@ -123,7 +126,7 @@ export function readTeamReply(value: unknown): string | undefined {
 export function readRecalculation(value: string, before: number): Recalculation & {
   originalOpening?: ReturnType<typeof import('./saveManager').reviveMvuOpening>;
 } {
-  const { turn, user, input, narrative, drops, point, mvu } = JSON.parse(value);
+  const { turn, user, input, narrative, drops, point, mvu, landReceipt } = JSON.parse(value);
   // 旧版记录没有玩家楼，部分版本也未写回合号。
   if (turn != null || user !== undefined) checkTurn(turn, before);
   if (!narrative || typeof narrative !== 'string' || (input != null && typeof input !== 'string')) {
@@ -135,6 +138,7 @@ export function readRecalculation(value: string, before: number): Recalculation 
   if (mvu?.storyIndices !== undefined && (!Array.isArray(mvu.storyIndices) ||
     !mvu.storyIndices.every((i: number) => Number.isSafeInteger(i) && i >= 0))) throw Error('MVU 重算分组序号无效。');
   return { input: input ?? '', narrative, drops: Array.isArray(drops) ? drops : [], point,
+    ...(landReceipt !== undefined && { landReceipt: readLandReceipt(landReceipt, turn) }),
     ...(mvu && typeof mvu === 'object' ? { mvu: {
       pending: typeof mvu.pending === 'string' ? mvu.pending : undefined,
       update: typeof mvu.update === 'string' ? mvu.update : undefined,

@@ -9,6 +9,7 @@ import { useItems } from './itemStore';
 import { availableForCraft, craftRecipeOf, matchCraftRecipe, type CraftDiscovery } from '../systems/craftRecipes';
 import { inspectLearnedRecipe, learnedEffectKey, learnedIssue, ownedRecipe, recipeParts, type LearnedTarget } from '../systems/craftLearned';
 import { useCharacters } from './characterStore';
+import { territoryCraftDiscount } from '../systems/territoryStaff';
 
 /* ════════════════════════════════════════════
    合成工坊 store（drpg-craft）
@@ -271,7 +272,7 @@ export const useCraft = create<CraftState>()(
         if (issue) return { ok: false, why: issue };
         const v = validateInputs(mode, s.session.inputs, s.session.suitPieces);
         if (!v.ok) return v;
-        const cost = craftCost(s.session.inputs, s.config.costMul);
+        const cost = craftCost(s.session.inputs, s.config.costMul * (1 - territoryCraftDiscount() / 100));
         if (!Number.isSafeInteger(cost) || cost > useItems.getState().currency.乐园币) {
           return { ok: false, why: '乐园币不足，请检查手工费' };
         }

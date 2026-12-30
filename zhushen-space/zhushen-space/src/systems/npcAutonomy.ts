@@ -14,6 +14,7 @@
 import { useNpc, hasRealNpcName, type NpcRecord, type NpcAuto, type NpcOwnedItem } from '../store/npcStore';
 import { npcCombatStats } from './combatStats';
 import { isPetLike } from './petEvolution';
+import { territoryWorkers } from './territoryStaff';
 import { useCanonRoute } from '../store/canonRouteStore';   // 🛤 轨道态白夜排除出通用自治（脱轨才接管）
 import { useCharacters, type Deed, type Skill, type Talent } from '../store/characterStore';
 import { useSettings } from '../store/settingsStore';
@@ -609,8 +610,8 @@ export function runNpcAutonomy(turn: number, skipJustLeft = false): number {
   const canonTracked = (n: NpcRecord) => !!n.isCanonLocked && canonSx.enabled && canonSx.suxiao.state !== 'derailed';
   // 🛡 冒险团派遣中的成员归**派遣引擎**管，轨道A 必须让开——否则同一个 NPC 一回合被两套引擎写
   //   status/deedLog/六维（和当年「演化AI管在场 ↔ 轨道A管离场」按 onScene 分流是同一个坑）。
-  //   过滤源＝dispatchActive.memberIds 这一份唯一真相：派遣记录一旦没了，人自动回落轨道A，不会卡死。
-  const dispatched = new Set(useTeam.getState().dispatchActive?.memberIds ?? []);
+  //   领地驻守和派遣都跟随当前工作记录，结束时自动恢复自治。
+  const dispatched = new Set([...(useTeam.getState().dispatchActive?.memberIds ?? []), ...territoryWorkers()]);
   // 宠物/召唤物随主人待命、不过独立离场生活（"不自行成长"）→ 排除出轨道A 自治，交给独立的宠物演化。
   // 🧊 世界作用域：已冻结 = 主角早已离开那个任务世界，这些土著不该再每回合被织行动
   //    （此前他们会一直 tick 到被"长期未出场"清理提醒捞走为止，纯属空烧）。见 systems/worldScope.ts。

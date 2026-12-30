@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCraft, type CraftSession, type CraftSessionInput } from '../store/craftStore';
 import { useItems, splitAffixEntries } from '../store/itemStore';
 import { CRAFT_MODES, craftMode, craftCost, craftOdds, gradeName, inputTotalQty, validateInputs } from '../systems/craftEngine';
+import { useTerritory } from '../store/territoryStore';
+import { territoryCraftDiscount } from '../systems/territoryStaff';
 import { availableForCraft, craftInputOf } from '../systems/craftRecipes';
 import { inspectLearnedRecipe, learnedIssue, productOf } from '../systems/craftLearned';
 import { learnedPractice } from '../systems/craftSession';
@@ -119,7 +121,8 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
 
   const modes = CRAFT_MODES.filter((m) => config.enabledModes[m.id] !== false);
   const mode = craftMode(session.modeId);
-  const costPreview = session.inputs.length ? craftCost(session.inputs, config.costMul) : 0;
+  const landDiscount = useTerritory(territoryCraftDiscount);
+  const costPreview = session.inputs.length ? craftCost(session.inputs, config.costMul * (1 - landDiscount / 100)) : 0;
   const validation = validateInputs(mode, session.inputs, session.suitPieces);
   const disabledMode = !modes.some(m => m.id === session.modeId);
   const fallbackMode = disabledMode && session.phase === 'idle' ? modes[0]?.id : undefined;
@@ -392,7 +395,7 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
                     className="w-full py-2 rounded-lg border border-god/50 bg-god/10 text-god font-semibold text-[14px] hover:bg-god/20 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
                     {target ? '按图制作' : '合成'}{costPreview > 0 ? `（手工费 ${costPreview.toLocaleString()} 乐园币）` : ''}
                   </button>
-                  <div>{config.costMul > 0 ? '开炉即收费，撤销不退。' : '免手工费。'}确认预览后才消耗材料，失败也会消耗。耗尽装备会返还镶嵌宝石。</div>
+                  <div>{landDiscount > 0 && costPreview > 0 && `已享领地训练减免 ${landDiscount}%。`}{config.costMul > 0 ? '开炉即收费，撤销不退。' : '免手工费。'}确认预览后才消耗材料，失败也会消耗。耗尽装备会返还镶嵌宝石。</div>
                 </div>
               </div>
             </fieldset>
