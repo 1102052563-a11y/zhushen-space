@@ -89,7 +89,7 @@ function references(ctx: WorldSelectionContext, names: string[], fallback: Set<s
   return text.join('\n\n');
 }
 
-export function worldSelectionMessages(ctx: WorldSelectionContext, names: string[], details: WorldDetail[], repair = false,
+export function prepareWorldSelection(ctx: WorldSelectionContext, names: string[], details: WorldDetail[], repair = false,
   reasons?: ReadonlyMap<string, string>) {
   const tier = ctx.leisure ? '一' : ctx.tier;
   const number = TIER_CNS.findIndex(t => t === tier);
@@ -102,9 +102,11 @@ export function worldSelectionMessages(ctx: WorldSelectionContext, names: string
   const byName = new Map(details.map(d => [d.name, d]));
   const per = Math.min(5000, Math.floor(20000 / names.length));
   const fallback = new Set(names);
+  const fixedEntries = new Map<string, string>();
   const matched = names.flatMap(n => {
-    const detail = byName.get(n);
-    const block = detail && selectionScene(detail, tier, ctx.leisure, per);
+    const detail = byName.get(n) ?? { name: n, plot: '' };
+    const block = selectionScene(detail, tier, ctx.leisure, per);
+    if (block?.fixed) fixedEntries.set(n, block.cut);
     if (block?.cut) fallback.delete(n);
     return block ? [block.text] : [];
   });
@@ -113,6 +115,7 @@ export function worldSelectionMessages(ctx: WorldSelectionContext, names: string
   const user = [
     `【目标阶位】${rank}\n【主角所属乐园】${ctx.home}，主角计入该乐园。\n【模式】${mode}`,
     rules && '【世界书参考】\n' + rules,
+    fixedEntries.size && '标有【固定现场】的世界已预写切入点。按这一现场填写区域、身份、任务与期限，勿另设开场。entryPoint 照录切入参考，系统以原文为准。现场中的支线是本次游戏设定，不宣称属于原著正史。',
     matched.length && `【同名档案】覆盖 ${matched.length}/${names.length} 个世界，其余也须生成。\n` + matched.join('\n\n'),
     fallback.size && '【未提供专用切入参考】' + JSON.stringify([...fallback]) +
       '。用可信的同名设定选择一个可行动的局部场景。地点和身份符合题材，切勿借用其他卡的事件或人物。没有可靠时间线时用相对时间和当下可观察的线索。',
@@ -120,5 +123,10 @@ export function worldSelectionMessages(ctx: WorldSelectionContext, names: string
     corrections.length && '【上次未通过的原因】' + JSON.stringify(corrections) + '。按目标阶位重新校准现场和任务，不能只修改阶位标签。',
     `【指定世界清单】\n${JSON.stringify(names)}\n仅输出 ${names.length} 个对象组成的 JSON 数组。逐字核对 name、顺序和数量，逐卡填完全部字段。`,
   ].filter(Boolean).join('\n\n');
-  return [{ role: 'system', content: WORLD_GEN_PROMPT }, { role: 'user', content: user }];
+  const messages = [{ role: 'system', content: WORLD_GEN_PROMPT }, { role: 'user', content: user }];
+  return { messages, fixedEntries };
+}
+
+export function worldSelectionMessages(...args: Parameters<typeof prepareWorldSelection>) {
+  return prepareWorldSelection(...args).messages;
 }

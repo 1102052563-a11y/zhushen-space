@@ -234,9 +234,15 @@ async function scenario(browser, mode) {
         await generate.click();
         await title('我的英雄学院').waitFor();
         assert.deepEqual(calls.map(c => c.names), [['我的英雄学院', '抗日战争']]);
-        assert.doesNotMatch(calls[0].input, /【同名档案】/);
+        // 无详情分片也能用随客户端发布的固定现场。其余世界仍须明确档案缺失。
+        const fixed = require('../src/data/fixedWorldEntries.json')['抗日战争']['一'];
+        assert.match(calls[0].input, /【同名档案】覆盖 1\/2 个世界/);
+        assert.ok(calls[0].input.includes('◆ 抗日战争\n【固定现场】\n切入参考\n' + fixed));
+        assert.ok(calls[0].input.includes('【未提供专用切入参考】["我的英雄学院"]'));
+        assert.doesNotMatch(calls[0].input, /◆ 我的英雄学院/);
         await button(/查看第 2 个世界 抗日战争/).click();
         await title('抗日战争').waitFor();
+        assert.ok((await page.locator('.atlas-reader').innerText()).includes(fixed));
       } else if (mode === 'leisure') {
         await button(/^🌴 休闲世界/).click();
         assert.equal(await page.getByLabel('第 1 个世界编号', { exact: true }).count(), 0);

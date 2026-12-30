@@ -4,7 +4,7 @@ import { lenientJsonParse } from './stateParser';
 import { TIER_CNS, WORLD_PICK_COUNT } from './worldLib';
 
 type Row = Record<string, unknown>;
-type SelectionMode = { tier: string; leisure: boolean; home: string };
+type SelectionMode = { tier: string; leisure: boolean; home: string; fixedEntries?: ReadonlyMap<string, string> };
 
 function valueText(value: unknown): string {
   if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
@@ -118,7 +118,9 @@ export function readWorldCards(raw: string, names: string[], mode: SelectionMode
     const tier = field(row, 'tier', '阶位', '目标阶位');
     const declared = taskTier(tier);
     const dangerLevel = field(row, 'dangerLevel', '难度预估', '难度', 'difficulty');
-    const entryPoint = field(row, ...entryKeys);
+    // 使用这批请求选定的文本。补卡、漏填或模型改写均不会改变预写现场。
+    const fixed = mode.fixedEntries?.get(name);
+    const entryPoint = fixed ?? field(row, ...entryKeys);
     const reason = target && declared && target !== declared ? '目标' + target + '，返回' + declared
       : entryKeys.some(k => Object.hasOwn(row, k)) && placeholderEntry(entryPoint) ? '切入点仍是占位内容'
       : /(?:切入点|开局|方案|选项|路线)[一1A][：:][\s\S]*(?:切入点|开局|方案|选项|路线)[二2B][：:]/.test(entryPoint) ? '只能保留一个开场'
@@ -146,7 +148,7 @@ export function readWorldCards(raw: string, names: string[], mode: SelectionMode
       identity: field(row, 'identity', '身份', '主角身份', '主角初始身份'),
       entryComment: '', entryContent: '', entryKeys: [],
     };
-    if (!card.desc && !card.mainMission && !card.entryPoint) continue;
+    if (!card.desc && !card.mainMission && (fixed || !card.entryPoint)) continue;
     keepBestCard(cards, card);
   }
   for (const [name, reason] of rejected) if (!cards.has(name)) onRejected?.(name, reason);

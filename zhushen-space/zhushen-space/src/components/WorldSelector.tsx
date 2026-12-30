@@ -5,7 +5,7 @@ import { useState, useRef, useEffect, useMemo } from 'react';
 import { useWorldRequests, type WorldRequest } from '../systems/worldRequests';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback, currentApiSignal } from '../systems/apiChat';
-import { normalizeSelectionTier, worldSelectionMessages } from '../systems/worldSelectionPrompt';
+import { normalizeSelectionTier, prepareWorldSelection } from '../systems/worldSelectionPrompt';
 import { generateSelection, keepBestCard, readWorldCards, selectionStatus } from '../systems/worldSelectionReply';
 import { usePlayer } from '../store/playerStore';   // 读取主角所属乐园（homeParadise），生成世界时按主角真实乐园视角
 import { findJoyBook, quickInsertTitles } from '../systems/joyWorldBook';   // 通用：按书名(姿势/BDSM)定位 + 取条目标题，复用于正文世界书
@@ -190,7 +190,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
         const details = await fetchWorldDetailsFor(batch).catch(() => []);
         if (!active()) return [];
         const scope = generationScope();
-        const messages = worldSelectionMessages(ctx, batch, details, repair, rejected);
+        const { messages, fixedEntries } = prepareWorldSelection(ctx, batch, details, repair, rejected);
         const { content } = scope.watch(await apiChatFallback(chain, messages, {
           promptTask: 'worldSelection', firstByteTimeoutMs: 290000, timeoutMs: 180000,
           requireContent: true, signal: live.signal,
@@ -204,7 +204,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
         if (!active()) return [];
         replies.push(content);
         onRawResponse(replies.join('\n\n────────\n\n'));
-        const cards = readWorldCards(content, batch, ctx, (name, reason) => rejected.set(name, reason));
+        const cards = readWorldCards(content, batch, { ...ctx, fixedEntries }, (name, reason) => rejected.set(name, reason));
         for (const card of cards) rejected.delete(card.name);
         const { pending } = selectionStatus(batch, cards);
         // 部分可用时由列表逐名展示缺项。整批失败的弹窗会挡住卡片操作，不能把仍有缺项的回复记成已修复。

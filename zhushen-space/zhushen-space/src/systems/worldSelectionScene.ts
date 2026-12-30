@@ -1,7 +1,11 @@
+import fixedEntries from '../data/fixedWorldEntries.json';
 import type { WorldDetail } from './worldDetail';
 import { parseWorldDoc } from './worldDetailInject';
 import { selectionCut } from './worldSelectionCut';
 import { leisureCut, isLeisureTemplate } from './worldSelectionLeisure';
+
+// 随选卡模块发布，离线更新无需重新下载旧的世界详情分片。
+const openings: Readonly<Record<string, Readonly<Record<string, string>>>> = fixedEntries;
 
 // 只有原档仍含已核对的错句时才替换。新资料和玩家另写的场景继续走通用分段。
 const corrections = new Map<string, [string, string]>([
@@ -53,8 +57,12 @@ export function selectionScene(detail: WorldDetail, tier: string, leisure: boole
   const otherMode = leisure ? /^[ \t]*\*\*[一二三四五六七八九]阶/m.test(raw) : /^>.*休闲(?:世界|[／/]|向)/m.test(raw);
   const scene = otherMode ? '' : correction && raw.includes(correction[0]) ? correction[1]
     : leisure ? leisureCut(raw) : selectionCut(raw, tier);
+  // 保留玩家修订和有效的同阶原档。只有缺少可靠切入段时才补入预写现场。
+  const key = leisure ? '休闲' : tier;
+  const fixed = !scene && (leisure || /^[一二三四五六七八九]$/.test(key)) && openings[detail.name]?.[key];
+  if (fixed) return { cut: fixed, fixed: true, text: '◆ ' + detail.name + '\n【固定现场】\n切入参考\n' + fixed };
   const cut = scene.slice(0, Math.floor(size * 0.45));
   const info = leisure && isLeisureTemplate(raw) && !cut ? '' : background(plot, leisure, size - cut.length);
   if (!info && !cut) return;
-  return { cut, text: '◆ ' + detail.name + '\n' + info + (cut ? '\n切入参考\n' + cut : '') };
+  return { cut, fixed: false, text: '◆ ' + detail.name + '\n' + info + (cut ? '\n切入参考\n' + cut : '') };
 }
