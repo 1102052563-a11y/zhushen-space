@@ -983,6 +983,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
                 backgroundBusy={choicesRunning || Object.values(phaseBusy).some(Boolean) || Object.values(phaseRunning).some(Boolean) ||
                   Object.keys(floorProg).length > 0 || storyImgBusyId != null || storyPromptBusy}
                 canUndo={canUndo} savingPoint={saves.savingPoint}
+                canRegenerateOpening={mvuMode && !unfinished && turnCountRef.current === 1 && canUndoMvu && !!anchor?.opening}
                 stopGeneration={stopGeneration} stopAllPhases={stopAllPhases} setConfirmAction={setConfirmAction}
                 regenerateTurn={regenerateTurn} rollbackTurn={rollbackTurn} openPanel={openPanel} messagesRef={messagesRef} />
             )}

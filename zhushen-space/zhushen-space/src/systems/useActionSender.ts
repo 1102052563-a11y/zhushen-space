@@ -95,6 +95,16 @@ export function useActionSender(session: Session) {
       const current = () => active() && sameRoomTurn(room);
       try {
         if (sendOpts.replay) await ensureBuiltins();
+        // 开局快照恢复到创角完成、首楼尚未写入的时刻。沿用创角原文和楼号，跳过普通行动的正则与掷骰。
+        if (sendOpts.replay && !messagesRef.current.length && state.turnCountRef.current === 0) {
+          if (!current() || msgId.current !== 0 || !isMvuMode() || !textArg ||
+              sendOpts.replay.images?.length || sendOpts.replay.decision) return;
+          msgId.current = 1;
+          flushSync(() => setMessages([{ id: 1, role: 'user', content: textArg }]));
+          sendOpts.replay.submitted();
+          await callApi(textArg, [], { anchorId: 1 });
+          return;
+        }
         if (current()) await sendAction(text, input && { ...input, draft }, startedAt, sendOpts, current);
       } catch (error) {
         stopAutoAdvance();

@@ -71,8 +71,8 @@ export function useTurnSaves(options: TurnSaveOptions) {
     setGenError: error => current.current.setGenError(error),
     flushChat: flushChatWrites,
     saveAuto: autoSaveSlot,
-    saveUndo: rows => saveTurnPoint(rows, turnCountRef.current),
-    checkUndo: undoPointHasChat,
+    saveUndo: (rows, previous) => saveTurnPoint(rows, turnCountRef.current, previous ?? null),
+    checkUndo: (rows, identify) => undoPointHasChat(rows, identify, turnCountRef.current),
   }));
 
   useEffect(() => {

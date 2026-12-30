@@ -418,14 +418,15 @@ export function createProgressActions(ctx: Session) {
     const current = (phase?: 'suspended') => (phase === 'suspended' || live()) && sameTarget();
     const turn = turnCountRef.current;
     const expected = saves.manualPoint.current;
-    const opening = mode === 'mvu' && turn === 1 && replayAnchor.current?.id === rollId
+    const opening = turn === 1 && (mode === 'regen' || (mode === 'mvu' && replayAnchor.current?.id === rollId))
       ? replayAnchor.current?.opening : undefined;
     const matchesOpening = (phase?: 'suspended') => {
       if (!opening || !current(phase) || !isMvuMode() || turns.snapshot().unfinished ||
           replayAnchor.current?.opening !== opening || turnCountRef.current !== 1) return false;
       const [user, reply, extra] = messagesRef.current;
       return !extra && user?.role === 'user' && user.id === 1 && (user.raw ?? user.content) === opening.input &&
-        reply?.role === 'assistant' && reply.id === rollId && reply.content === replayAnchor.current.displayed;
+        (mode !== 'regen' || (!user.inputImages?.length && !user.dice?.length && user.diceBlock === undefined)) &&
+        reply?.role === 'assistant' && reply.id === replayAnchor.current.id && reply.content === replayAnchor.current.displayed;
     };
     const original = saves.turnPoint.current ?? (replayAnchor.current?.turn === turn ? replayAnchor.current.point : undefined);
     const replay = mode === 'rollback' ? undefined : ctx.replay;
@@ -519,7 +520,8 @@ export function createProgressActions(ctx: Session) {
           }
         };
         const restored = opening ? await opening.restore(matchesOpening, onRestored, replay?.install)
-          : await loadSlot(UNDO_ID, onRestored, { turn, point, current, ...(mode === 'mvu' && { keepContacts: true, replayProfiles }) }, replay?.install);
+          : await loadSlot(UNDO_ID, onRestored, { turn, point, current, ...(mode === 'rollback' && { stepBack: true }),
+            ...(mode === 'mvu' && { keepContacts: true, replayProfiles }) }, replay?.install);
         if (!restored) throw new Error('没有可用的回退点。');
       } catch (error) {
         clearReplay();

@@ -169,7 +169,7 @@ it('解码失败撤下视频，手动重试恢复到原时间，换树不清除�
 
 it('继续游戏排除回退点、滚动档和无效元数据，允许正式自动档', () => {
   const slot = (id: string, updatedAt: number) => ({ id, updatedAt }) as SlotMeta;
-  const hidden = [slot('undo-point', 100), slot('autosnap_100000', 82), slot('', 95), slot('broken', NaN)];
+  const hidden = [slot('undo-point', 100), slot('undo-with-previous', 101), slot('autosnap_100000', 82), slot('', 95), slot('broken', NaN)];
   expect(mostRecent(hidden)).toBeUndefined();
   expect(mostRecent([...hidden, slot('slot_2', 8), slot('autosave', 20), slot('slot_1', 2)])?.id).toBe('autosave');
   expect(mostRecent([slot('slot_2', 21), slot('autosave', 20)])?.id).toBe('slot_2');

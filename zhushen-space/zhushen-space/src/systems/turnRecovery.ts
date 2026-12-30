@@ -5,10 +5,17 @@ import { clearResumeFlag, getResumeFlag, stageReplay, PENDING_ROLLBACK_KEY } fro
 
 // 仅作为回退点的元数据保存，恢复时不写进实时游戏状态。编号区分相同输入和回合号的不同分支。
 export const TURN_POINT_KEY = '__turnPointV1';
-export interface TurnPoint { id: string; before: number }
+export interface TurnPoint {
+  id: string;
+  before: number;
+  /** 仅手动操作使用。旧版已消费的回退槽仍在原位，提交前需再次核对。 */
+  recoveredFrom?: string;
+}
 export interface ManualUndo {
   turn: number;
   point?: TurnPoint | null;
+  /** 只在主动回退时接回前一轮的回退点。重放仍要复用当前点。 */
+  stepBack?: boolean;
   keepContacts?: boolean;
   replayProfiles?: import('./mvu/replayProfiles').ReplayProfiles;
   /** 仅持久化已挂起的本次恢复可传入 suspended，回合及楼层身份仍须一致。 */

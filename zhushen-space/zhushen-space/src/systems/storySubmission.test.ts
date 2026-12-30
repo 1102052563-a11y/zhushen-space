@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { useDice } from '../store/diceStore';
+import { useVariableMode } from '../store/variableMode';
 import type { ChatMessage } from './chatMessage';
 import { getResumeFlag, PENDING_REGEN_KEY } from './resumeFlag';
 import { classifyStoryAI } from './storyIntentAI';
@@ -20,11 +21,12 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.mocked(classifyStoryAI).mockReset();
   useDice.setState(defaults, true);
+  useVariableMode.getState().setMode('standard');
   localStorage.clear();
   sessionStorage.clear();
 });
 
-function session() {
+function session(opening = false) {
   defaults.setSettings({ enabled: true, autoMode: true, tabletop: false, mode: 'd20', judgeMode: 'ai', diceReview: false });
   vi.mocked(classifyStoryAI).mockResolvedValue([{
     action: '撬锁', kind: 'check', attr: 'agi', skill: '开锁', difficulty: '极难',
@@ -32,23 +34,41 @@ function session() {
   }]);
   vi.spyOn(Math, 'random').mockReturnValue(0.01);
   const history: ChatMessage[] = [{ id: 1, role: 'assistant', content: '守卫在走廊，锁孔狭窄。' }];
-  const messagesRef = { current: history };
+  const messagesRef = { current: opening ? [] : history };
+  const msgId = { current: opening ? 0 : 1 };
   const callApi = vi.fn(async (_text: string) => '正文');
   const error = vi.fn();
   const save = vi.fn(async (current: () => boolean) => current());
   const sender = createTestSender({
-    messagesRef, msgId: { current: 1 }, setGenError: error, turns: new TurnManager(), callApi,
-    state: { lastUserInputRef: { current: '' }, capturePublication: () => () => true },
+    messagesRef, msgId, setGenError: error, turns: new TurnManager(), callApi,
+    state: { turnCountRef: { current: opening ? 0 : 1 }, lastUserInputRef: { current: '' }, capturePublication: () => () => true },
     conversation: {
       hydrated: { current: true }, pageRef: {}, turn: {},
-      setMessages: (fn: (rows: ChatMessage[]) => ChatMessage[]) => { messagesRef.current = fn(messagesRef.current); },
+      setMessages: (next: ChatMessage[] | ((rows: ChatMessage[]) => ChatMessage[])) => {
+        messagesRef.current = typeof next === 'function' ? next(messagesRef.current) : next;
+      },
     },
     saves: { beforeChange: async () => true, beforeTurn: save },
     pending: () => false, stopAutoAdvance: vi.fn(), reviews: createTurnReviews(vi.fn()),
     views: { renderInput: (s: string) => ({ userDisplayText: '【' + s + '】', userPromptText: '行动 ' + s }) },
   } as unknown as Parameters<typeof createTestSender>[0]);
-  return { sender, save, messagesRef, history, callApi, error };
+  return { sender, save, messagesRef, msgId, history, callApi, error };
 }
+
+it('回退后重新生成开局使用创角原文与首楼锚点，不套行动正则或重新掷骰', async () => {
+  useVariableMode.getState().setMode('mvu');
+  const { sender, save, messagesRef, msgId, callApi, error } = session(true);
+  const submitted = vi.fn();
+  const input = ' 自定义开局\n抵达山顶。\n';
+  await sender.sendMessage(input, { replay: { submitted } });
+  expect(error).not.toHaveBeenCalled();
+  expect(submitted).toHaveBeenCalledOnce();
+  expect(msgId.current).toBe(1);
+  expect(messagesRef.current).toEqual([{ id: 1, role: 'user', content: input }]);
+  expect(callApi).toHaveBeenCalledExactlyOnceWith(input, [], { anchorId: 1 });
+  expect(classifyStoryAI).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
 
 it('发送、重生与换方法走完整的提交路径，重生不再请求分类或增加历史', async () => {
   const { sender, messagesRef, history, callApi, error } = session();

@@ -10,8 +10,8 @@ import { TurnManager } from '../turnManager';
 import type { ChatMessage } from '../chatMessage';
 import type { TurnConfirmation } from '../turnTarget';
 import { extractDndChoices } from '../dndChoices';
-import { readRecalculation } from '../turnReplay';
-import { getResumeFlag, PENDING_REVAR_KEY } from '../resumeFlag';
+import { readRecalculation, readRegeneration } from '../turnReplay';
+import { getResumeFlag, PENDING_REGEN_KEY, PENDING_REVAR_KEY } from '../resumeFlag';
 import { buildMvuSnapshot } from './snapshot';
 import { failedRoll, publishedRoll, readRollHistory, rerollFeedback } from './rerollFeedback';
 import { issue } from './settlementGroups';
@@ -79,7 +79,7 @@ function setup(opening?: 'same' | 'edited', selected?: string) {
     actions.reRollMvu(6, index, 'repair');
     return show.mock.calls[0]?.[0];
   };
-  return { state, turns, row, send, restore, error, confirm, restoreOpening, protect, again, repair };
+  return { state, turns, row, send, restore, error, confirm, restoreOpening, protect, again, repair, actions };
 }
 
 const weatherOp = { op: 'replace', path: '/世界/天气', value: '晴' };
@@ -288,6 +288,17 @@ it.each(['网络', '坏代码', '换回合', '停止', '编辑'] as const)('重 
   const failure = useMvuRollFailure.getState().failure;
   if (reason === '坏代码') expect(failure?.code).toBe('<UpdateVariable>半截');
   if (reason === '网络') expect(failure?.reason).not.toContain(ep.apiKey);
+});
+
+it.each(['same', 'edited'] as const)('回退到首轮后重新生成只接受原开局对应的快照 · %s', async opening => {
+  const { actions, send, restore, restoreOpening } = setup(opening);
+  await actions.regenerateTurn();
+  expect(send).not.toHaveBeenCalled();
+  expect(restore).not.toHaveBeenCalled();
+  expect(restoreOpening).toHaveBeenCalledTimes(opening === 'same' ? 1 : 0);
+  const pending = getResumeFlag(PENDING_REGEN_KEY);
+  if (opening === 'same') expect(readRegeneration(pending!, 0)).toMatchObject({ input: '登山' });
+  else expect(pending).toBeNull();
 });
 
 it('开局重 Roll 只使用本局快照，重放不带普通回退点和整份存档', async () => {

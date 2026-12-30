@@ -16,7 +16,7 @@ interface TurnSaveServices {
   isSettling: () => boolean;
   flushChat: () => Promise<void>;
   saveAuto: (rows: ChatMessage[], options: { snapshotId?: string; embedUndo: boolean }) => Promise<AutoSaveAttempt>;
-  saveUndo: (rows: ChatMessage[]) => Promise<TurnPoint | void>;
+  saveUndo: (rows: ChatMessage[], previous?: TurnPoint) => Promise<TurnPoint | void>;
   checkUndo: (rows: ChatMessage[], identify: (point: TurnPoint | null) => void) => Promise<boolean>;
   setFailedSaveTurn: (turn?: number) => void;
   setCanUndo: (canUndo: boolean) => void;
@@ -244,7 +244,8 @@ export function createTurnSaves(services: TurnSaveServices) {
     savingPoint = true;
     try {
       services.setSavingPoint(true);
-      const point = await services.saveUndo(rows);
+      const previous = turnPoint.current ?? manualPoint.current;
+      const point = previous?.before === turn - 1 ? await services.saveUndo(rows, previous) : await services.saveUndo(rows);
       if (capture !== revision) return false;
       if (turn !== turnCountRef.current || lastId !== messagesRef.current.at(-1)?.id || services.isSettling()) {
         setUndo();

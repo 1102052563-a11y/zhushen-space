@@ -3,6 +3,12 @@ export type AutoSaveAttempt = { saved: boolean; snapshot: boolean; snapshotId: s
 export type AutoSaveJob = { turn: number; messageId: number; snapshotId: string; failed?: boolean };
 
 export const AUTOSNAP_PREFIX = 'autosnap_';
+export const UNDO_PAIR_ID = 'undo-with-previous';
+
+// 开局「继续」和存档列表共用过滤条件，不能直接读入内部回退记录。
+export function ordinarySave(id: string) {
+  return typeof id === 'string' && !!id.trim() && id !== 'undo-point' && id !== UNDO_PAIR_ID && !id.startsWith(AUTOSNAP_PREFIX);
+}
 let lastSnapshotTime = 0;
 
 // 写入前就确定滚动槽编号。两个槽分开提交，中途刷新时重试要覆盖原槽。

@@ -22,7 +22,7 @@ import { clearMissingStory, migrateOldStory } from './oldStory';
 import { isRecord, portableSlot, stripKeys } from './portableSecrets';
 import { PENDING_STARTED_KEY, setResumeFlag } from './resumeFlag';
 import { checkManualUndo, checkTurnRollback, markTurnPoint, newTurnPoint, readTurnPoint, TURN_POINT_KEY, type ManualUndo, type TurnPoint, type TurnRollback } from './turnRecovery';
-import { AUTOSNAP_PREFIX } from './turnAutoSave';
+import { AUTOSNAP_PREFIX, ordinarySave, UNDO_PAIR_ID } from './turnAutoSave';
 import {
   decompressMaybe, compressWithMark, isCompressed, flushPersistWrites,
   persistWritesSuspended, suspendPersistWrites, resumePersistWrites,
@@ -374,13 +374,28 @@ export function saveSlot(id: string | null, name: string, messages: any[], inclu
 }
 
 /** 只有本次发送成功创建的回退点可以自动恢复。手动导入或从其他分支带来的旧槽没有本次编号。 */
-export async function saveTurnPoint(rows: ChatMessage[], before: number) {
+export async function saveTurnPoint(rows: ChatMessage[], before: number, previous?: TurnPoint | null) {
   const expected = await liveChatVersion(rows);
   const slot = await buildSlot(UNDO_ID, '↩ 回退点', rows, false, !!expected, false);
-  // 常规回退槽没有更早一轮的回退点，不能用旧变量基线重算。首轮自带开局状态，单独保留。
+  // 正文回退不恢复旧变量重算任务。首轮自带开局状态，单独保留。
   if (before !== 1) delete slot.data.stores[MVU_REPLAY_KEY];
   const point = newTurnPoint(before);
   markTurnPoint(slot.data.stores, point);
+  // 普通档能在读档事务中同时接回内嵌的回退点。只留一个这样的本机副本，
+  // 不依赖自动存档间隔，不递归嵌套，也不让长档从 SQLite 传回前端。
+  if (previous?.before === before - 1) {
+    let parent: TurnPoint | null | undefined;
+    const valid = await matchesUndoSlot(rows, found => { parent = found; });
+    if (valid && parent && parent.before === previous.before && previous.id === parent.id) {
+      const paired = { ...slot, id: UNDO_PAIR_ID, data: { ...slot.data } };
+      if (!expected) {
+        const up = (await localSlot(UNDO_ID))?.data;
+        if (!up || readTurnPoint(up.stores)?.id !== parent.id) throw Error('保存期间回退点已变化。');
+        paired.data.undo = { stores: up.stores, messages: up.messages };
+      }
+      await putLocalSlot(paired, expected, true);
+    }
+  }
   await putLocalSlot(slot, expected, false);
   return point;
 }
@@ -493,7 +508,16 @@ export async function hasUndoPoint(): Promise<boolean> {
   return (await saveDb.keys()).includes(UNDO_ID);
 }
 // 传入当前对话时，还须确认它比发送前快照恰好多一轮。只读校验，回退后的重算仍能使用原槽。
-export async function undoPointHasChat(messages?: ChatMessage[], identify?: (point: TurnPoint | null) => void): Promise<boolean> {
+export async function undoPointHasChat(messages?: ChatMessage[], identify?: (point: TurnPoint | null) => void, turn?: number): Promise<boolean> {
+  if (await matchesUndoSlot(messages, identify)) return true;
+  if (messages?.at(-1)?.role !== 'assistant' || !turn || turn < 2 || !identify) return false;
+  const recovered = await previousAutoPoint(messages, turn);
+  if (!recovered) return false;
+  identify(recovered.point);
+  return true;
+}
+
+async function matchesUndoSlot(messages?: ChatMessage[], identify?: (point: TurnPoint | null) => void): Promise<boolean> {
   if (isDesktop()) {
     if (!messages) return sqlite<boolean>({ op: 'slotHasChat', id: UNDO_ID });
     // 当前展示的可能只是任意一页。先落盘，再让 SQLite 按当前版本核对整局。
@@ -533,7 +557,7 @@ export async function undoPointHasChat(messages?: ChatMessage[], identify?: (poi
 
 export async function listSlots(): Promise<SlotMeta[]> {
   // 旧版额外保存的完整进度与手动档一样，允许读档、导出和删除。
-  return listMatching(id => id !== UNDO_ID && !id.startsWith(AUTOSNAP_PREFIX));
+  return listMatching(ordinarySave);
 }
 
 async function listMatching(accept: (id: string) => boolean) {
@@ -595,6 +619,34 @@ function restoredUndo(slot: SaveSlot): SaveSlot | undefined {
   }
 }
 
+// 旧版回退后活动槽与现有对话完全相同。只读查找同一楼的发送前记录，
+// 不加载备份的回合结束状态，也不按时间或楼数猜测。分支有歧义时保留现场。
+async function previousAutoPoint(messages: ChatMessage[], turn: number) {
+  const slots = await listMatching(id => id === AUTOSAVE_ID || id.startsWith(AUTOSNAP_PREFIX));
+  const candidates = slots.filter(meta => meta.preview?.turn === turn && meta.tipMsgId === messages.at(-1)?.id);
+  if (!candidates.length || messages.at(-1)?.role !== 'assistant') return;
+  const consumed = await localSlot(UNDO_ID);
+  const marker = consumed && readTurnPoint(consumed.data.stores);
+  if (!consumed || !marker || marker.before !== turn) return;
+  const rows = await chatForExport(messages);
+  const same = (other: ChatMessage[]) => other?.length === rows.length && matchesHistory(rows, other) &&
+    rows.every((row, i) => row.raw === other[i].raw && row.mvu?.replayId === other[i].mvu?.replayId);
+  if (!same(consumed.data.messages)) return;
+  let found: { point: TurnPoint; slot: SaveSlot } | undefined;
+  for (const meta of candidates) {
+    const saved = await localSlot(meta.id);
+    if (!saved?.data.undo || saved.data.stores[PLUGIN_CHAT_KEY] !== consumed.data.stores[PLUGIN_CHAT_KEY] ||
+        !same(saved.data.messages) || !matchesHistory(rows, saved.data.undo.messages, true)) continue;
+    const prior = readTurnPoint(saved.data.undo.stores);
+    if (!prior || prior.before !== turn - 1) continue;
+    if (found && found.point.id !== prior.id) return;
+    const point = { id: prior.id, before: prior.before, recoveredFrom: marker.id };
+    checkManualUndo({ turn, point }, saved.data.undo.stores, null);
+    found = { point, slot: { ...saved, id: UNDO_ID, name: '↩ 回退点', data: saved.data.undo } };
+  }
+  return found;
+}
+
 interface SlotHead {
   stores: Record<string, string>;
   token: string;
@@ -603,7 +655,7 @@ interface UndoHead extends SlotHead {
   hasChat: boolean;
   legacy: boolean;
 }
-type RestoreSource = { slot: SaveSlot; head?: never; history?: RestoredHistory } | { slot?: never; head: SlotHead; expected?: string };
+type RestoreSource = { slot: SaveSlot; head?: never; history?: RestoredHistory } | { slot?: never; head: SlotHead; expected?: string; paired?: boolean };
 
 async function readRestoreSource(id: string): Promise<RestoreSource | undefined> {
   if (isDesktop()) {
@@ -635,8 +687,25 @@ export type InstallTurn = (rows: ChatMessage[]) => void;
 export async function loadSlot(id: string, onRestored?: () => void, check?: TurnRollback | ManualUndo,
   install?: InstallTurn): Promise<boolean> {
   if (persistWritesSuspended()) throw new Error('进度正在切换，请等待重新载入。');
+  if (id === UNDO_ID && check && 'turn' in check && check.point?.recoveredFrom) {
+    const saved = await previousAutoPoint(await currentChatRows(), check.turn);
+    if (!saved || saved.point.recoveredFrom !== check.point.recoveredFrom || saved.point.id !== check.point.id)
+      throw Error('回退后的原回合备份已变化，已取消操作。');
+    return restoreSource(id, { slot: saved.slot }, onRestored, check, install);
+  }
   const source = await readRestoreSource(id);
   if (!source) return false;
+  if (id === UNDO_ID && check && 'turn' in check && check.stepBack && check.point) {
+    const original = readTurnPoint(source.head?.stores ?? source.slot!.data.stores);
+    if (original?.id === check.point.id && original.before === check.turn - 1) {
+      // 先核对活动槽，再按本次发送的唯一编号选择副本，切档或另一窗口覆盖后不能按回合数猜测。
+      const pair = await readRestoreSource(UNDO_PAIR_ID);
+      const saved = pair && readTurnPoint(pair.head?.stores ?? pair.slot!.data.stores);
+      if (pair && saved?.id === original.id && saved.before === original.before) {
+        return restoreSource(id, pair.head ? { ...pair, paired: true } : pair, onRestored, check, install);
+      }
+    }
+  }
   return restoreSource(id, source, onRestored, check, install);
 }
 
@@ -683,6 +752,10 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
   const { slot, head } = source;
   const stores = migrateOldStory(slot ? slot.data.stores : head.stores);
   const point = id === UNDO_ID ? readTurnPoint(stores) : undefined;
+  // 普通重放保留活动槽。旧档找回的快照、主动回退的副本与普通读档都在恢复事务中换槽。
+  const recovered = check && 'turn' in check && check.point?.recoveredFrom;
+  const keepUndo = id === UNDO_ID && slot?.id !== UNDO_PAIR_ID && !recovered;
+  const nextUndo = slot && !keepUndo ? (recovered ? slot : restoredUndo(slot)) : undefined;
   if (check && id !== UNDO_ID) throw Error('回退只能读取本轮回退点。');
   const rollback = check && 'inputId' in check ? check : undefined;
   const legacyMisc = check && 'turn' in check
@@ -770,14 +843,13 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
       if (head) {
         await commitGameRestore(restoredStates(), changes => commitNativeRestore(() => {
           const fields = { changes, token: head.token, expected: source.expected };
+          if (source.paired) return sqlite({ op: 'restoreSlot', id: UNDO_PAIR_ID, ...fields });
           return id === UNDO_ID ? sqlite({ op: 'restoreUndo', ...fields }) : sqlite({ op: 'restoreSlot', id, ...fields });
         }));
       } else {
         const messages = slot.data.messages ?? [];
         await commitGameRestore(restoredStates(), changes => commitChatRestore(messages, async () => {
-          const keepUndo = id === UNDO_ID;
-          const undo = keepUndo ? undefined : restoredUndo(slot);
-          await sqlite({ op: 'restore', changes, messages, archive: slot.data.narrativeArchive, images: slot.data.images, undo, keepUndo });
+          await sqlite({ op: 'restore', changes, messages, archive: slot.data.narrativeArchive, images: slot.data.images, undo: nextUndo, keepUndo });
         }, true));
       }
     } catch (error) {
@@ -788,7 +860,7 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
   } else if (slot) {
     try {
       suspendImageSync();
-      const undo = id === UNDO_ID ? undefined : { id: UNDO_ID, value: restoredUndo(slot) ?? null };
+      const undo = keepUndo ? undefined : { id: UNDO_ID, value: nextUndo ?? null };
       await commitChatRestore(slot.data.messages ?? [], () =>
         restoreWebSlot(slot.data, restoredStates(), undo, isSnapshotImageKey, source.history), true);
     } catch (error) {
@@ -1048,6 +1120,7 @@ async function clearCurrentRun() {
   // UNDO_ID 是内部槽（不在存档列表显示、非用户命名存档），删它不影响任何旧存档；
   // 新局有对话之后，下一次发送通过 turnSaves.beforeTurn 重建属于本局的回退点。
   try { await saveDb.del(UNDO_ID); } catch (e) { logWarn('clearProgress', e); }
+  try { await saveDb.del(UNDO_PAIR_ID); } catch (e) { logWarn('clearProgress', e); }
   // 合并写盘：上面各 store clear() 的「空状态」写还在 300ms 排程里——立即落盘，
   // 确保紧随其后的 reload（newGame）后不会 hydrate 回旧进度。
   flushPersistWrites();

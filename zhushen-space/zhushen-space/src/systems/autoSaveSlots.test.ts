@@ -21,6 +21,7 @@ const db = vi.hoisted(() => ({
 vi.mock('./saveDb', () => ({ saveDb: {
   get: async (id: string) => db.slots.get(id),
   keys: async () => [...db.slots.keys()],
+  allMeta: async () => [...db.slots.values()],
   put: async (slot: SaveSlot) => {
     if (db.fail && slot.id.startsWith(db.fail)) throw new Error('写入失败');
     db.slots.set(slot.id, structuredClone(slot));
@@ -38,7 +39,7 @@ vi.mock('./chatDb', async original => {
   const chat = await original<typeof import('./chatDb')>();
   // 测试在同一模块中模拟多次重载，成功后不锁定下一用例的对话队列。
   return {
-    ...chat, suspendChatUntilReload: vi.fn(), loadForDisplay: vi.fn(),
+    ...chat, suspendChatUntilReload: vi.fn(), loadForDisplay: vi.fn(), currentChatRows: () => loadForDisplay(),
     commitChatRestore: (messages: StoredMsg[], commit: () => Promise<void>) => chat.commitChatRestore(messages, commit),
   };
 });
@@ -262,6 +263,58 @@ async function webTurnPoint() {
   vi.mocked(loadForDisplay).mockResolvedValue(structuredClone(rows));
   return { before, rows, rollback };
 }
+
+it('关闭自动存档后从31回退到30，仍可使用进城前的状态重新生成第30轮', async () => {
+  const { before, rows, rollback } = await webTurnPoint();
+  const next = await saveTurnPoint(rows, 30, rollback.point);
+  const later: StoredMsg[] = [...rows, { id: 4, role: 'user', content: '出城' }, { id: 5, role: 'assistant', content: '出城后' }];
+  expect(await undoPointHasChat(later)).toBe(true);
+  expect(await loadSlot(UNDO_ID, undefined, { turn: 31, point: next, stepBack: true })).toBe(true);
+  expect(finishRestore).toHaveBeenLastCalledWith(rows, undefined, undefined);
+  expect(localStorage.getItem('drpg-items')).toContain('新物');
+  resumePersistWrites();
+  const identify = vi.fn();
+  expect(await undoPointHasChat(rows, identify, 30)).toBe(true);
+  expect(identify).toHaveBeenCalledWith(rollback.point);
+  const activate = vi.fn();
+  expect(await loadSlot(UNDO_ID, activate, { turn: 30, point: rollback.point })).toBe(true);
+  expect(activate).toHaveBeenCalledOnce();
+  expect(finishRestore).toHaveBeenLastCalledWith(before, undefined, undefined);
+  expect(localStorage.getItem('drpg-items')).toContain('旧物');
+  expect(localStorage.getItem('drpg-npc')).toBeNull();
+});
+
+it('正文重放沿用当前点，另一局的副本不能接到同回合的新分支', async () => {
+  const { rows, rollback } = await webTurnPoint();
+  const point = await saveTurnPoint(rows, 30, rollback.point);
+  await loadSlot(UNDO_ID, undefined, { turn: 31, point });
+  expect(db.slots.get(UNDO_ID)?.data.messages).toEqual(rows);
+  resumePersistWrites();
+  const other = await saveTurnPoint(rows, 30, null);
+  await loadSlot(UNDO_ID, undefined, { turn: 31, point: other, stepBack: true });
+  expect(await undoPointHasChat(rows)).toBe(false);
+});
+
+it('旧版已回退的同一楼只借用匹配备份里的行动前快照，点击时重新核对', async () => {
+  const { rows, rollback } = await webTurnPoint();
+  const { snapshotId } = await autoSaveSlot(rows);
+  for (const id of [snapshotId, AUTOSAVE_ID]) db.slots.get(id)!.preview.turn = 30;
+  await saveTurnPoint(rows, 30, null);
+  const identify = vi.fn();
+  expect(await undoPointHasChat(rows, identify, 30)).toBe(true);
+  const point = identify.mock.calls[0][0];
+  expect(point).toMatchObject(rollback.point);
+  expect(db.slots.get(UNDO_ID)?.data.messages).toEqual(rows);
+  db.slots.delete(AUTOSAVE_ID);
+  const backup = db.slots.get(snapshotId)!;
+  backup.data.messages[2].content = '同楼另一结果';
+  expect(await undoPointHasChat(rows, identify, 30)).toBe(false);
+  await expect(loadSlot(UNDO_ID, undefined, { turn: 30, point })).rejects.toThrow('备份已变化');
+  expect(beginRestore).not.toHaveBeenCalled();
+  backup.data.messages[2].content = rows[2].content;
+  expect(await loadSlot(UNDO_ID, undefined, { turn: 30, point })).toBe(true);
+  expect(localStorage.getItem('drpg-items')).toContain('旧物');
+});
 
 it('回退参谋会话时还原草稿和提案状态，去掉此后新增的问答', async () => {
   const { push, clear, setDraft, markApplied } = useAdvisor.getState();

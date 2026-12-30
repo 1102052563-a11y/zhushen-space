@@ -13,6 +13,7 @@ type Props = {
   recalling?: boolean;
   backgroundBusy?: boolean;
   canUndo: boolean;
+  canRegenerateOpening?: boolean;
   savingPoint: boolean;
   stopGeneration(reason?: 'narrative-pause'): void;
   stopAllPhases(): void;
@@ -37,7 +38,7 @@ function Progress({ step }: { step: string }) {
 }
 
 export default function TurnControls({
-  activity: { generating, settling, operation }, narrativePhase, canPauseNarrative, canUndo, savingPoint,
+  activity: { generating, settling, operation }, narrativePhase, canPauseNarrative, canUndo, canRegenerateOpening, savingPoint,
   stopGeneration, stopAllPhases, regenerateTurn, rollbackTurn, setConfirmAction, openPanel, messagesRef, recalling, backgroundBusy,
 }: Props) {
   const [opsOpen, setOpsOpen] = useState(false);           // 手机：本回合操作按钮行（重生/回退/重算/朗读/停止）默认折叠省屏，桌面恒显
@@ -66,7 +67,7 @@ export default function TurnControls({
           <button onClick={() => setConfirmAction({
               title: '重新生成本回合',
               desc: '将撤销最新回合的正文与全部演化（人物、物品、记忆等），按最近一次行动保存的内容重新生成。已有的有效检定会沿用。新正文会在当前页替换原回复，可能再次计费。确定继续？',
-              run: regenerateTurn })} disabled={!canUndo || settling || !!operation}
+              run: regenerateTurn })} disabled={!(canUndo || canRegenerateOpening) || settling || !!operation}
             className="flex items-center gap-1 px-2.5 py-1 max-lg:px-3 max-lg:py-2 max-lg:text-[13px] rounded border border-edge text-dim hover:border-god/40 hover:text-god disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
             title="撤销最新回合和全部演化，按最新行动重新生成正文" aria-label="⟳ 重新生成正文"><GameGlyph name="redo" size={15} /><span>重新生成正文</span></button>
           <button onClick={() => setConfirmAction({

@@ -49,7 +49,7 @@ beforeEach(async () => {
       case 'slotKeys': return reply([]);
       case 'slotHasChat': return reply(historyMatches && req.checkHistory && req.expected === 'a');
       case 'slotUndoHead': return reply({ stores, token: 'undo-a', hasChat: state !== 'empty', legacy: state === 'legacy' });
-      case 'slotRestoreHead': return reply(state === 'empty' ? null : { stores, token: 'branch-a' });
+      case 'slotRestoreHead': return reply(state === 'empty' || req.id === 'undo-with-previous' ? null : { stores, token: 'branch-a' });
       case 'slotGet': return reply({ id: req.id, data: { stores, images: {}, messages: rows.slice(0, 1) } });
       case 'slotPutLive':
       case 'restoreSlot':
@@ -448,6 +448,69 @@ it('一万楼手动档、回退点和自动快照只传状态与预览，回退�
   expect(slots[3].id).toBe(result.snapshotId);
   expect(calls.filter(r => ['slotGet', 'slotPut', 'messages', 'storyImage'].includes(r.op))).toEqual([]);
 });
+
+it('万楼从第 5001 回合回退后能重生第 5000 回合，两个操作只用各自的原生恢复事务', async () => {
+  const { markTurnPoint, readTurnPoint } = await import('./turnRecovery');
+  const { useMisc } = await import('../store/miscStore');
+  const previous = { id: 'turn-5000', before: 4999 };
+  markTurnPoint(stores, previous);
+  useMisc.setState({ turnCount: 5000 });
+  const pairedId = 'undo-with-previous';
+  const host = send.getMockImplementation()!;
+  // 模拟 SQLite 先把仍有效的旧回退点嵌入副本，再覆盖活动槽。前端只能读槽头。
+  let pair: { stores: typeof stores; undo: typeof stores; rows: ChatMessage[] } | undefined;
+  send.mockImplementation(async (command, bytes) => {
+    const result = await host(command, bytes);
+    const req: SqlRequest = JSON.parse(new TextDecoder().decode(bytes));
+    if (req.op === 'slotPutLive') {
+      const slot = req.slot as SaveSlot;
+      if (slot.id === pairedId && req.embedUndo) pair = { stores: slot.data.stores, undo: stores, rows: history };
+      if (slot.id === save.UNDO_ID) stores = slot.data.stores;
+    }
+    if (req.op === 'slotRestoreHead' && req.id === pairedId)
+      return new TextEncoder().encode(JSON.stringify(pair ? { stores: pair.stores, token: 'pair-a' } : null)).buffer;
+    if (req.op === 'restoreSlot' && req.id === pairedId && pair) {
+      stores = pair.undo;
+      history = pair.rows;
+    }
+    return result;
+  });
+  const { messages } = await chat.openConversation(true);
+  const point = await save.saveTurnPoint(messages, 5000, previous);
+  const writes = calls.flatMap(req => req.op === 'slotPutLive' ? [req] : []);
+  expect(writes).toMatchObject([
+    { expected: 'a', embedUndo: true, slot: { id: pairedId, data: { messages: [] } } },
+    { expected: 'a', embedUndo: false, slot: { id: save.UNDO_ID, data: { messages: [] } } },
+  ]);
+  expect(readTurnPoint(stores)).toMatchObject(point);
+  history = [...rows, { id: 10001, role: 'user', content: '下一轮' }, { id: 10002, role: 'assistant', content: '已完成' }];
+  useMisc.setState({ turnCount: 5001 });
+  await chat.openConversation(true);
+  expect(await save.loadSlot(save.UNDO_ID, undefined, { turn: 5001, point, stepBack: true })).toBe(true);
+  const back = calls.filter(req => req.op === 'restoreSlot');
+  expect(back).toMatchObject([{ id: pairedId, expected: 'a', token: 'pair-a' }]);
+  expect(reload).toHaveBeenCalledOnce();
+
+  // 重载后只从 SQLite 重新读取恢复的分页和槽头，不借用回退前的内存引用。
+  vi.resetModules();
+  (await import('../platform/gameStorage')).hydrateGameStorage({ 'drpg-misc': back[0].changes['drpg-misc']! });
+  save = await import('./saveManager');
+  chat = await import('./chatDb');
+  const restored = await chat.openConversation(true);
+  expect(restored.messages.at(-1)?.id).toBe(10000);
+  const identify = vi.fn();
+  expect(await save.undoPointHasChat(restored.messages, identify)).toBe(true);
+  expect(identify).toHaveBeenCalledExactlyOnceWith(previous);
+  expect(await save.loadSlot(save.UNDO_ID, undefined, { turn: 5000, point: previous })).toBe(true);
+  const restores = calls.filter(req => req.op === 'restoreSlot' || req.op === 'restoreUndo');
+  expect(restores).toMatchObject([
+    { op: 'restoreSlot', id: pairedId, token: 'pair-a' },
+    { op: 'restoreUndo', expected: 'a', token: 'undo-a' },
+  ]);
+  const { decompressMaybe } = await import('./compressedStorage');
+  expect(restores.map(r => JSON.parse(decompressMaybe(r.changes['drpg-misc'])!).state.turnCount)).toEqual([5000, 4999]);
+  expect(calls.filter(req => ['slotGet', 'messages', 'restore', 'slotPut'].includes(req.op))).toEqual([]);
+}, 90000);
 
 it('万楼自动保存无可信回退点时两个槽均禁用嵌入，重试沿用快照编号', async () => {
   const { messages } = await chat.openConversation(true);
