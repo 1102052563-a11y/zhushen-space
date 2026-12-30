@@ -1,4 +1,5 @@
 import { useCombat } from '../store/combatStore';
+import { stripLocalImages } from '../plugins/metheusRegex';
 import { combatAftercare } from './narrativeVitals';
 import { useEnhance } from '../store/enhanceStore';
 import { useItems } from '../store/itemStore';
@@ -102,7 +103,7 @@ export function createNarrativePublication(ctx: Publication) {
     const oldText = lastRawNarrativeRef.current;
     onStateRollback(() => { lastRawNarrativeRef.current = oldText; });
     lastRawNarrativeRef.current = original;
-    const text = mvu ? stripMvuUpdates(original) : original;
+    const text = stripLocalImages(mvu ? stripMvuUpdates(original) : original);
     const opening = captureTurnValues();
     const account = returning ? prepareSettlementAccount(text, messagesRef.current, opening, lastUserInputRef.current) : undefined;
     if (returning) {
@@ -174,7 +175,7 @@ export function createNarrativePublication(ctx: Publication) {
   }
 
   function runPostNarrativePhases(narrative: string, assistantMsgId?: number, displayed = narrative,
-    update?: string, mvuBefore?: MvuBaseline, record?: ChatMessage['mvu'], replayUser?: ChatMessage) {
+    update?: string, mvuBefore?: MvuBaseline, record?: ChatMessage['mvu'], replayUser?: ChatMessage, raw?: string) {
     const memoryInput = lastUserInputRef.current;
     setPhaseFail({});   // 新回合重跑全部演化：先清空上轮的「更新失败」标记，本轮哪个再失败由其状态日志重新标记
     const book = eventBook();
@@ -202,6 +203,7 @@ export function createNarrativePublication(ctx: Publication) {
     persistReplay();
     const combat = combatAftercare(combatSettledRef.current, narrative, book.mvu);
     const studio = currentStudio(), scope = studioKey();
+    const runners = ctx.runners(assistantMsgId, displayed, memoryInput);
     combatSettledRef.current = null;
     void coordinateTurn({
       turns, book, narrative, assistantMsgId, combat, facilityGranted: facilityGrantedRef.current,
@@ -212,7 +214,8 @@ export function createNarrativePublication(ctx: Publication) {
       hostExcludeRule: mpHostExcludeRule,
       refreshOwners: refreshNpcPreferredOwners, captureSnapshot: report => captureTurnSnapshot(book.turn, report),
       onTerritoryNotice: setTerritoryPhaseLog, onItemNotice: setItemRecoverNotice,
-      runners: ctx.runners(assistantMsgId, displayed, memoryInput),
+      // React 提交前 messagesRef 还可能是流式草稿。仅配图读取不含结算指令的原稿。
+      runners: raw?.includes('local_img') ? { ...runners, storyImg: (text, id) => runners.storyImg(text, id, raw) } : runners,
       reviewPlan: studio.active && studio.dynamic ? async current => {
         const { reviewStudio } = await import('./advisorPlan');
         await reviewStudio(book.turn, memoryInput, displayed,
@@ -358,7 +361,7 @@ export function createNarrativePublication(ctx: Publication) {
     // 诊断/展示回调异常不可阻断已成功提交的关键结算及存档。
     try { onPublished?.(result.content); }
     catch (error) { console.warn('[正文] 发布通知失败', error); }
-    runPostNarrativePhases(result.evolution, target.id, result.content, update, mvu?.before, record, target.replayUser?.row);
+    runPostNarrativePhases(result.evolution, target.id, result.content, update, mvu?.before, record, target.replayUser?.row, result.raw);
     return result.content;
   }
   return { publishNarrative, runPostNarrativePhases, reportSettlementFailure };

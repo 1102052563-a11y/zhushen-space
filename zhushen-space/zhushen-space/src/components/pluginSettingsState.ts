@@ -5,13 +5,15 @@ import {
 } from '../plugins/host';
 
 type Action = { id: string; type: 'toggle' | 'show' | 'twintail' | 'reload' | 'check' | 'update' };
+type MetheusAction = { type: 'open' } | { type: 'connect' } | { type: 'import'; files: File[] };
 type Check = { installed: string; current: boolean; version?: string };
 type State = {
   plugins: PluginInfo[];
   loaded: boolean;
   readError?: string;
   checks: Map<string, Check>;
-  busy?: Action;
+  busy?: Action | { id: 'metheus'; type: MetheusAction['type'] };
+  metheusMessage?: { type: MetheusAction['type']; text: string; error?: boolean };
   failure?: { id: string; message: string };
   updatedId?: string;
 };
@@ -36,6 +38,33 @@ export async function refreshPlugins() {
     setState({ plugins, checks, loaded: true, readError: undefined });
   } catch (error) {
     if (started === revision) setState({ loaded: true, readError: describe(error) });
+  }
+}
+
+// Both settings pages share this lock, including when switching pages mid-request.
+export async function runMetheusAction(action: MetheusAction) {
+  if (getState().busy) return false;
+  setState({ busy: { id: 'metheus', type: action.type }, metheusMessage: undefined });
+  try {
+    if (action.type === 'import' && (action.files.length < 1 || action.files.length > 2)) {
+      throw Error('请一次选择 1 个脚本或正则 JSON，也可同时选择这 2 个文件。');
+    }
+    const api = await import('../plugins/metheus');
+    if (action.type !== 'import' && !api.metheusVersion()) {
+      throw Error('请先点「导入脚本 / 正则」，选择手机本地生图脚本 JSON。配套正则可选。');
+    }
+    if (action.type === 'open') await api.showMetheus();
+    else {
+      const text = action.type === 'connect' ? await api.connectMetheus() : await api.updateMetheus(action.files);
+      setState({ metheusMessage: { text, type: action.type } });
+    }
+    return true;
+  } catch (error) {
+    setState({ metheusMessage: { text: describe(error), type: action.type, error: true } });
+    return false;
+  } finally {
+    await refreshPlugins();
+    setState({ busy: undefined });
   }
 }
 

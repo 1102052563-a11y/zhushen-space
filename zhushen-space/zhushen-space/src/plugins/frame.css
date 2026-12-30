@@ -4,6 +4,23 @@ html,body{color-scheme:dark;background:#101720;scrollbar-color:#385365 #101720}
 html{min-height:100%}body{--grey5050a:#344655;--grey50:#adbfce;--grey30:#4a5968}
 body .inline-drawer-icon:after{content:none}
 #twintail-console-panel .ufi-frame{overflow:clip!important}
+#ld-ui-panel { line-height:1.45 }
+body #notices { z-index: 11000000 }
+.ld-question { width:min(90%,340px); border:1px solid #42617b; background:#121d29; border-radius:10px; color:#dee7f1; padding:18px; text-align:right }
+.ld-question::backdrop { background:#020713ac }
+.ld-question label { display:block; text-align:left; margin-bottom:16px; white-space:pre-line; overflow-wrap:anywhere }
+.ld-question input { display:block; width:100%; margin-top:10px }
+.ld-question button { min-width:76px; margin-left:10px }
+.ld-question button:last-child { color:#76deda }
+#ld-ui-panel button { font-size:13px }
+#ld-ui-panel input,#ld-ui-panel select,#ld-ui-panel textarea { min-width:0 }
+#ld-ui-panel #ld-tab-config > * { min-width:0; overflow-wrap:anywhere }
+#ld-ui-panel > div > div:nth-child(3) { min-height:0; overscroll-behavior:contain }
+@media(max-width:600px){
+  #ld-ui-panel > div { width:100%!important; height:100%!important; border-radius:0!important }
+  #ld-ui-panel > div > div { padding-inline:10px!important }
+  #ld-ui-panel .ld-tab-btn { padding-inline:4px!important }
+}
 #prompt_template_settings label{margin:.45rem 0;gap:8px}#prompt_template_settings small{color:#b4c5d6}
 #prompt_template_settings [type=checkbox]{height:17px;width:17px}
 #extensionsMenu{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}

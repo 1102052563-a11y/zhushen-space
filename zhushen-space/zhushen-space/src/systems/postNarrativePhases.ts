@@ -20,7 +20,7 @@ export type EvolutionRunners = Record<Exclude<TextPhase, 'npc' | 'pet' | 'factio
     item: (text: string, ctx?: EvolutionContext) => Promise<boolean | undefined>;
     player: (text: string, force?: boolean, ctx?: EvolutionContext) => Promise<boolean>;
     choices: (text: string, messageId?: number) => Result;
-    storyImg: (text: string, messageId: number) => Result;
+    storyImg: (text: string, messageId: number, raw?: string) => Result;
   };
 
 type EvolutionPhase = Omit<Phase, 'key' | 'deps'> & {

@@ -50,7 +50,7 @@ export async function generatePortrait(job: PortraitJob, service: ImgService, ne
   };
   if (!active()) return false;
   if (isTagService(service) && locks.imageTags === undefined && (!tags?.trim() || job.forceRetag)) {
-    const translated = await genPortraitTags(job.descForTags, current.signal);
+    const translated = await genPortraitTags(job.descForTags, current.signal, service);
     if (!active()) return false;
     if (translated) {
       tags = translated;
@@ -93,7 +93,7 @@ export async function generateEquipment(job: EquipImageJob, service: ImgService,
       item.appearance === job.fields.appearance && item.effect === job.fields.effect;
   };
   if (!active()) return false;
-  const tags = isTagService(service) ? await genEquipTags(job.descForTags, current.signal) : '';
+  const tags = isTagService(service) ? await genEquipTags(job.descForTags, current.signal, service) : '';
   if (!active()) return false;
   const prompt = tags || buildEquipPrompt(job.fields);
   const data = await generateImage(service, { prompt, negative, label: `自动装备图 · ${job.name}`, signal: current.signal });

@@ -1,5 +1,6 @@
 import { mark } from './recordMarks';
 import { escapeText as escapeHtml, renderRecord, rule } from './narrativeRecords';
+import { stripLocalImages } from '../plugins/metheusRegex';
 /* 正文 / 用户消息 → HTML 渲染（纯函数·无副作用·从 App.tsx 抽出 2026-06-19）。
    - wrapSettlementBlocks/toHtml：把模块结算块（> 引用块 / 【…结算…】块）打包成琥珀格子，HTML 感知透传
    - renderDiceCard / renderKillCard / renderSettlementCard：检定骰子卡 / 击杀结算卡 / 世界结算卡
@@ -328,6 +329,8 @@ function dropTemplate(id: number) {
 }
 
 export function toHtmlWithImagesCached(id: number, text: string, images?: StoryImage[], opts?: { speakable?: boolean; npcNames?: string[] }): string {
+  // 兼容启用插件前保留标签的旧楼层，缓存按去除标记后的可见正文复用。
+  text = stripLocalImages(text);
   if (text.length * 2 > MAX_ENTRY_BYTES) {
     dropTemplate(id);
     return toHtmlWithImages(text, images, opts);
@@ -366,7 +369,7 @@ export function toHtmlWithImagesCached(id: number, text: string, images?: StoryI
 }
 
 export function toHtmlWithImages(text: string, images?: StoryImage[], opts?: { speakable?: boolean; npcNames?: string[] }): string {
-  return fillImages(renderTemplate(text, images, opts), images);
+  return fillImages(renderTemplate(stripLocalImages(text), images, opts), images);
 }
 
 function renderTemplate(text: string, images?: StoryImage[], opts?: { speakable?: boolean; npcNames?: string[] }): Template {

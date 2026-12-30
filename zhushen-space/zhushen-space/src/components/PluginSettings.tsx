@@ -3,6 +3,7 @@ import { isDesktop } from '../platform';
 import { onPluginChange, type PluginInfo } from '../plugins/host';
 import { refreshPlugins, runPluginAction, usePluginSettings } from './pluginSettingsState';
 import Icon from './SettingsIcon';
+import MetheusControls from './MetheusControls';
 import './PluginSettings.css';
 
 const builtins = new Map([
@@ -68,6 +69,7 @@ function PluginRow({ plugin, desktop }: { plugin: PluginInfo; desktop: boolean }
       首次打开自动导入双马尾插件 v5.6.53。以后在插件的「设置 → 版本更新」输入频道标注的口令，点「验证并更新」。
     </p></div>}
     {error && <p className="plugin-message" role="alert">{error}</p>}
+    {id === 'JS-Slash-Runner' && <MetheusControls enabled={enabled} loading={loading}/>}
   </li>;
 }
 
@@ -92,7 +94,7 @@ export default function PluginSettings() {
       <ul className="plugin-list">
         {plugins.filter(p => p.builtin).map(p => <PluginRow key={p.id} plugin={p} desktop={desktop}/>)}
       </ul>
-      <p>{desktop ? '检查更新和下载新版本时会访问 GitHub。更新前请先保存进度。' : '网页版的内置插件随前端版本一起更新。'}</p>
+      <p>{desktop ? '检查内置插件更新时会访问 GitHub。更新前请先保存进度。' : '酒馆助手和提示词模板随前端版本一起更新。'}</p>
     </section>
   </div>;
 }

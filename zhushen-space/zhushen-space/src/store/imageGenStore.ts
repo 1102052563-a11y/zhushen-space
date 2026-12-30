@@ -3,6 +3,7 @@ import { OPENAI_MODELS, GOOGLE_MODELS, acceptsReferences } from '../systems/imag
 import { NATURAL_STORY_TEMPLATE, TAG_STORY_TEMPLATE } from '../systems/storyPromptTemplates';
 import { persist } from '../platform/persist';
 import { isDesktop } from '../platform';
+import { metheusActive } from '../plugins/metheusRegex';
 
 /* ════════════════════════════════════════════
    生图设置（image generation）——多服务：NAI / OpenAI / Gemini / ComfyUI / 自定义
@@ -10,12 +11,13 @@ import { isDesktop } from '../platform';
    见 生图功能-集成指导.md
 ════════════════════════════════════════════ */
 
-export type ImgService = 'nai' | 'openai' | 'gemini' | 'comfy' | 'custom' | 'chatimg';
+export type ImgService = 'nai' | 'openai' | 'gemini' | 'comfy' | 'custom' | 'chatimg' | 'metheus';
 export const IMG_SERVICES: { value: ImgService; label: string }[] = [
   { value: 'nai', label: 'NovelAI / NAI' },
   { value: 'openai', label: 'OpenAI 图片' },
   { value: 'gemini', label: 'Gemini 图片' },
   { value: 'comfy', label: 'ComfyUI' },
+  { value: 'metheus', label: 'Metheus · 手机本地生图' },
   { value: 'custom', label: '自定义(OpenAI兼容)' },
   { value: 'chatimg', label: '多模态Chat出图(nano-banana系)' },
 ];
@@ -416,6 +418,20 @@ export const useImageGen = create<ImageGenState>()(
     },
   ),
 );
+
+/** 切换服务时保留玩家原有的自动生成、沿用肖像和数量设置。 */
+export function applyMetheusImageServices() {
+  useImageGen.getState().setSettings({
+    portraitService: 'metheus', equipService: 'metheus', storyService: 'metheus',
+  });
+}
+
+/** 禁用后保留用户选择，在提词或绘图前停下，避免调用其他服务。 */
+export function requireImageService(service: ImgService) {
+  if (service === 'metheus' && !metheusActive()) {
+    throw new Error('请先在插件中启用「手机本地生图」并连接 Metheus。');
+  }
+}
 
 /* 取某用途实际使用的服务 */
 export function effectiveEquipService(s: ImageGenState): ImgService {

@@ -1,4 +1,5 @@
 import type { RegexScript } from '../store/settingsStore';
+import { localImageContext } from '../plugins/metheusRegex';
 import { usesRegexMacros } from './regexEngine';
 
 type Speaker = 'assistant' | 'user';
@@ -76,7 +77,9 @@ export class PromptHistoryCache {
         const role = row.role;
         if (skipSystem && role === 'system') continue;
         const raw = row.raw;
-        const source = raw ?? row.content ?? '';
+        // 仅处理 AI 的楼层；先转换再查缓存，切换插件时不会复用旧的提示词视图。
+        const original = raw ?? row.content ?? '';
+        const source = role === 'assistant' ? localImageContext(original) : original;
         if (!source || role === 'system') {
           selected.push({ role, content: source });
           continue;

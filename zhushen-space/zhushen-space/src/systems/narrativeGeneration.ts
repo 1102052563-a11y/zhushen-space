@@ -1,6 +1,7 @@
 import { receivedGeneration, reportGenerationFailure, reportGenerationReview } from './generationDiagnostics';
 import { isDesktop } from '../platform';
 import { pluginStoryPort } from '../plugins/host';
+import { metheusActive, stripLocalImages } from '../plugins/metheusRegex';
 import { beginModelTask } from '../platform/modelTasks';
 import { useMp } from '../store/multiplayerStore';
 import { useSettings, type ApiConfig, type TextGenPreset } from '../store/settingsStore';
@@ -181,15 +182,18 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
       preview = text => {
         if (signal.aborted || !current()) return;
         const { visible: prose, think } = splitThinkStream(forDisplay(text), openThink);
-        const visible = prose && dndStreamText(prose);
+        // 流式分片可停在标签内部，展示层暂时隐藏未完成的提示词，完整回复保持原样。
+        const shownProse = prose && prose.includes('local_img') && metheusActive()
+          ? stripLocalImages(prose).replace(/(?:<local_img>|【local_img】)[\s\S]*$/, '') : prose;
+        const visible = shownProse && dndStreamText(shownProse);
         if (!hasVisible) {
           // 部分兼容接口忽略预填。没有显式标记时不把普通文本误报成原生推理。
           if (think && /<\/?(?:think|thinking|thought)\b/i.test(text)) markReasoning();
           if (hasReasoning && /<\/(?:think|thinking|thought)>/i.test(text)) timing.reasoningEnd();
           markVisible(visible);
         }
-        if (visible && prose && solo()) {
-          const shown=reading.stream(streamMsgId,prose);
+        if (visible && shownProse && solo()) {
+          const shown=reading.stream(streamMsgId,shownProse);
           if (mvu && !request.mvuUpdate && !updating && /<UpdateVariable(?:\s|>)/i.test(text)) {
             updating=true;
             setNarrativePhase('正文可读，正在接收变量…');

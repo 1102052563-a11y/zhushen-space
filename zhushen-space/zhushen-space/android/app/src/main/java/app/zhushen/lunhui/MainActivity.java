@@ -20,6 +20,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ContentUpdate.ReadOnlyWebView.class);
         registerPlugin(ContentUpdate.class);
         registerPlugin(BackgroundGenerationPlugin.class);
+        registerPlugin(MetheusHttp.class);
         super.onCreate(savedInstanceState);
         if (bridge != null) ContentUpdate.boot(bridge, content, restore);
     }

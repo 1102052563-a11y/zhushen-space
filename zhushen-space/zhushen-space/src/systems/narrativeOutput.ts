@@ -1,4 +1,5 @@
 import type { ChatMessage } from './chatMessage';
+import { stripLocalImages } from '../plugins/metheusRegex';
 import { extractDndChoices } from './dndChoices';
 import type { MvuSource } from './mvu/narrative';
 import { extractLeakedThinking, stripKillBlocks, stripLeakedThinking, stripVitalsBlocks, stripWorldSourceBlocks } from './stateApply';
@@ -44,7 +45,7 @@ function stripPrivateBlocks(text: string) {
 
 /** 联机草稿、停止时的部分正文只生成显示文本，不碰正式回合的变量、掉落和重放缓存。 */
 export function displayNarrative(text: string, filter: NarrativeFilter) {
-  return stripPrivateBlocks(filter(stripKillBlocks(extractDndChoices(text).text), 'display'));
+  return stripPrivateBlocks(filter(stripLocalImages(stripKillBlocks(extractDndChoices(text).text)), 'display'));
 }
 
 /** 状态指令只交给 commit 一次。历史保留美化前的正文，演化仍需读取体力与世界数据。 */
@@ -52,10 +53,12 @@ export function finalizeNarrative(
   parsed: ReturnType<typeof parseNarrativeReply>, filter: NarrativeFilter, commit: (text: string) => string,
 ) {
   const loot = commit(parsed.text);
-  const text = stripKillBlocks(parsed.mvu ? stripPrivateBlocks(stripMvuUpdates(parsed.text)) : parsed.text);
+  // 原稿只保留一份，供补图和历史视图使用。画面描述不要进入演化、记忆或可见正文。
+  const original = stripKillBlocks(parsed.mvu ? stripPrivateBlocks(stripMvuUpdates(parsed.text)) : parsed.text);
+  const text = stripLocalImages(original);
   const evolution = stripStateBlocks(filter(text, 'prompt')).replace(/<击杀结算>[\s\S]*?<\/击杀结算>/gi, '').trimEnd();
   const content = stripPrivateBlocks(filter(text, 'display')) + loot;
-  const history = stripPrivateBlocks(text) + loot;
+  const history = stripPrivateBlocks(original) + loot;
   return { content, evolution, raw: history === content ? undefined : history, think: parsed.think,
     ...(parsed.dndChoices && { dndChoices: parsed.dndChoices }) };
 }

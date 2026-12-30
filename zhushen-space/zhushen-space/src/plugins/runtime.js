@@ -24,7 +24,8 @@ window.addEventListener('message', async function start(event) {
     const {core,notice,sync,save,saveSoon}=createContext(state,port);
     const story=createStoryTransport();
     const twintail=createTwintail(port,story,saveSoon);
-    installLocalScripts(notice,twintail);
+    const metheus=createMetheus(port,core,saveSoon,notice);
+    installLocalScripts(notice,twintail,metheus);
     const iconStyle=document.createElement('style');
     iconStyle.textContent=state.fonts.map((url,i)=>'@font-face{font-family:"Font Awesome 6 Free";font-style:normal;font-weight:'+(i===0?900:400)+';font-display:swap;src:url('+url+') format("woff2")}').join('')+
       '.fa,.fas,.fa-solid{font-family:"Font Awesome 6 Free";font-weight:900}.far,.fa-regular{font-family:"Font Awesome 6 Free";font-weight:400}';
@@ -108,9 +109,16 @@ window.addEventListener('message', async function start(event) {
       }else if(action==='notice'){
         notice(data);
       }else if(action==='twintail'){
+        metheus.hide();
         result=await twintail.open(data);
         save();
+      }else if(action==='metheus'){
+        if(data.show)twintail.close();
+        result=await metheus.open(data);
+        save();
       }else if(action==='show'){
+        metheus.hide();
+        twintail.close();
         const target=data==='JS-Slash-Runner'?$('#tavern_helper'):$('#prompt_template_settings');
         const other=data==='JS-Slash-Runner'?$('#prompt_template_settings'):$('#tavern_helper');
         other.find('.inline-drawer-content').first().hide();
@@ -121,6 +129,7 @@ window.addEventListener('message', async function start(event) {
       if(seq)send({seq,value:result});
     }
     port.onmessage=e=>{
+      if(metheus.dispatch(e.data))return;
       if(story.dispatch(e,twintail.storyFetch()))return;
       serial=serial.then(()=>dispatch(e.data)).catch(error=>{
         console.error('插件运行错误',error);

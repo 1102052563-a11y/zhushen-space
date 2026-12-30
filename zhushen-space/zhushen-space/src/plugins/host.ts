@@ -1,6 +1,8 @@
 import { bundled, manage, readPackage, requireId, versions } from './packages';
 import { flushPluginStorage, loadPluginState, pluginPrefix as prefix, savePluginState } from './pluginStorage';
 import type { PluginGameSnapshot } from '../platform/pluginGame';
+import { createMetheusBridge } from './metheusBridge';
+import { setMetheusActive } from './metheusRegex';
 
 export interface PluginInfo {
   id:string; name:string; version:string; builtin:boolean; enabled:boolean;
@@ -33,6 +35,7 @@ export async function listPlugins():Promise<PluginInfo[]> {
 }
 const explain=(e:unknown)=>e instanceof Error?e.message:String(e);
 interface FrameSession {
+  metheus: ReturnType<typeof createMetheusBridge>;
   twintail?: boolean;
   frame:HTMLIFrameElement;
   dialog:HTMLDialogElement;
@@ -71,6 +74,7 @@ function stop(saveBeforeSwitch=false){
   const old=current;
   current=undefined;
   if(!old)return;
+  old.metheus.setActive(false);
   const ready=!old.pending.has(0);
   for(const item of old.pending.values())item.reject(Error('插件已停止或存档已切换。'));
   old.pending.clear();
@@ -93,8 +97,9 @@ function call(session:FrameSession,action:string,data:unknown,ms=15000,signal?:A
       signal?.removeEventListener('abort',abort);
       session.pending.delete(seq);
     };
-    const abort=()=>{cleanup();reject(signal?.reason||new DOMException('已取消','AbortError'))};
-    const timer=setTimeout(()=>{cleanup();reject(Error('插件响应超时，请在设置中重新加载或停用插件。'))},ms);
+    const cancel=()=>{if(action==='metheusDraw')session.port.postMessage({action:'metheusCancel',data:seq})};
+    const abort=()=>{cancel();cleanup();reject(signal?.reason||new DOMException('已取消','AbortError'))};
+    const timer=setTimeout(()=>{cancel();cleanup();reject(Error('插件响应超时，请在设置中重新加载或停用插件。'))},ms);
     if(signal?.aborted){abort();return}
     signal?.addEventListener('abort',abort,{once:true});
     session.pending.set(seq,{resolve:v=>{cleanup();resolve(v)},reject:e=>{cleanup();reject(e)}});
@@ -113,7 +118,8 @@ async function launch(n:number) {
   const frame=createFrame();
   const dialog=createDialog(frame);
   const {port1:port,port2}=new MessageChannel();
-  const s:FrameSession={frame,dialog,port,pending:new Map(),chatId:game.chatId};
+  const s:FrameSession={frame,dialog,port,pending:new Map(),chatId:game.chatId,
+    metheus:createMetheusBridge(game.chatId,()=>dialog.open)};
   const readUpdate=createUpdateReader();
   current=s;
   port.onmessage=async({data,ports})=>{
@@ -128,6 +134,11 @@ async function launch(n:number) {
       }catch {
         storageStatus(storageFailure);
       }
+    }else if(data.type==='metheusState'&&enabled.has('JS-Slash-Runner')){
+      s.metheus.setActive(data.active===true);
+      setMetheusActive(s.metheus.active);
+    }else if(data.type==='metheusRequest'&&ports[0]&&enabled.has('JS-Slash-Runner')){
+      void s.metheus.serve(data.op,data.value,ports[0]);
     }else if(data.type==='twintail'&&enabled.has('JS-Slash-Runner')){
       s.twintail=data.active===true;
     }else if(data.type==='updateFile'&&ports[0]&&s.twintail){
@@ -207,6 +218,7 @@ export async function setPluginEnabled(id:string,value:boolean) {
   const prefs=Object.fromEntries(bundled.map(p=>[p.id,p.id===id?value:enabled.has(p.id)]));
   write('enabled',prefs);
   if(value)enabled.add(id);else enabled.delete(id);
+  if(id==='JS-Slash-Runner'&&!value)setMetheusActive(false);
   await refresh();
 }
 export async function reloadPlugin(id:string){requireId(id);await refresh()}
@@ -233,22 +245,53 @@ export function pluginStoryPort(){
   if(current?.twintail && current.chatId && current.chatId===game.chatId && enabled.has('JS-Slash-Runner'))return current.port;
 }
 
-export async function showTwintail(){
+async function helperSession(show:boolean){
   const id='JS-Slash-Runner';
   if(!enabled.has(id))await setPluginEnabled(id,true);
   else if(status.get(id)?.state==='error')await reloadPlugin(id);
   else await ensure();
   const s=current;
   if(!s||status.get(id)?.state!=='active')throw Error(status.get(id)?.error||'酒馆助手未就绪。');
-  if(!s.dialog.open)s.dialog.showModal();
-  s.frame.focus();
-  s.frame.contentWindow?.focus();
+  if(show){
+    if(!s.dialog.open)s.dialog.showModal();
+    s.frame.focus();
+    s.frame.contentWindow?.focus();
+  }
+  return s;
+}
+export async function showTwintail(){
+  const s=await helperSession(true);
   try{
     await openTwintail(s);
   }catch(error){
     s.dialog.close();
     throw error;
   }
+}
+export async function startMetheus(show:boolean, script?:unknown, rules:unknown[]=[]){
+  const s=await helperSession(show);
+  const rulesOnly=rules.length>0&&!script;
+  try{
+    if(!await call(s,'metheus',{show,script,rules,update:!!script,rulesOnly})){
+      throw Error('请先从作者频道取得手机本地生图脚本 JSON，在插件页导入。');
+    }
+    if(s!==current||(!rulesOnly&&!s.metheus.active))throw Error('手机本地生图插件未就绪。');
+    await flushPluginSettings();
+  }catch(error){
+    if(show)s.dialog.close();
+    throw error;
+  }
+}
+export async function drawMetheus(prompt:string, signal?:AbortSignal){
+  const n=generation;
+  if(!enabled.has('JS-Slash-Runner'))throw Error('请先在插件页启用手机本地生图。');
+  await ensure();
+  const s=current;
+  if(!s||n!==generation||!s.metheus.active)throw Error('请在插件页重新连接手机本地生图。');
+  const blob=await call(s,'metheusDraw',{prompt},620000,signal);
+  if(s!==current||!(blob instanceof Blob)||!blob.size||blob.size>32*1024*1024||!/^image\/(jpeg|png|webp)$/.test(blob.type))
+    throw Error('手机本地生图返回的图片不可用。');
+  return blob;
 }
 async function openTwintail(s:FrameSession){
   if(!await call(s,'twintail',null)){

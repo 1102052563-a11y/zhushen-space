@@ -5,9 +5,13 @@ import {
   showTwintail, updatePlugin, type PluginInfo,
 } from '../plugins/host';
 import { describePage, resolveRoute, searchSettings } from './settingsCatalog';
-import { refreshPlugins, runPluginAction, usePluginSettings } from './pluginSettingsState';
+import { connectMetheus, metheusVersion, showMetheus, updateMetheus } from '../plugins/metheus';
+import { refreshPlugins, runMetheusAction, runPluginAction, usePluginSettings } from './pluginSettingsState';
 
 vi.mock('../platform', () => ({ isDesktop: vi.fn() }));
+vi.mock('../plugins/metheus', () => ({
+  showMetheus: vi.fn(), connectMetheus: vi.fn(), updateMetheus: vi.fn(), metheusVersion: vi.fn(),
+}));
 vi.mock('../plugins/host', () => ({
   checkPlugin: vi.fn(), listPlugins: vi.fn(), reloadPlugin: vi.fn(),
   setPluginEnabled: vi.fn(), showPlugin: vi.fn(), showTwintail: vi.fn(), updatePlugin: vi.fn(),
@@ -30,8 +34,11 @@ describe('设置中的独立插件页', () => {
   it('从设置目录和搜索直达插件页', () => {
     expect(resolveRoute('plugins')).toEqual({ page: 'plugins' });
     expect(describePage('plugins')).toMatchObject({ parent: 'home', name: '插件' });
-    for (const query of ['插件更新', '酒馆助手', '提示词助手', 'ST-Prompt-Template', '重新加载', '双马尾']) {
+    for (const query of ['插件更新', '酒馆助手', '提示词助手', 'ST-Prompt-Template', '重新加载', '双马尾', '手机本地生图插件', '一键连接', '导入脚本']) {
       expect(searchSettings(query).map(item => item.page)).toContain('plugins');
+    }
+    for (const query of ['Metheus', '手机本地生图']) {
+      expect(searchSettings(query).map(item => item.page)).toEqual(expect.arrayContaining(['plugins', 'image-gen']));
     }
   });
 
@@ -40,9 +47,53 @@ describe('设置中的独立插件页', () => {
     await refreshPlugins();
     expect(listPlugins).toHaveBeenCalledTimes(2);
     expect(getState().plugins.map(p => p.enabled)).toEqual([false, false]);
-    for (const action of [checkPlugin, updatePlugin, setPluginEnabled, showPlugin, showTwintail, reloadPlugin]) {
+    for (const action of [checkPlugin, updatePlugin, setPluginEnabled, showPlugin, showTwintail, reloadPlugin, showMetheus, connectMetheus, updateMetheus]) {
       expect(action).not.toHaveBeenCalled();
     }
+  });
+
+  it('手机生图入口可独立打开，连接失败后可重试，两个页面共用操作锁', async () => {
+    vi.mocked(isDesktop).mockReturnValue(false);
+    vi.mocked(metheusVersion).mockReturnValue('7.9.1');
+    await runMetheusAction({ type: 'open' });
+    expect(showMetheus).toHaveBeenCalledOnce();
+    expect(connectMetheus).not.toHaveBeenCalled();
+    vi.mocked(connectMetheus).mockRejectedValueOnce(Error('尚未开启本机接口')).mockResolvedValueOnce('已接通');
+    const probing = runMetheusAction({ type: 'connect' });
+    expect(await runMetheusAction({ type: 'connect' })).toBe(false);
+    await runPluginAction({ type: 'twintail', id: helper.id });
+    expect(showTwintail).not.toHaveBeenCalled();
+    expect(await probing).toBe(false);
+    expect(getState().metheusMessage).toMatchObject({ error: true, text: '尚未开启本机接口' });
+    expect(getState().busy).toBeUndefined();
+    expect(await runMetheusAction({ type: 'connect' })).toBe(true);
+    expect(connectMetheus).toHaveBeenCalledTimes(2);
+    expect(getState().metheusMessage).toEqual({ type: 'connect', text: '已接通' });
+  });
+
+  it('未导入手机生图脚本时明确提示，不启动插件也不请求本机接口', async () => {
+    vi.mocked(metheusVersion).mockReturnValue('');
+    expect(await runMetheusAction({ type: 'open' })).toBe(false);
+    expect(await runMetheusAction({ type: 'connect' })).toBe(false);
+    expect(getState().metheusMessage?.text).toContain('导入脚本 / 正则');
+    expect(showMetheus).not.toHaveBeenCalled();
+    expect(connectMetheus).not.toHaveBeenCalled();
+  });
+
+  it('手机生图可单独导入脚本或正则，也能一并导入，不触发其他检查或连接', async () => {
+    vi.mocked(isDesktop).mockReturnValue(false);
+    const script = { name: 'script.json' } as File;
+    const rules = { name: 'regex.json' } as File;
+    vi.mocked(updateMetheus).mockResolvedValue('导入完成');
+    for (const files of [[script], [rules], [rules, script]]) {
+      expect(await runMetheusAction({ type: 'import', files })).toBe(true);
+      expect(updateMetheus).toHaveBeenLastCalledWith(files);
+      expect(getState().metheusMessage).toEqual({ type: 'import', text: '导入完成' });
+    }
+    expect(await runMetheusAction({ type: 'import', files: [script, rules, script] })).toBe(false);
+    expect(updateMetheus).toHaveBeenCalledTimes(3);
+    expect(checkPlugin).not.toHaveBeenCalled();
+    expect(connectMetheus).not.toHaveBeenCalled();
   });
 
   it('双马尾入口仅在酒馆助手下按需启动，可从关闭状态直接打开', async () => {

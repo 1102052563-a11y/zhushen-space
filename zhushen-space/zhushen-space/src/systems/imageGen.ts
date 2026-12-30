@@ -1,10 +1,11 @@
 import { receivedGeneration, reportGenerationFailure } from './generationDiagnostics';
-import { useImageGen, imageProxyValue, type ImgService, type NaiConfig, type OpenAIImgConfig, type ComfyConfig } from '../store/imageGenStore';
+import { useImageGen, imageProxyValue, requireImageService, type ImgService, type NaiConfig, type OpenAIImgConfig, type ComfyConfig } from '../store/imageGenStore';
 import { isDesktop } from '../platform';
 import { modelFetch } from '../platform/network';
 import { beginBackgroundGeneration } from '../platform/backgroundGeneration';
 import { useImageBusy } from '../store/imageBusyStore';
 import { googleImage, googleRequest, imagesRequest, nativeGoogle } from './imageModels';
+import { isTagService } from './imageTags';
 import { applyPortraitDna } from './imageDnaProfile';
 import { activeOutfit } from './outfit';
 import type { OutfitRecord } from '../store/outfitStore';
@@ -522,7 +523,7 @@ export function buildPortraitPrompt(f: {
   const bt = (f.bodyType || '').trim() || inferBodyType([f.race, f.baseAppearance, f.appearance, f.appearanceDetails, f.npcTag].map((x) => x || '').join(' '));
   const humanoid = !bt || bt === '人形';
   const imageTags = humanoid ? forceGenderTag((f.imageTags ?? '').trim(), f.gender) : (f.imageTags ?? '').trim();   // 非人形不强制 1girl/1boy 性别 tag
-  const tagSvc = s.portraitService === 'nai' || s.portraitService === 'comfy';
+  const tagSvc = isTagService(s.portraitService);
 
   // —— 非人形（召唤物/野兽/怪物）：走专用「生物」框架，绕开人形肖像（无 1girl、无半身肖像、无人脸五官）——
   if (!humanoid) {
@@ -695,7 +696,7 @@ export async function generateImage(service: ImgService, o: GenOpts): Promise<st
         : config ? '请核对生图接口、尺寸、参考图和工作流设置。'
         : /超时/.test(msg) ? '图片请求超时。'
         : status ? '未能从响应中取得图片，请检查出图格式与下载权限。' : '图片接口请求失败。';
-      const model = ['nai', 'openai', 'gemini', 'custom', 'chatimg', 'comfy'].includes(service) ? service : undefined;
+      const model = ['nai', 'openai', 'gemini', 'custom', 'chatimg', 'comfy', 'metheus'].includes(service) ? service : undefined;
       reportGenerationFailure({ label: '图片生成', model, status, error: problem, mediaReview: [inputs],
         ms: Date.now() - start, stage: config ? '配置' : status && status < 400 ? '响应' : '接口' });
     }
@@ -708,8 +709,13 @@ export async function generateImage(service: ImgService, o: GenOpts): Promise<st
 }
 
 function requestImage(service: ImgService, o: GenOpts): Promise<string> {
+  requireImageService(service);
   const s = useImageGen.getState();
   switch (service) {
+    case 'metheus': return import('../plugins/metheus').then(({ generateMetheusImage }) => {
+      if (o.signal?.aborted) throw new Error('图片请求超时/被取消');
+      return generateMetheusImage(o.prompt, o.signal);
+    });
     case 'nai': return genNai(s.nai, o);
     case 'openai':
     case 'gemini':

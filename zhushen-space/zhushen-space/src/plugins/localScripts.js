@@ -1,7 +1,7 @@
 // The helper normally creates another same-origin iframe for every library script.
 // Sandboxed srcdoc children cannot share a DOM. Run enabled local scripts within
 // the plugin realm, binding the helper's per-script methods to the owning element.
-function installLocalScripts(notice,twintail) {
+function installLocalScripts(notice,twintail,metheus) {
   class LocalScript extends HTMLElement {
     static observedAttributes=['srcdoc','src'];
     connectedCallback(){this.rebuild()}
@@ -28,7 +28,8 @@ function installLocalScripts(notice,twintail) {
       scope.setInterval=(...args)=>{const id=setInterval(...args);timers.add(id);return id};
       scope.setTimeout=(...args)=>{const id=setTimeout(...args);timers.add(id);return id};
       Object.defineProperty(scope,'EjsTemplate',{enumerable:true,get:()=>window.EjsTemplate});
-      const detach=twintail.attach(scope);
+      const image=metheus.attach(scope);
+      const detach=image?.detach ?? twintail.attach(scope);
       this.cleanup=()=>{
         scope.dispatchEvent(new Event('pagehide'));
         detach?.();
@@ -41,7 +42,7 @@ function installLocalScripts(notice,twintail) {
         try{
           const names=Object.keys(scope).filter(k=>/^[a-zA-Z_$][\w$]*$/.test(k));
           const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
-          const execute=new AsyncFunction(...names,'"use strict";\n'+source);
+          const execute=new AsyncFunction(...names,'"use strict";\n'+(image?image.bind(source):source));
           await execute(...names.map(key=>scope[key]));
         }catch(e){notice(e.message,'本地脚本未能运行');console.error('本地脚本',e)}
       });

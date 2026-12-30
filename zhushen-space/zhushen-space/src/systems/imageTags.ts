@@ -1,7 +1,7 @@
 import { generationScope } from './generationDiagnostics';
 import { useSettings, resolveApiChain, type ApiConfig } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
-import { type ImgService } from '../store/imageGenStore';
+import { effectiveEquipService, requireImageService, useImageGen, type ImgService } from '../store/imageGenStore';
 
 /* ════════════════════════════════════════════
    按需把「中文角色/装备描述」用 LLM 翻成英文 danbooru/NAI 标签。
@@ -21,9 +21,9 @@ export function tagsLlmReady(): boolean {
   const c = chain();
   return !!(c[0]?.baseUrl && c[0]?.apiKey);
 }
-/** 标签型服务（NAI/ComfyUI）需要英文 tags；OpenAI/Gemini 等自然语言模型可直接用中文描述 */
+/** 标签型服务使用英文 tags，OpenAI/Gemini 等自然语言模型可直接用中文描述。 */
 export function isTagService(s: ImgService): boolean {
-  return s === 'nai' || s === 'comfy';
+  return s === 'nai' || s === 'comfy' || s === 'metheus';
 }
 
 /** 把中文/英文性别词映射成 danbooru 主体性别 tag（1girl/1boy/futanari）。
@@ -83,7 +83,8 @@ Example —
 input: 寒霜之牙，匕首，蓝色，霜冻钢刃身，皮革缠柄，银制护手，刃上刻满霜纹，淡金品质
 output: dagger, curved blade, frost-blue steel, frosted edge, leather-wrapped hilt, silver guard, intricate frost engraving, runes, glowing faint blue, ornate, high quality, item focus, still life, no humans, simple background`;
 
-async function gen(sys: string, desc: string, signal?: AbortSignal): Promise<string> {
+async function gen(sys: string, desc: string, service: ImgService, signal?: AbortSignal): Promise<string> {
+  requireImageService(service);
   if (!desc.trim()) { console.warn('[ImageTags] 描述为空，跳过标签生成'); return ''; }
   if (!tagsLlmReady()) { console.warn('[ImageTags] LLM 未配置（综合设置→生图设置→正文生图→独立 LLM 路由，或正文 API），无法翻译生图标签 → 将回退到原始字段'); return ''; }
   const responseCheck = generationScope();
@@ -103,5 +104,7 @@ async function gen(sys: string, desc: string, signal?: AbortSignal): Promise<str
   }
 }
 
-export const genPortraitTags = (desc: string, signal?: AbortSignal) => gen(PORTRAIT_SYS, desc, signal);
-export const genEquipTags = (desc: string, signal?: AbortSignal) => gen(EQUIP_SYS, desc, signal);
+export const genPortraitTags = (desc: string, signal?: AbortSignal, service = useImageGen.getState().portraitService) =>
+  gen(PORTRAIT_SYS, desc, service, signal);
+export const genEquipTags = (desc: string, signal?: AbortSignal, service = effectiveEquipService(useImageGen.getState())) =>
+  gen(EQUIP_SYS, desc, service, signal);

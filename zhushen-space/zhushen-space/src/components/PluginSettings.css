@@ -46,7 +46,18 @@
 .pref-plugins .plugin-result:empty { display: none }
 .pref-plugins .pref-card .plugin-message { color: var(--pf-gold); font-size: 13px; margin-top: 9px }
 .pref-plugins .plugin-label, .pref-plugins .plugin-message, .pref-plugins code { overflow-wrap: anywhere }
+.pref-plugins .plugin-metheus { margin-top: 15px; padding-top: 14px; border-top: 1px solid var(--pf-line) }
+.pref-plugins .plugin-metheus a { color: var(--pf-accent); font-size: 13px; text-underline-offset: 3px }
+.pref-plugins .plugin-metheus a:hover, .pref-plugins .plugin-metheus p a { text-decoration: underline }
+.pref-plugins .plugin-metheus .plugin-label { row-gap: 3px }
+.pref-plugins .plugin-metheus .plugin-action { gap: 5px }
+.pref-plugins .plugin-metheus .plugin-result { overflow-wrap: anywhere }
 @media (max-width: 600px) {
   .pref-plugins .plugin-action { min-height: 42px; padding-inline: 10px }
   .pref-plugins .plugin-buttons { gap: 7px }
+  .pref-plugins .plugin-metheus .plugin-action { flex: 1 0 auto; padding-inline: 8px }
+}
+@media (max-width: 389px) {
+  .pref-plugins .plugin-metheus .plugin-action { padding-inline: 6px }
+  .pref-plugins .plugin-metheus .plugin-action svg { display: none }
 }

@@ -12,6 +12,7 @@ import ImageModelFields, { ImageModelPicker, type ImageApiService } from './Imag
 import { NAI_MODELS } from '../systems/imageModels';
 import ApiRoutePicker from './ApiRoutePicker';
 import Toggle from './Toggle';
+import MetheusControls from './MetheusControls';
 
 const inputCls = 'w-full bg-void border border-edge rounded px-2 py-1 text-[13px] font-mono text-slate-200 outline-none focus:border-god';
 function Field({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) {
@@ -78,8 +79,11 @@ function ApiConfigPage() {
         </div>
       </div>
 
+      <MetheusControls onConnected={() => setSvc('metheus')} />
+
       <div className="rounded-lg border border-edge bg-panel p-3 space-y-3">
         <Field label="配置服务" hint="此处只编辑接口。请在上方为肖像、正文或装备选用该服务。"><ServiceSelect value={svc} onChange={setSvc} /></Field>
+        {svc === 'metheus' && <p className="text-xs text-dim leading-relaxed">通过本机端口 8081 直连，无需 API Key。模型和出图参数请在 Metheus 中设置。</p>}
 
         {svc === 'nai' && (
           <div className="space-y-2">
@@ -217,7 +221,7 @@ function PortraitPage() {
       <Field label="自然语言肖像模板（仅 OpenAI/Gemini 用，变量 ${'{gender}'}/${'{appearance}'}/${'{attire}'}/${'{action}'}/${'{portrait_prompt}'} 等）"><textarea rows={6} value={s.portraitTemplate} onChange={(e) => s.setSettings({ portraitTemplate: e.target.value })} className={inputCls + ' resize-y leading-relaxed'} /></Field>
       <Row title="自动生成肖像" desc="每回合约6秒后自动为无立绘的在场NPC+主角补肖像（每回合最多6张，余下下回合继续）" checked={s.autoPortrait} onChange={() => s.setSettings({ autoPortrait: !s.autoPortrait })} />
       <Row title="外观变化时刷新肖像" desc="主角外观文字或生图标签(列19)变化后，自动按新形象重绘已有立绘（需开自动生成；默认开）" checked={s.refreshOnLook} onChange={() => s.setSettings({ refreshOnLook: !s.refreshOnLook })} />
-      <div className="text-[12px] text-dim/50">也可在 NPC 详情「肖像绘卷」/ 主角侧栏点「✨ AI 生成」手动出图。自动生成需先在「生图API配置」配好服务与 Key。</div>
+      <div className="text-[12px] text-dim/50">也可在 NPC 详情「肖像绘卷」/ 主角侧栏点「✨ AI 生成」手动出图。自动生成需先在「生图接口」选好服务并完成配置。</div>
     </div>
   );
 }

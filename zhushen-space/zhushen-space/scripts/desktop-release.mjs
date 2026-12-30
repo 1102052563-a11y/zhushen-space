@@ -51,7 +51,7 @@ async function signAndVerify(root, dir, artifact, name, version, run) {
   const url = `https://github.com/1102052563-a11y/zhushen-space/releases/download/desktop-v${version}/${name}`;
   const manifest = {
     version,
-    notes: '整合开场与续玩、装备图鉴与阶位特效、参谋、合成和剧情检定。改进联机交易、NPC 日记与私信、MVU 结算和剧情恢复。新增女性人形 NPC 私密档案（不限制年龄），合并 96 项资料，首次生成一次提交完整档案，支持编辑和锁定。此次含原生存储更新，请先备份存档，再覆盖安装。',
+    notes: '新增 Metheus 手机本地生图适配。到系统设置 → 插件 → 酒馆助手，导入作者提供的脚本和配套正则 JSON，即可一键连接同机服务，用于人物肖像、装备和正文配图。游戏不含第三方生图脚本、正则或模型。安卓用户请下载新版 APK 覆盖安装，升级前建议备份存档。',
     pub_date: new Date().toISOString(),
     platforms: {
       'windows-x86_64': { url, signature, size: lstatSync(artifact).size, sha256: hash.digest('hex') },

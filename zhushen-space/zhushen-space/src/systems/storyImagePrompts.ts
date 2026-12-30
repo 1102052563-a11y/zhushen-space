@@ -1,12 +1,15 @@
 import { generationScope } from './generationDiagnostics';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
-import { useImageGen } from '../store/imageGenStore';
+import { requireImageService, useImageGen } from '../store/imageGenStore';
 import { useMisc } from '../store/miscStore';
 import { isTagService } from './imageTags';
 import { storyMessages } from './storyPromptTemplates';
 import { buildStoryRoster } from './imageDna';
 import { apiChatFallback } from './apiChat';
 import { appendStoryImages, type StoryTarget } from './imagePhases';
+import { localImageContext, localImageEntries, stripLocalImages } from '../plugins/metheusRegex';
+import type { ChatMessage } from './chatMessage';
+import { pendingShots, type StorySpec } from './storyImagePlan';
 
 export interface ImageResult { ok: number; total: number; error?: string }
 
@@ -44,12 +47,49 @@ export function parseStoryPrompts(reply: string) {
   return arr;
 }
 
+/** 原文中的镜头直接交给本机。相同提示词的还原标记、已生成图与待补图共享一份计划。 */
+function localStoryShots(text: string, count: number, row?: ChatMessage) {
+  // 旧楼层的固化 HTML 可能也包含还原标记，只处理未固化的正文提示词。
+  if (/ld-solidified|data-ld-hash/.test(text)) text = localImageContext(text);
+  const entries = localImageEntries(text);
+  if (!entries.length) return;
+  const planned = new Set<string>();
+  if (row) {
+    for (const image of row.images ?? []) planned.add(image.prompt);
+    for (const shot of pendingShots(row)) planned.add(shot.prompt);
+  }
+  const specs: StorySpec[] = [];
+  const seen = new Set<string>();
+  for (const { prompt, index } of entries) {
+    const clean = prompt.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    if (seen.size > count) break;
+    if (planned.has(clean)) continue;
+    // 只取标签前的可见原文。相邻两个标签可以共用前一段锚点。
+    const preceding = stripLocalImages(text.slice(0, index)).trimEnd();
+    const anchor = preceding.slice(-50).split(/[\r\n<>]/).pop()?.trim() ?? '';
+    specs.push({ prompt: clean, anchor, nsfw: 'sfw' });
+  }
+  return specs;
+}
+
 // 每个楼层、段落单独保存计数与诊断，交错返回时互不覆盖。
-export async function generateStoryImages(narrative: string, count: number, target: StoryTarget): Promise<ImageResult> {
+export async function generateStoryImages(narrative: string, count: number, target: StoryTarget,
+  row?: ChatMessage, original = row?.raw): Promise<ImageResult> {
   const { current } = target;
   const empty = { ok: 0, total: count };
   if (!current()) return empty;
   const ig = useImageGen.getState();
+  requireImageService(ig.storyService);
+  if (ig.storyService === 'metheus') {
+    const shots = localStoryShots(original ?? narrative, count, row);
+    if (shots) {
+      const ok = await appendStoryImages(target, shots, ig.storyService);
+      return { ok, total: shots.length, error: ok < shots.length ? '已保留失败图片的提示词，可在本楼补图。' : undefined };
+    }
+  }
+  narrative = stripLocalImages(narrative);
   const ss = useSettings.getState();
   const legacy = ss.textUseSharedApi ? ss.api : ss.textApi;
   const chain = resolveApiChain('image_story_llm', legacy);
@@ -85,7 +125,8 @@ export async function generateStoryImages(narrative: string, count: number, targ
     if (current()) console.warn('[StoryImg] 提词请求失败', error);
   }
   if (!current()) return empty;
-  const specs = parseStoryPrompts(raw);
+  const specs = ig.storyService === 'metheus'
+    ? localStoryShots(raw, count) ?? parseStoryPrompts(raw) : parseStoryPrompts(raw);
   if (specs.length === 0) return { ...empty,
     error: raw ? '未解析到有效的配图提示词，请检查模型返回格式。' : '提示词模型未返回内容，请检查接口设置。',
   };

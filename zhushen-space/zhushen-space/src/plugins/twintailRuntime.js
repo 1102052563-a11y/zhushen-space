@@ -84,5 +84,5 @@ function createTwintail(port,story,saveSoon) {
     api().openPanel();
     return true;
   }
-  return {attach,open,storyFetch:()=>api()?running.fetch.bind(running):undefined};
+  return {attach,open,close:()=>api()?.closePanel?.(),storyFetch:()=>api()?running.fetch.bind(running):undefined};
 }

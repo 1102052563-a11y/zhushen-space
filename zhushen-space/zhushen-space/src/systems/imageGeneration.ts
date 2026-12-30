@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useImageGen, effectiveEquipService } from '../store/imageGenStore';
+import { useImageGen, effectiveEquipService, requireImageService } from '../store/imageGenStore';
 import { captureBackground } from './backgroundTasks';
 import type { ChatMessage } from './chatMessage';
 import { portraitJobs, equipmentJobs } from './imageJobs';
@@ -52,8 +52,10 @@ export function createImageGeneration(ctx: ImageContext, ui: ImageUI) {
     const ig = useImageGen.getState();
     const jobs = portraitJobs(ig);
     if (!jobs.length) return;
-    await tasks.run('portrait', '肖像', (current, progress) =>
-      generateBatch(jobs, current, progress, job => generatePortrait(job, ig.portraitService, ig.portraitNegative, current)));
+    await tasks.run('portrait', '肖像', (current, progress) => {
+      requireImageService(ig.portraitService);
+      return generateBatch(jobs, current, progress, job => generatePortrait(job, ig.portraitService, ig.portraitNegative, current));
+    });
   }
 
   async function runEquipImagePhase() {
@@ -61,8 +63,10 @@ export function createImageGeneration(ctx: ImageContext, ui: ImageUI) {
     const jobs = equipmentJobs(ig);
     if (!jobs.length) return;
     const service = effectiveEquipService(ig);
-    await tasks.run('equipment', '装备图', (current, progress) =>
-      generateBatch(jobs, current, progress, job => generateEquipment(job, service, ig.equipNegative, current)));
+    await tasks.run('equipment', '装备图', (current, progress) => {
+      requireImageService(service);
+      return generateBatch(jobs, current, progress, job => generateEquipment(job, service, ig.equipNegative, current));
+    });
   }
 
   function rerunImages() {
@@ -83,7 +87,7 @@ export function createImageGeneration(ctx: ImageContext, ui: ImageUI) {
     return { id, updateFloor: ctx.updateFloor, accepts, current: Object.assign(valid, { signal: source.signal }) };
   }
 
-  async function runStoryImagePhase(narrative: string, id: number) {
+  async function runStoryImagePhase(narrative: string, id: number, raw?: string) {
     if (progressive?.id === id && progressive.pending.length) {
       const running = progressive;
       await Promise.all(running.pending);
@@ -91,13 +95,15 @@ export function createImageGeneration(ctx: ImageContext, ui: ImageUI) {
       return;
     }
     if (!useImageGen.getState().autoStory) return;
+    const floor = ctx.rows().find(row => row.id === id && row.role === 'assistant');
     await tasks.run('story:' + id, '正文配图', current =>
-      generateStoryImages(narrative, imageCount(), storyTarget(id, current, row => row.role === 'assistant')), undefined, id);
+      generateStoryImages(narrative, imageCount(), storyTarget(id, current, row => row.role === 'assistant'), floor, raw), undefined, id);
   }
 
   function maybeDispatchProgressiveImages(text: string, id: number, source: Current) {
     const ig = useImageGen.getState();
-    if (!ig.autoStory || !ig.storyProgressive || !source()) return;
+    // 本机标签可能分布在最后一段。等完整正文后统一取图，避免流式提词和标签各画一遍。
+    if (!ig.autoStory || !ig.storyProgressive || ig.storyService === 'metheus' || !source()) return;
     if (progressive?.id !== id) progressive = { id, offset: 0, pending: [] };
     const batch = progressive;
     const count = imageCount();
@@ -119,7 +125,7 @@ export function createImageGeneration(ctx: ImageContext, ui: ImageUI) {
   async function manualStoryImagesForMsg(id: number, action?: StoryImageAction) {
     if (manual || tasks.hasFloor(id)) return;
     const msg = ctx.rows().find(row => row.id === id);
-    if (msg?.role !== 'assistant' || !msg.content.trim()) return;
+    if (msg?.role !== 'assistant' || (!msg.content.trim() && !msg.raw?.includes('local_img'))) return;
     const { role, content, raw } = msg;
     const unchanged = (row: ChatMessage) => row.role === role && row.content === content && row.raw === raw;
     if (action?.kind === 'dismiss') {
@@ -133,8 +139,9 @@ export function createImageGeneration(ctx: ImageContext, ui: ImageUI) {
     ui.manual(id);
     try {
       await tasks.run('story:' + id, retry ? '补画缺图' : '手动正文配图', (current, progress) => {
-        if (!retry) return generateStoryImages(content, imageCount(), storyTarget(id, current, unchanged));
+        if (!retry) return generateStoryImages(content, imageCount(), storyTarget(id, current, unchanged), msg);
         const ig = useImageGen.getState();
+        requireImageService(ig.storyService);
         const size = ig.storySize && ig.storySize !== 'inherit' ? ig.storySize : undefined;
         return generateBatch(retry, current, progress, shot => {
           const target = storyTarget(id, current, row => unchanged(row) && pendingShots(row).some(p => sameShot(p, shot)));
