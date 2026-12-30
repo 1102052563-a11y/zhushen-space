@@ -1,4 +1,5 @@
 import { RealmSwitch } from './RealmSwitch';
+import { HeaderScroll } from './HeaderScroll';
 import { usePlayer } from '../store/playerStore';
 import { memo, useLayoutEffect, useRef, type Dispatch, type SetStateAction } from 'react';
 import { isDesktop } from '../platform';
@@ -90,9 +91,9 @@ export const GameHeader = memo(function GameHeader({
             {source && <span className="hdr-source whitespace-nowrap text-xs tabular-nums">
               <span className="hdr-sub">世界之源</span> <b>{source}</b>
             </span>}
-            {miscWeather && <span className="hdr-sub hdr-weather hdr-scroll" key={miscWeather}>{miscWeather}</span>}
+            {miscWeather && <HeaderScroll className="hdr-weather" key={miscWeather}>{miscWeather}</HeaderScroll>}
           </span>
-          {clocks.length > 0 && <span className="hdr-sub hdr-clocks hdr-scroll" key={worldName}>
+          {clocks.length > 0 && <HeaderScroll className="hdr-clocks" key={JSON.stringify([worldName, paradise, local])}>
             {/* 手机先显示两地时分，横滑后仍能阅读完整历法。 */}
             {clocks.some(c => c.brief !== c.value) && <span className="hdr-pair hdr-brief" aria-hidden="true">
               {clocks.map(c => <span key={c.label}><b>{c.label}</b><span>{c.brief}</span></span>)}
@@ -100,7 +101,7 @@ export const GameHeader = memo(function GameHeader({
             <span className="hdr-pair">
               {clocks.map(c => <span key={c.label}><b>{c.label}</b><span>{c.value}</span></span>)}
             </span>
-          </span>}
+          </HeaderScroll>}
         </span>
       </RealmSwitch>
       <div className="flex-1 flex items-center justify-end gap-2 min-w-0 relative z-10">

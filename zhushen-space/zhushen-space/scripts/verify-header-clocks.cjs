@@ -176,6 +176,21 @@ async function scenario(browser) {
         await header.screenshot({ path: resolve(process.env.ZS_CAPTURE, '长天气-' + width + '.png'), animations: 'disabled' });
     }
     const longName = '北境群岛·TheForgottenKingdomBeyondTheWinterSea';
+    // 测试域默认减少动态效果，仅在这里启用滚动，确认世界名与两条信息彼此独立。
+    const nameBox = await header.locator('.hdr-time').boundingBox();
+    const weatherRow = header.locator('.hdr-weather');
+    await page.mouse.move(5, 500);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await page.waitForFunction(() => ['.hdr-weather', '.hdr-clocks'].every(s => document.querySelector(s).scrollLeft > 8));
+    await weatherRow.hover();
+    const paused = await weatherRow.evaluate(el => el.scrollLeft);
+    const clockLeft = await header.locator('.hdr-clocks').evaluate(el => el.scrollLeft);
+    await page.waitForFunction(x => document.querySelector('.hdr-clocks').scrollLeft > x + 10, clockLeft);
+    assert.equal(await weatherRow.evaluate(el => el.scrollLeft), paused, '悬停应只暂停所在行');
+    await page.mouse.move(5, 500);
+    await page.waitForFunction(x => document.querySelector('.hdr-weather').scrollLeft > x + 5, paused);
+    assert.deepEqual(await header.locator('.hdr-time').boundingBox(), nameBox, '滚动时世界名应保持原位');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await loadTime({ worldName: longName, worldTime: '北风历第二百零一年霜雪月第十八日·黎明前'.repeat(4) });
     for (const width of [1024, 390, 320]) {
       await fit(width);
