@@ -5,8 +5,12 @@ import { lkFactionField, useLocks } from '../../store/lockStore';
 import { useMisc } from '../../store/miscStore';
 import { runStateTransaction } from '../stateTransaction';
 import { buildFactions, planFactions } from './factions';
-import { applyMvuPatch, parseMvuReply } from './protocol';
+import { retrySelection } from './moduleRetry';
+import { nativePatch } from './nativePatch';
+import { applyMvuPatch, parseMvuReply, publicMvuData } from './protocol';
+import { publicMvuPath } from './publicPaths';
 import { withRelaxedMvu } from './relaxed';
+import { issue } from './settlementGroups';
 
 const original = [useFaction, useMisc, useLocks].map(store => {
   const state = store.getState();
@@ -122,6 +126,51 @@ it('提示词列出建档字段，完整对象可提交，同轮多个组织分�
     { op: 'insert', path: '/势力/F8/新增大事/-', value: { 描述: '封锁东门', 地点: '东门' } }])();
   expect(live().F8).toMatchObject({ name: '白塔会', goal: sample.目标, favorToPlayer: 5,
     deeds: [{ description: '封锁东门', location: '东门', time: '第1天 12:00' }] });
+});
+
+const events = ['封锁桥头', '撤回后卫'].map((描述, i) => ({
+  op: 'insert', path: '/势力/F' + (i + 1) + '/近期大事/-', value: { 时间: '第2天 07:00', 地点: '东桥', 描述 },
+}));
+
+it('近期大事的追加只进入原编号的大事队列，保留旧记录并按描述去重', () => {
+  plan([add({ 名称: '白塔会', 大事: [{ 描述: '巡视城门' }] }), add({ 名称: '青鸟会' })], '白塔会和青鸟会巡城。')();
+  const { data } = buildFactions();
+  expect(publicMvuData(data).势力).toMatchObject({ F1: { _近期大事: [{ 描述: '巡视城门' }], 大事: [] } });
+  plan(events)();
+  plan(events.map(row => ({ ...row, op: 'add', path: '/stat_data' + row.path })))();
+  expect(live().F1.deeds).toMatchObject([{ description: '巡视城门' }, { description: '封锁桥头', time: '第2天 07:00', location: '东桥' }]);
+  expect(live().F2.deeds).toMatchObject([{ description: '撤回后卫' }]);
+  expect(nativePatch(data, events).after.势力).toMatchObject({
+    F1: { 新增大事: [events[0].value] }, F2: { 新增大事: [events[1].value] },
+  });
+});
+
+it('历史 MVU-520 以大事路径修复时仍按原顺序和编号匹配，保留原文', () => {
+  plan([add(), add({ 名称: '青鸟会' })], '白塔会和青鸟会巡城。')();
+  const { data } = buildFactions();
+  const code = (rows: object[]) => '<UpdateVariable><Analysis>Events.</Analysis><JSONPatch>' + JSON.stringify(rows) + '</JSONPatch></UpdateVariable>';
+  const retry = retrySelection({ code: code(events), separate: true, issues: [issue(520, '父路径不存在', '跳过', [0, 1])] }, 0);
+  const fixed = events.map(row => ({ ...row, path: row.path.replace('近期大事', '大事') }));
+  expect(retry.paths).toEqual(fixed.map(row => row.path));
+  expect(retry.combine(code(fixed), data, { aiRepair: true }).selection.original).toBe(code(events));
+  expect(() => retry.combine(code([...fixed].reverse()), data, { aiRepair: true })).toThrow('范围');
+});
+
+it('大事别名不开放旧记录、锁定项、未列出的编号或其他同名字段', () => {
+  plan([add()])();
+  useFaction.getState().upsertFaction('F2', { name: '旧军', inCurrentWorld: false });
+  const first = events[0];
+  for (const path of ['/势力/F1/近期大事/0', '/势力/F1/_近期大事/-', '/势力/F2/近期大事/-', '/势力/F99/近期大事/-'])
+    expect(() => plan([{ ...first, path }])).toThrow();
+  expect(() => plan([{ ...first, op: 'replace' }])).toThrow();
+  expect(() => plan([{ ...first, value: { 地点: '东桥' } }])).toThrow();
+  const collision = { 势力: { F1: { 名称: 'F2', 新增大事: [] } }, 新增势力: [] };
+  expect(() => nativePatch(collision, [events[1]])).toThrow('编号');
+  expect(() => nativePatch(collision, [{ ...first, op: 'replace' }])).toThrow('追加');
+  expect(publicMvuPath('/自定义/势力/F1/近期大事/-')).toBe('/自定义/势力/F1/近期大事/-');
+  useLocks.getState().lock(lkFactionField('F1', 'deeds'));
+  expect(() => plan([first])).toThrow('锁定');
+  expect(Object.keys(live())).toEqual(['F1', 'F2']);
 });
 
 it('跨世界同名势力不能借入场回合修改原档案，新世界可独立建档', () => {

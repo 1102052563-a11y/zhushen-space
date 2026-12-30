@@ -3,6 +3,7 @@ import { useWorldRecord } from '../../store/worldRecordStore';
 import { missionGuide } from '../paradiseMission';
 import { isTerminalTaskStatus } from '../questGuard';
 import { sameWorld, isHomeWorld } from '../worldScope';
+import { nextRingFieldsRule } from './questTime';
 
 export const routeRule = '正式发布世界主线时用稳定总名，不把第几环写进总名。依据世界阶段、公开终局规划分环，通常5至8环，短篇3环，最多12环。每环一个可核验的成果，上一环获得的证据、权限或局势变化引出下一环。只写目标，不提前写答案、幕后身份、未定奖惩或完成状态。';
 export const sideRule = '可选委托须确已接取才登记，分别写类型“支线”或“隐藏”。传闻、拒绝、仅发现线索和待选择均不建档。按原编号单独更新或结束，不推进主环，不重发已结任务。';
@@ -12,7 +13,8 @@ export function mvuQuestGuide(needMain: boolean) {
     '      - ' + missionGuide(),
     '      - ' + (needMain ? '若已发布主线，记录本世界的终局和整条路线。' : '') + routeRule,
     '      - 部分达成只写一两句进度，注明已有成果和缺项。本环全部达标就对原编号 replace /任务/T_编号/完成本环 为 true，并写 /任务/T_编号/本环总结 记录具体成果，进度写下一步。只写进度不会换环。已有后环由系统激活，不改当前环和分环，不另建主线。只有终局兑现才写整条已完成。',
-    '      - 旧主线没有后环且本环验收后还有新目标，同批 replace /任务/T_编号/下一环 为 {"目标":"本次揭晓的具体行动与验收条件"}，可附提示、时限及奖惩，沿用分环字段。若全部已验收且缺续环，只补下一环。未揭晓写进度“等待下一环”。仅在表中有该字段时使用。',
+    '      - 旧主线没有后环且本环验收后还有新目标，同批 replace /任务/T_编号/下一环 为 {"目标":"本次揭晓的具体行动与验收条件"}，' +
+      nextRingFieldsRule + '若全部已验收且缺续环，只补下一环。未揭晓写进度“等待下一环”。仅在表中有该字段时使用。',
     '      - ' + sideRule,
   ];
 }

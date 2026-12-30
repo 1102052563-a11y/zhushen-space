@@ -6,6 +6,7 @@ import { isRelaxedMvu } from './relaxed';
 import { MvuValidationError } from './validation';
 
 export const questTimeRule = '任务和分环的截止时间必须晚于其开始时间。沿用正文时限，紧急任务允许分钟、小时或天。可写同历法绝对时间，或从开始算的时长（如 30分钟、3小时、2天）。未公布时限则省略。';
+export const nextRingFieldsRule = '可附提示、开始时间、截止时间、奖励、惩罚。时限写在“截止时间”中，未公布就省略。';
 
 const clock = /(\d{1,2})[:：](\d{2})(?:[:：]\d{2})?$/;
 const pad = (n: number) => String(n).padStart(2, '0');

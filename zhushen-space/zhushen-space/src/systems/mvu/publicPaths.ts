@@ -77,9 +77,15 @@ function walletAlias(path: string) {
   return match ? '/世界/当地货币' + (match[1]?.startsWith('名') ? '名' : '') : path;
 }
 
+// 旧回复有时把只读摘要「_近期大事」去掉下划线当作追加入口。仅识别编号下的末尾追加路径。
+function factionDeedPath(path: string) {
+  return path.replace(/^(\/势力\/F\d+)\/近期大事\/-$/, '$1/大事/-');
+}
+
 export function publicMvuPath(path: string) {
   if (!path.startsWith('/')) return path;
-  const parts = walletAlias(path.replace(/^\/stat_data\//, '/')).slice(1).split('/');
+  const source = factionDeedPath(path.replace(/^\/stat_data\//, '/'));
+  const parts = walletAlias(source).slice(1).split('/');
   for (let i = 0; i < Math.min(4, parts.length); i++) {
     const scope = fields(parts.slice(0, i));
     if (scope) parts[i] = publicKey(parts[i], scope);
@@ -156,11 +162,11 @@ function childKey(scope: string[], key: string) {
 export function internalMvuOperation(item: Data, data: Data, pointer: (s: string) => string[]): Data {
   if (typeof item.path !== 'string') return item;
   const rawPath = item.path.replace(/^\/stat_data\//, '/');
-  const source = (item.op === 'insert' || item.op === 'add') && rawPath === '/主角/经历/-' ? '/经历/-' : rawPath;
+  const insert = item.op === 'add' || item.op === 'insert';
+  const source = !insert ? rawPath : rawPath === '/主角/经历/-' ? '/经历/-' : factionDeedPath(rawPath);
   const path = object(data.世界) && own(data.世界, '当地货币') ? walletAlias(source) : source;
   const parts = pointer(path);
   const encoded = path.slice(1).split('/');
-  const insert = item.op === 'add' || item.op === 'insert';
   let value = item.value;
   for (let i = 0; i < Math.min(4, parts.length); i++) {
     const scope = fields(parts.slice(0, i));

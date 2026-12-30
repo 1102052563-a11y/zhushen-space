@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import { load } from 'js-yaml';
 import { replayRules } from './replayRules';
+import { mvuQuestGuide } from './questGuide';
+import { nextRingFieldsRule } from './questTime';
 import { buildMvuSnapshot } from './snapshot';
 import { projectMvuContext, captureContext } from './context';
 import { renderMvu } from './narrative';
@@ -12,6 +14,15 @@ it('旧楼重算物品用尽改用 remove，装备规则不变', () => {
   expect(rules).not.toContain('不移除键');
   expect(rules).toContain('装备仅破损时保留');
   expect(replayRules(rules)).toBe(rules);
+});
+
+it('无新增任务段的旧楼也更新下一环的截止时间写法，保留自定义规则且可重复重算', () => {
+  const current = mvuQuestGuide(false).join('\n') + '\n      - 自定义时限及奖惩。';
+  expect(current).toContain('时限写在“截止时间”中');
+  const legacy = current.replace(nextRingFieldsRule, '可附提示、时限及奖惩，沿用分环字段。');
+  expect(legacy).not.toBe(current);
+  expect(replayRules(legacy)).toBe(current);
+  expect(replayRules(current)).toBe(current);
 });
 
 it('旧版重算沿用原回合限制，任务与势力按名称建档，规则仍是可解析的 YAML', () => {

@@ -155,10 +155,21 @@ export function questRules(guarded: boolean, needMain: boolean) {
   ].join('\n');
 }
 
+// 旧版提示词用“时限”指代新分环的截止时间。仅在创建分环时兼容，既有任务和分环仍对照快照逐项校验。
+function newRingRecord(value: unknown, additional: string[] = []): Data {
+  const row = record(value, ['目标'], ['序号','奖励','惩罚','开始时间','截止时间','时限','可选','提示', ...additional]);
+  if (!Object.hasOwn(row, '时限')) return row;
+  const { 时限, ...canonical } = row;
+  const alias = text(时限, '本环时限', 64, true);
+  const end = text(row.截止时间, '本环截止时间', 64, true);
+  check(!alias || !end || alias === end, '分环时限与截止时间不一致');
+  return { ...canonical, 截止时间: end || alias };
+}
+
 // 新公开目标是一次性的提交字段，不能直接替换历史路线。续接扁平旧档时保留原目标作为第一环。
 function extendQuest(t: MiscTask, rings: QuestRing[], extra: unknown, now: string, repairs?: string[]) {
   if (extra == null) return;
-  const row = record(extra, ['目标'], ['序号','奖励','惩罚','开始时间','截止时间','可选','提示']);
+  const row = newRingRecord(extra);
   const goal = text(row.目标, '下一环目标', 160);
   const tail = rings.at(-1) ?? oldFirstRing(t);
   if ((rings.length ? rings : [tail]).some(r => key(r.goal) === key(goal))) return;
@@ -200,7 +211,8 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
     row.完成本环 = true;
     repairs?.push(t.id + ' 已按本轮连续交接及验收结果补记完成本环');
   }
-  if (current && row.完成本环 === true && isRelaxedMvu()) {
+  const relaxed = isRelaxedMvu();
+  if (current && row.完成本环 === true && (relaxed || row.下一环 != null)) {
     const index = rings.indexOf(current);
     const proposed = rows(row.分环, rings.length + 1).slice();
     const turn = record(proposed[index], Object.keys(old.分环[index]));
@@ -213,7 +225,7 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
     }
     // 同一次交接可能还会把紧邻的计划环标为 active。只消除状态回显，仍逐项校验目标、编号、奖惩和时限。
     const following = rings[index + 1];
-    if (following?.status === 'planned' && following.idx === current.idx + 1) {
+    if (relaxed && following?.status === 'planned' && following.idx === current.idx + 1) {
       const planned = record(proposed[index + 1], Object.keys(old.分环[index + 1]));
       if (typeof planned.状态 === 'string' && ringState(planned.状态) === 'active') {
         proposed[index + 1] = { ...planned, 状态: old.分环[index + 1].状态 };
@@ -225,20 +237,24 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
         repairs?.push(t.id + ' 下一环已有计划，保留既定目标');
       }
     }
-    if (proposed.length > rings.length && index === rings.length - 1 && !isTerminalTaskStatus(String(row.状态))) {
-      const extra = record(proposed.pop(), ['目标'], ['序号','状态','奖励','惩罚','开始时间','截止时间','可选','提示']);
-      check(extra.序号 === undefined || extra.序号 === current.idx + 1, '新公开的分环序号须连续');
+    if (relaxed && proposed.length > rings.length && index === rings.length - 1 && !isTerminalTaskStatus(String(row.状态))) {
+      const extra = { ...newRingRecord(proposed.pop(), ['状态']) };
       if (row.下一环 != null) {
-        const handoff = record(row.下一环, ['目标'], ['序号','奖励','惩罚','开始时间','截止时间','可选','提示']);
-        check(handoff.目标 === extra.目标, '两处下一环目标不一致');
+        const handoff = newRingRecord(row.下一环);
+        for (const [field, val] of Object.entries(handoff)) {
+          check(!Object.hasOwn(extra, field) || extra[field] === val, '两处下一环' + field + '不一致');
+          extra[field] = val;
+        }
+        row.下一环 = null;
       }
+      check(extra.序号 === undefined || extra.序号 === current.idx + 1, '新公开的分环序号须连续');
       const ring = create({ 名称: '本环后续', 描述: extra.目标, 分环: [{ ...extra, 序号: 1 }] }, t.id, now, repairs).rings![0];
       if (!t.locked && !t.prof) {
         rings.push({ ...ring, idx: current.idx + 1, status: 'planned' });
         repairs?.push(t.id + ' 已按顺序录入新公开的第' + (current.idx + 1) + '环，原有分环不变');
       } else repairs?.push(t.id + ' 任务链已锁定，未追加分环，请核对最新进度');
     }
-    if (row.当前环 === current.idx + 1 && (rings.some(r => r.idx === row.当前环) || row.下一环 != null || t.locked || t.prof))
+    if (relaxed && row.当前环 === current.idx + 1 && (rings.some(r => r.idx === row.当前环) || row.下一环 != null || t.locked || t.prof))
       row.当前环 = old.当前环;
     row.分环 = proposed;
   }
@@ -407,8 +423,7 @@ function create(value: unknown, id: string, now: string, repairs?: string[]): Mi
   const startTime = questStart(now, declared);
   const endTime = questDeadline(startTime, text(row.截止时间, '截止时间', 64, true), id, repairs);
   const rings = listed.map((item, index): QuestRing => {
-    const r = record(item, ['目标'], ['序号', '提示', '奖励', '惩罚', '可选', '开始时间', '截止时间', '进度',
-      ...(isRelaxedMvu() ? ['状态'] : [])]);
+    const r = newRingRecord(item, isRelaxedMvu() ? ['进度', '状态'] : ['进度']);
     if ('状态' in r) check(typeof r.状态 === 'string' && ringState(r.状态) === (index ? 'planned' : 'active'),
       '新建任务分环只能重复声明首环进行中、后续环未开启');
     // 新任务仍按数组位置编号。模型照抄的序号只用于核对，不参与排序或写入。

@@ -33,6 +33,58 @@ describe.each(['严格','宽松','原生'])('MVU %s任务交接', mode => {
     if (mode === '原生') return applyNativeWorld(before, after);
     withRelaxedMvu(mode === '宽松', () => planQuests(before, after, '')());
   }
+  it('交接中的时限只写入新环，重复的已完成和摘要只验收一次', () => {
+    const worldName = '亚人世界', endTime = '亚人世界·第5日 17:30';
+    useMisc.setState({ worldName, worldTime: '亚人世界·第2日 07:17', tasks: [{ ...first, worldName, endTime }] });
+    const 下一环 = { 目标: '沿北侧排水渠核实逃亡路线', 提示: '北线检查站已开始拦截核查',
+      奖励: '于世界结算时按评级统一核算发放', 惩罚: '超时则判定主线失败', 时限: '亚人世界·第3日 17:30' };
+    const 本环总结 = '已抵达封锁区外围，核实警力联合布控和目标逃亡方向';
+    const 进度 = '第一环已完成，进入第二环：追踪核实目标最新落脚区域';
+    commit({ 完成本环: true, 本环总结, 进度, 下一环, '分环/0/状态': '已完成', '分环/0/总结': '确认逃亡方向' });
+    expect(current()).toMatchObject({ currentRing: 2, progress: 进度, endTime, desc: 下一环.目标, rings: [
+      { idx: 1, status: 'done', summary: 本环总结, goal: first.rings![0].goal },
+      { idx: 2, status: 'active', goal: 下一环.目标, hint: 下一环.提示, reward: 下一环.奖励,
+        penalty: 下一环.惩罚, endTime: 下一环.时限 },
+    ] });
+    expect((snapshot().任务 as Row).T_1).toMatchObject({ 当前环: 2, 下一环: null,
+      分环: [{ 状态: 'done' }, { 状态: 'active', 截止时间: 下一环.时限 }] });
+  });
+  it('下一环的相对时限沿用原截止时间校验，冲突、倒挂、越权均不落库', () => {
+    useMisc.setState({ worldTime: world + '·第1日 09:00', tasks: [first] });
+    const handoff = (fields: Row) => commit({ 完成本环: true, 下一环: { 目标: '追索巡船', ...fields } });
+    for (const invalid of [{ 时限: '3小时', 截止时间: '1小时' }, { 时限: '0分钟' }, { 时限: '第1日 08:00' },
+      { 时限: '外港·第2日 09:00' }, { 时限: 90 }, { 时限: '45分钟', 强制完成: true }]) {
+      expect(() => handoff(invalid)).toThrow();
+      expect(current()).toEqual(first);
+    }
+    handoff({ 时限: '45分钟', 截止时间: '45分钟' });
+    expect(current().rings?.[1].endTime).toBe(world + '·第1日 09:45');
+  });
+  if (mode !== '原生') it('重复验收不能顺手改写首环的目标或截止时间', () => {
+    useMisc.setState({ tasks: [first] });
+    for (const field of ['目标', '截止时间']) {
+      expect(() => commit({ 完成本环: true, 下一环: { 目标: '追索巡船', 时限: '1小时' },
+        '分环/0/状态': '已完成', ['分环/0/' + field]: '第2日 07:00' })).toThrow('只读');
+      expect(current()).toEqual(first);
+    }
+  });
+  if (mode !== '严格') it('同时追加分环和提交下一环时合并缺项，两个不同期限不得互相覆盖', () => {
+    useMisc.setState({ tasks: [first] });
+    const 目标 = '追索巡船', 下一环 = { 目标, 提示: '寻找引航员', 时限: '第2日 17:30' };
+    const before = snapshot(), after = structuredClone(before);
+    const row = (after.任务 as Record<string, Row>).T_1;
+    Object.assign(row, { 完成本环: true, 下一环 });
+    const extra: Row = { 目标, 奖励: '银币', 截止时间: '第2日 13:00' };
+    (row.分环 as Row[]).push(extra);
+    const apply = () => mode === '原生' ? applyNativeWorld(before, after) :
+      withRelaxedMvu(true, () => planQuests(before, after, '')());
+    expect(apply).toThrow('截止时间不一致');
+    expect(current()).toEqual(first);
+    delete extra.截止时间;
+    apply();
+    expect(current().rings).toMatchObject([{ status: 'done' },
+      { status: 'active', goal: 目标, reward: extra.奖励, hint: 下一环.提示, endTime: 下一环.时限 }]);
+  });
   it.each([false, true])('必选环全清后由玩家决定是否接受额外目标，继续=%s', accept => {
     commit({}, [{ ...main, 分环: [main.分环[0], main.分环[3]] }]);
     commit({ 完成本环: true });

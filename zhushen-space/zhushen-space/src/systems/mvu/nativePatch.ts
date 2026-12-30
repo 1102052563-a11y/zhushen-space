@@ -45,6 +45,11 @@ function locate(root: Data, source: unknown, append: boolean, value?: unknown) {
   const parts = publicMvuPath(path).slice(1).split('/').map(k => k.replace(/~1/g, '/').replace(/~0/g, '~'));
   if (parts.some(reserved)) throw Error('无法寻址该数据键');
   const literal = path.replace(/^\/stat_data\//, '/').slice(1).split('/');
+  // 编号不存在时不能按名称命中另一份势力档案。
+  if (parts[0] === '势力' && /^F\d+$/.test(parts[1]) && parts[2] === '大事' && parts[3] === '-' && parts.length === 4) {
+    if (!Object.hasOwn(row(root.势力), parts[1])) throw Error('本轮势力表中没有此编号');
+    if (literal[2] === '近期大事' && !append) throw Error('势力大事仅支持追加');
+  }
   let parent: unknown = root;
   for (let i = 0; i < parts.length; i++) {
     const scope = i === 0 || i === 2 && ['在场NPC','新增NPC','宠物','新增宠物','副职业','势力','新增势力'].includes(parts[0]);

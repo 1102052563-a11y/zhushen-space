@@ -1,7 +1,7 @@
 import { partyRule, presenceRule } from './castScene';
 import { npcRelationRule } from '../npcRelationRule';
 import { currencyRule } from './localCurrency';
-import { questTimeRule } from './questTime';
+import { nextRingFieldsRule, questTimeRule } from './questTime';
 import { paymentRules } from './tradePayment';
 import { trimReplayRules } from './retiredFields';
 
@@ -15,6 +15,7 @@ export function replayRules(rules: string) {
   rules = rules.replace('若给截止时间，须为至少七天后的绝对世界时间。', questTimeRule)
     .replace('消耗 1 份对 /物品/编号/数量 用 delta -1，用尽 replace 为 0，不移除键。',
       '还有剩余对 /物品/编号/数量 用 delta（如 -1）。最后一件或整堆用尽只写 remove /物品/原编号，不带 value。')
+    .replace('可附提示、时限及奖惩，沿用分环字段。', nextRingFieldsRule)
     .replace('关系用 B1:关系;C2:关系 格式，保留未变化关系。状态限 512 字符，关系限 240 字符。', npcRelationRule + '状态限 512 字符。')
     .replace(/在场用布尔值。正文明确本人离场[^\n]*?(?=确认死亡须正文点名)/, presenceRule)
     .replace(/队友不可直接离场。[^\n]*/, partyRule)
