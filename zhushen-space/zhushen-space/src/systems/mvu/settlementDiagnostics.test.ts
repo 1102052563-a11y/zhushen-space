@@ -216,8 +216,31 @@ it('AI 修复 HTTP 200 后回退，原记录给出安全的业务原因并保留
   expect(event(id)).toMatchObject({ status: 200, stage: '校验', label: 'MVU · AI 修复',
     problem: expect.stringContaining('实际消耗'), reply: expect.stringContaining('山雾') });
   expect(JSON.stringify(event(id))).not.toContain('privateValue');
+  expect(event(id)?.mvuCode).toBeUndefined();
   expect(event(other)?.problem).toBe('');
   expect(generationLog.snapshot()).toHaveLength(2);
+});
+
+it.each([false, true])('生成记录保留原回包，主输出按实际结算顺序合并，另有失败组 %s', partial => {
+  const coins = { op: 'delta', path: '/主角/乐园币', value: 17 };
+  const hp = { op: 'delta', path: '/主角/生命值', value: -1 };
+  const secret = 'mock-private-credential';
+  useSettings.setState({ textApi: { ...settings.textApi, apiKey: secret } });
+  const tail = { op: 'replace', path: '/世界/地点', value: '山脚' + secret };
+  const raw = update([hp]), id = trace(raw, 'MVU · AI 修复');
+  const code = update([coins, hp, ...(partial ? [{ ...weather, value: '待重算' }] : []), tail]);
+  const issues = partial ? [issue(510, '天气', '跳过', [2])] : [];
+  const reroll: MvuReroll = { content: story, code, repair: { original: '旧代码', reason: '生命值' } };
+  bindMvuRepairTrace(reroll, id, { code: '旧代码' });
+  expect(event(id)?.mvuCode).toBeUndefined();
+  reportMvuSettlement({ reroll }, { plan: {}, commands: '', issues }, false, { code, issues });
+  const record = event(id)!;
+  expect(record.mvuResult).toBe(partial ? '已修复所选项' : '已修复');
+  expect(record.reply).toContain(JSON.stringify([hp]));
+  expect(record.reply).not.toContain('乐园币');
+  expect(record.mvuCode).not.toMatch(/Fog|待重算|mock-private/);
+  expect(JSON.parse(record.mvuCode!.match(/<JSONPatch>([\s\S]*?)<\/JSONPatch>/)![1]))
+    .toEqual([coins, hp, { ...tail, value: '山脚〔已隐藏〕' }]);
 });
 
 it('AI 修复发布成功后只解除同一原始楼层提示，仍有其他待核对项时单独标记所选项', () => {
@@ -294,6 +317,8 @@ it.each(['提交', '撤回', '无效纠错'])('自动纠错后按正式结果更
   expect(generationLog.snapshot()).toHaveLength(2);
   expect(!!event(traceId)?.recovered).toBe(kind === '提交');
   expect(!!event(fixedId)?.problem).toBe(kind !== '提交');
+  if (kind === '提交') expect(event(fixedId)?.mvuCode).toContain('山雾');
+  else expect(event(fixedId)?.mvuCode).toBeUndefined();
   if (kind === '撤回') expect(event(fixedId)?.stage).toBe('写入');
   expect(!!row.mvu?.pending).toBe(kind !== '提交');
 });

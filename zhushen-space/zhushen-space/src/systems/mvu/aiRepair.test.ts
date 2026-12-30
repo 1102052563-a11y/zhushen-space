@@ -86,11 +86,38 @@ it.each([false, true])('只修复指定的操作，支持独立 JSON 格式和�
   expect(JSON.parse(last.split('\n')[1])).toEqual({ 校验错误: '同次报错', 上次返回: code });
   expect(last).toContain(groupOnly ? '仅含失败小组的回复' : '上次返回是整楼代码');
   expect(last).toContain('4、6');
-  expect(last).toContain('只返回这 2 条操作');
+  expect(last).toContain(groupOnly ? '与其他正确操作合并输出' : '原先正确的操作和修正后的操作须一起输出');
+  expect(last).not.toContain('只返回这 2 条操作');
   expect(last).toContain('保留原顺序、路径和对象身份');
   expect(last).toContain('{"更新":[]}');
   expect(options?.extra).toMatchObject({ response_format: { type: 'json_object' } });
   expect(readMvuEnvelope(result.code, 'separate').patch).toEqual(JSON.parse(content).更新);
+});
+
+it.each(['整楼', '局部', '篡改', '调序', '重复'])('只替换出错位置，完整输出保留前中后正确操作 · %s', async mode => {
+  const start = { op: 'replace', path: '/世界/地点', value: '山顶' };
+  const mid = { op: 'delta', path: '/主角/乐园币', value: 17 };
+  const end = { op: 'replace', path: '/主角/状态', value: '健康' };
+  const weather = { op: 'replace', path: '/世界/天气', value: '大雾' };
+  const hp = { op: 'delta', path: '/主角/生命值', value: -1 };
+  const rows = [start, { ...weather, value: false }, mid, { ...hp, value: '负一点' }, end];
+  const floor = { code: JSON.stringify(rows), separate: true, issues: [
+    issue(210, '扣减无效', '跳过', [3]), issue(510, '天气格式错误', '跳过', [1]),
+  ] };
+  const reply = [{ value: '山顶', path: start.path, op: 'replace' }, weather, mid, hp, end];
+  if (mode === '篡改') reply[2] = { ...mid, value: 777 };
+  if (mode === '调序') [reply[0], reply[4]] = [reply[4], reply[0]];
+  if (mode === '重复') reply.push(mid);
+  const content = JSON.stringify({ 更新: mode === '局部' ? [weather, hp] : reply });
+  const send = vi.spyOn(api, 'apiChatFallback').mockResolvedValue({ content, api: ep });
+  const candidate = planAiRepair(7, floor).run(before(), input, story, signal, () => true);
+  if (mode === '局部' || mode === '整楼') {
+    const result = await candidate;
+    expect(readMvuEnvelope(result!.code, 'strict').patch).toEqual([start, weather, mid, hp, end]);
+    expect(result?.selection).toMatchObject({ indices: [1, 3], original: floor.code, response: content });
+  } else await expect(candidate).rejects.toThrow('超出所选范围');
+  expect(send).toHaveBeenCalledOnce();
+  expect(JSON.parse(floor.code)).toEqual(rows);
 });
 
 it.each([1, 50])('原操作清零且正文确认用尽，修复不能保底留 1 件，原有 %i 件', async quantity => {

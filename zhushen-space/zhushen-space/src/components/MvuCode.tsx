@@ -9,6 +9,7 @@ import { legacySceneFailure, publicMvuOperation, publicMvuText } from '../system
 import { isMvuStoryRefusal, storyRefusalReason } from '../systems/mvu/refusal';
 import type { MvuIssue } from '../systems/mvu/settlementGroups';
 import { retrySelection } from '../systems/mvu/moduleRetry';
+import { repairOutput } from '../systems/mvu/repairOutput';
 
 const autoOpenKey = 'lunhui-mvu-code-open';
 function autoOpen() {
@@ -158,7 +159,6 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const editorRef = useRef<HTMLTextAreaElement>(null);
   const code = typeof result.code === 'string' ? result.code : '';
   const edited = typeof result.appliedCode === 'string' && result.appliedCode !== code;
-  const shownCode = useMemo(() => open && result.retry ? mergedPreview(code) : code, [open, result.retry, code]);
   const hasCode = !!code.trim();
   const hasApplied = edited && !!result.appliedCode?.trim();
   const rawIssues = Array.isArray(result.issues) ? result.issues : [];
@@ -181,6 +181,9 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
   const partial = !pending && !!issues.length;
   const aiRepair = result.correction?.kind === 'AI 修复';
   const aiApplied = aiRepair && result.correction?.accepted;
+  const combined = useMemo(() => open && aiApplied && !pending ? repairOutput(code, result.issues) : undefined,
+    [open, aiApplied, pending, code, result.issues]);
+  const shownCode = combined ?? (open && result.retry ? mergedPreview(code) : code);
   const status = partial ? '部分应用' : !hasCode && !hasApplied ? '无更新块' : pending ? '未应用'
     : aiApplied ? '已应用 · AI 修复' : edited ? '已应用 · 人工修正'
     : refused && !result.receipt ? '正文拒答'
@@ -518,14 +521,19 @@ export default function MvuCode({ id, story, result, latest, canUndo, onReRoll, 
     </p>}
     {open && <div className="space-y-2 border-t border-edge px-3 py-2">
       {latest && <div className="text-dim sm:hidden">{source}</div>}
+      {combined && <p className="text-dim">修复后合并代码 · 已按原顺序保留正确操作{partial && '，其余待核对项另列'}</p>}
       {hasCode && <CodeText code={shownCode} label={result.retry ? '本次合并代码' : aiApplied ? 'AI 修复后的 MVU 代码' : result.correction?.accepted ? 'MVU 自动修正代码' : 'MVU 原始代码'} />}
+      {combined && partial && <details>
+        <summary className="cursor-pointer py-2 text-god">查看含待核对项的整楼代码</summary>
+        <CodeText code={mergedPreview(code)} label="含待核对项的整楼代码" />
+      </details>}
       {edited && typeof result.appliedCode === 'string' && <details>
         <summary className="cursor-pointer py-1.5 text-gold">查看人工修正后的已应用代码</summary>
         <CodeText code={result.appliedCode} label="人工修正后的已应用 MVU 代码" />
         <div className="mt-2 flex flex-wrap items-center justify-end gap-2"><CopyCode code={result.appliedCode} /></div>
       </details>}
       {result.retry && typeof result.retry.response === 'string' && typeof result.retry.original === 'string' &&
-        <details><summary className="cursor-pointer py-2 text-god">查看分组重算前的代码与{result.retry.manual ? '人工修正' : '本次 AI 返回'}</summary>
+        <details><summary className="cursor-pointer py-2 text-god">{aiApplied ? '查看模型原始返回与修复前代码' : '查看分组重算前的代码与' + (result.retry.manual ? '人工修正' : '本次 AI 返回')}</summary>
           <CodeText code={result.retry.response} label={result.retry.manual ? '人工修正' : '本次 AI 返回'} />
           <CodeText code={result.retry.original} label="重算前代码" />
         </details>}

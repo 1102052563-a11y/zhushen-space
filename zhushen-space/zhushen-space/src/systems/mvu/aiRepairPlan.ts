@@ -147,7 +147,8 @@ export function planAiRepair(id: number, floor: Floor, index?: number) {
       if (conflict) throw Error('请求期间游戏状态发生变化，涉及 ' + conflict);
       checking = true;
       const separate = !!request.failedRoll || !!floor.separate;
-      const fixed = guard === 'native' ? code : keepConfirmedRemoval(request, code, separate, before, narrative);
+      const part = groups ? groups.repairPart(code) : code;
+      const fixed = guard === 'native' ? part : keepConfirmedRemoval(request, part, separate, before, narrative);
       if (!groups) {
         checkWhole(fixed, before);
         checkCoverage(request, fixed, separate, before);

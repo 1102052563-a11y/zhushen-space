@@ -54,6 +54,8 @@ dialog.gen-dialog { width:min(940px,95vw); height:min(740px,90dvh); max-width:10
 .gen-error small { display:block; font-size:13px; color:var(--gd-muted); }
 .gen-caption { margin:12px 0 6px; }
 .gen-caption button { color:var(--gd-accent); border:1px solid var(--gd-line); }
+.gen-merged { color:var(--gd-muted); font-size:13px; margin:0 0 10px; line-height:1.6; }
+.gen-raw summary { cursor:pointer; color:var(--gd-accent); padding:12px 0; }
 .gen-detail pre { user-select:text; white-space:pre-wrap; overflow-wrap:anywhere; padding:15px; font:13px/1.75 ui-monospace,monospace; background:var(--gd-panel); border:1px solid var(--gd-line); border-radius:8px; }
 .gen-frame footer { padding:10px 17px; border-top:1px solid var(--gd-line); }
 .gen-none { margin:auto; text-align:center; padding:32px 5px; color:var(--gd-muted); }

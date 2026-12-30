@@ -62,6 +62,14 @@ function opsOf(code: string, separate: boolean): unknown[] {
   return raw;
 }
 
+// JSON 对象的键顺序不影响值。数组（包括同路径的多次新增）必须逐项同序。
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && sameJson(Reflect.get(a, k), Reflect.get(b, k)));
+}
+
 // 分组只允许同一编号、同一位置的用尽写法互换。原操作是整件删除时，
 // 允许纠正为部分扣减或原量。原本只扣一件的多件库存不能借修复扩大到整堆。
 export function depletionPath(row: unknown, data: Record<string, unknown>) {
@@ -133,6 +141,16 @@ export function retrySelection(floor: Floor, index: number) {
   return {
     target,
     paths: visible.map(pathOf),
+    // 兼容只返回纠错组的模型。整楼回复仅提取指定位置，其他内容必须与原楼相同，
+    // 最终仍从原操作组装，不能把回显的奖励、物品或交易再追加一次。
+    repairPart(response: string) {
+      const rows = opsOf(response, true);
+      if (rows.length !== ops.length || rows.length === indices.length) return response;
+      const allowed = new Set(indices);
+      if (rows.some((row, i) => !allowed.has(i) && !sameJson(row, ops[i])))
+        throw Error('返回的操作数量、顺序、路径或对象超出所选范围，未执行回退。');
+      return JSON.stringify(indices.map(i => rows[i]));
+    },
     draft: () => '<UpdateVariable>\n<Analysis>人工核对未写入项</Analysis>\n<JSONPatch>\n' +
       JSON.stringify(visible, null, 2) + '\n</JSONPatch>\n</UpdateVariable>',
     constrain(messages: PromptMessage[]) {

@@ -15,6 +15,8 @@ export interface GenerationEvent {
   hint: string;
   reply: string;
   shortened: boolean;
+  /** 仅在修复已写入后提供。与模型原回复分开，不能截去操作数组中段。 */
+  mvuCode?: string;
   recovered?: boolean;
   localFallback?: 'pending' | 'applied';
   repairs?: string[];
@@ -29,11 +31,23 @@ type Source = {
 };
 type Failure = Source & { error: unknown };
 const LIMIT = 64000;
+const HISTORY_LIMIT = 2000000;
 let serial = 0;
 let events: readonly GenerationEvent[] = [];
 const observers = new Set<() => void>();
 const reported = new WeakSet<object>();
 const ping = () => { for (const cb of observers) cb(); };
+
+function recent(rows: GenerationEvent[]) {
+  let total = 0, failures = 0, received = 0;
+  return rows.filter(e => {
+    if (e.problem ? ++failures > 60 : ++received > 36) return false;
+    const size = e.reply.length + (e.mvuCode?.length ?? 0);
+    if (total + size > HISTORY_LIMIT) return false;
+    total += size;
+    return true;
+  });
+}
 
 // 失败会先写入历史。可本地接管的请求等调用方确认采用结果后，再决定是否提示。
 export function needsGenerationAttention(e: GenerationEvent) {
@@ -49,16 +63,20 @@ export const generationLog = {
     events = events.map(e => ids.includes(e.id) ? { ...e, recovered: true, localFallback: undefined } : e);
     ping();
   },
-  appliedMvu(id: number, kind: '更新' | '重算' | '修复', partial = false, original?: number) {
-    if (!events.some(e => e.id === id && !e.problem)) return;
+  appliedMvu(id: number, kind: '更新' | '重算' | '修复', partial = false, original?: number,
+    output?: { code: string; secrets: readonly string[] }) {
+    const target = events.find(e => e.id === id && !e.problem);
+    if (!target) return;
+    const merged = output && clean(output.code, output.secrets);
+    const mvuCode = merged && merged.length + target.reply.length <= HISTORY_LIMIT ? merged : undefined;
     const result = kind === '更新' ? '已应用' : kind === '重算' ? (partial ? '已重算所选项' : '已重算')
       : partial ? '已修复所选项' : '已修复';
-    events = events.map(e => {
-      if (e.id === id) return { ...e, mvuResult: result };
+    events = recent(events.map(e => {
+      if (e.id === id) return { ...e, mvuResult: result, mvuCode };
       if (!partial && e.id === original && e.problem)
         return { ...e, recovered: true, mvuResult: kind === '重算' ? '重算已通过' : '已由 AI 修复' };
       return e;
-    });
+    }));
     ping();
   },
   settleLocal(ids: number[], applied: boolean) {
@@ -195,13 +213,7 @@ function store(info: Source, error?: unknown) {
     info.localFallback.push(id);
     event.localFallback = 'pending';
   }
-  let total = 0, failures = 0, received = 0;
-  events = [event, ...events.filter(e => e.id !== id)].filter(e => {
-    if (e.problem ? ++failures > 60 : ++received > 36) return false;
-    if (total + e.reply.length > 2000000) return false;
-    total += e.reply.length;
-    return true;
-  });
+  events = recent([event, ...events.filter(e => e.id !== id)]);
   ping();
   return id;
 }

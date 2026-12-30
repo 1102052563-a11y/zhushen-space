@@ -32,7 +32,9 @@ function LogDetail({ event }: { event: GenerationEvent }) {
   const resolved = event.mvuResult === '已由 AI 修复' || event.mvuResult === '重算已通过';
   const meta = [clock(event), event.model, event.status && 'HTTP ' + event.status, event.attempt && '第 ' + event.attempt + ' 次',
     finishLabel(event.finish), event.ms != null ? (event.ms/1000).toFixed(2)+' 秒' : ''].filter(Boolean).join('  ·  ');
-  const summary = [event.label,meta,state(event),event.problem,event.repairs?.join('、'),event.reply].filter(Boolean).join('\n');
+  const output = event.mvuCode ?? event.reply;
+  const pending = event.mvuResult === '已修复所选项' ? '其余待核对项请在「MVU 结算」中查看。' : '';
+  const summary = [event.label,meta,state(event),event.problem,event.repairs?.join('、'),pending,output].filter(Boolean).join('\n');
   return <article className="gen-detail">
     <div className="gen-name"><strong>{event.label}</strong><span>{state(event)}</span></div>
     <div className="gen-meta">{meta}</div>
@@ -45,15 +47,20 @@ function LogDetail({ event }: { event: GenerationEvent }) {
     {!!event.repairs?.length && <section className="gen-error gen-repairs">
       <h3>{event.problem ? '失败前已尝试的本地修复' : '本地自动修复'}</h3>
       <ul>{event.repairs.map(note => <li key={note}>{note}</li>)}</ul>
-      <small>未为这次格式修复调用模型。下方保留修复前的返回，实际变更以回合记录为准。</small>
+      <small>未为这次格式修复调用模型。实际变更以回合记录为准。</small>
     </section>}
-    <div className="gen-caption"><h3>实际返回{event.shortened ? ' · 已截取首尾' : ''}</h3>
+    <div className="gen-caption"><h3>{event.mvuCode ? '修复后合并代码' : '实际返回' + (event.shortened ? ' · 已截取首尾' : '')}</h3>
       <button type="button" onClick={async () => {
         try { await navigator.clipboard.writeText(summary); setCopy('已复制'); }
         catch { setCopy('请选中文字复制'); }
       }}>{copy || '复制记录'}</button></div>
-    {event.reply ? <pre dir="auto" translate="no" className="notranslate">{event.reply}</pre> :
+    {event.mvuCode && <p className="gen-merged">已按原顺序合并正确操作与本次修正。{pending}</p>}
+    {output ? <pre dir="auto" translate="no" className="notranslate">{output}</pre> :
       <p className="gen-none">{event.status ? '响应为空，或没有可展示的文本。' : '没有收到可展示的响应。'}</p>}
+    {event.mvuCode && event.reply && <details className="gen-raw">
+      <summary>查看模型原始返回{event.shortened ? ' · 已截取首尾' : ''}</summary>
+      <pre dir="auto" translate="no" className="notranslate">{event.reply}</pre>
+    </details>}
   </article>;
 }
 

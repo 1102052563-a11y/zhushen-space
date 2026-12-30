@@ -34,9 +34,10 @@ const preset = [
 
 function scope({ indices, groupOnly }: AiRepairInput) {
   if (!indices) return '返回修复后的整份 MVU 代码，包含全部正确操作和修正后的操作。';
-  const source = groupOnly ? '上次返回仅含失败小组的回复。序号对应原楼，按小组内顺序逐项修正。'
-    : '上次返回是整楼代码。只修复下列序号，其他操作由程序原样保留。';
-  return source + '原楼操作序号为 ' + indices.map(i => i + 1).join('、') + '。只返回这 ' + indices.length +
+  const source = groupOnly
+    ? '上次返回仅含失败小组的回复。修正该组全部操作，程序将按原楼序号与其他正确操作合并输出，不要猜测未提供的代码。'
+    : '上次返回是整楼代码。只修复指定序号，返回修复后的整份 MVU 代码。原先正确的操作和修正后的操作须一起输出，其他位置的内容原样保留。';
+  return source + '只允许修正原楼第 ' + indices.map(i => i + 1).join('、') +
     ' 条操作。以“原楼指定路径和顺序”为准，严格保留原顺序、路径和对象身份，仅同编号物品的清零和整件移除按上述规则处理，不得增删、替换其他操作或输出序号标记。';
 }
 

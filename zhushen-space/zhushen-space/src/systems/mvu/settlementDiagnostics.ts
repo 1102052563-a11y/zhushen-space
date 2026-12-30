@@ -1,4 +1,6 @@
 import { generationLog, reportGenerationFailure } from '../generationDiagnostics';
+import { useSettings } from '../../store/settingsStore';
+import { repairOutput } from './repairOutput';
 import type { ChatMessage } from '../chatMessage';
 import { serviceErrorReason } from '../completionStatus';
 import { StateTransactionError } from '../stateTransactionCore';
@@ -81,6 +83,15 @@ export function noteMvuFailure(traceId: number | undefined, problem: string, sta
   } catch { /* 诊断订阅者异常不能阻断纠错、正文发布或自动保存。 */ }
 }
 
+function publishedRepair(floor: Floor) {
+  const code = repairOutput(floor.code, floor.issues);
+  if (!code) return;
+  // 合并内容可能来自正文接口和独立接口。密钥只用于当次过滤，不随日志保留。
+  const { api, textApi, mvuApi, apiLibrary } = useSettings.getState();
+  const secrets = [api, textApi, mvuApi, ...apiLibrary].flatMap(ep => ep?.apiKey?.split(/[\s,]+/) ?? []);
+  return { code, secrets };
+}
+
 export function reportMvuSettlement(source: MvuSource, result: MvuSettlement, rolledBack = false, floor?: Floor, rejected?: string) {
   const { pending } = result.plan;
   const issues = result.issues ?? [];
@@ -95,13 +106,24 @@ export function reportMvuSettlement(source: MvuSource, result: MvuSettlement, ro
     if (!issues.length || source.reroll.selection || source.reroll.repair) {
       if (floor && issues.length && trace.original) floorTrace.set(floor, trace.original);
       confirmTrace(trace.empty);
-      try { generationLog.appliedMvu(trace.id, source.reroll.repair ? '修复' : '重算', !!issues.length, trace.original); }
+      try {
+        const repair = source.reroll.repair;
+        generationLog.appliedMvu(trace.id, repair ? '修复' : '重算', !!issues.length, trace.original,
+          repair && floor ? publishedRepair(floor) : undefined);
+      }
       catch { /* 日志异常不得影响结算。 */ }
       return;
     }
     traceId = trace.id;
   }
   const corrected = source.correction?.accepted;
+  if (corrected && !pending && !rolledBack && floor && source.correction?.kind === '纠错') {
+    const id = correctionTrace.get(source);
+    if (id) {
+      try { generationLog.appliedMvu(id, '修复', !!issues.length, undefined, publishedRepair(floor)); }
+      catch { /* 日志异常不得影响结算。 */ }
+    }
+  }
   if (!pending && !issues.length) {
     if (!rolledBack) {
       confirmMvuRecovery(source);

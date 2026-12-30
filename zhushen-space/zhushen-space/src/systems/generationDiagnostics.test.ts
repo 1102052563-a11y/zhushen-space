@@ -105,6 +105,17 @@ describe('本次运行的生成记录', () => {
     expect(partial.reply).toBe('一部分');
     expect(partial.hint).not.toContain('未收到');
   });
+  it('合并代码不截断中间操作，保留原回复且计入历史总容量', () => {
+    const code = '前'.repeat(64000) + '关键修复' + '后'.repeat(36000);
+    for (let i = 0; i < 24; i++) {
+      const id = receivedGeneration({ reply: '原返回' });
+      generationLog.appliedMvu(id, '修复', false, undefined, { code, secrets: [] });
+    }
+    const rows = generationLog.snapshot();
+    expect(rows[0]).toMatchObject({ reply: '原返回', mvuCode: code, shortened: false });
+    expect(rows.reduce((n, e) => n + e.reply.length + (e.mvuCode?.length ?? 0), 0)).toBeLessThanOrEqual(2000000);
+  });
+
   it('高频成功记录不会挤掉最近的失败，清空后监听器可读到空列表', () => {
     for (let i=0;i<75;i++) reportGenerationFailure({error:'失败'+i});
     for (let i=0;i<90;i++) receivedGeneration({reply:'短文本'});
