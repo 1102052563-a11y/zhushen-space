@@ -84,6 +84,9 @@
   .world-card-actions > .world-card-enter { flex-basis: 100%; font-size: 14px; }
 }
 @media (max-width: 1199px), (max-height: 740px) {
+  /* 乐园皮肤将叙事区隔离成单独的堆叠上下文，浮层须连同父层一起盖住输入栏和侧栏。 */
+  .game-shell .game-pages:has(.atlas-world-card) { z-index: 30; }
+  .game-shell:has(.atlas-world-card) .chat-trigger { visibility: hidden; pointer-events: none; }
   .atlas-world-card {
     position: fixed;
     top: var(--game-mast-bottom);

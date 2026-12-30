@@ -116,6 +116,13 @@ async function scenario(browser, mode) {
             clear: body.top >= head.bottom - 1 && body.bottom <= btns.top + 1 && poster.bottom <= head.bottom + 1 };
         });
         await shot(width + 'x' + height);
+        for (const target of ['.world-card-counter > button', '.world-card-actions > button', '.world-card-pages button']) {
+          const covered = await page.locator(target).evaluateAll(buttons => buttons.filter(btn => {
+            const r = btn.getBoundingClientRect();
+            return r.width && r.height && !btn.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          }).map(btn => btn.innerText || btn.ariaLabel));
+          assert.deepEqual(covered, [], width + '×' + height + ' 被遮挡的按钮 ' + covered);
+        }
         assert.ok(dims.clear && dims.overflow <= 1 && dims.top >= 0 && dims.bottom <= height + 1 &&
           dims.body >= Math.min(220, dims.h * .44), JSON.stringify({ width, height, ...dims }));
         assert.equal(await page.locator('.world-card-level').innerText().then(s => s.includes('LV.6')), true);
