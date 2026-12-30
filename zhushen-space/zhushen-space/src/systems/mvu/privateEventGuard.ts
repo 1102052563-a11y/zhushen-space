@@ -1,7 +1,8 @@
-import type { NpcRecord } from '../../store/npcStore';
+import { useNpc, type NpcRecord } from '../../store/npcStore';
+import { usePlayer } from '../../store/playerStore';
 import { relationshipName, unawareOfPrivateEvent } from '../npcRelationship';
 import { differences, type Data } from './castFields';
-import { sceneFacts } from './castScene';
+import { castNames, sceneFacts } from './castScene';
 import { object } from './contextRows';
 
 const thoughts = new Set(['当前心事', '私密心声', '当前生理反应']);
@@ -22,16 +23,28 @@ export function privateEventGuard(n: NpcRecord, narrative: string, before: Data,
 
   // 不用补丁里自报的状态、动机或其他角色记忆作证。私话、多句引语与不知情的叙述都不能作公开依据。
   const hidden: string[] = [], visible: string[] = [];
-  const unquoted = prose.replace(quotes, quote => { hidden.push(quote); return ' '; });
+  const unquoted = prose.replace(quotes, quote => { hidden.push(quote); return '。'; });
   for (const sentence of unquoted.split(/[。！？；;\n]/)) {
-    if (confidential.test(sentence) || indirect.test(sentence)) hidden.push(sentence);
-    else visible.push(sentence);
+    if (confidential.test(sentence) || indirect.test(sentence)) {
+      hidden.push(sentence);
+      visible.push('');
+    } else visible.push(sentence.trim());
   }
   const scene = visible.join('。');
   const name = relationshipName(n, scene);
   if (!name) return () => false;
-  const personal = visible.filter(s => sceneFacts([name], s, n.gender).local)
-    .map(s => normalize(s.replaceAll(name, ' '))).filter(s => s.length >= 4);
+  // 只承接紧邻的具名主语，不跨私话、换人、回忆或连续多句代词。
+  const pronoun = n.gender === '女' ? '她' : n.gender === '男' ? '他' : '';
+  const others = Object.values(useNpc.getState().npcs).filter(p => p.id !== n.id).flatMap(castNames);
+  others.push(usePlayer.getState().profile.name);
+  const personal = visible.filter((s, index) => {
+    if (s.includes(name)) return sceneFacts([name], s, n.gender).local;
+    if (!pronoun || !s.startsWith(pronoun) || /^[她他][们的]/.test(s)) return false;
+    const prev = visible[index - 1];
+    return prev?.startsWith(name) && !/[你我他她它]|另一|有人/.test(prev.slice(name.length)) &&
+      !others.some(who => who && prev.includes(who)) && sceneFacts([name], prev, n.gender).local &&
+      sceneFacts([name], name + s.slice(1), n.gender).local;
+  }).map(s => normalize(s.replaceAll(name, ' '))).filter(s => s.length >= 4);
   if (!personal.length) return () => false;
   const evidence = normalize(scene.replaceAll(name, ' ')), withheld = hidden.map(normalize);
   // 变化内容里有私话特有的词、代号或转述就保留旧值。每个新句子还需两个不重叠的现场词组。

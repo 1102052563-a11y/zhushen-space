@@ -73,6 +73,17 @@ it.each(['我只对哈克耳语：“狐。”', '我私下告诉哈克，口令
   expect(apply([memo('艾琳抵住终端，记下了狐。')], text).plan.pending).toContain('未知情');
 });
 
+it('上一句本人明确在场，下一句可用代词继续记下本人动作', () => {
+  const text = secret + '艾琳半跪在卡车旁，左肩抵住星图终端。她用手电照住右上角卡簧，催林源下钳。';
+  expect(apply([memo('抵住星图终端；她用手电照住卡簧。')], text).plan.pending).toBeUndefined();
+});
+
+it.each(['哈克也到了。', '林源私下交代了撤退时间。', '“别停。”', '她点了点头。'])(
+  '换人、插话与连续代词不自动承接本人 · %s', gap => {
+    const text = secret + '艾琳半跪在卡车旁。' + gap + '她用手电照住右上角卡簧。';
+    expect(apply([memo('她用手电照住卡簧。')], text).plan.pending).toContain('未知情');
+  });
+
 it('不能借用别人的现场动作作证', () => {
   const result = apply([memo('半跪在卡车底盘旁边。')], secret + '艾琳负责清点物资。哈克半跪在卡车底盘旁边。');
   expect(result.plan.pending).toContain('未知情');
