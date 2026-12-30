@@ -126,7 +126,9 @@ Sau khi điền xong, bấm **"🔌 Kiểm tra kết nối"** trong giao diện 
 Đôi khi bạn sẽ gặp tình huống "**chạy được ở local, nhưng deploy lên online thì báo 403**", hoặc trình duyệt báo lỗi **CORS (cross-origin)**, hoặc trạm trung chuyển của bạn là địa chỉ IP trần dùng `http`. Những vấn đề này có thể giải quyết bằng "**Cổng proxy**":
 
 - Trong khu vực chỉnh sửa giao diện, bấm **"🛡 Qua cổng proxy"**: game sẽ bọc thêm một lớp cho request, chuyển tiếp qua proxy Cloudflare tích hợp sẵn, né tránh các vấn đề cross-origin / khóa IP / HTTPS. Muốn khôi phục lại thì bấm "↩ Hủy proxy".
-- Nếu bạn muốn dùng Gemini của **AI Studio** hoặc **Vertex**, bấm **"⚡ Điền nhanh cổng AI Studio / Vertex"** ở cuối Thư Viện API, hệ thống sẽ tự động tạo sẵn hai giao diện đã cấu hình, bạn chỉ cần điền Key AI Studio của mình là được (Vertex cần cấu hình khóa ở phía server, dành cho người chơi nâng cao).
+- Với **Google AI Studio**, chọn “Thêm cổng AI Studio” ở cuối thư viện API rồi nhập API Key của bạn.
+- Với **Vertex AI**, chọn “Thêm kết nối trực tiếp Vertex AI” rồi nhập tệp JSON của tài khoản dịch vụ. Kiểm tra ID dự án và khu vực (mặc định là `global`), nhập ID mô hình Gemini có sẵn tại khu vực đó rồi kiểm tra kết nối. Ứng dụng chỉ gửi yêu cầu cấp mã truy cập và tạo nội dung đến Google, tự động làm mới mã khi cần. Nếu đã dùng cổng Vertex cũ, bạn cần nhập lại JSON.
+- Khóa riêng chỉ được lưu trong ứng dụng hoặc trình duyệt trên thiết bị này và không đi kèm tệp cấu hình xuất ra. Hãy dùng tài khoản riêng với quyền tối thiểu trên thiết bị và môi trường tập lệnh đáng tin cậy. Bạn cần nhập lại JSON sau khi đổi thiết bị, trình duyệt hoặc xóa dữ liệu trang web.
 - Còn có một ô tùy chọn "**Địa chỉ cổng cục bộ**": dành cho những người chơi thích tự vọc vạch (chạy một worker trung chuyển trên máy mình, để bên trung chuyển thấy được là IP nhà bạn). Người mới có thể bỏ qua.
 
 ### 2.5 Cách thiết lập Định Tuyến API (Interface Routing)

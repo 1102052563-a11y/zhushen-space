@@ -1,9 +1,10 @@
 /* API 地址归一化 + 请求参数排除（借鉴 SillyTavern-ApiHub 思想，已获授权参考其实现）。
    铁则：**缺 /v1 绝不静默补**（存量接口地址都是自带版本段跑通的，静默改写=今天能跑明天 404）；
    只做三件保守事：剥尾斜杠、剥用户误粘的完整 chat 端点后缀、`#` 字面量转义。
-   /api/gw/ 网关地址（proxy?url=… / aistudio / vertex）一律不动，保持与旧行为逐字节一致。 */
+   /api/gw/ 网关地址（proxy?url=… / aistudio）一律不动。 */
 
 import { postProcessPrompt, type PromptPostProcessing } from './promptPostProcessing';
+import { retiredVertexUrl, vertexChatUrl } from './vertexUrl';
 
 /** 归一化接口基址。返回 { base, literal }：
  *  - 结尾 `#` ＝字面量模式：剥掉 # 与尾斜杠后**完全按原样使用**（chatCompletionsUrl 不再拼 /chat/completions），
@@ -78,6 +79,7 @@ export interface ProtocolApi {
 
 export function protocolOf(api: { protocol?: string } | null | undefined): ApiProtocol {
   const p = api?.protocol;
+  if (p === 'vertex') return 'gemini'; // 消息体与流格式相同，鉴权和网络路径单独处理。
   return p === 'anthropic' || p === 'gemini' ? p : 'openai';
 }
 
@@ -104,6 +106,7 @@ function cleanModelId(m: string | undefined): string { return (m || '').replace(
 
 /** 各协议的 chat 端点（UI 预览同用；gemini 的 key 走 x-goog-api-key 头，绝不进 URL） */
 export function chatUrlFor(api: ProtocolApi): string {
+  if (api.protocol === 'vertex') return vertexChatUrl(api.baseUrl, api.modelId || '');
   const proto = protocolOf(api);
   if (proto === 'anthropic') return versionedBase(api.baseUrl, 'v1') + '/messages';
   if (proto === 'gemini') return `${versionedBase(api.baseUrl, 'v1beta')}/models/${cleanModelId(api.modelId) || '<model>'}:streamGenerateContent?alt=sse`;
@@ -218,12 +221,23 @@ function geminiBody(oaiBody: Record<string, unknown>): Record<string, unknown> {
 /** 按协议出最终请求（url/headers/body）。oaiBody 传入前应已过 applyOmitParams；key 由调用方从 keysOf 轮换选出。 */
 export function buildProtocolRequest(api: ProtocolApi, key: string, source: Record<string, unknown>,
   onInput?: (messages: { role: string; content: string }[]) => void,
-): { url: string; headers: Record<string, string>; body: Record<string, unknown> } {
+): { url: string; headers: Record<string, string>; body: Record<string, unknown>; vertexRef?: string } {
   const original = source.messages as OaiMsg[] | undefined;
+  if (retiredVertexUrl(api.baseUrl)) throw new Error('旧 Vertex 网关已停用，请在 Vertex AI 直连中重新导入服务账号 JSON。');
   const messages = original && postProcessPrompt(original, api.promptPostProcessing);
   const oaiBody = messages === original ? source : { ...source, messages };
   // 预览反映当前接口的消息角色，永远不把图片数据带入调试日志。
   if (messages && onInput) onInput(messages.map(m => ({ role: m.role, content: partText(m.content) })));
+  if (api.protocol === 'vertex') {
+    if (!/^vertex-local:[a-zA-Z0-9-]+$/.test(key)) throw new Error('请在本机导入 Vertex 服务账号 JSON。');
+    return {
+      url: vertexChatUrl(api.baseUrl, String(oaiBody.model ?? api.modelId ?? '')),
+      headers: { 'Content-Type': 'application/json' },
+      body: geminiBody(oaiBody),
+      vertexRef: key,
+    };
+  }
+  if (key.startsWith('vertex-local:')) throw new Error('该凭据仅可用于 Vertex AI 直连，请检查接口协议。');
   const proto = protocolOf(api);
   if (proto === 'anthropic') {
     return {
@@ -280,6 +294,9 @@ export function extractOnceContent(proto: ApiProtocol, j: any): string {
 export function modelsFetchArgs(api: ProtocolApi, signal?: AbortSignal): [string, RequestInit] {
   const proto = protocolOf(api);
   const key = keysOf(api)[0] ?? '';
+  if (api.protocol === 'vertex' || key.startsWith('vertex-local:') || retiredVertexUrl(api.baseUrl)) {
+    throw new Error('Vertex 直连请手动填写所在区域可用的 Gemini 模型 ID。');
+  }
   if (proto === 'anthropic') {
     return [versionedBase(api.baseUrl, 'v1') + '/models', { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, ...(signal ? { signal } : {}) }];
   }

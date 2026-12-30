@@ -1,8 +1,9 @@
 import { useId, useState } from 'react';
-import { useSettings, type ApiConfig } from '../store/settingsStore';
+import { useSettings } from '../store/settingsStore';
 import { resolveIndexApi } from '../systems/storyMemory/indexApi';
 import { storyLimits, type StoryConfig } from '../systems/storyMemory/types';
 import ApiQuickPick from './ApiQuickPick';
+import VertexAccountFields, { ApiProtocolSelect } from './VertexAccountFields';
 import PromptPostProcessingField from './PromptPostProcessingField';
 import ApiRoutePicker from './ApiRoutePicker';
 import Icon from './SettingsIcon';
@@ -88,21 +89,24 @@ function Models() {
         </label>
         {!shared && <>
           {library.length > 0 && <ApiQuickPick onPick={setApi}/>}
+          {api.protocol !== 'vertex' && <>
           <label className="sm-field">接口地址<input type="url" autoComplete="off" value={api.baseUrl}
             onChange={e => setApi({ baseUrl: e.target.value })}/></label>
           <label className="sm-field">密钥<input type="password" autoComplete="off" value={api.apiKey}
             onChange={e => setApi({ apiKey: e.target.value })}/></label>
+          </>}
           <div className="sm-grid">
-            <label className="sm-field">默认模型<input list={list} value={api.modelId} onChange={e => setApi({ modelId: e.target.value })}/></label>
-            <label className="sm-field">协议<select value={api.protocol || 'openai'}
-              onChange={e => setApi({ protocol: e.target.value as ApiConfig['protocol'] })}>
-              <option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic</option><option value="gemini">Gemini</option>
-            </select></label>
+            {api.protocol !== 'vertex' && <label className="sm-field">默认模型<input list={list} value={api.modelId}
+              onChange={e => setApi({ modelId: e.target.value })}/></label>}
+            <label className="sm-field">协议<ApiProtocolSelect api={api} update={setApi}/></label>
           </div>
+          {api.protocol === 'vertex' && <div className="api-library"><div className="api-editor">
+            <VertexAccountFields api={api} update={setApi}/>
+          </div></div>}
           <PromptPostProcessingField className="sm-field" value={api.promptPostProcessing}
             onChange={promptPostProcessing => setApi({ promptPostProcessing })} />
         </>}
-        {!first && <><button type="button" className="sm-btn" disabled={loading} onClick={fetchModels}>
+        {!first && base.protocol !== 'vertex' && (shared || api.protocol !== 'vertex') && <><button type="button" className="sm-btn" disabled={loading} onClick={fetchModels}>
           {loading ? '正在读取模型…' : '读取可用模型'}
         </button>
         {error && <p role="alert">{error}</p>}</>}

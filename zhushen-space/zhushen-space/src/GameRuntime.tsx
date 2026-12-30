@@ -1,4 +1,5 @@
 import { attachReadingFeedback } from './components/readingFeedback';
+import { trackVertexAccounts } from './systems/apiSlots';
 import { useEffect, useState } from 'react';
 import { GenerationDiagnostics, GenerationNoticeTarget } from './components/GenerationDiagnostics';
 import App from './App';
@@ -28,6 +29,7 @@ export default function GameRuntime({ initialAction }: { initialAction?: Runtime
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   useEffect(attachInteractionFeedback, []);
   useEffect(attachReadingFeedback, []);
+  useEffect(trackVertexAccounts, []);
   useEffect(attachInterfaceFeedback, []);
   useEffect(attachPanelFeedback, []);
   useEffect(attachDetailFeedback, []);

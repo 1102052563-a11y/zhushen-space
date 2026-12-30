@@ -38,7 +38,7 @@ export function builtinMvuMessages({ prompt, input, story, world, randomHeader, 
   ];
   const variants = new Map<'gemini' | 'deepseek' | 'other', PromptMessage[]>();
   return (api: Pick<ApiConfig, 'modelId' | 'protocol'>): PromptMessage[] => {
-    const gemini = api.protocol === 'gemini' || /gemini/i.test(api.modelId);
+    const gemini = api.protocol === 'gemini' || api.protocol === 'vertex' || /gemini/i.test(api.modelId);
     const variant = gemini ? 'gemini' : resolvePromptProfile('auto', api.modelId) === 'deepseek' ? 'deepseek' : 'other';
     const cached = variants.get(variant);
     if (cached) return cached;

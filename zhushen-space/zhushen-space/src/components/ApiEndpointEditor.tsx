@@ -3,6 +3,7 @@ import { useSettings, type ApiConfig } from '../store/settingsStore';
 import { requestModels } from '../systems/requestModels';
 import ApiQuickPick from './ApiQuickPick';
 import PromptPostProcessingField from './PromptPostProcessingField';
+import VertexAccountFields, { ApiProtocolSelect } from './VertexAccountFields';
 
 interface ApiEndpointEditorProps {
   api: ApiConfig;
@@ -57,15 +58,11 @@ export default function ApiEndpointEditor({ api, update, parameterNote, quickPic
     <div className="api-editor">
       {quickPick && library.length > 0 && <ApiQuickPick onPick={update}/>}
       <div className="api-pair">
-        <label className="api-field">接口地址<input type="url" placeholder="https://api.openai.com/v1"
-          autoComplete="off" value={api.baseUrl} onChange={e => update({ baseUrl: e.target.value.trim() })}/></label>
-        <label className="api-field">协议<select value={api.protocol ?? 'openai'}
-          onChange={e => update({ protocol: e.target.value as ApiConfig['protocol'] })}>
-          <option value="openai">OpenAI 兼容</option>
-          <option value="anthropic">Anthropic</option>
-          <option value="gemini">Gemini</option>
-        </select></label>
+        {api.protocol !== 'vertex' && <label className="api-field">接口地址<input type="url" placeholder="https://api.openai.com/v1"
+          autoComplete="off" value={api.baseUrl} onChange={e => update({ baseUrl: e.target.value.trim() })}/></label>}
+        <label className="api-field">协议<ApiProtocolSelect api={api} update={update}/></label>
       </div>
+      {api.protocol === 'vertex' ? <VertexAccountFields api={api} update={update} /> :
       <div className="api-pair">
         <label className="api-field">API Key<input type="password" autoComplete="off" value={api.apiKey}
           onChange={e => update({ apiKey: e.target.value.trim() })}/></label>
@@ -82,7 +79,7 @@ export default function ApiEndpointEditor({ api, update, parameterNote, quickPic
           {error ? <p className="api-result" data-ok="false" role="alert">{error}</p>
             : !!models.length && <p className="api-note" role="status">已读取 {models.length} 个模型，可清空输入框查看全部。</p>}
         </div>
-      </div>
+      </div>}
       <PromptPostProcessingField value={api.promptPostProcessing}
         onChange={promptPostProcessing => update({ promptPostProcessing })} />
       <details>

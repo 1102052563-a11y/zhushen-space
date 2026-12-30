@@ -5,6 +5,7 @@ import type { ApiConfig } from '../store/settingsStore';
 import { useSettings } from '../store/settingsStore';
 import { hasSameOriginPages, isDesktop } from '../platform';
 import { modelFetch, type ModelSchedule } from '../platform/network';
+import { sendProtocolRequest } from './protocolTransport';
 import { beginModelTask } from '../platform/modelTasks';
 import { beginBackgroundGeneration } from '../platform/backgroundGeneration';
 import { readStreamLines } from './streamLines';
@@ -356,13 +357,11 @@ export async function apiChatFallback(
         startTimeout();
         try {
           // 按协议出最终请求（openai=Bearer+/chat/completions；anthropic/gemini=原生端点+头+body 变换）
-          const mkReq = (b: Record<string, unknown>, preview = false) => {
-            const r = buildProtocolRequest(api, key, b, preview ? showInput : undefined);
-            return { url: r.url, init: { method: 'POST', headers: r.headers, body: JSON.stringify(r.body), signal: ctrl.signal } as RequestInit };
-          };
+          const submit = (b: Record<string, unknown>, preview = false) => sendProtocolRequest(
+            buildProtocolRequest(api, key, b, preview ? showInput : undefined), ctrl.signal, schedule, fetchWithProxy,
+          );
           const sendBody = applyOmitParams(body, api.omitParams);
-          let rq = mkReq(sendBody, ki === 0);
-          let res = await fetchWithProxy(rq.url, rq.init, schedule);
+          let res = await submit(sendBody, ki === 0);
           status = res.status;
           checkCancelled();
           if (!res.ok) {
@@ -376,8 +375,7 @@ export async function apiChatFallback(
               record(new Error('接口不接受 reasoning_effort，去掉该参数重试'));
               started = Date.now(); status = undefined; uCol.raw = undefined; attempt++;
               delete sendBody.reasoning_effort;
-              rq = mkReq(sendBody);
-              res = await fetchWithProxy(rq.url, rq.init, schedule);
+              res = await submit(sendBody);
               status = res.status;
               if (!res.ok) { errBody = await res.text().catch(() => ''); uCol.raw = errBody; }
               checkCancelled();

@@ -21,6 +21,7 @@ afterEach(() => {
 it('同地址的接口独立保存后处理模式，路由切换、刷新和配置导入导出均保留', async () => {
   initial.addApiEndpoint();
   initial.addGatewayEndpoints('https://gateway.test');
+  initial.addVertexEndpoint();
   expect(useSettings.getState().apiLibrary.map(e => e.promptPostProcessing)).toEqual(['auto', 'auto', 'auto']);
   const [a, b] = useSettings.getState().apiLibrary;
   const common = { baseUrl: 'https://example.test', apiKey: 'test-key' };

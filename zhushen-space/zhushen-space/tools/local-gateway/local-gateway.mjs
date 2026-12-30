@@ -26,7 +26,7 @@ import http from 'node:http';
 import os from 'node:os';
 import { Readable } from 'node:stream';
 
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const args = process.argv.slice(2);
 const portArg = (() => { const i = args.indexOf('--port'); return i >= 0 ? Number(args[i + 1]) : NaN; })();
 const PORT = Number.isFinite(portArg) && portArg > 0 ? portArg : (Number(process.env.PORT) || 8787);
@@ -67,6 +67,15 @@ async function pipeUpstream(upstream, res) {
   body.pipe(res);
 }
 
+// 旧接口可能携带服务账号数据。直接请求与通用代理都必须在转发请求头前拦截。
+function retiredGateway(path) {
+  try { path = decodeURIComponent(path); } catch { /* 保留原始路径 */ }
+  return /\/api\/gw\/vertex(?:\/|$)/i.test(path);
+}
+function gone(res) {
+  return sendJson(res, 410, { error: { message: '此网关已停用，请在接口库选择「Vertex AI 直连」并重新导入服务账号。' } });
+}
+
 async function handleProxy(req, res, reqUrl) {
   // 目标：?url=（前端 fetchViaProxy / 接口「套代理」都用它）；兼容 X-Upstream 头（同源 Pages 代理的写法）
   let target = reqUrl.searchParams.get('url') || '';
@@ -74,9 +83,12 @@ async function handleProxy(req, res, reqUrl) {
     const xu = (req.headers['x-upstream'] || '').toString().trim();
     if (xu) target = /^https?:\/\//i.test(xu) ? xu : 'https://' + xu;
   }
-  if (!/^https?:\/\//i.test(target)) {
+  let parsed;
+  try { parsed = new URL(target); } catch { /* 统一报错 */ }
+  if (!/^https?:\/\//i.test(target) || !parsed) {
     return sendJson(res, 400, { error: { message: '通用代理：目标应放在 ?url=http://你的中转/v1/chat/completions（或 X-Upstream 头）' } });
   }
+  if (retiredGateway(parsed.pathname)) return gone(res);
   const fwd = {};
   if (req.headers.authorization) fwd['Authorization'] = req.headers.authorization;
   fwd['Content-Type'] = req.headers['content-type'] || 'application/json';
@@ -132,6 +144,7 @@ const server = http.createServer((req, res) => {
   const p = reqUrl.pathname;
   Promise.resolve().then(async () => {
     if (req.method === 'OPTIONS') { res.writeHead(204, CORS); res.end(); return; }
+    if (retiredGateway(p)) return gone(res);
     if (p === '/health' || p === '/api/gw/health') { return sendJson(res, 200, { ok: true, service: 'zhushen-local-gateway', version: VERSION, node: process.version }); }
     if (p.endsWith('/api/gw/proxy')) return handleProxy(req, res, reqUrl);
     if (p.startsWith('/api/gw/')) return handleCloudPassthrough(req, res, reqUrl);

@@ -31,7 +31,7 @@ export function modelRequestParameters(body: Record<string, unknown>, api: ApiCo
     if (Number(body.max_tokens) > 65536) body.max_tokens = 65536;
     const effort = body.reasoning_effort ?? api.reasoningEffort;
     if (effort) body.reasoning_effort = effort === 'none' ? 'low' : effort === 'max' ? 'high' : effort;
-    if (schema && api.protocol === 'gemini' && !body.response_format)
+    if (schema && (api.protocol === 'gemini' || api.protocol === 'vertex') && !body.response_format)
       body.response_format = { type: 'json_schema', json_schema: { schema } };
     return;
   }

@@ -1,6 +1,6 @@
 /* API 槽位排查 / 清除工具。
  *
- * 背景：一个 AI 接口（如某 vertex 逆向网关）可能**同时**存在于多个独立槽位——
+ * 背景：一个 AI 接口可能**同时**存在于多个独立槽位——
  *   ① 公共槽：全局 API / 正文 API / 取名 API（settingsStore）；
  *   ② 各功能「独立接口」：物品 / 主角 / NPC / 势力 / 领地 / 冒险团 / 万族 / 杂项 / 频道 / 记忆 /
  *      骰子 / 强化 / 合成 / 欢愉宫 / 战斗 / 竞技场（各自 store 的 `xApi` 字段）；
@@ -12,6 +12,8 @@
  * 值是含 `baseUrl` 的对象」的 ApiConfig 字段；读写走 zustand getState/setState（自动持久化）。
  * 新加功能 / 接口自动纳入，无需改这里。 */
 import type { ApiConfig, ApiEndpoint } from '../store/settingsStore';
+import { vertexConfig } from './vertexConfig';
+import { deleteVertexAccount } from './vertexAuth';
 import { useSettings } from '../store/settingsStore';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
@@ -30,7 +32,11 @@ import { useJoy } from '../store/joyStore';
 import { useCombat } from '../store/combatStore';
 import { useArena } from '../store/arenaStore';
 
-type ZStore = { getState: () => Record<string, unknown>; setState: (partial: Record<string, unknown>) => void };
+type ZStore = {
+  getState: () => Record<string, unknown>;
+  setState: (partial: Record<string, unknown>) => void;
+  subscribe: (listener: (state: Record<string, unknown>, prev: Record<string, unknown>) => void) => () => void;
+};
 
 // 覆盖所有含「独立/公共 AI 接口」的 store（与 configExport 同一批 + 竞技场）。缺哪个功能就在此补一行。
 const STORES: { name: string; label: string; store: ZStore }[] = [
@@ -63,7 +69,7 @@ export interface ApiSlot {
   storeName: string;
   storeLabel: string;
   field: string;              // 'api' / 'textApi' / 'itemApi' … ；接口库条目为 'lib'
-  label: string;              // 展示名，如「全局 API」/「主角演化·独立接口」/「接口库·Vertex (网关)」
+  label: string;              // 展示名，如「全局 API」/「主角演化·独立接口」/「接口库·Vertex AI 直连」
   baseUrl: string;
   apiKey: string;
   modelId: string;
@@ -118,6 +124,30 @@ export function slotMatches(s: ApiSlot, needle: string): boolean {
 
 export function scanApiSlots(needle: string): ApiSlot[] {
   return collectApiSlots().filter((s) => slotMatches(s, needle));
+}
+
+/** 快捷填入会把同一个本机引用复制到多个独立配置。最后一处移除时才释放密钥。 */
+export function trackVertexAccounts() {
+  const subscriptions = STORES.map(({ store }) => {
+    const state = store.getState();
+    const migrated = vertexConfig(state);
+    if (migrated !== state) store.setState(migrated);
+    const fields = Object.keys(migrated).filter(k => k === 'apiLibrary' || isApiField(k, migrated[k]));
+    return store.subscribe((next, prev) => {
+      for (const field of fields) {
+        if (prev[field] === next[field]) continue;
+        const prior = field === 'apiLibrary' ? prev[field] : [prev[field]];
+        if (!Array.isArray(prior)) continue;
+        for (const item of prior) {
+          const ref = item?.apiKey;
+          if (typeof ref !== 'string' || !ref.startsWith('vertex-local:')) continue;
+          if (collectApiSlots().some(slot => slot.apiKey === ref)) continue;
+          void deleteVertexAccount(ref).catch(() => console.warn('清理本机 Vertex 凭据失败，请检查本地存储权限。'));
+        }
+      }
+    });
+  });
+  return () => subscriptions.forEach(unsubscribe => unsubscribe());
 }
 
 /** 清空某槽：接口库条目 → 整条移除；公共/独立槽 → 把 baseUrl/apiKey/modelId 置空（temperature 等参数保留）。返回是否处理成功。 */

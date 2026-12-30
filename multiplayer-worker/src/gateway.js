@@ -1,19 +1,4 @@
-// 轮回乐园 · AI 反代网关
-// 解决浏览器直连 Google 的 CORS，并替 Vertex 做服务账号鉴权。把两条 Google 线路包成 OpenAI 兼容：
-//   POST /api/gw/aistudio/chat/completions  → AI Studio（多租户）：Authorization: Bearer <调用方自己的 AI Studio key>
-//   GET  /api/gw/aistudio/models            → 动态拉取 Google 全量模型（用调用方的 key，和 SillyTavern 一致）
-//   POST /api/gw/vertex/chat/completions    → Vertex（🔒仅本人·本地）：SA 从服务端环境读，不经请求、不进公开部署
-//   GET  /api/gw/vertex/models              → 精选 Gemini 清单
-//
-// 两种安全模型：
-//   • AI Studio = 无状态多租户：网关不存 key，凭据由每个请求自带 → 你部署一次，别人各填自己的 key，谁都不用再部署。
-//                 apiKey 可填多个（逗号/空格/换行分隔）→ 每请求轮换起点，遇 429/401/403 自动切下一个 key（叠加免费额度）。
-//   • Vertex    = 锁定单租户：服务账号(SA) 只从 env.VERTEX_SA_JSON 读（放本地 .dev.vars，跑 wrangler dev）。
-//                 公开部署不配 SA → Vertex 自动关闭；只有你本地能用，SA 永不离开你的机器。可选 VERTEX_GATE 口令再加一道闸。
-// 变量：VERTEX_LOCATION（默认 global）；机密：VERTEX_SA_JSON、VERTEX_GATE（仅本地 .dev.vars）。
-
-// 给「刷新模型」当清单用（AI Studio 有 key 时会被动态全量覆盖；Vertex 用这个静态清单）。
-// 注意：Vertex 的 gemini-3 系是带 -preview 的 ID，写错会 404 模型不存在。
+// AI Studio 由调用方提供密钥。支持多个密钥轮换，未填写时提供备用模型清单。
 const MODELS = [
   'gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite',
   'gemini-3-flash-preview', 'gemini-3-pro-preview',
@@ -70,9 +55,10 @@ async function aiStudioModels(request, cors) {
   return json({ error: { message: `拉取模型失败 HTTP ${last}: ${lastText.replace(/\s+/g, ' ').slice(0, 220)}` } }, { status: last || 502 }, cors);
 }
 
-/** 网关总入口：按子路径分流到 AI Studio / Vertex */
+/** 网关仅处理 AI Studio、语音和通用代理。 */
 export async function handleGateway(request, env, cors) {
   const p = new URL(request.url).pathname;
+  if (retiredGateway(p)) return gone(cors);
   // 通用后端代理（仿 SillyTavern 后端转发）：目标在 ?url=，server-side 转发任意中转，绕过浏览器 SSL/混合内容/CORS
   if (p.endsWith('/api/gw/proxy')) {
     return await proxyGeneric(request, cors);
@@ -85,19 +71,26 @@ export async function handleGateway(request, env, cors) {
   if (p.endsWith('/api/gw/tts/speech')) {
     return await unifiedTts(request, cors);
   }
-  if (request.method === 'GET' && p.endsWith('/models')) {
-    if (p.includes('/aistudio/')) return await aiStudioModels(request, cors);   // 动态拉 Google 全量
-    return json(staticModels(), {}, cors);                                       // Vertex：精选清单
+  if (request.method === 'GET' && p.includes('/aistudio/') && p.endsWith('/models')) {
+    return await aiStudioModels(request, cors);
   }
-  if (request.method === 'POST' && p.endsWith('/chat/completions')) {
+  if (request.method === 'POST' && p.includes('/aistudio/') && p.endsWith('/chat/completions')) {
     try {
-      if (p.includes('/vertex/')) return await proxyVertex(request, env, cors);
-      if (p.includes('/aistudio/')) return await proxyAiStudio(request, env, cors);
+      return await proxyAiStudio(request, env, cors);
     } catch (e) {
       return json({ error: { message: String((e && e.message) || e) } }, { status: 500 }, cors);
     }
   }
   return json({ error: { message: 'gateway route not found' } }, { status: 404 }, cors);
+}
+
+// 旧配置也可能把已下线的接口套在通用代理里。转发任何请求头前先拒绝。
+function retiredGateway(path) {
+  try { path = decodeURIComponent(path); } catch { /* 保留原始路径 */ }
+  return /\/api\/gw\/vertex(?:\/|$)/i.test(path);
+}
+function gone(cors) {
+  return json({ error: { message: '此网关已停用，请在接口库选择「Vertex AI 直连」并重新导入服务账号。' } }, { status: 410 }, cors);
 }
 
 /* ─────────────── 通用后端代理：把浏览器够不着的中转（http 裸 IP / 无 CORS / 无 HTTPS）server-side 转发 ───────────────
@@ -106,9 +99,12 @@ export async function handleGateway(request, env, cors) {
    ⚠ 这是「开放转发」：拿到本 URL 的人也能借你 worker 转发（需自带目标 key）；只转 http/https，CF Worker 无内网，风险有限。*/
 async function proxyGeneric(request, cors) {
   const target = new URL(request.url).searchParams.get('url') || '';
-  if (!/^https?:\/\//i.test(target)) {
+  let parsed;
+  try { parsed = new URL(target); } catch { /* 统一报错 */ }
+  if (!/^https?:\/\//i.test(target) || !parsed) {
     return json({ error: { message: '通用代理：接口地址应为 https://<worker>/api/gw/proxy?url=http://你的中转/v1' } }, { status: 400 }, cors);
   }
+  if (retiredGateway(parsed.pathname)) return gone(cors);
   const fwd = new Headers();
   const auth = request.headers.get('Authorization'); if (auth) fwd.set('Authorization', auth);
   fwd.set('Content-Type', request.headers.get('Content-Type') || 'application/json');
@@ -162,213 +158,6 @@ async function proxyAiStudio(request, env, cors) {
     if (!shouldTryNextKey(upstream.status, lastText)) break;   // 非 key/限额问题，换 key 也没用
   }
   return json({ error: { message: `${keys.length} 个 key 均失败（最后 HTTP ${last}: ${lastText.replace(/\s+/g, ' ').slice(0, 200)}）` } }, { status: last || 502 }, cors);
-}
-
-/* ─────────────── Vertex：用调用方自带的服务账号 JSON 鉴权 + OpenAI⇄Gemini 互转 ─────────────── */
-async function proxyVertex(request, env, cors) {
-  // 仿 SillyTavern「后端常驻持有 SA」。两种部署：
-  //   • 线上（推荐·免本地）：SA 放 `wrangler secret put VERTEX_SA_JSON` + `wrangler secret put VERTEX_GATE`(口令)；
-  //     前端该接口 apiKey 填口令。SA 不进浏览器、不进仓库；口令校验防别人盗用你的赠金。
-  //   • 本地：SA 来自 .dev.vars(env) 或请求自带(前端「📁 导入 JSON」)，localhost 免口令。
-  const isLocal = ['localhost', '127.0.0.1'].includes(new URL(request.url).hostname);
-  if (!isLocal) {
-    if (!env.VERTEX_SA_JSON) {
-      return json({ error: { message: 'Vertex 线上未启用：worker 跑 `wrangler secret put VERTEX_SA_JSON` 和 `wrangler secret put VERTEX_GATE`，再 `wrangler deploy`' } }, { status: 503 }, cors);
-    }
-    if (!env.VERTEX_GATE || bearer(request) !== env.VERTEX_GATE) {
-      return json({ error: { message: 'Vertex 线上需口令：该接口 apiKey 填你设的 VERTEX_GATE 口令（别填服务账号）' } }, { status: 401 }, cors);
-    }
-  }
-  const saRaw = env.VERTEX_SA_JSON || (isLocal ? bearer(request) : '');
-  if (!saRaw) {
-    return json({ error: { message: 'Vertex 未配置：本地用该接口「📁 导入 JSON」或 .dev.vars；线上用 wrangler secret' } }, { status: 503 }, cors);
-  }
-  const sa = parseServiceAccount(saRaw);
-  if (!sa) return json({ error: { message: '服务账号 JSON 无效（需原文或 base64）' } }, { status: 400 }, cors);
-  const project = sa.project_id;
-  const location = env.VERTEX_LOCATION || 'global';
-  if (!project) return json({ error: { message: '服务账号 JSON 缺 project_id' } }, { status: 400 }, cors);
-
-  const body = await request.json();
-  const model = String(body.model || 'gemini-2.5-flash').replace(/^.*\//, '');
-  const stream = body.stream !== false;
-
-  const token = await getVertexToken(sa);
-  const host = location === 'global' ? 'aiplatform.googleapis.com' : `${location}-aiplatform.googleapis.com`;
-  const base = `https://${host}/v1/projects/${project}/locations/${location}/publishers/google/models/${model}`;
-  const url = stream ? `${base}:streamGenerateContent?alt=sse` : `${base}:generateContent`;
-
-  const upstream = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(openaiToGemini(body)),
-  });
-  if (!upstream.ok) {
-    const t = await upstream.text().catch(() => '');
-    return json({ error: { message: `Vertex HTTP ${upstream.status}: ${t.replace(/\s+/g, ' ').slice(0, 300)}` } }, { status: upstream.status }, cors);
-  }
-  if (!stream) {
-    const data = await upstream.json();
-    const text = (data.candidates?.[0]?.content?.parts || []).map((x) => x.text || '').join('');
-    return json(openaiOnce(text, model), {}, cors);
-  }
-  return new Response(geminiSseToOpenAi(upstream.body, model), { headers: { ...cors, 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache' } });
-}
-
-/** 解析调用方传来的服务账号 JSON（容忍：原文 JSON / base64(JSON)）；无效返回 null */
-function parseServiceAccount(raw) {
-  raw = String(raw || '').trim();   // 去掉管道/粘贴可能带的首尾换行空格，免得 atob 失败
-  if (!raw) return null;
-  try { const j = JSON.parse(raw); if (j && j.private_key) return j; } catch { /* 试 base64 */ }
-  try { const j = JSON.parse(atob(raw.replace(/\s+/g, ''))); if (j && j.private_key) return j; } catch { /* 都不是 */ }
-  return null;
-}
-
-// 按服务账号缓存 access token（client_email → {token,exp}），约 1 小时，提前 60s 续签
-const _vtokens = new Map();
-async function getVertexToken(sa) {
-  const now = Math.floor(Date.now() / 1000);
-  const cached = _vtokens.get(sa.client_email);
-  if (cached && cached.exp - 60 > now) return cached.token;
-  const aud = sa.token_uri || 'https://oauth2.googleapis.com/token';
-  const header = b64url(new TextEncoder().encode(JSON.stringify({ alg: 'RS256', typ: 'JWT' })));
-  const claim = b64url(new TextEncoder().encode(JSON.stringify({
-    iss: sa.client_email, scope: 'https://www.googleapis.com/auth/cloud-platform', aud, exp: now + 3600, iat: now,
-  })));
-  const unsigned = `${header}.${claim}`;
-  const key = await crypto.subtle.importKey('pkcs8', pemToBuf(sa.private_key), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
-  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
-  const jwt = `${unsigned}.${b64url(new Uint8Array(sig))}`;
-  const res = await fetch(aud, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!data.access_token) throw new Error('Vertex token 获取失败：' + JSON.stringify(data).slice(0, 200));
-  _vtokens.set(sa.client_email, { token: data.access_token, exp: now + (data.expires_in || 3600) });
-  return data.access_token;
-}
-
-/** OpenAI 请求体 → Gemini generateContent 请求体 */
-function openaiToGemini(body) {
-  const contents = [];
-  let sysText = '';
-  for (const m of body.messages || []) {
-    const text = typeof m.content === 'string'
-      ? m.content
-      : Array.isArray(m.content) ? m.content.map((c) => c?.text || '').join('') : '';
-    if (m.role === 'system') { sysText += (sysText ? '\n' : '') + text; continue; }
-    contents.push({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text }] });
-  }
-  if (!contents.length) contents.push({ role: 'user', parts: [{ text: sysText || ' ' }] });
-
-  const generationConfig = {};
-  if (body.temperature != null) generationConfig.temperature = body.temperature;
-  if (body.top_p != null) generationConfig.topP = body.top_p;
-  if (body.max_tokens != null) generationConfig.maxOutputTokens = Math.min(body.max_tokens, 65536);
-
-  // 结构化输出：把 OpenAI `response_format` 翻成 Gemini 原生 responseSchema（token 级硬约束——解码层保证 JSON 合法 + enum 不越界）。
-  // 客户端 apiObject.ts 发的 { type:'json_schema', json_schema:{ schema } } 到这里被转成 Gemini Schema 方言。
-  const rf = body.response_format;
-  if (rf && (rf.type === 'json_schema' || rf.type === 'json_object')) {
-    generationConfig.responseMimeType = 'application/json';
-    const sch = rf.type === 'json_schema' ? (rf.json_schema && rf.json_schema.schema) : null;
-    if (sch) { const g = jsonSchemaToGemini(sch); if (g) generationConfig.responseSchema = g; }
-  }
-
-  const out = { contents, generationConfig };
-  if (sysText) out.systemInstruction = { role: 'user', parts: [{ text: sysText }] };
-  // 联网检索（grounding）：客户端经 extra 通道发 tools:[{ google_search:{} }]（登场判断/技能树/混沌世界卡等）。
-  // AI Studio 直通 / 通用代理会原样透传，但本 Vertex 转换器过去漏掉了 tools → grounding 静默失效。这里补上映射。
-  if (Array.isArray(body.tools) && body.tools.some((t) => t && (t.google_search || t.googleSearch))) {
-    out.tools = [{ google_search: {} }];
-  }
-  // RPG 含成人/暴力叙事 → 关掉安全拦截，避免正文被 Vertex 拦空
-  out.safetySettings = [
-    'HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH',
-    'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT',
-  ].map((category) => ({ category, threshold: 'BLOCK_NONE' }));
-  return out;
-}
-
-/** JSON Schema（客户端 apiObject.ts 的子集）→ Gemini Schema 方言（大写类型 + propertyOrdering，剥 Gemini 不吃的 additionalProperties/$schema/strict）。
- *  const → 单值 enum；对象保留字段顺序做 propertyOrdering（Gemini 输出更稳定）。递归。 */
-export function jsonSchemaToGemini(s) {
-  if (!s || typeof s !== 'object') return null;
-  const t = String(s.type || '').toLowerCase();
-  const TYPE = { string: 'STRING', number: 'NUMBER', integer: 'INTEGER', boolean: 'BOOLEAN', array: 'ARRAY', object: 'OBJECT' };
-  const out = {};
-  if (TYPE[t]) out.type = TYPE[t];
-  if (s.description) out.description = String(s.description);
-  if (Array.isArray(s.enum)) out.enum = s.enum.map(String);
-  if (s.const != null) out.enum = [String(s.const)];                        // Gemini 无 const → 单值 enum
-  if (t === 'string' && s.format) out.format = s.format;
-  if ((t === 'number' || t === 'integer')) { if (s.minimum != null) out.minimum = s.minimum; if (s.maximum != null) out.maximum = s.maximum; }
-  if (t === 'array') {
-    out.items = jsonSchemaToGemini(s.items) || { type: 'STRING' };
-    if (s.minItems != null) out.minItems = s.minItems;
-    if (s.maxItems != null) out.maxItems = s.maxItems;
-  }
-  if (t === 'object' && s.properties && typeof s.properties === 'object') {
-    out.properties = {};
-    const keys = Object.keys(s.properties);
-    for (const k of keys) { const c = jsonSchemaToGemini(s.properties[k]); if (c) out.properties[k] = c; }
-    const req = Array.isArray(s.required) ? s.required.filter((k) => k in out.properties) : [];
-    if (req.length) out.required = req;
-    if (keys.length) out.propertyOrdering = keys;                           // 决定 Gemini 输出字段顺序
-  }
-  return out;
-}
-
-/** Gemini SSE 流 → OpenAI chat.completion.chunk SSE 流 */
-function geminiSseToOpenAi(readable, model) {
-  const id = 'chatcmpl-' + Date.now();
-  const enc = new TextEncoder();
-  const dec = new TextDecoder();
-  let buffer = '';
-  return new ReadableStream({
-    async start(controller) {
-      const reader = readable.getReader();
-      const send = (delta, finish) => controller.enqueue(enc.encode('data: ' + JSON.stringify({
-        id, object: 'chat.completion.chunk', model, choices: [{ index: 0, delta, finish_reason: finish || null }],
-      }) + '\n\n'));
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += dec.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-          for (const line of lines) {
-            const t = line.trim();
-            if (!t.startsWith('data:')) continue;
-            const d = t.slice(5).trim();
-            if (!d || d === '[DONE]') continue;
-            try {
-              const j = JSON.parse(d);
-              const text = (j.candidates?.[0]?.content?.parts || []).map((x) => x.text || '').join('');
-              if (text) send({ content: text });
-            } catch { /* 跳过解析失败的行 */ }
-          }
-        }
-        send({}, 'stop');
-        controller.enqueue(enc.encode('data: [DONE]\n\n'));
-      } catch (e) {
-        try { controller.enqueue(enc.encode('data: ' + JSON.stringify({ error: { message: String(e) } }) + '\n\n')); } catch { /* ignore */ }
-      } finally {
-        controller.close();
-      }
-    },
-  });
-}
-
-/** Gemini 一次性结果 → OpenAI chat.completion */
-function openaiOnce(text, model) {
-  return {
-    id: 'chatcmpl-' + Date.now(), object: 'chat.completion', model,
-    choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }],
-  };
 }
 
 /* ─────────────── Edge-TTS：微软 Edge 免 key 神经语音（服务端 websocket 合成 → MP3）───────────────
@@ -568,18 +357,4 @@ async function unifiedTts(request, cors) {
   } catch (e) {
     return json({ error: { message: `${provider} TTS 失败：${String((e && e.message) || e)}` } }, { status: 502 }, cors);
   }
-}
-
-/* ─────────────── 小工具 ─────────────── */
-function b64url(bytes) {
-  let s = '';
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-function pemToBuf(pem) {
-  const b64 = pem.replace(/-----BEGIN [^-]+-----/, '').replace(/-----END [^-]+-----/, '').replace(/\s+/g, '');
-  const bin = atob(b64);
-  const buf = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-  return buf.buffer;
 }

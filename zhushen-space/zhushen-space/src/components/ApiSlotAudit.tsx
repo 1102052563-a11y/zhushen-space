@@ -2,12 +2,12 @@ import { useReducer, useState } from 'react';
 import { collectApiSlots, scanApiSlots, clearApiSlot, clearApiSlots, type ApiSlot } from '../systems/apiSlots';
 
 /* 「一键排查 / 清除接口引用」。
-   一个 AI 接口（如某 vertex 逆向网关）可能同时躺在 全局 / 正文 / 各功能独立接口 / 接口库 十几个槽位里，
+   一个 AI 接口可能同时被全局、正文、各功能独立接口和接口库引用，
    删掉一处后，别的功能路由删空时会回退到公共/独立槽继续调它 → 「删了还在调用」。
    此工具集中扫描全部槽位、按 地址/Key 关键词定位、一键清空。逻辑见 systems/apiSlots.ts。 */
 export default function ApiSlotAudit() {
   const [open, setOpen] = useState(false);
-  const [needle, setNeedle] = useState('gw/vertex');
+  const [needle, setNeedle] = useState('aiplatform.googleapis.com');
   const [results, setResults] = useState<ApiSlot[] | null>(null);   // null = 尚未扫描
   const [showAll, setShowAll] = useState(false);
 
@@ -49,14 +49,14 @@ export default function ApiSlotAudit() {
             <input
               value={needle} onChange={(e) => setNeedle(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') runScan(); }}
-              placeholder="接口地址 / Key 关键词，如 gw/vertex"
+              placeholder="接口地址 / Key 关键词，如 aiplatform.googleapis.com"
               className="flex-1 min-w-[160px] bg-void border border-edge rounded px-2 py-1 text-[13px] font-mono text-slate-200 outline-none focus:border-god"
             />
             <button onClick={() => runScan()} className="shrink-0 px-3 py-1.5 border border-god/50 text-god text-[13px] rounded hover:bg-god/10 font-mono transition-colors">扫描</button>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap text-[11px] font-mono">
             <span className="text-dim/40">常用：</span>
-            {['gw/vertex', 'gw/aistudio', 'api/gw/'].map((q) => (
+            {['aiplatform.googleapis.com', 'gw/aistudio', 'api/gw/'].map((q) => (
               <button key={q} onClick={() => runScan(q)} className="px-2 py-0.5 rounded-full border border-edge text-dim/70 hover:text-god hover:border-god/40 transition-colors">{q}</button>
             ))}
             <button onClick={() => { setShowAll((v) => !v); setResults(null); }} className={`ml-auto px-2 py-0.5 rounded-full border transition-colors ${showAll ? 'border-god/50 text-god' : 'border-edge text-dim/60 hover:text-god'}`}>

@@ -20,6 +20,7 @@ import { evolutionLimit } from './evolutionSchedule';
 import { readMvuContext } from './mvu/contextOptions';
 import { mvuRefineOverride, readMvuRefinePrompt } from './mvu/refinePreset';
 import { currentPrompts, currentSettings } from './retiredConfig';
+import { vertexConfig } from './vertexConfig';
 import { APP_VERSION } from '../version';
 import { hasCredentials, isRecord, stripKeys } from './portableSecrets';
 import { saveWb } from './wbDb';
@@ -315,7 +316,8 @@ export function buildGlobalConfig(includeApiKeys: boolean): GlobalConfig {
   for (const spec of SPECS) {
     let cfg: any;
     try { cfg = spec.extract(spec.api.getState()); } catch { continue; }
-    stores[spec.key] = includeApiKeys ? cfg : stripKeys(cfg);
+    const portable = vertexConfig(cfg, true);
+    stores[spec.key] = includeApiKeys ? portable : stripKeys(portable);
   }
   return {
     kind: CONFIG_KIND,
@@ -399,7 +401,7 @@ export function importGlobalConfig(raw: string): ImportResult {
   const applied: string[] = [];
   const skipped: string[] = [];
   for (const spec of SPECS) {
-    const cfg = data.stores[spec.key];
+    const cfg = vertexConfig(data.stores[spec.key], true);
     if (cfg == null) { skipped.push(spec.label); continue; }
     try {
       const cur = spec.api.getState();

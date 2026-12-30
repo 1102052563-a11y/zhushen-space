@@ -6,6 +6,7 @@ import { evolutionLimit } from '../systems/evolutionSchedule';
 import { readMvuContext, type MvuContextOptions } from '../systems/mvu/contextOptions';
 import { DEFAULT_MVU_REFINE_PROMPT, mvuRefineOverride, readMvuRefinePrompt } from '../systems/mvu/refinePreset';
 import { currentSettings } from '../systems/retiredConfig';
+import { vertexConfig } from '../systems/vertexConfig';
 import { persist } from 'zustand/middleware';
 import { debouncedStorage } from '../systems/compressedStorage';   // 合并写盘：settings 块大（正则库/预设/词典），改一个开关也全量 stringify+写盘
 import { setUserDict } from '../i18n/userDict';
@@ -99,7 +100,7 @@ export interface ApiConfig {
      关闭思考才是断根。接口 400 点名该参数时 apiChatFallback 会去参对同一接口软重试一次。 */
   reasoningEffort?: '' | 'none' | 'low' | 'medium' | 'high' | 'max';
   promptPostProcessing?: PromptPostProcessing;   // 旧配置缺省为 auto。按接口整理发送时的消息，工具由各功能决定。
-  protocol?: 'openai' | 'anthropic' | 'gemini';   // 接口协议：缺省 openai 兼容；anthropic/gemini 走原生端点+头（构造见 systems/apiUrl buildProtocolRequest）
+  protocol?: 'openai' | 'anthropic' | 'gemini' | 'vertex';   // Vertex 使用 Gemini 消息格式，apiKey 仅为本机凭据引用。
 }
 
 /** 中心 API 接口库条目（综合设置统一维护，各功能可快捷选填）*/
@@ -423,7 +424,8 @@ interface SettingsState {
   apiThrottle: { maxConcurrent: number; minGapMs: number };  // 全局请求节流：最大并发 + 最小间隔（缓解 429）
   phaseSched: Record<string, { every: number; read: number }>;  // 各演化阶段：every=每N回合调用一次，read=读取最近N回合正文（默认 1/1）
   addApiEndpoint: () => void;
-  addGatewayEndpoints: (workerBase?: string) => void;   // 一键加 AI Studio + Vertex 网关两条接口
+  addGatewayEndpoints: (workerBase?: string) => void;
+  addVertexEndpoint: () => string;
   updateApiEndpoint: (id: string, patch: Partial<ApiEndpoint>) => void;
   removeApiEndpoint: (id: string) => void;
   moveApiEndpoint: (id: string, dir: -1 | 1) => void;
@@ -1056,22 +1058,23 @@ export const useSettings = create<SettingsState>()(
           baseUrl: 'https://api.openai.com/v1', apiKey: '', modelId: 'gpt-4o', temperature: 0.6, maxTokens: 4096, topP: 1,
         }],
       })),
-      // 一键加两条网关接口：AI Studio→线上 worker（多租户，自带 key）；Vertex→本地 worker（仅本人，跑 wrangler dev）
       addGatewayEndpoints: (workerBase) => set((s) => {
         const root = (workerBase || 'https://zhushen-multiplayer.1102052563.workers.dev').replace(/\/+$/, '');
-        const mk = (base: string, suffix: string, name: string, modelId: string): ApiEndpoint => ({
-          id: `EP_gw_${suffix}_${Date.now()}`,
-          name, enabled: true,
-          promptPostProcessing: 'auto',
-          baseUrl: `${base}/api/gw/${suffix}`, apiKey: '', modelId,
+        return { apiLibrary: [...s.apiLibrary, {
+          id: `EP_gw_aistudio_${Date.now()}`, name: 'AI Studio (网关)', enabled: true,
+          promptPostProcessing: 'auto', baseUrl: `${root}/api/gw/aistudio`, apiKey: '', modelId: 'gemini-2.5-flash',
           temperature: 0.6, maxTokens: 8192, topP: 1,
-        });
-        return { apiLibrary: [
-          ...s.apiLibrary,
-          mk(root, 'aistudio', 'AI Studio (网关)', 'gemini-2.5-flash'),
-          mk(root, 'vertex', 'Vertex (网关)', 'gemini-2.5-flash'),
-        ] };
+        }] };
       }),
+      addVertexEndpoint: () => {
+        const id = `EP_vertex_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        set(s => ({ apiLibrary: [...s.apiLibrary, {
+          id, name: 'Vertex AI 直连', enabled: true, protocol: 'vertex',
+          promptPostProcessing: 'auto', baseUrl: '', apiKey: '', modelId: '',
+          temperature: 0.6, maxTokens: 8192, topP: 1,
+        }] }));
+        return id;
+      },
       updateApiEndpoint: (id, patch) => set((s) => ({ apiLibrary: s.apiLibrary.map((e) => e.id === id ? { ...e, ...patch } : e) })),
       removeApiEndpoint: (id) => set((s) => ({
         apiLibrary: s.apiLibrary.filter((e) => e.id !== id),
@@ -1460,7 +1463,8 @@ export const useSettings = create<SettingsState>()(
       // v4 在第一次加载时一起清理旧剧情管线的接口、调度和召回选项。
       // v5 将之前的默认自动放行迁移至原生宽松，保留人工模式及之后的手动选择。
       // v6 仅升级未定制的旧阅读方案，此后玩家可以随时切回原版字体与间距。
-      version: 6,
+      // v7 旧 Vertex 网关下线，移除旧密钥并保留接口路由。
+      version: 7,
       migrate: (persisted: any, _fromVersion: number) => {
         if (_fromVersion < 6 && isOriginalReading(persisted?.reading)) persisted.reading = { ...DEFAULT_READING };
         if (_fromVersion < 5 && persisted?.mvuGuardMode === 'lenient') persisted.mvuGuardMode = 'relaxed';
@@ -1469,7 +1473,7 @@ export const useSettings = create<SettingsState>()(
           const withFanjiqi = arr.some((r) => r?.id === BUILTIN_FANJIQI_ID) ? arr : [builtinFanjiqi(), ...arr];
           persisted.globalRegexScripts = inferViewScopes(withFanjiqi as RegexScript[]);
         }
-        return persisted;
+        return vertexConfig(persisted);
       },
       // 世界书 / 正文世界书 / 文本预设 改存 IndexedDB（见 systems/wbDb），localStorage 不再保存它们——
       // 既容纳大世界书（IndexedDB 容量大），又避免撑爆 localStorage 5MB 配额。

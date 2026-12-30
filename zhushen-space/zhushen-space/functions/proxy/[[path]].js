@@ -46,6 +46,10 @@ export async function onRequest(context) {
     target = 'https://' + rest + url.search;
   }
 
+  if (/\/api\/gw\/vertex(?:[/?#]|$)/i.test(target)) {
+    return json({ error: 'Vertex 网关已停用，请改用 Vertex AI 直连。' }, 410);
+  }
+
   // 上游主机白名单（可选）
   const allow = String((env && env.ALLOWED_HOSTS) || '')
     .split(',').map((s) => s.trim()).filter(Boolean);

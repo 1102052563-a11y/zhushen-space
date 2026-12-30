@@ -12,6 +12,7 @@ import type { NarrativeTimer } from './narrativeTiming';
 import { jointReview } from './mvu/jointReview';
 import { isMvuOpening } from './mvu/openingProfile';
 import { sendPluginStory } from '../plugins/storyTransport';
+import { sendProtocolRequest } from './protocolTransport';
 
 type VisionPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 export type NarrativeMessage = { role: string; content: string | VisionPart[] };
@@ -146,9 +147,7 @@ export async function sendNarrativeRequest(options: RequestOptions, send = fetch
         const request = buildProtocolRequest(ep, key, body, key === keys[0] ? options.onInput : undefined);
         const submit = (outgoing: Record<string, unknown>) => {
           timing.request();
-          return send(request.url, {
-            method: 'POST', headers: request.headers, body: JSON.stringify(outgoing), signal,
-          }, { kind: 'narrative', task });
+          return sendProtocolRequest({ ...request, body: outgoing }, signal, { kind: 'narrative', task }, send);
         };
         const response = options.storyPort && protocolOf(ep) === 'openai'
           ? await sendPluginStory(options.storyPort, request.body, signal, submit)

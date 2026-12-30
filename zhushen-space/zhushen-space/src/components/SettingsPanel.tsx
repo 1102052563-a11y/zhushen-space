@@ -1,5 +1,7 @@
 import { generationScope } from '../systems/generationDiagnostics';
 import PromptPostProcessingField from './PromptPostProcessingField';
+import VertexAccountFields, { ApiProtocolSelect } from './VertexAccountFields';
+import { parseVertexBase } from '../systems/vertexUrl';
 import { lazy, Suspense, useRef, useState, useEffect, type ChangeEvent } from 'react';
 import { useSettings, endpointToConfig, type WorldBook, type WorldBookEntry, type TextGenPreset, type STPromptEntry, type RegexScript, type ApiEndpoint } from '../store/settingsStore';
 import { apiChatFallback, fetchWithProxy, gwProxyBase } from '../systems/apiChat';
@@ -1653,7 +1655,6 @@ function ApiLibrarySection() {
   const [errById, setErrById] = useState<Record<string, string>>({});
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testById, setTestById] = useState<Record<string, { ok: boolean; msg: string } | undefined>>({});
-  const [vImport, setVImport] = useState<Record<string, { ok: boolean; msg: string } | undefined>>({});
   // 路由方案（整份 apiRoutes 快照一键切换）
   const routeProfiles = useSettings((s) => s.apiRouteProfiles);
   const saveProfile   = useSettings((s) => s.saveApiRouteProfile);
@@ -1676,12 +1677,12 @@ function ApiLibrarySection() {
     expandedRow.current.scrollIntoView({ block: 'nearest' });
   }, [openId]);
 
-  function addAndOpen() {
-    add();
-    const entry = useSettings.getState().apiLibrary.at(-1);
-    if (entry) {
+  function addAndOpen(direct = false) {
+    if (!direct) add();
+    const id = direct ? useSettings.getState().addVertexEndpoint() : useSettings.getState().apiLibrary.at(-1)?.id;
+    if (id) {
       revealNewRow.current = true;
-      setOpenId(entry.id);
+      setOpenId(id);
     }
   }
 
@@ -1709,23 +1710,6 @@ function ApiLibrarySection() {
     } finally { setGwTesting(false); }
   }
 
-  // Vertex：直接导入服务账号 JSON 文件 → 校验 → 转 base64 存进 apiKey（HTTP header 安全；worker 本地解码用）
-  function importVertexJson(epId: string, file: File) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const obj = JSON.parse(String(reader.result || ''));
-        if (!obj.private_key || !obj.client_email) throw new Error('不像服务账号 JSON（缺 private_key / client_email）');
-        update(epId, { apiKey: btoa(JSON.stringify(obj)) });
-        setVImport((p) => ({ ...p, [epId]: { ok: true, msg: '已导入：' + obj.client_email } }));
-      } catch (e: any) {
-        setVImport((p) => ({ ...p, [epId]: { ok: false, msg: '导入失败：' + String(e?.message || e) } }));
-      }
-    };
-    reader.onerror = () => setVImport((p) => ({ ...p, [epId]: { ok: false, msg: '读取文件失败' } }));
-    reader.readAsText(file);
-  }
-
   // 测试连接：走与正文/演化完全一致的 apiChatFallback（含流式解析），发一条极短请求，验证 CORS+鉴权+模型+上游全链路
   async function testEndpoint(ep: ApiEndpoint) {
     if (!ep.baseUrl || !ep.apiKey) { setTestById((p) => ({ ...p, [ep.id]: { ok: false, msg: '请先填地址和 Key' } })); return; }
@@ -1748,7 +1732,7 @@ function ApiLibrarySection() {
         // 超时被中止：多为推理模型/中转太慢，接口本身大概率可用
         setTestById((p) => ({ ...p, [ep.id]: { ok: false, msg: '超时（>60s，模型或中转响应太慢）；接口可能可用，正文用大上下文/换更快模型再试' } }));
       } else if (/localhost|127\.0\.0\.1/.test(ep.baseUrl || '') && /failed to fetch|load failed|networkerror|connection refused/i.test(msg)) {
-        setTestById((p) => ({ ...p, [ep.id]: { ok: false, msg: '连不上本地 worker：先在 multiplayer-worker 跑 `npx wrangler dev`（Vertex 仅本地可用）' } }));
+        setTestById((p) => ({ ...p, [ep.id]: { ok: false, msg: '无法连接本地服务，请检查服务是否已启动以及地址和端口是否正确。' } }));
       } else {
         setTestById((p) => ({ ...p, [ep.id]: { ok: false, msg: msg.slice(0, 180) } }));
       }
@@ -1777,7 +1761,7 @@ function ApiLibrarySection() {
       if (list.length === 0) setErrById((p) => ({ ...p, [ep.id]: '该接口未返回模型列表' }));
     } catch (e: any) {
       const localDown = /localhost|127\.0\.0\.1/.test(ep.baseUrl || '') && /failed to fetch|load failed|networkerror|connection refused/i.test(String(e?.message || ''));
-      setErrById((p) => ({ ...p, [ep.id]: localDown ? '连不上本地 worker：先在 multiplayer-worker 跑 `npx wrangler dev`（Vertex 仅本地可用）' : (e.message ?? '获取失败') }));
+      setErrById((p) => ({ ...p, [ep.id]: localDown ? '无法连接本地服务，请检查服务是否已启动以及地址和端口是否正确。' : (e.message ?? '获取失败') }));
     } finally { setLoadingId(null); }
   }
 
@@ -1786,7 +1770,7 @@ function ApiLibrarySection() {
       <div className="api-heading">
         <h2 id="api-library-heading">API 接口库</h2>
         <span className="api-count">已启用 {library.filter(ep => ep.enabled).length} / {library.length}</span>
-        <button type="button" onClick={addAndOpen} className="api-button api-primary"><ApiIcon name="plus" />添加接口</button>
+        <button type="button" onClick={() => addAndOpen()} className="api-button api-primary"><ApiIcon name="plus" />添加接口</button>
       </div>
       <p className="api-note">在各功能的 API 设置中选择「接口库快捷填入」即可复用。
         {desktop ? '密钥保存在本机。每次启动后首次直连新地址需确认，失败时不会自动改用云端代理。' : '密钥保存在本地浏览器。'}
@@ -1801,8 +1785,9 @@ function ApiLibrarySection() {
         )}
         {library.map((ep, i) => {
           const expanded = openId === ep.id;
-          const protocol = ep.protocol === 'anthropic' ? 'Anthropic' : ep.protocol === 'gemini' ? 'Gemini' : 'OpenAI 兼容';
-          const vertex = (ep.baseUrl || '').includes('/api/gw/vertex');
+          const direct = ep.protocol === 'vertex';
+          const protocol = direct ? 'Vertex AI 直连' : ep.protocol === 'anthropic' ? 'Anthropic' : ep.protocol === 'gemini' ? 'Gemini' : 'OpenAI 兼容';
+          const address = direct ? (parseVertexBase(ep.baseUrl).location || '未设区域') : ((ep.baseUrl || '').split('?')[0] || '未设地址');
           const studio = (ep.baseUrl || '').includes('/api/gw/aistudio');
           return (
             <div key={ep.id} className="api-entry" data-open={expanded}>
@@ -1815,7 +1800,7 @@ function ApiLibrarySection() {
                       <strong>{ep.name || '未命名'}</strong>
                       <span className="api-state" data-enabled={ep.enabled}>{ep.enabled ? '已启用' : '已禁用'}</span>
                     </span>
-                    <span className="api-model">{protocol} · {ep.modelId || '未设模型'} · {(ep.baseUrl || '').split('?')[0] || '未设地址'}</span>
+                    <span className="api-model">{protocol} · {ep.modelId || '未设模型'} · {address}</span>
                   </span>
                 </button>
                 <div className="api-tools">
@@ -1837,13 +1822,17 @@ function ApiLibrarySection() {
                       <input value={ep.name} onChange={(e) => update(ep.id, { name: e.target.value })} />
                     </label>
                     <label className="api-field">协议
-                      <select value={ep.protocol ?? 'openai'} onChange={(e) => update(ep.id, { protocol: e.target.value as ApiEndpoint['protocol'] })}>
-                        <option value="openai">OpenAI 兼容（中转 / 聚合站默认）</option>
-                        <option value="anthropic">Anthropic 原生（api.anthropic.com 直连）</option>
-                        <option value="gemini">Google Gemini 原生（generativelanguage.googleapis.com 直连）</option>
-                      </select>
+                      <ApiProtocolSelect api={ep} detailed update={patch => {
+                        const rename = patch.protocol === 'vertex' && ep.name === '新接口'
+                          ? 'Vertex AI 直连' : direct && ep.name === 'Vertex AI 直连' ? '新接口' : ep.name;
+                        update(ep.id, { ...patch, name: rename });
+                        setTestById(p => ({ ...p, [ep.id]: undefined }));
+                        setModels(p => ({ ...p, [ep.id]: [] }));
+                        setErrById(p => ({ ...p, [ep.id]: '' }));
+                      }}/>
                     </label>
                   </div>
+                  {direct ? <VertexAccountFields api={ep} update={patch => update(ep.id, patch)} /> : <>
                   <div className="api-field">
                     <label className="api-field">接口地址
                       <input value={ep.baseUrl} onChange={(e) => update(ep.id, { baseUrl: e.target.value })}
@@ -1863,26 +1852,8 @@ function ApiLibrarySection() {
                   </div>
                   <div className="api-field">
                     <span>API Key</span>
-                    {vertex ? (
-                      <>
-                        <p className="api-note">线上填写 VERTEX_GATE 口令。本地可导入服务账号 JSON 或填写 base64。</p>
-                        <div className="api-inline">
-                          <input type="password" aria-label="API Key" autoComplete="off" value={ep.apiKey} onChange={(e) => update(ep.id, { apiKey: e.target.value })} placeholder="线上填口令 / 本地导入服务账号" />
-                          {/(localhost|127\.0\.0\.1)/.test(ep.baseUrl || '') && (
-                            <label className="api-button">
-                              导入 JSON
-                              <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) importVertexJson(ep.id, f); e.currentTarget.value = ''; }} />
-                            </label>
-                          )}
-                        </div>
-                        {vImport[ep.id] && <p role="status" className="api-result" data-ok={vImport[ep.id]?.ok}>{vImport[ep.id]?.msg}</p>}
-                      </>
-                    ) : (
-                      <>
-                        <p className="api-note">{studio ? '每行一个，网关自动轮换，遇到限额时切换。' : '每行一个。遇到 401、403 或 429 时自动轮换，触发 429 的 Key 冷却 60 秒。'}</p>
-                        <ApiKeyEditor value={ep.apiKey} onChange={(v) => update(ep.id, { apiKey: v })} />
-                      </>
-                    )}
+                    <p className="api-note">{studio ? '每行一个，网关自动轮换，遇到限额时切换。' : '每行一个。遇到 401、403 或 429 时自动轮换，触发 429 的 Key 冷却 60 秒。'}</p>
+                    <ApiKeyEditor value={ep.apiKey} onChange={(v) => update(ep.id, { apiKey: v })} />
                   </div>
                   <div className="api-field">
                     <span>模型 ID</span>
@@ -1901,6 +1872,7 @@ function ApiLibrarySection() {
                     </div>
                     {errById[ep.id] && <p className="api-result" data-ok="false" role="alert">{errById[ep.id]}</p>}
                   </div>
+                  </>}
                   <PromptPostProcessingField value={ep.promptPostProcessing}
                     onChange={promptPostProcessing => update(ep.id, { promptPostProcessing })} />
                   <div className="api-params">
@@ -1932,11 +1904,12 @@ function ApiLibrarySection() {
                       ))}
                     </div>
                   </details>
+                  {!direct && <>
                   <div className="api-actions">
                     <button type="button" onClick={() => testEndpoint(ep)} disabled={testingId === ep.id} className="api-button api-primary">
                       <ApiIcon name="pulse" />{testingId === ep.id ? '测试中…' : '测试连接'}
                     </button>
-                    {!studio && !vertex && (
+                    {!studio && (
                       <button type="button" onClick={() => toggleProxy(ep)} title="通过网关转发模型请求，代理会收到请求内容及密钥" className="api-button">
                         {(ep.baseUrl || '').includes('/api/gw/proxy') ? '取消代理' : desktop && !gwUrl.trim() ? '经云端代理' : '经网关代理'}
                       </button>
@@ -1946,19 +1919,22 @@ function ApiLibrarySection() {
                   {testById[ep.id] && <p className="api-result" role="status" data-ok={testById[ep.id]?.ok}>
                     {testById[ep.id]?.ok ? '连接成功 · ' : '测试失败 · '}{testById[ep.id]?.msg}
                   </p>}
+                  </>}
                 </div>
               )}
             </div>
           );
         })}
-        <div className="api-gateway-fill">
-          <button type="button" className="api-link" onClick={() => { addGw(); setGwHint(true); }} title="添加 AI Studio 和 Vertex 两条网关接口">
-            <ApiIcon name="plus" />一键填入 AI Studio / Vertex 网关
+        <div className="api-gateway-fill api-actions">
+          <button type="button" className="api-link" onClick={() => addAndOpen(true)}>
+            <ApiIcon name="plus" />添加 Vertex AI 直连
+          </button>
+          <button type="button" className="api-link" onClick={() => { addGw(); setGwHint(true); }}>
+            <ApiIcon name="plus" />添加 AI Studio 网关
           </button>
           {gwHint && (
             <div className="api-note" role="status">
-              <p>已加入两条接口。在 AI Studio 中填入密钥并刷新模型。</p>
-              <p>Vertex 可在本地填入服务账号，或在云端配置 VERTEX_SA_JSON 与 VERTEX_GATE 后填入口令。</p>
+              <p>已添加 AI Studio 网关，请填入密钥并刷新模型。</p>
             </div>
           )}
         </div>
@@ -2002,7 +1978,7 @@ function ApiLibrarySection() {
           <ApiIcon name="chevron" />
         </summary>
         <div className="api-extra-body">
-          <p className="api-note">{desktop ? '仅在接口启用代理时使用。' : '网页直连失败时会尝试代理转发。'}代理会收到请求内容和密钥。</p>
+          <p className="api-note">{desktop ? '仅在接口启用代理时使用。' : '网页直连失败时会尝试代理转发。'}代理会收到请求内容和密钥。Vertex AI 直连始终跳过代理。</p>
           <div className="api-inline">
             <input aria-label="本地网关地址" value={gwUrl}
               onChange={(e) => { const v = e.target.value; setGwUrl(v); setGwTest(null); try { v.trim() ? localStorage.setItem('drpg-gateway-url', v.trim()) : localStorage.removeItem('drpg-gateway-url'); } catch { /* ignore */ } }}

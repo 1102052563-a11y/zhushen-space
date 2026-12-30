@@ -50,7 +50,7 @@ function corsHeaders(origin, allowed) {
     "Access-Control-Allow-Origin": pickOrigin(origin, allowed),
     "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Key, X-Cloud-Meta",
-    // 允许「公开 https 页面 → 本地 localhost worker」(Chrome Private Network Access)，否则本地 Vertex 会 Failed to fetch
+    // 允许公开 HTTPS 页面访问本机 Worker（Chrome Private Network Access）。
     "Access-Control-Allow-Private-Network": "true",
     "Access-Control-Max-Age": "86400",
     Vary: "Origin",
@@ -94,7 +94,7 @@ export default {
 
     const p = url.pathname;
     try {
-      // AI 反代网关（AI Studio / Vertex → OpenAI 兼容；解决浏览器 CORS）
+      // AI Studio、语音和通用代理。
       if (p.startsWith("/api/gw/")) {
         return await handleGateway(request, env, ch);
       }

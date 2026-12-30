@@ -1,4 +1,5 @@
 import { migrateStorySettings } from './storyMemory/migration';
+import { vertexConfig } from './vertexConfig';
 // 旧档、全局配置和迁移包曾分别保存过已下线功能。只处理已知键，不按用户填写的名称模糊删除。
 const retired = new Set(['[Agent] V14.7 狐神抚 · 毓忻', 'Fairy_Tale 2.3.0', '轮回乐园 Alu v4.1 破晓-Agent']);
 const oldId = (id: unknown) => typeof id === 'string' && id.startsWith('builtin:') && retired.has(id.slice(8));
@@ -45,7 +46,7 @@ export function currentSettings(value: Fields) {
     result.activeTextPresetId = null;
     delete result.activeTextPresetName;
   }
-  return result;
+  return vertexConfig(result);
 }
 
 export function currentPrompts(value: Fields) {

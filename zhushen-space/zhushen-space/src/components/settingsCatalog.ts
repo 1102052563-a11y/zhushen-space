@@ -52,7 +52,7 @@ type TabItem = { id: Tab; name: string; icon: SettingsIconName; keywords?: strin
 export const sections: Partial<Record<Page, TabItem[]>> = {
   general: [
     { id: 'chat', name: '对话与输入', icon: 'key', keywords: '历史楼层限制 轻装长跑模式 禁用回车发送 显示换行键 天气特效' },
-    { id: 'api', name: 'API 接口', icon: 'api', keywords: 'API接口库 接口库 模型 密钥 路由 网关 key 节流 并发 429 提示词后处理 自动适配 原始格式 合并连续消息 半严格 单条用户消息' },
+    { id: 'api', name: 'API 接口', icon: 'api', keywords: 'API接口库 接口库 模型 密钥 路由 网关 key Vertex AI 直连 服务账号 JSON Gemini 节流 并发 429 提示词后处理 自动适配 原始格式 合并连续消息 半严格 单条用户消息' },
     { id: 'schedule', name: '演化调度', icon: 'time', keywords:
       '变量模式 变量系统 常规演化 频率 回合 读取 智能 按本轮剧情安排演化 每回合自动演化上限 预算 额度 调用次数 宠物 NPC 登退场 ' +
       'MVU设置与接口 MVU接口 MVUAPI接口 MVU模型 MVU代码 MVU变量 更新规则 MVU同步更新 独立接口 密钥 路由 单独更新 JSONPatch ' +
