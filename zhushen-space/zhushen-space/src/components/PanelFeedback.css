@@ -1,0 +1,426 @@
+/* 设置沿用原天象、山脊与阅读字体。圆规的刻度、页签和拨钮取当前主题色。 */
+html .pref-frame {
+  --set-rule:color-mix(in srgb,var(--ui-metal) 30%,rgb(var(--c-edge)));
+  --set-stroke:color-mix(in srgb,var(--ui-metal) 68%,var(--ui-muted));
+  --set-title:color-mix(in srgb,var(--ui-trim) 58%,var(--pf-title));
+  --set-down:inset 0 -2px var(--ui-metal);
+  --set-rim:inset 0 1px rgb(var(--c-ink)/.052);
+}
+html .pref-frame .pref-brand svg,html .pref-kicker,html .pref-frame .pref-nav h2 {color:var(--ui-trim)}
+html .pref-frame :is(.pref-search,.pref-exit,.pref-links button,.pref-card,.aps-card,.pref-banner){box-shadow:var(--set-rim)}
+html .pref-frame .pref-search kbd {color:var(--ui-muted);border-color:var(--set-rule);box-shadow:inset 0 -2px rgb(var(--c-ink)/.075)}
+html .pref-frame .pref-search svg,html .pref-query:focus-within>svg,html .pref-frame .pref-status svg,html .pref-frame .pref-card h3>svg{color:var(--set-stroke)}
+html .pref-status{color:var(--ui-ink);font-variant-numeric:tabular-nums}
+html .pref-frame :is(.pref-links small,.pref-switch small,.pref-card h3 button,.pref-search,.pref-crumb button){color:var(--ui-muted)}
+html .pref-frame .pref-nav h2::after{background:linear-gradient(90deg,currentColor,transparent);opacity:.38}
+html .pref-frame .pref-nav button[aria-current=page]{box-shadow:inset 2px 0 var(--ui-metal),var(--set-rim);border-color:var(--set-rule)}
+html .pref-frame .pref-nav button:not([aria-current])>svg:first-child{color:var(--set-stroke)}
+html .pref-frame button:is(.pref-search,.pref-exit),html .pref-frame .pref-card,html .pref-frame .pref-links button,html .pref-frame .aps-card{border-color:color-mix(in srgb,var(--set-rule) 49%,var(--pf-line))}
+html .pref-frame :is(.pref-card,.aps-card):focus-within{border-color:var(--set-rule)}
+html .pref-frame .pref-links button {--link-color:var(--ui-accent)}
+html .pref-frame .pref-links button:nth-child(2) {--link-color:var(--ui-trim)}
+html .pref-frame .pref-links button:nth-child(3) {--link-color:color-mix(in srgb,rgb(var(--c-san)) 56%,var(--ui-ink))}
+html .pref-frame .pref-links button:nth-child(4) {--link-color:color-mix(in srgb,var(--ui-trim) 42%,var(--ui-ink))}
+html .pref-frame .pref-links button i {box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 19%,transparent)}
+html .pref-frame :is(.pref-tuning,.pref-links)>h2,html .pref-crumb h1{color:var(--set-title)}
+html .pref-frame :is(.pref-tuning,.pref-links)>h2,html .pref-frame .pref-nav h2,html .pref-frame .pref-tabs button,html .pref-frame .pref-switch i,html .pref-query,html .pref-frame .pref-crumb,html .pref-frame .pref-card h3,html .pref-mast {position:relative}
+html .pref-frame :is(.pref-links,.pref-tuning)>h2::after,html .pref-crumb::after,html .pref-mast::after,html .pref-query::after{
+ content:"";height:1px;position:absolute;pointer-events:none;bottom:-5px;left:0;width:min(275px,68%);
+ background:linear-gradient(90deg,var(--ui-trim) 0 10px,transparent 10px 13px,var(--set-rule) 13px,transparent);transform-origin:left;opacity:.8
+}
+html .pref-frame .pref-mast::after{bottom:-1px;left:3%;background:linear-gradient(90deg,transparent,var(--ui-trim) 12%,transparent);opacity:.54}
+html .pref-frame .pref-sample {box-shadow:inset 2px 0 var(--set-rule)}
+html .pref-frame :is(.pref-sizes,.pref-history-controls,.aps-options,.aps-palette) button[aria-pressed=true]{
+  color:var(--ui-accent);box-shadow:var(--set-down);border-color:var(--set-rule)
+}
+html .pref-frame .pref-tabs button[aria-pressed=true]{color:var(--ui-accent);border-bottom-color:transparent}
+html .pref-frame .pref-tabs button::after{
+  position:absolute;content:"";pointer-events:none;inset:auto 3px -2px;height:2px;opacity:0;
+  background:linear-gradient(90deg,transparent,var(--ui-metal) 12% 88%,transparent);transform:scaleX(.15)
+}
+html .pref-frame .pref-tabs button[aria-pressed=true]::after{opacity:1;transform:none}
+html .pref-frame .pref-switch i {background:rgb(var(--c-ink)/.115);box-shadow:inset 0 0 0 1px rgb(var(--c-ink)/.27)}
+html .pref-frame .pref-switch i::after{background:var(--ui-muted);box-shadow:0 1px 2px #0003}
+html .pref-frame .pref-switch[aria-checked=true] i{background:var(--ui-accent);box-shadow:inset 0 1px rgb(255 255 255/.18),inset 0 -1px rgb(0 0 0/.17)}
+html .pref-frame .pref-switch[aria-checked=true] i::after{background:rgb(var(--c-void))}
+html .pref-frame .pref-switch i::before{content:"";position:absolute;top:7.5px;left:7px;width:6px;height:6px;border:1px solid rgb(var(--c-void));rotate:45deg;opacity:0}
+html .pref-frame .pref-switch[aria-checked=true] i::before{opacity:.86}
+html .pref-frame .pref-channel:focus-within output,html .pref-frame .pref-channel input{accent-color:var(--ui-accent);color:var(--ui-accent)}
+html .pref-frame :is(.pref-frequencies,.pref-history-controls,.pref-channel,.pref-sizes,.api-library) :is(input,output,code,button){font-variant-numeric:tabular-nums}
+html .pref-frame .pref-body :is(textarea,input:not([type=radio],[type=checkbox],[type=range],[type=file],[type=color]),select):focus {
+  border-color:var(--set-rule);box-shadow:inset 0 -2px var(--ui-metal);caret-color:var(--ui-accent)
+}
+html .pref-frame :is(.pref-crumb,.pref-mast,.pref-nav,.pref-tabs,.pref-links,.pref-card,.aps-card,.api-library) :is(button,summary):focus-visible,
+html .pref-frame .pref-switch:focus-visible {outline:2px solid var(--ui-accent);outline-offset:-2px}
+html .pref-frame .pref-finder{border-color:var(--set-rule)}
+html .pref-frame .pref-query input{color:var(--ui-ink);caret-color:var(--ui-metal)}
+html .pref-frame .pref-query input::placeholder{color:var(--ui-muted)}
+html .pref-frame .pref-query::after{width:100%;bottom:-1px;background:linear-gradient(90deg,transparent,var(--ui-metal) 14%,var(--set-rule) 70%,transparent)}
+html .pref-frame #pref-matches button[aria-selected=true]{color:var(--ui-ink);box-shadow:inset 2px 0 var(--ui-metal),var(--set-rim)}
+html .pref-frame #pref-matches button small{color:var(--ui-muted)}
+html .pref-frame #pref-matches button[aria-selected=true]>svg{color:var(--ui-accent)}
+html .pref-frame #pref-matches button[aria-selected=false]>svg:last-child{opacity:.32}
+@media (max-width:900px){
+ html .pref-frame .pref-nav h2::after{display:block;background:linear-gradient(90deg,currentColor,transparent 90%)}
+ html .pref-frame .pref-nav section button>svg:last-child{color:var(--ui-muted);opacity:.64}
+ html .pref-frame .pref-nav section:nth-of-type(even) button>svg:first-child{color:var(--ui-trim)}
+}
+@media(max-width:680px){
+ html .pref-frame .pref-tabs button::after{bottom:0;left:17%;right:17%}
+ html .pref-frame .pref-tabs button[aria-pressed=true]{border-color:var(--set-rule)}
+}
+@media(hover:hover) and (pointer:fine){
+ html .pref-frame :is(.pref-search,.pref-exit,.pref-nav button,.pref-links button,.pref-sizes button,.pref-history-controls button,.aps-options button,.aps-palette button,.api-button):enabled:hover {border-color:var(--set-stroke);color:var(--ui-accent)}
+ html .pref-frame .pref-links button:hover {box-shadow:inset 0 -2px var(--link-color)}
+ html .pref-frame :is(.pref-card h3 button,.pref-crumb button,.pref-tabs button,.pref-switch):enabled:hover{color:var(--ui-accent)}
+ html .pref-frame :is(.pref-links button,.pref-nav button):hover>svg:last-child{opacity:1;color:var(--ui-accent)}
+}
+@keyframes pref-trace {from{transform:scaleX(.12);opacity:.25}}
+@keyframes pref-set {from{opacity:.4;scale:.48}75%{scale:1.24}}
+@keyframes pref-appear{from{opacity:.66;translate:0 3px}}
+@media(prefers-reduced-motion:no-preference){
+ html .pref-frame :is(.pref-mast,.pref-links,.pref-nav,.pref-tabs,.pref-sizes,.pref-history-controls,.pref-finder,.aps-options,.aps-palette,.api-library) button,
+ html .pref-frame :is(.pref-card,.aps-card,.pref-switch i,.pref-links button>svg,.pref-links button i,.pref-nav button>svg,.pref-tabs button::after,.pref-crumb button svg,.pref-card h3 button svg) {
+ transition:color .14s,background-color .16s,box-shadow .17s,border-color .17s,opacity .15s,transform .21s var(--ui-press),translate .19s var(--ui-press),scale .14s var(--ui-press)
+ }
+ html .pref-frame .pref-switch i::after,html .pref-frame .aps-switch input::before{transition:transform .25s cubic-bezier(.26,1.48,.38,1),background-color .17s}
+ html .pref-frame .pref-switch[aria-checked=true] i::before{animation:pref-set .19s .06s both var(--ui-press)}
+ html .pref-frame .pref-switch:enabled:active i{scale:.94}
+ html .pref-frame :is(.pref-mast,.pref-links,.pref-nav,.pref-tabs,.pref-sizes,.pref-history-controls,.aps-options,.aps-palette,.api-library) button:enabled:active{scale:.98}
+ html .pref-frame .pref-query::after,html .pref-frame .pref-crumb::after,html .pref-frame .pref-mast::after{animation:pref-trace .31s var(--ui-press)}
+ html .pref-frame .pref-crumb h1,html .pref-frame .pref-banner h1,html .pref-frame .pref-tabs button[aria-pressed=true]>svg{animation:pref-appear .22s var(--ui-press)}
+ html .pref-frame #pref-matches button[aria-selected=true]>svg:last-child,html .pref-frame .aps-palette [aria-pressed=true] .aps-swatch-name::after{animation:pref-set .21s var(--ui-press)}
+}
+@media(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference){
+ html .pref-frame :is(.pref-nav,.pref-links,.pref-card h3) button:enabled:hover>svg:last-child{translate:2px 0}
+ html .pref-frame .pref-crumb button:hover>svg{translate:-2px 0}
+ html .pref-frame .pref-links button:hover i{translate:0 -1px}
+}
+
+/* NPC 日记与通讯。所有笔触都画在现有盒内，不改变正文、消息宽度或热区。 */
+html .diary-frame {
+  --nr-dim: var(--ui-muted);
+  --nr-accent: var(--ui-accent);
+  --nr-metal: var(--ui-trim);
+  --diary-line: color-mix(in srgb, var(--ui-trim) 11%, transparent);
+}
+html .diary-frame .nr-header,
+html .atlas-dm > [data-sheet-head] {position:relative}
+html .diary-frame .nr-header::after,
+html .atlas-dm > [data-sheet-head]::after {
+  content:"";position:absolute;pointer-events:none;left:0;bottom:-1px;
+  width:min(22rem,80%);height:1px;opacity:.78;transform-origin:16% 50%;
+  background:linear-gradient(90deg,transparent 2%,var(--ui-metal) 13% 20%,transparent 95%)
+}
+html .diary-frame .nr-medallion {color:var(--ui-trim);border-color:var(--ui-line);box-shadow:inset 0 0 0 2px rgb(var(--c-void)/.2)}
+html .diary-frame .nr-close {color:var(--ui-muted)}
+html .diary-frame .diary-owner h3 {color:var(--ui-ink)}
+html .diary-frame .diary-owner .nr-face {border-color:var(--ui-line)}
+html .diary-frame .diary-person[aria-pressed=true],
+html .atlas-dm .dm-person[aria-current=true] {
+  box-shadow:inset 2px 0 var(--ui-metal),inset 0 1px rgb(var(--c-god)/.08),inset 0 -1px rgb(var(--c-god)/.09)
+}
+html .diary-frame .diary-person[aria-pressed=true] .nr-face,
+html .atlas-dm .dm-person:is([aria-current=true],[aria-pressed=true]) .dm-portrait {
+  border-color:var(--ui-metal);color:var(--ui-accent);box-shadow:inset 0 0 0 2px rgb(var(--c-void)/.32)
+}
+html .diary-frame .diary-person[aria-pressed=true] .diary-count {color:var(--ui-trim)}
+html .diary-frame .nr-tags button[aria-pressed=true],
+html .atlas-dm .dm-deals button[aria-pressed=true] {
+  color:var(--ui-accent);border-color:var(--ui-line);box-shadow:inset 0 -1px var(--ui-metal)
+}
+html .diary-frame .diary-pages button,
+html .atlas-dm .dm-tabs button[aria-pressed] {position:relative}
+html .diary-frame .diary-pages button[aria-pressed=true],
+html .atlas-dm .dm-tabs button[aria-pressed=true] {
+  border-color:transparent;box-shadow:none;color:var(--ui-ink);
+}
+html .diary-frame .diary-pages button[aria-pressed=true] span {color:var(--ui-trim)}
+html .diary-frame .diary-pages button::after,
+html .atlas-dm .dm-tabs button[aria-pressed]::after {
+  content:"";position:absolute;pointer-events:none;inset:auto 5% -2px;
+  height:2px;opacity:0;transform:scaleX(.08);background:var(--ui-metal);
+  clip-path:polygon(0 50%,7% 0,93% 0,100% 50%,93% 100%,7% 100%)
+}
+html .atlas-dm .dm-tabs button[aria-pressed]::after {bottom:-1px}
+html .diary-frame .diary-pages button[aria-pressed=true]::after,
+html .atlas-dm .dm-tabs button[aria-pressed=true]::after {opacity:1;transform:none}
+html .diary-frame .diary-pages button[aria-pressed=true]::before {
+  content:"";position:absolute;bottom:-4px;left:calc(50% - 3px);
+  width:6px;height:6px;rotate:45deg;background:var(--ui-metal);pointer-events:none
+}
+html .diary-frame .diary-paper header {position:relative}
+html .diary-frame .diary-paper header::after {
+  content:"";position:absolute;pointer-events:none;left:0;bottom:-5px;height:1px;width:min(16rem,86%);
+  background:linear-gradient(90deg,var(--ui-trim),transparent);opacity:.66;transform-origin:left
+}
+html .diary-frame .diary-paper h4 {color:var(--ui-trim)}
+html .diary-frame .diary-text mark {box-shadow:inset 0 -2px rgb(var(--c-gold)/.32)}
+html .diary-frame .diary-text s {text-decoration-color:var(--ui-metal)}
+html .diary-frame .diary-ink[aria-pressed=false] {color:color-mix(in srgb,var(--ui-muted) 67%,rgb(var(--c-panel)))}
+html .diary-frame .diary-ink[aria-pressed=true] {color:var(--ui-accent);box-shadow:inset 0 -1px var(--ui-metal)}
+html .diary-frame .diary-paper aside {color:var(--ui-ink);border-color:var(--ui-trim)}
+html .diary-frame .diary-paper aside :is(svg,b) {color:var(--ui-trim)}
+html .diary-frame .diary-foot .diary-write {box-shadow:inset 0 1px rgb(var(--c-ink)/.12)}
+html .diary-frame .diary-foot:has(>.nr-action:first-child) [role=status] {color:var(--ui-trim)}
+html .diary-frame .diary-choose[aria-expanded=true] {color:var(--ui-accent);border-color:var(--ui-metal)}
+html .diary-dialog button:focus-visible {outline:2px solid var(--ui-accent);outline-offset:-3px}
+
+/* 通讯。沿用气泡、信纸、头像、徽章材质；优先标明谁在说话、选中了谁。 */
+html [data-sheet=Dm].atlas-dm {--dm-muted:var(--ui-muted);--dm-stroke:var(--ui-line)}
+html .atlas-dm .dm-tabs button[aria-pressed=true] :is(small,.pc-icon) {color:var(--ui-accent)}
+html .atlas-dm .dm-thread-head strong,
+html .atlas-dm .dm-person:is([aria-current=true],[aria-pressed=true]) strong {color:var(--ui-accent)}
+html .atlas-dm .dm-person-status time {color:var(--ui-muted)}
+html .atlas-dm .dm-person:has(.dm-unread) time {color:var(--ui-trim)}
+html .atlas-dm .dm-unread {box-shadow:inset 0 0 0 1px rgb(255 255 255/.2),0 0 0 1px rgb(var(--c-void)/.66)}
+html .atlas-dm .dm-portrait,
+html .atlas-dm .dm-comm[aria-pressed=true],
+html .atlas-dm .dm-contacts .dm-person[aria-pressed=true] strong {color:var(--ui-accent)}
+html .atlas-dm .dm-friend {color:var(--ui-trim)}
+html .atlas-dm .dm-log .items-start>div:first-child:not(.dm-bubble) {color:var(--ui-accent)}
+html .atlas-dm .dm-log .items-start>div.leading-snug:not(.dm-bubble),
+html .atlas-dm .dm-log .text-center,
+html .atlas-dm .dm-log .text-center button {color:var(--ui-muted)}
+html .atlas-dm .dm-log .text-center .italic {color:var(--ui-trim)}
+html .atlas-dm .dm-log .dm-bubble {color:var(--ui-ink);box-shadow:inset 0 1px rgb(var(--c-ink)/.055)}
+html .atlas-dm .dm-log .items-end>.dm-bubble {border-color:var(--ui-line);box-shadow:inset -2px 0 var(--ui-metal)}
+html .atlas-dm .dm-log .dm-bubble>div {border-color:var(--ui-trim);color:var(--ui-muted)}
+html .atlas-dm .dm-thread-head button[aria-expanded=true] {border-color:var(--ui-metal);color:var(--ui-accent)}
+html .atlas-dm .dm-thread-head button[aria-expanded=true] svg {rotate:180deg}
+html .atlas-dm .dm-members button {color:var(--ui-ink)}
+html .atlas-dm .dm-members > span:first-child {color:var(--ui-trim)}
+html .atlas-dm .dm-story-switch span {border-color:var(--ui-line);color:var(--ui-muted)}
+html .atlas-dm .dm-story-switch span::after {transform:translateX(0)}
+html .atlas-dm .dm-story-switch[aria-checked=true] {color:var(--ui-accent)}
+html .atlas-dm .dm-story-switch[aria-checked=true] span,
+html .atlas-dm .dm-person[aria-pressed=true] .dm-check {
+  background-color:var(--ui-accent);color:rgb(var(--c-void));border-color:var(--ui-accent)
+}
+html .atlas-dm .dm-story-switch[aria-checked=true] span::after {margin-left:0;transform:translateX(100%)}
+html .atlas-dm :is(.dm-tabs,.dm-send,.dm-picker-footer) button.dm-primary:enabled {
+  background-color:var(--ui-accent);color:rgb(var(--c-void));border-color:transparent;
+  box-shadow:inset 0 1px rgb(255 255 255/.22),inset 0 -1px rgb(0 0 0/.18)
+}
+html .atlas-dm :is(.dm-tabs,.dm-send,.dm-picker-footer) button.dm-primary:disabled {
+  color:var(--ui-muted);border-color:rgb(var(--c-ink)/.19);background-color:rgb(var(--c-ink)/.05);opacity:.9
+}
+html .atlas-dm :is(.dm-group-name,.dm-send input,.dm-action input,.dm-action select),
+html .dm-aux [role=dialog] :is(input,select) {color:var(--ui-ink);caret-color:var(--ui-accent)}
+html .diary-frame .nr-query:focus-within,
+html .atlas-dm .dm-search:focus-within,
+html .atlas-dm :is(.dm-group-name,.dm-send input,.dm-action input,.dm-action select):focus,
+html .dm-aux [role=dialog] :is(input,select):focus {
+  outline:none;border-color:var(--ui-line);box-shadow:inset 0 -2px var(--ui-metal)
+}
+html .atlas-dm .dm-search input:focus {outline:none}
+html :is(.diary-frame .nr-query,.atlas-dm .dm-search):focus-within svg {color:var(--ui-accent)}
+html .atlas-dm input::placeholder {color:var(--ui-muted);opacity:.85}
+html .atlas-dm .dm-busy {color:var(--ui-trim)}
+html .atlas-dm .dm-picker-footer > div > span {color:var(--ui-trim)}
+html .dm-aux [role=dialog] {border-color:var(--ui-line)}
+html .dm-aux [role=dialog] [class*="text-dim/"] {color:var(--ui-muted)}
+@media (hover:hover) {
+  html .diary-frame .diary-ink[aria-pressed=false]:hover {color:var(--ui-accent)}
+  html .diary-frame .diary-person:hover .nr-copy strong,
+  html .atlas-dm .dm-person:hover strong,
+  html .atlas-dm .dm-log .text-center button:hover,
+  html .atlas-dm .dm-members button:hover {color:var(--ui-accent)}
+  html .diary-frame .nr-close:hover,
+  html .atlas-dm .dm-thread-head button.dm-delete:hover {color:var(--ui-red);border-color:currentColor}
+  html .atlas-dm .dm-send button.dm-primary:enabled:hover svg {translate:1px -1px}
+}
+@keyframes social-line {from{transform:scaleX(.1);opacity:0}}
+@keyframes social-entry {from{opacity:.45;translate:0 3px}}
+@keyframes social-ink {from{opacity:.16;filter:blur(1.5px)}}
+@keyframes social-press {from{scale:.84} 64%{scale:1.06} to{scale:1}}
+@media (prefers-reduced-motion:no-preference) {
+  html :is(.diary-frame,.atlas-dm) :is(button,.nr-query,.dm-search,.dm-send input,.dm-portrait,.dm-story-switch span,.nr-face) {
+    transition:color .13s,border-color .16s,background-color .14s,box-shadow .16s,scale .12s var(--ui-press)
+  }
+  html .diary-frame :is(.nr-action,.nr-close):active:enabled,
+  html .atlas-dm :is(.dm-tools,.dm-send,.dm-deals,.dm-members,.dm-tabs,.dm-thread-head,.dm-picker-footer) button:active:enabled {scale:.975}
+  html .diary-frame .diary-pages button::after,
+  html .atlas-dm .dm-tabs button[aria-pressed]::after {transition:transform .21s var(--ui-press),opacity .13s}
+  html .atlas-dm .dm-story-switch span::after {transition:transform .22s cubic-bezier(.24,.82,.24,1.12)}
+  html .atlas-dm .dm-thread-head button[aria-expanded] svg,
+  html .atlas-dm .dm-send button svg {transition:rotate .18s var(--ui-press),translate .16s var(--ui-press)}
+  html .diary-frame .diary-paper header::after,html .diary-frame .nr-header::after,
+  html .atlas-dm > [data-sheet-head]::after {animation:social-line .29s var(--ui-press)}
+  html .diary-frame .diary-paper,html .atlas-dm :is(.dm-action,.dm-members,.dm-picker-heading),
+  html .atlas-dm .dm-log .text-center .italic,html .dm-aux [role=dialog] {animation:social-entry .18s var(--ui-press)}
+  html .diary-frame .diary-ink[aria-pressed=true] {animation:social-ink .22s ease-out}
+  html .atlas-dm .dm-contacts [aria-pressed=true] .dm-check,
+  html .atlas-dm .dm-comm[aria-pressed=true]::before,
+  html .atlas-dm .dm-send button.dm-primary:enabled svg {animation:social-press .22s var(--ui-press)}
+}
+@media (prefers-reduced-motion:reduce) {
+  html .atlas-dm .dm-send button.dm-primary:enabled:hover svg {translate:none}
+}
+
+/* 交易行。原始面板、底图、品阶边和文本度量独立于这些反馈。 */
+html .atlas-view.atlas-trade {
+  --bid-color:color-mix(in srgb,var(--ui-accent) 76%,var(--ui-ink));
+  --bid-line:color-mix(in srgb,var(--ui-accent) 31%,rgb(var(--c-edge)));
+  --bid-fine:color-mix(in srgb,var(--ui-metal) 16%,rgb(var(--c-edge)));
+  --bid-wash:color-mix(in srgb,var(--ui-accent) 9%,transparent)
+}
+html .atlas-trade .trade-mark {display:inline;position:relative;pointer-events:none;color:inherit}
+html .atlas-trade .trade-mark>span {opacity:0}
+html .atlas-trade .trade-mark>svg {
+  display:block;position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+  width:1.22em;height:1.22em;fill:none;stroke:currentColor;stroke-width:1.75;
+  stroke-linecap:round;stroke-linejoin:round;pointer-events:none
+}
+html .atlas-trade [data-sheet-head] {position:relative}
+html .atlas-trade [data-sheet-head]::after {
+  position:absolute;content:"";pointer-events:none;left:0;bottom:-1px;height:1px;width:52%;
+  background:linear-gradient(90deg,transparent,var(--ui-metal) 13% 22%,transparent);transform-origin:13% center
+}
+html .atlas-trade [data-sheet-head] [data-sheet-title]+div {color:var(--ui-muted);font-variant-numeric:tabular-nums}
+html .atlas-trade [data-sheet-head]>button:not([data-sheet-close],[aria-expanded]) {color:var(--ui-ink);border-color:var(--bid-line)}
+html .atlas-trade [data-sheet-head]>button[aria-expanded] {color:var(--ui-accent);background-color:var(--bid-wash);border-color:var(--bid-line)}
+html .atlas-trade [data-sheet-head]>button[aria-expanded=true] {box-shadow:inset 0 -2px var(--ui-metal)}
+html .atlas-trade>.overflow-x-auto {border-bottom-color:var(--bid-fine)}
+html .atlas-trade>.overflow-x-auto>button {
+  position:relative;color:var(--ui-muted);border-color:transparent;background-color:transparent
+}
+html .atlas-trade>.overflow-x-auto>button .font-mono {font-variant-numeric:tabular-nums;opacity:.87}
+html .atlas-trade>.overflow-x-auto>button::after {
+  content:"";position:absolute;pointer-events:none;bottom:0;left:11%;width:78%;height:2px;
+  background-color:var(--ui-metal);opacity:0;transform:scaleX(.25)
+}
+html .atlas-trade>.overflow-x-auto>button[aria-pressed=true] {color:var(--ui-accent);background-color:var(--bid-wash)}
+html .atlas-trade>.overflow-x-auto>button[aria-pressed=true]::after {transform:none;opacity:1}
+html .atlas-trade>.overflow-x-auto>button[aria-pressed=true] .font-mono {color:var(--ui-trim);opacity:1}
+html .atlas-trade>.overflow-y-auto>.rounded-xl {
+  position:relative;border-color:var(--bid-fine)
+}
+html .atlas-trade>.overflow-y-auto>.rounded-xl:focus-within {
+  border-color:var(--bid-line);box-shadow:inset 0 0 0 1px var(--bid-wash)
+}
+html .atlas-trade>.overflow-y-auto>.rounded-xl>button.group {
+  border-color:var(--bid-fine);background-color:color-mix(in srgb,rgb(var(--c-panel)) 42%,transparent)
+}
+html .atlas-trade button.group>div:first-child>.truncate {color:var(--ui-ink)}
+html .atlas-trade button.group :is([class*="text-dim/"],.leading-snug),
+html .atlas-trade :is(.leading-relaxed,.shrink-0,.font-mono)[class*="text-dim/"],
+html .atlas-trade>.overflow-y-auto>.rounded-xl .flex-wrap>[class*="text-dim/"] {color:var(--ui-muted)}
+html .atlas-trade button.group>.opacity-0 {color:var(--ui-accent)}
+html .atlas-trade button.group:focus-visible>.opacity-0 {opacity:1}
+html .atlas-trade>.overflow-y-auto>.rounded-xl .font-mono {font-variant-numeric:tabular-nums}
+html .atlas-trade>.overflow-y-auto>.rounded-xl .text-amber-300 {color:var(--ui-trim)}
+html .atlas-trade>.overflow-y-auto>.rounded-xl [class*="text-god/"] {color:var(--ui-muted)}
+html .atlas-trade>.overflow-y-auto>.rounded-xl .flex-wrap span[class*="text-cyan"] {color:var(--bid-color)}
+html .atlas-trade>.overflow-y-auto>.rounded-xl>.border-t {border-top-color:var(--bid-fine)}
+html .atlas-trade>.overflow-y-auto>.rounded-xl>.border-t:has(input) {border-top-color:var(--bid-line)}
+html .atlas-trade>.overflow-y-auto>.rounded-xl>.border-t>div[class*="text-cyan"] {color:var(--ui-muted)}
+html .atlas-trade>.overflow-y-auto>.rounded-xl button[class*="border-god"],
+html .atlas-trade>.overflow-y-auto>.rounded-xl button[class*="border-cyan-5"],
+html .atlas-trade .atlas-popup-controls button[class*="bg-god"]:not([aria-pressed]),
+html .atlas-trade .atlas-gate button {
+  color:var(--ui-accent);border-color:var(--bid-line);background-color:var(--bid-wash);
+  box-shadow:inset 0 1px rgb(var(--c-ink)/.07)
+}
+html .atlas-trade>.overflow-y-auto>.rounded-xl button[class*="border-cyan-6"] {
+  color:var(--ui-ink);border-color:var(--bid-line)
+}
+html .atlas-trade>.overflow-y-auto>.rounded-xl button[class*="border-blood"] {color:var(--ui-red)}
+html .atlas-trade>.overflow-y-auto>.rounded-xl .ml-auto.font-mono {color:var(--ui-muted);opacity:.87}
+html .atlas-trade .atlas-popup-controls .font-mono:first-child {color:var(--ui-trim)}
+html .atlas-trade :is(input,select,textarea) {color:var(--ui-ink);border-color:var(--bid-line);caret-color:var(--ui-metal)}
+html .atlas-trade :is(input,textarea)::placeholder {color:var(--ui-muted);opacity:.78}
+html .atlas-trade :is(input,textarea,select):focus-visible {
+  outline:1px solid var(--ui-accent);outline-offset:-1px;box-shadow:inset 0 -2px var(--bid-line)
+}
+html .atlas-trade+[data-sheet-veil] [data-sheet=EntityDetail] .grid>div:first-child {color:var(--ui-muted)}
+html .atlas-trade+[data-sheet-veil] [data-sheet=EntityDetail] .grid>div:last-child {color:var(--ui-ink)}
+html .atlas-trade+[data-sheet-veil] [data-sheet=EntityDetail] .grid:focus-within {box-shadow:0 1px var(--ui-line)}
+html[data-ui-light="1"] .atlas-trade>.overflow-y-auto>.rounded-xl .flex-wrap>span[style*="color"] {
+  color:var(--ui-ink)!important
+}
+html[data-ui-light="1"] .atlas-trade button.group span[style*="color"],
+html[data-ui-light="1"] .atlas-trade+[data-sheet-veil] [data-sheet=EntityDetail] [data-sheet-head] span[style*="color"] {
+  filter:brightness(.58) saturate(1.28)
+}
+/* 插件设置与工作区。只修饰宿主，不进入第三方运行环境。 */
+html .pref-frame .pref-plugins .plugin-list {border-color:var(--ui-line)}
+html .pref-frame .pref-plugins .plugin-list>li {
+  position:relative;border-color:color-mix(in srgb,var(--ui-line) 60%,rgb(var(--c-edge)))
+}
+html .pref-frame .pref-plugins .plugin-list>li::after {
+  content:"";position:absolute;pointer-events:none;inset:auto auto -1px 0;width:38%;height:1px;
+  background:linear-gradient(to right,var(--ui-metal),transparent);transform-origin:left;opacity:0;transform:scaleX(.16)
+}
+html .pref-frame .pref-plugins .plugin-list>li:has(.is-active)::after {opacity:.72;transform:none}
+html .pref-frame .pref-plugins .plugin-label code {color:var(--ui-muted);font-variant-numeric:tabular-nums}
+html .pref-frame .pref-plugins .plugin-label b {color:var(--ui-ink)}
+html .pref-frame .pref-plugins .plugin-label span {color:var(--ui-muted)}
+html .pref-frame .pref-plugins .plugin-label span::before {border-radius:1px;rotate:45deg;box-shadow:inset 0 0 0 1px currentColor;background-color:transparent}
+html .pref-frame .pref-plugins .plugin-label .is-active {color:var(--ui-accent)}
+html .pref-frame .pref-plugins .plugin-label .is-active::before {background-color:currentColor}
+html .pref-frame .pref-plugins .plugin-list li:has(.plugin-message) .plugin-label>span {color:var(--ui-red)}
+html .pref-frame .pref-plugins .plugin-copy p,
+html .pref-frame .pref-plugins .pref-card>p {color:var(--ui-muted)}
+html .pref-frame .pref-plugins .plugin-buttons .plugin-action {
+  border-color:var(--ui-line);color:var(--ui-ink)
+}
+html .pref-frame .pref-plugins .plugin-buttons .plugin-action.primary {
+  color:var(--ui-accent);background-color:var(--ui-faint);box-shadow:inset 0 1px rgb(var(--c-ink)/.07)
+}
+html .pref-frame .pref-plugins .plugin-action.primary svg {color:var(--ui-metal)}
+html .pref-frame .pref-plugins .plugin-result {color:var(--ui-trim)}
+html .pref-frame .pref-plugins .plugin-message {color:var(--ui-red)}
+html .pref-frame .pref-plugins .pref-switch i {box-shadow:inset 0 0 0 1px rgb(var(--c-ink)/.13)}
+html .pref-frame .pref-plugins .pref-switch[aria-checked=true] i {background-color:var(--ui-accent)}
+html dialog[aria-label="插件工作区"] {
+  --tool-accent:color-mix(in srgb,rgb(var(--c-god)) 56%,#fff);
+  --tool-edge:color-mix(in srgb,var(--tool-accent) 44%,#263343);
+  border-color:var(--tool-edge)!important
+}
+html dialog[aria-label="插件工作区"]>div:first-child {
+  position:relative;border-color:var(--tool-edge)!important
+}
+html dialog[aria-label="插件工作区"]>div:first-child::after {
+  content:"";position:absolute;left:0;bottom:-1px;width:48%;height:1px;pointer-events:none;transform-origin:left;
+  background:linear-gradient(90deg,transparent,var(--tool-accent) 10% 22%,transparent)
+}
+html dialog[aria-label="插件工作区"] strong {color:var(--tool-accent)}
+html dialog[aria-label="插件工作区"] button {
+  border-color:var(--tool-edge)!important;color:var(--tool-accent)!important;
+  background-color:color-mix(in srgb,var(--tool-accent) 8%,#101720)!important
+}
+html dialog[aria-label="插件工作区"] button:focus-visible {outline:1px solid var(--tool-accent);outline-offset:-4px}
+@media(hover:hover) and (pointer:fine) {
+  html .atlas-trade>.overflow-x-auto>button:hover {color:var(--ui-ink);background-color:var(--bid-wash)}
+  html .atlas-trade>.overflow-y-auto>.rounded-xl:hover {border-color:var(--bid-line)}
+  html .atlas-trade>.overflow-y-auto>.rounded-xl>button.group:hover {border-color:var(--bid-line)}
+  html .atlas-trade button.border:enabled:hover:not(.group),
+  html .pref-frame .pref-plugins .plugin-buttons .plugin-action:enabled:hover {
+    color:var(--ui-accent);border-color:var(--ui-accent);box-shadow:inset 0 -2px var(--ui-line)
+  }
+  html .pref-frame .pref-plugins .plugin-action.primary:enabled:hover svg {translate:2px 0}
+  html .pref-frame .pref-plugins .plugin-list>li:hover::after {opacity:1;transform:none}
+  html dialog[aria-label="插件工作区"] button:hover {border-color:var(--tool-accent)!important}
+}
+@keyframes exchange-in {from{opacity:.34;translate:0 4px}to{opacity:1;translate:0 0}}
+@keyframes exchange-line {from{opacity:.4;scale:.13 1}to{opacity:1;scale:1}}
+@keyframes ledger-stamp {from{opacity:.4;scale:.55}72%{scale:1.12}to{opacity:1;scale:1}}
+@media(prefers-reduced-motion:no-preference) {
+  html .atlas-trade :is(button,textarea,input,select),html .atlas-trade>.overflow-y-auto>.rounded-xl,
+  html .pref-frame .pref-plugins :is(.plugin-action,.plugin-label span,.plugin-action svg),
+  html dialog[aria-label="插件工作区"] button {
+    transition:color .14s,background-color .15s,border-color .15s,box-shadow .16s,opacity .14s,scale .13s var(--ui-press),translate .15s var(--ui-press)
+  }
+  html .atlas-trade>.overflow-x-auto>button::after,html .pref-frame .pref-plugins .plugin-list>li::after {
+    transition:opacity .14s,transform .2s var(--ui-press)
+  }
+  html .atlas-trade button:enabled:active:not(.group),html .pref-frame .pref-plugins .plugin-action:enabled:active,
+  html dialog[aria-label="插件工作区"] button:enabled:active {scale:.975}
+  html .atlas-trade>.overflow-x-auto>button[aria-pressed=true] .trade-mark svg,
+  html .pref-frame .pref-plugins .plugin-label .is-active::before {animation:ledger-stamp .235s var(--ui-press)}
+  html .atlas-trade [data-sheet-head]::after,html dialog[aria-label="插件工作区"][open]>div:first-child::after {animation:exchange-line .3s var(--ui-press)}
+  html .atlas-trade .atlas-popup-controls,html .atlas-trade>.overflow-y-auto>.rounded-xl>.border-t:has(input),
+  html .pref-frame .pref-plugins .plugin-buttons,html .pref-frame .pref-plugins .plugin-result:not(:empty),
+  html dialog[aria-label="插件工作区"][open] {animation:exchange-in .185s var(--ui-press)}
+}

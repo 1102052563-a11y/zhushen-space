@@ -14,6 +14,8 @@ import './components/ReadingFeedback.css';
 import './components/NarrativeRecords.css';
 import './components/InterfaceDetails.css';
 import './components/ControlFeedback.css';
+import './components/PanelFeedback.css';
+import { attachPanelFeedback } from './components/panelFeedback';
 import { attachInterfaceFeedback } from './components/interfaceFeedback';
 
 export default function GameRuntime({ initialAction }: { initialAction?: RuntimeAction }) {
@@ -21,6 +23,7 @@ export default function GameRuntime({ initialAction }: { initialAction?: Runtime
   useEffect(attachInteractionFeedback, []);
   useEffect(attachReadingFeedback, []);
   useEffect(attachInterfaceFeedback, []);
+  useEffect(attachPanelFeedback, []);
   return <>
     <GenerationNoticeTarget.Provider value={setTarget}>
       <App initialAction={initialAction} />

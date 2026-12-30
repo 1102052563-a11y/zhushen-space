@@ -143,8 +143,8 @@ export default function TradePanel({ onClose }: { onClose: () => void }) {
               <span>{!entered ? '未进入' : connected ? `${st.listings.length} 条挂牌 · ${st.online} 人在线` : st.status === 'connecting' ? '连接中…' : st.status === 'closed' ? '已断开' : '未连接'}</span>
             </div>
           </div>
-          {entered && <button onClick={() => setView((v) => (v === 'history' ? 'board' : 'history'))} className="px-3 py-1.5 rounded-lg text-[13px] border border-edge text-dim/70 hover:text-god hover:border-god/40 transition-colors">{view === 'history' ? '← 挂牌' : '📜 历史'}</button>}
-          {entered && view === 'board' && <button onClick={() => setShowForm((v) => !v)} disabled={!connected} className="px-3 py-1.5 rounded-lg text-[13px] font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-40 transition-colors">{showForm ? '收起' : '➕ 上架物品'}</button>}
+          {entered && <button onClick={() => setView((v) => (v === 'history' ? 'board' : 'history'))} className="px-3 py-1.5 rounded-lg text-[13px] border border-edge text-dim/70 hover:text-god hover:border-god/40 transition-colors">{view === 'history' ? '← 挂牌' : tradeSymbol('📜 历史')}</button>}
+          {entered && view === 'board' && <button aria-expanded={showForm} onClick={() => setShowForm((v) => !v)} disabled={!connected} className="px-3 py-1.5 rounded-lg text-[13px] font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-40 transition-colors">{showForm ? '收起' : tradeSymbol('➕ 上架物品')}</button>}
           <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg transition-colors">✕</button>
         </header>
 
@@ -191,7 +191,7 @@ export default function TradePanel({ onClose }: { onClose: () => void }) {
                 <div className="atlas-tabs flex items-center gap-1.5">
                   {([['item', '📦 物品'], ['npc', '🐾 随从']] as const).map(([m, lab]) => (
                     <button aria-pressed={listMode === m} key={m} type="button" onClick={() => setListMode(m)}
-                      className={`px-3 py-1 rounded-lg text-[12px] font-semibold border transition-colors ${listMode === m ? 'bg-god/20 border-god/40 text-god' : 'border-edge text-dim/60 hover:text-slate-200'}`}>{lab}</button>
+                      className={`px-3 py-1 rounded-lg text-[12px] font-semibold border transition-colors ${listMode === m ? 'bg-god/20 border-god/40 text-god' : 'border-edge text-dim/60 hover:text-slate-200'}`}>{tradeSymbol(lab)}</button>
                   ))}
                 </div>
                 {listMode === 'item' ? (
@@ -244,9 +244,9 @@ export default function TradePanel({ onClose }: { onClose: () => void }) {
             {presentBuckets.length > 0 && (
               <div className="shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-edge/60 overflow-x-auto">
                 {presentBuckets.map((b) => (
-                  <button key={b.key} onClick={() => setCat(b.key)}
+                  <button aria-pressed={activeCat===b.key} key={b.key} onClick={() => setCat(b.key)}
                     className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold whitespace-nowrap border transition-colors ${activeCat === b.key ? 'bg-god/20 border-god/40 text-god' : 'border-edge text-dim/60 hover:text-slate-200'}`}>
-                    {b.label} <span className="font-mono opacity-60">{bucketCounts[b.key]}</span>
+                    {tradeSymbol(b.label)} <span className="font-mono opacity-60">{bucketCounts[b.key]}</span>
                   </button>
                 ))}
               </div>
@@ -318,7 +318,7 @@ function ListingCard({ listing, mePid, connected, onOpenDetail }: {
               {mine && (
                 <button onClick={() => { if (window.confirm(`确认接受「${o.buyerName}」的还价 ${o.price} ${listing.currency}？\n成交后自动交付：物品给买家、${o.price} ${listing.currency} 到你账上，并下架。`)) tradeClient.acceptOffer(listing.id, o.id); }}
                   disabled={!connected}
-                  className="ml-auto shrink-0 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-god/15 border border-god/40 text-god/90 hover:bg-god/25 disabled:opacity-40 transition-colors">✅ 接受</button>
+                  className="ml-auto shrink-0 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-god/15 border border-god/40 text-god/90 hover:bg-god/25 disabled:opacity-40 transition-colors">{tradeSymbol("✅ 接受")}</button>
               )}
               <span className={`${mine ? '' : 'ml-auto'} text-[10px] font-mono text-dim/30 shrink-0`}>{fmtTime(o.at)}</span>
             </div>
@@ -332,10 +332,10 @@ function ListingCard({ listing, mePid, connected, onOpenDetail }: {
           <button
             onClick={() => { if (window.confirm(`确认以 ${listing.price} ${listing.currency} 立即购买「${listing.item?.name || '该物品'}」？\n款项立即从你账上扣除交付卖家，物品立刻到你背包，此挂牌随即下架。`)) tradeClient.buyListing(listing); }}
             disabled={!connected}
-            className="px-3 py-1.5 rounded-lg text-[12px] font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-40 transition-colors">🛒 立即购买 · {listing.price} {listing.currency}</button>
+            className="px-3 py-1.5 rounded-lg text-[12px] font-semibold bg-god/20 border border-god/40 text-god hover:bg-god/30 disabled:opacity-40 transition-colors">{tradeSymbol("🛒 立即购买")} · {listing.price} {listing.currency}</button>
         )}
         {!mine && !offering && (
-          <button onClick={() => setOffering(true)} disabled={!connected} className="px-3 py-1.5 rounded-lg text-[12px] font-semibold border border-cyan-600/40 text-cyan-300/90 hover:bg-cyan-600/10 disabled:opacity-40 transition-colors">💱 还价</button>
+          <button onClick={() => setOffering(true)} disabled={!connected} className="px-3 py-1.5 rounded-lg text-[12px] font-semibold border border-cyan-600/40 text-cyan-300/90 hover:bg-cyan-600/10 disabled:opacity-40 transition-colors">{tradeSymbol("💱 还价")}</button>
         )}
         {mine && (
           <button onClick={() => tradeClient.closeListing(listing.id)} disabled={!connected} className="px-3 py-1.5 rounded-lg text-[12px] border border-blood/40 text-blood/80 hover:bg-blood/10 disabled:opacity-40 transition-colors">下架</button>
@@ -355,4 +355,31 @@ function ListingCard({ listing, mePid, connected, onOpenDetail }: {
       )}
     </div>
   );
+}
+
+const tradePaths: Record<string, string> = {
+  "📜": "M6 4h11a3 3 0 0 1 3 3v10h-4M6 4a3 3 0 0 0-3 3v1h5V7a3 3 0 0 0-2-3M8 8v10M3 17h13v1a3 3 0 0 0 3 3H6a3 3 0 0 1-3-3zM12 9h4m-4 4h4",
+  "➕": "M12 4v16M4 12h16",
+  "⚔️": "M3 3l5 1 12 15M21 3l-5 1L4 19M3 3l1 5 4 4m13-9-1 5-4 4M3 14l7 7m4 0 7-7",
+  "💎": "M2 9l5-6h10l5 6-10 12zM2 9h20M12 3 8 9l4 12 4-12z",
+  "🧪": "M9 3h6M10 3v7l-7 9a1.5 1.5 0 0 0 1 2h16a1.5 1.5 0 0 0 1-2l-7-9V3M7 14h10",
+  "🧱": "M3 8l9-5 9 5-9 5ZM3 12l9 5 9-5M3 16l9 5 9-5",
+  "🐾": "M7 11V8m4 0V5m4 3V5m4 6V8M4 18l6-6q2-2 4 0l6 6q2 4-4 2l-4-1-4 1q-6 2-4-2Z",
+  "📦": "M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M7 5l9 5v4",
+  "🛒": "M2 4h3l3 12h11l3-9H6m5 13a1 1 0 1 1-2 0 1 1 0 0 1 2 0m8 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0",
+  "💱": "M3 8h17l-5-5M21 16H4l5 5",
+  "✅": "m4 13 5 5L20 6"
+};
+
+// 保留原字符的行高和占宽，图标只替代字形，按钮文字和可访问名称不变。
+function tradeSymbol(text: string) {
+  const mark = text.split(' ')[0];
+  if (!tradePaths[mark]) return text;
+  return <>
+    <span className="trade-mark">
+      <span>{mark}</span>
+      <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d={tradePaths[mark]} /></svg>
+    </span>
+    {text.slice(mark.length)}
+  </>;
 }
