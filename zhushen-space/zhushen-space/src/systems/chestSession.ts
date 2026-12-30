@@ -1,4 +1,5 @@
 import { generationScope } from './generationDiagnostics';
+import { reviewProduct, trackProduct } from './manufacturingReview';
 import { ITEM_FIXED_FORMAT_RULE, EQUIP_CODEX, CHEST_OPEN_RULE } from '../promptRules';
 import { apiChatFallback } from './apiChat';
 import { flattenAiText } from './flattenAiText';
@@ -87,6 +88,7 @@ export function createChestSession() {
     // 单只宝箱：独立调一次 AI，产物写回该 job（各 job 各自 plan → 物品互不相同）
     const openOne = async (job: ChestJob): Promise<void> => {
       const responseCheck = generationScope();
+      let traceId: number | undefined;
       try {
         const chest = useItems.getState().items.find((x) => x.id === job.chestId);
         const plan = job.plan;
@@ -117,12 +119,13 @@ export function createChestSession() {
           `【开启者倾向提示】${tendency || '（未填 —— 由你按这只宝箱的品级、来历与主题判定开出什么）'}`,
           `请先在 <开箱推演> 里按六步推演（≥150 字，判断开出之物是否配得上这只宝箱、是否越级、是否契合主题），再紧接着输出长度为 ${plan.slots.length} 的 JSON 数组（slot 从 1 起一一对应）。`,
         ].filter(Boolean).join('\n\n');
-        const { content } = responseCheck.watch(await apiChatFallback(chain, [
+        const response = responseCheck.watch(await apiChatFallback(chain, [
           { role: 'system', content: system },
           { role: 'user', content: user },
         ], { promptTask: 'chestOpen', requireContent: true, timeoutMs: 120000, signal: live.signal }));
-        if (!current()) return;
-        const arr = parseProductSlots(content, '开箱', plan.slots.length);
+        traceId = response.traceId;
+        if (!current()) { reviewProduct(traceId, '选箱批次已失效，未采用本次产物。'); return; }
+        const arr = parseProductSlots(response.content, '开箱', plan.slots.length);
         const products = plan.slots.map((slot, n) => {
           const j = arr[n];
           let cat = flattenAiText(j.category).trim();
@@ -158,8 +161,13 @@ export function createChestSession() {
           };
         });
         update(() => C.setJobLoot(job.jobId, products));
+        trackProduct(products, traceId);
+        reviewProduct(traceId,
+          `本箱 ${products.length} 个槽位已核对，${plan.slots.filter(s => s.locked).length} 个槽位限定类别。品级上限为${plan.capName}。`,
+          '预览按槽定档，' + products.map((p, i) => `${i + 1} 号槽 ${p.gradeDesc}·${p.category}`).join('，') + '。确认时才消耗宝箱。');
       } catch (e) {
         responseCheck.fail(e);
+        reviewProduct(traceId, `本箱要求 ${job.plan.slots.length} 个产出槽。结果未进入预览，未消耗本箱。`);
         update(() => C.setJobError(job.jobId, manufacturingError(e)));
       }
     };
@@ -195,7 +203,7 @@ export function createChestSession() {
       return { ok: false, error: '开箱预览已失效，请重新生成。' };
     }
     confirming = true;
-    try { return commitProduction('开箱入库', () => {
+    try { const receipt = commitProduction('开箱入库', () => {
       checkChests(done);
       for (const { loot, plan } of done) {
         if (!loot || loot.length !== plan.count || loot.some((p, i) => {
@@ -228,7 +236,12 @@ export function createChestSession() {
       } catch { /* 通报失败不阻断 */ }
       if (!preview?.live() || useChest.getState().session !== C.session) throw Error('预览已失效，开箱已撤销。');
       C.endSession();
-    }); } finally { confirming = false; }
+    });
+      for (const job of done) if (job.loot) reviewProduct(job.loot, receipt.ok
+        ? `确认成功，已消耗 1 只宝箱，${job.loot.length} 件产物已入库。`
+        : '本次入库未完成，宝箱和奖励均未结算。');
+      return receipt;
+    } finally { confirming = false; }
   }
   return { runChestOpenPhase, confirmChestOpen };
 }

@@ -139,7 +139,7 @@ export async function requestMvuUpdate(request: MvuRequest, text: string, signal
   try {
     if (stats && !signal.aborted) recordMvuContext(stats);
     const options: NonNullable<Parameters<typeof apiChatFallback>[2]> = {
-      label: 'MVU · 独立更新', foreground: true, signal, requireContent: true,
+      label: 'MVU · 独立更新', reviewTask: 'mvuUpdate', foreground: true, signal, requireContent: true,
       detectEmptyStream: !request.data,
       preExpanded: true, preparedForApi, rawLang: true, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs,
       extraForApi: api => ({

@@ -388,7 +388,7 @@ export function createInventoryEvolution(ctx: InventoryContext) {
             { role: 'assistant', content: reply },
             { role: 'user', content: feedback + '\n\n仅补未生效的变化，不重复上次成功的操作。' + repairFormat
               + (gainsOnly ? '本次只允许补上述实物到 B1，禁止扣款、改动其他库存或重复发放。' : '') },
-          ], { ...(variableJson ? { extraForApi: jsonMode } : { promptTask: 'itemRepair' as const }),
+          ], { ...(variableJson ? { extraForApi: jsonMode, reviewTask: 'itemRepair' as const } : { promptTask: 'itemRepair' as const }),
             extra: evolutionSampling(), signal, timeoutMs: variableTiming.timeoutMs, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs, requireContent: true, label: '物品补漏' }));
           if (!current() || signal?.aborted) return false;
           if (blockedOutput(finish)) throw Error('接口未提供可执行的物品补漏结果');

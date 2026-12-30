@@ -1,4 +1,5 @@
 import { generationScope } from './generationDiagnostics';
+import { reviewProduct, trackProduct } from './manufacturingReview';
 import { EQUIP_CODEX, ITEM_EXACT_REF_RULE, EQUIP_ASCEND_RULE, EQUIP_CRAFT_RULE, CRAFT_PROCESS_GEN_RULE } from '../promptRules';
 import { runStateTransaction } from './stateTransaction';
 import { apiChatFallback } from './apiChat';
@@ -64,14 +65,16 @@ export function createEquipmentCraft() {
     ].join('\n');
 
     const responseCheck = generationScope();
+    let traceId: number | undefined;
     try {
       const system = getPrompt('EQUIP_ASCEND_RULE', EQUIP_ASCEND_RULE) + '\n' + ITEM_EXACT_REF_RULE + '\n' + getPrompt('EQUIP_CODEX', EQUIP_CODEX);
-      const { content } = responseCheck.watch(await apiChatFallback(chain, [
+      const response = responseCheck.watch(await apiChatFallback(chain, [
         { role: 'system', content: system },
         { role: 'user', content: user },
       ], { promptTask: 'equipAscend', requireContent: true, signal: live.signal, timeoutMs: 150000, label: '品级进阶' }));
-      if (!current()) return expired;
-      const j = productObject(content, '进阶');
+      traceId = response.traceId;
+      if (!current()) { reviewProduct(traceId, '进阶请求已失效，未采用结果。'); return expired; }
+      const j = productObject(response.content, '进阶');
       // 改名护栏：默认钉回原名；仅玩家在倾向里点名改名才采信 AI 的新名
       const wantRename = /改名|更名|重命名|换个名|新名字|命名为/.test(args.tendency ?? '');
       const aiName = flattenAiText(j.name).slice(0, 40).trim();
@@ -89,11 +92,17 @@ export function createEquipmentCraft() {
         notice: flattenAiText(j.notice).slice(0, 200) || undefined,
       };
       if (!preview.affix && !preview.effect && !preview.combatStat && !preview.attrBonus) {
+        reviewProduct(traceId, '未解析到可用属性，未生成进阶预览。');
         { responseCheck.fail('进阶结果没有有效属性，请重新生成。'); return { ok: false, error: '进阶结果没有有效属性，请重新生成。' }; }
       }
       ascend = { preview: Object.freeze(preview), current };
+      trackProduct(preview, traceId);
+      reviewProduct(preview,
+        `进阶预览按本地档位从${preview.from}升至${preview.to}，${renamed ? '采用新名称' : '保留原名称'}。`,
+        `预览${preview.affix ? '采用 ' + splitAffixEntries(preview.affix).length + ' 条词缀' : '沿用原词缀'}，原有镶嵌 ${it.gems?.length ?? 0} 颗。确认后才扣费。`);
       return { ok: true, preview };
     } catch (e) {
+      reviewProduct(traceId, '本次回复未生成进阶预览，未扣费。');
       responseCheck.fail(e); return { ok: false, error: manufacturingError(e) }; }
   }
 
@@ -130,6 +139,7 @@ export function createEquipmentCraft() {
       } catch { /* 通报失败不阻断 */ }
     });
     if (receipt.ok) ascend = undefined;
+    reviewProduct(preview, receipt.ok ? `已扣费并写入原装备，复核品级为${preview.to}。` : '本次进阶未结算，装备和费用未变。');
     return receipt;
   }
 
@@ -252,17 +262,24 @@ export function createEquipmentCraft() {
       const responseCheck = generationScope();
       try {
         const system = getPrompt('EQUIP_CRAFT_RULE', EQUIP_CRAFT_RULE) + '\n' + ITEM_EXACT_REF_RULE + '\n' + getPrompt('EQUIP_CODEX', EQUIP_CODEX);
-        const { content } = responseCheck.watch(await apiChatFallback(chain, [
+        const { content, traceId } = responseCheck.watch(await apiChatFallback(chain, [
           { role: 'system', content: system },
           { role: 'user', content: user },
         ], { promptTask: 'equipCraft', requireContent: true, signal: live.signal, timeoutMs: 150000, label: '装备工艺' }));
-        if (!current()) return expired;
+        trackProduct(preview, traceId);
+        if (!current()) { reviewProduct(preview, '工艺请求已失效，未采用结果。'); return expired; }
         const j = productObject(content, '工艺');
         const affix = flattenAiText(j?.affix).slice(0, 300).trim();
-        if (!affix) { responseCheck.fail('AI 未返回有效词缀（可查看生成记录），可重试；本次未扣费'); return { ok: false, error: 'AI 未返回有效词缀（可查看生成记录），可重试；本次未扣费' }; }
+        if (!affix) {
+          reviewProduct(preview, '工艺缺少有效词缀，本次未扣费。');
+          responseCheck.fail('AI 未返回有效词缀（可查看生成记录），可重试；本次未扣费');
+          return { ok: false, error: 'AI 未返回有效词缀（可查看生成记录），可重试；本次未扣费' };
+        }
         preview.aiAffix = affix;
         preview.notice = flattenAiText(j?.notice).slice(0, 200) || undefined;
+        reviewProduct(preview, `工艺结果由本地判定为${OUTCOME_LABEL[res.outcome]}，${res.affixIndex == null ? '已提取新词缀' : '对应原有第 ' + (res.affixIndex + 1) + ' 条词缀'}。本次${preview.instant ? '即时结算' : '确认预览后扣费'}。`);
       } catch (e) {
+        reviewProduct(preview, '未能提取工艺词缀，本次未扣费。');
         responseCheck.fail(e); return { ok: false, error: manufacturingError(e) }; }
     }
 
@@ -272,6 +289,7 @@ export function createEquipmentCraft() {
     // 赌博工艺：一次摇定、当场落库，不给"看到结果再决定"的反悔窗口
     if (preview.instant) {
       const r = applyCraftPreview(preview);
+      reviewProduct(preview, r.ok ? '工艺已当场写入，费用已结算。' : '即时结算未完成，装备和费用未变。');
       if (!r.ok) return { ok: false, error: r.error ?? '结算失败' };
     } else craft = { preview, current };
     return { ok: true, preview };
@@ -282,6 +300,7 @@ export function createEquipmentCraft() {
     if (craft?.preview !== pv || !craft.current()) return expired;
     const receipt = applyCraftPreview(pv);
     if (receipt.ok) craft = undefined;
+    reviewProduct(pv, receipt.ok ? '已确认工艺，装备已更新，费用已结算。' : '本次确认未完成，装备和费用未变。');
     return receipt;
   }
 
@@ -329,19 +348,27 @@ export function createEquipmentCraft() {
     if (!live()) return expired;
     const serial = ++processSerial;
     const responseCheck = generationScope();
+    let traceId: number | undefined;
     try {
-      const { content } = responseCheck.watch(await apiChatFallback(chain, [
+      const response = responseCheck.watch(await apiChatFallback(chain, [
         { role: 'system', content: getPrompt('CRAFT_PROCESS_GEN_RULE', CRAFT_PROCESS_GEN_RULE) },
         { role: 'user', content: `# 契约者的工艺构想\n「${idea.slice(0, 600)}」\n\n请据此输出**一个 JSON object**（工艺定义），无其它文字。` },
       ], { promptTask: 'equipProcess', requireContent: true, signal: live.signal, timeoutMs: 120000, label: '自创工艺' }));
-      if (!live() || serial !== processSerial) return expired;
-      const j = productObject(content, '自创工艺');
-      if (typeof j.name !== 'string' || !j.name.trim()) { responseCheck.fail('工艺缺少名称，请重新生成。'); return { ok: false, error: '工艺缺少名称，请重新生成。' }; }
+      traceId = response.traceId;
+      if (!live() || serial !== processSerial) { reviewProduct(traceId, '工艺设计已过期，未保存。'); return expired; }
+      const j = productObject(response.content, '自创工艺');
+      if (typeof j.name !== 'string' || !j.name.trim()) {
+        reviewProduct(traceId, '工艺名称无效，未新增配方。');
+        responseCheck.fail('工艺缺少名称，请重新生成。');
+        return { ok: false, error: '工艺缺少名称，请重新生成。' };
+      }
       const author = usePlayer.getState().profile?.name || '契约者';   // 上传工坊时 uploadPacked 会用工坊昵称覆盖署名
       const def = runStateTransaction('自创工艺', () =>
         useEquipCraft.getState().upsertProcess({ ...j, id: undefined, builtin: false }, { author }));
+      reviewProduct(traceId, `自创工艺已用独立编号保存，包含 ${def.outcomes.length} 种结果，采用${isPreviewMode(def) ? '预览确认' : '即时结算'}模式。此次仅新增工艺，未加工装备。`);
       return { ok: true, def };
     } catch (e) {
+      reviewProduct(traceId, '本次设计未能保存为自创工艺。');
       responseCheck.fail(e); return { ok: false, error: manufacturingError(e) }; }
   }
 

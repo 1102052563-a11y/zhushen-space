@@ -1,4 +1,4 @@
-import { receivedGeneration, reportGenerationFailure } from './generationDiagnostics';
+import { receivedGeneration, reportGenerationFailure, reportGenerationReview } from './generationDiagnostics';
 import { isDesktop } from '../platform';
 import { pluginStoryPort } from '../plugins/host';
 import { beginModelTask } from '../platform/modelTasks';
@@ -118,8 +118,11 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     timing.visible();
     setNarrativePhase('正在生成正文…');
   };
+  const action = request.mvuInput ?? checkpoint?.snapshot.userText ?? '';
+  const promptTask = narrateOnly ? 'branchNarrative' : requestsSettlement(action) ? 'settlement' : 'narrative';
   const details = {
-    label: narrateOnly ? '分支正文' : '正文生成',
+    label: narrateOnly ? '分支正文' : promptTask === 'settlement' ? '世界结算' : '正文生成',
+    check: promptTask === 'settlement' ? 'settlement' as const : undefined,
     model: '', status: 0, reply: '', secrets: apiChain.flatMap(ep => String(ep.apiKey || '').split(/[\n,]/)).map(k=>k.trim()),
   };
   const started = Date.now();
@@ -143,14 +146,13 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
     const jointMvu = !!mvu && !request.mvuUpdate;
     const forDisplay = (text: string) => mvu ? stripMvuUpdates(text) : text;
     const allowImages = captureBackground(signal);
-    const action = request.mvuInput ?? checkpoint?.snapshot.userText ?? '';
     const options: Parameters<typeof sendNarrativeRequest>[0] = {
       apiChain, preset, outMessages, useStream, signal, timing, task,
       storyPort: !narrateOnly && solo() ? () => current() && solo() ? pluginStoryPort() : undefined : undefined,
       promptProfile: useSettings.getState().promptProfile,
       jointMvu,
       jointMvuView: jointMvu ? mvu?.sentView?.data : undefined,
-      promptTask: narrateOnly ? 'branchNarrative' : requestsSettlement(action) ? 'settlement' : 'narrative',
+      promptTask,
       onInput(messages) {
         const last = messages.at(-1);
         openThink = prefilledOpenThink && last?.role === 'assistant' && /^\s*<think\b/i.test(last.content);
@@ -290,6 +292,9 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
       if (!request.mvuUpdate) {
         parsed.mvu.finish = finish;
         parsed.mvu.traceId = traceId;
+        reportGenerationReview(traceId, ['随正文返回的 MVU 变量单独核对更新路径和操作顺序。',
+          lengthLimit(finish) || blockedOutput(finish) ? '回复不完整，已拦截变量更新。'
+            : parsed.mvu.update ? '收到变量更新内容，实际变更以本楼结算为准。' : '未提取到变量更新内容。']);
         if (lengthLimit(finish)) parsed.mvu.pending = '接口达到输出上限，未执行可能截断的变量更新。';
         else if (blockedOutput(finish)) parsed.mvu.pending = '接口未返回可执行的正式更新。';
       }

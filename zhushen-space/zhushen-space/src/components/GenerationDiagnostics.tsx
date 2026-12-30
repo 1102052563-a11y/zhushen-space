@@ -61,7 +61,8 @@ function LogDetail({ event }: { event: GenerationEvent }) {
       }}>{copy || '复制记录'}</button></div>
     {event.mvuCode && <p className="gen-merged">已按原顺序合并正确操作与本次修正。{pending}</p>}
     {output ? <pre dir="auto" translate="no" className="notranslate">{output}</pre> :
-      <p className="gen-none">{event.status ? '响应为空，或没有可展示的文本。' : '没有收到可展示的响应。'}</p>}
+      <p className="gen-none">{event.media ? '生成记录仅保留核对信息，不保存媒体或向量数据。'
+        : event.status ? '响应为空，或没有可展示的文本。' : '没有收到可展示的响应。'}</p>}
     {event.mvuCode && event.reply && <details className="gen-raw">
       <summary>查看模型原始返回{event.shortened ? ' · 已截取首尾' : ''}</summary>
       <pre dir="auto" translate="no" className="notranslate">{event.reply}</pre>

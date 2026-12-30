@@ -1,4 +1,4 @@
-import { validateGeneration } from './generationDiagnostics';
+import { reviewProduct, trackProduct, validateProduct } from './manufacturingReview';
 import { SKILL_TALENT_GUIDE, CRAFT_RULE, EQUIP_SET_RULE } from '../promptRules';
 import { apiChatFallback } from './apiChat';
 import { keysOf } from './apiUrl';
@@ -169,7 +169,7 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal, chain: 
       { role: 'system', content: system },
       { role: 'user', content: user },
     ], { promptTask: 'craftSuit', requireContent: true, timeoutMs: 150000, signal });
-    return validateGeneration(response, content => {
+    return validateProduct(response, `套装需 ${n} 个部件。回复未通过校验，本次未消耗素材。`, content => {
       const parsed = parsePendingSuit(productReply(content, '套装'));
       if (!parsed) throw Error('未返回有效套装，请重新生成。');
       const pieces = productSlots(parsed.pieces, slots.length);
@@ -208,6 +208,7 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal, chain: 
         need,
         bonus: String(parsed.set.tiers[ti]?.bonus ?? parsed.set.tiers[parsed.set.tiers.length - 1]?.bonus ?? '').slice(0, 160) || `集齐 ${need} 件生效`,
       }));
+      trackProduct(products, response.traceId);
       return { products, suit: { name: parsed.set.name, emoji: parsed.set.emoji, theme: parsed.set.theme, desc: parsed.set.desc, gradeDesc: q.ceilingName, pieces: n, tiers } };
     });
   }
@@ -253,7 +254,7 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal, chain: 
     { role: 'system', content: system },
     { role: 'user', content: user },
   ], { promptTask: isTameGen ? 'craftPet' : 'craftProduct', requireContent: true, timeoutMs: 120000, signal });
-  return validateGeneration(response, content => {
+  return validateProduct(response, `${mode.name}需 ${slots.length} 个产出槽。回复未通过校验，本次未消耗素材。`, content => {
     const arr = parseProductSlots(content, '合成', slots.length);
     const EQUIP = ['武器', '防具', '饰品'];
     const products: CraftProduct[] = slots.map((slot, n) => {
@@ -311,6 +312,7 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal, chain: 
         attrBonus: body.effect ? undefined : product.attrBonus,
       });
     }
+    trackProduct(products, response.traceId);
     return { products };
   });
 }
@@ -472,9 +474,14 @@ export function createWorkshop() {
     const pet = session.modeId === 'tame' ? petSpecOf(session.quality) : null;
     const bodyId = session.modeId === 'inscribe' ? session.inputs.find(isCraftEquipment)?.itemId : undefined;
     const body = bodyId ? useItems.getState().items.find(it => it.id === bodyId) : undefined;
+    let generated: CraftProduct[] | undefined;
     try {
       const result = await requestPreview(session, live, chain);
-      if (!live() || useCraft.getState().session !== session) return { ok: false, error: '本次合成已结束。' };
+      generated = result.products;
+      if (!live() || useCraft.getState().session !== session) {
+        reviewProduct(generated, '合成会话已结束，本次回复未进入预览。');
+        return { ok: false, error: '本次合成已结束。' };
+      }
       checkLearned(session);
       if (body && !useItems.getState().items.includes(body)) throw Error('附魔本体已变更，请重新生成。');
       const profile = usePlayer.getState().profile;
@@ -508,8 +515,19 @@ export function createWorkshop() {
       };
       useCraft.setState({ session: preview });
       approved = { session: preview, live, pet, body };
+      const q = session.quality!;
+      const qty = session.inputs.reduce((sum, input) => sum + input.qty, 0);
+      const affixes = generated.reduce((n, p) => n + splitAffixEntries(p.affix).length, 0);
+      reviewProduct(generated,
+        `${craftMode(session.modeId).name}投入 ${qty} 件，${regen ? '沿用上次开炉结果，未重复收取手工费' : '本炉手工费 ' + session.cost + ' 乐园币'}。确认后才消耗材料。`,
+        `本炉${q.label}，${generated.length} 个产出槽已核对，品级上限为${q.ceilingName}。` +
+          (q.tier === 'fail' ? '炸炉产物已移除词缀和属性加成。' : ''),
+        pet ? `宠物强度 T${pet.bioT}，六维由本地生成。预览含 ${generated.reduce((n, p) => n + (p.skills?.length ?? 0), 0)} 个技能、${generated.reduce((n, p) => n + (p.talents?.length ?? 0), 0)} 个天赋。`
+          : result.suit ? `全套共 ${affixes} 条词缀，预算 ${q.affixBudget} 条。` + (q.tier === 'fail' ? '套装不共鸣。' : '套装效果按 ' + result.suit.tiers.map(t => t.need).join('、') + ' 件解锁。')
+          : `预览类别为${generated.map(p => p.category).join('、')}，共 ${affixes} 条词缀。` + (body && q.tier !== 'fail' ? '铭刻保留原装备本体。' : ''));
       return { ok: true };
     } catch (cause) {
+      reviewProduct(generated, '本次结果未通过预览核对，材料未消耗。');
       const error = manufacturingError(cause);
       if (useCraft.getState().session === session) {
         if (previous?.live() && live()) {
@@ -530,6 +548,11 @@ export function createWorkshop() {
     approved = undefined;
     const result = commitProduction('合成入库', () => acceptProducts(current.session, current.pet));
     if (!result.ok && current.live() && useCraft.getState().session === current.session) approved = current;
+    const { pending, pendingSet, quality } = current.session;
+    if (pending) reviewProduct(pending, !result.ok ? '本次确认未完成，材料和产物未结算。'
+      : current.pet ? `已结算材料并收服 ${pending.length} 只宠物。`
+      : current.body && quality?.tier !== 'fail' ? '已结算辅料并更新原装备，保留强化等级与镶嵌。'
+      : `已结算材料，${pending.length} 件${pendingSet ? '套装部件' : '产物'}已入库。`);
     return result;
   }
   return { runCraftPhase, confirmCraft };

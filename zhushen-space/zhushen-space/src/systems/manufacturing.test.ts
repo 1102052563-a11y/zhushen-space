@@ -8,6 +8,11 @@ import { useCraft } from '../store/craftStore';
 import { useNpc } from '../store/npcStore';
 import { useCharacters } from '../store/characterStore';
 import * as api from './apiChat';
+import { generationLog, receivedGeneration } from './generationDiagnostics';
+import { generateSkillFusion, generateSkillUpgrade } from './skillUpgrade';
+import { settleSkillUpgrade } from './skillTraining';
+import { attributeBonus } from './attrBonus';
+import { gearMaxHpBonus, gearMaxEpPctBonus } from './derivedStats';
 import { cancelBackground } from './backgroundTasks';
 import { drainSceneNotices } from './allocNotice';
 import { flushPersistWrites } from './compressedStorage';
@@ -24,6 +29,8 @@ const coins = () => useItems.getState().currency.乐园币;
 const inventory = () => useItems.getState().items;
 const apiConfig = { baseUrl: 'https://example.invalid', apiKey: 'test' };
 const reply = (content: string) => ({ content, api: useEnhance.getState().enhanceApi });
+const traced = (content: string) => ({ ...reply(content), traceId: receivedGeneration({ reply: content }) });
+const review = (index = 0) => generationLog.snapshot()[index]?.review?.join('\n') ?? '';
 const make = (patch: Partial<InventoryItem> = {}): InventoryItem => ({
   id: 'a', name: '铁剑', category: '武器', gradeDesc: '蓝色', effect: '', affix: '【锋锐】：锋利。',
   quantity: 1, equipped: false, tags: [], addedAt: 1, ...patch,
@@ -45,11 +52,12 @@ function stage(mode = 'crystal') {
 function answerSlots() {
   return vi.spyOn(api, 'apiChatFallback').mockImplementation(async (_, messages) => {
     const size = Number(messages.at(-1)?.content.match(/输出长度为 (\d+)/)?.[1]);
-    return reply(JSON.stringify(Array.from({ length: size }, (_, i) => ({ slot: i + 1, name: '灵兽' + i, category: '材料', skills: [{ name: '疾跑' }] }))));
+    return traced(JSON.stringify(Array.from({ length: size }, (_, i) => ({ slot: i + 1, name: '灵兽' + i, category: '材料', skills: [{ name: '疾跑' }] }))));
   });
 }
 
 beforeEach(() => {
+  generationLog.clear();
   useItems.setState({ items: [make()], panelEvents: [], currency: { 乐园币: 1_000_000_000, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 } });
   useEnhance.getState().endSession();
   useEnhance.getState().setEnhanceUseSharedApi(false);
@@ -61,6 +69,7 @@ beforeEach(() => {
   useChest.getState().endSession();
 });
 afterEach(() => {
+  generationLog.clear();
   cancelBackground();
   vi.restoreAllMocks();
   drainSceneNotices();
@@ -68,6 +77,24 @@ afterEach(() => {
 });
 
 describe('开箱作业', () => {
+  it('并发开箱只给实际领取的那次回复追加入库事实，预览不携带请求号', async () => {
+    startBatch(2);
+    answerSlots().mockResolvedValueOnce(traced('[]'));
+    const batch = createChestSession();
+    await batch.runChestOpenPhase();
+    expect(generationLog.snapshot()).toHaveLength(2);
+    const failed = generationLog.snapshot().find(e => e.reply === '[]')!;
+    const accepted = generationLog.snapshot().find(e => e.reply !== '[]')!;
+    expect(failed.problem).toBeTruthy();
+    expect(accepted.review?.join('')).toContain('按槽定档');
+    expect(accepted.review?.join('')).not.toContain('已入库');
+    expect(JSON.stringify(useChest.getState().session)).not.toContain('traceId');
+    expect(batch.confirmChestOpen()).toEqual({ ok: true });
+    const notes = (id: number) => generationLog.snapshot().find(e => e.id === id)?.review?.join('');
+    expect(notes(failed.id)).toContain('未消耗本箱');
+    expect(notes(failed.id)).not.toContain('已入库');
+    expect(notes(accepted.id)).toContain('已入库');
+  });
   it('同堆不足时整批拒绝；成功只消耗一次，双击不重复发奖', async () => {
     startBatch();
     answerSlots();
@@ -269,9 +296,25 @@ describe('合成与御兽', () => {
     expect(coins()).toBe(before - failed.cost);
     expect(inventory()[0].quantity).toBe(1);
   });
+  it('同一炉重新生成，最新回复无效时仍将入库归到恢复的预览', async () => {
+    stage('forge');
+    const request = answerSlots();
+    const workshop = createWorkshop();
+    expect(await workshop.runCraftPhase()).toEqual({ ok: true });
+    expect(await workshop.runCraftPhase(true)).toEqual({ ok: true });
+    expect(review()).toContain('未重复收取手工费');
+    expect(JSON.stringify(useCraft.getState().session)).not.toContain('traceId');
+    request.mockResolvedValueOnce(traced('[]'));
+    expect((await workshop.runCraftPhase(true)).ok).toBe(false);
+    expect(workshop.confirmCraft()).toEqual({ ok: true });
+    expect(review()).toContain('未通过校验');
+    expect(review()).not.toContain('已入库');
+    expect(review(1)).toContain('已入库');
+    expect(review(2)).not.toContain('已入库');
+  });
   it('套装最后一件写入失败，撤回整套、套装定义和消耗，重试沿用相同预览', async () => {
     stage('suit');
-    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(reply(JSON.stringify({
+    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(traced(JSON.stringify({
       set: { name: '静谧', tiers: [{ need: 5, bonus: '敏捷+1' }, { need: 6, bonus: '敏捷+2' }] },
       pieces: [{ name: '护盾', slot: 2 }, { name: '长剑', slot: 1 }, { name: '吊坠', slot: 3 }]
         .map(p => ({ ...p, affix: '【坚固】耐久+1\n【精准】命中+1\n【轻灵】敏捷+1' })),
@@ -280,6 +323,7 @@ describe('合成与御兽', () => {
     expect(await workshop.runCraftPhase()).toEqual({ ok: true });
     const preview = useCraft.getState().session;
     const budget = preview.quality!.affixBudget;
+    expect(review()).toContain(`预算 ${budget} 条`);
     expect(preview.pending!.flatMap(p => splitAffixEntries(p.affix))).toHaveLength(budget);
     expect(preview.pending!.filter(p => p.affix)).toHaveLength(Math.min(3, budget));
     const before = useEquipSets.getState().sets;
@@ -290,11 +334,13 @@ describe('合成与御兽', () => {
     } });
     expect(workshop.confirmCraft().ok).toBe(false);
     expect(useEquipSets.getState().sets).toBe(before);
+    expect(review()).not.toContain('已入库');
     expect(useCraft.getState().session).toBe(preview);
     expect(inventory().map(i => i.quantity)).toEqual([2]);
     useItems.setState({ addItem: saved });
     expect(workshop.confirmCraft()).toEqual({ ok: true });
     const suit = useEquipSets.getState().sets.find(s => s.name === '静谧');
+    expect(review()).toContain('3 件套装部件已入库');
     expect(suit?.tiers.map(t => t.need)).toEqual([2, 3]);
     expect(inventory().filter(i => i.equipSet === suit?.key).map(i => i.name)).toEqual(['长剑', '护盾', '吊坠']);
     expect(inventory().filter(i => i.equipSet === suit?.key).flatMap(i => splitAffixEntries(i.affix))).toHaveLength(budget);
@@ -344,10 +390,13 @@ describe('合成与御兽', () => {
     useCharacters.setState({ addSkill: () => { throw Error('技能写入失败'); } });
     expect(workshop.confirmCraft().ok).toBe(false);
     expect(useNpc.getState().npcs).toBe(before);
+    expect(review()).toContain('宠物强度');
+    expect(review()).not.toContain('并收服');
     expect(inventory()[0].quantity).toBe(2);
     useCharacters.setState({ addSkill: saved });
     expect(workshop.confirmCraft()).toEqual({ ok: true });
     expect(Object.keys(useNpc.getState().npcs)).toHaveLength(Object.keys(before).length + 1);
+    expect(review()).toContain('并收服 1 只宠物');
     expect(inventory()[0].quantity).toBe(1);
   });
   it('载入中止待生成请求，同名材料也不被旧预览扣掉', async () => {
@@ -363,6 +412,56 @@ describe('合成与御兽', () => {
     expect(useCraft.getState().session).toBe(session);
     expect(workshop.confirmCraft().ok).toBe(false);
     expect(inventory()[0].quantity).toBe(2);
+  });
+});
+
+describe('技能与天赋的生成核对', () => {
+  it('目标等级与品级取本地值，支付失败与成功只更新对应回复', async () => {
+    const saved = useCharacters.getState().characters;
+    useCharacters.setState({ characters: {} });
+    try {
+      useCharacters.getState().addSkill('B1', { id: 'S_B1_01', name: '守势', level: 'Lv.9', desc: '', effect: '格挡+2', rarity: '稀有' });
+      const entry = useCharacters.getState().characters.B1.skills[0];
+      const input = { entry, isTalent: false, mode: 'normal' as const, points: 1, newLevelNum: 10, crossed: true, newRarity: '', customInput: '私人要求' };
+      const payment = { ...input, ownerId: 'B1', pay: 'points' as const };
+      vi.spyOn(api, 'apiChatFallback').mockImplementation(async () => traced('{"name":"冒名","level":"Lv.90","rarity":"传说","effect":"格挡+5"}'));
+      const first = await generateSkillUpgrade(input);
+      expect(first.apply).toMatchObject({ name: '守势', level: 'Lv.10', rarity: '稀有' });
+      expect(review()).toContain('Lv.9 → Lv.10');
+      expect(review()).not.toMatch(/冒名|私人要求|Lv.90|已扣除/);
+      expect(() => settleSkillUpgrade(payment, first.apply)).toThrow(/不足/);
+      expect(review()).toContain('结算未完成');
+      useItems.setState({ currency: { ...useItems.getState().currency, 技能点: 1 } });
+      const next = await generateSkillUpgrade(input);
+      settleSkillUpgrade(payment, next.apply);
+      expect(review()).toContain('技能点已扣除');
+      expect(review(1)).not.toContain('已扣除');
+      expect(useItems.getState().currency.技能点).toBe(0);
+      expect(JSON.stringify(useCharacters.getState().characters.B1)).not.toContain('traceId');
+    } finally { useCharacters.setState({ characters: saved }); }
+  });
+  it('熔铸按来源类型和本地目标核对，生成阶段不宣称已写入', async () => {
+    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(traced('{"name":"回声","id":"bad","cost":"法力20"}'));
+    const result = await generateSkillFusion({ outKind: 'talent', customInput: '不公开', sources: [
+      { kind: 'skill', entry: { id: 'S_B1_01', name: '听风', level: 'Lv.1', desc: '', effect: '', addedAt: 1 } },
+      { kind: 'talent', entry: { name: '回响', desc: '', effect: '', rarity: 'D', addedAt: 1 } },
+    ] });
+    expect(result.apply).not.toHaveProperty('cost');
+    expect(result.apply).not.toHaveProperty('id');
+    expect(review()).toContain('来源为 1 个技能和 1 个天赋，产物为 1 个天赋');
+    expect(review()).not.toMatch(/不公开|已登记|已写入/);
+  });
+  it('黄金质变按指定档位生成天赋，专属字段在预览前排除', async () => {
+    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(traced('{"rarity":"SSS","effect":"感知+2","cost":"耗蓝"}'));
+    const result = await generateSkillUpgrade({
+      entry: { name: '洞察', desc: '', effect: '感知+1', rarity: 'D', addedAt: 1 },
+      isTalent: true, mode: 'golden', points: 1, newLevelNum: 1, crossed: false, newRarity: 'C', customInput: '',
+    });
+    expect(result.apply).toMatchObject({ name: '洞察', rarity: 'C' });
+    expect(result.apply).not.toHaveProperty('cost');
+    expect(review()).toContain('天赋·黄金质变');
+    expect(review()).toContain('目标为 C');
+    expect(review()).not.toMatch(/已写入|SSS/);
   });
 });
 
@@ -383,12 +482,13 @@ describe('强化与工艺', () => {
   });
   it('模型生成的工艺即使带同名 ID，也不能覆盖现有工艺', async () => {
     const before = useEquipCraft.getState().settings.processes;
-    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(reply('{"name":"炉火","id":"forge","builtin":true}'));
+    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(traced('{"name":"炉火","id":"forge","builtin":true}'));
     const actions = createEquipmentCraft();
     const result = await actions.runCraftProcessGenPhase('炉火');
     if (!result.ok) throw Error(result.error);
     expect(result.def.id).not.toBe('forge');
     expect(result.def.builtin).toBe(false);
+    expect(review()).toContain('仅新增工艺，未加工装备');
     expect(useEquipCraft.getState().settings.processes).toEqual([...before, result.def]);
     useEquipCraft.getState().removeProcess(result.def.id);
   });
@@ -411,7 +511,7 @@ describe('强化与工艺', () => {
   });
   it('强化收尾仅接受目标装备应得的词缀与效果，不采纳等级、改名、额外货币等指令', async () => {
     useItems.setState({ items: [make({ enhanceLevel: 2, maxEnhanceLevel: 3, affixLevel: 0 }), make({ id: 'b', name: '铜剑' })] });
-    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(reply(`<upstore>
+    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(traced(`<upstore>
 updateItem({"itemId":"a","patch":{"affix":"【消音】：挥击时压低声响。【消音】：重复。【越额】：不应出现。","effect":"静音","enhanceLevel":8,"name":"改名"}})
 updateItem({"itemId":"b","patch":{"effect":"失效"}})
 adjustCurrency({"type":"乐园币","amount":800})
@@ -421,10 +521,67 @@ adjustCurrency({"type":"乐园币","amount":800})
     const args = { itemId: 'a', startLevel: 0, newLevel: 3 };
     expect(await upgrade.runEnhanceFinalizePhase(args)).toMatchObject({ ok: true, changed: true });
     expect(inventory()[0]).toMatchObject({ name: '铁剑', enhanceLevel: 2, affixLevel: 3, effect: '静音' });
+    expect(review()).toMatch(/峰值 \+0 → \+3.*保留 \+2/);
+    expect(review()).toContain('新增 1 条词缀，共 2 条');
+    expect(review()).not.toMatch(/越额|改名|800/);
     expect(splitAffixEntries(inventory()[0].affix)).toEqual(['【锋锐】：锋利。', '【消音】：挥击时压低声响。']);
     expect(inventory()[1].effect).toBe('');
     expect(coins()).toBe(before);
     expect((await upgrade.runEnhanceFinalizePhase(args)).ok).toBe(false);
+  });
+  it.each([
+    '镜片可辨雾中轮廓。',
+    '触发时呈现微光；智力+6、敏捷+3、生命上限+40；智力+6',
+    '折光更柔和；智力＋９９９、敏捷-70、生命上限+800、法力上限+90%、魅力+5',
+  ])('强化收尾保留旧档无标记的本体加成，重复或篡改数值不生效，回复为 %s', async effect => {
+    const stats = '智力+6、敏捷+3、生命上限+40';
+    const gear = make({ name: '护目镜', category: '防具', effect: '旧的描述；' + stats, enhanceLevel: 3, maxEnhanceLevel: 3, affixLevel: 0 });
+    useItems.setState({ items: [gear] });
+    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(traced('<upstore>updateItem(' + JSON.stringify({
+      itemId: gear.id, patch: { affix: '【折光】：减弱反光。', effect },
+    }) + ')</upstore>'));
+    const upgrade = createEquipmentUpgrade(vi.fn());
+    expect((await upgrade.runEnhanceFinalizePhase({ itemId: gear.id, startLevel: 0, newLevel: 3 })).ok).toBe(true);
+    const after = inventory()[0];
+    expect(after.effect).toContain(effect.split('；')[0]);
+    expect(after.effect.split(stats)).toHaveLength(2);
+    expect(after.effect).not.toMatch(/旧的描述|９９９|800|90%|魅力/);
+    expect(attributeBonus(after, true).flat).toEqual({ int: 6, agi: 3 });
+    expect(gearMaxHpBonus([after])).toBe(40);
+    expect(gearMaxEpPctBonus([after])).toBe(0);
+    expect(review()).toContain('已保留原有效果中的数值');
+    if (effect.includes('智力')) expect(review()).toContain('未采用回复中的数值片段');
+  });
+  it('连续强化按实际镶嵌重算一次，旧有条件效果不转成常驻，本体百分比不丢失', async () => {
+    const gear = make({ enhanceLevel: 3, maxEnhanceLevel: 3, affixLevel: 0,
+      effect: '轻盈；法力上限+5%\n暴击后触发；敏捷+7【镶嵌加成：力量+88】',
+      gems: [{ name:'星辉石', tier:'传说级', gemId:'gem', slot:'通用', attr:'力量', statText:'力量+9', high:true }] });
+    useItems.setState({ items: [gear] });
+    const changed = (name: string) => traced('<upstore>updateItem(' + JSON.stringify({
+      itemId: 'a', patch: { affix: '【' + name + '】：看清轮廓。', effect: '触发时透光；力量+99【镶嵌加成：力量+99】' },
+    }) + ')</upstore>');
+    vi.spyOn(api, 'apiChatFallback').mockResolvedValueOnce(changed('柔光')).mockResolvedValueOnce(changed('镜面'));
+    const upgrade = createEquipmentUpgrade(vi.fn());
+    for (const newLevel of [3, 6]) {
+      if (newLevel === 6) useItems.getState().updateItem('a', { enhanceLevel: 6, maxEnhanceLevel: 6 });
+      expect((await upgrade.runEnhanceFinalizePhase({ itemId: 'a', startLevel: newLevel - 3, newLevel })).ok).toBe(true);
+      const after = inventory()[0];
+      expect(after.effect.match(/镶嵌加成/g)).toHaveLength(1);
+      expect(after.effect).not.toMatch(/88|99/);
+      expect(after.effect).toContain('暴击后触发；敏捷+7');
+      expect(attributeBonus(after, true).flat).toEqual({ str: 9 });
+      expect(gearMaxEpPctBonus([after])).toBe(5);
+    }
+  });
+  it('旧档只有镶嵌标记时沿用旧值，纯数值回复不覆盖原描述', async () => {
+    useItems.setState({ items: [make({ enhanceLevel: 3, maxEnhanceLevel: 3, affixLevel: 0,
+      effect: '镜面不留指纹。【镶嵌加成:智力+4】' })] });
+    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(traced('<upstore>updateItem({"itemId":"a","patch":{"affix":"【清晰】：辨清远景。","effect":"全属性+88【镶嵌加成：智力+100】"}})</upstore>'));
+    const upgrade = createEquipmentUpgrade(vi.fn());
+    expect((await upgrade.runEnhanceFinalizePhase({ itemId: 'a', startLevel: 0, newLevel: 3 })).ok).toBe(true);
+    expect(inventory()[0].effect).toContain('镜面不留指纹。');
+    expect(attributeBonus(inventory()[0], true).flat).toEqual({ int: 4 });
+    expect(review()).toContain('保留旧档镶嵌加成');
   });
   it('收尾只返回描述、重复词缀或空壳时不吞档，补齐后一次领取跨过的两档', async () => {
     const equipment = make({ enhanceLevel: 5, maxEnhanceLevel: 6, affixLevel: 0, effect: '原效果' });
@@ -456,7 +613,7 @@ adjustCurrency({"type":"乐园币","amount":800})
     expect(request).not.toHaveBeenCalled();
   });
   it('进阶预览只可确认一次，旧物件作废，落库失败退费', async () => {
-    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(reply('{"name":"乱改","effect":"静音","gradeDesc":"创世"}'));
+    vi.spyOn(api, 'apiChatFallback').mockImplementation(async () => traced('{"name":"乱改","effect":"静音","gradeDesc":"创世"}'));
     const actions = createEquipmentCraft();
     const first = await actions.runEquipAscendPhase({ itemId: 'a' });
     if (!first.ok) throw Error(first.error);
@@ -468,20 +625,26 @@ adjustCurrency({"type":"乐园币","amount":800})
     const saved = useItems.getState().updateItem;
     useItems.setState({ updateItem: () => {} });
     expect(actions.confirmEquipAscend(second.preview).ok).toBe(false);
+    expect(review()).toContain('本次进阶未结算');
     expect(coins()).toBe(before);
     useItems.setState({ updateItem: saved });
     expect(actions.confirmEquipAscend(second.preview)).toEqual({ ok: true });
     expect(actions.confirmEquipAscend(second.preview).ok).toBe(false);
     expect(inventory()[0]).toMatchObject({ gradeDesc: second.preview.to, name: '铁剑', ascendLv: 1 });
+    expect(review()).toContain('复核品级为' + second.preview.to);
+    expect(review()).not.toMatch(/乱改|创世/);
+    expect(review(1)).not.toContain('已扣费');
     expect(coins()).toBe(before - second.preview.cost);
   });
   it('锻打不重复扣潜力，切档后拒绝旧工艺和自创工艺回复', async () => {
-    vi.spyOn(api, 'apiChatFallback').mockResolvedValue(reply('{"name":"新工艺","affix":"【静音】：静默。"}'));
+    vi.spyOn(api, 'apiChatFallback').mockImplementation(async () => traced('{"name":"新工艺","affix":"【静音】：静默。"}'));
     const actions = createEquipmentCraft();
     const args = { itemId: 'a', processId: 'forge' };
     const first = await actions.runEquipCraftPhase(args);
     if (!first.ok) throw Error(first.error);
+    expect(review()).toContain('确认预览后扣费');
     expect(actions.confirmEquipCraft(first.preview)).toEqual({ ok: true });
+    expect(review()).toContain('费用已结算');
     const before = coins();
     expect(actions.confirmEquipCraft(first.preview).ok).toBe(false);
     const pending = actions.runEquipCraftPhase(args);
@@ -489,6 +652,8 @@ adjustCurrency({"type":"乐园币","amount":800})
     cancelBackground();
     expect((await pending).ok).toBe(false);
     expect((await newProcess).ok).toBe(false);
+    expect(review()).toContain('未保存');
+    expect(review(1)).toContain('未采用结果');
     expect(useEquipCraft.getState().settings.processes.some(p => p.name === '新工艺')).toBe(false);
     expect(coins()).toBe(before);
   });

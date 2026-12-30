@@ -1,5 +1,7 @@
 // 仅驻留当前窗口。记录返回值，不保存请求头、请求消息、凭据、媒体二进制或推理字段。
 import { lengthLimit, serviceErrorReason } from './completionStatus';
+import type { ReviewTask } from './modelPrompts/checked';
+import { requestReview } from './modelPrompts/reviewSummary';
 
 export interface GenerationEvent {
   finish?: string;
@@ -22,9 +24,12 @@ export interface GenerationEvent {
   repairs?: string[];
   /** 业务层确认的结果，仅供查看，与本地修复、模型回复分开。 */
   review?: string[];
+  media?: boolean;
   mvuResult?: '已应用' | '部分应用' | '已修复' | '已修复所选项' | '已由 AI 修复' | '已重算' | '已重算所选项' | '重算已通过';
 }
 type Source = {
+  check?: ReviewTask;
+  mediaReview?: string[];
   finish?: string;
   label?: string; model?: string; status?: number; attempt?: number; ms?: number; traceId?: number;
   reply?: string; stage?: GenerationEvent['stage']; secrets?: readonly string[];
@@ -80,7 +85,8 @@ export const generationLog = {
     const result = kind === '更新' ? '已应用' : kind === '重算' ? (partial ? '已重算所选项' : '已重算')
       : partial ? '已修复所选项' : '已修复';
     events = recent(events.map(e => {
-      if (e.id === id) return { ...e, mvuResult: result, mvuCode };
+      if (e.id === id) return { ...e, mvuResult: result, mvuCode,
+        ...(e.review && { review: reviewLines(['本楼 MVU ' + result + '。'], e.review) }) };
       if (!partial && e.id === original && e.problem)
         return { ...e, recovered: true, mvuResult: kind === '重算' ? '重算已通过' : '已由 AI 修复' };
       return e;
@@ -205,9 +211,19 @@ function store(info: Source, error?: unknown) {
   if (status && (problem === OMIT || problem === 'HTTP ' + status)) problem = httpFailureMessage(status, reply);
   const serviceError = Object.values(serviceErrorReason).includes(problem);
   const stage = serviceError ? '响应' : info.stage ?? (/写入|落地|事务|档案已变|入库|未生效/.test(problem) ? '写入' : '校验');
+  let review = old?.review;
+  if (!review && info.check) review = requestReview(info.check, reply, shortened, !!problem);
+  if (!review && info.mediaReview?.length) review = reviewLines(info.mediaReview, [], info.secrets);
+  if (review && problem && !old && !info.mediaReview) {
+    const note = stage === '配置' ? '接口配置不完整，本次未发出请求。'
+      : stage === '校验' || stage === '写入' ? stage + '环节有异常，详见失败原因。'
+      : '本次未取得可用的正式结果。';
+    review = [...review.slice(0, REVIEW_LINES - 1), note];
+  }
   const event: GenerationEvent = {
     finish: info.finish ?? old?.finish,
-    id, at: Date.now(), label, model, status, stage, problem, reply, shortened, repairs: old?.repairs, review: old?.review,
+    id, at: Date.now(), label, model, status, stage, problem, reply, shortened, repairs: old?.repairs, review,
+    ...((info.mediaReview || old?.media) && { media: true }),
     ...(info.partialMvu && { mvuResult: '部分应用' }),
     attempt: info.attempt ?? old?.attempt, ms: info.ms ?? old?.ms,
     hint: info.partialMvu ? '可用操作已生效。请在「MVU 结算」中核对剩余问题。'
@@ -227,18 +243,22 @@ function store(info: Source, error?: unknown) {
 }
 
 export const receivedGeneration = (source: Source) => store({ ...source, stage: '响应' });
-export function reportGenerationReview(id: number | undefined, notes: string[]): void {
-  const target = id && events.find(e => e.id === id);
-  if (!target || !notes.length) return;
-  const lines = new Set(target.review);
+function reviewLines(notes: string[], previous: string[] = [], secrets?: readonly string[]) {
+  const lines = new Set(previous);
   for (const note of notes) {
     if (lines.size >= REVIEW_LINES) break;
-    const text = clean(note).replace(/\s+/g, ' ').trim();
+    const text = clean(note, secrets).replace(/\s+/g, ' ').trim();
     if (!text || text === OMIT) continue;
     lines.add(text.length > REVIEW_WIDTH ? text.slice(0, REVIEW_WIDTH - 1) + '…' : text);
   }
-  if (lines.size === (target.review?.length ?? 0)) return;
-  const updated = { ...target, review: [...lines] };
+  return [...lines];
+}
+export function reportGenerationReview(id: number | undefined, notes: string[]): void {
+  const target = id && events.find(e => e.id === id);
+  if (!target || !notes.length) return;
+  const review = reviewLines(notes, target.review);
+  if (review.length === (target.review?.length ?? 0)) return;
+  const updated = { ...target, review };
   if (eventSize(updated) > HISTORY_LIMIT) return;
   events = recent(events.map(e => e === target ? updated : e));
   ping();
@@ -275,6 +295,7 @@ export function validateGeneration<T>(result: GenerationReply, parse: (content: 
 export function generationScope(label?: string, localFallback?: number[]) {
   let latest: GenerationReply | undefined;
   return {
+    review(notes: string[]) { reportGenerationReview(latest?.traceId, notes); },
     repairs(notes: string[]) { reportGenerationRepair(latest?.traceId, notes); },
     watch<T extends GenerationReply>(result: T) { latest = result; return result; },
     fail(error: unknown) {

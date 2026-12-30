@@ -1,5 +1,50 @@
-import { describe, it, expect } from 'vitest';
-import { chunkPlainText, chunkWorldBookJson, chunkText } from './novelVecBuild';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { buildUserIndex, chunkPlainText, chunkWorldBookJson, chunkText } from './novelVecBuild';
+import { fetchWithProxy } from './apiChat';
+import { kvPut } from './novelVecDb';
+import { generationLog } from './generationDiagnostics';
+import { useNovelVec } from '../store/novelVecStore';
+
+vi.mock('./apiChat', () => ({ fetchWithProxy: vi.fn() }));
+vi.mock('./novelVecDb', () => ({ openDb: async () => ({}), kvPut: vi.fn(), chunksBulk: vi.fn() }));
+
+describe('建库本地核对', () => {
+  const params = {
+    name: 'private', kind: 'worldbook' as const, batch: 1,
+    text: JSON.stringify({ entries: Array.from({ length: 4 }, () => ({ content: '私有内容请不要在日志展示' })) }),
+    apiBase: 'https://private.example', apiKey: 'privateKey', model: 'privateModel',
+  };
+  beforeEach(() => {
+    generationLog.clear();
+    vi.mocked(fetchWithProxy).mockReset().mockImplementation(async () => Response.json({ data: [{ embedding: [1, 0] }] }));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    useNovelVec.setState({ userIndexes: [] });
+  });
+  it('批次并发与失败重试不刷屏，建库结束后汇总', async () => {
+    vi.useFakeTimers();
+    vi.mocked(fetchWithProxy).mockResolvedValueOnce(Response.json({ error: '私有内容' }, { status: 429 }));
+    const pending = buildUserIndex(params);
+    await vi.runAllTimersAsync();
+    await expect(pending).resolves.toMatchObject({ count: 4, dim: 2 });
+    expect(fetchWithProxy).toHaveBeenCalledTimes(5);
+    expect(generationLog.snapshot()).toMatchObject([{ label: '向量建库', problem: '', reply: '', media: true }]);
+    expect(generationLog.snapshot()[0].review?.join('')).toMatch(/请求 4 批.*重试 1 次.*4 条向量.*维度为 2.*登记索引/);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/private|私有内容|embedding/);
+  });
+  it('全零向量不标成建库成功', async () => {
+    vi.mocked(fetchWithProxy).mockResolvedValueOnce(Response.json({ data: [{ embedding: [0, 0] }] }));
+    await expect(buildUserIndex(params)).rejects.toThrow('全为零');
+    expect(generationLog.snapshot()).toMatchObject([{ stage: '校验', problem: expect.stringContaining('全为零'), reply: '' }]);
+  });
+  it('索引写入失败不记录为成功，也不回显内部异常', async () => {
+    vi.mocked(kvPut).mockRejectedValueOnce(new Error('private'));
+    await expect(buildUserIndex(params)).rejects.toThrow('private');
+    expect(generationLog.snapshot()).toMatchObject([{ stage: '写入', media: true, reply: '' }]);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/private|私有内容|已提交/);
+  });
+});
 
 describe('novelVecBuild 切块', () => {
   it('纯文本：按卷/章滑窗切，带 vol/chap，块长受控', () => {

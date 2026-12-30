@@ -35,6 +35,20 @@ it('保留纯叙事强化，拒绝普通升级偷加机制、无效强化或无�
   expect(() => upgradeEffects(sword, { effect: '持续130秒' }, false)).toThrow('未扣费');
 });
 
+it('普通升级可以增强听觉描述，保留同句限制，不能增加消耗或冷却', () => {
+  expect(upgradeEffects({ ...sword, cost:'消耗3点能量' },{cost:'消耗2点能量'},false)).toEqual({cost:'消耗2点能量'});
+  const end = '嘈杂时失效，每次专注需消耗2点能量。';
+  const trait = { name:'听潮', level:'Lv.1', effect:'能听辨水声。' + end, rarity:'C+' } as Trait;
+  const effect = '能更清晰地听辨水声。' + end;
+  expect(upgradeEffects(trait,{effect},false)).toEqual({effect});
+  for (const bad of [effect.replace('2点','3点'), effect.replace('嘈杂时失效，',''),
+    effect.replace('听辨水声','听辨水声并眩晕敌人'), effect.replace('。','。另可定位。'), '能听辨水声。每次专注需消耗4点能量。']) {
+    expect(() => upgradeEffects(trait,{effect:bad},false)).toThrow('未扣费');
+  }
+  const old = { ...sword, effect:'造成30点伤害，冷却4秒，消耗3点能量' };
+  expect(upgradeEffects(old,{effect:'造成35点伤害，冷却5秒，消耗4点能量'},false)).toEqual({effect:'造成35点伤害，冷却4秒，消耗3点能量'});
+});
+
 it('跨十级或黄金质变可追加机制，保留原属性、玩家绑定与演练规则', () => {
   const raw = { effect: '造成150%物理伤害并破甲', attrBonus: '力量+3、敏捷+1',
     combat: { breakArmor: '破甲' }, tags: ['破甲'], numeric: {}, duelRules: [] };

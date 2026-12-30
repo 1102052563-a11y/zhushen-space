@@ -114,7 +114,7 @@ export function prepareMvuRefinement() {
         { role: 'system', content: system.join('\n') },
         { role: 'user', content: JSON.stringify({ 条目: batch }) },
       ], {
-        label: 'MVU · 细化', foreground: true, preExpanded: true, rawLang: true, requireContent: true, signal,
+        label: 'MVU · 细化', reviewTask: 'mvuRefine', foreground: true, preExpanded: true, rawLang: true, requireContent: true, signal,
         timeoutMs: variableTiming.timeoutMs, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs,
         extraForApi: api => ({
           ...(settings.mvuUseSharedApi ? { temperature: settings.variableTemperature } : { temperature: api.temperature, top_p: api.topP }),

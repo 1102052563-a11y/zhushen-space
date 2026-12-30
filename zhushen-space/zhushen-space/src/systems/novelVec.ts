@@ -1,5 +1,5 @@
 import { BUILTIN_VECTOR_NAMES as SOURCES, useNovelVec, type UserIndexMeta } from '../store/novelVecStore';
-import { requestEmbeddings } from './novelVecBuild';
+import { requestEmbeddings, VectorReview } from './novelVecBuild';
 import { openDb, kvGet, chunkGet } from './novelVecDb';
 import { NovelVecEngine } from './novelVecEngine';
 import { registerIdleCache } from './idleCaches';
@@ -307,10 +307,10 @@ export async function refreshNovelIndex(): Promise<ReturnType<typeof novelVecSta
 
 /* 用指定模型/接口把查询 embed 并归一化（settings.apiKey；apiBase 缺省用 settings.apiBase） */
 async function embedQueryWith(text: string, model: string, apiBase: string, dimensions: number[],
-    stopped: () => boolean, signal?: AbortSignal): Promise<Float32Array | null> {
+    stopped: () => boolean, review: VectorReview, signal?: AbortSignal): Promise<Float32Array | null> {
   const { apiKey } = useNovelVec.getState().settings;
   if (!apiKey || !apiBase) return null;
-  const [v] = await requestEmbeddings({ label: '向量检索', input: text, apiBase, apiKey, model, signal, dimensions, stopped });
+  const [v] = await requestEmbeddings({ label: '向量检索', input: text, apiBase, apiKey, model, signal, dimensions, stopped, review });
   const norm = Math.sqrt(v.reduce((sum,x) => sum + x*x, 0));
   return Float32Array.from(v, x => x / norm);
 }
@@ -318,15 +318,22 @@ async function embedQueryWith(text: string, model: string, apiBase: string, dime
 /* 在同模型、同接口的索引上共用一次 embedding，再按原顺序合并候选。 */
 export async function retrieveNovel(queryText: string, signal?: AbortSignal): Promise<NovelHit[]> {
   activeSearches++;
+  const review = new VectorReview();
   try {
-    return await searchNovel(queryText, signal);
+    return await searchNovel(queryText, review, signal);
+  } catch (error) {
+    if (!signal?.aborted && !(error instanceof Error && error.name === 'AbortError')) {
+      review.failure ??= { error: '本地向量检索或原文读取失败。', stage: '校验' };
+      review.finish('向量检索');
+    }
+    throw error;
   } finally {
     activeSearches--;
     if (trimPending && !activeSearches) trimNovelCache();
   }
 }
 
-async function searchNovel(queryText: string, signal?: AbortSignal): Promise<NovelHit[]> {
+async function searchNovel(queryText: string, review: VectorReview, signal?: AbortSignal): Promise<NovelHit[]> {
   const s = useNovelVec.getState().settings;
   const generation = _generation;
   const stopped = () => signal?.aborted || generation !== _generation || useNovelVec.getState().settings !== s;
@@ -349,17 +356,20 @@ async function searchNovel(queryText: string, signal?: AbortSignal): Promise<Nov
   for (const { model, apiBase, indexes } of groups.values()) {
     if (stopped()) return [];
     let qv: Float32Array | null;
-    try { qv = await embedQueryWith(q, model, apiBase, [...new Set(indexes.map(i => i.dim))], stopped, signal); }
-    catch (e) {
+    try { qv = await embedQueryWith(q, model, apiBase, [...new Set(indexes.map(i => i.dim))], stopped, review, signal); }
+    catch {
       if (stopped()) return [];
-      console.warn(`[NovelVec] 组 ${model} 查询 embed 失败`, e);
       continue;
     }
     if (stopped()) return [];
     if (!qv) continue;
     merged.push(...await _engine.search(qv, indexes, topK, s.threshold ?? 0.35, signal));
   }
-  if (stopped() || !merged.length) return [];
+  if (stopped()) return [];
+  if (!merged.length) {
+    review.finish('向量检索', review.count ? '通过向量校验的分组未检出候选。' : undefined);
+    return [];
+  }
   merged.sort((a, b) => b.score - a.score);
 
   // 🛤 原著路线·剧透闸：身处某站世界时，原著小说源片段只放行 ≤ 本站卷（未来卷=剧透，直接拦）。
@@ -382,5 +392,7 @@ async function searchNovel(queryText: string, signal?: AbortSignal): Promise<Nov
     chars += row.t.length;
     out.push({ text: row.t, vol: row.v, chap: row.c, score: h.score, source: labels.get(h.name) ?? h.name });
   }
-  return stopped() ? [] : out;
+  if (stopped()) return [];
+  review.finish('向量检索', '检出 ' + merged.length + ' 条候选，按卷数、条数和字数限制保留 ' + out.length + ' 条。');
+  return out;
 }

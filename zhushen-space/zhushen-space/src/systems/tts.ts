@@ -1,4 +1,4 @@
-import { reportGenerationFailure } from './generationDiagnostics';
+import { receivedGeneration, reportGenerationFailure } from './generationDiagnostics';
 // TTS 朗读（MVP：Web Speech 引擎 + 句队列播放器）
 // ───────────────────────────────────────────────────────────────────────────
 // 设计要点：**引擎藏在接口后，管线与引擎无关**。MVP 用浏览器自带 Web Speech(零依赖/瞬开)把
@@ -11,7 +11,6 @@ import { useTts, type CloudProvider, type SovitsVoice } from '../store/ttsStore'
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { gwProxyBase } from './apiChat';
-import { apiLogFailure, apiLogHost } from './apiLog';
 import { isDesktop } from '../platform';
 import { modelFetch } from '../platform/network';
 
@@ -25,15 +24,48 @@ export interface TtsEngine {
   prefetch?(text: string, opts: TtsSpeakOpts): void;
 }
 
-// ── 纯逻辑①：清洗成可朗读的纯文（剥游戏指令块 / 卡片标签 / markdown / 行首 UI 符号）──
+// 一次朗读可能有数百次合成、预热和播放。只统计当前队列的实际结束事件，
+// 不把引擎 resolve（停止、失败也会 resolve）或预热返回当作播放完成。
+type VoiceReview = {
+  start: number; total: number; ended: number; decoded: number; model: string;
+  failure?: { error: string; status?: number; stage: '接口' | '响应' };
+};
+const voiceReviews = new WeakMap<AbortSignal, VoiceReview>();
+function trackVoice(signal: AbortSignal, total: number, engine: TtsEngine) {
+  const st = useTts.getState();
+  const model = engine === webSpeechEngine ? 'Web Speech' : engine === localTtsEngine
+    ? st.localProvider === 'openai' ? '本地 OpenAI 兼容' : 'GPT-SoVITS'
+    : ({ edge: 'Edge', openai: 'OpenAI', azure: 'Azure', google: 'Google' })[st.cloudProvider];
+  voiceReviews.set(signal, { total, model, start: Date.now(), ended: 0, decoded: 0 });
+}
+function voiceEvent(signal: AbortSignal, kind: 'ended' | 'decoded') {
+  const review = voiceReviews.get(signal);
+  if (review && !signal.aborted) review[kind]++;
+}
+function voiceFault(signal: AbortSignal, error: string, stage: '接口' | '响应' = '接口', status?: number) {
+  const review = voiceReviews.get(signal);
+  if (review && !signal.aborted) review.failure ??= { error, stage, status };
+}
+function finishVoice(signal: AbortSignal) {
+  const r = voiceReviews.get(signal);
+  voiceReviews.delete(signal);
+  if (!r || signal.aborted) return;
+  const source = { label: '语音合成', model: r.model, ms: Date.now() - r.start,
+    mediaReview: ['清洗切分后共 ' + r.total + ' 段，收到播放结束事件 ' + r.ended + ' 段。',
+      ...(r.decoded ? ['音频解码成功 ' + r.decoded + ' 段。'] : [])] };
+  if (r.ended === r.total) receivedGeneration(source);
+  else reportGenerationFailure({ ...source, ...(r.failure ?? { error: '部分语音未播放完成，请检查音色和播放设备。', stage: '响应' }) });
+}
+
 function voiceFailed(res: Response) {
   return !res.ok || /(?:json|text\/html)/i.test(res.headers?.get('content-type') ?? '');
 }
-async function voiceError(res: Response, signal: AbortSignal, model: string, key?: string) {
-  const reply = await res.text().catch(() => '');
-  if (!signal.aborted) reportGenerationFailure({ label: '语音合成', model, reply, status: res.status, error: res.ok ? '语音服务返回了文本，未收到可播放的音频' : 'HTTP ' + res.status, secrets: key ? [key] : [], stage: res.ok ? '响应' : '接口' });
+async function voiceError(res: Response, signal: AbortSignal) {
+  voiceFault(signal, res.ok ? '语音服务返回了文本，未收到可播放的音频' : 'HTTP ' + res.status, res.ok ? '响应' : '接口', res.status);
+  await res.body?.cancel().catch(() => {});
 }
 
+// ── 纯逻辑①：清洗成可朗读的纯文（剥游戏指令块 / 卡片标签 / markdown / 行首 UI 符号）──
 export function cleanForTts(raw: string): string {
   let s = raw || '';
   // 成对机器指令块连内文整段删（正常入库前已剥，这里兜底旧数据/归档）
@@ -192,7 +224,8 @@ const webSpeechEngine: TtsEngine = {
         const v = window.speechSynthesis.getVoices().find((x) => x.voiceURI === opts.voiceURI);
         if (v) u.voice = v;
       }
-      u.onend = () => resolve();
+      const { signal } = _queue;
+      u.onend = () => { voiceEvent(signal, 'ended'); resolve(); };
       u.onerror = () => resolve();   // canceled/interrupted(stop 触发) 也 settle，交由 token 决定是否继续
       window.speechSynthesis.speak(u);
     });
@@ -298,16 +331,11 @@ export function unlockAudio(): void {
 let _ctxSrc: AudioBufferSourceNode | null = null;
 async function playViaCtx(ctx: AudioContext, data: ArrayBuffer, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
-  // 部分兼容端即使是音频也使用 text/plain。先由解码器确认失败，只记录可读的短错误体。
-  const sample = new Uint8Array(data, 0, Math.min(64000, data.byteLength));
-  const printable = sample.length && !sample.some(x => x < 9 || (x > 13 && x < 32));
-  const text = printable ? new TextDecoder().decode(sample) : '';
+  // 兼容端有时把音频标作 text/plain。以实际解码结果为准，不保存响应正文。
   let audioBuf: AudioBuffer;
-  try { audioBuf = await ctx.decodeAudioData(data); }
+  try { audioBuf = await ctx.decodeAudioData(data); voiceEvent(signal, 'decoded'); }
   catch (error) {
-    if (!signal.aborted) reportGenerationFailure({ label:'语音合成', error, stage:'响应',
-      reply: text.includes('�') ? '' : text, secrets: [useTts.getState().localOpenaiKey, useTts.getState().openaiKey,
-        useTts.getState().azureKey, useTts.getState().googleKey].filter((k): k is string => !!k) });
+    voiceFault(signal, '语音响应无法解码。', '响应');
     throw error;
   }
   if (ctx.state === 'suspended') { try { await ctx.resume(); } catch { /* */ } }
@@ -317,8 +345,8 @@ async function playViaCtx(ctx: AudioContext, data: ArrayBuffer, signal: AbortSig
     src.buffer = audioBuf;
     src.connect(ctx.destination);
     _ctxSrc = src;
-    src.onended = () => resolve();
-    try { src.start(); } catch { resolve(); }
+    src.onended = () => { voiceEvent(signal, 'ended'); resolve(); };
+    try { src.start(); } catch { voiceFault(signal, '音频无法启动播放。', '响应'); resolve(); }
   });
 }
 function stopCtxSrc(): void { if (_ctxSrc) { try { _ctxSrc.stop(); } catch { /* */ } _ctxSrc = null; } }
@@ -344,9 +372,9 @@ const cloudTtsEngine: TtsEngine = {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body), signal,
       });
-      if (voiceFailed(res)) { console.warn('[TTS] 云 TTS 失败', st.cloudProvider, res.status); await voiceError(res, signal, st.cloudProvider, typeof body.apiKey === 'string' ? body.apiKey : undefined); return; }
+      if (voiceFailed(res)) { await voiceError(res, signal); return; }
       await playViaCtx(ctx, await res.arrayBuffer(), signal);
-    } catch (e) { if (!signal.aborted) { reportGenerationFailure({ label:'语音合成', stage:'接口', error:e }); console.warn('[TTS] 云 TTS 异常', apiLogFailure(e)); } }
+    } catch { voiceFault(signal, '云端语音合成或播放失败。'); }
   },
   stop() { stopCtxSrc(); },
   voices() { return cloudVoices(useTts.getState().cloudProvider); },
@@ -463,7 +491,7 @@ function unlockAudioEls(): void {
   } catch { /* */ }
 }
 /** 播一个 URL（<audio> 直连·不受 CORS 限制）；命中预热则复用那个已经在下载的元素。 */
-function playUrl(url: string): Promise<void> {
+function playUrl(url: string, signal: AbortSignal): Promise<void> {
   return new Promise<void>((resolve) => {
     const pool = elPool();
     if (!pool) return resolve();
@@ -484,17 +512,17 @@ function playUrl(url: string): Promise<void> {
       resolve();
     };
     // 一次失败会同时触发 onerror 和 play() 的 reject → 只让先到的那条报，另一条闭嘴（否则一个错刷两行、还互相打架）
-    const fail = (why: string, e?: unknown) => { if (!settled) console.warn(`[TTS] 本地 TTS ${why}`, apiLogHost(url), e ? apiLogFailure(e) : ''); done(); };
+    const fail = (why: string) => { if (!settled) voiceFault(signal, why, '响应'); done(); };
     _pendingDone = done;                                                     // stop() 要能把它 settle 掉，否则队列卡死
-    el.onended = done;
-    el.onerror = () => fail('取不到音频（服务没启动 / 参考音频路径不存在 / 参数不对 / 未授权本地网络）：');
+    el.onended = () => { if (!settled) voiceEvent(signal, 'ended'); done(); };
+    el.onerror = () => fail('取不到音频，请检查服务、参考音频路径和本地网络授权。');
     const p = el.play();
     if (p) {
       p.catch((e: unknown) => {
         // ⚠ 只有 NotAllowedError 才是自动播放策略；NotSupportedError 等一律是上面那条请求没成功，
         //   别把「服务没开」误报成「先点一下页面」——会把人带到完全错的方向去查。
-        if ((e as { name?: string } | null)?.name === 'NotAllowedError') fail('被自动播放策略拦下（先在页面上点一下，再朗读）：', e);
-        else fail('无法播放（音频没能加载，看上一条）：', e);
+        if ((e as { name?: string } | null)?.name === 'NotAllowedError') fail('被自动播放策略拦下，请先点一下页面再朗读。');
+        else fail('音频未能加载或播放。');
       });
     }
   });
@@ -519,9 +547,9 @@ async function speakLocalOpenai(text: string, opts: TtsSpeakOpts): Promise<void>
         speed: Math.min(2, Math.max(0.5, opts.rate ?? 1)),
       }),
     });
-    if (voiceFailed(res)) { console.warn('[TTS] 本地 OpenAI 兼容端失败', res.status); await voiceError(res, signal, 'OpenAI 兼容', st.localOpenaiKey); return; }
+    if (voiceFailed(res)) { await voiceError(res, signal); return; }
     await playViaCtx(ctx, await res.arrayBuffer(), signal);
-  } catch (e) { if (!signal.aborted) { reportGenerationFailure({ label:'语音合成', stage:'接口', error:e }); console.warn('[TTS] 本地 OpenAI 兼容端异常', apiLogFailure(e)); } }
+  } catch { voiceFault(signal, '本地 OpenAI 兼容端语音合成或播放失败。'); }
 }
 
 // 桌面端一次性 WAV 用原生请求。流式保留 <audio>，让 WebView 边收边播。
@@ -530,12 +558,12 @@ async function loadSovitsWav(url: string, signal: AbortSignal): Promise<ArrayBuf
   try {
     const res = await modelFetch(url, { signal });
     if (voiceFailed(res)) {
-      await voiceError(res, signal, 'GPT-SoVITS');
+      await voiceError(res, signal);
       return null;
     }
     return await res.arrayBuffer();
-  } catch (e) {
-    if (!signal.aborted) { reportGenerationFailure({ label:'语音合成', stage:'接口', error:e }); console.warn('[TTS] GPT-SoVITS 异常', apiLogFailure(e)); }
+  } catch {
+    voiceFault(signal, 'GPT-SoVITS 音频请求失败。');
     return null;
   }
 }
@@ -552,15 +580,13 @@ const localTtsEngine: TtsEngine = {
       if (signal.aborted) return;
       const cfg = sovitsCfg();
       const url = buildSovitsUrl(cfg, v, text, opts.rate);
-      if (!isDesktop() || cfg.streaming) return playUrl(url);
+      if (!isDesktop() || cfg.streaming) return playUrl(url, signal);
       const pending = _warmWav.get(url) ?? loadSovitsWav(url, signal);
       _warmWav.delete(url);
       const data = await pending;
       const ctx = audioCtx();
       if (ctx && data) await playViaCtx(ctx, data, signal);
-    } catch (e) {
-      if (!signal.aborted) { reportGenerationFailure({ label:'语音合成', stage:'接口', error:e }); console.warn('[TTS] GPT-SoVITS 播放失败', apiLogFailure(e)); }
-    }
+    } catch { voiceFault(signal, 'GPT-SoVITS 语音生成或播放失败。'); }
   },
   stop() {
     for (const el of elPool() || []) { try { el.pause(); } catch { /* */ } }
@@ -645,6 +671,7 @@ export async function speakText(raw: string): Promise<void> {
   }
 
   if (!units.length) { if (_speaking) { _speaking = false; notify(); } return; }
+  trackVoice(signal, units.length, engine);
   _speaking = true; notify();
   try {
     for (let i = 0; i < units.length; i++) {
@@ -655,6 +682,7 @@ export async function speakText(raw: string): Promise<void> {
       if (signal.aborted) return;
     }
   } finally {
+    finishVoice(signal);
     if (!signal.aborted) { _speaking = false; notify(); }
   }
 }
@@ -674,6 +702,7 @@ export async function speakLine(raw: string, voiceURI?: string): Promise<void> {
   engine.stop();
   const chunks = chunkSentences(cleanForTts(raw));
   if (!chunks.length) { if (_speaking) { _speaking = false; notify(); } return; }
+  trackVoice(signal, chunks.length, engine);
   _speaking = true; notify();
   const st = useTts.getState();
   const voice = voiceURI ?? st.narratorVoice ?? '';
@@ -685,6 +714,7 @@ export async function speakLine(raw: string, voiceURI?: string): Promise<void> {
       if (signal.aborted) return;
     }
   } finally {
+    finishVoice(signal);
     if (!signal.aborted) { _speaking = false; notify(); }
   }
 }

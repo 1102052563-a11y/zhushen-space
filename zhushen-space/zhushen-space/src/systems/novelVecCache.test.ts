@@ -5,7 +5,10 @@ import { openDb, kvGet } from './novelVecDb';
 
 vi.mock('./novelVecDb', () => ({ openDb: vi.fn(), kvGet: vi.fn(), chunkGet: vi.fn() }));
 vi.mock('./canonRoute', () => ({ canonMaxVolume: () => null }));
-vi.mock('./novelVecBuild', () => ({ requestEmbeddings: vi.fn() }));
+vi.mock('./novelVecBuild', async importOriginal => ({
+  ...await importOriginal<typeof import('./novelVecBuild')>(),
+  requestEmbeddings: vi.fn(),
+}));
 
 const initial = useNovelVec.getInitialState();
 const meta = { builtAt: 'v1', count: 2, dim: 2, model: 'local', parts: 2 };

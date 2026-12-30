@@ -11,7 +11,8 @@
  */
 import { useImageGen } from '../store/imageGenStore';
 import { modelFetch } from '../platform/network';
-import { failureMessage, httpFailureMessage, reportGenerationFailure } from './generationDiagnostics';
+import { reportGenerationFailure } from './generationDiagnostics';
+import { recordImageResult } from './imageGen';
 import { localDepth, type DepthProgress } from './depthLocal';
 export type { DepthProgress };
 
@@ -68,19 +69,12 @@ function blobToDataUrl(blob: Blob): Promise<string> {
 
 type DepthResult = { data?: string; status?: number; failed?: boolean };
 
-// 错误页有时会原样回显 image 参数或返回签名下载链接。只留文字，不保存图片和链接。
-function depthErrorText(text: string) {
-  if (/[\x00-\x08\x0e-\x1f]/.test(text)) return '〔已省略二进制数据〕';
-  return text.replace(/("(?:depth|image|output|url|data|b64_json)"\s*:\s*)(?:"[^"]*(?:"|$)|\[[^\]]*(?:\]|$))/gi, '$1"〔已省略图像字段〕"')
-    .replace(/data:image\/[^\s,]+,[^\s"']+|https?:\/\/[^\s"']+/gi, '〔已省略链接〕')
-    .replace(/[a-z0-9+/]{64,}={0,2}/gi, '〔已省略编码数据〕');
-}
-
-// 下载源图、生成、下载结果各自独立记录。下载时不转发深度服务的密钥。
-async function depthRequest(label: string, url: string, key: string, image?: string, test = false, model?: string): Promise<DepthResult> {
+// 下载时不转发深度服务的密钥。仅记录失败步骤，成功在整张图返回后汇总。
+async function depthRequest(label: string, url: string, key: string, image?: string, test = false): Promise<DepthResult> {
   let status: number | undefined;
-  let reply = '';
-  const secrets = [key, url, ...(image ? [image] : [])];
+  // 错误页、网络异常及 model 字段都可能回显图片或签名链接，只保留本地判定的原因。
+  let problem = '深度图请求失败，请检查接口或图片来源。';
+  const invalid = (reason: string) => { problem = reason; return new Error(reason); };
   try {
     const res = await modelFetch(url, image === undefined ? undefined : {
       method: 'POST',
@@ -91,55 +85,43 @@ async function depthRequest(label: string, url: string, key: string, image?: str
     const ct = res.headers.get('content-type')?.toLowerCase() || '';
     const binary = /^(?:image\/|audio\/|video\/|application\/(?:octet-stream|zip))/.test(ct);
     if (!res.ok) {
-      if (binary) await res.body?.cancel();
-      else {
-        reply = depthErrorText(await res.text().catch(() => ''));
-        try {
-          const reportedModel = JSON.parse(reply)?.model;
-          if (typeof reportedModel === 'string') model = reportedModel;
-        } catch { /* 纯文本错误页无模型字段。 */ }
-      }
-      throw new Error(httpFailureMessage(status, reply, secrets));
+      await res.body?.cancel();
+      throw invalid('HTTP ' + status);
     }
     if (test && binary) {
-      if (!res.body || res.headers.get('content-length') === '0') throw new Error('端点响应没有图片内容');
+      if (!res.body || res.headers.get('content-length') === '0') throw invalid('端点响应没有图片内容');
       await res.body?.cancel();
       return { status };
     }
     if (image === undefined || ct.startsWith('image/')) {
       if (/^(?:application\/(?:problem\+)?json|text\/html)/.test(ct)) {
-        reply = depthErrorText(await res.text());
-        throw new Error('下载结果不是图片');
+        await res.body?.cancel();
+        throw invalid('下载结果不是图片');
       }
       const blob = await res.blob();
-      if (!blob.size) throw new Error('返回的图片为空');
+      if (!blob.size) throw invalid('返回的图片为空');
       return { status, data: await blobToDataUrl(blob) };
     }
     if (binary) {
       await res.body?.cancel();
-      throw new Error('深度端点需要返回 image/* 或包含图片的 JSON');
+      throw invalid('深度端点需要返回 image/* 或包含图片的 JSON');
     }
     const text = await res.text();
     let j: any;
     try { j = JSON.parse(text); }
-    catch {
-      reply = depthErrorText(text);
-      throw new Error('深度端点未返回图片或完整 JSON');
-    }
-    if (typeof j?.model === 'string') model = depthErrorText(j.model);
+    catch { throw invalid('深度端点未返回图片或完整 JSON'); }
     const cand = j?.depth ?? j?.image ?? j?.output ?? j?.url ?? j?.data;
     if (typeof cand !== 'string' || !cand.trim()) {
-      reply = depthErrorText(text);
-      throw new Error('深度响应缺少有效的 depth、image、output、url 或 data 图片字段');
+      throw invalid('深度响应缺少有效的 depth、image、output、url 或 data 图片字段');
     }
     if (test) return { status }; // 端点测试不额外下载结果
-    if (/^https?:\/\//i.test(cand)) return depthRequest('深度图 · 结果下载', cand, key, undefined, false, model);
+    if (/^https?:\/\//i.test(cand)) return depthRequest('深度图 · 结果下载', cand, key);
     return { status, data: cand.startsWith('data:') ? cand : 'data:image/png;base64,' + cand };
   } catch (error) {
     reportGenerationFailure({
-      label, status, reply, model, secrets, attempt: 1,
+      label, status, attempt: 1, mediaReview: [image === undefined ? '图片下载未完成。' : '端点未返回可用的深度图。'],
       stage: !status || status >= 400 ? '接口' : '校验',
-      error: error instanceof Error && error.name === 'AbortError' ? error : depthErrorText(failureMessage(error)),
+      error: error instanceof Error && error.name === 'AbortError' ? error : problem,
     });
     return { status, failed: true };
   }
@@ -168,8 +150,9 @@ async function checkedLocalDepth(imgSrc: string, onProgress?: DepthProgress) {
     onProgress?.(info);
   });
   // WebGPU 不可用自动改用 WASM 属于正常回退，仅记录最终失败。
-  if (!data && error) reportGenerationFailure({ label: '深度图 · 本地生成', model: 'onnx-community/depth-anything-v2-small',
-    error: depthErrorText(error), secrets: [imgSrc], stage: '响应', attempt: 1 });
+  if (!data) reportGenerationFailure({ label: '深度图 · 本地生成', model: 'onnx-community/depth-anything-v2-small',
+    error: error ? '本地深度模型运行失败。' : '未能从本地结果生成深度图。', stage: '响应', attempt: 1,
+    mediaReview: ['本地推理结束后未取得深度图。'] });
   return data;
 }
 
@@ -180,8 +163,16 @@ export async function getDepthMap(imgSrc?: string, onProgress?: DepthProgress): 
   const cached = await idbGet(key);
   if (cached) return cached;
   const { depthProvider } = useImageGen.getState();
+  const start = Date.now();
   const depth = depthProvider === 'gateway' ? await gatewayDepth(imgSrc) : await checkedLocalDepth(imgSrc, onProgress);
-  if (depth) await idbPut(key, depth);
+  if (depth) {
+    await idbPut(key, depth);
+    recordImageResult(depth, { label: depthProvider === 'gateway' ? '深度图 · 生成' : '深度图 · 本地生成',
+      ms: Date.now() - start, mediaReview: [
+        imgSrc.startsWith('data:') ? '输入为内嵌原图，未命中深度缓存。' : '输入为原图地址，未命中深度缓存。',
+        ...(depth === imgSrc ? ['返回内容与原图完全相同，请核对深度端点。'] : []),
+      ] });
+  }
   return depth;
 }
 

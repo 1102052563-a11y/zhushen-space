@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useNovelVec, type UserIndexMeta } from '../store/novelVecStore';
 import { fetchWithProxy } from './apiChat';
+import { generationLog } from './generationDiagnostics';
 import { loadNovelIndex, novelVecStatus, retrieveNovel } from './novelVec';
 import { kvGet } from './novelVecDb';
 import { trimIdleCaches } from './idleCaches';
@@ -24,6 +25,7 @@ const response = () => Response.json({ data: [{ embedding: [1, 0] }] });
 
 describe('向量资料库召回', () => {
   beforeEach(() => {
+    generationLog.clear();
     vi.stubGlobal('Worker', undefined);
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(manifest)));
     vi.mocked(fetchWithProxy).mockReset().mockImplementation(async () => response());
@@ -56,11 +58,25 @@ describe('向量资料库召回', () => {
     expect(hits[0].source).toBe('原著');
     expect(fetch).toHaveBeenCalledOnce();
     expect(fetchWithProxy).toHaveBeenCalledTimes(3);
+    expect(generationLog.snapshot()).toMatchObject([{ label: '向量检索', problem: '', reply: '', media: true }]);
+    expect(generationLog.snapshot()[0].review?.join('')).toMatch(/已请求 3 组.*3 条向量.*保留 4 条/);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/fixture|model\.test|测试|vectors#/);
     expect(kvGet).not.toHaveBeenCalledWith(expect.anything(), 'vectors:off');
     expect(novelVecStatus()).toMatchObject({ engine: 'main', count: 5, ready: true });
     s.setSettings({ maxChars: hits[0].text.length + 3 });
     expect((await retrieveNovel('再查')).map(h => h.text)).toEqual(['novel-vectors#1', 'a#0']);
     expect(kvGet).toHaveBeenCalledTimes(5); // 1 份内置 manifest、4 份矩阵
+  });
+
+  it('部分模型返回异常时，统一记录失败和其它组实际保留的结果', async () => {
+    const s = useNovelVec.getState();
+    s.addUserIndex(meta('a'));
+    s.addUserIndex(meta('b', { model: 'other' }));
+    vi.mocked(fetchWithProxy).mockResolvedValueOnce(Response.json({ error: '私密查询 https://private.example' }, { status: 403 }));
+    expect(await retrieveNovel('私密查询')).toHaveLength(1);
+    expect(generationLog.snapshot()).toMatchObject([{ label: '向量检索', status: 403, media: true }]);
+    expect(generationLog.snapshot()[0].review?.join('')).toMatch(/已请求 2 组.*1 条向量.*保留 1 条/);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/私密查询|private\.example/);
   });
 
   it('并发装载只读一次，更新同名索引后重新读取，禁用源立即清空', async () => {
@@ -129,5 +145,6 @@ describe('向量资料库召回', () => {
     vi.mocked(fetchWithProxy).mockImplementationOnce(async () => { s.removeUserIndex('a'); return response(); });
     expect(await retrieveNovel('换源')).toEqual([]);
     expect(fetchWithProxy).toHaveBeenCalledTimes(2);
+    expect(generationLog.snapshot()).toEqual([]);
   });
 });

@@ -92,7 +92,7 @@ export async function classifyStoryAI(text: string, context: string, sheet: stri
       :task;
     const result = scope.watch(await apiChatFallback(chain,
       [{ role: 'system', content: prompt }, { role: 'user', content: JSON.stringify(input) }],
-      { label: '剧情行动分类', localFallback, timeoutMs: 8_000, signal: controller.signal, foreground: true, rawLang: true,
+      { label: '剧情行动分类', reviewTask: 'storyIntent', localFallback, timeoutMs: 8_000, signal: controller.signal, foreground: true, rawLang: true,
         requireContent: true, preExpanded: true, extra: { temperature: 0.1, max_tokens: 800 } }));
     if (controller.signal.aborted) return null;
     const source = result.content.trim().replace(/^\x60{3}(?:json)?\s*|\s*\x60{3}$/gi, '');

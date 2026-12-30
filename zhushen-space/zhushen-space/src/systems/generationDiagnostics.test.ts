@@ -14,6 +14,39 @@ beforeEach(() => {
 afterEach(() => { generationLog.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('本次运行的生成记录', () => {
+  it('真实请求路径按功能附加专属项目，摘要能关联业务结果，失败重试也有独立记录', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({error:'unavailable'}, {status: 503}))
+      .mockResolvedValueOnce(Response.json({ choices:[{message:{content:'[{"name":"一"},{"name":"二"}]'}}] }));
+    vi.stubGlobal('fetch', fetch);
+    const scope = generationScope();
+    const response = scope.watch(await apiChatFallback([api,{...api, modelId: 'deepseek'}], messages,
+      { promptTask:'chestOpen', requireContent:true }));
+    scope.review(['预览共 2 件。']);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    for (const [,req] of fetch.mock.calls) {
+      const sent = JSON.parse(req.body).messages[0].content;
+      expect(sent).toContain('宝箱');
+      expect(sent.split('【生成前核对】')).toHaveLength(2);
+    }
+    const [success, failed] = generationLog.snapshot();
+    expect(success.id).toBe(response.traceId);
+    expect(success.review?.join(' ')).toMatch(/槽位.*2 项.*预览共 2 件/);
+    expect(failed.review?.join(' ')).toMatch(/槽位.*未取得/);
+    expect(failed.recovered).toBe(true);
+    expect(JSON.stringify([success,failed])).not.toContain(messages[0].content);
+    expect(messages).toHaveLength(1);
+  });
+  it('MVU 独立核对不改变采样或 JSON 协议，媒体摘要只记录脱敏结果', async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ choices:[{message:{content:'{"ops":[]}'}}] }));
+    vi.stubGlobal('fetch', fetch);
+    await apiChatFallback([api],messages,{ reviewTask:'mvuUpdate', extra:{temperature:0.15, response_format:{type:'json_object'}} });
+    const sent = JSON.parse(fetch.mock.calls[0][1].body);
+    expect(sent.messages[0].content).toContain('确证事实');
+    expect(sent).toMatchObject({temperature:0.15,response_format:{type:'json_object'}});
+    expect(generationLog.snapshot()[0].review?.join(' ')).toContain('0 项操作');
+    receivedGeneration({label:'合成语音',mediaReview:['完成 1 段',api.apiKey], secrets:[api.apiKey]});
+    expect(generationLog.snapshot()[0]).toMatchObject({media:true,review:['完成 1 段'],reply:''});
+  });
   it('核对摘要按请求号追加，独立于修复和响应状态，保留同一请求后续的校验错误', () => {
     const id = receivedGeneration({ label: '世界与杂项演化', reply: '同一回复' });
     receivedGeneration({ label: '世界与杂项演化', reply: '同一回复' });

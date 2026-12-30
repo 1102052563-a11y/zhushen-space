@@ -36,7 +36,7 @@ function AbilityForm({entry}:{entry:Binding}){
         cost:'cost' in item?item.cost:undefined, cooldown:'cooldown' in item?item.cooldown:undefined,
         damage:'damage' in item?item.damage:undefined, target:'target' in item?item.target:undefined};
       const {content}=await apiChatFallback(chain,[{role:'system',content:ruleRequest},{role:'user',content:JSON.stringify(payload)}],
-        {signal:controller.signal,timeoutMs:45000});
+        {label:'战斗 · 能力规则',reviewTask:'combatBinding',signal:controller.signal,timeoutMs:45000});
       if(controller.signal.aborted)return;
       const result=checkProposal(content,mode,true);
       if(result.pending || !result.rules.length)notify('未得到可用的规则，请手动补充。');

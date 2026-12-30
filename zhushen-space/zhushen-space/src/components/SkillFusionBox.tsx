@@ -1,6 +1,7 @@
 import { ForgeEmpty } from './ForgeKit';
+import { reviewProduct, trackProduct } from '../systems/manufacturingReview';
 import { useState } from 'react';
-import { useCharacters, type Skill, type Trait } from '../store/characterStore';
+import { nameEq, useCharacters, type Skill, type Trait } from '../store/characterStore';
 import {
   generateSkillFusion, setSkillUpNote,
   type FuseSource, type FuseKind, type FusionOwner, type SkillFusionResult,
@@ -72,6 +73,11 @@ export default function SkillFusionBox({ owner, skills, traits }: {
   // 写入熔铸产物 + 挂一次性正文提示 + 记录快照（供撤回/重铸）
   function writeFused(res: SkillFusionResult, srcs: FuseSource[], customInput: string) {
     const apply = res.apply;
+    const product = () => {
+      const current = useCharacters.getState().characters[charId];
+      return (res.outKind === 'skill' ? current?.skills : current?.traits)?.find(t => nameEq(t.name, apply.name));
+    };
+    const before = product();
     let newId: string | undefined;
     if (res.outKind === 'skill') { newId = `S_${charId}_f${Date.now().toString(36)}`; addSkill(charId, { ...(apply as any), id: newId }); }
     else addTrait(charId, apply as any);
@@ -79,7 +85,11 @@ export default function SkillFusionBox({ owner, skills, traits }: {
     const kindLabel = res.outKind === 'skill' ? '技能' : '天赋';
     const subject = charId === 'B1' ? '主角' : `${who}（${owner.tag || 'NPC'}·${charId}）`;
     setSkillUpNote(`（系统·面板已结算：${subject}将 ${srcs.length} 个技能/天赋「${names.join('」「')}」投入技能熔炉，熔铸出全新${kindLabel}「${apply.name}」（${apply.rarity ?? ''}）。此为面板结算结果，正文知晓即可、无需就此展开情节。）`);
-    setLastFuse({ sources: srcs, customInput, result: { kind: res.outKind, id: newId, name: apply.name } });
+    const result = { kind: res.outKind, id: newId, name: apply.name };
+    trackProduct(result, apply);
+    setLastFuse({ sources: srcs, customInput, result });
+    const after = product();
+    reviewProduct(result, after && after !== before ? `已核对角色档案，${kindLabel}${before ? '已按同名更新' : '已登记'}。` : '未核实角色档案中的新产物，请核对熔铸结果。');
     setFuseDone({ kind: res.outKind, name: apply.name, rarity: apply.rarity, level: apply.level, effect: apply.effect });
   }
   // 移除一个熔铸产物（技能优先按 id，天赋按 name）
@@ -117,6 +127,7 @@ export default function SkillFusionBox({ owner, skills, traits }: {
       const res = await generateSkillFusion({ sources: snap.sources, outKind: rollOutKind(snap.sources), customInput: snap.customInput, owner });
       removeFused(snap.result);   // 生成成功后再移除旧产物（失败则旧产物保留、快照不变）
       writeFused(res, snap.sources, snap.customInput);
+      reviewProduct(snap.result, '玩家随后选择重新熔铸，已重新生成产物。');
     } catch (e: any) {
       setFuseErr(e?.message ?? '重新合成失败');
     } finally {
@@ -134,6 +145,7 @@ export default function SkillFusionBox({ owner, skills, traits }: {
       else { const { addedAt: _a, ...rest } = s.entry as Trait; addTrait(charId, rest); }
     });
     setSkillUpNote('');   // 融合已撤回，别把"已用掉"提示漏给正文
+    reviewProduct(snap.result, '玩家随后撤回了本次熔铸。');
     setFuseSel(snap.sources.map((s) => s.kind === 'skill' ? `skill:${(s.entry as Skill).id}` : `talent:${(s.entry as Trait).name}`));
     setFuseCustom(snap.customInput);
     setFuseDone(null); setFuseErr(''); setLastFuse(null);

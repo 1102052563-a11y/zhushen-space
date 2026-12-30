@@ -104,7 +104,7 @@ async function request(mode: StudioMode | 'auto', rule: string,
   const { content } = await apiChatFallback(chain, [
     { role: 'system', content: common + '\n' + rule }, ...messages,
   ], {
-    label: '参谋 · ' + labels[mode], requireContent: true, preExpanded: true,
+    label: '参谋 · ' + labels[mode], reviewTask: mode, requireContent: true, preExpanded: true,
     timeoutMs: auto ? 45000 : 120000, singleAttempt: auto, signal,
   }).catch(error => {
     if (error instanceof Error && /HTTP 503|no available channel/i.test(error.message))

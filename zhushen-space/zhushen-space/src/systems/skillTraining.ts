@@ -3,6 +3,7 @@ import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
 import { subProfMastery, SUBPROF_MASTERY_PER_SKILLPOINT, useSubProfTree } from '../store/subProfTreeStore';
 import { runStateTransaction } from './stateTransaction';
+import { reviewProduct } from './manufacturingReview';
 import { recordPanelFact } from './panelHistory';
 import { levelUpCoinCost, masteryCoinCost, parseLevelNum, rarityIndex, rarityUpCoinCost } from './skillUpgrade';
 
@@ -23,6 +24,18 @@ function payWallet(kind: '技能点' | '黄金技能点' | '乐园币', amount: 
 
 // AI 只负责生成条目。提交时重新核对同一角色、同一技能和可用点数，读档或重复返回不会再次收费。
 export function settleSkillUpgrade(input: Input, result: Record<string, unknown>) {
+  try {
+    const applied = commitSkillUpgrade(input, result);
+    const currency = input.pay === 'coin' ? '乐园币' : input.mode === 'golden' ? '黄金技能点' : input.ownerId === 'B1' ? '技能点' : '随从技能点';
+    reviewProduct(result, `已复核升级对象，${currency}已扣除，${input.mode === 'normal' ? '等级' : '品级'}变更已写入。`);
+    return applied;
+  } catch (error) {
+    reviewProduct(result, '升级结算未完成，本次操作未生效。');
+    throw error;
+  }
+}
+
+function commitSkillUpgrade(input: Input, result: Record<string, unknown>) {
   const { entry, ownerId, isTalent, points, mode, pay } = input;
   const kind = isTalent ? '天赋' : '技能';
   const source = kind + '升级';

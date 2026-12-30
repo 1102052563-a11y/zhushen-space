@@ -142,6 +142,8 @@ it.each([false, true])('联合回合只发一次，正文请求带完整收尾�
   expect(send).toHaveBeenCalledOnce();
   expect(update).not.toHaveBeenCalled();
   const sent = JSON.parse(String(send.mock.calls[0][1]?.body)).messages;
+  expect(JSON.stringify(sent)).not.toContain('【生成前核对】');
+  expect((await import('./generationDiagnostics')).generationLog.snapshot()[0].review?.join(' ')).toContain('随正文返回的 MVU');
   expect(sent.some((m: { content: string }) => m.content.includes('<status_current_variable>'))).toBe(true);
   expect(sent.at(-1).content).toContain('本轮待核对：');
   expect(sent.at(-1).content).toContain('insert /限时状态/-');

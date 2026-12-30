@@ -5,7 +5,8 @@ import { DEFAULT_IMG_CORS_PROXY, imageProxyPatch, imageProxyValue, useImageGen }
 import { useTts } from '../store/ttsStore';
 import { generateImage } from './imageGen';
 import { getDepthMap } from './depthMap';
-import { isTtsSpeaking, speakLine, stopTts } from './tts';
+import { isTtsSpeaking, speakLine, speakText, stopTts } from './tts';
+import { generationLog } from './generationDiagnostics';
 
 vi.mock('../platform', () => ({ isDesktop: vi.fn(() => true) }));
 // 媒体测试不启动桌面数据库，使用测试环境独立的内存存储。
@@ -20,6 +21,7 @@ const initialTts = useTts.getState();
 const webProxy = 'https://zhushen-space.pages.dev/proxy';
 
 beforeEach(() => {
+  generationLog.clear();
   vi.mocked(isDesktop).mockReturnValue(true);
   request.mockReset();
   vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -55,16 +57,40 @@ describe('生图请求', () => {
     expect(downloadUrl).toBe('https://img.example/file');
     expect(get?.signal).toBe(post?.signal);
     expect(get?.headers).toBeUndefined();
+    expect(generationLog.snapshot()).toMatchObject([{ label: '图片生成', media: true, reply: '', problem: '' }]);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/example|YWJj|花/);
+  });
+
+  it('读取实际 PNG 头尺寸，不保存提示词、调用标题、参考图和下载内容', async () => {
+    useImageGen.getState().setChatImg({ baseUrl: 'https://api.example/v1', apiKey: '私密令牌' });
+    const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    request.mockResolvedValueOnce(Response.json({ choices: [{ message: { images: [{ url: image }] } }] }));
+    await generateImage('chatimg', { prompt: '私密要求', label: '私密称呼', size: '800x600', refImages: [image] });
+    expect(generationLog.snapshot()[0].review?.join('')).toMatch(/参考图 1 张.*1 × 1 像素/);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/私密|example|iVBOR|800x600/);
+    expect(JSON.parse(String(request.mock.calls[0][1]?.body)).messages[0].content).toEqual([
+      { type: 'text', text: '私密要求' }, { type: 'image_url', image_url: { url: image } },
+    ]);
   });
 
   it('保留用户代理规则，报告下载端错误码', async () => {
     useImageGen.getState().setChatImg({ baseUrl: 'https://api.example/v1', apiKey: 'test', corsProxy: 'https://proxy.example' });
     request.mockResolvedValueOnce(Response.json({ choices: [{ message: { images: [{ url: 'https://img.example/file' }] } }] }))
-      .mockResolvedValueOnce(new Response('', { status: 403 }));
+      .mockResolvedValueOnce(Response.json({ message: '回显请求 https://img.example/abc' }, { status: 403 }));
     await expect(generateImage('chatimg', { prompt: '花' })).rejects.toThrow('403');
+    expect(generationLog.snapshot()).toMatchObject([{ status: 403, reply: '', media: true }]);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/回显|example/);
     expect(request.mock.calls.map(([url]) => url)).toEqual([
       'https://proxy.example/api.example/v1/chat/completions', 'https://proxy.example/img.example/file',
     ]);
+  });
+
+  it('下载成功但图片为空时只在核对记录中标明失败，不改上层返回', async () => {
+    useImageGen.getState().setOpenai({ baseUrl: 'https://api.example/v1', apiKey: 'private' });
+    request.mockResolvedValueOnce(Response.json({ data: [{ url: 'https://img.example/file' }] }))
+      .mockResolvedValueOnce(new Response('', { headers: { 'Content-Type': 'image/png' } }));
+    await expect(generateImage('openai', { prompt: '蓝天' })).resolves.toBe('data:image/png;base64,');
+    expect(generationLog.snapshot()).toMatchObject([{ stage: '校验', problem: '返回的图像数据为空。', media: true }]);
   });
 
   it('NAI 使用显式代理时保留 X-Upstream，拒绝时不自动重试', async () => {
@@ -88,6 +114,16 @@ describe('生图请求', () => {
     expect(post?.body).toBe(JSON.stringify({ image: 'YWJj' }));
     expect(download).toBe('https://img.example/depth');
     expect(get?.headers).toBeUndefined();
+    expect(generationLog.snapshot()).toMatchObject([{ label: '深度图 · 结果下载', media: true, status: 404 }]);
+  });
+
+  it('深度端点回显原图时保留原结果并在本地核对中标注', async () => {
+    useImageGen.setState({ depthProvider: 'gateway', depthUrl: 'https://private.example/depth', depthKey: 'private' });
+    const image = 'data:image/png;base64,YWJj';
+    request.mockResolvedValueOnce(Response.json({ depth: image, model: 'private' }));
+    await expect(getDepthMap(image)).resolves.toBe(image);
+    expect(generationLog.snapshot()).toMatchObject([{ media: true, reply: '', review: expect.arrayContaining([expect.stringContaining('原图完全相同')]) }]);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/YWJj|private/);
   });
 
   it('ComfyUI 提交、轮询和取图统一直连', async () => {
@@ -97,6 +133,7 @@ describe('生图请求', () => {
       .mockResolvedValueOnce(Response.json({ job: { outputs: { node: { images: [{ filename: 'a b.png' }] } } } }))
       .mockResolvedValueOnce(new Response('abc', { headers: { 'Content-Type': 'image/png' } }));
     await expect(generateImage('comfy', { prompt: '花' })).resolves.toBe('data:image/png;base64,YWJj');
+    expect(generationLog.snapshot()).toHaveLength(1);
     expect(request.mock.calls.map(([url]) => url)).toEqual([
       base + '/prompt', base + '/history/job', base + '/view?filename=a+b.png',
     ]);
@@ -121,8 +158,21 @@ describe('朗读请求', () => {
     useTts.setState({ engine: 'cloud', cloudProvider: 'edge' });
     request.mockResolvedValue(new Response('audio'));
     await speakLine('你好');
+    expect(generationLog.snapshot()).toMatchObject([{ label: '语音合成', media: true, problem: '', reply: '' }]);
     expect(request.mock.calls[0][0]).toBe('https://gw.example/api/gw/tts/speech');
     expect(decode).toHaveBeenCalledOnce();
+  });
+
+  it('多段语音合并为一条，按实际播放结束计数，异常不保存接口回显', async () => {
+    useTts.setState({ engine: 'cloud', cloudProvider: 'edge', dialogueSplit: false });
+    request.mockResolvedValueOnce(new Response('audio'))
+      .mockResolvedValueOnce(Response.json({ error: '秘密台词 https://private.example/file' }, { status: 401 }))
+      .mockResolvedValueOnce(new Response('audio'));
+    await speakText('秘密台词'.repeat(100));
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(generationLog.snapshot()).toMatchObject([{ label: '语音合成', media: true, status: 401, reply: '' }]);
+    expect(generationLog.snapshot()[0].review?.join('')).toMatch(/共 3 段.*播放结束事件 2 段.*解码成功 2 段/);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/秘密台词|private|audio/);
   });
 
   it('本地 OpenAI 直连，停止后取消请求且不播放晚到的响应', async () => {
@@ -136,6 +186,7 @@ describe('朗读请求', () => {
     expect(init?.signal?.aborted).toBe(true);
     expect(isTtsSpeaking()).toBe(false);
     expect(decode).not.toHaveBeenCalled();
+    expect(generationLog.snapshot()).toEqual([]);
   });
 
   it('GPT-SoVITS 切权重后从本地服务获取 WAV', async () => {
@@ -145,6 +196,8 @@ describe('朗读请求', () => {
     });
     request.mockResolvedValueOnce(new Response('ok')).mockResolvedValueOnce(new Response('audio'));
     await speakLine('你好', 'v');
+    expect(generationLog.snapshot()).toMatchObject([{ model: 'GPT-SoVITS', problem: '', reply: '' }]);
+    expect(JSON.stringify(generationLog.snapshot())).not.toMatch(/你好|ckpt|wav|127\.0\.0/);
     expect(request.mock.calls[0][0]).toBe('http://127.0.0.1:9880/set_gpt_weights?weights_path=a.ckpt');
     expect(new URL(request.mock.calls[1][0]).searchParams.get('text')).toBe('你好');
     expect(decode).toHaveBeenCalledOnce();

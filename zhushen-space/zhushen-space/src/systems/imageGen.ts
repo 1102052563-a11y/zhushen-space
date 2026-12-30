@@ -1,4 +1,4 @@
-import { reportGenerationFailure } from './generationDiagnostics';
+import { receivedGeneration, reportGenerationFailure } from './generationDiagnostics';
 import { useImageGen, imageProxyValue, type ImgService, type NaiConfig, type OpenAIImgConfig, type ComfyConfig } from '../store/imageGenStore';
 import { isDesktop } from '../platform';
 import { modelFetch } from '../platform/network';
@@ -16,7 +16,7 @@ import { chatCompletionsUrl } from './apiUrl';
    见 生图功能-集成指导.md
 ════════════════════════════════════════════ */
 
-interface ImageEvidence { status?: number; reply?: string }
+interface ImageEvidence { status?: number }
 export interface GenOpts {
   /** 本次请求私有的错误上下文，不随提示词发送。 */
   evidence?: ImageEvidence;
@@ -93,7 +93,7 @@ function htmlBlockMsg(label: string, status: number, cf: boolean): string {
 async function httpFailMsg(res: Response, label: string, evidence?: ImageEvidence): Promise<string> {
   let body = '';
   try { body = (await res.text()).trim(); } catch { /* ignore */ }
-  if (evidence) { evidence.status = res.status; evidence.reply = body; }
+  if (evidence) evidence.status = res.status;
   const { html, cf } = bodyIsHtml(body);
   if (html || cf) return htmlBlockMsg(label, res.status, cf);
   return `${label} (${res.status}): ${body.slice(0, 160)}`;
@@ -103,7 +103,7 @@ async function httpFailMsg(res: Response, label: string, evidence?: ImageEvidenc
    不再让 res.json() 甩出 "Unexpected token '<', \"<!doctype\"... is not valid JSON"。 */
 async function readImgJson(res: Response, label: string, evidence?: ImageEvidence): Promise<any> {
   const body = (await res.text()).trim();
-  if (evidence) { evidence.status = res.status; evidence.reply = body; }
+  if (evidence) evidence.status = res.status;
   const { html, cf } = bodyIsHtml(body);
   if (html || cf) throw new Error(htmlBlockMsg(label, res.status, cf));
   try { return JSON.parse(body); }
@@ -260,7 +260,6 @@ async function genNai(cfg: NaiConfig, o: GenOpts): Promise<string> {
   const positive = [cfg.artistTags, o.prompt].map((x) => (x || '').trim()).filter(Boolean).join(', ');
   // 负面不叠加：有传入用途负面(肖像/装备)就用它，否则回退 NAI 全局负面
   const negative = ((o.negative && o.negative.trim()) ? o.negative : (cfg.negativePrompt || '')).trim();
-  console.log(`[NAI] 最终正向(含画师串):\n${positive}\n[NAI] 最终负向:\n${negative || '（空）'}`);
   const [w, h] = (o.size || `${cfg.width}x${cfg.height}`).split(/[x×*]/).map((n) => parseInt(n) || 1024);
   const model = cfg.model.trim() || 'nai-diffusion-4-5-full';
   const v5 = /^nai-diffusion-5(?:-|$)/i.test(model);
@@ -641,27 +640,64 @@ function mergeStopSignal(sig?: AbortSignal) {
   };
 }
 
+// 只读一小段文件头，不二次加载、解码整图或记录原始内容。输出尺寸只取自 PNG 的 IHDR。
+function reviewImageData(data: string): string {
+  const prefix = /^data:[^,]*;base64,/i.exec(data.slice(0, 160));
+  if (!prefix) return '未识别出 Base64 图像格式，需由显示端确认。';
+  const head = data.slice(prefix[0].length, prefix[0].length + 32);
+  try {
+    const raw = atob(head);
+    if (raw.startsWith('\x89PNG\r\n\x1a\n')) {
+      if (raw.length >= 24 && raw.slice(12, 16) === 'IHDR') {
+        const view = new DataView(Uint8Array.from(raw, c => c.charCodeAt(0)).buffer);
+        return 'PNG 文件头标明尺寸为 ' + view.getUint32(16) + ' × ' + view.getUint32(20) + ' 像素。';
+      }
+      return '识别到 PNG 文件头，未读到尺寸。';
+    }
+    if (raw.startsWith('\xff\xd8\xff')) return '识别到 JPEG 文件头。';
+    if (raw.startsWith('RIFF') && raw.slice(8, 12) === 'WEBP') return '识别到 WebP 文件头。';
+    if (/^GIF8[79]a/.test(raw)) return '识别到 GIF 文件头。';
+  } catch { /* 非标准编码由原显示流程处理。 */ }
+  return '未识别出常见图片文件头，需由显示端确认。';
+}
+
+export function recordImageResult(data: string, source: { label: string; model?: string; ms: number; mediaReview: string[] }) {
+  // 空载荷可以明确判定失败。其余不认识的文件类型仅提示，不改变调用方的保存、展示或回退行为。
+  if (!data || /^data:[^,]*,\s*$/i.test(data)) {
+    reportGenerationFailure({ ...source, error: '返回的图像数据为空。', stage: '校验' });
+    return;
+  }
+  receivedGeneration({ ...source, mediaReview: [...source.mediaReview, reviewImageData(data)] });
+}
+
 export async function generateImage(service: ImgService, o: GenOpts): Promise<string> {
   const request = mergeStopSignal(o.signal);
   const evidence: ImageEvidence = {};
   const start = Date.now();
-  // 全局「生成中」提示 + 控制台日志（便于确认实际使用的提示词/画风）
+  // 提示词只供当前生成提示使用，不写入历史。
   const done = useImageBusy.getState().start(o.label || '生成图片中…', (o.prompt || '').slice(0, 180), request.signal);
-  console.log(`[ImageGen] ${service} ${o.label || ''}\n提示词: ${o.prompt}`);
+  const inputs = (o.prompt?.trim() ? '已提供提示词' : '未提供提示词') + '，传入参考图 ' + (o.refImages?.length ?? 0) + ' 张。';
   const release = beginBackgroundGeneration();
   try {
     if (request.signal.aborted) throw new Error('图片请求超时/被取消');
     const image = await requestImage(service, { ...o, signal: request.signal, evidence });
     // 有的桌面请求在取消后仍会返回最后一包，解码图片时也可能已经切换进度。
     if (request.signal.aborted) throw new Error('图片请求超时/被取消');
+    recordImageResult(image, { label: '图片生成', model: service, ms: Date.now() - start, mediaReview: [inputs] });
     return image;
   } catch (error) {
     if (!request.signal.aborted) {
-      const state = useImageGen.getState();
-      const secrets = [state.nai?.apiToken, state.openai?.apiKey, state.gemini?.apiKey, state.custom?.apiKey, state.chatimg?.apiKey]
-        .filter((x): x is string => !!x).map(cleanToken);
-      reportGenerationFailure({ ...evidence, label: o.label || '图片生成', model: service, error,
-        ms: Date.now()-start, secrets, stage: evidence.status === 200 ? '响应' : '接口' });
+      // 服务异常可能回显提示词、参考图或签名链接。只保留状态和已知错误类别。
+      const status = evidence.status;
+      const msg = error instanceof Error ? error.message : '';
+      const config = !status && /请先|请填写|尺寸|参考图|工作流 JSON|质量选项/.test(msg);
+      const problem = status && status >= 400 ? 'HTTP ' + status
+        : config ? '请核对生图接口、尺寸、参考图和工作流设置。'
+        : /超时/.test(msg) ? '图片请求超时。'
+        : status ? '未能从响应中取得图片，请检查出图格式与下载权限。' : '图片接口请求失败。';
+      const model = ['nai', 'openai', 'gemini', 'custom', 'chatimg', 'comfy'].includes(service) ? service : undefined;
+      reportGenerationFailure({ label: '图片生成', model, status, error: problem, mediaReview: [inputs],
+        ms: Date.now() - start, stage: config ? '配置' : status && status < 400 ? '响应' : '接口' });
     }
     throw error;
   } finally {

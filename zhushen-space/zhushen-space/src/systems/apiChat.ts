@@ -1,6 +1,7 @@
 import { EmptyCompletionError, finishReason, trackFinish } from './completionStatus';
 import { generationLog, httpFailureMessage, receivedGeneration, reportGenerationFailure } from './generationDiagnostics';
-import { promptCatalog, modelRequestParameters, profileMessages, resolvePromptProfile, type PromptTask } from './modelPrompts';
+import { promptCatalog, modelRequestParameters, resolvePromptProfile, type PromptTask } from './modelPrompts';
+import { checkedMessages, reviewTask, type ReviewTask } from './modelPrompts/checked';
 import type { ApiConfig } from '../store/settingsStore';
 import { useSettings } from '../store/settingsStore';
 import { hasSameOriginPages, isDesktop } from '../platform';
@@ -199,6 +200,8 @@ export async function apiChatFallback(
   opts?: {
     firstByteTimeoutMs?: number; timeoutMs?: number; extra?: Record<string, unknown>; onDelta?: (accumulated: string) => void;
     promptTask?: PromptTask;
+    /** 独立核对键，保留 JSON 模式等特殊调用的原协议与采样参数。 */
+    reviewTask?: ReviewTask;
     extraForApi?: (api: ApiConfig) => Record<string, unknown>;
     /** 仅需要展示出处的调用开启。只返回成功接口的结构化引文，不从模型正文猜测。 */
     collectSources?: boolean;
@@ -222,10 +225,11 @@ export async function apiChatFallback(
   },
 ): Promise<{ content: string; api: ApiConfig; traceId?: number; finish?: string; sourceUrls?: string[]; sourceNotes?: SourceNote[] }> {
   const usable = (chain ?? []).filter((a) => a && a.baseUrl && a.apiKey);
+  const check = opts?.reviewTask ?? reviewTask(opts?.promptTask);
   const label = opts?.label || (opts?.promptTask && promptCatalog[opts.promptTask]?.title) || '模型生成';
   if (usable.length === 0) {
     const error = new Error('无可用 API 接口（请在功能 API 设置选择接口库接口，或填写单独配置）');
-    if (!opts?.signal?.aborted) reportGenerationFailure({label, error, stage:'配置'});
+    if (!opts?.signal?.aborted) reportGenerationFailure({label, error, stage:'配置', check});
     throw error;
   }
   let attempt = 0;
@@ -283,7 +287,7 @@ export async function apiChatFallback(
       checkCancelled();
       const api = usable[i];
       const profile = opts?.promptTask ? resolvePromptProfile(promptProfile, api.modelId) : 'off';
-      const adapted = profileMessages(opts?.promptTask, profile, opts?.preparedForApi?.(api) ?? procMessages);
+      const adapted = checkedMessages(opts?.promptTask, profile, opts?.preparedForApi?.(api) ?? procMessages, check);
       // 纠错可能另走一个接口，只传入模型适配后的副本，保留原始角色供它重新整理。
       opts?.onPrepared?.(adapted);
       const showInput = (messages: { role: string; content: string }[]) => {
@@ -312,7 +316,7 @@ export async function apiChatFallback(
           modelClock: !!opts?.firstByteTimeoutMs && !!requireContent &&
           opts.promptTask !== 'storySmall' && opts.promptTask !== 'storyLarge' };
         attempt++;
-        const detail = () => ({ label, model: api.modelId, status, attempt, ms: Date.now()-started, secrets: keys });
+        const detail = () => ({ label, check, model: api.modelId, status, attempt, ms: Date.now()-started, secrets: keys });
         const record = (error: unknown) => {
           if (call.signal.aborted) return;
           const empty = error instanceof EmptyCompletionError;
@@ -426,7 +430,7 @@ export async function apiChatFallback(
     }
     throw lastErr ?? new Error('全部接口调用失败');
   } catch (error) {
-    if (!call.signal.aborted && !failed.length) reportGenerationFailure({ label, error, stage: '接口' });
+    if (!call.signal.aborted && !failed.length) reportGenerationFailure({ label, error, stage: '接口', check });
     const failure = call.signal.aborted ? '已取消' : apiLogFailure(error);
     task?.finish(call.signal.aborted ? 'cancelled' : 'failed');
     apiDebugLog.finish(_logId, failure, false, failure);

@@ -26,6 +26,7 @@ export async function requestEvolutionCommands(stage: '主角' | '物品', chain
   let sent = [{ role: 'system', content: system }, { role: 'user', content: user + '\n' + contract }];
   const first = scope.watch(await apiChatFallback(chain, sent, {
     label, promptTask: json ? undefined : player ? 'playerEvolution' : 'itemEvolution',
+    reviewTask: player ? 'playerEvolution' : 'itemEvolution',
     requireContent: true, extra, timeoutMs: variableTiming.timeoutMs, firstByteTimeoutMs: variableTiming.firstByteTimeoutMs, signal: guard.signal,
     onPrepared: actual => { sent = [...actual]; }, ...(json ? { extraForApi: jsonMode } : {}),
   }).catch(error => emptyVariableResponse(error, chain)));
@@ -93,7 +94,7 @@ export async function requestTalentSupplement(chain: ApiConfig[], system: string
   try {
     const reply = scope.watch(await apiChatFallback(chain, [
       { role: 'system', content: system }, { role: 'user', content: user + '\n' + format + '\n' + review },
-    ], { label: '主角天赋补漏', singleAttempt: true, requireContent: true, extra: evolutionSampling(), signal,
+    ], { label: '主角天赋补漏', reviewTask: 'talentRepair', singleAttempt: true, requireContent: true, extra: evolutionSampling(), signal,
       firstByteTimeoutMs: variableTiming.firstByteTimeoutMs, timeoutMs: variableTiming.timeoutMs, ...(json ? { extraForApi: jsonMode } : {}) }));
     if (signal?.aborted) return;
     if (blockedOutput(reply.finish) || lengthLimit(reply.finish)) throw Error('未收到完整的天赋补漏结果');

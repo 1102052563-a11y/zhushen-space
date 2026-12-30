@@ -1,4 +1,4 @@
-import { validateGeneration } from './generationDiagnostics';
+import { reviewProduct, trackProduct, validateProduct } from './manufacturingReview';
 import { resolveForgeApiChain } from './forgeApi';
 import { usePlayer } from '../store/playerStore';
 import { apiChatFallback } from './apiChat';
@@ -157,7 +157,7 @@ export async function generateSkillUpgrade(o: SkillUpgradeOpts): Promise<SkillUp
     { role: 'system', content: getPrompt('SKILL_LEVELUP_PROMPT', SKILL_LEVELUP_PROMPT) },
     { role: 'user', content: userMsg },
   ], { promptTask: 'skillLevel', timeoutMs: 150000 });
-  return validateGeneration(response, content => {
+  return validateProduct(response, `${kind}${o.mode === 'golden' ? '黄金质变' : '普通升级'}未通过校验，本次未扣费。`, content => {
 
     // 解析 JSON object
     let s = String(content ?? '').replace(/```json/gi, '').replace(/```/g, '').trim();
@@ -184,6 +184,13 @@ export async function generateSkillUpgrade(o: SkillUpgradeOpts): Promise<SkillUp
     // 清理：天赋不该带技能专属机读字段
     if (o.isTalent) { delete apply.combat; delete apply.skillType; delete apply.cooldown; delete apply.cost; delete apply.target; delete apply.damage; delete apply.tags; }
 
+    trackProduct(apply, response.traceId);
+    const ladder = o.isTalent ? TALENT_RARITIES : SKILL_RARITIES;
+    reviewProduct(apply,
+      `${who ? '随从' : '主角'}${kind}·${o.mode === 'golden' ? '黄金质变' : '普通升级'}，按 ${o.points} 点生成，保留原名称。`,
+      o.mode === 'normal'
+        ? `等级 Lv.${parseLevelNum(entry.level)} → Lv.${o.newLevelNum}，${entry.rarity == null ? '补入默认品级' : '保留原品级'}，${breakthrough ? '跨过' : '未跨过'}十级分水岭。`
+        : `按目标品级生成${ladder.includes(o.newRarity) ? '，目标为 ' + o.newRarity : ''}。结算时再核对持有者和余额。`);
     return { apply, raw };
   });
 }
@@ -269,7 +276,7 @@ export async function generateSkillFusion(o: SkillFusionOpts): Promise<SkillFusi
     { role: 'system', content: sysPrompt },
     { role: 'user', content: userMsg },
   ], { promptTask: 'skillFusion', timeoutMs: 150000 });
-  return validateGeneration(response, content => {
+  return validateProduct(response, `熔铸结果未通过校验，未采纳新的${outLabel}。`, content => {
 
     // 解析 JSON object
     let s = String(content ?? '').replace(/```json/gi, '').replace(/```/g, '').trim();
@@ -292,6 +299,13 @@ export async function generateSkillFusion(o: SkillFusionOpts): Promise<SkillFusi
       if (!apply.level) apply.level = 'Lv.1';
     }
 
+    trackProduct(apply, response.traceId);
+    const skills = o.sources.filter(s => s.kind === 'skill').length;
+    const defaults = [!raw.rarity && '品级', o.outKind === 'skill' && !raw.level && '等级'].filter(Boolean);
+    reviewProduct(apply,
+      `${isPlayer ? '主角' : '其他角色'}熔铸，来源为 ${skills} 个技能和 ${o.sources.length - skills} 个天赋，产物为 1 个${outLabel}。`,
+      '不沿用模型提供的编号或添加时间。' + (defaults.length ? defaults.join('和') + '已采用默认值。' : '') +
+        (o.outKind === 'talent' ? '天赋已排除技能专有字段。' : ''));
     return { apply, outKind: o.outKind, raw };
   });
 }

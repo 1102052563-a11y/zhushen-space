@@ -16,9 +16,26 @@ function improve(old: string, proposed: string, lower: boolean, reworded: boolea
   let i = 0;
   return old.replace(number, (value, index) => {
     const next = values[i++];
+    // 效果正文里的施放代价也要保护，不能把更高的耗能或更长的冷却当成增强。
+    if (!lower && inlineCost.test(old.slice(0, index))) return value;
     if (!Number.isFinite(Number(next)) || /(?:第|Lv\.?|[-−])\s*$/i.test(old.slice(0, index))) return value;
     return (lower ? Number(next) < Number(value) : Number(next) > Number(value)) ? next : value;
   });
+}
+
+const inlineCost = /(?:消耗|耗费|花费|耗能|耗蓝|冷却(?:时间)?|代价)(?:为|约|[:：])?\s*$/;
+
+// 旧档可能只在效果末句写消耗。该句含有唯一的数字，前面的能力描述仍可按纯文字规则强化。
+function descriptiveEffect(before: string, proposed: string) {
+  const first = before.search(number);
+  if (first <= 0 || !inlineCost.test(before.slice(0, first))) return before;
+  const split = Math.max(before.lastIndexOf('。', first), before.lastIndexOf('；', first), before.lastIndexOf('\n', first)) + 1;
+  if (!split || before.match(number)?.length !== 1) return before;
+  const end = before.slice(split);
+  if (!proposed.endsWith(end)) return before;
+  const head = proposed.slice(0, -end.length);
+  if (!head.trim() || head.at(-1) !== before[split - 1]) return before;
+  return prose(before.slice(0, split), head) + end;
 }
 
 const mechanics = /破甲|穿甲|吸血|流血|眩晕|定身|击退|封印|沉默|中毒|灼烧|冰冻|护盾|追击|连击|召唤|免疫|反伤|复活|净化|驱散|暴击|闪避|叠层|冷却|消耗/g;
@@ -50,9 +67,12 @@ export function upgradeEffects(entry: Skill | Trait, raw: Record<string, unknown
       continue;
     }
     if (typeof before !== 'string' || !before.trim()) continue;
-    const changed = /\d/.test(before)
+    let changed = /\d/.test(before)
       ? improve(before, next, key === 'cost' || key === 'cooldown', key === 'effect' || key === 'damage')
       : key === 'effect' || (key === 'desc' && !old.effect) ? prose(before, next) : before;
+    if (changed === before && (key === 'effect' || (key === 'desc' && !old.effect))) {
+      changed = descriptiveEffect(before, next);
+    }
     if (changed !== before) patch[key] = changed;
   }
   if (breakthrough) {

@@ -1,5 +1,6 @@
 import { generationLog, httpFailureMessage, reportGenerationFailure } from './generationDiagnostics';
 import { modelRequestParameters, profileMessages, resolvePromptProfile, type PromptProfile } from './modelPrompts';
+import { checkedMessages } from './modelPrompts/checked';
 import type { ModelTask } from '../platform/modelTasks';
 import type { ApiConfig, TextGenPreset } from '../store/settingsStore';
 import { fetchWithProxy, isKeyRotatableStatus, markKeyBad, markKeyGood, orderedKeys } from './apiChat';
@@ -99,7 +100,8 @@ function requestBody(ep: ApiConfig, options: RequestOptions) {
   const { outMessages, preset, useStream } = options;
   const profile = resolvePromptProfile(options.promptProfile, ep.modelId);
   const task = options.promptTask ?? 'narrative';
-  const profiled = profileMessages(task, profile, task === 'narrative' ? directScene(outMessages) : outMessages);
+  const profiled = task === 'settlement' ? checkedMessages(task, profile, outMessages)
+    : profileMessages(task, profile, task === 'narrative' ? directScene(outMessages) : outMessages);
   const messages = options.jointMvu && task === 'narrative' ? requireJointUpdate(profiled, options.jointMvuView) : profiled;
   const body: Record<string, unknown> = {
     model: ep.modelId,
