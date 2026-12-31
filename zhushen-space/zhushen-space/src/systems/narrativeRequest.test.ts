@@ -10,6 +10,8 @@ it('把控制权留在玩家手中，只在发给模型的最后一条输入后�
   const messages=[marker,old,{role:'system',content:'【MVU 随正文更新 · 当前回合】'},player];
   const direct=directScene(messages);
   expect(direct[1]).toBe(old);
+  expect(direct.at(-1)?.content).toContain('让印记显示编号和附近的去处');
+  expect(direct.at(-1)?.content).not.toContain('让别人的举动带出一件我可以介入的事');
   expect(direct.at(-1)?.content).toContain('第一步由我');
   expect(direct.at(-1)?.content).not.toContain('<UpdateVariable>');
   expect(player.content).not.toContain('旁白要求');
