@@ -126,10 +126,11 @@ function insertion(path: string, value: Row, note: (message: string) => void) {
   // 只接受与新增装备槽位完全相符的只读回显。是否允许穿戴仍由装备模块核对。
   const equipped = result.已装备 === true && (!Object.hasOwn(result, '数量') || result.数量 === 1) &&
     typeof result.槽位 === 'string' && typeof result.类型 === 'string' && slotAcceptsCategory(result.槽位, result.类型);
-  if (group === '装备' && (result.数量 === 1 || equipped)) {
+  const unequipped = result.已装备 === false && (result.槽位 === '' || !Object.hasOwn(result, '槽位'));
+  if (group === '装备' && (result.数量 === 1 || equipped || unequipped)) {
     const row = { ...result };
     if (row.数量 === 1) delete row.数量;
-    if (equipped) {
+    if (equipped || unequipped) {
       delete row.已装备;
       note('新增装备按槽位校验穿戴，忽略重复的已装备标记');
     }
@@ -164,15 +165,23 @@ function itemText(data: Row, path: string, value: string, paths: Map<string, num
 }
 
 function fillableText(data: Row, path: string, value: string, paths: Map<string, number>, story: string) {
-  const npc = /^\/在场NPC\/(C\d{1,12})\/([^/]+)$/.exec(path);
+  const npc = /^\/在场NPC\/(C\d{1,12})\/([^/]+|附加信息\/种族)$/.exec(path);
   if (npc) {
     const [, id, key] = npc;
-    // 生图标签是普通回合可写文本，不扩展独立补档权限。
-    if (key !== '生图标签' && !npcProfileFillFields.includes(key)) return false;
     if (paths.has('/在场NPC') || paths.has('/在场NPC/' + id) || !object(data.在场NPC) ||
         !Object.hasOwn(data.在场NPC, id)) return false;
     const row = data.在场NPC[id];
-    if (!object(row) || !unlockedText(row, key, value, row._锁定)) return false;
+    if (!object(row)) return false;
+    // 精简视图省略空种族，但完整快照已预留此键。位置、势力和自定义信息不在此处推断。
+    if (key === '附加信息/种族') {
+      const locks = row._锁定;
+      return row.在场 === true && object(row.附加信息) && !paths.has('/在场NPC/' + id + '/附加信息') &&
+        Array.isArray(locks) && !locks.includes('附加信息') && !locks.includes(key) &&
+        unlockedText(row.附加信息, '种族', value, locks);
+    }
+    // 生图标签是普通回合可写文本，不扩展独立补档权限。
+    if (key !== '生图标签' && !npcProfileFillFields.includes(key)) return false;
+    if (!unlockedText(row, key, value, row._锁定)) return false;
     if (row.在场 === true) return true;
     // 上回合已离场，本轮正文又见面。只纠正公开的空文本栏，不能据此自动返场。
     // 独立更新仍须逐条通过发送视图权限检查。单纯提及、远程通信和回忆不能触发。

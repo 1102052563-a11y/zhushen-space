@@ -216,6 +216,8 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
     paths.includes('/世界/地点') && ops.some((op, i) => paths[i] === '/世界/时间' && /[·・]/.test(String(field(op, 'value')))) ||
     /(?:进入|传送|前往|开启|开始).{0,50}世界/.test(input) ||
     /世界(?:锚定|传送)|已(?:经)?(?:进入|抵达|到达).{0,30}世界|任务区域[：:]/.test(story)));
+  // 入场经历可为缺世界名前缀的当地地址作证，隔离其他错误时不可拆出后单独写入。
+  const entryTime = entry && field(ops[paths.indexOf('/世界/时间')], 'value');
   const trade = paths.some(p => p.startsWith('/交易事件/'));
   const inventory = paths.some(p => /^\/(?:物品|装备)\//.test(p));
   const castStock = paths.some(p => /^\/(?:NPC|人物档案库|宠物)\/[^/]+\/(?:物品|物品栏|装备|背包|新增物品)(?:\/|$)/.test(p));
@@ -278,6 +280,7 @@ export function partition(ops: unknown[], snapshot: Snapshot, input: string, sto
     // 保留交易事件索引和交接双方。消耗与效果、兑换与成长、任务与实际发奖也不拆账。
     if (malformed) id = 110;
     else if (entry && ([500, 510, 520, 540].includes(id) || (id === 300 && !loot) ||
+      (entryTime && /^\/(?:主角\/)?经历\/-$/.test(p) && field(field(row, 'value'), '时间') === entryTime) ||
       (id === 400 && /^\/NPC\/[^/]+$/.test(p)) ||
       (transfer && (id === 400 || id === 410)) || (reward && [210, 220, 230, 310, 320, 330].includes(id)))) id = 540;
     else if (!(equipOnly && id === 330 && /^\/副职业\/(?:医术|鉴定|侦查|侦察)\/配方\/[^/]+\/基础增量$/.test(p)) &&

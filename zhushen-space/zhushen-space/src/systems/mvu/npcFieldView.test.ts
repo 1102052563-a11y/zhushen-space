@@ -81,6 +81,36 @@ it.each([false, true])('宽松模式补齐精简视图中省略的档案栏，�
   expect(ops).toEqual(raw);
 });
 
+it.each(['', '人类'])('独立更新重复插入种族（原值「%s」）时同组状态和记忆一起生效', species => {
+  useNpc.getState().upsertNpc('C1', { extra: { 种族: species, 自定义: '保留' } });
+  const messages = insertMvuPrompt([{ role: 'system', content: '剧情' }, { role: 'user', content: input }], input, true);
+  const source = splitMvuRequest(messages, input, [useSettings.getState().api]).mvuOriginal!;
+  const ops = [replace('/NPC/C1/状态', '守门'), insert('/NPC/C1/附加信息/种族', '人类'),
+    insert('/NPC/C1/记忆/-', { 内容: '看过新凭证' })];
+  const update = '<UpdateVariable><Analysis>Guard.</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
+  const plan = prepareMvuSettlement('白榆站在门口，接过凭证。', { ...source, update }, input, [], { separate: true, relaxed: true });
+  expect(plan.plan.pending).toBeUndefined();
+  expect(plan.issues ?? []).toEqual([]);
+  plan.apply!();
+  expect(useNpc.getState().npcs.C1).toMatchObject({ status: '守门', extra: { 种族: '人类', 自定义: '保留' } });
+  expect(useCharacters.getState().characters.C1.memory?.shortTerm).toMatchObject([{ content: '看过新凭证' }]);
+});
+
+it('种族补录不覆盖冲突值、锁、离场人物或同批操作，严格模式保留原协议', () => {
+  const data = buildMvuSnapshot(input).data;
+  const entry = insert('/在场NPC/C1/附加信息/种族', '人类');
+  expect(() => applyMvuPatch([entry], data)).toThrow(/insert/);
+  for (const other of [entry, replace(entry.path, '人类'), replace('/在场NPC/C1/附加信息', {})]) {
+    expect(withRelaxedMvu(true, () => repairPatch([entry, other], data).patch)).toEqual([entry, other]);
+  }
+  for (const change of [{ 附加信息: { 种族: '精灵' } }, { _锁定: ['附加信息'] }, { _锁定: ['附加信息/种族'] },
+    { _锁定: null }, { 在场: false }]) {
+    const copy = structuredClone(data);
+    Object.assign(actor(copy), change);
+    expect(() => applyMvuPatch([entry], copy, undefined, [], { relaxed: true })).toThrow(/insert/);
+  }
+});
+
 it('只转换在场、未锁、空白或同值的档案文本，保留原序号且不改写输入', () => {
   useNpc.getState().upsertNpc('C1', { gender: '男', appearanceDetail: '  ' });
   const data = buildMvuSnapshot(input).data;

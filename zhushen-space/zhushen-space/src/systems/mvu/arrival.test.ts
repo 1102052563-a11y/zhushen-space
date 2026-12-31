@@ -107,6 +107,43 @@ it('地名缺少本轮主线时刻佐证、区域冲突、旧地点或传送失�
   expect(usePlayer.getState().profile.location).toBe(localPlace);
 });
 
+const entryTime = '饥饿游戏前传·第1日 08:30';
+const entryPlace = '施惠国·都城旧动物园·猴笼区外围石砖通道';
+const entryDeed = { 时间: entryTime, 地点: '施惠国·都城旧动物园猴笼区', 描述: '【重要】被乐园传送进《饥饿游戏前传》世界，以清洁工身份入场。' };
+const zoo = (deed = entryDeed, start = '第1日 08:30') => [
+  { op: 'replace', path: '/世界/时间', value: entryTime },
+  { op: 'replace', path: '/世界/地点', value: entryPlace },
+  { op: 'insert', path: '/经历/-', value: deed },
+  { op: 'insert', path: '/任务/旧动物园的七十二小时', value: { 类型: '主线', 描述: '取得通行许可',
+    开始时间: start, 截止时间: '72小时', 分环: [{ 目标: '取得通行许可' }] } },
+];
+
+it.each([true, false])('世界时间只标日期时，同刻的入场经历和主线可佐证当地地址，宽松=%s', relaxed => {
+  const result = prepareMvuSettlement('传送成功。任务区域：施惠国·都城旧动物园。', { update: code(zoo()) },
+    '进入饥饿游戏前传', [], { relaxed, lenient: relaxed });
+  expect(result.issues ?? []).toEqual([]);
+  expect(result.repairs?.join()).toContain('补全入场地点的世界名');
+  runStateTransaction('抵达动物园', () => new TurnSettlement(2).apply('传送成功。', 'narrative', { mvu: result }));
+  expect(useMisc.getState()).toMatchObject({ worldName: '饥饿游戏前传', worldTime: entryTime,
+    tasks: [{ worldName: '饥饿游戏前传', name: '旧动物园的七十二小时' }] });
+  expect(usePlayer.getState().profile.location).toBe('饥饿游戏前传·' + entryPlace);
+});
+
+it('缺少同刻入场依据、世界或地址冲突时不补地点，分组隔离也不单写入场经历', () => {
+  const check = (list: object[], prose = '传送成功。') =>
+    prepareMvuSettlement(prose, { update: code(list) }, '进入饥饿游戏前传');
+  for (const list of [zoo().filter(op => op.path !== '/经历/-'), zoo(entryDeed, '第2日 08:30'),
+    zoo({ ...entryDeed, 时间: '饥饿游戏前传·第2日 08:30' }), zoo({ ...entryDeed, 地点: '施惠国·海港' }),
+    zoo({ ...entryDeed, 描述: '未进入《饥饿游戏前传》世界。' }),
+    zoo({ ...entryDeed, 描述: '被传送进《异界》世界。' })]) {
+    expect(check(list).issues?.some(i => i.code === 'MVU-540')).toBe(true);
+  }
+  const conflict = check(zoo(), '任务区域：异界·西站');
+  expect(conflict.issues).toMatchObject([{ code: 'MVU-540', indices: [0, 1, 2, 3] }]);
+  expect(conflict.apply).toBeUndefined();
+  expect(check(zoo(), '传送失败。').apply).toBeUndefined();
+});
+
 it.each(['', '轮回乐园'])('从「%s」直接入场的旧失败楼层可本地预览，主线和土著归属同一世界', worldName => {
   useMisc.setState({ worldName });
   const wallet = useItems.getState().currency;

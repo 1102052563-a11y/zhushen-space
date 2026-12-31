@@ -39,6 +39,63 @@ beforeEach(() => {
 });
 afterEach(() => restore.forEach(fn => fn()));
 
+describe('全部分环均可选的支线', () => {
+  const task: MiscTask = { ...main, id: 'T_2', kind: '支线', mvuChain: false, name: '信物与换防记录',
+    desc: '两条线索独立结算', rings: [
+      { idx: 1, optional: true, status: 'active', goal: '收集三份信物', summary: '掌握了线索' },
+      { idx: 2, optional: true, status: 'planned', goal: '记录换岗并交给联络人' },
+      { idx: 3, optional: true, status: 'planned', goal: '找到联络点' },
+    ] };
+  const progress = '已亲见换岗，尚未交予联络人，三份信物未得';
+  const select = { 进度: progress, '分环/1/状态': 'active' };
+  function submit(fields: Record<string, unknown>, relaxed = true) {
+    const ops = [{ op: 'replace', path: '/任务/T_1/进度', value: '已经取得通行证' },
+      ...Object.entries(fields).map(([key, value]) => ({ op: 'replace', path: '/任务/T_2/' + key, value }))];
+    const update = '<UpdateVariable><Analysis>Tasks</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
+    return prepareMvuSettlement('你记录了换防时间。', { update }, '观察换岗', [], { separate: true, relaxed });
+  }
+  it('支线切换当前线索时保留主线进度、旧摘要和未完成状态，重复提交不会推进', () => {
+    useMisc.setState({ tasks: [main, task] });
+    const result = submit(select);
+    expect(result.issues).toBeUndefined();
+    expect(result.plan.pending).toBeUndefined();
+    expect(useMisc.getState().tasks).toEqual([main, task]);
+    result.apply!();
+    expect(useMisc.getState().tasks).toMatchObject([{ progress: '已经取得通行证', currentRing: 1 },
+      { currentRing: 2, progress, desc: task.desc, rings: [
+        { status: 'planned', summary: '掌握了线索' }, { status: 'active' }, { status: 'planned' }] }]);
+    const saved = structuredClone(useMisc.getState().tasks);
+    submit(select).apply!();
+    expect(useMisc.getState().tasks).toEqual(saved);
+    expect(useMisc.getState().archivedTasks).toEqual([]);
+  });
+  it('明确验收本环时仍走原交接流程', () => {
+    useMisc.setState({ tasks: [main, task] });
+    const result = submit({ ...select, 进度: '已收齐信物，开始记录换岗', 完成本环: true });
+    result.apply!();
+    expect(useMisc.getState().tasks[1].rings?.map(r => r.status)).toEqual(['done', 'active', 'planned']);
+  });
+  it('没有进度、越权改目标、跨必选环、重开已完环、同时激活多环和严格校验仍受保护', () => {
+    const invalid: [MiscTask, Record<string, unknown>, boolean][] = [
+      [task, { '分环/1/状态': 'active' }, true],
+      [task, { ...select, '分环/1/目标': '换目标' }, true],
+      [task, { ...select, '分环/2/状态': 'active' }, true],
+      [task, select, false],
+      [{ ...task, locked: true }, select, true],
+      [{ ...task, prof: true }, select, true],
+      [{ ...task, kind: '主线' }, select, true],
+      [{ ...task, rings: task.rings!.map(r => ({ ...r, optional: r.idx !== 1 })) }, select, true],
+      [{ ...task, rings: task.rings!.map(r => r.idx === 2 ? { ...r, status: 'done' } : r) }, select, true],
+    ];
+    for (const [before, fields, relaxed] of invalid) {
+      useMisc.setState({ tasks: [main, before] });
+      const result = submit(fields, relaxed);
+      expect(result.issues?.[0]?.code).toBe('MVU-500');
+      expect(useMisc.getState().tasks).toEqual([main, before]);
+    }
+  });
+});
+
 describe.each(['严格', '宽松', '原生'])('%s模式接取', mode => {
   it('仅进度漏写验收时，实名公告与下一环原定目标相符才补写', () => {
     const receipt = '**主线《退潮》第1环已完成**：潜水员从水底找到旧闸。**第2环已开启**：修复旧闸。';

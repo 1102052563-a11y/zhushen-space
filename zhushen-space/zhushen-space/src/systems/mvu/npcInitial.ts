@@ -62,7 +62,10 @@ export function validateInitialNpcs(before: Row, after: Row, visible = before) {
   function inspect(id: string, row: Row, prior?: Row) {
     const old = prior ?? {}, locked = locks(old);
     const keys = prior ? profile : ['姓名', '身份', '类别', ...(row.类别 === '随从' ? ['主人'] : []), ...profile];
-    const fields = Number.isInteger(row.年龄) ? { ...row, 年龄: String(row.年龄) } : row;
+    const fields = { ...row };
+    if (Number.isInteger(row.年龄)) fields.年龄 = String(row.年龄);
+    // 审核和原生建档均以身份初始化职业。只对新档缺键采用该默认值，不替换显式空值或旧档。
+    if (!prior && !Object.hasOwn(row, '职业')) fields.职业 = row.身份;
     const missing = missingOpeningFields(fields, keys, [...locked]);
     if (!prior && !Number.isInteger(row.好感度)) missing.push('好感度');
     if (!locked.has('附加信息')) for (const key of extra) {

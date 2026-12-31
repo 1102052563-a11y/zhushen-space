@@ -1,9 +1,11 @@
 import { load } from 'js-yaml';
 import { expect, it } from 'vitest';
 import { lkNpcField, useLocks } from '../../store/lockStore';
+import { useCharacters } from '../../store/characterStore';
 import { useNpc } from '../../store/npcStore';
 import { buildCast, planCast } from './cast';
 import { detailSamples } from './loadoutDetails';
+import { applyNativeCast } from './nativeCast';
 import { nativePatch, readNativePatch } from './nativePatch';
 import { initialNpcRule, validateInitialNpcs } from './npcInitial';
 import { applyMvuPatch, buildMvuPrompt, parseMvuReply } from './protocol';
@@ -47,6 +49,34 @@ it('开局新人物不分级，检查人物基本字段、嵌套字段和子表�
   expect(() => validateInitialNpcs(before, { 新增NPC: [invalid] }))
     .toThrow(/陆衡.*当前动机.*生图标签.*附加信息\/位置.*基础属性\/智力.*技能.*冷却.*天赋.*等级.*效果/);
   expect(() => validateInitialNpcs(before, { 在场NPC: { C1: { ...novice, 类别: '随从' } } })).toThrow(/C1.*主人/);
+});
+
+it.each([false, true])('首轮新人仅省略职业时，按实际建档规则沿用身份，原生 %s', native => {
+  const saved = useNpc.getState(), characters = useCharacters.getState();
+  try {
+    const { 职业: _job, 在场: _present, ...rest } = novice;
+    const card = { ...rest, 姓名: '吴凯', 身份: '契约者', 类别: '契约者', 阶位: '一阶·Lv.2|契约者' };
+    const base = buildCast('').data;
+    const ops = [{ op: 'insert', path: '/NPC/吴凯', value: card }];
+    const after = native ? nativePatch(base, ops).after : applyMvuPatch(ops, base);
+    validateInitialNpcs(base, after);
+    if (native) applyNativeCast(base, after);
+    else planCast(base, after)();
+    expect(Object.values(useNpc.getState().npcs).find(n => n.name === card.姓名)?.profession).toBe(card.身份);
+    expect(card).not.toHaveProperty('职业');
+  } finally {
+    useNpc.setState(saved, true);
+    useCharacters.setState(characters, true);
+  }
+});
+
+it('首轮职业回退不替换显式空白、占位、无效身份或已有随行者档案', () => {
+  const { 职业: _job, ...card } = novice;
+  for (const change of [{ 职业: ' ' }, { 职业: '待定' }, { 身份: '未知' }]) {
+    expect(() => validateInitialNpcs(before, { 新增NPC: [{ ...card, ...change }] })).toThrow(/职业/);
+  }
+  const base = { 在场NPC: { C1: { ...card, _羁绊: true } } };
+  expect(() => validateInitialNpcs(base, base)).toThrow(/职业/);
 });
 
 it('天赋完整保留九项，只有属性加成和备注允许填无', () => {

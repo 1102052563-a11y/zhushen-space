@@ -212,6 +212,23 @@ function update(t: MiscTask, value: unknown, narrative: string, repairs?: string
     repairs?.push(t.id + ' 已按本轮连续交接及验收结果补记完成本环');
   }
   const relaxed = isRelaxedMvu();
+  // 全部目标独立可选的支线可以转去跟进另一条线索。只认同轮进度伴随的单一激活，
+  // 不验收旧环，也不允许借此改写目标、奖励、摘要或已结束的环。
+  if (relaxed && progress.trim() && !isMainQuest(t) && !t.prof && !t.locked && row.类型 === old.类型 &&
+      row.状态 === old.状态 && row.完成本环 === false && !row.本环总结 && !row.本环评级 &&
+      Array.isArray(row.后续达成) && !row.后续达成.length && current?.status === 'active' &&
+      rings.length > 1 && rings.every(r => r.optional && (r === current || r.status !== 'active'))) {
+    const proposed = rows(row.分环, rings.length).map((r, i) => record(r, Object.keys(old.分环[i])));
+    const selected = proposed.findIndex((r, i) => rings[i].status === 'planned' && r.状态 === 'active');
+    if (selected >= 0) {
+      proposed[selected] = { ...proposed[selected], 状态: 'planned' };
+      row.分环 = proposed;
+      meta.rings = rings.map((r, i) => i === selected ? { ...r, status: 'active' } :
+        r === current ? { ...r, status: 'planned' } : r);
+      meta.currentRing = rings[selected].idx;
+      repairs?.push(t.id + ' 已切换到第' + meta.currentRing + '条可选目标，原目标保留未完成');
+    }
+  }
   if (current && row.完成本环 === true && (relaxed || row.下一环 != null)) {
     const index = rings.indexOf(current);
     const proposed = rows(row.分环, rings.length + 1).slice();

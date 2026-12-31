@@ -18,6 +18,20 @@ const field = (v: unknown, k: string) => {
   return typeof text === 'string' ? text.trim() : '';
 };
 
+// 日期时钟不含地名时，仅认本轮同刻、点名进入该世界的经历。允许地点少写末级街道和分隔点。
+function confirmsArrival(deeds: unknown, worldName: string, worldTime: string, place: string) {
+  if (!Array.isArray(deeds) || deeds.length !== 1) return false;
+  const [deed] = deeds;
+  const arrival = /(?:传送(?:进入?|至|到)|进入|抵达)了?《([^》]+)》/;
+  const travel = field(deed, '描述').split(/[。！？；，]/).find(line => arrival.test(line));
+  if (field(deed, '时间') !== worldTime || !travel || arrival.exec(travel)?.[1] !== worldName ||
+      /失败|中断|尚未|未能|未被|未进入|未抵达|未传送|即将|没有/.test(travel)) return false;
+  const [district, ...site] = place.split(/[·・]/);
+  const [area, ...address] = field(deed, '地点').split(/[·・]/);
+  const local = address.join('');
+  return district === area && local.length >= 2 && site.join('').startsWith(local);
+}
+
 // 仅由 MVU 中的世界名称或同时更新的时间、地点和任务识别入场。
 // 正文不用固定公告，只核对与入场直接冲突的提示，避免把预告或失败的传送当作换世界。
 export function planArrival(next: Data, input: string, narrative: string, repairs: string[], patch?: VerifiedPatch) {
@@ -42,13 +56,18 @@ export function planArrival(next: Data, input: string, narrative: string, repair
   const checkPlace = !explicit || (relaxed && /[·・]/.test(place) && replaced('/世界/地点'));
   const qualified = place.replace('・', '·').startsWith(worldName + '·');
   // 时间写「世界·港城郊外车站 19:03」，地点可能从「港城郊外·西站」写起。
-  // 只认本轮提交的地点、时钟以及相同的主线起点，不从故事或上一轮的地址猜世界。
+  // 主线起点必须与本轮时钟相同。仅有当地日期时，还须有同刻入场经历佐证地点。
   const district = place.split(/[·・]/, 1)[0].trim();
+  const localTime = worldTime.slice(worldName.length + 1).trimStart();
   const localPlace = !qualified && fromTime === worldName && replaced('/世界/地点') && replaced('/世界/时间') &&
     district.length >= 2 && !hub(district) && !/^(?:第?\d|第[一二三四五六七八九十]+[天日])/.test(district) &&
-    worldTime.slice(worldName.length + 1).trimStart().startsWith(district) &&
-    Array.isArray(next.新增任务) && next.新增任务.some(task =>
-      field(task, '类型') === '主线' && field(task, '开始时间') === worldTime);
+    Array.isArray(next.新增任务) && next.新增任务.some(task => {
+      if (field(task, '类型') !== '主线') return false;
+      const start = field(task, '开始时间');
+      return (start === worldTime && localTime.startsWith(district)) ||
+        ((start === worldTime || start === localTime) && /^第[\d一二三四五六七八九十百零〇]+[日天]\s*\d{1,2}:\d{2}(?::\d{2})?$/.test(localTime) &&
+          confirmsArrival(next.新增经历, worldName, worldTime, place));
+    });
   if ((checkPlace && !qualified && !localPlace) ||
       (region && !sameWorld(region, worldName) && !(localPlace && region === district)) ||
       (explicit && fromTime && !sameWorld(fromTime, worldName)))

@@ -599,7 +599,17 @@ export function applyMvuPatch(raw: unknown, data: Data,
     for (const [i, op] of validated.data.entries()) {
       if (op.op !== 'remove') continue;
       const cast = /^\/(在场NPC|宠物)\/([CG]\d{1,12})\/背包\/(I_\2_\d+)$/.exec(op.path);
-      if (cast) {
+      const gear = /^\/装备\/(I_B1_\d+)$/.exec(op.path);
+      if (gear) {
+        // 特殊物品（如宝箱）也会列入装备表。只核销原编号，绝不删除整行的只读资料。
+        const item = isObject(data.装备) && data.装备[gear[1]];
+        const label = patchLabel(indices?.[i] ?? i, op);
+        check(isObject(item) && item._编号 === gear[1] && typeof item.数量 === 'number' &&
+          Number.isSafeInteger(item.数量) && item.数量 > 0, label + '，请核对装备原编号和库存');
+        check(!item.已装备 && !item.已锁定 && !item._已收纳 && !item.锁定字段,
+          label + '，已装备、锁定或收纳的物品不能整件移除');
+        resolvedNotes.push('第' + ((indices?.[i] ?? i) + 1) + '条：装备表物品用尽，按原编号将数量归零');
+      } else if (cast) {
         const [, group, id, itemId] = cast;
         const roster = data[group];
         const actor = isObject(roster) ? roster[id] : undefined;
@@ -621,9 +631,9 @@ export function applyMvuPatch(raw: unknown, data: Data,
       }
       const paths = op.op === 'move' ? [op.from, op.to] : [op.path];
       check(!paths.some(path => {
-        const parent = /^\/(?:在场NPC|宠物)\/[^/]+\/背包\/[^/]+/.exec(path)?.[0];
+        const parent = /^\/(?:(?:在场NPC|宠物)\/[^/]+\/背包|装备)\/[^/]+/.exec(path)?.[0];
         return parent && removed.has(parent);
-      }), patchLabel(indices?.[i] ?? i, op) + '，人物物品整件移除不能同时改写该物品');
+      }), patchLabel(indices?.[i] ?? i, op) + '，整件移除不能同时改写该物品');
       check(!paths.some(path => removed.has(path.replace(/\/数量$/, ''))),
         patchLabel(indices?.[i] ?? i, op) + '，整件移除不能重复修改数量');
     });
