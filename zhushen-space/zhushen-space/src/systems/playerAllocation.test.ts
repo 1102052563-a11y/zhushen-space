@@ -6,16 +6,37 @@ import { useVariableMode } from '../store/variableMode';
 import { settlePlayerReply } from './evolutionSettlement';
 import { insertMvuPrompt, prepareMvuSettlement } from './mvu/narrative';
 import { panelEntries, panelSummary, replayedAllocation } from './panelHistory';
-import { confirmPlayerAllocation } from './playerAllocation';
+import { useCharacters } from '../store/characterStore';
+import { claimPlayerTalent, confirmPlayerAllocation } from './playerAllocation';
 import { runStateTransaction } from './stateTransaction';
 import { TurnSettlement } from './turnSettlement';
+
+it('跨过两个里程碑，读档后分次领取，过期点击、重名和换档均不重复发放', () => {
+  const player = usePlayer.getState();
+  player.setProfile({ tier: '一阶', attrs: { ...player.profile.attrs, con: 10 }, attrPoints: 30 });
+  const old = confirmPlayerAllocation({ con: { ap: 30, rap: 0 } })!;
+  expect(old.map(v => v.milestone)).toEqual([20, 40]);
+  const first = { name: '临潮', rarity: 'A', desc: '', effect: '听风' };
+  player.setProfile(JSON.parse(JSON.stringify(profile())));
+  const [a, b] = profile().unclaimedTalents!;
+  expect(claimPlayerTalent(old[0], first)).toContain('进度');
+  expect(claimPlayerTalent(a, first)).toBeUndefined();
+  expect(claimPlayerTalent(a, first)).toContain('进度');
+  expect(claimPlayerTalent(b, first)).toContain('已存在');
+  expect(profile().unclaimedTalents).toEqual([b]);
+  expect(claimPlayerTalent(b, { ...first, name: '追潮' })).toBeUndefined();
+  expect(profile().unclaimedTalents).toEqual([]);
+  expect(profile().attrPoints).toBe(0);
+  expect(useCharacters.getState().characters.B1.traits.slice(-2).map(t => t.name)).toEqual(['临潮', '追潮']);
+  expect(events().filter(e => e.source === '主角里程碑天赋')).toHaveLength(2);
+});
 
 const profile = () => usePlayer.getState().profile;
 const events = () => useItems.getState().panelEvents;
 const repeat = '你在属性面板确认加点，力量永久提升了2点。';
 const command = '<state>\ncharacter.B1.attrs.str += 2\ncharacter.B1.location = "训练场"\n</state>';
 const allocate = () => confirmPlayerAllocation({ str: { ap: 2, rap: 0 } });
-const restore = [useMisc, useItems, usePlayer, useVariableMode].map(store => {
+const restore = [useCharacters, useMisc, useItems, usePlayer, useVariableMode].map(store => {
   const initial = store.getState();
   return () => store.setState(initial as never, true);
 });

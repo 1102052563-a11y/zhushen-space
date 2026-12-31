@@ -34,6 +34,7 @@ import { useTurnReport } from '../store/turnReportStore';
 import { useVariables } from '../store/variableStore';
 import { useLedger } from './ledger/ledgerStore';
 import { capturePanelFacts, panelDelta, panelSources } from './panelHistory';
+import { savePanelChange } from './panelAutoSave';
 import { checkpointNotices } from './allocNotice';
 import { getSettlementWhitelist, setSettlementWhitelist } from './settlementSelection';
 import { commitStateBatch, onStateRollback, stageStateWrite } from './stateTransactionCore';
@@ -99,6 +100,8 @@ export function runStateTransaction<T>(label: string, write: () => T & (T extend
       const entry = panelDelta(label, before, useItems.getState(), facts);
       if (entry) {
         useItems.setState(s => ({ panelEvents: [...(s.panelEvents ?? []).slice(-127), entry] }));
+        // 合成预览会话不随读档恢复，等确认入库后再保存材料、费用和产物。
+        if (label !== '合成开炉') savePanelChange();
         if (entry.coins.length || entry.items.length || snapshot.localCurrency !== useMisc.getState().localCurrency) {
           recordTurnChanges(snapshot, { turn: snapshot.world.turnCount, source: 'panel', eventId: entry.id, reason: label + ' · 面板已入账' });
         }

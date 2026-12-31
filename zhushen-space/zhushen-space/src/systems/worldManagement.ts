@@ -151,7 +151,11 @@ export function useWorldManagement(ctx: EntrySession, setRawResponse: (raw: stri
     },
     showCards, chooseWorld, resetWorldPanels, runWorldSummaryPhase, generateChaosWorld, closeChaos,
     selectorKey,
-    reviewCards: previous ? () => { setDeck(previous); setIndex(previous.index ?? 0); setPrevious(undefined); } : undefined,
+    reviewCards: previous ? {
+      count: previous.worlds.length,
+      open() { setDeck(previous); setIndex(previous.index ?? 0); setPrevious(undefined); },
+      remove() { setPrevious(undefined); },
+    } : undefined,
     summaryBusyId: typeof active.summary === 'string' ? active.summary : null,
     worldviewBusyId: typeof active.record === 'string' ? active.record : null,
     chaosCardBusy: active.chaos != null, chaosPending, setChaosPending,

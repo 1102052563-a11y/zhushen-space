@@ -1,3 +1,5 @@
+import { battleView } from './battleView';
+import { useCombat } from '../../store/combatStore';
 import { useSettings } from '../../store/settingsStore';
 import type { MvuContextStats } from '../../store/mvuContextStats';
 import { buildMvuSnapshot } from './snapshot';
@@ -25,6 +27,7 @@ export interface MvuContext {
   budget: number;
   recent: string;
   index: CastIndex;
+  participants?: string[];
 }
 
 // 此处只读取行动前的索引。独立更新的二次筛选不能借用结算后的背包或事后状态。
@@ -32,7 +35,8 @@ export function captureContext(data: Row, recent = '', preview = false, replayOp
   const options = readMvuContext(replayOptions ?? useSettings.getState().mvuContext);
   const turn = Number(object(data.杂项)._累计回合 ?? 0) + Number(preview);
   const budget = turn > options.fullTurns ? contextBudget(options) : 0;
-  return { options, turn, budget, recent: recent.slice(-5000), index: budget || options.tieredNpcs ? indexCast(data) : {} };
+  const fight = useCombat.getState().battle;
+  return { options, turn, budget, ...(fight.active ? { participants:Object.keys(fight.participants) } : {}), recent: recent.slice(-5000), index: budget || options.tieredNpcs ? indexCast(data) : {} };
 }
 
 // 副职业、势力只向本轮发送相关条目。保存、核对和重算始终保留完整的行动前资料。
@@ -79,7 +83,9 @@ export function projectMvuContext(base: Base, input: string, story: string, phas
   const budget = opening ? 0 : policy.budget;
   const explanation = policy.options.compactNpcFields !== false || policy.options.compactHeroFields !== false
     ? notice.replace('可见编号和字段', '可见编号和字段及规则允许补写的空栏') : notice;
-  const active = activityView(base, input, story, policy.recent);
+  const source = activityView(base, input, story, policy.recent);
+  const battle = budget && policy.options.battleFocus ? battleView(source.data,input,story,policy.recent,policy.participants) : undefined;
+  const active = battle ? {...source,data:battle.view} : source;
   // 保留完整的行动前规则用于重算和结算核对。正文参考只发送变量，无须筛选输出示例。
   // 开局的玩家输入只提供创角资料。根据它精简会漏掉正文才出现的建档、物品和交易模板。
   const dynamic = policy.options.dynamicRules && !restoreRules && phase !== '正文参考' && !opening;
@@ -89,7 +95,7 @@ export function projectMvuContext(base: Base, input: string, story: string, phas
   // 首次发送的完整检查点已生成同一份 YAML 和协议。近况可能额外唤醒势力或副职业，届时重新计量。
   const factionHint = phase === '正文参考' ? '' : mvuFactionHint(active.data, input, story);
   const originalBody = preparedBody && !factionHint && !story && !json && (!policy.recent || !hasActivities(base.data))
-    ? preparedBody : buildMvuPrompt(active.data, active.rules, { json, opening, factionHint });
+    ? preparedBody : buildMvuPrompt(source.data, source.rules, { json, opening, factionHint });
   const original = portion(originalBody, phase).length;
   const options = {
     json, opening, factionHint, brief: guide.brief, lightIds, compact: !opening && policy.options.compactNpcLoadout !== false,
@@ -131,6 +137,7 @@ export function projectMvuContext(base: Base, input: string, story: string, phas
   const stats: MvuContextStats = {
     turn, phase, full: !budget, budget, original, sent: sent.length, sleeping, awakened, sections: breakdown(sent),
     ...(guide.sceneMode ? { sceneMode: guide.sceneMode } : {}),
+    ...(battle ? { battle: battle.stats } : {}),
     ...(retained ? { retained } : {}),
   };
   return { prompt, data, stats };

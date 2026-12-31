@@ -395,7 +395,7 @@ html:not([data-ui-light="1"]) .venue-enhance .temper-name .grade-grad-gold { fil
 .temper-bill b[data-low=true], .temper-actions [role=alert], .temper-potential b { color: var(--temper-alert); }
 .temper-input { margin-top: auto; font-size: 13px; }
 .temper-input small { margin-left: 5px; color: var(--venue-muted); }
-[data-sheet].venue-enhance .temper-input input, [data-sheet].venue-enhance .temper-orders :is(input,textarea) {
+[data-sheet].venue-enhance .temper-input input, [data-sheet].venue-enhance .temper-orders :is(input[type=text],textarea) {
   display: block;
   width: 100%;
   margin-top: 6px;
@@ -606,3 +606,17 @@ html:not([data-ui-light="1"]) .venue-enhance .temper-name .grade-grad-gold { fil
 @media (prefers-reduced-motion: reduce) {
   .temper-stage :is(.temper-relic,.enh-flash) { animation: none; }
 }
+
+.forge-names {
+  min-width: 0; display: grid; gap: 6px; padding: 8px;
+  border: 1px solid rgb(var(--c-edge) / .75); border-radius: 10px;
+}
+.forge-names legend { padding: 0 5px; color: rgb(var(--c-gold)); font-size: 12px; }
+.forge-names label {
+  display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 8px;
+  cursor: pointer; font-size: 13px; line-height: 1.5; border-radius: 7px; overflow-wrap: anywhere;
+}
+.forge-names input { accent-color: rgb(var(--c-god)); width: 16px; height: 16px; flex: none; }
+.forge-names label:has(:checked) { background-color: rgb(var(--c-god) / .12); }
+.forge-names label span { flex: none; color: rgb(var(--c-dim)); }
+.forge-names .forge-lock { color: rgb(var(--c-gold)); overflow-wrap: anywhere; }

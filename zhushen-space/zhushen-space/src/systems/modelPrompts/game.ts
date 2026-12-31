@@ -197,8 +197,8 @@ export const gamePrompts = {
   },
   equipUpgrade: {
     title: '强化收尾',
-    gemini: '对照装备卡与本次强化跨度，升级已有词缀并补齐应新增的条目。镶嵌加成照抄。只发一条指定装备的更新指令。',
-    deepseek: '新增条数为新旧等级分别整除 3 的差值。仅在 <upstore> 中给一次 updateItem，原样复用 itemId 和 name，patch 只含 affix、effect 两个字符串。',
+    gemini: '对照装备卡与本次强化跨度，升级已有词缀并补齐应新增的条目。镶嵌加成照抄。正式回复只给指定装备的 JSON 对象。',
+    deepseek: '新增条数为新旧等级分别整除 3 的差值。只给一个 JSON 对象，原样复用 itemId 和 name，另含 affix、effect 两个字符串。',
   },
   equipBanter: {
     title: '强化师对话',

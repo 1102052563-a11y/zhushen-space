@@ -15,8 +15,11 @@ export function selectWorld(data: Row, rules: string, c: ContextSelection) {
       '完成本环','本环评级','本环总结','证据','后续达成');
     if (Array.isArray(r.分环)) task.分环 = r.分环.map(value => {
       const ring = object(value);
-      return ring.序号 === r.当前环 || ring.状态 === 'active' || direct('', ring.目标) ? ring :
-        selectKeys(ring, '序号','状态','目标','可选');
+      if (ring.序号 === r.当前环 || ring.状态 === 'active' || direct('', ring.目标)) return ring;
+      const brief = selectKeys(ring, '序号','状态','目标','可选');
+      // 终局可能在同一楼逐项提交。仅保留尚空的总结栏，已有总结和其他隐藏内容不能被回写。
+      if (r.类型 === '主线' && ring.状态 === 'planned' && !ring.可选 && ring.总结 === '') brief.总结 = '';
+      return brief;
     });
     return task;
   });

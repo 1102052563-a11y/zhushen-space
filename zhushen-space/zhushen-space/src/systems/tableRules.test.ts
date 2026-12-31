@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { throwPlan, inspire, type TablePlan } from './tableDesk';
 import type { StoryActor, StoryIntent } from './storyTypes';
 import { TABLE_SKILLS, previewTable, resolveTable, tableSkill, type TableOptions, type TalkState } from './tableRules';
 
@@ -13,6 +14,22 @@ const ask: StoryIntent = { ...open, attr: 'cha', skill: '谈判', action: '商�
 function argue(face: number, options: TableOptions = {}) {
   return resolveTable(ask, actor, { ...options, roll: () => face });
 }
+
+it('幸运护佑只在主角双一时重掷一次，分池连续编号，英雄激励不再触发',()=>{
+  const p:TablePlan={intent:{...open,pool:'P',advantage:'工具齐全'},actor,name:'游侠',actorKey:'B1',source:'local',options:{luckyPair:true},inspiration:true};
+  const faces=[1,1,1,1];
+  const got=throwPlan(p,{},[],()=>faces.shift()!);
+  expect(got.draws.map(v=>v.label)).toEqual(['P1','P2','P3','P4']);
+  expect(got.result.rerolledPair).toBe(true);
+  expect(got.result.chance).toBeCloseTo(previewTable(p.intent,actor).chance*401/400);
+  const last=inspire(p,got,0,got.draws,()=>1);
+  expect(last.draws.at(-1)?.label).toBe('P5');
+  expect(last.result.outcome).toBe('大失败');
+  for (const pool of ['A','E'] as const) expect(throwPlan({...p,intent:{...p.intent,pool}}, {}, [], ()=>1).draws).toHaveLength(2);
+  expect(throwPlan({...p,actor:{...actor,attrs:{...actor.attrs,luck:14}}},{},[],()=>1).draws).toHaveLength(2);
+  expect(throwPlan({...p,options:{}},{},[],()=>1).draws).toHaveLength(2);
+  expect(throwPlan({...p,intent:{...open,pool:'P'}},{},[],()=>1).draws).toHaveLength(1);
+});
 
 it('18 项技能按标准属性分组，旧标签、英文名及豁免均可识别', () => {
   expect(Object.keys(TABLE_SKILLS)).toHaveLength(18);

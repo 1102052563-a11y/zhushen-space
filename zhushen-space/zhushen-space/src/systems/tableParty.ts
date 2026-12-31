@@ -1,3 +1,4 @@
+import { saveMechanics } from './diceMechanics';
 import { useNpc } from '../store/npcStore';
 import { usePlayer } from '../store/playerStore';
 import { useCharacters } from '../store/characterStore';
@@ -74,6 +75,8 @@ export function preparePlan(entry:StoryIntent,actor:StoryActor,name:string,actor
   }
   if(intent.kind!=='check'&&intent.kind!=='save')return plan;
   const states=assigned?assigned.statusEffects:p.statusEffects;
+  const safe = saveMechanics(intent, states ?? []);
+  if (safe !== intent) { plan.intent = safe; return plan; }
   const status=[assigned?assigned.status:p.status,...(states??[]).map(t=>t.name)].join(' ');
   const exhaustion=status.match(/(?:力竭|疲乏)\s*([1-6])|([1-6])级力竭/);
   if(exhaustion){

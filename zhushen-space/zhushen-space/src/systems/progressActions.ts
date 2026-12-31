@@ -1,3 +1,6 @@
+import { legacyEntryView } from './mvu/entryBaseline';
+import { captureEntryReplay } from './worldEntryReplay';
+import { useWorldRecord } from '../store/worldRecordStore';
 import type { Dispatch, SetStateAction } from 'react';
 import { restoreDndChoices } from './dndChoices';
 import { useMp } from '../store/multiplayerStore';
@@ -13,7 +16,7 @@ import { saveBeforeReroll } from './mvu/rerollRecovery';
 import { saveMvuReplay } from './mvu/replayStore';
 import { mvuGuardOptions, mvuGuardMode } from './mvu/guardMode';
 import type { MvuIssue } from './mvu/settlementGroups';
-import type { MvuReroll } from './mvu/narrative';
+import type { MvuBaseline, MvuReroll } from './mvu/narrative';
 import { captureBackground } from './backgroundTasks';
 import type { ChatMessage } from './chatMessage';
 import type { NarrativeState } from './narrativeState';
@@ -431,11 +434,15 @@ export function createProgressActions(ctx: Session) {
     const original = saves.turnPoint.current ?? (replayAnchor.current?.turn === turn ? replayAnchor.current.point : undefined);
     const replay = mode === 'rollback' ? undefined : ctx.replay;
     let pending: ReturnType<typeof startupRecovery> | undefined;
+    let replayContext: MvuBaseline['context'];
     let replayProfiles: ReturnType<typeof captureReplayProfiles> | undefined;
     let receipt: Pick<ReturnType<typeof planAiRepair>, 'bind' | 'failed'> | undefined = repair;
     const receive: ReplayReceiver | undefined = replay && (intent => {
       pending = startupRecovery(intent, turnCountRef.current, !turns.snapshot().unfinished);
-      if (pending.kind === 'revar' && pending.data.mvu?.reroll) receipt?.bind(pending.data.mvu.reroll);
+      if (pending.kind === 'revar' && pending.data.mvu) {
+        if (pending.data.mvu.reroll) receipt?.bind(pending.data.mvu.reroll);
+        else if (replayContext) pending.data.mvu.context = replayContext;
+      }
     });
     await turns.run('restore', async () => {
       stopAutoAdvance();
@@ -450,6 +457,7 @@ export function createProgressActions(ctx: Session) {
         const point = opening ? undefined : expected !== undefined ? expected : original ?? saves.manualPoint.current;
         const last = messagesRef.current.at(-1);
         const user = lastRow(messagesRef.current, row => row.role === 'user');
+        const entry = mode !== 'rollback' ? captureEntryReplay(useWorldRecord.getState().getActive(), user) : undefined;
         let activate: (() => void) | undefined;
         if (mode === 'revar' || mode === 'mvu') {
           const anchor = replayAnchor.current;
@@ -472,7 +480,8 @@ export function createProgressActions(ctx: Session) {
               replayAnchor.current === anchor && anchor.id === rollId && turn === turnCountRef.current &&
               (!repair || repair.current(messagesRef.current.at(-1)?.mvu)) &&
               (!opening || matchesOpening());
-            const before = anchor.mvuBefore;
+            const before = entry && anchor.mvuBefore && last.mvu?.pending && !last.mvu.receipt
+              ? legacyEntryView(anchor.mvuBefore, useWorldRecord.getState().getActive()) : anchor.mvuBefore;
             if (!before || !anchor.mvu || !last.mvu || !user || !valid()) throw Error(changed);
             setGenError('');
             const retry = issueIndex === undefined ? undefined : retrySelection(last.mvu, issueIndex);
@@ -499,7 +508,12 @@ export function createProgressActions(ctx: Session) {
             reroll = { ...code, content, raw, think, images, checkpoint };
             if (manual && reroll.selection) reroll.selection.manual = true;
           }
-          activate = stageRecalculation(anchor.turn, user, {
+          // 同页重算不另存重 Roll 备份。只在原楼和回退点都匹配时，经内存交接当时的筛选策略。
+          // 不把策略写入重放标志，缺少原视图的旧档仍按保守范围检查。
+          if (mode === 'revar' && receive && point && anchor.point?.id === point.id &&
+              anchor.point.before === point.before && anchor.mvuBefore?.context?.turn === turn)
+            replayContext = anchor.mvuBefore.context;
+          activate = stageRecalculation(anchor.turn, user, { entry,
             input: anchor.input, narrative: restoreDndChoices(lastRawNarrativeRef.current, last.dndChoices),
             drops: savedDrops.current, point: point ?? undefined, landReceipt: anchor.landReceipt,
             // 回退标志只记录近况和操作序号，旧设置和索引从重算前的快照核验后读取。
@@ -507,7 +521,7 @@ export function createProgressActions(ctx: Session) {
               storyIndices: anchor.mvuBefore?.context?.storyIndices },
           }, receive);
         } else if (mode === 'regen') {
-          activate = stageRegeneration(turnCountRef.current, user, receive);
+          activate = stageRegeneration(turnCountRef.current, user, receive, entry);
         }
         if (!current()) throw Error(changed);
         const onRestored = () => {

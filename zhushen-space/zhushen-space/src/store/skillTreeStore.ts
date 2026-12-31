@@ -796,18 +796,18 @@ export const useSkillTree = create<SkillTreeState>()(
         if (!newlyDone.length) return;
         const refs: GrantedRef[] = [...prog.grantedRefs];
         for (const c of newlyDone) {
-          const rw = c.reward ?? {};
-          if (rw.skill && miefaSkillBlock(acquiredMiefa(charId),rw.skill,recordedLevel(rw.skill.level))) continue;
+          const { skill, trait } = c.reward ?? {};
+          if (skill && miefaSkillBlock(acquiredMiefa(charId),skill,recordedLevel(skill.level))) continue;
           const owner = useCharacters.getState().characters[charId];
-          if (rw.skill?.name && !owner?.skills.some(v => nameEq(v.name, rw.skill.name))) {
+          if (skill?.name && !owner?.skills.some(v => nameEq(v.name, skill.name))) {
             const key = tree.id === MIEFA_TREE_ID ? 'star.skill.'+c.id : undefined;
-            useCharacters.getState().addSkill(charId, { ...rw.skill, id: '',...miefaStamp(key) });
-            refs.push({ kind: 'skill', name: rw.skill.name,...(key && {miefaOnly:key}) });
+            useCharacters.getState().addSkill(charId, { ...skill, id: '',...miefaStamp(key) });
+            refs.push({ kind: 'skill', name: skill.name,...(key && {miefaOnly:key}) });
           }
-          if (rw.trait?.name && !owner?.traits.some(v => nameEq(v.name, rw.trait.name))) {
+          if (trait?.name && !owner?.traits.some(v => nameEq(v.name, trait.name))) {
             const key = tree.id === MIEFA_TREE_ID ? 'star.trait.'+c.id : undefined;
-            useCharacters.getState().addTrait(charId, { ...rw.trait,...miefaStamp(key) });
-            refs.push({ kind: 'trait', name: rw.trait.name,...(key && {miefaOnly:key}) });
+            useCharacters.getState().addTrait(charId, { ...trait,...miefaStamp(key) });
+            refs.push({ kind: 'trait', name: trait.name,...(key && {miefaOnly:key}) });
           }
           granted.add(c.id);
         }

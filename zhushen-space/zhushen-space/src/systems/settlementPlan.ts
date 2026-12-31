@@ -9,7 +9,8 @@ import { normalizeTier, realmFromLevel, TIERS } from './derivedStats';
 import { questRings } from './questRings';
 import { isSuccessSettleStatus } from './questGuard';
 import { isHomeWorld, sameWorld } from './worldScope';
-import { currentSourceJournal, sameSourceWorld as sameRoot, type WorldSourceEntry } from './worldSource';
+import { responseFor } from './worldWill';
+import { currentWorldWill, currentSourceJournal, sameSourceWorld as sameRoot, type WorldSourceEntry } from './worldSource';
 
 export interface SettlementInputs {
   worldName: string;
@@ -244,9 +245,13 @@ export function buildSettlementPlan(forced = false) {
     ...useItems.getState().items.filter(i=>i.equipped && i.quantity > 0 && !i.condBonus).map(i=>i.effect),
     ...playerTeamPerkAbilities().map(p=>p.effect),
   ].filter((s):s is string => typeof s === 'string');
-  return calculateSettlementPlan({
+  const result = calculateSettlementPlan({
     worldName: world.worldName, worldTier: world.worldTier, worldSource: profile.worldSource ?? 0,
     playerTier: normalizeTier(profile.tier) || realmFromLevel(profile.level), tasks: visitTasks(world),
     journal: currentSourceJournal(), forced, activeEffects,
   });
+  const w=currentWorldWill();
+  if(w?.history.length) result.gradeReasons.push('世界稳定度 '+w.stability+'% · '+responseFor(w).level+
+    ' · 当地警觉 '+w.alert+'% · '+w.history.at(-1)!.label+'。影响已记入世界档案，沿用原有评级条款。');
+  return result;
 }

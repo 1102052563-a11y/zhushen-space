@@ -14,7 +14,7 @@ import { SKILL_TIER_CLS, RARITY_CLS, normSkillTier, useCharacters } from '../sto
 import {
   canRankUp, isUnlocked, attrDeltaText, treeProgressStats, effectiveTierName,
   nodeRank, nodeMaxRank, treeAttrDelta, SKILLTREE_TUNING, constellationStatus, coinPerPP,
-  expressBranchIds, ownedNameSet, clampRanksToMaxRank, nodeCostFor,
+  expressBranchIds, ownedNameSet, clampRanksToMaxRank, nodeCostFor, readConstellationReward,
 } from '../systems/skillTree';
 import { apiChatFallback } from '../systems/apiChat';
 import { parseLastObjectReply } from '../systems/modelJson';
@@ -32,9 +32,14 @@ async function aiJson(promptTask: 'starAwaken' | 'starCore', systemPrompt: strin
   try { ({ content, traceId } = await once({ ...base, tools: [{ google_search: {} }] })); }
   catch { ({ content, traceId } = await once(base)); }
   const result = parseLastObjectReply(content);
+  if (promptTask === 'starAwaken') {
+    const reward = readConstellationReward(result);
+    if (!reward) reportGenerationFailure({ traceId, reply: content, error: '需要一份有名称的觉醒技能或天赋' });
+    return reward;
+  }
   const core = result?.core ?? result;
-  if (promptTask === 'starAwaken' ? !result?.name : !(core?.ptAttr || core?.name)) {
-    reportGenerationFailure({ traceId, reply: content, error: promptTask === 'starAwaken' ? '缺少觉醒奖励名称' : '未收到有效的星核属性或名称' });
+  if (!(core?.ptAttr || core?.name)) {
+    reportGenerationFailure({ traceId, reply: content, error: '未收到有效的星核属性或名称' });
   }
   return result;
 }
@@ -217,11 +222,10 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
     try {
       const members = (cst.nodeIds || []).map((id: string) => tree!.nodes.find((n) => n.id === id)).filter(Boolean)
         .map((n: any) => { const g = nodeEffectiveGrant(prog, n); return `${n.name}${g.skill ? `(技能:${g.skill.name})` : g.trait ? `(天赋:${g.trait.name})` : ''}`; }).join('、');
-      const raw = await aiJson('starAwaken', CONSTELLATION_AWAKEN_PROMPT, `星座：${cst.name}\n组成节点：${members}\n当前模板奖励：${JSON.stringify(cst.reward ?? {})}\n请炼成更强的觉醒奖励 JSON。`);
-      if (raw && typeof raw === 'object' && raw.name) {
+      const reward = await aiJson('starAwaken', CONSTELLATION_AWAKEN_PROMPT, `星座：${cst.name}\n组成节点：${members}\n当前模板奖励：${JSON.stringify(cst.reward ?? {})}\n请炼成更强的觉醒奖励 JSON。`);
+      if (reward) {
         if (!tree || useSkillTree.getState().progress.B1 !== current || useSkillTree.getState().trees[tree.id] !== tree ||
             useCharacters.getState().characters.B1 !== b1) throw Error('角色或星座状态已变更，未写入奖励');
-        const reward = (raw.skillType || raw.damage || raw.cooldown || raw.target) ? { skill: raw } : { trait: raw };
         setUpMsg(useSkillTree.getState().applyConstellationReward('B1', cst.id, reward) ? '✓ 觉醒完成！已入技能/天赋栏' : '觉醒失败');
       } else setUpMsg('觉醒失败（未返回有效内容）');
     } catch (e: any) { setUpMsg('觉醒失败：' + (e?.message || String(e))); }
@@ -307,9 +311,9 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
       rewards={constStats.length > 0 ? <div className="path-rewards">
         {constStats.map(c => <div key={c.id}>
           <button aria-pressed={hlConst === c.id} onClick={() => setHlConst(x => x === c.id ? undefined : c.id)}
-            title={String(c.reward?.skill?.effect || c.reward?.trait?.effect || c.desc || '')}>
+            title={String(c.displayReward?.skill?.effect || c.displayReward?.trait?.effect || c.desc || '')}>
             {c.complete ? '★' : '☆'} {c.name} · {c.lit}/{c.total}
-            <small>{asText(c.reward?.skill?.name || c.reward?.trait?.name || c.desc)}</small>
+            <small>{asText(c.displayReward?.skill?.name || c.displayReward?.trait?.name || c.desc)}</small>
           </button>
           {c.complete && <button onClick={() => doAwaken(c)} disabled={preview || busy}>
             {awakeningId === c.id ? '觉醒中…' : '觉醒'}</button>}

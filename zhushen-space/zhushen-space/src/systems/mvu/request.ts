@@ -1,3 +1,4 @@
+import { addLookupNote } from './lookup';
 import { failedRoll, rerollFeedback } from './rerollFeedback';
 import type { retrySelection } from './moduleRetry';
 import type { ApiConfig } from '../../store/settingsStore';
@@ -69,8 +70,9 @@ export function splitMvuRequest(messages: PromptMessage[], input: string, apiCha
   const { prompt: visible, data } = forModel(prompt, baseline, input, '', phase, {}, cached?.view);
   const sent = visible === original ? clean : clean.map((m, i) =>
     i === index - 1 ? { ...m, content: visible } : m);
+  const story = apiChain ? mvuStoryMessages(sent, visible) : sent;
   return {
-    story: apiChain ? mvuStoryMessages(sent, visible) : sent,
+    story: addLookupNote(story, data, input),
     mvuUpdate: apiChain ? { apiChain, input, prompt, world: mvuWorld, baseline } : undefined,
     mvuWorld, mvuOriginal: { prompt, context, actionData: baseline.data, actionRules: baseline.rules,
       ...(!apiChain ? { sentView: { data, separate: false } } : {}) },

@@ -61,7 +61,13 @@ export function isAscendable(item: Pick<InventoryItem, 'category' | 'gradeDesc'>
 }
 
 /** 进阶预览（runEquipAscendPhase 产出、确认才 confirmEquipAscend 落库扣费）。 */
+export type NameChoice = 'current' | 'candidate' | 'original';
 export interface AscendPreview {
+  original: string;
+  candidate?: string;
+  currentName: string;
+  locked: boolean;
+  canLock: boolean;
   itemId: string;
   from: string;        // 进阶前品级
   to: string;          // 进阶后品级（前端锁定）

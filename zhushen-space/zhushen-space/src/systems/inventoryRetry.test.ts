@@ -79,6 +79,23 @@ it('智能筛选保留随包物品规则和旧版规则，停用不相关的导�
   expect(useItems.getState().settings.entries.filter(e => e.enabled)).toEqual([...preset.entries, old]);
 });
 
+it.each([false,true])('物品阶段只对模型隐藏已全部封存的发放物，保留同名随身物与原始正文 (spare=%s)',async spare=>{
+  const pouch = { id:'I_B1_34', name:'粗麻补给袋', category:'凡物' as const, quantity:1, gradeDesc:'白色', equipped:false,
+    intro:'内装备用麻布一卷。', appearance:'袋口露出一卷备用麻布。', effect:'装口粮。', tags:[], addedAt:1 };
+  const cloth = { ...pouch, id:'I_B1_36', name:'备用麻布', intro:'', appearance:'', effect:'用来包扎。' };
+  useItems.setState({ items: spare ? [pouch, { ...cloth, id:'I_B1_37' }] : [pouch], personalVault:[cloth] });
+  const grants = [cloth.name, pouch.name];
+  const r=setup(nothing,'你回想曾经使用备用麻布的情形。',grants);
+  await r.run();
+  const messages = r.request.mock.calls[0][1];
+  expect(messages[0].content).toContain(pouch.name);
+  expect(messages[0].content).not.toContain(cloth.id);
+  expect(messages[0].content.includes(cloth.name)).toBe(spare);
+  expect(messages.at(-1)?.content).toContain(cloth.name);
+  expect(grants).toEqual([cloth.name,pouch.name]);
+  expect(useItems.getState().items[0]).toEqual(pouch);
+});
+
 it('旧档已删除库存规则时仍可读取实时背包和钱包，并保留玩家自订内容', async () => {
   const entries = [{ identifier: 'im-scene', role: 'system' as const, name: '场景信息', content: '保留此自订场景', enabled: true }];
   useItems.getState().setPresetEntries(entries, '旧预设');

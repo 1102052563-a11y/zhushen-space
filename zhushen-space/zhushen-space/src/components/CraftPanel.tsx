@@ -7,6 +7,7 @@ import { useItems, splitAffixEntries } from '../store/itemStore';
 import { CRAFT_MODES, craftMode, craftCost, craftOdds, gradeName, inputTotalQty, validateInputs } from '../systems/craftEngine';
 import { useTerritory } from '../store/territoryStore';
 import { territoryCraftDiscount } from '../systems/territoryStaff';
+import { bindsTrueName } from '../systems/forgeRules';
 import { availableForCraft, craftInputOf } from '../systems/craftRecipes';
 import { inspectLearnedRecipe, learnedIssue, productOf } from '../systems/craftLearned';
 import { learnedPractice } from '../systems/craftSession';
@@ -226,6 +227,8 @@ export default function CraftPanel({ onClose, onGenerate, onConfirm }: Props) {
           {showBook ? <CraftRecipeBook onStage={stageRecipe} onLearned={stageLearned} /> : preview ? (
             <div className="h-full overflow-y-auto p-4 space-y-3">
               <CraftBill session={session} />
+              {session.modeId === 'inscribe' && session.quality?.tier === 'perfect' && bindsTrueName(session.quality.ceilingGrade) &&
+                <p className="text-xs text-gold">本次铭刻升至{session.quality.ceilingName}，确认入库后将自动锁定现名，之后无法更名。</p>}
               {session.quality && (
                 <div className={`rounded-xl border px-3 py-2 text-[13px] ${TIER_COLOR[session.quality.tier]}`}>
                   <div className="font-bold">{session.quality.label}</div>

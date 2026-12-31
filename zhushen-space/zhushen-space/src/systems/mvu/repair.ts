@@ -283,7 +283,14 @@ function nativeField(item: Row, data: Row, note: (s: string) => void) {
     const raw = item.value;
     const value = object(raw) ? { ...raw } : raw;
     let fixed = false;
-    let renamed = false;
+    let adapted = false;
+    // 仅忽略新档顶层对当前快照世界的精确复述。实际归属仍由势力模块按入场状态分配。
+    if (path === '/新增势力/-' && object(data.势力) && object(value) && Object.hasOwn(value, '_世界') &&
+        object(data.世界) && safeText(data.世界.名称) && value._世界 === data.世界.名称) {
+      delete value._世界;
+      adapted = true;
+      note('新增势力复述当前世界，已忽略只读字段 _世界');
+    }
     // 宽松模式优先保留正式背景，不让冗余的非模板摘要阻断整份组织档案。
     if (isRelaxedMvu() && path === '/新增势力/-' && object(value) && Object.hasOwn(value, '简介') &&
         typeof value.简介 === 'string' && value.简介.trim() &&
@@ -295,14 +302,14 @@ function nativeField(item: Row, data: Row, note: (s: string) => void) {
         note('按势力档案模板将简介写入背景');
       }
       delete value.简介;
-      renamed = true;
+      adapted = true;
     }
     if (object(value)) for (const k of numericAdditions.get(keys.at(-2)!) ?? []) {
       const n = integerAlias(value[k]);
       if (n !== value[k]) { value[k] = n; fixed = true; }
     }
     if (item.op === 'add' || fixed) note('按数组模板规范追加操作及数值字段');
-    if (item.op === 'add' || fixed || renamed) return { ...item, op: 'insert', value };
+    if (item.op === 'add' || fixed || adapted) return { ...item, op: 'insert', value };
   }
   if ((item.op !== 'replace' && item.op !== 'delta') || !object(target) || !Object.hasOwn(target, key) ||
       typeof item.value !== 'string' || !/^(任务|势力|副职业|限时状态|天赋|称号)$/.test(keys[0])) return item;
@@ -316,8 +323,52 @@ function nativeField(item: Row, data: Row, note: (s: string) => void) {
   return { ...item, value };
 }
 
+// 上一世界的剧情回顾不能补删本轮仍在包里的装备。仅处理明确的旧世界穿戴说明，
+// 当场转交、出售等仍交给原有整组校验，不能拆开装备和价款。
+function carriedGearEcho(raw: unknown, data: Row, story: string, patch: unknown[]) {
+  if (!story || !object(raw) || raw.op !== 'remove' || typeof raw.path !== 'string' ||
+      Object.keys(raw).length !== 2 || !object(data.装备)) return;
+  const id = /^\/装备\/(I_B1_\d+)$/.exec(raw.path)?.[1];
+  if (!id) return;
+  const row = data.装备[id];
+  if (!object(row) || row._编号 !== id || row.已装备 !== false || row.槽位 !== '' ||
+      !safeText(row.名称) || row.数量 !== 1) return;
+  const name = row.名称;
+  if (!story.split('\n').some(line => /当前穿戴|当前装备/.test(line) && line.includes(name) &&
+      /遗留[于在]上(?:一|个)世界[，,、 ]*未带入/.test(line))) return;
+  if (patch.some(op => {
+    if (op === raw || !object(op)) return false;
+    if (typeof op.path === 'string' && (op.path === raw.path || op.path.startsWith(raw.path + '/'))) return true;
+    if (typeof op.path !== 'string' || !/^\/(?:交易事件|转交事件|收支|新增装备|主角转交|新增物品|背包|装备)\//.test(op.path)) return false;
+    const detail = JSON.stringify(op.value) ?? '';
+    return detail.includes(id) || detail.includes(name) ||
+      (op.path.startsWith('/交易事件/') && (!object(op.value) || op.value.类型 !== '服务支出'));
+  })) return;
+  return id;
+}
+
+// 上缴事件本身负责扣物和交接。完整交出的一件实物不再写“已上缴”备注，
+// 只略过同一接收人、同一编号的重复描述，仍由交易模块核验整笔事件。
+function handoverEcho(op: unknown, data: Row, patch: unknown[]) {
+  if (!object(op) || !exact(op) || op.op !== 'replace' || typeof op.path !== 'string' ||
+      !safeText(op.value) || !op.value.includes('上缴') || !object(data.背包) || !object(data.在场NPC)) return;
+  const id = /^\/背包\/(I_B1_\d+)\/备注$/.exec(op.path)?.[1];
+  if (!id) return;
+  const item = data.背包[id];
+  if (!object(item) || item._编号 !== id || item.数量 !== 1 || item.已装备 || item.已锁定 ||
+      item._已收纳 || item.锁定字段 || patch.filter(row => object(row) && row.path === op.path).length !== 1) return;
+  for (const trade of patch) {
+    if (!object(trade) || trade.path !== '/交易事件/-' || trade.op !== 'insert' || !object(trade.value)) continue;
+    const { 类型, 交出, 对方 } = trade.value;
+    if (类型 !== '转移' || !Array.isArray(交出) || 交出.length !== 1 || !object(交出[0]) ||
+        交出[0].编号 !== id || 交出[0].数量 !== 1 || typeof 对方 !== 'string' || !/^C\d+$/.test(对方)) continue;
+    const npc = data.在场NPC[对方];
+    if (object(npc) && npc.在场 === true && safeText(npc.姓名) && op.value.includes('上缴' + npc.姓名)) return id;
+  }
+}
+
 /** 仅修复完整回合快照中的确定性格式差异，修复后的每个写入仍走原协议、权限与业务校验。 */
-export function repairPatch(patch: unknown, data: Row, story = ''): { patch: unknown; notes: string[]; indices?: number[] } {
+export function repairPatch(patch: unknown, data: Row, story = '', entryStory = ''): { patch: unknown; notes: string[]; indices?: number[] } {
   const notes: string[] = [];
   if (!Array.isArray(patch) || !object(data.主角) || !object(data.世界) || !object(data.杂项) ||
       !Array.isArray(data.新增NPC) || !Array.isArray(data.返场NPC)) return { patch, notes };
@@ -327,6 +378,16 @@ export function repairPatch(patch: unknown, data: Row, story = ''): { patch: unk
   const indices: number[] = [];
   for (const [index, raw] of patch.entries()) {
     const note = (text: string) => notes.push('第' + (index + 1) + '条：' + text);
+    const given = handoverEcho(raw, data, patch);
+    if (given) {
+      note(given + ' 按原交易事件核对上缴，不改写实物备注');
+      continue;
+    }
+    const carried = carriedGearEcho(raw, data, entryStory, patch);
+    if (carried) {
+      note(carried + ' 仍在背包，已保留。上一世界的穿戴说明不作为本次删除依据');
+      continue;
+    }
     const item = object(raw) && exact(raw) ? fixHero(nativeField(raw, data, note), note) : raw;
     const keep = (value: unknown) => { output.push(repairNpcItems(value, note)); indices.push(index); };
     if (object(item) && exact(item) && item.op === 'replace' && item.value === false &&

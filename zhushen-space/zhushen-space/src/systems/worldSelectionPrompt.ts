@@ -4,6 +4,9 @@ import { selectionScene } from './worldSelectionScene';
 import { cosmosWorldContext } from './cosmosConsequences';
 import { isLeisureBook, selectionRuleText, TIER_CNS } from './worldLib';
 import { WORLD_GEN_PROMPT } from '../worldGenPrompt';
+import { TIER_LEVEL_RANGE } from './derivedStats';
+import { upperTier } from './upperWorlds';
+import type { WorldDraw } from './worldShuffle';
 
 export interface WorldSelectionContext {
   tier: string; // 一、二……。自定义世界可不指定
@@ -11,11 +14,12 @@ export interface WorldSelectionContext {
   home: string;
   books: WorldBook[];
   systemPrompt: string;
+  draws?: ReadonlyMap<string, WorldDraw>;
 }
 
 export function normalizeSelectionTier(rank: string) {
   const t = rank.trim().replace(/[阶世界\s]/g, '');
-  return /^[1-9]$/.test(t) ? TIER_CNS[Number(t) - 1] : t;
+  return /^[1-9]$/.test(t) ? TIER_CNS[Number(t) - 1] : upperTier(t) ?? t;
 }
 
 // 旧版个人副本仍可能把整本目录、抽签流程和酒馆输出模板写在同一条目里。
@@ -77,9 +81,9 @@ function references(ctx: WorldSelectionContext, names: string[], fallback: Set<s
       if (!entry.enabled) continue;
       const keys = entry.key.filter(Boolean);
       // 单字关键词（如“三”）也出现在作品名与正文预设中。阶位目录只按选择器当前阶位命中。
-      const tierKeys = keys.filter(k => /选择[一二三四五六七八九]阶世界/.test(k));
+      const tierKeys = keys.flatMap(k => k.match(/选择([一二三四五六七八九]阶|(?:巅峰)?(?:绝强|至强)(?:巅峰)?阶?)世界/)?.[1] ?? []);
       if (tierKeys.length) {
-        if (!ctx.tier || !tierKeys.some(k => k.includes(`选择${ctx.tier}阶世界`))) continue;
+        if (!ctx.tier || !tierKeys.some(k => normalizeSelectionTier(k) === ctx.tier)) continue;
       } else if (!ctx.leisure && !entry.constant && !(entry.selective && keys.some(k => context.includes(k.toLowerCase())))) {
         continue;
       }
@@ -92,9 +96,11 @@ function references(ctx: WorldSelectionContext, names: string[], fallback: Set<s
 
 export function prepareWorldSelection(ctx: WorldSelectionContext, names: string[], details: WorldDetail[], repair = false,
   reasons?: ReadonlyMap<string, string>) {
-  const tier = ctx.leisure ? '一' : ctx.tier;
+  const tier = ctx.leisure ? '一' : normalizeSelectionTier(ctx.tier);
   const number = TIER_CNS.findIndex(t => t === tier);
-  const rank = number < 0 ? (tier ? tier + '阶' : '未指定，按可介入的合理难度填写具体阶位')
+  const high = upperTier(tier);
+  const rank = high ? high + '（任务 LV.' + TIER_LEVEL_RANGE[high].join('–') + '）'
+    : number < 0 ? (tier ? tier + '阶' : '未指定，按可介入的合理难度填写具体阶位')
     : `${tier}阶（任务 LV.${number * 10 + 1}–${number * 10 + 10}）`;
   const mode = ctx.leisure
     ? '休闲世界。仅主角一名契约者，没有其他契约者。'
@@ -111,11 +117,17 @@ export function prepareWorldSelection(ctx: WorldSelectionContext, names: string[
     if (block?.cut) fallback.delete(n);
     return block ? [block.text] : [];
   });
-  const rules = references(ctx, names, new Set(fallback));
+  const rules = references({ ...ctx, tier }, names, new Set(fallback));
+  const draws = names.flatMap(name => {
+    const draw = ctx.draws?.get(name);
+    return draw ? [[name, draw.worldType, draw.ecology, draw.atmosphere, draw.objective]] : [];
+  });
   const corrections = repair ? names.flatMap(n => reasons?.has(n) ? [[n, reasons.get(n)]] : []) : [];
   const user = [
     `【目标阶位】${rank}\n【主角所属乐园】${ctx.home}，主角计入该乐园。\n【模式】${mode}`,
     rules && '【世界书参考】\n' + rules,
+    draws.length && '【本批安排】按世界名、类型、生态、风貌、行动方向排列。type 照录。结合当地人物与资源，把方向落实到主线或支线的可验证目标，让生态影响风险或选择。不得套用别卡、另发任务、改写固定现场或授予特殊职衔。'
+      + (ctx.leisure ? '只安排当地人的日常活动。' : '对本地人只写可见的本土因果。低阶仅接触外围线索。') + '\n' + JSON.stringify(draws),
     fixedEntries.size && '标有【固定现场】的世界已预写切入点。按这一现场填写区域、身份、任务与期限，勿另设开场。entryPoint 照录切入参考，系统以原文为准。现场中的支线是本次游戏设定，不宣称属于原著正史。',
     !ctx.leisure && cosmosWorldContext(names),
     matched.length && `【同名档案】覆盖 ${matched.length}/${names.length} 个世界，其余也须生成。\n` + matched.join('\n\n'),

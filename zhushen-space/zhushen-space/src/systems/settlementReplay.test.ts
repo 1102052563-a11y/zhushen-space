@@ -1,3 +1,4 @@
+import { settlementUnavailable } from './settlementDraft';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { WorldOption } from '../components/WorldSelector';
 import { useItems } from '../store/itemStore';
@@ -124,4 +125,20 @@ it('MVU 原生直通按原有逻辑执行', () => {
   const mvu = prepareMvuSettlement(story, { update }, '查看结算记录', [], { native:true });
   new TurnSettlement(15).apply(story, 'narrative', { mvu });
   expect(money().乐园币).toBe(12210);
+});
+
+it('回归后不为同一结算再发请求，仍允许查阅结算与进入下一世界', () => {
+  const saved = useMisc.getState();
+  try {
+    for (const worldName of ['', '轮回乐园·专属房间', '主神空间']) {
+      useMisc.setState({worldName});
+      expect(settlementUnavailable()).toContain('没有待结算');
+      for (const command of ['【结算任务】','【结算任务】【确认转化世界之种】','【结算任务】【领取世界钥匙】','确认回归','强行回归！'])
+        expect(settlementUnavailable(command)).toContain('没有待结算');
+      expect(settlementUnavailable('我打开上次结算的历史，查看【结算任务】的结果。')).toBeUndefined();
+    }
+    useMisc.setState({worldName:'原生世界-烽火渡口'});
+    expect(settlementUnavailable('【结算任务】')).toBeUndefined();
+    expect(settlementUnavailable('强行回归')).toBeUndefined();
+  } finally { useMisc.setState(saved, true); }
 });

@@ -1,9 +1,11 @@
 import type { RegexScript } from '../store/settingsStore';
 import { localImageContext } from '../plugins/metheusRegex';
 import { usesRegexMacros } from './regexEngine';
+import type { ChatMessage } from './chatMessage';
+import { historyText } from './settlementHistory';
 
 type Speaker = 'assistant' | 'user';
-interface Row { role: Speaker | 'system'; id: number; content: string; raw?: string }
+type Row = Pick<ChatMessage, 'role' | 'id' | 'content' | 'raw' | 'settlementReceipt'>;
 type Text<R> = { role: R; content: string };
 type Render = (text: string, role: Speaker, depth: number, baked: boolean) => string;
 interface Options {
@@ -19,6 +21,12 @@ interface Entry { id: number; source: string; value: string; role: Speaker; dept
 const CHAR_LIMIT = 1024 * 1024;
 const ROW_LIMIT = 512;
 const cost = (entry: Entry) => entry.source.length + entry.value.length;
+
+// 旧版可能把整段裁决追加到 raw。只匹配独占一行的固定尾句，不能按关键词截掉后续正文。
+// 普通检定和旧档重放没有仲裁标题，必须同时符合卡片结构与对应尾句。
+const tableCards = /(?:^|\r?\n)<检定结果>\s*(?:【联合检定】|【系统盲骰仲裁最终裁决】)[^<]*<\/检定结果>(?:\r?\n按上面的裁决叙述本轮行动，不重复投骰、不改难度、不另输出判定卡。失败时不给折中收益。长交涉未收场只推进当前论点，收场按最终兴趣度执行。不要替玩家决定后续行动。(?=\r?\n|$))?/gu;
+const storyCards = /(?:^|\r?\n)(?:<检定结果>\r?\n[^<\r\n]{1,72} · [^<\r\n]{1,120}\r?\n[^<\r\n]+\r?\n本次后果为「[^<\r\n]{0,180}」\r?\n<\/检定结果>\r?\n){1,2}仅依据系统已定的成败与代价续写场景，不重掷、不改判，不额外结算战斗或掉落。有代价的成功须同时体现达成的目标和付出的代价。(?=\r?\n|$)/gu;
+const replayCards = /(?:^|\r?\n)(?:<检定结果>[^<\r\n]+（[^<\r\n（）]*）d(?:20|100) 掷出 \d+，[^<\r\n]+<\/检定结果>\r?\n){1,2}请遵守原检定结果。(?=\r?\n|$)/gu;
 
 // 动态模板可能包含随机数或依赖当前状态，因此不能跨请求复用渲染结果。
 export function needsFrozenHistory(scripts: readonly RegexScript[]) {
@@ -79,7 +87,14 @@ export class PromptHistoryCache {
         const raw = row.raw;
         // 仅处理 AI 的楼层；先转换再查缓存，切换插件时不会复用旧的提示词视图。
         const original = raw ?? row.content ?? '';
-        const source = role === 'assistant' ? localImageContext(original) : original;
+        // 新存档的 dice/diceBlock 与正文分开。旧楼可能把历史检定原文写在 raw 末尾。
+        // 仅去掉系统签发的完整块，不动玩家输入中的普通引语，也不改存档或重放用的原判。
+        const prose = role !== 'system' && original.includes('<检定结果>') && original.includes('</检定结果>')
+          ? original.replace(tableCards, '').replace(storyCards, '').replace(replayCards, '')
+          : original;
+        // 先移除旧卡，再按该楼实收回执投影，避免尾卡打断结算段末尾的空行处理。
+        const text = historyText(row, prose);
+        const source = role === 'assistant' ? localImageContext(text) : text;
         if (!source || role === 'system') {
           selected.push({ role, content: source });
           continue;
@@ -143,7 +158,7 @@ export class PromptHistoryCache {
   }
 }
 
-export function lastAssistantText(rows: readonly Pick<Row, 'role' | 'content'>[]) {
-  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].role === 'assistant') return rows[i].content;
+export function lastAssistantText(rows: readonly Pick<Row, 'role' | 'content' | 'settlementReceipt'>[]) {
+  for (let i = rows.length - 1; i >= 0; i--) if (rows[i].role === 'assistant') return historyText(rows[i]);
   return '';
 }

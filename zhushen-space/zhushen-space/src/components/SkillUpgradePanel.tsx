@@ -12,6 +12,7 @@ import {
   SKILL_RARITIES, TALENT_RARITIES,
   levelUpCoinCost, rarityUpCoinCost, masteryCoinCost,
 } from '../systems/skillUpgrade';
+import { maxAffordable, skillMilestones } from '../systems/skillMilestones';
 import { settleSkillUpgrade, settleSubProfTraining } from '../systems/skillTraining';
 import { useGrowthFocus } from '../systems/growthLinks';
 import { normalizeSkillLevel } from '../systems/skillLevelNorm';
@@ -54,7 +55,7 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
   const isNpcTarget = ownerId !== 'B1';
   const npcRec = isNpcTarget ? npcs[ownerId] : null;
   const npcSp = npcRec?.skillPoints ?? 0;
-  const target = (isNpcTarget ? chars[ownerId] : b1) ?? b1;
+  const target = chars[ownerId];
   const skills: Skill[] = useMemo(() => target?.skills ?? [], [target]);   // 稳定身份：?? [] 每渲染新数组会让下游 memo 失效
   const traits: Trait[] = useMemo(() => target?.traits ?? [], [target]);
   const subprofs: SubProfession[] = isNpcTarget ? [] : (b1?.subProfessions ?? []);   // 副职业体系仅主角
@@ -74,6 +75,8 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
   const [points, setPoints] = useState(1);
   const [custom, setCustom] = useState('');
   const [busy, setBusy] = useState(false);
+  const [fusing, setFusing] = useState(false);
+  const workPending = busy || fusing;
   const [err, setErr] = useState('');
   const [done, setDone] = useState<null | { name: string; level?: string; rarity?: string; effect?: string }>(null);
 
@@ -114,12 +117,20 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
   const coinCost = mode === 'normal' ? levelUpCoinCost((entry as any)?.rarity, oldLv, points) : rarityUpCoinCost(curIdx, points);
   const ptName = mode === 'normal' ? (isNpcTarget ? '其技能点' : '技能点') : '黄金技能点';
   const ptAvail = mode === 'normal' ? (isNpcTarget ? npcSp : sp) : gp;
-  const stMax = pay === 'coin'
-    ? (mode === 'golden' ? Math.max(1, maxRaritySteps) : 30)
-    : (mode === 'golden' ? Math.max(1, Math.min(gp, maxRaritySteps)) : Math.max(1, isNpcTarget ? npcSp : sp));
-  const payOk = pay === 'coin' ? coin >= coinCost : ptAvail >= points;
-  const canSettle = !!entry && !busy && points >= 1 && payOk && (mode === 'golden' ? (maxRaritySteps >= 1 && points <= maxRaritySteps) : true);
-
+  const maxLevelSteps = Math.max(0, Number.MAX_SAFE_INTEGER - oldLv);
+  const affordable = pay === 'coin'
+    ? maxAffordable(coin, mode === 'golden' ? Math.max(0, maxRaritySteps) : maxLevelSteps, n =>
+      mode === 'golden' ? rarityUpCoinCost(curIdx, n) : levelUpCoinCost(entry?.rarity, oldLv, n))
+    : Math.max(0, Math.min(ptAvail, mode === 'golden' ? maxRaritySteps : maxLevelSteps));
+  const stMax = Math.max(1, affordable);
+  const milestones = skillMilestones(oldLv, newLv);
+  const nextNode = 10 - oldLv % 10;
+  const quick = [
+    { label: '+1级', value: 1 }, { label: '+5级', value: 5 }, { label: '+10级', value: 10 },
+    { label: '至 Lv.' + (oldLv + nextNode), value: nextNode }, { label: 'MAX +' + affordable, value: affordable },
+  ];
+  const payOk = Number.isSafeInteger(points) && points > 0 && points <= affordable;
+  const canSettle = !!entry && !busy && payOk;
   // ── 副职业熟练度预览 ──
   void subProgress;
   const subName = isSubprof ? sel!.key : null;
@@ -128,14 +139,14 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
   const subNewSpent = (mastery?.spent ?? 0) + subGain;
   const subNewTier = tierForSpent(subNewSpent);
   const subMaxed = !!mastery && mastery.tier === '宗师';
-  const coinCostSub = masteryCoinCost(mastery?.spent ?? 0, points);
+  const coinCostSub = mastery ? masteryCoinCost(mastery.spent, points) : 0;
   const subMax = pay === 'coin' ? 30 : Math.max(1, sp);
   const payOkSub = pay === 'coin' ? coin >= coinCostSub : sp >= points;
   const canSettleSub = !!subName && points >= 1 && payOkSub && !subMaxed;
 
   function pick(s: Sel) { setSel(s); setDone(null); setErr(''); setPoints(1); setCustom(''); setMode('normal'); setPay(defaultPayment); }
   function switchMode(m: Mode) { setMode(m); setPoints(1); setDone(null); setErr(''); setPay(defaultPayment); }
-  function switchTab(t: 'upgrade' | 'fuse') { setTab(t); setErr(''); setDone(null); }   // 保留 fuse 结果/撤回态，切回来还能撤回/重铸
+  function switchTab(t: 'upgrade' | 'fuse') { setTab(t); setErr(''); setDone(null); }
 
   async function settle() {
     if (!entry || !canSettle) return;
@@ -189,11 +200,11 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
   );
 
   return (
-    <div data-sheet-veil="" className="fixed inset-0 z-[72] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={onClose}>
+    <div data-sheet-veil="" className="fixed inset-0 z-[72] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={workPending ? undefined : onClose}>
       <div data-sheet="SkillUpgrade" className="forge-desk forge-upgrade w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl border border-edge bg-void shadow-[0_0_50px_rgba(0,0,0,0.85)] p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
         <div data-sheet-head="" className="flex items-center justify-between">
           <h2 className="text-base font-bold text-slate-100 flex items-center gap-2"><PanelMark id="skillUp" /> 技能升级</h2>
-          <button data-sheet-close="" title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
+          <button data-sheet-close="" disabled={workPending} title="关闭" onClick={onClose} className="text-dim/50 hover:text-blood text-lg font-mono">✕</button>
         </div>
         <div className="forge-balances">
           <span>技能点 <b>{sp}</b></span>
@@ -203,8 +214,8 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
         </div>
         {/* 顶部：升级 / 融合 切换 */}
         <div className="flex gap-2">
-          <button onClick={() => switchTab('upgrade')} className={`flex-1 px-3 py-2 rounded-xl border text-[13px] font-semibold transition-colors ${tab === 'upgrade' ? 'border-god/70 bg-god/15 text-god' : 'border-edge text-slate-300 hover:border-god/40'}`}>升级</button>
-          <button onClick={() => switchTab('fuse')} className={`flex-1 px-3 py-2 rounded-xl border text-[13px] font-semibold transition-colors ${tab === 'fuse' ? 'border-amber-500/70 bg-amber-500/15 text-amber-200' : 'border-edge text-slate-300 hover:border-amber-500/40'}`}>融合</button>
+          <button disabled={workPending} onClick={() => switchTab('upgrade')} className={`flex-1 px-3 py-2 rounded-xl border text-[13px] font-semibold transition-colors ${tab === 'upgrade' ? 'border-god/70 bg-god/15 text-god' : 'border-edge text-slate-300 hover:border-god/40'}`}>升级</button>
+          <button disabled={workPending} onClick={() => switchTab('fuse')} className={`flex-1 px-3 py-2 rounded-xl border text-[13px] font-semibold transition-colors ${tab === 'fuse' ? 'border-amber-500/70 bg-amber-500/15 text-amber-200' : 'border-edge text-slate-300 hover:border-amber-500/40'}`}>融合</button>
         </div>
 
         {tab === 'upgrade' && (
@@ -212,10 +223,10 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
         )}
 
         {/* 升级对象（P3）：随从/宠物用自身技能点升级（随从结算发的点此前无处可花）；黄金质变/副职业仅主角 */}
-        {tab === 'upgrade' && npcCandidates.length > 0 && (
+        {npcCandidates.length > 0 && (
           <div className="flex items-center gap-2 text-[12px]">
-            <span className="text-dim/50 shrink-0">升级对象</span>
-            <select value={ownerId}
+            <span className="text-dim/50 shrink-0">{tab === 'fuse' ? '融合对象' : '升级对象'}</span>
+            <select aria-label="操作角色" disabled={workPending} value={ownerId}
               onChange={(e) => { setOwnerId(e.target.value); setSel(null); setDone(null); setErr(''); setMode('normal'); setPay(defaultPayment); setPoints(1); }}
               className="flex-1 min-w-0 rounded-lg border border-edge bg-panel2/40 px-2 py-1 text-slate-200 outline-none focus:border-god/50">
               <option value="B1">主角（本人）</option>
@@ -226,6 +237,7 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
           </div>
         )}
 
+        <fieldset disabled={busy} className={tab === 'upgrade' ? 'min-w-0 space-y-3' : 'hidden'}>
         {tab === 'upgrade' && (empty ? (
           <ForgeEmpty id="char" heading="暂无可升级的项目">获得技能、天赋或副职业后，可在这里升级。</ForgeEmpty>
         ) : (
@@ -305,13 +317,26 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
                       <span className="text-[12px] text-dim/70">{mode === 'normal' ? `升 ${points} 级` : `升 ${points} 档品级`}</span>
                       <div className="flex items-center gap-2">
                         <button onClick={() => setPoints((p) => Math.max(1, p - 1))} className="w-7 h-7 rounded-lg border border-edge text-slate-300 hover:border-god/50">−</button>
-                        <span className="w-8 text-center text-slate-100 font-mono">{points}</span>
-                        <button onClick={() => setPoints((p) => Math.min(stMax, p + 1))} className="w-7 h-7 rounded-lg border border-edge text-slate-300 hover:border-god/50">＋</button>
+                        <input aria-label={mode === 'normal' ? '自定义连升级数' : '自定义品级档数'} type="number" inputMode="numeric" min={1} max={stMax}
+                          value={points || ''} onChange={e => {
+                            const n = Number(e.target.value);
+                            setPoints(Number.isSafeInteger(n) && n > 0 ? Math.min(n, mode === 'normal' ? maxLevelSteps : maxRaritySteps) : 0);
+                            setErr(''); setDone(null);
+                          }}
+                          className="w-20 rounded-lg border border-edge bg-void py-1 text-center text-slate-100 font-mono" />
+                        <button disabled={points >= stMax} onClick={() => setPoints((p) => Math.min(stMax, p + 1))} className="w-7 h-7 rounded-lg border border-edge text-slate-300 hover:border-god/50">＋</button>
                       </div>
                     </div>
+                    {mode === 'normal' && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {quick.map(({ label, value }) => <button key={label} disabled={!value || value > affordable}
+                          onClick={() => { setPoints(value); setErr(''); setDone(null); }}
+                          className={chipCls(value === points && value > 0) + ' disabled:opacity-40 disabled:cursor-not-allowed'}>{label}</button>)}
+                      </div>
+                    )}
                     <div className="text-[12px] text-center text-slate-200 bg-panel2/40 rounded-lg py-1.5 border border-edge/60">
                       {mode === 'normal'
-                        ? <>Lv.{oldLv} <span className="text-god">→</span> Lv.{newLv}{crossed && <span className="ml-2 text-amber-300">⚡跨分水岭·新增效果</span>}</>
+                        ? <>Lv.{oldLv} <span className="text-god">→</span> Lv.{newLv}{crossed && <span className="ml-2 text-amber-300">质变 ×{milestones.count}</span>}</>
                         : <>品级 {(entry as any).rarity ?? '—'} <span className="text-amber-400">→</span> {newRarity} <span className="ml-1 text-amber-300">·质变</span></>}
                     </div>
                     <div className="text-[12px] text-center">
@@ -319,6 +344,13 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
                         ? <span className={coin >= coinCost ? 'text-yellow-300' : 'text-blood/80'}>花费 {fmt(coinCost)} 乐园币（余 {fmt(coin)}）</span>
                         : <span className={ptAvail >= points ? 'text-slate-300' : 'text-blood/80'}>需 {points} {ptName}（余 {ptAvail}）</span>}
                     </div>
+                    {mode === 'normal' && crossed && (
+                      <div className="rounded-lg border border-amber-500/30 px-3 py-2 text-[12px] leading-relaxed text-amber-200/90" aria-live="polite">
+                        <strong>一次推演 · {milestones.label}</strong>
+                        <div>普通等级 ×{points - milestones.count} · 整十节点 ×{milestones.count}。每个节点新增一项效果，核对后统一结算。</div>
+                        {pay === 'coin' && <div>普通等级 {fmt((points - milestones.count) * levelUpCoinCost(entry.rarity, 1, 1))} 币 + 节点 {fmt(milestones.count * levelUpCoinCost(entry.rarity, 9, 1))} 币</div>}
+                      </div>
+                    )}
                     {showCustom && (
                       <textarea value={custom} onChange={(e) => setCustom(e.target.value)} rows={2}
                         placeholder="描述你想要的新效果（可留空，留空 AI 会按技能主题自动设计）"
@@ -334,7 +366,7 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
                   <div className="rounded-xl border border-god/50 bg-god/10 p-3 space-y-1">
                     <div className="text-[12px] text-god font-semibold">✓ 已升级「{done.name}」 {done.rarity ? `· ${done.rarity}` : ''} {done.level ?? ''}</div>
                     {done.effect && <div className="text-[11px] text-slate-300 leading-relaxed whitespace-pre-wrap">{done.effect}</div>}   {/* 同融合：升级产物也别截断 */}
-                    <div className="text-[10px] text-dim/50">已扣除资源；正文将收到一条"已用掉"提示。可在「技能」面板查看。</div>
+                    <div className="text-[10px] text-dim/50">已结算并写入角色档案。下一轮正文会收到只读回执。</div>
                   </div>
                 )}
               </div>
@@ -387,10 +419,13 @@ export default function SkillUpgradePanel({ onClose }: { onClose: () => void }) 
           </>
         ))}
 
-        {/* ── 技能 / 天赋 融合（技能熔炉·产物类型随机）：UI 与 NPC 详情共用 SkillFusionBox，本页只传主角身份 ── */}
+        </fieldset>
+
+        {/* 融合对象和来源始终来自同一个角色。变更角色时重置选择及撤回快照。 */}
         {tab === 'fuse' && (
-          <SkillFusionBox
-            owner={{ id: 'B1', name: prof.name || '主角', tier: prof.tier, identity: prof.identity }}
+          <SkillFusionBox key={ownerId} onBusyChange={setFusing}
+            owner={isNpcTarget ? { id: ownerId, name: npcRec?.name || ownerId, tag: npcRec?.npcTag, tier: npcRec?.realm,
+              identity: npcRec?.profession, ownerName: prof.name } : { id: 'B1', name: prof.name || '主角', tier: prof.tier, identity: prof.identity }}
             skills={skills} traits={traits}
           />
         )}

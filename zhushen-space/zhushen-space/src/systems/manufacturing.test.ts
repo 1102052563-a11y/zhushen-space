@@ -16,7 +16,10 @@ import { gearMaxHpBonus, gearMaxEpPctBonus } from './derivedStats';
 import { cancelBackground } from './backgroundTasks';
 import { drainSceneNotices } from './allocNotice';
 import { flushPersistWrites } from './compressedStorage';
+import { itemCoreReset, seedItemsIfEmpty, reconcileItems } from './ledger/itemCore';
 import { createWorkshop } from './craftSession';
+import { bindPanelAutoSave } from './panelAutoSave';
+import { TurnManager } from './turnManager';
 import { createChestSession } from './chestSession';
 import { createEquipmentCraft } from './equipmentCraft';
 import { createEquipmentUpgrade } from './equipmentUpgrade';
@@ -189,6 +192,34 @@ describe('合成与御兽', () => {
     expect(inventory()[0]).toMatchObject({id:sword.id,score:'59',combatStat:'攻击力 +23',enhanceLevel:3});
     expect(splitAffixEntries(inventory()[0].affix)).toEqual(['【破阵】：破甲。','【引火】：破甲时点燃目标。']);
   });
+  it.each([true, false])('铭刻进阶锁定现名，已锁时忽略生成的改名且不重复开炉 (已锁=%s)', async locked => {
+    const sword=make({gradeDesc:locked ? '传说级' : '暗金', enhanceLevel:3, craft:{potUsed:4},
+      forgeName:locked ? {original:'旧剑',aliases:['旧剑'],locked:true} : undefined});
+    const rune=make({id:'b',name:'火纹',category:'材料',gradeDesc:'暗金'});
+    useItems.setState({items:[sword,rune]});
+    itemCoreReset();
+    seedItemsIfEmpty(inventory());
+    const C=useCraft.getState();
+    C.setMode('inscribe');
+    for (const it of [sword,rune]) C.addInput({itemId:it.id,name:it.name,category:it.category,gradeDesc:it.gradeDesc,maxQty:1,qty:1});
+    // 同毫秒的两条消耗事件各有独立随机编号。让品级掷骰稳定且保留编号差异。
+    let nonce = 0;
+    vi.spyOn(Math,'random').mockImplementation(() => (locked ? .5 : 0) + ++nonce * 1e-8);
+    vi.spyOn(api,'apiChatFallback').mockResolvedValue(reply('[{"name":"火印剑","category":"武器","affix":"【引火】：刺穿目标时产生火花。"}]'));
+    const actions=createWorkshop();
+    expect(await actions.runCraftPhase()).toEqual({ok:true});
+    const balance=coins();
+    expect(inventory()[0]).toBe(sword);
+    expect(useCraft.getState().session.pending?.[0].name).toBe('铁剑');
+    expect(actions.confirmCraft()).toEqual({ok:true});
+    expect(actions.confirmCraft().ok).toBe(false);
+    expect(coins()).toBe(balance);
+    expect(inventory()).toHaveLength(1);
+    expect(inventory()[0]).toMatchObject({id:'a',name:'铁剑',gradeDesc:'传说级',craft:sword.craft,enhanceLevel:3,
+      forgeName:{original:locked ? '旧剑':'铁剑',locked:true}});
+    expect(reconcileItems(inventory())).toEqual([]);
+    itemCoreReset();
+  });
   it('分解耗尽带孔装备后，嵌入的宝石只返还一颗', async () => {
     const sword=make({gems:[{name:'星辉石',tier:'传说级',gemId:'gem',slot:'通用',attr:'力量',statText:'力量+9',high:true}]});
     useItems.setState({items:[sword]});
@@ -227,6 +258,26 @@ describe('合成与御兽', () => {
     expect(workshop.confirmCraft()).toEqual({ ok: true });
     expect(coins()).toBe(before - preview.cost);
     expect(inventory()[0].quantity).toBe(1);
+  });
+  it('只开炉或刷新预览不保存，明确撤销时保存一次已付手工费与剩余材料', async () => {
+    stage();
+    const before=coins(), stock=inventory();
+    const save=vi.fn(async()=>{});
+    const stop=bindPanelAutoSave(new TurnManager(),()=>true,save);
+    try {
+      const workshop=createWorkshop();
+      expect((await workshop.runCraftPhase()).ok).toBe(true);
+      expect((await workshop.runCraftPhase(true)).ok).toBe(true);
+      const cost=useCraft.getState().session.cost;
+      expect(cost).toBeGreaterThan(0);
+      expect(save).not.toHaveBeenCalled();
+      useCraft.getState().backToStaging();
+      await Promise.resolve();
+      expect(save).toHaveBeenCalledOnce();
+      expect(workshop.confirmCraft().ok).toBe(false);
+      expect(coins()).toBe(before-cost);
+      expect(inventory()).toBe(stock);
+    } finally { stop(); }
   });
   it('炼晶离线可用，关闭门类只拦截新开炉', async () => {
     stage();
@@ -480,6 +531,17 @@ describe('强化与工艺', () => {
     expect(actions.confirmEquipCraft(result.preview).ok).toBe(false);
     expect(coins()).toBe(before - result.preview.res.cost);
   });
+  it('特殊物品通过腐蚀工艺直升传说级时，锁定现名并保留早期器名', async () => {
+    const charm=make({category:'特殊物品',gradeDesc:'暗金',forgeName:{original:'青铜剑',aliases:['青铜剑'],locked:false}});
+    useItems.setState({items:[charm]});
+    vi.spyOn(Math, 'random').mockReturnValue(0.02);
+    const actions = createEquipmentCraft();
+    const result = await actions.runEquipCraftPhase({itemId:charm.id, processId:'corrupt'});
+    if (!result.ok) throw Error(result.error);
+    expect(result.preview.res.outcome).toBe('gradeUp');
+    expect(inventory()[0]).toMatchObject({gradeDesc:'传说级',name:'铁剑',craft:{corrupted:true},
+      forgeName:{original:'青铜剑',aliases:['青铜剑'],locked:true}});
+  });
   it('模型生成的工艺即使带同名 ID，也不能覆盖现有工艺', async () => {
     const before = useEquipCraft.getState().settings.processes;
     vi.spyOn(api, 'apiChatFallback').mockResolvedValue(traced('{"name":"炉火","id":"forge","builtin":true}'));
@@ -635,6 +697,102 @@ adjustCurrency({"type":"乐园币","amount":800})
     expect(review()).not.toMatch(/乱改|创世/);
     expect(review(1)).not.toContain('已扣费');
     expect(coins()).toBe(before - second.preview.cost);
+  });
+  it('收尾 JSON 先核对编号和原名，只接收词缀和效果，新旧格式公用防重', async () => {
+    const gear=make({enhanceLevel:3,maxEnhanceLevel:3,affixLevel:0});
+    useItems.setState({items:[gear]});
+    const patch={itemId:'a',name:'铁剑',affix:'【归鞘】：收刀入鞘时减轻金属摩擦声。',effect:'金属色泽更柔和。',enhanceLevel:20};
+    const before=coins();
+    const req=vi.spyOn(api,'apiChatFallback')
+      .mockResolvedValueOnce(traced(JSON.stringify({...patch,itemId:'wrong'})))
+      .mockResolvedValueOnce(traced(JSON.stringify({...patch,name:'别名'})))
+      .mockResolvedValueOnce(traced(JSON.stringify(patch)));
+    const upgrade=createEquipmentUpgrade(vi.fn()), args={itemId:'a',startLevel:0,newLevel:3};
+    for(const ok of [false,false,true,false]){
+      expect((await upgrade.runEnhanceFinalizePhase(args)).ok).toBe(ok);
+    }
+    expect(req).toHaveBeenCalledTimes(3);
+    expect(inventory()[0]).toMatchObject({name:'铁剑',affixLevel:3,enhanceLevel:3});
+    expect(inventory()[0].affix).toContain('归鞘');
+    expect(coins()).toBe(before);
+  });
+  it('仅收到推理时不写入装备或重扣游戏币，原参数可安全重试',async()=>{
+    const gear = make({enhanceLevel:3,maxEnhanceLevel:3,affixLevel:0});
+    useItems.setState({items:[gear]});
+    const before=coins();
+    const req=vi.spyOn(api,'apiChatFallback').mockRejectedValueOnce(Error('模型仅返回推理，未收到正式内容'))
+      .mockResolvedValueOnce(traced('<upstore>updateItem({"itemId":"a","patch":{"affix":"【回风】：迎风斩击时减轻腕部反震。"}})</upstore>'));
+    const upgrade=createEquipmentUpgrade(vi.fn()), args={itemId:'a',startLevel:0,newLevel:3};
+    expect((await upgrade.runEnhanceFinalizePhase(args)).error).toContain('输出上限');
+    expect(inventory()[0]).toBe(gear);
+    expect((await upgrade.runEnhanceFinalizePhase(args)).ok).toBe(true);
+    expect((await upgrade.runEnhanceFinalizePhase(args)).ok).toBe(false);
+    expect(req).toHaveBeenCalledTimes(2);
+    expect(inventory()[0]).toMatchObject({enhanceLevel:3,maxEnhanceLevel:3,affixLevel:3});
+    expect(coins()).toBe(before);
+  });
+  it.each([
+    {gradeDesc:'暗金',category:'武器',choice:'candidate',selected:'折潮',locked:true},
+    {gradeDesc:'暗金',category:'防具',choice:'original',selected:'旧剑',locked:true},
+    {gradeDesc:'传说级',category:'特殊物品',choice:'current',selected:'铁剑',locked:true},
+    {gradeDesc:'蓝色',category:'武器',choice:'candidate',selected:'折潮',locked:false},
+  ] as const)('进阶确认后按目标档自动锁名，预览不锁 ($category · $gradeDesc · $choice)',async x=>{
+    const source=make({gradeDesc:x.gradeDesc,category:x.category,forgeName:{original:'旧剑',aliases:['旧剑'],locked:false}});
+    useItems.setState({items:[source]});
+    itemCoreReset();
+    seedItemsIfEmpty(inventory());
+    vi.spyOn(api,'apiChatFallback').mockResolvedValue(reply('{"name":"折潮","effect":"剑锋生出一道暗纹。"}'));
+    const actions=createEquipmentCraft();
+    const preview=await actions.runEquipAscendPhase({itemId:source.id});
+    if(!preview.ok)throw Error(preview.error);
+    expect(inventory()[0]).toBe(source);
+    expect(source.forgeName?.locked).toBe(false);
+    const result=x.choice==='current'?actions.confirmEquipAscend(preview.preview,x.choice,false)
+      :actions.confirmEquipAscend(preview.preview,x.choice);
+    expect(result).toEqual({ok:true});
+    expect(inventory()[0]).toMatchObject({id:'a',name:x.selected,forgeName:{original:'旧剑',locked:x.locked}});
+    const balance=coins();
+    expect(actions.confirmEquipAscend(preview.preview,'candidate').ok).toBe(false);
+    expect(coins()).toBe(balance);
+    expect(reconcileItems(inventory())).toEqual([]);
+    itemCoreReset();
+  });
+  it('进阶沿用同一件装备，候选名可确认锁定，原有潜力和套装记录随编号保留',async()=>{
+    const base=make({gradeDesc:'暗金',combatStat:'攻击力 100',enhanceLevel:3,maxEnhanceLevel:6,affixLevel:6,craft:{potUsed:4},equipSet:'S1',gems:[]});
+    useItems.setState({items:[base]});
+    const request=vi.spyOn(api,'apiChatFallback').mockImplementation(async()=>traced('{"name":"折潮","combatStat":"攻击力 999999","effect":"剑锋生出一道暗纹。"}'));
+    const actions=createEquipmentCraft();
+    const res=await actions.runEquipAscendPhase({itemId:'a'});
+    if(!res.ok)throw Error(res.error);
+    expect(res.preview).toMatchObject({currentName:'铁剑',candidate:'折潮',original:'铁剑',canLock:true,combatStat:'攻击力 113'});
+    expect(actions.confirmEquipAscend(res.preview,'candidate',true)).toEqual({ok:true});
+    expect(actions.confirmEquipAscend(res.preview,'candidate',true).ok).toBe(false);
+    expect(inventory()[0]).toMatchObject({id:'a',name:'折潮',gradeDesc:'传说级',forgeName:{locked:true,original:'铁剑',aliases:['铁剑']},craft:base.craft,equipSet:'S1',affix:base.affix,enhanceLevel:3,maxEnhanceLevel:6,affixLevel:6});
+    useItems.getState().updateItem('a',{name:'试图篡改',forgeName:undefined});
+    expect(inventory()[0].name).toBe('折潮');
+    request.mockImplementation(async()=>traced('{"name":"玄钧","effect":"潮线浮现。","affix":"【斜挑】：仅在敌人架盾后挑动盾沿，无法越过完好的重盾。"}'));
+    const second=await actions.runEquipAscendPhase({itemId:'a',tendency:'更名'});
+    if(!second.ok)throw Error(second.error);
+    expect(second.preview).toMatchObject({name:'折潮',locked:true,candidate:undefined});
+    expect(actions.confirmEquipAscend(second.preview,'original').ok).toBe(true);
+    expect(inventory()[0]).toMatchObject({name:'折潮',gradeDesc:'史诗级',forgeName:{locked:true}});
+    expect(inventory()[0].affix).toContain('锋锐');
+  });
+  it('史诗级词缀拒绝叠层刷冷却，失败不扣费也不重置峰值',async()=>{
+    const base=make({gradeDesc:'史诗级',maxEnhanceLevel:3,enhanceLevel:3,affixLevel:0});
+    useItems.setState({items:[base]});
+    const before=coins();
+    const request=vi.spyOn(api,'apiChatFallback').mockImplementation(async()=>traced('{"affix":"【白昼】：命中叠加三层，刷新技能冷却。"}'));
+    expect((await createEquipmentCraft().runEquipAscendPhase({itemId:'a'})).ok).toBe(false);
+    request.mockImplementation(async()=>traced('<upstore>updateItem({"itemId":"a","patch":{"affix":"【白昼】：命中叠加三层，刷新CD。"}})</upstore>'));
+    const upgrade=createEquipmentUpgrade(vi.fn()), args={itemId:'a',startLevel:0,newLevel:3};
+    expect((await upgrade.runEnhanceFinalizePhase(args)).ok).toBe(false);
+    expect(inventory()[0]).toBe(base);
+    request.mockImplementation(async()=>traced('<upstore>updateItem({"itemId":"a","patch":{"affix":"【回首】：仅在对方背身时消去一声破风音，正面无效。"}})</upstore>'));
+    expect((await upgrade.runEnhanceFinalizePhase(args)).ok).toBe(true);
+    expect(inventory()[0].affixLevel).toBe(3);
+    expect((await upgrade.runEnhanceFinalizePhase(args)).ok).toBe(false);
+    expect(coins()).toBe(before);
   });
   it('锻打不重复扣潜力，切档后拒绝旧工艺和自创工艺回复', async () => {
     vi.spyOn(api, 'apiChatFallback').mockImplementation(async () => traced('{"name":"新工艺","affix":"【静音】：静默。"}'));

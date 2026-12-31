@@ -28,7 +28,9 @@ export function throwPlan(p:TablePlan,s:Support={},previous:TableDraw[]=[],rando
   const options=configFor(p,s);
   const pool=createPool(random,previous);
   const side=p.intent.pool??'P';
-  const result=resolveTable(p.intent,p.actor,{...options,roll:n=>pool.take(side,n,n===4?'神导术':p.intent.kind==='save'?'豁免':'检定').value});
+  let rolls = 0;
+  const result=resolveTable(p.intent,p.actor,{...options,roll:n=>pool.take(side,n,
+    n===4?'神导术':++rolls>2?'幸运重掷':p.intent.kind==='save'?'豁免':'检定').value});
   return {result,name:p.name,draws:pool.draws.slice(previous.length),talkId:p.talkId,point:p.point,
     helper:options.help?p.helper:undefined,guide:options.guidance?p.guide:undefined};
 }
@@ -41,7 +43,8 @@ export function inspire(p:TablePlan, prior:Receipt,index:number,all:TableDraw[],
   dice[index]=next.value;
   let i=0;
   const result=resolveTable(p.intent,p.actor,{...configFor(p,{help:!!prior.helper,guidance:!!prior.guide}),
-    roll:n=>n===4?prior.result.guidanceRoll!:dice[i++]});
+    luckyPair:false, roll:n=>n===4?prior.result.guidanceRoll!:dice[i++]});
+  if (prior.result.luckyPair) Object.assign(result,{luckyPair:true,rerolledPair:prior.result.rerolledPair,chance:prior.result.chance,cleanChance:prior.result.cleanChance});
   return {...prior,result,draws:[...prior.draws,next],inspiration:{old,next:next.value,index}};
 }
 
@@ -57,7 +60,7 @@ export function talkDetail(r:TableResult){
   return [x.grade,x.after?'兴趣 '+x.after.interest+'/5 · 耐心 '+x.after.patience+'/3':'',x.ending].filter(Boolean).join(' · ');
 }
 export function supportLabel(c:Receipt){
-  return [c.helper&&c.helper+'协助',c.guide&&c.guide+'施放神导术',c.inspiration&&'已消耗英雄激励 '+c.inspiration.old+' → '+c.inspiration.next].filter(Boolean).join(' · ');
+  return [c.result.rerolledPair&&'幸运护佑 · 双一已重掷',c.helper&&c.helper+'协助',c.guide&&c.guide+'施放神导术',c.inspiration&&'已消耗英雄激励 '+c.inspiration.old+' → '+c.inspiration.next].filter(Boolean).join(' · ');
 }
 const plain=(s?:string)=>String(s||'').replace(/[<>\n\r]/g,' ').slice(0,220);
 export function lockedVerdict(receipts:Receipt[]){

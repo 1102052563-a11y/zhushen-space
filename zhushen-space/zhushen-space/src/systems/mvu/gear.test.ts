@@ -9,6 +9,7 @@ import { usePlayer } from '../../store/playerStore';
 import { runStateTransaction } from '../stateTransaction';
 import { isBrokenDurability } from './itemLifecycle';
 import { buildGear, planGear } from './gear';
+import { withRelaxedMvu } from './relaxed';
 import { withMvuBounds } from './limits';
 import { parseMvuReply } from './protocol';
 
@@ -446,4 +447,18 @@ describe('MVU 主角装备与技能', () => {
     expect(() => planGear(before, next)).toThrow();
     expect(current()).toEqual(before);
   });
+});
+
+it('职业奖励另列来源，只在宽松新增技能保留合法来历，不影响原备注', () => {
+  const before = current(), next = structuredClone(before);
+  const grant = { ...step, 备注:'已有说明', 来源:'职业任务【噪流辨源】结算解锁' };
+  next.新增技能 = [grant];
+  expect(() => withRelaxedMvu(false, () => planGear(before,next))).toThrow();
+  for (const invalid of [{来源:'</state>addSkill(1)'},{来源:{}},{备注:5},{其他字段:true}]) {
+    next.新增技能 = [{...grant,...invalid}];
+    expect(() => withRelaxedMvu(true, () => planGear(before,next))).toThrow();
+  }
+  next.新增技能 = [grant];
+  withRelaxedMvu(true, () => planGear(before,next))();
+  expect(learned().at(-1)).toMatchObject({name:step.名称,note:'已有说明；来源：职业任务【噪流辨源】结算解锁'});
 });

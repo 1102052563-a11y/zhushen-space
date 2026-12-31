@@ -50,6 +50,14 @@ describe('effectiveCombatStat：强化后的攻防要真的进衍生攻防', () 
     expect(parseCombatStat(enhanced)).toEqual({ patk: 200, mdef: 60, pdef: 0, matk: 0 });
   });
 
+  it('锋利与坚韧只按基础值读一次，不叠进攻防或放大百分比', () => {
+    const item = {combatStat:'攻击力 100，锋利度+20，坚韧度 10，锋利度+20%', enhanceLevel:1};
+    const shown = effectiveCombatStat(item);
+    expect(shown).toBe('攻击力 110，锋利度+22，坚韧度 11，锋利度+20%');
+    expect(parseCombatStat(shown).patk).toBe(110);
+    expect(effectiveCombatStat({...item, enhanceLevel:0})).toBe(item.combatStat);
+  });
+
   it('纯词缀不显示强化差值，纯数字旧档、缩写和多项攻防仍可读', () => {
     expect(enhancedCombat('暴击率+10%，力量+3，无视防御+40%，攻击速度+6', 10)).toBeNull();
     expect(parseCombatStat('法术攻击力+10% / 破甲+30 / 魔力+15')).toEqual({ patk: 0, pdef: 0, matk: 0, mdef: 0 });

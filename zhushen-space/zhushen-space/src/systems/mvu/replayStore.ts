@@ -92,7 +92,7 @@ function readPolicy(context: MvuBaseline['context'], turn: number) {
         !context.storyIndices.every(n => Number.isSafeInteger(n) && n >= 0)))) throw Error('原楼变量视图无效');
   // 旧回放未按场景缩写规则，恢复只作用于原楼。
   const sceneRules = context.options?.sceneRules === true;
-  return { ...context, options: { ...readMvuContext(context.options), sceneRules } };
+  return { ...context, options: { ...readMvuContext(context.options), battleFocus: context.options?.battleFocus === true, sceneRules } };
 }
 
 /** 跨页重算复用重算前的备份。只提取经过回合、原楼和分支核对的视图参数，不读取新局的设置。 */

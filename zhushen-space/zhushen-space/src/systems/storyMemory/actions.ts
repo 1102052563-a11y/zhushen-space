@@ -3,6 +3,8 @@ import { useMisc } from '../../store/miscStore';
 import { useSettings } from '../../store/settingsStore';
 import { captureBackground } from '../backgroundTasks';
 import { loadForDisplay } from '../chatDb';
+import type { ChatMessage } from '../chatMessage';
+import { historyText } from '../settlementHistory';
 import { generationScope } from '../generationDiagnostics';
 import { requestStory } from './api';
 import {
@@ -15,6 +17,17 @@ const data = () => useMisc.getState().storyMemory;
 const put = (m: StoryMemory) => useMisc.getState().setStoryMemory(m);
 type Notice = (text:string, duration?:number) => void;
 type Live = ReturnType<typeof captureBackground>;
+type History = { rows: readonly ChatMessage[]; settled?: ChatMessage };
+
+// 待总结回合仍保留原文供回看、哈希和并发校验。仅向总结模型提供同楼、同文的清算实收。
+function summaryView(plan: SummaryPlan, history?: History): SummaryPlan {
+  if (!history || plan.kind !== 'small') return plan;
+  return { ...plan, rows: plan.rows.map(t => {
+    if (!t.text.includes('<世界结算>')) return t;
+    const row = history.settled?.id === t.rowId ? history.settled : history.rows.find(r => r.id === t.rowId);
+    return row?.settlementReceipt && row.content === t.text ? { ...t, text: historyText(row) } : t;
+  }) };
+}
 
 export interface SharedSummary {
   system: string;
@@ -25,7 +38,7 @@ export interface SharedSummary {
 }
 
 // 一次只处理最早一段以及一组完整归档。未成功的批次仍能在剧情档案里补生成。
-async function generate(m: StoryMemory, plan: SummaryPlan, cfg: StoryConfig, live: Live, shared?: SharedSummary) {
+async function generate(m: StoryMemory, plan: SummaryPlan, cfg: StoryConfig, live: Live, shared?: SharedSummary, history?: History) {
   const trace = generationScope((plan.kind === 'large' ? '剧情大总结 ' : '剧情小总结 ') + plan.id);
   try {
     if (shared?.sent) {
@@ -34,7 +47,12 @@ async function generate(m: StoryMemory, plan: SummaryPlan, cfg: StoryConfig, liv
       trace.watch({ content: shared.reply, traceId: shared.traceId });
       return applySummary(m, plan, shared.reply, true);
     }
-    const prompt = summaryPrompt(plan, cfg);
+    // 手动补总结时没有当前窗口，按需查询之前未总结的清算楼。重写历史总结由 readSource 直接核对。
+    if (!history && plan.kind === 'small' && !plan.previous && plan.rows.some(t => t.text.includes('<世界结算>'))) {
+      history = { rows: await loadForDisplay() };
+      if (!live()) return m;
+    }
+    const prompt = summaryPrompt(summaryView(plan, history), cfg);
     const reply = await requestStory(plan.kind === 'large' ? 'large' : 'summary', prompt.system, prompt.user, live.signal);
     if (!live()) return m;
     if (!reply) throw Error('剧情总结请求未完成');
@@ -46,7 +64,7 @@ async function generate(m: StoryMemory, plan: SummaryPlan, cfg: StoryConfig, liv
 }
 
 async function processBatch(base: StoryMemory, m: StoryMemory, cfg: StoryConfig,
-    live: Live, current: () => boolean, force: boolean, notice?: Notice, shared?: SharedSummary) {
+    live: Live, current: () => boolean, force: boolean, notice?: Notice, shared?: SharedSummary, history?: History) {
   const valid = () => live() && current() && data() === base;
   const saved: string[] = [];
   let failure = '';
@@ -58,7 +76,7 @@ async function processBatch(base: StoryMemory, m: StoryMemory, cfg: StoryConfig,
     if (!plan) continue;
     notice?.('正在整理剧情 ' + plan.id + '…');
     try {
-      m = await generate(m, plan, cfg, live, kind === 'small' ? shared : undefined);
+      m = await generate(m, plan, cfg, live, kind === 'small' ? shared : undefined, history);
       saved.push(plan.id);
     } catch {
       m = { ...m, failedBatch:kind, retryTurn:m.turn + cfg.smallEvery };
@@ -75,7 +93,7 @@ async function processBatch(base: StoryMemory, m: StoryMemory, cfg: StoryConfig,
 }
 
 // 杂项阶段只能预生成。待本轮所有关键变量和快照成功，再一次性发布本轮记忆。
-export function prepareStoryTurn(turn: number, rowId: number | undefined, input: string, text: string, notice?: Notice) {
+export function prepareStoryTurn(turn: number, rowId: number | undefined, input: string, text: string, notice?: Notice, history?: History) {
   if (rowId == null || !text.trim()) return;
   const live = captureBackground();
   const ss = useSettings.getState(), cfg = ss.storyConfig, initial = data();
@@ -85,7 +103,7 @@ export function prepareStoryTurn(turn: number, rowId: number | undefined, input:
   // 显式指定总结模型或独立记忆接口时，不能发给杂项模型代办。
   const reuse = !cfg.summaryModel.trim() && ss.nmUseSharedApi && !ss.apiRoutes?.nm?.length;
   const plan = reuse && turn >= (initial.retryTurn ?? 0) ? nextSmall(staged, cfg) : undefined;
-  const shared: SharedSummary | undefined = plan ? { ...summaryPrompt(plan,cfg,true), sent:false } : undefined;
+  const shared: SharedSummary | undefined = plan ? { ...summaryPrompt(summaryView(plan, history), cfg, true), sent:false } : undefined;
   async function settle(current: () => boolean, options?: { localOnly: boolean }) {
     if (!live() || !current()) return;
     const base = data();
@@ -99,14 +117,14 @@ export function prepareStoryTurn(turn: number, rowId: number | undefined, input:
       return;
     }
     if (options?.localOnly || turn < (base.retryTurn ?? 0)) { put(m); return; }
-    await processBatch(base,m,cfg,live,current,false,notice,base === initial ? shared : undefined);
+    await processBatch(base,m,cfg,live,current,false,notice,base === initial ? shared : undefined,history);
     // 编辑档案或伏笔使异步结果过期时，只补登记本轮原文，避免覆盖手动修改。
     if (live() && current() && data().turn < t.turn) put(recordTurn(data(),t));
   }
   return { shared, settle };
 }
 
-async function readSource(m: StoryMemory, id: string) {
+async function readSource(m: StoryMemory, id: string, forSummary = false) {
   const s = m.small.find(v=>v.id === id);
   if (!s) return regeneratePlan(m,id);
   if (!s.rowIds.length) throw Error('旧档没有保存原文楼号，可手动编辑');
@@ -119,7 +137,8 @@ async function readSource(m: StoryMemory, id: string) {
       throw Error('原文已变更或楼号已被其他世界使用，已保留原总结');
     }
     const prev = rows[index-1];
-    return { turn:s.from+i, rowId, world:s.world, input:prev?.role==='user' ? prev.content : '', text:rows[index].content };
+    return { turn:s.from+i, rowId, world:s.world, input:prev?.role==='user' ? prev.content : '',
+      text:forSummary ? historyText(rows[index]) : rows[index].content };
   });
   return regeneratePlan(m,id,turns);
 }
@@ -144,7 +163,7 @@ export async function summarizeNow(id?: string): Promise<string> {
   const cfg = useSettings.getState().storyConfig, base = data();
   try {
     if (!id) return await processBatch(base,base,cfg,live,live,true);
-    const plan = await readSource(base,id);
+    const plan = await readSource(base,id,true);
     if (!live() || data() !== base) return '进度已变化，本次操作已取消';
     const result = await generate(base,plan,cfg,live);
     if (!live() || data() !== base) return '进度已变化，本次结果未写入';

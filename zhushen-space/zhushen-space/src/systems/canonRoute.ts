@@ -1,3 +1,4 @@
+import { savePanelChange } from './panelAutoSave';
 import { CANON_STATIONS, CANON_SUXIAO } from '../data/canonRoute';
 import type { CanonStation } from '../data/canonRouteTypes';
 import { useCanonRoute } from '../store/canonRouteStore';
@@ -12,6 +13,17 @@ import type { SettlementPlan } from './settlementPlan';
 
 export function getCanonStation(index: number): CanonStation | undefined {
   return CANON_STATIONS[index];
+}
+
+// 结算解锁后由玩家主动换站，读档不应退回上一站或重复跳站。
+export function advanceCanonStation(expected: number) {
+  const route = useCanonRoute.getState();
+  const current = CANON_STATIONS[expected];
+  if (!route.enabled || expected !== route.stationIndex || !current || !CANON_STATIONS[expected + 1]
+      || !route.stations[current.id]?.cleared) return false;
+  route.advance();
+  savePanelChange();
+  return true;
 }
 
 const worldNorm = (s: string) => s.replace(/[\s·•・\-—_,，。、|｜()（）【】：:]/g, '').toLowerCase();
@@ -197,9 +209,10 @@ export function ratingScore(r?: string): number {
 const settleNorm = (s: string) => s.replace(/[\s·•・\-—_,，。、|｜()（）【】：:]/g, '').toLowerCase();
 
 /** 正文出现 <世界结算> 时调用：属当前站则抽 评价/世界之源 盖章，并返回横幅文案（非原著路线/对不上世界 → null）。 */
-export function captureCanonSettlement(reply: string, plan?: Pick<SettlementPlan, 'grade' | 'worldSource'>): string | null {
+export function captureCanonSettlement(reply: string, plan?: Pick<SettlementPlan, 'grade' | 'worldSource'> & Partial<Pick<SettlementPlan, 'forced' | 'complete'>>): string | null {
   const CR = useCanonRoute.getState();
-  if (!CR.enabled) return null;
+  // 中途离场有清算单，但不构成通过该站，也不能覆盖往次通关记录。
+  if (!CR.enabled || plan?.forced || plan?.complete === false) return null;
   const station = CANON_STATIONS[CR.stationIndex];
   if (!station) return null;
   const block = reply.match(/<世界结算>([\s\S]*?)<\/世界结算>/)?.[1] ?? '';

@@ -230,3 +230,10 @@ it.each([false, true])('完整档案来自首次回复，不额外调用模型�
     expect(chat).not.toHaveBeenCalled();
   } finally { chat.mockRestore(); }
 });
+
+it('仅将明确未设定的安全词记为尚未约定，保留已有约定，未知或缺项不补写', () => {
+  const actor = {...npc(),privateArchive:{},extra:{}};
+  expect(mergePrivateArchive(actor,{安全词:'未设定。',喜好:'未设定。'})).toEqual({安全词:'尚未约定安全词'});
+  expect(mergePrivateArchive(actor,{安全词:'未知'})).toEqual({});
+  expect(mergePrivateArchive({...actor,privateArchive:{安全词:'停'}},{安全词:'未设定'})).toEqual({安全词:'停'});
+});

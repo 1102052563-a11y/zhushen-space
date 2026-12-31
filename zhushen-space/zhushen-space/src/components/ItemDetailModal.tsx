@@ -1,3 +1,4 @@
+import { moveStorage, vaultLocked } from '../systems/personalVault';
 import { runStateTransaction } from '../systems/stateTransaction';
 import { isLoanItem } from '../systems/mpExchangeGuard';
 import { canDiscard, discardInventoryItem } from '../systems/inventoryActions';
@@ -141,6 +142,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
             {editing ? (
               <input
                 value={draft.name}
+                readOnly={item.forgeName?.locked}
                 onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                 className="w-full bg-void border border-god/40 rounded px-2 py-0.5 text-sm font-bold text-slate-100 focus:outline-none"
               />
@@ -178,6 +180,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
           {/* 物品展示与图片操作*/}
           <ItemImageBlock item={item} onUpdate={(patch) => updateItem(item.id, patch)} />
 
+          {item.forgeName && <div className="text-xs text-dim break-words">{item.forgeName.locked ? "真名已锁定" : "器名履历"} · 初名「{item.forgeName.original}」{item.forgeName.aliases?.filter(n=>n!==item.forgeName!.original).map(n=><span key={n}> · 曾用名「{n}」</span>)}</div>}
           <ItemStats item={item} owned={item} editor={editing ?
             <input value={draft.subType} onChange={e=>setDraft(d=>({...d, subType:e.target.value}))} aria-label="类型（细分）"
               placeholder="如 长刀 / 戒指 / 护符" className="w-full bg-void border border-god/40 rounded px-2 py-1 text-sm" />
@@ -437,10 +440,18 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
             <Ico d={item.locked ? ICO_LOCK_CLOSED : ICO_LOCK_OPEN} />
           </button>
 
+          {!item.equipped && <>
+            <button className="bp-control" onClick={()=>{
+              try { moveStorage([item],item.tactical?'carry':'tactical'); onClose(); } catch (e) { alert((e as Error).message); }
+            }}>{item.tactical ? '转为随身' : '设为战术'}</button>
+            <button className="bp-control" disabled={vaultLocked()} onClick={()=>{
+              try { moveStorage([item],'vault'); onClose(); } catch (e) { alert((e as Error).message); }
+            }}>{vaultLocked() ? '专属箱封锁' : '存入专属箱'}</button>
+          </>}
           {/* 放入/移出「不常用空间」（收纳·仅未装备物品；主背包列表将隐藏已收纳物品）*/}
           {!item.equipped && (
             <button
-              onClick={() => { updateItem(item.id, { archived: !item.archived }); onClose(); }}
+              onClick={() => { updateItem(item.id, { archived: !item.archived, tactical: false }); onClose(); }}
               className={`flex items-center gap-1 px-3 py-1.5 border rounded-lg text-sm font-mono transition-colors ${
                 item.archived ? 'border-amber-400/50 text-amber-300 bg-amber-400/10' : 'border-edge text-dim hover:border-amber-400/40 hover:text-amber-400'
               }`}

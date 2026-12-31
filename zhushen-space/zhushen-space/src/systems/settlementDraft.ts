@@ -3,12 +3,23 @@ import { useMisc } from '../store/miscStore';
 import { useMp } from '../store/multiplayerStore';
 import { usePlayer } from '../store/playerStore';
 import { useWorldRecord } from '../store/worldRecordStore';
-import { canChooseWorldKeys, requestsSeedExchange, requestsWorldKeys, seedExchangeInput, worldKeysInput } from './settlementIntent';
+import { isHomeWorld } from './worldScope';
+import { requestsSettlement, canChooseWorldKeys, requestsSeedExchange, requestsWorldKeys, seedExchangeInput, worldKeysInput } from './settlementIntent';
 import { buildSettlementPlan } from './settlementPlan';
 import { setSettlementWhitelist } from './settlementSelection';
 import { sourceVisit } from './worldSource';
 
 const standard = '【结算任务】';
+
+// 已回归后重复点击或手动重发结算，不应消耗一次正文请求或占用一楼。
+// 发送前拦截标准控件命令。结算卡入账时仍按最新世界重新校验。
+export function settlementUnavailable(input = standard) {
+  const text = input.trim();
+  if (!requestsSettlement(text) || (text.includes(standard) && text !== standard &&
+      !requestsSeedExchange(text) && !requestsWorldKeys(text))) return;
+  const world = useMisc.getState().worldName;
+  if (!world.trim() || isHomeWorld(world)) return '当前没有待结算的任务世界。请在任务世界中完成目标后再结算。';
+}
 
 // 弹窗只提供当前行程的选择。兑换不在这里执行，发送并完成世界结算后才入账。
 export function seedOffer() {

@@ -61,7 +61,7 @@ export function useGameStartup(ctx: Context) {
         return true;
       },
       send: (action, submitted) => current.current.sendMessage(action.input, {
-        replay: { images: action.images, decision: action.decision, submitted },
+        replay: { ...(action.entry && { entry:action.entry }), images: action.images, decision: action.decision, submitted },
       }),
       async recalculate(data, started) {
         const valid = initial.turns.phaseGuard();

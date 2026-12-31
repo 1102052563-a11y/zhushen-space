@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { beginRestore, cancelRestore, finishRestore } from './webChatStorage';
 import type { ChatMessage } from './chatMessage';
 import { loadForDisplay, suspendChatUntilReload, type StoredMsg } from './chatDb';
-import { debouncedLocalStorage, flushPersistWrites, persistWritesSuspended, resumePersistWrites } from './compressedStorage';
+import { debouncedLocalStorage, decompressMaybe, flushPersistWrites, persistWritesSuspended, resumePersistWrites } from './compressedStorage';
 import { gameStorage } from '../platform/gameStorage';
 import { ADVISOR_KEY, useAdvisor } from '../store/advisorStore';
 import { VARIABLE_MODE_KEY, isMvuMode, useNextGameVariableMode, useVariableMode } from '../store/variableMode';
@@ -10,6 +10,7 @@ import { TurnManager } from './turnManager';
 import { captureBackground } from './backgroundTasks';
 import { TURN_POINT_KEY, type TurnRollback } from './turnRecovery';
 import { bindBackgroundSave, bumpAutoSave } from './saveManager';
+import { bindPanelAutoSave } from './panelAutoSave';
 import {
   autoSaveSlot, AUTOSAVE_ID, AUTOSNAP_KEEP, AUTOSNAP_PREFIX, loadSlot, saveSlot, saveTurnPoint, UNDO_ID, undoPointHasChat, type SaveSlot,
 } from './saveManager';
@@ -44,7 +45,7 @@ vi.mock('./chatDb', async original => {
   };
 });
 
-const previous = [{ id: 1, role: 'assistant', content: '第29回合' }];
+const previous = [{ id: 1, role: 'assistant' as const, content: '第29回合' }];
 const current = [
   { ...previous[0], images: [{ url: 'late.png' }] },
   { id: 2, role: 'user', content: '前进' },
@@ -85,6 +86,54 @@ afterEach(() => {
   localStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('回合外批升 Lv.1→10 同步固定自动档，保留手动档、滚动档和回执', async () => {
+  const { useCharacters } = await import('../store/characterStore');
+  const { useItems } = await import('../store/itemStore');
+  const { useSettings } = await import('../store/settingsStore');
+  const { settleSkillUpgrade } = await import('./skillTraining');
+  const turns = new TurnManager();
+  const unbind = bindBackgroundSave(write => turns.run('save', write));
+  const stop = bindPanelAutoSave(turns, () => true, bumpAutoSave);
+  const items = useItems.getState(), characters = useCharacters.getState();
+  const prior = useSettings.getState().autoSaveEnabled;
+  try {
+    useSettings.setState({autoSaveEnabled:true});
+    useItems.setState({panelEvents:[],currency:{...items.currency,技能点:15}});
+    useCharacters.setState({characters:{}});
+    characters.addSkill('B1',{id:'S_B1_01',name:'霜步',level:'Lv.1',effect:'加速',rarity:'普通',desc:''});
+    const entry = useCharacters.getState().characters.B1.skills[0];
+    const rows: StoredMsg[] = [{id:1,role:'user',content:'前往工坊'}, {id:2,role:'assistant',content:'抵达工坊'}];
+    vi.mocked(loadForDisplay).mockResolvedValueOnce(structuredClone(rows));
+    const manual = await saveSlot(null,'手动',rows,false);
+    const auto = await autoSaveSlot(rows);
+    expect(auto).toMatchObject({saved:true,snapshot:true});
+    const state = (id:string,key:string) => JSON.parse(decompressMaybe(db.slots.get(id)!.data.stores[key])!).state;
+    const level = (id:string) => state(id,'drpg-characters').characters.B1.skills[0].level;
+    const wallet = (id:string) => state(id,'drpg-items');
+    const input={entry,ownerId:'B1',mode:'normal' as const,pay:'points' as const,isTalent:false,points:9};
+    settleSkillUpgrade(input,{level:'Lv.10',effect:'加速\n【Lv.10】短暂踏浪'});
+    await vi.waitFor(()=>expect(level(AUTOSAVE_ID)).toBe('Lv.10'));
+    expect(wallet(AUTOSAVE_ID)).toMatchObject({currency:{技能点:6},panelEvents:[{source:'技能升级'}]});
+    expect(loadForDisplay).toHaveBeenCalledOnce();
+    expect(db.slots.size).toBe(3);
+    for(const id of [manual,auto.snapshotId]){
+      expect(level(id)).toBe('Lv.1');
+      expect(wallet(id).currency.技能点).toBe(15);
+    }
+    useSettings.setState({autoSaveEnabled:false});
+    settleSkillUpgrade({...input,entry:useCharacters.getState().characters.B1.skills[0],points:1},{level:'Lv.11'});
+    await Promise.resolve();
+    expect(loadForDisplay).toHaveBeenCalledOnce();
+    expect(level(AUTOSAVE_ID)).toBe('Lv.10');
+  } finally {
+    stop(); unbind();
+    useCharacters.setState(characters,true);
+    useItems.setState(items,true);
+    useSettings.setState({autoSaveEnabled:prior});
+    flushPersistWrites();
+  }
 });
 
 it('找不到存档时保持后台任务，正式读档在提交前取消，失败后仅允许新任务', async () => {
@@ -263,6 +312,76 @@ async function webTurnPoint() {
   vi.mocked(loadForDisplay).mockResolvedValue(structuredClone(rows));
   return { before, rows, rollback };
 }
+
+it.each(['新回退点', '旧回退点', '普通旧档'])('首次入场前没有世界志，%s 恢复后重放只产生一趟行程和一笔奖励', async mode => {
+  const { useWorldRecord } = await import('../store/worldRecordStore');
+  const { useMisc } = await import('../store/miscStore');
+  const { useItems } = await import('../store/itemStore');
+  const { usePlayer } = await import('../store/playerStore');
+  const { replayWorldEntry } = await import('./worldEntry');
+  const { walletReset } = await import('./ledger/walletCore');
+  const restore = [useWorldRecord, useMisc, useItems, usePlayer].map(store => {
+    const state = store.getState();
+    return () => store.setState(state as never, true);
+  });
+  // 测试环境不连浏览器会话库，保留原页恢复的真实状态重载、入场与货币流程。
+  vi.spyOn(await import('./chatDb'), 'resumeRestoredChat').mockImplementation(async install => install(previous as ChatMessage[]));
+  const kv = await import('./ledger/coreKv');
+  vi.spyOn(kv, 'resetEventCoresIdb').mockResolvedValue();
+  vi.spyOn(kv, 'commitCoreValue').mockResolvedValue();
+  const key = 'drpg-worldrecord';
+  const entry = { id: 2, card: { name: '烽火渡口', tier: '一阶' } };
+  const enter = () => {
+    replayWorldEntry(entry, entry.id);
+    useItems.getState().adjustCurrency('乐园币', 100, '护送委托', true);
+  };
+  try {
+    useWorldRecord.setState(useWorldRecord.getInitialState(), true);
+    useMisc.setState({ worldName: '轮回乐园', turnCount: 29 });
+    useItems.setState(s => ({ currency: { ...s.currency, 乐园币: 70 } }));
+    localStorage.removeItem(key);
+    const point = mode === '普通旧档' ? undefined : await saveTurnPoint(previous, 29);
+    const id = point ? UNDO_ID : await saveSlot(null, '第一次出发', previous, false);
+    const stores = db.slots.get(id)!.data.stores;
+    expect(stores).not.toHaveProperty(key);
+    if (mode === '旧回退点') {
+      const old = JSON.parse(stores[TURN_POINT_KEY]);
+      old.missing = old.missing.filter((k: string) => k !== key);
+      stores[TURN_POINT_KEY] = JSON.stringify(old);
+    }
+    enter();
+    expect(useWorldRecord.getState().records).toHaveLength(1);
+    const prefs = '{"state":{"historyLimit":17}}';
+    localStorage.setItem('drpg-settings', prefs);
+    const check = point ? { turn: 30, point, keepCosmos: mode === '新回退点' } : undefined;
+    expect(await loadSlot(id, undefined, check, vi.fn())).toBe(true);
+    expect(localStorage.getItem('drpg-settings')).toBe(prefs);
+    expect(useItems.getState().currency.乐园币).toBe(70);
+    expect(useWorldRecord.getState().records).toHaveLength(0);
+    expect(useWorldRecord.getState().activeId).toBeNull();
+    enter();
+    expect(useItems.getState().currency.乐园币).toBe(170);
+    expect(useWorldRecord.getState().records).toMatchObject([
+      { name: entry.card.name, instanceId: 1, status: 'active', entryMessageId: 2 },
+    ]);
+  } finally {
+    resumePersistWrites();
+    walletReset();
+    restore.forEach(fn => fn());
+    flushPersistWrites();
+  }
+});
+
+it.each([true, false])('已有世界志时保留档案和草稿，不沿用另一趟行程，回退 %s', async undo => {
+  const key = 'drpg-worldrecord';
+  const old = { records: [{ id: 'a', status: 'left' }, { id: 'b', status: 'draft' }], activeId: null };
+  localStorage.setItem(key, JSON.stringify({ state: old, version: 0 }));
+  const point = undo ? await saveTurnPoint(previous, 29) : undefined;
+  const id = point ? UNDO_ID : await saveSlot(null, '入场前', previous, false);
+  localStorage.setItem(key, JSON.stringify({ state: { records: [{ id: 'c', status: 'active' }], activeId: 'c' } }));
+  expect(await loadSlot(id, undefined, point && { turn: 30, point })).toBe(true);
+  expect(JSON.parse(localStorage.getItem(key)!).state).toEqual(old);
+});
 
 it.each([true, false])('网页同楼 MVU 重算保留已提交的棋盘，普通回退还原原档，曾有棋盘 %s', async hasBoard => {
   const key = 'drpg-cosmos';

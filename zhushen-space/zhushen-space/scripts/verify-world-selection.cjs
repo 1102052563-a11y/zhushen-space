@@ -16,12 +16,18 @@ const requested = ['雾港书屋', '雨巷维修所', '潮声快车', '晚星市
 
 async function scenario(browser, mode) {
   const calls = [];
+  const deletions = [];
   const cloudTest = ['cloudCover', 'mobileCloudCover', 'compactCover'].includes(mode);
   const { page, button, current, start, until, deliver, errors, close } = await openGame(browser, {
     settings: cloudTest ? { uiTheme: 'paradise-reincarnation' } : {},
     keys: ['drpg-misc'], models: ['text', 'world'],
     progress: stores => ({ turn: read(stores, 'drpg-misc').turnCount }),
-    delayed: mode === 'cancel' ? '本次只补' : undefined,
+    delayed: mode === 'cancel' ? '本次只补' : mode === 'delete' ? '仅输出 1 个对象' : undefined,
+    onDialog(dialog) {
+      if (dialog.type() !== 'confirm' || !dialog.message().includes('删除这批')) return;
+      deletions.push(dialog.message());
+      return deletions.length > 1;
+    },
     async respond({ model, messages, prompt, gate }) {
       if (model === 'text') return '钟声响起，准备出发。';
       if (model !== 'world') return '[]';
@@ -32,7 +38,7 @@ async function scenario(browser, mode) {
         const example = messages.map(m => '=== ' + m.role.toUpperCase() + ' ===\n' + m.content).join('\n\n');
         writeFileSync(join(process.env.ZS_WORLD_SHOTS, 'offline-prompt.txt'), example, 'utf8');
       }
-      if (mode === 'repair' || mode === 'cancel' || mode === 'mobile' || mode === 'field') {
+      if (['repair', 'cancel', 'mobile', 'field', 'delete'].includes(mode)) {
         if (calls.length === 1) {
           const rows = [make(names[2]), make(names[0]), { ...make(names[1]), identity: '' },
             { name: names[0], desc: '残缺重复' }, make('错误替换')];
@@ -42,6 +48,7 @@ async function scenario(browser, mode) {
           if (mode === 'cancel') await gate;
           return JSON.stringify([make(names[mode === 'field' ? 1 : 0])]);
         }
+        if (mode === 'delete' && calls.length === 3) await gate;
       }
       if (cloudTest) return JSON.stringify(names.map(name => name === 'Z高达' ? {
         ...make(name), dangerLevel: 'LV.6，提坦斯热兵器宪兵戒备森严，且奥古夺机引发的MS战斗余波随时波及街区，容错率较低。',
@@ -312,15 +319,45 @@ async function scenario(browser, mode) {
         await page.getByPlaceholder('世界名称', { exact: true }).fill('编辑后的书屋');
         await button('✓ 完成编辑').click();
         await button('✕ 关闭').click();
+        const checkDelete = mode === 'delete' || mode === 'mobile';
+        const remove = button('删除世界卡');
+        if (checkDelete) {
+          await shot('review');
+          await remove.click();
+          assert.match(deletions[0], /3 张世界卡/);
+          await button(/重看世界卡/).click();
+          await title('编辑后的书屋').waitFor();
+          await button('✕ 关闭').click();
+        }
         await button('仅补缺项').click();
-        if (field) await button(/查看第 2 个世界 编辑后的书屋/).click();
-        await title('编辑后的书屋').waitFor();
-        await page.getByText('巡灯见习生', { exact: true }).first().waitFor();
-        assert.deepEqual(calls[2].names, [requested[field ? 1 : 3]]);
-        assert.equal(await button('仅补缺项').count(), 0);
-        await button(/查看第 4 个世界 晚星市集/).click();
-        await title(requested[3]).waitFor();
-        await shot('complete');
+        if (mode === 'delete') {
+          await until(() => calls.length === 3); // 补卡尚未返回时删除
+        } else {
+          if (field) await button(/查看第 2 个世界 编辑后的书屋/).click();
+          await title('编辑后的书屋').waitFor();
+          await page.getByText('巡灯见习生', { exact: true }).first().waitFor();
+          assert.deepEqual(calls[2].names, [requested[field ? 1 : 3]]);
+          assert.equal(await button('仅补缺项').count(), 0);
+          await button(/查看第 4 个世界 晚星市集/).click();
+          await title(requested[3]).waitFor();
+          await shot('complete');
+          if (checkDelete) await button('✕ 关闭').click();
+        }
+        if (checkDelete) {
+          await remove.click();
+          assert.match(deletions[1], mode === 'delete' ? /3 张世界卡/ : /4 张世界卡/);
+          if (mode === 'delete') await deliver();
+          await button(/^🌍 选择世界$/).waitFor();
+          assert.equal(await page.locator('.world-card-panel').count(), 0);
+          assert.equal(await button(/重看世界卡|打开世界卡|删除世界卡|仅补缺项/).count(), 0);
+          assert.equal(await page.getByText(/已生成 \d+ 张世界卡/).count(), 0);
+          await shot('deleted');
+          await button(/^🌍 选择世界$/).click();
+          await custom.fill('远海新城');
+          await button(/单独生成/).click();
+          await title('远海新城').waitFor();
+          await page.getByText(/已生成 1 张世界卡/).waitFor();
+        }
       }
     }
     for (const { prompt, input, names } of calls) {
@@ -339,5 +376,5 @@ async function scenario(browser, mode) {
   } finally { await close(); }
 }
 
-run(scenario, ['catalog', 'mobileCatalog', 'leisure', 'offline', 'repair', 'field', 'mobile', 'cancel', 'cover', 'mobileCover', 'cloudCover', 'mobileCloudCover', 'compactCover'])
+run(scenario, ['catalog', 'mobileCatalog', 'leisure', 'offline', 'repair', 'field', 'mobile', 'cancel', 'delete', 'cover', 'mobileCover', 'cloudCover', 'mobileCloudCover', 'compactCover'])
   .catch(error => { console.error(error); process.exitCode = 1; });

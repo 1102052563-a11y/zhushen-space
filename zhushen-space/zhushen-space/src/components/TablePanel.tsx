@@ -26,7 +26,9 @@ export function ReceiptView({receipt:c}:{receipt:Receipt}){
     <div className="tp-line"><b>{c.name}{r.intent.target?' → '+r.intent.target:''}</b><span>{rolled||r.passive?r.skill+' · '+edge[r.edge]:'免掷'}</span></div>
     <div className="tp-action">{r.intent.action}</div>
     <div className="tp-out">
-      {rolled&&<DiceMark key={c.draws.length} value={String(r.chosen)} active/>}
+      {rolled && (r.dice.length > 1 ? <div className="tp-pair" aria-hidden="true">
+        {r.dice.map((n,i)=><div key={i} data-chosen={n===r.chosen}><DiceMark value={String(n)} active/></div>)}
+      </div> : <DiceMark key={c.draws.length} value={String(r.chosen)} active/>)}
       <div><strong>{outcome}</strong>
         {(rolled||r.passive)&&<div>{detail(r)}</div>}
         <div className="tp-faint">{formula(r)}</div>
@@ -72,7 +74,7 @@ export default function TablePanel({plans,onCancel,onConfirm,confirmLabel='确�
       {plans[i].inspiration&&!spent&&i===count-1&&c.result.dice.length>0&&
         <div className="tp tp-inspire">
           <span>英雄激励 · 重投一枚，必须接受新点数</span>
-          <div className="tp-row">{c.result.dice.map((d,j)=><button type="button" key={j} onClick={()=>replace(j)}>重投 {c.draws[j]?.label}（{d}）</button>)}</div>
+          <div className="tp-row">{c.result.dice.map((d,j)=><button type="button" key={j} onClick={()=>replace(j)}>重投 {c.draws[j+(c.result.rerolledPair?2:0)]?.label}（{d}）</button>)}</div>
         </div>}
     </div>)}</div>
     {p&&r&&<div className="tp tp-preview">
@@ -86,6 +88,7 @@ export default function TablePanel({plans,onCancel,onConfirm,confirmLabel='确�
           <div><span>通过率</span><b>{Number(r.chance.toFixed(2))}%</b></div>
         </div>
         <div className="tp-faint">{formula(r)}{!r.proficiency?'　无熟练加值':''}</div>
+        {r.luckyPair&&<div className="tp-faint">幸运护佑生效 · 双一自动重掷一次</div>}
         <div className="tp-faint">{r.reason}</div>
         {before&&<div className="tp-talk">长交涉　兴趣 {before.interest}/5 · 耐心 {before.patience}/3{r.social?.hitMotive?' · 切中动机':''}</div>}
         <div className="tp-risk">{before?'只判定本条论点。耐心耗尽时按兴趣决定最终结果。':<><div><b>成功</b>{p.intent.good}</div><div><b>失败</b>{p.intent.bad}</div></>}</div>

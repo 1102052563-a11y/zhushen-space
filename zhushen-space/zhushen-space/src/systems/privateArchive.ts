@@ -252,6 +252,9 @@ export function mergePrivateArchive(n: ArchiveActor, patch: unknown, options: { 
     let value = next;
     const old = prior[key];
     if (options.manual) { result[key] = value; continue; }
+    // “未设定”在此字段明确表示尚未约定，不生成实际词语，也不允许清除已有约定。
+    if (key === '安全词' && /^(?:尚)?未设定[。.]?$/.test(String(value)) && isArchiveUnknown(old))
+      value = '尚未约定安全词';
     if (needsDetail(key, value)) continue;
     if (String(old) === String(value) && old !== undefined) { result[key] = value; continue; }
     const conflict = historyConflict(key, old, value);

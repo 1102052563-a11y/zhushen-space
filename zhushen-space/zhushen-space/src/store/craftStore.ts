@@ -10,6 +10,7 @@ import { availableForCraft, craftRecipeOf, matchCraftRecipe, type CraftDiscovery
 import { inspectLearnedRecipe, learnedEffectKey, learnedIssue, ownedRecipe, recipeParts, type LearnedTarget } from '../systems/craftLearned';
 import { useCharacters } from './characterStore';
 import { territoryCraftDiscount } from '../systems/territoryStaff';
+import { savePanelChange } from '../systems/panelAutoSave';
 
 /* ════════════════════════════════════════════
    合成工坊 store（drpg-craft）
@@ -285,7 +286,12 @@ export const useCraft = create<CraftState>()(
       setPending: (products) => set((s) => ({ session: { ...s.session, pending: products, phase: 'preview', error: undefined } })),
       setError: (msg) => set((s) => ({ session: { ...s.session, phase: 'error', error: msg } })),
       resetResult: () => set((s) => ({ session: { ...s.session, pending: null, pendingSet: null, phase: 'generating', error: undefined } })),
-      backToStaging: () => set((s) => ({ session: { ...s.session, pending: null, pendingSet: null, quality: null, cost: 0, phase: 'idle', error: undefined } })),
+      backToStaging: () => {
+        const { session } = get();
+        set({ session: { ...session, pending: null, pendingSet: null, quality: null, cost: 0, phase: 'idle', error: undefined } });
+        // 玩家主动撤销后本炉已结束。手工费不退，保留未消耗的材料。
+        if (session.cost > 0) savePanelChange();
+      },
 
       recordDiscovered: (names) =>
         set((s) => {

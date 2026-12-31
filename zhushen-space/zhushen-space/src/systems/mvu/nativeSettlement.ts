@@ -1,3 +1,6 @@
+import { checkVaultGains } from '../vaultVisibility';
+import { battleView } from './battleView';
+import { checkContextAccess } from './contextAccess';
 import type { MvuBaseline, MvuSettlement } from './narrative';
 import type { PatchContext } from './protocol';
 import { checkAction, preserveInquiryJob } from './actionBoundary';
@@ -29,6 +32,12 @@ export function nativeSettlement(before: MvuBaseline, code: string, separate: bo
   nativeCastData(data);
   addNativeFields(data);
   const { after, patch, errors } = nativePatch(data, raw);
+  checkVaultGains(after,facts?.story ?? '');
+  const policy = before.context;
+  if (policy?.budget && policy.options.battleFocus && facts) {
+    const focus = battleView(data,facts.input,separate ? facts.story : '',policy.recent,policy.participants);
+    if (focus) for (const op of patch.operations) checkContextAccess(data,focus.view,op);
+  }
   // 原生仍直接落盘。仅对能对应到本次行动前真实面板收据的重复记账做去重。
   const events = useItems.getState().panelEvents;
   const panelTrades: PanelEntry[] = [];

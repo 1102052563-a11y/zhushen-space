@@ -1,3 +1,4 @@
+import { replayWorldEntry } from './worldEntry';
 import { setLastUserMessage } from '../store/promptOverrideStore';
 import type { TextGenPreset } from '../store/settingsStore';
 import type { ChatMessage } from './chatMessage';
@@ -35,6 +36,7 @@ export function replayNarrative(ctx: Session, data: ReturnType<typeof readRecalc
     row = { id: inputId, role: 'user', content, ...(content !== input ? { raw: input } : {}) };
   }
 
+  if (data.entry) replayWorldEntry(data.entry, inputId);
   started();
   state.invalidateReplay();
   // 首轮重算恢复到零楼。复用已核对的开局快照，旧档没有时再重建。

@@ -111,3 +111,20 @@ it('两种浏览器存储均无法容纳带图重放记录时在回退前报错'
     session.mockRestore();
   }
 });
+
+it('入场卡经原页或跨页重放只恢复目标行程，清除未声明字段',()=>{
+ const input='【进入世界：渡口】\n旧驿站';
+ const entry={id:7,card:{name:'渡口',worldType:'原生世界'},from:'A1'};
+ const row={...user,content:input,raw:input};
+ const receive=vi.fn<(intent:StartupIntent)=>void>();
+ stageRegeneration(4,row,receive,entry)();
+ const regen=startupRecovery(receive.mock.calls[0][0],3,true);
+ expect(()=>stageRegeneration(4,row,receive,{...entry,id:4})).toThrow();
+ expect(()=>stageRecalculation(4,row,{...data,entry},receive)).toThrow();
+ expect(regen).toMatchObject({kind:'regen',action:{entry}});
+ clearReplay();
+ stageRecalculation(4,row,{...data,input,entry},receive)();
+ const revar=startupRecovery(receive.mock.calls[1][0],3,true);
+ expect(revar).toMatchObject({kind:'revar',data:{entry}});
+ expect(()=>readRecalculation(JSON.stringify({...data,entry,turn:4,input:'别的行动'}),3)).toThrow();
+});

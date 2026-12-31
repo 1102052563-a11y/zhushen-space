@@ -149,6 +149,25 @@ const misplaced = {
 };
 
 describe('完整回合的字段层级及修正说明', () => {
+  it('首次单条具名记忆可以追加，不能整表改写、覆盖已有记忆或移植到其他人', () => {
+    const empty = { shortTerm: [], longTerm: [], core: [] };
+    const actor = { 姓名: '韩奎', 在场: true, 新增记忆: [], _记忆: empty };
+    const data = { ...snapshot(), 在场NPC: { C1: actor } };
+    const row = { 时间: '第一日 12:05', 地点: '栈内', 内容: '收下两份清册' };
+    const op = { op: 'replace', path: '/NPC/C1/记忆', value: [row] };
+    expect(parseMvuReply(update([op]), data)).toMatchObject({ 在场NPC: { C1: { 新增记忆: [row], _记忆: empty } } });
+    for (const value of [[], [row, row], [{ ...row, _编号: 'C2' }], [{ 内容: '旧记忆' }]]) {
+      expect(() => parseMvuReply(update([{ ...op, value }]), data)).toThrow();
+    }
+    for (const path of ['/NPC/韩奎/记忆', '/NPC/C1/_记忆', '/NPC/C2/记忆']) {
+      expect(() => parseMvuReply(update([{ ...op, path }]), data)).toThrow();
+    }
+    for (const k of Object.keys(empty)) {
+      const saved = { ...actor, _记忆: { ...empty, [k]: [row] } };
+      expect(() => parseMvuReply(update([op]), { ...data, 在场NPC: { C1: saved } })).toThrow();
+    }
+  });
+
   it('公开 NPC 路径的清册和短期记忆可同批提交，其他受保护字段仍拒绝', () => {
     const data = { ...snapshot(), 在场NPC: { C1: { 姓名: '韩奎', 新增记忆: [], 新增物品: [] } } };
     const memory = { op: 'insert', path: '/NPC/C1/记忆/shortTerm/-', value: { time: '12:05', location: '栈内', content: '收下清册' } };

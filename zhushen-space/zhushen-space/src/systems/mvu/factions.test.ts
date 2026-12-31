@@ -84,6 +84,49 @@ it('优先保留模型明确写入的档案，同世界归档和别名不重建�
   expect(live().F4).toMatchObject({ name: '青石公司', worldName: '白城' });
 });
 
+it('新增势力可复述快照中的当前世界，归属与编号仍由前端登记', () => {
+  const world = '原生世界-烽火渡口';
+  useMisc.setState({ worldName: world });
+  const { data } = buildFactions();
+  const snapshot = { ...data, 主角: {}, 世界: { 名称: world }, 杂项: {}, 新增NPC: [], 返场NPC: [] };
+  const rows = [
+    { 名称: '北岸巡查队', 势力关系: '北境镇军:上级;渡口巡检司:协同', 对主角态度: 15 },
+    { 名称: '北境军司', 势力关系: '北岸巡查队:下属;渡口巡检司:协同', 对主角态度: 0 },
+  ];
+  const ops = rows.map(row => ({ op: 'insert', path: '/势力/' + row.名称, value: { ...row, _世界: world } }));
+  const notes: string[] = [];
+  const next = applyMvuPatch(ops, snapshot, undefined, notes, { relaxed: true }, [47, 48]);
+  expect(next.新增势力).toEqual(rows);
+  expect(ops[0].value._世界).toBe(world);
+  expect(notes.join('')).toMatch(/第48条.*_世界.*第49条.*_世界/);
+  const write = planFactions(data, { ...data, 新增势力: next.新增势力 }, '北岸巡查队受命于北境军司。');
+  runStateTransaction('新增巡查组织', write);
+  expect(live().F1).toMatchObject({ name: rows[0].名称, worldName: world, favorToPlayer: 15 });
+  expect(live().F2).toMatchObject({ name: rows[1].名称, worldName: world, favorToPlayer: 0 });
+});
+
+it('势力世界复述拒绝异世界、空快照、其他只读字段及改写旧档，保留新增档案校验', () => {
+  useFaction.getState().upsertFaction('F1', { name: '巡夜队', worldName: '白城' });
+  const { data } = buildFactions();
+  const snapshot = { ...data, 主角: {}, 世界: { 名称: '白城' }, 杂项: {}, 新增NPC: [], 返场NPC: [] };
+  const draft = { 名称: '白塔会', _世界: '白城' };
+  const patch = (op: object, source: Record<string, unknown> = snapshot) =>
+    applyMvuPatch([op], source, undefined, [], { relaxed: true });
+  for (const _世界 of ['边城', '白城 ', '', null, { 名称: '白城' }])
+    expect(() => patch(add({ ...draft, _世界 }))).toThrow(/只读/);
+  expect(() => patch(add(draft), data)).toThrow(/只读/);
+  expect(() => patch(add({ ...draft, _世界: '' }), { ...snapshot, 世界: { 名称: '' } })).toThrow(/只读/);
+  expect(() => patch(add({ ...draft, _锁定字段: [] }))).toThrow(/只读/);
+  expect(() => patch(add({ ...draft, 新增大事: [{ _世界: '白城' }] }))).toThrow(/只读/);
+  expect(() => patch(set('_世界', '白城'))).toThrow(/只读/);
+  const prepare = (extra: object) => planFactions(data,
+    { ...data, 新增势力: patch(add({ ...draft, ...extra })).新增势力 }, '白塔会。');
+  expect(() => prepare({ 对主角态度: '十五点' })).toThrow(/对主角态度/);
+  expect(() => prepare({ 其他列: 1 })).toThrow(/未知字段/);
+  expect(() => prepare({ 名称: '巡夜队' })).toThrow(/同名/);
+  expect(Object.keys(live())).toEqual(['F1']);
+});
+
 it('宽松档只在缺少正式背景时采用势力简介，严格档及未知字段仍交业务校验', () => {
   const { data } = buildFactions();
   const snapshot = { ...data, 主角: {}, 世界: {}, 杂项: {}, 新增NPC: [], 返场NPC: [] };
@@ -225,6 +268,67 @@ it('大事别名不开放旧记录、锁定项、未列出的编号或其他同�
   expect(Object.keys(live())).toEqual(['F1', 'F2']);
 });
 
+it('继承第73楼只略过同界已登记的北境镇军，同批新建与按编号结算的大事和态度完整保留', () => {
+  const world = '原生世界-烽火渡口';
+  useMisc.setState({ worldName: world, turnCount: 73 });
+  const store = useFaction.getState();
+  store.upsertFaction('F1', { name: '南岸商盟', worldName: world, favorToPlayer: 30 });
+  store.upsertFaction('F4', { name: '北境镇军', worldName: world, type: '驻军', territory: '北岸',
+    favorToPlayer: -10, extra: { 贡献: '28' }, lastSeenTurn: 68 });
+  store.upsertFaction('F5', { name: '北岸巡查队', worldName: world, favorToPlayer: 15 });
+  store.upsertFaction('F6', { name: '北境军司', worldName: world });
+  const prior = structuredClone(live().F4);
+  const { data } = buildFactions();
+  const next = applyMvuPatch([
+    { op: 'insert', path: '/势力/北境镇军', value: { 名称: '北境镇军', 类型: '军方', 地盘: '外围', 对主角态度: 0, 状态: '正常运作' } },
+    { op: 'insert', path: '/势力/漕帮', value: { 名称: '漕帮', 类型: '帮会' } },
+    { op: 'insert', path: '/势力/F5/大事/-', value: { 描述: '到场巡逻' } },
+    { op: 'insert', path: '/势力/F1/大事/-', value: { 描述: '清点货物' } },
+    { op: 'replace', path: '/势力/F5/对主角态度', value: 20 },
+    { op: 'replace', path: '/势力/F1/对主角态度', value: 33 },
+  ], data);
+  const repairs: string[] = [];
+  const write = withRelaxedMvu(true, () => planFactions(data, next, '漕帮在渡口等候。', world, { cast: {}, repairs }));
+  expect(repairs.join('')).toMatch(/北境镇军.*重复建档/);
+  expect(live().F7).toBeUndefined();
+  runStateTransaction('继承世界势力', write);
+  expect(live().F4).toEqual(prior);
+  expect(live().F7).toMatchObject({ name: '漕帮', worldName: world });
+  expect(live().F8).toBeUndefined();
+  expect(live().F1).toMatchObject({ favorToPlayer: 33, deeds: [{ description: '清点货物' }] });
+  expect(live().F5).toMatchObject({ favorToPlayer: 20, deeds: [{ description: '到场巡逻' }] });
+});
+
+it('重复建档不吞按原编号的显式更新，不绕过名称、字段、引用、归档和入场世界校验', () => {
+  const store = useFaction.getState();
+  store.upsertFaction('F1', { name: '白塔会', worldName: '白城', extra: { 别名: '守塔人' }, favorToPlayer: 12 });
+  store.upsertFaction('F2', { name: '红塔会', worldName: '边城' });
+  const draft = { 名称: '白塔会', 对主角态度: 0 };
+  expect(() => plan([add(draft)])).toThrow('同名');
+  withRelaxedMvu(true, () => {
+    plan([add(draft), set('首领', '林某')])();
+    expect(live().F1).toMatchObject({ leader: '林某', favorToPlayer: 12 });
+    for (const extra of [{ 名称: '守塔人' }, { 名称: '白·塔会' }, { 名称: ' 白塔会' }, { 世界: '白城' },
+      { 势力关系: 'F2：敌对' }, { 核心成员: 'C998' }, { 地盘: '<bad>' }, { 对主角态度: '友善' },
+      { 状态: '已覆灭' }, { 新增大事: [{ 描述: '城门失守' }] }])
+      expect(() => plan([add({ ...draft, ...extra })])).toThrow();
+    const { data } = buildFactions();
+    const register = (name: string, target?: string) =>
+      planFactions(data, { ...data, 新增势力: [{ 名称: name }] }, name, target);
+    expect(() => register('红塔会', '边城')).toThrow('同名');
+    expect(() => planFactions(data, { ...data, 新增势力: [draft, draft] }, '白塔会')).toThrow('同名');
+    for (const field of [{ inCurrentWorld: false }, { frozenByRecord: 'W1' }, { isDestroyed: true }, { worldName: '' }]) {
+      store.upsertFaction('F1', { inCurrentWorld: true, frozenByRecord: undefined, isDestroyed: false, worldName: '白城', ...field });
+      expect(() => plan([add(draft)])).toThrow('同名');
+    }
+    store.upsertFaction('F1', { worldName: '白城' });
+    store.upsertFaction('F3', { name: '白塔会', worldName: '白城' });
+    expect(() => plan([add(draft)])).toThrow('同名');
+    store.upsertFaction('F3', { name: '青塔会', extra: { 别名: '白塔会' } });
+    expect(() => plan([add(draft)])).toThrow('同名');
+  });
+});
+
 it('跨世界同名势力不能借入场回合修改原档案，新世界可独立建档', () => {
   plan([add()])();
   const { data } = buildFactions();
@@ -301,4 +405,14 @@ it('同轮事务回滚，提交前再检字段锁、世界边界及并发变化'
   useMisc.setState({ lastWorldSettleAt: useMisc.getState().lastWorldSettleAt + 1 });
   expect(next).toThrow('变化');
   expect(live().F1.goal).toBe('返航');
+});
+
+it('宽松模式只允许末端大事对象以 replace 表示追加，仍保护旧索引和锁', () => {
+  plan([add()])();
+  const target = set('大事/-',{ 描述:'巡夜队封路' });
+  expect(() => withRelaxedMvu(false,() => plan([target]))).toThrow();
+  expect(() => withRelaxedMvu(true,() => plan([set('大事/0',target.value)]))).toThrow();
+  expect(() => withRelaxedMvu(true,() => plan([set('大事/-','错误格式')]))).toThrow();
+  withRelaxedMvu(true,() => plan([set('目标','查清封路'),target]))();
+  expect(live().F1.deeds).toMatchObject([{description:'巡夜队封路'}]);
 });

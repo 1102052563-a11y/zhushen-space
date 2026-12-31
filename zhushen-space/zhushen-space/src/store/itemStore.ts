@@ -337,7 +337,9 @@ export interface InventoryItem {
   appearance?: string;
   notes?: string;
   acquisition?: string;   // 获得途径
+  settlementChestId?: string;  // 同名通关箱按旅程独立保留，不能与旧箱堆叠
   locked?: boolean;       // 锁定后不可删除
+  tactical?: boolean;  // 战术快捷物品，仅对随身库存生效
   archived?: boolean;     // 放入「不常用空间」：主列表隐藏，仅在不常用空间可见（纯收纳·不影响装备/数值/演化）
   // ── 固定条目模板（物品/装备生成必填，对齐生成卡格式）──
   origin?: string;        // 产地（如 黑铁纪元·废都）
@@ -356,6 +358,7 @@ export interface InventoryItem {
   maxEnhanceLevel?: number;  // 历史最高强化等级（高水位）：词缀只在峰值刷新时按此生成；降级不降此值（降级只降属性，词缀不消失）
   affixLevel?: number;    // 已用 AI 结算过词缀的等级（持久化）；待结算 = floor(maxEnhanceLevel/3) > floor(affixLevel/3)，故退出重开仍能结算，结算成功才推进到峰值
   awakenLv?: number;      // 旧装备保留的觉醒阶数
+  forgeName?: { original: string; aliases: string[]; locked: boolean };  // 进阶真名，仅由本人确认后绑定
   ascendLv?: number;      // 品级进阶次数（强化所·品级进阶：沿 ITEM_GRADES 一次+1档，0/缺省=未进阶）
   craft?: EquipCraftState;   // 装备工艺状态（强化所·🔨工艺：锻造潜力已用量/腐化封印/履历）；systems/equipCraft.ts
   equipSet?: string;      // 该装备件所属**锻造套装** key（equipSetStore；合成工坊「套装锻造」入库时烘焙）——按已装备同套件数递进激活套装效果；与 gemSet（宝石套装）互不相干
@@ -397,6 +400,7 @@ export type DeletedItem = InventoryItem & {
 };
 
 interface ItemState {
+  personalVault: InventoryItem[];
   shopOrders: string[]; // 随库存写入检查点，不依赖易清理的面板摘要或内存影子账本
   savedWalletTrail?: string;  // 仅在插槽导入时交给账本启动步骤
   panelEvents: import('../systems/panelHistory').PanelEntry[];
@@ -519,6 +523,7 @@ const recipeStack = (it: { tags?: string[]; effect?: string; category?: string }
 export const useItems = create<ItemState>()(
   persist(
     (set): ItemState => ({
+      personalVault: [],
       items: [],
       currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 },
       recentlyDeleted: [],
@@ -572,9 +577,9 @@ export const useItems = create<ItemState>()(
           }
           // ② 同名堆叠：可堆叠类（消耗品/材料…）、未装备 → 累加数量到已有同名同品质条目，不再新建行
           // 领地取回的快照必须独立还原，不能被同名材料吞掉锁定状态、词缀或其他字段。
-          if (source !== 'territory' && !wantEquipped && isStackableCat(item.category)) {
+          if (source !== 'territory' && !item.settlementChestId && !wantEquipped && isStackableCat(item.category)) {
             const stack = s.items.find((it) =>
-              !it.equipped && isStackableCat(it.category) &&
+              !it.equipped && !it.settlementChestId && isStackableCat(it.category) &&
               // 产物不能被同名异类、锁定或隐藏的旧堆吸收，否则新拿到的物品会变类或无法使用。
               (source !== 'production' || (it.category === item.category && !it.locked && !it.archived && !isLoanItem(it))) &&
               recipeStack(it) === recipeStack(item) &&
@@ -587,7 +592,7 @@ export const useItems = create<ItemState>()(
             }
           }
           // ③ 新增（id 未占用则沿用，否则生成）
-          const id = wantId && !panelItemReserved(wantId) && !s.items.some((it) => it.id === wantId) ? wantId : generateId(s.items);
+          const id = wantId && !panelItemReserved(wantId) && !s.personalVault.some(it => it.id === wantId) && !s.items.some((it) => it.id === wantId) ? wantId : generateId([...s.items,...s.personalVault]);
           return { items: [...s.items, { ...item, id, addedAt: Date.now() } as InventoryItem] };
         }),
 
@@ -609,6 +614,7 @@ export const useItems = create<ItemState>()(
         set((s) => ({ items: s.items.map(it => {
           if (it.id !== id) return it;
           const next = { ...it, ...patch };
+          if (it.forgeName?.locked) { next.name = it.name; next.forgeName = it.forgeName; }
           return (next.equipped || next.equipSlot) && isBrokenDurability(next.durability)
             ? { ...next, equipped: false, equipSlot: undefined } : next;
         }) })),
@@ -716,7 +722,7 @@ export const useItems = create<ItemState>()(
       clearBag: () => {
         let removed = 0;
         set((s) => {
-          const kept = s.items.filter((it) => it.equipped || it.locked || it.archived);   // 已装备/已锁定/不常用空间(収納) 都保留
+          const kept = s.items.filter((it) => it.equipped || it.locked || it.archived || it.tactical);   // 已装备/已锁定/不常用空间(収納) 都保留
           removed = s.items.length - kept.length;
           return { items: kept };
         });
@@ -734,7 +740,7 @@ export const useItems = create<ItemState>()(
             //  （一件穿着+一件备用、两次掉落、强化过的+没强化的），按名合并会**悄悄吞掉一件装备、且不进「最近删除」**
             //  （用户报「经常丢装备、就是消失、最近删除不显示」的根因）。故装备/已装备/已锁定一律不参与合并、原样保留；
             //  只有「可堆叠类(消耗品/材料…) + 未装备 + 未锁定」且**同名同品质**的才视为同一种、累加数量。
-            const mergeable = !it.equipped && !it.locked && isStackableCat(it.category);
+            const mergeable = !it.equipped && !it.locked && !it.settlementChestId && isStackableCat(it.category);
             const key = mergeable ? JSON.stringify([norm(it.name), norm(it.gradeDesc), recipeStack(it)]) : '';
             const at = key ? idxByKey.get(key) : undefined;
             if (!key || at === undefined) {
@@ -752,7 +758,7 @@ export const useItems = create<ItemState>()(
         return removed;
       },
 
-      clearAll: () => set({ shopOrders: [], panelEvents: [], items: [], currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }, recentlyDeleted: [], itemTurn: 0 }),
+      clearAll: () => set({ personalVault: [], shopOrders: [], panelEvents: [], items: [], currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 }, recentlyDeleted: [], itemTurn: 0 }),
 
       adjustCurrency: (type, delta, reason, silent) => {
         try { walletAdjust(String(type), delta, reason ? { reason } : undefined); } catch { /* 影子记账失败绝不阻断主流程 */ }
@@ -913,6 +919,7 @@ export const useItems = create<ItemState>()(
       partialize: (s: any) => ({
         ...s,
         savedWalletTrail: undefined,
+        personalVault: s.personalVault?.map((it: InventoryItem) => ({ ...it, image: undefined })) ?? [],
         items: Array.isArray(s.items) ? s.items.map((it: any) => ({ ...it, image: undefined })) : s.items,
         // ★「最近删除」条目同样剥掉大体积 image（图在 IndexedDB·恢复时回填）+ 条目封顶——否则删掉带生图的装备会把
         //   drpg-items 撑爆 localStorage 配额、persist 静默失败 → 这次删除没落盘，刷新后「最近删除」就空了（用户报此 bug）。
@@ -926,6 +933,7 @@ export const useItems = create<ItemState>()(
         const m: any = {
           ...current,
           ...persisted,
+          personalVault: Array.isArray(persisted?.personalVault) ? persisted.personalVault : [],
           shopOrders: Array.isArray(persisted?.shopOrders)
             ? persisted.shopOrders.slice(-500).filter((v: unknown) => typeof v === 'string' && v.length <= 128) : [],
           panelEvents: panelEntries(persisted?.panelEvents),

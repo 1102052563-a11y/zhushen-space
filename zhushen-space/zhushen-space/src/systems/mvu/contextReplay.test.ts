@@ -4,6 +4,11 @@ import { useItems } from '../../store/itemStore';
 import { useNpc } from '../../store/npcStore';
 import { useMisc } from '../../store/miscStore';
 import { useSettings } from '../../store/settingsStore';
+import { useVariableMode } from '../../store/variableMode';
+import { createNarrativeState } from '../narrativeState';
+import { createProgressActions } from '../progressActions';
+import { TurnManager } from '../turnManager';
+import * as save from '../saveManager';
 import { trialMvuFullTurns, useMvuContextStats } from '../../store/mvuContextStats';
 import * as api from '../apiChat';
 import { itemCoreReset, seedItemsIfEmpty } from '../ledger/itemCore';
@@ -169,6 +174,59 @@ it('C4 不能整体替换、移动、删除摘要覆盖原档', () => {
   ]) {
     const result = prepareMvuSettlement(story + code([op]), req.mvuOriginal!, input, [], { strict: true });
     expect(result.apply).toBeUndefined();
+  }
+});
+
+it.each(['完整', '精简', '缺旧视图', '回退点不同'] as const)('同页重算全部变量沿用原楼可见范围 · %s', async mode => {
+  const previous = useVariableMode.getState();
+  try {
+    previous.setMode('mvu');
+    options.setMvuContext({ fullTurns: mode === '精简' ? 0 : 100, itemDetail: 0 });
+    const base = split(true).mvuUpdate!.baseline!;
+    const state = createNarrativeState();
+    const point = { id: 'scene-4', before: 3 };
+    const prose = '你重新收好行囊。';
+    const update = code([effect, { op: 'insert', path: '/物品/I_B1_100/备注', value: '已查验' }]);
+    const rows = [{ id: 7, role: 'user' as const, content: input },
+      { id: 8, role: 'assistant' as const, content: prose, mvu: { code: update, separate: true } }];
+    state.turnCountRef.current = 4;
+    state.lastUserInputRef.current = input;
+    state.lastRawNarrativeRef.current = prose;
+    state.replayAnchor.current = { id: 8, turn: 4, input, displayed: prose, mvu: { update },
+      point: mode === '回退点不同' ? { ...point, id: 'other' } : point,
+      mvuBefore: mode === '缺旧视图' ? { ...base, context: undefined } : base };
+    // 回退时视图会卸载旧锚点，当前设置也可能已改变。不能用这两份状态重算权限。
+    options.setMvuContext({ fullTurns: mode === '完整' ? 0 : 100, itemDetail: 0 });
+    vi.spyOn(save, 'loadSlot').mockImplementation(async (_, done) => {
+      state.invalidateReplay();
+      state.turnCountRef.current = 3;
+      done?.();
+      return true;
+    });
+    const received = vi.fn();
+    const actions = createProgressActions({
+      state, turns: new TurnManager(), messagesRef: { current: rows }, ready: () => true, paged: () => false,
+      ensureFull: async () => true, stopAutoAdvance: vi.fn(), setGenError: vi.fn(), showConfirmation: vi.fn(),
+      saves: { refreshCurrent: async () => true, beforeChange: async () => true, beforeManual: async () => true,
+        beforeUndo: async () => true, turnPoint: { current: point }, manualPoint: { current: point } },
+      replay: { install: vi.fn(), async run(action) {
+        if (action.kind === 'revar') received(action.data.mvu);
+      } },
+    });
+    await actions.regenerateVarsOnly();
+    expect(received).toHaveBeenCalledTimes(1);
+    const source = received.mock.calls[0][0];
+    expect(source.context).toEqual(mode === '完整' || mode === '精简' ? base.context : undefined);
+    const result = prepareMvuSettlement(prose, source, input, [], { relaxed: true });
+    if (mode === '完整') {
+      expect(result.issues ?? []).toEqual([]);
+      runStateTransaction('同楼重算', result.apply!);
+      expect(useItems.getState().items[0]).toMatchObject({ effect: '凝固血液', notes: '已查验' });
+    } else {
+      expect(result.issues?.some(item => item.reason.includes('未列在本轮变量表中'))).toBe(true);
+    }
+  } finally {
+    useVariableMode.setState(previous, true);
   }
 });
 

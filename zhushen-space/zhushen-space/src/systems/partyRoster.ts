@@ -3,6 +3,7 @@ import { isLockedKey, lkNpcField } from '../store/lockStore';
 import { useMisc } from '../store/miscStore';
 import { useNpc, hasRealNpcName, looksDead, type NpcRecord } from '../store/npcStore';
 import { isHomeWorld, sameWorld, scopeOfNpc } from './worldScope';
+import { isTravelCompanion, ownerOf } from './petEvolution';
 
 export function eligibleHere(n: NpcRecord, world: string, away: readonly string[] = []) {
   return !n.isDead && !looksDead(n.status) && !n.archived && n.frozenAt == null && !away.includes(n.id)
@@ -46,8 +47,38 @@ export function bindPreparedParty(world: string) {
   if (!next) return;
   for (const n of preparedTeammates(next)) {
     if (n.partyWorld === next) continue;
-    useNpc.getState().upsertNpc(n.id, { partyWorld: next, partyNextWorld: isHomeWorld(next) });
+    // 休闲局曾暂时离场的预约队友在首次兑现约定时入场，后续回合不再自动召回。
+    const arriving = !isHomeWorld(next) && !n.onScene && !n.isCanonLocked && !isLockedKey(lkNpcField(n.id, 'onScene'));
+    useNpc.getState().upsertNpc(n.id, { partyWorld: next, partyNextWorld: isHomeWorld(next),
+      ...(arriving ? { onScene: true } : {}) });
   }
+}
+
+/** 只在切换世界的事务中调用。档案可以跨世界保留，在场状态只随本趟同行者带过去。 */
+export function previousSceneIds(world: string, leisure = false) {
+  const { npcs } = useNpc.getState();
+  const away = useTeam.getState().dispatchActive?.memberIds;
+  function travelsWithPlayer(n: NpcRecord) {
+    // 按原名单查主人，避免 NPC 录入顺序影响其宠物、随从和召唤物。
+    const seen = new Set<string>();
+    while (n?.onScene && !seen.has(n.id) && eligibleHere(n, world, away)) {
+      seen.add(n.id);
+      if (leisure && n.npcTag === '契约者') return false;
+      if (n.partyWorld) return !leisure && !!n.partyMember && sameWorld(n.partyWorld, world);
+      if (!isTravelCompanion(n)) return false;
+      const owner = ownerOf(n);
+      if (owner === 'B1') return true;
+      n = npcs[owner];
+    }
+    return false;
+  }
+  return Object.values(npcs).filter(n=>n.onScene && !n.isCanonLocked &&
+    !isLockedKey(lkNpcField(n.id, 'onScene')) && !travelsWithPlayer(n)).map(n=>n.id);
+}
+
+export function leavePreviousScene(world: string, leisure = false) {
+  const { setScene } = useNpc.getState();
+  for (const id of previousSceneIds(world, leisure)) setScene(id, false);
 }
 
 export function canCorrectScene(n: NpcRecord, world: string, away?: readonly string[]) {

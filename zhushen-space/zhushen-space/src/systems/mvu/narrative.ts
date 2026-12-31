@@ -1,4 +1,5 @@
 import { inspectTextSnapshot, verifyRetryContext } from './checkpointView';
+import { checkVaultGains } from '../vaultVisibility';
 import { nativeSettlement } from './nativeSettlement';
 import { filterQuestReceipts } from './questReceipts';
 import { activityView, captureContext, projectMvuContext, type MvuContext } from './context';
@@ -7,7 +8,7 @@ import { normalizeRingReceipt } from './questReceipts';
 import { readMvuContext } from './contextOptions';
 import type { MvuReceipt } from './receipt';
 import { useItems } from '../../store/itemStore';
-import type { PanelEntry } from '../panelHistory';
+import { currentTraining, type PanelEntry } from '../panelHistory';
 import { panelGuard } from '../panelGuard';
 import { planFactions } from './factions';
 import { planTrades } from './trades';
@@ -170,7 +171,7 @@ export function insertMvuPrompt(messages: PromptMessage[], input = '', separate 
   prepared.set(result, { prompt, base, macro });
   const boundary = separate ? plotRule : plotRule + '\n【联合生成】本轮由正文接口同时完成变量更新。历史楼层只展示剧情，本轮仍须在正文及所有附加模块之后输出一份完整的 UpdateVariable，包含 Analysis 和 JSONPatch 数组。';
   result.splice(index, 0, { role: 'system', content: prompt },
-    ...(info ? [{ role: 'system', content: mvuWorldHeader + info }] : []), { role: 'system', content: boundary });
+    ...(info ? [{ role: 'system', content: mvuWorldHeader + info }] : []), { role: 'system', content: boundary + currentTraining(useItems.getState().panelEvents) });
   return result;
 }
 
@@ -325,6 +326,8 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const normalized = relaxed && !retried ? normalizeRingReceipt(selected, visibleFor(separate), repairs) : selected;
       const next = applyMvuPatch(normalized, current.data, undefined, repairs,
         { separateStory: separate && source.sentView?.separate ? narrative : undefined,
+          // 读档重算不会携带原请求视图。入场穿戴核对只可保留原物，不授权其它正文字段。
+          entryStory: separate && /^【进入世界[：:]/.test(input.trimStart()) ? narrative : undefined,
           preview(patch) { verified = patch; } }, indices);
       if (!verified) throw Error('没有通过校验的 JSONPatch。');
       if (source.prompt || source.actionData || policy || source.sentView) for (const [i, op] of verified.operations.entries()) {
@@ -372,6 +375,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       }
       panelSkips.push(...trades.skipped);
       reconcileGrants(next, priorGrants);
+      checkVaultGains(next,narrative);
       const part = (before: Data) => Object.fromEntries(Object.keys(before).map(key => [key, next[key]]));
       const game = planMvuGameChanges(current.base, part(current.base), input, narrative, trades.soldIds, entryWorld, repairs);
       const local = itemKey(field(next.世界, '当地货币名'));

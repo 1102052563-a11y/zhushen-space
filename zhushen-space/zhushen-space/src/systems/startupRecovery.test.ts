@@ -10,6 +10,16 @@ const regen = '\0turn-regen:1\n' + returned;
 const revar = JSON.stringify({ turn: 4, input: '模型收到的文本', narrative: '列车驶离站台。',
   user: { content: '显示文本', raw: action.input, inputImages: images } });
 
+function entryIntent(mode: 'regen' | 'revar', checkpoint?: string): StartupIntent {
+  const input = '【进入世界：渡口】\n类型：原生世界';
+  const entry = { id: 7, card: { name: '渡口', worldType: '原生世界' } };
+  const payload = { turn: 4, input, entry };
+  return mode === 'regen'
+    ? { ...none, regen: '\0turn-regen:1\n' + JSON.stringify(payload) }
+    : { ...none, revar: JSON.stringify({ ...payload, user: { content: input }, narrative: '船抵达了渡口。',
+      ...(checkpoint && { mvu: { reroll: { code: '[]', content: '船抵达了渡口。', checkpoint } } }) }) };
+}
+
 function actions() {
   return {
     active: vi.fn(() => true), enter: vi.fn(), offer: vi.fn(), restore: vi.fn(() => false),
@@ -61,6 +71,49 @@ it('自动撤销优先，不用撤销前的行动覆盖玩家的新草稿', asyn
   ctx.restore.mockReturnValue(true);
   await executeStartupRecovery(ctx, recovery, 3);
   expect(ctx.offer).toHaveBeenCalledTimes(1);
+});
+
+it.each(['regen', 'revar'] as const)('入场 %s 被阻止时提示回到世界卡，不能把入场指令作为草稿', async mode => {
+  const ctx = actions();
+  for (const blocked of [true, false]) {
+    const recovery = startupRecovery({ ...entryIntent(mode), blocked }, 3, blocked);
+    expect(recovery.kind).toBe('error');
+    await executeStartupRecovery(ctx, recovery, 3);
+  }
+  expect(ctx.error).toHaveBeenCalledWith(expect.stringContaining('从世界卡重新进入'));
+  expect(ctx.offer).not.toHaveBeenCalled();
+  expect(ctx.restore).not.toHaveBeenCalled();
+  expect(ctx.send).not.toHaveBeenCalled();
+  expect(ctx.recalculate).not.toHaveBeenCalled();
+});
+
+it.each(['regen', 'revar'] as const)('入场 %s 未启动或执行失败都不归还纯文本，已启动时不建议重复入场', async mode => {
+  const ctx = actions();
+  const recovery = startupRecovery(entryIntent(mode), 3, true);
+  expect(recovery.kind).toBe(mode);
+  await executeStartupRecovery(ctx, recovery, 3);
+  expect(ctx.error).toHaveBeenLastCalledWith(expect.stringContaining('从世界卡重新进入'));
+  for (const began of [false, true]) {
+    const fail = async (_: unknown, start: () => void) => {
+      if (began) start();
+      throw Error('回合校验失败');
+    };
+    await executeStartupRecovery({ ...ctx, send: fail, recalculate: fail }, recovery, 3);
+    expect(ctx.error).toHaveBeenLastCalledWith(expect.stringContaining('回合校验失败'));
+    expect(ctx.error.mock.calls.at(-1)?.[0].includes('从世界卡重新进入')).toBe(!began);
+  }
+  expect(ctx.error).toHaveBeenCalledTimes(3);
+  expect(ctx.offer).not.toHaveBeenCalled();
+  expect(ctx.restore).not.toHaveBeenCalled();
+});
+
+it('入场 MVU 重 Roll 已恢复备份时保留原有说明', async () => {
+  const ctx = actions();
+  const recovery = startupRecovery(entryIntent('revar', 'autosnap_1_mvu_backup'), 3, true);
+  ctx.recalculate.mockImplementationOnce(async () => { ctx.error('已恢复重算前的结果。'); });
+  await executeStartupRecovery(ctx, recovery, 3);
+  expect(ctx.error).toHaveBeenCalledExactlyOnceWith('已恢复重算前的结果。');
+  expect(ctx.offer).not.toHaveBeenCalled();
 });
 
 it('只归还尚未提交的行动，避免回合开始后再回填一次', async () => {

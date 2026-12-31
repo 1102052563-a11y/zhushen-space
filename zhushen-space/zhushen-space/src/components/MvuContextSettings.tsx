@@ -69,6 +69,7 @@ export function ContextUsage({ stats, preview = false }: { stats: MvuContextStat
     {stats.retained && Object.keys(stats.retained).length > 0 &&
       <p className="mvc-note">物品、装备与技能的详情保留原因<br />
         {Object.entries(stats.retained).map(([why, n]) => why + ' ' + count(n) + ' 项').join(' · ')}</p>}
+    {stats.battle && <p className="mvc-note">战斗视野 · 略去 {stats.battle.items} 项物品与称号、{stats.battle.outside} 名离场人物及 {stats.battle.bystanders} 名旁观者的装备技能</p>}
     {stats.sceneMode && <p className="mvc-note">{stats.sceneMode === '日常简写'
       ? '日常回合，已缩短部分规则说明。变量资料保持不变。'
       : '本轮已补充相关操作示例，不占用人物和物品的详情名额。'}</p>}
@@ -150,6 +151,8 @@ export default function MvuContextSettings({ disabled, forNewGame }: { disabled:
       hint="发送主角档案、装备、背包和技能时，省略空白字段和经核对确认重复的数值与描述。保留 0、false、锁定信息和资源条件，不改动存档。" />
     <Switch field="tieredNpcs" label="NPC 分级建档"
       hint="开启后，普通居民、商贩和店员可简写档案，建档时至少有 2 件不同名的可穿戴装备。核心及主要人物、首轮新建人物仍需至少 3 件装备、3 项技能和 2 项天赋。宠物和召唤物按实际情况登记。" />
+    <Switch field="battleFocus" label="战斗视野"
+      hint="预算精简期优先保留参战人员、装备、战术物品、消耗品及任务线索。点名时恢复相关资料，战后自动恢复常规视图。" />
     <Switch field="compactNpcLoadout" label="非战斗精简 NPC 装备与技能"
       hint="平时只发送 NPC 装备与技能摘要。进入战斗或明确查看人物装备、技能时恢复详情。" />
     <Switch field="compactNpcFields" label="精简 NPC 空字段与重复内容"

@@ -1,4 +1,5 @@
 import { generationScope } from './generationDiagnostics';
+import { historyText } from './settlementHistory';
 import { WORLD_SUMMARY_PROMPT } from '../promptRules';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
@@ -42,7 +43,7 @@ export function worldNarrative(rows: ChatMessage[], rec: WorldRecord, records: W
   const lines: string[] = [];
   let size = 0;
   for (let i = end - 1; i >= start && size < 16000; i--) {
-    const text = (rows[i].role === 'user' ? '▶ ' : '') + stripStateBlocks(rows[i].content || '');
+    const text = (rows[i].role === 'user' ? '▶ ' : '') + stripStateBlocks(historyText(rows[i]) || '');
     lines.push(text);
     size += text.length + 2;
   }

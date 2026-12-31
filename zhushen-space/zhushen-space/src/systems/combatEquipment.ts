@@ -11,6 +11,11 @@ const ranges = [
   [80, 90, 3001, 8000], [90, 100, 8001, 12000], [100, 110, 10000, 14000],
 ] as const;
 
+export function gradeGrowth(target: number) {
+  const to = ranges[target - 1], from = ranges[target - 2];
+  return to && from ? (to[0] + to[1]) / (from[0] + from[1]) : 1;
+}
+
 function fraction(grade: string, score?: number) {
   const rank = equipmentGradeNumber({ gradeDesc: grade, score }) || 1;
   const [min, max, lo, hi] = ranges[rank - 1];

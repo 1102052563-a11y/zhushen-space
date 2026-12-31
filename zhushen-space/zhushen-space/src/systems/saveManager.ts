@@ -800,7 +800,10 @@ async function restoreSource(id: string, source: RestoreSource, onRestored?: () 
   // - 快照里没有 → **只清【较新功能的进度缓存】**（防上一局的 潜能点/装备套装 等泄漏进读入的旧档）；
   //   **核心存档（主角技能/天赋/副职业·背包·NPC·主角档案·HP/EP 等）绝不因快照缺失而清空**——
   //   否则读个缺这些键的旧档/回退点就会把当前的技能天赋副职业全抹掉（"读档后技能丢失"的根因，已修）。
-  const CLEAR_ON_MISSING = new Set([MVU_REPLAY_KEY, ADVISOR_KEY, 'drpg-skilltree', 'drpg-subproftree', 'drpg-world-codex', 'drpg-wallet', 'drpg-items-core', 'drpg-npc-core', 'drpg-trade-escrow', 'drpg-trade-coin-escrow', 'drpg-equipsets']);
+  // 首次入场前可能还没有世界志。旧回退点也要清掉本次才创建的行程，否则重放会误记为第二次进入。
+  const CLEAR_ON_MISSING = new Set([MVU_REPLAY_KEY, ADVISOR_KEY, 'drpg-skilltree', 'drpg-subproftree',
+    'drpg-world-codex', 'drpg-worldrecord', 'drpg-wallet', 'drpg-items-core', 'drpg-npc-core',
+    'drpg-trade-escrow', 'drpg-trade-coin-escrow', 'drpg-equipsets']);
   // 人称、记忆和向量等全局设置沿用当前设备的值，避免读档或回退覆盖玩家最近的调整。
   // 生图服务含独立的密钥与代理地址，读入无密钥的备份也要保留设备当前的连接配置。
   const KEEP_CURRENT = new Set(['drpg-settings', 'drpg-image-gen']);

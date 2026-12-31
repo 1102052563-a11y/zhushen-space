@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useCharacters, RARITY_CLS, type Trait } from '../store/characterStore';
+import { savePanelChange } from '../systems/panelAutoSave';
 import { generateAttrTalents, attrTalentGrade } from '../systems/attrTalent';
 
 /* 真实属性里程碑·四选一逆天天赋（主角 B1 与 NPC Cx 共用）。
    挂载即调主角演化 API 生成 4 个该属性专属天赋 → 玩家选 1 个写进该角色天赋。
    背景点击不关闭（避免误触丢失里程碑奖励）；只能选 1 个或显式关闭/换一批。*/
 export default function AttrTalentPicker({
-  charId, charName, charTier, attrLabel, milestone, trueValue, isPlayer, moreCount = 0, onClose, onChosen,
+  charId, charName, charTier, attrLabel, milestone, trueValue, isPlayer, moreCount = 0, onClose, onChosen, claim,
 }: {
   charId: string;
   charName: string;
@@ -17,6 +18,7 @@ export default function AttrTalentPicker({
   isPlayer: boolean;
   moreCount?: number;   // 本批确认中，本次之后还排队等待的里程碑数（多项同时突破时 >0）
   onClose: () => void;
+  claim?: (trait: Omit<Trait, 'addedAt'>) => string | undefined;
   onChosen?: (name: string) => void;
 }) {
   const addTrait = useCharacters((s) => s.addTrait);
@@ -57,10 +59,16 @@ export default function AttrTalentPicker({
 
   const choose = (t: Omit<Trait, 'addedAt'>) => {
     if (done) return;
+    if (claim) {
+      const issue = claim(t);
+      if (issue) { window.alert(issue); return; }
+    } else {
+      addTrait(charId, t);
+      savePanelChange();
+    }
     setDone(true);
-    addTrait(charId, t);
     onChosen?.(t.name);
-    onClose();
+    if (!claim) onClose();
   };
 
   // ── 生成内容编辑：把某张卡切到表单，改完保存回该卡（再点「选这个」纳入编辑后的版本）──
@@ -115,7 +123,7 @@ export default function AttrTalentPicker({
                 : '普通属性档 · 强力但克制的 A 级天赋（四阶起「真实属性」方觉醒质变级逆天被动）'}
             </div>
           </div>
-          <button data-sheet-close="" title="关闭" onClick={onClose} disabled={loading} className="shrink-0 text-dim/50 hover:text-blood text-lg disabled:opacity-40">✕</button>
+          <button data-sheet-close="" title={claim ? '稍后领取，重新打开会生成新候选' : '关闭'} onClick={onClose} disabled={loading} className="shrink-0 text-dim/50 hover:text-blood text-lg disabled:opacity-40">✕</button>
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-3">

@@ -4,7 +4,9 @@ import { useCosmos } from '../store/cosmosStore';
 import { useCosmosRunning } from '../systems/cosmosActions';
 import { cosmosWorldLines } from '../systems/cosmosConsequences';
 import { useState } from 'react';
-import { type WorldOption } from './WorldSelector';
+import { selectionPlayerTier, selectionTierName, type WorldOption } from './WorldSelector';
+import { TIERS } from '../systems/derivedStats';
+import { usePlayer } from '../store/playerStore';
 import WorldCover from './WorldCover';
 import './WorldCardView.css';
 
@@ -60,6 +62,10 @@ export default function WorldCardView({ error, entering, blockedReason, cancelGe
   onProfQuestsChange?: (index: number, world: WorldOption, text: string) => void;   // ✎ 手动编辑职业任务文本（写回上层 profQuests 状态·带入时即用改后内容）
 }) {
   const world = worlds[index];
+  const playerTier = usePlayer(s => selectionPlayerTier(s.profile));
+  const taskTier = selectionTierName(world.tier);
+  const gap = playerTier && taskTier && world.worldType !== '休闲世界'
+    ? TIERS.findIndex(t => t === taskTier) - TIERS.findIndex(t => t === playerTier) : 0;
   const difficulty = dangerSummary(String(world.dangerLevel ?? ''));
   const reader = useWorldReader(index, world.name);
   const waitingFor = [genBusy && '世界观', profBusy && '职业任务'].filter(Boolean).join('和');
@@ -152,10 +158,26 @@ export default function WorldCardView({ error, entering, blockedReason, cancelGe
                 {difficulty.brief && <span className="text-amber-400/90">{difficulty.brief}</span>}
               </div>
             )}
+            {gap > 0 && <div role="status" id="world-tier-warning"
+              className="mt-1 rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-xs leading-relaxed text-amber-200">
+              <strong>越阶提醒</strong>　角色{playerTier}，世界{taskTier}，高出 {gap} 阶。仍可进入。
+            </div>}
           </div>
 
           {/* ── 可滚动正文 ── 编辑模式下展示全部字段（含空字段，便于补写）；浏览模式只显示非空字段 */}
           <div ref={reader} className="atlas-reader flex-1 overflow-y-auto min-h-0 divide-y divide-edge/40">
+            {(world.ecology != null || world.objective != null || world.atmosphere != null) && (editing ?
+              <>
+                <CardSection label="本局生态" editing content={world.ecology || ''} onChange={ecology => onEdit(index, { ecology })} />
+                <CardSection label="题材风貌" editing content={world.atmosphere || ''} onChange={atmosphere => onEdit(index, { atmosphere })} />
+                <CardSection label="行动方向" editing content={world.objective || ''} onChange={objective => onEdit(index, { objective })} />
+              </> :
+              <dl className="world-card-details" aria-label="本局安排">
+                {world.ecology && <><dt className="text-god">本局生态</dt><dd>{world.ecology}</dd></>}
+                {world.atmosphere && <><dt className="text-dim">题材风貌</dt><dd>{world.atmosphere}</dd></>}
+                {world.objective && <><dt className="text-amber-400/80">行动方向</dt><dd>{world.objective}</dd></>}
+              </dl>
+            )}
             {editing ? (
               <>
                 <CardSection label="难度" accent="amber" editing content={String(world.dangerLevel ?? '')}
@@ -209,6 +231,7 @@ export default function WorldCardView({ error, entering, blockedReason, cancelGe
                 {onEnterWithProf && (profQuests || '').trim() && (
                   <button
                     onClick={() => onEnterWithProf(index, world)}
+                    aria-describedby={gap > 0 ? 'world-tier-warning' : undefined}
                     disabled={!!reason || entering} title={reason}
                     className="disabled:cursor-not-allowed disabled:opacity-50 mt-3 px-5 py-2 border border-amber-400/50 text-amber-200 bg-amber-500/10 rounded-lg hover:bg-amber-500/20 text-sm font-mono transition-colors"
                   >🚪 带入并进入此世界（把职业任务一起带进去）</button>
@@ -262,6 +285,7 @@ export default function WorldCardView({ error, entering, blockedReason, cancelGe
             )}
             <button
               onClick={() => onSelect(world.name, world)}
+              aria-describedby={gap > 0 ? 'world-tier-warning' : undefined}
               disabled={!!reason || entering} title={reason}
               className="world-card-enter disabled:cursor-not-allowed disabled:opacity-50 border border-god/50 bg-god/10 text-god font-semibold hover:bg-god/20 transition-colors"
             >

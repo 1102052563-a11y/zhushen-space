@@ -45,7 +45,11 @@ export function gearStatFields(text: string, mode: 'flat' | 'equipment' | 'bonus
 }
 
 export function scaleGearStats(text: string, factor: number): string | undefined {
-  const fields = gearStatFields(text);
+  // 锋利度与坚韧度沿用装备倍率，但不能在衍生攻击、防御中当作第二份攻防。
+  const fields: Pick<GearStatField,'offset'|'raw'>[] = gearStatFields(text);
+  for (const m of text.matchAll(/(?:^|[\s，,。、；;|/])(?:武器|护甲)?(?:锋利度|坚韧度)\s*[:：+＋=]?\s*(\d+(?:\.\d+)?)(?![.\d]|\s*[%％])/g))
+    fields.push({offset:m.index! + m[0].length - m[1].length, raw:m[1]});
+  fields.sort((a,b)=>a.offset-b.offset);
   if (!fields.length) return undefined;
   let result = '', cursor = 0;
   for (const { offset, raw } of fields) {

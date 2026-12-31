@@ -5,11 +5,14 @@ import { runStateTransaction } from './stateTransaction';
 import { apiChatFallback } from './apiChat';
 import { flattenAiText } from './flattenAiText';
 import { captureBackground } from './backgroundTasks';
-import { useItems, splitAffixEntries, clampAffixEntries, maxAffixEntriesFor, gradeToNum } from '../store/itemStore';
+import { useItems, splitAffixEntries, gradeToNum } from '../store/itemStore';
 import { usePlayer } from '../store/playerStore';
 import { pushSceneNotice } from './allocNotice';
 import { getPrompt } from '../store/promptOverrideStore';
-import { nextGradeOf, ascendCost, targetScoreFor, planAscendPayment, type AscendPreview } from './equipAscend';
+import { nextGradeOf, ascendCost, targetScoreFor, planAscendPayment, type AscendPreview, type NameChoice } from './equipAscend';
+import { itemCommit, itemSig } from './ledger/itemCore';
+import { refreshEquipment } from './mvu/abilityNumbers';
+import { checkForgeBonus, ascendedAffixes, ascendedBase, ascendedName, bindsTrueName, chosenName, forgeGuide, nameProposal, validateForge } from './forgeRules';
 import { useEquipCraft } from '../store/equipCraftStore';
 import { resolveCraft, canCraft, craftCost, craftPatch, planCraftPayment, isPreviewMode, craftStateOf, historyLine, pushHistory, canInfuse, OUTCOME_LABEL, type CraftPreview, type CraftProcessDef } from './equipCraft';
 import { formatPark } from './itemPricing';
@@ -57,6 +60,7 @@ export function createEquipmentCraft() {
     const user = [
       `# 待进阶的装备完整信息`,
       card,
+      forgeGuide(it, step.toNum, true),
       ``,
       `【系统锁定】品级 ${step.from} → ${step.to}（仅此一档；你不得输出 gradeDesc/score，输出也不采信）。`,
       args.tendency ? `【玩家倾向提示（只导方向、不导档次）】「${args.tendency}」` : `【玩家倾向提示】（未填，按装备本源自然升华）`,
@@ -75,30 +79,27 @@ export function createEquipmentCraft() {
       traceId = response.traceId;
       if (!current()) { reviewProduct(traceId, '进阶请求已失效，未采用结果。'); return expired; }
       const j = productObject(response.content, '进阶');
-      // 改名护栏：默认钉回原名；仅玩家在倾向里点名改名才采信 AI 的新名
-      const wantRename = /改名|更名|重命名|换个名|新名字|命名为/.test(args.tendency ?? '');
-      const aiName = flattenAiText(j.name).slice(0, 40).trim();
-      const renamed = !!(wantRename && aiName && aiName !== it.name);
+      const names = nameProposal(it, j.name, step.toNum, args.tendency);
       const preview: AscendPreview = {
         itemId: it.id, from: step.from, to: step.to, toNum: step.toNum, cost: ascendCost(step.toNum, it.category),
-        name: renamed ? aiName : it.name, renamed,
-        combatStat: flattenAiText(j.combatStat).slice(0, 50) || undefined,
+        ...names,
+        combatStat: ascendedBase(it, flattenAiText(j.combatStat).slice(0, 100), step.toNum, usePlayer.getState().profile.tier || '一阶'),
         attrBonus: flattenAiText(j.attrBonus).slice(0, 120) || undefined,
-        // 条数按目标档夹取（暗金 4 / 传说 5 / 不朽起 6）：连续进阶不再把词缀墙无限叠高（物品卡 ≥7 条即截断）
-        affix: clampAffixEntries(flattenAiText(j.affix).slice(0, 400), maxAffixEntriesFor(step.toNum)),
+        affix: ascendedAffixes(it, j.affix, step.toNum),
         effect: flattenAiText(j.effect).slice(0, 400) || undefined,
         appearance: flattenAiText(j.appearance).slice(0, 300) || undefined,
         intro: flattenAiText(j.intro).slice(0, 200) || undefined,
         notice: flattenAiText(j.notice).slice(0, 200) || undefined,
       };
-      if (!preview.affix && !preview.effect && !preview.combatStat && !preview.attrBonus) {
+      if (!preview.effect && !preview.attrBonus && !flattenAiText(j.combatStat).trim() && !(preview.affix && preview.affix !== it.affix)) {
         reviewProduct(traceId, '未解析到可用属性，未生成进阶预览。');
         { responseCheck.fail('进阶结果没有有效属性，请重新生成。'); return { ok: false, error: '进阶结果没有有效属性，请重新生成。' }; }
       }
+      checkForgeBonus(it, {affix:preview.affix, effect:[preview.effect,preview.attrBonus].filter(Boolean).join('；')},step.toNum);
       ascend = { preview: Object.freeze(preview), current };
       trackProduct(preview, traceId);
       reviewProduct(preview,
-        `进阶预览按本地档位从${preview.from}升至${preview.to}，${renamed ? '采用新名称' : '保留原名称'}。`,
+        `进阶预览按本地档位从${preview.from}升至${preview.to}，${names.locked ? '真名已锁定' : '器名由玩家确认'}。`,
         `预览${preview.affix ? '采用 ' + splitAffixEntries(preview.affix).length + ' 条词缀' : '沿用原词缀'}，原有镶嵌 ${it.gems?.length ?? 0} 颗。确认后才扣费。`);
       return { ok: true, preview };
     } catch (e) {
@@ -107,11 +108,15 @@ export function createEquipmentCraft() {
   }
 
   /* 品级进阶：确认落库（扣乐园币 + updateItem 原地升级 + 场外通报正文）。updateItem 是浅合并、不重钳品级。 */
-  function confirmEquipAscend(preview: AscendPreview): Receipt {
+  // 保留旧面板的第三个参数。真名由确认的器名和目标品级决定，旧版传入 false 也不会漏锁。
+  function confirmEquipAscend(preview: AscendPreview, choice?: NameChoice, _lockName?: boolean): Receipt {
     if (ascend?.preview !== preview || !ascend.current()) return expired;
     const items = useItems.getState();
     const it = items.items.find((x) => x.id === preview.itemId);
     if (!it) return { ok: false, error: '物品不存在（可能已被消耗）' };
+    const name = chosenName(preview, choice);
+    if (name !== it.name && items.items.some(x => x.id !== it.id && x.name === name)) return { ok: false, error: '背包里已有同名物品，请保留当前名称或另拟器名。' };
+    const forgeName = ascendedName(it, name, preview.toNum);
     // 付款：优先乐园币，缺口按 1:150000 用魂币补（六阶起收入直接发魂币，只收乐园币会逼玩家每次先去背包手动兑换）
     const pay = planAscendPayment(preview.cost, { park: items.currency.乐园币, soul: items.currency.灵魂钱币 });
     if (!pay) return { ok: false, error: `资金不足：本次进阶需 ${formatPark(preview.cost)}` };
@@ -120,8 +125,8 @@ export function createEquipmentCraft() {
       if (pay.soulDelta) payManufacturing('灵魂钱币', pay.soulDelta, payReason);
       if (pay.parkDelta) payManufacturing('乐园币', pay.parkDelta, pay.soulDelta ? `${payReason}·魂币兑换结余` : payReason);
       const effect = [preview.effect, preview.attrBonus].filter(Boolean).join('；');   // 六维数值折进 effect（同合成惯例，供 effectiveAttrs 读取）
-      items.updateItem(preview.itemId, {
-        name: preview.name,
+      items.updateItem(preview.itemId, refreshEquipment(it, {
+        name, forgeName,
         gradeDesc: preview.to,
         score: String(targetScoreFor(preview.toNum)),   // 评分前端写死落新档区间，防后续 normalizeGrades/演化按低分钳回
         ascendLv: (it.ascendLv ?? 0) + 1,
@@ -132,10 +137,15 @@ export function createEquipmentCraft() {
         intro: preview.intro ?? it.intro,
         numeric: { ...(it.numeric ?? {}), grade: preview.toNum },   // 数值档同步（combatEngine 优先读 numeric.grade）
         notes: [it.notes, `【品级进阶】${preview.from}→${preview.to}`].filter(Boolean).join('\n'),
-      });
-      if (useItems.getState().items.find(x => x.id === it.id)?.gradeDesc !== preview.to) throw Error('进阶未能生效。');
+      }));
+      const saved = useItems.getState().items.find(x => x.id === it.id);
+      if (saved?.gradeDesc !== preview.to || saved.name !== name || saved.forgeName?.locked !== forgeName.locked) throw Error('进阶未能生效。');
+      itemCommit([
+        { op:'consume',payload:{sig:itemSig(it.name,it.gradeDesc),delta:1} },
+        { op:'create',payload:{sig:itemSig(saved.name,saved.gradeDesc),delta:1} },
+      ], {source:'品级进阶'});
       try {
-        pushSceneNotice(`【场外·进阶】玩家在乐园强化所将「${it.name}」${preview.renamed ? `进阶并更名为「${preview.name}」` : '完成品级进阶'}：${preview.from} → ${preview.to}。${preview.notice || ''}正文据此知晓即可，勿重复发放。`);
+        pushSceneNotice(`【场外·进阶】玩家在乐园强化所将「${it.name}」${name !== it.name ? `进阶并更名为「${name}」` : '完成品级进阶'}：${preview.from} → ${preview.to}。${preview.notice || ''}正文据此知晓即可，勿重复发放。`);
       } catch { /* 通报失败不阻断 */ }
     });
     if (receipt.ok) ascend = undefined;
@@ -173,14 +183,23 @@ export function createEquipmentCraft() {
       if (pay.parkDelta) payManufacturing('乐园币', pay.parkDelta, pay.soulDelta ? `${payReason}·魂币兑换结余` : payReason);
 
       const patch = craftPatch(it, pv.res, pv.aiAffix);
+      if (pv.res.outcome === 'gradeUp' && pv.res.gradeToNum && bindsTrueName(pv.res.gradeToNum)) {
+        patch.forgeName = ascendedName(it, it.name, pv.res.gradeToNum);
+      }
       // 腐蚀无论抽到升档、无事或崩毁都封住后续工艺，普通工艺不受影响。
       patch.craft = {
         ...patch.craft,
         ...(process.base === 'corrupt' ? { corrupted: true } : {}),
         history: pushHistory(craftStateOf(it), historyLine(process, pv.res)),
       };
-      items.updateItem(pv.itemId, patch);
-      if (useItems.getState().items.find(x => x.id === it.id)?.craft !== patch.craft) throw Error('装备工艺未能生效。');
+      checkForgeBonus(it,patch,pv.res.gradeToNum);
+      items.updateItem(pv.itemId, refreshEquipment(it, patch));
+      const saved = useItems.getState().items.find(x => x.id === it.id);
+      if (!saved || saved.craft !== patch.craft || (patch.forgeName && !saved.forgeName?.locked)) throw Error('装备工艺未能生效。');
+      if (patch.gradeDesc && patch.gradeDesc!==it.gradeDesc) itemCommit([
+        { op:'consume',payload:{sig:itemSig(it.name,it.gradeDesc),delta:1} },
+        { op:'create',payload:{sig:itemSig(it.name,patch.gradeDesc),delta:1} },
+      ], {source:'装备工艺'});
       try {
         const what = OUTCOME_LABEL[pv.res.outcome];
         pushSceneNotice(`【场外·工艺】玩家在乐园强化所对「${it.name}」施加了工艺「${pv.processEmoji}${pv.processName}」，结果：${what}。${pv.notice || ''}正文据此知晓即可，勿重复发放。`);
@@ -254,6 +273,7 @@ export function createEquipmentCraft() {
         essence && `【精髓灌注】本次要复现的精髓（出自「${essence.fromItem}」·${essence.fromGrade}）：\n${essence.text}\n——按其原义复现这条词缀，措辞贴合新宿主。`,
         ``,
         judged,
+        forgeGuide(it, res.gradeToNum),
         args.tendency ? `【玩家倾向提示（只导方向、不导强度）】「${args.tendency}」` : '',
         ``,
         `请先在 <工艺推演> 里推演（≥120字），再紧接着输出**单个 JSON object**（affix / notice）。`,
@@ -275,6 +295,8 @@ export function createEquipmentCraft() {
           responseCheck.fail('AI 未返回有效词缀（可查看生成记录），可重试；本次未扣费');
           return { ok: false, error: 'AI 未返回有效词缀（可查看生成记录），可重试；本次未扣费' };
         }
+        if (splitAffixEntries(affix).length !== 1) throw Error('每次工艺只允许一条词缀。');
+        validateForge(it, affix, res.gradeToNum);
         preview.aiAffix = affix;
         preview.notice = flattenAiText(j?.notice).slice(0, 200) || undefined;
         reviewProduct(preview, `工艺结果由本地判定为${OUTCOME_LABEL[res.outcome]}，${res.affixIndex == null ? '已提取新词缀' : '对应原有第 ' + (res.affixIndex + 1) + ' 条词缀'}。本次${preview.instant ? '即时结算' : '确认预览后扣费'}。`);

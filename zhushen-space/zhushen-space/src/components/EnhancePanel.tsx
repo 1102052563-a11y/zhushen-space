@@ -15,7 +15,8 @@ import {
   type EnhanceOutcome,
 } from '../systems/enhanceEngine';
 import { loadBossManifest, pickStagePortrait, type BossManifest } from '../systems/enhanceBosses';
-import { nextGradeOf, ascendCost, isAscendable, planAscendPayment, type AscendPreview } from '../systems/equipAscend';
+import { nextGradeOf, ascendCost, isAscendable, planAscendPayment, type AscendPreview, type NameChoice } from '../systems/equipAscend';
+import { bindsTrueName, chosenName } from '../systems/forgeRules';
 import { formatPark, SOUL_TO_PARK } from '../systems/itemPricing';
 import { useEquipCraft } from '../store/equipCraftStore';
 import {
@@ -137,7 +138,7 @@ export default function EnhancePanel({
   onBanter: () => Promise<string>;
   onFinalize: (args: EnhanceFinalizeArgs) => Promise<FinalizeStatus>;
   onAscend: (args: { itemId: string; tendency?: string }) => Promise<AscendResult>;
-  onAscendConfirm: (preview: AscendPreview) => { ok: boolean; error?: string };
+  onAscendConfirm: (preview: AscendPreview, choice?: NameChoice, lockName?: boolean) => { ok: boolean; error?: string };
   onCraft: (args: { itemId: string; processId: string; essenceId?: string; tendency?: string }) => Promise<CraftResult>;
   onCraftConfirm: (preview: CraftPreview) => { ok: boolean; error?: string };
   onExtractEssence: (itemId: string, affixIndex: number) => { ok: boolean; error?: string; name?: string };
@@ -255,7 +256,7 @@ export default function EnhancePanel({
     endSession();
     setBanter(''); setWarn(''); setUseProtect(false); setUseAmulet(false); setTendency('');
   };
-  // 失败后「重新强化」：用同样的参数再调一次收尾 AI
+  // 失败后「仅重试词缀」：用同样的参数再调一次收尾 AI
   const retryFinalize = () => { if (finalizeResult && !finalizing) runFinalize({ ...finalizeResult.args, tendency: tendency.trim() || finalizeResult.args.tendency }); };
   // 关闭强化结果面板 → 真正结束本轮
   const closeResult = () => {
@@ -358,7 +359,7 @@ export default function EnhancePanel({
           </div>
         )}
 
-        {/* 收尾结果：成功→展示词缀/效果（分条）；失败/无改动→显示原因 + 重新强化 */}
+        {/* 收尾结果：成功→展示词缀/效果（分条）；失败/无改动→显示原因 + 仅重试词缀 */}
         {finalizeResult && (() => {
           const fr = finalizeResult;
           const resultItem = items.find(it => it.id === fr.args.itemId);
@@ -382,7 +383,7 @@ export default function EnhancePanel({
                   {!ok && (
                     <div className="rounded-lg border border-blood/40 bg-blood/5 px-3 py-2 text-[12.5px] text-blood/90 leading-snug">
                       收尾未生效：{fr.error}
-                      <div className="text-dim/50 text-[11.5px] mt-1">强化等级已保留；点「🔄 重新强化」再调一次 AI，或「确定」先保留当前词缀。</div>
+                      <div className="text-dim/50 text-[11.5px] mt-1">强化等级与进度已保留。重试只请求词缀，不再掷骰或扣除游戏币。模型接口仍可能计费。</div>
                     </div>
                   )}
                   <div>
@@ -402,7 +403,7 @@ export default function EnhancePanel({
                   {!ok && (
                     <button onClick={retryFinalize} disabled={finalizing}
                       className="flex-1 py-2 rounded-xl text-sm font-bold border border-amber-400/50 text-amber-200 bg-amber-400/10 hover:bg-amber-400/20 disabled:opacity-40">
-                      {finalizing ? '重试中…' : '🔄 重新强化'}
+                      {finalizing ? '重试中…' : '🔄 仅重试词缀'}
                     </button>
                   )}
                   <button onClick={closeResult} className={`${ok ? 'w-full' : 'flex-1'} py-2 rounded-xl text-sm font-bold border border-god/50 text-god bg-god/10 hover:bg-god/20`}>确定</button>
@@ -572,7 +573,7 @@ export default function EnhancePanel({
    AI 生成进阶形态预览（onAscend＝App.runEquipAscendPhase）→ 确认才扣费落库（onAscendConfirm）。 */
 function AscendView({ onAscend, onAscendConfirm }: {
   onAscend: (args: { itemId: string; tendency?: string }) => Promise<AscendResult>;
-  onAscendConfirm: (preview: AscendPreview) => { ok: boolean; error?: string };
+  onAscendConfirm: (preview: AscendPreview, choice?: NameChoice, lockName?: boolean) => { ok: boolean; error?: string };
 }) {
   const items = useItems((s) => s.items);
   const currency = useItems((s) => s.currency);
@@ -580,6 +581,7 @@ function AscendView({ onAscend, onAscendConfirm }: {
   const [tendency, setTendency] = useState('');
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<AscendPreview | null>(null);
+  const [choice, setChoice] = useState<NameChoice>('current');
   const [err, setErr] = useState('');
   const [done, setDone] = useState('');
 
@@ -599,14 +601,14 @@ function AscendView({ onAscend, onAscendConfirm }: {
     setPreview(null);
     try {
       const r = await onAscend({ itemId: sel.id, tendency: tendency.trim() || undefined });
-      if (r.ok) setPreview(r.preview);
+      if (r.ok) { setChoice(r.preview.renamed ? 'candidate' : 'current'); setPreview(r.preview); }
       else setErr(r.error);
     } finally { setBusy(false); }
   }
   function doConfirm() {
     if (!preview || busy) return;
-    const r = onAscendConfirm(preview);
-    if (r.ok) { setDone(`✓ 「${preview.name}」已进阶至 ${preview.to}`); setPreview(null); setErr(''); setTendency(''); }
+    const r = onAscendConfirm(preview, choice, preview.canLock);
+    if (r.ok) { setDone(`✓ 「${chosenName(preview, choice)}」已进阶至 ${preview.to}`); setPreview(null); setErr(''); setTendency(''); }
     else setErr(r.error ?? '确认失败');
   }
 
@@ -617,7 +619,7 @@ function AscendView({ onAscend, onAscendConfirm }: {
       <section className="temper-orders">
         <ForgeSlot item={sel}/>
         <div className="temper-name">
-          {sel ? <strong className={gradeNameClass(sel.gradeDesc)}>{sel.name}</strong> : '选择要进阶的装备'}
+          {sel ? <strong className={gradeNameClass(sel.gradeDesc)}>{sel.name}{sel.forgeName?.locked && ' · 真名已锁定'}</strong> : '选择要进阶的装备'}
         </div>
         {/* 费用卡：当前品级 → 下一品级 */}
         {sel && step && (
@@ -653,7 +655,7 @@ function AscendView({ onAscend, onAscendConfirm }: {
         {/* 提示词 + 开始进阶 */}
         <input type="text" aria-label="进阶方向" value={tendency} onChange={(e) => setTendency(e.target.value)} disabled={busy}
           placeholder="进阶方向（选填），如火焰淬炼、强化吸血或更名"
-          title="AI 会按这个方向写进阶后的形态；留空则按装备本源自然升华；点名「改名/更名」才会改名"
+          title="确认进阶前可以选择沿用当前名、候选名或初名。真名锁定后无法再改。"
           className="w-full px-2.5 py-1.5 rounded-lg bg-void border border-edge/50 text-[12px] text-slate-200 placeholder:text-dim/35 focus:outline-none focus:border-purple-400/50" />
         <button onClick={() => doAscend()} disabled={!canGo} className="temper-primary">
           {busy ? '进阶炉炼化中…' : !step ? (sel ? '已达最高品级' : '请先选择装备') : !affordable ? `资金不足 · 需 ${formatPark(cost)}` : `预览进阶 · ${step.from} → ${step.to}`}
@@ -666,10 +668,25 @@ function AscendView({ onAscend, onAscendConfirm }: {
         {preview && (
           <div className="rounded-xl border border-purple-400/40 bg-purple-500/5 p-3 space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className={`text-[15px] font-bold ${gradeNameClass(preview.to)}`}>{preview.name}</span>
+              <span className={`text-[15px] font-bold ${gradeNameClass(preview.to)}`}>{chosenName(preview, choice)}</span>
               <span className="text-[11px] px-1.5 py-0.5 rounded border border-purple-400/40 text-purple-300/90">{preview.from} → {preview.to}</span>
-              {preview.renamed && <span className="text-[10px] text-amber-300/70">已更名</span>}
+              {preview.locked && <span className="text-xs text-gold">真名已锁定</span>}
             </div>
+            {!preview.locked && <fieldset className="forge-names">
+              <legend>进阶后器名</legend>
+              {(['current','candidate','original'] as const).map(key => {
+                const value = chosenName(preview, key);
+                if (key !== 'current' && value === preview.currentName) return null;
+                return <label key={key}><input type="radio" name="forgeName" value={key}
+                  checked={choice === key} onChange={() => setChoice(key)}/>
+                  <span>{{ current:'保留现名', candidate:'候选器名', original:'恢复初名' }[key]}</span><strong>{value}</strong></label>;
+              })}
+              {!preview.candidate && <small>未取得合适的新名字，可保留现名或重新生成。</small>}
+              {preview.canLock && <p role="status" className="forge-lock text-xs px-2 py-1">
+                确认进阶后，「{chosenName(preview, choice)}」将自动锁为真名，之后无法更名。
+              </p>}
+            </fieldset>}
+            <p className="text-xs text-dim">保留编号、强化记录、锻造潜力消耗、镶嵌与套装归属。</p>
             {preview.combatStat && <div className="text-[12px] text-orange-300/90">⚔ {preview.combatStat}</div>}
             {preview.attrBonus && <div className="text-[12px] text-emerald-300/90">✦ {preview.attrBonus}</div>}
             {preview.affix && <div className="text-[12px] text-purple-300/90 space-y-0.5">{splitAffixEntries(preview.affix).map((a, j) => <div key={j} className="border-l-2 border-purple-400/30 pl-1.5">{a}</div>)}</div>}
@@ -869,6 +886,9 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
               {!proc.builtin && <span className={`${ev > 0.5 ? 'text-amber-300/70' : 'text-dim/40'}`}>期望 {ev > 0 ? '+' : ''}{ev.toFixed(1)}{ev > 0.5 ? '（已按净得利加价）' : ''}</span>}
             </div>
 
+            {sel && !sel.forgeName?.locked && proc.outcomes.some(o => o.kind === 'gradeUp' && o.weight > 0)
+              && bindsTrueName(nextGradeOf(sel.gradeDesc)?.toNum ?? 0) &&
+              <div className="text-xs text-gold">若本次工艺升档，将自动锁定现名「{sel.name}」，之后无法更名。</div>}
             {/* 赔率表：多结果才显示（确定性工艺只有一种结果，没什么可看的）*/}
             {gamble && (
               <div className="space-y-1 pt-0.5">

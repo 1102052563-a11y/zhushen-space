@@ -112,6 +112,28 @@ function woreMask(item: InventoryItem, items: InventoryItem[], prose: string, in
   return false;
 }
 
+// 文书交接常由在场人执行。只接受同一句中列明原名、明确完成的焚毁记录。
+// 不并入通用损毁词表，否则会绕过归属、数量检查，或误删同段中保留的另一份文件。
+function burnedDocument(item: InventoryItem, items: InventoryItem[], prose: string) {
+  const title = '《' + item.name + '》';
+  if (item.category !== '重要物品' || item.quantity !== 1 || item.locked || item.archived || item.equipped ||
+      !item.name || !prose.includes(title) ||
+      items.some(it => it !== item && it.quantity > 0 && it.name.trim() === item.name.trim())) return false;
+  let burned = false;
+  for (const sentence of prose.match(/[^。！？!?；;\n]+[？?]?/gu) ?? []) {
+    if (!sentence.includes(title)) continue;
+    const line = sentence.trim().replace(/^(?:[-•]\s*)?(?:\*\*)?(?:文档|文书|文件|物品)(?:变动|变化|变更)(?:\*\*)?[：:]\s*/, '');
+    const subject = /^《[^《》，,]{1,80}》(?:[与和及、]《[^《》，,]{1,80}》)?/.exec(line)?.[0];
+    if (!subject?.includes(title)) continue;
+    const action = line.slice(subject.length);
+    if (/^(?:仍由|还在|仍在|依然|保留|原封不动|完好无损)/.test(action)) return false;
+    if (hypothetical.test(action) || unused.test(action) || /未|没|不|别|勿|想|要|将|转交|交易|出售|交给|送去|代替|副本|传言|声称/.test(action)) continue;
+    // 第三人代为处理须有现场动作，不能把「被误传烧毁」也当成物品丢失。
+    if (/^(?:均|都|一并)?(?:已经?|现已)(?:于(?:昨夜|今夜|当晚|当日|今日|现场))?(?:被(?:[\p{Script=Han}·]{1,8}(?:当面|当场|当众|亲手))?)?(?:当面|当场|当众|亲手|彻底)?(?:烧毁|焚毁|烧成(?:黑灰|灰烬))了?$/u.test(action)) burned = true;
+  }
+  return burned;
+}
+
 /** 必须同时有编号补丁和发生在本轮的使用事实。单独的物品名、理由或输入不扣库存。 */
 export function confirmConsumption(item: InventoryItem, items: InventoryItem[], narrative: string, input: string, qty: number, playerName = '') {
   const drug = medicine(item);
@@ -161,6 +183,7 @@ export function confirmConsumption(item: InventoryItem, items: InventoryItem[], 
         uses.push({ amount: amount(text), drink, all: depleted.test(text) });
     }
   }
+  if (!uses.length && qty === 1 && burnedDocument(item, items, prose)) return false;
   if (!uses.length && mask && woreMask(item, items, prose, input, playerName))
     uses.push({ amount: 1, drink: false, all: false });
   if (!uses.length) throw new MissingConsumptionEvidence('扣除「' + item.name + '」缺少本轮实际消耗、归属或明确编号，请核对');

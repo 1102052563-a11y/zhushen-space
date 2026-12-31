@@ -97,10 +97,11 @@ export function castRules(wear = useSettings.getState().allowAutoEquipNpc, tiere
   ].join('\n');
 }
 
-export const availableMvuNpc = (n: NpcRecord) => /^[CG]\d{1,12}$/.test(n.id) && hasRealNpcName(n) && !!named(n) &&
-  !n.archived && n.frozenAt == null && !n.isDead && !looksDead(n.status) && !n.isCanonLocked &&
+const activeNpc = (n: NpcRecord) => /^[CG]\d{1,12}$/.test(n.id) && hasRealNpcName(n) && !!named(n) &&
+  !n.archived && n.frozenAt == null && !n.isDead && !looksDead(n.status) &&
   (n.npcTag !== '土著' || !n.worldName || sameWorld(n.worldName, useMisc.getState().worldName)) &&
   !useTeam.getState().dispatchActive?.memberIds.includes(n.id);
+export const availableMvuNpc = (n: NpcRecord) => !n.isCanonLocked && activeNpc(n);
 
 // 归档、离场等不可见角色仍占用编号。旧存档若有重复绑定，任何一方都不得通过该编号寻址。
 function cardOwners(npcs: Record<string, NpcRecord>) {
@@ -561,6 +562,16 @@ export function planCast(before: Data, after: Data, narrative = '', profilesOnly
             check(!uid || bindings.get(uid) === previous, '原卡人物编号与同名档案不符，不能借返场绑定');
             line(row.姓名, '姓名', 24);
             line(row.身份, '身份', 48);
+            // 原著路线会预建离场契约者，且不向 MVU 提供其编号。仅忽略明确重复离场的整张新卡，
+            // 不将其加入返场队列、同伴主人名单或可写档案，跨站成长仍由原著路线处理。
+            const original = live[previous];
+            if (left && original?.isCanonLocked && original.onScene === false && previous === original.id &&
+                activeNpc(original) && !isPetLike(original) && !isLockedKey(lkNpcField(previous, 'onScene')) &&
+                original.npcTag === '契约者' && row.类别 === original.npcTag && row.姓名 === named(original) &&
+                !looksDead(String(row.状态 ?? ''))) {
+              repairs?.push(row.姓名 + ' · 原著档案已离场，忽略重复建档，保留原档');
+              return;
+            }
             returnById(previous, left);
             return;
           }

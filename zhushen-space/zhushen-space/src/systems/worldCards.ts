@@ -1,4 +1,5 @@
 import { generationScope } from './generationDiagnostics';
+import { drawDescription, type WorldDraw } from './worldShuffle';
 import { WORLDVIEW_GEN_PROMPT } from '../promptRules';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback } from './apiChat';
@@ -69,7 +70,7 @@ function buildPlayerClassBrief(): string {
 
 export function createWorldCards(setRawResponse: (raw: string) => void) {
   // 🌐 世界观生成核心：读主角当前阶位/等级 + 卡片全字段 → AI → 返回 Worldview（失败弹窗并返回 null）。卡片生成/面板重生成共用。
-  async function genWorldviewCore(world: {
+  async function genWorldviewCore(world: Partial<WorldDraw> & {
     name: string; tier?: string; worldType?: string; dangerLevel?: string; peakPower?: string; contractorDist?: string;
     region?: string; desc?: string; entryPoint?: string; identity?: string; mainMission?: string; sideMission?: string; warning?: string; reward?: string;
   }, live: WorldRequest): Promise<Worldview | null> {
@@ -88,6 +89,7 @@ export function createWorldCards(setRawResponse: (raw: string) => void) {
       '【世界卡片（唯一事实来源·世界观必须与此一致、不得矛盾或另造世界）】',
       `世界名：${world.name}`,
       world.worldType && `类型：${world.worldType}`,
+      drawDescription(world),
       world.tier && `阶位：${world.tier}`,
       world.dangerLevel && `难度：${world.dangerLevel}`,
       world.peakPower && `巅峰战力：${world.peakPower}`,
@@ -160,6 +162,7 @@ export function createWorldCards(setRawResponse: (raw: string) => void) {
       const card = [
         `【世界名】${world.name}${world.tier ? `（阶位 ${world.tier}）` : ''}`,
         world.worldType ? `【类型】${world.worldType}` : '',
+        drawDescription(world),
         world.dangerLevel ? `【难度】${world.dangerLevel}` : '',
         world.peakPower ? `【巅峰战力】${world.peakPower}` : '',
         world.desc ? `【简介】${world.desc}` : '',

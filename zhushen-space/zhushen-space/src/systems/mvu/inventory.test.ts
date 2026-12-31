@@ -36,6 +36,49 @@ afterEach(() => {
 });
 
 describe('MVU 完整背包', () => {
+  it('同轮两份具名文书当面烧毁，第三份随身留存，按各自编号结算一次', () => {
+    const rows = ['莫尔签章市政请愿联署纸', '外区清运预案抄件', '外区清运文书登记簿'].map((name, i): InventoryItem =>
+      ({ id:'I_B1_' + (46 + i), name, quantity:1, category:'重要物品', gradeDesc:'白色', effect:'凭证', equipped:false, tags:[], addedAt:i+1 }));
+    useItems.setState({ items:rows });
+    itemCoreReset();
+    seedItemsIfEmpty(rows);
+    const story = '  - **文档变动**：《外区清运预案抄件》与《外区清运文书登记簿》已于昨夜被霍尔顿当面烧毁；' +
+      '莫尔医生签章的《市政请愿联署纸》仍由我贴身携带。';
+    const ops = [{ op:'replace', path:'/物品/I_B1_46/备注', value:'入宫时贴身携带' },
+      { op:'remove', path:'/物品/I_B1_47' }, { op:'remove', path:'/物品/I_B1_48' }];
+    const result = prepareMvuSettlement(story, { update:reply(ops) }, '', [], { strict:true, relaxed:true });
+    expect(result.issues).toBeUndefined();
+    expect(result.apply).toBeTypeOf('function');
+    runStateTransaction('文书核销', result.apply!);
+    expect(items()).toMatchObject([{ id:'I_B1_46', notes:'入宫时贴身携带' }]);
+    expect(useItems.getState().recentlyDeleted.map(row => row.id).sort()).toEqual(['I_B1_47','I_B1_48']);
+    expect(reconcileItems(items())).toEqual([]);
+  });
+
+  it('只认唯一、单份、已实际焚毁的具名文书，不从邻句、理由、赝品或他人物品推断', () => {
+    const doc: InventoryItem = { id:'I_B1_47', name:'清运抄件', category:'重要物品', quantity:1,
+      gradeDesc:'白色', effect:'凭证', equipped:false, tags:[], addedAt:1 };
+    const check = (story:string, rows=[doc]) => {
+      useItems.setState({items:rows});
+      const before=snapshot(), next=structuredClone(before);
+      next.背包[doc.id].数量=0;
+      return () => planInventory(before,next,story,undefined,'烧毁《清运抄件》');
+    };
+    expect(check('《清运抄件》已当面焚毁。')).not.toThrow();
+    for (const story of [
+      '《清运抄件》未被当面烧毁。', '《清运抄件》已被当面烧毁？', '《清运抄件》已被送去准备焚毁。',
+      '如果约定成立，《清运抄件》已被当面烧毁。', '他说：“《清运抄件》已被当面烧毁。”',
+      '《清运抄件》与《账册》只烧了边角。', '《清运抄件》贴身保管，《账册》已当面烧毁。',
+      '《清运抄件》仍由我携带；《账册》已当面烧毁。', '《清运抄件副本》已当面烧毁。',
+      '《清运抄件》已被误传烧毁。', '《清运抄件》已被当场焚毁；《清运抄件》仍在我手里。',
+      '对方的《清运抄件》已当面烧毁。', '我已出售《清运抄件》，买家当场焚毁。', '只有另一份文书被烧成黑灰。'
+    ]) expect(check(story), story).toThrow();
+    const done='《清运抄件》已当面焚毁。';
+    expect(check(done,[doc,{...doc,id:'I_B1_48'}])).toThrow();
+    for (const patch of [{quantity:2},{archived:true},{locked:true},{category:'材料' as const}])
+      expect(check(done,[{...doc,...patch}])).toThrow();
+  });
+
   it('宽松模式接收任务凭证的来源别名，严格模式和冲突来源仍拒绝', () => {
     const badge = { 名称: '检修签认条', 类型: '重要物品', 品级: '白色', 数量: 1, 效果: '检修授权', 来源: '查验台' };
     const grant = (value: object, relaxed: boolean) => prepareMvuSettlement('查验台签发检修签认条。',

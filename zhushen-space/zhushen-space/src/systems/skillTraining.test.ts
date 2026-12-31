@@ -10,6 +10,8 @@ import { buildMvuSnapshot } from './mvu/snapshot';
 import { panelEntries } from './panelHistory';
 import { panelGuard } from './panelGuard';
 import { settleSkillUpgrade, settleSubProfTraining } from './skillTraining';
+import { constellationStatus, readConstellationReward } from './skillTree';
+import { parseLastObjectReply } from './modelJson';
 
 const snapshots = [useCharacters, usePlayer, useItems, useNpc, useSkillTree, useSubProfTree, useLedger].map(store => {
   const s = store.getState();
@@ -42,6 +44,40 @@ beforeEach(() => {
   sub.setActiveTree('B1', 'cook');
 });
 afterEach(() => { vi.restoreAllMocks(); snapshots.forEach(reset => reset()); });
+
+it.each(['skill', 'trait'] as const)('星座觉醒接收单层 %s 包装，显示实得奖励并保留成型模板和余额', kind => {
+  const name = kind === 'skill' ? '落星' : '踏星';
+  const item = { name, effect: '借星光定向', rarity: 'SS' };
+  const raw = parseLastObjectReply(JSON.stringify({ [kind]: item }));
+  const reward = readConstellationReward(raw)!;
+  expect(reward[kind]).toMatchObject(item);
+  expect(s.applyConstellationReward('B1', 'stars', reward)).toBe(false);
+  expect(events()).toHaveLength(0);
+  expect(s.rankUpNode('B1', 'ice')).toBe(true);
+  const stats = () => constellationStatus(tree, useSkillTree.getState().progress.B1)[0];
+  expect(stats().displayReward).toEqual({ trait });
+  const coins = wallet().乐园币;
+  expect(s.applyConstellationReward('B1', 'stars', reward)).toBe(true);
+  s.reconcileConstellations('B1');
+  expect(stats().displayReward).toEqual(reward);
+  expect(stats().reward).toEqual({ trait });
+  expect([...hero().skills, ...hero().traits].filter(v => v.name === name)).toHaveLength(1);
+  expect(hero().traits.filter(v => v.name === trait.name)).toHaveLength(1);
+  expect(state()._面板已结算).toContain(name);
+  expect(events().map(e => e.source)).toEqual(['技能树学习', '星座觉醒']);
+  expect(wallet().乐园币).toBe(coins);
+  expect(useSkillTree.getState().progress.B1.spent).toBe(3);
+});
+
+it('星座觉醒保留原有扁平返回，忽略外层杂项，拒绝混合奖励和空名', () => {
+  expect(readConstellationReward({ ...skill, target: '自身' })?.skill).toMatchObject(skill);
+  expect(readConstellationReward(trait)?.trait).toMatchObject(trait);
+  expect(readConstellationReward({ trait, attr: { str: 10 }, recipe })).toEqual({ trait: expect.objectContaining(trait) });
+  for (const raw of [null, [], { trait, skill }, { ...skill, trait }, { skill: [] }, { trait: { name: '  ' } },
+    { skill: { name: 12 } }, { trait: { trait } }, { reward: { skill } }]) {
+    expect(readConstellationReward(raw)).toBeUndefined();
+  }
+});
 
 it('同一次点亮写入技能、星座天赋、潜能余额及收据，回顾不重复发放', () => {
   expect(s.rankUpNode('B1', 'ice')).toBe(true);

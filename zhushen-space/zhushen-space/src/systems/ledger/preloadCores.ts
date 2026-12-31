@@ -1,10 +1,9 @@
 /* 事件核心的启动载入 / 读档重播编排（阶段1·把 npc-core/items-core/wallet 搬去 IndexedDB 的配套）。
    ─ 续玩（普通 reload/F5/陈旧chunk自愈）：从 IDB 载入三核心，保留审计连续性。
-   ─ 读档 / 新游戏：saveManager 先 flagCoresReseed()，本处 preload 时**清 IDB、留空** → 本回合
-     seedNpcsIfEmpty/seedItemsIfEmpty/… 从恢复后的现场 store 重播影子基线。
+   ─ 读档 / 新游戏：saveManager 先 flagCoresReseed()，本处 preload 时清 IDB，从恢复后的背包和钱包建立基线。
    页内重算先取消旧任务，在仍然挂起写入时重建账本。 */
 import { preloadNpcCore, resetNpcMemory } from './npcCore';
-import { preloadItemCore, resetItemMemory } from './itemCore';
+import { preloadItemCore, resetItemMemory, seedItemsIfEmpty } from './itemCore';
 import { commitRestoredWallet, preloadWalletCore, resetWalletMemory, restoreWalletTrail, seedWalletIfEmpty } from './walletCore';
 import { useItems } from '../../store/itemStore';
 import { resetEventCoresIdb } from './coreKv';
@@ -31,6 +30,8 @@ export async function reseedEventCores() {
   resetNpcMemory();
   resetItemMemory();
   resetWalletMemory();
+  // 不能等到回合末对账才补基线。第一笔入库会先让空账本变成非空，漏掉读档前的整包库存。
+  seedItemsIfEmpty(useItems.getState().items);
   const { savedWalletTrail, currency } = useItems.getState();
   if (restoreWalletTrail(savedWalletTrail, { ...currency })) await commitRestoredWallet();
   else seedWalletIfEmpty({ ...currency });
@@ -38,7 +39,7 @@ export async function reseedEventCores() {
   if (getResumeFlag(RESEED_FLAG) === token) clearResumeFlag(RESEED_FLAG);
 }
 
-/** App 启动 await：正常续玩→从 IDB 载入三核心；带 reseed 标志（刚读档/新游戏）→清 IDB 留空待本回合重播。 */
+/** 正常续玩沿用 IDB，刚读档或新游戏则重建对应基线。 */
 export async function preloadEventCores(): Promise<void> {
   const token = getResumeFlag(RESEED_FLAG);
   if (token) {
@@ -46,5 +47,6 @@ export async function preloadEventCores(): Promise<void> {
     return reseedEventCores();
   }
   await Promise.all([preloadNpcCore(), preloadItemCore(), preloadWalletCore()]);
+  seedItemsIfEmpty(useItems.getState().items);
   seedWalletIfEmpty({ ...useItems.getState().currency });
 }

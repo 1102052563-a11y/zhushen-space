@@ -84,7 +84,7 @@ import BgmPlayer from './components/BgmPlayer';
 import { normalizeTier } from './systems/derivedStats';
 import { settlementPool } from './systems/partyRoster';
 import { isSettlingCompanion, isCandidateCompanion } from './systems/companionSettlement';   // 随从/队友世界结算判定（结算卡点名 + 前端折算发点同源）
-import { prepareSettlementDraft, seedOffer } from './systems/settlementDraft';
+import { prepareSettlementDraft, seedOffer, settlementUnavailable } from './systems/settlementDraft';
 import { createConversationPreview } from './systems/conversationPreview';
 import { takeReturnedAction } from './systems/turnRecovery';
 const TurnChangesPanel = lazy(() => import('./components/TurnChangesPanel'));
@@ -107,6 +107,7 @@ import { useChatRoom } from './store/chatRoomStore';
 const SaveLoadPanel = lazy(() => import('./components/SaveLoadPanel'));
 const WalletPanel = lazy(() => import('./components/BackpackModal').then(m => ({ default: m.CurrencyLedgerModal })));
 import { bindBackgroundSave, bumpAutoSave } from './systems/saveManager';
+import { bindPanelAutoSave } from './systems/panelAutoSave';
 import { TurnManager } from './systems/turnManager';
 import { useTurnSaves } from './systems/useTurnSaves';
 import { resumingGame, setGameActive } from './systems/resumeFlag';
@@ -331,6 +332,9 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
   useEffect(() => bindBackgroundSave(write => turns.run('save', async () => {
     if (chatHydrated.current && await beforeChange()) await write();
   })), [turns, beforeChange, chatHydrated]);
+  useEffect(() => bindPanelAutoSave(turns, () =>
+    chatHydrated.current && messagesRef.current.length > 0 && useMp.getState().status !== 'connected'
+      && useSettings.getState().autoSaveEnabled !== false, bumpAutoSave), [turns, chatHydrated, messagesRef]);
 
   const [views] = useState(() => createNarrativeViews({ lastUserInputRef, lastNarrativeRef }));
   const { promptHistoryCache, applyRegex, historyView, buildPresetMessages } = views;
@@ -441,8 +445,9 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
     state: narrativeState, turns, saves, messagesRef, combatSettledRef, facilityGrantedRef,
     itemPhaseWillRunThisTurn, narrativeFilter, setMessages, setPhaseFail, setCanonSettleNotice,
     setTerritoryPhaseLog, setItemRecoverNotice, setGenError, stopAutoAdvance,
-    runners: (assistantMsgId, displayed, memoryInput) => {
-      const story = prepareStoryTurn(turnCountRef.current, assistantMsgId, memoryInput, displayed, setNmPhaseLog);
+    runners: (assistantMsgId, displayed, memoryInput, settled) => {
+      const story = prepareStoryTurn(turnCountRef.current, assistantMsgId, memoryInput, displayed, setNmPhaseLog,
+        { rows: messagesRef.current, settled });
       return {
       item: runItemManagementPhase, player: runPlayerEvolutionPhase,
       npc: async (...args) => { await runNpcEvolutionPhase(...args); },
@@ -717,6 +722,8 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
 
   // 世界栏、原著路线与命令面板共用。仅有随从或世界之种选项时显示选择框。
   function openSettleFlow() {
+    const reason = settlementUnavailable();
+    if (reason) { setGenError(reason); return; }
     const cands = settlementPool().filter(isCandidateCompanion);
     if (!cands.length && !seedOffer()) { prepareSettlementDraft(null); return; }
     setSettleCands(cands.map((c) => ({ id: c.id, name: c.name || c.id, tier: normalizeTier(c.realm) || c.realm || '', tag: c.npcTag, onScene: c.onScene, defaultChecked: isSettlingCompanion(c) })));
@@ -947,7 +954,7 @@ export default function App({ initialAction }: { initialAction?: RuntimeAction }
           worldBarOpen !== null && <WorldSelector
             key={worldManagement.selectorKey}
             cardOpen={worlds.length > 0}
-            reopenCards={reviewCards}
+            reopenCards={reviewCards?.open}
             configure={panels.selectWorld}
             onConfigured={() => closePanel('selectWorld')}
             expanded={worldBarOpen}

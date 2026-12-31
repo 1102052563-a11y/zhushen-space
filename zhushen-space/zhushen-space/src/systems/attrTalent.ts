@@ -91,9 +91,9 @@ export async function generateAttrTalents(o: AttrTalentOpts): Promise<Omit<Trait
     name: String(x.name).trim(),
     desc: x.desc ? String(x.desc).trim() : '',
     effect: x.effect ? String(x.effect).trim() : '',
-    rarity: String(x.rarity ?? grade).trim(),
+    rarity: grade,
     category: x.category ? String(x.category).trim() : '属性类',
-    source: x.source ? String(x.source).trim() : `${isReal ? '真实' : '普通'}属性「${o.attrLabel}」里程碑${o.milestone}淬炼`,
+    source: `${isReal ? '真实' : '普通'}属性「${o.attrLabel}」里程碑${o.milestone}淬炼`,
     level: x.level ? String(x.level).trim() : undefined,
     attrBonus: x.attrBonus ? String(x.attrBonus).trim() : undefined,
   }));

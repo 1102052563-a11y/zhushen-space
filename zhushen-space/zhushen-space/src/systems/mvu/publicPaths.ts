@@ -166,7 +166,10 @@ function childKey(scope: string[], key: string) {
 export function internalMvuOperation(item: Data, data: Data, pointer: (s: string) => string[]): Data {
   if (typeof item.path !== 'string') return item;
   const rawPath = item.path.replace(/^\/stat_data\//, '/');
-  const insert = item.op === 'add' || item.op === 'insert';
+  // “-”在末尾没有可替换的旧行。仅把明确的势力大事对象转换为追加，仍校验编号、锁和内容。
+  const appendDeed = item.op === 'replace' && isRelaxedMvu() && /^\/势力\/F\d+\/大事\/-$/.test(rawPath) &&
+    object(item.value) && typeof item.value.描述 === 'string';
+  const insert = item.op === 'add' || item.op === 'insert' || appendDeed;
   const source = !insert ? rawPath : rawPath === '/主角/经历/-' ? '/经历/-' : factionDeedPath(rawPath);
   const path = object(data.世界) && own(data.世界, '当地货币') ? walletAlias(source) : source;
   const parts = pointer(path);

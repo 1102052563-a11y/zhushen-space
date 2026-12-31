@@ -3,7 +3,7 @@ import { CANON_STATIONS } from '../data/canonRoute';
 import { useCanonRoute } from '../store/canonRouteStore';
 import { useMisc } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
-import { captureCanonSettlement, ratingScore } from './canonRoute';
+import { advanceCanonStation, captureCanonSettlement, ratingScore } from './canonRoute';
 import { prepareSettlementAccount } from './settlementAccounting';
 import { captureTurnValues } from './turnChanges';
 
@@ -13,6 +13,22 @@ const restore = [useCanonRoute, useMisc, usePlayer].map(store => {
   const saved = store.getState();
   return () => store.setState(saved as never, true);
 });
+it('换站只允许已完成的当前站，不能重放或越过末站', () => {
+  const get = useCanonRoute.getState;
+  useCanonRoute.setState({ stationIndex: 0 });
+  expect(advanceCanonStation(0)).toBe(false);
+  get().markCleared(CANON_STATIONS[0].id, { rating: 'A' });
+  expect(advanceCanonStation(0)).toBe(true);
+  get().markCleared(CANON_STATIONS[1].id, {});
+  expect(advanceCanonStation(0)).toBe(false);
+  expect(get().stationIndex).toBe(1);
+  const end = CANON_STATIONS.length - 1;
+  useCanonRoute.setState({ stationIndex: end });
+  get().markCleared(CANON_STATIONS[end].id, {});
+  expect(advanceCanonStation(end)).toBe(false);
+  expect(get().stationIndex).toBe(end);
+});
+
 const progress = () => useCanonRoute.getState().stations[station.id];
 const card = (rating: string) => '<世界结算>【最终清算】\n获得世界之源：27.5％\n综合评价：**' + rating +
   '**\n获得货币：200 乐园币\n</世界结算>\n<state>乐园币 += 200</state>';
@@ -52,4 +68,15 @@ it('卡面虚报 SSS 不会盖过核定低档或为其他世界盖章', () => {
   expect(progress()).toBeUndefined();
   captureCanonSettlement(card('SSS'),result);
   expect(progress()).toMatchObject({rating:'B', sourcePct:0, beatCanon:false});
+});
+
+it('首站确认中止保留清算但不盖通关章，不覆盖上一次成功或推动进站', () => {
+  const result = {grade:'E' as const,worldSource:0,forced:true,complete:false};
+  expect(captureCanonSettlement(card('SSS'),result)).toBeNull();
+  expect(progress()).toBeUndefined();
+  captureCanonSettlement(card('A'));
+  const prior = structuredClone(progress());
+  expect(captureCanonSettlement(card('E'),result)).toBeNull();
+  expect(progress()).toEqual(prior);
+  expect(captureCanonSettlement(card('S'),{...result,forced:false})).toBeNull();
 });

@@ -18,6 +18,8 @@ import { craftMode, craftOutputSlots, isCraftEquipment, type CraftQuality } from
 import { tiersForPieces, parsePendingSuit } from './equipSets';
 import { useEquipSets } from '../store/equipSetStore';
 import { targetScoreFor } from './equipAscend';
+import { ascendedName, bindsTrueName } from './forgeRules';
+import { itemCommit, itemSig } from './ledger/itemCore';
 import { buildCraftWbInjection } from './craftWorldBook';
 import { generatedCombatStat } from './combatEquipment';
 import { generateGem, itemFromGem } from './gemEngine';
@@ -303,6 +305,8 @@ async function generateProducts(sess: CraftSession, signal: AbortSignal, chain: 
     }
     if (body && q.tier !== 'fail') {
       const product = products[0];
+      // 铭刻沿用原件，已锁名或本次完美升档将锁名时不能用模型的临时名覆盖它。
+      if (body.forgeName?.locked || (q.tier === 'perfect' && bindsTrueName(q.ceilingGrade))) product.name = body.name;
       const prior = splitAffixEntries(body.affix);
       const free = Math.max(0, maxAffixEntriesFor(q.ceilingGrade) - prior.length);
       const additions = splitAffixEntries(product.affix).filter(x => !prior.includes(x)).slice(0, free);
@@ -397,13 +401,21 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
       // 成功铭刻直接改本体，强化等级、镶嵌、套装归属和自定义图保持原样。
       const items = useItems.getState();
       const original = items.items.find(it => it.id === base.itemId)!;
-      items.updateItem(base.itemId, { name: p.name, gradeDesc: p.gradeDesc, combatStat: p.combatStat,
+      const bind = sess.quality.tier === 'perfect' && bindsTrueName(sess.quality.ceilingGrade);
+      const name = bind || original.forgeName?.locked ? original.name : p.name;
+      items.updateItem(base.itemId, { name, gradeDesc: p.gradeDesc, combatStat: p.combatStat,
+        ...(bind ? { forgeName: ascendedName(original, name, sess.quality.ceilingGrade) } : {}),
         numeric: { ...original.numeric, grade: sess.quality.ceilingGrade },
         score: p.score || String(targetScoreFor(sess.quality.ceilingGrade)), affix: p.affix, effect, intro: p.intro ?? original.intro });
       const updated = useItems.getState().items.find(it => it.id === base.itemId);
-      if (!updated || updated.name !== p.name || updated.gradeDesc !== p.gradeDesc || updated.affix !== p.affix) {
+      if (!updated || updated.name !== name || (bind && !updated.forgeName?.locked) ||
+          updated.gradeDesc !== p.gradeDesc || updated.affix !== p.affix) {
         throw Error('附魔写入失败。');
       }
+      if (updated.name !== original.name || updated.gradeDesc !== original.gradeDesc) itemCommit([
+        { op:'consume', payload:{ sig:itemSig(original.name, original.gradeDesc), delta:1 } },
+        { op:'create', payload:{ sig:itemSig(updated.name, updated.gradeDesc), delta:1 } },
+      ], {source:'铭刻附魔'});
       continue;
     }
     addProduct({

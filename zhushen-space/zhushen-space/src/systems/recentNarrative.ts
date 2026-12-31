@@ -1,11 +1,12 @@
 import type { ChatMessage } from './chatMessage';
+import { historyText } from './settlementHistory';
 
 export function lastRow<T>(rows: readonly T[], matches: (row: T) => unknown) {
   for (let i = rows.length - 1; i >= 0; i--) if (matches(rows[i])) return rows[i];
   return undefined;
 }
 
-type Row = Pick<ChatMessage, 'id' | 'role' | 'content' | 'narrativeDraft' | 'mvu'>;
+type Row = Pick<ChatMessage, 'id' | 'role' | 'content' | 'narrativeDraft' | 'mvu' | 'settlementReceipt'>;
 
 /** React 可能还没提交这一楼，按楼层编号定位。提示词和本地核对必须使用相同的回合编号。 */
 function* preceding(rows: readonly Row[], currentId?: number) {
@@ -23,7 +24,7 @@ export function recentNarrative(rows: readonly Row[], latest: string, count: num
   if (!(limit > 1)) return latest;
   const recent = [latest];
   for (const row of preceding(rows, currentId)) {
-    recent.push(row.content);
+    recent.push(historyText(row));
     if (recent.length >= limit) break;
   }
   if (recent.length === 1 && currentId == null) return latest;

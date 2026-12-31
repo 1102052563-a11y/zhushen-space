@@ -199,3 +199,42 @@ describe.each(['严格','宽松','原生'])('MVU %s任务交接', mode => {
     expect(current()).toMatchObject({ kind: '支线', hiddenQuest: true });
   });
 });
+
+describe('一次终局验收覆盖尚未登记的连续必选环', () => {
+  const task: MiscTask = { ...first, mvuChain: true, rings: [
+    { idx: 1, status: 'active', goal: '找回登记簿原本' },
+    { idx: 2, status: 'planned', goal: '顺流追查巡船' },
+    { idx: 3, status: 'planned', goal: '护送船员回港' },
+  ] };
+  const story = '找回登记簿原本，顺流追查巡船，在东岸找到船体。护送船员回港，全体人员点名交接。主线任务（核心目标已完成并当众验讫）。';
+  const reports = [{ 序号: 2, 总结: '在东岸找到船体，按登记核实' }, { 序号: 3, 总结: '全体人员点名交接，安全抵港' }];
+  function submit(content = story, receipts = reports, edit?: (r: Row[]) => void) {
+    useMisc.setState({ tasks: [structuredClone(task)], archivedTasks: [] });
+    const before = snapshot(), after = structuredClone(before);
+    const rec = (after.任务 as Record<string,Row>).T_1;
+    Object.assign(rec, { 完成本环: true, 状态: '已完成', 本环总结: '已经找回登记簿原本', 后续达成: receipts });
+    const list = rec.分环 as Row[];
+    list.forEach((r,i) => Object.assign(r, { 状态: '已完成', 总结: ['找回登记簿原本','在东岸找到船体','全体人员点名交接'][i] }));
+    edit?.(list);
+    withRelaxedMvu(true, () => planQuests(before, after, content))?.();
+  }
+  it('按原目标归档一次，保留顶层每环总结和原奖励', () => {
+    submit();
+    expect(state().tasks).toHaveLength(0);
+    expect(state().archivedTasks).toHaveLength(1);
+    const done = state().archivedTasks[0];
+    expect(done.reward).toBe(task.reward);
+    expect(done.rings?.map(r => r.summary)).toEqual(['已经找回登记簿原本', ...reports.map(r=>r.总结)]);
+    expect(done.rings?.map(r => r.goal)).toEqual(task.rings?.map(r=>r.goal));
+  });
+  it('目标、可选标志、奖励仍只读，少环、跳环、计划或否定不兑现终局', () => {
+    for (const field of [{目标:'别的事'},{可选:true},{奖励:'1000'}]) {
+      expect(()=>submit(story, reports, list => Object.assign(list[2],field))).toThrow();
+    }
+    for (const [body,list] of [[story, reports.slice(1)], [story, reports.slice().reverse()],
+      [story.replace('已完成','尚未完成'), reports], ['示例：'+story, reports], ['',reports]] as const) {
+      try { submit(body,list); } catch { /* 结构冲突允许拒绝整组 */ }
+      expect(state().archivedTasks).toHaveLength(0);
+    }
+  });
+});

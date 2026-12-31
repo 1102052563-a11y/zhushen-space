@@ -10,6 +10,14 @@ import { buildGear } from './gear';
 import { buildInventory } from './inventory';
 import { applyNativeAssets, nativeInventory, nativeSkills } from './nativeAssets';
 
+it('原生更新可写入耐久变化，但不会改写已锁定的真名或真名履历',()=>{
+  const original = {...sword,forgeName:{original:'短剑',aliases:['短剑'],locked:true}};
+  const prev = {装备:{[sword.id]:{名称:sword.name,耐久:sword.durability}}};
+  const next = {装备:{[sword.id]:{名称:'替换名称',耐久:'1/5'}}};
+  const [result]=nativeInventory('B1',[original],prev,next);
+  expect(result).toMatchObject({name:sword.name,forgeName:original.forgeName,durability:'1/5'});
+});
+
 const bag = useItems.getState;
 const hero = () => useCharacters.getState().characters.B1;
 const potion: InventoryItem = { id: 'I_B1_01', name: '药剂', category: '消耗品', effect: '恢复', gradeDesc: '白色',

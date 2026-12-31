@@ -38,7 +38,7 @@ import { genPortraitTags, isTagService } from '../systems/imageTags';
 import { portraitDnaLocks } from '../systems/imageDnaProfile';
 import PowerPanel, { PowerStrip, VitalGauge } from './power/PowerPanel';
 import AttrTalentPicker from './AttrTalentPicker';
-import { confirmPlayerAllocation } from '../systems/playerAllocation';
+import { claimPlayerTalent, confirmPlayerAllocation } from '../systems/playerAllocation';
 import { DossierIcon, WandererEmblem } from './DossierIcon';
 import './PlayerSidebar.css';
 
@@ -362,7 +362,8 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
   const realPts = profile.realAttrPoints ?? 0;
   const [pending, setPending] = useState<Record<string, { ap: number; rap: number }>>({});  // 各属性暂存的 属性点/真实属性点
   const [step, setStep] = useState<number>(1);   // 批量加点步长：每次「+」暂存几点（1/10/100/Infinity=全部）
-  const [pickerQueue, setPickerQueue] = useState<{ key: keyof PlayerAttrs; label: string; milestone: number }[]>([]);
+  const [picking, setPicking] = useState(false);
+  const pickerQueue = profile.unclaimedTalents ?? [];
   const stagedAp = Object.values(pending).reduce((s, v) => s + (v.ap || 0), 0);
   const stagedRap = Object.values(pending).reduce((s, v) => s + (v.rap || 0), 0);
   const apLeft = attrPts - stagedAp, rapLeft = realPts - stagedRap;
@@ -428,7 +429,7 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
       return;
     }
     setAllocation(false);if(!queue.length)restoreFocus()
-    if (queue.length) setPickerQueue(queue);
+    if (queue.length) setPicking(true);
   };
 
   return (
@@ -489,6 +490,12 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
             otherPending={showTrueAttr?stagedAp:stagedRap} otherAvailable={showTrueAttr?apLeft:rapLeft}
             onEdit={()=>{setAttrPop(null);setAllocation(!editing)}}
             onFlip={()=>{setAttrPop(null);setShowTrueAttr(v=>!v);setAllocation(false)}}/>
+          {!editing && pickerQueue.length > 0 && !picking && (
+            <button type="button" disabled={powerBlocked} onClick={() => setPicking(true)}
+              className="mt-2 w-full rounded border border-god/40 p-2 text-xs text-god disabled:opacity-50">
+              领取里程碑天赋 ×{pickerQueue.length} · 生成候选
+            </button>
+          )}
           {!editing ? <SixAxes
             rows={ATTR_DEFS.map(({key,label})=>({ key,label,total:breakdown[key].total,original:profile.attrs?.[key]??5 }))}
             real={showTrueAttr} active={attrPop}
@@ -690,21 +697,22 @@ function PlayerSidebar({ onClose, powerBlocked=false }: { onClose?: () => void; 
       </div>
 
       {/* 属性里程碑·四选一逆天天赋（主角）：一次确认可能跨多个里程碑 → 逐个出列 */}
-      {pickerQueue[0] && (
+      {picking && pickerQueue[0] && (
         <AttrTalentPicker
           key={`${pickerQueue[0].key}-${pickerQueue[0].milestone}-${pickerQueue.length}`}
           charId="B1"
           charName={profile.name || '主角'}
-          charTier={profile.tier}
+          charTier={pickerQueue[0].tier}
           attrLabel={pickerQueue[0].label}
           milestone={pickerQueue[0].milestone}
           trueValue={pickerQueue[0].milestone}
           isPlayer
           moreCount={pickerQueue.length - 1}
-          onClose={() => {
-            setPickerQueue((q) => q.slice(1));
-            if (pickerQueue.length === 1) restoreFocus();
+          claim={trait => claimPlayerTalent(pickerQueue[0], trait)}
+          onChosen={() => {
+            if (pickerQueue.length === 1) { setPicking(false); restoreFocus(); }
           }}
+          onClose={() => { setPicking(false); restoreFocus(); }}
         />
       )}
     </>

@@ -202,3 +202,16 @@ it('独立更新按正文再次选择，重算用原行动前资料，不追加�
   expect(send.mock.calls[1][1].map(m => m.content).join('\n')).toContain('药性0专属效果');
   expect(useMvuContextStats.getState().latest?.phase).toBe('重算');
 });
+
+it('主线重放保留空的后环总结入口，不公开历史记录或可选环隐藏信息', () => {
+  const base = buildMvuSnapshot(action);
+  base.data.任务 = { T_13: { 名称:'交接', 类型:'主线', 当前环:2, 分环:[
+    { 序号:1, 状态:'done', 总结:'秘密档案' }, { 序号:2, 状态:'active', 总结:'本次' },
+    { 序号:3, 状态:'planned', 总结:'', 奖励:'隐藏奖励' }, { 序号:4, 状态:'planned', 总结:'旧备注' },
+    { 序号:5, 状态:'planned', 总结:'', 可选:true },
+  ] } };
+  const projected = projectMvuContext(base, '查看货物', '', '独立更新');
+  const rows = object(object(projected.data.任务).T_13).分环 as Record<string,unknown>[];
+  expect(rows.map(r=>r.总结)).toEqual([undefined, '本次', '', undefined, undefined]);
+  expect(rows[2]).not.toHaveProperty('奖励');
+});

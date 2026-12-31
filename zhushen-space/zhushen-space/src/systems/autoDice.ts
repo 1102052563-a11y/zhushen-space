@@ -1,3 +1,4 @@
+import { quietRoutine, saveMechanics } from './diceMechanics';
 import { stripCheckTags } from './autoDiceDetect';
 import { useCombat } from '../store/combatStore';
 import type { ChatMessage } from './chatMessage';
@@ -125,6 +126,7 @@ export async function runAutoDice(text:string,current:()=>boolean=()=>true,conte
   if(!current() || !s.enabled || !s.autoMode || !raw || isStorySystemTurn(raw) ||
     /<检定结果>|【结算任务】|【进入世界|【结束世界|【回归乐园】|【战斗结果】|已结算并写入面板/.test(raw))return null;
   if(history&&s.tabletop&&s.mode==='d20'&&useCombat.getState().battle.active)return null;
+  if(quietRoutine(raw, context))return null;
   const actor=readStoryActor();
   const actorName=usePlayer.getState().profile.name || '主角';
   const key=storyActorKey(actor);
@@ -166,11 +168,13 @@ export async function runAutoDice(text:string,current:()=>boolean=()=>true,conte
       const intent=applyFacts(entry);
       if(tabletop){
         const plan=preparePlan(intent,actor,actorName,key,picked?'choice':ai?'ai':ask?'fallback':'local',history??[],raw);
+        plan.options.luckyPair = !!s.luckyPair;
         if(!plan.talkId||!plans.some(item=>item.talkId===plan.talkId))plans.push(plan);
         if(plans.length===2)break;
         continue;
       }
-      const r=resolveStory(intent,actor,options(s));
+      const safe = intent.actorName && intent.actorName !== actorName ? intent : saveMechanics(intent, usePlayer.getState().profile.statusEffects ?? []);
+      const r=resolveStory(safe,actor,options(s));
       cards.push({
         story:r, storyActorKey:key, actorName, action:intent.action, attrLabel:ATTR_LABELS[intent.attr],
         mode:r.mode, chosen:r.chosen, modsTotal:r.modifier, dc:r.dc, P:r.chance,

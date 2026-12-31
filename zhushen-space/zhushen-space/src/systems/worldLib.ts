@@ -3,6 +3,8 @@
    - sampleWorldPoolText：从已启用世界书按阶收集全部世界名并随机抽样一批，返回可直接注入提示词的分组文本
      （公共频道生成用：让帖子谈论的副本世界从整个世界库取材，而非预设里举例的几个热门世界）。 */
 
+import { upperShelves, upperTier, upperTiers } from './upperWorlds';
+
 export interface WorldLib { ids: number[]; nameById: Map<number, string>; count: number; }
 
 // 解析「世界选择 / 休闲」世界书条目 → {世界书原始编号 id → 世界名}。**编号沿用世界书 id（可不连续），与世界书逐一对应**，
@@ -77,16 +79,29 @@ export function selectionRuleText(content: string) {
 export function selectionLibrary(books: WorldPoolBook[], tier: string, leisure: boolean): WorldLib {
   const nameById = new Map<number, string>();
   const collisions = new Set<string>();
+  const high = !leisure && upperTier(tier);
   for (const book of books) {
     if (!book.enabled || leisure !== isLeisureBook(book)) continue;
     for (const e of book.entries) {
-      if (!e.enabled || (!leisure && (!tier || !e.key?.some(k => k.includes(`选择${tier}阶世界`))))) continue;
+      if (!e.enabled || (!leisure && (!tier || !e.key?.some(k => high
+        ? upperTier(k.match(/选择(绝强巅峰|至强巅峰|巅峰绝强|巅峰至强|绝强|至强)阶?世界/)?.[1] ?? '') === high
+        : k.includes(`选择${tier}阶世界`))))) continue;
       const lib = parseWorldLib(e.content || '', name => collisions.add(name));
       for (const [id, name] of lib.nameById) {
         if (!nameById.has(id)) nameById.set(id, name);
         else if (nameById.get(id) !== name) collisions.add(name);
       }
     }
+  }
+  // 先取自定义同阶条目。内置选择书禁用或删除时不绕过用户设置。
+  if (high && books.some(b => b.enabled && (b.builtinKey === 'wb-worldsel' || (!b.builtinKey && b.name === '世界选择')))) {
+    const shelf = upperShelves[high];
+    const base = 20001 + upperTiers.indexOf(high) * 1000;
+    [...Object.keys(shelf.native), ...shelf.derived].forEach((name, index) => {
+      const id = base + index;
+      if (!nameById.has(id)) nameById.set(id, name);
+      else if (nameById.get(id) !== name) collisions.add(name);
+    });
   }
   // 玩家导入的多本书也可能都从 1 开始。先留足所有实际编号，再为被遮住的名称分配临时编号，不改个人书。
   if (collisions.size) {

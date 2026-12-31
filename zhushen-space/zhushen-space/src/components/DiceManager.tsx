@@ -109,6 +109,10 @@ export default function DiceManager(){
         {tabletop?<div className="grid gap-3 border-t border-edge pt-3">
           <Options items={[['manual','手动掷骰'],['auto','自动掷骰']] as const} value={s.tableManual?'manual':'auto'} change={v=>update({tableManual:v==='manual'})}/>
           <p>{s.tableManual?'先看 DC、成败后果和修正。可主动请求熟练协助或神导术，英雄激励只能替换一枚 D20。':'直接采用面板与情境修正，不自动花费激励或使用协助。'} 自动推进时直接结算。</p>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={!!s.luckyPair}
+            onChange={e=>update({luckyPair:e.target.checked})}/>幸运护佑 · 双一重掷</label>
+          <p>仅限单人剧情。主角幸运达到 15 且优劣势双骰都为 1 时，自动重掷这两枚一次。普通单骰和英雄激励不触发。</p>
+          <p>无风险休整和日常互动直接跳过检定。实战的必中只绕过闪避，免疫、替身和免死仍分别判断。</p>
           <TrainingSheet/>
           <p>常规 DC 为 10 / 15 / 20 / 25 / 30。被动检定以 10 为基础，优劣势修正 ±5。长交涉每次只结算一个论点。</p>
           <p>战斗中的攻击和伤害由整卡战斗处理。想体验七档命中和层级压制，可打开战术桌。</p>

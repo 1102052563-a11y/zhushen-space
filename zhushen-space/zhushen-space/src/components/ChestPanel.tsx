@@ -63,6 +63,15 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
     [items, showAll, q],
   );
 
+  const duplicates = useMemo(() => {
+    const unique = new Set<string>(), repeated = new Set<string>();
+    for (const chest of chests) {
+      if (unique.has(chest.name)) repeated.add(chest.name);
+      unique.add(chest.name);
+    }
+    return repeated;
+  }, [chests]);
+
   const { selection, jobs, phase, tendency } = session;
   const luck = playerLuck();
   const lb = luckBonus(luck);
@@ -155,6 +164,7 @@ export default function ChestPanel({ onClose, onOpen, onConfirm }: Props) {
                           <div className="min-w-0 flex-1">
                             <div className="text-sm text-slate-100 truncate">{it.name}{stackQty > 1 && <span className="text-dim/50 text-[12px]"> ×{stackQty}</span>}</div>
                             <div className="text-[11px] text-dim/60 flex items-center gap-1.5 flex-wrap">
+                              {duplicates.has(it.name) && <span className="text-god font-mono break-all">编号 {it.id}</span>}
                               <span className={gradeColorClass(it.gradeDesc)}>{it.gradeDesc || '未标品级'}</span>
                               <span>·</span>
                               <span>最高可开：<span className={gradeColorClass(gradeName(cap))}>{gradeName(cap)}</span></span>

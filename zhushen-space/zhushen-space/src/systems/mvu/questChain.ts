@@ -20,6 +20,14 @@ export function sideQuestNames(world: string, boundary: number, tasks: MiscTask[
 const hypothetical = /尚未|仍未|未能|未完成|未达成|未通过|未验收|并未|没有|未获|失败|一半|部分完成|示例|举例|例如|譬如|假设|如果|若|一旦|打算|预计|计划|预告|准备|将会|[?？]/;
 const transition = /(?:^|[，,。；;：:])第([零一二两三四五六七八九十\d]+)环(?:已经|已)?(?:(?:点收|验收|审核)通过|完成|达成|通过)[，,。；;]?(?:已)?(?:进入|进|转入|开启|激活|解锁)第([零一二两三四五六七八九十\d]+)环(?=$|[，,。；;：:])/;
 
+// 有的回包只写了当环 done 和总结，必须另有同一环的明确完成进度，不能仅凭一个状态改动验收。
+export function confirmsRingSummary(idx: number, progress: string, summary: string) {
+  if (summary.trim().length < 4 || hypothetical.test(progress + summary)) return false;
+  return [...progress.normalize('NFKC').replace(/\s+/g, '').matchAll(
+    /(?:^|[，,。；;：:])第([零一二两三四五六七八九十\d]+)环[^，,。；;：:未]{0,10}?(?:完成|达成|验收通过)(?=$|[，,。；;：:—])/g,
+  )].some(match => cnNum(match[1]) === idx);
+}
+
 export function confirmsHandoff(current: number, progress: string, summary: string): boolean {
   if (!progress || hypothetical.test(progress + summary)) return false;
   const match = transition.exec(progress.normalize('NFKC').replace(/\s+/g, ''));

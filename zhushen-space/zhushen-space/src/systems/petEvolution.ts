@@ -13,6 +13,11 @@ export function isCompanionTag(n: Pick<NpcRecord, 'npcTag'>): boolean {
   return n.npcTag === '随从' || isPetLike(n);
 }
 
+/** 用于换世界时的队伍判定，兼容旧档的伙伴称谓。普通好友和保留档案不代表随行。 */
+export function isTravelCompanion(n: Pick<NpcRecord, 'npcTag' | 'isBond'>): boolean {
+  return !!n.isBond || isCompanionTag(n) || /^(伙伴|眷属|召唤)$/.test(n.npcTag || '');
+}
+
 /** 随从/宠物/召唤物的主人编号：缺省视作主角 B1（本作的宠物默认由主角豢养；NPC 的宠物须显式登记 ownerId）。 */
 export function ownerOf(n: Pick<NpcRecord, 'ownerId'>): string {
   return n.ownerId || 'B1';

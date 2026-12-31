@@ -10,7 +10,7 @@ export function selectLoadout(data: Row, c: ContextSelection, retained: Record<s
   function detail(groups: string[], size: number) {
     const ids = new Set<string>();
     const pool = groups.flatMap(k => entries(data[k])).filter(([id, r]) => {
-      const reason = r.已装备 || r.已佩戴 ? '正在穿戴' : direct(id, r.名称) ? '本轮点名' :
+      const reason = r._战术 && data._战斗视野 ? '战术携带' : r.已装备 || r.已佩戴 ? '正在穿戴' : direct(id, r.名称) ? '本轮点名' :
         settled(id, r.名称) ? '面板已结算' : '';
       if (reason) {
         note(reason);

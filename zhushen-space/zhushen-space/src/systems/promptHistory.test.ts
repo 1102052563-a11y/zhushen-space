@@ -10,6 +10,40 @@ const row = (id: number, role: Row['role'] = 'assistant', content = String(id)):
 const identity = (text: string) => text;
 
 describe('提示词历史按需处理', () => {
+  it('仅回传正文，旧楼的系统检定原文和新楼的凭据均不占历史输入，原判仍可重放',()=>{
+    const block='<检定结果>\n【联合检定】艾琳主判 → 成功（D20 [18]）\n</检定结果>';
+    const rows=[
+      {...row(1,'user','撬锁'),diceBlock:block,dice:[{chosen:18}]},
+      {...row(2,'assistant','门打开了。'),raw:'门打开了。\n'+block},
+      row(3,'user','说明标签 <检定结果>文字</检定结果> 的作用'),
+    ] as const;
+    expect(new PromptHistoryCache().open(rows,options(),identity).tail(3)).toEqual([
+      {role:'user',content:'撬锁'},{role:'assistant',content:'门打开了。'},{role:'user',content:rows[2].content},
+    ]);
+    expect(rows[0].diceBlock).toBe(block);
+  });
+  it('旧楼连同系统固定尾句清除多拍检定，保留相似原文、标签引语和系统楼', () => {
+    const table = '<检定结果>\n【系统盲骰仲裁最终裁决】阿泽 · 巧手\nP1=12\n</检定结果>';
+    const note = '按上面的裁决叙述本轮行动，不重复投骰、不改难度、不另输出判定卡。失败时不给折中收益。长交涉未收场只推进当前论点，收场按最终兴趣度执行。不要替玩家决定后续行动。';
+    const full = [table, table.replace('P1=12', 'P2=6'), note].join('\n');
+    const story = '<检定结果>\n阿泽 · 调查\nD100 67，通过线 55 · 失败\n本次后果为「错过线索」\n</检定结果>';
+    const guidance = '仅依据系统已定的成败与代价续写场景，不重掷、不改判，不额外结算战斗或掉落。有代价的成功须同时体现达成的目标和付出的代价。';
+    const replay = '<检定结果>阿泽（敏捷）d20 掷出 12，成功。锁开了。</检定结果>\n请遵守原检定结果。';
+    const rows = [
+      { ...row(1, 'user', '撬锁'), raw: '撬锁\n' + full },
+      { ...row(2, 'assistant'), raw: ['调查', story, story, guidance, '天亮了。'].join('\n').replaceAll('\n', '\r\n') },
+      { ...row(3, 'user'), raw: '推门\n' + replay },
+      row(4, 'user', '这是示例 ' + table + '\n' + note),
+      row(5, 'assistant', '传言。\n' + note),
+      row(6, 'user', '说明\n<检定结果>文字</检定结果>\n请遵守原检定结果。'),
+      row(7, 'system', full),
+      row(8, 'user', '开门\n' + table + '\n' + note + '我不同意。'),
+    ];
+    const view = new PromptHistoryCache().open(rows, options(), identity).tail(rows.length);
+    expect(view.map(m => m.content)).toEqual(['撬锁', '调查\r\n天亮了。', '推门',
+      ...rows.slice(3, 7).map(r => r.content), '开门\n' + note + '我不同意。']);
+    expect(rows[0].raw).toBe('撬锁\n' + full);
+  });
   it('一万楼取末三楼时不读取前面楼层的文本，只执行三次渲染', () => {
     const history = Array.from({ length: 10_000 }, (_, i) => row(i + 1));
     Object.defineProperty(history[0], 'content', { get() { throw new Error('不应读取首楼正文'); } });

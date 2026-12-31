@@ -1,7 +1,6 @@
 import { useSettings } from '../../store/settingsStore';
 import { addNativeFields } from './nativeFields';
-import { useItems } from '../../store/itemStore';
-import { panelSummary } from '../panelHistory';
+import { visiblePanelSummary } from '../vaultVisibility';
 import { buildFactions } from './factions';
 import { buildTrades } from './trades';
 import { buildCast } from './cast';
@@ -38,7 +37,7 @@ export function buildMvuSnapshot(input = '', native = useSettings.getState().mvu
     if (Object.hasOwn(data, key)) throw Error('MVU 变量分组重复，' + key);
     data[key] = value;
   }
-  const notes = panelSummary(useItems.getState().panelEvents);
+  const notes = visiblePanelSummary();
   if (notes) data._面板已结算 = notes;
   if (native) addNativeFields(data);
   return {

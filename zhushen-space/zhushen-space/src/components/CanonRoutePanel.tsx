@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useCanonRoute } from '../store/canonRouteStore';
 import { useNpc } from '../store/npcStore';
 import { CANON_STATIONS, CANON_ROUTE_META, CANON_SUXIAO } from '../data/canonRoute';
-import { stationToWorldOption, upsertSuxiaoNpc, ensureQuestRelation } from '../systems/canonRoute';
+import { advanceCanonStation, stationToWorldOption, upsertSuxiaoNpc, ensureQuestRelation } from '../systems/canonRoute';
 import type { WorldOption } from './WorldSelector';
 
 /* 🛤 原著路线 · 路线图：按原著顺序陈列苏晓走过的任务世界。
@@ -26,7 +26,6 @@ export default function CanonRoutePanel({ onClose, onEnterWorld, onDmSuxiao }: {
   const suxiao = useCanonRoute((s) => s.suxiao);
   const divergence = useCanonRoute((s) => s.divergence);
   const enterStation = useCanonRoute((s) => s.enterStation);
-  const advance = useCanonRoute((s) => s.advance);
   const suxiaoNpc = useNpc((s) => (suxiao.npcId ? s.npcs[suxiao.npcId] : undefined));
   const [expandedId, setExpandedId] = useState<string | null>(CANON_STATIONS[stationIndex]?.id ?? null);
 
@@ -138,7 +137,7 @@ export default function CanonRoutePanel({ onClose, onEnterWorld, onDmSuxiao }: {
                       <div className="flex gap-2 pt-1">
                         <button onClick={() => enter(i)} className="px-3 py-1.5 rounded border border-god/50 bg-god/15 text-god font-bold hover:bg-god/25 transition-colors">🚪 进入本站世界</button>
                         {curCleared && hasNext && (
-                          <button onClick={() => { advance(); setExpandedId(CANON_STATIONS[stationIndex + 1]?.id ?? null); }}
+                          <button onClick={() => { if (advanceCanonStation(stationIndex)) setExpandedId(CANON_STATIONS[stationIndex + 1].id); }}
                             className="px-3 py-1.5 rounded border border-emerald-400/50 text-emerald-300 hover:bg-emerald-400/10 transition-colors">→ 前往下一站</button>
                         )}
                       </div>

@@ -357,6 +357,7 @@ interface MiscState {
      ⚠ 封存 ≠ 删除（铁律「库房只存不删」）：同名世界再入并选「继承」即 thaw 回 tasks；面板也能翻到。 */
   frozenTasks: MiscTask[];
   lastWorldSettleAt: number;       // 上次「世界结算/进入新任务世界」的时间戳；只结算 settledAt 晚于它的任务=本世界的，杜绝把之前世界重复结算
+  unboundWill?: {visit:string;state:import('../systems/worldWill').Will};
   sourceRulesAt?: number;          // 仅新版正式入场时与结算边界一起生成，旧档未写时沿用原获取规则
   worldEvents: WorldEvent[];
   rumors: Rumor[];        // 📢 传闻流变（真相/流传/偏差三分·world 作用域·见 systems/rumor.ts）
@@ -761,7 +762,7 @@ export const useMisc = create<MiscState>()(
       setLocalCurrencyName: (name) => set({ localCurrencyName: (name ?? '').trim().slice(0, 16) }),
       adjustLocalCurrency: (delta) => set((s) => ({ localCurrency: Math.max(0, s.localCurrency + (Number(delta) || 0)) })),
       setLocalCurrency: (n) => set({ localCurrency: Math.max(0, Number(n) || 0) }),
-      clearMisc: () => set({ nativeMvuFields: undefined, mvuRepaired: undefined, sourceRulesAt: undefined, storyThreads: [], archivedNotes: [], truths: [], storyMemory: emptyStory(), tasks: [], archivedTasks: [], frozenTasks: [], lastWorldSettleAt: 0, worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0, worldEvents: [], rumors: [], economy: null, worldRevision: 0, turnCount: 0 }),
+      clearMisc: () => set({ unboundWill:undefined, nativeMvuFields: undefined, mvuRepaired: undefined, sourceRulesAt: undefined, storyThreads: [], archivedNotes: [], truths: [], storyMemory: emptyStory(), tasks: [], archivedTasks: [], frozenTasks: [], lastWorldSettleAt: 0, worldTier: '', contractors: { count: 0, note: '' }, localCurrencyName: '', localCurrency: 0, worldEvents: [], rumors: [], economy: null, worldRevision: 0, turnCount: 0 }),
 
       setSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch } })),
       setPresetEntries: (entries, name, version) =>
@@ -794,6 +795,7 @@ export const useMisc = create<MiscState>()(
       storage: lzStorage(),   // ★压缩存：长期事实可累积数千条，裸 JSON 会把 localStorage 整域配额顶满（改API/存记忆/读档回退全报 quota）
       merge: (persisted: any, current) => ({
         ...current,
+        unboundWill: undefined,
         sourceRulesAt: undefined,
         ...migrateMiscState(persisted),
         settings: {

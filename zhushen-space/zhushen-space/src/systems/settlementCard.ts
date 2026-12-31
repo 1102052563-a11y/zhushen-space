@@ -1,7 +1,8 @@
-import { useMisc } from '../store/miscStore';
+import { useMisc, type MiscTask } from '../store/miscStore';
 import { usePlayer } from '../store/playerStore';
 import { extractStateBlocks, normalizeWalletItem, parseAllItemCommands, parseStateNumber, playerCurrencyDirection, playerCurrencyGrantAmount } from './stateParser';
 import { scanCjkCurrencyUpdates } from './stateApply';
+import { settlementComplete } from './settlementPlan';
 import { isHomeWorld } from './worldScope';
 import { requestsSettlement, validateSettlementChoice } from './settlementIntent';
 import { normalizeSettlementItems } from './settlementItems';
@@ -47,6 +48,16 @@ function checkOutcome(card: string, text: string) {
 }
 
 // 正文请求在消费桌面检查点前校验一次。重算与正式写入还要按当时的世界重验。
+// 部分接口用 Markdown 回复离场提示。仅接受首次询问，将无指令的风险提示换成本地固定文案。
+// 是否可以强行离开和能否发奖仍由下一轮单独确认及结算账单判定。
+export function normalizeReturnWarning(action: string, text: string, tasks: MiscTask[]) {
+  if (action.trim() !== '【结算任务】' || /[<>]|最终清算|结算完毕|传送完成|已回归|已返回|获得货币|发放奖励/.test(text) ||
+      !/(?:未完成主线|主线(?:任务)?尚?未完[成结])/.test(text) || !/(?:主线失败|任务失败|失败清算|E\s*级失败规则)/i.test(text) ||
+      !/(?:请|需)(?:明确)?(?:回复[\s*“「『"]*确认(?:强制|强行)?回归|确认是否执行[\s*“「『"]*强制回归)/.test(text) ||
+      !tasks.some(t => t.kind === '主线' && !t.frozenAt && !t.frozenByRecord && !settlementComplete(t))) return text;
+  return '<system-warning>【警告】主线任务未完成。强行回归将按 E 级失败处理，不发放通关奖励，按任务公示条款和豁免核验。请单独回复“确认回归”或继续完成主线。</system-warning>';
+}
+
 export function isSettlementCard(input: string, text: string) {
   const requested = requestsSettlement(input);
   if (requested) validateSettlementChoice(input);

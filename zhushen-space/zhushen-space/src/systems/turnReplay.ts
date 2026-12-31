@@ -1,3 +1,4 @@
+import { readEntryReplay, type EntryReplay } from './worldEntryReplay';
 import { readLandReceipt, type LandReceipt } from './landProposal';
 import type { ChatMessage } from './chatMessage';
 import { readRollHistory } from './mvu/rerollFeedback';
@@ -12,9 +13,10 @@ import { PENDING_REGEN_KEY, PENDING_REVAR_KEY, stageReplay, type ReplayReceiver 
 
 // 旧版重发记录就是玩家输入，可能恰好是一段 JSON。用独立前缀识别新记录。
 const REGEN_TAG = '\0turn-regen:1\n';
-type Action = { input: string; images?: string[]; decision?: AutoDiceOut };
+type Action = { input: string; entry?: EntryReplay; images?: string[]; decision?: AutoDiceOut };
 type PlayerRow = Pick<ChatMessage, 'content' | 'raw' | 'inputImages' | 'dice' | 'diceBlock'>;
 type Recalculation = {
+  entry?: EntryReplay;
   input: string; // 当时传给模型的文本，供变量和记忆系统使用
   narrative: string;
   mvu?: { pending?: string; update?: string; world?: string; reroll?: MvuReroll; replayRecent?: string;
@@ -41,11 +43,12 @@ function checkAction(action: Action) {
   if (typeof action?.input !== 'string' || !action.input.trim()) throw Error('找不到可重新生成的上一条输入。');
   checkImages(action.images);
   const { input, images, decision } = action;
-  if (decision === undefined) return { input, images };
+  const entry = action.entry ? {entry:readEntryReplay(action.entry, input)} : {};
+  if (decision === undefined) return { input, images, ...entry };
   if (typeof decision?.block !== 'string' || !Array.isArray(decision.cards) ||
       decision.cards.some(card => !card || typeof card !== 'object') ||
       (decision.cards.length && !decision.block.trim())) throw Error('原行动的检定记录不完整。');
-  return { input, images, decision };
+  return { input, images, decision, ...entry };
 }
 
 /** 旧档只保留了骰卡。根据当时的成败和骰点补回说明，绝不重新计算。 */
@@ -62,9 +65,10 @@ function frozenDecision(user: ChatMessage): AutoDiceOut | undefined {
 }
 
 /** 重新生成沿用检定。仅将原行动重新应用展示和提示词正则，分开传递骰卡和原始检定块。 */
-export function stageRegeneration(turn: number, user: ChatMessage | undefined, receive?: ReplayReceiver) {
+export function stageRegeneration(turn: number, user: ChatMessage | undefined, receive?: ReplayReceiver, entry?: EntryReplay) {
   if (user?.role !== 'user') throw Error('找不到可重新生成的上一条输入。');
-  const action = checkAction({ input: user.raw ?? user.content, images: user.inputImages, decision: frozenDecision(user) });
+  if (entry && entry.id !== user.id) throw Error('入场卡与原行动楼层不符。');
+  const action = checkAction({ entry, input: user.raw ?? user.content, images: user.inputImages, decision: frozenDecision(user) });
   return stageReplay(PENDING_REGEN_KEY, REGEN_TAG + JSON.stringify({ turn, ...action }), receive);
 }
 
@@ -90,6 +94,11 @@ function playerRow(user: PlayerRow): PlayerRow {
 export function stageRecalculation(turn: number, user: ChatMessage | undefined, data: Omit<Recalculation, 'user'>,
   receive?: ReplayReceiver) {
   if (user?.role !== 'user') throw Error('无法匹配本回合的玩家行动。');
+  if (data.entry) {
+    if (data.entry.id !== user.id) throw Error('入场卡与原行动楼层不符。');
+    readEntryReplay(data.entry, user.raw ?? user.content);
+    readEntryReplay(data.entry, data.input);
+  }
   readTeamReply(data.mvu?.teamReply);
   readLandReceipt(data.landReceipt, turn);
   return stageReplay(PENDING_REVAR_KEY, JSON.stringify({ ...data, turn, user: playerRow(user) }), receive);
@@ -126,7 +135,7 @@ export function readTeamReply(value: unknown): string | undefined {
 export function readRecalculation(value: string, before: number): Recalculation & {
   originalOpening?: ReturnType<typeof import('./saveManager').reviveMvuOpening>;
 } {
-  const { turn, user, input, narrative, drops, point, mvu, landReceipt } = JSON.parse(value);
+  const { turn, user, input, narrative, drops, point, mvu, landReceipt, entry } = JSON.parse(value);
   // 旧版记录没有玩家楼，部分版本也未写回合号。
   if (turn != null || user !== undefined) checkTurn(turn, before);
   if (!narrative || typeof narrative !== 'string' || (input != null && typeof input !== 'string')) {
@@ -137,7 +146,8 @@ export function readRecalculation(value: string, before: number): Recalculation 
   }
   if (mvu?.storyIndices !== undefined && (!Array.isArray(mvu.storyIndices) ||
     !mvu.storyIndices.every((i: number) => Number.isSafeInteger(i) && i >= 0))) throw Error('MVU 重算分组序号无效。');
-  return { input: input ?? '', narrative, drops: Array.isArray(drops) ? drops : [], point,
+  if (entry && user) readEntryReplay(entry, user.raw ?? user.content);
+  return { input: input ?? '', ...(entry && { entry: readEntryReplay(entry, input) }), narrative, drops: Array.isArray(drops) ? drops : [], point,
     ...(landReceipt !== undefined && { landReceipt: readLandReceipt(landReceipt, turn) }),
     ...(mvu && typeof mvu === 'object' ? { mvu: {
       pending: typeof mvu.pending === 'string' ? mvu.pending : undefined,

@@ -50,6 +50,32 @@ beforeEach(() => {
 afterEach(() => reset.forEach(fn => fn()));
 
 describe('原生宽松的任务、入场和势力', () => {
+  it('新任务可回显首环编号，但不可指定跳环、空路线、终态或覆盖其他只读字段', () => {
+    useMisc.setState({ tasks: [] });
+    const row = { ...nextMain, 当前环:1, 分环:[{目标:'跟踪'}, {目标:'报告'}] };
+    expect(() => quest(false,{},[row])).toThrow();
+    for (const variant of [{当前环:2},{分环:[]},{状态:'已完成'},{编号:4},{分环:[{目标:'报告',状态:'done'}]}]) {
+      expect(() => quest(true,{},[{...row,...variant}])).toThrow();
+    }
+    quest(true,{},[row])();
+    expect(useMisc.getState().tasks).toMatchObject([{rings:[{status:'active'},{status:'planned'}]}]);
+  });
+
+  it('仅在当环完成进度、总结和达成标记一致时承接，只推进一环', () => {
+    useMisc.setState({ tasks:[{...task,locked:false}] });
+    const view = structuredClone((buildQuests('').data.任务 as Record<string,Row>).T_1.分环) as Row[];
+    Object.assign(view[1], {状态:'done',总结:'守卫已逐项检查桥梁并签字通过'});
+    const patch = { 进度:'第一环已完成；第二环走访查证完成——检查已签字。', 分环:view };
+    expect(() => quest(false,patch)).toThrow();
+    for (const 进度 of ['第三环完成','第二环未完成','假设第二环完成','第二环只完成一半']) {
+      expect(() => quest(true,{...patch,进度})).toThrow();
+    }
+    expect(() => quest(true,{...patch,分环:view.map((r,i) => i === 1 ? {...r,目标:'改目标'} : r)})).toThrow();
+    quest(true,patch)();
+    expect(useMisc.getState().tasks[0]).toMatchObject({ currentRing:3,rings:[task.rings![0],
+      {status:'done',summary:view[1].总结},{status:'active'},{status:'planned'}] });
+  });
+
   it('明确完成按终态关闭剩余必选环，保留历史与锁定结构，不重复归档或发奖', () => {
     const wallet = useItems.getState().currency, items = useItems.getState().items;
     const patch = {状态:'已完成', 进度:'已交接', 评级:'A', 奖励:'乐园币+500', 后续达成:[{序号:1,总结:'重写旧环'}, {序号:3,总结:'已守住'}]};

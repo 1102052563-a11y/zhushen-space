@@ -39,7 +39,7 @@ export function newTurnPoint(before: number): TurnPoint {
 // 否则本轮第一次得到的物品、第一次结识的角色或第一笔账会在回退后留下。
 const progress = new Set([
   'zhushen-save-v1', 'drpg-items', 'drpg-ledger', 'drpg-characters', 'drpg-npc', 'drpg-player-evo',
-  'drpg-faction', 'drpg-team', 'drpg-territory', 'drpg-cosmos', 'drpg-variables',
+  'drpg-faction', 'drpg-team', 'drpg-territory', 'drpg-cosmos', 'drpg-variables', 'drpg-worldrecord',
   'drpg-calendar', 'drpg-canon-route', 'drpg-locations', 'drpg-resource', 'drpg-loadout',
   'drpg-turn-insight', 'drpg-field-history', 'drpg-outfit', 'drpg-memory',
 ]);

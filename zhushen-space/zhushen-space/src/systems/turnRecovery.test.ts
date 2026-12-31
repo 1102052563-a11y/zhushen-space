@@ -29,6 +29,17 @@ afterEach(() => {
 });
 
 describe('整轮恢复', () => {
+  it('入场前的世界记录只在缺键时标记为空，已有世界志与设备偏好不受影响', () => {
+    const { stores, point } = fixture();
+    expect(readTurnPoint(stores)?.missing.has('drpg-worldrecord')).toBe(true);
+    stores['drpg-worldrecord'] = '{"state":{"records":[],"activeId":null}}';
+    markTurnPoint(stores, point);
+    const missing = readTurnPoint(stores)!.missing;
+    expect(missing.has('drpg-worldrecord')).toBe(false);
+    expect(missing.has('drpg-settings')).toBe(false);
+    expect(missing.has('drpg-image-gen')).toBe(false);
+  });
+
   it('只清除首次写入的进度，不接受元数据中的任意键，也兼容没有标记的旧档', () => {
     const { stores } = fixture();
     expect(readTurnPoint(stores)?.missing.has('drpg-faction')).toBe(true);

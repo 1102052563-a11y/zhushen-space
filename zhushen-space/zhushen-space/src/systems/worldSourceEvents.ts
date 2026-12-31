@@ -2,6 +2,7 @@ import { looksDead } from '../store/npcStore';
 import type { captureTurnValues } from './turnChanges';
 import { sameWorld } from './worldScope';
 import type { SourceChange } from './worldSource';
+import { observedImpact, unconfirmedImpact } from './worldImpactEvidence';
 
 type Snapshot = ReturnType<typeof captureTurnValues>;
 const inactive = /计划|准备|预计|如果|假如|假设|传闻|传言|听说|据说|上次|曾经|此前|尚未|未能|未曾|未被|没有|并非|无法|失败|取消|放弃|预告|可能|打算|据称|想要|[？?]/;
@@ -10,7 +11,7 @@ const discovery = /发现(?:了)?(?:隐藏|古代|失落|地下|远古|秘密|�
 const changed = /改变(?:了)?(?:世界|战局|格局)|推翻(?:了)?(?:王朝|帝国|统治|政权)|终结(?:了)?战争|阻止(?:了)?(?:灭世|世界毁灭)|改写(?:了)?(?:历史|世界线)/;
 const destiny = /(?:改写|改变|扭转)(?:了)?(?:世界(?:的)?命运|世界线)|(?:阻止|终止|挫败)(?:了)?(?:灭世|世界毁灭|世界崩灭)|(?:拯救|挽救)(?:了)?(?:整个)?世界/;
 const opening = /解锁(?:了)?(?:新区域|新地图|新区|区域)|首次(?:进入|抵达|开启)|新区域(?:开启|解锁)|关键剧情(?:推进|道具)|关键道具/;
-const split = (s: string) => (s.match(/[^。\n！!？?；;]+[。！!？?；;]?/g) ?? []).map(l => l.trim()).filter(l => l && !inactive.test(l));
+const split = (s: string) => (s.match(/[^。\n！!？?；;]+[。！!？?；;]?/g) ?? []).map(l => l.trim()).filter(l => l && !unconfirmedImpact(l, inactive));
 
 /** 任务正文、世界之源公示和模型计算式都不能直接制造事件。先找当轮入档的事实，再核对正文。 */
 export function worldSourceEvents(before: Snapshot, after: Snapshot, story: string, combatOnly = false, modern = false) {
@@ -36,12 +37,13 @@ export function worldSourceEvents(before: Snapshot, after: Snapshot, story: stri
     });
     if (!evidence) continue;
     const rankText = [n.name, n.realm, n.title, n.profession, evidence.slice(Math.max(0, evidence.indexOf(n.name) - 5), evidence.indexOf(n.name))].join(' ');
-    const rank = /头目|首领|领主|首脑|BOSS|关键剧情敌/i.test(rankText) ? '头目' : /精英/.test(rankText) ? '精英' : '普通';
+    const critical = modern && [n.profession, n.title].some(value => /(?:王储|国王|皇帝|阵营领袖|核心人物|世界之子|剧情核心|主线核心)$/.test(value?.trim() ?? ''));
+    const rank = critical || /头目|首领|领主|首脑|BOSS|关键剧情敌/i.test(rankText) ? '头目' : /精英/.test(rankText) ? '精英' : '普通';
     const size = old?.enemyCount ?? n.enemyCount;
     const count = size && Number.isSafeInteger(size) && size > 0 ? Math.min(999, size) : 1;
     const amount = modern
       ? rank === '普通' ? Math.min(1, 0.2 * count) : rank === '精英' ? Math.min(6, 1.5 * count) :
-        /世界级|最终首领|世界首领|最终BOSS|世界BOSS|关键剧情敌/i.test(rankText) ? 10 : 4
+        critical || /世界级|最终首领|世界首领|最终BOSS|世界BOSS|关键剧情敌/i.test(rankText) ? 10 : 4
       : rank === '普通' ? Math.min(2, 0.3 * count) : rank === '精英' ? 2 * count : 8 * count;
     changes.push({ key: 'kill:' + id, kind: '战斗', rank, count, label: '击杀' + n.name.slice(0, 48) + (count > 1 ? ' ×' + count : ''), amount });
   }
@@ -73,14 +75,16 @@ export function worldSourceEvents(before: Snapshot, after: Snapshot, story: stri
     ...after.profile.deedLog.filter(d => !before.profile.deedLog.some(p => p.description === d.description)).map(d => d.description),
   ];
   for (const fact of facts) {
-    if (!fact || inactive.test(fact)) continue;
+    if (!fact || unconfirmedImpact(fact, inactive)) continue;
     const marker = compact(fact).replace(/^(?:你|我|主角)?(?:终于|成功|已)?(?:揭露|查明|证实|揭开|发现|破解|还原真相)(?:了)?/, '').slice(0, 12);
     if (marker.length < 4) continue;
     const line = lines.find(l => compact(l).includes(marker) && (actor(l) || /真相揭晓|调查结果|重大发现/.test(l)));
     if (!line) continue;
     // 地点和物品由各自的变更结算，不在随后写入的经历、真相或事件里再计一次。
     const major = modern && destiny.test(line) && destiny.test(fact);
-    const amount = major ? 25 : changed.test(line) ? (modern ? 10 : 15) : discovery.test(line) ? 5 :
+    const overthrow = modern && /(?:推翻|颠覆|瓦解)(?:了)?[\p{L}]{1,8}(?:帝国|王朝|政权|核心阵营)/u.test(line);
+    if ((major || changed.test(line) || overthrow) && observedImpact(line)) continue;
+    const amount = major ? 25 : changed.test(line) || overthrow ? (modern ? 10 : 15) : discovery.test(line) ? 5 :
       /关键剧情推进/.test(line) ? (modern ? 6 : 3) : 0;
     if (amount) log(fact, line, amount, major, modern ? marker : undefined);
   }

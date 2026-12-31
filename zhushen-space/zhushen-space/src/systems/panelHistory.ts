@@ -11,11 +11,11 @@ type State = { items: InventoryItem[]; currency: CurrencyWallet };
 // 只接受玩家已确认并且实际写入的面板事务。正文、演化、补录、读档和后台校正都不在此列。
 export const panelSources = new Set([
   '领地存入', '领地取出', '领地施工',
-  '主角属性分配', '开箱入库', '合成开炉', '合成入库', '装备强化', '强化收尾', '品级进阶', '装备工艺', '精髓提取',
+  '主角属性分配', '主角里程碑天赋', '开箱入库', '合成开炉', '合成入库', '装备强化', '强化收尾', '品级进阶', '装备工艺', '精髓提取',
   '系统商店购买', '系统商店出售', '私信成交', '宠物培养', '讨伐奖励入账', '竞技场结算',
   '产业购买', '产业招募', '铁匠铺强化', '产业门票', '产业营收', '云端营收',
   '频道购买', '频道求购', '频道出售', '频道换物',
-  '技能树学习', '技能树升级', '星座觉醒', '技能树洗点', '潜能点兑换', '技能升级', '天赋升级',
+  '技能熔铸', '技能树学习', '技能树升级', '星座觉醒', '技能树洗点', '潜能点兑换', '技能升级', '天赋升级',
   '副职业进修', '副职业学习', '配方升级', '副职业兑换', '配方专精',
   '背包使用', '货币兑换', '宝石购买', '宝石合成', '宝石镶嵌', '宝石取出', '宝石打孔',
 ]);
@@ -128,6 +128,25 @@ export function panelEntries(data: unknown): PanelEntry[] {
     && e.coins.every(c => c && typeof c.name === 'string' && Number.isFinite(c.delta) && Number.isFinite(c.left)));
 }
 const signed = (n: number) => n > 0 ? '+' + n : String(n);
+/** 长档里前一楼奖励摘要仍带初始等级。只把最后一次已生效的主角成长结果贴近本轮输入。 */
+export function currentTraining(events: readonly PanelEntry[]) {
+  const lines = new Map<string,string>();
+  for (const event of events) {
+    if (event.source !== '技能升级' && event.source !== '天赋升级') continue;
+    for (const {target,text} of event.facts ?? []) {
+      if (!target || target.owner !== 'B1' || !['技能','天赋'].includes(target.kind)) continue;
+      const line = clean(text).replace(/（升级前[^）]*）/g, '');
+      if (!line.includes('当前')) continue;
+      const key = target.kind + ':' + target.name;
+      lines.delete(key);
+      lines.set(key,line);
+    }
+  }
+  if (!lines.size) return '';
+  return '\n【当前已掌握】' + [...lines.values()].slice(-3).join('。') +
+    '。若描写面板或状态，按以上当前值。任务初领等级已经过时，本次没有新的收费或升级。';
+}
+
 export function panelSummary(events: readonly PanelEntry[] = []): string {
   if (!events.length) return '';
   const lines = events.map(e => {
@@ -147,5 +166,9 @@ export function panelSummary(events: readonly PanelEntry[] = []): string {
   }
   const allocation = events.some(e => e.source === '主角属性分配')
     ? '面板加点的基础值、真实直加和余额均已写入。不得再次修改六维或扣发点数，真实直加不叠加到基础值。仅另有明确独立永久成长时，按当前值计算新增部分。\n' : '';
-  return '【面板已结算 · 只读】以下均发生在玩家本次输入之前，已经扣料、入库或付费。当前变量已经包含这些结果。可据此描写后续反应，不要重演过程，不要生成对应的收入、消耗、强化、交易、学习或升级指令。只结算本轮新发生的事实。\n' + allocation + brief.trim();
+  const afterglow = events.some(e => /强化|技能熔铸|进阶|合成入库|工艺|技能树|升级|星座觉醒|进修|系统商店/.test(e.source))
+    ? '若情境合适，用一句动作、手感或旁人反应承接最相关的变化，不复述账单、不重演操作，不让无关人物知道面板信息。\n' : '';
+  const upgraded = events.some(e => e.source === '技能升级' || e.source === '天赋升级')
+    ? '技能与天赋以同一持有人最后一条升级回执的当前等级和品级为准，旧任务、旧奖励的初始等级只代表获得时状态，别当成当前值。\n' : '';
+  return '【面板已结算 · 只读】以下均发生在玩家本次输入之前，已经扣料、入库或付费。当前变量已经包含这些结果。可据此描写后续反应，不要重演过程，不要生成对应的收入、消耗、强化、交易、学习或升级指令。只结算本轮新发生的事实。\n' + allocation + upgraded + afterglow + brief.trim();
 }

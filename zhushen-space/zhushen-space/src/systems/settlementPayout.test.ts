@@ -226,3 +226,19 @@ it('强退仅核算未完成任务公示的减点，已完成任务与模型清�
   account.verify(captureTurnValues);
   expect(Object.values(captureTurnValues().profile.attrs)).toEqual(Object.values(before.profile.attrs).map(n=>n-1));
 });
+
+it('最终实物清单和任务约定互证时可补无指令的单件，不能凭单边公告或此前已交物重复发放', () => {
+  const a = {...cleared, rings:undefined,reward:'世界之源0%至5%，基础奖励800乐园币与舒缓海盐茶礼盒'};
+  const b = {...side,receivedGoods:undefined,reward:'定制海风邮戳纪念册与300乐园币'};
+  useMisc.setState({archivedTasks:[a,b]});
+  const text = '<世界结算>【最终清算】\n综合评级：A+\n获得货币：1100 乐园币\n- 获得实物奖励：舒缓海盐茶礼盒 ×1、定制海风邮戳纪念册 ×1、虚构奖品 ×1、定制海风邮戳纪念册 ×1\n</世界结算>';
+  const payout = (raw=text) => prepareSettlementAccount(raw,[],captureTurnValues(),'【结算任务】').commands;
+  const issued = payout();
+  expect(issued.match(/定制海风邮戳纪念册/g)).toHaveLength(1);
+  expect(issued.match(/舒缓海盐茶礼盒/g)).toHaveLength(1);
+  expect(issued).not.toContain('虚构奖品');
+  expect(payout(text.replace('茶礼盒 ×1','茶礼盒 ×100'))).not.toContain('茶礼盒');
+  expect(payout(text+'<upstore>createItem({"name":"舒缓海盐茶礼盒","category":"重要物品","quantity":1})</upstore>').match(/茶礼盒/g)).toHaveLength(1);
+  useMisc.setState({archivedTasks:[{...a,receivedGoods:[{name:'舒缓海盐茶礼盒',qty:1}]},{...b,reward:'随机奖励，定制海风邮戳纪念册与300乐园币'}]});
+  expect(payout()).not.toMatch(/茶礼盒|纪念册/);
+});

@@ -272,7 +272,17 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
   const grants = !relaxed && additionsList.length ? [...itemGrantTexts(), ...addedEffects,
     ...[...newItems, ...itemEdits.map(e => e.patch)].flatMap(it =>
       [it.effect, it.affix, it.activeEffect, it.intro, it.appearance].filter((s): s is string => !!s))] : [];
-  for (const row of additionsList) {
+  for (const entry of additionsList) {
+    let row = entry;
+    // 职业任务常把来历另列。仅保留为备注，不将其解释为职业绑定或其他权限。
+    if (relaxed && entry && typeof entry === 'object' && !Array.isArray(entry) && '来源' in entry) {
+      const { 来源, ...rest } = entry as Record<string, unknown>;
+      const source = line(512).safeParse(来源);
+      check(source.success && (rest.备注 === undefined || typeof rest.备注 === 'string'), '新增技能的来源或备注无效');
+      const note = String(rest.备注 ?? '').trim();
+      row = { ...rest, 备注: note.includes(source.data) ? note : [note,'来源：' + source.data].filter(Boolean).join('；') };
+      repairs?.push('新增技能的来源已保留在备注');
+    }
     const parsed = skillAdd.safeParse(row);
     if (!parsed.success) check(false, '新增技能第' + (newSkills.length + 1) + '项，' + fieldIssues(row, parsed.error.issues));
     const p = parsed.data, key = skillKey(p.名称);
@@ -327,7 +337,7 @@ export function planGear(before: Data, after: Data, narrative = '', addedEffects
     for (const { source, patch, removal } of itemEdits) writeItem(source, patch, removal);
     const ids = new Map<NewItem, string>();
     for (const it of newItems) {
-      const id = freshId('I_B1_', [...items, ...useItems.getState().items, ...bag.recentlyDeleted]);
+      const id = freshId('I_B1_', [...items, ...useItems.getState().items, ...bag.recentlyDeleted, ...bag.personalVault]);
       bag.addItem({ ...it, id });
       ids.set(it, id);
     }

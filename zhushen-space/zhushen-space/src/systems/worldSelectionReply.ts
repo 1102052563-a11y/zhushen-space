@@ -2,9 +2,12 @@ import type { WorldOption } from '../components/WorldSelector';
 import { TIER_LEVEL_RANGE } from './derivedStats';
 import { lenientJsonParse } from './stateParser';
 import { TIER_CNS, WORLD_PICK_COUNT } from './worldLib';
+import { upperTier } from './upperWorlds';
+import type { WorldDraw } from './worldShuffle';
 
 type Row = Record<string, unknown>;
-type SelectionMode = { tier: string; leisure: boolean; home: string; fixedEntries?: ReadonlyMap<string, string> };
+type SelectionMode = { tier: string; leisure: boolean; home: string; fixedEntries?: ReadonlyMap<string, string>;
+  draws?: ReadonlyMap<string, WorldDraw> };
 
 function valueText(value: unknown): string {
   if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
@@ -83,10 +86,10 @@ function placeholderEntry(entry: string) {
 
 // 只认阶位字段开头标明的任务阶位。括号里的顶点、敌人或背景说明可以超阶。
 function taskTier(value: string) {
-  const raw = value.normalize('NFKC').replace(/[\s*【】]/g, '');
-  const upper = raw.match(/^(巅峰绝强|绝强|巅峰至强|至强|无上之境)/);
-  if (upper) return upper[1];
-  const match = raw.match(/^(?:(?:(?:目标|任务)?阶位|tier):?)?第?([一二三四五六七八九1-9])(?:阶|$)/i);
+  const raw = value.normalize('NFKC').replace(/[\s*【】]/g, '').replace(/^(?:(?:目标|任务)?阶位|tier):?/i, '');
+  const upper = raw.match(/^(巅峰绝强|绝强巅峰|绝强|巅峰至强|至强巅峰|至强|无上之境)/);
+  if (upper) return upperTier(upper[1]) ?? upper[1];
+  const match = raw.match(/^第?([一二三四五六七八九1-9])(?:阶|$)/);
   if (!match) return '';
   const rank = match[1];
   return (/\d/.test(rank) ? TIER_CNS[Number(rank) - 1] : rank) + '阶';
@@ -97,7 +100,7 @@ function difficultyConflict(tier: string, danger: string) {
   // 难度栏经常另写「避免接触 LV.60 的守卫」。只读显式任务标签或开头的评级，不扫描整段的所有 LV。
   const text = danger.normalize('NFKC').replace(/[\s*【】]/g, '');
   const explicit = text.match(/(?:主线(?:任务)?|任务)(?:难度|等级|评级)?[:(·]?(LV.*)/i)?.[1];
-  const rating = explicit ?? text.replace(/^(?:难度(?:预估)?|危险度|第?[一二三四五六七八九1-9]阶)[:(·]?/, '');
+  const rating = explicit ?? text.replace(/^(?:难度(?:预估)?|危险度|第?[一二三四五六七八九1-9]阶|(?:巅峰)?(?:绝强|至强)(?:巅峰)?阶?)[:(·]?/, '');
   const level = rating.match(/^LV[.:]?(\d+)(?:[-~—–至](?:LV[.:]?)?(\d+))?/i);
   if (!level) return '';
   if (!explicit && /^(?:的)?(?:敌人|敌方|敌军|强敌|守卫|首领|Boss)/i.test(rating.slice(level[0].length))) return '';
@@ -136,6 +139,7 @@ export function readWorldCards(raw: string, names: string[], mode: SelectionMode
       desc: field(row, 'desc', 'shortIntro', '世界简介', 'description', 'intro', '简介'),
       tier: target || (mode.tier ? mode.tier + '阶' : tier),
       worldType: mode.leisure ? '休闲世界' : field(row, 'type', 'worldType', '类型', '世界类型'),
+      ...mode.draws?.get(name),
       dangerLevel,
       entryPoint,
       mainMission: field(row, 'mainMission', '主线任务', '主线'),

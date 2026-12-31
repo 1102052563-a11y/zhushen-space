@@ -117,6 +117,8 @@ export function nativeInventory(id: string, list: NpcOwnedItem[], before: Row, a
     const base = source ?? { id: '', name: '', category: '凡物', gradeDesc: '', effect: '', quantity: 1, equipped: false,
       tags: [], addedAt: Date.now() };
     const patch = fields(old, row, base, false);
+    // 真名标记只读，模型改写其它字段时仍保留该件装备与其名称。
+    if ((source as InventoryItem | undefined)?.forgeName?.locked) delete patch.name;
     for (const [key, name] of Object.entries(itemNumbers)) {
       if (changed(old, row, key)) patch[name] = mvuNumericInput(row[key]) ?? (name === 'quantity' ? base.quantity : undefined);
     }
@@ -135,7 +137,7 @@ export function nativeInventory(id: string, list: NpcOwnedItem[], before: Row, a
     if (item.equipped && item.equipSlot && patch.equipped) equipped.add(item);
     if (changed(old, row, '属性加成')) item.effect = itemEffectWithBonus(item.effect, row.属性加成, item.affix, item.combatStat);
     return item;
-  }, id === 'B1' ? useItems.getState().recentlyDeleted : []);
+  }, id === 'B1' ? [...useItems.getState().recentlyDeleted,...useItems.getState().personalVault] : []);
   if (next === list) return list;
   // 旧槽位被明确换装时卸回背包，不能让旧装备仍然提供加成。明确指定的新装备全部保留。
   const slots = new Set([...equipped].map(item => item.equipSlot));

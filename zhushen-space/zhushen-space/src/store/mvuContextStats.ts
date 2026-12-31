@@ -12,6 +12,7 @@ export interface MvuContextStats {
   sections: Record<string, number>;
   sleeping: number;
   awakened: number;
+  battle?: import('../systems/mvu/battleView').BattleStats;
   retained?: Record<string, number>;
 }
 
@@ -40,6 +41,7 @@ export function recordMvuContext(stats: MvuContextStats) {
   const { turn, phase, full, original, sent, budget, sections, sleeping, awakened } = stats;
   useMvuContextStats.setState({ latest: {
     turn, phase, full, original, sent, budget, sections: { ...sections }, sleeping, awakened,
+    ...(stats.battle ? { battle: { ...stats.battle } } : {}),
     ...(stats.sceneMode ? { sceneMode: stats.sceneMode } : {}),
     ...(stats.retained ? { retained: { ...stats.retained } } : {}),
   } });

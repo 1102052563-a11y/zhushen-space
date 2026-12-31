@@ -6,6 +6,7 @@ import { isHomeWorld, sameWorld } from './worldScope';
 import { questRings } from './questRings';
 import { isSuccessSettleStatus } from './questGuard';
 import { captureTurnValues } from './turnChanges';
+import { accountWill, loadWill } from './worldWill';
 import { worldSourceEvents } from './worldSourceEvents';
 
 export interface WorldSourceEntry {
@@ -49,6 +50,8 @@ function visitKey() {
 }
 
 /** 旧存档、重算和读档只看入场时已落盘的版本，不能按当前日期或已获得的数量推断。 */
+export function currentWorldWill() { return loadWill(visitKey()); }
+
 export function usesNewSourceRules(): boolean {
   const m = useMisc.getState();
   return m.sourceRulesAt != null && m.sourceRulesAt === m.lastWorldSettleAt && !!visitKey();
@@ -189,6 +192,9 @@ export function settleWorldSource(before: Snapshot, turn: number, story: string,
       player.setProfile({ worldSource: 0, sourceJournal: undefined });
     return { entries };
   }
+  const modern = usesNewSourceRules();
+  const events = phase === 'quest' ? [] : worldSourceEvents(before, after, story, phase === 'npc', modern);
+  if (!entered && phase!=='quest') accountWill(before,after,story,visit,turn,events);
   if (isLockedKey(lkPlayerField('worldSource'))) {
     if (current !== before.profile.worldSource) player.setProfile({ worldSource: before.profile.worldSource });
     return { entries };
@@ -207,9 +213,8 @@ export function settleWorldSource(before: Snapshot, turn: number, story: string,
   const opening = entered || stale ? 0 : before.profile.worldSource || 0;
   let total = Math.max(0, tenth(opening));
   const keys = new Set(history.map(e => e.key));
-  const modern = usesNewSourceRules();
   const changes = phase === 'quest' || phase === 'mvu' ? questChanges(before, after, history, modern) : [];
-  if (phase !== 'quest') changes.push(...worldSourceEvents(before, after, story, phase === 'npc', modern));
+  changes.push(...events);
   let mobs = 0, visitMobs = 0;
   for (const e of history) if (e.rank === '普通') {
     visitMobs += tenth(e.amount);

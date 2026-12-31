@@ -36,3 +36,36 @@
 @keyframes tp-roll{0%{transform:translateY(-12px) rotate(-160deg) scale(.76);opacity:.15}65%{transform:translateY(3px) rotate(9deg)}85%{transform:translateY(-2px) rotate(-4deg)}100%{transform:none}}
 
 @container (max-width:360px){.tp-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* 多拍按提交时的原顺序展示，展开时只读同一张凭据。 */
+.mes[is_user=true] .mes_block:has(>.roll-beat) { width: min(30rem,100%); }
+.roll-beat {
+  width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; margin-top: 8px;
+  border: 1px solid rgb(var(--c-god) / .3); border-radius: 12px;
+  background: linear-gradient(105deg,rgb(var(--c-god) / .065),transparent 44%),rgb(var(--c-panel));
+  container-type: inline-size; color: rgb(var(--c-ink));
+}
+.roll-beat summary {
+  display: grid; grid-template-columns: max-content minmax(0,1fr) auto 12px; align-items: center;
+  gap: 10px; min-height: 46px; padding: 9px 13px; cursor: pointer; font-size: 13px; text-align: left;
+}
+.roll-beat summary::-webkit-details-marker { display: none; }
+.roll-beat summary::after {
+  content: ''; display: block; width: 7px; height: 7px;
+  border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg);
+}
+.roll-beat[open] summary::after { transform: rotate(-135deg); }
+.roll-beat summary:focus-visible { outline: 2px solid rgb(var(--c-god)); outline-offset: -2px; }
+.roll-beat .roll-number { font-weight: 700; color: rgb(var(--c-god)); }
+.roll-title { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.roll-grade { color: rgb(var(--c-blood)); font-weight: 600; }
+.roll-grade[data-ok=true] { color: rgb(var(--c-god)); }
+.roll-beat > [data-settle-report] { width: 100%; max-width: none; margin: 0; }
+.tp-pair { display:flex; flex: none; width: min(42%,126px); align-items:center; }
+.tp-pair > div { width: 50%; }
+.tp-pair .tp-die { width:100%; }
+.tp-pair [data-chosen=false] { opacity:.6; transform: scale(.82); }
+@container (max-width:320px) {
+  .roll-beat summary { font-size: 12px; gap: 6px; padding: 8px; }
+  .tp-out:has(.tp-pair) { align-items: flex-start; flex-direction: column; }
+}

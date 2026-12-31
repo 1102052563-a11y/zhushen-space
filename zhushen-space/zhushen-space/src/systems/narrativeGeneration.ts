@@ -22,7 +22,9 @@ import { markStreamPreview } from './streamPreview';
 import { stripMvuUpdates } from './mvu/protocol';
 import { findMvuPrompt, isSeparateMvuPrompt, type MvuSource } from './mvu/narrative';
 import { lengthLimit, blockedOutput } from './completionStatus';
-import { isSettlementCard } from './settlementCard';
+import { useMisc } from '../store/miscStore';
+import { visitTasks } from './settlementPlan';
+import { normalizeReturnWarning, isSettlementCard } from './settlementCard';
 import { setSettlementWhitelist } from './settlementSelection';
 import { requestsSettlement } from './settlementIntent';
 import { repairMvuTurn } from './mvu/automaticRepair';
@@ -311,6 +313,8 @@ export async function runNarrativeGeneration(request: NarrativeRequest, session:
         parsed.mvu = repaired.source;
       }
     }
+    if (!parsed.mvu && action.trim() === '【结算任务】' && !lengthLimit(finish) && !blockedOutput(finish))
+      parsed.text = normalizeReturnWarning(action, parsed.text, visitTasks(useMisc.getState()));
     if (!parsed.mvu && isSettlementCard(action, parsed.text)
         && (lengthLimit(finish) || blockedOutput(finish))) {
       throw Error('世界结算回复被截断，未发放奖励。');

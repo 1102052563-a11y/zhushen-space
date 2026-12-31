@@ -16,7 +16,7 @@ afterEach(() => {
 
 it('默认前五回合发送完整变量，压缩时优先发送三人详情，更新规则默认按需发送', () => {
   expect(initial.mvuContext).toEqual({
-    enabled: true, mode: 'balanced', fullTurns: 5, maxChars: 0, npcDetail: 3, npcIndex: 20, sleepTurns: 30,
+    enabled: true, battleFocus: true, mode: 'balanced', fullTurns: 5, maxChars: 0, npcDetail: 3, npcIndex: 20, sleepTurns: 30,
     itemDetail: 15, skillDetail: 12, recentDeeds: 5, sideQuests: 3, autoWake: true, dynamicRules: true, sceneRules: true,
     tieredNpcs: true, compactNpcLoadout: true, compactNpcFields: true,
     compactHeroFields: true, compactProtocol: true,

@@ -7,7 +7,8 @@ import { reviewProduct } from './manufacturingReview';
 import { acquiredMiefa } from '../store/skillTreeStore';
 import { lingyingEffect, LINGYING_DESC, miefaSkillBlock, recordedLevel } from './miefaTree';
 import { recordPanelFact } from './panelHistory';
-import { levelUpCoinCost, masteryCoinCost, parseLevelNum, rarityIndex, rarityUpCoinCost } from './skillUpgrade';
+import { skillMilestones } from './skillMilestones';
+import { SKILL_RARITIES, TALENT_RARITIES, levelUpCoinCost, masteryCoinCost, parseLevelNum, rarityIndex, rarityUpCoinCost } from './skillUpgrade';
 
 type Pay = 'coin' | 'points';
 type Input = {
@@ -62,6 +63,23 @@ function commitSkillUpgrade(input: Input, result: Record<string, unknown>) {
         miefaSkillBlock(inherited,output,recordedLevel(output.level));
       if (reason) throw Error(reason);
     }
+    const oldLv = parseLevelNum(entry.level);
+    const target = oldLv + points;
+    const steps = skillMilestones(oldLv, target);
+    if (mode === 'normal') {
+      if (!Number.isSafeInteger(target) || parseLevelNum(String(result.level)) !== target ||
+          result.rarity != null && result.rarity !== (entry.rarity ?? (isTalent ? 'D' : '普通')))
+        throw Error('结果等级或品级与预览不一致');
+      if (steps.count && (!String(result.effect ?? '').trim() || result.effect === entry.effect)) throw Error('未生成质变效果');
+      if (steps.count > 1) {
+        const nodes = [...String(result.effect).matchAll(/【Lv\.(\d+)】[^\n]+/g)]
+          .map(match => Number(match[1])).filter(n => n > oldLv);
+        if (nodes.length !== steps.count || nodes.some((n, i) => n !== steps.first + 10 * i)) throw Error('质变节点与预览不一致');
+      }
+    } else {
+      const expected = (isTalent ? TALENT_RARITIES : SKILL_RARITIES)[rarityIndex(entry.rarity, isTalent) + points];
+      if (!expected || result.rarity !== expected) throw Error('质变品级与预览不一致');
+    }
     const price = mode === 'normal' ? levelUpCoinCost(entry.rarity, parseLevelNum(entry.level), points)
       : rarityUpCoinCost(rarityIndex(entry.rarity, isTalent), points);
     const reason = source + '·' + entry.name;
@@ -86,8 +104,12 @@ function commitSkillUpgrade(input: Input, result: Record<string, unknown>) {
     if (!next || next === entry) throw Error('升级未写入');
     const change = mode === 'normal' ? [entry.level, next.level] : [entry.rarity, next.rarity];
     if (!change[1] || change[0] === change[1]) throw Error('未生成升级后的等级或品级');
+    const nodeName = mode === 'normal' && steps.count
+      ? [...(next.effect ?? '').matchAll(/【Lv\.(\d+)】\s*【([^【】\n]{1,20})】/g)]
+        .filter(match => +match[1] > parseLevelNum(entry.level) && +match[1] <= parseLevelNum(next.level)).at(-1)?.[2] : '';
     recordPanelFact(source, (npc ? '随从「' + npc.name + '」' : '主角') + kind + '「' + next.name + '」' +
-      (change[0] ?? '') + '→' + change[1] + note, { owner: ownerId, kind, name: next.name });
+      '当前' + change[1] + (change[0] ? '（升级前' + change[0] + '）' : '') + note +
+      (mode === 'normal' && steps.count ? '，领悟 ' + steps.label + ' 质变' + (nodeName ? '【' + nodeName + '】' : '') : ''), { owner: ownerId, kind, name: next.name });
     return next;
   });
 }

@@ -15,6 +15,7 @@ import { CosmosTaskGroup } from './CosmosTask';
 import { currentQuestRing, questDeadlineText, questRings } from '../systems/questRings';
 import { questProgressLabel, questTypeLabel } from '../systems/questDisplay';
 import { currentSourceJournal } from '../systems/worldSource';
+import WorldWillPanel from './WorldWillPanel';
 import { SourceLedger } from './WorldSettlement';
 import { useCharacters } from '../store/characterStore';
 import { useCalendar } from '../store/calendarStore';
@@ -177,7 +178,7 @@ export default function MiscPanel({ onClose, onGenerate, onSelectWorld }: { onCl
         </div>
 
         <div ref={reader} className="flex-1 overflow-y-auto p-4 space-y-2">
-          {tab === 'tasks' && <ActiveSourceLedger />}
+          {tab === 'tasks' && <><WorldWillPanel/><ActiveSourceLedger /></>}
           {tab === 'tasks' && (
             !hasCosmosTasks && tasks.length === 0 && archivedTasks.length === 0 && frozenTasks.length === 0 ? (
               <AtlasEmpty id="misc" title="暂无任务" action={onSelectWorld &&

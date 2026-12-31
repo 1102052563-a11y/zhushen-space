@@ -235,6 +235,19 @@ export function npcPathResolver(data: Data) {
       throw Error(created.has(key) ? '本轮新人物的字段请放在同一个 value 对象内' : '本轮 NPC 表中未找到该人物，首次建档请插入完整对象');
     }
     const base = '/在场NPC/' + id + '/';
+    // 初次写入的单条公开记忆只能进追加队列，不能替换原有三层记忆或接受批量覆盖。
+    if (root === 'NPC' && key === id && field === '记忆' && item.op === 'replace' &&
+        Array.isArray(item.value) && item.value.length === 1 && object(item.value[0])) {
+      const actor = people[id] as Data;
+      const memory = actor._记忆;
+      const row = item.value[0];
+      if (actor.在场 === true && object(memory) && Array.isArray(actor.新增记忆) && !actor.新增记忆.length &&
+          [memory.shortTerm, memory.longTerm, memory.core].every(a => Array.isArray(a) && !a.length) &&
+          Object.keys(row).length === 3 && [row.时间, row.地点, row.内容].every(v => typeof v === 'string' && v.trim())) {
+        note?.(id + ' 初次记忆已按单条追加，保留旧档');
+        return { ...item, op: 'insert', path: base + '新增记忆/-', value: row };
+      }
+    }
     const entry = moodEntry(id, field, item, note) ?? namedEntry(item, field, people[id] as Data, base, note);
     if (entry) return entry;
     const op = item.op === 'add' && /^新增(?:技能|天赋|物品|称号|经历|限时状态|记忆)\/-$/.test(field) ? 'insert' : item.op;

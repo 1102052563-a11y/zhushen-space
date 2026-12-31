@@ -40,6 +40,12 @@ describe('选择世界时的切入与难度校验', () => {
   it('识别数字阶位、旧字段、休闲固定一阶及未指定阶位时卡片自己的难度范围', () => {
     expect(read({ tier: 7 })).toHaveLength(0);
     expect(read({ tier: '绝强' })).toHaveLength(0);
+    for (const tier of ['目标阶位：巅峰至强', '任务阶位：至强巅峰', 'Tier: 绝强', '【阶位】巅峰绝强']) {
+      expect(read({ tier })).toHaveLength(0);
+      expect(read({ tier }, { ...mode, leisure: true })).toHaveLength(0);
+    }
+    expect(read({ tier: '任务阶位：至强巅峰', dangerLevel: 'LV.150' }, { ...mode, tier: '巅峰至强' })[0].tier).toBe('巅峰至强');
+    expect(read({ tier: '目标阶位：巅峰至强', dangerLevel: 'LV.90' }, { ...mode, tier: '' })).toHaveLength(0);
     expect(read({ tier: undefined, 阶位: '第七阶（高危）' })).toHaveLength(0);
     expect(read({ tier: '二阶' }, { ...mode, tier: '二', leisure: true })).toHaveLength(0);
     expect(read({ tier: '二阶', dangerLevel: 'LV.10' }, { ...mode, tier: '' })).toHaveLength(0);

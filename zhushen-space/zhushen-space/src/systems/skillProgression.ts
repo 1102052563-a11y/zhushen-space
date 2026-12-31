@@ -46,6 +46,25 @@ function prose(old: string, next: string) {
   return next;
 }
 
+// 先按旧节点拆开，再核对各段原有的数值或文字。等级编号不是属性，漏写的节点仍保留。
+function ordinaryEffect(before: string, next: string) {
+  const split = (text: string) => text.split(/(【Lv\.\d+】)/i);
+  const old = split(before), proposed = split(next);
+  const update = (current: string, candidate: string) => {
+    if (!current.trim() || !candidate.trim()) return current;
+    const value = /\d/.test(current) ? improve(current, candidate, false, true) : prose(current, candidate);
+    return value === current ? descriptiveEffect(current, candidate) : value;
+  };
+  if (old.length === 1 && proposed.length === 1) return update(before, next);
+  const sections = new Map<string, string>();
+  for (let i = 1; i < proposed.length; i += 2) sections.set(proposed[i], proposed[i + 1].trim());
+  return old.map((part, i) => {
+    if (i % 2 || !part.trim()) return part;
+    const suggestion = i ? sections.get(old[i - 1]) : proposed[0].trim();
+    return suggestion ? part.replace(part.trim(), () => update(part.trim(), suggestion)) : part;
+  }).join('');
+}
+
 /** 只返回升级补丁。角色编号、数值绑定、演练规则等不属于生成结果。 */
 export function upgradeEffects(entry: Skill | Trait, raw: Record<string, unknown>, breakthrough: boolean) {
   const patch: Record<string, unknown> = {};
@@ -67,12 +86,9 @@ export function upgradeEffects(entry: Skill | Trait, raw: Record<string, unknown
       continue;
     }
     if (typeof before !== 'string' || !before.trim()) continue;
-    let changed = /\d/.test(before)
-      ? improve(before, next, key === 'cost' || key === 'cooldown', key === 'effect' || key === 'damage')
-      : key === 'effect' || (key === 'desc' && !old.effect) ? prose(before, next) : before;
-    if (changed === before && (key === 'effect' || (key === 'desc' && !old.effect))) {
-      changed = descriptiveEffect(before, next);
-    }
+    const changed = key === 'effect' || (key === 'desc' && !old.effect)
+      ? ordinaryEffect(before, next)
+      : /\d/.test(before) ? improve(before, next, key === 'cost' || key === 'cooldown', key === 'damage') : before;
     if (changed !== before) patch[key] = changed;
   }
   if (breakthrough) {

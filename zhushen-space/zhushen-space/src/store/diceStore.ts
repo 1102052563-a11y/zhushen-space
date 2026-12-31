@@ -41,6 +41,7 @@ export interface DiceSettings {
   strict?: boolean;
   tabletop: boolean;
   tableManual: boolean;
+  luckyPair?: boolean;  // 仅单人双卡模式，默认关闭，旧档与联机规则不变。
   mode: DiceMode;             // 'd20'（默认）/ 'd100'
   judgeMode: 'frontend' | 'ai' | 'ai-full'; // 兼容旧档，后两项统一为 AI 识别、程序裁定。
   rerollOnFail: number; // 仅为迁移旧配置保留，剧情骰禁用自动重掷。
@@ -58,6 +59,7 @@ const DEFAULT_SETTINGS: DiceSettings = {
   strict: false,
   tabletop: true,
   tableManual: true,
+  luckyPair: false,
   diceReview: false,
   rerollOnFail: 0,
   mode: 'd20',

@@ -26,6 +26,9 @@ import { withoutReviewedGrant } from './settlementReplay';
 import { recordTurnNotice } from './turnChanges';
 import { useTurnChanges } from '../store/turnChangesStore';
 import { useTurnInsight } from '../store/turnInsightStore';
+import { contextBudget, readMvuContext } from './mvu/contextOptions';
+import { combatScene } from './mvu/castLoadoutView';
+import { visibleFacilityGrants } from './vaultVisibility';
 import { useItems, formatItemLine, isResourcePseudoItem } from '../store/itemStore';
 import type { ItemPresetEntry } from '../store/itemStore';
 import { usePlayer } from '../store/playerStore';
@@ -43,7 +46,13 @@ import { completeEvolutionCommands, evolutionRoute, evolutionSampling, type Evol
 
 /* ─── 物品管理阶段：构建注入 system prompt（替换模板变量）─── */
 function buildItemPhaseSystemPrompt(entries: ItemPresetEntry[], narrative: string, focus?: string): string {
-  const { items, currency } = useItems.getState();
+  const { items: carried, currency } = useItems.getState();
+  const options = readMvuContext(useSettings.getState().mvuContext);
+  const fight = !!focus && options.battleFocus && contextBudget(options) > 0 && useMisc.getState().turnCount > options.fullTurns &&
+    !/脱离战斗|战斗结束|战后清点|整理背包|清点背包|撤离|切换|换装|换上/.test(focus) && combatScene(focus,narrative,'');
+  const items = fight ? carried.filter(it=>it.equipped || it.tactical ||
+    /重要物品|消耗品|灵药|丹药|阵具|符箓/.test(it.category) || /恢复|解毒|爆炸|手雷|炸弹|急救|弹药|替身/.test(it.name+it.effect) ||
+    [narrative,focus].some(text=>text?.includes(it.name)||text?.includes(it.id))) : carried;
   const { player } = useGame.getState();
 
   // 普通轮次仅压缩未被提及的非装备条目。持有人、编号、名称和数量始终可查，避免漏判重名物品。
@@ -65,13 +74,14 @@ function buildItemPhaseSystemPrompt(entries: ItemPresetEntry[], narrative: strin
   const ssText = `乐园币:${currency.乐园币} 灵魂钱币:${currency.灵魂钱币}`;
 
   // 下一个可用物品 ID
-  const maxId = items.reduce((m, it) => Math.max(m, parseInt(it.id.replace(/^I_B1_/, '')) || 0), 0);
+  const maxId = [...carried,...useItems.getState().personalVault].reduce((m, it) => Math.max(m, parseInt(it.id.replace(/^I_B1_/, '')) || 0), 0);
   const nextItemId = `I_B1_${String(maxId + 1).padStart(2, '0')}`;
 
   // NPC 角色注册表（让物品管理阶段把装备挂到已存在的 NPC ID 上，而非新建）
-  const npcRecords = Object.values(useNpc.getState().npcs);
+  const roster = Object.values(useNpc.getState().npcs);
+  const npcRecords = fight ? roster.filter(r=>r.onScene || isCompanionTag(r) || focus.includes(r.id) || focus.includes(r.name)) : roster;
   const npcExistingIds = ['B1（玩家）', ...npcRecords.map((r) => `${r.id}(${r.name})${r.onScene ? '·在场' : '·离场'}`)].join(', ');
-  const npcCNums = npcRecords.map((r) => r.id.match(/^C(\d+)$/)?.[1]).filter(Boolean).map(Number);
+  const npcCNums = roster.map((r) => r.id.match(/^C(\d+)$/)?.[1]).filter(Boolean).map(Number);
   const npcNextId = `C${npcCNums.length > 0 ? Math.max(...npcCNums) + 1 : 1}`;
   const npcOnscreenText = npcRecords.filter((r) => r.onScene && !r.isDead).length > 0
     ? npcRecords.filter((r) => r.onScene && !r.isDead).map((r) => `[${r.id}] ${r.name} 阶位:${r.realm || '未知'}${r.npcTag ? ' 标签:' + r.npcTag : ''}${isCompanionTag(r) ? ' 主人:' + ownerOf(r) : ''}`).join('\n')
@@ -295,6 +305,7 @@ export function createInventoryEvolution(ctx: InventoryContext) {
         ? schedule.raw : undefined;
       const { allowAutoEquip, allowAutoEquipNpc, variableJson } = useSettings.getState();
       const rules = usingFallback ? [...enabledEntries, ITEM_FALLBACK_PROMPT] : enabledEntries;
+      const visibleGranted = visibleFacilityGrants(facilityGranted);
       const systemPrompt = buildItemPhaseSystemPrompt(rules, '', focus)
         + '\n当前自动穿戴开关：主角' + (allowAutoEquip ? '开启' : '关闭') + '，NPC ' + (allowAutoEquipNpc ? '开启' : '关闭') +
           '。关闭的一方新物品只入包，不为其输出穿戴命令。'
@@ -314,8 +325,8 @@ export function createInventoryEvolution(ctx: InventoryContext) {
         + '\n' + getPrompt('ITEM_COT_RULE', ITEM_COT_RULE) + '\n' + getPrompt('ITEM_EVOLUTION_CODEX', ITEM_EVOLUTION_CODEX)
         + '\n' + EVO_REGISTER_GAINS_RULE   // 差分对账：所得必登(防漏)、失才删(防误删)、没变就别碰(防漂移)
         + stowedItemsRule()   // 已收纳(领地仓库/账户仓库)清单+勿补回背包铁则：根治"存进仓库又被补回背包"
-        + (facilityGranted.length
-          ? `\n【设施已发放物·绝不重复建档（最高铁则）】本回合以下物品**已由系统设施（开箱/合成等）确定性发放，并已在上面的背包清单里**：${facilityGranted.join('、')}。即使本轮正文描述主角开启宝箱／取出／获得了它们，那说的就是这几件——它们**已经在背包里了**，**绝对不要对它们 createItem**（否则同一件会变成两条重复条目！）。正文提到这些名字（或其略写／别称）时，一律当作背包里已有的那一条，需要时最多 updateItem，**绝不新建**。`
+        + (visibleGranted.length
+          ? `\n【设施已发放物·绝不重复建档（最高铁则）】本回合以下物品**已由系统设施（开箱/合成等）确定性发放，并已在上面的背包清单里**：${visibleGranted.join('、')}。即使本轮正文描述主角开启宝箱／取出／获得了它们，那说的就是这几件——它们**已经在背包里了**，**绝对不要对它们 createItem**（否则同一件会变成两条重复条目！）。正文提到这些名字（或其略写／别称）时，一律当作背包里已有的那一条，需要时最多 updateItem，**绝不新建**。`
           : '');
 
       // 正文和本轮已结算流水只放在用户消息中，模型只返回尚未落地的变化。

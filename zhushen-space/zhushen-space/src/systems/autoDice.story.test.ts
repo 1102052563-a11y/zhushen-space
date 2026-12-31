@@ -50,6 +50,31 @@ afterEach(() => {
 });
 
 describe('行动输入与本地判定', () => {
+  it('整段日常静默，混合风险或有危险前文仍按原流程分类', async () => {
+    dice.setSettings({ judgeMode:'ai', tabletop:true });
+    for (const text of ['坐下来喝杯水，休息一下','我先回房喝茶休息','我和她聊天','我抱抱她，轻轻亲吻她的额头。'])
+      expect(await runAutoDice(text,()=>true,'专属房间',[])).toBeNull();
+    expect(await runAutoDice('我在乐园的专属房间里喝杯水，休息一下。',()=>true,'乐园专属房间',[],true)).toBeNull();
+    expect(await runAutoDice('我回到轮回乐园自己的专属房间内睡觉。',()=>true,'乐园专属房间',[],true)).toBeNull();
+    expect(classify).not.toHaveBeenCalled();
+    classify.mockResolvedValue([]);
+    for (const text of ['先喝水，然后拆陷阱','休息一下，接着偷袭守卫','先拥抱一下，再胁迫他交出钥匙'])
+      await runAutoDice(text,()=>true,'',[]);
+    await runAutoDice('我喝水',()=>true,'面前的杯子被人下毒。',[]);
+    await runAutoDice('喝口水，再谨慎拆除门框上的机关陷阱。',()=>true,'锁与机关完好，身后有巡逻队靠近。',[],true);
+    expect(classify).toHaveBeenCalledTimes(5);
+  });
+  it('确实具有灵魂免疫时跳过投骰，未激活时不接受自述', async () => {
+    dice.setSettings({ judgeMode:'frontend', tabletop:true, tableManual:false });
+    const roll=vi.spyOn(crypto,'getRandomValues');
+    player.setStatusEffects([{id:'a', name:'灵魂免疫', tone:'buff', startTurn:1, addedAt:1}]);
+    const first=await runAutoDice('我抵抗灵魂冲击',()=>true,'',[]);
+    expect(first?.cards[0].story).toMatchObject({outcome:'直接成功',dice:[]});
+    expect(roll).not.toHaveBeenCalled();
+    player.setStatusEffects([]);
+    const next=await runAutoDice('凭借灵魂免疫抵抗灵魂冲击',()=>true,'',[]);
+    expect(next?.cards[0].story?.dice.length).toBeGreaterThan(0);
+  });
   it('砍价仅掷一次魅力，长刀专精不生效，学会谈判后才获得加值', async () => {
     learn('长刀专精', '极道');
     const rng = vi.spyOn(Math, 'random').mockReturnValue(0.5);

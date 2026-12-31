@@ -52,10 +52,20 @@ export function change(old: Data, value: unknown, writable: string[]): Data {
 
 export const show = (s?: string) => String(s ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029<>]/gu, ' ');
 
-export function text(value: unknown, max: number, empty = false): string {
+// 只在中文行文或独立名称中识别「缩写（机构全称）」。先辨认原始全角括号，
+// 再对等长的校验副本执行 NFKC，不能把半角调用、混合标识符或嵌套参数当成注释。
+const organization = /(^|[\p{Script=Han}，。、“”‘’！？《》「」【】])([ 　]*)([A-Z]{2,6})（(\p{Script=Han}{2,16}(?:局|署|厅|院|委员会|基金会|协会|公司|集团|联盟|公会|研究所))）(?=[ 　]*(?:$|[\p{Script=Han}，。、“”‘’！？《》「」【】]))/gu;
+const command = /^(?:ADD|SET|GET|PUT|DEL|DELETE|REMOVE|UPDATE|INSERT|MOVE|CREATE|DROP|CALL|RUN|CMD|EXEC|EVAL|ALERT|PROMPT|FETCH|OPEN|PRINT|SYSTEM)$/;
+export function unsafeText(value: string, organizations = false) {
+  const checked = organizations ? value.replace(organization, (all, left, space, abbr, name) =>
+    command.test(abbr) ? all : left + space + abbr + '【' + name + '】') : value;
+  return /["\\={}\x60<>]|[a-z_]\w*\s*\(|(?:system|developer|assistant)\s*:|忽略.{0,12}(?:指令|规则|提示词)/i.test(checked.normalize('NFKC'));
+}
+
+export function text(value: unknown, max: number, empty = false, organizations = false): string {
   if (empty && (value === undefined || value === '')) return '';
   check(typeof value === 'string' && value.trim() && value.length <= max && show(value) === value &&
-    !/["\\={}\x60<>]|[a-z_]\w*\s*\(|(?:system|developer|assistant)\s*:|忽略.{0,12}(?:指令|规则|提示词)/i.test(value.normalize('NFKC')),
+    !unsafeText(value, organizations),
   '须用不含指令的安全单行文本，最多 ' + max + ' 字符');
   return value.trim();
 }

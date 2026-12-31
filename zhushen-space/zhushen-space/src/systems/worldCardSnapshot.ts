@@ -5,6 +5,7 @@ export const cardFields = {
   peakPower: '巅峰战力', contractorDist: '契约者分布', region: '地区', desc: '简介',
   entryPoint: '切入点', identity: '初始身份', mainMission: '主线', sideMission: '支线',
   warning: '警告', reward: '奖励预览', priorLegacy: '前人遗产', plotDrift: '剧情偏移',
+  ecology: '本局生态', objective: '行动方向', atmosphere: '题材风貌',
 } as const;
 type Key = keyof typeof cardFields;
 const keys = Object.keys(cardFields) as Key[];
@@ -13,7 +14,7 @@ const keys = Object.keys(cardFields) as Key[];
 export function snapshotWorldCard(world: WorldOption): Record<string, string> {
   const result: Record<string, string> = {};
   for (const key of keys) {
-    if (world[key] == null && (key === 'priorLegacy' || key === 'plotDrift')) continue;
+    if (world[key] == null && ['priorLegacy', 'plotDrift', 'ecology', 'objective', 'atmosphere'].includes(key)) continue;
     result[key] = String(world[key] ?? '');
   }
   return result;

@@ -35,6 +35,39 @@ beforeEach(()=>{
   useCombat.getState().setConfig({sfxOn:false});
 });
 describe('独立战斗 · 反制和行动时序',()=>{
+  it('必中绕过闪避但不能绕过替身或免疫，预演不消耗状态',()=>{
+    const boon=(name:string)=>({id:name,name,startTurn:1,addedAt:1});
+    const shot={...stun,tags:['灵魂攻击','必中']};
+    useCharacters.setState({characters:{B1:{id:'B1',skills:[shot],traits:[]}}});
+    for (const ward of ['空间替身','灵魂免疫']) {
+      const state=arena();
+      state.participants.E.status=[boon(ward)];
+      state.participants.E.stance='dodge';
+      expect(previewTargets(state,'B1','E',shot)[0].hpLoss).toBe(0);
+      const out=hit(state,'B1','skill','E',shot);
+      expect(out.logLines.join('')).toContain(ward);
+      expect(out.state.participants.E.status).toHaveLength(1);
+      expect(out.state.participants.E.stance).toBe('dodge');
+      expect(out.state.participants.E.curHp).toBe(1200);
+    }
+    const state=arena();
+    state.participants.E.status=[boon('因果免疫')];
+    state.participants.E.stance='dodge';
+    const out=hit(state,'B1','skill','E',shot);
+    expect(out.logLines.join('')).toContain('必中');
+    expect(out.state.participants.E.curHp).toBeLessThan(1200);
+  });
+  it('灵魂免疫只对相符的技能生效，保护代挡后按实际受击者判定',()=>{
+    const state=arena(['B1','C','E']);
+    state.participants.C.guardedBy='B1';
+    state.participants.B1.status=[{id:'s',name:'因果免疫',startTurn:1,addedAt:1}];
+    const shot={...heavy,tags:['因果攻击']};
+    useCharacters.setState({characters:{E:{id:'E',skills:[shot],traits:[]}}});
+    const out=hit(state,'E','skill','C',shot);
+    expect(out.state.participants.B1.curHp).toBe(1200);
+    expect(out.state.participants.C.curHp).toBe(1200);
+    expect(out.logLines.join('')).toContain('因果免疫');
+  });
   it('后手防御跨轮，行动前解除',()=>{
     const s=arena(['E','B1']);
     s.turn=1;

@@ -168,7 +168,15 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
   const visible = targetWorld && !sameWorld(targetWorld, world) ? {} : current.势力;
   const scope = targetWorld ?? world;
   const identity = (name: string) => factionIdentity(scope, name) ?? key(name);
-  const names = new Set(all.filter(f => belongs(f, scope)).flatMap(f => [f.name, ...(f.extra?.别名 ?? '').split(/[、，,|]/)]).map(identity));
+  // 归档与别名也占名。一个标识命中不同档案时标为歧义，不能将新建请求认作原档复述。
+  const registered = new Map<string, FactionRecord | null>();
+  for (const f of all) if (belongs(f, scope)) {
+    for (const name of [f.name, ...(f.extra?.别名 ?? '').split(/[、，,|]/)]) {
+      const k = identity(name);
+      registered.set(k, registered.has(k) && registered.get(k) !== f ? null : f);
+    }
+  }
+  const names = new Set(registered.keys());
   const candidates = support ? missingAffiliations(support.cast, targetWorld, story, relaxed) : [];
   const setting = [support?.setting ?? (targetWorld ? '' : m.worldTime), story].join('\n');
   // 本地参考只能补静态空栏。保留本档的改写、玩家锁和模型有依据的更新，不产生新 NPC 或外交事件。
@@ -193,7 +201,7 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
   let seq = Object.keys(api.factions).reduce((max, id) => /^F\d+$/.test(id) ? Math.max(max, Number(id.slice(1))) : max, 0);
   const steps: Apply[] = [];
   const checks: Apply[] = [];
-  function prepare(id: string, name: string, diff: Data, old?: FactionRecord) {
+  function readFields(name: string, diff: Data, old?: FactionRecord, repairs?: string[]) {
     const patch: Partial<FactionRecord> = old ? {} : { name, inCurrentWorld: true };
     if (!old?.worldName) patch.worldName = old ? world : targetWorld ?? world;
     // 旧世界书把种族生态写入“备注”。只在首建兼容，合并后仍走背景的长度、引用与锁校验。
@@ -202,7 +210,7 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
       const background = text(diff.背景, 1024, true);
       if (note && !placeholder.test(note) && !background.includes(note)) {
         diff = { ...diff, 背景: background && !placeholder.test(background) ? background + ' ' + note : note };
-        support?.repairs.push('已将' + name + '的势力备注并入背景');
+        repairs?.push('已将' + name + '的势力备注并入背景');
       }
     }
     for (const label of labels) {
@@ -217,7 +225,7 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
         check(!old || members.length, '不能用空列表清除已有核心成员');
         check(members.every(member => !placeholder.test(member)), '核心成员不能填占位词');
         raw = members.join('、');
-        support?.repairs.push('已将' + name + '的核心成员名单转为单行文本');
+        repairs?.push('已将' + name + '的核心成员名单转为单行文本');
       }
       const value = text(raw, label === '背景' ? 1024 : 512, true);
       // 新建档案的未查明文本按省略处理，避免一个空首领让整份势力和同批大事丢失。
@@ -240,6 +248,10 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
       known.add(k);
       return { description, time: text(value.时间, 64, true), location: text(value.地点, 160, true) };
     });
+    return { patch, deeds };
+  }
+  function prepare(id: string, name: string, diff: Data, old?: FactionRecord) {
+    const { patch, deeds } = readFields(name, diff, old, support?.repairs);
     const fields = [...Object.keys(patch), 'lastSeenTurn', 'lastEvolvedTurn', ...(deeds.length ? ['deeds'] : [])];
     const checkLocks = () => check(fields.every(k => !locked(id, k)), id + ' 的势力字段已锁定');
     checkLocks();
@@ -250,8 +262,12 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
       for (const deed of deeds) api.appendDeed(id, { ...deed, time: deed.time || now.worldTime });
     });
   }
+  const additions = list(next.新增势力).map(row => record(row, ['名称'], relaxed ? [...writable, '备注'] : writable));
+  // 复述不能顺带触发静态档案补全。同批按原编号明确写入的字段仍单独校验和变更。
+  const attempted = new Set(additions.map(row => row.名称));
   for (const [id, entry] of Object.entries(current.势力)) {
-    const diff = supplement(entry.名称, change(entry, updated[id], writable), api.factions[id]);
+    const changed = change(entry, updated[id], writable);
+    const diff = relaxed && attempted.has(entry.名称) ? changed : supplement(entry.名称, changed, api.factions[id]);
     if (!Object.keys(diff).length) continue;
     check(!targetWorld || sameWorld(targetWorld, world), '入场回合不能修改原世界的势力档案');
     prepare(id, entry.名称, diff, api.factions[id]);
@@ -262,11 +278,22 @@ function plan(before: Data, after: Data, narrative: string, targetWorld?: string
     while (useLocks.getState().locksWithPrefix(lkFactionField('F' + seq, '')).length);
     prepare('F' + seq, name, supplement(name, value));
   }
-  for (const row of list(next.新增势力)) {
-    const value = record(row, ['名称'], relaxed ? [...writable, '备注'] : writable);
-    const name = text(value.名称, 64);
-    check(!names.has(identity(name)), name + ' 已有同名势力，请复用原编号');
-    check(key(name) && !placeholder.test(name) && !/^[FCG]\d+$/i.test(name) && (relaxed ||
+  for (const value of additions) {
+    const name = text(value.名称, 64, false, true);
+    const k = identity(name);
+    const validName = key(name) && !placeholder.test(name) && !/^[FCG]\d+$/i.test(name);
+    if (names.has(k)) {
+      // 继承世界可能重发首建模板。只校验，绝不把模板的初始态度或背景覆盖到原档。
+      const old = registered.get(k);
+      check(relaxed && validName && old && old.name === value.名称 && sameWorld(old.worldName, scope) &&
+        Object.hasOwn(visible, old.id) && api.factions[old.id] === old, name + ' 已有同名势力，请复用原编号');
+      const { patch, deeds } = readFields(name, value);
+      check(!patch.isDestroyed && !deeds.length, name + ' 已有档案，覆灭或新增大事请使用原编号');
+      registered.delete(k); // 同一份补丁再建同名组织仍按重复处理。
+      support?.repairs.push(name + '已登记，忽略重复建档，保留原有档案');
+      continue;
+    }
+    check(validName && (relaxed ||
       (factionIdentity(scope, name) ? mentionsFaction(scope, name, story) : mentioned.includes(key(name)))),
       relaxed ? '势力名称不能是编号或占位词' : '正文未点名该势力或名称为占位词');
     register(name, value);

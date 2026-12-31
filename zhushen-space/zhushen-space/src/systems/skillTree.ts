@@ -140,6 +140,7 @@ export interface ProgressLike {
   miefaCarry?: Record<string,MiefaReview>;
   miefaWeaponUnavailable?: boolean;
   ranks?: Record<string, number>; aiBonusPP?: number; spent?: number; treeSpent?: number;
+  constellationUpgrades?: Record<string, TreeNode['grants']>;
   pendingLegacy?: { ranks: Record<string, number> };
   sockets?: Record<string, SocketCore>; minorPaid?: Record<string, number[]>;
 }
@@ -376,6 +377,19 @@ function sanitizeGrants(g: any): TreeNode['grants'] {
   return out;
 }
 
+/** 星座觉醒只收一份奖励。模型有时沿用输入模板的 skill / trait 外层，类型以明确的外层为准。 */
+export function readConstellationReward(raw: unknown): TreeNode['grants'] | undefined {
+  const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!record(raw)) return;
+  const wrapped = raw.skill != null || raw.trait != null;
+  if (wrapped && (raw.name != null || (raw.skill != null && raw.trait != null))) return;
+  const entry = wrapped ? raw.skill ?? raw.trait : raw;
+  if (!record(entry) || typeof entry.name !== 'string' || !entry.name.trim()) return;
+  const skill = wrapped ? raw.skill != null : !!(entry.skillType || entry.damage || entry.cooldown || entry.target);
+  const item = { ...entry, name: entry.name.trim() };
+  return skill ? { skill: sanitizeSkill(item) } : { trait: sanitizeTrait(item) };
+}
+
 /* DFS 环检测：返回卷入环的节点名（用于报错），无环返回 null */
 function findCycleNode(nodes: TreeNode[]): string | null {
   const adj = new Map<string, string[]>();           // 前置 p → 后继 n（p 必须先于 n）
@@ -546,11 +560,17 @@ export function validateTree(raw: any): TreeValidation {
 }
 
 /* 星座成型状态：每个星座的 已点亮/总数 + 是否成型（全部 rank≥1）*/
-export interface ConstellationStat { id: string; name: string; lit: number; total: number; complete: boolean; nodeIds: string[]; reward: any; desc?: string }
+export interface ConstellationStat {
+  id: string; name: string; lit: number; total: number; complete: boolean; nodeIds: string[];
+  reward: TreeNode['grants']; displayReward: TreeNode['grants']; desc?: string;
+}
 export function constellationStatus(tree: TreeDef | undefined, progress: ProgressLike | undefined): ConstellationStat[] {
   return (tree?.constellations ?? []).map((c) => {
     const lit = c.nodeIds.filter((id) => nodeRank(progress, id) >= 1).length;
-    return { id: c.id, name: c.name, lit, total: c.nodeIds.length, complete: lit >= c.nodeIds.length && c.nodeIds.length > 0, nodeIds: c.nodeIds, reward: c.reward, desc: c.desc };
+    // 仅显示采用实际觉醒结果。成型发奖和下一次觉醒的模板仍取原树。
+    const displayReward = progress?.constellationUpgrades?.[c.id] ?? c.reward;
+    return { id: c.id, name: c.name, lit, total: c.nodeIds.length, complete: lit >= c.nodeIds.length && c.nodeIds.length > 0,
+      nodeIds: c.nodeIds, reward: c.reward, displayReward, desc: c.desc };
   });
 }
 

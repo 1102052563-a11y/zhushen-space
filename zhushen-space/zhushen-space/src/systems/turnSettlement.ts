@@ -46,7 +46,8 @@ import { displayNarrative } from './narrativeOutput';
 
 type Source = 'narrative' | 'player-phase' | 'item-phase' | 'item-phase-retry';
 type Options = { storyAction?: boolean; playerAction?: string; narrative?: string; latest?: string; deferItemCreate?: boolean; suppressCreateNames?: string[];
-  mvu?: MvuSettlement; returning?: boolean; returns?: ReturnType<typeof settlementReturns> };
+  mvu?: MvuSettlement; returning?: boolean; returns?: ReturnType<typeof settlementReturns>;
+  settlementChests?: ReadonlyMap<string,string> };
 type Claim = { key: string; reason: string; label: string; source: Source; id: string; external?: string; returnItem?: string };
 const isWallet = (k: string) => /^(乐园币|灵魂钱币)$/.test(k);
 const itemPhase = (s: Source) => s === 'item-phase' || s === 'item-phase-retry';
@@ -279,6 +280,15 @@ export class TurnSettlement {
         const grants: Claim[] = [];
         return candidates.map(normalizeWalletItem).filter(cmd => {
           const c: Claim = { ...itemClaim(cmd), source, id: this.id() };
+          // 只接受本地结算计划签出的编号，模型字符串只能进入 cmd.data，不能指定本次入库事件。
+          if (main && opts.returning && !opts.mvu && opts.settlementChests && cmd.type === 'createItem' &&
+              cmd.data?.category === '重要物品' && !cmd.data.item && !cmd.data.owner && !cmd.data.id && !cmd.data['0']) {
+            const id = opts.settlementChests.get(cmd.data.name);
+            if (id?.startsWith('settlement:chest:') && cmd.data.quantity === 1 &&
+                Array.isArray(cmd.data.tags) && cmd.data.tags.includes('宝箱')) cmd.settlementChestId = id;
+            if (id?.startsWith('settlement:stack:') &&
+                cmd.data.quantity === (cmd.data.name === '世界钥匙' ? 3 : 1)) cmd.settlementStackId = id;
+          }
           // 回归实物已按清单发放，演化复述时可能改写效果或漏掉专属宝箱的品质前缀。只核对本楼主角的成功收据。
           if (cmd.type === 'createItem' && this.panelPaid && !this.mvuMode && !this.mvu &&
               (cmd.data?.owner ?? cmd.data?.item?.owner ?? 'B1') === 'B1') {

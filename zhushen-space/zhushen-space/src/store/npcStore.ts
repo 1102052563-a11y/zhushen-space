@@ -3,6 +3,7 @@ import { releaseRetiredSlots, isRetiredSlot } from '../systems/equipSlots';
 import { isGearPiece } from '../systems/mvu/loadoutMinimum';
 import type { RelationshipTurn } from '../systems/npcRelationship';
 import { sameWorld } from '../systems/worldScope';
+import { isTravelCompanion, ownerOf } from '../systems/petEvolution';
 import { noteNpcLoadoutLoss } from '../systems/mvu/npcLoss';
 import { isRestoringState, onStateCommit, rethrowInStateTransaction } from '../systems/stateTransactionCore';
 import { create } from 'zustand';
@@ -739,6 +740,8 @@ export const useNpc = create<NpcState>()(
         set((s) => {
           const npcs = { ...s.npcs };
           for (const [id, r] of Object.entries(s.npcs) as [string, NpcRecord][]) {
+            // 开局羁绊、购买随从和御兽宠物没有组队世界，不随临时队伍解散。
+            if (!r.partyWorld && isTravelCompanion(r) && ownerOf(r) === 'B1') continue;
             if (r.partyMember && (r.partyWorld || '') !== cw) {
               out.push(id);
               npcs[id] = { ...r, partyMember: false, partyNextWorld: false, onScene: false, updatedAt: Date.now() };   // 离队 + 离场归档（软删除，保留档案）

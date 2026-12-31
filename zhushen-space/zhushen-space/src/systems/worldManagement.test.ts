@@ -7,7 +7,7 @@ import { usePlayer } from '../store/playerStore';
 import { useSettings } from '../store/settingsStore';
 import type { WorldOption } from '../components/WorldSelector';
 import type { ChatMessage } from './chatMessage';
-import { activateWorldCard, worldEntryText, buildWorldviewInjection } from './worldEntry';
+import { activateWorldCard, worldEntryText, buildWorldviewInjection, returnFromWorld } from './worldEntry';
 import { readProfessionQuests } from './worldCards';
 import { worldNarrative, generateWorldSummary } from './worldSummaries';
 import { createWorldRequests } from './worldRequests';
@@ -52,6 +52,23 @@ it('生成世界观后再改名单和落点：记录、入场消息和提示词�
   expect(buildWorldviewInjection()[0].content).not.toContain('本次入场修订');
   record().setWorldview(id, { 世界名: initial.name });
   expect(record().getById(id)?.entryChanges).toBeUndefined();
+});
+
+it('单人休闲不消耗乐园约好的临时同行名额，返园后下一次任务仍可同行', () => {
+  const ally = () => useNpc.getState().npcs.C1;
+  useNpc.getState().upsertNpc('C1', { name: '云初', partyMember: true, partyNextWorld: true,
+    partyWorld: '轮回乐园', npcTag: '契约者', onScene: true });
+  const holiday = { ...world('日落海岸'), worldType: '休闲世界' };
+  expect(worldEntryText(holiday)).not.toContain('云初');
+  activateWorldCard(holiday, 5);
+  expect(ally()).toMatchObject({ partyMember: false, partyNextWorld: true, onScene: false });
+  expect(useNpc.getState().disbandPartyForWorld(holiday.name)).toEqual([]);
+  returnFromWorld(6, 7);
+  expect(ally()).toMatchObject({ partyMember: true, partyNextWorld: true });
+  const next = world('北方原野');
+  expect(worldEntryText(next)).toContain('云初');
+  activateWorldCard(next, 8);
+  expect(ally()).toMatchObject({ partyMember: true, partyNextWorld: false, partyWorld: next.name });
 });
 
 it('无预生成世界观也保存最终卡片，继承同名世界不修改上次入场卡', () => {
@@ -217,4 +234,31 @@ it('替换、取消和换档都使迟到返回失效，前一次 finally 不得�
   const value = await jobs.run('summary', '1', async () => { cancelBackground(); return 'late'; });
   expect(value).toBeUndefined();
   expect(changed).toHaveBeenLastCalledWith({});
+});
+
+it('入场楼重试从出发前恢复生态、主角身份和职业任务，普通行动不会重置世界',async()=>{
+  const {captureEntryReplay,readEntryReplay}=await import('./worldEntryReplay');
+  const {replayWorldEntry}=await import('./worldEntry');
+  const card={...world('烽火渡口'),ecology:'阵营暗战',objective:'阻止一次嫁祸'};
+  const entry={id:131,role:'user',content:worldEntryText(card)} as ChatMessage;
+  const start=[record(),misc(),usePlayer.getState()] as const;
+  activateWorldCard(card,131,quest('保卫渡船'));
+  const active=record().getActive();
+  const replay=captureEntryReplay(active,entry);
+  expect(replay).toBeTruthy();
+  expect(captureEntryReplay(active,{...entry,id:133,content:'我走到渡口。'})).toBeUndefined();
+  expect(()=>captureEntryReplay(undefined,entry)).toThrow(/入场记录/);
+  expect(()=>captureEntryReplay({...active!,entryMessageId:undefined},entry)).toThrow(/入场记录/);
+  expect(()=>captureEntryReplay({...active!,entryScoped:undefined,entryProfTasks:undefined},
+    {...entry,content:entry.content+'\n【职业专属任务（测试）】'})).toThrow(/职业任务/);
+  expect(()=>readEntryReplay(replay,'【进入世界：别处】\n新任务')).toThrow();
+  useWorldRecord.setState(start[0],true);useMisc.setState(start[1],true);usePlayer.setState(start[2],true);
+  expect(()=>replayWorldEntry(replay,130)).toThrow();
+  expect(misc().worldName).toBe('轮回乐园');
+  replayWorldEntry(readEntryReplay(JSON.parse(JSON.stringify(replay)),entry.content),131);
+  expect(misc().worldName).toBe('烽火渡口');
+  expect(record().getActive()?.cardSnapshot?.ecology).toBe('阵营暗战');
+  expect(usePlayer.getState().profile.identity).toBe('侦察员');
+  expect(misc().tasks.filter(t=>t.name==='保卫渡船')).toHaveLength(1);
+  expect(record().records.filter(r=>r.status==='active')).toHaveLength(1);
 });

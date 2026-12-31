@@ -49,6 +49,15 @@ it('普通升级可以增强听觉描述，保留同句限制，不能增加消�
   expect(upgradeEffects(old,{effect:'造成35点伤害，冷却5秒，消耗4点能量'},false)).toEqual({effect:'造成35点伤害，冷却4秒，消耗3点能量'});
 });
 
+it('质变后的普通升级逐段校验，标记等级不算属性，回复漏掉的老节点保留', () => {
+  const old = { ...sword, effect:'听辨潮声。\n【Lv.10】辨识3米内的暗流。' };
+  const next = upgradeEffects(old, {effect:'更清晰地听辨潮声。\n【Lv.10】辨识4米内的暗流。'}, false);
+  expect(next.effect).toBe('更清晰地听辨潮声。\n【Lv.10】辨识4米内的暗流。');
+  expect(upgradeEffects(old, {effect:'更清晰地听辨潮声。'}, false).effect)
+    .toBe('更清晰地听辨潮声。\n【Lv.10】辨识3米内的暗流。');
+  expect(() => upgradeEffects(old, {effect:'听辨潮声。\n【Lv.20】吸血20%。'}, false)).toThrow('未扣费');
+});
+
 it('跨十级或黄金质变可追加机制，保留原属性、玩家绑定与演练规则', () => {
   const raw = { effect: '造成150%物理伤害并破甲', attrBonus: '力量+3、敏捷+1',
     combat: { breakArmor: '破甲' }, tags: ['破甲'], numeric: {}, duelRules: [] };

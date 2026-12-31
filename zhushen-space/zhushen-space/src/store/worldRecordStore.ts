@@ -82,6 +82,7 @@ export interface WorldSummary {
 export type WorldRecordStatus = 'draft' | 'active' | 'left';
 
 export interface WorldRecord {
+  will?: import('../systems/worldWill').Will;
   departureEconomy?: import('../systems/economy').Economy;
   id: string;
   name: string;                 // 世界名（同名再入靠此匹配）
@@ -89,6 +90,8 @@ export interface WorldRecord {
   instanceId: number;          // 第几次进这个同名世界（1,2,3…）
   fromInstance?: string;        // 若继承，指向上一实例 id
   cardSnapshot?: Record<string, string>;   // 草稿为生成时的卡片，进入后为本次实际采用的最终版本
+  entryScoped?: boolean; // 已在入场前清理未随行者和封存清单
+  entryProfTasks?: { name: string; desc?: string; reward?: string }[];
   entrySnapshot?: boolean; // 旧存档未必同步了入场编辑，不能当作最终版本展示
   entryChanges?: string[]; // 和既有世界观不一致的入场字段，重生成世界观后清除
   worldview?: Worldview;
@@ -213,6 +216,7 @@ export const useWorldRecord = create<WorldRecordState>()(
           const instanceId = records.filter((r) => normWorldName(r.name) === nn).length + 1;
           records.push({
             id, name, tier: tier || prior?.tier || '', instanceId, fromInstance: fromId,
+            ...(prior?.will ? { will:structuredClone(prior.will) } : {}),
             worldview: prior?.worldview, worldviewText: prior?.worldviewText,
             inheritAnchors: prior?.summary?.继承要点,
             status: 'active', entryTimestamp: now, enteredAt: { turn, worldTime }, createdAt: now, updatedAt: now,

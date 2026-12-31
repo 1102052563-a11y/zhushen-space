@@ -1,4 +1,5 @@
 import { presetForPace } from './narrativePace';
+import { historyText } from './settlementHistory';
 import { checkNarrativeSignal } from './narrativeRequest';
 import { useCombat } from '../store/combatStore';
 import { useMp } from '../store/multiplayerStore';
@@ -15,16 +16,16 @@ import type { ChatMessage } from './chatMessage';
 import type { NarrativeOptions } from './turnSubmission';
 import type { PresetMessages } from './presetMessages';
 
-type HistoryRow = Pick<ChatMessage, 'role' | 'content'>;
+type HistoryRow = Pick<ChatMessage, 'role' | 'content' | 'settlementReceipt'>;
 
 /** 世界书只看可见范围的末十楼，资料检索使用该范围内最后一段正文。 */
 export function scanRecentInput(rows: readonly HistoryRow[], limit: number, userText: string) {
   const start = limit > 0 ? Math.max(0, rows.length - Math.trunc(limit)) : 0;
   const parts = [userText];
-  for (let i = Math.max(start, rows.length - 10); i < rows.length; i++) parts.push(rows[i].content);
+  for (let i = Math.max(start, rows.length - 10); i < rows.length; i++) parts.push(historyText(rows[i]));
   let lastAssistant = '';
   for (let i = rows.length - 1; i >= start; i--) {
-    if (rows[i].role === 'assistant') { lastAssistant = rows[i].content; break; }
+    if (rows[i].role === 'assistant') { lastAssistant = historyText(rows[i]); break; }
   }
   return { matchCtx: parts.join(' ').toLowerCase(), lastAssistant };
 }
@@ -50,7 +51,7 @@ export async function loadNarrativeSources(userText: string, rows: readonly Hist
     return passActiveWhen(w, { seedContent: matchCtx, vars: vars });
   };
   // 同一份触发结果分流，避免带随机条件的条目被两个接口分别抽取。
-  const recent = mvu ? [userText, ...rows.slice(-Math.min(10, limit > 0 ? Math.trunc(limit) : 10)).reverse().map(row => row.content)] : undefined;
+  const recent = mvu ? [userText, ...rows.slice(-Math.min(10, limit > 0 ? Math.trunc(limit) : 10)).reverse().map(row => historyText(row))] : undefined;
   const hits = scanWorldBooks(textWorldBooks, matchCtx, { homeBare, when, recent });
   const split = mvu && splitMvuBooks(textWorldBooks, hits, mvu.separate);
   const wbHits = split?.story ?? hits;

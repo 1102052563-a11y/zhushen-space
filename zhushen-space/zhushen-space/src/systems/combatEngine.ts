@@ -13,6 +13,7 @@ import {
 import {
   computeDerived, computeMaxHp, computeMaxEp, lvFromRealm, normalizeTier, realmFromLevel, effectiveResource, realAttrMult,
 } from './derivedStats';
+import { attackMechanics, intercepted } from './diceMechanics';
 import { playerCombatStats, npcCombatStats } from './combatStats';
 import { effectiveCombatStat } from './enhanceEngine';
 import { playSfx } from './audio';
@@ -1099,6 +1100,9 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   const allySide: Side = actorBlock.side;
   const enemySide: Side = allySide === 'player' ? 'enemy' : 'player';
   const selected = targetIds.filter((id) => state.participants[id] && !state.participants[id].left);
+  const mechanics = attackMechanics(skill, actor.status,
+    state.activeArrays?.some(d=>d.ownerId===opts.actorId && d.roundsLeft>0 && d.name==='必中领域'));
+
 
   const cap = duel ? budgetScale(skill, spec.effects, atkTier) : 1;
   const parts = duel ? Math.max(1, spec.effects.filter(e => STRIKE_TAGS.has(e.tag)).length) : 1;
@@ -1110,8 +1114,6 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   if (duel && cap < .999) logLines.push('招式威力按品级与附加效果折算为 ' + Math.round(100 * cap) + '%。');
   for (const e of spec.effects) {
     if (duel && actor.curHp <= 0) break;
-    if ((duel || mvu) && !isStatusTag(e.tag) && e.chance != null && e.chance < 1 &&
-        (e.chance<=0 || (!opts.probe?.statusOnly && rng()>=e.chance)))continue;
     runEffect(e, spec.target);
   }
   if(mf && contact.size) {
@@ -1175,12 +1177,28 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     }
     const picked = selected.filter((id) => state.initialState[id]?.side === wantSide && state.participants[id].curHp > 0);
     if (picked.length) return mvu ? picked.slice(0, 1) : picked;
+    // 过期的定向攻击不能改打名单上的另一人，群体与未指定目标仍走各自的选取逻辑。
+    if (side === 'enemy' && targetIds.length && targetIds.every(id =>
+      !state.participants[id] || state.participants[id].left || state.participants[id].curHp <= 0)) return [];
+
     if((duel || mvu) && isStatusTag(e.tag) && selected.some(id=>state.initialState[id]?.side===wantSide))return [];
     return side === 'ally' ? [opts.actorId] : aliveIds(state, enemySide).slice(0, 1);
   }
 
   function runEffect(e: CombatEffect, specTarget?: TargetMode) {
-    const ids = targetsFor(e, specTarget).filter(id => !avoided.has(id));
+    const ids = targetsFor(e, specTarget).filter(id => {
+      if (avoided.has(id)) return false;
+      if (state.initialState[id]?.side !== enemySide) return true;
+      const recipient = STRIKE_TAGS.has(e.tag) ? hitRecipient(state,id,opts.actorId) : redirected.get(id) ?? id;
+      const reason = intercepted(mechanics, state.participants[recipient].status);
+      if (!reason) return true;
+      logLines.push(state.initialState[recipient].name + '的' + reason + '。');
+      avoided.add(id);
+      return false;
+    });
+    if (!ids.length) return;
+    if ((duel || mvu) && !isStatusTag(e.tag) && e.chance != null && e.chance < 1 &&
+        (e.chance<=0 || (!opts.probe?.statusOnly && rng()>=e.chance)))return;
     if((duel || mvu) && isStatusTag(e.tag)){
       const actual=ids.map(id=>redirected.get(id)??id);
       for(const tid of new Set(actual))inflict(opts.actorId,tid,e,skill?.name??'附加效果',atkTier,mvu);
@@ -1339,7 +1357,9 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     const stance = duel && !open && !numb(tc) && !(tc.stance==='dodge' && rooted(tc)) ? tc.stance : undefined;
     if (stance && (stance !== 'parry' || !magic)) {
       delete tc.stance;
-      if (stance === 'dodge') {
+      if (stance === 'dodge' && mechanics.sure) {
+        logLines.push(label + '必中，绕过了' + tb.name + '的闪避。');
+      } else if (stance === 'dodge') {
         const insight=mf && has(mf,'技法共鸣·灵感')?mf.s.traits['共鸣']||0:0;
         const chance = Math.max(0,dodgeRate(tb, actorBlock)-insight);
         if (!opts.probe?.statusOnly && rng() * 100 < chance) {
@@ -1660,6 +1680,7 @@ export function previewAction(state: BattleState, actorId: string, targetIdIn?: 
     if (!targetId) return null;
     const tc = state.participants[targetId]; const tb = state.initialState[targetId];
     if (!tc || !tb) return null;
+    if (intercepted(attackMechanics(skill,actor.status), tc.status)) return { kind:'damage', total:0, hits:0, critChance:0, targetId };
     const tEff = effCombatStats(tc, tb);
     const defTier = magic ? tEff.mdef : tEff.pdef;
     const tPass: PassiveMod = tb.passive ?? {};

@@ -1,7 +1,7 @@
 import { generationScope } from '../systems/generationDiagnostics';
 import './AtlasViews.css';
 import ApiRoutePicker from './ApiRoutePicker';
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useMemo } from 'react';
 import { useWorldRequests, type WorldRequest } from '../systems/worldRequests';
 import { useSettings, resolveApiChain } from '../store/settingsStore';
 import { apiChatFallback, currentApiSignal } from '../systems/apiChat';
@@ -10,13 +10,19 @@ import { generateSelection, keepBestCard, readWorldCards, selectionStatus } from
 import { usePlayer } from '../store/playerStore';   // 读取主角所属乐园（homeParadise），生成世界时按主角真实乐园视角
 import { findJoyBook, quickInsertTitles } from '../systems/joyWorldBook';   // 通用：按书名(姿势/BDSM)定位 + 取条目标题，复用于正文世界书
 import { fetchWorldDetailsFor } from '../systems/worldDetail';   // 世界详情库（工坊预写档案·public/worlddetail 分片）：按点名世界注入 剧情+切入点
-import { rollPickIds, selectionLibrary, WORLD_PICK_COUNT } from '../systems/worldLib';
+import { selectionLibrary, WORLD_PICK_COUNT } from '../systems/worldLib';
+import { upperTier, upperTiers } from '../systems/upperWorlds';
+import { realmFromLevel, TIERS } from '../systems/derivedStats';
+import { planWorldBatch, rollWorldBatch, type WorldDraw } from '../systems/worldShuffle';
 
 export interface WorldOption {
   name: string;
   desc: string;
   tier: string;
   worldType: string;
+  ecology?: string;
+  objective?: string;
+  atmosphere?: string;
   dangerLevel: string;
   entryPoint: string;
   mainMission: string;
@@ -53,6 +59,33 @@ type Stage = 'idle' | 'config' | 'loading' | 'results' | 'error';
 type Override = { names: string[]; append?: boolean; retry?: boolean };
 const PAGE_SIZE = 24;
 
+// 只认阶位字段开头的明确标记。卡片里备注的敌人阶位、巅峰战力不代表任务难度。
+export function selectionTierName(value?: string | number) {
+  const s = String(value ?? '').normalize('NFKC').trim();
+  const head = s.match(/^(?:第)?([一二三四五六七八九1-9]阶?|(?:巅峰)?(?:绝强|至强)(?:巅峰)?|无上之境)(?=$|[\s(:·,]|初期|中期|后期|巅峰)/)?.[1];
+  if (!head) return '';
+  const t = normalizeSelectionTier(head);
+  return TIERS.find(item => item === t || item === t + '阶') ?? '';
+}
+
+// 新档默认档案是一阶 1 级，尚未建立角色时不显示。旧档两个字段互相矛盾时也不替玩家决定。
+export function selectionPlayerTier(profile: { name?: string; tier?: string; level?: number }) {
+  if (typeof profile?.name !== 'string' || !profile.name.trim()) return '';
+  const declared = selectionTierName(profile.tier);
+  const level = profile.level;
+  const derived = level != null && Number.isSafeInteger(level) && level > 0 ? realmFromLevel(level) : '';
+  if (declared && derived && declared !== derived) return '';
+  return declared || derived;
+}
+
+export function CustomWorldTierHint({ tier, onApply }: { tier: string; onApply: () => void }) {
+  return <div id="custom-world-tier" className="flex basis-full items-center flex-wrap gap-x-2 gap-y-1 text-xs">
+    <span className="text-amber-300">阶位留空时不限制阶位，可能生成高阶世界。</span>
+    {tier && <button type="button" onClick={onApply}
+      className="rounded-md border border-god/40 px-2 text-god hover:bg-god/10">带入角色阶位 · {tier}</button>}
+  </div>;
+}
+
 export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, onSettle, onInsertText, expanded, cardOpen, reopenCards, configure, onConfigured }: Props) {
   const [stage, setStage] = useState<Stage>('idle');
   const { jobs, active } = useWorldRequests();
@@ -73,12 +106,29 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
   const [leisure, setLeisure] = useState(false);   // 休闲世界模式：忽略阶位，按「休闲世界」世界书生成休闲/恋爱向世界
   const [customWorld, setCustomWorld] = useState('');   // 自定义手动输入想生成的世界（可与 Roll 的一起批量生成，或单独生成一张；多个用逗号/换行分隔）
   const rankRef = useRef<HTMLInputElement>(null);
+  const lastDraw = useRef(new Map<string, WorldDraw>());
+  const failedDraw = useRef<{ key: string; draws: Map<string, WorldDraw> }>();
+
+  // 删除重看列表时一并丢弃补卡、追加所用的原卡。独立发起的新一批和正在编辑的配置照常保留。
+  const hasCards = cardOpen || !!reopenCards;
+  useLayoutEffect(() => {
+    if (hasCards || !worlds.length) return;
+    setWorlds([]);
+    setExpected([]);
+    lastDraw.current.clear();
+    if (stage === 'results' || jobs.running('list', 'extend')) {
+      jobs.cancel('list', 'extend');
+      setErrorMsg('');
+      setStage('idle');
+    }
+  }, [hasCards, worlds.length, stage, jobs]);
 
   const api = useSettings((s) => s.api);
   const systemPrompt = useSettings((s) => s.systemPrompt);
   const worldBooks = useSettings((s) => s.worldBooks);
   const textWorldBooks = useSettings((s) => s.textWorldBooks);
   const homeParadise = usePlayer((s) => s.profile.homeParadise);   // 主角所属乐园（开局选定，如 天启乐园 / 圣光乐园…）
+  const roleTier = usePlayer(s => selectionPlayerTier(s.profile));
 
   // 姿势 / BDSM 快捷按钮：从正文世界书里按书名定位两本，提取可插入的条目标题（参考欢愉宫包间快捷按钮）
   const poseTitles = useMemo(() => quickInsertTitles(findJoyBook(textWorldBooks, 'pose')), [textWorldBooks]);
@@ -90,6 +140,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
   const insertQuick = (title: string) => { onInsertText?.(title); };
 
   const cn = normalizeSelectionTier(rank);
+  const high = upperTier(cn) ?? (cn === '无上之境' ? cn : undefined);
   const worldLib = useMemo(() => selectionLibrary(worldBooks, cn, leisure), [worldBooks, cn, leisure]);
   const nameOf = (v: number) => worldLib.nameById.get(v) || '';
   const matches = useMemo(() => {
@@ -122,7 +173,8 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
   function doRoll() {
     setErrorMsg('');
     closeDirectory();
-    setRolls(rollPickIds(worldLib.ids));
+    failedDraw.current = undefined;
+    setRolls(rollWorldBatch(worldLib, cn, leisure));
   }
   function updatePick(i: number, raw: string) {
     const n = Number(raw);
@@ -145,7 +197,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
     let picks = rolls;
     if (mode === 'batch' && !override) {
       if (!picks.length && worldLib.count) {
-        picks = rollPickIds(worldLib.ids);
+        picks = rollWorldBatch(worldLib, cn, leisure);
         setRolls(picks);
       }
       const invalid = picks.flatMap((id, i) => nameOf(id) ? [] : [i + 1]);
@@ -163,7 +215,8 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
       setErrorMsg('请先选择阶位、勾选休闲世界或输入自定义世界名。');
       return;
     }
-    await jobs.run('list', mode, live => requestList(live, names, override));
+    const owner = (override?.retry || override?.append) && worlds.length ? 'extend' : mode;
+    await jobs.run('list', owner, live => requestList(live, names, override));
   }
 
   async function requestList(live: WorldRequest, names: string[], override?: Override) {
@@ -177,7 +230,11 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
     setProgress('');
     const stop = currentApiSignal();
     const active = () => live() && !stop.aborted;
-    const ctx = { tier: cn, leisure, home: homeParadise?.trim() || '轮回乐园', books: worldBooks, systemPrompt };
+    // 同一请求只抽一次。自动补卡、手动补缺、整批失败后原样重试都复用局势。
+    const key = JSON.stringify([cn, leisure, names]);
+    const draws = override?.retry ? lastDraw.current : failedDraw.current?.key === key
+      ? failedDraw.current.draws : planWorldBatch(names, cn, leisure);
+    const ctx = { tier: cn, leisure, home: homeParadise?.trim() || '轮回乐园', books: worldBooks, systemPrompt, draws };
     const prompts: string[] = [], replies: string[] = [];
     const rejected = new Map<string, string>();
     let failedRepair: ReturnType<typeof generationScope> | undefined;
@@ -219,6 +276,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
     const order = override?.retry ? expected : override?.append
       ? [...new Set([...names, ...worlds.map(w => w.name)])] : names;
     if (!result.cards.length && !override?.retry) {
+      failedDraw.current = { key, draws };
       if (!result.error) failedRepair?.fail(new Error(issues || '未返回指定世界 ' + names.join('、')));
       setErrorMsg(message || `未收到本次点名的 ${names.length} 张世界卡，请查看原始返回后重试。`);
       setStage('error');
@@ -231,6 +289,9 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
       else byName.set(card.name, card);
     }
     const next = order.flatMap(n => byName.get(n) ?? []);
+    failedDraw.current = undefined;
+    if (!override?.retry) lastDraw.current = override?.append
+      ? new Map([...lastDraw.current, ...draws]) : draws;
     setErrorMsg(message);
     setExpected(order);
     setWorlds(next);
@@ -240,6 +301,8 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
 
   function reset() {
     jobs.cancel('list');
+    lastDraw.current.clear();
+    failedDraw.current = undefined;
     setStage('idle');
     setRank('');
     clearPicks();
@@ -318,6 +381,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
           <span className={`text-god/80 font-mono shrink-0 ${leisure ? 'opacity-30' : ''}`}>选择</span>
           <input
             ref={rankRef}
+            aria-label="世界阶位"
             value={rank}
             disabled={leisure}
             onChange={e => {
@@ -325,9 +389,9 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
               setRank(e.target.value);
             }}
             placeholder="X"
-            className={`w-20 max-lg:w-12 bg-void border-b border-god/40 px-1 py-0.5 text-sm text-slate-200 placeholder:text-dim/60 outline-none focus:border-god text-center font-mono ${leisure ? 'opacity-30' : ''}`}
+            className={`w-20 ${high ? '' : 'max-lg:w-12'} bg-void border-b border-god/40 px-1 py-0.5 text-sm text-slate-200 placeholder:text-dim/60 outline-none focus:border-god text-center font-mono ${leisure ? 'opacity-30' : ''}`}
           />
-          <span className={`text-god/80 font-mono shrink-0 ${leisure ? 'opacity-30' : ''}`}>阶世界</span>
+          <span className={`text-god/80 font-mono shrink-0 ${leisure ? 'opacity-30' : ''}`}>{high ? '世界' : '阶世界'}</span>
           <button
             onClick={() => { clearPicks(); setLeisure(v => !v); }}
             title="休闲世界：忽略阶位，按内置「休闲世界」世界书生成休闲 / 恋爱向轻松世界"
@@ -348,6 +412,14 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
         </div>
 
         {errorMsg && <div role="alert" className="text-[12px] font-mono text-amber-300">{errorMsg}</div>}
+        {!leisure && (
+          <div className="flex items-center gap-1 text-xs flex-wrap" aria-label="高阶世界目录">
+            <span className="text-dim mr-1">九阶以上</span>
+            {upperTiers.map(t => <button key={t} type="button" aria-pressed={high === t}
+              onClick={() => { if (high !== t) clearPicks(); setRank(t); }}
+              className={`min-h-8 px-2 rounded-md border ${high === t ? 'border-god/60 bg-god/10 text-god' : 'border-edge text-dim hover:text-god'}`}>{t}</button>)}
+          </div>
+        )}
         {leisure && (
           <div className="text-[12px] font-mono text-emerald-300/70">🌴 休闲模式：忽略阶位，从休闲世界库点名世界（可 🎲 Roll 或手改编号），点「生成」即生成你点名的休闲 / 恋爱向世界。</div>
         )}
@@ -365,7 +437,7 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
             {worldLib.count > 0 ? (
               <button aria-expanded={listOpen} onClick={() => listOpen ? closeDirectory() : setBrowsing(true)}
                 className="text-[12px] font-mono text-dim hover:text-god" title="浏览当前世界目录">
-                {leisure ? '休闲' : `${cn}阶`}世界库共 <span className="text-god">{worldLib.count}</span> 个 · {listOpen ? '收起 ▴' : '浏览 ▾'}
+                {leisure ? '休闲' : high || `${cn}阶`}世界库共 <span className="text-god">{worldLib.count}</span> 个 · {listOpen ? '收起 ▴' : '浏览 ▾'}
               </button>
             ) : (
               <span className="text-[12px] font-mono text-amber-300/70">先在上方填阶位（一 / 二 / 3…）{leisure ? '' : ' 或勾选 🌴 休闲'}，载入世界库后再点名</span>
@@ -381,6 +453,9 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
               <button onClick={clearPicks} className="text-[12px] text-dim hover:text-god font-mono">清空点名</button>
             )}
           </div>
+          {worldLib.count > 0 && !listOpen && (
+            <div className="text-xs text-dim">随机优先不同系列，降低近三批的权重。{leisure ? '单人日常，侧重交往和探索。' : '生成前确定本局生态与行动方向。'}</div>
+          )}
           {listOpen && worldLib.count > 0 && (
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2 text-xs text-dim">
@@ -457,8 +532,11 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
           {/* 自定义世界：手动输入想生成的世界名——「✨ 单独生成」只出这几张；也可留着与上方 Roll 的一起点「生成」批量出 */}
           <div className="atlas-custom-world flex items-center gap-2 flex-wrap border-t border-edge/50 pt-2">
             <span className="text-[12px] font-mono text-god/70 shrink-0">✨ 自定义世界<span className="text-dim"> · 多个用逗号隔开</span></span>
+            {!leisure && !cn && <CustomWorldTierHint tier={roleTier}
+              onApply={() => setRank(normalizeSelectionTier(roleTier))} />}
             <input
               value={customWorld}
+              aria-describedby={!leisure && !cn ? 'custom-world-tier' : undefined}
               onChange={(e) => setCustomWorld(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && customWorld.trim()) generate('customOnly'); }}
               aria-label="自定义世界名称，多个用逗号隔开" placeholder="手动输入想生成的世界名"
@@ -473,7 +551,9 @@ export default function WorldSelector({ onRawResponse, onPromptSent, onWorlds, o
               ✨ 单独生成
             </button>
           </div>
-          <div className="text-[11px] font-mono text-dim/60">「生成」会合并点名和自定义世界，同名只出一张。按接口长度分批，每批最多自动补一次缺项。</div>
+          <div className="text-xs text-dim">「单独生成」只生成手填的世界。上方「生成」会合并点名和手填名单，同名只出一张。
+            {!!worldLib.count && !rolls.length && <>未点名时，上方「生成」会额外随机抽取 {Math.min(worldLib.count, WORLD_PICK_COUNT)} 个世界。</>}
+            按接口长度分批，每批最多自动补一次缺项。</div>
         </div>
 
       </div>

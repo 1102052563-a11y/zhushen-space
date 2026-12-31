@@ -1,3 +1,4 @@
+import { hasVaultContents } from '../vaultVisibility';
 import { loadoutDetailRules } from './loadoutDetails';
 import * as z from 'zod/mini';
 import { boundedNumber, mvuNumericInput } from './limits';
@@ -129,18 +130,21 @@ function detail(value: unknown): unknown {
 const itemKeys = {
   id: '_编号', name: '名称', category: '类型', gradeDesc: '品级', effect: '效果', quantity: '数量',
   equipped: '已装备', equipSlot: '槽位', tags: '标签', appearance: '外观', notes: '备注', acquisition: '获得途径',
-  locked: '已锁定', archived: '_已收纳', origin: '产地', subType: '细分类型', combatStat: '攻防', durability: '耐久',
+  locked: '已锁定', archived: '_已收纳', tactical: '_战术', origin: '产地', subType: '细分类型', combatStat: '攻防', durability: '耐久',
   requirement: '需求', affix: '词缀', activeEffect: '主动效果', activeDuration: '持续时长', condBonus: '条件加成',
   score: '评分', intro: '简介', killCount: '杀敌数', enhanceLevel: '_强化等级', maxEnhanceLevel: '_历史最高强化等级',
   affixLevel: '_词缀结算等级', awakenLv: '_觉醒阶数', ascendLv: '_进阶次数', craft: '_工艺', equipSet: '_锻造套装',
   sockets: '_镶嵌孔', gems: '_嵌入宝石', gemSlot: '宝石部位', gemAttr: '宝石属性', gemSet: '宝石套装',
   image: '_有图片', numeric: '_数值', addedAt: '_加入时间',
-} satisfies Record<Exclude<keyof InventoryItem, 'effectDetail'>, string>;
+} satisfies Record<Exclude<keyof InventoryItem, 'effectDetail' | 'forgeName' | 'settlementChestId'>, string>;
 
 function itemView(it: InventoryItem) {
-  const values = Object.fromEntries(Object.entries(itemKeys).map(([key, name]) => [name, detail(it[key as keyof InventoryItem]) ?? '']));
+  const values = Object.fromEntries(Object.entries(itemKeys).filter(([key])=>key !== 'tactical' || it.tactical).map(([key, name]) => [name, detail(it[key as keyof InventoryItem]) ?? '']));
+  // 快照和变更校验共用此视图。冲突字段只在视图中缺席，改数量等其他字段时不会将空值写回。
+  if (hasVaultContents(it, it.intro)) delete values.简介;
+  if (hasVaultContents(it, it.appearance)) delete values.外观;
   return {
-    ...values, ...(it.effectDetail ? { _补充说明: show(it.effectDetail) } : {}),
+    ...values, ...(it.forgeName?.locked ? { _真名已锁定: true } : {}), ...(it.effectDetail ? { _补充说明: show(it.effectDetail) } : {}),
     数量: it.quantity, 已锁定: !!it.locked, 已装备: !!it.equipped,
     ...(isBrokenDurability(it.durability) ? { _破损: true } : {}),
     槽位: slotOf(it), 标签: Array.isArray(it.tags) ? it.tags.map(show) : [], 条件加成: !!it.condBonus, _有图片: !!it.image, _已收纳: !!it.archived,
@@ -257,6 +261,7 @@ type ItemFields = Omit<z.infer<typeof ordinaryEdit>, '类型'> & { 类型?: Inve
 function itemPatch(p: ItemFields, source?: InventoryItem, removal?: Removal): Partial<InventoryItem> {
   if (source) {
     check(!source.locked, '已锁定物品只读');
+    if (source.forgeName?.locked && p.名称 !== undefined) check(p.名称 === source.name, '真名已锁定，保留原装备名');
     if (p.耐久 && source.durability) {
       const original = /^\d{1,7}\s*[/／]\s*(\d{1,7})$/.exec(source.durability.trim());
       if (original && Number(original[1]) > 0) {
@@ -426,7 +431,7 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     }
     for (const { source, patch, removal } of edits) writeItem(source, patch, removal);
     for (const it of added) {
-      const id = freshId('I_B1_', [...items, ...useItems.getState().items, ...bag.recentlyDeleted]);
+      const id = freshId('I_B1_', [...items, ...useItems.getState().items, ...bag.recentlyDeleted, ...bag.personalVault]);
       bag.addItem({ ...it, id });
     }
   };

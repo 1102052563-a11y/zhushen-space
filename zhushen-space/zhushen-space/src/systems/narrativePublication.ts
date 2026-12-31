@@ -56,7 +56,7 @@ interface Publication {
   facilityGrantedRef: { current: string[] };
   itemPhaseWillRunThisTurn(): boolean;
   narrativeFilter(preset: Preset): NarrativeFilter;
-  runners(assistantMsgId: number | undefined, displayed: string, memoryInput: string): TurnContext['runners'];
+  runners(assistantMsgId: number | undefined, displayed: string, memoryInput: string, settled?: ChatMessage): TurnContext['runners'];
   setMessages(update: (rows: ChatMessage[]) => ChatMessage[]): void;
   setPhaseFail(flags: Record<string, boolean>): void;
   setCanonSettleNotice(notice: string): void;
@@ -121,7 +121,7 @@ export function createNarrativePublication(ctx: Publication) {
       !lastUserInputRef.current.includes('【结算任务】') && !text.includes('<世界结算>');
     const returns = returning ? settlementReturns(text) : undefined;
     book.apply(account?.commands ?? text, 'narrative', { mvu, storyAction, playerAction:lastUserInputRef.current, returning, returns, deferItemCreate: !returning && !mvu && !book.mvuMode && itemPhaseWillRunThisTurn(),
-      suppressCreateNames: facilityGrantedRef.current });
+      settlementChests: account?.settlementChests, suppressCreateNames: facilityGrantedRef.current });
     if (!returning && (useMisc.getState().archivedTasks.length || useMisc.getState().tasks.length)) {
       rememberTaskPayments(opening, captureTurnValues(), text, lastUserInputRef.current);
       rememberDeliveries(opening,captureTurnValues(),lastUserInputRef.current,text);
@@ -176,7 +176,8 @@ export function createNarrativePublication(ctx: Publication) {
   }
 
   function runPostNarrativePhases(narrative: string, assistantMsgId?: number, displayed = narrative,
-    update?: string, mvuBefore?: MvuBaseline, record?: ChatMessage['mvu'], replayUser?: ChatMessage, raw?: string) {
+    update?: string, mvuBefore?: MvuBaseline, record?: ChatMessage['mvu'], replayUser?: ChatMessage, raw?: string,
+    settlementReceipt?: SettlementReceipt) {
     const memoryInput = lastUserInputRef.current;
     setPhaseFail({});   // 新回合重跑全部演化：先清空上轮的「更新失败」标记，本轮哪个再失败由其状态日志重新标记
     const book = eventBook();
@@ -204,7 +205,9 @@ export function createNarrativePublication(ctx: Publication) {
     persistReplay();
     const combat = combatAftercare(combatSettledRef.current, narrative, book.mvu);
     const studio = currentStudio(), scope = studioKey();
-    const runners = ctx.runners(assistantMsgId, displayed, memoryInput);
+    // 当前楼可能尚未提交到 messagesRef，记忆提示直接使用本次已落账的回执。
+    const runners = ctx.runners(assistantMsgId, displayed, memoryInput, settlementReceipt && assistantMsgId != null
+      ? { id: assistantMsgId, role: 'assistant', content: displayed, settlementReceipt } : undefined);
     combatSettledRef.current = null;
     void coordinateTurn({
       turns, book, narrative, assistantMsgId, combat, facilityGranted: facilityGrantedRef.current,
@@ -370,7 +373,7 @@ export function createNarrativePublication(ctx: Publication) {
     // 诊断/展示回调异常不可阻断已成功提交的关键结算及存档。
     try { onPublished?.(result.content); }
     catch (error) { console.warn('[正文] 发布通知失败', error); }
-    runPostNarrativePhases(result.evolution, target.id, result.content, update, mvu?.before, record, target.replayUser?.row, result.raw);
+    runPostNarrativePhases(result.evolution, target.id, result.content, update, mvu?.before, record, target.replayUser?.row, result.raw, settlementReceipt);
     return result.content;
   }
   return { publishNarrative, runPostNarrativePhases, reportSettlementFailure };

@@ -40,6 +40,7 @@ async function scenario(browser, mode) {
     models: mode === 'inherit' ? ['text', 'world', 'misc'] : ['text', 'world'],
     delayed: mode === 'close' ? '世界观骨架 JSON' : mode === 'cancel' ? staleName : undefined,
     onDialog(dialog) {
+      if (mode === 'normal' && dialog.type() === 'confirm' && dialog.message().includes('删除这批 1 张世界卡')) return true;
       if (mode !== 'inherit' || dialog.type() !== 'confirm') return;
       const message = dialog.message();
       if (message.includes('离世总结')) return message.includes(card.name);
@@ -186,6 +187,11 @@ async function scenario(browser, mode) {
     assert.deepEqual(second.auto, second.live);
     assert.deepEqual(second.rolls, [first.auto, second.live]);
     assert.deepEqual(second.undo, before.live);
+    if (mode === 'normal') {
+      await button('删除世界卡').click();
+      await button(/重看世界卡/).waitFor({ state: 'detached' });
+      assert.deepEqual(await current(), second, '删除重看卡不应更改已入场的世界、职业任务或存档');
+    }
     let destination = before;
     if (mode === 'inherit') {
       const travel = async name => {

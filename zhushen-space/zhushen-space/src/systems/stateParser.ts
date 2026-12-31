@@ -15,6 +15,7 @@ import { useSettings } from '../store/settingsStore';
 import { resolveEquipSlot, isRetiredSlot } from './equipSlots';
 import { transferOwnedItem, TransferRejected } from './ownedTransfer';
 import { rethrowInStateTransaction } from './stateTransactionCore';
+import { itemCreate, receivedItemEvent } from './ledger/itemCore';
 import { playerUnmetRequirements } from './playerAttrs';
 import { opOf, refOf, isBatchDup, newBatch, recordItem, currencyDupKey, isCurrencyApplied, itemPhaseRefsOfTurn, type ItemOp, type ItemEditResult, type LedgerCtx } from './ledger/itemLedger';
 
@@ -135,6 +136,8 @@ export interface ItemCommand {
   type: ItemCommandType;
   data: any;
   raw: string;
+  settlementChestId?: string;
+  settlementStackId?: string;
 }
 
 export function extractUpstoreBlocks(text: string): string[] {
@@ -535,6 +538,19 @@ function preflightItemEdit(cmd: ItemCommand, op: ItemOp, ctx?: LedgerCtx): Prefl
       const owner = resolveOwner(d.owner ?? item.owner ?? 'B1');
       const name = String(item['1'] ?? item.name ?? '').trim();
       if (!name) return { decision: 'apply' };                       // 名缺失交由 applyOneItemCommand 兜底/忽略
+      if (cmd.settlementChestId && owner === 'B1') {
+        const bag = useItems.getState();
+        const prior = [...bag.items, ...bag.personalVault].find(it => it.settlementChestId === cmd.settlementChestId);
+        if (prior) return { decision:'skip', uid:prior.id, detail:'本次旅程的宝箱已入库' };
+        return { decision:'apply' };
+      }
+      if (cmd.settlementStackId && owner === 'B1') {
+        if (receivedItemEvent(cmd.settlementStackId)) return { decision:'skip', detail:'本次旅程的兑换或勋章已入库' };
+        return { decision:'apply' };
+      }
+      if (owner === 'B1' && useItems.getState().personalVault.some(it=>it.name===name) &&
+        !/获得|掉落|奖励|拾取|购买|赠予|新制|缴获/.test(String(item.acquisition ?? d.reason ?? '')))
+        return { decision: 'fail', detail: '同名物品已封存，需要本轮新获得的依据' };
       if (isResourcePseudoItem({ name })) return { decision: 'fail', detail: '成长点数与 NPC 货币不能作为玩家物品发放' };
       const cat = String(item['2'] ?? item.category ?? '');
       // 只放行「可堆叠类」（消耗品/材料…靠 store 堆叠累加数量去重）；其余**唯一物**——装备/法宝**以及重要物品/宝箱/任务物品**——一律走判重闸门。
@@ -720,6 +736,8 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
           effect: stackTarget.effect || initialItemDetails(item, data, category === '宝石').effect,
           appearance: stackTarget.appearance || synthAppearance(item, name, category, normGrade),
         });
+        // 堆叠绕过了 addItem 的影子流水。只登记本次增量，沿用实际保留下来的名称、品级。
+        if (qty > 0) itemCreate(stackTarget.name, stackTarget.gradeDesc, qty, { source: 'createItem' });
         console.log(`[Item] 堆叠 ${name} +${qty} → 共 ${(stackTarget.quantity || 1) + qty}`);
         break;
       }
@@ -732,6 +750,7 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
         gradeDesc: normGrade,
         numeric: combatPayload(item),
         ...initialItemDetails(item, data, category === '宝石'),
+        ...(cmd.settlementChestId ? { settlementChestId:cmd.settlementChestId, acquisition:'世界结算' } : {}),
         quantity: qty,
         equipped: false,
         tags: Array.isArray(item.tags) ? item.tags : [],
@@ -747,7 +766,7 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
         score:       item.score != null ? String(item.score) : undefined,
         intro:       item.intro ?? item.desc,
         killCount:   item.killCount != null ? String(item.killCount) : (item.kills != null ? String(item.kills) : undefined),
-      });
+      }, cmd.settlementStackId ? 'production' : undefined, cmd.settlementChestId ?? cmd.settlementStackId);
       console.log(`[Item] 创建物品: ${name} x${item['5'] ?? 1}`);
       break;
     }

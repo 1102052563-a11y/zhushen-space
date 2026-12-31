@@ -32,7 +32,7 @@ interface Props extends PreviewProps {
   unresolved?: number;
   expanded: boolean;
   toggle(): void;
-  review?: () => void;
+  review?: { count: number; open(): void; remove(): void };
   running: Partial<Record<Activity, boolean>>;
   logs: Partial<Record<Notice, string>>;
 }
@@ -62,10 +62,19 @@ export default function TurnStatusBar({ turn, onChanges, progress, unresolved = 
         <span className="text-slate-200">变量变化</span>
         {summary && <span className={pending ? 'text-amber-300' : 'text-god/90'}>{summary}</span>}
       </button>}
-      {review && <button type="button" onClick={review}
-        className="px-2 py-0.5 border border-amber-500/40 text-amber-400 rounded hover:bg-amber-900/20 font-mono text-[10px] transition-colors">
-        ↺ 重看世界卡
-      </button>}
+      {review && <div className="inline-flex items-stretch gap-1">
+        <button type="button" onClick={review.open}
+          className="min-h-7 max-lg:min-h-8 px-2 py-0.5 border border-amber-500/40 text-amber-400 rounded hover:bg-amber-900/20 transition-colors">
+          ↺ 重看世界卡
+        </button>
+        <button type="button" aria-label="删除世界卡" title="删除这批世界卡"
+          className="inline-flex items-center gap-1 px-2 rounded border border-blood/40 text-blood hover:bg-blood/10 transition-colors"
+          onClick={() => {
+            if (window.confirm(`确定删除这批 ${review.count} 张世界卡？\n删除后无法重看，当前世界、任务和存档都会保留。`)) review.remove();
+          }}>
+          <GameGlyph name="trash" size={14} />删除
+        </button>
+      </div>}
       <PreviewControls preview={preview} />
       <GenerationLogButton />
       {(busy.length > 0 || visible.length > 0) && (

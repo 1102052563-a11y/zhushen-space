@@ -456,6 +456,7 @@ function operation(data: Data, item: z.infer<typeof patchSchema>[number]) {
 export type VerifiedPatch = { operations: z.infer<typeof patchSchema>; indices?: number[] };
 export type PatchContext = {
   separateStory?: string;
+  entryStory?: string;
   native?: boolean;
   /** 原生宽松只改变剧情判断，不放开锁定和事务校验。 */
   relaxed?: boolean;
@@ -584,7 +585,7 @@ export function applyMvuPatch(raw: unknown, data: Data,
       if (filtered) ({ patch, positions } = filtered);
     }
     patch = resolveOperations(patch, data, resolvedNotes, positions);
-    if (fullSnapshot(data)) return repairPatch(patch, data, context?.separateStory);
+    if (fullSnapshot(data)) return repairPatch(patch, data, context?.separateStory, context?.entryStory);
   });
   if (fixes) patch = fixes.patch;
   const original = positions;

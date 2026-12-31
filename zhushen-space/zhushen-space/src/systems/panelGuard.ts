@@ -7,7 +7,7 @@ import { practicedRecipe } from './recipePractice';
 type Row = Record<string, unknown>;
 const key = (s: unknown) => String(s ?? '').normalize('NFKC').replace(/[\s·•・\-—_,，.。、|｜【】〔〕「」『』〈〉（）()]/g, '').toLowerCase();
 const object = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
-const sourceWord = /开箱|开启.{0,5}宝箱|合成|开炉|强化|工坊|工艺|进阶|镶嵌|打孔|剥离|面板|已结算|场外|交易行|频道|契约者广场|系统商店|私信|铁匠铺|产业|营收|技能树|配方树|洗点|潜能点兑换|兑换潜能点|技能升级|天赋升级|副职业进修|配方升级|回顾|先前|之前|刚才|此前|方才|刚刚|上次|回想|回忆/;
+const sourceWord = /开箱|开启.{0,5}宝箱|合成|开炉|强化|工坊|工艺|进阶|镶嵌|打孔|剥离|面板|已结算|场外|交易行|频道|契约者广场|系统商店|私信|铁匠铺|产业|营收|技能树|配方树|洗点|潜能点兑换|兑换潜能点|技能熔铸|融合|熔铸|吞噬升华|技能升级|天赋升级|副职业进修|配方升级|回顾|先前|之前|刚才|此前|方才|刚刚|上次|回想|回忆/;
 const fresh = /重新|(?<!不)再(?:次|用|吃|喝|花|买|付|卖|消耗|获得)|另(?:一|外)|额外|又(?:花|买|卖|用|喝|付|消耗|获得)|本次行动|本轮新/;
 const spending = /交给|交付|出售|卖出|交易|喝下|服下|服用|吞下|使用|用掉|消耗|丢弃|分解|销毁|赠送|吃掉/;
 const receiving = /买下|购买|再买|购得|捡到|拾取|获得|掉落|领取|交给你|送给你|奖励/;
@@ -31,11 +31,32 @@ function currentActions(text: string) {
   });
 }
 
+// 模型可能把几次强化合写为一笔。只核对按时间连续的强化扣款，其他业务不参与凑数。
+// 费用均为正整数，左右边界各经过一遍即可。不先相加，避免超过安全整数。
+function enhancementSubtotal(costs: readonly number[], amount: number) {
+  if (costs.length < 2 || !Number.isSafeInteger(amount) || amount <= 0) return false;
+  let start = 0, sum = 0;
+  for (let end = 0; end < costs.length; end++) {
+    const cost = costs[end];
+    if (!Number.isSafeInteger(cost) || cost <= 0 || cost > amount) {
+      start = end + 1;
+      sum = 0;
+      continue;
+    }
+    while (sum > amount - cost) sum -= costs[start++];
+    sum += cost;
+    if (sum === amount && end > start) return true;
+  }
+  return false;
+}
+
 // 只保护已经执行的同向变动。获得药剂后在剧情中服用、卖出刚合成的剑等反向动作仍可正常结算。
 export function panelGuard(events: readonly PanelEntry[] = [], input = '', story = '') {
   const items = events.flatMap(e => e.items);
   const learned = events.flatMap(e => e.facts ?? []).flatMap(f => f.target ? [f.target] : []);
   const coins = events.flatMap(e => e.coins);
+  const enhancementCosts = events.filter(e => e.source === '装备强化')
+    .map(e => -(e.coins.find(c => c.name === '乐园币')?.delta ?? 0));
   const prose = cleanStory(story);
   const clauses = prose.split(/[。！？\n；]/);
   const orders = currentActions(input), actions = currentActions(prose);
@@ -99,7 +120,8 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
   const same = (values: number[], delta: number) => delta && (values.includes(delta) ||
     values.length > 1 && values.reduce((n, x) => n + x, 0) === delta);
   function currency(name: string, delta: number, reason = '') {
-    if (!same(coins.filter(c => c.name === name).map(c => c.delta), delta)) return false;
+    if (!same(coins.filter(c => c.name === name).map(c => c.delta), delta) &&
+        !(name === '乐园币' && enhancementSubtotal(enhancementCosts, -delta))) return false;
     const independent = (s: string) => {
       if (!s || delta < 0 && noFee.test(s)) return false;
       if (sourceWord.test(s) && !fresh.test(s) && !/又(?:在|到|去|回到)?工坊|又(?:支付|调制|调配|制作|合成)/.test(s)) return false;
@@ -171,7 +193,7 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         const name = entry.名称 ?? entry._名称 ?? id;
         if (!learnedBefore(kind, name, profession, owner)) continue;
         const fields = kind === '配方' ? ['基础增量', '档位'] :
-          ['等级', '品级', '效果', '属性加成', '伤害', '消耗', '冷却', '总层数', '层级进度', '各层效果'];
+          ['等级', '品级', '效果', '属性加成', '伤害', '目标', '消耗', '冷却', '总层数', '层级进度', '各层效果'];
         for (const field of fields) {
           if (!Object.hasOwn(row, field) || !Object.hasOwn(entry, field) ||
               JSON.stringify(entry[field]) === JSON.stringify(row[field])) continue;

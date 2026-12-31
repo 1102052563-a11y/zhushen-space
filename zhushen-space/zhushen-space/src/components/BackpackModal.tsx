@@ -1,3 +1,5 @@
+import { moveStorage, vaultLocked, type StoragePosition } from '../systems/personalVault';
+import { useCombat } from '../store/combatStore';
 import { runStateTransaction } from '../systems/stateTransaction';
 import { isLoanItem } from '../systems/mpExchangeGuard';
 import { discardInventoryItem } from '../systems/inventoryActions';
@@ -332,26 +334,33 @@ export default function BackpackModal({
   const [confirmClear, setConfirmClear] = useState(false);
   const [showDeleted,  setShowDeleted]  = useState(false);
   const [confirmClearDel, setConfirmClearDel] = useState(false);
-  const [showArchived, setShowArchived] = useState(false);   // 「不常用空间」：主背包 ↔ 不常用空间 切换视图
+  const [tab,setTab] = useState<StoragePosition | 'archive'>('carry');
+  const vault = useItems(s=>s.personalVault);
+  const locked = vaultLocked(useMisc(s=>s.worldName),useCombat(s=>s.battle.active));
+  const showArchived = tab === 'archive';
+  const isVault = tab === 'vault';
+  const roster = isVault ? vault : items;
+  const tacticalCount = items.filter(it=>it.tactical && !it.equipped && !it.archived).length;   // 「不常用空间」：主背包 ↔ 不常用空间 切换视图
   const [selectMode,   setSelectMode]   = useState(false);           // 多选模式（批量存入领地 / 批量删除共用）
   const [selectedIds,  setSelectedIds]  = useState<Set<string>>(new Set());
   const [confirmBatchDel, setConfirmBatchDel] = useState(false);     // 批量删除二次确认
   useEffect(() => observeCodexTarget('backpack', id => {
     const item = useItems.getState().items.find(it => it.id === id && it.quantity > 0);
     if (!item) return;
-    setShowArchived(!!item.archived && !item.equipped);
+    setTab(item.equipped ? 'carry' : item.archived ? 'archive' : item.tactical ? 'tactical' : 'carry');
     setDetailItemId(item.id);
   }), []);
 
-  const clearableCount = items.filter((it) => !it.equipped && !it.locked && !it.archived).length;
+  const clearableCount = items.filter((it) => !it.equipped && !it.locked && !it.archived && !it.tactical).length;
   const archivedCount  = items.filter((it) => it.archived && !it.equipped).length;   // 不常用空间物品数（已装备的不算·恒在主视图）
 
   const detailItem = detailItemId ? items.find((it) => it.id === detailItemId) ?? null : null;
 
   /* 过滤（含「不常用空间」视图切换：主视图排除不常用物品，不常用视图只显不常用物品；
      已装备物品恒在主视图显示、绝不进不常用空间——防归档物品被装备后整个消失）*/
-  const inView = (it: InventoryItem) => (showArchived ? (!!it.archived && !it.equipped) : (!it.archived || it.equipped));
-  const filtered = items.filter((it) => {
+  const inView = (it: InventoryItem) => isVault || (it.equipped ? tab === 'carry'
+    : it.archived ? showArchived : it.tactical ? tab === 'tactical' : tab === 'carry');
+  const filtered = roster.filter((it) => {
     if (!inView(it)) return false;
     const q = searchQ.toLowerCase();
     const matchQ = !q
@@ -399,19 +408,22 @@ export default function BackpackModal({
   };
 
   /* 分类统计（只统计当前视图：主视图=非不常用+已装备，不常用视图=不常用未装备）*/
-  const catCounts = items.reduce<Record<string, number>>((acc, it) => {
+  const catCounts = roster.reduce<Record<string, number>>((acc, it) => {
     if (!inView(it)) return acc;
     acc[it.category] = (acc[it.category] ?? 0) + 1;
     return acc;
   }, {});
 
-  const visibleCount = showArchived ? archivedCount : items.length - archivedCount;
+  const visibleCount = roster.filter(inView).length;
   const resetFilters = () => { setSearchQ(''); setFilterCat('all'); };
-  const switchView = (archive: boolean) => {
-    if (archive === showArchived) return;
+  const transfer = (target: StoragePosition, rows = eligibleInBag.filter(it=>selectedIds.has(it.id))) => {
+    try { moveStorage(rows,target); exitSelect(); } catch (e) { alert((e as Error).message); }
+  };
+  const switchView = (next: typeof tab) => {
+    if (next === tab) return;
     exitSelect();
     resetFilters();
-    setShowArchived(archive);
+    setTab(next);
   };
   return (
     <div className="bp-overlay fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center"
@@ -422,14 +434,16 @@ export default function BackpackModal({
             <span className="bp-emblem"><Ico d={BAG} size={24} /></span>
             <div>
               <h2>储存空间</h2>
-              <small>{showArchived ? '已收纳' : '共'} {visibleCount} 种 · {items.reduce((n, it) => inView(it) ? n + it.quantity : n, 0)} 件
-                {!showArchived && ` · 已装备 ${items.filter(i => i.equipped).length} 件`}</small>
+              <small>{showArchived ? '已收纳' : '共'} {visibleCount} 种 · {roster.reduce((n, it) => inView(it) ? n + it.quantity : n, 0)} 件
+                {tab === 'carry' && ` · 已装备 ${items.filter(i => i.equipped).length} 件`}</small>
             </div>
             <AtlasButton/>
           </div>
           <div className="bp-tabs" role="group" aria-label="物品空间">
-            <button aria-pressed={!showArchived} onClick={() => switchView(false)}>背包</button>
-            <button aria-pressed={showArchived} onClick={() => switchView(true)} title="收纳不常用物品，不影响装备和属性">
+            <button aria-pressed={tab==='carry'} onClick={() => switchView('carry')}>随身背包</button>
+            <button aria-pressed={tab==='tactical'} onClick={() => switchView('tactical')}>战术 <small>{tacticalCount}</small></button>
+            <button aria-pressed={isVault} onClick={() => switchView('vault')}>专属储藏箱 <small>{vault.length}</small></button>
+            <button aria-pressed={showArchived} onClick={() => switchView('archive')} title="收纳不常用物品，不影响装备和属性">
               <Ico d={ARCHIVE} />不常用空间{archivedCount > 0 && <small>{archivedCount}</small>}
             </button>
             <button onClick={() => setShowDeleted(true)} title="物品进入最近删除后 3 回合内可恢复">
@@ -448,9 +462,9 @@ export default function BackpackModal({
               <option value="name">按名称</option>
               <option value="category">按分类</option>
             </select>
-            {!showArchived && <button className="bp-control" aria-pressed={selectMode}
+            {!(isVault && locked) && <button className="bp-control" aria-pressed={selectMode}
               onClick={() => (selectMode ? exitSelect() : setSelectMode(true))}
-              title="批量删除或存入领地仓库">
+              title="批量整理选中物品">
               <Ico d="M4 4h16v16H4zm4 8 3 3 6-6" />{selectMode ? '退出多选' : '批量'}
             </button>}
           </div>
@@ -476,8 +490,16 @@ export default function BackpackModal({
               </div>}
             </div>
           </aside>
-          <div className="bp-inventory" key={showArchived ? 'archive' : 'bag'}>
-            {filtered.length === 0 ? <EmptyBag archived={showArchived} clear={searchQ || filterCat !== 'all' ? resetFilters : undefined} /> : (
+          <div className="bp-inventory" key={tab}>
+            {isVault && <p className="bp-seal">{locked ? '空间封锁中 · 返回乐园且脱离战斗后可存取' : '封存物品不进入 AI 库存，进入任务世界后封锁。'}</p>}
+            {tab==='tactical' && <p className="bp-seal">战斗中优先展示这些物品。可在背包中点开物品或批量整理。</p>}
+            {isVault ? (sorted.length ? sorted.map(it=><article className="bp-sealed" key={it.id}>
+              <div><strong>{it.name} × {it.quantity}</strong><p>{it.gradeDesc} · {it.category}　{it.effect}</p></div>
+              {!locked && (selectMode ? <button className="bp-control" aria-pressed={selectedIds.has(it.id)} onClick={()=>toggleSelect(it.id)}>{selectedIds.has(it.id)?'已选':'选择'}</button> :
+              <><button className="bp-control" onClick={()=>transfer('carry',[it])}>取回</button>
+              <button className="bp-control" onClick={()=>transfer('tactical',[it])}>转战术</button></>)}
+            </article>) : <p className="bp-seal">{vault.length ? '没有匹配物品' : '暂无封存物品。在随身背包中选择「存入专属箱」。'}</p>) :
+            filtered.length === 0 ? <EmptyBag archived={showArchived} clear={searchQ || filterCat !== 'all' ? resetFilters : undefined} /> : (
               <>
                 {equipped.length > 0 && (
                   <section>
@@ -530,7 +552,10 @@ export default function BackpackModal({
             </div>
             <span className="bp-hint">已装备的物品需先卸下，锁定物不会被删除</span>
             <div className="bp-line">
-              <button className="bp-control bp-danger" data-confirm={confirmBatchDel}
+              {tab !== 'carry' && <button className="bp-control" disabled={!selectedCount || (isVault && locked)} onClick={()=>transfer('carry')}>转随身</button>}
+              {tab !== 'tactical' && <button className="bp-control" disabled={!selectedCount || (isVault && locked)} onClick={()=>transfer('tactical')}>转战术</button>}
+              {!isVault && <button className="bp-control" disabled={!selectedCount || locked} onClick={()=>transfer('vault')}>{locked?'专属箱封锁':'存入专属箱'}</button>}
+              {!isVault && !showArchived && <><button className="bp-control bp-danger" data-confirm={confirmBatchDel}
                 onClick={() => { if (!confirmBatchDel) { setConfirmBatchDel(true); return; } batchDelete(); }}
                 onBlur={() => setConfirmBatchDel(false)} disabled={!deletableSelected.length}
                 title="移入最近删除，3 回合内可恢复">
@@ -542,7 +567,7 @@ export default function BackpackModal({
                   存入领地 ({selectedCount})
                 </button>
               )}
-              <button onClick={exitSelect}>取消</button>
+              </>}<button onClick={exitSelect}>取消</button>
             </div>
           </footer>
         ) : (
@@ -550,7 +575,7 @@ export default function BackpackModal({
             <span className="bp-total">
               {searchQ || filterCat !== 'all' ? '匹配' : '合计'} {filtered.length} 种 · {filtered.reduce((s, it) => s + it.quantity, 0)} 件
             </span>
-            {!showArchived && clearableCount > 0 && (
+            {tab === 'carry' && clearableCount > 0 && (
               <button className="bp-control bp-danger" data-confirm={confirmClear}
                 onClick={() => { if (!confirmClear) { setConfirmClear(true); return; } clearBag(); setConfirmClear(false); }}
                 onBlur={() => setConfirmClear(false)} title="清空背包内未装备、未锁定的物品（已装备与已锁定的会保留）">

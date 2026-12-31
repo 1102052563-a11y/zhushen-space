@@ -1,3 +1,5 @@
+import { settlementUnavailable } from './settlementDraft';
+import { replayWorldEntry } from './worldEntry';
 import { flushSync } from 'react-dom';
 import type { Dispatch, SetStateAction } from 'react';
 import { isDesktop } from '../platform';
@@ -27,7 +29,7 @@ import type { useConversation } from './useConversation';
 import type { useTurnReviews } from './useTurnReviews';
 import type { useTurnSaves } from './useTurnSaves';
 
-type SendOptions = { auto?: () => boolean; queued?: QueuedInput; forceMpSend?: boolean; replay?: { images?: string[]; decision?: AutoDiceOut; submitted(): void } };
+type SendOptions = { auto?: () => boolean; queued?: QueuedInput; forceMpSend?: boolean; replay?: { entry?: import('./worldEntryReplay').EntryReplay; images?: string[]; decision?: AutoDiceOut; submitted(): void } };
 
 interface Session {
   turns: TurnManager;
@@ -87,6 +89,8 @@ export function useActionSender(session: Session) {
       return;
     }
     if (queued()) { setGenError('已有行动等待队友，请先直接发送或取消等待。'); return; }
+    const unavailable = settlementUnavailable(text);
+    if (unavailable) { stopAutoAdvance(); setGenError(unavailable); return; }
     const input = textArg == null ? attachments.capture() : undefined;
     if (textArg == null && !input) return;
     const room = useMp.getState();
@@ -96,7 +100,7 @@ export function useActionSender(session: Session) {
       try {
         if (sendOpts.replay) await ensureBuiltins();
         // 开局快照恢复到创角完成、首楼尚未写入的时刻。沿用创角原文和楼号，跳过普通行动的正则与掷骰。
-        if (sendOpts.replay && !messagesRef.current.length && state.turnCountRef.current === 0) {
+        if (sendOpts.replay && !sendOpts.replay.entry && !messagesRef.current.length && state.turnCountRef.current === 0) {
           if (!current() || msgId.current !== 0 || !isMvuMode() || !textArg ||
               sendOpts.replay.images?.length || sendOpts.replay.decision) return;
           msgId.current = 1;
@@ -108,6 +112,7 @@ export function useActionSender(session: Session) {
         if (current()) await sendAction(text, input && { ...input, draft }, startedAt, sendOpts, current);
       } catch (error) {
         stopAutoAdvance();
+        if (current() && sendOpts.replay?.entry) throw error;
         if (current()) setGenError('本次行动未完成。' + (error instanceof Error ? error.message : String(error)));
       } finally {
         if (tailTurn.current) endTail();
@@ -185,7 +190,10 @@ export function useActionSender(session: Session) {
       const matching = captureTurnTarget(() => messagesRef.current, state.capturePublication());
       const valid = () => current() && matching();
       // 检定和审核期间允许取消，但不能把旧历史的决定提交到编辑后的新对话。
-      const { userDisplayText, userPromptText } = renderInput(effectiveText, resolveActivePreset(useSettings.getState()));
+      // 世界卡首次由入场流程原样发送，重发也保留原文，避免普通输入正则改写目标世界。
+      const { userDisplayText, userPromptText } = sendOpts.replay?.entry
+        ? { userDisplayText: text, userPromptText: text }
+        : renderInput(effectiveText, resolveActivePreset(useSettings.getState()));
       const narrative = await submitTurn({
         text, prompt: userPromptText, history, images: turnImages, startedAt,
         connected,
@@ -208,9 +216,10 @@ export function useActionSender(session: Session) {
           return true;
         },
         append(cards, block) {
+          if (sendOpts.replay?.entry) replayWorldEntry(sendOpts.replay.entry, msgId.current + 1);
           const userMsg: ChatMessage = {
             id: ++msgId.current, role: 'user', content: userDisplayText,
-            ...(userDisplayText !== effectiveText && { raw: effectiveText }),
+            ...(!sendOpts.replay?.entry && userDisplayText !== effectiveText && { raw: effectiveText }),
             ...(turnImages.length && { inputImages: turnImages }),
             ...(cards.length && { dice: cards }),
             ...(!connected && { diceBlock: block }),

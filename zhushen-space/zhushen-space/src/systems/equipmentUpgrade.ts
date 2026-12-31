@@ -1,10 +1,12 @@
 import { generationScope } from './generationDiagnostics';
 import { reviewProduct } from './manufacturingReview';
-import { EQUIP_CODEX, ITEM_EXACT_REF_RULE, ENHANCE_FINALIZE_RULE, ENHANCE_BANTER_RULE } from '../promptRules';
+import { ENHANCE_FINALIZE_RULE, ENHANCE_BANTER_RULE } from '../promptRules';
 import { apiChatFallback } from './apiChat';
 import { flattenAiText } from './flattenAiText';
 import { captureBackground } from './backgroundTasks';
 import { splitAffixEntries, useItems, type InventoryItem } from '../store/itemStore';
+import { refreshEquipment } from './mvu/abilityNumbers';
+import { checkForgeBonus, forgeGuide, validateForge } from './forgeRules';
 import { canSelectEquipment } from './enhanceAttempt';
 import { getPrompt } from '../store/promptOverrideStore';
 import { useEnhance } from '../store/enhanceStore';
@@ -15,6 +17,15 @@ import { runStateTransaction } from './stateTransaction';
 import { applyGemsToEffect } from './gemEngine';
 import { stripConditionalAttrSegments } from './statSources';
 import { parseAllItemCommands } from './stateParser';
+
+function finalizeJson(reply: string, it: InventoryItem) {
+  const data = JSON.parse(reply);
+  if (data.itemId !== it.id || data.name !== it.name || typeof data.affix !== 'string' || typeof data.effect !== 'string') {
+    throw Error('强化结果缺少指定装备的编号、原名、词缀或效果。已保留进度。');
+  }
+  const patch = {affix:data.affix, effect:data.effect};
+  return '<upstore>updateItem(' + JSON.stringify({ itemId:it.id, name:it.name, patch }) + ')</upstore>';
+}
 
 // 历史峰值每跨三级只兑现一条。模型漏写旧词缀时原样保留，超量和同名重复不占额。
 function settleAffixes(previous: string, reply: unknown, due: number) {
@@ -97,10 +108,11 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
       `分类: ${it.category}${it.subType ? ' / ' + it.subType : ''}`,
       `品质(gradeDesc): ${it.gradeDesc || '—'}`,
       `强化峰值: 历史最高 +${args.startLevel} → +${args.newLevel}（词缀按历史最高等级生成；当前实际等级 +${lockedLevel}，降级不影响已有词缀）`,
-      `本次强化档数 N=${addAffix}（每 3 级 1 档）：先把已有词缀威力按 ${addAffix} 档上调变强，再新增 ${addAffix} 条全新词缀（每条「【名】：触发+作用」自带说明，**贴合装备主用途、类型多样不只伤害**）；effect 是**非数值特殊性质描述**(对持有者的定性影响)、不写数值不出现词缀名；数值由系统/combatStat 处理`,
-      args.tendency && `★【玩家指定的生成方向·最高优先·务必紧扣】：「${args.tendency}」——本次新增/强化的词缀与效果都要朝这个方向走（例：「攻击类」→给斩击破甲连击增伤系；「辅助类」→给增益光环治疗减控系；「挖矿类/采集类」→给采掘提速·产量·矿脉探测系；「隐匿类」→给潜行·消音·感知规避系）。仍要符合装备本身性质，且 effect 仍只写非数值的特殊性质描述（不写数值/不出现词缀名）。`,
+      `本次强化档数 N=${addAffix}（每 3 级 1 档），升级所有旧词缀，恰好新增 ${addAffix} 条。`,
+      args.tendency && '强化方向（须符合本件约束）：' + args.tendency,
       `装备属性成长系数: ${growthCoef(it.gradeDesc, it.score)}（品级×评分得出；越高 → 新词缀/效果越强、攻防增幅越大、越有传说感）`,
       it.combatStat && `当前攻防(combatStat): ${it.combatStat}`,
+      forgeGuide(it),
       it.requirement && `装备需求: ${it.requirement}`,
       it.affix && `现有词缀(affix): ${it.affix}`,
       it.effect && `现有效果(effect): ${it.effect}`,
@@ -124,13 +136,15 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
     const responseCheck = generationScope();
     let traceId: number | undefined;
     try {
-      const system = ENHANCE_FINALIZE_RULE + '\n' + ITEM_EXACT_REF_RULE + '\n' + getPrompt('EQUIP_CODEX', EQUIP_CODEX);
-      const user = `# 待刷新的强化装备\n${card}\n\n请按【装备强化·收尾刷新铁则】，输出这件装备强化到 +${args.newLevel} 后的 <upstore> updateItem 指令`
-        + `（${addAffix > 0 ? `档数 N=${addAffix}：**先**把已有每条词缀威力按 ${addAffix} 档上调变强，**再**新增 ${addAffix} 条各不相同的全新词缀（每条「【名】：触发+作用+持续」自带说明、**禁止只写词缀名**，**且贴合装备主用途、绝不只给伤害类**）；effect 是**非数值的特殊性质描述**(对持有者的定性影响/特质，数值归 combatStat、**不写数值/不出现词缀名/不复述词缀**)；保留 effect 里的【镶嵌加成】不动` : '本次未跨过 3 级整数倍，可不动词缀/效果（攻防/评分/外观/简介已由系统处理）'}）。只输出这一条 updateItem，只改 affix 和 effect。`;
+      // 完成已有装备，不套用新装备建档、重算品级与词缀总数的规则。保留用户自定义装备世界书。
+      const codex = getPrompt('EQUIP_CODEX', '');
+      const system = (codex ? codex + '\n' : '') + ENHANCE_FINALIZE_RULE;
+      const shape = JSON.stringify({itemId:it.id, name:it.name, affix:'全部词缀', effect:'特殊性质'});
+      const user = '# 待刷新的强化装备\n' + card + '\n\n请填写下面的 JSON 并输出完整对象\n' + shape;
       const response = responseCheck.watch(await apiChatFallback(chain, [
         { role: 'system', content: system },
         { role: 'user', content: user },
-      ], { promptTask: 'equipUpgrade', requireContent: true, timeoutMs: 120000, signal: live.signal }));   // 与 NPC/物品演化一致：用接口自带额度（apiChatFallback 已统一带 stream:true，假流式模型也能用）；2 分钟超时防挂起
+      ], { promptTask: 'equipUpgrade', requireContent: true, detectEmptyStream: true, timeoutMs: 120000, signal: live.signal }));   // 与 NPC/物品演化一致：用接口自带额度（apiChatFallback 已统一带 stream:true，假流式模型也能用）；2 分钟超时防挂起
       traceId = response.traceId;
       const inventory = useItems.getState().items;
       if (!live() || inventory.find(x => x.id === it.id) !== it) {
@@ -138,7 +152,8 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
         return stale;
       }
       // 只收本件装备的词缀与效果，模型额外返回的货币、背包、世界等更新都不执行。
-      const commands = parseAllItemCommands(productReply(response.content, '强化收尾')).flatMap(command => {
+      const reply = productReply(response.content, '强化收尾').replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i,'$1').trim();
+      const commands = parseAllItemCommands(reply.startsWith('{') ? finalizeJson(reply, it) : reply).flatMap(command => {
         if (command.type !== 'updateItem' || !command.data) return [];
         const { data } = command;
         const name = data.name ?? data.itemName ?? data['1'];
@@ -151,9 +166,11 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
       });
       if (commands.length !== 1) throw Error('需返回本件装备的一条强化结果，进度已保留，可重试。');
       const affix = settleAffixes(it.affix ?? '', commands[0].affix, addAffix);
+      validateForge(it, affix);
       const { effect, kept, blocked, legacy } = settleEffect(it, commands[0].effect);
+      checkForgeBonus(it,{affix,effect});
       runStateTransaction('强化收尾', () => {
-        useItems.getState().updateItem(it.id, { affix, effect, affixLevel: peak });
+        useItems.getState().updateItem(it.id, refreshEquipment(it, { affix, effect, affixLevel: peak }));
         const cur = useItems.getState().items.find(x => x.id === it.id);
         if (!cur || cur.affix !== affix || cur.effect !== effect || cur.affixLevel !== peak) {
           throw Error('装备词缀未完成写入，进度已保留，可重试。');
@@ -169,7 +186,9 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
     } catch (e) {
       responseCheck.fail(e);
       reviewProduct(traceId, `跨过 ${addAffix} 档，应新增 ${addAffix} 条词缀。此次收尾未完成，进度已保留。`);
-      const error = manufacturingError(e);
+      const detail = manufacturingError(e);
+      const error = /仅返回推理|仅收到推理|未收到正式内容|输出上限/.test(detail)
+        ? detail + '。请检查强化接口的输出上限与推理设置。未写入词缀，仍可重试。' : detail;
       report('⚠ 强化收尾失败：' + error);
       return { ok: false, changed: false, error };
     } finally {

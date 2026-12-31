@@ -3,6 +3,7 @@ import type { WorldDetail } from './worldDetail';
 import { parseWorldDoc } from './worldDetailInject';
 import { selectionCut } from './worldSelectionCut';
 import { leisureCut, isLeisureTemplate } from './worldSelectionLeisure';
+import { upperShelves, upperTier } from './upperWorlds';
 
 // 随选卡模块发布，离线更新无需重新下载旧的世界详情分片。
 const openings: Readonly<Record<string, Readonly<Record<string, string>>>> = fixedEntries;
@@ -51,6 +52,11 @@ function background(source: string, leisure: boolean, limit: number) {
 }
 
 export function selectionScene(detail: WorldDetail, tier: string, leisure: boolean, size: number) {
+  const high = !leisure && upperTier(tier);
+  if (high && Object.hasOwn(upperShelves[high].native, detail.name)) {
+    const cut = upperShelves[high].native[detail.name];
+    return { cut, fixed: true, text: '◆ ' + detail.name + '\n【固定现场】\n切入参考\n' + cut };
+  }
   const raw = usableText(detail.cut);
   const plot = usableText(detail.plot);
   const correction = corrections.get(detail.name + '·' + (leisure ? '休闲' : tier));

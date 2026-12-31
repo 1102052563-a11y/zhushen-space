@@ -10,6 +10,42 @@ const snapshot = {
   能量条: { focus: { 当前值: 5, 上限: 10 } }, 自定义变量: { 数值: 1 },
 };
 const npc = { op: 'insert', path: '/新增NPC/-', value: { 姓名: '林川', 身份: '守卫', 阶位: '一阶·Lv.2|枪手' } };
+it('入场回顾不得补删背包内的旧护具，语言扣费、货币名与无关的脱装指令保留原序号', () => {
+  const echo = '当前穿戴：普通便服（原「护腕（+3）」与「护目镜」已遗留于上一世界，未带入）。';
+  const gear = { _编号: 'I_B1_40', 名称: '护腕', 已装备: false, 数量: 1, 槽位: '' };
+  const data = { ...snapshot, 装备: { I_B1_40: gear } };
+  const fee = { op: 'insert', path: '/交易事件/-', value: { 类型: '服务支出', 金额: 100, 用途: '语言同步' } };
+  const remove = { op: 'remove', path: '/装备/I_B1_40' };
+  const off = { op: 'replace', path: '/装备/I_B1_50/槽位', value: '' };
+  expect(repairPatch([remove], data, echo).patch).toEqual([remove]);
+  const fixed = repairPatch([fee, remove, off], data, '', echo);
+  expect(fixed.patch).toEqual([fee, off]);
+  expect(fixed.indices).toEqual([0, 2]);
+  expect(fixed.notes[0]).toContain('I_B1_40');
+  const sale = { ...fee, value: { 类型: '出售', 金额: 100 } };
+  for (const ops of [[sale, remove], [{ ...remove, value: null }], [remove, { ...off, path: remove.path + '/数量' }],
+    [{ ...fee, value: { ...fee.value, 用途: '护腕分解' } }, remove]]) {
+    expect(repairPatch(ops, data, '', echo).patch).toEqual(ops);
+  }
+  for (const line of ['', '本轮遗失护腕', echo.replace('护腕', '皮带')])
+    expect(repairPatch([remove], data, '', line).patch).toEqual([remove]);
+  expect(repairPatch([remove], { ...data, 装备: { I_B1_40: { ...gear, 已装备: true } } }, '', echo).patch).toEqual([remove]);
+});
+
+it('同一接收人整件上缴仅留原交易，不能放宽部分移交、其他字段、不同接收人和锁定物品', () => {
+  const item = { _编号: 'I_B1_46', 数量: 1, 备注: '联署纸' };
+  const data = { ...snapshot, 在场NPC: { C7: { 姓名: '总管', 在场: true } }, 背包: { I_B1_46: item } };
+  const note = { op: 'replace', path: '/背包/I_B1_46/备注', value: '第一日已上缴总管' };
+  const send = { op: 'insert', path: '/交易事件/-', value: { 类型: '转移', 对方: 'C7', 交出: [{ 编号: 'I_B1_46', 数量: 1 }] } };
+  expect(repairPatch([note, send], data)).toMatchObject({ patch: [send], indices: [1] });
+  for (const other of [{ ...note, value: '上缴船主' }, { ...note, path: '/背包/I_B1_46/效果' },
+    { ...note, value: '存入账册' }]) unchanged([send, other], data);
+  for (const change of [{ 已锁定: true }, { 数量: 2 }, { 锁定字段: '备注' }])
+    unchanged([note, send], { ...data, 背包: { I_B1_46: { ...item, ...change } } });
+  unchanged([note], data);
+  unchanged([note, send, note], data);
+});
+
 const skills = [{ 名称: '拦截', 类型: '主动', 等级: 'Lv.2', 效果: '封锁去路' }];
 const replace = (path: string, value: unknown) => ({ op: 'replace', path, value });
 const worldTime = (value: string) => replace('/世界/时间', value);

@@ -1,6 +1,7 @@
 /** 控制本轮变量视图、更新协议和 NPC 建档规则，不裁剪已有存档。 */
 export interface MvuContextOptions {
   enabled: boolean;
+  battleFocus?: boolean;
   fullTurns: number;
   mode: 'economy' | 'balanced' | 'extended' | 'full';
   maxChars: number;
@@ -22,7 +23,7 @@ export interface MvuContextOptions {
 }
 
 const defaults: MvuContextOptions = {
-  enabled: true, fullTurns: 5, mode: 'balanced', maxChars: 0,
+  enabled: true, battleFocus: true, fullTurns: 5, mode: 'balanced', maxChars: 0,
   npcDetail: 3, npcIndex: 20, sleepTurns: 30, itemDetail: 15, skillDetail: 12,
   recentDeeds: 5, sideQuests: 3, autoWake: true, dynamicRules: true, sceneRules: true,
   tieredNpcs: true, compactNpcLoadout: true, compactNpcFields: true,
@@ -30,7 +31,7 @@ const defaults: MvuContextOptions = {
 };
 
 const switchFields = [
-  'enabled', 'autoWake', 'dynamicRules', 'sceneRules', 'tieredNpcs', 'compactNpcLoadout', 'compactNpcFields',
+  'enabled', 'battleFocus', 'autoWake', 'dynamicRules', 'sceneRules', 'tieredNpcs', 'compactNpcLoadout', 'compactNpcFields',
   'compactHeroFields', 'compactProtocol',
 ] as const;
 export type MvuContextSwitch = typeof switchFields[number];

@@ -41,6 +41,7 @@ export interface TableOptions {
   passive?: boolean;
   help?: boolean; // 调用方在投骰前核验协助者熟练与行动资格
   guidance?: boolean;
+  luckyPair?: boolean;
   roll?: (sides: number) => number;
   social?: 'short' | 'long' | 'none';
   talk?: TalkState;
@@ -60,6 +61,8 @@ export interface TableResult extends StoryResult {
   level: number;
   passive: boolean;
   guidanceRoll?: number;
+  luckyPair?: boolean;
+  rerolledPair?: boolean;
   social?: SocialResult;
 }
 
@@ -312,7 +315,9 @@ export function previewTable(intent: StoryIntent, actor: StoryActor, options: Ta
   }
   // 踩中雷区的后果是确定的，不消耗随机池，也不会把一次天然 20 改写成失败。
   if (social?.hitTaboo) return advanceTalk({ ...result, outcome: '无法完成', reason: '触及对方底线' });
-  result.chance = result.cleanChance = probability(result, canGuide(result, options));
+  // 双一必败。重掷一次多出的通过率等于原通过率乘以 1/400。
+  if (options.luckyPair && result.edge !== 'norm' && intent.pool === 'P' && actor.attrs.luck >= 15) result.luckyPair = true;
+  result.chance = result.cleanChance = probability(result, canGuide(result, options)) * (result.luckyPair ? 401 / 400 : 1);
   return result;
 }
 
@@ -326,6 +331,10 @@ export function resolveTable(intent: StoryIntent, actor: StoryActor, options: Ta
     return n;
   }
   r.dice = r.edge === 'norm' ? [draw(20)] : [draw(20), draw(20)];
+  if (r.luckyPair && r.dice[0] === 1 && r.dice[1] === 1) {
+    r.rerolledPair = true;
+    r.dice = [draw(20), draw(20)];
+  }
   r.chosen = r.edge === 'dis' ? Math.min(...r.dice) : Math.max(...r.dice);
   if (canGuide(r, options)) {
     r.guidanceRoll = draw(4);

@@ -1,7 +1,9 @@
 import { closeStoryWorld } from './storyMemory/actions';
 import { cosmosWorldContext } from './cosmosConsequences';
 import { entryCorrections, revisedCardFields, snapshotWorldCard } from './worldCardSnapshot';
-import { bindPreparedParty, preparedTeammates } from './partyRoster';
+import { drawDescription } from './worldShuffle';
+import { bindPreparedParty, preparedTeammates, eligibleHere, leavePreviousScene } from './partyRoster';
+import { useNpc } from '../store/npcStore';
 import { captureBackground } from './backgroundTasks';
 import { bumpEvoEpoch } from './evoGuard';
 import { isHomeWorld } from './playerVitals';
@@ -17,6 +19,7 @@ import { runStateTransaction, onStateCommit, onStateRollback } from './stateTran
 import { usePlayer } from '../store/playerStore';
 import { useWorldRecord, formatWorldviewForInjection, formatInheritAnchors, normWorldName } from '../store/worldRecordStore';
 import { useFaction } from '../store/factionStore';
+import { vaultEntryWarning } from './personalVault';
 import { useMisc } from '../store/miscStore';
 import { useMp } from '../store/multiplayerStore';
 import { mpClient } from './mpClient';
@@ -77,9 +80,11 @@ function previousVisit() {
 
 export function worldEntryText(world: WorldOption, opts?: EntryQuests): string {
   const lines: string[] = [`【进入世界：${world.name}】`];
-  lines.push('【入场范围】按本次世界卡确定身份、地点和主线。旧世界的临时职业、伪装和已结束的主线只作经历，不延续、不再发奖。仅续接本次明确继承的未完任务。保留正式职业和实际持有的装备、补给及奖励。旧世界的过期凭证与当地钥匙在此无通行或开锁效力，不据此删除背包实物。');
+  lines.push('【入场范围】按本次世界卡确定身份、地点和主线。旧世界的临时职业、伪装和已结束的主线只作经历，不延续、不再发奖。仅续接本次明确继承的未完任务。保留正式职业和实际持有的装备、补给及奖励。已卸下仍在背包的装备随身带入。上个世界的寄存或遗留叙述与持有清单冲突时以当前清单为准，禁止跨世界补删、补发或追扣。旧世界的过期凭证与当地钥匙在此无通行或开锁效力，不据此删除背包实物。');
   if (world.worldType)   lines.push(`类型：${world.worldType}`);
-  if (!isHomeWorld(world.name)) {
+  const direction = drawDescription(world);
+  if (direction) lines.push('【本局安排】' + direction + '。融入本次任务的线索与可选路径，不另立任务或发奖，不替玩家行动。本地人只知其所见。');
+  if (world.worldType !== '休闲世界' && !isHomeWorld(world.name)) {
     const prepared = preparedTeammates(world.name)
       .map(n => n.name + '（' + n.id + '）');
     if (prepared.length) lines.push('已在乐园约定同行的临时队友：' + prepared.join('、') + '。沿用原档，与主角同批入场，不重复扣已支付的组队费。');
@@ -88,7 +93,8 @@ export function worldEntryText(world: WorldOption, opts?: EntryQuests): string {
   if (world.dangerLevel) lines.push(`难度：${world.dangerLevel}`);
   if (world.desc)        lines.push(`\n世界简介：\n${world.desc}`);
   if (world.peakPower)   lines.push(`\n巅峰战力：${world.peakPower}`);
-  if (world.contractorDist) lines.push(`\n契约者分布（本世界还有哪些契约者 / 重要人物——据此让相应角色适时登场、参与剧情，别让世界空无一人；玩家在卡片里补的人物一并当真登场）：\n${world.contractorDist}`);
+  if (world.worldType === '休闲世界') lines.push('本局只有主角一名契约者，其他参与者均为本地居民。只安排和平日常，不设置生存压力。');
+  else if (world.contractorDist) lines.push(`\n契约者分布（本世界还有哪些契约者 / 重要人物——据此让相应角色适时登场、参与剧情，别让世界空无一人；玩家在卡片里补的人物一并当真登场）：\n${world.contractorDist}`);
   if (world.plotDrift)   lines.push(`\n剧情偏移（★本世界已被前任契约者改写·相对原著已偏移成如下现状，据此展开·别回退成原著初始态）：\n${world.plotDrift}`);
   if (world.priorLegacy) lines.push(`\n前人遗产（★主角会遇到前任契约者留下的遗物 / 组织 / 传说 / 改变的人物 / 烂摊子——让这些在正文里真实出现）：\n${world.priorLegacy}`);
   if (world.entryPoint)  lines.push(`\n切入点：\n${world.entryPoint}\n从这一个现场开始，按当时可到场的人物、已发生的事件和当前身份展开。其他篇章只作背景，不跳到后续结果，保留玩家的第一步选择。`);
@@ -153,6 +159,14 @@ function leaveWorld(prevWorldForScope: string, turnNow: number) {
   }
   const active = useWorldRecord.getState().getActive();
   const recordId = sameWorld(active?.name, prevWorldForScope) ? active?.id : undefined;
+  if (recordId && active?.cardSnapshot?.worldType === '休闲世界') {
+    // 沿用原有“下趟同行”标志。已退队、死亡和归档的人物不恢复。
+    const roster = useNpc.getState();
+    for (const n of Object.values(roster.npcs)) {
+      if (!n.partyMember && n.partyNextWorld && isHomeWorld(n.partyWorld) && eligibleHere(n, n.partyWorld!))
+        roster.upsertNpc(n.id, { partyMember: true });
+    }
+  }
   if (recordId) useWorldRecord.getState().updateRecord(recordId, { departureEconomy: useMisc.getState().economy ?? undefined });
   freezeWorld(prevWorldForScope, turnNow, recordId);
   useMisc.getState().freezeTasksOfWorld(prevWorldForScope, turnNow, recordId);
@@ -174,6 +188,7 @@ export function returnFromWorld(turn: number, messageId: number) {
   const records = useWorldRecord.getState();
   const visit = records.getActive();
   leaveWorld(m.worldName, turn);
+  leavePreviousScene('轮回乐园');
   if (visit) {
     records.updateRecord(visit.id, { departureMessageId: messageId });
     records.leaveActive({ turn, worldTime: m.worldTime });
@@ -192,6 +207,7 @@ export function returnFromWorld(turn: number, messageId: number) {
 }
 
 function applyWorldScope(world: WorldOption, inheritFrom: string | undefined, turnNow: number) {
+  leavePreviousScene(world.name, world.worldType === '休闲世界');
   const economy = inheritFrom ? useWorldRecord.getState().getById(inheritFrom)?.departureEconomy : undefined;
   useMisc.getState().setEconomy(economy ?? seedEconomy({
     worldName: world.name || '', desc: `${world.desc ?? ''} ${world.worldType ?? ''}`, turn: turnNow,
@@ -236,7 +252,8 @@ export function activateWorldCard(world: WorldOption, messageId: number, opts?: 
     const oldCard = source ? source.cardSnapshot : WR.getById(id)?.cardSnapshot;
     const changes = revisedCardFields(oldCard, cardSnapshot);
     WR.updateRecord(id, {
-      entryMessageId: messageId, cardSnapshot, entrySnapshot: true,
+      entryMessageId: messageId, cardSnapshot, entrySnapshot: true, entryScoped: true,
+      entryProfTasks: opts?.profTasks?.map(({name,desc,reward})=>({name,desc,reward})),
       entryChanges: changes.length ? changes : undefined,
       name: world.name, ...(info.tier ? { tier: info.tier } : {}),
     });
@@ -250,7 +267,11 @@ export function activateWorldCard(world: WorldOption, messageId: number, opts?: 
       location: world.name.trim(),
       worldSource: 0, sourceJournal: undefined,
     });
-    bindPreparedParty(world.name);
+    if (world.worldType === '休闲世界') {
+      // 本次不消耗在乐园约好的同行名额。临时离场，返园时恢复组队。
+      for (const n of preparedTeammates(world.name))
+        useNpc.getState().upsertNpc(n.id, { partyMember: false, onScene: false });
+    } else bindPreparedParty(world.name);
     applyWorldScope(world, inheritFrom, turn);
     if (opts?.profTasks?.length) useMisc.getState().addProfQuests(opts.profTasks);
     flushWorldBoundary();
@@ -281,6 +302,8 @@ export async function enterWorld(ctx: EntrySession, world: WorldOption, opts: En
     ctx.error('请先处理未完成的回合，再进入新世界。');
     return;
   }
+  const warning = vaultEntryWarning();
+  if (warning && typeof window !== 'undefined' && !window.confirm(warning)) return;
   await turns.run('world', async () => {
     const live = captureBackground();
     const room = useMp.getState();
@@ -335,4 +358,11 @@ export async function enterWorld(ctx: EntrySession, world: WorldOption, opts: En
       ctx.error('进入世界失败。' + (error instanceof Error ? error.message : String(error)));
     } finally { lock?.release(); }
   });
+}
+
+// 与正常入场共用本地事务，不再触发选卡、离世总结或其他模型调用。
+export function replayWorldEntry(entry: import('./worldEntryReplay').EntryReplay | undefined, id: number) {
+  if (!entry) return;
+  if (entry.id !== id) throw Error('入场楼层与回退点不一致，已停止重放。');
+  activateWorldCard(entry.card as unknown as WorldOption, id, {profTasks:entry.tasks}, entry.from);
 }

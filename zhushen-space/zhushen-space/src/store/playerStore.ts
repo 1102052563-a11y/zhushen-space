@@ -70,7 +70,10 @@ export interface StatusEffect {
 }
 
 /* 主角档案（身份 + 属性 + 背景 + 经历） */
+export type TalentMilestone = { key: keyof PlayerAttrs; label: string; milestone: number; tier: string };
+
 export interface PlayerProfile {
+  unclaimedTalents?: TalentMilestone[];
   imageDna?: import('../systems/imageDnaProfile').ImageDna;
   // 身份信息
   name: string;          // 姓名

@@ -191,7 +191,16 @@ const MessageRow = memo(function MessageRow({ msg, isLast, latestInput, draft, r
               </div>
             )}
             {retryImages}
-            {msg.dice && msg.dice.map((d, i) => <DiceCard key={i} data={d} />)}
+            {msg.dice?.map((d,i) => msg.dice!.length === 1
+              ? <DiceCard key={i} data={d} />
+              : <details className="roll-beat" key={i}>
+                  <summary>
+                    <span className="roll-number">第 {i+1} 拍</span>
+                    <span className="roll-title">{d.actorName} · {d.action || d.attrLabel}</span>
+                    <span className="roll-grade" data-ok={d.success}>{d.story?.outcome || d.level}</span>
+                  </summary>
+                  <DiceCard data={d}/>
+                </details>)}
           </div>
         </div>
       ) : (
