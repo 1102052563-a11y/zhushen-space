@@ -1,5 +1,6 @@
 import type { TreeDef, TreeNode } from '../store/skillTreeStore';
 import { isUnlocked, nodeCostFor, nodeMaxRank, nodeRank, gatePass, tierIdxOf, type TreeCtx, type ProgressLike } from './skillTree';
+import { MIEFA_TREE_ID, miefaRequired } from './miefaTree';
 
 type GoalStep = { node: TreeNode; from: number; to: number; cost: number };
 
@@ -9,13 +10,19 @@ export function goalRoute(tree: TreeDef, target: TreeNode, progress: (ProgressLi
   const needs = new Map<string, GoalStep>();
   const visiting = new Set<string>();
   let invalid = false;
+  function stepCost(node:TreeNode, from:number, to:number) {
+    if (node.socket) return 0;
+    // 旧能力只抵首次。其余精进照当前单价计算，终极到手后的后续操作再走传承优惠。
+    return nodeCostFor(node,ctx,progress) +
+      (to - from - 1) * (tree.id === MIEFA_TREE_ID && node.sink ? 4 : nodeCostFor(node,ctx));
+  }
   function requireRank(node: TreeNode, to: number) {
     const current = node.socket ? Number(isUnlocked(progress, node.id)) : nodeRank(progress, node.id);
     if (current >= to) return;
     const prior = needs.get(node.id);
     if (prior) {
       prior.to = Math.max(to, prior.to);
-      prior.cost = (prior.to - prior.from) * nodeCostFor(node, ctx);
+      prior.cost = stepCost(node,prior.from,prior.to);
       return;
     }
     if (visiting.has(node.id)) { invalid = true; return; }
@@ -27,9 +34,11 @@ export function goalRoute(tree: TreeDef, target: TreeNode, progress: (ProgressLi
       requireRank(parent, full && !parent.socket && !parent.sink ? nodeMaxRank(parent, tree) : 1);
     }
     visiting.delete(node.id);
-    needs.set(node.id, { node, from: current, to, cost: node.socket ? 0 : (to - current) * nodeCostFor(node, ctx) });
+    needs.set(node.id, { node, from: current, to, cost: stepCost(node,current,to) });
   }
   if (target.sink) for (const n of tree.nodes) {
+    if (tree.id === MIEFA_TREE_ID && (!progress?.miefa ||
+        !miefaRequired(n,progress.miefa,{ ranks:progress.ranks ?? {}, sockets:progress.sockets }))) continue;
     if (!n.sink && !n.socket) requireRank(n, nodeMaxRank(n, tree));
   }
   requireRank(target, Math.min(nodeMaxRank(target, tree), nodeRank(progress, target.id) + 1));

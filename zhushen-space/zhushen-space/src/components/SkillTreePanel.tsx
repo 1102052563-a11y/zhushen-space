@@ -1,5 +1,7 @@
 import { reportGenerationFailure } from '../systems/generationDiagnostics';
 import { TreeWorkspace } from './TreeWorkspace';
+import { MIEFA_TREE_ID, MIEFA_LEGACY_ID, miefaHasLegacy } from '../systems/miefaTree';
+import { MiefaPanel } from './MiefaPanel';
 import { useState } from 'react';
 import { useSkillTree, nodeEffectiveGrant, skillTreeProgress, type NodeGrants } from '../store/skillTreeStore';
 import { openGrowthPanel, useGrowthFocus } from '../systems/growthLinks';
@@ -12,7 +14,7 @@ import { SKILL_TIER_CLS, RARITY_CLS, normSkillTier, useCharacters } from '../sto
 import {
   canRankUp, isUnlocked, attrDeltaText, treeProgressStats, effectiveTierName,
   nodeRank, nodeMaxRank, treeAttrDelta, SKILLTREE_TUNING, constellationStatus, coinPerPP,
-  expressBranchIds, ownedNameSet, clampRanksToMaxRank,
+  expressBranchIds, ownedNameSet, clampRanksToMaxRank, nodeCostFor,
 } from '../systems/skillTree';
 import { apiChatFallback } from '../systems/apiChat';
 import { parseLastObjectReply } from '../systems/modelJson';
@@ -59,10 +61,10 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const [embeddingId, setEmbeddingId] = useState<string | undefined>(undefined);   // 炼核中的 socket
   const [socketPick, setSocketPick] = useState(false);   // 星核镶嵌的背包选物弹层
 
-  const treeList = Object.values(trees);
+  const treeList = Object.values(trees).filter(t=>t.id!==MIEFA_LEGACY_ID || miefaHasLegacy(current));
   const active = current?.activeTreeId ? trees[current.activeTreeId] : undefined;
   const tree = (browse && trees[browse]) || active ||
-    treeList.find(t => t.profession && t.profession === profile.profession) || treeList[0];
+    treeList.find(t => t.id !== MIEFA_TREE_ID && t.profession && t.profession === profile.profession) || treeList[0];
   const preview = !!tree && tree !== active;
   const prog = skillTreeProgress('B1', tree?.id);
   const busy = !!upgradingId || !!embeddingId || !!awakeningId;
@@ -96,10 +98,12 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const deltaLabel = attrDeltaText(diff) || '六维不变';
   const activate = () => {
     if (!tree || !preview || busy || useSkillTree.getState().progress.B1 !== current) return;
-    if (active && !window.confirm('主修由「' + active.profession + '」切换到「' + tree.profession + '」？\n' +
-      deltaLabel + '。原树进度、已学技能和正式职业保留。星核与属性改按新主修生效。')) return;
+    const tip = active?.id === MIEFA_TREE_ID ? '切走后暂停灭法传承，选回可继续。' :
+      tree.id === MIEFA_TREE_ID ? (current?.miefa?.nodes.includes('A0') ? '将恢复灭法传承及绝魔限制。' : '请在「灭法传承」确认初醒后启用职业能力。') : '';
+    if (active && !window.confirm('主修由「' + (active.title || active.profession) + '」切换到「' + (tree.title || tree.profession) + '」？\n' +
+      deltaLabel + '。原树进度、已学技能和正式职业保留。星核与属性改按新主修生效。' + tip)) return;
     setActiveTree('B1', tree.id);
-    setUpMsg('主修已设为「' + tree.profession + '」，正式职业不变。');
+    setUpMsg('主修已设为「' + tree.profession + '」，正式职业不变。' + tip);
   };
 
   // 乐园币兑换潜能点：阶位基础价 × 1.25^已兑换数（越买越贵，防囤点）
@@ -116,7 +120,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const selNode = tree?.nodes.find((n) => n.id === selId);
   const selChk = selNode && tree ? canRankUp(tree, selNode.id, prog, ctx) : undefined;
   const selExpress = !!(selNode?.branch && expressBranches.has(selNode.branch));   // 传承提前解锁的路线 → 花费 1
-  const selCost = selExpress ? 1 : (selNode?.cost ?? 0);
+  const selCost = selNode ? nodeCostFor(selNode, ctx, prog) : 0;
   const selRank = selNode ? nodeRank(prog, selNode.id) : 0;
   const selMaxR = selNode ? nodeMaxRank(selNode, tree) : 0;
   const selGrant = selNode ? nodeEffectiveGrant(prog, selNode) : {};   // 生效中的技能/天赋（升级后覆盖）
@@ -247,7 +251,10 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
       if (raw?.trait && typeof raw.trait === 'object') terminal.trait = raw.trait;
       if (c && (c.ptAttr || c.name)) {
         const core = { itemName: item.name, name: c.name || item.name, effect: c.effect || '', ptAttr: c.ptAttr, radius: selNode.socketRadius };
-        if (terminal.skill || terminal.trait) {
+        if (tree.id===MIEFA_TREE_ID) {
+          useSkillTree.getState().embedSocket('B1', selNode.id, core);
+          setUpMsg('星核已嵌入，强化范围内点亮的微星。');
+        } else if (terminal.skill || terminal.trait) {
           useSkillTree.getState().embedSocketChain('B1', selNode.id, core, terminal);   // 嵌核 + 生成脉络链终端大节点
           setUpMsg('✓ 星核已嵌入，已生成脉络链（终端含大节点技能，可逐点解锁）');
         } else {
@@ -269,6 +276,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
           <span>预览 · {deltaLabel}，正式职业不变</span>
           <button type="button" onClick={activate}>设为主修</button>
         </div>}
+        {tree?.id===MIEFA_TREE_ID && <MiefaPanel close={onClose} />}
         <TreeTargetLink close={onClose} jump={browseTo} />
       </>}
       controls={tree && <>

@@ -41,6 +41,13 @@ import {
   specialLog, specialTarget, specialTickText,
 } from './combatSpecial';
 import { applyDuelStatus, extraTemplate, isStatusTag, removeStatuses, statusTargetIds, type StatusPrediction } from './combatStatus';
+import { getMiefaCombat } from './miefaRuntime';
+import {
+  blockedSkill, endMiefa, form, has, makeMiefaFight, numb, remember, rooted,
+  startMiefa, tell, type MiefaStrike,
+} from './miefaCombat';
+import { castMiefa, miefaMoves, MIEFA_PREFIX } from './miefaCombatActions';
+import { failedStrike, interruptEnergy, miefaAttack, miefaCounter, miefaDefense, resolveMiefaHits } from './miefaCombatHits';
 export type { StatusPrediction } from './combatStatus';
 
 const DEFAULT_ATTRS: DiceAttrs = { str: 5, agi: 5, con: 5, int: 5, cha: 5, luck: 5 };
@@ -238,16 +245,23 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
       passive: withLuckCrit(aggregatePassives(kit), attrs.luck), triggers: aggregateTriggers(kit),
       bossPhases: override.bossPhases,   // 显式 BOSS 阶段可传入（raid调用方自配；自动判定只对非 transient）
       isTransient: true,
+      ...(override.energyKind && { energyKind: override.energyKind }),
+      ...(override.noExecution && { noExecution: override.noExecution }),
+      ...(override.artificial && { artificial: true }),
+      ...(override.lifeCores && { lifeCores: override.lifeCores }),
+      ...(override.soulStrength != null && { soulStrength: override.soulStrength }),
     };
   }
   if (id === 'B1') {
+    const input=getMiefaCombat(id);
     const p = usePlayer.getState().profile;
     const equippedFull = useItems.getState().items.filter((it) => it.equipped);
     const b1c = useCharacters.getState().characters['B1'];
     const { combatAttrs: attrs, derived: d, maxHp, maxEp } = playerCombatStats(p, equippedFull, b1c?.skills, b1c?.traits);
     const g = useGame.getState().player;
-    const b1kit = [...(b1c?.skills ?? []), ...(b1c?.traits ?? []), ...equippedTitleAbilities(b1c)];   // 技能+天赋+佩戴称号 → 聚合常驻被动修正/条件触发器（系统 C）
+    const b1kit = [...(b1c?.skills ?? []), ...(b1c?.traits ?? []), ...equippedTitleAbilities(b1c)].filter(v=>!input || !blockedSkill({skills:input.skills,sealed:input.sealed??[]},{id:'id' in v?String(v.id):'',name:v.name??''}));
     return {
+      ...(input && {miefaInput:input}),
       side, name: p.name || '主角', attrs, trueBonus: sumRealAttrs(p.realAttrs), level: p.level, tier: p.tier || realmFromLevel(p.level),
       bioStrength: p.bioStrength || '', favor: undefined,
       patk: d.patk, pdef: d.pdef, matk: d.matk, mdef: d.mdef,
@@ -262,8 +276,10 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
   const npcC = useCharacters.getState().characters[id];
   const level = lvFromRealm(npc?.realm);
   const { combatAttrs: attrs, derived: d, maxHp, maxEp } = npcCombatStats(npc, npcC?.skills, npcC?.traits);
-  const npcKit = [...(npcC?.skills ?? []), ...(npcC?.traits ?? []), ...equippedTitleAbilities(npcC)];   // 技能+天赋+佩戴称号 → 聚合常驻被动修正/条件触发器（系统 C）
+  const input=getMiefaCombat(id);
+  const npcKit = [...(npcC?.skills ?? []), ...(npcC?.traits ?? []), ...equippedTitleAbilities(npcC)].filter(v=>!input || !blockedSkill({skills:input.skills,sealed:input.sealed??[]},{id:'id' in v?String(v.id):'',name:v.name??''}));
   return {
+    ...(input && {miefaInput:input}),
     side, name: npc?.name || id, attrs, trueBonus: sumRealAttrs(npc?.realAttrs), level, tier: normalizeTier(npc?.realm) || realmFromLevel(level),
     bioStrength: npc?.bioStrength || '', favor: npc?.favor,
     patk: d.patk, pdef: d.pdef, matk: d.matk, mdef: d.mdef,
@@ -297,18 +313,44 @@ export function assembleBattle(
   manualAlly = false,
 ): BattleState {
   if (ctx.rules) blocks = Object.fromEntries(Object.entries(blocks).map(([id, block]) => [id, { ...block, duel: true }]));
+  // 职业只带结算必需字段，来宾不接收角色课业、日志、试炼和背包。
+  if (Object.values(blocks).some(b=>b.miefaInput)) blocks={...blocks};
   const ids = Object.keys(blocks);
   const participants: Record<string, Combatant> = {};
   const agiInitMult = bfNum(ctx.battlefieldAffixes, 'agiInitMult');   // 战场词缀：先攻敏捷贡献倍率
   const battleId = `battle_${Date.now()}`;
+  const hasMiefa=ids.some(id=>!!blocks[id].miefaInput);
   for (const id of ids) {
     const b = blocks[id];
+    if (b.miefaInput) {
+      blocks[id]={...b};
+      delete blocks[id].miefaInput;
+    }
     participants[id] = {
       id, side: b.side, initiative: rollInitiative(b, agiInitMult, seeded(`${battleId}|init|${id}`)),   // 先攻种子化：同局同 id 可复现
       curHp: b.initHp ?? b.maxHp, curEp: b.initEp ?? b.maxEp, curShield: 0, maxShield: 0,
       status: [], cooldowns: {},
       ...(ctx.rules ? {poise: 100, maxPoise: 100} : {}),
+      ...(b.miefaInput && !id.startsWith('MP_') && !b.isTransient && b.miefaInput.charId===id &&
+        {miefa:makeMiefaFight(b.miefaInput,battleId,b.maxEp)}),
     };
+  }
+  for (const id of ids) {
+    if (hasMiefa && !participants[id].miefa) {
+      const first=useCharacters.getState().characters[id]?.skills?.find(skill=>!skill.skillType?.includes('被动'));
+      if(first)blocks[id]={...blocks[id], miefaLootSkill:first.name};
+    }
+    const b=blocks[id],m=participants[id].miefa;
+    if(!m || !b)continue;
+    const learned=new Map<string,number>();
+    for(const skill of useCharacters.getState().characters[id]?.skills??[]){
+      if(!/技法|[刀剑枪拳棍弓]术|宗师|专精/.test(skill.name+(skill.skillType||'')))continue;
+      if(/刀术.*(大师|宗师|神级|极限)/.test(skill.name+skill.level))m.s.traits['高阶刀术']=1;
+      const key=skill.name.split(/[·（(]/)[0];
+      learned.set(key,Math.max(learned.get(key)??0,Number(skill.level?.match(/\d+/)?.[0])||0));
+    }
+    m.s.traits['共鸣']=Math.min(15,Math.floor([...learned.values()].reduce((a,n)=>a+n,0)/10));
+    if(has(m,'技法共鸣·急速'))participants[id].initiative*=1+m.s.traits['共鸣']/100;
   }
   const order = [...ids].sort((a, c) => participants[c].initiative - participants[a].initiative);
   const playerTeam = ids.filter((id) => blocks[id].side === 'player');
@@ -331,7 +373,7 @@ export function assembleBattle(
   const first = order[0];
   const firstSide = first ? participants[first].side : 'player';
   return {
-    active: true, battleId, ...(ctx.rules ? {rules: ctx.rules, training: ctx.training} : {}),
+    active: true, battleId, ...(ctx.rules ? {rules: ctx.rules, training: ctx.training} : ctx.training ? {training:true}:{}),
     stage: playerControlled(first, firstSide, manualAlly) ? 'awaiting_player' : 'awaiting_npc',
     round: 1, turn: 0, order, participants, initialState: blocks,
     context: { reason: ctx.reason, location: ctx.location, playerTeam, enemyTeam, endConditions: ctx.endConditions },
@@ -474,6 +516,8 @@ export function combatSkillPayment(actor: Combatant, block: CombatStatBlock, ski
   let reason = '';
   const nonCombat = !hasCombatAction(skill, !!block.duel);
   if (nonCombat) reason = '没有可施展的战斗效果';
+  else if (blockedSkill(actor.miefa,skill)) reason = '此技能已封存或由灭法战斗栏控制';
+  else if (rooted(actor) && /位移|瞬移|闪现|突进/.test(skill.name+(skill.skillType??''))) reason = '定身中';
   else if (b1 && power?.locked(skill.id)) reason = '未开启专属形态';
   else if (isSilenced(actor)) reason = '被沉默';
   else if (actor.cooldowns[skill.id] > 0) reason = `尚在冷却（剩 ${actor.cooldowns[skill.id]} 回合）`;
@@ -780,6 +824,8 @@ type ActionOptions = {
 
 export function settleAction(opts: ActionOptions): SettleOutcome {
   const result=resolveAction(opts);
+  const actor=result.state.participants[opts.actorId];
+  if(actor?.miefa)endMiefa(result.state,actor,result.defeated,result.logLines);
   for(const e of result.state.statusEvents??[]){
     if(e.kind==='healReduced')result.logLines.push(result.state.initialState[e.targetId].name+'受【'+e.name+'】影响，少回复 '+e.hp+' HP。');
   }
@@ -812,6 +858,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   fireTriggers('turnStart', opts.actorId);                                                   // 回合开始触发（再生/聚气等，控制下也触发）
 
   const controlled = effCombatStats(actor, actorBlock).cannotAct;
+  if(actor.miefa)startMiefa(state,actor,logLines);
   // 蓄力中被控制 → 大招溃散
   if (actor.charging && controlled) {
     logLines.push(`${actorName} 蓄力被打断（被控制），「${actor.charging.name}」溃散。`);
@@ -830,11 +877,38 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   let chargeMult = 1;
   let resBoostMult = 1;   // 资源爆发档（B1 技能付出 numeric.resCost 绑定的能量条消耗 → ×1.3；见下方资源判定）
 
-  if (actor.charging) {
+  const mf=actor.miefa;
+  const contact=new Map<string,MiefaStrike>();
+  let movePower=0;
+  if(mf?.darkAt) {
+    actor.defending=true;
+    return {state,logLines,actorName,defeated};
+  }
+  if(mf && !actor.charging && (mf.reseal || opts.kind==='skill' && opts.skillId?.startsWith(MIEFA_PREFIX))){
+    const name=mf.reseal?'重封':opts.skillId!.slice(MIEFA_PREFIX.length);
+    const t=state.participants[targetIds[0]];
+    const move=miefaMoves(state,actor,t,true).find(option=>option.name===name);
+    if(!move || move.locked){
+      tell(mf,logLines,move?.locked||'该灭法招式当前不可用。');
+      return {state,logLines,actorName,defeated,skipped:true};
+    }
+    if(move.cost && interruptEnergy(actor,false,rng,logLines))return {state,logLines,actorName,defeated,skipped:true};
+    const strike=castMiefa(state,actor,t,move,logLines,miefaDamage);
+    if(!strike)return {state,logLines,actorName,defeated};
+    movePower=strike.power;targetIds=strike.targets;
+  }
+
+  if (movePower) {
+    // 由专属战斗栏校验、扣费，复用下方伤害、防护、闪避与触发流程。
+  } else if (actor.charging) {
     // ── 蓄力中：继续灌注 / 释放 / 中断 ──
     const ch = actor.charging;
     skill = abilities.skills.find((s: Skill) => ch.skillId ? s.id === ch.skillId : s.name === ch.name);
-    if (skill && !hasCombatAction(skill, duel)) skill = undefined;
+    if (skill && (!hasCombatAction(skill, duel)||blockedSkill(mf,skill))) skill = undefined;
+    if (skill && ch.epPerTurn && interruptEnergy(actor,isMagicSkill(skill),rng,logLines)){
+      delete actor.charging;
+      return {state,logLines,actorName,defeated,skipped:true};
+    }
     if (opts.kind === 'cancel' || !skill || (actor.id === 'B1' && power?.locked(skill.id))) {
       const reason = opts.kind === 'cancel' ? '' : !skill ? '技能已失效，' : '专属形态已解除，';
       logLines.push(`${reason}${actorName} 中断了「${ch.name}」的蓄力。`);
@@ -864,6 +938,10 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   } else {
     // ── 非蓄力分支 ──
     if (duel && (opts.kind === 'parry' || opts.kind === 'dodge' || opts.kind === 'counter')) {
+      if(numb(actor) || (opts.kind==='dodge' && rooted(actor))) {
+        logLines.push(actorName+' 被限制反应，无法进入架势。');
+        return {state,logLines,actorName,defeated,skipped:true};
+      }
       actor.stance = opts.kind;
       const act = { parry: '架起兵刃，准备招架', dodge: '收紧重心，准备闪避', counter: '留力等候反击' };
       logLines.push(actorName + act[opts.kind] + '。');
@@ -937,6 +1015,11 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     }
     if (skill) {
       const { reason, ep, bar, amount, nonCombat } = combatSkillPayment(actor, actorBlock, skill, power);
+      if(blockedSkill(mf,skill)) {
+        logLines.push('「'+skill.name+'」已封存或由灭法战斗栏控制。');
+        return {state,logLines,actorName,defeated,skipped:true};
+      }
+      if(!reason && ep>0 && interruptEnergy(actor,isMagicSkill(skill),rng,logLines))return {state,logLines,actorName,defeated,skipped:true};
       if (nonCombat) {
         logLines.push('「' + skill.name + '」' + reason + '。');
         return { state, logLines, actorName, defeated, skipped: true };
@@ -960,6 +1043,10 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
         skill = undefined;
       } else {
         actor.curEp -= ep;
+        if(mf && mf.s.ultimate==='影燃' && mf.streak>3 && /自创|原创/.test([skill.name,skill.skillType,skill.note,...(skill.tags??[])].join(' '))) {
+          mf.fullSpeed=true;mf.streak=0;remember(mf,'影燃');
+          tell(mf,logLines,'影燃为自创技提速，冷却与消耗保留。');
+        }
         if (bar) {
           // 预演只变更克隆的战斗状态，不扣除主角资料中的能量条。
           if (!opts.probe) useResource.getState().setCur(bar.id, bar.cur - amount);
@@ -996,7 +1083,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   }
 
   // ===== 标签 VM 施放（普通技能 / 普攻 / 蓄力释放共用）=====
-  const spec: CombatSpec = skill ? parseCombatSpec(skill as any) : { target: 'enemy', effects: [{ tag: 'deal', mult: 1.0, times: 1 }] };
+  const spec: CombatSpec = skill ? parseCombatSpec(skill as any) : { target: 'enemy', effects: [{ tag: mf?.issued==='高压晶枪'?'pierce':'deal', mult: movePower || 1.0, times: 1 }] };
   const mvu = !!skill?.numeric?.mvu;
   const magic = isMagicSkill(skill);
   // 战场词缀（P1 环境入数值）：元素通道倍率（雨压火/沼助毒…）+ 护盾获取倍率——previewAction 有同款镜像，改这里必须同步
@@ -1005,7 +1092,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   const elem = skillElement(skillText);   // 技能元素通道（元素反应 P3 用；与词缀同一嗅探）
   const envTag = env.mult !== 1 ? `（${env.by}${env.mult > 1 ? '+' : ''}${Math.round((env.mult - 1) * 100)}%）` : '';
   const bfBlock = bfNum(state.battlefieldAffixes, 'blockMult');
-  const label = (skill ? `「${skill.name}」` : '普通攻击') + (chargeMult > 1 ? '·蓄力' : '');
+  const label = (skill ? '「'+skill.name+'」' : mf?.issued || '普通攻击') + (chargeMult > 1 ? '·蓄力' : '');
   if (skill) actor.lastSkillIds = [skill.id, ...(actor.lastSkillIds ?? [])].slice(0, 2);   // 记最近两次施放（敌AI「不连放同技」读取）
   const myEff = effCombatStats(actor, actorBlock);
   const atkTier = magic ? myEff.matk : myEff.patk;
@@ -1027,11 +1114,27 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
         (e.chance<=0 || (!opts.probe?.statusOnly && rng()>=e.chance)))continue;
     runEffect(e, spec.target);
   }
+  if(mf && contact.size) {
+    resolveMiefaHits(state,actor,[...contact.values()],logLines,rng,miefaDamage);
+  }
   if (duel && boost && spec.effects.some(e => STRIKE_TAGS.has(e.tag))) delete actor.energyStacks;
   return { state, logLines, actorName, defeated };
 
   // ───────── 标签执行闭包（捕获本场上下文） ─────────
   function pushDefeated(id: string) { if (!defeated.includes(id)) defeated.push(id); }
+  // 全部附伤仍走同一条锁血、免死、复活及讨伐护甲通路，不再衍生燃能。
+  function miefaDamage(source:Combatant,target:Combatant,amount:number,name:string) {
+    if(amount<=0 || target.left || target.curHp<=0 || !Number.isFinite(amount))return 0;
+    const {lost,note}=damageHp(state,target,amount,source.id,true);
+    if(name!=='青钢影')logLines.push(name+' 对 '+state.initialState[target.id].name+' 造成 '+lost+' 点伤害'+note+'。');
+    addStat(source,'dealt',lost);addStat(target,'taken',lost);
+    noteMaxHit(state,source.id,target.id,lost,name);
+    if(target.curHp<=0) {
+      pushDefeated(target.id);
+      fireTriggers('onKill',source.id,target.id);
+    } else logLines.push(...fireBossPhases(state,target.id));
+    return lost;
+  }
 
   // 所有状态（技能、被动、道具）共用一次目标判定，阈值爆发仍经过锁血、免死和复活。
   function inflict(ownerId:string,tid:string,e:CombatEffect,name:string,power?:number,explicit=false){
@@ -1205,7 +1308,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     if (!tc || !tb) return;
     const defTier = magic ? effCombatStats(tc, tb).mdef : effCombatStats(tc, tb).pdef;
     // 斩杀：目标 HP 占比 ≤ 阈值 → 直接打到 0（仍遵守锁血/不死）
-    if (e.tag === 'execute' && tc.curHp / Math.max(1, tb.maxHp) <= EXECUTE_THRESHOLD) {
+    if (e.tag === 'execute' && !(mf && (mf.plan.blade || mf.issued)) && tc.curHp / Math.max(1, tb.maxHp) <= EXECUTE_THRESHOLD) {
       const { lost, note } = damageHp(state,tc,tc.curHp+1,opts.actorId,true);
       logLines.push(`${actorName} 以${label}对濒死的 ${tb.name} 发动斩杀，造成 ${lost} 点伤害${note}。`);
       addStat(actor, 'dealt', lost); addStat(tc, 'taken', lost); noteMaxHit(state, opts.actorId, tid, lost, label);
@@ -1219,10 +1322,13 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     const extra = duel ? Math.min(.5, Math.max(0, hits - segments) * .15) : 0;
     const power = ((e.mult ?? 0) * atkTier + (e.flat ?? 0)) * segments * cap * (1 + extra);
     const open = !!(duel && tc.exposed);
-    const pierce = Math.max(myPassive.pierce ?? 0, e.pierce ?? 0);
+    const melee=!magic && !/投枪|远程|射击|实射|高压晶枪|弓影接力|回星穿阵|放逐/.test(label+(skill?.skillType||''));
+    const art=mf && melee && !contact.has(tid)?miefaAttack(state,actor,tc,skill,logLines):undefined;
+    const sharp=!!mf && melee && form(mf)==='绝影刃' && mf.lastPierce!==state.round;
+    const pierce=Math.max(myPassive.pierce??0,e.pierce??0,sharp?.15:mf?.issued==='龙影闪'?.5:mf?.issued==='双层切入·侧翼'?.75:0);
     const pipe = damagePipeline({
       duelSource: duel ? actorBlock : undefined,
-      base: power, atkTier, defTier,
+      base: power*(art?.ratio??1), atkTier, defTier,
       strengthStacks: effStr(actor) / parts, attackerWeak: hasWeak(actor), targetVulnerable: hasVuln(tc),
       chargeMult, envMult: env.mult * react.mult, resBoostMult: resBoostMult * (open ? 1.35 : 1) * (1 + boost * .5),
       dmgDealtPct: myPassive.dmgDealtPct, dmgTakenPct: tPass.dmgTakenPct, pierce,
@@ -1230,14 +1336,16 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       critChance: myPassive.critChance, critMult: myPassive.critMult, rng: opts.probe ? () => { rng(); return 1; } : rng,
     });
     let dmg = opts.probe?.critical ? pipe.critDmg : pipe.dmg;
-    const stance = duel && !open ? tc.stance : undefined;
+    const stance = duel && !open && !numb(tc) && !(tc.stance==='dodge' && rooted(tc)) ? tc.stance : undefined;
     if (stance && (stance !== 'parry' || !magic)) {
       delete tc.stance;
       if (stance === 'dodge') {
-        const chance = dodgeRate(tb, actorBlock);
+        const insight=mf && has(mf,'技法共鸣·灵感')?mf.s.traits['共鸣']||0:0;
+        const chance = Math.max(0,dodgeRate(tb, actorBlock)-insight);
         if (!opts.probe?.statusOnly && rng() * 100 < chance) {
           logLines.push(tb.name + ' 闪避成功，避开了' + actorName + '的' + label + '。');
           avoided.add(tidIn);
+          if(mf && art)failedStrike(mf,art.defense,art.focus);
           return;
         }
         logLines.push(tb.name + ' 闪避失败。');
@@ -1252,6 +1360,15 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       tc.poise = tc.maxPoise;
       delete tc.exposed;
     }
+    if(mf && !magic && (melee || !!movePower) && !contact.has(tid)) {
+      if(sharp)mf.lastPierce=state.round;
+      if(art && art.defense!=='被避开')failedStrike(mf,art.defense,art.focus);
+      contact.set(tid,{target:tc,body:melee && dmg>tc.curShield,open,channeling:!!tc.charging,guarded:tid!==tidIn});
+      if(mf.issued==='放逐')tc.status.push({id:'mf/放逐',name:'放逐·定身',source:actor.id,tone:'debuff',addedAt:state.round,
+        startTurn:state.round,durationTurns:1,combat:{actionTimed:true}});
+    }
+    if(mf && melee && contact.has(tid) && dmg>tc.curShield)contact.get(tid)!.body=true;
+    if(tc.miefa)dmg=miefaDefense(state,tc,magic,skillText,dmg,logLines);
     const crit = pipe.crit;   // 被动：暴击
     const { absorbed, lost, note } = shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce');
     const shieldTag = absorbed > 0 ? `（护盾抵消 ${absorbed}）` : '';
@@ -1276,6 +1393,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       logLines.push(broke ? tb.name + ' 韧性崩溃，露出破绽！' + (charging ? '「' + charging + '」蓄力被打断。' : '') :
         '  ↳ 破韧 ' + impact + '，' + tb.name + ' 剩余韧性 ' + tc.poise + '。');
     }
+    if(tc.miefa && melee && lost>0)miefaCounter(state,tc,actor,logLines,miefaDamage);
     if (stance === 'counter' && tc.curHp > 0 && actor.curHp > 0) {
       const riposte = damagePipeline({ base: effCombatStats(tc, tb).patk * .85, atkTier: tb.patk, defTier: effCombatStats(actor, actorBlock).pdef, duelSource: tb, targetDefending: actor.defending }).dmg;
       const blocked = Math.min(actor.curShield, riposte);
@@ -1473,7 +1591,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
   const side = mode === 'ally' || mode === 'self' || mode === 'allAlly' ? b.side : enemy;
   const group = mode === 'allAlly' || mode === 'allEnemy' || mode === 'all';
   const ids = group ? limitedTargets(aliveIds(state, side), skill) : [mode === 'self' ? actorId : targetId || (side === b.side ? actorId : aliveIds(state, side)[0])].filter(Boolean);
-  if (!state.rules) return ids.flatMap(id => {
+  if (!state.rules && !Object.values(state.participants).some(p=>p.miefa)) return ids.flatMap(id => {
     const p = previewAction(state, actorId, id, skill);
     return p ? [p] : [];
   });
@@ -1511,7 +1629,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
 }
 
 export function previewAction(state: BattleState, actorId: string, targetIdIn?: string, skillIn?: Skill): ActionPreview | null {
-  if (state.rules === 'duel-v2') return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
+  if (state.rules === 'duel-v2' || Object.values(state.participants).some(p=>p.miefa)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
   const actor = state.participants[actorId]; const actorBlock = state.initialState[actorId];
   if (!actor || !actorBlock || actor.left) return null;
   const power = combatPower(state);

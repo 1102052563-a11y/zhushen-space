@@ -1,5 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { describeCombatAction } from './combatProse';
+import { blockedSkill } from './miefaCombat';
+import { MIEFA_PREFIX, miefaMoves } from './miefaCombatActions';
 import { specialAction } from './combatSpecial';
 import { useItems } from '../store/itemStore';
 import { useNpc } from '../store/npcStore';
@@ -30,13 +32,23 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
   if (!canDriveBattle() || useCombat.getState().battle !== state || !state.active || state.retreat || currentActorId(state) !== actorId) return;
   const { kind, targetIds, skillId, line, itemId } = action;
   let isStatusCast=false;
+  const actor=state.participants[actorId];
+  if(actor?.miefa && kind==='skill' && !actor.charging && !actor.miefa.reseal){
+    const kit=useCharacters.getState().characters[actorId]?.skills;
+    const sk=kit?.find(s=>s.id===skillId || s.name===skillId);
+    if(skillId?.startsWith(MIEFA_PREFIX)) {
+      const move=miefaMoves(state,actor,state.participants[targetIds[0]]).find(v=>MIEFA_PREFIX+v.name===skillId);
+      if(!move || move.locked)return;
+      isStatusCast=!move.power;
+    } else if(sk && blockedSkill(actor.miefa,sk))return;
+  }
   // 在事务外拒绝无效的特殊操作，保留本次行动，不掷触发骰也不支付资源。
   if(state.rules && kind==='skill' && !state.participants[actorId].charging) {
     const skills = useCharacters.getState().characters[actorId]?.skills;
     const skill = skills?.find(s => s.id === skillId) ?? skills?.find(s => s.name === skillId);
     const plan = specialAction(state, actorId, skill, targetIds[0]);
     if (plan?.blocked || (plan && skill && actorId === 'B1' && combatPower(state)?.locked(skill.id))) return;
-    isStatusCast=plan?.kind==='status';
+    isStatusCast ||= plan?.kind==='status';
   }
   const reverse = Array<() => void>();
   const victor = runStateTransaction('战斗行动', () => {
@@ -51,7 +63,8 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
     const logIndex = st.log.length;
     const equipment = actorId === 'B1' ? useItems.getState().items : useNpc.getState().npcs[actorId]?.items;
     const weapon = equipment?.find(item => item.equipped && item.category === '武器')?.name;
-    const skillName = skillId && useCharacters.getState().characters[actorId]?.skills?.find(s => s.id === skillId)?.name;
+    const skillName = skillId?.startsWith(MIEFA_PREFIX) && actor?.miefa ? skillId.slice(MIEFA_PREFIX.length)
+      : skillId && useCharacters.getState().characters[actorId]?.skills?.find(s => s.id === skillId)?.name;
     // 只用本次出手的前后快照，避免把下一轮的持续伤害和形态维持费写成本招的伤害。
     const narration = out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))
       ? out.logLines.join(' ')

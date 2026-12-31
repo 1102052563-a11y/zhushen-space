@@ -1,3 +1,4 @@
+import { miefaStory } from './miefaRuntime';
 import { sameProf, useCharacters, type Recipe, type Skill, type SubProfession } from '../store/characterStore';
 import { subProfMastery, subProfTreeProgress, useSubProfTree } from '../store/subProfTreeStore';
 import { skillTreeProgress, useSkillTree } from '../store/skillTreeStore';
@@ -77,7 +78,7 @@ export function currentGrowthContext(input: string, inventory: InventoryItem[]) 
   if (!input.trim()) return '';
   const owner = useCharacters.getState().characters.B1;
   const jobs = owner?.subProfessions ?? [], skills = owner?.skills ?? [];
-  const lines = [growthDirection(input, inventory, jobs, skills)];
+  const lines = [miefaStory(input), growthDirection(input, inventory, jobs, skills)];
   const action = work.test(input) || lesson.test(input) || task.test(input) ||
     jobs.some(sp => sp.recipes?.some(r => usesTechnique(input, r.name, sp.name)));
   if (action && !/买下|购买|出售|卖掉|售出|交易成品/.test(input)) {

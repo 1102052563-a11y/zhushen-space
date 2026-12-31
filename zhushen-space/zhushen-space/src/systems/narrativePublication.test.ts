@@ -4,6 +4,9 @@ import { cancelBackground } from './backgroundTasks';
 import type { ChatMessage } from './chatMessage';
 import { parseNarrativeReply } from './narrativeOutput';
 import { createNarrativePublication } from './narrativePublication';
+import { useSkillTree } from '../store/skillTreeStore';
+import { MIEFA_TREE_ID } from './miefaTree';
+import { miefaDesk, runMiefaAction } from './miefaRuntime';
 import { replayNarrative } from './replayNarrative';
 import { createNarrativeState } from './narrativeState';
 import * as coordinator from './turnCoordinator';
@@ -88,6 +91,32 @@ function setup(combat = false) {
       ? '<system-warning>主线未完成</system-warning>' : '门外是石桥。'), undefined, { id }, done, [], signal);
   return { state, turns, saves, start, messagesRef, submit, publish, error, stop, itemNotice };
 }
+
+it('灭法试炼只接收正式正文的本次凭据，发表不代交付，玩家读不到内部编号', () => {
+  const before = useSkillTree.getState();
+  try {
+    useSkillTree.setState({ progress: {} });
+    useMisc.setState({ turnCount: 0 });
+    usePlayer.getState().setProfile({ profession: '未转职' });
+    before.setActiveTree('B1', MIEFA_TREE_ID);
+    runMiefaAction('intro', 0);
+    const { s } = miefaDesk();
+    const session = setup();
+    session.state.lastUserInputRef.current = '我继续进行灭法试炼，寻找灭法传承';
+    const text = '遗迹中的传承意识确认你通过考验。\n【试炼通过·' + s.trial!.token + '】';
+    session.publish.publishNarrative(parseNarrativeReply(text), undefined, { id: 2 });
+    const saved = session.messagesRef.current.at(-1)!;
+    expect(saved.content).toContain('请回传承页交付');
+    expect(saved.content).not.toContain(s.trial!.token);
+    expect(miefaDesk().ready).toBe(true);
+    expect(miefaDesk().s.eligible).toBe(false);
+    runMiefaAction('intro', miefaDesk().s.revision);
+    expect(miefaDesk().s.done).toEqual(['intro']);
+    expect(miefaDesk().s.nodes).toEqual([]);
+  } finally {
+    useSkillTree.setState(before, true);
+  }
+});
 
 it.each(['剧情', '战报', '清算', '停止'])('正式发表才推进力量体系，%s', kind => {
   useMisc.setState({ turnCount: 1 });

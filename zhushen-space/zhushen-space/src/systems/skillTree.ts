@@ -7,6 +7,8 @@ import { TIERS, normalizeTier, realmFromLevel } from './derivedStats';
 import { ATTR_KEYS, ATTR_LABEL, type AttrDelta } from './attrBonus';
 import type { TreeDef, TreeNode } from '../store/skillTreeStore';
 import { allTreePool } from './treePool';
+import { miefaGate, type MiefaState } from './miefa';
+import { MIEFA_TREE_ID, MIEFA_LEGACY_ID, miefaRequired, miefaSkillBlock, recordedLevel, type MiefaReview } from './miefaTree';
 
 /* ── 调参旋钮（改即生效）────────────────────────────────────────────────────── */
 export const SKILLTREE_TUNING = {
@@ -51,7 +53,12 @@ export function expressBranchIds(tree: TreeDef | undefined, owned: Set<string> |
   return out;
 }
 /* 节点实际花费：传承提前解锁的路线全程 1 点；否则 node.cost。 */
-export function nodeCostFor(node: TreeNode, ctx?: TreeCtx): number {
+export function nodeCostFor(node: TreeNode, ctx?: TreeCtx, progress?: ProgressLike): number {
+  if (node.cost === 0) return 0;
+  if (progress?.activeTreeId === MIEFA_TREE_ID) {
+    if (node.sink) return 4;
+    if (!nodeRank(progress, node.id) && progress.miefaCarry?.[node.id]?.status === '可沿用') return 0;
+  }
   if (node.branch && ctx?.expressBranches?.has(node.branch)) return 1;
   return node.cost ?? 0;
 }
@@ -128,6 +135,10 @@ export function clampRanksToMaxRank(
 
 export interface SocketCore { itemName?: string; name?: string; effect?: string; ptAttr?: AttrDelta; radius?: number; chainNodeIds?: string[]; active?: boolean }
 export interface ProgressLike {
+  activeTreeId?: string;
+  miefa?: MiefaState;
+  miefaCarry?: Record<string,MiefaReview>;
+  miefaWeaponUnavailable?: boolean;
   ranks?: Record<string, number>; aiBonusPP?: number; spent?: number; treeSpent?: number;
   pendingLegacy?: { ranks: Record<string, number> };
   sockets?: Record<string, SocketCore>; minorPaid?: Record<string, number[]>;
@@ -163,6 +174,12 @@ export function gatePass(node: TreeNode, ctx: TreeCtx): boolean {
 
 /* 星核位由镶嵌激活，没有可分配的 rank。无尽节点只检查有限加点节点。 */
 export function allNonSinkMaxed(tree: TreeDef, progress: ProgressLike | undefined): boolean {
+  if (tree.id === MIEFA_TREE_ID) {
+    const state = progress?.miefa;
+    if (!state?.route || !state.eligible || !nodeRank(progress,'A0')) return false;
+    const page = { ranks: progress?.ranks ?? {}, sockets: progress?.sockets };
+    return tree.nodes.every(n => !miefaRequired(n,state,page) || nodeRank(progress,n.id) >= nodeMaxRank(n,tree));
+  }
   return tree.nodes.every(n => n.sink || n.socket || nodeRank(progress, n.id) >= nodeMaxRank(n, tree));
 }
 
@@ -178,6 +195,21 @@ export function canRankUp(
   if (progress?.pendingLegacy?.ranks[nodeId]) return { ok: false, reason: '请在管理中确认旧档节点归属' };
   const cur = nodeRank(progress, nodeId);
   if (cur >= nodeMaxRank(node, tree)) return { ok: false, reason: node.sink ? '已达上限' : '已点满' };
+  // 资格先于传承折扣、无阶位和自定义上限，预览与实际结算共用。
+  if (tree.id === MIEFA_TREE_ID) {
+    const reason = miefaGate(nodeId,progress?.miefa);
+    if (reason) return { ok:false, reason };
+    if (nodeId === 'A4' && progress?.miefaWeaponUnavailable) return { ok:false,reason:'指定兵器不可用，请回传承页重新指定' };
+    if (nodeId !== 'A0' && !nodeRank(progress,'A0')) return { ok:false, reason:'请先点亮传承初醒' };
+    if (node.branch !== 'trunk' && node.branch !== progress?.miefa?.route) return { ok:false, reason:'当前主道未选择这一路' };
+    if (!cur && progress?.miefaCarry?.[nodeId]?.status === '待核对') return { ok:false, reason:'请先核对旧档授予记录，暂不扣点' };
+  }
+  if (tree.id === MIEFA_LEGACY_ID && (progress?.miefa?.nodes.includes('A0') ||
+    !Object.values(progress?.ranks ?? {}).some(r => r > 0))) return { ok:false, reason:'旧版五脉仅供原有旧档使用，请前往四道传承' };
+  if (tree.id === MIEFA_TREE_ID && progress?.activeTreeId === MIEFA_TREE_ID && progress.miefa && node.grants?.skill) {
+    const reason = miefaSkillBlock(progress.miefa,node.grants.skill,recordedLevel(node.grants.skill.level));
+    if (reason) return { ok:false,reason };
+  }
   const missing = (node.prereqs ?? []).filter((p) => !isUnlocked(progress, p));
   if (missing.length) {
     const names = missing.map((id) => tree.nodes.find((n) => n.id === id)?.name ?? id);
@@ -199,9 +231,10 @@ export function canRankUp(
   if (!express && !gatePass(node, ctx)) return { ok: false, reason: `阶位不足：需 ${node.tierGate}（现 ${effectiveTierName(ctx.tier, ctx.level)}）` };
   const spent = progress?.treeSpent ?? progress?.spent ?? 0;
   if (!express && node.spentGate && spent < node.spentGate) return { ok: false, reason: `本树需累计投入 ${node.spentGate} 潜能点（现 ${spent}）` };
-  if (node.sink && !allNonSinkMaxed(tree, progress)) return { ok: false, reason: '需先点满其余全部节点' };
+  if (node.sink && !allNonSinkMaxed(tree, progress)) return { ok: false, reason: tree.id === MIEFA_TREE_ID
+    ? '需先点满共通必修、当前主道和生效的星核延伸' : '需先点满其余全部节点' };
   const avail = availablePP(progress, ctx);
-  const cost = nodeCostFor(node, ctx);
+  const cost = nodeCostFor(node, ctx,progress);
   if (avail < cost) return { ok: false, reason: `潜能点不足（需 ${cost}，有 ${avail}）` };
   return { ok: true };
 }
@@ -212,9 +245,11 @@ export function treeAttrDelta(tree: TreeDef | undefined, progress: ProgressLike 
   const out: AttrDelta = {};
   if (!tree) return out;
   for (const n of tree.nodes) {
+    if (tree.id === MIEFA_TREE_ID && n.branch !== 'trunk' && n.branch !== progress?.miefa?.route) continue;
     const r = nodeRank(progress, n.id);
     if (r <= 0 || !n.ptAttr) continue;
-    const mul = n.realAttr ? SKILLTREE_TUNING.realAttrMul : 1;
+    // 新灭法无尽从七阶起生效。四阶后六维已经直接使用真实属性口径，一次只加一点。
+    const mul = n.realAttr && tree.id !== MIEFA_TREE_ID ? SKILLTREE_TUNING.realAttrMul : 1;
     for (const k of ATTR_KEYS) {
       const v = (n.ptAttr as any)[k];
       if (v) out[k] = (out[k] ?? 0) + v * r * mul;
@@ -226,9 +261,12 @@ export function treeAttrDelta(tree: TreeDef | undefined, progress: ProgressLike 
     if (core?.active === false) continue;   // 已拆卸的星核不计加成（脉络链与已点点数保留）
     const sNode = tree.nodes.find((n) => n.id === sid);
     if (!sNode || !core?.ptAttr) continue;
+    if (tree.id === MIEFA_TREE_ID && (sNode.branch !== 'trunk' && sNode.branch !== progress?.miefa?.route ||
+      !sNode.prereqs.every(id => nodeRank(progress,id) > 0))) continue;
     const radius = core.radius ?? SKILLTREE_TUNING.socketRadius;
     let cnt = 0;
     for (const n of tree.nodes) {
+      if (tree.id === MIEFA_TREE_ID && n.branch !== 'trunk' && n.branch !== progress?.miefa?.route) continue;
       if (n.id === sid || isBigNode(n) || n.sink || n.socket || (n.layer ?? 0) <= 0) continue;   // 只算微星
       if (nodeRank(progress, n.id) < 1) continue;
       const dx = (n.x ?? 0) - (sNode.x ?? 0), dy = (n.y ?? 0) - (sNode.y ?? 0);

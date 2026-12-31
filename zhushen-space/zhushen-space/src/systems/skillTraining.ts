@@ -4,6 +4,8 @@ import { useNpc } from '../store/npcStore';
 import { subProfMastery, SUBPROF_MASTERY_PER_SKILLPOINT, useSubProfTree } from '../store/subProfTreeStore';
 import { runStateTransaction } from './stateTransaction';
 import { reviewProduct } from './manufacturingReview';
+import { acquiredMiefa } from '../store/skillTreeStore';
+import { lingyingEffect, LINGYING_DESC, miefaSkillBlock, recordedLevel } from './miefaTree';
 import { recordPanelFact } from './panelHistory';
 import { levelUpCoinCost, masteryCoinCost, parseLevelNum, rarityIndex, rarityUpCoinCost } from './skillUpgrade';
 
@@ -52,6 +54,14 @@ function commitSkillUpgrade(input: Input, result: Record<string, unknown>) {
     if (!owner || targets?.length !== 1 || targets[0] !== entry ||
         (ownerId !== 'B1' && (!npc || npc.isDead || mode === 'golden'))) throw Error('对象已变更，请重新选择');
     if (!Number.isSafeInteger(points) || points < 1) throw Error('升级点数无效');
+    const inherited = acquiredMiefa(ownerId);
+    if (inherited && !isTalent) {
+      const requested = parseLevelNum(entry.level) + (mode === 'normal' ? points : 0);
+      const output = { ...entry, ...result, name:entry.name, id } as Skill;
+      const reason = miefaSkillBlock(inherited,entry as Skill,requested) ||
+        miefaSkillBlock(inherited,output,recordedLevel(output.level));
+      if (reason) throw Error(reason);
+    }
     const price = mode === 'normal' ? levelUpCoinCost(entry.rarity, parseLevelNum(entry.level), points)
       : rarityUpCoinCost(rarityIndex(entry.rarity, isTalent), points);
     const reason = source + '·' + entry.name;
@@ -66,6 +76,10 @@ function commitSkillUpgrade(input: Input, result: Record<string, unknown>) {
     } else payWallet(mode === 'normal' ? '技能点' : '黄金技能点', points, reason);
 
     const { id: _id, name: _name, addedAt: _added, ...patch } = result;
+    if (inherited?.nodes.includes('A3') && isTalent && entry.name === '灵影体质') {
+      // 进修调整等级和品级。生命转化率只在完成对应试炼后替换。
+      Object.assign(patch,{effect:lingyingEffect(inherited),desc:LINGYING_DESC,attrBonus:''});
+    }
     if (isTalent) chars.updateTrait(ownerId, entry.name, patch);
     else chars.updateSkill(ownerId, id, patch);
     const next = matches()?.[0];

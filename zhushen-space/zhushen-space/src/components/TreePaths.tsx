@@ -1,5 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { nodeMaxRank } from '../systems/skillTree';
+import { nodeCostFor, nodeMaxRank } from '../systems/skillTree';
+import { MIEFA_TREE_ID } from '../systems/miefaTree';
+import { useSkillTree } from '../store/skillTreeStore';
 import { treeRoutes, placeRoutes, precedingNodes, ROUTE_STEP } from '../systems/treeRoutes';
 import type { TreeCanvasProps } from './TreeCanvas';
 
@@ -19,6 +21,9 @@ const marks = {
   core: 'M12 1l3 8 7 3-7 3-3 8-3-8-7-3 7-3ZM5 7V4h3m8 0h3v3M5 17v3h3m8 0h3v-3',
 };
 function branchMark(label: string, i: number): keyof typeof marks {
+  if (label === '破空影') return 'star';
+  if (label === '噬魔影') return 'flame';
+  if (label === '极之影') return 'sword';
   if (/盾|御甲|铁卫|防|护/.test(label)) return 'shield';
   if (/剑|刀|斩|刃|枪/.test(label)) return 'sword';
   if (/影|月|暗|夜|禁忌/.test(label)) return 'moon';
@@ -34,6 +39,7 @@ const tint = (color?: string) => ({ '--path-tint': color || 'rgb(var(--c-god))' 
 
 export default function TreePaths({ tree, ranks, selectedId, availableIds, expressBranches, onNodeClick, highlightConstId, craft }: TreeCanvasProps & { craft: boolean }) {
   const graph = useMemo(() => treeRoutes(tree), [tree]);
+  const account = useSkillTree(s => tree.id === MIEFA_TREE_ID ? s.progress.B1 : undefined);
   const [filter, setFilter] = useState<string>();
   const [focus, setFocus] = useState<string>();
   const [compact, setCompact] = useState(false);
@@ -41,7 +47,7 @@ export default function TreePaths({ tree, ranks, selectedId, availableIds, expre
   const tabs = useRef<HTMLDivElement>(null);
   const refs = useRef(new Map<string, HTMLButtonElement>());
   const active = selectedId && !graph.common.has(selectedId) ? graph.byId.get(selectedId)?.branch : undefined;
-  const first = graph.routes[0]?.id ?? '';
+  const first = account?.miefa?.route ?? graph.routes[0]?.id ?? '';
   const branch = filter ?? (compact ? active ?? first : '');
   const layout = useMemo(() => placeRoutes(graph, branch), [graph, branch]);
   const trail = precedingNodes(graph, focus ?? selectedId);
@@ -118,7 +124,9 @@ export default function TreePaths({ tree, ranks, selectedId, availableIds, expre
           const major = node.kind === 'major' || node.kind === 'capstone';
           const mark = root ? 'core' : node.socket ? 'gem' : node.sink ? 'infinite' : node.kind === 'capstone' ? 'crown'
             : node.grants?.recipe ? 'book' : major ? 'star' : route?.icon ?? (craft ? 'anvil' : 'sword');
-          const cost = expressBranches?.has(node.branch) ? 1 : node.cost;
+          const cost = nodeCostFor(node, { level:1, expressBranches }, {
+            activeTreeId: tree.id, ranks, miefaCarry:account?.miefaCarry,
+          });
           const state = node.socket ? current ? '已镶嵌' : '星核位' : cap ? '已点满' : ready
             ? current ? '可升级' : cost ? '可点亮' : '免费点亮' : current ? '已点亮' : '未点亮';
           const name = String(node.name || node.id);

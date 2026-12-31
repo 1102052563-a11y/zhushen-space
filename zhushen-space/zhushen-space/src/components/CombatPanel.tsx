@@ -1,4 +1,6 @@
 import { PanelMark } from './PanelChrome';
+import { MiefaCombatPanel } from './MiefaCombatPanel';
+import { blockedSkill, miefaReports, upkeep, maxStage } from '../systems/miefaCombat';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useArena } from '../store/arenaStore';
 import { useCombat, type CombatActionKind, type Combatant, type CombatStatBlock, type BattleState } from '../store/combatStore';
@@ -69,6 +71,11 @@ function EndStats({ battle }: { battle: BattleState }) {
           {(x.s!.healed ?? 0) > 0 && <span className="text-emerald-300/90">💚{x.s!.healed}</span>}
         </div>
       ))}
+      {miefaReports(battle,battle.victor).map(r=><div key={r.charId} className="text-xs text-cyan-200">
+        {[battle.initialState[r.charId].name+' · 灭法', '燃能 '+r.burned, '真伤 '+r.damage, '斩杀 '+r.executions,
+          r.soul && r.soul+'核',r.spirit!=='无' && '魔灵'+r.spirit,r.sleepDays && '休眠 '+r.sleepDays+' 日',
+          r.digestDays && '消化 '+r.digestDays+' 日',r.corruption && '刀魔化 '+r.corruption+'%'].filter(Boolean).join(' · ')}
+      </div>)}
       {mh && (
         <div className="text-[11px] text-amber-300/90">
           💥 最痛一击：{battle.initialState[mh.actorId]?.name ?? mh.actorId} {mh.label} → {battle.initialState[mh.targetId]?.name ?? mh.targetId}<b className="ml-1">{mh.dmg}</b>
@@ -259,6 +266,8 @@ function Card({ id, isCurrent, isTarget, onPick, preview, offer, predictions }: 
           <span className="text-[9px] text-slate-300 tabular-nums w-14 text-right">{c.poise ?? 0}/{c.maxPoise}</span>
         </div>}
         {c.curShield > 0 && <div className="cb-shield">护盾 {c.curShield}</div>}
+        {!!c.miefa?.barrier && <div className="cb-shield">晶盾 {c.miefa.barrier}</div>}
+        {c.miefa?.channel && <div className="cb-shield">震爆蓄力</div>}
         {c.guardedBy && battle.participants[c.guardedBy]?.curHp > 0 && <div className="cb-shield">{battle.initialState[c.guardedBy]?.name} 正在保护</div>}
         {(c as any).coreArmorMax > 0 && ((c as any).breaking
           ? <div className="text-[9px] text-rose-300 font-medium">💥 破防中——全力输出！</div>
@@ -430,8 +439,9 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const itemEffect = selItem && inferItemEffect(selItem);
 
   const activeSkills = useMemo(() => actorSkills.filter(s =>
+    !blockedSkill(curActor?.miefa,s) &&
     (duel ? !isPassiveAbility(s) : !/被动/.test(s.skillType ?? '')) && hasCombatAction(s,duel)
-  ), [actorSkills, duel]);
+  ), [actorSkills, duel,curActor?.miefa]);
   const selSkill = activeSkills.find((s) => s.id === skillId);
   const skillCd = (id: string) => curActor?.cooldowns?.[id] ?? 0;
   // EP 消耗单一来源（与引擎/敌AI同一函数：authored 与品级×maxEp 百分比取大）；蓄力技当回合只需一半
@@ -451,7 +461,9 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
     const spec = offers.get(s.id);
     return spec ? specialCost(spec) : epNeedNow(s) + (isChargeSkill(s) ? ' EP/回' : ' EP');
   };
-  const epShort = (s: Skill) => (curActor?.curEp ?? 0) < epNeedNow(s);
+  const reserved = curActor?.miefa && !maxStage(curActor.miefa) && curActor.curEp >= curActor.miefa.maxEp*.01 &&
+    curActor.curEp >= upkeep(curActor.miefa) ? upkeep(curActor.miefa) : 0;
+  const epShort = (s: Skill) => (curActor?.curEp ?? 0) - reserved < epNeedNow(s);
   // 技能自定义能量条消耗（仅 B1·能量条存在才生效；引用已删能量条→视为无消耗，不拦不扣）
   const resources = useResource((s) => s.resources);
   const powerEnabled = useResource(s => s.power?.enabled);
@@ -475,7 +487,7 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
     if (silenced) return '沉默中';
     if (skillCd(s.id)) return '冷却 ' + skillCd(s.id) + ' 回合';
     if (spec?.blocked) return spec.blocked;
-    if (epShort(s)) return '缺 ' + (epNeedNow(s) - (curActor?.curEp || 0)) + ' EP';
+    if (epShort(s)) return (reserved?'维持后':'')+'缺 ' + (epNeedNow(s) + reserved - (curActor?.curEp || 0)) + ' EP';
     const rc = rcOf(s);
     if (rc && rc.avail < rc.amount) return rc.name + '缺 ' + (rc.amount - rc.avail);
     const gate = gateOf(s);
@@ -730,6 +742,9 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
               )}
               {!!power?.forms.length && !apiBusy && !autoOn &&
                 <BattleForms battle={battle} power={power} onChanged={() => { setSkillId(''); setTargets([]); }} />}
+              {curActor?.miefa && !apiBusy && !autoOn && !failure && <MiefaCombatPanel
+                key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
+                cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
               <div className="cb-actions" data-duel={duel}>
                 {availableActions.map(a => {
                   const Ic = combatIconFor(a);

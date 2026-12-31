@@ -1,3 +1,4 @@
+import { acceptMiefaStory } from './miefaRuntime';
 import { useCombat } from '../store/combatStore';
 import { stripLocalImages } from '../plugins/metheusRegex';
 import { combatAftercare } from './narrativeVitals';
@@ -274,8 +275,16 @@ export function createNarrativePublication(ctx: Publication) {
       if (rejected) mvu = plan(parsed.mvu!);
     }
     let settlementReceipt: SettlementReceipt | undefined;
-    const publish = () => runStateTransaction('正文结算', () =>
-      finalizeNarrative(parsed, narrativeFilter(preset), text => commitNarrative(text, target.id, replay, mvu, value => { settlementReceipt = value; })));
+    const publish = () => runStateTransaction('正文结算', () => {
+      const result = finalizeNarrative(parsed, narrativeFilter(preset), text => commitNarrative(text, target.id, replay, mvu, value => { settlementReceipt = value; }));
+      if (acceptMiefaStory(result.content, book.turn, lastUserInputRef.current)) {
+        const marker = /【试炼通过·[A-Z0-9]+】/g;
+        result.content = result.content.replace(marker,'【灭法试炼通过，请回传承页交付】');
+        result.evolution = result.evolution.replace(marker,'【灭法试炼通过】');
+        result.raw = result.raw?.replace(marker,'【灭法试炼通过】');
+      }
+      return result;
+    });
     let result: ReturnType<typeof finalizeNarrative>;
     try {
       for (;;) {

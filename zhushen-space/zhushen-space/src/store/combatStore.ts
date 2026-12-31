@@ -58,6 +58,14 @@ export interface BossPhaseDef {
 
 /* 参战者静态统计块：建战时算一次并锚定（存档/读档据此复原，避免六维漂移影响进行中的战斗） */
 export interface CombatStatBlock {
+  /** 开战输入只在组装时使用。战中状态另存参战者，旧战斗与来宾无需职业档案。 */
+  miefaInput?: import('../systems/miefa').MiefaCombatInput;
+  energyKind?: 'normal' | 'foreign' | 'none' | 'unknown';
+  soulStrength?: number;
+  lifeCores?: { current: number; max: number };
+  noExecution?: string;
+  miefaLootSkill?: string;
+  artificial?: boolean;
   duel?: boolean;
   specials?: SpecialSource[];
   pendingRules?: string[];
@@ -80,6 +88,7 @@ export interface CombatStatBlock {
 
 /* 参战者动态运行态 */
 export interface Combatant {
+  miefa?: import('../systems/miefaCombat').MiefaFight;
   ruleUses?: Record<string,number>;
   ruleMarks?: SpecialMark[];
   poise?: number;

@@ -154,6 +154,22 @@
 }
 .cb-actor { margin-right: auto; color: var(--metal); font-size: 13px; max-width: 43%; }
 .cb-commands { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
+.cb-miefa {
+  padding: 6px 9px; border: 1px solid var(--line); border-left: 3px solid var(--pc-cool);
+  border-radius: 6px; color: var(--pc-muted); background: var(--inset); font-size: 12px; line-height: 1.6;
+}
+.cb-miefa b, .cb-miefa summary { color: var(--pc-cool); }
+.cb-miefa strong, .cb-miefa .mf-alert { color: var(--pc-alert); }
+.cb-miefa summary { cursor: pointer; padding-top: 3px; }
+.cb-miefa .mf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.cb-miefa details .mf-row { margin-block: 6px; }
+.cb-miefa details[open] { max-height: 25dvh; overflow-y: auto; }
+.cb-miefa label { display: inline-flex; align-items: center; gap: 4px; }
+.cb-miefa button, .cb-miefa select {
+  border: 1px solid var(--line); border-radius: 4px; min-height: 30px; width: auto; max-width: 100%;
+  padding: 3px 7px; background: var(--inset); color: inherit; font-size: 12px;
+}
+.cb-miefa .mf-cast { color: var(--metal); border-color: var(--metal); padding-inline: 16px; }
 .cb-actions { display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); gap: 5px; }
 .cb-actions[data-duel="true"] { grid-template-columns: repeat(9,minmax(0,1fr)); }
 .cb-actions button, .cb-quick button {

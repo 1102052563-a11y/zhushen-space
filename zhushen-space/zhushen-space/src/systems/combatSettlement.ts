@@ -1,4 +1,6 @@
 import { captureBackground } from './backgroundTasks';
+import { miefaReports } from './miefaCombat';
+import { finishMiefaBattle } from './miefaRuntime';
 import { buildBattleReport } from './arenaReport';
 import { combatFinalVitals, applyCombatVitals, buildCombatResultFallback, runBattleSummaryPhase } from './combatHelpers';
 import { recordCombatTelemetry } from './combatTelemetry';
@@ -84,10 +86,16 @@ function writeReport(state: BattleState, victor: Side | null, ctx: CombatSettlem
   const arena = state.context?.arena;
   const saved = ctx.combatSettledRef.current;
   const exit = arena ? `${state.context.location}排名挑战已结束，双方存活。主角离场 HP ${saved?.hp.B1}，EP ${saved?.ep.B1}。` : '';
+  const career=miefaReports(state,victor).map(r=>[
+    '【灭法实录】'+state.initialState[r.charId].name,'青钢影·'+r.mode,'燃能 '+r.burned,'实伤 '+r.damage,'斩杀 '+r.executions,
+    r.soul&&'主核 '+r.soul,'魔灵 '+r.spirit,r.sleepDays&&'休眠 '+r.sleepDays+' 日',r.digestDays&&'消化 '+r.digestDays+' 日',
+    r.corruption&&'刀魔化 '+r.corruption+'%',...r.events.filter(line=>/未斩杀|复活|抵消|未穿过/.test(line)).slice(-2),
+    '职业效果已结算，请勿重复扣费、发放能力或掉落',
+  ].filter(Boolean).join(' · ')).join('\n');
   const settledNote = `（系统：${exit}本场战斗的 HP/EP 已结算并写入面板，不要重复扣除战斗伤害或消耗。如果玩家另行要求战后治疗，才单独结算实际治疗及费用。若恢复数值，请在“状态与收益”写明主角战后恢复的 HP、EP 点数和前后值，并按本轮变量规则同步。仅包扎时说明未回血。）`;
   function update() {
     if (!live() || turn !== ctx.currentTurn() || useComposer.getState() !== owned) return;
-    owned.setValue([original.trim() ? original : '', text + '\n' + settledNote, note].filter(Boolean).join('\n\n'));
+    owned.setValue([original.trim() ? original : '', text + '\n' + settledNote, career, note].filter(Boolean).join('\n\n'));
     owned = useComposer.getState();
   }
   update();
@@ -128,6 +136,7 @@ export function finishCombat(victor: Side | null, ctx: CombatSettlement) {
   const vitals = combatFinalVitals(C.battle);
   runStateTransaction('战斗结算', () => {
     applyCombatVitals(vitals);
+    for (const report of miefaReports(C.battle,victor)) finishMiefaBattle(report);
     // NPC 档案平时合并写入。让这批 HP/EP 在战斗结束标记之前落盘，失败时一并补偿。
     if (Object.keys(vitals.hp).some(id => id !== 'B1')) {
       let delivered = false;

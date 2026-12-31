@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { newMiefa } from './miefa';
 import { useCharacters } from '../store/characterStore';
 import { useItems } from '../store/itemStore';
 import { usePlayer } from '../store/playerStore';
@@ -18,7 +19,7 @@ const backups = [useCharacters, useItems, usePlayer, useSkillTree, useSubProfTre
 });
 const s = useSkillTree.getState(), u = useSubProfTree.getState();
 const hero = () => useCharacters.getState().characters.B1;
-const [sword, magic] = [s.trees.tree_jianshi_v1, s.trees.tree_miefa_v1];
+const [sword, magic, legacyMagic] = [s.trees.tree_jianshi_v1, s.trees.tree_miefa_v2, s.trees.tree_miefa_v1];
 const [alch, forge] = [u.trees.subtree_alchemy_v1, u.trees.subtree_forge_v1];
 const wallet = () => availablePP(undefined, { level: 2, tier: '一阶', charId: 'B1' });
 const spend = (nodes: string[]) => nodes.forEach(id => expect(u.rankUpNode('B1', id)).toBe(true));
@@ -72,7 +73,7 @@ it('不同主修树的点数、微星实付、星核和门槛分离，档案职�
   expect(skillTreeProgress()).toMatchObject({ ranks: {}, treeSpent: 0, spent: 2, target: { name: '剑气斩' } });
   expect(skillTreeProgress()?.sockets?.n3).toBeUndefined();
   const t = { ...magic, nodes: [{ ...magic.nodes[0], spentGate: 2 }] };
-  expect(canRankUp(t,'core',skillTreeProgress(),{level: 2, charId: 'B1'}).ok).toBe(false);
+  expect(canRankUp(t,'A0',{ ...skillTreeProgress(), miefa:{ ...newMiefa(), eligible:true } },{level: 2, charId: 'B1'}).reason).toContain('本树需累计投入');
   expect(s.respec('B1')).toBe(0);
   expect(s.setMaxRankOverride(sword.id, 1)).toEqual({ refund: 1, clamped: 1 });
   expect(skillTreeProgress()?.activeTreeId).toBe(magic.id);
@@ -117,14 +118,14 @@ it('旧档配方和职业识别归属，重复迁移保留总额与原始编号'
 });
 
 it('旧档不凭最后预览树认领重复节点，确认归属只生效一次且不多扣点', () => {
-  const p = migrateSkillTreeProgress({ activeTreeId: magic.id, unlockedNodeIds: ['core','n1'], spent: 1, aiBonusPP: 3 } as unknown as CharTreeProgress, s.trees);
+  const p = migrateSkillTreeProgress({ activeTreeId: legacyMagic.id, unlockedNodeIds: ['core','n1'], spent: 1, aiBonusPP: 3 } as unknown as CharTreeProgress, s.trees);
   useSkillTree.setState({ progress: { B1: p } });
   expect(p.pendingLegacy?.ranks).toEqual({ core: 1, n1: 1 });
   expect(p.unassignedSpent).toBe(1);
   expect(wallet()).toBe(4);
   expect(s.rankUpNode('B1','core')).toBe(false);
   expect(s.resolveLegacy('B1', sword.id)).toBe(true);
-  expect(s.resolveLegacy('B1', magic.id)).toBe(false);
+  expect(s.resolveLegacy('B1', legacyMagic.id)).toBe(false);
   expect(wallet()).toBe(4);
   expect(skillTreeProgress()?.ranks).toEqual({});
   expect(skillTreeProgress('B1',sword.id)?.ranks).toEqual({ core: 1, n1: 1 });

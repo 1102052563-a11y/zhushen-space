@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { miefaForActor } from '../systems/miefa';
+import { isMiefaSpell } from '../systems/miefaTree';
 import { persist } from 'zustand/middleware';
 import { lzStorage } from '../systems/compressedStorage';   // lz 压缩
 import { refreshSkill, refreshTalent, type MvuNumbers } from '../systems/mvu/abilityNumbers';
@@ -360,6 +362,7 @@ export const useCharacters = create<CharacterState>()(
       addSkill: (charId, skill) =>
         set((s) => {
           skill = sanitizeStrings(skill);
+          if (charId === 'B1' && miefaForActor(charId) && isMiefaSpell(skill)) return s;
           if (isQuestName(skill.name)) { console.warn('[Char] 拒绝把任务当技能添加（应进任务列表）:', skill.name); return s; }
           if (/^\s*配方\s*[:：]/.test(skill.name ?? '')) { console.warn('[Char] 拒绝把配方当技能添加（应 addRecipe 挂到副职业下）:', skill.name); return s; }
           const char = ensureChar(s.characters, charId);

@@ -6,7 +6,9 @@ import { nameEq, useCharacters } from './characterStore';
 import type { GrowthTarget } from '../systems/growthLinks';
 import { indexProgress, migratePages, resolvePage, selectPage, type TreeAccount } from '../systems/treeProgress';
 import { usePlayer } from './playerStore';
-import { useItems } from './itemStore';
+import { equipmentGradeNumber, useItems } from './itemStore';
+import { isLoanItem } from '../systems/mpExchangeGuard';
+import { isBrokenDurability } from '../systems/mvu/itemLifecycle';
 import type { AttrDelta } from '../systems/attrBonus';
 import {
   canRankUp, nodeRank, validateTree, autoLayout, defaultCost, refreshTrainingNames,
@@ -17,6 +19,14 @@ import {
 import { registerTreePool } from '../systems/treePool';
 import { runStateTransaction } from '../systems/stateTransaction';
 import { recordPanelFact } from '../systems/panelHistory';
+import { connectMiefaPath, miefaAfterRank, miefaGate, type MiefaState } from '../systems/miefa';
+import { heritageStatBonus } from '../systems/miefaHeritage';
+import { grantKey, miefaStamp, switchMiefaLoadout, type MiefaArchive } from '../systems/miefaLoadout';
+import { attrCapForTier } from '../systems/derivedStats';
+import {
+  buildMiefaTree, MIEFA_TREE_ID, MIEFA_LEGACY_ID, MIEFA_LEGACY_TITLE,
+  miefaHasLegacy, miefaLegacyReview, type MiefaReview, lingyingEffect, LINGYING_DESC, miefaSkillBlock, recordedLevel,
+} from '../systems/miefaTree';
 
 /* 主角(或某角色)当前技能树的六维总加成（普通等值；普通节点普通点、sink 真实点 ×80）。
    供 combat/dice/bio/属性面板把它折进有效属性 base，使所有判定生效。 */
@@ -24,9 +34,21 @@ export function playerTreeAttrBonus(charId = 'B1'): AttrDelta {
   const s = useSkillTree.getState();
   const p = s.progress[charId];
   const tree = p?.activeTreeId ? s.trees[p.activeTreeId] : undefined;
+  const inherited = acquiredMiefa(charId);
+  if (tree?.id === MIEFA_TREE_ID && !inherited) return {};
   // 存在未确认的重复旧编号时，仅原生效树保留其原有属性，不能跨树激活。
   const legacy = tree && p.legacyTreeId === tree.id ? p.pendingLegacy : undefined;
-  return treeAttrDelta(tree, legacy ? { ...p, ranks: { ...legacy.ranks, ...p.ranks }, sockets: { ...legacy.sockets, ...p.sockets } } : p);
+  const bonuses = treeAttrDelta(tree, legacy ? { ...p, ranks: { ...legacy.ranks, ...p.ranks }, sockets: { ...legacy.sockets, ...p.sockets } } : p);
+  // 碑刻只读取基础四维和永久直加，不把装备、微星和本次派生计回基线。
+  if (inherited?.slots.includes('完美体质')) {
+    const profile = usePlayer.getState().profile;
+    const native: Record<string,number> = {};
+    const keys = ['str','agi','con','int'] as const;
+    for (const k of keys) native[k] = profile.attrs[k] + (profile.realAttrs?.[k] ?? 0);
+    const delta = heritageStatBonus(inherited,native,attrCapForTier(profile.tier,profile.level));
+    for (const k of keys) if (delta[k]) bonuses[k] = (bonuses[k] ?? 0) + delta[k];
+  }
+  return bonuses;
 }
 
 /* 主角技能树「成长方向」摘要（喂正文让剧情呼应；需 level/tier 判阶位 gate）。无树/无进度 → ''。 */
@@ -34,7 +56,7 @@ export function playerGrowthSummary(charId = 'B1', level = 1, tier?: string): st
   const s = useSkillTree.getState();
   const prog = s.progress[charId];
   const tree = prog?.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
-  if (!tree) return '';
+  if (!tree || (tree.id === MIEFA_TREE_ID && !acquiredMiefa(charId))) return '';
   const ch = useCharacters.getState().characters['B1'];
   const expressBranches = expressBranchIds(tree, ownedNameSet(ch?.skills, ch?.traits));
   return growthSummary(tree, prog, { level, tier, expressBranches, charId });
@@ -103,9 +125,13 @@ export interface TreeDef {
   userEdited?: boolean;    // 玩家改过这棵树（改名/改节点…）→ 内置树版本升级时的 re-seed 不再覆盖它（保住玩家对内置树的编辑，治"改完没保存/被还原"）
 }
 
-export interface GrantedRef { kind: 'skill' | 'trait'; name: string; nodeId?: string; skillId?: string; traitAddedAt?: number }
+export interface GrantedRef { kind: 'skill' | 'trait'; name: string; nodeId?: string; skillId?: string; traitAddedAt?: number; miefaOnly?:string }
 
 export interface CharTreeProgress extends TreeAccount {
+  /** 职业档案和旧档认领凭据归角色，切换主修不改变这些记录。 */
+  miefa?: MiefaState;
+  miefaCarry?: Record<string,MiefaReview>;
+  miefaArchive?: MiefaArchive;
   activeTreeId?: string;
   target?: GrowthTarget;
   minorPaid?: Record<string, number[]>;   // 小节点每次实际支付的潜能点（传承/原价）
@@ -121,21 +147,30 @@ export interface CharTreeProgress extends TreeAccount {
 }
 
 // 预览读取模板。学习以后仅认角色实体，避免用未强化的模板覆盖角色进修，也不复活已遗忘能力。
-export function nodeEffectiveGrant(progress: CharTreeProgress | undefined, node: TreeNode, charId = 'B1'): NodeGrants {
+export function nodeEffectiveGrant(progress: CharTreeProgress | undefined, node: TreeNode, charId = 'B1'): NodeGrants & {
+  skill?: NodeGrants['skill'] & { id?:string };
+} {
   const base = progress?.upgrades?.[node.id] ?? node.grants ?? {};
   if (!progress || !nodeRank(progress, node.id)) return base;
   const c = useCharacters.getState().characters[charId];
   const refs = progress.grantedRefs?.filter(r => r.nodeId === node.id) ?? [];
-  const sid = refs.find(r => r.kind === 'skill')?.skillId;
+  const sr = refs.find(r => r.kind === 'skill');
+  const sid = sr?.skillId;
   const tr = refs.find(r => r.kind === 'trait');
-  const skill = c?.skills.find(v => sid ? v.id === sid : nameEq(v.name, base.skill?.name));
+  const archive = progress.activeTreeId === MIEFA_TREE_ID && !activeMiefaTree(charId) ? progress.miefaArchive : undefined;
+  const skill = (sr?.miefaOnly && archive?.skills.find(v=>grantKey(v)===sr.miefaOnly)) ||
+    c?.skills.find(v => sid ? v.id === sid && (!sr?.miefaOnly || grantKey(v) === sr.miefaOnly || nameEq(v.name,sr.name)) : nameEq(v.name, base.skill?.name));
   const traits = c?.traits.filter(v => tr?.traitAddedAt && v.addedAt === tr.traitAddedAt);
-  const trait = c?.traits.find(v => nameEq(v.name, tr?.name ?? base.trait?.name)) ?? (traits?.length === 1 ? traits[0] : undefined);
-  return { ...base, skill, trait };
+  const trait = c?.traits.find(v => nameEq(v.name, tr?.name ?? base.trait?.name)) ??
+    (tr?.miefaOnly ? c?.traits.find(v=>grantKey(v)===tr.miefaOnly) : traits?.length === 1 ? traits[0] : undefined);
+  return { ...base, skill, trait: (tr?.miefaOnly && archive?.traits.find(v=>grantKey(v)===tr.miefaOnly)) || trait };
 }
 
 export function migrateSkillTreeProgress(raw: CharTreeProgress, trees: Record<string, TreeDef>, charId = 'B1'): CharTreeProgress {
-  return migratePages(raw, trees, useCharacters.getState().characters[charId]);
+  const p = migratePages(raw, trees, useCharacters.getState().characters[charId]);
+  // 旧版只浏览过五脉的空白档没有选择过四道传承，不能替玩家开启新主修。
+  if (p.activeTreeId === MIEFA_LEGACY_ID && !miefaHasLegacy(p)) return selectPage(p);
+  return p;
 }
 
 export function skillTreeProgress(charId = 'B1', treeId?: string) {
@@ -143,7 +178,25 @@ export function skillTreeProgress(charId = 'B1', treeId?: string) {
   const current = progress[charId];
   if (!current) return;
   const p = migrateSkillTreeProgress(current, trees, charId);
-  return !treeId || p.activeTreeId === treeId ? p : selectPage(p, treeId);
+  const page = !treeId || p.activeTreeId === treeId ? p : selectPage(p, treeId);
+  // 角色可能已经修复了原技能或旧档归属。预览和实际投入均从当前实体核对，不写回预览。
+  if (page.activeTreeId === MIEFA_TREE_ID) {
+    const ch = useCharacters.getState().characters[charId];
+    return { ...page,miefaCarry:carryMiefa(page,trees,ch),miefaWeaponUnavailable:missingMiefaWeapon(page,trees,ch) };
+  }
+  return page;
+}
+
+/** 只认玩家实际选中的主修。预览页、职业文字和旧版五脉均不启用。 */
+export function activeMiefaTree(charId = 'B1'): boolean {
+  return charId === 'B1' && useSkillTree.getState().progress[charId]?.activeTreeId === MIEFA_TREE_ID;
+}
+
+/** 完成初醒才应用职业能力。切换主修后原进度仍保留，直至再次选回。 */
+export function acquiredMiefa(charId = 'B1') {
+  if (!activeMiefaTree(charId)) return;
+  const p = useSkillTree.getState().progress[charId];
+  if (p?.miefa?.eligible && p.miefa.nodes.includes('A0') && p.ranks?.A0 > 0) return p.miefa;
 }
 
 export function setGrowthTarget(target?: GrowthTarget) {
@@ -259,7 +312,7 @@ const BUILTIN_JIANSHI: TreeDef = autoLayout(validateTree(buildJianshiStar()).tre
 function buildMiefaStar() {
   const COL = DEFAULT_BRANCH_COLORS;
   return assembleStar({
-    id: 'tree_miefa_v1', profession: '灭法之影', title: '灭法之影·星图', version: 6,
+    id: MIEFA_LEGACY_ID, profession: '灭法之影', title: MIEFA_LEGACY_TITLE, version: 6,
     core: {
       name: '灵影体质·觉醒', ptAttr: { str: 1, agi: 1, int: 1 },
       grants: { trait: { name: '灵影体质', level: '传承·觉醒', rarity: 'SSS', category: '特殊异能类', source: '主神空间·灭法之影传承', effect: '灭法之影传承的核心被动体质：将脑部储蓄的法力值分散到身体各处(血液、肌肉、骨骼等组织)，与身体融合形成循环，从而大幅提升生命值——生命值提升总量 = 最大法力值的一定比例：初始 30%，突破上限后 45%，最终可达 100%。亦使灭法者得以驾驭魔灵、吞噬本源、修习灭法系技能', attrBonus: '智力+2、敏捷+2' } },
@@ -295,10 +348,46 @@ function buildMiefaStar() {
     ],
   });
 }
-const BUILTIN_MIEFA: TreeDef = autoLayout(validateTree(buildMiefaStar()).tree);
+const LEGACY_MIEFA: TreeDef = autoLayout(validateTree(buildMiefaStar()).tree);
+const BUILTIN_MIEFA: TreeDef = autoLayout(validateTree(buildMiefaTree()).tree);
 
 /* 所有内置星图：纳入初始 trees + 老存档 merge 升级 */
-const BUILTIN_TREES: TreeDef[] = [BUILTIN_JIANSHI, BUILTIN_MIEFA];
+const BUILTIN_TREES: TreeDef[] = [BUILTIN_JIANSHI, BUILTIN_MIEFA, LEGACY_MIEFA];
+
+// 把旧能力关联到新树时，首笔费用为零。技能本身、旧树进度和实际支出仍归原记录。
+function carryMiefa(p:CharTreeProgress, trees:Record<string,TreeDef>, ch?:CharacterData) {
+  const carry = { ...p.miefaCarry };
+  for (const item of miefaLegacyReview(p,trees,ch)) {
+    if (item.status === '保留旧档' || item.id === 'legacy' || p.ranks[item.id]) continue;
+    if (item.conflict) carry[item.id] = item;
+    else if (item.skillId || item.traitAddedAt != null) carry[item.id] = { ...item,status:'可沿用' };
+    else delete carry[item.id];
+  }
+  const sword = ch?.skills.filter(v => /^(?:刀术专精|刀术大师|刀术宗师|刀术大宗师)$/.test(v.name));
+  if (!p.ranks.A1 && sword?.length === 1) carry.A1 = { id:'A1', status:'可沿用', skillId:sword[0].id,
+    name:sword[0].name, reason:'已掌握刀术，保留原等级。' };
+  else if (!p.ranks.A1) delete carry.A1;
+  return carry;
+}
+
+// 指定兵器与实际购买可能跨回合。已学者更换或丢失兵器走传承页的重建流程。
+function missingMiefaWeapon(p:CharTreeProgress, trees:Record<string,TreeDef>, ch?:CharacterData) {
+  if (p.ranks.A4 || !p.miefa?.weapon) return false;
+  const item = useItems.getState().items.find(i => i.id === p.miefa?.weapon);
+  if (!item || item.category !== '武器' || item.quantity !== 1 || item.archived ||
+      isLoanItem(item) || isBrokenDurability(item.durability)) return true;
+  const grade = equipmentGradeNumber(item);
+  return grade !== 1 && !(grade > 0 && miefaLegacyReview(p,trees,ch).some(r => r.id === 'A4' && r.status === '可沿用'));
+}
+
+function canEmbed(tree:TreeDef|undefined, p:CharTreeProgress, id:string) {
+  const slot = tree?.nodes.find(n => n.id === id && n.socket);
+  if (!tree || !slot) return false;
+  if (tree.id === MIEFA_LEGACY_ID) return miefaHasLegacy(p) && !p.miefa?.nodes.includes('A0');
+  if (tree.id !== MIEFA_TREE_ID) return true;
+  return !!p.ranks.A0 && !miefaGate(id,p.miefa) && (slot.branch === 'trunk' || slot.branch === p.miefa?.route) &&
+    slot.prereqs.every(parent => nodeRank(p,parent) > 0);
+}
 
 interface SkillTreeState {
   trees: Record<string, TreeDef>;
@@ -367,28 +456,37 @@ export const useSkillTree = create<SkillTreeState>()(
         return next.progress && next.progress !== s.progress
           ? { ...next, progress: indexProgress(s.progress, next.progress, next.trees ?? s.trees) } : next;
       });
+      const changePage = (charId:string, p:CharTreeProgress, treeId?:string) => {
+        const after = selectPage(p,treeId);
+        if (charId !== 'B1' || (p.activeTreeId !== MIEFA_TREE_ID && treeId !== MIEFA_TREE_ID)) return after;
+        const original = useCharacters.getState().characters.B1;
+        const { progress, owner } = switchMiefaLoadout(p,after,original);
+        if (owner && owner !== original) useCharacters.setState(chars=>({characters:{...chars.characters,B1:owner}}));
+        return progress;
+      };
       return {
       trees: Object.fromEntries(BUILTIN_TREES.map((t) => [t.id, t])),
       progress: {},
 
       upsertTree: (tree) => set((s) => ({ trees: { ...s.trees, [tree.id]: tree } })),
 
-      removeTree: (id) => set((s) => {
+      removeTree: (id) => runStateTransaction('删除技能树', () => set((s) => {
         const trees = { ...s.trees }; delete trees[id];
         // 谁在用这棵树就解绑
         const progress = { ...s.progress };
         for (const [cid, p] of Object.entries(progress)) {
-          if (p.activeTreeId === id) progress[cid] = selectPage(p);
+          if (p.activeTreeId === id) progress[cid] = changePage(cid,p);
         }
         return { trees, progress };
-      }),
+      })),
 
-      setActiveTree: (charId, treeId) => set(s => {
+      setActiveTree: (charId, treeId) => runStateTransaction('切换主修', () => set(s => {
         if (!Object.hasOwn(s.trees, treeId)) return s;
         const p = migrateSkillTreeProgress(s.progress[charId] ?? newProgress(), s.trees, charId);
+        if (treeId === MIEFA_LEGACY_ID && !miefaHasLegacy(p)) return s;
         if (p.activeTreeId === treeId && p === s.progress[charId]) return s;
-        return { progress: { ...s.progress, [charId]: selectPage(p, treeId) } };
-      }),
+        return { progress: { ...s.progress, [charId]: changePage(charId,p,treeId) } };
+      })),
       resolveLegacy: (charId, treeId) => {
         const s = get(), next = resolvePage(s.progress[charId], s.trees[treeId]);
         if (!next) return false;
@@ -536,18 +634,41 @@ export const useSkillTree = create<SkillTreeState>()(
 
       rankUpNode: (charId, nodeId) => runStateTransaction('技能树学习', () => {
         const s = get();
-        const prog = s.progress[charId] ?? newProgress();
+        let prog = s.progress[charId] ?? newProgress();
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined;
         if (!tree) return false;
         const profile = usePlayer.getState().profile;
         const ch = useCharacters.getState().characters[charId];
+        const miefa = tree.id === MIEFA_TREE_ID;
+        if (miefa) {
+          if (!prog.miefa || charId !== 'B1') return false;
+          if (nodeId === 'A4' && missingMiefaWeapon(prog,s.trees,ch)) return false;
+          const carry = carryMiefa(prog,s.trees,ch);
+          prog = { ...prog, miefaCarry:carry };
+          const previous = carry[nodeId];
+          if (previous && !prog.ranks[nodeId]) {
+            // 复查原实体，旧档核对后若已失去或被替换，不得免费复活。
+            const found = previous.skillId ? ch?.skills.find(v => v.id === previous.skillId) :
+              ch?.traits.find(v => v.addedAt === previous.traitAddedAt && v.name === previous.name);
+            if (previous.status !== '可沿用' || !found || found.name !== previous.name) return false;
+          }
+        }
         const expressBranches = expressBranchIds(tree, ownedNameSet(ch?.skills, ch?.traits));   // 传承提前解锁的路线
         const ctx = { level: profile.level, tier: profile.tier, expressBranches, charId };   // charId → availablePP 走共享池（与副职业树共用潜能）
         if (!canRankUp(tree, nodeId, prog, ctx).ok) return false;
         const node = tree.nodes.find((n) => n.id === nodeId)!;
         const wasRank = nodeRank(prog, nodeId);
-        if (wasRank && isBigNode(node)) return false; // 已学大节点只能走精进事务
-        const paid = nodeCostFor(node, ctx);   // express 路线全程 1 点
+        if (node.socket || (wasRank && isBigNode(node))) return false; // 已学大节点只能走精进事务
+        let updatedMiefa = prog.miefa;
+        if (miefa && !wasRank) {
+          updatedMiefa = miefaAfterRank(prog.miefa!,nodeId);
+          if (nodeId === 'A0') {
+            const original = ch?.skills.find(v => nameEq(v.name,'青钢影'));
+            const qing = Math.max(updatedMiefa.qing,recordedLevel(original?.level));
+            updatedMiefa = { ...updatedMiefa, qing };
+          }
+        }
+        const paid = nodeCostFor(node, ctx,prog);
 
         if (!Number.isSafeInteger(paid) || paid < 0) return false;
         const minorPaid = { ...prog.minorPaid };
@@ -559,18 +680,22 @@ export const useSkillTree = create<SkillTreeState>()(
         const refs: GrantedRef[] = [...prog.grantedRefs];
         if (wasRank === 0) {
           if (node.grants?.skill) {
-            const name = node.grants.skill.name || node.name;
-            if (!ch?.skills.some(v => nameEq(v.name, name))) useCharacters.getState().addSkill(charId, { ...node.grants.skill, id: '', name });
+            const name = (miefa && prog.miefaCarry?.[nodeId]?.name) || node.grants.skill.name || node.name;
+            const fresh = !ch?.skills.some(v => nameEq(v.name, name));
+            const key = miefa && fresh ? 'skill.'+nodeId : undefined;
+            if (fresh) useCharacters.getState().addSkill(charId, { ...node.grants.skill, id: '', name, ...miefaStamp(key) });
             const found = useCharacters.getState().characters[charId]?.skills.filter(v => nameEq(v.name, name));
             if (found?.length !== 1) throw Error('技能未写入或同名冲突，未扣除潜能点');
-            refs.push({ kind: 'skill', name: found[0].name, nodeId, skillId: found[0].id });
+            refs.push({ kind: 'skill', name: found[0].name, nodeId, skillId: found[0].id, ...(key && {miefaOnly:key}) });
           }
           if (node.grants?.trait) {
             const name = node.grants.trait.name || node.name;
-            if (!ch?.traits.some(v => nameEq(v.name, name))) useCharacters.getState().addTrait(charId, { ...node.grants.trait, name });
+            const fresh = !ch?.traits.some(v => nameEq(v.name, name));
+            const key = miefa && fresh ? 'trait.'+nodeId : undefined;
+            if (fresh) useCharacters.getState().addTrait(charId, { ...node.grants.trait, name, ...miefaStamp(key) });
             const found = useCharacters.getState().characters[charId]?.traits.filter(v => nameEq(v.name, name));
             if (found?.length !== 1) throw Error('天赋未写入或同名冲突，未扣除潜能点');
-            refs.push({ kind: 'trait', name: found[0].name, nodeId, traitAddedAt: found[0].addedAt });
+            refs.push({ kind: 'trait', name: found[0].name, nodeId, traitAddedAt: found[0].addedAt, ...(key && {miefaOnly:key}) });
           }
         }
 
@@ -582,6 +707,10 @@ export const useSkillTree = create<SkillTreeState>()(
               [charId]: {
                 ...cur,
                 activeTreeId: prog.activeTreeId,
+                ...(miefa ? {
+                  miefa: updatedMiefa,
+                  miefaCarry: prog.miefaCarry,
+                } : {}),
                 ranks: { ...cur.ranks, [nodeId]: nodeRank(cur, nodeId) + 1 },
                 spent: (cur.spent ?? 0) + paid,
                 paid: { ...cur.paid, [nodeId]: [...(cur.paid?.[nodeId] ?? []), paid] },
@@ -609,9 +738,17 @@ export const useSkillTree = create<SkillTreeState>()(
         if (!canRankUp(tree, nodeId, prog, ctx).ok || !nodeRank(prog, nodeId)) return false;
         const node = tree.nodes.find((n) => n.id === nodeId); if (!node) return false;
         const base = nodeEffectiveGrant(prog, node, charId);
+        const inherited = acquiredMiefa(charId);
+        if (inherited && upd.skill && (miefaSkillBlock(inherited,base.skill ?? {}) ||
+            miefaSkillBlock(inherited,upd.skill,recordedLevel(upd.skill.level)))) return false;
+        if (inherited && upd.trait?.name === '灵影体质' && inherited.nodes.includes('A3')) {
+          upd = { ...upd,trait:{ ...upd.trait,effect:lingyingEffect(inherited),desc:LINGYING_DESC,attrBonus:'' } };
+        }
         if ((!upd.skill?.name && !upd.trait?.name) || (upd.skill && upd.skill.name !== base.skill?.name) ||
             (upd.trait && upd.trait.name !== base.trait?.name)) return false;
-        const paid = nodeCostFor(node, ctx);
+        if (tree.id === MIEFA_TREE_ID && (!isBigNode(node) || node.id === 'A0' ||
+          (!!upd.skill && !!upd.trait))) return false;
+        const paid = nodeCostFor(node, ctx,prog);
         if (!Number.isSafeInteger(paid) || paid < 0) return false;
         const refs: GrantedRef[] = [...prog.grantedRefs];
         if (upd.skill?.name) {
@@ -654,19 +791,23 @@ export const useSkillTree = create<SkillTreeState>()(
         const prog = s.progress[charId]; if (!prog) return;
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined; if (!tree) return;
         const granted = new Set(prog.constellationsGranted ?? []);
-        const newlyDone = constellationStatus(tree, prog).filter((c) => c.complete && !granted.has(c.id) && !prog.pendingLegacy?.constellationsGranted?.includes(c.id));
+        const newlyDone = constellationStatus(tree, prog).filter((c) => c.complete && !granted.has(c.id) && !prog.pendingLegacy?.constellationsGranted?.includes(c.id)
+          && (tree.id !== MIEFA_TREE_ID || c.nodeIds.every(id => !miefaGate(id,prog.miefa))));
         if (!newlyDone.length) return;
         const refs: GrantedRef[] = [...prog.grantedRefs];
         for (const c of newlyDone) {
           const rw = c.reward ?? {};
+          if (rw.skill && miefaSkillBlock(acquiredMiefa(charId),rw.skill,recordedLevel(rw.skill.level))) continue;
           const owner = useCharacters.getState().characters[charId];
           if (rw.skill?.name && !owner?.skills.some(v => nameEq(v.name, rw.skill.name))) {
-            useCharacters.getState().addSkill(charId, { ...rw.skill, id: '' });
-            refs.push({ kind: 'skill', name: rw.skill.name });
+            const key = tree.id === MIEFA_TREE_ID ? 'star.skill.'+c.id : undefined;
+            useCharacters.getState().addSkill(charId, { ...rw.skill, id: '',...miefaStamp(key) });
+            refs.push({ kind: 'skill', name: rw.skill.name,...(key && {miefaOnly:key}) });
           }
           if (rw.trait?.name && !owner?.traits.some(v => nameEq(v.name, rw.trait.name))) {
-            useCharacters.getState().addTrait(charId, { ...rw.trait });
-            refs.push({ kind: 'trait', name: rw.trait.name });
+            const key = tree.id === MIEFA_TREE_ID ? 'star.trait.'+c.id : undefined;
+            useCharacters.getState().addTrait(charId, { ...rw.trait,...miefaStamp(key) });
+            refs.push({ kind: 'trait', name: rw.trait.name,...(key && {miefaOnly:key}) });
           }
           granted.add(c.id);
         }
@@ -682,8 +823,11 @@ export const useSkillTree = create<SkillTreeState>()(
         const prog = s.progress[charId]; if (!prog) return false;
         const tree = prog.activeTreeId ? s.trees[prog.activeTreeId] : undefined; if (!tree) return false;
         if (!reward.skill?.name && !reward.trait?.name) return false;
+        if (reward.skill && miefaSkillBlock(acquiredMiefa(charId),reward.skill,recordedLevel(reward.skill.level))) return false;
         const ch = useCharacters.getState().characters[charId];
         const cst = (tree.constellations ?? []).find((c) => c.id === cstId); if (!cst) return false;
+        if (tree.id === MIEFA_TREE_ID && (!prog.constellationsGranted?.includes(cstId) ||
+            cst.nodeIds.some(id => miefaGate(id,prog.miefa)) || reward.trait?.name !== cst.reward.trait?.name || reward.skill)) return false;
         if (!constellationStatus(tree, prog).find((c) => c.id === cstId)?.complete) return false;   // 仅成型星座可觉醒
         const refs: GrantedRef[] = [...prog.grantedRefs];
         if (reward.skill?.name) { useCharacters.getState().addSkill(charId, { ...reward.skill, id: '' }); if (!refs.some((r) => r.kind === 'skill' && r.name === reward.skill!.name)) refs.push({ kind: 'skill', name: reward.skill.name }); }
@@ -696,6 +840,7 @@ export const useSkillTree = create<SkillTreeState>()(
       // 星核镶嵌：嵌入（core 由 AI 据背包物品生成）；六维加成经 treeAttrDelta 自动入所有判定
       embedSocket: (charId, socketId, core) => set((st) => {
         const cur = st.progress[charId] ?? newProgress();
+        if (!canEmbed(st.trees[cur.activeTreeId ?? ''],cur,socketId)) return st;
         return { progress: { ...st.progress, [charId]: { ...cur, sockets: { ...(cur.sockets ?? {}), [socketId]: { ...core, active: true } } } } };
       }),
 
@@ -705,6 +850,13 @@ export const useSkillTree = create<SkillTreeState>()(
         const cur = st.progress[charId] ?? newProgress();
         const treeId = cur.activeTreeId; const tree = treeId ? st.trees[treeId] : undefined;
         if (!tree || !treeId) return st;
+        if (!canEmbed(tree,cur,socketId)) return st;
+        if (tree.id === MIEFA_TREE_ID) {
+          // 专属树星核只作用于附近微星，不借生成的终端节点越过四道资格。
+          const { itemName,name,effect,ptAttr,radius } = core;
+          return { progress: { ...st.progress, [charId]: { ...cur, sockets: { ...cur.sockets,
+            [socketId]: { itemName,name,effect,ptAttr,radius,active:true } } } } };
+        }
         const socket = tree.nodes.find((n) => n.id === socketId); if (!socket) return st;
         const prevSocket = cur.sockets?.[socketId];
         // 同一件物品重新安装 → 保留原脉络链(连同已点点数)，仅刷新核 + 重新激活，不重生成（省 API、不丢进度）
@@ -767,6 +919,7 @@ export const useSkillTree = create<SkillTreeState>()(
       // 重新装回同一件物品：直接复活(无 API、保留原链)。
       reactivateSocket: (charId, socketId) => set((st) => {
         const cur = st.progress[charId] ?? newProgress();
+        if (!canEmbed(st.trees[cur.activeTreeId ?? ''],cur,socketId)) return st;
         const core = cur.sockets?.[socketId]; if (!core) return st;
         return { progress: { ...st.progress, [charId]: { ...cur, sockets: { ...(cur.sockets ?? {}), [socketId]: { ...core, active: true } } } } };
       }),
@@ -833,12 +986,16 @@ export const useSkillTree = create<SkillTreeState>()(
       // 用 TreeDef.version 自判，不动 persist 顶层 version（避免无 migrate 时的迁移告警）
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<Pick<SkillTreeState, 'trees' | 'progress'>>;
-        const trees: Record<string, TreeDef> = { ...(p.trees ?? {}) };
+        // 即使旧持久化对象先列出五脉，按职业查找也要优先命中新树。
+        const trees: Record<string, TreeDef> = { [BUILTIN_JIANSHI.id]:BUILTIN_JIANSHI, [MIEFA_TREE_ID]:BUILTIN_MIEFA, ...(p.trees ?? {}) };
         for (const bt of BUILTIN_TREES) {   // 缺失则补入、旧版本则升级（保留用户自建树与解锁进度）
           const old = trees[bt.id];
           if (!old || (!old.userEdited && (old.version ?? 0) < bt.version)) trees[bt.id] = bt;   // 玩家改过的内置树(userEdited)不被版本升级覆盖 → 保住编辑
           else trees[bt.id] = refreshTrainingNames(old, bt);
         }
+        const legacy = trees[MIEFA_LEGACY_ID];
+        if (legacy && !legacy.userEdited && legacy.title !== MIEFA_LEGACY_TITLE)
+          trees[MIEFA_LEGACY_ID] = { ...legacy, title:MIEFA_LEGACY_TITLE };
         // 进度迁移：旧档 progress.* 用 unlockedNodeIds[]，新模型用 ranks{}；把旧解锁记为 rank 1
         const progress: Record<string, CharTreeProgress> = {};
         for (const [cid, raw] of Object.entries((p.progress ?? {}) as Record<string, any>)) {
@@ -851,6 +1008,7 @@ export const useSkillTree = create<SkillTreeState>()(
 );
 
 // 共享潜能池：把「技能树已花/额外潜能点」登记进 treePool，与副职业树合并计算可用潜能（任一棵点点，另一棵同步减少）
+connectMiefaPath(acquiredMiefa);
 registerTreePool((charId) => {
   const p = useSkillTree.getState().progress[charId];
   return { spent: p?.spent ?? 0, bonus: p?.aiBonusPP ?? 0, kind: 'skill' };
