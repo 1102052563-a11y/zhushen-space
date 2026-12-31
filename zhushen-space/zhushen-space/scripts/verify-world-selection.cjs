@@ -135,8 +135,9 @@ async function scenario(browser, mode) {
         assert.ok(dims.clear && dims.overflow <= 1 && dims.top >= 0 && dims.bottom <= height + 1 &&
           dims.body >= Math.min(220, dims.h * .44), JSON.stringify({ width, height, ...dims }));
         assert.equal(await page.locator('.world-card-level').innerText().then(s => s.includes('LV.6')), true);
-        assert.match(await page.locator('.world-card-details').innerText(), /容错率较低/);
-        assert.match(await page.locator('.world-card-details').innerText(), /禁止擅自进入殖民地/);
+        const details = await page.locator('.world-card-details').filter({ hasText: '难度说明' }).innerText();
+        assert.match(details, /容错率较低/);
+        assert.match(details, /禁止擅自进入殖民地/);
       }
       assert.deepEqual(hits, [small(names[0])]);
       await image.click();

@@ -57,6 +57,7 @@
 .world-cover-viewer img {
   display: block;
   max-width: 95vw;
+  min-height: 48px; /* 预览图极小时，给右上角关闭按钮留出空间 */
   max-height: calc(95dvh - 60px);
   margin: auto;
   object-fit: contain;
