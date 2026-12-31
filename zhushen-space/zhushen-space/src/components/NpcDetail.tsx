@@ -1,6 +1,7 @@
 import { FineGlyph } from './FineGlyph';
 import GameGlyph from './GameGlyph';
 import { isLoanItem } from '../systems/mpExchangeGuard';
+import { isBoundScythe, SCYTHE_LOCK } from '../systems/molianBinding';
 import { GearNumbers } from './AbilityNumbers';
 import { SkillNumbers, TalentNumbers, useSkillOwner } from './SkillNumbers';
 import { getMvuNumbers } from '../systems/mvu/abilityNumbers';
@@ -1379,7 +1380,7 @@ function ItemsTab({ items, empty, showSlot, onClear, ownerId, ownerName, ownerGe
 function GiveItemPicker({ npcId, npcName, onClose, onGiven }: { npcId: string; npcName?: string; onClose: () => void; onGiven: (name: string) => void }) {
   const items = useItems((s) => s.items);
   const [q, setQ] = useState('');
-  const givable = items.filter((it) => !it.equipped && !isLoanItem(it));
+  const givable = items.filter((it) => !it.equipped && !isLoanItem(it) && !isBoundScythe(it));
   const ql = q.trim().toLowerCase();
   const list = ql
     ? givable.filter((it) => it.name.toLowerCase().includes(ql) || (it.gradeDesc ?? '').toLowerCase().includes(ql) || it.category.toLowerCase().includes(ql))
@@ -1393,6 +1394,7 @@ function GiveItemPicker({ npcId, npcName, onClose, onGiven }: { npcId: string; n
           <div className="flex-1 min-w-0">
             <div className="text-sm font-bold text-slate-100 truncate">转交物品给 {npcName || '该角色'}</div>
             <div className="text-[12px] font-mono text-dim/60">点物品即整堆转入对方储存空间（已装备的需先卸下）</div>
+            {items.some(isBoundScythe) && <p className="text-xs text-amber-300">{SCYTHE_LOCK}</p>}
           </div>
           <button onClick={onClose} className="text-dim/50 hover:text-blood text-lg shrink-0">✕</button>
         </header>

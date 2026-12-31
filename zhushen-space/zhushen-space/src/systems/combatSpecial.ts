@@ -293,6 +293,11 @@ export function specialDamage(state:BattleState,c:Combatant,dmg:number,sourceId?
 }
 
 export function recoverLife(state:BattleState,c:Combatant,amount:number,max:number) {
+  if(amount>0&&c.curHp<max&&(c.molian?.lifeBan||c.molianSealed||c.molianHealBlock)){
+    if(c.molianHealBlock)c.molianHealBlock--;
+    state.specialEvents?.push({kind:'healBlocked',actorId:c.id,targetId:c.id,name:'魔镰·封疗'});
+    return;
+  }
   const denied=state.rules && mark(c,'healBlock');
   if(denied && amount>0 && c.curHp<max){
     record(state,{kind:'healBlocked',actorId:denied.source,targetId:c.id,name:denied.name});

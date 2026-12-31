@@ -3,6 +3,7 @@ import { useMisc } from '../store/miscStore';
 import { useCombat } from '../store/combatStore';
 import { isHomeWorld } from './worldScope';
 import { isLoanItem } from './mpExchangeGuard';
+import { isBoundScythe, SCYTHE_LOCK } from './molianBinding';
 import { itemConsume, itemCreate } from './ledger/itemCore';
 import { runStateTransaction } from './stateTransaction';
 import { onStateCommit } from './stateTransactionCore';
@@ -21,6 +22,7 @@ export function moveStorage(rows: readonly InventoryItem[], target: StoragePosit
     const ids = new Set(rows.map(row => row.id));
     const sealed = new Set(state.personalVault);
     const into = target === 'vault';
+    if (rows.some(isBoundScythe)) throw Error(SCYTHE_LOCK);
     if (into || rows.some(row => sealed.has(row))) {
       if (vaultLocked()) throw Error('专属储藏箱已封锁，回到乐园后可存取。');
     }

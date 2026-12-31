@@ -1,6 +1,7 @@
 import StatusDot from './StatusDot';
 import './AtlasViews.css';
 import { isLoanItem } from '../systems/mpExchangeGuard';
+import { isBoundScythe, SCYTHE_LOCK } from '../systems/molianBinding';
 import { PanelMark } from './PanelChrome';
 import { AtlasSigil } from './AtlasViews';
 import { useEffect, useMemo, useState } from 'react';
@@ -95,7 +96,7 @@ export default function TradePanel({ onClose }: { onClose: () => void }) {
     setBusy(false);
   };
 
-  const sellable = useMemo(() => (items || []).filter((it: any) => !isLoanItem(it) && !isResourcePseudoItem(it)), [items]);
+  const sellable = useMemo(() => (items || []).filter((it: any) => !isLoanItem(it) && !isBoundScythe(it) && !isResourcePseudoItem(it)), [items]);
   const connected = st.status === 'connected';
   const selItem = sellable.find((it: any) => it.id === selId) || null;
   const selMax = Math.max(1, Number(selItem?.quantity) || 1);
@@ -202,6 +203,7 @@ export default function TradePanel({ onClose }: { onClose: () => void }) {
                         <option key={it.id} value={it.id}>{it.name}{it.quantity > 1 ? ` ×${it.quantity}` : ''}{it.gradeDesc ? ` · ${it.gradeDesc}` : ''}</option>
                       ))}
                     </select>
+                    {items?.some(isBoundScythe) && <p className="text-xs text-amber-300">{SCYTHE_LOCK}</p>}
                     {sellable.length === 0 && <div className="text-[11px] text-dim/40">背包里没有可上架的物品。</div>}
                     {selItem && selMax > 1 && (
                       <div className="flex items-center gap-2">

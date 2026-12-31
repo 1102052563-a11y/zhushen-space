@@ -60,6 +60,8 @@ export interface BossPhaseDef {
 export interface CombatStatBlock {
   /** 开战输入只在组装时使用。战中状态另存参战者，旧战斗与来宾无需职业档案。 */
   miefaInput?: import('../systems/miefa').MiefaCombatInput;
+  molianInput?: import('../systems/molianCombat').MolianCombatInput;
+  molianTags?: string[];
   energyKind?: 'normal' | 'foreign' | 'none' | 'unknown';
   soulStrength?: number;
   lifeCores?: { current: number; max: number };
@@ -89,6 +91,10 @@ export interface CombatStatBlock {
 /* 参战者动态运行态 */
 export interface Combatant {
   miefa?: import('../systems/miefaCombat').MiefaFight;
+  molian?: import('../systems/molianCombat').MolianFight;
+  molianHealBlock?: number; // 等待下一次实际回复时才消耗
+  molianSealed?: boolean;
+  molianSkillLock?: boolean;
   ruleUses?: Record<string,number>;
   ruleMarks?: SpecialMark[];
   poise?: number;

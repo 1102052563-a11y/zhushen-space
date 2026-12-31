@@ -1,6 +1,8 @@
 import { captureBackground } from './backgroundTasks';
 import { miefaReports } from './miefaCombat';
 import { finishMiefaBattle } from './miefaRuntime';
+import { molianReports } from './molianCombat';
+import { applyMolianBattle } from './molianRuntime';
 import { buildBattleReport } from './arenaReport';
 import { combatFinalVitals, applyCombatVitals, buildCombatResultFallback, runBattleSummaryPhase } from './combatHelpers';
 import { recordCombatTelemetry } from './combatTelemetry';
@@ -92,10 +94,17 @@ function writeReport(state: BattleState, victor: Side | null, ctx: CombatSettlem
     r.corruption&&'刀魔化 '+r.corruption+'%',...r.events.filter(line=>/未斩杀|复活|抵消|未穿过/.test(line)).slice(-2),
     '职业效果已结算，请勿重复扣费、发放能力或掉落',
   ].filter(Boolean).join(' · ')).join('\n');
+  const scythe=molianReports(state,victor).map(r=>[
+    '【魔镰实录】'+state.initialState[r.charId].name, ...r.marks,
+    '实得回补 '+r.healed,'斩杀 '+r.executions,r.rescued&&'保护 '+r.rescued,r.tracked&&'追踪 '+r.tracked,
+    r.sealed&&'临时封存 '+r.sealed,r.eradicated&&'永久根除 '+r.eradicated,r.severed&&'仅断联系，主体仍存活 '+r.severed,
+    r.sourceLost&&'失去本源 '+r.sourceLost,r.refusal&&'罪目拒主',r.retreated&&'已撤离',
+    '以上战果已结算，不得追加扣费或重复授予技能、经验、掉落',
+  ].filter(Boolean).join(' · ')).join('\n');
   const settledNote = `（系统：${exit}本场战斗的 HP/EP 已结算并写入面板，不要重复扣除战斗伤害或消耗。如果玩家另行要求战后治疗，才单独结算实际治疗及费用。若恢复数值，请在“状态与收益”写明主角战后恢复的 HP、EP 点数和前后值，并按本轮变量规则同步。仅包扎时说明未回血。）`;
   function update() {
     if (!live() || turn !== ctx.currentTurn() || useComposer.getState() !== owned) return;
-    owned.setValue([original.trim() ? original : '', text + '\n' + settledNote, career, note].filter(Boolean).join('\n\n'));
+    owned.setValue([original.trim() ? original : '', text + '\n' + settledNote, career, scythe, note].filter(Boolean).join('\n\n'));
     owned = useComposer.getState();
   }
   update();
@@ -137,6 +146,7 @@ export function finishCombat(victor: Side | null, ctx: CombatSettlement) {
   runStateTransaction('战斗结算', () => {
     applyCombatVitals(vitals);
     for (const report of miefaReports(C.battle,victor)) finishMiefaBattle(report);
+    for (const report of molianReports(C.battle,victor)) applyMolianBattle(report);
     // NPC 档案平时合并写入。让这批 HP/EP 在战斗结束标记之前落盘，失败时一并补偿。
     if (Object.keys(vitals.hp).some(id => id !== 'B1')) {
       let delivered = false;

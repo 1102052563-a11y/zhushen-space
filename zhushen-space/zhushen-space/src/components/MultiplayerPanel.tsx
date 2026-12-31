@@ -6,6 +6,7 @@ import { MpBookmarks, SaveRoom } from './MpSaves';
 import { MpDungeonReady, MpDungeonTarget } from './MpDungeonReady';
 import { MpExchange } from './MpExchange';
 import { isLoanItem } from '../systems/mpExchange';
+import { isBoundScythe, SCYTHE_LOCK } from '../systems/molianBinding';
 import { PanelMark } from './PanelChrome';
 import { useEffect, useRef, useState } from 'react';
 import { useRaidImages, fileToScaledDataUrl } from '../store/raidImageStore';
@@ -445,7 +446,7 @@ function ShareGift({ seats, mySeatId }: { seats: any[]; mySeatId: string | null 
   const doGift = () => {
     const it = items.find((x) => (x.id || x.name) === sel);
     const to = others.find((s) => s.seatId === recipient);
-    if (it && !isLoanItem(it) && to) { giveItems(to.playerId, [it]); setSel(''); setRecipient(''); }
+    if (it && !isLoanItem(it) && !isBoundScythe(it) && to) { giveItems(to.playerId, [it]); setSel(''); setRecipient(''); }
   };
 
   return (
@@ -469,7 +470,7 @@ function ShareGift({ seats, mySeatId }: { seats: any[]; mySeatId: string | null 
           </select>
           <div className="flex items-center gap-2 flex-wrap">
             <button onClick={doShare} disabled={!selData} className="px-3 py-1.5 rounded-lg bg-god/15 border border-god/40 text-god/90 text-[13px] hover:bg-god/25 disabled:opacity-40 transition-colors">📢 分享到房间</button>
-            {tab === 'item' && (
+            {tab === 'item' && (isBoundScythe(selData) ? <span className="text-xs text-amber-300">{SCYTHE_LOCK}</span> :
               <>
                 <select value={recipient} onChange={(e) => setRecipient(e.target.value)} className="px-2 py-1.5 rounded-lg bg-panel border border-edge text-[13px] text-slate-100 outline-none">
                   <option value="">— 赠予给 —</option>

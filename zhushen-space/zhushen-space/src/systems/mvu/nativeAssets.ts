@@ -9,6 +9,7 @@ import { mvuNumericInput } from './limits';
 import { slotAlias } from './rowAliases';
 import { currencyOf, type Coin } from './tradeEvidence';
 import { paymentDirection } from './tradePayment';
+import { isBoundScythe, SCYTHE_LOCK } from '../molianBinding';
 
 // 这里只做面板数据的双向字段转换。保留未投影的图片、演练规则和资源绑定。
 // 不将模型文本传回旧的命令解析器，不调用会合并同名条目或检查锁的入库方法。
@@ -139,6 +140,18 @@ export function nativeInventory(id: string, list: NpcOwnedItem[], before: Row, a
     return item;
   }, id === 'B1' ? [...useItems.getState().recentlyDeleted,...useItems.getState().personalVault] : []);
   if (next === list) return list;
+  // 原生模式直接写整张背包，整行删除也须保留传承实物。常规耐久和换装照常结算。
+  if (id === 'B1') for (const old of list) {
+    const bound = old as InventoryItem;
+    if (!isBoundScythe(bound)) continue;
+    const item = next.find(v => v.id === old.id);
+    if (!item) next.push(old);
+    else if (item !== old) Object.assign(item, {
+      name: bound.name, category: bound.category, quantity: 1, locked: true,
+      archived: bound.archived, molianBinding: bound.molianBinding,
+      tags: Array.from(new Set([...(bound.tags ?? []), ...(item.tags ?? [])])),
+    });
+  }
   // 旧槽位被明确换装时卸回背包，不能让旧装备仍然提供加成。明确指定的新装备全部保留。
   const slots = new Set([...equipped].map(item => item.equipSlot));
   const remaining = new Set(next.map(it => it.id));
@@ -181,6 +194,9 @@ function trades(before: Row, after: Row, paths: readonly string[], previewCash?:
       const ref = key.replace(/^\/(?:新增)?/, '');
       const fresh = added.find(([id, row]) => id === ref || row.名称 === key || row.编号 === key || row._编号 === key);
       const found = owned.find(([id]) => id === key) ?? owned.find(([, it]) => it.名称 === key);
+      if (side === '交出' && !fresh && isBoundScythe(useItems.getState().items.find(v => v.id === (found?.[0] ?? key)))) {
+        throw Error(SCYTHE_LOCK);
+      }
       const item = fresh?.[1] ?? found?.[1] ?? goods;
       const name = str(item.名称);
       const change = (side === '交出' ? -1 : 1) * (mvuNumericInput(goods.数量) ?? 1);

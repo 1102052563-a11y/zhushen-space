@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { runStateTransaction } from '../systems/stateTransaction';
 import { isLoanItem } from '../systems/mpExchangeGuard';
+import { isBoundScythe, SCYTHE_LOCK } from '../systems/molianBinding';
 import { isBrokenDurability } from '../systems/mvu/itemLifecycle';
 import { isEquippableCategory, pickEquipSlot, SLOT_DEFS, slotAcceptsCategory } from '../systems/equipSlots';
 import { evolutionInterval } from '../systems/evolutionSchedule';
@@ -63,19 +64,19 @@ function ItemCard({ item, onEdit, onDelete }: { item: InventoryItem; onEdit(): v
     {item.effect && <button className="ie-effect" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{item.effect}</button>}
     {!!item.tags?.length && <div className="ie-tags">{item.tags.map(t => <span key={t}>{t}</span>)}</div>}
     <div className="ie-actions">
-      {deleting ? <>
+      {deleting && !isBoundScythe(item) ? <>
         <span>删除此物品？</span>
         <button className="ie-btn" onClick={() => setDeleting(false)}>取消</button>
         <button className="ie-btn ie-remove" onClick={onDelete}>确认删除</button>
       </> : <>
-        {item.quantity > 0 && !isLoanItem(item) && <button className="ie-btn"
+        {item.quantity > 0 && !isLoanItem(item) && !isBoundScythe(item) && <button className="ie-btn"
           onClick={() => runStateTransaction('背包使用', () => useItems.getState().consumeItem(item.id, 1))}>使用 ×1</button>}
         {item.equipped ? <button className="ie-btn ie-accent" onClick={() => useItems.getState().unequipItem(item.id)}>卸下</button> :
           isEquippableCategory(item.category) && <button className="ie-btn ie-accent" disabled={broken}
             onClick={() => useItems.getState().equipItem(item.id, pickEquipSlot(item, useItems.getState().items))}>
             {broken ? '待修复' : '装备'}
           </button>}
-        {isLoanItem(item) ? <span>本局借入</span> : <>
+        {isLoanItem(item) ? <span>本局借入</span> : isBoundScythe(item) ? <span>{SCYTHE_LOCK}</span> : <>
         <button className="ie-btn ie-push" onClick={onEdit}>编辑</button>
         <button className="ie-btn ie-delete" title="删除" aria-label={'删除' + item.name} onClick={() => setDeleting(true)}><GameGlyph name="trash" /></button>
         </>}

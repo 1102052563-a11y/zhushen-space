@@ -13,6 +13,17 @@ export function preparedCombatHand(state: BattleState) {
   return hand && c.battle === state && c.undoSnapshot === hand.battle ? hand : undefined;
 }
 
+// 魔镰是零成本的行前计划。更换快照时保留本手已切换的通用形态及其撤销链。
+export function prepareMolianPlan(state:BattleState,actorId:string,patch:Partial<import('./molianCombat').MolianPlan>) {
+  const c=useCombat.getState(), actor=state.participants[actorId], m=actor?.molian;
+  if(!m || c.battle!==state || !state.active || state.stage!=='awaiting_player' || currentActorId(state)!==actorId ||
+    c.config.autoBattle || c.apiBusy || actorId.startsWith('MP_') || actor.curHp<=0 || actor.left || checkEnd(state))return;
+  const previous=preparedCombatHand(state);
+  const next={...state,participants:{...state.participants,[actorId]:{...actor,molian:{...m,plan:{...m.plan,...patch}}}}};
+  if(previous)prepared.set(next,previous);
+  c.setBattle(next);
+}
+
 // 青钢影是零成本的行前计划。更换快照时保留本手已切换的通用形态及其撤销链。
 export function prepareMiefaPlan(state:BattleState,actorId:string,patch:Partial<import('./miefaCombat').MiefaPlan>) {
   const c=useCombat.getState(), actor=state.participants[actorId], m=actor?.miefa;

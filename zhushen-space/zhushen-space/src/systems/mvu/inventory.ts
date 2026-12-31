@@ -136,7 +136,7 @@ const itemKeys = {
   affixLevel: '_词缀结算等级', awakenLv: '_觉醒阶数', ascendLv: '_进阶次数', craft: '_工艺', equipSet: '_锻造套装',
   sockets: '_镶嵌孔', gems: '_嵌入宝石', gemSlot: '宝石部位', gemAttr: '宝石属性', gemSet: '宝石套装',
   image: '_有图片', numeric: '_数值', addedAt: '_加入时间',
-} satisfies Record<Exclude<keyof InventoryItem, 'effectDetail' | 'forgeName' | 'settlementChestId'>, string>;
+} satisfies Record<Exclude<keyof InventoryItem, 'effectDetail' | 'forgeName' | 'settlementChestId' | 'molianBinding'>, string>;
 
 function itemView(it: InventoryItem) {
   const values = Object.fromEntries(Object.entries(itemKeys).filter(([key])=>key !== 'tactical' || it.tactical).map(([key, name]) => [name, detail(it[key as keyof InventoryItem]) ?? '']));

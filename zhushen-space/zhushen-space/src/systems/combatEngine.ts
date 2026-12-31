@@ -49,6 +49,10 @@ import {
 } from './miefaCombat';
 import { castMiefa, miefaMoves, MIEFA_PREFIX } from './miefaCombatActions';
 import { failedStrike, interruptEnergy, miefaAttack, miefaCounter, miefaDefense, resolveMiefaHits } from './miefaCombatHits';
+import { blockedMolianSkill, makeMolianFight, MOLIAN_PREFIX, molianMoves, molianTags, type MolianMove } from './molianCombat';
+import { borrowMolianTrial, molianCombatSnapshot } from './molianRuntime';
+import { castMolian, afterMolianAction, beginMolianAction, cleanseMolian, interceptMolian } from './molianCombatActions';
+import { beforeMolianHit, afterMolianHit, defendMolian } from './molianCombatHits';
 export type { StatusPrediction } from './combatStatus';
 
 const DEFAULT_ATTRS: DiceAttrs = { str: 5, agi: 5, con: 5, int: 5, cha: 5, luck: 5 };
@@ -251,18 +255,21 @@ export function buildCombatant(id: string, side: Side, override?: Partial<Combat
       ...(override.artificial && { artificial: true }),
       ...(override.lifeCores && { lifeCores: override.lifeCores }),
       ...(override.soulStrength != null && { soulStrength: override.soulStrength }),
+      ...(override.molianTags && {molianTags:override.molianTags}),
     };
   }
   if (id === 'B1') {
     const input=getMiefaCombat(id);
+    const scythe=!input && molianCombatSnapshot(id);
     const p = usePlayer.getState().profile;
     const equippedFull = useItems.getState().items.filter((it) => it.equipped);
     const b1c = useCharacters.getState().characters['B1'];
     const { combatAttrs: attrs, derived: d, maxHp, maxEp } = playerCombatStats(p, equippedFull, b1c?.skills, b1c?.traits);
     const g = useGame.getState().player;
-    const b1kit = [...(b1c?.skills ?? []), ...(b1c?.traits ?? []), ...equippedTitleAbilities(b1c)].filter(v=>!input || !blockedSkill({skills:input.skills,sealed:input.sealed??[]},{id:'id' in v?String(v.id):'',name:v.name??''}));
+    const b1kit = [...(b1c?.skills ?? []), ...(b1c?.traits ?? []), ...equippedTitleAbilities(b1c)].filter(v=>!('molianGrant' in v && v.molianGrant) && !(scythe && 'id' in v && scythe.skillIds?.includes(String(v.id)))).filter(v=>!input || !blockedSkill({skills:input.skills,sealed:input.sealed??[]},{id:'id' in v?String(v.id):'',name:v.name??''}));
     return {
       ...(input && {miefaInput:input}),
+      ...(scythe && {molianInput:scythe}),
       side, name: p.name || '主角', attrs, trueBonus: sumRealAttrs(p.realAttrs), level: p.level, tier: p.tier || realmFromLevel(p.level),
       bioStrength: p.bioStrength || '', favor: undefined,
       patk: d.patk, pdef: d.pdef, matk: d.matk, mdef: d.mdef,
@@ -315,26 +322,47 @@ export function assembleBattle(
 ): BattleState {
   if (ctx.rules) blocks = Object.fromEntries(Object.entries(blocks).map(([id, block]) => [id, { ...block, duel: true }]));
   // 职业只带结算必需字段，来宾不接收角色课业、日志、试炼和背包。
-  if (Object.values(blocks).some(b=>b.miefaInput)) blocks={...blocks};
+  if (Object.values(blocks).some(b=>b.miefaInput||b.molianInput)) blocks={...blocks};
   const ids = Object.keys(blocks);
   const participants: Record<string, Combatant> = {};
   const agiInitMult = bfNum(ctx.battlefieldAffixes, 'agiInitMult');   // 战场词缀：先攻敏捷贡献倍率
   const battleId = `battle_${Date.now()}`;
   const hasMiefa=ids.some(id=>!!blocks[id].miefaInput);
+  const hasMolian=!!blocks.B1?.molianInput;
+  const molianPursuit=blocks.B1?.molianInput?.pursuit;
   for (const id of ids) {
     const b = blocks[id];
-    if (b.miefaInput) {
+    if (b.miefaInput||b.molianInput) {
       blocks[id]={...b};
       delete blocks[id].miefaInput;
+      delete blocks[id].molianInput;
+    }
+    if(hasMolian && id!=='B1'){
+      const ch=useCharacters.getState().characters[id];
+      const tags=molianTags([...(ch?.skills??[]),...(ch?.traits??[])]);
+      if(tags.length)blocks[id]={...blocks[id],molianTags:[...new Set([...(b.molianTags??[]),...tags])]};
     }
     participants[id] = {
       id, side: b.side, initiative: rollInitiative(b, agiInitMult, seeded(`${battleId}|init|${id}`)),   // 先攻种子化：同局同 id 可复现
       curHp: b.initHp ?? b.maxHp, curEp: b.initEp ?? b.maxEp, curShield: 0, maxShield: 0,
       status: [], cooldowns: {},
       ...(ctx.rules ? {poise: 100, maxPoise: 100} : {}),
+      ...(id==='B1' && !b.isTransient && !b.miefaInput && b.molianInput?.eligible && b.molianInput.nodes.includes('A0') &&
+        {molian:makeMolianFight(ctx.training?borrowMolianTrial(b.molianInput):b.molianInput,battleId,id)}),
       ...(b.miefaInput && !id.startsWith('MP_') && !b.isTransient && b.miefaInput.charId===id &&
         {miefa:makeMiefaFight(b.miefaInput,battleId,b.maxEp)}),
     };
+  }
+  const pursuit=blocks.B1 && !ctx.training ? participants.B1?.molian : undefined;
+  if(pursuit) {
+    const trail=molianPursuit;
+    if(trail && pursuit.s.route==='hunt' && pursuit.s.stage>=9 && blocks[trail.id]?.name===trail.name &&
+      participants[trail.id]?.side==='enemy' && !blocks[trail.id].isTransient && !trail.id.startsWith('MP_') &&
+      !blocks[trail.id].molianTags?.some(t=>t==='幻象'||t==='替身')) {
+      pursuit.seen.push(trail.id);
+      pursuit.report.usedPursuit=true;
+      pursuit.report.marks.push('猎迹回溯·重逢');
+    }
   }
   for (const id of ids) {
     if (hasMiefa && !participants[id].miefa) {
@@ -518,6 +546,7 @@ export function combatSkillPayment(actor: Combatant, block: CombatStatBlock, ski
   const nonCombat = !hasCombatAction(skill, !!block.duel);
   if (nonCombat) reason = '没有可施展的战斗效果';
   else if (blockedSkill(actor.miefa,skill)) reason = '此技能已封存或由灭法战斗栏控制';
+  else if (blockedMolianSkill(actor.molian,skill)) reason = '请使用魔镰战斗栏';
   else if (rooted(actor) && /位移|瞬移|闪现|突进/.test(skill.name+(skill.skillType??''))) reason = '定身中';
   else if (b1 && power?.locked(skill.id)) reason = '未开启专属形态';
   else if (isSilenced(actor)) reason = '被沉默';
@@ -827,6 +856,9 @@ export function settleAction(opts: ActionOptions): SettleOutcome {
   const result=resolveAction(opts);
   const actor=result.state.participants[opts.actorId];
   if(actor?.miefa)endMiefa(result.state,actor,result.defeated,result.logLines);
+  if(actor && result.state.participants.B1?.molian)
+    afterMolianAction(result.state,actor,opts.kind,result.logLines,!!result.skipped,result.defeated,
+      (source,target,n,name,execute)=>molianImpact(result.state,source,target,n,name,!!execute,result.logLines,result.defeated));
   for(const e of result.state.statusEvents??[]){
     if(e.kind==='healReduced')result.logLines.push(result.state.initialState[e.targetId].name+'受【'+e.name+'】影响，少回复 '+e.hp+' HP。');
   }
@@ -835,6 +867,19 @@ export function settleAction(opts: ActionOptions): SettleOutcome {
     if(line)result.logLines.push(line);
   }
   return result;
+}
+
+// 派生伤害不会再走命中触发器，但照常结算护盾、生命锁、首领阶段和战报。
+function molianImpact(b:BattleState,source:Combatant,target:Combatant,n:number,name:string,execute:boolean,log:string[],defeated:string[]){
+  if(!Number.isFinite(n)||n<=0||target.curHp<=0||target.left)return 0;
+  const amount=Math.max(1,Math.round(n));
+  const hit=execute?{...damageHp(b,target,amount,source.id,true),absorbed:0}:shieldedHit(b,target,amount,source.id,false);
+  log.push(name+' 对 '+b.initialState[target.id].name+' 造成 '+hit.lost+' 点伤害'+hit.note+(hit.absorbed?'，护盾吸收 '+hit.absorbed:'')+'。');
+  addStat(source,'dealt',hit.lost+hit.absorbed);addStat(target,'taken',hit.lost+hit.absorbed);
+  noteMaxHit(b,source.id,target.id,hit.lost+hit.absorbed,name);
+  if(target.curHp<=0){if(!defeated.includes(target.id))defeated.push(target.id);}
+  else log.push(...fireBossPhases(b,target.id));
+  return hit.lost;
 }
 
 function resolveAction(opts: ActionOptions): SettleOutcome {
@@ -860,6 +905,13 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
 
   const controlled = effCombatStats(actor, actorBlock).cannotAct;
   if(actor.miefa)startMiefa(state,actor,logLines);
+  const ml=actor.molian;
+  const scytheBattle=!!state.participants.B1?.molian;
+  if(scytheBattle)beginMolianAction(state,actor,controlled,logLines);
+  if(actor.molianSkillLock && (opts.kind==='skill'||actor.charging)) {
+    delete actor.molianSkillLock;delete actor.charging;logLines.push(actorName+' 的技能被魔镰中止。');
+    return {state,logLines,actorName,defeated,skipped:true};
+  }
   // 蓄力中被控制 → 大招溃散
   if (actor.charging && controlled) {
     logLines.push(`${actorName} 蓄力被打断（被控制），「${actor.charging.name}」溃散。`);
@@ -881,6 +933,19 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   const mf=actor.miefa;
   const contact=new Map<string,MiefaStrike>();
   let movePower=0;
+  let mlMove:MolianMove|undefined;
+  if(!actor.charging && opts.kind==='skill' && opts.skillId?.startsWith(MOLIAN_PREFIX)){
+    const target=state.participants[targetIds[0]];
+    mlMove=ml && molianMoves(state,actor,target).find(v=>MOLIAN_PREFIX+v.name===opts.skillId);
+    if(!target || !mlMove || mlMove.locked || targetIds.length!==1) {
+      logLines.push(mlMove?.locked||'当前无法施展魔镰招式。');
+      return {state,logLines,actorName,defeated,skipped:true};
+    }
+    if(mlMove.cost && interruptEnergy(actor,false,rng,logLines))return {state,logLines,actorName,defeated,skipped:true};
+    const strike=castMolian(state,actor,target,mlMove,logLines);
+    if(!strike)return {state,logLines,actorName,defeated};
+    movePower=strike.power;targetIds=strike.targets;
+  }
   if(mf?.darkAt) {
     actor.defending=true;
     return {state,logLines,actorName,defeated};
@@ -905,7 +970,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     // ── 蓄力中：继续灌注 / 释放 / 中断 ──
     const ch = actor.charging;
     skill = abilities.skills.find((s: Skill) => ch.skillId ? s.id === ch.skillId : s.name === ch.name);
-    if (skill && (!hasCombatAction(skill, duel)||blockedSkill(mf,skill))) skill = undefined;
+    if (skill && (!hasCombatAction(skill, duel)||blockedSkill(mf,skill)||blockedMolianSkill(ml,skill))) skill = undefined;
     if (skill && ch.epPerTurn && interruptEnergy(actor,isMagicSkill(skill),rng,logLines)){
       delete actor.charging;
       return {state,logLines,actorName,defeated,skipped:true};
@@ -950,6 +1015,8 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       return { state, logLines, actorName, defeated };
     }
     if (opts.kind === 'defend') { actor.defending = true; const ep = Math.min(actorBlock.maxEp - actor.curEp, Math.max(5, Math.round(actorBlock.maxEp * EP_REGEN_RATE * 2 * bfNum(state.battlefieldAffixes, 'epRegenMult')))); actor.curEp = Math.min(actorBlock.maxEp, actor.curEp + ep); logLines.push(`${actorName} 摆出防御姿态，${duel ? '至下次行动前直击伤害' : '本回合承受伤害'}减半，回复 ${ep} 点 EP。`); fireTriggers('onDefend', opts.actorId); return { state, logLines, actorName, defeated }; }
+    if(scytheBattle && (opts.kind==='flee'||opts.kind==='protect') && interceptMolian(state,actor,opts.kind,logLines))
+      return {state,logLines,actorName,defeated};
     if (opts.kind === 'protect') {
       const tgt = opts.targetIds.find((id) => state.participants[id] && !state.participants[id].left && state.participants[id].curHp > 0 && state.initialState[id]?.side === actorBlock.side && id !== opts.actorId);
       if (!tgt) { logLines.push(`${actorName} 没有可保护的队友。`); return { state, logLines, actorName, defeated, skipped: true }; }
@@ -1002,7 +1069,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
           else if (ie.kind === 'restoreEp') { const amt = Math.max(ie.amount, Math.round(tb.maxEp * recovPct)); const before = tc.curEp; tc.curEp = Math.min(tb.maxEp, tc.curEp + amt); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 回复 ${tc.curEp - before} 点 EP。`); }
           else if (ie.kind === 'shield') { const amt = Math.max(ie.amount, Math.round(tb.maxHp * Math.min(0.4, 0.05 + ie.grade * 0.015))); if (duel) tc.shieldUntil = opts.actorId; tc.curShield = Math.max(tc.curShield, amt); tc.maxShield = Math.max(tc.maxShield, amt); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 罩上 ${amt} 点护盾。`); }
           else if (ie.kind === 'buff') { applyCombatStatus(tc, { name: '力量', emoji: '💪', tone: 'buff', effect: '攻击提升', rounds: 3, mod: { strengthStacks: 3 }, toEnemy: false }, state.round); logLines.push(`${actorName} 用「${ie.name}」强化了 ${tb.name} 的攻击。`); }
-          else if (ie.kind === 'cleanse') { const n = removeStatuses(state,tc,opts.actorId,true) + clearMarks(tc,true); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 解除了 ${n} 个负面状态。`); }
+          else if (ie.kind === 'cleanse') { if(scytheBattle)cleanseMolian(state,tc,logLines);const n = removeStatuses(state,tc,opts.actorId,true) + clearMarks(tc,true); logLines.push(`${actorName} 用「${ie.name}」为 ${tb.name} 解除了 ${n} 个负面状态。`); }
           else logLines.push(`${actorName} 使用了「${ie.name}」。`);
         }
       }
@@ -1016,6 +1083,10 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     }
     if (skill) {
       const { reason, ep, bar, amount, nonCombat } = combatSkillPayment(actor, actorBlock, skill, power);
+      if(blockedMolianSkill(ml,skill)){
+        logLines.push('请从魔镰战斗栏选择招式。');
+        return {state,logLines,actorName,defeated,skipped:true};
+      }
       if(blockedSkill(mf,skill)) {
         logLines.push('「'+skill.name+'」已封存或由灭法战斗栏控制。');
         return {state,logLines,actorName,defeated,skipped:true};
@@ -1093,7 +1164,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
   const elem = skillElement(skillText);   // 技能元素通道（元素反应 P3 用；与词缀同一嗅探）
   const envTag = env.mult !== 1 ? `（${env.by}${env.mult > 1 ? '+' : ''}${Math.round((env.mult - 1) * 100)}%）` : '';
   const bfBlock = bfNum(state.battlefieldAffixes, 'blockMult');
-  const label = (skill ? '「'+skill.name+'」' : mf?.issued || '普通攻击') + (chargeMult > 1 ? '·蓄力' : '');
+  const label = (skill ? '「'+skill.name+'」' : mlMove?.name || mf?.issued || '普通攻击') + (chargeMult > 1 ? '·蓄力' : '');
   if (skill) actor.lastSkillIds = [skill.id, ...(actor.lastSkillIds ?? [])].slice(0, 2);   // 记最近两次施放（敌AI「不连放同技」读取）
   const myEff = effCombatStats(actor, actorBlock);
   const atkTier = magic ? myEff.matk : myEff.patk;
@@ -1206,7 +1277,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     }
     switch (e.tag) {
       case 'deal': case 'pierce': case 'lifesteal': case 'execute': {
-        const times = Math.max(1, (e.times ?? 1) + (e.tag === 'deal' ? (myPassive.extraHits ?? 0) : 0));   // 被动多段：deal 额外段数
+        const times = mlMove ? 1 : Math.max(1, (e.times ?? 1) + (e.tag === 'deal' ? (myPassive.extraHits ?? 0) : 0));   // 魔镰主动招每次落镰只判一次
         if (duel) {
           // 同一招的连段共用防御、力量加成、暴击和触发判定。追加段折合为有限增幅。
           for (const tid of ids) {
@@ -1261,6 +1332,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
           const heal = healAmount(e, atkTier, mvu ? tb.maxHp : undefined);
           const amt = duel ? Math.min(Math.round(tb.maxHp * .35), mvu ? heal : Math.round(heal * .45)) : heal;
           const before = tc.curHp; recoverLife(state,tc,amt,tb.maxHp);
+          if(scytheBattle&&tc.curHp>before)state.participants.B1.molian!.response='治疗';
           logLines.push(`${actorName} 以${label}为 ${tb.name} 回复 ${tc.curHp - before} 点生命。`);
           addStat(actor, 'healed', tc.curHp - before);
         }
@@ -1279,6 +1351,7 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
         for (const tid of ids) {
           const tc = state.participants[tid]; const tb = state.initialState[tid]; if (!tc || !tb) continue;
           const n = removeStatuses(state,tc,opts.actorId,true) + clearMarks(tc,true);
+          if(scytheBattle)cleanseMolian(state,tc,logLines);
           logLines.push(`${actorName} 以${label}为 ${tb.name} 净化了 ${n} 个减益。`);
         }
         break;
@@ -1324,6 +1397,8 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     }
     const tc = state.participants[tid]; const tb = state.initialState[tid];
     if (!tc || !tb) return;
+    if(scytheBattle && (tc.molian?.dodge||tc.molian?.clone) && spec.target==='enemy' && selected.length<=1 &&
+       interceptMolian(state,tc,'hit',logLines,ml?.locked===tid)){avoided.add(tidIn);return;}
     const defTier = magic ? effCombatStats(tc, tb).mdef : effCombatStats(tc, tb).pdef;
     // 斩杀：目标 HP 占比 ≤ 阈值 → 直接打到 0（仍遵守锁血/不死）
     if (e.tag === 'execute' && !(mf && (mf.plan.blade || mf.issued)) && tc.curHp / Math.max(1, tb.maxHp) <= EXECUTE_THRESHOLD) {
@@ -1389,8 +1464,14 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
     }
     if(mf && melee && contact.has(tid) && dmg>tc.curShield)contact.get(tid)!.body=true;
     if(tc.miefa)dmg=miefaDefense(state,tc,magic,skillText,dmg,logLines);
+    const mlDirect=ml && (mlMove || opts.kind==='attack'&&!skill);
+    if(mlDirect) dmg=beforeMolianHit(state,actor,tc,tidIn,mlMove,dmg,stance,logLines);
+    if(scytheBattle)dmg=defendMolian(state,actor,tc,skill,dmg,melee,logLines,
+      (source,target,n,name)=>molianImpact(state,source,target,n,name,false,logLines,defeated));
     const crit = pipe.crit;   // 被动：暴击
-    const { absorbed, lost, note } = shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce');
+    const { absorbed, lost, note } = mlMove?.execute&&dmg>0&&tc.curShield<=0
+      ? {...damageHp(state,tc,dmg,opts.actorId,true),absorbed:0}
+      : shieldedHit(state, tc, dmg, opts.actorId, e.tag === 'pierce');
     const shieldTag = absorbed > 0 ? `（护盾抵消 ${absorbed}）` : '';
     const pierceTag = e.tag === 'pierce' ? '（穿透）' : '';
     logLines.push(`${actorName} ${label}${crit ? '·暴击' : ''} 命中 ${tb.name}，造成 ${lost} 点伤害${note}${shieldTag}${pierceTag}${envTag}。`);
@@ -1446,6 +1527,8 @@ function resolveAction(opts: ActionOptions): SettleOutcome {
       const { lost: sl } = damageHp(state,actor,th,tid);
       if (sl > 0) { logLines.push(`${tb.name} 的荆棘反弹 ${sl} 点伤害给 ${actorName}。`); addStat(tc, 'dealt', sl); addStat(actor, 'taken', sl); if (actor.curHp <= 0) pushDefeated(opts.actorId); }
     }
+    if(mlDirect)afterMolianHit(state,actor,tc,tidIn,mlMove,lost,absorbed,!!applied.size,atkTier,
+      logLines,(source,target,n,name,execute)=>molianImpact(state,source,target,n,name,!!execute,logLines,defeated));
     if (tc.curHp <= 0) pushDefeated(tid);
     logLines.push(...fireBossPhases(state, tid));   // BOSS 压过阶段线 → 转阶段（文案进战报「关键」段）
     // 条件触发：攻方命中 / 守方受击 / 击杀（触发产出的效果不再嵌套触发，避免递归）
@@ -1604,14 +1687,14 @@ function limitedTargets(ids: string[], skill?: Skill): string[] {
 export function previewTargets(state: BattleState, actorId: string, targetId?: string, skill?: Skill): ActionPreview[] {
   const actor = state.participants[actorId], b = state.initialState[actorId];
   if (!actor || !b || actor.left || actor.curHp <= 0 || isDomainSkill(skill)) return [];
-  if (skill && !hasCombatAction(skill, !!state.rules)) return [];
+  if (skill && (!hasCombatAction(skill, !!state.rules)||blockedMolianSkill(actor.molian,skill))) return [];
   if (state.rules && skill && specialTarget(skill)) return []; // 非攻击的特殊技由 specialAction 预览。
   const mode = actionTarget(skill,!!state.rules);
   const enemy = b.side === 'player' ? 'enemy' : 'player';
   const side = mode === 'ally' || mode === 'self' || mode === 'allAlly' ? b.side : enemy;
   const group = mode === 'allAlly' || mode === 'allEnemy' || mode === 'all';
   const ids = group ? limitedTargets(aliveIds(state, side), skill) : [mode === 'self' ? actorId : targetId || (side === b.side ? actorId : aliveIds(state, side)[0])].filter(Boolean);
-  if (!state.rules && !Object.values(state.participants).some(p=>p.miefa)) return ids.flatMap(id => {
+  if (!state.rules && !Object.values(state.participants).some(p=>p.miefa||p.molian)) return ids.flatMap(id => {
     const p = previewAction(state, actorId, id, skill);
     return p ? [p] : [];
   });
@@ -1649,7 +1732,7 @@ export function previewTargets(state: BattleState, actorId: string, targetId?: s
 }
 
 export function previewAction(state: BattleState, actorId: string, targetIdIn?: string, skillIn?: Skill): ActionPreview | null {
-  if (state.rules === 'duel-v2' || Object.values(state.participants).some(p=>p.miefa)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
+  if (state.rules === 'duel-v2' || Object.values(state.participants).some(p=>p.miefa||p.molian)) return previewTargets(state, actorId, targetIdIn, skillIn)[0] ?? null;
   const actor = state.participants[actorId]; const actorBlock = state.initialState[actorId];
   if (!actor || !actorBlock || actor.left) return null;
   const power = combatPower(state);

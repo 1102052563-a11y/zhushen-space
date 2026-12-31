@@ -7,6 +7,7 @@ import {
 import { targetScoreFor } from './equipAscend';
 import { itemFromGem, stripGemEffect } from './gemEngine';
 import { isLoanItem } from './mpExchangeGuard';
+import { isBoundScythe } from './molianBinding';
 import { recordPanelFact } from './panelHistory';
 import { pushSceneNotice } from './allocNotice';
 import { addProduct, payManufacturing } from './manufacturingCommon';
@@ -19,7 +20,7 @@ export const OUTCOME_TEXT: Record<EnhanceOutcome, string> = {
 
 export function canSelectEquipment(it: InventoryItem) {
   const level = it.enhanceLevel ?? 0;
-  return isEnhanceable(it.category) && !it.locked && !it.archived && !isLoanItem(it) && !isResourcePseudoItem(it)
+  return isEnhanceable(it.category) && !it.locked && !isBoundScythe(it) && !it.archived && !isLoanItem(it) && !isResourcePseudoItem(it)
     && Number.isSafeInteger(it.quantity) && it.quantity > 0 && Number.isInteger(level) && level >= 0;
 }
 

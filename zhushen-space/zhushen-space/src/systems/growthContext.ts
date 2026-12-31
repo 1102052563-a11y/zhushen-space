@@ -1,7 +1,9 @@
 import { miefaStory } from './miefaRuntime';
+import { molianStory } from './molianRuntime';
+import { MOLIAN_TREE_ID } from './molian';
 import { sameProf, useCharacters, type Recipe, type Skill, type SubProfession } from '../store/characterStore';
 import { subProfMastery, subProfTreeProgress, useSubProfTree } from '../store/subProfTreeStore';
-import { skillTreeProgress, useSkillTree } from '../store/skillTreeStore';
+import { acquiredMolian, skillTreeProgress, useSkillTree } from '../store/skillTreeStore';
 import type { InventoryItem } from '../store/itemStore';
 import { inspectLearnedRecipe, learnedMode } from './craftLearned';
 import { isUnlocked } from './skillTree';
@@ -62,7 +64,7 @@ export function growthDirection(input: string, inventory: InventoryItem[], jobs:
     const tree = (main ? useSkillTree : useSubProfTree).getState().trees[target.treeId];
     const node = tree?.nodes.find(n => n.id === target.nodeId);
     const page = (main ? skillTreeProgress : subProfTreeProgress)('B1',target.treeId);
-    if (node && !isUnlocked(page,node.id) && !skills.some(s => s.name === node.grants.skill?.name)) {
+    if (node && (target.treeId!==MOLIAN_TREE_ID || acquiredMolian()) && !isUnlocked(page,node.id) && !skills.some(s => s.name === node.grants.skill?.name)) {
       lines.push('玩家追踪「' + safe(tree.profession) + ' · ' + safe(node.name) +
         '」，节点未点亮。若有合适导师，可给训练、传承条件或试炼线索。不能代学、当作已会或擅自转职。');
     }
@@ -78,7 +80,7 @@ export function currentGrowthContext(input: string, inventory: InventoryItem[]) 
   if (!input.trim()) return '';
   const owner = useCharacters.getState().characters.B1;
   const jobs = owner?.subProfessions ?? [], skills = owner?.skills ?? [];
-  const lines = [miefaStory(input), growthDirection(input, inventory, jobs, skills)];
+  const lines = [miefaStory(input), molianStory(input), growthDirection(input, inventory, jobs, skills)];
   const action = work.test(input) || lesson.test(input) || task.test(input) ||
     jobs.some(sp => sp.recipes?.some(r => usesTechnique(input, r.name, sp.name)));
   if (action && !/买下|购买|出售|卖掉|售出|交易成品/.test(input)) {

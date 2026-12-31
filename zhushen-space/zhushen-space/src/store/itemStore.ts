@@ -1,5 +1,6 @@
 import { isBrokenDurability } from '../systems/mvu/itemLifecycle';
 import { isLoanItem } from '../systems/mpExchangeGuard';
+import { isBoundScythe } from '../systems/molianBinding';
 import { isRestoringState, onStateCommit, rethrowInStateTransaction } from '../systems/stateTransactionCore';
 import { panelEntries, panelItemReserved } from '../systems/panelHistory';
 import { create } from 'zustand';
@@ -324,6 +325,7 @@ export interface SocketedGem {
 }
 
 export interface InventoryItem {
+  molianBinding?: 'practice'|'relic';
   id: string;
   name: string;
   category: ItemCategory;
@@ -522,7 +524,7 @@ const recipeStack = (it: { tags?: string[]; effect?: string; category?: string }
 
 export const useItems = create<ItemState>()(
   persist(
-    (set): ItemState => ({
+    (set,get): ItemState => ({
       personalVault: [],
       items: [],
       currency: { 乐园币: 0, 灵魂钱币: 0, 技能点: 0, 黄金技能点: 0 },
@@ -552,6 +554,9 @@ export const useItems = create<ItemState>()(
 
       addItem: (item, source, eventId) =>
         set((s) => {
+          const bound=s.items.find(it=>isBoundScythe(it)&&
+            (it.id===(item as {id?:string}).id || it.molianBinding===item.molianBinding || it.name===item.name));
+          if(bound) return s;
           if (isBrokenDurability(item.durability)) item = { ...item, equipped: false, equipSlot: undefined };
           // 防御网：任何入库路径(开箱/赠予/导入)都把复合品级收敛为单一档（与 stateParser 同护栏）
           if (item.gradeDesc) {
@@ -615,11 +620,18 @@ export const useItems = create<ItemState>()(
           if (it.id !== id) return it;
           const next = { ...it, ...patch };
           if (it.forgeName?.locked) { next.name = it.name; next.forgeName = it.forgeName; }
+          if(isBoundScythe(it)) {
+            // 允许耐久、穿戴和强化，阻止解锁、改号、转移、拆分或抹掉传承绑定。
+            Object.assign(next,{id:it.id,name:it.name,category:it.category,quantity:1,locked:true,
+              archived:it.archived,molianBinding:it.molianBinding,tags:Array.from(new Set([...it.tags,...(next.tags??[])]))});
+          }
+
           return (next.equipped || next.equipSlot) && isBrokenDurability(next.durability)
             ? { ...next, equipped: false, equipSlot: undefined } : next;
         }) })),
 
       removeItem: (id) => {
+        if(isBoundScythe(get().items.find(it=>it.id===id)))return;
         markAccountedRemoval(id);   // 经官方方法移除（多为交易/赠予等主动转出）→ 登记，看门狗不误捞
         set((s) => {
           const it = s.items.find((x) => x.id === id);
@@ -634,6 +646,7 @@ export const useItems = create<ItemState>()(
       consumeItem: (id, quantity) =>
         set((s) => {
           const it0 = s.items.find((x) => x.id === id);
+          if(isBoundScythe(it0))return s;
           if (it0) { try { itemConsume(it0.name, it0.gradeDesc, quantity); } catch { /* 物品影子记账失败绝不阻断 */ } }
           return {
             items: s.items.flatMap((it) => {
@@ -649,6 +662,7 @@ export const useItems = create<ItemState>()(
 
       // 移入「最近删除」回收站：从背包移除 + 记下删除回合与原因（解除装备态，恢复时不占槽）；表头去重保最近，封顶 100
       binItem: (item, info) => {
+        if(isBoundScythe(get().items.find(it=>it.id===item.id)))return;
         markAccountedRemoval(item.id);   // 进最近删除也登记（与 binIds 双保险，防 recentlyDeleted 单回合溢出 100 时漏判）
         set((s) => {
           logItemEvent(s.itemTurn, info?.kind === 'used' ? '消耗/使用' : '销毁/丢失', item.name, info?.reason);
@@ -665,7 +679,8 @@ export const useItems = create<ItemState>()(
       // 批量移入回收站：玩家在储存空间勾选多件后一次性删除（锁定/装备件由调用方先剔除）。
       // 一次 set 完成，避免逐件调 binItem 触发 N 次持久化写入（100+ 件时明显卡顿）。
       binItems: (items, info) => {
-        const list = (items ?? []).filter(Boolean);
+        const bound=new Set(get().items.filter(isBoundScythe).map(it=>it.id));
+        const list = (items ?? []).filter(it=>it && !bound.has(it.id));
         if (list.length === 0) return;
         for (const it of list) markAccountedRemoval(it.id);
         set((s) => {

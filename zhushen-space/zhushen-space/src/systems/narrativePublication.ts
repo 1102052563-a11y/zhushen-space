@@ -1,4 +1,5 @@
 import { acceptMiefaStory } from './miefaRuntime';
+import { acceptMolianStory } from './molianRuntime';
 import { useCombat } from '../store/combatStore';
 import { stripLocalImages } from '../plugins/metheusRegex';
 import { combatAftercare } from './narrativeVitals';
@@ -285,6 +286,12 @@ export function createNarrativePublication(ctx: Publication) {
         result.content = result.content.replace(marker,'【灭法试炼通过，请回传承页交付】');
         result.evolution = result.evolution.replace(marker,'【灭法试炼通过】');
         result.raw = result.raw?.replace(marker,'【灭法试炼通过】');
+      }
+      if (acceptMolianStory(result.content, book.turn, lastUserInputRef.current)) {
+        const marker = /【魔镰试炼通过·[A-Z0-9]+】/g;
+        result.content = result.content.replace(marker,'【魔镰试炼通过，请回魔镰传承交付】');
+        result.evolution = result.evolution.replace(marker,'【魔镰试炼通过】');
+        result.raw = result.raw?.replace(marker,'【魔镰试炼通过】');
       }
       return result;
     });

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { describeCombatAction } from './combatProse';
 import { blockedSkill } from './miefaCombat';
+import { MOLIAN_PREFIX, molianMoves, blockedMolianSkill } from './molianCombat';
 import { MIEFA_PREFIX, miefaMoves } from './miefaCombatActions';
 import { specialAction } from './combatSpecial';
 import { useItems } from '../store/itemStore';
@@ -33,6 +34,17 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
   const { kind, targetIds, skillId, line, itemId } = action;
   let isStatusCast=false;
   const actor=state.participants[actorId];
+  if(kind==='skill' && !actor?.charging){
+    if(skillId?.startsWith(MOLIAN_PREFIX)) {
+      if(!actor?.molian || useCombat.getState().config.autoBattle || targetIds.length!==1)return;
+      const option=molianMoves(state,actor,state.participants[targetIds[0]]).find(v=>MOLIAN_PREFIX+v.name===skillId);
+      if(!option || option.locked)return;
+      isStatusCast=!option.power;
+    } else {
+      const sk=useCharacters.getState().characters[actorId]?.skills?.find(s=>s.id===skillId||s.name===skillId);
+      if(sk && blockedMolianSkill(actor?.molian,sk))return;
+    }
+  }
   if(actor?.miefa && kind==='skill' && !actor.charging && !actor.miefa.reseal){
     const kit=useCharacters.getState().characters[actorId]?.skills;
     const sk=kit?.find(s=>s.id===skillId || s.name===skillId);
@@ -64,6 +76,7 @@ export function applyCombatHand(state: BattleState, actorId: string, action: Act
     const equipment = actorId === 'B1' ? useItems.getState().items : useNpc.getState().npcs[actorId]?.items;
     const weapon = equipment?.find(item => item.equipped && item.category === '武器')?.name;
     const skillName = skillId?.startsWith(MIEFA_PREFIX) && actor?.miefa ? skillId.slice(MIEFA_PREFIX.length)
+      : skillId?.startsWith(MOLIAN_PREFIX) && actor?.molian ? skillId.slice(MOLIAN_PREFIX.length)
       : skillId && useCharacters.getState().characters[actorId]?.skills?.find(s => s.id === skillId)?.name;
     // 只用本次出手的前后快照，避免把下一轮的持续伤害和形态维持费写成本招的伤害。
     const narration = out.skipped && out.logLines.some(s => /专属形态已解除|技能已失效|没有可施展/.test(s))

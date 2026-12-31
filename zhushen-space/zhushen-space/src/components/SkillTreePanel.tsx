@@ -2,6 +2,8 @@ import { reportGenerationFailure } from '../systems/generationDiagnostics';
 import { TreeWorkspace } from './TreeWorkspace';
 import { MIEFA_TREE_ID, MIEFA_LEGACY_ID, miefaHasLegacy } from '../systems/miefaTree';
 import { MiefaPanel } from './MiefaPanel';
+import { MOLIAN_TREE_ID } from '../systems/molian';
+import { MolianPanel } from './MolianPanel';
 import { useState } from 'react';
 import { useSkillTree, nodeEffectiveGrant, skillTreeProgress, type NodeGrants } from '../store/skillTreeStore';
 import { openGrowthPanel, useGrowthFocus } from '../systems/growthLinks';
@@ -69,7 +71,8 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const treeList = Object.values(trees).filter(t=>t.id!==MIEFA_LEGACY_ID || miefaHasLegacy(current));
   const active = current?.activeTreeId ? trees[current.activeTreeId] : undefined;
   const tree = (browse && trees[browse]) || active ||
-    treeList.find(t => t.id !== MIEFA_TREE_ID && t.profession && t.profession === profile.profession) || treeList[0];
+    treeList.find(t => t.id !== MIEFA_TREE_ID && t.id !== MOLIAN_TREE_ID && t.profession && t.profession === profile.profession) ||
+    treeList.find(t => t.id !== MOLIAN_TREE_ID) || treeList[0];
   const preview = !!tree && tree !== active;
   const prog = skillTreeProgress('B1', tree?.id);
   const busy = !!upgradingId || !!embeddingId || !!awakeningId;
@@ -103,11 +106,19 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const deltaLabel = attrDeltaText(diff) || '六维不变';
   const activate = () => {
     if (!tree || !preview || busy || useSkillTree.getState().progress.B1 !== current) return;
-    const tip = active?.id === MIEFA_TREE_ID ? '切走后暂停灭法传承，选回可继续。' :
-      tree.id === MIEFA_TREE_ID ? (current?.miefa?.nodes.includes('A0') ? '将恢复灭法传承及绝魔限制。' : '请在「灭法传承」确认初醒后启用职业能力。') : '';
+    const tip = [
+      active?.id === MIEFA_TREE_ID && '切走后暂停灭法传承，选回可继续。',
+      active?.id === MOLIAN_TREE_ID && '切走后暂停魔镰技能与试炼，已付代价保留。',
+      tree.id === MIEFA_TREE_ID && (current?.miefa?.nodes.includes('A0') ? '将恢复灭法传承及绝魔限制。' : '请在「灭法传承」确认初醒后启用职业能力。'),
+      tree.id === MOLIAN_TREE_ID && (current?.molian?.nodes.includes('A0') ? '将恢复已学的魔镰传承，请确认武器已装备。' : '请进入「魔镰传承」完成井底引导，亲手点亮初醒后启用。'),
+    ].filter(Boolean).join('');
     if (active && !window.confirm('主修由「' + (active.title || active.profession) + '」切换到「' + (tree.title || tree.profession) + '」？\n' +
       deltaLabel + '。原树进度、已学技能和正式职业保留。星核与属性改按新主修生效。' + tip)) return;
     setActiveTree('B1', tree.id);
+    if (useSkillTree.getState().progress.B1?.activeTreeId !== tree.id) {
+      setUpMsg('本次未切换主修，请结束战斗并核对当前进度。');
+      return;
+    }
     setUpMsg('主修已设为「' + tree.profession + '」，正式职业不变。' + tip);
   };
 
@@ -255,7 +266,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
       if (raw?.trait && typeof raw.trait === 'object') terminal.trait = raw.trait;
       if (c && (c.ptAttr || c.name)) {
         const core = { itemName: item.name, name: c.name || item.name, effect: c.effect || '', ptAttr: c.ptAttr, radius: selNode.socketRadius };
-        if (tree.id===MIEFA_TREE_ID) {
+        if (tree.id===MIEFA_TREE_ID || tree.id===MOLIAN_TREE_ID) {
           useSkillTree.getState().embedSocket('B1', selNode.id, core);
           setUpMsg('星核已嵌入，强化范围内点亮的微星。');
         } else if (terminal.skill || terminal.trait) {
@@ -281,6 +292,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
           <button type="button" onClick={activate}>设为主修</button>
         </div>}
         {tree?.id===MIEFA_TREE_ID && <MiefaPanel close={onClose} />}
+        {tree?.id===MOLIAN_TREE_ID && <MolianPanel preview={preview} close={onClose} select={selectNode} />}
         <TreeTargetLink close={onClose} jump={browseTo} />
       </>}
       controls={tree && <>

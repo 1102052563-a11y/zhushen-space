@@ -33,7 +33,7 @@ const skillKeys = {
   id: '_编号', name: '名称', skillType: '类型', level: '等级', rarity: '品级', effect: '效果', cooldown: '冷却',
   cost: '消耗', target: '目标', damage: '伤害', attrBonus: '属性加成', desc: '描述', layerProgress: '层级进度',
   layers: '总层数', layerEffects: '各层效果', tags: '标签', note: '备注', numeric: '_数值', addedAt: '_加入时间',
-} satisfies Record<Exclude<keyof Skill, 'effectDetail' | 'duelRules'>, string>; // 细化说明只读，演练规则仅在本地使用。
+} satisfies Record<Exclude<keyof Skill, 'effectDetail' | 'duelRules' | 'molianGrant'>, string>; // 授予来源只由技能树维护，不能由正文写入。
 
 export function skillView(sk: Skill, owner = 'B1') {
   return {

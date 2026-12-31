@@ -1,5 +1,7 @@
 import { PanelMark } from './PanelChrome';
 import { MiefaCombatPanel } from './MiefaCombatPanel';
+import { MolianCombatPanel } from './MolianCombatPanel';
+import { blockedMolianSkill, molianReports } from '../systems/molianCombat';
 import { blockedSkill, miefaReports, upkeep, maxStage } from '../systems/miefaCombat';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useArena } from '../store/arenaStore';
@@ -75,6 +77,11 @@ function EndStats({ battle }: { battle: BattleState }) {
         {[battle.initialState[r.charId].name+' · 灭法', '燃能 '+r.burned, '真伤 '+r.damage, '斩杀 '+r.executions,
           r.soul && r.soul+'核',r.spirit!=='无' && '魔灵'+r.spirit,r.sleepDays && '休眠 '+r.sleepDays+' 日',
           r.digestDays && '消化 '+r.digestDays+' 日',r.corruption && '刀魔化 '+r.corruption+'%'].filter(Boolean).join(' · ')}
+      </div>)}
+      {molianReports(battle,battle.victor).map(r=><div key={'molian-'+r.charId} className="text-xs text-amber-200">
+        {battle.initialState[r.charId]?.name} · 魔镰　斩杀 {r.executions} · 回补 {r.healed}
+        {r.events.length > 0 && <details><summary>查看魔镰战报</summary>
+          {r.events.map((line,i) => <div key={i}>{line}</div>)}</details>}
       </div>)}
       {mh && (
         <div className="text-[11px] text-amber-300/90">
@@ -439,9 +446,9 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
   const itemEffect = selItem && inferItemEffect(selItem);
 
   const activeSkills = useMemo(() => actorSkills.filter(s =>
-    !blockedSkill(curActor?.miefa,s) &&
+    !blockedSkill(curActor?.miefa,s) && !blockedMolianSkill(curActor?.molian,s) &&
     (duel ? !isPassiveAbility(s) : !/被动/.test(s.skillType ?? '')) && hasCombatAction(s,duel)
-  ), [actorSkills, duel,curActor?.miefa]);
+  ), [actorSkills, duel,curActor?.miefa, curActor?.molian]);
   const selSkill = activeSkills.find((s) => s.id === skillId);
   const skillCd = (id: string) => curActor?.cooldowns?.[id] ?? 0;
   // EP 消耗单一来源（与引擎/敌AI同一函数：authored 与品级×maxEp 百分比取大）；蓄力技当回合只需一半
@@ -745,6 +752,9 @@ export default function CombatPanel({ onPlayerAction, onUndo, canUndo, mpMode, m
               {curActor?.miefa && !apiBusy && !autoOn && !failure && <MiefaCombatPanel
                 key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
                 cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
+              {curActor?.molian && !apiBusy && !autoOn && !failure && <MolianCombatPanel
+                key={battle.battleId+curActor.id} actor={curActor} battle={battle} target={target}
+                silenced={silenced} cast={(ids,skill)=>onPlayerAction('skill',ids,skill)} />}
               <div className="cb-actions" data-duel={duel}>
                 {availableActions.map(a => {
                   const Ic = combatIconFor(a);

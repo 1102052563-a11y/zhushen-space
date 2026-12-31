@@ -1,5 +1,6 @@
 import './AtlasViews.css';
 import { isLoanItem } from '../systems/mpExchangeGuard';
+import { isBoundScythe, SCYTHE_LOCK } from '../systems/molianBinding';
 import { PanelMark } from './PanelChrome';
 import { AtlasEmpty } from './AtlasViews';
 import { useEffect, useMemo, useState } from 'react';
@@ -65,7 +66,7 @@ export default function AccountVaultPanel({ onClose }: { onClose: () => void }) 
 
   const list = useMemo(() => Object.values(entries).sort((a, b) => b.storedAt - a.storedAt), [entries]);
   // 可存入=未装备的一切（含**锁定物**：仓库是安全存放不是删除，锁定的贵重道具/特殊物品正该存进来）。已装备的需先卸下。
-  const depositable = useMemo(() => items.filter((it) => !it.equipped && !isLoanItem(it)), [items]);
+  const depositable = useMemo(() => items.filter((it) => !it.equipped && !isLoanItem(it) && !isBoundScythe(it)), [items]);
 
   const toast = (m: string) => { setFlash(m); setTimeout(() => setFlash((c) => (c === m ? '' : c)), 2200); };
 
@@ -183,6 +184,7 @@ export default function AccountVaultPanel({ onClose }: { onClose: () => void }) 
                 </>
               )}
             </div>
+            {items.some(isBoundScythe) && <p className="text-xs text-amber-300">{SCYTHE_LOCK}</p>}
             {depositable.length === 0 && <div className="text-center text-dim/40 text-xs font-mono py-12">— 背包里没有可存入的物品 —</div>}
             {depositable.map((it) => {
               const sel = selDep.has(it.id);

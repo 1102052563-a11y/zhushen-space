@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSkillTree, type NodeGrants } from '../store/skillTreeStore';
+import { MOLIAN_TREE_ID } from '../systems/molian';
 import { useCharacters } from '../store/characterStore';   // 读主角技能/天赋栏 → 挂到节点
 import { validateTree, autoLayout, defaultCost, attrDeltaText, treeBounds, SKILLTREE_TUNING, clampRanksToMaxRank } from '../systems/skillTree';
 import { TIERS } from '../systems/derivedStats';
@@ -123,7 +124,7 @@ export default function SkillTreeManager() {
   };
   const doValidate = () => { if (tree) { const v = validateTree(tree); setValid({ errors: v.errors, warnings: v.warnings }); flash(v.ok ? '校验通过' : `${v.errors.length} 个错误`); } };
   const setActive = () => {
-    if (!tree) return;
+    if (!tree || tree.id === MOLIAN_TREE_ID) return;
     const v = validateTree(tree);
     if (!v.ok) { setValid({ errors: v.errors, warnings: v.warnings }); flash('有错误，无法启用：' + v.errors[0]); return; }
     st.setActiveTree('B1', tree.id); flash(`已设为主角当前技能树：${tree.title || tree.profession}`);
@@ -219,8 +220,11 @@ export default function SkillTreeManager() {
         setValid({ errors: v.errors, warnings: v.warnings }); flash('生成的树有误：' + v.errors[0]); return;
       }
       const t = autoLayout(v.tree);
+      if (t.id === MOLIAN_TREE_ID) throw new Error('魔镰传承使用内置编号，请在技能树界面选择主修。');
       st.upsertTree(t); setEditId(t.id); setSelId(undefined); setPickIds(new Set());
-      st.setActiveTree('B1', t.id);   // 生成即设为主角当前生效技能树（治「生成完游戏里没变」）
+      // 同名自建树只保存模板。生成或浏览不能替玩家选定魔镰。
+      if (prof !== '魔镰' && t.profession !== '魔镰') st.setActiveTree('B1', t.id);
+      const activated = useSkillTree.getState().progress.B1?.activeTreeId === t.id;
       const filled = t.nodes.filter((n) => n.grants?.skill || n.grants?.trait).length;
       const missing = skillNodes.length - mergedCnt;
       const extra: string[] = [];
@@ -229,7 +233,7 @@ export default function SkillTreeManager() {
       if (extra.length) planTrace.fail(extra.join('；'));
       if (missing > 0) extra.push(`${missing}/${skillNodes.length} 个技能未详写成功（多半是详写阶段被接口截断/报错，可重新生成、或对该节点单独补）`);
       setValid({ errors: [], warnings: [...v.warnings, ...extra] });
-      flash(`已生成并设为当前生效树（${t.nodes.length}节点 / ${t.branches.length}流派 / ${filled}个技能）${extra.length ? '·' + extra.join('；') : '，可继续编辑'}`);
+      flash(`${activated ? '已生成并设为当前生效树' : '模板已保存，请在技能树界面手动选择'}（${t.nodes.length}节点 / ${t.branches.length}流派 / ${filled}个技能）${extra.length ? '·' + extra.join('；') : '，可继续编辑'}`);
     } catch (e: any) {
       planTrace.fail(e);
       flash('生成失败：' + (e?.message || String(e)));
@@ -381,7 +385,8 @@ export default function SkillTreeManager() {
         onSelect={id => { setEditId(id); setSelId(undefined); setValid(null); setMsg(''); }}
         onTitle={title => tree && st.updateTreeMeta(tree.id, { title })}
         onNew={newTree} onImport={() => fileRef.current?.click()} onExport={exportTree}
-        onDelete={delTree} onValidate={doValidate} onActivate={setActive} />
+        onDelete={delTree} onValidate={doValidate} onActivate={tree?.id === MOLIAN_TREE_ID ? undefined : setActive} />
+      {tree?.id === MOLIAN_TREE_ID && <p className="tm-empty">此处只编辑模板。请在游戏的技能树界面设为主修，完成井底引导并确认初醒后，魔镰传承才会生效。</p>}
       <input ref={fileRef} type="file" accept=".json,.tree.json" className="hidden" onChange={importTree} />
       <SharedFeatureApi group="trees" />
       <TreeGeneration empty={!tree} busy={genBusy} onGenerate={aiGen}

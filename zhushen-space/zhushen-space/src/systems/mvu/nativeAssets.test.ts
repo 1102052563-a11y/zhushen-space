@@ -18,6 +18,25 @@ it('原生更新可写入耐久变化，但不会改写已锁定的真名或真�
   expect(result).toMatchObject({name:sword.name,forgeName:original.forgeName,durability:'1/5'});
 });
 
+it('魔镰传承实物可磨损，原生整行删除、消耗、改名和赠送都不转走实物', () => {
+  const bound: InventoryItem = { ...sword, molianBinding: 'relic' };
+  const row = { 名称: bound.name, 数量: 1, 已锁定: true, 耐久: '2/5' };
+  const before = { 背包: { [bound.id]: row } };
+  for (const edit of [undefined, { 数量: 0 }, { 移除: true }]) {
+    const after = { 背包: edit ? { [bound.id]: { ...row, ...edit } } : {} };
+    expect(nativeInventory('B1', [bound], before, after)).toEqual([bound]);
+    expect(isAccountedRemoval(bound.id)).toBe(false);
+  }
+  const change = { ...row, 名称: '仿品', 数量: 2, 已锁定: false, 耐久: '1/5' };
+  expect(nativeInventory('B1', [bound], before, { 背包: { [bound.id]: change } }))
+    .toMatchObject([{ name: bound.name, locked: true, quantity: 1, durability: '1/5' }]);
+  useItems.setState({ items: [bound] });
+  expect(() => applyNativeAssets(before, { ...before, 交易事件: [
+    { 类型: '赠送', 对方: 'C1', 交出: [{ 编号: bound.id, 数量: 1 }] },
+  ] })).toThrow('魔镰传承绑定');
+  expect(useItems.getState().items).toEqual([bound]);
+});
+
 const bag = useItems.getState;
 const hero = () => useCharacters.getState().characters.B1;
 const potion: InventoryItem = { id: 'I_B1_01', name: '药剂', category: '消耗品', effect: '恢复', gradeDesc: '白色',

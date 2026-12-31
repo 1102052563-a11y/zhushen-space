@@ -2,6 +2,7 @@ import { moveStorage, vaultLocked, type StoragePosition } from '../systems/perso
 import { useCombat } from '../store/combatStore';
 import { runStateTransaction } from '../systems/stateTransaction';
 import { isLoanItem } from '../systems/mpExchangeGuard';
+import { isBoundScythe, SCYTHE_LOCK } from '../systems/molianBinding';
 import { discardInventoryItem } from '../systems/inventoryActions';
 import { SLOT_DEFS } from '../systems/equipSlots';
 import { useEffect, useMemo, useState } from 'react';
@@ -57,10 +58,11 @@ type SortKey = 'original' | 'category' | 'name';
 function ItemCard({ item, onOpen, selectable = false, selected = false, onToggleSelect }:
   { item: InventoryItem; onOpen: () => void; selectable?: boolean; selected?: boolean; onToggleSelect?: () => void }) {
   const updateItem = useItems((s) => s.updateItem);
+  const bound = isBoundScythe(item);
   return (
     <div className="bp-tile" data-equipped={!!item.equipped} data-selected={selectable && selected}>
       <button type="button" onClick={selectable ? onToggleSelect : onOpen}
-        aria-pressed={selectable ? selected : undefined} className="bp-open" title={item.name}>
+        aria-pressed={selectable ? selected : undefined} className="bp-open" title={bound ? item.name + ' · ' + SCYTHE_LOCK : item.name}>
         {selectable && <span aria-hidden="true" className="bp-check">{selected && '✓'}</span>}
         <span className="bp-glyph" aria-hidden="true">
           <ItemIcon item={item} size="100%" fallback={<Ico size={24} d={CATEGORY_MARKS[item.category] ?? BAG} />}/>
@@ -76,11 +78,12 @@ function ItemCard({ item, onOpen, selectable = false, selected = false, onToggle
             {item.gradeDesc && <span className={`truncate ${gradeBadgeClass(item.gradeDesc)}`}>{item.gradeDesc}</span>}
             {item.equipped && <span className="truncate text-god">{SLOT_DEFS.find(slot=>slot.key===item.equipSlot)?.label ?? '装备中'}</span>}
             {selectable && item.locked && <Ico d={ICO_LOCK_CLOSED} />}
+            {bound && <span className="text-amber-300">传承绑定</span>}
           </span>
           {item.effect && <span className="bp-effect truncate">{item.effect}</span>}
         </span>
       </button>
-      {!selectable && !isLoanItem(item) && <div className="bp-tools">
+      {!selectable && !isLoanItem(item) && !bound && <div className="bp-tools">
         <button onClick={() => updateItem(item.id, { locked: !item.locked })} aria-pressed={!!item.locked} title={item.locked ? '解锁' : '锁定'}>
           <Ico d={item.locked ? ICO_LOCK_CLOSED : ICO_LOCK_OPEN} size={16} />
         </button>
@@ -383,7 +386,7 @@ export default function BackpackModal({
   const inBag    = sorted.filter((it) => !it.equipped);
 
   /* 批量存入领地：未装备的物品均可存入，锁定只限制删除。 */
-  const eligibleInBag = inBag.filter(it => !isLoanItem(it));   // 自有锁定物仍可安全入库
+  const eligibleInBag = inBag.filter(it => !isLoanItem(it) && !isBoundScythe(it));   // 普通自有锁定物仍可入库
   const selectedCount = eligibleInBag.filter((it) => selectedIds.has(it.id)).length;
   const toggleSelect = (id: string) => setSelectedIds((prev) => {
     const n = new Set(prev);
@@ -517,7 +520,7 @@ export default function BackpackModal({
                         const refs = !selectMode && !showArchived && materials.get(it.name)?.filter(m => !m.category ||
                           m.category === it.category && (m.subType || '') === (it.subType || '') && (m.gradeDesc || '') === (it.gradeDesc || ''));
                         const tile = <ItemCard key={it.id} item={it} onOpen={() => setDetailItemId(it.id)}
-                          selectable={selectMode && !isLoanItem(it)} selected={selectedIds.has(it.id)} onToggleSelect={() => toggleSelect(it.id)} />;
+                          selectable={selectMode && !isLoanItem(it) && !isBoundScythe(it)} selected={selectedIds.has(it.id)} onToggleSelect={() => toggleSelect(it.id)} />;
                         if (!refs || !refs.length) return tile;
                         return <div key={it.id} className="min-w-0">
                           {tile}
@@ -550,7 +553,7 @@ export default function BackpackModal({
               <button onClick={selectAllEligible}>全选（{eligibleInBag.length}）</button>
               <button onClick={() => { setSelectedIds(new Set()); setConfirmBatchDel(false); }}>清空所选</button>
             </div>
-            <span className="bp-hint">已装备的物品需先卸下，锁定物不会被删除</span>
+            <span className="bp-hint">已装备的物品需先卸下，锁定物不会被删除{inBag.some(isBoundScythe) && '。'+SCYTHE_LOCK}</span>
             <div className="bp-line">
               {tab !== 'carry' && <button className="bp-control" disabled={!selectedCount || (isVault && locked)} onClick={()=>transfer('carry')}>转随身</button>}
               {tab !== 'tactical' && <button className="bp-control" disabled={!selectedCount || (isVault && locked)} onClick={()=>transfer('tactical')}>转战术</button>}

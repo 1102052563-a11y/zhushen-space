@@ -1,6 +1,7 @@
 import { moveStorage, vaultLocked } from '../systems/personalVault';
 import { runStateTransaction } from '../systems/stateTransaction';
 import { isLoanItem } from '../systems/mpExchangeGuard';
+import { isBoundScythe, SCYTHE_LOCK } from '../systems/molianBinding';
 import { canDiscard, discardInventoryItem } from '../systems/inventoryActions';
 import { isBrokenDurability } from '../systems/mvu/itemLifecycle';
 import './ForgeKit.css';
@@ -86,10 +87,11 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
   const unequipItem = useItems((s) => s.unequipItem);
   const updateItem  = useItems((s) => s.updateItem);
   const territoryUnlocked = useTerritory((s) => s.unlocked);
+  const bound = isBoundScythe(item);
   const current = () => useItems.getState().items.find(it => it.id === item.id);
   // 背包 → 领地仓库：整件存入（携带完整快照，取出无损），再从背包移除
   const depositToTerritory = () => {
-    if (current() !== item || item.equipped || isLoanItem(item)) return;
+    if (current() !== item || item.equipped || isLoanItem(item) || bound) return;
     try { depositTerritory([item]); }
     catch (error) { alert(error instanceof Error ? error.message : '存入失败'); return; }
     onClose();
@@ -110,7 +112,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
   const grade = ITEM_GRADES[equipmentGradeNumber(item)-1];
   // 可装备类别与当前开放的槽位一致，伪物品（能量条等）除外。
   const canEquip   = isEquippableCategory(item.category) && !isResourcePseudoItem(item);
-  const canConsume = (['消耗品','丹药','符箓','灵药'] as string[]).includes(item.category);
+  const canConsume = !bound && (['消耗品','丹药','符箓','灵药'] as string[]).includes(item.category);
 
   const saveEdit = () => {
     const catChanged = draft.category !== item.category;
@@ -142,7 +144,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
             {editing ? (
               <input
                 value={draft.name}
-                readOnly={item.forgeName?.locked}
+                readOnly={bound || item.forgeName?.locked}
                 onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
                 className="w-full bg-void border border-god/40 rounded px-2 py-0.5 text-sm font-bold text-slate-100 focus:outline-none"
               />
@@ -153,6 +155,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
               {editing ? (
                 <select
                   value={draft.category}
+                  disabled={bound}
                   onChange={(e) => setDraft((d) => ({ ...d, category: e.target.value as ItemCategory }))}
                   title="改物品类别：决定它算武器/防具/饰品…以及能装到哪个槽（治 AI 演化把饰品乱改成武器）"
                   className="text-[12px] font-mono px-1 py-0.5 rounded border border-god/50 bg-void text-slate-200 focus:outline-none focus:border-god/70"
@@ -177,6 +180,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
         {/* ── 滚动内容区 ── */}
         <div className="item-body flex-1 overflow-y-auto p-4 space-y-4">
 
+          {bound && <p className="text-xs text-amber-300 leading-relaxed">{SCYTHE_LOCK} 可正常装备和卸下。</p>}
           {/* 物品展示与图片操作*/}
           <ItemImageBlock item={item} onUpdate={(patch) => updateItem(item.id, patch)} />
 
@@ -431,6 +435,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
           <div className="flex-1"/>
 
           {!isLoanItem(item) && <>
+          {!bound && <>
           {/* 锁定 */}
           <button
             aria-label={item.locked ? '解锁' : '锁定'} aria-pressed={!!item.locked} onClick={() => updateItem(item.id, { locked: !item.locked })}
@@ -472,6 +477,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
             </button>
           )}
 
+          </>}
           {/* 编辑/保存 */}
           <button
             data-item-action="primary" onClick={editing ? saveEdit : () => setEditing(true)}
@@ -487,7 +493,7 @@ export function ItemDetailModal({ item, onClose }: { item: InventoryItem; onClos
 
           </>}
           {/* 删除（装备中不可删除，需先卸下）*/}
-          {canDiscard(item) && (
+          {!bound && canDiscard(item) && (
             <button
               onClick={() => { if (discardInventoryItem(item)) onClose(); }}
               className="p-1.5 rounded-lg text-dim/40 hover:text-blood transition-colors"
