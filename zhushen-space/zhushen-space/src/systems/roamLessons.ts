@@ -206,7 +206,7 @@ function handbooks(s:RoamState,l:RoamLessonsState,e:LessonEnv):LessonCard[]{
 }
 
 function cards(s:RoamState,l:RoamLessonsState,e:LessonEnv,tab:LessonTab):LessonCard[]{
-  if(!hasRoam(s,'A0'))return [note('尚未初醒','请先在技能树完成引导，主动主修并点亮踏线。')]
+  if(!hasRoam(s,'A0'))return [note('尚未初醒','请先在技能树免费点亮「踏线」，成为漫游猎人。')]
   if(tab==='矿井'){
     if(e.busy&&!l.mine)return [note('井灯班等待交班',e.busy)]
     return mineCards(s,l,e)

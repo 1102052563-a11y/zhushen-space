@@ -60,11 +60,10 @@ export function smithTransaction(label:string, fn:(s:SmithState)=>string,rev?:nu
     return note
   })
 }
-// 只由副职业页的二次确认调用。单独登记职业，保留原树的活跃页面和历史进修账。
+// 由副职业页主动入门，保留历史进修账。
 export function enrollSmith(){
   return smithTransaction('登记锻造师',s=>{
     const c=useCharacters.getState()
-    if(!c.characters.B1)throw Error('请先创建角色')
     if(jobs('B1').length>1)throw Error('请先合并同名锻造职业')
     if(smithActive())throw Error('已经登记过锻造师')
     if(!smithJob())c.addSubProfession('B1',{name:SMITH_JOB,tier:'新手',category:'制造',recipeLabel:'锻造图'})
@@ -73,7 +72,7 @@ export function enrollSmith(){
     const core=forge?.nodes.find(n=>n.id==='core'&&n.cost===0&&!n.grants?.recipe)
     if(core&&!subProfTreeProgress('B1',SMITH_TREE)?.ranks.core&&sameProf(forge.profession,SMITH_JOB)){
       tree.setActiveTree('B1',SMITH_TREE)
-      tree.rankUpNode('B1','core')
+      if(!tree.rankUpNode('B1','core'))throw Error('锻造入门未能点亮，请核对旧星图归属')
     }
     addSmithFlag(s,'登记')
     return '登记锻造师学徒，保留原星图与已有图纸。职业熟练 '+subProfMastery(SMITH_JOB).spent+'。'

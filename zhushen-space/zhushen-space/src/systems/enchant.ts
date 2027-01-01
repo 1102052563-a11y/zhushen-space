@@ -91,7 +91,6 @@ export function enrollEnchant(){
  return runStateTransaction('附魔研习',()=>{
   if(useCombat.getState().battle.active)throw Error('战斗中不能登记')
   const c=useCharacters.getState()
-  if(!c.characters.B1)throw Error('请先创建角色')
   if(jobs().length>1)throw Error('请先合并同名附魔职业')
   if(enchantActive())throw Error('已经登记')
   if(!enchantJob())c.addSubProfession('B1',{name:'附魔',tier:'新手',category:'制造',recipeLabel:'附魔图'})
@@ -103,7 +102,7 @@ export function enrollEnchant(){
   saveEnchant(s,note,true)
   if(tree.trees[ENCHANT_TREE]&&!subProfTreeProgress('B1',ENCHANT_TREE)?.ranks.et_core){
    tree.setActiveTree('B1',ENCHANT_TREE)
-   tree.rankUpNode('B1','et_core')
+   if(!tree.rankUpNode('B1','et_core'))throw Error('识器星未能开启，请核对旧星图归属')
   }
   recordPanelFact('附魔研习',note)
   return note

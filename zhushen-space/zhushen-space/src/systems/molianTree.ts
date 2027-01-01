@@ -45,16 +45,16 @@ export function buildMolianTree(): TreeDef {
     constellations.push({id:'molian.'+id,name:name+'·复盘',nodeIds:['.E','.F','.G'].map(s=>id+s),
       reward:badge(name+'·复盘','解锁本路战斗复盘，可在攀行录继续修习。')});
   }
-  return {id:MOLIAN_TREE_ID,profession:'魔镰',title:'魔镰·元素守望者',source:'builtin',version:1,layout:'trunk',
+  return {id:MOLIAN_TREE_ID,profession:'魔镰',title:'魔镰·元素守望者',source:'builtin',version:2,layout:'trunk',
     branches:[{id:'trunk',name:'共通主干',color:'#e8ba7f',desc:'挂镰、收势与意志黑焰'},
       ...MOLIAN_ROUTES.map(({id,name,desc},i)=>({id,name,desc,color:['#f0847d','#c7a3ff','#63d7c2'][i]}))], nodes,constellations};
 }
 
 /** 门槛独立于传承折扣和通用树的等级豁免。 */
 export function molianGate(n:TreeNode, m?:MolianState):string {
-  if (!m) return '请在技能树中亲自选择魔镰为主修';
-  if (!m.eligible || !m.weapon) return '请在「魔镰传承 → 入门与装备」完成井底引导并指定实物镰';
-  if (n.id!=='A0'&&!m.nodes.includes('A0')) return '请先点亮挂镰与回镰';
+  if (n.id==='A0') return '';
+  if (!m?.eligible || !m.nodes.includes('A0')) return '请先点亮挂镰与回镰';
+  if (!m.weapon) return '请在「魔镰传承 → 入门与装备」指定实镰或领取练习镰';
   if(n.branch==='trunk') return '';
   if(m.route!==n.branch)return '请在「魔镰传承 → 师承与试修」完成两次试修，选定对应师承';
   if(!m.done.includes(n.branch+'.entry'))return '请先完成本路入门课';
@@ -67,7 +67,20 @@ export function molianRequired(n:TreeNode,route?:string) {
 }
 export function molianAfterRank(m:MolianState,id:string):MolianState {
   const rank=ranks.indexOf(id.replace(/^(blood|dance|hunt)/,''))+1;
-  return {...m,nodes:[...new Set([...m.nodes,id])],stage:Math.max(m.stage,rank),fire:Math.max(m.fire,rank)};
+  const next={...m,nodes:[...new Set([...m.nodes,id])],stage:Math.max(m.stage,rank),fire:Math.max(m.fire,rank)};
+  if (id==='A0') {
+    next.eligible=true;
+    next.revision++;
+    // 旧档可能停在井底试炼中或等待交付。只清理已取消的入门试炼，保留师承记录。
+    const intro=(key:string)=>key==='well.help'||key==='well.climb';
+    if(next.trial && intro(next.trial.id)) {
+      delete next.trial;
+      delete next.testimony;
+    }
+    next.evidence=m.evidence.filter(key=>!intro(key));
+    next.log=['已点亮挂镰与回镰 · 0 潜能',...m.log].slice(0,40);
+  }
+  return next;
 }
 export function molianCourseGrants(route:MolianRoute, stage:number):NodeGrants[] {
   const row=MOLIAN_STAGES[stage-1], idx=MOLIAN_ROUTES.findIndex(r=>r.id===route);

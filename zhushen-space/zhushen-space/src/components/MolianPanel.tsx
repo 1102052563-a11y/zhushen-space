@@ -24,8 +24,9 @@ type Props = {close: () => void; preview: boolean; select:(nodeId?: string) => v
 export function MolianPanel(props: Props) {
   const [open, setOpen] = useState(false)
   const s = useSkillTree(v => v.progress.B1?.molian)
-  const status = props.preview ? '未启用' : s?.trial ? (s.evidence.includes(s.trial.id) ? '待交付' : '试炼中')
-    : !s?.nodes.includes('A0') ? (s?.eligible ? '待确认初醒' : '井底引导') : [routeOf(s)?.name || '未定主道', stepName(s.fire)].join(' · ')
+  const status = props.preview ? '未启用' : !s?.nodes.includes('A0') ? '待点亮挂镰与回镰'
+    : s.trial ? (s.evidence.includes(s.trial.id) ? '待交付' : '试炼中')
+    : !s.weapon ? '待装备镰' : [routeOf(s)?.name || '未定主道', stepName(s.fire)].join(' · ')
   return <div className="path-current mln-entry">
     <span>魔镰 · {status}</span>
     <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>魔镰传承 ›</button>
@@ -128,7 +129,7 @@ function MolianDesk({preview, back, close, select}: Props & {back:()=>void}) {
   useWorldRecord(v => v.records)
   const items = useItems(v => v.items)
   const {s,c,actions,blocked,ready} = molianDesk()
-  const trial = preview ? undefined : s.trial, task = actions.find(action => action.id === trial?.id)
+  const trial = preview || !s.nodes.includes('A0') ? undefined : s.trial, task = actions.find(action => action.id === trial?.id)
   const [tab, setTab] = useState<string>(preview ? guide : task?.group ?? entry)
   const [notice, say] = useState('')
   const [text, search] = useState('')
@@ -146,8 +147,9 @@ function MolianDesk({preview, back, close, select}: Props & {back:()=>void}) {
   const next = stages[Math.max(s.stage, 7)]
   const learned = tree.nodes.filter(n => s.nodes.includes(n.id) && !n.socket && !n.sink)
   const selectedNode = learned.find(n => n.id === selected)
-  const status = preview ? '只读预览。回到星图点击「设为主修」，再完成井底引导与初醒。'
-    : blocked || notice || (!lit ? '完成井底引导并选择一把镰，初醒免费。' :
+  const status = preview ? '回到星图，免费点亮「挂镰与回镰」即可入门。'
+    : blocked || notice || (!lit ? '在星图免费点亮「挂镰与回镰」后即可指定武器。' :
+      !s.weapon ? '持镰出战或继续加点前，请指定实镰或领取免费练习镰。' :
       !s.weaponReady ? '指定的镰未装备或已失效，请核对装备。' : trial ? ready ? '凭证已收齐，回到试炼卡交付。' :
       '已在追踪试炼。完成后请回这里亲自交付。' : '切换主修会暂停魔镰能力，已完成的选择和代价保留。')
   useEffect(() => {
@@ -220,7 +222,7 @@ function MolianDesk({preview, back, close, select}: Props & {back:()=>void}) {
               </div>
             </section>}
             {tab === entry && <section>
-              <h3>{lit ? weapon?.name || '请重新指定镰' : s.eligible ? '选择实镰或领取绑定练习镰' : '井底 · 第一次回镰'}</h3>
+              <h3>{lit ? weapon?.name || '选择实镰或领取绑定练习镰' : '挂镰与回镰'}</h3>
               {lit ? <>
                 <p>{weapon?.gradeDesc}　{s.weaponReady ? '已装备' : '暂不可用'}　·　{line ? line.style : '三阶开始试修，五阶选定主道。'}</p>
                 <div className="mf-controls">
@@ -228,7 +230,10 @@ function MolianDesk({preview, back, close, select}: Props & {back:()=>void}) {
                   <button onClick={() => jump('A2')}>查看稳腕</button>
                   <button onClick={() => switchTab(masters)}>查看三路师承</button>
                 </div>
-              </> : <p>先拉人或先攀回都可以。接下试炼后，把任务带入正文。得到凭证再回来交付，手动确认初醒后才会习得挂镰与回镰。</p>}
+              </> : <>
+                <p>点亮第一颗星即可入门，不消耗潜能，也不会更换主手武器。入门后可在这里选择实镰或免费领取练习镰。</p>
+                <div className="mf-controls"><button className="mf-gold" onClick={() => jump('A0')}>前往星图 · 挂镰与回镰</button></div>
+              </>}
               {!lit && <small>同名职业、他人授予的招式和背包里的镰刀都不会自动启用魔镰。</small>}
             </section>}
             {tab === masters && <>
@@ -266,7 +271,7 @@ function MolianDesk({preview, back, close, select}: Props & {back:()=>void}) {
                 <input placeholder="搜索任务、招式或师承" aria-label="搜索魔镰课业" value={text} onChange={e => search(e.target.value)}/>
                 <label><input type="checkbox" checked={only} onChange={e => limit(e.target.checked)}/> 仅看可修</label>
               </div>}
-              {!visible.length && !trial && <p>{text || only ? '没有符合条件的修习。' : !lit ? '完成初醒后再来查看。' : '暂无其他课业。'}</p>}
+              {!visible.length && !trial && (lit || tab !== entry) && <p>{text || only ? '没有符合条件的修习。' : !lit ? '完成初醒后再来查看。' : '暂无其他课业。'}</p>}
               {visible.map(a => <article key={a.id} className={a.lock ? 'mf-locked' : ''}>
                 <div>
                   <h3>{a.title}</h3><p>{a.desc}</p>

@@ -7,6 +7,7 @@ import { useCharacters } from '../store/characterStore'
 import { useItems, type InventoryItem } from '../store/itemStore'
 import { usePlayer } from '../store/playerStore'
 import { currentGrowthContext } from './growthContext'
+import { newMiefa } from './miefa'
 import { MIEFA_TREE_ID } from './miefaTree'
 import { makeMiefaFight } from './miefaCombat'
 import { TIERS } from './derivedStats'
@@ -56,33 +57,51 @@ describe('灭法传承 · 真实账户与回合',()=>{
     expect(()=>run('init')).toThrow()
     expect(trees().progress.B1).toBeUndefined()
     trees().setActiveTree('B1',MIEFA_TREE_ID)
-    expect(()=>runMiefaAction('init',0)).toThrow()
+    expect(miefaDesk().actions.some(v=>v.id==='init'&&!v.trial&&!v.lock)).toBe(true)
     expect(getMiefaCombat()).toBeUndefined()
     expect(miefaStory('灭法')).toBe('')
     useCharacters.getState().addSkill('B1',{id:'fire',name:'火球',skillType:'法术',effect:'',desc:'',level:'Lv.1'})
     expect(hero().skills.map(a=>a.name)).toEqual(['火球'])
     expect(state()).toBeUndefined()
   })
-  it('切图不能发放资格。只有本次试炼、后续正式回合与本人行动的凭据可交付一次',()=>{
-    usePlayer.getState().setProfile({profession:'猎人'})
-    expect(()=>run('init')).toThrow()
+  it.each(['未回执','已通过','已交付'])('旧入门试炼%s，直接加点，保留时间线、凭证和无关进度',stage=>{
+    usePlayer.getState().setProfile({profession:stage==='已通过'?'灭法之影':'猎人'})
+    const p=trees().progress.B1
+    const old={...newMiefa(), early:true, revision:5, evidence:['space'],done:['past']}
+    if(stage==='已交付')old.done.push('intro')
+    else old.trial={id:'intro',title:'寻找灭法传承',text:'旧任务',round:0,token:'OLD01'}
+    if(stage==='已通过')old.evidence.push('intro')
+    useSkillTree.setState({progress:{B1:{...p,miefa:old}}})
+    useItems.setState({items:[blade('proof',{name:'灭法之影传承物', category:'重要物品'})]})
+    expect(miefaDesk().s.trial).toBeUndefined()
+    expect(miefaStory('继续进行灭法试炼')).toBe('')
+    expect(acceptMiefaStory('【试炼通过·OLD01】',2,'继续试炼')).toBe(false)
+    expect(state()).toBe(old)
     expect(getMiefaCombat()).toBeUndefined()
-    run('intro')
+    rank('A0')
+    expect(state()).toMatchObject({eligible:true,early:true,evidence:['space'],done:old.done,qStage:0,qing:1})
+    expect(state()?.trial).toBeUndefined()
+    expect(useItems.getState().items[0].quantity).toBe(1)
+    expect(trees().progress.B1.spent).toBe(0)
+    expect(trees().rankUpNode('B1','A0')).toBe(false)
+    expect(()=>runMiefaAction('init',5,true)).toThrow()
+    expect(hero().skills.map(a=>a.name)).toEqual(['青钢影'])
+    expect(getMiefaCombat()?.nodes).toContain('A0')
+  })
+  it('未转职直接点亮，青钢影后续试炼仍须正式回合凭据，取消后旧码失效',()=>{
+    usePlayer.getState().setProfile({profession:'猎人'})
+    rank('A0')
+    expect(usePlayer.getState().profile.profession).toBe('猎人')
+    run('blue.1')
     const t=state()!.trial!,marker='【试炼通过·'+t.token+'】'
-    expect(()=>run('intro')).toThrow()
+    expect(()=>run('blue.1')).toThrow()
     expect(acceptMiefaStory(marker,1,'进行试炼')).toBe(false)
     expect(acceptMiefaStory(marker,2,'去买东西')).toBe(false)
     expect(acceptMiefaStory('引用'+marker,2,'进行试炼')).toBe(false)
-    run('cancel');run('intro')
+    run('cancel');run('blue.1')
     expect(acceptMiefaStory(marker,2,'进行试炼')).toBe(false)
-    proof();run('intro')
-    const rev=state()!.revision
-    expect(()=>runMiefaAction('init',rev)).toThrow()
-    learn('init')
-    expect(()=>runMiefaAction('init',rev,true)).toThrow()
-    expect(hero().skills.map(a=>a.name)).toEqual(['青钢影'])
-    expect(getMiefaCombat()?.nodes).toContain('A0')
-    expect(usePlayer.getState().profile.profession).toBe('猎人')
+    proof();run('blue.1')
+    expect(state()!.qStage).toBe(1)
   })
   it('真实法术只封存，战斗限制新学习，洗点切图与序列化不丢初醒',()=>{
     useCharacters.getState().addSkill('B1',{id:'ice',name:'冰枪',skillType:'法术',effect:'',desc:'',level:'Lv.3'})

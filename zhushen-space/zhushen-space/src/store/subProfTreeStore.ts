@@ -207,6 +207,11 @@ function buildForgeTree() {
 function withRecipeFallback(tree: TreeDef): TreeDef {
   let changed = false;
   const nodes = tree.nodes.map((n) => {
+    // 老存档会保留同版本的内置星图，仅替换旧版起点的登记指引。
+    if (tree.source === 'builtin' && !tree.userEdited && !n.layer && !n.cost && n.desc) {
+      const desc = n.desc.replace(/^(?:仅在副职业界面主动登记后开启|只在副职业面板登记后开启|主动登记后免费开启)。/, '免费加点入门。');
+      if (desc !== n.desc) { changed = true; return { ...n, desc }; }
+    }
     if (n.kind !== 'minor' && !n.grants?.recipe && n.name) {
       changed = true;
       return { ...n, grants: { ...(n.grants ?? {}), recipe: { name: n.name, tier: undefined, materials: undefined, output: n.desc || `${n.name}（配方详情可在面板手动补全）`, desc: n.desc } } };
@@ -246,7 +251,7 @@ const etBranches=[
 ];
 const enchantTree = assembleRecipeStar({
   id:ENCHANT_TREE, profession:'附魔', title:'附魔·秘纹星图', version:1, category:'制造', recipeLabel:'附魔图',
-  coreName:'识器',nodePrefix:'et_',coreDesc:'仅在副职业界面主动登记后开启。主图需经附魔工坊试刻验收。',
+  coreName:'识器',nodePrefix:'et_',coreDesc:'加点即开启附魔课程。主图需经附魔工坊试刻验收。',
   branches:etBranches.map(([id,name,desc,...training],i)=>({
     id,name,desc,training,color:DEFAULT_BRANCH_COLORS[i],
     notables:ENCHANT_PLANS.filter(p=>p.id.startsWith(id)&&p.id.length===2).map(p=>({
@@ -265,7 +270,7 @@ const jewelBranches=[
 ];
 const jewelTree = assembleRecipeStar({
  id:JEWEL_TREE,profession:JEWEL_PROF,title:'宝石·千面星图',version:1,category:'制造',recipeLabel:'宝石图',
- coreName:'识石',nodePrefix:'jw_',coreDesc:'只在副职业面板登记后开启。三脉独立，主图经宝石工坊实作验收后可用。',
+ coreName:'识石',nodePrefix:'jw_',coreDesc:'加点即开启宝石课程。三脉独立，主图经宝石工坊实作验收后可用。',
  branches:jewelBranches.map(([id,name,desc,...training],i)=>({
   id,name,desc,training,color:DEFAULT_BRANCH_COLORS[i],
   notables:JEWEL_PLANS.filter(p=>p.id.startsWith(id)&&p.id.length===2).map(p=>({
@@ -278,7 +283,7 @@ export const MECH_TREE='subtree_mechanic_v1';
 export const MECH_PROF='机械师';
 const mechTree=assembleRecipeStar({
  id:MECH_TREE,profession:MECH_PROF,title:'机械师·机心百工',version:1,category:'制造',recipeLabel:'机械图',
- coreName:'识机',nodePrefix:'mc_',coreDesc:'主动登记后免费开启。工会与星图均可取得图样，验收后开放机械工单。',
+ coreName:'识机',nodePrefix:'mc_',coreDesc:'免费加点入门。工会与星图均可取得图样，验收后开放机械工单。',
  branches:[
    ['b','机造师','制造传动装置，提前支撑与救援','支撑装配','牵引传动','动力分配','定时协作','多点承载'],
    ['s','侦械师','回传可达区域的证据，校对与保存记录','近面勘察','接力测绘','信号比对','现场还原','异地校时'],
@@ -295,7 +300,7 @@ export const SEAL_TREE='subtree_seal_v1';
 export const SEAL_PROF='封印师';
 const sealTree=assembleRecipeStar({
  id:SEAL_TREE,profession:SEAL_PROF,title:'封印师·留一道活扣',version:1,category:'制造',recipeLabel:'封印图',
- coreName:'识封',nodePrefix:'seal_',coreDesc:'主动登记后免费开启。工会与星图均可取得图样，验收后开放封印工单。',
+ coreName:'识封',nodePrefix:'seal_',coreDesc:'免费加点入门。工会与星图均可取得图样，验收后开放封印工单。',
  branches:[
    ['a','封缄师','封存、换胆、交接','辨蜡','合媒','错位搭接','断桥换芯','传匣'],
    ['b','解封师','逆读、取证、保全内封','看扣','辨序','逆读','寻反锁','存真'],

@@ -31,9 +31,9 @@ export function MiefaPanel(props:Props) {
   const [open,setOpen]=useState(false)
   const s=useSkillTree(t=>t.progress.B1?.miefa)
   const scar=s?.daomo?.revealed && (props.selected==='D2'||props.selected?.startsWith('daomo.'))
-  const label=props.preview?'未启用':s?.trial?(s.evidence.includes(s.trial.id)?'试炼可交付':'试炼中'):
+  const label=props.preview?'未启用':s?.trial&&s.trial.id!=='intro'?(s.evidence.includes(s.trial.id)?'试炼可交付':'试炼中'):
     s?.route==='daomo'?branchLabel(s)+' · '+daomoStage(s.corruption)+' '+s.corruption+'%':
-    s?.qing?'青钢影 Lv.'+s.qing+' · '+branchLabel(s):'资格与初醒'
+    s?.qing?'青钢影 Lv.'+s.qing+' · '+branchLabel(s):'可免费点亮传承初醒'
   return <div className="path-current mf-entry">
     <span>灭法之影 · {label}</span>
     <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpen(true)}>{scar?'查看刀痕':'灭法传承'} ›</button>
@@ -124,7 +124,7 @@ function Desk({back,close,preview,select,scar}:Props&{back:()=>void;scar:boolean
           return <button key={name} aria-pressed={tab===name} onClick={()=>switchTo(name)}>{label}{count>0&&<i>{count}</i>}</button>
         })}</nav>
         <div className="mf-main">
-          <div className="mf-status" role="status">{notice||blocked||(s.qing?'青钢影 Lv.'+s.qing+'　·　'+[s.form||'燃能',s.core,s.ultimate?'青影王 · '+s.ultimate:''].filter(Boolean).join('　/　'):'先核实传承资格，再从星图学习职业技能。')}</div>
+          <div className="mf-status" role="status">{notice||blocked||(s.qing?'青钢影 Lv.'+s.qing+'　·　'+[s.form||'燃能',s.core,s.ultimate?'青影王 · '+s.ultimate:''].filter(Boolean).join('　/　'):'免费点亮「传承初醒」即可入门，无需正文试炼。')}</div>
           <div ref={body} className="mf-scroll">
             {trial&&<section className="mf-trial">
               <small>{ready?'已通过 · 待交付':'当前试炼'}</small><h3>{trial.title}</h3><p>{trial.text}</p>
@@ -140,7 +140,7 @@ function Desk({back,close,preview,select,scar}:Props&{back:()=>void;scar:boolean
               </div>
             </section>}
             {tab===tabs[0]&&<section><h3>{s.qing?'传承初醒已完成':'初醒 · 绝魔体质'}</h3>
-              <p>{s.qing?'回到星图点亮刀术专精与引流。青钢影的进化和师承课业在此交付。':'传承默认关闭。设为主修后，需本人确认初醒才会生效。已有正式职业或凭证的角色可以直接确认，其他角色先寻找传承。'}</p>
+              <p>{s.qing?'回到星图点亮刀术专精与引流。青钢影的进化和师承课业在此交付。':'在星图或下方点亮「传承初醒」即可入门，无需凭证或正文。若想走早期时间线，请先切换时间线。'}</p>
               <p>切换到其他主修会暂停专属能力、试炼与绝魔限制。重新选回本树可继续原有进度。</p>
               {history.length>0&&<details open><summary>旧档核对 · {history.length} 项</summary>
                 <p>缺失的初醒能力将重新学习，其余待核对项在对应节点补修。</p>
@@ -194,7 +194,7 @@ function Desk({back,close,preview,select,scar}:Props&{back:()=>void;scar:boolean
                 <button disabled={!!blocked||!!a.lock||!!trial} onClick={()=>run(a)}>查看留影</button>
               </details>:<article key={a.id} className={[a.lock?'mf-locked':'',a.id==='choose.daomo.'?'dm-choice':''].join(' ')}>
                 <div><h3>{a.title}</h3><p className="dm-price">{a.desc}</p>{a.cost&&<small>{a.cost}</small>}{a.lock&&<p className="mf-lock">{a.lock}</p>}</div>
-                <button disabled={!!blocked||!!a.lock||!!trial} onClick={()=>run(a)}>{a.trial?'接取试炼':a.danger?'查看并确认':'执行'}</button>
+                <button disabled={!!blocked||!!a.lock||!!trial} onClick={()=>run(a)}>{a.id==='init'?'加点入门':a.trial?'接取试炼':a.danger?'查看并确认':'执行'}</button>
               </article>)}
             </>}
           </div>

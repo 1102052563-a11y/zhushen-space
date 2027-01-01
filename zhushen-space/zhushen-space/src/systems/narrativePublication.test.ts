@@ -99,20 +99,21 @@ it('灭法试炼只接收正式正文的本次凭据，发表不代交付，玩�
     useMisc.setState({ turnCount: 0 });
     usePlayer.getState().setProfile({ profession: '未转职' });
     before.setActiveTree('B1', MIEFA_TREE_ID);
-    runMiefaAction('intro', 0);
+    expect(before.rankUpNode('B1','A0')).toBe(true);
+    runMiefaAction('blue.1', miefaDesk().s.revision);
     const { s } = miefaDesk();
     const session = setup();
-    session.state.lastUserInputRef.current = '我继续进行灭法试炼，寻找灭法传承';
+    session.state.lastUserInputRef.current = '我继续进行灭法试炼，修习青钢影';
     const text = '遗迹中的传承意识确认你通过考验。\n【试炼通过·' + s.trial!.token + '】';
     session.publish.publishNarrative(parseNarrativeReply(text), undefined, { id: 2 });
     const saved = session.messagesRef.current.at(-1)!;
     expect(saved.content).toContain('请回传承页交付');
     expect(saved.content).not.toContain(s.trial!.token);
     expect(miefaDesk().ready).toBe(true);
-    expect(miefaDesk().s.eligible).toBe(false);
-    runMiefaAction('intro', miefaDesk().s.revision);
-    expect(miefaDesk().s.done).toEqual(['intro']);
-    expect(miefaDesk().s.nodes).toEqual([]);
+    expect(miefaDesk().s.qStage).toBe(0);
+    runMiefaAction('blue.1', miefaDesk().s.revision);
+    expect(miefaDesk().s.done).toEqual(['blue.1']);
+    expect(miefaDesk().s.qStage).toBe(1);
   } finally {
     useSkillTree.setState(before, true);
   }

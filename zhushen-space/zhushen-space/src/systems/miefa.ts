@@ -56,8 +56,8 @@ export function daomoReady(s:MiefaState) {
     ['try.daomo','control','daomo.seal','daomo.hear'].every(k=>s.done.includes(k));
 }
 export function miefaGate(id:string, s?:MiefaState):string {
-  if (!s?.eligible) return '先从「灭法传承」完成入门和绝魔确认';
-  if (id!=='A0' && !s.nodes.includes('A0')) return '先点亮传承初醒';
+  if (id==='A0') return '';
+  if (!s?.eligible || !s.nodes.includes('A0')) return '先点亮传承初醒';
   if (s.nodes.includes(id) && !id.includes('.')) return '';
   const [p] = id.split('.');
   if (Object.hasOwn(ROUTES,p)) {
@@ -77,6 +77,13 @@ export function miefaGate(id:string, s?:MiefaState):string {
   if (id.endsWith('.R3') && !s.done.includes(p+'.mid')) return '先通过本道的应用考核';
   if (id.endsWith('.R5') && !s.done.includes(p+'.final')) return '先通过本道的逆境考核';
   return '';
+}
+// 旧档中的入门试炼已经退役。读档预览不写进度，实际点亮时一并清理。
+export function withoutMiefaIntro(s:MiefaState):MiefaState {
+  if(s.trial?.id!=='intro' && !s.evidence.includes('intro'))return s;
+  const next={...s,evidence:s.evidence.filter(id=>id!=='intro')};
+  if(next.trial?.id==='intro')delete next.trial;
+  return next;
 }
 export function miefaAfterRank(state:MiefaState,id:string):MiefaState {
   if(state.nodes.includes(id)) return state;

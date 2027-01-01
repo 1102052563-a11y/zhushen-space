@@ -64,7 +64,7 @@ describe('魔镰主树',()=>{
     expect(migrateSkillTreeProgress({...before,activeTreeId:ID},db().trees).activeTreeId).toBeUndefined();
     choose(ID);
     expect(activeMolianTree()).toBe(true);
-    expect(buy('A0')).toBe(false);
+    expect(buy('A1')).toBe(false);
     expect(acquiredMolian()).toBeUndefined();
     expect(playerTreeAttrBonus()).toEqual({});
     expect(playerGrowthSummary()).toBe('');
@@ -73,16 +73,17 @@ describe('魔镰主树',()=>{
   it('一级零成本、实物装备复核与战中锁定',()=>{
     usePlayer.getState().setProfile({level:1,tier:'一阶'});
     prepare();
-    const scythe=useItems.getState().items[0];
-    for(const bad of [{equipped:false},{name:'魔镰·哈波迪雅'},{name:'罪目魔镰'},{quantity:0},{name:'钢剑'}]) {
-      useItems.setState({items:[{...scythe,...bad}]});
-      expect(buy('A0')).toBe(false);
-    }
-    useItems.setState({items:[scythe]});
     expect(buy('A0')).toBe(true);
     expect(page().spent).toBe(0);
     expect(buy('A1')).toBe(false);
     usePlayer.getState().setProfile({level:10});
+    const scythe=useItems.getState().items[0];
+    for(const bad of [{equipped:false},{name:'魔镰·哈波迪雅'},{name:'罪目魔镰'},{quantity:0},{name:'钢剑'}]) {
+      useItems.setState({items:[{...scythe,...bad}]});
+      expect(buy('A1')).toBe(false);
+    }
+    useItems.setState({items:[scythe]});
+    expect(canRankUp(tree(),'A1',skillTreeProgress('B1',ID),{level:10,tier:'一阶'}).ok).toBe(true);
     useCombat.setState(s=>({battle:{...s.battle,active:true}}));
     choose(MIEFA_TREE_ID);
     expect(activeMolianTree()).toBe(true);

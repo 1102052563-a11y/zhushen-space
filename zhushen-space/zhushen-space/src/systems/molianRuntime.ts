@@ -131,7 +131,7 @@ export function runMolianAction(id:string,revision:number,confirmed=false){
     const {actions,blocked,ready}=actionsFor(s,c)
     if(blocked)throw Error(blocked)
     if(s.revision!==revision)throw Error('传承进度已变化，请重新核对')
-    let note='',switching=false,init=false
+    let note='',switching=false
     if(id==='cancel'&&s.trial){
       note='放弃试炼 · '+s.trial.title
       s.evidence=s.evidence.filter(k=>k!==s.trial!.id)
@@ -153,7 +153,6 @@ export function runMolianAction(id:string,revision:number,confirmed=false){
           mark(s.done,id)
           delete s.trial
         }
-        init=!s.nodes.includes('A0')&&(id==='practice'||id.startsWith('equip.'))
         switching=id.startsWith('switch.')
         action.apply(s)
         delete s.testimony;delete s.beneficiary
@@ -161,7 +160,6 @@ export function runMolianAction(id:string,revision:number,confirmed=false){
       }
     }
     save(s,note,switching)
-    if(init&&!useSkillTree.getState().rankUpNode('B1','A0'))throw Error('初醒未能点亮，请核查主修与武器')
     recordPanelFact('技能树学习','魔镰传承 · '+note)
     return note
   })
@@ -221,7 +219,7 @@ export function applyMolianBattle(r:MolianBattleReport):boolean {
 
 // 标记只从正式发布入口收取。历史输入、角色卡、预览、训练日志均不会直接授予技能或发放物品。
 export function acceptMolianStory(content:string,turn:number,input:string){
-  if(!activeMolianTree()||inBattle())return false
+  if(!acquiredMolian()||inBattle())return false
   const s=read(),t=s.trial
   if(!t||turn<=t.round||!relevant(input,t)||s.evidence.includes(t.id))return false
   const rows=content.split(/\r?\n/).map(row=>row.trim()).filter(Boolean)
@@ -236,7 +234,7 @@ export function acceptMolianStory(content:string,turn:number,input:string){
 }
 const clean=(text:string,length=110)=>text.replace(/[<>{}\r\n]/g,' ').slice(0,length)
 export function molianStory(input:string){
-  if(!activeMolianTree())return ''
+  if(!acquiredMolian())return ''
   const s=read(),t=s.trial,lines:string[]=[]
   if(t&&!s.evidence.includes(t.id)&&relevant(input,t)){
     lines.push('【玩家亲选·当前魔镰试炼】'+t.title+'。'+t.text+

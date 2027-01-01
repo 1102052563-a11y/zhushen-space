@@ -390,8 +390,8 @@ export default function SkillTreeManager() {
         onTitle={title => tree && st.updateTreeMeta(tree.id, { title })}
         onNew={newTree} onImport={() => fileRef.current?.click()} onExport={exportTree}
         onDelete={delTree} onValidate={doValidate} onActivate={tree?.id === MOLIAN_TREE_ID || tree?.id === MIEFA_TREE_ID ? undefined : setActive} />
-      {tree?.id === MIEFA_TREE_ID && <p className="tm-empty">此处仅编辑模板。请在游戏的技能树界面设为主修，再进入「灭法传承」确认初醒和主道。</p>}
-      {tree?.id === MOLIAN_TREE_ID && <p className="tm-empty">此处只编辑模板。请在游戏的技能树界面设为主修，完成井底引导并确认初醒后，魔镰传承才会生效。</p>}
+      {tree?.id === MIEFA_TREE_ID && <p className="tm-empty">此处仅编辑模板。请在游戏技能树点亮「传承初醒」，后续在「灭法传承」进阶与选道。</p>}
+      {tree?.id === MOLIAN_TREE_ID && <p className="tm-empty">此处只编辑模板。请在游戏技能树点亮「挂镰与回镰」入门，后续修行需要佩镰。</p>}
       <input ref={fileRef} type="file" accept=".json,.tree.json" className="hidden" onChange={importTree} />
       <SharedFeatureApi group="trees" />
       <TreeGeneration empty={!tree} busy={genBusy} onGenerate={aiGen}

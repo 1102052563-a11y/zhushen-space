@@ -49,8 +49,8 @@ export function buildRoamTree(): TreeDef {
 }
 
 export function roamGate(n:TreeNode, m?:RoamState):string {
-  if (!m?.enrolled || !m.eligible) return '请在漫游猎人页完成引导并亲自确认主修';
-  if (n.id!=='roam.A0' && !m.nodes.includes('A0')) return '请先点亮踏线';
+  if (n.id==='roam.A0') return '';
+  if (!m?.enrolled || !m.eligible || !m.nodes.includes('A0')) return '请先点亮踏线';
   if (n.branch==='trunk') return '';
   if (m.route!==n.branch) return '完成两种试修，在师承页选择这条主道';
   if (!m.done.includes(n.branch+'.entry')) return '请先在师承页完成本路入门课';

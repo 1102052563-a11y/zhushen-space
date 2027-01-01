@@ -231,7 +231,7 @@ export function canRankUp(
   if (tree.id === MOLIAN_TREE_ID) {
     const reason=molianGate(node,progress?.molian);
     if (reason) return {ok:false,reason};
-    if (progress?.molianWeaponUnavailable) return {ok:false,reason:'指定镰不可用，请在「魔镰传承 → 入门与装备」重新指定'};
+    if (nodeId!=='A0' && progress?.molianWeaponUnavailable) return {ok:false,reason:'指定镰不可用，请在「魔镰传承 → 入门与装备」重新指定'};
     if (nodeId!=='A0' && !nodeRank(progress,'A0')) return {ok:false,reason:'请先点亮挂镰与回镰'};
     if (!gatePass(node,{...ctx,ignoreTierGate:false})) return {ok:false,reason:'本次修行需要'+node.tierGate};
   }
@@ -279,7 +279,8 @@ export function canRankUp(
     ? '需先点满共通必修、当前主道和生效的星核延伸' : '需先点满其余全部节点' };
   const avail = availablePP(progress, ctx);
   const cost = nodeCostFor(node, ctx,progress);
-  if (avail < cost) return { ok: false, reason: `潜能点不足（需 ${cost}，有 ${avail}）` };
+  // 老档可能因降阶或历史支出而超出预算，免费入门不会再增加支出。
+  if (avail < cost && !(cost===0 && node.cost===0 && !cur && !node.prereqs?.length)) return { ok: false, reason: `潜能点不足（需 ${cost}，有 ${avail}）` };
   return { ok: true };
 }
 

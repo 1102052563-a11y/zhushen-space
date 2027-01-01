@@ -2,7 +2,7 @@
 export const MOLIAN_TREE_ID = 'tree_molian_v1';
 export type MolianRoute = 'blood' | 'dance' | 'hunt';
 export interface MolianState {
-  eligible: boolean; // 井底已通过
+  eligible: boolean; // 星图初醒资格，兼容旧档井底记录
   route?: MolianRoute;
   weapon: string; // 武器物品 ID
   nodes: string[]; // 实际有效的节点

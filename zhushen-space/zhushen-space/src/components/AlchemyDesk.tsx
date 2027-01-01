@@ -58,15 +58,27 @@ export function AlchemyDesk({back,close}:{back:()=>void;close:()=>void}){
     try{
       const selected=pending.a.candidates?.find(i=>i.id===pending.itemId)
       const result=commitStudy(pending.a.id,pending.rev,selected??null)
-      if(pending.a.id==='enter'||pending.a.id==='mentor')go('课程')
       setMessage(result)
     }catch(err){setMessage(err instanceof Error?err.message:'未能完成，请核对存档')}
     setPending(undefined)
   }
+  function choose(a:StudyAction){
+    setMessage('')
+    if(a.id==='enter'||a.id==='mentor'){
+      setPending(undefined)
+      try{
+        const result=commitStudy(a.id,s.revision)
+        go('课程')
+        setMessage(result)
+      }catch(err){setMessage(err instanceof Error?err.message:'入门未完成，请核对存档')}
+      return
+    }
+    setPending({a,rev:s.revision,itemId:a.candidates?.length===1?a.candidates[0].id:''})
+  }
   function choice(a:StudyAction){
     return <button key={a.id} type="button" className="alc-choice" disabled={!!a.block||fighting} data-id={a.id}
-      onClick={()=>{setMessage('');setPending({a,rev:s.revision,itemId:a.candidates?.length===1?a.candidates[0].id:''})}}>
-      <b>{a.title}</b><small>{a.detail}</small>{a.block&&<em>{a.block}</em>}
+      onClick={()=>choose(a)}>
+      <b>{a.title}{(a.id==='enter'||a.id==='mentor')&&' · 加点入门（0 潜能）'}</b><small>{a.detail}</small>{a.block&&<em>{a.block}</em>}
     </button>
   }
   const i=sections.indexOf(tab)

@@ -55,7 +55,6 @@ export function EnchantDesk({back,close,fromWorkshop=false,initialItemId}:Props)
  const [delegate,setDelegate]=useState('祁岑')
  const [quote,setQuote]=useState<EtQuote>()
  const [notice,setNotice]=useState(''),[error,setError]=useState(false)
- const [confirm,setConfirm]=useState(false)
  const area=useRef<HTMLDivElement>(null)
  const s=enchantDraft(),mastery=subProfMastery('附魔'),active=enchantActive(),job=enchantJob()
  const full=active&&!s.pause, plans=enchantPlans(s),certified=plans.filter(p=>s.learned[p.id]>=40)
@@ -177,7 +176,7 @@ export function EnchantDesk({back,close,fromWorkshop=false,initialItemId}:Props)
  return <div data-sheet-veil="" className="et-veil" onClick={e=>e.stopPropagation()}>
   <div data-sheet="SubProfession" role="dialog" aria-modal="true" aria-label="附魔工坊" className="et-desk">
    <header data-sheet-head=""><button onClick={back}>‹ 返回</button><div><h3>附魔工坊</h3>
-    <small>{active?mastery.tier+' · '+mastery.spent+' 熟练':'未登记'}　{coins.toLocaleString()} 乐园币</small></div>
+    <small>{active?mastery.tier+' · '+mastery.spent+' 熟练':'未入门'}　{coins.toLocaleString()} 乐园币</small></div>
     <button data-sheet-close="" aria-label="关闭" onClick={close}>✕</button></header>
    {active&&<nav>{tabs.map(t=><button key={t} disabled={!full&&t!=='装备'&&t!=='履历'} aria-pressed={tab===t} onClick={()=>{if(t==='工坊'&&mode==='install')setMode('inscribe');goto(t)}}>{t}</button>)}</nav>}
    {notice&&<div role="status" className={'et-alert'+(error?' et-warn':'')}>{notice}<button onClick={()=>setNotice('')}>收起</button></div>}
@@ -185,10 +184,9 @@ export function EnchantDesk({back,close,fromWorkshop=false,initialItemId}:Props)
     {canEnroll?<><div className="et-banner"><small>秘纹星图　／　自愿研习</small><h2>渡船靠岸前，留最后一道霜。</h2>
      <p>给钩刀两格寒气。两次都用在战斗，还是为水闸留一次？</p></div>
      <div className="et-grid">{branches.map(([id,n])=><div className="et-card" key={id}><h4>{n}</h4><p>{ENCHANT_PLANS.filter(x=>x.id.startsWith(id)&&x.id.length===2).map(x=>x.name).join(' → ')}</p></div>)}</div>
-     <div className="et-card"><h4>登记前核对</h4><p>已有熟练 {mastery.spent} · 原有图纸 {job?.recipes.length??0} 张。保留旧树、旧图与已投入点数。可单修或兼修，不强制使用 AI。</p>
-      {confirm?<><p>将为本角色免费开启附魔课程和专属委托，不会开启 AI 或修改现有装备。</p>
-       <div className="et-line"><button disabled={fighting} className="et-primary" onClick={()=>run(enrollEnchant)}>确认登记</button>
-        <button onClick={()=>setConfirm(false)}>暂不加入</button></div></>:<button className="et-primary" disabled={fighting} onClick={()=>setConfirm(true)}>登记附魔学徒</button>}
+     <div className="et-card"><h4>入门前核对</h4><p>已有熟练 {mastery.spent} · 原有图纸 {job?.recipes.length??0} 张。保留旧树、旧图与已投入点数。可单修或兼修，不强制使用 AI。</p>
+      <p>免费开启附魔课程和专属委托，不会开启 AI 或修改现有装备。</p>
+      <button className="et-primary" disabled={fighting} onClick={()=>run(enrollEnchant)}>{job?'补选入门':'加点入门'} · 0 潜能</button>
      </div></>:<>
      {s.pause&&active&&<div className="et-card">研习已暂停。{fromWorkshop?'可在副职业界面恢复。':<button onClick={pause}>恢复研习</button>}</div>}
      {quote?<div className="et-card is-trial"><small>工单核对 · 确认后结算</small><h4>{quote.title}</h4><p>{quote.kept}</p>

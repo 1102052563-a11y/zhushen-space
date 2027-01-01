@@ -37,7 +37,8 @@ const learn=(...ids:string[])=>ids.forEach(id=>{
   run(id)
   if(a!.trial){ proof();run(id) }
 })
-const storyStart=()=>{begin();learn('well.help','practice')}
+const awaken=()=>account().rankUpNode('B1','A0')
+const storyStart=()=>{begin();expect(awaken()).toBe(true);learn('practice')}
 const tier=(t:number)=>usePlayer.getState().setProfile({tier:MOLIAN_STAGES[t-1].tier,level:t*10})
 const report=(id:string,patch:Partial<MolianBattleReport>={})=>({
   ...makeMolianFight(molianCombatSnapshot()!,id,'B1').report,victory:true,...patch})
@@ -74,7 +75,7 @@ beforeEach(()=>{
 afterEach(()=>restore.forEach(reset=>reset()))
 
 describe('魔镰手动传承与剧情',()=>{
-  it('同名物品、角色职业与预览均不启用。井底证据只收后续相关回合，交付后仍须本人点初醒',()=>{
+  it('同名物品、职业与预览均不启用。无需试炼或实镰，根节点免费入门且不改变装备',()=>{
     tier(1)
     give('罪目魔镰',1,{category:'武器'})
     expect(molianDesk().blocked).toBeTruthy()
@@ -83,16 +84,14 @@ describe('魔镰手动传承与剧情',()=>{
     expect(account().progress.B1).toBeUndefined()
     begin()
     expect(tutor('practice')).toBeUndefined()
-    run('well.help')
-    const tag=marker()
-    expect(currentGrowthContext(request(),[])).not.toContain('深渊')
-    expect(acceptMolianStory(tag,4,request())).toBe(false)
-    expect(acceptMolianStory(tag,5,'去买东西')).toBe(false)
-    expect(acceptMolianStory('转述'+tag,5,request())).toBe(false)
-    run('cancel');run('well.help')
-    expect(acceptMolianStory(tag,5,request())).toBe(false)
-    proof();run('well.help')
+    expect(tutor('well.help')).toBeUndefined()
     expect(acquiredMolian()).toBeUndefined()
+    const items=useItems.getState().items
+    expect(awaken()).toBe(true)
+    expect(awaken()).toBe(false)
+    expect(useItems.getState().items).toBe(items)
+    expect(molianCombatSnapshot()).toMatchObject({stage:1,fire:1,weaponReady:false,relicOn:false})
+    expect(useCharacters.getState().characters.B1.skills.filter(sk=>sk.name==='挂镰与回镰')).toHaveLength(1)
     expect(tutor('equip.'+useItems.getState().items[0].id)).toBeUndefined()
     const revision=state().revision
     expect(()=>run('practice',false)).toThrow()
@@ -106,6 +105,33 @@ describe('魔镰手动传承与剧情',()=>{
     account().setActiveTree('B1','tree_jianshi_v1')
     expect(molianCombatSnapshot()).toBeUndefined()
     expect(molianStory('魔镰')).toBe('')
+  })
+  it.each(['well.help','well.climb'])('旧档 %s 进行中或待交付都可点亮，过期凭证不占用后续试炼',id=>{
+    begin()
+    const trial={id,title:'井底',token:'OLD',round:3,text:'井底'}
+    const molian={...state(),trial,evidence:id==='well.help'?[id]:[],testimony:id==='well.help'?'井底已完成':undefined}
+    useSkillTree.setState({progress:{B1:{...account().progress.B1,molian}}})
+    expect(acceptMolianStory(marker(),5,request())).toBe(false)
+    expect(molianStory(request())).toBe('')
+    expect(awaken()).toBe(true)
+    expect(state().trial).toBeUndefined()
+    expect(state().testimony).toBeUndefined()
+    expect(state().evidence).toEqual([])
+    expect(state().done).toEqual([])
+    expect(account().rankUpNode('B1','A1')).toBe(false)
+    learn('practice')
+    expect(account().rankUpNode('B1','A1')).toBe(true)
+  })
+  it('后续试炼仍须本次凭证、相关行动、后续回合及手动交付',()=>{
+    build('blood');run('review')
+    const tag=marker()
+    expect(acceptMolianStory(tag,4,request())).toBe(false)
+    expect(acceptMolianStory(tag,5,'去买东西')).toBe(false)
+    expect(acceptMolianStory('转述'+tag,5,request())).toBe(false)
+    run('cancel');run('review')
+    expect(acceptMolianStory(tag,5,request())).toBe(false)
+    proof();expect(state().done).not.toContain('review')
+    run('review');expect(state().done).toContain('review')
   })
   it.each(['blood','dance','hunt'] as const)('%s 十四阶单线、补充委托与晶魄只扣一次',r=>{
     build(r)

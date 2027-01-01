@@ -52,11 +52,10 @@ export function SealDesk({fromWorkshop=false,back,close}:{fromWorkshop?:boolean;
  const [tab,setTab]=useState<Tab>(fromWorkshop?'封印工坊':'研习')
  const [seed,setSeed]=useState('')
  const [notice,setNotice]=useState('')
- const [confirm,setConfirm]=useState(false)
  const [stopping,setStopping]=useState(false)
  const body=useRef<HTMLElement>(null)
  const activeState=useSubProfTree(x=>x.progress.B1?.seal)
- const owner=useCharacters(x=>x.characters.B1)
+ useCharacters(x=>x.characters.B1)
  useMisc(x=>x.turnCount)
  useMisc(x=>x.worldTime)
  useItems(x=>x.items)
@@ -68,7 +67,7 @@ export function SealDesk({fromWorkshop=false,back,close}:{fromWorkshop?:boolean;
  const watch=Object.keys(s.work?.holds??{}).length
  const night=s.work?.night
  const pending=night&&night.stage!=='returned'
- const go=(to:Tab,id='')=>{setTab(to);setSeed(id);setNotice('');setStopping(false);setConfirm(false);body.current?.scrollTo?.(0,0)}
+ const go=(to:Tab,id='')=>{setTab(to);setSeed(id);setNotice('');setStopping(false);body.current?.scrollTo?.(0,0)}
  const run=(fn:()=>string)=>{
   try{const note=fn();go('研习');setNotice(note)}
   catch(e){setNotice(e instanceof Error?e.message:'请重新核对研习状态')}
@@ -80,7 +79,7 @@ export function SealDesk({fromWorkshop=false,back,close}:{fromWorkshop?:boolean;
    <header data-sheet-head="" className="seal-row">
     <button onClick={back} aria-label="返回">‹ 返回</button>
     <div style={{flex:1}}><strong data-sheet-title="">封印师 · 留一道活扣</strong>
-     <small>{active?(s.pause?'已暂停 · 可交还在押物':m.tier+' · '+m.spent+(m.nextMin?' / '+m.nextMin:'')+' 熟练'):'职业预览 · 未登记'}</small>
+     <small>{active?(s.pause?'已暂停 · 可交还在押物':m.tier+' · '+m.spent+(m.nextMin?' / '+m.nextMin:'')+' 熟练'):'职业预览 · 未入门'}</small>
     </div>
     <span className="seal-money">{(coin??0).toLocaleString()} 币</span>
     <button data-sheet-close="" aria-label="关闭" onClick={close}>×</button>
@@ -98,14 +97,13 @@ export function SealDesk({fromWorkshop=false,back,close}:{fromWorkshop?:boolean;
      <small>{SEAL_PLANS.filter(p=>p.branch===id&&p.id.length===2).map(p=>p.name).join(' → ')}</small>
     </section>)}</div>
     <section className="seal-card seal-stack">
-     <p>默认关闭。登记后免费点亮「识封」，领取三张研读图。工会实作可单独进阶，不强制使用 AI。</p>
+     <p>默认关闭。入门时免费点亮「识封」，领取三张研读图。工会实作可单独进阶，不强制使用 AI。</p>
      {old&&<p className="seal-tag">可补选 · {old.tier} 档，保留 {old.recipes.length} 张原图。重复档位取最高。</p>}
-     {fromWorkshop?<p className="seal-warn">此处仅供预览。请从「技能树 → 副职业 → 封印师」主动登记。</p>
-      :!owner?<p>请先创建角色。</p>:confirm?<div className="seal-row">
-       <span>为当前角色开启封印研习和委托剧情？接手危险物仍须单独确认。</span>
-       <button disabled={battle} className="seal-main" onClick={()=>run(enrollSeal)}>{old?'确认补选':'确认登记'}</button>
-       <button onClick={()=>setConfirm(false)}>暂不加入</button>
-      </div>:<div className="seal-row"><button disabled={battle} className="seal-main" onClick={()=>setConfirm(true)}>{old?'补选封印师':'登记封印师'}</button><button onClick={back}>仅浏览星图</button></div>}
+     {fromWorkshop?<p className="seal-warn">此处仅供预览。请从「技能树 → 副职业 → 封印师」加点入门。</p>
+      :<div className="seal-row">
+       <button disabled={battle} className="seal-main" onClick={()=>run(enrollSeal)}>{old?'补选入门':'加点入门'} · 0 潜能</button>
+       <button onClick={back}>仅浏览星图</button>
+      </div>}
     </section>
     <Inspection/></>:<>
     {battle&&<p className="seal-warn">战斗中只供查阅，封具行动请使用战斗面板。</p>}

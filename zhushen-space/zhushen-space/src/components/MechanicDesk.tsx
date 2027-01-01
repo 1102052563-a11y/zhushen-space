@@ -98,7 +98,6 @@ export function MechanicDesk({back,close,fromWorkshop=false}:{back:()=>void;clos
  const [tab,setTab]=useState<Tab>(fromWorkshop?'工坊':'图册')
  const [seed,setSeed]=useState('')
  const [notice,setNotice]=useState('')
- const [confirm,setConfirm]=useState(false)
  const area=useRef<HTMLElement>(null)
  const s=mechDraft(),active=mechActive(),m=subProfMastery(MECH_PROF),old=active?undefined:mechLegacy()
  const open=active&&!s.pause
@@ -111,7 +110,7 @@ export function MechanicDesk({back,close,fromWorkshop=false}:{back:()=>void;clos
    <header data-sheet-head="" className="mech-row">
     <button onClick={back} aria-label="返回">‹ 返回</button>
     <div className="mech-grow"><strong data-sheet-title="">{fromWorkshop?'机械工坊':'机械师'} · 机心百工</strong>
-     <small>{active?(s.pause?'已暂停':m.tier+' · '+m.spent+(m.nextMin?' / '+m.nextMin:'')+' 熟练'):(fromWorkshop?'成品整备':'职业预览 · 未登记')}</small></div>
+     <small>{active?(s.pause?'已暂停':m.tier+' · '+m.spent+(m.nextMin?' / '+m.nextMin:'')+' 熟练'):(fromWorkshop?'成品整备':'职业预览 · 未入门')}</small></div>
     <span className="mech-money">{money.toLocaleString()} 币</span>
     <button data-sheet-close="" aria-label="关闭" onClick={close}>✕</button>
    </header>
@@ -128,13 +127,11 @@ export function MechanicDesk({back,close,fromWorkshop=false}:{back:()=>void;clos
      <article className="mech-card mech-col" key={b} data-route={b}><Mark route={b}/><h3>{name}</h3><p>{desc}</p><small>宗师作品 · {work}</small></article>)}</div>
     <section className="mech-card mech-col">
      {old&&<p>可补选 · 原有 {old.tier} 档与 {old.recipes.length} 张旧图将保留。重复档位取最高，不叠加。</p>}
-     <p className="mech-note">默认关闭。免费登记后可领三脉入门图，不改造身体，不扣潜能。单修一脉可用工会实作进阶，AI 可选。</p>
-     {confirm?<div className="mech-row"><strong>为当前角色开启机械研习和委托剧情？</strong>
-      <button className="mech-main" disabled={battle} onClick={()=>run(enrollMech)}>{old?'确认补选':'确认登记'}</button>
-      <button onClick={()=>setConfirm(false)}>暂不加入</button></div>:<button className="mech-main" disabled={battle} onClick={()=>setConfirm(true)}>{old?'补选机械师':'登记机械师'}</button>}
+     <p className="mech-note">默认关闭。加点入门后可领三脉入门图，不改造身体，不扣潜能。单修一脉可用工会实作进阶，AI 可选。</p>
+     <button className="mech-main" disabled={battle} onClick={()=>run(enrollMech)}>{old?'补选入门':'加点入门'} · 0 潜能</button>
     </section></>:<>
      {!open&&<div className="mech-card mech-row">{active?'研习已暂停。':'仅提供成品整备。'}已有机械仍可使用。
-      {!fromWorkshop&&active?<button onClick={()=>run(()=>pauseMech(false,s.revision))}>恢复研习</button>:<span>请在副职业界面登记或恢复。</span>}</div>}
+      {!fromWorkshop&&active?<button onClick={()=>run(()=>pauseMech(false,s.revision))}>恢复研习</button>:<span>请在副职业界面加点入门或恢复研习。</span>}</div>}
      {battle&&<p className="mech-note">战斗中只能查阅，工单与研习暂时锁定。</p>}
      {view==='图册'&&<Plans s={s} initial={seed} go={go} run={run}/>}
      {view==='工坊'&&<MechanicWork key={seed} initialPlan={seed||undefined}/>}

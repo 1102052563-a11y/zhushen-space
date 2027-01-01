@@ -8,11 +8,13 @@ import { ROAM_TREE_ID } from '../systems/roam';
 import { RoamPanel } from './RoamPanel';
 import { MolianPanel } from './MolianPanel';
 import { useState } from 'react';
-import { useSkillTree, nodeEffectiveGrant, skillTreeProgress, type NodeGrants } from '../store/skillTreeStore';
+import { useSkillTree, learnMainEntry, mainEntryId, nodeEffectiveGrant, skillTreeProgress, type NodeGrants } from '../store/skillTreeStore';
 import { openGrowthPanel, useGrowthFocus } from '../systems/growthLinks';
 import { ATTR_KEYS, type AttrDelta } from '../systems/attrBonus';
 import { useTreeWallet, TreeGoal, TreeTargetLink, LegacyNodes } from './TreeGrowth';
 import { usePlayer } from '../store/playerStore';
+import { useCombat } from '../store/combatStore';
+import { useMp } from '../store/multiplayerStore';
 import { useItems } from '../store/itemStore';
 import { resolveTreeApiChain } from '../store/settingsStore';
 import { SKILL_TIER_CLS, RARITY_CLS, normSkillTier, useCharacters } from '../store/characterStore';
@@ -107,24 +109,34 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const diff: AttrDelta = {};
   for (const key of ATTR_KEYS) diff[key] = (treeDelta[key] ?? 0) - (prevDelta[key] ?? 0);
   const deltaLabel = attrDeltaText(diff) || '六维不变';
-  const activate = () => {
+  const entryId = tree && mainEntryId(tree.id);
+  const activate = (withEntry=false) => {
     if (!tree || !preview || busy || useSkillTree.getState().progress.B1 !== current) return;
-    if(tree.id===ROAM_TREE_ID)return;
+    if(tree.id===ROAM_TREE_ID && !withEntry)return;
     if(active?.id===ROAM_TREE_ID && current?.roam?.busy){setUpMsg(current.roam.busy);return}
     const tip = [
       active?.id===ROAM_TREE_ID && '切走后暂停漫游猎人技能，实付和手记保留。',
       active?.id === MIEFA_TREE_ID && '切走后暂停灭法传承，选回可继续。',
       active?.id === MOLIAN_TREE_ID && '切走后暂停魔镰技能与试炼，已付代价保留。',
-      tree.id === MIEFA_TREE_ID && (current?.miefa?.nodes.includes('A0') ? '将恢复灭法传承及绝魔限制。' : '请在「灭法传承」确认初醒后启用职业能力。'),
-      tree.id === MOLIAN_TREE_ID && (current?.molian?.nodes.includes('A0') ? '将恢复已学的魔镰传承，请确认武器已装备。' : '请进入「魔镰传承」完成井底引导，亲手点亮初醒后启用。'),
+      tree.id === MIEFA_TREE_ID && (current?.miefa?.nodes.includes('A0') ? '将恢复灭法传承及绝魔限制。' : withEntry?'点亮传承初醒后，主修期间封存不兼容的主动法术。':'点亮「传承初醒」免费入门，主修期间封存不兼容的主动法术。'),
+      tree.id === MOLIAN_TREE_ID && (current?.molian?.nodes.includes('A0') ? '将恢复已学的魔镰传承，请确认武器已装备。' : withEntry?'后续修行与战斗需装备指定镰。':'点亮「挂镰与回镰」免费入门，后续修行与战斗需装备指定镰。'),
     ].filter(Boolean).join('');
     if (active && !window.confirm('主修由「' + (active.title || active.profession) + '」切换到「' + (tree.title || tree.profession) + '」？\n' +
       deltaLabel + '。原树进度、已学技能和正式职业保留。星核与属性改按新主修生效。' + tip)) return;
+    if(withEntry){
+      try {
+        if(learnMainEntry(tree.id,current)){
+          setUpMsg('已设为主修并点亮「'+tree.nodes.find(n=>n.id===entryId)?.name+'」，消耗 0 潜能。');
+        } else setUpMsg('未能入门，请在战斗结束后重试。漫游猎人需处于单机状态。');
+      } catch(error){ setUpMsg(error instanceof Error?error.message:'入门失败，已保留原主修。'); }
+      return;
+    }
     setActiveTree('B1', tree.id);
     if (useSkillTree.getState().progress.B1?.activeTreeId !== tree.id) {
       setUpMsg('本次未切换主修，请结束战斗并核对当前进度。');
       return;
     }
+    if(entryId && !nodeRank(prog,entryId)) selectNode(entryId);
     setUpMsg('主修已设为「' + tree.profession + '」，正式职业不变。' + tip);
   };
 
@@ -144,6 +156,12 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   const selExpress = !!(selNode?.branch && expressBranches.has(selNode.branch));   // 传承提前解锁的路线 → 花费 1
   const selCost = selNode ? nodeCostFor(selNode, ctx, prog) : 0;
   const selRank = selNode ? nodeRank(prog, selNode.id) : 0;
+  const isEntry = !!selNode && selNode.id===entryId && !selRank && selNode.cost===0 && !selNode.prereqs.length;
+  const fighting = useCombat(s=>s.battle.active);
+  const online = useMp(s=>s.status==='connected'||s.status==='connecting');
+  const entryBlock = !isEntry ? '' : fighting ? '战斗结束后再入门。'
+    : online && (tree.id===ROAM_TREE_ID || active?.id===ROAM_TREE_ID) ? '请先结束联机，再切换漫游猎人主修。'
+    : preview && active?.id===ROAM_TREE_ID && current?.roam?.busy || '';
   const selMaxR = selNode ? nodeMaxRank(selNode, tree) : 0;
   const selGrant = selNode ? nodeEffectiveGrant(prog, selNode) : {};   // 生效中的技能/天赋（升级后覆盖）
   const selIsBig = !!(selGrant.skill || selGrant.trait);
@@ -180,9 +198,10 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
   };
 
   const doRankUp = async () => {
-    if (!selNode || preview || busy || missing || useSkillTree.getState().progress.B1 !== current) return;
+    if (!selNode || (preview && !isEntry) || entryBlock || busy || missing || useSkillTree.getState().progress.B1 !== current) return;
     setConfirmUpId(undefined);
     if (!canRankUp(tree, selNode.id, prog, ctx).ok) return;
+    if (preview) { activate(true); return; }
     if (selIsUpgrade) {
       setUpgradingId(selNode.id); setUpMsg('技能正在升级中…');
       try {
@@ -195,7 +214,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
       finally { setUpgradingId(undefined); setTimeout(() => setUpMsg(''), 3000); }
     } else {
       try {
-        if (!useSkillTree.getState().rankUpNode('B1', selNode.id)) setUpMsg('未能点亮，请核对节点与潜能余额。');
+        if (!useSkillTree.getState().rankUpNode('B1', selNode.id)) setUpMsg(isEntry?'未能入门，请核对主修和旧档节点归属。':'未能点亮，请核对节点与潜能余额。');
         else setUpMsg('已点亮「' + selNode.name + '」，消耗 ' + selCost + ' 潜能。');
       }
       catch (error) { setUpMsg(error instanceof Error ? error.message : '技能树学习失败'); }
@@ -295,7 +314,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
       banner={<>
         {preview && tree?.id!==ROAM_TREE_ID && <div className="path-current">
           <span>预览 · {deltaLabel}，正式职业不变</span>
-          <button type="button" onClick={activate}>设为主修</button>
+          <button type="button" onClick={()=>activate()}>设为主修</button>
         </div>}
         {tree?.id===MIEFA_TREE_ID && <MiefaPanel close={onClose} preview={preview} select={selectNode} selected={selId} />}
         {tree?.id===ROAM_TREE_ID && <RoamPanel preview={preview} select={selectNode} available={avail} />}
@@ -353,7 +372,7 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
                 点数 {selRank}{selNode.sink ? '/∞' : `/${selMaxR}`}
               </span>)}
               {!!selNode.spentGate && !selExpress && <span className="text-[11px] px-1.5 py-0.5 rounded border border-edge text-amber-300/80 font-mono">需累计 {selNode.spentGate} 点</span>}
-              {selExpress && <span className="text-[11px] px-1.5 py-0.5 rounded border border-amber-400/60 text-amber-200 bg-amber-500/15 font-mono">传承·提前解锁（每点 1）</span>}
+              {selExpress && !isEntry && <span className="text-[11px] px-1.5 py-0.5 rounded border border-amber-400/60 text-amber-200 bg-amber-500/15 font-mono">传承·提前解锁（每点 1）</span>}
               {selNode.ptAttr && <span className="text-[11px] text-dim/70">每点 {attrDeltaText(selNode.ptAttr)}{selNode.realAttr ? '（真实属性）' : ''}</span>}
             </div>
             {selNode.desc && <p className="text-[13px] text-dim/70 mt-1 leading-relaxed">{asText(selNode.desc)}</p>}
@@ -361,11 +380,11 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
           {!selNode.socket && (
           <button
             onClick={() => { if (selIsUpgrade) setConfirmUpId(selNode.id); else doRankUp(); }}
-            disabled={!selChk?.ok || preview || busy || missing}
-            className={`shrink-0 px-4 py-1.5 rounded text-[13px] font-mono transition-colors ${(selChk?.ok && !upgradingId)
+            disabled={!selChk?.ok || (preview && !isEntry) || !!entryBlock || busy || missing}
+            className={`shrink-0 px-4 py-1.5 rounded text-[13px] font-mono transition-colors ${(selChk?.ok && !entryBlock && !upgradingId)
               ? (selIsUpgrade ? 'border border-fuchsia-500/50 text-fuchsia-200 bg-fuchsia-500/10 hover:bg-fuchsia-500/20' : 'border border-lime-500/50 text-lime-300 bg-lime-500/10 hover:bg-lime-500/20')
               : 'border border-edge text-dim/40 cursor-not-allowed'}`}
-          >{upgradingId === selNode.id ? '升级中…' : selRank === 0 ? '解锁' : selIsUpgrade ? '⬆ 升级技能' : '＋点一次'} <span className="text-[11px] opacity-70">潜能 {selCost}{selExpress ? '·传承' : ''}</span></button>)}
+          >{upgradingId === selNode.id ? '升级中…' : isEntry ? (preview?'设为主修并点亮':'加点入门') : selRank === 0 ? '解锁' : selIsUpgrade ? '⬆ 升级技能' : '＋点一次'} <span className={'text-[11px] opacity-70 whitespace-nowrap'+(preview && isEntry?' block':'')}>潜能 {selCost}{selExpress && !isEntry ? '·传承' : ''}</span></button>)}
         </div>
         <TreeGoal tree={tree} node={selNode} progress={prog} ctx={ctx} available={avail} select={selectNode} close={onClose} />
         {missing && <p className="path-warning">已投入此节点，角色当前没有对应能力。请核对遗忘记录或旧档来源。</p>}
@@ -449,6 +468,8 @@ export default function SkillTreePanel({ onClose }: { onClose: () => void }) {
         )}
         {upgradingId === selNode.id && <p className="text-[12px] text-fuchsia-300 mt-1.5 animate-pulse">⚙ 技能正在升级中…（联网检索 + 据特性强化，约 10~40 秒）</p>}
         {upMsg && upgradingId !== selNode.id && <p className="text-[12px] text-fuchsia-300 mt-1.5">{upMsg}</p>}
+        {entryBlock && <p className="path-warning">{entryBlock}</p>}
+        {preview && !isEntry && selChk?.ok && <p className="path-warning">请先设为主修，再点亮后续节点。</p>}
         {!selChk?.ok && selChk?.reason && (
           <p className="text-[12px] text-amber-400/80 mt-1.5">⚠ {selChk.reason}</p>
         )}

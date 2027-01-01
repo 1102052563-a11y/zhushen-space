@@ -3,7 +3,7 @@ import { useCharacters } from '../store/characterStore';
 import { usePlayer } from '../store/playerStore';
 import { useItems } from '../store/itemStore';
 import { useSubProfTree } from '../store/subProfTreeStore';
-import { useSkillTree, skillTreeProgress, playerTreeAttrBonus, playerGrowthSummary, activeMiefaTree, acquiredMiefa, migrateSkillTreeProgress, nodeEffectiveGrant, type CharTreeProgress } from '../store/skillTreeStore';
+import { useSkillTree, learnMainEntry, skillTreeProgress, playerTreeAttrBonus, playerGrowthSummary, activeMiefaTree, acquiredMiefa, migrateSkillTreeProgress, nodeEffectiveGrant, type CharTreeProgress } from '../store/skillTreeStore';
 import { allNonSinkMaxed, canRankUp, nodeMaxRank, nodeCostFor, treeAttrDelta, validateTree } from './skillTree';
 import { MIEFA_LEGACY_ID, MIEFA_TREE_ID, visibleMiefaTree, buildMiefaTree, miefaLegacyReview, miefaHasLegacy, lingyingEffect, isMiefaSpell } from './miefaTree';
 import { currentPlayerStats } from './playerVitals';
@@ -59,7 +59,7 @@ describe('灭法之影·四道传承', () => {
     expect(hero()).toBeUndefined();
   });
 
-  it('设为主修不授职业，传承优惠和取消阶位均无法绕过资格', () => {
+  it('设为主修不授职业，初醒直接免费加点，后续不绕过兵器与前置', () => {
     store().setActiveTree('B1',MIEFA_TREE_ID);
     expect(current().activeTreeId).toBe(MIEFA_TREE_ID);
     expect(activeMiefaTree()).toBe(true);
@@ -67,12 +67,11 @@ describe('灭法之影·四道传承', () => {
     expect(acquiredMiefa()).toBeUndefined();
     expect(playerGrowthSummary()).toBe('');
     expect(usePlayer.getState().profile.profession).toBe('未转职');
-    expect(store().rankUpNode('B1','A0')).toBe(false);
+    expect(store().rankUpNode('B1','A1')).toBe(false);
     const t=validateTree({...buildMiefaTree(),noTierGate:true}).tree;
-    expect(canRankUp(t,'A0',current(),{level:1,expressBranches:new Set(['trunk'])}).ok).toBe(false);
+    expect(canRankUp(t,'A0',current(),{level:1,expressBranches:new Set(['trunk'])}).ok).toBe(true);
     expect(hero()).toBeUndefined();
-    enter('duanhun',{weapon:undefined});
-    expect(acquiredMiefa()).toBeUndefined();
+    expect(current().miefa).toBeUndefined();
     buy('A0','A1');
     expect(acquiredMiefa()).toBe(current().miefa);
     expect(store().rankUpNode('B1','A0')).toBe(false);
@@ -82,6 +81,34 @@ describe('灭法之影·四道传承', () => {
     expect(canRankUp(t,'A4',current(),{level:1,expressBranches:new Set(['trunk'])}).ok).toBe(false);
     expect(store().rankUpNode('B1','A4')).toBe(false);
     expect(current().miefa?.nodes).toEqual(['A0','A1']);
+  });
+
+  it('预览加点遇到重名冲突整次回退，旧页面不能覆盖刚换的主修',()=>{
+    store().setActiveTree('B1','tree_jianshi_v1');
+    const prev=store().progress.B1;
+    useCharacters.getState().addSkill('B1',{id:'one',name:'青钢影',desc:'',level:'Lv.7',effect:'',skillType:'状态'});
+    const owner=hero();
+    useCharacters.setState({characters:{B1:{...owner,skills:[...owner.skills,{...owner.skills[0],id:'two'}]}}});
+    expect(()=>learnMainEntry(MIEFA_TREE_ID,prev)).toThrow(/同名/);
+    expect(store().progress.B1).toBe(prev);
+    expect(hero().traits).toHaveLength(0);
+    useCharacters.setState({characters:{B1:owner}});
+    store().grantBonusPP('B1',2);
+    expect(learnMainEntry(MIEFA_TREE_ID,prev)).toBe(false);
+    expect(learnMainEntry(MIEFA_TREE_ID,store().progress.B1)).toBe(true);
+    expect(acquiredMiefa()?.qing).toBe(7);
+    expect(hero().skills.filter(v=>v.name==='青钢影')).toHaveLength(1);
+    expect(hero().traits.map(v=>v.name)).toEqual(['绝魔体质']);
+  });
+
+  it('老档潜能超支只允许免费起点，后续节点仍检查余额',()=>{
+    usePlayer.getState().setProfile({level:1,tier:'一阶'});
+    store().setActiveTree('B1',MIEFA_TREE_ID);
+    useSkillTree.setState({progress:{B1:{...store().progress.B1,spent:1000}}});
+    buy('A0');
+    expect(current().spent).toBe(1000);
+    expect(store().rankUpNode('B1','A2')).toBe(false);
+    expect(current().ranks).toEqual({A0:1});
   });
 
   it('选择兵器后丢失、破损或变为非白装，前置提示和购买同步拦截', () => {

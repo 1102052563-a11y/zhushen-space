@@ -19,13 +19,13 @@ import {
 import { registerTreePool } from '../systems/treePool';
 import { runStateTransaction } from '../systems/stateTransaction';
 import { recordPanelFact } from '../systems/panelHistory';
-import { daomoReady, connectMiefaPath, miefaAfterRank, miefaGate, type MiefaState } from '../systems/miefa';
+import { daomoReady, connectMiefaPath, miefaAfterRank, miefaGate, newMiefa, withoutMiefaIntro, type MiefaState } from '../systems/miefa';
 import { heritageStatBonus } from '../systems/miefaHeritage';
 import { grantKey, miefaStamp, switchMiefaLoadout, type MiefaArchive } from '../systems/miefaLoadout';
 import { attrCapForTier } from '../systems/derivedStats';
 import {
   buildMiefaTree, visibleMiefaTree, MIEFA_TREE_ID, MIEFA_LEGACY_ID, MIEFA_LEGACY_TITLE,
-  miefaHasLegacy, miefaLegacyReview, type MiefaReview, lingyingEffect, LINGYING_DESC, miefaSkillBlock, recordedLevel,
+  miefaHasLegacy, miefaLegacyReview, type MiefaReview, lingyingEffect, LINGYING_DESC, miefaSkillBlock, isMiefaSpell, recordedLevel,
 } from '../systems/miefaTree';
 import { useCombat } from './combatStore';
 import { daomoTreeDelta, planDaomoTransfer, preserveHiddenTree, type Preview } from '../systems/daomoTransfer';
@@ -504,8 +504,35 @@ export function mergeDaomoTree():boolean {
   });
 }
 
+/** 只允许玩家在预览页主动点亮内置职业的免费起点，后续加点仍限当前主修。 */
+export function mainEntryId(treeId:string) {
+  if(treeId===ROAM_TREE_ID)return 'roam.A0';
+  if(treeId===MIEFA_TREE_ID||treeId===MOLIAN_TREE_ID)return 'A0';
+  if(treeId===BUILTIN_JIANSHI.id)return 'core';
+}
+export function learnMainEntry(treeId:string, expected:CharTreeProgress|undefined) {
+  const st=useSkillTree.getState();
+  const id=mainEntryId(treeId);
+  const entry=id && st.trees[treeId]?.nodes.find(n=>n.id===id);
+  if(!entry || entry.cost!==0 || entry.prereqs.length || st.progress.B1!==expected ||
+    expected?.activeTreeId===treeId || useCombat.getState().battle.active)return false;
+  if(treeId===ROAM_TREE_ID)return st.enrollRoam(expected);
+  return runStateTransaction('技能树学习',()=>{
+    st.setActiveTree('B1',treeId);
+    if(useSkillTree.getState().progress.B1?.activeTreeId!==treeId)return false;
+    if(!st.rankUpNode('B1',entry.id))throw Error('未能点亮「'+entry.name+'」，已保留原主修。请核对旧档归属和同名技能。');
+    return true;
+  });
+}
+
 export function upgradeMiefaDefinition(trees:Record<string,TreeDef>) {
-  const old=trees[MIEFA_TREE_ID];
+  let old=trees[MIEFA_TREE_ID];
+  // 同版本存档只更新内置起点的入门说明，保留编辑过的模板及已有星核。
+  const root=BUILTIN_MIEFA.nodes.find(n=>n.id==='A0')!;
+  if(old && !old.userEdited && old.nodes.some(n=>n.id==='A0' && n.desc!==root.desc)){
+    old={...old,nodes:old.nodes.map(n=>n.id==='A0'?{...n,desc:root.desc,grants:root.grants}:n)};
+    trees={...trees,[MIEFA_TREE_ID]:old};
+  }
   if(!old||old.userEdited||old.version>=BUILTIN_MIEFA.version)return trees;
   const delta=daomoTreeDelta(old,BUILTIN_MIEFA);
   return {...trees,[MIEFA_TREE_ID]:delta?.lock?old:delta?.merged??{...old,version:BUILTIN_MIEFA.version}};
@@ -624,7 +651,7 @@ interface SkillTreeState {
   // 模板管理
   upsertTree: (tree: TreeDef) => void;
   removeTree: (id: string) => void;
-  enrollRoam: (expected: CharTreeProgress | undefined, choice:'守门'|'收线'|'护身') => boolean;
+  enrollRoam: (expected: CharTreeProgress | undefined, choice?:'守门'|'收线'|'护身') => boolean;
   setActiveTree: (charId: string, treeId: string) => void;
   resolveLegacy: (charId: string, treeId: string) => boolean;
 
@@ -727,13 +754,13 @@ export const useSkillTree = create<SkillTreeState>()(
         return { trees, progress };
       })),
 
-      // 入门判断只在技能树本地预演。确认和免费初醒一起提交，失败不改变原主修。
+      // 点亮踏线和切树一起提交。保留旧选择记录，直接入门不代选。
       enrollRoam: (expected,choice) => runStateTransaction('技能树学习',()=>{
         const s=get();
         if(roamBlocked() || s.progress.B1!==expected || !s.trees[ROAM_TREE_ID] ||
-           !['守门','收线','护身'].includes(choice) || activeRoamTree())return false;
+           (choice!==undefined&&!['守门','收线','护身'].includes(choice)) || activeRoamTree())return false;
         const p=migrateSkillTreeProgress(expected??newProgress(),s.trees);
-        const roam=p.roam?.enrolled?p.roam:{...newRoam(),eligible:true,enrolled:true,done:['intro.'+choice]};
+        const roam=p.roam?.enrolled?p.roam:{...newRoam(),eligible:true,enrolled:true,done:choice?['intro.'+choice]:[]};
         set(st=>({progress:{...st.progress,B1:changePage('B1',{...p,roam},ROAM_TREE_ID)}}));
         if(!acquiredRoam()&&!get().rankUpNode('B1','roam.A0'))throw Error('未能点亮踏线，已保留原主修');
         if(!acquiredRoam())throw Error('漫游猎人登记失败，请重试');
@@ -921,9 +948,14 @@ export const useSkillTree = create<SkillTreeState>()(
         const roam=tree.id===ROAM_TREE_ID;
         if(roam && (!activeRoamTree(charId)||roamBlocked()))return false;
         const molian=tree.id===MOLIAN_TREE_ID;
-        if(molian&&(!activeMolianTree(charId)||useCombat.getState().battle.active||missingMolianWeapon(prog.molian)))return false;
+        if(molian&&(!activeMolianTree(charId)||useCombat.getState().battle.active||(nodeId!=='A0' && missingMolianWeapon(prog.molian))))return false;
         if (miefa) {
-          if (!prog.miefa || charId !== 'B1' || useCombat.getState().battle.active) return false;
+          if (charId !== 'B1' || useCombat.getState().battle.active) return false;
+          if (nodeId === 'A0') {
+            const state = withoutMiefaIntro(prog.miefa ?? newMiefa());
+            const sealed = (ch?.skills ?? []).filter(isMiefaSpell).map(skill => skill.id);
+            prog = { ...prog, miefa:{...state, eligible:true, sealed:[...new Set([...state.sealed,...sealed])]} };
+          } else if (!prog.miefa) return false;
           if (nodeId === 'A4' && missingMiefaWeapon(prog,s.trees,ch)) return false;
           const carry = carryMiefa(prog,s.trees,ch);
           prog = { ...prog, miefaCarry:carry };

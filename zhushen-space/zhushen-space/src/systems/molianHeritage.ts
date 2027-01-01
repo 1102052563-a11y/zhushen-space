@@ -38,28 +38,18 @@ function issuePractice(x:MolianState){
   equip(x,i.id)
 }
 export function equipActions(s:MolianState):MolianAction[]{
-  const group='入门与装备',a:MolianAction[]=[],awake=s.nodes.includes('A0')
-  if(!s.eligible){
-    for(const help of [true,false]){
-      const title='井底 · '+(help?'先拉人':'先攀回')
-      a.push({group,id:help?'well.help':'well.climb',title,
-        desc:'用一段演练验证资格，保留原本身世和职业。完成后回来领取资格，再亲手确认免费初醒。',
-        trial:'在井底演练中，用训练镰钩住绷紧的绳索。'+(help?'先拉人出井，再自己爬回。':'先自己攀回地面，固定绳索再叫人。')+'确认亲手完成攀回才算通过。此为残影，无装备奖励，不改变原有经历。',
-        apply:x=>{ x.eligible=true }})
-    }
-    return a
-  }
-  const warning='会将所选实物装备为主武器，先前的主武器退回背包。'+(!awake?'确认后免费点亮挂镰与回镰，不改职业栏。':'')
-  const prefix=awake?'装备 · ':'确认初醒并点亮挂镰与回镰（0 点） · '
+  if(!s.nodes.includes('A0'))return []
+  const group='入门与装备',a:MolianAction[]=[]
+  const warning='会将所选实物装备为主武器，先前的主武器退回背包。'
   for(const i of items()){
-    if(!allowedWeapon(i,s)||awake&&i.id===s.weapon&&i.equipped)continue
-    a.push({id:'equip.'+i.id,group,title:prefix+i.name,cost:awake?'':'0 潜能',desc:i.gradeDesc+' · '+(i.subType||'镰')+'。仅使用这件实物，进化不复制装备。',
+    if(!allowedWeapon(i,s)||i.id===s.weapon&&i.equipped&&i.equipSlot==='weapon:main')continue
+    a.push({id:'equip.'+i.id,group,title:'装备 · '+i.name,desc:i.gradeDesc+' · '+(i.subType||'镰')+'。仅使用这件实物，进化不复制装备。',
       danger:warning,apply:x=>equip(x,i.id)})
   }
-  if(!s.practice)a.push({id:'practice',group,title:prefix+'绑定练习镰',cost:'0 潜能',
+  if(!s.practice)a.push({id:'practice',group,title:'领取并装备绑定练习镰',cost:'0 潜能',
     desc:'免费领取一柄锁定的白色训练长镰。本档限领一次，已有自己的镰可直接选择。',
     danger:warning,apply:issuePractice})
-  if(!a.length&&(!awake||!items().some(i=>i.id===s.weapon&&allowedWeapon(i,s)&&i.equipped)))
+  if(!a.length&&!items().some(i=>i.id===s.weapon&&allowedWeapon(i,s)&&i.equipped&&i.equipSlot==='weapon:main'))
     a.push({id:'missing',group,title:'需要一把可用的镰',desc:'将自己的镰移回背包、修复耐久或另寻一柄实镰，临时借入的装备不能绑定。',lock:'未找到合格实物',apply:()=>{}})
   return a
 }

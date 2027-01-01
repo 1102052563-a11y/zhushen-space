@@ -106,10 +106,9 @@ export function enrollSeal(){
  return runStateTransaction('封印研习',()=>{
   if(useCombat.getState().battle.active)throw Error('战斗中不能登记')
   const c=useCharacters.getState(),owner=c.characters.B1
-  if(!owner)throw Error('请先创建角色')
   if(sealActive())throw Error('已登记封印师')
   const old=sealLegacy()
-  if(old){
+  if(old&&owner){
     const rest=(owner.subProfessions??[]).filter(j=>!sameProf(j.name,SEAL_PROF))
     useCharacters.setState({characters:{...c.characters,B1:{...owner,subProfessions:[...rest,old]}}})
   }else c.addSubProfession('B1',{name:SEAL_PROF,tier:'新手',category:'制造',recipeLabel:'封印图'})

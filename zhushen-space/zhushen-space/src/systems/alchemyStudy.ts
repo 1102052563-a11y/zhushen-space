@@ -2,7 +2,7 @@ import { useCharacters, nameEq, sameProf, SUBPROF_TIERS } from '../store/charact
 import { usePlayer } from '../store/playerStore'
 import { useItems, ITEM_GRADES, type InventoryItem } from '../store/itemStore'
 import { useCombat } from '../store/combatStore'
-import { useSubProfTree, subProfMastery } from '../store/subProfTreeStore'
+import { useSubProfTree, subProfMastery, subProfTreeProgress } from '../store/subProfTreeStore'
 import { acquiredMiefa } from '../store/skillTreeStore'
 import { runStateTransaction } from './stateTransaction'
 import { masteryCoinCost } from './skillUpgrade'
@@ -53,6 +53,7 @@ function spend(amount:number){
 function grant(name:string,gradeDesc:string,quantity:number){
   addProduct({name,gradeDesc,quantity,category:'材料',equipped:false,effect:'工坊材料 · 炼金原典',tags:['炼金材料']})
 }
+export const ALCHEMY_TREE='subtree_alchemy_v1'
 function charter(prof:string){
   const jobs=register().filter(j=>sameProf(j.name,prof))
   if(jobs.length>1)throw Error('有同名职业，需先在已学配方核对')
@@ -109,8 +110,14 @@ function commands(s:AlchemyState) {
   function course(group:Section,key:string,title:string,detail:string,block:string|false|undefined,effect?:()=>void,candidates?:InventoryItem[]){
     if(!has(key))offer(group,'course:'+key,title,detail+' · 研究 1 时段',block||empty,()=>{s.slots--;mark(key);effect?.()},undefined,candidates)
   }
-  if(!s.original)offer('入门','enter','研习炼金原典','开启三层原典、导师与委托。保留旧星图和配方，按本人确认登记炼金术。','',()=>{
+  if(!s.original)offer('入门','enter','研习炼金原典','免费点亮「炼金入门」，开启原典课程、导师与委托。保留已有星图和配方。','',()=>{
     charter(BASE);s.original=true
+    const tree=useSubProfTree.getState(),alch=tree.trees[ALCHEMY_TREE]
+    if(alch?.nodes.some(n=>n.id==='core'&&n.cost===0&&!n.grants?.recipe)&&sameProf(alch.profession,BASE)
+      &&!subProfTreeProgress('B1',ALCHEMY_TREE)?.ranks.core){
+      tree.setActiveTree('B1',ALCHEMY_TREE)
+      if(!tree.rankUpNode('B1','core'))throw Error('炼金入门未能点亮，请核对旧星图归属')
+    }
   })
   if(!s.apprentice&&!s.pharmacy)offer('入门','mentor','随师研药','只开药剂见习，独立进修。无需点炸弹或生物。已有同名药剂学沿用已有进度。','',()=>{
     charter(PHARM);s.apprentice=true

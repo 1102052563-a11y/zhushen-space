@@ -20,7 +20,7 @@ import { MIEFA_TREE_ID, miefaLegacyReview, isMiefaSpell, recordedLevel, lingying
 import { miefaLessons, miefaAwakenings, qingLabels, branchLabel } from './miefaProgress'
 import { activeSoulCores, heritageActions, heritageBonuses, heritageSkillActive } from './miefaHeritage'
 import { CHAPTERS } from './miefaCatalog'
-import { newMiefa, type MiefaAction, type MiefaBattleReport, type MiefaCombatInput, type MiefaContext, type MiefaState } from './miefa'
+import { newMiefa, withoutMiefaIntro, type MiefaAction, type MiefaBattleReport, type MiefaCombatInput, type MiefaContext, type MiefaState } from './miefa'
 
 const account = () => useSkillTree.getState().progress.B1
 const hero = () => useCharacters.getState().characters.B1
@@ -31,7 +31,7 @@ const perWorld=['封禁精通','一刀考核','余烬精通']
 const worldKey=()=>useMisc.getState().worldName||'乐园'
 const worldVisit=()=> 'world.'+(useWorldRecord.getState().activeId||useMisc.getState().sourceRulesAt||worldKey())
 function readState():MiefaState {
-  const s=structuredClone(account()?.miefa ?? newMiefa())
+  const s=withoutMiefaIntro(structuredClone(account()?.miefa ?? newMiefa()))
   if(s.route&&s.route!=='daomo'&&s.daomoLegacy===undefined)s.daomoLegacy=true
   if(s.nodes.includes('A0')){
     const card=hero()?.skills.find(a=>a.name==='青钢影')
@@ -141,23 +141,14 @@ function characterContext(s:MiefaState):MiefaContext {
 }
 function entry(s:MiefaState):MiefaAction[] {
   const group='入门与试炼'
-  const certificate=backpack().find(i=>availableForCraft(i)&&/^灭法之影[·的]?传承(物|石|凭证|卷轴)$/.test(i.name))
-  const legacy=miefaLegacyReview(account(),useSkillTree.getState().trees,hero()).some(r=>r.status==='可沿用')
-  const formal=usePlayer.getState().profile.profession?.trim()==='灭法之影'
-  const ready=legacy||formal||s.done.includes('intro')
   const spells=hero()?.skills.filter(isMiefaSpell)??[]
-  const out:MiefaAction[]=[]
-  if(!s.eligible){
-    out.push({group,id:'era',title:s.early?'切换至后世传承':'采用早期时间线',desc:s.early?'四条主道均可试修，白夜可授课。':'极之影须从断魂影自创，白夜课程改为独立研究。确定传承后锁定。',apply:x=>{x.early=!x.early}})
-    if(!ready)out.push({id:'intro',group,title:'寻找灭法传承',desc:'持有正式职业、可核验旧传承或灭法之影传承物可跳过本课。',trial:'寻找真实的灭法传承或遗迹。承受能量洗练并证明能拒绝主动施法，取得继承资格。未找到来源时只能继续追查。',apply:()=>{}})
-  }
-  if(s.eligible||ready||certificate) {
-    const consume=!s.eligible&&!ready?certificate:undefined
-    out.unshift({id:consume?'init.'+consume.id:'init',group,title:'确认绝魔 · 传承初醒',cost:consume?consume.name+' ×1':'0 潜能',
-      desc:(formal?'正式职业':legacy?'可核实旧档':consume?'传承物':'传承试炼')+'。开启青钢影与绝魔体质，不改写角色的职业栏。',
-      danger:'此后本人不能学习、施放不兼容的主动法术。'+(spells.length?'将封存 '+spells.map(v=>v.name).join('、')+'，原卡保留。':'当前未查出冲突法术。')+(consume?'将消耗'+consume.name+'。':''),
-      apply:x=>{if(consume)useItems.getState().consumeItem(consume.id,1);x.eligible=true;x.sealed=spells.map(v=>v.id)}})
-  }
+  const out:MiefaAction[]=[{
+    id:'init',group,title:'传承初醒',cost:'0 潜能',
+    desc:'直接点亮星图，获得青钢影与绝魔体质。主修期间不能学习或施放不兼容的主动法术。'+
+      (spells.length?'将封存 '+spells.map(v=>v.name).join('、')+'，原卡保留。':'切换主修后解除限制。'),
+    apply:()=>{}
+  }]
+  if(!s.eligible)out.push({group,id:'era',title:s.early?'切换至后世传承':'采用早期时间线',desc:s.early?'四条主道均可试修，白夜可授课。':'极之影须从断魂影自创，白夜课程改为独立研究。点亮初醒后锁定。',apply:x=>{x.early=!x.early}})
   return out
 }
 const family = (i:InventoryItem) => /刀|剑|弓|枪|棍|斧|镰|矛|戟|锤|匕首|拳套/.exec((i.subType||'')+i.name)?.[0]||i.subType?.trim()
@@ -299,7 +290,7 @@ export function runMiefaAction(id:string,revision:number,confirmed=false) {
     }
     if(id==='daomo.ending')message='已归档独立终章战例 · 主线人物与进度保留'
     save(s,message,id==='choose.daomo.'&&confirmed)
-    if(s.eligible&&!s.nodes.includes('A0')&&!useSkillTree.getState().rankUpNode('B1','A0'))throw Error('传承初醒未能关联技能，请核对旧档和角色状态')
+    if(id==='init'&&!useSkillTree.getState().rankUpNode('B1','A0'))throw Error('未能点亮传承初醒，请在星图查看节点条件或核对旧档归属')
     recordPanelFact('技能树学习','灭法传承 · '+message)
     return message
   })
@@ -353,6 +344,7 @@ export function miefaStory(input:string) {
 export function acceptMiefaStory(content:string,turn:number,input:string) {
   if(!activeMiefaTree())return false
   const state=account()?.miefa,t=state?.trial
+  if(t?.id==='intro')return false
   if(!t && state?.route==='daomo' && state.daomo && acquiredMiefa() && turn>0){
     const world=useWorldRecord.getState().activeId
     const action=currentProgressAction(input)

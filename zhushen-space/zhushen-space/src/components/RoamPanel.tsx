@@ -20,43 +20,35 @@ const drills=[
   {text:'他把斧头从门轴上拔出，转身盯着你。肩甲响了两声，斧刃已平到你腰侧。',actual:'他拧腰横扫，直取你一人。',answer:'护身'}
 ] as const
 function Intro({available,account,notify}:{available:number;account?:CharTreeProgress;notify:(text:string)=>void}){
-  const [page,setPage]=useState<number>()
-  const [pick,choose]=useState<'守门'|'收线'|'护身'>()
-  const [review,confirm]=useState(false)
   const old=useSkillTree(s=>s.trees[account?.activeTreeId??''])
-  const [start]=useState(account)
-  const passed=page!==undefined && drills[page].answer===pick
   const resume=account?.roam?.enrolled
-  const next=(i:number)=>{setPage(i);choose(undefined);confirm(false)}
-  return <section className="rh-stack">
-    <div className="rh-card rh-intro">
-      <small>{resume?'已留档 · 当前休眠':'入门演练　/　漏下的脚印'}</small>
-      <h3>{resume?'再走一程':'先听第二声'}</h3>
-      <p>{resume?'恢复你留在手记中的技能、主道与委托。':'在守仓人出手前，选一个人或一扇门来保护。押中动作，或在线索不足时主动收线，都可以通过。'}</p>
-      {!resume&&page===undefined&&<button className="rh-main" onClick={()=>next(0)}>试走一程</button>}
-      {!resume&&page!==undefined&&<>
-        <div className="rh-row">{drills.map((_,i)=><button key={i} aria-pressed={i===page} onClick={()=>next(i)}>回放 {i+1}</button>)}</div>
-        <p>{drills[page].text}</p>
-        <div className="rh-row">{(['守门','护身','收线'] as const).map((opt,i)=><button key={opt} aria-pressed={pick===opt} disabled={review}
-          onClick={()=>choose(opt)}>{['护住仓门','防他砍我','依据不足，收线'][i]}</button>)}</div>
-        {pick&&<p className={passed?'rh-note':'rh-warn'}>{drills[page].actual}　{passed?'判断成立，可以登记主修。':'预判落空。可重新判断，或换一段回放。'}</p>}
-      </>}
-    </div>
-    {(passed||resume)&&<article className="rh-card">
-      <h3>主修变更</h3>
-      <p>{old?'「'+(old.title||old.profession)+'」将休眠，原树的潜能投入、不可逆代价和未结委托保留。':'目前没有主修。'}正式职业、装备和背包保持原样。可用潜能 {available} 点。</p>
-      {!review?<button className="rh-main" onClick={()=>confirm(true)}>{resume?'恢复漫游猎人':'选择漫游猎人为主修'}</button>:
-        <div className="rh-row"><button onClick={()=>confirm(false)}>取消变更</button>
-          <button className="rh-main" onClick={()=>{
-            try{
-              if(start!==account||!useSkillTree.getState().enrollRoam(account,pick??'收线'))return notify('角色或主修已变化。请关闭手记并重新进入。')
-              notify(resume?'已恢复上一次修习记录。':'已点亮踏线。回星图学习错肩，或从轻步走向听脚。')
-            }catch(e){notify((e as Error).message)}
-          }}>{resume?'确认恢复主修':'确认主修并点亮踏线 · 0 潜能'}</button>
-        </div>}
-    </article>}
-    <small>演练不改存档，不发奖励。新老角色使用同一入口，确认前离开会保留原主修。</small>
+  return <section className="rh-card rh-intro">
+    <small>{resume?'已留档 · 当前休眠':'入门 · 踏线'}</small>
+    <h3>{resume?'恢复漫游猎人':'免费点亮踏线'}</h3>
+    <p>{resume?'恢复你留在手记中的技能、主道与委托。':'点亮后将主修漫游猎人，直接习得踏线。'}</p>
+    <p>{old?'「'+(old.title||old.profession)+'」将休眠，原树的投入和未结委托保留。':''}正式职业、装备和背包保持原样。可用潜能 {available} 点。</p>
+    <button className="rh-main" onClick={()=>{
+      try{
+        if(!useSkillTree.getState().enrollRoam(account))return notify('角色或主修已变化，请重新打开手记。')
+        notify(resume?'已恢复上一次修习记录。':'已点亮踏线。回星图学习错肩，或从轻步走向听脚。')
+      }catch(e){notify((e as Error).message)}
+    }}>{resume?'恢复主修':'主修并点亮踏线 · 0 潜能'}</button>
   </section>
+}
+
+function Drill(){
+  const [page,setPage]=useState(0)
+  const [pick,choose]=useState<'守门'|'收线'|'护身'>()
+  const passed=drills[page].answer===pick
+  return <details>
+    <summary>可选演练 · 漏下的脚印</summary>
+    <div className="rh-row">{drills.map((_,i)=><button key={i} aria-pressed={i===page} onClick={()=>{setPage(i);choose(undefined)}}>回放 {i+1}</button>)}</div>
+    <p>{drills[page].text}</p>
+    <div className="rh-row">{(['守门','护身','收线'] as const).map((opt,i)=><button key={opt} aria-pressed={pick===opt}
+      onClick={()=>choose(opt)}>{['护住仓门','防他砍我','依据不足，收线'][i]}</button>)}</div>
+    {pick&&<p className={passed?'rh-note':'rh-warn'}>{drills[page].actual}　{passed?'判断成立。':'预判落空。可重新判断，或换一段回放。'}</p>}
+    <small>演练不改存档，不发奖励，也不影响入门。</small>
+  </details>
 }
 
 function Routes({s,notify,hidden,preview=false}:{s:RoamState;notify:(m:string)=>void;hidden:boolean;preview?:boolean}){
@@ -110,6 +102,7 @@ function Kit({s,select,hidden,preview,notify}:{s:RoamState;select:Props['select'
     <article className="rh-card">
       <small>{row.tier}　/　{row.level}{n>=8?'　/　灵魂晶魄 × '+row.fee:''}</small>
       <h3>{row.title}</h3><p>{row.quest}</p>
+      {n===1&&<Drill/>}
       {n<8?<div className="rh-row">{ROAM_NODES.filter(v=>v[1]===n&&(v[7]==='trunk'||!route||v[7]===route.id)).map(v=>
         <button key={v[0]} onClick={()=>select(roamNode(v[0]))}>{hasRoam(s,v[0])?'已学 · ':''}{v[2]} ↗</button>)}</div>:
         <p>{row.common}　{route?row.ways[ROAM_ROUTES.indexOf(route)]:''}</p>}
@@ -161,8 +154,8 @@ export function RoamPanel(props:Props) {
   const [open,setOpen]=useState(false)
   const s=useSkillTree(st=>st.progress.B1?.roam)
   return <div className="path-current rh-entry">
-    <span>{props.preview?(s?.enrolled?'已休眠 · 修习记录保留':'未启用 · 可免费试走'):roamRoute(s?.route)?.name||'漫游猎人 · 共通主干'}</span>
-    <button type="button" onClick={()=>setOpen(true)}>{props.preview?'漫游猎人 · 试走与主修':'漫游手记'}</button>
+    <span>{props.preview?(s?.enrolled?'已休眠 · 修习记录保留':'未启用 · 免费点亮踏线'):roamRoute(s?.route)?.name||'漫游猎人 · 共通主干'}</span>
+    <button type="button" onClick={()=>setOpen(true)}>{props.preview?'漫游猎人 · 入门与主修':'漫游手记'}</button>
     {open&&createPortal(<RoamDesk {...props} back={()=>setOpen(false)}/>,document.body)}
   </div>
 }

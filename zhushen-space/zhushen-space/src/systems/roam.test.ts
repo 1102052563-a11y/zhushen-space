@@ -6,7 +6,7 @@ import { useMp } from '../store/multiplayerStore'
 import { useCombat } from '../store/combatStore'
 import { useSubProfTree } from '../store/subProfTreeStore'
 import { acquiredRoam, activeRoamTree, useSkillTree, playerTreeAttrBonus, playerGrowthSummary, skillTreeProgress } from '../store/skillTreeStore'
-import { ownedNameSet, expressBranchIds, nodeMaxRank, validateTree, allNonSinkMaxed } from './skillTree'
+import { canRankUp, ownedNameSet, expressBranchIds, nodeMaxRank, validateTree, allNonSinkMaxed } from './skillTree'
 import { ROAM_TREE_ID as id, roamNode, type RoamRoute } from './roam'
 import { buildRoamTree, isRoamSkill } from './roamTree'
 import { ROAM_ROUTES, ROAM_STAGES } from './roamCatalog'
@@ -21,7 +21,7 @@ const restore=[useItems,useCharacters,useCombat,usePlayer,useSubProfTree,useSkil
 })
 const db=useSkillTree.getState, tree=()=>db().trees[id],p=()=>db().progress.B1
 const actor=()=>useCharacters.getState().characters.B1
-const join=()=>db().enrollRoam(p(),'守门')
+const join=()=>db().enrollRoam(p())
 const buy=(name:string)=>db().rankUpNode('B1',roamNode(name))
 const pick=(path:RoamRoute)=>setRoamRoute(roamRead().revision,path)
 const done=(...keys:string[])=>roamRun(roamRead().revision,s=>{s.done.push(...keys);return '教场回执'})
@@ -75,6 +75,17 @@ describe('漫游猎人独立主修',()=>{
     expect(old.trees[id]).toBeDefined()
     expect(old.progress.B1?.activeTreeId).not.toBe(id)
     expect(roamActive()).toBe(false)
+  })
+  it('踏线可直接免费点亮，不必演练，不自动代选演练答案',()=>{
+    const ctx={level:1,tier:'一阶'}
+    expect(canRankUp(tree(),'roam.A0',undefined,ctx).ok).toBe(true)
+    expect(canRankUp(tree(),'roam.A1',undefined,ctx).ok).toBe(false)
+    expect(acquiredRoam()).toBeUndefined()
+    expect(join()).toBe(true)
+    expect(join()).toBe(false)
+    expect(acquiredRoam()?.done).toEqual([])
+    expect(p().spent).toBe(0)
+    expect(actor().skills.filter(skill=>skill.name==='踏线')).toHaveLength(1)
   })
   it('旧主修潜能、同名外部卡、跨页存档、停用与恢复',()=>{
     db().setActiveTree('B1','tree_jianshi_v1')

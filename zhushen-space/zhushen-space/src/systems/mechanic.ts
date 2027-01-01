@@ -104,10 +104,9 @@ export function enrollMech(){
  return runStateTransaction('机械研习',()=>{
   if(useCombat.getState().battle.active)throw Error('战斗中不能登记')
   const c=useCharacters.getState(),owner=c.characters.B1
-  if(!owner)throw Error('请先创建角色')
   if(mechActive())throw Error('已登记机械师')
   const old=mechLegacy()
-  if(old){
+  if(old&&owner){
     const rest=(owner.subProfessions??[]).filter(j=>!sameProf(j.name,MECH_PROF))
     useCharacters.setState({characters:{...c.characters,B1:{...owner,subProfessions:[...rest,old]}}})
   }else c.addSubProfession('B1',{name:MECH_PROF,tier:'新手',category:'制造',recipeLabel:'机械图'})

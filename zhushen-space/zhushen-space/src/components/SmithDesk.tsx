@@ -25,7 +25,6 @@ type Props={back:()=>void;close:()=>void;fromWorkshop?:boolean;initialItemId?:st
 export function SmithDesk({back,close,fromWorkshop=false,initialItemId}:Props){
   const [tab,setTab]=useState<Tab>(fromWorkshop?'工坊':'课程')
   const [msg,setMsg]=useState(''),[failed,setFailed]=useState(false)
-  const [confirm,setConfirm]=useState(false)
   const [category,setCategory]=useState('全部'),[query,setQuery]=useState('')
   const [qty,setQty]=useState(1)
   const [picked,setPicked]=useState<number>()
@@ -42,7 +41,7 @@ export function SmithDesk({back,close,fromWorkshop=false,initialItemId}:Props){
   const act=(kind:string,key='',value='',extra='')=>{
     try{
       const note=kind==='enroll'?enrollSmith():smithAct(s.revision,kind,key,value,extra)
-      setFailed(false);setMsg(note);setConfirm(false)
+      setFailed(false);setMsg(note)
     }catch(e){setFailed(true);setMsg(e instanceof Error?e.message:'操作失败，请重新核对')}
   }
   const order=s.order
@@ -159,7 +158,7 @@ export function SmithDesk({back,close,fromWorkshop=false,initialItemId}:Props){
     <div data-sheet="SubProfession" className="sm-desk" role="dialog" aria-modal="true" aria-label="锻造师工坊">
       <header data-sheet-head="" className="sm-head">
         <button onClick={back}>‹ {initialItemId?'返回':fromWorkshop?'工坊':'星图'}</button>
-        <h2>锻造师</h2><small>{active?m.tier+' · '+m.spent:'未登记'}</small>
+        <h2>锻造师</h2><small>{active?m.tier+' · '+m.spent:'未入门'}</small>
         <button data-sheet-close="" aria-label="关闭" onClick={close}>✕</button>
       </header>
       {active&&<nav aria-label="锻造师导航" className="sm-tabs">{tabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>go(t)}>{t}</button>)}</nav>}
@@ -174,11 +173,10 @@ export function SmithDesk({back,close,fromWorkshop=false,initialItemId}:Props){
         </div>
         {!active?<section className="sm-panel sm-enroll">
           <h4>兵器　／　甲胄　／　器具</h4>
-          <p>共修熔炼、修复、重铸和图纸研究。保留旧星图、历史熟练与配方，选择后也能走纯修复路线。登记不消耗潜能或乐园币，不会开启 AI。</p>
+          <p>共修熔炼、修复、重铸和图纸研究。保留旧星图、历史熟练与配方，选择后也能走纯修复路线。入门不消耗潜能或乐园币，不会开启 AI。</p>
           <p>当前熟练 {m.spent}　·　旧图 {smithJob()?.recipes.length??0} 张　·　{smithJob()?'可补选':'免费起步'}</p>
-          {fromWorkshop?<p>仅能在副职业界面登记。</p>:confirm?<div className="sm-line">
-            <button className="sm-solid" disabled={combat} onClick={()=>act('enroll')}>确认登记</button><button onClick={()=>setConfirm(false)}>暂不加入</button></div>:
-            <button disabled={combat} className="sm-solid" onClick={()=>setConfirm(true)}>登记学徒</button>}
+          {fromWorkshop?<p>仅能在副职业界面入门。</p>:
+            <button disabled={combat} className="sm-solid" onClick={()=>act('enroll')}>{smithJob()?'补选入门':'加点入门'} · 0 潜能</button>}
         </section>:<>
           {tab==='课程'&&<>
             <section className="sm-panel"><div className="sm-line"><h4>{m.tier}　{m.spent}{m.nextMin?' / '+m.nextMin:''}</h4>

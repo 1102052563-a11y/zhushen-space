@@ -26,8 +26,7 @@ function passTrial(){
 }
 function start(){
   db().setActiveTree('B1',MOLIAN_TREE_ID)
-  run('well.help')
-  passTrial()
+  expect(db().rankUpNode('B1','A0')).toBe(true)
   run('practice')
   const tree=db().trees[MOLIAN_TREE_ID]
   for(const tier of ['一阶','二阶','三阶','四阶']){

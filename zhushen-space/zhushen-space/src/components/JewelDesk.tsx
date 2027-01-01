@@ -94,7 +94,6 @@ export function JewelDesk({back,close,fromWorkshop=false,initialItemId}:Props){
  const seed=items.find(it=>it.id===initialItemId)
  const [tab,setTab]=useState<Tab>(seed&&['防具','武器','饰品'].includes(seed.category)?'镶拆':fromWorkshop?'工坊':'课程')
  const [planId,setPlan]=useState(''),[notice,setNotice]=useState(''),[error,setError]=useState(false)
- const [confirm,setConfirm]=useState(false)
  const [trial,setTrial]=useState<number>()
  const area=useRef<HTMLDivElement>(null)
  const s=jewelDraft(),m=subProfMastery(JEWEL_PROF),active=jewelActive(),legacy=!active&&jewelLegacy()
@@ -145,12 +144,9 @@ export function JewelDesk({back,close,fromWorkshop=false,initialItemId}:Props){
     </details>
     {legacy&&<div className="jw-muted">旧档记录 · {jewelJobs().map(j=>j.name+' '+j.tier+' '+(j.progress||0)+'%').join('、')}</div>}
     {legacy&&<p className="jw-ok">可补选 · 保留原有{legacy.tier}档与 {legacy.recipes.length} 张旧图。同名职业合并，取最高进度，不重复加点。</p>}
-    <p className="jw-muted">默认关闭。仅本人在副职业界面确认后登记，免费领取三张入门图。研习不依赖 AI，不改已有装备、宝石和其他职业。</p>
-    {fromWorkshop?<p>请返回副职业界面登记。</p>:confirm?<div className="jw-line">
-     <span>开启本角色的宝石工艺与委托剧情？</span>
-     <button className="jw-primary" disabled={fighting} onClick={()=>run(enrollJewel)}>{legacy?'确认补选':'确认登记'}</button>
-     <button onClick={()=>setConfirm(false)}>暂不加入</button>
-    </div>:<button className="jw-primary" disabled={fighting} onClick={()=>setConfirm(true)}>{legacy?'补选宝石师':'登记宝石学徒'}</button>}
+    <p className="jw-muted">默认关闭。在副职业界面加点入门，免费领取三张入门图。研习不依赖 AI，不改已有装备、宝石和其他职业。</p>
+    {fromWorkshop?<p>请返回副职业界面入门。</p>:
+     <button className="jw-primary" disabled={fighting} onClick={()=>run(enrollJewel)}>{legacy?'补选入门':'加点入门'} · 0 潜能</button>}
    </div></>:<>
     {s.pause&&<div className="jw-line jw-card">已暂停。可取回封存物和灯芯，成品仍可用。
      {fromWorkshop?'请在副职业界面恢复。':<button onClick={pause}>恢复研习</button>}</div>}
