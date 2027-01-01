@@ -860,8 +860,7 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
         // NPC 装备 → 标记 NPC 持有物的 equipped 字段
         const npcStore = useNpc.getState();
         const bag = npcStore.npcs[owner]?.items ?? [];
-        const nitem = (givenName ? bag.find((x) => x.name === givenName) : undefined)
-          ?? bag.find((x) => x.id === data.itemId) ?? bag.find((x) => x.name === data.itemId);
+        const nitem = pickTargetItem(bag, data.itemId, givenName, true);
         if (!nitem) { console.warn(`[Item] NPC ${owner} 未找到要装备的物品（name=${givenName} id=${data.itemId}）`); break; }
         if (!isEquippable(nitem.category) || isResourcePseudoItem(nitem)) { console.warn(`[Item] 拒绝装备 NPC ${owner}「${nitem.name}」：${isResourcePseudoItem(nitem) ? '货币/点数类资源，不可装备' : nitem.category + ' 非装备类'}`); break; }
         // 按分类校验槽位：AI 槽位与分类不符（如武器→饰品槽）时自动改到正确槽
@@ -872,8 +871,7 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
       }
       // 主角自动装备开关：关闭时忽略 AI 对主角的 equipItem（物品留背包，玩家在装备面板手动穿戴）
       if (!useSettings.getState().allowAutoEquip) { console.log('[Item] 已关闭自动装备，主角装备指令忽略（请在装备面板手动穿戴）'); break; }
-      const item = (givenName ? findItemByName(store, givenName) : undefined)
-        ?? findItemById(store, data.itemId) ?? findItemByName(store, data.itemId);
+      const item = pickTargetItem(store.items, data.itemId, givenName, true);
       if (item) {
         // ★ 只有装备类可上装备栏：拒绝把 重要物品/消耗品/材料 等装上去
         if (!isEquippable(item.category) || isResourcePseudoItem(item)) { console.warn(`[Item] 拒绝装备「${item.name}」：${isResourcePseudoItem(item) ? '货币/点数类资源，不可装备' : item.category + ' 非装备类'}`); break; }
@@ -892,11 +890,13 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
       const owner: string = resolveOwner(data.owner ?? 'B1');
       if (owner !== 'B1') {
         const npcStore = useNpc.getState();
-        npcStore.unequipNpcItem(owner, data.itemId);
+        const item = pickTargetItem(npcStore.npcs[owner]?.items ?? [], data.itemId, data.name ?? data['1'] ?? data.itemName, true);
+        if (!item) break;
+        npcStore.unequipNpcItem(owner, item.id);
         console.log(`[Item] NPC ${owner} 卸下 ${data.itemId}`);
         break;
       }
-      const item = pickTargetItem(store.items, data.itemId, data.name ?? data['1'] ?? data.itemName);
+      const item = pickTargetItem(store.items, data.itemId, data.name ?? data['1'] ?? data.itemName, true);
       if (item) {
         store.unequipItem(item.id);
         console.log(`[Item] 卸下 ${item.name}`);
@@ -972,11 +972,6 @@ function applyOneItemCommand(cmd: ItemCommand, store: any, npcEquipDupCtx?: Map<
   }
 }
 
-function findItemById(store: any, id?: string): any | null {
-  if (!id) return null;
-  return store.items.find((it: any) => it.id === id) ?? null;
-}
-
 /* 名称模糊相等（归一化去标点后 相等 / 互相包含）：用于校验 itemId 指向的物品名字是否对得上 */
 function nameLike(a?: string, b?: string): boolean {
   const x = normName(a), y = normName(b);
@@ -987,13 +982,27 @@ function nameLike(a?: string, b?: string): boolean {
    ① itemId 命中、且名字与给定 name 相符（或未给 name）→ 用它；
    ② itemId 没命中（多为幻觉 id 或其实是个名字）→ name 与 itemId 都当作"可能的名字"做模糊匹配兜底；
    ③ 仍找不到 → 返回 null（宁可不删，也不按幻觉 id 删错你的装备/武器）；只有完全没给 name/itemId 时才退回 byId。 */
-export function pickTargetItem(items: any[], itemId?: string, name?: string): any | null {
-  const byId = itemId ? (items ?? []).find((x: any) => x.id === itemId) : null;
-  if (byId && (!name || nameLike(byId.name, name))) return byId;
+export function pickTargetItem(items: any[], itemId?: string, name?: string, exact = false): any | null {
+  const list = items ?? [];
+  const refs = itemId ? list.filter(x => x.id === itemId) : [];
+  if (refs.length > 1) return null;
+  const byId = refs[0];
+  const gear = (x: any) => isEquippable(x.category) || x.category === '宝石';
+  if (byId && (!name || normName(byId.name) === normName(name))) return byId;
+  if (byId && exact) return null;
+  if (byId && !exact && nameLike(byId.name, name) && (!gear(byId) || !list.some(x =>
+    x !== byId && nameLike(x.name, name)))) return byId;
   // name 与 itemId 双查：AI 常把物品名误写进 itemId 且漏填 name，故 itemId 也当作可能的名字模糊匹配（id 格式串匹配不到中文名，安全）
-  const byName = fuzzyFindItem(items, name, itemId);
-  if (byName) return byName;
-  return (name || itemId) ? null : byId;
+  const query = name || itemId;
+  const byName = exact ? query && list.find(x => normName(x.name) === normName(query)) : fuzzyFindItem(list, name, itemId);
+  if (!byName) return null;
+  if (exact || gear(byName)) {
+    // 已消失的装备编号不能降级为按名称操作另一件。兼容旧指令把完整物品名写在 itemId 的情况。
+    if (!byId && itemId && /^I_[^_]+_\d+$/i.test(itemId)) return null;
+    if (list.filter(x => x.id === byName.id || normName(x.name) === normName(byName.name)).length !== 1) return null;
+    if (query && normName(query) !== normName(byName.name) && list.some(x => x !== byName && nameLike(x.name, query))) return null;
+  }
+  return byName;
 }
 
 /* 名称归一化：去空白 + 去常见标点/间隔符，跨回合"荒野行者·战术背心" vs "荒野行者战术背心"也能判为同物去重 */
@@ -1001,14 +1010,6 @@ function normName(s?: string): string {
   // 剥空白/间隔点/标点 + 装饰括号【】〔〕「」『』（）()〈〉 + 结构助词 的之——与 itemStore.dedupeByName 的归一口径一致，
   // 让 AI 重提时给物品名加的装饰（如「【月影残心】」vs「月影残心」）归一后相等，findIdenticalItem 才能判出重复（治"提一下就多两把")。
   return (s ?? '').replace(/[\s·•・\-—_,，.。、|｜【】〔〕「」『』〈〉（）()的之]/g, '').trim().toLowerCase();
-}
-function findItemByName(store: any, name?: string): any | null {
-  if (!name) return null;
-  const exact = store.items.find((it: any) => it.name === name);
-  if (exact) return exact;
-  const key = normName(name);
-  if (!key) return null;
-  return store.items.find((it: any) => normName(it.name) === key) ?? null;
 }
 
 /* 去掉名称里的括注/来源标记：（哥布林掉落）【…】(…)〔…〕[…]，用于消耗/销毁时的宽松匹配 */

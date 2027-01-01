@@ -233,6 +233,27 @@ describe('合成与御兽', () => {
     expect(actions.confirmCraft().ok).toBe(false);
     expect(inventory().filter(i=>i.category==='宝石')).toMatchObject([{name:'星辉石',quantity:1}]);
   });
+  it.each(['替换原件', '改动宝石', '部分分解'])('旧档叠装分解预览之后%s，核对原件和宝石实收数', async action => {
+    const gem: import('../store/itemStore').SocketedGem = { name: '星辉石', tier: '蓝色', gemId: 'gem', slot: '通用', attr: '力量', statText: '力量+3', high: false };
+    const sword = make({ quantity: 2, gems: [gem, gem] });
+    const other = make({ id: 'b' });
+    useItems.setState({ items: [other, sword] });
+    const C = useCraft.getState();
+    C.setMode('salvage');
+    C.addInput({ itemId: sword.id, name: sword.name, category: sword.category, gradeDesc: sword.gradeDesc, maxQty: 2, qty: 1 });
+    answerSlots();
+    const actions = createWorkshop();
+    expect(await actions.runCraftPhase()).toEqual({ ok: true });
+    if (action === '替换原件') useItems.setState({ items: [other, { ...sword, addedAt: 2 }] });
+    if (action === '改动宝石') sword.gems!.pop();
+    const before = coins();
+    expect(actions.confirmCraft().ok).toBe(action === '部分分解');
+    expect(inventory().find(it => it.id === sword.id)?.quantity).toBe(action === '部分分解' ? 1 : 2);
+    expect(inventory().find(it => it.id === other.id)).toEqual(other);
+    expect(inventory().filter(it => it.category === '宝石')).toEqual([]);
+    if (action !== '部分分解') expect(coins()).toBe(before);
+    else expect(inventory().find(it => it.id === sword.id)?.gems).toEqual([gem, gem]);
+  });
   it('接口缺失时不扣费、不掷品质，重新生成也保留可确认的原预览', async () => {
     stage('forge');
     const request = answerSlots();
@@ -817,11 +838,11 @@ adjustCurrency({"type":"乐园币","amount":800})
   });
   it('重复精髓不再拆第二件，物品未删除时撤销图鉴录入', () => {
     const actions = createEquipmentCraft();
-    const saved = useItems.getState().binItem;
-    useItems.setState({ binItem: () => {} });
+    const saved = useItems.getState().removeItem;
+    useItems.setState({ removeItem: () => {} });
     expect(actions.extractEssence('a', 0).ok).toBe(false);
     expect(useEquipCraft.getState().essences).toHaveLength(0);
-    useItems.setState({ binItem: saved });
+    useItems.setState({ removeItem: saved });
     expect(actions.extractEssence('a', 0).ok).toBe(true);
     useItems.setState({ items: [make({ id: 'b' })] });
     expect(actions.extractEssence('b', 0).ok).toBe(false);

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import {
   itemSig, itemCreate, itemConsume, itemSeed, itemCoreQ, itemCoreWatchdog, itemCoreReset,
   itemCoreSnapshot, itemCoreRestore, reconcileItems, seedItemsIfEmpty, itemsToSigMap, itemDiagnostics,
@@ -40,6 +40,30 @@ describe('物品事件核心 itemCore（Step 10·内容签名 名称｜品级）
     itemCreate('铁剑', '蓝色', 1);
     itemCreate('铁剑', '蓝色', 1);
     expect(itemCoreQ()[itemSig('铁剑', '蓝色')]).toBe(2);
+  });
+
+  it('同一毫秒返还两颗同名宝石、再分两次消耗，各记一次，读档后显式流水仍去重', () => {
+    const time = vi.spyOn(Date, 'now').mockReturnValue(42);
+    const random = vi.spyOn(Math, 'random').mockReturnValue(.999);
+    try {
+      const gem = ['星辉石', '蓝色', 1] as const;
+      const receipt = { id: 'reward:7' };
+      itemCreate(...gem, receipt);
+      itemCreate(...gem);
+      itemCreate(...gem);
+      const save = itemCoreSnapshot();
+      expect(new Set(save.log.map(ev => ev.id)).size).toBe(3);
+      itemCoreReset();
+      itemCoreRestore(save);
+      expect(itemCreate(...gem, receipt).deduped).toBe(1);
+      expect(itemCoreQ()[itemSig(gem[0], gem[1])]).toBe(3);
+      itemConsume(...gem);
+      itemConsume(...gem);
+      expect(itemCoreQ()[itemSig(gem[0], gem[1])]).toBe(1);
+    } finally {
+      time.mockRestore();
+      random.mockRestore();
+    }
   });
 
   it('itemsToSigMap：itemStore.items 折成 签名→总数量', () => {

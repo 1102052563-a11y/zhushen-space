@@ -323,6 +323,9 @@ export interface SocketedGem {
   statText: string;  // 加成文本：低阶面板"力量+8" / 高阶"无视12%防御"——并入装备属性计算与展示
   high: boolean;     // 高阶宝石（传说级+，提供高阶战斗属性；展示更华丽）
   set?: string;      // 所属套装 key（gemSets.GEM_SETS）——跨已装备装备集齐同套装宝石激活套装加成
+  /** 镶嵌时保留的原石资料。旧快照没有此字段，返还时仍能用基础属性重建。 */
+  original?: Partial<Pick<InventoryItem, 'tags' | 'numeric' | 'effectDetail' | 'activeEffect' | 'activeDuration' |
+    'condBonus' | 'affix' | 'intro' | 'appearance' | 'origin' | 'notes' | 'score' | 'subType' | 'image'>>;
 }
 
 export interface InventoryItem {

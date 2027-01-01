@@ -35,7 +35,7 @@ const core = createEventCore<WalletState, WalletOp, WalletPayload>({
   invariants: (s) => Object.entries(s.balances).filter(([, v]) => v < 0).map(([k, v]) => `货币为负：${k}=${v}`),
   // 默认幂等键唯一化：货币同回合同额可合法重复（买两次各100），绝不误去重；
   // 幂等（治双计）只在**调用方显式传 id**时生效（如世界结算奖励用固定 id）。
-  deriveId: (op) => `${op}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`,
+  deriveId: 'sequence',
 });
 
 let _hydrated = false;

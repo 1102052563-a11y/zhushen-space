@@ -51,7 +51,7 @@ export interface EventCoreConfig<State, Op extends string, P> {
   /** 不变量核对：给定 state，返回违规描述列表（空=通过）。看门狗用。 */
   invariants?: (state: State) => string[];
   /** 缺省幂等键（事件未带 id 时）。默认 `turn:op:稳定序列化(payload)` —— 同回合同命令视为重复。 */
-  deriveId?: (op: Op, payload: P, turn: number) => string;
+  deriveId?: 'sequence' | ((op: Op, payload: P, turn: number) => string);
   /** 幂等去重窗口上限（防无界增长；超出按 FIFO 淘汰最旧 id）。默认 5000。 */
   seenCap?: number;
 }
@@ -110,8 +110,17 @@ export function createEventCore<State, Op extends string = string, P = unknown>(
   const seen = new Set<string>();
   const seenOrder: string[] = [];
 
-  const derive = (op: Op, payload: P, turn: number): string =>
-    cfg.deriveId ? cfg.deriveId(op, payload, turn) : `${turn}:${op}:${stableStringify(payload)}`;
+  const derive = (op: Op, payload: P, turn: number, reserved?: Set<string | undefined>): string => {
+    // 物品和货币按真实流水分别记账，同毫秒可能连续返还多颗宝石或多次扣款。
+    // 序号随快照和事务回滚恢复，避开已用编号及本批次显式指定的幂等键。
+    if (cfg.deriveId === 'sequence') {
+      const prefix = `@local:${op}:${seq + 1}`;
+      let id = prefix, suffix = 0;
+      while (seen.has(id) || reserved?.has(id)) id = `${prefix}:${++suffix}`;
+      return id;
+    }
+    return cfg.deriveId ? cfg.deriveId(op, payload, turn) : `${turn}:${op}:${stableStringify(payload)}`;
+  };
 
   const remember = (id: string) => {
     if (seen.has(id)) return;
@@ -141,8 +150,9 @@ export function createEventCore<State, Op extends string = string, P = unknown>(
       const rejected: CommitResult['rejected'] = [];
       let applied = 0, deduped = 0;
       const seqStart = seq + 1;
+      const reserved = cfg.deriveId === 'sequence' && pending.length > 1 ? new Set(pending.map(pe => pe.id)) : undefined;
       for (const pe of pending) {
-        const id = pe.id ?? derive(pe.op, pe.payload, meta.turn);
+        const id = pe.id ?? derive(pe.op, pe.payload, meta.turn, reserved);
         if (seen.has(id)) { deduped++; continue; }
         const evSeq = seq + 1;
         const ev: SourcedEvent<Op, P> = { seq: evSeq, id, ts: Date.now(), turn: meta.turn, source: meta.source, op: pe.op, payload: pe.payload };

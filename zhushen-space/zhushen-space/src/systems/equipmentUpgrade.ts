@@ -8,19 +8,31 @@ import { splitAffixEntries, useItems, type InventoryItem } from '../store/itemSt
 import { refreshEquipment } from './mvu/abilityNumbers';
 import { checkForgeBonus, forgeGuide, validateForge } from './forgeRules';
 import { canSelectEquipment } from './enhanceAttempt';
+import { isEquipmentCurrent } from './equipmentSettlement';
 import { getPrompt } from '../store/promptOverrideStore';
 import { useEnhance } from '../store/enhanceStore';
 import { PITY_THRESHOLD, stageFromLevel, growthCoef } from './enhanceEngine';
 import type { Dispatch, SetStateAction } from 'react';
 import { manufacturingChain, manufacturingError, productReply } from './manufacturingCommon';
 import { runStateTransaction } from './stateTransaction';
-import { applyGemsToEffect } from './gemEngine';
+import { applyGemsToEffect, gemEffectBlocks, stripGemEffect } from './gemEngine';
 import { stripConditionalAttrSegments } from './statSources';
 import { parseAllItemCommands } from './stateParser';
 
+// 同一条回复的所有编号必须指向原件。即使名称相同，也不能接受另一件的编号。
+function conflictsWithId(data: Record<string, unknown>, it: InventoryItem) {
+  return [data.itemId, data.id, data['0'], data._编号].some(id => id != null && id !== it.id) ||
+    (data.owner != null && data.owner !== 'B1');
+}
+
+function conflictsWithItem(data: Record<string, unknown>, it: InventoryItem) {
+  // 请求中的名称用于定位。patch.name 只是模型提出的改名，直接忽略。
+  return conflictsWithId(data, it) || [data.itemName, data.name, data['1']].some(name => name != null && name !== it.name);
+}
+
 function finalizeJson(reply: string, it: InventoryItem) {
   const data = JSON.parse(reply);
-  if (data.itemId !== it.id || data.name !== it.name || typeof data.affix !== 'string' || typeof data.effect !== 'string') {
+  if (data.itemId !== it.id || conflictsWithItem(data, it) || data.name !== it.name || typeof data.affix !== 'string' || typeof data.effect !== 'string') {
     throw Error('强化结果缺少指定装备的编号、原名、词缀或效果。已保留进度。');
   }
   const patch = {affix:data.affix, effect:data.effect};
@@ -53,11 +65,10 @@ function settleAffixes(previous: string, reply: unknown, due: number) {
 // 旧装备可能把常驻数值直接附在 effect 末尾。强化只刷新描述，数值始终来自原件。
 // 沿用属性面板的条件分段边界，不能把“触发后；智力+6”拆成常驻加成。
 function settleEffect(item: InventoryItem, proposed: string) {
-  const gems = /【镶嵌加成[：:][^】]*】/gu;
   const original = String(item.effect ?? '');
-  const cached = original.match(gems) ?? [];
-  const old = original.replace(gems, '').trim();
-  const next = proposed.replace(gems, '').trim();
+  const cached = gemEffectBlocks(original);
+  const old = stripGemEffect(original);
+  const next = stripGemEffect(proposed);
   const numeric = (s: string) => /\p{Nd}/u.test(s.normalize('NFKC'));
   const preserved = old.split(/\n+|(?<=。)|(?=【)/u).map(s => s.trim()).filter(numeric).map(line => {
     if (stripConditionalAttrSegments(line) !== line) return line;
@@ -83,7 +94,7 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
   /* ─── 装备强化·收尾刷装备（主角停止强化时调一次，仅对净涨了强化等级的那件）───
      读装备整张卡 + 旧→新强化等级，让 AI 每跨 3 级加 1 条词缀、并刷新效果。
      AI 只吐 <upstore> updateItem，复用现有解析；只允许写本件装备的两项字段。*/
-  async function runEnhanceFinalizePhase(args: { itemId: string; startLevel: number; newLevel: number; tendency?: string }): Promise<{ ok: boolean; changed: boolean; error?: string }> {
+  async function runEnhanceFinalizePhase(args: { itemId: string; target?: InventoryItem; startLevel: number; newLevel: number; tendency?: string }): Promise<{ ok: boolean; changed: boolean; error?: string }> {
     const it = useItems.getState().items.find((x) => x.id === args.itemId);
     if (!it) return { ok: false, changed: false, error: '物品不存在' };
     const live = captureBackground();
@@ -91,7 +102,9 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
     const base = it.affixLevel ?? (session?.itemId === it.id ? session.startMax : 0);
     const peak = it.maxEnhanceLevel ?? it.enhanceLevel ?? 0;
     const stale = { ok: false, changed: false, error: '本次强化已失效，请重新检查装备。' };
-    if (!live() || !canSelectEquipment(it) || it.quantity !== 1 || args.startLevel !== base || args.newLevel !== peak ||
+    const expected = args.target ?? (session?.itemId === it.id ? session.target : undefined);
+    if (!live() || !isEquipmentCurrent(it) || (expected && expected !== it) ||
+        !canSelectEquipment(it) || it.quantity !== 1 || args.startLevel !== base || args.newLevel !== peak ||
         Math.floor(peak / 3) <= Math.floor(base / 3)) return stale;
     const lockedLevel = it.enhanceLevel ?? 0;   // 收尾前的"当前实际等级"（可能因降级低于峰值）——词缀按峰值生成，但等级保持此值
     const chain = manufacturingChain('enhance');
@@ -147,7 +160,7 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
       ], { promptTask: 'equipUpgrade', requireContent: true, detectEmptyStream: true, timeoutMs: 120000, signal: live.signal }));   // 与 NPC/物品演化一致：用接口自带额度（apiChatFallback 已统一带 stream:true，假流式模型也能用）；2 分钟超时防挂起
       traceId = response.traceId;
       const inventory = useItems.getState().items;
-      if (!live() || inventory.find(x => x.id === it.id) !== it) {
+      if (!live() || !isEquipmentCurrent(it)) {
         reviewProduct(traceId, '装备或存档已变化，未写入强化结果。');
         return stale;
       }
@@ -157,8 +170,9 @@ export function createEquipmentUpgrade(setItemPhaseLog: Dispatch<SetStateAction<
         if (command.type !== 'updateItem' || !command.data) return [];
         const { data } = command;
         const name = data.name ?? data.itemName ?? data['1'];
-        if ((name && name !== it.name) || (data.itemId ? data.itemId !== it.id :
-          name !== it.name || inventory.filter(i => i.name === name).length !== 1)) return [];
+        const id = data.itemId ?? data.id ?? data['0'] ?? data._编号;
+        if (conflictsWithItem(data, it) || (data.patch && conflictsWithId(data.patch, it)) ||
+            (!id && (name !== it.name || inventory.filter(i => i.name === name).length !== 1))) return [];
         const patch = data.patch ?? data;
         const effect = flattenAiText(patch.effect ?? patch['4']).trim();
         if (!patch.affix && !effect) return [];

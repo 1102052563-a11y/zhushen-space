@@ -5,7 +5,7 @@ import { runStateTransaction } from './stateTransaction';
 import { apiChatFallback } from './apiChat';
 import { flattenAiText } from './flattenAiText';
 import { captureBackground } from './backgroundTasks';
-import { useItems, splitAffixEntries, gradeToNum } from '../store/itemStore';
+import { useItems, splitAffixEntries, gradeToNum, type InventoryItem } from '../store/itemStore';
 import { usePlayer } from '../store/playerStore';
 import { pushSceneNotice } from './allocNotice';
 import { getPrompt } from '../store/promptOverrideStore';
@@ -17,11 +17,24 @@ import { useEquipCraft } from '../store/equipCraftStore';
 import { resolveCraft, canCraft, craftCost, craftPatch, planCraftPayment, isPreviewMode, craftStateOf, historyLine, pushHistory, canInfuse, OUTCOME_LABEL, type CraftPreview, type CraftProcessDef } from './equipCraft';
 import { formatPark } from './itemPricing';
 import { manufacturingChain, commitProduction, manufacturingError, payManufacturing, productObject, type Receipt } from './manufacturingCommon';
-import { applyGemsToEffect } from './gemEngine';
+import { stripGemEffect } from './gemEngine';
 import { canSelectEquipment } from './enhanceAttempt';
+import { destroyEquipmentUnit, equipmentEffect, isEquipmentCurrent } from './equipmentSettlement';
 
 type Pending<T> = { preview: T; current: () => boolean };
 const expired = { ok: false, error: '装备、配方或进度已变化，请重新生成预览。' } as const;
+
+// 校验当前对象和预览时的实物内容。读档复用编号、原位换宝石和临时加锁均不应沿用旧预览。
+function watchEquipment(it: InventoryItem) {
+  const stamp = JSON.stringify(it);
+  return () => it.quantity === 1 && canSelectEquipment(it) && isEquipmentCurrent(it) && JSON.stringify(it) === stamp;
+}
+
+function checkReplyTarget(j: Record<string, unknown>, it: InventoryItem) {
+  if ([j.itemId, j.id, j._编号, j.编号, j.装备编号].some(id => id != null && id !== it.id) ||
+      (j.itemName != null && j.itemName !== it.name))
+    throw Error('回复指向其他装备，请重新生成。');
+}
 
 export function createEquipmentCraft() {
   let ascend: Pending<AscendPreview> | undefined;
@@ -37,14 +50,16 @@ export function createEquipmentCraft() {
     const serial = ++ascendSerial;
     ascend = undefined;
     const live = captureBackground();
-    const current = () => live() && ascendSerial === serial && useItems.getState().items.find(x => x.id === it.id) === it;
-    if (!current() || !canSelectEquipment(it) || it.quantity !== 1) return expired;
+    const selected = watchEquipment(it);
+    const current = () => live() && ascendSerial === serial && selected();
+    if (!current()) return expired;
     const step = nextGradeOf(it.gradeDesc);
     if (!step) return { ok: false, error: '该装备已是最高品级（创世），无法再进阶' };
     const chain = manufacturingChain('enhance');
     if (!chain[0]?.baseUrl || !chain[0]?.apiKey) return { ok: false, error: '未配置接口。请在「变量管理 → 装备强化」选择共享接口，或配置正文接口。' };
 
     const card = [
+      `装备编号(itemId): ${it.id}`,
       `名称: ${it.name}`,
       `分类: ${it.category}${it.subType ? ' / ' + it.subType : ''}`,
       `当前品级: ${it.gradeDesc || '—'}`,
@@ -79,14 +94,15 @@ export function createEquipmentCraft() {
       traceId = response.traceId;
       if (!current()) { reviewProduct(traceId, '进阶请求已失效，未采用结果。'); return expired; }
       const j = productObject(response.content, '进阶');
+      checkReplyTarget(j, it);
       const names = nameProposal(it, j.name, step.toNum, args.tendency);
       const preview: AscendPreview = {
         itemId: it.id, from: step.from, to: step.to, toNum: step.toNum, cost: ascendCost(step.toNum, it.category),
         ...names,
         combatStat: ascendedBase(it, flattenAiText(j.combatStat).slice(0, 100), step.toNum, usePlayer.getState().profile.tier || '一阶'),
-        attrBonus: flattenAiText(j.attrBonus).slice(0, 120) || undefined,
+        attrBonus: stripGemEffect(flattenAiText(j.attrBonus)).slice(0, 120) || undefined,
         affix: ascendedAffixes(it, j.affix, step.toNum),
-        effect: flattenAiText(j.effect).slice(0, 400) || undefined,
+        effect: stripGemEffect(flattenAiText(j.effect)).slice(0, 400) || undefined,
         appearance: flattenAiText(j.appearance).slice(0, 300) || undefined,
         intro: flattenAiText(j.intro).slice(0, 200) || undefined,
         notice: flattenAiText(j.notice).slice(0, 200) || undefined,
@@ -125,6 +141,7 @@ export function createEquipmentCraft() {
       if (pay.soulDelta) payManufacturing('灵魂钱币', pay.soulDelta, payReason);
       if (pay.parkDelta) payManufacturing('乐园币', pay.parkDelta, pay.soulDelta ? `${payReason}·魂币兑换结余` : payReason);
       const effect = [preview.effect, preview.attrBonus].filter(Boolean).join('；');   // 六维数值折进 effect（同合成惯例，供 effectiveAttrs 读取）
+      const nextEffect = equipmentEffect(it, effect);
       items.updateItem(preview.itemId, refreshEquipment(it, {
         name, forgeName,
         gradeDesc: preview.to,
@@ -132,14 +149,15 @@ export function createEquipmentCraft() {
         ascendLv: (it.ascendLv ?? 0) + 1,
         combatStat: preview.combatStat ?? it.combatStat,
         affix: preview.affix ?? it.affix,
-        effect: effect ? applyGemsToEffect(effect, it.gems ?? []) : it.effect,
+        effect: nextEffect,
         appearance: preview.appearance ?? it.appearance,
         intro: preview.intro ?? it.intro,
         numeric: { ...(it.numeric ?? {}), grade: preview.toNum },   // 数值档同步（combatEngine 优先读 numeric.grade）
         notes: [it.notes, `【品级进阶】${preview.from}→${preview.to}`].filter(Boolean).join('\n'),
       }));
       const saved = useItems.getState().items.find(x => x.id === it.id);
-      if (saved?.gradeDesc !== preview.to || saved.name !== name || saved.forgeName?.locked !== forgeName.locked) throw Error('进阶未能生效。');
+      if (saved?.gradeDesc !== preview.to || saved.name !== name || saved.forgeName?.locked !== forgeName.locked ||
+          saved.gems !== it.gems || saved.effect !== nextEffect || saved.quantity !== 1) throw Error('进阶未能生效。');
       itemCommit([
         { op:'consume',payload:{sig:itemSig(it.name,it.gradeDesc),delta:1} },
         { op:'create',payload:{sig:itemSig(saved.name,saved.gradeDesc),delta:1} },
@@ -195,7 +213,9 @@ export function createEquipmentCraft() {
       checkForgeBonus(it,patch,pv.res.gradeToNum);
       items.updateItem(pv.itemId, refreshEquipment(it, patch));
       const saved = useItems.getState().items.find(x => x.id === it.id);
-      if (!saved || saved.craft !== patch.craft || (patch.forgeName && !saved.forgeName?.locked)) throw Error('装备工艺未能生效。');
+      if (!saved || saved.craft !== patch.craft || (patch.forgeName && !saved.forgeName?.locked) ||
+          saved.gems !== it.gems || saved.quantity !== 1 || saved.gradeDesc !== (patch.gradeDesc ?? it.gradeDesc))
+        throw Error('装备工艺未能生效。');
       if (patch.gradeDesc && patch.gradeDesc!==it.gradeDesc) itemCommit([
         { op:'consume',payload:{sig:itemSig(it.name,it.gradeDesc),delta:1} },
         { op:'create',payload:{sig:itemSig(it.name,patch.gradeDesc),delta:1} },
@@ -212,7 +232,8 @@ export function createEquipmentCraft() {
     const it = useItems.getState().items.find((x) => x.id === args.itemId);
     if (!it) return { ok: false, error: '物品不存在' };
     const live = captureBackground();
-    if (!live() || !canSelectEquipment(it) || it.quantity !== 1) return expired;
+    const selected = watchEquipment(it);
+    if (!live() || !selected()) return expired;
     const serial = ++craftSerial;
     craft = undefined;
     const C = useEquipCraft.getState();
@@ -234,9 +255,15 @@ export function createEquipmentCraft() {
     if (!planCraftPayment(cost, { park: wallet.乐园币, soul: wallet.灵魂钱币 })) {
       return { ok: false, error: `资金不足：本次工艺需 ${formatPark(cost)}` };
     }
-    const current = () => live() && serial === craftSerial && useItems.getState().items.find(i => i.id === it.id) === it
-      && useEquipCraft.getState().settings.processes.includes(proc)
-      && (!essence || useEquipCraft.getState().essences.includes(essence));
+    const stamp = JSON.stringify([proc, essence]);
+    const current = () => {
+      const store = useEquipCraft.getState();
+      const matches = store.settings.processes.filter(p => p.id === proc.id);
+      const sources = essence && store.essences.filter(e => e.id === essence.id);
+      return live() && serial === craftSerial && selected() && matches.length === 1 && matches[0] === proc &&
+        (!sources || (sources.length === 1 && sources[0] === essence)) && stamp === JSON.stringify([proc, essence]);
+    };
+    if (!current()) return expired;
 
     const res = resolveCraft(it, proc);
     const preview: CraftPreview = {
@@ -249,6 +276,7 @@ export function createEquipmentCraft() {
       const { chain, error } = getCraftChain();
       if (error) return { ok: false, error };
       const card = [
+        `装备编号(itemId): ${it.id}`,
         `名称: ${it.name}`,
         `分类: ${it.category}${it.subType ? ' / ' + it.subType : ''}`,
         `品级: ${it.gradeDesc || '—'}`,
@@ -289,6 +317,7 @@ export function createEquipmentCraft() {
         trackProduct(preview, traceId);
         if (!current()) { reviewProduct(preview, '工艺请求已失效，未采用结果。'); return expired; }
         const j = productObject(content, '工艺');
+        checkReplyTarget(j, it);
         const affix = flattenAiText(j?.affix).slice(0, 300).trim();
         if (!affix) {
           reviewProduct(preview, '工艺缺少有效词缀，本次未扣费。');
@@ -327,19 +356,19 @@ export function createEquipmentCraft() {
   }
 
   /** 精髓提取（纯前端·无 AI）：拆解一件装备，把它的一条词缀永久录入精髓图鉴。装备本体销毁。 */
-  function extractEssence(itemId: string, affixIndex: number): { ok: boolean; error?: string; name?: string } {
+  function extractEssence(itemId: string, affixIndex: number, expected?: InventoryItem): { ok: boolean; error?: string; name?: string } {
     const items = useItems.getState();
     const it = items.items.find((x) => x.id === itemId);
     if (!it) return { ok: false, error: '物品不存在' };
     const live = captureBackground();
     if (it.locked) return { ok: false, error: '该装备已锁定，请先在背包解锁再拆解' };
-    if (!live() || !canSelectEquipment(it) || it.quantity !== 1) {
+    if (!live() || (expected && it !== expected) || !isEquipmentCurrent(it) || !canSelectEquipment(it) || it.quantity !== 1) {
       return { ok: false, error: '请选择一件可拆解的独立装备。' };
     }
     if (it.equipped) return { ok: false, error: '请先脱下这件装备再拆解' };
     const list = splitAffixEntries(it.affix);
     const text = list[affixIndex];
-    if (!text) return { ok: false, error: '这件装备没有可提取的词缀' };
+    if (!Number.isSafeInteger(affixIndex) || !text) return { ok: false, error: '这件装备没有可提取的词缀' };
     if (useEquipCraft.getState().essences.some(e => e.text === text.trim())) {
       return { ok: false, error: '此精髓已在图鉴中，无须再拆解。' };
     }
@@ -349,12 +378,11 @@ export function createEquipmentCraft() {
       const entry = useEquipCraft.getState().addEssence({
         text, fromItem: it.name, fromGrade: it.gradeDesc || '—', gradeNum: gradeToNum(it.gradeDesc) || 1,
       });
-      if (!entry) throw Error('精髓录入失败');
+      if (!entry || !useEquipCraft.getState().essences.includes(entry)) throw Error('精髓录入失败');
       name = entry.name;
-      items.binItem(it, { kind: 'used', reason: `精髓提取·录入「${entry.name}」` });
-      if (useItems.getState().items.some(i => i.id === itemId)) throw Error('装备拆解未能生效。');
+      destroyEquipmentUnit(it, '精髓提取返还');
       try {
-        pushSceneNotice(`【场外·工艺】玩家在乐园强化所拆解了「${it.name}」，将其词缀【${entry.name}】录入精髓图鉴（装备本体已消耗）。正文据此知晓即可，勿重复发放。`);
+        pushSceneNotice(`【场外·工艺】玩家在乐园强化所拆解了「${it.name}」〔${it.id}〕，将其词缀【${entry.name}】录入精髓图鉴（装备本体已消耗${it.gems?.length ? '，已返还宝石' + it.gems.length + '颗' : ''}）。正文据此知晓即可，勿重复发放。`);
       } catch { /* 通报失败不阻断 */ }
     });
     return receipt.ok ? { ok: true, name } : receipt;

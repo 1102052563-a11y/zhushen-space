@@ -235,6 +235,19 @@ export function synthesizeGem(
   return { gem, outputTier, locked, mutated: !locked };
 }
 
+/** 只随宝石保留描述和数值。另一组可能仍持有原编号，旧编号、数量、嵌套宝石均不可回写。 */
+function gemDetails(item: NonNullable<SocketedGem['original']>) {
+  const keys = ['effectDetail', 'activeEffect', 'activeDuration', 'affix', 'intro',
+    'appearance', 'origin', 'notes', 'score', 'subType', 'image'] as const;
+  const extra: NonNullable<SocketedGem['original']> = {};
+  for (const key of keys) if (typeof item[key] === 'string') extra[key] = item[key];
+  if (typeof item.condBonus === 'boolean') extra.condBonus = item.condBonus;
+  if (Array.isArray(item.tags)) extra.tags = item.tags.filter(t => typeof t === 'string');
+  if (item.numeric && typeof item.numeric === 'object' && !Array.isArray(item.numeric))
+    extra.numeric = structuredClone(item.numeric);
+  return extra;
+}
+
 /** 从背包宝石物品烘焙出镶嵌快照（数值照搬，不重算）*/
 export function gemFromItem(item: InventoryItem): SocketedGem {
   return {
@@ -245,23 +258,28 @@ export function gemFromItem(item: InventoryItem): SocketedGem {
     attr: item.gemAttr ?? item.name,
     statText: item.effect ?? '',
     high: isHighGem(item.gradeDesc),
+    original: gemDetails(item),
     set: item.gemSet || setForGem(item.gemAttr, useGemSets.getState().sets) || undefined,   // 旧宝石无 gemSet 则按当前套装定义回填
   };
 }
 
 /** 把已镶嵌宝石快照还原成可放回背包的宝石物品（无损剥离用）*/
 export function itemFromGem(g: SocketedGem): Omit<InventoryItem, 'id' | 'addedAt'> {
+  if (!g || typeof g.name !== 'string' || !g.name.trim() || typeof g.tier !== 'string' || !g.tier.trim() ||
+      (g.slot != null && !GEM_SLOTS.includes(g.slot)) || typeof g.statText !== 'string')
+    throw Error('宝石快照不完整，未能返还，请核对装备。');
   const sets = useGemSets.getState().sets;
-  const setKey = g.set || setForGem(g.attr, sets);
+  const setKey = g.set || (g.original ? undefined : setForGem(g.attr, sets));
   const setLabel = gemSetName(setKey, sets);
   return {
     name: g.name, category: '宝石', gradeDesc: g.tier,
-    gemSlot: g.slot, gemAttr: g.attr, gemSet: setKey || undefined, effect: g.statText,
+    gemSlot: g.slot ?? '通用', gemAttr: g.attr ?? g.name, gemSet: setKey || undefined, effect: g.statText,
     quantity: 1, equipped: false, tags: ['宝石', g.high ? '高阶' : '基础', ...(setLabel ? [`套装·${setLabel}`] : [])],
     subType: g.high ? '高阶宝石' : '基础宝石',
     intro: `${g.high ? '高阶' : '基础'}宝石 · ${g.slot === '通用' ? '任意装备' : '仅' + g.slot}镶嵌 · ${g.attr}${setLabel ? ` · 套装【${setLabel}】` : ''}`,
     acquisition: '无损剥离',
     score: `${g.tier}（${g.high ? '高阶战斗属性' : '基础面板加成'}）`,
+    ...gemDetails(g.original ?? {}),
   };
 }
 
@@ -273,22 +291,44 @@ export function gemFitsSlot(equipCategory: string, gemSlot?: GemSlotKind): boole
 
 /* ───── 宝石加成 → 装备 effect（镶嵌即改 effect，effect 再经 attrBonus/生物强度/AI 注入传给人物）───── */
 
-const GEM_EFFECT_RE = /\s*【镶嵌加成：[^】]*】/gu;
+/** 旧档兼容半角冒号及自定义效果中的嵌套标签。只提取闭合的段，保留其余装备正文。 */
+export function gemEffectBlocks(effect = ''): string[] {
+  const result: string[] = [];
+  const header = /【镶嵌加成[：:]/gu;
+  for (let start = header.exec(effect); start; start = header.exec(effect)) {
+    let depth = 1, end = header.lastIndex;
+    while (end < effect.length && depth) {
+      if (effect[end] === '【') depth++;
+      if (effect[end++] === '】') depth--;
+    }
+    if (depth) break;
+    result.push(effect.slice(start.index, end));
+    header.lastIndex = end;
+  }
+  return result;
+}
 /** 去掉 effect 里由镶嵌系统维护的【镶嵌加成：…】块，拿回基础 effect */
 export function stripGemEffect(effect?: string): string {
-  return String(effect ?? '').replace(GEM_EFFECT_RE, '').replace(/\s{2,}/g, ' ').trim();
+  let base = String(effect ?? '');
+  for (const block of gemEffectBlocks(base)) base = base.replace(block, '');
+  return base.trim();
 }
 /** 按当前镶嵌宝石重算 effect：剥掉旧的【镶嵌加成】块 → 追加由 gems 汇总的新块（幂等）。
  *  低阶面板加成（"力量+8"）经此进入 effect → effectiveAttrs 解析进六维；高阶描述随 effect 供战斗/AI 读取。 */
 export function applyGemsToEffect(effect: string | undefined, gems: SocketedGem[]): string {
   const base = stripGemEffect(effect);
-  const list = (gems ?? []).map((g) => g.statText).filter(Boolean);
+  // 装备上的加成段只使用一层【】，避免战斗与能力读取时在子标签处提前截断。
+  const list = (gems ?? []).map((g) => g.statText?.replaceAll('【', '〔').replaceAll('】', '〕')).filter(Boolean);
   if (!list.length) return base;
   const note = `【镶嵌加成：${list.join('；')}】`;
   return base ? `${base} ${note}` : note;
 }
 
 /* ───── 打孔（打孔石扩孔，随孔位升价/降率，受 MAX_SOCKETS 上限约束）───── */
+
+/** 无损剥离价（按宝石品级，约等于一颗新宝石的七成）。 */
+export const safeRemoveCost = (tier: string) => roundNice(150 * Math.pow(1.9, gradeToNum(tier)) * 0.7);
+export const SHATTER_CHANCE = 0.7;
 
 /** 当前孔位 → 再加 1 孔需要的乐园币（打孔石，逐孔指数上涨）*/
 export function drillCost(currentSockets: number): number {

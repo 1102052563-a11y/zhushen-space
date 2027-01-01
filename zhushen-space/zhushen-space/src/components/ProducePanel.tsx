@@ -10,7 +10,8 @@ import {
 import { useJoy, type JoyGirl } from '../store/joyStore';
 import { stageFromDesire } from '../systems/joyGirls';
 import { shrinkDataUrl } from '../systems/imageGen';
-import { useItems } from '../store/itemStore';
+import { useItems, type InventoryItem } from '../store/itemStore';
+import { useLocks } from '../store/lockStore';
 import { manufacturingError } from '../systems/manufacturingCommon';
 import { purchaseGoods, enhanceAtSmithy, payAdmission, collectIndustryRevenue, smithPrice, industryCurrency as normCur } from '../systems/industrySettlement';
 import { enhancementOdds, MAX_ENHANCE, PITY_THRESHOLD } from '../systems/enhanceEngine';
@@ -631,7 +632,8 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
   const bumpVisit = useShop((s) => s.bumpVisit);
   const items = useItems((s) => s.items);
   const currency = useItems((s) => s.currency);
-  const [selId, setSelId] = useState<string | null>(null);
+  useLocks(s => s.locks);
+  const [selected, setSelected] = useState<InventoryItem | null>(null);
   const [pity, setPity] = useState(0);
   const [log, setLog] = useState<string[]>([]);
   const [toast, setToast] = useState('');
@@ -644,7 +646,7 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
   const cur = normCur(shop.currency);
   const curLabel = shop.currency || '乐园币';
   const enhanceable = items.filter(canSelectEquipment);
-  const sel = enhanceable.find((it) => it.id === selId) ?? null;
+  const sel = enhanceable.find(it => it === selected) ?? null;
   const level = sel ? (Number(sel.enhanceLevel) || 0) : 0;
   const cost = sel ? smithPrice(shop.smith, sel, cur) : 0;
   const odds = enhancementOdds(level, boss, { pity, useProtect: false, useAmulet: false });
@@ -658,9 +660,9 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
     try { r = enhanceAtSmithy(shop, sel, pity, shopClient.reportEarn); }
     catch (error) { flash(manufacturingError(error)); return; }
     setPity(r.pityAfter);
+    setSelected(r.destroyed ? null : useItems.getState().items.find(it => it.id === sel.id) ?? null);
     if (r.destroyed) {
-      setSelId(null);
-      setLog((l) => [`💥 ${sel.name} 强化失败，装备分解损毁！`, ...l].slice(0, 30));
+      setLog((l) => [`💥 ${sel.name} [${sel.id}] 强化失败，装备分解损毁！`, ...l].slice(0, 30));
       flash('💥 装备损毁'); return;
     }
     const to = r.toLevel;
@@ -669,7 +671,7 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
       : r.outcome === 'success' ? `✨ 成功 +${level} → +${to}`
       : r.outcome === 'downgrade' ? `↓ 失败·降级 +${level} → +${to}`
       : r.outcome === 'reset' ? `🔻 失败·强化归零 +${level} → +0` : '— 未变';
-    setLog((l) => [`${msg}（${sel.name}）`, ...l].slice(0, 30));
+    setLog((l) => [`${msg}（${sel.name} · ${sel.id}）`, ...l].slice(0, 30));
     flash(msg);
   };
 
@@ -704,7 +706,7 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
             {sel ? (
               <div className="rounded-xl border border-edge bg-panel p-3 space-y-2">
                 <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-100">
-                  <span className="truncate">{sel.name}</span>
+                  <span className="truncate">{sel.id} · {sel.name}</span>
                   {level > 0 ? <ForgeMark item={sel} compact/> : <span className="text-dim">+0</span>}
                 </div>
                 {level < MAX_ENHANCE && <>
@@ -734,11 +736,11 @@ function SmithyVisitModal({ shopId, onClose }: { shopId: string; onClose: () => 
               ? <div className="py-12 text-center text-dim/40 text-sm font-mono">背包里没有可强化的装备（武器 / 防具 / 饰品 / 法宝 / 特殊物品）。</div>
               : enhanceable.map((it) => {
                 return (
-                  <button key={it.id} onClick={() => setSelId(it.id)}
-                    className={`w-full text-left flex items-center gap-2 px-2.5 py-2 rounded-lg border transition-colors ${selId === it.id ? 'border-amber-400/50 bg-amber-500/10' : 'border-edge bg-panel/50 hover:border-amber-400/30'}`}>
+                  <button key={it.id} onClick={() => setSelected(it)}
+                    className={`w-full text-left flex items-center gap-2 px-2.5 py-2 rounded-lg border transition-colors ${sel === it ? 'border-amber-400/50 bg-amber-500/10' : 'border-edge bg-panel/50 hover:border-amber-400/30'}`}>
                     <div className="flex-1 min-w-0">
                       <div className="text-sm font-semibold text-slate-100 truncate">{it.name}</div>
-                      <div className="text-[11px] text-dim/50 truncate">{it.category}{it.gradeDesc ? ` · ${it.gradeDesc}` : ''}</div>
+                      <div className="text-[11px] text-dim/50 truncate">{it.id} · {it.category}{it.gradeDesc ? ` · ${it.gradeDesc}` : ''}</div>
                     </div>
                     <ForgeMark item={it} compact/>
                     {it.equipped && <span className="text-[10px] font-mono text-cyan-300/60 shrink-0">已装备</span>}

@@ -3,7 +3,8 @@ import GameGlyph from './GameGlyph';
 import { ForgeEmpty, ForgeIcon, ForgeSearch } from './ForgeKit';
 import { useState, useEffect, useRef } from 'react';
 import { useItems, gradeNameClass, splitAffixEntries, ITEM_GRADES, type InventoryItem } from '../store/itemStore';
-import { useEnhance, hydrateEnhancePortraits } from '../store/enhanceStore';
+import { useEnhance, hydrateEnhancePortraits, type EnhanceSession } from '../store/enhanceStore';
+import { useLocks } from '../store/lockStore';
 import { useSettings } from '../store/settingsStore';
 import { ItemIcon } from './itemEffects/ItemIcon';
 import { AtlasButton } from './resonance/AtlasButton';
@@ -30,7 +31,7 @@ import { OUTCOME_TEXT, performEnhancement, quoteEnhancement, canSelectEquipment,
 import { manufacturingError } from '../systems/manufacturingCommon';
 import './EnhancePanel.css';
 
-export interface EnhanceFinalizeArgs { itemId: string; startLevel: number; newLevel: number; tendency?: string; }
+export interface EnhanceFinalizeArgs { itemId: string; target?: InventoryItem; startLevel: number; newLevel: number; tendency?: string; }
 export interface FinalizeStatus { ok: boolean; changed: boolean; error?: string; }
 export type AscendResult = { ok: true; preview: AscendPreview } | { ok: false; error: string };
 export type CraftResult = { ok: true; preview: CraftPreview } | { ok: false; error: string };
@@ -55,7 +56,7 @@ function EquipmentRack({ mode, items, selected, onSelect, busy }: {
   const [expanded, setExpanded] = useState(false);
   const term = query.trim().toLowerCase();
   const current = items.find(it => it.id === selected);
-  const matches = term ? items.filter(it => [it.name, it.gradeDesc, it.category].join(' ').toLowerCase().includes(term)) : items;
+  const matches = term ? items.filter(it => [it.id, it.name, it.gradeDesc, it.category].join(' ').toLowerCase().includes(term)) : items;
   const open = !current || expanded;
 
   return (
@@ -66,23 +67,23 @@ function EquipmentRack({ mode, items, selected, onSelect, busy }: {
         {current && <button type="button" className="temper-toggle" aria-expanded={open}
           onClick={() => setExpanded(v => !v)}>{open ? '收起' : '更换'} <GameGlyph name="down" size={15} /></button>}
       </div>
-      {current && !open && <button className="temper-current" onClick={() => setExpanded(true)} aria-label={`更换装备，当前为${current.name}`}>
+      {current && !open && <button className="temper-current" onClick={() => setExpanded(true)} aria-label={`更换装备，当前为${current.name} ${current.id}`}>
         <ItemIcon item={current} size={32} />
-        <span className={gradeNameClass(current.gradeDesc)}>{current.name}</span>
+        <span className={gradeNameClass(current.gradeDesc)}>{current.id} · {current.name}</span>
         {mode === 'enhance' ? <ForgeMark item={current} compact/> : <small>{current.gradeDesc}</small>}
       </button>}
       <div className="temper-rack-body" data-open={open}>
-        {(items.length > 5 || query) && <ForgeSearch value={query} onChange={setQuery} label="搜索装备、品级或类别" />}
+        {(items.length > 5 || query) && <ForgeSearch value={query} onChange={setQuery} label="搜索装备、编号、品级或类别" />}
         <div className="temper-list">
           {!items.length ? <ForgeEmpty id="equip" compact heading="暂无可用装备" />
             : matches.length === 0 ? <p>没有符合条件的装备</p>
             : matches.map(it => (
               <button key={it.id} disabled={busy} aria-pressed={it.id === selected}
-                onClick={() => { onSelect(it.id); setExpanded(false); }} title={it.name}>
+                onClick={() => { onSelect(it.id); setExpanded(false); }} title={it.name + ' · ' + it.id}>
                 <ItemIcon item={it} size={36}/>
                 <span className="temper-item">
                   <strong className={gradeNameClass(it.gradeDesc)}>{it.name}</strong>
-                  <small>{it.gradeDesc || it.category}
+                  <small>{it.id} · {it.gradeDesc || it.category}
                     {it.equipped && <em>装备中</em>}
                     {mode === 'ascend' && !!it.ascendLv && <em>进阶 ×{it.ascendLv}</em>}
                   </small>
@@ -141,11 +142,12 @@ export default function EnhancePanel({
   onAscendConfirm: (preview: AscendPreview, choice?: NameChoice, lockName?: boolean) => { ok: boolean; error?: string };
   onCraft: (args: { itemId: string; processId: string; essenceId?: string; tendency?: string }) => Promise<CraftResult>;
   onCraftConfirm: (preview: CraftPreview) => { ok: boolean; error?: string };
-  onExtractEssence: (itemId: string, affixIndex: number) => { ok: boolean; error?: string; name?: string };
+  onExtractEssence: (itemId: string, affixIndex: number, expected?: InventoryItem) => { ok: boolean; error?: string; name?: string };
   onGenProcess: (prompt: string) => Promise<ProcessGenResult>;
 }) {
   const items          = useItems((s) => s.items);
   const currency       = useItems((s) => s.currency);
+  useLocks(s => s.locks);
 
   const settings   = useEnhance((s) => s.settings);
   const pity       = useEnhance((s) => s.pity);
@@ -178,7 +180,7 @@ export default function EnhancePanel({
   const candidates = items.filter(canSelectEquipment)
     .sort((a, b) => (Number(b.equipped) - Number(a.equipped)) || ((b.enhanceLevel ?? 0) - (a.enhanceLevel ?? 0)));
 
-  const selItem = session ? candidates.find((x) => x.id === session.itemId) ?? null : null;
+  const selItem = session ? candidates.find((x) => x === session.target) ?? null : null;
   const displayItem = dying ?? selItem;
   const level = displayItem?.enhanceLevel ?? 0;
   const effects = useSettings(s => s.holoCardFx);
@@ -207,22 +209,22 @@ export default function EnhancePanel({
 
   /* 词缀按「历史最高强化等级」生成。基线 base = 持久化的 affixLevel（已 AI 结算到的等级），所以**退出重开待结算依然在**；
      待结算 = floor(峰值/3) > floor(base/3)，跨几档就该生成/升级几次。降级/归零不掉词缀（只降攻防/评分），爬回旧峰不重复生成。 */
-  const peakGain = (sess: { itemId: string; startMax: number; curLevel: number; destroyed: boolean }) => {
-    const it = useItems.getState().items.find((x) => x.id === sess.itemId);
+  const peakGain = (sess: EnhanceSession) => {
+    const it = useItems.getState().items.find((x) => x === sess.target);
     const base = it?.affixLevel ?? sess.startMax;                          // 已结算到的等级（持久化）；缺省回退本轮起始峰值
     const newMax = Math.max(base, it?.maxEnhanceLevel ?? sess.curLevel);   // 历史最高峰值
-    const gained = !sess.destroyed && Math.floor(newMax / 3) > Math.floor(base / 3);
+    const gained = !!it && canSelectEquipment(it) && !sess.destroyed && Math.floor(newMax / 3) > Math.floor(base / 3);
     return { base, newMax, gained };
   };
   const finalizeIfGained = () => {
     const sess = useEnhance.getState().session;
     if (!sess) return;
     const { base, newMax, gained } = peakGain(sess);
-    if (gained) onFinalize({ itemId: sess.itemId, startLevel: base, newLevel: newMax, tendency: tendency.trim() || undefined });
+    if (gained) onFinalize({ itemId: sess.itemId, target: sess.target, startLevel: base, newLevel: newMax, tendency: tendency.trim() || undefined });
   };
 
   const pickItem = (id: string) => {
-    if (session?.itemId === id && session.curLevel === level) return;
+    if (selItem && session?.itemId === id && session.curLevel === level) return;
     finalizeIfGained();
     endSession();
     const it = candidates.find((x) => x.id === id);
@@ -252,7 +254,7 @@ export default function EnhancePanel({
     const sess = useEnhance.getState().session;
     if (!sess || finalizing) return;
     const { base, newMax, gained } = peakGain(sess);
-    if (gained) { await runFinalize({ itemId: sess.itemId, startLevel: base, newLevel: newMax, tendency: tendency.trim() || undefined }); return; }
+    if (gained) { await runFinalize({ itemId: sess.itemId, target: sess.target, startLevel: base, newLevel: newMax, tendency: tendency.trim() || undefined }); return; }
     endSession();
     setBanter(''); setWarn(''); setUseProtect(false); setUseAmulet(false); setTendency('');
   };
@@ -420,7 +422,7 @@ export default function EnhancePanel({
           <div className="temper-work" data-active={!!selItem}>
             <div className="temper-content">
               <aside className="temper-stock">
-                <EquipmentRack mode="enhance" items={candidates} selected={session?.itemId} onSelect={pickItem} busy={rolling}/>
+                <EquipmentRack mode="enhance" items={candidates} selected={selItem?.id} onSelect={pickItem} busy={rolling}/>
                 <div className="temper-smith">
                   <button className="temper-portrait" onClick={askBanter} disabled={!boss || banterLoading}
                     title="与强化师交谈" aria-label={`与${boss?.name ?? '强化师'}交谈`}>
@@ -607,6 +609,7 @@ function AscendView({ onAscend, onAscendConfirm }: {
   }
   function doConfirm() {
     if (!preview || busy) return;
+    if (!sel || sel.id !== preview.itemId) return setErr('装备已变化，请重新选择。');
     const r = onAscendConfirm(preview, choice, preview.canLock);
     if (r.ok) { setDone(`✓ 「${chosenName(preview, choice)}」已进阶至 ${preview.to}`); setPreview(null); setErr(''); setTendency(''); }
     else setErr(r.error ?? '确认失败');
@@ -669,6 +672,7 @@ function AscendView({ onAscend, onAscendConfirm }: {
           <div className="rounded-xl border border-purple-400/40 bg-purple-500/5 p-3 space-y-2">
             <div className="flex items-center gap-2 flex-wrap">
               <span className={`text-[15px] font-bold ${gradeNameClass(preview.to)}`}>{chosenName(preview, choice)}</span>
+              <span className="font-mono text-xs text-dim">{preview.itemId}</span>
               <span className="text-[11px] px-1.5 py-0.5 rounded border border-purple-400/40 text-purple-300/90">{preview.from} → {preview.to}</span>
               {preview.locked && <span className="text-xs text-gold">真名已锁定</span>}
             </div>
@@ -695,7 +699,7 @@ function AscendView({ onAscend, onAscendConfirm }: {
             {preview.appearance && <div className="text-[11px] text-dim/50">外观：{preview.appearance}</div>}
             {preview.notice && <div className="text-[11px] text-dim/55 border-t border-edge/40 pt-1.5">📜 {preview.notice}</div>}
             <div className="flex gap-2 pt-1">
-              <button onClick={doConfirm} disabled={busy || !planAscendPayment(preview.cost, wallet)}
+              <button onClick={doConfirm} disabled={busy || sel?.id !== preview.itemId || !planAscendPayment(preview.cost, wallet)}
                 className="flex-1 py-2 rounded-lg border border-emerald-500/50 bg-emerald-500/10 text-emerald-300 font-semibold text-[13px] hover:bg-emerald-500/20 disabled:opacity-40 transition-colors">✅ 确认进阶 · {formatPark(preview.cost)}</button>
               <button onClick={() => doAscend()} disabled={busy}
                 className="flex-1 py-2 rounded-lg border border-god/40 text-god/90 text-[13px] hover:bg-god/10 disabled:opacity-40 transition-colors">🔄 重新生成</button>
@@ -717,7 +721,7 @@ function AscendView({ onAscend, onAscendConfirm }: {
 function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: {
   onCraft: (args: { itemId: string; processId: string; essenceId?: string; tendency?: string }) => Promise<CraftResult>;
   onCraftConfirm: (preview: CraftPreview) => { ok: boolean; error?: string };
-  onExtractEssence: (itemId: string, affixIndex: number) => { ok: boolean; error?: string; name?: string };
+  onExtractEssence: (itemId: string, affixIndex: number, expected?: InventoryItem) => { ok: boolean; error?: string; name?: string };
   onGenProcess: (prompt: string) => Promise<ProcessGenResult>;
 }) {
   const items     = useItems((s) => s.items);
@@ -771,6 +775,7 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
   }
   function doConfirm() {
     if (!preview || busy) return;
+    if (!sel || sel.id !== preview.itemId || proc?.id !== preview.processId) return setErr('装备或工艺已变化，请重新选择。');
     const r = onCraftConfirm(preview);
     if (r.ok) { setDone(`✓ 「${preview.itemName}」${OUTCOME_LABEL[preview.res.outcome]}`); setPreview(null); setErr(''); setTendency(''); }
     else setErr(r.error ?? '确认失败');
@@ -930,12 +935,13 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
                 <div className="text-[12px] text-dim/45">「{sel.name}」没有词缀可提取。</div>
               ) : (
                 <>
-                  <div className="text-[11px] text-amber-300/70 leading-snug">提取会<strong>消耗「{sel.name}」本体</strong>，只有选中的词缀会永久录入图鉴。</div>
+                  <div className="text-[11px] text-amber-300/70 leading-snug">提取会<strong>消耗「{sel.name}」〔{sel.id}〕</strong>，只有选中的词缀会永久录入图鉴。{sel.gems?.length ? `返还已镶嵌的 ${sel.gems.length} 颗宝石。` : ''}</div>
                   {splitAffixEntries(sel.affix).map((a, i) => (
-                    <button key={i} onClick={() => {
-                      if (!confirm(`拆解「${sel.name}」，把这条词缀录入精髓图鉴？\n\n${a}\n\n装备本体将被消耗，此操作不可撤销。`)) return;
-                      const r = onExtractEssence(sel.id, i);
-                      if (r.ok) { setDone(`⚗ 已录入精髓【${r.name}】`); setSelId(''); setPreview(null); setErr(''); }
+                    <button key={i} disabled={busy} onClick={() => {
+                      const refund = sel.gems?.length ? `返还已镶嵌的 ${sel.gems.length} 颗宝石。` : '';
+                      if (!confirm(`拆解「${sel.name}」〔${sel.id} · ${sel.gradeDesc}〕，把这条词缀录入精髓图鉴？\n\n${a}\n\n${refund}装备本体将被消耗，此操作不可撤销。`)) return;
+                      const r = onExtractEssence(sel.id, i, sel);
+                      if (r.ok) { setDone(`⚗ 已录入精髓【${r.name}】。${refund}`); setSelId(''); setPreview(null); setErr(''); }
                       else setErr(r.error ?? '提取失败');
                     }}
                       className="w-full text-left px-2 py-1.5 rounded-lg border border-edge/50 hover:border-purple-400/50 hover:bg-purple-500/10 text-[12px] text-amber-200/85 leading-snug transition-colors">
@@ -998,6 +1004,7 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
           <div className={`rounded-xl border p-3 space-y-2 ${preview.res.outcome === 'brick' ? 'border-blood/50 bg-blood/5' : 'border-sky-400/40 bg-sky-500/5'}`}>
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-[15px] font-bold text-slate-100">{preview.processEmoji} {preview.itemName}</span>
+              <span className="font-mono text-xs text-dim">{preview.itemId}</span>
               <span className={`text-[11px] px-1.5 py-0.5 rounded border ${
                 ['gradeUp', 'addAffix', 'upgradeAffix', 'combatUp'].includes(preview.res.outcome) ? 'border-emerald-500/45 text-emerald-300/90'
                 : ['brick', 'gradeDown', 'removeAffix', 'combatDown'].includes(preview.res.outcome) ? 'border-blood/45 text-blood/90'
@@ -1040,7 +1047,7 @@ function CraftView({ onCraft, onCraftConfirm, onExtractEssence, onGenProcess }: 
                   className="w-full py-2 rounded-lg border border-god/50 text-god bg-god/10 text-[13px] font-semibold hover:bg-god/20 transition-colors">确定</button>
               ) : (
                 <>
-                  <button onClick={doConfirm} disabled={busy || !planCraftPayment(preview.res.cost, wallet)}
+                  <button onClick={doConfirm} disabled={busy || sel?.id !== preview.itemId || proc?.id !== preview.processId || !planCraftPayment(preview.res.cost, wallet)}
                     className="flex-1 py-2 rounded-lg border border-emerald-500/50 bg-emerald-500/10 text-emerald-300 font-semibold text-[13px] hover:bg-emerald-500/20 disabled:opacity-40 transition-colors">✅ 落定 · {formatPark(preview.res.cost)}</button>
                   <button onClick={doCraft} disabled={busy}
                     className="flex-1 py-2 rounded-lg border border-god/40 text-god/90 text-[13px] hover:bg-god/10 disabled:opacity-40 transition-colors">🔄 重写词缀</button>

@@ -20,11 +20,16 @@ export const panelSources = new Set([
   '频道购买', '频道求购', '频道出售', '频道换物',
   '技能熔铸', '技能树学习', '技能树升级', '星座觉醒', '技能树洗点', '潜能点兑换', '技能升级', '天赋升级',
   '副职业进修', '副职业学习', '配方升级', '副职业兑换', '配方专精',
-  '背包使用', '货币兑换', '宝石购买', '宝石合成', '宝石镶嵌', '宝石取出', '宝石打孔',
+  '背包使用', '货币兑换', '宝石购买', '宝石打造', '宝石合成', '宝石镶嵌', '宝石取出', '宝石打孔',
 ]);
 const clean = (v: string) => v.replace(/[\p{Cc}\p{Cf}<>]/gu, ' ').trim().slice(0, 96);
 let seq = 0;
-let recording: { source: string; facts: PanelFact[]; occupied: Set<string>; dmPartner?: string } | undefined;
+let recording: { source: string; facts: PanelFact[]; occupied: Set<string>; split: Map<string, InventoryItem>; dmPartner?: string } | undefined;
+
+/** 收据按真正加工的一件计算。余件只是换号，不能当作材料消耗和新奖励。 */
+export function recordEquipmentSplit(id: string, rest: InventoryItem) {
+  recording?.split.set(id, rest);
+}
 
 // 只供本地核对私信交付，不写入发给正文的面板摘要。
 export function recordDmPartner(id?: string) {
@@ -89,7 +94,7 @@ export function capturePanelFacts<T>(source: string, before: State & { panelEven
   // 开箱、合成、换物经常先扣掉最后一件再加新物。原编号仍用于核对收据，不能马上重用。
   const occupied = new Set(before.items.map(it => it.id));
   for (const e of before.panelEvents ?? []) for (const item of e.items) occupied.add(item.id);
-  recording = { source, facts, occupied };
+  recording = { source, facts, occupied, split: new Map() };
   try {
     const result = write();
     save(facts);
@@ -103,13 +108,20 @@ export function panelDelta(source: string, before: State, after: State, facts: P
   const items: PanelChange[] = [], coins: Coin[] = [];
   const old = new Map(before.items.map(it => [it.id, it]));
   const live = new Map(after.items.map(it => [it.id, it]));
+  if (recording?.facts === facts) for (const [id, rest] of recording.split) {
+    const original = old.get(id);
+    if (!original || old.has(rest.id) || live.get(rest.id) !== rest || original.quantity !== rest.quantity + 1) continue;
+    old.set(id, { ...original, quantity: 1 });
+    live.delete(rest.id);
+  }
   for (const id of new Set([...old.keys(), ...live.keys()])) {
     const a = old.get(id), b = live.get(id);
     if (a === b || (!a && !b)) continue;
     const left = b?.quantity ?? 0, delta = left - (a?.quantity ?? 0);
     const changed = !!a && !!b && (a.name !== b.name || a.score !== b.score || a.affix !== b.affix ||
       a.gradeDesc !== b.gradeDesc || a.effect !== b.effect || a.durability !== b.durability ||
-      a.enhanceLevel !== b.enhanceLevel || a.gems !== b.gems || a.sockets !== b.sockets || a.combatStat !== b.combatStat);
+      a.enhanceLevel !== b.enhanceLevel || a.gems !== b.gems || a.sockets !== b.sockets || a.combatStat !== b.combatStat ||
+      a.ascendLv !== b.ascendLv || a.craft !== b.craft);
     if (!delta && !changed) continue;
     items.push({ id, name: clean((b ?? a)!.name), left, delta, ...(changed ? { changed } : {}),
       ...(a && b && (a.enhanceLevel ?? 0) !== (b.enhanceLevel ?? 0) ? { from: a.enhanceLevel ?? 0, to: b.enhanceLevel ?? 0 } : {}) });

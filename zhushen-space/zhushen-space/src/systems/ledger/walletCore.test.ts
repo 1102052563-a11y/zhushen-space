@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { walletAdjust, walletSet, walletSeed, walletBalances, walletWatchdog, reconcileWallet, walletReset, walletSnapshot, walletRestore } from './walletCore';
 
 beforeEach(() => walletReset());
@@ -22,6 +22,22 @@ describe('walletCore（Step 10 货币事件核心·影子+对账）', () => {
     walletAdjust('乐园币', 100);
     walletAdjust('乐园币', 100);   // 买两次各 100
     expect(walletBalances()['乐园币']).toBe(200);
+  });
+
+  it('同一毫秒多次强化的实付费用各记一次，重放带编号的扣款不再扣费', () => {
+    const time = vi.spyOn(Date, 'now').mockReturnValue(42);
+    const random = vi.spyOn(Math, 'random').mockReturnValue(.999);
+    try {
+      walletSeed({ 乐园币: 500 });
+      walletAdjust('乐园币', -100);
+      walletAdjust('乐园币', -100);
+      walletAdjust('乐园币', -100, { id: 'forge:3' });
+      walletAdjust('乐园币', -100, { id: 'forge:3' });
+      expect(walletBalances()['乐园币']).toBe(200);
+    } finally {
+      time.mockRestore();
+      random.mockRestore();
+    }
   });
 
   it('set 合并', () => {

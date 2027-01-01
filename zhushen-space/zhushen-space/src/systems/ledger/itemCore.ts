@@ -45,7 +45,7 @@ const core = createEventCore<ItemCoreState, ItemOp, ItemPayload>({
   invariants: (s) => Object.entries(s.q).filter(([, v]) => v <= 0).map(([k, v]) => `物品数量非正：${k}=${v}`),
   // 默认幂等键唯一化：同回合同类物品可合法多次入库（两次掉落各1把），绝不误去重；
   // 幂等（治双计）只在**调用方显式传 id**时生效（如物品阶段对同一奖励用固定 id）。
-  deriveId: (op) => `${op}:${Date.now().toString(36)}:${Math.random().toString(36).slice(2)}`,
+  deriveId: 'sequence',
 });
 
 let _hydrated = false;

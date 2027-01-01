@@ -24,6 +24,24 @@ function makeWallet() {
 }
 const M = { turn: 1, source: 'test' };
 
+it('按序号记账时，自动编号会避开旧存档和同批次显式键，重复显式键仍拦截', () => {
+  const ledger = createEventCore<number, 'add', number>({
+    initial: () => 0,
+    reduce: (value, ev) => value + ev.payload,
+    deriveId: 'sequence',
+  });
+  const entry = { op: 'add' as const, payload: 1 };
+  ledger.commit([{ ...entry, id: '@local:add:2' }], M);
+  const old = ledger.snapshot();
+  ledger.reset();
+  ledger.restore(old);
+  const paid = { ...entry, id: '@local:add:2:1' };
+  const result = ledger.commit([entry, paid, paid, entry], M);
+  expect(result).toMatchObject({ applied: 3, deduped: 1 });
+  expect(ledger.getState()).toBe(4);
+  expect(ledger.rebuild()).toBe(4);
+});
+
 describe('事件溯源内核 · 8 性质', () => {
   it('① 单一闸门 + fold：commit → 状态确定', () => {
     const w = makeWallet();

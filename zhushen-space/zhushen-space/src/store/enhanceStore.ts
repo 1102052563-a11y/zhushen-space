@@ -3,6 +3,7 @@ import { requestModels } from '../systems/requestModels';
 import { persist } from '../platform/persist';
 import type { ApiConfig } from './settingsStore';
 import { useSettings } from './settingsStore';
+import { useItems, type InventoryItem } from './itemStore';
 import { getAllImg, putImg, delImg } from '../systems/imageDb';
 import {
   DEFAULT_BOSSES, DEFAULT_TABLES, normalizePity,
@@ -20,6 +21,7 @@ import {
 
 /** 当前正在强化的一件装备的会话统计 */
 export interface EnhanceSession {
+  target?: InventoryItem;  // 只在本轮会话中保留选中的实物，编号被复用时不可转移报价
   itemId: string;
   itemName: string;
   startLevel: number;   // 本轮开始时的强化等级
@@ -67,6 +69,7 @@ const DEFAULT_SETTINGS: EnhanceSettings = {
 function newSession(itemId: string, itemName: string, startLevel: number, startMax: number): EnhanceSession {
   return {
     itemId, itemName, startLevel, startMax, curLevel: startLevel,
+    target: useItems.getState().items.find(it => it.id === itemId && it.name === itemName),
     success: 0, fail: 0, downgrade: 0, reset: 0, destroy: 0,
     spent: 0, protectUsed: 0, amuletUsed: 0, destroyed: false, log: [],
   };
@@ -161,6 +164,7 @@ export const useEnhance = create<EnhanceState>()(
           if (!sess || sess.destroyed || sess.curLevel !== r.fromLevel) throw Error('强化会话已变化，请重新选择装备。');
           const next: EnhanceSession = {
             ...sess,
+            target: r.destroyed ? undefined : useItems.getState().items.find(it => it.id === sess.itemId),
             spent: sess.spent + cost,
             lastOutcome: r.outcome,
             protectUsed: sess.protectUsed + (usedProtect ? 1 : 0),

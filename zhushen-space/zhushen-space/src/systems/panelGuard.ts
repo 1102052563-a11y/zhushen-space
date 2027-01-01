@@ -416,6 +416,15 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
           row.数量 = old.数量;
           skipped.add(last.name + '数量');
         }
+        // 原生回写整行时也不能恢复已经拆下的宝石、抹掉新孔位或重复增加强化与进阶次数。
+        if (native && matches.some(i => i.changed)) {
+          for (const k of ['_嵌入宝石', '_镶嵌孔', '_强化等级', '_历史最高强化等级', '_词缀结算等级', '_进阶次数', '_工艺']) {
+            if (JSON.stringify(old[k]) === JSON.stringify(row[k])) continue;
+            if (Object.hasOwn(old, k)) row[k] = old[k];
+            else delete row[k];
+            skipped.add(last.name + '装备工艺');
+          }
+        }
         if (matches.some(i => i.changed || !native && i.delta > 0)) {
           for (const k of ['评分', '效果', '词缀', '攻防', '外观', '简介', '品级']) {
             if (typeof row[k] === 'string' && typeof old[k] === 'string' && row[k] !== old[k] &&

@@ -23,7 +23,9 @@ import { ascendedName, bindsTrueName } from './forgeRules';
 import { itemCommit, itemSig } from './ledger/itemCore';
 import { buildCraftWbInjection } from './craftWorldBook';
 import { generatedCombatStat } from './combatEquipment';
-import { generateGem, itemFromGem } from './gemEngine';
+import { generateGem } from './gemEngine';
+import { equipmentEffect, returnEquipmentGems } from './equipmentSettlement';
+import { materialFingerprint } from './materialStock';
 import { manufacturingChain, addProduct, commitProduction, consumeMaterials, isCategory, manufacturingError, parseProductSlots, productScore, payManufacturing, productReply, productSlots, validateMaterials, type Receipt } from './manufacturingCommon';
 import type { CraftSession } from '../store/craftStore';
 import { learnedEffectKey, learnedIssue, ownedRecipe, productOf } from './craftLearned';
@@ -377,9 +379,7 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
   consumeMaterials(consumed, false);
   // 镶嵌只属于原件。旧档堆叠还有剩余时，宝石仍留在原编号上，不能重复返还。
   for (const [it, count] of stock) {
-    if (count === it.quantity) for (const gem of it.gems ?? []) {
-      addProduct({ ...itemFromGem(gem), acquisition: '合成消耗装备返还' });
-    }
+    if (count === it.quantity) returnEquipmentGems(it, '合成消耗装备返还');
   }
   // 套装锻造：先把套装定义入 equipSetStore 拿稳定 key，部件入库时烘焙 equipSet 字段（按已装备同套件数递进激活）
   const suitKey = craftMode(sess.modeId).id === 'suit' && sess.pendingSet ? useEquipSets.getState().addSet(sess.pendingSet) : '';
@@ -419,7 +419,8 @@ function acceptProducts(sess: CraftSession, petSpec: ReturnType<typeof petSpecOf
       items.updateItem(base.itemId, { name, gradeDesc: p.gradeDesc, combatStat: p.combatStat,
         ...(bind ? { forgeName: ascendedName(original, name, sess.quality.ceilingGrade) } : {}),
         numeric: { ...original.numeric, grade: sess.quality.ceilingGrade },
-        score: p.score || String(targetScoreFor(sess.quality.ceilingGrade)), affix: p.affix, effect, intro: p.intro ?? original.intro });
+        score: p.score || String(targetScoreFor(sess.quality.ceilingGrade)), affix: p.affix,
+        effect: equipmentEffect(original, effect), intro: p.intro ?? original.intro });
       const updated = useItems.getState().items.find(it => it.id === base.itemId);
       if (!updated || updated.name !== name || (bind && !updated.forgeName?.locked) ||
           updated.gradeDesc !== p.gradeDesc || updated.affix !== p.affix) {
@@ -491,7 +492,7 @@ async function requestPreview(session: CraftSession, live: ReturnType<typeof cap
 }
 
 export function createWorkshop() {
-  let approved: { session: CraftSession; stamp: string; live: ReturnType<typeof captureBackground>; pet: ReturnType<typeof petSpecOf> | null; body?: InventoryItem } | undefined;
+  let approved: { session: CraftSession; stamp: string; live: ReturnType<typeof captureBackground>; pet: ReturnType<typeof petSpecOf> | null; body?: InventoryItem; verifyGear: () => boolean } | undefined;
   async function runCraftPhase(regen = false): Promise<Receipt> {
     const live = captureBackground();
     if (!live()) return { ok: false, error: '请等待载入完成。' };
@@ -505,6 +506,15 @@ export function createWorkshop() {
     const pet = session.modeId === 'tame' ? petSpecOf(session.quality) : null;
     const bodyId = session.modeId === 'inscribe' ? session.inputs.find(isCraftEquipment)?.itemId : undefined;
     const body = bodyId ? useItems.getState().items.find(it => it.id === bodyId) : undefined;
+    // 按原编号、加入时间和实际属性复核。临时穿戴后卸回原件仍可继续，不能改扣同名替代品。
+    const selected = new Set(craftMaterials(session.inputs).map(p => p.itemId));
+    const gear = useItems.getState().items.filter(it => selected.has(it.id) &&
+      (session.modeId === 'salvage' || ['武器', '防具', '饰品', '法宝'].includes(it.category) || it.gems?.length))
+      .map(it => ({ id: it.id, addedAt: it.addedAt, qty: it.quantity, stamp: materialFingerprint(it) }));
+    const verifyGear = () => gear.every(({ id, addedAt, qty, stamp }) => {
+      const rows = useItems.getState().items.filter(it => it.id === id);
+      return rows.length === 1 && rows[0].addedAt === addedAt && rows[0].quantity === qty && materialFingerprint(rows[0]) === stamp;
+    });
     let generated: CraftProduct[] | undefined;
     try {
       const result = await requestPreview(session, live, chain);
@@ -516,6 +526,7 @@ export function createWorkshop() {
       checkLearned(session);
       validateAlchemy(session);
       if (body && !useItems.getState().items.includes(body)) throw Error('附魔本体已变更，请重新生成。');
+      if (!verifyGear()) throw Error('投入的装备或分解目标已变化，请重新选取。');
       const profile = usePlayer.getState().profile;
       for (const p of result.products) {
         if (!pet && isResourcePseudoItem(p)) throw Error('合成结果不能是货币或技能点，请重新生成。');
@@ -546,7 +557,7 @@ export function createWorkshop() {
         ...session, pendingSet: result.suit ?? null, pending: result.products, phase: 'preview', error: undefined,
       };
       useCraft.setState({ session: preview });
-      approved = { session: preview, stamp: JSON.stringify(preview), live, pet, body };
+      approved = { session: preview, stamp: JSON.stringify(preview), live, pet, body, verifyGear };
       const q = session.quality!;
       const qty = session.inputs.reduce((sum, input) => sum + input.qty, 0);
       const affixes = generated.reduce((n, p) => n + splitAffixEntries(p.affix).length, 0);
@@ -578,6 +589,7 @@ export function createWorkshop() {
     if (!current?.live()) return { ok: false, error: '合成预览已失效，请重新生成。' };
     if (current.stamp !== JSON.stringify(current.session)) return { ok: false, error: '材料或成品预览已变化，请重新核对。' };
     if (current.body && !useItems.getState().items.includes(current.body)) return { ok: false, error: '附魔本体已变更，请重新生成。' };
+    if (!current.verifyGear()) return { ok: false, error: '投入的装备或分解目标已变化，请重新选取。' };
     approved = undefined;
     const result = commitProduction('合成入库', () => acceptProducts(current.session, current.pet));
     if (!result.ok && current.live() && useCraft.getState().session === current.session) approved = current;

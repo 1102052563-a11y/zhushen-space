@@ -6,6 +6,7 @@ import { recordPanelFact } from './panelHistory';
 import { runStateTransaction } from './stateTransaction';
 import { addProduct, payManufacturing } from './manufacturingCommon';
 import { OUTCOME_TEXT, applyEnhancementResult, canSelectEquipment, enhancementBaseScore } from './enhanceAttempt';
+import { isEquipmentCurrent } from './equipmentSettlement';
 import { resolveEnhance, enhanceCost, MAX_ENHANCE } from './enhanceEngine';
 import { SOUL_TO_PARK } from './itemPricing';
 
@@ -72,13 +73,17 @@ export function enhanceAtSmithy(shop: ShopEntity, item: InventoryItem, pity: num
   const level = item.enhanceLevel ?? 0;
   const { smith } = shop;
   if (!smith || shop.type !== 'smithy' || !canSelectEquipment(item) ||
-      !useItems.getState().items.includes(item) || level >= MAX_ENHANCE)
+      !isEquipmentCurrent(item) || level >= MAX_ENHANCE)
     throw Error('强化状态已变化，请重新选择装备。');
   return charge(shop, '铁匠铺强化', smithPrice(smith, item, shop.currency), '强化 ' + item.name, () => {
     const result = resolveEnhance(level, smith.boss, { useProtect: false, useAmulet: false, pity });
     applyEnhancementResult(item, result);
+    // 铁匠铺没有强化所的独立会话，失败不降级也要让刚消费的报价失效。
+    if (result.toLevel === level) {
+      useItems.setState(s => ({ items: s.items.map(row => row === item ? { ...row } : row) }));
+    }
     const refund = item.gems?.length ? '，返还镶嵌宝石 ×' + item.gems.length : '';
-    const fact = '「' + item.name + '」' + OUTCOME_TEXT[result.outcome] + (result.destroyed ? '，装备已损毁' + refund : '，现为 +' + result.toLevel);
+    const fact = '「' + item.name + '」[' + item.id + ']' + OUTCOME_TEXT[result.outcome] + (result.destroyed ? '，装备已损毁' + refund : '，现为 +' + result.toLevel);
     recordPanelFact('铁匠铺强化', fact);
     pushSceneNotice('【场外·产业】在「' + shop.name + '」' + fact + '。费用及强化结果已结算。');
     return result;

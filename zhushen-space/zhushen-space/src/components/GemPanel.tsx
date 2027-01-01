@@ -1,20 +1,21 @@
-import { runStateTransaction } from '../systems/stateTransaction';
-import { gemMaterial, settleGemSynthesis } from '../systems/gemSettlement';
-import { commitProduction, consumeMaterials, isMaterialAvailable, manufacturingError } from '../systems/manufacturingCommon';
+import { settleGemSocket, settleGemRemoval, settleGemDrill, settleGemSynthesis, settleGemPurchase } from '../systems/gemSettlement';
+import { addProduct, commitProduction, isMaterialAvailable, manufacturingError } from '../systems/manufacturingCommon';
+import { isEquipmentCurrent } from '../systems/equipmentSettlement';
+import { captureBackground } from '../systems/backgroundTasks';
 import { useLocks } from '../store/lockStore';
 import { isLoanItem } from '../systems/mpExchangeGuard';
 import { generationScope } from '../systems/generationDiagnostics';
 import { PanelMark } from './PanelChrome';
 import { ForgeEmpty } from './ForgeKit';
 import { ForgeMark } from './resonance/ForgeMark';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   useItems, gradeNameClass, gradeBadgeClass, socketsOf, gradeToNum, MAX_SOCKETS, ITEM_GRADES,
   type InventoryItem, type GemSlotKind,
 } from '../store/itemStore';
 import {
-  generateGemShop, gemFromItem, itemFromGem, gemFitsSlot, isHighGem,
-  applyGemsToEffect, drillCost, drillRate, stabilizerCost,
+  generateGemShop, gemFitsSlot, isHighGem,
+  safeRemoveCost, SHATTER_CHANCE, drillCost, drillRate, stabilizerCost,
   makeCustomGem, parseGeneratedGems, GEM_GEN_PROMPT, GEM_SLOTS,
   type GeneratedGem, type SynthResult,
 } from '../systems/gemEngine';
@@ -28,26 +29,14 @@ import { CAT_ICON } from './ItemVisuals';
    - 商店：选品级 → 刷新随机若干颗（效果各异）→ 乐园币购入背包
    - 镶嵌：识别背包宝石 → 镶进装备空孔（部位需匹配）；数值在生成时已烘焙，镶嵌只套用
    - 剥离：普通(极大概率碎裂) / 无损(乐园付费·委托里德)
-   - 打孔石加孔 / 宝石合成 为后续阶段（孔位现按品级 socketsOf 自带）*/
+   - 打孔扩孔与三颗同品级宝石合成 */
 
 const EQUIP_CATS = ['武器', '防具', '饰品'];
-const SHATTER_CHANCE = 0.7;
-
-function roundNice(n: number): number {
-  if (n >= 10000) return Math.round(n / 100) * 100;
-  if (n >= 1000) return Math.round(n / 10) * 10;
-  return Math.max(1, Math.round(n));
-}
-/** 无损剥离价（按宝石品级，约等于一颗新宝石的 7 成）*/
-const safeRemoveCost = (tier: string) => roundNice(150 * Math.pow(1.9, gradeToNum(tier)) * 0.7);
 
 export default function GemPanel({ onClose }: { onClose: () => void }) {
   const items          = useItems((s) => s.items);
   const currency       = useItems((s) => s.currency);
-  const addItem        = useItems((s) => s.addItem);
   useLocks(s => s.locks);
-  const updateItem     = useItems((s) => s.updateItem);
-  const adjustCurrency = useItems((s) => s.adjustCurrency);
   const dropSettings   = useEnhance((s) => s.settings);
   const setEnhanceSettings = useEnhance((s) => s.setSettings);
   const gemSetDefs     = useGemSets((s) => s.sets);
@@ -64,7 +53,9 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
   const [tab, setTab]           = useState<'shop' | 'socket' | 'synth' | 'sets' | 'custom'>('shop');
   const [shopGrade, setShopGrade] = useState('紫色');
   const [shopGems, setShopGems] = useState<GeneratedGem[]>([]);
-  const [selId, setSelId]       = useState<string | null>(null);
+  const equips = items.filter(it => EQUIP_CATS.includes(it.category) && !isLoanItem(it));
+  const [selection, setSelection] = useState(() => equips.length === 1 ? equips[0] : undefined);
+  const sold = useRef(new WeakSet<GeneratedGem>());
   const [toast, setToast]       = useState('');
   const [genTheme, setGenTheme] = useState('');
   // 自定义宝石：手动打造字段
@@ -84,7 +75,6 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
 
   const flash = (m: string) => { setToast(m); window.setTimeout(() => setToast((t) => (t === m ? '' : t)), 1900); };
 
-  const equips  = items.filter((it) => EQUIP_CATS.includes(it.category) && !isLoanItem(it));
   const bagGems = items.filter((it) => it.category === '宝石' && isMaterialAvailable(it));
   const activeSets = activeGemSets(items.filter((it) => it.equipped), gemSetDefs);   // 已装备装备上激活的套装（跨装备统计）
   // 套装编辑助手（inline·避免定义子组件破坏输入法）
@@ -101,13 +91,15 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
   const createCustomGem = () => {
     if (!cgAttr.trim() && !cgEffect.trim()) return flash('请至少填写「归属属性」或「效果」');
     const gem = makeCustomGem({ name: cgName, grade: cgGrade, slot: cgSlot, attr: cgAttr, effect: cgEffect, setKey: cgSetKey || undefined });
-    addItem(gem);
+    const result = commitProduction('宝石打造', () => addProduct(gem));
+    if (!result.ok) return flash(result.error);
     flash(`✓ 已打造 ${gem.name}（已入背包）`);
   };
   const aiGenGem = async () => {
     if (gemGening) return;
     setGemGening(true); setGemGenErr('');
     const responseCheck = generationScope();
+    const current = captureBackground();
     try {
       const { content } = responseCheck.watch(await apiChatFallback(gemAiChain(), [
         { role: 'system', content: GEM_GEN_PROMPT },
@@ -115,75 +107,50 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
       ], { promptTask: 'gemCustom', timeoutMs: 120000, label: '自定义宝石生成' }));
       const gems = parseGeneratedGems(content, gemGrade);
       if (!gems.length) throw new Error('未能从模型输出解析出宝石（格式不符，请重试或换非流式模型）');
-      gems.forEach((g) => addItem(g));
+      if (!current()) return;
+      const result = commitProduction('宝石打造', () => gems.forEach(g => addProduct(g)));
+      if (!result.ok) throw Error(result.error);
       flash(`✨ AI 打造 ${gems.length} 颗宝石（已入背包）`);
     } catch (e: any) {
       responseCheck.fail(e); setGemGenErr(e?.message ?? '生成失败'); }
     finally { setGemGening(false); }
   };
-  const sel = selId ? equips.find((it) => it.id === selId) ?? null : null;
-  useEffect(() => { if ((!selId || !equips.some((e) => e.id === selId)) && equips[0]) setSelId(equips[0].id); }, [equips, selId]);
-
-  const buy = (g: GeneratedGem, idx: number) => runStateTransaction('宝石购买', () => {
-    if (!isHome) return flash('⚠ 仅乐园内可购买');
-    if (currency.乐园币 < g.price) return flash('乐园币不足');
-    adjustCurrency('乐园币', -g.price, `宝石·购买 ${g.item.name}`);
-    addItem(g.item);
-    setShopGems((arr) => arr.filter((_, i) => i !== idx));
-    flash(`已购入 ${g.item.name}`);
-  });
-
-  const socket = (equip: InventoryItem, gem: InventoryItem) => {
-    if (!isHome) return flash('⚠ 仅乐园内可镶嵌');
-    const max = socketsOf(equip);
-    const cur = equip.gems ?? [];
-    if (cur.length >= max) return flash(max === 0 ? '该装备无镶嵌孔' : '孔位已满（需打孔石扩孔）');
-    if (!gemFitsSlot(equip.category, gem.gemSlot)) return flash(`✗ 该宝石仅可镶嵌于「${gem.gemSlot}」`);
-    const newGems = [...cur, gemFromItem(gem)];
-    const receipt = commitProduction('宝石镶嵌', () => {
-      const matches = useItems.getState().items.filter(row => row.id === equip.id);
-      if (matches.length !== 1 || matches[0] !== equip) throw Error('装备已变化，请重新选择。');
-      consumeMaterials([gemMaterial(gem)], false);
-      updateItem(equip.id, { gems: newGems, effect: applyGemsToEffect(equip.effect, newGems) });
-      if (useItems.getState().items.find(row => row.id === equip.id)?.gems?.length !== newGems.length)
-        throw Error('镶嵌未生效。');
-    });
-    if (!receipt.ok) return flash(receipt.error);
-    flash(`✓ 已镶嵌 ${gem.name}`);
+  // 原编号被替换或移除后不要自动改选另一件同名装备。
+  const sel = selection && equips.includes(selection) ? selection : undefined;
+  const keepTarget = (equip: InventoryItem) => setSelection(useItems.getState().items.find(row => row.id === equip.id));
+  const enabled = !!sel && isEquipmentCurrent(sel);
+  const buy = (g: GeneratedGem) => {
+    if (!isHome || sold.current.has(g) || !shopGems.includes(g)) return flash('该宝石已售出或货架已更新。');
+    try {
+      settleGemPurchase(g);
+      sold.current.add(g);
+      setShopGems(rows => rows.filter(row => row !== g));
+      flash('已购入 ' + g.item.name);
+    } catch (error) { flash(manufacturingError(error)); }
   };
 
-  const unsocket = (equip: InventoryItem, idx: number, safe: boolean) => runStateTransaction('宝石取出', () => {
-    if (!isHome) return flash('⚠ 仅乐园内可剥离');
-    const gems = equip.gems ?? [];
-    const gem = gems[idx];
-    if (!gem) return;
-    const newGems = gems.filter((_, i) => i !== idx);
-    const patch = { gems: newGems, effect: applyGemsToEffect(equip.effect, newGems) };
-    if (safe) {
-      const cost = safeRemoveCost(gem.tier);
-      if (currency.乐园币 < cost) return flash(`无损剥离需 ${cost.toLocaleString()} 乐园币`);
-      adjustCurrency('乐园币', -cost, `宝石·无损剥离 ${gem.name}`);
-      updateItem(equip.id, patch);
-      addItem(itemFromGem(gem));
-      flash(`里德为你无损取出了 ${gem.name}`);
-    } else {
-      const shatter = Math.random() < SHATTER_CHANCE;
-      updateItem(equip.id, patch);
-      if (shatter) flash(`💥 ${gem.name} 在剥离中碎裂了！`);
-      else { addItem(itemFromGem(gem)); flash(`侥幸！${gem.name} 完好取出`); }
-    }
-  });
+  const socket = (equip: InventoryItem, gem: InventoryItem) => {
+    try {
+      settleGemSocket(equip, gem);
+      keepTarget(equip);
+      flash('✓ 已镶嵌 ' + gem.name);
+    } catch (error) { flash(manufacturingError(error)); }
+  };
 
-  const drill = (equip: InventoryItem) => runStateTransaction('宝石打孔', () => {
-    if (!isHome) return flash('⚠ 仅乐园内可打孔');
-    const cur = socketsOf(equip);
-    if (cur >= MAX_SOCKETS) return flash(`已达孔位上限 ${MAX_SOCKETS}`);
-    const cost = drillCost(cur);
-    if (currency.乐园币 < cost) return flash(`打孔石需 ${cost.toLocaleString()} 乐园币`);
-    adjustCurrency('乐园币', -cost, '宝石·打孔石扩孔');
-    if (Math.random() < drillRate(cur)) { updateItem(equip.id, { sockets: cur + 1 }); flash(`✓ 打孔成功！+1 孔（共 ${cur + 1}）`); }
-    else flash('💥 打孔失败，打孔石损耗，孔位不变');
-  });
+  const unsocket = (equip: InventoryItem, idx: number, safe: boolean) => {
+    try {
+      const { name, shattered } = settleGemRemoval(equip, idx, safe);
+      keepTarget(equip);
+      flash(shattered ? '💥 ' + name + ' 在剥离中碎裂了！' : (safe ? '里德为你无损取出了 ' : '侥幸！完好取出 ') + name);
+    } catch (error) { flash(manufacturingError(error)); }
+  };
+
+  const drill = (equip: InventoryItem) => {
+    try {
+      flash(settleGemDrill(equip) ? '✓ 打孔成功！共 ' + (socketsOf(equip) + 1) + ' 孔' : '💥 打孔失败，费用已消耗，孔位不变');
+      keepTarget(equip);
+    } catch (error) { flash(manufacturingError(error)); }
+  };
 
   // ── 合成「赌狗深渊」──
   const [synthSlots, setSynthSlots] = useState<(InventoryItem | null)[]>([null, null, null]);
@@ -313,7 +280,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
                     <div className={`text-[12.5px] leading-snug flex-1 ${high ? 'text-amber-200/90' : 'text-slate-200/90'}`}>{it.effect}</div>
                     <div className="flex items-center justify-between mt-0.5">
                       <span className="text-[13px] font-mono text-amber-300">{g.price.toLocaleString()} <span className="text-[10px] text-dim/50">乐园币</span></span>
-                      <button onClick={() => buy(g, i)} disabled={!isHome || !afford}
+                      <button onClick={e => e.detail <= 1 && buy(g)} disabled={!isHome || !afford}
                         className={`px-3 py-1 rounded-lg text-[12px] font-bold border ${(!isHome || !afford) ? 'border-edge text-dim/30 cursor-not-allowed' : 'border-god/40 text-god hover:bg-god/10'}`}>
                         购买
                       </button>
@@ -337,12 +304,13 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
                 const max = socketsOf(it);
                 const used = (it.gems ?? []).length;
                 return (
-                  <button key={it.id} onClick={() => setSelId(it.id)}
-                    className={`w-full text-left rounded-lg px-2.5 py-2 mb-1 border flex items-center gap-2 ${selId === it.id ? 'border-god/50 bg-god/10' : 'border-edge hover:border-edge/80 hover:bg-panel/50'}`}>
+                  <button key={it.id} onClick={() => setSelection(it)}
+                    className={`w-full text-left rounded-lg px-2.5 py-2 mb-1 border flex items-center gap-2 ${sel === it ? 'border-god/50 bg-god/10' : 'border-edge hover:border-edge/80 hover:bg-panel/50'}`}>
                     <span className="text-lg shrink-0">{CAT_ICON[it.category] ?? '◆'}</span>
                     <div className="min-w-0 flex-1">
                       <div className={`text-[13px] font-bold truncate ${gradeNameClass(it.gradeDesc)}`}>{it.name}</div>
-                      <div className="text-[11px] font-mono text-dim/45">{it.category} · {max > 0 ? '●'.repeat(used) + '○'.repeat(Math.max(0, max - used)) : '无孔'}</div>
+                      <div className="text-[11px] font-mono text-dim/45">{it.gradeDesc} · {it.category} · {max > 0 ? '●'.repeat(used) + '○'.repeat(Math.max(0, max - used)) : '无孔'}</div>
+                      <div className="text-[10.5px] text-dim/60 break-all">{it.id}{it.equipped && ' · 已装备'}{it.locked && ' · 锁定'}{it.archived && ' · 已收纳'}</div>
                     </div>
                     <ForgeMark item={it} compact/>
                   </button>
@@ -361,12 +329,12 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
                           <span className={`text-[14px] font-bold truncate ${gradeNameClass(sel.gradeDesc)}`}>{sel.name}</span>
                           <ForgeMark item={sel} compact/>
                         </div>
-                        <div className="text-[11px] font-mono text-dim/45">{sel.gradeDesc} · {sel.category} · 孔位 {(sel.gems ?? []).length}/{socketsOf(sel)}</div>
+                        <div className="text-[11px] font-mono text-dim/45">{sel.id} · {sel.gradeDesc} · {sel.category} · 孔位 {(sel.gems ?? []).length}/{socketsOf(sel)}</div>
                       </div>
                       {socketsOf(sel) < MAX_SOCKETS ? (
-                        <button onClick={() => drill(sel)} disabled={!isHome || currency.乐园币 < drillCost(socketsOf(sel))}
+                        <button onClick={e => e.detail <= 1 && drill(sel)} disabled={!enabled || !isHome || currency.乐园币 < drillCost(socketsOf(sel))}
                           className="shrink-0 px-2.5 py-1.5 rounded-lg border border-amber-500/40 text-amber-300 text-[11.5px] font-bold hover:bg-amber-500/10 disabled:opacity-40 leading-tight text-center"
-                          title="消耗打孔石新增 1 个镶嵌孔（孔位越多越贵越难）">
+                          title="支付乐园币尝试新增一个孔位，失败也扣费">
                           🕳️ 打孔 +1<br /><span className="text-[10px] font-mono opacity-80">{drillCost(socketsOf(sel)).toLocaleString()}币 · {Math.round(drillRate(socketsOf(sel)) * 100)}%</span>
                         </button>
                       ) : (
@@ -377,27 +345,28 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
 
                   {/* 孔位 */}
                   <div className="shrink-0 p-2.5 space-y-1.5 border-b border-edge">
-                    {Array.from({ length: socketsOf(sel) }).map((_, i) => {
+                    {!enabled && <div className="text-[11.5px] text-amber-200">装备被保护或编号异常，暂不可操作。</div>}
+                    {Array.from({ length: Math.max(socketsOf(sel), sel.gems?.length ?? 0) }).map((_, i) => {
                       const gem = (sel.gems ?? [])[i];
                       return gem ? (
                         <div key={i} className={`rounded-lg border p-2 flex items-center gap-2 ${gem.high ? 'border-amber-500/30 bg-amber-500/5' : 'border-edge bg-panel/50'}`}>
                           <span className="text-base shrink-0">💎</span>
                           <div className="min-w-0 flex-1">
-                            <div className={`text-[12.5px] font-bold truncate ${gradeNameClass(gem.tier)}`}>{gem.name}</div>
+                            <div className={`text-[12.5px] font-bold truncate ${gradeNameClass(gem.tier)}`}>{i + 1} · {gem.name} · {gem.tier}</div>
                             <div className={`text-[11.5px] leading-snug ${gem.high ? 'text-amber-200/85' : 'text-slate-200/80'}`}>{gem.statText}</div>
                           </div>
                           <div className="flex flex-col gap-1 shrink-0">
-                            <button onClick={() => unsocket(sel, i, false)} disabled={!isHome}
+                            <button onClick={e => e.detail <= 1 && unsocket(sel, i, false)} disabled={!enabled || !isHome}
                               className="px-2 py-0.5 rounded text-[10.5px] border border-blood/40 text-blood/80 hover:bg-blood/10 disabled:opacity-30" title={`约${Math.round(SHATTER_CHANCE*100)}%几率碎裂`}>剥离</button>
-                            <button onClick={() => unsocket(sel, i, true)} disabled={!isHome}
-                              className="px-2 py-0.5 rounded text-[10.5px] border border-god/30 text-god/80 hover:bg-god/10 disabled:opacity-30" title={`委托里德无损取出 · ${safeRemoveCost(gem.tier).toLocaleString()} 乐园币`}>无损</button>
+                            <button onClick={e => e.detail <= 1 && unsocket(sel, i, true)} disabled={!enabled || !isHome}
+                              className="px-2 py-0.5 rounded text-[10.5px] border border-god/30 text-god/80 hover:bg-god/10 disabled:opacity-30" title={`委托里德无损取出 · ${safeRemoveCost(gem.tier).toLocaleString()} 乐园币`}>无损 · {safeRemoveCost(gem.tier).toLocaleString()} 币</button>
                           </div>
                         </div>
                       ) : (
                         <div key={i} className="rounded-lg border border-dashed border-edge/70 p-2 text-center text-[11px] font-mono text-dim/35">○ 空孔 · 从下方选宝石镶入</div>
                       );
                     })}
-                    {socketsOf(sel) === 0 && <div className="text-center text-[11.5px] text-dim/40 py-2">该装备暂无镶嵌孔（高品级装备自带更多孔；打孔石扩孔为后续功能）</div>}
+                    {socketsOf(sel) === 0 && !sel.gems?.length && <div className="text-center text-[11.5px] text-dim/40 py-2">该装备暂无镶嵌孔，可付费打孔</div>}
                   </div>
 
                   {/* 背包宝石 */}
@@ -409,16 +378,17 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
                         const fits = gemFitsSlot(sel.category, gem.gemSlot);
                         const full = (sel.gems ?? []).length >= socketsOf(sel);
                         const high = isHighGem(gem.gradeDesc);
-                        const ok = isHome && fits && !full;
+                        const ok = enabled && isHome && fits && !full;
                         return (
-                          <button key={gem.id} onClick={() => socket(sel, gem)} disabled={!ok}
+                          <button key={gem.id} onClick={e => e.detail <= 1 && socket(sel, gem)} disabled={!ok}
                             className={`text-left rounded-lg border p-2 ${ok ? (high ? 'border-amber-500/30 bg-amber-500/5 hover:bg-amber-500/10' : 'border-edge hover:bg-panel/50') : 'border-edge/60 opacity-45 cursor-not-allowed'}`}>
                             <div className="flex items-center gap-1.5">
                               <span className="text-base">💎</span>
-                              <span className={`text-[12.5px] font-bold truncate ${gradeNameClass(gem.gradeDesc)}`}>{gem.name}</span>
+                              <span className={`text-[12.5px] font-bold truncate ${gradeNameClass(gem.gradeDesc)}`}>{gem.name} · {gem.gradeDesc} ×{gem.quantity}</span>
                             </div>
+                            <div className="text-[10.5px] text-dim/55 break-all">{gem.id}</div>
                             <div className={`text-[11.5px] leading-snug mt-0.5 ${high ? 'text-amber-200/85' : 'text-slate-200/80'}`}>{gem.effect}</div>
-                            <div className="text-[10.5px] font-mono text-dim/45 mt-0.5">{gem.gemSlot === '通用' ? '任意装备' : `仅${gem.gemSlot}`} · <span className="text-god/55">套·{gemSetName(gem.gemSet ?? setForGem(gem.gemAttr, gemSetDefs), gemSetDefs) || '—'}</span>{!fits ? ' · ✗部位不符' : ''}</div>
+                            <div className="text-[10.5px] font-mono text-dim/45 mt-0.5">{!gem.gemSlot || gem.gemSlot === '通用' ? '任意装备' : `仅${gem.gemSlot}`} · <span className="text-god/55">套·{gemSetName(gem.gemSet ?? setForGem(gem.gemAttr, gemSetDefs), gemSetDefs) || '—'}</span>{!fits ? ' · ✗部位不符' : ''}</div>
                           </button>
                         );
                       })}
@@ -426,7 +396,7 @@ export default function GemPanel({ onClose }: { onClose: () => void }) {
                   </div>
                 </>
               ) : (
-                <div className="flex-1 flex items-center justify-center text-dim/40 text-[13px]">← 先选一件装备</div>
+                <div className="flex-1 flex items-center justify-center text-dim/60 text-[13px]">请先按编号选择要操作的装备</div>
               )}
             </div>
           </div>
