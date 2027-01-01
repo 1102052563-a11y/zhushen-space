@@ -25,8 +25,11 @@ export function isBrokenDurability(value?: string): boolean {
 // 正文只用于识别明确冲突、区分破损或损毁。成交以交易模块已核准的编号为准。
 const hypothetical = /没有|并未|尚未|未能|仍未|不会|不曾|不打算|拒绝|取消|未遂|失败|如果|假如|倘若|可能|或许|将会|打算|准备|计划|试图|尝试|需要|是否|差点|险些|送去修|待修|维修中|修理中|修复中|(?:未|不|别|勿|想|要|将)(?:曾|再|去)?(?:消耗|服|喝|使用|修|分解|熔|销毁|报废|丢弃|摧毁|损毁)/;
 function namesId(text: string, id: string) {
-  const i = text.indexOf(id);
-  return i !== -1 && !/[\w-]/.test(text.charAt(i - 1)) && !/[\w-]/.test(text.charAt(i + id.length));
+  if (!id) return false;
+  for (let i = text.indexOf(id); i !== -1; i = text.indexOf(id, i + id.length)) {
+    if (!/[\w-]/.test(text.charAt(i - 1)) && !/[\w-]/.test(text.charAt(i + id.length))) return true;
+  }
+  return false;
 }
 function evidence(item: Item, narrative: string) {
   return narrative.split(/[。！？!?；;，,\n]/u).flatMap(part => {
@@ -45,17 +48,23 @@ const dismantled = /分解|拆解|献祭|熔炼|消耗掉|耗尽|丢弃|丢掉|�
 const retained = /耐久|破损|磨损|充能|仍在|还在|握紧|攻击|挥动|使用|卖掉|出售|售出|待售|报价/;
 const dose = /服用|服下|吞下|吞服|喝下|喝掉|喝光|饮下|饮尽|饮用|注射/;
 
+// 编号优先于名称。玩家同时提到「止血药」和 I_B1_11 时，不能再选中同名的 I_B1_110。
+function requested(items: InventoryItem[], input: string) {
+  const ids = items.filter(it => namesId(input, it.id));
+  return ids.length ? ids : items.filter(it => it.name && input.includes(it.name));
+}
+
 // 泛称药剂只在玩家点明某一件、或背包中只有一种可选药剂时核销。
-export function checkDose(item: InventoryItem, items: InventoryItem[], narrative: string, input: string) {
+export function checkDose(item: InventoryItem, items: InventoryItem[], narrative: string, input: string,
+  soldIds?: ReadonlySet<string>) {
   if (!/药|丹|针剂|血瓶|蓝瓶/.test(item.name + (item.subType ?? '')) || narrative.includes(item.name) ||
     namesId(narrative, item.id)) return;
   const generic = narrative.split(/[。！？!?；;，,\n]/u).filter(s => /(?:药剂|药水|药液|丹药|药丸)/.test(s) &&
     (dose.test(s) || /展示|看着|查看/.test(s)));
   if (!generic.length) return;
-  const medicines = items.filter(it => ['丹药', '灵药', '消耗品'].includes(it.category) && it.quantity > 0 &&
-    /药|丹|针剂|血瓶|蓝瓶/.test(it.name + (it.subType ?? '')) && !/火药|炸药|弹药/.test(it.name));
+  const medicines = items.filter(it => medicine(it) && it.quantity > 0 && !it.archived && !soldIds?.has(it.id));
   if (!medicines.includes(item)) return;
-  const selected = medicines.filter(it => namesId(input, it.id) || input.includes(it.name));
+  const selected = requested(medicines, input);
   const candidates = selected.length ? selected : medicines;
   if (candidates.length !== 1 || candidates[0] !== item || !generic.some(s => dose.test(s) && !hypothetical.test(s))) {
     throw new MvuValidationError('扣除药剂时无法确认实际使用的编号');
@@ -67,7 +76,7 @@ const medicine = (it: InventoryItem) => ['丹药','灵药','消耗品'].includes
 const past = /昨天|昨日|上次|上回|当年|曾经|回忆|想起|记得|之前曾|回想|刚才说|提到|梦见|曾服|曾喝/;
 const unused = /没(?:有)?(?:动|用|吃|喝|服|吞|注射)|(?:未|没|不|别|勿|想|要)(?:曾|再|去)?(?:用[光尽完]|(?:消)?耗[光尽]|喝光|吃光)|(?:没|未|不|别|勿|想|要)(?:再)?(?:把|将)|尚未|拿出.{0,12}(?:又|后)?放回|原封不动|没舍得|未曾|本想|正要|即将/;
 const otherUser = /(?:队友|同伴|对方|敌人|伤员|商人|守卫|他|她|别人|旁人|队长|向导|给[^，。]{1,6})(?:自己|亲自|刚才|也|已经|又|正|刚刚|的)?(?:喝|吃|服|吞|注射|使用|用掉|饮)|(?:喝|吃|服|吞|饮).{0,6}(?:自己的那|他自己|她自己|队友的|别人的)/;
-const consumed = /用掉|用去|用尽|用完|用光|耗光|吃光|耗去|消耗|耗尽|耗掉|使用了?|捏碎|取用|炼制|注入|投入|投进|投掷|引爆|撕开|吃下|吃掉|用药|服药|吃药|包扎|敷上|涂抹|喝了|服了|吞了|饮了/;
+const consumed = /用掉|用去|用尽|用完|用光|耗光|吃光|耗去|消耗|耗尽|耗掉|使用|捏碎|取用|炼制|注入|投入|投进|投掷|引爆|撕开|吃下|吃掉|用药|服药|吃药|包扎|敷上|涂抹|喝了|服了|吞了|饮了/;
 const depleted = /(?:所有|全部|剩余|余下|剩下)(?:的)?[「【『]?◆|◆[」】』]?(?:已经?|现已|被你|被我)?(?:全都|全部|统统|彻底|都)?(?:被)?(?:用尽|用完|用光|(?:消)?耗[光尽]|喝光|饮尽|吃光)|(?:用尽|用完|用光|耗光|耗尽|喝光|饮尽|吃光)(?:了)?[「【『]?◆/;
 
 const maskItem = (it: InventoryItem) => /口罩(?:$|[（(【])/.test(it.name);
@@ -79,7 +88,7 @@ function woreMask(item: InventoryItem, items: InventoryItem[], prose: string, in
   if (/复用|重复使用|反复使用|可清洗|水洗|非一次性|更换滤芯/.test(type) ||
       item.category !== '消耗品' && !/一次性|无纺布|医用外科/.test(type)) return false;
   const masks = items.filter(it => it.quantity > 0 && !it.archived && maskItem(it));
-  const requested = masks.filter(it => namesId(input, it.id) || input.includes(it.name));
+  const chosen = requested(masks, input);
   for (const sentence of prose.match(/[^。！？!?；;\n]+[？?]?/gu) ?? []) {
     if (/[？?]$/.test(sentence) || past.test(sentence) || hypothetical.test(sentence) || unused.test(sentence) ||
         /重新戴|戴回|摘下|摘掉|放回|原来那|刚才那|口罩(?:了?吗|之?前)|(?:没|未|不|别|勿|想|要)(?:再|去)?(?:取用|戴|换|使用)/.test(sentence)) continue;
@@ -88,7 +97,7 @@ function woreMask(item: InventoryItem, items: InventoryItem[], prose: string, in
       if (!part.includes('口罩') && !namesId(part, item.id)) continue;
       const ids = masks.filter(it => namesId(part, it.id));
       const named = masks.filter(it => part.includes(it.name));
-      const candidates = ids.length ? ids : named.length ? named : requested.length ? requested : masks;
+      const candidates = ids.length ? ids : named.length === 1 ? named : chosen.length ? chosen : named.length ? named : masks;
       if (candidates.length !== 1 || candidates[0] !== item) continue;
       const actor = part.replace(/^(?:随后|接着|然后)/, '');
       let text = playerName && actor.startsWith(playerName) ? actor.slice(playerName.length) : actor.replace(/^(?:你|我|主角|契约者)/, '');
@@ -162,20 +171,36 @@ function openedChest(item: InventoryItem, items: InventoryItem[], prose: string,
   return true;
 }
 
+type ConsumptionBatch = {
+  used: { source: InventoryItem; qty: number }[];
+  soldIds: ReadonlySet<string>;
+};
+
 /** 必须同时有编号补丁和发生在本轮的使用事实。单独的物品名、理由或输入不扣库存。 */
-export function confirmConsumption(item: InventoryItem, items: InventoryItem[], narrative: string, input: string, qty: number, playerName = '') {
+export function confirmConsumption(item: InventoryItem, items: InventoryItem[], narrative: string, input: string,
+  qty: number, playerName = '', batch?: ConsumptionBatch) {
   if (openedChest(item, items, narrative, qty)) return false;
   const drug = medicine(item);
-  const candidates = drug ? items.filter(it => medicine(it) && it.quantity > 0 && !it.archived) : [];
+  const available = items.filter(it => it.quantity > 0 && !it.archived && !batch?.soldIds.has(it.id));
+  const lots = available.filter(it => it.name === item.name);
+  const debits = batch?.used.filter(edit => edit.source.name === item.name) ?? [{ source: item, qty }];
+  const selectedLots = lots.filter(it => namesId(input, it.id));
+  const unknownLot = (text: string) => text.includes(item.name) &&
+    (text.match(/\bI_B1_\d+\b/g) ?? []).some(id => !items.some(it => it.id === id));
+  if (selectedLots.length && !selectedLots.includes(item) ||
+      input.split(/[。！？!?；;，,\n]/u).some(unknownLot))
+    throw new MvuValidationError('扣除「' + item.name + '」的编号与指定使用的组不符');
+  const candidates = drug ? available.filter(medicine) : [];
   const named = (it: InventoryItem, s: string) => namesId(s, it.id) || !!it.name && s.includes(it.name);
-  const selected = candidates.filter(it => named(it, input));
-  const uses: { amount?: number; drink: boolean; all: boolean }[] = [];
+  const selected = requested(candidates, input);
+  const uses: { amount?: number; drink: boolean; all: boolean; byId?: boolean }[] = [];
   const prose = narrative.replace(/[“‘"][^”’"\n]*[”’"]/gu, '');
   const mask = maskItem(item);
   for (const sentence of prose.match(/[^。！？!?；;\n]+[？?]?/gu) ?? []) {
     if (/[？?]$/.test(sentence)) continue;
     let blocked = false;
     let target = false;
+    let byId = false;
     let previousSelf = false;
     for (const clause of sentence.split(/[，,]/u)) {
       // 同句紧接着具名主角的制药动作可省略姓名。未指明主角的第三人仍不能扣背包。
@@ -192,30 +217,58 @@ export function confirmConsumption(item: InventoryItem, items: InventoryItem[], 
       if (drug && prefix !== part.trim() && prefix && !/你|我|主角|契约者|自己|一口|仰头|随后|然后|接着|终于|这回|^[又再才先便已将把]+$/.test(prefix) &&
           !(playerName && prefix.includes(playerName)) && !named(item, prefix) &&
           !(uses.length && /^(?:夜里|午后|傍晚|稍后|片刻后|过了一会儿)又$/.test(prefix))) continue;
-      const direct = named(item, part);
+      // 同名时带编号的分句及其后续省略主语的动作只归给该编号。
+      const ids: string[] = part.match(/\bI_B1_\d+\b/g) ?? [];
+      const own = namesId(part, item.id);
+      if (ids.length && !own && (named(item, part) || ids.some(id => items.some(it => it.id === id && it.name === item.name)))) {
+        target = false;
+        byId = false;
+        continue;
+      }
+      const direct = own || !!item.name && part.includes(item.name);
       const generic = drug && /药剂|药水|药液|药丸|丹药|一瓶药|用药|服药|吃药/.test(part);
       const choices = candidates.filter(it => named(it, part));
-      if (direct || choices.length) target = direct;
-      if (drug && choices.length > 1 && !namesId(part, item.id)) continue;
+      if (direct || choices.length) {
+        byId = own || direct && target && byId;
+        target = direct;
+      }
+      if (drug && !own && choices.some(it => it.name !== item.name)) continue;
       if (!direct && !target && (!generic || choices.length || (selected.length ? selected : candidates).length !== 1 ||
         (selected[0] ?? candidates[0]) !== item)) continue;
       const text = direct ? part.replaceAll(item.name, '◆').replaceAll(item.id, '◆')
         : part.replace(/药剂|药水|药液|药丸|丹药|药/, '◆');
       if (/(?:用|拿|借助)[「【『]?◆[」】』]?(?:来|去)?(?:修|分解|拆解|摧毁|销毁|损毁|消耗)/.test(text)) continue;
       const drink = dose.test(text) || /吃下|喝了|服了|吞了|饮了|使用|涂抹|敷上/.test(text);
-      const crafted = item.category === '材料' && /取出[^◆]{0,10}◆[」】』]?(?:用于|用来)?(?:制药|炼药|炼丹|煎药|锻造)/.test(text);
+      const crafted = item.category === '材料' &&
+        /取出[^◆]{0,10}◆[」】』]?(?:用于|用来)?(?:制药|炼药|炼丹|煎药|锻造)|◆[」】』]?(?:中|里|内)(?:只|仅)?用了/.test(text);
       // 仅取用、试戴或撕开包装不代表用尽。一次性口罩在下方单独核对。
       const used = mask ? /用掉|用去|用尽|用完|用光|耗光|耗去|消耗|耗尽|耗掉/.test(text) : drink || crafted || consumed.test(text);
       // 转交由交易模块核对接收方、数量和归属。不能把未完成的归还或赠送再按消耗扣一次。
       if (/赠给|赠予|赠送|转赠|交还|归还|还给|退还|交给|递给|送给|转交/.test(text)) continue;
-      if (used || destroyed.test(text) || dismantled.test(text) || /转化为/.test(text))
-        uses.push({ amount: amount(text), drink, all: depleted.test(text) });
+      if (used || destroyed.test(text) || dismantled.test(text) || /转化为/.test(text)) {
+        const grouped = own && lots.some(it => it !== item && ids.includes(it.id));
+        if (unknownLot(part) || grouped && !/各|每组/.test(text) &&
+            (!/共|合计|总计/.test(text) || debits.some(edit => !ids.includes(edit.source.id))))
+          throw new MvuValidationError('扣除「' + item.name + '」时编号或各组用量不明确');
+        if (grouped && !/各|每组/.test(text)) byId = false;
+        uses.push({ amount: amount(text), drink, all: depleted.test(text), byId });
+      }
     }
   }
   if (!uses.length && qty === 1 && burnedDocument(item, items, prose)) return false;
   if (!uses.length && mask && woreMask(item, items, prose, input, playerName))
     uses.push({ amount: 1, drink: false, all: false });
   if (!uses.length) throw new MissingConsumptionEvidence('扣除「' + item.name + '」缺少本轮实际消耗、归属或明确编号，请核对', item.id);
+  const shared = uses.some(u => !u.byId);
+  if (shared && drug && selectedLots.length !== 1 &&
+      lots.some(it => !medicine(it) || it.effect !== item.effect))
+    throw new MvuValidationError('扣除同名药剂「' + item.name + '」时药效不同，请按原编号确认用药');
+  // 同一份「共用三块」只能支持合计三块。正文逐组给出编号时仍逐组核对，不能互相抵消。
+  if (shared && debits.length > 1) {
+    if (uses.some(u => u.byId) || uses.some(u => u.amount === undefined))
+      throw new MvuValidationError('扣除同名物品「' + item.name + '」时无法核实各组用量');
+    qty = debits.reduce((total, edit) => total + edit.qty, 0);
+  }
   const known = uses.reduce((n, u) => n + (u.amount ?? 0), 0);
   // 一次未说明数量的操作至多支持一件，只有明确用尽整组才能突破这个上限。
   const unspecified = uses.filter(u => u.amount === undefined);
@@ -226,10 +279,10 @@ export function confirmConsumption(item: InventoryItem, items: InventoryItem[], 
 }
 
 function amount(text: string) {
-  const value = /(?:^|[^零一二两三四五六七八九十\d])(\d+|[一二两三四五六七八九十]+)(?:瓶|支|颗|份|枚|块|张|个|把|件|剂|包|粒|根|卷|片|株)[「【『]?◆/.exec(text)?.[1]
-    ?? /◆[」】』]?\s*[×xX*]\s*(\d+)/.exec(text)?.[1]
-    // “拿出止血药，喝下了两瓶”前一分句已确定药品，量词后没有名称。
-    ?? /(?:喝下|喝掉|喝|服用|服下|服|饮下|饮用|吞下|吞服|吃下|注射|消耗|用去|用掉)(?:了)?(?:其中的?)?(\d+|[一二两三四五六七八九十]+)(?:瓶|支|颗|份|枚|块|张|个|把|件|剂|包|粒|根|卷|片|株)\s*$/.exec(text)?.[1];
+  // “从五块矿石中用掉两块”必须先识别直接用量，再考虑物品名前的数字。
+  const value = /(?:喝下|喝掉|喝|服用|服下|服|饮下|饮用|吞下|吞服|吃下|注射|消耗|使用|取用|用去|用掉|用了)(?:了)?(?:其中的?)?\s*(\d+|[一二两三四五六七八九十]+)\s*(?:瓶|支|颗|份|枚|块|张|个|把|件|剂|包|粒|根|卷|片|株)\s*(?=$|用于|用来|来|去)/.exec(text)?.[1]
+    ?? /(?:^|[^零一二两三四五六七八九十\d])(\d+|[一二两三四五六七八九十]+)\s*(?:瓶|支|颗|份|枚|块|张|个|把|件|剂|包|粒|根|卷|片|株)\s*[「【『]?◆/.exec(text)?.[1]
+    ?? /◆[」】』]?\s*[×xX*]\s*(\d+)/.exec(text)?.[1];
   if (value) return cnNum(value.replaceAll('两', '二'));
 }
 
@@ -259,7 +312,7 @@ export function itemRemoval(item: InventoryItem, items: InventoryItem[], remaini
     !mentions.some(s => dismantled.test(s) && !/耐久|次数|充能/.test(s)))) {
     throw new MvuValidationError('扣除装备需要已核准的成交、实际分解消耗或明确损毁，磨损只改耐久');
   }
-  if (!gear && remaining === 0 && identified) {
+  if (!gear && remaining === 0 && identified && !items.some(it => it !== item && it.name === item.name)) {
     const uses = mentions.filter(s => dose.test(s) || /消耗|用掉|用尽|用完|用光|耗光|吃光|使用|捏碎|取用|炼制|注入/.test(s));
     const amounts = uses.map(amount);
     if (!mentions.length || (!uses.length && mentions.every(s => /还在|展示|查看|仍有/.test(s))) ||

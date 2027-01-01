@@ -340,6 +340,7 @@ export function buildInventory(input = ''): { data: Data; rules: string } {
     '    type: object',
     '    check:',
     '      - 按编号扣减实际服用的药剂、用掉的材料等。还有剩余对 /物品/编号/数量 用 delta（如 -1）。最后一件或整堆用尽只写 remove /物品/原编号，不带 value。数量是非负整数，不超库存。只有可堆叠物品能增量。',
+    '      - 同名物品分组保留原编号。只扣实际使用的组，分组扣减的合计等于本轮实用量，不把总用量重复写给每组。药效不同须明确使用哪一组。出售、赠送或转移的数量单独走交易事件。',
     '      - 仅计划、报价、展示、试用未消耗时不扣。面板已结算只叙述后果，随后真实消耗另扣。定量回复药只报用量，程序按最终上限结算。成交按交易事件记一次，勿重复改余额和库存。整件移除不得改写详情或绕过锁定字段。',
     '      - 物品和装备共用详情字段 ' + itemLabels + '。按实际变化更新名称、品级、评分、分类和需求，分类变更不能跨背包与装备。',
     '      - 标签是字符串数组，条件加成是布尔值（true 表示发动才生效），其余详情用单行字符串。耐久写当前/上限，沿用原上限，当前值为 0 至上限的整数。攻防含数字，杀敌数写累计数字串。已锁定、已装备、锁定字段和所有下划线字段只读，锁定物品不可改。',
@@ -372,12 +373,7 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     const removal = quantity != null && quantity < source.quantity
       ? itemRemoval(source, items, quantity, narrative, soldIds.has(source.id), false, parsed.data.耐久)
       : undefined;
-    if (removal === 'used' && quantity != null && (onDose || !relaxed && narrative.trim())) {
-      check(!source.archived, '已收纳物品不可直接消耗');
-      checkDose(source, items, narrative, input);
-      const qty = source.quantity - quantity;
-      if (confirmConsumption(source, items, narrative, input, qty, usePlayer.getState().profile.name)) onDose?.(source, qty);
-    }
+    if (removal) check(!source.archived, '已收纳物品不可直接消耗或交出');
     // 归零时回收站保留原条目。只允许忽略附带的说明，不能在移除时改写属性或绕过成交校验。
     if (quantity === 0 && removal === 'used' && parsed.data.备注 !== undefined &&
         Object.keys(parsed.data).length === 2 && (relaxed || repairs && narrative.includes(source.name))) {
@@ -386,6 +382,17 @@ export function planInventory(before: Data, after: Data, narrative = '', soldIds
     }
     return { source, patch: itemPatch(parsed.data, source, removal), removal };
   });
+  // 同名分组的消耗共用一份正文证据。仅合计本轮自用，交付、未改动和新获的物品均不参与。
+  if (onDose || !relaxed && narrative.trim()) {
+    const used = edits.flatMap(({ source, patch, removal }) => removal === 'used' && patch.quantity != null
+      ? [{ source, qty: source.quantity - patch.quantity }] : []);
+    const playerName = usePlayer.getState().profile.name;
+    const doses = used.filter(({ source, qty }) => {
+      checkDose(source, items, narrative, input, soldIds);
+      return confirmConsumption(source, items, narrative, input, qty, playerName, { used, soldIds });
+    });
+    for (const { source, qty } of doses) onDose?.(source, qty);
+  }
   const distinctDrops = new Set<string>();
   const added: NewItem[] = additions(after.新增物品).map((row, index) => {
     if (relaxed && typeof row.来源 === 'string' && (!Object.hasOwn(row, '获得途径') || row.获得途径 === row.来源)) {

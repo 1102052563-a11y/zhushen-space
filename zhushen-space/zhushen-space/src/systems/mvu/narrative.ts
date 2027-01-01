@@ -328,7 +328,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const guard = panelGuard(panelEvents, input, narrative);
       const normalized = relaxed && !retried ? normalizeRingReceipt(selected, visibleFor(separate), repairs) : selected;
       const next = applyMvuPatch(normalized, current.data, undefined, repairs,
-        { chestEcho: guard.chestEcho, separateStory: separate && source.sentView?.separate ? narrative : undefined,
+        { debitEcho: guard.debitEcho, separateStory: separate && source.sentView?.separate ? narrative : undefined,
           // 读档重算不会携带原请求视图。入场穿戴核对只可保留原物，不授权其它正文字段。
           entryStory: separate && /^【进入世界[：:]/.test(input.trimStart()) ? narrative : undefined,
           preview(patch) { verified = patch; } }, indices);
@@ -366,7 +366,7 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       const panelSkips = guard.stripMvu(current.data, next, panelTrades);
       const priorGrants = facilityGranted.filter(name => !guard.freshGrant(name));
       inferHandovers(tradeBase, next, storyFacts(narrative), patch, repairs, panelEvents);
-      const trades = planTrades(tradeBase, next, narrative, priorGrants, patch);
+      const trades = planTrades(tradeBase, next, narrative, priorGrants, patch, input);
       protectOutfit(current.data, next, patch, trades.soldIds, input, narrative, repairs);
       checkAction(input, narrative, tradeBase, next, patch);
       filterQuestReceipts(current.data, next, input, narrative, repairs);

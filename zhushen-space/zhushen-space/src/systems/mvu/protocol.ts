@@ -3,6 +3,7 @@ import { archiveReplacement, hiddenArchivePath, npcProfileInsert, recoverStaleAr
 import { dump } from 'js-yaml';
 import * as z from 'zod/mini';
 import { chestRow, chestTarget, gearChest } from './chestPaths';
+import { stackTarget, tradeStockId } from './stockPaths';
 import { readableNumbers } from './readableNumbers';
 import { beforeFields, explicitField, locks } from './fieldView';
 import { compactOutputRules, factionRegistration } from './protocolGuide';
@@ -145,6 +146,7 @@ function outputFormat(data: Data, options: PromptOptions): string {
         (npc ? '补齐已有 NPC 的性别、外貌详情、生图标签和原则底线时用 replace，追加记忆用 insert。' : ''));
     }
     if (isObject(data.背包) && Object.keys(data.背包).length) {
+      rules.push('同名分组按原编号分别记账。部分使用只写一次 delta /物品/原编号/数量 负数，整组用尽才 remove。出售、赠送、转移只写交易事件，每组各填原编号和实际数量，不合并同名库存，不另扣物品或重复收款。');
       rules.push('逐项核对主角本轮实际消耗，物品表内非交易用尽时只写 {"op":"remove","path":"/物品/原编号"}，不保底留 1。还有剩余只扣实际用量。换装、换包、脱下或收起不扣库存。转装进新包的证件、卡片等沿用原编号和数量，不能随旧包一起清零或重复新增。一次性口罩本轮新取用一枚才扣一枚。只写外观、状态或任务进度不会扣库存。');
       if (Array.isArray(data.交易事件))
         rules.push('逐件核对正文末尾的持有人。主角实际归还或转交用转移，赠与用赠送，逐笔 insert /交易事件/- 写交出、原编号、实交数量和对方。只记一次，不再 remove 或扣数量。仅打算、遭拒、临时展示或最终已取回不扣。');
@@ -459,7 +461,7 @@ function operation(data: Data, item: z.infer<typeof patchSchema>[number]) {
 
 export type VerifiedPatch = { operations: z.infer<typeof patchSchema>; indices?: number[] };
 export type PatchContext = {
-  chestEcho?: (id: string, name: unknown, qty: number, delta: number) => boolean;
+  debitEcho?: (id: string, name: unknown, qty: number, delta: number) => boolean;
   separateStory?: string;
   entryStory?: string;
   native?: boolean;
@@ -602,9 +604,35 @@ export function applyMvuPatch(raw: unknown, data: Data,
   // 先校验严格的两键结构，再转换内部操作。原始回复、分组下标及通用 JSON Patch 均不变。
   if (!validate && fullSnapshot(data)) {
     const removed = new Set<string>();
+    const stacks = new Set<string>();
     const chests = new Set<string>();
     for (const [i, op] of validated.data.entries()) {
+      if (op.op === 'insert' && op.path === '/交易事件/-' && isObject(op.value)) {
+        for (const side of ['交出', '收到']) {
+          const lines = op.value[side];
+          if (Array.isArray(lines)) for (const line of lines) if (isObject(line) && typeof line.编号 === 'string')
+            line.编号 = tradeStockId(data, line.编号);
+        }
+      }
       if (op.op === 'move' || op.op === 'insert') continue;
+      const stack = stackTarget(data, op.path);
+      if (stack && (op.op === 'remove') === (stack.path === stack.base)) {
+        const index = indices?.[i] ?? i, label = patchLabel(index, op);
+        check(stack.valid, label + '，物品原编号重复、不符或库存无效');
+        check(!stacks.has(stack.id), label + '，同一堆物品只能提交一次数量变更，请勿重复扣减');
+        stacks.add(stack.id);
+        if (stack.alias) {
+          const qty = Number(stack.row.数量);
+          const left = op.op === 'remove' ? 0 : op.op === 'delta' ? qty + op.value : op.value;
+          const echo = typeof left === 'number' && (op.op === 'delta' && left < 0 || op.op === 'replace' && left === qty) &&
+            context?.debitEcho?.(stack.id, stack.row.名称, qty, left - qty);
+          check(stack.available && typeof left === 'number' && Number.isSafeInteger(left) && (left >= 0 && left < qty || echo),
+            label + '，错表扣减需要可用的物品原编号和有效的扣减数量');
+          op.path = stack.path;
+          resolvedNotes.push('第' + (index + 1) + '条：按物品表原编号 ' + stack.id +
+            (echo ? ' 核对面板回执' : ' 扣减 ' + (qty - left) + '，余 ' + left));
+        }
+      }
       const box = chestTarget(data, op.path);
       if (box && (op.op === 'remove') === (box.path === box.base)) {
         const index = indices?.[i] ?? i, label = patchLabel(index, op);
@@ -615,7 +643,7 @@ export function applyMvuPatch(raw: unknown, data: Data,
         const qty = Number(box.row.数量);
         const left = op.op === 'remove' ? 0 : op.op === 'delta' ? qty + op.value : op.value;
         const echo = typeof left === 'number' && (op.op === 'delta' && left < 0 || op.op === 'replace' && left === qty) &&
-          context?.chestEcho?.(box.id, box.row.名称, qty, left - qty);
+          context?.debitEcho?.(box.id, box.row.名称, qty, left - qty);
         check(typeof left === 'number' && Number.isSafeInteger(left) && (left >= 0 || echo),
           label + '，宝箱余量须为非负整数，扣减不能超过库存');
         if (box.alias || left < qty) {

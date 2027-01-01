@@ -1,8 +1,52 @@
 import { ensureTrade, goodsEvidence, type Coin } from './tradeEvidence';
+import { cnNum } from '../calendar';
 
 type Fact = ReturnType<typeof goodsEvidence>[number];
 type Goods = { id: string; name: string; previous: number; quantity: number };
-export type CashDeal = { kind: '出售' | '购买'; names: string[]; currency: Coin; amount: number };
+export type CashDeal = { kind: '出售' | '购买'; names: string[]; ids?: string[]; currency: Coin; amount: number };
+export type OutgoingLot = { id: string; name: string; quantity: number; sale: boolean };
+
+const idsIn = (line: string): string[] => line.match(/\bI_B1_\d+\b/g) ?? [];
+
+// 同名物品按原编号核对交出量。只验证已经申报的交易，不用正文猜测缺少的编号或生成价款。
+export function reviewOutgoingLots(lines: OutgoingLot[], stock: Map<string, Goods>, story: string, input: string) {
+  const checked = new Set<string>();
+  for (const { name, sale } of lines) {
+    const key = JSON.stringify([name, sale]);
+    if (checked.has(key)) continue;
+    checked.add(key);
+    const action = sale ? /卖出|出售|售出|卖掉|卖了|卖给|售给/ : /交给|交出|转交|赠送|赠给|赠予|赠与|送给|送出|移交|归还|转移/;
+    const selected = lines.filter(line => line.name === name && line.sale === sale);
+    const mentions = (text: string) => text.split(/[。！？!?；;，,\n]/u).flatMap(part => {
+      if (!action.test(part) || /面板|回顾|昨日|上次|上轮|先前|此前|打算|计划|尚未|未能|拒绝|没有|不卖|不再|询价|报价|交易行/.test(part)) return [];
+      const ids = idsIn(part).filter(id => stock.get(id)?.name === name);
+      if (!part.includes(name) && !ids.length) return [];
+      return [{ ids, text: part.replaceAll(name, '◆') }];
+    });
+    const facts = mentions(story);
+    for (const source of [facts, mentions(input)]) {
+      const ids = source.flatMap(f => f.ids);
+      if (ids.length && source.every(f => f.ids.length) && selected.some(line => !ids.includes(line.id)))
+        dispute('交出「' + name + '」的原编号与指定分组不符，请核对同名库存');
+    }
+    if (!facts.length) continue;
+    const counts = facts.map(({ text }) => {
+      const found = /(?:^|[^一二两三四五六七八九十百千万\d.])(\d+|[一二两三四五六七八九十]+)\s*(?:瓶|支|颗|份|枚|块|张|个|把|件|剂|包|粒|根|卷|片|株|袋|盒|条|罐)\s*[「【『]?◆/.exec(text);
+      if (!found || /每|各|其中|一共.*(?:另|还)|◆.*◆|从.*(?:中|里)/.test(text)) return;
+      const n = cnNum(found[1].replaceAll('两', '二'));
+      return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+    });
+    if (counts.some(n => n === undefined)) continue;
+    // 多句只在每句单独指向不同编号时比较，防止把汇总、复述或分批说明再算一次。
+    if (facts.length > 1 && (facts.some(f => f.ids.length !== 1) ||
+        new Set(facts.flatMap(f => f.ids)).size !== facts.length)) continue;
+    for (const [i, fact] of facts.entries()) {
+      const total = selected.filter(line => !fact.ids.length || fact.ids.includes(line.id))
+        .reduce((sum, line) => sum + line.quantity, 0);
+      if (total !== counts[i]) dispute('「' + name + '」实际交出量与本轮明确数量不符，请按原编号逐组核对');
+    }
+  }
+}
 
 function dispute(message: string): never {
   ensureTrade(false, '交易核对失败，' + message);
@@ -25,7 +69,11 @@ export function reviewDeals(facts: Fact[], deals: CashDeal[]) {
   for (const deal of deals) {
     for (const name of deal.names) {
       if (!name) continue;
-      const matches = checkIntent(facts, name).filter(h => h.total && (h.generic || h.kind === deal.kind));
+      const matches = checkIntent(facts, name).filter(h => {
+        const ids = idsIn(h.text);
+        return h.total && (h.generic || h.kind === deal.kind) &&
+          (!ids.length || !deal.ids || deal.ids.some(id => ids.includes(id)));
+      });
       if (matches.length !== 1) continue;
       const h = matches[0];
       if (!linked.has(h)) linked.set(h, new Set());
@@ -58,7 +106,8 @@ export function reviewDirect(facts: Fact[], inventory: Goods[], coins: Coin[], d
   }
   for (const h of facts) {
     if (h.handover) continue;
-    const named = changed.filter(it => h.text.includes(it.name));
+    const ids = idsIn(h.text);
+    const named = changed.filter(it => ids.length ? ids.includes(it.id) : h.text.includes(it.name));
     const kind = h.generic ? (named.some(it => it.quantity > it.previous) ? '购买' : '出售') : h.kind;
     if (kind !== '出售' && kind !== '购买') continue;
     const sign = kind === '出售' ? 1 : -1;

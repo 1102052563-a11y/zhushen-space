@@ -1,6 +1,7 @@
 import { entries, object, type Row } from './contextRows';
 import type { VerifiedPatch } from './protocol';
 import { cnNum } from '../calendar';
+import { isStackableCat } from '../../store/itemStore';
 import type { PanelEntry } from '../panelHistory';
 import { ordinaryAdd } from './inventory';
 import { storyFacts } from '../storyFacts';
@@ -50,7 +51,8 @@ function indirectActor(text: string, names: string[]) {
 
 // 只使用已经发生的叙事，不从玩家意图、可选行动、任务说明、模型的备注或对话里推断成交。
 // “递到跟前”尚未交付，需在相邻的叙事中找到同一件物品被接收的事实。
-export function confirmedHandover(before: Row, id: string, narrative: string, quantity = 1, events: readonly PanelEntry[] = []): Handover | undefined {
+export function confirmedHandover(before: Row, id: string, narrative: string, quantity = 1,
+  events: readonly PanelEntry[] = [], singleDebit = false): Handover | undefined {
   const item = object(object(before.背包)[id]);
   if (typeof item.名称 !== 'string' || !item.名称) return;
   const full = standard(item.名称), base = simple(full);
@@ -58,7 +60,10 @@ export function confirmedHandover(before: Row, id: string, narrative: string, qu
     .flatMap(([, row]) => [standard(String(row.名称 ?? '')), simple(String(row.名称 ?? ''))]);
   const unique = (name: string) => name.length >= 2 && !others.some(other => other.includes(name));
   const short = base.slice(-2);
-  const aliases = [id, ...[full, base].filter(unique)];
+  const aliases = [full, base].filter(unique);
+  // 同名库存只发生一笔明确编号的扣减时，可用全称和实交数量核对。简称仍须唯一。
+  if (singleDebit && full.length >= 2 && !others.some(other => other !== full && other.includes(full)) &&
+      !aliases.includes(full)) aliases.unshift(full);
   const names = [...entries(before.在场NPC), ...entries(before.宠物)]
     .flatMap(([, actor]) => typeof actor.姓名 === 'string' && actor.姓名 ? [actor.姓名] : []);
   const hero = String(object(before.主角).姓名 ?? '');
@@ -68,7 +73,14 @@ export function confirmedHandover(before: Row, id: string, narrative: string, qu
   const prose = standard(narrative.replaceAll('◆', '').replace(/^\s*(?:>|tips:|【任务|选项[:：]).*$/gimu, '')
     .replace(/[“‘"「『][^”’"」』\n]*[”’"」』]/gu, '').replace(/\n/g, '。'));
   const sentences = prose.match(/[^。!?;]+[?]?/gu) ?? [];
-  const mark = (s: string) => aliases.reduce((line, alias) => line.replaceAll(alias, '◆'), s);
+  const mark = (s: string) => {
+    const ids = s.match(/(?<![\w-])I_B1_\d+(?![\w-])/g);
+    if (!ids) return aliases.reduce((line, alias) => line.replaceAll(alias, '◆'), s);
+    if (ids.some(key => key !== id)) return '';
+    // 编号若紧随名称须合并成一个对象，不能把 I_B1_11 当作 I_B1_110。
+    return s.replaceAll(full + '(' + id + ')', '◆').replaceAll(full + '【' + id + '】', '◆')
+      .replaceAll(full + id, '◆').replaceAll(id + full, '◆').replaceAll(id, '◆');
+  };
   const results: Handover[] = [];
   for (const [i, raw] of sentences.entries()) {
     let sentence = mark(raw);
@@ -216,7 +228,11 @@ export function inferHandovers(before: Row, next: Row, narrative: string, patch:
         old.已锁定 || old.已装备 || old._已收纳 || old.锁定字段) continue;
     const quantity = old.数量 - row.数量;
     if (!Number.isSafeInteger(quantity) || (op.op === 'delta' ? op.value !== -quantity : op.value !== row.数量)) continue;
-    const transfer = confirmedHandover(before, id, narrative, quantity, events);
+    const name = typeof old.名称 === 'string' ? standard(old.名称) : '';
+    const singleDebit = old._编号 === id && old.数量 > 1 && isStackableCat(String(old.类型)) && !!name &&
+      !entries(before.背包).some(([key, other]) => key !== id && typeof other.名称 === 'string' &&
+        standard(other.名称) === name && object(object(next.背包)[key]).数量 !== other.数量);
+    const transfer = confirmedHandover(before, id, narrative, quantity, events, singleDebit);
     if (!transfer) continue;
     deals.push({ 类型: transfer.type, 对方: transfer.partner, 交出: [{ 编号: id, 数量: quantity }] });
     repairs.push('已按正文核对交接 · ' + old.名称 + ' ×' + quantity + ' → ' + transfer.partner);

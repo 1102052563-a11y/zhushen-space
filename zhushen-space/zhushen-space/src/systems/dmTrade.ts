@@ -3,6 +3,7 @@ import { useNpc, type NpcOwnedItem } from '../store/npcStore';
 import { reportFacilityOutcome } from './facilityBridge';
 import { useDm, type DmDeal, type DmDealItem, type DmThread } from '../store/dmStore';
 import { onStateCommit, runStateTransaction } from './stateTransaction';
+import { recordDmPartner } from './panelHistory';
 
 /* 私信交易·确定性结算：玩家点「成交」→ 代码扣货币/物品、给货币/物品、对方收到的物品入其储存空间。AI 不参与转账。*/
 
@@ -168,6 +169,7 @@ function transferDeal(thread: DmThread, deal: DmDeal, consume?: { id: string; qt
     if (total(useItems.getState().items) !== before + deal.getItem.qty) throw Error('未收到交易物品。');
   }
 
+  if (deal.giveItem || deal.getItem) recordDmPartner(npcId);
   onStateCommit(() => reportFacilityOutcome({
     source: '私信交易',
     summary: `主角与「${thread.targetName}」私下成交：${dealSummary(deal, thread.targetName)}`,

@@ -9,6 +9,7 @@ import { mvuNumericInput } from './limits';
 import { slotAlias } from './rowAliases';
 import { currencyOf, type Coin } from './tradeEvidence';
 import { paymentDirection } from './tradePayment';
+import { tradeStockId } from './stockPaths';
 import { isBoundScythe, SCYTHE_LOCK } from '../molianBinding';
 
 // 这里只做面板数据的双向字段转换。保留未投影的图片、演练规则和资源绑定。
@@ -178,9 +179,11 @@ function trades(before: Row, after: Row, paths: readonly string[], previewCash?:
   const explicit = (path: string) => paths.some(p => p === path || path.startsWith(p + '/'));
   const cash = new Map<Coin, number>();
   const stock = new Map<string, { item: Row; change: number }>();
-  const people = new Map<string, Map<string, { item: Row; change: number }>>();
+  type Delivery = { item: Row; change: number; peer: string };
+  const people = new Map<string, Map<string, Delivery>>();
   const local = str(object(after.世界).当地货币名) || '当地货币';
   const owned = [...entries(before.背包), ...entries(before.装备)];
+  const actors = [...entries(after.在场NPC), ...entries(after.宠物)];
   const added = ['物品', '装备'].flatMap(key => rows(after['新增' + key]).map((it, i) => [key + '/' + i, it] as const));
 
   for (const event of events) {
@@ -190,37 +193,44 @@ function trades(before: Row, after: Row, paths: readonly string[], previewCash?:
     const sign = type === '出售' || direction === '非实物收入' ? 1 : type === '购买' || direction === '服务支出' ? -1 : 0;
     if (coin && sign) cash.set(coin, (cash.get(coin) ?? 0) + sign * (mvuNumericInput(event.金额) ?? 0));
     for (const side of ['交出', '收到']) for (const goods of rows(event[side])) {
-      const key = str(goods.编号 ?? goods.名称);
+      const key = tradeStockId(before, str(goods.编号 ?? goods.名称));
       const ref = key.replace(/^\/(?:新增)?/, '');
-      const fresh = added.find(([id, row]) => id === ref || row.名称 === key || row.编号 === key || row._编号 === key);
-      const found = owned.find(([id]) => id === key) ?? owned.find(([, it]) => it.名称 === key);
+      // 存量原编号优先于名称。新增索引只对应自己的队列，禁止把同名第一组当作交割目标。
+      let found = owned.find(([id]) => id === key);
+      let fresh = found ? undefined : added.find(([id]) => id === ref);
+      if (!found && !fresh) {
+        const existing = owned.filter(([, it]) => it.名称 === key);
+        const recent = added.filter(([, it]) => it.名称 === key || it.编号 === key || it._编号 === key);
+        if (existing.length + recent.length > 1) throw Error('同名物品有多组，请按原编号交易');
+        if (/^(?:I_(?:B1|[CG]\d+)_\d+|\/(?:stat_data\/)?(?:新增)?(?:物品|装备|背包)\/)/.test(key))
+          throw Error('交易物品编号或新增索引不存在');
+        found = existing[0];
+        fresh = recent[0];
+      }
       if (side === '交出' && !fresh && isBoundScythe(useItems.getState().items.find(v => v.id === (found?.[0] ?? key)))) {
         throw Error(SCYTHE_LOCK);
       }
       const item = fresh?.[1] ?? found?.[1] ?? goods;
       const name = str(item.名称);
-      const change = (side === '交出' ? -1 : 1) * (mvuNumericInput(goods.数量) ?? 1);
+      const units = goods.数量 === undefined ? 1 : mvuNumericInput(goods.数量);
+      if (units === undefined || !Number.isSafeInteger(units) || units < 1) throw Error('交易数量须为正整数');
+      const change = (side === '交出' ? -1 : 1) * units;
       // 新增物品的数量即最终数量。已有物品收到多笔交易时合计，明确写过数量则直接采用该值。
       if (!fresh && (found || name)) {
         const id = found?.[0] ?? name;
         stock.set(id, { item, change: (stock.get(id)?.change ?? 0) + change });
       }
+      const peer = str(goods.对方物品编号);
+      if (peer && (!other || !name || type !== '赠送' && type !== '转移')) throw Error('对方物品编号缺少交接对象');
       if (name && other && (type === '赠送' || type === '转移')) {
-        const bag = people.get(other) ?? new Map();
-        bag.set(name, { item, change: (bag.get(name)?.change ?? 0) - change });
-        people.set(other, bag);
+        const targets = actors.filter(([id, actor]) => id === other || actor.姓名 === other);
+        if (targets.length > 1) throw Error('同名交接对象请填写人物原编号');
+        const recipient = targets[0]?.[0] ?? other;
+        const bag = people.get(recipient) ?? new Map<string, Delivery>();
+        const target = JSON.stringify([peer, name, item.类型, item.品级, item.效果]);
+        bag.set(target, { item, peer, change: (bag.get(target)?.change ?? 0) - change });
+        people.set(recipient, bag);
       }
-    }
-  }
-
-  for (const [coin, amount] of cash) {
-    const group = coin === '当地货币' ? '世界' : '主角';
-    if (!amount || explicit('/' + group + '/' + coin) || changed(object(before[group]), object(after[group]), coin)) continue;
-    if (previewCash) previewCash(coin, amount);
-    else if (coin === '当地货币') useMisc.setState(s => ({ localCurrency: s.localCurrency + amount }));
-    else {
-      const bag = useItems.getState();
-      bag.setCurrency({ [coin]: bag.currency[coin] + amount });
     }
   }
 
@@ -229,8 +239,10 @@ function trades(before: Row, after: Row, paths: readonly string[], previewCash?:
     const table = Object.hasOwn(object(prev.装备), id) ? '装备' : '背包';
     const old = object(object(prev[table])[id]), row = object(object(next[table])[id]);
     if (Object.keys(old).length) {
+      const left = (mvuNumericInput(old.数量) ?? 0) + change;
+      if (!Number.isSafeInteger(left) || left < 0) throw Error('交易原编号库存不足或数量越界，不能跨组扣除');
       if (!Object.keys(row).length || changed(old, row, '数量') || explicit(path + '/' + table + '/' + id + '/数量')) return;
-      next[table] = { ...object(next[table]), [id]: { ...row, 数量: (mvuNumericInput(old.数量) ?? 0) + change } };
+      next[table] = { ...object(next[table]), [id]: { ...row, 数量: left } };
     } else if (change > 0 && !['新增物品', '新增装备'].some(key => rows(next[key]).some(it => it.名称 === item.名称))) {
       const received = { ...item, _编号: undefined, 编号: undefined, 已装备: false, 槽位: '', 数量: change };
       next.新增物品 = [...rows(next.新增物品), received];
@@ -239,17 +251,46 @@ function trades(before: Row, after: Row, paths: readonly string[], previewCash?:
   for (const [id, { item, change }] of stock) move(before, after, '', id, item, change);
   // 人物侧交接也合入同一份候选变量，随后由人物映射一次写入。
   for (const [target, bag] of people) {
+    let matched = false;
     for (const group of ['在场NPC', '宠物']) {
-      const partner = entries(after[group]).find(([id, actor]) => id === target || actor.姓名 === target);
+      const partner = entries(after[group]).find(([id]) => id === target);
       if (!partner) continue;
+      matched = true;
       const [owner, next] = partner, prev = object(object(before[group])[owner]);
       const actor = { ...next };
-      for (const [name, { item, change }] of bag) {
-        const id = entries(prev.背包).find(([, row]) => row.名称 === name)?.[0] ?? name;
-        move(prev, actor, '/' + group + '/' + owner, id, item, change);
+      // 明填原编号与按属性唯一匹配的两笔可能指向同一行。先合计，再与显式库存核对一次。
+      const resolved = new Map<string, { item: Row; change: number }>();
+      for (const { item, change, peer } of bag.values()) {
+        const name = str(item.名称);
+        const same = entries(prev.背包).filter(([, row]) => row.名称 === name);
+        const candidates = same.filter(([id, row]) => (!peer || id === peer && peer.startsWith('I_' + owner + '_') &&
+          row._编号 === peer) && ['类型','品级','效果'].every(k => !row[k] || !item[k] || row[k] === item[k]));
+        if ((peer || same.length) && candidates.length !== 1)
+          throw Error('对方同名物品无法唯一确认，请核对对方物品编号和属性');
+        const id = candidates[0]?.[0] ?? name;
+        if (change < 0 && (!candidates.length || Number(candidates[0][1].数量) < -change))
+          throw Error('交接对象的指定物品库存不足');
+        if (!same.length && [...bag.values()].some(other => other.item !== item && other.item.名称 === name))
+          throw Error('同名不同属性的交接物品不能合并');
+        const earlier = resolved.get(id);
+        if (earlier && earlier.change * change < 0) throw Error('同一组物品不能同时转入和转出');
+        resolved.set(id, { item, change: (earlier?.change ?? 0) + change });
       }
+      for (const [id, { item, change }] of resolved) move(prev, actor, '/' + group + '/' + owner, id, item, change);
       after[group] = { ...object(after[group]), [owner]: actor };
       break;
+    }
+    if (!matched && (/^[CG]\d+$/.test(target) || [...bag.values()].some(d => d.peer))) throw Error('无法确认人物和对方物品编号');
+  }
+  // 明细全部定位后再记账，避免同名目标有歧义时先发放货款。
+  for (const [coin, amount] of cash) {
+    const group = coin === '当地货币' ? '世界' : '主角';
+    if (!amount || explicit('/' + group + '/' + coin) || changed(object(before[group]), object(after[group]), coin)) continue;
+    if (previewCash) previewCash(coin, amount);
+    else if (coin === '当地货币') useMisc.setState(s => ({ localCurrency: s.localCurrency + amount }));
+    else {
+      const bag = useItems.getState();
+      bag.setCurrency({ [coin]: bag.currency[coin] + amount });
     }
   }
 }

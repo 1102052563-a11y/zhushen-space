@@ -94,7 +94,7 @@ export function goodsEvidence(story: string, local: string) {
     const blocked = channel || (h.blocked && intent && !external.test(s));
     if (!handover && !blocked && (/[?？]/.test(s) || !goods || !h.explicit)) return [];
     const total = /单价|每(?:件|个|把|枚|株|瓶|份|块|卷|只)|一(?:件|个|把|株|瓶|份|卷)要|余额|还剩|找零|另付|另收/.test(s) ||
-      (s.normalize('NFKC').replace(/\d+\s*(件|把|株|瓶|份|块|卷|只|个)/g, '').match(/\d+(?:,\d{3})*(?:\.\d+)?/g)?.length ?? 0) > 1
+      (s.normalize('NFKC').replace(/\bI_B1_\d+\b/g, '').replace(/\d+\s*(件|把|株|瓶|份|块|卷|只|个)/g, '').match(/\d+(?:,\d{3})*(?:\.\d+)?/g)?.length ?? 0) > 1
       ? undefined : h.money;
     return [{ ...h, total, blocked, channel, handover }];
   });

@@ -10,6 +10,7 @@ import { resolveMvuApiChain } from './api';
 import { projectMvuContext } from './context';
 import { object } from './contextRows';
 import { chestTarget } from './chestPaths';
+import { stackTarget } from './stockPaths';
 import { readMvuEnvelope } from './envelope';
 import type { MvuBaseline } from './narrative';
 import { stripMvuUpdates } from './protocol';
@@ -102,7 +103,7 @@ export async function requestAiRepair(before: MvuBaseline, input: string, narrat
   // 上次失败的分组回复可能已经丢失路径。用原楼的目标和行动前库存纠正，绝不读取结算后的数量。
   const targets = paths?.map((path, i) => {
     const target = { 组内位置: i + 1, 原楼序号: (repair.indices?.[i] ?? i) + 1, 路径: path };
-    const box = chestTarget(view.data, path);
+    const box = chestTarget(view.data, path) ?? stackTarget(view.data, path);
     if (box?.valid) return { ...target, 所在表: box.table === '装备' ? '装备' : '物品',
       名称: box.row.名称, 行动前数量: box.row.数量 };
     const id = /^\/物品\/(I_B1_\d+)(?:\/数量)?$/.exec(path)?.[1];

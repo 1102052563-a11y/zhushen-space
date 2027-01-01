@@ -88,6 +88,28 @@ export function npcDetailHolds(ops: unknown[], paths: string[], base: Row, data:
 export function checkContextAccess(base: Row, data: Row, op: VerifiedPatch['operations'][number]) {
   // 仅补回本轮确实入选、随后才折叠的空白或重复栏。不能从本地全量表反推可见性。
   const visible = beforeFields(data);
+  if (op.op === 'insert' && op.path === '/交易事件/-') {
+    const event = object(op.value);
+    // 交易中的原编号也是库存写入目标。新增队列索引仍由成交规划器逐笔解析。
+    for (const side of ['交出', '收到']) {
+      const lines = event[side];
+      if (!Array.isArray(lines)) continue;
+      for (const line of lines) {
+        const { 编号: id, 对方物品编号: peer } = object(line);
+        // 面板刚售罄的原编号已离开库存，留给回执判重。无匹配回执的未知编号由交易规划器拒绝。
+        if (typeof id === 'string' && /^I_B1_\d+$/.test(id) && (own(base.背包, id) || own(base.装备, id))) {
+          const group = own(base.背包, id) ? '背包' : '装备';
+          if (!own(object(visible[group])[id], '数量')) throw Error('交易物品编号或数量未列在本轮变量表中');
+        }
+        if (typeof peer !== 'string') continue;
+        const owner = /^I_([CG]\d+)_\d+$/.exec(peer)?.[1];
+        if (owner) {
+          const actor = object(object(visible[owner.startsWith('C') ? '在场NPC' : '宠物'])[owner]);
+          if (!own(object(actor.背包)[peer], '数量')) throw Error('交易对方物品未列在本轮变量表中');
+        }
+      }
+    }
+  }
   for (const path of op.op === 'move' ? [op.from, op.to] : [op.path]) {
     const parts = pointer(path);
     const [group, id] = parts;

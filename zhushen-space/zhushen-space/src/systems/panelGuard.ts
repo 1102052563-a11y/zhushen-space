@@ -1,4 +1,4 @@
-import { useItems } from '../store/itemStore';
+import { isStackableCat, useItems } from '../store/itemStore';
 import { pickTargetItem } from './stateParser';
 import type { CharCommand, ItemCommand, StateUpdate } from './stateParser';
 import { replayedAllocation, type PanelEntry, type PanelTarget } from './panelHistory';
@@ -10,7 +10,11 @@ const key = (s: unknown) => String(s ?? '').normalize('NFKC').replace(/[\s·•�
 const object = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v);
 const sourceWord = /开箱|开启.{0,5}宝箱|合成|开炉|强化|工坊|工艺|进阶|镶嵌|打孔|剥离|面板|已结算|场外|交易行|频道|契约者广场|系统商店|私信|铁匠铺|产业|营收|技能树|配方树|洗点|潜能点兑换|兑换潜能点|技能熔铸|融合|熔铸|吞噬升华|技能升级|天赋升级|副职业进修|配方升级|回顾|先前|之前|刚才|此前|方才|刚刚|上次|回想|回忆/;
 const fresh = /重新|(?<!不)再(?:次|用|吃|喝|花|买|付|卖|消耗|获得)|另(?:一|外)|额外|又(?:花|买|卖|用|喝|付|消耗|获得)|本次行动|本轮新/;
-const spending = /交给|交付|出售|卖出|交易|喝下|服下|服用|吞下|使用|用掉|消耗|丢弃|分解|销毁|赠送|吃掉/;
+const selling = /出售|售出|售给|卖出|卖掉|卖给|卖了|再卖|继续卖/;
+const giving = /赠送|赠予|赠与|赠给|转赠|送给|送出|交给|交付|交还|归还|转交|转移|移交|递给|再送/;
+const spending = /交易|喝下|服下|服用|吞下|使用|用掉|消耗|丢弃|分解|销毁|吃掉|(?:再|又|继续)[喝用吃服]/;
+const assetIds = (s: string): string[] => s.match(/(?<![\w-])I_B1_\d+(?![\w-])/g) ?? [];
+const deniedItem = /不再|并未|尚未|没有|未能|取消|拒绝|打算|准备|计划|询问|能否|是否|(?:未|没|别|不)(?:要|会|能|再|再次|继续){0,3}(?:喝|吃|用|服|使|消耗|卖|出售|转移|交给|转交|赠|送)/;
 const receiving = /买下|购买|再买|购得|捡到|拾取|获得|掉落|领取|交给你|送给你|奖励/;
 const cleanStory = (s: string) => s.replace(/<(?:state|edit|upstore|think|UpdateVariable)\b[^>]*>[\s\S]*?<\/(?:state|edit|upstore|think|UpdateVariable)>/gi, '');
 const past = /回顾|回忆|回想|复述|此前|之前|先前|上次|上回|方才|刚才|刚刚|已结算/;
@@ -83,6 +87,8 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
   // 只认开箱收据中的原箱，不拿同批产物或别的消耗品作为开箱依据。
   const opened = new Map(events.filter(e => e.source === '开箱入库')
     .flatMap(e => e.items.filter(i => i.delta < 0)).map(i => [i.id, i]));
+  const spent = new Map(events.filter(e => /^(背包使用|系统商店出售|系统商店买卖|私信成交|频道出售|频道换物)$/.test(e.source))
+    .flatMap(e => e.items.filter(i => i.delta < 0)).map(i => [i.id, i]));
   const remaining = [...opened.values()].filter(i => i.left > 0);
   function openAgain(id: string, name: string) {
     const chest = opened.get(id);
@@ -105,15 +111,27 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     };
     return orders.some(confirmed) || actions.some(s => again.test(s) && confirmed(s));
   }
-  const action = (name: string, gain: boolean, id?: string) => {
-    if (!gain && id && openAgain(id, name)) return true;
-    if (repeated.some(e => e.items.some(i => key(i.name) === key(name) && (gain ? i.delta > 0 : i.delta < 0)))) return true;
-    const matches = gain ? receiving : spending;
-    const direct = (s: string) => s.includes(name) && matches.test(s) && !/不再|并未|尚未|没有/.test(s);
+  const action = (name: string, gain: boolean, id?: string, kind?: '出售' | '交付') => {
+    if (!kind && !gain && id && openAgain(id, name)) return true;
+    if (!kind && repeated.some(e => e.items.some(i => (id ? i.id === id : key(i.name) === key(name)) &&
+        (gain ? i.delta > 0 : i.delta < 0)))) return true;
+    const matches = (s: string) => kind === '出售' ? selling.test(s) : kind === '交付' ? giving.test(s) :
+      gain ? receiving.test(s) : spending.test(s) || selling.test(s) || giving.test(s);
+    // 玩家点名某一组时，正文省掉编号也不能让相邻同名组一起变成新动作。
+    const selected = id ? orders.flatMap(s => matches(s) && !deniedItem.test(s) ? assetIds(s) : []) : [];
+    const target = (s: string) => {
+      if (!id) return s.includes(name);
+      const ids = assetIds(s);
+      if (ids.length) return ids.includes(id);
+      return s.includes(name) && (!selected.length || selected.includes(id));
+    };
+    const direct = (s: string) => target(s) && matches(s.replaceAll(name, '◆'));
+    if ([...orders, ...actions].some(s => direct(s) && deniedItem.test(s))) return false;
     if (orders.some(s => direct(s) && (!sourceWord.test(s) || fresh.test(s)))) return true;
-    return actions.some(s => direct(s) && (fresh.test(s) || (!sourceWord.test(s) && (gain
-      ? /买下|购得|捡到|拾取|掉落|交给你|送给你|任务奖励|战利品/.test(s)
-      : /喝下|吞下|服下|服用|吃掉|交付|转交|丢弃|销毁|卖出|赠送|出售/.test(s)))));
+    return actions.some(s => direct(s) && (fresh.test(s) || !sourceWord.test(s) && (
+      again.test(s) || !past.test(input) && (gain
+        ? /买下|购得|捡到|拾取|掉落|交给你|送给你|任务奖励|战利品/.test(s)
+        : /喝下|吞下|服下|服用|吃掉|丢弃|销毁/.test(s) || giving.test(s) || selling.test(s)))));
   };
   function learnedBefore(kind: PanelTarget['kind'], name: unknown, profession?: unknown, owner = 'B1') {
     if (typeof name !== 'string' || !name || !learned.some(t => t.kind === kind && (t.owner ?? 'B1') === owner &&
@@ -152,7 +170,7 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     const independent = (s: string) => {
       if (!s || delta < 0 && noFee.test(s)) return false;
       if (sourceWord.test(s) && !fresh.test(s) && !/又(?:在|到|去|回到)?工坊|又(?:支付|调制|调配|制作|合成)/.test(s)) return false;
-      const amounts = [...s.matchAll(/(\d+)\s*(乐园币|灵魂钱币|魂币)?/g)];
+      const amounts = [...s.matchAll(/(?<![\w-])(\d+)\s*(乐园币|灵魂钱币|魂币)?/g)];
       if (!amounts.some(m => {
         if (Number(m[1]) !== Math.abs(delta)) return false;
         if (m[2]) return m[2] === name || m[2] === '魂币' && name === '灵魂钱币';
@@ -181,6 +199,9 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     const create = cmd.type === 'createItem';
     const rawName = (create ? it['1'] ?? it.name : it.name ?? it['1']) ?? d.itemName;
     const id = d.itemId ?? it.id ?? it['0'];
+    // 原编号已用尽时，名称回退会命中另一组同名库存。
+    if (!create && id && items.filter(i => i.id === id).at(-1)?.left === 0 &&
+        !useItems.getState().items.some(i => i.id === id)) return true;
     const target = !create && pickTargetItem(useItems.getState().items, id, rawName);
     const name = key(rawName ?? id);
     const matches = items.filter(t => target ? t.id === target.id : t.id === id || (name && key(t.name) === name));
@@ -249,19 +270,31 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
 
   // 交易事件本身也能触发扣款和交货。仅当类型、所有明细及总额都对应同一张收据才剔除。
   // 不完整或混入其他购买的事件依然交由交易校验处理，不拆单猜测。
-  function priorTrade(event: Row, next: Row) {
+  function priorTrade(event: Row, before: Row, next: Row) {
     if (Object.keys(event).some(k => !['类型', '金额', '货币', '收到', '交出', '对方'].includes(k))) return;
     const { 类型: type, 金额: price, 交出: give = [], 收到: get = [] } = event;
     if (!Array.isArray(give) || !Array.isArray(get) || !give.length && !get.length) return;
+    const gift = type === '转移' || type === '赠送';
     const expected = give.length ? get.length ? '交换' : '出售' : '购买';
-    if (type !== expected) return;
+    if (gift ? !event.对方 || !!give.length === !!get.length : type !== expected) return;
     const money = event.货币 === '魂币' ? '灵魂钱币' : event.货币;
-    if (type === '交换' ? price != null || money != null :
+    if (gift || type === '交换' ? price != null || money != null :
         typeof price !== 'number' || !Number.isSafeInteger(price) || price <= 0 || !money) return;
+    const local = object(before.世界) && before.世界.当地货币名;
+    const localTrade = typeof local === 'string' && !!local && (money === local || money === '当地货币' || money === '本地货币');
     const lines = [...give.map(g => [g, -1] as const), ...get.map(g => [g, 1] as const)];
     return events.find(e => {
       if (!/^(?:频道|系统商店|私信|产业购买)/.test(e.source) || e.items.length !== lines.length) return false;
-      if (price && !e.coins.some(c => c.name === money && c.delta === (type === '出售' ? price : -price))) return false;
+      if (e.dmPartner) {
+        const actor = object(before.在场NPC) ? before.在场NPC : {};
+        const owners = Object.keys(actor).filter(k => object(actor[k]) && actor[k].姓名 === event.对方);
+        if (event.对方 && event.对方 !== e.dmPartner && (owners.length !== 1 || owners[0] !== e.dmPartner)) return false;
+      }
+      if (gift && (!e.dmPartner || e.coins.length)) return false;
+      if (price && !e.coins.some(c => c.name === money && c.delta === (type === '出售' ? price : -price))) {
+        if (!localTrade || e.source !== '系统商店' + type || !e.facts?.some(f =>
+          f.text === local + (type === '出售' ? ' +' : ' -') + price)) return false;
+      }
       const used = new Set<string>();
       return lines.every(([row, sign]) => {
         if (!object(row) || typeof row.编号 !== 'string' || typeof row.数量 !== 'number' ||
@@ -271,7 +304,7 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         const added = ref && Array.isArray(list) && list[Number(ref[2])];
         const match = e.items.find(i => (ref ? object(added) && key(i.name) === key(added.名称) : i.id === row.编号) &&
           i.delta === sign * Number(row.数量) && !used.has(i.id));
-        if (!match || action(match.name, sign > 0)) return false;
+        if (!match || action(match.name, sign > 0, match.id, gift ? '交付' : type === '出售' ? '出售' : undefined)) return false;
         used.add(match.id);
         return true;
       });
@@ -296,18 +329,28 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
     }
     protectLearning(before, next, skipped);
     const traded = new Set<string>(), wallets = new Set<string>();
+    const local = object(before.世界) && before.世界.当地货币名;
+    const unit = (sale: Row) => sale.货币 === '魂币' ? '灵魂钱币' :
+      (local && sale.货币 === local || sale.货币 === '本地货币') ? '当地货币' : String(sale.货币);
+    const echoes = new Map<string, number>();
     if (Array.isArray(next.交易事件) && events.length) {
       next.交易事件 = next.交易事件.filter(sale => {
-        const prior = object(sale) && priorTrade(sale, next);
+        if (!object(sale)) return true;
+        const prior = priorTrade(sale, before, next);
         if (!prior) return true;
+        if (sale.金额) {
+          const coin = unit(sale);
+          echoes.set(coin, (echoes.get(coin) ?? 0) + Number(sale.金额) * (sale.类型 === '出售' ? 1 : -1));
+        }
         matchedTrades?.push(prior);
         skipped.add(prior.source + ' · ' + prior.items.map(i => i.name).join('、'));
         return false;
       });
     }
-    for (const sale of Array.isArray(next.交易事件) ? next.交易事件 : []) {
+    const pending = Array.isArray(next.交易事件) ? next.交易事件 : [];
+    for (const sale of pending) {
       if (!object(sale)) continue;
-      if (sale.金额) wallets.add(sale.货币 === '魂币' ? '灵魂钱币' : String(sale.货币));
+      if (sale.金额) wallets.add(unit(sale));
       for (const list of [sale.交出, sale.收到]) {
         if (Array.isArray(list)) for (const it of list) if (object(it)) traded.add(String(it.编号));
       }
@@ -323,7 +366,8 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
         if (old.名称 !== last.name || traded.has(id)) continue;
         const amounts = matches.map(i => i.delta);
         // 面板开 2 余 3 后，原生删除整行或归零相当于再扣 3，不能只用 -2 匹配重放。
-        const partial = opened.get(id) === last && last.left > 0 && old.数量 === last.left;
+        const lot = bucket === '背包' && typeof old.类型 === 'string' && isStackableCat(old.类型) && spent.get(id) === last;
+        const partial = (lot || opened.get(id) === last) && last.left > 0 && old.数量 === last.left;
         if (!object(row)) {
           if (!Object.hasOwn(now, id) && old.数量 === last.left && (partial || same(amounts, -last.left)) && !action(last.name, false, id)) {
             now[id] = old;
@@ -354,6 +398,23 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
       }
     }
     {
+      // 同名 A 的旧售款和 B 的新售款可能合写一次。只认同方向交易的精确合计，不猜净额。
+      for (const [coin, echo] of echoes) {
+        if (!['乐园币', '灵魂钱币', '当地货币'].includes(coin)) continue;
+        const table = coin === '当地货币' ? '世界' : '主角';
+        const old = before[table], row = next[table];
+        if (!object(old) || !object(row)) continue;
+        const current = Number(old[coin]), amount = Number(row[coin]) - current;
+        const sales = pending.filter(s => object(s) && unit(s) === coin);
+        if (!sales.length && coin !== '当地货币') continue;
+        if (sales.length && (echo <= 0 || !sales.every(s => s.类型 === '出售' &&
+            Number.isSafeInteger(s.金额) && s.金额 > 0))) continue;
+        const freshAmount = sales.reduce((n, s) => n + s.金额, 0);
+        if (Number.isSafeInteger(amount) && amount === echo + freshAmount) {
+          row[coin] = current + freshAmount;
+          skipped.add(coin);
+        }
+      }
       const prev = before.主角, now = next.主角;
       if (object(prev) && object(now)) for (const k of ['乐园币', '灵魂钱币']) {
         if (!wallets.has(k) && typeof now[k] === 'number' && typeof prev[k] === 'number' && currency(k, now[k] - prev[k])) {
@@ -380,9 +441,9 @@ export function panelGuard(events: readonly PanelEntry[] = [], input = '', story
   const freshGrant = (name: string) => items.some(i => i.delta > 0 && key(i.name) === key(name) && action(i.name, true));
   // 开 2 余 1 时，同一笔 -2 的回显会先触发库存不足。只为最后一笔匹配的回执保留去重机会。
   const chestEcho = (id: string, name: unknown, qty: number, delta: number) => {
-    const last = opened.get(id);
-    return !!last && last === items.filter(i => i.id === id).at(-1) && last.name === name && last.left === qty &&
+    const last = items.filter(i => i.id === id).at(-1);
+    return !!last && (last === opened.get(id) || last === spent.get(id)) && last.name === name && last.left === qty &&
       (delta === last.delta || delta === 0) && !action(last.name, false, id);
   };
-  return { blocked, state, stripMvu, character, allocation, freshGrant, chestEcho };
+  return { blocked, state, stripMvu, character, allocation, freshGrant, chestEcho, debitEcho: chestEcho };
 }

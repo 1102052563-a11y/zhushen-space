@@ -5,6 +5,7 @@ import { isRelaxedMvu } from './relaxed';
 import { sceneFacts } from './castScene';
 import { slotAcceptsCategory } from '../equipSlots';
 import { chestTarget } from './chestPaths';
+import { stackTarget } from './stockPaths';
 
 type Row = Record<string, unknown>;
 const object = (v: unknown): v is Row => !!v && typeof v === 'object' && !Array.isArray(v) &&
@@ -245,7 +246,8 @@ export function heroRepairer(patch: unknown[], data: Row, story = '') {
       }
       const leaf = /^\/(背包|装备|技能|限时状态)\/([^/]+)\/(.+)$/.exec(path);
       if (leaf && validKey(leaf[2]) && object(data[leaf[1]]) &&
-          (Object.hasOwn(data[leaf[1]] as Row, leaf[2]) || leaf[3] === '数量' && chestTarget(data, path)?.available))
+          (Object.hasOwn(data[leaf[1]] as Row, leaf[2]) || leaf[3] === '数量' &&
+            (chestTarget(data, path)?.available || stackTarget(data, path)?.available)))
         value = field(leaf[1], leaf[3], value, row.op === 'delta');
       if (row.op === 'replace' && path === '/主角/状态') value = status(value);
     }

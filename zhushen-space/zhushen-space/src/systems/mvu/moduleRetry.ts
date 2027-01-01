@@ -5,6 +5,7 @@ import { applyMvuPatch, type PatchContext } from './protocol';
 import { publicMvuOperation, publicMvuPath, publicMvuText } from './publicPaths';
 import { object } from './contextRows';
 import { chestTarget } from './chestPaths';
+import { stackTarget, tradeStockId } from './stockPaths';
 import type { PromptMessage } from '../narrativeDiagnostics';
 import { retiredPath } from './retiredFields';
 import { isNpcBadge } from './npcPaths';
@@ -13,7 +14,7 @@ import { missingArchiveFields, PRIVATE_ARCHIVE_CONTAINERS } from '../privateArch
 type Floor = NonNullable<ChatMessage['mvu']>;
 export type ModuleRetry = { original: string; response: string; indices: number[]; remaining: MvuIssue[]; target: MvuIssue; manual?: boolean };
 
-function invalidIdentity(old: unknown, current: unknown, relaxed: boolean) {
+function invalidIdentity(old: unknown, current: unknown, relaxed: boolean, data: Record<string, unknown>) {
   if (!old || !current || typeof old !== 'object' || typeof current !== 'object') return false;
   const a = Reflect.get(old, 'value'), b = Reflect.get(current, 'value');
   if (pathOf(old) === '/返场NPC/-') {
@@ -22,6 +23,19 @@ function invalidIdentity(old: unknown, current: unknown, relaxed: boolean) {
       Reflect.get(current, 'op') !== 'replace' || b !== true;
   }
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (publicMvuPath(pathOf(old)) === '/交易事件/-') {
+    for (const side of ['交出', '收到']) {
+      const previous = object(a)[side], next = object(b)[side];
+      if (!Array.isArray(previous)) continue;
+      for (const [i, line] of previous.entries()) {
+        const prior = object(line), revised = object(Array.isArray(next) && next[i]);
+        const id = typeof prior.编号 === 'string' && tradeStockId(data, prior.编号);
+        if (id && (Object.hasOwn(object(data.背包), id) || Object.hasOwn(object(data.装备), id)) &&
+            (typeof revised.编号 !== 'string' || tradeStockId(data, revised.编号) !== id)) return true;
+        if (prior.对方物品编号 && prior.对方物品编号 !== revised.对方物品编号) return true;
+      }
+    }
+  }
   for (const key of ['名称', '姓名', 'UID', '编号', '对方']) {
     const value = Reflect.get(a, key);
     if (typeof value !== 'string' || !value || Reflect.get(b, key) === value) continue;
@@ -114,7 +128,7 @@ function sparseRepair(ops: unknown[], rows: unknown[], indices: number[]) {
 export function depletionPath(row: unknown, data: Record<string, unknown>) {
   const op = object(row);
   const path = publicMvuPath(pathOf(row));
-  const box = chestTarget(data, path);
+  const box = chestTarget(data, path) ?? stackTarget(data, path);
   if (box) {
     if (!box.available) return;
     const base = publicMvuPath(box.base);
@@ -149,10 +163,14 @@ function sameItemChange(expected: unknown, row: unknown, data: Record<string, un
       typeof item.数量 === 'number' && Number.isSafeInteger(item.数量) && item.数量 > 0 &&
       (zero.op === 'replace' && zero.value === 0 || zero.op === 'delta' && zero.value === -item.数量);
   }
-  // 旧楼可纠正同一堆宝箱的表名。原来只扣一部分时，换表不能顺带扩大扣量。
-  const oldBox = chestTarget(data, publicMvuPath(pathOf(expected)));
+  // 旧楼可纠正同一堆物品的表名。原来只扣一部分时，换表不能顺带扩大扣量。
+  const stock = (op: unknown) => {
+    const path = publicMvuPath(pathOf(op));
+    return chestTarget(data, path) ?? stackTarget(data, path);
+  };
+  const oldBox = stock(expected);
   if (oldBox) {
-    const box = chestTarget(data, publicMvuPath(pathOf(row)));
+    const box = stock(row);
     if (!oldBox.available || !box?.available || oldBox.id !== box.id) return false;
     if (depletionPath(expected, data) && depletionPath(row, data)) return true;
     if (box.path === box.base || Object.keys(next).length !== 3 ||
@@ -250,7 +268,7 @@ export function retrySelection(floor: Floor, index: number) {
       }
       if (rows.length !== selected.length || rows.some((r, i) =>
         (pathOf(r) !== pathOf(selected[i]) && pathOf(r) !== pathOf(visible[i]) &&
-          (policy.native || !sameItemChange(visible[i], r, data))) || invalidIdentity(selected[i], r, !!policy.relaxed && !policy.native)))
+          (policy.native || !sameItemChange(visible[i], r, data))) || invalidIdentity(selected[i], r, !!policy.relaxed && !policy.native, data)))
         throw Error('返回的操作数量、顺序、路径或对象超出所选范围，未执行回退。');
       const merged = [...ops];
       indices.forEach((i, j) => {

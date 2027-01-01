@@ -5,7 +5,7 @@ type Coin = { name: string; delta: number; left: number };
 export type PanelTarget = { owner?: string; kind: '技能' | '天赋' | '配方'; name: string; profession?: string };
 type Allocation = { turn: number; label: string; base: number; real: boolean; from: number; to: number };
 type PanelFact = { text: string; target?: PanelTarget; allocation?: Allocation };
-export type PanelEntry = { id: string; source: string; items: PanelChange[]; coins: Coin[]; facts?: PanelFact[] };
+export type PanelEntry = { id: string; source: string; items: PanelChange[]; coins: Coin[]; facts?: PanelFact[]; dmPartner?: string };
 type State = { items: InventoryItem[]; currency: CurrencyWallet };
 
 // 只接受玩家已确认并且实际写入的面板事务。正文、演化、补录、读档和后台校正都不在此列。
@@ -23,7 +23,12 @@ export const panelSources = new Set([
 ]);
 const clean = (v: string) => v.replace(/[\p{Cc}\p{Cf}<>]/gu, ' ').trim().slice(0, 96);
 let seq = 0;
-let recording: { source: string; facts: PanelFact[]; occupied: Set<string> } | undefined;
+let recording: { source: string; facts: PanelFact[]; occupied: Set<string>; dmPartner?: string } | undefined;
+
+// 只供本地核对私信交付，不写入发给正文的面板摘要。
+export function recordDmPartner(id?: string) {
+  if (recording?.source === '私信成交' && id && /^C\d{1,12}$/.test(id)) recording.dmPartner = id;
+}
 
 // 只记录同步事务内已确认的事实。背包和余额始终取实际差额，不能靠调用方提供的文字修改。
 export function recordPanelFact(source: string, text: string, target?: PanelTarget) {
@@ -112,7 +117,9 @@ export function panelDelta(source: string, before: State, after: State, facts: P
     const left = amount ?? 0, delta = left - (before.currency[name as keyof CurrencyWallet] ?? 0);
     if (delta && Number.isFinite(delta)) coins.push({ name, delta, left });
   }
-  if (items.length || coins.length || facts.length) return { id: 'P' + Date.now().toString(36) + '-' + (++seq).toString(36), source, items, coins, ...(facts.length ? { facts } : {}) };
+  const dmPartner = recording?.source === source && recording.facts === facts ? recording.dmPartner : undefined;
+  if (items.length || coins.length || facts.length) return { id: 'P' + Date.now().toString(36) + '-' + (++seq).toString(36),
+    source, items, coins, ...(facts.length ? { facts } : {}), ...(dmPartner ? { dmPartner } : {}) };
 }
 
 // 存档迁移只恢复可识别的轻量条目，不恢复物品原文、图片和可执行指令。
@@ -120,6 +127,7 @@ export function panelEntries(data: unknown): PanelEntry[] {
   if (!Array.isArray(data)) return [];
   return data.slice(-128).filter((e: PanelEntry) => e && typeof e.id === 'string' && /^P[a-z0-9]+-[a-z0-9]+$/.test(e.id)
     && panelSources.has(e.source) && Array.isArray(e.items) && Array.isArray(e.coins)
+    && (e.dmPartner == null || e.source === '私信成交' && typeof e.dmPartner === 'string' && /^C\d{1,12}$/.test(e.dmPartner))
     && e.items.every(i => i && typeof i.id === 'string' && typeof i.name === 'string' &&
       Number.isFinite(i.delta) && Number.isFinite(i.left) && (i.from == null || (Number.isFinite(i.from) && Number.isFinite(i.to))))
     && (e.facts == null || (Array.isArray(e.facts) && e.facts.every(f => f && typeof f.text === 'string' &&

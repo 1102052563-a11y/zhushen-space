@@ -2,6 +2,7 @@ import { archiveReplacement, hiddenArchivePath, npcProfileInsert, privatePath, p
 import { readMvuEnvelope, readNativeJson } from './envelope';
 import { publicMvuPath } from './publicPaths';
 import { chestTarget } from './chestPaths';
+import { stackTarget, tradeStockId } from './stockPaths';
 import { mvuNumericInput } from './limits';
 import type { PatchContext, VerifiedPatch } from './protocol';
 
@@ -13,6 +14,7 @@ export const list = (v: unknown): Data[] => Array.isArray(v) ? v.filter(record) 
 export const different = (a: unknown, b: unknown) => a !== b && JSON.stringify(a) !== JSON.stringify(b);
 const reserved = (key: string) => ['__proto__', 'constructor', 'prototype'].includes(key);
 const pointer = (keys: string[]) => '/' + keys.map(k => k.replace(/~/g, '~0').replace(/\//g, '~1')).join('/');
+class AmbiguousStock extends Error {}
 
 // 这里只读取数据。不把更新块作为指令脚本求值，也不把模型提供的键交给 store.setState。
 function decode(body: string) {
@@ -73,6 +75,10 @@ function locate(root: Data, source: unknown, append: boolean, value?: unknown) {
       const rows = row(obj[table]);
       const label = name === 'NPC' || name === '宠物' ? '姓名' : '名称';
       const assetId = (table === '装备' || table === '背包') && /^I_(?:B1|[CG]\d+)_\d+$/.test(next);
+      if (!assetId && (table === '背包' || table === '装备') && next && next !== '-' &&
+          (!append || i + 2 < parts.length) && !Object.hasOwn(rows, next) &&
+          Object.values(rows).filter(value => row(value).名称 === next).length > 1)
+        throw new AmbiguousStock('同名物品有多组，请按原编号修改库存');
       if (i === 0 && assetId && append && parts.length === 2 &&
           Object.hasOwn(row(obj[table === '装备' ? '背包' : '装备']), next))
         throw Error('该编号已在物品或装备表中，请按原编号修改具体字段');
@@ -119,7 +125,7 @@ function locate(root: Data, source: unknown, append: boolean, value?: unknown) {
   }
   if (parts[0] === '交易事件' && record(value)) {
     for (const key of ['收到', '交出']) for (const entry of list(value[key]))
-      if (typeof entry.编号 === 'string') entry.编号 = entry.编号.replace(/^\/(物品|装备)\/(\d+)$/, '/新增$1/$2');
+      if (typeof entry.编号 === 'string') entry.编号 = tradeStockId(root, entry.编号).replace(/^\/(物品|装备)\/(\d+)$/, '/新增$1/$2');
   }
   return { parts, value, path: pointer(parts) };
 }
@@ -153,10 +159,10 @@ function write(root: Data, keys: string[], op: string, value?: unknown) {
 }
 
 // 与受审核的协议执行器分开。操作依次读取刚刚写入的结果，不预检快照、划分依赖组或修正值。
-export function nativePatch(data: Data, raw: unknown[], chestEcho?: PatchContext['chestEcho']) {
+export function nativePatch(data: Data, raw: unknown[], debitEcho?: PatchContext['debitEcho']) {
   let after = structuredClone(data);
   const operations: Operation[] = [], indices: number[] = [], errors: string[] = [];
-  const boxSources = new Map<string, boolean>();
+  const stockSources = new Map<string, boolean>();
   raw.forEach((entry, i) => {
     try {
       const item = row(entry);
@@ -179,23 +185,24 @@ export function nativePatch(data: Data, raw: unknown[], chestEcho?: PatchContext
         if (action !== 'remove' && !Object.hasOwn(item, 'value')) throw Error('缺少操作值');
         let source = item.path;
         let input = jsonCopy(item.value);
-        const box = typeof source === 'string' && action !== 'insert' && chestTarget(after, publicMvuPath(source));
+        const pathKey = typeof source === 'string' && action !== 'insert' ? publicMvuPath(source) : '';
+        const box = chestTarget(after, pathKey) ?? stackTarget(after, pathKey);
         if (box && (action === 'remove') === (box.path === box.base)) {
-          if (box.duplicate) throw Error('物品和装备编号重复，无法确认宝箱');
-          if (boxSources.has(box.id) && boxSources.get(box.id) !== box.alias)
-            throw Error('同一宝箱编号不能跨表重复扣减');
+          if (box.duplicate) throw new AmbiguousStock('物品和装备编号重复，无法确认扣减目标');
+          if (stockSources.has(box.id) && stockSources.get(box.id) !== box.alias)
+            throw Error('同一物品编号不能跨表重复扣减');
           if (box.alias) {
-            if (!box.available) throw Error('请核对宝箱原编号、锁定状态和库存');
+            if (!box.available) throw Error('请核对物品原编号、锁定状态和库存');
             const qty = Number(box.row.数量);
             const amount = mvuNumericInput(input);
             const left = action === 'remove' ? 0 : amount === undefined ? NaN : action === 'delta' ? qty + amount : amount;
             const echo = (action === 'delta' && left < 0 || action === 'replace' && left === qty) &&
-              chestEcho?.(box.id, box.row.名称, qty, left - qty);
-            if (!Number.isSafeInteger(left) || !echo && (left < 0 || left >= qty)) throw Error('跨表扣减宝箱数量无效');
+              debitEcho?.(box.id, box.row.名称, qty, left - qty);
+            if (!Number.isSafeInteger(left) || !echo && (left < 0 || left >= qty)) throw Error('跨表扣减物品数量无效');
             input = amount;
             source = box.path;
           }
-          boxSources.set(box.id, box.alias);
+          stockSources.set(box.id, box.alias);
         }
         const target = locate(after, source, action === 'insert', input);
         const { path, value } = target;
@@ -209,6 +216,7 @@ export function nativePatch(data: Data, raw: unknown[], chestEcho?: PatchContext
       }
       indices.push(i);
     } catch (e) {
+      if (e instanceof AmbiguousStock) throw Error('第 ' + (i + 1) + ' 条' + e.message);
       errors.push('第 ' + (i + 1) + ' 条' + (e instanceof Error ? e.message : '无法解析'));
     }
   });

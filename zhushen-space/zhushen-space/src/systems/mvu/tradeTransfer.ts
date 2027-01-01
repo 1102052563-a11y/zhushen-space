@@ -3,7 +3,6 @@ import { isLockedKey, lkNpcField } from '../../store/lockStore';
 import { useNpc } from '../../store/npcStore';
 import { itemFields, itemKey, line } from './inventory';
 import { ensureTrade } from './tradeEvidence';
-import { boundedNumber } from './limits';
 
 type Data = Record<string, unknown>;
 type Bag = Record<string, Data>;
@@ -39,14 +38,20 @@ function receiveTool(owned: Data, item: Data) {
   item.类型 = owned.类型;
 }
 
+// 仅记录本次交易规划亲自核过的接收行。不同主角编号可以转入同一堆，不能把模型直写当成上一笔。
+export function transferBatch() {
+  return new Map<Data, { outgoing: boolean; expected: number }>();
+}
+
 export function mirrorTransfer(before: Data, after: Data, target: string, item: Data, requested: number, outgoing: boolean,
-  newGoods = false) {
+  newGoods = false, transfers = transferBatch(), peerItemId?: string) {
   const name = String(item.名称);
   const visibleNames = Object.values(useNpc.getState().npcs)
     .filter(n => n.onScene && n.name.split('|')[0].trim() === target);
   ensureTrade(visibleNames.length < 2, '对方姓名有歧义，请使用人物编号');
   const match = actor(before, target);
   if (!match) {
+    ensureTrade(peerItemId === undefined, '指定对方物品编号时须提供对应的在场人物');
     ensureTrade(!/^[BCG]\d+$/i.test(target) &&
       !Object.values(useNpc.getState().npcs).some(n => n.name.split('|')[0].trim() === target), '对方档案编号无效或未列入本轮数据');
     return;
@@ -56,40 +61,66 @@ export function mirrorTransfer(before: Data, after: Data, target: string, item: 
   const next = actor(after, id)?.[1];
   ensureTrade(next && (old.在场 !== false || id.startsWith('G')), '交接对象已变化或不在场');
   ensureTrade(old.背包 && next.背包 && Array.isArray(next.新增物品), '未召唤的宠物不能交接物品');
-  const found = Object.entries(old.背包).filter(([, row]) => itemKey(String(row.名称)) === itemKey(name));
-  ensureTrade(found.length < 2 && !next.新增物品.some(row => itemKey(String(row.名称)) === itemKey(name)), '人物背包同名冲突或重复交付');
-  const previous = found.length ? Number(found[0][1].数量) : 0;
-  // NPC 物品数量上限与 castRows 一致。按接收方容量确定同一笔实际交接数量，双方共用。
-  const expected = outgoing ? boundedNumber(previous + requested, '人物物品数量', 0, 999999) : previous - requested;
-  const amount = Math.abs(expected - previous);
-  if (outgoing) ensureTrade(expected > previous, '对方背包已无法接收' + name);
-  ensureTrade(Number.isSafeInteger(expected) && expected >= 0, '对方没有足够的' + name);
-  if (found.length) {
-    const [itemId, owned] = found[0];
-    const updated = next.背包[itemId];
-    ensureTrade(updated, '对方背包中找不到「' + name + '」');
+  const sameName = (row: Data) => itemKey(String(row.名称)) === itemKey(name);
+  const found = Object.entries(old.背包).filter(([, row]) => sameName(row));
+  // 同名堆不能靠排序、容量或锁定状态选中。只接受精确的归属编号，或唯一兼容的普通物品。
+  let selected = found.length === 1 ? found[0] : undefined;
+  if (peerItemId !== undefined) {
+    selected = found.find(([key]) => key === peerItemId);
+    ensureTrade(selected && /^I_[CG]\d+_\d+$/.test(peerItemId) && peerItemId.startsWith('I_' + id + '_') &&
+      selected[1]._编号 === peerItemId, '对方物品编号与持有者或物品不符');
+  } else if (found.length > 1) {
+    const candidates = found.filter(([, row]) => isStackableCat(String(row.类型)) &&
+      row.类型 === item.类型 && row.品级 === (item.品级 ?? '') && row.效果 === item.效果);
+    ensureTrade(candidates.length === 1, '人物背包有同名物品，请填写对方物品编号');
+    selected = candidates[0];
+  }
+  for (const [key, row] of found) {
+    const updated = next.背包[key];
+    ensureTrade(updated && (transfers.has(updated) || JSON.stringify(row) === JSON.stringify(updated)),
+      '不能在交接时重复修改对方的物品');
+  }
+  const added = next.新增物品.filter(sameName);
+  ensureTrade(!added.length || !selected && added.length === 1 && transfers.has(added[0]), '人物背包同名冲突或重复交付');
+  const itemId = selected?.[0];
+  const owned = selected?.[1] ?? added[0];
+  let updated = itemId ? next.背包[itemId] : added[0];
+  const prior = updated && transfers.get(updated);
+  ensureTrade(!prior || prior.outgoing === outgoing, '同一人物物品不能在同轮交接中反复转入转出');
+  const previous = prior?.expected ?? (owned ? Number(owned.数量) : 0);
+  ensureTrade(Number.isSafeInteger(previous) && previous >= 0 && previous <= 999999 &&
+    Number.isSafeInteger(requested) && requested > 0, '交接数量或人物库存无效');
+  // 与人物物品上限一致，不能先截断接收数量再据此改写主角的实交数量。
+  const expected = outgoing ? previous + requested : previous - requested;
+  ensureTrade(expected <= 999999, '对方背包容量不足，无法接收本次全部' + name);
+  ensureTrade(expected >= 0, '对方没有足够的' + name);
+  if (owned) {
     ensureTrade(!owned.已锁定 && !owned.锁定字段, '对方「' + name + '」或其字段已锁定');
     ensureTrade(!owned.已装备, '对方仍在穿戴「' + name + '」，请先卸下');
-    ensureTrade(JSON.stringify(owned) === JSON.stringify(updated), '不能在交接时重复修改对方的物品');
     ensureTrade(!outgoing || isStackableCat(String(owned.类型)), '对方已有同名且不可堆叠的「' + name + '」');
     ensureTrade(owned.品级 === (item.品级 ?? ''), '「' + name + '」品级与对方背包不一致');
     if (!outgoing && newGoods) receiveTool(owned, item);
     ensureTrade(owned.类型 === item.类型, '「' + name + '」类型与对方背包不一致');
     ensureTrade(owned.效果 === item.效果, '「' + name + '」效果与对方背包不一致，请将本轮状态写入备注');
-    updated.数量 = expected;
   } else {
     ensureTrade(outgoing && item.品级, '转交新物品需要明确品级');
     // 交由人物背包自身的新增、锁定与数值校验，不透传玩家物品的编号、装备状态等字段。
-    const row: Data = { 名称: name, 类型: item.类型, 效果: item.效果, 数量: amount };
+    updated = { 名称: name, 类型: item.类型, 效果: item.效果 };
     for (const key of [...Object.keys(itemFields), '宝石部位', '宝石属性', '宝石套装']) {
       const value = item[key];
-      if (value != null && value !== '' && value !== false && key !== '条件加成') row[key] = value;
+      if (value != null && value !== '' && value !== false && key !== '条件加成') updated[key] = value;
     }
-    next.新增物品.push(row);
+    next.新增物品.push(updated);
   }
-  return { id, amount, verify() {
+  updated.数量 = expected;
+  const total = prior ?? { outgoing, expected };
+  if (prior) prior.expected = expected;
+  else transfers.set(updated, total);
+  return { id, amount: requested, verify() {
     ensureTrade(!isLockedKey(lkNpcField(id, 'items')), '对方背包在交接前已锁定');
-    const rows = useNpc.getState().npcs[id]?.items.filter(row => itemKey(row.name) === itemKey(name)) ?? [];
-    ensureTrade(expected === 0 ? rows.length === 0 : rows.length === 1 && rows[0].quantity === expected, '人物背包实际交接数量不符');
+    const rows = useNpc.getState().npcs[id]?.items.filter(row =>
+      itemId ? row.id === itemId : itemKey(row.name) === itemKey(name)) ?? [];
+    ensureTrade(total.expected === 0 ? rows.length === 0 : rows.length === 1 &&
+      itemKey(rows[0].name) === itemKey(name) && rows[0].quantity === total.expected, '人物背包实际交接数量不符');
   } };
 }
