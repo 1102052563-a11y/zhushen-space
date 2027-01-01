@@ -96,6 +96,28 @@ it('本环罚则覆盖主线，未约定不补罚，可选环不继承主罚，�
   }
 });
 
+it('必选环已验收但尚未满足时限时，只核对原终局，不能让交班变成新的必选环', () => {
+  arrive('曙光乐园');
+  const t = structuredClone(ongoing);
+  t.status = '进行中';
+  t.rings![1].status = 'done';
+  t.finale = '五名值夜人安全过夜';
+  useMisc.setState({ tasks: [t] });
+  const before = structuredClone(t);
+  const hint = ongoingMissionBrief('我守到天亮');
+  expect(hint).toContain('曙光乐园·终局核验');
+  expect(hint).toContain(t.finale);
+  expect(hint).toContain('不提前确认');
+  expect(hint).toContain('不得另加签字、交班');
+  expect(hint).not.toContain('渡口旧账');
+  expect(t).toEqual(before);
+  for (const patch of [{status:'已完成'}, {frozenAt:12}, {awaitingNextRing:true}, {finale:undefined},
+    {rings: t.rings!.map(r => ({...r, status:'skipped' as const}))}]) {
+    useMisc.setState({tasks:[{...t, ...patch}]});
+    expect(ongoingMissionBrief('继续')).not.toContain('终局核验');
+  }
+});
+
 it('近端不从历史、异园、跨世界和已结束任务猜测做法', () => {
   arrive('守望乐园');
   useMisc.setState({ tasks:[ongoing] });

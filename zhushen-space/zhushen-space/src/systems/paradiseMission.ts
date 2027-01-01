@@ -109,7 +109,7 @@ const followups = {
   曙光乐园: ['立即亮出证据能抢先机却可能暴露来源，隐去身份另找旁证则会耽误时机', '哪些线索已交叉证实，保密来源不公开'],
 } satisfies Record<keyof typeof missionStyles, [string, string]>;
 
-function followup(home?: string) {
+function followup(home?: string, includeFinale = false) {
   const m = useMisc.getState(), world = m.worldName?.trim(), r = realmIdentity(home);
   if (!home?.trim() || !r.builtin || !world || isRealmHub(world, home) || /乐园$/.test(world) ||
       m.settings.questInjectEnabled === false || leisure(world)) return;
@@ -117,6 +117,8 @@ function followup(home?: string) {
     if (!isMainQuest(t) || t.prof || t.frozenByRecord || t.frozenAt != null || isTerminalTaskStatus(t.status) ||
         !t.worldName || !sameWorld(t.worldName, world)) return false;
     const ring = currentQuestRing(t);
+    if (includeFinale && !ring && t.status === '进行中' && t.finale?.trim() && !t.awaitingNextRing &&
+        t.rings?.some(r => !r.optional) && t.rings.every(r => r.optional || r.status === 'done')) return true;
     return ring ? ring.status === 'active' && !ring.optional : !t.rings?.length || (t.awaitingNextRing && !t.locked);
   });
   if (!active) return;
@@ -167,10 +169,17 @@ export function aftermathBrief(input: string) {
 
 export function ongoingMissionBrief(input: string) {
   if (requestsSettlement(input) || /^\s*【进入世界/.test(input)) return '';
-  const home = usePlayer.getState().profile.homeParadise, context = followup(home);
+  const home = usePlayer.getState().profile.homeParadise, context = followup(home, true);
   if (!context) return '';
   const {active,path,turn,end} = context;
   const ring = currentQuestRing(active);
+  if (!ring && active.rings?.length && active.finale?.trim() && !active.awaitingNextRing) {
+    return '【' + realmIdentity(home).name + '·终局核验】必选环已全部验收。只核对原终局「' +
+      active.finale.trim() + '」。以实际时刻和已发生的结果为准。若条件未满足，只写真实缺口，不提前确认。' +
+      '玩家已明确值守或等待到指定时刻时，按实际过程推进到该时刻或下一项必须选择的变故。' +
+      '若已满足，本轮明确主线完成并留在现场。不得另加签字、交班或再次问答作为门槛，不重复计环、发奖或自动回归。' +
+      '从已有战果中选取本园相关的后果简写。' + end + '。没有依据就省略。';
+  }
   const registered = active.rings?.filter(x=>!x.optional && x.status==='planned').length ?? 0;
   const progress = ring ? '本轮开始时为第' + ring.idx + '环，后面已登记的未开启必选环有' + registered +
     '个。按原序号逐环核验，同一轮完成多环须分别列明目标与实绩，不合并、拆分或重复计数。' : '';

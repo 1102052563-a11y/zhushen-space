@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { load } from 'js-yaml';
+import { useItems } from '../../store/itemStore';
 import { useSettings } from '../../store/settingsStore';
 import { useNpc } from '../../store/npcStore';
 import { lkItemField, lkNpcField, useLocks } from '../../store/lockStore';
@@ -17,7 +18,7 @@ import { buildMvuSnapshot } from './snapshot';
 import { insertMvuPrompt, prepareMvuSettlement, renderMvu } from './narrative';
 import { splitMvuRequest } from './request';
 
-const original = [useSettings, useNpc, useMisc, useLocks, useCharacters].map(store => {
+const original = [useSettings, useItems, useNpc, useMisc, useLocks, useCharacters].map(store => {
   const initial = store.getState();
   return () => store.setState(initial as never, true);
 });
@@ -130,6 +131,76 @@ it('物品备注和所属势力不得绕过严格模式、已填档、人物锁�
   useNpc.getState().upsertNpc('C1',{items:[boot],onScene:false});
   check(team);check(note);
 });
+
+const scene = [replace('/NPC/C1/当前动机', '继续巡桥'), insert('/NPC/C1/记忆/-', { 内容: '我看过过桥凭证' })];
+const loan = insert('/物品/-', { 名称: '雨披', 类型: '凡物', 品级: '白色', 数量: 1, 效果: '挡雨',
+  标签: ['借用品'], 获得途径: '巡队借用', 备注: '出借人巡队，用完须归还' });
+function noteUpdate(ops: object[], options: { strict?: boolean; show?: boolean; hide?: string; locked?: boolean; old?: string } = {}) {
+  useNpc.getState().upsertNpc('C1', { gender: '男', items: [{ ...boot, locked: options.locked, notes: options.old }],
+    mvuLoadoutReady: { gear: true } });
+  const data = structuredClone(buildMvuSnapshot(input).data);
+  const who = actor(data);
+  const bag = object(who.背包);
+  const shoe = object(bag[boot.id]);
+  if (!options.show) delete shoe.备注;
+  if (options.hide === 'person') delete object(data.在场NPC).C1;
+  if (options.hide === 'item') delete bag[boot.id];
+  if (options.hide === 'goal') delete who.当前动机;
+  const update = '<UpdateVariable><Analysis>Guard.</Analysis><JSONPatch>' + JSON.stringify(ops) + '</JSONPatch></UpdateVariable>';
+  return prepareMvuSettlement('白榆在桥边检查凭证，接着沿桥巡逻。', { update, sentView: { data, separate: true } },
+    input, [], { relaxed: true, separate: true, strict: options.strict });
+}
+
+it('只收到人物物品摘要时，未公开的备注不落档、不泄漏，其余可见叙事仍通过原校验', () => {
+  const ops = [...scene, replace(notePath, '擦去泥迹')];
+  const plan = noteUpdate(ops, { old: '隐去的原文' });
+  expect(plan.issues).toMatchObject([{ code: 'MVU-400', indices: [2], level: '跳过' }]);
+  expect(plan.issues![0].reason).not.toMatch(/隐去的原文|擦去泥迹/);
+  plan.apply!();
+  expect(useNpc.getState().npcs.C1).toMatchObject({ motiveNow: '继续巡桥' });
+  expect(useNpc.getState().npcs.C1.items.find(i => i.id === boot.id)).toMatchObject({ notes: '隐去的原文', quantity: 1 });
+  expect(useCharacters.getState().characters.C1.memory?.shortTerm).toMatchObject([{ content: '我看过过桥凭证' }]);
+});
+
+it('未展示的备注与本轮须归还的借物一并待核对，不给玩家新增资产，也不吞掉其他人物记忆', () => {
+  useNpc.getState().upsertNpc('C2', { name: '林瑞', onScene: true, gender: '男' });
+  const ops = [loan, insert('/NPC/C2/记忆/-', { 内容: '我在桥头值守' }), ...scene, insert(notePath, '沾了泥')];
+  const before = useItems.getState().items;
+  const plan = noteUpdate(ops);
+  expect(plan.issues).toMatchObject([{ code: 'MVU-300', indices: [0, 4], level: '跳过' }]);
+  expect(plan.issues![0].reason).toContain('交接待核对');
+  plan.apply!();
+  expect(useItems.getState().items).toEqual(before);
+  expect(useNpc.getState().npcs.C1.items.find(i => i.id === boot.id)?.notes ?? '').toBe('');
+  expect(useCharacters.getState().characters.C2.memory?.shortTerm).toMatchObject([{ content: '我在桥头值守' }]);
+  expect(useCharacters.getState().characters.C1.memory?.shortTerm).toMatchObject([{ content: '我看过过桥凭证' }]);
+});
+
+it('严格模式仍拦截缺项，备注实际可见时沿用普通校验', () => {
+  const ops = [...scene, replace(notePath, '擦去泥迹')];
+  expect(noteUpdate(ops, { strict: true }).plan.pending).toBeTruthy();
+  const full = noteUpdate(ops, { show: true });
+  expect(full.issues).toBeUndefined();
+  full.apply!();
+  expect(useNpc.getState().npcs.C1.items.find(i => i.id === boot.id)?.notes).toBe('擦去泥迹');
+});
+
+it.each([{ hide: 'person' }, { hide: 'item' }, { hide: 'goal' }, { locked: true }])(
+  '整人、整物、其他叙事不可见或物品上锁时不拆分 %#', options => {
+    const plan = noteUpdate([replace(notePath, '沾了泥'), ...scene], options);
+    expect(plan.issues?.some(i => i.indices?.includes(0) && i.indices.includes(2))).toBe(true);
+  });
+
+it.each([
+  replace(notePath, '第二笔'), replace('/NPC/C1/物品/I_C1_01/数量', 0), replace('/NPC/C1/私密档案', { 当前心事: '隐藏' }),
+  insert('/物品/-', { ...loan.value as object, 标签: ['赠品'] }), insert('/交易事件/-', { 类型: '转移' }),
+  replace('/主角/乐园币', 3), loan,
+])('重复写、隐私、交接、收支及多笔借用仍保持原关联 %#', extra => {
+  const ops = [loan, ...scene, replace(notePath, '沾了泥'), extra];
+  const plan = noteUpdate(ops);
+  expect(plan.issues?.some(i => i.indices?.includes(0) && i.indices.includes(2) && i.indices.includes(3))).toBe(true);
+});
+
 const badPrivate=replace('/NPC/C1/私密档案',{当前心事:'不写入'});
 const visible=[replace('/NPC/C1/状态','守门'),replace('/NPC/C1/当前动机','巡桥'),
   insert('/NPC/C1/记忆/-',{内容:'桥边已核验凭证'})];

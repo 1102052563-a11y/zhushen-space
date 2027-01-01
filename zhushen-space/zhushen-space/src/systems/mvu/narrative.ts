@@ -3,7 +3,7 @@ import { checkVaultGains } from '../vaultVisibility';
 import { nativeSettlement } from './nativeSettlement';
 import { filterQuestReceipts } from './questReceipts';
 import { activityView, captureContext, projectMvuContext, type MvuContext } from './context';
-import { checkContextAccess } from './contextAccess';
+import { checkContextAccess, npcDetailHolds } from './contextAccess';
 import { normalizeRingReceipt } from './questReceipts';
 import { readMvuContext } from './contextOptions';
 import type { MvuReceipt } from './receipt';
@@ -474,6 +474,23 @@ export function prepareMvuSettlement(text: string, source: MvuSource, input = ''
       // 分组隔离会把缺失整张表的首轮误判为无变化，也可能丢弃整个不合格的新人。
       if (opening) return fail(first, [issue(600, first)]);
       if (lenient && relaxed && separate && !retried && !source.reroll && !context?.preview && !facilityGranted.length) {
+        const held = source.sentView?.separate || policy
+          ? npcDetailHolds(ops, split.paths, current.data, visibleFor(true)) : undefined;
+        if (held) {
+          try {
+            const excluded = new Set(held.flat());
+            const plan = attempt(ops.map((_, i) => i).filter(i => !excluded.has(i)));
+            const notices = held.map(indices => {
+              const paths = indices.map(i => split.paths[i]);
+              const loan = paths.includes('/物品/-');
+              const label = paths.slice(0, 2).join('、') + (paths.length > 2 ? ' 等 ' + paths.length + ' 项' : '');
+              return issue(loan ? 300 : 400, label + ' · NPC 明细未列在本轮变量表中，已保留原记录' +
+                (loan ? '，借用品未记入个人背包，交接待核对' : ''), '跳过', indices);
+            });
+            plan.issues = [...notices, ...(plan.issues ?? [])];
+            return plan;
+          } catch { /* 其它操作仍有争议时，保持原关联组和原报错。 */ }
+        }
         const hold = rescueMaterialHold(ops, current.data, storyFacts(narrative), input, error, attempt);
         if (hold) {
           const paths = hold.held.map(i => split.paths[i]).join('、');
